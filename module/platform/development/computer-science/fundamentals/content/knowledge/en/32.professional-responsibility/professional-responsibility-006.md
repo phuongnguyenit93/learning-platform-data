@@ -1,172 +1,172 @@
-# Thực hành bảo mật có trách nhiệm và tôn trọng phạm vi được phép
+# Practicing Security Responsibly and Respecting Authorized Scope
 
-Một sinh viên phát hiện trang quản lý học tập có đường dẫn trông giống giao diện quản trị. Liệu việc trang đó có thể truy cập từ Internet có đồng nghĩa sinh viên được phép thử đăng nhập, dò tìm đường dẫn khác hoặc kiểm tra dữ liệu của người dùng? **Không.** Khả năng kỹ thuật để gửi yêu cầu đến một hệ thống không đồng nghĩa với quyền thực hiện thử nghiệm trên hệ thống đó.
+A student notices that a learning management site has a path resembling an admin panel. Does public Internet reachability mean the student is allowed to test logins, probe other URLs, or inspect user data? **No.** Technical ability to send requests to a system does not equal permission to test that system.
 
-Bảo mật máy tính là một lĩnh vực vừa có tính kỹ thuật vừa có tính trách nhiệm nghề nghiệp. Người làm bảo mật cần hiểu dữ liệu được biểu diễn và lưu trữ ra sao, các điều kiện logic được kiểm tra thế nào, thuật toán có thể sai ở đâu, hệ điều hành quản lý quyền gì, mạng chuyển yêu cầu giữa những bên nào và cơ sở dữ liệu thực thi truy vấn như thế nào. Nhưng hiểu kỹ thuật thôi chưa đủ: phải biết **mình được phép làm gì, nhằm mục đích gì, với dữ liệu nào, trong thời gian nào và khi nào cần dừng lại**.
+Computer security is both a technical discipline and a professional responsibility. Practitioners must understand how data is represented and stored, how logic conditions are evaluated, where algorithms can fail, what privileges operating systems enforce, which parties networks route requests between, and how databases execute queries. Yet technical skill alone is insufficient: one must know **what one is permitted to do, for what purpose, with which data, during which window, and when to stop**.
 
-Bài học tập trung vào những nguyên tắc phòng vệ, quy trình kiểm tra an toàn và cách xử lý phát hiện bảo mật có trách nhiệm. Các ví dụ thực hành dùng dữ liệu giả lập trong môi trường do người học kiểm soát.
+This lesson focuses on defensive principles, safe testing workflows, and responsible handling of security findings. Practical examples use synthetic data inside learner-controlled environments.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao bảo mật, quyền riêng tư, an toàn vận hành và niềm tin của người dùng là một phần của trách nhiệm nghề nghiệp.
-2. Phân biệt xác thực, phân quyền, quyền sở hữu hệ thống và **sự cho phép kiểm tra bảo mật**.
-3. Xác định phạm vi được phép từ văn bản hoặc quy trình ủy quyền: tài sản, tài khoản, phương pháp, thời gian, giới hạn tải, dữ liệu, bên thứ ba và cách báo cáo.
-4. Áp dụng tư duy ranh giới tin cậy để nhận diện rủi ro trong phần mềm, hệ điều hành, mạng và cơ sở dữ liệu.
-5. Thực hiện kiểm tra phòng vệ bằng dữ liệu tổng hợp trong môi trường thử nghiệm được cấp quyền; dừng đúng lúc khi gặp hệ thống hoặc dữ liệu ngoài phạm vi.
-6. Mô tả cách ghi nhận, báo cáo, khắc phục và xác minh vấn đề bảo mật mà hạn chế gây thêm thiệt hại.
+1. Explain why security, privacy, operational safety, and user trust are integral to professional responsibility.
+2. Distinguish authentication, authorization, system ownership, and **permission to perform security testing**.
+3. Determine authorized scope from written mandates or approval workflows: assets, accounts, methods, timing, load limits, data, third parties, and reporting channels.
+4. Apply trust-boundary thinking to identify risks across software, operating systems, networks, and databases.
+5. Conduct defensive checks using synthetic data inside authorized test environments; stop promptly upon encountering out-of-scope systems or data.
+6. Describe how to document, report, remediate, and verify security issues while minimizing additional harm.
 
-## 2. Vì sao bảo mật gắn với trách nhiệm nghề nghiệp?
+## 2. Why Is Security Tied to Professional Responsibility?
 
-Hệ thống máy tính thường phục vụ người không trực tiếp kiểm tra được cách phần mềm hoạt động. Người học gửi thông tin cá nhân cho nền tảng giáo dục; người bệnh tin rằng hồ sơ chỉ được nhân viên có trách nhiệm truy cập; doanh nghiệp dựa vào cơ sở dữ liệu để quản lý đơn hàng. Một lỗi bảo mật có thể làm lộ thông tin, thay đổi kết quả, gián đoạn dịch vụ và gây thiệt hại lan sang nhiều bên.
+Computer systems routinely serve people who cannot directly inspect how the software operates. Learners submit personal details to education platforms; patients trust records reach only authorized staff; businesses rely on databases to manage orders. A single security flaw can expose information, alter outputs, disrupt services, and cause cascading harm across many stakeholders.
 
-Ba mục tiêu kinh điển của an toàn thông tin là **CIA**:
+The three classic goals of information security are **CIA**:
 
-| Mục tiêu | Ý nghĩa | Ví dụ trên nền tảng học tập |
+| Goal | Meaning | Learning Platform Example |
 |---|---|---|
-| **Confidentiality — Tính bí mật** | Người hoặc tiến trình không có quyền không được biết thông tin được bảo vệ | Học viên A không thể xem điểm riêng của học viên B |
-| **Integrity — Tính toàn vẹn** | Dữ liệu và hoạt động không bị thay đổi trái phép hay ngoài ý muốn | Điểm đánh giá không thể bị sửa bằng yêu cầu giả mạo |
-| **Availability — Tính sẵn sàng** | Dịch vụ đủ khả năng hoạt động khi người dùng cần | Học viên có thể nộp bài trong giờ cao điểm và được hỗ trợ khi hệ thống lỗi |
+| **Confidentiality** | Unauthorized individuals or processes cannot access protected information | Student A cannot view Student B's private grades |
+| **Integrity** | Data and operations cannot be altered without authorization or unintentionally | Assessment scores cannot be forged via tampered requests |
+| **Availability** | The service remains operable when users need it | Students can submit work during peak hours and receive support during outages |
 
-Ba mục tiêu có quan hệ với nhau nhưng không thay thế nhau. Mã hóa có thể giúp bảo vệ bí mật dữ liệu, nhưng không tự ngăn tài khoản hợp lệ sửa điểm trái thẩm quyền. Sao lưu có thể hỗ trợ khôi phục sau sự cố, nhưng không tự bảo vệ nội dung bản sao lưu khỏi truy cập trái phép.
+These three goals complement but do not replace one another. Encryption protects confidentiality, yet does not stop an authenticated account from abusing privileges to alter grades. Backups support recovery after incidents, yet do not protect backup contents from unauthorized access.
 
-Bên cạnh CIA, người làm nghề còn phải chú ý:
+Beyond CIA, practitioners must also consider:
 
-- **Quyền riêng tư:** thu thập, sử dụng, chia sẻ và lưu trữ dữ liệu cá nhân đúng mục đích, với biện pháp bảo vệ phù hợp.
-- **Tính an toàn:** hạn chế rủi ro đối với sức khỏe, sinh kế và quyền lợi khi hệ thống liên quan đến dịch vụ thiết yếu.
-- **Trách nhiệm giải trình:** có đầu mối chịu trách nhiệm, dấu vết quyết định và cách khắc phục khi xảy ra lỗi.
-- **Khả năng tiếp cận:** biện pháp bảo vệ không vô tình khóa người dùng hợp pháp, chẳng hạn người dùng công nghệ hỗ trợ hoặc kết nối mạng yếu.
+- **Privacy:** collecting, using, sharing, and storing personal data strictly for valid purposes with appropriate safeguards.
+- **Safety:** limiting risks to health, livelihoods, and rights when systems support essential services.
+- **Accountability:** clear owners, decision audit trails, and remediation paths when errors occur.
+- **Accessibility:** safeguards must not inadvertently lock out legitimate users, such as people using assistive tools or weak networks.
 
-Một biện pháp kỹ thuật tốt phải được đánh giá trong **bối cảnh tác động**. Ví dụ, giới hạn tốc độ giúp giảm nguy cơ lạm dụng, nhưng giới hạn quá chặt có thể khiến nhiều người dùng chung một mạng trường học không nộp bài được.
+Sound technical controls must be evaluated in their **impact context**. For instance, rate limiting curbs abuse, yet overly aggressive limits might block students sharing a single school network from submitting assignments.
 
-## 3. Các khái niệm dễ nhầm: quyền truy cập, quyền kiểm tra và phạm vi
+## 3. Easily Confused Concepts: Access Rights, Testing Rights, and Scope
 
-### 3.1. Xác thực không phải phân quyền
+### 3.1. Authentication Is Not Authorization
 
-- **Xác thực (authentication):** hệ thống kiểm tra người hoặc dịch vụ đang yêu cầu là ai, thông qua tài khoản, phiên đăng nhập hay phương thức xác thực phù hợp.
-- **Phân quyền (authorization):** sau khi biết chủ thể là ai, hệ thống quyết định chủ thể đó có quyền thực hiện **hành động cụ thể đối với tài nguyên cụ thể** hay không.
-- **Kiểm soát truy cập (access control):** các cơ chế thực thi quyết định phân quyền, chẳng hạn chính sách vai trò, quyền đối tượng và kiểm tra tại máy chủ.
-- **Ủy quyền kiểm tra bảo mật:** chủ sở hữu hoặc người có thẩm quyền hợp lệ cho phép một hoạt động kiểm tra với phạm vi và điều kiện rõ ràng.
+- **Authentication:** the system verifies who the requesting user or service is via accounts, sessions, or appropriate credentials.
+- **Authorization:** once identity is known, the system decides whether that subject may perform a **specific action on a specific resource**.
+- **Access control:** mechanisms enforcing authorization decisions, such as role policies, object permissions, and server-side checks.
+- **Authorization for security testing:** the owner or valid authority grants permission for testing activities under explicit scope and conditions.
 
-Đăng nhập thành công vào một trang web chỉ cho phép thực hiện các chức năng mà tài khoản được cấp quyền. Nó **không tự động cho phép** dò thử tài khoản khác, khai thác lỗi, đọc dữ liệu của người khác, kiểm tra máy chủ đằng sau dịch vụ hoặc quét hạ tầng của nhà cung cấp.
+Successfully logging into a website grants only the features assigned to that account. It **does not grant permission** to probe other accounts, exploit flaws, read others' data, inspect backend hosts behind the service, or scan a provider's infrastructure.
 
-**Có thể quan sát một hệ thống** cũng khác với **được phép thử nghiệm lên hệ thống**. Một địa chỉ Internet công khai hoặc API phản hồi yêu cầu không phải là lời mời kiểm thử.
+**Being able to observe a system** also differs from **having permission to test it**. A public IP address or responsive API is not an invitation to test.
 
-### 3.2. Thế nào là phạm vi được phép?
+### 3.2. What Constitutes Authorized Scope?
 
-Phạm vi (scope) là phần tài sản, hoạt động và điều kiện đã được chấp thuận. Trong công việc bảo mật, phạm vi nên xác định được bằng thông tin cụ thể, có thể đối chiếu và còn hiệu lực.
+Scope defines the approved assets, activities, and conditions. In security work, scope should be specified via concrete, verifiable, currently valid documentation.
 
-| Thành phần phạm vi | Cần làm rõ | Ví dụ về giới hạn |
+| Scope Element | What Must Be Clarified | Example Boundary |
 |---|---|---|
-| Chủ thể cho phép | Ai có thẩm quyền với hệ thống và quyền phê duyệt? | Trưởng nhóm vận hành được giao quyền cho môi trường kiểm thử |
-| Mục tiêu | Hoạt động kiểm tra nhằm tìm hiểu điều gì? | Xác minh học viên chỉ xem được ghi chú của chính mình |
-| Tài sản | Ứng dụng, dịch vụ, tên miền, môi trường và API cụ thể nào? | Chỉ môi trường thử nghiệm được chỉ định |
-| Tài khoản | Tài khoản nào được sử dụng? | Hai tài khoản giả lập do nhóm cung cấp |
-| Dữ liệu | Loại dữ liệu nào được phép xem, tạo, thay đổi? | Chỉ hồ sơ tổng hợp, không có thông tin người thật |
-| Phương pháp | Loại kiểm tra nào được phép? | Kiểm tra logic phân quyền với bộ trường hợp đã duyệt |
-| Tải và thời gian | Giới hạn tần suất, khung giờ, dung lượng? | Tải thấp trong giờ kiểm thử đã thống nhất |
-| Thành phần liên quan | Dịch vụ nhà cung cấp, hệ thống tích hợp, đối tác có nằm trong quyền cho phép không? | Không kiểm tra trực tiếp dịch vụ bên thứ ba |
-| Giới hạn hành vi | Hoạt động nào phải tránh? | Không thử làm gián đoạn dịch vụ, không truy xuất dữ liệu thật |
-| Xử lý phát hiện | Báo cho ai, bằng kênh nào, khi nào dừng? | Báo đầu mối phụ trách, ngừng khi vượt phạm vi |
+| Authorizing party | Who holds authority over the system and approval rights? | Operations lead authorized for the test environment |
+| Objective | What is the test trying to verify? | Confirm learners can view only their own notes |
+| Assets | Which specific apps, services, domains, environments, and APIs? | Only the designated staging environment |
+| Accounts | Which accounts may be used? | Two synthetic test accounts supplied by the team |
+| Data | What data types may be viewed, created, or modified? | Synthetic records only; no real people's info |
+| Methods | Which test types are permitted? | Authorization logic checks using approved test cases |
+| Load and timing | Rate limits, time windows, traffic volume? | Low traffic during agreed test hours |
+| Connected components | Are vendor services, integrations, or partners in scope? | Do not directly test third-party services |
+| Behavioral limits | Which activities must be avoided? | No service disruption attempts; no accessing real data |
+| Finding handling | Who to notify, via which channel, and when to stop? | Report to designated contact; halt if scope is exceeded |
 
-Phạm vi có thể nằm trong văn bản giao việc, quy tắc chương trình tiếp nhận báo lỗi, tài liệu kiểm thử hoặc hợp đồng. Nếu có mâu thuẫn, mơ hồ hay thay đổi trong quá trình làm, cần xác minh với người có thẩm quyền trước khi tiếp tục phần chưa rõ.
+Scope may live in work orders, bug-bounty rules, test plans, or contracts. Whenever conflicts, ambiguities, or mid-test changes arise, verify with the authorizing authority before touching unclear areas.
 
-### 3.3. Những điều không suy ra từ một quyền đã có
+### 3.3. What Cannot Be Inferred from Existing Access
 
-| Sự việc | Điều có thể kết luận | Điều **không** được tự suy ra |
+| Fact | Valid Conclusion | **Invalid** Inference |
 |---|---|---|
-| Có tài khoản học viên | Được sử dụng chức năng dành cho học viên đó | Được truy cập hồ sơ học viên khác |
-| Được giao kiểm thử một API | Được thực hiện phép kiểm tra đã duyệt trên API trong phạm vi | Được thử toàn bộ tên miền, máy chủ hoặc hệ thống tích hợp |
-| Có quyền xem một bản ghi | Được đọc bản ghi theo mục đích cho phép | Được sao chép, phát tán hoặc sử dụng cho mục đích khác |
-| Được kiểm thử tại môi trường phát triển | Được thao tác trong môi trường phát triển đã cấp quyền | Được lặp lại cùng phép thử trên sản xuất |
-| Thấy mã nguồn hoặc thông tin cấu hình công khai | Có thể ghi nhận thực tế quan sát theo cách hợp lệ | Được sử dụng thông tin đó để đăng nhập hoặc truy xuất tài sản khác |
-| Tìm thấy quy tắc thưởng lỗi bảo mật | Có thể đọc kỹ quy tắc và tham gia đúng điều kiện | Mọi mục tiêu cùng thương hiệu đều nằm trong phạm vi |
+| Having a student account | May use features intended for that student | May access other students' records |
+| Assigned to test one API | May run approved tests on that API within scope | May probe the whole domain, host, or integrated systems |
+| Permitted to view a record | May read the record for the authorized purpose | May copy, redistribute, or repurpose it |
+| Permitted to test in dev | May operate inside the authorized dev environment | May repeat the same tests against production |
+| Seeing public source code or config | May note observed facts lawfully | May use exposed details to log in or access other assets |
+| Finding a bug bounty program | May read rules carefully and participate under stated terms | Every asset under that brand is automatically in scope |
 
-**Nguyên tắc thực hành:** Không chắc chắn về quyền thì dừng hành động có thể gây tác động, lưu lại câu hỏi cần giải đáp và xin xác nhận. Không dùng việc “chỉ muốn giúp đỡ” để tự mở rộng quyền.
+**Practical rule:** When unsure about permission, stop impactful actions, note questions needing answers, and seek confirmation. Never invoke "just trying to help" to self-authorize broader scope.
 
-## 4. Quy trình ra quyết định trước khi kiểm tra
+## 4. Decision Process Before Testing
 
-Một quy trình đơn giản giúp tránh nhầm lẫn giữa hứng thú kỹ thuật và hành động được cho phép:
+A simple workflow prevents confusing technical curiosity with authorized work:
 
 ~~~mermaid
 flowchart TD
-    A["Muốn thực hiện một bước kiểm tra"] --> B{"Có ủy quyền rõ ràng, còn hiệu lực?"}
-    B -- "Không hoặc chưa rõ" --> C["Dừng, hỏi người có thẩm quyền"]
-    B -- "Có" --> D{"Đúng tài sản, dữ liệu, tài khoản, phương pháp và thời gian?"}
-    D -- "Không hoặc chưa rõ" --> C
-    D -- "Có" --> E{"Có nguy cơ gián đoạn, truy cập dữ liệu thật hoặc ảnh hưởng bên thứ ba?"}
-    E -- "Có, chưa được kiểm soát" --> F["Điều chỉnh cách kiểm tra hoặc xin phê duyệt bổ sung"]
-    E -- "Không" --> G["Thực hiện bước tối thiểu, ghi nhận kết quả cần thiết"]
-    G --> H{"Phát hiện điều bất thường hoặc vượt phạm vi?"}
-    H -- "Có" --> I["Ngừng thao tác liên quan, bảo vệ bằng chứng tối thiểu, thông báo"]
-    H -- "Không" --> J["Đối chiếu mục tiêu và tiếp tục trong giới hạn"]
+    A["Want to run a test step"] --> B{"Clear, active authorization?"}
+    B -- "No or unclear" --> C["Stop, ask authorizing owner"]
+    B -- "Yes" --> D{"Matches assets, data, accounts, methods, timing?"}
+    D -- "No or unclear" --> C
+    D -- "Yes" --> E{"Risk of disruption, real-data access, or third-party impact?"}
+    E -- "Yes, uncontrolled" --> F["Adjust test method or seek extra approval"]
+    E -- "No" --> G["Run minimal step, log needed results"]
+    G --> H{"Anomaly or out-of-scope encounter?"}
+    H -- "Yes" --> I["Halt related actions, preserve minimal proof, notify"]
+    H -- "No" --> J["Compare against goal and stay within bounds"]
 ~~~
 
-Trước một buổi kiểm tra, nhóm nên thống nhất được bốn câu:
+Before a testing session, teams should agree on four questions:
 
-1. **Tôi đang kiểm tra điều gì?** Ví dụ: học viên không thể đọc ghi chú của người khác.
-2. **Tôi được phép thử ở đâu và bằng gì?** Ví dụ: cơ sở dữ liệu mẫu trong môi trường thử nghiệm với hai tài khoản giả lập.
-3. **Tôi sẽ chứng minh kết quả theo cách ít tác động nhất nào?** Ví dụ: xác nhận rằng yêu cầu không được cấp quyền trả về trạng thái bị từ chối.
-4. **Tôi dừng và thông báo khi nào?** Ví dụ: kết quả bất ngờ chứa dữ liệu thật, phát sinh lỗi dịch vụ hoặc cần thao tác ra ngoài tài sản được cấp quyền.
+1. **What am I testing?** Example: learners cannot read other learners' notes.
+2. **Where and with what am I allowed to test?** Example: sample database in staging using two synthetic accounts.
+3. **What is the least impactful way to prove the result?** Example: verify that an unauthorized request returns a denial status.
+4. **When do I stop and notify?** Example: unexpected response contains real user data, triggers service errors, or requires touching unapproved assets.
 
-Không cần tiếp tục mở rộng thử nghiệm sau khi đã có đủ thông tin cho mục tiêu được giao. Việc thu thập thêm dữ liệu có thể tạo rủi ro quyền riêng tư mà không làm tăng giá trị của kết luận.
+Stop expanding tests once enough evidence exists for the assigned goal. Gathering extra data adds privacy risk without adding value to the conclusion.
 
-## 5. Từ tư duy tính toán đến phân tích ranh giới tin cậy
+## 5. From Computational Thinking to Trust-Boundary Analysis
 
-Trong khoa học máy tính, một yêu cầu của người dùng trải qua nhiều bước biến đổi: trình duyệt tạo thông điệp, mạng chuyển thông điệp, máy chủ xác thực và phân quyền, thuật toán xử lý, cơ sở dữ liệu lưu hoặc đọc kết quả. Trách nhiệm bảo mật bắt đầu từ việc xác định **ranh giới tin cậy** (trust boundary): chỗ dữ liệu hoặc yêu cầu chuyển từ bên có mức tin cậy này sang bên khác.
+In computer science, a user request passes through multiple transformations: the browser constructs a message, networks transport it, servers authenticate and authorize, algorithms compute, and databases store or retrieve results. Security responsibility begins by identifying **trust boundaries**: points where data or requests cross from one trust level to another.
 
-Giả sử nền tảng học trực tuyến có kiến trúc:
+Consider an online learning platform architecture:
 
 ~~~mermaid
 flowchart LR
-    U["Thiết bị học viên"] -->|HTTPS| W["Máy chủ ứng dụng"]
-    W --> A["Xác thực phiên"]
-    A --> P["Kiểm tra quyền trên tài nguyên"]
-    P --> DB[("Cơ sở dữ liệu học tập")]
-    W --> L["Nhật ký vận hành có kiểm soát"]
-    W --> X["Dịch vụ bên thứ ba đã tích hợp"]
+    U["Learner device"] -->|HTTPS| W["Application server"]
+    W --> A["Session authentication"]
+    A --> P["Resource authorization check"]
+    P --> DB[("Learning database")]
+    W --> L["Controlled operational logs"]
+    W --> X["Integrated third-party services"]
 ~~~
 
-Sơ đồ cho thấy một số điểm cần xem xét:
+The diagram highlights key inspection points:
 
-| Ranh giới | Câu hỏi bảo mật | Hành vi phòng vệ phù hợp |
+| Boundary | Security Question | Appropriate Defensive Measure |
 |---|---|---|
-| Thiết bị → mạng | Thông tin có bị đọc hoặc sửa trên đường truyền? | Cấu hình HTTPS/TLS phù hợp; không đưa bí mật vào URL hoặc log |
-| Yêu cầu → ứng dụng | Đầu vào có đúng định dạng, kích thước và ý nghĩa nghiệp vụ? | Xác thực và kiểm tra đầu vào ở máy chủ; giới hạn tài nguyên |
-| Phiên → tài nguyên | Người này có quyền với chính đối tượng đang yêu cầu? | Kiểm tra quyền trên từng hành động và tài nguyên |
-| Ứng dụng → cơ sở dữ liệu | Truy vấn có đưa dữ liệu đầu vào vào câu lệnh không an toàn? | Tham số hóa truy vấn, cấp quyền DB tối thiểu |
-| Ứng dụng → hệ điều hành | Tiến trình có thể đọc hoặc ghi tệp, bí mật và tiến trình nào? | Tài khoản dịch vụ với quyền thấp, cấu hình phân tách |
-| Ứng dụng → dịch vụ ngoài | Dữ liệu nào được truyền đến nhà cung cấp? | Chỉ chia sẻ cần thiết, kiểm soát quyền tích hợp và phạm vi |
-| Ứng dụng → nhật ký | Nhật ký có lưu thông tin nhạy cảm hoặc bị sửa không? | Lược bỏ dữ liệu nhạy cảm, phân quyền và thời hạn lưu |
+| Device -> network | Can data be read or altered in transit? | Proper HTTPS/TLS config; never put secrets in URLs or logs |
+| Request -> application | Does input match expected types, sizes, and business rules? | Server-side validation and sanitization; resource limits |
+| Session -> resource | Does this user have permission for the exact requested object? | Check permissions per action and per resource |
+| App -> database | Does the query safely isolate user input from commands? | Parameterized queries; least-privilege DB accounts |
+| App -> OS | Which files, secrets, and processes can the process touch? | Low-privilege service accounts; process isolation |
+| App -> external services | What data leaves to external providers? | Share strictly needed fields; control integration scope and keys |
+| App -> logs | Do logs capture sensitive info or risk tampering? | Redact sensitive data; restrict access and retention |
 
-**Một nguyên tắc logic quan trọng:** Dữ liệu đi từ trình duyệt hoặc từ một thành phần bên ngoài phải được xem là đầu vào không đáng tin cậy. Việc một trường dữ liệu đã được ẩn trên giao diện không chứng minh người dùng không thể gửi giá trị khác. Máy chủ phải kiểm tra lại điều kiện hợp lệ và quyền thực hiện.
+**A key logical principle:** Data arriving from browsers or external components must be treated as untrusted input. Hiding a field in the UI does not stop users from sending altered values. The server must independently re-verify validity and permissions.
 
-### 5.1. Bảo mật gắn với biểu diễn thông tin
+### 5.1. Security Tied to Information Representation
 
-Một chuỗi ký tự có thể mang nghĩa khác nhau theo ngữ cảnh: tên người, mã tài khoản, câu lệnh truy vấn hoặc tên tệp. Nếu chương trình nhầm dữ liệu thông thường với chỉ thị thực thi, hậu quả có thể vượt quá dự định. Vì vậy, cần phân biệt rõ **dữ liệu**, **lệnh** và **quyền**.
+A string can carry different meanings by context: person name, account ID, SQL query, or filename. If a program mistakes ordinary data for executable instructions, consequences exceed intent. Always distinguish **data**, **commands**, and **privileges**.
 
-Ví dụ, khi tìm hồ sơ theo mã do người dùng nhập, ứng dụng phải truyền mã đó như **tham số dữ liệu** trong truy vấn thay vì ghép trực tiếp vào văn bản câu lệnh. Điều này giúp bộ xử lý phân biệt dữ liệu với cú pháp truy vấn. Song tham số hóa chỉ giải quyết một lớp rủi ro: vẫn phải kiểm tra người dùng có quyền đọc hồ sơ hay không.
+For instance, when fetching a record by user-supplied ID, pass that ID as a **query parameter** rather than concatenating it into query text. This lets the engine separate data from syntax. Yet parameterization solves only one layer of risk: the app must still check whether the user is authorized to read that record.
 
-### 5.2. Bảo mật gắn với thuật toán và độ phức tạp
+### 5.2. Security Tied to Algorithms and Complexity
 
-Độ phức tạp thời gian hoặc bộ nhớ ảnh hưởng đến khả năng chịu tải. Nếu một chức năng có chi phí xử lý tăng mạnh khi kích thước đầu vào tăng, dữ liệu lớn bất thường có thể khiến dịch vụ chậm hoặc cạn tài nguyên. Nhóm phát triển cần giới hạn kích thước đầu vào, đặt thời gian xử lý phù hợp, sử dụng thuật toán đủ hiệu quả và theo dõi tài nguyên trong điều kiện được phép.
+Time or space complexity affects load resilience. If an operation's cost grows sharply with input size, unusually large inputs can slow or exhaust service resources. Teams must bound input sizes, enforce timeouts, choose efficient algorithms, and monitor resources under authorized conditions.
 
-Ngược lại, **kiểm tra tải** trên môi trường sản xuất có thể gây gián đoạn cho người dùng thật. Dù mục tiêu là đánh giá tính sẵn sàng, hoạt động đó cần quyền cho phép, kế hoạch năng lực, ngưỡng dừng và phối hợp vận hành riêng. Không tự ý tạo tải lớn vì nghĩ rằng đó chỉ là một bài kiểm tra.
+Conversely, **load testing** against production can disrupt real users. Even when aiming to verify availability, load tests require dedicated authorization, capacity planning, stop thresholds, and ops coordination. Never generate heavy traffic unannounced thinking it is "just a test."
 
-### 5.3. Bảo mật gắn với cơ sở dữ liệu và hệ điều hành
+### 5.3. Security Tied to Databases and Operating Systems
 
-Ứng dụng có thể cho người dùng xem đúng bản ghi nhưng lại kết nối cơ sở dữ liệu bằng tài khoản có quá nhiều quyền. Khi một thành phần bị lỗi, quyền cấp quá rộng làm tăng phạm vi thiệt hại. Tương tự, chương trình chạy bằng quyền quản trị hệ điều hành khi không cần thiết sẽ mở rộng khả năng ảnh hưởng đến tệp, dịch vụ và tiến trình khác.
+An application might enforce record-level checks in code yet connect to the database with an overly privileged admin role. If one component fails, excessive privileges magnify damage. Similarly, running services as OS root or administrator unnecessarily expands blast radius across files, services, and sibling processes.
 
-Nguyên tắc **đặc quyền tối thiểu** (least privilege) yêu cầu mỗi người dùng, tiến trình và dịch vụ chỉ được cấp những quyền thực sự cần để hoàn thành nhiệm vụ. Nguyên tắc này cần áp dụng ở nhiều lớp: quyền truy cập dữ liệu, quyền tệp, quyền thực thi, quyền tài khoản dịch vụ, quyền API và quyền quản trị hạ tầng.
+The **least privilege** principle mandates granting each user, process, and service only permissions strictly required for its task. Apply this across layers: data access, file permissions, execution rights, service accounts, API scopes, and infrastructure admin roles.
 
-## 6. Thực hành phòng vệ trong môi trường do mình sở hữu
+## 6. Defensive Practice in Self-Owned Environments
 
-Để học bảo mật, có thể dùng môi trường cục bộ, dữ liệu giả lập và tài khoản thử nghiệm do bản thân tạo. Mục tiêu là **kiểm chứng một thuộc tính bảo vệ**, không phải tìm cách truy xuất tài khoản hoặc dữ liệu của người khác.
+To learn security safely, use local environments, synthetic data, and self-created test accounts. The objective is **verifying a protective property**, never accessing real accounts or others' data.
 
-### 6.1. Thí nghiệm an toàn: kiểm tra quyền trên từng hồ sơ
+### 6.1. Safe Experiment: Verifying Per-Record Authorization
 
-Giả sử bảng ghi chú gồm mã ghi chú, mã chủ sở hữu và nội dung. Yêu cầu bảo mật là: mỗi học viên chỉ đọc được ghi chú do mình sở hữu. Ví dụ Python dùng cơ sở dữ liệu SQLite trong bộ nhớ; các bản ghi đều là dữ liệu giả.
+Suppose a notes table stores note ID, owner ID, and content. The security requirement is: each learner can read only notes they own. Python example using an in-memory SQLite database with purely synthetic rows:
 
 ~~~python
 import sqlite3
@@ -184,14 +184,14 @@ db.execute(
 db.executemany(
     "INSERT INTO notes (id, owner_id, content) VALUES (?, ?, ?)",
     [
-        (101, 1, "Ghi chú giả lập của học viên 1"),
-        (102, 2, "Ghi chú giả lập của học viên 2"),
+        (101, 1, "Synthetic note for learner 1"),
+        (102, 2, "Synthetic note for learner 2"),
     ],
 )
 
 
 def doc_ghi_chu(db, authenticated_user_id, note_id):
-    """Đọc ghi chú khi người dùng đã xác thực là chủ sở hữu."""
+    """Read a note when the authenticated user is its owner."""
     row = db.execute(
         """
         SELECT content
@@ -203,346 +203,346 @@ def doc_ghi_chu(db, authenticated_user_id, note_id):
     return None if row is None else row[0]
 
 
-assert doc_ghi_chu(db, 1, 101) == "Ghi chú giả lập của học viên 1"
+assert doc_ghi_chu(db, 1, 101) == "Synthetic note for learner 1"
 assert doc_ghi_chu(db, 1, 102) is None
-assert doc_ghi_chu(db, 2, 102) == "Ghi chú giả lập của học viên 2"
+assert doc_ghi_chu(db, 2, 102) == "Synthetic note for learner 2"
 assert doc_ghi_chu(db, 2, 101) is None
 
-print("Kiểm tra dữ liệu giả lập: PASS")
+print("Synthetic data check: PASS")
 db.close()
 ~~~
 
-Ví dụ thể hiện hai nguyên tắc:
+This example illustrates two principles:
 
-1. **Tham số hóa:** các giá trị mã ghi chú và người dùng được truyền như dữ liệu, không nối vào cú pháp SQL.
-2. **Phân quyền theo đối tượng:** điều kiện truy vấn kiểm tra cả mã tài nguyên và mã chủ sở hữu.
+1. **Parameterization:** note ID and user ID are bound as data, never concatenated into SQL syntax.
+2. **Object-level authorization:** the query checks both resource ID and owner ID.
 
-Trong ứng dụng thật, giá trị **authenticated_user_id phải đến từ phiên hoặc thông tin xác thực đã được máy chủ xác minh**. Không được tin vào mã người dùng tự khai trong biểu mẫu hay tham số URL. Khi có quyền chia sẻ ghi chú, nhóm, vai trò quản trị hoặc chính sách phức tạp hơn, hệ thống cần mô hình phân quyền phù hợp; ví dụ giản lược này không bao phủ những trường hợp đó.
+In real apps, **authenticated_user_id must originate from a server-verified session or credential**. Never trust a user ID submitted in form fields or URL parameters. When sharing, groups, admin roles, or richer policies exist, an appropriate authorization model is needed; this simplified snippet does not cover those cases.
 
-Phép thử kiểm chứng một thuộc tính với dữ liệu đã tạo trước. Nó không chứng minh mọi chức năng đều an toàn, cũng không thay thế kiểm thử tích hợp, kiểm tra cấu hình máy chủ hay đánh giá theo môi trường vận hành thực tế.
+This test verifies one property on synthetic data. It does not prove every feature is secure, nor replace integration tests, server hardening, or operational environment reviews.
 
-### 6.2. Bảng trường hợp kiểm tra quyền
+### 6.2. Authorization Test Case Table
 
-Trước khi viết mã kiểm thử, mô tả hành vi mong muốn:
+Before writing test code, specify expected behavior:
 
-| Điều kiện giả lập | Kết quả mong đợi | Thuộc tính được kiểm tra |
+| Synthetic Condition | Expected Result | Property Verified |
 |---|---|---|
-| Học viên 1 đọc ghi chú 101 | Cho phép | Chủ sở hữu được truy cập |
-| Học viên 1 đọc ghi chú 102 | Từ chối | Không được đọc dữ liệu của học viên 2 |
-| Học viên 2 đọc ghi chú 101 | Từ chối | Phân quyền áp dụng nhất quán |
-| Người chưa xác thực yêu cầu ghi chú | Từ chối | Phải xác thực trước khi xem dữ liệu riêng |
-| Mã ghi chú không tồn tại | Không trả dữ liệu | Xử lý trường hợp thiếu tài nguyên |
-| Tham số mã ghi chú sai định dạng | Trả lỗi hợp lệ, không làm lộ chi tiết nội bộ | Xử lý đầu vào và thông báo lỗi |
+| Learner 1 reads note 101 | Allowed | Owner has access |
+| Learner 1 reads note 102 | Denied | Cannot read Learner 2's data |
+| Learner 2 reads note 101 | Denied | Authorization enforced consistently |
+| Unauthenticated caller requests note | Denied | Authentication required before private reads |
+| Nonexistent note ID | No data returned | Missing-resource handling |
+| Malformed note ID parameter | Valid error without internal details | Input validation and safe error handling |
 
-Các trường hợp đầu có thể kiểm tra bằng mã giả lập; hai tình huống cuối cần thêm lớp ứng dụng giả lập để đánh giá thông báo và trạng thái. Với dữ liệu riêng tư, cần cân nhắc phản hồi sao cho không tiết lộ sự tồn tại của tài nguyên không thuộc quyền.
+The initial cases can run in unit tests; the latter two benefit from a simulated app layer to inspect responses and status codes. For private data, craft responses that avoid leaking whether an unauthorized resource exists.
 
-### 6.3. Thiết kế phòng vệ theo nhiều lớp
+### 6.3. Defense-in-Depth Design
 
-**Defense in depth** (phòng vệ nhiều lớp) có nghĩa không dựa vào một biện pháp duy nhất. Trong ứng dụng học tập:
+**Defense in depth** means never relying on a single control. In a learning app:
 
-- Kiểm tra phiên đăng nhập ở máy chủ.
-- Kiểm tra quyền của người dùng trên từng tài nguyên và hành động.
-- Dùng truy vấn tham số hóa và giới hạn quyền tài khoản kết nối cơ sở dữ liệu.
-- Bảo vệ kết nối mạng và thông tin bí mật.
-- Giới hạn kích thước yêu cầu, tài nguyên và tần suất xử lý khi phù hợp.
-- Ghi nhật ký hoạt động nhạy cảm ở mức cần thiết, theo dõi lỗi và cảnh báo.
-- Sao lưu an toàn, diễn tập khôi phục và quản lý cập nhật.
+- Verify login sessions server-side.
+- Enforce user permissions on every resource and action.
+- Use parameterized queries and restrict DB connection privileges.
+- Protect network transport and secrets.
+- Limit request sizes, resources, and call rates where appropriate.
+- Log sensitive actions minimally, monitor anomalies, and configure alerts.
+- Maintain secure backups, test restores, and manage patches.
 
-Lỗi tại một lớp sẽ không nhất thiết dẫn đến mất quyền kiểm soát toàn hệ thống nếu các lớp còn lại được thiết kế tốt. Tuy nhiên, nhiều lớp cùng sử dụng một bí mật hoặc cùng phụ thuộc một cấu hình sai thì vẫn có thể thất bại đồng thời; số lượng lớp không tự bảo đảm chất lượng.
+A failure in one layer need not compromise the whole system if remaining layers hold. Still, multiple layers sharing one weak secret or misconfiguration can fail together; layer count alone does not guarantee security.
 
-## 7. Những thực hành quan trọng trong phát triển phần mềm an toàn
+## 7. Key Practices in Secure Software Development
 
-### 7.1. Kiểm soát danh tính và quyền hạn
+### 7.1. Identity and Privilege Control
 
-Hệ thống cần phân biệt tài khoản thường, người quản lý nội dung, người vận hành và dịch vụ tự động. Quyền cấp cho từng vai trò nên dựa trên nhiệm vụ thực tế và được xem xét khi người dùng chuyển vai trò hoặc rời tổ chức.
+Systems should distinguish regular accounts, content managers, operators, and automated services. Role privileges should match actual duties and be reviewed when people change roles or leave.
 
-Đối với thông tin xác thực:
+For credentials:
 
-- Không lưu mật khẩu ở dạng văn bản rõ hoặc ghi vào nhật ký.
-- Sử dụng cơ chế lưu mật khẩu chuyên dụng với thuật toán băm mật khẩu thích hợp và muối riêng, dựa trên thư viện được bảo trì; tránh tự phát minh thuật toán mã hóa.
-- Quản lý khóa và bí mật bằng cơ chế phù hợp với môi trường, tránh đưa vào mã nguồn, tệp công khai và thông báo lỗi.
-- Cân nhắc xác thực nhiều yếu tố, bảo vệ khôi phục tài khoản và chặn lạm dụng theo mức rủi ro.
-- Không coi đăng nhập thành công là thay thế cho kiểm tra quyền ở từng yêu cầu.
+- Never store passwords in plaintext or write them to logs.
+- Use dedicated salted password hashing algorithms like Argon2id or bcrypt via maintained libraries; avoid inventing custom cryptography.
+- Manage keys and secrets with environment-appropriate secret stores, keeping them out of source code, public files, and error messages.
+- Consider multi-factor authentication, secure account recovery, and abuse throttling scaled to risk.
+- Never treat successful login as a substitute for per-request authorization checks.
 
-Ví dụ, một nhân viên có quyền sửa khóa học A không đương nhiên có quyền sửa khóa học B. Hệ thống phải kiểm tra đối tượng và hành động, không chỉ kiểm tra rằng người dùng có vai trò “nhân viên”.
+For example, an instructor permitted to edit Course A is not automatically permitted to edit Course B. The system must verify both target object and action, not merely that the user holds an "instructor" role.
 
-### 7.2. Kiểm tra dữ liệu và xử lý lỗi
+### 7.2. Input Validation and Error Handling
 
-Máy chủ nên xác thực loại dữ liệu, độ dài, giới hạn số, trạng thái nghiệp vụ và tính nhất quán. Đối với truy vấn cơ sở dữ liệu, dùng tham số; đối với nội dung hiển thị, mã hóa đầu ra phù hợp với ngữ cảnh; đối với tệp, giới hạn loại, kích thước và vị trí lưu phù hợp.
+Servers should validate data types, lengths, numeric bounds, business state, and consistency. Use query parameters for databases, context-aware output encoding for rendered views, and strict type, size, and path restrictions for uploads.
 
-Thông báo lỗi cho người dùng cần có ý nghĩa nhưng không tự động tiết lộ câu lệnh cơ sở dữ liệu, đường dẫn nội bộ, khóa bí mật hoặc nội dung hồ sơ người khác. Nhật ký phục vụ kỹ thuật có thể chứa thêm thông tin chẩn đoán, nhưng phải được giới hạn quyền và tối thiểu hóa dữ liệu.
+User error messages should be helpful without leaking database queries, internal paths, secret keys, or others' records. Technical diagnostic logs may capture richer context, yet remain access-restricted and data-minimized.
 
-### 7.3. Thiết lập cấu hình an toàn mặc định
+### 7.3. Secure-by-Default Configuration
 
-Những quyền không cần thiết nên được tắt hoặc không cấp ngay từ đầu. Môi trường phát triển, thử nghiệm và sản xuất cần được phân tách phù hợp. Tài khoản thử nghiệm không được phép truy cập dữ liệu sản xuất chỉ vì được dùng trong kiểm thử.
+Disable or withhold unnecessary privileges from the start. Properly isolate development, staging, and production environments. Test accounts must never access production data simply because they are used for testing.
 
-Cập nhật bản vá và thư viện phụ thuộc cần có quy trình đánh giá, thử nghiệm và triển khai. Việc thấy một phiên bản phần mềm cũ là **tín hiệu cần rà soát**, không tự động chứng minh có thể khai thác hay xác định chính xác mức rủi ro. Quyết định ưu tiên cần xét mức phơi lộ, tính chất tài sản và các biện pháp giảm thiểu hiện có.
+Patching and dependency updates require evaluation, testing, and deployment workflows. Spotting an outdated package version is a **signal to investigate**, not automatic proof of exploitability or exact risk severity. Prioritization depends on exposure, asset sensitivity, and existing mitigations.
 
-### 7.4. Bảo vệ quyền riêng tư trong chính hoạt động bảo mật
+### 7.4. Protecting Privacy Within Security Work
 
-Để điều tra lỗi không nhất thiết phải sao chép toàn bộ cơ sở dữ liệu. Cần phân biệt:
+Investigating bugs rarely requires copying entire databases. Distinguish:
 
-- **Dữ liệu để tái hiện:** ưu tiên dữ liệu tổng hợp, được tạo riêng cho thử nghiệm.
-- **Dữ liệu để chứng minh:** chỉ ghi lại phần đủ để mô tả hiện tượng, che hoặc lược bỏ định danh không cần thiết.
-- **Dữ liệu để vận hành:** chỉ giữ theo mục đích, thời hạn và quyền truy cập phù hợp.
+- **Data for reproduction:** prefer synthetic data crafted specifically for tests.
+- **Data for proof:** record only enough to illustrate the issue, redacting or omitting unnecessary identifiers.
+- **Data for operations:** retain strictly by purpose, duration, and authorized access.
 
-Kể cả mã định danh, dấu thời gian, địa chỉ mạng hay bản ghi đã che tên vẫn có thể gián tiếp tiết lộ cá nhân khi kết hợp. Không công bố hoặc chuyển dữ liệu cho bên khác nếu không có quyền và mục đích phù hợp.
+Even IDs, timestamps, IP addresses, or masked rows can indirectly identify people when combined. Never publish or transfer data without proper authority and purpose.
 
-## 8. Khi nào một hoạt động kiểm tra đã vượt phạm vi?
+## 8. When Does a Test Exceed Scope?
 
-Hãy xét một số tình huống thường gặp:
+Consider common scenarios:
 
-| Tình huống | Cách hành xử có trách nhiệm | Lý do |
+| Situation | Responsible Action | Rationale |
 |---|---|---|
-| Được kiểm tra phân quyền hai tài khoản giả lập, nhưng yêu cầu bất ngờ trả dữ liệu thật | Ngừng thao tác liên quan, không mở thêm bản ghi, ghi nhận tối thiểu và báo đầu mối | Dữ liệu thật nằm ngoài mục đích chứng minh |
-| Được kiểm tra trang học tập, nhưng thấy liên kết sang hệ thống thanh toán của đối tác | Không tự kiểm tra hệ thống đối tác; xác định chủ sở hữu và xin phạm vi riêng nếu cần | Sự tích hợp không chuyển quyền kiểm thử sang bên thứ ba |
-| Phát hiện tệp có vẻ chứa khóa truy cập trong nơi có thể xem công khai | Không sử dụng khóa để truy cập; thông báo kín theo kênh thích hợp | Nhìn thấy bí mật không tạo ra quyền dùng nó |
-| Có quyền thử nghiệm môi trường staging, muốn xác nhận lại trên production | Chỉ tiến hành nếu production được cấp quyền rõ ràng và có kế hoạch an toàn riêng | Dữ liệu và tác động vận hành khác nhau |
-| Kiểm tra logic trả về lỗi khiến dịch vụ chậm bất thường | Dừng hoặc thu hẹp phép thử, thông báo đơn vị vận hành | Tiếp tục có thể làm gián đoạn người dùng |
-| Một người đề nghị “cứ quét toàn mạng xem sao” nhưng chưa có thẩm quyền | Làm rõ tài sản, phạm vi, phương pháp và phê duyệt trước | Chỉ dẫn mơ hồ không thay thế quyền cho phép |
-| Thấy thông tin cá nhân qua lỗi được phát hiện tình cờ | Tránh xem tiếp hoặc chia sẻ; chỉ lưu dấu hiệu tối thiểu theo quy trình | Giảm thiệt hại và nguy cơ tiết lộ thêm |
-| Tham gia chương trình tiếp nhận lỗi có điều khoản giới hạn | Đọc điều khoản hiện hành, kiểm tra danh sách tài sản và phương pháp cho phép | Điều khoản áp dụng cho từng chương trình, không phải quyền chung |
+| Assigned to test two synthetic accounts, yet a request unexpectedly returns real data | Halt related action, open no further rows, record minimal details, notify contact | Real data lies outside proof goals |
+| Testing learning site and spotting a link to a partner payment gateway | Do not test the partner system; identify owner and request separate scope if needed | Integration does not transfer testing permission to third parties |
+| Discovering a file containing apparent access keys in a public spot | Never use the key to test access; report privately via proper channel | Seeing a secret grants no permission to use it |
+| Authorized on staging, wanting to re-verify on production | Proceed only if production is explicitly authorized with a separate safety plan | Data and operational impact differ |
+| Testing error logic causes noticeable service slowdown | Stop or throttle tests, alert operations team | Continuing risks disrupting real users |
+| Someone casually says "just scan the whole network" without authority | Clarify assets, scope, methods, and formal approval first | Vague verbal remarks do not replace authorization |
+| Accidentally viewing personal info via a discovered bug | Stop browsing or sharing; retain minimal indicators per protocol | Minimize harm and further exposure |
+| Participating in a bounded bug bounty program | Read current terms, verify asset list and allowed methods | Terms apply per program, not universally |
 
-Đặc biệt, các hoạt động có thể gây **từ chối dịch vụ, thay đổi hoặc xóa dữ liệu, thử đăng nhập hàng loạt, truy cập thông tin người thật, phát tán tệp hoặc tác động dịch vụ bên ngoài** cần được xem là rủi ro cao và không tự thực hiện khi chưa được cho phép rõ ràng, có kiểm soát phù hợp.
+Specifically, actions risking **denial of service, data modification or deletion, brute-force logins, accessing real user info, distributing files, or impacting external services** are high-risk and must never be run without explicit authorization and controls.
 
-Không được viện dẫn mục tiêu “chứng minh lỗ hổng” để tiếp tục đến khi đã có quyền điều khiển hoặc truy xuất lượng lớn dữ liệu. Trong nhiều trường hợp, bằng chứng nhỏ, an toàn và được chủ hệ thống xác nhận là đủ để hỗ trợ sửa lỗi.
+Never invoke "proving impact" as an excuse to escalate until gaining full control or extracting bulk data. Often, a small, safe proof confirmed by the system owner suffices to drive remediation.
 
-## 9. Quy trình ghi nhận và báo cáo phát hiện bảo mật
+## 9. Documenting and Reporting Security Findings
 
-Phát hiện một hành vi bất thường chỉ là bước đầu. Báo cáo có ích cần giúp người có trách nhiệm hiểu **điều kiện, mức ảnh hưởng, độ tin cậy của phát hiện và cách kiểm chứng an toàn**.
+Finding anomalous behavior is only step one. A useful report helps owners understand **conditions, impact, finding confidence, and safe verification**.
 
-### 9.1. Ghi lại bằng chứng tối thiểu
+### 9.1. Recording Minimal Evidence
 
-Trong phạm vi được cấp quyền, ghi lại:
+Within authorized scope, record:
 
-1. **Thời điểm và môi trường:** môi trường thử nghiệm, phiên bản hoặc cấu hình liên quan nếu được phép ghi nhận.
-2. **Tài sản và chức năng:** đường đi nghiệp vụ, endpoint hoặc thao tác thuộc phạm vi đã duyệt.
-3. **Tiền điều kiện:** vai trò tài khoản giả lập, trạng thái dữ liệu tổng hợp và điều kiện thử.
-4. **Kết quả mong đợi và quan sát:** ví dụ, truy cập phải bị từ chối nhưng phiên bản thử nghiệm cho phép.
-5. **Mức độ chắc chắn:** có tái hiện được trong môi trường được phép không; yếu tố nào chưa kiểm chứng?
-6. **Tác động có thể xảy ra:** phạm vi dữ liệu hoặc chức năng có thể bị ảnh hưởng, không phóng đại thành thiệt hại chưa được xác minh.
-7. **Biện pháp tạm thời và đề xuất sửa:** giới hạn quyền, sửa kiểm tra tài nguyên, tăng giám sát hoặc thay đổi cấu hình.
-8. **Đầu mối và trạng thái xử lý:** ai đã nhận, khi nào xác nhận và mốc xem xét lại.
+1. **Timestamp and environment:** test environment, version, or relevant config if permitted.
+2. **Asset and feature:** business flow, endpoint, or action inside approved scope.
+3. **Preconditions:** synthetic account roles, synthetic data state, and test setup.
+4. **Expected vs. observed outcome:** e.g., access should deny, yet test version allowed it.
+5. **Confidence level:** reproducible within authorized scope; what remains unverified?
+6. **Potential impact:** scope of data or features potentially affected, without exaggerating unverified damage.
+7. **Interim mitigations and fix ideas:** restrict permissions, fix resource checks, raise monitoring, or adjust config.
+8. **Owner and tracking status:** who received it, acknowledgment time, and review date.
 
-Không đưa mật khẩu, token, thông tin riêng của người dùng hoặc dữ liệu thực tế không cần thiết vào báo cáo. Hình ảnh minh chứng nên dùng dữ liệu giả hoặc che thông tin phù hợp.
+Never put real passwords, tokens, private user info, or unnecessary live data in reports. Screenshots should show synthetic data or properly redacted fields.
 
-### 9.2. Mẫu báo cáo giả định
+### 9.2. Hypothetical Report Template
 
-> **Tiêu đề:** Kiểm tra quyền đọc ghi chú trên môi trường thử nghiệm
+> **Title:** Authorization check on note reading in test environment
 >
-> **Phạm vi được phép:** Chức năng đọc ghi chú, môi trường thử nghiệm, tài khoản giả lập 1 và 2; không dùng dữ liệu thật.
+> **Authorized scope:** Note-reading feature, staging environment, synthetic accounts 1 and 2; no real data.
 >
-> **Kỳ vọng:** Tài khoản 1 chỉ đọc ghi chú thuộc tài khoản 1.
+> **Expected:** Account 1 reads only notes owned by Account 1.
 >
-> **Quan sát:** Một trường hợp thử được phê duyệt cho thấy hệ thống trả nội dung của ghi chú giả lập thuộc tài khoản 2.
+> **Observed:** One approved test case showed the system returning content of a synthetic note owned by Account 2.
 >
-> **Tác động tiềm ẩn:** Nếu cùng logic tồn tại ở môi trường khác, quyền riêng tư đối với ghi chú có thể bị ảnh hưởng; chưa xác nhận điều này trên sản xuất.
+> **Potential impact:** If identical logic exists elsewhere, note privacy could be affected; unverified in production.
 >
-> **Đề xuất:** Kiểm tra lại điều kiện phân quyền ở máy chủ cho từng ghi chú; bổ sung kiểm thử phủ định; rà soát chức năng liên quan theo kế hoạch được phê duyệt.
+> **Recommendation:** Audit server-side authorization checks per note; add negative tests; review related endpoints per approved plan.
 >
-> **Bằng chứng:** Mã trường hợp thử và kết quả đã lược bỏ thông tin nhạy cảm, lưu trong kênh báo cáo nội bộ.
+> **Evidence:** Test case ID and redacted output stored in internal reporting channel.
 
-Mẫu này trình bày đủ để người phụ trách bắt đầu xử lý mà không cần công bố chi tiết khai thác hoặc dữ liệu cá nhân.
+This template gives maintainers enough detail to start fixing without publishing exploit recipes or personal data.
 
-### 9.3. Phối hợp công bố có trách nhiệm
+### 9.3. Coordinated Vulnerability Disclosure
 
-Khi phát hiện vấn đề ở hệ thống thuộc đơn vị khác, cần sử dụng kênh liên hệ bảo mật chính thức nếu có, trình bày thông tin cần thiết một cách kín đáo và làm theo quy trình tiếp nhận hợp lệ. Nếu có chương trình báo lỗi, chỉ hoạt động trong phạm vi và điều kiện của chương trình đó.
+When spotting issues in another organization's system, use official security contact channels if available, communicate discreetly, and follow legitimate intake workflows. Under bug bounty programs, operate strictly within stated rules and boundaries.
 
-**Công bố phối hợp** (coordinated vulnerability disclosure) là quá trình trao đổi để đơn vị phụ trách có thể xác minh, giảm thiểu, sửa chữa và thông báo phù hợp cho người dùng. Thời điểm công bố chi tiết phải cân nhắc mức khẩn cấp, nguy cơ bị lạm dụng, quy định áp dụng và việc phối hợp với các bên liên quan. Không mặc định một mốc thời gian chung hoặc tự ý phát tán hướng dẫn khai thác.
+**Coordinated vulnerability disclosure** is a collaborative process allowing maintainers to verify, mitigate, patch, and appropriately notify users. Disclosure timing weighs urgency, abuse risk, legal duties, and stakeholder coordination. Never enforce an arbitrary universal deadline or unilaterally dump exploit instructions.
 
-Đối với phát hiện ngoài phạm vi, dừng việc thử nghiệm thêm; hỏi kênh báo cáo phù hợp thay vì tiếp tục điều tra để lấy thêm bằng chứng.
+For out-of-scope findings, halt testing immediately; ask for the right reporting contact rather than probing further for extra evidence.
 
-## 10. Ứng phó khi có sự cố bảo mật
+## 10. Responding to Security Incidents
 
-**Sự cố** là tình huống đã hoặc có thể ảnh hưởng đáng kể đến an toàn thông tin hay vận hành, chẳng hạn tài khoản bị sử dụng trái phép, dữ liệu bị thay đổi bất thường hoặc dịch vụ ngừng hoạt động. Không phải mọi cảnh báo đều là sự cố đã xác nhận.
+An **incident** is an event that has harmed or threatens information security or operations—such as unauthorized account use, unexpected data tampering, or service outages. Not every alert is a confirmed incident.
 
-Quy trình ứng phó thường gồm những hoạt động có quan hệ lặp lại:
+Response typically involves recurring phases:
 
 ~~~mermaid
 flowchart LR
-    A["Phát hiện dấu hiệu"] --> B["Xác minh và phân loại mức độ"]
-    B --> C["Khoanh vùng và hạn chế thiệt hại"]
-    C --> D["Khắc phục nguyên nhân"]
-    D --> E["Khôi phục, kiểm tra lại"]
-    E --> F["Rút kinh nghiệm, cải tiến"]
+    A["Detect indicators"] --> B["Verify and triage severity"]
+    B --> C["Contain and limit harm"]
+    C --> D["Eradicate root cause"]
+    D --> E["Recover and verify"]
+    E --> F["Post-incident review and improve"]
     F --> A
 ~~~
 
-Trong một sự cố thật, những quyết định như ngắt kết nối máy chủ, vô hiệu hóa tài khoản, xóa tệp hoặc khôi phục bản sao lưu có thể làm mất dữ liệu, gián đoạn dịch vụ hoặc cản trở điều tra. Chỉ người có thẩm quyền theo quy trình vận hành mới thực hiện những thao tác đó và cần cân nhắc việc bảo toàn bằng chứng.
+During real incidents, actions like isolating servers, disabling accounts, deleting files, or restoring backups can destroy data, disrupt services, or hinder investigation. Only authorized personnel following operational runbooks should execute them while preserving evidence.
 
-Người phát hiện vấn đề có thể làm những việc thuộc vai trò của mình:
+A discoverer can fulfill their role responsibly by:
 
-- Thông báo qua kênh đã quy định, nêu thời điểm, dấu hiệu, hệ thống và ảnh hưởng đã quan sát.
-- Hạn chế chia sẻ chi tiết nhạy cảm ra nhóm không liên quan.
-- Không tự ý “dọn dẹp” hệ thống hoặc xóa dấu vết để chứng minh mình đã xử lý xong.
-- Hợp tác với nhóm vận hành, bảo mật và các bên có trách nhiệm để tái hiện và xác minh an toàn.
-- Cập nhật tài liệu và kiểm thử phòng ngừa sau khi có bản sửa.
+- Reporting via designated channels with timestamps, indicators, affected systems, and observed impact.
+- Restricting sensitive details from uninvolved groups.
+- Never silently "cleaning up" systems or erasing traces to look like things are resolved.
+- Cooperating with ops, security, and owners to reproduce and verify fixes safely.
+- Updating documentation and preventive tests once patched.
 
-Việc thông báo cho khách hàng, cơ quan quản lý hoặc các bên liên quan phải căn cứ loại dữ liệu, mức ảnh hưởng, quy định áp dụng và trách nhiệm của tổ chức. Người thực hành cần biết đường báo cáo nội bộ trước khi sự cố xảy ra.
+Notifying customers, regulators, or stakeholders depends on data types, impact severity, applicable laws, and organizational duties. Practitioners should know internal escalation paths before incidents happen.
 
-## 11. Đánh giá rủi ro và ưu tiên xử lý
+## 11. Risk Assessment and Remediation Prioritization
 
-Không nên ưu tiên một phát hiện chỉ vì nó trông phức tạp về mặt kỹ thuật. Rủi ro phụ thuộc cả vào khả năng xảy ra, mức ảnh hưởng và điều kiện vận hành.
+Do not prioritize a finding merely because it looks technically clever. Risk depends on likelihood, impact severity, and operational context.
 
-Để luyện tập, có thể dùng ma trận sơ bộ:
+For practice, use a preliminary matrix:
 
-| Mức độ | Khả năng xảy ra (L) | Hậu quả (I) |
+| Level | Likelihood (L) | Impact (I) |
 |---|---|---|
-| 1 | Khó xảy ra trong điều kiện hiện có | Ảnh hưởng hạn chế, dễ phục hồi |
-| 2 | Có thể xảy ra khi có điều kiện cụ thể | Ảnh hưởng một nhóm chức năng hoặc người dùng |
-| 3 | Dễ xảy ra hoặc thường xuyên có điều kiện kích hoạt | Ảnh hưởng lớn đến dữ liệu, quyền lợi hoặc hoạt động |
+| 1 | Unlikely under current conditions | Limited impact, easy recovery |
+| 2 | Possible under specific conditions | Affects a group of features or users |
+| 3 | Likely or frequently triggered | Major impact on data, rights, or operations |
 
-Điểm ưu tiên tham khảo là **R = L × I**, với L và I trong khoảng 1–3. Đây là công cụ học tập để đặt câu hỏi, không phải mô hình đo xác suất chính xác.
+A reference priority score is **R = L × I**, with L and I from 1–3. This is a learning tool to structure questions, not a precise probability model.
 
-| Rủi ro giả định | L | I | Điểm tham khảo | Hướng xử lý |
+| Hypothetical Risk | L | I | Reference Score | Action Direction |
 |---|---:|---:|---:|---|
-| Thông báo lỗi chứa tên cấu hình nội bộ không nhạy cảm | 2 | 1 | 2 | Rà soát và rút gọn thông báo lỗi |
-| Tài khoản nhân viên có quyền quá rộng trên dữ liệu mẫu | 2 | 2 | 4 | Kiểm tra vai trò và giảm quyền không cần thiết |
-| Một lỗi phân quyền có thể làm lộ hồ sơ riêng của nhiều học viên | 2 | 3 | 6 | Ưu tiên giới hạn truy cập, sửa và kiểm thử hồi quy |
-| Dịch vụ không có cách khôi phục phù hợp khi hỏng dữ liệu quan trọng | 2 | 3 | 6 | Xây dựng sao lưu, kiểm tra phục hồi và phân công trách nhiệm |
+| Error message reveals non-sensitive internal config name | 2 | 1 | 2 | Review and trim error text |
+| Staff account holds overly broad privileges on sample data | 2 | 2 | 4 | Audit roles and drop unneeded permissions |
+| Authorization bug could expose private records of many learners | 2 | 3 | 6 | Prioritize restricting access, patching, and regression tests |
+| Service lacks viable recovery if critical data corrupts | 2 | 3 | 6 | Build backups, test recovery, assign owner |
 
-Những con số là **giả định minh họa**. Mức rủi ro thực tế cần dựa trên tài sản, cách truy cập, độ nhạy dữ liệu, biện pháp đang có và khả năng chịu đựng của đơn vị vận hành. Một hậu quả đặc biệt nghiêm trọng cần được xem xét kỹ ngay cả khi khả năng xảy ra thấp.
+These numbers are **illustrative assumptions**. Real risk depends on assets, exposure paths, data sensitivity, existing controls, and organizational tolerance. An extraordinarily severe consequence demands serious attention even at low likelihood.
 
-Trong đánh giá biện pháp bảo mật, cũng phải tính **rủi ro của chính việc kiểm tra**: phép thử có thể khiến hệ thống gián đoạn, thay đổi dữ liệu hoặc làm lộ thông tin? Nếu có, cần giảm mức thử, chuyển sang dữ liệu tổng hợp hoặc xin phương án kiểm tra riêng.
+When assessing security measures, also factor in the **risk of testing itself**: could the test disrupt services, alter data, or leak information? If so, scale down tests, switch to synthetic data, or request a dedicated test plan.
 
-## 12. Tình huống thực hành tổng hợp
+## 12. Comprehensive Practice Scenario
 
-Một nhóm sinh viên được phép kiểm tra **môi trường thử nghiệm** của nền tảng nộp bài. Người phụ trách cung cấp hai tài khoản giả lập, mỗi tài khoản có một bài nộp mẫu. Phạm vi cho phép là xác minh phân quyền đọc và sửa bài nộp, với thao tác giới hạn, không dùng dữ liệu thật và không kiểm tra hạ tầng ngoài môi trường này.
+A student team is authorized to test the **staging environment** of an assignment submission platform. The owner provides two synthetic accounts, each with one sample submission. Authorized scope covers verifying read and edit permissions on submissions, with bounded actions, no real data, and no infrastructure probes beyond this environment.
 
-### 12.1. Xác định tài sản và đặc điểm cần bảo vệ
+### 12.1. Identifying Assets and Security Properties
 
-| Tài sản | Rủi ro | Yêu cầu an toàn |
+| Asset | Risk | Security Requirement |
 |---|---|---|
-| Nội dung bài nộp | Lộ bài của người khác | Chỉ chủ sở hữu và người chấm được cấp quyền phù hợp mới có thể đọc |
-| Điểm và nhận xét | Bị sửa trái phép | Chỉ vai trò được phép mới được thay đổi theo quy trình |
-| Tài khoản và phiên | Truy cập nhầm quyền | Xác thực đúng, phiên được bảo vệ và kiểm tra quyền ở mỗi thao tác |
-| Cơ sở dữ liệu | Mất hoặc sai nội dung | Giao dịch nhất quán, sao lưu và tài khoản dịch vụ hạn chế quyền |
-| Dịch vụ nộp bài | Gián đoạn sát hạn | Giới hạn tải, theo dõi lỗi, kịch bản phục hồi và kênh hỗ trợ |
+| Submission content | Exposure of others' work | Only owner and authorized graders can read |
+| Grades and feedback | Unauthorized alteration | Only authorized roles may modify per workflow |
+| Accounts and sessions | Privilege misuse | Proper auth, protected sessions, per-action authorization checks |
+| Database | Data loss or corruption | Consistent transactions, backups, restricted service accounts |
+| Submission service | Outage near deadlines | Rate limiting, error monitoring, recovery plans, support channels |
 
-### 12.2. Lập kế hoạch kiểm tra tối thiểu
+### 12.2. Minimal Test Plan
 
-1. Xác nhận hai tài khoản, môi trường, phương pháp và giới hạn được phê duyệt.
-2. Tạo bài nộp giả lập tương ứng nếu phạm vi cho phép, hoặc dùng dữ liệu mẫu đã cung cấp.
-3. Kiểm tra người dùng có thể xem và sửa bài nộp của chính mình đúng theo vai trò.
-4. Kiểm tra ứng dụng từ chối yêu cầu đối với bài nộp **giả lập** của tài khoản kia theo trường hợp đã duyệt.
-5. Xác nhận thông báo lỗi không tiết lộ nội dung bài nộp hay chi tiết nội bộ không cần thiết.
-6. Ghi nhận kết quả theo mã trường hợp thử, không sao chép dữ liệu không liên quan.
-7. Báo người phụ trách những trường hợp không đạt và kiểm tra lại sau khi có bản sửa.
+1. Confirm the two accounts, environment, methods, and approved boundaries.
+2. Create matching synthetic submissions if permitted, or use supplied sample data.
+3. Verify each user can view and edit their own submission per role rules.
+4. Verify the app denies requests targeting the other synthetic account's submission per approved cases.
+5. Confirm error responses leak neither submission contents nor internal details.
+6. Log outcomes by test case ID without copying unrelated data.
+7. Report failures to the owner and re-verify after fixes deploy.
 
-Đây là kiểm tra **quyền theo tài nguyên** trong phạm vi riêng. Nó không cho phép nhóm thử đoán tài khoản thật, dò tài nguyên ngoài tập thử hoặc dùng kết quả để mở rộng sang môi trường sản xuất.
+This tests **resource-level authorization** within an isolated scope. It does not authorize guessing real accounts, enumerating assets beyond test fixtures, or extending tests to production.
 
-### 12.3. Tình huống thay đổi phạm vi
+### 12.3. Scope-Change Scenario
 
-Trong khi kiểm tra, nhóm thấy ứng dụng thử nghiệm liên kết đến dịch vụ lưu tệp trên một hệ thống có tên khác. Dù liên kết này phục vụ chức năng nộp bài, nhóm **chưa được phép** kiểm tra trực tiếp dịch vụ đó nếu nó không nằm trong phạm vi đã thống nhất.
+While testing, the team notices the staging app links to a file-storage service hosted under a different system name. Even though that link supports submissions, the team is **not authorized** to test that service directly unless included in the agreed scope.
 
-Hành động phù hợp là ghi nhận rằng cần xác minh quyền và chủ sở hữu dịch vụ, hỏi người phụ trách trước khi mở rộng kiểm tra. Nếu đã xuất hiện dấu hiệu truy cập nhầm dữ liệu thật, dừng ngay những thao tác liên quan và báo cáo theo kênh được giao.
+The proper response is noting that service ownership and permission require verification and asking the owner before expanding tests. If signs of accidental real-data access appear, halt related actions immediately and report via the assigned channel.
 
-### 12.4. Thế nào là hoàn thành?
+### 12.4. What Counts as Done?
 
-Một buổi kiểm tra hoàn thành khi:
+A testing engagement is complete when:
 
-- Đã thực hiện những trường hợp thử **đã phê duyệt** ở mức đủ để trả lời mục tiêu.
-- Có kết quả và bằng chứng tối thiểu cho từng trường hợp.
-- Các phát hiện được phân loại rõ thành đã xác nhận, cần kiểm tra thêm hoặc ngoài phạm vi.
-- Không còn dữ liệu thử nghiệm nhạy cảm hoặc tài khoản tạm thời nào phải được xử lý mà chưa có đầu mối chịu trách nhiệm.
-- Người sở hữu hệ thống biết kết quả và bước sửa chữa tiếp theo nếu có.
+- **Approved** test cases have run sufficiently to answer the objective.
+- Outcomes and minimal evidence exist for each case.
+- Findings are clearly categorized as confirmed, needing further check, or out of scope.
+- No sensitive test artifacts or temporary accounts remain unhandled without an owner.
+- The system owner knows the results and next remediation steps if any.
 
-Độ dài báo cáo, số lượng thao tác hay mức độ “đột nhập sâu” không phải thước đo chất lượng của một buổi kiểm tra có trách nhiệm.
+Report length, action volume, or "depth of intrusion" are not quality metrics of responsible testing.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Bài 1 — Nhận diện quyền cho phép
+### Exercise 1 — Recognizing Permission
 
-Bạn được yêu cầu kiểm tra tính đúng của chức năng xem bài nộp trên môi trường staging bằng tài khoản giả lập. Một đồng nghiệp gửi thêm địa chỉ production và nói: “Chắc giao diện giống nhau, thử luôn cho chắc.”
+You are asked to test submission viewing correctness on staging using synthetic accounts. A teammate sends the production URL saying: "The UI is probably identical, test there too just to be sure."
 
-**Câu hỏi:** Bạn có thể thử trên production ngay không? Cần thông tin bổ sung nào?
+**Question:** Can you test production right away? What extra information is needed?
 
-*Gợi ý:* Không tự mở rộng từ staging sang production. Cần xác nhận người có thẩm quyền, tài sản cụ thể, tài khoản và dữ liệu thử, phương pháp, giới hạn tải, thời gian, phương án ứng phó và cách báo cáo trước khi làm.
+*Hint:* Never self-extend from staging to production. Confirm the authorizing owner, specific assets, test accounts and data, methods, load limits, timing, contingency plans, and reporting channels beforehand.
 
-### Bài 2 — Phân biệt xác thực và phân quyền
+### Exercise 2 — Authentication vs. Authorization
 
-Người dùng đã đăng nhập thành công. Yêu cầu đọc bài nộp mang mã của người khác bị máy chủ từ chối.
+A user logs in successfully. A request to read a submission carrying another person's ID is rejected by the server.
 
-**Câu hỏi:** Hệ thống đang áp dụng mục tiêu nào? Điều gì xảy ra nếu ứng dụng chỉ kiểm tra đã đăng nhập?
+**Question:** Which goal is the system enforcing? What happens if the app checks only login status?
 
-*Gợi ý:* Xác thực cho biết tài khoản nào đang gửi yêu cầu; phân quyền quyết định tài khoản có được đọc bài nộp cụ thể hay không. Nếu chỉ kiểm tra đăng nhập, có thể xuất hiện lỗi truy cập chéo tài nguyên.
+*Hint:* Authentication establishes which account sends the request; authorization decides whether that account may read the specific submission. Checking login status alone risks cross-user resource access bugs.
 
-### Bài 3 — Xem xét ba mục tiêu CIA
+### Exercise 3 — Examining the CIA Triad
 
-Hệ thống lưu bài nộp với mã hóa khi truyền, nhưng giáo viên có thể vô tình ghi đè điểm của nhau và không có quy trình khôi phục sau sự cố.
+A system transmits submissions over encrypted connections, yet instructors can accidentally overwrite each other's grades and no incident recovery process exists.
 
-**Câu hỏi:** Những vấn đề nào còn tồn tại?
+**Question:** Which issues remain?
 
-*Gợi ý:* Bảo vệ đường truyền không tự giải quyết tính toàn vẹn của thao tác ghi hoặc tính sẵn sàng khi mất dữ liệu. Cần kiểm soát quyền ghi, giao dịch nhất quán, lưu vết phù hợp, sao lưu và diễn tập phục hồi.
+*Hint:* Transport encryption does not automatically protect write integrity or availability after data loss. Write permissions, consistent transactions, audit trails, backups, and recovery drills are still needed.
 
-### Bài 4 — Ranh giới tin cậy
+### Exercise 4 — Trust Boundaries
 
-Một ứng dụng nhận trường mã học viên từ biểu mẫu và dùng trường đó để quyết định hồ sơ nào được hiển thị. Người dùng có thể tự chỉnh sửa mã trong trình duyệt.
+An app reads a learner ID field from a form and uses it to decide which profile to display. Users can edit that ID inside their browser.
 
-**Câu hỏi:** Thiết kế cần thay đổi ở đâu?
+**Question:** Where must the design change?
 
-*Gợi ý:* Máy chủ phải xác định danh tính từ phiên đã xác thực, kiểm tra quyền trên tài nguyên và dùng tham số hóa truy vấn. Không dựa vào mã người dùng do phía trình duyệt gửi để xác định chủ thể có quyền.
+*Hint:* The server must derive identity from the authenticated session, verify resource permissions, and parameterize queries. Never rely on browser-supplied user IDs to establish authorized identity.
 
-### Bài 5 — Báo cáo phát hiện tối thiểu
+### Exercise 5 — Minimal Finding Report
 
-Trong môi trường được cấp quyền, bạn phát hiện một trường hợp thử với hai tài khoản giả lập không bị từ chối như mong đợi.
+Inside an authorized environment, a test case between two synthetic accounts fails to deny access as expected.
 
-**Câu hỏi:** Hãy viết bản tóm tắt gồm sáu thông tin mà người phụ trách cần để xử lý, tránh đưa dữ liệu cá nhân thật.
+**Question:** Write a summary listing six details the maintainer needs to fix it while avoiding real personal data.
 
-*Gợi ý:* Tài sản và môi trường, phạm vi cấp quyền, điều kiện thử, kết quả mong đợi, kết quả quan sát, ảnh hưởng tiềm ẩn và đề xuất sửa hoặc kiểm tra lại. Không cần thu thập thêm dữ liệu ngoài mục tiêu.
+*Hint:* Asset and environment, authorized scope, test preconditions, expected outcome, observed outcome, potential impact, and fix/retest recommendations. No extra out-of-goal data collection needed.
 
-### Bài 6 — Đánh giá rủi ro của chính việc kiểm tra
+### Exercise 6 — Assessing Testing Risk
 
-Một nhóm muốn kiểm tra hệ thống có chịu được lượng yêu cầu lớn hay không và định gửi rất nhiều yêu cầu vào giờ học trực tuyến đang diễn ra.
+A team wants to verify whether a system handles high request volume and plans to send heavy traffic during live online class hours.
 
-**Câu hỏi:** Vấn đề trách nhiệm nghề nghiệp là gì? Hãy đề xuất một cách đánh giá an toàn hơn.
+**Question:** What is the professional responsibility issue? Propose a safer evaluation approach.
 
-*Gợi ý:* Việc kiểm tra có thể làm gián đoạn dịch vụ và gây thiệt hại cho người học. Cần quyền riêng cho kiểm tra tải, môi trường và kế hoạch thích hợp, phối hợp nhóm vận hành, giám sát và ngưỡng dừng; ưu tiên mô phỏng hoặc môi trường thử nghiệm đủ tương đồng khi khả thi.
+*Hint:* Testing can disrupt services and harm learners. Obtain explicit load-testing approval, appropriate environments and schedules, coordinate with ops, set monitoring and kill switches; prefer simulations or representative staging environments when feasible.
 
-### Bài 7 — Gặp bí mật ngoài phạm vi
+### Exercise 7 — Encountering an Out-of-Scope Secret
 
-Trong lúc làm nhiệm vụ được giao, bạn nhìn thấy một khóa truy cập có vẻ đang hoạt động trong tệp cấu hình được công khai nhầm.
+During an assigned task, you spot an apparently active access key inside an accidentally public config file.
 
-**Câu hỏi:** Bạn có nên dùng khóa để xác minh rằng nó còn hiệu lực?
+**Question:** Should you use the key to verify whether it still works?
 
-*Gợi ý:* Không. Khả năng nhìn thấy khóa không cho phép sử dụng khóa đó. Không sao chép hay phát tán; báo kín cho đơn vị phụ trách với thông tin tối thiểu và tránh kiểm tra ngoài phạm vi.
+*Hint:* No. Seeing a key does not authorize using it. Do not copy or spread it; report discreetly to the owner with minimal info and avoid out-of-scope checks.
 
-### Bài 8 — Quyết định của người làm nghề
+### Exercise 8 — Practitioner Decision
 
-Nhóm dự án muốn tắt mọi nhật ký để bảo vệ quyền riêng tư và giảm dung lượng, trong khi đội vận hành lo không thể điều tra sự cố.
+A project team wants to disable all logging to protect privacy and save storage, while ops worries they cannot investigate incidents.
 
-**Câu hỏi:** Hãy đề xuất phương án cân bằng.
+**Question:** Propose a balanced approach.
 
-*Gợi ý:* Xác định mục đích từng sự kiện log, chỉ ghi thông tin cần thiết, tránh bí mật và nội dung nhạy cảm, đặt thời hạn lưu, phân quyền, bảo vệ tính toàn vẹn của log và quy trình truy cập phục vụ điều tra. Cả việc lưu mọi thứ lẫn việc xóa mọi dấu vết đều có rủi ro.
+*Hint:* Define purpose for each log event, capture only needed fields, exclude secrets and sensitive payloads, set retention limits, restrict access, protect log integrity, and define investigation access workflows. Both logging everything and deleting all trails carry risks.
 
-## 14. Bảng ghi nhớ trước khi thực hành
+## 14. Pre-Practice Quick Reference Table
 
-| Trước | Trong | Sau |
+| Before | During | After |
 |---|---|---|
-| Xác minh chủ thể ủy quyền và thời hạn hiệu lực | Chỉ thao tác trên tài sản, tài khoản và dữ liệu được chỉ định | Tổng hợp kết quả đúng mục tiêu |
-| Đọc phạm vi và các điều cấm cụ thể | Giữ tải và cách thử trong ngưỡng cho phép | Lược bỏ thông tin nhạy cảm trong báo cáo |
-| Lập trường hợp thử với dữ liệu tổng hợp | Dừng khi xuất hiện dữ liệu thật, rủi ro hoặc đối tượng ngoài phạm vi | Chuyển phát hiện qua kênh được phê duyệt |
-| Chuẩn bị người liên hệ và quy tắc dừng | Ghi nhận kết quả tối thiểu có thể kiểm chứng | Theo dõi sửa lỗi và kiểm thử lại khi được giao |
-| Đánh giá tác động của phép thử đến người dùng và đối tác | Không sử dụng bí mật hoặc quyền phát hiện tình cờ | Xử lý tài khoản, dữ liệu và bằng chứng thử theo quy định |
+| Verify authorizing party and validity period | Touch only designated assets, accounts, and data | Summarize results aligned with goals |
+| Read explicit scope and prohibitions | Keep load and methods within allowed limits | Redact sensitive info from reports |
+| Build test cases with synthetic data | Stop if real data, risk, or out-of-scope targets appear | Deliver findings via approved channel |
+| Prepare contacts and stop rules | Log minimal verifiable evidence | Track fixes and retest when assigned |
+| Assess test impact on users and partners | Never use accidentally exposed secrets or privileges | Clean up test accounts, data, and evidence per rules |
 
-## 15. Thuật ngữ cần nhớ
+## 15. Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Asset (tài sản) | Hệ thống, dữ liệu, tài khoản hoặc dịch vụ cần bảo vệ |
-| Threat (mối đe dọa) | Tác nhân hoặc sự kiện có khả năng gây hại |
-| Vulnerability (điểm yếu) | Khiếm khuyết có thể khiến tài sản chịu rủi ro bảo mật |
-| Risk (rủi ro) | Khả năng xảy ra sự kiện bất lợi cùng mức hậu quả của nó |
-| Authentication | Kiểm tra danh tính của chủ thể yêu cầu |
-| Authorization | Quyết định chủ thể được làm gì đối với tài nguyên nào |
-| Scope (phạm vi) | Tài sản, hoạt động và điều kiện cụ thể được phép thực hiện |
-| Least privilege | Chỉ cấp quyền tối thiểu cần cho nhiệm vụ |
-| Trust boundary | Ranh giới mà dữ liệu hoặc thao tác đi qua giữa các mức tin cậy |
-| Defense in depth | Bảo vệ bằng nhiều lớp kiểm soát bổ trợ |
-| Data minimization | Chỉ thu thập và sử dụng dữ liệu cần cho mục đích hợp lệ |
-| Responsible disclosure | Báo cáo và phối hợp xử lý phát hiện bảo mật theo cách hạn chế thiệt hại |
-| Incident response | Quy trình phát hiện, khoanh vùng, khắc phục, khôi phục và rút kinh nghiệm sau sự cố |
+| Asset | System, data, account, or service needing protection |
+| Threat | Actor or event capable of causing harm |
+| Vulnerability | Weakness that can expose an asset to security risk |
+| Risk | Likelihood of an adverse event combined with its severity |
+| Authentication | Verifying the identity of a requesting subject |
+| Authorization | Deciding what a subject may do to which resource |
+| Scope | Specific assets, activities, and conditions permitted |
+| Least privilege | Granting only minimal rights needed for a task |
+| Trust boundary | Boundary crossed when data or actions move between trust levels |
+| Defense in depth | Protecting via multiple complementary control layers |
+| Data minimization | Collecting and using only data needed for valid purposes |
+| Responsible disclosure | Reporting and coordinating security findings to minimize harm |
+| Incident response | Process to detect, contain, eradicate, recover, and learn from incidents |
 
-## Kết luận
+## Conclusion
 
-Thực hành bảo mật có trách nhiệm đòi hỏi hai năng lực đi cùng nhau: **hiểu hệ thống đủ sâu để bảo vệ nó** và **tôn trọng quyền, phạm vi cùng tác động đối với con người**. Tư duy tính toán giúp phân tách vấn đề; logic và thuật toán giúp kiểm tra điều kiện quyền; cấu trúc dữ liệu, cơ sở dữ liệu, hệ điều hành và mạng giúp nhận diện các ranh giới tin cậy và nguy cơ vận hành. Tuy nhiên, một kiểm tra chỉ thực sự phù hợp khi có ủy quyền rõ ràng, sử dụng phương pháp tương xứng, dừng đúng lúc, thu thập bằng chứng tối thiểu và báo cáo qua kênh có trách nhiệm. Mục tiêu cuối cùng của công việc bảo mật là giảm thiểu thiệt hại, bảo vệ quyền lợi của người sử dụng và nâng cao mức độ tin cậy của hệ thống.
+Practicing security responsibly requires two paired capabilities: **understanding systems deeply enough to protect them** and **respecting rights, scope, and human impact**. Computational thinking breaks down problems; logic and algorithms verify permission checks; data structures, databases, operating systems, and networks reveal trust boundaries and operational hazards. Yet a test is truly sound only with clear authorization, proportionate methods, timely stops, minimal evidence, and responsible reporting. Ultimately, security aims to reduce harm, safeguard users' interests, and strengthen system trustworthiness.

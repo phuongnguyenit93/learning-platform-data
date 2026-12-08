@@ -1,10 +1,10 @@
-# Phụ thuộc `provided` khi môi trường Servlet cung cấp thư viện — Maven WAR và Spring Boot
+# `provided` Dependencies When the Servlet Environment Supplies Libraries — Maven WAR and Spring Boot
 
-## 1. Vấn đề: biên dịch cần Servlet API nhưng WAR không nên mang bản API riêng
+## 1. The Problem: Compilation Needs the Servlet API, but the WAR Should Not Carry Its Own Copy
 
-Một ứng dụng Java web dùng `HttpServlet`, `HttpServletRequest`, `HttpServletResponse` hoặc `@WebServlet` phải có **Servlet API** trên classpath khi biên dịch. Nhưng khi triển khai WAR lên một **Servlet container** như Apache Tomcat, container đã cung cấp Servlet API và implementation tương ứng ở runtime.
+A Java web application using `HttpServlet`, `HttpServletRequest`, `HttpServletResponse`, or `@WebServlet` must have the **Servlet API** on the classpath during compilation. However, when deploying a WAR onto a **Servlet container** such as Apache Tomcat, the container already provides the Servlet API and its corresponding implementation at runtime.
 
-Vì thế một dependency kiểu:
+Therefore, a dependency like:
 
 ~~~xml
 <dependency>
@@ -15,40 +15,40 @@ Vì thế một dependency kiểu:
 </dependency>
 ~~~
 
-có ý nghĩa: **Maven được dùng các class này để compile và test, nhưng môi trường triển khai chịu trách nhiệm cung cấp chúng khi ứng dụng chạy**.
+means: **Maven may use these classes for compiling and testing, but the deployment environment is responsible for supplying them when the application runs**.
 
-Đây không phải lệnh Maven “tự tìm thư viện trong Tomcat”, cũng không phải việc tự copy file từ thư mục cài Tomcat vào build. Maven vẫn tải dependency API từ repository cho compile/test; từ khóa `provided` chỉ quyết định **phạm vi classpath và dependency propagation/packaging**.
+This is not a command for Maven to "auto-discover libraries inside Tomcat", nor does it manually copy files from a Tomcat installation directory into the build. Maven still downloads the API dependency from a repository for compile/test; the `provided` keyword only controls **classpath scope and dependency propagation/packaging**.
 
-Bài giải thích `provided` trong WAR chuẩn và trong Spring Boot WAR, cách chọn đúng API cho container, cách kiểm tra `WEB-INF/lib`, ví dụ Java 17 có thể build/deploy, và lỗi class loading thường gặp.
+This lesson explains `provided` in standard WARs and Spring Boot WARs, how to choose the right API for the container, how to inspect `WEB-INF/lib`, buildable/deployable Java 17 examples, and common class loading errors.
 
-### Kết quả cần đạt
+### Learning Outcomes
 
-Sau bài, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt `compile`, `provided`, `runtime` và `test`.
-2. Giải thích ai chịu trách nhiệm cung cấp Servlet API ở từng bước build/test/deploy.
-3. Chọn `jakarta.servlet-api` phù hợp Tomcat 10.1, không nhầm với `javax.servlet`.
-4. Tạo WAR chuẩn từ `packaging=war`, `@WebServlet` và Maven WAR Plugin.
-5. Chứng minh API `provided` không xuất hiện như một JAR trong `WEB-INF/lib`, nhưng thư viện ứng dụng `compile` có thể xuất hiện.
-6. Triển khai WAR vào Tomcat ngoài và kiểm tra HTTP endpoint.
-7. Phân biệt WAR thường với **Spring Boot executable WAR**, trong đó `WEB-INF/lib-provided` có vai trò riêng.
-8. Nhận biết `ClassNotFoundException`, `NoClassDefFoundError`, `NoSuchMethodError`, lỗi `javax`/`jakarta` và container conflict.
-9. Chọn cấu hình có thể tái tạo trong CI mà không mang các API/implementation của container vào WAR sai cách.
+1. Distinguish `compile`, `provided`, `runtime`, and `test`.
+2. Explain who is responsible for providing the Servlet API at each build/test/deploy step.
+3. Choose `jakarta.servlet-api` matching Tomcat 10.1 without confusing it with `javax.servlet`.
+4. Build a standard WAR using `packaging=war`, `@WebServlet`, and the Maven WAR Plugin.
+5. Verify that the `provided` API does not appear as a JAR in `WEB-INF/lib`, while `compile`-scoped application libraries do.
+6. Deploy a WAR to an external Tomcat and test an HTTP endpoint.
+7. Distinguish a standard WAR from a **Spring Boot executable WAR**, where `WEB-INF/lib-provided` has a distinct role.
+8. Recognize `ClassNotFoundException`, `NoClassDefFoundError`, `NoSuchMethodError`, `javax`/`jakarta` mismatches, and container conflicts.
+9. Choose reproducible CI configurations without mistakenly bundling container APIs/implementations into the WAR.
 
-## 2. Scope `provided` thực sự làm gì?
+## 2. What Does the `provided` Scope Actually Do?
 
-Trong Maven, scope ảnh hưởng **classpath của project hiện tại** và cách dependency được truyền tiếp cho project phụ thuộc.
+In Maven, scope affects **the classpath of the current project** and how dependencies propagate to dependent projects.
 
-| Scope | Compile classpath | Test classpath | Runtime classpath Maven | Truyền tiếp cho consumer | Ví dụ |
+| Scope | Compile classpath | Test classpath | Maven runtime classpath | Propagated to consumers | Example |
 | --- | --- | --- | --- | --- | --- |
-| `compile` (mặc định) | Có | Có | Có | Có | Library ứng dụng cần dùng lúc chạy |
-| `provided` | Có | Có | Không | Không | Servlet API do container cung cấp |
-| `runtime` | Không | Có | Có | Có | JDBC driver khi code chỉ dùng JDBC API |
-| `test` | Không | Có | Không | Không | JUnit, Mockito |
+| `compile` (default) | Yes | Yes | Yes | Yes | Application library needed at runtime |
+| `provided` | Yes | Yes | No | No | Servlet API supplied by the container |
+| `runtime` | No | Yes | Yes | Yes | JDBC driver when code only uses JDBC API |
+| `test` | No | Yes | No | No | JUnit, Mockito |
 
-Ở đây runtime classpath là **classpath Maven phân giải cho project**, không bao gồm những class do một external server bổ sung khi deploy.
+Here, runtime classpath refers to **the classpath Maven resolves for the project**, excluding classes added by an external server upon deployment.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <dependency>
@@ -59,70 +59,70 @@ Ví dụ:
 </dependency>
 ~~~
 
-Tác động:
+Effects:
 
-- **Compile:** `javac` tìm thấy `jakarta.servlet.http.HttpServlet` và các annotation.
-- **Test:** unit/integration test compilation có thể tham chiếu Servlet API.
-- **Runtime dependency graph do Maven tạo:** API này không được đưa vào runtime classpath theo scope `provided`.
-- **WAR chuẩn:** Servlet API JAR không được đưa vào `WEB-INF/lib` chỉ vì dependency đó được khai báo là `provided`.
-- **Truyền dependency:** một project khác phụ thuộc vào artifact của bạn không tự nhận `provided` như một transitive dependency thông thường.
+- **Compile:** `javac` finds `jakarta.servlet.http.HttpServlet` and its annotations.
+- **Test:** unit/integration test compilation can reference the Servlet API.
+- **Maven-generated runtime dependency graph:** this API is excluded from the runtime classpath under `provided` scope.
+- **Standard WAR:** the Servlet API JAR is not placed into `WEB-INF/lib` just because the dependency is declared `provided`.
+- **Dependency propagation:** another project depending on your artifact does not automatically receive `provided` as a regular transitive dependency.
 
-Lưu ý: `provided` là một **cam kết với môi trường runtime**. Nếu môi trường không cung cấp API tương thích, kết quả có thể là lỗi runtime. Scope không tự cài Servlet API lên máy chủ.
+Note: `provided` is a **contract with the runtime environment**. If the environment does not supply a compatible API, runtime errors can occur. Scope does not automatically install the Servlet API onto a server.
 
-### “Provided” không có nghĩa “chỉ để compile”
+### "Provided" Does Not Mean "Compile-Only"
 
-Nhiều tài liệu đơn giản hóa thành “compile-only”. Nhưng Maven `provided` vẫn có trong **test classpath** của project. Đây là lý do test code có thể dùng Servlet API, và cũng là lý do test thường không phát hiện việc **external container thực tế thiếu hoặc không tương thích API**. Để kiểm tra hợp đồng deploy, phải dùng integration/deployment smoke test trên container mục tiêu.
+Many resources simplify this to "compile-only". However, Maven `provided` is still present on the project's **test classpath**. This is why test code can use the Servlet API, and also why tests often fail to detect that the **actual external container is missing or has an incompatible API**. To verify the deployment contract, you must use an integration/deployment smoke test on the target container.
 
-## 3. `provided` là hợp đồng giữa build và nơi chạy
+## 3. `provided` Is a Contract Between Build and Runtime
 
-Có ba ranh giới khác nhau:
+There are three distinct boundaries:
 
 ~~~text
 Developer / CI Maven build
   |
-  +-- Maven repository tải jakarta.servlet-api JAR (provided)
-  +-- Compiler dùng các servlet types để tạo .class
-  +-- Test classpath có Servlet API
-  +-- WAR Plugin tạo web archive
+  +-- Maven repository downloads jakarta.servlet-api JAR (provided)
+  +-- Compiler uses servlet types to produce .class files
+  +-- Test classpath includes the Servlet API
+  +-- WAR Plugin creates the web archive
   |
   v
-WAR chuẩn
+Standard WAR
   |
   +-- WEB-INF/classes/... application classes
-  +-- WEB-INF/lib/... application libraries cần runtime
-  +-- KHÔNG nhúng jakarta.servlet-api JAR do scope provided
+  +-- WEB-INF/lib/... application libraries needed at runtime
+  +-- Does NOT embed jakarta.servlet-api JAR due to provided scope
   |
   v
 External Tomcat 10.1
   |
-  +-- Container cung cấp Jakarta Servlet 6.0 API và implementation
-  +-- Container quản lý request/response, class loading, servlet lifecycle
-  +-- Application dùng runtime API từ container
+  +-- Container supplies Jakarta Servlet 6.0 API and implementation
+  +-- Container manages request/response, class loading, servlet lifecycle
+  +-- Application uses runtime API from the container
 ~~~
 
-Maven không xác minh có một Tomcat đang chạy ở CI chỉ vì POM ghi scope `provided`. Mỗi môi trường cần kiểm tra **hợp đồng thực tế**:
+Maven does not verify that a Tomcat instance is running in CI simply because the POM specifies `provided` scope. Each environment must verify the **actual contract**:
 
-- Có Servlet container tương thích không?
-- Servlet API namespace là `javax.servlet` hay `jakarta.servlet`?
-- Container triển khai spec version nào?
-- Java runtime của container có chạy được bytecode từ project không?
-- Có class/interface nào khác bị container override không?
-- Có chính sách class loading và package protection riêng không?
-- Nếu chạy WAR bằng Java launcher thay vì container ngoài, liệu archive có executable launcher/implementation không?
+- Is there a compatible Servlet container?
+- Is the Servlet API namespace `javax.servlet` or `jakarta.servlet`?
+- Which specification version does the container implement?
+- Can the container's Java runtime execute the project's bytecode?
+- Are any other classes/interfaces overridden by the container?
+- Does it have specific class loading and package protection policies?
+- If running the WAR via a Java launcher instead of an external container, does the archive contain an executable launcher/implementation?
 
-**Đừng dùng scope để thay thế kiểm tra compatibility matrix và deployment test.**
+**Do not use scope as a substitute for checking the compatibility matrix and running deployment tests.**
 
-## 4. `war` packaging và các vị trí trong WAR
+## 4. `war` Packaging and Locations Inside a WAR
 
-Với:
+With:
 
 ~~~xml
 <packaging>war</packaging>
 ~~~
 
-Maven WAR Plugin thường chạy goal `war:war` ở phase `package`. WAR là một ZIP archive theo cấu trúc ứng dụng web Java.
+the Maven WAR Plugin typically runs the `war:war` goal in the `package` phase. A WAR is a ZIP archive following the Java web application layout.
 
-Một WAR chuẩn có thể trông như:
+A standard WAR might look like:
 
 ~~~text
 servlet-provided-demo-1.0.0.war
@@ -138,38 +138,38 @@ servlet-provided-demo-1.0.0.war
         └── commons-lang3-3.17.0.jar
 ~~~
 
-Giải thích:
+Explanation:
 
-- `src/main/java` biên dịch thành class dưới `WEB-INF/classes`.
-- `src/main/resources` thường vào `WEB-INF/classes`.
-- `src/main/webapp` đặt static assets, JSP và deployment descriptors vào webapp root theo mapping của WAR Plugin.
-- `WEB-INF/lib` chứa những JAR của web application được WAR packaging chọn để đóng gói.
-- `jakarta.servlet-api-6.0.0.jar` **không cần nằm trong `WEB-INF/lib`** của ví dụ vì được khai báo `provided`.
-- Container ngoài đưa các Servlet API class/implementation vào class loader hierarchy theo cách container quản lý.
+- `src/main/java` compiles into classes under `WEB-INF/classes`.
+- `src/main/resources` typically goes into `WEB-INF/classes`.
+- `src/main/webapp` places static assets, JSPs, and deployment descriptors at the webapp root according to the WAR Plugin's mapping.
+- `WEB-INF/lib` holds the web application JARs selected for packaging by WAR packaging.
+- `jakarta.servlet-api-6.0.0.jar` **does not need to be in `WEB-INF/lib`** for this example because it is declared `provided`.
+- The external container places Servlet API classes/implementations into the class loader hierarchy managed by the container.
 
-**Không phải mọi `provided` dependency đều là Servlet API.** Chỉ đánh dấu `provided` khi môi trường đích thực sự cam kết cung cấp một bản API/implementation tương thích. Các thư viện như Commons Lang, Jackson, JDBC drivers hay application utilities **không tự được Tomcat cung cấp theo hợp đồng Servlet**.
+**Not every `provided` dependency is the Servlet API.** Only mark a dependency `provided` when the target environment genuinely guarantees a compatible API/implementation. Libraries such as Commons Lang, Jackson, JDBC drivers, or application utilities **are not automatically supplied by Tomcat under the Servlet contract**.
 
-### Cần phân biệt những thư mục khác nhau
+### Distinguishing Different Directories
 
-`WEB-INF/classes` thuộc **application classes**. `WEB-INF/lib` chứa **application libraries**. Server runtime thường có những thư mục `lib` riêng của Tomcat (ví dụ `$CATALINA_BASE/lib` hay `$CATALINA_HOME/lib`) nhưng **không phải là `WEB-INF/lib` của WAR**.
+`WEB-INF/classes` holds **application classes**. `WEB-INF/lib` holds **application libraries**. The server runtime typically has Tomcat's own `lib` directories (for example, `$CATALINA_BASE/lib` or `$CATALINA_HOME/lib`), which **are not the WAR's `WEB-INF/lib`**.
 
-Đừng copy `servlet-api.jar` thủ công từ Tomcat vào `WEB-INF/lib` để “cho chắc”. Điều đó có thể gây trùng API, khó quản lý version hoặc vi phạm hướng dẫn triển khai của container.
+Do not manually copy `servlet-api.jar` from Tomcat into `WEB-INF/lib` "just to be safe". Doing so can cause duplicate APIs, version management headaches, or violate the container's deployment guidelines.
 
-## 5. Servlet API phải khớp container: `javax` và `jakarta`
+## 5. Servlet API Must Match the Container: `javax` and `jakarta`
 
-Đây là một trong những lỗi lớn nhất khi chuyển project Servlet hoặc Spring Boot từ hệ Java EE sang Jakarta EE.
+This is one of the biggest sources of errors when migrating Servlet or Spring Boot projects from Java EE to Jakarta EE.
 
-| Container | Servlet specification | Namespace ứng dụng cần dùng | Yêu cầu Java tối thiểu của dòng Tomcat |
+| Container | Servlet Specification | Namespace the App Must Use | Minimum Java Requirement of the Tomcat Line |
 | --- | --- | --- | --- |
 | **Tomcat 9.0.x** | Servlet 4.0 (Java EE 8) | `javax.servlet.*` | Java 8+ |
 | **Tomcat 10.1.x** | Jakarta Servlet 6.0 | `jakarta.servlet.*` | Java 11+ |
 | **Tomcat 11.0.x** | Jakarta Servlet 6.1 | `jakarta.servlet.*` | Java 17+ |
 
-Bảng thể hiện **compatibility family**, không phải lời hứa tất cả tổ hợp framework/Tomcat/JDK đều được hỗ trợ. Khi triển khai cần kiểm tra bản release chính xác, các bản vá bảo mật và matrix của framework đang sử dụng.
+The table shows **compatibility families**, not a guarantee that every framework/Tomcat/JDK combination is supported. When deploying, check exact releases, security patches, and the compatibility matrix of the framework in use.
 
-### 5.1. Ví dụ theo Tomcat 10.1
+### 5.1. Example for Tomcat 10.1
 
-Dependency compile/test:
+Compile/test dependency:
 
 ~~~xml
 <dependency>
@@ -187,36 +187,36 @@ import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServlet;
 ~~~
 
-Maven có API 6.0, compile ra class dùng các kiểu `jakarta.servlet.*`; Tomcat 10.1 hỗ trợ Servlet 6.0 nên khớp ví dụ.
+Maven provides API 6.0 and compiles classes referencing `jakarta.servlet.*` types; Tomcat 10.1 supports Servlet 6.0, matching the example.
 
-### 5.2. Ví dụ legacy Tomcat 9
+### 5.2. Legacy Tomcat 9 Example
 
-Một ứng dụng legacy có thể dùng:
+A legacy application might use:
 
 ~~~java
 import javax.servlet.http.HttpServlet;
 ~~~
 
-và một `javax.servlet-api` bản Servlet 4.0 tương ứng.
+and a corresponding Servlet 4.0 `javax.servlet-api`.
 
-**Không đổi mỗi groupId/artifactId mà giữ nguyên `javax.servlet` trong Java source**. `javax.servlet.http.HttpServlet` và `jakarta.servlet.http.HttpServlet` là **hai tên class khác nhau**, không tương thích nhị phân chỉ vì chức năng gần giống. Cần migrate imports/framework, phụ thuộc, web.xml/schema và các servlet components.
+**Do not change only the groupId/artifactId while keeping `javax.servlet` in Java source.** `javax.servlet.http.HttpServlet` and `jakarta.servlet.http.HttpServlet` are **two different class names** and are not binary-compatible just because their functionality is similar. You must migrate imports/frameworks, dependencies, `web.xml`/schemas, and servlet components.
 
-### 5.3. Không ép API mới vào container cũ
+### 5.3. Do Not Force a Newer API onto an Older Container
 
-Nếu compile với Servlet 6.1 API rồi deploy vào Tomcat 10.1 (Servlet 6.0), source có thể gọi phương thức chưa tồn tại ở runtime và gây `NoSuchMethodError` hoặc lỗi linkage khác.
+If you compile against Servlet 6.1 API and deploy to Tomcat 10.1 (Servlet 6.0), your source may call methods that do not exist at runtime and trigger `NoSuchMethodError` or other linkage errors.
 
-**Quy tắc:** chọn API version mà **container mục tiêu hỗ trợ**, không chọn `jakarta.servlet-api` mới nhất một cách máy móc. Nếu deploy nhiều loại container, xác định mức API thấp nhất cần hỗ trợ và test trên từng đích.
+**Rule:** choose the API version **supported by the target container**, rather than blindly picking the latest `jakarta.servlet-api`. If deploying across multiple container types, determine the lowest API level that must be supported and test on each target.
 
-## 6. Ví dụ Maven WAR hoàn chỉnh — Java 17 + Tomcat 10.1
+## 6. Complete Maven WAR Example — Java 17 + Tomcat 10.1
 
-Đây là project Java 17 dùng Servlet API với scope `provided`, đồng thời dùng Commons Lang như **application dependency bình thường**. Bằng cách đó ta kiểm tra được hai loại classpath:
+This is a Java 17 project using the Servlet API with `provided` scope, alongside Commons Lang as a **normal application dependency**. This lets us verify two classpath kinds:
 
-- **Servlet API**: có ở compile/test, do Tomcat cung cấp khi runtime.
-- **Commons Lang**: được project sử dụng lúc runtime, do WAR đóng gói trong `WEB-INF/lib`.
+- **Servlet API**: present during compile/test, provided by Tomcat at runtime.
+- **Commons Lang**: used by the project at runtime, packaged by the WAR into `WEB-INF/lib`.
 
-Ví dụ cần JDK 17+, Maven 3.9+ và để thử endpoint HTTP cần một Tomcat 10.1 ngoài đang chạy. Project build/test **không cần** một Tomcat ngoài; bước deploy và HTTP smoke test mới cần.
+The example requires JDK 17+, Maven 3.9+, and a running external Tomcat 10.1 to test the HTTP endpoint. Building/testing the project **does not require** an external Tomcat; only the deploy and HTTP smoke test steps do.
 
-### 6.1. Cấu trúc project
+### 6.1. Project Structure
 
 ~~~text
 servlet-provided-demo/
@@ -233,9 +233,9 @@ servlet-provided-demo/
             └── GreetingServiceTest.java
 ~~~
 
-`index.html` có mặt để minh họa static web content, không bắt buộc để class `@WebServlet` hoạt động trong một container hỗ trợ annotation scanning.
+`index.html` is included to illustrate static web content and is not required for a `@WebServlet` class to work in a container with annotation scanning enabled.
 
-### 6.2. pom.xml đầy đủ
+### 6.2. Complete `pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -303,21 +303,21 @@ servlet-provided-demo/
 </project>
 ~~~
 
-Các điểm quan trọng:
+Key points:
 
-1. `packaging=war` làm Maven dùng WAR Plugin ở phase `package`, không cần thêm một `war:war` execution mới gây chạy trùng.
-2. `jakarta.servlet-api:6.0.0` được khai báo **`provided`** vì Tomcat 10.1 đã cung cấp Servlet 6.0 khi deploy.
-3. Commons Lang 3.17.0 không khai báo scope, nên scope là `compile`; code ứng dụng dùng nó lúc chạy.
-4. JUnit Jupiter 5.11.4 có scope `test` và không được đóng gói vào WAR runtime.
-5. `maven.compiler.release=17` đảm bảo Java compile release target.
-6. Maven WAR Plugin 3.5.0 hỗ trợ WAR không có `web.xml`; `<failOnMissingWebXml>false</failOnMissingWebXml>` thể hiện ý định minh bạch.
-7. Demo dùng `@WebServlet` để container tự đăng ký servlet khi annotation scanning được bật theo quy tắc Servlet; **không cần thêm `web.xml` trong cấu hình triển khai mặc định**.
-8. Đã pin các plugin và library versions minh họa; không khẳng định đây là các bản mới nhất ở thời điểm sử dụng.
-9. Không có embedded Tomcat dependency trong project WAR chuẩn, vì ứng dụng chạy trong **external Tomcat**.
+1. `packaging=war` makes Maven use the WAR Plugin in the `package` phase, with no need to add another `war:war` execution that would run twice.
+2. `jakarta.servlet-api:6.0.0` is declared **`provided`** because Tomcat 10.1 already supplies Servlet 6.0 upon deployment.
+3. Commons Lang 3.17.0 declares no scope, so its scope is `compile`; application code uses it at runtime.
+4. JUnit Jupiter 5.11.4 has `test` scope and is not packaged into the runtime WAR.
+5. `maven.compiler.release=17` ensures the Java compile release target.
+6. Maven WAR Plugin 3.5.0 supports WARs without `web.xml`; `<failOnMissingWebXml>false</failOnMissingWebXml>` expresses intent explicitly.
+7. The demo uses `@WebServlet` so the container automatically registers the servlet when annotation scanning is enabled per Servlet rules; **no `web.xml` is needed in the default deployment configuration**.
+8. Illustrative plugin and library versions are pinned; there is no claim these are the latest releases at time of use.
+9. There is no embedded Tomcat dependency in a standard WAR project, because the application runs inside an **external Tomcat**.
 
 ### 6.3. GreetingService.java
 
-Tạo `src/main/java/com/example/web/GreetingService.java`:
+Create `src/main/java/com/example/web/GreetingService.java`:
 
 ~~~java
 package com.example.web;
@@ -336,11 +336,11 @@ public final class GreetingService {
 }
 ~~~
 
-Class này thuần Java, dùng Commons Lang để biến `maven` thành `MAVEN`. Library đó cần có ở runtime. Nếu không có Commons Lang trên Tomcat webapp classpath, ứng dụng sẽ lỗi khi gọi `StringUtils.upperCase`.
+This is a plain Java class using Commons Lang to turn `maven` into `MAVEN`. That library must be present at runtime. Without Commons Lang on the Tomcat webapp classpath, the application will fail when calling `StringUtils.upperCase`.
 
 ### 6.4. HelloServlet.java
 
-Tạo `src/main/java/com/example/web/HelloServlet.java`:
+Create `src/main/java/com/example/web/HelloServlet.java`:
 
 ~~~java
 package com.example.web;
@@ -368,22 +368,22 @@ public final class HelloServlet extends HttpServlet {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- `HelloServlet` kế thừa `jakarta.servlet.http.HttpServlet`.
-- `@WebServlet(..., urlPatterns="/hello")` khai báo mapping servlet theo annotation.
-- Khi nhận HTTP GET, **Tomcat gọi `doGet`**; source tự nó không khởi động web server.
-- `HttpServletResponse` do **container cung cấp** trong request lifecycle.
-- `response.setContentType` đặt content type và encoding.
-- `println` thêm newline sau thông điệp.
-- `GreetingService` dùng Commons Lang, là dependency phải có trong WAR.
-- `serialVersionUID` là một khai báo Java thông thường; không thay đổi dependency scope.
+- `HelloServlet` extends `jakarta.servlet.http.HttpServlet`.
+- `@WebServlet(..., urlPatterns="/hello")` declares the servlet mapping via annotation.
+- On receiving an HTTP GET, **Tomcat invokes `doGet`**; the source code does not start a web server by itself.
+- `HttpServletResponse` is **provided by the container** during the request lifecycle.
+- `response.setContentType` sets content type and encoding.
+- `println` appends a newline after the message.
+- `GreetingService` uses Commons Lang, a dependency that must be inside the WAR.
+- `serialVersionUID` is a standard Java declaration; it does not alter dependency scope.
 
-Nếu container cấu hình tắt annotation scanning hoặc dùng deployment descriptor đánh dấu metadata-complete, `@WebServlet` có thể không được phát hiện. Khi đó phải kiểm tra chính sách scanning hoặc khai báo mapping phù hợp trong `web.xml`; không nên mặc định đổi scope Servlet API để sửa.
+If the container is configured with annotation scanning disabled or uses a deployment descriptor marked metadata-complete, `@WebServlet` may not be discovered. In that case, check the scanning policy or declare the mapping appropriately in `web.xml`; do not blindly change the Servlet API scope to fix it.
 
 ### 6.5. index.html
 
-Tạo `src/main/webapp/index.html`:
+Create `src/main/webapp/index.html`:
 
 ~~~html
 <!doctype html>
@@ -399,11 +399,11 @@ Tạo `src/main/webapp/index.html`:
 </html>
 ~~~
 
-File này sẽ được WAR Plugin đóng gói ở webapp root. Đường dẫn `hello` tương đối với context của application; với tên WAR mặc định, URL có thể là `/servlet-provided-demo-1.0.0/hello` nếu không đổi tên WAR khi deploy.
+This file will be packaged by the WAR Plugin at the webapp root. The path `hello` is relative to the application context; with the default WAR filename, the URL may be `/servlet-provided-demo-1.0.0/hello` if the WAR is not renamed on deployment.
 
-### 6.6. Unit test GreetingServiceTest.java
+### 6.6. Unit Test `GreetingServiceTest.java`
 
-Tạo `src/test/java/com/example/web/GreetingServiceTest.java`:
+Create `src/test/java/com/example/web/GreetingServiceTest.java`:
 
 ~~~java
 package com.example.web;
@@ -423,30 +423,30 @@ class GreetingServiceTest {
 }
 ~~~
 
-**Unit test này chưa khởi động Tomcat**. Nó xác nhận một dependency application thông thường hoạt động trong Maven test classpath. Việc Servlet API có mặt trong test classpath không chứng minh WAR đã deploy tốt; cần thử deploy/HTTP riêng.
+**This unit test does not start Tomcat.** It verifies that a regular application dependency works on the Maven test classpath. Having the Servlet API on the test classpath does not prove the WAR deploys cleanly; separate deploy/HTTP testing is needed.
 
-### 6.7. Build và kiểm tra WAR
+### 6.7. Build and Inspect the WAR
 
-Tại thư mục project:
+In the project directory:
 
 ~~~bash
 mvn -version
 mvn -B clean verify
 ~~~
 
-Khi các dependencies resolve được, Maven compile source, chạy 1 JUnit test và đóng gói WAR trong phase `package`. File dự kiến:
+When dependencies resolve, Maven compiles the source, runs 1 JUnit test, and packages the WAR in the `package` phase. Expected file:
 
 ~~~text
 target/servlet-provided-demo-1.0.0.war
 ~~~
 
-Kiểm tra archive bằng Java `jar` tool:
+Inspect the archive with the Java `jar` tool:
 
 ~~~bash
 jar tf target/servlet-provided-demo-1.0.0.war
 ~~~
 
-Trong danh sách phải có các entries quan trọng:
+The listing must include key entries:
 
 ~~~text
 index.html
@@ -455,27 +455,27 @@ WEB-INF/classes/com/example/web/GreetingService.class
 WEB-INF/lib/commons-lang3-3.17.0.jar
 ~~~
 
-Không được có một entry JAR như:
+There must NOT be a JAR entry such as:
 
 ~~~text
 WEB-INF/lib/jakarta.servlet-api-6.0.0.jar
 ~~~
 
-Dòng trên là **entry không mong muốn** cho WAR chuẩn đang nhắm tới Tomcat 10.1, không phải file thực tế phải có. Ngoài những entries này, WAR có thể có metadata, manifest và các file bổ sung; bảng chỉ mô tả những điểm cần quan sát.
+The line above is an **unwanted entry** for a standard WAR targeting Tomcat 10.1, not a file that should exist. Besides these entries, the WAR may contain metadata, a manifest, and additional files; the listing only highlights what to observe.
 
-Lưu ý: WAR có thể chứa `META-INF/maven/.../pom.xml` nêu tên dependency trong metadata. Vì thế **chỉ grep từ `jakarta.servlet` ở mọi vị trí archive không đủ**; hãy kiểm tra **đường dẫn JAR trong `WEB-INF/lib`**.
+Note: the WAR may contain `META-INF/maven/.../pom.xml` naming the dependency in metadata. Therefore, **merely grepping for `jakarta.servlet` anywhere in the archive is not enough**; check the **JAR paths inside `WEB-INF/lib`**.
 
-### 6.8. Deploy lên external Tomcat 10.1
+### 6.8. Deploying to External Tomcat 10.1
 
-Bạn cần một Tomcat 10.1 đã cài và chạy trên JDK thích hợp. Ví dụ ở đây giả định:
+You need an installed Tomcat 10.1 running on an appropriate JDK. This example assumes:
 
-- Tomcat nghe HTTP tại `localhost:8080`.
-- Servlet annotation scanning hoạt động theo cấu hình mặc định.
-- User có quyền deploy ứng dụng lên Tomcat.
-- Không có WAR cũ hoặc custom context config xung đột.
-- Không có reverse proxy đang thay đổi context path.
+- Tomcat listens for HTTP on `localhost:8080`.
+- Servlet annotation scanning works with default configuration.
+- The user has permission to deploy applications to Tomcat.
+- No stale WAR or conflicting custom context config is present.
+- No reverse proxy is altering the context path.
 
-Một cách triển khai ở môi trường local/sandbox là copy file WAR:
+One deployment approach in a local/sandbox environment is copying the WAR file:
 
 ~~~text
 target/servlet-provided-demo-1.0.0.war
@@ -483,62 +483,62 @@ target/servlet-provided-demo-1.0.0.war
 $CATALINA_BASE/webapps/servlet-provided-demo.war
 ~~~
 
-Đây là **mô tả vị trí**, không phải một shell command portable: `CATALINA_BASE` phải được thay bằng đường dẫn Tomcat instance thật. Không dùng cách copy thủ công này nếu môi trường deploy được quản lý bởi pipeline/manager và có policy riêng.
+This is a **location description**, not a portable shell command: `CATALINA_BASE` must be replaced with the actual Tomcat instance path. Do not use this manual copy if the deployment environment is managed by a pipeline/manager with its own policy.
 
-Nếu Tomcat tự deploy WAR từ `webapps/servlet-provided-demo.war`, context path mặc định thường là:
+If Tomcat auto-deploys the WAR from `webapps/servlet-provided-demo.war`, the default context path is typically:
 
 ~~~text
 /servlet-provided-demo
 ~~~
 
-Từ terminal có `curl`:
+From a terminal with `curl`:
 
 ~~~bash
 curl -fsS http://localhost:8080/servlet-provided-demo/hello
 ~~~
 
-**HTTP response body mong đợi**, với newline cuối do `println`:
+**Expected HTTP response body**, with a trailing newline from `println`:
 
 ~~~text
 Hello from external Tomcat: MAVEN
 ~~~
 
-Đây là response body trả từ Servlet, **không phải stdout của `mvn`**. Khi Tomcat dùng port/context tùy chỉnh, hãy thay URL tương ứng. `-f` khiến curl báo lỗi với các HTTP status lỗi, tránh nhầm trang 404 thành kết quả pass.
+This is the response body returned by the Servlet, **not `mvn` stdout**. If Tomcat uses a custom port/context, adjust the URL accordingly. `-f` makes curl fail on HTTP error statuses, preventing a 404 page from being mistaken for a pass.
 
-Nếu không có external Tomcat, các bước `mvn clean verify` và `jar tf` vẫn giúp kiểm tra build/packaging; bước HTTP deploy chưa thể xác nhận. Không tuyên bố “end-to-end deployed PASS” khi chưa thực sự chạy container và gửi request.
+If no external Tomcat is available, `mvn clean verify` and `jar tf` still verify the build/packaging; the HTTP deployment step cannot yet be confirmed. Do not claim "end-to-end deployed PASS" without actually running the container and sending a request.
 
-## 7. Cách xem classpath theo từng phase để kiểm chứng `provided`
+## 7. Checking the Classpath per Phase to Verify `provided`
 
-Một checklist phân tách như sau:
+A breakdown checklist:
 
-| Ngữ cảnh | Có Servlet API JAR theo dependency `provided`? | Có Commons Lang? |
+| Context | Servlet API JAR present via `provided` dependency? | Commons Lang present? |
 | --- | --- | --- |
-| Maven compile | Có | Có |
-| Maven test | Có | Có |
-| Maven runtime graph của WAR project | Không | Có |
-| WAR chuẩn trong `WEB-INF/lib` | Không | Có |
-| External Tomcat 10.1 khi ứng dụng chạy | Container cung cấp Servlet API | WAR cung cấp Commons Lang |
+| Maven compile | Yes | Yes |
+| Maven test | Yes | Yes |
+| Maven runtime graph of WAR project | No | Yes |
+| Standard WAR inside `WEB-INF/lib` | No | Yes |
+| External Tomcat 10.1 when app runs | Container supplies Servlet API | WAR supplies Commons Lang |
 
-Dùng:
+Use:
 
 ~~~bash
 mvn dependency:tree
 ~~~
 
-Trong dependency tree sẽ thấy direct dependency với scope `provided`, ví dụ dòng ý nghĩa:
+In the dependency tree you will see the direct dependency with `provided` scope, for example meaningful lines:
 
 ~~~text
 jakarta.servlet:jakarta.servlet-api:jar:6.0.0:provided
 org.apache.commons:commons-lang3:jar:3.17.0:compile
 ~~~
 
-Đây là **các nhãn scope minh họa được trích**, không phải toàn bộ stdout dependency tree.
+These are **illustrative extracted scope labels**, not the full dependency tree stdout.
 
-`dependency:tree` giúp xác định scope Maven đã resolve, nhưng không phải bằng chứng duy nhất về nội dung WAR. Cần **kiểm tra archive thật** bằng `jar tf` và xác nhận `WEB-INF/lib`.
+`dependency:tree` identifies the scopes Maven resolved, but it is not the sole proof of WAR contents. You must **inspect the actual archive** with `jar tf` and verify `WEB-INF/lib`.
 
-### Không dùng `provided` để “tối ưu kích thước” một cách ngẫu nhiên
+### Do Not Randomly Use `provided` to "Optimize Size"
 
-Giả sử đổi Commons Lang từ compile sang provided:
+Suppose Commons Lang is switched from `compile` to `provided`:
 
 ~~~xml
 <dependency>
@@ -549,43 +549,43 @@ Giả sử đổi Commons Lang từ compile sang provided:
 </dependency>
 ~~~
 
-WAR chuẩn có thể không chứa Commons Lang JAR. Nếu Tomcat không được cấu hình cung cấp thư viện đó và code vẫn gọi `StringUtils`, Servlet có thể lỗi runtime. **Tomcat không cam kết cung cấp mọi thư viện ứng dụng**; `provided` chỉ đúng khi runtime thực sự cấp đúng dependency.
+The standard WAR may no longer contain the Commons Lang JAR. If Tomcat is not configured to supply that library and the code still calls `StringUtils`, the Servlet may fail at runtime. **Tomcat does not promise to supply every application library**; `provided` is only valid when the runtime actually provides the exact dependency.
 
-Trong project thử nghiệm, không sửa trực tiếp WAR production để thử đổi scope; hãy dùng bản sao/branch và kiểm tra dependency tree, WAR contents và HTTP test.
+In a test project, do not modify a production WAR directly to experiment with scope changes; use a copy/branch and inspect the dependency tree, WAR contents, and HTTP tests.
 
-## 8. Khi nào dùng `provided`, khi nào dùng `compile`?
+## 8. When to Use `provided` vs. When to Use `compile`
 
-Một nguyên tắc đánh giá dependency:
+An evaluation checklist for dependencies:
 
-1. Code có tham chiếu type này lúc compile không?
-2. Type có cần tồn tại khi ứng dụng chạy không?
-3. Container/JDK có **chính thức** cung cấp nó lúc chạy không?
-4. Nếu có, phiên bản/namespace nào được hỗ trợ?
-5. Dependency này có phải API spec, implementation, hay library business logic?
-6. Có phải deploy lên một runtime khác không cung cấp thư viện ấy?
-7. Các tests có cần một implementation khác/API mock không?
-8. Thư viện có được container load ở classloader khác và gây version conflict không?
+1. Does the code reference this type at compile time?
+2. Does the type need to exist when the application runs?
+3. Does the container/JDK **officially** supply it at runtime?
+4. If so, which version/namespace is supported?
+5. Is this dependency a spec API, an implementation, or a business logic library?
+6. Might it be deployed to a different runtime that does not supply that library?
+7. Do tests need a different implementation or mock API?
+8. Could the library be loaded by a different container classloader and cause version conflicts?
 
-| Dependency | Scope thường hợp lý cho external Servlet WAR | Giải thích |
+| Dependency | Typical Scope for External Servlet WAR | Explanation |
 | --- | --- | --- |
-| `jakarta.servlet-api` | `provided` | Container triển khai Servlet API |
-| `jakarta.servlet.jsp-api` | `provided` khi container cung cấp JSP API | Chọn API phù hợp container và có dùng JSP |
-| Jakarta WebSocket API | Có thể `provided` nếu container cam kết WebSocket | Không giả định mọi server hỗ trợ cùng spec |
-| Commons Lang | `compile` | App cần lúc chạy, container không cam kết cung cấp |
-| JDBC driver | `runtime` hoặc `provided` tùy runtime data source policy | Nếu server pool quản lý driver ở common lib, cần hợp đồng rõ |
-| JUnit/Mockito | `test` | Chỉ phục vụ tests |
-| Tomcat implementation | Không nhúng vào WAR chuẩn chạy external Tomcat | Container ngoài đã là implementation |
-| Logging implementation | Tùy ứng dụng/container và framework | Tránh nhiều bindings/providers gây xung đột |
+| `jakarta.servlet-api` | `provided` | Container implements the Servlet API |
+| `jakarta.servlet.jsp-api` | `provided` when container supplies JSP API | Match container API and whether JSP is used |
+| Jakarta WebSocket API | Can be `provided` if container guarantees WebSocket | Do not assume all servers support the same spec |
+| Commons Lang | `compile` | App needs it at runtime; container does not promise to supply it |
+| JDBC driver | `runtime` or `provided` depending on runtime data source policy | If server pool manages driver in common lib, a clear contract is needed |
+| JUnit/Mockito | `test` | Only for tests |
+| Tomcat implementation | Do not embed in standard WAR running on external Tomcat | External container is already the implementation |
+| Logging implementation | Depends on app/container and framework | Avoid multiple bindings/providers causing conflicts |
 
-**Scope không thay thế kiến trúc runtime**. Ví dụ một ứng dụng Java thuần `main` không chạy trong container sẽ không tự có Servlet API chỉ vì Maven build `provided` thành công.
+**Scope does not replace runtime architecture.** For example, a plain Java `main` application not running inside a container will not magically gain the Servlet API just because Maven built `provided` successfully.
 
-## 9. Lỗi trùng Servlet API: vì sao tránh đóng gói `servlet-api.jar`?
+## 9. Duplicate Servlet API Errors: Why Avoid Packaging `servlet-api.jar`?
 
-Trong môi trường container, các loại class có thể đến từ:
+In a container environment, classes can come from:
 
 ~~~text
 Container class loader
-  - Servlet API/spec implementation do Tomcat quản lý
+  - Servlet API/spec implementation managed by Tomcat
   - Container internals
         |
 Web application class loader
@@ -593,52 +593,52 @@ Web application class loader
   - WEB-INF/lib/*.jar
 ~~~
 
-Classloader behavior có quy tắc đặc biệt cho một số Java/Servlet API packages; không nên diễn giải đơn giản “luôn parent-first” hay “luôn child-first” cho mọi class. Tomcat có cơ chế class loading và delegation riêng.
+Classloader behavior has special rules for certain Java/Servlet API packages; it should not be oversimplified as "always parent-first" or "always child-first" for every class. Tomcat has its own class loading and delegation mechanisms.
 
-Nếu WAR tự mang `jakarta.servlet-api` hoặc một bản Tomcat embedded implementation khác, vấn đề có thể là:
+If a WAR brings along `jakarta.servlet-api` or another embedded Tomcat implementation, issues may include:
 
-- Class duplicate/split giữa container và webapp.
-- API version mới hơn container không hỗ trợ.
-- `NoSuchMethodError` hoặc lỗi linkage khi gọi method khác phiên bản.
+- Duplicate/split classes between container and webapp.
+- A newer API version unsupported by the container.
+- `NoSuchMethodError` or linkage errors when calling methods with mismatched versions.
 - Container-specific startup/scanning failures.
-- Deploy thành công nhưng endpoint gặp lỗi khi request đến.
-- Xung đột resource/JAR metadata.
-- Lỗi trong JSP/WebSocket/EL integrations.
+- Successful deployment followed by endpoint failures upon request.
+- Resource/JAR metadata conflicts.
+- Errors in JSP/WebSocket/EL integrations.
 
-Vì vậy `provided` là một **cách thể hiện ownership của API**: container sở hữu runtime API, WAR sở hữu application code và các libraries còn lại.
+Thus, `provided` is a **way of expressing API ownership**: the container owns the runtime API, while the WAR owns application code and remaining libraries.
 
-### Chỉ đánh dấu provided không thể “fix” mọi conflict
+### Merely Marking `provided` Cannot "Fix" Every Conflict
 
-Nếu `mvn dependency:tree` thấy một dependency khác kéo vào một bản Servlet API theo transitive scope compile hoặc một library tự đóng gói classes `jakarta.servlet.*`, việc direct dependency provided chưa chắc giải quyết tất cả. Hãy xem resolved dependency graph và **WAR contents thật**.
+If `mvn dependency:tree` reveals another dependency pulling in a Servlet API transitively with `compile` scope, or a library that bundles `jakarta.servlet.*` classes itself, marking the direct dependency `provided` may not solve everything. Inspect the resolved dependency graph and the **actual WAR contents**.
 
-Nếu gặp nhiều dependency paths tới cùng class, xem dependencyManagement, exclusions, container compatibility và runtime classloading. Tránh copy/paste excludes hàng loạt khi chưa tìm root cause.
+When encountering multiple dependency paths to the same class, check `dependencyManagement`, exclusions, container compatibility, and runtime classloading. Avoid copy/pasting exclusions blindly before finding the root cause.
 
-## 10. `provided` không tự test container compatibility
+## 10. `provided` Does Not Automatically Test Container Compatibility
 
-Unit test của phần 6 chạy bằng Maven test classpath, có cả Servlet API và Commons Lang. Nhưng test không thực sự tạo instance/dispatch servlet request như Tomcat.
+The unit test in Section 6 runs on the Maven test classpath, which has both Servlet API and Commons Lang. However, the test does not instantiate or dispatch servlet requests the way Tomcat does.
 
-Một test chất lượng nên có nhiều lớp:
+A quality test suite should have multiple layers:
 
-1. **Unit tests** kiểm tra business logic (không cần server).
-2. **WAR packaging check** xác nhận Servlet API JAR không nằm ở `WEB-INF/lib`.
-3. **Deployment smoke test** triển khai WAR vào Tomcat thật, request `/hello`.
-4. **Integration tests** kiểm tra filters, sessions, security, JSP/EL, database, WebSocket hoặc tính năng được ứng dụng sử dụng.
-5. **Compatibility tests** trên đúng container version/JDK mà production sử dụng.
-6. **Security checks** về phiên bản container, app libraries, cấu hình TLS/headers và quyền của server.
+1. **Unit tests** verifying business logic (no server needed).
+2. **WAR packaging check** confirming the Servlet API JAR is absent from `WEB-INF/lib`.
+3. **Deployment smoke test** deploying the WAR into a real Tomcat and requesting `/hello`.
+4. **Integration tests** testing filters, sessions, security, JSP/EL, database, WebSocket, or features used by the app.
+5. **Compatibility tests** on the exact container version/JDK used in production.
+6. **Security checks** on container versions, app libraries, TLS/header configs, and server permissions.
 
-Không đánh đồng `mvn verify` trên project mẫu với “WAR đã chạy ở Tomcat”. Phần mẫu chỉ có JUnit unit test; deployment smoke test là một bước riêng ngoài Maven nếu chưa tích hợp Failsafe/CI.
+Do not equate `mvn verify` on the sample project with "the WAR ran on Tomcat". The sample only includes a JUnit unit test; the deployment smoke test is a separate step outside Maven unless Failsafe/CI integration is configured.
 
-### Cách tích hợp smoke test vào pipeline
+### Integrating Smoke Tests into a Pipeline
 
-Có thể dùng Maven Failsafe Plugin cho test `*IT` ở `integration-test`/`verify`, đồng thời một hệ thống CI hoặc plugin được kiểm soát quản lý vòng đời Tomcat test container. Nếu chính Maven khởi động container ở `pre-integration-test`, cần cleanup ở `post-integration-test` và cơ chế dự phòng khi build bị hủy.
+You can use the Maven Failsafe Plugin for `*IT` tests in `integration-test`/`verify`, while having CI or a controlled plugin manage the Tomcat test container lifecycle. If Maven itself starts the container in `pre-integration-test`, cleanup in `post-integration-test` and a fallback mechanism for aborted builds are required.
 
-**Tránh gọi chỉ `mvn integration-test` làm release gate** nếu Failsafe verification chưa chạy; `mvn verify` là lệnh thích hợp hơn khi suite đã cấu hình đủ.
+**Avoid using `mvn integration-test` alone as a release gate** if Failsafe verification has not run; `mvn verify` is the appropriate command once the suite is properly configured.
 
-## 11. Trường hợp đặc biệt: Spring Boot có embedded Servlet container
+## 11. Special Case: Spring Boot with an Embedded Servlet Container
 
-Spring Boot `spring-boot-starter-web` thường kéo theo `spring-boot-starter-tomcat`, là **embedded Tomcat** khi chạy ứng dụng theo dạng executable JAR.
+Spring Boot `spring-boot-starter-web` typically pulls in `spring-boot-starter-tomcat`, which serves as **embedded Tomcat** when running the application as an executable JAR.
 
-Ví dụ executable JAR:
+Executable JAR example:
 
 ~~~text
 spring-boot-starter-web
@@ -650,23 +650,23 @@ spring-boot-starter-web
            +-- Tomcat embedded libraries
 ~~~
 
-Khi chạy:
+When running:
 
 ~~~bash
 java -jar target/app.jar
 ~~~
 
-Spring Boot launcher khởi động application và embedded servlet container bên trong runtime process. **Không có một external Tomcat nào cấp Servlet API** theo mô hình này.
+the Spring Boot launcher starts the application and the embedded servlet container inside the runtime process. **There is no external Tomcat providing the Servlet API** in this model.
 
-Nếu chuyển ứng dụng thành **WAR deploy lên external Tomcat**, cần thay đổi packaging và scope để container bên ngoài đảm nhiệm vai trò web server. Tài liệu Spring Boot hướng dẫn:
+If converting the application into a **WAR deployed to an external Tomcat**, packaging and scope must change so the external container takes over the web server role. Spring Boot documentation instructs:
 
-1. Thay `packaging` từ `jar` sang `war`.
-2. Application class mở rộng `SpringBootServletInitializer`, override `configure` để external Servlet container có thể bootstrap Spring app.
-3. Đánh dấu dependency `spring-boot-starter-tomcat` là **`provided`**.
-4. Giữ Spring web/application libraries trong WAR.
-5. Dùng Spring Boot Maven Plugin nếu muốn executable WAR hỗ trợ cả `java -jar` lẫn external deployment.
+1. Change `packaging` from `jar` to `war`.
+2. Extend `SpringBootServletInitializer` on the application class and override `configure` so an external Servlet container can bootstrap the Spring app.
+3. Mark the `spring-boot-starter-tomcat` dependency as **`provided`**.
+4. Keep Spring web/application libraries in the WAR.
+5. Use the Spring Boot Maven Plugin if you want an executable WAR supporting both `java -jar` and external deployment.
 
-### Ví dụ mảnh dependency Spring Boot
+### Spring Boot Dependency Snippet Example
 
 ~~~xml
 <dependencies>
@@ -683,28 +683,28 @@ Nếu chuyển ứng dụng thành **WAR deploy lên external Tomcat**, cần th
 </dependencies>
 ~~~
 
-Đây là **mảnh POM**, cần Spring Boot dependency management/parent và phần build thích hợp. `spring-boot-starter-web` có thể đưa starter Tomcat vào graph; direct declaration của Tomcat starter với scope `provided` xác định ý định cung cấp container ở runtime external.
+This is a **POM snippet**; it requires Spring Boot dependency management/parent and an appropriate build section. `spring-boot-starter-web` can bring the Tomcat starter into the graph; directly declaring the Tomcat starter with `provided` scope establishes the intent that the container is provided at external runtime.
 
-**Không đặt tất cả `spring-boot-starter-web` thành provided**. Web framework và application libraries vẫn cần trong WAR; chỉ phần embedded container được external container thay thế mới nên được đánh dấu provided theo tài liệu Spring Boot.
+**Do not set all of `spring-boot-starter-web` to `provided`.** The web framework and application libraries are still needed inside the WAR; only the embedded container part replaced by the external container should be marked `provided` per Spring Boot documentation.
 
-## 12. Một ngoại lệ rất quan trọng: `WEB-INF/lib-provided` trong Spring Boot executable WAR
+## 12. A Very Important Exception: `WEB-INF/lib-provided` in a Spring Boot Executable WAR
 
-WAR chuẩn từ Maven WAR Plugin và executable WAR được **Spring Boot Maven Plugin repackage** không giống nhau.
+A standard WAR from the Maven WAR Plugin and an executable WAR **repackaged by the Spring Boot Maven Plugin** are not identical.
 
-### 12.1. WAR chuẩn
+### 12.1. Standard WAR
 
 ~~~text
 regular-app.war
   WEB-INF/classes/...
   WEB-INF/lib/application-lib.jar
-  (không có jakarta.servlet-api.jar do provided)
+  (no jakarta.servlet-api.jar due to provided)
 ~~~
 
-Khi deploy lên external Tomcat, container cung cấp Servlet API. WAR chuẩn **không tự chạy bằng `java -jar`** nếu thiếu Boot launcher/điểm vào thực thi.
+When deployed to an external Tomcat, the container supplies the Servlet API. A standard WAR **does not run on its own with `java -jar`** because it lacks a Boot launcher/executable entry point.
 
-### 12.2. Spring Boot executable WAR
+### 12.2. Spring Boot Executable WAR
 
-Một executable WAR thường có layout:
+An executable WAR typically has the layout:
 
 ~~~text
 boot-provided-war-1.0.0.war
@@ -716,23 +716,23 @@ boot-provided-war-1.0.0.war
 └── org/springframework/boot/loader/...
 ~~~
 
-Với Spring Boot Maven Plugin:
+With the Spring Boot Maven Plugin:
 
-- `WEB-INF/lib` chứa application libraries cần cho webapp.
-- `WEB-INF/lib-provided` chứa **những dependencies được đánh dấu provided** cho mục đích executable WAR.
-- Khi WAR được triển khai theo mô hình Servlet container ngoài, thư viện `WEB-INF/lib-provided` **không phải thư mục thư viện webapp thông thường** mà container thêm vào `WEB-INF/lib` classpath.
-- Khi dùng `java -jar` trên executable WAR, **Spring Boot launcher** có thể dùng các dependencies đó để tự chạy embedded container.
-- Điều này cho phép một artifact phục vụ **hai cách chạy**, nếu container/API/framework versions tương thích.
+- `WEB-INF/lib` contains application libraries needed for the webapp.
+- `WEB-INF/lib-provided` contains **dependencies marked `provided`** for executable WAR purposes.
+- When the WAR is deployed to an external Servlet container, `WEB-INF/lib-provided` libraries **are not a regular webapp library directory** that the container adds to the `WEB-INF/lib` classpath.
+- When running `java -jar` on the executable WAR, the **Spring Boot launcher** can use those dependencies to run the embedded container itself.
+- This allows a single artifact to support **both execution modes**, provided container/API/framework versions are compatible.
 
-**Không kết luận rằng “provided luôn vắng mặt hoàn toàn khỏi mọi WAR file”**. Câu đó đúng theo ý nghĩa **không đóng gói vào runtime `WEB-INF/lib` của WAR chuẩn**, nhưng cần phân biệt Spring Boot repackage và `lib-provided`.
+**Do not conclude that "`provided` is always completely absent from every WAR file".** That statement is true in the sense of **not being packaged into runtime `WEB-INF/lib` of a standard WAR**, but you must distinguish Spring Boot repackaging and `lib-provided`.
 
-Đây là hành vi của **Spring Boot Maven Plugin**, không phải quy luật của mọi Maven plugin, không nên suy rộng cho Shade/Assembly hay WAR tiêu chuẩn.
+This is behavior of the **Spring Boot Maven Plugin**, not a rule of every Maven plugin; it should not be generalized to Shade/Assembly or standard WARs.
 
-## 13. Ví dụ Spring Boot WAR hoàn chỉnh — Java 17 + Boot 3.5.x
+## 13. Complete Spring Boot WAR Example — Java 17 + Boot 3.5.x
 
-Ví dụ này minh họa **cách chuyển embedded Tomcat sang provided trong Maven**, đồng thời giữ khả năng chạy executable WAR. Để có build tái hiện, dùng **Spring Boot 3.5.0** là phiên bản đã phát hành và tương thích Java 17. Đây là **version học tập được pin**, không phải khuyến nghị sử dụng release cũ thay vì bản vá bảo mật mới nhất. Trước production hãy cập nhật lên patch đang được hỗ trợ và kiểm tra compatibility.
+This example demonstrates **how to switch embedded Tomcat to `provided` in Maven** while preserving executable WAR capability. For a reproducible build, it uses **Spring Boot 3.5.0**, a released version compatible with Java 17. This is a **pinned learning version**, not a recommendation to use an older release instead of the latest security patches. Before production, update to a supported patch and verify compatibility.
 
-### 13.1. Cấu trúc
+### 13.1. Structure
 
 ~~~text
 boot-provided-war/
@@ -745,7 +745,7 @@ boot-provided-war/
         └── BootWarTest.java
 ~~~
 
-### 13.2. pom.xml đầy đủ
+### 13.2. Complete `pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -800,21 +800,21 @@ boot-provided-war/
 </project>
 ~~~
 
-**Giải thích từng phần:**
+**Part-by-part explanation:**
 
-- `spring-boot-starter-parent:3.5.0` quản lý versions của nhiều Spring dependencies/plugins.
-- `<packaging>war</packaging>` tạo web archive thay vì executable JAR mặc định.
-- `spring-boot-starter-web` cung cấp Spring MVC/web components của ứng dụng.
-- `spring-boot-starter-tomcat` được direct-declare với `provided`, vì khi external deployment **Tomcat ngoài** chịu trách nhiệm cung cấp container.
-- `spring-boot-starter-test` chỉ phục vụ tests.
-- `spring-boot-maven-plugin` tạo executable archive qua repackage execution đã được starter parent cấu hình; **không cần khai báo thêm một execution `repackage` trùng**.
-- WAR cuối có thể vừa chạy bằng Spring Boot launcher qua `java -jar`, vừa deploy theo mô hình WAR vào external Tomcat.
-- Project dùng JDK 17+ và Spring Boot 3.x namespace `jakarta.servlet`, phù hợp với Tomcat 10.1.
-- Không copy riêng `jakarta.servlet-api` vào dependency `compile` chỉ để “bổ sung API”; starter Tomcat dependency đã cung cấp những parts mà Spring Boot cần khi compile/test và là provided cho external deployment.
+- `spring-boot-starter-parent:3.5.0` manages versions of many Spring dependencies/plugins.
+- `<packaging>war</packaging>` creates a web archive instead of the default executable JAR.
+- `spring-boot-starter-web` provides Spring MVC/web components for the application.
+- `spring-boot-starter-tomcat` is directly declared as `provided`, because on external deployment the **external Tomcat** is responsible for supplying the container.
+- `spring-boot-starter-test` is only for tests.
+- `spring-boot-maven-plugin` creates an executable archive via the `repackage` execution already configured by the starter parent; **no need to declare a duplicate `repackage` execution**.
+- The final WAR can both run via the Spring Boot launcher with `java -jar` and deploy as a WAR into an external Tomcat.
+- The project uses JDK 17+ and Spring Boot 3.x `jakarta.servlet` namespace, compatible with Tomcat 10.1.
+- Do not add a separate `jakarta.servlet-api` as a `compile` dependency just to "supplement the API"; the Tomcat starter dependency already supplies the parts Spring Boot needs for compile/test and is `provided` for external deployment.
 
 ### 13.3. BootWarApplication.java
 
-Tạo `src/main/java/com/example/bootwar/BootWarApplication.java`:
+Create `src/main/java/com/example/bootwar/BootWarApplication.java`:
 
 ~~~java
 package com.example.bootwar;
@@ -839,11 +839,11 @@ public class BootWarApplication extends SpringBootServletInitializer {
 }
 ~~~
 
-`SpringBootServletInitializer` giúp external Servlet container bootstrapping Spring application khi deploy WAR. `main` dùng cho executable archive. Hai đường khởi chạy **khác nhau** nhưng cùng tạo application context từ `BootWarApplication`.
+`SpringBootServletInitializer` allows an external Servlet container to bootstrap the Spring application when deploying the WAR. `main` is for the executable archive. The two launch paths are **different** but both build the application context from `BootWarApplication`.
 
 ### 13.4. HelloController.java
 
-Tạo `src/main/java/com/example/bootwar/HelloController.java`:
+Create `src/main/java/com/example/bootwar/HelloController.java`:
 
 ~~~java
 package com.example.bootwar;
@@ -861,11 +861,11 @@ public class HelloController {
 }
 ~~~
 
-Spring MVC trả response body là chuỗi `Hello from Spring Boot WAR`. Controller không tạo/khởi động Servlet container; nó đăng ký handler trong ứng dụng Spring.
+Spring MVC returns the string `Hello from Spring Boot WAR` as the response body. The controller does not create/start a Servlet container; it registers a handler inside the Spring application.
 
 ### 13.5. BootWarTest.java
 
-Tạo `src/test/java/com/example/bootwar/BootWarTest.java`:
+Create `src/test/java/com/example/bootwar/BootWarTest.java`:
 
 ~~~java
 package com.example.bootwar;
@@ -907,74 +907,74 @@ class BootWarTest {
 }
 ~~~
 
-Lưu ý:
+Notes:
 
-- `@SpringBootTest(RANDOM_PORT)` khởi động embedded container **cho test** trong một port ngẫu nhiên.
-- Maven scope `provided` có mặt trên **test classpath**, nên test vẫn có thể dùng embedded Tomcat theo cách Boot test bootstrap.
-- Test này không yêu cầu external Tomcat 10.1 instance phải được cài trước.
-- Test xác minh HTTP endpoint trong **Maven test runtime**, nhưng chưa chứng minh WAR đã deploy thành công vào **external Tomcat thật**.
-- `@LocalServerPort` truyền port thực tế, tránh hardcode `8080`.
-- Import `Autowired` không cần trong code trên; có thể bỏ nếu IDE báo unused import. **Java compiler không lỗi với unused import hợp lệ**, nhưng trong project thực nên dọn để code sạch.
+- `@SpringBootTest(RANDOM_PORT)` starts an embedded container **for the test** on a random port.
+- Maven `provided` scope is present on the **test classpath**, so the test can still use embedded Tomcat via Spring Boot test bootstrap.
+- This test does not require an external Tomcat 10.1 instance to be pre-installed.
+- The test verifies the HTTP endpoint in the **Maven test runtime**, but does not prove the WAR deploys successfully to a **real external Tomcat**.
+- `@LocalServerPort` injects the actual port, avoiding hardcoding `8080`.
+- The `Autowired` import is not needed in the code above; it can be removed if the IDE flags an unused import. **The Java compiler does not fail on valid unused imports**, though in real projects you should clean them up.
 
-### 13.6. Build và chạy theo hai cách
+### 13.6. Build and Run in Two Ways
 
-Chạy:
+Run:
 
 ~~~bash
 mvn -B clean verify
 ~~~
 
-Khi dependencies resolve được, Spring Boot `repackage` sẽ tạo executable WAR:
+When dependencies resolve, Spring Boot `repackage` creates the executable WAR:
 
 ~~~text
 target/boot-provided-war-1.0.0.war
 ~~~
 
-**Cách A — Chạy như executable WAR**
+**Method A — Run as an executable WAR**
 
 ~~~bash
 java -jar target/boot-provided-war-1.0.0.war
 ~~~
 
-Khi Spring Boot/Tomcat embedded khởi động xong (thường mặc định port 8080 nếu chưa cấu hình), mở terminal khác:
+Once Spring Boot/embedded Tomcat finishes starting (usually port 8080 by default if unconfigured), open another terminal:
 
 ~~~bash
 curl -fsS http://localhost:8080/hello
 ~~~
 
-**HTTP response body mong đợi:**
+**Expected HTTP response body:**
 
 ~~~text
 Hello from Spring Boot WAR
 ~~~
 
-Dòng này là HTTP body, không phải toàn bộ stdout của Java process; console còn có Spring Boot startup logs.
+This line is the HTTP body, not the entire stdout of the Java process; the console also shows Spring Boot startup logs.
 
-**Cách B — Deploy lên external Tomcat**
+**Method B — Deploy to external Tomcat**
 
-Đưa cùng WAR vào Tomcat 10.1 (ví dụ context path lấy theo basename `boot-provided-war`) và truy cập:
+Deploy the same WAR into Tomcat 10.1 (for example, context path derived from basename `boot-provided-war`) and access:
 
 ~~~bash
 curl -fsS http://localhost:8080/boot-provided-war/hello
 ~~~
 
-**HTTP response body mong đợi:**
+**Expected HTTP response body:**
 
 ~~~text
 Hello from Spring Boot WAR
 ~~~
 
-Cách B chỉ chạy sau khi WAR được external Tomcat deploy thành công. Nếu Tomcat dùng context khác hoặc được đặt sau reverse proxy, URL cần điều chỉnh.
+Method B only works after the WAR has been successfully deployed by external Tomcat. If Tomcat uses a different context or sits behind a reverse proxy, adjust the URL.
 
-**Không chạy embedded Boot và external Tomcat đồng thời cùng port 8080** trên cùng host mà không điều chỉnh port; hai process có thể tranh chấp socket. Dùng hai cách ở các thời điểm khác nhau hoặc cấu hình ports khác nhau.
+**Do not run embedded Boot and external Tomcat simultaneously on port 8080** on the same host without changing ports; the two processes will contend for the socket. Run them at different times or configure different ports.
 
-### 13.7. Xem `lib-provided` trong Boot WAR
+### 13.7. Inspecting `lib-provided` in the Boot WAR
 
 ~~~bash
 jar tf target/boot-provided-war-1.0.0.war
 ~~~
 
-Kết quả tiêu biểu chứa những đường dẫn:
+Typical output contains paths such as:
 
 ~~~text
 WEB-INF/classes/com/example/bootwar/BootWarApplication.class
@@ -984,65 +984,65 @@ WEB-INF/lib-provided/...
 org/springframework/boot/loader/...
 ~~~
 
-Ở Spring Boot 3.5.0, các JAR liên quan embedded Tomcat được đánh dấu provided thường nằm dưới `WEB-INF/lib-provided`. File names cụ thể phụ thuộc managed versions nên không nên hardcode một danh sách library patch versions mà không đọc JAR thật.
+In Spring Boot 3.5.0, JARs related to embedded Tomcat marked `provided` typically reside under `WEB-INF/lib-provided`. Exact filenames depend on managed versions, so do not hardcode a list of library patch versions without inspecting the actual JAR.
 
-Điểm phân biệt quan trọng:
+Key distinction:
 
 | Archive | `WEB-INF/lib` | `WEB-INF/lib-provided` |
 | --- | --- | --- |
-| Maven WAR chuẩn (phần 6) | Application runtime libraries | Thông thường không có |
-| Spring Boot executable WAR | Application libraries | Container dependencies được cung cấp khi deploy external, dùng bởi launcher khi chạy `java -jar` |
+| Standard Maven WAR (Section 6) | Application runtime libraries | Normally absent |
+| Spring Boot executable WAR | Application libraries | Container dependencies provided on external deploy, used by launcher when running `java -jar` |
 
-**Đừng cố copy tay JAR từ `lib-provided` vào `WEB-INF/lib`** để sửa lỗi external deploy; trước hết kiểm tra compatibility và Boot plugin config.
+**Do not manually copy JARs from `lib-provided` into `WEB-INF/lib`** to fix external deployment errors; first check compatibility and Boot plugin config.
 
-## 14. Spring Boot executable JAR không nên đổi Tomcat thành provided một cách vô ý
+## 14. Do Not Arbitrarily Switch Tomcat to `provided` in a Spring Boot Executable JAR
 
-Một Spring Boot web application chỉ chạy bằng:
+A Spring Boot web application run only via:
 
 ~~~bash
 java -jar target/app.jar
 ~~~
 
-với `packaging=jar` cần một embedded Servlet container (thường Tomcat) nếu là Servlet MVC application. Nếu bạn đổi `spring-boot-starter-tomcat` sang scope `provided` trong **executable JAR** mà không hiểu cách Boot Plugin đóng gói, runtime behavior có thể khác và yêu cầu packaging/runtime không còn rõ ràng.
+with `packaging=jar` requires an embedded Servlet container (usually Tomcat) if it is a Servlet MVC application. If you change `spring-boot-starter-tomcat` to `provided` scope in an **executable JAR** without understanding how the Boot Plugin packages it, runtime behavior may change and packaging/runtime requirements become unclear.
 
-Sự kết hợp **`packaging=war` + `spring-boot-starter-tomcat:provided` + Boot Maven repackage** là trường hợp được tài liệu Spring Boot hướng dẫn cho traditional deployment và executable WAR.
+The combination **`packaging=war` + `spring-boot-starter-tomcat:provided` + Boot Maven repackage** is the pattern documented by Spring Boot for traditional deployment and executable WARs.
 
-Không áp công thức đó cho:
+Do not apply that formula to:
 
-- Spring WebFlux ứng dụng chạy thuần Reactor Netty: traditional Servlet WAR deployment **không được Spring Boot hướng dẫn hỗ trợ** theo cách tương tự.
+- Spring WebFlux apps running purely on Reactor Netty: traditional Servlet WAR deployment **is not supported by Spring Boot documentation** in the same way.
 - Native image deployment.
-- Ứng dụng Java `main` không dùng Servlet container.
-- Bản Spring Boot cũ dùng `javax.servlet` mà deploy lên Tomcat 10.1 không qua migration.
-- Các framework có packaging/container launcher riêng khác Spring Boot.
+- Plain Java `main` applications without a Servlet container.
+- Older Spring Boot versions using `javax.servlet` deployed onto Tomcat 10.1 without migration.
+- Frameworks with their own packaging/container launchers other than Spring Boot.
 
-## 15. Vì sao Boot WAR test chạy được dù Tomcat starter là provided?
+## 15. Why Do Boot WAR Tests Run Even Though the Tomcat Starter Is `provided`?
 
-Maven `provided` vẫn có trên **test classpath**. Trong ví dụ Boot, `@SpringBootTest(webEnvironment=RANDOM_PORT)` cần embedded web server để thực hiện HTTP request. Test classpath có provided Tomcat dependencies nên việc khởi động web server trong test là hợp lý.
+Maven `provided` is still on the **test classpath**. In the Boot example, `@SpringBootTest(webEnvironment=RANDOM_PORT)` needs an embedded web server to execute HTTP requests. The test classpath has the `provided` Tomcat dependencies, so starting the web server in tests works as expected.
 
-Điều này **không có nghĩa** Tomcat implementation được đặt trong `WEB-INF/lib` của WAR chuẩn. Hai bối cảnh khác:
+This **does not mean** the Tomcat implementation is placed in `WEB-INF/lib` of a standard WAR. The contexts differ:
 
-1. **Test JVM:** Maven cung cấp dependencies theo test classpath, gồm cả provided.
-2. **External WAR runtime:** Tomcat ngoài cung cấp Servlet engine và API.
-3. **Executable Boot WAR:** Boot launcher sử dụng các dependencies trong `WEB-INF/lib-provided` khi chạy `java -jar`.
+1. **Test JVM:** Maven supplies dependencies per the test classpath, including `provided`.
+2. **External WAR runtime:** External Tomcat supplies the Servlet engine and API.
+3. **Executable Boot WAR:** The Boot launcher uses dependencies in `WEB-INF/lib-provided` when running `java -jar`.
 
-Một lỗi thường gặp là nhầm behavior của test với behavior deployment. Test pass khi JUnit/Spring Boot tự khởi động embedded server chưa bảo đảm external Tomcat đã dùng đúng Servlet version, classloader policy và security settings.
+A common mistake is confusing test behavior with deployment behavior. Passing tests where JUnit/Spring Boot starts an embedded server does not guarantee external Tomcat uses the right Servlet version, classloader policy, and security settings.
 
-## 16. `provided` không giống `optional`, `system` hoặc exclusions
+## 16. `provided` Is Not the Same as `optional`, `system`, or Exclusions
 
-Những cơ chế này giải quyết vấn đề khác nhau:
+These mechanisms solve different problems:
 
-| Cơ chế | Chức năng | Có dùng để thể hiện container cung cấp API không? |
+| Mechanism | Function | Used to express container-supplied API? |
 | --- | --- | --- |
-| `<scope>provided</scope>` | Có compile/test, không ở runtime graph; không transitive | **Có**, khi container thật sự cung cấp |
-| `<optional>true</optional>` | Hạn chế transitive dependency đối với consumer | Không thay thế scope `provided` |
-| `<scope>system</scope>` | Lấy JAR theo local filesystem path | Không nên dùng để chỉ tới `tomcat/lib` trên máy developer |
-| `<exclusions>` | Loại transitive dependency cụ thể khỏi đường resolution | Có thể hỗ trợ xử lý conflict, không tự xác nhận API contract |
-| `<dependencyManagement>` | Quản lý version/scope được sử dụng theo rules Maven | Không thêm dependency nếu chỉ nằm trong management |
-| Maven profile | Kích hoạt cấu hình theo hoàn cảnh | Không phải công tắc thay thế runtime library ownership |
+| `<scope>provided</scope>` | On compile/test, not in runtime graph; non-transitive | **Yes**, when the container truly supplies it |
+| `<optional>true</optional>` | Limits transitive propagation to consumers | Does not replace `provided` scope |
+| `<scope>system</scope>` | Resolves JAR via local filesystem path | Should not be used to point to `tomcat/lib` on a developer machine |
+| `<exclusions>` | Removes a specific transitive dependency from resolution path | Helps resolve conflicts; does not assert an API contract |
+| `<dependencyManagement>` | Manages versions/scopes per Maven rules | Does not add a dependency if only listed in management |
+| Maven profile | Activates configuration conditionally | Not a switch to replace runtime library ownership |
 
-### Sai lầm thường gặp: system scope trỏ vào Tomcat cài trên máy
+### Common Mistake: `system` Scope Pointing to a Local Tomcat Installation
 
-Ví dụ không khuyến nghị:
+Discouraged example:
 
 ~~~xml
 <dependency>
@@ -1054,22 +1054,22 @@ Ví dụ không khuyến nghị:
 </dependency>
 ~~~
 
-Lý do không nên:
+Why you should avoid this:
 
-- Path chỉ đúng một máy.
-- CI không có thư mục giống developer.
-- Maven không lấy API từ repository chuẩn theo cách đã mong đợi.
-- Không tự bảo đảm file ở path đó thực sự là Servlet 6.0.
-- Khi deploy lên một container khác có thể không tương thích.
-- Khó tái tạo/kiểm soát provenance.
+- The path only works on one machine.
+- CI does not have the same directory as the developer.
+- Maven does not fetch the API from a standard repository as expected.
+- Does not guarantee the file at that path is actually Servlet 6.0.
+- May be incompatible when deployed to a different container.
+- Hard to reproduce/audit provenance.
 
-Dùng `jakarta.servlet-api` từ repository với scope `provided` và kiểm tra external container version riêng là mô hình rõ ràng hơn.
+Using `jakarta.servlet-api` from a repository with `provided` scope and checking the external container version separately is a much cleaner model.
 
-## 17. Dependency mediation và trường hợp transitive API lọt vào WAR
+## 17. Dependency Mediation and Transitive APIs Leaking into the WAR
 
-Một project thường có nhiều dependencies, trong đó một số có thể kéo API/spec libraries vào graph. Nếu BOM/parent hoặc một dependency khác quản lý `jakarta.servlet-api`, không nên nhìn một khai báo trực tiếp rồi kết luận WAR sạch.
+A project often has many dependencies, some of which may pull API/spec libraries into the graph. If a BOM/parent or another dependency manages `jakarta.servlet-api`, do not inspect only one direct declaration and assume the WAR is clean.
 
-Các lệnh chẩn đoán:
+Diagnostic commands:
 
 ~~~bash
 mvn help:effective-pom
@@ -1077,27 +1077,27 @@ mvn dependency:tree
 mvn dependency:tree -Dincludes=jakarta.servlet:jakarta.servlet-api
 ~~~
 
-Các việc cần làm:
+Action items:
 
-1. Kiểm tra **effective POM** của module WAR, không chỉ parent fragment.
-2. Xác định direct dependency có `scope=provided` không.
-3. Xem transitive paths khác tới API/spec/implementation.
-4. Dùng dependencyManagement/exclusions có chủ đích để kiểm soát versions.
-5. Kiểm tra WAR archive đã build bằng `jar tf`, đặc biệt `WEB-INF/lib`.
-6. Chạy đúng container đích để phát hiện runtime linkage.
-7. Không xóa random libraries cho tới khi tree “ít dòng” nếu ứng dụng thật sự cần chúng.
+1. Inspect the **effective POM** of the WAR module, not just a parent fragment.
+2. Verify whether the direct dependency has `scope=provided`.
+3. Check other transitive paths to APIs/specs/implementations.
+4. Use `dependencyManagement`/exclusions intentionally to control versions.
+5. Inspect the built WAR archive with `jar tf`, especially `WEB-INF/lib`.
+6. Run against the actual target container to catch runtime linkage issues.
+7. Do not delete libraries randomly just to make the tree "shorter" if the app genuinely needs them.
 
-Trong Maven, một direct dependency gần hơn trong dependency mediation có thể quyết định version/scope hiệu lực so với transitive definitions. Vì thế **dependency tree và artifact packaging thực tế** là hai nguồn bằng chứng cần xem cùng nhau.
+In Maven, a direct dependency closer in dependency mediation can determine the effective version/scope over transitive definitions. Thus, **the dependency tree and the actual packaged artifact** are two pieces of evidence to inspect together.
 
-### Provided không tự truyền cho downstream module
+### `provided` Does Not Propagate to Downstream Modules
 
-Nếu module A là library khai báo Servlet API provided, module B phụ thuộc A, B **không được giả định tự nhận Servlet API transitively**. Khi B có source trực tiếp dùng Servlet API, B nên khai báo API dependency với scope thích hợp cho chính B.
+If module A is a library declaring the Servlet API as `provided` and module B depends on A, B **cannot assume it automatically receives the Servlet API transitively**. When B's source directly uses the Servlet API, B should declare the API dependency with the appropriate scope for itself.
 
-Nhất là trong multi-module Maven reactor: parent POM có dependencyManagement chỉ quản lý version, **không tự thêm Servlet API vào mọi module**. Mỗi web module cần khai báo dependency thực sự.
+Especially in a multi-module Maven reactor: a parent POM with `dependencyManagement` only manages versions; it **does not automatically add the Servlet API to every module**. Each web module must declare the actual dependency.
 
-## 18. Parent POM và profiles: đừng làm phạm vi `provided` lan sai nơi
+## 18. Parent POM and Profiles: Do Not Let `provided` Leak to the Wrong Place
 
-Một parent POM có thể quản lý Servlet API version:
+A parent POM can manage the Servlet API version:
 
 ~~~xml
 <dependencyManagement>
@@ -1112,7 +1112,7 @@ Một parent POM có thể quản lý Servlet API version:
 </dependencyManagement>
 ~~~
 
-Child WAR module dùng:
+The child WAR module uses:
 
 ~~~xml
 <dependencies>
@@ -1123,21 +1123,21 @@ Child WAR module dùng:
 </dependencies>
 ~~~
 
-Trong trường hợp metadata quản lý tương ứng được áp dụng, child có thể nhận version/scope được quản lý. Tuy nhiên phải nhìn **effective POM** và xác định dependency thực sự có trong `<dependencies>`; chỉ xuất hiện trong dependencyManagement không làm API vào classpath.
+When the corresponding managed metadata applies, the child can inherit the managed version/scope. However, inspect the **effective POM** and confirm the dependency is actually in `<dependencies>`; appearing only in `dependencyManagement` does not put the API on the classpath.
 
-Cũng cần lưu ý:
+Also note:
 
-- Một multi-module project có thể gồm core library, webapp WAR và CLI service.
-- `provided` Servlet API có thể phù hợp với **WAR module** nhưng không phù hợp với một executable JAR riêng.
-- Parent `<dependencies>` có thể truyền dependency xuống child không mong muốn; cân nhắc quản lý qua dependencyManagement.
-- Profiles theo target server version có thể hữu ích nhưng dễ tạo build khác nhau; pin và test từng combination.
-- Nếu module library công bố API công khai dùng Servlet types, consumer phải có matching API trên classpath của họ.
+- A multi-module project may contain a core library, a WAR webapp, and a CLI service.
+- `provided` Servlet API may suit the **WAR module** but not a separate executable JAR.
+- Parent `<dependencies>` can pass unwanted dependencies down to children; consider managing via `dependencyManagement`.
+- Profiles per target server version can help but easily create divergent builds; pin and test each combination.
+- If a library module exposes a public API using Servlet types, consumers must have a matching API on their classpath.
 
-**Không dùng một POM chung để biến tất cả dependencies thành `provided` chỉ vì một module trong reactor deploy lên Tomcat.**
+**Do not use a shared POM to turn all dependencies into `provided` just because one module in the reactor deploys to Tomcat.**
 
-## 19. Cần chọn Servlet API cụ thể đến mức nào?
+## 19. How Specific Should Servlet API Selection Be?
 
-Với demo:
+For the demo:
 
 ~~~text
 Java release: 17
@@ -1147,225 +1147,225 @@ External container: Tomcat 10.1
 Packaging: war
 ~~~
 
-Đây là một tổ hợp có ý nghĩa. Nhưng khi ứng dụng thực tế có Jakarta Pages (JSP), Expression Language (EL), WebSocket hoặc security annotations, phải xét thêm spec versions/container capabilities, không chỉ nhìn Servlet API.
+This is a coherent combination. However, when a real application uses Jakarta Pages (JSP), Expression Language (EL), WebSocket, or security annotations, you must also consider their spec versions and container capabilities, not just the Servlet API.
 
-**Nếu API của framework yêu cầu spec cao hơn container**, chỉ đổi scope không sửa được. Ví dụ một Java/Spring framework biên dịch dựa trên classes/methods của Servlet 6.1 nhưng target Tomcat 10.1 chỉ hỗ trợ Servlet 6.0 có thể gặp compatibility error.
+**If a framework's API requires a higher spec than the container supports**, changing scope alone cannot fix it. For example, a Java/Spring framework compiled against Servlet 6.1 classes/methods targeting Tomcat 10.1 (which only supports Servlet 6.0) can hit compatibility errors.
 
-Đừng ưu tiên “lấy artifact mới nhất” hơn **khả năng chạy trên môi trường thật**. Hãy chọn đúng spec version, JDK target và framework compatibility matrix, rồi nâng cùng nhau có kiểm thử.
+Do not prioritize "grabbing the latest artifact" over **running reliably on the real environment**. Choose the matching spec version, JDK target, and framework compatibility matrix, and upgrade them together with testing.
 
-## 20. Khi nào cần tự đóng gói Servlet API?
+## 20. When Do You Need to Package the Servlet API Yourself?
 
-Với **external Servlet container**, câu trả lời thường là **không**. Container đã sở hữu API theo specification. Có những môi trường đặc biệt như chương trình nhúng servlet container, test fixture, custom launcher hoặc embedded application, nhưng khi đó phải làm rõ:
+For an **external Servlet container**, the answer is usually **no**. The container owns the API per the specification. There are special environments such as embedding a servlet container programmatically, test fixtures, custom launchers, or embedded applications, where you must clarify:
 
-- Ai khởi tạo server?
-- Classloader nào cấp Servlet API?
-- Application có deploy WAR hay chạy Java main?
-- API/implementation được đóng gói qua plugin nào?
-- Có bị duplicate với một server runtime khác không?
+- Who starts the server?
+- Which classloader provides the Servlet API?
+- Does the application deploy a WAR or run a Java `main`?
+- Which plugin packages the API/implementation?
+- Does it duplicate another server runtime?
 
-**Đừng giải một bài toán embedded application bằng cách copy một file Servlet API JAR vào WAR**. Servlet API chỉ chứa interfaces/classes của specification; nó không thay thế Tomcat/Jetty/Undertow implementation.
+**Do not solve an embedded application issue by copying a Servlet API JAR into a WAR.** The Servlet API only contains specification interfaces/classes; it does not replace a Tomcat/Jetty/Undertow implementation.
 
-Trong Spring Boot executable WAR, Boot Plugin có packaging riêng cho provided dependencies để embedded mode hoạt động. Đây là ngoại lệ có cơ chế cụ thể, không phải lý do để mọi WAR đều mang `servlet-api.jar`.
+In a Spring Boot executable WAR, the Boot Plugin has dedicated packaging for `provided` dependencies so embedded mode works. That is a mechanism-specific exception, not a reason for every WAR to carry `servlet-api.jar`.
 
-## 21. Các lỗi phổ biến và cách kiểm tra
+## 21. Common Errors and How to Check Them
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| `package jakarta.servlet.http does not exist` lúc compile | Thiếu Servlet API dependency hoặc dependency không có trên compile path | Thêm đúng `jakarta.servlet-api` provided |
-| Compile pass, deploy báo `NoClassDefFoundError: jakarta/servlet/...` | Container không có Jakarta namespace hoặc đang dùng Tomcat 9 | Chọn Tomcat 10.1+ phù hợp hoặc migrate lại |
-| `javax.servlet.*` không tìm thấy trên Tomcat 10.1 | App vẫn dùng Java EE javax namespace | Chuyển sang Jakarta API/framework tương thích |
-| `NoSuchMethodError` ở Servlet API | Compile against API version cao hơn runtime | Align Servlet API/spec và target server |
-| Servlet deploy nhưng `/hello` 404 | Annotation scanning/config/context path sai | Kiểm tra @WebServlet, logs, WAR name, web.xml |
-| WAR có hai Servlet API JAR khác nhau | Dependency hoặc packaging bổ sung API không đúng | Xem dependency tree và WEB-INF/lib |
-| `ClassNotFoundException: org.apache.commons.lang3.StringUtils` | Commons Lang bị đánh dấu provided nhưng container không cấp | Đưa application library vào WAR/runtime |
-| WAR thiếu Spring MVC classes | Đánh dấu cả starter web là provided hoặc filters loại library | Giữ application libraries đúng scope |
-| Spring Boot WAR không chạy external Tomcat | Thiếu SpringBootServletInitializer hoặc container/version không khớp | Sửa initializer và compatibility matrix |
-| Boot `java -jar` WAR không có embedded Tomcat | Không repackage hoặc loại nhầm lib-provided | Xem Boot Maven Plugin và archive layout |
-| Boot WAR có `WEB-INF/lib-provided` bị hiểu là duplicate | Nhầm với standard `WEB-INF/lib` | Phân biệt executable WAR loader với external container classpath |
-| Unit test pass nhưng WAR không deploy | Test không khởi động external container | Thêm deployment/integration smoke test |
-| `mvn package` tạo `.jar` thay vì `.war` | POM `packaging` là jar hoặc cấu hình khác | Đặt packaging đúng, xem effective POM |
-| WAR Plugin báo thiếu web.xml | Plugin/config project cũ | Dùng servlet annotations phù hợp; `failOnMissingWebXml=false` |
-| `java -jar app.war` không chạy | WAR thường thiếu executable launcher | Deploy external container; chỉ Boot executable WAR có launcher |
-| Tomcat không khởi động do Java version | Container yêu cầu JDK cao hơn runtime | Kiểm tra Tomcat compatibility table |
-| `ClassCastException`/linkage sau deploy | Duplicate API/implementation hoặc classloader conflicts | Audit WEB-INF/lib và container lib |
-| Web app hoạt động trên Tomcat nhưng fail ở server khác | Container spec/policies khác | Test từng server mục tiêu; tránh assumption |
-| Spring Boot 2 WAR dùng javax deploy lên Tomcat 10.1 fail | Namespace thế hệ framework khác | Chọn runtime phù hợp hoặc migrate Boot |
-| Chỉ thấy provided dependency trong dependency tree nên nghĩ WAR chứa JAR | Nhầm build dependency với packaged lib | Kiểm tra `jar tf` và `WEB-INF/lib` |
-| Provided dependency bị mất ở test riêng | Test chạy ngoài Maven/Failsafe/Surefire với classpath khác | Kiểm tra IDE/test-runner classpath |
-| Dùng `systemPath` trỏ máy developer | Local path không thể tái hiện | Dùng repository artifact provided |
+| `package jakarta.servlet.http does not exist` at compile | Missing Servlet API dependency or missing from compile path | Add the proper `jakarta.servlet-api` as `provided` |
+| Compiles, deploy fails with `NoClassDefFoundError: jakarta/servlet/...` | Container lacks Jakarta namespace or is Tomcat 9 | Choose Tomcat 10.1+ or migrate back |
+| `javax.servlet.*` not found on Tomcat 10.1 | App still uses Java EE `javax` namespace | Migrate to Jakarta API/compatible framework |
+| `NoSuchMethodError` in Servlet API | Compiled against newer API version than runtime | Align Servlet API/spec with target server |
+| Servlet deploys but `/hello` returns 404 | Annotation scanning/config/context path wrong | Check `@WebServlet`, logs, WAR name, `web.xml` |
+| WAR contains two different Servlet API JARs | Dependency or packaging pulls in extra API | Inspect dependency tree and `WEB-INF/lib` |
+| `ClassNotFoundException: org.apache.commons.lang3.StringUtils` | Commons Lang marked `provided` without container supplying it | Package application library into WAR/runtime |
+| WAR missing Spring MVC classes | Marked entire `starter-web` as `provided` or filters excluded libs | Keep application libraries at proper scope |
+| Spring Boot WAR fails on external Tomcat | Missing `SpringBootServletInitializer` or container/version mismatch | Fix initializer and compatibility matrix |
+| Boot `java -jar` WAR lacks embedded Tomcat | Not repackaged or `lib-provided` mistakenly excluded | Check Boot Maven Plugin and archive layout |
+| Boot WAR `WEB-INF/lib-provided` mistaken for duplicate | Confused with standard `WEB-INF/lib` | Distinguish executable WAR loader from external container classpath |
+| Unit tests pass but WAR fails to deploy | Tests do not start external container | Add deployment/integration smoke test |
+| `mvn package` produces `.jar` instead of `.war` | POM `packaging` is `jar` or misconfigured | Set proper packaging and check effective POM |
+| WAR Plugin complains about missing `web.xml` | Legacy plugin/project config | Use appropriate servlet annotations; `failOnMissingWebXml=false` |
+| `java -jar app.war` does not run | Standard WAR lacks executable launcher | Deploy to external container; only Boot executable WAR has launcher |
+| Tomcat fails to start due to Java version | Container requires newer JDK than runtime | Check Tomcat compatibility table |
+| `ClassCastException`/linkage after deploy | Duplicate API/implementation or classloader conflicts | Audit `WEB-INF/lib` and container `lib` |
+| Web app works on Tomcat but fails on another server | Container spec/policies differ | Test on each target server; avoid assumptions |
+| Spring Boot 2 WAR using `javax` fails on Tomcat 10.1 | Framework generation namespace mismatch | Pick compatible runtime or migrate Boot |
+| Seeing `provided` in dependency tree and assuming WAR contains JAR | Confused build dependency with packaged lib | Check `jar tf` and `WEB-INF/lib` |
+| `provided` dependency missing in standalone test | Test run outside Maven/Failsafe/Surefire with different classpath | Check IDE/test-runner classpath |
+| Using `systemPath` pointing to developer machine | Local path is non-reproducible | Use repository artifact with `provided` |
 
-Lỗi runtime phải được đối chiếu với **toàn bộ stacktrace** và Tomcat deployment logs. Một class name không tìm thấy có thể đến từ sai version, sai namespace hoặc dependency bị loại khỏi WAR — không tự động do cùng một nguyên nhân.
+Runtime errors must be correlated against the **full stack trace** and Tomcat deployment logs. A missing class name can result from a wrong version, wrong namespace, or excluded dependency — do not assume the same root cause automatically.
 
-## 22. Quy trình debug theo lớp: POM → WAR → Container
+## 22. Layered Debugging Workflow: POM → WAR → Container
 
-**Bước 1 — Kiểm tra JDK và Maven**
+**Step 1 — Check JDK and Maven**
 
 ~~~bash
 mvn -version
 java -version
 ~~~
 
-Kiểm tra JDK của **container riêng biệt** với JDK dùng build nếu chúng chạy ở hai host/process.
+Verify the **container's JDK separately** from the build JDK if they run on different hosts/processes.
 
-**Bước 2 — Xem Maven model**
+**Step 2 — Inspect the Maven Model**
 
 ~~~bash
 mvn help:effective-pom
 mvn dependency:tree
 ~~~
 
-Tìm `packaging=war`, `jakarta.servlet-api:provided`, versions của plugin và application dependencies.
+Look for `packaging=war`, `jakarta.servlet-api:provided`, plugin versions, and application dependencies.
 
-**Bước 3 — Build sạch**
+**Step 3 — Clean Build**
 
 ~~~bash
 mvn -B clean verify
 ~~~
 
-Xác nhận unit tests thực sự chạy; không chỉ xem BUILD SUCCESS nếu tests bị skip.
+Confirm unit tests actually ran; do not rely solely on `BUILD SUCCESS` if tests were skipped.
 
-**Bước 4 — Xem WAR entries**
+**Step 4 — Inspect WAR Entries**
 
 ~~~bash
 jar tf target/servlet-provided-demo-1.0.0.war
 ~~~
 
-Kiểm tra `WEB-INF/classes/HelloServlet.class`, `WEB-INF/lib/commons-lang3-3.17.0.jar`, và sự **vắng mặt** của `WEB-INF/lib/jakarta.servlet-api-6.0.0.jar`.
+Check `WEB-INF/classes/HelloServlet.class`, `WEB-INF/lib/commons-lang3-3.17.0.jar`, and the **absence** of `WEB-INF/lib/jakarta.servlet-api-6.0.0.jar`.
 
-**Bước 5 — Xác nhận server thật**
+**Step 5 — Verify the Real Server**
 
-Kiểm tra Tomcat major version, Servlet specification, Java runtime, deployment configuration, logs, servlet annotation scanning và context path.
+Check Tomcat major version, Servlet specification, Java runtime, deployment configuration, logs, servlet annotation scanning, and context path.
 
-**Bước 6 — Request endpoint**
+**Step 6 — Request the Endpoint**
 
 ~~~bash
 curl -i http://localhost:8080/servlet-provided-demo/hello
 ~~~
 
-Với response thành công, server status là HTTP 200 và body chứa `Hello from external Tomcat: MAVEN`. `-i` còn in headers, nên không coi toàn bộ stdout curl là chỉ một dòng.
+On a successful response, status is HTTP 200 and body contains `Hello from external Tomcat: MAVEN`. `-i` also prints headers, so do not treat the entire curl stdout as a single line.
 
-**Bước 7 — Đối chiếu lỗi**
+**Step 7 — Correlate Errors**
 
-- Compile failure → API missing/scope/source imports.
-- WAR packaging failure → WAR plugin/config/web resources.
+- Compile failure → missing API / scope / source imports.
+- WAR packaging failure → WAR plugin / config / web resources.
 - Deploy startup failure → Servlet namespace, container API, classloading.
-- HTTP 404 → servlet mapping/context path.
-- HTTP 500 → servlet code/dependency runtime/exception.
+- HTTP 404 → servlet mapping / context path.
+- HTTP 500 → servlet code / runtime dependency / exception.
 
-**Bước 8 — Kiểm tra release security**
+**Step 8 — Check Release Security**
 
-Dù WAR không mang Servlet API, **container Tomcat** vẫn cần bản vá CVE. Việc đặt dependency `provided` không giảm trách nhiệm cập nhật container ở production.
+Even though the WAR does not carry the Servlet API, the **Tomcat container** still needs CVE patches. Setting a dependency to `provided` does not reduce the responsibility of updating the container in production.
 
-## 23. Test và bảo mật khi phụ thuộc vào container
+## 23. Testing and Security When Depending on the Container
 
-Khi container cung cấp Servlet API và implementation, bạn cần quản lý hai vòng đời cập nhật:
+When the container supplies the Servlet API and implementation, you must manage two update lifecycles:
 
-1. **Application:** cập nhật Maven dependencies, source code, WAR artifact.
-2. **Container/JDK:** cập nhật Tomcat, Servlet implementation, cấu hình TLS, threads, connectors và security patches.
+1. **Application:** update Maven dependencies, source code, and the WAR artifact.
+2. **Container/JDK:** update Tomcat, Servlet implementation, TLS configuration, threads, connectors, and security patches.
 
-Những lưu ý thực tế:
+Practical notes:
 
-- Không đóng gói passwords/tokens trong WAR.
-- Không đưa thư viện container internals vào application nếu không cần.
-- Pin API spec phù hợp nhưng theo dõi bản vá container thực tế.
-- Kiểm tra request encoding, security headers, session cookies, thread lifecycle và class loading trên server đích.
-- Mỗi môi trường CI/staging/prod nên có compatibility matrix rõ ràng.
-- Một Servlet API JAR không tự là “bản Tomcat”; không thử giải lỗi server bằng copy JAR này.
-- Quét dependencies nằm trong `WEB-INF/lib` và quét image/server runtime riêng.
-- Với Spring Boot executable WAR, cũng cần quản lý CVE của embedded Tomcat trong `lib-provided` cho chế độ chạy `java -jar`.
-- Không chạy một app chưa tin cậy dưới Tomcat có quyền truy cập toàn bộ production secrets.
+- Do not package passwords/tokens inside the WAR.
+- Do not pull container-internal libraries into the application unless needed.
+- Pin the appropriate API spec while tracking actual container patches.
+- Verify request encoding, security headers, session cookies, thread lifecycle, and class loading on the target server.
+- Each CI/staging/prod environment should maintain a clear compatibility matrix.
+- A Servlet API JAR is not itself a "Tomcat installation"; do not try to fix server errors by copying this JAR.
+- Scan dependencies in `WEB-INF/lib` and scan the runtime image/server separately.
+- With a Spring Boot executable WAR, also manage CVEs for embedded Tomcat in `lib-provided` for `java -jar` execution mode.
+- Do not run an untrusted app under a Tomcat instance that has access to all production secrets.
 
-## 24. Bài tập tự kiểm tra
+## 24. Self-Check Exercises
 
-**Câu 1.** Vì sao cần khai báo `jakarta.servlet-api` nếu Tomcat đã có API?
+**Q1.** Why declare `jakarta.servlet-api` if Tomcat already has the API?
 
-**Đáp:** Để Maven compiler/test compiler nhìn thấy những class Servlet trong build. `provided` thể hiện Tomcat sẽ cung cấp chúng **khi runtime**, không phải lúc Maven compile.
+**Answer:** So the Maven compiler/test compiler can see the Servlet classes during build. `provided` indicates Tomcat will supply them **at runtime**, not during Maven compile.
 
-**Câu 2.** `provided` có nằm trên test classpath không?
+**Q2.** Is `provided` on the test classpath?
 
-**Đáp:** Có. Maven provided có ở compile và test classpaths, không ở runtime dependency graph.
+**Answer:** Yes. Maven `provided` is present on the compile and test classpaths, not in the runtime dependency graph.
 
-**Câu 3.** Khi `packaging=war`, `war:war` có được bind mặc định vào package không?
+**Q3.** With `packaging=war`, is `war:war` bound to `package` by default?
 
-**Đáp:** Có. Không cần thêm execution `war:war` riêng để tạo WAR chuẩn.
+**Answer:** Yes. There is no need to add a separate `war:war` execution to build a standard WAR.
 
-**Câu 4.** Với Tomcat 10.1, import nào phù hợp?
+**Q4.** For Tomcat 10.1, which imports are appropriate?
 
-**Đáp:** `jakarta.servlet.*`, với API Jakarta Servlet 6.0. `javax.servlet.*` thuộc nhánh Servlet trước Jakarta namespace migration.
+**Answer:** `jakarta.servlet.*`, with Jakarta Servlet 6.0 API. `javax.servlet.*` belongs to Servlet versions prior to the Jakarta namespace migration.
 
-**Câu 5.** WAR có `WEB-INF/lib/commons-lang3-3.17.0.jar` nhưng không có `WEB-INF/lib/jakarta.servlet-api-6.0.0.jar`. Đó có phải thiếu thư viện?
+**Q5.** A WAR has `WEB-INF/lib/commons-lang3-3.17.0.jar` but not `WEB-INF/lib/jakarta.servlet-api-6.0.0.jar`. Is a library missing?
 
-**Đáp:** Không nếu deploy lên Tomcat 10.1. Servlet API do container cấp; Commons Lang do ứng dụng cần ở runtime.
+**Answer:** No, if deploying to Tomcat 10.1. The Servlet API is provided by the container; Commons Lang is needed by the app at runtime.
 
-**Câu 6.** Chuyển Commons Lang sang `provided` có luôn an toàn không?
+**Q6.** Is switching Commons Lang to `provided` always safe?
 
-**Đáp:** Không. Chỉ đúng khi runtime ngoài thật sự cam kết cung cấp version tương thích; Tomcat không mặc định cấp Commons Lang cho webapp.
+**Answer:** No. Only valid when the external runtime guarantees a compatible version; Tomcat does not provide Commons Lang to webapps by default.
 
-**Câu 7.** WAR chuẩn có thể mặc định chạy bằng `java -jar` không?
+**Q7.** Can a standard WAR be run with `java -jar` by default?
 
-**Đáp:** Không. WAR chuẩn deploy lên Servlet container; executable launcher là một cơ chế riêng.
+**Answer:** No. A standard WAR deploys to a Servlet container; an executable launcher is a separate mechanism.
 
-**Câu 8.** Spring Boot executable WAR có thể chứa provided Tomcat JAR ở đâu?
+**Q8.** Where can a Spring Boot executable WAR store `provided` Tomcat JARs?
 
-**Đáp:** `WEB-INF/lib-provided`, do Spring Boot Maven Plugin repackage quản lý để hỗ trợ launcher khi dùng `java -jar`.
+**Answer:** `WEB-INF/lib-provided`, managed by Spring Boot Maven Plugin repackage to support the launcher when running `java -jar`.
 
-**Câu 9.** Vì sao `WEB-INF/lib-provided` không giống `WEB-INF/lib`?
+**Q9.** Why is `WEB-INF/lib-provided` different from `WEB-INF/lib`?
 
-**Đáp:** Thư mục đầu phục vụ executable WAR của Boot, còn thư mục sau thuộc runtime libraries của webapp do external Servlet container load.
+**Answer:** The former serves Boot's executable WAR launcher, while the latter holds webapp runtime libraries loaded by an external Servlet container.
 
-**Câu 10.** Dùng Spring Boot WAR mà không extends `SpringBootServletInitializer` có chắc external Tomcat bootstrap ứng dụng đúng không?
+**Q10.** If a Spring Boot WAR does not extend `SpringBootServletInitializer`, is external Tomcat guaranteed to bootstrap the app properly?
 
-**Đáp:** Không. Traditional deployment theo tài liệu Spring Boot yêu cầu cơ chế initializer phù hợp; ví dụ cung cấp subclass và override `configure`.
+**Answer:** No. Traditional deployment per Spring Boot docs requires a suitable initializer mechanism; the example provides a subclass overriding `configure`.
 
-**Câu 11.** Compile với Servlet 6.1 rồi chạy Tomcat 10.1 có nguy cơ gì?
+**Q11.** What is the risk of compiling with Servlet 6.1 and running on Tomcat 10.1?
 
-**Đáp:** Tomcat 10.1 cung cấp Servlet 6.0, nên có thể thiếu API mới và gây runtime linkage errors.
+**Answer:** Tomcat 10.1 provides Servlet 6.0, so newer APIs may be missing and cause runtime linkage errors.
 
-**Câu 12.** `mvn verify` với unit test pass chứng minh WAR đã chạy trên Tomcat ngoài chưa?
+**Q12.** Does `mvn verify` with passing unit tests prove the WAR runs on external Tomcat?
 
-**Đáp:** Chưa. Cần deployment smoke/integration test trên container thật.
+**Answer:** No. A deployment smoke/integration test on an actual container is required.
 
-**Câu 13.** Scope `provided` có tự bảo đảm Tomcat được cài trên CI/prod không?
+**Q13.** Does `provided` scope automatically ensure Tomcat is installed in CI/prod?
 
-**Đáp:** Không. Đó là hợp đồng runtime phải được provisioning/ops đảm bảo.
+**Answer:** No. That is a runtime contract that provisioning/ops must guarantee.
 
-**Câu 14.** Dùng `system` + `systemPath` trỏ vào Tomcat developer có nên là mặc định?
+**Q14.** Should `system` + `systemPath` pointing to a developer's Tomcat be the default?
 
-**Đáp:** Không. Nên dùng artifact từ repository với `provided` và kiểm tra container version riêng.
+**Answer:** No. Use a repository artifact with `provided` and verify the container version separately.
 
-**Câu 15.** Vì sao Boot `@SpringBootTest(RANDOM_PORT)` có thể chạy embedded Tomcat dù Tomcat starter provided?
+**Q15.** Why can Boot `@SpringBootTest(RANDOM_PORT)` run embedded Tomcat even when the Tomcat starter is `provided`?
 
-**Đáp:** Vì Maven provided có mặt trên **test classpath**. Điều đó khác external WAR runtime.
+**Answer:** Because Maven `provided` is present on the **test classpath**. That differs from external WAR runtime.
 
-## 25. Checklist trước khi phát hành WAR
+## 25. Pre-Release WAR Checklist
 
-1. Xác định **deployment model**: external Tomcat WAR, Spring Boot executable JAR hay Boot executable WAR.
-2. Chọn đúng `packaging=war` cho WAR.
-3. Xác nhận Servlet API `javax` hoặc `jakarta` khớp container.
-4. Pin API spec version được container hỗ trợ.
-5. Đặt Servlet API scope `provided` cho WAR chuẩn chạy external container.
-6. Đừng nhúng Servlet implementation/embedded server khác vào WAR chuẩn không có lý do.
-7. Giữ application libraries cần runtime trong scope `compile` hoặc `runtime` phù hợp.
-8. Xem effective POM và dependency tree.
-9. Dùng Maven WAR Plugin phiên bản phù hợp JDK/Maven.
-10. Đăng ký Servlet bằng `@WebServlet` hoặc `web.xml` theo chính sách scanning.
-11. Kiểm tra `WEB-INF/classes` và `WEB-INF/lib` của WAR thật.
-12. Xác nhận provided API JAR không được đóng gói vào `WEB-INF/lib`.
-13. Với Spring Boot traditional WAR, dùng `SpringBootServletInitializer` và Tomcat starter provided.
-14. Với Boot executable WAR, kiểm tra `WEB-INF/lib-provided` thay vì suy luận không có container libs trong toàn archive.
-15. Chạy `mvn clean verify` và đọc test reports.
-16. Triển khai WAR vào container version/JDK đích để smoke test.
-17. Kiểm tra context path, mapping và HTTP response status/body.
-18. Không để WAR chạy nhầm vào staging/production khi chỉ muốn test.
-19. Quét CVE/license trong application dependencies và container runtime.
-20. Lập kế hoạch upgrade container API cùng JDK/framework.
-21. Dùng container images hoặc deployment manifests có version kiểm soát.
-22. Không hardcode secrets trong WAR hoặc Maven profiles.
-23. Với nhiều modules, tránh truyền nhầm scope provided cho CLI/executable JAR không có container.
-24. Kiểm tra classloader conflict và không copy servlet-api JAR thủ công vào Tomcat/webapp.
-25. Chỉ tuyên bố **deployment verified** khi đã thử HTTP hoặc hành vi thực trên external server.
+1. Determine the **deployment model**: external Tomcat WAR, Spring Boot executable JAR, or Boot executable WAR.
+2. Choose `packaging=war` for a WAR.
+3. Confirm Servlet API `javax` or `jakarta` matches the container.
+4. Pin the API spec version supported by the container.
+5. Set Servlet API scope to `provided` for a standard WAR running on an external container.
+6. Do not embed another Servlet implementation/embedded server in a standard WAR without reason.
+7. Keep runtime-needed application libraries in `compile` or `runtime` scope as appropriate.
+8. Inspect effective POM and dependency tree.
+9. Use a Maven WAR Plugin version compatible with the JDK/Maven.
+10. Register Servlets via `@WebServlet` or `web.xml` according to scanning policy.
+11. Inspect `WEB-INF/classes` and `WEB-INF/lib` of the actual WAR.
+12. Confirm `provided` API JARs are not packaged into `WEB-INF/lib`.
+13. For a Spring Boot traditional WAR, use `SpringBootServletInitializer` and `provided` Tomcat starter.
+14. For a Boot executable WAR, inspect `WEB-INF/lib-provided` instead of assuming no container libs exist anywhere in the archive.
+15. Run `mvn clean verify` and read test reports.
+16. Deploy the WAR to the target container/JDK version for smoke testing.
+17. Verify context path, mapping, and HTTP response status/body.
+18. Do not accidentally deploy a test WAR to staging/production when only testing.
+19. Scan CVEs/licenses in application dependencies and the container runtime.
+20. Plan container API upgrades alongside JDK/framework upgrades.
+21. Use version-controlled container images or deployment manifests.
+22. Do not hardcode secrets in the WAR or Maven profiles.
+23. In multi-module builds, avoid propagating `provided` scope mistakenly to CLIs/executable JARs without a container.
+24. Check for classloader conflicts and do not copy `servlet-api` JARs manually into Tomcat/webapp.
+25. Only declare **deployment verified** after testing HTTP or actual behavior on the external server.
 
-## Tài liệu chính thức để tra cứu
+## Official Reference Documentation
 
 - [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
 - [Apache Maven — POM Reference](https://maven.apache.org/pom.html)
@@ -1378,4 +1378,3 @@ Những lưu ý thực tế:
 - [Spring Boot — Traditional Deployment](https://docs.spring.io/spring-boot/how-to/deployment/traditional-deployment.html)
 - [Spring Boot Maven Plugin — Packaging Executable Archives](https://docs.spring.io/spring-boot/maven-plugin/packaging.html)
 - [Spring Boot 3.5 — System Requirements](https://docs.spring.io/spring-boot/3.5/system-requirements.html)
-

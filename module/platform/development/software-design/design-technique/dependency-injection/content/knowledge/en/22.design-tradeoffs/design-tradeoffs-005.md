@@ -1,41 +1,41 @@
-# Chi phí khởi động, bộ nhớ và cơ chế tạo đối tượng
+# Startup Cost, Memory, and Instantiation Mechanisms
 
-Trong chương **Đánh đổi thiết kế** của module **Dependency Injection (DI)**, một câu hỏi thực tế là: *Khi chuyển việc tạo đối tượng từ các câu lệnh `new` sang composition root hoặc DI container, ứng dụng có khởi động chậm hơn, dùng nhiều bộ nhớ hơn hay tạo quá nhiều instance không?* Câu trả lời phụ thuộc **đồ thị đối tượng được dựng như thế nào, khi nào và với vòng đời gì**, không chỉ phụ thuộc việc có dùng DI hay không.
+In the **Design Tradeoffs** chapter of the **Dependency Injection (DI)** module, a practical question arises: *When moving object instantiation from inline `new` statements to a composition root or DI container, does the application start slower, consume more memory, or allocate too many instances?* The answer depends on **how, when, and with what lifecycle the object graph is built**, not merely on whether DI is used.
 
-**Dependency Injection** và **Inversion of Control (IoC)** giúp tách nơi **sử dụng** dependency khỏi nơi **chọn, tạo và lắp ghép** chúng. Với **constructor injection**, một service bộc lộ các dependency bắt buộc ngay trong API khởi tạo. Với **composition root** viết bằng Java thuần, ta kiểm soát rõ từng lần `new`. Khi dùng DI container, registration, resolution, scope và lifecycle được quản lý qua các definition. Cả hai cách đều phải trả chi phí cho những instance thực sự được tạo và những tài nguyên được mở.
+**Dependency Injection** and **Inversion of Control (IoC)** separate **using** dependencies from **selecting, creating, and assembling** them. With **constructor injection**, a service exposes required dependencies directly in its initialization API. With a plain Java **composition root**, you explicitly control every `new`. With a DI container, registration, resolution, scope, and lifecycle are managed via definitions. Both approaches pay the cost of the instances actually created and resources actually opened.
 
-Không nên vội kết luận **eager luôn nhanh hơn lazy**, **singleton luôn tiết kiệm hơn prototype**, hoặc **framework DI chắc chắn tốn bộ nhớ hơn manual DI**. Mỗi lựa chọn đổi một loại chi phí lấy một lợi ích: độ trễ khởi động, độ trễ lần sử dụng đầu, bộ nhớ giữ lại, áp lực cấp phát/garbage collection, độ rõ ràng của phụ thuộc, khả năng phát hiện lỗi và độ phức tạp quản lý tài nguyên.
+Do not jump to conclusions that **eager is always faster than lazy**, **singleton is always more memory-efficient than prototype**, or **a DI framework always uses more memory than manual DI**. Each choice trades one kind of cost for a benefit: startup latency, first-use latency, retained memory, allocation/garbage collection pressure, dependency clarity, error detectability, and resource management complexity.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân tích chi phí **khởi động, tạo instance, giữ bộ nhớ, lần sử dụng đầu và shutdown** của một đồ thị DI.
-- So sánh **eager initialization**, **lazy initialization** và **tạo theo request/thao tác**.
-- Phân biệt **vòng đời của service**, **factory/provider**, **tài nguyên cần đóng** và **dữ liệu theo request**.
-- Giải thích sự khác biệt giữa **manual DI** và **container DI** mà không gán một con số hiệu năng thiếu cơ sở cho framework.
-- Thiết kế constructor injection, composition root và factory đúng ranh giới bằng Java 11 thuần.
-- Đo tác động qua số lượng instance xác định trước khi chuyển sang profiling startup, allocation, heap và latency ở môi trường thực.
-- Chọn chiến lược tạo đối tượng theo **SLO và đặc điểm tải**, đồng thời tránh dùng lazy/proxy để che vòng phụ thuộc hoặc thiếu bean bắt buộc.
+- Analyze the **startup, instantiation, retained memory, first-use, and shutdown** costs of a DI graph.
+- Compare **eager initialization**, **lazy initialization**, and **per-request/per-operation creation**.
+- Distinguish **service lifecycles**, **factories/providers**, **closable resources**, and **per-request data**.
+- Explain the differences between **manual DI** and **container DI** without attributing unsubstantiated performance numbers to frameworks.
+- Design constructor injection, composition roots, and factories with clear boundaries in plain Java 11.
+- Measure impact through deterministic instance counts before profiling startup, allocation, heap, and latency in real environments.
+- Choose object creation strategies according to **SLOs and load characteristics**, while avoiding using lazy/proxies to mask dependency cycles or missing required beans.
 
-## 1. "Chi phí DI" gồm những gì?
+## 1. What does "DI cost" include?
 
-Một instance không xuất hiện miễn phí. Khi application root hoặc container tạo và nối các object, có một số nhóm chi phí khác nhau:
+An instance is not free. When an application root or container creates and wires objects, several distinct cost categories emerge:
 
-| Nhóm chi phí | Nguyên nhân thường gặp | Chỉ số quan sát |
+| Cost category | Common causes | Observable metrics |
 | --- | --- | --- |
-| **Khởi động** (*startup/cold start*) | Đọc cấu hình, quét/đăng ký definition, xác thực graph, tạo eager singleton, mở pool/client, tải dữ liệu | Thời gian process bắt đầu đến lúc sẵn sàng nhận request; CPU và allocation khi startup |
-| **Phân giải phụ thuộc** (*resolution*) | Xác định implementation, qualifier, scope; gọi factory/constructor; tạo proxy nếu cần | Thời gian tạo object, số lần thực hiện resolution, lỗi cấu hình |
-| **Bộ nhớ giữ lại** (*retained memory*) | Singleton/cache giữ instance, metadata container, proxy, buffer, thread stack, connection pool | Live heap/retained size, native memory, số thread, pool size |
-| **Cấp phát khi xử lý request** | DTO, task, session, factory tạo mới theo lời gọi, wrapper/proxy phát sinh | Allocation rate, GC pressure, p95/p99 latency |
-| **Lần sử dụng đầu** (*first-use latency*) | Lazy singleton, lazy connection, tải class/dữ liệu, JIT, thiết lập mạng | Độ trễ request đầu, timeout trên đường gọi đầu tiên |
-| **Shutdown** | Drain task, đóng client/pool, flush buffer, hủy bean | Thời gian dừng, số job chưa hoàn tất, tài nguyên còn mở |
+| **Startup** (*cold start*) | Reading configs, scanning/registering definitions, validating graph, building eager singletons, opening pools/clients, loading data | Time from process start to request readiness; CPU and allocations at startup |
+| **Dependency resolution** (*resolution*) | Resolving implementations, qualifiers, scopes; invoking factories/constructors; creating proxies if needed | Object creation time, resolution counts, configuration errors |
+| **Retained memory** | Singletons/caches holding instances, container metadata, proxies, buffers, thread stacks, connection pools | Live heap/retained size, native memory, thread count, pool size |
+| **Request-time allocation** | DTOs, tasks, sessions, per-call factory outputs, generated wrappers/proxies | Allocation rate, GC pressure, p95/p99 latency |
+| **First-use latency** | Lazy singletons, lazy connections, class/data loading, JIT, network setup | First request latency, timeouts on initial call path |
+| **Shutdown** | Draining tasks, closing clients/pools, flushing buffers, destroying beans | Shutdown duration, unfinished jobs, leaked open resources |
 
-Một vài trong số này là **chi phí của nghiệp vụ và hạ tầng**, không phải riêng của container. Chẳng hạn việc mở database pool hoặc đọc một bảng giá hàng nghìn dòng vẫn tốn tài nguyên nếu bạn tự `new` bằng Java thuần. Container có thể thêm bước đọc metadata và phân giải, nhưng cũng có thể giúp giảm lỗi wiring, hỗ trợ scope và tự quản lý lifecycle.
+Several of these are **business and infrastructure costs**, not container overhead. For instance, opening a database pool or loading a multi-thousand-row price table still consumes resources if you call `new` manually in plain Java. A container may add metadata parsing and resolution steps, yet can also reduce wiring errors, support scopes, and automate lifecycle teardown.
 
-Hãy đặt đúng câu hỏi: **instance nào được tạo, lúc nào, bao nhiêu bản, sống bao lâu, và tạo nó làm công việc gì?** Mục tiêu đo phải nằm ở đường đi thực của người dùng thay vì chỉ đo số lượng annotation.
+Ask the right question: **Which instances are created, when, how many copies, how long do they live, and what work does creating them do?** Measurement targets should lie on real user paths rather than merely counting annotations.
 
-### 1.1. Phân biệt chi phí tạo và chi phí sử dụng
+### 1.1. Distinguishing creation cost from usage cost
 
-Một `BookingService` chỉ gán ba tham chiếu vào field có thể được dựng rất rẻ. Nhưng nếu constructor của một adapter gọi mạng, đọc file lớn hoặc xây index, chi phí chủ yếu đến từ **công việc trong constructor/factory**, không phải từ cú pháp constructor injection.
+A `BookingService` that simply assigns three references to fields is very cheap to construct. However, if an adapter's constructor makes network calls, reads large files, or builds an index, the primary cost comes from **work inside the constructor/factory**, not from constructor injection syntax.
 
 ```java
 final class BookingService {
@@ -49,24 +49,24 @@ final class BookingService {
 }
 ```
 
-Khối mã này minh họa ý tưởng; các kiểu còn lại được định nghĩa đầy đủ ở ví dụ tự chạy phần 5. Nếu repository đã được tạo sẵn, constructor chỉ lưu tham chiếu. Nếu composition root cần mở database để tạo repository, phải đánh giá thêm chi phí của database.
+This block illustrates the idea; the remaining types are fully defined in the runnable example in Section 5. If the repository is already constructed, the constructor just stores references. If the composition root must open a database to build the repository, you must account for database cost as well.
 
-## 2. Cùng một đồ thị, ba cách quyết định thời điểm tạo
+## 2. Same graph, three ways to decide creation timing
 
-Giả sử ứng dụng thuê xe có `BookingService` sử dụng `PricingPolicy`. Một implementation `WeeklyPriceTable` xây bảng tổng tiền cho tối đa 30 ngày tại lúc khởi tạo. Với chính sách bất biến và không có dữ liệu request, có ba lựa chọn:
+Suppose a car-rental app has `BookingService` using `PricingPolicy`. One implementation, `WeeklyPriceTable`, precomputes total prices for up to 30 days upon initialization. Given an immutable policy with no request-specific state, there are three options:
 
-**Eager:** tạo bảng giá cùng với đồ thị ứng dụng.
+**Eager:** Build the price table alongside the application graph.
 
-**Lazy:** đưa một wrapper/provider vào service; bảng giá chỉ được tạo khi có request đầu tiên cần tính giá.
+**Lazy:** Pass a wrapper/provider into the service; the price table is built only when the first quote request arrives.
 
-**Per-operation:** mỗi lần tính giá tạo một bảng giá mới.
+**Per-operation:** Build a new price table on every quote calculation.
 
 ```mermaid
 flowchart TD
     Root["ApplicationRoot"]
-    Eager["Eager: new WeeklyPriceTable<br/>trong startup"]
-    Lazy["LazyPricing<br/>giữ factory, tạo lần đầu"]
-    PerCall["PerOperationQuoteService<br/>gọi factory mỗi lần"]
+    Eager["Eager: new WeeklyPriceTable<br/>during startup"]
+    Lazy["LazyPricing<br/>holds factory, creates on first use"]
+    PerCall["PerOperationQuoteService<br/>calls factory every time"]
     Policy["PricingPolicy"]
     Service["BookingService"]
 
@@ -74,115 +74,115 @@ flowchart TD
     Root --> Lazy
     Root --> PerCall
     Eager --> Policy
-    Lazy -->|"lần dùng đầu"| Policy
-    PerCall -->|"mỗi lời gọi"| Policy
+    Lazy -->|"first use"| Policy
+    PerCall -->|"every call"| Policy
     Policy --> Service
 ```
 
-Trong trường hợp bảng giá **bất biến và dùng chung**, eager hoặc lazy thường hợp lý hơn per-operation. Ngược lại, nếu sản phẩm của factory là **session có trạng thái của từng giao dịch**, việc tạo mới theo thao tác có thể là yêu cầu đúng đắn, không phải một tối ưu kém.
+When a price table is **immutable and shared**, eager or lazy usually makes more sense than per-operation. Conversely, if a factory's product is a **stateful per-transaction session**, creating a fresh one per operation is a correctness requirement, not poor optimization.
 
-### 2.1. Bảng so sánh về chi phí và rủi ro
+### 2.1. Cost and risk comparison table
 
-| Phương án | Trả chi phí tạo lúc nào? | Bộ nhớ giữ lại | Ưu điểm | Đánh đổi |
+| Option | When is creation cost paid? | Retained memory | Pros | Tradeoffs |
 | --- | --- | --- | --- | --- |
-| **Eager dùng chung** | Khi lắp ghép/khởi động | Giữ instance trong runtime | Phát hiện lỗi tạo sớm; ít bất ngờ ở request đầu | Tốn khởi động và bộ nhớ ngay cả khi chức năng ít dùng |
-| **Lazy dùng chung** | Ở lần sử dụng đầu | Sau lần đầu sẽ giữ instance | Trì hoãn việc chưa cần; có thể giảm cold start | Request đầu chịu chi phí; lỗi khởi tạo xuất hiện muộn; cần khởi tạo an toàn đa luồng |
-| **Factory mỗi thao tác** | Mỗi lần consumer cần sản phẩm | Thường chỉ giữ instance trong thao tác nếu không rò reference | Cô lập state/scope; tài nguyên ngắn hạn dễ xác định chủ sở hữu | Nhiều allocation/cleanup; có thể tốn nếu sản phẩm thực ra dùng chung được |
-| **Object pool** | Tạo một số instance, mượn/trả theo nhu cầu | Giữ nhiều instance và tài nguyên | Hạn chế số tài nguyên đắt như DB connection | Tranh chấp, wait/timeout, leak lease, cấu hình capacity; không nên pool mọi object nhỏ |
+| **Shared eager** | At wiring/startup | Holds instance for runtime | Catches creation errors early; predictable first request | Costs startup time and memory even for rarely used features |
+| **Shared lazy** | On first use | Holds instance after first use | Defers unneeded work; can reduce cold start | First request pays the cost; init errors surface late; needs thread-safe init |
+| **Per-operation factory** | Each time consumer needs product | Usually only held during operation if no ref leaks | Isolates state/scope; short-lived resources have clear owners | More allocation/cleanup; wasteful if product is safely shareable |
+| **Object pool** | Pre-creates some instances, leased/returned on demand | Holds multiple instances and resources | Caps expensive resources like DB connections | Contention, wait/timeouts, lease leaks, capacity tuning; do not pool tiny objects |
 
-**Không có công thức "singleton thắng về hiệu năng" cho mọi tình huống.** Singleton mutable không an toàn đồng thời có thể cần lock, gây contention, hoặc làm rò trạng thái giữa request. Một object nhỏ được tạo mới có thể giúp giảm chia sẻ state và đơn giản hóa correctness; JVM có thể tối ưu nhiều allocation ngắn hạn, nhưng không được dựa vào tối ưu giả định khi thiếu đo đạc.
+**There is no universal rule that "singleton wins on performance."** A mutable, non-thread-safe singleton may require locking, causing contention, or leak state across requests. Creating a fresh small object can eliminate shared state and simplify correctness; the JVM can optimize many short-lived allocations, though you must never rely on assumed optimizations without measuring.
 
-## 3. Eager initialization: trả chi phí trước, tăng khả năng sẵn sàng
+## 3. Eager initialization: pay upfront, increase readiness
 
-Với eager wiring, composition root tạo các dependency bắt buộc trước khi công bố service:
+With eager wiring, the composition root constructs required dependencies before exposing the service:
 
 ```java
-// Minh họa ý tưởng: các class nằm trong ứng dụng đầy đủ.
+// Conceptual illustration: classes belong to the full application.
 PricingSettings settings = new PricingSettings(200_000L, 30);
 PricingPolicy pricing = new WeeklyPriceTable(settings, stats);
 BookingService service =
         new BookingService(pricing, new MemoryBookingRepository());
 ```
 
-Lợi ích lớn là **fail fast**. Nếu cấu hình thiếu, factory không thể tạo instance, hoặc tài nguyên mở thất bại, ứng dụng có cơ hội từ chối nhận traffic ngay. Với hệ thống cần phục vụ request đầu thật nhanh, việc làm công việc bắt buộc lúc khởi động có thể là quyết định hợp lý.
+The big advantage is **fail fast**. If configuration is missing, a factory cannot instantiate, or opening a resource fails, the app can refuse traffic immediately. For systems that must serve the first request very quickly, doing mandatory work at startup can be the right choice.
 
-Nhược điểm nằm ở **cold start**. Nếu có rất nhiều dịch vụ hoặc feature ít được gọi, eager tạo tất cả có thể kéo dài thời gian từ lúc deploy đến khi health/readiness báo sẵn sàng. Khi chạy serverless, autoscaling hoặc rolling deployment, cold start có thể ảnh hưởng trực tiếp đến khả năng tăng công suất và chi phí giữ instance dự phòng.
+The drawback is **cold start**. If there are many services or rarely invoked features, eagerly creating everything can lengthen the time from deploy to health/readiness passing. In serverless, autoscaling, or rolling deployments, cold start directly impacts scaling responsiveness and standby instance cost.
 
-Phải phân biệt:
+Distinguish four phases:
 
-- **Construct**: tạo đối tượng và các giá trị trong bộ nhớ.
-- **Initialize**: chuẩn bị cache, schema metadata hoặc data index.
-- **Connect**: thiết lập kết nối thực tế đến I/O bên ngoài.
-- **Ready**: ứng dụng tuyên bố có thể phục vụ luồng nghiệp vụ yêu cầu.
+- **Construct:** Allocate objects and in-memory fields.
+- **Initialize:** Prepare caches, schema metadata, or data indexes.
+- **Connect:** Establish live connections to external I/O.
+- **Ready:** Application declares it can serve required business flows.
 
-Một class có constructor nhẹ nhưng chỉ kết nối database ở lần query đầu có thể khiến startup nhanh mà **readiness không phản ánh đủ khả năng phục vụ**. Ngược lại, khởi động không nhất thiết phải thực hiện mọi tác vụ chuẩn bị hiếm gặp. Hãy xác định luồng nào cần ready trước và kiểm tra theo cam kết thực tế.
+A class with a lightweight constructor that only connects to the database on the first query can make startup fast while **readiness fails to reflect true serving capability**. Conversely, startup does not need to pre-warm every rare edge-case task. Identify which paths must be ready first and check against actual commitments.
 
-### 3.1. Eager không đồng nghĩa "tạo toàn bộ JVM object graph"
+### 3.1. Eager does not mean "create the entire JVM object graph"
 
-Ứng dụng vẫn tạo DTO, request context, transaction, task và một số adapter theo thao tác. Việc dùng eager cho những dependency **dài hạn và bắt buộc** không có nghĩa tất cả instance phải là singleton. Sơ đồ điển hình:
+Applications still create DTOs, request contexts, transactions, tasks, and certain adapters per operation. Using eager initialization for **long-lived, required** dependencies does not mean every instance must be a singleton. Typical layout:
 
 ```text
-Khởi động:
+Startup:
   PricingSettings (immutable)
   PricingPolicy (stateless, shared)
-  ConnectionPool (long-lived, có chủ sở hữu)
-  BookingService (shared, không giữ state của từng request)
+  ConnectionPool (long-lived, owned)
+  BookingService (shared, holds no per-request state)
 
-Mỗi request:
+Per request:
   BookingCommand
-  Transaction/session hoặc connection lease
+  Transaction/session or connection lease
   Booking result
-  Đóng/trả tài nguyên ngắn hạn trước khi request kết thúc
+  Close/return short-lived resources before request ends
 ```
 
-Sự khác biệt này giúp tránh việc vì muốn giảm allocation mà đưa một transaction hoặc request-scoped context vào field của singleton.
+This distinction prevents putting a transaction or request-scoped context into a singleton field just to reduce allocations.
 
-## 4. Lazy initialization: giảm khởi động, chuyển chi phí sang lần dùng đầu
+## 4. Lazy initialization: lower startup, shift cost to first use
 
-Lazy có thể thích hợp với một chức năng nặng, ít dùng hoặc không nằm trong đường phục vụ chính lúc khởi động. Chẳng hạn module tạo báo cáo chỉ được gọi vài lần mỗi ngày; xây trước toàn bộ bảng lookup của nó có thể không cần thiết.
+Lazy creation can fit a heavy, rarely used feature not on the startup critical path—for example, a reporting module invoked only a few times a day where prebuilding its lookup table is unnecessary.
 
-Một cách triển khai trong Java thuần là giữ `Supplier<PricingPolicy>` hoặc một factory được cấp từ composition root. **Consumer vẫn nên nhận `PricingPolicy`**, còn lazy wrapper chịu trách nhiệm khi nào tạo implementation:
+One plain Java implementation holds a `Supplier<PricingPolicy>` or factory supplied by the composition root. **The consumer should still accept `PricingPolicy`**, while a lazy wrapper decides when to instantiate the implementation:
 
 ```java
-// Ý tưởng; phần 5 có LazyPricing đầy đủ, xử lý dùng chung đa luồng.
+// Sketch; Section 5 has full LazyPricing handling concurrent sharing.
 PricingPolicy lazy = new LazyPricing(
         () -> new WeeklyPriceTable(settings, stats));
 BookingService bookings = new BookingService(lazy, repository);
 ```
 
-Đây là cách **giữ logic lazy tại điểm lắp ghép/adapter**, thay vì bắt `BookingService` tự gọi container hoặc giữ hàng loạt factory.
+This **keeps lazy logic at the wiring/adapter boundary**, instead of forcing `BookingService` to call a container or hold a batch of factories.
 
-Đánh đổi thực tế:
+Practical tradeoffs:
 
-1. **Lần gọi đầu có thể chậm hơn** vì phải xây object, tải class, khởi tạo cache hoặc kết nối.
-2. **Lỗi bị dời muộn**: startup thành công nhưng lần gọi đầu vào chức năng mới phát hiện cấu hình sai.
-3. **Khởi tạo đồng thời**: nếu nhiều request cùng đến, phải định nghĩa có được tạo một hay nhiều instance, cách đồng bộ, cách công bố thread-safe và xử lý lỗi.
-4. **Bộ nhớ không nhất thiết giảm vĩnh viễn**: sau lần dùng đầu, lazy singleton giữ instance đến khi scope kết thúc.
-5. **Phụ thuộc vòng không tự được sửa**: chỉ trì hoãn một cạnh có thể che vấn đề trách nhiệm và chuyển lỗi sang runtime.
+1. **First call may be slower** due to object construction, class loading, cache initialization, or connecting.
+2. **Errors are deferred:** Startup succeeds, and only the first call to the feature discovers misconfiguration.
+3. **Concurrent initialization:** If multiple requests arrive simultaneously, you must define whether one or multiple instances may be created, synchronization, thread-safe publication, and error handling.
+4. **Memory is not permanently saved:** After first use, a lazy singleton retains its instance until the scope ends.
+5. **Circular dependencies are not truly fixed:** Deferring one edge may hide a responsibility problem and shift failure to runtime.
 
-### 4.1. Lazy và "tùy chọn" không giống nhau
+### 4.1. Lazy and "optional" are not the same
 
-Một dependency **bắt buộc cho chức năng** vẫn bắt buộc dù được tạo muộn. Nếu `BookingService` cần `PricingPolicy` cho mọi booking, việc lazily tạo policy không có nghĩa hệ thống có thể xử lý booking khi không có chính sách giá. Tùy thuộc yêu cầu vận hành, nên khởi tạo chủ động hoặc thực hiện warm-up/readiness cho dependency đó.
+A dependency **required for functionality** remains required even if created late. If `BookingService` needs `PricingPolicy` for every booking, making the policy lazy does not mean the system can process bookings without pricing. Depending on operational needs, initialize it proactively or warm up/check readiness for that dependency.
 
-Nếu một module là **tính năng thực sự tùy chọn**, hãy mô hình hóa feature flag và hành vi khi tắt một cách rõ ràng, thay vì để lời gọi đầu tiên ném exception rồi coi đó là xử lý tính năng tùy chọn.
+If a module is **truly an optional feature**, model feature flags and disabled-state behavior explicitly instead of letting the first call throw an exception and treating that as optional handling.
 
-### 4.2. Supplier không có ngữ nghĩa mặc định về cache
+### 4.2. Supplier has no default caching semantics
 
-`java.util.function.Supplier<T>` chỉ cam kết phương thức `get()` trả một `T` theo hợp đồng của implementation. Nó **không bảo đảm tạo mới**, **không bảo đảm cache** và **không tự bảo đảm thread-safety**. Khi muốn một lazy singleton, phải có wrapper/scope triển khai việc cache. Khi muốn một object mới mỗi lần, phải nêu rõ trong factory contract.
+`java.util.function.Supplier<T>` only promises that `get()` returns a `T` per the implementation's contract. It **does not guarantee fresh creation**, **does not guarantee caching**, and **does not guarantee thread safety**. When you want a lazy singleton, a wrapper/scope must implement caching. When you want a fresh object every time, state it explicitly in the factory contract.
 
-## 5. Ví dụ Java 11 tự chứa: đo số lần tạo thay vì đoán hiệu năng
+## 5. Self-contained Java 11 example: count creations instead of guessing performance
 
-Ví dụ này **không dùng DI container** và **không giả vờ đo thời gian hay byte heap một cách chính xác**. Ta tạo một `WeeklyPriceTable` bất biến, xây sẵn tổng giá cho các số ngày thuê được phép, rồi dùng `CreationStats` để đếm số bảng giá thực sự được khởi tạo. Số lần tạo là tín hiệu **xác định**, đủ để giải thích eager/lazy/per-operation trước khi dùng profiler.
+This example **uses no DI container** and **does not pretend to accurately measure wall-clock time or heap bytes**. We build an immutable `WeeklyPriceTable` precomputing prices for allowed rental days, and use `CreationStats` to count how many tables are actually constructed. Creation count is a **deterministic** signal sufficient to explain eager/lazy/per-operation before breaking out a profiler.
 
-Ba cách wiring được đưa vào các class độc lập:
+The three wiring modes are isolated into separate paths:
 
-- `composeEager(...)`: tạo policy ngay, rồi đưa cho `BookingService`.
-- `composeLazy(...)`: truyền `LazyPricing`, chỉ tạo bảng giá khi gọi `quote(...)` đầu tiên.
-- `PerOperationQuoteService`: cố ý gọi factory mỗi lần tính giá để cho thấy chi phí lặp lại khi sản phẩm thực ra bất biến.
+- `composeEager(...)`: creates the policy immediately, then supplies it to `BookingService`.
+- `composeLazy(...)`: passes `LazyPricing`, creating the table only on the first `quote(...)` call.
+- `PerOperationQuoteService`: intentionally calls the factory on every quote to show repeated cost when the product is actually immutable.
 
-`WeeklyPriceTable` trong ví dụ có một array nhỏ, **không đại diện cho chi phí database hay bộ nhớ production**. Số lần tạo là điều test khẳng định; **không suy ra microsecond hoặc megabyte** từ số lượng instance.
+`WeeklyPriceTable` in the example holds a small array and **does not represent production database or memory costs**. Creation count is what the checks assert; **do not extrapolate microseconds or megabytes** from instance counts.
 
-Lưu toàn bộ mã sau vào `ObjectCreationTradeoffDemo.java` và chạy với **Java 11 trở lên**:
+Save all of the following code to `ObjectCreationTradeoffDemo.java` and run with **Java 11 or later**:
 
 ```bash
 javac ObjectCreationTradeoffDemo.java
@@ -202,7 +202,7 @@ public final class ObjectCreationTradeoffDemo {
         }
     }
 
-    // 1. Settings được validate trước khi chọn eager hoặc lazy.
+    // 1. Settings are validated before choosing eager or lazy.
     static final class PricingSettings {
         final long dailyRate;
         final int maxDays;
@@ -232,7 +232,7 @@ public final class ObjectCreationTradeoffDemo {
         long quote(int days);
     }
 
-    // 2. Một bảng giá bất biến có thể chia sẻ trong runtime.
+    // 2. An immutable price table safely shareable at runtime.
     static final class WeeklyPriceTable implements PricingPolicy {
         private final long[] totals;
 
@@ -259,8 +259,8 @@ public final class ObjectCreationTradeoffDemo {
         }
     }
 
-    // 3. Wrapper cache lần khởi tạo đầu.
-    // volatile + synchronized đảm bảo chỉ tạo và công bố một instance.
+    // 3. Wrapper caching the first initialization.
+    // volatile + synchronized ensures only one instance is created and published.
     static final class LazyPricing implements PricingPolicy {
         private final Supplier<? extends PricingPolicy> factory;
         private volatile PricingPolicy delegate;
@@ -290,7 +290,7 @@ public final class ObjectCreationTradeoffDemo {
         }
     }
 
-    // 4. Model và repository tối giản, không cần hạ tầng bên ngoài.
+    // 4. Minimal model and repository without external infrastructure.
     static final class Booking {
         final String id;
         final long totalPrice;
@@ -351,7 +351,7 @@ public final class ObjectCreationTradeoffDemo {
         }
     }
 
-    // 5. Chỉ dùng để minh họa trường hợp tạo lại policy mỗi thao tác.
+    // 5. Used solely to illustrate rebuilding the policy on every operation.
     static final class PerOperationQuoteService {
         private final Supplier<? extends PricingPolicy> factory;
 
@@ -378,7 +378,7 @@ public final class ObjectCreationTradeoffDemo {
         }
     }
 
-    // 6. Hai composition root có cùng consumer contract.
+    // 6. Two composition roots sharing the same consumer contract.
     static AppGraph composeEager(
             PricingSettings settings, CreationStats stats) {
         PricingPolicy policy = new WeeklyPriceTable(settings, stats);
@@ -399,7 +399,7 @@ public final class ObjectCreationTradeoffDemo {
     public static void main(String[] args) {
         PricingSettings settings = new PricingSettings(200_000L, 30);
 
-        // 7. Eager: một bảng giá được tạo lúc composition root chạy.
+        // 7. Eager: one price table built when the composition root runs.
         CreationStats eagerStats = new CreationStats();
         AppGraph eager = composeEager(settings, eagerStats);
         check(eagerStats.tablesBuilt() == 1,
@@ -412,7 +412,7 @@ public final class ObjectCreationTradeoffDemo {
                 "Eager should reuse the same policy");
         System.out.println("Eager: 1 bang gia da tao tai startup");
 
-        // 8. Lazy: chưa tạo bảng giá trước lời gọi quote đầu tiên.
+        // 8. Lazy: no price table built before the first quote call.
         CreationStats lazyStats = new CreationStats();
         AppGraph lazy = composeLazy(settings, lazyStats);
         check(lazyStats.tablesBuilt() == 0,
@@ -427,7 +427,7 @@ public final class ObjectCreationTradeoffDemo {
                 "Lazy policy should be created exactly once");
         System.out.println("Lazy: 0 truoc su dung, 1 sau su dung");
 
-        // 9. Per-operation: mỗi lần lấy policy, một bảng giá lại được tạo.
+        // 9. Per-operation: every policy lookup builds a new price table.
         CreationStats perCallStats = new CreationStats();
         PerOperationQuoteService perCall = new PerOperationQuoteService(
                 () -> new WeeklyPriceTable(settings, perCallStats));
@@ -439,7 +439,7 @@ public final class ObjectCreationTradeoffDemo {
                 "Per-operation should build two tables");
         System.out.println("Per-operation: 2 bang gia sau 2 lan goi");
 
-        // 10. Giá trị config sai được phát hiện trước cả lazy setup.
+        // 10. Invalid config is caught even before lazy setup.
         try {
             new PricingSettings(0L, 30);
             throw new AssertionError("Invalid config should fail");
@@ -448,7 +448,7 @@ public final class ObjectCreationTradeoffDemo {
                     "Unexpected config error");
         }
 
-        // Nhưng lỗi trong lazy factory sẽ bị dời đến lần sử dụng đầu.
+        // Yet errors inside the lazy factory are deferred until first use.
         AtomicInteger attempts = new AtomicInteger();
         PricingPolicy brokenLazy = new LazyPricing(() -> {
             attempts.incrementAndGet();
@@ -470,7 +470,7 @@ public final class ObjectCreationTradeoffDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Eager: 1 bang gia da tao tai startup
@@ -480,294 +480,294 @@ Lazy error: loi xuat hien luc su dung
 Kiem thu Java thuan: PASS
 ```
 
-Với đơn giá **200.000 VND/ngày**, 7 ngày có giá gốc **1.400.000 VND** và giảm 10% còn **1.260.000 VND**; 2 ngày không giảm nên có tổng **400.000 VND**.
+At a rate of **200,000 VND/day**, 7 days have a gross price of **1,400,000 VND** and a 10% discount brings it to **1,260,000 VND**; 2 days receive no discount and total **400,000 VND**.
 
-### 5.1. Đọc kết quả đúng phạm vi
+### 5.1. Interpreting results within their proper scope
 
-| Kiểm tra | Điều chắc chắn từ chương trình | Điều không thể suy ra |
+| Check | What the program proves | What cannot be inferred |
 | --- | --- | --- |
-| Eager dựng một bảng giá trước request | Constructor bảng giá đã được gọi một lần | Startup sẽ nhanh/chậm bao nhiêu mili giây |
-| Lazy chưa dựng bảng giá khi compose | Chi phí tạo bảng giá được trì hoãn | Lazy sẽ luôn tiết kiệm tổng CPU hoặc memory |
-| Lazy hai lượt đặt xe vẫn chỉ dựng một bảng | Wrapper cache instance cho hai lượt dùng liên tiếp | Giá trị latency ở lúc truy cập đồng thời đầu tiên |
-| Per-operation dựng hai bảng sau hai lượt | Số lần xây dữ liệu gấp hai trong ví dụ | GC chắc chắn sẽ chạy hai lần |
-| Lazy factory lỗi ở lần dùng đầu | Đường lỗi khởi tạo được chuyển đến first-use | Container/framework thực tế sẽ xử lý lỗi tương tự |
+| Eager builds one table before requests | The table constructor was called once | How many milliseconds faster/slower startup will be |
+| Lazy builds no table at composition | Table creation cost is deferred | That lazy will always save total CPU or memory |
+| Lazy still builds only one table across two bookings | Wrapper caches the instance across consecutive calls | Latency under first concurrent access |
+| Per-operation builds two tables after two calls | Data construction count doubled in this example | That GC will definitely run twice |
+| Lazy factory fails on first use | Initialization failure path shifts to first use | That a real container/framework handles errors identically |
 
-`CreationStats` chỉ đếm constructor tạo thành công. Đây **không phải profiler**, không đo native memory, object header, JIT, chi phí class loading hay thread stack. `WeeklyPriceTable` có dữ liệu nhỏ và không mở I/O; **không suy rộng** chi phí của ví dụ thành benchmark cho Spring, CDI, database pool hay HTTP client.
+`CreationStats` only counts successful constructor invocations. It is **not a profiler**, and measures neither native memory, object headers, JIT, class loading overhead, nor thread stacks. `WeeklyPriceTable` holds small data and performs no I/O; **do not generalize** this example's costs into a benchmark for Spring, CDI, database pools, or HTTP clients.
 
-### 5.2. Vì sao constructor injection vẫn ổn với eager và lazy?
+### 5.2. Why does constructor injection still work smoothly with eager and lazy?
 
-`BookingService` chỉ nhận `PricingPolicy` và `BookingRepository`, không cần biết policy được tạo lúc nào. Ở biến thể eager, `PricingPolicy` trỏ đến `WeeklyPriceTable`. Ở biến thể lazy, nó trỏ đến `LazyPricing`. **Hợp đồng service và kiểm thử nghiệp vụ không thay đổi**; quyết định performance nằm ở composition root và wrapper có mục đích rõ.
+`BookingService` only accepts `PricingPolicy` and `BookingRepository`, without needing to know when the policy is created. In the eager variant, `PricingPolicy` points to `WeeklyPriceTable`. In the lazy variant, it points to `LazyPricing`. **The service contract and business tests remain unchanged**; the performance decision lives in the composition root and a purpose-built wrapper.
 
-Nếu một consumer thực sự phải **tạo tài nguyên riêng cho từng giao dịch**, chẳng hạn `BookingSessionFactory.open()`, khi đó inject factory là đúng. Nhưng không nên tiêm `Supplier<PricingPolicy>` vào mọi service chỉ để chúng tự định vị singleton mỗi lần gọi. Cách đó làm lan trách nhiệm tạo đối tượng và dễ tạo thêm allocation không cần thiết.
+If a consumer genuinely needs to **create a dedicated resource per transaction**, such as `BookingSessionFactory.open()`, injecting a factory is right. However, do not inject `Supplier<PricingPolicy>` into every service just so they can locate a singleton on every call. That spreads instantiation responsibility and invites unnecessary allocations.
 
-### 5.3. Ghi chú về khởi tạo đồng thời
+### 5.3. Notes on concurrent initialization
 
-`LazyPricing` ở ví dụ dùng `volatile` và một đoạn `synchronized` để **chỉ một thread tạo instance ở lần truy cập đầu**, và công bố instance đã được khởi tạo qua tham chiếu `volatile`. Việc đồng bộ này có chi phí ở nhánh khởi tạo; ở các lần gọi sau, thường chỉ đọc tham chiếu.
+`LazyPricing` in the example uses `volatile` and a `synchronized` block so **only one thread creates the instance on first access**, publishing the initialized instance safely via the `volatile` reference. Synchronization adds cost on the initialization branch; subsequent calls generally only perform a volatile read.
 
-Ví dụ không tự triển khai một bài stress test đa luồng. Trong hệ thống thật, cần kiểm tra factory có thể block hay throw không, xử lý exception của lần khởi tạo đầu, tương tác với recursive initialization và những dependency khác. Nếu factory ném lỗi, `delegate` còn `null` nên một lần gọi sau **có thể thử tạo lại**; nếu yêu cầu chỉ thử một lần và cache trạng thái lỗi, cần thiết kế riêng.
+The example does not run a multi-threaded stress test. In a real system, check whether the factory can block or throw, how first-init exceptions are handled, and interactions with recursive initialization or other dependencies. If the factory throws, `delegate` stays `null`, meaning a later call **can retry creation**; if you need single-attempt failure caching, design that explicitly.
 
-Đừng xây cơ chế lazy đồng thời phức tạp chỉ để tiết kiệm một constructor cực nhẹ. Dùng cơ chế scope/lifecycle của framework khi phù hợp và đo mức cải thiện thực sự.
+Do not build complex concurrent lazy machinery just to save a trivial constructor. Use your framework's scope/lifecycle mechanisms when appropriate and measure actual gains.
 
-## 6. Bộ nhớ: allocation không đồng nghĩa retained memory
+## 6. Memory: allocation does not equal retained memory
 
-Có ít nhất ba khái niệm nên tách:
+At least three concepts should be kept separate:
 
-1. **Số instance được tạo** (*allocation count*): trong một thời gian, có bao nhiêu object mới.
-2. **Lượng cấp phát** (*allocated bytes/rate*): byte được cấp phát khi chương trình chạy.
-3. **Bộ nhớ còn giữ lại** (*live/retained memory*): các object vẫn reachable và đồ thị bị giữ bởi chúng.
+1. **Allocation count:** How many new objects are created over a time window.
+2. **Allocated bytes/rate:** Bytes allocated while the program runs.
+3. **Live/retained memory:** Objects still reachable and the object graph kept alive by them.
 
-Một factory tạo nhiều DTO nhỏ có thể làm allocation rate cao nhưng các DTO nhanh chóng không còn reachable. Ngược lại, chỉ một singleton chứa `Map` với hàng triệu entry có thể giữ rất nhiều bộ nhớ lâu dài. **Đếm object không đủ để suy ra byte heap**; object header, alignment, array, field tham chiếu và các object con đều ảnh hưởng footprint.
+A factory creating many small DTOs can produce a high allocation rate while those DTOs quickly become unreachable. Conversely, a single singleton holding a `Map` with millions of entries can retain huge amounts of memory long-term. **Counting objects is insufficient to estimate heap bytes**; object headers, alignment, arrays, reference fields, and child objects all contribute to footprint.
 
 ```text
-AppRuntime (sống dài)
+AppRuntime (long-lived)
    |
    +-- BookingService
    |      |
-   |      +-- PricingPolicy (bảng giá bất biến)
+   |      +-- PricingPolicy (immutable price table)
    |
    +-- Cache
    |      |
-   |      +-- nhiều entry và dữ liệu được giữ lâu
+   |      +-- many entries and long-retained data
    |
    +-- ExecutorService
           |
-          +-- task đang chờ và những object bị task capture
+          +-- queued tasks and objects captured by tasks
 ```
 
-**Một instance có thể gián tiếp giữ cả đồ thị**. Đặc biệt, singleton giữ một request context, listener hoặc `CompletableFuture` chưa dọn có thể khiến dữ liệu theo request không được thu hồi. Đây là vấn đề ownership/lifetime, không giải quyết bằng việc chuyển từ `new` sang annotation.
+**A single instance can indirectly retain an entire graph.** In particular, a singleton holding a request context, listener, or uncleaned `CompletableFuture` can prevent per-request data from being reclaimed. That is an ownership/lifetime issue, not fixed by switching from `new` to annotations.
 
-### 6.1. Những chi phí bộ nhớ khác heap Java
+### 6.1. Memory costs outside the Java heap
 
-Connection pool, thread pool và network client có thể chiếm **socket, native buffer, thread stack hoặc tài nguyên hệ điều hành** bên cạnh heap object. Dùng heap dump không nhất thiết thể hiện đầy đủ native memory hoặc số descriptor đang mở. Nếu tối ưu tài nguyên, cần quan sát các nguồn thích hợp như số thread, số connection hoạt động, direct buffer và giới hạn tài nguyên hệ thống.
+Connection pools, thread pools, and network clients can consume **sockets, native buffers, thread stacks, or OS resources** beyond heap objects. Heap dumps alone do not always reveal native memory or open descriptor counts. When optimizing resources, observe the right metrics such as thread counts, active connections, direct buffers, and OS resource limits.
 
-### 6.2. Singleton không đồng nghĩa thread-safe
+### 6.2. Singleton does not equal thread-safe
 
-Một `PricingPolicy` bất biến có thể dùng chung an toàn. Một singleton repository với `ArrayList` mutable và không đồng bộ có thể gây race. Hoặc một singleton giữ một JDBC `Connection` duy nhất có thể vi phạm transaction boundary và khả năng dùng đồng thời.
+An immutable `PricingPolicy` can be shared safely. A singleton repository using an unsynchronized mutable `ArrayList` can suffer race conditions. Or a singleton holding a single JDBC `Connection` can violate transaction boundaries and concurrency.
 
-| Đối tượng | Scope thường phù hợp | Đánh đổi cần cân nhắc |
+| Object | Typically appropriate scope | Tradeoffs to weigh |
 | --- | --- | --- |
-| `PricingSettings` bất biến | Một snapshot khi khởi động | Tiết kiệm tạo lại; cần chính sách refresh nếu cấu hình động |
-| `WeeklyPriceTable` bất biến | Shared eager hoặc lazy | Trả phí build một lần; giữ bảng giá trong heap |
-| `BookingService` không giữ request state | Có thể dùng chung | Các dependency bên trong phải an toàn khi chia sẻ |
-| `BookingCommand` / DTO | Theo một yêu cầu | Tạo mới tránh rò trạng thái; allocation thường chấp nhận được |
-| Transaction/session/connection lease | Theo thao tác | Tạo/mượn và đóng đúng owner; không giữ trong singleton |
-| Connection pool / HTTP client / executor | Theo runtime/module | Khởi động và shutdown tốn chi phí nhưng có thể tái sử dụng tài nguyên |
-| Cache lớn | Theo nhu cầu và chính sách | Giảm công việc lặp lại nhưng tăng retained memory và yêu cầu eviction |
+| Immutable `PricingSettings` | Single snapshot at startup | Saves recreation; needs refresh policy if config is dynamic |
+| Immutable `WeeklyPriceTable` | Shared eager or lazy | Pays build cost once; retains table in heap |
+| Stateless `BookingService` | Shareable | Internal dependencies must also be safe to share |
+| `BookingCommand` / DTO | Per request | Fresh creation avoids state leaks; allocation is usually acceptable |
+| Transaction/session/connection lease | Per operation | Create/borrow and close by clear owner; never hold in singleton |
+| Connection pool / HTTP client / executor | Per runtime/module | Startup and shutdown cost more, yet resources can be reused |
+| Large cache | Per demand and policy | Reduces repeated work, yet raises retained memory and needs eviction |
 
-**Scope là quyết định về tính đúng đắn trước khi là tối ưu hiệu năng**. Không đổi một transaction thành singleton để giảm số lần tạo, và không ép mọi service thành prototype chỉ vì sợ state bị chia sẻ.
+**Scope is a correctness decision before it is a performance optimization.** Never turn a transaction into a singleton to save allocations, and never force every service to be prototype out of fear of shared state.
 
-## 7. Cơ chế tạo trong DI container: registration, resolution và proxy
+## 7. Creation mechanics in DI containers: registration, resolution, and proxies
 
-Một DI container có thể dùng annotation scanning, configuration class, module registration, reflection, generated code hoặc kỹ thuật Ahead-of-Time (AOT). Những bước này có thể tạo overhead khác nhau:
+A DI container may use annotation scanning, configuration classes, module registrations, reflection, generated code, or Ahead-of-Time (AOT) compilation. These steps introduce different overheads:
 
 ```mermaid
 flowchart TD
-    Startup["Khởi động container"] --> Definitions["Nạp/đăng ký bean definitions"]
-    Definitions --> Validate["Phân giải type, qualifier, cycle, scope"]
-    Validate --> EagerBean["Tạo các bean eager theo quy tắc"]
-    Validate --> LazyDef["Giữ bean lazy chưa tạo"]
+    Startup["Container startup"] --> Definitions["Load/register bean definitions"]
+    Definitions --> Validate["Resolve types, qualifiers, cycles, scopes"]
+    Validate --> EagerBean["Instantiate eager beans per rules"]
+    Validate --> LazyDef["Keep lazy beans uninstantiated"]
     EagerBean --> Ready["Application ready"]
-    LazyDef --> First["Lời gọi đầu tới bean lazy"]
-    First --> Build["Tạo / khởi tạo, có thể qua proxy"]
-    Build --> Use["Consumer gọi hành vi"]
+    LazyDef --> First["First call to lazy bean"]
+    First --> Build["Create / initialize, possibly via proxy"]
+    Build --> Use["Consumer invokes behavior"]
     Ready --> Use
 ```
 
-Sơ đồ là mô hình tổng quát. **Không phải container nào cũng kiểm tra toàn bộ graph lúc startup** hoặc dùng proxy cho mọi bean. Cách discovery, bean initialization, scope proxy, lifecycle callback và AOT phụ thuộc framework, phiên bản cùng cấu hình.
+This diagram is a general model. **Not every container validates the entire graph at startup** or wraps every bean in a proxy. Discovery, initialization, scope proxies, lifecycle callbacks, and AOT depend on the framework, version, and configuration.
 
-Một số điểm quan trọng:
+Key points:
 
-- **Đăng ký definition** không đồng nghĩa **tạo instance ngay**.
-- **Constructor injection** không mặc định tạo thêm object cho mỗi lần gọi method. Khi singleton đã được dựng, consumer thường giữ một tham chiếu tới instance đó.
-- **Proxy/interceptor** có thể thêm một lớp điều phối vào lời gọi, nhưng có thể đổi lại transaction, security, caching hoặc scope routing. Không bỏ chúng chỉ để giảm overhead khi chưa đo và chưa hiểu chức năng.
-- **Reflection/code generation** có thể tác động đến startup hoặc đường tạo instance, nhưng phần lớn request thường dành thời gian cho I/O, xử lý nghiệp vụ và tải hệ thống khác. Không suy luận một tỷ lệ phần trăm overhead cố định.
-- **AOT/native image** có thể đổi đặc tính startup và bộ nhớ, đồng thời tăng yêu cầu cấu hình build, reflection metadata và tính tương thích. Đây là một lựa chọn triển khai cần đo cho hệ thống cụ thể, không phải mặc định thắng trong mọi bài toán.
+- **Registering a definition** does not equal **instantiating immediately**.
+- **Constructor injection** does not by default allocate extra objects on every method call. Once a singleton is built, the consumer usually holds a direct reference to it.
+- **Proxies/interceptors** add an indirection layer per call, yet can provide transactions, security, caching, or scope routing in return. Do not strip them out just to cut overhead without measuring and understanding their role.
+- **Reflection/code generation** can affect startup or instantiation paths, yet most requests spend the bulk of their time in I/O, business work, and other system load. Do not assume a fixed percentage overhead.
+- **AOT/native image** can shift startup and memory profiles while raising build configuration, reflection metadata, and compatibility demands. It is a deployment choice to measure for your specific system, not an automatic win everywhere.
 
-### 7.1. Đừng dùng lazy để che bean thiếu hoặc vòng trách nhiệm
+### 7.1. Do not use lazy to hide missing beans or responsibility cycles
 
-Giả sử `PaymentService` và `BookingService` phụ thuộc trực tiếp vào nhau. Chuyển một phía sang lazy provider có thể làm container khởi động, nhưng luồng nghiệp vụ vẫn chứa một vòng trách nhiệm. Cần xem có thiếu `CheckoutCoordinator` hoặc một port/policy chung không.
+Suppose `PaymentService` and `BookingService` depend directly on each other. Making one side a lazy provider may let the container start, yet the business flow still contains a circular responsibility. Check whether a `CheckoutCoordinator` or shared port/policy is missing.
 
-Tương tự, một dependency bắt buộc chưa đăng ký được lazy hóa có thể đẩy lỗi từ startup sang request đầu. Với chức năng cốt lõi, **fail-fast** và readiness có thể quan trọng hơn vài mili giây tiết kiệm ở startup.
+Similarly, making an unregistered required dependency lazy can push an error from startup to the first request. For core functionality, **fail-fast** and readiness can matter far more than saving a few milliseconds at startup.
 
-## 8. Factory, provider và pool: tránh tạo nhiều ở sai scope
+## 8. Factories, providers, and pools: avoiding over-creation in the wrong scope
 
-Factory có ích khi sản phẩm **thật sự phải mới** vì chứa trạng thái theo request, nhận tham số runtime hoặc cần ownership riêng. Provider hữu ích khi cần truy cập đúng scope hoặc trì hoãn tạo. Pool hữu ích khi tài nguyên **đắt và có giới hạn**, chẳng hạn connection database.
+A factory is useful when the product **must genuinely be fresh** because it holds per-request state, takes runtime parameters, or needs separate ownership. A provider is useful when you need to access the current scope or defer creation. A pool is useful when resources are **expensive and bounded**, such as database connections.
 
-| Nhu cầu | Cách đưa dependency vào consumer | Ai quyết định tạo? |
+| Need | How to supply dependency to consumer | Who decides creation? |
 | --- | --- | --- |
-| Tính phí với policy bất biến | Inject `PricingPolicy` đã dựng (eager/lazy wrapper) | Composition root/container |
-| Tạo một session ghi cho từng checkout | Inject `BookingSessionFactory` có `open()` | Use case chọn lúc mở; factory thực hiện, caller đóng lease |
-| Cần client HTTP chia sẻ | Inject adapter `NotificationSender` | Root tạo client, adapter dùng; root/runtime sở hữu close |
-| Có nhiều implementation chọn theo dữ liệu request | Inject một selector/factory có hợp đồng rõ | Consumer cấp dữ liệu nghiệp vụ; selector chọn theo rule |
-| Mượn connection từ pool | Inject `DataSource`/repository dùng pool | Runtime sở hữu pool; transaction mượn/trả connection |
+| Compute price with immutable policy | Inject pre-built `PricingPolicy` (eager/lazy wrapper) | Composition root/container |
+| Open a write session per checkout | Inject `BookingSessionFactory` with `open()` | Use case decides when to open; factory builds, caller closes lease |
+| Shared HTTP client needed | Inject `NotificationSender` adapter | Root builds client, adapter uses it; root/runtime owns close |
+| Multiple implementations chosen by request data | Inject selector/factory with clear contract | Consumer supplies business data; selector chooses per rule |
+| Borrow connection from pool | Inject `DataSource`/pooled repository | Runtime owns pool; transaction borrows/returns connection |
 
-**Không biến factory thành service locator**:
+**Do not turn factories into service locators**:
 
 ```java
-// Anti-pattern minh họa: caller tự tìm tùy ý từ registry toàn cục.
+// Illustrative anti-pattern: caller pulls arbitrarily from global registry.
 // Object service = GlobalContainer.get("bookingService");
 // Object policy  = GlobalContainer.get("pricingPolicy");
 ```
 
-Cách này làm phụ thuộc ẩn, khó phân tích graph và có thể đẩy chi phí resolution vào nhiều điểm tùy ý. Tốt hơn, service nhận đúng các port qua constructor; chỉ nơi cần mở session theo thao tác mới nhận factory hẹp.
+This hides dependencies, obscures graph analysis, and can scatter resolution costs unpredictably. Better: services take exact ports via constructors; only places needing per-operation sessions receive narrow factories.
 
-### 8.1. Vòng đời tài nguyên có thể đảo chiều lợi ích hiệu năng
+### 8.1. Resource lifecycles can invert performance gains
 
-Tạo `HttpClient`/database pool riêng cho từng request có thể dẫn tới mở quá nhiều kết nối và tài nguyên. Ngược lại, tái sử dụng một **connection** cụ thể như singleton có thể gây lỗi transaction/concurrency. Giải pháp thường là **tái sử dụng pool**, nhưng **mượn logical connection theo transaction**:
+Creating a fresh `HttpClient` or database pool per request can open far too many connections and exhaust resources. Conversely, reusing a single concrete **connection** as a singleton can cause transaction/concurrency bugs. The typical solution is **reusing the pool**, while **leasing a logical connection per transaction**:
 
 ```java
-// Ví dụ ý tưởng; DataSource do composition root hoặc container tạo.
+// Conceptual example; DataSource is created by composition root or container.
 try (java.sql.Connection connection = dataSource.getConnection()) {
-    // Thực hiện thao tác với connection này theo ranh giới transaction.
-} // Với pooled DataSource, close thường trả logical connection về pool.
+    // Perform operations with this connection within transaction boundaries.
+} // With a pooled DataSource, close usually returns the logical connection to the pool.
 ```
 
-`javax.sql.DataSource` không mặc nhiên có phương thức `close()`; việc shutdown pool phụ thuộc implementation cụ thể. **Không để mỗi repository method tự đóng cả pool**. Tương tự, chỉ runtime sở hữu `ExecutorService` mới quyết định `shutdown()` và chờ task, không phải service dùng executor cho một yêu cầu.
+`javax.sql.DataSource` does not by default have a `close()` method; pool shutdown depends on the concrete implementation. **Never let every repository method close the entire pool.** Likewise, only the runtime owning an `ExecutorService` decides `shutdown()` and task draining, not a service using the executor for a single request.
 
-## 9. Đo hiệu năng đúng: từ giả thuyết tới số liệu
+## 9. Measuring performance properly: from hypothesis to numbers
 
-Một thay đổi eager → lazy hoặc singleton → per-request nên bắt đầu bằng **giả thuyết cụ thể**:
+Any change from eager → lazy or singleton → per-request should begin with a **concrete hypothesis**:
 
-> "Module báo cáo được gọi hiếm, xây index trong startup tốn nhiều allocation. Trì hoãn index có thể giảm thời gian tới readiness nhưng làm tăng latency của request báo cáo đầu tiên."
+> "The reporting module is rarely called, and building its index at startup causes heavy allocations. Deferring the index may reduce time-to-readiness while increasing latency on the first report request."
 
-Sau đó chọn chỉ số đo đúng **đánh đổi**:
+Then choose metrics that measure the **tradeoff** directly:
 
-| Giả thuyết | Cần đo | Cảnh báo |
+| Hypothesis | What to measure | Watch out for |
 | --- | --- | --- |
-| Lazy cải thiện cold start | Process start → readiness, CPU/heap startup | Lần request đầu có thể chậm hoặc fail |
-| Shared policy giảm allocation | Allocation rate và số lần khởi tạo khi tăng tải | Shared mutable state có thể gây lock/contention |
-| Per-request factory cô lập state tốt hơn | Correctness đa luồng, allocation/GC và p95/p99 | Không được bỏ sót cleanup/transaction |
-| Container AOT giảm overhead startup | Startup, image size, build time và memory ở môi trường tương đương | Đặc tính và giới hạn hỗ trợ framework thay đổi |
-| Giảm bean/proxy làm request nhanh hơn | CPU profile, latency theo endpoint, call stack | Không đánh đổi mất transaction/security interceptor |
+| Lazy improves cold start | Process start → readiness, startup CPU/heap | First request may be slow or fail |
+| Shared policy cuts allocations | Allocation rate and creation counts under load | Shared mutable state can cause lock contention |
+| Per-request factory isolates state better | Multi-threaded correctness, allocation/GC, p95/p99 | Do not miss cleanup/transactions |
+| AOT container cuts startup overhead | Startup, image size, build time, memory in comparable env | Framework support limits and behavior differences |
+| Fewer beans/proxies speed up requests | CPU profile, per-endpoint latency, call stacks | Do not sacrifice transaction/security interceptors |
 
-### 9.1. Những số liệu cần giữ cùng điều kiện
+### 9.1. Conditions to hold constant across measurements
 
-- Dùng **cùng JVM, tài nguyên máy, cấu hình heap, dataset, profile và số connection** giữa các lần chạy.
-- Phân biệt **cold start** với **warm start**; class loading và JIT có thể ảnh hưởng đáng kể. Tránh kết luận từ duy nhất một lần đo.
-- Đo **p50/p95/p99**, throughput, error rate và startup với nhiều lượt lặp, không chỉ thời gian trung bình.
-- Thu thập **allocated bytes, GC pause/frequency, live heap/retained size**, số thread và pool occupancy khi phù hợp.
-- Với microbenchmark Java, cân nhắc công cụ như **JMH** để tránh lỗi dead-code elimination, warm-up và tối ưu JIT; không tự lấy một vòng lặp `System.nanoTime()` rồi công bố con số so sánh tuyệt đối.
-- Dùng **JDK Flight Recorder (JFR)**, profiler hoặc công cụ quan sát phù hợp để tìm allocation/hot path. Đối với native memory, heap dump đơn lẻ chưa đủ.
-- So sánh cả **correctness và lỗi cấu hình**: một bản lazy startup nhanh nhưng lỗi ở request đầu có thể kém hơn bản eager fail fast.
+- Use the **same JVM, machine resources, heap settings, dataset, profile, and connection counts** across runs.
+- Distinguish **cold start** from **warm start**; class loading and JIT can skew results dramatically. Avoid drawing conclusions from a single run.
+- Measure **p50/p95/p99**, throughput, error rate, and startup across multiple iterations, not just averages.
+- Collect **allocated bytes, GC pause/frequency, live heap/retained size**, thread counts, and pool occupancy where relevant.
+- For Java microbenchmarks, consider tools like **JMH** to avoid dead-code elimination, warm-up, and JIT pitfalls; never run a single `System.nanoTime()` loop and publish absolute comparisons.
+- Use **JDK Flight Recorder (JFR)**, profilers, or appropriate observability tools to find allocation/hot paths. For native memory, heap dumps alone are insufficient.
+- Compare **correctness and configuration errors** too: a fast lazy startup that fails on the first request may be worse than an eager fail-fast startup.
 
-Ví dụ `CreationStats` ở phần 5 chỉ làm phép kiểm **đếm đối tượng**, phù hợp để dạy cơ chế tạo, **không phải bài benchmark**. Trong workflow STEP 4 của bài học này không thực hiện profiling hoặc benchmark; việc đo được đề xuất như một bước thực hành riêng.
+The `CreationStats` example in Section 5 only performs **object counting**, suited to teaching creation mechanics—**not a benchmark**. Profiling or benchmarking is not executed in this lesson; measurement is recommended as a separate practical step.
 
-### 9.2. Không tối ưu sai đơn vị đo
+### 9.2. Do not optimize the wrong unit of measurement
 
-Một hàm tính phí thuần chỉ tốn một phép nhân có thể rất nhanh. Nhưng nếu mỗi booking còn thực hiện transaction database hoặc gửi HTTP, việc giảm vài allocation của wrapper có thể không tạo khác biệt đáng kể ở end-to-end latency. Ngược lại, ở một pipeline tính toán hàng triệu lần trên CPU, allocation trong hot loop có thể ảnh hưởng lớn. Vì vậy phải **profile đường đi thực**, không dùng định kiến "framework chậm" hoặc "cứ tạo mới là tốn".
+A pure pricing function doing one multiplication is already tiny. If every booking also runs a database transaction or HTTP call, shaving a few wrapper allocations may make zero noticeable difference to end-to-end latency. Conversely, inside a CPU-bound pipeline running millions of iterations, hot-loop allocations can matter greatly. Therefore **profile the real path**, rather than relying on biases like "frameworks are slow" or "allocating objects is always expensive."
 
-## 10. Quy tắc ra quyết định theo bối cảnh
+## 10. Context-driven decision rules
 
-Một bản thiết kế hợp lý thường bắt đầu từ **tính đúng đắn và scope**, sau đó mới tối ưu bằng dữ liệu.
+A sound design usually starts with **correctness and scope**, then optimizes with data.
 
 ```mermaid
 flowchart TD
-    Need["Consumer cần dependency nào?"]
-    New{"Có bắt buộc instance mới<br/>theo request/transaction?"}
-    Factory["Tiêm factory hẹp;<br/>mở và đóng theo scope"]
-    Shared{"Có thể chia sẻ an toàn<br/>và vòng đời dài?"}
-    Direct["Inject instance đã dựng<br/>qua constructor"]
-    Eager{"Cần fail-fast hoặc phục vụ<br/>request đầu không chậm?"}
-    Start["Eager trong composition root"]
-    Lazy["Xem xét lazy có kiểm soát;<br/>đo first-use và xử lý lỗi"]
-    Review["Xem lại ownership,<br/>đồng thời và ranh giới"]
+    Need["Which dependency does the consumer need?"]
+    New{"Is a fresh instance mandatory<br/>per request/transaction?"}
+    Factory["Inject narrow factory;<br/>open and close per scope"]
+    Shared{"Safely shareable<br/>and long-lived?"}
+    Direct["Inject pre-built instance<br/>via constructor"]
+    Eager{"Need fail-fast or fast<br/>first request?"}
+    Start["Eager in composition root"]
+    Lazy["Consider controlled lazy;<br/>measure first-use and error handling"]
+    Review["Review ownership,<br/>concurrency, and boundaries"]
 
     Need --> New
-    New -->|"Có"| Factory
-    New -->|"Không"| Shared
-    Shared -->|"Không rõ"| Review
-    Shared -->|"Có"| Direct
+    New -->|"Yes"| Factory
+    New -->|"No"| Shared
+    Shared -->|"Unclear"| Review
+    Shared -->|"Yes"| Direct
     Direct --> Eager
-    Eager -->|"Có"| Start
-    Eager -->|"Không, ít dùng"| Lazy
+    Eager -->|"Yes"| Start
+    Eager -->|"No, rarely used"| Lazy
 ```
 
-Quy trình này **không tự động quyết định kiến trúc**. Ví dụ một client HTTP có thể vừa là object chia sẻ, vừa cần kết nối mở lazy, vừa cần health check eager. Cần xét các cam kết như readiness, SLO, tính bền vững, khả năng shutdown và yêu cầu bảo mật.
+This flow **does not automate architectural decisions**. For example, an HTTP client might be a shared object, open connections lazily, and still require an eager health check. Consider commitments like readiness, SLOs, resilience, shutdown capability, and security requirements.
 
-### 10.1. Các tình huống tham khảo
+### 10.1. Reference scenarios
 
-**API đặt thuê xe độ trễ thấp.** `PricingPolicy` bất biến, dùng trong gần như mọi request: tạo eager ở startup giúp phát hiện lỗi và tránh trễ lần dùng đầu. `BookingCommand` và transaction là đối tượng theo request.
+**Low-latency car-rental API.** `PricingPolicy` is immutable and used on nearly every request: eager creation at startup catches errors and avoids first-use latency. `BookingCommand` and transactions are per-request objects.
 
-**Ứng dụng nhiều công cụ quản trị, ít dùng.** Module xuất báo cáo có cache nặng: cân nhắc lazy; cần đo first-use và có cách warm-up nếu báo cáo đầu tiên phải đáp ứng SLO.
+**Admin-heavy app with rarely used tools.** A report exporter with a heavy cache: consider lazy; measure first-use latency and add warm-up if the first report must still meet an SLO.
 
-**Background worker xử lý đơn hàng.** Worker sống lâu, nhưng mỗi job cần session riêng: inject `JobSessionFactory`. Không giữ session của job trước hoặc của request HTTP đã kết thúc.
+**Background worker processing orders.** The worker is long-lived, yet each job needs its own session: inject `JobSessionFactory`. Never retain a session from an earlier job or a finished HTTP request.
 
-**Hệ thống serverless với thời gian khởi động chặt.** Cân nhắc lazy/AOT/giảm init không thiết yếu, nhưng phải tính latency của lần gọi đầu, giới hạn bộ nhớ, chi phí warm-up và những dependency bắt buộc để phục vụ request.
+**Serverless system with tight startup budgets.** Consider lazy/AOT/trimming non-essential init, while factoring in first-call latency, memory caps, warm-up costs, and dependencies strictly required to handle requests.
 
-**Ứng dụng monolith lớn có nhiều bean.** Đếm và phân tích bean được tạo thực tế, xác định dependency nặng và vòng lifetime. Đừng đổi tất cả thành lazy chỉ vì nhìn thấy nhiều definition; một số cần eager fail-fast và lifecycle rõ.
+**Large monolith with many beans.** Count and analyze actually constructed beans, identifying heavy dependencies and lifetime cycles. Do not flip everything to lazy just because there are many definitions; some require eager fail-fast and clear lifecycles.
 
-## 11. Những sai lầm phổ biến
+## 11. Common pitfalls
 
-| Sai lầm | Vì sao nguy hiểm | Hướng cải thiện |
+| Pitfall | Why it is dangerous | Improvement |
 | --- | --- | --- |
-| Tuyên bố "DI container chậm hơn manual DI N%" khi chưa đo | Bỏ qua I/O, JIT, scope và cấu hình | Đo cùng workload và môi trường |
-| Cho mọi bean lazy để tối ưu startup | Lỗi bean bắt buộc xuất hiện ở request đầu; first-use latency tăng | Lazy có chọn lọc, kiểm tra readiness và đường nóng |
-| Cho mọi bean singleton để giảm allocation | Có thể giữ state request hoặc tài nguyên ngắn hạn | Chọn scope theo contract và thread-safety |
-| Tạo repository/client mới trong mọi lời gọi chỉ vì có factory | Lặp chi phí không cần thiết, mở nhiều tài nguyên | Tái sử dụng adapter/pool có lifecycle đúng |
-| Giữ JDBC `Connection` một lần trong singleton | Sai transaction scope và dễ xung đột khi đồng thời | Dùng pool và connection lease theo thao tác |
-| Cache mọi object nhưng không có eviction | Retained heap tăng và dữ liệu cũ | Xác định giới hạn, chính sách refresh và đo |
-| Dùng `Supplier<T>` rồi mặc định nó cache hoặc luôn tạo mới | Sai instance count và sharing | Ghi rõ contract; dùng wrapper factory/lazy phù hợp |
-| Lạm dụng proxy/lazy để che vòng constructor | Vòng trách nhiệm chưa được sửa, lỗi dời muộn | Refactor coordinator/port theo đồ thị |
-| Đo một lần bằng `nanoTime()` rồi kết luận | JIT/warm-up/OS gây nhiễu, benchmark thiếu tin cậy | Dùng JMH/JFR và lặp lại đo |
-| Đếm số object và gọi đó là footprint bộ nhớ | Không phản ánh retained heap/native memory | Dùng profiler/heap/native metrics phù hợp |
-| Không đóng client, pool hoặc executor vì "GC sẽ dọn" | Rò socket/thread/connection và shutdown lỗi | Root/runtime sở hữu và đóng theo API |
-| Tối ưu startup nhưng bỏ quên SLO first-use | Người dùng đầu gặp độ trễ lớn hoặc lỗi | Đo cả readiness và request đầu |
+| Claiming "DI container is N% slower than manual DI" without measuring | Ignores I/O, JIT, scope, and configuration | Measure under identical workloads and environments |
+| Making every bean lazy to optimize startup | Missing required-bean errors hit the first request; first-use latency spikes | Use lazy selectively; verify readiness and hot paths |
+| Making every bean singleton to cut allocations | Can retain request state or short-lived resources | Choose scopes per contract and thread safety |
+| Creating a new repository/client on every call just because a factory exists | Unnecessary repeated cost; opens too many resources | Reuse adapters/pools with proper lifecycles |
+| Holding a single JDBC `Connection` in a singleton | Wrong transaction scope and concurrency conflicts | Use a pool and lease connections per operation |
+| Caching every object without eviction | Retained heap grows and serves stale data | Define bounds, refresh policies, and measure |
+| Using `Supplier<T>` and assuming it caches or always creates fresh | Wrong instance counts and accidental sharing | Document contract; use appropriate factory/lazy wrappers |
+| Abusing proxies/lazy to hide constructor cycles | Responsibility cycle remains unfixed; errors delayed | Refactor coordinators/ports across the graph |
+| Measuring once with `nanoTime()` and concluding | JIT/warm-up/OS noise invalidates benchmark | Use JMH/JFR and repeated measurements |
+| Counting objects and calling it memory footprint | Ignores retained heap/native memory | Use proper heap/native/profiler metrics |
+| Not closing clients, pools, or executors because "GC will collect them" | Leaks sockets/threads/connections and breaks shutdown | Root/runtime owns and closes via API |
+| Optimizing startup while forgetting first-use SLO | First users hit large delays or failures | Measure both readiness and first request |
 
-## 12. Bài tập tự đánh giá
+## 12. Self-assessment exercises
 
-**Bài 1 — Eager hay lazy?** `PricingPolicy` là bảng giá bất biến, hầu như mọi request đều dùng và API có SLO nghiêm ngặt cho request đầu tiên. Nên ưu tiên kiểu tạo nào?
+**Exercise 1 — Eager or lazy?** `PricingPolicy` is an immutable price table used on nearly every request, and the API has a strict SLO for the first request. Which creation style should be preferred?
 
-*Gợi ý:* Eager thường hợp lý nếu chi phí build chấp nhận được: khởi tạo và xác thực trong startup, tránh để request đầu chịu build. Đo thực tế và vẫn giữ chính sách như dependency constructor.
+*Hint:* Eager usually makes sense if build cost is acceptable: initialize and validate at startup so the first request pays no build cost. Measure in practice while keeping the policy as a constructor dependency.
 
-**Bài 2 — Factory theo giao dịch.** Một `CheckoutService` cần session mới cho mỗi lần thanh toán. Có nên giữ một `BookingSession` duy nhất trong singleton để giảm cấp phát?
+**Exercise 2 — Per-transaction factory.** A `CheckoutService` needs a fresh session for each payment. Should it keep a single `BookingSession` in a singleton to reduce allocations?
 
-*Gợi ý:* Không. Scope/transaction đúng quan trọng hơn allocation. Inject factory mở session theo thao tác, dùng `try-with-resources` và để root sở hữu pool.
+*Hint:* No. Correct scope/transaction boundaries matter more than allocations. Inject a factory opening sessions per operation, use `try-with-resources`, and let the root own the pool.
 
-**Bài 3 — Số lần tạo.** Trong `ObjectCreationTradeoffDemo`, gọi `composeLazy(...)` nhưng không gọi `book(...)`. Giá trị `lazyStats.tablesBuilt()` là bao nhiêu? Sau hai lần gọi `book` là bao nhiêu?
+**Exercise 3 — Creation count.** In `ObjectCreationTradeoffDemo`, call `composeLazy(...)` without calling `book(...)`. What is `lazyStats.tablesBuilt()`? What is it after two `book` calls?
 
-*Gợi ý:* Ban đầu là **0**, sau hai lần gọi là **1** vì `LazyPricing` cache implementation sau lần đầu.
+*Hint:* Initially **0**, and after two calls **1**, because `LazyPricing` caches the implementation after first use.
 
-**Bài 4 — Lỗi dời muộn.** Một factory được giữ trong lazy provider nhưng bị cấu hình sai. Tại sao startup có thể báo thành công?
+**Exercise 4 — Deferred error.** A factory inside a lazy provider is misconfigured. Why might startup still report success?
 
-*Gợi ý:* Factory chưa được gọi. Lỗi chỉ phát hiện khi dependency được tạo lần đầu; nếu dependency bắt buộc cho luồng chính, cân nhắc eager validation/warm-up.
+*Hint:* The factory has not been called yet. The error only surfaces when the dependency is first created; if it is mandatory for the main flow, consider eager validation/warm-up.
 
-**Bài 5 — Allocation và memory.** Hệ thống tạo nhiều DTO theo request nhưng live heap ổn định; một singleton giữ cache không giới hạn làm heap tăng đều. Chi phí nào đáng chú ý hơn?
+**Exercise 5 — Allocation vs. memory.** A system allocates many DTOs per request while live heap stays flat; a singleton holding an unbounded cache makes heap grow steadily. Which cost deserves more attention?
 
-*Gợi ý:* DTO có thể tạo allocation/GC nhưng không nhất thiết giữ memory lâu. Cache singleton giữ retained heap và cần giới hạn/eviction; hãy đo cả hai.
+*Hint:* DTOs generate allocation/GC churn without necessarily retaining memory long-term. A singleton cache retains heap and needs bounds/eviction; measure both.
 
-**Bài 6 — Scope và đồng thời.** Một bean singleton giữ `ArrayList` để ghi booking từ nhiều request. Có thể xem nó thread-safe chỉ vì field `final` không?
+**Exercise 6 — Scope and concurrency.** A singleton bean holds an `ArrayList` to record bookings across requests. Can it be considered thread-safe simply because the field is `final`?
 
-*Gợi ý:* Không. `final` chỉ giữ tham chiếu; trạng thái bên trong `ArrayList` vẫn mutable và không an toàn đa luồng theo mặc định.
+*Hint:* No. `final` only freezes the reference; internal state in `ArrayList` remains mutable and unsafe across threads by default.
 
-**Bài 7 — Đánh giá benchmark.** Một người đo `new BookingService(...)` một lần bằng `System.nanoTime()` rồi khẳng định framework DI chậm gấp nhiều lần. Có thể tin được không?
+**Exercise 7 — Evaluating benchmarks.** Someone times `new BookingService(...)` once with `System.nanoTime()` and claims a DI framework is many times slower. Is that trustworthy?
 
-*Gợi ý:* Không. Phải tách chi phí startup/container init, warm-up/JIT, allocation, I/O và workload; dùng phép đo lặp hoặc công cụ phù hợp như JMH.
+*Hint:* No. You must separate startup/container init, warm-up/JIT, allocations, I/O, and real workloads; use repeated runs or appropriate tools like JMH.
 
-**Bài 8 — Công dụng của pool.** Vì sao một pool connection có thể hợp lý nhưng pool những object nhỏ, bất biến lại không chắc hiệu quả?
+**Exercise 8 — Purpose of pools.** Why does a connection pool make sense while pooling tiny immutable objects rarely pays off?
 
-*Gợi ý:* Connection là tài nguyên ngoài đắt và có giới hạn, còn object nhỏ có thể rẻ để JVM cấp phát/thu hồi; pooling object nhỏ tăng quản lý, lock và nguy cơ giữ state.
+*Hint:* Connections are expensive, bounded external resources, whereas small objects are cheap for the JVM to allocate and reclaim; pooling tiny objects adds management overhead, locking, and state retention risks.
 
-**Bài 9 — Migrate sang container.** Nếu chuyển `composeEager` sang Spring/CDI, `BookingService` có phải biết annotation của container không?
+**Exercise 9 — Migrating to a container.** If migrating `composeEager` to Spring/CDI, must `BookingService` know container annotations?
 
-*Gợi ý:* Không bắt buộc. Consumer vẫn nhận `PricingPolicy` và `BookingRepository` qua constructor; cấu hình container chọn implementation và scope, còn test Java thuần vẫn tự tạo service được.
+*Hint:* Not required. The consumer still takes `PricingPolicy` and `BookingRepository` via its constructor; container config selects implementations and scopes, while plain Java tests can still construct the service directly.
 
-**Bài 10 — Lazy và cleanup.** Một HTTP client được tạo lười sau request đầu. Ai phải đóng client khi ứng dụng shutdown, nếu client đã được khởi tạo?
+**Exercise 10 — Lazy and cleanup.** An HTTP client is lazily created after the first request. Who must close the client on application shutdown if it was initialized?
 
-*Gợi ý:* Root/runtime hoặc container sở hữu lifecycle theo cách đăng ký; lazy chỉ đổi lúc tạo, không xóa nghĩa vụ shutdown. Phải xử lý cả trường hợp chưa từng tạo và trường hợp đang có task dùng client.
+*Hint:* The root/runtime or container owning the lifecycle per registration; lazy creation only shifts creation timing, without removing shutdown responsibility. Both the never-created case and in-flight tasks using the client must be handled.
 
-## 13. Checklist trước khi tối ưu cơ chế tạo đối tượng
+## 13. Checklist before optimizing object creation mechanisms
 
-- Đã định nghĩa rõ **SLO startup/readiness, first-use latency và độ trễ request** chưa?
-- Đã xác định thành phần nào **phải có để phục vụ request đầu** và thành phần nào ít được dùng chưa?
-- Có tách **chi phí dựng object** khỏi chi phí kết nối I/O, tải dữ liệu và JIT không?
-- Mỗi dependency có **scope và ownership đúng** trước khi tối ưu allocation không?
-- Những policy/stateless service có thể chia sẻ an toàn không? Những session/transaction nào bắt buộc tạo theo thao tác?
-- Nếu dùng lazy, có xác định **thread-safety, caching semantics, lần dùng đầu, failure handling và warm-up** chưa?
-- Nếu dùng factory/provider, consumer có **thật sự cần tạo mới** không hay chỉ cần một instance đã lắp ghép?
-- Có đánh giá **retained heap, allocation rate, GC, native memory, thread và connection** thay vì chỉ đếm số bean không?
-- Container có thể tạo bean eager/lazy theo quy tắc thực tế của framework/phiên bản đang dùng không?
-- Có giữ **constructor injection** và composition root rõ ràng, tránh service locator hoặc vòng phụ thuộc bị che bởi proxy không?
-- Có kiểm thử **Java thuần** để xác nhận hành vi và số lần tạo, sau đó đo performance bằng công cụ/workload phù hợp không?
-- Có đảm bảo shutdown thu hồi tài nguyên dù object được tạo eager, lazy hay theo thao tác không?
+- Have **startup/readiness, first-use latency, and request latency SLOs** been clearly defined?
+- Have you identified which components **must be ready to serve the first request** and which are rarely used?
+- Have you separated **object construction cost** from I/O connection, data loading, and JIT costs?
+- Does every dependency have the **right scope and ownership** before optimizing allocations?
+- Can policies/stateless services be safely shared? Which sessions/transactions must be per-operation?
+- If using lazy, have **thread safety, caching semantics, first-use, failure handling, and warm-up** been defined?
+- If using a factory/provider, does the consumer **truly need fresh creation** or just a pre-wired instance?
+- Are you evaluating **retained heap, allocation rate, GC, native memory, threads, and connections** rather than just bean counts?
+- Does the container actually instantiate eager/lazy beans per the real rules of your framework/version?
+- Are **constructor injection** and clear composition roots preserved, avoiding Service Locators or cycles masked by proxies?
+- Do you have **plain Java tests** verifying behavior and creation counts, followed by performance measurement with proper tools/workloads?
+- Does shutdown reclaim resources regardless of whether objects were created eagerly, lazily, or per-operation?
 
-**Chi phí khởi động, bộ nhớ và cơ chế tạo đối tượng là những đánh đổi có thể đo và điều chỉnh**, không phải lý do để bỏ DI hoặc dùng mọi bean cùng một scope. **Constructor injection** giúp service rõ dependency, **composition root** quyết định eager/lazy/factory trong Java thuần, còn **DI container** diễn đạt những quyết định đó bằng registration, resolution và lifecycle. Lựa chọn tốt là lựa chọn đáp ứng **tính đúng đắn, SLO và khả năng vận hành** theo số liệu thực, chứ không dựa vào giả định rằng một kỹ thuật tạo đối tượng luôn tối ưu cho mọi hệ thống.
+**Startup cost, memory, and instantiation mechanisms are measurable, tunable tradeoffs**, not reasons to abandon DI or force every bean into the same scope. **Constructor injection** keeps service dependencies clear, the **composition root** decides eager/lazy/factory strategies in plain Java, and a **DI container** expresses those decisions via registration, resolution, and lifecycles. Good choices meet **correctness, SLOs, and operability** based on real numbers rather than assuming one instantiation technique is optimal for every system.

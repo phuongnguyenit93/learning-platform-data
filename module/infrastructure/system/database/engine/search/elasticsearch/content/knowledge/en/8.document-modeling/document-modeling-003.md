@@ -1,28 +1,28 @@
-# Nested và lỗi ghép chéo điều kiện giữa các phần tử object
+# Nested Fields and Cross-Object Matching Bugs
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Mô hình tài liệu** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`, lựa chọn giữa `object` và `nested` quyết định liệu Elasticsearch có giữ được quan hệ giữa các thuộc tính của **cùng một phần tử trong mảng object** khi thực thi truy vấn hay không.
+In the **Document Modeling** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module, choosing between `object` and `nested` determines whether Elasticsearch preserves the relationship between properties of **the same element in an object array** at query execution time.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cách Elasticsearch lập chỉ mục `object` và mảng object; nhận diện lỗi **ghép chéo điều kiện** (*cross-object matching*).
-2. Phân biệt việc có **nhiều giá trị của một field** với việc có **nhiều object chứa những cặp giá trị phải đi cùng nhau**.
-3. Sử dụng `nested` mapping và `nested` query để các điều kiện phải thỏa mãn trong **cùng một phần tử mảng**.
-4. Đọc `inner_hits` để biết phần tử nested nào làm document cha khớp; dùng `score_mode`, `nested` sort, `nested`/`reverse_nested` aggregation khi cần.
-5. Nhận diện lỗi với `must_not`, các field không thuộc nested path, phân trang và thống kê số document ở tầng Lucene.
-6. So sánh chi phí của `nested` với `object`, đồng thời biết khi nào nên thay đổi mô hình dữ liệu hoặc reindex.
+1. Explain how Elasticsearch indexes `object` and arrays of objects; identify **cross-object matching** bugs.
+2. Distinguish between having **multiple values for a field** and having **multiple objects containing pairs of values that must stay together**.
+3. Use `nested` mapping and `nested` queries so conditions must be satisfied within **the same array element**.
+4. Read `inner_hits` to see which nested element matched the parent document; use `score_mode`, `nested` sorting, and `nested`/`reverse_nested` aggregations as needed.
+5. Spot pitfalls with `must_not`, fields outside the nested path, pagination, and Lucene-level document counts.
+6. Compare the cost of `nested` against `object`, and know when to change the data model or reindex.
 
-Ví dụ xuyên suốt dùng **Elasticsearch REST API / Kibana Dev Tools**, liên hệ với mapping, analyzer, Query DSL, relevance scoring, aggregation, quản trị shard, tối ưu truy vấn và tích hợp Java/Spring Data Elasticsearch. Những chi tiết về giới hạn nested field, cách sắp xếp và tính năng mở rộng cần kiểm tra theo phiên bản Elasticsearch thực tế.
+The running examples use the **Elasticsearch REST API / Kibana Dev Tools**, connecting to mappings, analyzers, Query DSL, relevance scoring, aggregations, shard management, query optimization, and Java/Spring Data Elasticsearch integration. Exact details regarding nested field limits, sorting behavior, and scaling options should be checked against your actual Elasticsearch version.
 
-## 1. Bài toán: mỗi sản phẩm có nhiều báo giá
+## 1. The Problem: Multiple Offers per Product
 
-Giả sử hệ thống lưu ba cuốn sách. Một sản phẩm có thể được nhiều nhà bán hàng chào giá:
+Suppose a system stores three books. A product can receive offers from multiple sellers:
 
 ```json
 {
   "sku": "ES-001",
-  "title": "Elasticsearch căn bản",
+  "title": "Elasticsearch Fundamentals",
   "offers": [
     { "seller": "alpha", "price_vnd": 100000, "in_stock": true },
     { "seller": "beta", "price_vnd": 300000, "in_stock": false }
@@ -30,36 +30,36 @@ Giả sử hệ thống lưu ba cuốn sách. Một sản phẩm có thể đư�
 }
 ```
 
-Bài toán nghiệp vụ: **Tìm sản phẩm có một báo giá của nhà bán `alpha` và chính báo giá đó có `price_vnd >= 200000`.**
+Business requirement: **Find products that have an offer from seller `alpha` where that exact offer has `price_vnd >= 200000`.**
 
-Document trên **không** thỏa mãn yêu cầu:
+The document above **does not** satisfy the requirement:
 
-- Báo giá của `alpha` có giá **100000**, thấp hơn mức 200000.
-- Báo giá 300000 thuộc `beta`, không thuộc `alpha`.
-- Không có **một phần tử** nào trong mảng `offers` đồng thời khớp cả hai điều kiện.
+- The offer from `alpha` costs **100000**, which is below 200000.
+- The 300000 offer belongs to `beta`, not `alpha`.
+- No **single element** in the `offers` array satisfies both conditions simultaneously.
 
-Điểm dễ nhầm là hai điều kiện riêng rẽ đều đúng trên document ở cấp cha:
+A subtle trap is that both individual conditions are true on the parent document:
 
-- “Có seller = alpha?” → Có.
-- “Có price_vnd >= 200000?” → Có.
+- "Does it have `seller = alpha`?" → Yes.
+- "Does it have `price_vnd >= 200000`?" → Yes.
 
-Nhưng kết hợp chúng theo cách phẳng sẽ có thể trả về document, dù **không có báo giá hợp lệ**. Đây là lỗi **ghép chéo điều kiện giữa các phần tử object**.
+Combining them in a flat query will return this document even though **no valid offer exists**. This is a **cross-object matching bug across array elements**.
 
-### Dữ liệu sẽ dùng trong bài
+### Dataset Used in This Lesson
 
-| Product ID | Tên | Báo giá 1 | Báo giá 2 | Có báo giá của alpha ≥ 200000? |
+| Product ID | Title | Offer 1 | Offer 2 | Has an `alpha` offer ≥ 200000? |
 |---|---|---|---|---|
-| `p01` | Elasticsearch căn bản | alpha: 100000 | beta: 300000 | **Không** |
-| `p02` | Lucene nâng cao | alpha: 250000 | beta: 150000 | **Có** |
-| `p03` | Query DSL thực hành | alpha: 90000 | gamma: 260000 | **Không** |
+| `p01` | Elasticsearch Fundamentals | alpha: 100000 | beta: 300000 | **No** |
+| `p02` | Advanced Lucene | alpha: 250000 | beta: 150000 | **Yes** |
+| `p03` | Practical Query DSL | alpha: 90000 | gamma: 260000 | **No** |
 
-**Đáp án đúng là chỉ `p02`.** Chúng ta sẽ dùng bảng này để so sánh mapping `object` với `nested` và kiểm tra bằng API thực tế.
+**The only correct answer is `p02`.** We will use this table to compare `object` mapping against `nested` and verify via actual API calls.
 
-## 2. Elasticsearch xử lý `object` thông thường như thế nào?
+## 2. How Does Elasticsearch Handle Regular `object` Fields?
 
-### 2.1. `object` là kiểu dữ liệu cho JSON object
+### 2.1. `object` Is the Data Type for JSON Objects
 
-Với một object đơn lẻ:
+For a single object:
 
 ```json
 {
@@ -70,7 +70,7 @@ Với một object đơn lẻ:
 }
 ```
 
-Elasticsearch thường cho phép tham chiếu các trường con bằng đường dẫn có dấu chấm, chẳng hạn `supplier.name` hoặc `supplier.country`. Một mapping kiểu `object` minh họa:
+Elasticsearch lets you reference child fields using dotted paths, such as `supplier.name` or `supplier.country`. An illustrative `object` mapping:
 
 ```json
 {
@@ -84,29 +84,29 @@ Elasticsearch thường cho phép tham chiếu các trường con bằng đườ
 }
 ```
 
-Với **một object**, việc truy vấn hai field con trên cùng document thường đúng ngữ nghĩa vì chúng đến từ một phần tử duy nhất.
+With **a single object**, querying two child fields on the same document is semantically accurate because both values come from that single object.
 
-### 2.2. Mảng object mặc định có thể bị làm phẳng
+### 2.2. Arrays of Objects Are Flattened by Default
 
-Khi `offers` là mảng object và sử dụng kiểu `object` thông thường, Elasticsearch không giữ ranh giới từng phần tử mảng trong cấu trúc lập chỉ mục theo cách một `bool` query ở cấp cha có thể ràng buộc hai field thuộc cùng phần tử.
+When `offers` is an array of objects using the regular `object` type, Elasticsearch does not preserve individual array-element boundaries in its index structure in a way that a parent-level `bool` query can bind two fields to the same element.
 
-Mô hình khái niệm cho `p01`:
+Conceptual model for `p01`:
 
 ```text
-JSON nguồn:
+Source JSON:
 offers: [
   { seller: "alpha", price_vnd: 100000 },
   { seller: "beta",  price_vnd: 300000 }
 ]
 
-Các giá trị được lập chỉ mục theo đường dẫn field:
+Values indexed by field path:
 offers.seller      = ["alpha", "beta"]
 offers.price_vnd   = [100000, 300000]
 ```
 
-Đây là **minh họa về mất tương quan phần tử**, không phải JSON mà Elasticsearch nhất thiết trả ra khi dùng `GET _doc`. Trong `_source`, mảng object ban đầu vẫn có thể giữ nguyên hình dạng.
+This **illustrates the loss of element correlation**, not the exact JSON returned by `GET _doc`. Inside `_source`, the original object array still keeps its original shape.
 
-Khi thực thi một truy vấn ở cấp cha với hai điều kiện:
+When executing a parent-level query with two clauses:
 
 ```json
 {
@@ -119,51 +119,51 @@ Khi thực thi một truy vấn ở cấp cha với hai điều kiện:
 }
 ```
 
-Elasticsearch có thể kiểm tra:
+Elasticsearch checks:
 
-- Có ít nhất một giá trị `offers.seller` bằng `alpha`.
-- Có ít nhất một giá trị `offers.price_vnd` lớn hơn hoặc bằng 200000.
+- Is there at least one `offers.seller` value equal to `alpha`?
+- Is there at least one `offers.price_vnd` value greater than or equal to 200000?
 
-Hai giá trị có thể đến từ **hai phần tử khác nhau**. `bool.filter` không có khái niệm “cùng chỉ số mảng” để bảo toàn mối quan hệ này với mapping `object`.
+The two values can come from **two different elements**. `bool.filter` has no concept of "same array index" to preserve this relationship under `object` mapping.
 
-### 2.3. Vì sao đổi `must` sang `filter` không sửa được lỗi?
+### 2.3. Why Switching `must` to `filter` Does Not Fix the Bug
 
-Sử dụng `must` thay cho `filter` ảnh hưởng ngữ nghĩa điểm số và cách query tham gia relevance, nhưng **không tạo lại ranh giới object đã mất trong chỉ mục**. Tương tự, đặt cả hai clause trong cùng một `bool` không buộc chúng khớp một phần tử mảng khi field vẫn là `object`.
+Using `must` instead of `filter` changes scoring semantics and relevance participation, but it **does not restore object boundaries lost in the index**. Likewise, placing both clauses inside the same `bool` does not force them to match the same array element while the field remains an `object`.
 
-| Cách làm | Có giữ được liên hệ “seller và price trong cùng offer” không? | Lý do |
+| Approach | Preserves "seller and price in the same offer"? | Reason |
 |---|---|---|
-| `bool.must` trên hai field của `object` | Không | Mỗi field được kiểm tra trên document cha |
-| `bool.filter` trên hai field của `object` | Không | Filter không thay đổi cấu trúc lưu ranh giới mảng |
-| `terms`/`range` kết hợp trên `object` | Không | Các điều kiện vẫn có thể khớp các phần tử khác nhau |
-| Dùng `_source` để nhìn mảng | Có thể nhìn đúng dữ liệu nguồn | Chỉ nhìn thấy JSON, không tự sửa semantics của truy vấn |
-| Mapping `offers` là `nested` và dùng `nested` query | **Có** | Query hoạt động trên mỗi nested document trước khi quy kết về cha |
+| `bool.must` on two `object` subfields | No | Each field is evaluated across the parent document |
+| `bool.filter` on two `object` subfields | No | Filter does not change how array boundaries are stored |
+| Combining `terms`/`range` on `object` | No | Conditions can still match different elements |
+| Inspecting `_source` array visually | Shows accurate source data | Only inspects JSON; does not fix query semantics |
+| Mapping `offers` as `nested` and using a `nested` query | **Yes** | Query evaluates each nested document before rolling up to parent |
 
-**Vấn đề nằm ở mô hình dữ liệu và loại truy vấn**, không phải một tham số chấm điểm.
+**The issue lies in the data model and query type**, not a scoring parameter.
 
-## 3. `nested` giải quyết bằng cách giữ từng phần tử như một đơn vị truy vấn
+## 3. `nested` Solves This by Treating Each Element as a Queryable Unit
 
-### 3.1. Cách hiểu `nested`
+### 3.1. Understanding `nested`
 
-Với `offers` kiểu `nested`, Elasticsearch lập chỉ mục **mỗi phần tử object trong mảng như một Lucene document ẩn riêng**, có liên hệ với document cha. Các document thuộc một khối để Elasticsearch có thể thực hiện truy vấn liên kết cha–con bên trong Lucene.
+With `offers` mapped as `nested`, Elasticsearch indexes **each object element in the array as a separate hidden Lucene document**, linked to its parent document. The documents belong to a block so Elasticsearch can perform parent–child block joins inside Lucene.
 
-Với `p01`, mô hình khái niệm:
+Conceptual model for `p01`:
 
 ```mermaid
 flowchart TD
-    P["Document cha p01: Elasticsearch căn bản"]
+    P["Parent document p01: Elasticsearch Fundamentals"]
     P --> N1["Nested offer #1: seller alpha, price 100000"]
     P --> N2["Nested offer #2: seller beta, price 300000"]
     Q["Nested query: seller alpha AND price >= 200000"] --> N1
     Q --> N2
-    N1 --> C1["seller đúng; giá sai"]
-    N2 --> C2["giá đúng; seller sai"]
-    C1 --> R["Không có nested offer nào thỏa cả hai"]
+    N1 --> C1["seller matches; price fails"]
+    N2 --> C2["price matches; seller fails"]
+    C1 --> R["No nested offer satisfies both"]
     C2 --> R
 ```
 
-Khác với `object` thông thường, hai điều kiện được đánh giá trên **từng nested document**. Document cha chỉ được trả về khi có ít nhất một nested document thỏa toàn bộ query đặt bên trong `nested`.
+Unlike regular `object`, both conditions are evaluated on **each nested document**. The parent document is returned only when at least one nested document satisfies the entire query placed inside `nested`.
 
-### 3.2. Mapping cơ bản
+### 3.2. Basic Mapping
 
 ```json
 {
@@ -178,9 +178,9 @@ Khác với `object` thông thường, hai điều kiện được đánh giá t
 }
 ```
 
-`nested` khác `object` ở **cách các phần tử được lập chỉ mục** và ở **cú pháp truy vấn/aggregation cần dùng**. Document JSON mà ứng dụng gửi lên có thể vẫn giống hệt: `offers` là mảng object bình thường. `_source` thường giữ mảng ban đầu, còn Elasticsearch sử dụng các Lucene document ẩn cho truy vấn nested.
+`nested` differs from `object` in **how elements are indexed** and in **the query/aggregation syntax required**. The JSON document sent by the application can remain identical: `offers` is still an ordinary JSON array of objects. `_source` preserves the original array, while Elasticsearch uses hidden Lucene documents for nested queries.
 
-### 3.3. Truy vấn nested đúng
+### 3.3. Correct Nested Query
 
 ```json
 {
@@ -199,32 +199,32 @@ Khác với `object` thông thường, hai điều kiện được đánh giá t
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `path: "offers"` chỉ ra nested field có các phần tử cần xét.
-- Các field của phần tử nested được tham chiếu qua đường dẫn `offers.seller`, `offers.price_vnd`.
-- `bool.filter` gộp hai điều kiện **bên trong cùng nested query**, nên phải cùng đúng trên một nested document.
-- `score_mode: "none"` thích hợp khi chỉ cần lọc đúng/sai; không mang điểm số nested child lên document cha.
+- `path: "offers"` specifies the nested field whose elements are evaluated.
+- Subfields of the nested element are referenced via `offers.seller` and `offers.price_vnd`.
+- `bool.filter` combines both conditions **inside the same nested query**, so both must hold on the same nested document.
+- `score_mode: "none"` is ideal when you only need a true/false filter and do not want nested child scores propagated to the parent document.
 
-**Kết quả với dữ liệu mẫu: chỉ `p02`.** Giá của alpha trong `p01` và `p03` đều dưới ngưỡng; giá cao của beta/gamma không được “mượn” để kết hợp với seller alpha.
+**Result on sample data: only `p02`.** `alpha`'s prices in `p01` and `p03` are both below the threshold; high prices from `beta` or `gamma` cannot be "borrowed" to pair with `alpha`.
 
-## 4. Thực hành có thể chạy lại: `object` sai và `nested` đúng
+## 4. Reproducible Lab: Wrong `object` vs. Right `nested`
 
-Bài lab dùng **Kibana Dev Tools Console** hoặc Elasticsearch HTTP client có quyền tương ứng. Tên index được chọn để tách biệt hai cách lập chỉ mục:
+This lab uses **Kibana Dev Tools Console** or an Elasticsearch HTTP client with appropriate permissions. Two index names separate the two indexing approaches:
 
-- `es-lab-offers-flat-003`: `offers` dùng kiểu `object` thường.
-- `es-lab-offers-nested-003`: `offers` dùng kiểu `nested`.
+- `es-lab-offers-flat-003`: `offers` uses the regular `object` type.
+- `es-lab-offers-nested-003`: `offers` uses the `nested` type.
 
-Đây là **hai index thực hành riêng**, không dùng cho dữ liệu sản xuất. Trước khi tạo, kiểm tra:
+These are **two dedicated lab indices**, not for production data. Before creating them, check:
 
 ```http
 HEAD /es-lab-offers-flat-003
 HEAD /es-lab-offers-nested-003
 ```
 
-Nếu một index đã tồn tại, đổi sang tên khác chưa sử dụng và thay nhất quán trong các request liên quan. Không xóa dữ liệu khác để chạy lại lab.
+If an index already exists, switch to an unused name and update it consistently across all related requests. Do not delete other data just to rerun the lab.
 
-### Bước 1 — Tạo index với `object` thông thường
+### Step 1 — Create an Index with Regular `object`
 
 ```http
 PUT /es-lab-offers-flat-003
@@ -250,35 +250,35 @@ PUT /es-lab-offers-flat-003
 }
 ```
 
-Trong index này, `offers.seller` và `offers.price_vnd` được đánh giá như các field đa giá trị của document cha. Cách lập chỉ mục này phù hợp nếu truy vấn chỉ cần kiểm tra độc lập từng field, nhưng không đủ cho bài toán ghép điều kiện theo **cùng một offer**.
+In this index, `offers.seller` and `offers.price_vnd` are evaluated as multi-valued fields of the parent document. This indexing works if queries only check fields independently, but is insufficient when correlating conditions on **the same offer**.
 
-### Bước 2 — Nạp ba sản phẩm bằng Bulk API
+### Step 2 — Ingest Three Products Using the Bulk API
 
-`_bulk` dùng định dạng **NDJSON**: mỗi lệnh `index` và document nằm trên các dòng riêng, payload kết thúc bằng ký tự xuống dòng. Không đặt tất cả trong một JSON array.
+`_bulk` uses **NDJSON** format: each `index` action line and document line sit on separate lines, and the payload ends with a trailing newline. Do not wrap everything in a JSON array.
 
 ```http
 POST /es-lab-offers-flat-003/_bulk
 {"index":{"_id":"p01"}}
-{"sku":"ES-001","title":"Elasticsearch căn bản","offers":[{"seller":"alpha","price_vnd":100000,"in_stock":true},{"seller":"beta","price_vnd":300000,"in_stock":false}]}
+{"sku":"ES-001","title":"Elasticsearch Fundamentals","offers":[{"seller":"alpha","price_vnd":100000,"in_stock":true},{"seller":"beta","price_vnd":300000,"in_stock":false}]}
 {"index":{"_id":"p02"}}
-{"sku":"LC-002","title":"Lucene nâng cao","offers":[{"seller":"alpha","price_vnd":250000,"in_stock":true},{"seller":"beta","price_vnd":150000,"in_stock":true}]}
+{"sku":"LC-002","title":"Advanced Lucene","offers":[{"seller":"alpha","price_vnd":250000,"in_stock":true},{"seller":"beta","price_vnd":150000,"in_stock":true}]}
 {"index":{"_id":"p03"}}
-{"sku":"QD-003","title":"Query DSL thực hành","offers":[{"seller":"alpha","price_vnd":90000,"in_stock":false},{"seller":"gamma","price_vnd":260000,"in_stock":true}]}
+{"sku":"QD-003","title":"Practical Query DSL","offers":[{"seller":"alpha","price_vnd":90000,"in_stock":false},{"seller":"gamma","price_vnd":260000,"in_stock":true}]}
 
 ```
 
-**Kiểm tra phản hồi Bulk:** HTTP 200 cho toàn request chưa bảo đảm mỗi item thành công. Trường `errors` phải là `false`; nếu `true`, xem `items[].index.status` và `items[].index.error` rồi sửa những thao tác lỗi.
+**Inspecting the Bulk response:** HTTP 200 for the overall request does not guarantee every item succeeded. Check that `errors` is `false`; if `true`, inspect `items[].index.status` and `items[].index.error` and fix failed items.
 
-Trong phòng lab cần nhìn thấy dữ liệu qua search ngay sau Bulk:
+In the lab, make data immediately visible to search after Bulk:
 
 ```http
 POST /es-lab-offers-flat-003/_refresh
 GET /es-lab-offers-flat-003/_count
 ```
 
-Kết quả mong đợi của `_count` là **3 document cha** nếu index mới và ba thao tác thành công. Chạy lại cùng Bulk với các `_id` cố định sẽ ghi lại ba document cùng ID, không tạo thêm document logic có ID khác.
+Expected `_count` is **3 parent documents** if the index is fresh and all three operations succeeded. Rerunning the same Bulk request with fixed `_id`s overwrites the three documents rather than creating extra logical documents.
 
-### Bước 3 — Chạy truy vấn ghép chéo trên `object`
+### Step 3 — Run the Cross-Object Query on `object`
 
 ```http
 GET /es-lab-offers-flat-003/_search
@@ -296,17 +296,17 @@ GET /es-lab-offers-flat-003/_search
 }
 ```
 
-**Kết quả dự kiến: `p01`, `p02` và `p03` đều có thể được trả về.**
+**Expected result: `p01`, `p02`, and `p03` are all returned.**
 
-| ID | Có seller alpha? | Có offer giá ≥ 200000? | Có *cùng* offer alpha giá ≥ 200000? | Kết quả truy vấn `object` |
+| ID | Has seller alpha? | Has offer price ≥ 200000? | Has *same* alpha offer ≥ 200000? | `object` Query Result |
 |---|---|---|---|---|
-| `p01` | Có | Có, beta 300000 | **Không** | Khớp sai nghiệp vụ |
-| `p02` | Có | Có, alpha 250000 | **Có** | Khớp đúng |
-| `p03` | Có | Có, gamma 260000 | **Không** | Khớp sai nghiệp vụ |
+| `p01` | Yes | Yes, beta 300000 | **No** | Business false positive |
+| `p02` | Yes | Yes, alpha 250000 | **Yes** | True match |
+| `p03` | Yes | Yes, gamma 260000 | **No** | Business false positive |
 
-Đó chính là **false positive ở cấp nghiệp vụ**: Elasticsearch làm đúng theo cấu trúc index kiểu `object`, nhưng cấu trúc này không biểu diễn ràng buộc “các field của cùng một offer”.
+This is a **business-level false positive**: Elasticsearch behaved correctly according to its `object` index structure, yet that structure does not express the constraint "fields from the same offer."
 
-### Bước 4 — Tạo index với `nested` mapping
+### Step 4 — Create an Index with `nested` Mapping
 
 ```http
 PUT /es-lab-offers-nested-003
@@ -332,11 +332,11 @@ PUT /es-lab-offers-nested-003
 }
 ```
 
-Đây là thay đổi mang tính mô hình dữ liệu. Elasticsearch không cho bạn đổi trực tiếp field `offers` đã có từ `object` sang `nested` trong index hiện hữu theo cách dữ liệu cũ tự chuyển đổi. Chúng ta tạo một **index mới** với mapping đúng.
+This is a data-model change. Elasticsearch does not allow changing an existing `offers` field directly from `object` to `nested` in an existing index so old data automatically converts. We create a **new index** with the proper mapping.
 
-### Bước 5 — Reindex từ nguồn flat sang nested
+### Step 5 — Reindex from the Flat Source to Nested
 
-Dữ liệu `_source` của index flat vẫn chứa mảng object ban đầu, nên có thể xây lại các cấu trúc tìm kiếm trong index mới bằng `_reindex`:
+The `_source` in the flat index still holds the original object array, so `_reindex` can rebuild search structures in the new index:
 
 ```http
 POST /_reindex?refresh=true
@@ -350,11 +350,11 @@ POST /_reindex?refresh=true
 }
 ```
 
-Với nguồn chỉ có ba document và index đích chưa có dữ liệu, phản hồi thành công thường có `created: 3`, `failures: []`. Quan sát trường `failures` và các chỉ số hoàn thành thực tế trước khi tin rằng mọi document đã được chuyển.
+With three source documents and an empty destination index, a successful response reports `created: 3`, `failures: []`. Always inspect `failures` and completion metrics before assuming all documents migrated.
 
-**Lưu ý:** `_reindex` không tự copy mapping/settings của index nguồn; vì vậy đã tạo index đích với `nested` mapping **trước** khi chạy. `refresh=true` dùng để tìm kiếm kết quả ngay trong lab. Với hệ thống lớn, phải thiết kế kế hoạch thời gian, tải, đồng bộ ghi và cutover riêng.
+**Note:** `_reindex` does not automatically copy source mappings/settings; that is why we created the destination index with the `nested` mapping **beforehand**. `refresh=true` makes results searchable immediately in the lab. For large production systems, plan timing, load throttling, concurrent-write syncing, and cutover separately.
 
-Xác minh:
+Verify:
 
 ```http
 GET /es-lab-offers-nested-003/_mapping
@@ -362,11 +362,11 @@ GET /es-lab-offers-nested-003/_count
 GET /es-lab-offers-nested-003/_doc/p01
 ```
 
-- `_mapping`: `offers.type` phải là `nested`.
-- `_count`: dự kiến bằng **3** document cha.
-- `GET _doc/p01`: `_source.offers` vẫn là mảng có hai báo giá như dữ liệu ban đầu.
+- `_mapping`: `offers.type` must be `nested`.
+- `_count`: expected **3** parent documents.
+- `GET _doc/p01`: `_source.offers` still holds the two-offer array just like the original data.
 
-### Bước 6 — Dùng nested query để lấy kết quả chính xác
+### Step 6 — Use a Nested Query for Exact Results
 
 ```http
 GET /es-lab-offers-nested-003/_search
@@ -390,23 +390,23 @@ GET /es-lab-offers-nested-003/_search
 }
 ```
 
-**Kết quả đúng: chỉ `p02`.** Đây là kiểm chứng quan trọng nhất của bài.
+**Correct result: only `p02`.** This is the core verification of the lesson.
 
-Elasticsearch kiểm tra cả `seller` và `price_vnd` **trên từng nested offer**. Nó chỉ đưa `p02` lên kết quả cha vì offer `{"seller":"alpha","price_vnd":250000,...}` thỏa đồng thời hai điều kiện.
+Elasticsearch checks both `seller` and `price_vnd` **on each individual nested offer**. It promotes `p02` to the parent results only because the offer `{"seller":"alpha","price_vnd":250000,...}` satisfies both conditions simultaneously.
 
-### Bước 7 — Vì sao không thể dùng query phẳng trên nested index?
+### Step 7 — Why Can't You Use a Flat Query on a Nested Index?
 
-Nếu chỉ copy nguyên truy vấn `bool.filter` từ index flat sang index nested mà không bọc trong `nested` query, các clause trên `offers.seller` và `offers.price_vnd` thường **không trả parent document theo cách mong muốn**.
+If you simply copy the `bool.filter` query from the flat index onto the nested index without wrapping it in a `nested` query, the clauses on `offers.seller` and `offers.price_vnd` **do not return parent documents as intended**.
 
-Các giá trị của nested field nằm trong các Lucene document ẩn; truy vấn trên document cha phải sử dụng cơ chế *block join* để nối kết quả nested về cha. Elasticsearch cung cấp `nested` query làm công cụ chuẩn cho tác vụ này.
+Nested field values live inside hidden Lucene documents; querying from the parent requires a *block join* mechanism to link nested matches back to the parent. Elasticsearch provides the `nested` query as the standard tool for this.
 
-**Kết luận kỹ thuật:** `type: nested` và cú pháp `nested` query cần đi cùng nhau. Đổi mapping nhưng giữ nguyên toàn bộ Query DSL cũ có thể thay lỗi false positive bằng lỗi không thấy document.
+**Technical takeaway:** `type: nested` and `nested` query syntax must go hand in hand. Switching the mapping while leaving old Query DSL untouched trades false positives for zero results.
 
-## 5. `inner_hits`: xác định phần tử nào làm document cha khớp
+## 5. `inner_hits`: Identifying Which Element Matched the Parent
 
-Một `nested` query bình thường trả về **document cha**. Phần `_source.offers` của cha có thể chứa cả các offer khớp và không khớp. Với ứng dụng hiển thị đúng báo giá, bạn cần biết **nested offer nào** đã vượt điều kiện.
+A standard `nested` query returns the **parent document**. Its `_source.offers` may contain both matching and non-matching offers. For an application displaying the qualifying quote, you need to know **which nested offer** passed the filter.
 
-Sử dụng `inner_hits`:
+Use `inner_hits`:
 
 ```http
 GET /es-lab-offers-nested-003/_search
@@ -433,26 +433,26 @@ GET /es-lab-offers-nested-003/_search
 }
 ```
 
-Quan sát phản hồi:
+Inspect the response:
 
-- `hits.hits[]` ở cấp ngoài là document cha, dự kiến có `p02`.
-- Trong hit của `p02`, `inner_hits.matching_offers.hits.hits[]` chứa nested offer khớp.
-- `inner_hits` có thể chứa `_nested` với thông tin vị trí phần tử trong mảng; dữ liệu `_source` ở inner hit mô tả nested object tương ứng.
-- Theo bộ mẫu, nested offer khớp là `seller: "alpha", price_vnd: 250000`.
+- Outer `hits.hits[]` are parent documents, expected to contain `p02`.
+- Inside `p02`'s hit, `inner_hits.matching_offers.hits.hits[]` holds the matching nested offer.
+- `inner_hits` includes `_nested` metadata indicating the element's offset in the array; the inner hit's `_source` describes that specific nested object.
+- On the sample data, the matching nested offer is `seller: "alpha", price_vnd: 250000`.
 
-### Vì sao `inner_hits` quan trọng?
+### Why Does `inner_hits` Matter?
 
-Nếu bỏ `inner_hits` nhưng trả toàn bộ `_source.offers`, client nhận cả offer `beta: 150000` và có thể hiển thị nhầm giá, khiến người dùng tưởng toàn bộ mảng đều thỏa query.
+If you omit `inner_hits` and return the entire `_source.offers`, the client also receives `beta: 150000` and could display the wrong price, misleading users into thinking every offer in the array matched the query.
 
-Ứng dụng Java/Spring Data Elasticsearch hoặc backend REST cần **hiển thị đúng phần tử nested khớp**, có thể dùng `inner_hits` hoặc xử lý bổ sung sau khi đọc document cha. `inner_hits` tiện lợi nhưng có chi phí fetch và dữ liệu trả về; giới hạn `size` hợp lý khi một sản phẩm có rất nhiều offers.
+A Java/Spring Data Elasticsearch application or REST backend that needs to **display the exact matching nested element** can use `inner_hits` or apply secondary filtering after reading the parent document. `inner_hits` is convenient but adds fetch and payload overhead; set a sensible `size` limit when a product has many offers.
 
-**Đừng hiểu `inner_hits` là kết quả top-level độc lập:** đơn vị chính của `_search` vẫn là document cha; inner hits là thông tin bổ sung cho từng hit cha.
+**Do not treat `inner_hits` as independent top-level hits:** the primary unit of `_search` remains the parent document; inner hits are supplemental details attached to each parent hit.
 
-## 6. Kết hợp điều kiện: đặt đúng phạm vi nested
+## 6. Combining Conditions: Choosing the Right Nested Scope
 
-### 6.1. Một offer phải đồng thời thỏa ba điều kiện
+### 6.1. One Offer Must Satisfy Three Conditions Together
 
-Bài toán mở rộng: `seller = "alpha"`, `price_vnd >= 200000`, và `in_stock = true` cùng thuộc **một offer**.
+Extended requirement: `seller = "alpha"`, `price_vnd >= 200000`, and `in_stock = true` on **the same offer**.
 
 ```http
 GET /es-lab-offers-nested-003/_search
@@ -476,11 +476,11 @@ GET /es-lab-offers-nested-003/_search
 }
 ```
 
-Với dữ liệu mẫu, vẫn chỉ `p02`. Các điều kiện ở **cùng một nested bool** nên phải được kiểm tra trên cùng một báo giá.
+On the sample data, still only `p02` matches. All clauses sit in **the same nested `bool`**, so they are checked on the same offer.
 
-### 6.2. Hai nested query tách biệt có thể khớp hai phần tử khác nhau
+### 6.2. Two Separate Nested Queries Can Still Match Different Elements
 
-Xem truy vấn sau:
+Consider this query:
 
 ```json
 {
@@ -503,18 +503,18 @@ Xem truy vấn sau:
 }
 ```
 
-Nó có nghĩa:
+This means:
 
-1. Document cha có **ít nhất một** offer của alpha.
-2. Document cha có **ít nhất một** offer giá ≥ 200000.
+1. The parent document has **at least one** offer from `alpha`.
+2. The parent document has **at least one** offer with price ≥ 200000.
 
-Đây là **hai mệnh đề tồn tại độc lập**. Chúng vẫn có thể khớp các offers khác nhau; kết quả có thể là cả `p01`, `p02`, `p03`.
+These are **two independent existential clauses**. They can still match different offers, returning `p01`, `p02`, and `p03`.
 
-Vì vậy, dù mapping đã là `nested`, nếu muốn buộc điều kiện cùng một phần tử, hãy đặt chúng **trong cùng một nested query**.
+Thus, even with a `nested` mapping, to bind conditions to the same element you must place them **inside the same `nested` query**.
 
-### 6.3. Kết hợp điều kiện ở document cha với điều kiện nested
+### 6.3. Combining Parent Document Conditions with Nested Conditions
 
-Ví dụ muốn tìm sách có tiêu đề chứa “Lucene” **và** có offer alpha giá ≥ 200000:
+For example, finding books whose title contains "Lucene" **and** that have an `alpha` offer ≥ 200000:
 
 ```http
 GET /es-lab-offers-nested-003/_search
@@ -546,15 +546,15 @@ GET /es-lab-offers-nested-003/_search
 }
 ```
 
-Kết quả dự kiến là `p02`. Điều kiện `title` xét trên **document cha**, còn nhóm điều kiện `offers.*` xét trên **nested offer**; cấu trúc Query DSL phản ánh đúng phạm vi của từng điều kiện.
+Expected result is `p02`. The `title` condition evaluates against the **parent document**, while the `offers.*` group evaluates against the **nested offer**; the Query DSL structure mirrors each condition's scope.
 
-## 7. Bẫy `must_not` trong nested query
+## 7. The `must_not` Trap in Nested Queries
 
-Một nhầm lẫn tinh vi là đặt `must_not` **bên trong** nested query rồi cho rằng đã loại bỏ tất cả document cha có một offer không được phép.
+A subtle mistake is placing `must_not` **inside** a nested query and assuming it excludes every parent document that contains a disallowed offer.
 
-### 7.1. Ý nghĩa của `must_not` bên trong nested
+### 7.1. What `must_not` Inside `nested` Actually Means
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -571,13 +571,13 @@ Ví dụ:
 }
 ```
 
-Query này tìm **document cha có ít nhất một nested offer không thuộc gamma**. Document `p03` vẫn có offer `alpha`, nên **vẫn có thể được trả về**, dù cùng document cha có thêm offer `gamma`.
+This query finds **parent documents that have at least one nested offer not from `gamma`**. Document `p03` also has an `alpha` offer, so it **is still returned** even though the same parent document has a `gamma` offer.
 
-Đó là vì nested query theo mặc định trả cha nếu **ít nhất một** nested child khớp. Một child bị loại bởi `must_not` không có nghĩa mọi child khác cũng bị loại.
+That happens because a `nested` query returns the parent whenever **at least one** nested child matches. Excluding one child via `must_not` does not exclude its siblings.
 
-### 7.2. Muốn loại sản phẩm có bất kỳ offer gamma nào?
+### 7.2. How to Exclude Products Having Any `gamma` Offer?
 
-Đặt `must_not` ở **cấp document cha**, bọc một nested query dương:
+Place `must_not` at the **parent document level**, wrapping a positive nested query:
 
 ```http
 GET /es-lab-offers-nested-003/_search
@@ -600,52 +600,52 @@ GET /es-lab-offers-nested-003/_search
 }
 ```
 
-Với bộ dữ liệu mẫu, kết quả là **`p01` và `p02`**; `p03` bị loại vì có ít nhất một offer gamma.
+On the sample dataset, the result is **`p01` and `p02`**; `p03` is excluded because it has at least one `gamma` offer.
 
-| Yêu cầu nghiệp vụ | Vị trí phủ định phù hợp |
+| Business Requirement | Appropriate Negation Placement |
 |---|---|
-| Có một offer của alpha và offer **đó** không hết hàng | `must_not` bên trong cùng nested query cùng điều kiện seller alpha |
-| Không tồn tại bất kỳ offer của gamma trong sản phẩm | `bool.must_not` ở cấp cha chứa một nested query tìm gamma |
+| Has an offer from `alpha` and **that** offer is not out of stock | `must_not` inside the same `nested` query alongside the `alpha` seller condition |
+| Does not have any offer from `gamma` anywhere in the product | `bool.must_not` at the parent level wrapping a positive `nested` query for `gamma` |
 
-Phân biệt hai loại phủ định giúp tránh những bộ lọc “không có X” trả về kết quả sai dù đã dùng `nested`.
+Distinguishing these two forms of negation prevents "does not have X" filters from returning wrong matches even when using `nested`.
 
-## 8. Relevance: `score_mode` khi nested field chứa text
+## 8. Relevance: `score_mode` When Nested Fields Contain Text
 
-Trong lab, `seller` là `keyword` và `price_vnd` là số, nên chúng ta chủ yếu dùng filter. Nhưng một nested offer có thể có `note` kiểu `text` hoặc `description` để người dùng tìm kiếm toàn văn.
+In the lab, `seller` is `keyword` and `price_vnd` is numeric, so we mainly used filters. However, a nested offer might have a `text` `note` or `description` field for full-text search.
 
-Nếu truy vấn nested có phần chấm điểm, nhiều nested child trong một parent có thể có các điểm khác nhau. Tham số `score_mode` cho phép quyết định cách kết hợp điểm của các nested child khớp để đóng góp vào điểm của parent:
+If a nested query computes relevance scores, multiple nested children within one parent can produce different scores. The `score_mode` parameter controls how scores from matching nested children combine to contribute to the parent's score:
 
-| `score_mode` | Ý nghĩa |
+| `score_mode` | Meaning |
 |---|---|
-| `avg` | Trung bình điểm của các nested child khớp |
-| `max` | Lấy điểm cao nhất |
-| `min` | Lấy điểm thấp nhất |
-| `sum` | Cộng điểm các nested child |
-| `none` | Không đóng góp điểm từ nested query |
+| `avg` | Average score of matching nested children |
+| `max` | Highest child score |
+| `min` | Lowest child score |
+| `sum` | Sum of matching nested child scores |
+| `none` | Contributes no score from the nested query |
 
-Ví dụ khái niệm nếu mapping `offers.note` là `text`:
+Conceptual example if `offers.note` is mapped as `text`:
 
 ```json
 {
   "nested": {
     "path": "offers",
     "query": {
-      "match": { "offers.note": "giao hàng nhanh" }
+      "match": { "offers.note": "fast delivery" }
     },
     "score_mode": "max"
   }
 }
 ```
 
-`score_mode: "max"` phù hợp nếu sản phẩm được xếp hạng chủ yếu dựa vào offer phù hợp nhất. Việc chọn `avg`, `sum` hay `max` là quyết định relevance cần đo bằng dữ liệu và truy vấn thực tế.
+`score_mode: "max"` fits when a product should rank primarily by its best-matching offer. Choosing between `avg`, `sum`, and `max` is a relevance decision that should be evaluated against real data and queries.
 
-**Lưu ý:** `_score` của nested query không phải là tổng giá trị `price_vnd`; giá là dữ liệu số nghiệp vụ, còn score là mức độ liên quan do công cụ tìm kiếm tính. Khi chỉ cần lọc theo giá hoặc seller, `filter` và `score_mode: none` giúp phản ánh mục tiêu rõ hơn.
+**Note:** `_score` from a nested query is not the sum of `price_vnd`; price is business numeric data, whereas score is search relevance computed by the engine. When only filtering by price or seller, `filter` and `score_mode: none` better express intent.
 
-## 9. Nested sort: lấy giá của đúng nhóm offer
+## 9. Nested Sort: Picking the Price from the Right Offer Subset
 
-Giả sử cần **sắp sản phẩm theo giá chào của seller alpha tăng dần**. Mỗi sản phẩm có nhiều offer; sort cần chọn giá **trong đúng nested path** và giới hạn về seller.
+Suppose we need to **sort products by seller `alpha`'s offer price ascending**. Each product has multiple offers; sorting must pick the price **within the `nested` path** restricted to that seller.
 
-Với index nested đã tạo:
+Using our nested index:
 
 ```http
 GET /es-lab-offers-nested-003/_search
@@ -672,23 +672,23 @@ GET /es-lab-offers-nested-003/_search
 }
 ```
 
-Giá alpha theo sản phẩm:
+`alpha`'s price per product:
 
-| ID | Giá của alpha | Vị trí khi sort tăng |
+| ID | Alpha's Price | Ascending Sort Position |
 |---|---:|---:|
 | `p03` | 90000 | 1 |
 | `p01` | 100000 | 2 |
 | `p02` | 250000 | 3 |
 
-Kết quả mong đợi: **`p03` → `p01` → `p02`**. `nested.filter` bảo đảm chỉ chọn giá từ offer của alpha; `mode: "min"` quy định cách lấy giá nếu cùng một product có nhiều offer alpha.
+Expected order: **`p03` → `p01` → `p02`**. `nested.filter` ensures only `alpha`'s offers are considered; `mode: "min"` determines which value is used if a product has multiple `alpha` offers.
 
-Nếu bỏ nested filter, sort có thể dùng giá của seller khác; khi đó thứ tự có thể không tương ứng với yêu cầu nghiệp vụ. Khi sản phẩm **không có offer** thỏa filter, cần quyết định cách xử lý missing value phù hợp cho bài toán (sắp cuối, loại khỏi kết quả bằng query, v.v.).
+If you omit `nested.filter`, sorting could use another seller's price, breaking business order. When a product has **no offer** matching the filter, decide how missing values should be handled (sort last, exclude via query, etc.).
 
-## 10. Nested aggregation và `reverse_nested`
+## 10. Nested Aggregations and `reverse_nested`
 
-### 10.1. Vì sao không dùng aggregation phẳng trên field nested?
+### 10.1. Why Not Use a Flat Aggregation on a Nested Field?
 
-Nếu muốn thống kê **số offer theo seller**, một `terms aggregation` đặt trực tiếp ở cấp root trên `offers.seller` của mapping nested sẽ không thực hiện đúng traversal của nested documents. Cần bước chuyển từ parent sang nested context bằng `nested aggregation`.
+If you want to count **offers per seller**, placing a `terms` aggregation directly at the root level on `offers.seller` in a nested mapping will not traverse nested documents properly. You must switch from the parent context into the nested context using a `nested` aggregation.
 
 ```http
 GET /es-lab-offers-nested-003/_search
@@ -712,19 +712,19 @@ GET /es-lab-offers-nested-003/_search
 }
 ```
 
-Bộ dữ liệu có **6 offer** (mỗi sản phẩm 2):
+The dataset has **6 offers** (2 per product):
 
-- Seller `alpha`: **3 offer**.
-- Seller `beta`: **2 offer**.
+- Seller `alpha`: **3 offers**.
+- Seller `beta`: **2 offers**.
 - Seller `gamma`: **1 offer**.
 
-`all_offers.doc_count` thường là **6**, vì aggregation đang ở **nested context**, tức đếm nested documents chứ không phải document sản phẩm.
+`all_offers.doc_count` is **6**, because the aggregation runs in the **nested context**, counting nested documents rather than product documents.
 
-### 10.2. `reverse_nested` quay lại đếm document cha
+### 10.2. `reverse_nested` Steps Back Up to Count Parent Documents
 
-Trong một bucket seller, đôi khi nghiệp vụ muốn đếm **số sản phẩm khác nhau** có offer của seller đó, thay vì số offer. Nếu một sản phẩm có hai offer cùng seller, đếm nested offer và đếm product sẽ khác nhau.
+Inside a seller bucket, the business often wants to count **how many distinct products** have an offer from that seller, rather than the number of offers. If a product has two offers from the same seller, nested offer count and product count differ.
 
-Sử dụng `reverse_nested` để quay từ nested documents trở lại parent:
+Use `reverse_nested` to step back from nested documents to parent documents:
 
 ```http
 GET /es-lab-offers-nested-003/_search
@@ -753,18 +753,18 @@ GET /es-lab-offers-nested-003/_search
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `by_seller.buckets[].doc_count`: số **nested offer** của seller tương ứng.
-- `by_seller.buckets[].unique_products.doc_count`: số **document cha** liên quan, tính trong bucket đó.
+- `by_seller.buckets[].doc_count`: number of **nested offers** for that seller.
+- `by_seller.buckets[].unique_products.doc_count`: number of associated **parent documents** within that bucket.
 
-Ở bộ dữ liệu hiện tại, mỗi seller chỉ xuất hiện tối đa một lần trên mỗi sản phẩm nên hai con số tình cờ giống nhau: alpha 3, beta 2, gamma 1. Nếu thêm một offer alpha thứ hai vào `p02`, số nested offer của alpha tăng lên 4 nhưng số sản phẩm có seller alpha vẫn là 3.
+In our current dataset, each seller appears at most once per product so both numbers happen to match: alpha 3, beta 2, gamma 1. If we add a second `alpha` offer to `p02`, `alpha`'s nested offer count rises to 4 while the product count with `alpha` stays 3.
 
-**Ghi nhớ phạm vi:** aggregation đặt trong `nested` làm việc trên nested documents, còn `reverse_nested` đưa ngữ nghĩa về cấp cha. Phải đặt đúng phạm vi trước khi diễn giải `doc_count` thành số “sản phẩm”.
+**Remember the scope:** aggregations placed inside `nested` operate on nested documents, while `reverse_nested` brings semantics back to the parent level. Always verify your scope before interpreting `doc_count` as a "product" count.
 
-### 10.3. Thống kê giá theo seller
+### 10.3. Price Statistics per Seller
 
-Bạn có thể thêm `min`, `max` hoặc `avg` aggregation trên `offers.price_vnd` bên trong bucket seller, ví dụ:
+You can add `min`, `max`, or `avg` aggregations on `offers.price_vnd` inside the seller bucket, for instance:
 
 ```json
 {
@@ -776,82 +776,82 @@ Bạn có thể thêm `min`, `max` hoặc `avg` aggregation trên `offers.price_
 }
 ```
 
-Đặt aggregation này **trong nested terms bucket** của từng seller để tính giá trên chính các offer thuộc seller đó. Với alpha, giá mẫu 100000, 250000, 90000 có trung bình:
+Place this aggregation **inside each seller's nested `terms` bucket** to compute the average over that seller's own offers. For `alpha`, sample prices 100000, 250000, and 90000 give:
 
 \[
 \frac{100000 + 250000 + 90000}{3}
-= 146666{,}67\ \text{VND (xấp xỉ)}.
+= 146666.67\ \text{VND (approx.)}.
 \]
 
-Kết quả thực tế của Elasticsearch là số thực; số chữ số thập phân có thể phụ thuộc cách biểu diễn JSON.
+Actual Elasticsearch output is a floating-point number; decimal formatting depends on JSON representation.
 
-## 11. Dữ liệu nested chiếm thêm tài nguyên như thế nào?
+## 11. How Does Nested Data Consume Extra Resources?
 
-### 11.1. Parent document không phải tất cả Lucene document
+### 11.1. Parent Documents Are Not All Lucene Documents
 
-Với một product có hai offer nested:
+For a product with two nested offers:
 
-- Một Lucene document biểu diễn **product cha**.
-- Hai Lucene document ẩn biểu diễn **hai offer nested**.
+- One Lucene document represents the **parent product**.
+- Two hidden Lucene documents represent the **two nested offers**.
 
-Nếu cả ba sản phẩm trong lab đều có hai offer, số Lucene documents vật lý có thể tương ứng **9** (3 parent + 6 nested) ở trạng thái đơn giản chưa có thay đổi/xóa/merge. Tuy nhiên:
+If all three products in the lab have two offers each, physical Lucene documents correspond to **9** (3 parents + 6 nested) in a clean state prior to edits, deletes, or merges. However:
 
 ```http
 GET /es-lab-offers-nested-003/_count
 ```
 
-vẫn trả **3 document cha** theo cách đếm document nghiệp vụ.
+still returns **3 parent documents** according to business document counting.
 
-Một số thống kê ở tầng Lucene, chẳng hạn `docs.count` trong `_cat/indices`, có thể bao gồm nested documents ẩn và các chi tiết phụ thuộc tình trạng index. Vì vậy không nên lấy số này thay thế vô điều kiện cho `_count` của sản phẩm.
+Certain Lucene-level stats, such as `docs.count` in `_cat/indices`, can include hidden nested documents and segment-state details. Do not unconditionally treat that figure as equivalent to `_count` for products.
 
-### 11.2. Nested có thêm chi phí
+### 11.2. Nested Adds Overhead
 
-| Khía cạnh | `object` thông thường | `nested` |
+| Aspect | Regular `object` | `nested` |
 |---|---|---|
-| Tương quan field cùng phần tử mảng | Không bảo đảm khi query kết hợp | Được giữ khi dùng một nested query đúng phạm vi |
-| Số Lucene documents | Thường một document cho parent | Thêm document ẩn cho mỗi nested object |
-| Query DSL | Dùng field path trực tiếp | Phải bọc trong `nested` query, có block join |
-| Aggregation | Aggregation trên field ở cấp cha | Cần `nested`; có thể dùng `reverse_nested` |
-| Hiển thị phần tử khớp | Có thể tự lọc lại từ `_source` | Có `inner_hits`, đổi lại thêm chi phí fetch |
-| Chi phí ghi/cập nhật | Thường ít Lucene docs hơn | Cập nhật nested có thể đòi hỏi lập chỉ mục lại parent và các nested child liên quan |
-| Độ phức tạp | Đơn giản | Cao hơn về mapping, query, sort và aggregation |
+| Subfield correlation per array element | Not guaranteed in combined queries | Preserved with a properly scoped `nested` query |
+| Lucene document count | Typically one document per parent | Adds a hidden document per nested object |
+| Query DSL | References field paths directly | Must wrap in a `nested` query, using block joins |
+| Aggregations | Parent-level aggregations on fields | Requires `nested`; `reverse_nested` available |
+| Displaying matching elements | Can filter manually from `_source` | Provides `inner_hits`, at extra fetch cost |
+| Write/update cost | Fewer Lucene docs typically | Updating nested elements can re-index parent and related nested children |
+| Complexity | Simple | Higher across mappings, queries, sorting, and aggregations |
 
-Elasticsearch áp dụng những giới hạn nhằm tránh lạm dụng nested, như số nested fields khác nhau trong mapping hoặc số nested objects trong một document. Tên setting, giá trị mặc định và các đặc tính khác có thể khác theo phiên bản. Trước khi cho phép hàng chục nghìn phần tử nested trong một document, cần kiểm tra giới hạn áp dụng và benchmark.
+Elasticsearch enforces limits to prevent nested abuse, such as the number of distinct nested fields in a mapping or nested objects per document. Setting names, defaults, and exact behavior can vary by version. Before allowing tens of thousands of nested elements per document, verify applicable limits and benchmark.
 
-### 11.3. Cập nhật một phần tử nested có thực sự “in-place” không?
+### 11.3. Is Updating a Nested Element Truly "In-Place"?
 
-Document nghiệp vụ vẫn được quản lý dưới parent `_id`. Nếu muốn thay đổi giá của offer beta trong `p01`, có thể dùng Update API với script hoặc gửi lại document nguồn đã chỉnh sửa.
+The business document is still managed under the parent `_id`. To change `beta`'s offer price in `p01`, you can use the Update API with a script or resend the edited source document.
 
-Điều cần hiểu: Lucene index tổ chức những nested objects thành các document ẩn liên quan tới parent; cập nhật một giá trị nested không đơn giản là thay byte của một child tại chỗ trong segment bất biến. Về mặt lập chỉ mục, thay đổi có thể dẫn tới việc lập chỉ mục lại document cha và các nested documents liên quan.
+Important to understand: Lucene organizes nested objects as hidden documents alongside the parent; updating a nested value does not simply overwrite a few bytes of one child in an immutable segment. At the indexing layer, changes typically re-index the parent document and its related nested documents.
 
-Nếu mỗi sản phẩm có hàng nghìn offers được cập nhật liên tục độc lập, chi phí này có thể đáng kể. Khi đó cân nhắc **tách offer thành document/index riêng**, thiết kế truy vấn/hợp nhất dữ liệu ở tầng ứng dụng, hoặc dùng mô hình quan hệ phù hợp.
+If each product has thousands of offers updating continuously and independently, this cost becomes significant. In that case, consider **splitting offers into separate documents/indices**, designing application-level query/merge logic, or using a suitable relational store.
 
-### 11.4. Reindex khi đổi `object` sang `nested`
+### 11.4. Reindexing When Changing `object` to `nested`
 
-`offers` đã là `object` trong index hiện hữu thì việc update mapping đơn giản thường **không thể** biến nó thành `nested`. Các Lucene documents của dữ liệu đã lập chỉ mục không tự được xây lại theo mô hình mới.
+Once `offers` is mapped as `object` in an existing index, a simple mapping update generally **cannot** convert it to `nested`. Lucene documents already indexed do not rebuild themselves into the new structure.
 
-Quy trình an toàn ở mức khái niệm:
+Conceptual safe migration workflow:
 
 ```mermaid
 flowchart LR
-    A["Index cũ: offers là object"] --> B["Tạo index mới: offers là nested"]
-    B --> C["Reindex / nhập lại từ _source"]
-    C --> D["So sánh số parent và truy vấn nghiệp vụ"]
-    D --> E["Chuyển alias / ứng dụng có kiểm soát"]
+    A["Old index: offers is object"] --> B["Create new index: offers is nested"]
+    B --> C["Reindex / re-ingest from _source"]
+    C --> D["Compare parent counts and business queries"]
+    D --> E["Controlled alias / application cutover"]
 ```
 
-Nếu index cũ vẫn nhận ghi trong thời gian `_reindex`, cần kế hoạch đồng bộ các thay đổi phát sinh, hoặc tạm dừng/điều phối ghi trước cutover. Snapshot và khả năng khôi phục cũng cần được xem xét theo quy trình vận hành; `_reindex` không tự giải quyết toàn bộ việc chuyển đổi dữ liệu có ghi đồng thời.
+If the old index continues receiving writes during `_reindex`, plan how concurrent changes are synced, or coordinate/pause writes before cutover. Snapshots and recovery must also be part of operational procedures; `_reindex` does not handle concurrent-write synchronization on its own.
 
-## 12. Khi nào dùng `object`, `nested` hay thiết kế khác?
+## 12. When to Use `object`, `nested`, or Another Design?
 
-### 12.1. Dùng `object` khi...
+### 12.1. Use `object` When...
 
-- Một field chứa **một object** và truy vấn theo các field con không có vấn đề ghép chéo giữa nhiều phần tử.
-- Mảng object chỉ để hiển thị, còn hệ thống không dùng Elasticsearch để kết hợp điều kiện trên các thuộc tính **của cùng phần tử**.
-- Các giá trị field được truy vấn độc lập; không có yêu cầu bảo toàn cặp giá trị ở từng phần tử.
-- Ưu tiên chi phí đơn giản và có bộ kiểm thử chứng minh truy vấn phẳng đúng nghiệp vụ.
+- A field holds **a single object** and subfield queries have no cross-element ambiguity.
+- An object array is stored solely for display, and Elasticsearch never combines conditions across attributes **of the same element**.
+- Field values are queried independently with no requirement to preserve per-element pairs.
+- Simplicity is prioritized and tests verify flat queries meet business requirements.
 
-Ví dụ lưu supplier chính duy nhất cho mỗi product:
+Example storing a single primary supplier per product:
 
 ```json
 {
@@ -862,127 +862,127 @@ Ví dụ lưu supplier chính duy nhất cho mỗi product:
 }
 ```
 
-Ở đây `object` thường là lựa chọn hợp lý.
+Here `object` is usually the right choice.
 
-### 12.2. Dùng `nested` khi...
+### 12.2. Use `nested` When...
 
-- Có **mảng object** và một truy vấn phải yêu cầu nhiều thuộc tính của **cùng phần tử**.
-- Cần truy xuất những phần tử khớp bằng `inner_hits`.
-- Cần nested aggregation/sort theo thuộc tính của từng phần tử mảng.
-- Số lượng nested object được kiểm soát và tần suất cập nhật parent không gây chi phí vượt mức chấp nhận.
+- There is an **array of objects** and a query must require multiple attributes on **the same element**.
+- You need to retrieve matching elements via `inner_hits`.
+- You need nested aggregations or sorting on attributes of individual array elements.
+- The nested object count is bounded and parent update frequency does not cause unacceptable cost.
 
-Ví dụ offers, variants sản phẩm, danh sách thành viên với role theo từng dự án, hoặc các điều kiện “một item trong order có cả mã và số lượng xác định”.
+Examples: offers, product variants, project member lists with per-project roles, or conditions like "an order line item has both a specific SKU and quantity."
 
-### 12.3. Cân nhắc document/index riêng khi...
+### 12.3. Consider Separate Documents/Indices When...
 
-- Mỗi parent có rất nhiều child và child thay đổi độc lập thường xuyên.
-- Child cần được tìm kiếm, phân trang, cập nhật, phân quyền hoặc quản lý vòng đời như một thực thể riêng.
-- Dữ liệu và truy vấn không còn phù hợp với một document nguồn lớn chứa toàn bộ child.
+- Each parent has very many children and children update independently and frequently.
+- Children need to be searched, paginated, updated, access-controlled, or lifecycle-managed as standalone entities.
+- Data and queries no longer fit a single large source document embedding every child.
 
-Nếu tách offers thành document riêng, ví dụ mỗi offer mang `product_id`, việc lấy danh sách product có offer phù hợp phải xử lý quan hệ theo cách khác: ứng dụng có thể tìm offer rồi lấy product tương ứng hoặc dùng một mô hình join phù hợp điều kiện thực tế. Elasticsearch không vận hành giống cơ sở dữ liệu quan hệ với join tùy ý giữa mọi index.
+If you split offers into separate documents—each carrying `product_id`—finding products with matching offers requires handling the relationship differently: the application can search offers and look up matching products, or use a join model suited to real constraints. Elasticsearch does not behave like a relational database with arbitrary cross-index joins.
 
-Một số trường hợp có thể cân nhắc kiểu `join` parent-child của Elasticsearch trong **cùng index** nếu có nhu cầu quản lý child độc lập và hiểu các ràng buộc routing/hiệu năng. Tuy vậy, parent-child join cũng có chi phí truy vấn và không mặc nhiên tốt hơn nested. Chỉ sử dụng khi workload chứng minh cần mô hình đó.
+In some cases, Elasticsearch's `join` parent-child field within **the same index** can be evaluated if children need independent management and you understand its routing/performance constraints. Still, parent-child joins also incur query overhead and are not automatically better than `nested`. Use them only when workload benchmarks justify the model.
 
-### 12.4. `flattened` có giải quyết cùng bài toán không?
+### 12.4. Does `flattened` Solve the Same Problem?
 
-Kiểu `flattened` phù hợp với một số object có số key linh hoạt hoặc không xác định trước, giúp hạn chế mapping explosion. Nhưng `flattened` **không tự tạo semantics “hai điều kiện phải nằm trong cùng phần tử mảng object”** như `nested`. Vì thế, không thay thế `nested` bằng `flattened` chỉ để tránh chi phí mà không đánh giá lại truy vấn nghiệp vụ.
+The `flattened` type suits objects with flexible or unpredictable key names, helping curb mapping explosion. However, `flattened` **does not provide "two conditions must match the same object array element" semantics** like `nested`. Never replace `nested` with `flattened` just to save cost without re-evaluating business query correctness.
 
-## 13. Một số lỗi truy vấn và dấu hiệu chẩn đoán
+## 13. Query Failures and Diagnostic Signs
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Likely Cause | How to Check |
 |---|---|---|
-| Tìm seller alpha và giá cao nhưng trả product chỉ có giá cao của beta | Field `offers` được mapping là `object` và query kết hợp ở cấp cha | Đọc `GET /index/_mapping`, so sánh từng offer trong `_source` |
-| Đổi `offers` thành `nested` nhưng query cũ không trả kết quả | Query chưa dùng `nested.path` | Bao tất cả điều kiện liên quan trong `nested` query |
-| Dùng hai `nested` query riêng mà vẫn có kết quả ghép chéo | Hai nested query xét hai điều kiện tồn tại độc lập | Gộp điều kiện vào một `nested.query.bool` |
-| `inner_hits` không xuất hiện | Query không có `inner_hits`, tên path sai, hoặc không có nested hit | Kiểm tra mapping, `path`, phần nested query và kết quả |
-| `must_not` trong nested vẫn trả product có seller bị cấm | Một nested child khác không khớp điều kiện cấm nhưng thỏa phủ định | Đặt `bool.must_not` ở cấp cha bọc nested query dương |
-| Aggregation theo seller trả rỗng hoặc sai | Chưa vào nested context | Dùng `nested aggregation` trước `terms` |
-| `doc_count` của aggregation cao hơn số product | Đang đếm nested offer, không phải parent | Dùng `reverse_nested` để đếm parent khi cần |
-| `_cat/indices` khác `_count` | Lucene docs có cả nested docs ẩn, và có thể có deleted docs | Phân biệt thông số Lucene với document nghiệp vụ |
-| Sort giá theo seller sai | Thiếu `nested.path` hoặc `nested.filter` | Chỉ sort theo những nested offer thuộc seller mong muốn |
-| Bulk báo thành công một phần | Sai mapping/field type hoặc item lỗi | Xem `errors` và `items[].index.error` |
-| Lỗi path không được mapping là nested | Field đang là `object` hoặc path không đúng | Đọc mapping trước khi dùng nested query |
-| Chi phí cập nhật product có nhiều child tăng | Mỗi nested object tạo thêm Lucene doc; cập nhật parent tái lập chỉ mục | Benchmark; cân nhắc tách child nếu cập nhật độc lập thường xuyên |
+| Searching for seller `alpha` + high price returns a product whose high price belongs to `beta` | `offers` is mapped as `object` and query combines clauses at parent level | Check `GET /index/_mapping`, compare individual offers in `_source` |
+| Switched `offers` to `nested` but old query returns nothing | Query lacks `nested.path` | Wrap all related clauses inside a `nested` query |
+| Two separate `nested` queries still yield cross-matched results | Two nested queries check two independent existential clauses | Combine clauses inside one `nested.query.bool` |
+| `inner_hits` is missing | Query lacks `inner_hits`, wrong path name, or no nested match | Check mapping, `path`, nested query clauses, and hits |
+| `must_not` inside `nested` still returns products with a forbidden seller | Another nested child doesn't match the forbidden condition and satisfies negation | Put `bool.must_not` at the parent level wrapping a positive nested query |
+| Aggregation by seller returns empty or wrong results | Not inside a nested context | Use a `nested` aggregation before `terms` |
+| Aggregation `doc_count` is higher than product count | Counting nested offers rather than parents | Use `reverse_nested` to count parents when needed |
+| `_cat/indices` differs from `_count` | Lucene docs include hidden nested docs and possibly deleted docs | Distinguish Lucene metrics from business documents |
+| Price sorting by seller is wrong | Missing `nested.path` or `nested.filter` | Sort only over nested offers matching the target seller |
+| Bulk reports partial success | Mapping/type mismatch or item failure | Check `errors` and `items[].index.error` |
+| Error saying path is not mapped as nested | Field is `object` or path is wrong | Inspect mapping before writing nested queries |
+| Update cost rises for products with many children | Every nested object adds a Lucene doc; parent updates re-index | Benchmark; consider splitting children if updated independently often |
 
-### Chẩn đoán nhanh
+### Quick Diagnostic Flow
 
 ```mermaid
 flowchart TD
-    A["Query cần nhiều điều kiện trong cùng một phần tử?"] -->|Không| B["object có thể đủ"]
-    A -->|Có| C{"Mapping field là nested?"}
-    C -->|Không| D["Tạo index mới với nested rồi reindex"]
-    C -->|Có| E{"Các điều kiện nằm trong cùng nested query?"}
-    E -->|Không| F["Gộp điều kiện trong một nested bool"]
-    E -->|Có| G["Chạy query, đối chiếu inner_hits và _source"]
-    G --> H["Kiểm tra sort / nested aggregation nếu cần"]
+    A["Does the query need multiple conditions on the same element?"] -->|No| B["object may be sufficient"]
+    A -->|Yes| C{"Is the field mapped as nested?"}
+    C -->|No| D["Create a new index with nested and reindex"]
+    C -->|Yes| E{"Are the conditions inside the same nested query?"}
+    E -->|No| F["Combine conditions in a single nested bool"]
+    E -->|Yes| G["Run query, compare inner_hits and _source"]
+    G --> H["Verify sort / nested aggregations if needed"]
 ```
 
-Trong hệ thống thực, luôn kiểm chứng với **dữ liệu phản ví dụ**: ít nhất một parent có seller thỏa một điều kiện và seller khác thỏa điều kiện còn lại. Chỉ test “happy path” như `p02` sẽ không phát hiện lỗi ghép chéo.
+In real systems, always test with **counterexample data**: at least one parent where one seller satisfies condition A and a different seller satisfies condition B. Testing only the "happy path" like `p02` will never catch cross-object matching bugs.
 
-## 14. Lưu ý khi tích hợp Java hoặc Spring Data Elasticsearch
+## 14. Notes on Java or Spring Data Elasticsearch Integration
 
-Các API tìm kiếm của Elasticsearch vẫn dùng cùng ngữ nghĩa mapping/query dù ứng dụng gửi request từ Kibana, HTTP client Java hay Spring Data Elasticsearch.
+Elasticsearch search APIs enforce the same mapping/query semantics regardless of whether requests come from Kibana, the Java HTTP client, or Spring Data Elasticsearch.
 
-Ví dụ ứng dụng có entity `Product` chứa `List<Offer> offers`:
+Suppose an application has a `Product` entity containing `List<Offer> offers`:
 
-- Kiểu dữ liệu ở Java chỉ mô tả cấu trúc trong ứng dụng; **không bảo đảm Elasticsearch sẽ tự coi field đó là nested**.
-- Mapping Elasticsearch của `offers` phải khai báo `type: nested`, thông qua JSON mapping hoặc cơ chế mapping của thư viện đang dùng.
-- Query phía Java phải tạo đúng `nested` clause với `path: "offers"` và chứa các điều kiện cần ràng buộc trong cùng phần tử.
-- Khi UI hiển thị offer làm product khớp, phải xem xét `inner_hits` hoặc xử lý rõ ràng từ dữ liệu nguồn.
-- Khi thay đổi model từ object sang nested, cần xây lại index/mapping và có kế hoạch di chuyển dữ liệu; chỉ thay kiểu field trong class Java không chuyển đổi Lucene index đã có.
+- The Java type only models in-memory structure; **it does not guarantee Elasticsearch treats the field as `nested`**.
+- The Elasticsearch mapping for `offers` must explicitly declare `type: nested`, via JSON mapping or the library's mapping mechanism.
+- Java-side queries must construct a proper `nested` clause with `path: "offers"` containing all conditions that must match the same element.
+- When the UI displays which offer caused the product to match, consider `inner_hits` or explicit source-data handling.
+- When migrating a model from `object` to `nested`, rebuild the index/mapping and run a data migration; simply editing a Java class field annotation will not convert an existing Lucene index.
 
-Bên cạnh đó, **mapping của nested child** vẫn cần đúng kiểu field: seller là `keyword` để lọc chính xác; giá `long` để dùng `range`, sort và aggregation; mô tả offer là `text` nếu cần analyzer/relevance; dữ liệu vector cần mapping và cấu trúc tìm kiếm tương ứng khi học vector search.
+Additionally, **nested child mappings** still need proper field types: seller as `keyword` for exact filtering; price as `long` for `range`, sorting, and aggregations; offer note as `text` if analyzer/relevance is needed; and vector data needs appropriate mappings when working with vector search.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Mảng `offers` của `p01` có offer alpha giá 100000 và beta giá 300000. Vì sao query phẳng `seller = alpha AND price >= 200000` có thể khớp `p01`?
-2. Khi `offers` là `nested`, mỗi phần tử mảng được lập chỉ mục khác với `object` thông thường thế nào?
-3. Vì sao đổi `bool.must` thành `bool.filter` trên mapping object không khắc phục false positive?
-4. Với ba document mẫu, query nested đúng phải trả những product ID nào?
-5. Vì sao hai nested query riêng biệt, một tìm seller alpha và một tìm giá ≥ 200000, vẫn có thể tái tạo lỗi ghép chéo?
-6. `inner_hits` trả về thêm thông tin gì so với `_source` của parent?
-7. Nếu muốn loại product chứa **bất kỳ** offer gamma nào, `must_not` đặt ở cấp nào?
-8. `score_mode: none` hữu ích khi nào? `score_mode: max` có thể thích hợp cho tình huống nào?
-9. Làm thế nào để sắp product theo **giá của alpha**, thay vì giá bất kỳ của các seller khác?
-10. Nested aggregation `all_offers.doc_count` bằng bao nhiêu trong lab? Còn `GET /index/_count` là bao nhiêu?
-11. `reverse_nested` giải quyết vấn đề nào khi một product có nhiều offer của cùng seller?
-12. Tại sao cập nhật liên tục hàng nghìn nested offers trong cùng parent có thể tốn chi phí?
-13. Có thể đổi mapping `offers` từ `object` sang `nested` bằng một lệnh update field type mà dữ liệu cũ tự chuyển không?
-14. Với object có key linh hoạt, `flattened` có tự giữ mối quan hệ từng phần tử mảng như nested không?
-15. Nếu Java entity chứa `List<Offer>`, vì sao vẫn phải kiểm tra mapping và Query DSL phía Elasticsearch?
+1. `p01`'s `offers` array has `alpha` at 100000 and `beta` at 300000. Why does a flat query `seller = alpha AND price >= 200000` match `p01`?
+2. When `offers` is `nested`, how is each array element indexed differently from regular `object`?
+3. Why does switching `bool.must` to `bool.filter` on an `object` mapping fail to fix false positives?
+4. On the three sample documents, which product IDs should a correct `nested` query return?
+5. Why can two separate `nested` queries—one for `seller = alpha` and one for `price >= 200000`—still reproduce the cross-matching bug?
+6. What extra information does `inner_hits` return compared to the parent's `_source`?
+7. If you want to exclude products containing **any** `gamma` offer, at which level should `must_not` be placed?
+8. When is `score_mode: none` useful? When might `score_mode: max` be appropriate?
+9. How do you sort products by **`alpha`'s price**, rather than any other seller's price?
+10. What is the nested aggregation `all_offers.doc_count` in the lab? And what is `GET /index/_count`?
+11. What problem does `reverse_nested` solve when a product has multiple offers from the same seller?
+12. Why can continuously updating thousands of nested offers inside one parent be expensive?
+13. Can you convert `offers` from `object` to `nested` via a single field-type update command and have old data convert automatically?
+14. For an object with flexible keys, does `flattened` preserve per-element array correlation like `nested`?
+15. If a Java entity contains `List<Offer>`, why must you still verify the mapping and Query DSL on Elasticsearch?
 
-**Đáp án gợi ý:**
+**Suggested Answers:**
 
-1. Vì field được đánh giá độc lập trên parent, có thể lấy seller từ offer thứ nhất và price từ offer thứ hai.
-2. Mỗi phần tử nested có Lucene document ẩn riêng và được join với parent khi query.
-3. Must/filter không thay đổi ranh giới dữ liệu đã mất trong mapping object.
-4. Chỉ `p02`.
-5. Hai nested clauses diễn đạt hai điều kiện “tồn tại child” độc lập; phải gộp trong cùng nested query để khớp cùng child.
-6. Cho biết nested child nào thực sự khớp và có thể kèm vị trí của nó trong mảng.
-7. Ở cấp parent, bọc một nested query dương tìm gamma trong `bool.must_not`.
-8. `none` cho lọc không cần score; `max` cho relevance dựa trên child phù hợp nhất.
-9. Dùng nested sort trên `offers.price_vnd` với `path: offers` và nested filter seller alpha.
-10. Nested documents = **6 offer**, document cha = **3 product**.
-11. Chuyển ngữ nghĩa đếm từ offer về số product cha trong bucket.
-12. Có thêm Lucene docs, việc sửa nested có thể kéo theo reindex parent và child liên quan.
-13. Không; tạo index mới với mapping nested và reindex/nhập lại.
-14. Không.
-15. Kiểu Java không quyết định ngữ nghĩa nested trong Lucene; mapping và truy vấn phải tương ứng.
+1. Because fields are evaluated independently on the parent, taking `seller` from the first offer and `price` from the second.
+2. Each nested element gets its own hidden Lucene document and is joined to the parent at query time.
+3. `must`/`filter` do not restore object boundaries lost in an `object` mapping.
+4. Only `p02`.
+5. Two `nested` clauses express two independent "child exists" conditions; they must be combined inside one `nested` query to match the same child.
+6. Which specific nested child matched, along with its position in the array.
+7. At the parent level, wrapping a positive `nested` query for `gamma` inside `bool.must_not`.
+8. `none` for filtering without scoring; `max` for relevance driven by the single best-matching child.
+9. Use a nested sort on `offers.price_vnd` with `path: offers` and a nested filter for `seller = alpha`.
+10. Nested documents = **6 offers**, parent documents = **3 products**.
+11. Shifts counting semantics from nested offers back to parent products per bucket.
+12. Extra Lucene documents exist, and editing a nested element triggers re-indexing the parent and related children.
+13. No; create a new index with a `nested` mapping and reindex/re-ingest.
+14. No.
+15. Java types do not enforce Lucene nested semantics; mappings and queries must align.
 
-## 16. Ghi nhớ
+## 16. Takeaway
 
-**`object` có thể làm mất mối liên hệ giữa các field của từng phần tử mảng khi truy vấn kết hợp; `nested` giữ được mối liên hệ đó, với điều kiện các clause cần so khớp cùng phần tử nằm bên trong một `nested` query đúng `path`.**
+**`object` breaks the link between fields of individual array elements in combined queries; `nested` preserves that link, provided all clauses meant to match the same element reside inside a single `nested` query with the right `path`.**
 
-Đường đi khi xử lý bài toán này là:
+The workflow for this problem is:
 
 ```text
-Yêu cầu nghiệp vụ “cùng một phần tử”
-    → Chọn mapping nested cho mảng object
-    → Nạp/reindex JSON nguồn
-    → Dùng nested query bao các điều kiện
-    → Kiểm tra inner_hits và kết quả parent
-    → Dùng nested sort/aggregation khi cần
-    → Đo chi phí dữ liệu và truy vấn trên workload thực
+Business requirement: "same single element"
+    → Choose nested mapping for the object array
+    → Ingest / reindex source JSON
+    → Wrap conditions inside one nested query
+    → Verify inner_hits and parent results
+    → Use nested sort/aggregations as needed
+    → Measure data and query costs on real workloads
 ```
 
-Khi học tiếp **mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, tối ưu truy vấn và quản trị shard**, hãy luôn xác định **đơn vị mà một điều kiện cần khớp**: toàn bộ document cha hay một nested child cụ thể. Đây cũng là quyết định cốt lõi khi xây API Java/Spring Data Elasticsearch để tìm kiếm đúng, phân tích đúng và tránh những kết quả sai nghiệp vụ khó nhận thấy.
+As you move on to **mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, query optimization, and shard management**, always identify **the unit a condition must match**: the whole parent document or a specific nested child. This is also a core design choice when building Java/Spring Data Elasticsearch APIs to ensure accurate search, accurate analytics, and avoid subtle business-logic bugs.

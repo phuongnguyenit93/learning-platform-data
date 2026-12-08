@@ -1,80 +1,80 @@
-# Lựa chọn kiểm thử hợp đồng hướng người tiêu thụ khi phù hợp
+# Selecting Consumer-Driven Contract Testing When Appropriate
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong hệ thống có nhiều dịch vụ hoặc API được phát triển và triển khai độc lập, một thay đổi ở bên cung cấp có thể làm hỏng ứng dụng của bên tiêu thụ dù từng thành phần vẫn vượt qua kiểm thử riêng. Kiểm thử hợp đồng hướng người tiêu thụ (Consumer-Driven Contract Testing, thường viết tắt là CDC) giúp các nhóm xác định và xác minh những kỳ vọng thực sự của bên tiêu thụ đối với giao tiếp giữa các thành phần.
+In systems with multiple services or APIs developed and deployed independently, a change on the provider side can break a consumer application even when each component still passes its own isolated tests. Consumer-Driven Contract Testing (commonly abbreviated as CDC) helps teams define and verify the consumer's actual expectations for inter-component communication.
 
-Trong chiến lược VALIDATION_TESTING_STRATEGY, CDC là một cách kiểm tra ranh giới tích hợp. Bên tiêu thụ mô tả những tương tác mà nó cần; bên cung cấp xác minh rằng triển khai của mình đáp ứng các tương tác đó. Nhờ vậy, các nhóm có thể phát hiện sớm thay đổi không tương thích mà không cần chạy một môi trường tích hợp lớn cho mọi lần thay đổi.
+Within the `VALIDATION_TESTING_STRATEGY` strategy, CDC is a way to test integration boundaries. The consumer describes the interactions it needs; the provider verifies that its implementation satisfies those interactions. As a result, teams can detect incompatible changes early without spinning up a large integrated environment for every change.
 
-CDC không phải lựa chọn mặc định cho mọi API. Nó hữu ích khi có ranh giới dịch vụ rõ, các bên thay đổi độc lập và có nhu cầu bảo vệ khả năng tương thích. Nếu các thành phần luôn được phát triển, kiểm thử và phát hành cùng nhau, một bộ kiểm thử tích hợp trực tiếp có thể đơn giản hơn.
+CDC is not the default choice for every API. It is valuable when there are clear service boundaries, parties change independently, and compatibility needs protection. If components are always developed, tested, and released together, a direct integration test suite may be simpler.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích kiểm thử hợp đồng hướng người tiêu thụ và phân biệt nó với kiểm thử API hoặc kiểm thử tích hợp thông thường.
-- Nhận diện tình huống có lợi khi áp dụng CDC và trường hợp không cần thiết.
-- Mô tả vòng đời từ kỳ vọng của consumer đến xác minh ở provider.
-- Thiết kế hợp đồng tập trung vào hành vi và dữ liệu thực sự được consumer sử dụng.
-- Quản lý trạng thái provider, phiên bản hợp đồng và điều kiện tương thích.
-- Kết hợp CDC với unit test, schema validation, integration test và end-to-end test.
+- Explain consumer-driven contract testing and distinguish it from general API testing or standard integration testing.
+- Identify scenarios where adopting CDC is beneficial and cases where it is unnecessary.
+- Describe the lifecycle from consumer expectations to provider verification.
+- Design contracts focused on behavior and data actually used by the consumer.
+- Manage provider state, contract versions, and compatibility conditions.
+- Combine CDC with unit tests, schema validation, integration tests, and end-to-end tests.
 
-## 1. Vấn đề CDC giải quyết
+## 1. The Problem CDC Solves
 
-Giả sử một nền tảng thương mại điện tử có dịch vụ Đơn hàng cung cấp API cho ứng dụng web, ứng dụng di động và dịch vụ Hỗ trợ khách hàng. Mỗi consumer sử dụng một phần dữ liệu khác nhau:
+Suppose an e-commerce platform has an Order service providing APIs to a web application, a mobile application, and a Customer Support service. Each consumer uses a different slice of data:
 
-- Ứng dụng web cần mã đơn hàng, trạng thái và tổng tiền.
-- Ứng dụng di động cần thêm thời điểm cập nhật và thông tin giao hàng.
-- Dịch vụ Hỗ trợ cần mã đơn hàng, trạng thái thanh toán và mã khách hàng.
+- The web application needs order ID, status, and total amount.
+- The mobile application additionally needs update timestamps and delivery information.
+- The Support service needs order ID, payment status, and customer ID.
 
-Provider có thể thay đổi cấu trúc phản hồi, quy tắc trường dữ liệu hoặc cách xử lý lỗi. Thay đổi đó có thể không ảnh hưởng đến consumer này nhưng lại làm hỏng consumer khác. Chỉ kiểm thử provider riêng lẻ không thể chứng minh tất cả consumer vẫn sử dụng được API. Chỉ kiểm thử consumer với mock cũng không chứng minh provider thật đáp ứng kỳ vọng.
+The provider might change response structure, field rules, or error handling. That change might not affect one consumer yet break another. Testing the provider alone cannot prove all consumers can still use the API. Testing the consumer only with mocks also does not prove the real provider satisfies expectations.
 
-CDC kết nối hai phía bằng một hợp đồng có thể kiểm tra tự động:
+CDC connects both sides through an automatically verifiable contract:
 
-1. Consumer mô tả một tương tác mà nó cần và kết quả mà nó kỳ vọng.
-2. Công cụ tạo hợp đồng từ các kiểm tra ở phía consumer.
-3. Provider chạy xác minh hợp đồng với triển khai của mình.
-4. Kết quả xác minh được gắn với phiên bản consumer, provider và hợp đồng.
-5. Nhóm dùng bằng chứng tương thích để quyết định có thể triển khai hoặc phát hành phiên bản hay không.
+1. The consumer describes an interaction it needs and the outcome it expects.
+2. Tooling generates a contract from the consumer-side tests.
+3. The provider runs contract verification against its own implementation.
+4. Verification results are tied to the consumer, provider, and contract versions.
+5. Teams use compatibility evidence to decide whether a version can be deployed or released.
 
-Cách làm này giúp phát hiện sớm một số vấn đề tương thích ở ranh giới dịch vụ, đồng thời cho phép mỗi nhóm duy trì nhịp phát triển riêng.
+This approach detects certain compatibility issues early at service boundaries while allowing each team to maintain its own development cadence.
 
-## 2. Hợp đồng hướng người tiêu thụ là gì?
+## 2. What Is a Consumer-Driven Contract?
 
-**Consumer** là thành phần gọi hoặc sử dụng API, sự kiện hay thông điệp do một thành phần khác cung cấp. **Provider** là thành phần cung cấp giao diện đó.
+**A Consumer** is a component that calls or consumes an API, event, or message provided by another component. **A Provider** is the component supplying that interface.
 
-**Consumer-driven contract** là mô tả có thể thực thi về những tương tác và kết quả mà một consumer cụ thể cần từ provider. Hợp đồng được hình thành từ nhu cầu của consumer thay vì cố gắng mô tả mọi khả năng mà provider có thể cung cấp.
+**A Consumer-driven contract** is an executable description of the interactions and outcomes a specific consumer needs from a provider. The contract is shaped by consumer needs rather than trying to describe every capability the provider could offer.
 
-Một hợp đồng có thể mô tả:
+A contract may describe:
 
-- Phương thức, đường dẫn hoặc loại thông điệp.
-- Các header hoặc metadata cần thiết.
-- Dữ liệu yêu cầu mà consumer gửi.
-- Trạng thái phản hồi hoặc loại thông điệp.
-- Những trường dữ liệu consumer cần đọc và các ràng buộc quan trọng.
-- Hành vi khi dữ liệu không hợp lệ, tài nguyên không tồn tại hoặc quyền truy cập bị từ chối.
-- Điều kiện hoặc trạng thái ban đầu cần có để tương tác diễn ra.
+- Method, path, or message type.
+- Required headers or metadata.
+- Request data sent by the consumer.
+- Response status or message type.
+- Data fields the consumer needs to read and key constraints.
+- Behavior when data is invalid, a resource does not exist, or access is denied.
+- Initial conditions or states required for the interaction to occur.
 
-Hợp đồng nên tập trung vào hành vi quan sát được tại ranh giới. Nó không nên ràng buộc consumer vào chi tiết triển khai nội bộ của provider như tên lớp, cách lưu trữ hoặc thứ tự truy vấn cơ sở dữ liệu.
+A contract should focus on observable behavior at the boundary. It should not bind the consumer to internal provider implementation details such as class names, storage design, or database query order.
 
-### 2.1. Consumer-driven khác gì provider-defined schema?
+### 2.1. How Does Consumer-Driven Differ from Provider-Defined Schemas?
 
-Một schema API như OpenAPI thường mô tả giao diện do provider công bố: các endpoint, cấu trúc dữ liệu, kiểu trường và phản hồi được hỗ trợ. Đây là tài liệu quan trọng để khám phá và kiểm tra API.
+An API schema such as OpenAPI typically describes the interface published by the provider: endpoints, data structures, field types, and supported responses. It is a key artifact for API discovery and inspection.
 
-CDC bổ sung một góc nhìn khác: mỗi consumer chỉ ra những tương tác và phần dữ liệu mà nó thực sự phụ thuộc. Một schema tổng quát có thể cho phép nhiều trường hoặc biến thể, trong khi hợp đồng consumer cho biết những phần nào cần được bảo vệ để consumer cụ thể tiếp tục hoạt động.
+CDC adds a complementary perspective: each consumer indicates the specific interactions and data slices it actually depends on. A general schema may allow many fields or variants, whereas a consumer contract highlights which parts must be protected so a specific consumer continues working.
 
-Hai cách tiếp cận bổ trợ nhau:
+Both approaches complement each other:
 
-- Schema hoặc OpenAPI giúp mô tả bề mặt API và các quy tắc chung.
-- CDC giúp kiểm tra các kỳ vọng cụ thể của từng consumer.
-- Provider test xác minh logic và quy tắc nội bộ của provider.
-- Integration test xác minh các thành phần hoạt động cùng nhau trong môi trường có phụ thuộc thực.
+- Schemas or OpenAPI describe the API surface and general rules.
+- CDC tests specific expectations of individual consumers.
+- Provider tests verify internal provider logic and rules.
+- Integration tests verify components working together in an environment with real dependencies.
 
-Không nên coi CDC là bản thay thế tài liệu API hoặc mọi kiểm thử tích hợp.
+CDC should not be treated as a replacement for API documentation or all integration testing.
 
-## 3. Cách CDC hoạt động
+## 3. How CDC Works
 
-### 3.1. Phía consumer: xác định kỳ vọng
+### 3.1. Consumer Side: Defining Expectations
 
-Consumer bắt đầu từ một nhu cầu thực tế. Ví dụ, màn hình chi tiết đơn hàng gọi:
+The consumer starts from a real need. For example, an order detail screen calls:
 
 ~~~http
 GET /orders/ORD-42
@@ -82,7 +82,7 @@ Accept: application/json
 Authorization: Bearer <token>
 ~~~
 
-Consumer cần phản hồi thành công với mã đơn hàng, trạng thái và tổng tiền. Một ví dụ phản hồi có thể là:
+The consumer needs a success response with order ID, status, and total amount. An example response could be:
 
 ~~~json
 {
@@ -95,325 +95,325 @@ Consumer cần phản hồi thành công với mã đơn hàng, trạng thái v�
 }
 ~~~
 
-Hợp đồng nên mô tả những phần mà consumer thực sự sử dụng và những quy tắc có ý nghĩa. Nếu consumer chỉ hiển thị id, status và total, không nên mặc định rằng mọi trường không liên quan đều phải có giá trị cố định. Nếu consumer cần trường currency để định dạng tiền, trường đó phải được thể hiện rõ trong kỳ vọng.
+The contract should describe the parts the consumer actually uses and meaningful rules. If the consumer only displays `id`, `status`, and `total`, do not assume unrelated fields must have fixed values. If the consumer needs `currency` to format money, that field must be explicitly expressed in expectations.
 
-Bài kiểm thử consumer thường chạy với một mock provider do công cụ hợp đồng tạo hoặc cấu hình. Mock provider trả về phản hồi phù hợp với tương tác được khai báo. Consumer kiểm tra rằng nó gửi đúng request và xử lý được response theo cách mong đợi.
+Consumer tests typically run against a mock provider created or configured by the contract tool. The mock provider returns responses matching the declared interaction. The consumer verifies it sends the right request and processes the response as expected.
 
-Kết quả ở bước này tạo ra hợp đồng có thể chia sẻ với provider. Nó chứng minh consumer được kiểm tra với một tương tác đã mô tả; chưa chứng minh provider thật đáp ứng tương tác đó.
+The output of this step is a contract that can be shared with the provider. It proves the consumer was tested against a described interaction; it does not yet prove the real provider satisfies that interaction.
 
-### 3.2. Phía provider: xác minh hợp đồng
+### 3.2. Provider Side: Verifying the Contract
 
-Provider lấy hợp đồng đã được công bố và chạy các tương tác đó với triển khai provider. Công cụ xác minh thường:
+The provider retrieves the published contract and runs those interactions against the provider implementation. Verification tools typically:
 
-1. Chuẩn bị trạng thái cần thiết cho một tương tác.
-2. Gửi request hoặc cung cấp thông điệp theo hợp đồng.
-3. Nhận response hoặc kết quả xử lý từ provider thật trong môi trường xác minh.
-4. So sánh kết quả với kỳ vọng trong hợp đồng.
-5. Ghi lại tương tác nào đạt hoặc thất bại.
+1. Set up the required state for an interaction.
+2. Send the request or supply the message per the contract.
+3. Receive the response or processing outcome from the real provider in the verification environment.
+4. Compare the result against contract expectations.
+5. Record which interactions passed or failed.
 
-Ví dụ, provider cần có đơn hàng ORD-42 với trạng thái thanh toán PAID trước khi xác minh phản hồi chi tiết đơn hàng. Trạng thái này có thể được tạo bằng một provider-state setup hoặc fixture riêng cho môi trường kiểm thử.
+For example, the provider needs order `ORD-42` in `PAID` status before verifying the order detail response. This state can be created via a provider-state setup or dedicated fixture for the test environment.
 
-Provider verification trả lời câu hỏi: “Triển khai provider hiện tại có đáp ứng hợp đồng mà consumer đã công bố không?” Nó không chứng minh mọi luồng nghiệp vụ hoặc mọi biến thể của provider đều đúng.
+Provider verification answers the question: "Does the current provider implementation satisfy the contract published by the consumer?" It does not prove every business flow or every provider variant is correct.
 
-### 3.3. Chia sẻ và lưu kết quả
+### 3.3. Sharing and Storing Results
 
-Trong môi trường có nhiều nhóm, hợp đồng và kết quả xác minh thường được lưu tại một nơi có thể truy cập, chẳng hạn contract broker hoặc kho tạo tác CI. Thông tin cần truy vết gồm:
+In multi-team environments, contracts and verification results are usually stored in an accessible location, such as a contract broker or CI artifact repository. Traceable metadata includes:
 
-- Phiên bản hoặc mã định danh consumer.
-- Phiên bản hoặc mã định danh provider.
-- Phiên bản hợp đồng.
-- Nhánh, commit hoặc build tạo ra kết quả.
-- Trạng thái xác minh và thời điểm chạy.
-- Môi trường hoặc cấu hình có liên quan.
+- Consumer version or identifier.
+- Provider version or identifier.
+- Contract version.
+- Branch, commit, or build that produced the result.
+- Verification status and execution timestamp.
+- Relevant environment or configuration.
 
-Việc lưu kết quả giúp nhóm biết tổ hợp phiên bản nào đã được xác minh tương thích. Nếu không có thông tin phiên bản, một kết quả pass cũ có thể bị hiểu nhầm là bằng chứng cho build mới.
+Storing results lets teams know which version combinations have been verified compatible. Without version metadata, an old passing result could be mistaken for evidence on a new build.
 
-## 4. Vòng đời của một consumer-driven contract
+## 4. Lifecycle of a Consumer-Driven Contract
 
 ~~~mermaid
 flowchart TD
-    A[Consumer xác định tương tác cần dùng] --> B[Viết test với mock provider]
-    B --> C[Tạo và công bố hợp đồng]
-    C --> D[Provider nhận hợp đồng]
-    D --> E[Chuẩn bị provider state]
-    E --> F[Chạy provider verification]
-    F --> G{Hợp đồng đạt?}
-    G -->|Có| H[Lưu kết quả theo phiên bản]
-    G -->|Không| I[Điều tra sai khác]
-    I --> J[Thống nhất sửa consumer, provider hoặc hợp đồng]
+    A[Consumer identifies needed interaction] --> B[Write test with mock provider]
+    B --> C[Generate and publish contract]
+    C --> D[Provider retrieves contract]
+    D --> E[Set up provider state]
+    E --> F[Run provider verification]
+    F --> G{Contract passed?}
+    G -->|Yes| H[Store result by version]
+    G -->|No| I[Investigate mismatch]
+    I --> J[Agree on fix to consumer, provider, or contract]
     J --> B
-    H --> K[Kiểm tra tương thích trước triển khai]
-    K --> L[Theo dõi tích hợp sau phát hành]
+    H --> K[Check pre-deployment compatibility]
+    K --> L[Monitor post-release integration]
 ~~~
 
-Các bước có thể được tự động hóa trong pipeline:
+Steps can be automated in pipelines:
 
-1. Consumer thay đổi mã hoặc kỳ vọng và chạy consumer contract test.
-2. Hợp đồng mới được tạo, kiểm tra và công bố cùng thông tin phiên bản.
-3. Provider chạy xác minh với các hợp đồng consumer còn được hỗ trợ.
-4. Kết quả được lưu và cập nhật ma trận tương thích.
-5. Pipeline hoặc quy trình phát hành kiểm tra tổ hợp phiên bản dự kiến triển khai.
-6. Sau triển khai, nhóm tiếp tục giám sát lỗi thực tế và cập nhật hợp đồng khi nhu cầu thay đổi.
+1. The consumer changes code or expectations and runs consumer contract tests.
+2. A new contract is generated, validated, and published with version metadata.
+3. The provider runs verification against supported consumer contracts.
+4. Results are saved and the compatibility matrix is updated.
+5. The pipeline or release process checks the version combination planned for deployment.
+6. After deployment, teams monitor real-world errors and update contracts as needs change.
 
-Không nhất thiết phải chạy provider verification trên mọi môi trường hoặc ở mọi bước. Nhóm cần đặt kiểm tra ở vị trí có thể cung cấp phản hồi đủ sớm trước khi phiên bản không tương thích được đưa vào sử dụng.
+Provider verification does not have to run on every environment or at every step. Teams should place checks where they provide early enough feedback before incompatible versions enter service.
 
-## 5. Khi nào nên lựa chọn CDC?
+## 5. When Should CDC Be Chosen?
 
-CDC thường có giá trị khi một hoặc nhiều điều kiện sau xuất hiện:
+CDC is typically valuable when one or more of the following conditions apply:
 
-- Consumer và provider do các nhóm khác nhau sở hữu.
-- Hai phía triển khai hoặc phát hành độc lập.
-- Một provider phục vụ nhiều consumer với nhu cầu khác nhau.
-- Tích hợp giữa các dịch vụ thường xuyên gây lỗi tương thích.
-- Môi trường end-to-end đầy đủ tốn kém, chậm hoặc khó ổn định.
-- Nhóm cần biết trước khi triển khai liệu phiên bản provider mới có tương thích với các consumer đang hoạt động không.
-- API hoặc thông điệp là hợp đồng quan trọng giữa các ranh giới dịch vụ.
+- Consumers and providers are owned by different teams.
+- Both sides deploy or release independently.
+- One provider serves multiple consumers with differing needs.
+- Inter-service integrations frequently cause compatibility failures.
+- Full end-to-end environments are expensive, slow, or hard to keep stable.
+- Teams need to know before deploying whether a new provider version is compatible with active consumers.
+- APIs or messages represent critical contracts across service boundaries.
 
-CDC đặc biệt hữu ích trong kiến trúc microservices hoặc hệ thống phân tán có nhiều consumer độc lập. Nó cũng có thể áp dụng cho giao tiếp bất đồng bộ, chẳng hạn producer phát sự kiện và consumer xử lý sự kiện, nếu nhóm có cách mô tả và xác minh hợp đồng thông điệp.
+CDC is especially helpful in microservices architectures or distributed systems with multiple independent consumers. It can also apply to asynchronous communication, such as a producer emitting events and consumers processing events, provided teams have a way to describe and verify message contracts.
 
-### 5.1. Khi nào CDC có thể không cần thiết?
+### 5.1. When May CDC Be Unnecessary?
 
-CDC có thể tạo thêm chi phí nếu:
+CDC can add overhead if:
 
-- Các thành phần luôn được phát triển và phát hành cùng nhau.
-- Chỉ có một consumer và một provider đơn giản, với bộ integration test trực tiếp đã nhanh và đáng tin cậy.
-- Giao diện còn thay đổi liên tục và chưa có ranh giới ổn định để mô tả kỳ vọng.
-- Provider bên ngoài không thể xác minh hợp đồng và nhóm không có môi trường thử nghiệm hoặc cơ chế kiểm tra tương thích thay thế.
-- Hệ thống chưa có khả năng quản lý phiên bản hợp đồng, kết quả và trạng thái tương thích.
-- Chi phí duy trì hợp đồng cao hơn rủi ro mà nó giúp giảm.
+- Components are always developed and released together.
+- There is only a simple single consumer and single provider, and direct integration tests are already fast and reliable.
+- Interfaces are still changing constantly without stable boundaries for describing expectations.
+- An external provider cannot verify contracts and the team lacks a test environment or alternative compatibility checks.
+- The system lacks the capability to manage contract versions, results, and compatibility status.
+- The cost of maintaining contracts outweighs the risk it reduces.
 
-Không nên áp dụng CDC chỉ vì tổ chức đang sử dụng microservices. Hãy xác định vấn đề tương thích cụ thể và xem hợp đồng có thể cung cấp bằng chứng hữu ích hay không.
+Do not adopt CDC just because the organization uses microservices. Identify a specific compatibility problem and evaluate whether contracts provide useful evidence.
 
-## 6. Thiết kế hợp đồng tốt
+## 6. Designing Good Contracts
 
-### 6.1. Chỉ mô tả điều consumer thực sự cần
+### 6.1. Describe Only What the Consumer Actually Needs
 
-Một hợp đồng quá rộng sẽ ràng buộc provider vào các chi tiết không cần thiết. Nếu consumer chỉ sử dụng một số trường, hợp đồng nên kiểm tra những trường và quy tắc có liên quan.
+An overly broad contract binds the provider to unnecessary details. If a consumer uses only a few fields, the contract should assert only the relevant fields and rules.
 
-Ví dụ, nếu consumer chỉ cần id, status và total, không nên yêu cầu mọi trường metadata nội bộ của provider phải có mặt hoặc có giá trị cố định. Hợp đồng cũng không nên khẳng định thứ tự trường JSON nếu thứ tự đó không có ý nghĩa theo giao thức.
+For example, if the consumer only needs `id`, `status`, and `total`, do not require every internal provider metadata field to be present or have fixed values. Nor should contracts assert JSON field ordering unless order carries protocol meaning.
 
-Ngược lại, không được lược bỏ các ràng buộc thực sự quan trọng. Nếu consumer cần currency để diễn giải amount, hoặc cần status thuộc một tập giá trị xác định, các kỳ vọng đó phải được nêu rõ.
+Conversely, never omit truly important constraints. If the consumer needs `currency` to interpret `amount`, or needs `status` to belong to a specific set of values, those expectations must be explicitly stated.
 
-### 6.2. Phân biệt trường bắt buộc, tùy chọn và không được sử dụng
+### 6.2. Distinguish Required, Optional, and Unused Fields
 
-Hợp đồng nên thể hiện chính xác:
+The contract should accurately express:
 
-- Trường bắt buộc phải có.
-- Trường có thể vắng mặt hoặc nhận giá trị null.
-- Kiểu dữ liệu và định dạng cần thiết.
-- Các giá trị hoặc điều kiện mà consumer có thể xử lý.
-- Trường nào consumer không phụ thuộc và không cần ràng buộc.
+- Fields that must be present.
+- Fields that may be absent or null.
+- Required data types and formats.
+- Values or conditions the consumer can process.
+- Fields the consumer does not depend on and need not constrain.
 
-Cần phân biệt “không có trường”, “trường có giá trị null” và “trường có giá trị rỗng” nếu API định nghĩa chúng khác nhau. Đây là nguồn gây lỗi tương thích phổ biến.
+Distinguish "field absent," "field is null," and "field is empty" if the API defines them differently. This is a common source of compatibility failures.
 
-### 6.3. Kiểm tra ngữ nghĩa, không chỉ cấu trúc
+### 6.3. Validate Semantics, Not Just Structure
 
-Một response có thể đúng JSON schema nhưng sai ý nghĩa nghiệp vụ. Ví dụ:
+A response can match a JSON schema while carrying wrong business meaning. For example:
 
-- status có kiểu chuỗi nhưng trả về trạng thái không được consumer hiểu.
-- total.amount là số nhưng được tính sai.
-- Timestamp hợp lệ về định dạng nhưng dùng múi giờ không đúng quy ước.
-- API trả 200 nhưng nội dung cho biết giao dịch chưa hoàn tất.
+- `status` is a string type but returns a status the consumer does not understand.
+- `total.amount` is a number but is calculated incorrectly.
+- A timestamp matches the format but uses the wrong time zone convention.
+- The API returns `200` while the body indicates the transaction has not completed.
 
-Hợp đồng cần thể hiện các quy tắc ngữ nghĩa mà consumer dựa vào. Tuy nhiên, các quy tắc nghiệp vụ phức tạp nên được kiểm tra thêm trong provider test và integration test, tránh biến hợp đồng thành một bản sao toàn bộ đặc tả nghiệp vụ.
+The contract needs to capture semantic rules the consumer relies on. However, complex business rules should receive deeper coverage in provider tests and integration tests rather than turning the contract into a duplicate of the entire business specification.
 
-### 6.4. Kiểm tra cả phản hồi lỗi khi cần
+### 6.4. Include Error Responses When Needed
 
-Consumer thường cần xử lý các trường hợp:
+Consumers often need to handle cases such as:
 
-- Tài nguyên không tồn tại.
-- Dữ liệu yêu cầu không hợp lệ.
-- Không được phép truy cập.
-- Xung đột hoặc trạng thái không hợp lệ.
-- Giới hạn tần suất.
-- Dịch vụ tạm thời không sẵn sàng.
+- Resource not found.
+- Invalid request data.
+- Unauthorized access.
+- Conflicts or invalid state.
+- Rate limits.
+- Service temporarily unavailable.
 
-Không phải mọi consumer đều cần mọi trường hợp lỗi. Hãy chọn những phản hồi mà consumer thực sự xử lý hoặc cần bảo vệ. Với lỗi có cấu trúc, hợp đồng nên xác định mã trạng thái, mã lỗi hoặc trường dữ liệu mà consumer dựa vào.
+Not every consumer needs every error case. Choose responses the consumer actually handles or must guard against. For structured errors, the contract should specify the status code, error code, or data fields the consumer relies on.
 
-## 7. Provider state và dữ liệu kiểm thử
+## 7. Provider State and Test Data
 
-**Provider state** mô tả trạng thái ban đầu mà provider cần có để thực hiện một tương tác hợp đồng. Ví dụ: “đơn hàng ORD-42 tồn tại và đã thanh toán”, “khách hàng đang hoạt động” hoặc “mã sản phẩm có tồn kho”.
+**Provider state** describes the initial state a provider needs in order to execute a contract interaction. Examples: "order ORD-42 exists and is paid," "customer is active," or "product SKU has inventory."
 
-Provider verification cần chuẩn bị trạng thái độc lập cho mỗi tương tác hoặc nhóm tương tác. Điều này giúp kết quả có thể lặp lại và tránh phụ thuộc vào thứ tự chạy.
+Provider verification needs to prepare state independently for each interaction or interaction group. This keeps results repeatable and avoids dependence on execution order.
 
-Nguyên tắc thiết kế provider state:
+Principles for designing provider state:
 
-- Mô tả điều kiện nghiệp vụ cần thiết, không mô tả chi tiết triển khai nội bộ không liên quan.
-- Tạo dữ liệu cô lập, có thể tái tạo và dọn dẹp.
-- Không phụ thuộc vào dữ liệu production hoặc tài khoản thật.
-- Không giả định tương tác trước đã tạo trạng thái cho tương tác sau.
-- Kiểm soát thời gian, ID, dữ liệu ngẫu nhiên và phụ thuộc ngoài.
-- Bảo đảm dữ liệu không chứa thông tin cá nhân hoặc bí mật không cần thiết.
+- Describe necessary business preconditions, not unrelated internal implementation details.
+- Create isolated, reproducible, and cleanable data.
+- Do not depend on production data or real accounts.
+- Do not assume a previous interaction created state for the next interaction.
+- Control time, IDs, random data, and external dependencies.
+- Ensure data contains no unnecessary personal information or secrets.
 
-Nếu provider state setup quá phức tạp, đó có thể là dấu hiệu provider khó kiểm thử hoặc hợp đồng đang bao phủ quá nhiều hành vi. Nhóm nên xem xét tạo fixture, test data builder hoặc API hỗ trợ thiết lập trạng thái riêng cho môi trường xác minh.
+If provider state setup becomes overly complex, that may indicate the provider is hard to test or the contract covers too much behavior. Teams should consider building fixtures, test data builders, or dedicated state-setup APIs for the verification environment.
 
-## 8. Quản lý thay đổi và tương thích hợp đồng
+## 8. Managing Contract Changes and Compatibility
 
-Thay đổi API không phải lúc nào cũng phá vỡ tương thích. Nhóm cần đánh giá tác động dựa trên cách consumer sử dụng giao diện.
+API changes do not always break compatibility. Teams must evaluate impact based on how consumers use the interface.
 
-| Thay đổi | Rủi ro tương thích thường gặp | Hướng xử lý |
+| Change | Common Compatibility Risk | How to Handle |
 |---|---|---|
-| Thêm trường response tùy chọn | Thường tương thích nếu consumer bỏ qua trường chưa biết và schema cho phép. | Xác minh consumer không yêu cầu cấu trúc đóng; kiểm tra serializer và schema. |
-| Xóa hoặc đổi tên trường đang dùng | Có thể làm consumer không phân tích được response. | Coi là thay đổi phá vỡ; cung cấp giai đoạn chuyển tiếp hoặc phiên bản mới. |
-| Đổi kiểu dữ liệu | Có thể làm lỗi parse hoặc thay đổi ý nghĩa. | Kiểm tra mọi consumer bị ảnh hưởng; tránh đổi kiểu trực tiếp nếu không có lộ trình. |
-| Thêm giá trị enum | Consumer có thể không xử lý giá trị mới nếu giả định tập giá trị đóng. | Thiết kế consumer xử lý giá trị không nhận diện; kiểm tra kỳ vọng theo hợp đồng. |
-| Thay đổi ý nghĩa trường nhưng giữ nguyên kiểu | Dễ gây lỗi ngữ nghĩa mà schema không phát hiện. | Xem là thay đổi hợp đồng; mô tả ngữ nghĩa và kiểm tra các consumer liên quan. |
-| Thay đổi mã lỗi hoặc cấu trúc lỗi | Consumer có thể đi sai nhánh xử lý. | Xác minh phản hồi lỗi và cập nhật hợp đồng trước khi phát hành. |
-| Thay đổi xác thực hoặc quyền | Có thể làm consumer không gọi được hoặc vô tình mở quyền. | Kiểm tra contract về header/credential và bổ sung kiểm thử bảo mật, tích hợp. |
+| Add optional response field | Usually compatible if consumers ignore unknown fields and schema permits | Verify consumers do not require closed structures; check serializers and schemas |
+| Remove or rename used field | Can prevent consumers from parsing the response | Treat as breaking; provide a transition period or new version |
+| Change data type | Can cause parse failures or alter meaning | Check all affected consumers; avoid direct type changes without a migration path |
+| Add enum value | Consumers may fail to handle new values if assuming a closed set | Design consumers to handle unrecognized values; verify contract expectations |
+| Change field meaning while keeping type | Easily causes semantic bugs missed by schemas | Treat as contract change; document semantics and test affected consumers |
+| Change error code or error structure | Consumers may take the wrong handling branch | Verify error responses and update contracts before release |
+| Change authentication or permissions | Can lock consumers out or inadvertently open access | Check header/credential contracts and add security and integration tests |
 
-Không nên cho rằng mọi thay đổi bổ sung đều an toàn. Consumer có thể dùng schema strict, giải mã enum theo tập cố định hoặc phụ thuộc vào hành vi ngầm. Tính tương thích cần được kiểm tra với các consumer thực tế và cách họ xử lý dữ liệu.
+Do not assume every additive change is safe. A consumer may enforce strict schemas, decode enums against fixed sets, or rely on implicit behavior. Compatibility must be verified against real consumers and their data-processing behavior.
 
-### 8.1. Consumer mới và consumer cũ
+### 8.1. New Consumers and Legacy Consumers
 
-Provider thường cần hỗ trợ nhiều phiên bản consumer cùng lúc trong quá trình triển khai. Một consumer mới có thể yêu cầu trường mới trong khi consumer cũ vẫn đang hoạt động. Trước khi xóa trường hoặc thay đổi hành vi, provider cần biết consumer nào còn phụ thuộc.
+Providers often need to support multiple consumer versions simultaneously during rollout. A new consumer may require a new field while an older consumer remains active. Before removing fields or altering behavior, the provider must know which consumers still depend on them.
 
-Quy trình an toàn thường gồm:
+A safe workflow typically includes:
 
-1. Bổ sung khả năng mới theo cách tương thích.
-2. Triển khai provider hỗ trợ cả hành vi cũ và mới.
-3. Cập nhật consumer để sử dụng khả năng mới.
-4. Xác minh các phiên bản consumer đang được hỗ trợ.
-5. Theo dõi việc sử dụng khả năng cũ.
-6. Chỉ loại bỏ hành vi cũ khi không còn consumer được hỗ trợ phụ thuộc và có kế hoạch chuyển đổi rõ ràng.
+1. Add new capabilities in a compatible manner.
+2. Deploy the provider supporting both old and new behavior.
+3. Update consumers to use the new capability.
+4. Verify all still-supported consumer versions.
+5. Monitor usage of the old capability.
+6. Remove the old behavior only when no supported consumer depends on it and a clear migration plan exists.
 
-### 8.2. Ma trận tương thích
+### 8.2. Compatibility Matrix
 
-Với nhiều consumer và provider, nhóm cần biết phiên bản nào đã được xác minh. Một contract broker hoặc hệ thống CI có thể lưu ma trận gồm:
+With multiple consumers and providers, teams need to know which versions have been verified. A contract broker or CI system can store a matrix containing:
 
-- Consumer và phiên bản hoặc commit.
-- Provider và phiên bản hoặc build.
-- Hợp đồng được kiểm tra.
-- Kết quả provider verification.
-- Môi trường, thời điểm và trạng thái triển khai.
-- Các phiên bản còn được hỗ trợ.
+- Consumer and version or commit.
+- Provider and version or build.
+- Contract tested.
+- Provider verification outcome.
+- Environment, timestamp, and deployment status.
+- Versions still under support.
 
-Ma trận giúp trả lời câu hỏi: “Provider build này đã được xác minh với các consumer cần hỗ trợ chưa?” Kết quả của một consumer không đủ để kết luận provider tương thích với mọi consumer khác.
+The matrix helps answer: "Has this provider build been verified against all consumers that need support?" A passing result for one consumer is not enough to conclude the provider is compatible with all others.
 
-## 9. Tích hợp CDC vào CI/CD
+## 9. Integrating CDC into CI/CD
 
-CDC có thể được tích hợp thành các bước trong pipeline.
+CDC can be integrated as pipeline steps.
 
-### 9.1. Pipeline phía consumer
+### 9.1. Consumer-Side Pipeline
 
-- Chạy unit test và consumer test.
-- Khởi tạo mock provider theo tương tác khai báo.
-- Xác minh consumer gửi request đúng và xử lý response phù hợp.
-- Tạo hợp đồng có định danh phiên bản.
-- Công bố hợp đồng cùng metadata build hoặc commit.
+- Run unit tests and consumer tests.
+- Spin up a mock provider matching declared interactions.
+- Verify the consumer sends valid requests and handles responses properly.
+- Generate a versioned contract.
+- Publish the contract with build or commit metadata.
 
-Nếu consumer thay đổi cách sử dụng API, hợp đồng mới cần được công bố để provider xác minh. Nếu chỉ thay đổi logic nội bộ không ảnh hưởng giao tiếp, hợp đồng có thể không thay đổi.
+If the consumer changes how it calls the API, the new contract must be published for provider verification. If only internal logic changes without affecting communication, the contract may remain unchanged.
 
-### 9.2. Pipeline phía provider
+### 9.2. Provider-Side Pipeline
 
-- Lấy các hợp đồng consumer còn được hỗ trợ.
-- Chuẩn bị provider state cho từng tương tác.
-- Chạy provider verification trên build hiện tại.
-- Lưu kết quả gắn với phiên bản provider và hợp đồng.
-- Báo lỗi nếu có kỳ vọng quan trọng không được đáp ứng.
+- Fetch currently supported consumer contracts.
+- Prepare provider state for each interaction.
+- Run provider verification on the current build.
+- Store results tied to provider and contract versions.
+- Fail the build if critical expectations are unmet.
 
-Provider cần xác minh hợp đồng của các consumer liên quan, không chỉ hợp đồng của một ứng dụng được chọn tùy ý. Với hệ thống nhiều consumer, cần quy định cách chọn phiên bản còn được hỗ trợ và xử lý hợp đồng đã hết hạn.
+The provider must verify contracts of relevant consumers, not just one arbitrarily chosen application. In multi-consumer systems, define how supported versions are selected and how expired contracts are handled.
 
-### 9.3. Điều kiện trước triển khai
+### 9.3. Pre-Deployment Gates
 
-Trước khi triển khai provider hoặc consumer, pipeline có thể kiểm tra ma trận tương thích của tổ hợp phiên bản dự kiến. Việc này giúp tránh triển khai provider mới trong khi một consumer đang hoạt động không tương thích.
+Before deploying a provider or consumer, the pipeline can inspect the compatibility matrix for the planned version combination. This prevents deploying a new provider while an active consumer is incompatible.
 
-Cần xác định rõ:
+Clearly define:
 
-- Phiên bản consumer nào phải được hỗ trợ.
-- Kết quả xác minh nào được coi là còn hiệu lực.
-- Khi nào một hợp đồng có thể hết hạn hoặc bị ngừng hỗ trợ.
-- Cách xử lý trường hợp một consumer không thể nâng cấp ngay.
-- Ai có quyền chấp nhận ngoại lệ và rủi ro còn lại.
+- Which consumer versions must remain supported.
+- Which verification results count as still valid.
+- When a contract expires or can be retired.
+- How to handle a consumer that cannot upgrade immediately.
+- Who has authority to approve exceptions and residual risk.
 
-Không nên dùng một kết quả pass cũ cho build mới nếu mã nguồn, cấu hình hoặc hợp đồng đã thay đổi theo cách ảnh hưởng đến giao tiếp.
+Do not reuse an old passing result for a new build if source code, configuration, or contracts changed in ways affecting communication.
 
-## 10. CDC cho giao tiếp bất đồng bộ và thông điệp
+## 10. CDC for Asynchronous Communication and Messaging
 
-CDC không chỉ giới hạn ở HTTP request/response. Với hệ thống hướng sự kiện, producer phát thông điệp và consumer đăng ký hoặc xử lý thông điệp đó. Hợp đồng có thể mô tả:
+CDC is not limited to HTTP request/response. In event-driven systems, producers emit messages and consumers subscribe to or process them. Contracts can describe:
 
-- Tên hoặc loại sự kiện.
-- Schema và trường bắt buộc.
-- Ý nghĩa của từng trường.
-- Metadata, key, partition hoặc header quan trọng.
-- Quy tắc tương thích schema.
-- Hành vi khi consumer nhận phiên bản sự kiện mới.
-- Quy tắc xử lý thông điệp lặp, thứ tự hoặc retry nếu thuộc hợp đồng giao tiếp.
+- Event name or type.
+- Schema and required fields.
+- Meaning of each field.
+- Important metadata, keys, partitions, or headers.
+- Schema compatibility rules.
+- Behavior when a consumer receives a new event version.
+- Rules for duplicate handling, ordering, or retries if part of the communication contract.
 
-Ví dụ, producer phát OrderPaid với orderId, paidAt và amount. Consumer gửi hóa đơn cần orderId và paidAt; consumer phân tích doanh thu cần thêm amount và currency. Hợp đồng của mỗi consumer có thể mô tả phần dữ liệu nó phụ thuộc.
+For example, a producer emits `OrderPaid` with `orderId`, `paidAt`, and `amount`. An invoicing consumer needs `orderId` and `paidAt`; a revenue analytics consumer additionally needs `amount` and `currency`. Each consumer's contract can describe the data slice it depends on.
 
-Với thông điệp bất đồng bộ, provider verification cần xác minh producer có thể phát thông điệp phù hợp và consumer có thể xử lý hợp đồng. Cần bổ sung integration test với broker thật hoặc tương đương để xác minh routing, serialization, acknowledgement, retry và cấu hình. CDC không tự chứng minh toàn bộ hành vi vận chuyển thông điệp.
+For asynchronous messages, provider verification must check that the producer can emit valid messages and consumers can process the contract. Add integration tests with a real or equivalent broker to verify routing, serialization, acknowledgements, retries, and configuration. CDC alone does not prove full message transport behavior.
 
-## 11. Những giới hạn của CDC
+## 11. Limitations of CDC
 
-CDC tập trung vào giao tiếp tại ranh giới, vì vậy không thể thay thế các loại kiểm thử khác:
+CDC focuses on communication at the boundary, so it cannot replace other forms of testing:
 
-- **Không chứng minh toàn bộ nghiệp vụ đúng:** hợp đồng chỉ xác minh các tương tác được mô tả. Provider vẫn cần unit test và kiểm thử nghiệp vụ.
-- **Không chứng minh hạ tầng production hoạt động:** DNS, mạng, TLS, secrets, quyền, cấu hình và năng lực môi trường cần được kiểm tra riêng.
-- **Không thay thế kiểm thử end-to-end:** các luồng xuyên nhiều dịch vụ, giao diện và quy trình người dùng vẫn cần kiểm tra ở mức phù hợp.
-- **Không tự động chứng minh hiệu năng hoặc khả năng chịu tải:** cần kiểm thử hiệu năng và kiểm tra tải riêng.
-- **Không thay thế kiểm thử bảo mật:** hợp đồng có thể mô tả phản hồi xác thực hoặc quyền, nhưng không chứng minh hệ thống chống được mọi tấn công.
-- **Không bảo đảm consumer xử lý mọi dữ liệu hợp lệ:** consumer test và provider verification cần được thiết kế với các giá trị, trạng thái và trường hợp biên có ý nghĩa.
-- **Không loại bỏ nhu cầu quản trị phiên bản:** hợp đồng cũ hoặc metadata thiếu có thể tạo kết luận tương thích sai.
+- **Does not prove all business logic is correct:** contracts only verify described interactions. Providers still need unit tests and business logic tests.
+- **Does not prove production infrastructure works:** DNS, networking, TLS, secrets, permissions, configuration, and environment capacity must be tested separately.
+- **Does not replace end-to-end testing:** flows spanning multiple services, UIs, and user workflows still require appropriate testing.
+- **Does not automatically prove performance or load capacity:** dedicated performance and load tests are needed.
+- **Does not replace security testing:** contracts may describe auth or permission responses, yet do not prove the system resists attacks.
+- **Does not guarantee consumers handle all valid data:** consumer tests and provider verification must be designed with meaningful values, states, and edge cases.
+- **Does not eliminate version governance:** stale contracts or missing metadata can yield false compatibility conclusions.
 
-CDC là một lớp bằng chứng trong chiến lược kiểm thử. Cần kết hợp nó với unit test, schema validation, integration test, end-to-end test, kiểm thử phi chức năng và giám sát.
+CDC is one layer of evidence within a testing strategy. Combine it with unit tests, schema validation, integration tests, end-to-end tests, non-functional testing, and monitoring.
 
-## 12. Ví dụ thực tế: dịch vụ hồ sơ khách hàng
+## 12. Practical Example: Customer Profile Service
 
-Một nền tảng có ba consumer gọi Customer Profile API: ứng dụng web, ứng dụng di động và dịch vụ chăm sóc khách hàng. Provider muốn đổi cách lưu tên hiển thị và thêm trường preferredLanguage.
+A platform has three consumers calling the Customer Profile API: a web app, a mobile app, and a customer care service. The provider wants to change how display names are stored and add a `preferredLanguage` field.
 
-**Bước 1 — Xác định kỳ vọng:** Ứng dụng web cần customerId, displayName và trạng thái hồ sơ. Ứng dụng di động cần thêm preferredLanguage. Dịch vụ chăm sóc khách hàng cần customerId và trạng thái xác minh.
+**Step 1 — Identify expectations:** The web app needs `customerId`, `displayName`, and profile status. The mobile app additionally needs `preferredLanguage`. The customer care service needs `customerId` and verification status.
 
-**Bước 2 — Tạo hợp đồng:** mỗi consumer mô tả request và các trường response mà nó sử dụng. Hợp đồng không yêu cầu mọi trường nội bộ hoặc metadata provider phải cố định nếu consumer không phụ thuộc.
+**Step 2 — Create contracts:** each consumer describes its requests and the response fields it uses. Contracts do not require internal fields or provider metadata to remain fixed if the consumer does not depend on them.
 
-**Bước 3 — Xác minh provider:** provider chuẩn bị các trạng thái hồ sơ đại diện và chạy các hợp đồng. Nếu provider đổi displayName thành name mà không giữ trường cũ, xác minh có thể phát hiện ứng dụng web và di động vẫn cần displayName.
+**Step 3 — Verify provider:** the provider prepares representative profile states and runs the contracts. If the provider renames `displayName` to `name` without keeping the old field, verification detects that the web and mobile apps still require `displayName`.
 
-**Bước 4 — Lập kế hoạch chuyển đổi:** provider có thể bổ sung trường mới trước, cập nhật consumer theo từng đợt, theo dõi consumer còn dùng trường cũ và chỉ loại bỏ trường cũ sau khi các phiên bản được hỗ trợ đã chuyển đổi.
+**Step 4 — Plan transition:** the provider can add the new field first, roll out consumer updates in waves, monitor consumers still using the old field, and remove the old field only after supported versions have migrated.
 
-**Bước 5 — Kiểm thử bổ sung:** nhóm vẫn chạy integration test với kho dữ liệu và kiểm thử bảo mật cho quyền truy cập hồ sơ. CDC giúp bảo vệ kỳ vọng giao tiếp của từng consumer, còn các kiểm tra khác xác minh dữ liệu, bảo mật và hành vi tổng thể.
+**Step 5 — Supplement testing:** teams still run integration tests with the data store and security tests for profile access permissions. CDC protects each consumer's communication expectations while other checks verify data, security, and overall behavior.
 
-## 13. Quy trình lựa chọn CDC có thể áp dụng
+## 13. Practical CDC Adoption Workflow
 
-1. **Xác định ranh giới:** lập danh sách consumer, provider, API hoặc kênh thông điệp.
-2. **Xác định vấn đề tương thích:** xem lỗi tích hợp, thay đổi độc lập, thời gian chờ môi trường và số lượng consumer.
-3. **Đánh giá mức phù hợp:** cân nhắc lợi ích so với chi phí tạo, lưu, xác minh và quản lý hợp đồng.
-4. **Chọn tương tác quan trọng:** bắt đầu từ các luồng consumer thực sự phụ thuộc, bao gồm phản hồi lỗi quan trọng.
-5. **Thiết kế hợp đồng tối thiểu:** mô tả request, response, dữ liệu và ngữ nghĩa cần bảo vệ; tránh ràng buộc thừa.
-6. **Viết consumer test:** xác minh consumer sử dụng mock provider đúng cách và tạo hợp đồng.
-7. **Thiết lập provider verification:** chuẩn bị provider state, chạy tương tác trên triển khai provider và lưu kết quả.
-8. **Tích hợp vào pipeline:** công bố hợp đồng, xác minh phiên bản và kiểm tra tương thích trước triển khai.
-9. **Quản lý thay đổi:** cập nhật hợp đồng khi kỳ vọng consumer thay đổi; thống nhất lộ trình khi thay đổi phá vỡ tương thích.
-10. **Đánh giá hiệu quả:** theo dõi lỗi tương thích, thời gian phản hồi, chi phí bảo trì và lỗi lọt qua sau phát hành.
+1. **Identify boundaries:** list consumers, providers, APIs, or message channels.
+2. **Identify compatibility problems:** examine integration failures, independent changes, environment wait times, and consumer count.
+3. **Evaluate fit:** weigh benefits against the cost of creating, storing, verifying, and managing contracts.
+4. **Pick critical interactions:** start from flows consumers genuinely depend on, including critical error responses.
+5. **Design minimal contracts:** describe requests, responses, data, and semantics that need protection; avoid over-constraining.
+6. **Write consumer tests:** verify the consumer interacts accurately with the mock provider and generates contracts.
+7. **Set up provider verification:** prepare provider state, run interactions against the provider implementation, and save results.
+8. **Integrate into pipelines:** publish contracts, verify versions, and check compatibility before deployment.
+9. **Manage changes:** update contracts when consumer expectations change; agree on roadmaps for breaking changes.
+10. **Review effectiveness:** track compatibility bugs, feedback speed, maintenance cost, and post-release escapes.
 
-Nên bắt đầu với một ranh giới dịch vụ có vấn đề tương thích rõ ràng. Sau khi chứng minh được giá trị, nhóm có thể mở rộng sang các consumer/provider khác theo mức rủi ro và nhu cầu.
+Start with a service boundary that has clear compatibility pain. Once value is demonstrated, expand to other consumers/providers based on risk and need.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Pitfalls
 
-- **Coi consumer test với mock provider là bằng chứng provider hoạt động đúng:** cần provider verification để xác minh triển khai thực tế đáp ứng hợp đồng.
-- **Mô tả mọi khả năng của provider trong hợp đồng:** làm hợp đồng lớn, dễ vỡ và không phản ánh nhu cầu consumer.
-- **Chỉ kiểm tra cấu trúc JSON:** có thể bỏ sót ngữ nghĩa, giá trị trạng thái và hành vi lỗi quan trọng.
-- **Dùng dữ liệu provider state phụ thuộc môi trường:** làm kết quả không lặp lại và khó chẩn đoán.
-- **Chỉ xác minh consumer mới nhất:** có thể bỏ sót consumer cũ vẫn đang được hỗ trợ.
-- **Không gắn kết quả với phiên bản:** khiến kết quả pass cũ bị dùng nhầm cho build mới.
-- **Coi mọi thay đổi bổ sung là an toàn:** consumer có thể xử lý enum hoặc schema theo cách nghiêm ngặt.
-- **Dùng CDC thay cho integration test:** bỏ sót cấu hình mạng, broker, cơ sở dữ liệu, xác thực và môi trường.
-- **Không có quy trình loại bỏ hợp đồng cũ:** tạo gánh nặng duy trì và làm ma trận tương thích khó hiểu.
-- **Không thống nhất quyền sở hữu:** consumer và provider không rõ ai cập nhật hợp đồng, ai sửa lỗi và ai chấp nhận ngoại lệ.
+- **Treating consumer tests with a mock provider as proof the provider works properly:** provider verification is needed to confirm the real implementation meets the contract.
+- **Describing every provider capability in the contract:** produces large, brittle contracts that fail to reflect real consumer needs.
+- **Checking only JSON structure:** misses semantics, status values, and critical error behavior.
+- **Using environment-dependent provider state data:** yields non-repeatable, hard-to-diagnose results.
+- **Verifying only the latest consumer:** risks breaking older consumers still under support.
+- **Failing to tie results to versions:** allows stale passing results to be misapplied to new builds.
+- **Assuming all additive changes are safe:** consumers may enforce strict enums or schemas.
+- **Using CDC instead of integration tests:** misses network configuration, brokers, databases, authentication, and environment setup.
+- **Having no retirement process for old contracts:** creates maintenance burden and clutters the compatibility matrix.
+- **Unclear ownership:** consumers and providers are unsure who updates contracts, fixes failures, or approves exceptions.
 
-## 15. Checklist trước khi áp dụng CDC
+## 15. Pre-Adoption CDC Checklist
 
-- [ ] Có ranh giới consumer/provider rõ ràng.
-- [ ] Có vấn đề tương thích hoặc nhu cầu phát hành độc lập mà CDC có thể giải quyết.
-- [ ] Consumer xác định được các tương tác và dữ liệu thực sự cần.
-- [ ] Hợp đồng mô tả request, response, lỗi và ngữ nghĩa quan trọng.
-- [ ] Consumer test chạy với mock provider và tạo hợp đồng có thể truy vết.
-- [ ] Provider verification chạy trên triển khai provider với provider state tái lập.
-- [ ] Kết quả được gắn với phiên bản consumer, provider và hợp đồng.
-- [ ] Các consumer còn được hỗ trợ được đưa vào xác minh tương thích.
-- [ ] Có quy trình thay đổi, hết hạn và loại bỏ hợp đồng.
-- [ ] Có integration test và các kiểm thử khác cho rủi ro CDC không bao phủ.
-- [ ] Pipeline có điều kiện rõ để chặn triển khai hoặc xử lý ngoại lệ.
-- [ ] Có người sở hữu hợp đồng và quy trình xử lý khi xác minh thất bại.
+- [ ] Clear consumer/provider boundaries exist.
+- [ ] There are compatibility challenges or independent release needs that CDC addresses.
+- [ ] Consumers can identify the interactions and data they actually need.
+- [ ] Contracts describe requests, responses, errors, and important semantics.
+- [ ] Consumer tests run against a mock provider and produce traceable contracts.
+- [ ] Provider verification runs against the provider implementation with reproducible provider state.
+- [ ] Results are linked to consumer, provider, and contract versions.
+- [ ] Supported consumers are included in compatibility verification.
+- [ ] Processes exist for changing, expiring, and retiring contracts.
+- [ ] Integration tests and other checks cover risks outside CDC's scope.
+- [ ] Pipelines enforce clear conditions to block deployment or handle exceptions.
+- [ ] Contract owners and failure-handling workflows are established.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử hợp đồng hướng người tiêu thụ phù hợp khi consumer và provider có ranh giới rõ, thay đổi độc lập và cần bảo vệ khả năng tương thích. Consumer mô tả tương tác thực sự cần; provider xác minh triển khai đáp ứng các kỳ vọng đó; pipeline lưu kết quả theo phiên bản để hỗ trợ quyết định triển khai. Hợp đồng nên nhỏ, tập trung vào hành vi và được quản lý cùng vòng đời dịch vụ. CDC bổ sung cho unit test, schema validation, integration test và end-to-end test; lựa chọn áp dụng cần dựa trên rủi ro và lợi ích thực tế của từng ranh giới.
+Consumer-driven contract testing is appropriate when consumers and providers have clear boundaries, change independently, and need compatibility protection. Consumers describe the interactions they truly need; providers verify their implementations satisfy those expectations; pipelines store versioned results to inform deployment decisions. Contracts should remain small, behavior-focused, and managed alongside the service lifecycle. CDC complements unit tests, schema validation, integration tests, and end-to-end tests; choosing to adopt it should be grounded in the actual risks and benefits of each boundary.

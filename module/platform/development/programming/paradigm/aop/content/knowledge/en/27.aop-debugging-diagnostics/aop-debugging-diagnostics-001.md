@@ -1,159 +1,159 @@
-# Xác nhận aspect đã được cấu hình và nạp trong AOP
+# Confirming an Aspect Is Configured and Loaded in AOP
 
-## 1. Vì sao kiểm tra một tệp aspect tồn tại là chưa đủ?
+## 1. Why Checking That an Aspect File Exists Is Not Enough
 
-Trong lập trình hướng khía cạnh (Aspect-Oriented Programming, AOP), một **aspect** mô-đun hóa mối quan tâm cắt ngang như ghi nhật ký, đo thời gian, tracing, kiểm soát truy cập hoặc theo dõi lỗi. Một **pointcut** chọn những **join point** mà aspect cần can thiệp; **advice** là logic được thực thi tại những điểm ấy. Tùy mô hình AOP, cơ chế áp dụng có thể là weaving, interceptor, proxy, decorator hay một dạng instrumentation khác.
+In Aspect-Oriented Programming (AOP), an **aspect** modularizes a cross-cutting concern such as logging, timing, tracing, access control, or error monitoring. A **pointcut** selects the **join points** where the aspect should intervene; **advice** is the logic executed at those points. Depending on the AOP model, the application mechanism can be weaving, an interceptor, a proxy, a decorator, or another form of instrumentation.
 
-Khi lời ghi log mong đợi không xuất hiện, nhiều người kết luận ngay rằng pointcut sai. Nhưng một aspect có thể **chưa hề được đăng ký, nạp hoặc gắn vào chương trình**. Ngược lại, aspect có thể đã nạp thành công mà vẫn **không có join point nào khớp** hoặc lời gọi đi qua một đường không được instrument.
+When an expected log statement does not appear, many people immediately conclude that the pointcut is wrong. However, an aspect may **never have been registered, loaded, or attached to the program**. Conversely, an aspect may have loaded successfully while still having **no matching join points**, or calls may pass through an uninstrumented path.
 
-Vì vậy, cần phân biệt ít nhất bốn lớp bằng chứng:
+Therefore, at least four layers of evidence must be distinguished:
 
-1. **Được khai báo/cấu hình**: chương trình đã có thông tin rằng aspect nên được áp dụng.
-2. **Được phát hiện và nạp/khởi tạo**: mã aspect hoặc đối tượng chứa advice đã được runtime/build pipeline nhận diện và sẵn sàng hoạt động.
-3. **Được liên kết với điểm thực thi phù hợp**: weaving, proxy hoặc interceptor chain thực sự có mặt tại join point cần quan sát.
-4. **Đã kích hoạt trong một lượt thực thi cụ thể**: điểm thực thi xảy ra, pointcut/điều kiện runtime thỏa mãn, và advice chạy đúng theo chính sách.
+1. **Declared/configured**: the program has information indicating that the aspect should be applied.
+2. **Discovered and loaded/initialized**: the aspect code or the object containing the advice has been recognized by the runtime/build pipeline and is ready to operate.
+3. **Bound to the right execution points**: weaving, a proxy, or an interceptor chain is actually present at the join point to be observed.
+4. **Activated in a concrete execution**: the execution point occurs, the pointcut/runtime conditions are satisfied, and the advice runs according to policy.
 
-Không được suy từ mức 1 rằng mức 4 chắc chắn đúng. Tương tự, một log không xuất hiện **không đủ** để kết luận aspect chưa nạp: log có thể bị lọc, sink hỏng, nhánh điều kiện không thỏa hoặc thao tác chưa đi qua join point.
+One must not infer from level 1 that level 4 is definitely true. Similarly, a missing log **is not enough** to conclude that the aspect was not loaded: the log may be filtered, the sink may be broken, a conditional branch may not be satisfied, or the operation may not have passed through the join point.
 
-Mục tiêu cuối cùng không phải “thấy tên aspect trong cấu hình” mà là có **bằng chứng kiểm chứng được từ cấu hình đến hành vi thật**.
+The ultimate goal is not "seeing the aspect name in the configuration" but having **verifiable evidence from configuration to actual behavior**.
 
-## 2. Bộ khái niệm chẩn đoán
+## 2. Diagnostic Vocabulary
 
-**Aspect:** module định nghĩa concern, pointcut và advice hoặc các quy tắc liên quan. Một số hiện thực AOP tạo đối tượng aspect ở runtime; một số dệt logic thành bytecode từ trước. Vì vậy, “đã load một instance aspect” không phải cách kiểm tra phổ quát.
+**Aspect:** a module that defines a concern, pointcuts, and advice or related rules. Some AOP implementations instantiate an aspect object at runtime; others weave advice logic into bytecode ahead of time. Therefore, "loaded an aspect instance" is not a universal check.
 
-**Join point:** vị trí mà cơ chế AOP có thể quan sát/can thiệp, ví dụ lời gọi phương thức hoặc thực thi thân phương thức tùy join point model.
+**Join point:** a point where the AOP mechanism can observe or intervene, such as a method call or method execution depending on the join point model.
 
-**Pointcut:** biểu thức/quy tắc chọn join point. Có thể chứa điều kiện tĩnh trên method/type và điều kiện động trên arguments, object hoặc control flow.
+**Pointcut:** an expression/rule that selects join points. It may contain static conditions on methods/types and dynamic conditions on arguments, objects, or control flow.
 
-**Advice:** hành vi chạy trước, sau hoặc bao quanh join point, có thể điều khiển việc thực thi target theo contract.
+**Advice:** behavior that runs before, after, or around a join point, and can control target execution according to its contract.
 
-**Weaving:** thao tác gắn aspect vào chương trình. Việc weaving có thể xảy ra khi biên dịch, với bytecode có sẵn, khi nạp lớp hoặc qua các cơ chế instrumentation phù hợp. Không phải mọi AOP đều dùng weaving bytecode.
+**Weaving:** the operation of attaching an aspect to a program. Weaving can happen at compile time, on existing bytecode, at class load time, or via suitable instrumentation mechanisms. Not all AOP uses bytecode weaving.
 
-**Proxy/interceptor:** lớp trung gian hoặc chuỗi callback kiểm soát lời gọi đi qua một đối tượng đại diện. Nếu caller gọi thẳng target, lời gọi có thể không đi qua proxy.
+**Proxy/interceptor:** an intermediary layer or callback chain controlling calls that pass through a representative object. If a caller invokes the target directly, the call may bypass the proxy.
 
-**Activation:** một lời chạy cụ thể làm advice thực thi. Để xác nhận activation, cần một lượt gọi và bằng chứng độc lập như bộ đếm advice, marker test-only hoặc kết quả có thể quan sát được.
+**Activation:** a concrete execution run that causes the advice to execute. To confirm activation, you need an invocation and independent evidence such as an advice counter, a test-only marker, or an observable outcome.
 
-**Coverage:** phạm vi các kiểu điểm, lớp, method, call site và đường vào thực sự được bảo vệ. Một lần advice chạy **chưa chứng minh** toàn bộ ứng dụng có coverage đầy đủ.
+**Coverage:** the scope of point types, classes, methods, call sites, and entry paths actually protected. A single advice run **does not prove** that the entire application has complete coverage.
 
-## 3. Chuỗi kiểm chứng từ ý định đến hành vi
+## 3. Verification Chain from Intent to Behavior
 
 ~~~text
-Aspect được khai báo
+Aspect is declared
          |
          v
-Cấu hình / registration được đọc
+Configuration / registration is read
          |
          v
-Aspect được nhận diện và sẵn sàng
+Aspect is recognized and ready
          |
          v
-Target/join point thuộc phạm vi instrument
+Target/join point is within instrumentation scope
          |
          v
-Pointcut match (và điều kiện động đúng)
+Pointcut matches (and dynamic conditions hold)
          |
          v
-Caller đi qua đúng ranh giới
+Caller passes through the right boundary
          |
          v
-Advice thực sự chạy
+Advice actually runs
          |
          v
-Lỗi/giá trị/side effect vẫn đúng chính sách
+Errors/return values/side effects still conform to policy
 ~~~
 
-Mỗi mũi tên là một giả định có thể kiểm tra riêng. Không được nhảy từ “có annotation/tệp cấu hình” sang “advice chắc chắn chạy” khi chưa xác minh đường nối ở giữa.
+Each arrow is an independently testable assumption. Do not jump from "there is an annotation/config file" to "the advice definitely runs" without verifying the links in between.
 
-Bảng kiểm chứng:
+Verification table:
 
-| Mức | Câu hỏi | Bằng chứng phù hợp |
+| Level | Question | Suitable Evidence |
 | --- | --- | --- |
-| Khai báo | Có quy tắc chọn aspect trong cấu hình/build không? | Nguồn cấu hình và artifact build đúng |
-| Registration | Bộ quản lý đã đăng ký aspect/interceptor chưa? | Metadata hoặc danh sách registration ở runtime |
-| Nạp/khởi tạo | Mã aspect có thể được runtime sử dụng không? | Diagnostic lifecycle, log nạp hoặc kiểm tra instance khi có |
-| Instrumentation | Target/call site có được weave/wrap không? | Weave report, kiểm tra bytecode/proxy chain hoặc công cụ phù hợp |
-| Pointcut | Chữ ký và điều kiện có match không? | Diagnostic match, test gọi đúng method/context |
-| Invocation | Caller thực sự đi qua điểm được instrument không? | Trace test-only hoặc invocation spy |
-| Activation | Advice đã chạy bao nhiêu lần và khi nào? | Bộ đếm/marker từ chính advice |
-| Outcome | Advice có giữ/đổi kết quả theo policy không? | Assert giá trị, exception và side effect |
+| Declaration | Is there a rule selecting the aspect in config/build? | Correct configuration source and build artifact |
+| Registration | Has the manager registered the aspect/interceptor? | Runtime metadata or registration list |
+| Load/initialization | Can the runtime use the aspect code? | Lifecycle diagnostics, load logs, or instance inspection when applicable |
+| Instrumentation | Is the target/call site woven/wrapped? | Weave report, bytecode/proxy chain inspection, or appropriate tooling |
+| Pointcut | Do the signature and conditions match? | Match diagnostics, test invoking the exact method/context |
+| Invocation | Does the caller actually pass through the instrumented point? | Test-only trace or invocation spy |
+| Activation | How many times and when did the advice run? | Counter/marker from inside the advice itself |
+| Outcome | Does the advice preserve/alter the result according to policy? | Assertions on return value, exception, and side effects |
 
-Một chương trình có thể pass các bước đầu mà fail bước cuối, hoặc ngược lại một log tình cờ xuất hiện từ code thủ công nhưng aspect thực ra chưa kích hoạt. Cần bằng chứng **liên quan đúng cơ chế AOP**.
+A program can pass the early steps and fail the final step, or conversely a log may accidentally appear from manual code while the aspect has not actually activated. Evidence must be **tied to the exact AOP mechanism**.
 
-## 4. Bước 1 — xác định cấu hình có hiệu lực, không chỉ cấu hình trên đĩa
+## 4. Step 1 — Identify the Effective Configuration, Not Just Configuration on Disk
 
-“Đã cấu hình” nghĩa là bản cấu hình đó **được build hoặc runtime hiện tại thực sự sử dụng**. Những lỗi thường thấy:
+"Configured" means that the configuration **is actually used by the current build or runtime**. Common mistakes include:
 
-- Tệp cấu hình nằm trong source tree nhưng không được đưa vào package/artifact cuối.
-- Một profile hoặc biến môi trường làm tắt instrumentation.
-- Điều kiện cho phép tải aspect chỉ bật ở development mà tắt ở production.
-- Build đã thay đổi nhưng ứng dụng đang chạy bytecode/artifact cũ.
-- Hai cấu hình cùng tên, một bản mới không được chọn.
-- Một module/plug-in chứa aspect chưa được đưa vào classpath/module path.
-- Cấu hình load-time agent không được truyền cho đúng tiến trình.
-- Aspect registration được thực thi quá muộn: một số đối tượng/call site đã được tạo trước khi interceptor được lắp đặt.
+- The config file exists in the source tree but is not packaged into the final artifact.
+- A profile or environment variable disables instrumentation.
+- Conditions allowing aspect loading are enabled only in development and disabled in production.
+- The build changed, but the application is running stale bytecode/artifacts.
+- Two configurations share the same name, and the newer one is not selected.
+- A module/plug-in containing the aspect is not on the classpath/module path.
+- Load-time agent configuration is not passed to the right process.
+- Aspect registration executes too late: some objects/call sites were already created before the interceptor was installed.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-1. **Tiến trình nào** đang được chẩn đoán, dùng artifact/build nào?
-2. **Bản cấu hình hiệu lực** chứa lựa chọn aspect nào?
-3. **Ai là nơi đọc cấu hình**: build tool, class loader, agent, container của ứng dụng hay mã tự đăng ký interceptor?
-4. **Thời điểm** cấu hình được đọc là trước hay sau target được biên dịch/tạo/nạp?
-5. Có điều kiện feature toggle, environment hoặc predicate nào làm aspect không đăng ký không?
+1. **Which process** is being diagnosed, and which artifact/build is it running?
+2. **Which aspects** are selected in the **effective configuration**?
+3. **Who reads the configuration**: the build tool, class loader, agent, application container, or self-registering interceptor code?
+4. **When** is the configuration read—before or after targets are compiled/created/loaded?
+5. Is there any feature toggle, environment condition, or predicate preventing the aspect from registering?
 
-Khi dùng cấu hình runtime, nên xuất một **diagnostic summary có kiểm soát**: tên component, phiên bản cấu hình, loại instrumentation, danh sách target pattern và trạng thái bật/tắt. Không cần xuất secret/token hay toàn bộ cấu hình nhạy cảm để chứng minh aspect được chọn.
+When using runtime configuration, emit a **controlled diagnostic summary**: component name, config version, instrumentation type, list of target patterns, and enabled/disabled status. There is no need to dump secrets/tokens or entire sensitive configs to prove the aspect was selected.
 
-## 5. Bước 2 — phân biệt “được tạo/nạp” với “đã dệt vào target”
+## 5. Step 2 — Distinguish "Created/Loaded" from "Woven into Target"
 
-Một nhầm lẫn phổ biến là xem constructor hoặc static initializer của một class aspect đã chạy như bằng chứng aspect hoạt động ở mọi join point. Điều đó chỉ chứng minh code đã được nạp/khởi tạo theo đường đó; **không chứng minh** pointcut match hay method target đã instrument.
+A common confusion is treating the execution of an aspect class constructor or static initializer as proof that the aspect works at every join point. That only proves the code was loaded/initialized along that path; it **does not prove** that the pointcut matches or that target methods are instrumented.
 
-Ngược lại, trong một số cơ chế weaving tĩnh, logic advice có thể đã được gắn vào bytecode mà không cần quản lý một instance aspect giống đối tượng thông thường. Vì vậy, không nên đặt tiêu chí “phải tìm thấy bean/instance tên X” làm luật chung cho AOP.
+Conversely, in some static weaving mechanisms, advice logic may be embedded into bytecode without managing an aspect instance like a regular object. Therefore, "must find a bean/instance named X" should not be treated as a universal rule for AOP.
 
-### Trong mô hình interceptor hoặc proxy
+### In an Interceptor or Proxy Model
 
-Bằng chứng có thể gồm:
+Evidence may include:
 
-- Registration của interceptor/advice có mặt trong chain.
-- Object mà caller dùng có đúng là đối tượng đại diện/decorator hay không.
-- Invocation handler đang trỏ đến target và chain phù hợp.
-- Đối tượng có được xây qua composition root/factory phù hợp hay tạo thẳng bằng constructor.
-- Registration có đúng phiên bản, pointcut hoặc thứ tự interceptor không.
+- The interceptor/advice registration is present in the chain.
+- The object used by the caller is actually the proxy/decorator object.
+- The invocation handler points to the right target and chain.
+- The object is constructed via the proper composition root/factory rather than instantiated directly via constructor.
+- The registration has the right version, pointcut, or interceptor order.
 
-### Trong mô hình weaving
+### In a Weaving Model
 
-Bằng chứng có thể gồm:
+Evidence may include:
 
-- Compiler/weaver report về những lớp và join point được dệt.
-- Class/jar hoặc artifact thực tế đã chứa kết quả weaving.
-- Agent/class loader được kích hoạt trên đúng tiến trình khi load-time weaving.
-- Target class đã được nạp sau khi instrumentation được thiết lập nếu cơ chế yêu cầu.
-- Mã chạy thật có phải bytecode đã dệt hay một bản duplicate không được dệt.
+- Compiler/weaver report on which classes and join points were woven.
+- The actual class/jar or artifact already contains the woven output.
+- The agent/class loader is enabled on the exact process for load-time weaving.
+- Target classes were loaded after instrumentation was set up if required by the mechanism.
+- The actually executed code is the woven bytecode rather than an unwoven duplicate.
 
-**Một lớp được load thành công khác với một lớp đã được woven.** Hai trạng thái này có thể đồng thời đúng, chỉ một trạng thái đúng, hoặc ý nghĩa khác nhau tùy mô hình.
+**A successfully loaded class is different from a woven class.** Both states can be true simultaneously, only one may be true, or their meaning may vary depending on the model.
 
-## 6. Bước 3 — khớp pointcut và xác định đúng loại join point
+## 6. Step 3 — Match the Pointcut and Identify the Right Join Point Kind
 
-Khi registration và instrumentation đã đúng mà advice vẫn không chạy, mới nên điều tra **selection**:
+Only after registration and instrumentation are verified should you investigate **selection** when advice still does not run:
 
-- Tên class, package, module hoặc method có khác pattern không?
-- Method signature có thêm overload, đổi kiểu trả về, đổi parameter không?
-- Pointcut chọn **method call** hay **method execution**?
-- Kiểu join point đó được runtime hỗ trợ không?
-- Method thuộc class đã được instrument hay được nạp bởi class loader khác?
-- Điều kiện annotation có retention và vị trí phù hợp không?
-- Điều kiện argument, object identity hoặc dynamic control flow đã thỏa chưa?
-- Có điều kiện loại trừ hoặc pointcut phủ định làm mất match không?
-- Aspect có bị precedence/around advice khác short-circuit trước khi đến phần bên trong không?
+- Do the class, package, module, or method names differ from the pattern?
+- Did the method signature gain overloads, change return type, or change parameters?
+- Does the pointcut select **method call** or **method execution**?
+- Is that join point kind supported by the runtime?
+- Does the method belong to an instrumented class or was it loaded by a different class loader?
+- Do annotation conditions have the right retention and placement?
+- Are argument, object identity, or dynamic control-flow conditions satisfied?
+- Are there exclusion conditions or negated pointcuts causing a mismatch?
+- Is the aspect short-circuited by precedence or another around advice before reaching the inner part?
 
-Ví dụ biểu thức pointcut trong một ngôn ngữ AOP cụ thể có thể chọn method execution:
+For example, a pointcut expression in a concrete AOP language might select method execution:
 
 ~~~java
-// Mã minh họa ý tưởng một ngôn ngữ pointcut; không phải Java độc lập.
+// Code illustrating the concept of a pointcut language; not standalone Java.
 execution(* ReportService.export(..))
 ~~~
 
-**Điểm tổng quát:** phải phân biệt “cấu hình aspect đã nạp” với “biểu thức chọn đúng điểm”. Cú pháp trên chỉ minh họa một ngôn ngữ pointcut, không được coi là tiêu chuẩn bắt buộc của mọi công nghệ AOP.
+**General takeaway:** distinguish "aspect configuration is loaded" from "the expression selects the right point." The syntax above merely illustrates one pointcut language and should not be treated as a mandatory standard across all AOP technologies.
 
-### Call và execution có thể cho kết quả khác
+### Call and Execution Can Produce Different Results
 
 ~~~text
 CallerA ----- call site A ----+
@@ -162,47 +162,47 @@ CallerB ----- call site B ---> Target.process()
                              ^ method execution
 ~~~
 
-Một cơ chế instrument các call site chỉ áp dụng được tại những caller được instrument. Một cơ chế instrument method execution có thể quan sát phần thân method bất kể caller cụ thể, miễn phần thân đã được instrument. Vì vậy, cần kiểm tra **đường caller thật** khi chẩn đoán, không chỉ tên method.
+A mechanism that instruments call sites only applies at instrumented callers. A mechanism that instruments method execution can observe the method body regardless of the specific caller, provided the body is instrumented. Therefore, check the **actual caller path** when diagnosing, not just the method name.
 
-Một self-call trong cùng object có thể bỏ qua proxy-based interception nhưng vẫn đi qua method-execution weaving. Không kết luận “AOP luôn bỏ qua lời gọi nội bộ” hoặc “AOP luôn bắt được lời gọi nội bộ” khi chưa biết cơ chế đang dùng.
+A self-call within the same object may bypass proxy-based interception while still going through method-execution weaving. Do not conclude "AOP always skips internal calls" or "AOP always intercepts internal calls" without knowing the mechanism in use.
 
-## 7. Bước 4 — tạo probe tối thiểu có kết quả quan sát độc lập
+## 7. Step 4 — Create a Minimal Probe with Independently Observable Results
 
-Cách đáng tin nhất để xác nhận advice hoạt động là tạo một **phép thử có mục tiêu**:
+The most reliable way to confirm advice works is to create a **targeted test**:
 
-1. Chọn một method/operation nhỏ, deterministic và không có side effect nguy hiểm.
-2. Bảo đảm test gọi đúng đối tượng hoặc artifact cần instrument.
-3. Bật marker ở chính advice cho môi trường test, hoặc đếm số lần advice thực thi.
-4. Gọi method đúng một lần qua đường cần kiểm tra.
-5. Assert kết quả nghiệp vụ vẫn đúng và advice được chạy đúng số lần.
-6. Có **negative control**: gọi đường không instrument (nếu cho phép) để thấy marker không xuất hiện, hoặc vô hiệu hóa registration trong test.
-7. Nếu có nhiều advice, kiểm tra thứ tự và tương tác; một before chạy không có nghĩa around/after cũng đúng.
+1. Choose a small, deterministic method/operation with no dangerous side effects.
+2. Ensure the test calls the exact object or artifact that should be instrumented.
+3. Enable a marker in the advice itself for the test environment, or count how many times the advice executes.
+4. Invoke the method exactly once through the path under test.
+5. Assert that the business outcome remains correct and that the advice ran the exact expected number of times.
+6. Include a **negative control**: invoke an uninstrumented path (if allowed) to see the marker does not appear, or disable registration in a test.
+7. If there are multiple advices, check ordering and interaction; one `before` running does not mean `around`/`after` are also correct.
 
-Cần tách ba dấu hiệu:
+Separate three signals:
 
-- **Target chạy**: chỉ chứng minh method nghiệp vụ được gọi.
-- **Advice marker chạy**: chứng minh một advice cụ thể đã kích hoạt.
-- **Kết quả nghiệp vụ đúng**: chứng minh việc thêm advice không làm sai return/exception trong trường hợp test.
+- **Target ran**: only proves the business method was called.
+- **Advice marker ran**: proves a specific advice was activated.
+- **Business outcome correct**: proves adding advice did not corrupt return/exception behavior in the test case.
 
-Một marker đặt ngoài advice, ví dụ handler đã tự ghi dòng “ABOUT TO CALL”, **không phải** bằng chứng advice chạy.
+A marker placed outside the advice—for example, the handler manually logging "ABOUT TO CALL"—is **not** proof that the advice ran.
 
-### Không dùng production logging làm nguồn duy nhất
+### Do Not Rely on Production Logging as the Sole Source
 
-Nếu log sink bị tắt, bị filter hoặc lỗi, advice có thể đã chạy mà dòng log không được xuất ra. Ngược lại, một dòng log có thể được in thủ công từ handler mà không liên quan aspect. Trong test, ưu tiên counter/spy được đặt trực tiếp ở advice và assertion rõ ràng. Trong production, có thể dùng event/metrics chẩn đoán riêng, theo chính sách bảo mật và tải hệ thống.
+If the log sink is disabled, filtered, or failing, the advice may have run without the log line appearing. Conversely, a log line might be printed manually from a handler unrelated to the aspect. In tests, prefer counters/spies placed directly in the advice with explicit assertions. In production, dedicated diagnostic events/metrics can be used in accordance with security and system load policies.
 
-## 8. Ví dụ Java 17+ chạy được: chứng minh registration và interception
+## 8. Runnable Java 17+ Example: Proving Registration and Interception
 
-Ví dụ sau không cần một thư viện AOP bên ngoài. Nó dùng Java dynamic proxy để **minh họa một cơ chế invocation interception**, từ đó thấy rõ các tầng bằng chứng. Dynamic proxy của Java là một **phương tiện minh họa**, không phải định nghĩa đầy đủ của AOP hay thay thế mọi khả năng weaving.
+The following example requires no external AOP library. It uses a Java dynamic proxy to **illustrate an invocation interception mechanism**, clearly showing the layers of evidence. Java dynamic proxy is an **illustrative vehicle**, not the full definition of AOP or a replacement for all weaving capabilities.
 
-Mục tiêu:
+Goals:
 
-- Có một handler đóng vai trò advice quanh method invocation.
-- Khi caller dùng object proxy, handler chạy.
-- Khi caller cầm object đích và gọi trực tiếp, handler **không chạy**.
-- Khi target tự gọi method khác trên cùng instance, lời gọi nội bộ không tự đi qua proxy bên ngoài.
-- Vẫn kiểm chứng giá trị trả về của từng lời gọi và số lượt target chạy.
+- Have a handler acting as advice around method invocation.
+- When the caller uses the proxy object, the handler runs.
+- When the caller holds the target object and invokes it directly, the handler **does not run**.
+- When the target calls another method on the same instance, the internal call does not automatically pass through the outer proxy.
+- Still verify the return value of each call and the target execution count.
 
-Tạo tệp **AspectActivationDemo.java**:
+Create the file **AspectActivationDemo.java**:
 
 ~~~java
 import java.lang.reflect.InvocationHandler;
@@ -279,14 +279,14 @@ public class AspectActivationDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 17+:
+Compile and run on JDK 17+:
 
 ~~~bash
 javac AspectActivationDemo.java
 java AspectActivationDemo
 ~~~
 
-Đầu ra dự kiến (xác định đối với chương trình này):
+Expected output (deterministic for this program):
 
 ~~~text
 PROXY true
@@ -305,381 +305,381 @@ ADVICE_CALLS 2
 TARGET_RUNS 3
 ~~~
 
-### Giải thích vì sao hai bộ đếm khác nhau
+### Explaining Why the Two Counters Differ
 
-- Object proxy được tạo và caller sử dụng qua interface Work; dòng PROXY true xác nhận class proxy được tạo.
-- proxy.run("outer") đi qua InvocationHandler: adviceCalls tăng một lần; target.run cũng tăng một lần.
-- proxy.internal() đi qua InvocationHandler một lần nữa, nên adviceCalls tăng thành hai.
-- Thân target.internal() gọi run("inner") **trên chính đối tượng target**, không đi qua proxy; vì thế không xuất hiện dòng ADVICE before run ở bước này.
-- target.run("direct") được gọi thẳng trên target, cũng không đi qua proxy.
-- Tổng cộng có **hai lời gọi interceptor** và **ba lần thực thi method run của target** (outer, inner, direct).
+- The proxy object is created and the caller uses it through the `Work` interface; the line `PROXY true` confirms the proxy class was created.
+- `proxy.run("outer")` goes through `InvocationHandler`: `adviceCalls` increments once; `target.run` also increments once.
+- `proxy.internal()` goes through `InvocationHandler` again, so `adviceCalls` increments to two.
+- The body of `target.internal()` calls `run("inner")` **on the target object itself**, not through the proxy; therefore no `ADVICE before run` line appears at this step.
+- `target.run("direct")` is called directly on `target`, also bypassing the proxy.
+- In total, there are **two interceptor invocations** and **three executions of the target's `run` method** (`outer`, `inner`, `direct`).
 
-Điều này minh họa khác biệt giữa:
+This illustrates the difference between:
 
-1. Registration/creation của proxy.
-2. Caller sử dụng proxy ở đúng ranh giới.
-3. Advice thực sự kích hoạt.
-4. Phạm vi không bao gồm lời gọi trực tiếp hoặc self-call.
+1. Registration/creation of the proxy.
+2. The caller using the proxy at the right boundary.
+3. The advice actually activating.
+4. Coverage not including direct calls or self-calls.
 
-**Giới hạn của ví dụ:** Java dynamic proxy intercept lời gọi qua những interface được proxy triển khai; nó không tự thêm method-execution weaving vào bytecode target, không bắt mọi field access và không phải một AOP engine toàn diện. Với cơ chế instrumentation khác, self-invocation có thể có behavior khác. Không chuyển trực tiếp kết luận của ví dụ thành quy tắc chung cho mọi AOP.
+**Limitations of the example:** Java dynamic proxy intercepts calls through the interfaces implemented by the proxy; it does not add method-execution weaving to target bytecode, does not intercept all field accesses, and is not a full-featured AOP engine. With a different instrumentation mechanism, self-invocation may behave differently. Do not directly generalize the example's conclusions into a universal rule for all AOP.
 
-## 9. Bằng chứng “đã nạp” có giá trị đến đâu?
+## 9. How Much Is "Loaded" Evidence Worth?
 
-Có thể sắp các tín hiệu chẩn đoán theo độ mạnh:
+Diagnostic signals can be ranked by strength:
 
-| Bằng chứng | Kết luận cho phép | Không đủ chứng minh |
+| Evidence | Valid Conclusion | Insufficient to Prove |
 | --- | --- | --- |
-| Tệp aspect/annotation có trong source | Có khai báo về mặt source | Runtime dùng đúng file đó |
-| Cấu hình hiệu lực nhắc đến aspect | Runtime/build được yêu cầu áp dụng aspect | Aspect đã instrument target |
-| Class aspect đã được class loader nạp | Class hiện diện trong tiến trình/loader | Có join point match |
-| Constructor/initializer aspect chạy | Đối tượng/thành phần được khởi tạo | Mỗi method cần bảo vệ đều đi qua advice |
-| Có woven-bytecode/weaver report | Target/join point tương ứng đã instrument theo report | Một lượt runtime sẽ nhất định kích hoạt |
-| Object proxy tồn tại | Có đại diện được tạo | Mọi caller đều dùng object proxy |
-| Counter trong advice tăng sau lời gọi test | Advice đã chạy trên lượt đó | Mọi đường vào đều được bảo vệ |
-| Runtime test trên nhiều đường PASS | Coverage đã được kiểm chứng trong tập trường hợp test | Bao phủ tuyệt đối mọi đường/phiên bản chưa kiểm thử |
+| Aspect file/annotation exists in source | Declared in source | Runtime uses that exact file |
+| Effective config mentions aspect | Runtime/build is instructed to apply aspect | Aspect has instrumented targets |
+| Aspect class loaded by class loader | Class is present in the process/loader | Any join point matches |
+| Aspect constructor/initializer runs | Object/component was initialized | Every protected method goes through advice |
+| Woven-bytecode/weaver report exists | Corresponding target/join point instrumented per report | A runtime run will definitely activate |
+| Proxy object exists | A delegate was created | All callers use the proxy object |
+| Counter in advice increments after test call | Advice ran on that test call | All entry paths are protected |
+| Runtime tests across multiple paths PASS | Coverage verified across the tested cases | Absolute coverage of untested paths/versions |
 
-Không có một tín hiệu duy nhất thay thế toàn bộ chuỗi. Một xác nhận “aspect đã nạp” mạnh nhất thường là **tập bằng chứng**: cấu hình hiệu lực, registration/weaving đúng target, và test chạy advice trong đường vào mong muốn.
+No single signal replaces the entire chain. The strongest confirmation that an "aspect is loaded" is usually a **bundle of evidence**: effective config, proper registration/weaving of targets, and a test running the advice along the intended entry path.
 
-## 10. Chẩn đoán khi advice không chạy: cây quyết định
+## 10. Diagnosing When Advice Does Not Run: Decision Tree
 
 ~~~text
-Không thấy advice chạy
+Advice execution not observed
         |
         v
-Cấu hình hiệu lực có bật/đăng ký aspect?
-   | KHÔNG -> kiểm tra packaging, profile, module, startup
-   | CÓ
+Does effective config enable/register the aspect?
+   | NO -> check packaging, profile, module, startup
+   | YES
    v
-Mã aspect đã được nhận diện/nạp theo mô hình AOP?
-   | KHÔNG -> kiểm tra discovery, loader, agent, compiler, classpath
-   | CÓ
+Was aspect code recognized/loaded per AOP model?
+   | NO -> check discovery, loader, agent, compiler, classpath
+   | YES
    v
-Target/call site đã được instrument/wrap?
-   | KHÔNG -> kiểm tra weaving/proxy creation và object identity
-   | CÓ
+Is the target/call site instrumented/wrapped?
+   | NO -> check weaving/proxy creation and object identity
+   | YES
    v
-Pointcut match join point và điều kiện runtime?
-   | KHÔNG -> kiểm tra signature, annotation, args, exclusion
-   | CÓ
+Does pointcut match join point and runtime conditions?
+   | NO -> check signature, annotation, args, exclusions
+   | YES
    v
-Caller đã đi qua đúng ranh giới?
-   | KHÔNG -> direct call, self-call, object ngoài vòng quản lý
-   | CÓ
+Did caller pass through the right boundary?
+   | NO -> direct call, self-call, unmanaged object
+   | YES
    v
-Có advice khác short-circuit hoặc order gây khác biệt?
-   | CÓ -> kiểm tra chain và precedence
-   | KHÔNG
+Does another advice short-circuit or change order?
+   | YES -> check chain and precedence
+   | NO
    v
-Advice có chạy nhưng bằng chứng/log bị lọc/hỏng?
-   | CÓ -> dùng counter/spy/test marker trực tiếp
-   | KHÔNG -> kiểm tra bản build, concurrency, runtime diagnostics
+Did advice run while evidence/logs were filtered/broken?
+   | YES -> use direct counter/spy/test marker
+   | NO -> check build artifact, concurrency, runtime diagnostics
 ~~~
 
-Đây là **thứ tự điều tra có tính kinh tế**: trước tiên chứng minh có registration và instrumentation, sau đó mới đào sâu pointcut. Đừng bắt đầu bằng việc đổi pattern vô tội vạ, vì nó có thể vô tình mở rộng coverage gây ảnh hưởng ngoài mong muốn.
+This is an **economical investigation order**: first prove registration and instrumentation exist, then dig into the pointcut. Do not start by blindly changing patterns, because doing so can accidentally widen coverage and cause unintended side effects.
 
-## 11. Những nguyên nhân cấu hình và nạp thường gặp
+## 11. Common Configuration and Loading Causes
 
-### 11.1. Chưa đưa aspect vào artifact
+### 11.1. Aspect Not Packaged into the Artifact
 
-Một file source xuất hiện trong IDE nhưng bị loại khỏi compilation/package. Hãy kiểm tra artifact mà tiến trình thực sự chạy, không chỉ working tree của developer.
+A source file appears in the IDE but is excluded from compilation/packaging. Inspect the artifact the process actually runs, not just the developer's working tree.
 
-### 11.2. Mã được biên dịch nhưng không được weaving
+### 11.2. Code Compiled Without Weaving
 
-Một compilation Java thông thường có thể tạo class target không chứa instrumentation trong khi aspect definition vẫn nằm trong dự án. Nếu mô hình yêu cầu compile-time weaving, phải chắc build pipeline đã chạy compiler/weaver với cả aspect và target.
+A standard Java compilation may produce target classes without instrumentation while the aspect definition still sits in the project. If the model requires compile-time weaving, ensure the build pipeline ran the compiler/weaver with both aspect and target.
 
-### 11.3. Agent load-time không được bật ở tiến trình thật
+### 11.3. Load-Time Agent Not Enabled in the Real Process
 
-Một môi trường local có thể truyền agent cho JVM còn staging/production thì không. Hãy kiểm tra launch arguments và class loader của đúng tiến trình. Không kết luận dựa vào một console khác hay process chưa đúng.
+A local environment may pass the agent to the JVM while staging/production does not. Check the launch arguments and class loaders of the exact process. Do not conclude based on another console or the wrong process.
 
-### 11.4. Object đích được tạo thẳng
+### 11.4. Target Object Instantiated Directly
 
-Nếu chỉ những object xây qua một factory/proxying layer mới có interceptor, code gọi new Target() có thể bỏ qua. Kiểm tra object identity và class của object caller đang giữ.
+If only objects built via a factory/proxying layer carry interceptors, code calling `new Target()` may bypass them. Check the object identity and class of the instance held by the caller.
 
-### 11.5. Đăng ký sau khi object hoặc class đã được tạo/nạp
+### 11.5. Registered After Objects or Classes Were Created/Loaded
 
-Một số cơ chế yêu cầu registration trước khi tạo proxy hoặc trước khi class được instrument. Nếu setup chạy muộn, những đối tượng cũ có thể không được cập nhật tự động.
+Some mechanisms require registration before creating proxies or before classes are instrumented. If setup runs late, older objects may not be updated automatically.
 
-### 11.6. Chọn nhầm loại join point
+### 11.6. Wrong Join Point Kind Selected
 
-Một pointcut cho call site không tự động tương đương pointcut cho method execution. Nếu caller không được instrument, advice call có thể không chạy dù method được thực thi.
+A pointcut for call sites is not automatically equivalent to a pointcut for method execution. If callers are not instrumented, call advice may not run even though the method executes.
 
-### 11.7. Điều kiện động không thỏa
+### 11.7. Dynamic Conditions Not Satisfied
 
-Pointcut có thể khớp tên method nhưng chỉ kích hoạt khi tham số, annotation, actor hoặc control flow đúng. Cần test cả trường hợp thỏa và không thỏa; nếu chỉ nhìn một lượt không match, dễ chẩn đoán sai.
+A pointcut may match the method name but activate only when arguments, annotations, actor, or control flow match. Test both matching and non-matching cases; looking at a single non-matching run makes misdiagnosis easy.
 
-### 11.8. Một aspect khác thay luồng thực thi
+### 11.8. Another Aspect Alters Control Flow
 
-Around advice ngoài cùng có thể trả fallback mà không tiếp tục chain, nên target và advice phía trong không chạy. Đây là **hành vi điều khiển hợp lệ theo một policy**, không nhất thiết là lỗi nạp aspect.
+An outermost around advice may return a fallback without continuing the chain, so inner advice and the target do not run. This is **valid control-flow behavior according to a policy**, not necessarily an aspect-loading error.
 
-### 11.9. Chạy một bản class khác
+### 11.9. Running a Different Class Version
 
-Đường classpath, duplicate dependency, shading, jar cũ hoặc class loader riêng có thể làm runtime chọn bytecode khác bản đã inspect. So sánh build identifier, class origin và phiên bản; không log thông tin nhạy cảm ngoài nhu cầu chẩn đoán.
+Classpath order, duplicate dependencies, shading, stale jars, or separate class loaders can cause the runtime to pick bytecode different from what you inspected. Compare build identifiers, class origins, and versions; do not log sensitive info beyond diagnostic needs.
 
-### 11.10. Lỗi telemetry đánh lừa kết quả
+### 11.10. Telemetry Errors Mislead Results
 
-Logger bị filter hoặc exception bị bắt ở nơi khác làm marker biến mất. Advice có thể chạy nhưng không tạo dòng log; dùng spy/counter có assert thay vì chỉ tìm chuỗi văn bản.
+A filtered logger or an exception caught elsewhere can make markers vanish. Advice may run without producing log lines; use spies/counters with assertions rather than searching text strings alone.
 
-## 12. Đối chiếu bằng chứng nạp aspect với cơ chế AOP đang chạy
+## 12. Matching Aspect-Loaded Evidence to the Running AOP Mechanism
 
-Không có một dấu hiệu **“aspect đã load”** áp dụng cho mọi cơ chế. Hãy chọn **bằng chứng kích hoạt** phù hợp, rồi thử một join point dương và một join point âm:
+There is no single **"aspect loaded"** signal applicable to all mechanisms. Choose the right **activation evidence**, then test one positive join point and one negative join point:
 
-| Cơ chế | Bằng chứng tối thiểu về cấu hình/nạp | Bằng chứng bổ sung để xác nhận advice hoạt động |
+| Mechanism | Minimum Evidence of Config/Load | Additional Evidence to Confirm Advice Works |
 | --- | --- | --- |
-| **Compile-time weaving** | Aspect và source target thực sự là input của compiler AOP ở build tương ứng | Weave diagnostics/artifact đã dệt và phép gọi vào method target trong artifact cuối |
-| **Post-compile weaving** | Binary aspect/weaver được chạy trên đúng class/JAR input | Output woven **khác** bản gốc, được đóng gói và nạp thật; test dương/âm trên output |
-| **Load-time weaving** | Agent/config đã hiệu lực **trước khi** class mục tiêu được định nghĩa và classloader nằm trong scope | Log weaving cho class đích và phép gọi sau nạp; không giả định một class cũ tự được dệt lại |
-| **Proxy/interceptor** | Registry/composition root tạo chain và caller giữ đúng **proxy reference** | Counter trong interceptor cho thấy lời gọi đi qua chain; kiểm tra self-call/direct target riêng |
-| **Decorator thủ công** | Wrapper được lắp đúng vị trí cung cấp object cho caller | Test đi qua wrapper, đối chứng với đường vào dùng core trực tiếp |
+| **Compile-time weaving** | Aspect and target sources are actually inputs to the AOP compiler in that build | Weave diagnostics/woven artifact and a call to the target method in the final artifact |
+| **Post-compile weaving** | Binary aspect/weaver ran on the exact input classes/JARs | Woven output **differs** from original, is packaged and actually loaded; positive/negative tests on output |
+| **Load-time weaving** | Agent/config active **before** target class is defined and classloader is in scope | Weaving log for target class and post-load invocation; do not assume an already-loaded class is re-woven automatically |
+| **Proxy/interceptor** | Registry/composition root builds chain and caller holds the right **proxy reference** | Counter in interceptor shows calls pass through chain; test self-call/direct target separately |
+| **Manual decorator** | Wrapper installed at the site providing the object to caller | Test going through wrapper, contrasted with path using core directly |
 
-Ví dụ: khi constructor aspect được gọi nhưng interceptor counter vẫn bằng 0, chỉ có **bằng chứng class/instance đã được tạo**, chưa thể khẳng định matcher đúng hay đường gọi đã được dệt/chặn. Nếu weave log có match nhưng runtime chạy JAR nguyên bản, lỗi nằm ở **artifact triển khai**, không phải nhất thiết ở pointcut.
+For example, when the aspect constructor is called while the interceptor counter stays 0, you only have **evidence that the class/instance was created**, not that the matcher is right or that call paths were woven/intercepted. If the weave log shows a match while runtime executes the original JAR, the bug is in the **deployed artifact**, not necessarily the pointcut.
 
-Với mỗi cơ chế, kết luận cuối cùng cần hai tầng riêng: **đã lắp/cấu hình/nạp đúng** và **advice thực sự chạy tại join point dự kiến mà không thay đổi sai return, exception hoặc side effect**. Không thay pointcut theo cảm tính khi tầng trước chưa có bằng chứng.
+For each mechanism, the final conclusion requires two distinct layers: **properly installed/configured/loaded** and **advice actually runs at expected join points without wrongly altering return values, exceptions, or side effects**. Do not tweak pointcuts by intuition before the prior layer has evidence.
 
-## 13. Bất đồng bộ: aspect có nạp nhưng điểm quan sát chưa đúng
+## 13. Asynchronous Execution: Aspect Loaded, Wrong Observation Point
 
-Một lời gọi có thể trả CompletableFuture đang pending hoặc đăng ký callback rồi trả về ngay. Around/after-returning trên lời gọi này có thể chạy hoàn toàn chính xác, nhưng không xuất hiện log “tác vụ hoàn thành” vì tác vụ chưa hoàn tất.
+A call may return a pending `CompletableFuture` or register a callback and return immediately. Around/after-returning on that call may run completely accurately, yet no "task completed" log appears because the task has not finished yet.
 
-Ví dụ timeline:
+Example timeline:
 
 ~~~text
 t0: caller -> advice -> submitTask()
-t1: submitTask trả future pending; advice after-returning chạy
-t2: worker thực thi, có thể trên luồng khác
-t3: future complete success/error/cancel
+t1: submitTask returns pending future; after-returning advice runs
+t2: worker executes, possibly on another thread
+t3: future completes success/error/cancel
 ~~~
 
-Nếu mục tiêu là xác nhận **aspect ở invocation** được nạp và chạy, marker ở t0/t1 là thích hợp. Nếu mục tiêu là quan sát **completion** ở t3, cần hook đúng mô hình bất đồng bộ; việc after-returning không chờ completion **không phải lỗi activation**.
+If the goal is to confirm the **invocation aspect** is loaded and runs, markers at t0/t1 are appropriate. If the goal is to observe **completion** at t3, hook the proper asynchronous model; after-returning not waiting for completion **is not an activation failure**.
 
-Những vấn đề khác:
+Other considerations:
 
-- Callback có thể chạy ngay khi đăng ký hoặc muộn sau đó; đừng mặc định luôn trên thread khác.
-- ThreadLocal/correlation context không tự theo executor; diagnostic logger có thể thiếu trace ID dù advice chạy.
-- Lỗi trong completion callback có thể ảnh hưởng dependent stage; marker test không nên đổi outcome nghiệp vụ.
-- Một task bị hủy trước khi chạy có thể không tạo execution advice/marker, dù submission advice đã chạy.
-- Publisher có thể chỉ được tạo chứ chưa được subscribe; không tự subscribe từ advice để “kiểm thử” vì có thể tạo side effect mới.
+- Callbacks may run immediately upon registration or later; do not assume they always run on another thread.
+- `ThreadLocal`/correlation context does not automatically follow executors; diagnostic loggers may miss trace IDs even though advice ran.
+- Errors in completion callbacks can affect dependent stages; test markers should not alter business outcomes.
+- A task cancelled before running may never emit execution advice/markers, even if submission advice ran.
+- A publisher may only be created without being subscribed; do not subscribe from inside advice just to "test," as that may introduce new side effects.
 
-Vì thế, trước khi kết luận aspect chưa được nạp, hãy viết rõ **join point nào** cần xuất hiện và **sự kiện nào** phải làm nó phát sinh.
+Therefore, before concluding the aspect was not loaded, explicitly write down **which join point** should occur and **which event** must trigger it.
 
-## 14. Nhiều đường vào và độ bao phủ
+## 14. Multiple Entry Points and Coverage
 
-Ngay cả sau khi test một lời gọi có marker đúng, hệ thống vẫn có thể bỏ sót:
+Even after a test shows one call has the right marker, the system can still miss:
 
-- HTTP endpoint phụ hoặc thao tác quản trị.
-- CLI/batch/scheduler.
-- Message consumer và retry worker.
-- Callback, event listener hoặc executor task.
-- Direct service call, self-invocation hoặc reflection.
-- Method overload hoặc override mới.
-- Một class loader/module khác.
-- Một instance được tạo ngoài factory quản lý.
-- Một phiên bản artifact mới chưa có cấu hình weaving tương ứng.
+- Secondary HTTP endpoints or administrative operations.
+- CLI/batch/schedulers.
+- Message consumers and retry workers.
+- Callbacks, event listeners, or executor tasks.
+- Direct service calls, self-invocation, or reflection.
+- New method overloads or overrides.
+- A different class loader/module.
+- An instance created outside the managed factory.
+- A new artifact version lacking the corresponding weaving config.
 
-Nếu concern là logging, thiếu một đường có thể làm mất thông tin vận hành. Nếu concern là authorization, thiếu một đường có thể trở thành lỗ hổng. Do đó phải kiểm thử **cùng chính sách tại những đường vào quan trọng**.
+If the concern is logging, missing one path loses operational visibility. If the concern is authorization, missing one path can become a vulnerability. Therefore, test **the same policy across critical entry points**.
 
-Một test hữu ích không chỉ ghi “adviceCalls > 0”. Nó xác minh **đúng số lần** và **đúng đối tượng**: một lượt gọi qua proxy có thể làm adviceCalls tăng 1; lời gọi nội bộ có thể không tăng; một phương thức bị gọi lại do retry có thể tăng nhiều lần theo chính sách.
+A useful test does not just check `adviceCalls > 0`. It verifies **exact counts** and **exact objects**: one call through proxy may increment `adviceCalls` by 1; an internal call may not increment it; a method retried may increment multiple times according to policy.
 
-## 15. Diagnostic marker nên được thiết kế thế nào?
+## 15. How Diagnostic Markers Should Be Designed
 
-Một marker chẩn đoán tốt phải:
+A good diagnostic marker must:
 
-1. Được phát **trong chính advice** đang cần xác minh.
-2. Có định danh join point/operation rõ ràng.
-3. Phân biệt phase (before, after-returning, after-throwing, around).
-4. Có correlation ID hoặc invocation ID khi concurrent execution quan trọng.
-5. Được bật có kiểm soát, tránh gây nhiều log khi tải lớn.
-6. Không tiết lộ tham số nhạy cảm, token, mật khẩu hay nội dung dữ liệu.
-7. Không tự throw hoặc block làm thay đổi kết quả nghiệp vụ ngoài chính sách.
-8. Có cách kiểm thử độc lập ngoài việc nhìn stdout.
+1. Be emitted **inside the very advice** being verified.
+2. Carry a clear join point/operation identifier.
+3. Distinguish phases (before, after-returning, after-throwing, around).
+4. Include a correlation ID or invocation ID when concurrent execution matters.
+5. Be enabled in a controlled manner to avoid log flooding under high load.
+6. Not expose sensitive arguments, tokens, passwords, or payload contents.
+7. Not throw or block in a way that alters business outcomes outside policy.
+8. Be independently testable without relying on inspecting stdout.
 
-Ví dụ fragment có tính minh họa:
+Illustrative fragment:
 
 ~~~java
-// Fragment trong advice, counter được cung cấp qua test fixture.
+// Fragment inside advice; counter is supplied via test fixture.
 long n = adviceCounter.incrementAndGet();
 debugProbe.record("method-entry", n);
 ~~~
 
-Đây không phải chương trình độc lập: adviceCounter và debugProbe là thành phần của test. Trong production có thể cần counters riêng cho nhiều luồng và sampling; tránh thay đổi hiệu năng quá mức hoặc che lỗi business bằng lỗi của reporter.
+This is not a standalone program: `adviceCounter` and `debugProbe` are test components. In production, thread-safe per-thread counters and sampling may be needed; avoid excessive performance impact or masking business errors with reporter errors.
 
-Nếu logger mất dữ liệu, counter trong test chạy ổn định hơn. Nếu counter cũng không tăng, tiếp tục truy vết registration/instrumentation/pointcut/invocation.
+If a logger drops data, counters in tests run more reliably. If the counter also fails to increment, continue tracing registration/instrumentation/pointcut/invocation.
 
-## 16. Precedence và short-circuit: khởi tạo đúng vẫn có thể không chạy advice mong đợi
+## 16. Precedence and Short-Circuiting: Properly Initialized Yet Expected Advice May Not Run
 
-Giả sử có chuỗi:
+Suppose there is a chain:
 
 ~~~text
-Around A (ngoài cùng)
+Around A (outermost)
   -> Before B
     -> Around C
       -> Target
 ~~~
 
-Nếu A không gọi phần tiếp tục, B, C và Target có thể không được chạy. B không phát marker không nhất thiết là B chưa đăng ký. Nó có thể nằm phía trong nhánh đã bị short-circuit.
+If A does not invoke continuation, B, C, and Target may not run. B not emitting a marker does not necessarily mean B is unregistered. It may lie inside a short-circuited branch.
 
-Một failure khác là A ném exception trước khi proceed, khiến chain dừng. Nếu thứ tự advice không được thiết kế rõ, một security check có thể chạy sau một action không an toàn hoặc telemetry ghi nhận sai.
+Another failure is A throwing an exception before proceeding, stopping the chain. If advice ordering is not explicitly designed, a security check might run after an unsafe action, or telemetry might record inaccurately.
 
-Khi nhiều aspect cùng match:
+When multiple aspects match:
 
-- Định nghĩa ai phải chạy trước/ngoài/ trong.
-- Ghi marker theo phase thay vì một log chung.
-- Kiểm tra trường hợp target thành công và target ném lỗi.
-- Kiểm tra around có gọi continuation chính xác số lần theo hợp đồng không.
-- Thử nhánh fallback/deny/cached result có chủ đích.
-- Kiểm tra retry không nhân đôi side effect ngoài policy.
+- Define which must run first/outer/inner.
+- Emit markers per phase rather than a single generic log.
+- Test both when the target succeeds and when it throws.
+- Verify that `around` invokes continuation the exact number of times required by contract.
+- Intentionally test fallback/deny/cached result branches.
+- Verify that retries do not duplicate side effects outside policy.
 
-**Aspect đã nạp** chỉ là điều kiện cần; **thứ tự và điều kiện control flow** còn quyết định advice cụ thể có chạy hay không.
+**"Aspect loaded"** is only a necessary condition; **ordering and control-flow conditions** also decide whether a given advice runs.
 
-## 17. Quan sát lỗi và giá trị trả về để tránh false positive
+## 17. Observing Errors and Return Values to Avoid False Positives
 
-Một bài test “có marker” có thể pass nhưng aspect vẫn sai nếu:
+A "marker present" test can pass while the aspect is still broken if:
 
-- Advice gọi target hai lần.
-- Advice trả giá trị thay thế không đúng.
-- Advice nuốt exception nghiệp vụ.
-- After/finally logger ném exception làm che lỗi target.
-- Advice thực thi trên một thread khác không được phép, làm đổi context.
-- Lời gọi bị chặn dù chính sách phải cho phép.
-- Advice chặn cả method không nằm trong phạm vi dự định vì pointcut quá rộng.
+- Advice calls the target twice.
+- Advice returns an incorrect replacement value.
+- Advice swallows a business exception.
+- An after/finally logger throws an exception that masks the target's error.
+- Advice executes on an unauthorized thread, altering context.
+- A call is blocked even though policy should allow it.
+- Advice intercepts unintended methods because the pointcut is too broad.
 
-Bởi vậy, test nên assert:
+Therefore, tests should assert:
 
-| Trường hợp | Bằng chứng cần có |
+| Case | Required Evidence |
 | --- | --- |
-| Target success | Caller nhận đúng return value và target chạy đúng số lần |
-| Target throw | Caller nhận loại/cause/đối tượng exception đúng hợp đồng |
-| Logging failure | Không che business outcome nếu policy best effort |
-| Denied access | Không gọi target, không có side effect nếu policy yêu cầu |
-| Async completion | Observer phù hợp thấy đúng terminal event |
-| Direct/self-call | Coverage được định nghĩa và kiểm chứng |
-| Multiple aspects | Thứ tự và số lần gọi đúng policy |
+| Target success | Caller receives the exact return value and target runs the exact expected count |
+| Target throw | Caller receives the exception type/cause/instance matching the contract |
+| Logging failure | Does not mask business outcome if policy is best-effort |
+| Denied access | Target is not called, no side effects if policy requires |
+| Async completion | Appropriate observer sees the right terminal event |
+| Direct/self-call | Coverage is defined and verified |
+| Multiple aspects | Order and invocation counts conform to policy |
 
-Nếu aspect là quan sát thuần túy, test phải chứng minh **không thay đổi outcome nghiệp vụ**. Nếu aspect cố ý điều khiển luồng như access control hoặc caching, outcome mới phải được mô tả thành hợp đồng cụ thể.
+If the aspect is purely observational, tests must prove it **does not alter business outcomes**. If the aspect intentionally controls flow such as access control or caching, the new outcome must be specified as a concrete contract.
 
-## 18. Khi nào dùng debug logs, weave report, test spy và bytecode inspection?
+## 18. When to Use Debug Logs, Weave Reports, Test Spies, and Bytecode Inspection
 
-| Kỹ thuật | Điểm mạnh | Giới hạn |
+| Technique | Strengths | Limitations |
 | --- | --- | --- |
-| Cấu hình hiệu lực / registration listing | Xác nhận phần mềm có ý định bật aspect | Không chứng minh điểm được can thiệp |
-| Build/weaver diagnostics | Cho biết những điểm được dệt hoặc lý do không dệt | Có thể không phản ánh artifact được chạy |
-| Runtime class/proxy inspection | Xác minh caller đang giữ proxy hoặc bản class cụ thể | Không chứng minh pointcut động sẽ match |
-| Marker/counter trực tiếp trong advice | Bằng chứng advice đã chạy ở lượt test | Chỉ bao phủ lượt gọi đã thử |
-| Integration test từng entry point | Chứng minh đường vào thực tế | Có thể thiếu đường chưa được liệt kê |
-| Bytecode inspection | Xem dấu hiệu instrumentation ở class/jar | Không thay kiểm thử behavior runtime |
-| Telemetry/trace production | Quan sát nhiều tình huống thực | Sampling, filter, drop hoặc thiếu context |
-| Negative control | Giúp phân biệt có instrumentation với chạy bình thường | Cần chọn nhánh điều khiển hợp lệ để không đổi dữ liệu |
+| Effective config / registration listing | Confirms software intends to enable aspect | Does not prove points are intercepted |
+| Build/weaver diagnostics | Shows which points were woven or why not | May not reflect the artifact actually executed |
+| Runtime class/proxy inspection | Verifies caller holds proxy or specific class version | Does not prove dynamic pointcuts will match |
+| Direct marker/counter inside advice | Evidence advice ran in the test run | Only covers tested invocations |
+| Integration test per entry point | Proves real entry paths | May miss unlisted paths |
+| Bytecode inspection | Shows instrumentation signs in class/jar | Does not replace runtime behavior testing |
+| Production telemetry/traces | Observes diverse real scenarios | Sampling, filters, drops, or missing context |
+| Negative control | Helps distinguish instrumentation from normal run | Requires picking a valid control branch that doesn't mutate data |
 
-Không dùng một công cụ để giải đáp câu hỏi mà nó không cung cấp bằng chứng. Ví dụ **class loaded** không chứng minh **advice executed**, và **advice executed** trên một test không chứng minh **mọi caller đều covered**.
+Do not use a tool to answer a question for which it provides no evidence. For example, **class loaded** does not prove **advice executed**, and **advice executed** in one test does not prove **all callers are covered**.
 
-## 19. Quy trình chẩn đoán thực tế theo mức chi phí
+## 19. Practical Cost-Ordered Diagnostic Workflow
 
-### Pha A — Xác nhận mục tiêu
+### Phase A — Confirm the Goal
 
-Viết một câu kiểm chứng rõ ràng: “Advice ghi sự kiện vào của operation X phải chạy đúng một lần khi method Y được gọi qua đường Z với context hợp lệ”. Nếu không có mục tiêu, các log chung rất dễ làm nhóm nhầm triệu chứng.
+Write a clear verifiable statement: "Entry-logging advice of operation X must run exactly once when method Y is invoked via path Z with valid context." Without a concrete target, generic logs easily conflate symptoms.
 
-### Pha B — Kiểm tra cấu hình có hiệu lực
+### Phase B — Check Effective Configuration
 
-Xác định đúng artifact, tiến trình, phiên bản, class loader và profile. Tìm evidence rằng aspect được đăng ký/kích hoạt. Không sửa pointcut trước khi đã chứng minh runtime có dùng cấu hình cần thiết.
+Identify the exact artifact, process, version, class loader, and profile. Find evidence that the aspect is registered/enabled. Do not modify pointcuts before proving the runtime uses the required configuration.
 
-### Pha C — Kiểm tra instrument target
+### Phase C — Check Target Instrumentation
 
-Với weaving, xem diagnostics/output binary; với proxy, xem object/handler chain; với decorator, xem wiring của caller. Tách “đối tượng tồn tại” với “đúng đường thực thi đi qua nó”.
+For weaving, check diagnostics/output binaries; for proxies, check object/handler chains; for decorators, check caller wiring. Separate "object exists" from "the right execution path passes through it."
 
-### Pha D — Kiểm tra selection
+### Phase D — Check Selection
 
-Xác minh signature, annotation, loại join point, điều kiện args/cflow, exclusion và version của target. Thử một pointcut rất hẹp trên method test an toàn thay vì nới rộng toàn hệ thống.
+Verify signature, annotations, join point kind, `args`/`cflow` conditions, exclusions, and target version. Test a very narrow pointcut on a safe test method rather than widening across the entire system.
 
-### Pha E — Kích hoạt thử nghiệm có kiểm soát
+### Phase E — Controlled Test Activation
 
-Dùng marker test-only đặt trong advice, gọi một lượt deterministic và assert số lần advice/target cũng như return/exception. Có negative control khi khả thi.
+Use a test-only marker placed inside the advice, make one deterministic call, and assert advice/target counts as well as return values/exceptions. Include a negative control where feasible.
 
-### Pha F — Mở rộng coverage và phục hồi
+### Phase F — Expand Coverage and Remediate
 
-Kiểm thử direct call, self-invocation, callback, worker, retry và startup order. Sau khi tìm được lỗi, sửa đúng tầng (packaging, registration, instrumentation, selection hay control flow), rồi chạy lại regression tests.
+Test direct calls, self-invocation, callbacks, workers, retries, and startup order. After finding the bug, fix the right layer (packaging, registration, instrumentation, selection, or control flow), then rerun regression tests.
 
-Đây là quy trình **đi từ cấu hình đến evidence**, thay vì sửa ngẫu nhiên nhiều thành phần và khó xác định nguyên nhân.
+This is a workflow that **moves from configuration to evidence**, rather than randomly editing multiple components and obscuring the root cause.
 
-## 20. Những lỗi chẩn đoán phổ biến
+## 20. Common Diagnostic Pitfalls
 
-**“Có file aspect trong dự án nghĩa là đã nạp.”** Sai. Build/runtime có thể không dùng file đó.
+**"Aspect file in project means it is loaded."** False. Build/runtime may not use that file.
 
-**“Class aspect đã được load nên advice chắc chắn chạy.”** Sai. Chưa chứng minh target được instrument hoặc pointcut match.
+**"Aspect class was loaded so advice definitely runs."** False. Still unproved whether targets are instrumented or pointcuts match.
 
-**“Có proxy thì mọi method đều đi qua proxy.”** Sai. Caller có thể giữ target trực tiếp, hoặc self-call không đi qua proxy.
+**"A proxy exists so all methods go through the proxy."** False. Callers may hold the direct target, or self-calls bypass the proxy.
 
-**“Không có log nghĩa là advice không chạy.”** Chưa chắc. Logging có thể bị filter hoặc fail.
+**"No log means advice did not run."** Not necessarily. Logging may be filtered or failing.
 
-**“Pointcut đúng trên giấy nên runtime chắc match.”** Sai. Có điều kiện động, overload, type visibility và phạm vi weaving.
+**"Pointcut looks right on paper so runtime surely matches."** False. There are dynamic conditions, overloads, type visibility, and weaving scope.
 
-**“Advice chạy một lần là cả hệ thống đã covered.”** Sai. Cần test những đường vào quan trọng.
+**"Advice ran once so the whole system is covered."** False. Critical entry paths must be tested.
 
-**“Around ngoài cùng không proceed cũng là lỗi cấu hình của advice bên trong.”** Sai. Đây là thay đổi control flow có thể được thiết kế; cần xem precedence/policy.
+**"Outermost around not calling proceed means inner advice is misconfigured."** False. That can be intentional control-flow modification; check precedence/policy.
 
-**“After returning chạy nghĩa là async task thành công.”** Sai. Chỉ method đã trả về handle bình thường.
+**"After returning ran means async task succeeded."** False. Only the method returned a handle normally.
 
-**“Dùng constructor log của aspect làm kiểm thử duy nhất.”** Sai. Nó không chứng minh activation tại join point.
+**"Use the aspect's constructor log as the sole test."** False. It does not prove activation at join points.
 
-**“Kiểm tra class file ở build directory là đủ.”** Sai. Process có thể đang chạy artifact khác.
+**"Checking class files in the build directory is enough."** False. The process may be running a different artifact.
 
-## 21. Bài tập tự đánh giá
+## 21. Self-Assessment Exercises
 
-**Câu 1.** Một lớp aspect có trong source, nhưng khi chạy không có log. Bước đầu tiên nên kiểm tra gì?
+**Question 1.** An aspect class exists in source, but no log appears at runtime. What should you check first?
 
-**Đáp án:** Xác định cấu hình/build/artifact có hiệu lực và cơ chế AOP đã đăng ký/nhận diện aspect hay chưa. Không đổi pointcut ngay khi chưa biết aspect có tham gia runtime hay không.
+**Answer:** Determine the effective configuration/build/artifact and whether the AOP mechanism has registered/recognized the aspect. Do not change the pointcut before knowing whether the aspect participates at runtime.
 
-**Câu 2.** Runtime đã khởi tạo aspect instance. Điều đó chứng minh method nhạy cảm được bảo vệ chưa?
+**Question 2.** The runtime instantiated the aspect instance. Does that prove sensitive methods are protected?
 
-**Đáp án:** Chưa. Cần bằng chứng join point được instrument, pointcut match và caller đi qua ranh giới thực thi đúng.
+**Answer:** No. You need evidence that join points are instrumented, pointcuts match, and callers pass through the proper execution boundary.
 
-**Câu 3.** Một Java dynamic proxy tồn tại, nhưng caller gọi trực tiếp target. Advice có chạy không?
+**Question 3.** A Java dynamic proxy exists, yet the caller invokes the target directly. Will the advice run?
 
-**Đáp án:** Không qua proxy đó. Phải kiểm tra object reference caller dùng hoặc một điểm enforcement khác. Trong cơ chế weaving vào method execution, kết quả có thể khác.
+**Answer:** Not through that proxy. Check which object reference the caller uses or another enforcement point. Under method-execution weaving mechanisms, the result may differ.
 
-**Câu 4.** Trong ví dụ Java, vì sao ADVICE_CALLS là 2 nhưng TARGET_RUNS là 3?
+**Question 4.** In the Java example, why is `ADVICE_CALLS` 2 while `TARGET_RUNS` is 3?
 
-**Đáp án:** Hai external call đi qua proxy (run outer và internal). Target.internal tự gọi run inner, rồi main gọi trực tiếp target.run direct, nên ba lần run nhưng chỉ hai lượt interceptor.
+**Answer:** Two external calls go through the proxy (`run("outer")` and `internal()`). `target.internal()` calls `run("inner")` directly on itself, and `main` calls `target.run("direct")` directly—hence three `run` executions but only two interceptor passes.
 
-**Câu 5.** Lời ghi log ở advice biến mất. Làm sao phân biệt advice không chạy với logger bị filter?
+**Question 5.** Advice log lines disappear. How do you distinguish advice not running from a filtered logger?
 
-**Đáp án:** Dùng counter/spy test-only nằm trong chính advice và assert sau một lượt gọi. Đồng thời quan sát trạng thái logger theo kênh chẩn đoán phù hợp.
+**Answer:** Use a test-only counter/spy placed directly inside the advice and assert after an invocation. Simultaneously inspect logger status via appropriate diagnostic channels.
 
-**Câu 6.** Tại sao một advice khác có thể khiến advice đã nạp không chạy?
+**Question 6.** Why might another advice prevent a loaded advice from running?
 
-**Đáp án:** Around advice bên ngoài có thể short-circuit hoặc throw trước khi tiếp tục chain. Precedence và nhánh control flow quyết định điểm nằm trong có được thực thi hay không.
+**Answer:** An outer around advice may short-circuit or throw before continuing the chain. Precedence and control-flow branches determine whether inner points execute.
 
-**Câu 7.** After returning của method trả CompletableFuture chạy rồi; có chứng minh task đã hoàn tất không?
+**Question 7.** After-returning on a method returning `CompletableFuture` has run; does that prove the task completed?
 
-**Đáp án:** Không. Đây là invocation return. Cần hook completion để chứng minh trạng thái cuối của future.
+**Answer:** No. That is invocation return. Hook completion to prove the future's terminal state.
 
-**Câu 8.** Một integration test thấy advice chạy từ HTTP nhưng CLI không chạy. Nên xem gì?
+**Question 8.** An integration test shows advice runs via HTTP but not via CLI. What should you inspect?
 
-**Đáp án:** Lối wiring/target của CLI, phạm vi instrumentation/pointcut, class loader và guard bắt buộc. Không được suy rằng một test HTTP đủ bảo vệ mọi entry point.
+**Answer:** CLI wiring/target, instrumentation/pointcut scope, class loader, and mandatory guards. Do not assume an HTTP test protects every entry point.
 
-**Câu 9.** Một report weaving ghi method X đã được dệt, nhưng marker test không hiện. Có mâu thuẫn không?
+**Question 9.** A weaving report says method X was woven, yet the test marker does not appear. Is that a contradiction?
 
-**Đáp án:** Không nhất thiết. Có thể runtime dùng artifact khác, pointcut động không thỏa, caller không đi vào đúng path hoặc marker/logger bị vô hiệu. Cần kiểm tra evidence từng tầng.
+**Answer:** Not necessarily. Runtime may use a different artifact, dynamic pointcut conditions may not hold, caller may not take that path, or the marker/logger may be disabled. Check evidence per layer.
 
-**Câu 10.** Sau khi xác nhận advice đã chạy, còn phải kiểm tra gì?
+**Question 10.** After confirming advice has run, what else must be checked?
 
-**Đáp án:** Số lần gọi target, giá trị/exception, side effect, thứ tự nhiều advice, coverage đường vào và tác động khi instrumentation lỗi.
+**Answer:** Target call count, return values/exceptions, side effects, ordering across multiple advices, entry-path coverage, and impact when instrumentation fails.
 
-## 22. Checklist xác nhận aspect đã cấu hình và nạp
+## 22. Checklist for Confirming an Aspect Is Configured and Loaded
 
-- [ ] Đã xác nhận đúng tiến trình, artifact và phiên bản đang chạy.
-- [ ] Đã đọc **cấu hình có hiệu lực**, không chỉ file mẫu.
-- [ ] Đã xác minh registration/discovery của aspect hoặc interceptor.
-- [ ] Đã biết cơ chế áp dụng là weaving, proxy, decorator hay dạng khác.
-- [ ] Đã kiểm tra target/call site được instrument đúng.
-- [ ] Đã xác nhận pointcut match cả điều kiện tĩnh và động liên quan.
-- [ ] Đã có test gọi đúng object và join point cần quan sát.
-- [ ] Đã ghi nhận marker/counter **bên trong advice** và so khớp số lần chạy.
-- [ ] Đã có negative control phù hợp để phát hiện bypass.
-- [ ] Đã kiểm tra direct call, self-call, overload và đường async khi có.
-- [ ] Đã kiểm tra error/return/side effect không bị thay đổi ngoài chính sách.
-- [ ] Đã kiểm tra precedence/short-circuit nếu có nhiều aspect.
-- [ ] Đã phân biệt log bị mất với advice không kích hoạt.
-- [ ] Đã xác nhận coverage trên các đường vào quan trọng, không chỉ một luồng.
-- [ ] Đã lưu evidence có thể lặp lại trong integration test để phòng regression.
+- [ ] Confirmed exact process, artifact, and version running.
+- [ ] Read the **effective configuration**, not just sample files.
+- [ ] Verified registration/discovery of the aspect or interceptor.
+- [ ] Identified whether the application mechanism is weaving, proxy, decorator, or another form.
+- [ ] Checked that targets/call sites are properly instrumented.
+- [ ] Confirmed pointcuts match relevant static and dynamic conditions.
+- [ ] Tested invoking the exact object and join point to observe.
+- [ ] Recorded a marker/counter **inside the advice** and matched execution counts.
+- [ ] Added an appropriate negative control to detect bypasses.
+- [ ] Tested direct calls, self-calls, overloads, and async paths where applicable.
+- [ ] Verified errors/returns/side effects are not altered outside policy.
+- [ ] Checked precedence/short-circuiting if multiple aspects exist.
+- [ ] Distinguished dropped logs from unactivated advice.
+- [ ] Confirmed coverage across critical entry paths, not just a single flow.
+- [ ] Saved repeatable evidence in integration tests to prevent regressions.
 
-## Kết luận
+## Conclusion
 
-“Aspect đã được cấu hình và nạp” nên được coi là **một mệnh đề cần có bằng chứng theo nhiều tầng**: cấu hình có hiệu lực, cơ chế đăng ký/nhận diện, instrumentation tại join point, pointcut phù hợp và advice thực sự kích hoạt trong đường chạy mục tiêu. AOP không tự bảo đảm mọi lời gọi đều có advice chỉ vì một module aspect tồn tại. Cách chẩn đoán đáng tin là đi từng tầng từ build/runtime đến test activation, đồng thời kiểm tra đúng return, exception, side effect và những đường vào khác nhau.
+"The aspect is configured and loaded" should be treated as **a claim requiring multi-layer evidence**: effective configuration, registration/discovery mechanism, instrumentation at join points, matching pointcuts, and actual advice activation along target execution paths. AOP does not automatically guarantee advice on every call just because an aspect module exists. Reliable diagnosis proceeds layer by layer from build/runtime to activation testing while verifying return values, exceptions, side effects, and distinct entry paths.

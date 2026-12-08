@@ -1,309 +1,309 @@
-# Bộ nạp chương trình, thư viện động và thời điểm phân giải phụ thuộc
+# Program Loaders, Dynamic Libraries, and Dependency Resolution Timing
 
-## Vì sao chương trình cần bộ nạp và thư viện?
+## Why Do Programs Need a Loader and Libraries?
 
-Một tệp thực thi đã được biên dịch vẫn chưa chắc có thể chạy ngay. Khi người dùng yêu cầu hệ điều hành chạy chương trình, hệ thống cần đọc định dạng tệp, tạo không gian địa chỉ, ánh xạ mã và dữ liệu vào bộ nhớ, chuẩn bị stack, thiết lập các tham số khởi động và kết nối chương trình với những thư viện mà nó phụ thuộc.
+A compiled executable is not guaranteed to run immediately. When a user asks the operating system to run a program, the system must read the file format, create an address space, map code and data into memory, prepare the stack, set up startup parameters, and connect the program to the libraries it depends on.
 
-Một chương trình có thể dùng mã từ thư viện chuẩn, thư viện đồ họa, thư viện mạng hoặc các thành phần do ứng dụng cung cấp. Nếu mã thư viện được liên kết tĩnh, phần mã cần thiết thường được đưa vào tệp thực thi lúc liên kết. Nếu dùng thư viện động, chương trình giữ các tham chiếu đến thư viện và hệ thống phải tìm, nạp, ánh xạ cũng như phân giải các tham chiếu đó vào lúc chương trình được nạp hoặc trong khi chạy.
+A program may use code from the standard library, graphics libraries, networking libraries, or application-provided components. If library code is statically linked, required code is typically placed into the executable at link time. If dynamic libraries are used, the program retains references to those libraries, and the system must locate, load, map, and resolve those references when the program is loaded or during execution.
 
-**Bộ nạp chương trình (loader)** là thành phần của hệ thống chịu trách nhiệm đưa chương trình vào trạng thái có thể thực thi. Với chương trình liên kết động, **bộ liên kết động (dynamic linker)** còn tìm thư viện phụ thuộc, xử lý các relocation và liên kết các tham chiếu symbol. Trên một số hệ điều hành, phần việc này do thành phần user-space thực hiện sau khi kernel khởi tạo tiến trình; trên nền tảng khác, cách phân chia có thể khác.
+The **program loader** is the system component responsible for bringing a program into an executable state. For dynamically linked programs, the **dynamic linker** also locates dependent libraries, processes relocations, and binds symbol references. On some operating systems, this work is handled by a user-space component after the kernel initializes the process; on other platforms, responsibilities may be divided differently.
 
-Chủ đề này giúp phân biệt ba giai đoạn thường bị nhầm lẫn:
+This topic distinguishes three stages that are frequently confused:
 
-- **Compile time:** trình biên dịch chuyển mã nguồn thành mã máy hoặc mã đối tượng.
-- **Link time:** linker kết hợp các object file, thư viện và thông tin symbol để tạo executable hoặc shared library.
-- **Load time và run time:** loader/dynamic linker ánh xạ chương trình và thư viện vào không gian địa chỉ, giải quyết các phụ thuộc còn lại; một số thư viện có thể được nạp muộn khi ứng dụng yêu cầu.
+- **Compile time:** the compiler translates source code into machine code or object code.
+- **Link time:** the linker combines object files, libraries, and symbol information to produce an executable or shared library.
+- **Load time and run time:** the loader/dynamic linker maps the program and libraries into the address space and resolves remaining dependencies; some libraries may be loaded later on application demand.
 
-Trong module COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS, chủ đề kết nối trình biên dịch, định dạng tệp thực thi, bộ nhớ ảo, tiến trình và hệ điều hành. Việc nạp chương trình sử dụng cơ chế ánh xạ trang và quyền bộ nhớ; việc liên kết động phụ thuộc vào đường dẫn thư viện, ABI và cơ chế phân giải symbol; còn cách quản lý thư viện ảnh hưởng tính di động, hiệu năng, khả năng cập nhật và bảo mật.
+In the COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS module, this topic connects compilers, executable formats, virtual memory, processes, and the operating system. Program loading relies on page mapping and memory permissions; dynamic linking relies on library search paths, ABIs, and symbol resolution mechanisms; and library management impacts portability, performance, updatability, and security.
 
-## Phân biệt compiler, linker và loader
+## Distinguishing Compiler, Linker, and Loader
 
-Ba thành phần tham gia vào các giai đoạn khác nhau:
+Three components participate at different stages:
 
-| Thành phần | Thời điểm chính | Công việc |
+| Component | Primary Timing | Work Performed |
 |---|---|---|
-| Compiler | Compile time | Phân tích mã nguồn, kiểm tra kiểu, tối ưu và tạo mã đối tượng |
-| Static linker | Link time | Kết hợp object file, thư viện tĩnh, giải quyết symbol và tạo executable/shared object |
-| Program loader | Khi khởi chạy | Tạo tiến trình, ánh xạ các segment và chuẩn bị ngữ cảnh thực thi |
-| Dynamic linker/loader | Load time hoặc run time | Nạp shared library, xử lý relocation và phân giải symbol động |
+| Compiler | Compile time | Parses source code, checks types, optimizes, and generates object code |
+| Static linker | Link time | Combines object files, static libraries, resolves symbols, and generates executable/shared object |
+| Program loader | At launch | Creates process, maps segments, and prepares execution context |
+| Dynamic linker/loader | Load time or run time | Loads shared libraries, processes relocations, and resolves dynamic symbols |
 
-Ví dụ, mã nguồn C gọi hàm printf. Compiler tạo lời gọi và thông tin tham chiếu đến symbol printf trong object file. Linker quyết định cách tham chiếu đó được giải quyết: có thể lấy mã từ thư viện tĩnh hoặc ghi nhận phụ thuộc vào thư viện C động. Khi chạy, loader và dynamic linker bảo đảm mã thực thi có thể gọi đúng địa chỉ của printf.
+For example, C source code calls `printf`. The compiler generates the call and reference metadata for the `printf` symbol in the object file. The linker decides how that reference is resolved: it may pull code from a static library or record a dependency on the dynamic C library. At runtime, the loader and dynamic linker ensure executable code can call the right address for `printf`.
 
-Compiler không tự nạp chương trình vào RAM. Linker không quản lý tiến trình đang chạy. Loader cũng không biên dịch lại mã nguồn. Mỗi thành phần giải quyết một phần riêng của chuỗi thực thi.
+The compiler does not load programs into RAM. The linker does not manage running processes. The loader does not recompile source code. Each component handles a distinct part of the execution chain.
 
-## Tệp thực thi, object file và shared library
+## Executables, Object Files, and Shared Libraries
 
-### Object file
+### Object Files
 
-Sau khi biên dịch, compiler thường tạo tệp object chứa mã máy, dữ liệu, bảng symbol, thông tin relocation và metadata. Object file có thể chứa tham chiếu chưa được giải quyết vì định nghĩa symbol nằm trong object file hoặc thư viện khác.
+After compilation, the compiler typically creates an object file containing machine code, data, a symbol table, relocation information, and metadata. An object file can hold unresolved references because symbol definitions lie in other object files or libraries.
 
-Trên Linux và nhiều hệ Unix-like, định dạng phổ biến là **ELF (Executable and Linkable Format)**. ELF có thể mô tả object file có thể liên kết, executable, shared object và core dump.
+On Linux and many Unix-like systems, the common format is **ELF (Executable and Linkable Format)**. ELF can describe relocatable object files, executables, shared objects, and core dumps.
 
-Trên Windows, định dạng thực thi phổ biến là **PE/COFF (Portable Executable / Common Object File Format)**. macOS dùng **Mach-O**. Các định dạng khác nhau về cấu trúc header, bảng symbol, relocation và cơ chế nạp, nhưng cùng cần mô tả mã, dữ liệu và phụ thuộc.
+On Windows, the common executable format is **PE/COFF (Portable Executable / Common Object File Format)**. macOS uses **Mach-O**. The formats differ in header structure, symbol tables, relocations, and loading mechanics, yet all describe code, data, and dependencies.
 
-### Static library và shared library
+### Static Libraries and Shared Libraries
 
-| Loại | Linux/Unix-like | Windows | Đặc điểm |
+| Type | Linux/Unix-like | Windows | Characteristics |
 |---|---|---|---|
-| Thư viện tĩnh | Thường là .a | .lib dạng static library | Mã object được linker lấy vào executable |
-| Thư viện động | Thường là .so | .dll | Được loader ánh xạ vào tiến trình khi cần |
-| Import library | Có thể không cần tách riêng | .lib dạng import library | Hỗ trợ linker ghi nhận tham chiếu đến DLL |
+| Static library | Typically `.a` | `.lib` as static library | Object code is pulled into the executable by the linker |
+| Dynamic library | Typically `.so` | `.dll` | Mapped into the process by the loader as needed |
+| Import library | May not need a separate file | `.lib` as import library | Helps the linker record references to a DLL |
 
-Tên phần mở rộng không đủ để kết luận một tệp .lib trên Windows là thư viện tĩnh hay import library; cần xem nội dung và cách build.
+A file extension alone is not enough to conclude whether a `.lib` file on Windows is a static library or an import library; one must inspect its contents and how it was built.
 
-### Liên kết tĩnh (static linking)
+### Static Linking
 
-Với static linking, linker lấy các object cần thiết từ thư viện tĩnh và đưa chúng vào executable. Chương trình không cần nạp chính thư viện tĩnh đó khi chạy.
+With static linking, the linker extracts needed objects from a static library and places them into the executable. The program does not need to load that static library file itself at runtime.
 
-Ưu điểm:
+Advantages:
 
-- giảm phụ thuộc vào việc tìm đúng phiên bản shared library trên máy đích;
-- triển khai thuận tiện hơn trong một số môi trường;
-- có thể tối ưu liên mô-đun tốt hơn khi linker có đủ thông tin và được cấu hình phù hợp.
+- reduces reliance on finding the exact shared library version on the target machine;
+- more convenient deployment in certain environments;
+- enables better cross-module optimization when the linker has sufficient information and is configured appropriately.
 
-Hạn chế:
+Limitations:
 
-- executable thường lớn hơn;
-- nếu thư viện có bản vá bảo mật, từng executable đã liên kết tĩnh có thể cần được build và triển khai lại;
-- vẫn có thể còn phụ thuộc động khác, chẳng hạn dynamic loader hoặc thư viện hệ thống tùy cách build;
-- có thể làm tăng số bản sao mã thư viện trong bộ nhớ nếu nhiều chương trình cùng dùng.
+- executables are generally larger;
+- if a library receives a security patch, each statically linked executable may need to be rebuilt and redeployed;
+- other dynamic dependencies may still remain, such as the dynamic loader or system libraries depending on the build;
+- can increase copies of library code in memory when multiple programs use the same library.
 
-Static linking không đồng nghĩa toàn bộ chương trình luôn độc lập với hệ điều hành. Một executable có thể liên kết tĩnh một thư viện ứng dụng nhưng vẫn cần runtime hoặc system call theo nền tảng.
+Static linking does not automatically make an entire program independent of the OS. An executable can statically link an application library while still requiring a platform runtime or system calls.
 
-### Liên kết động (dynamic linking)
+### Dynamic Linking
 
-Với dynamic linking, executable giữ thông tin phụ thuộc và các tham chiếu đến symbol trong shared library. Khi chạy, dynamic linker tìm thư viện, ánh xạ nó vào không gian địa chỉ và xử lý các relocation cần thiết.
+With dynamic linking, the executable keeps dependency metadata and references to symbols in shared libraries. At runtime, the dynamic linker locates the library, maps it into the address space, and processes required relocations.
 
-Ưu điểm:
+Advantages:
 
-- nhiều tiến trình có thể chia sẻ các trang mã chỉ đọc của cùng một thư viện trong RAM;
-- cập nhật thư viện dùng chung có thể sửa lỗi cho nhiều ứng dụng mà không phải liên kết lại từng ứng dụng, nếu vẫn tương thích ABI;
-- executable thường nhỏ hơn;
-- thư viện có thể được thay thế hoặc nạp theo nhu cầu.
+- multiple processes can share read-only code pages of the same library in RAM;
+- updating a shared library can fix bugs across multiple applications without relinking each one, provided ABI compatibility is preserved;
+- executables are typically smaller;
+- libraries can be replaced or loaded on demand.
 
-Một tiến trình đang chạy thường tiếp tục dùng các trang thư viện đã được ánh xạ từ trước. Sau khi cập nhật file thư viện trên đĩa, các tiến trình mới thường nhận phiên bản mới; tiến trình cũ thường cần được khởi động lại để nạp bản cập nhật.
+A running process generally continues using previously mapped library pages. After updating a library file on disk, new processes typically receive the new version; existing processes typically must be restarted to load the update.
 
-Hạn chế:
+Limitations:
 
-- chương trình phụ thuộc vào thư viện có sẵn và tương thích trên máy đích;
-- việc tìm thư viện và phân giải symbol có thể làm tăng thời gian khởi động hoặc lần gọi đầu;
-- xung đột phiên bản và sai ABI có thể khiến chương trình không chạy;
-- đường dẫn tìm thư viện sai hoặc không an toàn có thể tạo rủi ro bảo mật.
+- the program depends on compatible libraries being available on the target machine;
+- locating libraries and resolving symbols can increase startup or first-call time;
+- version conflicts and ABI mismatches can prevent the program from running;
+- incorrect or unsafe library search paths can introduce security risks.
 
-Dynamic linking giúp tái sử dụng mã, nhưng yêu cầu quản lý phiên bản và môi trường triển khai chặt chẽ.
+Dynamic linking promotes code reuse, but requires strict version management and deployment environment control.
 
-## Thời điểm phân giải phụ thuộc
+## Timing of Dependency Resolution
 
-Một câu hỏi quan trọng là: **khi nào hệ thống biết symbol hoặc thư viện nào sẽ được dùng?** Có nhiều thời điểm khác nhau.
+An important question is: **when does the system determine which symbols or libraries will be used?** There are several distinct points in time.
 
-| Thời điểm | Công việc được giải quyết | Ví dụ |
+| Timing | Work Resolved | Example |
 |---|---|---|
-| Compile time | Kiểm tra khai báo, kiểu và tạo tham chiếu trong object file | Compiler biết printf được khai báo trong header |
-| Link time | Kết hợp object, tìm thư viện và ghi nhận phụ thuộc | Linker ghi DT_NEEDED cho shared object |
-| Load time | Tìm và nạp thư viện cần thiết, xử lý relocation khởi động | Dynamic linker nạp libc trước khi main chạy |
-| First-call / lazy binding | Phân giải địa chỉ hàm khi hàm được gọi lần đầu | PLT/GOT chuyển lời gọi qua resolver |
-| Run time explicit loading | Nạp thư viện hoặc plugin theo yêu cầu ứng dụng | dlopen() hoặc LoadLibrary() |
+| Compile time | Checks declarations, types, and emits references in object files | Compiler sees `printf` declared in header |
+| Link time | Combines objects, locates libraries, and records dependencies | Linker records `DT_NEEDED` for a shared object |
+| Load time | Finds and loads needed libraries, processes startup relocations | Dynamic linker loads `libc` before `main` runs |
+| First-call / lazy binding | Resolves function address the first time the function is called | PLT/GOT dispatches the call through the resolver |
+| Run-time explicit loading | Loads a library or plugin upon application request | `dlopen()` or `LoadLibrary()` |
 
-Các thời điểm này có thể được thay đổi bằng tùy chọn linker, cấu hình loader và API của ứng dụng. Không phải mọi symbol đều được phân giải lazy; nhiều relocation dữ liệu và relocation cần thiết cho khởi động phải được xử lý trước khi chương trình chạy bình thường.
+These timings can be altered via linker flags, loader configuration, and application APIs. Not all symbols are lazily resolved; many data relocations and startup-critical relocations must be processed before normal program execution begins.
 
-## Quá trình nạp một ELF executable trên Linux
+## Loading an ELF Executable on Linux
 
-### Vai trò của kernel và dynamic linker
+### Role of the Kernel and Dynamic Linker
 
-Trên Linux, khi một tiến trình gọi execve(), kernel đọc executable và xác định định dạng. Với ELF executable động, ELF header có thể chứa một segment đặc biệt tên **PT_INTERP**. Segment này chỉ ra đường dẫn đến dynamic linker, ví dụ một đường dẫn ld-linux phù hợp với kiến trúc và hệ thống.
+On Linux, when a process calls `execve()`, the kernel reads the executable and identifies its format. For dynamic ELF executables, the ELF header may contain a special segment named **PT_INTERP**. This segment specifies the path to the dynamic linker, such as an `ld-linux` path matching the architecture and system.
 
-Một trình tự khái quát:
+A high-level sequence:
 
-1. Tiến trình gọi execve() với đường dẫn executable và môi trường.
-2. Kernel kiểm tra executable, tạo không gian địa chỉ mới và ánh xạ các segment PT_LOAD của chương trình.
-3. Nếu executable có PT_INTERP, kernel ánh xạ dynamic linker được chỉ định và chuyển quyền điều khiển đến entry point của linker.
-4. Dynamic linker đọc metadata động như DT_NEEDED, tìm và ánh xạ các shared library phụ thuộc.
-5. Dynamic linker xử lý relocation và thiết lập các cấu trúc như GOT/PLT cần thiết.
-6. Các hàm khởi tạo thư viện và chương trình được chạy theo quy tắc ABI/runtime.
-7. Quyền điều khiển cuối cùng đến startup code của executable, rồi startup code gọi main().
+1. A process calls `execve()` with the executable path and environment.
+2. The kernel validates the executable, creates a new address space, and maps the program's `PT_LOAD` segments.
+3. If the executable has `PT_INTERP`, the kernel maps the specified dynamic linker and transfers control to the linker's entry point.
+4. The dynamic linker reads dynamic metadata such as `DT_NEEDED`, locates, and maps dependent shared libraries.
+5. The dynamic linker processes relocations and sets up structures such as GOT/PLT as needed.
+6. Library and program initialization functions are executed according to ABI/runtime rules.
+7. Control eventually reaches the executable's startup code, which calls `main()`.
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Tiến trình gọi execve
+    participant App as Process calling execve
     participant K as Linux kernel
     participant L as Dynamic linker
     participant Lib as Shared libraries
     participant Main as Startup code / main
     App->>K: execve(executable)
-    K->>K: Tạo address space, ánh xạ PT_LOAD
-    K->>L: Chuyển điều khiển qua PT_INTERP
-    L->>Lib: Tìm và ánh xạ DT_NEEDED
-    Lib-->>L: Các shared object sẵn sàng
-    L->>L: Relocation và symbol binding
-    L->>Main: Chạy initialization rồi chuyển đến entry
-    Main->>Main: Startup runtime gọi main()
+    K->>K: Create address space, map PT_LOAD
+    K->>L: Transfer control via PT_INTERP
+    L->>Lib: Locate and map DT_NEEDED
+    Lib-->>L: Shared objects ready
+    L->>L: Relocations and symbol binding
+    L->>Main: Run initialization then jump to entry
+    Main->>Main: Runtime startup calls main()
 ~~~
 
-Đây là mô hình khái quát. Chi tiết thứ tự initialization, TLS, relocation và startup phụ thuộc ABI, linker, libc và loại executable. Với executable liên kết tĩnh, thông thường không có dynamic linker được chỉ ra qua PT_INTERP; runtime khởi tạo theo cách khác.
+This is a conceptual model. Exact details of initialization order, TLS, relocations, and startup depend on ABI, linker, libc, and executable type. For statically linked executables, there is typically no dynamic linker specified via `PT_INTERP`; the runtime initializes differently.
 
-### ELF segments và memory mapping
+### ELF Segments and Memory Mapping
 
-ELF có hai góc nhìn chính:
+ELF has two main views:
 
-- **Sections:** hữu ích cho linker và công cụ phân tích, ví dụ .text, .data, .bss, .dynsym, .dynstr, .rela.dyn, .rela.plt.
-- **Segments:** hướng đến loader, mô tả vùng cần ánh xạ vào bộ nhớ, ví dụ PT_LOAD, PT_INTERP, PT_DYNAMIC, PT_TLS và PT_GNU_STACK.
+- **Sections:** useful for linkers and analysis tools, such as `.text`, `.data`, `.bss`, `.dynsym`, `.dynstr`, `.rela.dyn`, and `.rela.plt`.
+- **Segments:** oriented toward the loader, describing regions to map into memory, such as `PT_LOAD`, `PT_INTERP`, `PT_DYNAMIC`, `PT_TLS`, and `PT_GNU_STACK`.
 
-Loader chủ yếu dựa vào program headers để biết vùng nào cần ánh xạ, quyền truy cập ra sao và interpreter nào cần chạy. Không phải mọi section đều được nạp thành một vùng riêng; nhiều section cùng nằm trong một segment.
+The loader relies primarily on program headers to know which regions to map, with what permissions, and which interpreter to run. Not every section is loaded as a separate region; multiple sections share a single segment.
 
-Một số vùng thường gặp:
+Common regions:
 
-| Vùng | Nội dung | Quyền thường gặp |
+| Region | Content | Typical Permissions |
 |---|---|---|
-| .text | Lệnh máy | Đọc và thực thi |
-| .rodata | Hằng số chỉ đọc | Đọc |
-| .data | Biến toàn cục đã khởi tạo | Đọc/ghi |
-| .bss | Biến toàn cục zero-initialized | Đọc/ghi, thường được zero khi nạp |
-| .dynamic | Metadata cho dynamic linker | Được dùng để tìm dependency và thông tin liên kết |
-| .dynsym / .dynstr | Symbol động và tên symbol | Dữ liệu phục vụ phân giải symbol |
-| .got / .plt | Bảng địa chỉ và stub gọi hàm | Hỗ trợ dynamic linking |
+| `.text` | Machine instructions | Read and execute |
+| `.rodata` | Read-only constants | Read |
+| `.data` | Initialized global variables | Read/write |
+| `.bss` | Zero-initialized global variables | Read/write, typically zeroed upon loading |
+| `.dynamic` | Metadata for dynamic linker | Used to find dependencies and linking info |
+| `.dynsym` / `.dynstr` | Dynamic symbols and symbol names | Data supporting symbol resolution |
+| `.got` / `.plt` | Address tables and call stubs | Supports dynamic linking |
 
-Kernel thường ánh xạ segment theo trang và dùng demand paging. Vì vậy, “nạp chương trình” không nhất thiết có nghĩa đọc toàn bộ nội dung executable và thư viện vào RAM ngay lập tức. Một trang có thể chỉ được đọc từ file khi tiến trình truy cập lần đầu.
+The kernel typically maps segments at page granularity and uses demand paging. Thus, "loading a program" does not necessarily mean reading the entire executable and libraries into RAM immediately. A page may only be read from the file when the process accesses it for the first time.
 
-### Stack ban đầu và auxiliary vector
+### Initial Stack and Auxiliary Vector
 
-Khi tạo tiến trình mới, kernel chuẩn bị stack ban đầu cho chương trình. Trên Linux, vùng này chứa các đối số argc/argv, các biến môi trường envp và một cấu trúc gọi là **auxiliary vector (auxv)**. Auxv truyền thông tin cho startup code và dynamic linker, chẳng hạn kích thước trang, địa chỉ program headers, entry point của executable, địa chỉ nạp interpreter và một số dữ liệu ngẫu nhiên phục vụ bảo mật.
+When creating a new process, the kernel prepares the initial stack for the program. On Linux, this region holds arguments `argc`/`argv`, environment variables `envp`, and a structure called the **auxiliary vector (auxv)**. Auxv passes information to startup code and the dynamic linker, such as page size, program headers address, executable entry point, interpreter load address, and random bytes for security purposes.
 
-Dynamic linker dùng thông tin khởi động này để xác định vị trí các segment đã được ánh xạ và hoàn tất quá trình nạp. Sau đó runtime của chương trình tiếp tục khởi tạo môi trường C/C++ và gọi main(). Chi tiết trường auxv và cách startup hoạt động phụ thuộc kiến trúc, ABI và runtime.
+The dynamic linker uses this startup information to determine where segments were mapped and complete loading. Afterward, the program's runtime finishes initializing the C/C++ environment and calls `main()`. Exact auxv fields and startup behavior depend on architecture, ABI, and runtime.
 
-### ASLR và load bias
+### ASLR and Load Bias
 
-**Address Space Layout Randomization (ASLR)** thay đổi vị trí ánh xạ các vùng bộ nhớ giữa những lần chạy để làm khó việc dự đoán địa chỉ. Shared library và PIE executable thường có thể được ánh xạ tại địa chỉ thay đổi.
+**Address Space Layout Randomization (ASLR)** varies the mapped locations of memory regions across runs to make addresses harder to predict. Shared libraries and PIE executables can typically be mapped at varying addresses.
 
-Vì địa chỉ thực tế có thể khác địa chỉ giả định khi liên kết, loader áp dụng **relocation** để điều chỉnh tham chiếu. Với shared object position-independent, nhiều tham chiếu được thiết kế để hoạt động tại địa chỉ nạp thay đổi mà không cần sửa mọi lệnh máy.
+Because actual runtime addresses can differ from addresses assumed at link time, the loader applies **relocations** to adjust references. With position-independent shared objects, many references are designed to work at varying load addresses without modifying every machine instruction.
 
-## Relocation và phân giải symbol
+## Relocations and Symbol Resolution
 
-### Symbol là gì?
+### What Is a Symbol?
 
-Symbol là tên được dùng để đại diện cho một hàm, biến hoặc đối tượng trong quá trình biên dịch và liên kết. Ví dụ, hàm calculate_total có thể được định nghĩa trong một object file và được gọi từ object file khác.
+A symbol is a name used to represent a function, variable, or object during compilation and linking. For example, `calculate_total` may be defined in one object file and called from another.
 
-Bảng symbol lưu thông tin như tên, loại, phạm vi liên kết, section và giá trị hoặc chỉ số liên quan. Trong executable hoặc shared library, dynamic symbol table giữ những symbol cần thiết cho liên kết động.
+The symbol table stores information such as name, type, linkage scope, section, and associated value or index. In executables or shared libraries, the dynamic symbol table retains symbols needed for dynamic linking.
 
-Các loại liên kết thường gặp:
+Common linkage types:
 
-- **Local symbol:** chỉ có ý nghĩa trong object/module chứa nó.
-- **Global symbol:** có thể được tham chiếu từ object/module khác.
-- **Weak symbol:** có độ ưu tiên thấp hơn strong symbol trong một số quy tắc phân giải; cách xử lý chi tiết phụ thuộc định dạng và ABI.
-- **Undefined symbol:** được tham chiếu nhưng định nghĩa nằm ở nơi khác và cần được linker hoặc loader tìm thấy.
+- **Local symbol:** meaningful only within the object/module containing it.
+- **Global symbol:** can be referenced from other objects/modules.
+- **Weak symbol:** has lower priority than a strong symbol under certain resolution rules; exact handling depends on format and ABI.
+- **Undefined symbol:** referenced here, while its definition lies elsewhere and must be found by the linker or loader.
 
-### Relocation là gì?
+### What Is Relocation?
 
-Compiler thường chưa biết địa chỉ cuối cùng của mọi hàm và biến. Linker hoặc dynamic linker cần sửa các vị trí tham chiếu để chúng trỏ đến địa chỉ đúng. Thông tin mô tả nơi cần sửa và cách tính giá trị được gọi là **relocation entry**.
+The compiler usually does not know the final addresses of all functions and variables. The linker or dynamic linker must patch reference sites so they point to the right addresses. Metadata describing where to patch and how to compute the value is called a **relocation entry**.
 
-Ví dụ, một object file có lệnh gọi hàm external_func nhưng chưa biết hàm sẽ nằm ở đâu. Relocation record chỉ ra vị trí cần cập nhật và loại phép tính địa chỉ. Static linker có thể giải quyết lúc link time; dynamic linker xử lý các relocation còn lại khi nạp shared object.
+For example, an object file contains a call to `external_func` without knowing where the function will reside. A relocation record indicates the location to update and the address calculation type. The static linker may resolve it at link time; the dynamic linker handles remaining relocations when loading shared objects.
 
-Trong ELF, relocation có thể chứa offset, loại relocation, symbol index và addend. Các loại relocation khác nhau theo kiến trúc, ví dụ x86-64 có R_X86_64_RELATIVE, R_X86_64_GLOB_DAT, R_X86_64_JUMP_SLOT và nhiều loại khác.
+In ELF, a relocation may contain an offset, relocation type, symbol index, and addend. Relocation types differ by architecture; for instance, x86-64 defines `R_X86_64_RELATIVE`, `R_X86_64_GLOB_DAT`, `R_X86_64_JUMP_SLOT`, and many others.
 
-### Symbol lookup
+### Symbol Lookup
 
-Khi cần giải quyết một tham chiếu động, loader tìm symbol trong các shared object thuộc lookup scope. Phạm vi tìm kiếm và thứ tự ưu tiên phụ thuộc ELF ABI, thứ tự dependency, visibility, symbol versioning và cấu hình loader.
+When resolving a dynamic reference, the loader searches for the symbol among shared objects in the lookup scope. Search scope and precedence depend on the ELF ABI, dependency order, visibility, symbol versioning, and loader configuration.
 
-Nếu không tìm thấy symbol cần thiết, loader có thể dừng khởi chạy với lỗi undefined symbol hoặc phát sinh lỗi khi lazy binding được thực hiện ở lần gọi đầu. Nếu có nhiều thư viện cùng định nghĩa symbol, quy tắc lookup và symbol interposition có thể quyết định định nghĩa nào được dùng.
+If a needed symbol is not found, the loader may abort startup with an undefined symbol error or raise an error when lazy binding occurs on the first call. If multiple libraries define the same symbol, lookup rules and symbol interposition determine which definition is used.
 
-Visibility có thể giới hạn symbol được nhìn thấy từ bên ngoài:
+Visibility can restrict whether a symbol is externally visible:
 
-- **default visibility:** symbol có thể tham gia phân giải động theo quy tắc thông thường.
-- **hidden visibility:** symbol không được xuất ra để các object khác phân giải như symbol công khai.
+- **default visibility:** the symbol can participate in dynamic resolution under normal rules.
+- **hidden visibility:** the symbol is not exported for other objects to resolve as a public symbol.
 
-Giới hạn symbol công khai giúp giảm xung đột tên và có thể hỗ trợ tối ưu hóa.
+Restricting public symbols reduces name collisions and can aid optimization.
 
-## Eager binding và lazy binding
+## Eager Binding and Lazy Binding
 
-### Eager binding — phân giải sớm
+### Eager Binding — Early Resolution
 
-Với eager binding, các symbol cần liên kết động được phân giải trong quá trình nạp trước khi chương trình bắt đầu thực thi phần mã ứng dụng. Điều này giúp lỗi symbol thường xuất hiện sớm khi khởi động, thay vì chỉ xuất hiện khi một hàm hiếm khi dùng được gọi.
+With eager binding, dynamically linked symbols are resolved during loading before the program starts executing application code. This makes missing-symbol errors appear early at startup, rather than only when a rarely used function is invoked.
 
-Trên ELF/glibc, có thể yêu cầu binding sớm bằng tùy chọn linker như -Wl,-z,now hoặc biến môi trường LD_BIND_NOW=1. Tùy chọn cụ thể và phạm vi áp dụng phụ thuộc toolchain/loader.
+On ELF/glibc, eager binding can be requested via linker options such as `-Wl,-z,now` or the environment variable `LD_BIND_NOW=1`. Exact flags and scope depend on toolchain/loader.
 
-Ưu điểm:
+Advantages:
 
-- phát hiện một số lỗi thiếu symbol ngay lúc khởi động;
-- tránh chi phí resolver ở lần gọi đầu tiên;
-- có thể kết hợp với full RELRO để bảo vệ vùng GOT sau khi relocation hoàn tất.
+- detects certain missing-symbol errors right at startup;
+- avoids resolver overhead on the first function call;
+- can be combined with full RELRO to protect the GOT region after relocations complete.
 
-Hạn chế là thời gian khởi động có thể tăng vì loader phải xử lý cả những hàm mà ứng dụng không bao giờ gọi.
+The downside is that startup time can increase because the loader must process even functions the application never calls.
 
-### Lazy binding — phân giải khi gọi lần đầu
+### Lazy Binding — Resolution on First Call
 
-Lazy binding trì hoãn phân giải một số lời gọi hàm cho đến khi hàm được gọi lần đầu. Cách triển khai ELF phổ biến dùng **Procedure Linkage Table (PLT)** và **Global Offset Table (GOT)**.
+Lazy binding defers resolution of some function calls until the function is called for the first time. The common ELF implementation uses the **Procedure Linkage Table (PLT)** and **Global Offset Table (GOT)**.
 
-Trình tự khái quát:
+High-level sequence:
 
-1. Lệnh gọi hàm đi qua một PLT entry.
-2. Lần đầu, GOT slot chưa chứa địa chỉ hàm cuối cùng và dẫn đến resolver của dynamic linker.
-3. Resolver tìm symbol, áp dụng quy tắc lookup và ghi địa chỉ đích vào GOT slot.
-4. Lời gọi được chuyển đến hàm trong shared library.
-5. Những lần gọi sau có thể nhảy trực tiếp qua địa chỉ đã được ghi trong GOT.
+1. A function call goes through a PLT entry.
+2. On the first call, the GOT slot does not yet hold the final function address and routes to the dynamic linker's resolver.
+3. The resolver finds the symbol, applies lookup rules, and writes the target address into the GOT slot.
+4. Control transfers to the function in the shared library.
+5. Subsequent calls can jump directly via the address stored in the GOT.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng gọi hàm foo"] --> B["PLT entry"]
-    B --> C{"GOT slot đã được phân giải?"}
-    C -->|"Chưa"| D["Dynamic linker resolver"]
-    D --> E["Tìm symbol foo"]
-    E --> F["Ghi địa chỉ foo vào GOT"]
-    F --> G["Chuyển đến foo trong shared library"]
-    C -->|"Rồi"| G
+    A["Application calls function foo"] --> B["PLT entry"]
+    B --> C{"Is GOT slot resolved?"}
+    C -->|"No"| D["Dynamic linker resolver"]
+    D --> E["Locate symbol foo"]
+    E --> F["Write address of foo into GOT"]
+    F --> G["Jump to foo in shared library"]
+    C -->|"Yes"| G
 ~~~
 
-Lazy binding giảm công việc khởi động nếu nhiều hàm không bao giờ được gọi. Đổi lại, lần gọi đầu có thêm chi phí phân giải và lỗi symbol có thể chỉ xuất hiện tại thời điểm đó. Không phải mọi loại relocation đều hỗ trợ lazy binding; cơ chế phổ biến nhất áp dụng cho function call qua PLT.
+Lazy binding reduces startup work if many functions are never invoked. In return, the first call incurs extra resolution overhead and missing-symbol errors may surface only at that moment. Not every relocation type supports lazy binding; the mechanism applies primarily to function calls via the PLT.
 
-### RELRO và bảo vệ GOT
+### RELRO and Protecting the GOT
 
-**RELRO (Relocation Read-Only)** cho phép loader đánh dấu một số vùng chứa dữ liệu relocation thành chỉ đọc sau khi hoàn tất các bước cần thiết. Partial RELRO bảo vệ một phần cấu trúc relocation; full RELRO kết hợp RELRO với eager binding để GOT có thể được bảo vệ sau khi các symbol cần thiết đã được phân giải.
+**RELRO (Relocation Read-Only)** enables the loader to mark certain relocation data regions as read-only after completing necessary steps. Partial RELRO protects part of the relocation structures; full RELRO combines RELRO with eager binding so the GOT can be protected once required symbols are resolved.
 
-Với GNU linker, cấu hình thường gặp là:
+With GNU linkers, a common configuration is:
 
 ~~~bash
 gcc app.c -Wl,-z,relro,-z,now -o app
 ~~~
 
-Full RELRO làm giảm khả năng kẻ tấn công ghi đè các địa chỉ trong GOT sau khi chương trình chạy. Đổi lại, eager binding có thể làm tăng thời gian khởi động. Hiệu quả thực tế phụ thuộc linker, loader và các tùy chọn build.
+Full RELRO reduces the ability of an attacker to overwrite addresses in the GOT while the program runs. In return, eager binding may increase startup time. Actual effectiveness depends on linker, loader, and build options.
 
-### So sánh
+### Comparison
 
-| Tiêu chí | Eager binding | Lazy binding |
+| Criterion | Eager Binding | Lazy Binding |
 |---|---|---|
-| Thời điểm phân giải | Khi nạp trước khi vào mã ứng dụng | Khi symbol function được gọi lần đầu |
-| Thời gian khởi động | Có thể dài hơn | Có thể ngắn hơn |
-| Lần gọi đầu | Không phải trả chi phí resolver lazy | Có thể tốn thêm thời gian |
-| Phát hiện lỗi thiếu symbol | Thường sớm hơn | Có thể muộn đến lần gọi |
-| GOT sau khi phân giải | Có thể được bảo vệ sớm | Một số slot cần cập nhật trong lúc chạy |
+| Resolution timing | At load time before entering app code | When the function symbol is first called |
+| Startup time | Can be longer | Can be shorter |
+| First call | No lazy resolver overhead | Can take extra time |
+| Missing-symbol detection | Usually earlier | Can be delayed until call time |
+| GOT after resolution | Can be protected early | Some slots must remain writable at runtime |
 
-## GOT, PLT và Position-Independent Code
+## GOT, PLT, and Position-Independent Code
 
 ### Global Offset Table
 
-**GOT (Global Offset Table)** là bảng chứa địa chỉ hoặc giá trị cần thiết để mã position-independent truy cập dữ liệu và hàm ở địa chỉ có thể thay đổi. Thay vì mã máy nhúng địa chỉ tuyệt đối cố định, lệnh có thể đọc địa chỉ từ GOT.
+The **GOT (Global Offset Table)** is a table holding addresses or values needed for position-independent code to access data and functions at addresses that may vary. Instead of embedding fixed absolute addresses in machine instructions, instructions can read addresses from the GOT.
 
 ### Procedure Linkage Table
 
-**PLT (Procedure Linkage Table)** chứa các stub phục vụ lời gọi hàm trong shared library. Với lazy binding, PLT entry đầu tiên chuyển qua resolver; sau khi GOT slot được cập nhật, những lần gọi sau đi đến hàm đã phân giải.
+The **PLT (Procedure Linkage Table)** contains stubs for calling functions in shared libraries. Under lazy binding, a PLT entry first routes through the resolver; once the GOT slot is updated, subsequent calls go straight to the resolved function.
 
-Không phải mọi kiến trúc hoặc toolchain đều tạo PLT/GOT giống hệt nhau. Đây là mô hình phổ biến trong ELF trên Linux.
+Not all architectures or toolchains construct PLT/GOT identically. This is a common ELF model on Linux.
 
-### Position-independent code
+### Position-Independent Code
 
-**Position-Independent Code (PIC)** là mã có thể chạy đúng khi được ánh xạ tại các địa chỉ khác nhau. Shared library thường được biên dịch với -fPIC để có thể dùng chung giữa nhiều tiến trình và hỗ trợ ASLR.
+**Position-Independent Code (PIC)** is code that runs correctly when mapped at varying addresses. Shared libraries are typically compiled with `-fPIC` so they can be shared across processes and support ASLR.
 
-Executable PIE (Position-Independent Executable) cũng có thể được ánh xạ tại địa chỉ ngẫu nhiên. Compiler/linker thường hỗ trợ bằng các tùy chọn như -fPIE và -pie.
+PIE (Position-Independent Executable) executables can also be mapped at randomized addresses. Compilers/linkers typically support this with flags such as `-fPIE` and `-pie`.
 
-PIC/PIE không loại bỏ mọi relocation. Loader vẫn có thể cần xử lý một số relocation dữ liệu hoặc symbol, nhưng thiết kế mã giúp giảm nhu cầu sửa mã lệnh và cho phép chia sẻ các trang mã chỉ đọc.
+PIC/PIE does not eliminate all relocations. The loader may still need to process certain data or symbol relocations, but the code design reduces the need to patch instructions and enables sharing read-only code pages.
 
-## Đường dẫn tìm shared library trên Linux
+## Shared Library Lookup Paths on Linux
 
-### DT_NEEDED và SONAME
+### DT_NEEDED and SONAME
 
-Khi liên kết động, executable thường ghi metadata về các thư viện cần thiết trong dynamic section. Với ELF, mỗi dependency trực tiếp thường được biểu diễn bằng mục **DT_NEEDED** chứa tên thư viện.
+When dynamically linking, an executable usually records metadata about required libraries in the dynamic section. In ELF, each direct dependency is commonly represented by a **DT_NEEDED** entry containing the library name.
 
-Shared library thường khai báo **SONAME (shared object name)** để biểu diễn tên ABI mà executable phụ thuộc. Ví dụ, một thư viện có thể có tệp thật libsample.so.1.4.2, SONAME là libsample.so.1, và các symlink phát triển như libsample.so trỏ đến bản phù hợp.
+Shared libraries typically declare a **SONAME (shared object name)** representing the ABI name the executable depends on. For example, a library may have the real file `libsample.so.1.4.2`, a SONAME of `libsample.so.1`, and a development symlink `libsample.so` pointing to the appropriate version.
 
-Một cấu trúc ví dụ:
+Example structure:
 
 ~~~text
 libsample.so       -> libsample.so.1
@@ -311,37 +311,37 @@ libsample.so.1     -> libsample.so.1.4.2
 libsample.so.1.4.2
 ~~~
 
-Executable liên kết với SONAME libsample.so.1 có thể tiếp tục chạy với bản cập nhật tương thích ABI trong cùng major version. Nếu nhà phát triển phá vỡ ABI, thư viện nên đổi SONAME để ứng dụng cũ không vô tình nạp một phiên bản không tương thích.
+An executable linked against SONAME `libsample.so.1` can continue running with ABI-compatible updates within the same major version. If developers break the ABI, the library should change its SONAME so older applications do not accidentally load an incompatible version.
 
-### Search path trên glibc/Linux
+### Search Path on glibc/Linux
 
-Khi một dependency không chứa dấu gạch chéo trong tên, glibc dynamic linker tìm thư viện theo các nguồn cấu hình. Trình tự chi tiết có thể phụ thuộc tag ELF, secure-execution mode, cache và cấu hình hệ thống. Một quy tắc khái quát phổ biến là:
+When a dependency name contains no slashes, the glibc dynamic linker searches for the library using configured sources. Exact ordering may depend on ELF tags, secure-execution mode, caches, and system configuration. A common conceptual order is:
 
-1. DT_RPATH của executable/dependency nếu không có DT_RUNPATH tương ứng;
-2. biến môi trường LD_LIBRARY_PATH, trừ các trường hợp secure-execution loại bỏ nó;
-3. DT_RUNPATH của object chứa dependency trực tiếp;
-4. cache do ldconfig tạo, thường là /etc/ld.so.cache;
-5. các thư mục mặc định theo kiến trúc và cấu hình hệ thống.
+1. `DT_RPATH` of the executable/dependency if there is no corresponding `DT_RUNPATH`;
+2. the `LD_LIBRARY_PATH` environment variable, unless stripped in secure-execution mode;
+3. `DT_RUNPATH` of the object containing the direct dependency;
+4. the cache generated by `ldconfig`, typically `/etc/ld.so.cache`;
+5. default system directories according to architecture and configuration.
 
-Đây là mô tả cho glibc/Linux phổ biến; các loader khác có thể có thứ tự và quy tắc khác. DT_RPATH có hành vi kế thừa qua cây dependency khác DT_RUNPATH; RUNPATH thường chỉ áp dụng cho dependency trực tiếp của object khai báo nó.
+This describes common glibc/Linux behavior; other loaders may have different orders and rules. `DT_RPATH` propagates down the dependency tree differently from `DT_RUNPATH`; `RUNPATH` typically applies only to direct dependencies of the object declaring it.
 
-Nếu tên dependency chứa dấu /, loader có thể xem đó là đường dẫn trực tiếp thay vì tìm theo danh sách thư mục.
+If a dependency name contains `/`, the loader may treat it as a direct path rather than searching directory lists.
 
 ### LD_LIBRARY_PATH
 
-LD_LIBRARY_PATH cho phép thêm thư mục tìm thư viện khi chạy. Ví dụ:
+`LD_LIBRARY_PATH` allows adding library search directories at runtime. Example:
 
 ~~~bash
 LD_LIBRARY_PATH=/opt/myapp/lib ./myapp
 ~~~
 
-Cách này hữu ích khi thử nghiệm hoặc triển khai ứng dụng tự chứa trong một thư mục riêng. Tuy nhiên, nếu thư mục trong biến môi trường có thể bị người không tin cậy ghi, kẻ tấn công có thể đặt shared library giả để được nạp thay cho thư viện mong muốn.
+This is useful for testing or deploying a self-contained application in its own directory. However, if a directory in the environment variable is writable by untrusted users, an attacker can place a fake shared library to be loaded instead of the intended one.
 
-Trong secure-execution mode, chẳng hạn một số trường hợp executable có set-user-ID hoặc file capabilities, glibc bỏ qua hoặc lọc nhiều biến môi trường loader nhạy cảm. Không nên dựa vào biến môi trường để cấu hình thư viện cho chương trình đặc quyền.
+In secure-execution mode, such as certain cases where an executable has set-user-ID or file capabilities, glibc ignores or filters sensitive loader environment variables. One should not rely on environment variables to configure libraries for privileged programs.
 
-### RPATH, RUNPATH và $ORIGIN
+### RPATH, RUNPATH, and $ORIGIN
 
-Linker có thể nhúng đường dẫn tìm thư viện vào executable hoặc shared library. $ORIGIN thường được mở rộng thành thư mục chứa ELF object đang được xét, cho phép xây dựng ứng dụng có cấu trúc thư mục tương đối:
+The linker can embed library search paths into an executable or shared library. `$ORIGIN` typically expands to the directory containing the ELF object being evaluated, allowing applications to use relative directory layouts:
 
 ~~~text
 myapp/
@@ -349,68 +349,68 @@ myapp/
   lib/libsample.so.1
 ~~~
 
-Có thể liên kết với RUNPATH tương đối bằng tùy chọn tương tự:
+You can link with a relative RUNPATH using an option like:
 
 ~~~bash
 gcc app.c -L./lib -lsample -Wl,-rpath,'$ORIGIN/../lib' -o myapp
 ~~~
 
-Lệnh trên là ví dụ cho GCC và ELF linker phổ biến. Dấu nháy đơn giúp shell không mở rộng $ORIGIN; dynamic linker mới xử lý token này. Cần kiểm tra kết quả bằng readelf vì toolchain có thể tạo DT_RUNPATH hoặc DT_RPATH tùy linker và tùy chọn.
+This command is an example for GCC and common ELF linkers. Single quotes prevent the shell from expanding `$ORIGIN`; the dynamic linker processes that token. Check the output with `readelf` because toolchains may emit `DT_RUNPATH` or `DT_RPATH` depending on linker and flags.
 
-Không nên nhúng đường dẫn đến thư mục có thể bị người dùng không tin cậy ghi. Một RUNPATH trỏ vào thư mục dùng chung có quyền ghi rộng có thể tạo nguy cơ library hijacking.
+Do not embed paths pointing to directories writable by untrusted users. A `RUNPATH` pointing to a world-writable shared directory can create a library hijacking risk.
 
-### ldconfig và cache thư viện
+### ldconfig and the Library Cache
 
-Trên nhiều hệ Linux dùng glibc, ldconfig quét các thư mục thư viện được cấu hình, cập nhật symlink phù hợp và xây dựng cache /etc/ld.so.cache. Khi cài thư viện hệ thống, package manager thường tích hợp bước này.
+On many glibc-based Linux systems, `ldconfig` scans configured library directories, updates appropriate symlinks, and builds `/etc/ld.so.cache`. When installing system libraries, package managers typically integrate this step.
 
-Người quản trị có thể khai báo thư mục thư viện bổ sung trong cấu hình hệ thống theo quy định của bản phân phối rồi chạy ldconfig. Không nên tùy tiện sửa cache hoặc symlink thủ công nếu package manager đang quản lý thư viện đó.
+Administrators can declare additional library directories in system configuration according to distribution conventions and run `ldconfig`. Do not arbitrarily edit the cache or symlinks manually if a package manager manages those libraries.
 
-## ABI, phiên bản thư viện và tương thích
+## ABI, Library Versioning, and Compatibility
 
-### API và ABI
+### API and ABI
 
-**API (Application Programming Interface)** mô tả giao diện ở mức mã nguồn: tên hàm, tham số, kiểu dữ liệu và hợp đồng sử dụng.
+**API (Application Programming Interface)** describes the source-level interface: function names, parameters, data types, and usage contracts.
 
-**ABI (Application Binary Interface)** mô tả quy ước ở mức nhị phân, chẳng hạn:
+**ABI (Application Binary Interface)** describes binary-level conventions, such as:
 
-- cách truyền tham số qua thanh ghi hoặc stack;
-- cách trả kết quả;
-- quy tắc đặt tên symbol (name mangling);
-- bố cục struct/class và alignment;
-- quy ước gọi hàm;
-- định dạng object, relocation và symbol;
-- quy tắc xử lý exception, TLS và runtime.
+- how arguments are passed via registers or the stack;
+- how return values are passed;
+- symbol naming rules (name mangling);
+- struct/class layout and alignment;
+- calling conventions;
+- object, relocation, and symbol formats;
+- exception handling, TLS, and runtime rules.
 
-Hai phiên bản thư viện có API giống nhau vẫn có thể không tương thích ABI nếu thay đổi bố cục dữ liệu, calling convention hoặc quy tắc symbol. Ngược lại, thư viện có thể thay đổi phần cài đặt nội bộ mà vẫn giữ ABI tương thích.
+Two library versions with identical APIs can still be ABI-incompatible if data layouts, calling conventions, or symbol rules change. Conversely, a library can change internal implementation while preserving ABI compatibility.
 
-### SONAME và symbol versioning
+### SONAME and Symbol Versioning
 
-SONAME giúp executable ghi nhận ABI family mà nó cần. Symbol versioning cho phép một shared library cung cấp nhiều phiên bản của cùng một symbol hoặc đánh dấu phiên bản ABI mà executable yêu cầu.
+SONAME helps an executable record the ABI family it requires. Symbol versioning allows a single shared library to provide multiple versions of the same symbol or mark the ABI version an executable requires.
 
-Ví dụ, thư viện C++ có thể xuất hiện lỗi kiểu GLIBCXX_3.4.xx not found khi chương trình yêu cầu phiên bản symbol mà libstdc++ hiện có không cung cấp. Lỗi này không nhất thiết là thiếu toàn bộ thư viện; có thể thư viện tìm thấy nhưng phiên bản symbol không phù hợp.
+For example, C++ libraries may produce errors like `GLIBCXX_3.4.xx not found` when a program requires a symbol version not provided by the installed `libstdc++`. This error does not necessarily mean the entire library is missing; the library may be found, but lack the needed symbol version.
 
-Không nên chỉ tạo symlink giả để ép tên thư viện mới thành tên cũ. Symlink không làm cho ABI không tương thích trở nên tương thích. Cách xử lý đúng là cài phiên bản thư viện phù hợp, rebuild ứng dụng với ABI mục tiêu hoặc đóng gói đúng runtime dependency.
+Do not simply create a fake symlink to alias a new library name to an old one. A symlink does not make an incompatible ABI compatible. The proper fix is to install the right library version, rebuild the application against the target ABI, or package the proper runtime dependency.
 
-### Dependency graph và transitive dependency
+### Dependency Graph and Transitive Dependencies
 
-Một executable có thể phụ thuộc trực tiếp vào libA, còn libA lại phụ thuộc libB và libC. Đây là dependency graph. Loader phải tìm và nạp các dependency cần thiết theo quy tắc của nền tảng, bao gồm cả phụ thuộc bắc cầu.
+An executable may depend directly on `libA`, while `libA` depends on `libB` and `libC`. This forms a dependency graph. The loader must find and load required dependencies per platform rules, including transitive dependencies.
 
-Một chương trình có thể tìm thấy libA nhưng vẫn thất bại vì libB thiếu hoặc symbol cần từ libC không có. Vì vậy, kiểm tra chỉ danh sách thư viện trực tiếp chưa đủ; cần xem toàn bộ cây dependency và phiên bản symbol.
+A program might find `libA` yet still fail because `libB` is missing or a symbol needed from `libC` is absent. Checking only the list of direct libraries is therefore insufficient; one must inspect the full dependency tree and symbol versions.
 
-## Nạp thư viện trong lúc chạy: dlopen và dlsym
+## Loading Libraries at Runtime: dlopen and dlsym
 
-### Vì sao cần nạp muộn?
+### Why Load Libraries Late?
 
-Một số ứng dụng không muốn nạp mọi module ngay khi khởi động. Ví dụ:
+Some applications do not want to load every module at startup. For example:
 
-- trình chỉnh sửa chỉ nạp plugin khi người dùng bật plugin;
-- ứng dụng media chỉ nạp codec khi gặp định dạng tương ứng;
-- chương trình có backend cơ sở dữ liệu tùy cấu hình;
-- ứng dụng hỗ trợ driver hoặc extension do bên thứ ba cung cấp.
+- an editor loads a plugin only when the user enables it;
+- a media application loads a codec only when encountering that format;
+- a program has configurable database backends;
+- an application supports third-party drivers or extensions.
 
-Trên Linux/POSIX, API thường dùng là dlopen(), dlsym() và dlclose() từ thư viện dynamic loading.
+On Linux/POSIX, the common APIs are `dlopen()`, `dlsym()`, and `dlclose()` from the dynamic loading library.
 
-### Ví dụ dlopen/dlsym
+### dlopen/dlsym Example
 
 ~~~c
 #include <dlfcn.h>
@@ -442,154 +442,154 @@ int main(void) {
 }
 ~~~
 
-Có thể build chương trình với:
+You can build this program with:
 
 ~~~bash
 gcc main.c -o app -ldl
 ~~~
 
-Ví dụ giả định plugin export symbol compute với ABI tương thích chữ ký hàm đã khai báo. Trong C, chuyển đổi từ void * trả về bởi dlsym sang function pointer là cách dùng được hỗ trợ theo quy ước POSIX, dù quy tắc ngôn ngữ C thuần có những khác biệt giữa nền tảng.
+The example assumes the plugin exports the `compute` symbol with an ABI matching the declared function signature. In C, casting the `void *` returned by `dlsym` to a function pointer is supported under POSIX conventions, though strict C language rules vary across platforms.
 
-dlopen() trả về handle hoặc NULL. dlsym() tra symbol trong phạm vi handle và các dependency liên quan. dlerror() cung cấp thông tin lỗi; nên xóa lỗi cũ trước khi gọi dlsym và kiểm tra lỗi sau đó, vì một symbol hợp lệ về mặt ABI có thể có giá trị địa chỉ NULL trong các trường hợp đặc biệt.
+`dlopen()` returns a handle or `NULL`. `dlsym()` looks up a symbol within the handle's scope and related dependencies. `dlerror()` provides error diagnostics; clear previous errors before calling `dlsym` and check for errors afterward, because an ABI-valid symbol could have a `NULL` address in special cases.
 
-### RTLD_LAZY và RTLD_NOW
+### RTLD_LAZY and RTLD_NOW
 
-- RTLD_LAZY: trì hoãn một số phân giải function symbol đến lần gọi đầu tiên, nếu loader hỗ trợ.
-- RTLD_NOW: yêu cầu phân giải các symbol cần thiết trước khi dlopen() trả về thành công.
+- `RTLD_LAZY`: defers some function symbol resolution until first call, if supported by the loader.
+- `RTLD_NOW`: requires resolving necessary symbols before `dlopen()` returns success.
 
-RTLD_LOCAL thường giữ symbol của object mới nạp trong phạm vi cục bộ; RTLD_GLOBAL cho phép symbol của object đó tham gia phân giải cho các object được nạp sau trong phạm vi phù hợp. Các cờ và hành vi chi tiết tùy nền tảng.
+`RTLD_LOCAL` typically keeps symbols of the newly loaded object in local scope; `RTLD_GLOBAL` allows its symbols to participate in resolution for subsequently loaded objects in appropriate scopes. Exact flags and behaviors vary by platform.
 
-### dlclose và vòng đời module
+### dlclose and Module Lifecycle
 
-dlclose() giảm tham chiếu đến handle. Khi số tham chiếu phù hợp về 0, loader có thể tháo shared object khỏi tiến trình và chạy hàm kết thúc theo quy tắc nền tảng. Tuy nhiên, không nên giả định mọi object lập tức được unmap; dependency, handle khác, TLS, callback hoặc runtime có thể còn tham chiếu.
+`dlclose()` decrements the reference count on a handle. When the relevant count reaches zero, the loader may unload the shared object from the process and run termination hooks according to platform rules. However, one should not assume every object is unmapped immediately; dependencies, other handles, TLS, callbacks, or the runtime may still hold references.
 
-Nếu ứng dụng giữ function pointer, callback hoặc đối tượng có code nằm trong plugin sau khi dlclose(), lời gọi sau đó có thể nhảy vào vùng mã đã bị tháo. Vì vậy, cần hủy callback, giải phóng đối tượng và bảo đảm không còn luồng đang thực thi trong plugin trước khi đóng module.
+If the application retains function pointers, callbacks, or objects backed by code inside a plugin after `dlclose()`, subsequent calls could jump into unmapped memory. Therefore, unregister callbacks, destroy objects, and ensure no threads are executing inside the plugin before closing the module.
 
-## Thư viện động trên Windows
+## Dynamic Libraries on Windows
 
-Windows dùng định dạng PE và cơ chế DLL. Executable có thể khai báo dependency trong import table. Khi khởi chạy, Windows loader tìm DLL, ánh xạ image vào tiến trình, xử lý import và relocation cần thiết, rồi thực hiện các bước initialization theo quy tắc nền tảng.
+Windows uses the PE format and DLL mechanisms. Executables can declare dependencies in the import table. At launch, the Windows loader finds DLLs, maps images into the process, processes imports and required relocations, and runs initialization steps per platform rules.
 
-Một số khái niệm tương ứng:
+Corresponding concepts:
 
 | ELF/Linux | Windows PE |
 |---|---|
-| Shared object .so | Dynamic-link library .dll |
+| Shared object `.so` | Dynamic-link library `.dll` |
 | Dynamic linker/loader | Windows loader |
-| DT_NEEDED | Import table / dependency metadata |
-| GOT/PLT | Import Address Table (IAT) và cơ chế thunk |
-| dlopen() | LoadLibrary() |
-| dlsym() | GetProcAddress() |
-| dlclose() | FreeLibrary() |
-| RPATH/RUNPATH và LD_LIBRARY_PATH | DLL search path và các cơ chế cấu hình tìm DLL |
+| `DT_NEEDED` | Import table / dependency metadata |
+| GOT/PLT | Import Address Table (IAT) and thunk mechanism |
+| `dlopen()` | `LoadLibrary()` |
+| `dlsym()` | `GetProcAddress()` |
+| `dlclose()` | `FreeLibrary()` |
+| `RPATH`/`RUNPATH` and `LD_LIBRARY_PATH` | DLL search path and DLL lookup configuration mechanisms |
 
-Windows có thể nạp DLL khi khởi động nếu executable import trực tiếp, hoặc nạp muộn bằng LoadLibrary(). GetProcAddress() lấy địa chỉ export theo tên hoặc ordinal. FreeLibrary() giảm reference count của module.
+Windows can load DLLs at startup when imported directly by the executable, or load them later using `LoadLibrary()`. `GetProcAddress()` retrieves an export address by name or ordinal. `FreeLibrary()` decrements the module reference count.
 
-### DLL search order
+### DLL Search Order
 
-Windows tìm DLL theo quy tắc phụ thuộc phiên bản, cấu hình Safe DLL Search Mode, Known DLLs, package, application directory, system directories, PATH và các API lựa chọn đường dẫn. Không nên ghi nhớ một danh sách đơn giản như thể mọi phiên bản Windows đều có thứ tự giống hệt nhau.
+Windows searches for DLLs according to rules depending on version, Safe DLL Search Mode configuration, Known DLLs, packages, application directory, system directories, `PATH`, and path-selection APIs. Do not memorize a simplified list as if every Windows version shares the exact same order.
 
-Để giảm rủi ro DLL search-order hijacking:
+To reduce DLL search-order hijacking risks:
 
-- ưu tiên nạp DLL bằng đường dẫn tuyệt đối khi ứng dụng biết vị trí tin cậy;
-- dùng SetDefaultDllDirectories và AddDllDirectory khi phù hợp;
-- tránh thư mục có quyền ghi cho người dùng không tin cậy trong search path;
-- không đặt DLL nhạy cảm trong thư mục làm việc hiện tại nếu thư mục đó có thể bị thay đổi;
-- kiểm tra chữ ký và nguồn gốc binary theo chính sách triển khai.
+- prefer loading DLLs by absolute path when the application knows a trusted location;
+- use `SetDefaultDllDirectories` and `AddDllDirectory` when appropriate;
+- avoid directories writable by untrusted users in search paths;
+- avoid placing sensitive DLLs in the current working directory if that directory can be altered;
+- verify binary signatures and provenance per deployment policy.
 
-Delay loading cho phép trì hoãn việc nạp một số DLL đến khi hàm import tương ứng được gọi lần đầu. Cơ chế này tương tự ý tưởng lazy loading, nhưng chi tiết triển khai của PE khác PLT/GOT trên ELF.
+Delay loading allows deferring the loading of certain DLLs until an imported function is first called. This idea parallels lazy loading, though PE implementation details differ from PLT/GOT on ELF.
 
-## Các lỗi thường gặp khi nạp và liên kết thư viện
+## Common Errors When Loading and Linking Libraries
 
-| Thông báo hoặc hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Message or Symptom | Possible Cause | What to Check |
 |---|---|---|
-| cannot open shared object file | Loader không tìm thấy shared library | Kiểm tra DT_NEEDED, search path, cache và kiến trúc |
-| undefined symbol | Thiếu symbol hoặc lookup scope không có định nghĩa tương thích | Kiểm tra symbol table, dependency và visibility |
-| version X not found | Thư viện tìm thấy nhưng thiếu symbol version được yêu cầu | Kiểm tra symbol version và phiên bản package |
-| wrong ELF class | Trộn binary 32-bit và 64-bit không tương thích | Kiểm tra ELF class và kiến trúc |
-| Exec format error | Định dạng hoặc kiến trúc executable không được hỗ trợ | Kiểm tra file format, architecture và quyền thực thi |
-| DLL not found | Windows loader không tìm thấy DLL | Kiểm tra dependency và DLL search path |
-| Entry point not found | DLL không export symbol mà ứng dụng yêu cầu | Kiểm tra export table và phiên bản DLL |
-| Chương trình chạy trên máy build nhưng lỗi trên máy khác | Môi trường thư viện hoặc ABI khác nhau | Kiểm tra runtime dependency và đóng gói |
+| `cannot open shared object file` | Loader cannot find shared library | Check `DT_NEEDED`, search paths, cache, and architecture |
+| `undefined symbol` | Missing symbol or lookup scope lacks a compatible definition | Check symbol table, dependencies, and visibility |
+| `version X not found` | Library found, but lacks the required symbol version | Check symbol versions and package version |
+| `wrong ELF class` | Mixing incompatible 32-bit and 64-bit binaries | Check ELF class and architecture |
+| `Exec format error` | Unsupported executable format or architecture | Check file format, architecture, and execute permissions |
+| `DLL not found` | Windows loader cannot find DLL | Check dependencies and DLL search paths |
+| `Entry point not found` | DLL does not export the symbol requested by the app | Check export table and DLL version |
+| Program runs on build machine but fails elsewhere | Different library environment or ABI | Check runtime dependencies and packaging |
 
-Một lỗi loader có thể xảy ra trước khi main() chạy. Vì vậy, log của ứng dụng có thể chưa được khởi tạo; thông báo lỗi có thể đến trực tiếp từ dynamic linker hoặc hệ điều hành.
+A loader error can happen before `main()` runs. Consequently, application logging may not yet be initialized; the error message may come directly from the dynamic linker or operating system.
 
-## Công cụ kiểm tra dependency trên Linux
+## Tools for Inspecting Dependencies on Linux
 
 ### readelf
 
-readelf đọc cấu trúc ELF mà không cần thực thi chương trình:
+`readelf` reads ELF structures without executing the program:
 
 ~~~bash
-# Xem program headers, gồm PT_INTERP và PT_LOAD
+# View program headers, including PT_INTERP and PT_LOAD
 readelf -l ./myapp
 
-# Xem dynamic section, gồm NEEDED, RPATH và RUNPATH
+# View dynamic section, including NEEDED, RPATH, and RUNPATH
 readelf -d ./myapp
 
-# Xem symbol động
+# View dynamic symbols
 readelf --dyn-syms ./myapp
 
-# Xem relocation
+# View relocations
 readelf -r ./myapp
 ~~~
 
-Các lệnh này hữu ích khi muốn xác định executable cần interpreter nào, thư viện nào và symbol/relocation nào được ghi nhận.
+These commands are useful for determining which interpreter, libraries, and symbols/relocations an executable records.
 
 ### objdump
 
-objdump cũng có thể hiển thị metadata và bảng symbol:
+`objdump` can also display metadata and symbol tables:
 
 ~~~bash
 objdump -p ./myapp
 objdump -T ./myapp
 ~~~
 
-### ldd và cảnh báo với binary không tin cậy
+### ldd and Warnings for Untrusted Binaries
 
-ldd ./myapp thường hiển thị shared library mà loader sẽ dùng trong môi trường hiện tại. Tuy nhiên, không nên dùng ldd một cách tùy tiện với executable không tin cậy: tùy cách triển khai và lịch sử nền tảng, việc kiểm tra có thể dẫn đến thực thi mã. Với binary lạ, ưu tiên readelf -d hoặc objdump -p để đọc dependency metadata mà không chạy chương trình.
+`ldd ./myapp` typically shows the shared libraries the loader would use in the current environment. However, do not casually run `ldd` on untrusted executables: depending on implementation and platform history, inspection may trigger code execution. For unfamiliar binaries, prefer `readelf -d` or `objdump -p` to inspect dependency metadata without running the program.
 
 ### LD_DEBUG
 
-Trên glibc, có thể bật log chẩn đoán của dynamic linker:
+On glibc, you can enable dynamic linker diagnostic logging:
 
 ~~~bash
 LD_DEBUG=libs,reloc,bindings ./myapp
 ~~~
 
-Các nhóm log có thể cho biết loader tìm thư viện ở đâu, xử lý relocation và bind symbol thế nào. Nội dung rất chi tiết nên chỉ nên bật khi cần chẩn đoán và tránh để log nhạy cảm xuất hiện trong môi trường sản xuất.
+Log categories reveal where the loader searches for libraries, how it processes relocations, and how it binds symbols. Output is very detailed, so enable it only for diagnostics and avoid exposing sensitive logs in production.
 
-## Bảo mật của dynamic loading
+## Security of Dynamic Loading
 
-### Library hijacking
+### Library Hijacking
 
-Nếu loader tìm thư viện trong thư mục mà người không tin cậy có thể ghi, kẻ tấn công có thể đặt một thư viện giả có cùng tên. Khi ứng dụng khởi chạy, loader có thể nạp thư viện giả trước thư viện thật theo search order. Đây là một dạng library hijacking.
+If the loader searches for libraries in a directory writable by untrusted users, an attacker can place a fake library with the same name. When the application launches, the loader may load the fake library ahead of the real one according to search order. This is a form of library hijacking.
 
-Trên Linux, rủi ro có thể đến từ LD_LIBRARY_PATH, RPATH/RUNPATH trỏ vào thư mục ghi được hoặc cấu hình package sai. Trên Windows, DLL search-order hijacking có thể xảy ra nếu DLL được tìm trong thư mục không tin cậy.
+On Linux, risks can arise from `LD_LIBRARY_PATH`, `RPATH`/`RUNPATH` pointing to writable directories, or misconfigured packages. On Windows, DLL search-order hijacking can occur if DLLs are searched in untrusted directories.
 
-### LD_PRELOAD và symbol interposition
+### LD_PRELOAD and Symbol Interposition
 
-LD_PRELOAD cho phép yêu cầu glibc nạp một số shared object trước các dependency thông thường để symbol trong đó có thể được ưu tiên trong một số quy tắc lookup. Cơ chế này hữu ích cho profiling, tracing, thay thế hàm hoặc thử nghiệm.
+`LD_PRELOAD` lets you ask glibc to load specified shared objects before normal dependencies so symbols in them can take precedence under certain lookup rules. This mechanism is useful for profiling, tracing, function interposition, or testing.
 
-Ví dụ, một thư viện instrumentation có thể bọc hàm malloc để đo số lần cấp phát. Tuy nhiên, cùng cơ chế có thể bị lạm dụng để chặn hoặc thay đổi hành vi chương trình. Trong secure-execution mode, glibc giới hạn hoặc bỏ qua các biến môi trường loader nhạy cảm như LD_PRELOAD.
+For example, an instrumentation library can wrap `malloc` to count allocations. However, the same mechanism can be abused to intercept or alter program behavior. In secure-execution mode, glibc restricts or ignores sensitive loader environment variables such as `LD_PRELOAD`.
 
-### Nguyên tắc triển khai an toàn
+### Secure Deployment Principles
 
-- chỉ nạp thư viện từ nguồn và thư mục tin cậy;
-- giới hạn quyền ghi trên thư mục chứa executable và shared library;
-- kiểm soát search path, tránh thư mục hiện hành hoặc thư mục tạm không tin cậy;
-- quản lý dependency bằng package manager hoặc manifest có kiểm soát;
-- kiểm tra chữ ký/hash theo quy trình phát hành;
-- giữ ABI và SONAME nhất quán;
-- không cho plugin không tin cậy chạy trong tiến trình có quyền cao nếu chưa có sandbox hoặc ranh giới bảo vệ phù hợp;
-- ghi log nguồn thư viện được nạp và xử lý lỗi dependency rõ ràng.
+- load libraries only from trusted sources and directories;
+- restrict write permissions on directories holding executables and shared libraries;
+- control search paths, avoiding current working directories or untrusted temporary directories;
+- manage dependencies using controlled package managers or manifests;
+- verify signatures/hashes per release procedures;
+- maintain consistent ABIs and SONAMEs;
+- do not run untrusted plugins inside privileged processes without proper sandboxing or isolation boundaries;
+- log loaded library sources and handle dependency errors explicitly.
 
-Dynamic linker hoạt động trong tiến trình của ứng dụng và thường có quyền tương đương tiến trình đó. Nếu ứng dụng chạy với quyền cao, thư viện được nạp cũng có thể thực thi mã với quyền cao. Vì vậy, kiểm soát nguồn thư viện là một phần của kiểm soát chuỗi cung ứng phần mềm.
+The dynamic linker runs inside the application's process and typically holds the same privileges as that process. If an application runs with high privileges, loaded libraries can also execute code with high privileges. Controlling library provenance is therefore part of software supply-chain security.
 
-## Ví dụ tổng hợp: xây dựng và chạy ứng dụng dùng shared library
+## End-to-End Example: Building and Running a Shared-Library App
 
-Giả sử ta có thư viện cung cấp hàm cộng hai số.
+Suppose we have a library providing a function that adds two numbers.
 
-Tệp header:
+Header file:
 
 ~~~c
 #ifndef LIBMATHX_H
@@ -600,7 +600,7 @@ int add_numbers(int a, int b);
 #endif
 ~~~
 
-Tệp cài đặt thư viện:
+Library implementation file:
 
 ~~~c
 #include "libmathx.h"
@@ -610,7 +610,7 @@ int add_numbers(int a, int b) {
 }
 ~~~
 
-Tạo shared library trên Linux:
+Build the shared library on Linux:
 
 ~~~bash
 gcc -fPIC -I. -c mathx.c -o mathx.o
@@ -619,7 +619,7 @@ ln -s libmathx.so.1.0 libmathx.so.1
 ln -s libmathx.so.1 libmathx.so
 ~~~
 
-Chương trình sử dụng thư viện:
+Program using the library:
 
 ~~~c
 #include <stdio.h>
@@ -631,58 +631,57 @@ int main(void) {
 }
 ~~~
 
-Liên kết ứng dụng với thư viện:
+Link the application with the library:
 
 ~~~bash
 gcc main.c -I. -L. -lmathx -Wl,-rpath,'$ORIGIN' -o app
 ~~~
 
-Nếu thư viện nằm cùng thư mục với executable và RUNPATH được thiết lập như ví dụ, có thể chạy:
+If the library is in the same directory as the executable and `RUNPATH` is configured as shown, you can run:
 
 ~~~bash
 ./app
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 30
 ~~~
 
-Có thể kiểm tra dependency và RUNPATH:
+You can inspect dependencies and `RUNPATH`:
 
 ~~~bash
 readelf -d ./app
 ~~~
 
-Ví dụ này cho thấy:
+This example illustrates:
 
-1. Compiler tạo object code cho thư viện và ứng dụng.
-2. Linker tìm libmathx.so trong thư mục -L. tại link time và ghi dependency/relocation cần thiết.
-3. Loader tìm thư viện lúc khởi chạy dựa trên RUNPATH và các quy tắc search path.
-4. Dynamic linker ánh xạ thư viện, phân giải symbol add_numbers và chương trình gọi hàm.
-5. Khi thư viện được cập nhật, ứng dụng có thể dùng bản mới nếu SONAME và ABI vẫn tương thích.
+1. The compiler generates object code for both the library and the application.
+2. The linker locates `libmathx.so` in the `-L.` directory at link time and records the necessary dependency/relocations.
+3. The loader finds the library at launch time using `RUNPATH` and search path rules.
+4. The dynamic linker maps the library, resolves the `add_numbers` symbol, and the program invokes the function.
+5. When the library is updated, the application can use the new version provided SONAME and ABI remain compatible.
 
-Lưu ý: nếu chỉ có libmathx.so.1.0 mà thiếu symlink phát triển libmathx.so, linker có thể không tìm thấy thư viện với tùy chọn -lmathx; nếu lúc chạy thiếu libmathx.so.1, loader có thể báo không tìm thấy dependency. Link time và load time sử dụng tên/đường dẫn theo mục đích khác nhau.
+Note: if only `libmathx.so.1.0` exists without the development symlink `libmathx.so`, the linker may fail to find the library via `-lmathx`; if `libmathx.so.1` is missing at runtime, the loader may report a missing dependency. Link time and load time use names and paths for distinct purposes.
 
-## Những hiểu lầm thường gặp
+## Common Misconceptions
 
-- “Compiler tìm và nạp mọi thư viện vào RAM.” Compiler tạo mã và tham chiếu; linker và loader đảm nhiệm các bước liên kết/nạp.
-- “Linker và loader là cùng một thành phần.” Linker xử lý symbol và object ở build time; loader chuẩn bị tiến trình và dynamic linker giải quyết phụ thuộc khi chạy.
-- “Dynamic library luôn được nạp khi người dùng gọi hàm.” Dependency khai báo bằng DT_NEEDED thường được nạp lúc khởi động; chỉ những binding lazy hoặc thư viện được nạp explicit mới được trì hoãn theo cách tương ứng.
-- “TLB hay demand paging quyết định thư viện được liên kết.” TLB và demand paging là cơ chế bộ nhớ; dynamic linker giải quyết dependency và symbol.
-- “Lazy binding áp dụng cho mọi relocation.” Lazy binding thường áp dụng cho một số function call qua PLT; nhiều relocation khác được xử lý khi nạp.
-- “Tìm thấy đúng tên file nghĩa là ABI tương thích.” Loader còn cần symbol và phiên bản symbol phù hợp; tên file hoặc symlink không bảo đảm ABI.
-- “RPATH/RUNPATH và LD_LIBRARY_PATH giống nhau.” Chúng có nguồn cấu hình, thứ tự ưu tiên và quy tắc kế thừa khác nhau.
-- “ldd luôn an toàn với mọi executable.” Với binary không tin cậy, nên dùng readelf hoặc objdump để đọc metadata.
-- “Shared library chỉ có một bản trong RAM.” Các tiến trình có thể chia sẻ trang mã vật lý, nhưng mỗi tiến trình vẫn có ánh xạ và dữ liệu riêng; writable data thường không được chia sẻ như mã chỉ đọc.
-- “Cài bản thư viện mới luôn sửa được ứng dụng cũ.” Bản mới cần duy trì ABI tương thích; nếu không, ứng dụng cần runtime phù hợp hoặc rebuild.
+- "The compiler finds and loads all libraries into RAM." The compiler generates code and references; the linker and loader handle linking/loading steps.
+- "Linker and loader are the same component." The linker handles symbols and objects at build time; the loader prepares the process and the dynamic linker resolves runtime dependencies.
+- "Dynamic libraries are always loaded when the user calls a function." Dependencies declared via `DT_NEEDED` are generally loaded at startup; only lazy bindings or explicitly loaded libraries are deferred accordingly.
+- "The TLB or demand paging determines how libraries are linked." TLB and demand paging are memory mechanisms; the dynamic linker resolves dependencies and symbols.
+- "Lazy binding applies to all relocations." Lazy binding typically applies to certain function calls via the PLT; many other relocations are processed at load time.
+- "Finding the right filename means the ABI is compatible." The loader also requires matching symbols and symbol versions; a filename or symlink does not guarantee ABI compatibility.
+- "RPATH/RUNPATH and LD_LIBRARY_PATH are identical." They differ in configuration source, precedence order, and inheritance rules.
+- "ldd is always safe on every executable." For untrusted binaries, use `readelf` or `objdump` to read metadata instead.
+- "A shared library only has one copy in RAM." Processes can share physical code pages, yet each process keeps its own mappings and data; writable data is generally not shared like read-only code.
+- "Installing a newer library version always fixes old apps." The newer version must maintain a compatible ABI; otherwise, the application needs a matching runtime or a rebuild.
 
-## Ghi nhớ
+## Key Takeaways
 
-Loader đưa executable vào không gian địa chỉ của tiến trình và chuẩn bị ngữ cảnh để chương trình chạy. Với liên kết động, dynamic linker tìm các shared library, xử lý relocation và phân giải symbol theo quy tắc của định dạng tệp và hệ điều hành. Trên Linux/ELF, PT_INTERP chỉ ra dynamic linker; DT_NEEDED ghi dependency; GOT/PLT hỗ trợ tham chiếu động; SONAME và symbol versioning giúp quản lý tương thích ABI.
+The loader brings an executable into a process's address space and prepares the execution context. With dynamic linking, the dynamic linker locates shared libraries, processes relocations, and resolves symbols according to file-format and OS rules. On Linux/ELF, `PT_INTERP` specifies the dynamic linker; `DT_NEEDED` records dependencies; GOT/PLT support dynamic references; SONAME and symbol versioning help manage ABI compatibility.
 
-Phân giải có thể diễn ra ở link time, load time, lần gọi đầu theo lazy binding hoặc trong lúc chạy qua API như dlopen/dlsym. Đường dẫn tìm thư viện, dependency bắc cầu, phiên bản ABI và quyền thư mục đều ảnh hưởng kết quả. Trên Windows, PE loader và DLL search path giải quyết bài toán tương tự bằng import table, IAT, LoadLibrary và GetProcAddress.
+Resolution can happen at link time, load time, first call via lazy binding, or runtime via APIs such as `dlopen`/`dlsym`. Library search paths, transitive dependencies, ABI versions, and directory permissions all affect the outcome. On Windows, the PE loader and DLL search path solve the same problem via the import table, IAT, `LoadLibrary`, and `GetProcAddress`.
 
-Hiểu thời điểm phân giải phụ thuộc giúp chẩn đoán lỗi khởi động, giảm thời gian nạp, đóng gói đúng thư viện và tránh library hijacking. Một ứng dụng đáng tin cậy cần quản lý dependency, ABI, search path và nguồn gốc shared library như một phần của quy trình build và triển khai.
-
+Understanding dependency resolution timing helps diagnose startup failures, reduce load time, package libraries properly, and prevent library hijacking. A reliable application manages dependencies, ABI, search paths, and shared-library provenance as part of its build and deployment pipeline.

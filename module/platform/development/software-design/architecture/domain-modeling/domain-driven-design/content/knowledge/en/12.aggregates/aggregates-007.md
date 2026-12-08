@@ -1,106 +1,106 @@
-# Phân biệt quan hệ đối tượng, quan hệ dữ liệu và quyền sở hữu vòng đời
+# Distinguishing Object Relationships, Data Relationships, and Lifecycle Ownership
 
-Khi mô hình hóa một miền nghiệp vụ bằng Domain-Driven Design (DDD), ta thường gặp nhiều mối quan hệ: một Order có nhiều OrderLine, một Customer tạo nhiều Order, một Order tham chiếu Product, một Shipment được lập để giao Order. Những quan hệ này có thể xuất hiện đồng thời trong mã nguồn, cơ sở dữ liệu và quy trình nghiệp vụ, nhưng chúng không có cùng ý nghĩa.
+When modeling a business domain with Domain-Driven Design (DDD), we frequently encounter many relationships: an Order has multiple OrderLines, a Customer creates multiple Orders, an Order references Products, and a Shipment is created to deliver an Order. These relationships can appear simultaneously in source code, databases, and business processes, yet they do not share the same meaning.
 
-Ba câu hỏi cần được phân biệt:
+Three questions must be distinguished:
 
-1. **Quan hệ đối tượng:** các đối tượng nghiệp vụ biết, sử dụng hoặc liên kết với nhau như thế nào trong mô hình?
-2. **Quan hệ dữ liệu:** dữ liệu được lưu, tham chiếu, kết nối và truy vấn như thế nào?
-3. **Quyền sở hữu vòng đời:** thành phần nào chịu trách nhiệm tạo, thay đổi và kết thúc vòng đời của một đối tượng?
+1. **Object relationships:** how do business objects know about, use, or link to one another in the model?
+2. **Data relationships:** how is data stored, referenced, joined, and queried?
+3. **Lifecycle ownership:** which component is responsible for creating, modifying, and ending an object's lifecycle?
 
-Nếu đồng nhất ba khía cạnh này, đội phát triển dễ thiết kế Aggregate theo sơ đồ bảng, tạo liên kết đối tượng quá chặt hoặc giao quyền thay đổi trạng thái cho sai thành phần. Một quan hệ khóa ngoại không tự động có nghĩa đối tượng này sở hữu đối tượng kia. Một đối tượng được tham chiếu cũng không có nghĩa nó thuộc cùng Aggregate. Việc hai đối tượng được lưu trong cùng một bảng hoặc giao dịch kỹ thuật cũng không chứng minh rằng chúng có chung vòng đời nghiệp vụ.
+If these three aspects are conflated, development teams easily design Aggregates around table schemas, create overly tight object coupling, or grant state-mutation authority to the wrong component. A foreign-key relationship does not automatically mean one object owns another. Nor does referencing an object mean it belongs to the same Aggregate. Two objects being stored in the same table or technical transaction does not prove they share a business lifecycle either.
 
-Bài viết dùng ví dụ thương mại điện tử để phân biệt ba khía cạnh, sau đó chỉ ra cách dùng chúng khi thiết kế Aggregate, repository và mô hình lưu trữ.
+This article uses an e-commerce example to distinguish the three aspects, then shows how to apply them when designing Aggregates, repositories, and persistence models.
 
-## 1. Ba khái niệm thường bị nhầm lẫn
+## 1. Three Frequently Confused Concepts
 
-### 1.1. Quan hệ đối tượng: mô hình nghiệp vụ nói gì?
+### 1.1. Object Relationships: What Does the Business Model Say?
 
-Quan hệ đối tượng mô tả cách các khái niệm nghiệp vụ liên hệ với nhau. Nó trả lời những câu hỏi như:
+Object relationships describe how business concepts relate to one another. They answer questions such as:
 
-- Order được tạo bởi Customer nào?
-- Order gồm những dòng hàng nào?
-- OrderLine ghi nhận sản phẩm nào đã được mua?
-- Shipment phục vụ việc giao đơn hàng nào?
-- Payment được thực hiện cho nghĩa vụ thanh toán nào?
+- Which Customer created the Order?
+- Which order lines compose the Order?
+- Which product was purchased as recorded by the OrderLine?
+- Which order does the Shipment deliver?
+- Which payment obligation was the Payment made for?
 
-Quan hệ có thể mang nhiều ý nghĩa: tham chiếu, chứa, sử dụng, phát sinh từ, chịu trách nhiệm cho hoặc phụ thuộc vào. Tên gọi quan hệ cần thể hiện ý nghĩa nghiệp vụ thay vì chỉ mô tả cấu trúc dữ liệu.
+Relationships can carry various meanings: referencing, containing, using, originating from, being responsible for, or depending on. Relationship names should express business meaning rather than merely describing data structure.
 
-Ví dụ, nói “Order có Customer” chưa đủ rõ. Có thể diễn đạt chính xác hơn: “Order ghi nhận định danh khách hàng đã đặt đơn”. Câu này không hàm ý Order chứa toàn bộ đối tượng Customer hoặc có quyền thay đổi hồ sơ khách hàng.
+For example, saying "Order has Customer" is not clear enough. It can be stated more accurately: "Order records the identifier of the customer who placed the order." That phrasing does not imply Order contains the entire Customer object or has authority to edit the customer profile.
 
-### 1.2. Quan hệ dữ liệu: thông tin được lưu ra sao?
+### 1.2. Data Relationships: How Is Information Stored?
 
-Quan hệ dữ liệu mô tả cách thông tin được tổ chức và liên kết trong hệ thống lưu trữ hoặc mô hình đọc. Nó thường được thể hiện bằng:
+Data relationships describe how information is organized and linked in a storage system or read model. They are commonly expressed using:
 
-- Khóa chính và khóa ngoại.
-- Cột tham chiếu định danh.
-- Quan hệ một-một, một-nhiều hoặc nhiều-nhiều.
-- Bảng liên kết.
-- Join, projection và truy vấn tổng hợp.
-- Bản sao dữ liệu hoặc snapshot tại một thời điểm.
+- Primary keys and foreign keys.
+- Identifier reference columns.
+- One-to-one, one-to-many, or many-to-many relationships.
+- Join tables.
+- Joins, projections, and aggregate queries.
+- Data copies or point-in-time snapshots.
 
-Ví dụ, bảng orders có cột customer_id để truy vấn khách hàng đã đặt đơn. Điều đó thể hiện quan hệ dữ liệu. Nó chưa quyết định Order có thể sửa email Customer hay Customer có quyền hủy Order.
+For example, the orders table has a customer_id column to query the customer who placed the order. That expresses a data relationship. It does not decide whether Order can edit Customer's email or whether Customer has the right to cancel Order.
 
-### 1.3. Quyền sở hữu vòng đời: ai chịu trách nhiệm cho đối tượng?
+### 1.3. Lifecycle Ownership: Who Is Responsible for the Object?
 
-Quyền sở hữu vòng đời là trách nhiệm nghiệp vụ đối với việc tạo, thay đổi, chuyển trạng thái và kết thúc một đối tượng. Cần xác định:
+Lifecycle ownership is the business responsibility for creating, modifying, transitioning states, and ending an object. Determine:
 
-- Ai được phép tạo đối tượng?
-- Ai quyết định một thay đổi có hợp lệ?
-- Những invariant nào phải được bảo vệ?
-- Ai quản lý các chuyển trạng thái?
-- Khi đối tượng cha kết thúc, đối tượng liên quan có bị kết thúc theo không?
-- Có thể tồn tại độc lập sau khi đối tượng khác bị xóa hoặc đóng không?
+- Who is permitted to create the object?
+- Who decides whether a change is valid?
+- Which invariants must be protected?
+- Who manages state transitions?
+- When the parent object ends, must related objects end with it?
+- Can it exist independently after another object is deleted or closed?
 
-Ví dụ, Order sở hữu vòng đời của các dòng hàng trong đơn: khi đơn còn ở trạng thái Draft, Order có thể cho thêm hoặc bỏ OrderLine; khi đơn đã được đặt, việc sửa dòng hàng bị giới hạn bởi chính sách. Customer có thể tạo nhiều Order, nhưng Customer không sở hữu vòng đời của từng Order. Đơn đã đặt vẫn tồn tại dù hồ sơ khách hàng sau đó bị vô hiệu hóa.
+For example, Order owns the lifecycle of its order lines: while the order is in Draft status, Order can allow adding or removing OrderLines; once placed, editing lines is restricted by policy. Customer can create many Orders, yet Customer does not own the lifecycle of each Order. A placed order continues to exist even if the customer profile is later deactivated.
 
-### 1.4. So sánh ba góc nhìn
+### 1.4. Comparing the Three Perspectives
 
-| Góc nhìn | Câu hỏi chính | Dấu hiệu thường gặp | Ví dụ Order–Customer |
+| Perspective | Key Question | Common Signs | Order–Customer Example |
 |---|---|---|---|
-| Quan hệ đối tượng | Các khái niệm nghiệp vụ liên hệ với nhau ra sao? | Tham chiếu, chứa, sử dụng, phụ thuộc | Order được đặt bởi một Customer |
-| Quan hệ dữ liệu | Thông tin được lưu và nối như thế nào? | FK, join, bảng liên kết, snapshot | orders.customer_id tham chiếu khách hàng |
-| Quyền sở hữu vòng đời | Ai quản lý việc tạo, sửa và kết thúc? | Quyền thay đổi, invariant, chuyển trạng thái | Ordering quản lý Order; Customer quản lý hồ sơ của mình |
+| Object relationship | How do business concepts relate? | Reference, contain, use, depend | An Order is placed by a Customer |
+| Data relationship | How is information stored and joined? | FK, join, link table, snapshot | orders.customer_id references customer |
+| Lifecycle ownership | Who manages creation, editing, and termination? | Mutation authority, invariants, state transitions | Ordering manages Order; Customer manages its own profile |
 
-Một thiết kế tốt cần ba câu trả lời nhất quán, nhưng không yêu cầu chúng có cùng hình dạng. Mô hình đối tượng có thể dùng một ID thay vì tham chiếu trực tiếp. Database có thể dùng khóa ngoại. Quyền sở hữu vòng đời vẫn có thể thuộc một Aggregate riêng.
+A good design needs consistent answers across all three, without requiring them to take the same shape. The object model may use an ID instead of a direct reference. The database may use a foreign key. Lifecycle ownership can still belong to a separate Aggregate.
 
-## 2. Quan hệ đối tượng không đồng nghĩa với quyền sở hữu
+## 2. Object Relationships Do Not Imply Ownership
 
-Trong ngôn ngữ mô hình hóa, một quan hệ có thể chỉ cho biết hai đối tượng có liên quan. Quan hệ đó không tự động trao quyền điều khiển vòng đời.
+In modeling languages, a relationship may simply indicate that two objects are connected. That relationship does not automatically grant lifecycle control.
 
-### 2.1. Association: hai đối tượng có liên hệ
+### 2.1. Association: Two Objects Are Related
 
-Association là mối liên hệ giữa các đối tượng. Ví dụ:
+An association is a link between objects. Examples:
 
-- Customer đặt Order.
-- Order tham chiếu Product đã mua.
-- Payment liên quan đến Order.
-- Shipment phục vụ Order.
+- Customer places Order.
+- Order references the purchased Product.
+- Payment relates to Order.
+- Shipment fulfills Order.
 
-Association có thể một chiều hoặc hai chiều trong mô hình. Việc chọn chiều tham chiếu cần dựa trên cách sử dụng và ranh giới mô hình.
+Associations can be unidirectional or bidirectional in a model. Choosing reference direction should be based on usage and model boundaries.
 
-Nếu Order chỉ cần biết CustomerId để ghi nhận người mua, Order không nhất thiết cần một tham chiếu đối tượng đầy đủ đến Customer. Tương tự, Customer không cần giữ danh sách tất cả Order như một collection trong domain chỉ để biểu diễn rằng khách hàng đã mua hàng.
+If Order only needs CustomerId to record the buyer, Order does not need a full object reference to Customer. Likewise, Customer does not need to hold a list of all Orders as a domain collection just to represent that the customer has made purchases.
 
-### 2.2. Composition: một phần phụ thuộc vòng đời vào toàn thể
+### 2.2. Composition: A Part Whose Lifecycle Depends on the Whole
 
-Composition thường biểu diễn quan hệ toàn thể–thành phần với sự phụ thuộc vòng đời. Trong ví dụ đơn hàng, OrderLine thường chỉ có ý nghĩa như một dòng của một Order cụ thể:
+Composition usually expresses a whole–part relationship with lifecycle dependency. In the order example, OrderLine typically makes sense only as a line of a specific Order:
 
-- Dòng hàng được tạo trong quá trình xây dựng đơn.
-- Dòng hàng được thêm, sửa hoặc bỏ thông qua Order khi chính sách cho phép.
-- Dòng hàng không được quản lý như một giao dịch mua độc lập ngoài Order.
-- Khi đơn được lưu trữ hoặc kết thúc theo chính sách, dòng hàng vẫn thuộc hồ sơ của đơn.
+- An order line is created while constructing the order.
+- An order line is added, edited, or removed through Order when policy allows.
+- An order line is not managed as an independent purchase transaction outside Order.
+- When an order is archived or closed per policy, its lines remain part of the order record.
 
-Trong mô hình DDD, đây có thể là Entity con hoặc Value Object bên trong Aggregate Order. Composition là dấu hiệu về sự phụ thuộc vòng đời, nhưng quyết định Aggregate còn phải xét invariant và ranh giới nhất quán.
+In a DDD model, this can be a child Entity or Value Object inside the Order Aggregate. Composition signals lifecycle dependency, though Aggregate decisions must also weigh invariants and consistency boundaries.
 
-### 2.3. Aggregation: liên kết yếu hơn về vòng đời
+### 2.3. Aggregation: Weaker Lifecycle Coupling
 
-Trong một số cách mô hình hóa, aggregation diễn tả quan hệ “có” nhưng các thành phần vẫn có thể tồn tại độc lập. Ví dụ, một Customer có thể liên quan đến nhiều Order, nhưng mỗi Order có vòng đời riêng. Customer có thể bị vô hiệu hóa trong khi các Order cũ vẫn cần được giữ để đối soát hoặc kiểm toán.
+In some modeling styles, aggregation expresses a "has" relationship where parts can still exist independently. For example, a Customer can relate to multiple Orders, yet each Order has its own lifecycle. Customer can be deactivated while older Orders still need to be retained for reconciliation or auditing.
 
-Không nên dùng thuật ngữ aggregation hoặc composition chỉ dựa trên việc một đối tượng có collection của đối tượng khác. Hãy xác nhận ý nghĩa vòng đời thực tế.
+Do not apply the terms aggregation or composition merely because an object holds a collection of another object. Verify the actual lifecycle semantics.
 
-Ký hiệu association, aggregation hoặc composition trong UML cũng không tự động xác định ranh giới Aggregate của DDD. Aggregate còn phải bảo vệ các invariant cần được nhất quán cùng nhau và xác định Aggregate Root làm cửa truy cập. Một quan hệ composition có thể là manh mối để xem xét, nhưng không thay thế việc phân tích quy tắc nghiệp vụ.
+UML notation for association, aggregation, or composition does not automatically define DDD Aggregate boundaries either. An Aggregate must also protect invariants that need to stay consistent together and designate an Aggregate Root as its entry point. A composition relationship can be a clue worth examining, but it does not replace analyzing business rules.
 
-### 2.4. Ví dụ quan hệ trong miền bán hàng
+### 2.4. Example Relationships in the Sales Domain
 
 ```mermaid
 classDiagram
@@ -127,21 +127,21 @@ classDiagram
         ShipmentStatus status
     }
 
-    Customer "1" --> "0..*" Order : đặt
-    Order "1" *-- "1..*" OrderLine : gồm
-    OrderLine --> Product : ghi nhận sản phẩm
-    Order "1" --> "0..*" Shipment : được giao qua
+    Customer "1" --> "0..*" Order : places
+    Order "1" *-- "1..*" OrderLine : contains
+    OrderLine --> Product : records product
+    Order "1" --> "0..*" Shipment : delivered via
 ```
 
-Sơ đồ cho thấy các loại liên hệ khác nhau. Order gồm các OrderLine. Order liên quan đến Customer và Shipment. OrderLine ghi nhận Product đã mua. Tuy nhiên, sơ đồ lớp này chưa thể hiện đầy đủ ai sở hữu vòng đời của từng đối tượng hoặc chúng có nằm trong cùng Aggregate hay không.
+The diagram shows different kinds of links. Order contains OrderLines. Order relates to Customer and Shipment. OrderLine records the purchased Product. However, this class diagram does not yet fully show who owns each object's lifecycle or whether they belong inside the same Aggregate.
 
-## 3. Quan hệ dữ liệu không quyết định mô hình domain
+## 3. Data Relationships Do Not Dictate the Domain Model
 
-Cơ sở dữ liệu quan hệ thường biểu diễn quan hệ bằng khóa ngoại. ORM có thể chuyển khóa ngoại thành object reference hoặc collection. Những tiện ích đó phục vụ lưu trữ và truy cập dữ liệu, nhưng không thay thế quyết định mô hình hóa nghiệp vụ.
+Relational databases commonly represent relationships using foreign keys. ORMs can turn foreign keys into object references or collections. Those conveniences serve storage and data access, but do not replace business modeling decisions.
 
-### 3.1. Khóa ngoại chỉ bảo đảm một quan hệ dữ liệu
+### 3.1. Foreign Keys Only Enforce a Data Relationship
 
-Ví dụ schema:
+Example schema:
 
 ```sql
 CREATE TABLE customers (
@@ -170,17 +170,17 @@ CREATE TABLE order_lines (
 );
 ```
 
-Schema này cho biết:
+This schema states:
 
-- Một Order tham chiếu Customer thông qua customer_id.
-- Một OrderLine tham chiếu Order thông qua order_id.
-- Cơ sở dữ liệu có thể kiểm tra tính toàn vẹn tham chiếu.
+- An Order references a Customer through customer_id.
+- An OrderLine references an Order through order_id.
+- The database can enforce referential integrity.
 
-Nhưng schema chưa nói rằng Customer được phép sửa Order, Order có thể đổi hồ sơ Customer, hay một OrderLine phải được quản lý bởi một repository riêng. Đó là quyết định của mô hình và chính sách nghiệp vụ.
+Yet the schema does not say that Customer is allowed to edit Order, that Order can update Customer's profile, or that OrderLine must be managed by a separate repository. Those are decisions of the domain model and business policy.
 
-### 3.2. Quan hệ một-nhiều trong database không nhất thiết là collection trong domain
+### 3.2. One-to-Many in the Database Is Not Necessarily a Domain Collection
 
-ORM thường cho phép viết:
+ORMs often let you write:
 
 ```java
 class Customer {
@@ -189,9 +189,9 @@ class Customer {
 }
 ```
 
-Cách ánh xạ này có thể tiện cho một số truy vấn, nhưng nếu đưa nguyên quan hệ vào domain, Customer có thể phải nạp một danh sách đơn hàng rất lớn chỉ để đọc hồ sơ khách. Nó cũng dễ tạo cảm giác Customer sở hữu vòng đời của mọi Order.
+This mapping can be convenient for some queries, but pulling the relationship verbatim into the domain can force Customer to load a huge list of orders just to read a customer profile. It also easily creates the impression that Customer owns the lifecycle of every Order.
 
-Trong domain, Customer có thể chỉ cần thông tin của chính mình. Khi cần lịch sử đơn, một query service có thể truy vấn theo CustomerId:
+In the domain, Customer may only need its own information. When order history is needed, a query service can query by CustomerId:
 
 ```java
 public interface OrderQueries {
@@ -202,36 +202,36 @@ public interface OrderQueries {
 }
 ```
 
-Cách này giữ rõ trách nhiệm: Customer là một mô hình nghiệp vụ; lịch sử đơn là nhu cầu truy vấn có thể được đáp ứng bằng read model.
+This keeps responsibilities clear: Customer is a business model; order history is a query need that can be served by a read model.
 
-### 3.3. Join không đồng nghĩa với một Aggregate
+### 3.3. Joins Do Not Imply One Aggregate
 
-Một báo cáo có thể join Customer, Order, Payment và Shipment để hiển thị toàn bộ trạng thái mua hàng. Việc dữ liệu có thể join không có nghĩa bốn đối tượng cần nằm trong một Aggregate.
+A report might join Customer, Order, Payment, and Shipment to display the full purchase status. Being able to join data does not mean those four objects belong in one Aggregate.
 
-Aggregate được xác định bởi invariant và nhu cầu nhất quán nghiệp vụ. Query có thể tổng hợp nhiều Aggregate hoặc nhiều Bounded Context, thường thông qua read model hoặc projection. Đừng mở rộng Aggregate chỉ để một màn hình có thể đọc dữ liệu bằng một object graph.
+An Aggregate is defined by invariants and business consistency needs. Queries can combine multiple Aggregates or multiple Bounded Contexts, typically via read models or projections. Do not expand an Aggregate just so a screen can read data via a single object graph.
 
-### 3.4. Cascade trong ORM không phải quyền sở hữu nghiệp vụ
+### 3.4. ORM Cascades Are Not Business Ownership
 
-Các tùy chọn như CascadeType.PERSIST, CascadeType.REMOVE hoặc orphanRemoval điều khiển cách ORM truyền thao tác lưu và xóa. Chúng không tự xác định quan hệ vòng đời trong domain.
+Options such as CascadeType.PERSIST, CascadeType.REMOVE, or orphanRemoval control how an ORM propagates save and delete operations. They do not themselves define lifecycle relationships in the domain.
 
-Ví dụ, cấu hình xóa cascade từ Customer sang Order có thể xóa lịch sử đơn khi xóa hồ sơ khách hàng. Điều này có thể trái với yêu cầu lưu chứng từ và kiểm toán. Ngược lại, xóa OrderLine khi bỏ dòng hàng khỏi Order có thể phù hợp nếu dòng hàng chỉ tồn tại như một phần của đơn chưa hoàn tất.
+For example, configuring cascade delete from Customer to Order could wipe out order history when deleting a customer profile. That may violate document-retention and audit requirements. Conversely, removing an OrderLine when dropping a line from Order can be appropriate if the line exists solely as part of an unfinalized order.
 
-Hãy quyết định quyền sở hữu vòng đời bằng quy tắc nghiệp vụ trước, rồi mới cấu hình cascade tương ứng. Với dữ liệu lịch sử hoặc nghiệp vụ cần lưu giữ, thao tác xóa vật lý thường phải được thay bằng vô hiệu hóa, lưu trữ hoặc chính sách retention.
+Decide lifecycle ownership from business rules first, then configure cascades accordingly. For historical or business data that must be retained, physical deletion usually needs to be replaced by deactivation, archiving, or a retention policy.
 
-## 4. Quyền sở hữu vòng đời trong DDD
+## 4. Lifecycle Ownership in DDD
 
-Trong DDD, Aggregate là ranh giới nhất quán nghiệp vụ. Aggregate Root là điểm truy cập từ bên ngoài và chịu trách nhiệm bảo vệ invariant của Aggregate. Đây là một cơ chế quan trọng để xác định quyền thay đổi đối tượng.
+In DDD, an Aggregate is a business consistency boundary. The Aggregate Root is the external entry point responsible for protecting the Aggregate's invariants. This is a key mechanism for establishing object mutation authority.
 
-### 4.1. Aggregate Root kiểm soát các đối tượng bên trong Aggregate
+### 4.1. The Aggregate Root Controls Objects Inside the Aggregate
 
-Ví dụ, Order có thể chứa OrderLine. Bên ngoài tương tác với Order qua các hành vi:
+For example, Order can contain OrderLines. Callers interact with Order through behaviors:
 
 - addLine(...)
 - changeQuantity(...)
 - removeLine(...)
 - place()
 
-Order kiểm tra trạng thái và invariant trước khi chấp nhận thay đổi. Bên ngoài không nên lấy một OrderLine rồi sửa trực tiếp mà bỏ qua Order.
+Order checks state and invariants before accepting a change. Callers should not grab an OrderLine and edit it directly while bypassing Order.
 
 ```java
 public class Order {
@@ -290,116 +290,116 @@ public class Order {
 }
 ```
 
-Đoạn mã minh họa quyền thay đổi được tập trung tại Aggregate Root. Trong hệ thống thực tế, nếu một đơn có thể chứa nhiều dòng cùng ProductId, cần dùng LineId để nhận diện đúng dòng thay vì tìm theo ProductId. Quy tắc về số lượng, giá và trạng thái cũng phải được hoàn thiện theo nghiệp vụ.
+This snippet illustrates concentrating mutation authority at the Aggregate Root. In a real system, if an order can contain multiple lines with the same ProductId, a LineId must be used to identify the exact line instead of searching by ProductId. Rules for quantities, prices, and statuses must also be completed according to the business.
 
-### 4.2. Aggregate Root không sở hữu mọi đối tượng mà nó tham chiếu
+### 4.2. The Aggregate Root Does Not Own Every Object It References
 
-Order có thể tham chiếu CustomerId, ProductId, PaymentId hoặc ShipmentId. Việc tham chiếu không có nghĩa những đối tượng này nằm trong Aggregate Order.
+Order can reference CustomerId, ProductId, PaymentId, or ShipmentId. Referencing does not mean those objects belong inside the Order Aggregate.
 
-Một nguyên tắc thường dùng là:
+A common guideline:
 
-- Bên trong một Aggregate, các đối tượng có thể được liên kết trực tiếp để cùng bảo vệ invariant.
-- Giữa các Aggregate, ưu tiên tham chiếu bằng định danh.
-- Muốn thay đổi Aggregate khác, hãy tải và gọi hành vi qua Aggregate Root của nó.
-- Nếu một quy trình cần phối hợp nhiều Aggregate, Application Service hoặc Process Manager điều phối qua các hợp đồng phù hợp.
+- Inside an Aggregate, objects can be linked directly to protect invariants together.
+- Between Aggregates, prefer referencing by identifier.
+- To modify another Aggregate, load it and invoke behavior through its Aggregate Root.
+- If a workflow must coordinate multiple Aggregates, an Application Service or Process Manager coordinates via appropriate contracts.
 
-Điều này giúp giới hạn object graph, giảm xung đột cập nhật và làm rõ nơi có quyền quyết định.
+This bounds the object graph, reduces update contention, and clarifies where decision authority lives.
 
-### 4.3. Quyền sở hữu vòng đời khác với quyền sở hữu dữ liệu tham chiếu
+### 4.3. Lifecycle Ownership Differs from Ownership of Referenced Data
 
-Order có thể lưu customerId để biết ai đã đặt đơn. Customer chịu trách nhiệm cho hồ sơ khách hàng. Ordering chịu trách nhiệm cho đơn hàng. Việc Customer bị vô hiệu hóa không tự động kết thúc Order.
+Order can store customerId to know who placed the order. Customer is responsible for the customer profile. Ordering is responsible for the order. Deactivating a Customer does not automatically terminate an Order.
 
-Tương tự, OrderLine có thể lưu productId cùng snapshot tên và giá. Product Catalog chịu trách nhiệm cho thông tin sản phẩm hiện tại; Ordering chịu trách nhiệm cho nội dung giao dịch đã phát sinh. Nếu tên hoặc giá trong Catalog thay đổi, đơn cũ không nhất thiết thay đổi theo.
+Similarly, OrderLine can store productId along with snapshots of name and price. Product Catalog is responsible for current product details; Ordering is responsible for the transaction record that occurred. If the name or price in Catalog changes, older orders do not necessarily change along with it.
 
-Đây là một khác biệt quan trọng: đối tượng có thể **tham chiếu** một khái niệm mà không **sở hữu** vòng đời của nó.
+This is a critical distinction: an object can **reference** a concept without **owning** its lifecycle.
 
-### 4.4. Quyền kiểm soát nghiệp vụ không đồng nghĩa với quyền xóa vật lý
+### 4.4. Business Control Does Not Equal Physical Deletion Authority
 
-Khi nói Aggregate Root kiểm soát các đối tượng bên trong Aggregate, điều đó có nghĩa các thay đổi nghiệp vụ phải đi qua Root để invariant được bảo vệ. Nó không có nghĩa mọi thao tác lưu trữ, lưu trữ lâu dài hoặc xóa vật lý đều phải do chính Root thực hiện.
+When we say the Aggregate Root controls objects inside the Aggregate, we mean business changes must go through the Root so invariants are protected. It does not mean every storage, archival, or physical deletion operation must be executed by the Root itself.
 
-Ví dụ, Order có thể quyết định một OrderLine được thêm hoặc bỏ khi đơn còn Draft. Sau khi đơn được đặt, chính sách lưu chứng từ có thể yêu cầu giữ lại các dòng hàng trong nhiều năm. Một tiến trình lưu trữ dữ liệu có thể chuyển đơn cũ sang kho lưu trữ theo chính sách retention; thao tác kỹ thuật đó không làm thay đổi việc Ordering là nơi sở hữu quy tắc nghiệp vụ của Order.
+For example, Order can decide whether an OrderLine may be added or removed while the order is Draft. After the order is placed, record-retention policies may require retaining order lines for years. A data-archival job may move old orders to cold storage under a retention policy; that technical operation does not alter the fact that Ordering owns the business rules of Order.
 
-Vì vậy, khi xác định quyền sở hữu, hãy phân biệt ba trách nhiệm: ai quyết định hành vi nghiệp vụ hợp lệ, ai duy trì dữ liệu có thẩm quyền và thành phần nào thực hiện lưu trữ hoặc xóa vật lý. Chúng có thể thuộc các lớp hoặc tiến trình khác nhau, miễn là hợp đồng và quyền hạn rõ ràng.
+Therefore, when defining ownership, distinguish three responsibilities: who decides valid business behavior, who maintains authoritative data, and which component performs archival or physical deletion. These can sit in different layers or processes, provided contracts and authority are clear.
 
-## 5. Phân tích các quan hệ điển hình trong hệ thống thương mại điện tử
+## 5. Analyzing Typical Relationships in an E-Commerce System
 
-### 5.1. Customer và Order
+### 5.1. Customer and Order
 
-Customer tạo nhiều Order, nhưng mỗi Order có vòng đời riêng.
+A Customer creates many Orders, yet each Order has its own lifecycle.
 
-| Khía cạnh | Thiết kế phù hợp |
+| Aspect | Appropriate Design |
 |---|---|
-| Quan hệ đối tượng | Order ghi nhận CustomerId của người đặt |
-| Quan hệ dữ liệu | orders.customer_id tham chiếu customers.id |
-| Quyền sở hữu vòng đời | Customer quản lý hồ sơ khách; Ordering quản lý Order |
-| Thay đổi | Đổi email Customer không tự thay đổi snapshot thông tin trên đơn đã đặt |
-| Truy vấn | Lịch sử đơn được truy vấn theo CustomerId |
+| Object relationship | Order records the buyer's CustomerId |
+| Data relationship | orders.customer_id references customers.id |
+| Lifecycle ownership | Customer manages customer profiles; Ordering manages Orders |
+| Change | Changing Customer's email does not rewrite snapshots on placed orders |
+| Query | Order history is queried by CustomerId |
 
-Không nên để Customer Aggregate chứa toàn bộ danh sách Order chỉ vì quan hệ một-nhiều. Đơn hàng có thể rất nhiều, được tạo thường xuyên và có quy tắc thay đổi riêng.
+Do not make the Customer Aggregate hold the entire list of Orders merely because of a one-to-many relationship. Orders can be numerous, created frequently, and governed by independent mutation rules.
 
-### 5.2. Order và OrderLine
+### 5.2. Order and OrderLine
 
-OrderLine thường phụ thuộc vào Order trong vòng đời đơn.
+OrderLine generally depends on Order within the order lifecycle.
 
-| Khía cạnh | Thiết kế phù hợp |
+| Aspect | Appropriate Design |
 |---|---|
-| Quan hệ đối tượng | Order gồm các OrderLine |
-| Quan hệ dữ liệu | order_lines.order_id tham chiếu orders.id |
-| Quyền sở hữu vòng đời | Order Root kiểm soát việc thêm, sửa, bỏ dòng hàng |
-| Thay đổi | Chỉ cho sửa dòng hàng khi trạng thái đơn cho phép |
-| Truy cập | Bên ngoài thay đổi dòng hàng qua hành vi của Order |
+| Object relationship | Order contains OrderLines |
+| Data relationship | order_lines.order_id references orders.id |
+| Lifecycle ownership | Order Root controls adding, editing, and removing lines |
+| Change | Line edits allowed only when order status permits |
+| Access | Callers modify order lines through Order behaviors |
 
-OrderLine có thể là Value Object hoặc Entity con tùy việc có cần danh tính riêng hay không. Dù là Entity con, nó vẫn có thể thuộc Aggregate Order và không có repository riêng.
+OrderLine can be a Value Object or a child Entity depending on whether it needs its own identity. Even as a child Entity, it can still belong to the Order Aggregate without a separate repository.
 
-### 5.3. OrderLine và Product
+### 5.3. OrderLine and Product
 
-OrderLine liên quan đến Product được mua, nhưng thường không sở hữu vòng đời Product.
+OrderLine relates to the purchased Product, yet usually does not own Product's lifecycle.
 
-| Khía cạnh | Thiết kế phù hợp |
+| Aspect | Appropriate Design |
 |---|---|
-| Quan hệ đối tượng | OrderLine ghi nhận ProductId và thông tin cần thiết tại thời điểm mua |
-| Quan hệ dữ liệu | order_lines.product_id có thể tham chiếu danh mục sản phẩm |
-| Quyền sở hữu vòng đời | Product Catalog quản lý Product; Ordering quản lý OrderLine |
-| Thay đổi | Đổi mô tả sản phẩm không viết lại nội dung giao dịch đã đặt |
-| Snapshot | Lưu tên, SKU, đơn giá hoặc mô tả cần thiết theo yêu cầu chứng từ |
+| Object relationship | OrderLine records ProductId and required details at purchase time |
+| Data relationship | order_lines.product_id can reference the product catalog |
+| Lifecycle ownership | Product Catalog manages Product; Ordering manages OrderLine |
+| Change | Updating a product description does not rewrite past transaction records |
+| Snapshot | Store name, SKU, unit price, or description as required for record-keeping |
 
-Có thể lưu FK đến Product để đối chiếu, đồng thời lưu snapshot để bảo toàn lịch sử giao dịch. Nếu sản phẩm bị ngừng kinh doanh, OrderLine cũ vẫn phải có đủ thông tin để giải thích đơn đã mua gì.
+You can store an FK to Product for cross-referencing while also storing a snapshot to preserve transaction history. If a product is discontinued, old OrderLines must still retain enough information to explain what was purchased.
 
-### 5.4. Order và Shipment
+### 5.4. Order and Shipment
 
-Order có thể được giao qua một hoặc nhiều Shipment, đặc biệt khi đơn được chia thành nhiều kiện hoặc giao nhiều đợt.
+An Order can be fulfilled through one or more Shipments, especially when split into multiple packages or partial deliveries.
 
-| Khía cạnh | Thiết kế phù hợp |
+| Aspect | Appropriate Design |
 |---|---|
-| Quan hệ đối tượng | Shipment phục vụ việc thực hiện giao hàng cho Order |
-| Quan hệ dữ liệu | shipments.order_id tham chiếu Order hoặc lưu OrderId |
-| Quyền sở hữu vòng đời | Shipping quản lý Shipment; Ordering quản lý trạng thái nghiệp vụ của Order |
-| Thay đổi | Shipment cập nhật trạng thái vận chuyển; Order phản ánh tiến trình đơn theo chính sách |
-| Phối hợp | Sự kiện như ShipmentDispatched hoặc ShipmentDelivered thông báo kết quả |
+| Object relationship | Shipment fulfills delivery for Order |
+| Data relationship | shipments.order_id references Order or stores OrderId |
+| Lifecycle ownership | Shipping manages Shipment; Ordering manages business state of Order |
+| Change | Shipment updates transit status; Order reflects fulfillment progress per policy |
+| Coordination | Events such as ShipmentDispatched or ShipmentDelivered report outcomes |
 
-Order không nhất thiết chứa toàn bộ Shipment như các đối tượng nội bộ của Aggregate. Shipping cần quản lý lô giao độc lập, có thể có nhiều lần cập nhật từ đơn vị vận chuyển. Ordering nhận thông tin cần thiết để quyết định trạng thái đơn.
+Order does not need to contain all Shipments as internal Aggregate objects. Shipping needs to manage fulfillment batches independently, potentially receiving many carrier updates. Ordering receives the necessary facts to decide order status.
 
-### 5.5. Order và Payment
+### 5.5. Order and Payment
 
-Một Order có thể liên quan đến một hoặc nhiều Payment Attempt, tùy chính sách thanh toán. Payment có định danh và vòng đời giao dịch riêng.
+An Order can relate to one or more Payment Attempts depending on payment policy. Payment has its own transaction identifier and lifecycle.
 
-| Khía cạnh | Thiết kế phù hợp |
+| Aspect | Appropriate Design |
 |---|---|
-| Quan hệ đối tượng | Payment tham chiếu Order hoặc nghĩa vụ thanh toán của Order |
-| Quan hệ dữ liệu | Payment lưu orderId hoặc mã tham chiếu giao dịch |
-| Quyền sở hữu vòng đời | Payment Context quản lý giao dịch; Ordering quản lý Order |
-| Thay đổi | Payment xác nhận, từ chối, thu hoặc hoàn tiền theo quy tắc của nó |
-| Phối hợp | Ordering phản ứng với kết quả thanh toán qua application workflow hoặc event |
+| Object relationship | Payment references Order or Order's payment obligation |
+| Data relationship | Payment stores orderId or transaction reference |
+| Lifecycle ownership | Payment Context manages transactions; Ordering manages Order |
+| Change | Payment authorizes, declines, captures, or refunds per its rules |
+| Coordination | Ordering reacts to payment outcomes via application workflows or events |
 
-Không nên gọi payment.authorize() bằng cách sửa trực tiếp một Payment object nằm bên trong Order nếu Payment là Aggregate riêng. Application có thể điều phối lệnh đến Payment Context, sau đó nhận kết quả qua phản hồi hoặc sự kiện.
+Do not invoke payment.authorize() by directly modifying a Payment object nested inside Order if Payment is a separate Aggregate. The Application can orchestrate commands to Payment Context and receive outcomes via responses or events.
 
-## 6. Quan hệ giữa Aggregate, repository và cơ sở dữ liệu
+## 6. Relationships Between Aggregates, Repositories, and Databases
 
-Ba khái niệm này có liên hệ nhưng phục vụ những mục đích khác nhau.
+These three concepts are related yet serve different purposes.
 
-### 6.1. Repository thường được định nghĩa cho Aggregate Root
+### 6.1. Repositories Are Typically Defined for Aggregate Roots
 
-Repository cung cấp cách nạp và lưu Aggregate như một đơn vị nghiệp vụ. Ví dụ:
+A Repository provides a way to load and save an Aggregate as a business unit. Example:
 
 ```java
 public interface OrderRepository {
@@ -408,160 +408,159 @@ public interface OrderRepository {
 }
 ```
 
-Không nhất thiết tạo OrderLineRepository nếu OrderLine chỉ được quản lý bên trong Order. Nếu application muốn đổi một dòng hàng, nó tải Order, gọi hành vi trên Root và lưu Order.
+There is no need to create an OrderLineRepository if OrderLine is managed solely inside Order. When the application wants to edit a line, it loads Order, invokes behavior on the Root, and saves Order.
 
-Tạo repository riêng cho Entity con có thể cho phép cập nhật bỏ qua invariant của Aggregate. Chỉ nên tách khi mô hình và vòng đời thực sự cho thấy đối tượng đó là một Aggregate Root độc lập.
+Creating a dedicated repository for a child Entity can allow updates that bypass Aggregate invariants. Only separate when the model and lifecycle genuinely show that the object is an independent Aggregate Root.
 
-### 6.2. Aggregate không bắt buộc tương ứng một bảng
+### 6.2. An Aggregate Does Not Have to Map 1-to-1 to a Table
 
-Một Aggregate có thể được lưu qua nhiều bảng. Một bảng cũng có thể chứa dữ liệu phục vụ nhiều mô hình hoặc read model. Ranh giới Aggregate được xác định bởi invariant, không phải số lượng bảng.
+One Aggregate can be stored across multiple tables. A single table can also store data serving multiple models or read models. Aggregate boundaries are determined by invariants, not table counts.
 
-Ví dụ, Order và OrderLine có thể được lưu ở hai bảng quan hệ nhưng vẫn là một Aggregate. Ngược lại, Customer và Order có thể được lưu trong cùng một database nhưng là hai Aggregate độc lập.
+For example, Order and OrderLine can live in two relational tables yet still form one Aggregate. Conversely, Customer and Order may live in the same database yet remain two independent Aggregates.
 
-### 6.3. Giao dịch database và giao dịch nghiệp vụ
+### 6.3. Database Transactions and Business Transactions
 
-Một transaction database có thể cập nhật nhiều bảng cùng lúc. Nhưng không nên vì database có thể thực hiện một transaction mà gom mọi đối tượng vào cùng Aggregate.
+A database transaction can update multiple tables at once. However, do not group objects into the same Aggregate merely because the database can perform a single transaction.
 
-Aggregate thường xác định ranh giới nhất quán nghiệp vụ cần bảo vệ trong một thao tác. Phối hợp giữa các Aggregate thường được thực hiện bằng quy trình ứng dụng, Domain Event, Integration Event, Process Manager hoặc Saga tùy yêu cầu.
+An Aggregate usually defines the business consistency boundary to protect within one operation. Cross-Aggregate coordination is typically implemented using application workflows, Domain Events, Integration Events, Process Managers, or Sagas depending on requirements.
 
-Ví dụ, đặt đơn, giữ hàng và ủy quyền thanh toán có thể là ba thao tác ở ba Aggregate hoặc Bounded Context. Nếu một bước thất bại, hệ thống có thể cần giải phóng reservation hoặc xử lý hoàn tiền. Đó là quy trình nghiệp vụ có các trạng thái và hành động bù trừ, không phải một Aggregate khổng lồ.
+For example, placing an order, reserving stock, and authorizing payment may be three operations across three Aggregates or Bounded Contexts. If one step fails, the system may need to release reservations or issue refunds. That is a business workflow with states and compensating actions, not a giant Aggregate.
 
-### 6.4. Tránh để ORM quyết định Aggregate
+### 6.4. Avoid Letting the ORM Dictate the Aggregate
 
-Nếu ORM tự động nạp toàn bộ object graph qua EAGER relationship hoặc cascade, ứng dụng có thể vô tình tạo phụ thuộc dữ liệu lớn. Hãy chọn cách nạp dữ liệu theo use case và ranh giới Aggregate.
+If an ORM automatically loads an entire object graph through EAGER relationships or cascades, the application can inadvertently create massive data coupling. Choose data loading strategies based on use cases and Aggregate boundaries.
 
-Một số hướng thực hành:
+Practical guidelines:
 
-- Nạp Aggregate Root cùng những thành phần cần thiết để bảo vệ invariant.
-- Tránh nạp collection rất lớn chỉ vì có quan hệ một-nhiều trong database.
-- Dùng ID để tham chiếu Aggregate khác.
-- Dùng query riêng cho màn hình, báo cáo và tìm kiếm.
-- Cấu hình cascade theo quyền sở hữu vòng đời đã xác định.
-- Không để thao tác persistence bỏ qua hành vi và quy tắc của Root.
+- Load the Aggregate Root along with components needed to protect invariants.
+- Avoid loading massive collections merely because a one-to-many relationship exists in the database.
+- Use IDs to reference other Aggregates.
+- Use dedicated queries for screens, reports, and searches.
+- Configure cascades according to established lifecycle ownership.
+- Prevent persistence operations from bypassing the Root's behaviors and rules.
 
-## 7. Quy trình xác định quan hệ và quyền sở hữu
+## 7. Process for Determining Relationships and Ownership
 
-Khi gặp hai khái niệm có liên hệ, hãy phân tích theo trình tự sau.
+When encountering two related concepts, analyze them in the following sequence.
 
-### Bước 1: Mô tả quan hệ bằng câu nghiệp vụ
+### Step 1: Describe the Relationship with a Business Sentence
 
-Tránh chỉ ghi “A có B”. Hãy viết câu có động từ và ý nghĩa cụ thể:
+Avoid merely writing "A has B." Write sentences with concrete verbs and meaning:
 
-- Order được đặt bởi Customer.
-- Order gồm các OrderLine.
-- OrderLine ghi nhận Product được mua.
-- Shipment thực hiện giao một phần hoặc toàn bộ Order.
-- Payment thanh toán cho nghĩa vụ của Order.
+- Order is placed by Customer.
+- Order consists of OrderLines.
+- OrderLine records the purchased Product.
+- Shipment fulfills part or all of an Order.
+- Payment settles an Order's payment obligation.
 
-Câu mô tả giúp phát hiện quan hệ là tham chiếu, thành phần hay quy trình phối hợp.
+Descriptive sentences help uncover whether a relationship is a reference, a component, or a coordinated workflow.
 
-### Bước 2: Xác định danh tính của từng đối tượng
+### Step 2: Identify Each Object's Identity
 
-Hỏi hai đối tượng có cần được phân biệt độc lập không. Nếu một đối tượng thay đổi, đối tượng kia có còn là chính nó không? Có cần tham chiếu một đối tượng sau nhiều lần thay đổi không?
+Ask whether the two objects need to be distinguished independently. If one object changes, is the other still the same entity? Do we need to reference one object across multiple changes?
 
-Nếu cả hai có danh tính và vòng đời riêng, chúng có thể là hai Entity hoặc hai Aggregate độc lập dù có liên hệ chặt chẽ.
+If both have independent identity and lifecycles, they may be two separate Entities or Aggregates even when closely related.
 
-### Bước 3: Xác định ai sở hữu từng quyết định
+### Step 3: Determine Who Owns Each Decision
 
-Với mỗi thay đổi, hỏi:
+For each change, ask:
 
-- Ai quyết định thay đổi có hợp lệ?
-- Quy tắc nào phải được kiểm tra?
-- Đối tượng nào có đủ thông tin để bảo vệ quy tắc?
-- Thay đổi có cần nhất quán cùng những đối tượng nào?
+- Who decides whether the change is valid?
+- Which rules must be checked?
+- Which object has enough information to protect the rules?
+- Which objects must stay consistent together with the change?
 
-Đối tượng chịu trách nhiệm bảo vệ invariant có thể là Aggregate Root phù hợp. Đừng chọn Root chỉ vì nó có tên giống “đối tượng cha” trong sơ đồ dữ liệu.
+The object responsible for protecting invariants is likely the appropriate Aggregate Root. Do not pick a Root simply because its name looks like a "parent object" in a data diagram.
 
-### Bước 4: Kiểm tra phụ thuộc vòng đời
+### Step 4: Check Lifecycle Dependencies
 
-Nếu A kết thúc, B có bắt buộc kết thúc theo không? B có thể được tạo hoặc quản lý độc lập không? B có giá trị ngoài quan hệ với A không?
+If A ends, must B necessarily end too? Can B be created or managed independently? Does B have value outside its relationship with A?
 
-Nếu B chỉ có ý nghĩa bên trong A, có thể là thành phần của A. Nếu B có vòng đời và trách nhiệm độc lập, nó có thể cần Aggregate riêng.
+If B only has meaning inside A, it can be a component of A. If B has an independent lifecycle and responsibility, it may need its own Aggregate.
 
-### Bước 5: Thiết kế cách tham chiếu trong mô hình
+### Step 5: Design Referencing in the Model
 
-- Dùng object reference bên trong Aggregate khi cần bảo vệ invariant cùng nhau.
-- Dùng ID để tham chiếu Aggregate khác trong nhiều trường hợp.
-- Dùng snapshot khi cần giữ sự thật tại thời điểm giao dịch.
-- Dùng Domain Event hoặc Integration Event để thông báo thay đổi giữa các phạm vi.
+- Use object references inside an Aggregate when invariants must be protected together.
+- Use IDs to reference other Aggregates in most cases.
+- Use snapshots when point-in-time transaction facts must be preserved.
+- Use Domain Events or Integration Events to announce changes across scopes.
 
-Không có quy tắc rằng mọi quan hệ trong domain đều phải là ID. Điều quan trọng là không tạo object graph vượt qua ranh giới nhất quán và không làm lộ quyền sửa đối tượng nội bộ.
+There is no rule saying every relationship in a domain must be an ID. What matters is avoiding object graphs that cross consistency boundaries and avoiding exposing direct mutation of internal objects.
 
-### Bước 6: Thiết kế quan hệ dữ liệu sau khi hiểu mô hình
+### Step 6: Design Data Relationships After Understanding the Model
 
-Chọn FK, bảng liên kết, snapshot, index và cách truy vấn để hỗ trợ mô hình và use case. Xác định cascade, xóa mềm và retention dựa trên vòng đời nghiệp vụ. Không để cấu trúc database buộc domain phải nhận một quan hệ không có ý nghĩa.
+Choose FKs, link tables, snapshots, indexes, and query patterns to support the model and use cases. Define cascades, soft deletes, and retention based on business lifecycle. Do not let database structure force meaningless relationships onto the domain.
 
-### Bước 7: Kiểm chứng bằng tình huống thay đổi và ngoại lệ
+### Step 7: Validate with Change and Exception Scenarios
 
-Thử các tình huống:
+Test scenarios:
 
-- Customer bị vô hiệu hóa sau khi đã đặt đơn.
-- Product bị ngừng bán nhưng Order cũ vẫn cần hiển thị.
-- Order bị hủy khi Reservation đã được tạo.
-- Shipment giao một phần rồi thất bại.
-- Payment được hoàn tiền sau khi Order đã hoàn tất.
-- Một Order có hàng trăm dòng và lịch sử giao nhiều đợt.
+- Customer is deactivated after placing an order.
+- Product is discontinued, yet old Orders still need to display.
+- Order is cancelled after a Reservation has been created.
+- Shipment delivers partially and then fails.
+- Payment is refunded after Order has completed.
+- An Order has hundreds of lines and multi-batch delivery history.
 
-Nếu mô hình không biết ai chịu trách nhiệm hoặc cần sửa trực tiếp dữ liệu của nhiều đối tượng, ranh giới cần được xem lại.
+If the model cannot tell who is responsible or needs to directly mutate data across multiple objects, revisit the boundaries.
 
-## 8. Những sai lầm thường gặp
+## 8. Common Mistakes
 
-**Đồng nhất quan hệ khóa ngoại với quan hệ sở hữu.** orders.customer_id chỉ cho biết đơn tham chiếu khách hàng. Nó không trao cho Customer quyền sửa hoặc xóa Order.
+**Equating foreign-key relationships with ownership.** orders.customer_id only indicates the order references a customer. It does not grant Customer permission to edit or delete Order.
 
-**Đưa mọi quan hệ một-nhiều thành collection hai chiều.** ORM có thể hỗ trợ collection nhưng domain không nhất thiết cần nạp toàn bộ các đối tượng liên quan. Điều này dễ tạo object graph lớn và vòng tham chiếu khó kiểm soát.
+**Turning every one-to-many relationship into a bidirectional collection.** ORMs may support collections, yet the domain does not need to load all related objects. This easily creates huge object graphs and hard-to-control circular references.
 
-**Gom mọi đối tượng có liên quan vào một Aggregate.** Order, Payment, Inventory và Shipment cùng tham gia một quy trình nhưng có quy tắc và vòng đời riêng. Gom tất cả vào một Aggregate sẽ tạo ranh giới quá lớn.
+**Bundling every related object into one Aggregate.** Order, Payment, Inventory, and Shipment participate in one workflow yet have distinct rules and lifecycles. Grouping them all into one Aggregate creates an oversized boundary.
 
-**Tạo repository cho mọi bảng hoặc Entity con.** Repository nên phục vụ Aggregate Root. Entity con cần được thay đổi qua Root nếu nó thuộc Aggregate.
+**Creating repositories for every table or child Entity.** Repositories should serve Aggregate Roots. Child Entities should change through the Root if they belong to the Aggregate.
 
-**Dùng cascade theo tiện ích ORM.** Cascade remove có thể xóa dữ liệu cần lưu giữ. Cấu hình persistence phải phản ánh chính sách vòng đời đã xác định.
+**Configuring cascades purely for ORM convenience.** Cascade remove can wipe out data meant to be retained. Persistence settings must reflect defined lifecycle policies.
 
-**Để một context sửa dữ liệu do context khác sở hữu.** Ordering không nên tự ghi số lượng tồn kho nếu Inventory chịu trách nhiệm về lượng hàng. Hãy gửi yêu cầu và xử lý kết quả từ chủ sở hữu.
+**Letting one context edit data owned by another context.** Ordering should not write inventory counts itself if Inventory owns stock levels. Send requests and handle outcomes from the owner.
 
-**Coi snapshot là bản sao cần đồng bộ liên tục.** Snapshot giá và tên sản phẩm trong Order có mục đích bảo toàn giao dịch tại thời điểm mua. Nó không nên bị cập nhật mỗi khi Catalog thay đổi.
+**Treating snapshots as replicas requiring continuous sync.** Price and name snapshots inside Order exist to preserve the transaction at purchase time. They should not update every time Catalog changes.
 
-**Dùng một transaction kỹ thuật để biện minh cho Aggregate lớn.** Database có thể cập nhật nhiều bảng nguyên tử, nhưng ranh giới nhất quán cần dựa trên quy tắc nghiệp vụ và khả năng thay đổi độc lập.
+**Using a technical transaction to justify a large Aggregate.** Databases can update multiple tables atomically, yet consistency boundaries must rest on business rules and independent changeability.
 
-**Nhầm người tạo với người sở hữu vòng đời.** Customer có thể khởi phát việc tạo Order nhưng Ordering vẫn sở hữu quy tắc và vòng đời của Order. Tác nhân khởi tạo không nhất thiết là chủ thể quản lý đối tượng về sau.
+**Confusing creator with lifecycle owner.** Customer may initiate creating an Order, yet Ordering still owns Order's rules and lifecycle. The initiating actor is not necessarily the entity managing the object afterward.
 
-## 9. Checklist rà soát một quan hệ trong mô hình
+## 9. Checklist for Reviewing a Relationship in the Model
 
-Với mỗi quan hệ A–B, hãy kiểm tra:
+For each A–B relationship, check:
 
-**Quan hệ đối tượng**
+**Object Relationship**
 
-- Quan hệ được diễn đạt bằng động từ nghiệp vụ rõ ràng chưa?
-- A tham chiếu, chứa, sử dụng hay phụ thuộc vào B?
-- Có cần tham chiếu hai chiều không?
-- Có thể dùng định danh thay cho object reference không?
+- Is the relationship expressed with a clear business verb?
+- Does A reference, contain, use, or depend on B?
+- Is a bidirectional reference actually necessary?
+- Can an identifier replace an object reference?
 
-**Quan hệ dữ liệu**
+**Data Relationship**
 
-- FK hoặc bảng liên kết có phản ánh đúng mục đích dữ liệu không?
-- Snapshot có cần thiết để giữ thông tin tại thời điểm nghiệp vụ không?
-- Truy vấn có cần nạp toàn bộ object graph không?
-- Cascade và xóa dữ liệu có phù hợp với chính sách lưu giữ không?
+- Do FKs or link tables accurately reflect data purpose?
+- Is a snapshot needed to retain point-in-time business facts?
+- Do queries avoid loading an entire object graph unnecessarily?
+- Do cascades and deletions align with retention policies?
 
-**Quyền sở hữu vòng đời**
+**Lifecycle Ownership**
 
-- Ai tạo và thay đổi A, B?
-- Ai bảo vệ invariant của từng đối tượng?
-- B có tồn tại độc lập khi A kết thúc không?
-- A có quyền thay đổi B hay chỉ gửi yêu cầu?
-- B có thuộc cùng Aggregate hay là Aggregate độc lập?
+- Who creates and modifies A and B?
+- Who protects each object's invariants?
+- Can B exist independently when A ends?
+- Does A have authority to mutate B, or only send requests?
+- Does B belong to the same Aggregate or an independent Aggregate?
 
-**Aggregate và tích hợp**
+**Aggregate and Integration**
 
-- Ranh giới Aggregate có dựa trên invariant không?
-- Bên ngoài có thể truy cập Entity con bỏ qua Root không?
-- Các Aggregate khác được tham chiếu bằng định danh phù hợp chưa?
-- Quy trình phối hợp nhiều Aggregate có trạng thái và cách xử lý lỗi rõ không?
+- Are Aggregate boundaries grounded in invariants?
+- Can callers reach child Entities while bypassing the Root?
+- Are other Aggregates referenced using appropriate identifiers?
+- Do multi-Aggregate coordination workflows have clear states and error handling?
 
-## 10. Kết luận
+## 10. Conclusion
 
-Quan hệ đối tượng, quan hệ dữ liệu và quyền sở hữu vòng đời là ba góc nhìn khác nhau. Quan hệ đối tượng diễn đạt ý nghĩa nghiệp vụ giữa các khái niệm. Quan hệ dữ liệu cho biết thông tin được lưu và kết nối như thế nào. Quyền sở hữu vòng đời xác định ai chịu trách nhiệm tạo, thay đổi, bảo vệ và kết thúc một đối tượng.
+Object relationships, data relationships, and lifecycle ownership are three distinct perspectives. Object relationships express business meaning among concepts. Data relationships show how information is stored and linked. Lifecycle ownership determines who is responsible for creating, modifying, protecting, and ending an object.
 
-Trong DDD, Aggregate Root kiểm soát các thay đổi bên trong Aggregate để bảo vệ invariant. Các Aggregate khác có thể liên hệ bằng định danh và phối hợp qua use case hoặc sự kiện. Database và ORM triển khai cách lưu trữ phù hợp với mô hình, nhưng không quyết định thay mô hình nghiệp vụ.
+In DDD, the Aggregate Root controls changes inside the Aggregate to protect invariants. Other Aggregates can link via identifiers and coordinate through use cases or events. Databases and ORMs implement persistence fitting the model, rather than making business modeling decisions on its behalf.
 
-Khi thiết kế một quan hệ, hãy hỏi riêng ba điều: hai khái niệm có ý nghĩa gì với nhau, dữ liệu cần liên kết ra sao và ai thực sự sở hữu vòng đời của từng đối tượng. Trả lời rõ ba câu hỏi này giúp Aggregate có ranh giới hợp lý, tránh phụ thuộc chéo và giữ quyền quyết định ở đúng nơi trong domain.
-
+When designing a relationship, ask three separate questions: what do these two concepts mean to each other, how must data link together, and who truly owns each object's lifecycle? Answering these three questions clearly keeps Aggregate boundaries sound, avoids cross-dependencies, and keeps decision authority in the right place in the domain.

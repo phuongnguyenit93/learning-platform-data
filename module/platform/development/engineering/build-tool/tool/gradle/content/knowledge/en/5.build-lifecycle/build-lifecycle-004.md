@@ -1,59 +1,59 @@
-# Cách Gradle xác định các project tham gia một build
+# How Gradle Determines Which Projects Participate in a Build
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Trong một repository Java có nhiều thư mục, việc tồn tại thư mục chứa mã nguồn hoặc file **build.gradle** không có nghĩa thư mục đó tự động trở thành một project của Gradle. Gradle cần biết **build nào đang được khởi động**, **project gốc là đâu** và **những project con nào được khai báo tham gia**. Quyết định này xảy ra chủ yếu ở **giai đoạn initialization**, trước khi các task được chọn và chạy.
+In a Java repository with many directories, the mere existence of a source directory or a **build.gradle** file does not mean that directory automatically becomes a Gradle project. Gradle needs to know **which build is being started**, **where the root project is**, and **which child projects are declared to participate**. This decision happens primarily during the **initialization phase**, before tasks are selected and run.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả thứ tự Gradle tìm settings, tạo đối tượng **Settings**, khai báo các **ProjectDescriptor**, rồi tạo **Project** tương ứng.
-- Phân biệt **root project**, **subproject**, **project path**, **project directory**, **build script** và **included build**.
-- Dùng **settings.gradle** hoặc **settings.gradle.kts** để khai báo đúng project và định vị thư mục khi cấu trúc vật lý không trùng tên logic.
-- Giải thích vì sao **include()** khác **includeBuild()**, và vì sao “được đưa vào build” chưa có nghĩa “mọi task của project đó đều chạy”.
-- Chẩn đoán project không xuất hiện trong **projects**, thư mục bị thiếu, sai project path hoặc chạy Gradle từ sai điểm bắt đầu.
+- Describe the order in which Gradle locates settings, creates the **Settings** object, declares **ProjectDescriptor** instances, and then creates the corresponding **Project** objects.
+- Distinguish **root project**, **subproject**, **project path**, **project directory**, **build script**, and **included build**.
+- Use **settings.gradle** or **settings.gradle.kts** to declare projects accurately and locate directories when the physical layout does not match logical names.
+- Explain why **include()** differs from **includeBuild()**, and why "being included in the build" does not mean "all tasks of that project run".
+- Diagnose a project not appearing in **projects**, missing directories, wrong project paths, or running Gradle from the wrong starting point.
 
-## 2. Bức tranh tổng thể: Gradle quyết định điều gì và vào lúc nào?
+## 2. The big picture: what does Gradle decide and when?
 
-Một lần gọi **./gradlew** không đơn giản là đi tìm mọi file **build.gradle** dưới thư mục hiện tại. Gradle tổ chức công việc theo ba giai đoạn cơ bản:
+Invoking **./gradlew** does not simply scan for every **build.gradle** file beneath the current directory. Gradle organizes its work into three fundamental phases:
 
 ~~~text
-Lệnh ./gradlew ...
+Command ./gradlew ...
        |
        v
 INITIALIZATION
-  - Xác định build đang làm việc và settings.gradle(.kts)
-  - Tạo và chạy đối tượng Settings
-  - Xác định root project, subprojects, included builds
-  - Tạo mô tả/đối tượng project tham gia
+  - Identify active build and settings.gradle(.kts)
+  - Create and run the Settings object
+  - Identify root project, subprojects, included builds
+  - Create descriptors/objects for participating projects
        |
        v
 CONFIGURATION
-  - Áp dụng build script, plugin và cấu hình task
-  - Phân tích yêu cầu task, quan hệ phụ thuộc
-  - Xây dựng kế hoạch thực thi task
+  - Apply build scripts, plugins, and task configuration
+  - Analyze task requests and dependency relationships
+  - Build the task execution plan
        |
        v
 EXECUTION
-  - Thực thi những task cần thiết theo kế hoạch
-  - Biên dịch, kiểm thử, đóng gói... nếu được yêu cầu
+  - Execute necessary tasks according to the plan
+  - Compile, test, package... if requested
 ~~~
 
-**Trọng tâm bài học là initialization.** Câu hỏi của bước này là **“Những project nào tồn tại trong cấu trúc của build đang chạy?”**. Câu hỏi ở configuration/execution mới là **“Task nào cần cấu hình và thực thi?”**.
+**This lesson focuses on initialization.** The question of this step is **"Which projects exist in the structure of the running build?"**. Only at configuration/execution does the question become **"Which tasks need to be configured and executed?"**.
 
-Ví dụ một build có ba project **:**, **:core** và **:cli**; khi chạy **:cli:run**, Gradle không tự chạy mọi task của cả ba project. Nó chạy task **run** và những task/phụ thuộc thực sự cần, có thể bao gồm biên dịch **:core** khi **:cli** phụ thuộc **:core**.
+For example, a build has three projects **:**, **:core**, and **:cli**; when running **:cli:run**, Gradle does not automatically run every task of all three projects. It runs task **run** and the tasks/dependencies actually needed, which may include compiling **:core** when **:cli** depends on **:core**.
 
-Gradle có các tối ưu như **configuration cache**; khi cache hợp lệ, cách cấu hình được xử lý lại có thể khác. Điều không đổi là **cấu trúc project của build được khai báo theo settings**, chứ không do một vòng quét ngẫu nhiên tất cả thư mục mã nguồn quyết định.
+Gradle has optimizations like **configuration cache**; when the cache is valid, how configuration is re-processed can differ. What remains constant is that **the project structure of a build is declared by settings**, rather than decided by a random scan of all source directories.
 
-## 3. Bắt đầu từ đâu: Gradle tìm build và settings
+## 3. Where it starts: Gradle finds the build and settings
 
-### 3.1. File settings là điểm xác định cấu trúc build
+### 3.1. The settings file defines the build structure
 
-Một root build Java thường có:
+A root Java build typically looks like:
 
 ~~~text
 my-workspace/
 ├── settings.gradle              # Groovy DSL
-├── build.gradle                 # Cấu hình root (có thể không cần)
+├── build.gradle                 # Root configuration (may be unnecessary)
 ├── gradlew
 ├── gradlew.bat
 ├── gradle/wrapper/...
@@ -63,39 +63,39 @@ my-workspace/
     └── build.gradle
 ~~~
 
-Dự án dùng **Kotlin DSL** thường có **settings.gradle.kts** và **build.gradle.kts** thay cho hai file cùng tên đuôi **.gradle**. Chọn đúng DSL đang được repo sử dụng; không tạo hai settings file để mô tả hai sơ đồ build cạnh tranh trong cùng root.
+Projects using **Kotlin DSL** typically have **settings.gradle.kts** and **build.gradle.kts** instead of the two files with the **.gradle** extension. Choose the DSL used by the repository; do not create two settings files describing two competing build layouts in the same root.
 
-Trong mô hình bình thường, Gradle nhận diện settings file của build và đánh giá nội dung của nó. **Settings** khai báo những project sẽ được tạo trong build. File **build.gradle** ở root hoặc subproject tập trung vào **cấu hình plugin, dependencies, tasks**, không phải cơ chế chuẩn để thêm project vào danh sách tham gia.
+In the standard model, Gradle identifies the build's settings file and evaluates its contents. **Settings** declares which projects will be created in the build. The **build.gradle** file at root or in subprojects focuses on **configuring plugins, dependencies, and tasks**, not as the standard mechanism for adding projects to the participation list.
 
-### 3.2. Root project luôn hiện diện
+### 3.2. A root project is always present
 
-Khi xây dựng cấu trúc một build, Gradle luôn có **root project**, với project path đặc biệt **:**. Nếu settings ghi:
+When constructing a build structure, Gradle always has a **root project**, with the special project path **:**. If settings writes:
 
 ~~~groovy
 rootProject.name = 'my-workspace'
 ~~~
 
-thì tên root project là **my-workspace**. **Tên** này khác với **project path**: root vẫn có path **:**, không trở thành **:my-workspace**.
+then the root project name is **my-workspace**. This **name** differs from the **project path**: the root still has path **:**, and does not become **:my-workspace**.
 
-Nếu không đặt tên bằng **rootProject.name**, Gradle thường suy ra tên từ thư mục root. Đặt tên minh bạch giúp build ổn định khi thư mục checkout trên CI thay đổi. Project một module đơn giản có thể chạy không cần settings file rõ ràng, nhưng multi-project build nên có **settings.gradle(.kts)** để diễn đạt cấu trúc chính xác.
+If **rootProject.name** is not set, Gradle usually infers the name from the root directory. Setting an explicit name keeps the build stable when CI checkout directories change. A simple single-module project can run without an explicit settings file, but multi-project builds should have **settings.gradle(.kts)** to express the structure accurately.
 
-### 3.3. Thư mục thực thi lệnh không luôn là root project
+### 3.3. The command execution directory is not always the root project
 
-Bạn có thể chạy lệnh trong root hoặc một subproject. Gradle giải quyết build/settings phù hợp với điểm bắt đầu và các tùy chọn dòng lệnh; vì vậy khi điều tra lỗi, luôn kiểm tra **working directory**, đường dẫn settings và task path. Dùng **-p** (hay **--project-dir**) để chọn thư mục project bắt đầu khi cần:
+You can run commands inside the root or inside a subproject. Gradle resolves the build/settings appropriate to the starting directory and CLI options; therefore, when investigating issues, always check the **working directory**, settings path, and task path. Use **-p** (or **--project-dir**) to select the starting project directory when needed:
 
 ~~~bash
 ./gradlew -p ./application tasks
 ~~~
 
-Lệnh ví dụ chỉ có ý nghĩa khi đường dẫn **./application** thực sự tồn tại và phù hợp cấu trúc build. Trong script CI, cách ít gây nhầm lẫn là chuyển vào thư mục chứa Wrapper/settings của build rồi gọi task bằng đường dẫn tuyệt đối theo hệ phân cấp project, ví dụ **:application:build**.
+This example command only makes sense when the path **./application** actually exists and fits the build structure. In CI scripts, the least ambiguous approach is to switch to the directory containing the build's Wrapper/settings and invoke tasks using absolute paths along the project hierarchy, such as **:application:build**.
 
-Nếu một thư mục con có **settings.gradle(.kts)** riêng, đó có thể là một build độc lập; cần phân biệt với subproject thuộc root build đang xét.
+If a subdirectory has its own **settings.gradle(.kts)**, it may be an independent build; distinguish it from a subproject belonging to the root build under consideration.
 
-## 4. Settings.include(): danh sách project logic tham gia build
+## 4. `Settings.include()`: the logical list of projects participating in the build
 
-### 4.1. Khai báo đơn giản
+### 4.1. Simple declaration
 
-Ví dụ cấu trúc vật lý:
+Example physical structure:
 
 ~~~text
 shop/
@@ -114,14 +114,14 @@ rootProject.name = 'shop'
 include 'catalog', 'checkout'
 ~~~
 
-Tương đương với Kotlin DSL trong **settings.gradle.kts**:
+Equivalent in Kotlin DSL in **settings.gradle.kts**:
 
 ~~~kotlin
 rootProject.name = "shop"
 include("catalog", "checkout")
 ~~~
 
-Cấu trúc logic của build:
+Logical build structure:
 
 ~~~text
 :             root project "shop"
@@ -129,36 +129,36 @@ Cấu trúc logic của build:
 └── :checkout subproject "checkout"
 ~~~
 
-Để kiểm tra thay vì tự suy đoán:
+To check instead of guessing:
 
 ~~~bash
 ./gradlew projects
 ~~~
 
-Task **projects** trình bày danh sách project được khai báo trong build đang chạy. Đây là dấu hiệu rõ ràng hơn việc chỉ thấy các folder trong trình quản lý file.
+The **projects** task prints the list of declared projects in the running build. This is a clearer signal than merely seeing folders in a file manager.
 
-### 4.2. include() nhận project path, không nhận đường dẫn filesystem
+### 4.2. `include()` takes a project path, not a filesystem path
 
-Đây là điểm dễ nhầm nhất. Tham số của **include()** là **project path** trong cấu trúc Gradle, dùng dấu hai chấm **:** phân cấp:
+This is the easiest point to confuse. The argument to **include()** is a **project path** in the Gradle hierarchy, using colons **:** as hierarchy separators:
 
 ~~~groovy
 include ':services:inventory'
 ~~~
 
-Gradle hiểu project **:services:inventory** có project cha **:services**. Nếu project cha chưa được khai báo riêng, Gradle cũng tạo descriptor tương ứng cho cha. Theo quy ước mặc định:
+Gradle understands that project **:services:inventory** has parent project **:services**. If the parent project was not declared separately, Gradle also creates the corresponding descriptor for the parent. By default convention:
 
 ~~~text
 :services            -> <root>/services
 :services:inventory  -> <root>/services/inventory
 ~~~
 
-**Không** viết đường dẫn kiểu **include 'services/inventory'** rồi coi dấu gạch chéo như ngăn cấp project. Cách thể hiện đúng quan hệ Gradle là **:services:inventory**.
+Do **not** write a path like **include 'services/inventory'** treating slashes as project hierarchy separators. The correct way to express the Gradle relationship is **:services:inventory**.
 
-Trong Gradle 9.0 trở lên, thư mục của project được include phải **tồn tại và có thể ghi** khi được kiểm tra; đây là ràng buộc chặt hơn các phiên bản cũ. Nếu cấu hình include **:services:inventory**, hãy bảo đảm cả thư mục trung gian được tạo dưới root khi các descriptor dùng vị trí mặc định. Đừng tạo project rỗng vô ý do đánh sai project path.
+In Gradle 9.0 and later, an included project's directory must **exist and be writable** when checked; this is a stricter constraint than in older versions. When configuring include **:services:inventory**, ensure intermediate directories are also created under root when descriptors use default locations. Do not accidentally create empty projects by mistyping a project path.
 
-### 4.3. Thư mục có build.gradle không tự trở thành project
+### 4.3. A directory with `build.gradle` does not automatically become a project
 
-Giả sử repository có:
+Suppose a repository has:
 
 ~~~text
 repo/
@@ -168,32 +168,32 @@ repo/
 └── tools/build.gradle
 ~~~
 
-Với:
+With:
 
 ~~~groovy
 rootProject.name = 'repo'
 include ':core', ':demo'
 ~~~
 
-Danh sách root/subproject của build chính gồm **:**, **:core**, **:demo**; thư mục **tools/** không tự được thêm vì có **tools/build.gradle**. Muốn nó tham gia, cần khai báo rõ **include ':tools'** (nếu thực sự cùng build). Nếu **tools** có settings độc lập và được liên kết bằng **includeBuild**, cách Gradle quản lý nó khác hoàn toàn: đó là included build, xem mục 8.
+The root/subproject list of the main build contains **:**, **:core**, **:demo**; the **tools/** directory is not automatically added just because **tools/build.gradle** exists. To make it participate, you must explicitly declare **include ':tools'** (if it truly belongs to the same build). If **tools** has independent settings and is linked via **includeBuild**, Gradle manages it completely differently: that is an included build, see Section 8.
 
-Kết luận thực tế: khi muốn biết project nào tham gia, **đọc settings file trước**, rồi kiểm tra với **projects**. Không dùng kết quả **find build.gradle** làm danh sách sự thật của Gradle.
+Practical takeaway: when wanting to know which projects participate, **read the settings file first**, then verify with **projects**. Do not use the result of **find build.gradle** as Gradle's source of truth.
 
-## 5. ProjectDescriptor: nối tên logic với thư mục và build script
+## 5. `ProjectDescriptor`: mapping logical names to directories and build scripts
 
-Khi xử lý **include()**, Gradle tạo mô tả cho từng project. Qua **ProjectDescriptor**, settings có thể xác định **name**, **projectDir** và **buildFileName**. Cần phân biệt ba khái niệm:
+When processing **include()**, Gradle creates a descriptor for each project. Through **ProjectDescriptor**, settings can specify **name**, **projectDir**, and **buildFileName**. Distinguish these concepts:
 
-| Thuộc tính/khái niệm | Ý nghĩa | Ví dụ |
+| Property / concept | Meaning | Example |
 | --- | --- | --- |
-| **Project path** | Địa chỉ logic có dấu **:** trong build, dùng để chọn project/task và khai báo dependency. | **:cli**, **:services:api** |
-| **Project name** | Tên ngắn của project trong phân cấp. | **cli**, **api** |
-| **projectDir** | Thư mục filesystem chứa project và là cơ sở tìm build script. | **apps/console/** |
-| **buildFileName** | Tên build script của project, mặc định tùy DSL là **build.gradle** hoặc **build.gradle.kts**. | **build.gradle** |
-| **Root project path** | Luôn là ký hiệu **:** của build tương ứng. | **:** |
+| **Project path** | Logical address with **:** inside the build, used to select projects/tasks and declare dependencies. | **:cli**, **:services:api** |
+| **Project name** | Short name of the project in the hierarchy. | **cli**, **api** |
+| **projectDir** | Filesystem directory containing the project and serving as the base to find the build script. | **apps/console/** |
+| **buildFileName** | Name of the project's build script, defaulting by DSL to **build.gradle** or **build.gradle.kts**. | **build.gradle** |
+| **Root project path** | Always the **:** symbol for the corresponding build. | **:** |
 
-### 5.1. Đổi projectDir khi thư mục không trùng tên logic
+### 5.1. Changing `projectDir` when the directory does not match the logical name
 
-Giả sử muốn project path **:cli** nhưng mã nguồn nằm ở **apps/console/**:
+Suppose you want project path **:cli** while the source code lives at **apps/console/**:
 
 ~~~text
 repo/
@@ -212,13 +212,13 @@ include ':cli'
 project(':cli').projectDir = file('apps/console')
 ~~~
 
-Giờ **:cli** là project logic; file build của nó nằm tại **apps/console/build.gradle**. Không cần tạo **repo/cli/** chỉ vì tên project là **:cli**, bởi descriptor đã đổi **projectDir**.
+Now **:cli** is the logical project; its build file resides at **apps/console/build.gradle**. There is no need to create **repo/cli/** just because the project name is **:cli**, because the descriptor changed **projectDir**.
 
-Điều này đặc biệt hữu ích khi layout repo chịu ràng buộc bởi nhóm chức năng, tên thư mục lịch sử hoặc quy ước monorepo, còn tên project Gradle cần ổn định.
+This is especially useful when repo layout is constrained by functional groups, historical directory names, or monorepo conventions, while Gradle project names need to remain stable.
 
-### 5.2. Đổi buildFileName khi cần
+### 5.2. Changing `buildFileName` when needed
 
-Ví dụ một project có build script riêng tên **library.gradle**:
+For example, a project has a custom build script named **library.gradle**:
 
 ~~~groovy
 include ':library'
@@ -226,11 +226,11 @@ project(':library').projectDir = file('components/library')
 project(':library').buildFileName = 'library.gradle'
 ~~~
 
-Khi đó Gradle tìm **components/library/library.gradle** cho project **:library**. Đây chỉ là ví dụ tùy biến; thông thường nên dùng tên file mặc định để IDE, công cụ và thành viên trong nhóm dễ nhận ra.
+Gradle then looks for **components/library/library.gradle** for project **:library**. This is just a customization example; normally you should use the default filenames so IDEs, tools, and team members recognize them easily.
 
-### 5.3. Tên, path và thư mục không thể thay thế cho nhau
+### 5.3. Name, path, and directory are not interchangeable
 
-Trong cùng một build, **:cli** là đường dẫn logic dùng trong:
+Within the same build, **:cli** is the logical path used in:
 
 ~~~groovy
 dependencies {
@@ -238,21 +238,21 @@ dependencies {
 }
 ~~~
 
-Tuy nhiên **project(':cli')** chỉ hợp lệ nếu **:cli** đã thực sự được include. Đường dẫn **apps/console/** là một vị trí trên filesystem, không thể thay trực tiếp vào **project(':...')** bằng dấu **/**. Nếu project đổi tên hoặc đổi đường dẫn logic, phải rà soát các chỗ tham chiếu task và dependency theo path.
+However, **project(':cli')** is only valid if **:cli** has actually been included. The path **apps/console/** is a filesystem location and cannot be substituted directly into **project(':...')** with **/** slashes. If a project changes its name or logical path, you must audit places referencing tasks and dependencies by path.
 
-## 6. Ví dụ Java 17 chạy được: một root và hai subproject
+## 6. Runnable Java 17 example: one root and two subprojects
 
-Ví dụ sau tạo build mang tên **discovery-lab**, có thư viện **:engine** và ứng dụng **:cli**. File của ứng dụng ở **apps/console/** nhưng project path được khai báo **:cli**.
+The following example creates a build named **discovery-lab**, with library **:engine** and application **:cli**. The application files live in **apps/console/** while the project path is declared as **:cli**.
 
-### 6.1. Cấu trúc dự án
+### 6.1. Project structure
 
 ~~~text
 discovery-lab/
 ├── settings.gradle
 ├── build.gradle
-├── gradlew                         # Sinh bằng Gradle Wrapper
-├── gradlew.bat                     # Sinh bằng Gradle Wrapper
-├── gradle/wrapper/...              # Sinh bằng Gradle Wrapper
+├── gradlew                         # Generated by Gradle Wrapper
+├── gradlew.bat                     # Generated by Gradle Wrapper
+├── gradle/wrapper/...              # Generated by Gradle Wrapper
 ├── engine/
 │   ├── build.gradle
 │   └── src/main/java/demo/engine/Greeting.java
@@ -262,9 +262,9 @@ discovery-lab/
         └── src/main/java/demo/cli/Main.java
 ~~~
 
-Các file Wrapper có thể được sinh bằng lệnh **gradle wrapper** khi máy đã cài Gradle CLI, sau đó được commit vào repository. Khi đã có Wrapper, dùng **./gradlew** trên Unix hoặc **.\gradlew.bat** trên Windows thay vì lệ thuộc vào Gradle toàn cục.
+Wrapper files can be generated with the **gradle wrapper** command when Gradle CLI is installed on the machine, then committed to the repository. Once the Wrapper exists, use **./gradlew** on Unix or **.\gradlew.bat** on Windows instead of relying on a global Gradle installation.
 
-### 6.2. File settings.gradle quyết định project nào tồn tại
+### 6.2. `settings.gradle` decides which projects exist
 
 ~~~groovy
 rootProject.name = 'discovery-lab'
@@ -273,15 +273,15 @@ include ':engine', ':cli'
 project(':cli').projectDir = file('apps/console')
 ~~~
 
-Sau initialization, Gradle có **ba project** trong build chính:
+After initialization, Gradle has **three projects** in the main build:
 
-- **:** là root project, thư mục **discovery-lab/**.
-- **:engine** có thư mục **engine/**.
-- **:cli** có thư mục **apps/console/**.
+- **:** is the root project, directory **discovery-lab/**.
+- **:engine** has directory **engine/**.
+- **:cli** has directory **apps/console/**.
 
-Nếu bỏ dòng **include ':engine', ':cli'**, hai folder source vẫn có thể tồn tại, nhưng chúng sẽ không tự trở thành subproject của build chính.
+If you remove the line **include ':engine', ':cli'**, the two source folders can still exist on disk, but they will not automatically become subprojects of the main build.
 
-### 6.3. File build.gradle ở root
+### 6.3. Root `build.gradle`
 
 ~~~groovy
 plugins {
@@ -289,9 +289,9 @@ plugins {
 }
 ~~~
 
-Plugin **base** cung cấp một số lifecycle task chung ở root; demo không áp dụng Java plugin cho root vì root chỉ điều phối hai module. Mỗi module tự khai báo plugin phù hợp.
+The **base** plugin provides some common lifecycle tasks at root; the demo does not apply the Java plugin to root because root only coordinates the two modules. Each module declares its appropriate plugin.
 
-### 6.4. Module thư viện :engine
+### 6.4. Library module `:engine`
 
 **engine/build.gradle**:
 
@@ -322,9 +322,9 @@ public final class Greeting {
 }
 ~~~
 
-Thư viện công khai phương thức **Greeting.message**. Module này không cần **main**; nó được đóng gói thành JAR để project khác dùng.
+The library exposes the **Greeting.message** method. This module does not need **main**; it is packaged into a JAR for other projects to use.
 
-### 6.5. Module ứng dụng :cli trong thư mục apps/console
+### 6.5. Application module `:cli` in `apps/console`
 
 **apps/console/build.gradle**:
 
@@ -365,11 +365,11 @@ public final class Main {
 }
 ~~~
 
-**implementation project(':engine')** là **project dependency**. Nó dựa vào path logic **:engine**, cho phép Gradle đưa output phù hợp của thư viện lên classpath ứng dụng và sắp xếp các bước biên dịch liên quan. Nó **không** thêm một project mới vào build; việc thêm project đã được thực hiện trong settings.
+**implementation project(':engine')** is a **project dependency**. It relies on the logical path **:engine**, allowing Gradle to place the library's appropriate outputs onto the application's classpath and schedule the related compilation steps. It **does not** add a new project to the build; adding projects was already done in settings.
 
-### 6.6. Chạy và quan sát bằng Gradle
+### 6.6. Run and observe with Gradle
 
-Trong thư mục **discovery-lab/**, sau khi có Wrapper và JDK phù hợp:
+In the **discovery-lab/** directory, once the Wrapper and suitable JDK are ready:
 
 **Linux/macOS:**
 
@@ -391,24 +391,24 @@ Trong thư mục **discovery-lab/**, sau khi có Wrapper và JDK phù hợp:
 .\gradlew.bat :cli:build
 ~~~
 
-Quan sát:
+Observations:
 
-1. **projects** liệt kê root **discovery-lab**, **:engine** và **:cli**. Dù file của **:cli** ở **apps/console/**, task path vẫn là **:cli:run**.
-2. **:engine:tasks --all** liệt kê task của thư viện; không tự thêm project khác.
-3. **:cli:dependencies** cho biết **:cli** phụ thuộc project **:engine** trong runtime classpath.
-4. **:cli:run** chạy Java main; stdout do chương trình tự in là:
+1. **projects** lists root **discovery-lab**, **:engine**, and **:cli**. Even though **:cli**'s files are in **apps/console/**, the task path is still **:cli:run**.
+2. **:engine:tasks --all** lists tasks of the library; it does not automatically include other projects.
+3. **:cli:dependencies** shows that **:cli** depends on project **:engine** in the runtime classpath.
+4. **:cli:run** runs Java main; the stdout printed by the program itself is:
 
 ~~~text
 Xin chào, Gradle từ engine!
 ~~~
 
-Log Gradle có thể có thêm dòng về task, phiên bản, thời gian chạy hoặc cache; chúng không phải là stdout cố định của chương trình.
+Gradle logs may contain extra lines about tasks, versions, execution time, or caches; those are not fixed stdout of the program itself.
 
-5. **:cli:build** chạy các task cần thiết để build module ứng dụng và các dependency liên quan. Nếu không có lỗi, Gradle báo **BUILD SUCCESSFUL**. Điều đó không đồng nghĩa mọi task của mọi project đã được chạy.
+5. **:cli:build** runs the tasks needed to build the application module and its related dependencies. If there are no errors, Gradle reports **BUILD SUCCESSFUL**. That does not mean every task of every project was run.
 
-### 6.7. Đối chứng Java độc lập với Gradle
+### 6.7. Cross-checking Java independently of Gradle
 
-Mã Java trên dùng duy nhất Java standard library. Có thể biên dịch và chạy bằng **javac/java** trực tiếp để đối chiếu rằng output không phải hành vi riêng của Gradle:
+The Java code above uses only the Java standard library. You can compile and run it directly with **javac/java** to verify that the output is not Gradle-specific behavior:
 
 ~~~bash
 mkdir -p out
@@ -416,22 +416,22 @@ javac --release 17 -d out engine/src/main/java/demo/engine/Greeting.java apps/co
 java -cp out demo.cli.Main
 ~~~
 
-Dòng in chính xác vẫn là:
+The exact printed line remains:
 
 ~~~text
 Xin chào, Gradle từ engine!
 ~~~
 
-Trên Windows PowerShell, có thể tạo thư mục bằng **New-Item -ItemType Directory -Force out** và chạy hai câu lệnh **javac/java** cùng tham số với dấu **/** hoặc **\** trong đường dẫn. Phần biên dịch tay xác nhận code Java đúng; riêng để kiểm chứng **Gradle phát hiện đúng project**, phải dùng **projects** và các task path được khai báo.
+On Windows PowerShell, you can create the folder with **New-Item -ItemType Directory -Force out** and run the two **javac/java** commands with the same arguments using **/** or **\** in paths. Manual compilation confirms the Java code is valid; however, to verify **Gradle discovers the right projects**, you must use **projects** and the declared task paths.
 
-## 7. Project có mặt trong build khác với task được chọn
+## 7. A project being in the build differs from a task being selected
 
-Hai quyết định dễ bị gộp thành một:
+Two decisions that are easily merged into one:
 
-- **Project discovery:** project được đưa vào hệ phân cấp build bằng settings, ví dụ **:engine** và **:cli**.
-- **Task selection:** sau khi cấu hình, Gradle quyết định task nào thực hiện dựa vào task người dùng gọi, plugin và quan hệ dependency.
+- **Project discovery:** projects are brought into the build hierarchy via settings, such as **:engine** and **:cli**.
+- **Task selection:** after configuration, Gradle decides which tasks execute based on the user-invoked task, plugins, and dependency relationships.
 
-Ví dụ:
+Example:
 
 ~~~bash
 ./gradlew projects
@@ -440,26 +440,26 @@ Ví dụ:
 ./gradlew :cli:build --dry-run
 ~~~
 
-**projects** giúp quan sát cấu trúc; **:engine:compileJava** chỉ nhắm task của engine và những phụ thuộc bắt buộc của nó; **:cli:run** cần đầu ra của engine; **--dry-run** hiển thị các task dự kiến chạy mà không thực thi hành động task.
+**projects** shows the structure; **:engine:compileJava** targets only the engine task and its mandatory prerequisites; **:cli:run** needs engine's output; **--dry-run** shows planned tasks without executing task actions.
 
-Trong multi-project build, tên ngắn như **build**, **test**, **tasks** có quy tắc chọn task theo project hiện tại và cây con. Vì vậy trong CI hoặc tài liệu dùng lâu dài, đường dẫn rõ ràng kiểu **:cli:build** hoặc **:engine:test** thường tránh nhầm lẫn hơn gọi tên trần.
+In a multi-project build, short names like **build**, **test**, and **tasks** follow task selection rules relative to the current project and its subtree. Therefore, in CI or long-lived documentation, explicit paths like **:cli:build** or **:engine:test** usually avoid confusion compared to bare names.
 
-Một project có trong build không nhất thiết có task **test**: nó chỉ có những task mà plugin và build script cung cấp/đăng ký. Root build với plugin **base** trong ví dụ không tự trở thành module Java.
+A project present in the build does not necessarily have a **test** task: it only has the tasks provided/registered by its plugins and build script. The root build with the **base** plugin in the example does not automatically become a Java module.
 
-**Task dependency** không nên được dùng để lén thay thế khai báo project. Gradle phải biết project có tồn tại từ settings trước khi **project(':engine')** trong dependency của ứng dụng có thể tham chiếu thành công.
+**Task dependencies** should not be used to sneakily replace project declarations. Gradle must know a project exists from settings before **project(':engine')** in the application's dependencies can reference it successfully.
 
-## 8. include() và includeBuild(): hai cấu trúc khác nhau
+## 8. `include()` and `includeBuild()`: two different structures
 
-### 8.1. Multi-project build: include()
+### 8.1. Multi-project build: `include()`
 
 ~~~groovy
 rootProject.name = 'customer-service'
 include ':api', ':domain', ':storage'
 ~~~
 
-Ba subproject nằm trong **cùng một build** dưới root **customer-service**. Chúng chia sẻ một settings model, có thể tham chiếu nhau qua **project(':domain')**, và có project paths thuộc cùng một hệ phân cấp.
+Three subprojects belong to **the same build** under root **customer-service**. They share one settings model, can reference one another via **project(':domain')**, and have project paths in the same hierarchy.
 
-### 8.2. Composite build: includeBuild()
+### 8.2. Composite build: `includeBuild()`
 
 ~~~groovy
 rootProject.name = 'customer-service'
@@ -468,28 +468,28 @@ include ':api', ':domain'
 includeBuild '../shared-build'
 ~~~
 
-Đây là **đoạn minh họa**, chỉ dùng nếu **../shared-build** thực sự chứa một Gradle build độc lập có settings/root phù hợp. Lệnh **includeBuild** nhận **đường dẫn thư mục root của một build khác**, không phải project path kiểu **:domain**.
+This is an **illustrative snippet**, only valid if **../shared-build** actually contains an independent Gradle build with suitable settings/root. The **includeBuild** call takes **the root directory path of another build**, not a project path like **:domain**.
 
-Một **included build** có settings, root project và subproject riêng. Nó tham gia **composite build** nhằm chia sẻ build logic hoặc cho phép dependency substitution giữa các build. Nó **không tự biến thành subproject của root customer-service**, vì vậy không thể mặc định dùng **project(':shared-build')** trong main build chỉ do đã gọi **includeBuild**.
+An **included build** has its own settings, root project, and subprojects. It participates in a **composite build** to share build logic or allow dependency substitution across builds. It **does not automatically turn into a subproject of root customer-service**, so you cannot by default use **project(':shared-build')** in the main build merely because you called **includeBuild**.
 
-So sánh:
+Comparison:
 
-| Góc nhìn | **include(':module')** | **includeBuild('directory')** |
+| Perspective | **include(':module')** | **includeBuild('directory')** |
 | --- | --- | --- |
-| Đối tượng được thêm | Subproject thuộc cùng root build | Một Gradle build độc lập |
-| Tham số | Project path dùng dấu **:** | Đường dẫn filesystem tới root included build |
-| Nguồn settings | Cùng settings file của main build | Included build có settings/model riêng |
-| Địa chỉ dependency | Thường dùng **project(':module')** | Có cơ chế composite dependency substitution hoặc tích hợp build logic |
-| Cách quan sát | **./gradlew projects** của main build | Cấu hình composite, các included build và task paths phù hợp |
-| Trường hợp thường gặp | Nhiều module cùng một sản phẩm/repo | Thử bản thư viện đang phát triển, dùng build logic riêng |
+| Added entity | Subproject belonging to the same root build | An independent Gradle build |
+| Argument | Project path using **:** | Filesystem path to the included build root |
+| Settings source | Same settings file as the main build | Included build has its own settings/model |
+| Dependency addressing | Usually uses **project(':module')** | Uses composite dependency substitution or build-logic integration mechanisms |
+| How to inspect | **./gradlew projects** of the main build | Composite configuration, included builds, and corresponding task paths |
+| Common use case | Multiple modules of the same product/repo | Testing a library under active development, using dedicated build logic |
 
-**includeBuild('build-logic')** thường xuất hiện trong project dùng convention plugins; còn **pluginManagement { includeBuild('build-logic') }** là mẫu sử dụng included build để cung cấp plugin trong giai đoạn plugin resolution. Những trường hợp này phục vụ tổ chức build logic và cần được phân biệt với **include(':build-logic')**, vốn sẽ biến nó thành subproject bình thường.
+**includeBuild('build-logic')** often appears in projects using convention plugins; while **pluginManagement { includeBuild('build-logic') }** is a pattern using an included build to provide plugins during plugin resolution. These cases serve to organize build logic and must be distinguished from **include(':build-logic')**, which turns it into a normal subproject.
 
-Thư mục **buildSrc/** cũng có xử lý đặc biệt dành cho build logic trong Gradle. Đừng suy diễn rằng mọi thư mục **buildSrc/** hoặc **build-logic/** đều là subproject ứng dụng; cần kiểm tra settings và cơ chế Gradle tương ứng.
+The **buildSrc/** directory also receives special handling for build logic in Gradle. Do not assume that every **buildSrc/** or **build-logic/** directory is an application subproject; check settings and the corresponding Gradle mechanism.
 
-### 8.3. Thế còn pluginManagement và dependencyResolutionManagement?
+### 8.3. What about `pluginManagement` and `dependencyResolutionManagement`?
 
-File settings thường có thêm:
+The settings file often also contains:
 
 ~~~groovy
 pluginManagement {
@@ -508,13 +508,13 @@ rootProject.name = 'example'
 include ':api', ':domain'
 ~~~
 
-**pluginManagement** điều khiển cách resolve plugin, còn **dependencyResolutionManagement** điều khiển cách cung cấp repository/dependency policy. Hai block này **không tự khai báo thêm project**. Chính lời gọi **include** và **includeBuild** (hoặc logic tương đương trong settings) quyết định thành phần cấu trúc build.
+**pluginManagement** controls how plugins are resolved, while **dependencyResolutionManagement** controls how repositories/dependency policies are provided. These two blocks **do not declare additional projects by themselves**. It is the calls to **include** and **includeBuild** (or equivalent logic in settings) that determine the structural members of the build.
 
-Đừng nhầm **includeBuild** trong plugin management với chuyện tự thêm project Java để chạy test hoặc xuất bản artifact.
+Do not confuse **includeBuild** inside plugin management with automatically adding a Java project to run tests or publish artifacts.
 
-## 9. Cấu trúc có thể phụ thuộc logic settings, nhưng phải có thể dự đoán
+## 9. Structure can depend on settings logic, but must be predictable
 
-Settings file là script Groovy/Kotlin, nên có thể sử dụng điều kiện hoặc logic để quyết định inclusion. Ví dụ Groovy DSL sau chỉ include module **optional-tools** khi thư mục tồn tại:
+The settings file is a Groovy/Kotlin script, so conditions or logic can be used to decide inclusion. The following Groovy DSL example only includes the **optional-tools** module when the directory exists:
 
 ~~~groovy
 rootProject.name = 'conditional-lab'
@@ -524,110 +524,110 @@ if (file('optional-tools').isDirectory()) {
 }
 ~~~
 
-Ví dụ này **không tự động quét tất cả module**; logic settings đang chỉ rõ điều kiện thêm một module. Tuy nhiên, cấu trúc build thay đổi theo filesystem có thể làm local/CI có danh sách project khác nhau. Chỉ dùng dạng động nếu sản phẩm thật sự yêu cầu; khi build dùng CI và nhiều developer, một **danh sách include có chủ đích, có thể kiểm chứng** thường dễ bảo trì hơn.
+This example **does not automatically scan all modules**; the settings logic explicitly specifies the condition for adding one module. However, a build structure varying by filesystem state can result in local and CI having different project lists. Use dynamic logic only if the product truly requires it; when a build is used by CI and multiple developers, an **intentional, verifiable include list** is generally easier to maintain.
 
-Nếu quyết định include phụ thuộc environment variable, tham số Gradle hoặc file generated, phải bảo đảm nguồn đó được kiểm soát và tài liệu hóa. Việc có hoặc không có source file Java bên dưới một thư mục không phải tín hiệu Gradle tự dùng để định danh project.
+If an inclusion decision depends on environment variables, Gradle parameters, or generated files, ensure that source is controlled and documented. The presence or absence of Java source files under a folder is not a signal Gradle automatically uses to identify projects.
 
-## 10. Những lỗi thường gặp và cách đọc đúng
+## 10. Common errors and how to diagnose them properly
 
-| Hiện tượng | Nguyên nhân gần nhất cần kiểm tra | Hướng xử lý |
+| Symptom | Most immediate cause to check | Resolution |
 | --- | --- | --- |
-| Có folder **payment/build.gradle** nhưng **projects** không thấy **:payment** | Chưa **include ':payment'** hoặc đang chạy một build khác | Xem **settings.gradle(.kts)** của build thực tế và dùng **./gradlew projects** |
-| **Project with path ':engine' could not be found** | Sai project path, thiếu include hoặc đổi tên project | Kiểm tra tên/path từ **projects**, sửa **include** hay tham chiếu **project(':engine')** |
-| **The project directory ... does not exist or is not writable** | Descriptor trỏ tới thư mục thiếu/không ghi được, đặc biệt Gradle 9+ | Kiểm tra **projectDir**, tạo đúng thư mục hoặc sửa mapping, giải quyết quyền |
-| **:cli:run** không có task **run** | Project đã include nhưng chưa áp dụng **application** plugin hoặc task khác tên | Đọc **apps/console/build.gradle**, chạy **:cli:tasks --all** |
-| Task chạy trên module “khác” kỳ vọng | Dùng tên task trần hoặc đứng ở project khác | Dùng task path đầy đủ như **:cli:build** |
-| **:services:api** xuất hiện thêm **:services** | Include project path phân cấp tạo descriptor project cha | Kiểm tra cả thư mục cha và cách tổ chức layout |
-| File nằm **apps/console/** nhưng project path **:cli** | **projectDir** được map khác mặc định | Đây có thể là cấu hình đúng; dùng **:cli** khi gọi task/dependency |
-| **includeBuild('../tools')** nhưng **project(':tools')** không tồn tại | Included build khác với subproject | Đổi cách kết nối theo composite build hoặc dùng **include** nếu muốn cùng project hierarchy |
-| Plugin tải không được nhưng project vẫn đúng | Lỗi plugin repository/credentials/mạng trong quá trình config | Kiểm tra **pluginManagement**, proxy, plugin version; không tự sửa include |
-| Mỗi máy thấy project khác nhau | Settings có điều kiện theo file, env hoặc tham số | Ghi lại input settings, thống nhất cấu trúc và kiểm thử trên CI |
-| Chạy trong thư mục con thấy root lạ | Đã chọn build khác, có settings riêng hoặc **-p** sai | Kiểm tra điểm bắt đầu, Wrapper và settings của đúng root |
+| Folder **payment/build.gradle** exists, but **projects** does not show **:payment** | Missing **include ':payment'** or running a different build | Check the actual build's **settings.gradle(.kts)** and run **./gradlew projects** |
+| **Project with path ':engine' could not be found** | Wrong project path, missing include, or renamed project | Check names/paths via **projects**, fix **include** or **project(':engine')** reference |
+| **The project directory ... does not exist or is not writable** | Descriptor points to a missing/unwritable directory, especially Gradle 9+ | Check **projectDir**, create the proper directory or fix mapping, resolve permissions |
+| **:cli:run** has no **run** task | Project is included but **application** plugin is not applied or task has a different name | Read **apps/console/build.gradle**, run **:cli:tasks --all** |
+| Task runs on a "different" module than expected | Used bare task name or invoked from another project | Use full task path like **:cli:build** |
+| **:services:api** also introduces **:services** | Including a hierarchical project path creates a parent project descriptor | Check both parent directory and layout organization |
+| Files live in **apps/console/** while project path is **:cli** | **projectDir** was mapped away from default | This can be intentional; use **:cli** when invoking tasks/dependencies |
+| **includeBuild('../tools')** yet **project(':tools')** does not exist | Included build differs from subproject | Connect via composite build mechanisms or use **include** if wanting the same project hierarchy |
+| Plugin fails to download while project structure is fine | Plugin repository/credentials/network error during configuration | Check **pluginManagement**, proxy, plugin version; do not blindly edit include |
+| Different machines see different projects | Settings has conditions based on files, env, or parameters | Document settings inputs, unify structure, and test on CI |
+| Running in a subdirectory shows an unfamiliar root | Selected another build with its own settings or wrong **-p** | Check starting directory, Wrapper, and settings of the right root |
 
-### 10.1. Chuỗi kiểm tra thực tế
+### 10.1. Practical troubleshooting sequence
 
 ~~~text
-Không thấy project hoặc gọi task sai?
+Missing project or wrong task call?
              |
              v
-1. Xác nhận thư mục đang chạy Wrapper và build root
+1. Confirm the directory running the Wrapper and build root
              |
              v
-2. Mở settings.gradle(.kts) của build đó
+2. Open settings.gradle(.kts) of that build
              |
              v
-3. Tìm rootProject.name, include, includeBuild
+3. Find rootProject.name, include, includeBuild
              |
              v
-4. Đối chiếu project path với projectDir/buildFileName
+4. Match project paths against projectDir/buildFileName
              |
              v
-5. Kiểm tra thư mục thật có tồn tại/ghi được không
+5. Verify actual directories exist and are writable
              |
              v
-6. Chạy ./gradlew projects
+6. Run ./gradlew projects
              |
              v
-7. Chạy ./gradlew :duong-dan-project:tasks --all
+7. Run ./gradlew :project-path:tasks --all
              |
              v
-8. Kiểm tra task, plugin và dependency của project
+8. Inspect the project's tasks, plugins, and dependencies
 ~~~
 
-Ví dụ **:duong-dan-project:tasks** ở bước 7 là ký hiệu chỗ đặt tên; khi dùng thật hãy thay bằng path từ **projects** như **:cli:tasks**. Không dựa vào việc có một file **build.gradle** để kết luận một project đã được đăng ký.
+For example, **:project-path:tasks** in step 7 is a placeholder notation; in real usage replace it with a path from **projects** such as **:cli:tasks**. Do not rely on the presence of a **build.gradle** file to conclude that a project has been registered.
 
-### 10.2. Không chữa lỗi bằng cách thêm include vô tội vạ
+### 10.2. Do not "fix" errors by adding `include` indiscriminately
 
-Có repo nhiều build độc lập, có module chỉ để sinh code, thư mục chứa test fixture hoặc convention plugins. Việc thêm tất cả chúng bằng **include** có thể tạo ra project sai chức năng, task xung đột hoặc vòng phụ thuộc. Khi không thấy một folder trong **projects**, cần xác định trước folder đó **phải là subproject của build hiện tại hay là included build / công cụ bên ngoài**.
+Repositories may contain multiple independent builds, code-generation-only modules, test fixture folders, or convention plugins. Adding all of them with **include** can produce misconfigured projects, conflicting tasks, or dependency cycles. When a folder does not appear in **projects**, first determine whether that folder **should be a subproject of the current build or an included build / external tool**.
 
-Việc sửa settings ảnh hưởng đến hệ phân cấp project chung: khi đổi path, không quên cập nhật các tham chiếu **project(':...')**, đường dẫn task trong CI và cấu hình IDE/build publication có dựa vào project name.
+Editing settings affects the shared project hierarchy: when changing paths, do not forget to update **project(':...')** references, task paths in CI, and IDE/build publication configurations that rely on project names.
 
-## 11. Bài tập quan sát và câu hỏi kiểm tra
+## 11. Observation exercises and self-check questions
 
-### Bài tập A: Một folder bị bỏ qua
+### Exercise A: An ignored folder
 
-Tạo root có **settings.gradle**, thư mục **alpha/** và **beta/**, cả hai đều chứa **build.gradle**. Ban đầu settings chỉ viết:
+Create a root with **settings.gradle**, folders **alpha/** and **beta/**, both containing **build.gradle**. Initially, settings only contains:
 
 ~~~groovy
 rootProject.name = 'lab'
 include ':alpha'
 ~~~
 
-Chạy **./gradlew projects**. Sau đó thêm **include ':beta'** và chạy lại. Hãy ghi lại sự khác nhau trong danh sách project. Bạn sẽ thấy **sự tồn tại của build script không tự đủ để trở thành subproject**.
+Run **./gradlew projects**. Then add **include ':beta'** and run again. Note the difference in the project list. You will see that **the existence of a build script alone is not enough to become a subproject**.
 
-### Bài tập B: Project path tách khỏi thư mục
+### Exercise B: Decoupling project path from directory
 
-Trong bài thực hành **discovery-lab**, thay projectDir của **:cli** bằng đường dẫn tới một folder thực sự khác, chuyển đúng source và build script sang đó rồi chạy lại **:cli:run**. Nếu giữ cùng project path và cấu hình chính xác, lời gọi task vẫn là **:cli:run**. Tự giải thích tại sao đường dẫn nguồn thay đổi nhưng project path không đổi.
+In the **discovery-lab** practice project, replace **:cli**'s `projectDir` with a path to a different real directory, move the sources and build script there, and re-run **:cli:run**. As long as the project path is kept and configured accurately, the task invocation remains **:cli:run**. Explain in your own words why the source path changed while the project path did not.
 
-### Bài tập C: Đọc task graph
+### Exercise C: Reading the task graph
 
-Dùng:
+Use:
 
 ~~~bash
 ./gradlew :cli:build --dry-run
 ~~~
 
-Xác định những task từ **:engine** xuất hiện khi build **:cli**. So sánh với **./gradlew projects** để chỉ ra: danh sách **project tham gia** và danh sách **task cần chạy** là hai lớp thông tin khác nhau.
+Identify which tasks from **:engine** appear when building **:cli**. Compare with **./gradlew projects** to demonstrate that the list of **participating projects** and the list of **tasks to run** are two different layers of information.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Gradle xác định root/subprojects chủ yếu ở phase nào?
-2. Nếu **settings.gradle** có **include ':service:api'**, project path và thư mục mặc định của API là gì?
-3. **project(':cli').projectDir = file('apps/console')** thay đổi điều gì, và điều gì giữ nguyên?
-4. Khác biệt căn bản giữa **include(':lib')** và **includeBuild('lib-build')**?
-5. Vì sao folder tồn tại và có **build.gradle** vẫn có thể không xuất hiện trong **projects**?
-6. Nếu **:cli:run** chạy thành công mà **:engine:test** không chạy, có nghĩa **:engine** không tham gia build không?
-7. Khi đổi project path, nên kiểm tra những chỗ tham chiếu nào?
+1. Primarily in which phase does Gradle determine root/subprojects?
+2. If **settings.gradle** has **include ':service:api'**, what are the project path and default directory of API?
+3. What does **project(':cli').projectDir = file('apps/console')** change, and what stays the same?
+4. What is the fundamental difference between **include(':lib')** and **includeBuild('lib-build')**?
+5. Why can an existing folder with **build.gradle** still fail to appear in **projects**?
+6. If **:cli:run** runs successfully while **:engine:test** does not run, does that mean **:engine** is not participating in the build?
+7. When changing a project path, which references should be checked?
 
-**Đáp án gợi ý:** (1) **initialization**; (2) path **:service:api**, thư mục mặc định **service/api** dưới root, project cha **:service** cũng được mô tả; (3) đổi thư mục vật lý, path **:cli** vẫn giữ; (4) thêm subproject cùng build so với thêm một build độc lập trong composite; (5) chưa include hoặc đang chạy build khác; (6) không, project có thể tham gia mà task test của nó không cần chạy; (7) project dependency, task path, CI scripts, cấu hình plugin và IDE có liên quan.
+**Suggested answers:** (1) **initialization**; (2) path **:service:api**, default directory **service/api** under root, parent project **:service** is also described; (3) changes the physical directory, while path **:cli** stays the same; (4) adding a subproject in the same build versus adding an independent build in a composite build; (5) not included yet or running a different build; (6) no, a project can participate without its test task needing to run; (7) project dependencies, task paths, CI scripts, plugin configurations, and related IDE settings.
 
-## 12. Những điều cần nhớ
+## 12. Key takeaways
 
-**Settings quyết định cấu trúc**, **build script cấu hình project**, còn **task graph quyết định công việc chạy**. Root project luôn có path **:**; các subproject cần được khai báo rõ qua **include()** (hoặc logic settings tương đương). **Project path** dùng dấu **:** để định danh theo cây logic; **projectDir** cho biết vị trí vật lý và có thể được gán khác mặc định. **includeBuild()** lại nối một build độc lập vào composite, không gắn nó thành subproject của root.
+**Settings defines structure**, **build scripts configure projects**, and **the task graph decides what work runs**. The root project always has path **:**; subprojects must be explicitly declared via **include()** (or equivalent settings logic). **Project path** uses **:** to identify nodes in the logical tree; **projectDir** indicates the physical location and can be mapped away from the default. **includeBuild()** attaches an independent build into a composite build, rather than turning it into a subproject of the root.
 
-Khi một module “biến mất” trong Gradle, ba thao tác có giá trị nhất là **đọc settings đúng build**, **chạy ./gradlew projects** và **đối chiếu ProjectDescriptor/path với thư mục thật**. Sau khi xác nhận project tồn tại, mới điều tra plugin, dependency và task cụ thể.
+When a module "disappears" in Gradle, the three highest-value actions are **reading settings of the right build**, **running ./gradlew projects**, and **comparing ProjectDescriptor/paths against real directories**. Only after confirming the project exists should you investigate specific plugins, dependencies, and tasks.
 
-### Tài liệu tham khảo chính thức
+### Official reference documentation
 
 - [Gradle — Build Lifecycle](https://docs.gradle.org/current/userguide/build_lifecycle.html)
 - [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html)

@@ -1,96 +1,96 @@
-# Không xem REST convention là kiểm soát authorization
+# Do Not Treat REST Conventions as Authorization Controls
 
-Một API tuân thủ REST có thể đặt tên tài nguyên rõ ràng, dùng đúng HTTP method và trả status code hợp lý nhưng vẫn để người dùng đọc hoặc sửa dữ liệu của người khác. `GET /orders/{id}` không tự bảo đảm người gọi chỉ đọc được đơn hàng của mình. `PATCH /users/{id}` không tự giới hạn những trường mà người dùng được phép cập nhật. Một route có vẻ dành cho quản trị cũng không tự xác minh người gọi có quyền quản trị.
+An API that follows REST conventions can name resources cleanly, use the right HTTP methods, and return sensible status codes while still letting users read or modify someone else's data. `GET /orders/{id}` does not guarantee that callers can only read their own orders. `PATCH /users/{id}` does not automatically restrict which fields a user may update. A route that looks administrative does not automatically verify that the caller holds admin privileges.
 
-Trong module `SECURITY_API_SECURITY`, bảo mật API phải được thiết kế theo từng endpoint, đối tượng dữ liệu và luồng nghiệp vụ. REST convention giúp API có hợp đồng nhất quán và dễ hiểu; authorization phải được thực thi bằng chính sách quyền độc lập, dựa trên danh tính, hành động, đối tượng, thuộc tính và ngữ cảnh nghiệp vụ.
+In the `SECURITY_API_SECURITY` module, API security must be designed per endpoint, data object, and business flow. REST conventions give the API a consistent, understandable contract; authorization must be enforced through independent access-control policies based on identity, action, object, property, and business context.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, the learner will be able to:
 
-- Phân biệt quy ước thiết kế REST/HTTP với cơ chế xác thực và phân quyền.
-- Giải thích vì sao HTTP method, URL, UUID, status code, HTTPS hoặc việc ẩn nút trên giao diện không thay thế authorization.
-- Xây dựng ma trận quyền theo endpoint, hành động, vai trò, tenant và loại dữ liệu.
-- Kiểm tra quyền ở mức chức năng, đối tượng, thuộc tính và trạng thái nghiệp vụ.
-- Nhận diện các đường vòng qua method khác, route alias, API version, batch endpoint hoặc chức năng xuất dữ liệu.
-- Viết kiểm thử âm tính để phát hiện truy cập chéo người dùng/tenant và thao tác vượt quyền.
+- Distinguish REST/HTTP design conventions from authentication and authorization mechanisms.
+- Explain why HTTP methods, URLs, UUIDs, status codes, HTTPS, or hiding UI buttons do not replace authorization.
+- Build an authorization matrix by endpoint, action, role, tenant, and data type.
+- Enforce permissions at the functional, object, property, and business-state levels.
+- Identify bypass paths across alternate methods, route aliases, API versions, batch endpoints, or data exports.
+- Write negative tests to uncover cross-user/cross-tenant access and privilege escalation flaws.
 
-## 1. REST convention và authorization giải quyết hai vấn đề khác nhau
+## 1. REST Conventions and Authorization Solve Different Problems
 
-REST là phong cách kiến trúc cho các hệ thống phân tán. Trong API HTTP thường gặp, tài nguyên được biểu diễn bằng URI và thao tác được thể hiện qua method. Ví dụ:
+REST is an architectural style for distributed systems. In typical HTTP APIs, resources are represented by URIs and operations are expressed via methods. Examples:
 
-| Request | Ý nghĩa theo hợp đồng HTTP/API |
+| Request | Meaning Under the HTTP/API Contract |
 |---|---|
-| `GET /orders/42` | Lấy biểu diễn của đơn hàng 42 |
-| `POST /orders` | Tạo đơn hàng hoặc khởi tạo một xử lý theo hợp đồng của endpoint |
-| `PUT /orders/42` | Thay thế biểu diễn của đơn hàng 42 theo hợp đồng đã công bố |
-| `PATCH /orders/42` | Cập nhật một phần đơn hàng 42 |
-| `DELETE /orders/42` | Yêu cầu xóa đơn hàng 42 |
+| `GET /orders/42` | Retrieve the representation of order 42 |
+| `POST /orders` | Create an order or initiate an operation per endpoint contract |
+| `PUT /orders/42` | Replace the representation of order 42 per published contract |
+| `PATCH /orders/42` | Partially update order 42 |
+| `DELETE /orders/42` | Request deletion of order 42 |
 
-Các quy ước này giúp client và server hiểu request có ý nghĩa gì. Chúng không trả lời người gọi có được phép thực hiện thao tác đó hay không.
+These conventions help clients and servers agree on what a request means. They do not answer whether the caller is allowed to execute that operation.
 
-Authorization là quyết định có cho phép một principal thực hiện một hành động trên một tài nguyên trong một ngữ cảnh cụ thể hay không. Có thể mô hình hóa quyết định như sau:
+Authorization is the decision of whether a principal is permitted to perform an action on a resource within a specific context. That decision can be modeled as:
 
 ```text
 authorize(subject, action, resource, context) -> allow | deny
 ```
 
-Trong đó:
+Where:
 
-- **Subject:** người dùng, service account hoặc workload đang thực hiện request.
-- **Action:** hành động nghiệp vụ như đọc, sửa địa chỉ giao hàng, hủy đơn hoặc hoàn tiền.
-- **Resource:** đối tượng cụ thể như đơn hàng, hồ sơ, hóa đơn hoặc tệp.
-- **Context:** tenant, quan hệ sở hữu, vai trò, trạng thái đơn hàng, thời điểm, mức xác minh hoặc điều kiện nghiệp vụ.
+- **Subject:** the user, service account, or workload making the request.
+- **Action:** the business operation such as reading, editing a shipping address, cancelling an order, or issuing a refund.
+- **Resource:** the specific object such as an order, profile, invoice, or file.
+- **Context:** tenant, ownership relationship, role, order status, timestamp, verification level, or business conditions.
 
-Ví dụ, hai người dùng đều có thể đăng nhập và gọi `GET /orders/42`. Người dùng A là chủ đơn hàng 42 nên được phép đọc; người dùng B không có quan hệ với đơn hàng nên bị từ chối. Cùng một URL và method có thể tạo ra hai quyết định khác nhau vì resource và context gắn với principal khác nhau.
+For example, two users can both authenticate and call `GET /orders/42`. User A owns order 42 and is allowed to read it; User B has no relationship to the order and is denied. The exact same URL and method yield two different outcomes because the resource and context bound to each principal differ.
 
-## 2. Vì sao convention không tạo ra ranh giới bảo mật?
+## 2. Why Conventions Do Not Create Security Boundaries
 
-### 2.1. HTTP method mô tả ngữ nghĩa, không mô tả quyền
+### 2.1. HTTP Methods Describe Semantics, Not Permissions
 
-HTTP định nghĩa một số method là *safe* hoặc *idempotent* để client, proxy và cache xử lý request đúng cách. Những thuộc tính này không đồng nghĩa với quyền truy cập:
+HTTP defines certain methods as *safe* or *idempotent* so clients, proxies, and caches handle requests properly. Those properties do not equate to access permissions:
 
-- `GET` được thiết kế để lấy dữ liệu và là method safe theo ngữ nghĩa HTTP. Nhưng dữ liệu trả về có thể là hồ sơ cá nhân, thông tin thanh toán, báo cáo nội bộ hoặc dữ liệu thuộc tenant khác. Server vẫn phải kiểm tra quyền đọc.
-- `POST` thường dùng để tạo tài nguyên hoặc kích hoạt xử lý. Một người dùng có thể được phép tạo yêu cầu của mình nhưng không được tạo yêu cầu thay cho tenant khác hoặc thực hiện thao tác quản trị.
-- `PUT` và `PATCH` có thể thay đổi dữ liệu. Việc client biết URI của tài nguyên không chứng minh client có quyền cập nhật tài nguyên hoặc mọi thuộc tính trong payload.
-- `DELETE` có ngữ nghĩa xóa theo hợp đồng API, nhưng chỉ principal được cấp quyền và đáp ứng điều kiện nghiệp vụ mới được xóa.
-- `HEAD` có thể để lộ metadata như kích thước, thời gian sửa đổi hoặc sự tồn tại của tài nguyên. Cần xem xét quyền và mức độ nhạy cảm của metadata.
-- `OPTIONS` thường phục vụ khám phá khả năng hoặc CORS preflight. Không nên để response này tiết lộ thông tin nội bộ không cần thiết; đồng thời CORS không phải cơ chế authorization.
+- `GET` is designed to fetch data and is safe under HTTP semantics. Yet the returned data may be personal profiles, payment details, internal reports, or data from another tenant. The server must still check read permissions.
+- `POST` typically creates resources or triggers processing. A user may be permitted to submit their own request, but must not submit requests on behalf of another tenant or execute administrative actions.
+- `PUT` and `PATCH` can mutate data. Knowing a resource's URI does not prove the client is authorized to update the resource or every property in the payload.
+- `DELETE` carries deletion semantics under the API contract, but only an authorized principal meeting business preconditions may delete.
+- `HEAD` can expose metadata such as size, last-modified time, or resource existence. Review permissions and metadata sensitivity accordingly.
+- `OPTIONS` typically supports capability discovery or CORS preflight. Avoid exposing unnecessary internal details in responses, and remember CORS is not an authorization control.
 
-Không thể suy luận rằng `GET` luôn công khai, `POST` luôn cần role quản trị hoặc `DELETE` đã an toàn chỉ vì route khó đoán. Quyền phải được xác định từ nghiệp vụ và kiểm tra ở server.
+You cannot infer that `GET` is always public, `POST` always requires an admin role, or `DELETE` is safe simply because a route is obscure. Permissions must be defined by business rules and enforced on the server.
 
-### 2.2. URL và ID khó đoán không chứng minh quyền sở hữu
+### 2.2. Unpredictable URLs and IDs Do Not Prove Ownership
 
-Đổi `/orders/42` thành `/orders/550e8400-e29b-41d4-a716-446655440000` làm ID khó đoán hơn, nhưng UUID vẫn chỉ là định danh. Nếu server lấy đối tượng theo ID rồi trả dữ liệu mà không kiểm tra quan hệ giữa principal và đối tượng, lỗi BOLA/IDOR vẫn tồn tại.
+Changing `/orders/42` to `/orders/550e8400-e29b-41d4-a716-446655440000` makes the ID harder to guess, yet a UUID is still just an identifier. If the server fetches the object by ID and returns data without checking the relationship between the principal and the object, BOLA/IDOR vulnerabilities remain.
 
-Ví dụ request:
+Example request:
 
 ```http
 GET /api/orders/550e8400-e29b-41d4-a716-446655440000
-Authorization: Bearer <access-token-cua-user-B>
+Authorization: Bearer <user-B-access-token>
 ```
 
-Nếu đơn hàng thuộc user A mà user B vẫn nhận được dữ liệu, API bị lỗi phân quyền mức đối tượng dù ID dài và khó đoán. Tính bí mật của ID có thể làm giảm khả năng dò tìm nhưng không phải bằng chứng authorization.
+If the order belongs to User A and User B still receives the data, the API suffers from broken object-level authorization even though the ID is long and unpredictable. ID secrecy may slow enumeration, but it is never proof of authorization.
 
-### 2.3. Ẩn chức năng trên giao diện chỉ là trải nghiệm người dùng
+### 2.3. Hiding UI Features Is Only User Experience
 
-Frontend có thể ẩn nút xóa hoặc không hiển thị đường dẫn quản trị cho người dùng thường. Người dùng vẫn có thể gửi HTTP request bằng DevTools, curl, script hoặc một client khác. Nếu server chỉ dựa vào việc nút không xuất hiện, endpoint vẫn có thể bị gọi trực tiếp.
+A frontend can hide a delete button or omit admin links for regular users. Users can still send HTTP requests via DevTools, curl, scripts, or custom clients. If the server relies solely on the button not appearing in the UI, the endpoint can still be invoked directly.
 
-Giao diện có thể ẩn hoặc vô hiệu hóa chức năng để tránh gây nhầm lẫn. Server vẫn phải kiểm tra quyền trên mọi request, kể cả request đến từ ứng dụng chính thức.
+The UI may hide or disable controls to avoid user confusion. The server must still enforce authorization on every request, including requests originating from official clients.
 
-### 2.4. HTTPS, CORS và status code có mục đích riêng
+### 2.4. HTTPS, CORS, and Status Codes Serve Distinct Purposes
 
-HTTPS bảo vệ tính bí mật và toàn vẹn của dữ liệu trên đường truyền, đồng thời xác thực server theo mô hình TLS. HTTPS không quyết định người dùng được đọc hồ sơ nào. CORS là policy của trình duyệt về việc JavaScript từ origin nào được phép đọc response; nó không ngăn client ngoài trình duyệt gọi API và không thay thế kiểm tra quyền ở server.
+HTTPS protects confidentiality and integrity in transit while authenticating the server via TLS. HTTPS does not decide which profile a user is allowed to read. CORS is a browser policy governing which origins' JavaScript may read responses; it does not prevent non-browser clients from calling the API and does not replace server-side authorization.
 
-Status code `401`, `403` hoặc `404` chỉ mô tả kết quả HTTP mà server trả về. Trả `403` không có nghĩa endpoint đã được bảo vệ đầy đủ; server phải thực hiện kiểm tra trước khi trả dữ liệu hoặc tạo tác động. Trả `404` cho resource không được phép nhìn thấy có thể là lựa chọn giảm rò rỉ thông tin, nhưng quyết định từ chối phải được thực thi trước khi lộ nội dung.
+Status codes like `401`, `403`, or `404` merely describe the HTTP outcome returned by the server. Returning `403` does not mean an endpoint is fully protected; the server must run checks before returning data or triggering side effects. Returning `404` for inaccessible resources can reduce information leakage, but the denial decision must execute before any content is exposed.
 
-## 3. Các lỗi authorization thường ẩn sau REST convention
+## 3. Authorization Flaws Commonly Hidden Behind REST Conventions
 
-### 3.1. BOLA: gọi đúng endpoint nhưng truy cập sai đối tượng
+### 3.1. BOLA: Calling the Right Endpoint, Accessing the Wrong Object
 
-Một endpoint `GET /orders/{orderId}` có thể được bảo vệ ở mức đăng nhập: chỉ user có access token mới gọi được. Tuy nhiên, nếu server chỉ kiểm tra token hợp lệ rồi truy vấn `findById(orderId)`, người dùng có thể thay ID để đọc đơn hàng của người khác.
+A `GET /orders/{orderId}` endpoint may be protected at the login layer so only users with an access token can call it. However, if the server merely checks token validity and runs `findById(orderId)`, users can swap IDs to read other people's orders.
 
-Thiết kế không an toàn:
+Insecure design:
 
 ```java
 Order order = orderRepository.findById(orderId)
@@ -98,7 +98,7 @@ Order order = orderRepository.findById(orderId)
 return mapper.toResponse(order);
 ```
 
-Đoạn mã trên không thể hiện bất kỳ quan hệ nào giữa principal và đơn hàng. Cần truy vấn trong phạm vi tenant hoặc kiểm tra policy trên đối tượng đã tải:
+This code enforces no relationship between the principal and the order. Query within the tenant scope or evaluate a policy on the loaded object:
 
 ```java
 Order order = orderRepository
@@ -112,17 +112,17 @@ if (!orderPolicy.canRead(currentUser, order)) {
 return mapper.toResponse(order);
 ```
 
-Đây là ví dụ minh họa. Tên repository và policy cần được điều chỉnh theo mô hình dữ liệu thực tế. Nếu một vai trò hỗ trợ được phép đọc đơn hàng của nhiều tenant, policy phải thể hiện rõ quyền hỗ trợ đó, phạm vi tenant được cấp và lý do truy cập; không nên bỏ qua kiểm tra sở hữu cho mọi người dùng.
+This is an illustrative example. Repository and policy names should match your actual data model. If a support role is permitted to read orders across tenants, the policy must explicitly model that support permission, granted tenant scope, and access justification—never skip ownership checks for everyone.
 
-### 3.2. BFLA: truy cập chức năng vượt quyền
+### 3.2. BFLA: Accessing Unauthorized Functions
 
-Một API có thể kiểm tra quyền sở hữu đơn hàng nhưng vẫn cho phép mọi user gọi `POST /orders/{id}/refund`. Đây là lỗi phân quyền mức chức năng: principal được xác thực và có thể đọc resource, nhưng không được phép hoàn tiền.
+An API might enforce order ownership checks while still allowing any user to call `POST /orders/{id}/refund`. This is Broken Function Level Authorization: the principal is authenticated and allowed to read the resource, but is not allowed to issue refunds.
 
-Ví dụ, quyền đọc, cập nhật địa chỉ, hủy đơn và hoàn tiền nên được xem là các hành động riêng. Một user có `order:read` không mặc nhiên có `order:refund`. Một nhân viên hỗ trợ có thể xem trạng thái nhưng chỉ quản lý mới được phê duyệt hoàn tiền vượt hạn mức.
+For instance, reading, updating an address, cancelling an order, and refunding should be treated as separate actions. Having `order:read` must not imply `order:refund`. A support agent may view statuses while only a manager may approve refunds above a threshold.
 
-### 3.3. Property-level authorization: sửa hoặc đọc thuộc tính không được phép
+### 3.3. Property-Level Authorization: Reading or Writing Disallowed Fields
 
-`PATCH /users/{id}` có thể kiểm tra user đang đăng nhập và thậm chí kiểm tra đúng chủ tài khoản. Tuy vậy, payload vẫn có thể chứa các thuộc tính nhạy cảm:
+`PATCH /users/{id}` may verify the logged-in user and even confirm they own the account. Still, the payload might contain sensitive properties:
 
 ```http
 PATCH /api/users/1001
@@ -136,98 +136,98 @@ Content-Type: application/json
 }
 ```
 
-Nếu server bind trực tiếp toàn bộ JSON vào entity, user có thể thay đổi role, tenant hoặc trạng thái xác minh dù chỉ được phép sửa tên hiển thị. Đây là mass assignment và thiếu property-level authorization.
+If the server binds the entire JSON directly into the entity, the user can alter their role, tenant, or verification status even though they are only supposed to edit their display name. This is mass assignment and missing property-level authorization.
 
-Server nên dùng DTO đầu vào chỉ chứa trường được phép cập nhật trong use case đó, sau đó kiểm tra quyền cho từng trường nhạy cảm. Response cũng cần được lọc theo quyền: không trả internal note, token, dữ liệu thanh toán hoặc thuộc tính quản trị chỉ vì entity có các trường đó.
+The server should use an input DTO containing only fields allowed for that use case, and check permissions on sensitive fields. Responses must also be filtered by permission: never return internal notes, tokens, payment fields, or administrative properties simply because the entity has those columns.
 
-### 3.4. Workflow bypass: gọi đúng route nhưng sai trạng thái nghiệp vụ
+### 3.4. Workflow Bypass: Calling the Right Route in the Wrong Business State
 
-Giả sử quy trình đơn hàng gồm `DRAFT -> SUBMITTED -> PAID -> SHIPPED`. Nếu API cung cấp `PATCH /orders/{id}` và chấp nhận client gửi trực tiếp `status: SHIPPED`, người dùng có thể bỏ qua bước thanh toán hoặc phê duyệt.
+Suppose an order workflow progresses `DRAFT -> SUBMITTED -> PAID -> SHIPPED`. If the API exposes `PATCH /orders/{id}` and lets clients directly send `status: SHIPPED`, a user could skip payment or approval steps.
 
-Authorization phải kết hợp quyền và trạng thái hiện tại. Ví dụ, user có thể hủy đơn khi đơn còn `DRAFT` hoặc `SUBMITTED`, nhưng không được hủy sau khi đã giao; nhân viên kho chỉ được chuyển sang `SHIPPED` khi có xác nhận đóng gói hợp lệ. Không để client tự chọn trạng thái đích mà không kiểm tra transition.
+Authorization must combine permissions with current state. For example, a user may cancel an order while it is `DRAFT` or `SUBMITTED`, but not after it has shipped; warehouse staff may transition to `SHIPPED` only with valid packing confirmation. Never let clients pick arbitrary target states without transition checks.
 
-## 4. Xây dựng ma trận authorization theo endpoint
+## 4. Building an Endpoint Authorization Matrix
 
-Hãy lập danh sách tất cả route và hành động thực tế mà server hỗ trợ. Với mỗi endpoint, ghi rõ principal được phép, phạm vi resource, trường dữ liệu có thể đọc/ghi và điều kiện nghiệp vụ.
+Inventory all routes and actual actions supported by the server. For each endpoint, document permitted principals, resource scope, readable/writable fields, and business preconditions.
 
-Ví dụ minh họa cho hệ thống quản lý đơn hàng:
+Illustrative example for an order management system:
 
-| Endpoint | Hành động | Quyền/chính sách tối thiểu | Kiểm tra bổ sung |
+| Endpoint | Action | Minimum Permission / Policy | Additional Checks |
 |---|---|---|---|
-| `GET /orders/{id}` | Đọc đơn hàng | `order:read` | Đơn thuộc tenant được phép; lọc trường response |
-| `POST /orders` | Tạo đơn | `order:create` | Tenant lấy từ principal; không tin `tenantId` tùy ý trong body |
-| `PATCH /orders/{id}/shipping-address` | Sửa địa chỉ | `order:update-address` | Là chủ đơn hoặc principal được ủy quyền; đơn chưa khóa giao hàng |
-| `POST /orders/{id}/cancel` | Hủy đơn | `order:cancel` | Chủ đơn/role phù hợp; trạng thái cho phép hủy |
-| `POST /orders/{id}/refund` | Hoàn tiền | `order:refund` | Vai trò, hạn mức, trạng thái thanh toán và phê duyệt |
-| `GET /admin/orders` | Tìm kiếm toàn hệ thống | `order:admin-read` | Phạm vi tenant và mục đích hỗ trợ được cấp |
-| `GET /orders/export` | Xuất dữ liệu | `order:export` | Giới hạn tenant, bộ lọc, số bản ghi và trường nhạy cảm |
+| `GET /orders/{id}` | Read order | `order:read` | Order belongs to allowed tenant; filter response fields |
+| `POST /orders` | Create order | `order:create` | Derive tenant from principal; ignore arbitrary `tenantId` in body |
+| `PATCH /orders/{id}/shipping-address` | Update address | `order:update-address` | Caller is owner or authorized principal; order not locked for shipping |
+| `POST /orders/{id}/cancel` | Cancel order | `order:cancel` | Appropriate owner/role; state permits cancellation |
+| `POST /orders/{id}/refund` | Issue refund | `order:refund` | Role, monetary limits, payment status, and approvals |
+| `GET /admin/orders` | System-wide search | `order:admin-read` | Granted tenant scope and support justification |
+| `GET /orders/export` | Export data | `order:export` | Tenant scoping, filters, record limits, and sensitive fields |
 
-Ma trận không nên chỉ ghi role như `USER`, `ADMIN`. Role thường quá thô để mô tả quan hệ sở hữu, tenant, trường dữ liệu và trạng thái nghiệp vụ. Có thể kết hợp role/permission với attribute-based policy hoặc quan hệ trên resource.
+Matrices should not list coarse roles like `USER` and `ADMIN` alone. Roles are often too coarse to capture ownership, tenancy, field permissions, and business state. Combine roles/permissions with attribute-based policies or resource relationships.
 
-Một ma trận hoàn chỉnh cần trả lời:
+A complete matrix should answer:
 
-1. Endpoint có cho phép anonymous, user, service account hay chỉ nhóm vận hành?
-2. Principal cần permission nào cho từng hành động?
-3. Resource phải thuộc tenant nào hoặc có quan hệ gì với principal?
-4. Thuộc tính nào được đọc, tạo, sửa hoặc xóa?
-5. Trạng thái và điều kiện nghiệp vụ nào cho phép thao tác?
-6. Có route cũ, alias, API version hoặc endpoint batch nào thực hiện cùng hành động không?
+1. Does the endpoint allow anonymous callers, users, service accounts, or only operations staff?
+2. Which permission does the principal need for each action?
+3. Which tenant must the resource belong to, or what relationship must exist with the principal?
+4. Which properties may be read, created, updated, or deleted?
+5. Which business states and conditions permit the operation?
+6. Are there legacy routes, aliases, API versions, or batch endpoints performing the same action?
 
-## 5. Các đường vòng cần rà soát
+## 5. Bypass Paths to Audit
 
-Kiểm soát quyền ở một route chưa đủ nếu cùng hành động có thể đi qua route khác. Hãy kiểm tra toàn bộ bề mặt API, bao gồm:
+Enforcing permissions on one route is insufficient if the same action is exposed via another path. Audit the entire API surface, including:
 
-| Đường vòng | Ví dụ | Cách kiểm soát |
+| Bypass Path | Example | Control |
 |---|---|---|
-| HTTP method khác | `GET /users/{id}` được kiểm tra nhưng `HEAD /users/{id}` để lộ metadata | Rà soát mọi method được bật và kiểm tra quyền tương ứng |
-| Route alias hoặc API version cũ | `/v1/admin/users` bị bảo vệ nhưng `/legacy/users/update` không có policy | Duy trì inventory route; áp dụng policy nhất quán và loại bỏ endpoint hết hạn |
-| Method override | Proxy hoặc framework cho phép `_method=DELETE` hay `X-HTTP-Method-Override` | Chỉ bật khi thật sự cần; chuẩn hóa method trước authorization và test qua proxy thực tế |
-| Batch/bulk endpoint | `POST /orders/bulk-update` nhận danh sách ID thuộc nhiều tenant | Kiểm tra quyền riêng trên từng đối tượng và giới hạn số lượng |
-| Export/download | Endpoint tải CSV hoặc file bỏ qua policy của endpoint xem chi tiết | Áp dụng cùng quyền trên từng bản ghi và từng trường xuất ra |
-| Nested resource | `/customers/{customerId}/orders/{orderId}` chỉ kiểm tra orderId | Kiểm tra quan hệ giữa customer, order, tenant và principal |
-| Content negotiation | JSON response đã lọc nhưng CSV/XML trả entity đầy đủ | Áp dụng property-level filtering cho mọi representation |
-| Background job | API tạo job xuất dữ liệu rồi worker chạy bằng service account quyền rộng | Lưu principal, tenant, phạm vi được ủy quyền và xác minh lại khi worker thực thi |
+| Alternate HTTP method | `GET /users/{id}` is checked, but `HEAD /users/{id}` leaks metadata | Audit all enabled methods and enforce matching permissions |
+| Route aliases or old API versions | `/v1/admin/users` is protected, but `/legacy/users/update` lacks a policy | Maintain a route inventory; apply uniform policies and decommission retired endpoints |
+| Method override | Proxy or framework allows `_method=DELETE` or `X-HTTP-Method-Override` | Enable only if truly needed; normalize method before authorization and test through real proxies |
+| Batch/bulk endpoints | `POST /orders/bulk-update` accepts IDs spanning multiple tenants | Check permissions per individual object and bound batch sizes |
+| Exports/downloads | CSV or file download endpoint skips detail-view policies | Apply identical row-level and field-level permissions to exported output |
+| Nested resources | `/customers/{customerId}/orders/{orderId}` only checks `orderId` | Verify relationships among customer, order, tenant, and principal |
+| Content negotiation | JSON responses are filtered, but CSV/XML serializes the full entity | Enforce property-level filtering across all representations |
+| Background jobs | API enqueues an export job and a worker runs under a broad service account | Persist principal, tenant, and granted scope, and re-verify when the worker executes |
 
-Đặc biệt, batch và tác vụ nền dễ tạo ra khoảng cách giữa người khởi tạo và principal thực thi. Không để một service account có quyền toàn hệ thống biến yêu cầu giới hạn của người dùng thành tác vụ không giới hạn.
+Batch operations and background tasks are especially prone to privilege gaps between the initiator and the executing principal. Never let a system-wide service account turn a user's scoped request into an unrestricted operation.
 
-## 6. Đặt kiểm tra ở đúng lớp
+## 6. Placing Checks at the Right Layers
 
-### 6.1. Xác thực trước, authorization sau
+### 6.1. Authenticate First, Authorize Second
 
-Xác thực trả lời principal là ai và credential có hợp lệ không. Authorization trả lời principal đó được làm gì. Nếu không xác định được principal hoặc không có policy cho phép rõ ràng, mặc định từ chối.
+Authentication answers who the principal is and whether credentials are valid. Authorization answers what that principal is allowed to do. If the principal cannot be established or no policy explicitly permits the action, deny by default.
 
-Một luồng xử lý điển hình:
+Typical processing flow:
 
 ```mermaid
 flowchart TD
-    A[Nhận HTTP request] --> B[Chuẩn hóa route và method]
-    B --> C[Xác thực principal]
-    C --> D{Credential hợp lệ?}
-    D -- Không --> E[401 Unauthorized]
-    D -- Có --> F[Kiểm tra quyền chức năng]
-    F --> G{Được gọi hành động?}
-    G -- Không --> H[403 hoặc 404 theo policy]
-    G -- Có --> I[Tải resource trong phạm vi phù hợp]
-    I --> J[Kiểm tra tenant, ownership và thuộc tính]
-    J --> K{Được truy cập resource?}
-    K -- Không --> H
-    K -- Có --> L[Kiểm tra trạng thái và điều kiện nghiệp vụ]
-    L --> M{Transition hợp lệ?}
-    M -- Không --> N[409 Conflict hoặc lỗi nghiệp vụ phù hợp]
-    M -- Có --> O[Thực hiện và ghi audit]
+    A[Receive HTTP request] --> B[Normalize route and method]
+    B --> C[Authenticate principal]
+    C --> D{Valid credentials?}
+    D -- No --> E[401 Unauthorized]
+    D -- Yes --> F[Check functional permission]
+    F --> G{Action permitted?}
+    G -- No --> H[403 or 404 per policy]
+    G -- Yes --> I[Load resource in appropriate scope]
+    I --> J[Check tenant, ownership, and properties]
+    J --> K{Resource access permitted?}
+    K -- No --> H
+    K -- Yes --> L[Check business state and conditions]
+    L --> M{Valid transition?}
+    M -- No --> N[409 Conflict or appropriate business error]
+    M -- Yes --> O[Execute and record audit]
 ```
 
-Sơ đồ thể hiện thứ tự khái quát. Có thể tải resource trước khi kiểm tra quyền đối tượng vì policy cần dữ liệu resource; khi đó phải tránh trả hoặc ghi log dữ liệu nhạy cảm trước khi quyết định. Với một số hệ thống, truy vấn đã giới hạn theo tenant giúp không tải được đối tượng ngoài phạm vi ngay từ đầu.
+This diagram shows the conceptual order. Resources may be loaded before object-level checks when policies require resource attributes; in such cases, avoid returning or logging sensitive data prior to the decision. In some systems, tenant-scoped queries prevent out-of-scope objects from ever being loaded.
 
-### 6.2. Gateway là lớp phòng thủ bổ sung
+### 6.2. Gateways Are a Supplementary Defense Layer
 
-API Gateway có thể xác thực token, giới hạn tốc độ, chặn route không công khai và áp dụng policy coarse-grained. Tuy nhiên, gateway thường không có đủ dữ liệu nghiệp vụ để biết user có sở hữu đơn hàng cụ thể hay được phép sửa trường `refundAmount` hay không.
+An API gateway can validate tokens, enforce rate limits, block internal routes, and apply coarse-grained policies. However, gateways typically lack the business context to know whether a user owns a specific order or may edit the `refundAmount` field.
 
-Service sở hữu dữ liệu phải thực thi authorization cuối cùng trên endpoint, resource và thuộc tính của chính nó. Nếu chỉ bảo vệ gateway, request nội bộ, route bị lộ hoặc một service khác gọi trực tiếp có thể đi vòng qua quyết định quyền.
+The service that owns the data must enforce final authorization on its own endpoints, resources, and properties. Relying solely on the gateway leaves the system exposed to internal requests, leaked routes, or direct calls from other services bypassing gateway checks.
 
-### 6.3. Kiểm tra cả ở service và tầng dữ liệu
+### 6.3. Enforcing Checks at Both Service and Data Layers
 
-Có thể đưa điều kiện tenant hoặc ownership vào câu truy vấn để giảm nguy cơ trả nhầm dữ liệu:
+Include tenant or ownership predicates in queries to reduce the risk of returning unintended records:
 
 ```sql
 SELECT id, status, total_amount, shipping_address
@@ -236,15 +236,15 @@ WHERE id = :order_id
   AND tenant_id = :authenticated_tenant_id;
 ```
 
-`authenticated_tenant_id` phải được lấy từ principal đã xác minh hoặc context tin cậy, không lấy trực tiếp từ query parameter hay body của client. Với policy phức tạp, service vẫn cần kiểm tra quyền theo quan hệ và hành động. Truy vấn có điều kiện giúp thu hẹp tập resource nhưng không tự giải quyết mọi quy tắc như quyền hỗ trợ, trạng thái nghiệp vụ hoặc quyền trên từng trường.
+`authenticated_tenant_id` must come from the verified principal or trusted context, never directly from client query parameters or request bodies. For complex policies, the service layer must still evaluate relationship and action permissions. Scoped queries narrow the result set but do not automatically enforce rules such as support access, workflow state, or field-level permissions.
 
-### 6.4. Không để lỗi cấu hình tạo quyền mặc định
+### 6.4. Never Let Configuration Errors Grant Default Access
 
-Các lỗi thường gặp gồm route mới không có policy, annotation bị bỏ quên, middleware chỉ chạy ở một router, rule khớp sai thứ tự hoặc policy service gặp lỗi nhưng ứng dụng vẫn cho phép request. Nên có policy mặc định từ chối, kiểm tra cấu hình khi khởi động và test các route nhạy cảm. Nếu hệ thống phân quyền không sẵn sàng, không tự động chuyển sang chế độ allow.
+Common pitfalls include new routes missing policies, forgotten annotations, middleware attached to only one router, misordered rules, or failing open when a policy service errors. Enforce deny-by-default policies, validate configurations at startup, and test sensitive routes. If the authorization system is unavailable, never fall back to allowing access.
 
-## 7. Ví dụ triển khai trong Spring Security
+## 7. Implementation Example in Spring Security
 
-Giả sử endpoint lấy đơn hàng cần hai lớp kiểm tra: principal có quyền đọc đơn hàng và đơn hàng thuộc phạm vi mà principal được phép truy cập.
+Suppose an order retrieval endpoint requires two layers of checks: the principal holds order-read permission, and the order belongs to a scope the principal may access.
 
 ```java
 @RestController
@@ -266,7 +266,7 @@ class OrderController {
 }
 ```
 
-`@PreAuthorize` ở đây kiểm tra quyền chức năng. Service tiếp tục kiểm tra resource:
+Here `@PreAuthorize` checks functional permission. The service then verifies resource access:
 
 ```java
 @Service
@@ -290,9 +290,9 @@ class OrderService {
 }
 ```
 
-Đây là ví dụ rút gọn để minh họa ranh giới giữa quyền chức năng và quyền trên đối tượng. Ứng dụng thực tế cần cấu hình method security, ánh xạ principal đáng tin cậy, xử lý exception nhất quán và bảo đảm mapper chỉ trả những trường principal được phép xem.
+This is a condensed example illustrating the boundary between functional and object-level permissions. Production applications must configure method security, map principals from trusted sources, standardize exception handling, and ensure the mapper only returns fields the principal is allowed to see.
 
-Với cập nhật, hãy dùng command/DTO riêng cho từng use case:
+For updates, use dedicated command/DTO types per use case:
 
 ```java
 record ChangeShippingAddressRequest(String address, String postalCode) {}
@@ -307,69 +307,69 @@ OrderResponse changeAddress(
 }
 ```
 
-DTO chỉ chứa hai trường địa chỉ có thể thay đổi qua use case này. Service vẫn phải xác minh quan hệ với đơn hàng, tenant, trạng thái giao hàng và các điều kiện nghiệp vụ. Không nhận trực tiếp entity JPA làm request body.
+The DTO contains only the two address fields modifiable in this use case. The service must still verify order ownership, tenant, delivery status, and business rules. Never accept JPA entities directly as request bodies.
 
-## 8. Status code và thông tin lỗi
+## 8. Status Codes and Error Information
 
-HTTP status code nên phản ánh kết quả xử lý nhất quán:
+HTTP status codes should reflect processing outcomes consistently:
 
-| Tình huống | Response thường dùng | Ghi chú |
+| Scenario | Typical Response | Notes |
 |---|---|---|
-| Thiếu hoặc credential không hợp lệ | `401 Unauthorized` | Có thể kèm `WWW-Authenticate` theo cơ chế xác thực |
-| Principal hợp lệ nhưng không có quyền | `403 Forbidden` | Dùng khi có thể tiết lộ sự tồn tại của resource theo policy |
-| Resource không tồn tại hoặc được cố ý che giấu | `404 Not Found` | Có thể dùng để tránh xác nhận resource thuộc người khác |
-| Request hợp lệ về cú pháp nhưng xung đột trạng thái | `409 Conflict` | Ví dụ đơn hàng đã giao nên không thể hủy |
-| Payload không hợp lệ | `400 Bad Request` hoặc `422 Unprocessable Content` | Theo quy ước API; không tiết lộ dữ liệu nhạy cảm trong lỗi validation |
+| Missing or invalid credentials | `401 Unauthorized` | May include `WWW-Authenticate` per auth scheme |
+| Valid principal lacking permission | `403 Forbidden` | Use when revealing resource existence is acceptable per policy |
+| Resource absent or intentionally concealed | `404 Not Found` | Useful to avoid confirming resources belong to other users |
+| Syntactically valid request conflicting with state | `409 Conflict` | E.g., order already shipped and cannot be cancelled |
+| Invalid payload | `400 Bad Request` or `422 Unprocessable Content` | Per API convention; avoid exposing sensitive data in validation errors |
 
-Không nên dùng status code như một lớp bảo mật thay cho kiểm tra quyền. Chọn `403` hay `404` cần nhất quán và không được làm lộ tên, trạng thái, chủ sở hữu hoặc thuộc tính của resource mà caller không có quyền xem.
+Do not use status codes as a security layer instead of authorization checks. Be consistent when choosing `403` vs. `404`, and never leak the name, state, owner, or properties of a resource the caller is not allowed to view.
 
-## 9. Kiểm thử authorization theo endpoint và đối tượng
+## 9. Testing Authorization per Endpoint and Object
 
-Mỗi endpoint cần có kiểm thử cho người được phép và người không được phép. Không chỉ test một user có role `USER` và một user có role `ADMIN`; hãy tạo các principal thuộc tenant khác nhau, resource có chủ sở hữu khác nhau và các trạng thái nghiệp vụ khác nhau.
+Every endpoint needs tests for both authorized and unauthorized callers. Do not stop at testing one `USER` and one `ADMIN`; test principals across different tenants, resources owned by different users, and varying business states.
 
-| Nhóm kiểm thử | Thử nghiệm | Kết quả mong đợi |
+| Test Category | Probe | Expected Result |
 |---|---|---|
-| Authentication | Không token, token hết hạn, token sai issuer/audience | Không thực hiện nghiệp vụ |
-| Function-level | User chỉ có `order:read` gọi endpoint refund | Bị từ chối |
-| Object-level | User B thay ID để đọc hoặc sửa đơn hàng của user A | Không đọc hoặc thay đổi resource của A |
-| Tenant isolation | User tenant A gửi `tenantId` của tenant B trong body/query | Server vẫn giới hạn theo tenant đã xác thực |
-| Property-level read | User thường gọi API hồ sơ có trường quản trị | Response không chứa trường không được phép |
-| Property-level write | Thêm `role`, `tenantId`, `ownerId` hoặc `status` vào PATCH | Trường bị từ chối hoặc bỏ qua theo hợp đồng rõ ràng; không thay đổi dữ liệu nhạy cảm |
-| Workflow | Gọi hủy đơn sau khi giao hoặc đánh dấu đã thanh toán từ client | Transition bị từ chối |
-| Alternate route | Thử API version cũ, alias, HEAD, batch và export | Cùng chính sách quyền được áp dụng |
-| Direct API call | Gọi endpoint trực tiếp khi frontend đã ẩn nút chức năng | Server vẫn từ chối nếu caller thiếu quyền |
-| Failure mode | Policy engine hoặc kho quyền không sẵn sàng | Fail closed; không cho phép mặc định |
+| Authentication | Missing token, expired token, wrong issuer/audience | No business logic executed |
+| Function-level | User with only `order:read` calls refund endpoint | Denied |
+| Object-level | User B swaps ID to read or edit User A's order | Cannot read or modify A's resource |
+| Tenant isolation | Tenant A user submits Tenant B's `tenantId` in body/query | Server stays scoped to authenticated tenant |
+| Property-level read | Regular user calls profile API containing admin fields | Response omits disallowed fields |
+| Property-level write | Add `role`, `tenantId`, `ownerId`, or `status` to PATCH | Rejected or ignored per explicit contract; sensitive data unchanged |
+| Workflow | Call cancel after shipping or mark paid from client | Transition denied |
+| Alternate routes | Probe old API versions, aliases, HEAD, batch, and exports | Identical authorization policy enforced |
+| Direct API calls | Call endpoint directly when UI hides the action button | Server still denies unauthorized callers |
+| Failure mode | Policy engine or permission store unavailable | Fail closed; never allow by default |
 
-Kiểm thử cần xác nhận cả response lẫn side effect. Ví dụ, request PATCH bị trả `403` nhưng dữ liệu vẫn thay đổi là lỗi nghiêm trọng. Với thao tác tạo, hoàn tiền hoặc gửi thông báo, hãy kiểm tra database, event và hệ thống downstream để chắc chắn không có tác động ngoài ý muốn.
+Tests must check both responses and side effects. For example, a `PATCH` returning `403` while still mutating the database is a critical bug. For creations, refunds, or notifications, inspect databases, events, and downstream systems to confirm no unintended changes occurred.
 
-## 10. Audit, logging và giám sát
+## 10. Auditing, Logging, and Monitoring
 
-Với endpoint nhạy cảm, log audit nên ghi principal, action, resource ID, tenant, kết quả allow/deny, correlation ID và lý do policy ở mức an toàn. Không ghi access token, secret hoặc toàn bộ payload chứa dữ liệu cá nhân. Có thể theo dõi:
+For sensitive endpoints, audit logs should capture principal, action, resource ID, tenant, allow/deny outcome, correlation ID, and policy reason safely. Never log access tokens, secrets, or full payloads containing personal data. Monitor for:
 
-- Một principal liên tục thay ID để truy cập resource không thuộc phạm vi.
-- Tỷ lệ `403`/`404` tăng bất thường ở một endpoint.
-- User thường gọi route quản trị, export hoặc batch.
-- Một service gọi endpoint ngoài allowlist hoặc sử dụng permission chưa từng xuất hiện.
-- Số lượng bản ghi được export tăng đột biến hoặc request có page size bất thường.
-- Các request cập nhật thuộc tính nhạy cảm hoặc thực hiện transition không hợp lệ.
+- A principal repeatedly cycling IDs to probe out-of-scope resources.
+- Unusual spikes in `403`/`404` rates on an endpoint.
+- Regular users calling administrative, export, or batch routes.
+- A service calling non-allowlisted endpoints or exercising previously unused permissions.
+- Sudden spikes in exported record counts or abnormal page sizes.
+- Requests attempting to update sensitive attributes or perform invalid state transitions.
 
-Log cần đủ thông tin để điều tra nhưng phải tuân thủ chính sách bảo vệ dữ liệu, phân quyền người xem và thời hạn lưu. Không dùng correlation ID hoặc user ID do client gửi làm bằng chứng danh tính; các giá trị này chỉ phục vụ truy vết sau khi được kiểm chứng hoặc gắn với context tin cậy.
+Logs must retain enough context for investigation while adhering to data protection policies, log access controls, and retention limits. Never treat client-supplied correlation IDs or user IDs as proof of identity; these values are only for tracing once validated or bound to trusted context.
 
-## 11. Checklist trước khi phát hành API
+## 11. Pre-Release API Checklist
 
-- [ ] Đã liệt kê mọi route, HTTP method, API version, alias và endpoint nội bộ.
-- [ ] Mỗi endpoint có principal và permission được xác định rõ; mặc định từ chối khi chưa có policy.
-- [ ] `GET`, `HEAD`, export và download được xem xét về quyền đọc và metadata.
-- [ ] Mọi thao tác trên ID đều kiểm tra tenant, ownership hoặc quan hệ được ủy quyền.
-- [ ] Quyền chức năng như đọc, sửa, xóa, hủy, phê duyệt và hoàn tiền được tách biệt.
-- [ ] Request DTO chỉ nhận trường cần thiết; response chỉ trả trường caller được phép xem.
-- [ ] Trạng thái nghiệp vụ và transition được xác minh phía server.
-- [ ] Batch, nested resource, background job và webhook giữ nguyên ngữ cảnh quyền cần thiết.
-- [ ] Gateway có thể chặn sớm nhưng service sở hữu dữ liệu vẫn kiểm tra quyền cuối cùng.
-- [ ] CORS, HTTPS và việc ẩn nút giao diện không được coi là authorization.
-- [ ] Có test âm tính cho truy cập chéo user/tenant, mass assignment, route alias và workflow bypass.
-- [ ] Log audit đủ truy vết nhưng không chứa token, secret hoặc dữ liệu nhạy cảm không cần thiết.
+- [ ] All routes, HTTP methods, API versions, aliases, and internal endpoints are inventoried.
+- [ ] Every endpoint defines allowed principals and permissions, denying by default when no policy exists.
+- [ ] `GET`, `HEAD`, exports, and downloads are reviewed for read and metadata permissions.
+- [ ] All ID-based operations check tenant, ownership, or authorized relationships.
+- [ ] Functional permissions such as read, update, delete, cancel, approve, and refund are separated.
+- [ ] Request DTOs accept only necessary fields; responses return only fields the caller is permitted to view.
+- [ ] Business state and transitions are verified server-side.
+- [ ] Batch endpoints, nested resources, background jobs, and webhooks preserve required authorization context.
+- [ ] Gateways may block early, yet data-owning services still enforce final authorization.
+- [ ] CORS, HTTPS, and hidden UI elements are never treated as authorization.
+- [ ] Negative tests cover cross-user/tenant access, mass assignment, route aliases, and workflow bypasses.
+- [ ] Audit logs support investigation without recording tokens, secrets, or unnecessary sensitive data.
 
-## Kết luận
+## Conclusion
 
-REST convention làm cho API dễ dự đoán và nhất quán, còn authorization quyết định principal nào được thực hiện hành động nào trên đối tượng và dữ liệu nào. Một route đúng tên, đúng HTTP method, dùng UUID, chạy qua HTTPS hoặc được ẩn trên giao diện vẫn có thể bị lạm dụng nếu server không kiểm tra quyền. Hãy thiết kế ma trận quyền theo endpoint, resource, thuộc tính và trạng thái nghiệp vụ; thực thi ở service sở hữu dữ liệu; rồi kiểm thử cả các đường gọi trực tiếp, route thay thế và tác động thực tế.
+REST conventions make APIs predictable and consistent, whereas authorization determines which principal may perform which actions on which objects and data. A well-named route using the right HTTP method, UUIDs, HTTPS, or hidden UI buttons can still be abused if the server omits permission checks. Design your authorization matrix across endpoints, resources, properties, and business states; enforce it inside data-owning services; and test direct calls, alternate routes, and actual side effects.

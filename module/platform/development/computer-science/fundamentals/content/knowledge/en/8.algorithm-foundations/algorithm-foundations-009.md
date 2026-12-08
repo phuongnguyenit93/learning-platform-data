@@ -1,60 +1,60 @@
-# Sắp xếp, thứ tự so sánh và ý nghĩa của tính ổn định
+# Sorting, Comparison Ordering, and the Meaning of Stability
 
-Khi một nền tảng học tập hiển thị danh sách bài làm theo **điểm từ cao xuống thấp**, có hai câu hỏi tưởng đơn giản nhưng khác nhau: “Bài nào phải đứng trước bài nào?” và “Nếu hai bài có cùng điểm, thứ tự cũ của chúng có cần được giữ không?”. Câu thứ nhất liên quan đến **quan hệ thứ tự và quy tắc so sánh**; câu thứ hai liên quan đến **tính ổn định của thuật toán sắp xếp**.
+When a learning platform displays submissions ordered by **score from highest to lowest**, two seemingly simple yet distinct questions arise: "Which submission must come before which?" and "If two submissions have the same score, must their previous relative order be preserved?" The first relates to **ordering relations and comparison rules**; the second relates to **stability of a sorting algorithm**.
 
-Một chương trình có thể sắp xếp “đúng theo điểm” nhưng vẫn gây trải nghiệm khó hiểu nếu liên tục đổi vị trí các bản ghi bằng điểm. Tệ hơn, một hàm so sánh có quy tắc mâu thuẫn có thể khiến kết quả không dự đoán được hoặc phá vỡ giả định của thư viện sắp xếp. Hiểu sắp xếp từ góc độ **đặc tả, toán học và thuật toán** giúp tránh những lỗi đó.
+A program can sort "accurately by score" yet still create a confusing experience if tied records keep swapping positions. Worse, a comparator with contradictory rules can make results unpredictable or violate assumptions of a sorting library. Understanding sorting from **specification, mathematical, and algorithmic** perspectives helps avoid these defects.
 
-Bài thuộc chương **Nền tảng thuật toán** của **COMPUTER_SCIENCE_FUNDAMENTALS**. Nội dung kết nối tư duy tính toán, biểu diễn dữ liệu, logic và độ phức tạp với các tình huống thực tế: xếp hạng học viên, sắp xếp log, truy vấn cơ sở dữ liệu, xử lý dữ liệu lớn và tối ưu bộ nhớ.
+This lesson belongs to the **Algorithm Foundations** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**. Its content connects computational thinking, data representation, logic, and complexity with real-world scenarios: learner rankings, log sorting, database queries, large-data processing, and memory optimization.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **khóa sắp xếp**, **quy tắc so sánh**, **thứ tự tăng/giảm** và **thứ tự từ điển**.
-2. Giải thích các tính chất cần có của quan hệ thứ tự và hậu quả khi hàm so sánh không nhất quán.
-3. Định nghĩa chính xác **sắp xếp ổn định (stable sort)** và chỉ ra điều được giữ lại khi hai phần tử có khóa bằng nhau.
-4. Mô phỏng các thuật toán tiêu biểu như insertion sort và merge sort, hiểu vì sao một số thuật toán có thể ổn định hoặc không ổn định.
-5. So sánh thời gian, bộ nhớ và các đánh đổi giữa insertion sort, merge sort, quicksort, heapsort và các cách sắp xếp khác.
-6. Thực hiện sắp xếp nhiều tiêu chí trong Python, dùng khóa ghép hoặc nhiều lượt sắp xếp ổn định.
-7. Nêu cách xác định thứ tự **tất định** khi đọc từ cơ sở dữ liệu và nhận diện giới hạn của câu lệnh ORDER BY.
-8. Kiểm thử ba thuộc tính cơ bản: **không mất bản ghi**, **đúng thứ tự**, và **giữ thứ tự phần tử bằng khóa nếu yêu cầu ổn định**.
+1. Distinguish **sort keys**, **comparison rules**, **ascending/descending order**, and **lexicographic order**.
+2. Explain properties required of an ordering relation and consequences when a comparator is inconsistent.
+3. Define **stable sort** precisely and identify what is preserved when two elements share equal keys.
+4. Trace representative algorithms such as insertion sort and merge sort, understanding why some algorithms can be stable or unstable.
+5. Compare time, space, and trade-offs across insertion sort, merge sort, quicksort, heapsort, and other sorting approaches.
+6. Implement multi-criteria sorting in Python using composite keys or multiple stable passes.
+7. State how to achieve **deterministic** ordering when querying databases and recognize limitations of `ORDER BY`.
+8. Test three core properties: **no lost records**, **sorted order**, and **preserving order of equal-key elements if stability is required**.
 
-## 2. Sắp xếp là bài toán gì?
+## 2. What Is the Sorting Problem?
 
-**Sắp xếp (sorting)** là biến một dãy phần tử thành dãy có thứ tự theo một quy tắc đã xác định.
+**Sorting** transforms a sequence of elements into an ordered sequence according to a specified rule.
 
-Giả sử dữ liệu đầu vào là:
+Suppose the input is:
 
 \[
 A=[a_0,a_1,\ldots,a_{n-1}].
 \]
 
-Ta tìm một hoán vị:
+We seek a permutation:
 
 \[
 B=[a_{\pi(0)},a_{\pi(1)},\ldots,a_{\pi(n-1)}]
 \]
 
-sao cho:
+such that:
 
-1. **Không mất hoặc thêm phần tử:** B chứa đúng các phần tử của A, tính cả số lần xuất hiện.
-2. **Có thứ tự:** Với mọi cặp vị trí liên tiếp, phần tử phía trước không đứng sau phần tử phía sau theo quy tắc đã chọn.
+1. **No elements lost or added:** `B` contains the exact elements of `A`, including multiplicities.
+2. **Ordered:** For every pair of adjacent positions, the preceding element does not belong after the following element under the chosen rule.
 
-Nếu sắp xếp **tăng dần** theo khóa số \(k\), điều kiện là:
+When sorting **ascending** by numeric key \(k\), the condition is:
 
 \[
-k(B_i)\le k(B_{i+1})\quad\text{với mọi }0\le i<n-1.
+k(B_i)\le k(B_{i+1})\quad\text{for all }0\le i<n-1.
 \]
 
-Nếu sắp xếp **giảm dần**, thay bằng dấu \(\ge\).
+When sorting **descending**, replace with \(\ge\).
 
-Đối với bản ghi có nhiều trường, phải trả lời thêm: so sánh toàn bộ bản ghi, hay chỉ một số trường? Nếu hai bản ghi có giá trị bằng nhau ở các trường so sánh, hệ thống làm gì?
+For multi-field records, we must also answer: compare the whole record, or only certain fields? If two records have equal values on the compared fields, what does the system do?
 
-### 2.1. Phân biệt bản ghi và khóa sắp xếp
+### 2.1. Distinguishing Records and Sort Keys
 
-Xét danh sách bài làm được nhận theo thứ tự ban đầu:
+Consider a list of submissions received in initial order:
 
-| Vị trí gốc | ID bài làm | Điểm | Thời điểm nộp |
+| Original Position | Submission ID | Score | Submitted At |
 | ---: | --- | ---: | --- |
 | 0 | A | 8 | 09:01 |
 | 1 | B | 9 | 09:02 |
@@ -62,34 +62,34 @@ Xét danh sách bài làm được nhận theo thứ tự ban đầu:
 | 3 | D | 8 | 09:04 |
 | 4 | E | 9 | 09:05 |
 
-Nếu **chỉ sắp xếp theo điểm giảm dần**, các bài B và E có cùng khóa 9, còn A, C, D có cùng khóa 8. ID bài làm khác nhau nhưng **khóa bằng nhau**. Sắp xếp không nhất thiết phân biệt chúng nếu không có tiêu chí phụ.
+If sorting **only by score descending**, submissions B and E share key 9, while A, C, and D share key 8. Their submission IDs differ, yet their **keys are equal**. Sorting need not distinguish them without a secondary criterion.
 
-Một kết quả sắp xếp theo điểm giảm dần là:
+One valid descending-score sorted result is:
 
 ~~~text
 B(9), E(9), A(8), C(8), D(8)
 ~~~
 
-Một kết quả khác cũng đúng **theo điều kiện điểm giảm dần** là:
+Another result also valid **under descending score** is:
 
 ~~~text
 E(9), B(9), D(8), A(8), C(8)
 ~~~
 
-Hai dãy cùng thỏa điều kiện về điểm, nhưng chỉ dãy đầu giữ nguyên thứ tự tương đối của các bài **bằng điểm** so với đầu vào.
+Both sequences satisfy the score condition, yet only the first preserves the relative order of **tied-score** submissions from the input.
 
-## 3. Quan hệ thứ tự và quy tắc so sánh
+## 3. Ordering Relations and Comparison Rules
 
-Một thuật toán sắp xếp phải có cách quyết định phần tử nào **đứng trước**, **đứng sau** hoặc **được coi ngang nhau đối với tiêu chí sắp xếp**.
+A sorting algorithm must have a way to decide which element **comes before**, **comes after**, or **is considered tied with respect to the sorting criterion**.
 
-### 3.1. Khóa (key) và bộ so sánh (comparator)
+### 3.1. Keys and Comparators
 
-Có hai cách mô tả thường gặp:
+Two common ways to specify ordering:
 
-- **Hàm khóa:** \(k(x)\) trích từ bản ghi x một giá trị có thể so sánh, ví dụ **điểm**, **thời điểm**, hoặc bộ **(điểm, mã)**.
-- **Hàm so sánh:** \(\operatorname{cmp}(a,b)\) đưa ra kết luận a đứng trước, ngang thứ tự, hay sau b; các thư viện thường biểu diễn bằng giá trị âm, 0 hoặc dương.
+- **Key function:** \(k(x)\) extracts a comparable value from record `x`, such as **score**, **timestamp**, or tuple **(score, code)**.
+- **Comparator function:** \(\operatorname{cmp}(a,b)\) determines whether `a` comes before, ties with, or comes after `b`; libraries typically represent this as negative, 0, or positive.
 
-Ví dụ trong Python:
+Python example:
 
 ~~~python
 bai_lam = [
@@ -102,125 +102,125 @@ ket_qua = sorted(bai_lam, key=lambda x: x["diem"], reverse=True)
 print([x["id"] for x in ket_qua])  # ['B', 'A', 'C']
 ~~~
 
-Ở đây **key** trả về số điểm. Hai bài A và C được xem là **bằng khóa**, dù là hai đối tượng khác nhau.
+Here **key** returns the score. Submissions A and C are considered **equal by key**, even though they are distinct objects.
 
-### 3.2. Những tính chất làm thứ tự nhất quán
+### 3.2. Properties Making an Ordering Consistent
 
-Đối với quan hệ “đứng trước hoặc bằng” ký hiệu \(\preceq\), một **thứ tự toàn phần (total order)** trên các giá trị đòi hỏi:
+For the "precedes or equals" relation denoted \(\preceq\), a **total order** on values requires:
 
-- **Phản xạ:** \(a\preceq a\).
-- **Phản đối xứng:** nếu \(a\preceq b\) và \(b\preceq a\), thì \(a=b\) trong tập đang xét.
-- **Bắc cầu:** nếu \(a\preceq b\) và \(b\preceq c\), thì \(a\preceq c\).
-- **So sánh được mọi cặp:** với a, b bất kỳ, có \(a\preceq b\) hoặc \(b\preceq a\).
+- **Reflexivity:** \(a\preceq a\).
+- **Antisymmetry:** if \(a\preceq b\) and \(b\preceq a\), then \(a=b\) in the set considered.
+- **Transitivity:** if \(a\preceq b\) and \(b\preceq c\), then \(a\preceq c\).
+- **Total comparability:** for any `a, b`, either \(a\preceq b\) or \(b\preceq a\).
 
-Trong thực tế, **hai bản ghi khác nhau** có thể cùng khóa. Khi sắp xếp theo khóa, ta thường có một **thứ tự toàn phần trên các giá trị khóa**, nhưng trên các bản ghi có thể chỉ là **thứ tự tiền toàn phần (total preorder)**: hai bản ghi khác nhau được xem là ngang thứ tự do cùng khóa.
+In practice, **two distinct records** can share the same key. When sorting by key, we usually have a **total order on key values**, yet on records it may only be a **total preorder**: two distinct records are treated as tied in rank because they share a key.
 
-Một cách phổ biến khác trong API sắp xếp là dùng quan hệ **“đứng trước nghiêm ngặt”** ký hiệu \(a\prec b\). Nhiều thư viện yêu cầu tính chất tương tự **strict weak ordering**, gồm:
+Another common convention in sorting APIs uses **"strictly precedes"**, denoted \(a\prec b\). Many libraries require properties akin to **strict weak ordering**, namely:
 
-1. Không phần tử nào đứng trước chính nó.
-2. Nếu a trước b thì b không trước a.
-3. Quan hệ “trước” có tính bắc cầu.
-4. Quan hệ “ngang thứ tự” do **không cái nào trước cái nào** cũng phải nhất quán, có tính bắc cầu.
+1. No element strictly precedes itself.
+2. If `a` precedes `b`, then `b` does not precede `a`.
+3. The "precedes" relation is transitive.
+4. The "incomparable / tied" relation (where **neither precedes the other**) must also be consistent and transitive.
 
-Chi tiết hợp đồng của comparator phụ thuộc vào ngôn ngữ và thư viện. Điểm chung: **quy tắc so sánh không được tự mâu thuẫn**.
+Exact comparator contract details depend on language and library. The common requirement: **comparison rules must never contradict themselves**.
 
-### 3.3. Một comparator sai như thế nào?
+### 3.3. How Can a Comparator Be Wrong?
 
-Xét quy tắc không hợp lệ:
+Consider an invalid rule:
 
 ~~~text
-A đứng trước B
-B đứng trước C
-C đứng trước A
+A precedes B
+B precedes C
+C precedes A
 ~~~
 
-Ba phát biểu tạo một **chu trình**. Không có thứ tự tuyến tính nào đồng thời thỏa cả ba. Nếu cung cấp kiểu comparator đó cho thuật toán, kết quả có thể phụ thuộc cách thuật toán gọi comparator, hoặc vi phạm hợp đồng mà thư viện yêu cầu.
+These three statements form a **cycle**. No linear ordering can satisfy all three simultaneously. Passing such a comparator to a sorting algorithm may yield results depending on how the algorithm invokes the comparator, or violate library contracts.
 
-Một lỗi khác là dùng so sánh **a ≤ b** để trả lời câu hỏi “a có đứng trước b một cách nghiêm ngặt không?”. Khi a = b, cả \(a\le b\) và \(b\le a\) đều đúng, trái với yêu cầu của quan hệ “đứng trước nghiêm ngặt”. Nhiều API dùng **a < b** thay vì **a ≤ b**.
+Another bug is using **a ≤ b** to answer "does `a` strictly precede `b`?". When `a = b`, both \(a\le b\) and \(b\le a\) hold, violating the strict-precedence requirement. Many APIs require **a < b** rather than **a ≤ b**.
 
-### 3.4. Phân biệt “bằng nhau” trong ba nghĩa
+### 3.4. Distinguishing "Equal" in Three Senses
 
-| Câu hỏi | Ví dụ A và C cùng điểm 8 | Kết luận |
+| Question | Example: A and C Both Score 8 | Conclusion |
 | --- | --- | --- |
-| Hai bản ghi là cùng một đối tượng? | ID A khác ID C | Không |
-| Hai bản ghi có cùng khóa so sánh? | 8 = 8 | Có |
-| Hai bản ghi bằng nhau ở tất cả trường? | ID khác nhau | Không |
+| Are the two records the same object? | ID A differs from ID C | No |
+| Do the two records have the same sort key? | 8 = 8 | Yes |
+| Are the two records equal in all fields? | IDs differ | No |
 
-**Tính ổn định** của sắp xếp liên quan đến hàng thứ hai: **bằng nhau theo quy tắc sắp xếp**, không yêu cầu hai đối tượng hoặc toàn bộ nội dung hoàn toàn giống nhau.
+Sorting **stability** concerns the second row: **equality under the sorting rule**, without requiring the two objects or their entire contents to be identical.
 
-## 4. Tính ổn định của sắp xếp
+## 4. Stability of Sorting
 
-### 4.1. Định nghĩa hình thức
+### 4.1. Formal Definition
 
-Một thuật toán sắp xếp là **ổn định (stable)** nếu với mọi hai phần tử \(a_i\), \(a_j\) trong đầu vào:
+A sorting algorithm is **stable** if for any two elements \(a_i\), \(a_j\) in the input:
 
 \[
-i<j\quad\text{và}\quad k(a_i)=k(a_j)
+i<j\quad\text{and}\quad k(a_i)=k(a_j)
 \]
 
-thì trong đầu ra, \(a_i\) **vẫn đứng trước** \(a_j\).
+implies that in the output, \(a_i\) **still appears before** \(a_j\).
 
-Nói cách khác, **sắp xếp ổn định giữ nguyên thứ tự tương đối của các phần tử có khóa ngang nhau**.
+In other words, **a stable sort preserves the relative order of elements with equal keys**.
 
-Quay lại dữ liệu điểm:
+Returning to the score data:
 
 ~~~text
-Đầu vào:           A(8), B(9), C(8), D(8), E(9)
-Sắp xếp ổn định:   B(9), E(9), A(8), C(8), D(8)
-Sắp xếp có thể
-không ổn định:     E(9), B(9), D(8), A(8), C(8)
+Input:            A(8), B(9), C(8), D(8), E(9)
+Stable sort:      B(9), E(9), A(8), C(8), D(8)
+Potentially
+unstable sort:    E(9), B(9), D(8), A(8), C(8)
 ~~~
 
-Kết quả thứ hai chỉ mang tính **minh họa một thứ tự hợp lệ nhưng không giữ ổn định**, không phải khẳng định thuật toán không ổn định nào cũng xuất đúng thứ tự đó.
+The second result merely **illustrates a valid ordering that does not preserve stability**, not a claim that every unstable algorithm produces that exact sequence.
 
-### 4.2. Tính ổn định bảo vệ điều gì?
+### 4.2. What Does Stability Protect?
 
-Ổn định đặc biệt có ích khi:
+Stability is particularly useful when:
 
-- **Thứ tự cũ mang ý nghĩa:** Các bài cùng điểm nên giữ thứ tự nộp trước/sau.
-- **Đã sắp xếp theo tiêu chí phụ:** Một lượt sắp xếp ổn định theo tiêu chí chính có thể giữ thứ tự tiêu chí phụ.
-- **Bảng giao diện:** Người dùng đổi bộ lọc hoặc khóa chính nhưng không muốn các hàng ngang hạng bị đảo tùy tiện.
-- **Xử lý log:** Khi các bản ghi có cùng khóa thời gian đã được đặt theo thứ tự đọc vào, sắp xếp ổn định giữ thứ tự đó trong cùng nhóm khóa.
+- **Prior order carries meaning:** tied-score submissions preserve earlier/later submission order.
+- **Already sorted by a secondary criterion:** a stable sort on the primary criterion preserves the secondary-criterion order.
+- **UI tables:** users switch filters or primary columns without wanting tied rows to shuffle arbitrarily.
+- **Log processing:** when records with the same timestamp arrive in read order, a stable sort preserves that order within each key group.
 
-Tuy nhiên, **ổn định không tự xác định một thứ tự duy nhất** nếu đầu vào có thứ tự bất định. Nếu dữ liệu được đọc từ cơ sở dữ liệu mà không có ORDER BY, thứ tự ban đầu **không được đảm bảo**. Một thuật toán ổn định chỉ bảo toàn một thứ tự đầu vào đang có, chứ không tạo ra thứ tự nghiệp vụ đúng từ dữ liệu thiếu tiêu chí.
+However, **stability does not by itself define a unique order** if the input order is nondeterministic. If data is read from a database without `ORDER BY`, initial order **is not guaranteed**. A stable algorithm only preserves an existing input order; it does not manufacture proper business ordering from data lacking criteria.
 
-### 4.3. Ổn định khác tính tất định
+### 4.3. Stability Differs from Determinism
 
-- **Ổn định:** Bảo toàn thứ tự tương đối của phần tử có khóa bằng nhau **so với đầu vào**.
-- **Tất định (deterministic):** Cùng dữ liệu, cấu hình và điều kiện đã xác định thì nhận cùng kết quả.
-- **Thứ tự tổng có quy tắc phá hòa (tie-breaker):** So sánh thêm khóa phụ như ID duy nhất để xác định thứ tự giữa các bản ghi ngang khóa chính.
+- **Stable:** preserves relative order of equal-key elements **relative to input**.
+- **Deterministic:** same data, configuration, and specified conditions yield the same result.
+- **Total order with tie-breaker:** compares an additional secondary key such as a unique ID to fix ordering among records tied on the primary key.
 
-Một thuật toán không ổn định vẫn có thể cho kết quả tất định trên cùng một đầu vào. Ngược lại, một thuật toán ổn định có thể cho kết quả khác khi **thứ tự đầu vào khác**.
+An unstable algorithm can still produce deterministic output on a given input. Conversely, a stable algorithm can produce different outputs when **input order differs**.
 
-## 5. Thứ tự tăng, giảm, từ điển và đa khóa
+## 5. Ascending, Descending, Lexicographic, and Multi-Key Ordering
 
-### 5.1. Tăng dần và giảm dần
+### 5.1. Ascending and Descending
 
-Với khóa số, hai cách quen thuộc:
+For numeric keys, two familiar directions:
 
-- **Tăng dần:** 1, 2, 3, 4.
-- **Giảm dần:** 4, 3, 2, 1.
+- **Ascending:** 1, 2, 3, 4.
+- **Descending:** 4, 3, 2, 1.
 
-Với văn bản, cần xác định **cách so sánh chuỗi**: theo byte, Unicode code point, quy tắc phân biệt hoa/thường hay đối chiếu ngôn ngữ (*collation*). “Sắp xếp theo bảng chữ cái” chưa phải đặc tả đầy đủ cho mọi hệ thống đa ngôn ngữ.
+For text, **how strings are compared** must be defined: by raw bytes, Unicode code points, case sensitivity, or language **collation**. "Sort alphabetically" is not a complete specification for multilingual systems.
 
-Với ngày giờ, cần xác định định dạng và múi giờ. So sánh chuỗi ngày tùy tiện có thể sai nếu định dạng không chuẩn hóa hoặc dữ liệu chứa múi giờ khác nhau.
+For dates and times, format and time zone must be specified. Comparing date strings naively can fail if formats are unnormalized or records span different time zones.
 
-### 5.2. Thứ tự từ điển (lexicographic order)
+### 5.2. Lexicographic Order
 
-Với khóa dạng bộ:
+For tuple keys:
 
 \[
 k(x)=(k_1(x),k_2(x),\ldots,k_m(x)),
 \]
 
-ta so sánh **thành phần đầu tiên khác nhau**. Thành phần đầu có mức ưu tiên cao nhất.
+we compare at the **first differing component**. The first component has the highest priority.
 
-Ví dụ khóa **(điểm giảm dần, thời gian nộp tăng dần)**:
+Example key **(score descending, submission time ascending)**:
 
-- Điểm 9 đứng trước điểm 8.
-- Nếu cùng điểm, thời gian 09:02 đứng trước 09:05.
+- Score 9 precedes score 8.
+- If scores match, time 09:02 precedes 09:05.
 
-Trong Python, tuple được so sánh theo thứ tự từ điển, nên có thể dùng **(-điểm, thời gian)** nếu điểm là số và muốn điểm giảm dần:
+In Python, tuples compare lexicographically, so **(-score, time)** can be used when score is numeric and needs descending order:
 
 ~~~python
 bai_lam = [
@@ -239,33 +239,33 @@ print([x["id"] for x in ket_qua])
 # ['B', 'E', 'A', 'C', 'D']
 ~~~
 
-Chuỗi giờ dạng **HH:MM** trong ví dụ có cùng ngày và được đệm số 0, nên thứ tự từ điển phù hợp. Trong hệ thống thực, nên lưu thời điểm bằng kiểu thời gian có múi giờ và quy tắc xử lý rõ ràng, thay vì mặc định chuỗi biểu diễn là đủ để so sánh.
+Time strings formatted as **HH:MM** in the example share the same day and are zero-padded, so lexicographic comparison works. In real systems, store timestamps using timezone-aware datetime types and explicit comparison rules rather than assuming string representations always compare correctly.
 
-### 5.3. Tie-breaker và khóa duy nhất
+### 5.3. Tie-Breakers and Unique Keys
 
-Giả sử hai bài có cùng điểm **và** cùng thời điểm nộp. Nếu cần thứ tự không thay đổi giữa các lần truy vấn, có thể thêm **ID duy nhất** vào cuối khóa:
+Suppose two submissions share both score **and** submission timestamp. If ordering must remain unchanged across queries, a **unique ID** can be appended at the end of the key:
 
 ~~~python
 key=lambda x: (-x["diem"], x["gio"], x["id"])
 ~~~
 
-Khi đó mọi cặp ID khác nhau có thể được phân biệt bởi khóa cuối, miễn ID thực sự duy nhất và có quy tắc so sánh hợp lệ. Tính ổn định ít còn tác động lên thứ tự vì gần như không có hai bản ghi cùng khóa tổng hợp.
+Then any two distinct IDs can be separated by the final key, provided IDs are truly unique and have a valid comparison rule. Stability then barely affects output order since almost no two records share the composite key.
 
-**Đánh đổi:** Thêm ID làm tiêu chí phụ có thể khác kỳ vọng “các bản ghi ngang điểm phải giữ thứ tự đầu vào”. Phải chọn dựa trên đặc tả, không thêm khóa phụ vô cớ.
+**Trade-off:** adding ID as a secondary criterion may differ from expecting "tied-score records preserve input order." Choose based on specification rather than adding secondary keys arbitrarily.
 
-## 6. Sắp xếp nhiều lượt và vì sao phải ổn định
+## 6. Multi-Pass Sorting and Why Stability Matters
 
-Giả sử bảng đăng ký được yêu cầu sắp theo:
+Suppose an enrollment table must be sorted by:
 
-1. **Lớp** tăng dần — tiêu chí **chính**.
-2. **Điểm** giảm dần — tiêu chí **phụ**.
-3. **Thứ tự nộp ban đầu** — chỉ dùng khi cùng lớp và cùng điểm.
+1. **Class** ascending — **primary** criterion.
+2. **Score** descending — **secondary** criterion.
+3. **Original submission order** — used only when both class and score match.
 
-Có hai cách triển khai:
+Two implementation approaches:
 
-**Cách 1 — Khóa ghép:** Sắp một lượt theo **(lớp, -điểm)** bằng thuật toán ổn định để giữ thứ tự gốc khi cả hai trường ngang nhau.
+**Approach 1 — Composite key:** sort in one pass by **(class, -score)** using a stable algorithm to preserve original order when both fields match.
 
-**Cách 2 — Nhiều lượt ổn định:** Sắp theo tiêu chí **phụ trước**, rồi sắp ổn định theo tiêu chí **chính**. Lượt sau phải ổn định để giữ kết quả của lượt trước trong mỗi nhóm khóa chính.
+**Approach 2 — Multiple stable passes:** sort by the **secondary criterion first**, then stably sort by the **primary criterion**. The later pass must be stable to preserve the previous pass's result inside each primary-key group.
 
 ~~~python
 records = [
@@ -276,93 +276,93 @@ records = [
     {"id": "E", "lop": "B", "diem": 9},
 ]
 
-# Tiêu chí PHỤ trước: điểm giảm dần.
+# SECONDARY criterion first: score descending.
 records = sorted(records, key=lambda x: x["diem"], reverse=True)
 
-# Tiêu chí CHÍNH sau: lớp tăng dần.
-# sorted của Python ổn định, nên giữ thứ tự điểm bên trong mỗi lớp.
+# PRIMARY criterion second: class ascending.
+# Python's sorted is stable, preserving score order within each class.
 records = sorted(records, key=lambda x: x["lop"])
 
 print([x["id"] for x in records])
 # ['B', 'D', 'E', 'A', 'C']
 ~~~
 
-Kết quả:
+Result:
 
-- Lớp **A**: B(9), D(8).
-- Lớp **B**: E(9), A(8), C(8).
-- Hai bài A và C cùng lớp B, cùng điểm 8 vẫn giữ thứ tự gốc A trước C.
+- Class **A**: B(9), D(8).
+- Class **B**: E(9), A(8), C(8).
+- Submissions A and C, both in class B with score 8, preserve original order A before C.
 
-Nếu **lượt sắp xếp theo lớp không ổn định**, nó có thể đảo thứ tự các bài trong cùng lớp, làm mất ưu tiên điểm của lượt trước.
+If the **class-sorting pass were unstable**, it could scramble items within the same class, destroying the score priority from the first pass.
 
-**Quy tắc ghi nhớ:** Khi muốn sắp xếp ổn định theo nhiều khóa bằng nhiều lượt, **sắp từ khóa ít ưu tiên nhất đến khóa ưu tiên nhất**.
+**Rule to remember:** when stably sorting by multiple keys across multiple passes, **sort from least-significant key to most-significant key**.
 
-## 7. Thuật toán sắp xếp ổn định và không ổn định
+## 7. Stable and Unstable Sorting Algorithms
 
-Tính ổn định là **thuộc tính của cách triển khai**, không phải chỉ của tên gọi thuật toán. Một thuật toán vốn thường không ổn định đôi khi có thể được sửa để ổn định, nhưng phải trả thêm chi phí hoặc thay đổi cấu trúc.
+Stability is a **property of an implementation**, not solely of an algorithm's name. An algorithm commonly implemented unstably can sometimes be modified to become stable, at the cost of extra memory or structural changes.
 
-| Thuật toán (triển khai thông dụng) | Thời gian tốt nhất | Trung bình | Xấu nhất | Bộ nhớ phụ điển hình | Ổn định? |
+| Algorithm (common implementation) | Best Time | Average | Worst | Typical Auxiliary Space | Stable? |
 | --- | --- | --- | --- | --- | --- |
-| **Insertion sort** | O(n) | O(n²) | O(n²) | O(1) | Có |
-| **Bubble sort** có dừng sớm | O(n) | O(n²) | O(n²) | O(1) | Có, nếu chỉ đổi chỗ khi thực sự ngược thứ tự |
-| **Selection sort** đổi trực tiếp hai vị trí | O(n²) | O(n²) | O(n²) | O(1) | Thường không |
-| **Merge sort trên mảng** | O(n log n) | O(n log n) | O(n log n) | O(n) | Có nếu xử lý bằng khóa theo quy tắc giữ phần tử trái khi hòa |
-| **Quicksort tại chỗ thông dụng** | O(n log n) | O(n log n) kỳ vọng với phân hoạch thích hợp | O(n²) | O(log n) trung bình cho đệ quy; O(n) xấu nhất | Thường không |
-| **Heapsort trên mảng** | O(n log n) | O(n log n) | O(n log n) | O(1) | Thường không |
-| **Timsort** | O(n) | O(n log n) | O(n log n) | Có thể tới O(n) | Có |
+| **Insertion sort** | O(n) | O(n²) | O(n²) | O(1) | Yes |
+| **Bubble sort** with early stop | O(n) | O(n²) | O(n²) | O(1) | Yes, if swapping only when strictly out of order |
+| **Selection sort** swapping two positions directly | O(n²) | O(n²) | O(n²) | O(1) | Usually no |
+| **Array merge sort** | O(n log n) | O(n log n) | O(n log n) | O(n) | Yes if merging takes left element on ties |
+| **Common in-place quicksort** | O(n log n) | O(n log n) expected with proper partition | O(n²) | O(log n) avg for recursion; O(n) worst | Usually no |
+| **Array heapsort** | O(n log n) | O(n log n) | O(n log n) | O(1) | Usually no |
+| **Timsort** | O(n) | O(n log n) | O(n log n) | Up to O(n) | Yes |
 
-**Lưu ý về bảng:**
+**Notes on the table:**
 
-- “O(1) bộ nhớ phụ” không tính mảng đầu vào; “O(n) bộ nhớ phụ” thường tính bộ đệm hoặc bản sao trung gian.
-- Với quicksort, độ phức tạp phụ thuộc cách chọn pivot và phân hoạch; một lựa chọn pivot kém có thể gây O(n²). Mức O(log n) của ngăn xếp lời gọi là mô tả trường hợp điển hình của phân hoạch tương đối cân bằng.
-- Timsort là thuật toán ổn định được dùng bởi **sorted** và **list.sort** trong Python; tận dụng những đoạn dữ liệu đã có thứ tự.
-- Không nên chọn thuật toán chỉ dựa trên Big-O. Dữ liệu đầu vào, giới hạn RAM, tính ổn định, truy cập bộ nhớ, môi trường chạy và khả năng bảo trì cũng quan trọng.
+- "`O(1)` auxiliary space" excludes the input array; "`O(n)` auxiliary space" typically accounts for buffers or intermediate copies.
+- For quicksort, complexity depends on pivot choice and partitioning; poor pivot selection can cause `O(n²)`. `O(log n)` call stack describes typical near-balanced partitioning.
+- Timsort is the stable algorithm used by **`sorted`** and **`list.sort`** in Python; it exploits already-ordered runs in the data.
+- Do not choose an algorithm solely on Big-O. Input data, RAM limits, stability, memory access patterns, runtime environment, and maintainability all matter.
 
-### 7.1. Ba câu hỏi trước khi chọn thuật toán
+### 7.1. Three Questions Before Choosing an Algorithm
 
-1. **Dữ liệu có bao nhiêu phần tử và được sắp xếp sẵn phần nào?**
-2. **Các phần tử bằng khóa có cần giữ nguyên thứ tự không?**
-3. **Bộ nhớ, độ trễ và cách dữ liệu được lưu/truy cập có giới hạn gì?**
+1. **How many elements are there, and how much is already partially sorted?**
+2. **Must elements with equal keys preserve their original order?**
+3. **What constraints exist on memory, latency, and how data is stored/accessed?**
 
-Với danh sách nhỏ hoặc gần có thứ tự, insertion sort có thể đơn giản và hiệu quả. Với tập lớn trên bộ nhớ RAM, thuật toán O(n log n) thường phù hợp hơn. Khi dữ liệu không nằm trọn trong bộ nhớ, cần chiến lược **sắp xếp ngoài (external sorting)**.
+For small or nearly sorted lists, insertion sort can be simple and effective. For large in-memory datasets, `O(n log n)` algorithms are usually better suited. When data does not fit in RAM, **external sorting** strategies are needed.
 
-## 8. Insertion sort: vì sao ổn định?
+## 8. Insertion Sort: Why Is It Stable?
 
-**Insertion sort** duyệt từ trái sang phải và chèn từng phần tử vào vị trí đúng trong **đoạn đầu đã sắp xếp**.
+**Insertion sort** scans left to right and inserts each element into its proper place in the **already-sorted prefix**.
 
-Để sắp xếp tăng dần, khi xét phần tử mới x, thuật toán dịch sang phải những phần tử có khóa **lớn hơn** x. Quan trọng: **không dịch những phần tử có khóa bằng x**; vì vậy phần tử mới được đặt **sau** các phần tử bằng khóa đã xuất hiện trước nó.
+For ascending sort, when placing a new element `x`, the algorithm shifts right those elements with keys **strictly greater than** `x`. Crucially, **it does not shift elements with keys equal to `x`**; thus the new element is placed **after** equal-key elements that preceded it.
 
-### 8.1. Mô phỏng bằng bản ghi có ID
+### 8.1. Trace with ID-Tagged Records
 
-Đầu vào theo thứ tự:
+Input in order:
 
 ~~~text
 A(3), B(1), C(3), D(2)
 ~~~
 
-Các bước:
+Steps:
 
-| Bước | Phần tử cần chèn | Đoạn đã sắp xếp sau bước |
+| Step | Element to Insert | Sorted Prefix After Step |
 | ---: | --- | --- |
-| Khởi tạo | A(3) | A(3) |
+| Init | A(3) | A(3) |
 | 1 | B(1) | B(1), A(3) |
 | 2 | C(3) | B(1), A(3), C(3) |
 | 3 | D(2) | B(1), D(2), A(3), C(3) |
 
-Hai bản ghi A và C cùng khóa 3 vẫn giữ thứ tự **A trước C**.
+Records A and C sharing key 3 preserve their order **A before C**.
 
-### 8.2. Mã Python
+### 8.2. Python Code
 
 ~~~python
 def insertion_sort_stable(items):
-    """Sắp tăng theo trường 'diem', giữ thứ tự của các khóa bằng nhau."""
-    a = items[:]  # Tạo bản sao để không sửa danh sách đầu vào.
+    """Sort ascending by 'diem', preserving order of equal keys."""
+    a = items[:]  # Copy to avoid mutating input list.
 
     for i in range(1, len(a)):
         x = a[i]
         j = i - 1
 
-        # Chỉ dịch phần tử LỚN HƠN x, không dịch nếu bằng khóa.
+        # Shift only elements STRICTLY GREATER than x, not equal keys.
         while j >= 0 and a[j]["diem"] > x["diem"]:
             a[j + 1] = a[j]
             j -= 1
@@ -382,54 +382,54 @@ print([x["id"] for x in insertion_sort_stable(mau)])
 # ['B', 'D', 'A', 'C']
 ~~~
 
-Điểm cốt lõi nằm ở điều kiện **>**, không phải **>=**. Nếu thay bằng **>=**, phần tử đến sau có thể vượt lên trước phần tử bằng khóa, làm mất tính ổn định.
+The crux lies in the condition **`>`**, not **`>=`**. Replacing it with `>=` would let a later element jump ahead of an equal-key element, breaking stability.
 
-### 8.3. Bất biến vòng lặp và tính đúng
+### 8.3. Loop Invariant and Correctness
 
-Trước mỗi vòng lặp i, đoạn **a[0:i]** đã được sắp xếp và giữ thứ tự tương đối của các phần tử bằng khóa đã xử lý. Vòng lặp dịch các phần tử có khóa lớn hơn x, rồi đặt x ngay sau các phần tử có khóa không lớn hơn nó. Vì thế:
+Before iteration `i`, slice **`a[0:i]`** is already sorted and preserves the relative order of equal-key elements processed so far. The inner loop shifts elements with keys strictly greater than `x`, then places `x` immediately after elements with keys no larger than `x`. Hence:
 
-- Đoạn a[0:i+1] có thứ tự.
-- Không có phần tử nào bị mất hoặc sinh thêm.
-- Những phần tử có khóa bằng nhau giữ thứ tự xuất hiện.
+- Slice `a[0:i+1]` is sorted.
+- No elements are lost or fabricated.
+- Elements with equal keys retain their arrival order.
 
-Khi i chạy đến n, cả danh sách có thứ tự và ổn định.
+When `i` reaches `n`, the entire list is sorted and stable.
 
-### 8.4. Độ phức tạp
+### 8.4. Complexity
 
-- Nếu danh sách đã tăng dần, điều kiện **a[j] > x** hầu như thất bại ngay: **O(n)** thời gian.
-- Nếu danh sách giảm dần, mỗi phần tử có thể phải dịch qua toàn bộ đoạn trước: số bước tỷ lệ \(1+2+\cdots+(n-1)=n(n-1)/2\), nên **O(n²)**.
-- Mã tạo bản sao **a = items[:]**, vì vậy dùng **O(n)** bộ nhớ phụ xét toàn bộ hàm, dù thuật toán insertion sort khi sửa tại chỗ có thể chỉ dùng **O(1)** bộ nhớ phụ.
+- If the list is already ascending, **`a[j] > x`** fails almost immediately: **O(n)** time.
+- If the list is descending, each element must shift across the entire preceding prefix: step count proportional to \(1+2+\cdots+(n-1)=n(n-1)/2\), hence **O(n²)**.
+- The code creates a copy **`a = items[:]`**, thus using **O(n)** auxiliary space for the function overall, even though in-place insertion sort uses only **O(1)** auxiliary space.
 
-Sự khác biệt cuối rất quan trọng: **độ phức tạp của thuật toán lõi** và **độ phức tạp của phiên bản mã cụ thể** có thể không giống nhau do thao tác sao chép đầu vào.
+That final distinction is vital: **complexity of the core algorithm** and **complexity of a concrete code implementation** can differ due to input copying.
 
-## 9. Merge sort: giữ ổn định tại bước gộp
+## 9. Merge Sort: Preserving Stability During Merge
 
-**Merge sort** sử dụng chia để trị:
+**Merge sort** uses divide and conquer:
 
-1. Chia dãy thành hai nửa.
-2. Sắp xếp mỗi nửa.
-3. **Gộp (merge)** hai dãy đã có thứ tự thành một dãy chung.
+1. Split the sequence into two halves.
+2. Sort each half.
+3. **Merge** the two sorted sequences into one combined sequence.
 
-Để giữ ổn định, khi khóa ở đầu hai nửa **bằng nhau**, chọn phần tử của **nửa bên trái** trước. Vì trong đầu vào ban đầu, phần tử thuộc nửa trái xuất hiện trước phần tử ngang khóa thuộc nửa phải, lựa chọn này bảo vệ thứ tự gốc.
+To preserve stability, when the front keys of both halves **are equal**, pick the element from the **left half** first. Because in the original input any element in the left half appeared before any equal-key element in the right half, this choice protects original order.
 
-### 9.1. Ví dụ gộp
+### 9.1. Merge Example
 
-Hai nửa đã tăng dần:
+Two ascending halves:
 
 ~~~text
-Trái:   A(2), C(5)
-Phải:   B(2), D(4)
+Left:   A(2), C(5)
+Right:  B(2), D(4)
 ~~~
 
-Gộp ổn định:
+Stable merge:
 
 ~~~text
 A(2), B(2), D(4), C(5)
 ~~~
 
-Ở bước đầu, A(2) và B(2) ngang khóa; ta lấy A trước vì A nằm ở nửa trái. Nếu thuật toán luôn lấy **bên phải khi bằng nhau**, nó có thể đảo A và B.
+At the first step, A(2) and B(2) share key 2; we take A first because A sits in the left half. Had the algorithm picked **the right side on ties**, it would reverse A and B.
 
-### 9.2. Mã Python
+### 9.2. Python Code
 
 ~~~python
 def merge_sort_stable(items):
@@ -444,7 +444,7 @@ def merge_sort_stable(items):
     i = j = 0
 
     while i < len(left) and j < len(right):
-        # Lấy bên trái khi bằng khóa => giữ tính ổn định.
+        # Take left on equal keys => preserves stability.
         if left[i]["diem"] <= right[j]["diem"]:
             merged.append(left[i])
             i += 1
@@ -466,70 +466,70 @@ print([x["id"] for x in merge_sort_stable(mau)])
 # ['C', 'A', 'B']
 ~~~
 
-**A và B** cùng điểm 2, vẫn giữ A đứng trước B. Trong phiên bản này, slicing và tạo danh sách trung gian cũng tiêu tốn bộ nhớ. Với triển khai merge sort trên mảng thông thường, bộ nhớ phụ đỉnh vào khoảng **O(n)**, còn thời gian **O(n log n)**.
+**A and B** both have score 2, and A stays before B. In this implementation, slicing and creating intermediate lists also consume memory. For standard array-based merge sort, peak auxiliary space is roughly **O(n)**, and time is **O(n log n)**.
 
-### 9.3. Vì sao O(n log n)?
+### 9.3. Why O(n log n)?
 
-Ở mỗi mức chia, tổng số phần tử được xử lý khi gộp là O(n). Số mức chia xấp xỉ **\(\log_2 n\)**. Do đó:
+At each split level, total elements processed during merging is `O(n)`. The number of levels is roughly **\(\log_2 n\)**. Thus:
 
 \[
 T(n)=2T(n/2)+O(n)=O(n\log n).
 \]
 
-Độ phức tạp này áp dụng cả khi đầu vào tốt, trung bình hay xấu đối với merge sort cơ bản. Nhưng chi phí truyền dữ liệu và cấp phát bộ đệm có thể khiến kết quả thực tế khác các thuật toán khác trên dữ liệu nhỏ.
+This complexity applies across best, average, and worst inputs for standard merge sort. However, data-movement and buffer-allocation costs can make real-world runtime differ from other algorithms on small inputs.
 
-## 10. Vì sao selection sort và heapsort thường không ổn định?
+## 10. Why Are Selection Sort and Heapsort Usually Unstable?
 
-### 10.1. Selection sort đổi chỗ có thể phá thứ tự bằng khóa
+### 10.1. Swap-Based Selection Sort Can Break Equal-Key Order
 
-Một cách selection sort quen thuộc là tìm giá trị nhỏ nhất trong phần chưa sắp và **đổi chỗ** nó với phần tử đầu của đoạn đó.
+A familiar selection sort finds the minimum in the unsorted suffix and **swaps** it with the first element of that suffix.
 
-Ví dụ:
+Example:
 
 ~~~text
-Ban đầu:    A(2), B(2), C(1)
-Chọn min:   C(1) ở cuối
-Đổi chỗ:    C(1), B(2), A(2)
+Initial:    A(2), B(2), C(1)
+Pick min:   C(1) at end
+Swap:       C(1), B(2), A(2)
 ~~~
 
-Hai phần tử A và B cùng khóa 2 đã bị đảo: **A trước B** trở thành **B trước A**. Dãy vẫn được sắp đúng theo điểm, nhưng **không ổn định**.
+Elements A and B sharing key 2 got reversed: **A before B** became **B before A**. The sequence is still accurately sorted by score, yet **not stable**.
 
-Có thể hiện thực selection sort ổn định bằng cách lấy phần tử nhỏ nhất rồi **dịch** các phần tử thay vì đổi chỗ trực tiếp; đổi lại cần dịch chuyển nhiều phần tử. Do đó, không nên nói “mọi thuật toán có tên selection sort đều luôn không ổn định”.
+Selection sort can be implemented stably by taking the minimum and **shifting** intervening elements instead of swapping directly; in exchange, many element shifts are required. Thus one should not claim "no algorithm named selection sort can ever be stable."
 
 ### 10.2. Heapsort
 
-Heapsort dùng **heap**, một cấu trúc cho phép truy cập phần tử lớn nhất hoặc nhỏ nhất theo quy tắc ưu tiên. Trong triển khai heapsort tại chỗ thông dụng, nhiều lần hoán đổi phần tử giữa đỉnh heap và cuối vùng chưa sắp có thể thay đổi thứ tự của những phần tử có khóa ngang nhau.
+Heapsort uses a **heap**, a structure supporting priority access to the largest or smallest element. In standard in-place heapsort, repeated swaps between the heap root and the end of the unsorted region can change the relative order of equal-key elements.
 
-Thuật toán có thời gian **O(n log n)** và bộ nhớ phụ **O(1)** với cách hiện thực mảng điển hình, nhưng **không ổn định** nếu không bổ sung cơ chế xử lý tie.
+The algorithm takes **O(n log n)** time and **O(1)** auxiliary space in typical array implementations, yet is **unstable** without extra tie-handling mechanisms.
 
 ### 10.3. Quicksort
 
-Quicksort phân hoạch các phần tử quanh một **pivot**, rồi đệ quy vào các phần. Nhiều cách phân hoạch tại chỗ đổi vị trí các phần tử và không giữ nguyên thứ tự các phần tử bằng khóa, vì vậy thường **không ổn định**.
+Quicksort partitions elements around a **pivot**, then recurses on the parts. Many in-place partitioning schemes reorder elements and do not preserve relative order of equal-key items, so they are typically **unstable**.
 
-Quicksort có thể rất hiệu quả trong bộ nhớ trên dữ liệu phù hợp, nhưng:
+Quicksort can be very fast in memory on suitable data, yet:
 
-- Hiệu năng phụ thuộc chọn pivot và cách phân hoạch.
-- Trường hợp xấu có thể đạt O(n²).
-- Nếu cần giữ thứ tự các khóa bằng nhau, phải chọn **phiên bản ổn định** hoặc dùng thuật toán khác có hợp đồng ổn định rõ ràng.
+- Performance depends on pivot selection and partitioning.
+- Worst case can reach `O(n²)`.
+- If equal-key order must be preserved, choose a **stable variant** or use another algorithm with an explicit stability contract.
 
-## 11. Tính ổn định không miễn phí, nhưng cũng không luôn tốn hơn
+## 11. Stability Is Not Free, Yet Not Always More Expensive
 
-Có hai ý cần phân biệt:
+Two points should be kept distinct:
 
-1. Một thuật toán sắp xếp ổn định **không nhất thiết phải chậm hơn** thuật toán không ổn định. Insertion sort và merge sort có thể ổn định tự nhiên theo cách xử lý các phần tử bằng khóa; Timsort vừa ổn định vừa có hiệu năng tốt trên dữ liệu thực tế.
-2. Để biến một thuật toán không ổn định thành ổn định, có thể cần **bộ nhớ phụ**, **ghi thêm chỉ số gốc** hoặc **thay đổi cơ chế phân hoạch**.
+1. A stable sort **does not have to be slower** than an unstable sort. Insertion sort and merge sort are naturally stable by how they handle equal keys; Timsort is both stable and high-performing on real-world data.
+2. Turning an unstable algorithm into a stable one may require **extra memory**, **recording original indices**, or **altering the partitioning mechanism**.
 
-### 11.1. Trang trí khóa bằng chỉ số đầu vào
+### 11.1. Decorating Keys with Input Index
 
-Một cách biến thứ tự thành rõ ràng là thêm **vị trí gốc** làm khóa phụ:
+One way to make ordering explicit is to add **original position** as a secondary key:
 
 \[
 k'(a_i)=(k(a_i),i).
 \]
 
-Khi \(k(a_i)=k(a_j)\) và \(i<j\), chỉ số i quyết định phần tử \(a_i\) phải đứng trước.
+When \(k(a_i)=k(a_j)\) and \(i<j\), index `i` dictates that element \(a_i\) must precede \(a_j\).
 
-Ví dụ:
+Example:
 
 ~~~python
 du_lieu = [
@@ -549,23 +549,23 @@ ket_qua = [record for _, _, record in da_gan_vi_tri]
 print([x["id"] for x in ket_qua])  # ['B', 'A', 'C']
 ~~~
 
-Với cặp khóa **(điểm, chỉ số gốc)**, phần tử có cùng điểm nhưng xuất hiện trước có khóa nhỏ hơn. Cách này sử dụng **O(n)** bộ nhớ bổ sung để lưu các cặp hoặc bộ ba, nhưng giúp thể hiện rõ tie-breaker ngay cả khi bước sắp xếp sau không bảo đảm ổn định.
+With key pair **(score, original index)**, an element with the same score that appeared earlier has a smaller key. This method uses **O(n)** extra space to store tuples or pairs, yet makes tie-breaking explicit even if the underlying sort offers no stability guarantee.
 
-Cần lưu ý: **chỉ số gốc gắn với thứ tự đầu vào đang có**, không phải thời điểm nghiệp vụ. Nếu đầu vào đến từ một truy vấn không có thứ tự rõ ràng, chỉ số gốc không tạo được thứ tự nghiệp vụ bền vững.
+Note: **original index ties to the current input order**, not business timestamps. If input came from an unordered query, original index does not yield a durable business order.
 
-## 12. Comparator phải nhất quán và an toàn với dữ liệu thật
+## 12. Comparators Must Be Consistent and Safe on Real Data
 
-### 12.1. Không dùng phép trừ tùy tiện cho comparator
+### 12.1. Do Not Use Arbitrary Subtraction in Comparators
 
-Trong một số ngôn ngữ hoặc thư viện, comparator cần trả số âm/0/dương. Cách viết kiểu:
+In some languages or libraries, a comparator must return negative / 0 / positive. Writing:
 
 ~~~text
 compare(a, b) = a.score - b.score
 ~~~
 
-có thể gây **tràn số nguyên** nếu kiểu số có giới hạn và giá trị chênh lệch vượt phạm vi biểu diễn; khi đó dấu của kết quả có thể sai. Nên dùng hàm so sánh số của ngôn ngữ hoặc các phép so sánh tường minh.
+can cause **integer overflow** if numeric types are bounded and the difference exceeds representable range; the sign of the result may flip. Use the language's numeric comparison helpers or explicit relational comparisons instead.
 
-Trong Python có thể viết comparator như sau, nhưng **key** thường dễ hiểu và ít lỗi hơn:
+In Python one can write a comparator as below, though **key** is usually clearer and less error-prone:
 
 ~~~python
 from functools import cmp_to_key
@@ -583,22 +583,22 @@ ket_qua = sorted(du_lieu, key=cmp_to_key(cmp_diem_tang))
 print([x["id"] for x in ket_qua])  # ['B', 'A', 'C']
 ~~~
 
-Comparator trên giả định **điểm là các số bình thường có thể so sánh được**. Với dữ liệu có NaN hoặc nhiều kiểu không tương thích, phải định nghĩa quy tắc cụ thể.
+The comparator above assumes **scores are normal comparable numbers**. For data with `NaN` or incompatible types, explicit rules must be defined.
 
-### 12.2. Giá trị thiếu và NaN
+### 12.2. Missing Values and `NaN`
 
-Giả sử một bài làm **chưa có điểm**. Nếu trong Python trường điểm là **None**, so sánh số nguyên với None sẽ không hợp lệ. Một giá trị **NaN** (*Not a Number*) cũng đáng chú ý: so sánh nhỏ hơn/lớn hơn/bằng nhau với NaN không tuân theo trực giác về thứ tự toàn phần.
+Suppose a submission **has no score yet**. If in Python the score field is **`None`**, comparing an integer with `None` is invalid. **`NaN`** (*Not a Number*) also deserves attention: `<`, `>`, and `==` comparisons involving `NaN` violate total-order intuition.
 
-Không nên lặng lẽ coi điểm thiếu là 0, vì **“chưa được chấm” khác “được 0 điểm”**.
+Never silently treat missing scores as 0, because **"ungraded" differs from "scored 0."**
 
-Đặc tả có thể chọn một trong các chính sách:
+The specification can choose one of these policies:
 
-- Bản ghi chưa có điểm **đứng cuối**.
-- Bản ghi chưa có điểm **đứng đầu**.
-- Loại khỏi danh sách xếp hạng nhưng giữ ở danh sách chờ.
-- Từ chối dữ liệu không hợp lệ trước khi sắp xếp.
+- Records without scores go **last**.
+- Records without scores go **first**.
+- Exclude from ranking list while keeping in a pending list.
+- Reject invalid data before sorting.
 
-Ví dụ: **có điểm trước, điểm giảm dần, chưa có điểm cuối**:
+Example: **scored first, score descending, unscored last**:
 
 ~~~python
 import math
@@ -606,12 +606,12 @@ import math
 def khoa_diem(record):
     diem = record["diem"]
     if diem is None:
-        return (1, 0)  # Nhóm chưa có điểm đứng cuối.
+        return (1, 0)  # Unscored group goes last.
     if isinstance(diem, bool) or not isinstance(diem, (int, float)):
-        raise ValueError("Điểm phải là số hoặc None")
+        raise ValueError("Score must be a number or None")
     if not math.isfinite(diem):
-        raise ValueError("Điểm phải hữu hạn")
-    return (0, -diem)  # Nhóm có điểm, điểm giảm dần.
+        raise ValueError("Score must be finite")
+    return (0, -diem)  # Scored group, score descending.
 
 du_lieu = [
     {"id": "A", "diem": None},
@@ -625,108 +625,108 @@ print([x["id"] for x in ket_qua])
 # ['C', 'B', 'A', 'D']
 ~~~
 
-A và D đều chưa có điểm, cùng khóa **(1,0)**, nên Python giữ A trước D nhờ tính ổn định. Không nên dùng một quy tắc “thiếu dữ liệu” khác nhau giữa các tầng, như ứng dụng coi NULL cuối nhưng truy vấn DB coi NULL đầu, nếu yêu cầu là cùng thứ tự ở mọi nơi.
+A and D are both unscored, sharing key **(1,0)**, so Python keeps A before D via stability. Never use conflicting "missing data" rules across layers—such as application placing `NULL` last while DB query places `NULL` first—if consistent ordering everywhere is required.
 
-### 12.3. Văn bản và quy tắc đối chiếu
+### 12.3. Text and Collation Rules
 
-Sắp xếp các chuỗi tiếng Việt không chỉ là so sánh ký tự thô. Cần xác định:
+Sorting Vietnamese strings is not just comparing raw characters. One must specify:
 
-- Có phân biệt chữ hoa/chữ thường không?
-- Có phân biệt dấu và kiểu dấu không?
-- Có dùng thứ tự đối chiếu theo **locale** và ngôn ngữ cụ thể không?
-- Nếu hai chuỗi ngang nhau theo collation, có giữ thứ tự gốc hay thêm khóa phụ không?
-- Có chuẩn hóa Unicode trước khi xử lý không?
+- Case-sensitive or case-insensitive?
+- Distinguish accents/diacritics and tone marks?
+- Use language-specific **locale** collation order?
+- If two strings tie under collation, preserve original order or add a secondary key?
+- Normalize Unicode before processing?
 
-Ví dụ, hai chuỗi có thể hiển thị giống nhau nhưng được biểu diễn bằng các chuỗi mã Unicode khác nhau. Việc chuẩn hóa Unicode hoặc dùng collation đúng giúp kết quả nhất quán với kỳ vọng người dùng, nhưng cách so sánh cuối cùng vẫn phải được mô tả trong đặc tả.
+For example, two strings can render identically yet be encoded by different Unicode code-point sequences. Unicode normalization or proper collation aligns results with user expectations, yet the exact comparison rule must still be documented in the specification.
 
-## 13. Sắp xếp theo phép so sánh và giới hạn O(n log n)
+## 13. Comparison-Based Sorting and the `O(n log n)` Bound
 
-### 13.1. Cận dưới của sắp xếp dựa trên so sánh
+### 13.1. Lower Bound for Comparison Sorting
 
-Giả sử có **n phần tử phân biệt**, và thuật toán chỉ thu thập thông tin thứ tự bằng cách hỏi kết quả so sánh giữa hai phần tử. Có \(n!\) hoán vị đầu vào có thể xảy ra.
+Suppose there are **`n` distinct elements**, and the algorithm gathers ordering information solely by querying pairwise comparisons. There are \(n!\) possible input permutations.
 
-Một cây quyết định nhị phân với **h** phép so sánh trên đường dài nhất phân biệt được tối đa \(2^h\) trường hợp. Để phân biệt được mọi hoán vị:
+A binary decision tree with **`h` comparisons** on its longest path can distinguish at most \(2^h\) outcomes. To distinguish all permutations:
 
 \[
 2^h\ge n!\quad\Longrightarrow\quad h\ge\log_2(n!).
 \]
 
-Theo xấp xỉ tăng trưởng của giai thừa:
+By factorial growth approximation:
 
 \[
 \log_2(n!)=\Theta(n\log n).
 \]
 
-Do đó, **mọi thuật toán sắp xếp tổng quát chỉ dựa trên so sánh** có cận dưới **\(\Omega(n\log n)\)** phép so sánh trong trường hợp xấu. Đây là lý do merge sort, heapsort và nhiều thuật toán tối ưu theo so sánh đạt **O(n log n)** trong trường hợp xấu là đáng chú ý.
+Therefore, **every general comparison-only sorting algorithm** has a lower bound of **\(\Omega(n\log n)\)** comparisons in the worst case. This is why merge sort, heapsort, and optimal comparison sorts achieving **O(n log n)** worst-case are notable.
 
-Cận dưới trên áp dụng cho **mô hình sắp xếp bằng so sánh** với các giả định đã nêu; không có nghĩa mọi bài toán sắp xếp cụ thể đều bắt buộc tốn n log n.
+This lower bound applies to the **comparison-sorting model** under the stated assumptions; it does not mean every specific sorting problem must take `n log n`.
 
-### 13.2. Khi nào có thể nhanh hơn?
+### 13.2. When Can Sorting Be Faster?
 
-Nếu khóa có cấu trúc đặc biệt, ta có thể dùng thuật toán không chỉ dựa vào so sánh cặp:
+If keys have special structure, algorithms not relying solely on pairwise comparisons can be used:
 
-- **Counting sort:** Đếm tần suất khóa nguyên trong khoảng nhỏ. Có thể đạt **O(n + K)** thời gian và bộ nhớ bổ sung liên quan đến n, K, với K là số giá trị khóa có thể có; có phiên bản ổn định nếu phân phối theo chỉ số tích lũy đúng cách.
-- **Radix sort:** Xử lý lần lượt các chữ số/vị trí khóa. Với số chữ số d và chi phí xử lý mỗi lượt O(n + K), tổng là **O(d(n + K))**. Khi sắp từ chữ số ít quan trọng đến chữ số quan trọng hơn (**LSD radix sort**), các lượt xử lý thường cần **ổn định** để giữ kết quả lượt trước.
-- **Bucket sort:** Phân bố vào các nhóm và sắp bên trong nhóm; hiệu năng phụ thuộc phân bố đầu vào và cách sắp từng nhóm.
+- **Counting sort:** counts frequencies of integer keys in a small range. Can achieve **O(n + K)** time and auxiliary space related to `n, K`, where `K` is the number of possible key values; has a stable version when distributing by cumulative counts properly.
+- **Radix sort:** processes key digits/positions sequentially. With `d` digits and `O(n + K)` per pass, total is **O(d(n + K))**. When sorting from least-significant digit to most-significant digit (**LSD radix sort**), passes generally must be **stable** to preserve previous passes' ordering.
+- **Bucket sort:** distributes into buckets and sorts inside each bucket; performance depends on input distribution and within-bucket sorting.
 
-Những phương pháp này không phá vỡ cận dưới của so sánh tổng quát vì chúng **khai thác thêm giả định về miền khóa và cách biểu diễn dữ liệu**.
+These methods do not break the general comparison lower bound because they **exploit additional assumptions about key domain and data representation**.
 
-### 13.3. Tại sao ổn định rất quan trọng trong radix sort?
+### 13.3. Why Is Stability Crucial in Radix Sort?
 
-Giả sử sắp số nguyên hai chữ số bằng hai lượt:
+Suppose sorting two-digit integers in two passes:
 
-1. Theo **chữ số hàng đơn vị**.
-2. Theo **chữ số hàng chục**.
+1. By the **units digit**.
+2. By the **tens digit**.
 
-Nếu lượt thứ hai ổn định, trong các số cùng hàng chục, thứ tự theo hàng đơn vị được giữ từ lượt một, nên kết quả cuối tăng dần theo cả hai chữ số.
+If the second pass is stable, among numbers sharing the same tens digit, units-digit ordering from the first pass is preserved, so the final result is ascending in both digits.
 
-Nếu lượt thứ hai không ổn định, nó có thể đảo thứ tự trong nhóm cùng hàng chục, phá kết quả của lượt thứ nhất. Đây chính là nguyên tắc **“khóa phụ trước, khóa chính sau”** ở Mục 6.
+If the second pass is unstable, it can scramble order inside a tens-digit group, breaking the first pass's work. This is precisely the **"secondary key first, primary key second"** principle from Section 6.
 
-## 14. Bộ nhớ, truy cập dữ liệu và các đánh đổi thực tế
+## 14. Memory, Data Access, and Practical Trade-offs
 
-Big-O là công cụ quan trọng nhưng không mô tả toàn bộ chi phí của máy tính thực.
+Big-O is an important tool yet does not capture every cost of real hardware.
 
-### 14.1. Thuật toán tại chỗ và bộ nhớ phụ
+### 14.1. In-Place Algorithms and Auxiliary Space
 
-- **In-place:** Thường chỉ dùng thêm lượng bộ nhớ nhỏ so với n để sắp trực tiếp trên cấu trúc đầu vào; cần nêu định nghĩa cụ thể trong từng trường hợp.
-- **Out-of-place:** Tạo thêm bộ đệm, danh sách hoặc cấu trúc phụ để sinh kết quả.
+- **In-place:** typically uses only a small amount of extra memory relative to `n` to sort directly in the input structure; exact definition should be stated per context.
+- **Out-of-place:** allocates extra buffers, lists, or auxiliary structures to produce output.
 
-Ví dụ, merge sort trên mảng thường cần O(n) bộ nhớ phụ, trong khi heapsort trên mảng có thể dùng O(1) bộ nhớ phụ. Nhưng merge sort có thể **ổn định và dễ kết hợp khi xử lý dữ liệu ngoài RAM**, nên yêu cầu tiết kiệm bộ nhớ phải được cân đối với các tiêu chí khác.
+For example, array merge sort typically needs `O(n)` auxiliary space, while array heapsort can use `O(1)` auxiliary space. Yet merge sort can be **stable and easy to combine when handling out-of-RAM data**, so memory savings must be balanced against other criteria.
 
-### 14.2. Tác động của bộ nhớ đệm CPU
+### 14.2. CPU Cache Effects
 
-Trên phần cứng thực:
+On real hardware:
 
-- Dữ liệu lưu liên tiếp có thể tận dụng **cache locality** tốt hơn so với truy cập rải rác.
-- Số lần cấp phát bộ nhớ và di chuyển bản ghi có thể ảnh hưởng nhiều tới độ trễ.
-- So sánh chuỗi dài có thể đắt hơn so sánh số nguyên.
-- Nếu tính khóa đòi hỏi truy vấn hoặc xử lý phức tạp, chi phí của **hàm khóa** cần được tính riêng.
+- Contiguously stored data achieves better **cache locality** than scattered pointer accesses.
+- Memory allocations and record moves can heavily impact latency.
+- Comparing long strings can be far more expensive than comparing integers.
+- If computing keys requires lookups or complex work, the cost of the **key function** must be counted separately.
 
-Vì thế, hai thuật toán cùng O(n log n) vẫn có thời gian thực tế khác nhau trên cùng dữ liệu.
+Thus, two `O(n log n)` algorithms can still exhibit different actual runtimes on the same data.
 
-### 14.3. Sắp xếp ngoài (external merge sort)
+### 14.3. External Merge Sort
 
-Nếu dữ liệu quá lớn để nằm trong RAM, một chiến lược phổ biến:
+If data is too large to fit in RAM, a common strategy is:
 
-1. Đọc những phần dữ liệu vừa bộ nhớ.
-2. Sắp xếp từng phần thành những **run** có thứ tự.
-3. Ghi các run ra lưu trữ.
-4. **Gộp nhiều run** để tạo dãy có thứ tự cuối cùng.
+1. Read chunks of data that fit in memory.
+2. Sort each chunk into sorted **runs**.
+3. Write runs to storage.
+4. **Merge multiple runs** to produce the final sorted sequence.
 
-Nếu cần ổn định **trên toàn bộ luồng dữ liệu gốc**, phải bảo toàn thứ tự của các bản ghi ngang khóa khi gộp các run, ví dụ ghi thêm chỉ số gốc hoặc có quy tắc ưu tiên run/phần tử bảo đảm không đảo thứ tự ban đầu.
+If stability is required **across the entire original data stream**, equal-key order must be preserved when merging runs—for instance, by tagging original indices or prioritizing runs/elements so initial order is never inverted.
 
-Khi đánh giá external sort, chi phí **đọc/ghi đĩa**, kích thước bộ đệm và số lượt trộn dữ liệu có thể quan trọng hơn số phép so sánh trong RAM. Trong hệ thống phân tán, còn có chi phí **truyền dữ liệu qua mạng** và khả năng các phân vùng dữ liệu đến không theo cùng thứ tự.
+When evaluating external sort, **disk read/write** costs, buffer sizes, and merge pass counts can outweigh in-RAM comparison counts. In distributed systems, **network transfer** costs and out-of-order partition arrivals also come into play.
 
-## 15. Sắp xếp trong Python: viết đúng, dễ bảo trì
+## 15. Sorting in Python: Correct and Maintainable
 
-### 15.1. sorted và list.sort
+### 15.1. `sorted` and `list.sort`
 
-Python có hai cách phổ biến:
+Python offers two standard methods:
 
-- **sorted(iterable, key=..., reverse=...)** trả về một danh sách mới đã sắp, không cần sửa container đầu vào.
-- **list.sort(key=..., reverse=...)** sắp trực tiếp danh sách đang có và trả về **None**.
+- **`sorted(iterable, key=..., reverse=...)`** returns a new sorted list without mutating the input container.
+- **`list.sort(key=..., reverse=...)`** sorts an existing list in place and returns **`None`**.
 
-Cả hai đều **ổn định** theo hợp đồng của Python.
+Both are **stable** under Python's contract.
 
 ~~~python
 x = [4, 1, 3]
@@ -740,11 +740,11 @@ print(x)         # [1, 3, 4]
 print(ket_qua)   # None
 ~~~
 
-### 15.2. key tốt hơn comparator khi có thể
+### 15.2. Prefer `key` Over Comparator Whenever Possible
 
-Một hàm **key** làm rõ “giá trị nào được dùng để sắp”. Nó thường dễ kiểm tra hơn một comparator với nhiều nhánh và dễ tránh tính không bắc cầu.
+A **`key`** function clarifies "which value is used for sorting." It is typically easier to test than a multi-branch comparator and avoids non-transitivity.
 
-Ví dụ sắp bài làm theo điểm giảm dần, tên tăng dần và ID tăng dần:
+Example sorting submissions by score descending, name ascending, and ID ascending:
 
 ~~~python
 records = [
@@ -761,19 +761,19 @@ print([r["id"] for r in records_sorted])
 # ['u01', 'u03', 'u02']
 ~~~
 
-Trong ứng dụng tiếng Việt, việc sắp tên cần có quy tắc collation phù hợp nếu muốn thứ tự theo ngôn ngữ tự nhiên. Phép so sánh chuỗi Python ở đây là thứ tự mã Unicode chứ **không mặc nhiên** là thứ tự bảng chữ cái tiếng Việt.
+In Vietnamese applications, sorting names requires an appropriate collation rule if natural-language order is desired. Python string comparison here uses Unicode code-point order, which **is not automatically** Vietnamese alphabetical order.
 
-### 15.3. reverse=True có phá ổn định không?
+### 15.3. Does `reverse=True` Break Stability?
 
-**Không.** Python bảo đảm sắp xếp ổn định cả khi **reverse=True**. Hai phần tử cùng khóa vẫn giữ thứ tự tương đối ban đầu.
+**No.** Python guarantees stable sorting even with **`reverse=True`**. Two elements with equal keys preserve their original relative order.
 
-Tuy nhiên, cách tạo khóa có giá trị âm như **-điểm** chỉ phù hợp với **khóa số**. Không thể áp dụng trực tiếp dấu trừ cho chuỗi hoặc ngày giờ. Với nhiều trường có chiều tăng/giảm khác nhau, có thể dùng nhiều lượt sắp xếp ổn định hoặc xây dựng cấu trúc khóa/so sánh phù hợp.
+However, creating negated keys like **`-score`** only works for **numeric keys**. A minus sign cannot be applied directly to strings or datetimes. For multiple fields with mixed ascending/descending directions, use multiple stable passes or build an appropriate key/comparison wrapper.
 
-## 16. Sắp xếp trong SQL: ổn định của thuật toán không phải bảo đảm của truy vấn
+## 16. Sorting in SQL: Algorithm Stability Is Not a Query Guarantee
 
-Cơ sở dữ liệu quan hệ lưu trữ và xử lý **tập/đa tập các hàng**. Không nên coi thứ tự vật lý của bản ghi là thứ tự kết quả truy vấn.
+Relational databases store and process **sets/multisets of rows**. Never treat physical record order as query output order.
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT submission_id, student_id, score, submitted_at
@@ -781,11 +781,11 @@ FROM submissions
 ORDER BY score DESC;
 ~~~
 
-Truy vấn yêu cầu **điểm giảm dần**, nhưng những hàng cùng điểm có thể xuất hiện theo thứ tự khác nhau giữa các lần chạy hoặc các kế hoạch thực thi. SQL **không mặc nhiên hứa giữ thứ tự chèn** cho những bản ghi cùng khóa ORDER BY.
+The query requests **descending score**, yet rows with equal scores may appear in different orders across executions or query plans. SQL **does not implicitly promise to preserve insertion order** for records tied on the `ORDER BY` key.
 
-### 16.1. Muốn thứ tự rõ ràng, thêm khóa phụ
+### 16.1. For Explicit Ordering, Add Secondary Keys
 
-Nếu cần **điểm giảm dần**, sau đó **thời gian nộp tăng dần**, cuối cùng **ID tăng dần**:
+If we need **score descending**, then **submitted time ascending**, finally **ID ascending**:
 
 ~~~sql
 SELECT submission_id, student_id, score, submitted_at
@@ -796,23 +796,23 @@ ORDER BY
     submission_id ASC;
 ~~~
 
-Nếu **submission_id** là duy nhất và tất cả các giá trị đã được xử lý theo chính sách về NULL/collation, bộ khóa này có thể tạo thứ tự tất định giữa các hàng khác nhau.
+If **`submission_id`** is unique and all values follow `NULL`/collation policies, this key tuple can produce a deterministic ordering across distinct rows.
 
-**Không đồng nhất điều đó với “SQL sử dụng thuật toán sắp xếp ổn định”**: đây là tính tất định do đặc tả ORDER BY đủ chi tiết, không phải do thuật toán nội bộ của cơ sở dữ liệu.
+**Do not equate that with "SQL uses a stable sorting algorithm"**: that is determinism from a sufficiently detailed `ORDER BY` specification, not from the database's internal sorting algorithm.
 
-### 16.2. NULL, collation, chỉ mục và phân trang
+### 16.2. `NULL`, Collation, Indexes, and Pagination
 
-- Thứ tự của **NULL** trong ORDER BY có thể khác giữa các hệ quản trị và cấu hình; cần định nghĩa rõ chính sách và cú pháp phù hợp cơ sở dữ liệu dùng.
-- **Collation** quyết định thứ tự so sánh chuỗi, chữ hoa/thường, dấu và cách đối chiếu ngôn ngữ.
-- **Index** có thể giúp tránh sắp xếp tốn kém đối với một số truy vấn, nhưng không có nghĩa mọi ORDER BY đều được xử lý hoàn toàn bằng chỉ mục.
-- Khi **phân trang** bằng LIMIT/OFFSET, cần thứ tự đủ chi tiết để tránh các hàng ngang khóa đổi vị trí tùy lần truy vấn.
-- Nếu dữ liệu thay đổi giữa hai lần tải trang, ngay cả ORDER BY có khóa duy nhất cũng không tự bảo đảm các trang được lấy từ **cùng một ảnh chụp dữ liệu**. Có thể cần snapshot/transaction hoặc keyset pagination phù hợp bài toán.
+- Ordering of **`NULL`** in `ORDER BY` can vary across DBMSs and configurations; specify explicit policy and syntax matching the database used.
+- **Collation** determines string comparison order, case sensitivity, diacritics, and locale rules.
+- An **Index** can help avoid expensive sorts for certain queries, yet not every `ORDER BY` is fully satisfied by an index.
+- When **paginating** with `LIMIT/OFFSET`, sufficiently detailed ordering is needed to prevent tied rows from shifting positions across queries.
+- If data mutates between page loads, even `ORDER BY` with a unique key does not by itself guarantee pages come from **the same data snapshot**. Snapshot/transactions or keyset pagination suited to the problem may be needed.
 
-Đây là minh họa cách một ý tưởng thuật toán đơn giản gắn với **lưu trữ**, **giao dịch**, **mạng** và **trải nghiệm người dùng**.
+This illustrates how a simple algorithmic idea connects with **storage**, **transactions**, **networking**, and **user experience**.
 
-## 17. Sắp xếp log và dữ liệu phân tán
+## 17. Sorting Logs and Distributed Data
 
-Giả sử log có các trường:
+Suppose logs have these fields:
 
 ~~~json
 {
@@ -823,62 +823,62 @@ Giả sử log có các trường:
 }
 ~~~
 
-Mục tiêu có thể là hiển thị sự kiện theo thời gian. Nhưng hai sự kiện có cùng timestamp **không nhất thiết xảy ra đồng thời**:
+The goal may be displaying events chronologically. Yet two events with the same timestamp **did not necessarily occur simultaneously**:
 
-- Đồng hồ có độ phân giải hữu hạn.
-- Các máy chủ khác nhau có thể không hoàn toàn đồng bộ đồng hồ.
-- Gói tin mạng có thể đến trễ hoặc đổi thứ tự.
-- Việc ghi log nhiều luồng có thể xen kẽ.
+- Clocks have finite resolution.
+- Different servers may not have perfectly synchronized clocks.
+- Network packets may arrive delayed or out of order.
+- Multi-threaded logging can interleave.
 
-Nếu thứ tự **sequence** được định nghĩa và đáng tin cậy trong phạm vi một dịch vụ, có thể dùng khóa **(timestamp_utc, service, sequence)** để cho ra thứ tự tái lập. Tuy vậy, nếu sequence chỉ tăng **trong từng máy chủ**, không được suy ra một thứ tự nhân quả toàn cục giữa các máy chủ.
+If **`sequence`** ordering is defined and reliable within a single service, key **(timestamp_utc, service, sequence)** can yield a reproducible order. However, if `sequence` increments only **per server**, one cannot deduce a global causal ordering across servers.
 
-**Sắp xếp theo thời gian không tự chứng minh quan hệ nhân quả.** Muốn khôi phục quan hệ “sự kiện nào xảy ra trước về mặt nhân quả” trong hệ thống phân tán, cần thêm mô hình và dữ liệu thích hợp như quan hệ gửi/nhận thông điệp và đồng hồ logic.
+**Sorting by timestamp does not automatically prove causality.** Reconstructing "which event causally preceded another" in distributed systems requires additional models and data such as message send/receive relations and logical clocks.
 
-## 18. Khi nào không cần sắp xếp toàn bộ?
+## 18. When Is Full Sorting Unnecessary?
 
-Bài toán đôi khi chỉ cần:
+Sometimes the problem only needs:
 
-- **Phần tử lớn nhất/nhỏ nhất:** Duyệt một lượt có thể đạt O(n) thời gian, O(1) bộ nhớ phụ.
-- **K phần tử lớn nhất:** Dùng heap kích thước k có thể đạt O(n log k) thời gian và O(k) bộ nhớ, khi \(1\le k\le n\).
-- **Một ngưỡng xếp hạng:** Có thể dùng thuật toán chọn phần tử thích hợp thay vì sắp mọi phần tử.
-- **Duy trì danh sách đã có thứ tự:** Nếu liên tục chèn các phần tử, cần chọn cấu trúc dữ liệu giúp cập nhật/truy vấn hiệu quả, thay vì sắp lại toàn bộ mọi lần.
+- **Largest/smallest element:** a single pass achieves `O(n)` time and `O(1)` auxiliary space.
+- **Top `k` largest elements:** a heap of size `k` achieves `O(n log k)` time and `O(k)` space, for \(1\le k\le n\).
+- **A rank threshold:** an appropriate selection algorithm can be used instead of sorting everything.
+- **Maintaining a sorted list:** if continuously inserting items, pick a data structure supporting efficient updates/queries rather than re-sorting everything every time.
 
-Với **top-k**, phải quyết định rõ cách xử lý các phần tử **bằng điểm tại vị trí k**. Có thể chọn đúng k phần tử theo tie-breaker, hoặc trả về tất cả phần tử đồng hạng. Hai chính sách này dẫn đến số lượng kết quả khác nhau.
+For **top-k**, decide clearly how to handle **tied elements at rank `k`**. One can return exactly `k` elements by tie-breaker, or return all tied elements. Those two policies produce different result counts.
 
-Đối với **luồng dữ liệu vô hạn**, không thể đợi thu thập toàn bộ rồi sắp thành một danh sách hữu hạn. Hệ thống thường xử lý theo **cửa sổ thời gian**, **top-k hiện hành** hoặc một tiêu chí giới hạn khác.
+For **infinite data streams**, one cannot wait to collect everything and sort a finite list. Systems typically process over **time windows**, **running top-k**, or another bounded criterion.
 
-## 19. Kiểm thử tính đúng của thuật toán sắp xếp
+## 19. Testing Correctness of Sorting Algorithms
 
-Một bài kiểm thử tốt không chỉ kiểm tra “kết quả nhìn có vẻ được sắp”.
+A good test does not merely check "the output looks sorted."
 
-### 19.1. Ba thuộc tính bắt buộc
+### 19.1. Three Mandatory Properties
 
-**Thuộc tính 1 — Bảo toàn dữ liệu:** Đầu ra phải là hoán vị của đầu vào, giữ đúng số lần xuất hiện của từng phần tử.
+**Property 1 — Data preservation:** Output must be a permutation of input, preserving exact multiplicities of every element.
 
-**Thuộc tính 2 — Có thứ tự:** Với mọi cặp kề nhau, khóa không vi phạm chiều sắp đã chọn.
+**Property 2 — Sortedness:** For every adjacent pair, keys do not violate the chosen sort direction.
 
-**Thuộc tính 3 — Ổn định (nếu yêu cầu):** Trong mỗi nhóm khóa ngang nhau, thứ tự ID phải giống thứ tự gốc.
+**Property 3 — Stability (if required):** Within every equal-key group, ID order must match original order.
 
-Ba thuộc tính độc lập: một thuật toán có thể tạo dãy tăng dần nhưng **làm mất bản ghi**; hoặc giữ đủ bản ghi và có thứ tự nhưng **đảo các phần tử ngang khóa**.
+These three properties are independent: an algorithm can produce an ascending sequence while **dropping records**, or keep all records in sorted order while **reordering tied-key items**.
 
-### 19.2. Ví dụ kiểm tra trong Python
+### 19.2. Python Testing Example
 
 ~~~python
 def kiem_tra_sap_xep_on_dinh(dau_vao, dau_ra):
-    # Giả định ID duy nhất và mỗi phần tử có trường 'id', 'diem'.
+    # Assume unique IDs and each element has 'id', 'diem' fields.
     id_vao = [x["id"] for x in dau_vao]
     id_ra = [x["id"] for x in dau_ra]
 
-    # Bảo toàn các bản ghi (vì ID duy nhất).
+    # Preserve records (since IDs are unique).
     if set(id_vao) != set(id_ra) or len(id_vao) != len(id_ra):
         return False
 
-    # Đúng thứ tự điểm tăng dần.
+    # Correct ascending score order.
     if any(dau_ra[i]["diem"] > dau_ra[i + 1]["diem"]
            for i in range(len(dau_ra) - 1)):
         return False
 
-    # Với cùng điểm, chỉ số gốc phải tăng.
+    # For equal scores, original index must increase.
     vi_tri_goc = {item["id"]: i for i, item in enumerate(dau_vao)}
     for i in range(len(dau_ra) - 1):
         a, b = dau_ra[i], dau_ra[i + 1]
@@ -898,185 +898,184 @@ ket_qua = sorted(mau, key=lambda x: x["diem"])
 print(kiem_tra_sap_xep_on_dinh(mau, ket_qua))  # True
 ~~~
 
-Mã này minh họa **ý tưởng kiểm tra**, với giả định ID duy nhất, dữ liệu không thay đổi trong khi kiểm tra và điểm so sánh được. Trong một thư viện dùng chung, phải bổ sung xác thực kiểu, xử lý bản ghi trùng ID và giá trị như None/NaN nếu được phép.
+This code illustrates **testing ideas**, assuming unique IDs, immutable data during inspection, and comparable scores. In a shared library, type validation, duplicate-ID handling, and values like `None`/`NaN` (if permitted) must be added.
 
-### 19.3. Bộ dữ liệu kiểm thử nên có
+### 19.3. Recommended Test Cases
 
-| Trường hợp | Mục đích |
+| Case | Purpose |
 | --- | --- |
-| Dãy rỗng | Không truy cập vượt chỉ số |
-| Một phần tử | Không thay đổi |
-| Đã tăng dần | Kiểm tra trường hợp thuận lợi |
-| Giảm dần hoàn toàn | Kiểm tra số lần dịch/chia lớn |
-| Tất cả khóa bằng nhau | Kiểm tra ổn định |
-| Khóa bằng nhau xen kẽ | Phát hiện đảo thứ tự sau hoán đổi |
-| Giá trị âm, 0, số lớn | Kiểm tra comparator và miền khóa |
-| Thiếu dữ liệu/NaN nếu được phép | Kiểm tra chính sách rõ ràng |
-| Bản ghi cùng khóa nhưng khác ID | Phân biệt khóa với bản ghi |
-| Dữ liệu rất lớn hoặc lưu trữ ngoài RAM | Kiểm tra độ phức tạp, bộ nhớ và giới hạn vận hành |
+| Empty sequence | No out-of-bounds access |
+| Single element | Unchanged |
+| Already ascending | Check favorable case |
+| Fully descending | Check high shift/split count |
+| All keys equal | Check stability |
+| Interleaved equal keys | Catch order inversion after swaps |
+| Negative, 0, large values | Check comparator and key domain |
+| Missing data / `NaN` if allowed | Check explicit policy |
+| Records sharing key with distinct IDs | Separate key from record |
+| Huge data or out-of-RAM storage | Check complexity, space, and operational limits |
 
-**Thử nghiệm hữu hạn không thay thế chứng minh tính đúng** đối với mọi đầu vào; kết hợp lập luận bất biến, phân tích độ phức tạp và kiểm thử tự động sẽ đáng tin cậy hơn.
+**Finite testing does not replace a correctness proof** over all inputs; combining invariant reasoning, complexity analysis, and automated testing is far more reliable.
 
-## 20. Những lỗi thường gặp
+## 20. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Cho rằng “bằng điểm” là “cùng bản ghi” | Hiểu sai ổn định | Tách khóa và định danh |
-| Không định nghĩa tie-breaker | Thứ tự bảng có thể thay đổi | Xác định khóa phụ hoặc yêu cầu giữ thứ tự gốc |
-| So sánh không bắc cầu | Comparator vi phạm hợp đồng | Kiểm thử chu trình, tính nhất quán và tính phản xạ/phủ định phù hợp |
-| Dùng **<=** trong comparator cần “nhỏ hơn nghiêm ngặt” | Hai giá trị bằng nhau đều được xem đứng trước nhau | Dùng quan hệ nghiêm ngặt đúng giao diện |
-| Dùng **>=** khi dịch trong insertion sort | Đảo phần tử bằng khóa | Chỉ dịch phần tử lớn hơn để giữ ổn định tăng dần |
-| Gộp merge sort bằng cách chọn bên phải khi hòa | Có thể mất ổn định | Chọn bên trái trước nếu hai khóa ngang nhau |
-| Tưởng reverse=True phá ổn định của Python | Hiểu sai kết quả cùng khóa | Dựa trên hợp đồng stable sort của Python |
-| Sắp tiêu chí chính rồi phụ trong nhiều lượt stable sort | Có thể làm mất ưu tiên chính | Sắp phụ trước, chính sau |
-| Coi NULL là 0 | Xếp hạng sai ý nghĩa dữ liệu | Quy định chính sách thiếu dữ liệu |
-| Mặc định thứ tự DB khi thiếu ORDER BY | Kết quả không ổn định theo nghiệp vụ | Viết ORDER BY rõ ràng, đủ tie-breaker |
-| Chỉ kiểm tra kết quả có tăng dần | Bỏ sót mất bản ghi hoặc phá stable | Kiểm tra permutation và thứ tự gốc của khóa bằng nhau |
-| Luôn sắp n phần tử khi chỉ cần top-k | Tốn tài nguyên không cần thiết | Cân nhắc heap hoặc thuật toán chọn |
+| Assuming "equal score" means "same record" | Misunderstands stability | Separate key from identifier |
+| Failing to define a tie-breaker | Table ordering may shift | Define secondary key or require preserving original order |
+| Non-transitive comparison | Comparator violates contract | Test cycles, consistency, and appropriate irreflexivity/negation |
+| Using **`<=`** in comparator needing "strictly less" | Two equal values both appear to precede each other | Use strict relation matching interface |
+| Using **`>=`** when shifting in insertion sort | Inverts equal-key elements | Shift only strictly greater elements to stay stable ascending |
+| Merging in merge sort by picking right on tie | Can lose stability | Pick left first if two keys are equal |
+| Thinking `reverse=True` breaks Python stability | Misinterprets tied-key output | Rely on Python's stable-sort contract |
+| Sorting primary then secondary across stable passes | Can overwrite primary priority | Sort secondary first, primary second |
+| Treating `NULL` as 0 | Corrupts ranking meaning | Define missing-data policy |
+| Assuming DB order without `ORDER BY` | Business-unstable results | Write explicit `ORDER BY` with full tie-breakers |
+| Checking only that output is ascending | Misses dropped records or broken stability | Check permutation and original order of equal keys |
+| Always sorting `n` items when only top-k needed | Wastes unnecessary resources | Consider heap or selection algorithm |
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-### Bài 1 — Sắp theo một khóa
+### Exercise 1 — Sorting by One Key
 
-Dữ liệu đầu vào:
+Input data:
 
 ~~~text
 A(7), B(9), C(7), D(8), E(9)
 ~~~
 
-Hãy viết kết quả sắp **điểm giảm dần ổn định**. Sau đó viết một kết quả **đúng thứ tự điểm nhưng không ổn định**.
+Write the **stable descending-score** result. Then write a result **valid in score order yet unstable**.
 
-### Bài 2 — Ổn định có ý nghĩa gì?
+### Exercise 2 — What Does Stability Mean?
 
-Một bảng có ba bản ghi X, Y, Z cùng khóa “trạng thái = đang chờ”. Tại sao thuật toán sắp xếp có thể đổi vị trí các bản ghi nếu không ổn định? Nếu cần thứ tự dựa trên thời điểm tạo thực tế, chỉ dùng stable sort đã đủ chưa?
+A table has three records X, Y, Z sharing key "status = pending." Why can an unstable sort swap their positions? If order must reflect actual creation time, is stable sort alone enough?
 
-### Bài 3 — Tính chất của comparator
+### Exercise 3 — Comparator Properties
 
-Một comparator quy định:
+A comparator states:
 
 ~~~text
-a trước b, b trước c, c trước a
+a before b, b before c, c before a
 ~~~
 
-Nó vi phạm tính chất gì? Có thể có một danh sách duy nhất thỏa cả ba quy tắc không?
+Which property does it violate? Can a single list satisfy all three rules?
 
-### Bài 4 — Insertion sort
+### Exercise 4 — Insertion Sort
 
-Cho:
+Given:
 
 ~~~text
 A(4), B(2), C(4), D(1)
 ~~~
 
-Hãy mô phỏng insertion sort tăng dần ổn định và giải thích vì sao A phải đứng trước C.
+Trace stable ascending insertion sort and explain why A must precede C.
 
-### Bài 5 — Merge sort
+### Exercise 5 — Merge Sort
 
-Hai nửa đã tăng theo điểm:
+Two halves sorted ascending by score:
 
 ~~~text
-Trái:   A(1), C(3)
-Phải:   B(1), D(2)
+Left:   A(1), C(3)
+Right:  B(1), D(2)
 ~~~
 
-Gộp ổn định cho ra thứ tự nào? Khi hai phần tử bằng điểm, tại sao cần chọn từ nửa trái?
+What order does a stable merge produce? When two elements tie in score, why pick from the left half?
 
-### Bài 6 — Đa khóa
+### Exercise 6 — Multi-Key
 
-Cho các bản ghi:
+Given records:
 
-| ID | Nhóm | Điểm |
+| ID | Group | Score |
 | --- | --- | ---: |
 | A | B | 8 |
 | B | A | 9 |
 | C | B | 8 |
 | D | A | 8 |
 
-Hãy sắp **nhóm A trước nhóm B**, trong từng nhóm **điểm giảm dần**, và giữ thứ tự gốc của các bản ghi ngang cả hai tiêu chí. Viết khóa ghép hoặc hai lượt sắp xếp ổn định.
+Sort **group A before group B**, within each group **score descending**, and preserve original order of records tied on both criteria. Write either a composite key or two stable passes.
 
-### Bài 7 — Bộ nhớ và thời gian
+### Exercise 7 — Space and Time
 
-Giải thích:
+Explain:
 
-1. Vì sao insertion sort có trường hợp tốt nhất O(n)?
-2. Vì sao merge sort thường cần O(n) bộ nhớ phụ cho mảng?
-3. Một phiên bản insertion sort tạo bản sao đầu vào trước khi sắp có còn dùng O(1) bộ nhớ phụ cho **toàn bộ hàm** không?
+1. Why does insertion sort have `O(n)` best-case time?
+2. Why does array merge sort typically need `O(n)` auxiliary space?
+3. Does an insertion sort version that copies the input before sorting still use `O(1)` auxiliary space for the **entire function**?
 
-### Bài 8 — SQL
+### Exercise 8 — SQL
 
-Một truy vấn:
+A query:
 
 ~~~sql
 SELECT id, score FROM submissions ORDER BY score DESC;
 ~~~
 
-Hai bản ghi cùng score có thể thay đổi thứ tự giữa các lần thực thi không? Hãy viết cách sắp có thứ tự rõ ràng hơn khi **id** là duy nhất.
+Can two records with the same score change order across runs? Write a more deterministic ordering when **`id`** is unique.
 
-### Bài 9 — Dữ liệu thiếu
+### Exercise 9 — Missing Data
 
-Một danh sách gồm điểm **9, None, 0, 8, None**. Hãy định nghĩa một chính sách sắp điểm giảm dần với giá trị thiếu ở cuối. Phân biệt None với 0 và giải thích các bản ghi None có giữ thứ tự gốc hay không trong stable sort.
+A list has scores **9, None, 0, 8, None**. Define a policy sorting scores descending with missing values at the end. Distinguish `None` from 0 and explain whether `None` records preserve their original order under a stable sort.
 
-### Bài 10 — Cận dưới
+### Exercise 10 — Lower Bound
 
-Vì sao sắp xếp bằng so sánh với n phần tử phân biệt có cận dưới \(\Omega(n\log n)\) trong trường hợp xấu? Vì sao counting sort trên khóa nguyên trong miền nhỏ không mâu thuẫn với điều đó?
+Why does comparison-based sorting on `n` distinct elements have an \(\Omega(n\log n)\) worst-case lower bound? Why does counting sort on integer keys in a small range not contradict that?
 
-### Bài 11 — Chọn cấu trúc xử lý
+### Exercise 11 — Choosing a Processing Structure
 
-Một hệ thống nhận 10 triệu bản ghi nhưng chỉ cần 100 bản ghi có điểm cao nhất. Nêu một cách tiếp cận không cần sắp toàn bộ. Độ phức tạp theo n và k là gì, và cần quy định điều gì khi nhiều bản ghi bằng điểm ở vị trí thứ 100?
+A system receives 10 million records yet needs only the 100 highest-scoring records. State an approach avoiding a full sort. What is its complexity in `n` and `k`, and what must be specified when multiple records tie at the 100th rank?
 
-### Bài 12 — Thiết kế kiểm thử
+### Exercise 12 — Designing Tests
 
-Hãy nêu một bộ đầu vào nhỏ có thể phát hiện selection sort đổi chỗ không ổn định. Ngoài kiểm tra khóa tăng dần, cần kiểm tra những điều kiện nào để xác nhận một thuật toán stable sort được viết đúng?
+Give a small input capable of catching unstable swap-based selection sort. Besides checking ascending keys, what conditions must be verified to confirm a stable sort is implemented correctly?
 
-## 22. Gợi ý lời giải
+## 22. Solution Hints
 
-**Bài 1.** Kết quả ổn định: **B(9), E(9), D(8), A(7), C(7)**. Một kết quả đúng theo điểm nhưng không ổn định: **E(9), B(9), D(8), C(7), A(7)**.
+**Exercise 1.** Stable result: **B(9), E(9), D(8), A(7), C(7)**. A score-valid yet unstable result: **E(9), B(9), D(8), C(7), A(7)**.
 
-**Bài 2.** Nếu thuật toán không ổn định, các phần tử bằng khóa được phép đổi thứ tự mà vẫn thỏa điều kiện sắp theo trạng thái. Nếu cần theo thời điểm tạo, phải định nghĩa khóa phụ **created_at** và có thể thêm ID duy nhất; chỉ stable sort chưa đủ nếu đầu vào không theo thứ tự thời gian.
+**Exercise 2.** If the algorithm is unstable, equal-key elements may change order while still satisfying the status ordering. If creation time order is needed, define secondary key **`created_at`** (and potentially unique ID); stable sort alone is insufficient if the input is not already chronologically ordered.
 
-**Bài 3.** Vi phạm **tính bắc cầu** của thứ tự nghiêm ngặt. Không tồn tại một thứ tự tuyến tính thỏa chu trình a → b → c → a.
+**Exercise 3.** Violates **transitivity** of strict ordering. No linear ordering satisfies the cycle `a → b → c → a`.
 
-**Bài 4.** Sau khi chèn B: **B(2), A(4)**. Sau C: **B(2), A(4), C(4)**. Sau D: **D(1), B(2), A(4), C(4)**. C không vượt qua A vì khi bằng khóa, thuật toán không dịch A.
+**Exercise 4.** After inserting B: **B(2), A(4)**. After C: **B(2), A(4), C(4)**. After D: **D(1), B(2), A(4), C(4)**. C does not pass A because on equal keys, the algorithm does not shift A.
 
-**Bài 5.** Kết quả: **A(1), B(1), D(2), C(3)**. Chọn từ nửa trái khi bằng khóa giữ thứ tự đầu vào của những phần tử ngang khóa.
+**Exercise 5.** Result: **A(1), B(1), D(2), C(3)**. Picking from the left half on equal keys preserves input order of tied items.
 
-**Bài 6.** Kết quả: **B(9), D(8), A(8), C(8)**. Khóa ghép có thể là **(nhóm, -điểm)** và dùng sắp xếp ổn định; hoặc sắp điểm giảm dần trước, nhóm tăng dần sau, với hai lượt đều ổn định.
+**Exercise 6.** Result: **B(9), D(8), A(8), C(8)**. Composite key can be **`(group, -score)`** with stable sort; or sort score descending first, group ascending second, both passes stable.
 
-**Bài 7.** (1) Dãy đã có thứ tự khiến phần tử mới không phải dịch qua nhiều vị trí. (2) Gộp hai nửa thường dùng bộ đệm chứa nhiều phần tử để xuất ra đúng thứ tự. (3) **Không**: bản sao cần O(n) bộ nhớ, dù lõi insertion sort có thể là in-place.
+**Exercise 7.** (1) Already-ordered sequence means new elements need not shift past many positions. (2) Merging two halves typically uses a buffer holding elements to emit in proper order. (3) **No**: the copy uses `O(n)` space, even though core insertion sort can be in-place.
 
-**Bài 8.** **Có**. ORDER BY score DESC chỉ đặt điều kiện về điểm, không quyết định thứ tự hai bản ghi bằng điểm. Có thể dùng **ORDER BY score DESC, id ASC** nếu id duy nhất, theo quy tắc nghiệp vụ cho phép.
+**Exercise 8.** **Yes**. `ORDER BY score DESC` constrains only score, leaving order of tied records unspecified. One can use **`ORDER BY score DESC, id ASC`** if `id` is unique, per allowed business rules.
 
-**Bài 9.** Quy tắc: nhóm có điểm trước, nhóm thiếu điểm sau; trong nhóm có điểm sắp giảm dần. Kết quả khóa là **9, 8, 0, None, None**. None khác 0 vì thiếu kết quả chấm không có nghĩa được điểm 0. Với stable sort, hai bản ghi None giữ thứ tự tương đối gốc.
+**Exercise 9.** Rule: scored group first, missing-score group last; within scored group, descending. Keyed result is **9, 8, 0, None, None**. `None` differs from 0 because an ungraded submission does not mean score 0. Under stable sort, the two `None` records retain their original relative order.
 
-**Bài 10.** Có n! thứ tự khác nhau cần phân biệt; cây quyết định so sánh cần độ sâu ít nhất log₂(n!) = Θ(n log n). Counting sort dùng giá trị khóa nguyên làm **chỉ số đếm**, khai thác thêm thông tin về miền khóa, nên không bị ràng buộc bởi cận dưới của mô hình chỉ so sánh.
+**Exercise 10.** There are `n!` distinct orderings to distinguish; a comparison decision tree needs depth at least `log₂(n!) = Θ(n log n)`. Counting sort uses integer key values as **counting indices**, exploiting key-domain information, so it is not bound by the comparison-only lower bound.
 
-**Bài 11.** Dùng heap kích thước k=100, duyệt n bản ghi với chi phí **O(n log k)** và **O(k)** bộ nhớ phụ. Cần quyết định chọn đúng 100 theo khóa phá hòa, hay lấy tất cả các bản ghi đồng hạng ở ngưỡng thứ 100.
+**Exercise 11.** Use a heap of size `k=100`, scanning `n` records in **`O(n log k)`** time and **`O(k)`** auxiliary space. Decide whether to pick exactly 100 using a tie-breaker key, or return all records tied at the 100th threshold.
 
-**Bài 12.** Ví dụ **A(2), B(2), C(1)**: selection sort đổi chỗ A với C có thể tạo **C(1), B(2), A(2)**, đảo A/B. Phải kiểm tra bảo toàn bản ghi, đúng thứ tự khóa và giữ nguyên thứ tự tương đối của phần tử bằng khóa.
+**Exercise 12.** Example **A(2), B(2), C(1)**: swap-based selection sort swapping A and C can produce **C(1), B(2), A(2)**, inverting A/B. Must test record preservation, sorted key order, and preserving relative order of equal-key items.
 
-## 23. Danh sách tự kiểm tra
+## 23. Self-Check List
 
-Trước khi triển khai sắp xếp trong một chương trình hoặc hệ thống dữ liệu, hãy xác định:
+Before deploying sorting in a program or data system, confirm:
 
-- [ ] **Dữ liệu nào** được sắp xếp: số, chuỗi, bản ghi hay đối tượng có trạng thái?
-- [ ] **Khóa so sánh** và chiều tăng/giảm của mỗi khóa đã rõ ràng?
-- [ ] Comparator có **nhất quán, bắc cầu** và phù hợp hợp đồng thư viện?
-- [ ] Trường hợp hai phần tử **bằng khóa** được xử lý thế nào?
-- [ ] Có cần **tính ổn định** để giữ thứ tự đầu vào?
-- [ ] Có cần **thứ tự tất định** bằng khóa phá hòa duy nhất?
-- [ ] Dữ liệu có **None, NULL, NaN**, chuỗi đa ngôn ngữ hoặc thời điểm khác múi giờ?
-- [ ] Thuật toán có độ phức tạp phù hợp với quy mô n?
-- [ ] Đã xem xét **bộ nhớ phụ, cấp phát, truy cập đĩa, cache và mạng**?
-- [ ] Nếu sắp xếp nhiều lượt, có làm từ **khóa phụ tới khóa chính** khi dùng stable sort?
-- [ ] Nếu dùng SQL, đã viết **ORDER BY** đầy đủ và xác định cách phân trang?
-- [ ] Nếu chỉ cần top-k, có tránh sắp xếp toàn bộ không cần thiết?
-- [ ] Có kiểm thử **permutation, sortedness và stability** cùng các trường hợp biên?
+- [ ] **What data** is being sorted: numbers, strings, records, or stateful objects?
+- [ ] Are **sort keys** and ascending/descending direction of each key clear?
+- [ ] Is the comparator **consistent, transitive**, and compliant with library contracts?
+- [ ] How are two **equal-key** elements handled?
+- [ ] Is **stability** needed to preserve input order?
+- [ ] Is **deterministic ordering** needed via unique tie-breaker keys?
+- [ ] Does data contain **`None`, `NULL`, `NaN`**, multilingual strings, or timestamps across time zones?
+- [ ] Does the algorithm's complexity suit scale `n`?
+- [ ] Have **auxiliary space, allocations, disk access, cache, and networking** been considered?
+- [ ] If sorting in multiple passes, do passes run from **secondary key to primary key** using stable sort?
+- [ ] If using SQL, is **`ORDER BY`** complete and pagination behavior specified?
+- [ ] If only top-k is needed, have you avoided unnecessary full sorting?
+- [ ] Have **permutation, sortedness, and stability** plus edge cases been tested?
 
-## 24. Tổng kết
+## 24. Summary
 
-**Sắp xếp** không chỉ là đưa các số vào thứ tự tăng hay giảm. Nó là bài toán thiết kế một **quan hệ so sánh hợp lệ**, bảo toàn dữ liệu và chọn thuật toán đáp ứng yêu cầu về **thứ tự, tính ổn định và chi phí tài nguyên**.
+**Sorting** is not merely putting numbers into ascending or descending order. It is the problem of designing a **valid comparison relation**, preserving data, and choosing an algorithm meeting requirements for **ordering, stability, and resource cost**.
 
-Một thuật toán **ổn định** giữ nguyên thứ tự tương đối của các phần tử **ngang khóa**. Thuộc tính này làm cho sắp xếp nhiều tiêu chí dễ ghép, giữ được thông tin về thứ tự trước đó và giúp giao diện ít thay đổi bất ngờ. Tuy nhiên, nó **không tự tạo thứ tự tất định** nếu đầu vào chưa có thứ tự hoặc đặc tả chưa quy định cách phá hòa.
+A **stable** algorithm preserves the relative order of **equal-key** elements. This property makes multi-criteria sorting easy to compose, retains prior ordering information, and keeps UIs from shifting unexpectedly. However, it **does not automatically create deterministic ordering** if input is unordered or the specification omits tie-breaking rules.
 
-Hiểu mối liên hệ giữa **key, comparator, Big-O, cấu trúc dữ liệu, bộ nhớ, cơ sở dữ liệu và mạng** giúp chọn đúng giải pháp: dùng stable sort khi cần bảo toàn thứ tự, dùng khóa ghép để có tiêu chí rõ ràng, dùng tie-breaker khi cần kết quả tái lập, và dùng top-k hoặc external sort khi quy mô dữ liệu khiến việc sắp xếp toàn bộ trở nên không phù hợp.
-
+Understanding the relationships among **keys, comparators, Big-O, data structures, memory, databases, and networks** helps pick the right solution: use stable sort to preserve order, composite keys for clear criteria, tie-breakers for reproducible output, and top-k or external sort when data scale makes full in-RAM sorting unsuitable.

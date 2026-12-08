@@ -1,104 +1,104 @@
-# Cross page consistency — Tính nhất quán giữa các trang dữ liệu
+# Cross page consistency — Consistency across pages of data
 
-## 1. Một lần duyệt danh sách là nhiều lần quan sát hệ thống
+## 1. A list traversal is multiple observations of the system
 
-Trong chương **Pagination Security** của Business Logic Security, cross page consistency là việc các trang trong cùng một lần duyệt tuân theo một hợp đồng thống nhất về tập đối tượng, thứ tự, phiên bản dữ liệu và phạm vi quyền.
+In the **Pagination Security** chapter of Business Logic Security, cross page consistency means that pages within the same traversal adhere to a unified contract regarding the object set, ordering, data version, and permission scope.
 
-Một request có thể trả đúng dữ liệu tại thời điểm nó chạy nhưng cả chuỗi trang vẫn tạo ra kết quả sai. Người dùng có thể thấy một đơn hai lần, bỏ sót một đơn, cộng giá trị từ nhiều thời điểm hoặc tiếp tục đọc bằng quyền đã bị thu hồi.
+A single request can return accurate data at the moment it runs while the full sequence of pages still produces a wrong result. Users might see an order twice, miss an order, sum values from different points in time, or keep reading with revoked permissions.
 
-Ví dụ, người duyệt mở danh sách đơn đang chờ, đọc trang đầu rồi đọc trang tiếp theo. Trong khoảng đó, một đơn được thêm vào đầu danh sách, một đơn khác được sửa để đổi vị trí và một đơn được bàn giao sang người khác. Nếu API chỉ dùng số trang, tập mà người duyệt thực sự đã xem có thể khác hẳn tập mà giao diện tuyên bố “đã xem tất cả”.
+For example, an approver opens the list of pending orders, reads the first page, and then reads the next page. In the meantime, an order is added to the top of the list, another is edited changing its position, and another is handed off to someone else. If the API only uses page numbers, the set the approver actually viewed can differ starkly from the set the UI claims was "all viewed".
 
-Trong phạm vi module này, vấn đề không dừng ở trải nghiệm danh sách. Nó có thể ảnh hưởng việc phát hiện đơn bất thường, xác nhận giá, tách biệt nhiệm vụ hoặc lựa chọn đối tượng cho một lệnh hàng loạt. Vì vậy, cần định nghĩa rõ mức nhất quán được bảo đảm, rồi kiểm thử các thay đổi có chủ đích giữa các trang.
+Within this module's scope, the issue does not stop at list UX. It can affect detecting anomalous orders, confirming prices, separation of duties, or selecting objects for a batch command. Therefore, explicitly define the guaranteed level of consistency, and then test intentional mutations between pages.
 
-## 2. Định nghĩa hợp đồng trước khi chọn offset hay cursor
+## 2. Define the contract before choosing offset or cursor
 
-### 2.1. Bốn chiều nhất quán khác nhau
+### 2.1. Four distinct dimensions of consistency
 
-| Chiều | Câu hỏi cần trả lời | Ví dụ lỗi |
+| Dimension | Question to answer | Example bug |
 | --- | --- | --- |
-| Thành viên | Những đối tượng nào thuộc lần duyệt này? | Một đơn mới bất ngờ xuất hiện ở trang sau của báo cáo đã chốt |
-| Thứ tự | Đối tượng đứng trước hay sau mốc nào? | Sửa `updatedAt` khiến đơn chưa đọc nhảy lên trước cursor |
-| Giá trị | Mỗi đối tượng được đọc ở phiên bản nào? | Trang đầu dùng giá cũ, trang sau dùng giá mới |
-| Quyền | Actor được phép đọc gì tại điểm quyết định nào? | Cursor cũ tiếp tục trả đơn đã đổi owner |
+| Membership | Which objects belong to this traversal? | A new order unexpectedly appears on a later page of a finalized report |
+| Ordering | Does an object come before or after a given anchor? | Editing `updatedAt` makes an unread order jump ahead of the cursor |
+| Values | At which version is each object read? | First page uses old price, next page uses new price |
+| Permissions | What is the actor allowed to read at which decision point? | Old cursor keeps returning an order whose owner changed |
 
-Một khóa sort duy nhất chỉ giải quyết một phần của chiều thứ tự. Một cursor hợp lệ không tự giải quyết ba chiều còn lại.
+A unique sort key solves only part of the ordering dimension. A valid cursor does not automatically solve the remaining three dimensions.
 
-### 2.2. Hai hợp đồng thường gặp
+### 2.2. Two common contracts
 
-**Danh sách theo dữ liệu hiện hành:** mỗi request xét tập dữ liệu và quyền ở thời điểm đọc của request đó. Có thể không bảo đảm tập thành viên cố định trong cả lần duyệt. API cần nói rõ điều gì có thể thay đổi, đặc biệt khi dữ liệu vào/ra bộ lọc hoặc khóa sort có thể sửa.
+**Live-data list:** each request evaluates the dataset and permissions at that request's read time. Fixed membership across the entire traversal may not be guaranteed. The API must clarify what can change, especially when items enter/leave filters or sort keys are mutable.
 
-**Danh sách theo snapshot:** xác định một tập có thứ tự và các giá trị tại một mốc dữ liệu. Các trang đọc cùng snapshot cho tới khi hết hạn hoặc bị vô hiệu hóa. Quyền tiếp tục đọc snapshot là một quyết định riêng, không mặc nhiên được đóng băng cùng dữ liệu.
+**Snapshot list:** fixes an ordered set and values at a data point in time. Pages read the same snapshot until it expires or is invalidated. Permission to continue reading the snapshot is a separate decision, not frozen automatically along with the data.
 
-Không phải danh sách nào cũng cần snapshot. Một màn hình theo dõi liên tục có thể dùng dữ liệu hiện hành. Một bản đối soát hoặc hồ sơ “đã kiểm tra toàn bộ N đơn” thường cần bảo đảm mạnh hơn.
+Not every list needs a snapshot. A continuous monitoring screen can use live data. A reconciliation report or a record of "all N orders reviewed" usually needs stronger guarantees.
 
-### 2.3. Oracle cho một snapshot cố định
+### 2.3. Oracle for a fixed snapshot
 
-Gọi S là danh sách có thứ tự đã được chụp. Khi dữ liệu snapshot và quyền đọc nó vẫn hợp lệ, chuỗi trang cần thỏa:
-
-```text
-Mọi trang có cùng định danh snapshot và cùng ngữ nghĩa truy vấn.
-Mỗi item mang giá trị đã được chụp, không trộn với giá trị live tùy trang.
-Các đoạn liên tiếp không trùng item và không bỏ qua item của S.
-Ghép tất cả trang theo thứ tự sẽ thu được đúng S.
-Metadata tổng hợp được tính từ S, không từ tập live khác.
-```
-
-Với danh sách hiện hành, không được áp dụng nguyên bộ oracle này rồi kết luận mọi thay đổi tập thành viên đều là lỗi. Test phải đối chiếu đúng lời hứa của endpoint.
-
-## 3. Offset bị dịch chuyển như thế nào?
-
-Giả sử danh sách giảm dần theo thời điểm tạo, kích thước trang là 2:
+Let S be the ordered list captured. While snapshot data and read permission for it remain valid, the page sequence must satisfy:
 
 ```text
-Ban đầu: A, B, C, D, E, F
-Trang 0 với OFFSET 0: A, B
+Every page has the same snapshot identifier and query semantics.
+Each item carries its captured values, never mixed with live values across pages.
+Consecutive slices do not duplicate or skip items of S.
+Concatenating all pages in order yields S exactly.
+Aggregate metadata is computed from S, not from another live set.
 ```
 
-### 3.1. Thêm một dòng phía trước gây lặp
+For a live list, do not apply this entire oracle verbatim and conclude every membership change is a bug. Tests must match the endpoint's exact promise.
 
-Trước khi lấy trang 1, X được thêm vào đầu:
+## 3. How does offset shift?
+
+Suppose the list is descending by creation time, with page size 2:
 
 ```text
-Hiện tại: X, A, B, C, D, E, F
-Trang 1 với OFFSET 2: B, C
+Initial: A, B, C, D, E, F
+Page 0 with OFFSET 0: A, B
 ```
 
-B xuất hiện lần hai. Nếu client cộng giá trị của từng trang mà không phát hiện trùng, tổng có thể sai. Việc loại trùng ở client không chứng minh đã lấy đủ tập ban đầu.
+### 3.1. Inserting a row ahead causes duplicates
 
-### 3.2. Xóa một dòng phía trước gây bỏ sót
-
-Trở lại dữ liệu ban đầu, sau trang A, B thì A bị xóa:
+Before fetching page 1, X is added at the top:
 
 ```text
-Hiện tại: B, C, D, E, F
-Trang 1 với OFFSET 2: D, E
+Current: X, A, B, C, D, E, F
+Page 1 with OFFSET 2: B, C
 ```
 
-C chưa từng được trả nhưng đã bị bỏ qua. Số lượng trang hoặc việc không có ID trùng không phát hiện được lỗi thiếu này.
+B appears a second time. If the client sums values across pages without detecting duplicates, totals can be wrong. Deduplicating on the client does not prove the entire initial set was fetched.
 
-### 3.3. Tác động an ninh nghiệp vụ
+### 3.2. Deleting a row ahead causes omissions
 
-Nếu một quy trình coi việc client đi hết các trang là bằng chứng đã xem toàn bộ đơn rủi ro, một người có khả năng tạo, sửa hoặc di chuyển dữ liệu có thể tác động tới tập thực tế được xem. Server không nên nhận một cờ `reviewedAll=true` rồi suy ra toàn bộ tập đối tượng đã được kiểm tra đầy đủ.
+Returning to the initial data, after page A, B is read, A is deleted:
 
-Tương tự, thao tác duyệt hoặc hủy vẫn phải xác minh đối tượng, phiên bản và trạng thái ở thời điểm thực thi. Một lỗi phân trang không được trở thành đường bỏ qua invariant của lệnh ghi.
+```text
+Current: B, C, D, E, F
+Page 1 with OFFSET 2: D, E
+```
 
-## 4. Thứ tự ổn định và keyset giải quyết được đến đâu?
+C was never returned yet was skipped. Page counts or the absence of duplicate IDs cannot detect this omission bug.
 
-### 4.1. Dùng một thứ tự xác định duy nhất
+### 3.3. Business security impact
 
-Nếu nhiều dòng có cùng thời gian tạo, chỉ dùng `ORDER BY created_at DESC` chưa xác định thứ tự giữa chúng. Có thể thêm khóa duy nhất:
+If a workflow treats a client reaching the end of pages as proof that all risky orders were viewed, someone able to create, edit, or move data can influence the actual set viewed. The server should not accept a `reviewedAll=true` flag and infer that the entire object set was thoroughly inspected.
+
+Similarly, approve or cancel operations must still verify the object, version, and state at execution time. A pagination flaw must not become a path to bypass write-command invariants.
+
+## 4. How far do stable ordering and keyset go?
+
+### 4.1. Use a uniquely deterministic ordering
+
+If multiple rows share the same creation time, `ORDER BY created_at DESC` alone does not define their relative order. A unique key can be added:
 
 ```sql
 ORDER BY o.created_at DESC, o.id DESC
 ```
 
-PostgreSQL lưu ý rằng `LIMIT`/`OFFSET` cần một thứ tự có thể dự đoán để chọn các phần của kết quả một cách xác định. Xem [PostgreSQL — LIMIT and OFFSET](https://www.postgresql.org/docs/18/queries-limit.html).
+PostgreSQL notes that `LIMIT`/`OFFSET` requires a predictable order to pick slices of results deterministically. See [PostgreSQL — LIMIT and OFFSET](https://www.postgresql.org/docs/18/queries-limit.html).
 
-Tie-breaker phải có ngữ nghĩa so sánh phù hợp với database. Nếu key có null, chiều sort khác nhau hoặc kiểu dữ liệu đặc biệt, điều kiện tiếp tục cũng phải phản ánh đúng cách sắp xếp đó.
+The tie-breaker must have comparison semantics matching the database. If keys have nulls, mixed sort directions, or special types, continuation conditions must accurately reflect that ordering.
 
-### 4.2. Keyset tiếp tục từ giá trị, không từ số dòng đã bỏ qua
+### 4.2. Keyset continues from values, not from skipped row counts
 
-Với `created_at` và `id` không null, cùng sort giảm dần, một truy vấn tiếp tục có dạng:
+With non-null `created_at` and `id`, both descending, a continuation query looks like:
 
 ```sql
 SELECT o.id, o.reference, o.status, o.created_at, o.version
@@ -115,43 +115,43 @@ ORDER BY o.created_at DESC, o.id DESC
 LIMIT :size_plus_one;
 ```
 
-Với ví dụ A, B rồi thêm X phía trước, mốc B giúp trang tiếp theo tìm các dòng phía sau B thay vì bỏ qua hai dòng đầu của danh sách mới. Điều này tránh kiểu dịch chuyển offset đã minh họa.
+In the A, B example with X added ahead, anchor B helps the next page find rows after B rather than skipping the first two rows of the new list. This avoids the offset-shift pattern illustrated above.
 
-Tuy nhiên, keyset không tự bảo đảm đọc đúng một tập cố định:
+However, keyset does not automatically guarantee reading an exact fixed set:
 
-- Một dòng mới được thêm với khóa nằm sau mốc vẫn có thể xuất hiện ở trang sau.
-- Một dòng chưa đọc bị xóa hoặc không còn khớp bộ lọc sẽ biến mất.
-- Một dòng chưa đọc đổi khóa sort để nhảy lên trước mốc có thể bị bỏ qua.
-- Một dòng đã đọc đổi khóa để nhảy xuống sau mốc có thể xuất hiện lại.
-- Giá trị như số tiền hoặc trạng thái có thể đổi dù khóa sort không đổi.
+- A new row inserted with keys after the anchor can still appear on a later page.
+- An unread row that is deleted or no longer matches filters will disappear.
+- An unread row whose sort key changes to jump ahead of the anchor can be skipped.
+- An already-read row whose key changes to drop after the anchor can reappear.
+- Values like amount or status can change even when sort keys do not change.
 
-Chọn khóa bất biến giúp giảm nguy cơ di chuyển, nhưng không cố định thành viên hay giá trị của cả lần duyệt.
+Choosing immutable keys reduces movement risk, but does not freeze membership or values across the traversal.
 
-### 4.3. High-water mark không đồng nghĩa snapshot
+### 4.3. A high-water mark is not a snapshot
 
-Một thiết kế có thể ghi lại khóa lớn nhất hoặc mốc thời gian bắt đầu, rồi chỉ lấy dữ liệu dưới mốc đó. Nó giúp chặn một số bản ghi mới nằm phía trên biên, nhưng không giữ lại dòng đã xóa hoặc giá trị trước khi sửa.
+A design might record the largest key or start timestamp and only fetch data below that mark. It blocks some new records above the boundary, but does not preserve deleted rows or pre-edit values.
 
-`created_at <= startedAt` cũng không chứng minh “đã tồn tại và được nhìn thấy khi bắt đầu”. Dữ liệu có thể được backdate, hoặc một transaction tạo trước mốc nhưng commit sau lần đọc đầu. Tương tự, giá trị sequence lớn nhất không phải một phiên bản commit toàn cục của tập dữ liệu.
+`created_at <= startedAt` also does not prove "already existed and was visible at start". Data can be backdated, or a transaction created before the mark can commit after the first read. Similarly, a maximum sequence value is not a global commit version of the dataset.
 
-Vì vậy, cần mô tả chính xác biên high-water hạn chế điều gì. Không gắn nhãn snapshot đầy đủ chỉ vì cursor chứa thời gian bắt đầu.
+Therefore, accurately describe what a high-water bound restricts. Do not label it a full snapshot merely because the cursor contains a start timestamp.
 
-## 5. Snapshot cần giữ thành viên và giá trị nào?
+## 5. Which membership and values must a snapshot preserve?
 
-### 5.1. Chỉ lưu danh sách ID chưa giữ được nội dung lịch sử
+### 5.1. Storing only an ID list does not preserve historical content
 
-Giả sử snapshot lưu thứ tự A, B, C, D nhưng mỗi trang lại tải các entity hiện hành. Tập ID có thể ổn định, còn giá hoặc trạng thái vẫn thay đổi. Client đang đọc một danh sách cố định với nội dung live, không phải một bản chụp đầy đủ.
+Suppose a snapshot stores the order A, B, C, D, yet each page loads live entities. The ID set may stay stable while prices or statuses still change. The client is reading a fixed list with live content, not a complete capture.
 
-Nếu hợp đồng yêu cầu giá trị tại thời điểm chụp, cần một trong các khả năng:
+If the contract requires values as of capture time, one of the following is needed:
 
-- Lưu projection cần hiển thị vào một snapshot bất biến.
-- Lưu tham chiếu tới những phiên bản lịch sử mà hệ thống có thể đọc lại đúng.
-- Dùng cơ chế snapshot/PIT của kho dữ liệu với vòng đời và giới hạn đã được kiểm soát.
+- Store the display projection into an immutable snapshot.
+- Store references to historical versions the system can reliably re-read.
+- Use a data store's snapshot/PIT mechanism with controlled lifecycle and bounds.
 
-Lưu `orderVersion = 7` chỉ hữu ích để đọc lại nội dung V7 nếu kho dữ liệu thực sự giữ được V7. Một field version phục vụ optimistic locking không tự lưu lịch sử entity.
+Storing `orderVersion = 7` is only useful for re-reading V7 content if the data store actually retains V7. An optimistic locking version field does not automatically retain entity history.
 
-### 5.2. Mô hình snapshot lưu phía server
+### 5.2. Server-stored snapshot model
 
-Một mô hình minh họa cho đơn mua hàng:
+An illustrative model for purchase orders:
 
 ```text
 ListSnapshot
@@ -167,133 +167,133 @@ ListSnapshotItem
   snapshotId, ordinal
   orderId, sourceVersion
   reference, status, amount, currency
-  các field projection được phép chụp
+  permitted projection fields to capture
 ```
 
-Có thể đặt ràng buộc duy nhất cho `(snapshotId, ordinal)` và `(snapshotId, orderId)` nếu mỗi đơn chỉ được xuất hiện một lần. `ordinal` xác định vị trí trong bản chụp, không được tái tính theo dữ liệu live ở mỗi trang.
+Unique constraints can be placed on `(snapshotId, ordinal)` and `(snapshotId, orderId)` if each order may appear only once. `ordinal` defines position in the capture and must not be recomputed against live data on every page.
 
-`sourceVersion` giúp nhận biết đối tượng được quan sát ở phiên bản nào. Nó không phải giấy cho phép áp dụng lệnh ở phiên bản đó sau khi dữ liệu đã thay đổi.
+`sourceVersion` identifies at which version the object was observed. It is not a license to apply commands against that version after the underlying data has changed.
 
-### 5.3. Giữ snapshot bất biến sau khi công bố
+### 5.3. Keep snapshots immutable once published
 
-Không sửa nội dung item READY để “cập nhật cho mới” rồi giữ nguyên snapshot ID. Nếu dữ liệu cần được làm mới, tạo một lần duyệt khác theo hợp đồng.
+Do not edit READY item contents to "keep them fresh" while keeping the same snapshot ID. If data needs refreshing, create another traversal per contract.
 
-Cần phân biệt rõ snapshot dữ liệu và dữ liệu vận hành như thời điểm truy cập cuối, trạng thái hết hạn hoặc audit. Những metadata vận hành đó có thể thay đổi mà không làm projection lịch sử trở thành dữ liệu live.
+Clearly separate data snapshot fields from operational fields such as last access time, expiration state, or audit. Operational metadata can change without turning historical projections into live data.
 
-## 6. Chụp nhất quán ngay từ bước tạo snapshot
+## 6. Capture consistently right at snapshot creation
 
-### 6.1. Đừng xây snapshot bằng các trang live không được bảo vệ
+### 6.1. Do not build a snapshot using unprotected live pages
 
-Nếu worker đọc 1.000 dòng đầu, commit, rồi đọc 1.000 dòng tiếp theo từ tập đang thay đổi, nó có thể đã thu được một tập trùng hoặc thiếu trước khi snapshot READY. Việc lưu kết quả ấy vào bảng bất biến chỉ đóng băng một tập sai.
+If a worker reads the first 1,000 rows, commits, and then reads the next 1,000 rows from a mutating set, it may capture duplicates or omissions before the snapshot becomes READY. Saving that result into an immutable table merely freezes a broken set.
 
-Với một snapshot nhỏ trong cùng database, luồng tạo có thể là:
+For a small snapshot in the same database, the creation flow can be:
 
-1. Xác thực actor, tenant và quyền tạo loại danh sách đó.
-2. Chuẩn hóa bộ lọc, sort và phạm vi projection được phép.
-3. Mở transaction có mức nhất quán phù hợp để chụp dữ liệu nguồn và revision quyền liên quan.
-4. Tạo metadata BUILDING và đọc tập hợp lệ theo thứ tự xác định, với giới hạn số dòng/chi phí.
-5. Lưu projection cùng ordinal, số lượng và mốc mô tả lần chụp.
-6. Chuyển READY trong cùng ranh giới commit phù hợp.
-7. Chỉ sau khi commit thành công mới cung cấp handle/cursor dùng để đọc snapshot.
+1. Authenticate actor, tenant, and permission to create that list type.
+2. Normalize filters, sort, and permitted projection scope.
+3. Open a transaction with an appropriate consistency level to capture source data and relevant permission revision.
+4. Create BUILDING metadata and read the valid set in deterministic order, with row/cost limits.
+5. Store projections along with ordinal, count, and capture metadata.
+6. Transition to READY within the same appropriate commit boundary.
+7. Only after successful commit provide the handle/cursor used to read the snapshot.
 
-Nếu quá giới hạn, rollback hoặc chuyển sang quy trình export được thiết kế riêng. Không âm thầm cắt mất dữ liệu rồi báo đã chụp đầy đủ.
+If limits are exceeded, roll back or switch to a dedicated export process. Never silently truncate data and report a complete capture.
 
-### 6.2. Isolation trong database không tự kéo dài qua nhiều request
+### 6.2. Database isolation does not automatically span multiple requests
 
-Trong PostgreSQL Read Committed, các câu SELECT kế tiếp có thể thấy các commit khác nhau. Repeatable Read giữ một snapshot cho transaction tương ứng. Hai request HTTP mở hai transaction riêng không tự dùng chung snapshot, dù cùng khai báo Repeatable Read hoặc Serializable. Xem [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html).
+In PostgreSQL Read Committed, consecutive SELECT statements can see different commits. Repeatable Read keeps one snapshot for its transaction. Two HTTP requests opening two separate transactions do not automatically share a snapshot, even if both declare Repeatable Read or Serializable. See [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html).
 
-Do đó, `@Transactional` trên phương thức lấy từng trang không đủ để giữ toàn bộ lần duyệt đứng yên. Nó chỉ là một công cụ cho phạm vi transaction thực sự được mở.
+Thus, `@Transactional` on the single-page fetch method is insufficient to keep an entire traversal static. It is only a tool for the scope of the transaction actually opened.
 
-PostgreSQL có cơ chế export/import snapshot, nhưng snapshot chỉ còn khả dụng để import khi transaction đã export nó vẫn mở. Chi tiết nằm trong [PostgreSQL — Snapshot Synchronization Functions](https://www.postgresql.org/docs/18/functions-admin.html#FUNCTIONS-SNAPSHOT-SYNCHRONIZATION).
+PostgreSQL has snapshot export/import mechanisms, yet an exported snapshot remains usable for import only while the exporting transaction stays open. Details are in [PostgreSQL — Snapshot Synchronization Functions](https://www.postgresql.org/docs/18/functions-admin.html#FUNCTIONS-SNAPSHOT-SYNCHRONIZATION).
 
-Đối với luồng người dùng có thể dừng nhiều phút giữa các trang, không nên mặc nhiên giữ transaction/connection mở suốt phiên duyệt. Cần cân nhắc bản chụp vật hóa, kho dữ liệu hỗ trợ snapshot có vòng đời phù hợp hoặc hợp đồng live rõ ràng.
+For user flows that may pause for minutes between pages, avoid holding transactions/connections open across the entire browsing session by default. Consider materialized captures, snapshot-capable data stores with proper lifecycles, or explicit live contracts.
 
-### 6.3. Nhiều nguồn dữ liệu cần mốc riêng được phối hợp
+### 6.3. Multiple data sources need coordinated marks
 
-Một snapshot SQL không tự đóng băng giá từ API khác hoặc trạng thái từ search index. Nếu response ghép nhiều nguồn, phải xác định dữ liệu nào được chụp, cách lưu giá trị đã dùng và ý nghĩa của mốc thời gian.
+A SQL snapshot does not freeze prices from another API or state from a search index. If a response merges multiple sources, identify what data is captured, how used values are stored, and what timestamps mean.
 
-Trong Elasticsearch, tài liệu phân trang mô tả việc refresh giữa các lần `search_after` có thể làm kết quả không nhất quán, và PIT giúp giữ trạng thái index cho chuỗi truy vấn. Xem [Elasticsearch — Paginate search results](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/paginate-search-results).
+In Elasticsearch, pagination documentation notes that refreshes between `search_after` calls can cause inconsistent results, and PIT helps preserve index state across a series of queries. See [Elasticsearch — Paginate search results](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/paginate-search-results).
 
-PIT của index không tự là snapshot của database nghiệp vụ. Nếu lấy ID từ PIT rồi tải giá live từ SQL, cần mô tả đó là hai lớp quan sát khác nhau hoặc lưu lại projection nhất quán theo thiết kế.
+An index PIT is not automatically a business database snapshot. If fetching IDs from a PIT and then loading live prices from SQL, document those as two distinct observation layers or persist a consistent projection per design.
 
-## 7. Snapshot dữ liệu không đóng băng quyền đọc
+## 7. Data snapshots do not freeze read permissions
 
-### 7.1. Chọn chính sách khi quyền thay đổi
+### 7.1. Choose policy when permissions change
 
-Giả sử Lan tạo snapshot chứa đơn O-101, sau đó đơn được bàn giao cho Minh. Có ít nhất hai hướng thiết kế rõ ràng:
+Suppose Lan creates a snapshot containing order O-101, and later the order is handed off to Minh. There are at least two explicit design directions:
 
-| Hướng | Hành vi khi phạm vi đọc thay đổi | Điều cần giữ |
+| Direction | Behavior when read scope changes | What must be preserved |
 | --- | --- | --- |
-| Tiếp tục với quyền hiện hành | Loại hoặc xử lý đối tượng không còn được phép theo hợp đồng | Metadata, cursor và khả năng thiếu item phải có ngữ nghĩa phù hợp |
-| Vô hiệu hóa lần duyệt | Yêu cầu tạo snapshot mới | Không trả tiếp dữ liệu cũ hoặc âm thầm chuyển sang tập mới |
+| Continue with current permissions | Exclude or handle objects no longer permitted per contract | Metadata, cursor, and missing-item possibilities must have appropriate semantics |
+| Invalidate traversal | Require creating a new snapshot | Do not keep returning stale data or silently switch to a new set |
 
-Trong ví dụ snapshot nghiêm ngặt của bài, ứng dụng chọn **vô hiệu hóa lần duyệt nếu phạm vi quyền liên quan thay đổi**. Khi còn hợp lệ, các trang giữ nguyên S. Khi không còn hợp lệ, request kết thúc bằng lỗi yêu cầu bắt đầu lại, không lọc bớt tùy trang nhưng vẫn quảng bá tổng cũ như chưa có gì xảy ra.
+In this lesson's strict snapshot example, the application chooses to **invalidate the traversal if the relevant permission scope changes**. While still valid, pages preserve S verbatim. When no longer valid, the request terminates with an error requiring a restart, rather than filtering per page while still advertising the old total as if nothing happened.
 
-Một hệ thống có thể cho phép xem báo cáo lịch sử bằng quyền riêng. Khả năng đó phải được cấp rõ ràng; không suy ra từ việc người gọi từng có cursor hợp lệ.
+A system may allow viewing historical reports under a separate permission. That capability must be explicitly granted; never infer it from the caller previously holding a valid cursor.
 
-### 7.2. Revision quyền phải phản ánh đủ đầu vào của policy
+### 7.2. Permission revision must reflect all policy inputs
 
-Ví dụ có thể lưu `authorizationRevision` trong snapshot và kiểm tra lại khi đọc. Để cách này có giá trị, mọi thay đổi ảnh hưởng quyền liên quan phải cập nhật revision đúng cơ chế nhất quán:
+For instance, `authorizationRevision` can be stored in the snapshot and re-checked upon read. For this to be valid, every change affecting relevant permissions must update the revision through a consistent mechanism:
 
 ```text
-membership hoặc trạng thái tài khoản
-owner, grant, quan hệ phân công
-vai trò và policy
-quyền xem từng field
-trạng thái/xóa mềm nếu các thuộc tính đó chi phối quyền đọc
+membership or account status
+owner, grants, assignment relationships
+roles and policies
+field-level view permissions
+status/soft-delete if those attributes govern read permission
 ```
 
-Một revision chỉ tăng khi sửa role không phát hiện được đơn đổi owner. Revision quyền cũng khác revision dữ liệu: thêm một đơn mới không nhất thiết làm thay đổi quyền đọc các item đã chụp, còn đổi owner của item cũ có thể làm snapshot không còn được tiếp tục.
+A revision that increments only on role edits will miss an order changing owner. Permission revisions also differ from data revisions: adding a new order does not necessarily change read permissions on captured items, whereas changing an old item's owner can make the snapshot invalid to continue.
 
-Có thể dùng revision tenant tăng bảo thủ để đơn giản hóa, nhưng nó có thể làm nhiều snapshot bị vô hiệu hóa thường xuyên. Phân nhỏ phạm vi revision là một lựa chọn tối ưu, với điều kiện vẫn bao phủ đủ quan hệ quyền.
+A conservatively incremented tenant revision can simplify things, though it may invalidate many snapshots frequently. Finer-grained revisions are an optimization choice, provided they still cover all relevant permission relationships.
 
-Nếu không thể chứng minh revision bao phủ đầy đủ policy, cần kiểm tra lại quyền bằng cơ chế khác hoặc không công bố bảo đảm tương ứng. Không dùng một số version tùy ý như bằng chứng toàn bộ quyền vẫn giữ nguyên.
+If a revision cannot be proven to cover the full policy, re-check permissions via another mechanism or do not claim the corresponding guarantee. Do not use an arbitrary version number as proof that all permissions remain intact.
 
-### 7.3. Xác định điểm quyết định của request
+### 7.3. Define the request decision point
 
-Việc kiểm tra quyền và lấy trang cần theo một điểm quan sát/cơ chế phối hợp đã định nghĩa. Ví dụ cùng đọc revision và metadata trong một transaction nhất quán ở đầu request. Một thay đổi quyền commit sau điểm đó được xử lý theo chính sách đồng thời đã công bố; không hứa thu hồi dữ liệu đã gửi trước đó.
+Permission checking and page fetching must follow a defined observation point/coordination mechanism. For example, read the revision and metadata together in one consistent transaction at request start. Permission changes committed after that point are handled under the published concurrency policy; do not promise recalling data already sent earlier.
 
-Cache quyền và trạng thái job phải tuân theo cùng cam kết. Một TTL dài hơn thời gian thu hồi được yêu cầu không tự đáp ứng cam kết chỉ vì token chưa hết hạn.
+Permission caches and job states must adhere to the same commitment. A TTL longer than the required revocation window does not satisfy the commitment merely because the token hasn't expired.
 
-## 8. Token, metadata và cache phải giữ cùng một lần duyệt
+## 8. Tokens, metadata, and caches must belong to the same traversal
 
-### 8.1. Ràng buộc ý nghĩa truy vấn
+### 8.1. Bind query semantics
 
-Token tiếp tục của thiết kế snapshot có thể tham chiếu tới:
+The snapshot design's continuation token can reference:
 
 ```text
 snapshotId
-vị trí sau ordinal cuối đã trả
-phiên bản định dạng token
-định danh/băm của truy vấn và sort
-thời hạn và các ràng buộc ngữ cảnh cần thiết
+position after the last returned ordinal
+token format version
+identifier/hash of query and sort
+expiration and necessary context bindings
 ```
 
-Server giữ metadata actor, tenant và phạm vi quyền của snapshot. Trên mỗi request, phải đối chiếu người gọi hiện tại với phạm vi đó và kiểm tra quyền tiếp tục đọc.
+The server stores actor, tenant, and permission scope metadata for the snapshot. On each request, match the current caller against that scope and check permission to continue reading.
 
-Google AIP-158 nêu rõ page token chỉ mô tả vị trí tiếp tục và không cấp quyền truy cập tài nguyên. Xem [AIP-158 — Pagination](https://google.aip.dev/158).
+Google AIP-158 states that a page token only describes the continuation position and does not grant resource access. See [AIP-158 — Pagination](https://google.aip.dev/158).
 
-Không thay trạng thái bộ lọc hoặc sort giữa chừng rồi tiếp tục dùng cùng mốc mà không có quy tắc rõ. Bộ lọc cần được chuẩn hóa theo ngữ nghĩa trước khi tính fingerprint; hai chuỗi URL khác cách sắp tham số có thể biểu diễn cùng truy vấn.
+Do not alter filter state or sort mid-traversal and reuse the same anchor without explicit rules. Filters must be semantically normalized before computing fingerprints; two URL strings with differently ordered parameters can represent the same query.
 
-### 8.2. Token hỏng hoặc hết hạn không được khởi động lại ngầm
+### 8.2. Malformed or expired tokens must not silently restart
 
-Nếu cursor sai, snapshot hết hạn hoặc query không khớp, trả lỗi đúng hợp đồng. Không tự bỏ cursor rồi trả trang đầu live: client có thể nối trang đầu mới vào các trang cũ và tạo kết quả trùng, thiếu hoặc trộn giá trị.
+If a cursor is invalid, the snapshot expired, or the query mismatches, return an error per contract. Do not drop the cursor and return the live first page: the client could append the new first page to old pages and produce duplicates, omissions, or mixed values.
 
-Tương tự, khi client retry cùng một token còn hợp lệ trên snapshot bất biến và quyền không đổi, nó phải nhận cùng đoạn dữ liệu có cùng ý nghĩa. Cursor nên biểu diễn vị trí, không âm thầm bị “tiêu thụ” để retry nhảy sang trang khác trong API đọc này.
+Similarly, when a client retries the same valid token on an immutable snapshot with unchanged permissions, it must receive the same semantically identical slice of data. Cursors should represent position, not silently be "consumed" so retries jump to another page in this read API.
 
-Các chuỗi token trả lại có thể khác về nonce hoặc cách mã hóa. Điều cần so sánh trong test là snapshot, vị trí và dữ liệu, không nhất thiết là từng byte token.
+Returned token strings may differ in nonces or encoding. What tests should compare are snapshot, position, and data, not necessarily byte-for-byte tokens.
 
-### 8.3. Metadata và cache không được trộn snapshot
+### 8.3. Metadata and caches must not mix snapshots
 
-`totalElements`, tổng tiền hoặc phân bố trạng thái cần lấy từ cùng snapshot/projection theo hợp đồng. Không dùng count live cho một trang snapshot rồi trình bày như cùng thời điểm.
+`totalElements`, total amounts, or status breakdowns must come from the same snapshot/projection per contract. Do not use a live count for a snapshot page and present them as simultaneous.
 
-Cache key phải phân biệt ít nhất những yếu tố làm đổi kết quả: snapshot hoặc chế độ live, tenant, actor/phạm vi quyền, query, sort và vị trí đọc. Cache không được phục vụ lại dữ liệu từ snapshot đã bị vô hiệu hóa chỉ vì mục cache chưa hết TTL.
+Cache keys must distinguish at least the factors altering results: snapshot vs. live mode, tenant, actor/permission scope, query, sort, and read position. Caches must never serve data from an invalidated snapshot simply because the cache entry's TTL hasn't expired.
 
-Nếu sản phẩm cho phép đổi page size giữa các request, ordinal vẫn phải tiếp tục từ dòng cuối đã trả và size phải nằm trong giới hạn. Nếu sản phẩm chọn cố định size trong một lần duyệt, hãy ràng buộc và kiểm tra nó. Cả hai đều cần hợp đồng rõ, thay vì để mỗi lớp tự diễn giải.
+If the product allows changing page size between requests, the ordinal must still continue from the last returned row and size must remain bounded. If the product locks size for a traversal, bind and validate it. Both require a clear contract rather than letting each layer interpret independently.
 
-## 9. Minh họa Java: đọc trang từ snapshot bất biến
+## 9. Java illustration: reading pages from an immutable snapshot
 
-Đoạn mã sau minh họa phần đọc tiếp sau khi snapshot đã được tạo và commit. Các kiểu domain, repository, cursor codec và policy là thành phần cần tự hiện thực; đây không phải một lớp có thể chép vào mọi dự án rồi chạy ngay.
+The snippet below illustrates continuation reads after a snapshot has been created and committed. Domain types, repositories, cursor codec, and policy are components to implement yourself; this is not a class to copy into any project and run directly.
 
 ```java
 @Transactional(
@@ -347,7 +347,7 @@ public SnapshotPage nextPage(
 }
 ```
 
-Truy vấn item có thể dựa trên ordinal đã cố định:
+Item queries can rely on the fixed ordinal:
 
 ```sql
 SELECT ordinal, order_id, source_version,
@@ -359,144 +359,144 @@ ORDER BY ordinal ASC
 LIMIT :size_plus_one;
 ```
 
-Những điều kiện để ví dụ bảo đảm đúng hợp đồng:
+Conditions for the example to hold the contract:
 
-1. Mọi field cần hiển thị đã được chụp; `view()` trả DTO bất biến từ snapshot item, không tải lại entity live.
-2. Header READY, item và tổng đã được công bố nhất quán. Item của snapshot READY không bị sửa/xóa từng phần trong thời gian còn phục vụ.
-3. `requireSnapshotReader` kiểm tra actor, tenant và quyền dùng loại danh sách trước khi trả metadata ra response. ID khó đoán không thay thế kiểm tra này.
-4. `requireCurrentReadScope` thực sự kiểm tra quyền hiện hành và revision bao phủ đủ đầu vào policy như phần trước. Ví dụ giả định trạng thái cần thiết được đọc/phối hợp nhất quán với transaction này.
-5. `cursorCodec` giới hạn kích thước input, kiểm tra định dạng, tính toàn vẹn hoặc tham chiếu server-side và thời hạn. Không tin các field actor/tenant do token chưa xác minh khai báo.
-6. Dòng dư chỉ dùng xác định còn dữ liệu. Token tiếp theo đi từ ordinal của dòng cuối đã trả, tránh bỏ qua dòng dư.
-7. Lỗi hết hạn, sai query hoặc đổi quyền được ánh xạ thành lỗi API rõ ràng; không bắt exception rồi chuyển sang truy vấn live.
+1. All display fields were captured; `view()` returns an immutable DTO from the snapshot item, never re-loading live entities.
+2. The READY header, items, and totals were published consistently. Items of a READY snapshot are not partially modified/deleted while still being served.
+3. `requireSnapshotReader` checks actor, tenant, and permission to use the list type before returning metadata in the response. Unpredictable IDs do not replace this check.
+4. `requireCurrentReadScope` actually checks current permissions and the revision covers all policy inputs as noted earlier. The example assumes necessary state is read/coordinated consistently with this transaction.
+5. `cursorCodec` bounds input size, validates format, integrity or server-side reference, and expiration. Never trust actor/tenant fields declared by an unverified token.
+6. The extra row is used solely to determine more data exists. Next token starts from the ordinal of the last returned row, avoiding skipping the extra row.
+7. Expiration, query mismatch, or permission changes map to clear API errors; never catch exceptions and fall back to a live query.
 
-Các thuộc tính `isolation` và `propagation` thuộc annotation của Spring. Phương thức phải được gọi qua cơ chế transaction thực tế; self-invocation trong proxy mode không tự kích hoạt interceptor. Xem [Spring Framework — Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
+The `isolation` and `propagation` attributes belong to Spring's annotation. The method must be invoked through the actual transaction mechanism; self-invocation in proxy mode does not trigger the interceptor automatically. See [Spring Framework — Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
 
-Transaction đọc này giúp giữ điểm quan sát của request, không phải nguồn tạo ra snapshot dữ liệu xuyên request. Bảo đảm xuyên trang đến từ dữ liệu snapshot bất biến đã được tạo trước đó và giao thức tiếp tục được kiểm tra.
+This read transaction maintains the request's observation point, not cross-request snapshot creation. Cross-page guarantees come from the previously created immutable snapshot data and the validated continuation protocol.
 
-## 10. Không dùng lần duyệt làm bằng chứng cho lệnh ghi
+## 10. Do not use a traversal as proof for write commands
 
-Một snapshot danh sách đơn đang chờ có thể giữ trạng thái lịch sử PENDING của O-101 dù đơn hiện hành đã được duyệt. Điều đó đúng với báo cáo tại thời điểm chụp nếu quyền đọc lịch sử vẫn hợp lệ. Nó không cho phép duyệt O-101 lần nữa.
+A pending-orders list snapshot may hold the historical PENDING status of O-101 even after the order has been approved. That is accurate for a point-in-time report if historical read permission remains valid. It does not permit approving O-101 again.
 
-Khi người dùng gửi lệnh từ các item đã xem, server cần kiểm tra lại:
+When a user sends a command from viewed items, the server must re-verify:
 
-- Quyền thực hiện action trên đối tượng hiện hành.
-- Tenant, owner, phân công và quy tắc không tự duyệt.
-- Trạng thái và phiên bản được phép chuyển.
-- Giá/hạn mức có thẩm quyền và invariant toàn nhóm nếu là batch.
-- Idempotency của lệnh và tác động phụ khi gửi lại.
+- Permission to execute the action on the current object.
+- Tenant, owner, assignment, and no self-approval rules.
+- Allowable state and version transitions.
+- Authoritative prices/limits and group-wide invariants if batched.
+- Command idempotency and side effects on resubmission.
 
-Nếu yêu cầu là “duyệt đúng tập đã xem”, có thể gắn lệnh với manifest chứa ID và phiên bản nguồn. Khi một phiên bản không còn phù hợp, xử lý xung đột theo hợp đồng. Không âm thầm thay thế bằng dữ liệu live khác rồi vẫn ghi rằng người duyệt đã chấp thuận đúng nội dung cũ.
+If the requirement is "approve the exact viewed set", bind the command to a manifest containing IDs and source versions. When a version no longer matches, handle conflict per contract. Never silently substitute different live data and still record that the approver accepted the old content.
 
-Việc đi hết cursor cũng không chứng minh một người đã đọc hoặc hiểu nội dung. Nếu cần bằng chứng phê duyệt, đó là một quyết định nghiệp vụ riêng có chủ thể, phạm vi và dữ liệu được chấp thuận.
+Reaching the end of a cursor also does not prove a person read or understood the content. If proof of approval is needed, that is a separate business decision carrying subject, scope, and approved data.
 
-## 11. Kiểm thử với thay đổi được điều phối giữa các trang
+## 11. Testing with coordinated changes between pages
 
-### 11.1. Tạo oracle từ dữ liệu fixture
+### 11.1. Build oracles from fixture data
 
-Với snapshot nghiêm ngặt, chuẩn bị tập S có ID, thứ tự, phiên bản và projection xác định. Oracle không được tính bằng chính hàm pagination đang được kiểm tra.
+For strict snapshots, prepare set S with deterministic IDs, order, versions, and projections. Oracles must not be computed using the pagination function under test.
 
-Các assertion nền:
+Baseline assertions:
 
 ```text
-mọi page có cùng snapshotId và capturedAt theo hợp đồng
-ID mỗi page đúng thứ tự, không trùng giữa các đoạn liên tiếp
-ghép hết page bằng đúng S khi snapshot và quyền còn hợp lệ
-giá trị từng item bằng projection đã chụp
-count và tổng hợp khớp dữ liệu snapshot
-request đọc không tạo quyết định duyệt hoặc tác động nghiệp vụ mới
+every page has the same snapshotId and capturedAt per contract
+IDs on each page are in order, no duplicates across consecutive slices
+concatenating all pages equals S exactly while snapshot and permissions remain valid
+each item's values equal the captured projection
+count and aggregates match snapshot data
+read requests do not create approval decisions or new business side effects
 ```
 
-Đối với danh sách live, viết oracle riêng cho bảo đảm thực sự có. Ví dụ keyset trên khóa bất biến có thể kiểm tra tránh lặp do thêm dòng phía trước, nhưng không tuyên bố nó giữ lại dòng đã bị xóa hoặc mọi giá trị cũ.
+For live lists, write an oracle matching the actual guarantees present. For example, keyset on immutable keys can verify avoiding duplicates from prepended rows, but cannot claim to preserve deleted rows or all old values.
 
-### 11.2. Ma trận tình huống
+### 11.2. Scenario matrix
 
-| Tình huống giữa hai trang | Điều cần chứng minh |
+| Scenario between two pages | What to prove |
 | --- | --- |
-| Thêm dòng mới trước mốc | Live keyset không bị lặp kiểu offset; snapshot không nhận thêm thành viên |
-| Thêm dòng backdate sau mốc | Phân biệt giới hạn high-water/keyset với snapshot thực sự |
-| Xóa dòng trước offset | Test bắt được việc bỏ sót do offset nếu endpoint đã hứa duyệt đủ tập cố định |
-| Sửa khóa sort của dòng chưa đọc | Không công bố bảo đảm mạnh hơn thuật toán; snapshot giữ ordinal |
-| Sửa giá/trạng thái nhưng quyền đọc snapshot còn nguyên | Snapshot trả projection cũ thống nhất, không trộn giá trị live |
-| Thay đổi làm mất quyền đọc | Hành vi đúng chính sách: vô hiệu hóa hoặc xử lý hiện hành đã định nghĩa |
-| Nhiều dòng có cùng thời gian | Tie-breaker tạo thứ tự duy nhất trên dữ liệu tĩnh |
-| Đổi filter/sort với token cũ | Bị xử lý theo hợp đồng, không âm thầm nối hai tập |
-| Retry cùng token hợp lệ | Cùng đoạn dữ liệu có cùng ý nghĩa khi snapshot/quyền không đổi |
-| Token hết hạn | Lỗi rõ ràng, không fallback sang trang đầu live |
-| Cache trang cũ rồi tạo snapshot mới | Không trộn page/metadata của hai snapshot |
-| Dùng token của actor/tenant khác | Không được cấp phạm vi của người tạo token |
-| Lỗi khi chụp trước READY | Không phục vụ snapshot thiếu item hoặc tổng sai |
-| Worker export chạy nhiều chunk | Các chunk dùng đúng cơ chế snapshot, không tự quay về các trang live |
+| Insert new row before anchor | Live keyset avoids offset-style duplicates; snapshot adds no new members |
+| Insert backdated row after anchor | Distinguish high-water/keyset limits from true snapshots |
+| Delete row before offset | Test catches offset-induced omissions if the endpoint promised a fixed set |
+| Edit sort key of unread row | Do not claim guarantees stronger than the algorithm; snapshot keeps ordinal |
+| Edit price/status while snapshot read permission stays intact | Snapshot returns old projection consistently, no mixing live values |
+| Change revoking read permission | Behavior matches policy: invalidate or defined live handling |
+| Multiple rows with identical timestamp | Tie-breaker produces unique order on static data |
+| Change filter/sort with old token | Handled per contract, never silently stitches two sets |
+| Retry same valid token | Semantically identical data slice when snapshot/permissions unchanged |
+| Expired token | Explicit error, no fallback to live first page |
+| Cache old page then create new snapshot | No mixing pages/metadata across two snapshots |
+| Use token of another actor/tenant | Not granted the token creator's scope |
+| Error during capture before READY | Does not serve incomplete snapshot or wrong total |
+| Export worker runs multiple chunks | Chunks use snapshot mechanism properly, never falling back to live pages |
 
-Với thao tác xóa, xác định trước chính sách đọc lịch sử. Nếu xóa làm mất quyền theo policy thì test phải yêu cầu vô hiệu hóa. Không vừa yêu cầu trả bản sao lịch sử vừa yêu cầu thu hồi ngay cùng bản sao đó mà không có quy tắc ưu tiên.
+For deletes, define the historical read policy beforehand. If deletion revokes permission per policy, the test must expect invalidation. Do not simultaneously demand returning a historical copy and instantly revoking that exact copy without a precedence rule.
 
-### 11.3. Điều phối thay đổi thay vì đoán thời gian
+### 11.3. Coordinate changes rather than guessing timing
 
-Một kịch bản tích hợp có thể chạy như sau:
+An integration scenario can run as follows:
 
 ```text
-Tạo fixture và commit.
-Bắt đầu lần duyệt, lấy trang đầu và lưu token.
-Chờ test harness xác nhận trang đầu đã hoàn tất.
-Trong transaction khác: thêm/sửa/xóa hoặc đổi quyền; commit.
-Dùng đúng token để lấy trang tiếp theo.
-Đọc kết quả và dữ liệu bằng giao dịch/nguồn quan sát độc lập phù hợp.
-Đối chiếu với oracle của chế độ live hoặc snapshot.
+Create fixture and commit.
+Start traversal, fetch first page, and save token.
+Wait for test harness confirmation that the first page completed.
+In another transaction: insert/update/delete or change permissions; commit.
+Use the saved token to fetch the next page.
+Read results and data via an appropriate independent transaction/observer.
+Compare against the live or snapshot mode oracle.
 ```
 
-Không dùng `Thread.sleep()` rồi kết luận rằng một race nhất định đã xảy ra. Với thay đổi trong lúc tạo snapshot, dùng barrier/latch hoặc fault injection tại điểm được kiểm soát để biết transaction nào đã commit trước mốc chụp.
+Do not use `Thread.sleep()` and conclude a specific race occurred. For mutations during snapshot creation, use barriers/latches or fault injection at controlled points so you know which transactions committed before capture.
 
-Test persistence cần database và luồng truy vấn thật phù hợp mục tiêu. Mock trả sẵn một danh sách bất biến không chứng minh isolation, cursor hoặc cache của ứng dụng đúng.
+Persistence tests need a real database and query path appropriate to the goal. A mock returning a pre-built immutable list does not prove application isolation, cursors, or caches are correct.
 
-## 12. Vận hành và đọc kết quả đúng mức bảo đảm
+## 12. Operations and interpreting guarantees accurately
 
-### 12.1. Giới hạn tài nguyên của snapshot
+### 12.1. Snapshot resource limits
 
-Đặt giới hạn số snapshot đang hoạt động theo actor/tenant, số item, kích thước projection, TTL và chi phí tạo. Snapshot có thể chứa dữ liệu nhạy cảm, nên quyền đọc và cơ chế xóa phải được áp dụng cho cả nơi lưu snapshot lẫn file export nếu có.
+Bound active snapshots per actor/tenant, item count, projection size, TTL, and creation cost. Snapshots can contain sensitive data, so read permissions and deletion mechanisms must apply to both snapshot storage and any export files.
 
-Dọn dẹp cần theo giao thức rõ ràng: snapshot hết hạn bị từ chối nhất quán, không để header READY còn sống nhưng item đã bị xóa một phần rồi trả một trang rỗng như kết thúc hợp lệ. Với thao tác dọn đồng thời, dùng cơ chế phối hợp phù hợp để request đang phục vụ không quan sát trạng thái dở.
+Cleanup needs an explicit protocol: expired snapshots are rejected consistently, never leaving a READY header alive while items are partially deleted and returning an empty page as a valid end. For concurrent cleanup, use proper coordination so in-flight serving requests do not observe half-deleted state.
 
-Không ghi toàn bộ token, projection nhạy cảm hoặc thông tin đơn bị cấm vào log. Có thể ghi snapshot ID, fingerprint truy vấn, vị trí, số lượng trả và mã lý do kết thúc theo chính sách audit.
+Do not log full tokens, sensitive projections, or forbidden order details. Snapshot IDs, query fingerprints, positions, returned counts, and termination reason codes can be logged per audit policy.
 
-### 12.2. Báo cáo nên chỉ rõ chế độ và điểm quan sát
+### 12.2. Reports should state mode and observation point clearly
 
 ```text
 Case: UPDATE-UNSEEN-ORDER-BETWEEN-PAGES
-Mode: materialized snapshot, quyền thay đổi thì yêu cầu restart
+Mode: materialized snapshot, permission change requires restart
 Snapshot: S-17, state READY
 Initial set: A, B, C, D
 Page size: 2
 Page 1: A, B
-Mutation: sửa amount của C; quyền đọc lịch sử không đổi; commit
-Expected page 2: C, D với projection đã chụp trong S-17
-Observed: C dùng amount hiện hành, D dùng amount đã chụp
-Result: FAIL — cùng snapshot nhưng trộn nguồn giá trị
+Mutation: update amount of C; historical read permission unchanged; commit
+Expected page 2: C, D with captured projections in S-17
+Observed: C used live amount, D used captured amount
+Result: FAIL — mixed value sources within the same snapshot
 ```
 
-Báo cáo một lỗi offset trong chế độ live không nên tự gán thành vi phạm snapshot nếu endpoint chưa có cam kết đó. Ngược lại, một endpoint được dùng cho đối soát không thể chỉ đổi tên thành cursor để coi vấn đề bỏ sót hoặc trộn phiên bản đã được giải quyết.
+Reporting an offset drift in live mode should not be labeled a snapshot violation if the endpoint never made that commitment. Conversely, an endpoint used for reconciliation cannot simply be renamed to cursor-based and consider omissions or mixed versions solved.
 
-Trong CI, tách test dữ liệu tĩnh, test thay đổi dữ liệu, test đổi quyền và test cache/hạ tầng. Mỗi nhóm xác minh một lời hứa cụ thể; assertion đúng ở một nhóm không thay thế các nhóm khác.
+In CI, separate static data tests, mutating data tests, permission change tests, and cache/infrastructure tests. Each group verifies a specific promise; passing assertions in one group do not substitute for the others.
 
-## 13. Bài tập thực hành
+## 13. Practice exercise
 
-Một API liệt kê đơn đang chờ có thiết kế:
+A pending-orders API has the following design:
 
 ```text
 - ORDER BY updatedAt DESC, pageSize = 20.
-- Token chỉ chứa số trang tiếp theo và startedAt.
-- Mỗi request mở transaction Repeatable Read riêng.
-- totalElements được lấy từ cache live theo tenant.
-- Khi token hết hạn, server tự trả trang đầu.
-- Client cộng tổng tiền từ các trang rồi gửi reviewedAll=true.
+- Token contains only the next page number and startedAt.
+- Each request opens its own Repeatable Read transaction.
+- totalElements is fetched from a live per-tenant cache.
+- When the token expires, the server automatically returns the first page.
+- Client sums amounts across pages and sends reviewedAll=true.
 ```
 
-Hãy thực hiện các bước thiết kế sau:
+Perform the following design steps:
 
-1. Chọn rõ đây là danh sách live hay danh sách snapshot phục vụ kiểm tra một tập cố định.
-2. Tạo lịch xen kẽ thêm, xóa và sửa `updatedAt` để chỉ ra khả năng lặp hoặc thiếu.
-3. Giải thích vì sao `startedAt` và Repeatable Read riêng từng request chưa giữ được cùng tập/giá trị.
-4. Thiết kế cursor và metadata cùng một ngữ nghĩa truy vấn, không khởi động lại ngầm khi lỗi.
-5. Chọn cách xử lý khi một đơn đổi owner sau trang đầu và xác định đủ đầu vào cần theo dõi để thực hiện lựa chọn đó.
-6. Nếu cần snapshot, chỉ rõ cách chụp thành viên, giá trị, ordinal và tổng trước khi công bố READY.
-7. Thiết kế lại lệnh xác nhận/duyệt để kiểm tra quyền, phiên bản và trạng thái hiện hành, thay vì tin cờ `reviewedAll`.
+1. Clearly choose whether this is a live list or a snapshot list for inspecting a fixed set.
+2. Construct an interleaved schedule of inserts, deletes, and `updatedAt` updates to demonstrate potential duplicates or omissions.
+3. Explain why `startedAt` and per-request Repeatable Read fail to preserve the same set/values.
+4. Design cursors and metadata sharing the same query semantics, without silent restarts on error.
+5. Choose how to handle an order changing owner after the first page and identify all inputs to track for that choice.
+6. If a snapshot is needed, specify how membership, values, ordinals, and totals are captured before publishing READY.
+7. Redesign the confirmation/approval command to verify current permissions, versions, and statuses instead of trusting the `reviewedAll` flag.
 
-Tính nhất quán giữa các trang được bảo đảm khi ứng dụng giữ đúng hợp đồng về tập dữ liệu, thứ tự, giá trị và quyền cho toàn bộ lần duyệt, đồng thời phát hiện rõ lúc không thể tiếp tục giữ hợp đồng đó.
+Cross-page consistency is achieved when the application honors its contract on dataset, ordering, values, and permissions across the entire traversal, while clearly detecting when that contract can no longer be upheld.

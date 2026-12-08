@@ -1,14 +1,14 @@
-# Retry và bù trừ
+# Retry and Compensation
 
-## 1. Retry và bù trừ trong DSL quy trình
+## 1. Retry and compensation in process DSLs
 
-Một ngôn ngữ miền chuyên biệt (Domain-Specific Language — DSL) cho quy trình thường mô tả các bước công việc, điều kiện chuyển trạng thái, lời gọi dịch vụ, thao tác dữ liệu và quan hệ phụ thuộc giữa các bước. Khi quy trình chạy qua nhiều hệ thống, một bước có thể thất bại do mạng gián đoạn, dịch vụ quá tải, timeout, dữ liệu không hợp lệ hoặc lỗi nghiệp vụ. Một số lỗi chỉ tồn tại tạm thời và có thể thành công nếu thử lại; một số thao tác đã hoàn tất nhưng quy trình về sau thất bại, khiến hệ thống cần thực hiện hành động bù trừ.
+A Domain-Specific Language (DSL) for processes typically describes workflow steps, state transition conditions, service calls, data operations, and step dependencies. When a process runs across multiple systems, a step can fail due to network disruption, service overload, timeouts, invalid data, or business errors. Some errors are only temporary and may succeed on retry; other operations have already completed when the process later fails, requiring the system to perform compensating actions.
 
-**Retry (thử lại)** là cơ chế thực hiện lại một thao tác hoặc bước quy trình sau khi thất bại, theo chính sách được định nghĩa. Retry hữu ích với lỗi tạm thời như kết nối bị reset, rate limit hoặc dịch vụ chưa sẵn sàng. Nó cần giới hạn số lần, thời gian chờ và tổng thời gian để tránh tạo tải lớn hơn hoặc lặp vô hạn.
+**Retry** is a mechanism for re-executing an operation or process step after failure according to a defined policy. Retry is useful for transient errors such as connection resets, rate limits, or service unavailability. It requires limits on attempt count, wait intervals, and total duration to avoid amplifying load or looping forever.
 
-**Compensation (bù trừ)** là hành động nghiệp vụ được thực hiện để đưa hệ thống về một trạng thái chấp nhận được sau khi một phần quy trình đã tạo ra thay đổi mà không thể rollback nguyên tử. Bù trừ thường áp dụng cho quy trình phân tán gồm nhiều dịch vụ hoặc tài nguyên độc lập.
+**Compensation** is a business action executed to bring the system to an acceptable state after part of a process has produced changes that cannot be atomically rolled back. Compensation typically applies to distributed processes spanning multiple independent services or resources.
 
-Ví dụ quy trình đặt chuyến đi:
+Travel booking process example:
 
 ~~~text
 reserve_flight
@@ -23,97 +23,97 @@ charge_payment
 send_confirmation
 ~~~
 
-Nếu reserve_hotel gặp lỗi mạng tạm thời, quy trình có thể retry. Nếu reserve_hotel thành công nhưng charge_payment thất bại vĩnh viễn, hệ thống có thể hủy phòng khách sạn và giải phóng chỗ máy bay. Các thao tác hủy đó là compensation.
+If `reserve_hotel` encounters a temporary network error, the process can retry. If `reserve_hotel` succeeds but `charge_payment` permanently fails, the system can cancel the hotel reservation and release the flight seat. Those cancellation operations are compensations.
 
-Retry và compensation giải quyết hai tình huống khác nhau:
+Retry and compensation solve two different problems:
 
-- Retry cố gắng hoàn thành bước hiện tại sau một lỗi có thể phục hồi.
-- Compensation xử lý hậu quả của những bước đã thành công khi toàn bộ quy trình không thể tiếp tục theo kế hoạch.
+- Retry attempts to complete the current step after a recoverable error.
+- Compensation handles the consequences of earlier succeeded steps when the overall process cannot proceed as planned.
 
-Một DSL quy trình cần biểu diễn được cả hai cơ chế cùng với timeout, trạng thái, idempotency, giới hạn tài nguyên, audit và xử lý lỗi. Nếu chỉ có cú pháp retry hoặc compensate mà không định nghĩa semantics, hệ thống có thể thực hiện thao tác trùng lặp hoặc bù trừ sai thứ tự.
+A process DSL needs to express both mechanisms alongside timeouts, states, idempotency, resource limits, auditing, and error handling. Having only `retry` or `compensate` syntax without defining semantics can cause duplicate operations or out-of-order compensation.
 
-## 2. Phân loại lỗi trước khi retry
+## 2. Classifying errors before retrying
 
-Không phải mọi lỗi đều nên được retry. Quyết định retry phải dựa trên loại lỗi và khả năng thao tác có thể thành công ở lần tiếp theo.
+Not every error should be retried. The decision to retry must be based on the error category and the likelihood that the operation will succeed on the next attempt.
 
-### 2.1. Lỗi tạm thời
+### 2.1. Transient errors
 
-Lỗi tạm thời (transient error) có thể biến mất sau một khoảng thời gian:
+Transient errors may disappear after a period of time:
 
-- Connection reset hoặc lỗi DNS tạm thời.
-- HTTP 429 do rate limit.
-- HTTP 503 do dịch vụ đang quá tải hoặc bảo trì.
-- Database deadlock hoặc transaction serialization conflict.
-- Resource tạm thời chưa sẵn sàng.
-- Lỗi leader election hoặc failover trong hệ thống phân tán.
+- Connection resets or temporary DNS errors.
+- HTTP 429 due to rate limiting.
+- HTTP 503 due to service overload or maintenance.
+- Database deadlocks or transaction serialization conflicts.
+- Temporarily unavailable resources.
+- Leader election or failover errors in distributed systems.
 
-Những lỗi này thường có thể retry với backoff và jitter, nhưng cần tuân theo tín hiệu từ hệ thống đích.
+These errors can usually be retried with backoff and jitter, while respecting signals from the target system.
 
-### 2.2. Lỗi vĩnh viễn
+### 2.2. Permanent errors
 
-Lỗi vĩnh viễn (permanent error) thường không được khắc phục bằng cách lặp lại cùng một request:
+Permanent errors will generally not be fixed by repeating the same request:
 
-- Dữ liệu đầu vào sai schema.
-- Thiếu trường bắt buộc.
-- Tài khoản không tồn tại.
-- Người gọi không có quyền.
-- Thao tác không được hỗ trợ.
-- Trạng thái nghiệp vụ không cho phép chuyển tiếp.
-- Resource ID không hợp lệ.
+- Input data violating schema.
+- Missing required fields.
+- Account does not exist.
+- Caller lacks permission.
+- Unsupported operation.
+- Business state does not permit the transition.
+- Invalid resource ID.
 
-Retry các lỗi này chỉ tiêu tốn tài nguyên và có thể làm tăng tải. Quy trình nên chuyển sang nhánh xử lý lỗi hoặc yêu cầu sửa dữ liệu.
+Retrying these errors wastes resources and can increase load. The process should transition to an error-handling branch or require data correction.
 
-### 2.3. Lỗi không xác định
+### 2.3. Unknown outcome errors
 
-Một số lỗi khiến caller không biết thao tác đã thành công hay chưa. Ví dụ client gửi lệnh tạo đơn hàng, server ghi thành công nhưng phản hồi bị mất. Caller thấy timeout nhưng server có thể đã hoàn tất thao tác.
+Some errors leave the caller unsure whether the operation succeeded. For instance, the client sends an order creation command, the server writes it successfully, but the response is lost. The caller sees a timeout even though the server completed the operation.
 
-Đây là tình huống nguy hiểm vì retry có thể tạo đơn hàng thứ hai. Cần idempotency key, truy vấn trạng thái hoặc deduplication để xác định kết quả.
+This is dangerous because retrying could create a second order. Idempotency keys, status lookups, or deduplication are required to determine the outcome.
 
-### 2.4. Phân loại theo mã lỗi
+### 2.4. Classification by error code
 
-Một DSL có thể cho phép khai báo nhóm lỗi:
+A DSL can allow declaring error categories:
 
 ~~~text
 retry when error.kind in [NETWORK, RATE_LIMIT, TEMPORARY_UNAVAILABLE]
 fail when error.kind in [VALIDATION, PERMISSION, NOT_FOUND]
 ~~~
 
-Đây là cú pháp minh họa. Trong thực tế, nên dùng error type hoặc mã lỗi có cấu trúc thay vì so khớp chuỗi message vì message có thể thay đổi hoặc được dịch.
+This is illustrative syntax. In practice, use structured error types or error codes rather than matching message strings, as messages can change or be localized.
 
 ### 2.5. Error taxonomy
 
-Một taxonomy ổn định có thể phân biệt:
+A stable taxonomy can distinguish:
 
-| Nhóm lỗi | Ví dụ | Hành vi thường dùng |
+| Error category | Example | Common behavior |
 |---|---|---|
-| Transient | Network reset, 503 | Retry có giới hạn |
-| Throttling | 429, quota exceeded | Tôn trọng Retry-After, backoff |
-| Conflict | Optimistic lock conflict | Retry transaction nếu an toàn |
-| Validation | Sai dữ liệu | Không retry; trả lỗi |
-| Authorization | Access denied | Không retry trừ khi quyền được cập nhật có chủ đích |
-| Not found | Resource không tồn tại | Thường không retry; có thể retry nếu eventual consistency được kỳ vọng |
-| Unknown outcome | Timeout sau khi gửi request | Tra cứu trạng thái hoặc retry idempotent |
-| Business rejection | Hạn mức không đủ | Đi theo nhánh nghiệp vụ |
+| Transient | Network reset, 503 | Bounded retry |
+| Throttling | 429, quota exceeded | Respect `Retry-After`, backoff |
+| Conflict | Optimistic lock conflict | Retry transaction if safe |
+| Validation | Invalid data | Do not retry; return error |
+| Authorization | Access denied | Do not retry unless permissions are intentionally updated |
+| Not found | Resource does not exist | Usually no retry; may retry if eventual consistency is expected |
+| Unknown outcome | Timeout after sending request | Look up status or idempotent retry |
+| Business rejection | Insufficient limit | Follow business branch |
 
-Một lỗi not found có thể tạm thời trong hệ thống eventual consistency, vì vậy classification cần dựa trên hợp đồng dịch vụ và ngữ cảnh, không chỉ tên exception.
+A "not found" error can be transient in an eventual consistency system, so classification must rely on service contracts and context rather than exception names alone.
 
 ## 3. Retry policy
 
-Retry policy xác định khi nào thử lại, thử bao nhiêu lần, chờ bao lâu và khi nào dừng.
+A retry policy specifies when to retry, how many times, how long to wait, and when to stop.
 
-### 3.1. Các tham số cơ bản
+### 3.1. Basic parameters
 
-- **maxAttempts:** tổng số lần thực hiện, thường tính cả lần đầu.
-- **initialDelay:** thời gian chờ trước lần retry đầu tiên.
-- **multiplier:** hệ số tăng thời gian chờ.
-- **maxDelay:** giới hạn thời gian chờ mỗi lần.
-- **jitter:** biến thiên ngẫu nhiên để tránh nhiều client retry cùng lúc.
-- **retryOn:** nhóm lỗi được phép retry.
-- **retryBudget:** giới hạn tổng thời gian hoặc số lần retry.
-- **timeout:** giới hạn thời gian cho mỗi lần thực hiện.
-- **deadline:** thời điểm muộn nhất toàn bộ bước hoặc workflow được phép tiếp tục.
+- **maxAttempts:** total number of executions, usually including the first attempt.
+- **initialDelay:** wait duration before the first retry.
+- **multiplier:** factor by which wait duration increases.
+- **maxDelay:** cap on wait duration per retry.
+- **jitter:** random variation to keep multiple clients from retrying together.
+- **retryOn:** error categories eligible for retry.
+- **retryBudget:** limit on total time or retry count.
+- **timeout:** time limit for each execution attempt.
+- **deadline:** latest point in time the overall step or workflow may continue.
 
-### 3.2. Ví dụ policy
+### 3.2. Example policy
 
 ~~~text
 retry_policy "network-retry" {
@@ -126,33 +126,33 @@ retry_policy "network-retry" {
 }
 ~~~
 
-Nếu max_attempts = 5 được định nghĩa là tổng số lần thực hiện, sẽ có một lần đầu và tối đa bốn lần retry. DSL phải ghi rõ quy ước này vì một số thư viện lại hiểu max retries là số lần thử thêm sau lần đầu.
+If `max_attempts = 5` is defined as total executions, there will be one initial attempt and at most four retries. The DSL must document this convention because some libraries treat "max retries" as extra attempts after the first.
 
-### 3.3. Retry không giới hạn
+### 3.3. Unbounded retries
 
-Retry vô hạn có thể giữ worker, connection và state trong thời gian không xác định. Trong workflow dài hạn, có thể có wait state bền vững thay vì giữ thread, nhưng vẫn cần deadline, cancellation hoặc cơ chế vận hành để quyết định khi nào kết thúc.
+Infinite retries can hold workers, connections, and state indefinitely. In long-running workflows, durable wait states can avoid holding threads, yet deadlines, cancellation, or operational mechanisms are still needed to decide when to stop.
 
-### 3.4. Retry theo từng bước
+### 3.4. Per-step retry
 
-Mỗi task có thể có policy riêng. Một bước đọc dữ liệu có thể retry nhiều lần với thời gian ngắn; một bước thanh toán cần ít lần hơn và yêu cầu idempotency chặt chẽ.
+Each task can have its own policy. A data-read step can retry many times with short delays; a payment step needs fewer attempts and strict idempotency.
 
-### 3.5. Kế thừa policy
+### 3.5. Policy inheritance
 
-Workflow có thể định nghĩa policy mặc định và override ở task. Quy tắc ưu tiên phải rõ:
+A workflow can define a default policy and override it at the task level. Precedence rules must be clear:
 
-1. Policy riêng của task.
-2. Policy của nhóm hoặc scope.
-3. Policy mặc định của workflow.
+1. Task-specific policy.
+2. Group or scope policy.
+3. Workflow default policy.
 
-Không nên âm thầm hợp nhất hai policy nếu kết quả không thể dự đoán. Compiler có thể cảnh báo khi override làm nới lỏng giới hạn bảo mật hoặc ngân sách.
+Do not silently merge two policies if the outcome is unpredictable. The compiler can warn when an override relaxes security or budget limits.
 
-## 4. Backoff và jitter
+## 4. Backoff and jitter
 
-Nếu nhiều client retry ngay lập tức sau khi một dịch vụ gặp sự cố, chúng có thể tạo ra một đợt tải mới đúng lúc dịch vụ đang yếu. Backoff và jitter giúp phân tán các lần retry.
+If many clients retry immediately after a service outage, they can trigger a new traffic spike right when the service is vulnerable. Backoff and jitter spread retry attempts out over time.
 
 ### 4.1. Fixed delay
 
-Mỗi lần retry chờ cùng một khoảng:
+Each retry waits the same interval:
 
 ~~~text
 attempt 1 -> fail
@@ -162,43 +162,43 @@ wait 1s
 attempt 3
 ~~~
 
-Fixed delay dễ hiểu nhưng có thể khiến nhiều client đồng bộ retry cùng thời điểm.
+Fixed delay is simple to understand, yet can cause multiple clients to synchronize retries at the same time.
 
 ### 4.2. Exponential backoff
 
-Thời gian chờ tăng theo cấp số nhân:
+Wait times grow exponentially:
 
 \[
 delay_n = \min(maxDelay,\ initialDelay \times multiplier^{n-1})
 \]
 
-Ví dụ initialDelay 200 ms và multiplier 2 tạo chuỗi 200 ms, 400 ms, 800 ms, 1.600 ms trước khi áp dụng maxDelay.
+For example, `initialDelay` 200 ms and `multiplier` 2 produce the sequence 200 ms, 400 ms, 800 ms, 1,600 ms before `maxDelay` caps it.
 
 ### 4.3. Jitter
 
-Jitter thêm biến thiên vào thời gian chờ. Một dạng full jitter chọn ngẫu nhiên trong khoảng từ 0 đến giới hạn backoff:
+Jitter adds randomness to wait times. Full jitter picks randomly between 0 and the backoff cap:
 
 \[
 delay_n = random(0,\ exponentialCap_n)
 \]
 
-Một dạng khác nhân thời gian chờ với hệ số ngẫu nhiên quanh 1. Cần định nghĩa rõ thuật toán và seed nếu muốn tái lập simulation.
+Another variant multiplies wait time by a random factor around 1. Clearly define the algorithm and seed if simulations need to be reproducible.
 
 ### 4.4. Retry-After
 
-Một số dịch vụ trả header hoặc metadata Retry-After. Client nên tôn trọng thời gian đó theo hợp đồng dịch vụ, đồng thời áp dụng deadline và giới hạn nội bộ. Không nên retry sớm hơn thời điểm server yêu cầu chỉ vì policy cục bộ có delay nhỏ hơn.
+Some services return a `Retry-After` header or metadata. Clients should honor that duration per the service contract while also enforcing internal deadlines and caps. Do not retry sooner than the server requests just because a local policy has a shorter delay.
 
-### 4.5. Backoff không thay thế rate limiting
+### 4.5. Backoff does not replace rate limiting
 
-Backoff điều chỉnh thời gian giữa các lần thử của một request. Rate limiter kiểm soát tổng tốc độ request. Một hệ thống tải cao thường cần cả hai.
+Backoff paces attempts for a single request. A rate limiter controls overall request rate. High-load systems often need both.
 
-## 5. Timeout, deadline và retry budget
+## 5. Timeout, deadline, and retry budget
 
-Retry policy không thể chỉ dựa vào số lần. Một thao tác có thể mất lâu hơn dự kiến hoặc nhiều lần retry cộng lại vượt thời hạn nghiệp vụ.
+A retry policy cannot rely solely on attempt counts. An operation may take longer than expected, or combined retries may exceed the business deadline.
 
 ### 5.1. Per-attempt timeout
 
-Per-attempt timeout giới hạn thời gian cho một lần gọi:
+Per-attempt timeout limits the duration of a single call:
 
 ~~~text
 task "fetch-profile" {
@@ -209,7 +209,7 @@ task "fetch-profile" {
 
 ### 5.2. Overall deadline
 
-Deadline giới hạn toàn bộ quá trình, bao gồm thời gian thực hiện và thời gian chờ:
+A deadline caps the entire process, including execution time and wait time:
 
 ~~~text
 task "fetch-profile" {
@@ -218,35 +218,35 @@ task "fetch-profile" {
 }
 ~~~
 
-Nếu tổng delay và thời gian chạy đã tiêu hết deadline, không nên bắt đầu một attempt mới.
+If total delays and execution time have exhausted the deadline, do not start a new attempt.
 
 ### 5.3. Retry budget
 
-Retry budget giới hạn phần tài nguyên hoặc thời gian dành cho retry. Ví dụ, trong một khoảng thời gian, tổng số retry không được vượt một tỷ lệ nhất định so với request gốc. Budget giúp ngăn retry amplification khi toàn hệ thống đang suy giảm.
+A retry budget caps the share of resources or time spent on retries. For example, within a window, total retries may not exceed a fixed ratio relative to original requests. Budgets prevent retry amplification during system-wide degradation.
 
 ### 5.4. Timeout ambiguity
 
-Timeout không chứng minh thao tác phía server thất bại. Nếu request có thể đã được xử lý, caller phải coi kết quả là unknown cho đến khi tra cứu hoặc dùng idempotency protocol.
+A timeout does not prove the operation failed on the server. If the request could have been processed, the caller must treat the outcome as unknown until verified via lookup or an idempotency protocol.
 
 ### 5.5. Deadline propagation
 
-Workflow cha nên truyền deadline còn lại xuống task con. Nếu mỗi service tự đặt timeout độc lập mà không biết deadline của caller, tổng thời gian có thể vượt kỳ vọng.
+Parent workflows should propagate remaining deadlines to child tasks. If every service sets an independent timeout unaware of the caller's deadline, total elapsed time can exceed expectations.
 
 ### 5.6. Cancellation
 
-Khi workflow bị hủy, scheduler cần ngăn attempt mới, truyền cancellation tới task đang chạy và xử lý các bước đã hoàn tất theo chính sách. Cancellation của caller không tự động hoàn tác side effect đã xảy ra.
+When a workflow is canceled, the scheduler must prevent new attempts, propagate cancellation to running tasks, and handle already completed steps per policy. Caller cancellation does not automatically undo side effects that already occurred.
 
-## 6. Idempotency và an toàn khi retry
+## 6. Idempotency and retry safety
 
-Idempotency là tính chất mà việc thực hiện cùng một thao tác nhiều lần với cùng định danh yêu cầu tạo ra hiệu ứng nghiệp vụ tương đương một lần thực hiện.
+Idempotency is the property where executing the same operation multiple times with the same request identifier produces a business effect equivalent to executing it once.
 
-### 6.1. Vì sao cần idempotency
+### 6.1. Why idempotency is needed
 
-Giả sử task tạo thanh toán gửi request đến payment service. Server đã tạo payment nhưng response bị mất. Workflow retry. Nếu server không nhận diện request trùng, khách hàng có thể bị tính tiền hai lần.
+Suppose a payment task sends a request to the payment service. The server creates the payment, but the response is lost. The workflow retries. If the server does not recognize the duplicate request, the customer could be charged twice.
 
 ### 6.2. Idempotency key
 
-Mỗi thao tác logic có thể gắn một key ổn định:
+Each logical operation can carry a stable key:
 
 ~~~text
 charge_payment {
@@ -256,67 +256,67 @@ charge_payment {
 }
 ~~~
 
-Key phải giữ nguyên giữa các attempt của cùng thao tác logic. Nếu tạo key mới ở mỗi lần retry, server sẽ xem đó là các thao tác khác nhau.
+The key must remain unchanged across attempts of the same logical operation. Generating a new key on every retry causes the server to treat them as distinct operations.
 
 ### 6.3. Server-side deduplication
 
-Service nhận request lưu idempotency key cùng kết quả hoặc trạng thái xử lý. Khi nhận key đã tồn tại, service trả kết quả trước đó hoặc trạng thái đang xử lý theo hợp đồng.
+The receiving service persists the idempotency key alongside the result or processing status. When an existing key arrives, the service returns the prior result or current in-progress status per contract.
 
-### 6.4. Key scope và retention
+### 6.4. Key scope and retention
 
-Key cần có scope đủ rõ, chẳng hạn tenant, operation và workflow run. Thời gian lưu dedup record phải dài hơn cửa sổ retry và replay có thể xảy ra.
+Keys need a clear scope, such as tenant, operation, and workflow run. Retention of deduplication records must exceed the possible retry and replay window.
 
-### 6.5. Idempotent PUT và non-idempotent POST
+### 6.5. Idempotent PUT vs. non-idempotent POST
 
-Một số HTTP method có semantics idempotent theo chuẩn, nhưng API ứng dụng vẫn phải định nghĩa hành vi cụ thể. Không nên suy luận rằng mọi POST đều không thể retry hoặc mọi PUT đều an toàn nếu implementation có side effect phụ.
+Some HTTP methods have idempotent semantics by specification, yet application APIs must still define concrete behavior. Never assume every POST is unretryable or every PUT is safe if an implementation has secondary side effects.
 
 ### 6.6. Read-after-timeout
 
-Nếu service hỗ trợ truy vấn theo operation ID, workflow có thể kiểm tra trạng thái trước khi gửi lại:
+If a service supports querying by operation ID, the workflow can check status before resending:
 
-1. Gửi yêu cầu với operation ID.
-2. Nếu timeout, query trạng thái operation.
-3. Nếu đã thành công, tiếp tục.
-4. Nếu chắc chắn chưa được thực hiện, retry.
-5. Nếu vẫn đang xử lý, chờ hoặc query lại theo backoff.
+1. Send request with an operation ID.
+2. On timeout, query operation status.
+3. If already succeeded, continue.
+4. If certainly not executed, retry.
+5. If still processing, wait or re-query with backoff.
 
-## 7. Retry amplification và retry storm
+## 7. Retry amplification and retry storms
 
-Retry có thể làm sự cố nghiêm trọng hơn nếu nhiều tầng cùng retry.
+Retries can worsen an outage if multiple layers retry simultaneously.
 
 ### 7.1. Nested retries
 
-Giả sử client retry 3 lần, service gateway retry 3 lần và database driver retry 3 lần. Một thao tác logic có thể tạo tới 27 lần gọi xuống tầng cuối, tùy cách đếm và cách các tầng phối hợp.
+Suppose the client retries 3 times, the service gateway retries 3 times, and the database driver retries 3 times. One logical operation can generate up to 27 calls at the bottom layer, depending on counting and layer coordination.
 
 ### 7.2. Retry storm
 
-Khi một dịch vụ phục hồi, hàng nghìn client có thể cùng retry. Đợt tải đồng loạt này có thể khiến dịch vụ lại quá tải.
+When a service recovers, thousands of clients may retry at once. That synchronized wave can overload the service again.
 
-### 7.3. Một tầng chịu trách nhiệm retry
+### 7.3. Single layer responsible for retries
 
-Nên xác định tầng nào sở hữu retry policy cho một thao tác. Các tầng dưới có thể retry lỗi nội bộ rất hẹp, nhưng phải phối hợp budget và không nhân bội số lần gọi một cách khó đoán.
+Designate which layer owns the retry policy for an operation. Lower layers may perform very narrow internal error retries, yet must coordinate budgets and avoid unpredictable call multiplication.
 
 ### 7.4. Circuit breaker
 
-Circuit breaker tạm ngừng gửi request đến dependency đang có tỷ lệ lỗi cao:
+A circuit breaker temporarily stops sending requests to a dependency experiencing high error rates:
 
-- Closed: request được phép đi qua.
-- Open: request bị chặn nhanh trong một khoảng thời gian.
-- Half-open: cho phép một số probe để kiểm tra phục hồi.
+- Closed: requests are allowed through.
+- Open: requests fail fast for a period of time.
+- Half-open: allows a limited number of probes to test recovery.
 
-Circuit breaker và retry bổ sung cho nhau. Retry xử lý lỗi tạm thời ở từng request; circuit breaker ngăn hệ thống tiếp tục gây tải lên dependency đang hỏng.
+Circuit breakers and retries complement each other. Retries handle transient per-request errors; circuit breakers stop the system from loading a failing dependency.
 
 ### 7.5. Bulkhead
 
-Bulkhead giới hạn tài nguyên dành cho từng dependency hoặc nhóm task. Khi một dependency chậm, nó không được phép chiếm hết worker hoặc connection của toàn workflow.
+Bulkheads isolate resources allocated to each dependency or task group. When one dependency slows down, it cannot exhaust all workers or connections of the entire workflow.
 
 ### 7.6. Load shedding
 
-Khi hệ thống quá tải, có thể từ chối sớm một số request thay vì nhận mọi request rồi retry kéo dài. DSL quy trình có thể mô tả nhánh fallback hoặc trạng thái deferred.
+When overloaded, systems can reject some requests early rather than accepting everything and retrying endlessly. A process DSL can describe fallback branches or deferred states.
 
-## 8. Retry trong DSL quy trình
+## 8. Retries in process DSLs
 
-Một DSL quy trình có thể gắn retry policy vào task hoặc activity.
+A process DSL can attach retry policies to tasks or activities.
 
 ### 8.1. Retry block
 
@@ -337,7 +337,7 @@ task "load-customer" {
 }
 ~~~
 
-### 8.2. Retry riêng theo lỗi
+### 8.2. Per-error retry rules
 
 ~~~text
 retry_policy {
@@ -354,7 +354,7 @@ retry_policy {
 }
 ~~~
 
-### 8.3. Retry và nhánh lỗi
+### 8.3. Retry and error branches
 
 ~~~text
 task "reserve-inventory" {
@@ -366,59 +366,59 @@ task "reserve-inventory" {
 }
 ~~~
 
-Khi hết retry, workflow cần chuyển sang trạng thái lỗi, fallback, compensation hoặc chờ can thiệp. Không nên để task biến mất khỏi trạng thái đang chạy.
+When retries are exhausted, the workflow must transition to an error state, fallback, compensation, or wait for intervention. Never let a task vanish from its active state.
 
 ### 8.4. Retry condition
 
-Điều kiện retry có thể dựa trên error type, status code, attempt number hoặc metadata có cấu trúc. Không nên viết expression phụ thuộc vào chuỗi message tùy ý.
+Retry conditions can inspect error type, status code, attempt number, or structured metadata. Do not write expressions relying on arbitrary message strings.
 
-### 8.5. Retry callback
+### 8.5. Retry callbacks
 
-Một số hệ thống cần callback trước hoặc sau attempt để ghi metric hoặc cập nhật trace. Callback không nên tạo side effect nghiệp vụ lặp lại ngoài ý muốn.
+Some systems need callbacks before or after attempts to record metrics or update traces. Callbacks should not create unintended repeating business side effects.
 
-### 8.6. Retry ở cấp workflow
+### 8.6. Workflow-level retry
 
-Retry cả workflow có thể chạy lại những task đã thành công. Nếu workflow chứa side effect, cần checkpoint và idempotency để tránh thực hiện lại thao tác không cần thiết.
+Retrying an entire workflow can re-run tasks that already succeeded. If a workflow contains side effects, checkpoints and idempotency are required to avoid re-executing unnecessary operations.
 
-## 9. Compensation: khái niệm và mục đích
+## 9. Compensation: concept and purpose
 
-Trong quy trình phân tán, không phải mọi bước đều nằm trong một transaction database duy nhất. Một bước có thể tạo booking ở dịch vụ A, bước tiếp theo tạo invoice ở dịch vụ B và bước khác gửi yêu cầu thanh toán ở dịch vụ C. Nếu bước cuối thất bại, không thể dùng một lệnh rollback cục bộ để đảo ngược tất cả hệ thống.
+In distributed processes, not every step runs inside a single database transaction. One step may create a booking in service A, the next an invoice in service B, and another a payment request in service C. If the last step fails, a local rollback command cannot undo all systems.
 
-**Compensation** là một hành động nghiệp vụ mới nhằm giảm hoặc đảo ngược tác động của bước trước đó.
+**Compensation** is a new business action aimed at mitigating or reversing the effect of an earlier step.
 
-Ví dụ:
+Examples:
 
-| Bước đã thực hiện | Compensation có thể có |
+| Executed step | Possible compensation |
 |---|---|
-| Giữ chỗ chuyến bay | Hủy giữ chỗ |
-| Đặt phòng khách sạn | Hủy đặt phòng |
-| Trừ tiền | Hoàn tiền |
-| Tạo đơn hàng | Hủy đơn hoặc đánh dấu cancelled |
-| Cấp quyền tạm thời | Thu hồi quyền |
-| Tạo tài nguyên cloud | Xóa hoặc đánh dấu cần dọn |
+| Reserve flight seat | Cancel reservation |
+| Book hotel room | Cancel booking |
+| Charge money | Refund |
+| Create order | Cancel order or mark cancelled |
+| Grant temporary access | Revoke access |
+| Provision cloud resource | Delete or mark for cleanup |
 
-Compensation không phải lúc nào cũng khôi phục chính xác trạng thái ban đầu. Ví dụ hoàn tiền có thể phát sinh phí, hủy vé có thể mất phí hoặc một email đã gửi không thể thu hồi khỏi hộp thư người nhận.
+Compensation does not always restore the exact original state. For instance, refunds may incur fees, ticket cancellations may carry penalties, and a sent email cannot be recalled from a recipient's inbox.
 
 ### 9.1. Business compensation
 
-Compensation phản ánh quy tắc nghiệp vụ. Hành động có thể là hủy, hoàn tiền, phát hành credit, thông báo hoặc chuyển sang xử lý thủ công.
+Compensation reflects business rules. Actions can be cancellation, refund, credit issuance, notification, or escalation to manual processing.
 
 ### 9.2. Technical rollback
 
-Rollback thường khôi phục trạng thái trong một transaction hoặc hệ thống có cơ chế undo. Compensation thường là một thao tác mới, có thể thất bại và cần retry riêng.
+Rollback usually restores state inside a transaction or system with an undo mechanism. Compensation is typically a new operation that can itself fail and require separate retries.
 
-### 9.3. Forward recovery và backward recovery
+### 9.3. Forward recovery and backward recovery
 
-- **Forward recovery:** tiếp tục đưa quy trình đến trạng thái thành công bằng cách retry hoặc dùng phương án thay thế.
-- **Backward recovery:** thực hiện compensation để đưa nghiệp vụ về trạng thái chấp nhận được sau khi không thể tiếp tục.
+- **Forward recovery:** continue driving the process to success via retries or alternative paths.
+- **Backward recovery:** execute compensation to return the business to an acceptable state when continuing is impossible.
 
-Một workflow có thể kết hợp cả hai. Ví dụ retry một payment request khi lỗi mạng, nhưng nếu payment bị từ chối vĩnh viễn thì hủy các reservation đã tạo.
+A workflow can combine both. For example, retry a payment request on network errors, but if payment is permanently declined, cancel prior reservations.
 
 ## 10. Saga pattern
 
-Saga là mẫu thiết kế cho transaction phân tán, trong đó một quy trình dài được chia thành các local transaction. Mỗi local transaction có thể có một compensation tương ứng.
+A saga is a design pattern for distributed transactions in which a long-running process is split into local transactions. Each local transaction can have a corresponding compensation.
 
-Ví dụ:
+Example:
 
 ~~~text
 T1: Reserve Flight
@@ -432,42 +432,42 @@ T3: Charge Payment
        v
 T4: Confirm Trip
 
-Nếu T3 thất bại:
+If T3 fails:
 C2: Cancel Hotel
        |
        v
 C1: Cancel Flight
 ~~~
 
-Trong ví dụ, compensation thường chạy theo thứ tự ngược của các bước đã hoàn thành để tháo gỡ các phụ thuộc. Tuy nhiên, thứ tự thực tế phải dựa trên semantics nghiệp vụ, không phải mọi compensation đều bắt buộc đảo ngược đơn giản.
+In this example, compensation runs in reverse order of completed steps to unwind dependencies. However, actual ordering must follow business semantics; not every compensation requires simple reversal.
 
 ### 10.1. Local transaction
 
-Mỗi bước saga thực hiện trong ranh giới transaction của dịch vụ sở hữu dữ liệu. Ví dụ inventory service tự tạo reservation và ghi trạng thái của nó.
+Each saga step executes within the transaction boundary of the service owning the data. For instance, the inventory service creates its reservation and records its state.
 
 ### 10.2. Compensation
 
-Mỗi bước có thể khai báo compensation. Compensation cần đủ thông tin để xác định đối tượng đã tạo, ví dụ reservation ID hoặc payment ID.
+Each step can declare a compensation. The compensation needs enough data to identify the created object, such as `reservationId` or `paymentId`.
 
 ### 10.3. Saga state
 
-Orchestrator lưu trạng thái các bước, kết quả, correlation ID và compensation cần chạy. State phải bền vững nếu workflow có thể kéo dài qua restart.
+The orchestrator persists step states, results, correlation IDs, and pending compensations. State must be durable if workflows can span restarts.
 
-### 10.4. Không có atomic commit toàn cục
+### 10.4. No global atomic commit
 
-Saga không làm cho nhiều service trở thành một transaction ACID duy nhất. Trong khoảng thời gian saga chạy, các trạng thái trung gian có thể được nhìn thấy. Hệ thống cần chấp nhận hoặc che giấu trạng thái trung gian theo yêu cầu nghiệp vụ.
+A saga does not turn multiple services into a single ACID transaction. While a saga runs, intermediate states can be observed. The system must tolerate or hide intermediate states according to business needs.
 
 ### 10.5. Eventual consistency
 
-Sau khi saga hoàn tất hoặc bù trừ, các dịch vụ có thể hội tụ về trạng thái nhất quán cuối cùng. Trong lúc xử lý, một số read model có thể phản ánh trạng thái trung gian.
+After a saga completes or compensates, services converge toward eventual consistency. While processing, some read models may reflect intermediate states.
 
-## 11. Orchestration và choreography
+## 11. Orchestration and choreography
 
-Saga có thể được điều phối theo hai cách chính.
+Sagas can be coordinated in two primary ways.
 
 ### 11.1. Orchestration
 
-Một orchestrator trung tâm quyết định bước tiếp theo, ghi state và gọi các participant:
+A central orchestrator decides the next step, records state, and invokes participants:
 
 ~~~text
              Orchestrator
@@ -476,22 +476,22 @@ Một orchestrator trung tâm quyết định bước tiếp theo, ghi state và
          Flight Hotel Payment
 ~~~
 
-Ưu điểm:
+Pros:
 
-- Luồng quy trình được thể hiện tập trung.
-- Dễ quan sát trạng thái tổng thể.
-- Có nơi quản lý timeout, retry và compensation.
-- Phù hợp với DSL quy trình khai báo.
+- Process flow is expressed centrally.
+- Overall state is easy to observe.
+- Centralized handling of timeouts, retries, and compensation.
+- Fits declarative process DSLs well.
 
-Nhược điểm:
+Cons:
 
-- Orchestrator trở thành thành phần quan trọng cần bảo đảm availability.
-- Logic điều phối có thể phình lớn.
-- Cần quản lý version của workflow đang chạy.
+- The orchestrator becomes critical infrastructure requiring high availability.
+- Coordination logic can grow complex.
+- Versioning of running workflows must be managed.
 
 ### 11.2. Choreography
 
-Các dịch vụ phát và nhận event, mỗi dịch vụ tự quyết định hành động tiếp theo:
+Services emit and consume events, each deciding its next action:
 
 ~~~text
 OrderCreated
@@ -506,29 +506,29 @@ PaymentRequested
 PaymentCompleted
 ~~~
 
-Ưu điểm:
+Pros:
 
-- Các dịch vụ ít phụ thuộc trực tiếp vào một orchestrator.
-- Có thể mở rộng theo event.
-- Phù hợp hệ thống hướng sự kiện.
+- Services have low direct coupling to an orchestrator.
+- Scales naturally with events.
+- Fits event-driven architectures.
 
-Nhược điểm:
+Cons:
 
-- Khó nhìn toàn bộ luồng khi có nhiều event và subscriber.
-- Khó theo dõi retry, duplicate và compensation xuyên dịch vụ.
-- Cần correlation và event contract rất rõ.
+- Hard to visualize the overall flow when there are many events and subscribers.
+- Hard to track retries, duplicates, and cross-service compensation.
+- Requires very clear correlation and event contracts.
 
 ### 11.3. Hybrid
 
-Một số hệ thống dùng orchestrator cho các quyết định quan trọng và event choreography cho thông báo hoặc cập nhật read model.
+Some systems use an orchestrator for key decisions and event choreography for notifications or read-model updates.
 
-### 11.4. Chọn mô hình
+### 11.4. Choosing a model
 
-Nếu quy trình có nhiều nhánh, timeout và compensation phức tạp, orchestration thường giúp biểu diễn semantics rõ hơn. Nếu các dịch vụ độc lập phản ứng với event và không cần một luồng điều khiển tập trung, choreography có thể phù hợp.
+If a process has complex branching, timeouts, and compensation, orchestration usually expresses semantics more clearly. If independent services react to events without needing centralized control flow, choreography can be suitable.
 
-## 12. Định nghĩa compensation trong DSL
+## 12. Defining compensation in a DSL
 
-DSL có thể khai báo hành động bù trừ ngay cạnh task tạo side effect.
+A DSL can declare compensating actions right next to tasks that create side effects.
 
 ### 12.1. Compensation block
 
@@ -542,15 +542,15 @@ task "reserve-hotel" {
 }
 ~~~
 
-### 12.2. Lưu kết quả cần cho compensation
+### 12.2. Persisting results needed for compensation
 
-Compensation thường cần ID hoặc token trả về từ thao tác gốc. Workflow engine phải lưu kết quả đủ bền vững để có thể chạy compensation sau restart.
+Compensation often needs an ID or token returned from the original operation. The workflow engine must persist results durably so compensation can execute after restarts.
 
-### 12.3. Compensation theo trạng thái
+### 12.3. State-based compensation
 
-Không nên chạy compensation nếu thao tác gốc chưa tạo side effect. DSL hoặc runtime cần biết task đã thành công, thất bại trước commit hay có outcome không xác định.
+Do not run compensation if the original operation produced no side effect. The DSL or runtime must know whether a task succeeded, failed before commit, or has an unknown outcome.
 
-### 12.4. Compensation có điều kiện
+### 12.4. Conditional compensation
 
 ~~~text
 compensate when reservation.status == CONFIRMED {
@@ -558,19 +558,19 @@ compensate when reservation.status == CONFIRMED {
 }
 ~~~
 
-Điều kiện phải dựa trên trạng thái đáng tin cậy. Nếu status không rõ do timeout, cần query service trước khi quyết định.
+Conditions must rely on trustworthy state. If status is unknown due to a timeout, query the service before deciding.
 
 ### 12.5. Compensation registration
 
-Một số engine đăng ký compensation sau khi local transaction thành công. Nếu task chưa hoàn tất, compensation chưa được đưa vào stack. Với kết quả unknown, engine cần một bước reconcile để biết có nên đăng ký hay không.
+Some engines register compensation only after a local transaction succeeds. If a task has not finished, its compensation is not pushed onto the stack. For unknown outcomes, the engine needs a reconciliation step to determine whether to register it.
 
 ### 12.6. Compensation scope
 
-Compensation có thể được khai báo theo task, scope hoặc workflow. Nên ưu tiên hành động cụ thể gắn với side effect để giữ rõ quan hệ giữa bước tạo tác động và bước bù trừ.
+Compensation can be declared per task, scope, or workflow. Prefer specific actions tied directly to side effects to keep the link between effect-producing steps and compensations clear.
 
-## 13. Thứ tự và phụ thuộc của compensation
+## 13. Ordering and dependencies of compensation
 
-Trong saga tuần tự, compensation thường được chạy ngược thứ tự các local transaction đã hoàn thành.
+In sequential sagas, compensations usually execute in reverse order of completed local transactions.
 
 ~~~text
 Forward:
@@ -580,65 +580,65 @@ Compensation:
 C3 -> C2 -> C1
 ~~~
 
-T4 chưa thành công nên không có C4 trong ví dụ.
+T4 did not succeed, so there is no C4 in this example.
 
-### 13.1. Chỉ bù trừ bước đã hoàn thành
+### 13.1. Compensate only completed steps
 
-Nếu T3 thất bại trước khi tạo side effect, không nên giả định C3 cần chạy. Nếu outcome của T3 không xác định, cần query hoặc reconcile.
+If T3 failed before producing a side effect, do not assume C3 needs to run. If T3's outcome is unknown, query or reconcile first.
 
 ### 13.2. Dependency graph
 
-Với workflow song song, compensation order không nhất thiết là một danh sách đảo ngược đơn giản. Nếu task B phụ thuộc A, và cả hai đã tạo side effect, việc bù trừ B trước A thường hợp lý để tháo dependency.
+In parallel workflows, compensation order is not necessarily a simple reversed list. If task B depends on A and both produced side effects, compensating B before A usually makes sense to unwind dependencies cleanly.
 
 ### 13.3. Parallel compensation
 
-Hai compensation độc lập có thể chạy song song để rút ngắn thời gian. Nhưng nếu chúng cùng tác động một resource hoặc có dependency, cần tuần tự hóa.
+Two independent compensations can run in parallel to shorten recovery time. However, if they touch the same resource or share a dependency, serialize them.
 
 ### 13.4. Compensation dependency
 
-Có thể khai báo dependency riêng:
+Separate dependencies can be declared:
 
 ~~~text
 compensation "cancel-hotel" depends_on "release-flight"
 ~~~
 
-Tên quan hệ phải phản ánh thứ tự thực tế mà engine hiểu. Nên xác định rõ depends_on nghĩa là hành động nào phải hoàn thành trước.
+Relation names must reflect the actual order understood by the engine. Clearly specify which action must complete first under `depends_on`.
 
 ### 13.5. Compensation graph
 
-Engine có thể xây graph từ dependency và thực hiện topological scheduling cho các compensation đủ điều kiện. Nếu graph có chu trình, compiler hoặc workflow validator cần báo lỗi.
+The engine can build a graph from dependencies and topologically schedule eligible compensations. If the graph has cycles, the compiler or validator must report an error.
 
-## 14. Compensation không phải inverse function
+## 14. Compensation is not an inverse function
 
-Không phải thao tác nào cũng có phép đảo ngược chính xác.
+Not every operation has an exact mathematical inverse.
 
-### 14.1. Hành động có thể đảo ngược gần đúng
+### 14.1. Approximately reversible actions
 
-Tạo reservation rồi hủy reservation có thể trả tài nguyên về trạng thái có thể đặt lại, nhưng có thể mất phí hoặc thay đổi thứ tự ưu tiên.
+Creating and then canceling a reservation can return a resource to a bookable state, though fees may apply or queue priority may change.
 
-### 14.2. Hành động không thể thu hồi
+### 14.2. Irreversible actions
 
-Email đã gửi, thông báo đã hiển thị hoặc dữ liệu đã được người khác đọc không thể hoàn tác. Compensation có thể gửi thông báo đính chính hoặc tạo workflow xử lý tiếp.
+Sent emails, displayed notifications, or data already read by external parties cannot be undone. Compensation might send a correction notice or open a follow-up workflow.
 
-### 14.3. Compensation có side effect riêng
+### 14.3. Compensation has its own side effects
 
-Hoàn tiền là một giao dịch mới, có thể phát sinh phí, chờ xử lý hoặc thất bại. Nó cần retry, idempotency và audit riêng.
+A refund is a new transaction that can incur fees, stay pending, or fail. It requires its own retries, idempotency, and audit.
 
 ### 14.4. Business semantics
 
-Compensation cần được chủ sở hữu nghiệp vụ định nghĩa. Không nên tự động suy ra compensation bằng cách đảo dấu một phép toán hoặc chạy ngược code.
+Compensation must be defined by business owners. Never automatically infer compensation by negating an arithmetic operation or running code backward.
 
 ### 14.5. Compensated state
 
-Sau compensation, trạng thái thường là CANCELLED, REFUNDED hoặc COMPENSATED, không phải trạng thái ban đầu như thể chưa từng có giao dịch. Lịch sử cần được giữ để audit.
+After compensation, the state is typically `CANCELLED`, `REFUNDED`, or `COMPENSATED`, not the original state as if no transaction ever happened. History must be kept for auditing.
 
-## 15. Retry compensation và lỗi khi bù trừ
+## 15. Retrying compensation and handling compensation failures
 
-Compensation cũng có thể thất bại do lỗi mạng, dịch vụ quá tải hoặc trạng thái không còn phù hợp.
+Compensation can also fail due to network errors, overloaded services, or changed state.
 
-### 15.1. Retry compensation
+### 15.1. Retrying compensation
 
-Một compensation có thể có retry policy riêng:
+A compensation can have its own retry policy:
 
 ~~~text
 compensate "cancel-reservation" {
@@ -652,47 +652,47 @@ compensate "cancel-reservation" {
 
 ### 15.2. Compensation failure
 
-Nếu compensation thất bại sau khi hết retry, saga không nên báo đã rollback hoàn toàn. Nó có thể chuyển sang trạng thái COMPENSATION_FAILED hoặc MANUAL_INTERVENTION_REQUIRED.
+If compensation fails after exhausting retries, the saga must not report a full rollback. It can transition to `COMPENSATION_FAILED` or `MANUAL_INTERVENTION_REQUIRED`.
 
-### 15.3. Retry compensation phải idempotent
+### 15.3. Retrying compensation must be idempotent
 
-Nếu lệnh hủy đã thành công nhưng response bị mất, retry cần không tạo lỗi nghiệp vụ mới hoặc hủy nhầm resource khác. API compensation nên chấp nhận thao tác lặp hoặc cung cấp operation ID để query.
+If a cancellation command succeeded on the server but the response was lost, retries must not create new business errors or cancel the wrong resource. Compensation APIs should tolerate duplicate operations or support querying by operation ID.
 
 ### 15.4. Partial compensation
 
-Một số bước có thể bù trừ thành công, một số bước thất bại. Engine cần ghi trạng thái từng compensation và tiếp tục xử lý những compensation độc lập nếu policy cho phép.
+Some steps may compensate successfully while others fail. The engine needs to record each compensation's state and continue processing independent compensations if policy permits.
 
 ### 15.5. Escalation
 
-Khi không thể tự phục hồi, workflow có thể:
+When automatic recovery is impossible, the workflow can:
 
-- Gửi alert cho operator.
-- Tạo case xử lý thủ công.
-- Đưa vào queue cần can thiệp.
-- Đặt deadline xử lý.
-- Giữ trạng thái nghiệp vụ ở dạng pending compensation.
+- Alert operators.
+- Create a manual-handling case.
+- Route to an intervention queue.
+- Set a resolution deadline.
+- Keep business state as pending compensation.
 
-### 15.6. Không che giấu lỗi bù trừ
+### 15.6. Do not hide compensation errors
 
-Nếu task gốc thất bại và compensation cũng thất bại, báo cáo cần giữ cả hai lỗi. Chỉ hiển thị lỗi ban đầu sẽ khiến operator không biết side effect nào còn tồn tại.
+If the original task failed and compensation also failed, reports must preserve both errors. Showing only the initial error leaves operators unaware of lingering side effects.
 
-## 16. Pivot transaction và điểm không thể quay lại
+## 16. Pivot transactions and points of no return
 
-Trong saga dài, có thể có một bước được xem là pivot: sau bước này, quy trình không còn dùng backward compensation theo cách thông thường mà chuyển sang forward recovery hoặc hoàn tất.
+In a long saga, a step can act as a pivot: after this step, the process no longer uses normal backward compensation, instead switching to forward recovery or completion.
 
 ### 16.1. Pivot step
 
-Ví dụ sau khi thanh toán không hoàn lại được xác nhận, workflow có thể coi đó là điểm chuyển. Nếu bước gửi thông báo thất bại, hệ thống retry gửi thông báo thay vì tự động hoàn tiền.
+For example, once a non-refundable payment is confirmed, the workflow can treat that as the pivot point. If sending a notification subsequently fails, the system retries sending the notification rather than automatically refunding payment.
 
-### 16.2. Compensable, pivot và retryable steps
+### 16.2. Compensable, pivot, and retryable steps
 
-Một saga có thể gồm:
+A saga can consist of:
 
-- Các bước compensable: có hành động bù trừ.
-- Pivot: điểm quyết định không thể quay lại theo chính sách.
-- Các bước retryable: sau pivot, hệ thống cố gắng hoàn tất bằng retry hoặc xử lý thay thế.
+- Compensable steps: have compensating actions.
+- Pivot: decision point of no return by policy.
+- Retryable steps: after the pivot, the system drives to completion via retries or alternative handling.
 
-### 16.3. Khai báo trong DSL
+### 16.3. Declaring in a DSL
 
 ~~~text
 workflow "purchase" {
@@ -702,47 +702,47 @@ workflow "purchase" {
 }
 ~~~
 
-Đây là cú pháp khái niệm. Engine cần định nghĩa rõ điều gì xảy ra nếu lỗi trước hoặc sau pivot.
+This is conceptual syntax. The engine must clearly specify what happens on errors before versus after the pivot.
 
-### 16.4. Pivot không phải lúc nào cũng là commit kỹ thuật
+### 16.4. Pivot is not always a technical commit
 
-Pivot là quyết định theo semantics nghiệp vụ. Nó không tự biến nhiều hệ thống thành transaction nguyên tử.
+A pivot is a decision defined by business semantics. It does not magically turn multiple systems into an atomic transaction.
 
-## 17. Retry, compensation và durable execution
+## 17. Retry, compensation, and durable execution
 
-Workflow dài có thể kéo dài nhiều phút, giờ hoặc ngày. Engine không nên giữ thread trong suốt thời gian chờ retry hoặc chờ compensation.
+Long workflows can span minutes, hours, or days. The engine should not hold threads while waiting for retries or compensations.
 
 ### 17.1. Durable state
 
-Engine lưu trạng thái workflow, task, attempt, timer, kết quả và compensation registration vào storage bền vững.
+The engine persists workflow state, tasks, attempts, timers, results, and compensation registrations to durable storage.
 
 ### 17.2. Timer-based retry
 
-Khi cần chờ backoff, engine lưu thời điểm retry tiếp theo rồi giải phóng worker. Đến thời điểm phù hợp, scheduler khôi phục task.
+When waiting on backoff, the engine persists the next retry timestamp and releases the worker. At the scheduled time, the scheduler resumes the task.
 
 ### 17.3. Checkpoint
 
-Checkpoint lưu tiến trình đủ để tiếp tục sau khi process restart. Cần bao gồm trạng thái đã hoàn thành và thông tin side effect.
+Checkpoints persist enough progress to resume after process restarts, including completed states and side-effect references.
 
 ### 17.4. Event log
 
-Event log có thể ghi task scheduled, attempt started, attempt failed, retry scheduled, task completed, compensation started và compensation completed.
+Event logs can record task scheduled, attempt started, attempt failed, retry scheduled, task completed, compensation started, and compensation completed.
 
 ### 17.5. Recovery
 
-Sau restart, engine đọc state và event log, xác định task nào đang chờ, task nào có outcome không xác định và compensation nào còn phải chạy.
+After a restart, the engine reads state and event logs to identify waiting tasks, tasks with unknown outcomes, and remaining compensations to run.
 
 ### 17.6. Exactly-once execution
 
-Trong hệ thống phân tán, không nên giả định engine có thể bảo đảm một lời gọi bên ngoài chỉ xảy ra đúng một lần trong mọi tình huống lỗi. Thực tế thường là delivery at-least-once kết hợp idempotency, deduplication và reconciliation để tạo hiệu ứng nghiệp vụ tương đương một lần.
+In distributed systems, never assume an engine can guarantee an external call happens strictly once under all failure modes. In practice, at-least-once delivery is combined with idempotency, deduplication, and reconciliation to achieve an effectively once business outcome.
 
-## 18. Transactional outbox và phối hợp event
+## 18. Transactional outbox and event coordination
 
-Khi một service cập nhật database và phát event, có thể xảy ra tình huống database commit thành công nhưng event không được gửi, hoặc event gửi thành công nhưng transaction database rollback.
+When a service updates a database and emits an event, the database may commit while sending the event fails, or the event may be sent while the database rolls back.
 
 ### 18.1. Transactional outbox
 
-Service ghi thay đổi nghiệp vụ và một outbox record trong cùng transaction local. Một publisher riêng đọc outbox và gửi event, sau đó đánh dấu đã gửi.
+The service writes business changes and an outbox record in the same local transaction. A separate publisher reads the outbox, dispatches the event, and marks it sent.
 
 ~~~text
 Local DB transaction
@@ -758,64 +758,64 @@ Outbox publisher
 Message broker
 ~~~
 
-Publisher có thể gửi lại cùng event nếu không nhận được xác nhận. Consumer vẫn cần idempotency hoặc inbox deduplication.
+The publisher may resend the same event if acknowledgement is missed. Consumers still need idempotency or inbox deduplication.
 
 ### 18.2. Inbox deduplication
 
-Consumer lưu event ID đã xử lý cùng với thay đổi local trong một transaction. Khi event lặp lại, consumer nhận ra và không áp dụng side effect lần thứ hai.
+Consumers persist processed event IDs alongside local changes in one transaction. When an event repeats, the consumer detects it and skips applying the side effect a second time.
 
-### 18.3. Outbox không thay thế saga
+### 18.3. Outbox does not replace sagas
 
-Outbox giúp phối hợp local state change với phát event đáng tin cậy. Saga vẫn cần quản lý tiến trình nhiều bước, retry, compensation và trạng thái cuối.
+Outbox coordinates local state changes with reliable event emission. Sagas are still needed to manage multi-step progress, retries, compensation, and final outcomes.
 
-## 19. Dead-letter queue và xử lý thủ công
+## 19. Dead-letter queues and manual handling
 
-Một message hoặc task có thể thất bại lặp lại vì dữ liệu độc hại, lỗi không phân loại hoặc dependency không phục hồi.
+A message or task can fail repeatedly due to poison data, unclassified errors, or unrecoverable dependencies.
 
 ### 19.1. Dead-letter queue
 
-Sau khi vượt retry policy, message có thể được chuyển vào dead-letter queue (DLQ) để điều tra hoặc xử lý riêng.
+After exceeding the retry policy, messages can be moved to a dead-letter queue (DLQ) for investigation or separate processing.
 
 ### 19.2. DLQ metadata
 
-Nên lưu:
+Record:
 
 - Message ID.
 - Workflow/run ID.
-- Số lần thử.
-- Error category và code.
-- Thời điểm lỗi cuối.
-- Consumer hoặc task.
+- Attempt count.
+- Error category and code.
+- Last failure timestamp.
+- Consumer or task.
 - Correlation ID.
 - Schema version.
 
-Tránh lưu secret hoặc payload nhạy cảm không cần thiết.
+Avoid storing secrets or unnecessary sensitive payloads.
 
-### 19.3. Replay từ DLQ
+### 19.3. Replaying from DLQ
 
-Replay cần quyết định:
+Replaying requires deciding:
 
-- Dùng ruleset version cũ hay mới?
-- Có giữ idempotency key cũ không?
-- Có bỏ qua event đã xử lý một phần không?
-- Có cần operator phê duyệt không?
-- Side effect trước đó có tồn tại không?
+- Use the old or new ruleset version?
+- Keep the old idempotency key?
+- Skip already partially processed events?
+- Is operator approval needed?
+- Do prior side effects already exist?
 
-Replay không có kiểm soát có thể nhân đôi giao dịch hoặc làm sai thứ tự.
+Uncontrolled replay can duplicate transactions or scramble ordering.
 
-### 19.4. Poison message
+### 19.4. Poison messages
 
-Poison message là message luôn gây lỗi, ví dụ payload không parse được. Retry liên tục không giúp ích. Cần phát hiện và chuyển sang DLQ hoặc nhánh xử lý lỗi.
+A poison message always fails, such as an unparseable payload. Continuous retrying does not help. Detect and route it to a DLQ or error branch.
 
 ### 19.5. Manual intervention
 
-Một số compensation cần quyết định của con người, ví dụ hoàn tiền một phần hoặc liên hệ đối tác. Workflow cần trạng thái chờ can thiệp, audit người xử lý và khả năng tiếp tục an toàn sau quyết định.
+Some compensations require human decisions, such as partial refunds or contacting partners. Workflows need an intervention-waiting state, operator auditing, and safe resumption after a decision.
 
-## 20. Concurrency và compensation
+## 20. Concurrency and compensation
 
-Workflow có thể chạy nhiều task song song. Điều này làm thứ tự compensation phức tạp hơn.
+Workflows can run multiple tasks in parallel, making compensation ordering more complex.
 
-### 20.1. Parallel branch
+### 20.1. Parallel branches
 
 ~~~text
              Start
@@ -830,27 +830,27 @@ Workflow có thể chạy nhiều task song song. Điều này làm thứ tự c
              Charge
 ~~~
 
-Nếu Reserve A và Reserve B đều thành công nhưng Charge thất bại, hai compensation có thể chạy song song nếu độc lập.
+If both Reserve A and Reserve B succeed but Charge fails, the two compensations can run concurrently if independent.
 
 ### 20.2. Join semantics
 
-Join có thể chờ tất cả nhánh, một số nhánh hoặc điều kiện quorum. Compensation policy cần biết nhánh nào đã hoàn tất và nhánh nào còn đang chạy.
+A join may wait for all branches, a subset, or a quorum. Compensation policy must know which branches finished and which are still running.
 
-### 20.3. Cancel in-flight tasks
+### 20.3. Canceling in-flight tasks
 
-Khi một nhánh thất bại, engine có thể hủy các nhánh đang chạy. Tuy nhiên, cancellation chỉ dừng công việc nếu participant hỗ trợ; một request đã commit vẫn có thể cần compensation.
+When one branch fails, the engine can cancel running branches. However, cancellation stops work only if participants support it; an already-committed request may still need compensation.
 
-### 20.4. Race giữa completion và cancellation
+### 20.4. Race between completion and cancellation
 
-Một task có thể hoàn tất đồng thời với lệnh cancel. Engine cần lưu trạng thái nhất quán để không bỏ sót side effect đã xảy ra. Outcome không xác định cần được reconcile.
+A task may complete at the same time a cancel command arrives. The engine needs to persist consistent state so no occurred side effect is missed. Unknown outcomes must be reconciled.
 
 ### 20.5. Compensation dependency
 
-Nếu compensation A cần kết quả của task B, không thể chạy A trước khi biết trạng thái B. Dependency graph cần bao phủ cả forward và compensation path.
+If compensation A needs the result of task B, A cannot run until B's state is known. The dependency graph must cover both forward and compensation paths.
 
-## 21. DSL biểu diễn toàn bộ quy trình retry và bù trừ
+## 21. DSL expressing an end-to-end retry and compensation flow
 
-Ví dụ workflow đặt chuyến đi:
+Travel booking workflow example:
 
 ~~~text
 workflow "book-trip" {
@@ -924,11 +924,11 @@ workflow "book-trip" {
 }
 ~~~
 
-Ví dụ minh họa cần được diễn giải theo semantics cụ thể của engine. Nếu payment request timeout và outcome chưa rõ, engine cần query payment status trước khi quyết định compensation. Nếu payment đã thành công, việc hủy flight và hotel có thể không còn đúng với chính sách nghiệp vụ; có thể cần refund hoặc một nhánh xử lý khác.
+This illustrative example must be interpreted under the engine's concrete semantics. If the payment request times out with an unknown outcome, the engine needs to query payment status before deciding compensation. If payment actually succeeded, canceling flight and hotel may no longer match business policy; a refund or a different branch might be needed.
 
-## 22. State machine cho retry và compensation
+## 22. State machine for retry and compensation
 
-Một task có thể có các trạng thái:
+A task can have states:
 
 ~~~text
 PENDING
@@ -957,129 +957,129 @@ COMPENSATING
 COMPENSATED
 ~~~
 
-Các trạng thái bổ sung có thể gồm:
+Additional states can include:
 
-- CANCEL_REQUESTED.
-- CANCELLED.
-- OUTCOME_UNKNOWN.
-- COMPENSATION_RETRY_WAIT.
-- COMPENSATION_FAILED.
-- MANUAL_INTERVENTION_REQUIRED.
-- TIMED_OUT.
+- `CANCEL_REQUESTED`.
+- `CANCELLED`.
+- `OUTCOME_UNKNOWN`.
+- `COMPENSATION_RETRY_WAIT`.
+- `COMPENSATION_FAILED`.
+- `MANUAL_INTERVENTION_REQUIRED`.
+- `TIMED_OUT`.
 
 ### 22.1. State transition rules
 
-Engine cần định nghĩa transition hợp lệ. Ví dụ task không thể chuyển từ PENDING trực tiếp sang COMPENSATED nếu chưa có side effect cần bù trừ.
+The engine must define valid transitions. For example, a task cannot move directly from `PENDING` to `COMPENSATED` if there was no side effect to compensate.
 
-### 22.2. Durable transition
+### 22.2. Durable transitions
 
-State transition cần được lưu bền vững trước khi engine thực hiện bước phụ thuộc vào nó. Nếu process crash giữa hai thao tác, recovery phải xác định được trạng thái cuối đã commit.
+State transitions must be durably persisted before executing dependent steps. If the process crashes between two operations, recovery must determine the last committed state.
 
-### 22.3. Duplicate signal
+### 22.3. Duplicate signals
 
-Event completion hoặc timeout có thể đến nhiều lần. State machine cần xử lý signal lặp theo cách idempotent.
+Completion or timeout events may arrive multiple times. The state machine must handle repeated signals idempotently.
 
 ### 22.4. Terminal states
 
-SUCCEEDED, COMPENSATED, FAILED và MANUAL_INTERVENTION_REQUIRED có ý nghĩa khác nhau. Không nên gom tất cả thành DONE, vì operator cần biết quy trình kết thúc theo cách nào.
+`SUCCEEDED`, `COMPENSATED`, `FAILED`, and `MANUAL_INTERVENTION_REQUIRED` carry different meanings. Do not collapse them all into `DONE`, as operators need to know how the process ended.
 
-## 23. Observability cho retry và compensation
+## 23. Observability for retry and compensation
 
-Retry và compensation có thể kéo dài, vì vậy cần quan sát được từng lần thử và từng hành động bù trừ.
+Retries and compensations can span extended durations, so every attempt and compensating action must be observable.
 
 ### 23.1. Attempt metrics
 
-Các metric có thể gồm:
+Metrics can include:
 
-- Số attempt trên mỗi task.
+- Attempts per task.
 - Retry rate.
 - Retry exhaustion rate.
-- Thời gian chờ backoff.
-- Thời gian thực hiện mỗi attempt.
-- Lỗi theo category và dependency.
+- Backoff wait time.
+- Duration per attempt.
+- Errors by category and dependency.
 
 ### 23.2. Compensation metrics
 
-Theo dõi:
+Track:
 
-- Số saga cần compensation.
+- Sagas requiring compensation.
 - Compensation success/failure rate.
-- Thời gian từ khi bắt đầu đến khi hoàn tất bù trừ.
-- Số workflow đang chờ manual intervention.
-- Số side effect còn chưa được reconcile.
+- Time from start to completion of compensation.
+- Workflows waiting for manual intervention.
+- Side effects not yet reconciled.
 
 ### 23.3. Correlation
 
-Log, trace và event nên mang workflow ID, run ID, task ID, attempt number và operation ID. Nhờ vậy có thể nối một retry với side effect và compensation tương ứng.
+Logs, traces, and events should carry workflow ID, run ID, task ID, attempt number, and operation ID. This ties a retry directly to its side effect and corresponding compensation.
 
 ### 23.4. Trace spans
 
-Mỗi attempt có thể là một span con. Compensation có thể có span riêng liên kết với task gốc. Không nên chỉ tạo một span rất dài cho toàn bộ workflow nếu cần phân tích chi tiết.
+Each attempt can be a child span. Compensation can have its own span linked to the original task. Avoid creating a single massive span for an entire workflow if detailed breakdown is needed.
 
 ### 23.5. Alerting
 
-Cảnh báo có thể kích hoạt khi retry exhaustion tăng, dependency mở circuit breaker kéo dài, compensation thất bại hoặc số workflow ở trạng thái pending recovery vượt ngưỡng.
+Alerts can fire when retry exhaustion spikes, a dependency keeps its circuit breaker open, compensation fails, or workflows pending recovery exceed thresholds.
 
-### 23.6. Không ghi payload nhạy cảm
+### 23.6. Avoid logging sensitive payloads
 
-Trace cần metadata để điều tra nhưng không nên chứa password, token, payment data hoặc dữ liệu cá nhân không cần thiết.
+Traces need metadata for investigation, not passwords, tokens, payment data, or unnecessary personal data.
 
-## 24. Kiểm thử retry và compensation
+## 24. Testing retry and compensation
 
-Các cơ chế phục hồi cần được kiểm thử với lỗi được điều khiển, không chỉ chạy happy path.
+Recovery mechanisms must be tested under controlled faults, not just happy paths.
 
-### 24.1. Retry transient failure
+### 24.1. Retrying transient failures
 
-Giả lập dependency thất bại hai lần rồi thành công. Xác nhận số attempt, delay và kết quả cuối.
+Simulate a dependency failing twice and then succeeding. Verify attempt count, delays, and final outcome.
 
-### 24.2. Permanent failure
+### 24.2. Permanent failures
 
-Trả lỗi validation hoặc permission. Xác nhận engine không retry nếu policy không cho phép.
+Return validation or permission errors. Verify the engine does not retry if policy disallows it.
 
-### 24.3. Timeout với outcome unknown
+### 24.3. Timeout with unknown outcome
 
-Cho server commit side effect nhưng làm mất response. Xác nhận retry dùng idempotency key hoặc query trạng thái, không tạo side effect thứ hai.
+Have the server commit the side effect but drop the response. Verify the retry uses the idempotency key or queries status without creating a second side effect.
 
-### 24.4. Backoff và jitter
+### 24.4. Backoff and jitter
 
-Dùng clock giả và random generator có seed để xác nhận delay, maxDelay và jitter theo đúng policy.
+Use a fake clock and seeded random generator to verify delays, `maxDelay`, and jitter conform to policy.
 
 ### 24.5. Deadline exhaustion
 
-Xác nhận không bắt đầu attempt mới sau deadline và trạng thái task phản ánh timeout hoặc budget exhaustion.
+Verify no new attempt starts after the deadline and task status reflects timeout or budget exhaustion.
 
 ### 24.6. Compensation order
 
-Cho nhiều task thành công rồi làm task tiếp theo thất bại. Xác nhận compensation chạy theo dependency và thứ tự được định nghĩa.
+Let multiple tasks succeed and then fail a subsequent task. Verify compensations execute according to defined dependencies and order.
 
 ### 24.7. Compensation failure
 
-Giả lập compensation thất bại rồi thành công sau retry. Xác nhận trạng thái, audit và số attempt chính xác.
+Simulate compensation failing and then succeeding on retry. Verify status, audit logs, and attempt counts are accurate.
 
 ### 24.8. Crash recovery
 
-Dừng engine sau khi service đã commit nhưng trước khi engine ghi nhận completion. Khi khởi động lại, xác nhận engine reconcile operation và không bỏ sót compensation.
+Stop the engine after a service committed but before the engine persisted completion. Upon restart, verify the engine reconciles the operation and does not miss compensation.
 
-### 24.9. Parallel branch
+### 24.9. Parallel branches
 
-Chạy nhiều nhánh đồng thời, làm một nhánh thất bại và kiểm tra cancellation, completion race và compensation của các nhánh khác.
+Run multiple branches concurrently, fail one branch, and verify cancellation, completion races, and compensation of other branches.
 
-### 24.10. Duplicate event
+### 24.10. Duplicate events
 
-Gửi lại event hoặc completion signal. Xác nhận workflow không thực hiện side effect hai lần.
+Resend events or completion signals. Verify the workflow does not execute side effects twice.
 
 ### 24.11. Property-based testing
 
-Có thể sinh chuỗi event và lỗi ngẫu nhiên, sau đó kiểm tra invariant như:
+Random sequences of events and errors can be generated, then invariants checked such as:
 
-- Không compensation task chưa từng tạo side effect.
-- Mỗi operation ID chỉ có một hiệu ứng logic.
-- Không vượt retry budget.
-- Workflow cuối cùng đạt terminal state hoặc trạng thái chờ can thiệp được ghi nhận.
+- Never compensate a task that never produced a side effect.
+- Each operation ID has at most one logical effect.
+- Never exceed retry budget.
+- Workflows eventually reach a terminal state or recorded intervention-pending state.
 
-## 25. Triển khai retry bằng Java
+## 25. Implementing retry in Java
 
-Ví dụ sau minh họa cấu trúc retry đồng bộ. Một workflow engine thực tế cần thêm deadline, cancellation, scheduler bền vững và idempotency ở service đích.
+The following example illustrates synchronous retry structure. A production workflow engine additionally needs deadlines, cancellation, durable scheduling, and target-service idempotency.
 
 ### 25.1. Retry policy
 
@@ -1097,7 +1097,7 @@ public record RetryPolicy(
 }
 ~~~
 
-### 25.2. Retry executor đơn giản
+### 25.2. Simple retry executor
 
 ~~~java
 import java.time.Duration;
@@ -1144,15 +1144,15 @@ public final class RetryExecutor {
 }
 ~~~
 
-Đây là ví dụ minh họa full jitter với delay cap. Implementation production cần kiểm tra giá trị policy, xử lý interrupt đúng cách, tôn trọng Retry-After, deadline, retry budget và cancellation. Không nên giữ thread bằng Thread.sleep trong một engine điều phối nhiều workflow; dùng scheduler hoặc timer bền vững.
+This example demonstrates full jitter with a delay cap. Production implementations must validate policy parameters, handle interrupts cleanly, honor `Retry-After`, deadlines, retry budgets, and cancellation. Never block threads with `Thread.sleep` inside an engine orchestrating many workflows; use durable schedulers or timers.
 
-### 25.3. Không retry mọi exception
+### 25.3. Do not retry every exception
 
-Danh sách retryable phải dựa trên error type hoặc mã lỗi ổn định. Các exception validation, authorization và business rejection thường không nên retry.
+The retryable list must be based on stable error types or error codes. Validation, authorization, and business rejection exceptions should generally not be retried.
 
-## 26. Triển khai compensation bằng Java
+## 26. Implementing compensation in Java
 
-Một workflow engine có thể đăng ký compensation sau khi task hoàn tất.
+A workflow engine can register compensations after tasks complete.
 
 ### 26.1. Compensation action
 
@@ -1200,9 +1200,9 @@ public final class CompensationStack {
 }
 ~~~
 
-Stack minh họa thứ tự LIFO. Nó không phải implementation durable: nếu process dừng, stack trong bộ nhớ mất. Production engine cần lưu compensation registration và trạng thái từng action trong storage bền vững.
+The stack demonstrates LIFO order. It is not a durable implementation: if the process stops, the in-memory stack is lost. A production engine must persist compensation registrations and per-action states in durable storage.
 
-### 26.3. Đăng ký sau khi thành công
+### 26.3. Registering after success
 
 ~~~java
 Reservation reservation = hotel.reserve(request);
@@ -1215,167 +1215,167 @@ compensationStack.register(
 );
 ~~~
 
-Compensation cần dùng ID trả về từ thao tác gốc và idempotency key ổn định. Nếu thao tác reserve timeout với outcome unknown, không thể đơn giản bỏ qua registration; cần tra cứu reservation trước.
+Compensation needs the ID returned from the original operation and a stable idempotency key. If `reserve` times out with an unknown outcome, you cannot simply skip registration; you must query the reservation first.
 
-### 26.4. Ghi nhận trạng thái
+### 26.4. Recording status
 
-Trong implementation bền vững, mỗi compensation có thể có trạng thái PENDING, RUNNING, SUCCEEDED, RETRY_WAIT hoặc FAILED. Cập nhật trạng thái và ghi operation result cần được thiết kế để recovery sau crash.
+In durable implementations, each compensation can have states `PENDING`, `RUNNING`, `SUCCEEDED`, `RETRY_WAIT`, or `FAILED`. State updates and operation results must be recorded to support crash recovery.
 
-## 27. Thiết kế API cho task có retry và compensation
+## 27. API design for tasks with retry and compensation
 
-Một task có side effect nên công bố hợp đồng đủ để workflow engine điều phối an toàn.
+A task with side effects should expose a contract sufficient for safe orchestration by the workflow engine.
 
 ### 27.1. Operation identity
 
-Mỗi thao tác logic có operation ID ổn định giữa các lần retry. ID này được dùng để deduplicate và query kết quả.
+Each logical operation has an operation ID stable across retries. This ID is used for deduplication and status queries.
 
 ### 27.2. Result contract
 
-Kết quả nên chứa resource ID, operation ID và trạng thái rõ ràng. Không chỉ trả về boolean thành công/thất bại nếu caller cần reconcile.
+Results should include resource ID, operation ID, and explicit status. Do not return just a success/failure boolean if callers need to reconcile.
 
 ### 27.3. Compensation contract
 
-Compensation cần:
+Compensation needs to:
 
-- Nhận đúng resource ID do thao tác gốc tạo.
-- Chấp nhận retry hoặc hỗ trợ query status.
-- Xác định hành vi khi resource đã được bù trừ.
-- Trả kết quả có cấu trúc.
-- Không xóa audit history.
+- Accept the exact resource ID created by the original operation.
+- Tolerate retries or support status queries.
+- Define behavior when the resource has already been compensated.
+- Return structured results.
+- Never delete audit history.
 
 ### 27.4. Error contract
 
-API nên phân loại lỗi bằng code ổn định, retryability hoặc retry-after metadata. Caller không nên suy đoán từ message tự do.
+APIs should classify errors using stable codes, retryability flags, or retry-after metadata. Callers should not guess from free-form messages.
 
 ### 27.5. Versioning
 
-Khi API hoặc semantics compensation thay đổi, workflow đang chạy có thể vẫn dùng version cũ. Cần giữ tương thích hoặc lưu version contract theo run.
+When APIs or compensation semantics change, running workflows may still rely on old versions. Maintain compatibility or store contract versions per run.
 
-## 28. Quản lý workflow đang chạy khi DSL thay đổi
+## 28. Managing running workflows when the DSL changes
 
-Một workflow có thể kéo dài qua nhiều ngày. Trong thời gian đó, source DSL có thể được cập nhật.
+A workflow can span days. During that time, the DSL source may be updated.
 
 ### 28.1. Pin workflow version
 
-Run nên gắn với workflow definition version hoặc digest đã khởi tạo nó. Điều này giúp xác định retry và compensation phải dùng logic nào.
+Runs should pin to the workflow definition version or digest that started them. This determines which retry and compensation logic applies.
 
 ### 28.2. Versioned task handlers
 
-Task handler cũ có thể cần tồn tại cho workflow run cũ. Xóa handler ngay sau deploy có thể khiến workflow không thể tiếp tục hoặc bù trừ.
+Old task handlers may need to remain available for old workflow runs. Deleting handlers right after deployment can leave running workflows unable to continue or compensate.
 
 ### 28.3. Migration
 
-Engine có thể hỗ trợ migration state, nhưng migration cần quy định cách xử lý task đang retry, compensation đã đăng ký và operation chưa rõ kết quả.
+An engine can support state migration, but migrations must define how retrying tasks, registered compensations, and unknown-outcome operations are handled.
 
 ### 28.4. Forward compatibility
 
-Không nên giả định workflow state cũ có thể được đọc bởi engine mới nếu schema state đã thay đổi. Cần version và migration path.
+Never assume old workflow state can be read by a new engine if the state schema changed. Versioning and migration paths are required.
 
 ### 28.5. Compensation code retention
 
-Code bù trừ có thể cần lâu hơn code forward path vì một workflow cũ có thể thất bại muộn. Cần giữ handler và contract đủ lâu theo thời hạn tối đa của workflow và retention policy.
+Compensation code may need to outlive forward-path code because an old workflow can fail late. Retain handlers and contracts long enough to cover maximum workflow lifetimes and retention policies.
 
-## 29. Những sai lầm thường gặp
+## 29. Common mistakes
 
-### 29.1. Retry mọi lỗi
+### 29.1. Retrying all errors
 
-Validation và permission error thường không tự biến mất. Phân loại lỗi trước khi retry.
+Validation and permission errors rarely fix themselves. Classify errors before retrying.
 
-### 29.2. Không đặt giới hạn
+### 29.2. Setting no limits
 
-Retry vô hạn giữ tài nguyên và có thể làm workflow treo. Đặt max attempts, deadline và budget.
+Unbounded retries hold resources and can hang workflows. Set max attempts, deadlines, and budgets.
 
-### 29.3. Retry thao tác không idempotent
+### 29.3. Retrying non-idempotent operations
 
-Timeout có thể xảy ra sau khi side effect đã hoàn tất. Dùng idempotency key hoặc query trạng thái trước khi gửi lại.
+Timeouts can happen after side effects completed. Use idempotency keys or query status before resending.
 
-### 29.4. Dùng backoff không có jitter
+### 29.4. Using backoff without jitter
 
-Nhiều client có thể retry đồng loạt. Thêm jitter và tôn trọng Retry-After.
+Many clients can retry simultaneously. Add jitter and respect `Retry-After`.
 
-### 29.5. Retry ở mọi tầng
+### 29.5. Retrying at every layer
 
-Nested retries nhân số request và gây retry storm. Xác định tầng sở hữu policy và phối hợp budget.
+Nested retries multiply requests and cause retry storms. Designate policy ownership and coordinate budgets.
 
-### 29.6. Coi timeout là thất bại chắc chắn
+### 29.6. Treating timeout as confirmed failure
 
-Caller có thể timeout trong khi server đã commit. Dùng operation status hoặc idempotency để giải quyết outcome unknown.
+Callers can time out while the server already committed. Use operation status or idempotency to resolve unknown outcomes.
 
-### 29.7. Coi compensation là rollback
+### 29.7. Treating compensation as rollback
 
-Compensation là hành động nghiệp vụ mới, có thể không đảo ngược hoàn toàn và cũng có thể thất bại. Ghi trạng thái compensated riêng.
+Compensation is a new business action that may not completely reverse effects and can itself fail. Track compensated states separately.
 
-### 29.8. Bù trừ cả task chưa thành công
+### 29.8. Compensating tasks that did not succeed
 
-Nếu task chưa tạo side effect, compensation có thể hủy nhầm resource hoặc tạo lỗi mới. Đăng ký compensation sau khi xác nhận thao tác thành công.
+If a task produced no side effect, compensation can cancel the wrong resource or raise new errors. Register compensation after confirming the operation succeeded.
 
-### 29.9. Bỏ qua compensation failure
+### 29.9. Ignoring compensation failures
 
-Không được báo workflow đã rollback nếu một compensation chưa hoàn tất. Giữ trạng thái cần can thiệp và cảnh báo.
+Never report a workflow as rolled back if any compensation has not finished. Maintain an intervention-required state and alert.
 
-### 29.10. Compensation không idempotent
+### 29.10. Non-idempotent compensation
 
-Retry lệnh refund hoặc cancel có thể gây hiệu ứng trùng. Compensation cần operation ID và hợp đồng dedup.
+Retrying refund or cancel commands can duplicate effects. Compensations need operation IDs and deduplication contracts.
 
-### 29.11. Không lưu durable state
+### 29.11. Not persisting durable state
 
-Compensation stack trong bộ nhớ mất khi process restart. Lưu registration, task state và attempt history bền vững.
+In-memory compensation stacks vanish on process restarts. Durably store registrations, task states, and attempt histories.
 
-### 29.12. Không reconcile outcome unknown
+### 29.12. Not reconciling unknown outcomes
 
-Nếu service commit nhưng response mất, engine không biết có side effect hay không. Query trạng thái theo operation ID trước khi retry hoặc bù trừ.
+If a service commits but the response is lost, the engine does not know if a side effect exists. Query status by operation ID before retrying or compensating.
 
-### 29.13. Bù trừ sai thứ tự
+### 29.13. Compensating in the wrong order
 
-Compensation có thể phụ thuộc nhau. Dùng dependency graph và chỉ chạy các hành động đã đủ điều kiện.
+Compensations can depend on one another. Use a dependency graph and run only eligible actions.
 
-### 29.14. Thay đổi workflow handler quá sớm
+### 29.14. Changing workflow handlers too soon
 
-Workflow cũ có thể cần retry hoặc compensation sau khi phiên bản mới được deploy. Pin version và giữ handler tương thích.
+Old workflows may need retries or compensation after a new version deploys. Pin versions and retain compatible handlers.
 
-### 29.15. Chỉ quan sát kết quả cuối
+### 29.15. Observing only the final outcome
 
-Không có attempt trace và compensation history thì khó điều tra vì sao quy trình thất bại hoặc còn side effect nào.
+Without attempt traces and compensation history, it is hard to investigate why a process failed or which side effects remain.
 
-## 30. Quy trình thiết kế retry và compensation cho DSL
+## 30. Process for designing retry and compensation in a DSL
 
-Một quy trình triển khai có thể gồm:
+An implementation process can include:
 
-1. **Liệt kê side effect.** Xác định task nào gọi hệ thống ngoài, tạo resource, ghi dữ liệu hoặc phát event.
-2. **Phân loại lỗi.** Tách transient, throttling, conflict, permanent và unknown outcome.
-3. **Định nghĩa retry policy.** Chọn attempts, backoff, jitter, timeout, deadline và retry budget.
-4. **Thiết kế idempotency.** Tạo operation ID ổn định và hợp đồng dedup/query status ở service đích.
-5. **Xác định compensation.** Mô tả hành động nghiệp vụ cho từng side effect có thể bù trừ.
-6. **Xác định pivot.** Làm rõ điểm sau đó workflow phải forward-recover hoặc hoàn tất.
-7. **Mô hình hóa dependency.** Định nghĩa thứ tự task và compensation, bao gồm các nhánh song song.
-8. **Chọn orchestration model.** Orchestration, choreography hoặc hybrid theo độ phức tạp và yêu cầu quan sát.
-9. **Lưu durable state.** Persist attempt, timer, result, compensation registration và workflow version.
-10. **Thiết kế recovery.** Xử lý crash, duplicate event, timeout và outcome unknown.
-11. **Cô lập side effect.** Dùng transaction local, outbox/inbox, sandbox hoặc adapter phù hợp.
-12. **Thêm observability.** Ghi workflow ID, operation ID, attempt, error category và compensation state.
-13. **Đặt manual recovery.** Có trạng thái, queue và quy trình cho trường hợp không thể tự phục hồi.
-14. **Kiểm thử failure path.** Mô phỏng lỗi ở từng bước, response mất, compensation thất bại và restart.
-15. **Quản lý version.** Giữ semantics và handler phù hợp cho workflow đang chạy.
+1. **Inventory side effects.** Identify which tasks call external systems, create resources, write data, or emit events.
+2. **Classify errors.** Separate transient, throttling, conflict, permanent, and unknown outcomes.
+3. **Define retry policies.** Choose attempts, backoff, jitter, timeouts, deadlines, and retry budgets.
+4. **Design idempotency.** Create stable operation IDs and dedup/status-query contracts on target services.
+5. **Define compensations.** Describe business actions for each compensable side effect.
+6. **Identify pivots.** Clarify the point after which workflows must forward-recover or complete.
+7. **Model dependencies.** Define task and compensation ordering, including parallel branches.
+8. **Choose orchestration model.** Orchestration, choreography, or hybrid based on complexity and observability needs.
+9. **Persist durable state.** Save attempts, timers, results, compensation registrations, and workflow versions.
+10. **Design recovery.** Handle crashes, duplicate events, timeouts, and unknown outcomes.
+11. **Isolate side effects.** Use local transactions, outbox/inbox, sandboxes, or appropriate adapters.
+12. **Add observability.** Log workflow ID, operation ID, attempt, error category, and compensation state.
+13. **Provide manual recovery.** Include states, queues, and procedures for cases that cannot auto-recover.
+14. **Test failure paths.** Simulate failures at each step, lost responses, compensation failures, and restarts.
+15. **Manage versions.** Keep semantics and handlers compatible for running workflows.
 
-## 31. Câu hỏi tự kiểm tra
+## 31. Self-check questions
 
-1. Retry và compensation khác nhau như thế nào trong DSL quy trình?
-2. Phân biệt transient error, permanent error và unknown outcome.
-3. Một retry policy cần những tham số nào?
-4. Exponential backoff và jitter giải quyết vấn đề gì?
-5. Timeout khác deadline và retry budget như thế nào?
-6. Vì sao timeout không chứng minh thao tác phía server thất bại?
-7. Idempotency key cần ổn định như thế nào giữa các attempt?
-8. Retry amplification và retry storm xảy ra trong tình huống nào?
-9. Circuit breaker và bulkhead phối hợp với retry ra sao?
-10. Compensation khác rollback kỹ thuật như thế nào?
-11. Saga pattern chia quy trình phân tán thành những thành phần nào?
-12. Orchestration và choreography có ưu nhược điểm gì?
-13. Vì sao compensation thường chạy theo dependency ngược của các bước đã hoàn thành?
-14. Khi nào compensation không thể khôi phục chính xác trạng thái ban đầu?
-15. Compensation failure cần được biểu diễn và xử lý như thế nào?
-16. Pivot transaction có ý nghĩa gì trong saga?
-17. Durable execution giúp retry và compensation sống sót qua restart ra sao?
-18. Transactional outbox và inbox deduplication giải quyết vấn đề gì?
-19. Vì sao một workflow cần lưu version definition và handler tương ứng?
-20. Hãy thiết kế một saga đặt hàng gồm reserve inventory, charge payment và create shipment; xác định retry, idempotency, compensation và pivot.
+1. How do retry and compensation differ in a process DSL?
+2. Distinguish transient errors, permanent errors, and unknown outcomes.
+3. What parameters does a retry policy require?
+4. What problems do exponential backoff and jitter solve?
+5. How does a timeout differ from a deadline and a retry budget?
+6. Why does a timeout not prove an operation failed on the server?
+7. How stable must an idempotency key be across attempts?
+8. Under what situations do retry amplification and retry storms occur?
+9. How do circuit breakers and bulkheads coordinate with retries?
+10. How does compensation differ from technical rollback?
+11. Into what components does the saga pattern split a distributed process?
+12. What are the pros and cons of orchestration and choreography?
+13. Why do compensations usually run in reverse dependency order of completed steps?
+14. When can compensation not restore the exact original state?
+15. How should compensation failures be represented and handled?
+16. What is the significance of a pivot transaction in a saga?
+17. How does durable execution help retries and compensations survive restarts?
+18. What problems do transactional outbox and inbox deduplication solve?
+19. Why does a workflow need to store definition versions and matching handlers?
+20. Design an order saga comprising reserve inventory, charge payment, and create shipment; specify retry, idempotency, compensation, and pivot.

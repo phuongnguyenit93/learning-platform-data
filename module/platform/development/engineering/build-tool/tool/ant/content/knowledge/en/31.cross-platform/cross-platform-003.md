@@ -1,40 +1,40 @@
-# Tách tham số khỏi chuỗi lệnh để giảm phụ thuộc shell trong Apache Ant
+# Separating Arguments from Command Strings to Reduce Shell Dependency in Apache Ant
 
-Một tác vụ build có thể chạy đúng trên Linux nhưng hỏng trên Windows chỉ vì cách ghép lệnh: đường dẫn chứa khoảng trắng bị tách thành nhiều phần, dấu nháy kép được hiểu khác nhau, hoặc ký tự `|`, `>`, `*` và biến môi trường được xử lý bởi shell thay vì bởi chương trình cần gọi. Với **Apache Ant**, cách giảm đáng kể các vấn đề đó là khai báo **chương trình thực thi** và **từng đối số** riêng biệt.
+A build task may work on Linux yet break on Windows simply because of how the command is assembled: paths with spaces get split into multiple parts, double quotes are interpreted differently, or characters like `|`, `>`, `*`, and environment variables are processed by a shell instead of the target program. With **Apache Ant**, the primary way to eliminate most of these issues is to declare the **executable program** and **each argument** separately.
 
-Thay vì tạo một chuỗi lệnh dài rồi kỳ vọng mọi hệ điều hành diễn giải giống nhau, Ant có thể truyền một danh sách đối số cho tiến trình đích. Kỹ thuật này đặc biệt hữu ích trong chương *Đa nền tảng*: cùng một `build.xml` có thể xử lý đường dẫn có khoảng trắng và dữ liệu động mà ít phụ thuộc hơn vào quy tắc của `cmd.exe`, PowerShell, `sh` hay `bash`.
+Instead of building a long command string and hoping every operating system parses it the same way, Ant can pass an argument list directly to the target process. This technique is especially valuable in the *Cross-Platform* chapter: the same `build.xml` can handle paths with spaces and dynamic data with far less dependence on the rules of `cmd.exe`, PowerShell, `sh`, or `bash`.
 
-## 1. Vấn đề nằm ở đâu khi ghép cả lệnh thành một chuỗi?
+## 1. Where Does the Problem Lie When Combining a Whole Command into One String?
 
-Giả sử cần lấy trạng thái Git của một tệp trong thư mục dự án có tên `My Project`. Trong terminal, người dùng có thể viết:
+Suppose you need the Git status of a file in a project directory named `My Project`. In a terminal, a user might type:
 
 ```bash
 git -C "My Project" status --short -- "docs/ghi chu.txt"
 ```
 
-Dấu nháy trong ví dụ là **cú pháp của shell** để gom các từ chứa khoảng trắng. Khi đưa nguyên chuỗi đó vào Ant, ta phải xem ai sẽ phân tích cú pháp: Ant, hệ điều hành hay shell được gọi tường minh?
+The quotes in this example are **shell syntax** used to group words containing spaces. When bringing that string into Ant, you have to consider who parses it: Ant, the operating system, or an explicitly invoked shell?
 
-Ví dụ dưới đây có vấn đề:
+The following example is broken:
 
 ```xml
-<!-- Sai: cả chuỗi bị xem là tên chương trình cần thực thi. -->
+<!-- Wrong: the entire string is treated as the executable name. -->
 <exec executable="git -C My Project status --short"/>
 ```
 
-`executable` được dùng để chỉ **tệp/chương trình thực thi**, không phải nơi viết toàn bộ dòng lệnh. Ant sẽ không tự hiểu khoảng trắng trong thuộc tính đó là ranh giới giữa tên chương trình và đối số.
+`executable` specifies the **executable file or program**, not a place to write an entire command line. Ant does not treat spaces inside that attribute as boundaries between the program name and its arguments.
 
-Cách viết dưới đây cũng mong manh:
+This approach is also fragile:
 
 ```xml
-<!-- Dễ sai khi property chứa khoảng trắng. -->
+<!-- Error-prone when properties contain spaces. -->
 <exec executable="git">
     <arg line="-C ${repo.dir} status --short -- ${tracked.file}"/>
 </exec>
 ```
 
-`<arg line="...">` yêu cầu Ant **tách một dòng văn bản thành các đối số**. Nếu giá trị property sau khi thay thế chứa khoảng trắng mà không được nhóm đúng cách, số lượng đối số có thể khác dự tính. Đặt thêm dấu nháy bằng phép nối chuỗi sẽ làm logic trở nên khó bảo trì, đặc biệt khi dữ liệu chứa chính dấu nháy.
+`<arg line="...">` tells Ant to **split a line of text into arguments**. If a property value contains spaces after substitution and is not grouped properly, the argument count can differ from what you expect. Adding quotes via string concatenation makes logic hard to maintain, especially if the data itself contains quote characters.
 
-Giải pháp ưu tiên là khai báo từng đối số rõ ràng:
+The preferred solution is to declare each argument explicitly:
 
 ```xml
 <exec executable="git" failonerror="true">
@@ -47,26 +47,26 @@ Giải pháp ưu tiên là khai báo từng đối số rõ ràng:
 </exec>
 ```
 
-Trong cách viết này, `repo.dir` và `tracked.file` **mỗi giá trị là một đối số**, kể cả khi chứa khoảng trắng. Không cần tự thêm dấu nháy của shell vào nội dung property.
+Written this way, `repo.dir` and `tracked.file` **each become a single argument**, even when they contain spaces. There is no need to add shell quotes into property values.
 
-## 2. Ba lớp cần phân biệt: Ant, danh sách đối số và shell
+## 2. Three Layers to Distinguish: Ant, the Argument List, and the Shell
 
-Một lệnh chạy từ terminal thường đi qua nhiều lớp:
+A command typed in a terminal typically passes through several layers:
 
 ```text
-Người dùng nhập chuỗi vào terminal
+User types a string in the terminal
              |
              v
 Shell (sh, bash, cmd.exe, PowerShell)
-  - phân tích dấu nháy
-  - thay biến hoặc ký tự đặc biệt theo cú pháp shell
-  - xử lý pipe và chuyển hướng khi có yêu cầu
+  - parses quotes
+  - substitutes variables or special characters per shell syntax
+  - handles pipes and redirection when requested
              |
              v
-Chương trình đích + các đối số đã phân tách
+Target program + separated arguments
 ```
 
-Với `<exec executable="...">` và các `<arg>` riêng, Ant chủ động tạo danh sách đối số để khởi chạy chương trình:
+With `<exec executable="...">` and individual `<arg>` elements, Ant constructs the argument list directly to launch the program:
 
 ```text
 Ant build.xml
@@ -79,28 +79,28 @@ Ant build.xml
   arg[5]     = docs/ghi chu.txt
              |
              v
-Tiến trình Git nhận các đối số
+Git process receives the arguments
 ```
 
-Ở đây, Ant **không tự gọi shell chỉ để phân tích các ký tự `|`, `>`, `*` hoặc dấu nháy**. Việc khởi chạy tiến trình vẫn phụ thuộc API của JVM và hệ điều hành; trên Windows, hệ thống và chương trình đích còn có quy tắc chuyển danh sách đối số thành tham số mà ứng dụng nhận. Tuy vậy, không phải tự viết một tầng shell quoting là lợi ích lớn cho khả năng di chuyển giữa hệ điều hành.
+Here, Ant **does not invoke a shell just to parse characters like `|`, `>`, `*`, or quotes**. Process creation still depends on JVM and OS APIs; on Windows, the OS and target program also follow their own rules for turning an argument list into application parameters. Still, avoiding a manual layer of shell quoting is a major portability win.
 
-Hãy phân biệt hai trường hợp:
+Distinguish two cases:
 
-- **Không dùng shell:** chương trình thật nhận `argv`/các đối số; ký tự `*` hoặc `|` thường là dữ liệu thông thường, trừ khi chính chương trình quyết định giải thích chúng.
-- **Chủ động gọi shell:** ví dụ chạy `sh -c` hoặc `cmd /c`, shell sẽ tiếp tục phân tích chuỗi lệnh được truyền cho nó. Khi đó các vấn đề về quoting và khác biệt nền tảng xuất hiện trở lại.
+- **No shell:** the target program receives `argv`/arguments directly; characters like `*` or `|` are normally plain data unless the program itself chooses to interpret them.
+- **Explicitly invoking a shell:** for example running `sh -c` or `cmd /c`, where the shell parses the command string passed to it. At that point, quoting issues and platform differences return.
 
-## 3. Chọn đúng cách viết `<arg>` trong Ant
+## 3. Choosing the Right `<arg>` Form in Ant
 
-`<exec>`, `<java>` và một số tác vụ khác của Ant hỗ trợ phần tử `<arg>`. Mỗi kiểu khai báo có mục đích riêng:
+`<exec>`, `<java>`, and several other Ant tasks support the `<arg>` element. Each form has a distinct purpose:
 
-| Dạng | Ý nghĩa | Tình huống nên dùng |
+| Form | Meaning | When to Use |
 | --- | --- | --- |
-| `<arg value="..."/>` | Truyền **một đối số nguyên vẹn**; khoảng trắng bên trong vẫn thuộc đối số đó | Tên có khoảng trắng, chuỗi `--option=value`, nội dung do property cung cấp |
-| `<arg file="..."/>` | Truyền **một đường dẫn tệp**; Ant giải quyết đường dẫn tương đối theo `basedir` | Đường dẫn tệp/thư mục là một tham số của chương trình |
-| `<arg path="..."/>` | Truyền một chuỗi **đường dẫn theo quy ước path của hệ điều hành**, có thể có danh sách các phần tử | Tham số dạng classpath hoặc danh sách đường dẫn |
-| `<arg line="..."/>` | Ant phân tích một dòng văn bản thành **nhiều đối số** | Danh sách tùy chọn tĩnh, đơn giản, không chứa dữ liệu đường dẫn tùy ý |
+| `<arg value="..."/>` | Passes **one intact argument**; internal spaces remain part of that argument | Names with spaces, `--option=value` strings, property-supplied text |
+| `<arg file="..."/>` | Passes **one file path**; Ant resolves relative paths against `basedir` | A file or directory path passed as a program parameter |
+| `<arg path="..."/>` | Passes a **path string using OS path-list conventions**, potentially with multiple entries | Classpath-style arguments or lists of paths |
+| `<arg line="..."/>` | Ant parses a line of text into **multiple arguments** | Static, simple option lists containing no arbitrary path data |
 
-Ví dụ:
+Example:
 
 ```xml
 <exec executable="some-tool" failonerror="true">
@@ -112,39 +112,39 @@ Ví dụ:
 </exec>
 ```
 
-Chương trình nhận năm đối số: `--title`, `Báo cáo tháng 11`, `--output`, đường dẫn tệp đã được Ant giải quyết, và `--mode=release`. Đoạn này minh họa cấu trúc đối số; `some-tool` là tên chương trình giả định, phải thay bằng công cụ thực tế khi sử dụng.
+The program receives five arguments: `--title`, `Báo cáo tháng 11`, `--output`, the file path resolved by Ant, and `--mode=release`. This snippet illustrates argument structure; `some-tool` is a placeholder program name and must be replaced with an actual tool in real use.
 
-**Không tự bọc giá trị bằng dấu nháy kiểu shell**:
+**Do not wrap values in shell-style quotes**:
 
 ```xml
-<!-- Không cần: dấu nháy có thể trở thành một phần nội dung đối số. -->
+<!-- Unnecessary: quotes may become literal characters inside the argument. -->
 <arg value="&quot;Báo cáo tháng 11&quot;"/>
 
-<!-- Đúng: giá trị có khoảng trắng vẫn là một đối số. -->
+<!-- Correct: a value with spaces remains a single argument. -->
 <arg value="Báo cáo tháng 11"/>
 ```
 
-Tương tự, `<arg value="--title Báo cáo tháng 11"/>` tạo **một đối số dài**, không phải `--title` cùng với giá trị của nó. Việc chia đối số phải khớp với giao diện dòng lệnh của chương trình đích.
+Likewise, `<arg value="--title Báo cáo tháng 11"/>` creates **one long argument**, not `--title` followed by its value. How you split arguments must match the target program's command-line interface.
 
-### Giá trị `path` không tương đương giá trị `file`
+### `path` Is Not Equivalent to `file`
 
-Nếu chương trình cần nhận một đường dẫn duy nhất, `file` thường làm rõ chủ đích hơn:
+If a program expects a single path, `file` expresses the intent more clearly:
 
 ```xml
 <arg file="${source.file}"/>
 ```
 
-Nếu chương trình cần nhận một *danh sách* đường dẫn theo ký tự phân cách đường dẫn của hệ điều hành, `path` có thể phù hợp:
+If a program expects a *list* of paths separated by the OS path-list separator, `path` may be appropriate:
 
 ```xml
 <arg path="${library.path}"/>
 ```
 
-Trường hợp danh sách classpath trong tác vụ Java thường nên dùng chính cơ chế `<classpath>` hoặc `classpathref` của Ant, để Ant xử lý phân cách và thứ tự phần tử. Đừng gộp nhiều đường dẫn thành một chuỗi có dấu `:` cố định rồi giả định Windows cũng hiểu giống Unix; Windows thường dùng `;` cho danh sách path, còn hệ Unix thường dùng `:`.
+For classpath lists in Java tasks, generally use Ant's `<classpath>` or `classpathref` mechanism so Ant manages separators and entry ordering. Do not concatenate multiple paths with a hardcoded `:` assuming Windows understands it like Unix; Windows normally uses `;` for path lists, whereas Unix systems normally use `:`.
 
-## 4. Ví dụ hoàn chỉnh: truyền chuỗi và đường dẫn chứa khoảng trắng
+## 4. Complete Example: Passing Strings and Paths Containing Spaces
 
-Ví dụ dưới đây dùng `<java>` của Ant để chứng minh các đối số được truyền độc lập. Nó chỉ yêu cầu **JDK và Apache Ant**, không cần cài Git hay một CLI bên thứ ba. Cấu trúc dự án:
+The example below uses Ant's `<java>` task to demonstrate that arguments are passed independently. It requires only **JDK and Apache Ant**—no Git or third-party CLI needed. Project structure:
 
 ```text
 ant-arguments/
@@ -154,9 +154,9 @@ ant-arguments/
         └── ShowArguments.java
 ```
 
-### Mã Java nhận đối số
+### Java Code Receiving Arguments
 
-Tạo `src/demo/ShowArguments.java`:
+Create `src/demo/ShowArguments.java`:
 
 ```java
 package demo;
@@ -170,9 +170,9 @@ public class ShowArguments {
 }
 ```
 
-Lớp này không thực hiện thao tác trên tệp; nó in từng phần tử của `args` để người học có thể thấy ranh giới đối số chính xác.
+This class performs no file operations; it prints each element of `args` so you can observe exact argument boundaries.
 
-### Tệp `build.xml`
+### The `build.xml` File
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -182,7 +182,7 @@ Lớp này không thực hiện thao tác trên tệp; nó in từng phần tử
     <property name="message.text" value="Xin chào từ Apache Ant"/>
     <property name="input.file" location="data/tập tin mẫu.txt"/>
 
-    <target name="compile" description="Biên dịch chương trình minh họa">
+    <target name="compile" description="Compile the demonstration program">
         <mkdir dir="${classes.dir}"/>
         <javac srcdir="${src.dir}"
                destdir="${classes.dir}"
@@ -191,7 +191,7 @@ Lớp này không thực hiện thao tác trên tệp; nó in từng phần tử
     </target>
 
     <target name="run" depends="compile"
-            description="In các đối số nhận được">
+            description="Print the received arguments">
         <java classname="demo.ShowArguments"
               classpath="${classes.dir}"
               fork="true"
@@ -203,19 +203,19 @@ Lớp này không thực hiện thao tác trên tệp; nó in từng phần tử
         </java>
     </target>
 
-    <target name="clean" description="Xóa đầu ra biên dịch">
+    <target name="clean" description="Delete compilation outputs">
         <delete dir="build"/>
     </target>
 </project>
 ```
 
-Chạy từ thư mục chứa `build.xml`:
+Run from the directory containing `build.xml`:
 
 ```bash
 ant run
 ```
 
-Phần đầu ra do lớp Java in có dạng:
+The output printed by the Java class looks like:
 
 ```text
 arg[0] = <--message>
@@ -224,21 +224,21 @@ arg[2] = <--input>
 arg[3] = </duong-dan-tuyet-doi/ant-arguments/data/tập tin mẫu.txt>
 ```
 
-Đường dẫn ở `arg[3]` chỉ là minh họa; trên Windows nó có thể bắt đầu bằng ký tự ổ đĩa và dùng dấu `\`. Tệp đầu vào không cần tồn tại vì lớp Java chỉ in chuỗi đối số.
+The path in `arg[3]` is illustrative; on Windows it may start with a drive letter and use `\`. The input file does not need to exist because the Java class only prints the argument strings.
 
-Điều quan trọng là chương trình nhận **bốn đối số**. Cụm `Xin chào từ Apache Ant` vẫn nằm nguyên ở `arg[1]`, và đường dẫn có khoảng trắng vẫn nằm nguyên ở `arg[3]`. Nếu ghép bằng một chuỗi lệnh rồi tách sai, số lượng và vị trí đối số có thể thay đổi.
+The key point is that the program receives **four arguments**. The phrase `Xin chào từ Apache Ant` stays intact in `arg[1]`, and the path with spaces stays intact in `arg[3]`. If they had been joined into a command string and split improperly, the argument count and positions would change.
 
-Có thể thay chuỗi đầu vào qua CLI:
+You can override the input string via the CLI:
 
 ```bash
 ant -Dmessage.text="Bản build kiểm tra" run
 ```
 
-Dấu nháy trong lệnh trên dành cho **shell nơi người dùng nhập lệnh** để chuyển một giá trị duy nhất cho `-Dmessage.text`. Một khi property đã vào Ant, `<arg value="${message.text}"/>` tự duy trì giá trị như một đối số riêng, không cần một lớp nháy bổ sung.
+The quotes in that command are for the **shell where the user types the command**, passing a single value for `-Dmessage.text`. Once the property enters Ant, `<arg value="${message.text}"/>` keeps the value as a separate argument without needing any additional quoting layer.
 
-## 5. Áp dụng với công cụ bên ngoài qua `<exec>`
+## 5. Applying This to External Tools via `<exec>`
 
-Trong dự án thực tế, Ant thường cần gọi công cụ không có task chuyên biệt hoặc task sẵn có chưa đáp ứng yêu cầu. Ví dụ dùng Git:
+In real projects, Ant often needs to invoke a tool that lacks a dedicated task or where built-in tasks fall short. For example, using Git:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -246,7 +246,7 @@ Trong dự án thực tế, Ant thường cần gọi công cụ không có task
     <property name="repo.dir" location="../My Project"/>
     <property name="tracked.file" value="docs/ghi chu.txt"/>
 
-    <target name="status" description="Xem trạng thái một file Git">
+    <target name="status" description="Show Git status for a single file">
         <exec executable="git" failonerror="true">
             <arg value="-C"/>
             <arg file="${repo.dir}"/>
@@ -259,20 +259,20 @@ Trong dự án thực tế, Ant thường cần gọi công cụ không có task
 </project>
 ```
 
-Ví dụ này yêu cầu Git có thể được gọi từ môi trường chạy Ant và `../My Project` là một Git repository hợp lệ. Đường dẫn `tracked.file` được Git hiểu tương đối với repository, còn `repo.dir` là một đối số đường dẫn mà Ant giải quyết từ `basedir`.
+This example requires `git` to be invokable from Ant's runtime environment and `../My Project` to be a valid Git repository. `tracked.file` is interpreted by Git relative to the repository, whereas `repo.dir` is a path argument resolved by Ant relative to `basedir`.
 
-Từng `<arg>` tương ứng với một thành phần của giao diện dòng lệnh Git. Trong đó:
+Each `<arg>` corresponds to one part of Git's command-line interface:
 
-- `-C` yêu cầu Git chuyển sang thư mục được đưa ở **đối số kế tiếp**.
-- `status` là subcommand, `--short` là tùy chọn định dạng.
-- `--` kết thúc vùng tùy chọn trước khi truyền tên đường dẫn. Cách này cũng giảm khả năng tên tệp bắt đầu bằng `-` bị chương trình hiểu nhầm thành một tùy chọn.
-- `docs/ghi chu.txt` là một đối số nguyên vẹn dù chứa khoảng trắng.
+- `-C` instructs Git to switch to the directory given in the **next argument**.
+- `status` is the subcommand, and `--short` is a formatting option.
+- `--` marks the end of options before passing pathnames. This also prevents filenames starting with `-` from being misinterpreted as flags.
+- `docs/ghi chu.txt` arrives as one intact argument despite containing a space.
 
-Ant không cần chạy qua `sh -c "git ..."` hay `cmd /c "git ..."` cho tình huống này. Cơ chế khởi chạy vẫn khác nhau giữa hệ điều hành, và Git vẫn phải có mặt trên máy, nhưng cấu trúc `build.xml` tránh được sự phụ thuộc không cần thiết vào cú pháp phân tích lệnh của shell.
+Ant does not need to run `sh -c "git ..."` or `cmd /c "git ..."` for this case. Process-spawning mechanics still differ across operating systems and Git must still be installed on the machine, yet `build.xml` avoids unnecessary dependence on shell command-parsing syntax.
 
-### Thu thập trạng thái thoát và thông báo lỗi
+### Capturing Exit Status and Error Output
 
-Khi cần chẩn đoán công cụ bên ngoài, có thể dùng các thuộc tính của `<exec>`:
+When diagnosing external tools, you can use `<exec>` attributes:
 
 ```xml
 <target name="git-check">
@@ -297,25 +297,25 @@ Khi cần chẩn đoán công cụ bên ngoài, có thể dùng các thuộc tí
 </target>
 ```
 
-`failonerror="false"` cho phép target tiếp tục nếu chương trình thoát với mã lỗi để tự tạo thông báo; `resultproperty` lưu mã trả về, còn `outputproperty`/`errorproperty` lưu đầu ra chuẩn/đầu ra lỗi. `failifexecutionfails="true"` yêu cầu dừng nếu Ant thậm chí không thể khởi chạy chương trình. Khi chỉ cần dừng ngay nếu exit code khác 0, dùng `failonerror="true"` là đơn giản hơn.
+`failonerror="false"` lets the target continue if the program exits with an error code so you can craft a custom failure message; `resultproperty` captures the return code, while `outputproperty`/`errorproperty` capture standard output/error. `failifexecutionfails="true"` stops the build if Ant cannot even launch the program. When you simply want to abort immediately on any non-zero exit code, `failonerror="true"` is simpler.
 
-Lưu ý property của Ant thường được gán một lần. Đừng giả định có thể chạy cùng một tác vụ lặp lại và ghi đè `git.exit.code` bằng kết quả mới trong cùng project. Ngoài ra, đầu ra của tool có thể chứa bí mật: chỉ in hoặc lưu các giá trị cần thiết cho việc chẩn đoán.
+Note that Ant properties are normally assigned only once. Do not assume you can run the same task repeatedly and overwrite `git.exit.code` with a new result in the same project. Also, tool output may contain secrets: print or store only values needed for diagnostics.
 
-## 6. Thay thao tác shell bằng task gốc của Ant khi có thể
+## 6. Replacing Shell Operations with Native Ant Tasks Whenever Possible
 
-Tách tham số làm lời gọi CLI ổn định hơn, nhưng giải pháp đa nền tảng tốt hơn nữa là **tránh khởi chạy chương trình bên ngoài cho công việc Ant đã hỗ trợ**.
+Separating arguments makes CLI calls more stable, but an even better cross-platform solution is to **avoid launching external programs for work Ant already supports**.
 
-| Công việc mong muốn | Lệnh shell hay gặp | Task Ant nên cân nhắc |
+| Desired Task | Common Shell Command | Ant Task to Consider |
 | --- | --- | --- |
-| Tạo thư mục | `mkdir -p` hoặc `mkdir` với tùy chọn hệ điều hành | `<mkdir dir="..."/>` |
-| Sao chép tập tệp | `cp`, `copy`, `xcopy` | `<copy>` kết hợp `<fileset>` |
-| Xóa thư mục build | `rm -rf`, `rmdir /s /q` | `<delete dir="..."/>` |
-| Đổi tên, di chuyển | `mv`, `move` | `<move>` |
-| Đóng gói, giải nén | `zip`, `unzip` hoặc công cụ riêng | `<zip>`, `<unzip>`, `<jar>` |
-| Biên dịch và chạy Java | Ghép lệnh `javac`, `java` trong shell | `<javac>`, `<java>` |
-| Ghi nội dung vào file | `echo ... > file.txt` | `<echo file="..."/>` |
+| Create directories | `mkdir -p` or OS-specific `mkdir` | `<mkdir dir="..."/>` |
+| Copy file sets | `cp`, `copy`, `xcopy` | `<copy>` with `<fileset>` |
+| Delete build directories | `rm -rf`, `rmdir /s /q` | `<delete dir="..."/>` |
+| Rename or move | `mv`, `move` | `<move>` |
+| Package or extract | `zip`, `unzip`, or custom tools | `<zip>`, `<unzip>`, `<jar>` |
+| Compile and run Java | Shell `javac` / `java` commands | `<javac>`, `<java>` |
+| Write text to a file | `echo ... > file.txt` | `<echo file="..."/>` |
 
-Ví dụ, một lệnh Unix như `cp src/*.properties build/config/` vừa phụ thuộc chương trình `cp`, vừa dựa vào cách shell xử lý `*`. Có thể dùng task Ant:
+For instance, a Unix command like `cp src/*.properties build/config/` depends both on the `cp` program and on how the shell expands `*`. You can use an Ant task instead:
 
 ```xml
 <target name="copy-config">
@@ -326,9 +326,9 @@ Ví dụ, một lệnh Unix như `cp src/*.properties build/config/` vừa phụ
 </target>
 ```
 
-Ant tự xác định tệp phù hợp với mẫu trong `<fileset>` và sao chép chúng. Không cần yêu cầu shell mở rộng wildcard, cũng không cần hai phiên bản lệnh cho Windows và Unix.
+Ant locates files matching the pattern in `<fileset>` and copies them directly. There is no need to rely on shell wildcard expansion or maintain separate commands for Windows and Unix.
 
-Tương tự, thay vì tạo chuỗi `echo Finished > build/result.txt`, viết:
+Similarly, instead of constructing `echo Finished > build/result.txt`, write:
 
 ```xml
 <target name="write-result">
@@ -337,22 +337,22 @@ Tương tự, thay vì tạo chuỗi `echo Finished > build/result.txt`, viết:
 </target>
 ```
 
-Vì Ant sở hữu phần tác vụ, việc xử lý đường dẫn, lỗi tệp và tính tương thích được tập trung vào API task thay vì các tiện ích có cú pháp khác nhau.
+Because Ant owns the task implementation, path handling, file errors, and compatibility are centralized in the task API rather than spread across utilities with divergent syntax.
 
-## 7. Các ký tự shell không tự nhiên có tác dụng trong `<exec>`
+## 7. Shell Operators Do Not Automatically Work Inside `<exec>`
 
-Một số lỗi đa nền tảng đến từ việc quên rằng `<exec>` **không phải một shell command runner**:
+Several cross-platform bugs stem from forgetting that `<exec>` **is not a shell command runner**:
 
-| Cú pháp quen thuộc | Ý nghĩa trong shell | Khi truyền trực tiếp cho executable qua `<arg>` |
+| Familiar Syntax | Meaning in a Shell | When Passed Directly to an Executable via `<arg>` |
 | --- | --- | --- |
-| `|` | Pipe đầu ra giữa các lệnh | Thường chỉ là ký tự trong đối số; không tạo pipeline |
-| `>` / `2>` | Chuyển hướng stdout/stderr | Không chuyển hướng nếu không chạy qua shell |
-| `&&` | Chạy lệnh sau khi lệnh trước thành công | Không tự gọi lệnh thứ hai |
-| `*.java` | Có thể được shell mở rộng thành danh sách tệp | Thường được truyền nguyên văn; tùy chương trình đích có hỗ trợ wildcard hay không |
-| `$HOME` / `%USERPROFILE%` | Shell diễn giải biến theo nền tảng | Không tự được Ant thay thế như property `${...}` |
-| `~` | Shell có thể mở rộng thành home directory | Không nhất thiết được chuyển thành đường dẫn home |
+| `|` | Pipes output between commands | Usually just a literal character inside an argument; creates no pipeline |
+| `>` / `2>` | Redirects stdout/stderr | Does not redirect unless run through a shell |
+| `&&` | Runs next command if previous succeeds | Does not invoke a second command |
+| `*.java` | May be expanded by the shell into a file list | Usually passed verbatim; depends on whether the target program supports wildcards |
+| `$HOME` / `%USERPROFILE%` | Shell substitutes platform variables | Not automatically expanded by Ant like `${...}` properties |
+| `~` | Shell may expand to home directory | Not automatically converted into a home path |
 
-Vì thế, đoạn sau **không có nghĩa** chạy hai chương trình theo thứ tự:
+Therefore, the snippet below **does not** run two commands in sequence:
 
 ```xml
 <exec executable="git">
@@ -363,7 +363,7 @@ Vì thế, đoạn sau **không có nghĩa** chạy hai chương trình theo th�
 </exec>
 ```
 
-Ant chỉ gọi `git` **một lần** và truyền thêm các đối số `&&`, `git`, `log` cho Git. Nếu muốn chạy hai việc có quan hệ phụ thuộc, cách tự nhiên trong Ant là chia thành hai target:
+Ant invokes `git` **once** and passes `&&`, `git`, and `log` as extra arguments to Git. If you want to run two dependent steps, the idiomatic Ant way is to split them into two targets:
 
 ```xml
 <target name="check-status">
@@ -382,13 +382,13 @@ Ant chỉ gọi `git` **một lần** và truyền thêm các đối số `&&`, 
 </target>
 ```
 
-Chạy `ant show-log` sẽ thực hiện `check-status` trước `show-log`, và Ant chịu trách nhiệm quản lý chuỗi phụ thuộc. Mẫu XML này cần được đặt trong một `<project>` hợp lệ và chạy từ thư mục Git repository hoặc cấu hình `dir` thích hợp.
+Running `ant show-log` executes `check-status` before `show-log`, with Ant managing the dependency chain. This XML snippet must be placed inside a valid `<project>` and run from a Git repository directory or with an appropriate `dir` attribute.
 
-## 8. Khi nào thực sự cần shell?
+## 8. When Is a Shell Actually Needed?
 
-Một số thao tác phụ thuộc vào tính năng shell, chẳng hạn pipeline phức tạp hoặc một script `.sh`/`.cmd` đã được tổ chức riêng. Khi đó, gọi shell **có chủ đích** và tách cấu hình theo nền tảng là hợp lý.
+Some operations genuinely depend on shell features, such as complex pipelines or a dedicated `.sh`/`.cmd` script. In those cases, invoking a shell **intentionally** and separating configurations by platform is reasonable.
 
-Ví dụ minh họa cho hệ Unix:
+Illustrative example for Unix systems:
 
 ```xml
 <target name="unix-shell-step">
@@ -399,7 +399,7 @@ Ví dụ minh họa cho hệ Unix:
 </target>
 ```
 
-Ví dụ minh họa cho Windows:
+Illustrative example for Windows:
 
 ```xml
 <target name="windows-shell-step">
@@ -410,31 +410,31 @@ Ví dụ minh họa cho Windows:
 </target>
 ```
 
-`osfamily` giúp Ant giới hạn lời gọi vào họ hệ điều hành thích hợp. Trong hai trường hợp, giá trị cuối cùng **vẫn là một chuỗi lệnh cho shell phân tích**; quy tắc quoting, biến môi trường và ký tự đặc biệt vì vậy tùy thuộc `sh` hoặc `cmd`. Các ví dụ cố ý đơn giản và có chuỗi tĩnh để làm rõ ranh giới này.
+`osfamily` restricts each call to the matching OS family. In both cases, the final value **is still a command string parsed by the shell**; quoting rules, environment variables, and special characters therefore depend on `sh` or `cmd`. These examples are intentionally simple with static strings to highlight this boundary.
 
-Khi lệnh nhận dữ liệu động (tên tệp, thông điệp, tham số người dùng), không nên chỉ nối dữ liệu đó vào chuỗi cho `sh -c` hoặc `cmd /c`: các ký tự đặc biệt có thể bị diễn giải thành cú pháp mới. Nếu không tránh được shell, cần xử lý quoting theo **đúng loại shell**, kiểm soát đầu vào và giảm phần lệnh tự ghép đến mức tối thiểu. Việc tách `<arg>` ở lớp bên ngoài không tự giải quyết vấn đề nếu một `<arg>` cuối vẫn là cả chuỗi `-c` chứa dữ liệu chưa được bảo vệ.
+When a command receives dynamic data (filenames, messages, user arguments), do not simply concatenate that data into a string for `sh -c` or `cmd /c`: special characters could be interpreted as new syntax. If a shell cannot be avoided, apply quoting rules for that **exact shell**, validate inputs, and minimize any dynamically constructed command text. Splitting `<arg>` at the outer level does not solve the problem if the final `<arg>` is still an entire `-c` string containing unescaped data.
 
-Với batch script Windows, việc gọi qua `cmd /c` cũng có thể cần thiết vì `.bat`/`.cmd` không giống một chương trình thực thi độc lập trên mọi Java/Windows runtime. Với script Unix, cần chú ý quyền thực thi và shebang hoặc gọi `sh script.sh` nếu script phù hợp cú pháp shell đó. Tốt nhất chỉ dùng script riêng khi nó thật sự cần hành vi của shell hoặc môi trường bên ngoài.
+For Windows batch scripts, invoking through `cmd /c` can also be necessary because `.bat`/`.cmd` files are not standalone executables across all Java/Windows runtimes. For Unix scripts, pay attention to execute permissions and the shebang line, or call `sh script.sh` if the script matches that shell's syntax. Only use separate scripts when shell behavior or external environment setup is truly needed.
 
-## 9. Đường dẫn, biến môi trường và XML: ba nguồn nhầm lẫn khác nhau
+## 9. Paths, Environment Variables, and XML: Three Distinct Sources of Confusion
 
-### Đường dẫn có dấu cách và dấu phân cách
+### Paths with Spaces and Separators
 
-Khi đường dẫn được truyền dưới dạng đối số riêng, không cần tự đổi dấu cách thành `\ ` hay bọc toàn bộ đường dẫn trong dấu nháy. Dùng `${basedir}`, thuộc tính `file`/`location`, hoặc task `<path>` để Ant xử lý đường dẫn trong bối cảnh hệ điều hành.
+When a path is passed as an individual argument, there is no need to manually escape spaces as `\ ` or wrap the entire path in quotes. Use `${basedir}`, `file`/`location` attributes, or `<path>` so Ant handles paths in the context of the current OS.
 
-Không nên nối một đường dẫn cố định của Unix như `/tmp/output` rồi mặc định đường dẫn đó có nghĩa tương đương trên Windows. Cũng không nên tự chia `C:\My Project\file.txt` theo khoảng trắng. Mục đích của `<arg file="...">` chính là tách việc xử lý đường dẫn khỏi việc phân tách đối số.
+Do not hardcode a Unix path like `/tmp/output` and assume it has an equivalent meaning on Windows. Likewise, do not manually split `C:\My Project\file.txt` on whitespace. The entire point of `<arg file="...">` is to separate path resolution from argument splitting.
 
-### Biến môi trường của tiến trình khác property Ant
+### Process Environment Variables Differ from Ant Properties
 
-Để đọc biến môi trường dưới dạng property của Ant, có thể nạp chúng tường minh:
+To read environment variables as Ant properties, load them explicitly:
 
 ```xml
 <property environment="env"/>
 ```
 
-Sau đó có thể tham chiếu, chẳng hạn `${env.JAVA_HOME}` nếu biến này thực sự được thiết lập. Cú pháp `${...}` do Ant xử lý, không phải cú pháp thay biến của `cmd.exe` hoặc `sh`. Tên biến và giá trị khả dụng giữa Windows, Linux và macOS có thể khác nhau.
+You can then reference them—for example, `${env.JAVA_HOME}` if that variable is actually set. The `${...}` syntax is evaluated by Ant, not by `cmd.exe` or `sh` variable expansion. Available variable names and values can vary across Windows, Linux, and macOS.
 
-Để đặt biến môi trường cho tiến trình con của `<exec>`, có thể dùng `<env>`:
+To set an environment variable for an `<exec>` child process, use `<env>`:
 
 ```xml
 <exec executable="some-tool" failonerror="true">
@@ -443,11 +443,11 @@ Sau đó có thể tham chiếu, chẳng hạn `${env.JAVA_HOME}` nếu biến n
 </exec>
 ```
 
-Trong ví dụ này, `APP_MODE` là biến môi trường truyền vào chương trình con; `--check` vẫn là đối số riêng. `some-tool` là chương trình giả định. Không cần ghép cú pháp `APP_MODE=test some-tool --check` theo Unix hay `set APP_MODE=test && some-tool --check` theo Windows.
+Here, `APP_MODE` is passed as an environment variable to the child program, while `--check` remains a separate argument (`some-tool` is a placeholder). You do not need Unix `APP_MODE=test some-tool --check` or Windows `set APP_MODE=test && some-tool --check` syntax.
 
-### XML cũng có quy tắc escape riêng
+### XML Also Has Its Own Escaping Rules
 
-Trong thuộc tính XML, ký tự `&` phải viết `&amp;`, ký tự `<` phải viết `&lt;`, và dấu nháy bên trong thuộc tính được bọc bằng dấu nháy kép có thể dùng `&quot;`. Đó là **escape của XML**, không phải escape của shell:
+Inside XML attributes, `&` must be written `&amp;`, `<` must be written `&lt;`, and quotes inside a double-quoted attribute can use `&quot;`. This is **XML escaping**, not shell escaping:
 
 ```xml
 <exec executable="some-tool">
@@ -455,30 +455,30 @@ Trong thuộc tính XML, ký tự `&` phải viết `&amp;`, ký tự `<` phải
 </exec>
 ```
 
-Chương trình đích nhận một đối số có nội dung `Tom & Jerry`. Nếu thêm dấu nháy shell vào chuỗi này, kết quả có thể không còn như mong muốn.
+The target program receives a single argument whose content is `Tom & Jerry`. Adding shell quotes around this string would yield unwanted results.
 
-## 10. Những sai sót nên tránh khi chuyển từ lệnh terminal sang Ant
+## 10. Mistakes to Avoid When Porting Terminal Commands to Ant
 
-1. **Đặt cả dòng lệnh vào `executable`.** Hãy để `executable` là chương trình và khai báo các tùy chọn bằng `<arg>`.
-2. **Dùng `<arg line>` cho dữ liệu động có khoảng trắng hoặc dấu nháy.** Nên tách từng tham số và truyền nội dung động bằng `value` hay đường dẫn bằng `file`.
-3. **Tự chèn dấu nháy vào `value`.** Dấu nháy có thể được gửi như một phần dữ liệu, vì ở đây không có shell để loại bỏ nó.
-4. **Giả định wildcard, pipe, redirection hay `&&` được thực thi.** Hãy dùng các task Ant, target với `depends`, hoặc gọi shell tường minh chỉ khi cần.
-5. **Giả định mọi hệ điều hành đều có cùng một công cụ.** Tách đối số không cài đặt `git`, `bash` hay các tiện ích Linux trên Windows; cần quản lý tiền điều kiện hoặc chọn task Ant gốc.
-6. **Không kiểm tra trạng thái thoát của chương trình.** Với công việc bắt buộc, nên dùng `failonerror="true"` hoặc thu `resultproperty` và chủ động đánh giá mã lỗi.
-7. **Gộp dữ liệu không tin cậy vào chuỗi `sh -c`/`cmd /c`.** Điều đó đưa lớp phân tích shell trở lại và có thể làm dữ liệu trở thành một phần cú pháp lệnh.
+1. **Putting the entire command line into `executable`.** Keep `executable` as the program name and declare options with `<arg>`.
+2. **Using `<arg line>` for dynamic data containing spaces or quotes.** Split each parameter and pass dynamic text via `value` or paths via `file`.
+3. **Manually inserting quotes into `value`.** Quotes may be passed verbatim as data because there is no shell to strip them.
+4. **Assuming wildcards, pipes, redirection, or `&&` will execute.** Use Ant tasks, targets with `depends`, or explicit shell invocations only when necessary.
+5. **Assuming every OS has the same tools installed.** Separating arguments does not install `git`, `bash`, or Linux utilities on Windows; manage preconditions or choose native Ant tasks.
+6. **Ignoring the program's exit status.** For required steps, set `failonerror="true"` or capture `resultproperty` and check the exit code explicitly.
+7. **Interpolating untrusted data into `sh -c`/`cmd /c` strings.** That reintroduces shell parsing and allows data to become command syntax.
 
-## 11. Quy trình chuyển một lệnh shell sang cấu hình Ant đa nền tảng
+## 11. Workflow for Converting a Shell Command into Cross-Platform Ant Configuration
 
-Khi nhận một lệnh từ tài liệu hoặc script cũ, có thể xử lý theo trình tự:
+When taking a command from documentation or a legacy script, follow this sequence:
 
-1. **Xác định chương trình thật:** `git`, `java`, `python` hay tiện ích hệ điều hành; phân biệt tên chương trình với các tùy chọn.
-2. **Tìm task Ant tương đương:** nếu chỉ copy, delete, mkdir, compile hoặc đóng gói, ưu tiên task có sẵn.
-3. **Liệt kê từng đối số logic:** tùy chọn nào đứng riêng, tùy chọn nào cần giá trị ở đối số kế tiếp, giá trị nào là đường dẫn, chuỗi nào chứa khoảng trắng.
-4. **Viết `<exec>`/`<java>` với các `<arg>` riêng:** dùng `value` cho chuỗi thông thường, `file` cho đường dẫn đơn, `path` khi đúng ngữ nghĩa danh sách đường dẫn.
-5. **Chuyển phần phụ thuộc shell sang Ant:** thay `&&` bằng target với `depends`, chuyển hướng bằng thuộc tính output thích hợp hoặc task ghi file, wildcard tệp bằng `<fileset>`.
-6. **Chỉ dùng shell cho thao tác thực sự cần nó:** tách nhánh hệ điều hành khi bắt buộc và kiểm soát dữ liệu đưa vào chuỗi shell.
-7. **Quan sát kết quả ở từng nền tảng dự kiến:** xem số lượng đối số, đường dẫn thực tế, output và exit code; xác nhận chương trình yêu cầu có mặt ở môi trường build.
+1. **Identify the real program:** `git`, `java`, `python`, or an OS utility; separate the program name from its options.
+2. **Look for an equivalent Ant task:** if the work is simply copying, deleting, creating directories, compiling, or packaging, prefer built-in tasks.
+3. **List each logical argument:** which options stand alone, which options take a value in the next argument, which values are paths, and which strings contain spaces.
+4. **Write `<exec>`/`<java>` with separate `<arg>` elements:** use `value` for plain strings, `file` for single paths, and `path` when path-list semantics apply.
+5. **Translate shell glue into Ant:** replace `&&` with target `depends`, redirection with output attributes or file tasks, and file wildcards with `<fileset>`.
+6. **Reserve shells for tasks that truly need them:** isolate OS branches when required and sanitize/control any data passed into shell strings.
+7. **Observe results on each target platform:** inspect argument counts, resolved paths, output, and exit codes; verify required programs exist in the build environment.
 
-Ví dụ một mục tiêu như "sao chép các file `.properties` sang thư mục build rồi chạy chương trình Java với tên dự án chứa khoảng trắng" nên được mô tả thành hai target Ant và các đối số của `<java>`. Khi đó Ant trực tiếp quản lý tác vụ sao chép, đường dẫn và thứ tự thực hiện, còn chương trình Java nhận những giá trị riêng biệt.
+For example, a goal like "copy `.properties` files to the build directory and then run a Java program with a project name containing spaces" should be modeled as two Ant targets and individual `<java>` arguments. Ant then directly manages the copy, paths, and execution order while the Java program receives distinct values.
 
-**Nguyên tắc cốt lõi:** một tham số logic nên được truyền thành **một đối số có cấu trúc**. Tách `executable` khỏi các `<arg>`, dùng các task Ant khi có sẵn và chỉ gọi shell có chủ đích sẽ giúp build ít nhạy cảm hơn với dấu cách, dấu nháy, quy tắc phân cách đường dẫn và khác biệt giữa các hệ điều hành.
+**Core principle:** one logical parameter should be passed as **one structured argument**. Separating `executable` from `<arg>` elements, using Ant tasks when available, and invoking a shell only intentionally makes builds far less sensitive to spaces, quotes, path-separator rules, and operating system differences.

@@ -1,89 +1,89 @@
-# Thiết kế hai aspect có thứ tự và kiểm chứng chuỗi thực thi
+# Designing Two Ordered Aspects and Verifying Execution Chains
 
-## Mục tiêu bài tập tổng hợp
+## Capstone exercise objectives
 
-Khi một join point khớp nhiều aspect trong lập trình hướng khía cạnh (**Aspect-Oriented Programming, AOP**), **thứ tự chạy advice quyết định thứ tự quan sát hành vi**. Hai aspect đều đúng khi chạy riêng vẫn có thể tạo log, metric hoặc ngữ nghĩa khác nhau khi kết hợp. Đặc biệt, với **around advice**, việc đi vào và đi ra tạo nên **cấu trúc lồng nhau**: advice bên ngoài chạy phần “trước” đầu tiên nhưng chạy phần “sau” cuối cùng.
+When a join point matches multiple aspects in **Aspect-Oriented Programming (AOP)**, **advice execution order determines observable behavior order**. Two aspects that are individually correct can still produce different logs, metrics, or semantics when combined. In particular, with **around advice**, entry and exit form a **nested structure**: the outer advice runs its “before” part first yet runs its “after” part last.
 
-Trong bài này, bạn sẽ thiết kế **hai aspect có trách nhiệm riêng**, chỉ định thứ tự bọc, tính tay chuỗi sự kiện mong đợi, chạy chương trình Java 17+ để kiểm chứng cả đường thành công lẫn lỗi, rồi đảo thứ tự để quan sát sự khác biệt. Đây là một bài tập có lời giải và các tiêu chí tự kiểm tra, không chỉ là ví dụ ghi log hai lần.
+In this lesson, you will design **two aspects with distinct responsibilities**, specify wrapping order, manually calculate the expected event sequence, run a Java 17+ program to verify both success and failure paths, and then reverse the order to observe the difference. This is a hands-on exercise with a worked solution and self-check criteria, not just a double-logging snippet.
 
-Sau khi hoàn thành, bạn cần:
+Upon completion, you should be able to:
 
-1. Phân biệt **aspect**, **join point**, **pointcut**, **before/after/around advice** và **weaving**.
-2. Dự đoán được chuỗi `before → proceed → afterReturning/afterThrowing → finally` khi hai advice bao quanh nhau.
-3. Thiết kế hai aspect có nhiệm vụ tách biệt, không ghi trùng và không thay đổi giá trị trả về/ngoại lệ gốc.
-4. Nêu được thứ tự áp dụng bằng một chính sách rõ ràng; không phụ thuộc thứ tự tình cờ của classpath, reflection hay lần khởi tạo.
-5. Viết phép kiểm tra xác nhận thứ tự sự kiện, bao gồm cả trường hợp đổi thứ tự và nghiệp vụ ném lỗi.
-6. Biết mở rộng kiểm thử cho điểm cắt chồng nhau, lời gọi lồng nhau, bất đồng bộ, thread khác và lỗi ngay trong advice.
+1. Distinguish **aspect**, **join point**, **pointcut**, **before/after/around advice**, and **weaving**.
+2. Predict the `before → proceed → afterReturning/afterThrowing → finally` sequence when two advice wrap one another.
+3. Design two aspects with separated duties, no duplicate recording, and unchanged original return values/exceptions.
+4. State application order via an explicit policy rather than relying on accidental classpath, reflection, or initialization order.
+5. Write checks verifying event ordering, including reversed ordering and business exceptions.
+6. Extend testing to overlapping pointcuts, nested calls, async flows, multiple threads, and failures inside advice itself.
 
-**Phạm vi:** kiến thức AOP cơ bản và nâng cao theo nghĩa chung. Không có một cú pháp khai báo thứ tự chung cho mọi công cụ AOP; chương trình bên dưới dùng JDK dynamic proxy để **mô phỏng chính xác việc lồng hai around advice theo thứ tự được chỉ định**, từ đó minh họa nguyên tắc thứ tự mà không lệ thuộc vào thư viện AOP cụ thể.
+**Scope:** general foundational and advanced AOP knowledge. There is no single ordering syntax shared by all AOP tools; the program below uses JDK dynamic proxies to **accurately simulate nesting two around advice in a specified order**, illustrating ordering principles without tying you to a specific AOP library.
 
-## 1. Ôn lại đúng các khái niệm cần dùng
+## 1. Reviewing the exact concepts needed
 
-| Khái niệm | Vai trò trong bài tập |
+| Concept | Role in this exercise |
 | --- | --- |
-| **Aspect** | Thành phần gom một trách nhiệm xuyên suốt, ví dụ tracing hoặc audit |
-| **Join point** | Vị trí có thể được chặn, ở đây là lời gọi tới `Service.execute(...)` qua proxy |
-| **Pointcut** | Điều kiện quyết định những join point nào được áp dụng advice |
-| **Advice** | Hành vi bổ sung tại join point, có thể chạy trước/sau/bao quanh |
-| **Around advice** | Bao lấy thao tác gốc; có thể gọi tiếp (`proceed`), quan sát kết quả và lỗi |
-| **Weaving/interception** | Cơ chế gắn advice vào thực thi: có thể là biến đổi bytecode hoặc chặn qua proxy, tùy công nghệ |
-| **Precedence/order** | Quy tắc xác định aspect nào là tầng ngoài và tầng trong ở một join point có nhiều aspect |
+| **Aspect** | Component encapsulating one cross-cutting responsibility, such as tracing or auditing |
+| **Join point** | Interceptable point, here calls to `Service.execute(...)` through a proxy |
+| **Pointcut** | Condition determining which join points receive advice |
+| **Advice** | Additional behavior at a join point, running before, after, or around |
+| **Around advice** | Wraps the target operation; can continue (`proceed`), inspect results, and handle errors |
+| **Weaving / interception** | Mechanism attaching advice to execution: bytecode transformation or proxy interception, depending on technology |
+| **Precedence / order** | Rule determining which aspect is outer and which is inner when multiple aspects share a join point |
 
-Lưu ý: **thứ tự đăng ký aspect, thứ tự chạy advice, thứ tự các join point và thứ tự xuất hiện bản ghi ở sink bất đồng bộ là các vấn đề khác nhau**. Ví dụ này kiểm chứng **thứ tự thực thi trong một lời gọi đồng bộ** bằng cách thêm sự kiện vào danh sách trong cùng thread. Nó không tuyên bố rằng các log đi qua hàng đợi bất đồng bộ sẽ đến hệ thống lưu trữ theo đúng thứ tự đó.
+Note: **aspect registration order, advice execution order, join point order, and record arrival order at an asynchronous sink are distinct issues**. This example verifies **execution order within a synchronous call** by appending events to a list on the same thread. It makes no claim that logs passing through an async queue arrive at storage in that exact order.
 
-Trong các cơ chế AOP khác nhau, việc ưu tiên advice có thể được cấu hình theo annotation, khai báo precedence, trình tự wrapper hoặc quy tắc weaving. Không tự giả định “aspect nào viết trước trong tệp thì chạy trước”. Bạn phải biết cơ chế cụ thể rồi kiểm chứng trên chương trình thật.
+Across AOP mechanisms, advice precedence may be configured via annotations, precedence declarations, wrapper order, or weaving rules. Never assume “the aspect written first in a file runs first”. Learn your specific mechanism and verify it on a real program.
 
-## 2. Đề bài: hai aspect, một phương thức nghiệp vụ
+## 2. Problem statement: two aspects, one business method
 
-Giả sử có interface nghiệp vụ:
+Suppose there is a business interface:
 
 ```java
-// Giao diện bài toán.
+// Problem interface.
 interface Service {
     String execute(String input);
 }
 ```
 
-Nghiệp vụ:
+Business behavior:
 
-- Khi input khác `"fail"`: trả `"ok:" + input`.
-- Khi input bằng `"fail"`: ném `IllegalStateException("rejected")`.
-- Bản thân nghiệp vụ chỉ ghi một dấu vết “đang thực thi” và thêm một dấu vết trả kết quả hoặc ném lỗi.
+- When input is not `"fail"`: returns `"ok:" + input`.
+- When input equals `"fail"`: throws `IllegalStateException("rejected")`.
+- Business logic itself records only one “executing” trace and adds one return or throw trace.
 
-Bạn cần thiết kế:
+Design:
 
 **Aspect 1 — TraceAspect**
 
-- Trước khi đi vào tầng tiếp theo: thêm `Trace.before`.
-- Khi tầng tiếp theo hoàn tất bình thường: thêm `Trace.afterReturning`.
-- Khi tầng tiếp theo ném ngoại lệ: thêm `Trace.afterThrowing:<ExceptionType>`.
-- Ở mọi đường thoát: thêm `Trace.finally`.
-- Không thay đổi kết quả nghiệp vụ và không nuốt ngoại lệ.
+- Before entering the next layer: add `Trace.before`.
+- When the next layer completes normally: add `Trace.afterReturning`.
+- When the next layer throws an exception: add `Trace.afterThrowing:<ExceptionType>`.
+- On every exit path: add `Trace.finally`.
+- Never alter business results or swallow exceptions.
 
 **Aspect 2 — AuditAspect**
 
-- Trước khi đi vào tầng tiếp theo: thêm `Audit.before`.
-- Khi tầng tiếp theo hoàn tất bình thường: thêm `Audit.afterReturning`.
-- Khi tầng tiếp theo ném ngoại lệ: thêm `Audit.afterThrowing:<ExceptionType>`.
-- Ở mọi đường thoát: thêm `Audit.finally`.
-- Không tự ý thay đổi kết quả/ngoại lệ, không ghi tham số nhạy cảm.
+- Before entering the next layer: add `Audit.before`.
+- When the next layer completes normally: add `Audit.afterReturning`.
+- When the next layer throws an exception: add `Audit.afterThrowing:<ExceptionType>`.
+- On every exit path: add `Audit.finally`.
+- Never arbitrarily alter results/exceptions, and never log sensitive arguments.
 
-Trong bài thực tế, trace thường gắn với correlation/span và audit thường là sự kiện có cấu trúc về hành động/kết quả. Để tập trung vào **thứ tự thực thi**, bản demo ghi các chuỗi sự kiện ngắn, dễ đối chiếu. Hai aspect có thể có code khung giống nhau vì cùng áp dụng dạng around advice; **mục đích, chính sách dữ liệu và mức độ tin cậy của chúng vẫn khác nhau** khi triển khai thật.
+In real practice, tracing typically ties to correlation/spans while auditing produces structured events on actions/outcomes. To keep focus on **execution order**, this demo records short, easily compared event strings. Both aspects may share similar skeleton code because both act as around advice; **their purpose, data policies, and reliability guarantees remain distinct** in real deployments.
 
-### Yêu cầu kiểm chứng
+### Verification requirements
 
-Thực hiện ít nhất bốn kịch bản:
+Execute at least four scenarios:
 
-1. **Trace bên ngoài, Audit bên trong — thành công.**
-2. **Trace bên ngoài, Audit bên trong — nghiệp vụ ném lỗi.**
-3. **Audit bên ngoài, Trace bên trong — thành công.**
-4. **Audit bên ngoài, Trace bên trong — nghiệp vụ ném lỗi.**
+1. **Trace outer, Audit inner — success.**
+2. **Trace outer, Audit inner — business throws exception.**
+3. **Audit outer, Trace inner — success.**
+4. **Audit outer, Trace inner — business throws exception.**
 
-Với mỗi kịch bản, lưu chuỗi sự kiện thành một danh sách có thứ tự, so sánh với chuỗi mong đợi và chỉ in `CHECK=PASS` nếu khớp **đúng từng phần tử, đúng thứ tự, đúng số lần**. Nếu sai, chương trình phải báo lỗi kiểm chứng.
+For each scenario, capture the event sequence in an ordered list, compare against the expected list, and print `CHECK=PASS` only if **every element, its order, and its count match exactly**. If mismatched, the program must report a verification failure.
 
-## 3. Phân tích trước khi viết code: quy tắc lồng nhau
+## 3. Analysis before coding: the nesting rule
 
-Gọi hai aspect là A và B. Nếu **A là tầng ngoài**, **B là tầng trong**, còn J là join point nghiệp vụ, luồng đồng bộ có dạng:
+Call the two aspects A and B. If **A is the outer layer**, **B is the inner layer**, and J is the business join point, synchronous flow takes the shape:
 
 ```text
 Caller
@@ -110,15 +110,15 @@ A.afterReturning / A.afterThrowing
 A.finally
   |
   v
-Caller nhận result / exception
+Caller receives result / exception
 ```
 
-Những sự kiện `afterReturning` và `afterThrowing` loại trừ nhau đối với **mỗi advice trong một lần thực thi** theo contract của demo: thành công thì nhánh return, lỗi thì nhánh throw. `finally` chạy trong cả hai trường hợp. Điều này không có nghĩa mọi framework AOP đều định nghĩa advice riêng tên tương tự với cách ưu tiên y hệt nhau; đây là ngữ nghĩa của hai khối `try/catch/finally` trong bài.
+`afterReturning` and `afterThrowing` are mutually exclusive for **each advice within one execution** under the demo's contract: normal return takes the returning branch, failure takes the throwing branch. `finally` runs in both cases. This does not imply every AOP framework defines separate named advice with identical precedence rules; it reflects the semantics of the two `try/catch/finally` blocks used here.
 
-Cách hiểu chính xác hơn cho một around advice:
+A more exact view of one around advice:
 
 ```java
-// Mã giả: proceed() đại diện cho lời gọi tầng tiếp theo.
+// Pseudocode: proceed() represents calling the next layer.
 Object around() throws Throwable {
     events.add("A.before");
     try {
@@ -134,11 +134,11 @@ Object around() throws Throwable {
 }
 ```
 
-Chú ý: `A.afterReturning` diễn ra **sau khi toàn bộ tầng bên trong đã trở về bình thường**. Nếu B dùng `finally`, thì `B.finally` phải chạy trước khi A thấy tầng trong đã hoàn tất. Ngược lại, nếu J ném lỗi, B xử lý hoặc truyền lỗi lên trước; A chỉ thấy lỗi nếu B tiếp tục ném lỗi.
+Pay attention: `A.afterReturning` runs **after the entire inner layer has returned normally**. Because B uses `finally`, `B.finally` must execute before A sees the inner layer finish. Conversely, if J throws, B handles or rethrows first; A sees the error only if B propagates it.
 
-### 3.1. Một phép thử suy luận
+### 3.1. A quick mental check
 
-Giả sử A bao ngoài B và J trả kết quả bình thường:
+Suppose A wraps B and J returns normally:
 
 ```text
 A.before
@@ -150,7 +150,7 @@ A.afterReturning
 A.finally
 ```
 
-Nếu đảo A và B:
+If A and B are swapped:
 
 ```text
 B.before
@@ -162,11 +162,11 @@ B.afterReturning
 B.finally
 ```
 
-Thứ tự các sự kiện trước và sau **đảo theo cấu trúc bọc**, chứ không phải tất cả `before` chạy theo một thứ tự rồi tất cả `after` cũng chạy cùng chiều. Đây là ý tưởng trọng tâm phải nắm trước khi viết chương trình.
+Before and after event order **reverses in a nested manner**, rather than all `before` hooks running in one order followed by all `after` hooks running in that same direction. This is the core idea to grasp before writing code.
 
-### 3.2. Lỗi có thể làm thay đổi chuỗi ra sao?
+### 3.2. How can errors alter the sequence?
 
-Nếu J ném `IllegalStateException`, với A ngoài B:
+If J throws `IllegalStateException`, with A outside B:
 
 ```text
 A.before
@@ -179,15 +179,15 @@ A.afterThrowing:IllegalStateException
 A.finally
 ```
 
-Nhưng nếu B **bắt lỗi rồi trả một kết quả dự phòng**, A có thể chạy nhánh `afterReturning` vì **từ góc nhìn A, tầng B đã trả bình thường**. Đây là lý do không thể suy luận chuỗi chỉ từ việc “nghiệp vụ có ném lỗi” mà bỏ qua hành vi của từng advice.
+Yet if B **catches the error and returns a fallback**, A runs `afterReturning` because **from A's perspective, layer B returned normally**. That is why you cannot deduce the sequence solely from “business threw an error” without knowing each advice's behavior.
 
-Trong lời giải chính, cả hai aspect đều truyền tiếp lỗi nguyên trạng, nên chuỗi dễ kiểm chứng hơn.
+In the main solution, both aspects rethrow errors untouched, making the sequence clean to verify.
 
-## 4. Thiết kế trước khi triển khai
+## 4. Design before implementation
 
-Mỗi aspect trong demo là một **wrapper** quanh đối tượng cùng interface. Wrapper gọi tầng tiếp theo và sinh event theo kết quả; tầng sâu nhất là đối tượng nghiệp vụ.
+Each aspect in the demo is a **wrapper** around an object implementing the same interface. A wrapper invokes the next layer and appends events based on outcome; the innermost layer is the business object.
 
-Khi cấu hình **Trace ngoài, Audit trong**:
+When configured as **Trace outer, Audit inner**:
 
 ```text
 Client
@@ -199,38 +199,38 @@ Client
                 +--> BusinessService
 ```
 
-Phần tạo cấu trúc:
+Construction snippet:
 
 ```java
-// Mã minh họa, các hàm định nghĩa ở chương trình hoàn chỉnh.
+// Illustrative code; functions are defined in the full program.
 Service traceOutsideAudit = trace(audit(business, events), events);
 ```
 
-Phải đọc từ trong ra ngoài: `audit(business, events)` tạo proxy Audit bọc business; sau đó `trace(...)` tạo proxy Trace bọc proxy Audit. **Lớp wrapper cuối cùng được gắn ở ngoài cùng**.
+Read from inside out: `audit(business, events)` builds an Audit proxy wrapping `business`; then `trace(...)` builds a Trace proxy wrapping the Audit proxy. **The outermost wrapper is applied last**.
 
-Cấu hình đảo:
+Reversed configuration:
 
 ```java
 Service auditOutsideTrace = audit(trace(business, events), events);
 ```
 
-Trong một hệ thống AOP sử dụng thứ tự qua cấu hình, thao tác tương đương là định nghĩa **rõ precedence** cho hai aspect; không nhất thiết viết hai lệnh bao bọc thủ công. Việc bọc proxy trong ví dụ giúp thứ tự nhìn thấy được, phù hợp cho kiểm chứng.
+In an AOP framework configured declaratively, the equivalent step is declaring **explicit precedence** between the two aspects rather than manually nesting wrapper calls. Proxy wrapping in this example makes ordering visible and easy to verify.
 
-### Các bất biến cần bảo toàn
+### Invariants to preserve
 
-- Một lời gọi đến nghiệp vụ gốc chỉ diễn ra **một lần**, trừ khi yêu cầu retry được thiết kế tường minh (bài này không có retry).
-- `before` của mỗi aspect chỉ chạy một lần cho một lượt chặn.
-- Nếu tầng tiếp theo hoàn thành bình thường: chỉ chạy `afterReturning`.
-- Nếu tầng tiếp theo ném lỗi: chỉ chạy `afterThrowing`, truyền lại lỗi gốc.
-- `finally` luôn chạy sau nhánh return hoặc throw tương ứng.
-- Không tự ghi event quá chi tiết đến mức làm thay đổi thời gian hoặc phụ thuộc trạng thái async.
-- Chuỗi sự kiện kết thúc ở caller có kết quả/ngoại lệ nhất quán với nghiệp vụ.
+- Each call to the target business logic executes **exactly once**, unless a retry requirement is explicitly designed (no retries here).
+- Each aspect's `before` runs once per interception.
+- If the next layer completes normally: only `afterReturning` runs.
+- If the next layer throws: only `afterThrowing` runs, rethrowing the original error.
+- `finally` always runs after its corresponding return or throw branch.
+- Avoid overly verbose event recording that skews timing or relies on async state.
+- The sequence ends with the caller observing a result or exception consistent with business logic.
 
-## 5. Lời giải Java 17+: hai aspect có thứ tự rõ ràng
+## 5. Java 17+ solution: two aspects with explicit ordering
 
-Dùng JDK dynamic proxy để minh họa hai around advice. Chương trình có thể lưu trong một tệp, không cần thư viện ngoài.
+Use JDK dynamic proxies to model two around advice. The entire program fits in one file with no external libraries.
 
-Tạo tệp **`AspectOrderExercise.java`** với toàn bộ nội dung dưới đây:
+Create **`AspectOrderExercise.java`** with the complete contents below:
 
 ```java
 import java.lang.reflect.InvocationHandler;
@@ -267,7 +267,7 @@ public class AspectOrderExercise {
         }
     }
 
-    // Gọi tầng tiếp theo, rồi gỡ wrapper của reflection nếu có lỗi.
+    // Call the next layer, unwrapping reflection wrapper on error.
     private static Object callNext(
             Service next, Method method, Object[] args) throws Throwable {
         try {
@@ -387,7 +387,7 @@ public class AspectOrderExercise {
         List<String> events = new ArrayList<>();
         Service business = new BusinessService(events);
 
-        // Trace là tầng ngoài, Audit là tầng trong.
+        // Trace is outer layer, Audit is inner layer.
         Service traceOutsideAudit =
                 trace(audit(business, events), events);
 
@@ -421,7 +421,7 @@ public class AspectOrderExercise {
                 )
         );
 
-        // Đảo thứ tự: Audit là tầng ngoài, Trace là tầng trong.
+        // Reverse order: Audit is outer layer, Trace is inner layer.
         Service auditOutsideTrace =
                 audit(trace(business, events), events);
 
@@ -458,16 +458,16 @@ public class AspectOrderExercise {
 }
 ```
 
-### 5.1. Biên dịch và chạy
+### 5.1. Compiling and running
 
-Bằng JDK 17 trở lên, ở thư mục chứa tệp:
+With JDK 17 or later, in the file's directory:
 
 ```bash
 javac AspectOrderExercise.java
 java AspectOrderExercise
 ```
 
-Đầu ra mong đợi:
+Expected output:
 
 ```text
 == trace > audit, success ==
@@ -516,76 +516,76 @@ error=IllegalStateException:rejected
 CHECK=PASS
 ```
 
-Bản demo dùng danh sách `ArrayList` thông thường vì mỗi kịch bản chạy **tuần tự trên một thread**, không chia sẻ danh sách để nhiều thread ghi đồng thời. Khi áp dụng cách thu thập event trong một chương trình concurrent, hãy gắn event vào từng invocation hoặc dùng collector có hợp đồng đồng bộ rõ ràng; không tự thay `ArrayList` thành danh sách dùng chung rồi kỳ vọng sự kiện từ các request khác nhau vẫn có thứ tự tuyến tính hữu ích.
+The demo uses a plain `ArrayList` because each scenario runs **sequentially on a single thread**, without sharing the list across concurrent writers. When applying event collection in a concurrent program, attach events per invocation or use a collector with explicit synchronization contracts; never merely swap `ArrayList` for a shared synchronized list and expect events from different requests to form a useful linear sequence.
 
-### 5.2. Vì sao dùng reflection và unwrap ngoại lệ?
+### 5.2. Why use reflection and unwrap exceptions?
 
-`Proxy.newProxyInstance(...)` tạo một đối tượng triển khai interface `Service`; khi gọi method qua proxy, `InvocationHandler.invoke(...)` nhận `Method` và mảng đối số rồi chủ động chuyển tiếp xuống tầng tiếp theo. Với `method.invoke(next, args)`, ngoại lệ do method đích ném được reflection bọc trong `InvocationTargetException`.
+`Proxy.newProxyInstance(...)` creates an object implementing `Service`; calling a method on the proxy dispatches to `InvocationHandler.invoke(...)`, which receives `Method` and the argument array and explicitly forwards to the next layer. With `method.invoke(next, args)`, exceptions thrown by the target method are wrapped in `InvocationTargetException`.
 
-Hàm `callNext(...)` lấy lại `wrapper.getCause()` để hai aspect thấy **ngoại lệ thực từ nghiệp vụ**, thay vì nhìn thấy một wrapper không thuộc ngữ nghĩa nghiệp vụ. Trong demo, `Service.execute` có thể ném `IllegalStateException` (unchecked), nên kết quả rõ ràng.
+`callNext(...)` extracts `wrapper.getCause()` so both aspects observe **the real business exception**, rather than a reflection wrapper unrelated to business semantics. In the demo, `Service.execute` throws `IllegalStateException` (unchecked), making the behavior straightforward.
 
-Với phương thức khai báo checked exceptions hoặc API AOP có quy tắc xử lý lỗi khác, việc truyền ngoại lệ cần theo đúng hợp đồng. Dynamic proxy có thể bọc checked throwable không được khai báo vào `UndeclaredThrowableException`; không nên tổng quát hóa behavior của demo cho mọi chữ ký phương thức.
+With methods declaring checked exceptions or AOP APIs having different error rules, exception forwarding must honor the contract. Dynamic proxies wrap undeclared checked throwables into `UndeclaredThrowableException`; do not generalize the demo's behavior to arbitrary method signatures without checking.
 
-### 5.3. Vì sao thứ tự được quyết định bằng phép bọc?
+### 5.3. Why does wrapping determine order?
 
-Cấu trúc:
+The expression:
 
 ```java
 Service traceOutsideAudit =
         trace(audit(business, events), events);
 ```
 
-được tạo từ trong ra ngoài:
+is constructed from inside out:
 
-1. `audit(business, events)` trả về proxy Audit gọi tiếp `business`.
-2. `trace(innerProxy, events)` trả về proxy Trace gọi tiếp proxy Audit.
-3. Caller gọi `traceOutsideAudit.execute("good")` nên Trace được đi vào trước.
-4. Trace gọi tiếp Audit; Audit gọi tiếp nghiệp vụ.
-5. Khi nghiệp vụ trả bình thường, Audit ghi `afterReturning` rồi `finally`, trả về Trace; Trace ghi `afterReturning` rồi `finally`.
-6. Caller cuối cùng nhận `"ok:good"`.
+1. `audit(business, events)` returns an Audit proxy that delegates to `business`.
+2. `trace(innerProxy, events)` returns a Trace proxy that delegates to the Audit proxy.
+3. The caller invokes `traceOutsideAudit.execute("good")`, so Trace is entered first.
+4. Trace calls Audit; Audit calls business logic.
+5. When business returns normally, Audit records `afterReturning` then `finally`, returning to Trace; Trace records `afterReturning` then `finally`.
+6. The caller finally receives `"ok:good"`.
 
-Nếu đảo thứ tự tạo proxy, thứ tự vào và đi ra đảo tương ứng. Nếu chỉ đổi tên biến `traceOutsideAudit` thành `auditOutsideTrace` thì **không đổi được thứ tự**; phải thay đổi cấu trúc bọc hoặc cấu hình ưu tiên trong hệ thống AOP thật.
+Reversing proxy creation reverses entry and exit order accordingly. Merely renaming `traceOutsideAudit` to `auditOutsideTrace` **does not change order**; you must change the wrapping structure or declared precedence in a real AOP system.
 
-### 5.4. Giới hạn của mô hình proxy
+### 5.4. Limitations of the proxy model
 
-Đây là bài thực hành **around-style interception** bằng proxy của Java, không phải một thư viện aspect tổng quát. Những khác biệt khi đưa kiến thức vào cơ chế weaving thật:
+This is an exercise in **around-style interception** using Java proxies, not a general aspect library. Differences when applying these concepts to real weaving mechanisms:
 
-- Proxy JDK hoạt động qua interface; không tự động chặn mọi constructor, field access hoặc method call trong bytecode.
-- Lời gọi không đi qua proxy có thể không được chặn; ví dụ lời gọi nội bộ trên chính target có đặc tính khác tùy công nghệ AOP.
-- Một framework AOP có thể điều khiển precedence bằng metadata hoặc declaration thay vì gọi `trace(audit(...))`.
-- Với nhiều loại advice khác nhau, thứ tự `before/after/around` chịu quy tắc ưu tiên và composition của framework; cần đọc hợp đồng cụ thể.
-- Kết quả của bài chứng minh ngữ nghĩa của **hai wrapper đã tạo**, không chứng minh tất cả hệ thống AOP đều áp dụng cùng một cơ chế proxy.
+- JDK proxies operate through interfaces; they do not automatically intercept constructors, field accesses, or arbitrary method calls in bytecode.
+- Calls bypassing the proxy may skip interception; for instance, internal calls on the target itself behave differently depending on AOP technology.
+- An AOP framework may control precedence via metadata or declarations rather than manual `trace(audit(...))` calls.
+- With distinct advice kinds (`before`/`after`/`around`), composition and precedence rules depend on the framework; read its exact contract.
+- The demo proves the semantics of **the two wrappers constructed**, not that every AOP system uses the same proxy mechanism.
 
-## 6. Đọc kết quả theo từng lớp: chuỗi thành công
+## 6. Layer-by-layer trace reading: the success sequence
 
-Trong kịch bản `trace > audit, success`:
+In scenario `trace > audit, success`:
 
-| Bước | Component | Event | Điều gì xảy ra? |
+| Step | Component | Event | What happens? |
 | --- | --- | --- | --- |
-| 1 | Trace | `Trace.before` | Caller đi vào wrapper ngoài |
-| 2 | Audit | `Audit.before` | Trace gọi tiếp wrapper trong |
-| 3 | Business | `Business.execute` | Nghiệp vụ bắt đầu |
-| 4 | Business | `Business.return` | Nghiệp vụ chuẩn bị trả kết quả |
-| 5 | Audit | `Audit.afterReturning` | Lời gọi xuống business trả bình thường |
-| 6 | Audit | `Audit.finally` | Audit rời scope |
-| 7 | Trace | `Trace.afterReturning` | Toàn bộ Audit đã hoàn tất |
-| 8 | Trace | `Trace.finally` | Trace rời scope |
+| 1 | Trace | `Trace.before` | Caller enters outer wrapper |
+| 2 | Audit | `Audit.before` | Trace forwards to inner wrapper |
+| 3 | Business | `Business.execute` | Business logic starts |
+| 4 | Business | `Business.return` | Business logic prepares to return result |
+| 5 | Audit | `Audit.afterReturning` | Call to business returned normally |
+| 6 | Audit | `Audit.finally` | Audit exits scope |
+| 7 | Trace | `Trace.afterReturning` | Entire Audit layer completed |
+| 8 | Trace | `Trace.finally` | Trace exits scope |
 
-**Quy tắc tổng quát:** Với \(n\) around advice lồng nhau theo thứ tự ngoài vào trong \(A_1, A_2, \ldots, A_n\), mỗi advice có đúng một `proceed()`, không có advice nào short-circuit hoặc ném thêm ngoại lệ, thì chuỗi vào là:
-
-\[
-A_1.before \to A_2.before \to \cdots \to A_n.before \to J
-\]
-
-Sau khi J hoàn tất bình thường, các tầng rút lui theo thứ tự **ngược**:
+**General rule:** Given \(n\) nested around advice ordered outer-to-inner as \(A_1, A_2, \ldots, A_n\), where each advice invokes `proceed()` once without short-circuiting or throwing new exceptions, the entry sequence is:
 
 \[
-A_n.after \to A_{n-1}.after \to \cdots \to A_1.after
+A_1.\text{before} \to A_2.\text{before} \to \cdots \to A_n.\text{before} \to J
 \]
 
-Nếu mỗi tầng còn có `finally`, ta phải chèn `A_i.finally` ngay **sau nhánh after tương ứng và trước khi trả về tầng ngoài**. Vì vậy không đúng nếu chỉ liệt kê tất cả `afterReturning` rồi mới liệt kê tất cả `finally`.
+After J completes normally, layers unwind in **reverse** order:
 
-Có thể tự kiểm tra bằng cách xem mỗi tầng như một cặp dấu ngoặc:
+\[
+A_n.\text{after} \to A_{n-1}.\text{after} \to \cdots \to A_1.\text{after}
+\]
+
+When each layer also has `finally`, insert `A_i.finally` immediately **after its corresponding after branch and before returning to the outer layer**. Thus listing all `afterReturning` events before all `finally` events is wrong.
+
+You can double-check by thinking of each layer as matching parentheses:
 
 ```text
 Trace.before (
@@ -595,40 +595,40 @@ Trace.before (
 ) Trace.afterReturning, Trace.finally
 ```
 
-Nếu một chuỗi có `Trace.afterReturning` xuất hiện trước `Audit.finally` trong chính mẫu code này, đó là dấu hiệu mô hình thứ tự hoặc việc ghi sự kiện đã sai.
+If a trace shows `Trace.afterReturning` before `Audit.finally` in this code pattern, your ordering model or event recording is wrong.
 
-## 7. Đọc kết quả theo từng lớp: chuỗi ngoại lệ
+## 7. Layer-by-layer trace reading: the exception sequence
 
-Trong kịch bản `trace > audit, failure`:
+In scenario `trace > audit, failure`:
 
-1. Trace ghi `Trace.before`.
-2. Audit ghi `Audit.before`.
-3. Business ghi `Business.execute` và `Business.throw` rồi ném `IllegalStateException("rejected")`.
-4. Reflection ở Audit unwrap ngoại lệ về `IllegalStateException`.
-5. Audit bắt `Throwable`, ghi `Audit.afterThrowing:IllegalStateException` rồi ném tiếp lỗi gốc.
-6. Khối `finally` của Audit chạy, ghi `Audit.finally`.
-7. Trace nhận cùng exception, ghi `Trace.afterThrowing:IllegalStateException` rồi ném tiếp.
-8. Khối `finally` của Trace ghi `Trace.finally`.
-9. Caller bắt `IllegalStateException` và in `error=IllegalStateException:rejected`.
+1. Trace records `Trace.before`.
+2. Audit records `Audit.before`.
+3. Business records `Business.execute` and `Business.throw`, then throws `IllegalStateException("rejected")`.
+4. Reflection inside Audit unwraps the exception back to `IllegalStateException`.
+5. Audit catches `Throwable`, records `Audit.afterThrowing:IllegalStateException`, and rethrows the original error.
+6. Audit's `finally` block runs, recording `Audit.finally`.
+7. Trace catches the same exception, records `Trace.afterThrowing:IllegalStateException`, and rethrows.
+8. Trace's `finally` block records `Trace.finally`.
+9. Caller catches `IllegalStateException` and prints `error=IllegalStateException:rejected`.
 
-Không có event `afterReturning` trong đường lỗi này vì mỗi lời gọi `callNext` đều kết thúc bằng ngoại lệ. Nhánh `finally` vẫn chạy.
+No `afterReturning` event appears on this error path because every `callNext` call exited via exception. `finally` blocks still execute.
 
-Một câu hỏi để kiểm tra suy luận: **Nếu Audit nuốt `IllegalStateException` và trả `"fallback"` thì Trace chạy nhánh nào?** Đáp án: nếu Audit thật sự trả giá trị bình thường mà không phát sinh lỗi tiếp theo, Trace nhìn thấy một return, nên ghi `Trace.afterReturning`. Bởi vậy trạng thái “nghiệp vụ từng ném lỗi” khác với “điều mà một advice bên ngoài quan sát được”.
+Reasoning check: **If Audit swallows `IllegalStateException` and returns `"fallback"`, which branch does Trace execute?** Answer: if Audit returns a normal value without throwing again, Trace observes a normal return and records `Trace.afterReturning`. Thus “business threw an error” differs from “what an outer advice observes”.
 
-Một câu hỏi khác: **Nếu Audit ghi sự kiện trong `finally` nhưng đoạn ghi đó ném exception thì chuyện gì xảy ra?** Trong Java, ngoại lệ ném từ `finally` có thể **thay thế** return value hoặc exception đang được truyền ra. Lời giải sử dụng thao tác thêm event đơn giản để cô lập bài toán thứ tự; trong hệ thống thật phải có chính sách rõ ràng cho lỗi ghi log/tracing/audit, đặc biệt nếu chúng là chức năng bắt buộc.
+Another question: **If Audit writes an event in `finally` and that write throws an exception, what happens?** In Java, an exception thrown from `finally` **replaces** the return value or exception currently propagating out. The solution uses simple list appends to isolate the ordering problem; in production systems, define explicit failure policies for logging/tracing/audit writes, especially when mandatory.
 
-## 8. Vai trò của thứ tự khi hai aspect có nhiệm vụ khác nhau
+## 8. Role of ordering when two aspects have different jobs
 
-Không phải cứ “aspect nào ngoài cũng được” miễn là chuỗi event đẹp. Precedence có thể ảnh hưởng đến những gì được đo hoặc quan sát.
+It is not true that “any outer aspect works” as long as the event trace looks neat. Precedence determines what gets measured or observed.
 
-Giả sử aspect Trace đo thời gian còn Audit thực hiện một thao tác ghi audit:
+Suppose Trace measures duration while Audit performs an audit write:
 
-- **Trace bên ngoài Audit:** nếu đồng hồ bắt đầu trước `proceed()` và kết thúc sau khi tầng Audit trả, thời lượng đo có thể **bao gồm phần chi phí do Audit thực hiện bên trong**.
-- **Audit bên ngoài Trace:** phép đo của Trace có thể **không bao gồm** phần logic trước/sau thuộc Audit bên ngoài, vì Trace chỉ sống trong khoảng gọi tầng được nó bọc.
-- Nếu Audit có bước kiểm tra điều kiện và quyết định không gọi tiếp nghiệp vụ, việc Trace có được kích hoạt hay không phụ thuộc Trace nằm trong hay ngoài Audit.
-- Nếu một aspect sửa tham số hoặc bọc exception, aspect ngoài có thể thấy giá trị đã sửa thay vì giá trị gốc.
+- **Trace outside Audit:** if the timer starts before `proceed()` and stops after Audit returns, measured duration **includes the overhead of Audit running inside**.
+- **Audit outside Trace:** Trace's measurement **excludes** Audit's outer pre/post logic, because Trace spans only the wrapped inner call.
+- If Audit validates a condition and decides not to forward to business logic, whether Trace runs depends on whether Trace sits outside or inside Audit.
+- If one aspect alters arguments or wraps exceptions, outer aspects see the modified values rather than the originals.
 
-Ví dụ minh họa khái niệm:
+Conceptual illustration:
 
 ```text
 Trace( Audit( Business ) )
@@ -639,10 +639,10 @@ Trace.start
   Audit.after + audit overhead
 Trace.stop
 
-=> Duration của Trace có thể bao gồm overhead bên trong Audit.
+=> Trace duration may include inner Audit overhead.
 ```
 
-Ngược lại:
+Conversely:
 
 ```text
 Audit( Trace( Business ) )
@@ -653,27 +653,27 @@ Audit.before + audit overhead
   Trace.stop
 Audit.after + audit overhead
 
-=> Duration của Trace không bao gồm hai phần Audit bao ngoài nó.
+=> Trace duration excludes the two outer Audit segments.
 ```
 
-Trong hệ thống thật, startup/JIT, lập lịch, GC, buffering và logging bất đồng bộ có thể ảnh hưởng kết quả đo; sơ đồ chỉ mô tả **ranh giới thời gian** theo vị trí của logic đồng bộ, không dự đoán con số cụ thể.
+In real systems, startup/JIT, scheduling, GC, buffering, and async logging affect measurements; diagrams depict **synchronous logic boundaries**, not exact numeric predictions.
 
-### 8.1. Quyết định thứ tự dựa trên mục tiêu
+### 8.1. Choosing order based on goals
 
-| Mục tiêu | Quy tắc thiết kế cần cân nhắc |
+| Goal | Design rule to consider |
 | --- | --- |
-| Đo toàn bộ latency của call stack có các advice bên trong | Đặt timing/tracing ở tầng ngoài tương ứng |
-| Đo riêng nghiệp vụ sau khi các thao tác phụ đã hoàn tất bên ngoài | Đặt timing ở gần nghiệp vụ hơn |
-| Ghi audit cho mọi lần **attempt**, kể cả bị một aspect trong chặn | Audit có thể cần bao ngoài aspect có khả năng short-circuit |
-| Chỉ ghi audit khi thao tác thực sự được thực thi | Đặt audit tại boundary có thể xác minh hành vi gốc đã chạy |
-| Giữ context cho tất cả advice bên trong | Aspect thiết lập context cần bao ngoài những advice tiêu thụ context |
-| Kiểm soát lỗi telemetry | Quy định rõ aspect nào được bắt/chuyển tiếp và có thể làm biến đổi exception |
+| Measure total latency of call stack including inner advice | Place timing/tracing at the corresponding outer layer |
+| Measure business execution after outer checks finish | Place timing closer to business logic |
+| Audit every **attempt**, even if blocked by an inner aspect | Audit may need to wrap aspects that can short-circuit |
+| Audit only when the operation actually ran | Place audit at a boundary that verifies target execution |
+| Supply context to all inner advice | Context-establishing aspect must wrap advice consuming that context |
+| Control telemetry errors | Specify which aspects catch/forward or may transform exceptions |
 
-Đây là **các tiêu chí lựa chọn**, không phải một precedence bắt buộc dùng cho mọi ứng dụng. Nếu dùng nhiều loại audit với ý nghĩa pháp lý/nghiệp vụ, không thể tùy tiện đổi thứ tự chỉ để tăng hiệu năng mà chưa xem lại các sự kiện bắt buộc phải ghi.
+These are **selection criteria**, not a mandatory precedence for all applications. When audits carry legal or business significance, never reorder aspects solely for performance without reviewing required recorded events.
 
-## 9. Kiểm chứng chuỗi thực thi: cách làm chắc chắn
+## 9. Verifying execution chains: reliable practices
 
-Chương trình sử dụng một danh sách sự kiện và `List.of(...)` cho chuỗi kỳ vọng. Phép kiểm tra:
+The program uses an event list and `List.of(...)` for the expected sequence. The check:
 
 ```java
 if (!events.equals(expected)) {
@@ -681,157 +681,157 @@ if (!events.equals(expected)) {
 }
 ```
 
-Kiểm tra **cả thứ tự và nội dung**. Nếu một sự kiện thiếu, thừa, trùng hoặc đảo vị trí, `List.equals(...)` trả false. Đây là bằng chứng mạnh hơn việc chỉ grep thấy `Trace.before` hoặc chỉ đếm tổng số log.
+checks **both order and content**. If any event is missing, extra, duplicated, or out of order, `List.equals(...)` returns false. This is far stronger evidence than grepping for `Trace.before` or counting total log lines.
 
-Khi viết kiểm thử thực tế:
+When writing real tests:
 
-1. Chọn một danh sách event theo từng invocation; dùng ID nếu có nhiều lời gọi.
-2. Xác định expected trace **trước khi chạy**, từ hợp đồng advice và thứ tự cấu hình.
-3. Thực hiện lời gọi thành công và lời gọi ném lỗi đã biết.
-4. So sánh expected và actual, báo chỗ sai đầu tiên khi có mismatch.
-5. Kiểm tra return value/exception identity, không chỉ event sequence.
-6. Lặp lại khi đảo thứ tự, thay đổi pointcut hoặc thêm aspect thứ ba.
-7. Kiểm thử cả lời gọi không được pointcut chọn: event từ hai aspect **không được xuất hiện**.
-8. Nếu môi trường concurrent, không so sánh một chuỗi global trộn nhiều request với chuỗi của một request; phải lọc theo correlation ID hoặc tách bộ thu riêng.
+1. Keep one event list per invocation; attach an ID when multiple calls exist.
+2. Derive the expected trace **before running**, from advice contracts and configured order.
+3. Run both a known-good call and a known-error call.
+4. Compare expected vs. actual and report the first mismatch clearly.
+5. Verify return values and exception identity, not only event sequences.
+6. Repeat after swapping order, altering pointcuts, or adding a third aspect.
+7. Test calls not matched by the pointcut: events from both aspects **must not appear**.
+8. In concurrent environments, never compare one global list mixing multiple requests against a single-request sequence; filter by correlation ID or isolate collectors.
 
-### 9.1. Bảng expected trace dạng tóm tắt
+### 9.1. Summary expected-trace table
 
-| Thứ tự bọc | Thành công | Ngoại lệ |
+| Wrapping order | Success | Exception |
 | --- | --- | --- |
-| Trace ngoài → Audit trong | Trace.before → Audit.before → Business → Audit.afterReturning/finally → Trace.afterReturning/finally | Trace.before → Audit.before → Business.throw → Audit.afterThrowing/finally → Trace.afterThrowing/finally |
-| Audit ngoài → Trace trong | Audit.before → Trace.before → Business → Trace.afterReturning/finally → Audit.afterReturning/finally | Audit.before → Trace.before → Business.throw → Trace.afterThrowing/finally → Audit.afterThrowing/finally |
+| Trace outer → Audit inner | Trace.before → Audit.before → Business → Audit.afterReturning/finally → Trace.afterReturning/finally | Trace.before → Audit.before → Business.throw → Audit.afterThrowing/finally → Trace.afterThrowing/finally |
+| Audit outer → Trace inner | Audit.before → Trace.before → Business → Trace.afterReturning/finally → Audit.afterReturning/finally | Audit.before → Trace.before → Business.throw → Trace.afterThrowing/finally → Audit.afterThrowing/finally |
 
-Bảng viết gọn bằng “/finally” để dễ nhìn; phép kiểm tra Java ở trên vẫn yêu cầu **từng event riêng lẻ** đúng thứ tự, không gộp hai sự kiện thành một.
+The table abbreviates with “/finally” for readability; the Java verification above still asserts **each individual event** in exact order rather than merging two events into one.
 
-### 9.2. Ba mức bằng chứng khác nhau
+### 9.2. Three distinct levels of evidence
 
-- **Bằng chứng cấu hình:** precedence của hai aspect đã được khai báo rõ và được build/deploy đúng.
-- **Bằng chứng hành vi:** event thực tế ở success/failure khớp chuỗi dự đoán trên đúng join point.
-- **Bằng chứng nghiệp vụ:** kết quả, exception và hiệu ứng nghiệp vụ không bị thay đổi ngoài hợp đồng.
+- **Configuration evidence:** precedence of both aspects is explicitly declared and properly built/deployed.
+- **Behavioral evidence:** actual events on success and failure match predicted sequences at the right join points.
+- **Business evidence:** results, exceptions, and business side effects remain unaltered beyond the contract.
 
-Chỉ có output `CHECK=PASS` từ ví dụ chưa chứng minh mức thứ nhất cho một công nghệ AOP khác. Phải kiểm chứng phiên bản, rule weaving, pointcut và lời gọi thực tế trong ứng dụng sử dụng công nghệ đó.
+Seeing `CHECK=PASS` from the example alone does not prove the first level for another AOP technology. Verify versions, weaving rules, pointcuts, and real application calls under that technology.
 
-## 10. Những biến thể nâng cao để tự thực hành
+## 10. Advanced practice variants
 
-Sau khi chạy thành công lời giải, hãy thực hiện từng biến thể trên **một bản sao chương trình**, tính expected trace trước rồi mới sửa phép kiểm tra.
+After running the base solution successfully, implement each variant on **a copy of the program**, derive the expected trace first, and then update assertions.
 
-### Bài 1 — Audit quyết định không gọi tiếp
+### Task 1 — Audit decides not to proceed
 
-Yêu cầu: nếu `input` bằng `"blocked"`, Audit trả `"denied"` **mà không gọi `callNext(...)`**. Hãy đặt Trace ngoài Audit và so sánh với Audit ngoài Trace.
+Requirement: when `input` equals `"blocked"`, Audit returns `"denied"` **without calling `callNext(...)`**. Place Trace outside Audit and compare with Audit outside Trace.
 
-Gợi ý lập luận:
+Reasoning hints:
 
-- Khi Trace ngoài Audit, Trace được vào trước; Audit có thể short-circuit, nên Trace vẫn nhìn thấy một return từ Audit.
-- Khi Audit ngoài Trace, nếu Audit short-circuit trước khi đi vào tầng Trace thì **Trace không được chạy**.
-- Nếu Audit đóng vai trò kiểm tra quyền bắt buộc, cần thiết kế chuỗi hành vi chính xác và tránh để request nhạy cảm đi qua xử lý không được phép.
+- With Trace outside Audit, Trace is entered first; Audit short-circuits, so Trace still sees a normal return from Audit.
+- With Audit outside Trace, if Audit short-circuits before calling Trace, **Trace never runs**.
+- If Audit enforces mandatory permissions, design the exact chain and ensure sensitive requests never reach unauthorized processing.
 
-**Không dùng hành vi short-circuit này làm ví dụ cho mọi aspect**. Một số aspect chỉ nên quan sát và luôn phải tiếp tục; một số aspect có chủ đích sửa luồng điều khiển như retry, cache hoặc enforcement.
+**Do not treat short-circuiting as a universal rule for all aspects.** Observational aspects must always proceed; control-flow aspects like caching, retries, or enforcement alter execution intentionally.
 
-### Bài 2 — Một aspect thay đổi exception
+### Task 2 — One aspect transforms the exception
 
-Yêu cầu: cho Audit chuyển `IllegalStateException` thành `IllegalArgumentException` tại nhánh `catch` và ném lại. Kiểm tra Trace bên ngoài thấy **loại lỗi mới** hay loại gốc.
+Requirement: have Audit catch `IllegalStateException`, wrap or convert it to `IllegalArgumentException`, and rethrow. Check whether outer Trace sees **the new error type** or the original type.
 
-Đáp án suy luận: Trace bên ngoài sẽ bắt lỗi từ Audit sau khi Audit ném lại, nên thấy loại lỗi mà Audit phát ra. Nếu thứ tự đảo, Trace nằm trong có thể thấy lỗi gốc trước khi Audit bao ngoài chuyển đổi. Đây là minh chứng rằng precedence không chỉ ảnh hưởng độ đẹp của log mà còn ảnh hưởng **error contract**.
+Answer: outer Trace catches the error thrown out of Audit, so it sees the type emitted by Audit. When reversed, inner Trace sees the original error before outer Audit transforms it. This proves precedence affects not just log aesthetics, but the **error contract**.
 
-Trong ứng dụng thật, việc chuyển ngoại lệ phải có lý do, bảo toàn cause khi phù hợp và không che mất dữ liệu chẩn đoán cần thiết.
+In real applications, exception translation must be justified, preserve causes when appropriate, and avoid hiding diagnostic details.
 
-### Bài 3 — Trace đo thời lượng bằng biến cục bộ
+### Task 3 — Trace measures duration with a local variable
 
-Yêu cầu: thêm `long start = System.nanoTime();` vào `TraceAspect.invoke`, tính `elapsedNanos` ở `finally` và ghi vào metric collector. So sánh ranh giới phép đo khi Trace nằm ngoài/ở trong Audit.
+Requirement: add `long start = System.nanoTime();` inside `TraceAspect.invoke`, compute `elapsedNanos` in `finally`, and record into a metric collector. Compare measurement bounds when Trace sits outside vs. inside Audit.
 
-Không in con số nanosecond rồi assert giá trị chính xác vì phụ thuộc môi trường. Thay vào đó, kiểm tra rằng **đúng một mẫu thời gian** được ghi cho mỗi invocation, thời điểm ghi là khi thoát advice, và không dùng một field `startTime` chung giữa các yêu cầu.
+Do not print raw nanoseconds and assert exact numbers, since they depend on environment jitter. Instead, verify **exactly one timing sample** is recorded per invocation upon advice exit, and never store `startTime` in a shared field across requests.
 
-### Bài 4 — Pointcut chỉ chọn một phương thức
+### Task 4 — Pointcut selects only one method
 
-Bổ sung `Service.health()` và quy định cả hai aspect chỉ áp dụng `execute(...)`. Kiểm tra:
+Add `Service.health()` and specify that both aspects apply only to `execute(...)`. Verify:
 
-- `execute(...)` đi qua cả hai aspect.
-- `health()` trả bình thường mà không có sự kiện advice.
-- Những tên method, overload và interface method khác nhau không vô tình khớp do chỉ kiểm tra prefix chuỗi.
+- `execute(...)` passes through both aspects.
+- `health()` returns normally with zero advice events.
+- Other method names, overloads, and interface methods do not match accidentally due to string prefix checks.
 
-Với dynamic proxy demo, có thể thêm điều kiện trên `method.getName()` và chữ ký; với AOP thật, ưu tiên matcher theo capability/cấu hình pointcut được hỗ trợ. Đừng vội kết luận có thể chặn mọi lời gọi nội bộ của đối tượng chỉ vì wrapper nhìn thấy một phương thức trên interface.
+In the dynamic proxy demo, filter on `method.getName()` and signature; in real AOP, prefer supported pointcut matchers/configurations. Never assume wrappers intercept internal object calls merely because they see interface methods.
 
-### Bài 5 — Advice tự gây lỗi
+### Task 5 — Advice throws an error itself
 
-Yêu cầu: buộc `Audit.afterReturning` ném một ngoại lệ mô phỏng lỗi sink. Dự đoán nhánh nào của Trace chạy. Câu trả lời là Trace có thể thấy **thất bại từ Audit**, dù nghiệp vụ đã trả kết quả tốt. Đây là thay đổi ngữ nghĩa cần chủ động xử lý.
+Requirement: force `Audit.afterReturning` to throw an exception simulating sink failure. Predict which Trace branch runs. Trace observes **a failure from Audit**, even though business logic succeeded—a semantic change requiring deliberate handling.
 
-Điều tra thêm trường hợp `Audit.finally` ném lỗi, hoặc lỗi telemetry xuất hiện đồng thời với lỗi nghiệp vụ. Cần có chính sách bảo toàn lỗi gốc, ghi lỗi phụ an toàn và không tạo vòng lặp logger → advice → logger.
+Also explore `Audit.finally` throwing, or telemetry failure coinciding with business failure. Define policies to preserve original errors, safely log secondary errors, and prevent `logger → advice → logger` loops.
 
-### Bài 6 — Một lời gọi có nhiều thread
+### Task 6 — Concurrent multi-threaded calls
 
-Chạy hai request đồng thời. Mỗi request cần có **trace riêng** và context riêng. Không dùng field `currentRequestId` trong một aspect instance dùng chung; không dùng một `ArrayList` global không đồng bộ cho sự kiện từ nhiều thread. Có thể dùng collector theo invocation hoặc sự kiện bất biến chứa correlation ID, rồi nhóm theo ID khi kiểm chứng.
+Run two requests concurrently. Each request needs its own **trace** and context. Never store `currentRequestId` on a shared aspect instance, and never share an unsynchronized global `ArrayList` across threads. Use per-invocation collectors or immutable events tagged with correlation IDs, grouping by ID during verification.
 
-Nếu công việc trả về `CompletionStage` hay một đối tượng tương lai khác, một around advice đồng bộ có thể thoát **trước khi tác vụ hoàn thành**. Lúc đó cần tách chuỗi “thời điểm method trả về stage” và “thời điểm stage hoàn tất”; callback xử lý completion không nhất thiết chạy trên thread ban đầu. Thứ tự log giữa các tác vụ phải được diễn giải theo **happens-before** thực tế, không ghép chung mọi event thành một chuỗi tuyến tính tưởng tượng.
+If work returns a `CompletionStage` or future, synchronous around advice can exit **before the task completes**. Separate “when the method returned the stage” from “when the stage completed”; completion callbacks need not run on the original thread. Interpret cross-task ordering via actual **happens-before** relationships rather than inventing one global linear sequence.
 
-## 11. Những lỗi điển hình khi giải bài
+## 11. Typical mistakes when solving the exercise
 
-### Lỗi 1 — Nhầm ngoài và trong
+### Mistake 1 — Confusing outer and inner
 
-`trace(audit(business))` nghĩa là **Trace ngoài, Audit trong**. Đảo tên biến không đổi cấu trúc. Phải theo dõi wrapper mà caller thực sự giữ.
+`trace(audit(business))` means **Trace outer, Audit inner**. Renaming variables changes nothing structurally. Track the exact wrapper reference held by callers.
 
-### Lỗi 2 — Nghĩ after chạy cùng chiều với before
+### Mistake 2 — Thinking `after` runs in the same order as `before`
 
-Trong around advice, hoạt động đi ra chạy theo chiều ngược của hoạt động đi vào vì cấu trúc lồng nhau. Nếu Audit nằm trong Trace, Audit phải hoàn tất toàn bộ khối xử lý của nó, gồm `finally`, rồi Trace mới hoàn tất `callNext`.
+In around advice, exit runs in the reverse direction of entry because of nesting. With Audit inside Trace, Audit must finish its entire execution—including `finally`—before Trace finishes `callNext`.
 
-### Lỗi 3 — Quên xử lý lỗi
+### Mistake 3 — Forgetting error handling
 
-Chỉ kiểm tra success không đủ. Một aspect logging tưởng “đúng thứ tự” có thể vô tình nuốt exception, biến lỗi thành return, hoặc để một lỗi logger che ngoại lệ từ nghiệp vụ.
+Testing only success is insufficient. A logging aspect that looks “properly ordered” might silently swallow exceptions, turn failures into returns, or let logger errors mask business exceptions.
 
-### Lỗi 4 — Gọi `proceed()` không chính xác số lần
+### Mistake 4 — Calling `proceed()` the wrong number of times
 
-Around advice có quyền kiểm soát việc gọi tiếp. Nếu không gọi, nghiệp vụ có thể bị bỏ qua; nếu gọi hai lần, nghiệp vụ có thể có tác dụng phụ hai lần. Với demo, mục tiêu là **một lần gọi tầng tiếp theo** ở mỗi advice trên cả success và failure. Retry phải là một chính sách riêng, không phải hệ quả vô ý của cấu trúc catch.
+Around advice controls continuation. Skipping it bypasses business logic; calling it twice duplicates side effects. In this demo, the target is **one call to the next layer** per advice on both success and failure. Retries belong to an explicit policy, never an accidental catch loop.
 
-### Lỗi 5 — Dựa vào thứ tự đăng ký không được cam kết
+### Mistake 5 — Relying on unguaranteed registration order
 
-Một số hệ thống có thứ tự mặc định nhưng không bảo đảm ổn định; có nơi precedence được khai báo tường minh. Muốn đúng trong build khác hoặc sau nâng cấp, cần xác định hợp đồng thứ tự của công nghệ đang dùng và có test chứng minh.
+Some systems have default orders without stability guarantees; others require explicit precedence declarations. To stay reliable across builds or upgrades, verify your technology's ordering contract and back it with tests.
 
-### Lỗi 6 — Dùng dữ liệu thu thập bất đồng bộ làm bằng chứng thứ tự đồng bộ
+### Mistake 6 — Using async collection as proof of synchronous order
 
-Một event có thể được enqueue theo thứ tự A → B nhưng xuất hiện trên hệ thống tập trung theo thứ tự khác do worker, retry hoặc batching. Nếu cần kiểm tra **thứ tự gọi advice**, ghi vào collector đồng bộ gắn với invocation trong môi trường test; còn nếu cần kiểm tra **thứ tự phát tán từ hệ thống quan sát**, đó là một bài toán khác.
+Events may be enqueued as A → B yet arrive in a centralized store in another order due to workers, retries, or batching. To verify **advice invocation order**, use a synchronous per-invocation collector in tests; verifying **observability pipeline delivery order** is a separate problem.
 
-### Lỗi 7 — Dùng state dùng chung cho một invocation
+### Mistake 7 — Using shared state for a single invocation
 
-Một field `startTime` hoặc `currentRequestId` trong aspect instance được dùng nhiều lần có thể bị ghi đè bởi request song song hoặc gọi lồng nhau. Đặt state theo invocation vào biến local hoặc scope riêng; nếu truyền bất đồng bộ thì quản lý context theo logical task.
+A shared `startTime` or `currentRequestId` field on an aspect instance gets overwritten by concurrent or nested calls. Keep per-invocation state in local variables or dedicated scopes; for async propagation, manage context per logical task.
 
-### Lỗi 8 — Quá chú trọng chuỗi event mà quên tác động nghiệp vụ
+### Mistake 8 — Focusing on event sequences while ignoring business impact
 
-Bài test nên kiểm tra cả return value/exception, số lần gọi nghiệp vụ và mức độ an toàn của logging. Một chương trình có thứ tự event “đẹp” nhưng trả sai kết quả hoặc chạy nghiệp vụ hai lần vẫn sai.
+Tests must also check return values/exceptions, business invocation counts, and logging safety. A program with a “pretty” event sequence that returns wrong values or runs business logic twice is still broken.
 
-## 12. Checklist kiểm thử khi chuyển sang công cụ AOP thật
+## 12. Testing checklist when moving to a real AOP tool
 
-Trước khi coi bài làm hoàn tất trong một hệ thống sử dụng pointcut/weaving thực tế, hãy đối chiếu:
+Before considering work complete in a system using real pointcuts/weaving, verify:
 
-- [ ] Tìm đúng join point nghiệp vụ mà **cả hai aspect thực sự khớp**.
-- [ ] Định nghĩa precedence của hai aspect rõ ràng theo tài liệu công nghệ.
-- [ ] Kiểm tra success: outer.before → inner.before → business → inner.after/finally → outer.after/finally.
-- [ ] Kiểm tra exception: mỗi tầng bắt và truyền đúng lỗi, `finally` vẫn chạy.
-- [ ] Đảo precedence: expected trace đảo tương ứng mà kết quả nghiệp vụ giữ đúng.
-- [ ] Không có advice khác vô tình tham gia cùng join point làm thay đổi trace.
-- [ ] Pointcut không chặn logger, metric recorder, proxy helper hoặc chính công cụ quan sát gây đệ quy.
-- [ ] Các ràng buộc về lời gọi nội bộ, proxy, classloader, bridge method hoặc weaving time đã được kiểm tra đúng công nghệ.
-- [ ] Có test âm tính cho method **không** được pointcut chọn.
-- [ ] Nếu runtime có concurrency, events/context được cô lập theo invocation.
-- [ ] Nếu workflow bất đồng bộ, thứ tự completion không bị đánh đồng với thứ tự return đồng bộ.
-- [ ] Advice không làm lộ dữ liệu nhạy cảm, không che lỗi gốc và không thêm overhead quá giới hạn.
-- [ ] Kết quả kiểm chứng đi kèm artifact, phiên bản Java/công cụ và cấu hình precedence để tái lập.
+- [ ] Located the exact business join point that **both aspects actually match**.
+- [ ] Declared precedence between the two aspects explicitly per the technology's documentation.
+- [ ] Verified success: outer.before → inner.before → business → inner.after/finally → outer.after/finally.
+- [ ] Verified exceptions: each layer catches and propagates the right error, and `finally` still runs.
+- [ ] Reversed precedence: expected traces reverse accordingly while business outcomes stay intact.
+- [ ] No unintended third advice joins the same join point and alters the trace.
+- [ ] Pointcuts do not intercept loggers, metric recorders, proxy helpers, or observability code causing recursion.
+- [ ] Constraints around internal calls, proxies, class loaders, bridge methods, or weaving time are verified for the actual technology.
+- [ ] Negative tests exist for methods **excluded** by the pointcut.
+- [ ] Under concurrency, events and context are isolated per invocation.
+- [ ] For async workflows, completion order is not conflated with synchronous return order.
+- [ ] Advice exposes no sensitive data, masks no original errors, and stays within overhead budgets.
+- [ ] Verification results include artifacts, Java/tool versions, and precedence config for reproducibility.
 
-## 13. Tiêu chí tự chấm bài tập
+## 13. Self-grading rubric
 
-| Tiêu chí | Điểm gợi ý | Bằng chứng |
+| Criterion | Suggested points | Evidence |
 | --- | ---: | --- |
-| Mô tả đúng pointcut, join point và hai trách nhiệm | 15 | Thiết kế ngắn, phân biệt Trace/Audit |
-| Xác định rõ aspect ngoài/trong | 15 | Sơ đồ lồng hoặc cấu hình precedence |
-| Chuỗi success chính xác | 15 | So khớp expected event đầy đủ |
-| Chuỗi failure chính xác và ngoại lệ gốc được giữ | 15 | Test exception và `finally` |
-| Đảo thứ tự, kiểm chứng khác biệt | 15 | Cặp kịch bản Trace/Audit và Audit/Trace |
-| Code Java 17+ chạy được và assert rõ ràng | 15 | Lệnh biên dịch/chạy, `CHECK=PASS` |
-| Giải thích giới hạn, lỗi thường gặp và bối cảnh thực tế | 10 | Phần phân tích về công cụ, concurrency, logging |
+| Accurate description of pointcut, join point, and both responsibilities | 15 | Concise design distinguishing Trace and Audit |
+| Clear identification of outer/inner aspects | 15 | Nesting diagram or precedence configuration |
+| Accurate success sequence | 15 | Full expected event sequence match |
+| Accurate failure sequence and preserved original exception | 15 | Exception and `finally` tests |
+| Reversed order and verified difference | 15 | Both Trace/Audit and Audit/Trace pairs |
+| Runnable Java 17+ code with clear assertions | 15 | Compile/run commands, `CHECK=PASS` |
+| Explanation of limitations, common pitfalls, and real-world context | 10 | Analysis of tooling, concurrency, and logging |
 
-**Điểm tối đa: 100.** Phần chấm điểm là gợi ý để tự đánh giá; quan trọng hơn cả là giải thích được vì sao sự kiện đi ra xuất hiện theo thứ tự ngược, và vì sao việc bắt/biến đổi lỗi ở tầng trong ảnh hưởng tới những gì tầng ngoài nhìn thấy.
+**Maximum score: 100.** Scoring serves for self-assessment; far more important is explaining why exit events appear in reverse order and why catching or translating errors in an inner layer alters what outer layers observe.
 
-## 14. Tổng kết kiến thức
+## 14. Knowledge summary
 
-Với hai around advice đồng bộ được bọc theo thứ tự **A ngoài, B trong**, đường thành công có cấu trúc:
+With two synchronous around advice wrapped as **A outer, B inner**, the success path follows:
 
 ```text
 A.before
@@ -843,6 +843,6 @@ A.afterReturning
 A.finally
 ```
 
-Đường lỗi (khi cả hai advice truyền tiếp lỗi) có cấu trúc tương tự, nhưng thay `afterReturning` bằng `afterThrowing` và giữ nguyên `finally`.
+The failure path (when both advice propagate the error) has the same structure, replacing `afterReturning` with `afterThrowing` while keeping `finally`.
 
-Khi đảo thứ tự bọc, thứ tự vào/ra đổi theo. Khi một advice short-circuit, retry, biến đổi ngoại lệ, phát lỗi mới hoặc xử lý bất đồng bộ, chuỗi cần suy luận lại từ **hợp đồng thực tế**. Một bài giải đúng phải kiểm chứng **thứ tự, số lần thực thi, kết quả và ngoại lệ**, đồng thời không giả định có một cú pháp precedence hoặc một loại join point dùng chung cho mọi công nghệ AOP.
+Reversing wrapping order flips entry and exit order accordingly. Whenever an advice short-circuits, retries, transforms exceptions, throws a new error, or runs async work, re-derive the sequence from **actual contracts**. A sound solution verifies **order, execution counts, return values, and exceptions**, without assuming a universal precedence syntax or join point model across all AOP technologies.

@@ -1,32 +1,32 @@
-# Tọa độ Maven: `groupId`, `artifactId` và `version`
+# Maven Coordinates: `groupId`, `artifactId`, and `version`
 
-Maven cần một cách thống nhất để nhận diện project và các artifact được chia sẻ giữa nhiều project. Thay vì dựa vào tên file hoặc đường dẫn tùy ý trên máy lập trình viên, Maven dùng một bộ tọa độ để xác định chính xác artifact cần tạo, tải về, cài đặt hoặc sử dụng làm dependency.
+Maven needs a consistent way to identify projects and artifacts shared across multiple projects. Rather than relying on arbitrary filenames or paths on a developer's machine, Maven uses a set of coordinates to precisely identify the artifact to build, download, install, or use as a dependency.
 
-Ba thành phần cốt lõi của tọa độ Maven là **`groupId`**, **`artifactId`** và **`version`**. Chúng thường được gọi chung là GAV. Khi đọc một POM hoặc khai báo dependency, cần hiểu từng thành phần đại diện cho điều gì, cách chúng kết hợp để tạo định danh duy nhất và cách Maven dùng định danh đó để tìm artifact trong repository.
+The three core components of Maven coordinates are **`groupId`**, **`artifactId`**, and **`version`**. Together, they are commonly referred to as GAV. When reading a POM or declaring a dependency, you need to understand what each component represents, how they combine to form a unique identifier, and how Maven uses that identifier to locate artifacts in a repository.
 
-## 1. Tọa độ Maven là gì?
+## 1. What Are Maven Coordinates?
 
-Một tọa độ Maven cơ bản có dạng:
+Basic Maven coordinates take the form:
 
 ```text
 groupId:artifactId:version
 ```
 
-Ví dụ:
+For example:
 
 ```text
 com.example.orders:order-service:1.4.0
 ```
 
-Có thể đọc tọa độ này như sau:
+You can read these coordinates as follows:
 
-- `groupId = com.example.orders`: nhóm hoặc namespace sở hữu artifact.
-- `artifactId = order-service`: tên artifact trong nhóm đó.
-- `version = 1.4.0`: phiên bản cụ thể của artifact.
+- `groupId = com.example.orders`: the group or namespace that owns the artifact.
+- `artifactId = order-service`: the name of the artifact within that group.
+- `version = 1.4.0`: the specific version of the artifact.
 
-Mỗi thành phần giải quyết một phần của câu hỏi: artifact thuộc nhóm nào, tên gì và phiên bản nào. Chỉ dùng `artifactId` thường chưa đủ để phân biệt hai thư viện cùng tên do những tổ chức khác nhau phát hành. Thêm `groupId` xác định namespace; thêm `version` xác định bản phát hành cần sử dụng.
+Each component answers part of the question: which group the artifact belongs to, what its name is, and which version it is. Using `artifactId` alone is usually insufficient to distinguish two libraries with the same name published by different organizations. Adding `groupId` establishes the namespace; adding `version` specifies the release to use.
 
-Trong POM, ba thành phần thường được khai báo ở cấp project:
+In a POM, the three components are typically declared at the project level:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -41,11 +41,11 @@ Trong POM, ba thành phần thường được khai báo ở cấp project:
 </project>
 ```
 
-POM ở trên mô tả một project có tọa độ `com.example.orders:order-service:1.4.0`. Khi build và cài đặt hoặc deploy artifact, Maven sử dụng tọa độ này để định danh sản phẩm.
+The POM above describes a project with coordinates `com.example.orders:order-service:1.4.0`. When building and installing or deploying the artifact, Maven uses these coordinates to identify the product.
 
-## 2. `groupId`: namespace của tổ chức hoặc nhóm project
+## 2. `groupId`: Namespace of an Organization or Project Group
 
-`groupId` xác định nhóm sở hữu hoặc namespace mà artifact thuộc về. Quy ước phổ biến là dùng tên miền ngược, tương tự cách đặt package Java:
+`groupId` identifies the owning group or namespace to which the artifact belongs. The common convention is to use a reverse domain name, similar to Java package naming:
 
 ```text
 com.example
@@ -55,18 +55,18 @@ org.apache.commons
 org.springframework
 ```
 
-Tên miền ngược giúp giảm nguy cơ trùng namespace giữa các tổ chức. Ví dụ, một tổ chức sở hữu `example.com` có thể dùng các group bắt đầu bằng `com.example` cho các artifact do mình phát hành.
+Reverse domain names help reduce the risk of namespace collisions between organizations. For example, an organization owning `example.com` can use groups starting with `com.example` for artifacts it publishes.
 
-### 2.1. Quy ước đặt groupId
+### 2.1. Conventions for Naming `groupId`
 
-Một `groupId` nên:
+A `groupId` should:
 
-- Đại diện cho một tổ chức, sản phẩm hoặc nhóm project có quyền sở hữu rõ ràng.
-- Có namespace ổn định theo thời gian.
-- Dùng chữ thường và dấu chấm để phân cấp theo quy ước phổ biến.
-- Tránh dùng tên quá chung như `utils`, `common` hoặc `library` nếu không có namespace bao quanh.
+- Represent an organization, product, or project group with clear ownership.
+- Have a namespace that remains stable over time.
+- Use lowercase letters and dots for hierarchy according to common convention.
+- Avoid overly generic names such as `utils`, `common`, or `library` without a surrounding namespace.
 
-Ví dụ một tổ chức có thể phân chia:
+For example, an organization might partition its groups as:
 
 ```text
 vn.acme.platform
@@ -75,11 +75,11 @@ vn.acme.order
 vn.acme.payment
 ```
 
-Không bắt buộc `groupId` phải trùng package Java. Một artifact có thể chứa nhiều package, và package bên trong JAR có thể được tổ chức theo cấu trúc khác. `groupId` là định danh Maven, còn package Java là namespace của lớp ở cấp mã nguồn/bytecode.
+`groupId` is not required to match Java package names. An artifact can contain multiple packages, and packages inside a JAR can follow a different structure. `groupId` is a Maven identifier, whereas a Java package is a class namespace at the source/bytecode level.
 
-### 2.2. `groupId` có thể được kế thừa
+### 2.2. `groupId` Can Be Inherited
 
-Nếu project khai báo một POM cha, `groupId` của project con có thể được kế thừa từ parent khi không khai báo lại. Ví dụ:
+If a project declares a parent POM, the child project's `groupId` can be inherited from the parent when not redeclared. For example:
 
 ```xml
 <!-- parent/pom.xml -->
@@ -92,7 +92,7 @@ Nếu project khai báo một POM cha, `groupId` của project con có thể đ�
 </project>
 ```
 
-POM con:
+Child POM:
 
 ```xml
 <project>
@@ -107,13 +107,13 @@ POM con:
 </project>
 ```
 
-Project con có `groupId` là `vn.acme.platform` thông qua kế thừa parent. `artifactId` vẫn cần được xác định cho project con. Tọa độ hiệu lực của module là `vn.acme.platform:order-service:2.0.0` nếu không có cấu hình khác thay đổi version.
+The child project has a `groupId` of `vn.acme.platform` via parent inheritance. `artifactId` must still be specified for the child project. The module's effective coordinates are `vn.acme.platform:order-service:2.0.0` unless other configuration overrides the version.
 
-Kế thừa giúp nhiều module dùng chung namespace và phiên bản mà không cần lặp lại cùng giá trị trong từng POM. Khi đọc một POM con, nếu không thấy `groupId` hoặc `version`, hãy kiểm tra phần `<parent>` trước khi kết luận tọa độ bị thiếu.
+Inheritance allows multiple modules to share a namespace and version without repeating the same values in every POM. When reading a child POM, if `groupId` or `version` is absent, check the `<parent>` section before concluding that coordinates are missing.
 
-## 3. `artifactId`: tên artifact trong một group
+## 3. `artifactId`: Artifact Name Within a Group
 
-`artifactId` là tên của artifact cụ thể trong namespace được xác định bởi `groupId`. Nó thường ngắn gọn, mô tả vai trò hoặc chức năng của thư viện/ứng dụng:
+`artifactId` is the name of a specific artifact within the namespace defined by `groupId`. It is typically concise and describes the role or function of the library or application:
 
 ```text
 order-service
@@ -123,7 +123,7 @@ logging-starter
 customer-domain
 ```
 
-Khi kết hợp với `groupId`, `artifactId` phân biệt các sản phẩm trong cùng một namespace:
+Combined with `groupId`, `artifactId` distinguishes products within the same namespace:
 
 ```text
 vn.acme.platform:platform-security:2.0.0
@@ -131,29 +131,29 @@ vn.acme.platform:logging-starter:2.0.0
 vn.acme.order:order-service:2.0.0
 ```
 
-Ba artifact trên có thể cùng được phát hành bởi một tổ chức nhưng đảm nhiệm các vai trò khác nhau.
+The three artifacts above may be published by the same organization while serving different roles.
 
-### 3.1. Đặt artifactId theo vai trò
+### 3.1. Naming `artifactId` by Role
 
-Nên chọn tên phản ánh nội dung mà artifact cung cấp. Ví dụ:
+Choose names that reflect the content an artifact provides. For example:
 
-| Tên | Cách hiểu |
+| Name | Interpretation |
 |---|---|
-| `customer-api` | API hoặc hợp đồng dùng chung cho miền khách hàng |
-| `customer-domain` | Mô hình và quy tắc nghiệp vụ miền khách hàng |
-| `customer-service` | Ứng dụng/service triển khai chức năng khách hàng |
-| `customer-test-fixtures` | Dữ liệu và tiện ích dùng trong kiểm thử |
-| `platform-observability` | Thành phần quan sát hệ thống dùng chung |
+| `customer-api` | Shared API or contract for the customer domain |
+| `customer-domain` | Models and business rules for the customer domain |
+| `customer-service` | Application/service implementing customer functionality |
+| `customer-test-fixtures` | Data and utilities used in testing |
+| `platform-observability` | Shared system observability component |
 
-Một dự án nhiều module thường dùng cùng `groupId` nhưng có `artifactId` riêng cho từng module. Cách đặt tên nên nhất quán để người sử dụng hiểu được vai trò của dependency ngay khi đọc POM.
+A multi-module project typically uses the same `groupId` but assigns a distinct `artifactId` to each module. Naming should be consistent so users understand a dependency's role immediately upon reading the POM.
 
-### 3.2. `artifactId` không phải tên file Java hoặc package
+### 3.2. `artifactId` Is Not a Java Filename or Package
 
-`artifactId` không nhất thiết trùng tên thư mục mã nguồn, tên class chính hoặc package Java. Ví dụ artifact `vn.acme.order:order-service:1.0.0` có thể chứa lớp `vn.acme.orders.Application`, nhiều package khác và các resource. Tên JAR mặc định thường được tạo từ `artifactId` và `version`, nhưng cấu hình build có thể thay đổi tên file đầu ra.
+`artifactId` does not have to match the source directory name, main class name, or Java package. For example, artifact `vn.acme.order:order-service:1.0.0` can contain the class `vn.acme.orders.Application`, several other packages, and resources. The default JAR filename is usually derived from `artifactId` and `version`, though build configuration can change the output filename.
 
-## 4. `version`: phiên bản của artifact
+## 4. `version`: Version of the Artifact
 
-`version` xác định bản phát hành hoặc bản phát triển của artifact. Ví dụ:
+`version` identifies a release or development build of the artifact. For example:
 
 ```text
 1.0.0
@@ -163,17 +163,17 @@ Một dự án nhiều module thường dùng cùng `groupId` nhưng có `artifa
 2.1.0-RC1
 ```
 
-Maven không bắt buộc mọi dự án phải tuân theo Semantic Versioning, nhưng nhiều nhóm dùng quy ước `MAJOR.MINOR.PATCH` vì dễ truyền đạt mức độ thay đổi:
+Maven does not force every project to follow Semantic Versioning, but many teams use the `MAJOR.MINOR.PATCH` convention because it clearly communicates the degree of change:
 
-- **MAJOR**: thay đổi có thể phá vỡ tương thích API hoặc hành vi.
-- **MINOR**: bổ sung chức năng tương thích ngược.
-- **PATCH**: sửa lỗi tương thích ngược.
+- **MAJOR**: changes that may break API or behavioral compatibility.
+- **MINOR**: backward-compatible functionality additions.
+- **PATCH**: backward-compatible bug fixes.
 
-Đây là quy ước quản lý phiên bản của nhóm. Maven nhận giá trị version như một phần định danh và có thuật toán so sánh phiên bản riêng; nó không tự xác minh rằng nhóm đã tăng đúng MAJOR, MINOR hay PATCH theo SemVer.
+This is a team versioning convention. Maven treats the version string as part of the identifier and applies its own version comparison algorithm; it does not automatically verify whether a team incremented MAJOR, MINOR, or PATCH according to SemVer.
 
-### 4.1. Release version
+### 4.1. Release Versions
 
-Một release version thường đại diện cho bản phát hành ổn định, ví dụ:
+A release version usually represents a stable release, for example:
 
 ```text
 1.0.0
@@ -181,33 +181,33 @@ Một release version thường đại diện cho bản phát hành ổn định
 2.0.0
 ```
 
-Theo quy ước repository tốt, một tọa độ release đã phát hành nên bất biến: không ghi đè nội dung artifact của `1.3.2` bằng một binary khác. Nếu cần phát hành bản sửa lỗi, tạo version mới, chẳng hạn `1.3.3`.
+According to good repository conventions, published release coordinates should be immutable: do not overwrite the artifact contents of `1.3.2` with a different binary. If you need to release a bug fix, create a new version such as `1.3.3`.
 
-Tính bất biến giúp build có thể tái tạo. Khi một POM yêu cầu `vn.acme:customer-api:1.3.2`, người build có thể tin rằng repository trả về đúng nội dung đã được phát hành cho version đó.
+Immutability enables reproducible builds. When a POM requests `vn.acme:customer-api:1.3.2`, builders can trust that the repository returns the exact content published for that version.
 
-### 4.2. Snapshot version
+### 4.2. Snapshot Versions
 
-Hậu tố `-SNAPSHOT` biểu thị một bản phát triển chưa phải release cố định:
+The `-SNAPSHOT` suffix indicates an in-development version that is not yet a fixed release:
 
 ```text
 1.4.0-SNAPSHOT
 ```
 
-Trong quá trình phát triển, nhóm có thể publish nhiều lần artifact cùng tọa độ logic `1.4.0-SNAPSHOT`. Maven repository quản lý snapshot metadata để xác định bản snapshot cụ thể mới nhất, thường lưu artifact thực tế với timestamp và build number.
+During development, a team can publish an artifact multiple times under the same logical coordinates `1.4.0-SNAPSHOT`. The Maven repository manages snapshot metadata to determine the latest specific snapshot, typically storing the actual artifact with a timestamp and build number.
 
-Ví dụ tên file lưu trong snapshot repository có thể giống:
+For example, the filename stored in a snapshot repository might look like:
 
 ```text
 order-service-1.4.0-20261113.061500-3.jar
 ```
 
-Tên timestamp này là ví dụ minh họa. Dependency vẫn tham chiếu version logic `1.4.0-SNAPSHOT`; Maven sử dụng metadata repository để tìm snapshot phù hợp.
+This timestamped name is an illustrative example. Dependencies still reference the logical version `1.4.0-SNAPSHOT`; Maven uses repository metadata to locate the corresponding snapshot.
 
-Snapshot phù hợp cho tích hợp trong quá trình phát triển, nhưng làm giảm tính tái lập nếu build không kiểm soát thời điểm cập nhật. Hai lần build cùng POM có thể nhận nội dung snapshot khác nhau nếu repository đã được publish snapshot mới và chính sách cập nhật cho phép lấy bản mới.
+Snapshots are suitable for integration during development, but they reduce reproducibility if the build does not control when updates occur. Two builds of the same POM may receive different snapshot contents if a new snapshot has been published to the repository and the update policy allows fetching the new build.
 
-### 4.3. Pre-release version
+### 4.3. Pre-Release Versions
 
-Một số dự án dùng hậu tố để chỉ trạng thái trước release:
+Some projects use suffixes to indicate a pre-release state:
 
 ```text
 2.0.0-alpha1
@@ -216,29 +216,29 @@ Một số dự án dùng hậu tố để chỉ trạng thái trước release:
 2.0.0-RC1
 ```
 
-Các hậu tố như `alpha`, `beta`, `M` (milestone) và `RC` (release candidate) là quy ước đặt tên phổ biến. Maven có thuật toán so sánh version để sắp xếp nhiều dạng version, nhưng không áp đặt quy trình phát hành cụ thể cho nhóm.
+Suffixes such as `alpha`, `beta`, `M` (milestone), and `RC` (release candidate) are common naming conventions. Maven has a version comparison algorithm to order many version formats, though it does not enforce a specific release workflow on teams.
 
-Không nên tự giả định thứ tự chỉ bằng cách so sánh chuỗi ký tự. Ví dụ `1.10.0` phải được hiểu theo các thành phần version, không phải nhỏ hơn `1.9.0` vì ký tự đầu tiên sau dấu chấm là `1`.
+Do not assume ordering based solely on string comparison. For instance, `1.10.0` must be interpreted by version components, not treated as smaller than `1.9.0` simply because the first digit after the dot is `1`.
 
-### 4.4. Version range và phiên bản động
+### 4.4. Version Ranges and Dynamic Versions
 
-Maven hỗ trợ version range trong một số khai báo dependency, ví dụ:
+Maven supports version ranges in certain dependency declarations, for example:
 
 ```xml
 <version>[1.2,2.0)</version>
 ```
 
-Khoảng này biểu thị phiên bản từ `1.2` trở lên nhưng nhỏ hơn `2.0` theo cách Maven xử lý version. Tuy nhiên, version range hoặc các lựa chọn động có thể khiến kết quả phân giải thay đổi theo trạng thái repository. Để build có tính tái lập cao, nhiều dự án ưu tiên khai báo version cụ thể hoặc quản lý phiên bản tập trung bằng BOM/`dependencyManagement`.
+This range denotes versions greater than or equal to `1.2` and less than `2.0` under Maven's version handling. However, version ranges or dynamic selections can cause resolution results to change depending on repository state. For highly reproducible builds, many projects prefer declaring exact versions or managing versions centrally using a BOM / `dependencyManagement`.
 
-Không nên dùng `LATEST` hoặc `RELEASE` như một cách quản lý dependency lâu dài. Các lựa chọn này làm cho phiên bản được chọn phụ thuộc repository và cơ chế cập nhật, gây khó khăn khi tái tạo kết quả build.
+Do not use `LATEST` or `RELEASE` as a long-term dependency management strategy. These choices make the selected version depend on repository state and update mechanisms, making build results difficult to reproduce.
 
-## 5. GAV được dùng ở đâu trong POM?
+## 5. Where Is GAV Used in a POM?
 
-GAV xuất hiện ở nhiều vị trí khác nhau trong POM. Cần phân biệt tọa độ của chính project với tọa độ của dependency và tọa độ của parent.
+GAV appears in several places in a POM. You need to distinguish the project's own coordinates from dependency coordinates and parent coordinates.
 
-### 5.1. Tọa độ của project hiện tại
+### 5.1. Current Project Coordinates
 
-Phần đầu POM mô tả artifact mà project sẽ tạo:
+The top of the POM describes the artifact the project will produce:
 
 ```xml
 <groupId>vn.acme.order</groupId>
@@ -246,11 +246,11 @@ Phần đầu POM mô tả artifact mà project sẽ tạo:
 <version>1.4.0</version>
 ```
 
-Đây là tọa độ của project. Khi chạy `mvn install`, Maven cài artifact vào local repository với định danh này. Khi deploy, Maven publish artifact và POM tương ứng lên remote repository đã cấu hình.
+These are the project's coordinates. When running `mvn install`, Maven installs the artifact into the local repository under this identifier. When deploying, Maven publishes the artifact and its POM to the configured remote repository.
 
-### 5.2. Tọa độ của parent POM
+### 5.2. Parent POM Coordinates
 
-Phần `<parent>` xác định POM mà project kế thừa:
+The `<parent>` section identifies the POM from which the project inherits:
 
 ```xml
 <parent>
@@ -260,11 +260,11 @@ Phần `<parent>` xác định POM mà project kế thừa:
 </parent>
 ```
 
-Parent có GAV riêng. GAV này không phải GAV của module con. Parent cung cấp cấu hình có thể kế thừa như properties, dependency management, plugin management và một số thiết lập build.
+The parent has its own GAV. This GAV is not the child module's GAV. The parent provides inheritable configuration such as properties, dependency management, plugin management, and certain build settings.
 
-### 5.3. Tọa độ của dependency
+### 5.3. Dependency Coordinates
 
-Một dependency thông thường khai báo GAV của artifact cần sử dụng:
+A typical dependency declares the GAV of the artifact to use:
 
 ```xml
 <dependencies>
@@ -276,13 +276,13 @@ Một dependency thông thường khai báo GAV của artifact cần sử dụng
 </dependencies>
 ```
 
-Maven dùng tọa độ này để tìm POM và artifact trong repository, sau đó phân giải các dependency bắc cầu theo metadata của dependency.
+Maven uses these coordinates to locate the POM and artifact in repositories, then resolves transitive dependencies according to the dependency's metadata.
 
-Dependency còn có thể khai báo `scope`, `type`, `classifier`, `optional` hoặc `exclusions`. Những thuộc tính này điều chỉnh cách dependency được sử dụng và phân giải; chúng không thay thế ba thành phần GAV.
+A dependency can also declare `scope`, `type`, `classifier`, `optional`, or `exclusions`. These attributes adjust how the dependency is used and resolved; they do not replace the three GAV components.
 
-### 5.4. Bỏ version khi đã được quản lý
+### 5.4. Omitting Version When Already Managed
 
-Nếu version đã được khai báo trong `dependencyManagement`, module có thể bỏ `<version>` tại dependency sử dụng:
+If a version is already declared in `dependencyManagement`, a module can omit `<version>` on the dependency usage:
 
 ```xml
 <!-- Parent POM -->
@@ -297,7 +297,7 @@ Nếu version đã được khai báo trong `dependencyManagement`, module có t
 </dependencyManagement>
 ```
 
-Module con:
+Child module:
 
 ```xml
 <dependencies>
@@ -308,13 +308,13 @@ Module con:
 </dependencies>
 ```
 
-Dependency vẫn có tọa độ hiệu lực đầy đủ vì Maven lấy version từ dependency management. `dependencyManagement` quản lý version và một số thuộc tính mặc định; nó không tự thêm dependency vào classpath của mọi module. Module vẫn cần khai báo dependency trong `<dependencies>` nếu muốn sử dụng nó.
+The dependency still has full effective coordinates because Maven retrieves the version from dependency management. `dependencyManagement` manages versions and certain default attributes; it does not automatically add dependencies to every module's classpath. A module must still declare the dependency in `<dependencies>` if it wants to use it.
 
-## 6. Tọa độ Maven và cấu trúc repository
+## 6. Maven Coordinates and Repository Layout
 
-GAV không chỉ xuất hiện trong POM. Maven dùng tọa độ để xác định đường dẫn lưu artifact trong repository.
+GAV does not just appear in POMs. Maven uses coordinates to determine the storage path for artifacts in a repository.
 
-Với một release artifact:
+For a release artifact:
 
 ```text
 groupId:    vn.acme.platform
@@ -322,7 +322,7 @@ artifactId: platform-security
 version:    2.0.0
 ```
 
-Đường dẫn repository thường có dạng:
+The repository path typically takes the form:
 
 ```text
 vn/acme/platform/platform-security/2.0.0/
@@ -330,32 +330,32 @@ vn/acme/platform/platform-security/2.0.0/
     platform-security-2.0.0.jar
 ```
 
-Quy tắc tổng quát:
+General rule:
 
 ```text
 <repository-root>/
-  <groupId chuyển dấu chấm thành dấu gạch chéo>/
+  <groupId with dots converted to slashes>/
     <artifactId>/
       <version>/
         <artifactId>-<version>.<extension>
 ```
 
-Nếu artifact có classifier, classifier được thêm vào tên file:
+If the artifact has a classifier, the classifier is appended to the filename:
 
 ```text
 platform-security-2.0.0-sources.jar
 platform-security-2.0.0-javadoc.jar
 ```
 
-Trong ví dụ này, `sources` và `javadoc` là classifier. Chúng phân biệt các artifact phụ được phát hành cùng GAV chính.
+In this example, `sources` and `javadoc` are classifiers. They distinguish auxiliary artifacts published under the same primary GAV.
 
-Repository cũng lưu metadata, đặc biệt cho snapshot version và thông tin phiên bản. Vì vậy, không nên tự tạo đường dẫn repository rồi đoán tên file trong mọi trường hợp; hãy để Maven resolver sử dụng tọa độ và metadata của repository.
+Repositories also store metadata, especially for snapshot versions and version listings. Therefore, do not manually construct repository paths and guess filenames in all cases; let the Maven resolver use coordinates and repository metadata.
 
-## 7. Mở rộng tọa độ: type, extension và classifier
+## 7. Extending Coordinates: `type`, `extension`, and `classifier`
 
-GAV là định danh cơ bản. Trong Maven dependency model, artifact còn có thể được phân biệt bằng `type` và `classifier`.
+GAV is the baseline identifier. In the Maven dependency model, artifacts can also be distinguished by `type` and `classifier`.
 
-Ví dụ dependency JAR thông thường:
+Example regular JAR dependency:
 
 ```xml
 <dependency>
@@ -365,7 +365,7 @@ Ví dụ dependency JAR thông thường:
 </dependency>
 ```
 
-Ví dụ yêu cầu artifact chứa source code:
+Example requesting the artifact containing source code:
 
 ```xml
 <dependency>
@@ -376,7 +376,7 @@ Ví dụ yêu cầu artifact chứa source code:
 </dependency>
 ```
 
-Ví dụ yêu cầu artifact có type `test-jar` và classifier `tests`:
+Example requesting an artifact with type `test-jar` and classifier `tests`:
 
 ```xml
 <dependency>
@@ -388,15 +388,15 @@ Ví dụ yêu cầu artifact có type `test-jar` và classifier `tests`:
 </dependency>
 ```
 
-`type` là cách Maven xác định loại artifact thông qua artifact handler; nó thường liên quan đến extension và classifier mặc định. `classifier` phân biệt biến thể của cùng một artifact, chẳng hạn `sources`, `javadoc`, `tests` hoặc một biến thể được nhóm tự định nghĩa.
+`type` is how Maven identifies the artifact kind through an artifact handler; it usually corresponds to a default extension and classifier. `classifier` distinguishes a variant of the same artifact, such as `sources`, `javadoc`, `tests`, or a team-defined variant.
 
-Vì vậy, khi nói về GAV, ta đang nói đến ba thành phần cốt lõi. Khi cần phân biệt chính xác một dependency variant, cần xem thêm type/classifier và các thuộc tính liên quan.
+Thus, when referring to GAV, we refer to the three core components. When needing to precisely distinguish a dependency variant, inspect `type`/`classifier` and related attributes as well.
 
-## 8. Tọa độ trong dự án Maven nhiều module
+## 8. Coordinates in Multi-Module Maven Projects
 
-Một Maven reactor build thường có nhiều module. Mỗi module có thể tạo artifact riêng với `artifactId` riêng. Các module thường dùng chung `groupId` và version thông qua parent POM.
+A Maven reactor build typically has multiple modules. Each module can produce its own artifact with its own `artifactId`. Modules commonly share `groupId` and `version` through a parent POM.
 
-Ví dụ root POM:
+Example root POM:
 
 ```xml
 <project>
@@ -414,7 +414,7 @@ Ví dụ root POM:
 </project>
 ```
 
-Module con có thể kế thừa tọa độ cha và chỉ khai báo artifactId riêng:
+A child module can inherit the parent's coordinates and declare only its own `artifactId`:
 
 ```xml
 <!-- order-domain/pom.xml -->
@@ -430,24 +430,24 @@ Module con có thể kế thừa tọa độ cha và chỉ khai báo artifactId 
 </project>
 ```
 
-Khi đó tọa độ module là:
+Then the module's coordinates are:
 
 ```text
 vn.acme.order:order-domain:1.4.0
 ```
 
-Các module khác có thể có tọa độ:
+Other modules might have coordinates:
 
 ```text
 vn.acme.order:order-api:1.4.0
 vn.acme.order:order-service:1.4.0
 ```
 
-Root aggregator có `packaging` là `pom` để gom các module trong reactor. Một POM vừa có thể là aggregator, vừa có thể là parent để module con kế thừa, nhưng hai vai trò này khác nhau về mặt khái niệm.
+The root aggregator has `packaging` set to `pom` to group modules in the reactor. One POM can act as both an aggregator and a parent for child modules to inherit from, though these two roles are conceptually distinct.
 
-### 8.1. Dependency giữa các module
+### 8.1. Dependencies Between Modules
 
-Nếu `order-service` sử dụng `order-domain`, dependency được khai báo bằng tọa độ Maven:
+If `order-service` uses `order-domain`, the dependency is declared using Maven coordinates:
 
 ```xml
 <dependency>
@@ -457,34 +457,34 @@ Nếu `order-service` sử dụng `order-domain`, dependency được khai báo 
 </dependency>
 ```
 
-Trong cùng reactor build, Maven có thể nhận diện module cung cấp dependency và sắp xếp thứ tự build theo quan hệ phụ thuộc. Nếu build module riêng bên ngoài reactor, artifact cần có sẵn trong local hoặc remote repository.
+Within the same reactor build, Maven can recognize the module providing the dependency and order the build sequence according to dependency relationships. If building a module individually outside the reactor, the artifact must be available in the local or remote repository.
 
-`<modules>` trong root POM xác định những project tham gia reactor; nó không tự động làm mọi module phụ thuộc vào nhau. Quan hệ dependency phải được khai báo riêng trong module tiêu thụ.
+`<modules>` in the root POM specifies which projects participate in the reactor; it does not automatically make all modules depend on each other. Dependency relationships must be declared explicitly in the consuming module.
 
-## 9. `groupId`, `artifactId`, `version` và các trường POM dễ nhầm
+## 9. `groupId`, `artifactId`, `version`, and Easily Confused POM Fields
 
-POM có nhiều trường tên gần giống nhau. Một số trường không phải thành phần GAV:
+A POM contains several similarly named fields. Some fields are not part of GAV:
 
-| Trường | Ý nghĩa | Có thuộc GAV? |
+| Field | Meaning | Part of GAV? |
 |---|---|---|
-| `groupId` | Namespace/nhóm của artifact | Có |
-| `artifactId` | Tên artifact trong nhóm | Có |
-| `version` | Phiên bản artifact | Có |
-| `modelVersion` | Phiên bản mô hình POM mà tệp tuân theo | Không |
-| `packaging` | Kiểu artifact project tạo ra, ví dụ `jar`, `war`, `pom` | Không |
-| `name` | Tên hiển thị thân thiện của project | Không |
-| `description` | Mô tả project | Không |
-| `url` | Trang thông tin của project | Không |
+| `groupId` | Artifact's namespace/group | Yes |
+| `artifactId` | Artifact name within the group | Yes |
+| `version` | Artifact version | Yes |
+| `modelVersion` | Version of the POM model the file conforms to | No |
+| `packaging` | Type of artifact the project produces, e.g., `jar`, `war`, `pom` | No |
+| `name` | Human-friendly display name of the project | No |
+| `description` | Project description | No |
+| `url` | Project information page | No |
 
-Đặc biệt, `<modelVersion>4.0.0</modelVersion>` không có nghĩa artifact đang ở version `4.0.0`. Nó chỉ cho biết POM sử dụng mô hình POM version 4.0.0. Version artifact được khai báo bằng `<version>` ở cấp project hoặc kế thừa từ parent.
+In particular, `<modelVersion>4.0.0</modelVersion>` does not mean the artifact is at version `4.0.0`. It simply indicates that the POM uses POM model version 4.0.0. The artifact version is declared via `<version>` at the project level or inherited from the parent.
 
-`packaging` cũng không thuộc GAV. Nó cho biết loại sản phẩm mà project đóng gói. Nếu không khai báo packaging trong một project Maven thông thường, mặc định thường là `jar`; một parent/aggregator POM thường dùng `pom`.
+`packaging` is also not part of GAV. It indicates what kind of product the project packages. If `packaging` is omitted in a standard Maven project, the default is typically `jar`; a parent/aggregator POM usually uses `pom`.
 
-## 10. Tọa độ và dependency conflict
+## 10. Coordinates and Dependency Conflicts
 
-Một project có thể phụ thuộc trực tiếp vào nhiều artifact, trong khi các artifact đó lại có dependency bắc cầu. Khi cùng một `groupId:artifactId` xuất hiện với nhiều version, Maven cần chọn version phù hợp theo dependency mediation.
+A project can depend directly on multiple artifacts, while those artifacts bring in transitive dependencies. When the same `groupId:artifactId` appears with multiple versions, Maven must select an appropriate version via dependency mediation.
 
-Ví dụ:
+For example:
 
 ```text
 application
@@ -494,25 +494,25 @@ application
     └── vn.acme:common-utils:1.5.0
 ```
 
-Maven thường dùng quy tắc nearest definition: dependency có đường dẫn gần project nhất được ưu tiên. Nếu hai phiên bản ở cùng độ sâu, thứ tự khai báo trong POM có thể quyết định phiên bản được chọn. Đây là một lý do cần kiểm tra dependency tree thay vì chỉ đọc dependency trực tiếp.
+Maven typically uses the nearest-definition rule: the dependency with the shortest path to the project takes precedence. If two versions are at the same depth, the declaration order in the POM can decide which version is chosen. This is one reason to inspect the dependency tree rather than reading only direct dependencies.
 
-Có thể xem dependency tree bằng:
+You can view the dependency tree with:
 
 ```bash
 ./mvnw dependency:tree
 ```
 
-Để tìm lý do một artifact/version được chọn, có thể dùng:
+To find why a particular artifact/version was chosen, you can run:
 
 ```bash
 ./mvnw dependency:tree -Dincludes=vn.acme:common-utils
 ```
 
-Hoặc dùng `dependency:tree` với các tùy chọn lọc phù hợp của plugin. Khi cần loại bỏ dependency bắc cầu không mong muốn, Maven hỗ trợ `<exclusions>` trong dependency declaration. Khi cần đồng bộ version của một nhóm dependency, `dependencyManagement` hoặc BOM là cách quản lý phổ biến.
+Or use `dependency:tree` with appropriate plugin filtering options. When needing to exclude unwanted transitive dependencies, Maven supports `<exclusions>` inside a dependency declaration. When needing to align versions across a group of dependencies, `dependencyManagement` or a BOM is the standard management mechanism.
 
-### 10.1. BOM và tọa độ POM
+### 10.1. BOMs and POM Coordinates
 
-Bill of Materials (BOM) là một POM dùng để quản lý version của một nhóm dependency. BOM thường được import trong `dependencyManagement`:
+A Bill of Materials (BOM) is a POM used to manage versions of a set of dependencies. A BOM is typically imported in `dependencyManagement`:
 
 ```xml
 <dependencyManagement>
@@ -528,50 +528,50 @@ Bill of Materials (BOM) là một POM dùng để quản lý version của một
 </dependencyManagement>
 ```
 
-Ở đây BOM cũng được xác định bằng GAV, nhưng `type=pom` và `scope=import` chỉ ra rằng POM được dùng để nhập các quy tắc dependency management. Việc import BOM không tự thêm tất cả dependency của BOM vào project.
+Here, the BOM is also identified by GAV, while `type=pom` and `scope=import` indicate that the POM is used to import dependency management rules. Importing a BOM does not automatically add all of the BOM's dependencies to the project.
 
-## 11. Tọa độ Maven trong lệnh và công cụ
+## 11. Maven Coordinates in Commands and Tools
 
-Một số công cụ nhận tọa độ Maven ở dạng chuỗi:
+Several tools accept Maven coordinates as a string:
 
 ```text
 groupId:artifactId:version
 ```
 
-Ví dụ:
+For example:
 
 ```text
 org.apache.commons:commons-lang3:3.17.0
 ```
 
-Tọa độ này có thể xuất hiện trong:
+These coordinates can appear in:
 
-- Dependency declaration trong POM.
-- Dependency report và dependency tree.
-- Lệnh plugin hoặc tham số tìm kiếm artifact.
-- Metadata repository và đường dẫn artifact.
-- Log phân giải dependency.
-- Cấu hình version catalog hoặc hệ thống quản lý dependency khác.
+- Dependency declarations in POMs.
+- Dependency reports and dependency trees.
+- Plugin commands or artifact search parameters.
+- Repository metadata and artifact paths.
+- Dependency resolution logs.
+- Version catalog configurations or other dependency management systems.
 
-Khi đọc log Maven, hãy đối chiếu đủ cả ba thành phần. Nếu thấy `Could not find artifact`, hãy kiểm tra groupId, artifactId, version, repository được sử dụng, classifier/type nếu có và chính sách snapshot/release của repository.
+When reading Maven logs, verify all three components. If you see `Could not find artifact`, check the `groupId`, `artifactId`, `version`, configured repositories, `classifier`/`type` if applicable, and the repository's snapshot/release policy.
 
-## 12. Quy ước version để build có thể tái tạo
+## 12. Version Conventions for Reproducible Builds
 
-Tọa độ Maven chỉ hữu ích khi nhóm quản lý nó nhất quán.
+Maven coordinates are only useful when teams manage them consistently.
 
-### 12.1. Không tái sử dụng release version cho nội dung khác
+### 12.1. Do Not Reuse a Release Version for Different Content
 
-Nếu `vn.acme:order-api:1.4.0` đã được phát hành, không nên upload binary khác dưới cùng tọa độ. Người dùng có thể đã cache artifact cũ, trong khi người khác tải artifact mới; hai môi trường khi đó cùng khai báo một GAV nhưng nhận nội dung khác nhau.
+If `vn.acme:order-api:1.4.0` has been published, do not upload a different binary under the same coordinates. Some users may have cached the old artifact while others download the new one; two environments then declare the exact same GAV yet receive different contents.
 
-Hãy tạo version mới khi nội dung phát hành thay đổi. Quy tắc này giúp dependency cache và repository hoạt động ổn định.
+Create a new version whenever released content changes. This rule keeps dependency caches and repositories working reliably.
 
-### 12.2. Dùng SNAPSHOT có chủ đích
+### 12.2. Use `SNAPSHOT` Deliberately
 
-Snapshot hữu ích khi nhiều module cần thử nghiệm thay đổi chưa phát hành. Tuy nhiên, vì snapshot có thể thay đổi, cần cân nhắc chính sách cập nhật và cache. Với build release, nên dùng các dependency release cố định để kết quả có thể tái tạo.
+Snapshots are useful when multiple modules need to test unreleased changes. However, because snapshots can change, consider update policies and caching. For release builds, use fixed release dependencies so results are reproducible.
 
-### 12.3. Quản lý version tập trung
+### 12.3. Centralized Version Management
 
-Trong dự án nhiều module, có thể đặt version chung trong parent POM:
+In a multi-module project, shared versions can be placed in the parent POM:
 
 ```xml
 <properties>
@@ -579,7 +579,7 @@ Trong dự án nhiều module, có thể đặt version chung trong parent POM:
 </properties>
 ```
 
-Sau đó dùng property trong dependency management:
+Then use the property in dependency management:
 
 ```xml
 <dependencyManagement>
@@ -593,11 +593,11 @@ Sau đó dùng property trong dependency management:
 </dependencyManagement>
 ```
 
-Cách này giúp thay đổi version ở một vị trí. Với các hệ sinh thái hoặc dự án dùng BOM, BOM có thể đóng vai trò nguồn quản lý version chung. Dù chọn cách nào, cần xác định rõ nơi sở hữu version để tránh nhiều module tự khai báo các giá trị không đồng bộ.
+This allows changing the version in one place. For ecosystems or projects using a BOM, the BOM can serve as the shared version source. Whichever approach you choose, clearly define where version ownership lives so multiple modules do not declare out-of-sync values independently.
 
-## 13. Cách đọc một dependency declaration
+## 13. How to Read a Dependency Declaration
 
-Hãy xem ví dụ:
+Consider this example:
 
 ```xml
 <dependency>
@@ -608,42 +608,42 @@ Hãy xem ví dụ:
 </dependency>
 ```
 
-Có thể diễn giải từng phần:
+Each part can be interpreted as follows:
 
-1. Maven tìm artifact thuộc namespace `org.apache.commons`.
-2. Artifact cần dùng có tên `commons-lang3`.
-3. Phiên bản được yêu cầu là `3.17.0`.
-4. Scope `compile` xác định phạm vi dependency trong các classpath/lifecycle liên quan.
-5. Maven tìm POM/artifact trong local repository hoặc remote repository đã cấu hình.
-6. Nếu POM của dependency có dependency bắc cầu, Maven tiếp tục phân giải theo quy tắc mediation và scope.
+1. Maven looks for an artifact in the `org.apache.commons` namespace.
+2. The required artifact is named `commons-lang3`.
+3. The requested version is `3.17.0`.
+4. The `compile` scope defines the dependency's visibility across relevant classpaths/lifecycles.
+5. Maven looks for the POM/artifact in the local repository or configured remote repositories.
+6. If the dependency's POM declares transitive dependencies, Maven resolves them further according to mediation and scope rules.
 
-`scope` không thuộc GAV. Nó quyết định dependency được dùng ở đâu trong vòng đời build. Các scope phổ biến gồm `compile`, `provided`, `runtime`, `test`, `system` và `import` (scope import dùng trong dependency management cho BOM).
+`scope` is not part of GAV. It determines where a dependency is used in the build lifecycle. Common scopes include `compile`, `provided`, `runtime`, `test`, `system`, and `import` (the `import` scope is used in dependency management for BOMs).
 
-## 14. Những lỗi thường gặp liên quan đến GAV
+## 14. Common Errors Related to GAV
 
-| Dấu hiệu | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| `Could not find artifact ...` | Sai groupId/artifactId/version hoặc artifact chưa được publish vào repository đang dùng | Đối chiếu tọa độ, repository URL, snapshot/release policy và classifier/type |
-| Dependency không tìm thấy dù đã build module | Module chưa được cài vào local repository hoặc không nằm trong cùng reactor build | Chạy build ở root reactor hoặc `mvn install` theo quy trình phù hợp |
-| Module con thiếu groupId/version | Chưa khai báo trực tiếp và cũng không kế thừa từ parent như dự kiến | Kiểm tra `<parent>` và effective POM |
-| Dùng nhầm version | Parent, profile hoặc `dependencyManagement` cung cấp giá trị khác | Xem `help:effective-pom` và dependency tree |
-| Máy local có dependency nhưng CI không có | Artifact chỉ được cài vào local repository trên máy cá nhân | Publish artifact lên repository dùng chung hoặc build các module trong cùng reactor |
-| Hai máy nhận binary khác nhau với cùng release GAV | Repository cho phép ghi đè release hoặc cache không đồng nhất | Kiểm tra chính sách repository và tính bất biến của release |
-| Không tìm thấy JAR có classifier | Classifier chưa được publish hoặc tên classifier/type khai báo sai | Kiểm tra danh sách artifact thực tế trong repository |
+| `Could not find artifact ...` | Wrong `groupId`/`artifactId`/`version`, or artifact not published to the active repository | Compare coordinates, repository URL, snapshot/release policy, and `classifier`/`type` |
+| Dependency not found despite building the module | Module was not installed into the local repository or is not in the same reactor build | Run the build from the root reactor or `mvn install` per workflow |
+| Child module missing `groupId`/`version` | Not declared directly and not inherited from parent as expected | Inspect `<parent>` and effective POM |
+| Wrong version used | Parent, profile, or `dependencyManagement` supplies a different value | Check `help:effective-pom` and dependency tree |
+| Local machine has dependency but CI does not | Artifact was only installed into the personal machine's local repository | Publish the artifact to a shared repository or build modules in the same reactor |
+| Two machines receive different binaries for the same release GAV | Repository allows release overwrites or caches are inconsistent | Check repository policies and release immutability |
+| JAR with classifier not found | Classifier was not published or classifier/type name was declared incorrectly | Check the actual list of artifacts in the repository |
 
-Một tọa độ đúng cú pháp không bảo đảm artifact đã tồn tại. GAV chỉ định danh thứ cần tìm; repository phải thực sự chứa artifact tương ứng và người build phải có quyền truy cập.
+Syntactically valid coordinates do not guarantee the artifact exists. GAV only identifies what to search for; the repository must actually contain the corresponding artifact and the builder must have access permissions.
 
-## 15. Những điều cần ghi nhớ
+## 15. Key Takeaways
 
-- GAV là viết tắt của `groupId`, `artifactId` và `version`.
-- `groupId` xác định namespace/nhóm sở hữu; `artifactId` xác định artifact trong nhóm; `version` xác định bản phát hành.
-- `groupId` và `version` của module con có thể được kế thừa từ parent POM; `artifactId` xác định tên riêng của module.
-- GAV xuất hiện trong tọa độ project, parent và dependency; cần phân biệt từng ngữ cảnh.
-- Maven dùng GAV để tìm artifact trong repository và tổ chức đường dẫn theo groupId, artifactId, version.
-- `SNAPSHOT` là version phát triển có thể cập nhật; release version nên bất biến.
-- `type` và `classifier` phân biệt biến thể artifact; `scope` điều chỉnh phạm vi sử dụng dependency và không phải thành phần GAV.
-- `modelVersion` trong POM không phải version của artifact.
-- `dependencyManagement` quản lý version mặc định nhưng không tự thêm dependency vào project.
-- Dependency tree và effective POM giúp xác định version thực tế được Maven chọn.
+- GAV stands for `groupId`, `artifactId`, and `version`.
+- `groupId` identifies the owning namespace/group; `artifactId` identifies the artifact within the group; `version` identifies the release.
+- A child module's `groupId` and `version` can be inherited from a parent POM; `artifactId` specifies the module's own name.
+- GAV appears in project, parent, and dependency coordinates; distinguish each context carefully.
+- Maven uses GAV to locate artifacts in repositories and structures paths by `groupId`, `artifactId`, and `version`.
+- `SNAPSHOT` is an updatable development version; release versions should be immutable.
+- `type` and `classifier` distinguish artifact variants; `scope` controls dependency usage scope and is not part of GAV.
+- `modelVersion` in a POM is not the artifact's version.
+- `dependencyManagement` manages default versions but does not automatically add dependencies to a project.
+- The dependency tree and effective POM help determine the actual version selected by Maven.
 
-Khi gặp một dependency Maven, hãy đọc đủ `groupId`, `artifactId` và `version` trước khi tìm kiếm hoặc thay đổi nó. Khi phát hành artifact, hãy chọn namespace ổn định, tên có ý nghĩa và version phản ánh đúng trạng thái sản phẩm. Ba thành phần này là nền tảng để Maven phân biệt, chia sẻ và tái sử dụng các thành phần Java giữa những dự án khác nhau.
+When encountering a Maven dependency, read all three of `groupId`, `artifactId`, and `version` before searching for or modifying it. When publishing an artifact, choose a stable namespace, a meaningful name, and a version that accurately reflects the product's state. These three components form the foundation for Maven to distinguish, share, and reuse Java components across different projects.

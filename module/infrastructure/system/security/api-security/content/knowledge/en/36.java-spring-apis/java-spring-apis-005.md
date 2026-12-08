@@ -1,12 +1,12 @@
-# Jackson allowlist polymorphic type
+# Jackson Polymorphic Type Allowlisting
 
-Polymorphic deserialization cho phép Jackson tạo một trong nhiều subtype dựa trên discriminator trong JSON. Cách này hữu ích khi API nhận nhiều loại command hoặc event có cấu trúc chung, chẳng hạn `email` và `sms` cùng là một loại notification request. Tuy nhiên, nếu client được tự chọn class cần khởi tạo, payload có thể điều khiển object graph theo cách ngoài dự kiến và mở rộng bề mặt tấn công.
+Polymorphic deserialization allows Jackson to instantiate one of multiple subtypes based on a discriminator in JSON. This is useful when an API accepts several command or event variants sharing a common structure—for example, `email` and `sms` both being types of notification requests. However, if clients can choose arbitrary classes to instantiate, a payload can manipulate the object graph in unexpected ways and expand the attack surface.
 
-Với Java/Spring API, hãy coi type metadata trong request là dữ liệu không đáng tin cậy. Chỉ cho phép những subtype đã được công bố rõ trong contract, dùng logical type ID ổn định và DTO riêng cho từng use case. Tránh bật default typing toàn cục hoặc để JSON chọn tên class Java. Type allowlist giới hạn kiểu object Jackson có thể tạo; nó không thay thế authentication, function authorization, object authorization, validation hay kiểm soát side effect.
+For Java/Spring APIs, treat type metadata in requests as untrusted data. Only allow subtypes explicitly published in the contract, use stable logical type IDs, and use dedicated DTOs per use case. Avoid enabling global default typing or letting JSON specify Java class names. Type allowlisting limits which object types Jackson can instantiate; it does not replace authentication, function authorization, object authorization, validation, or side-effect controls.
 
-## 1. Polymorphic deserialization là gì?
+## 1. What Is Polymorphic Deserialization?
 
-Giả sử endpoint gửi notification nhận hai dạng request:
+Suppose a notification endpoint accepts two request shapes:
 
 ```json
 {
@@ -25,22 +25,22 @@ Giả sử endpoint gửi notification nhận hai dạng request:
 }
 ```
 
-Hai payload có cấu trúc khác nhau nhưng cùng thuộc một contract `NotificationCommand`. Jackson cần biết payload tương ứng với subtype nào để tạo object Java đúng kiểu. Trường `kind` là discriminator: một giá trị logic do API quy định, ví dụ `email` hoặc `sms`.
+The two payloads have different structures yet belong to the same `NotificationCommand` contract. Jackson needs to know which subtype each payload corresponds to in order to instantiate the right Java object. The `kind` field is the discriminator: a logical value defined by the API, such as `email` or `sms`.
 
-Polymorphism thường được dùng cho:
+Polymorphism is commonly used for:
 
-- Event envelope có nhiều event type.
-- Command API có nhiều loại thao tác được mô tả trong contract.
-- Notification, payment method hoặc integration configuration có các biến thể hợp lệ.
-- Response model có nhiều subtype khi serialize ra JSON.
+- Event envelopes carrying multiple event types.
+- Command APIs supporting multiple operation types defined in a contract.
+- Notifications, payment methods, or integration configurations with valid variants.
+- Response models with multiple subtypes when serializing to JSON.
 
-Chỉ bật polymorphism khi API thực sự cần nhiều biến thể. Nếu endpoint chỉ nhận một loại dữ liệu, DTO cụ thể đơn giản và dễ kiểm soát hơn.
+Enable polymorphism only when the API genuinely needs multiple variants. If an endpoint accepts only a single data shape, a concrete DTO is simpler and easier to control.
 
-## 2. Rủi ro khi client điều khiển class được khởi tạo
+## 2. Risks When Clients Control Instantiated Classes
 
-Jackson có thể đọc type metadata để quyết định subtype. Cách cấu hình nguy hiểm là cho phép client gửi tên class Java hoặc bật default typing rộng trên ObjectMapper dùng để đọc request bên ngoài.
+Jackson can read type metadata to decide which subtype to instantiate. A dangerous configuration is allowing clients to send Java class names or enabling broad default typing on an `ObjectMapper` used to parse external requests.
 
-Ví dụ payload không nên được chấp nhận:
+Example payload that must never be accepted:
 
 ```json
 {
@@ -49,22 +49,22 @@ Ví dụ payload không nên được chấp nhận:
 }
 ```
 
-Nếu deserializer được cấu hình cho phép class tùy ý, payload có thể yêu cầu tạo object ngoài contract. Tùy class, thư viện và object graph, quá trình khởi tạo/deserialization có thể kích hoạt setter, constructor, callback hoặc hành vi phụ thuộc dữ liệu. Kể cả khi không có gadget chain để thực thi code, attacker vẫn có thể tạo object không mong đợi, vượt qua validation hoặc làm tăng chi phí xử lý.
+If the deserializer is configured to allow arbitrary classes, a payload can request instantiation of objects outside the contract. Depending on the class, libraries on the classpath, and the object graph, instantiation/deserialization can trigger setters, constructors, callbacks, or data-dependent behavior. Even without a code-execution gadget chain, attackers can still instantiate unexpected objects, bypass validation, or inflate processing costs.
 
-Các cấu hình cần tránh với input không tin cậy:
+Configurations to avoid for untrusted input:
 
-- `JsonTypeInfo.Id.CLASS`: type ID là tên class đầy đủ.
-- `JsonTypeInfo.Id.MINIMAL_CLASS`: type ID vẫn gắn với tên class theo dạng rút gọn.
-- `ObjectMapper.activateDefaultTyping(...)` trên mapper dùng cho public API mà không có giới hạn chặt.
-- API deprecated `enableDefaultTyping(...)` hoặc cấu hình tương đương được bật toàn cục.
-- `Object`, `Serializable`, `Map<String, Object>` hoặc collection generic rộng làm kiểu đích cho dữ liệu command nhạy cảm.
-- Validator cho phép cả package lớn hoặc mọi subtype của một base type chung mà không đánh giá từng class.
+- `JsonTypeInfo.Id.CLASS`: type ID is the fully-qualified class name.
+- `JsonTypeInfo.Id.MINIMAL_CLASS`: type ID remains tied to class names in shortened form.
+- `ObjectMapper.activateDefaultTyping(...)` on mappers reading public API input without tight constraints.
+- Deprecated `enableDefaultTyping(...)` APIs or equivalent configurations enabled globally.
+- `Object`, `Serializable`, `Map<String, Object>`, or overly broad generic collections as target types for sensitive command data.
+- Validators allowing an entire broad package or any subtype of a common base type without evaluating each class individually.
 
-Không phải mọi polymorphic payload đều nguy hiểm. Rủi ro phụ thuộc type resolver, danh sách subtype, class có thể được tạo và cách ứng dụng dùng object sau khi deserialize. Nhưng public API không nên để client quyết định tên class Java cần khởi tạo.
+Not every polymorphic payload is inherently exploitable. Risk depends on the type resolver, the subtype list, the classes reachable for instantiation, and how the application uses the object after deserialization. Still, public APIs should never let clients dictate Java class names to instantiate.
 
-## 3. Dùng logical type ID với `JsonTypeInfo.Id.NAME`
+## 3. Using Logical Type IDs with `JsonTypeInfo.Id.NAME`
 
-Với API nhận JSON từ client, cách tiếp cận rõ ràng là khai báo tập subtype hợp lệ bằng `@JsonSubTypes` và dùng `JsonTypeInfo.Id.NAME`. JSON chỉ chứa tên logic do contract định nghĩa, không chứa tên class hoặc package Java.
+For APIs accepting JSON from clients, the clean approach is declaring the valid subtype set with `@JsonSubTypes` and using `JsonTypeInfo.Id.NAME`. JSON contains only logical names defined by the contract—never Java class or package names.
 
 ```java
 import com.fasterxml.jackson.annotation.JsonSubTypes;
@@ -82,7 +82,7 @@ public interface NotificationCommand {
 }
 ```
 
-Các subtype là DTO cụ thể:
+The subtypes are concrete DTOs:
 
 ```java
 import jakarta.validation.constraints.Email;
@@ -103,29 +103,29 @@ public record SmsCommand(
 }
 ```
 
-Với cấu hình này, JSON dùng `"kind":"email"` hoặc `"kind":"sms"`. Jackson chỉ có thể resolve những logical ID đã đăng ký cho base type. Một class name như `some.package.InternalImplementation` không tự trở thành subtype hợp lệ chỉ vì client gửi nó trong `kind`.
+With this configuration, JSON uses `"kind":"email"` or `"kind":"sms"`. Jackson can resolve only the logical IDs registered for the base type. A class name like `some.package.InternalImplementation` does not become a valid subtype simply because a client submits it in `kind`.
 
-`Id.NAME` là lựa chọn an toàn hơn cho public contract, nhưng vẫn cần kiểm tra subtype registry thực tế. Các module, mix-in hoặc `registerSubtypes(...)` khác có thể bổ sung subtype. Giữ danh sách đăng ký nhỏ, review mọi thay đổi và không tự động scan cả package để đăng ký tất cả class.
+`Id.NAME` is the safer option for public contracts, though you should still inspect the effective subtype registry. Other modules, mix-ins, or `registerSubtypes(...)` calls can register additional subtypes. Keep the registered list small, review every change, and never auto-scan whole packages to register every class.
 
-## 4. Không dùng tên class Java làm API contract
+## 4. Do Not Use Java Class Names as API Contracts
 
-Logical ID như `email`, `sms`, `invoice-paid` hoặc `bank-transfer` tách contract bên ngoài khỏi tên class triển khai bên trong.
+Logical IDs like `email`, `sms`, `invoice-paid`, or `bank-transfer` decouple the external contract from internal implementation class names.
 
-Lợi ích:
+Benefits:
 
-- Có thể đổi tên hoặc di chuyển class mà không làm client phải thay payload.
-- Không để client biết package, cấu trúc module hoặc class nội bộ.
-- Dễ review subtype nào được phép xuất hiện trong từng API.
-- Có thể version hóa logical ID theo contract khi schema thay đổi không tương thích.
-- Không tạo cơ chế class loading từ dữ liệu request.
+- Classes can be renamed or moved without forcing clients to change payloads.
+- Clients do not learn internal packages, module layouts, or class names.
+- It is straightforward to review which subtypes are allowed in each API.
+- Logical IDs can be versioned per contract when schemas change incompatibly.
+- No class-loading mechanism is driven by request data.
 
-Không đặt type ID theo convention tự động từ class name nếu convention đó làm lộ tên package hoặc khiến mọi class mới vô tình được chấp nhận. Type ID là một phần của API contract, cần được quản lý như enum/operation name.
+Do not derive type IDs via automatic conventions from class names if those conventions expose package names or cause newly added classes to be accepted automatically. Type IDs are part of the API contract and should be managed like enum values or operation names.
 
-## 5. Unknown type phải bị từ chối
+## 5. Unknown Types Must Be Rejected
 
-Nếu request gửi `kind` không có trong allowlist, Jackson cần báo lỗi deserialization. Không cấu hình `defaultImpl` thành một subtype có quyền rộng chỉ để request cũ tiếp tục hoạt động.
+If a request supplies a `kind` outside the allowlist, Jackson must raise a deserialization error. Never configure `defaultImpl` to a broad subtype just to keep legacy requests working.
 
-Ví dụ payload không hợp lệ:
+Invalid payload example:
 
 ```json
 {
@@ -134,21 +134,21 @@ Ví dụ payload không hợp lệ:
 }
 ```
 
-Các nguyên tắc:
+Core rules:
 
-- Giữ `DeserializationFeature.FAIL_ON_INVALID_SUBTYPE` bật.
-- Không dùng `defaultImpl` cho command/event nhạy cảm trừ khi fallback là một kiểu an toàn, có contract rõ và không làm thay đổi ý nghĩa nghiệp vụ.
-- Không âm thầm chuyển unknown type thành `Object`, `Map` hoặc một subtype có quyền cao.
-- Map lỗi type ID sang response `400 Bad Request` hoặc lỗi contract phù hợp; không trả stack trace/classpath cho client.
-- Ghi nhận metric/audit an toàn để phát hiện client cũ hoặc hành vi dò subtype, nhưng không log raw payload nhạy cảm.
+- Keep `DeserializationFeature.FAIL_ON_INVALID_SUBTYPE` enabled.
+- Do not use `defaultImpl` on sensitive commands/events unless the fallback is a safe type with a clear contract that cannot alter business semantics.
+- Never silently coerce an unknown type into `Object`, `Map`, or a privileged subtype.
+- Map type ID errors to `400 Bad Request` or the appropriate contract error; never return stack traces or classpath details to clients.
+- Emit safe metrics/audit logs to detect stale clients or subtype probing without logging sensitive raw payloads.
 
-Unknown property và unknown subtype là hai vấn đề khác nhau. `FAIL_ON_INVALID_SUBTYPE` kiểm soát subtype không resolve được; nó không quyết định cách xử lý field lạ bên trong một subtype đã hợp lệ. Hãy quy định riêng chính sách unknown field theo contract. Với command nhạy cảm, strict schema thường dễ kiểm soát hơn việc âm thầm bỏ qua field ngoài dự kiến.
+Unknown properties and unknown subtypes are separate concerns. `FAIL_ON_INVALID_SUBTYPE` governs unresolvable subtypes; it does not decide how unknown fields inside a valid subtype are handled. Define the unknown-field policy explicitly per contract. For sensitive commands, strict schemas are easier to reason about than silently ignoring unexpected fields.
 
-## 6. Cấu hình Jackson trong Spring Boot
+## 6. Configuring Jackson in Spring Boot
 
-Nếu ứng dụng dùng Spring Boot, nên tùy chỉnh mapper do Boot quản lý thay vì tự tạo một `ObjectMapper` mới cho từng controller. Điều này giữ lại module và cấu hình framework đang cần.
+In Spring Boot applications, customize the Boot-managed mapper instead of creating a separate `ObjectMapper` per controller. This preserves framework-required modules and settings.
 
-Ví dụ bật rõ hành vi từ chối subtype không hợp lệ:
+Example explicitly enforcing rejection of invalid subtypes:
 
 ```java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -167,54 +167,54 @@ class JacksonSecurityConfiguration {
 }
 ```
 
-Ví dụ này chỉ làm rõ chính sách unknown subtype. Nó không tự tạo allowlist cho mọi class; allowlist nằm ở metadata `Id.NAME` và registry subtype cụ thể. Kiểm tra cấu hình thực tế của ứng dụng để bảo đảm không có customizer hoặc module khác bật default typing rộng sau đó.
+This example only makes the unknown-subtype policy explicit. It does not automatically build an allowlist for arbitrary classes; allowlisting comes from `Id.NAME` metadata and the explicit subtype registry. Inspect your application's actual configuration to ensure no other customizer or module enables broad default typing afterward.
 
-Không gọi `activateDefaultTyping(...)` trên mapper dùng cho request public. Nếu một định dạng nội bộ legacy thực sự cần default typing, hãy tách mapper đó khỏi HTTP input mapper, giới hạn đúng base type/subtype bằng validator hẹp, không dùng `Object` tùy tiện và có test âm tính cho mọi type ngoài danh sách. Việc có `PolymorphicTypeValidator` không tự động làm một cấu hình default typing rộng trở nên an toàn.
+Never call `activateDefaultTyping(...)` on mappers used for public requests. If a legacy internal format genuinely requires default typing, isolate that mapper from HTTP input mappers, restrict exact base types/subtypes with a narrow validator, avoid arbitrary `Object` targets, and write negative tests for off-list types. Having a `PolymorphicTypeValidator` does not automatically make a broad default-typing configuration safe.
 
-## 7. Không bật default typing toàn cục để giải quyết một DTO
+## 7. Do Not Enable Global Default Typing Just for One DTO
 
-Default typing có thể thuận tiện khi ứng dụng muốn Jackson thêm type metadata cho nhiều kiểu object mà không cần annotation trên từng base type. Nhưng khi mapper được dùng chung cho request bên ngoài, phạm vi áp dụng rộng khiến khó xác định tất cả type có thể được tạo.
+Default typing can look convenient when an application wants Jackson to emit type metadata for many object types without annotating each base type. Yet when that mapper is shared with external requests, its broad scope makes it hard to know every type that could be instantiated.
 
-Tránh các mẫu sau trên mapper đọc HTTP request:
+Avoid these patterns on mappers reading HTTP requests:
 
 ```java
-// Không dùng cho untrusted public API input.
+// Do not use for untrusted public API input.
 objectMapper.activateDefaultTyping(
         permissiveValidator,
         ObjectMapper.DefaultTyping.NON_FINAL);
 ```
 
 ```java
-// Không bật legacy default typing toàn cục.
+// Do not enable legacy global default typing.
 objectMapper.enableDefaultTyping();
 ```
 
-Thay vào đó:
+Instead:
 
-- Đặt polymorphic annotation trên đúng base DTO cần nhiều subtype.
-- Khai báo từng subtype được phép bằng logical name.
-- Dùng DTO cụ thể cho field thay vì `Object` hoặc base type quá rộng.
-- Tách mapper cho serialization nội bộ khỏi mapper nhận request nếu nhu cầu thật sự khác nhau.
-- Kiểm tra mọi module, mix-in và custom deserializer có thể thay đổi type resolution.
+- Place polymorphic annotations on the specific base DTOs that need multiple subtypes.
+- Declare every permitted subtype with a logical name.
+- Use concrete DTO types for fields rather than `Object` or overly broad base types.
+- Separate internal serialization mappers from request-parsing mappers when requirements truly differ.
+- Audit every module, mix-in, and custom deserializer that could alter type resolution.
 
-Nếu hệ thống cần serialize cache/message nội bộ có type metadata, không tái sử dụng cấu hình đó cho public API chỉ vì cả hai cùng dùng Jackson.
+If the system needs to serialize internal caches/messages with type metadata, never reuse that configuration for public APIs simply because both use Jackson.
 
-## 8. Allowlist phải áp dụng ở mọi polymorphic boundary
+## 8. Allowlisting Must Apply at Every Polymorphic Boundary
 
-Một base type được bảo vệ không có nghĩa mọi nested field đều an toàn. Ví dụ `NotificationCommand` có thể chứa `Attachment`, `DeliveryOptions` hoặc `TemplateConfig` là các base type polymorphic khác.
+Protecting a root base type does not make all nested fields safe. For instance, `NotificationCommand` might contain `Attachment`, `DeliveryOptions`, or `TemplateConfig` as additional polymorphic base types.
 
-Hãy inventory mọi điểm polymorphic:
+Inventory every polymorphic boundary:
 
 - Request root type.
-- Nested property.
-- Collection element, map value và generic wrapper.
-- Event envelope và payload bên trong.
-- DTO dùng chung giữa REST, message queue và file import.
-- Mix-in hoặc subtype đăng ký bằng module.
+- Nested properties.
+- Collection elements, map values, and generic wrappers.
+- Event envelopes and their inner payloads.
+- DTOs shared across REST, message queues, and file imports.
+- Mix-ins or module-registered subtypes.
 
-Với mỗi base type, xác định rõ danh sách subtype và nơi registry được tạo. Tránh một base type chung như `BaseObject` được dùng cho nhiều domain khác nhau. Nếu một subtype chỉ hợp lệ trong một endpoint, đừng tự động cho phép nó trong mọi endpoint chỉ vì cùng kế thừa một class.
+For each base type, define its exact subtype list and where its registry is maintained. Avoid a shared generic base type like `BaseObject` spanning unrelated domains. If a subtype is valid only on one endpoint, do not expose it automatically on every endpoint just because they share a superclass.
 
-Ví dụ envelope nên có payload kiểu cụ thể thay vì `Object`:
+An envelope should type its payload concretely rather than using `Object`:
 
 ```java
 public record EventEnvelope<T>(
@@ -226,27 +226,27 @@ public record EventEnvelope<T>(
 }
 ```
 
-Ở mỗi consumer, bind `T` vào DTO event đã biết. Tránh deserialize `data` thành `Object` rồi để code phía sau tự diễn giải class hoặc map theo field do caller gửi.
+At each consumer, bind `T` to a known event DTO. Avoid deserializing `data` into `Object` and letting downstream code guess classes or read client-supplied fields.
 
-## 9. Không dùng polymorphic type để quyết định quyền
+## 9. Do Not Use Polymorphic Types to Decide Permissions
 
-Allowlist trả lời câu hỏi “payload được phép biểu diễn loại dữ liệu nào?”. Authorization trả lời “caller được phép thực hiện hành động nào trên dữ liệu nào?”. Hai quyết định này độc lập.
+An allowlist answers "which data types may the payload represent?". Authorization answers "which actions may the caller perform on which data?". Those decisions are independent.
 
-Ví dụ `RefundCommand` có thể là subtype hợp lệ trong contract, nhưng không có nghĩa mọi user đều được refund. Server vẫn phải:
+For example, `RefundCommand` may be a valid contract subtype, yet not every user is allowed to issue refunds. The server must still:
 
-1. Xác thực principal hoặc workload identity.
-2. Kiểm tra permission chức năng như `payments:refund`.
-3. Kiểm tra quyền trên payment/order cụ thể và tenant scope.
-4. Kiểm tra trạng thái payment, giới hạn amount, approval và quy tắc chống duplicate.
-5. Thực hiện side effect idempotently và ghi audit.
+1. Authenticate the principal or workload identity.
+2. Check function permissions such as `payments:refund`.
+3. Check permissions on the specific payment/order and tenant scope.
+4. Check payment state, amount limits, approvals, and anti-duplication rules.
+5. Execute side effects idempotently and record an audit log.
 
-Không dùng `instanceof AdminCommand` hoặc type ID `admin` làm bằng chứng user có quyền admin. Client có thể chọn một subtype trong allowlist; server mới quyết định caller có được dùng chức năng đó hay không.
+Never treat `instanceof AdminCommand` or a type ID of `admin` as proof that the user holds admin privileges. Clients pick any subtype in the allowlist; the server decides whether the caller may use that functionality.
 
-## 10. Dùng DTO riêng, không deserialize trực tiếp JPA entity
+## 10. Use Dedicated DTOs, Never Deserialize JPA Entities Directly
 
-Không nên nhận entity domain/JPA làm request type. Entity thường có quan hệ lồng nhau, field nội bộ, trạng thái persistence và method không thuộc API contract. Polymorphic deserialization trên entity có thể mở rộng object graph và tạo mass assignment.
+Do not accept domain/JPA entities as request types. Entities often carry nested relations, internal fields, persistence state, and methods outside the API contract. Polymorphic deserialization on entities can expand the object graph and enable mass assignment.
 
-Hãy dùng command DTO:
+Use command DTOs instead:
 
 ```java
 public record UpdateProfileCommand(
@@ -256,22 +256,22 @@ public record UpdateProfileCommand(
 }
 ```
 
-Không để client gửi trực tiếp `tenantId`, `ownerId`, `role`, `isAdmin`, `approved`, `createdAt` hoặc persistence relationship nếu đó là field do server quản lý. Lấy principal/tenant từ security context và map những field được phép cập nhật một cách tường minh.
+Do not let clients supply `tenantId`, `ownerId`, `role`, `isAdmin`, `approved`, `createdAt`, or persistence relationships directly when those are server-managed fields. Obtain principal/tenant from the security context and map permitted updatable fields explicitly.
 
-Nếu subtype có field nhạy cảm, chỉ đưa vào DTO dành cho endpoint và permission tương ứng. Không dùng một DTO đa năng chứa mọi field rồi trông chờ service bỏ qua field không phù hợp.
+If a subtype contains sensitive fields, include them only in the DTO meant for that endpoint and permission level. Never reuse one kitchen-sink DTO containing every field and rely on services to ignore inappropriate ones.
 
-## 11. Validation sau khi Jackson tạo subtype
+## 11. Validation After Jackson Instantiates the Subtype
 
-Type allowlist không thay thế Bean Validation. Sau khi Jackson resolve subtype, ứng dụng cần kiểm tra dữ liệu của subtype đó:
+Type allowlisting does not replace Bean Validation. Once Jackson resolves the subtype, the application must validate the subtype's data:
 
-- Field bắt buộc, format, length và range.
-- Nested object bằng `@Valid`.
-- Collection size và element constraints.
-- Enum/value domain được công bố.
-- Cross-field rule, ví dụ `to` và `templateId` không được đồng thời xuất hiện nếu contract không cho phép.
-- Business invariant và quyền trên object ở service/domain layer.
+- Required fields, formats, lengths, and ranges.
+- Nested objects via `@Valid`.
+- Collection sizes and element constraints.
+- Published enum/value domains.
+- Cross-field rules—for example, `to` and `templateId` cannot both be present if disallowed by the contract.
+- Business invariants and object permissions at the service/domain layer.
 
-Ví dụ controller:
+Controller example:
 
 ```java
 @RestController
@@ -292,40 +292,40 @@ class NotificationController {
 }
 ```
 
-`@Valid` kích hoạt validation trên subtype thực tế. Nếu subtype chứa nested DTO, đánh dấu nested property bằng `@Valid` và đặt constraint ở phần tử phù hợp. Controller/service vẫn phải kiểm tra object/tenant permission và trạng thái nghiệp vụ trước khi gửi notification.
+`@Valid` triggers validation on the resolved runtime subtype. If a subtype holds nested DTOs, annotate nested properties with `@Valid` and place constraints on elements as needed. Controllers/services must still enforce object/tenant permissions and business state before sending notifications.
 
-Ví dụ dùng `@PreAuthorize` giả định ứng dụng đã bật method security bằng `@EnableMethodSecurity`. Nếu project chỉ dùng route-level rules trong `SecurityFilterChain`, hãy đặt scope check ở filter chain và giữ object/business authorization trong service.
+This `@PreAuthorize` example assumes method security is enabled with `@EnableMethodSecurity`. If the project uses only route-level rules in `SecurityFilterChain`, enforce scope checks in the filter chain and keep object/business authorization in the service.
 
-Lưu ý thứ tự: Spring Security filter chain có thể chặn authentication và route-level permission trước khi MVC đọc body. Method security như `@PreAuthorize` chạy quanh lời gọi method sau khi MVC đã bind tham số, vì vậy body có thể đã được deserialize trước khi method authorization thực thi. Nếu cần từ chối sớm caller thiếu scope, cấu hình route authorization ở filter chain; không dùng polymorphic deserialization có side effect.
+Ordering note: the Spring Security filter chain can block authentication and route-level permissions before MVC reads the body. Method security such as `@PreAuthorize` wraps method execution after MVC has already bound parameters, meaning the body may already have been deserialized before method authorization runs. To reject callers lacking scopes earlier, configure route authorization in the filter chain; never allow polymorphic deserialization with side effects.
 
-## 12. Không để constructor, setter hoặc deserializer tạo side effect
+## 12. Never Allow Constructors, Setters, or Deserializers to Cause Side Effects
 
-Deserialization là bước biến dữ liệu thành object, không phải thời điểm thực hiện nghiệp vụ. Các subtype DTO nên là object dữ liệu thuần:
+Deserialization turns data into objects—it is not the time to execute business operations. Subtype DTOs should be pure data objects:
 
-- Constructor chỉ gán và kiểm tra dữ liệu cục bộ.
-- Setter không gửi email, gọi HTTP, đọc file hoặc ghi database.
-- Custom deserializer không gọi service hoặc truy cập network.
-- Không khởi tạo process, thread hoặc tài nguyên lớn từ type metadata.
-- Không gọi dependency injection container hoặc reflection để tìm bean theo giá trị client gửi.
+- Constructors only assign and check local data.
+- Setters never send emails, make HTTP calls, read files, or write to databases.
+- Custom deserializers never invoke services or access the network.
+- Never spawn processes, threads, or large resources from type metadata.
+- Never query the dependency injection container or use reflection to look up beans from client-supplied values.
 
-Sau khi deserialize và validate, application service mới thực hiện nghiệp vụ sau khi authentication, authorization, tenant scope và business rules đã được kiểm tra. Cách tách này giảm nguy cơ payload tạo side effect ngay trong quá trình parse.
+Only after deserialization and validation does the application service execute business logic—after authentication, authorization, tenant scoping, and business rules are verified. This separation prevents payloads from triggering side effects during parsing.
 
-## 13. Giới hạn parser và kích thước payload
+## 13. Parser and Payload Size Limits
 
-Ngay cả khi subtype được allowlist, payload vẫn có thể quá lớn hoặc lồng quá sâu. Đặt giới hạn ở nhiều lớp:
+Even with subtype allowlisting, payloads can still be oversized or deeply nested. Enforce limits across multiple layers:
 
-- HTTP request body size tại gateway/container trước khi đọc hết body.
-- Maximum nesting depth, string length và number length nếu Jackson version hỗ trợ `StreamReadConstraints`.
-- Collection size, map entries và nested object count theo contract.
-- Timeout và concurrency cho endpoint deserialize payload lớn.
-- Giới hạn số subtype/field được hỗ trợ và tránh dynamic classpath scan.
-- Giới hạn file/multipart trước khi parse nếu payload nằm trong file.
+- HTTP request body size at the gateway/container before reading the full body.
+- Maximum nesting depth, string length, and number length where the Jackson version supports `StreamReadConstraints`.
+- Collection sizes, map entries, and nested object counts per contract.
+- Timeouts and concurrency limits on endpoints deserializing large payloads.
+- Bounds on supported subtypes/fields, avoiding dynamic classpath scanning.
+- File/multipart limits before parsing when payloads arrive in files.
 
-`@Size` và Bean Validation chạy sau một phần quá trình parse; chúng không thay thế giới hạn stream/parser. Kiểm thử với phiên bản Jackson đang chạy vì API và default constraint có thể thay đổi theo version.
+`@Size` and Bean Validation execute after part of parsing has already occurred; they do not replace stream/parser limits. Test against your exact Jackson version, as APIs and default constraints can vary across versions.
 
-## 14. Test hợp lệ và test âm tính với ObjectMapper
+## 14. Positive and Negative Tests with ObjectMapper
 
-Unit test cần chứng minh subtype được phép parse thành đúng class và subtype ngoài allowlist bị từ chối.
+Unit tests should prove allowed subtypes deserialize into the expected classes and off-allowlist subtypes are rejected.
 
 ```java
 class NotificationCommandDeserializationTest {
@@ -372,11 +372,11 @@ class NotificationCommandDeserializationTest {
 }
 ```
 
-Ví dụ giả định `NotificationCommand`, `EmailCommand` và `SmsCommand` được khai báo như phần trước và test dùng cùng Jackson version/cấu hình với ứng dụng. Nếu project có custom module hoặc mix-in, hãy inject ObjectMapper thực tế thay vì chỉ test một mapper mới mặc định.
+This example assumes `NotificationCommand`, `EmailCommand`, and `SmsCommand` are declared as shown earlier and tests run with the same Jackson version/configuration as the application. If the project registers custom modules or mix-ins, inject the actual configured `ObjectMapper` rather than testing only a fresh default mapper.
 
-## 15. Test qua Spring MVC và xác minh không có side effect
+## 15. Testing Through Spring MVC and Verifying Zero Side Effects
 
-Unit test ObjectMapper chưa chứng minh HTTP message converter của Spring dùng cùng cấu hình. Thêm integration test qua endpoint:
+`ObjectMapper` unit tests alone do not prove Spring's HTTP message converter uses the same configuration. Add integration tests through the endpoint:
 
 ```java
 @WebMvcTest(NotificationController.class)
@@ -405,78 +405,78 @@ class NotificationControllerSecurityTest {
 }
 ```
 
-Đây là ví dụ khung; thêm import và cấu hình test phù hợp với phiên bản Spring Security/Jackson của project. Kết quả mong đợi là lỗi contract `400`, không gọi service và không có side effect. Nếu ứng dụng dùng `@ControllerAdvice`, bảo đảm exception mapping không biến lỗi subtype thành `500` hoặc trả stack trace.
+This is a skeleton example; add imports and test setup matching your project's Spring Security/Jackson version. The expected outcome is a `400` contract error, no service invocation, and zero side effects. If the application uses `@ControllerAdvice`, ensure exception mapping does not turn subtype errors into `500` or return stack traces.
 
-Thêm test route authorization để xác minh caller thiếu scope bị chặn trước khi xử lý body. Nếu test dùng `jwt()` của Spring Security Test, nó tạo principal giả lập và không kiểm tra chữ ký JWT thực; authentication token thật cần được test ở security integration layer riêng.
+Add route authorization tests verifying that callers missing required scopes are blocked before body processing. When using Spring Security Test's `jwt()`, it builds a mock principal without verifying real JWT signatures; real token authentication must be tested in a separate security integration layer.
 
-## 16. Ma trận test polymorphic type
+## 16. Polymorphic Type Test Matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Logical ID hợp lệ (`email`) | Tạo đúng subtype đã đăng ký |
-| Logical ID hợp lệ khác (`sms`) | Tạo đúng subtype tương ứng |
-| Type ID không biết | Từ chối; không fallback sang kiểu rộng |
-| Java fully-qualified class name | Từ chối vì không phải logical ID đã đăng ký |
-| `@class`/type property khác contract | Không được diễn giải thành class tùy ý |
-| Thiếu discriminator | Từ chối nếu contract yêu cầu subtype rõ ràng |
-| Discriminator có kiểu sai | Từ chối validation/deserialization |
-| Nested polymorphic type ngoài allowlist | Từ chối ở đúng nested boundary |
-| Subtype đăng ký qua module/mix-in ngoài dự kiến | Test phát hiện registry mở rộng và fail |
-| Field lạ trong subtype hợp lệ | Xử lý theo strict schema policy đã công bố |
-| Field nhạy cảm như `tenantId` hoặc `isAdmin` | Không bind vào server-managed state |
-| Caller thiếu function permission | Bị chặn; không thực hiện service action |
-| Caller có permission nhưng sai object/tenant | Bị object authorization từ chối |
-| Payload lớn hoặc nesting sâu | Bị giới hạn trước khi cạn tài nguyên |
-| Subtype constructor/deserializer có side effect | Thiết kế/test bảo đảm không có side effect khi parse |
+| Valid logical ID (`email`) | Instantiates the exact registered subtype |
+| Another valid logical ID (`sms`) | Instantiates the corresponding subtype |
+| Unknown type ID | Rejected; no fallback to a broad type |
+| Fully-qualified Java class name | Rejected because it is not a registered logical ID |
+| `@class`/non-contract type property | Never interpreted as an arbitrary class |
+| Missing discriminator | Rejected when contract requires explicit subtype |
+| Wrongly typed discriminator | Rejected during validation/deserialization |
+| Off-allowlist nested polymorphic type | Rejected at the nested boundary |
+| Unexpected subtype added via module/mix-in | Test detects registry expansion and fails |
+| Unknown field inside a valid subtype | Handled per published strict schema policy |
+| Sensitive fields like `tenantId` or `isAdmin` | Never bound to server-managed state |
+| Caller missing function permission | Blocked; no service action executed |
+| Caller has permission but wrong object/tenant | Rejected by object authorization |
+| Oversized payload or deep nesting | Bounded before resource exhaustion |
+| Subtype constructor/deserializer with side effects | Design/tests ensure zero side effects during parsing |
 
-## 17. Khi nào cần `PolymorphicTypeValidator`?
+## 17. When Is `PolymorphicTypeValidator` Needed?
 
-`PolymorphicTypeValidator` được dùng khi Jackson cần quyết định type nào được phép trong một số cấu hình polymorphic/default typing. Với public JSON API, explicit `Id.NAME` và subtype registry hẹp thường dễ review hơn và không cần bật default typing toàn cục.
+`PolymorphicTypeValidator` is used when Jackson must decide which types are allowed under certain polymorphic or default-typing configurations. For public JSON APIs, explicit `Id.NAME` with a narrow subtype registry is usually easier to review and avoids enabling global default typing altogether.
 
-Nếu phải duy trì một định dạng legacy dùng class-based type metadata:
+If you must support a legacy format carrying class-based type metadata:
 
-- Tách ObjectMapper legacy khỏi mapper đọc public HTTP request.
-- Giới hạn base type cụ thể và chỉ cho phép subtype class chính xác đã được kiểm kê.
-- Từ chối mọi class ngoài allowlist; tránh rule cho phép cả package hoặc mọi subtype.
-- Không cho payload chọn class loader, module hoặc package.
-- Giới hạn object graph, nesting, bytes và collection size.
-- Kiểm tra mọi class được allowlist không có constructor/setter/deserialization hook nguy hiểm.
-- Pin Jackson version, theo dõi advisory và có test âm tính cho type ngoài danh sách.
+- Isolate the legacy `ObjectMapper` from mappers reading public HTTP requests.
+- Restrict to specific base types and allow only explicitly inventoried exact subtype classes.
+- Deny all off-allowlist classes; avoid rules permitting whole packages or arbitrary subtypes.
+- Never allow payloads to select class loaders, modules, or packages.
+- Bound object graphs, nesting, byte sizes, and collection lengths.
+- Audit every allowlisted class to ensure no dangerous constructors, setters, or deserialization hooks exist.
+- Pin the Jackson version, track advisories, and write negative tests for off-list types.
 
-Không dùng `allowIfSubType("com.example." )` hoặc quy tắc package rộng như một giải pháp mặc định. Package có thể chứa class mới được thêm sau này mà chưa qua security review. Allowlist theo class cụ thể hẹp hơn, nhưng vẫn cần đánh giá từng class và base type.
+Never use `allowIfSubType("com.example.")` or broad package rules as a default solution. Packages can gain new classes later without passing security review. Exact-class allowlists are narrower, yet still require reviewing each class and base type.
 
-## 18. Versioning và compatibility của logical type ID
+## 18. Versioning and Compatibility of Logical Type IDs
 
-Logical type ID là contract công khai. Khi đổi schema:
+Logical type IDs are part of the public contract. When evolving schemas:
 
-- Giữ ID cũ trong thời hạn tương thích nếu client vẫn gửi.
-- Thêm ID mới có chủ đích; không tự động map mọi unknown type về subtype gần giống.
-- Nếu cần chuyển đổi, map alias cũ sang subtype hiện hành bằng registry rõ ràng và test.
-- Không tái sử dụng một ID cũ cho ý nghĩa nghiệp vụ khác.
-- Ghi nhận client/version dùng type ID đã deprecated mà không log token hoặc payload nhạy cảm.
-- Xóa ID cũ sau thời hạn sunset và kiểm tra traffic thực tế.
+- Keep legacy IDs for a compatibility window while clients still send them.
+- Add new IDs deliberately; never automatically map unknown types to the closest subtype.
+- When migrating, map old aliases to current subtypes via an explicit, tested registry.
+- Never reuse a retired ID for a different business meaning.
+- Monitor clients/versions still sending deprecated type IDs without logging tokens or sensitive payloads.
+- Remove old IDs after sunset deadlines once live traffic confirms migration.
 
-Một subtype được allowlist hôm nay không nên tự động có quyền truy cập hoặc capability mới chỉ vì implementation class được mở rộng sau này. Review thay đổi field, handler và side effect như một thay đổi API/security contract.
+A subtype allowlisted today must not silently inherit new access rights or capabilities later just because its implementation class grows. Review field, handler, and side-effect changes as API/security contract changes.
 
-## 19. Checklist triển khai
+## 19. Implementation Checklist
 
-- [ ] Chỉ bật polymorphic deserialization khi contract thực sự cần nhiều subtype.
-- [ ] Public API dùng `JsonTypeInfo.Id.NAME` với logical type ID ổn định.
-- [ ] `@JsonSubTypes` hoặc registry tương đương liệt kê rõ từng subtype hợp lệ.
-- [ ] Không dùng `Id.CLASS`, `Id.MINIMAL_CLASS` hoặc default typing rộng cho untrusted request.
-- [ ] Không dùng `defaultImpl` rộng để che unknown subtype.
-- [ ] Giữ `FAIL_ON_INVALID_SUBTYPE` bật và map lỗi thành response an toàn.
-- [ ] Review module, mix-in, custom deserializer và `registerSubtypes` có thể mở rộng registry.
-- [ ] Mỗi nested polymorphic base type có allowlist riêng.
-- [ ] Dùng DTO riêng, không deserialize trực tiếp JPA/domain entity hoặc `Object` tùy tiện.
-- [ ] Constructor, setter và deserializer không tạo side effect hoặc gọi dependency.
-- [ ] Bean Validation chạy trên subtype thực tế; nested object có `@Valid` và giới hạn kích thước.
-- [ ] Authentication/route authorization, function permission, object permission và tenant scope được kiểm tra độc lập.
-- [ ] HTTP body/parser limits được áp dụng trước khi parse; có giới hạn graph/depth/collection phù hợp.
-- [ ] Có unit test ObjectMapper và integration test qua Spring message converter thực tế.
-- [ ] Test unknown ID, class-name payload, nested type, registry drift, validation, authorization và side effect.
-- [ ] Legacy default typing (nếu bắt buộc) dùng mapper tách biệt, validator hẹp và test version-specific.
+- [ ] Polymorphic deserialization is enabled only where the contract genuinely requires multiple subtypes.
+- [ ] Public APIs use `JsonTypeInfo.Id.NAME` with stable logical type IDs.
+- [ ] `@JsonSubTypes` or an equivalent registry explicitly lists each valid subtype.
+- [ ] `Id.CLASS`, `Id.MINIMAL_CLASS`, and broad default typing are never used for untrusted requests.
+- [ ] Broad `defaultImpl` fallbacks are not used to mask unknown subtypes.
+- [ ] `FAIL_ON_INVALID_SUBTYPE` remains enabled and errors map to safe responses.
+- [ ] Modules, mix-ins, custom deserializers, and `registerSubtypes` calls are audited for registry expansion.
+- [ ] Every nested polymorphic base type maintains its own allowlist.
+- [ ] Dedicated DTOs are used; JPA/domain entities or arbitrary `Object` targets are never deserialized directly.
+- [ ] Constructors, setters, and deserializers have zero side effects and invoke no dependencies.
+- [ ] Bean Validation executes on the resolved subtype; nested objects use `@Valid` and size bounds.
+- [ ] Authentication/route authorization, function permissions, object permissions, and tenant scoping are checked independently.
+- [ ] HTTP body/parser limits apply before parsing; graph/depth/collection limits are configured.
+- [ ] Unit tests cover `ObjectMapper` and integration tests cover the real Spring message converter.
+- [ ] Tests cover unknown IDs, class-name payloads, nested types, registry drift, validation, authorization, and side effects.
+- [ ] Legacy default typing (if unavoidable) uses an isolated mapper, narrow validator, and version-specific tests.
 
-## Kết luận
+## Conclusion
 
-Jackson polymorphic deserialization chỉ nên tạo những subtype mà API chủ động công bố. Dùng `JsonTypeInfo.Id.NAME` cùng danh sách logical ID rõ ràng giúp tách contract khỏi tên class Java và tránh để payload chọn class tùy ý. Không bật default typing toàn cục cho public request; bảo vệ từng nested polymorphic boundary, dùng DTO thuần, từ chối unknown type, giới hạn parser và kiểm thử bằng đúng ObjectMapper/Spring message converter production. Sau khi deserialize, ứng dụng vẫn phải thực hiện validation, authentication, function/object authorization, tenant isolation và kiểm tra nghiệp vụ trước mọi side effect.
+Jackson polymorphic deserialization should instantiate only the subtypes explicitly published by the API. Using `JsonTypeInfo.Id.NAME` with a clear list of logical IDs decouples the contract from Java class names and prevents payloads from selecting arbitrary classes. Never enable global default typing for public requests; guard every nested polymorphic boundary, use pure DTOs, reject unknown types, bound parser resources, and test with the exact production `ObjectMapper` and Spring message converter. After deserialization, the application must still enforce validation, authentication, function/object authorization, tenant isolation, and business checks before performing any side effects.

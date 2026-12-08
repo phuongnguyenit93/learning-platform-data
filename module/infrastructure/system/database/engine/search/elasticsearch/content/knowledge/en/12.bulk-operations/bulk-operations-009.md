@@ -1,63 +1,63 @@
-# Kiểm tra kết quả trước khi chuyển alias hoặc xóa dữ liệu cũ trong Elasticsearch
+# Verifying Results Before Switching Aliases or Deleting Old Data in Elasticsearch
 
-Một đợt bulk indexing hoặc reindex có thể trả về HTTP 200 nhưng dữ liệu ở index mới vẫn chưa đủ để thay thế index cũ. Một số item có thể lỗi mapping, một số request bị từ chối do quá tải, hoặc các document được cập nhật trong lúc reindex chưa được chuyển sang đích. Nếu chuyển alias quá sớm, ứng dụng có thể đọc thiếu dữ liệu; nếu xóa index cũ ngay sau cutover, đường rollback có thể biến mất.
+A bulk indexing or reindex run can return HTTP 200 while data in the new index is still incomplete and unsafe to replace the old index. Some items may have failed mapping validation, some requests may have been rejected under load, or documents updated during reindex may not have reached the destination yet. Switching aliases too early causes applications to read missing or stale data; deleting the old index right after cutover destroys your rollback path.
 
-Bài học thuộc chương **Thao tác hàng loạt** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng tới lập chỉ mục và tìm kiếm toàn văn, mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java/Spring Data Elasticsearch. Bài này tập trung vào **kiểm chứng kết quả bulk/reindex trước khi chuyển alias hoặc xóa dữ liệu cũ**, từ kiểm tra từng item đến đối soát dữ liệu, xử lý thay đổi đồng thời, cutover và rollback.
+This lesson belongs to the **Bulk Operations** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers indexing and full-text search, mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard management, query optimization, security, backups, and Java/Spring Data Elasticsearch integration. This lesson focuses on **verifying bulk/reindex results before switching aliases or deleting old data**, spanning per-item checks, data reconciliation, concurrent changes, cutover, and rollback.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao HTTP 200 của Bulk API không chứng minh tất cả item thành công.
-2. Đọc kết quả Bulk API và Reindex API, nhận diện lỗi có thể retry và lỗi cần sửa dữ liệu/cấu hình.
-3. Kiểm tra trạng thái reindex đồng bộ hoặc tác vụ chạy nền trước khi đánh giá dữ liệu đích.
-4. Đối soát mapping, settings, số document, phân bố dữ liệu và document đại diện giữa index cũ và mới.
-5. Xử lý document được tạo, cập nhật hoặc xóa trong lúc reindex đang chạy.
-6. Thiết kế bộ query nghiệp vụ để kiểm tra index mới trước khi đổi alias.
-7. Thực hiện alias cutover nguyên tử và xác minh cả đường đọc lẫn đường ghi.
-8. Giữ rollback window và xác định điều kiện đủ an toàn trước khi xóa concrete index cũ.
+1. Explain why an HTTP 200 response from the Bulk API does not prove every item succeeded.
+2. Read Bulk API and Reindex API responses, distinguishing retryable errors from errors requiring data or configuration fixes.
+3. Verify synchronous reindex results or background tasks before evaluating destination data.
+4. Reconcile mappings, settings, document counts, data distributions, and representative documents between old and new indices.
+5. Handle documents created, updated, or deleted while reindex is running.
+6. Design a business query suite to validate the new index prior to switching aliases.
+7. Execute an atomic alias cutover and verify both read and write paths.
+8. Maintain a rollback window and establish safety gates before deleting old concrete indices.
 
-## 2. Bốn lớp bằng chứng trước migration
+## 2. Four Layers of Evidence Before Migration
 
-Khi chuyển từ `products-v1` sang `products-v2`, cần trả lời bốn câu hỏi độc lập:
+When migrating from `products-v1` to `products-v2`, answer four independent questions:
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Evidence required |
 |---|---|
-| Bulk/reindex đã xử lý xong chưa? | Item result, task completion, failures, timeout và retry |
-| Dữ liệu đích có đủ và đúng không? | Count, tập ID, so sánh nội dung, phân bố và quy tắc nghiệp vụ |
-| Ứng dụng mới có chạy đúng không? | Mapping/query regression, aggregation, quyền, routing và smoke test |
-| Có thể chuyển và quay lại an toàn không? | Alias resolution, write target, đồng bộ thay đổi, snapshot và rollback plan |
+| Did bulk/reindex finish cleanly? | Item results, task completion, failures, timeouts, and retries |
+| Is destination data complete and accurate? | Counts, ID sets, content comparison, distributions, and business rules |
+| Does the new application behavior work properly? | Mapping/query regression, aggregations, permissions, routing, and smoke tests |
+| Can we switch and roll back safely? | Alias resolution, write target, change sync, snapshots, and rollback plan |
 
-Một tác vụ có thể kết thúc về mặt kỹ thuật nhưng vẫn có item lỗi hoặc version conflict. Hai index có số document bằng nhau vẫn có thể thiếu document này nhưng thừa document khác. Một alias đổi thành công vẫn có thể trỏ tới index chưa được kiểm tra đủ. Vì vậy cần xem **kết quả xử lý, nội dung dữ liệu và hành vi ứng dụng** là các lớp kiểm tra riêng.
+A task can technically finish while still leaving failed items or version conflicts. Two indices with equal document counts can still differ—one missing document A while carrying an extra document B. A successful alias swap can still point to an under-verified index. Treat **execution status, data integrity, and application behavior** as separate verification layers.
 
-### 2.1. Luồng migration tổng quát
+### 2.1. General Migration Flow
 
 ```mermaid
 flowchart TD
-    A["Xác định nguồn, đích và alias"] --> B["Tạo index đích với mapping/settings"]
-    B --> C["Bulk load hoặc reindex"]
-    C --> D["Kiểm tra từng item / task failures"]
-    D --> E{"Tác vụ hoàn tất sạch?"}
-    E -- "Không" --> F["Phân loại lỗi, sửa và chạy lại phần phù hợp"]
+    A["Identify source, destination, and alias"] --> B["Create destination index with mapping/settings"]
+    B --> C["Bulk load or reindex"]
+    C --> D["Inspect item results / task failures"]
+    D --> E{"Task completed cleanly?"}
+    E -- "No" --> F["Classify errors, fix, and rerun appropriate subset"]
     F --> C
-    E -- "Có" --> G["Đối soát dữ liệu và query"]
-    G --> H{"Dữ liệu và ứng dụng đạt?"}
-    H -- "Không" --> F
-    H -- "Có" --> I["Catch up thay đổi mới, chốt writer"]
-    I --> J["Đổi alias nguyên tử"]
-    J --> K["Smoke test, giám sát và giữ index cũ"]
-    K --> L{"Hết rollback window và đã backup?"}
-    L -- "Chưa" --> K
-    L -- "Rồi" --> M["Xóa concrete index cũ theo runbook"]
+    E -- "Yes" --> G["Reconcile data and queries"]
+    G --> H{"Data and app checks pass?"}
+    H -- "No" --> F
+    H -- "Yes" --> I["Catch up new changes, fence writers"]
+    I --> J["Atomic alias switch"]
+    J --> K["Smoke test, monitor, and retain old index"]
+    K --> L{"Rollback window passed and backed up?"}
+    L -- "No" --> K
+    L -- "Yes" --> M["Delete old concrete index per runbook"]
 ```
 
-Trong hệ thống đang ghi liên tục, bước **catch up thay đổi mới** phải được thiết kế trước. Reindex đơn thuần không tự đồng bộ mọi cập nhật phát sinh sau khi quá trình quét nguồn bắt đầu.
+In continuously writing systems, the **catch up new changes** step must be designed upfront. Plain reindex does not automatically sync updates occurring after the source scan begins.
 
-## 3. Bulk API: HTTP 200 vẫn có thể là thành công một phần
+## 3. Bulk API: HTTP 200 Can Still Be a Partial Success
 
-Bulk API nhận nhiều action trong một request. Response cấp ngoài thường chứa `took`, `errors` và mảng `items`. **Mỗi phần tử trong `items` đại diện cho kết quả của một action**, theo đúng thứ tự action được gửi.
+The Bulk API accepts multiple actions in a single request. The outer response typically contains `took`, `errors`, and an `items` array. **Each element in `items` represents the outcome of one action**, in the exact order sent.
 
-Ví dụ:
+Example:
 
 ```http
 POST /products-v2/_bulk
@@ -69,11 +69,11 @@ POST /products-v2/_bulk
 {"title":"Máy ảnh du lịch","category":"may-anh","price_vnd":"khong-phai-so"}
 ```
 
-Nếu mapping của `price_vnd` là `long`, item thứ ba có thể bị từ chối vì giá trị không hợp lệ. Elasticsearch vẫn có thể trả HTTP 200 cho toàn bộ Bulk API vì request đã được tiếp nhận và xử lý ở cấp bulk; response item mới cho biết thao tác nào thực sự thành công.
+If `price_vnd` is mapped as `long`, the third item is rejected due to an invalid value. Elasticsearch can still return HTTP 200 for the overall Bulk API request because the request itself was accepted and processed at the bulk level; per-item responses reveal which operations actually succeeded.
 
-### 3.1. Các trường cần kiểm tra
+### 3.1. Fields to Inspect
 
-Response minh họa:
+Illustrative response:
 
 ```json
 {
@@ -111,40 +111,40 @@ Response minh họa:
 }
 ```
 
-| Trường | Cách đọc |
+| Field | How to read |
 |---|---|
-| `took` | Thời gian Elasticsearch xử lý request bulk, đơn vị millisecond; không phải toàn bộ thời gian ứng dụng chuẩn bị batch |
-| `errors` | `true` nếu có ít nhất một item lỗi được báo; `false` nếu không có item lỗi |
-| `items` | Kết quả từng action, theo thứ tự tương ứng với request |
-| `status` | HTTP status của từng item, ví dụ 201 tạo mới, 200 cập nhật hoặc kết quả khác tùy action |
-| `result` | Kết quả như `created`, `updated`, `deleted` hoặc `noop` khi có |
-| `error.type` / `error.reason` | Phân loại và mô tả lỗi item; cần lưu thông tin đủ để sửa và truy vết |
+| `took` | Time Elasticsearch spent processing the bulk request in milliseconds; excludes client batch-prep time |
+| `errors` | `true` if at least one item reported an error; `false` if no item errors were reported |
+| `items` | Per-action results in exact request order |
+| `status` | Per-item HTTP status, e.g., 201 created, 200 updated, or another outcome depending on action |
+| `result` | Outcome such as `created`, `updated`, `deleted`, or `noop` when present |
+| `error.type` / `error.reason` | Classification and description of item error; retain enough detail to fix and trace |
 
-**Không bỏ qua `errors` chỉ vì HTTP status của request là 200.** Ngược lại, `errors=false` cũng mới chứng minh các item trong response không báo lỗi; nó không xác minh dữ liệu đúng nghiệp vụ, mapping đích phù hợp hoặc query production trả đúng kết quả.
+**Never ignore `errors` simply because the outer HTTP status is 200.** Conversely, `errors=false` only proves no items reported errors in the response; it does not prove business correctness, proper destination mapping, or accurate production query behavior.
 
-### 3.2. Ghép response với action
+### 3.2. Correlating Responses to Actions
 
-Ứng dụng cần ghép mỗi phần tử response với action tương ứng theo thứ tự đã gửi. Không giả định response là một map có thể tra theo `_id`, vì bulk có thể chứa nhiều action cùng document hoặc action không có ID rõ ràng trong một số kiểu thao tác.
+The application must match each response item with its corresponding submitted action by position. Never assume responses can be indexed by `_id` as a map, since a bulk request may contain multiple actions targeting the same document or actions without explicit client-assigned IDs.
 
-Khi tạo batch, nên giữ metadata phía client (ID, loại action, nguồn sự kiện, version nghiệp vụ) để khi nhận lỗi có thể biết item nào cần xử lý. Không ghi log nguyên văn document nhạy cảm nếu không có chính sách bảo vệ dữ liệu.
+When constructing batches, keep client-side metadata (ID, action type, event source, business version) so failures can be traced cleanly. Never log raw sensitive documents without appropriate data-protection controls.
 
-## 4. Phân loại lỗi và chỉ retry phần phù hợp
+## 4. Classifying Errors and Retrying Only Eligible Items
 
-Retry toàn bộ batch sau một lỗi item có thể ghi lặp, ghi đè hoặc tạo xung đột. Hãy phân loại trước:
+Retrying an entire batch after one item error can cause duplicate writes, overwrites, or conflicts. Classify failures first:
 
-| Nhóm lỗi | Ví dụ | Hành động khuyến nghị |
+| Error group | Examples | Recommended action |
 |---|---|---|
-| Dữ liệu/mapping không hợp lệ | HTTP 400, `mapper_parsing_exception`, field sai kiểu | Sửa dữ liệu hoặc mapping; không retry nguyên payload không đổi |
-| Xác thực/phân quyền | HTTP 401/403 | Sửa credential/role; không retry liên tục |
-| Quá tải/từ chối tạm thời | HTTP 429, một số lỗi 503/transport tạm thời | Retry item/batch phù hợp với exponential backoff và jitter |
-| Xung đột phiên bản | HTTP 409, version conflict | Đọc trạng thái/version; giải quyết logic cạnh tranh, không retry mù |
-| Tài nguyên không tồn tại | HTTP 404, index/alias sai hoặc đã bị xóa | Xác minh đích và cấu hình trước khi gửi lại |
-| Lỗi mạng/timeout | Client không nhận được response | Kết quả có thể chưa rõ; đối soát theo ID/idempotency trước khi retry |
-| Lỗi ingest pipeline | Processor lỗi hoặc dữ liệu không đạt điều kiện | Kiểm tra pipeline và item failure; chạy lại sau khi sửa |
+| Invalid data/mapping | HTTP 400, `mapper_parsing_exception`, wrong field type | Fix data or mapping; never retry the unchanged payload |
+| Auth/permissions | HTTP 401/403 | Fix credentials/roles; do not retry continuously |
+| Overload/temporary rejection | HTTP 429, certain transient 503/transport errors | Retry eligible items/batches with exponential backoff and jitter |
+| Version conflict | HTTP 409, version conflict | Read state/version; resolve concurrency logic rather than retrying blindly |
+| Missing resource | HTTP 404, wrong or deleted index/alias | Verify target and config before resending |
+| Network/timeout | Client missed response | Outcome may be indeterminate; reconcile by ID/idempotency before retrying |
+| Ingest pipeline error | Processor failure or unmet condition | Inspect pipeline and item failure; rerun after fixing |
 
-### 4.1. Exponential backoff cho lỗi 429
+### 4.1. Exponential Backoff for 429 Errors
 
-Khi Elasticsearch từ chối do áp lực tài nguyên, gửi lại ngay lập tức thường làm tình trạng quá tải nặng hơn. Một chiến lược cơ bản:
+When Elasticsearch rejects requests under resource pressure, immediate retries usually worsen overload. A baseline strategy:
 
 ```text
 delay = min(max_delay, base_delay * 2^attempt)
@@ -153,27 +153,27 @@ retry only the rejected items
 stop after max_attempts or deadline
 ```
 
-Ví dụ cấu hình khởi điểm để benchmark: `base_delay = 100 ms`, `max_delay = 5 s`, giới hạn số lần thử và tổng thời gian. Đây chỉ là tham số minh họa; cần đo tải, throughput, timeout và SLA thực tế.
+Illustrative starting values for benchmarking: `base_delay = 100 ms`, `max_delay = 5 s`, bounded retry count and total duration. These are illustrative only; tune against measured load, throughput, timeouts, and SLAs.
 
-### 4.2. Tính idempotent trước khi retry
+### 4.2. Verify Idempotency Before Retrying
 
-- Dùng `_id` ổn định để cùng một thực thể không vô tình tạo nhiều document khác ID.
-- `index` với ID ổn định có thể ghi đè trạng thái trước đó; phù hợp khi payload là **snapshot đầy đủ** mới nhất, nhưng nguy hiểm nếu event cũ đến muộn.
-- `create` hoặc `op_type=create` phù hợp khi muốn phát hiện ID đã tồn tại; retry sau khi request đầu thành công có thể nhận 409.
-- `update`/script có thể không idempotent nếu thực hiện phép cộng, trừ hoặc tăng bộ đếm. Gửi lại có thể áp dụng tác động lần thứ hai.
-- Với cập nhật cạnh tranh, cân nhắc `if_seq_no` và `if_primary_term` hoặc version do hệ thống nguồn quản lý.
+- Use stable `_id` values so the same entity never accidentally spawns multiple documents with different IDs.
+- `index` with a stable ID overwrites prior state; safe when the payload is the latest **full snapshot**, dangerous if stale events arrive late.
+- `create` or `op_type=create` fits cases where you want to detect existing IDs; retrying after an initial success can return 409.
+- `update` scripts can be non-idempotent if they add, subtract, or increment counters. Resending can apply the mutation twice.
+- For concurrent updates, consider `if_seq_no` and `if_primary_term`, or source-managed versioning.
 
-Timeout không chứng minh server chưa ghi. Nếu response bị mất, hãy kiểm tra trạng thái theo ID/version trước khi gửi lại lệnh có tác dụng phụ.
+A timeout does not prove the server failed to write. When a response is lost, check state by ID/version before resending commands with side effects.
 
-### 4.3. Không biến lỗi thành công bằng cách bỏ qua
+### 4.3. Do Not Turn Failures into Successes by Ignoring Them
 
-Một pipeline có thể được cấu hình để tiếp tục khi gặp lỗi, nhưng **tiếp tục xử lý không có nghĩa dữ liệu lỗi đã được chấp nhận**. Nếu business rule yêu cầu mọi sản phẩm phải có giá hợp lệ, chỉ cần một nhóm item lỗi mapping cũng có thể làm index đích không đủ điều kiện cutover. Hãy ghi nhận số item lỗi, loại lỗi, nguồn dữ liệu và quyết định xử lý từng nhóm.
+A pipeline can be configured to proceed past errors, yet **continuing execution does not mean bad data was accepted**. If business rules require every product to carry a valid price, even a small group of mapping errors can disqualify the destination index from cutover. Record failed item counts, error types, and data sources, and resolve each group explicitly.
 
-## 5. Reindex API: kiểm tra kết quả cấp tác vụ
+## 5. Reindex API: Verifying Task-Level Results
 
-Bulk thường do ứng dụng chuẩn bị danh sách action; `_reindex` yêu cầu Elasticsearch đọc document từ index nguồn rồi lập chỉ mục vào đích. API có thể chạy đồng bộ hoặc bất đồng bộ.
+With Bulk, the application builds the action list; `_reindex` instructs Elasticsearch to read documents from a source index and index them into a destination. It can run synchronously or asynchronously.
 
-Tạo index đích và mapping **trước** khi reindex:
+Create the destination index and mapping **before** reindexing:
 
 ```http
 PUT /products-v2
@@ -204,27 +204,27 @@ POST /_reindex?wait_for_completion=true
 }
 ```
 
-`_reindex` **không tự sao chép toàn bộ mapping, settings và alias** của nguồn sang đích. Cần tạo index đích với mapping, analyzer, shard/replica, lifecycle và setting mong muốn trước khi chạy. Reindex đọc `_source`; document không có `_source` đầy đủ hoặc có cấu trúc khác yêu cầu cần chiến lược chuyển đổi riêng.
+`_reindex` **does not automatically copy mappings, settings, and aliases** from source to destination. Pre-create the destination index with desired mappings, analyzers, shards/replicas, lifecycle policies, and settings before running. Reindex reads `_source`; documents lacking complete `_source` or needing structural changes require dedicated transform strategies.
 
-### 5.1. Đọc response Reindex
+### 5.1. Reading the Reindex Response
 
-| Trường | Ý nghĩa cần kiểm tra |
+| Field | What to verify |
 |---|---|
-| `took` | Thời gian xử lý |
-| `timed_out` | Có hết thời gian theo điều kiện tác vụ hay không |
-| `total` | Số document được xử lý/đếm trong phạm vi reindex |
-| `created` | Số document tạo mới ở đích |
-| `updated` | Số document được cập nhật ở đích |
-| `deleted` | Số document xóa trong các trường hợp áp dụng |
-| `noops` | Số thao tác được bỏ qua |
-| `version_conflicts` | Số xung đột phiên bản |
-| `retries.bulk` / `retries.search` | Thông tin retry trong quá trình reindex |
-| `throttled_millis` | Thời gian bị throttling |
-| `failures` | Các lỗi cụ thể cần xem xét |
+| `took` | Processing duration |
+| `timed_out` | Whether execution timed out under task settings |
+| `total` | Documents processed/counted within reindex scope |
+| `created` | Documents newly created at destination |
+| `updated` | Documents updated at destination |
+| `deleted` | Documents deleted where applicable |
+| `noops` | Operations skipped |
+| `version_conflicts` | Number of version conflicts |
+| `retries.bulk` / `retries.search` | Internal retry counts during reindex |
+| `throttled_millis` | Time spent throttled |
+| `failures` | Specific failures requiring investigation |
 
-Không chỉ nhìn `created`. Nếu đích đã có dữ liệu, một số document có thể được tính là `updated`. Nếu cấu hình cho phép bỏ qua hoặc tiếp tục khi conflict, phải hiểu ý nghĩa của `noops` và `version_conflicts` theo request. Với migration cần dữ liệu chính xác, **không chấp nhận conflict hoặc failure chưa được giải thích**.
+Do not look only at `created`. If the destination already held data, some documents count as `updated`. If settings allow skipping or proceeding on conflicts, understand how `noops` and `version_conflicts` behave for your request. For migrations requiring exact data fidelity, **never leave unexplained conflicts or failures unaddressed**.
 
-Response minh họa cần điều tra:
+Illustrative response requiring investigation:
 
 ```json
 {
@@ -241,11 +241,11 @@ Response minh họa cần điều tra:
 }
 ```
 
-`failures` rỗng **không xóa đi ý nghĩa của 120 version conflicts**. Nếu 120 document đó không được chuyển theo logic mong muốn, index đích chưa đạt điều kiện cutover. Cần xác định vì sao có conflict, trạng thái nào mới hơn và cách hòa giải.
+An empty `failures` array **does not erase the significance of 120 version conflicts**. If those 120 documents were not migrated as intended, the destination is not ready for cutover. Determine why conflicts occurred, which state is newer, and how to reconcile them.
 
-### 5.2. Reindex chạy nền
+### 5.2. Background Reindex
 
-Với tập dữ liệu lớn:
+For large datasets:
 
 ```http
 POST /_reindex?wait_for_completion=false
@@ -259,25 +259,25 @@ POST /_reindex?wait_for_completion=false
 }
 ```
 
-Elasticsearch trả về `task` ID. Dùng ID thực tế trong response để theo dõi:
+Elasticsearch returns a `task` ID. Use the actual returned ID to track progress:
 
 ```http
 GET /_tasks/<TASK_ID>
 ```
 
-Khi task chưa hoàn tất, response có trạng thái đang chạy và thông tin tiến độ. Khi hoàn tất, kiểm tra `completed`, `response.timed_out`, `response.failures`, `response.version_conflicts` cùng các bộ đếm khác. Không được coi việc nhận task ID là reindex thành công.
+While running, the response reports running status and progress metrics. Upon completion, inspect `completed`, `response.timed_out`, `response.failures`, `response.version_conflicts`, and all counters. Receiving a task ID does not mean reindex succeeded.
 
-Nếu cần dừng task:
+To stop a running task:
 
 ```http
 POST /_tasks/<TASK_ID>/_cancel
 ```
 
-Hủy task không tự khôi phục dữ liệu đã ghi vào index đích. Sau khi cancel, cần đánh giá trạng thái đích và quyết định tiếp tục, làm sạch index đích trong môi trường đã xác minh, hay tạo một index đích mới. Không xóa index nguồn để “dọn task”.
+Canceling a task does not undo documents already written to the destination index. Afterward, assess destination state and decide whether to resume, wipe the destination in a verified non-live environment, or build a fresh destination index. Never delete the source index to "clean up a task."
 
-### 5.3. Ý nghĩa của `conflicts=proceed`
+### 5.3. What `conflicts=proceed` Means
 
-Một số quy trình reindex có thể dùng `conflicts=proceed` để bỏ qua version conflict và tiếp tục xử lý document còn lại:
+Some reindex workflows pass `conflicts=proceed` to skip version conflicts and keep processing remaining documents:
 
 ```http
 POST /_reindex?conflicts=proceed&wait_for_completion=true
@@ -291,23 +291,23 @@ POST /_reindex?conflicts=proceed&wait_for_completion=true
 }
 ```
 
-Tùy chọn này chỉ thay đổi cách tác vụ xử lý conflict; nó **không tự giải quyết** conflict hoặc bảo đảm bản mới nhất đã có ở đích. Nếu dùng, cần báo cáo số lượng, xác định document bị bỏ qua và có bước hòa giải riêng trước cutover.
+This option only alters how the task reacts to conflicts; it **does not resolve** conflicts or ensure the latest version reached the destination. When used, report conflict counts, identify skipped documents, and run separate reconciliation before cutover.
 
-## 6. Tạo index đích đúng trước khi nhập dữ liệu
+## 6. Creating the Right Destination Index Before Ingesting
 
-Một đích nhận đủ document nhưng mapping sai vẫn là một index không đạt yêu cầu. Trước bulk/reindex, hãy kiểm tra:
+A destination holding every document but configured with the wrong mapping still fails validation. Before running bulk/reindex, verify:
 
-| Hạng mục | Câu hỏi |
+| Check | Questions |
 |---|---|
-| Mapping | Kiểu field, nested/object, analyzer, multi-fields và dynamic mapping có đúng không? |
-| Settings | Số primary shard, replica, refresh interval, routing và index block có phù hợp không? |
-| Alias | Đích đã có alias khác trỏ vào chưa? Có write index không? |
-| Pipeline | Ingest pipeline có biến đổi hoặc loại bỏ field không? |
-| Security | Tài khoản bulk/reindex có đúng quyền nguồn và đích không? |
-| Version | Kiểu field/tính năng có tương thích phiên bản cluster và client không? |
-| Capacity | Đĩa, heap, CPU, I/O và dung lượng dự phòng có đủ cho migration không? |
+| Mapping | Are field types, nested/object structures, analyzers, multi-fields, and dynamic mapping settings right? |
+| Settings | Are primary shards, replicas, refresh interval, routing, and index blocks appropriate? |
+| Aliases | Do other aliases already point to the destination? Is there a write index? |
+| Pipelines | Do ingest pipelines transform or drop fields unexpectedly? |
+| Security | Does the bulk/reindex principal have the right source and destination privileges? |
+| Version | Are field types/features compatible with both cluster and client versions? |
+| Capacity | Are disk, heap, CPU, I/O, and headroom sufficient for migration? |
 
-API kiểm tra:
+Verification APIs:
 
 ```http
 GET /products-v1/_mapping
@@ -319,34 +319,34 @@ GET /products-v2/_settings
 GET /products-v2/_field_caps?fields=product_id,title,category,price_vnd,updated_at
 ```
 
-`_field_caps` giúp kiểm tra kiểu field và khả năng search/aggregation trên các index được hỏi. Nếu field cùng tên nhưng kiểu khác nhau giữa index, alias đa index có thể phát sinh lỗi hoặc hành vi không nhất quán.
+`_field_caps` inspects field types and search/aggregation capabilities across queried indices. If the same field name has conflicting types across indices, multi-index aliases can fail or behave inconsistently.
 
-### 6.1. Không dựa vào dynamic mapping cho migration schema quan trọng
+### 6.1. Do Not Rely on Dynamic Mapping for Critical Schema Migrations
 
-Nếu document đầu tiên chứa `price_vnd` dưới dạng chuỗi, dynamic mapping có thể suy luận kiểu không như mong đợi. Khi document sau gửi số, mapping conflict có thể xảy ra hoặc dữ liệu bị diễn giải không đúng. Định nghĩa mapping đích tường minh trước bulk/reindex, đặc biệt với:
+If the first document happens to send `price_vnd` as a string, dynamic mapping can infer an unintended type. Subsequent numeric documents will then hit mapping conflicts or be misinterpreted. Define destination mappings explicitly before bulk/reindex, especially for:
 
-- Tiền, số lượng và ngày giờ.
-- `keyword` so với `text`.
-- `object` so với `nested`.
-- Analyzer, normalizer và multi-fields.
-- Geo/vector field có ràng buộc riêng.
+- Currency, quantities, and dates/timestamps.
+- `keyword` vs. `text`.
+- `object` vs. `nested`.
+- Analyzers, normalizers, and multi-fields.
+- Geo and vector fields with strict constraints.
 
-### 6.2. Kiểm tra nội dung đã chuyển đổi
+### 6.2. Verify Transformed Content
 
-Nếu reindex dùng script hoặc ingest pipeline để đổi tên field, chuẩn hóa giá, đổi timezone hoặc bỏ dữ liệu không hợp lệ, cần có test cho từng quy tắc. Hãy so sánh một số document đại diện trước/sau và định nghĩa rõ trường nào được phép khác. Không dùng phép so sánh JSON byte-for-byte nếu thứ tự key, metadata hoặc field dẫn xuất được phép thay đổi.
+If reindex uses a script or ingest pipeline to rename fields, normalize prices, shift timezones, or strip invalid data, test every rule. Compare representative documents before and after transformation, explicitly specifying which fields are allowed to differ. Do not compare raw JSON byte-for-byte if key ordering, metadata, or derived fields are expected to change.
 
-## 7. Đối soát dữ liệu: count là bước đầu, không phải bằng chứng cuối
+## 7. Data Reconciliation: Counts Are Step One, Not Final Proof
 
-Sau khi writer đã được chốt tại cùng một mốc dữ liệu, tác vụ hoàn tất và lỗi đã được xử lý, hãy refresh cả source lẫn destination trước khi chạy các phép kiểm tra dựa trên search. Điều này giúp các phép đối soát nhìn thấy những thay đổi đã được xác nhận ghi nhưng chưa qua refresh:
+Once writers are fenced at a consistent data checkpoint, the task finishes, and errors are resolved, refresh both source and destination before running search-based checks. This ensures reconciliation queries see acknowledged writes awaiting refresh:
 
 ```http
 POST /products-v1/_refresh
 POST /products-v2/_refresh
 ```
 
-Nếu source cũng đang được ghi và cần so sánh chính xác, source và dest phải được chụp tại **cùng một mốc dữ liệu logic** hoặc đã được đóng băng/đồng bộ theo quy trình. So sánh hai index ở hai thời điểm khác nhau có thể cho count lệch dù migration không sai, hoặc count bằng nhau dù document khác nhau.
+If the source is still receiving writes and you need an exact comparison, source and destination must be captured at **the same logical data checkpoint** or frozen/synced under a controlled process. Comparing two indices at different points in time can show mismatched counts even when migration succeeded, or matching counts even when documents differ.
 
-### 7.1. Đếm document
+### 7.1. Document Counts
 
 ```http
 GET /products-v1/_count
@@ -364,17 +364,17 @@ GET /products-v2/_count
 }
 ```
 
-Đối chiếu hai số count:
+Compare both counts:
 
-- Nếu bằng nhau, điều đó chỉ chứng minh **số lượng** ở hai thời điểm kiểm tra bằng nhau.
-- Nếu khác nhau, phải tìm nguyên nhân: source thay đổi, lỗi item, filter, document bị xóa, routing, pipeline hoặc reindex chưa đủ.
-- Nếu index dùng alias filter hoặc query giới hạn tenant, hãy so sánh cùng phạm vi logic; đếm trực tiếp concrete index và đếm qua alias có thể khác nhau.
+- If equal, that only proves **total document counts** matched at check time.
+- If unequal, determine why: live source writes, item errors, query filters, deleted documents, routing, pipelines, or incomplete reindex.
+- If an index uses filtered aliases or tenant-scoped queries, compare identical logical scopes; counting a concrete index directly versus counting through a filtered alias can differ.
 
-`_cat/indices` hiển thị `docs.count` hữu ích cho quan sát nhanh nhưng không nên là bằng chứng duy nhất cho nghiệm thu. Dùng API `_count` với phạm vi và mốc dữ liệu đã xác định.
+`_cat/indices` shows `docs.count` for quick inspection, but it should not serve as final sign-off evidence. Use `_count` with an explicit scope and checkpoint.
 
-### 7.2. Đối chiếu phân bố theo thuộc tính
+### 7.2. Reconciling Attribute Distributions
 
-Ví dụ kiểm tra số sản phẩm theo category:
+Example checking product counts by category:
 
 ```http
 GET /products-v1/_search
@@ -404,13 +404,13 @@ GET /products-v2/_search
 }
 ```
 
-So sánh bucket, `doc_count` và các nhóm nghiệp vụ quan trọng. Với cardinality lớn hơn giới hạn `terms.size`, dùng composite aggregation để duyệt tất cả bucket theo trang; không kết luận hai index giống nhau chỉ từ top 100 bucket. Aggregation `cardinality` là ước lượng, không phải phép đếm ID chính xác tuyệt đối.
+Compare buckets, `doc_count`, and critical business segments. When cardinality exceeds `terms.size`, use a `composite` aggregation to paginate through all buckets—never declare two indices identical from the top 100 buckets alone. Remember `cardinality` aggregations are approximate, not exact ID counts.
 
-Có thể so sánh thêm số document active/inactive, min/max/avg của trường số, phân bố ngày tạo theo tháng, số document thiếu trường bắt buộc và số lượng theo tenant/loại sự kiện. Các phép kiểm tra phải dùng cùng query và cùng định nghĩa nghiệp vụ ở source/dest.
+You can also compare active vs. inactive counts, numeric min/max/avg metrics, monthly creation distributions, documents missing required fields, and counts per tenant or event type. Keep queries and business definitions identical across source and destination.
 
-### 7.3. Kiểm tra document theo ID
+### 7.3. Checking Documents by ID
 
-Với một tập ID đại diện đã chọn:
+For a chosen set of representative IDs:
 
 ```http
 GET /products-v1/_mget
@@ -424,23 +424,23 @@ GET /products-v2/_mget
 }
 ```
 
-So sánh các field quan trọng: ID nghiệp vụ, title, category, giá, trạng thái, thời điểm cập nhật và field được chuyển đổi. Không chỉ kiểm tra vài document đầu tiên theo thứ tự ngẫu nhiên; hãy chọn mẫu theo các nhóm dữ liệu, edge case và document lớn.
+Compare critical fields: business ID, title, category, price, status, update timestamp, and transformed fields. Do not check just the first few arbitrary documents; sample across data segments, edge cases, and oversized documents.
 
-### 7.4. Kiểm tra toàn bộ tập ID khi yêu cầu nghiêm ngặt
+### 7.4. Full ID-Set Verification When Strictness Requires It
 
-Count bằng nhau không phát hiện được trường hợp source thiếu `p-101` nhưng dest lại thừa `p-999`. Với migration yêu cầu đối soát toàn bộ:
+Matching counts will not catch a case where the destination is missing `p-101` but carries an extra `p-999`. For migrations demanding complete reconciliation:
 
-1. Dùng field định danh nghiệp vụ ổn định kiểu `keyword` (ví dụ `product_id`) có doc values.
-2. Quét ID theo thứ tự ổn định bằng PIT + `search_after` hoặc công cụ export phù hợp.
-3. So sánh tập ID ở phía ứng dụng, phát hiện ID thiếu/thừa.
-4. Với ID trùng, so sánh hash của các field nghiệp vụ sau khi chuẩn hóa JSON theo cùng quy tắc.
-5. Lưu báo cáo số lượng, nhóm mismatch và cách xử lý.
+1. Use a stable `keyword` business identifier field (e.g., `product_id`) with doc values enabled.
+2. Scan IDs in deterministic order via PIT + `search_after` or a suitable export mechanism.
+3. Diff ID sets in the application to catch missing or extra IDs.
+4. For matching IDs, compare canonicalized hashes of business fields normalized under identical rules.
+5. Save a report of counts, mismatches, and remediation actions.
 
-Không mặc định có thể terms aggregation trực tiếp trên trường hệ thống `_id`; trường này không được thiết kế như keyword field thông thường cho mọi aggregation. Nếu cần kiểm tra toàn bộ tập ID, nên có field business key tường minh hoặc duyệt hits bằng cách phù hợp.
+Do not assume you can run a `terms` aggregation directly on the internal `_id` field across all scenarios; `_id` is not designed like a regular `keyword` field for all aggregations. Use an explicit business key field or paginate hits properly.
 
-### 7.5. So sánh hash có kiểm soát
+### 7.5. Controlled Hash Comparison
 
-Một chiến lược có thể tạo hash ở tầng ứng dụng từ các field có ý nghĩa nghiệp vụ:
+One pattern computes application-layer hashes across business-relevant fields:
 
 ```text
 canonical = normalize({
@@ -457,26 +457,26 @@ compare source_digest(product_id)
     with destination_digest(product_id)
 ```
 
-Quy tắc canonicalization phải thống nhất: xử lý null, timezone, số thập phân, Unicode, thứ tự mảng và field dẫn xuất. Không hash toàn bộ `_source` một cách máy móc nếu index mới chủ ý thêm/bỏ field, thay analyzer hoặc đổi cấu trúc. Hash giúp phát hiện khác biệt, không tự giải thích khác biệt đó đúng hay sai.
+Canonicalization rules must be consistent: handling nulls, timezones, decimals, Unicode normalization, array ordering, and derived fields. Do not blindly hash raw `_source` if the new index intentionally adds/drops fields, swaps analyzers, or restructures objects. Hashing spots differences; it does not automatically judge whether a difference is intended or buggy.
 
-## 8. Kiểm tra query nghiệp vụ trên index mới
+## 8. Testing Business Queries on the New Index
 
-Count và hash không chứng minh truy vấn ứng dụng hoạt động đúng. Index mới có thể thay đổi mapping, analyzer, nested path, field type, normalizer hoặc routing; vì vậy cần chạy lại **bộ query đại diện**.
+Matching counts and hashes do not prove application queries still behave correctly. A new index may alter mappings, analyzers, nested paths, field types, normalizers, or routing; always re-run a **representative query suite**.
 
-| Nhóm | Kiểm tra |
+| Group | What to verify |
 |---|---|
-| Full-text | `match`, `multi_match`, analyzer và từ đồng nghĩa |
-| Exact/filter | `term` trên keyword, filter theo trạng thái/tenant |
-| Range | Giá, ngày, điểm số và ranh giới `gte/lt` |
-| Nested | Điều kiện trên cùng phần tử, inner hits và nested aggregation |
-| Sort | Giá trị số, ngày, keyword và geo distance |
-| Aggregation | Bucket, metric, cardinality và composite pagination |
-| Highlight | Đoạn trích, offset và văn bản gốc |
-| Routing | Truy vấn có/không có custom routing theo thiết kế |
-| Security | Quyền đọc theo role/API key và document scope |
-| Pagination | Search_after/PIT, thứ tự ổn định và giới hạn sâu |
+| Full-text | `match`, `multi_match`, analyzers, and synonyms |
+| Exact/filter | `term` on `keyword`, status/tenant filters |
+| Range | Price, dates, scores, and `gte`/`lt` bounds |
+| Nested | Correlated conditions on same element, inner hits, and nested aggregations |
+| Sort | Numeric, date, keyword, and geo distance sorting |
+| Aggregations | Buckets, metrics, cardinality, and composite pagination |
+| Highlight | Snippets, offsets, and source text |
+| Routing | Queries with/without custom routing per design |
+| Security | Role/API key read privileges and document-level scope |
+| Pagination | `search_after`/PIT, stable tie-breakers, and deep pagination limits |
 
-Ví dụ smoke test:
+Smoke test example:
 
 ```http
 GET /products-v2/_search
@@ -513,81 +513,81 @@ GET /products-v2/_search
 }
 ```
 
-So sánh không chỉ HTTP status mà cả số hits, ID, field trả về, thứ tự, aggregation và độ trễ. `_score` có thể khác giữa hai index do số lượng document, term statistics, analyzer hoặc shard distribution thay đổi; cần đánh giá relevance theo tập query và kỳ vọng nghiệp vụ thay vì đòi điểm số tuyệt đối bằng nhau.
+Verify not just HTTP status, but hit counts, IDs, returned fields, sort order, aggregations, and latency. `_score` can differ between two indices due to document counts, term statistics, analyzers, or shard layouts; evaluate relevance against your query suite and business expectations rather than demanding identical absolute scores.
 
-## 9. Reindex trong lúc nguồn vẫn có ghi: khoảng trống dữ liệu nguy hiểm
+## 9. Reindexing While the Source Still Receives Writes: The Dangerous Data Gap
 
-`_reindex` đọc dữ liệu nguồn qua cơ chế tìm kiếm/scroll và ghi sang đích. Nó không phải một giao dịch khóa toàn bộ source trong suốt quá trình. Nếu ứng dụng tiếp tục tạo, sửa hoặc xóa document trong lúc reindex:
+`_reindex` reads source documents through a search/scroll context and writes to the destination. It does not lock the entire source for the duration of the job. If the application continues creating, modifying, or deleting documents during reindex:
 
-- Document được tạo sau khi search context của quá trình reindex được thiết lập có thể không nằm trong tập dữ liệu mà lần quét đó nhìn thấy.
-- Document được cập nhật sau khi snapshot tìm kiếm của reindex được thiết lập có thể vẫn được chuyển với trạng thái cũ.
-- Document bị xóa ở nguồn sau khi đã được copy có thể vẫn còn ở đích.
-- Thứ tự giữa backfill và event mới có thể khiến bản cũ ghi đè bản mới nếu không có versioning/ordering.
+- Documents created after the reindex search context is established may be missed by that scan.
+- Documents updated after the reindex snapshot may still be copied with their stale state.
+- Documents deleted at the source after being copied may remain in the destination.
+- Interleaving between backfill and new events can let stale backfill writes overwrite newer updates unless versioning/ordering guards are present.
 
-Vì vậy **reindex hoàn tất không tự chứng minh source và dest đồng nhất tại thời điểm cutover**.
+Thus, **reindex completion alone does not guarantee source and destination parity at cutover time**.
 
-### 9.1. Chiến lược A — Tạm dừng ghi trong suốt migration
+### 9.1. Strategy A — Pause Writes During Migration
 
-Đây là chiến lược đơn giản về tính đúng đắn, đổi lại có thời gian ngừng ghi:
+Simple for correctness, at the cost of a write pause:
 
-1. Đặt hệ thống vào maintenance hoặc tạm dừng mọi writer liên quan.
-2. Chờ request đang xử lý và hàng đợi ingest được drain.
-3. Xác minh source đã ổn định, tạo snapshot nếu quy trình yêu cầu.
-4. Chạy bulk/reindex đầy đủ sang đích.
-5. Refresh đích, kiểm tra failures, count, ID, nội dung và query.
-6. Chuyển alias nguyên tử, xác minh write target mới.
-7. Mở lại writer và giám sát.
+1. Enter maintenance mode or pause all relevant writers.
+2. Wait for in-flight requests and ingest queues to drain.
+3. Verify source stability and take a snapshot if required by policy.
+4. Run full bulk/reindex into destination.
+5. Refresh destination, then verify zero failures, counts, IDs, contents, and queries.
+6. Switch aliases atomically and verify the new write target.
+7. Resume writers and monitor closely.
 
-Phải bao gồm mọi nguồn ghi: API, batch job, CDC consumer, ingest pipeline, scheduled task, integration và tài khoản quản trị. Chỉ dừng web application nhưng quên worker nền vẫn có thể tạo dữ liệu lệch.
+Include every write source: APIs, batch jobs, CDC consumers, ingest pipelines, scheduled tasks, integrations, and admin scripts. Stopping the web app while forgetting a background worker still creates drift.
 
-### 9.2. Chiến lược B — Backfill online kết hợp CDC/outbox
+### 9.2. Strategy B — Online Backfill Paired with CDC/Outbox
 
-Với hệ thống cần duy trì ghi liên tục, cần một luồng thay đổi có thứ tự:
+For systems requiring continuous writes, maintain an ordered change stream:
 
 ```text
-T0: bắt đầu capture change events (có watermark/offset)
+T0: start capturing change events (with watermark/offset)
  |
- +--> Reindex backfill dữ liệu hiện có sang products-v2
+ +--> Reindex backfills existing data into products-v2
  |
- +--> Giữ event phát sinh từ T0 trong stream/queue
- |
- v
-Backfill hoàn tất
+ +--> Buffer events generated from T0 onward in stream/queue
  |
  v
-Replay event từ T0 theo thứ tự/version vào products-v2
+Backfill completes
  |
  v
-Tạm chặn writer hoặc chuyển sang chế độ cutover ngắn
+Replay events from T0 in order/version into products-v2
  |
  v
-Drain đến watermark cuối, gồm cả create/update/delete
+Briefly fence writers or enter short cutover window
  |
  v
-Đối soát lại, chuyển alias, chuyển writer
+Drain up to final watermark, including create/update/delete
  |
  v
-Resume writer và theo dõi consumer lag
+Reconcile, switch alias, switch writers
+ |
+ v
+Resume writers and monitor consumer lag
 ```
 
-Để tránh backfill ghi đè event mới hơn, cần đảm bảo:
+To prevent backfill from overwriting newer events, ensure:
 
-- Bắt đầu capture event **trước hoặc đồng thời có kiểm soát** với thời điểm bắt đầu backfill.
-- Có sequence/version từ nguồn để nhận biết event mới/cũ.
-- Replay event theo thứ tự cho mỗi entity hoặc dùng external version/logic chống ghi cũ.
-- Event delete phải được phát và xử lý; chỉ replay create/update không thể làm sạch document đã xóa khỏi nguồn.
-- Có thể phát lại event sau lỗi và xác định watermark cuối một cách đáng tin cậy.
-- Khi dừng writer ngắn hạn, drain queue đến offset/watermark đã chốt trước khi đổi alias.
+- Event capture begins **before or in controlled coordination with** backfill start.
+- Events carry a source sequence/version to distinguish newer vs. older states.
+- Events replay in per-entity order or use external versioning/guards against stale writes.
+- Delete events are emitted and processed; replaying only creates/updates fails to remove source-deleted documents.
+- Events can be replayed after failures and a final watermark can be reliably pinned.
+- During the brief write pause, queues drain to the pinned offset/watermark before switching aliases.
 
-Đây là mô hình khái niệm. Nếu không có CDC/outbox đáng tin, hãy cân nhắc cửa sổ tạm dừng ghi hoặc một quy trình đồng bộ chênh lệch có thể kiểm chứng. **Không giả định hai lần reindex liên tiếp tự giải quyết được delete hoặc mọi race condition.**
+This is a conceptual model. Without reliable CDC/outbox infrastructure, prefer a write-freeze window or a verifiable diff-sync process. **Never assume running two back-to-back reindexes automatically handles deletes or all race conditions.**
 
-### 9.3. Hai pha reindex và rủi ro xóa
+### 9.3. Two-Pass Reindex and Deletion Risks
 
-Chạy lại `_reindex` từ source sang dest với ID ổn định có thể ghi đè document đã tồn tại, nhưng nó **không tự xóa document dư ở dest** nếu document tương ứng đã bị xóa ở source. Nếu chọn chiến lược làm lại toàn bộ sau khi source đã freeze, cần dùng index đích sạch/phiên bản mới hoặc có bước reconciliation delete được kiểm soát.
+Re-running `_reindex` from source to destination with stable IDs updates existing documents, yet **it will not delete leftover documents at the destination** that were deleted at the source in the meantime. If repeating from scratch after freezing the source, use a clean new destination index or run controlled deletion reconciliation.
 
-## 10. Kiểm tra alias trước cutover
+## 10. Inspecting Aliases Before Cutover
 
-Alias là tên logic mà ứng dụng có thể dùng thay cho concrete index. Trước khi chuyển, phải biết chính xác alias hiện trỏ tới đâu và có phải write alias hay không.
+An alias is a logical name applications can use in place of a concrete index. Before switching, verify exactly where the alias points and whether it acts as a write alias.
 
 ```http
 GET /_resolve/index/products-current
@@ -597,22 +597,22 @@ GET /_alias/products-current
 GET /_cat/indices/products-v1,products-v2?v=true&h=health,status,index,docs.count,store.size
 ```
 
-Kiểm tra:
+Check:
 
-- `products-current` đang là alias, concrete index hay tên tài nguyên khác.
-- Alias đang trỏ tới một hay nhiều index.
-- Có `is_write_index` hay không; nếu alias nhiều index, write target phải được xác định rõ.
-- Có filter, search routing hoặc index routing trên alias không; cần giữ nguyên nếu nghiệp vụ vẫn cần.
-- Có ứng dụng/job nào truy cập trực tiếp `products-v1` thay vì alias không.
-- Có data stream hoặc backing index liên quan không; không nhầm alias thường với data stream.
+- Whether `products-current` is currently an alias, a concrete index, or another resource.
+- Whether the alias points to one index or multiple indices.
+- Whether `is_write_index` is configured; if pointing to multiple indices, the write target must be unambiguous.
+- Whether the alias carries filters, search routing, or index routing that must be preserved.
+- Whether any app or job still accesses `products-v1` directly instead of the alias.
+- Whether data streams or backing indices are involved; never confuse regular aliases with data streams.
 
-### 10.1. Kiểm tra index đích độc lập
+### 10.1. Verify the Destination Index Independently
 
-Trước cutover, đích cần được kiểm tra bằng **concrete index name**. Một query qua alias cũ không kiểm chứng được mapping của index mới nếu alias chưa trỏ tới đó. Chạy smoke test trực tiếp trên `products-v2` trước, sau đó mới test lại qua alias sau cutover.
+Before cutover, test the destination using its **concrete index name**. Querying through the old alias cannot test the new index's mapping while the alias still points to the old index. Run smoke tests directly on `products-v2` first, then re-verify through the alias after cutover.
 
-### 10.2. Chuẩn bị write path
+### 10.2. Preparing the Write Path
 
-Nếu ứng dụng ghi qua alias, cần đặt write index tường minh khi alias trỏ tới nhiều index. Ví dụ:
+If applications write through an alias, configure the write index explicitly whenever the alias spans multiple indices. Example:
 
 ```http
 POST /_aliases
@@ -629,11 +629,11 @@ POST /_aliases
 }
 ```
 
-Đây chỉ là ví dụ thêm alias vào index mới; trong cutover thật cần kết hợp remove/add nguyên tử như phần sau, đồng thời giữ các thuộc tính alias cần thiết. Có thể cân nhắc tham số `require_alias=true` ở API ghi được phiên bản hỗ trợ để tránh ứng dụng vô tình tạo/ghi trực tiếp vào concrete index ngoài ý muốn.
+This only shows adding the alias to the new index; an actual cutover combines `remove` and `add` atomically as shown next while preserving required alias properties. Consider `require_alias=true` on write APIs where supported by your version so applications never accidentally create or write directly to concrete indices.
 
-## 11. Chuyển alias nguyên tử
+## 11. Atomic Alias Switching
 
-Khi index mới đã đạt kiểm chứng và thay đổi nguồn đã được đồng bộ tới watermark chốt, có thể chuyển alias bằng **một request Aliases API**:
+Once the new index passes validation and source changes are caught up to the pinned watermark, switch the alias in a **single Aliases API request**:
 
 ```http
 POST /_aliases
@@ -656,18 +656,18 @@ POST /_aliases
 }
 ```
 
-Aliases API xử lý các action trong một thao tác cập nhật cluster state, giúp tránh khoảng thời gian alias bị tháo khỏi index cũ nhưng chưa được gắn vào index mới như khi gọi hai request riêng. Response có thể có `acknowledged`; sau đó vẫn phải đọc lại alias để xác minh.
+The Aliases API applies all actions in a single atomic cluster-state update, avoiding any window where the alias is detached from the old index before pointing to the new one, as happens with two separate requests. Check `acknowledged` in the response, then read the alias back to verify.
 
 ```http
 GET /_alias/products-current
 GET /_resolve/index/products-current
 ```
 
-Kết quả mong đợi: alias trỏ tới `products-v2` và có write index như thiết kế. Nếu response không được xác nhận hoặc kết quả đọc lại không đúng, dừng cutover và điều tra cluster state; không tiếp tục xóa index cũ.
+Expected state: the alias points to `products-v2` with the intended write index. If unacknowledged or read-back fails validation, halt cutover and investigate cluster state; never proceed to delete the old index.
 
-### 11.1. Giữ nguyên thuộc tính alias
+### 11.1. Preserving Alias Properties
 
-Nếu alias cũ có filter hoặc routing, hãy tái tạo các thuộc tính cần thiết trong action `add`. Ví dụ:
+If the old alias had filters or routing, recreate those required properties in the `add` action. Example:
 
 ```http
 POST /_aliases
@@ -695,20 +695,20 @@ POST /_aliases
 }
 ```
 
-Filter ở đây chỉ là ví dụ minh họa. Không sao chép mù quáng thuộc tính cũ nếu mapping đích đã thay đổi; phải xác minh điều kiện filter vẫn hợp lệ và giữ đúng semantics.
+The filter above is illustrative. Never copy old properties blindly if destination mappings changed; verify that filter predicates remain valid and preserve intended semantics.
 
-## 12. Smoke test sau cutover
+## 12. Post-Cutover Smoke Tests
 
-Ngay sau khi đổi alias:
+Immediately after switching the alias:
 
-1. Đọc lại `_alias` và `_resolve/index` để xác nhận target.
-2. Chạy query đại diện qua **alias**, không chỉ concrete index.
-3. Kiểm tra aggregation, filter, sort, highlight và phân quyền.
-4. Gửi một thao tác ghi kiểm soát qua alias nếu quy trình cho phép; xác minh document đi vào đúng write index.
-5. Kiểm tra writer, bulk consumer, dashboard và API logs.
-6. Theo dõi error rate, latency, rejected writes, shard health, refresh và consumer lag.
+1. Re-read `_alias` and `_resolve/index` to confirm the target.
+2. Run representative queries through the **alias**, not just the concrete index.
+3. Verify aggregations, filters, sorting, highlighting, and security permissions.
+4. Perform a controlled write through the alias if policy allows; confirm the document lands in the intended write index.
+5. Check writers, bulk consumers, dashboards, and API logs.
+6. Monitor error rates, latency, rejected writes, shard health, refreshes, and consumer lag.
 
-Ví dụ smoke test đọc qua alias:
+Example read smoke test through the alias:
 
 ```http
 GET /products-current/_search
@@ -722,7 +722,7 @@ GET /products-current/_search
 }
 ```
 
-Nếu được phép tạo một document kiểm tra có ID riêng:
+If creating a dedicated test document is permitted:
 
 ```http
 PUT /products-current/_doc/cutover-smoke-001?require_alias=true&refresh=wait_for
@@ -734,46 +734,46 @@ PUT /products-current/_doc/cutover-smoke-001?require_alias=true&refresh=wait_for
 }
 ```
 
-Sau đó xác minh document nằm trong `products-v2`, không nằm trong index cũ. Chỉ dùng thao tác này nếu schema cho phép, đã thống nhất cleanup và có quyền; không đưa dữ liệu thử vào index nghiệp vụ thật mà không có quy trình dọn. Tham số `require_alias` cần được xác minh theo phiên bản/API đang sử dụng.
+Verify the document exists in `products-v2` and not in the old index. Only do this if schema, cleanup rules, and permissions allow; never inject test documents into production business indices without a cleanup plan. Verify `require_alias` support for your version and API.
 
-## 13. Rollback: giữ index cũ không tự giữ dữ liệu mới
+## 13. Rollback: Keeping the Old Index Does Not Automatically Keep New Data
 
-Sau cutover, `products-v1` có thể vẫn tồn tại để hỗ trợ rollback. Nhưng nếu writer đã chuyển sang `products-v2`, những thay đổi mới chỉ xuất hiện ở v2. Chỉ đổi alias quay về v1 có thể làm ứng dụng **mất khả năng nhìn thấy dữ liệu phát sinh sau cutover**.
+After cutover, `products-v1` may still exist for rollback. However, once writers move to `products-v2`, new changes land only in v2. Simply flipping the alias back to v1 can cause applications to **lose visibility into data written after cutover**.
 
-| Chiến lược | Điều kiện | Rủi ro/công việc |
+| Strategy | Condition | Risk / effort |
 |---|---|---|
-| Rollback nhanh trước khi mở writer mới | Chưa có ghi mới vào v2 | Đơn giản hơn; cần cửa sổ kiểm soát rõ |
-| Replay thay đổi ngược về v1 | Có CDC/outbox/version và mapping tương thích | Cần xử lý schema ngược, delete và thứ tự |
-| Rebuild index cũ từ nguồn chuẩn | Có thể tạo lại v1 hoặc index tương thích từ nguồn | Tốn thời gian; không phù hợp rollback tức thì |
-| Dual-write tạm thời | Có cơ chế chống sai lệch và xử lý partial failure | Hai lần ghi không phải giao dịch nguyên tử; cần reconciliation |
+| Fast rollback before opening new writers | No new writes reached v2 yet | Simplest; requires a strict cutover window |
+| Replay changes backward to v1 | CDC/outbox/versioning available and mappings compatible | Must handle reverse schema transform, deletes, and ordering |
+| Rebuild old index from authoritative source | Can recreate v1 or compatible index from source | Takes time; not an instant rollback |
+| Temporary dual-write | Drift guards and partial-failure handling in place | Two writes are not atomic; requires reconciliation |
 
-Nếu phát hiện lỗi sau cutover:
+If trouble surfaces after cutover:
 
-1. Xác định lỗi ảnh hưởng dữ liệu, query, security hay latency.
-2. Nếu cần dừng ghi, gate writer và chốt watermark cuối.
-3. Đảm bảo mọi thay đổi phát sinh ở v2 được lưu/replay sang đích rollback hoặc nguồn chuẩn.
-4. Xác minh dữ liệu đích rollback đã bắt kịp.
-5. Đổi alias nguyên tử về index phù hợp.
-6. Chạy smoke test, mở lại writer và ghi nhận sự cố.
+1. Determine whether the issue affects data, queries, security, or latency.
+2. If writes must stop, fence writers and pin a final watermark.
+3. Ensure all changes created in v2 are captured/replayed back to the rollback target or authoritative source.
+4. Verify the rollback target has caught up.
+5. Atomically switch the alias back to the target index.
+6. Run smoke tests, re-enable writers, and document the incident.
 
-**Không xóa index cũ trong rollback window.** Nhưng cũng không giả định giữ index cũ nghĩa là rollback luôn an toàn; dữ liệu mới cần được đồng bộ hoặc tái tạo.
+**Never delete the old index during the rollback window.** Equally, never assume keeping the old index makes rollback automatically lossless; new data must be synced or rebuilt.
 
-## 14. Điều kiện đủ an toàn trước khi xóa index cũ
+## 14. Safety Gates Before Deleting the Old Index
 
-Xóa index cũ là bước cuối, không phải phần tự động đi kèm alias cutover. Chỉ xem xét khi:
+Deleting the old index is the final retirement step, not an automatic part of alias cutover. Proceed only when:
 
-- Tác vụ bulk/reindex hoàn tất; mọi lỗi, conflict và timeout đã được giải thích/khắc phục.
-- Đối soát dữ liệu đạt yêu cầu tại một watermark hoặc mốc dữ liệu xác định.
-- Mapping/settings, query regression và smoke test đã đạt.
-- Alias và write target đã xác minh; không còn ứng dụng hoặc job phụ thuộc trực tiếp index cũ.
-- Writer mới hoạt động ổn định qua rollback window đã quy định.
-- Snapshot hoàn tất, có chứa index cần bảo vệ và quy trình restore đã được kiểm thử theo mức độ quan trọng.
-- Chủ sở hữu dữ liệu/chính sách retention xác nhận index cũ được phép xóa.
-- Tên concrete index đã được xác minh, không phải alias hoặc write backing index của data stream.
+- Bulk/reindex tasks completed; all failures, conflicts, and timeouts are explained/resolved.
+- Data reconciliation passed at a pinned watermark or checkpoint.
+- Mappings/settings, query regressions, and smoke tests passed.
+- Aliases and write targets are verified; no apps or jobs still reference the old index directly.
+- New writers ran steadily throughout the defined rollback window.
+- A snapshot containing the index is complete, and restore procedures have been tested commensurate with data criticality.
+- Data owners and retention policies approve deleting the old index.
+- The exact concrete index name is verified—not an alias or active write backing index of a data stream.
 
-### 14.1. Snapshot trước khi xóa
+### 14.1. Snapshot Before Deleting
 
-Giả sử repository `ops_repo` đã được đăng ký và kiểm tra quyền truy cập:
+Assuming repository `ops_repo` is registered and permissions are verified:
 
 ```http
 PUT /_snapshot/ops_repo/predelete-products-v1-20261129?wait_for_completion=true
@@ -783,17 +783,17 @@ PUT /_snapshot/ops_repo/predelete-products-v1-20261129?wait_for_completion=true
 }
 ```
 
-Kiểm tra snapshot:
+Verify the snapshot:
 
 ```http
 GET /_snapshot/ops_repo/predelete-products-v1-20261129
 ```
 
-Chỉ tiếp tục khi snapshot hoàn tất thành công và có đúng index mong muốn. Với hệ thống quan trọng, thử restore sang tên khác và kiểm tra document count, mapping cùng query mẫu. Snapshot không thay thế việc xử lý dữ liệu mới phát sinh sau thời điểm snapshot.
+Proceed only once the snapshot succeeds and covers the exact intended index. For critical systems, test restoring under a different name and verify document count, mapping, and sample queries. Snapshots do not capture changes occurring after the snapshot timestamp.
 
-### 14.2. Xóa đúng concrete index
+### 14.2. Deleting the Exact Concrete Index
 
-Trước khi xóa, xác minh:
+Before deleting, verify:
 
 ```http
 GET /_resolve/index/products-v1
@@ -801,50 +801,50 @@ GET /_alias
 HEAD /products-v1
 ```
 
-Sau khi xác định rõ `products-v1` là concrete index cũ được phép xóa, mới thực hiện:
+Only after confirming `products-v1` is the legacy concrete index cleared for deletion should you execute:
 
 ```http
 DELETE /products-v1
 ```
 
-Không dùng wildcard hoặc `_all` trong runbook xóa dữ liệu. Giữ setting bảo vệ thao tác destructive yêu cầu tên tường minh; automation phải dùng allowlist và xác minh đích. Không truyền alias thay cho concrete index để mong Elasticsearch tự chọn tài nguyên.
+Never use wildcards or `_all` in deletion runbooks. Keep cluster settings that require explicit index names for destructive actions; automation should enforce allowlists and target verification. Never pass an alias hoping Elasticsearch deletes the right concrete index.
 
-### 14.3. Trường hợp data stream
+### 14.3. Data Streams
 
-Nếu dữ liệu nằm trong data stream, kiểm tra backing indices và write index trước. Không xóa write backing index hiện hành; dùng rollover và lifecycle/retention theo cơ chế phù hợp. Quy trình xóa concrete index cũ của một chuỗi index + alias không thể áp dụng nguyên xi cho data stream.
+If data resides in a data stream, inspect its backing indices and write index first. Never delete the active write backing index; use rollover and lifecycle/retention mechanisms instead. The retirement workflow for concrete indices behind an alias cannot be applied verbatim to data streams.
 
-## 15. Runbook mẫu từ bulk/reindex đến delete
+## 15. Sample Runbook from Bulk/Reindex to Delete
 
-| Gate | Điều kiện pass | Nếu fail |
+| Gate | Pass condition | If failed |
 |---|---|---|
-| G0 — Scope | Đúng cluster, source, dest, alias và owner | Dừng; xác minh phạm vi |
-| G1 — Destination | Mapping/settings, capacity, security đã kiểm tra | Sửa index đích trước ingest |
-| G2 — Load | Bulk item errors = 0 hoặc đã xử lý hết; reindex timeout/failures/conflicts được giải thích | Retry phần phù hợp, sửa dữ liệu |
-| G3 — Data parity | Count, ID set, hash/sample và phân bố đạt | Reconcile và chạy lại kiểm tra |
-| G4 — Query parity | Query/aggregation/security regression đạt | Sửa mapping/query hoặc rebuild |
-| G5 — Catch-up | Writer/CDC đã tới watermark cuối; create/update/delete không còn lag chưa xử lý | Tiếp tục drain, chưa cutover |
-| G6 — Cutover | Alias đổi nguyên tử, resolution/write index đúng | Dừng traffic mới, điều tra |
-| G7 — Stabilization | Smoke test và metrics ổn định trong rollback window | Rollback có đồng bộ dữ liệu |
-| G8 — Retirement | Snapshot/restore, retention, owner approval và concrete index đúng | Giữ index cũ |
+| G0 — Scope | Correct cluster, source, dest, alias, and owner | Stop; verify scope |
+| G1 — Destination | Mappings/settings, capacity, and security verified | Fix destination before ingesting |
+| G2 — Load | Bulk item errors = 0 or all handled; reindex timeouts/failures/conflicts explained | Retry eligible subset, fix data |
+| G3 — Data parity | Counts, ID sets, hashes/samples, and distributions match | Reconcile and re-verify |
+| G4 — Query parity | Query/aggregation/security regressions pass | Fix mapping/queries or rebuild |
+| G5 — Catch-up | Writers/CDC reached final watermark; zero unprocessed create/update/delete lag | Continue draining; hold cutover |
+| G6 — Cutover | Atomic alias swap, resolution/write index verified | Halt new traffic, investigate |
+| G7 — Stabilization | Smoke tests and metrics stable through rollback window | Roll back with data sync |
+| G8 — Retirement | Snapshot/restore, retention, owner sign-off, and exact concrete index verified | Retain old index |
 
-### 15.1. Bằng chứng nên lưu trong báo cáo migration
+### 15.1. Evidence to Archive in the Migration Report
 
-- Cluster/namespace, source index, destination index, alias và thời điểm bắt đầu/kết thúc.
-- Request/task ID, số batch, số item thành công/lỗi, loại lỗi và số retry.
+- Cluster/namespace, source index, destination index, alias, and start/end timestamps.
+- Request/task IDs, batch counts, item success/error counts, error types, and retry counts.
 - Reindex `total/created/updated/deleted/noops/version_conflicts/failures/timed_out`.
-- Count và watermark/offset của source và destination.
-- Báo cáo ID thiếu/thừa, hash mismatch và nhóm dữ liệu ngoại lệ.
-- Mapping/settings diff, query regression và smoke test result.
-- Alias state trước/sau, write index và thời điểm writer chuyển đích.
-- Snapshot ID/repository, restore test, người/job thực hiện và retention deadline.
+- Source and destination counts and watermarks/offsets.
+- Missing/extra ID report, hash mismatches, and exception groups.
+- Mapping/settings diff, query regression results, and smoke test results.
+- Alias state before/after, write index, and timestamp when writers switched.
+- Snapshot ID/repository, restore test confirmation, operator/job ID, and retention deadline.
 
-Không đưa password, API key hoặc nội dung document nhạy cảm vào báo cáo. Chỉ lưu dữ liệu cần thiết để audit và tái lập quyết định.
+Never include passwords, API keys, or sensitive document contents in reports. Store only the evidence needed to audit and reproduce decisions.
 
-## 16. Lab: mô phỏng kiểm tra trước cutover
+## 16. Lab: Simulating Pre-Cutover Verification
 
-Lab dùng cluster **dev/test** và các tên riêng `migration-lab-v1`, `migration-lab-v2`, alias `migration-lab-current`. Nếu một tên đã tồn tại, hãy chọn tên mới thay vì ghi đè hoặc xóa tài nguyên chưa xác minh.
+Use a **dev/test** cluster with dedicated names `migration-lab-v1`, `migration-lab-v2`, and alias `migration-lab-current`. If any of those names already exist, pick fresh names rather than overwriting or deleting unverified resources.
 
-### 16.1. Tạo nguồn và đích
+### 16.1. Create Source and Destination
 
 ```http
 PUT /migration-lab-v1
@@ -875,9 +875,9 @@ PUT /migration-lab-v2
 }
 ```
 
-Mapping đích có thêm field `migration_version` để minh họa schema mới; trường này không bắt buộc trong mọi migration.
+The destination mapping adds `migration_version` to illustrate schema evolution; this field is optional in real migrations.
 
-### 16.2. Nhập dữ liệu nguồn
+### 16.2. Ingest Source Data
 
 ```http
 POST /migration-lab-v1/_bulk?refresh=wait_for
@@ -889,15 +889,15 @@ POST /migration-lab-v1/_bulk?refresh=wait_for
 {"product_id":"p-3","title":"Tai nghe không dây","category":"phu-kien","price_vnd":790000,"updated_at":"2026-11-29T08:02:00Z"}
 ```
 
-Kiểm tra `errors` và từng item; sau đó:
+Check `errors` and each item; then run:
 
 ```http
 GET /migration-lab-v1/_count
 ```
 
-Kết quả mong đợi là 3 document. Nếu có item lỗi, dừng lab và xử lý trước khi reindex.
+Expect 3 documents. If any item failed, stop and fix it before reindexing.
 
-### 16.3. Reindex sang đích
+### 16.3. Reindex into Destination
 
 ```http
 POST /_reindex?wait_for_completion=true
@@ -915,7 +915,7 @@ POST /_reindex?wait_for_completion=true
 }
 ```
 
-Kiểm tra `timed_out=false`, `failures=[]`, `version_conflicts=0` và bộ đếm phù hợp. Sau đó refresh đích:
+Verify `timed_out=false`, `failures=[]`, `version_conflicts=0`, and matching counters. Then refresh destination:
 
 ```http
 POST /migration-lab-v2/_refresh
@@ -923,7 +923,7 @@ POST /migration-lab-v2/_refresh
 GET /migration-lab-v2/_count
 ```
 
-### 16.4. Đối soát count và nội dung
+### 16.4. Reconcile Counts and Contents
 
 ```http
 GET /migration-lab-v1/_count
@@ -940,11 +940,11 @@ GET /migration-lab-v2/_mget
 }
 ```
 
-So sánh ID, title, category, price và timestamp. Xác minh trường mới `migration_version` có giá trị đúng ở đích. Chạy query tìm `galaxy` và aggregation theo category trên cả hai index; giải thích khác biệt nếu mapping hoặc nội dung đã thay đổi.
+Compare IDs, titles, categories, prices, and timestamps. Verify the new `migration_version` field is populated properly at the destination. Run a search query for `galaxy` and a category aggregation on both indices; explain any differences if mappings or contents changed.
 
-### 16.5. Tạo alias và cutover
+### 16.5. Create Alias and Cut Over
 
-Trước tiên gắn alias vào index cũ:
+First attach the alias to the old index:
 
 ```http
 POST /_aliases
@@ -961,7 +961,7 @@ POST /_aliases
 }
 ```
 
-Chuyển alias:
+Switch the alias:
 
 ```http
 POST /_aliases
@@ -987,97 +987,97 @@ GET /_alias/migration-lab-current
 GET /migration-lab-current/_search
 ```
 
-Kết quả mong đợi: alias trỏ tới v2; truy vấn qua alias trả dữ liệu đã đối soát.
+Expected outcome: alias points to v2; querying through the alias returns the reconciled data.
 
-### 16.6. Thử rollback trước khi xóa nguồn
+### 16.6. Practice Rollback Before Deleting Source
 
-Trong lab, khi chưa có dữ liệu mới ghi vào v2, có thể đổi alias trở lại v1 bằng một request remove/add tương tự và xác minh. Sau khi đã ghi thêm vào v2, hãy dừng lại và phân tích vì sao đổi alias đơn thuần có thể làm mất khả năng nhìn thấy document mới. Không dùng lab này để xóa index nghiệp vụ.
+In the lab, before any new data is written to v2, you can swap the alias back to v1 using a matching remove/add request and verify. After writing additional data to v2, pause and analyze why a simple alias swap alone can hide new documents. Never use this lab to delete business indices.
 
-## 17. Lỗi thường gặp
+## 17. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-HTTP 200 nhưng `errors=true` | Có item lỗi trong bulk | Duyệt toàn bộ `items` và xử lý lỗi |
-Reindex hoàn tất nhưng count thấp | Lỗi, filter, thiếu nguồn hoặc conflict | Xem `total/failures/version_conflicts` và ID parity |
-Count bằng nhưng kết quả khác | ID thiếu/thừa bù trừ hoặc nội dung khác | So sánh tập ID và hash các field nghiệp vụ |
-Mapping mới không có tác dụng | Đích chưa tạo đúng mapping trước reindex | Kiểm tra mapping/settings, tạo đích đúng và chạy lại |
-Bulk retry tạo dữ liệu sai | Retry thao tác không idempotent hoặc event cũ | Dùng ID/version và phân loại action |
-Alias cutover xong ứng dụng lỗi | Alias filter/routing/write index sai hoặc client dùng concrete index | Đọc alias state và kiểm tra mọi consumer |
-Rollback thấy dữ liệu cũ | Write sau cutover chỉ vào v2 | Replay/rebuild thay đổi trước khi quay về v1 |
-Delete nhầm index | Dùng wildcard hoặc không xác minh concrete name | Giữ safeguard, allowlist, snapshot/restore |
-Snapshot được tạo nhưng restore lỗi | Chưa kiểm tra repository/compatibility/quyền | Thử restore vào tên mới trước khi retirement |
-Data stream không xóa được backing index | Đang nhắm write backing index | Kiểm tra data stream và lifecycle/rollover |
-Search test sai sau migration | Analyzer, nested, routing hoặc query semantics đổi | Chạy regression queries và đối chiếu mapping |
+| HTTP 200 but `errors=true` | Item errors inside bulk | Iterate through all `items` and handle failures |
+| Reindex finished with lower count | Errors, filters, missing source, or conflicts | Inspect `total/failures/version_conflicts` and ID parity |
+| Counts match yet results differ | Balancing missing/extra IDs or altered content | Diff ID sets and hashes of business fields |
+| New mapping has no effect | Destination mapping wasn't created before reindex | Check mappings/settings, build right destination, and rerun |
+| Bulk retries corrupted data | Retried non-idempotent operations or stale events | Use IDs/versions and classify actions |
+| App breaks right after alias cutover | Wrong alias filter/routing/write index or client hit concrete index | Check alias state and all consumers |
+| Rollback shows stale data | Post-cutover writes only hit v2 | Replay/rebuild changes before reverting to v1 |
+| Wrong index deleted | Wildcard used or concrete name unverified | Enforce safeguards, allowlists, and snapshot/restore |
+| Snapshot exists, restore fails | Repository/compatibility/permissions untested | Test restore to a new name before retirement |
+| Cannot delete data stream backing index | Targeting active write backing index | Inspect data stream and lifecycle/rollover |
+| Search tests fail post-migration | Changed analyzer, nested, routing, or query semantics | Run regression queries and compare mappings |
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-### Bài 1 — Phát hiện bulk partial failure
+### Exercise 1 — Detecting Bulk Partial Failure
 
-Tạo index test có `price_vnd: long`. Gửi bulk gồm hai item đúng và một item sai kiểu. Ghi lại HTTP status, `errors`, status từng item và số document thực tế.
+Create a test index with `price_vnd: long`. Send a bulk request with two valid items and one type-mismatched item. Record HTTP status, `errors`, per-item statuses, and actual document count.
 
-**Kết quả mong đợi:** chứng minh HTTP 200 không có nghĩa mọi item thành công; xác định item cần sửa.
+**Expected result:** prove HTTP 200 does not guarantee all items succeeded; isolate the item needing correction.
 
-### Bài 2 — Phân loại và retry
+### Exercise 2 — Classification and Retry
 
-Tạo tình huống dữ liệu sai mapping, version conflict và lỗi 429 trong môi trường phù hợp hoặc dùng response mẫu. Xây quy tắc retry có backoff, idempotency và giới hạn số lần.
+Simulate a mapping error, a version conflict, and a 429 error in a test environment or sample response. Design retry rules with backoff, idempotency, and attempt caps.
 
-**Kết quả mong đợi:** không retry vô hạn hoặc gửi lại toàn batch một cách mù quáng.
+**Expected result:** never retry infinitely or blindly resend the whole batch.
 
-### Bài 3 — Đọc Reindex response
+### Exercise 3 — Reading Reindex Responses
 
-Chạy reindex đồng bộ trên dữ liệu lab, ghi `total`, `created`, `updated`, `noops`, `version_conflicts`, `failures` và `timed_out`. Lặp lại vào đích đã có dữ liệu và giải thích vì sao số `created` thay đổi.
+Run synchronous reindex on lab data and record `total`, `created`, `updated`, `noops`, `version_conflicts`, `failures`, and `timed_out`. Repeat into a destination that already holds data and explain why `created` changes.
 
-**Kết quả mong đợi:** phân biệt số document xử lý với số document tạo mới và nhận diện conflict.
+**Expected result:** distinguish processed document counts from newly created counts and spot conflicts.
 
-### Bài 4 — Đối soát count chưa đủ
+### Exercise 4 — Counts Alone Are Insufficient
 
-Tạo hai index có cùng số document nhưng thay một ID ở đích. So sánh count và sau đó đối chiếu toàn bộ ID hoặc một quy trình hash.
+Create two indices with equal document counts, swapping one ID in the destination. Compare `_count` and then verify full ID sets or a hashing pass.
 
-**Kết quả mong đợi:** hiểu count bằng nhau không chứng minh tập dữ liệu giống nhau.
+**Expected result:** understand that equal counts do not prove identical datasets.
 
-### Bài 5 — Kiểm thử thay đổi trong lúc reindex
+### Exercise 5 — Testing Mid-Reindex Changes
 
-Trong lab, cập nhật và xóa một document nguồn sau khi backfill bắt đầu. Mô tả vì sao đích có thể giữ trạng thái cũ và đề xuất freeze-writes hoặc CDC catch-up.
+In the lab, update and delete a source document after backfill begins. Explain why the destination may hold stale data and propose freeze-writes or CDC catch-up.
 
-**Kết quả mong đợi:** giải thích được race condition và yêu cầu watermark/version.
+**Expected result:** explain the race condition and watermark/version requirements.
 
-### Bài 6 — Cutover và rollback
+### Exercise 6 — Cutover and Rollback
 
-Tạo alias trỏ tới v1, xác minh v2, đổi alias nguyên tử, chạy smoke test rồi mô phỏng rollback. Sau đó ghi thêm document ở v2 và giải thích vì sao rollback cần đồng bộ thay đổi.
+Create an alias pointing to v1, verify v2, atomically swap the alias, run smoke tests, and simulate rollback. Then write a new document to v2 and explain why rollback requires syncing changes.
 
-**Kết quả mong đợi:** phân biệt thao tác alias với đồng bộ dữ liệu.
+**Expected result:** distinguish alias metadata operations from data synchronization.
 
-### Bài 7 — Quyết định xóa index cũ
+### Exercise 7 — Deciding to Delete the Old Index
 
-Viết checklist chứng minh v1 có thể retire: không còn consumer, snapshot thành công, restore test, hết rollback window, alias đúng và tên concrete index được xác minh.
+Write a checklist proving v1 can be retired: zero remaining consumers, successful snapshot, verified restore test, expired rollback window, verified alias, and confirmed concrete index name.
 
-**Kết quả mong đợi:** không xóa dữ liệu chỉ vì alias đã đổi thành công.
+**Expected result:** never delete data solely because the alias swap succeeded.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Vì sao Bulk API có thể trả HTTP 200 nhưng có item thất bại?
-2. `errors` và `items` cung cấp hai lớp thông tin gì?
-3. Lỗi 429 khác lỗi mapper parsing 400 như thế nào về chiến lược retry?
-4. Tại sao retry một thao tác cộng bộ đếm có thể gây sai dữ liệu?
-5. Những trường nào trong Reindex response phải kiểm tra trước cutover?
-6. `conflicts=proceed` có bảo đảm tất cả document mới nhất đã được chuyển không?
-7. Vì sao `_reindex` không tự sao chép mapping/settings/alias?
-8. Count bằng nhau có chứng minh ID set và nội dung giống nhau không?
-9. Vì sao cần so sánh query/aggregation chứ không chỉ document count?
-10. Reindex trong lúc source tiếp tục ghi có thể bỏ sót loại thay đổi nào?
-11. CDC/outbox cần watermark và thứ tự/version để giải quyết vấn đề gì?
-12. Vì sao delete event phải được đồng bộ sang index đích?
-13. Aliases API nguyên tử giúp tránh khoảng trống nào?
-14. Nếu alias trỏ nhiều index, cần xác định thuộc tính nào cho write path?
-15. Vì sao giữ index cũ không tự đảm bảo rollback không mất dữ liệu mới?
-16. Điều kiện nào cần đạt trước khi xóa concrete index cũ?
-17. Snapshot hoàn tất khác gì với restore đã được kiểm chứng?
-18. Tại sao không dùng wildcard trong lệnh xóa của runbook?
-19. Khi xử lý data stream, vì sao cần kiểm tra write backing index?
-20. Bằng chứng nào nên lưu lại để audit một lần migration?
+1. Why can the Bulk API return HTTP 200 when items fail?
+2. What two layers of information do `errors` and `items` provide?
+3. How does a 429 error differ from a 400 mapper parsing error in retry strategy?
+4. Why can retrying a counter-increment operation corrupt data?
+5. Which fields in a Reindex response must be checked before cutover?
+6. Does `conflicts=proceed` guarantee all latest documents were transferred?
+7. Why doesn't `_reindex` copy mappings, settings, and aliases automatically?
+8. Do equal counts prove identical ID sets and contents?
+9. Why must you compare queries/aggregations rather than document counts alone?
+10. Which types of changes can be missed if reindex runs while the source keeps receiving writes?
+11. What problems do watermarks and ordering/versioning solve for CDC/outbox?
+12. Why must delete events be synced to the destination index?
+13. What gap does an atomic Aliases API call eliminate?
+14. If an alias points to multiple indices, which property must be set for the write path?
+15. Why does retaining the old index not automatically ensure lossless rollback?
+16. Which conditions must be met before deleting an old concrete index?
+17. How does a completed snapshot differ from a verified restore?
+18. Why shouldn't deletion runbooks use wildcards?
+19. When handling data streams, why must you check the write backing index?
+20. What evidence should be archived to audit a migration?
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-Trước khi chuyển alias hoặc xóa index cũ, phải kiểm tra **từng item bulk**, **toàn bộ kết quả reindex**, **tính đầy đủ và đúng của dữ liệu**, **query nghiệp vụ**, và **các thay đổi phát sinh trong lúc di chuyển**. HTTP 200, task hoàn tất hay count bằng nhau chỉ là một phần bằng chứng; không điều nào đứng riêng đủ để chứng minh migration an toàn.
+Before switching aliases or deleting an old index, verify **every bulk item**, **full reindex results**, **data completeness and accuracy**, **business queries**, and **changes arriving during migration**. HTTP 200, task completion, and matching counts are each only partial evidence; none alone proves a migration is safe.
 
-Alias cutover nên được thực hiện nguyên tử sau khi destination đã được xác minh và đã bắt kịp writer. Sau cutover, giữ index cũ trong rollback window, nhưng phải có kế hoạch đồng bộ dữ liệu mới nếu cần quay lại. Chỉ xóa concrete index cũ sau khi snapshot/restore, ownership, retention, alias references và điều kiện vận hành đều được xác nhận. Quy trình này áp dụng cho bulk ingestion, reindex do đổi mapping/analyzer và migration read model trong ứng dụng Java/Spring Data Elasticsearch.
+Perform alias cutover atomically once the destination passes verification and has caught up with writers. After cutover, keep the old index during the rollback window, and plan how to reverse-sync new data if you must revert. Delete the old concrete index only after snapshots/restores, ownership, retention, alias references, and operational health are all confirmed. This discipline applies across bulk ingestion, mapping/analyzer reindexes, and read-model migrations in Java/Spring Data Elasticsearch applications.

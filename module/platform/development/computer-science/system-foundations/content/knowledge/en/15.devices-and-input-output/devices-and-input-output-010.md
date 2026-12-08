@@ -1,27 +1,27 @@
-# Lỗi thiết bị, hết thời gian chờ, hủy yêu cầu và khôi phục
+# Device Errors, Timeouts, Cancellation, and Recovery
 
-Một thao tác vào ra (I/O) thường bắt đầu bằng lời gọi của chương trình, đi qua hệ điều hành và trình điều khiển thiết bị, rồi mới đến bộ điều khiển hoặc phần cứng. Trong suốt quá trình đó, thiết bị có thể bận, phản hồi chậm, mất kết nối, trả dữ liệu không hợp lệ hoặc gặp lỗi vật lý. Chương trình cũng có thể không còn cần kết quả vì người dùng đã hủy thao tác hoặc vì thời hạn xử lý đã hết.
+An input/output (I/O) operation typically begins with a program call, passes through the operating system and device driver, and finally reaches the controller or hardware. Along the way, the device may be busy, respond slowly, lose connectivity, return invalid data, or suffer a physical failure. The program might also stop needing the result because the user canceled the operation or a processing deadline expired.
 
-Xử lý đúng các tình huống này đòi hỏi phân biệt ba sự kiện: yêu cầu thất bại, người gọi ngừng chờ và thao tác ở thiết bị thực sự đã dừng. Ba sự kiện đó có thể xảy ra ở những thời điểm khác nhau. Một timeout không tự chứng minh thiết bị đã ngừng làm việc; một yêu cầu hủy không tự hoàn tác dữ liệu đã ghi; và một lần thử lại có thể tạo tác dụng phụ lần thứ hai nếu lần đầu đã hoàn tất nhưng phản hồi bị mất.
+Handling these situations properly requires distinguishing three events: the request failed, the caller stopped waiting, and the device operation actually stopped. Those three events can happen at different moments. A timeout does not prove the device stopped working; a cancellation request does not undo data already written; and a retry can produce a second side effect if the first attempt succeeded but its response was lost.
 
-## 1. Vòng đời của một yêu cầu I/O
+## 1. Lifecycle of an I/O Request
 
-Một yêu cầu I/O điển hình có thể đi qua các thành phần sau:
+A typical I/O request can traverse the following components:
 
 ```mermaid
 flowchart TD
-    A[Ung dung tao yeu cau] --> B[API / runtime]
-    B --> C[Hang doi trong he dieu hanh]
-    C --> D[Trinh dieu khien thiet bi]
-    D --> E[Bo dieu khien / thiet bi]
-    E --> F[Hoan tat hoac bao loi]
-    F --> G[Driver va he dieu hanh cap nhat trang thai]
-    G --> H[Thong bao cho ung dung]
+    A[Application creates request] --> B[API / runtime]
+    B --> C[OS queue]
+    C --> D[Device driver]
+    D --> E[Controller / device]
+    E --> F[Complete or report error]
+    F --> G[Driver and OS update status]
+    G --> H[Notify application]
 ```
 
-Không phải mọi thiết bị đều dùng cùng một đường đi. Một thao tác đọc tệp có thể được phục vụ một phần từ page cache; thao tác mạng đi qua ngăn xếp giao thức; thiết bị lưu trữ có thể dùng DMA và ngắt; thiết bị USB có thể gửi yêu cầu qua nhiều lớp driver. Sơ đồ mô tả các vai trò khái quát, không phải thứ tự lời gọi bắt buộc của mọi hệ điều hành.
+Not every device follows the same path. A file read may be served partly from the page cache; network operations pass through the protocol stack; storage devices may use DMA and interrupts; USB devices may send requests through multiple driver layers. The diagram shows general roles, not a mandatory call order on every OS.
 
-Từ góc nhìn chương trình, yêu cầu có thể được mô hình hóa bằng các trạng thái:
+From the program's perspective, a request can be modeled with the following states:
 
 ```mermaid
 stateDiagram-v2
@@ -40,192 +40,192 @@ stateDiagram-v2
     Cancelled --> [*]
 ```
 
-`CancelRequested` biểu thị người gọi đã yêu cầu hủy, còn `Cancelled` chỉ nên được dùng khi tầng quản lý yêu cầu xác nhận thao tác đã được hủy theo hợp đồng của API. Nếu thao tác hoàn tất đúng lúc yêu cầu hủy đến, kết quả có thể là `Completed`. Hệ thống cần quy định rõ trạng thái cuối cùng nào được trả cho người gọi và cách xử lý dữ liệu đã nhận hoặc tác dụng phụ đã phát sinh.
+`CancelRequested` indicates the caller requested cancellation, whereas `Cancelled` should only be used once the request-management layer confirms the operation was canceled per the API contract. If the operation finishes right as the cancel request arrives, the outcome may be `Completed`. The system must define clearly which final state is returned to the caller and how received data or side effects are handled.
 
-Một thao tác I/O cũng có thể hoàn tất một phần. Ví dụ, `read` có thể trả về ít byte hơn số byte được yêu cầu; ghi vào socket có thể chỉ chấp nhận một phần bộ đệm. Vì thế, trạng thái yêu cầu nên ghi nhận lượng dữ liệu đã truyền, trạng thái lỗi và việc thao tác có thể tiếp tục hay không. Không nên mặc định rằng một lời gọi trả về nghĩa là toàn bộ dữ liệu đã được truyền.
+An I/O operation can also complete partially. For instance, `read` may return fewer bytes than requested; a socket write may accept only part of a buffer. Therefore, request state should track bytes transferred, error status, and whether the operation can continue. Never assume a call returning means all data was transferred.
 
-## 2. Phân loại lỗi thiết bị và lỗi I/O
+## 2. Classifying Device and I/O Errors
 
-Phân loại lỗi giúp quyết định nên thử lại, sửa cấu hình, khởi tạo lại thiết bị hay trả lỗi cho ứng dụng. Có thể chia thành các nhóm sau:
+Error classification helps decide whether to retry, fix configuration, reinitialize the device, or propagate the error to the application. Errors can be grouped as follows:
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý thường gặp |
+| Error group | Examples | Typical handling direction |
 |---|---|---|
-| Lỗi vật lý hoặc phương tiện | Đĩa có sector không đọc được, máy in kẹt giấy, thiết bị quá nhiệt | Báo lỗi rõ ràng; thử thao tác phục hồi phù hợp; thay thiết bị hoặc phương tiện nếu cần |
-| Mất kết nối hoặc thiết bị biến mất | Rút USB, mất đường truyền, thiết bị mạng reset | Đánh dấu thiết bị không sẵn sàng; phát hiện kết nối lại và khởi tạo lại tài nguyên |
-| Lỗi giao thức hoặc dữ liệu | Gói tin sai định dạng, phản hồi không đúng mã yêu cầu, checksum không hợp lệ | Kiểm tra giao thức, giới hạn số lần thử lại, loại bỏ dữ liệu không hợp lệ |
-| Hết tài nguyên | Hết bộ đệm, hàng đợi đầy, hết descriptor hoặc không đủ dung lượng | Giảm tải, giải phóng tài nguyên, áp dụng backpressure hoặc báo lỗi tài nguyên |
-| Lỗi quyền và cấu hình | Không có quyền truy cập, sai đường dẫn, sai chế độ thiết bị | Sửa quyền hoặc cấu hình; thường không có ích khi lặp lại nguyên trạng |
-| Lỗi phần mềm hoặc driver | Driver treo, trạng thái nội bộ không nhất quán, lỗi tương thích | Thu thập log và phiên bản; có thể cần reset driver, cập nhật hoặc khởi động lại |
-| Hủy bởi ứng dụng | Người dùng bỏ thao tác, tác vụ cha bị hủy | Dừng chờ hoặc hủy công việc theo hợp đồng; giải phóng tài nguyên an toàn |
+| Physical or media failure | Unreadable disk sector, printer paper jam, overheated device | Report error clearly; try appropriate recovery; replace device or media if needed |
+| Disconnection or missing device | USB unplugged, link down, network device reset | Mark device unavailable; detect reconnection and reinitialize resources |
+| Protocol or data error | Malformed packet, response with mismatched request ID, bad checksum | Check protocol, cap retries, discard invalid data |
+| Resource exhaustion | Out of buffers, queue full, out of descriptors, out of space | Shed load, release resources, apply backpressure, or return resource error |
+| Permission and configuration error | Access denied, bad path, invalid device mode | Fix permissions or configuration; retrying verbatim rarely helps |
+| Software or driver error | Hung driver, inconsistent internal state, compatibility bug | Collect logs and versions; may need driver reset, update, or reboot |
+| Application cancellation | User aborts operation, parent task canceled | Stop waiting or cancel work per contract; release resources safely |
 
-Một phân loại khác hữu ích cho quyết định retry là **lỗi tạm thời** và **lỗi lâu dài**. Lỗi tạm thời có thể biến mất nếu thử lại sau một khoảng thời gian, chẳng hạn thiết bị đang bận hoặc đường truyền gián đoạn ngắn. Lỗi lâu dài như quyền truy cập sai, thiết bị không tồn tại hoặc định dạng yêu cầu không hợp lệ thường không tự biến mất khi lặp lại cùng yêu cầu.
+Another useful distinction for retry decisions is **transient errors** versus **permanent errors**. Transient errors may clear if retried after a delay, such as a busy device or brief link drop. Permanent errors like invalid permissions, nonexistent devices, or malformed requests generally will not disappear by repeating the identical request.
 
-Không nên suy ra khả năng retry chỉ từ tên mã lỗi. Ý nghĩa mã lỗi và hợp đồng của API phụ thuộc hệ điều hành, driver và loại thiết bị. Ví dụ, `EIO` thường biểu thị lỗi vào ra tổng quát nhưng không nói chính xác phương tiện hỏng ở đâu; `ENODEV` có thể báo thiết bị không tồn tại; `ETIMEDOUT` biểu thị hết thời gian chờ; `ECANCELED` có thể biểu thị thao tác bị hủy. Cần xem tài liệu API và ngữ cảnh trả lỗi.
+Never infer retryability solely from an error code name. Error code meanings and API contracts depend on the OS, driver, and device type. For instance, `EIO` usually denotes a general I/O error without pinning down exact media failure; `ENODEV` may indicate no such device; `ETIMEDOUT` indicates timeout; `ECANCELED` may indicate a canceled operation. Consult API docs and error context.
 
-### Lỗi có thể xảy ra sau khi đã có tác dụng phụ
+### Errors Can Occur After Side Effects Already Happened
 
-Một điểm khó là chương trình có thể không biết thao tác đã hoàn tất đến đâu. Giả sử máy in nhận lệnh in, bắt đầu in tài liệu, nhưng kết nối bị mất trước khi máy chủ nhận được xác nhận. Máy chủ thấy timeout, song trang giấy có thể đã được in. Nếu gửi lại ngay, người dùng có thể nhận hai bản.
+A tricky issue is that the program may not know how far an operation progressed. Suppose a printer receives a print command and begins printing a document, then connectivity drops before the host receives acknowledgment. The host sees a timeout, yet the page may already be printed. Resending right away could give the user two copies.
 
-Điều tương tự xảy ra với ghi dữ liệu, gửi lệnh điều khiển và cập nhật thiết bị từ xa. Một phản hồi bị mất không đồng nghĩa yêu cầu chưa được thực hiện. Khi API không cung cấp cách xác định trạng thái cuối cùng, ứng dụng cần thiết kế để xử lý kết quả không chắc chắn thay vì coi mọi timeout là thất bại chắc chắn.
+The same applies to data writes, control commands, and remote device updates. A lost response does not mean the request was never executed. When an API provides no way to query final state, applications must handle uncertain outcomes rather than treating every timeout as a guaranteed non-execution.
 
-## 3. Timeout và deadline
+## 3. Timeouts and Deadlines
 
-**Timeout** là giới hạn thời gian một chương trình chờ một sự kiện hoặc kết quả. Khi thời gian chờ hết, chương trình có thể trả quyền điều khiển cho luồng gọi, báo lỗi hoặc yêu cầu hủy công việc. Timeout bảo vệ hệ thống khỏi việc chờ vô hạn, nhưng không tự bảo đảm thiết bị đã dừng xử lý.
+A **timeout** is a time limit a program waits for an event or result. When wait time expires, the program can return control to the calling thread, report an error, or request job cancellation. Timeouts protect the system against waiting forever, yet do not guarantee the device stopped processing.
 
-Ví dụ, một ứng dụng gửi yêu cầu đọc đến thiết bị lưu trữ. Driver xếp yêu cầu vào hàng đợi, thiết bị bắt đầu xử lý, nhưng hoàn tất chậm hơn dự kiến. Ứng dụng hết timeout và trả thông báo cho người dùng. Yêu cầu trong driver có thể vẫn đang hoạt động, trừ khi tầng I/O hỗ trợ và thực hiện hủy thực sự.
+For example, an application sends a read request to storage. The driver queues the request and the device starts processing, taking longer than expected. The application times out and informs the user. The request in the driver may still be active unless the I/O layer supports and executes true cancellation.
 
-Phân biệt hai cách đặt giới hạn thời gian:
+Distinguish two ways of setting time limits:
 
-- **Timeout cho một lần chờ hoặc một lần thử:** giới hạn thời gian một thao tác cụ thể được phép chờ.
-- **Deadline tổng thể:** thời điểm muộn nhất mà toàn bộ công việc còn được phép hoàn tất, bao gồm thời gian nằm trong hàng đợi, thực hiện I/O, retry và xử lý kết quả.
+- **Per-wait or per-attempt timeout:** bounds how long one specific operation may wait.
+- **Overall deadline:** the latest point by which the entire task may finish, including queue wait, I/O execution, retries, and result handling.
 
-Deadline tổng thể thường dễ kiểm soát hơn trong hệ thống có nhiều tầng. Nếu mỗi tầng tự đặt timeout 5 giây và gọi tầng tiếp theo, một yêu cầu có thể kéo dài lâu hơn 5 giây nhiều lần. Khi truyền một deadline tuyệt đối xuống các tầng, mỗi tầng có thể tính thời gian còn lại và tránh tiếp tục công việc đã không còn giá trị.
+An overall deadline is usually easier to control in multilayer systems. If each layer sets its own 5-second timeout and calls the next layer, a single request can stretch many times longer than 5 seconds. Propagating an absolute deadline down the stack lets each layer calculate remaining time and avoid starting work that is already obsolete.
 
-Đối với đo thời gian chờ trong một tiến trình, nên dùng đồng hồ đơn điệu (*monotonic clock*) thay vì đồng hồ lịch có thể nhảy do đồng bộ thời gian hoặc người dùng chỉnh giờ. Một deadline có thể được tính như sau:
+For measuring elapsed wait within a process, use a *monotonic clock* instead of a wall clock that can jump due to time synchronization or manual clock adjustments. A deadline can be computed as:
 
 \[
 T_{deadline} = T_{start} + T_{budget}
 \]
 
-Và tại mỗi bước:
+And at each step:
 
 \[
 T_{remaining} = \max(0, T_{deadline} - T_{now})
 \]
 
-`T_budget` là ngân sách thời gian cho toàn bộ thao tác; `T_now` phải lấy từ cùng loại đồng hồ đơn điệu. Khi `T_remaining` bằng 0, tầng hiện tại không nên bắt đầu thêm một lần thử mới.
+`T_budget` is the time budget for the whole operation; `T_now` must come from the same monotonic clock. When `T_remaining` reaches 0, the current layer should not start another retry.
 
-Thời gian chờ thực tế thường gồm nhiều thành phần:
+Actual wait time typically comprises several components:
 
 \[
 T_{total} = T_{queue} + T_{device} + T_{transfer} + T_{completion}
 \]
 
-Trong đó `T_queue` là thời gian chờ trong hàng đợi, `T_device` là thời gian thiết bị xử lý, `T_transfer` là thời gian truyền dữ liệu và `T_completion` là thời gian hệ điều hành thông báo, hoàn tất hoặc chuyển kết quả cho ứng dụng. Đo riêng các thành phần này giúp xác định thiết bị chậm hay hàng đợi bị tắc.
+Here `T_queue` is queue wait time, `T_device` is device processing time, `T_transfer` is data transfer time, and `T_completion` is OS notification, completion, or delivery time to the application. Measuring these separately reveals whether the device is slow or queues are backed up.
 
-### Chọn timeout phù hợp
+### Choosing Appropriate Timeouts
 
-Timeout quá ngắn gây lỗi giả: thao tác bình thường nhưng chậm hơn ngưỡng bị coi là thất bại. Timeout quá dài khiến luồng, bộ đệm và tài nguyên bị giữ lâu, làm tăng thời gian phục hồi. Khi chọn giá trị, cần xét phân bố độ trễ thực tế, tải hệ thống, loại thiết bị, kích thước dữ liệu và yêu cầu trải nghiệm.
+Too short a timeout causes false failures: normal operations slower than the threshold are flagged as failed. Too long a timeout ties up threads, buffers, and resources, slowing recovery. When choosing values, consider actual latency distributions, system load, device type, data size, and user experience requirements.
 
-Không phải mọi I/O đều cần timeout ở cùng một lớp. Driver có thể đặt timeout cho lệnh phần cứng; ứng dụng có thể đặt deadline cho toàn bộ yêu cầu; hệ thống quản lý thiết bị có thể phát hiện thiết bị không phản hồi. Các giới hạn này cần phối hợp để một tầng không chờ lâu hơn thời gian còn lại của tầng gọi.
+Not every I/O needs a timeout at the exact same layer. Drivers can enforce hardware command timeouts; applications can enforce overall request deadlines; device managers can detect unresponsive devices. These bounds must align so a lower layer does not wait past the caller's remaining budget.
 
-## 4. Hủy yêu cầu và các cuộc đua trạng thái
+## 4. Request Cancellation and State Races
 
-Hủy (*cancellation*) là yêu cầu chấm dứt công việc đang chờ hoặc đang thực hiện. Có nhiều dạng:
+*Cancellation* requests terminating pending or in-flight work. It takes several forms:
 
-- **Hủy trước khi bắt đầu:** yêu cầu còn trong hàng đợi và có thể được loại bỏ mà chưa tác động đến thiết bị.
-- **Hủy khi đang thực hiện:** tầng I/O cố gắng yêu cầu driver hoặc thiết bị dừng lệnh đang chạy.
-- **Hủy chờ:** thiết bị không thể dừng ngay; ứng dụng ngừng chờ kết quả nhưng yêu cầu vẫn được theo dõi đến khi hoàn tất hoặc được xử lý theo hợp đồng.
-- **Hủy ở tầng ứng dụng:** tác vụ gọi không còn quan tâm đến kết quả, nhưng thao tác bên dưới có thể vẫn chạy.
+- **Cancel before start:** the request is still queued and can be removed before touching the device.
+- **Cancel in flight:** the I/O layer attempts to instruct the driver or device to abort the active command.
+- **Cancel wait:** the device cannot stop immediately; the application stops waiting for the result while the request remains tracked until completion or handled per contract.
+- **Application-level cancel:** the caller no longer cares about the result, though underlying work may still run.
 
-Hủy thường có tính hợp tác. Một tác vụ kiểm tra cờ hủy tại các điểm an toàn, dừng nhận công việc mới, hoàn tất hoặc giải phóng phần tài nguyên mà nó sở hữu rồi mới xác nhận đã hủy. Với I/O phần cứng, khả năng hủy phụ thuộc thiết bị, giao thức, driver và API. Một lệnh đã được thiết bị thực hiện có thể không thể thu hồi.
+Cancellation is usually cooperative. A task checks a cancel flag at safe points, stops accepting new work, wraps up or releases resources it owns, and then confirms cancellation. With hardware I/O, cancelability depends on device, protocol, driver, and API. A command already executed by hardware cannot always be recalled.
 
-### Hủy và hoàn tất có thể xảy ra gần như đồng thời
+### Cancellation and Completion Can Happen Almost Simultaneously
 
-Giả sử ứng dụng gửi yêu cầu hủy đúng lúc thiết bị trả về kết quả. Hệ thống cần xử lý cuộc đua này theo quy tắc nhất quán:
+Suppose the application issues a cancel request just as the device returns a result. The system must resolve this race consistently:
 
 ```mermaid
 flowchart TD
-    A[Yeu cau dang InFlight] --> B{Su kien den truoc?}
-    B -->|Hoan tat| C[Cong bo Completed]
-    B -->|Yeu cau huy| D[Chuyen sang CancelRequested]
-    D --> E{Tang I/O xac nhan?}
-    E -->|Da huy truoc khi hoan tat| F[Cong bo Cancelled]
-    E -->|Da hoan tat| C
-    E -->|Khong the xac dinh ngay| G[Tiep tuc theo doi / bao trang thai chua ro]
+    A[Request is InFlight] --> B{Which event arrives first?}
+    B -->|Completion| C[Publish Completed]
+    B -->|Cancel request| D[Transition to CancelRequested]
+    D --> E{I/O layer confirms?}
+    E -->|Canceled before completion| F[Publish Cancelled]
+    E -->|Already completed| C
+    E -->|Cannot determine immediately| G[Keep tracking / report unknown state]
 ```
 
-Ứng dụng không nên giải phóng bộ đệm hoặc cấu trúc yêu cầu ngay khi gửi tín hiệu hủy nếu driver hoặc API còn có thể truy cập chúng. Chỉ giải phóng khi tầng sở hữu tài nguyên xác nhận thao tác đã kết thúc hoặc hợp đồng API cho phép giải phóng ở thời điểm đó.
+Applications must not free buffers or request structures immediately upon sending a cancel signal if the driver or API can still access them. Free them only once the owning layer confirms the operation ended or the API contract allows freeing at that point.
 
-Hủy cũng không phải giao dịch rollback. Nếu lệnh đã ghi một phần dữ liệu, in một phần tài liệu hoặc gửi một thông điệp ra mạng, việc hủy phần còn lại không thể tự đảo ngược phần đã xảy ra. Muốn có khả năng khôi phục, ứng dụng cần thiết kế thao tác bù, lưu tiến độ hoặc dùng giao thức có hỗ trợ giao dịch.
+Cancellation is also not a transaction rollback. If a command already wrote partial data, printed part of a document, or sent a network message, canceling the remainder cannot undo what already occurred. Recoverability requires compensating operations, progress checkpoints, or transaction-capable protocols.
 
-## 5. Thử lại an toàn
+## 5. Safe Retries
 
-Thử lại (*retry*) hữu ích khi lỗi có khả năng tạm thời, nhưng chỉ an toàn khi ứng dụng hiểu được tác dụng của việc lặp lại. Trước khi retry, hãy trả lời:
+*Retry* helps when errors are likely transient, yet is safe only when the application understands the effects of repeating the work. Before retrying, ask:
 
-1. Lỗi có khả năng biến mất sau một khoảng chờ không?
-2. Lần thử trước đã chắc chắn không có tác dụng phụ, hay trạng thái đang chưa rõ?
-3. Thao tác có tính lặp an toàn (*idempotent*) không?
-4. Deadline tổng thể còn đủ thời gian cho lần thử tiếp theo không?
-5. Thiết bị hoặc dịch vụ có đang quá tải đến mức retry làm tình hình xấu hơn không?
+1. Is the error likely to clear after waiting?
+2. Did the prior attempt definitely produce no side effects, or is its state unknown?
+3. Is the operation *idempotent*?
+4. Does the overall deadline leave enough time for another attempt?
+5. Is the device or service so overloaded that retrying will worsen things?
 
-Một thao tác là idempotent nếu thực hiện lặp lại cùng thao tác với cùng ngữ cảnh tạo ra kết quả quan sát được tương đương với thực hiện một lần. Đọc một vùng dữ liệu thường có thể lặp lại an toàn nếu dữ liệu không thay đổi; đặt trạng thái thiết bị thành `OFF` có thể idempotent; lệnh “tăng bộ đếm thêm 1” hoặc “in thêm một bản” thường không idempotent.
+An operation is idempotent if executing it repeatedly in the same context produces an observable outcome equivalent to executing it once. Reading a data range is usually safely repeatable if data has not changed; setting device state to `OFF` may be idempotent; "increment counter by 1" or "print another copy" is generally not idempotent.
 
-Với thao tác không idempotent, có thể dùng mã yêu cầu duy nhất (*request ID* hoặc *operation ID*) và cơ chế chống trùng ở phía nhận. Bên nhận lưu kết quả theo mã yêu cầu và trả lại kết quả cũ nếu nhận lại cùng mã. Cách này chỉ có tác dụng khi giao thức và nơi thực hiện thao tác thực sự hỗ trợ khử trùng lặp; tự thêm ID ở phía gửi không đủ để bảo đảm thao tác chỉ xảy ra một lần.
+For non-idempotent operations, you can use unique *request IDs* or *operation IDs* with receiver-side deduplication. The receiver caches results by request ID and returns the stored outcome if it sees the same ID again. This works only if the protocol and executor genuinely support deduplication; slapping an ID on the sender side alone does not guarantee once-only execution.
 
-### Backoff và jitter
+### Backoff and Jitter
 
-Không nên retry liên tục ngay lập tức. Khi nhiều máy hoặc nhiều tiến trình cùng gặp lỗi, retry đồng loạt có thể tạo thêm tải và làm thiết bị phục hồi chậm hơn. Một chiến lược phổ biến là tăng dần thời gian chờ (*exponential backoff*) và thêm độ ngẫu nhiên (*jitter*):
+Never retry immediately in a tight loop. When multiple machines or processes hit errors together, synchronized retries create load spikes that delay device recovery. A standard strategy is *exponential backoff* combined with randomness (*jitter*):
 
 \[
 T_n = \min(T_{max}, T_{base} \times 2^n + J_n)
 \]
 
-Trong đó `n` là số lần thử lại, `T_base` là thời gian chờ ban đầu, `T_max` là giới hạn và `J_n` là phần ngẫu nhiên được giới hạn theo chính sách. Cần đặt tổng số lần thử hoặc deadline tối đa; không để retry vô hạn.
+Where `n` is the retry attempt number, `T_base` is the initial wait, `T_max` is the cap, and `J_n` is a bounded random component per policy. Always enforce a maximum retry count or deadline; never retry infinitely.
 
-Một ví dụ chính sách:
+Example policy:
 
 ```text
-neu loi la loi tam thoi va thao tac co the thu lai an toan:
-    neu deadline da het:
-        tra ve timeout
-    neu da dat gioi han retry:
-        tra ve loi cuoi cung
-    cho mot khoang backoff co jitter
-    thu lai voi cung operation ID neu giao thuc ho tro khử trùng lặp
-nguoc lai:
-    tra loi cho tang goi
+if error is transient and operation can be safely retried:
+    if deadline expired:
+        return timeout
+    if retry limit reached:
+        return last error
+    wait for backoff interval with jitter
+    retry using same operation ID if protocol supports deduplication
+else:
+    return error to caller
 ```
 
-Nếu API trả về số byte đã đọc hoặc ghi, lần tiếp theo phải tiếp tục từ phần còn lại theo hợp đồng của API, tránh gửi lại toàn bộ dữ liệu và tạo bản sao. Nếu không biết thao tác trước đã tác động đến đâu, cần truy vấn trạng thái hoặc báo kết quả không chắc chắn thay vì tự ý lặp lại.
+If an API reports bytes read or written, the next attempt must resume from the remainder per the API contract rather than re-sending the entire payload and creating duplicates. If prior impact is unknown, query state or report an uncertain outcome instead of retrying blindly.
 
-## 6. Các chiến lược khôi phục
+## 6. Recovery Strategies
 
-Khôi phục (*recovery*) đưa hệ thống trở lại trạng thái có thể phục vụ yêu cầu. Không có một hành động khôi phục phù hợp cho mọi lỗi; cần chọn dựa trên loại thiết bị và mức độ chắc chắn về trạng thái.
+*Recovery* returns the system to a state capable of serving requests. No single recovery action fits every failure; choose based on device type and certainty about state.
 
-| Chiến lược | Khi phù hợp | Điểm cần chú ý |
+| Strategy | When appropriate | Key caveats |
 |---|---|---|
-| Retry có giới hạn | Lỗi tạm thời, thao tác lặp an toàn | Dùng deadline, backoff và giới hạn số lần thử |
-| Hủy và làm sạch | Yêu cầu đã hết giá trị, có thể dừng an toàn | Chờ xác nhận kết thúc trước khi giải phóng tài nguyên |
-| Reset thiết bị hoặc driver | Thiết bị bị kẹt và có quy trình reset được hỗ trợ | Reset có thể làm mất trạng thái, dữ liệu đệm hoặc yêu cầu đang chờ |
-| Đóng và mở lại tài nguyên | Handle, phiên hoặc kênh I/O bị lỗi | Khởi tạo lại cấu hình và xác minh thiết bị đã sẵn sàng |
-| Chuyển sang thiết bị dự phòng | Có bản sao hoặc đường I/O thay thế | Cần xác định trạng thái dữ liệu để tránh ghi lệch hoặc xử lý trùng |
-| Chế độ suy giảm | Chức năng chính còn dùng được dù một thiết bị phụ bị lỗi | Thông báo rõ chức năng nào tạm thời không khả dụng |
-| Từ chối sớm và cách ly | Thiết bị liên tục lỗi hoặc quá tải | Tránh gửi thêm yêu cầu làm cạn tài nguyên |
+| Bounded retry | Transient errors, idempotent operations | Use deadlines, backoff, and retry caps |
+| Cancel and clean up | Request is stale and can be stopped safely | Wait for end confirmation before freeing resources |
+| Reset device or driver | Device wedged and supported reset path exists | Reset may drop state, buffered data, or pending requests |
+| Close and reopen resource | Handle, session, or I/O channel failed | Reinitialize configuration and verify device readiness |
+| Fail over to standby device | Replica or alternate I/O path exists | Determine data state to avoid split writes or duplicate work |
+| Degraded mode | Core functions remain usable despite secondary device fault | Clearly report which capabilities are temporarily unavailable |
+| Fail fast and isolate | Device persistently fails or overloads | Avoid dispatching more requests that exhaust resources |
 
-### Circuit breaker
+### Circuit Breaker
 
-Với thiết bị hoặc dịch vụ I/O thường xuyên không phản hồi, có thể dùng *circuit breaker* (cầu dao ngắt mạch logic). Cơ chế này theo dõi lỗi và tạm ngừng gửi yêu cầu mới khi vượt ngưỡng. Sau một khoảng chờ, nó cho phép một số yêu cầu thăm dò (*half-open*) để xác định thiết bị đã phục hồi chưa.
+For devices or I/O services that frequently go unresponsive, a *circuit breaker* can be used. It tracks errors and pauses sending new requests once failures cross a threshold. After a cooldown period, it lets a few probe requests through (*half-open*) to test whether the device has recovered.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Closed
-    Closed --> Open: Loi vuot nguong
-    Open --> HalfOpen: Het thoi gian cach ly
-    HalfOpen --> Closed: Yeu cau thu thanh cong
-    HalfOpen --> Open: Yeu cau thu that bai
+    Closed --> Open: Errors exceed threshold
+    Open --> HalfOpen: Isolation period expires
+    HalfOpen --> Closed: Probe request succeeds
+    HalfOpen --> Open: Probe request fails
 ```
 
-Circuit breaker không sửa thiết bị. Nó ngăn hệ thống lặp lại các yêu cầu chắc chắn sẽ thất bại, giảm áp lực lên hàng đợi và dành tài nguyên cho phần còn hoạt động. Ngưỡng lỗi, thời gian cách ly và số yêu cầu thăm dò cần được chọn theo đặc tính thiết bị.
+A circuit breaker does not fix the device. It stops the system from hammering doomed requests, eases queue pressure, and preserves resources for healthy components. Error thresholds, isolation periods, and probe counts must match device traits.
 
-### Quy trình khôi phục theo từng bước
+### Step-by-Step Recovery Procedure
 
-Một quy trình tổng quát có thể gồm:
+A general procedure may include:
 
-1. Dừng nhận thêm yêu cầu nếu thiết bị đang ở trạng thái không an toàn hoặc hàng đợi đã đầy.
-2. Ghi nhận lỗi, mã yêu cầu, số byte đã truyền và thời điểm lỗi.
-3. Xác định các yêu cầu đang chờ, đang thực hiện và đã hoàn tất; tránh coi mọi yêu cầu đều thất bại giống nhau.
-4. Hủy những yêu cầu còn có thể hủy theo hợp đồng của driver hoặc API; chờ xác nhận trước khi giải phóng bộ đệm liên quan.
-5. Làm sạch hoặc tái tạo handle, hàng đợi, phiên giao tiếp và trạng thái driver theo tài liệu thiết bị.
-6. Khởi tạo lại thiết bị, kiểm tra nhận dạng, cấu hình và khả năng phản hồi bằng thao tác thăm dò an toàn.
-7. Đưa thiết bị trở lại phục vụ theo từng bước; tiếp tục theo dõi lỗi và độ trễ để phát hiện phục hồi chưa hoàn chỉnh.
-8. Báo cho tầng gọi kết quả của từng yêu cầu, kể cả yêu cầu có trạng thái chưa xác định hoặc chỉ hoàn tất một phần.
+1. Stop admitting new requests if the device is in an unsafe state or queues are full.
+2. Log the error, request ID, bytes transferred, and failure timestamp.
+3. Classify pending, active, and completed requests; avoid assuming all requests failed identically.
+4. Cancel cancelable requests per driver or API contract; await confirmation before freeing associated buffers.
+5. Clean up or recreate handles, queues, communication sessions, and driver state per device docs.
+6. Reinitialize the device and verify identity, configuration, and responsiveness with safe probes.
+7. Return the device to service gradually; monitor errors and latency to catch incomplete recovery.
+8. Report each request's outcome to callers, including uncertain or partially completed requests.
 
-Một số thiết bị không thể reset mà không khởi động lại máy hoặc mất dữ liệu. Trong trường hợp đó, quy trình phải chuyển sang chế độ suy giảm, cách ly thiết bị hoặc yêu cầu can thiệp vận hành; không nên tự lặp reset vô hạn.
+Some devices cannot reset without a host reboot or data loss. In those cases, shift to degraded mode, quarantine the device, or escalate to operators; never loop resets forever.
 
-## 7. Ví dụ: đọc dữ liệu từ thiết bị có timeout và hủy
+## 7. Example: Reading Device Data with Timeout and Cancellation
 
-Giả sử một ứng dụng đọc dữ liệu cảm biến qua một file descriptor. API được cấu hình không chặn (*nonblocking*) và dùng `poll` để chờ dữ liệu. Đoạn mã dưới đây là mã giả theo phong cách C, minh họa cách phối hợp deadline, tín hiệu hủy và kết quả đọc một phần; tên hàm `cancel_requested()` và kiểu kết quả là phần trừu tượng do ứng dụng định nghĩa.
+Suppose an application reads sensor data from a file descriptor. The API is configured as *nonblocking* and uses `poll` to wait for data. The snippet below is C-style pseudocode illustrating coordination of deadlines, cancellation signals, and partial reads; `cancel_requested()` and result types are application-defined abstractions.
 
 ```c
 result read_sensor(int fd, void *buffer, size_t capacity,
@@ -270,65 +270,65 @@ result read_sensor(int fd, void *buffer, size_t capacity,
 }
 ```
 
-Ví dụ này minh họa các nguyên tắc quan trọng:
+This example demonstrates key principles:
 
-- Mỗi vòng lặp tính thời gian còn lại từ cùng deadline, nên nhiều lần chờ không cộng dồn vượt ngân sách.
-- Cờ hủy được kiểm tra tại điểm an toàn trước khi bắt đầu một lần chờ mới.
-- Kết quả mang theo số byte đã nhận, kể cả khi timeout hoặc lỗi xảy ra sau một phần dữ liệu.
-- `wait_readable` chỉ báo có khả năng đọc; `read` vẫn có thể trả `EAGAIN` nếu trạng thái thay đổi trước khi đọc.
-- Khi hủy hoặc timeout, đoạn mã ngừng chờ ở tầng ứng dụng. Nó không chứng minh thiết bị đã dừng một lệnh vật lý đang chạy.
+- Each loop iteration computes remaining time from the same deadline, so multiple waits never accumulate beyond the budget.
+- The cancel flag is checked at a safe point before starting a new wait.
+- Results carry the received byte count even when a timeout or error occurs after partial data.
+- `wait_readable` only signals readability; `read` may still return `EAGAIN` if state changes before the read runs.
+- On cancellation or timeout, the code stops waiting at the application layer. It does not prove the device halted a physical command in flight.
 
-Trong chương trình thật, cần xử lý thêm các cờ sự kiện của `poll` như `POLLERR`, `POLLHUP`, `POLLNVAL`, quản lý vòng đời file descriptor, quy tắc đồng bộ giữa luồng hủy và luồng đọc, cũng như hợp đồng riêng của thiết bị. Mã giả không thay thế tài liệu API của hệ điều hành hoặc driver.
+In real programs, also handle `poll` event flags such as `POLLERR`, `POLLHUP`, and `POLLNVAL`, manage file descriptor lifetimes, synchronize between the canceling thread and reading thread, and honor device-specific contracts. Pseudocode does not replace OS or driver API documentation.
 
-## 8. Quan sát và ghi log để tìm nguyên nhân
+## 8. Observability and Logging for Root Cause Analysis
 
-Một thông báo “I/O timeout” đơn lẻ thường không đủ để phân biệt thiết bị chậm, hàng đợi tắc hay ứng dụng đặt deadline quá ngắn. Nên ghi nhận các thông tin có thể liên kết một yêu cầu từ lúc tạo đến khi kết thúc:
+A bare "I/O timeout" message is rarely enough to tell a slow device apart from a clogged queue or an overly tight application deadline. Log information linking a request from creation to termination:
 
-- Mã yêu cầu duy nhất, mã thiết bị, loại thao tác và kích thước dữ liệu.
-- Thời điểm tạo, thời điểm bắt đầu xử lý, thời điểm hoàn tất và deadline.
-- Thời gian chờ hàng đợi, thời gian thiết bị xử lý và thời gian truyền dữ liệu nếu đo được.
-- Số byte đã đọc hoặc ghi, trạng thái cuối cùng và mã lỗi của tầng trả lỗi.
-- Số lần retry, thời gian backoff, lý do hủy và việc hủy đã được xác nhận hay chưa.
-- Phiên bản driver, firmware, hệ điều hành và cấu hình thiết bị khi cần điều tra lỗi tương thích.
+- Unique request ID, device ID, operation type, and payload size.
+- Creation timestamp, start timestamp, completion timestamp, and deadline.
+- Queue wait time, device processing time, and data transfer time where measurable.
+- Bytes read or written, final status, and error code from the failing layer.
+- Retry count, backoff duration, cancellation reason, and whether cancellation was confirmed.
+- Driver, firmware, OS versions, and device configuration when investigating compatibility issues.
 
-Các chỉ số hữu ích gồm tỷ lệ timeout, tỷ lệ lỗi theo thiết bị, số yêu cầu đang chờ, độ sâu hàng đợi, số lần reset, tỷ lệ retry thành công và phân vị độ trễ. Theo dõi theo thời gian giúp nhận ra thiết bị suy giảm dần trước khi hỏng hoàn toàn.
+Useful metrics include timeout rate, per-device error rate, pending request count, queue depth, reset count, retry success rate, and latency percentiles. Tracking trends over time helps spot degrading hardware before total failure.
 
-Log không nên ghi toàn bộ dữ liệu nhạy cảm chỉ để chẩn đoán. Với dữ liệu lớn, có thể ghi mã yêu cầu, kích thước, checksum hoặc một phần metadata đã được phép thay vì nội dung đầy đủ. Đồng bộ thời gian giữa các máy cũng quan trọng khi đối chiếu sự kiện phân tán; trong từng tiến trình, dùng đồng hồ đơn điệu để đo khoảng thời gian.
+Logs should not dump full sensitive payloads solely for diagnostics. For large data, log request IDs, sizes, checksums, or permitted metadata fragments instead of raw contents. Clock synchronization across machines matters when correlating distributed events; within each process, use a monotonic clock for elapsed intervals.
 
-## 9. Các lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-- **Coi timeout là bằng chứng thao tác chưa xảy ra.** Điều này có thể tạo tác dụng phụ trùng lặp. Cần truy vấn trạng thái hoặc dùng cơ chế chống trùng nếu giao thức hỗ trợ.
-- **Retry mọi mã lỗi.** Lỗi quyền, cấu hình hoặc định dạng không tự hết khi thử lại; retry còn có thể làm hàng đợi quá tải.
-- **Dùng timeout riêng lẻ ở mỗi tầng mà không có deadline tổng.** Tổng thời gian xử lý có thể vượt xa điều người gọi cho phép.
-- **Giải phóng bộ đệm ngay sau khi gửi yêu cầu hủy.** Driver có thể vẫn đang sử dụng bộ đệm. Phải tuân theo hợp đồng hoàn tất/hủy của API.
-- **Giả định hủy sẽ rollback.** Dữ liệu đã ghi hoặc lệnh đã được thiết bị thực hiện có thể không đảo ngược được.
-- **Bỏ qua kết quả một phần.** Không ghi nhận số byte đã truyền có thể làm mất dữ liệu hoặc gửi lặp dữ liệu khi tiếp tục.
-- **Reset thiết bị mà không xử lý hàng đợi.** Yêu cầu cũ có thể trả kết quả muộn sau khi thiết bị đã khởi tạo lại, gây nhầm lẫn trạng thái.
-- **Retry đồng loạt không có jitter.** Nhiều client có thể cùng đánh thức thiết bị vào một thời điểm và tạo đợt quá tải mới.
-- **Không có giới hạn retry hoặc circuit breaker.** Một thiết bị hỏng có thể khiến luồng, bộ nhớ và hàng đợi bị chiếm vô hạn.
+- **Treating timeout as proof the operation never happened.** This can cause duplicate side effects. Query state or use deduplication if supported by the protocol.
+- **Retrying every error code.** Permission, configuration, or format errors do not resolve on retry; retrying can overload queues further.
+- **Setting independent per-layer timeouts without a total deadline.** Total processing time can far exceed what the caller permits.
+- **Freeing buffers right after issuing cancellation.** The driver may still access them. Follow the API's completion/cancellation contract.
+- **Assuming cancellation rolls back state.** Written data or executed device commands may be irreversible.
+- **Ignoring partial results.** Failing to record bytes already transferred can lose data or resend duplicates upon resumption.
+- **Resetting a device without draining queues.** Old requests may deliver late completions after reinitialization, confusing state.
+- **Synchronized retries without jitter.** Many clients can wake up together and trigger a fresh overload wave.
+- **Missing retry limits or circuit breakers.** A broken device can tie up threads, memory, and queues indefinitely.
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-**Tình huống 1:** Một ứng dụng gửi lệnh in, chờ xác nhận rồi hết timeout. Có thể gửi lại ngay để chắc chắn tài liệu được in không?
+**Scenario 1:** An application sends a print command, waits for confirmation, and times out. Should it resend immediately to ensure the document prints?
 
-Không nên gửi lại ngay nếu chưa biết lệnh đầu đã được thực hiện hay chưa. Máy in có thể đã in nhưng phản hồi bị mất. Hãy truy vấn trạng thái nếu thiết bị hỗ trợ, dùng mã thao tác chống trùng nếu giao thức có cơ chế đó, hoặc báo trạng thái chưa xác định để người vận hành quyết định.
+Do not resend immediately without knowing whether the first command ran. The printer might have printed it while the confirmation was lost. Query status if supported, use a deduplicating operation ID if the protocol supports it, or report an uncertain state for operator action.
 
-**Tình huống 2:** Một yêu cầu đọc hết deadline trong khi driver vẫn đang xử lý. Ứng dụng có thể giải phóng bộ đệm ngay không?
+**Scenario 2:** A read request hits its deadline while the driver is still processing it. Can the application free the buffer right away?
 
-Chỉ khi hợp đồng API xác nhận driver không còn truy cập bộ đệm. Nếu thao tác vẫn có thể hoàn tất hoặc callback vẫn có thể chạy, cần chờ xác nhận hủy/hoàn tất hoặc dùng cơ chế quản lý bộ đệm được API quy định.
+Only if the API contract confirms the driver will no longer access the buffer. If the operation might still complete or a callback could still fire, wait for cancel/completion confirmation or follow the API's buffer-management rules.
 
-**Tình huống 3:** Thiết bị trả về một phần dữ liệu rồi báo lỗi. Khi retry, có nên đọc lại toàn bộ vùng dữ liệu từ đầu không?
+**Scenario 3:** A device returns partial data and then reports an error. On retry, should we re-read the entire region from the beginning?
 
-Phụ thuộc hợp đồng của thiết bị và tính ổn định của dữ liệu. Cần ghi nhận số byte đã nhận và xác định điểm tiếp tục an toàn. Đọc lại toàn bộ có thể đúng với thao tác đọc có thể lặp, nhưng có thể sai nếu dữ liệu thay đổi giữa hai lần hoặc thao tác có tác dụng phụ.
+Depends on the device contract and data stability. Record bytes already received and determine a safe continuation point. Re-reading everything can work for repeatable reads, but can be wrong if data changed between attempts or the operation has side effects.
 
-**Tình huống 4:** Nhiều thiết bị cùng timeout và các tiến trình liên tục retry. Cơ chế nào giúp tránh làm hệ thống quá tải hơn?
+**Scenario 4:** Multiple devices time out simultaneously and processes keep retrying. Which mechanisms prevent overloading the system further?
 
-Giới hạn số lần retry, dùng exponential backoff có jitter, truyền deadline tổng thể và cân nhắc circuit breaker để tạm ngừng gửi yêu cầu tới thiết bị đang lỗi.
+Cap retry counts, use exponential backoff with jitter, propagate an overall deadline, and consider a circuit breaker to pause sending requests to failing devices.
 
-**Tình huống 5:** Một yêu cầu bị hủy đúng lúc thiết bị báo hoàn tất. Hệ thống nên trả trạng thái nào?
+**Scenario 5:** A request is canceled at the exact moment the device signals completion. Which state should the system return?
 
-Trạng thái phải tuân theo quy tắc nhất quán của API. Nếu thao tác đã hoàn tất trước khi hủy có hiệu lực, kết quả có thể là `Completed`; nếu hủy được xác nhận trước khi hoàn tất thì có thể là `Cancelled`. Nếu không thể xác định, cần biểu diễn trạng thái chưa chắc chắn thay vì tuyên bố đã hủy thành công.
+State must follow the API's consistent resolution rules. If the operation finished before cancellation took effect, return `Completed`; if cancellation was confirmed prior to completion, return `Cancelled`. If indeterminable, represent the uncertain state rather than falsely claiming successful cancellation.
 
-## Kết luận
+## Conclusion
 
-Lỗi I/O cần được xử lý theo trạng thái thực tế của yêu cầu, lượng dữ liệu đã truyền và khả năng thiết bị còn đang hoạt động. Timeout giới hạn thời gian chờ; cancellation yêu cầu dừng công việc theo hợp đồng của API; recovery đưa thiết bị và hàng đợi về trạng thái phục vụ an toàn. Retry chỉ nên thực hiện khi lỗi có khả năng tạm thời và thao tác có thể lặp an toàn, với deadline, backoff và giới hạn rõ ràng. Khi ghi nhận đầy đủ mã yêu cầu, thời gian, trạng thái và lỗi, hệ thống có thể phục hồi có kiểm soát và tránh biến một sự cố thiết bị thành lỗi dây chuyền.
+I/O failures must be handled based on actual request state, bytes transferred, and whether hardware may still be active. Timeouts cap wait duration; cancellation requests stopping work per API contracts; recovery restores devices and queues safely to service. Retry only when errors are likely transient and operations are safely repeatable, governed by clear deadlines, backoff, and retry caps. By recording request IDs, timings, states, and errors thoroughly, systems can recover cleanly and prevent a single device fault from cascading.

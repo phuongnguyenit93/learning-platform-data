@@ -1,139 +1,139 @@
-# Kết nối lại, thử lại và nguy cơ thực thi lệnh nhiều lần
+# Reconnects, Retries, and the Risk of Duplicate Command Execution
 
-Redis thường được dùng để lưu cache, bộ đếm, trạng thái phiên, khóa điều phối và dữ liệu phục vụ xử lý bất đồng bộ. Các ứng dụng này giao tiếp với Redis qua kết nối TCP (hoặc TLS trên TCP), thường thông qua connection pool hay client có khả năng tự kết nối lại. Vì mạng, tiến trình client và máy chủ đều có thể gặp sự cố, **khôi phục được kết nối không có nghĩa là biết chắc lệnh trước đó đã chạy hay chưa**.
+Redis is commonly used to store caches, counters, session state, coordination locks, and data for asynchronous processing. These applications communicate with Redis over TCP connections (or TLS over TCP), usually through a connection pool or an auto-reconnecting client. Because networks, client processes, and servers can all experience failures, **recovering a connection does not mean knowing for sure whether the previous command ran**.
 
-Tài liệu này tập trung vào ba quyết định cần tách bạch: khôi phục đường truyền, thử gửi lại yêu cầu và bảo đảm tác động nghiệp vụ chỉ xảy ra theo số lần mong muốn. Đây là một phần quan trọng của thiết kế ứng dụng Redis tin cậy, bên cạnh việc hiểu cấu trúc dữ liệu, TTL, replication và Redis Cluster.
+This document focuses on three decisions that must be kept separate: recovering the transport channel, retrying a request, and ensuring business side effects happen only the intended number of times. This is a core part of building reliable Redis applications alongside understanding data structures, TTLs, replication, and Redis Cluster.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi kết nối, lỗi timeout và **kết quả thực thi không xác định** của một lệnh Redis.
-- Giải thích vì sao thử lại lệnh như `INCR`, `LPUSH` hoặc `XADD` có thể làm thay đổi dữ liệu nhiều lần.
-- Phân loại lệnh có thể thử lại theo tính idempotent (lặp lại cùng yêu cầu mà không làm tăng thêm tác động mong muốn).
-- Thiết kế cơ chế thử lại có giới hạn, backoff và request ID để chống xử lý trùng.
-- Nhận diện giới hạn của Lua script, transaction, Redis Streams, persistence và failover đối với bài toán này.
+- Distinguish connection errors, timeout errors, and an **unknown execution outcome** of a Redis command.
+- Explain why retrying commands like `INCR`, `LPUSH`, or `XADD` can mutate data multiple times.
+- Classify retryable commands by idempotency (repeating the same request without multiplying the intended side effect).
+- Design bounded retry mechanisms with backoff and request IDs to prevent duplicate processing.
+- Identify the limits of Lua scripts, transactions, Redis Streams, persistence, and failover with respect to this problem.
 
-## 2. Vì sao timeout không đồng nghĩa với lệnh thất bại?
+## 2. Why does a timeout not mean the command failed?
 
-Với một lệnh thông thường, client gửi yêu cầu theo Redis Serialization Protocol (RESP), Redis xử lý lệnh rồi gửi phản hồi. TCP giúp truyền byte theo thứ tự trên một kết nối còn hoạt động, nhưng không cung cấp cho ứng dụng một bản ghi bền vững xác nhận giao dịch nghiệp vụ đã hoàn tất.
+For a regular command, the client sends a request over the Redis Serialization Protocol (RESP), Redis processes the command, and then sends a reply. TCP delivers bytes in order over an active connection, yet does not provide the application with a durable log confirming a business transaction completed.
 
 ```mermaid
 sequenceDiagram
-    participant A as Ứng dụng
+    participant A as Application
     participant R as Redis
     A->>R: INCR orders:paid
-    Note over R: Bộ đếm tăng từ 10 lên 11
-    R--xA: Phản hồi 11 bị mất
-    Note over A: Timeout, chưa biết lệnh đã chạy
-    A->>R: INCR orders:paid (thử lại)
-    Note over R: Bộ đếm tăng từ 11 lên 12
+    Note over R: Counter increments from 10 to 11
+    R--xA: Reply 11 is lost
+    Note over A: Timeout; unsure if command ran
+    A->>R: INCR orders:paid (retry)
+    Note over R: Counter increments from 11 to 12
     R-->>A: 12
 ```
 
-Ứng dụng chỉ muốn ghi nhận một đơn hàng thanh toán thành công, nhưng một yêu cầu nghiệp vụ đã làm bộ đếm tăng hai lần. Nếu chỉ nhìn vào lần gọi cuối, ứng dụng thấy lệnh Redis thành công và dễ bỏ qua việc ghi thừa.
+The application only wanted to record one successfully paid order, yet one business request incremented the counter twice. Looking solely at the final call, the application sees a successful Redis command and easily misses the extra write.
 
-Các thời điểm lỗi có thể xảy ra:
+Failure points where errors can occur:
 
-| Thời điểm xảy ra sự cố | Điều có thể biết | Hệ quả khi thử lại |
+| Point of failure | What can be known | Consequence when retrying |
 | --- | --- | --- |
-| Kết nối không thiết lập được, chưa gửi lệnh | Lần gọi đó chưa đến Redis | Có thể gửi lệnh sau khi kết nối lại, nếu chắc chắn chưa có lần gửi trước |
-| Client đã ghi byte vào socket, sau đó mất kết nối | Chưa chắc Redis đã nhận đủ hoặc thực thi | Cần xem kết quả là **không xác định** |
-| Redis đã thực thi, phản hồi mất trên đường về | Tác động đã xảy ra nhưng client không biết | Gửi lại lệnh không idempotent sẽ tạo tác động lần nữa |
-| Client nhận được phản hồi thành công | Có bằng chứng lệnh được xử lý tại máy chủ đã trả lời | Không tự động suy ra dữ liệu chắc chắn sống sót sau mọi tình huống failover |
-| Lệnh bị từ chối rõ ràng trước khi thực thi | Có thể xác định yêu cầu chưa được áp dụng, tùy loại lỗi | Có thể sửa nguyên nhân và thử lại, cần xét cả chuỗi lệnh liên quan |
+| Connection could not be established; command never sent | That call never reached Redis | Safe to send after reconnecting, if certain there was no prior transmission |
+| Client wrote bytes to socket, then connection dropped | Unsure whether Redis received everything or executed | Must treat the outcome as **unknown** |
+| Redis executed; reply lost on return path | Side effect occurred yet client does not know | Resending a non-idempotent command creates the side effect again |
+| Client received a success reply | Evidence the command was processed by the responding server | Does not automatically imply data survives all failover scenarios |
+| Command was explicitly rejected before execution | Can determine the request was not applied, depending on error type | Can fix root cause and retry, considering any related command sequence |
 
-**Ghi byte thành công vào socket chưa phải là xác nhận Redis đã thực thi.** Tương tự, timeout của Future, yêu cầu hủy ở phía client hoặc đóng socket không tự động hoàn tác lệnh đang chạy trên Redis. Đặc biệt với pipelining, có thể một số lệnh trong lô đã chạy trong khi toàn bộ phản hồi chưa đến ứng dụng.
+**Successfully writing bytes to a socket is not confirmation that Redis executed the command.** Likewise, a Future timeout, client-side cancellation, or socket closure does not automatically undo a command running on Redis. Especially with pipelining, a subset of commands in the batch may have executed while the full set of replies never reached the application.
 
-Một API nội bộ nên phân biệt tối thiểu ba trạng thái:
+An internal API should distinguish at least three states:
 
-- `SUCCESS`: có phản hồi thành công phù hợp với yêu cầu.
-- `FAILED`: có bằng chứng yêu cầu không được áp dụng hoặc bị từ chối rõ ràng.
-- `UNKNOWN`: không đủ bằng chứng để khẳng định đã áp dụng hay chưa, ví dụ timeout sau khi có khả năng đã gửi lệnh.
+- `SUCCESS`: received a valid success reply matching the request.
+- `FAILED`: evidence the request was not applied or was explicitly rejected.
+- `UNKNOWN`: insufficient evidence to confirm whether it was applied, e.g., a timeout after the command could have been sent.
 
-Không nên tự biến mọi `UNKNOWN` thành `FAILED`, cũng không nên xem mọi ngoại lệ mạng là căn cứ để phát lại vô điều kiện.
+Do not turn every `UNKNOWN` into `FAILED`, and do not treat every network exception as grounds for unconditional replay.
 
-## 3. Kết nối lại khác với thực thi lại
+## 3. Reconnecting differs from re-executing
 
-**Reconnect** là tạo lại kênh truyền hoặc phục hồi connection do client quản lý. **Retry** là thực hiện thêm một lần gửi yêu cầu nghiệp vụ. Một client Redis có thể hỗ trợ tự kết nối lại mà không tự động phát lại mọi lệnh đang xử lý; cũng có client lưu hàng đợi lệnh lúc mất kết nối hoặc có chính sách gửi lại tùy cấu hình và phiên bản.
+**Reconnect** means re-establishing the transport channel or recovering a connection managed by the client. **Retry** means making another attempt to send the business request. A Redis client may support auto-reconnecting without automatically replaying all in-flight commands; other clients queue commands during disconnects or have configurable replay policies depending on version.
 
-Do đó, khi dùng Java client như Jedis hoặc Lettuce, cần kiểm tra các hành vi thực tế sau:
+Therefore, when using a Java client like Jedis or Lettuce, verify these actual behaviors:
 
-1. Lệnh gửi trong lúc ngắt kết nối bị từ chối, xếp hàng hay chờ kết nối lại?
-2. Lệnh **đang chờ phản hồi** khi socket đứt được báo lỗi, giữ pending hay được tự phát lại?
-3. Timeout chỉ làm hết hạn thời gian đợi của caller hay còn ảnh hưởng tới hàng đợi gửi?
-4. Connection pool phát hiện và thay thế connection hỏng bằng cách nào?
-5. Thư viện có tính năng retry ở lớp driver, trong framework hoặc do mã ứng dụng tự viết không?
+1. Are commands sent while disconnected rejected, queued, or blocked waiting for reconnect?
+2. Are commands **awaiting a reply** when a socket drops failed, kept pending, or automatically replayed?
+3. Does a timeout only expire the caller's wait, or does it also affect the outbound queue?
+4. How does the connection pool detect and replace broken connections?
+5. Are retries implemented at the driver layer, inside a framework, or in custom application code?
 
-Nếu cả driver, tầng service, HTTP gateway và message consumer đều thử lại, một yêu cầu có thể bị nhân số lần thực thi. Ví dụ mỗi tầng thử tối đa ba lần có thể tạo nhiều lần gửi thực tế hơn dự kiến. Phải quản lý **ngân sách retry từ đầu đến cuối**.
+If the driver, service layer, HTTP gateway, and message consumer all retry independently, a single request's execution attempts can multiply. For example, each layer retrying up to three times can produce far more actual dispatches than expected. You must manage an **end-to-end retry budget**.
 
-### 3.1. Trạng thái gắn với kết nối
+### 3.1. Connection-bound state
 
-Kết nối TCP mới không mang nguyên vẹn mọi trạng thái của kết nối cũ. Tùy chế độ vận hành, client hoặc ứng dụng cần thiết lập lại xác thực, lựa chọn database, tên client và các chế độ theo connection như `READONLY`, client-side caching/tracking hoặc đăng ký Pub/Sub. Các thư viện có thể tự khôi phục một phần, nhưng không được giả định mọi trạng thái sẽ được phục hồi.
+A new TCP connection does not preserve all state from the old connection. Depending on operational mode, the client or application must re-establish authentication, database selection, client name, and connection-scoped modes such as `READONLY`, client-side caching/tracking, or Pub/Sub subscriptions. Libraries may restore some of these automatically, yet never assume all state recovers automatically.
 
-Đặc biệt:
+Specifically:
 
-- `WATCH` theo dõi khóa trong phạm vi connection; ngắt kết nối làm mất ngữ cảnh transaction đó.
-- `MULTI` và các lệnh đang xếp hàng trong transaction không thể được tiếp tục từ connection mới như thể không có gì xảy ra.
-- Subscriber Pub/Sub có thể phải đăng ký lại; thông điệp phát trong thời gian mất kết nối không tự xuất hiện lại.
-- Blocking command như `BLPOP` hoặc `XREADGROUP BLOCK` cần được xử lý theo trạng thái thực tế sau khi reconnect, tránh tự suy luận rằng lần chờ cũ chưa có tác động.
-- Khi Redis Cluster thay đổi topology, client có thể gặp `MOVED` hoặc `ASK` và cần điều hướng tới node phù hợp; điều này khác với việc tùy tiện gửi lại lệnh vì timeout không rõ kết quả.
+- `WATCH` monitors keys per connection; disconnecting drops that transaction context.
+- `MULTI` and queued commands inside a transaction cannot simply resume on a new connection as if nothing happened.
+- Pub/Sub subscribers may need to re-subscribe; messages published during downtime do not automatically reappear.
+- Blocking commands like `BLPOP` or `XREADGROUP BLOCK` must be handled according to actual state after reconnecting, avoiding the assumption that the earlier wait had no effect.
+- When Redis Cluster topology changes, clients may receive `MOVED` or `ASK` and must route to the appropriate node; this differs from blindly resending a command after an ambiguous timeout.
 
-### 3.2. Phân biệt loại đảm bảo thực thi
+### 3.2. Distinguishing execution guarantees
 
-| Cách tiếp cận | Ý nghĩa ở mức yêu cầu | Đánh đổi |
+| Approach | Meaning at request level | Trade-off |
 | --- | --- | --- |
-| *At-most-once attempt* | Không tự gửi lại một lần gọi có kết quả không rõ | Tránh một nguồn gây trùng, nhưng lệnh có thể chưa từng được áp dụng |
-| *At-least-once delivery/attempt* | Tiếp tục gửi lại cho tới khi có xác nhận, trong giới hạn hệ thống còn khả dụng | Có thể thực thi lặp |
-| *Effectively-once effect* | Cho phép gửi lại, nhưng nhận diện cùng yêu cầu và chặn tác động trùng | Cần thiết kế idempotency, thời hạn lưu và phạm vi dữ liệu phù hợp |
+| *At-most-once attempt* | Do not automatically resend a call with an unknown outcome | Avoids one source of duplicates, yet the command may never have been applied |
+| *At-least-once delivery/attempt* | Keep resending until acknowledged, while the system remains available | Can execute multiple times |
+| *Effectively-once effect* | Allows resending, yet recognizes identical requests and blocks duplicate effects | Requires designing idempotency, retention windows, and data scope appropriately |
 
-Không thể có bảo đảm “exactly once” tuyệt đối chỉ bằng tự reconnect hoặc tăng số lần retry. Mục tiêu thực tế thường là **một tác động nghiệp vụ cho mỗi request ID** trong một phạm vi và giả định vận hành đã xác định.
+Absolute "exactly once" cannot be achieved merely via auto-reconnect or increasing retry counts. The practical target is typically **one business effect per request ID** within a defined scope and operational assumptions.
 
-## 4. Lệnh nào an toàn khi thử lại?
+## 4. Which commands are safe to retry?
 
-Tính idempotent nói về **tác động khi thực hiện nhiều lần**, không đơn thuần về việc hai phản hồi có giống nhau hay không. Còn cần xét thao tác đồng thời của client khác, TTL và ý nghĩa nghiệp vụ.
+Idempotency is about the **effect of executing multiple times**, not merely whether two replies look identical. You must also consider concurrent operations from other clients, TTLs, and business meaning.
 
-| Lệnh / nhóm lệnh | Nhận xét khi phát lại cùng yêu cầu |
+| Command / group | Notes when replaying the same request |
 | --- | --- |
-| `GET`, `HGET`, `EXISTS` | Chỉ đọc, không trực tiếp làm thay đổi dữ liệu. Kết quả có thể khác vì dữ liệu thay đổi giữa hai lần |
-| `SET k v`, `HSET h f v` | Ghi lại cùng giá trị thường cho trạng thái cuối giống nhau nếu không có ghi cạnh tranh; `SET` lặp vẫn có thể ghi đè cập nhật mới |
-| `SADD s member` | Thêm cùng phần tử nhiều lần không tạo nhiều bản sao; mã phản hồi số phần tử mới thêm có thể thay đổi |
-| `INCR`, `DECR`, `INCRBY`, `HINCRBY`, `ZINCRBY` | Mỗi lần gọi thay đổi bộ đếm hoặc điểm số thêm một lần; **không idempotent** |
-| `LPUSH`, `RPUSH`, `XADD ... *` | Mỗi lần gửi có thể tạo thêm phần tử hoặc stream entry; **không idempotent** |
-| `LPOP`, `RPOP`, `BLPOP`, `GETDEL` | Có thể tiêu thụ hoặc xóa dữ liệu khác ở mỗi lần gọi; **không idempotent** |
-| `EXPIRE k seconds`, `SET k v EX seconds` | Phát lại làm thời điểm hết hạn bị đẩy về sau; không nên xem là hoàn toàn idempotent theo thời gian |
-| `SET k v NX` | Có điều kiện, hỗ trợ chống tạo trùng trong một số bài toán; lần gọi lại có thể nhận kết quả khác, và TTL hoặc việc xóa khóa làm thay đổi bảo đảm |
-| `EVAL`, `FCALL`, `MULTI/EXEC` | Không tự idempotent; phụ thuộc các lệnh và kiểm tra nghiệp vụ bên trong |
+| `GET`, `HGET`, `EXISTS` | Read-only; does not directly mutate data. Results can differ if data changes between calls |
+| `SET k v`, `HSET h f v` | Rewriting the same value usually yields the same final state without concurrent writes; repeated `SET` can still overwrite newer updates |
+| `SADD s member` | Adding the same member multiple times creates no duplicates; the returned new-member count can change |
+| `INCR`, `DECR`, `INCRBY`, `HINCRBY`, `ZINCRBY` | Each execution advances the counter or score once more; **not idempotent** |
+| `LPUSH`, `RPUSH`, `XADD ... *` | Each dispatch can append another list item or stream entry; **not idempotent** |
+| `LPOP`, `RPOP`, `BLPOP`, `GETDEL` | Can consume or delete different data on each call; **not idempotent** |
+| `EXPIRE k seconds`, `SET k v EX seconds` | Replaying pushes the expiration timestamp further out; should not be viewed as strictly time-idempotent |
+| `SET k v NX` | Conditional, aiding deduplication in certain problems; a replay may get a different result, and TTL or deletion changes guarantees |
+| `EVAL`, `FCALL`, `MULTI/EXEC` | Not automatically idempotent; depends on internal commands and business checks |
 
-Ví dụ với `SET order:123 status:paid`, việc ghi lại `paid` có vẻ không làm tăng tác động. Nhưng nếu một tiến trình khác đã chuyển trạng thái sang `refunded`, lần retry đến muộn có thể ghi đè `refunded` thành `paid`. Lúc này cần điều kiện về **phiên bản hoặc chuyển trạng thái hợp lệ**, không chỉ tính idempotent của cú pháp lệnh.
+For example, with `SET order:123 status:paid`, overwriting `paid` again might look harmless. Yet if another process already transitioned the status to `refunded`, a late retry could overwrite `refunded` back to `paid`. Here you need **version or valid state-transition conditions**, not just syntactic command idempotency.
 
-Một nguyên tắc đơn giản: **nếu lệnh có tính cộng dồn, tiêu thụ, sinh phần tử mới hoặc cập nhật tương đối theo thời gian, mặc định coi là nguy hiểm khi tự phát lại** cho đến khi có cơ chế chống trùng.
+A simple rule of thumb: **if a command accumulates, consumes, creates new items, or performs relative time updates, treat it as unsafe to auto-replay by default** until deduplication is in place.
 
-## 5. Ví dụ: tăng bộ đếm đơn hàng đúng một lần cho mỗi yêu cầu
+## 5. Example: incrementing an order counter once per request
 
-Giả sử service nhận sự kiện “đơn hàng `ord-123` đã thanh toán” và dùng Redis để tăng bộ đếm:
+Suppose a service receives an "order `ord-123` paid" event and uses Redis to increment a counter:
 
 ```redis
 INCR orders:paid-count
 ```
 
-Nếu timeout xảy ra sau khi Redis tăng số đếm, lặp lại `INCR` sẽ tăng lần thứ hai. Đọc `GET orders:paid-count` sau timeout cũng không thể chứng minh lần tăng nào thuộc về yêu cầu `ord-123` vì các đơn hàng khác có thể xử lý đồng thời.
+If a timeout happens after Redis increments the count, repeating `INCR` increments it a second time. Reading `GET orders:paid-count` after the timeout cannot prove which increment belonged to `ord-123` because other orders may be processed concurrently.
 
-### 5.1. Dùng request ID ổn định và kiểm tra nguyên tử
+### 5.1. Using a stable request ID and atomic checking
 
-Ứng dụng cần một `requestId` ổn định qua mọi lần retry của **cùng hành động nghiệp vụ**, ví dụ `pay:ord-123`. Không tạo UUID mới mỗi khi retry, vì như vậy mỗi lần gửi lại sẽ bị coi là một hành động mới.
+The application needs a `requestId` that remains stable across every retry of the **same business action**, such as `pay:ord-123`. Do not generate a new UUID on each retry, as doing so treats every retry as a brand-new action.
 
-Ta dùng hai khóa Redis:
+We use two Redis keys:
 
-- `idem:{shop42}:pay:ord-123`: lưu kết quả lần xử lý đầu tiên cho request ID.
-- `orders:{shop42}:paid-count`: bộ đếm cần cập nhật.
+- `idem:{shop42}:pay:ord-123`: stores the first processing outcome for the request ID.
+- `orders:{shop42}:paid-count`: the counter to update.
 
-Đoạn Lua sau đọc dấu vết idempotency, tăng bộ đếm nếu chưa xử lý, rồi lưu kết quả. Nó được thực thi bằng `EVAL` hoặc đưa vào Redis Function qua client:
+The Lua script below reads the idempotency marker, increments the counter if unprocessed, and records the result. It executes via `EVAL` or as a Redis Function through the client:
 
 ```lua
 -- KEYS[1] = idem:{shop42}:pay:ord-123
 -- KEYS[2] = orders:{shop42}:paid-count
--- ARGV[1] = 86400 (thoi gian luu dau vet, tinh bang giay)
+-- ARGV[1] = 86400 (marker retention time, in seconds)
 
 local ttl = tonumber(ARGV[1])
 if not ttl or ttl < 1 or ttl ~= math.floor(ttl) then
@@ -142,77 +142,77 @@ end
 
 local previous = redis.call('GET', KEYS[1])
 if previous then
-    -- Da xu ly: tra lai ket qua cu, khong tang bo dem.
+    -- Already processed: return previous result without incrementing counter.
     return {0, previous}
 end
 
 local count = redis.call('INCR', KEYS[2])
 redis.call('SET', KEYS[1], tostring(count), 'EX', ttl)
 
--- 1 = moi xu ly; 0 = request ID da ton tai.
+-- 1 = newly processed; 0 = request ID already existed.
 return {1, tostring(count)}
 ```
 
-Trong điều kiện dữ liệu và khóa còn nguyên trên cùng primary:
+Provided data and keys remain intact on the same primary:
 
-1. Lần đầu nhận `pay:ord-123`, script chưa thấy khóa idempotency, tăng bộ đếm một lần, lưu kết quả trong 86.400 giây và trả về `{1, "1"}` (nếu bộ đếm ban đầu bằng 0).
-2. Nếu phản hồi lần đầu bị mất, client gửi lại **cùng request ID**. Script thấy khóa đã tồn tại, trả `{0, "1"}` mà không tăng tiếp.
-3. Một yêu cầu thanh toán khác phải có request ID khác, nên có thể tăng bộ đếm hợp lệ.
+1. On first receipt of `pay:ord-123`, the script sees no idempotency key, increments the counter once, stores the result for 86,400 seconds, and returns `{1, "1"}` (if the counter started at 0).
+2. If the first reply is lost, the client resends **the same request ID**. The script finds the existing key and returns `{0, "1"}` without incrementing further.
+3. Another payment request must carry a different request ID, allowing it to increment the counter legitimately.
 
-Lua script được Redis thực thi tuần tự so với các lệnh khác, vì vậy hai request đồng thời dùng cùng idempotency key không cùng vượt qua bước kiểm tra `GET`. Đây là ưu điểm quan trọng so với cách kiểm tra `EXISTS` rồi gửi `INCR` bằng hai lệnh rời rạc.
+Lua scripts are executed sequentially by Redis relative to other commands, so two concurrent requests using the same idempotency key cannot both pass the `GET` check. This is a major advantage over checking `EXISTS` and then sending `INCR` as two separate commands.
 
-**Với Redis Cluster, tất cả khóa được truy cập trong một script phải nằm ở cùng hash slot**. Cặp khóa trên sử dụng cùng hash tag `{shop42}`. Client cũng cần gửi đầy đủ danh sách khóa qua `KEYS`; không suy tạo thêm khóa động trong script.
+**In Redis Cluster, all keys accessed within a script must reside in the same hash slot**. The key pair above uses the shared hash tag `{shop42}`. Clients must also pass the full key list through `KEYS`; do not dynamically construct unpassed keys inside the script.
 
-### 5.2. Phạm vi đảm bảo và giới hạn thực tế
+### 5.2. Scope of guarantees and real-world limits
 
-Cơ chế trên cung cấp chống trùng **trong thời gian còn giữ idempotency key** và khi trạng thái cần thiết vẫn tồn tại. Không nên diễn đạt nó thành bảo đảm vĩnh viễn hoặc bền vững tuyệt đối:
+The mechanism above provides deduplication **while the idempotency key remains retained** and the required state exists. It should not be described as permanent or unconditionally durable:
 
-- **Hết TTL:** nếu cùng request ID được gửi lại sau 24 giờ, Redis có thể coi đó là yêu cầu mới và tăng tiếp. Chọn thời gian lưu dựa trên thời hạn retry, khả năng phát lại thông điệp và yêu cầu nghiệp vụ; một số giao dịch phải lưu khóa lâu dài ở hệ thống bền vững.
-- **Eviction / xóa khóa:** khi khóa idempotency bị loại khỏi bộ nhớ hoặc bị xóa, khả năng nhận diện yêu cầu cũ cũng mất. Cần lựa chọn memory policy và cách lưu dữ liệu cho phù hợp.
-- **Failover / mất dữ liệu:** primary có thể đã phản hồi thành công nhưng bản ghi bộ đếm hoặc idempotency chưa tới replica được bầu lên, hoặc chưa được lưu bền. Replication bất đồng bộ và cấu hình persistence ảnh hưởng tới phạm vi bảo đảm. `WAIT` có thể giảm một số cửa sổ mất dữ liệu, nhưng không biến Redis thành giao dịch phân tán “exactly once”.
-- **Lỗi khi đang chạy Lua:** tính nguyên tử của script chủ yếu ngăn lệnh từ client khác chen ngang, **không đồng nghĩa tự rollback mọi thao tác nếu script phát sinh lỗi sau khi đã ghi**. Phải kiểm tra tham số, kiểu dữ liệu, tràn số và điều kiện tài nguyên trước khi ghi; không coi Lua là transaction có rollback đầy đủ.
-- **Dùng lại request ID với nội dung khác:** nếu `pay:ord-123` được gắn với hai nghiệp vụ khác nhau, cơ chế sẽ bỏ qua yêu cầu sau. Trong hệ thống thực tế nên lưu thêm fingerprint của loại thao tác, tenant và payload quan trọng, trả lỗi khi cùng ID nhưng dữ liệu khác.
+- **TTL expiration:** if the same request ID is resent after 24 hours, Redis may treat it as a new request and increment again. Choose retention duration based on retry windows, message replay spans, and business rules; some transactions require durable key storage in a persistent database.
+- **Eviction / key deletion:** if the idempotency key is evicted from memory or deleted, duplicate detection is lost. Select memory policies and storage approaches carefully.
+- **Failover / data loss:** the primary may have replied successfully while the counter update or idempotency record had not yet replicated to the promoted replica or been durably persisted. Asynchronous replication and persistence settings bound these guarantees. `WAIT` can narrow some data-loss windows, yet it does not turn Redis into a distributed "exactly once" transaction.
+- **Runtime errors inside Lua:** script atomicity primarily prevents other clients' commands from interleaving; **it does not automatically roll back prior writes if the script errors partway through**. Validate arguments, data types, overflows, and resource conditions before writing; do not treat Lua as a full rollback transaction.
+- **Reusing a request ID with different content:** if `pay:ord-123` is reused for two different business operations, the mechanism skips the second one. Real systems should also record a fingerprint of the operation type, tenant, and key payload fields, returning an error on same-ID payload mismatches.
 
-Khi đơn hàng, thanh toán hoặc số dư tiền cần tính đúng ngay cả sau failover và khôi phục thảm họa, nên đặt ràng buộc duy nhất theo ID nghiệp vụ ở **nguồn dữ liệu có tính bền vững và giao dịch phù hợp**. Redis có thể đóng vai trò cache, trạng thái xử lý nhanh hoặc bộ lọc trùng bổ trợ.
+When orders, payments, or monetary balances must remain exact across failovers and disaster recovery, enforce unique constraints by business ID in a **suitably durable, transactional source of truth**. Redis can serve as a cache, fast processing state, or supplementary deduplication filter.
 
-### 5.3. Mẫu sai thường gặp: đặt cờ rồi mới cập nhật
+### 5.3. Common anti-pattern: setting a flag before updating
 
 ```text
 SET idem:pay:ord-123 1 NX EX 86400
-    | nếu thành công
+    | if succeeded
     v
 INCR orders:paid-count
 ```
 
-Nếu ứng dụng chết sau khi `SET NX` thành công nhưng trước `INCR`, retry sẽ thấy cờ đã tồn tại và **không bao giờ tăng bộ đếm**. Đảo thứ tự hai lệnh lại tạo cửa sổ tăng hai lần. Đó là lý do bước đánh dấu và tác động cần được phối hợp nguyên tử trong cùng ranh giới dữ liệu, với hiểu biết rõ về giới hạn lỗi và tính bền vững.
+If the application crashes after `SET NX` succeeds yet before `INCR`, retries see the flag already present and **never increment the counter**. Reversing the two commands opens a window to increment twice. That is why marking and mutating must be coordinated atomically within the same data boundary, with clear awareness of failure modes and durability limits.
 
-## 6. Thiết kế chính sách retry theo loại lỗi
+## 6. Designing retry policies by error category
 
-Không nên áp dụng một annotation “retry mọi exception” cho tất cả các thao tác Redis. Một bảng quyết định hữu ích:
+Do not slap a blanket "retry all exceptions" annotation onto every Redis operation. A useful decision table:
 
-| Tình huống | Hành động phù hợp |
+| Situation | Appropriate action |
 | --- | --- |
-| Không kết nối được **trước khi gửi** | Thử thiết lập lại kết nối rồi gửi yêu cầu, có giới hạn số lần |
-| Timeout / socket mất sau thời điểm có thể đã gửi | Xem kết quả là `UNKNOWN`; chỉ gửi lại tự động nếu thao tác idempotent hoặc có request ID chống trùng |
-| Redis trả lỗi do tham số sai, sai kiểu dữ liệu, sai câu lệnh | Sửa lỗi ứng dụng/dữ liệu; gửi lại nguyên trạng thường vô ích |
-| Bị quá tải, giới hạn kết nối, endpoint tạm thời không sẵn sàng | Backoff có jitter, giới hạn thời gian và lượng yêu cầu đang chờ |
-| Chuyển hướng Cluster `MOVED` / `ASK` | Dùng cơ chế định tuyến Cluster của client, tuân theo ngữ nghĩa lỗi và chính sách phát lại của từng lệnh |
-| Cần xử lý lại một transaction hoặc Lua script sau mất phản hồi | Không tự phát lại khi chưa đánh giá tính idempotent của **toàn bộ tác động** |
+| Unable to connect **before sending** | Retry establishing the connection and send the request, with an attempt cap |
+| Timeout / socket drop after transmission became possible | Treat outcome as `UNKNOWN`; only auto-resend if the operation is idempotent or guarded by a deduplicating request ID |
+| Redis returns error due to bad arguments, wrong type, or bad command | Fix application/data bug; resending as-is is usually futile |
+| Overloaded, connection limit hit, endpoint temporarily unavailable | Backoff with jitter, bounded duration, and bounded pending requests |
+| Cluster redirect `MOVED` / `ASK` | Use the client's Cluster routing logic, obeying error semantics and per-command replay policies |
+| Needing to re-run a transaction or Lua script after lost reply | Do not auto-replay without evaluating idempotency of the **entire side effect** |
 
-Chính sách thực tế nên có đủ các thành phần:
+A practical policy should include all of these elements:
 
-1. **Phân loại thao tác:** đọc thuần, ghi idempotent, ghi không idempotent hoặc thao tác có request ID.
-2. **Hạn mức:** số lần thử và deadline cho toàn yêu cầu, tính cả thời gian chờ kết nối, không chỉ timeout của một lệnh.
-3. **Exponential backoff + jitter:** giảm số client cùng gửi lại khi Redis vừa phục hồi; ví dụ chờ ngẫu nhiên quanh 50 ms, 100 ms, 200 ms trong phạm vi budget cho phép.
-4. **Giới hạn tải:** kiểm soát số lệnh pending/queue và kết hợp circuit breaker nếu cần; đừng để hàng đợi vô hạn rồi dồn xuống Redis sau khi reconnect.
-5. **Kết quả không xác định:** trả mã trạng thái nội bộ có thể tra cứu hoặc đối soát, thay vì báo chắc chắn “chưa xử lý”.
-6. **Đồng nhất request ID:** giữ nguyên ID qua các tầng HTTP, worker, client Redis và lần gửi lại.
+1. **Operation classification:** pure read, idempotent write, non-idempotent write, or request-ID guarded operation.
+2. **Budgets:** attempt limits and a total request deadline covering connection wait time, not merely a single command timeout.
+3. **Exponential backoff + jitter:** reduce synchronized retry spikes when Redis recovers; e.g., randomized waits around 50 ms, 100 ms, 200 ms within the remaining budget.
+4. **Load shedding:** bound pending/queued commands and pair with a circuit breaker if needed; never accumulate unbounded queues that flood Redis upon reconnect.
+5. **Unknown outcomes:** return an internal status code enabling lookup or reconciliation rather than claiming "definitely unprocessed."
+6. **Consistent request ID:** propagate the same ID across HTTP, worker, Redis client, and retry layers.
 
-Ví dụ giả mã ở service Java:
+Java service pseudocode example:
 
 ```java
-// Gia ma: API redisExecutor va retryPolicy do ung dung dinh nghia.
-String requestId = command.getRequestId(); // Tao mot lan tai bien he thong
+// Pseudocode: redisExecutor and retryPolicy are application-defined APIs.
+String requestId = command.getRequestId(); // Generated once at system boundary
 
 for (int attempt = 1; attempt <= 3; attempt++) {
     try {
@@ -220,112 +220,112 @@ for (int attempt = 1; attempt <= 3; attempt++) {
             requestId, command.getBusinessPayload());
     } catch (ConnectionProblemOrTimeout ex) {
         if (attempt == 3 || retryPolicy.deadlineReached()) {
-            return Result.UNKNOWN; // Can doi soat qua requestId
+            return Result.UNKNOWN; // Needs reconciliation via requestId
         }
         retryPolicy.backoffWithJitter(attempt);
     }
 }
 ```
 
-Đây là **giả mã**, không phải API có sẵn của Jedis/Lettuce. Điểm quyết định nằm ở `executeIdempotently`: phương thức này phải triển khai kiểm soát tác động trùng thực sự. Nếu thay bằng `INCR` trực tiếp, vòng lặp vẫn có thể tăng nhiều lần. Trong mã chạy thật, tránh chặn event loop hoặc thread nhạy cảm chỉ để ngủ giữa các lần thử.
+This is **pseudocode**, not a built-in Jedis/Lettuce API. The decisive piece is `executeIdempotently`: that method must implement true duplicate-effect protection. If replaced with a raw `INCR`, the loop can still increment multiple times. In real production code, avoid blocking event-loop or sensitive threads merely to sleep between attempts.
 
-### 6.1. Không chỉ có lỗi Redis
+### 6.1. It's not just Redis errors
 
-Giả sử hệ thống nhận một HTTP request, ghi Redis thành công rồi HTTP response bị mất. Người dùng hoặc gateway có thể gửi lại **toàn bộ HTTP request**. Redis kết nối ổn định vẫn không ngăn tác động trùng. Vì vậy request ID nên được xác định tại biên nghiệp vụ (ví dụ ID sự kiện thanh toán, idempotency key của API), rồi đi xuyên qua các tầng; chỉ tạo ID ngẫu nhiên ở mỗi lần gọi Redis là không đủ.
+Suppose the system receives an HTTP request, writes to Redis successfully, and then the HTTP response is lost. The user or gateway may resend the **entire HTTP request**. A rock-solid Redis connection still will not stop duplicate effects. Therefore, request IDs should be assigned at the business boundary (such as a payment event ID or API idempotency key) and propagated across all layers; generating a fresh random ID per Redis call is insufficient.
 
-## 7. Transaction, pipelining và Lua không tự giải quyết retry
+## 7. Transactions, pipelining, and Lua do not solve retries by themselves
 
 ### 7.1. MULTI/EXEC
 
-`MULTI` đưa các lệnh vào hàng đợi transaction; `EXEC` yêu cầu Redis thực thi chúng liên tiếp, không bị các lệnh từ client khác chen vào. Nếu phản hồi `EXEC` bị mất, client vẫn không thể biết chắc transaction đã được áp dụng hay chưa. Phát lại nguyên transaction có thể tăng bộ đếm hoặc thêm phần tử nhiều lần.
+`MULTI` queues commands into a transaction; `EXEC` tells Redis to run them sequentially without interleaving commands from other clients. If the `EXEC` reply is lost, the client still cannot know for sure whether the transaction was applied. Replaying the entire transaction can increment counters or append items multiple times.
 
-`WATCH` hỗ trợ kiểm tra thay đổi để giao dịch có điều kiện. Khi `EXEC` bị hủy do khóa bị thay đổi, ứng dụng có thể đọc lại trạng thái và tính toán lại transaction. Nhưng đây là một đường xử lý khác với timeout sau khi `EXEC` có thể đã chạy; hai trường hợp không được gom chung thành “cứ chạy lại”.
+`WATCH` enables optimistic change checks for conditional transactions. When `EXEC` aborts because a watched key changed, the application can re-read state and recompute the transaction. Yet that is a different code path from a timeout where `EXEC` may have already run; the two cases must not be lumped together as "just rerun."
 
-Redis transaction cũng không cung cấp rollback cho mọi lỗi thực thi lệnh bên trong `EXEC`. Khi thiết kế retry, cần xét kết quả của từng thao tác liên quan và quy tắc nghiệp vụ.
+Redis transactions also do not roll back all errors from commands executing inside `EXEC`. When designing retries, examine the outcome of each involved operation and business rule.
 
 ### 7.2. Pipelining
 
-Pipeline giảm round trip bằng cách gửi nhiều lệnh trước khi chờ phản hồi. Nó không tự biến các lệnh thành một transaction nguyên tử. Khi đứt kết nối giữa chừng, một số lệnh có thể đã được Redis xử lý trong khi client chưa nhận đủ kết quả. Việc thử lại **cả pipeline** có thể ghi trùng một tập con của lô.
+Pipelining cuts round trips by sending multiple commands before waiting for replies. It does not turn those commands into an atomic transaction. When a connection drops mid-batch, some commands may have already been processed by Redis while the client missed the replies. Retrying the **entire pipeline** can duplicate a subset of the batch.
 
-Cách an toàn hơn là gắn ID cho từng thao tác ghi không idempotent hoặc thiết kế lô có cơ chế tra cứu trạng thái theo ID, thay vì đánh đồng lỗi mạng với việc toàn bộ lô chưa chạy.
+A safer approach is attaching IDs to each non-idempotent write or designing batches with ID-based status lookup, rather than equating a network error with the entire batch never running.
 
 ### 7.3. Lua script / Redis Function
 
-Lua giúp gom bước kiểm tra và cập nhật vào một lượt thực thi nguyên tử về mặt cô lập so với các client khác. Tuy nhiên, nếu script được gửi lại sau khi đã chạy, chính script đó cũng có thể tăng bộ đếm lần hai nếu không kiểm tra request ID. Tính nguyên tử và tính idempotent là **hai thuộc tính khác nhau**.
+Lua bundles check-and-update steps into a single execution isolated from other clients. However, if the script itself is resent after having executed, that script can increment a counter a second time unless it checks a request ID. Atomicity and idempotency are **two distinct properties**.
 
-## 8. Redis Streams, hàng đợi và thông điệp có thể xuất hiện lại
+## 8. Redis Streams, queues, and redelivered messages
 
-Đối với Redis Streams, consumer group giúp theo dõi các entry đã được giao và chưa `XACK` qua Pending Entries List (PEL). Một consumer có thể:
+With Redis Streams, consumer groups track delivered yet un-`XACK`ed entries via the Pending Entries List (PEL). A consumer may:
 
-1. Nhận entry bằng `XREADGROUP`.
-2. Xử lý nghiệp vụ thành công.
-3. Mất kết nối trước khi gửi hoặc nhận xác nhận `XACK`.
-4. Sau đó entry được đọc lại từ pending hoặc được consumer khác nhận qua cơ chế claim.
+1. Receive an entry via `XREADGROUP`.
+2. Execute business processing successfully.
+3. Lose connection before sending or receiving `XACK` confirmation.
+4. Later see the entry redelivered from pending or claimed by another consumer.
 
-Vì vậy consumer có thể xử lý **cùng entry nhiều lần**, ngay cả khi Redis không tạo thêm stream entry. Đó là một dạng trùng khác với việc retry `XADD *` làm tạo **nhiều entry mới**.
+Thus a consumer can process the **same entry multiple times**, even without Redis creating new stream entries. That is a different duplication source from retrying `XADD *` and creating **multiple new entries**.
 
-Thứ tự xử lý được khuyến nghị trong bài toán cần tránh mất việc:
+Recommended processing flow when avoiding lost work:
 
 ```mermaid
 flowchart TD
-    A[Nhận entry từ Redis Streams] --> B{ID sự kiện đã xử lý?}
-    B -- Có --> E[XACK nếu còn pending]
-    B -- Chưa --> C[Thực thi nghiệp vụ kèm chống trùng]
-    C --> D{Tác động đã được xác nhận bền vững?}
-    D -- Có --> E
-    D -- Không hoặc chưa rõ --> F[Giữ pending để đối soát hoặc retry có kiểm soát]
+    A[Receive entry from Redis Streams] --> B{Event ID already processed?}
+    B -- Yes --> E[XACK if still pending]
+    B -- No --> C[Execute business logic with dedup]
+    C --> D{Side effect durably confirmed?}
+    D -- Yes --> E
+    D -- No or unknown --> F[Keep pending for reconciliation or controlled retry]
 ```
 
-Không `XACK` trước khi tác động nghiệp vụ được ghi nhận đáng tin cậy nếu việc mất tác vụ là không chấp nhận được. Đồng thời, khi tác động đã hoàn tất nhưng `XACK` không thành công, cơ chế chống trùng vẫn phải nhận diện lần đọc lại.
+Do not `XACK` before the business effect is reliably recorded if dropping tasks is unacceptable. At the same time, when the effect succeeded yet `XACK` failed, deduplication must still recognize the redelivered read.
 
-Redis Pub/Sub có ngữ nghĩa khác: thông điệp thường không được lưu để phát lại cho subscriber vắng mặt. Reconnect và subscribe lại không khôi phục các thông điệp đã bỏ lỡ. Nếu cần lưu lịch sử, theo dõi pending và xử lý lại, hãy cân nhắc Streams hoặc hệ thống hàng đợi có đảm bảo tương ứng.
+Redis Pub/Sub has different semantics: messages are normally not retained for absent subscribers. Reconnecting and re-subscribing does not recover missed messages. If you need history, pending tracking, and reprocessing, consider Streams or a queue system with matching guarantees.
 
-## 9. Vận hành, quan sát và xử lý sự cố
+## 9. Operations, observability, and troubleshooting
 
-Khi có lỗi kết nối hàng loạt, mục tiêu là biết **đã thử lại cái gì, vì sao, và cùng request có gây tác động nhiều lần không**.
+During widespread connection failures, the goal is knowing **what was retried, why, and whether the same request caused multiple effects**.
 
-Nên theo dõi các chỉ số và dấu vết:
+Track these metrics and traces:
 
-| Quan sát | Mục đích |
+| Observation | Purpose |
 | --- | --- |
-| Số lần reconnect, timeout, kết nối bị từ chối | Phát hiện bất ổn mạng, pool hoặc Redis |
-| Tỷ lệ retry theo loại lệnh và nguyên nhân | Phát hiện chính sách gửi lại quá rộng hoặc cơn bão retry |
-| Số lệnh pending, độ dài hàng đợi phía client, latency | Nhận ra sự tích tụ tải trong lúc ngắt kết nối |
-| Số lần gặp lại request ID (`dedupe hit`) | Định lượng các yêu cầu bị lặp và hiệu lực chống trùng |
-| Số lần trả trạng thái `UNKNOWN` và thời gian đối soát | Theo dõi yêu cầu chưa biết kết cục |
-| Redis `INFO clients`, `INFO stats` và các metric liên quan | Đối chiếu áp lực kết nối, rejected connections và hoạt động máy chủ |
-| Dấu vết request ID trong log/trace | Ghép các lần HTTP retry, consumer retry và lệnh Redis của cùng nghiệp vụ |
+| Reconnects, timeouts, refused connections | Detect network, pool, or Redis instability |
+| Retry rate by command type and cause | Spot overly broad retry policies or retry storms |
+| Pending commands, client queue depth, latency | Identify load accumulation during disconnects |
+| Request ID repeat hits (`dedupe hit`) | Quantify duplicate requests and deduplication effectiveness |
+| `UNKNOWN` outcome counts and reconciliation lag | Monitor requests with unresolved outcomes |
+| Redis `INFO clients`, `INFO stats`, and related metrics | Correlate connection pressure, rejected connections, and server activity |
+| Request ID traces in logs/tracing | Correlate HTTP retries, consumer retries, and Redis calls of one business operation |
 
-Request ID có thể có độ phân biệt rất cao: nên đặt trong log/trace với chính sách bảo vệ dữ liệu thích hợp, **không** đưa mọi request ID thành nhãn metric vì sẽ làm bùng nổ cardinality. Tránh dùng `MONITOR` thường trực trên Redis production vì chi phí và nguy cơ lộ nội dung lệnh; ưu tiên metric và tracing có chọn lọc.
+Request IDs have very high cardinality: include them in logs/traces under appropriate data-protection policies, and **do not** put every request ID into metric labels where it will explode cardinality. Avoid running `MONITOR` continuously in production Redis due to overhead and exposure of command payloads; prefer metrics and selective tracing.
 
-Quy trình chẩn đoán khi phát hiện bộ đếm tăng bất thường:
+Diagnostic procedure when detecting abnormal counter inflation:
 
-1. Xác định ID nghiệp vụ, thời điểm, khóa liên quan và giá trị kỳ vọng từ nguồn sự thật.
-2. Đối chiếu log timeout, reconnect, số lần retry ở từng tầng và các lần thực thi có cùng ID.
-3. Kiểm tra cơ chế idempotency: ID có giữ nguyên không, TTL có đủ dài không, khóa có bị eviction hoặc failover làm mất không?
-4. Xác định lỗi chỉ nằm ở số liệu Redis hay đã lan thành tác động thật như gửi email, trừ tiền, tạo đơn hàng.
-5. Khắc phục số liệu bằng thao tác có kiểm soát và điều chỉnh retry/idempotency; không tự phát lại một loạt lệnh sửa khi chưa đối soát.
+1. Identify the business ID, timestamp, affected keys, and expected value from the source of truth.
+2. Correlate timeout logs, reconnects, per-layer retry counts, and executions sharing the same ID.
+3. Audit idempotency mechanics: was the ID preserved, was TTL long enough, and could eviction or failover have dropped the key?
+4. Determine whether the error stayed confined to Redis metrics or propagated into real effects such as emails, charges, or orders.
+5. Correct numbers with controlled actions and fix retry/idempotency logic; do not blindly replay a batch of corrective commands before reconciling.
 
-## 10. Bài tập tình huống
+## 10. Scenario exercises
 
-**Tình huống A — Bộ đếm lượt xem.** Mỗi lượt xem gọi `INCR view:article:42`. Mạng mất sau khi Redis đã tăng. Nếu chấp nhận thống kê xấp xỉ, có thể thiết kế chính sách đơn giản với sai số đã định lượng. Nếu đòi đúng một lượt cho mỗi sự kiện, cần ID sự kiện hoặc nguồn sự thật để chống trùng. Hãy nêu rõ mức chính xác mà sản phẩm thực sự cần.
+**Scenario A — View counter.** Every view calls `INCR view:article:42`. Network drops after Redis incremented. If approximate analytics are acceptable, a simple policy with quantified error bounds works. If exact per-event counting is required, an event ID or source of truth is needed for deduplication. Clearly state the accuracy level the product actually requires.
 
-**Tình huống B — Giữ chỗ.** Hệ thống gọi `DECR available:seat:show7`, timeout rồi retry. Hai lần trừ có thể giữ hai chỗ. Đề xuất cơ chế dựa trên booking ID, kiểm tra số ghế và trạng thái đặt chỗ trong một ranh giới nguyên tử phù hợp; chỉ dựa vào `DECR` và retry là không đủ.
+**Scenario B — Seat reservation.** The system calls `DECR available:seat:show7`, times out, and retries. Two decrements could reserve two seats. Propose a design using a booking ID, checking seat availability and booking state inside an appropriate atomic boundary; relying solely on `DECR` and retries is insufficient.
 
-**Tình huống C — Consumer Streams.** Worker ghi kết quả vào database xong thì chết trước `XACK`. Một worker khác claim entry và chạy lại. Hãy chỉ ra chỗ đặt ràng buộc unique theo event ID trong database, thời điểm `XACK` và cách xử lý trường hợp database commit thành công nhưng ứng dụng không nhận được xác nhận.
+**Scenario C — Streams consumer.** A worker writes its result to a database and crashes before `XACK`. Another worker claims the entry and reruns it. Point out where to place a unique constraint on event ID in the database, when to `XACK`, and how to handle a database commit succeeding without the application receiving confirmation.
 
-**Tình huống D — Đọc cache.** `GET session:123` timeout. Lệnh đọc thường an toàn để thử lại, nhưng nếu session thay đổi giữa hai lần đọc, kết quả có thể khác. Hãy giải thích vì sao “có thể retry” không đồng nghĩa “kết quả đọc phải giữ nguyên”.
+**Scenario D — Cache read.** `GET session:123` times out. Reads are normally safe to retry, yet if the session mutates between two reads, results can differ. Explain why "safe to retry" does not mean "the read result is guaranteed unchanged."
 
-## 11. Checklist trước khi đưa retry vào production
+## 11. Checklist before shipping retries to production
 
-- [ ] Đã xác định lệnh nào có thể gây tác động lặp và đâu là nguồn sự thật của nghiệp vụ.
-- [ ] Đã phân biệt timeout/lỗi mạng với bằng chứng chắc chắn lệnh chưa thực thi.
-- [ ] Đã kiểm tra hành vi reconnect, hàng đợi và retry thực tế của phiên bản Redis client đang dùng.
-- [ ] Các thao tác không idempotent có request ID ổn định, quy tắc xử lý trùng và xử lý ID trùng nhưng payload khác.
-- [ ] Thời gian lưu idempotency phù hợp cửa sổ retry; đã xét eviction, persistence, replication và failover.
-- [ ] Script và các thao tác nhiều khóa tuân thủ giới hạn Redis Cluster; đã xét lỗi phát sinh sau khi có ghi.
-- [ ] Retry có deadline, số lần thử, backoff có jitter và giới hạn tải phía client.
-- [ ] Hệ thống ghi nhận `UNKNOWN`, theo dõi dedupe hit và có đường đối soát khi cần.
-- [ ] Đã kiểm tra bằng tình huống **Redis đã thực thi nhưng phản hồi bị mất**, không chỉ thử bằng cách ngắt kết nối trước lúc gửi.
+- [ ] Identified which commands can cause duplicate side effects and where the business source of truth lives.
+- [ ] Separated timeouts/network failures from cases with certain proof a command never ran.
+- [ ] Verified actual reconnect, queuing, and retry behavior of the exact Redis client version in use.
+- [ ] Non-idempotent operations carry stable request IDs, duplicate-handling rules, and checks for same-ID different-payload mismatches.
+- [ ] Idempotency retention covers the retry window; eviction, persistence, replication, and failover have been evaluated.
+- [ ] Scripts and multi-key operations obey Redis Cluster slot rules; post-write script errors are accounted for.
+- [ ] Retries enforce deadlines, attempt caps, jittered backoff, and client-side load limits.
+- [ ] System records `UNKNOWN`, monitors dedupe hits, and has a reconciliation path when needed.
+- [ ] Tested the **"Redis executed yet reply was lost"** scenario, not only disconnecting prior to sending.
 
-Điểm cần ghi nhớ là một yêu cầu Redis có thể **đã tạo tác động dù client nhận lỗi**. Vì thế, kết nối lại phục hồi khả năng giao tiếp; retry quyết định có gửi yêu cầu thêm lần nữa; còn tính đúng đắn nghiệp vụ phụ thuộc vào thiết kế idempotency, ranh giới nguyên tử và khả năng đối soát.
+The key principle is that a Redis request may have **already produced side effects even when the client receives an error**. Therefore, reconnecting restores communication capability; retrying decides whether to send the request again; and business correctness relies on idempotency design, atomic boundaries, and reconciliation capability.

@@ -1,182 +1,182 @@
-# Kiểm soát phạm vi và quyền của giao diện hỗ trợ kiểm thử
+# Controlling Scope and Permissions of Test-Support Interfaces
 
-Trong chiến lược kiểm thử xác thực (**VALIDATION_TESTING_STRATEGY**), khả năng kiểm thử tốt giúp nhóm thiết lập trạng thái ban đầu, điều khiển điều kiện, quan sát kết quả và tái lập lỗi. Nhiều hệ thống vì thế cung cấp các giao diện hỗ trợ kiểm thử (*testability interfaces*), chẳng hạn API tạo dữ liệu mẫu, công cụ đặt lại trạng thái, đồng hồ giả lập, điểm quan sát sự kiện, trang chẩn đoán, selector ổn định cho UI hoặc cơ chế mô phỏng lỗi.
+Within the **VALIDATION_TESTING_STRATEGY** validation testing strategy, good testability helps teams set up initial state, control conditions, observe outcomes, and reproduce bugs. Many systems therefore provide *testability interfaces*, such as sample-data APIs, state reset tools, simulated clocks, event observation points, diagnostic pages, stable UI selectors, or fault-injection mechanisms.
 
-Những giao diện này có thể rút ngắn thời gian kiểm thử và giúp xác minh các tình huống khó tạo bằng thao tác người dùng thông thường. Tuy nhiên, chúng cũng có thể trở thành đường truy cập nhạy cảm nếu cho phép bỏ qua xác thực, thay đổi dữ liệu tùy ý, đọc thông tin nội bộ hoặc tác động đến môi trường ngoài phạm vi. Vì vậy, thiết kế testability cần xác định rõ **giao diện nào được cung cấp, ai được sử dụng, trên tài nguyên và môi trường nào, trong thời gian bao lâu, và hành động nào được phép**.
+These interfaces can shorten test cycles and help verify scenarios that are hard to create via normal user actions. However, they can also become sensitive access paths if they allow bypassing authentication, altering data arbitrarily, reading internal information, or impacting out-of-scope environments. Therefore, testability design must explicitly define **which interfaces are provided, who may use them, on which resources and environments, for how long, and which actions are permitted**.
 
-Bài học này hướng dẫn cách phân loại giao diện hỗ trợ kiểm thử, thiết kế phạm vi và quyền truy cập, cô lập dữ liệu và môi trường, kiểm soát các thao tác nguy hiểm, kiểm tra cả đường truy cập hợp lệ lẫn trái phép và quản lý vòng đời của các hỗ trợ này.
+This lesson guides you through classifying test-support interfaces, designing scope and access permissions, isolating data and environments, controlling dangerous operations, testing both authorized and unauthorized access paths, and managing the lifecycle of these supports.
 
-## 1. Hiểu giao diện hỗ trợ kiểm thử
+## 1. Understanding Test-Support Interfaces
 
-### 1.1. Giao diện hỗ trợ kiểm thử là gì?
+### 1.1. What Is a Test-Support Interface?
 
-Giao diện hỗ trợ kiểm thử là điểm tương tác được thiết kế để giúp người kiểm thử hoặc công cụ kiểm thử chuẩn bị, điều khiển, quan sát hay xác minh hệ thống. Nó có thể là một API, một trang quản trị trong môi trường thử nghiệm, một hook trong ứng dụng, một fixture, một lệnh quản lý dữ liệu hoặc metadata dành cho automation.
+A test-support interface is an interaction point designed to help testers or testing tools prepare, control, observe, or verify a system. It may be an API, a test-environment admin page, an application hook, a fixture, a data management command, or automation metadata.
 
-Các giao diện thường gặp:
+Common interfaces include:
 
-| Nhóm | Ví dụ | Mục đích |
+| Category | Examples | Purpose |
 |---|---|---|
-| Chuẩn bị dữ liệu | Tạo tài khoản, đơn hàng, trạng thái mẫu hoặc tập dữ liệu fixture. | Đưa hệ thống về điều kiện ban đầu có thể dự đoán. |
-| Dọn dẹp và đặt lại | Xóa dữ liệu thuộc một lần chạy, reset sandbox hoặc khôi phục trạng thái. | Giữ các lần chạy độc lập và tái lập. |
-| Điều khiển thời gian | Đồng hồ giả lập, đặt thời điểm hoặc tăng thời gian trong môi trường thử nghiệm. | Kiểm tra hết hạn, lịch chạy và quy tắc phụ thuộc thời gian. |
-| Điều khiển phụ thuộc | Stub service, giả lập phản hồi, fault injection hoặc bật chế độ sandbox. | Tạo timeout, lỗi hoặc phản hồi đặc biệt có kiểm soát. |
-| Quan sát và chẩn đoán | Health endpoint, test event log, trace ID, trạng thái job hoặc trang diagnostics. | Thu thập bằng chứng và định vị nguyên nhân. |
-| Điều khiển tính năng | Feature flag hoặc cấu hình thử nghiệm theo tài khoản/tenant. | Kiểm tra các nhánh hành vi mà không thay đổi toàn bộ hệ thống. |
-| Hỗ trợ UI automation | Accessible name, role, test ID hoặc thuộc tính định danh ổn định. | Giúp automation tìm đúng thành phần giao diện. |
-| Điều phối tác vụ | Chạy lại job, phát sự kiện thử nghiệm hoặc chờ tác vụ bất đồng bộ. | Kiểm tra workflow và xử lý nền. |
+| Data preparation | Creating accounts, orders, sample states, or fixture datasets. | Put the system into predictable initial conditions. |
+| Cleanup and reset | Deleting data from a run, resetting a sandbox, or restoring state. | Keep runs independent and reproducible. |
+| Time control | Simulated clock, setting timestamps, or advancing time in a test environment. | Test expirations, schedules, and time-dependent rules. |
+| Dependency control | Stub services, simulated responses, fault injection, or enabling sandbox mode. | Produce controlled timeouts, errors, or special responses. |
+| Observation and diagnostics | Health endpoints, test event logs, trace IDs, job status, or diagnostics pages. | Gather evidence and pinpoint root causes. |
+| Feature control | Feature flags or per-account/tenant test configurations. | Test behavioral branches without altering the whole system. |
+| UI automation support | Accessible names, roles, test IDs, or stable identifying attributes. | Help automation locate UI elements reliably. |
+| Task orchestration | Re-running jobs, emitting test events, or awaiting asynchronous tasks. | Verify workflows and background processing. |
 
-Một giao diện hỗ trợ kiểm thử cần có mục đích và hợp đồng rõ ràng. Người sử dụng phải biết nó thay đổi điều gì, trả về bằng chứng nào, có tác dụng phụ gì và giới hạn áp dụng ở đâu.
+A test-support interface needs an explicit purpose and contract. Users must know what it changes, what evidence it returns, what side effects it causes, and where its boundaries lie.
 
-### 1.2. Phân biệt giao diện sản phẩm và giao diện hỗ trợ kiểm thử
+### 1.2. Distinguishing Product Interfaces from Test-Support Interfaces
 
-Giao diện sản phẩm là cách người dùng hoặc hệ thống tích hợp thực hiện nghiệp vụ. Giao diện hỗ trợ kiểm thử giúp chuẩn bị hoặc quan sát điều kiện để kiểm tra nghiệp vụ đó.
+Product interfaces are how users or integrated systems execute business workflows. Test-support interfaces help prepare or observe conditions to test that business logic.
 
-Ví dụ, người dùng tạo đơn hàng qua checkout UI hoặc order API là hành vi sản phẩm. Một test fixture API tạo đơn hàng ở trạng thái SHIPPED để kiểm tra trang lịch sử là hỗ trợ kiểm thử. Nếu mục tiêu kiểm tra là người dùng có thể đặt hàng, dùng fixture để tạo sẵn đơn hàng sẽ bỏ qua hành vi đang cần xác minh.
+For example, a user placing an order via the checkout UI or order API is product behavior. A test fixture API creating an order in `SHIPPED` state to verify the order-history page is test support. If the goal is verifying that a user can place an order, using a fixture to pre-create the order bypasses the behavior under verification.
 
-Cần ghi rõ giao diện nào được dùng để setup, giao diện nào thực hiện hành vi mục tiêu và giao diện nào chỉ quan sát kết quả. Điều này giúp tránh nhầm lẫn giữa bằng chứng về sản phẩm và bằng chứng về công cụ kiểm thử.
+Explicitly document which interfaces perform setup, which execute the target behavior, and which merely observe results. This prevents confusing evidence about the product with evidence about test tooling.
 
-### 1.3. Testability không đồng nghĩa với mở quyền truy cập
+### 1.3. Testability Does Not Mean Opening Access
 
-Một hệ thống dễ kiểm thử cần có cách tạo trạng thái và quan sát hành vi có kiểm soát. Điều đó không đòi hỏi endpoint bí mật, tài khoản dùng chung hoặc cơ chế bỏ qua xác thực.
+A testable system needs controlled ways to create state and observe behavior. That does not require secret endpoints, shared accounts, or authentication bypasses.
 
-Ví dụ, có thể tạo tài khoản thử nghiệm qua fixture API được giới hạn trong môi trường test, với quyền chỉ tạo dữ liệu thuộc namespace của lần chạy. Không cần một endpoint có thể tạo bất kỳ tài khoản quản trị nào mà không kiểm tra danh tính.
+For example, test accounts can be created via a fixture API restricted to test environments, scoped strictly to creating data in the current run's namespace. There is no need for an endpoint that creates arbitrary admin accounts without checking identity.
 
-Nguyên tắc thiết kế là làm cho các hành vi cần kiểm tra có thể điều khiển và quan sát được, đồng thời giữ nguyên các ranh giới bảo mật cần xác minh.
+The design principle is making target behaviors controllable and observable while preserving the security boundaries under verification.
 
-## 2. Xác định phạm vi của từng giao diện
+## 2. Defining the Scope of Each Interface
 
-Trước khi triển khai hoặc sử dụng một giao diện hỗ trợ kiểm thử, hãy xác định phạm vi theo môi trường, tài nguyên, hành động và thời gian.
+Before implementing or using a test-support interface, define scope across environment, resource, action, and time.
 
-### 2.1. Phạm vi môi trường
+### 2.1. Environment Scope
 
-Ghi rõ giao diện được phép hoạt động ở đâu:
+Specify where the interface is permitted to operate:
 
 - Local developer environment.
-- Môi trường CI dùng cho một job hoặc pipeline.
+- CI environment dedicated to a job or pipeline.
 - Integration test environment.
-- Staging hoặc sandbox được chỉ định.
-- Production, nếu có một chức năng quan sát chỉ đọc được phê duyệt riêng.
+- Designated staging or sandbox.
+- Production, only if a separate read-only observation capability is explicitly approved.
 
-Các chức năng thay đổi dữ liệu, reset, giả lập thời gian hoặc fault injection thường chỉ nên tồn tại trong môi trường cô lập. Không được dựa vào việc URL khó đoán hoặc giao diện không được công bố để bảo vệ endpoint test.
+Features that mutate data, reset state, simulate time, or inject faults should generally exist only in isolated environments. Never rely on hard-to-guess URLs or undocumented interfaces to protect test endpoints.
 
-Nếu một giao diện không được phép chạy trong production, cấu hình triển khai cần bảo đảm nó không được đăng ký hoặc không thể được kích hoạt ở môi trường đó. Khi phát hiện cấu hình môi trường không rõ hoặc không an toàn, hành vi mặc định phải là từ chối.
+If an interface is disallowed in production, deployment configuration must guarantee it is not registered or cannot be activated there. Whenever environment configuration is unclear or unsafe, the default behavior must be to deny.
 
-### 2.2. Phạm vi tài nguyên
+### 2.2. Resource Scope
 
-Mỗi thao tác cần giới hạn trên tài nguyên cụ thể:
+Each operation must be restricted to specific resources:
 
-- Một test run hoặc pipeline ID.
-- Một tenant hoặc workspace thử nghiệm.
-- Một user/account được cấp cho test.
-- Một nhóm bản ghi có định danh và nguồn tạo rõ ràng.
-- Một service, queue hoặc sandbox cụ thể.
-- Một feature flag trong phạm vi người dùng thử nghiệm.
+- A test run or pipeline ID.
+- A test tenant or workspace.
+- A dedicated test user/account.
+- A group of records with clear identifiers and creation provenance.
+- A specific service, queue, or sandbox.
+- A feature flag scoped to test users.
 
-Tránh thao tác kiểu “xóa tất cả dữ liệu” hoặc “reset toàn hệ thống” nếu mục tiêu chỉ cần dọn dữ liệu của một lần chạy. Dùng namespace riêng như testRunId để mọi bản ghi tạo ra đều có thể truy vết và thu hồi đúng phạm vi.
+Avoid "delete all data" or "reset entire system" operations when the goal is merely cleaning one run's data. Use a dedicated namespace such as `testRunId` so every created record can be traced and reclaimed within exact bounds.
 
-### 2.3. Phạm vi hành động
+### 2.3. Action Scope
 
-Phân loại rõ hành động được phép:
+Classify permitted actions clearly:
 
-| Mức hành động | Ví dụ | Cách kiểm soát |
+| Action Level | Examples | Control Mechanism |
 |---|---|---|
-| Đọc và quan sát | Xem trạng thái job, health, test event hoặc trace. | Chỉ cấp dữ liệu cần thiết; che thông tin nhạy cảm. |
-| Tạo dữ liệu thử nghiệm | Tạo fixture, tài khoản hoặc đơn hàng mẫu. | Giới hạn loại dữ liệu, tenant, số lượng và namespace. |
-| Sửa trạng thái thử nghiệm | Đặt đồng hồ giả lập, bật flag hoặc chuyển trạng thái mẫu. | Chỉ áp dụng cho tài nguyên do test sở hữu; ghi audit. |
-| Xóa hoặc reset | Dọn fixture hoặc reset sandbox. | Yêu cầu phạm vi chính xác, xác nhận điều kiện và hỗ trợ khôi phục khi cần. |
-| Tạo lỗi có kiểm soát | Mô phỏng timeout, lỗi phụ thuộc hoặc message trễ. | Chỉ cho phép ở môi trường cô lập, có giới hạn thời gian và điều kiện dừng. |
-| Tác động hạ tầng | Restart service, thay đổi routing hoặc cấu hình mạng. | Quyền riêng biệt, phê duyệt phù hợp và phạm vi thực thi rõ. |
+| Read and observe | View job status, health, test events, or traces. | Expose only needed fields; mask sensitive information. |
+| Create test data | Create fixtures, accounts, or sample orders. | Cap data types, tenants, counts, and namespaces. |
+| Modify test state | Set simulated clock, toggle flags, or transition sample state. | Apply only to test-owned resources; record audits. |
+| Delete or reset | Clean up fixtures or reset sandboxes. | Require exact scope, verify preconditions, and support recovery if needed. |
+| Controlled fault injection | Simulate timeouts, dependency errors, or delayed messages. | Permit only in isolated environments with time limits and stop conditions. |
+| Infrastructure impact | Restart services, alter routing, or change network settings. | Separate permissions, proper approvals, and explicit execution scope. |
 
-Không nên gom mọi hành động vào một quyền chung như test-admin. Quyền đọc log không cần đồng nghĩa với quyền xóa dữ liệu hoặc gây lỗi cho dịch vụ.
+Never bundle all actions into one catch-all role such as `test-admin`. Permission to read logs should not grant permission to delete data or inject faults into services.
 
-### 2.4. Phạm vi thời gian
+### 2.4. Time Scope
 
-Quyền hỗ trợ kiểm thử nên có thời hạn:
+Test-support permissions should be time-bounded:
 
-- Credential dùng cho một job hoặc một phiên.
-- Token có thời hạn ngắn và có thể thu hồi.
-- Fixture có TTL hoặc được dọn khi kết thúc run.
-- Fault injection tự tắt sau khoảng thời gian định trước.
-- Feature flag thử nghiệm có người sở hữu và ngày hết hạn.
+- Credentials scoped to a single job or session.
+- Short-lived, revocable tokens.
+- Fixtures with TTLs or cleaned up at run completion.
+- Fault injection that disables itself automatically after a preset duration.
+- Experimental feature flags with explicit owners and expiration dates.
 
-Quyền tồn tại vô thời hạn dễ bị quên, tái sử dụng sai mục đích hoặc trở thành đường truy cập không còn được giám sát.
+Indefinite permissions are easily forgotten, misused, or left as unmonitored access paths.
 
-## 3. Thiết kế quyền truy cập theo nguyên tắc tối thiểu
+## 3. Designing Access Control on Least-Privilege Principles
 
-### 3.1. Xác thực người hoặc hệ thống gọi
+### 3.1. Authenticating Callers
 
-Mọi giao diện có khả năng đọc dữ liệu nội bộ hoặc thay đổi trạng thái cần xác định danh tính caller. Tùy môi trường, có thể dùng:
+Any interface capable of reading internal data or altering state must identify the caller. Depending on the environment, use:
 
-- Danh tính service account riêng cho CI.
-- Token ngắn hạn được cấp cho từng pipeline.
-- SSO hoặc cơ chế xác thực của môi trường staging.
-- Chứng thư hoặc workload identity cho service-to-service.
-- Tài khoản thử nghiệm riêng cho từng vai trò người dùng.
+- Dedicated service account identities for CI.
+- Short-lived tokens issued per pipeline run.
+- SSO or authentication mechanisms of the staging environment.
+- Certificates or workload identities for service-to-service calls.
+- Dedicated test accounts per user role.
 
-Không dùng một credential chia sẻ cho cả nhóm nếu không thể truy vết ai hoặc job nào đã thực hiện hành động. Không nhúng secret dài hạn vào mã nguồn, file cấu hình công khai hoặc log pipeline.
+Never share a single group credential if you cannot trace which person or job executed an action. Never embed long-lived secrets in source code, public config files, or pipeline logs.
 
-### 3.2. Phân quyền theo vai trò và hành động
+### 3.2. Role- and Action-Based Authorization
 
-Sau khi xác thực, hệ thống cần kiểm tra caller có được phép thực hiện hành động cụ thể trên tài nguyên cụ thể hay không.
+After authentication, verify the caller is authorized to execute the specific action on the specific resource.
 
-Ví dụ ma trận quyền:
+Example permission matrix:
 
-| Vai trò | Đọc diagnostics | Tạo fixture | Dọn fixture của mình | Đặt clock | Fault injection |
+| Role | Read diagnostics | Create fixtures | Clean own fixtures | Set clock | Fault injection |
 |---|---:|---:|---:|---:|---:|
-| Developer trong local | Có | Có | Có | Có | Có, trong local |
-| CI test runner | Có, trong job | Có, trong namespace job | Có, trong namespace job | Có, trong job | Có, nếu suite được phép |
-| QA trên staging | Có, trong phạm vi được cấp | Có | Có, trong tenant test | Theo quyền riêng | Theo phê duyệt |
-| Service vận hành | Theo nhiệm vụ | Không mặc định | Không mặc định | Không mặc định | Chỉ theo quy trình vận hành |
-| Người dùng sản phẩm | Không | Không | Không | Không | Không |
+| Local developer | Yes | Yes | Yes | Yes | Yes, locally |
+| CI test runner | Yes, within job | Yes, within job namespace | Yes, within job namespace | Yes, within job | Yes, if suite authorized |
+| QA on staging | Yes, within granted scope | Yes | Yes, within test tenant | By separate permission | By approval |
+| Operations service | Per duty | Not by default | Not by default | Not by default | Only per operational runbook |
+| Production user | No | No | No | No | No |
 
-Ma trận chỉ là ví dụ. Dự án cần xác định vai trò thực tế và quyền tương ứng. Quyền phải được kiểm tra ở server hoặc lớp kiểm soát đáng tin cậy, không chỉ bằng cách ẩn nút trên UI.
+This matrix is illustrative. Projects must define real roles and matching permissions. Permissions must be enforced server-side or at a trusted control layer, not merely by hiding UI buttons.
 
-### 3.3. Kết hợp quyền với phạm vi tài nguyên
+### 3.3. Binding Permissions to Resource Scope
 
-Chỉ kiểm tra vai trò là chưa đủ. Một CI runner có thể được phép tạo fixture nhưng chỉ trong namespace của pipeline hiện tại. QA có thể được phép đọc diagnostics của tenant staging được giao nhưng không được đọc dữ liệu của tenant khác.
+Role checks alone are insufficient. A CI runner may create fixtures, yet only inside the current pipeline's namespace. QA may read diagnostics for an assigned staging tenant, yet must not read another tenant's data.
 
-Mỗi request nên được ràng buộc với:
+Every request should be bound to:
 
-- Caller đã xác thực.
-- Vai trò hoặc scope được cấp.
-- Môi trường đích.
-- Tenant, project hoặc test run.
-- Loại tài nguyên và hành động.
-- Thời hạn hoặc trạng thái của phiên cấp quyền.
+- Authenticated caller.
+- Granted role or scope.
+- Target environment.
+- Tenant, project, or test run.
+- Resource type and action.
+- Expiration or active status of the authorization grant.
 
-Server phải xác minh các ràng buộc này mỗi lần gọi. Không tin các trường tenantId, userId hoặc environment do client tự gửi nếu chưa đối chiếu với danh tính và quyền đã xác thực.
+The server must verify these bindings on every call. Never trust client-supplied `tenantId`, `userId`, or `environment` fields without validating them against authenticated identity and grants.
 
-### 3.4. Mặc định từ chối
+### 3.4. Default Deny
 
-Nếu thiếu danh tính, quyền, môi trường hoặc phạm vi tài nguyên, giao diện phải từ chối yêu cầu. Không nên có chế độ “mặc định cho phép” khi cấu hình test bị thiếu.
+If identity, permissions, environment, or resource scope are missing, the interface must reject the request. Never allow a "default allow" fallback when test configuration is absent.
 
-Một số trường hợp cần từ chối rõ ràng:
+Cases requiring explicit rejection:
 
-- Không xác định được môi trường hiện tại.
-- Token hết hạn hoặc không có scope cần thiết.
-- testRunId không thuộc caller.
-- Tài nguyên nằm ngoài tenant được cấp.
-- Fault injection được gọi trên môi trường không cho phép.
-- Yêu cầu reset không có phạm vi cụ thể.
-- Feature flag không thuộc quyền quản lý của caller.
+- Current environment cannot be determined.
+- Token expired or lacks the required scope.
+- `testRunId` does not belong to the caller.
+- Resource lies outside the granted tenant.
+- Fault injection invoked in a disallowed environment.
+- Reset request lacks an explicit scope.
+- Feature flag falls outside the caller's management grant.
 
-Thông báo lỗi nên đủ để người kiểm thử hiểu lý do nhưng không tiết lộ secret, cấu trúc nội bộ hoặc dữ liệu của tài khoản khác.
+Error messages should help testers understand the reason without leaking secrets, internal topology, or another account's data.
 
-## 4. Thiết kế các giao diện hỗ trợ thường gặp
+## 4. Designing Common Support Interfaces
 
-### 4.1. Fixture API và dữ liệu mẫu
+### 4.1. Fixture APIs and Sample Data
 
-Fixture API giúp tạo dữ liệu có cấu trúc và trạng thái xác định. Thiết kế nên:
+Fixture APIs create structured data with deterministic state. Designs should:
 
-- Chỉ chấp nhận loại fixture được định nghĩa.
-- Giới hạn số lượng và kích thước dữ liệu.
-- Gắn mọi bản ghi với testRunId hoặc namespace.
-- Trả về ID để test có thể truy vết.
-- Không cho phép chỉ định tùy ý tenant hoặc chủ sở hữu ngoài scope.
-- Dùng dữ liệu giả, không sao chép dữ liệu cá nhân thật.
-- Có cơ chế cleanup tương ứng.
+- Accept only defined fixture types.
+- Limit record counts and payload sizes.
+- Tag every record with `testRunId` or namespace.
+- Return IDs so tests can trace them.
+- Disallow specifying arbitrary tenants or owners outside scope.
+- Use synthetic data rather than copying real personal data.
+- Pair with corresponding cleanup mechanisms.
 
-Ví dụ hợp đồng minh họa:
+Illustrative contract example:
 
 ~~~http
 POST /test-support/v1/fixtures/orders
@@ -189,379 +189,379 @@ Content-Type: application/json
 }
 ~~~
 
-Server xác minh token, môi trường, scope và testRunId; sau đó tạo một fixture thuộc namespace được phép và trả về định danh. Client không được tùy ý yêu cầu tạo đơn của người dùng thật hoặc truy cập tenant ngoài phạm vi.
+The server validates token, environment, scope, and `testRunId`; then creates a fixture inside the allowed namespace and returns identifiers. Clients must never arbitrarily request creating orders for real users or accessing out-of-scope tenants.
 
-### 4.2. Cleanup và reset dữ liệu
+### 4.2. Cleanup and Data Reset
 
-Cleanup cần an toàn hơn thao tác tạo dữ liệu vì một lỗi phạm vi có thể xóa tài nguyên ngoài ý muốn.
+Cleanup requires stricter safeguards than creation because a scope bug can delete unintended resources.
 
-Thiết kế tốt nên:
+Sound designs should:
 
-- Xóa theo namespace hoặc danh sách ID đã được tạo bởi run.
-- Kiểm tra quyền sở hữu trước khi xóa.
-- Hỗ trợ chế độ preview/dry-run nếu thao tác có phạm vi lớn.
-- Giới hạn số lượng bản ghi trong một lần gọi.
-- Ghi audit về caller, phạm vi và kết quả.
-- Có TTL để dọn tự động dữ liệu thử nghiệm bị bỏ quên.
-- Từ chối thao tác không có testRunId hoặc scope cụ thể.
+- Delete by namespace or explicit list of IDs created by the run.
+- Verify ownership before deleting.
+- Support preview/dry-run modes for broad-scope operations.
+- Cap record counts deleted per call.
+- Log audits of caller, scope, and outcome.
+- Enforce TTLs to automatically reclaim abandoned test data.
+- Reject operations lacking `testRunId` or explicit scope.
 
-Tránh cung cấp endpoint reset database dùng chung cho mọi người. Nếu cần reset môi trường, thực hiện qua quy trình vận hành riêng, có quyền và xác nhận phù hợp.
+Avoid exposing a shared database-reset endpoint to everyone. If an environment reset is needed, execute it through a dedicated operational process with proper authorization and confirmation.
 
-### 4.3. Đồng hồ giả lập và điều khiển thời gian
+### 4.3. Simulated Clocks and Time Control
 
-Clock abstraction giúp kiểm tra thời hạn, lịch chạy, ngày nhuận và trạng thái phụ thuộc thời gian mà không phải chờ thực tế.
+Clock abstractions allow testing expirations, schedules, leap days, and time-dependent states without waiting in real time.
 
-Nên giới hạn clock giả lập ở process, tenant hoặc test run cụ thể. Test không được thay đổi đồng hồ hệ thống của máy chủ dùng chung. Cần xác định:
+Scope simulated clocks to a specific process, tenant, or test run. Tests must never alter the system clock of a shared host. Define:
 
-- Ai có quyền đặt hoặc tiến thời gian.
-- Phạm vi service nào sử dụng clock đó.
-- Các job hoặc cache có được đồng bộ theo clock không.
-- Cách khôi phục về thời gian thật.
-- Hành vi khi phiên test kết thúc hoặc token hết hạn.
+- Who has permission to set or advance time.
+- Which services consume that clock.
+- Whether background jobs or caches synchronize with the clock.
+- How real time is restored.
+- Behavior when a test session ends or a token expires.
 
-Nếu clock giả lập được chia sẻ giữa nhiều test, một test có thể làm thay đổi kết quả của test khác. Cần cô lập trạng thái thời gian theo run hoặc thực thi tuần tự khi không thể cô lập.
+If a simulated clock is shared across tests, one test can alter another test's results. Isolate temporal state per run or execute sequentially when isolation is impossible.
 
-### 4.4. Fault injection và mô phỏng phụ thuộc
+### 4.4. Fault Injection and Dependency Simulation
 
-Fault injection có thể tạo timeout, lỗi mạng, phản hồi 5xx, message trễ, message lặp hoặc service không sẵn sàng. Đây là công cụ hữu ích để kiểm tra retry, timeout, circuit breaker và khả năng phục hồi.
+Fault injection can produce timeouts, network errors, 5xx responses, delayed messages, duplicate messages, or unavailable services. This helps verify retries, timeouts, circuit breakers, and resilience.
 
-Các điều kiện cần có:
+Required safeguards:
 
-- Chỉ bật trong môi trường và service được cho phép.
-- Xác định đối tượng, loại lỗi và thời gian áp dụng.
-- Giới hạn tỷ lệ hoặc số request bị ảnh hưởng.
-- Có thời hạn tự tắt và nút dừng khẩn cấp.
-- Không tác động đến traffic ngoài test run.
-- Ghi audit và hiển thị trạng thái đang bật.
-- Xác minh hệ thống trở về bình thường sau khi kết thúc.
+- Enabled only in authorized environments and services.
+- Specifies target, fault type, and active duration.
+- Caps affected request percentage or count.
+- Enforces auto-expiration and an emergency kill switch.
+- Never affects traffic outside the test run.
+- Records audits and surfaces active fault status.
+- Confirms the system returns to normal once concluded.
 
-Không dùng một cờ lỗi toàn cục trên staging dùng chung nếu có thể ảnh hưởng các nhóm khác. Ưu tiên fault injection theo request header được ký, tenant hoặc namespace riêng, với kiểm tra phía server.
+Never toggle a global error flag on shared staging if it can impact other teams. Prefer fault injection scoped by signed request headers, dedicated tenants, or isolated namespaces, validated server-side.
 
-### 4.5. Diagnostics, event và log hỗ trợ test
+### 4.5. Test-Support Diagnostics, Events, and Logs
 
-Giao diện quan sát có thể cung cấp health, trạng thái job, event đã phát, trace ID và kết quả xử lý. Chỉ cung cấp trường cần thiết cho việc xác minh.
+Observation interfaces can expose health, job status, emitted events, trace IDs, and processing results. Expose only fields needed for verification.
 
-Cần chú ý:
+Pay attention to:
 
-- Ẩn token, khóa, mật khẩu và dữ liệu cá nhân.
-- Giới hạn quyền xem theo tenant, service hoặc test run.
-- Không để endpoint diagnostics công khai thông tin cấu hình nhạy cảm.
-- Không cho phép ghi log tùy ý vào hệ thống dùng chung.
-- Giữ thời hạn lưu trữ phù hợp.
-- Ghi lại ai đã truy cập dữ liệu diagnostics nhạy cảm.
+- Masking tokens, keys, passwords, and personal data.
+- Restricting view permissions by tenant, service, or test run.
+- Preventing diagnostics endpoints from publicly exposing sensitive configuration.
+- Disallowing arbitrary log writes into shared systems.
+- Maintaining appropriate retention limits.
+- Auditing who accessed sensitive diagnostic data.
 
-Một endpoint health công khai có thể chỉ trả trạng thái tổng quát. Chi tiết về dependency, queue, cấu hình hoặc phiên bản nội bộ cần quyền phù hợp.
+A public health endpoint may return only overall status. Details about dependencies, queues, configurations, or internal versions require appropriate authorization.
 
-### 4.6. UI selector và thuộc tính phục vụ automation
+### 4.6. UI Selectors and Automation Attributes
 
-UI automation cần cách nhận diện thành phần ổn định. Có thể dùng role, accessible name hoặc thuộc tính test ID được quản lý. Các selector này giúp test tránh phụ thuộc vào vị trí pixel hoặc cấu trúc CSS dễ thay đổi.
+UI automation requires stable element identifiers. Use roles, accessible names, or managed test IDs. These selectors decouple tests from pixel coordinates or brittle CSS structures.
 
-Ví dụ:
+Example:
 
 ~~~html
 <button data-testid="checkout-submit">
-  Đặt hàng
+  Place Order
 </button>
 ~~~
 
-Test ID chỉ hỗ trợ định vị thành phần; nó không phải cơ chế phân quyền hoặc bảo vệ dữ liệu. Không đưa thông tin nhạy cảm, token hay ID nội bộ bí mật vào thuộc tính hiển thị trên DOM. Với giao diện có dữ liệu theo vai trò, vẫn cần kiểm tra quyền ở backend.
+Test IDs only assist element targeting; they are not an authorization or data-protection mechanism. Never place secrets, tokens, or sensitive internal IDs into DOM attributes. For role-restricted UIs, permissions must still be enforced on the backend.
 
-## 5. Ngăn giao diện hỗ trợ kiểm thử trở thành đường tắt bảo mật
+## 5. Preventing Test-Support Interfaces from Becoming Security Shortcuts
 
-### 5.1. Không tạo bypass xác thực hoặc phân quyền
+### 5.1. Do Not Build Authentication or Authorization Bypasses
 
-Tránh các cơ chế như:
+Avoid mechanisms such as:
 
-- Header bí mật để đăng nhập thành admin.
-- Query parameter cho phép bỏ qua kiểm tra quyền.
-- Tài khoản quản trị dùng chung, không có audit.
-- Endpoint test cho phép đọc mọi bản ghi.
-- Hook có thể thay đổi trạng thái của tài nguyên bất kỳ.
-- Cờ cấu hình có thể bật từ request của người dùng thông thường.
+- Secret headers to log in as admin.
+- Query parameters that skip permission checks.
+- Shared, unaudited admin accounts.
+- Test endpoints that read every record.
+- Hooks able to mutate arbitrary resources.
+- Configuration flags toggleable by ordinary user requests.
 
-Nếu cần tạo trạng thái người dùng đã đăng nhập, hãy dùng danh tính thử nghiệm và quy trình cấp token có kiểm soát. Nếu cần kiểm tra quyền, test phải đi qua chính cơ chế xác thực và phân quyền đang được xác minh.
+To create an authenticated user state, use test identities and controlled token issuance. To test permissions, tests must pass through the exact authentication and authorization mechanisms under verification.
 
-### 5.2. Cô lập theo môi trường và build
+### 5.2. Isolating by Environment and Build
 
-Cách an toàn nhất cho chức năng thay đổi trạng thái là chỉ đóng gói hoặc đăng ký trong build dành cho test, hoặc chỉ triển khai vào môi trường được phê duyệt. Nếu dùng cùng artifact cho nhiều môi trường, phải có kiểm soát server-side đáng tin cậy để chức năng không thể kích hoạt trong production.
+The safest approach for state-mutating test capabilities is packaging or registering them only in test builds, or deploying them solely to approved environments. If sharing the same artifact across environments, enforce reliable server-side controls so capabilities cannot activate in production.
 
-Không chỉ ẩn route ở frontend. Người dùng có thể gọi trực tiếp API. Không chỉ kiểm tra biến môi trường ở client. Quyết định cho phép phải được thực thi ở backend hoặc hạ tầng có quyền kiểm soát.
+Do not merely hide routes in the frontend. Callers can invoke APIs directly. Do not check environment flags solely on the client. Authorization decisions must execute on the backend or controlling infrastructure.
 
-### 5.3. Giới hạn mạng và nguồn gọi
+### 5.3. Network and Source Restrictions
 
-Có thể bổ sung network policy, private endpoint hoặc allowlist cho CI runner và mạng thử nghiệm. Đây là lớp bảo vệ bổ sung, không thay thế xác thực và phân quyền ở ứng dụng.
+Add network policies, private endpoints, or allowlists for CI runners and test networks. These act as defense-in-depth, not replacements for application authentication and authorization.
 
-Không dựa duy nhất vào IP allowlist vì địa chỉ nguồn có thể thay đổi, bị chia sẻ hoặc không xác định chính xác danh tính caller.
+Do not rely exclusively on IP allowlists since source addresses can change, be shared, or fail to identify the caller precisely.
 
-### 5.4. Tách quyền đọc, tạo, sửa, xóa và gây lỗi
+### 5.4. Separating Read, Create, Modify, Delete, and Fault Permissions
 
-Các quyền này có mức tác động khác nhau. Người cần xem trạng thái job không nên tự động có quyền reset dữ liệu. Người tạo fixture không nhất thiết được phép thay đổi clock hoặc mô phỏng lỗi toàn service.
+These actions carry vastly different blast radii. Someone checking job status should not automatically hold data-reset privileges. Someone creating fixtures should not necessarily alter clocks or inject service-wide faults.
 
-Dùng scope riêng và kiểm tra quyền tại từng thao tác. Khi một chức năng có nhiều tác dụng phụ, hãy chia thành các thao tác nhỏ có hợp đồng rõ để giới hạn quyền và dễ audit.
+Use granular scopes and enforce permissions per operation. When a feature has multiple side effects, split it into smaller operations with clear contracts to limit privileges and simplify auditing.
 
-### 5.5. Không để test support ảnh hưởng dữ liệu thật
+### 5.5. Preventing Test Support from Affecting Real Data
 
-Dữ liệu fixture phải được đánh dấu và cô lập. Cleanup chỉ được phép xóa dữ liệu có bằng chứng thuộc test run. Không sử dụng bản sao production chưa được xử lý dữ liệu nhạy cảm.
+Fixture data must be tagged and isolated. Cleanup may delete only data proven to belong to the test run. Never use unsanitized copies of production data containing sensitive information.
 
-Với các tích hợp bên ngoài, dùng sandbox hoặc tài khoản thử nghiệm. Nếu cần xác minh một hành vi trên production, ưu tiên thao tác chỉ đọc và quy trình được phê duyệt; không bật fault injection hoặc reset qua giao diện test.
+For external integrations, use sandboxes or test accounts. If production verification is ever needed, favor read-only checks and approved procedures; never enable fault injection or resets via test interfaces.
 
-## 6. Kiểm tra phạm vi và quyền của chính giao diện hỗ trợ
+## 6. Testing the Scope and Permissions of Support Interfaces Themselves
 
-Không chỉ kiểm tra tính năng sản phẩm. Giao diện hỗ trợ kiểm thử cũng cần có test cho các trường hợp hợp lệ, sai quyền và vượt phạm vi.
+Do not test only product features. Test-support interfaces also need tests for valid, unauthorized, and out-of-scope cases.
 
-### 6.1. Kiểm tra xác thực
+### 6.1. Testing Authentication
 
-- Không có token hoặc danh tính: yêu cầu bị từ chối.
-- Token sai chữ ký hoặc hết hạn: yêu cầu bị từ chối.
-- Token có issuer hoặc audience không đúng: yêu cầu bị từ chối.
-- Credential đã thu hồi: không còn sử dụng được.
-- Service account của job khác: không truy cập được namespace hiện tại.
+- Missing token or identity: request rejected.
+- Invalid signature or expired token: request rejected.
+- Wrong issuer or audience in token: request rejected.
+- Revoked credentials: no longer usable.
+- Another job's service account: cannot access current namespace.
 
-### 6.2. Kiểm tra phân quyền và phạm vi tài nguyên
+### 6.2. Testing Authorization and Resource Scope
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Expected Outcome to Verify |
 |---|---|
-| Caller có quyền đọc nhưng gọi tạo fixture | Bị từ chối. |
-| Caller có quyền tạo fixture nhưng chọn tenant ngoài scope | Bị từ chối. |
-| CI runner của run A xóa dữ liệu run B | Bị từ chối; dữ liệu run B không đổi. |
-| QA có quyền diagnostics nhưng gọi reset | Bị từ chối. |
-| Người dùng sản phẩm gọi endpoint test-support | Bị từ chối. |
-| Caller dùng testRunId không thuộc mình | Bị từ chối. |
-| Token hết hạn trong phiên | Thao tác tiếp theo bị từ chối. |
-| Caller có quyền đúng nhưng môi trường không được phép | Bị từ chối. |
+| Caller has read permission yet calls fixture creation | Rejected. |
+| Caller has fixture creation permission yet picks out-of-scope tenant | Rejected. |
+| CI runner from run A deletes data from run B | Rejected; run B's data unchanged. |
+| QA with diagnostics permission calls reset | Rejected. |
+| Production user calls test-support endpoint | Rejected. |
+| Caller supplies `testRunId` belonging to someone else | Rejected. |
+| Token expires mid-session | Subsequent operations rejected. |
+| Caller has valid role yet environment is disallowed | Rejected. |
 
-Khi bị từ chối, cần xác minh không có tác dụng phụ một phần. Ví dụ, request xóa bị từ chối không được xóa một số bản ghi trước khi kiểm tra xong quyền.
+When rejected, verify zero partial side effects occur. For instance, a rejected delete request must not remove some records before completing authorization checks.
 
-### 6.3. Kiểm tra giới hạn đầu vào và chống lạm dụng
+### 6.3. Testing Input Limits and Abuse Prevention
 
-Giao diện hỗ trợ cũng cần giới hạn:
+Support interfaces also need limits:
 
-- Số lượng fixture trong một request.
-- Kích thước payload và file.
-- Tần suất gọi và số tác vụ đồng thời.
-- Thời lượng fault injection.
-- Số bản ghi được reset.
-- Độ dài tên, ID và nhãn do caller cung cấp.
-- Các giá trị enum được hỗ trợ.
+- Fixture count per request.
+- Payload and file size.
+- Call rate and concurrent task caps.
+- Fault-injection duration.
+- Maximum records reset.
+- Length of caller-supplied names, IDs, and labels.
+- Allowed enum values.
 
-Kiểm tra dữ liệu ở server và từ chối giá trị không được định nghĩa. Không cho phép caller truyền lệnh, tên bảng, câu truy vấn hoặc đường dẫn tùy ý để thực hiện thao tác quản trị.
+Validate inputs server-side and reject undefined values. Never let callers pass arbitrary commands, table names, queries, or file paths to run administrative actions.
 
-### 6.4. Kiểm tra audit và khả năng truy vết
+### 6.4. Testing Auditing and Traceability
 
-Với thao tác nhạy cảm, xác minh audit log ghi đủ:
+For sensitive operations, verify audit logs capture:
 
-- Danh tính caller hoặc service account.
-- Hành động và tài nguyên.
-- Môi trường, tenant và testRunId.
-- Thời điểm và kết quả.
-- Lý do hoặc mã tham chiếu nếu quy trình yêu cầu.
+- Caller identity or service account.
+- Action and target resource.
+- Environment, tenant, and `testRunId`.
+- Timestamp and outcome.
+- Reason or reference ID if required by process.
 
-Không ghi credential, token hoặc payload nhạy cảm đầy đủ. Audit log cần có quyền truy cập và thời hạn lưu giữ phù hợp; người gọi test-support không nên có quyền sửa hoặc xóa dấu vết do chính họ tạo.
+Never log credentials, tokens, or full sensitive payloads. Audit logs need proper access controls and retention; test-support callers must not be able to edit or delete their own audit trails.
 
-## 7. Thiết kế hợp đồng và vòng đời cho test-support API
+## 7. Designing Contracts and Lifecycles for Test-Support APIs
 
-Một giao diện hỗ trợ tốt cần có hợp đồng ổn định, tài liệu và cơ chế ngừng sử dụng.
+A solid support interface needs a stable contract, documentation, and a deprecation plan.
 
-### 7.1. Hợp đồng rõ ràng
+### 7.1. Clear Contracts
 
-Với mỗi thao tác, mô tả:
+For each operation, document:
 
-- Mục đích và trường hợp sử dụng.
-- Method, path hoặc lệnh.
-- Scope và vai trò cần có.
-- Môi trường được phép.
-- Input, output và giới hạn.
-- Tác dụng phụ.
-- Mã lỗi và hành vi khi từ chối.
-- Cách dọn dẹp hoặc khôi phục.
-- Phiên bản hợp đồng và chính sách tương thích.
+- Purpose and use cases.
+- Method, path, or command.
+- Required scopes and roles.
+- Permitted environments.
+- Inputs, outputs, and limits.
+- Side effects.
+- Error codes and rejection behavior.
+- Cleanup or restoration steps.
+- Contract version and compatibility policy.
 
-Không tạo endpoint chỉ với tên chung như reset hoặc debug mà không mô tả chính xác phạm vi tác động.
+Avoid vague endpoints named merely `reset` or `debug` without specifying exact impact boundaries.
 
-### 7.2. Idempotency và khả năng chạy lại
+### 7.2. Idempotency and Retryability
 
-Test có thể được chạy lại sau timeout hoặc lỗi CI. Các thao tác tạo fixture nên hỗ trợ định danh theo run hoặc idempotency key để tránh tạo dữ liệu trùng khi request được gửi lại.
+Tests may retry after timeouts or CI failures. Fixture creation should support run identifiers or idempotency keys to avoid duplicate records when requests retry.
 
-Cleanup cần an toàn khi gọi nhiều lần: lần gọi tiếp theo không được xóa tài nguyên ngoài scope hoặc gây lỗi khó hiểu chỉ vì fixture đã được dọn.
+Cleanup must be safe across repeated calls: subsequent calls must never delete out-of-scope resources or throw confusing errors simply because fixtures are already gone.
 
-### 7.3. TTL và thu hồi
+### 7.3. TTLs and Revocation
 
-Fixture, token, feature flag và fault injection nên có vòng đời hữu hạn. Cần quy định:
+Fixtures, tokens, feature flags, and fault injections should have finite lifecycles. Define:
 
-- Thời điểm hết hạn.
-- Cách gia hạn nếu được phép.
-- Ai có thể thu hồi.
-- Điều gì xảy ra khi run bị hủy.
-- Cách dọn dữ liệu khi worker hoặc pipeline dừng bất thường.
-- Cảnh báo khi tài nguyên thử nghiệm tồn tại quá lâu.
+- Expiration time.
+- Renewal rules if allowed.
+- Who can revoke.
+- What happens when a run is canceled.
+- How data is cleaned up if a worker or pipeline crashes.
+- Alerts when test resources linger too long.
 
-TTL không thay thế cleanup có chủ đích, nhưng giúp hạn chế dữ liệu và quyền bị bỏ quên.
+TTLs do not replace intentional cleanup, yet they curb forgotten data and lingering grants.
 
-### 7.4. Phiên bản hóa và ngừng hỗ trợ
+### 7.4. Versioning and Deprecation
 
-Khi thay đổi hợp đồng test-support, cần thông báo cho các bộ test phụ thuộc, cung cấp thời gian chuyển đổi phù hợp và xóa endpoint cũ sau khi xác nhận không còn caller hợp lệ.
+When changing test-support contracts, notify dependent test suites, provide a migration window, and remove old endpoints after confirming no valid callers remain.
 
-Giao diện test-support thường không phải API sản phẩm công khai, nhưng vẫn cần quản lý thay đổi để tránh làm hỏng pipeline hoặc khiến nhóm tạo ra cách sử dụng không an toàn.
+Test-support interfaces are usually not public product APIs, yet still require change management to avoid breaking pipelines or encouraging unsafe workarounds.
 
-## 8. Quy trình thiết kế và phê duyệt một giao diện hỗ trợ kiểm thử
+## 8. Process for Designing and Approving a Test-Support Interface
 
-Có thể dùng quy trình sau khi đề xuất một endpoint, hook hoặc công cụ mới.
+Use this workflow when proposing a new endpoint, hook, or tool.
 
-### Bước 1: Nêu mục tiêu kiểm thử
+### Step 1: State the Testing Goal
 
-Xác định vấn đề hiện tại: setup quá chậm, không tạo được trạng thái hiếm, khó quan sát tác vụ bất đồng bộ hay không thể tái lập lỗi.
+Identify the current bottleneck: slow setup, unreachable rare states, unobservable async tasks, or irreproducible bugs.
 
-### Bước 2: Chọn giao diện tối thiểu cần thiết
+### Step 2: Select the Minimal Needed Interface
 
-Xác định thao tác nào cần cung cấp và liệu có thể dùng API sản phẩm, fixture có sẵn hoặc công cụ môi trường hiện tại hay không. Mỗi giao diện mới cần có lý do duy trì.
+Determine which operations are necessary and whether existing product APIs, fixtures, or environment tools suffice. Every new interface carries maintenance cost.
 
-### Bước 3: Xác định môi trường, tài nguyên và hành động
+### Step 3: Define Environment, Resource, and Action Scopes
 
-Ghi rõ môi trường cho phép, namespace, tenant, tài nguyên, giới hạn số lượng, thời gian và tác dụng phụ.
+Specify allowed environments, namespaces, tenants, resources, quantity caps, durations, and side effects.
 
-### Bước 4: Thiết kế danh tính và quyền
+### Step 4: Design Identity and Permissions
 
-Chọn caller, scope và quyền tối thiểu. Tách quyền đọc, tạo, sửa, xóa, điều khiển thời gian và fault injection.
+Pick callers, scopes, and least-privilege grants. Separate read, create, update, delete, time-control, and fault-injection permissions.
 
-### Bước 5: Thiết kế guardrail và hành vi từ chối
+### Step 5: Design Guardrails and Denial Behavior
 
-Quy định mặc định từ chối, kiểm tra server-side, allowlist môi trường, TTL, audit, rate limit và điều kiện dừng. Xác định hành vi nếu cấu hình bị thiếu hoặc không nhất quán.
+Enforce default deny, server-side checks, environment allowlists, TTLs, audits, rate limits, and kill switches. Define behavior when config is missing or inconsistent.
 
-### Bước 6: Viết kiểm thử cho chính giao diện hỗ trợ
+### Step 6: Write Tests for the Support Interface Itself
 
-Kiểm tra caller hợp lệ, caller sai quyền, tài nguyên ngoài scope, token hết hạn, môi trường không cho phép, payload quá giới hạn và thao tác lặp. Xác minh không có tác dụng phụ khi request bị từ chối.
+Test valid callers, unauthorized callers, out-of-scope resources, expired tokens, disallowed environments, oversized payloads, and retries. Verify zero side effects upon rejection.
 
-### Bước 7: Triển khai, quan sát và rà soát
+### Step 7: Deploy, Monitor, and Review
 
-Ghi nhận ai sử dụng, thao tác nào được gọi, lỗi quyền và tài nguyên còn tồn tại. Rà soát định kỳ quyền, endpoint và dữ liệu thử nghiệm; thu hồi những giao diện không còn cần thiết.
+Track who calls it, which operations run, permission errors, and lingering resources. Periodically review permissions, endpoints, and test data; retire unneeded interfaces.
 
-## 9. Ví dụ: test-support cho luồng đặt hàng
+## 9. Example: Test-Support for an Order Placement Flow
 
-Giả sử nhóm cần kiểm tra trang lịch sử đơn hàng, callback thanh toán trễ và khả năng xử lý lỗi của order service. Nếu phải tạo toàn bộ trạng thái qua UI, test sẽ chậm và khó tạo các tình huống hiếm.
+Suppose the team needs to verify order history pages, delayed payment callbacks, and error handling in the order service. Creating all states via the UI would make tests slow and miss rare edge cases.
 
-Có thể thiết kế một bộ hỗ trợ trong môi trường integration riêng:
+A support suite can be designed in an isolated integration environment:
 
-| Giao diện | Mục đích | Phạm vi và quyền |
+| Interface | Purpose | Scope and Permissions |
 |---|---|---|
-| Fixture API tạo đơn | Tạo đơn PENDING, PAID hoặc SHIPPED cho test. | Chỉ tenant test và testRunId của caller; giới hạn số lượng. |
-| Diagnostics API | Đọc trạng thái xử lý và trace ID của đơn fixture. | Chỉ đọc đơn thuộc namespace được cấp; che dữ liệu nhạy cảm. |
-| Clock control | Đưa đồng hồ của test run đến thời điểm callback hết hạn. | Chỉ áp dụng cho service instance hoặc namespace cô lập. |
-| Fault control | Mô phỏng callback trễ hoặc timeout phụ thuộc. | Chỉ sandbox riêng; TTL ngắn và tự tắt. |
-| Cleanup API | Xóa fixture sau khi test hoàn tất. | Chỉ xóa tài nguyên có testRunId khớp caller. |
-| UI test selector | Tìm dòng đơn hàng và trạng thái trên trang lịch sử. | Không cấp quyền dữ liệu; chỉ là định danh giao diện ổn định. |
+| Order fixture API | Create PENDING, PAID, or SHIPPED orders for tests. | Test tenant and caller's `testRunId` only; capped count. |
+| Diagnostics API | Read processing state and trace ID of fixture orders. | Read only orders in granted namespace; mask sensitive data. |
+| Clock control | Advance the test run's clock to callback expiration. | Applies only to isolated service instance or namespace. |
+| Fault control | Simulate delayed callbacks or dependency timeouts. | Dedicated sandbox only; short TTL and auto-off. |
+| Cleanup API | Delete fixtures after test completion. | Deletes only resources matching caller's `testRunId`. |
+| UI test selector | Locate order rows and statuses on the history page. | Grants no data permissions; stable UI identifier only. |
 
-### 9.1. Luồng kiểm thử
+### 9.1. Test Flow
 
-1. CI runner nhận token ngắn hạn với scope tạo, đọc và dọn fixture trong một test run.
-2. Fixture API tạo một đơn PENDING thuộc tenant thử nghiệm và trả về order ID.
-3. Test mở UI bằng tài khoản có quyền xem đơn và xác minh dòng đơn xuất hiện.
-4. Fault control mô phỏng callback đến trễ trong sandbox riêng.
-5. Diagnostics API cung cấp trạng thái job và trace ID để test chờ điều kiện phù hợp.
-6. UI và API xác minh đơn chuyển sang trạng thái mong đợi.
-7. Cleanup API xóa fixture thuộc đúng testRunId.
-8. Quyền token hết hạn hoặc được thu hồi sau run.
+1. CI runner obtains a short-lived token scoped to create, read, and clean up fixtures in one test run.
+2. Fixture API creates a PENDING order in the test tenant and returns the order ID.
+3. Test opens the UI with an account authorized to view orders and verifies the row renders.
+4. Fault control simulates a delayed callback inside the isolated sandbox.
+5. Diagnostics API returns job status and trace ID so the test awaits the matching condition.
+6. UI and API verify the order transitions to the expected state.
+7. Cleanup API deletes fixtures matching the exact `testRunId`.
+8. Token expires or is revoked after the run.
 
-### 9.2. Kiểm tra âm tính
+### 9.2. Negative Tests
 
-Bộ test cho test-support cần xác minh thêm:
+The test-support suite should also verify:
 
-- Token của run A không đọc được fixture của run B.
-- Caller chỉ có quyền diagnostics không thể tạo hoặc xóa fixture.
-- Endpoint fault control bị từ chối trên môi trường không được phép.
-- Người dùng sản phẩm không gọi được fixture API.
-- Request cleanup không có testRunId bị từ chối.
-- Token hết hạn không thể tiếp tục điều khiển clock.
-- Request tạo quá số lượng giới hạn không tạo một phần dữ liệu ngoài dự kiến.
+- Run A's token cannot read run B's fixtures.
+- A caller with diagnostics-only permission cannot create or delete fixtures.
+- Fault-control endpoints are rejected in disallowed environments.
+- Production users cannot call the fixture API.
+- Cleanup requests without `testRunId` are rejected.
+- Expired tokens cannot continue manipulating the clock.
+- Requests exceeding quantity caps create zero partial records.
 
-### 9.3. Tiêu chí hoàn tất
+### 9.3. Completion Criteria
 
-- Các giao diện hỗ trợ có mục đích và hợp đồng được tài liệu hóa.
-- Môi trường và tài nguyên được giới hạn rõ.
-- Caller có danh tính riêng và quyền tối thiểu.
-- Thao tác nhạy cảm có audit, TTL và cơ chế thu hồi.
-- Các đường truy cập trái phép bị từ chối ở server.
-- Không có tác dụng phụ ngoài phạm vi khi request thất bại.
-- Fixture có thể tái lập và cleanup không ảnh hưởng dữ liệu khác.
-- Các hỗ trợ không cần thiết được loại bỏ hoặc vô hiệu hóa.
+- Support interfaces have documented purposes and contracts.
+- Environments and resources are strictly scoped.
+- Callers have dedicated identities and least-privilege grants.
+- Sensitive operations have audits, TTLs, and revocation mechanisms.
+- Unauthorized paths are rejected server-side.
+- Failed requests leave zero out-of-scope side effects.
+- Fixtures are reproducible and cleanup leaves other data untouched.
+- Unneeded supports are removed or disabled.
 
-## 10. Mẫu đặc tả giao diện hỗ trợ kiểm thử
+## 10. Test-Support Interface Specification Template
 
-Có thể dùng mẫu sau để review một API, hook hoặc công cụ mới:
+Use this template when reviewing a new API, hook, or tool:
 
 ~~~text
-Tên giao diện:
-Mục tiêu kiểm thử:
-Nhóm người dùng / caller:
+Interface name:
+Testing goal:
+Target users / callers:
 
-Môi trường được phép:
-Môi trường bị cấm:
-Tài nguyên / tenant / testRun scope:
+Allowed environments:
+Prohibited environments:
+Resource / tenant / testRun scope:
 
-Hành động được cung cấp:
-- Đọc:
-- Tạo:
-- Sửa:
-- Xóa:
-- Điều khiển thời gian / phụ thuộc:
-- Quan sát:
+Provided actions:
+- Read:
+- Create:
+- Update:
+- Delete:
+- Time / dependency control:
+- Observe:
 
-Xác thực:
-Vai trò và scope:
-Điều kiện từ chối:
-Giới hạn đầu vào / tần suất:
-TTL / thu hồi:
-Audit và dữ liệu log:
+Authentication:
+Roles and scopes:
+Rejection conditions:
+Input / rate limits:
+TTL / revocation:
+Audit and log data:
 
-Tác dụng phụ:
-Cơ chế cleanup / khôi phục:
-Phiên bản hợp đồng:
-Người sở hữu:
-Ngày rà soát tiếp theo:
+Side effects:
+Cleanup / restoration mechanism:
+Contract version:
+Owner:
+Next review date:
 
-Kiểm thử bảo vệ giao diện:
-- Caller hợp lệ:
-- Không xác thực:
-- Sai vai trò:
-- Ngoài tenant / test run:
-- Môi trường không được phép:
-- Token hết hạn:
-- Payload vượt giới hạn:
-- Request lặp:
-- Không có tác dụng phụ khi bị từ chối:
+Interface protection tests:
+- Valid caller:
+- Unauthenticated:
+- Wrong role:
+- Outside tenant / test run:
+- Disallowed environment:
+- Expired token:
+- Payload over limit:
+- Duplicate request:
+- Zero side effects on rejection:
 ~~~
 
-## 11. Những sai lầm thường gặp
+## 11. Common Pitfalls
 
-- **Tạo endpoint test không giới hạn môi trường:** route có thể bị gọi ngoài môi trường dự kiến.
-- **Dựa vào URL khó đoán hoặc ẩn nút UI:** người gọi vẫn có thể truy cập trực tiếp endpoint.
-- **Dùng tài khoản quản trị chung:** khó truy vết và tạo quyền quá rộng.
-- **Chỉ kiểm tra vai trò, không kiểm tra tài nguyên:** caller có thể truy cập tenant hoặc test run khác.
-- **Cho phép reset toàn bộ dữ liệu:** một lỗi tham số có thể ảnh hưởng môi trường dùng chung.
-- **Không có TTL:** fixture, token hoặc fault injection có thể tồn tại sau khi test kết thúc.
-- **Dùng dữ liệu production:** có thể làm lộ dữ liệu cá nhân hoặc gây tác động ngoài ý muốn.
-- **Không kiểm tra đường từ chối:** endpoint có thể vô tình cho phép caller sai quyền.
-- **Không audit thao tác nhạy cảm:** khó điều tra khi dữ liệu bị thay đổi hoặc xóa.
-- **Dùng test hook để bỏ qua hành vi đang cần xác minh:** kết quả test không còn chứng minh đúng luồng sản phẩm.
-- **Không dọn hoặc cô lập fixture:** các test ảnh hưởng lẫn nhau và tạo kết quả không ổn định.
-- **Giữ giao diện hỗ trợ sau khi hết nhu cầu:** bề mặt truy cập và chi phí bảo trì tăng.
+- **Creating environment-unrestricted test endpoints:** routes can be invoked outside intended environments.
+- **Relying on obscure URLs or hidden UI buttons:** callers can still hit endpoints directly.
+- **Using shared admin accounts:** hinders traceability and grants excessive privileges.
+- **Checking roles without checking resources:** callers can access other tenants or test runs.
+- **Allowing full data resets:** a parameter mistake can wipe shared environments.
+- **Omitting TTLs:** fixtures, tokens, or fault injections linger after tests end.
+- **Using production data:** risks leaking personal data or causing unintended impact.
+- **Not testing rejection paths:** endpoints can accidentally permit wrong roles.
+- **Not auditing sensitive operations:** hard to investigate unexpected data changes or deletions.
+- **Using test hooks to bypass behaviors under verification:** test results stop proving real product flows.
+- **Failing to clean or isolate fixtures:** tests interfere with each other and yield flaky outcomes.
+- **Keeping support interfaces after demand ends:** expands access surface and maintenance overhead.
 
-## 12. Danh sách rà soát trước khi đưa giao diện hỗ trợ vào sử dụng
+## 12. Pre-Release Checklist for Test-Support Interfaces
 
-- [ ] Mục tiêu kiểm thử và lợi ích của giao diện được xác định.
-- [ ] Giao diện sản phẩm và giao diện hỗ trợ kiểm thử được phân biệt rõ.
-- [ ] Môi trường, tài nguyên, tenant và test run scope được giới hạn.
-- [ ] Caller có danh tính riêng và credential có thời hạn.
-- [ ] Quyền đọc, tạo, sửa, xóa và fault injection được tách riêng.
-- [ ] Server xác minh quyền và phạm vi trên mỗi request.
-- [ ] Cấu hình thiếu hoặc môi trường không rõ dẫn đến từ chối.
-- [ ] Fixture dùng dữ liệu thử nghiệm, có namespace và cleanup.
-- [ ] Reset, clock control và fault injection có guardrail và điều kiện dừng.
-- [ ] Diagnostics không làm lộ secret hoặc dữ liệu nhạy cảm.
-- [ ] UI selector ổn định nhưng không bị coi là cơ chế bảo mật.
-- [ ] Kiểm thử âm tính xác minh caller sai quyền không tạo tác dụng phụ.
-- [ ] Audit, TTL, thu hồi và phiên bản hóa được thiết kế.
-- [ ] Giao diện được rà soát định kỳ và loại bỏ khi không còn cần thiết.
+- [ ] Testing goal and benefit of the interface are defined.
+- [ ] Product interfaces and test-support interfaces are clearly separated.
+- [ ] Environment, resource, tenant, and test run scopes are bounded.
+- [ ] Callers have dedicated identities and time-bounded credentials.
+- [ ] Read, create, update, delete, and fault-injection permissions are separated.
+- [ ] Server validates permissions and scope on every request.
+- [ ] Missing config or unclear environments result in denial.
+- [ ] Fixtures use synthetic test data, namespaces, and cleanup.
+- [ ] Resets, clock control, and fault injection have guardrails and stop conditions.
+- [ ] Diagnostics never leak secrets or sensitive data.
+- [ ] UI selectors are stable without being treated as security controls.
+- [ ] Negative tests confirm unauthorized callers cause zero side effects.
+- [ ] Audits, TTLs, revocation, and versioning are designed.
+- [ ] Interfaces are reviewed periodically and retired when no longer needed.
 
-## Kết luận
+## Conclusion
 
-Giao diện hỗ trợ kiểm thử giúp tạo dữ liệu, điều khiển điều kiện và quan sát hệ thống một cách có thể tái lập. Để sử dụng an toàn, cần giới hạn rõ môi trường, tài nguyên, hành động và thời gian; xác thực caller; phân quyền tối thiểu theo vai trò và phạm vi; đồng thời kiểm tra cả trường hợp được phép lẫn bị từ chối. Khi fixture, cleanup, clock, fault injection, diagnostics và UI hook có hợp đồng, audit và vòng đời rõ ràng, nhóm có thể cải thiện khả năng kiểm thử mà vẫn bảo vệ các ranh giới bảo mật của sản phẩm.
+Test-support interfaces enable creating data, controlling conditions, and observing systems reproducibly. To use them safely, strictly bound environments, resources, actions, and durations; authenticate callers; enforce least privilege across roles and scopes; and test both allowed and denied paths. When fixtures, cleanup, clocks, fault injection, diagnostics, and UI hooks carry explicit contracts, audits, and lifecycles, teams elevate testability while safeguarding product security boundaries.

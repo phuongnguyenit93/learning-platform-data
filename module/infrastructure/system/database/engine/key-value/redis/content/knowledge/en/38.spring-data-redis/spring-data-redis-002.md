@@ -1,91 +1,91 @@
-# RedisConnectionFactory, Lettuce và Jedis
+# RedisConnectionFactory, Lettuce, and Jedis
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **Spring Data Redis**, bài này giải thích vai trò của `RedisConnectionFactory` và cách Spring Data Redis dùng Lettuce hoặc Jedis để giao tiếp với Redis. Trọng tâm là phân biệt abstraction của Spring, Java client bên dưới, connection được cấp cho từng thao tác và tài nguyên mạng thực tế.
+Within the **Spring Data Redis** chapter, this lesson explains the role of `RedisConnectionFactory` and how Spring Data Redis uses Lettuce or Jedis to communicate with Redis. The focus is on distinguishing Spring's abstractions, the underlying Java client, connections allocated per operation, and actual network resources.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả đường đi từ service qua template, factory, driver tới Redis.
-- Chọn Lettuce hoặc Jedis theo mô hình ứng dụng và khả năng của adapter.
-- Cấu hình bằng Spring Boot hoặc bean thủ công mà không vô tình dùng sai factory.
-- Quản lý đúng vòng đời, connection sharing, pooling và phạm vi thread safety.
-- Chẩn đoán lỗi cấu hình trước khi tăng pool hoặc timeout theo phỏng đoán.
+- Describe the path from a service through templates, the factory, and the driver to Redis.
+- Choose Lettuce or Jedis based on the application model and adapter capabilities.
+- Configure via Spring Boot or manual beans without accidentally using the wrong factory.
+- Properly manage lifecycles, connection sharing, pooling, and thread-safety boundaries.
+- Diagnose configuration errors before blindly increasing pool sizes or timeouts.
 
-Ví dụ lấy **Spring Boot 3.5.x, Spring Data Redis 3.5.x và Java 17 trở lên** làm mốc minh họa. Đây là phạm vi API của bài, không phải khẳng định đó là phiên bản mới nhất. Dự án dùng thế hệ khác cần đối chiếu tài liệu cùng phiên bản, đặc biệt dependency, auto-configuration và lifecycle.
+Examples use **Spring Boot 3.5.x, Spring Data Redis 3.5.x, and Java 17 or later** as the illustrative baseline. This defines the API scope of the lesson, not a claim that it is the latest version. Projects using another generation should consult documentation for that exact version, especially regarding dependencies, auto-configuration, and lifecycle.
 
-## 1. Bốn lớp cần phân biệt
+## 1. Four Layers to Distinguish
 
 ```mermaid
 flowchart TD
-    A[Service nghiệp vụ] --> B[RedisTemplate hoặc StringRedisTemplate]
+    A[Business Service] --> B[RedisTemplate or StringRedisTemplate]
     B --> C[RedisConnectionFactory]
     C --> D1[LettuceConnectionFactory]
     C --> D2[JedisConnectionFactory]
-    D1 --> E1[Lettuce client và connection native]
-    D2 --> E2[Jedis client và pool/connection native]
+    D1 --> E1[Lettuce client and native connections]
+    D2 --> E2[Jedis client and native pool/connections]
     E1 --> F[Redis]
     E2 --> F
 ```
 
-Trong một luồng reactive, tầng template và factory có các interface tương ứng như `ReactiveRedisTemplate` và `ReactiveRedisConnectionFactory`.
+In a reactive flow, the template and factory layers have corresponding interfaces such as `ReactiveRedisTemplate` and `ReactiveRedisConnectionFactory`.
 
-| Thành phần | Trách nhiệm chính |
+| Component | Primary Responsibility |
 |---|---|
-| Service | Quy tắc nghiệp vụ, key, TTL và cách xử lý kết quả/lỗi |
-| Template | Chuyển đổi dữ liệu, thực thi thao tác và quản lý connection theo cơ chế Spring |
-| Connection factory | Cấp abstraction connection và cấu hình tích hợp driver |
-| Driver Java | Protocol, I/O, connection native, reconnect và các khả năng riêng |
-| Redis server | Thực hiện lệnh và quản lý cấu trúc dữ liệu/lưu bền theo cấu hình |
+| Service | Business rules, keys, TTLs, and result/error handling |
+| Template | Data conversion, operation execution, and connection management via Spring mechanisms |
+| Connection factory | Provides connection abstractions and driver integration configuration |
+| Java driver | Protocol, I/O, native connections, reconnects, and driver-specific capabilities |
+| Redis server | Executes commands and manages data structures/persistence as configured |
 
-Không phải mọi bean có chữ “Redis” đều giữ cùng trách nhiệm. `RedisCacheManager` phục vụ abstraction cache; `RedisConnectionFactory` không tự quyết định một method có được cache hay không.
+Not every bean with "Redis" in its name shares the same responsibility. `RedisCacheManager` serves the cache abstraction; `RedisConnectionFactory` does not decide whether a method is cached.
 
-### RedisConnectionFactory có gì?
+### What Does RedisConnectionFactory Provide?
 
-`RedisConnectionFactory` là factory thread-safe của Spring, có các phương thức lấy connection phù hợp và kế thừa `PersistenceExceptionTranslator`. Các phương thức quan trọng gồm `getConnection()`, `getClusterConnection()` và `getSentinelConnection()`. Xem [RedisConnectionFactory API 3.5](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/connection/RedisConnectionFactory.html).
+`RedisConnectionFactory` is Spring's thread-safe factory providing methods to obtain appropriate connections and implementing `PersistenceExceptionTranslator`. Key methods include `getConnection()`, `getClusterConnection()`, and `getSentinelConnection()`. See [RedisConnectionFactory API 3.5](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/connection/RedisConnectionFactory.html).
 
-Factory giúp tầng trên làm việc với interface Spring thay vì trực tiếp phụ thuộc mọi API của Lettuce/Jedis. Tuy nhiên, abstraction chung không có nghĩa mọi driver hỗ trợ mọi tính năng giống nhau hoặc có cùng cách dùng tài nguyên.
+The factory lets upper layers work against Spring interfaces instead of depending directly on all Lettuce/Jedis APIs. However, a shared abstraction does not mean every driver supports every feature identically or consumes resources in the same way.
 
-### Factory không phải serializer
+### A Factory Is Not a Serializer
 
-Key Java và object Java phải được chuyển thành byte theo một hợp đồng. Template và serializer xử lý phần đó. Nếu cùng một chuỗi key được hai template serialize khác nhau, chúng có thể truy cập hai key byte khác nhau dù dùng chung factory.
+Java keys and Java objects must be converted into bytes according to a contract. Templates and serializers handle that part. If the same key string is serialized differently by two templates, they may access two completely different byte keys even while sharing the same factory.
 
-Chuyển từ Lettuce sang Jedis không tự sửa một lỗi serializer. Ngược lại, đổi serializer trong lúc đổi driver có thể làm khó xác định nguyên nhân dữ liệu “biến mất”.
+Switching from Lettuce to Jedis will not fix a serializer mismatch. Conversely, changing serializers while switching drivers can make it harder to pinpoint why data "disappeared."
 
-## 2. Lettuce và Jedis qua Spring Data Redis
+## 2. Lettuce and Jedis via Spring Data Redis
 
-### 2.1. Bảng so sánh theo mốc của bài
+### 2.1. Comparison Table for This Lesson's Baseline
 
-| Khía cạnh | LettuceConnectionFactory | JedisConnectionFactory |
+| Aspect | LettuceConnectionFactory | JedisConnectionFactory |
 |---|---|---|
-| Driver nền | Lettuce | Jedis |
-| API imperative của Spring | Có | Có |
-| `ReactiveRedisConnectionFactory` của Spring Data Redis 3.5 | Có | Không |
-| Cách dùng tài nguyên điển hình | Native connection có khả năng multiplex; có cơ chế chia sẻ/pool tùy thao tác | Connection dành cho thao tác/ngữ cảnh, thường quản lý qua pool |
-| Standalone/Sentinel/Cluster | Có cấu hình tương ứng | Có cấu hình tương ứng |
-| Khi cần tính năng đặc thù | Kiểm tra adapter và phiên bản Lettuce | Kiểm tra adapter và phiên bản Jedis |
+| Underlying driver | Lettuce | Jedis |
+| Spring imperative API | Yes | Yes |
+| Spring Data Redis 3.5 `ReactiveRedisConnectionFactory` | Yes | No |
+| Typical resource usage | Multiplex-capable native connection; sharing/pooling mechanism depends on operation | Connection per operation/context, typically managed via a pool |
+| Standalone/Sentinel/Cluster | Corresponding configuration available | Corresponding configuration available |
+| When driver-specific features are needed | Check the adapter and Lettuce version | Check the adapter and Jedis version |
 
-Khả năng của adapter được mô tả tại [Spring Data Redis Drivers 3.5](https://docs.spring.io/spring-data/redis/reference/3.5/redis/drivers.html). `LettuceConnectionFactory` thực hiện cả interface imperative và reactive, còn `JedisConnectionFactory` trong mốc này thực hiện factory imperative; xem [LettuceConnectionFactory](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/connection/lettuce/LettuceConnectionFactory.html) và [JedisConnectionFactory](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/connection/jedis/JedisConnectionFactory.html).
+Adapter capabilities are documented in [Spring Data Redis Drivers 3.5](https://docs.spring.io/spring-data/redis/reference/3.5/redis/drivers.html). `LettuceConnectionFactory` implements both imperative and reactive interfaces, whereas `JedisConnectionFactory` in this baseline implements the imperative factory; see [LettuceConnectionFactory](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/connection/lettuce/LettuceConnectionFactory.html) and [JedisConnectionFactory](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/connection/jedis/JedisConnectionFactory.html).
 
-### 2.2. Driver async không làm RedisTemplate tự thành reactive
+### 2.2. An Async Driver Does Not Automatically Make RedisTemplate Reactive
 
-Lettuce có nền tảng I/O bất đồng bộ, nhưng gọi `StringRedisTemplate.opsForValue().get(...)` vẫn là lời gọi imperative chờ kết quả theo API đó.
+Lettuce is built on asynchronous I/O, yet calling `StringRedisTemplate.opsForValue().get(...)` remains an imperative call that blocks waiting for the result according to that API.
 
-Muốn xử lý reactive, dùng đúng `ReactiveRedisConnectionFactory`, reactive template và một luồng không blocking xuyên suốt. Không bọc một lời gọi blocking vào `Mono.just(...)` rồi coi là đã có I/O nonblocking.
+If you want reactive processing, use the proper `ReactiveRedisConnectionFactory`, reactive template, and a non-blocking pipeline end to end. Do not wrap a blocking call in `Mono.just(...)` and consider it non-blocking I/O.
 
-`ReactiveRedisConnectionFactory` là interface riêng, không chỉ là một cờ trong `RedisConnectionFactory`. Xem [ReactiveRedisConnectionFactory 3.5](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/connection/ReactiveRedisConnectionFactory.html).
+`ReactiveRedisConnectionFactory` is a distinct interface, not just a flag on `RedisConnectionFactory`. See [ReactiveRedisConnectionFactory 3.5](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/connection/ReactiveRedisConnectionFactory.html).
 
-### 2.3. Chọn theo nhu cầu thay vì định kiến tốc độ
+### 2.3. Choose by Requirements Rather Than Speed Myths
 
-Lettuce thường phù hợp khi ứng dụng cần reactive, mô hình multiplex hoặc các khả năng cụ thể của client. Jedis có thể phù hợp với ứng dụng imperative và đội đã có kinh nghiệm vận hành pool của nó.
+Lettuce is often suitable when the application needs reactive support, multiplexing, or specific client features. Jedis can fit imperative applications and teams experienced in operating its pooling model.
 
-Không kết luận driver nào luôn nhanh hơn từ một benchmark không cùng cấu hình. Cần so workload, pool, connection sharing, payload, pipeline, topology, timeout và cách xử lý lỗi. Nếu một phụ thuộc đích hoặc Redis server là nút thắt, đổi driver chưa chắc giải quyết được.
+Do not conclude one driver is universally faster based on a benchmark with mismatched settings. You must compare workloads, pooling, connection sharing, payloads, pipelining, topology, timeouts, and error handling. If a downstream dependency or the Redis server itself is the bottleneck, switching drivers may not solve it.
 
-## 3. Cách A: để Spring Boot auto-configure
+## 3. Approach A: Let Spring Boot Auto-Configure
 
-### 3.1. Khởi đầu với Lettuce
+### 3.1. Starting with Lettuce
 
-Trong dự án đã có parent hoặc BOM Spring Boot 3.5.x, thêm starter không tự pin các phiên bản con một cách rời rạc:
+In a project already using the Spring Boot 3.5.x parent or BOM, add the starter without pinning transitive sub-versions piecemeal:
 
 ```xml
 <dependency>
@@ -94,9 +94,9 @@ Trong dự án đã có parent hoặc BOM Spring Boot 3.5.x, thêm starter khôn
 </dependency>
 ```
 
-Starter mặc định dùng Lettuce trong mốc Boot này. Boot có thể cung cấp factory và các template phù hợp theo điều kiện auto-configuration. Xem [Spring Boot 3.5 Redis support](https://docs.spring.io/spring-boot/3.5/reference/data/nosql.html#data.nosql.redis).
+The starter defaults to Lettuce in this Boot baseline. Boot can supply the factory and appropriate templates based on auto-configuration conditions. See [Spring Boot 3.5 Redis support](https://docs.spring.io/spring-boot/3.5/reference/data/nosql.html#data.nosql.redis).
 
-Ví dụ cấu hình local:
+Example local configuration:
 
 ```yaml
 spring:
@@ -111,11 +111,11 @@ spring:
       client-name: learning-redis
 ```
 
-Đây là cấu hình minh họa cho môi trường học không xác thực. Môi trường thật cần lấy username/password, TLS và endpoint từ cấu hình/bí mật phù hợp.
+This is an illustrative configuration for an unauthenticated learning environment. Real environments must source username/password, TLS, and endpoints from appropriate configuration/secrets.
 
-Các đơn vị `ms` được ghi rõ. Thời gian kết nối và thời gian đọc/lệnh không phải một deadline chung cho toàn request. Tên và ý nghĩa property cần đối chiếu tại [Spring Boot 3.5 application properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html).
+The `ms` units are explicit. Connection establishment time and command/read time are not one combined deadline for the whole request. Property names and semantics should be verified against [Spring Boot 3.5 application properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html).
 
-### 3.2. Service dùng template, không tự tạo client mỗi request
+### 3.2. Services Use Templates, Never Creating Clients Per Request
 
 ```java
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -145,13 +145,13 @@ public class GreetingStore {
 }
 ```
 
-`find` có thể trả `null` khi key không tồn tại. Mất kết nối hoặc lỗi lệnh cần được xử lý riêng theo hợp đồng ứng dụng, không mặc định biến thành cache miss.
+`find` can return `null` when the key does not exist. Connection drops or command errors must be handled separately according to the application contract, rather than silently turned into a cache miss.
 
-Template được inject và dùng lại. Service không cần tạo `RedisClient`, `Jedis` hoặc factory cho từng lần gọi. Đặt TTL cùng thao tác ghi cũng giúp tránh khoảng lỗi giữa ghi giá trị và đặt hạn ở hai bước riêng.
+The template is injected and reused. The service should never create a `RedisClient`, `Jedis`, or factory per invocation. Setting the TTL alongside the write operation also avoids a failure window between writing the value and setting its expiration in two separate steps.
 
-### 3.3. Chọn Jedis rõ ràng
+### 3.3. Explicitly Selecting Jedis
 
-Một phương án dependency cho ứng dụng imperative là bỏ Lettuce khỏi starter và thêm Jedis:
+One dependency option for an imperative application is excluding Lettuce from the starter and adding Jedis:
 
 ```xml
 <dependency>
@@ -170,7 +170,7 @@ Một phương án dependency cho ứng dụng imperative là bỏ Lettuce khỏ
 </dependency>
 ```
 
-Giữ version theo bộ dependency được Boot quản lý, rồi chọn:
+Keep versions aligned with Boot's managed dependencies, then select:
 
 ```yaml
 spring:
@@ -190,13 +190,13 @@ spring:
           max-wait: 200ms
 ```
 
-Pool cần dependency Commons Pool phù hợp; kiểm tra dependency tree thực tế, nhất là khi dự án đã loại dependency bắc cầu. `max-wait` giới hạn lúc chờ mượn connection khi pool cạn, khác với timeout của thao tác Redis. Các giá trị 16/8/200 ms chỉ minh họa, không phải kích thước pool chung cho mọi ứng dụng.
+Pooling requires a compatible Commons Pool dependency; inspect the actual dependency tree, especially if the project excludes transitive dependencies. `max-wait` bounds waiting to borrow a connection when the pool is exhausted, which differs from the Redis operation timeout. Values like 16/8/200 ms are illustrative, not universal pool sizes for every application.
 
-Nếu cả Lettuce và Jedis cùng có trên classpath vì một lý do có chủ đích, không dựa vào phỏng đoán driver được chọn. Kiểm tra property, factory bean và báo cáo điều kiện auto-configuration. Một class hiện diện trong dependency tree không chứng minh ứng dụng đang dùng class đó để kết nối.
+If both Lettuce and Jedis are intentionally present on the classpath, do not guess which driver is picked. Verify the properties, factory bean, and auto-configuration condition report. A class existing in the dependency tree does not prove the application is using that class to connect.
 
-## 4. Cách B: cấu hình factory bằng bean thủ công
+## 4. Approach B: Manual Factory Bean Configuration
 
-Dùng cách này khi cần điều khiển rõ môi trường Redis, client options hoặc nhiều factory. Các ví dụ Lettuce và Jedis dưới đây là **hai phương án thay thế** cho cấu hình một factory; không bật đồng thời cả hai chỉ để chạy một template mặc định.
+Use this approach when you need explicit control over the Redis environment, client options, or multiple factories. The Lettuce and Jedis examples below are **two alternative options** for configuring a single factory; do not enable both at the same time just to back one default template.
 
 ### 4.1. LettuceConnectionFactory
 
@@ -235,18 +235,18 @@ public class LettuceRedisConfig {
 }
 ```
 
-Tách hai loại cấu hình:
+Separate the two configuration types:
 
-- `RedisStandaloneConfiguration` mô tả môi trường Redis: host, port, database, xác thực.
-- `LettuceClientConfiguration` mô tả hành vi client: command timeout, TLS, client resources, read routing và các lựa chọn tương ứng.
+- `RedisStandaloneConfiguration` describes the Redis environment: host, port, database, authentication.
+- `LettuceClientConfiguration` describes client behavior: command timeout, TLS, client resources, read routing, and corresponding options.
 
-Nguồn API: [LettuceClientConfiguration](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/connection/lettuce/LettuceClientConfiguration.html).
+API reference: [LettuceClientConfiguration](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/connection/lettuce/LettuceClientConfiguration.html).
 
-Bean trả kiểu cụ thể `LettuceConnectionFactory`, còn tầng sử dụng có thể inject interface. Việc công bố kiểu bean đầy đủ cũng giúp container nhận diện các interface như reactive factory khi cần cấu hình liên quan.
+The bean returns the concrete type `LettuceConnectionFactory`, while consumers can inject the interface. Exposing the concrete bean type also helps the container recognize interfaces like the reactive factory when related configuration needs it.
 
-### 4.2. JedisConnectionFactory với pool có giới hạn
+### 4.2. JedisConnectionFactory with a Bounded Pool
 
-Ví dụ thay thế cần Jedis và Commons Pool 2 tương thích trong dependency:
+An alternative example requiring compatible Jedis and Commons Pool 2 dependencies:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -283,41 +283,41 @@ public class JedisRedisConfig {
 }
 ```
 
-Có thể cấp factory này cho một `StringRedisTemplate` như phương án Lettuce. API client configuration được mô tả tại [JedisClientConfiguration](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/connection/jedis/JedisClientConfiguration.html); các giới hạn pool dùng API [Commons Pool](https://commons.apache.org/proper/commons-pool/apidocs/org/apache/commons/pool2/impl/BaseObjectPoolConfig.html).
+This factory can be passed to a `StringRedisTemplate` just like the Lettuce option. Client configuration APIs are documented in [JedisClientConfiguration](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/connection/jedis/JedisClientConfiguration.html); pool bounds use the [Commons Pool](https://commons.apache.org/proper/commons-pool/apidocs/org/apache/commons/pool2/impl/BaseObjectPoolConfig.html) API.
 
-Ở mô hình Sentinel/Cluster, pool có thể tồn tại theo các node hoặc cơ chế topology của driver. Không diễn giải `maxTotal=16` của một cấu hình thành tối đa 16 socket cho toàn bộ hệ thống gồm nhiều JVM và nhiều node.
+In Sentinel/Cluster topologies, pools may exist per node or per driver topology mechanism. Do not interpret `maxTotal=16` in one configuration as a system-wide cap of 16 sockets across multiple JVMs and multiple nodes.
 
-### 4.3. Bean thủ công không tự đọc mọi property của Boot
+### 4.3. Manual Beans Do Not Automatically Read Every Boot Property
 
-Nếu factory tự tạo host `127.0.0.1` trong code như ví dụ, đổi `spring.data.redis.host` không tự thay host đó. Cần chủ động bind property hoặc nhận cấu hình được quản lý rồi xây factory.
+If a custom factory hard-codes `127.0.0.1` in Java as in the example, changing `spring.data.redis.host` will not update that host. You must explicitly bind properties or inject managed configuration when constructing the factory.
 
-Khi cung cấp bean riêng, các điều kiện auto-configuration tương ứng có thể lùi lại. Quy tắc của factory, template và các bean khác không nhất thiết cùng một điều kiện. Ví dụ Boot có quy tắc riêng theo tên bean `redisTemplate`. Xem [Boot Redis customization](https://docs.spring.io/spring-boot/3.5/reference/data/nosql.html).
+When you provide your own beans, corresponding auto-configuration conditions may back off. Rules for the factory, template, and other beans do not necessarily share a single condition. For example, Boot has specific rules around the `redisTemplate` bean name. See [Boot Redis customization](https://docs.spring.io/spring-boot/3.5/reference/data/nosql.html).
 
-Nếu chỉ cần tùy chỉnh nhỏ mà vẫn muốn Boot quản lý, đánh giá các customizer được Boot cung cấp thay vì thay toàn bộ factory. Sau đó xác minh bean thực tế đang được dùng.
+If you only need minor adjustments while keeping Boot management, evaluate the customizers Boot provides instead of replacing the entire factory. Afterward, verify which bean is actually in use.
 
-## 5. Thread safety: factory, template và connection không giống nhau
+## 5. Thread Safety: Factories, Templates, and Connections Are Not the Same
 
-### 5.1. Các phạm vi khác nhau
+### 5.1. Different Scopes
 
-| Đối tượng | Cách sử dụng phù hợp |
+| Object | Appropriate Usage |
 |---|---|
-| `RedisConnectionFactory` | Dùng như bean dùng chung theo thiết kế Spring |
-| `RedisTemplate` đã cấu hình | Dùng chung; không thay cấu hình tùy tiện khi đang phục vụ |
-| `RedisConnection` của Spring | Không giữ dùng chung giữa nhiều thread |
-| Native connection | Tuân theo driver; không suy từ nó sang wrapper Spring |
+| `RedisConnectionFactory` | Use as a shared bean as designed by Spring |
+| Configured `RedisTemplate` | Share across callers; do not mutate configuration while serving traffic |
+| Spring `RedisConnection` | Do not share across multiple threads |
+| Native connection | Follow the driver's rules; do not infer Spring wrapper safety from it |
 
-Spring Data Redis nêu rõ `RedisConnection`, kể cả `LettuceConnection`, không thread-safe. Nó có thể giữ trạng thái pipeline hoặc transaction. Native Lettuce connection có khả năng chia sẻ không làm wrapper Spring tự thread-safe. Xem [Drivers 3.5](https://docs.spring.io/spring-data/redis/reference/3.5/redis/drivers.html).
+Spring Data Redis explicitly states that `RedisConnection`, including `LettuceConnection`, is not thread-safe. It can hold pipeline or transaction state. A shareable native Lettuce connection does not make the Spring wrapper thread-safe. See [Drivers 3.5](https://docs.spring.io/spring-data/redis/reference/3.5/redis/drivers.html).
 
-### 5.2. Mẫu sai: giữ một connection trong singleton service
+### 5.2. Anti-Pattern: Holding a Connection in a Singleton Service
 
 ```java
-// Không dùng như connection chung của mọi request.
+// Do not hold as a shared connection across all requests.
 private final RedisConnection sharedConnection;
 ```
 
-Nếu service lấy connection một lần trong constructor rồi dùng ở mọi thread, có thể vừa giữ tài nguyên quá lâu vừa chia sẻ trạng thái không an toàn. Dùng template hoặc callback theo phạm vi thao tác.
+If a service acquires a connection once in its constructor and uses it across all threads, it both holds the resource too long and unsafely shares state. Use templates or operation-scoped callbacks instead.
 
-### 5.3. Dùng RedisCallback cho thao tác thấp
+### 5.3. Using RedisCallback for Low-Level Operations
 
 ```java
 import org.springframework.data.redis.core.RedisCallback;
@@ -327,15 +327,15 @@ String reply = redisTemplate.execute(
 );
 ```
 
-Trong ví dụ, `redisTemplate` là template đã được inject. Template cấp và giải phóng connection theo cơ chế của nó. Callback không cần tự đóng connection được nhận, không trả connection ra ngoài để dùng sau callback.
+In this example, `redisTemplate` is an injected template. The template acquires and releases the connection via its own mechanism. The callback must not manually close the received connection or return it outside the callback for later use.
 
-Khi truy cập low-level command, cần chú ý byte/serialization. `StringRedisTemplate` và `RedisTemplate<String, Object>` không tự làm mọi callback low-level hiểu cùng một format.
+When accessing low-level commands, pay attention to bytes and serialization. `StringRedisTemplate` and `RedisTemplate<String, Object>` do not automatically make every low-level callback agree on the same format.
 
-Cách quản lý connection của template được mô tả tại [RedisTemplate API](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/core/RedisTemplate.html).
+Template connection management is documented in [RedisTemplate API](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/core/RedisTemplate.html).
 
-### 5.4. Nếu thực sự lấy connection trực tiếp
+### 5.4. If Acquiring a Connection Directly
 
-Một thao tác độc lập ngoài ngữ cảnh transaction có thể dùng phạm vi đóng rõ:
+An isolated operation outside a transaction context can use an explicit closing scope:
 
 ```java
 try (RedisConnection connection = factory.getConnection()) {
@@ -343,74 +343,74 @@ try (RedisConnection connection = factory.getConnection()) {
 }
 ```
 
-Nếu cần tham gia connection đang được Spring gắn với transaction, dùng template hoặc cơ chế `RedisConnectionUtils` đúng cách. Không tự lấy/đóng một connection khác rồi kỳ vọng nó thuộc cùng transaction. Xem [RedisConnectionUtils](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/core/RedisConnectionUtils.html).
+If you need to participate in a connection bound by Spring to a transaction, use templates or `RedisConnectionUtils` properly. Do not manually acquire/close a separate connection and expect it to participate in the same transaction. See [RedisConnectionUtils](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/core/RedisConnectionUtils.html).
 
-## 6. Lettuce sharing khác Jedis pooling
+## 6. Lettuce Sharing Differs from Jedis Pooling
 
-### 6.1. Wrapper mới không nhất thiết là socket mới
+### 6.1. A New Wrapper Is Not Necessarily a New Socket
 
-Theo mặc định của `LettuceConnectionFactory`, mỗi lần `getConnection()` tạo wrapper `LettuceConnection`, nhưng nhiều wrapper có thể dùng chung một native connection cho thao tác thông thường. Đóng wrapper không đóng shared native connection đó.
+By default in `LettuceConnectionFactory`, each `getConnection()` creates a `LettuceConnection` wrapper, yet many wrappers may share a single native connection for regular operations. Closing the wrapper does not close that shared native connection.
 
-Các thao tác blocking và transaction cần connection riêng theo cơ chế provider để không chia sẻ trạng thái không phù hợp. Nếu tắt `shareNativeConnection`, cách cấp connection thay đổi. Chi tiết nằm trong [LettuceConnectionFactory API](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/connection/lettuce/LettuceConnectionFactory.html).
+Blocking operations and transactions require dedicated connections according to the provider mechanism so incompatible state is not shared. If `shareNativeConnection` is disabled, connection allocation behavior changes. Details are in the [LettuceConnectionFactory API](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/connection/lettuce/LettuceConnectionFactory.html).
 
-Vì vậy, đếm số lần gọi `getConnection()` không tự cho ra số socket đang mở.
+Therefore, counting calls to `getConnection()` does not equal the number of open sockets.
 
-### 6.2. Thêm pool Lettuce không có nghĩa mọi GET mượn một socket riêng
+### 6.2. Adding a Lettuce Pool Does Not Mean Every GET Borrows Its Own Socket
 
-Spring có `LettucePoolingClientConfiguration` để thêm pooling ở tầng driver. Nhưng khi native sharing vẫn bật, các thao tác thông thường còn có thể tiếp tục dùng shared native connection theo thiết kế factory.
+Spring provides `LettucePoolingClientConfiguration` to add driver-level pooling. However, when native connection sharing remains enabled, regular operations may continue using the shared native connection by factory design.
 
-Cần xác định pool phục vụ đường nào: connection chuyên dụng, transaction, blocking hay mọi thao tác sau khi đổi sharing. Xem [LettucePoolingClientConfiguration](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/connection/lettuce/LettucePoolingClientConfiguration.html).
+Determine which paths the pool actually serves: dedicated connections, transactions, blocking calls, or all operations after disabling sharing. See [LettucePoolingClientConfiguration](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/connection/lettuce/LettucePoolingClientConfiguration.html).
 
-Không tăng pool chỉ vì có nhiều thread Java. Với multiplex, nhiều request có thể đi qua ít connection hơn, nhưng vẫn có command queue, giới hạn server và chi phí response.
+Do not increase pool size solely because there are many Java threads. With multiplexing, many requests can traverse fewer connections, though command queues, server limits, and response overhead still exist.
 
-### 6.3. Pool Jedis cần được cấp và trả đúng
+### 6.3. Jedis Pools Require Proper Borrowing and Returning
 
-Pool giảm việc mở/đóng connection vật lý liên tục và điều phối tài nguyên giữa các thao tác. Template giúp thực hiện phần cấp/trả theo integration Spring. Nếu dùng native Jedis ngoài template, cần tuân theo vòng đời của chính native API.
+Pooling avoids repeatedly opening/closing physical connections and coordinates resources across operations. Templates handle borrowing and returning via Spring integration. If using native Jedis outside templates, follow the native API's lifecycle rules.
 
-Khi pool cạn, cần kiểm tra thời gian giữ connection, transaction/blocking operation và leak, rồi mới xem kích thước. Pool lớn hơn có thể đẩy nhiều tải đồng thời hơn vào Redis và không chữa một lệnh đang chậm.
+When a pool is exhausted, inspect connection hold times, transaction/blocking operations, and leaks before resizing the pool. A larger pool can push more concurrent load onto Redis without fixing a slow command.
 
-### 6.4. Tách workload có trạng thái
+### 6.4. Isolating Stateful Workloads
 
-Luồng request đọc cache nhanh, worker blocking, transaction dài và Pub/Sub có nhu cầu tài nguyên khác nhau. Không đặt một cấu hình timeout/pool chung rồi giả định mọi loại thao tác cùng phù hợp.
+Fast cache-read request threads, blocking workers, long transactions, and Pub/Sub have different resource needs. Do not apply one shared timeout/pool configuration and assume every operation type fits equally well.
 
-Spring có cơ chế tích hợp để tách một số connection theo thao tác, nhưng ứng dụng vẫn cần giới hạn số worker, deadline và ownership. Một abstraction thuận tiện không thay thế thiết kế tài nguyên.
+Spring provides built-in mechanisms to isolate certain connections by operation type, but the application must still bound worker counts, deadlines, and ownership. A convenient abstraction does not replace resource design.
 
-## 7. Vòng đời của factory và tài nguyên native
+## 7. Factory and Native Resource Lifecycle
 
-### 7.1. Để container quản lý bean
+### 7.1. Let the Container Manage Beans
 
-Factory được khai báo là bean cần được khởi tạo và khởi động theo lifecycle trước khi cấp connection. Container cũng cần dừng và hủy tài nguyên khi ứng dụng kết thúc. Các factory ở mốc 3.5 có các interface lifecycle tương ứng.
+A factory declared as a bean needs to be initialized and started according to the lifecycle before serving connections. The container also needs to stop and destroy resources when the application shuts down. Factories in the 3.5 baseline implement the corresponding lifecycle interfaces.
 
-Không gọi `destroy()` sau từng request. Cũng không tạo một factory thủ công trong một method rồi quên hủy pool, event loop hoặc connection native của nó.
+Do not call `destroy()` after each request. Likewise, do not manually instantiate a factory inside a method and forget to shut down its pool, event loop, or native connections.
 
-| Giai đoạn | Việc cần đúng |
+| Phase | What Must Be Right |
 |---|---|
-| Tạo cấu hình | Endpoint, credentials, topology, client options và pool được chốt |
-| Khởi tạo/khởi động | Factory và tài nguyên native sẵn sàng theo lifecycle |
-| Phục vụ | Template dùng factory đã được quản lý |
-| Dừng nhận việc | Không tiếp tục phát request mới vào tài nguyên sắp đóng |
-| Hủy | Đóng connection, pool/client/resources thuộc ownership tương ứng |
+| Configuration | Endpoints, credentials, topology, client options, and pools are finalized |
+| Initialization/Startup | Factory and native resources become ready per lifecycle |
+| Serving | Templates use the managed factory |
+| Stop accepting work | Stop issuing new requests into resources about to close |
+| Destruction | Close connections, pools/clients/resources under their respective ownership |
 
-Trong các ví dụ `@Bean`, Spring gọi lifecycle cần thiết; không cần tự gọi `afterPropertiesSet()` theo thói quen ngay trong method bean. Nếu tạo đối tượng ngoài container, người tạo phải chịu trách nhiệm đầy đủ theo API của phiên bản đó.
+In `@Bean` examples, Spring invokes the necessary lifecycle callbacks; there is no need to habitually call `afterPropertiesSet()` inside the bean method. If creating objects outside the container, the creator assumes full lifecycle responsibility per that version's API.
 
-### 7.2. Khởi động thành công chưa chứng minh mọi đường đã khỏe
+### 7.2. Successful Startup Does Not Prove All Paths Are Healthy
 
-Một số connection được tạo hoặc dùng theo nhu cầu. Bean tồn tại trong context không có nghĩa mọi shard, replica, credential hoặc đường network đã được kiểm chứng.
+Some connections are created or used on demand. A bean existing in the context does not mean every shard, replica, credential, or network path has been verified.
 
-PING giúp xác minh một phần đường kết nối, nhưng không chứng minh mọi lệnh cần thiết đều có ACL phù hợp, mọi node Cluster truy cập được hoặc mọi kết quả đọc đáp ứng freshness. Cần một kế hoạch kiểm tra theo workload thật.
+`PING` verifies part of the connectivity path, but does not prove every required command has matching ACLs, every Cluster node is reachable, or every read meets freshness expectations. Establish a verification plan based on the real workload.
 
-## 8. Standalone, Sentinel và Cluster là các cấu hình khác nhau
+## 8. Standalone, Sentinel, and Cluster Are Different Configurations
 
-| Cấu hình Spring | Mục đích |
+| Spring Configuration | Purpose |
 |---|---|
-| `RedisStandaloneConfiguration` | Kết nối standalone theo cấu hình tương ứng |
-| `RedisSentinelConfiguration` | Tìm primary qua Sentinel và tên master được giám sát |
-| `RedisClusterConfiguration` | Bootstrap topology Redis Cluster và routing theo slot |
-| `RedisStaticMasterReplicaConfiguration` | Mô tả các endpoint master/replica cố định cho khả năng tương ứng |
+| `RedisStandaloneConfiguration` | Standalone connection per corresponding settings |
+| `RedisSentinelConfiguration` | Discovers primary via Sentinel and monitored master name |
+| `RedisClusterConfiguration` | Bootstraps Redis Cluster topology and slot-based routing |
+| `RedisStaticMasterReplicaConfiguration` | Describes fixed master/replica endpoints for supported capabilities |
 
-Khả năng hỗ trợ và giới hạn theo driver được mô tả tại [Connection Modes 3.5](https://docs.spring.io/spring-data/redis/reference/3.5/redis/connection-modes.html).
+Driver support and limitations are described in [Connection Modes 3.5](https://docs.spring.io/spring-data/redis/reference/3.5/redis/connection-modes.html).
 
-Ví dụ Sentinel ở mức cấu hình môi trường:
+Sentinel example at the environment configuration level:
 
 ```java
 RedisSentinelConfiguration sentinel = new RedisSentinelConfiguration()
@@ -422,15 +422,15 @@ LettuceConnectionFactory factory =
     new LettuceConnectionFactory(sentinel, clientConfiguration);
 ```
 
-Đây là đoạn tạo đối tượng để đưa vào bean được quản lý, không phải factory sẵn sàng dùng ngay ngoài lifecycle. Cần cấu hình xác thực Redis và Sentinel theo đúng môi trường.
+This snippet constructs objects for a container-managed bean, not a factory ready for immediate use outside the lifecycle. Redis and Sentinel authentication must also be configured to match the environment.
 
-Không dùng `RedisStandaloneConfiguration` trỏ ngẫu nhiên vào một node Cluster rồi kỳ vọng mọi lệnh nhiều key hoặc redirect tự có cùng semantics như cluster-aware factory. Không dùng logical database khác 0 như cách tách dữ liệu khi topology Cluster không hỗ trợ cách đó.
+Do not use `RedisStandaloneConfiguration` pointed arbitrarily at one Cluster node and expect multi-key commands or redirects to have the same semantics as a cluster-aware factory. Do not use logical databases other than 0 to partition data when Cluster topology does not support them.
 
-Đọc replica cũng là một hợp đồng riêng: routing đọc có thể giảm tải nhưng trả dữ liệu cũ do replication bất đồng bộ. Không bật `REPLICA_PREFERRED` cho mọi thao tác chỉ để giảm latency mà chưa xem read-your-writes và các quyết định nghiệp vụ.
+Replica reads are also a distinct contract: read routing can offload the primary but may return stale data due to asynchronous replication. Do not enable `REPLICA_PREFERRED` globally just to cut latency without checking read-your-writes and business decisions.
 
-## 9. Nhiều factory: phải nối đúng template
+## 9. Multiple Factories: Wire the Right Template
 
-Một ứng dụng có thể dùng Redis khác nhau cho session và catalog. Khi đó, nên đặt tên bean và qualifier rõ ràng:
+An application may use separate Redis instances for sessions and catalog data. In that case, use explicit bean names and qualifiers:
 
 ```java
 @Bean("sessionRedis")
@@ -446,9 +446,9 @@ StringRedisTemplate catalogRedis(
 }
 ```
 
-Đoạn này giả định đã có hai factory bean được cấu hình và quản lý. Cần import `Bean`, `Qualifier`, `StringRedisTemplate` và `RedisConnectionFactory` tương ứng.
+This snippet assumes two factory beans are already configured and managed. Import the corresponding `Bean`, `Qualifier`, `StringRedisTemplate`, and `RedisConnectionFactory` types.
 
-Tầng dùng cũng phải chọn đúng template:
+Consumers must also select the intended template:
 
 ```java
 public CatalogService(@Qualifier("catalogRedis") StringRedisTemplate redis) {
@@ -456,69 +456,69 @@ public CatalogService(@Qualifier("catalogRedis") StringRedisTemplate redis) {
 }
 ```
 
-`@Primary` có thể đặt một lựa chọn mặc định khi phù hợp, nhưng không thay việc chỉ rõ những đường dữ liệu khác nhau. Với nhiều factory, kiểm tra cả cache manager, repository, listener và health component dùng factory nào.
+`@Primary` can designate a default choice when appropriate, but it does not replace explicitly distinguishing separate data paths. With multiple factories, also check which factory cache managers, repositories, listeners, and health components use.
 
-Một lỗi nguy hiểm là cấu hình đúng hai factory nhưng mọi template vẫn nhận cùng một factory mặc định. Test chỉ thấy GET/SET chạy được có thể không phát hiện dữ liệu đã đi sai cụm.
+A dangerous mistake is configuring two factories correctly while all templates still receive the same default factory. Tests that only verify `GET`/`SET` succeeds may miss that data is going to the wrong cluster.
 
-## 10. Transaction, pipeline và native API vẫn cần semantics riêng
+## 10. Transactions, Pipelining, and Native APIs Still Need Their Own Semantics
 
-### 10.1. Một factory không làm nhiều thao tác tự dùng cùng session
+### 10.1. One Factory Does Not Make Multiple Operations Share a Session
 
-Gọi lần lượt `multi`, các lệnh ghi và `exec` trên nhiều lời gọi template mà không thiết kế phạm vi connection có thể sai với điều mong muốn. Spring Data Redis cung cấp `SessionCallback` khi cần một phạm vi dùng cùng connection.
+Calling `multi`, writes, and `exec` across separate template calls without scoping the connection can behave contrary to expectations. Spring Data Redis provides `SessionCallback` when a scope sharing the same connection is needed.
 
-Mặc định template không tự tham gia mọi transaction Spring. Bật transaction support có tác động tới connection binding và thời điểm thực thi, nhưng cũng không tạo distributed transaction nguyên tử giữa Redis và một database khác. Xem [Redis Transactions 3.5](https://docs.spring.io/spring-data/redis/reference/3.5/redis/transactions.html).
+By default, templates do not automatically join every Spring transaction. Enabling transaction support affects connection binding and execution timing, yet it still does not create an atomic distributed transaction between Redis and another database. See [Redis Transactions 3.5](https://docs.spring.io/spring-data/redis/reference/3.5/redis/transactions.html).
 
-### 10.2. Pipeline không phải transaction
+### 10.2. Pipelining Is Not a Transaction
 
-Pipeline giảm chờ giữa nhiều lệnh, có kết quả thu thập theo cơ chế template/driver. Nó không làm toàn bộ nhóm lệnh trở thành một thao tác nghiệp vụ nguyên tử. Các giới hạn Cluster và khả năng driver cần được đối chiếu; xem [Pipelining 3.5](https://docs.spring.io/spring-data/redis/reference/3.5/redis/pipelining.html).
+Pipelining reduces wait time across multiple commands and collects results through the template/driver mechanism. It does not turn the group of commands into an atomic business operation. Cluster constraints and driver capabilities must be checked; see [Pipelining 3.5](https://docs.spring.io/spring-data/redis/reference/3.5/redis/pipelining.html).
 
-### 10.3. Native API làm tăng phụ thuộc driver
+### 10.3. Native APIs Increase Driver Coupling
 
-`getNativeConnection()` dành cho tình huống cần khả năng cụ thể. Kiểu đối tượng trả về và vòng đời có thể khác giữa adapter. Không cast dựa trên suy đoán rằng mọi native connection Lettuce hoặc Jedis có cùng lớp.
+`getNativeConnection()` is meant for situations requiring driver-specific capabilities. The returned object type and lifecycle can differ across adapters. Do not cast based on assumptions that all Lettuce or Jedis native connections share the same class.
 
-Nếu truy cập native API, ghi rõ driver/phiên bản, ownership và cách xử lý lỗi. Không vừa để template quản lý tài nguyên vừa tự đóng tài nguyên native dùng chung trong callback.
+When accessing native APIs, document the driver/version, ownership, and error handling. Do not simultaneously let the template manage resources while manually closing a shared native resource inside a callback.
 
-## 11. Chẩn đoán theo từng lớp
+## 11. Layer-by-Layer Diagnosis
 
-| Triệu chứng | Kiểm tra trước |
+| Symptom | Check First |
 |---|---|
-| Không có factory bean | Starter, classpath client, điều kiện auto-configuration, bean thủ công |
-| Có nhiều factory không chọn được | Qualifier, Primary và dependency injection tại từng template |
-| Property thay đổi nhưng endpoint không đổi | Factory thủ công có bind property không, profile/environment nào đang có hiệu lực |
-| Không inject được reactive factory | Adapter thực tế có hỗ trợ reactive trong phiên bản đang dùng không? |
-| Pool cạn | Connection đang giữ ở đâu, có leak, blocking hoặc transaction kéo dài không? |
-| Command timeout | Tải Redis, network, command queue, payload và callback; không chỉ pool size |
-| Không đọc thấy key đã ghi | Cụm/database đúng chưa, key serializer và read routing có khớp không? |
-| Sau failover vẫn lỗi | Topology configuration, node address, client refresh và credential |
-| Shutdown còn thread/connection | Ownership factory/client/resources, lifecycle và workload chưa dừng |
+| Missing factory bean | Starter, client on classpath, auto-configuration conditions, manual beans |
+| Multiple factories cannot be resolved | `@Qualifier`, `@Primary`, and injection points on each template |
+| Property changes do not change endpoint | Does a manual factory bind properties? Which profile/environment is active? |
+| Cannot inject reactive factory | Does the actual adapter support reactive in the version in use? |
+| Pool exhausted | Where connections are held, leaks, blocking calls, or long-running transactions |
+| Command timeout | Redis load, network, command queues, payloads, and callbacks—not just pool size |
+| Written keys not readable | Right cluster/database? Do key serializers and read routing match? |
+| Errors persist after failover | Topology configuration, node addresses, client refresh, and credentials |
+| Threads/connections remain at shutdown | Ownership of factory/client/resources, lifecycle, and unstopped workloads |
 
-Exception được đưa về hệ thống `DataAccessException` giúp tầng ứng dụng xử lý nhất quán hơn, nhưng cần giữ nguyên nhân gốc để chẩn đoán. Không coi mọi `DataAccessException` là lỗi tạm thời để retry.
+Translating exceptions into Spring's `DataAccessException` hierarchy helps upper layers handle errors consistently, but preserve the root cause for diagnostics. Do not treat every `DataAccessException` as a transient error safe to retry.
 
-Timeout của một thao tác ghi vẫn có thể là kết quả chưa rõ: server đã ghi nhưng phản hồi bị mất. Việc Spring dịch exception không làm thao tác tự rollback hoặc tự idempotent.
+A timeout on a write operation still leaves an indeterminate result: the server may have applied the write while the reply was lost. Spring's exception translation does not roll back the operation or make it idempotent.
 
-## 12. Bài thực hành và tiêu chí hoàn tất
+## 12. Hands-On Practice and Completion Criteria
 
-Thực hiện trên môi trường Redis thử nghiệm riêng:
+Perform the following against a dedicated test Redis environment:
 
-1. Tạo ứng dụng Boot với starter mặc định. Xác định factory thực tế và template đang dùng nó.
-2. Ghi một String có TTL bằng `StringRedisTemplate`, đọc lại và kiểm tra key bằng công cụ ngoài Java.
-3. Chuyển sang Jedis theo cấu hình dependency/property, giữ nguyên service và serializer. Kiểm tra lại dữ liệu và TTL.
-4. Tạo một bean factory thủ công rồi thay property Boot để quan sát cấu hình nào có hiệu lực. Sau đó bind rõ cấu hình muốn sử dụng.
-5. Tạo hai factory và hai template có qualifier, ghi vào hai môi trường/namespace thử nghiệm để kiểm tra routing đúng.
-6. Với pool nhỏ, tạo tải có kiểm soát để quan sát chờ mượn và từ chối. Đo thời gian giữ tài nguyên trước khi tăng pool.
-7. Dừng ứng dụng và xác minh tài nguyên thuộc ownership đã được đóng.
-8. Mô tả tại sao một singleton factory hoặc template có thể dùng chung nhưng một `RedisConnection` wrapper không nên giữ chung cho mọi thread.
+1. Create a Boot application with the default starter. Identify the actual factory created and the template using it.
+2. Write a String with a TTL using `StringRedisTemplate`, read it back, and inspect the key using an external tool.
+3. Switch to Jedis via dependency/property configuration while keeping the service and serializers unchanged. Verify the data and TTL.
+4. Add a manual factory bean and change Boot properties to observe which configuration takes effect. Then explicitly bind the intended configuration.
+5. Configure two factories and two qualified templates, writing to two test environments/namespaces to verify proper routing.
+6. With a small pool, generate controlled load to observe borrow waiting and rejections. Measure resource hold time before enlarging the pool.
+7. Shut down the application and confirm owned resources are closed.
+8. Explain why a singleton factory or template can be shared while a `RedisConnection` wrapper should not be shared across threads.
 
-Một cấu hình hoàn chỉnh cần trả lời được:
+A complete configuration should be able to answer:
 
 ```text
-Factory nào đang được tạo, bởi Boot hay code thủ công?
-Driver và bộ phiên bản nào đang được dùng?
-Topology, endpoint và quyền truy cập nào có hiệu lực?
-Template nào nối với factory nào, dùng serializer gì?
-Connection thông thường, blocking và transaction được cấp thế nào?
-Pool/queue/timeout giới hạn ở đâu?
-Ai sở hữu việc khởi tạo, dừng và hủy tài nguyên?
+Which factory is being created, by Boot or by manual code?
+Which driver and version set are in use?
+Which topology, endpoints, and permissions are effective?
+Which template connects to which factory, and with what serializers?
+How are normal, blocking, and transactional connections allocated?
+Where are pool/queue/timeout limits enforced?
+Who owns initialization, stopping, and destruction of resources?
 ```
 
-Khi các câu hỏi này rõ, việc chọn Lettuce hay Jedis trở thành một quyết định có thể kiểm tra. Factory là điểm nối giữa Spring và driver; tính đúng của dữ liệu, tài nguyên và luồng xử lý vẫn phải được thiết kế ở đúng lớp của nó.
+Once these questions are clear, choosing between Lettuce and Jedis becomes a testable engineering decision. The factory is the bridge between Spring and the driver; correctness of data, resources, and execution flow must still be designed at the proper layer.

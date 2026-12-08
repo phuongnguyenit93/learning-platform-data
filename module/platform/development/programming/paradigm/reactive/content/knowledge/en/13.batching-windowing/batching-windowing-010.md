@@ -1,19 +1,19 @@
-# Nhiều nhóm, nhóm không được tiêu thụ và nguy cơ tắc nghẽn
+# Many Groups, Unconsumed Groups, and the Risk of Backpressure Deadlock
 
-`groupBy` rất hữu ích khi một luồng sự kiện cần được xử lý riêng theo khóa, chẳng hạn gom cập nhật theo khách hàng, tài khoản hoặc thiết bị. Tuy nhiên, mỗi khóa tạo ra một `GroupedFlux` riêng. Nếu nguồn có quá nhiều khóa, nếu một nhóm không được subscribe hoặc nếu downstream chỉ tiêu thụ một số nhóm trong khi các nhóm khác tiếp tục nhận dữ liệu, các hàng đợi nội bộ có thể đầy và làm pipeline ngừng tiến triển.
+`groupBy` is very useful when an event stream needs to be handled separately by key, such as grouping updates by customer, account, or device. However, each key creates a separate `GroupedFlux`. If the source has too many keys, if a group is not subscribed to, or if downstream only consumes some groups while other groups keep receiving data, internal queues can fill up and prevent the pipeline from making progress.
 
-Trong module `REACTIVE_PROGRAMMING`, người học thực hành các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams; đồng thời sử dụng `Mono`, `Flux`, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Bài học này giải thích vòng đời của nhóm và cửa sổ, mối quan hệ giữa demand ở luồng ngoài với demand của từng luồng con, cũng như cách thiết kế để tránh tắc nghẽn khi chia nhóm.
+In the `REACTIVE_PROGRAMMING` module, learners practice asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; while using `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. This lesson explains the lifecycle of groups and windows, the relationship between demand on the outer stream and demand on each inner stream, and how to design to avoid deadlock/stalls when grouping.
 
-## 1. `groupBy` tạo ra một luồng con cho mỗi khóa
+## 1. `groupBy` creates an inner stream per key
 
-`groupBy(keyMapper)` biến một `Flux<T>` thành `Flux<GroupedFlux<K, T>>`. Mỗi giá trị khóa khác nhau được quan sát sẽ tạo một nhóm. Các phần tử có cùng khóa được chuyển vào cùng `GroupedFlux`.
+`groupBy(keyMapper)` transforms a `Flux<T>` into a `Flux<GroupedFlux<K, T>>`. Each distinct observed key creates a group. Elements with the same key are routed into the same `GroupedFlux`.
 
 ```java
 Flux<GroupedFlux<String, OrderEvent>> groups = orderEvents
     .groupBy(OrderEvent::customerId);
 ```
 
-Ví dụ, nguồn phát các sự kiện sau:
+For example, the source emits the following events:
 
 ```text
 customer=A: order-created
@@ -23,9 +23,9 @@ customer=C: order-created
 customer=B: order-shipped
 ```
 
-`groupBy` tạo ba nhóm A, B và C. Nhóm A nhận hai sự kiện của A theo thứ tự nguồn; nhóm B nhận hai sự kiện của B; nhóm C nhận một sự kiện. Mỗi nhóm có thể được xử lý bằng một pipeline riêng.
+`groupBy` creates three groups: A, B, and C. Group A receives A's two events in source order; group B receives B's two events; group C receives one event. Each group can be handled by its own pipeline.
 
-Mỗi `GroupedFlux` là một publisher đơn subscriber (*unicast*): một nhóm chỉ nên được subscribe một lần. Không chia sẻ cùng một `GroupedFlux` cho nhiều consumer độc lập bằng cách gọi `subscribe` nhiều lần. Nếu cần nhiều thành phần cùng quan sát một nhóm, hãy nhân bản hoặc chia sẻ dữ liệu bằng một operator phù hợp sau khi đã có một consumer sở hữu nhóm.
+Each `GroupedFlux` is a single-subscriber (*unicast*) publisher: a group should be subscribed to only once. Do not share the same `GroupedFlux` across multiple independent consumers by calling `subscribe` multiple times. If multiple components need to observe the same group, replicate or share the data via an appropriate operator after a single consumer owns the group.
 
 ```java
 Flux<ProcessedEvent> processed = orderEvents
@@ -35,18 +35,18 @@ Flux<ProcessedEvent> processed = orderEvents
     ));
 ```
 
-Ở đây `flatMap` subscribe vào các nhóm được tạo ra, còn `concatMap` bên trong mỗi nhóm xử lý tuần tự các sự kiện của cùng một khách hàng. Các nhóm khác nhau có thể được xử lý đồng thời.
+Here `flatMap` subscribes to the created groups, while `concatMap` inside each group sequentially processes events belonging to the same customer. Different groups can be processed concurrently.
 
-Điểm cần nhớ là `groupBy` không chỉ thêm một thuộc tính khóa vào phần tử. Nó tạo các publisher con có vòng đời và nhu cầu tiêu thụ riêng. Vì thế, downstream phải quản lý cả luồng chứa nhóm lẫn từng luồng nhóm.
+The key point to remember is that `groupBy` does not merely attach a key property to elements. It creates inner publishers with their own lifecycles and consumption requirements. Therefore, downstream must manage both the outer stream of groups and each inner group stream.
 
-## 2. Hai tầng demand phải cùng được đáp ứng
+## 2. Two levels of demand must both be satisfied
 
-Sau `groupBy`, có hai tầng tiêu thụ:
+After `groupBy`, there are two levels of consumption:
 
-1. **Luồng ngoài** phát các `GroupedFlux` mới. Subscriber của luồng ngoài cần request và nhận các nhóm.
-2. **Từng luồng nhóm** phát các phần tử thuộc khóa đó. Mỗi nhóm cần được subscribe và được tiêu thụ để giải phóng các phần tử đang chờ.
+1. **The outer stream** emits new `GroupedFlux` instances. The outer subscriber must request and receive the groups.
+2. **Each group stream** emits elements belonging to that key. Each group must be subscribed to and consumed to drain pending elements.
 
-Sơ đồ luồng dữ liệu:
+Dataflow diagram:
 
 ```text
                     Flux<Event>
@@ -64,26 +64,26 @@ Sơ đồ luồng dữ liệu:
                  downstream processing
 ```
 
-Chỉ subscribe vào luồng ngoài là chưa đủ nếu các `GroupedFlux` được phát ra nhưng không được tiêu thụ. Một nhóm không được subscribe có thể giữ các phần tử trong hàng đợi nội bộ. Khi hàng đợi hoặc vùng prefetch bị lấp đầy, nhóm đó có thể ngăn `groupBy` tiếp tục lấy dữ liệu từ upstream. Khi nguồn không thể phát thêm, những nhóm khác cũng có thể ngừng nhận phần tử dù subscriber của chúng vẫn đang chờ.
+Subscribing only to the outer stream is not enough if emitted `GroupedFlux` instances are not consumed. An unsubscribed group can hold elements in its internal queue. When that queue or the prefetch buffer fills up, that group can prevent `groupBy` from continuing to pull data from upstream. When the source can no longer emit, other groups may also stop receiving elements even though their subscribers are waiting.
 
-Do đó, quy tắc cơ bản là: **mọi nhóm được tạo ra phải được tiêu thụ hoặc được xử lý bằng một chính sách loại bỏ có chủ đích**. Không tạo nhóm rồi bỏ quên publisher con.
+Hence, the fundamental rule is: **every created group must be consumed or handled by an intentional discarding policy**. Never create groups and leave inner publishers neglected.
 
-## 3. Vì sao nhóm không được tiêu thụ có thể làm pipeline đứng lại?
+## 3. Why can an unconsumed group stall the pipeline?
 
-Reactive Streams dùng demand để giới hạn số phần tử được phát. `groupBy` cần tiếp nhận phần tử nguồn, xác định khóa và chuyển phần tử vào hàng đợi của nhóm tương ứng. Nếu downstream không tiêu thụ một nhóm, phần tử thuộc nhóm đó vẫn cần nơi lưu tạm trong lúc chờ.
+Reactive Streams uses demand to bound the number of emitted elements. `groupBy` needs to receive source elements, determine their keys, and route each element into the corresponding group's queue. If downstream does not consume a group, elements for that group still need temporary storage while waiting.
 
-Một chuỗi sự kiện có thể diễn ra như sau:
+A sequence of events can unfold like this:
 
-1. Nguồn phát các sự kiện thuộc A, B và C.
-2. `groupBy` tạo các nhóm tương ứng và đưa nhóm ra luồng ngoài.
-3. Downstream chỉ subscribe vào A và B; nhóm C không được subscribe.
-4. Nguồn tiếp tục phát nhiều sự kiện C. Các phần tử này tích lũy trong hàng đợi dành cho C.
-5. Khi khả năng đệm hoặc lượng request đã cấp bị sử dụng hết, `groupBy` không thể tiếp tục nhận dữ liệu theo cách cần thiết.
-6. Pipeline có thể ngừng tiến triển, kể cả khi A và B vẫn còn dữ liệu cần xử lý.
+1. The source emits events belonging to A, B, and C.
+2. `groupBy` creates the corresponding groups and emits them on the outer stream.
+3. Downstream subscribes only to A and B; group C is not subscribed to.
+4. The source keeps emitting many C events. These elements accumulate in C's queue.
+5. Once buffer capacity or granted request capacity is exhausted, `groupBy` can no longer keep receiving data as needed.
+6. The pipeline can stop making progress, even when A and B still have data to process.
 
-Đây là một dạng tắc nghẽn do backpressure và tiêu thụ không đầy đủ. Không nhất thiết có thread nào bị khóa; ứng dụng có thể chỉ đơn giản là không còn tín hiệu mới được chuyển xuống.
+This is a form of stall caused by backpressure and incomplete consumption. No thread has to be locked; the application may simply stop forwarding new signals downstream.
 
-### Ví dụ dễ gây tắc nghẽn
+### Example prone to stalling
 
 ```java
 Flux<GroupedFlux<String, OrderEvent>> groups = orderEvents
@@ -94,20 +94,20 @@ groups
     .flatMap(group -> group);
 ```
 
-Pipeline chỉ giữ nhóm A. Những nhóm khác bị loại bỏ khỏi luồng ngoài mà các phần tử bên trong chúng không được tiêu thụ. Với nguồn có nhiều sự kiện thuộc các khóa khác, những nhóm bị bỏ có thể tích lũy dữ liệu và làm `groupBy` ngừng tiến triển.
+The pipeline only keeps group A. Other groups are filtered out of the outer stream without their inner elements being consumed. With a source emitting many events for other keys, dropped groups can accumulate data and cause `groupBy` to stop progressing.
 
-Nếu chỉ muốn xử lý khách hàng A, cách đơn giản và an toàn hơn là lọc sự kiện trước khi tạo nhóm:
+If you only want to process customer A, the simpler and safer approach is to filter events before creating groups:
 
 ```java
 Flux<OrderEvent> customerAEvents = orderEvents
     .filter(event -> event.customerId().equals("A"));
 ```
 
-Khi chỉ còn một khóa cần xử lý, không cần `groupBy`. Lọc trước giúp giảm số phần tử và tránh tạo những nhóm không cần thiết.
+When only one key needs processing, `groupBy` is unnecessary. Filtering early reduces element count and avoids creating unwanted groups.
 
-## 4. Khi cần bỏ một số nhóm, vẫn phải tiêu thụ chúng
+## 4. When some groups must be dropped, still consume them
 
-Có trường hợp quyết định giữ hay bỏ chỉ có thể đưa ra sau khi nhóm đã được tạo, dựa trên `group.key()`. Nếu loại bỏ nhóm ở luồng ngoài, hãy đảm bảo publisher con bị loại vẫn được drain.
+There are cases where the decision to keep or drop can only be made after the group has been created, based on `group.key()`. If discarding a group on the outer stream, make sure the discarded inner publisher is still drained.
 
 ```java
 Flux<ProcessedEvent> selected = orderEvents
@@ -117,14 +117,14 @@ Flux<ProcessedEvent> selected = orderEvents
             return group.concatMap(event -> process(event));
         }
 
-        // Tiêu thụ và bỏ các phần tử của nhóm không được chọn.
+        // Consume and discard elements of unselected groups.
         return group.thenMany(Flux.empty());
     });
 ```
 
-Nhánh `group.thenMany(Flux.empty())` subscribe vào nhóm, drain các phần tử rồi hoàn tất mà không phát dữ liệu xuống. Cách này tránh để một nhóm bị bỏ quên. Tuy nhiên, nếu có rất nhiều nhóm không hoạt động hoặc nhóm tồn tại lâu dài, việc giữ một subscription cho từng nhóm vẫn tốn tài nguyên.
+The `group.thenMany(Flux.empty())` branch subscribes to the group, drains its elements, and completes without emitting data downstream. This avoids leaving a group neglected. However, if there are very many inactive groups or long-lived groups, keeping a subscription per group still consumes resources.
 
-Nếu điều kiện lọc có thể kiểm tra trên từng sự kiện, hãy ưu tiên lọc trước `groupBy`:
+If the filter condition can be checked per event, prefer filtering before `groupBy`:
 
 ```java
 Flux<ProcessedEvent> selected = orderEvents
@@ -133,37 +133,37 @@ Flux<ProcessedEvent> selected = orderEvents
     .flatMap(group -> group.concatMap(this::process));
 ```
 
-Lọc trước thường giảm cardinality của nhóm, giảm bộ nhớ và làm đơn giản vòng đời. Chỉ dùng cách drain nhóm bị loại khi quyết định thực sự phụ thuộc vào chính nhóm hoặc metadata chỉ có sau khi `groupBy` tạo nhóm.
+Filtering early typically lowers group cardinality, reduces memory, and simplifies lifecycles. Only drain discarded groups when the decision genuinely depends on the group itself or metadata only available after `groupBy` creates the group.
 
-## 5. Cardinality cao làm tăng số nhóm và trạng thái nội bộ
+## 5. High cardinality increases group count and internal state
 
-Một nhóm được tạo cho mỗi khóa khác nhau. Nếu nguồn có vài tenant cố định, số nhóm có thể nhỏ và dễ dự đoán. Nếu khóa là request ID, session ID hoặc một định danh gần như duy nhất cho từng sự kiện, số nhóm có thể tăng theo thời gian.
+One group is created per distinct key. If the source has a few fixed tenants, group count can be small and predictable. If the key is a request ID, session ID, or an identifier nearly unique per event, the number of groups can grow over time.
 
-Ví dụ không phù hợp:
+Unsuitable example:
 
 ```java
 Flux<GroupedFlux<UUID, RequestEvent>> byRequest = requestEvents
     .groupBy(RequestEvent::requestId);
 ```
 
-Nếu mỗi request có một UUID riêng, gần như mỗi phần tử tạo ra một nhóm. Với nguồn dài hạn, cấu trúc nhóm và hàng đợi liên quan có thể tăng nhanh. `groupBy` không phải kho lưu trữ nhóm có TTL và không tự động loại bỏ nhóm chỉ vì một khoảng thời gian không có sự kiện.
+If each request has its own UUID, almost every element creates a new group. With a long-lived source, group structures and associated queues can grow rapidly. `groupBy` is not a TTL-based group store and does not automatically evict a group just because no events arrived for a while.
 
-Khi nguồn hoàn tất, các nhóm được hoàn tất theo vòng đời của nguồn. Với nguồn vô hạn hoặc kết nối lâu dài, nhóm có thể tiếp tục tồn tại miễn là nguồn còn hoạt động. Vì vậy, không nên dùng khóa có cardinality không giới hạn nếu không có chiến lược quản lý vòng đời và tài nguyên.
+When the source completes, groups complete along with the source lifecycle. With an unbounded source or long-lived connection, groups can stay alive as long as the source stays active. Therefore, do not use keys with unbounded cardinality without a lifecycle and resource management strategy.
 
-### Dấu hiệu cardinality đang quá cao
+### Signs that cardinality is too high
 
-- Số nhóm mới tăng liên tục và không giảm.
-- Heap tăng theo thời gian dù tốc độ xử lý mỗi phần tử ổn định.
-- Độ trễ tăng khi số tenant, session hoặc thiết bị tăng.
-- Nhiều publisher con được tạo nhưng có ít subscriber hoạt động.
-- Pipeline ngừng phát dù một số nhóm vẫn có subscriber và đang chờ dữ liệu.
-- Lượng phần tử chờ hoặc prefetch tăng, trong khi throughput downstream giảm.
+- The number of new groups grows continuously and never decreases.
+- Heap usage grows over time even when per-element processing speed is steady.
+- Latency increases as the number of tenants, sessions, or devices grows.
+- Many inner publishers are created while few active subscribers exist.
+- The pipeline stops emitting even though some groups have subscribers waiting for data.
+- Pending element counts or prefetch grow while downstream throughput drops.
 
-Nên đo số nhóm đang hoạt động, số nhóm mới theo khoảng thời gian, kích thước hàng đợi, số subscriber nhóm và độ trễ xử lý. Không nên chỉ nhìn CPU: một pipeline bị backpressure có thể dùng CPU thấp nhưng vẫn không tiến triển.
+Measure active group counts, new groups per time interval, queue sizes, group subscriber counts, and processing latency. Do not look only at CPU: a backpressured pipeline can show low CPU while making no progress.
 
-## 6. `flatMap` concurrency phải phù hợp với số nhóm hoạt động
+## 6. `flatMap` concurrency must match active group count
 
-Một cách phổ biến để tiêu thụ nhóm là `flatMap`. Tuy nhiên, overload có giới hạn concurrency chỉ subscribe đồng thời vào một số publisher con nhất định.
+A common way to consume groups is `flatMap`. However, the bounded-concurrency overload only subscribes simultaneously to a fixed number of inner publishers.
 
 ```java
 Flux<Result> results = events
@@ -171,9 +171,9 @@ Flux<Result> results = events
     .flatMap(group -> group.concatMap(this::process), 8);
 ```
 
-Ví dụ này chỉ cho phép tối đa tám nhóm được xử lý đồng thời. Nếu hệ thống đảm bảo có không quá tám nhóm hoạt động, giới hạn đó có thể phù hợp. Nếu nguồn có thể tạo nhiều nhóm hơn và các nhóm chưa được subscribe tiếp tục nhận phần tử, các hàng đợi của nhóm đang chờ có thể đầy. Khi đó, `groupBy` có thể bị tắc nghẽn.
+This example allows at most eight groups to be processed concurrently. If the system guarantees no more than eight active groups, that limit can work. If the source can create more groups and unsubscribed groups keep receiving elements, queues of waiting groups can fill up. Then `groupBy` can stall.
 
-Với cardinality nhỏ và có giới hạn rõ ràng, hãy chọn concurrency đủ để tiêu thụ mọi nhóm có thể hoạt động đồng thời:
+With small, clearly bounded cardinality, choose concurrency high enough to consume all concurrently active groups:
 
 ```java
 int maximumActiveTenants = 16;
@@ -186,11 +186,11 @@ Flux<Result> results = events
     );
 ```
 
-Ở ví dụ này, giả định hệ thống có tối đa 16 tenant hoạt động trong subscription. `32` là prefetch được chọn cho `groupBy`; `16` là concurrency để subscribe và drain các nhóm. Các giá trị chỉ có ý nghĩa khi phù hợp với giới hạn thực tế của nguồn và khả năng xử lý.
+In this example, the system is assumed to have at most 16 active tenants in the subscription. `32` is the prefetch chosen for `groupBy`; `16` is the concurrency to subscribe to and drain the groups. Values only make sense when aligned with actual source limits and processing capacity.
 
-Không nên giải quyết cardinality không giới hạn bằng cách đặt concurrency cực lớn một cách tùy tiện. Điều đó có thể tạo quá nhiều subscription con, công việc đồng thời và tài nguyên giữ lại. Nếu không thể xác định giới hạn số nhóm, hãy xem xét mô hình phân vùng hữu hạn hoặc một chiến lược xử lý khác.
+Do not attempt to solve unbounded cardinality by arbitrarily setting an enormous concurrency. That can spawn excessive inner subscriptions, concurrent tasks, and retained resources. If group count cannot be bounded, consider a finite partitioning model or a different processing strategy.
 
-### Vì sao `concatMap` ở tầng nhóm có thể không phù hợp?
+### Why might `concatMap` at the group level be unsuitable?
 
 ```java
 events
@@ -198,9 +198,9 @@ events
     .concatMap(group -> group.concatMap(this::process));
 ```
 
-`concatMap` bên ngoài chỉ subscribe vào một nhóm tại một thời điểm. Với nguồn dài hạn, nhóm đầu tiên có thể không bao giờ hoàn tất vì nguồn tổng thể vẫn tiếp tục phát. Các nhóm tiếp theo không được subscribe và có thể tích lũy dữ liệu. Đây là một nguyên nhân phổ biến khiến pipeline `groupBy` kết hợp `concatMap` bên ngoài bị đứng.
+Outer `concatMap` subscribes to only one group at a time. On a long-lived source, the first group may never complete because the overall source keeps emitting. Subsequent groups are never subscribed to and can accumulate data. This is a common cause of stalls in pipelines combining `groupBy` with an outer `concatMap`.
 
-Nếu cần xử lý tuần tự trong từng nhóm nhưng đồng thời giữa các nhóm, dùng `flatMap` ở tầng ngoài và `concatMap` ở tầng trong:
+If you need sequential processing within each group but concurrent processing across groups, use `flatMap` at the outer level and `concatMap` at the inner level:
 
 ```java
 events
@@ -208,19 +208,19 @@ events
     .flatMap(group -> group.concatMap(this::process));
 ```
 
-Hãy nhớ rằng `flatMap` mặc định cũng có giới hạn concurrency. Nếu số nhóm có thể hoạt động đồng thời vượt giới hạn đó, cần đánh giá lại cardinality và khả năng drain nhóm.
+Remember that default `flatMap` also has a concurrency limit. If the number of concurrently active groups can exceed that limit, re-evaluate cardinality and group draining capacity.
 
-## 7. Dùng `window` khi cần chia luồng thành các đoạn hữu hạn
+## 7. Using `window` when splitting streams into finite segments
 
-`window` cũng tạo publisher con, nhưng ranh giới cửa sổ dựa trên số phần tử, thời gian hoặc điều kiện thay vì khóa. Ví dụ:
+`window` also creates inner publishers, but window boundaries are based on element count, time, or a condition rather than keys. Example:
 
 ```java
 Flux<Flux<Event>> windows = events.window(100);
 ```
 
-Mỗi cửa sổ chứa tối đa 100 phần tử. Sau khi đủ số phần tử, cửa sổ hiện tại hoàn tất và một cửa sổ mới được tạo. Khác với `groupBy`, số cửa sổ tăng theo thời gian nhưng mỗi cửa sổ có vòng đời hữu hạn nếu điều kiện đóng được đáp ứng.
+Each window holds at most 100 elements. Once full, the current window completes and a new window is created. Unlike `groupBy`, windows increase over time while each window has a finite lifecycle if its closing condition is met.
 
-`window` cũng yêu cầu tiêu thụ các publisher con. Nếu cửa sổ được phát ra nhưng không được subscribe, các phần tử của cửa sổ có thể bị giữ lại và làm nguồn chậm hoặc ngừng tiến triển.
+`window` also requires consuming inner publishers. If windows are emitted without being subscribed to, window elements can be retained and slow down or stall the source.
 
 ```java
 Flux<BatchResult> results = events
@@ -232,11 +232,11 @@ Flux<BatchResult> results = events
     );
 ```
 
-Ví dụ tạo cửa sổ theo giới hạn 100 phần tử hoặc một giây, sau đó tiêu thụ từng cửa sổ bằng cách gom thành danh sách và xử lý. Vì mỗi cửa sổ được tiêu thụ trong `flatMap`, dữ liệu bên trong có subscriber. Nếu xử lý batch bất đồng bộ, có thể giới hạn concurrency của `flatMap` để kiểm soát số batch đang chạy; cần cân bằng giới hạn này với tốc độ tạo cửa sổ để tránh hàng đợi tăng không kiểm soát.
+This example creates windows bounded by 100 elements or one second, then consumes each window by collecting it into a list and processing it. Because each window is consumed in `flatMap`, inner data has a subscriber. If batch processing is asynchronous, you can bound `flatMap` concurrency to control running batches; balance that limit against window creation rate to prevent uncontrolled queue growth.
 
-## 8. Dùng `buffer` khi không cần publisher con
+## 8. Using `buffer` when an inner publisher is not needed
 
-Nếu mục tiêu chỉ là gom phần tử thành một collection, `buffer` thường đơn giản hơn `groupBy` hoặc `window`:
+If the goal is simply collecting elements into a collection, `buffer` is often simpler than `groupBy` or `window`:
 
 ```java
 Flux<BatchResult> results = events
@@ -245,26 +245,26 @@ Flux<BatchResult> results = events
     .concatMap(batch -> batchService.process(batch));
 ```
 
-`bufferTimeout` phát `List<T>` khi đạt giới hạn kích thước hoặc thời gian. Downstream nhận collection trực tiếp, không cần subscribe thêm vào một `Flux` con. Điều này tránh lớp vòng đời publisher con có thể bị bỏ quên.
+`bufferTimeout` emits `List<T>` when the size or time limit is reached. Downstream receives the collection directly without needing to subscribe to an inner `Flux`. This avoids an inner-publisher lifecycle layer that could be overlooked.
 
-`buffer` vẫn có chi phí bộ nhớ. Hãy giới hạn kích thước và thời gian, đồng thời kiểm soát số batch đang được xử lý. Nếu dùng `flatMap` để xử lý nhiều batch đồng thời, hãy giới hạn concurrency; nếu thứ tự batch phải được giữ, dùng `concatMap`.
+`buffer` still has memory cost. Bound size and time, and control how many batches are being processed. If using `flatMap` to process multiple batches concurrently, limit concurrency; if batch order must be preserved, use `concatMap`.
 
-### Chọn operator theo cấu trúc dữ liệu cần có
+### Choosing the operator by required data structure
 
-| Nhu cầu | Operator phù hợp | Rủi ro chính |
+| Need | Suitable operator | Main risk |
 |---|---|---|
-| Gom theo khóa và xử lý riêng từng khóa | `groupBy` | Cardinality cao, nhóm không được tiêu thụ, số nhóm hoạt động lớn. |
-| Chia thành các đoạn theo số lượng/thời gian | `window`, `windowTimeout` | Publisher con không được drain hoặc quá nhiều cửa sổ đang xử lý. |
-| Gom thành danh sách theo số lượng/thời gian | `buffer`, `bufferTimeout` | Danh sách lớn hoặc nhiều batch đang chờ. |
-| Chỉ lọc một số khóa cụ thể | `filter` trước `groupBy` | Nếu lọc sau `groupBy`, nhóm bị loại có thể không được drain. |
+| Group by key and process each key separately | `groupBy` | High cardinality, unconsumed groups, large active group count. |
+| Split into segments by count/time | `window`, `windowTimeout` | Undrained inner publishers or too many concurrent windows processing. |
+| Collect into lists by count/time | `buffer`, `bufferTimeout` | Large lists or many queued batches. |
+| Filter only specific keys | `filter` before `groupBy` | If filtering after `groupBy`, dropped groups may go undrained. |
 
-## 9. Chiến lược thay thế khi khóa có cardinality lớn
+## 9. Alternative strategies when keys have high cardinality
 
-Nếu cần xử lý theo khóa nhưng số khóa không thể giới hạn, hãy cân nhắc thay đổi mô hình.
+If per-key processing is required but the number of keys cannot be bounded, consider changing the model.
 
-### Phân vùng thành số shard cố định
+### Partitioning into a fixed number of shards
 
-Thay vì tạo một nhóm cho mỗi tenant, có thể ánh xạ tenant vào một số shard hữu hạn:
+Instead of creating one group per tenant, you can map tenants onto a finite number of shards:
 
 ```java
 int shardCount = 32;
@@ -278,38 +278,38 @@ Flux<ShardEvent> sharded = events
     ), shardCount);
 ```
 
-Số nhóm tối đa được giới hạn bởi `shardCount`. Các tenant khác nhau có thể rơi vào cùng shard và được xử lý tuần tự trong shard đó. Điều này có thể giảm concurrency nhưng giữ thứ tự tương đối trong mỗi shard. Cần đánh giá phân bố khóa để tránh một shard nóng làm giảm thông lượng.
+Maximum group count is bounded by `shardCount`. Different tenants can fall into the same shard and be processed sequentially within that shard. This can reduce concurrency while preserving relative order per shard. Evaluate key distribution to avoid a hot shard reducing throughput.
 
-Phân vùng theo hash không tự tạo thứ tự nghiệp vụ toàn cục. Nếu cần bảo đảm thứ tự theo từng tenant, các sự kiện của cùng tenant phải luôn ánh xạ vào cùng shard và bước xử lý trong shard phải tuần tự.
+Hash partitioning does not automatically create global business ordering. If per-tenant ordering must be guaranteed, events for the same tenant must always map to the same shard and processing inside each shard must be sequential.
 
-### Xử lý theo cửa sổ thay vì giữ nhóm sống lâu
+### Windowed processing instead of keeping long-lived groups
 
-Nếu nghiệp vụ chỉ cần tổng hợp trong từng phút hoặc từng khoảng ngắn, hãy dùng `window` hoặc `buffer` theo thời gian thay vì duy trì một nhóm lâu dài cho mỗi khóa. Sau khi cửa sổ hoàn tất, kết quả có thể được ghi ra kho lưu trữ và trạng thái tạm được giải phóng.
+If business logic only needs aggregates per minute or over short intervals, use time-based `window` or `buffer` rather than maintaining a long-lived group per key. After a window completes, results can be persisted to a data store and temporary state released.
 
-### Dùng kho trạng thái có TTL hoặc hệ thống phân vùng bên ngoài
+### Using a TTL state store or external partitioning
 
-Với dữ liệu có số khóa lớn, có thể lưu trạng thái theo khóa trong cache hoặc kho dữ liệu có chính sách TTL, hoặc phân vùng thông điệp tại broker. Pipeline reactive chỉ xử lý các partition hữu hạn. TTL và việc xóa trạng thái cần dựa trên yêu cầu nghiệp vụ; không nên xóa nhóm chỉ vì tạm thời không có sự kiện nếu một sự kiện đến muộn vẫn cần trạng thái trước đó.
+For data with many keys, per-key state can be stored in a cache or data store with a TTL policy, or messages can be partitioned at the broker. The reactive pipeline only processes finite partitions. TTL and state eviction must be grounded in business requirements; do not delete a group solely due to brief inactivity if a late-arriving event still needs prior state.
 
-## 10. Backpressure và các điểm cần giám sát
+## 10. Backpressure and monitoring points
 
-Khi `groupBy` tạo nhiều nhóm, backpressure xuất hiện ở cả luồng ngoài lẫn các luồng nhóm. Subscriber cần request nhóm mới và từng nhóm cần demand để lấy phần tử. `prefetch` ảnh hưởng đến lượng phần tử được yêu cầu trước, nhưng tăng prefetch không giải quyết được việc không tiêu thụ nhóm.
+When `groupBy` creates multiple groups, backpressure appears on both the outer stream and the group streams. Subscribers must request new groups, and each group needs demand to pull elements. `prefetch` affects how many elements are requested ahead, yet raising prefetch does not fix unconsumed groups.
 
-Một số chỉ số hữu ích:
+Useful metrics:
 
-- Số nhóm đang hoạt động và số nhóm được tạo trong mỗi khoảng thời gian.
-- Số nhóm đã được subscribe, số nhóm đang chờ subscriber và số nhóm bị loại bỏ.
-- Số phần tử được nhận, xử lý, bỏ qua và đang chờ theo từng shard hoặc nhóm.
-- Độ trễ từ lúc nhận sự kiện đến lúc xử lý xong.
-- Số batch/window đang mở và số batch đang xử lý đồng thời.
-- Dung lượng heap, mức sử dụng queue và số lần phát hiện quá tải.
+- Active group count and groups created per time interval.
+- Subscribed group count, groups awaiting subscription, and discarded groups.
+- Elements received, processed, dropped, and queued per shard or group.
+- Latency from receiving an event to finishing processing.
+- Open batches/windows count and concurrently processing batches.
+- Heap usage, queue utilization, and overload detection counts.
 
-Nếu một nhóm xử lý chậm, các phần tử của nhóm đó có thể tích lũy. Tăng concurrency có thể giúp nếu tài nguyên downstream còn dư, nhưng cũng có thể làm quá tải cơ sở dữ liệu hoặc dịch vụ bên ngoài. Cần giới hạn cả số nhóm đang chạy và số yêu cầu trong mỗi nhóm.
+If one group processes slowly, elements for that group can accumulate. Increasing concurrency can help if downstream resources have headroom, yet can also overload databases or external services. Bound both the number of running groups and concurrent requests within each group.
 
-Không nên dùng `onBackpressureBuffer()` như giải pháp chung cho một nhóm không được tiêu thụ. Buffer chỉ chuyển tắc nghẽn thành việc giữ thêm dữ liệu trong bộ nhớ; nếu nguồn tiếp tục nhanh hơn consumer, bộ nhớ vẫn có thể tăng đến giới hạn. Hãy giải quyết nguyên nhân bằng cách drain nhóm, giới hạn cardinality, giảm tải hoặc dùng một mô hình phân vùng khác.
+Do not use `onBackpressureBuffer()` as a general workaround for an unconsumed group. Buffering only shifts a stall into holding more data in memory; if the source remains faster than the consumer, memory can still grow to its limit. Fix the root cause by draining groups, bounding cardinality, shedding load, or using a different partitioning model.
 
-## 11. Kiểm thử nhóm không được tiêu thụ và cardinality
+## 11. Testing unconsumed groups and cardinality
 
-`StepVerifier` có thể kiểm tra nhóm được tạo và các phần tử bên trong được chuyển đúng. Với `groupBy`, cần subscribe và drain từng nhóm trong bài kiểm thử.
+`StepVerifier` can verify that groups are created and inner elements are routed properly. With `groupBy`, subscribe to and drain every group in tests.
 
 ```java
 Flux<String> source = Flux.just(
@@ -325,26 +325,26 @@ StepVerifier.create(processed)
     .verifyComplete();
 ```
 
-Không kiểm tra thứ tự xen kẽ toàn cục vì `flatMap` có thể phát kết quả theo lịch xử lý các nhóm. Có thể kiểm tra riêng thứ tự trong từng nhóm bằng cách thu thập kết quả theo khóa hoặc dùng nguồn và operator có tính đồng bộ trong bài kiểm thử.
+Do not assert global interleaved order because `flatMap` may emit results according to group scheduling. You can check order within each individual group by collecting results per key or using synchronous sources and operators in tests.
 
-Các tình huống cần kiểm thử:
+Scenarios to test:
 
-1. Số khóa thấp và mọi nhóm đều được tiêu thụ.
-2. Số khóa đạt giới hạn thiết kế và concurrency đủ để drain nhóm.
-3. Nhóm bị loại được drain hoặc dữ liệu đã được lọc trước `groupBy`.
-4. Nguồn dài hạn tiếp tục phát vào nhiều nhóm mà không để publisher con bị bỏ quên.
-5. Một nhóm xử lý chậm trong khi các nhóm khác vẫn có thể tiến triển theo chính sách concurrency.
-6. Lỗi trong một nhóm được xử lý theo chính sách; không để lỗi bị che giấu hoặc làm dừng nguồn ngoài ý muốn.
-7. Cancel downstream làm hủy subscription và giải phóng tài nguyên thuộc nguồn.
-8. Buffer hoặc window được tiêu thụ đầy đủ và có giới hạn kích thước/concurrency phù hợp.
+1. Low key count with every group consumed.
+2. Key count reaching the design limit with sufficient concurrency to drain groups.
+3. Discarded groups drained, or data filtered before `groupBy`.
+4. Long-lived source continuing to emit into multiple groups without leaving inner publishers neglected.
+5. One slow group while other groups can still progress according to concurrency policy.
+6. Error in one group handled per policy; errors neither hidden nor unexpectedly stopping the source.
+7. Downstream cancel cancelling the subscription and releasing source resources.
+8. Buffers or windows fully consumed with appropriate size/concurrency bounds.
 
-Với bài kiểm thử có thời gian hoặc nguồn bất đồng bộ, sử dụng scheduler ảo, latch hoặc tín hiệu đồng bộ hóa. Tránh dựa vào `Thread.sleep` để tái hiện tắc nghẽn vì kết quả dễ phụ thuộc tốc độ máy.
+For tests involving time or asynchronous sources, use virtual schedulers, latches, or synchronization signals. Avoid relying on `Thread.sleep` to reproduce stalls, as outcomes easily depend on machine speed.
 
-## 12. Tình huống thực tế: xử lý cập nhật theo khách hàng
+## 12. Real-world scenario: processing per-customer updates
 
-Một hệ thống nhận sự kiện từ nhiều khách hàng. Mỗi khách hàng có thể phát liên tục các cập nhật trạng thái. Yêu cầu là cập nhật trạng thái của cùng một khách hàng theo thứ tự, trong khi nhiều khách hàng khác nhau được xử lý đồng thời.
+A system receives events from many customers. Each customer can continuously emit state updates. The requirement is to update state for the same customer in order, while different customers are processed concurrently.
 
-Nếu số khách hàng đang hoạt động được giới hạn và có thể dự đoán, `groupBy` là lựa chọn phù hợp:
+If the number of active customers is bounded and predictable, `groupBy` is a good fit:
 
 ```java
 int maxActiveCustomers = 24;
@@ -360,22 +360,22 @@ Flux<UpdateResult> results = customerEvents
     );
 ```
 
-`filter` giảm số khóa không cần xử lý trước khi tạo nhóm. `concatMap` giữ thứ tự cập nhật trong mỗi khách hàng. `flatMap` cho phép xử lý nhiều khách hàng đồng thời, với concurrency được chọn theo giới hạn số khách hàng hoạt động và năng lực của dịch vụ trạng thái. Nếu số khách hàng hoạt động có thể vượt `maxActiveCustomers`, cần đánh giá lại mô hình để tránh nhóm chưa được drain.
+`filter` reduces unnecessary keys before creating groups. `concatMap` preserves update order per customer. `flatMap` allows processing multiple customers concurrently, with concurrency chosen according to the active customer limit and state service capacity. If active customers can exceed `maxActiveCustomers`, re-evaluate the model to avoid undrained groups.
 
-Nếu số khách hàng không giới hạn hoặc mỗi khách hàng chỉ xuất hiện một vài lần trong nguồn dài hạn, có thể phân vùng theo số shard cố định hoặc xử lý theo cửa sổ. Lựa chọn phải dựa trên yêu cầu thứ tự, thời gian sống của trạng thái và khả năng giới hạn số nhóm.
+If customer count is unbounded or each customer appears only a few times in a long-lived stream, you can partition across a fixed number of shards or process in windows. The choice should reflect ordering requirements, state lifetime, and the ability to bound group count.
 
-## 13. Checklist tránh tắc nghẽn khi gom và chia luồng
+## 13. Checklist for avoiding stalls when batching and splitting streams
 
-- Xác định cardinality của khóa trước khi dùng `groupBy`.
-- Đảm bảo mọi `GroupedFlux` được subscribe và tiêu thụ hoặc drain theo chính sách rõ ràng.
-- Lọc các phần tử không cần thiết trước `groupBy` khi có thể.
-- Chọn `flatMap` concurrency đủ cho số nhóm đồng thời đã giới hạn; không giả định concurrency mặc định luôn đủ.
-- Tránh `concatMap` ở tầng ngoài khi nhóm có thể sống lâu hoặc không hoàn tất cho đến khi nguồn tổng thể kết thúc.
-- Không dùng khóa gần như duy nhất cho mỗi phần tử nếu không có chiến lược giới hạn vòng đời.
-- Giới hạn prefetch, buffer, số batch và concurrency theo tài nguyên downstream.
-- Dùng `window`/`buffer` nếu cần chia theo số lượng hoặc thời gian mà không cần nhóm lâu dài theo khóa.
-- Cân nhắc shard cố định, partition broker hoặc kho trạng thái có TTL khi cardinality không thể giới hạn.
-- Theo dõi số nhóm, số nhóm chưa được tiêu thụ, queue, heap và độ trễ.
-- Kiểm thử nhóm không được chọn, nhóm chậm, nguồn dài hạn, cancel và lỗi.
+- Determine key cardinality before using `groupBy`.
+- Ensure every `GroupedFlux` is subscribed to and consumed or drained by an explicit policy.
+- Filter unnecessary elements before `groupBy` whenever possible.
+- Choose `flatMap` concurrency sufficient for the bounded concurrent groups; do not assume default concurrency is always enough.
+- Avoid `concatMap` at the outer level when groups can be long-lived or never complete until the overall source ends.
+- Do not use keys that are nearly unique per element without a lifecycle-bounding strategy.
+- Bound prefetch, buffers, batch count, and concurrency to downstream resources.
+- Use `window`/`buffer` when splitting by count or time without needing long-lived key groups.
+- Consider fixed shards, broker partitions, or a TTL state store when cardinality cannot be bounded.
+- Monitor group count, unconsumed group count, queues, heap, and latency.
+- Test unselected groups, slow groups, long-lived sources, cancellation, and errors.
 
-`groupBy` mạnh khi số khóa có giới hạn và mỗi nhóm được tiêu thụ đúng cách. Khi số nhóm tăng không kiểm soát hoặc publisher con bị bỏ quên, pipeline có thể tích lũy dữ liệu và ngừng tiến triển. Hiểu hai tầng demand, giữ mọi nhóm trong một luồng tiêu thụ rõ ràng và chọn `window` hoặc `buffer` khi phù hợp sẽ giúp thiết kế pipeline reactive ổn định hơn.
+`groupBy` is powerful when keys are bounded and every group is properly consumed. When group count grows unchecked or inner publishers are neglected, pipelines can accumulate data and stop progressing. Understanding both levels of demand, keeping every group in an explicit consumption flow, and choosing `window` or `buffer` where appropriate will help you design more stable reactive pipelines.

@@ -1,335 +1,335 @@
-# Tỷ số cạnh tranh và lời giải biết trước toàn bộ đầu vào
+# Competitive Ratio and Solutions with Full Input Foresight
 
-**Tỷ số cạnh tranh (competitive ratio)** là thước đo chất lượng của **thuật toán trực tuyến (online algorithm)** khi so với một **lời giải offline tối ưu** được quyền **biết trước toàn bộ chuỗi đầu vào**. Một thuật toán online phải ra quyết định ngay khi sự kiện xuất hiện, chỉ biết quá khứ và hiện tại; offline có thể xem toàn bộ tương lai nhưng **vẫn phải tuân thủ đúng những ràng buộc, giá cả và tài nguyên như online**.
+**Competitive ratio** is a measure of the quality of an **online algorithm** when compared against an **optimal offline solution** that is allowed to **know the entire input sequence in advance**. An online algorithm must make decisions as soon as each event appears, knowing only the past and present; the offline solution can see the entire future, yet **must still obey the exact same constraints, prices, and resources as the online algorithm**.
 
-Bài học thuộc nhóm **Trực tuyến và luồng** trong Computer Science Algorithms. Các phần trọng tâm gồm mô hình online/offline, định nghĩa tỷ số cạnh tranh cho bài MIN và MAX, hằng số cộng và trường hợp OPT=0, adversary và các bảo đảm ngẫu nhiên, ba ví dụ có chứng minh là **Ski Rental**, **LRU Paging so với Belady offline**, **Online List Scheduling**, chương trình Java 17+ chạy độc lập, oracle vét cạn để đối chiếu offline OPT, độ phức tạp, phản ví dụ và bài tập có lời giải.
+This lesson belongs to the **Online and Streaming** group in Computer Science Algorithms. Core topics include the online/offline model, definitions of competitive ratio for MIN and MAX problems, additive constants and the OPT=0 case, adversaries and randomized guarantees, three examples with proofs—**Ski Rental**, **LRU Paging vs. offline Belady**, and **Online List Scheduling**—a standalone Java 17+ program, exhaustive oracles to cross-check offline OPT, complexity, counterexamples, and exercises with solutions.
 
-## 1. Thuật toán trực tuyến là gì?
+## 1. What Is an Online Algorithm?
 
-Một input được tiết lộ lần lượt dưới dạng chuỗi:
+An input is revealed one element at a time as a sequence:
 
 `σ=(r₁,r₂,…,r_T)`.
 
-Tại bước t, online được dùng tiền tố `r₁,…,r_t`, trạng thái sau những quyết định trước và các tham số được công bố trước. Nó **không được dùng** các yêu cầu chưa tới `r_(t+1),…,r_T`, trừ khi đề bài chủ động cho một mức nhìn trước.
+At step t, the online algorithm may use the prefix `r₁,…,r_t`, the state resulting from prior decisions, and pre-announced parameters. It **must not use** unarrived requests `r_(t+1),…,r_T`, unless the problem explicitly grants a lookahead window.
 
-**Ví dụ:**
+**Examples:**
 
-- Ski Rental: hôm nay thuê hay mua đồ, chưa biết còn bao nhiêu ngày sử dụng.
-- Paging: cache đầy thì đuổi trang nào, chưa biết trang nào sẽ được truy cập tiếp.
-- Scheduling: công việc mới tới thì đưa vào máy nào, chưa biết các công việc sau.
+- Ski Rental: rent or buy gear today, without knowing how many days it will still be used.
+- Paging: when the cache is full, which page to evict, without knowing which page will be accessed next.
+- Scheduling: when a new job arrives, which machine to place it on, without knowing subsequent jobs.
 
-Các quyết định có thể không thể thu hồi: tiền mua đã trả, trang đã bị đuổi, job đã được giao vào máy. Mức thiệt hại vì không biết tương lai là đối tượng phân tích của tỷ số cạnh tranh.
+Decisions may be irrevocable: purchase money paid, a page evicted, a job assigned to a machine. The penalty incurred from not knowing the future is the subject of competitive ratio analysis.
 
-### Offline không có nghĩa là được gian lận
+### Offline Does Not Mean Cheating
 
-Trong Ski Rental, offline vẫn trả B khi mua và 1 cho mỗi ngày thuê. Trong Paging, offline vẫn có k ô cache, phải trả fault khi nạp trang ngoài cache. Trong Scheduling, offline vẫn chỉ có m máy giống nhau và không được chia một job ra nhiều máy.
+In Ski Rental, offline still pays B to buy and 1 per rental day. In Paging, offline still has k cache slots and pays a fault when loading an uncached page. In Scheduling, offline still has only m identical machines and cannot split a single job across multiple machines.
 
-**Khác biệt duy nhất về tri thức** là offline được xem toàn bộ σ trước khi đưa ra quyết định. Nếu offline được thêm máy, thêm cache hoặc được bỏ qua yêu cầu khó, đó là một **mô hình khác** (chẳng hạn resource augmentation), phải phát biểu và chứng minh lại.
+**The sole difference in knowledge** is that offline sees all of σ before making decisions. If offline is given extra machines, extra cache, or permission to skip hard requests, that is a **different model** (such as resource augmentation), which must be stated and proved anew.
 
-## 2. Giá trị tối ưu offline OPT
+## 2. Offline Optimal Value OPT
 
-Cho tập các kế hoạch khả thi trên toàn chuỗi là `F(σ)`.
+Let the set of feasible plans over the entire sequence be `F(σ)`.
 
-Với bài **tối thiểu hóa chi phí**:
+For a **cost minimization** problem:
 
 `OPT(σ)=min_{S∈F(σ)} cost(S,σ)`.
 
-Với bài **tối đa hóa lợi ích**:
+For a **benefit maximization** problem:
 
 `OPT(σ)=max_{S∈F(σ)} value(S,σ)`.
 
-Nếu online A cũng tạo được kế hoạch khả thi trên **chính σ**, thì:
+If online algorithm A also produces a feasible plan on **the same σ**, then:
 
-- Bài MIN: `A(σ)≥OPT(σ)`.
-- Bài MAX: `A(σ)≤OPT(σ)`.
+- MIN problem: `A(σ)≥OPT(σ)`.
+- MAX problem: `A(σ)≤OPT(σ)`.
 
-**Nghiệm khả thi phải được kiểm tra trước khi tính tỷ số.** Một thuật toán bỏ sót request có thể trả chi phí thấp hơn OPT vì nó đang không giải đúng bài. Một trình giải offline heuristic cũng không được tự gắn nhãn OPT nếu chưa có chứng nhận tối ưu.
+**Feasibility must be verified before computing ratios.** An algorithm that drops requests may pay less than OPT because it is not solving the right problem. An offline heuristic solver must also not be labeled OPT without an optimality certificate.
 
-## 3. Định nghĩa tỷ số cạnh tranh cho bài MIN
+## 3. Competitive Ratio Definition for MIN Problems
 
-Giả sử chi phí không âm. Thuật toán A được gọi là **c-competitive** nếu tồn tại `c≥1` và một hằng số `β≥0` độc lập với độ dài và nội dung σ sao cho:
+Assume nonnegative costs. Algorithm A is called **c-competitive** if there exist `c≥1` and a constant `β≥0` independent of the length and content of σ such that:
 
 `A(σ)≤c·OPT(σ)+β`
 
-với **mọi chuỗi σ hợp lệ** trong mô hình.
+for **every valid sequence σ** in the model.
 
-Nếu β=0, gọi là **strictly c-competitive**:
+If β=0, it is called **strictly c-competitive**:
 
 `A(σ)≤c·OPT(σ)`.
 
-Với OPT>0, ta có thể diễn giải dưới dạng:
+For OPT>0, this can be interpreted as:
 
 `A(σ)/OPT(σ)≤c`.
 
-**Tỷ số quan sát trên một input** là A/OPT của input đó; nó không nhất thiết bằng c. Một thuật toán có chứng minh 2-competitive có thể đạt ratio=1 trên rất nhiều chuỗi.
+**The observed ratio on a single input** is A/OPT for that input; it does not have to equal c. An algorithm proved to be 2-competitive may achieve ratio=1 on many sequences.
 
-### Vai trò của hằng số cộng
+### Role of the Additive Constant
 
-Từ `A≤2OPT+10`, không thể tự bỏ 10 để nói `A≤2OPT`. Chẳng hạn khi OPT=1, vế phải của cận ban đầu là 12. Trong nhiều bài có chi phí khởi tạo, người ta dùng **asymptotic competitive ratio** với additive constant, nhưng phải công bố β.
+From `A≤2OPT+10`, one cannot drop 10 to say `A≤2OPT`. For example, when OPT=1, the right-hand side of the original bound is 12. In many problems with startup costs, an **asymptotic competitive ratio** with an additive constant is used, but β must be explicitly stated.
 
-Nếu β phụ thuộc kích thước cache k mà không phụ thuộc độ dài T của chuỗi, phải ghi rõ đang xem k là tham số mô hình cố định. Không nên nói β là hằng số tuyệt đối nếu thực tế β=k có thể lớn khi k thay đổi.
+If β depends on cache size k rather than sequence length T, one must explicitly state that k is treated as a fixed model parameter. Do not call β an absolute constant if in fact β=k can grow when k varies.
 
-### OPT bằng 0
+### When OPT Equals 0
 
-Khi σ rỗng, có thể A=OPT=0. Phép chia `0/0` **không xác định**; vẫn kiểm tra được bất đẳng thức cạnh tranh bằng phép nhân, nhưng không tự gán ratio=1 hoặc 0. Chương trình Java sẽ in `ratio=undefined`.
+When σ is empty, it is possible that A=OPT=0. The division `0/0` is **undefined**; the competitive inequality can still be checked by multiplication, but do not arbitrarily assign ratio=1 or 0. The Java program will print `ratio=undefined`.
 
-### Khi mục tiêu âm
+### When Objectives Can Be Negative
 
-Multiplicative ratio thường giả định chi phí không âm. Nếu OPT=−10 và A=−9 trong bài MIN, hai giá trị rất gần nhau nhưng điều kiện A≤2OPT biến thành −9≤−20, vô lý. Khi chi phí/lợi ích có thể âm, cần chuẩn hóa, chọn sai số cộng hoặc một định nghĩa cạnh tranh thích hợp.
+Multiplicative ratios usually assume nonnegative costs. If OPT=−10 and A=−9 in a MIN problem, the two values are very close, yet the condition A≤2OPT turns into −9≤−20, which is absurd. When costs/benefits can be negative, one must normalize, use additive error, or choose an appropriate competitive definition.
 
-## 4. Định nghĩa cho bài MAX
+## 4. Definition for MAX Problems
 
-Với lợi ích không âm, online có `A≤OPT`. Một cách biểu diễn là:
+With nonnegative benefits, online satisfies `A≤OPT`. One representation is:
 
 `A(σ)≥OPT(σ)/c−β`,
 
-với c≥1. Trong trường hợp strict, có thể đặt `γ=1/c∈(0,1]`:
+with c≥1. In the strict case, one can set `γ=1/c∈(0,1]`:
 
 `A(σ)≥γ·OPT(σ)`.
 
-Ví dụ γ=0.8 nghĩa là thuật toán đạt **ít nhất 80%** lợi ích offline trên mọi chuỗi trong phạm vi định lý; tương đương c=1.25. Tỷ lệ γ càng gần 1 càng tốt, còn c của cả MIN và MAX càng gần 1 càng tốt.
+For example, γ=0.8 means the algorithm achieves **at least 80%** of offline benefit on all sequences within the theorem's scope; equivalently c=1.25. Closer to 1 is better for γ, and closer to 1 is better for c in both MIN and MAX.
 
-Không dùng bất đẳng thức `A≤cOPT` của bài MIN cho MAX một cách máy móc. Trong bài MAX, offline OPT là **giới hạn trên** của mọi kế hoạch khả thi.
+Do not mechanically apply the MIN inequality `A≤cOPT` to MAX. In a MAX problem, offline OPT is an **upper bound** on every feasible plan.
 
-## 5. Competitive analysis khác gì approximation và regret?
+## 5. How Does Competitive Analysis Differ from Approximation and Regret?
 
-| Phương pháp | Comparator | Trọng tâm |
+| Method | Comparator | Focus |
 | --- | --- | --- |
-| Competitive analysis | Offline OPT nhìn **toàn bộ chuỗi** | Ra quyết định khi thiếu thông tin tương lai |
-| Approximation analysis | OPT của một instance tối ưu | Chấp nhận gần tối ưu khi giải exact khó |
-| Regret analysis | Comparator tốt nhất trong **một lớp chính sách/hành động** sau khi nhìn dữ liệu | Học qua chuỗi lượt |
-| Benchmark | Các input được thử thực nghiệm | Mô tả chất lượng trên tập kiểm thử |
+| Competitive analysis | Offline OPT seeing **the whole sequence** | Making decisions lacking future information |
+| Approximation analysis | OPT of an optimization instance | Accepting near-optimality when exact solving is hard |
+| Regret analysis | Best comparator within **a class of policies/actions** in hindsight | Learning across a sequence of rounds |
+| Benchmark | Experimentally tested inputs | Describing quality on a test suite |
 
-**Regret thấp** so với hành động cố định tốt nhất trong hindsight không tự suy ra cạnh tranh tốt so với một offline schedule được phép thay đổi theo toàn bộ chuỗi.
+**Low regret** relative to the best fixed action in hindsight does not automatically imply good competitiveness against an offline schedule allowed to vary across the whole sequence.
 
-Thử 100 input mà ratio đều thấp hơn 1.3 cũng **không chứng minh** tỷ số cạnh tranh tệ nhất là 1.3. Cần một chứng minh cho **mọi** chuỗi thuộc mô hình.
+Testing 100 inputs whose ratios are all below 1.3 also **does not prove** the worst-case competitive ratio is 1.3. A proof is required for **every** sequence in the model.
 
-## 6. Adversary, upper bound và lower bound
+## 6. Adversary, Upper Bound, and Lower Bound
 
-**Upper bound:** chứng minh một thuật toán cụ thể A thỏa `A≤cOPT+β` với mọi σ.
+**Upper bound:** prove a specific algorithm A satisfies `A≤cOPT+β` for all σ.
 
-**Lower bound:** chứng minh **với mọi thuật toán A** trong một lớp, **tồn tại** chuỗi σ buộc A có tỷ số ít nhất một cận nhất định.
+**Lower bound:** prove **for every algorithm A** in a class, there **exists** a sequence σ forcing A to have a ratio of at least some bound.
 
-Thứ tự lượng từ `∀A∃σ` rất quan trọng: một chuỗi làm thuật toán A₁ xấu chưa chắc cũng làm thuật toán A₂ xấu. Khi thiết kế chuỗi, adversary có thể tận dụng quy tắc quyết định đã biết của một thuật toán xác định.
+The quantifier order `∀A∃σ` is crucial: a sequence that makes algorithm A₁ perform poorly need not make algorithm A₂ perform poorly. When constructing a sequence, the adversary may exploit the known decision rule of a deterministic algorithm.
 
-Với thuật toán ngẫu nhiên:
+For randomized algorithms:
 
-- **Oblivious adversary** chọn σ trước và độc lập với random bits của A; một bound thường có dạng `E[A(σ)]≤cOPT(σ)+β`.
-- **Adaptive adversary** có thể chọn yêu cầu tiếp theo dựa trên quá trình đã quan sát; cần xác định rõ comparator và phạm vi bảo đảm.
-- Bound **theo kỳ vọng** khác bound **với xác suất cao** và khác bound cho **mọi seed**.
+- **Oblivious adversary** chooses σ upfront and independently of A's random bits; a bound typically takes the form `E[A(σ)]≤cOPT(σ)+β`.
+- **Adaptive adversary** may choose the next request based on observed execution; the comparator and scope of the guarantee must be clearly specified.
+- A bound **in expectation** differs from a bound **with high probability** and from a bound for **every seed**.
 
-Không lấy một vài seed đẹp làm chứng minh kỳ vọng.
+Do not treat a few nice seeds as proof of an expectation bound.
 
-## 7. Ski Rental: thuê hay mua mà không biết mùa dài bao lâu
+## 7. Ski Rental: Rent or Buy Without Knowing Season Length
 
-### Mô hình
+### Model
 
-Mỗi ngày cần sử dụng đồ: **thuê giá 1** cho ngày đó hoặc **mua đứt một lần với giá nguyên B≥1**, dùng miễn phí kể từ ngày mua. Mùa kéo dài D≥0 ngày nhưng online không biết trước D. Không có giá bán lại hay phí phụ.
+Each day gear is needed: **rent at price 1** for that day or **buy outright once at integer price B≥1**, using it free from the purchase day onward. The season lasts D≥0 days, but online does not know D in advance. There is no resale value or extra fee.
 
-### Mốc offline
+### Offline Benchmark
 
-Biết trước D, offline có thể thuê D ngày hoặc mua ngay từ ngày đầu. Thuê vài ngày rồi mua không rẻ hơn mua ngay khi D đã biết.
+Knowing D in advance, offline can rent for D days or buy right on day 1. Renting a few days and then buying is no cheaper than buying immediately when D is known.
 
 `OPT(D)=min(D,B)`.
 
-### Thuật toán trực tuyến break-even
+### Break-Even Online Algorithm
 
-**Thuê trong B−1 ngày đầu. Nếu ngày B thực sự tới, mua vào đầu ngày B.**
+**Rent for the first B−1 days. If day B actually arrives, buy at the start of day B.**
 
-Chính sách chỉ dùng chỉ số ngày hiện tại và B, không cần biết D.
+The policy uses only the current day index and B, without needing to know D.
 
-`A(D)=D` nếu `D<B`,
+`A(D)=D` if `D<B`,
 
-`A(D)=2B−1` nếu `D≥B`.
+`A(D)=2B−1` if `D≥B`.
 
-Nếu D=0, A=OPT=0. Nếu 0<D<B, A=OPT=D và ratio=1. Nếu D≥B:
+If D=0, A=OPT=0. If 0<D<B, A=OPT=D and ratio=1. If D≥B:
 
 `A/OPT=(2B−1)/B=2−1/B`.
 
-Do đó với mọi D:
+Hence for all D:
 
 `A(D)≤(2−1/B)·OPT(D)`.
 
-Đây là **strict competitive guarantee**. Khi B=5, c=1.8; khi B=1, mua ngay ngày đầu nếu cần và c=1. Khi B tăng lớn, c tiến gần 2 từ phía dưới.
+This is a **strict competitive guarantee**. When B=5, c=1.8; when B=1, buy on the first day if needed and c=1. As B grows large, c approaches 2 from below.
 
-| B | D | Online hành động | A | OPT | Ratio |
+| B | D | Online action | A | OPT | Ratio |
 | ---: | ---: | --- | ---: | ---: | ---: |
-| 5 | 0 | Không có ngày nào | 0 | 0 | Không xác định |
-| 5 | 4 | Thuê bốn ngày | 4 | 4 | 1 |
-| 5 | 5 | Thuê bốn ngày, mua ngày năm | 9 | 5 | 1.8 |
-| 5 | 8 | Thuê bốn ngày rồi mua | 9 | 5 | 1.8 |
-| 1 | 1 | Mua ngay | 1 | 1 | 1 |
+| 5 | 0 | No days | 0 | 0 | Undefined |
+| 5 | 4 | Rent four days | 4 | 4 | 1 |
+| 5 | 5 | Rent four days, buy day five | 9 | 5 | 1.8 |
+| 5 | 8 | Rent four days then buy | 9 | 5 | 1.8 |
+| 1 | 1 | Buy immediately | 1 | 1 | 1 |
 
-### Cận dưới deterministic: vì sao break-even tối ưu?
+### Deterministic Lower Bound: Why Is Break-Even Optimal?
 
-Một chính sách xác định sẽ mua vào một ngày t nếu mùa còn kéo dài, hoặc không bao giờ mua.
+A deterministic policy will buy on some day t if the season continues, or never buy.
 
-- Nếu 1≤t≤B, adversary cho D=t. Online trả t−1+B, offline trả t; ratio = `1+(B−1)/t≥2−1/B`.
-- Nếu t>B, adversary cũng cho D=t. Online trả t−1+B, offline B; ratio≥2≥2−1/B.
-- Nếu không bao giờ mua, cho D tăng không giới hạn; online=D còn OPT=B, nên ratio tăng vô hạn.
+- If 1≤t≤B, the adversary sets D=t. Online pays t−1+B, offline pays t; ratio = `1+(B−1)/t≥2−1/B`.
+- If t>B, the adversary also sets D=t. Online pays t−1+B, offline pays B; ratio≥2≥2−1/B.
+- If it never buys, let D grow without bound; online=D while OPT=B, so the ratio grows unboundedly.
 
-Do chính sách break-even đã đạt cận 2−1/B, đây là tỷ số tối ưu **trong mô hình nguyên và deterministic đã định nghĩa**. Kết luận không tự áp cho randomized ski rental.
+Since the break-even policy achieves the bound 2−1/B, this is the optimal ratio **in the defined integer deterministic model**. The conclusion does not automatically carry over to randomized ski rental.
 
-### Hai chính sách yếu
+### Two Weak Policies
 
-**Luôn thuê:** ratio D/B không bị chặn khi D rất lớn. **Mua ngay:** nếu D=1 thì ratio=B; nó có cận hữu hạn với B cố định, nhưng **không có một hằng số thống nhất độc lập với B** nếu B là tham số đầu vào được phép tăng.
+**Always rent:** ratio D/B is unbounded when D is huge. **Buy immediately:** if D=1 then ratio=B; it has a finite bound for fixed B, but **no uniform constant independent of B** if B is an input parameter allowed to grow.
 
-### Lỗi lệch một ngày
+### Off-by-One-Day Bug
 
-Nếu mua **đầu ngày B** thì không phải thuê ngày B nữa. Chi phí là B−1+B=2B−1, **không phải 2B**. Nếu thay quy tắc mua cuối ngày, toàn bộ công thức phải đổi.
+If you buy at the **start of day B**, you do not pay rent on day B. The cost is B−1+B=2B−1, **not 2B**. If you change the rule to buying at the end of the day, every formula must change.
 
-## 8. Paging: LRU online so với Belady offline
+## 8. Paging: Online LRU vs. Offline Belady
 
-### Mô hình
+### Model
 
-Cache chứa tối đa k≥1 trang, **ban đầu rỗng**, mỗi request là một trang. Hit tốn 0, miss (**page fault**) tốn 1 và phải nạp trang. Nếu cache đầy, phải đuổi một trang. Không cho prefetch miễn phí. Online và offline có **cùng k và cùng chuỗi request**.
+A cache holds at most k≥1 pages, **initially empty**, and each request is a page. A hit costs 0; a miss (**page fault**) costs 1 and requires loading the page. If the cache is full, one page must be evicted. Free prefetching is disallowed. Online and offline have **the same k and the same request sequence**.
 
-### LRU chỉ nhìn quá khứ
+### LRU Looks Only at the Past
 
-**Least Recently Used** đuổi trang được dùng xa nhất về **quá khứ**. Khi hit, thứ tự sử dụng gần đây phải cập nhật; chỉ cập nhật khi miss là cài đặt sai LRU.
+**Least Recently Used** evicts the page used furthest back in **the past**. On a hit, recency order must be updated; updating only on a miss is a buggy LRU implementation.
 
-### Belady/MIN nhìn toàn bộ tương lai
+### Belady/MIN Sees the Entire Future
 
-Khi phải đuổi trang, **Belady chọn trang có lần sử dụng tiếp theo xa nhất trong tương lai**, hoặc không bao giờ dùng lại. Trong mô hình demand paging với fault cost đồng nhất, Belady là **offline optimum**.
+When an eviction is required, **Belady picks the page whose next use is farthest in the future**, or one never used again. In the demand-paging model with uniform fault cost, Belady is **offline optimal**.
 
-Lập luận tối ưu bằng **exchange argument**: nếu offline đuổi một trang cần sớm hơn trong khi có một trang cần muộn hơn, có thể hoán đổi lựa chọn đuổi với lịch tương lai mà không tăng faults; lặp lại thu được quy tắc Belady.
+The optimality proof uses an **exchange argument**: if an offline schedule evicts a page needed sooner while keeping a page needed later, we can swap that eviction choice along with the future schedule without increasing faults; repeating this yields Belady's rule.
 
-Belady **không phải thuật toán online** vì cần hậu tố request.
+Belady is **not an online algorithm** because it requires the request suffix.
 
-### Ví dụ k=2
+### Example k=2
 
-Chuỗi `[1,2,3,1,2,3]`.
+Sequence `[1,2,3,1,2,3]`.
 
-LRU miss ở **cả sáu yêu cầu**, vì sau hai trang đầu, mỗi trang sắp dùng đã bị đuổi.
+LRU misses on **all six requests**, because after the first two pages, every upcoming page has just been evicted.
 
-Belady nạp 1, nạp 2, khi 3 tới thì đuổi 2 vì 2 được dùng muộn hơn 1. Yêu cầu 1 là hit; yêu cầu 2 tiếp theo là miss và có thể đuổi 1; yêu cầu 3 cuối là hit. Tổng **Belady=4**, còn LRU=6.
+Belady loads 1, loads 2, and when 3 arrives evicts 2 because 2 is used later than 1. Request 1 is a hit; the next request 2 is a miss and can evict 1; the final request 3 is a hit. Total **Belady=4**, whereas LRU=6.
 
-Ratio thực tế: `6/4=1.5`.
+Observed ratio: `6/4=1.5`.
 
-### Bảo đảm LRU
+### LRU Guarantee
 
-Trong mô hình chuẩn, LRU có:
+In the standard model, LRU satisfies:
 
 `LRU(σ)≤k·OPT(σ)+k`.
 
-Đây là **k-competitive với additive constant k**; không được tự lược hằng số cộng để tuyên bố strict ratio. Với k=1, LRU và offline buộc có cùng hành vi: cache chỉ giữ một trang.
+This is **k-competitive with additive constant k**; do not drop the additive constant to claim a strict ratio. When k=1, LRU and offline are forced to behave identically: the cache holds only one page.
 
-## 9. Chứng minh cận LRU qua thế năng
+## 9. Proving the LRU Bound via Potential Function
 
-Xếp các trang LRU cache theo rank:
+Rank the pages in the LRU cache:
 
-- Rank 1 cho trang mới sử dụng nhất.
-- Rank 2,…,k cho các trang ít mới hơn.
-- Rank k+1 cho trang **không nằm trong cache LRU**.
+- Rank 1 for the most recently used page.
+- Ranks 2,…,k for less recent pages.
+- Rank k+1 for pages **not in the LRU cache**.
 
-Đặt thế năng:
+Define the potential:
 
 `Φ=Σ_(p∈cache_OPT) rank_LRU(p)`.
 
-Φ≥0 và ban đầu bằng 0 vì hai cache rỗng. Với mỗi yêu cầu, tưởng tượng offline phục vụ trước rồi LRU phục vụ, hai cache vẫn độc lập nên không thay đổi kết quả.
+Φ≥0 and initially 0 because both caches are empty. For each request, imagine offline serves first and then LRU serves; the two caches remain independent so the outcome is unchanged.
 
-**Offline hit:** không thay cache offline, Φ không đổi.
+**Offline hit:** offline cache does not change, Φ is unchanged.
 
-**Offline miss với cache offline đầy:** thay một trang có rank≥1 bằng trang mới có rank≤k+1, nên Φ tăng tối đa k.
+**Offline miss with full offline cache:** replaces a page of rank≥1 with the new page of rank≤k+1, so Φ increases by at most k.
 
-**Offline miss khi chưa đầy:** thêm trang rank≤k+1; Φ tăng tối đa k+1. Có **nhiều nhất k lần** loại này, do offline bắt đầu rỗng và không vứt trang chủ động.
+**Offline miss while not full:** adds a page of rank≤k+1; Φ increases by at most k+1. There are **at most k such events**, because offline starts empty and never voluntarily discards a page.
 
-Sau offline phục vụ, trang được yêu cầu nằm trong cache OPT.
+After offline serves, the requested page is in OPT's cache.
 
-**LRU hit:** rank trang đó giảm về 1; một số trang OPT đứng trước nó trong thứ tự gần đây tăng rank tối đa 1, và tổng Φ không tăng.
+**LRU hit:** that page's rank drops to 1; some OPT pages that preceded it in recency order increase in rank by at most 1, and total Φ does not increase.
 
-**LRU miss:** trang vừa yêu cầu từ rank k+1 xuống rank 1, làm Φ giảm k. Nhiều nhất k−1 trang OPT khác tăng rank một đơn vị, nên Φ giảm ít nhất 1.
+**LRU miss:** the requested page drops from rank k+1 to rank 1, reducing Φ by k. At most k−1 other OPT pages increase in rank by one, so Φ decreases by at least 1.
 
-Cộng qua chuỗi:
+Summing over the sequence:
 
 `faults_LRU + (Φ_final−Φ_initial)≤k·faults_OPT+k`.
 
-Vì Φ_initial=0 và Φ_final≥0:
+Since Φ_initial=0 and Φ_final≥0:
 
 `faults_LRU≤k·faults_OPT+k`.
 
-Hằng số cộng k đến từ tối đa k lần khởi tạo cache offline. Đây là ví dụ phân tích cạnh tranh bằng **potential function**, theo dõi sự chênh lệch trạng thái giữa online và offline.
+The additive constant k comes from at most k initializations of the offline cache. This is an example of competitive analysis using a **potential function**, tracking the state discrepancy between online and offline.
 
-## 10. Oracle paging độc lập: DP bitmask
+## 10. Independent Paging Oracle: Bitmask DP
 
-Để kiểm tra chính mã Belady, dùng một oracle **không dựa trên quy tắc xa nhất tương lai**.
+To check the Belady code itself, use an oracle **not based on the farthest-in-future rule**.
 
-Khi universe có u≤8 trang, mã hóa tập trang trong cache bằng mask. Đặt `DP(i,mask)` = số faults **tối thiểu** khi phục vụ suffix bắt đầu ở vị trí i, với trạng thái cache mask.
+When the universe has u≤8 pages, encode the set of cached pages as a bitmask. Let `DP(i,mask)` = **minimum** faults to serve the suffix starting at position i, given cache state `mask`.
 
-- Nếu i=T: DP=0.
-- Nếu trang p đã có: DP(i+1,mask).
-- Nếu miss mà cache còn chỗ: 1+DP(i+1,mask∪{p}).
-- Nếu miss và cache đầy: 1+minimum qua **mọi trang q** có thể đuổi: `DP(i+1,(mask\{q})∪{p})`.
+- If i=T: DP=0.
+- If page p is already present: DP(i+1,mask).
+- If miss and cache has room: 1+DP(i+1,mask∪{p}).
+- If miss and cache is full: 1+minimum over **all pages q** eligible for eviction: `DP(i+1,(mask\{q})∪{p})`.
 
-Công thức xét **tất cả lựa chọn eviction** nên tính đúng offline OPT cho input nhỏ, độc lập với thuật toán Belady. Mã sau sẽ kiểm `beladyFaults==exactPagingDp`.
+The recurrence considers **all eviction choices**, so it computes exact offline OPT for small inputs, independently of Belady's algorithm. The code below checks `beladyFaults==exactPagingDp`.
 
-Độ phức tạp oracle xấp xỉ O(T·2^u·k), bộ nhớ O(T·2^u). Chỉ dùng cho **input nhỏ** để xác minh, không phải cách triển khai online cho mọi dữ liệu.
+Oracle complexity is roughly O(T·2^u·k) time and O(T·2^u) memory. Use only on **small inputs** for verification, not as an online implementation for general data.
 
-## 11. List Scheduling: gán job mới cho máy đang nhẹ nhất
+## 11. List Scheduling: Assigning a New Job to the Lightest Machine
 
-Có m≥1 máy **giống nhau**, các job đến tuần tự. Khi job j đến, ta biết thời lượng `p_j>0` của job đó và phải gán ngay vào một máy. Job không bị chia nhỏ, không di chuyển sau khi gán.
+There are m≥1 **identical** machines, and jobs arrive sequentially. When job j arrives, its duration `p_j>0` is known and it must be assigned immediately to a machine. Jobs cannot be split or moved after assignment.
 
-Mô hình này dùng **thứ tự tiết lộ**, không có release time thực khiến máy phải chờ. Mục tiêu là giảm **makespan**:
+This model uses **reveal order**, with no real release times forcing machines to wait idly. The goal is to minimize **makespan**:
 
 `C_max=max_i load_i`,
 
-với load_i là tổng thời lượng các job trên máy i.
+where `load_i` is the total duration of jobs on machine i.
 
-**Online List Scheduling:** gán mỗi job mới vào máy có **tải đang nhỏ nhất**. Nếu nhiều máy bằng nhau, chọn chỉ số nhỏ nhất.
+**Online List Scheduling:** assign each new job to the machine with the **smallest current load**. Break ties by lowest index.
 
-**Offline OPT:** xem toàn bộ dãy jobs, phân chúng vào cùng m máy để có makespan tối thiểu.
+**Offline OPT:** inspects the entire job sequence and distributes it across the same m machines to minimize makespan.
 
-### Chứng minh (2−1/m)-competitive
+### Proof of (2−1/m)-Competitive
 
-Gọi tổng thời lượng `P=Σp_j`, và job dài nhất `p_max`.
+Let total duration `P=Σp_j`, and longest job `p_max`.
 
-Mọi lịch offline có:
+Every offline schedule satisfies:
 
-`OPT≥P/m` và `OPT≥p_max`.
+`OPT≥P/m` and `OPT≥p_max`.
 
-Xét job j **kết thúc cuối cùng** trong lịch online. Khi nó được gán, máy được chọn có tải s nhỏ nhất, nên:
+Consider the job j that **finishes last** in the online schedule. When it was assigned, the chosen machine had the smallest load s, so:
 
-`s≤(tổng công việc xuất hiện trước j)/m≤(P−p_j)/m`.
+`s≤(total work arrived before j)/m≤(P−p_j)/m`.
 
-Makespan của online:
+Online makespan:
 
 `A=s+p_j≤P/m+(1−1/m)p_j`.
 
-Từ hai cận dưới:
+From the two lower bounds:
 
 `A≤OPT+(1−1/m)OPT=(2−1/m)OPT`.
 
-Vậy List Scheduling **strictly (2−1/m)-competitive** theo mô hình này.
+Thus List Scheduling is **strictly (2−1/m)-competitive** under this model.
 
-### Các input sát cận
+### Tight Inputs
 
-- m=2, jobs `[1,1,2]`. Online tải [3,1], makespan3. Offline phân [1,1] vào một máy và [2] vào máy kia, OPT2; ratio=3/2.
-- m=3, jobs `[1,1,1,1,1,1,3]`. Online tải [5,2,2], makespan5. Offline đặt job3 riêng, chia sáu job1 vào hai máy còn lại, OPT3; ratio=5/3.
+- m=2, jobs `[1,1,2]`. Online loads [3,1], makespan 3. Offline puts [1,1] on one machine and [2] on the other, OPT 2; ratio=3/2.
+- m=3, jobs `[1,1,1,1,1,1,3]`. Online loads [5,2,2], makespan 5. Offline puts job 3 alone and splits the six jobs of size 1 onto the remaining two machines, OPT 3; ratio=5/3.
 
-Tổng quát, đưa m(m−1) job có độ dài 1 tới trước rồi một job dài m, online cho makespan 2m−1, offline m, chạm đúng cận `2−1/m`.
+In general, sending m(m−1) jobs of length 1 first followed by one job of length m gives online makespan 2m−1 and offline m, hitting the exact bound `2−1/m`.
 
-### Vì sao phải nói rõ mô hình?
+### Why Must the Model Be Stated Explicitly?
 
-Nếu có **release times thực**, máy có thể phải chờ job đến và makespan không chỉ là tổng tải. Nếu máy có tốc độ khác nhau, việc chọn máy có load nhỏ nhất có thể sai. Nếu job được chia hoặc chuyển máy, miền nghiệm cũng thay đổi. Không áp dụng định lý trên cho những biến thể này khi chưa có chứng minh mới.
+If there are **real release times**, a machine might have to wait for a job to arrive, and makespan is no longer just total load. If machines have different speeds, picking the smallest-load machine may be wrong. If jobs can be split or migrated, the feasible space changes too. Do not apply the theorem above to those variants without a new proof.
 
-## 12. Bảng so sánh ba bảo đảm
+## 12. Comparison Table of the Three Guarantees
 
-| Bài toán | Online chỉ biết | Offline biết | Bảo đảm |
+| Problem | Online knows only | Offline knows | Guarantee |
 | --- | --- | --- | --- |
-| Ski Rental | Ngày hiện tại, giá B | Cả thời hạn D | Strict `2−1/B` |
-| Paging LRU | Lịch sử truy cập và cache | Toàn bộ suffix, dùng Belady | `A≤kOPT+k` |
-| List Scheduling | Các job đã đến và tải máy | Tất cả job | Strict `2−1/m` |
+| Ski Rental | Current day, price B | Full horizon D | Strict `2−1/B` |
+| Paging LRU | Access history and cache | Entire suffix, using Belady | `A≤kOPT+k` |
+| List Scheduling | Arrived jobs and machine loads | All jobs | Strict `2−1/m` |
 
-Ba mô hình có cùng nguyên tắc so sánh nhưng khác ràng buộc. Không thể lấy hệ số từ một mô hình áp vào mô hình khác bằng cách đổi tên thuật toán.
+The three models share the same comparison principle but have different constraints. One cannot transfer a factor from one model to another merely by renaming the algorithm.
 
-## 13. Chương trình Java 17+ hoàn chỉnh
+## 13. Complete Java 17+ Program
 
-Lưu thành **`OnlineCompetitiveRatioDemo.java`**. Chương trình có ba thuật toán online, ba mốc offline và các oracle kiểm tra nhỏ:
+Save as **`OnlineCompetitiveRatioDemo.java`**. The program includes three online algorithms, three offline baselines, and small verification oracles:
 
-- **Ski:** mô phỏng các ngày tới; lựa chọn mua chỉ dựa trên số thứ tự ngày và B, không nhìn trước D.
-- **Paging:** `LinkedHashMap` access-order cho LRU, Belady quét tương lai, DP bitmask duyệt mọi khả năng đuổi trang.
-- **Scheduling:** List Scheduling gán vào máy nhẹ nhất, offline oracle vét cạn phân công n≤10 jobs.
-- **Kiểm thử:** 500 mùa ski, 350 chuỗi paging và 350 lịch scheduling; tính ratio chỉ khi OPT>0, kiểm tra các bất đẳng thức ngay cả khi OPT=0.
+- **Ski:** simulates arriving days; the buy decision relies only on day index and B, without looking ahead at D.
+- **Paging:** access-order `LinkedHashMap` for LRU, future-scanning Belady, and bitmask DP exploring all eviction choices.
+- **Scheduling:** List Scheduling assigns to the lightest machine; offline oracle exhaustively searches assignments for n≤10 jobs.
+- **Testing:** 500 ski seasons, 350 paging traces, and 350 scheduling instances; computes ratio only when OPT>0, checking inequalities even when OPT=0.
 
 ~~~java
 import java.util.Arrays;
@@ -654,14 +654,14 @@ public class OnlineCompetitiveRatioDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and Run
 
 ~~~bash
 javac -encoding UTF-8 OnlineCompetitiveRatioDemo.java
 java OnlineCompetitiveRatioDemo
 ~~~
 
-**Đầu ra kỳ vọng:**
+**Expected output:**
 
 ~~~text
 skiNoDays rent=0 bought=false online=0 offline=0 ratio=undefined bound=true
@@ -685,159 +685,159 @@ pagingRandom=PASS (350 cases)
 scheduleRandom=PASS (350 cases)
 ~~~
 
-**Ý nghĩa từng nhóm kết quả.** Ski Rental đối chiếu A với `min(D,B)`; B=5,D=5 hoặc D=8 đều có ratio1.8. Paging đối chiếu LRU với **Belady và DP exact**; chuỗi [1,2,3,1,2,3] cho 6 so với 4. Scheduling đối chiếu với phân công offline tối ưu; [1,1,2] và sáu job1 rồi job3 đều sát hệ số lý thuyết. Input rỗng cho OPT=0 được báo ratio không xác định thay vì chia 0. Các phép thử với dữ liệu sai xác nhận API **từ chối** input ngoài mô hình.
+**Meaning of each output group.** Ski Rental compares A against `min(D,B)`; B=5, D=5 or D=8 both have ratio 1.8. Paging compares LRU against **Belady and exact DP**; sequence [1,2,3,1,2,3] yields 6 vs. 4. Scheduling compares against the optimal offline assignment; [1,1,2] and six jobs of size 1 followed by job 3 both hit the theoretical factor. Empty inputs with OPT=0 report an undefined ratio instead of dividing by zero. Invalid-data tests confirm the API **rejects** out-of-model inputs.
 
-**Kiểm thử ngẫu nhiên.** 500 trường hợp ski đối chiếu trực tiếp với công thức đóng; 350 chuỗi paging so Belady với oracle DP và kiểm tra cận LRU; 350 lịch scheduling so với oracle exact và cận 2−1/m. Đây là **kiểm chứng thực nghiệm trên input đã thử**, không thay thế chứng minh toán học cho mọi chuỗi.
+**Random testing.** 500 ski cases compare directly against the closed-form formula; 350 paging traces compare Belady against the DP oracle and check the LRU bound; 350 scheduling instances compare against the exact oracle and the 2−1/m bound. This is **empirical verification on tested inputs**, not a substitute for a mathematical proof over all sequences.
 
-## 14. Độ phức tạp
+## 14. Complexity
 
-| Thành phần | Thời gian | Bộ nhớ phụ |
+| Component | Time | Auxiliary Space |
 | --- | --- | --- |
-| Ski Rental duyệt tới ngày mua/kết thúc | O(min(D,B)) | O(1) |
-| LRU với LinkedHashMap | O(T) trung bình | O(k) |
-| Belady bản đơn giản quét suffix | O(T²k) | O(k) |
-| Offline paging DP với u trang | O(T·2^u·k) | O(T·2^u) |
-| List Scheduling quét m máy mỗi job | O(nm) | O(m) |
-| Exact Scheduling duyệt phân công | O(m^n) trường hợp xấu | O(m+n) cho ngăn xếp/tải, chưa tính cấu trúc phụ |
+| Ski Rental iterating up to purchase/end day | O(min(D,B)) | O(1) |
+| LRU with LinkedHashMap | O(T) average | O(k) |
+| Simple Belady scanning suffix | O(T²k) | O(k) |
+| Offline paging DP with u pages | O(T·2^u·k) | O(T·2^u) |
+| List Scheduling scanning m machines per job | O(nm) | O(m) |
+| Exact Scheduling searching assignments | O(m^n) worst case | O(m+n) for stack/loads, excluding auxiliary structures |
 
-Có thể tăng tốc List Scheduling bằng priority queue O(n log m), Belady bằng tiền xử lý lần truy cập tiếp theo, nhưng bản demo ưu tiên làm rõ **online vs offline** và chứng minh chất lượng.
+List Scheduling can be sped up with a priority queue to O(n log m), and Belady by preprocessing next-access indices, but the demo prioritizes clarity of **online vs. offline** and quality proofs.
 
-## 15. Khi mô hình thay đổi
+## 15. When the Model Changes
 
-- **Ski Rental giá thuê r khác 1:** ngưỡng mua phụ thuộc B/r, không dùng lại công thức `2−1/B` của mô hình thuê giá 1.
-- **Paging lỗi có chi phí khác nhau:** chứng minh LRU và Belady fault-uniform có thể không còn đúng.
-- **Paging offline có cache lớn hơn:** đổi thành mô hình resource augmentation, không so trực tiếp bằng cận cũ.
-- **Scheduling máy khác tốc độ:** máy ít tải nhất chưa chắc xử lý nhanh nhất; bound 2−1/m không tự áp dụng.
-- **Scheduling có release times:** makespan phụ thuộc chờ đợi, không chỉ tổng tải; cần định nghĩa comparator khác.
-- **Scheduling cho phép chia nhỏ job:** miền nghiệm khác với mô hình nonpreemptive, không áp nguyên proof.
-- **Randomized online:** phải chỉ rõ đối thủ chọn chuỗi trước hay thích nghi, và bound theo kỳ vọng, xác suất hay worst case trên mọi lần chạy.
+- **Ski Rental with rental price r different from 1:** the buy threshold depends on B/r; do not reuse the `2−1/B` formula from the unit-rent model.
+- **Paging with unequal fault costs:** uniform-fault proofs for LRU and Belady may no longer hold.
+- **Paging where offline has a larger cache:** changes to the resource augmentation model; do not compare directly using the old bound.
+- **Scheduling with different machine speeds:** the least-loaded machine is not necessarily the fastest; the 2−1/m bound does not apply automatically.
+- **Scheduling with release times:** makespan depends on waiting, not just total load; a different comparator is needed.
+- **Scheduling allowing job splitting:** the feasible space differs from the nonpreemptive model; do not apply the proof unchanged.
+- **Randomized online:** must specify whether the adversary chooses the sequence upfront or adaptively, and whether the bound is in expectation, high probability, or worst case over all runs.
 
-## 16. Các lỗi thường gặp
+## 16. Common Pitfalls
 
-1. Cho online biết D hoặc suffix request trước khi quyết định.
-2. So với offline có thêm cache hoặc máy mà không nói rõ.
-3. Dùng một offline heuristic chưa tối ưu làm OPT.
-4. Tính A và OPT trên hai chuỗi khác nhau.
-5. Nhầm tỷ số cạnh tranh của bài MIN và MAX.
-6. Chia cho OPT=0.
-7. Bỏ additive β khỏi bound cạnh tranh.
-8. Đọc ratio trên benchmark rồi gọi đó là bound tệ nhất.
-9. Nhầm cạnh tranh với regret so comparator khác.
-10. Từ bound kỳ vọng suy ra bound mọi seed.
-11. Không định nghĩa oblivious/adaptive adversary.
-12. Ski: mua cuối ngày B nhưng tính chi phí như mua đầu ngày.
-13. Ski: cho offline thuê trước rồi mua dù offline biết D.
-14. Ski: quên trường hợp B=1 hoặc D=0.
-15. Paging: không cập nhật LRU thứ tự khi hit.
-16. Paging: gọi Belady là online.
-17. Paging: cho phép offline prefetch miễn phí.
-18. Paging: không kiểm độc lập Belady bằng DP trên input nhỏ.
-19. Paging: tính hits thay vì faults cho mục tiêu MIN.
-20. Scheduling: tính makespan là tổng jobs thay vì max load.
-21. Scheduling: gán job dựa trên những job chưa tiết lộ.
-22. Scheduling: cho offline chia job mà online không được chia.
-23. Scheduling: áp cận máy giống nhau cho máy khác tốc độ.
-24. Không kiểm tính khả thi trước khi so OPT.
-25. Không thử trường hợp sát cận xấu nhất.
-26. Dùng một số test ngẫu nhiên làm chứng minh mọi input.
-27. Không công bố điều kiện của mô hình trước khi trích theorem.
-28. Không phân biệt upper bound cho một thuật toán với lower bound cho cả lớp.
+1. Letting online know D or the request suffix before deciding.
+2. Comparing against an offline algorithm with extra cache or machines without stating so.
+3. Using an unoptimal offline heuristic as OPT.
+4. Computing A and OPT on two different sequences.
+5. Confusing the competitive ratio formulas for MIN and MAX problems.
+6. Dividing by OPT=0.
+7. Dropping the additive β from a competitive bound.
+8. Measuring a ratio on a benchmark and calling it the worst-case bound.
+9. Confusing competitiveness with regret against a different comparator.
+10. Inferring a per-seed bound from an expected bound.
+11. Failing to define oblivious vs. adaptive adversary.
+12. Ski: buying at the end of day B while computing cost as if bought at the start of the day.
+13. Ski: letting offline rent first and then buy even though offline knows D.
+14. Ski: forgetting the B=1 or D=0 cases.
+15. Paging: failing to update LRU order on a hit.
+16. Paging: calling Belady online.
+17. Paging: allowing offline free prefetching.
+18. Paging: failing to independently verify Belady with DP on small inputs.
+19. Paging: counting hits instead of faults for the MIN objective.
+20. Scheduling: computing makespan as sum of jobs instead of max load.
+21. Scheduling: assigning jobs based on unrevealed jobs.
+22. Scheduling: letting offline split jobs while online cannot.
+23. Scheduling: applying the identical-machines bound to heterogeneous-speed machines.
+24. Not checking feasibility before comparing with OPT.
+25. Not testing tight worst-case sequences.
+26. Treating a handful of random tests as a proof for all inputs.
+27. Not stating model assumptions before citing a theorem.
+28. Failing to distinguish an upper bound for one algorithm from a lower bound for a whole class.
 
-## 17. Bài tập có lời giải
+## 17. Exercises with Solutions
 
-**Bài 1.** Online biết những gì khi xử lý r_t? **Đáp án:** tiền tố r₁..r_t và tham số công bố trước.
+**Exercise 1.** What does online know when processing r_t? **Answer:** the prefix r₁..r_t and pre-announced parameters.
 
-**Bài 2.** Offline OPT được quyền biết gì? **Đáp án:** toàn chuỗi nhưng vẫn cùng tài nguyên và ràng buộc.
+**Exercise 2.** What is offline OPT allowed to know? **Answer:** the full sequence, while keeping the same resources and constraints.
 
-**Bài 3.** Bài MIN có A khả thi thì A và OPT quan hệ ra sao? **Đáp án:** A≥OPT.
+**Exercise 3.** In a MIN problem with feasible A, how do A and OPT relate? **Answer:** A≥OPT.
 
-**Bài 4.** Bài MAX có quan hệ nào? **Đáp án:** A≤OPT.
+**Exercise 4.** What is the relation in a MAX problem? **Answer:** A≤OPT.
 
-**Bài 5.** Strict c-competitive với MIN là gì? **Đáp án:** `A≤cOPT` trên mọi chuỗi.
+**Exercise 5.** What is strictly c-competitive for MIN? **Answer:** `A≤cOPT` on every sequence.
 
-**Bài 6.** Bound có additive constant như thế nào? **Đáp án:** `A≤cOPT+β`, β không tăng theo chiều dài chuỗi.
+**Exercise 6.** What does a bound with an additive constant look like? **Answer:** `A≤cOPT+β`, with β not growing with sequence length.
 
-**Bài 7.** Từ A≤2OPT+10 có suy ra A≤2OPT không? **Đáp án:** không.
+**Exercise 7.** From A≤2OPT+10, does A≤2OPT follow? **Answer:** no.
 
-**Bài 8.** Khi A=OPT=0 thì A/OPT bao nhiêu? **Đáp án:** không xác định.
+**Exercise 8.** When A=OPT=0, what is A/OPT? **Answer:** undefined.
 
-**Bài 9.** Với MAX, γ=0.8 có nghĩa gì? **Đáp án:** A≥0.8OPT trên mọi input thuộc mô hình.
+**Exercise 9.** For MAX, what does γ=0.8 mean? **Answer:** A≥0.8OPT on all inputs in the model.
 
-**Bài 10.** γ=0.8 tương ứng c nào? **Đáp án:** c=1.25.
+**Exercise 10.** Which c corresponds to γ=0.8? **Answer:** c=1.25.
 
-**Bài 11.** Competitive ratio khác regret ở đâu? **Đáp án:** comparator offline toàn chuỗi thường khác lớp comparator của regret.
+**Exercise 11.** How does competitive ratio differ from regret? **Answer:** the full-sequence offline comparator usually differs from regret's comparator class.
 
-**Bài 12.** Với B=5,D=4, ski offline OPT? **Đáp án:** 4.
+**Exercise 12.** With B=5, D=4, what is ski offline OPT? **Answer:** 4.
 
-**Bài 13.** Với B=5,D=5, ski offline OPT? **Đáp án:** 5.
+**Exercise 13.** With B=5, D=5, what is ski offline OPT? **Answer:** 5.
 
-**Bài 14.** Chính sách break-even B=5 mua ngày nào? **Đáp án:** đầu ngày 5 nếu mùa còn kéo dài.
+**Exercise 14.** On which day does the B=5 break-even policy buy? **Answer:** start of day 5 if the season continues.
 
-**Bài 15.** B=5,D=5, online tốn bao nhiêu? **Đáp án:** 9.
+**Exercise 15.** With B=5, D=5, how much does online spend? **Answer:** 9.
 
-**Bài 16.** Tỷ số tương ứng? **Đáp án:** 9/5=1.8.
+**Exercise 16.** What is the corresponding ratio? **Answer:** 9/5=1.8.
 
-**Bài 17.** B=5,D=8, online tốn bao nhiêu? **Đáp án:** vẫn 9 vì đã mua.
+**Exercise 17.** With B=5, D=8, how much does online spend? **Answer:** still 9, because it already bought.
 
-**Bài 18.** Ski Rental deterministic break-even có tỷ số nào? **Đáp án:** 2−1/B.
+**Exercise 18.** What ratio does deterministic break-even Ski Rental achieve? **Answer:** 2−1/B.
 
-**Bài 19.** Vì sao always-rent không có ratio hữu hạn khi D không bị chặn? **Đáp án:** D tăng vô hạn trong khi OPT≤B.
+**Exercise 19.** Why does always-rent have no finite ratio when D is unbounded? **Answer:** D grows arbitrarily large while OPT≤B.
 
-**Bài 20.** LRU sử dụng thông tin nào? **Đáp án:** lịch sử dùng trang trong quá khứ.
+**Exercise 20.** What information does LRU use? **Answer:** past page usage history.
 
-**Bài 21.** Belady cần thông tin nào? **Đáp án:** lần dùng tiếp theo xa nhất ở tương lai.
+**Exercise 21.** What information does Belady need? **Answer:** farthest next use in the future.
 
-**Bài 22.** k=2, chuỗi [1,2,3,1,2,3], LRU faults? **Đáp án:** 6.
+**Exercise 22.** With k=2 and sequence [1,2,3,1,2,3], how many LRU faults occur? **Answer:** 6.
 
-**Bài 23.** Offline Belady trên chuỗi đó? **Đáp án:** 4.
+**Exercise 23.** What is offline Belady on that sequence? **Answer:** 4.
 
-**Bài 24.** Ratio thực tế của hai kết quả? **Đáp án:** 1.5.
+**Exercise 24.** What is the actual ratio of the two results? **Answer:** 1.5.
 
-**Bài 25.** Bound LRU có additive constant nào? **Đáp án:** `LRU≤kOPT+k`.
+**Exercise 25.** What is the LRU bound with additive constant? **Answer:** `LRU≤kOPT+k`.
 
-**Bài 26.** Tại sao paging DP giúp kiểm Belady? **Đáp án:** xét tất cả lựa chọn eviction thay vì lặp quy tắc Belady.
+**Exercise 26.** Why does paging DP help verify Belady? **Answer:** it examines all eviction choices instead of repeating Belady's rule.
 
-**Bài 27.** List Scheduling gán job mới vào máy nào? **Đáp án:** máy có tải hiện tại nhỏ nhất.
+**Exercise 27.** Which machine does List Scheduling assign a new job to? **Answer:** the machine with the smallest current load.
 
-**Bài 28.** Với tổng P và m máy, OPT≥gì? **Đáp án:** OPT≥P/m.
+**Exercise 28.** With total P and m machines, OPT≥what? **Answer:** OPT≥P/m.
 
-**Bài 29.** Với job dài nhất p_max, OPT≥gì? **Đáp án:** OPT≥p_max.
+**Exercise 29.** With longest job p_max, OPT≥what? **Answer:** OPT≥p_max.
 
-**Bài 30.** Bound List Scheduling? **Đáp án:** `A≤(2−1/m)OPT`.
+**Exercise 30.** What is the List Scheduling bound? **Answer:** `A≤(2−1/m)OPT`.
 
-**Bài 31.** m=2, jobs [1,1,2], A/OPT là bao nhiêu? **Đáp án:** 3/2=1.5.
+**Exercise 31.** With m=2 and jobs [1,1,2], what is A/OPT? **Answer:** 3/2=1.5.
 
-**Bài 32.** m=3, sáu jobs1 rồi job3, A và OPT? **Đáp án:** A=5, OPT=3.
+**Exercise 32.** With m=3, six jobs of size 1 then job 3, what are A and OPT? **Answer:** A=5, OPT=3.
 
-**Bài 33.** Bound theo kỳ vọng có đúng cho từng seed không? **Đáp án:** không.
+**Exercise 33.** Does an expected bound hold for every single seed? **Answer:** no.
 
-**Bài 34.** Oblivious adversary chọn chuỗi khi nào? **Đáp án:** cố định trước, không phụ thuộc random bits của A.
+**Exercise 34.** When does an oblivious adversary choose the sequence? **Answer:** fixed upfront, independent of A's random bits.
 
-**Bài 35.** 350 test paging PASS có chứng minh bound cho mọi input không? **Đáp án:** không, cần chứng minh toán học.
+**Exercise 35.** Do 350 passing paging tests prove the bound for all inputs? **Answer:** no, a mathematical proof is required.
 
-**Bài 36.** Có thể chuyển trực tiếp bound scheduling sang máy không giống nhau không? **Đáp án:** không, vì mô hình đã thay đổi.
+**Exercise 36.** Can the scheduling bound be transferred directly to non-identical machines? **Answer:** no, because the model has changed.
 
 ## 18. Checklist
 
-1. Đã xác định cách và thời điểm reveal sự kiện chưa?
-2. Online có thật sự không nhìn hậu tố khi ra quyết định?
-3. Offline OPT có dùng đúng cùng chuỗi, cùng tài nguyên và chi phí?
-4. OPT là nghiệm tối ưu được chứng nhận?
-5. Mọi hành động online có khả thi không?
-6. Bài MIN/MAX và chiều bất đẳng thức đã đúng?
-7. Bound strict hay có β và đã ghi rõ?
-8. Có xử lý OPT=0 và giá trị âm?
-9. Có phân biệt upper/lower bound cạnh tranh?
-10. Nếu randomized, đã định nghĩa adversary và loại bảo đảm?
-11. Ski có B≥1,D≥0, mua đầu ngày B và tính `min(D,B)`?
-12. Paging có cache k giống nhau và cùng empty initial state?
-13. LRU cập nhật recency trên hit?
-14. Belady chỉ dùng làm offline, và được kiểm bằng oracle DP nhỏ?
-15. Scheduling có m máy giống nhau, job dương, không preempt và không release times thực?
-16. Makespan có đúng bằng tải tối đa?
-17. Có test chuỗi sát cận tệ nhất?
-18. Có test chuỗi rỗng, đầu vào lỗi và OPT=0?
-19. Có in A, OPT, ratio, bound và lý do cận khi báo cáo?
-20. Có nhớ rằng test thực nghiệm không thay thế chứng minh cho mọi σ?
+1. Have you defined how and when events are revealed?
+2. Does online truly avoid looking at the suffix when deciding?
+3. Does offline OPT use the exact same sequence, resources, and costs?
+4. Is OPT a certified optimal solution?
+5. Is every online action feasible?
+6. Are MIN/MAX and inequality directions right?
+7. Is the bound strict or with β, and stated explicitly?
+8. Are OPT=0 and negative values handled?
+9. Are competitive upper and lower bounds distinguished?
+10. If randomized, are the adversary and guarantee type defined?
+11. Does Ski satisfy B≥1, D≥0, buy at start of day B, and compute `min(D,B)`?
+12. Does Paging have identical cache size k and empty initial state?
+13. Does LRU refresh recency on a hit?
+14. Is Belady used only as offline, and checked against a small DP oracle?
+15. Does Scheduling have m identical machines, positive jobs, no preemption, and no real release times?
+16. Does makespan equal the maximum load?
+17. Have worst-case tight sequences been tested?
+18. Have empty sequences, invalid inputs, and OPT=0 been tested?
+19. Are A, OPT, ratio, bound, and bound reasoning printed when reporting?
+20. Do you remember that empirical tests do not replace a proof for all σ?
 
-**Kết luận:** tỷ số cạnh tranh so **thuật toán online thiếu thông tin tương lai** với **offline OPT biết trước toàn chuỗi** nhưng **không được hưởng thêm tài nguyên**. Ski Rental đạt hệ số strict `2−1/B`, LRU có `kOPT+k` trong mô hình paging chuẩn, List Scheduling có hệ số strict `2−1/m`. Phải tách **bảo đảm cho mọi chuỗi** khỏi **tỷ số thực nghiệm**, đồng thời công khai hằng số cộng, adversary và trường hợp OPT=0.
+**Conclusion:** Competitive ratio compares an **online algorithm lacking future information** against an **offline OPT knowing the entire sequence** yet **granted no extra resources**. Ski Rental achieves strict factor `2−1/B`, LRU satisfies `kOPT+k` in the standard paging model, and List Scheduling achieves strict factor `2−1/m`. One must separate **guarantees over all sequences** from **empirical ratios**, while explicitly stating additive constants, adversaries, and the OPT=0 case.

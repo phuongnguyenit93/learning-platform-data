@@ -1,45 +1,45 @@
-# Xác thực bằng tài khoản, API key và service account
+# Authentication with Accounts, API Keys, and Service Accounts
 
-## 1. Xác thực và phân quyền là hai bước khác nhau
+## 1. Authentication and Authorization Are Two Distinct Steps
 
-Khi một ứng dụng gọi Elasticsearch, cluster cần trả lời hai câu hỏi: ai đang gửi request và danh tính đó được phép làm gì?
+When an application calls Elasticsearch, the cluster needs to answer two questions: who is sending the request, and what is that identity allowed to do?
 
-- **Authentication (xác thực)** xác minh danh tính của người hoặc dịch vụ gửi request.
-- **Authorization (phân quyền)** kiểm tra các role và privilege của danh tính đó có cho phép thực hiện thao tác hay không.
+- **Authentication** verifies the identity of the person or service sending the request.
+- **Authorization** checks whether the roles and privileges of that identity permit performing the operation.
 
-Ví dụ, một ứng dụng gửi yêu cầu tìm kiếm đơn hàng. Elasticsearch có thể xác thực thành công tài khoản `orders_api`, nhưng nếu role của tài khoản chỉ cho phép đọc `products-*`, request tới `orders-*` vẫn bị từ chối.
+For example, an application sends a request to search orders. Elasticsearch might successfully authenticate the `orders_api` account, yet if the account's role only permits reading `products-*`, requests to `orders-*` are still denied.
 
-Elasticsearch hỗ trợ nhiều cách gửi thông tin xác thực qua HTTP:
+Elasticsearch supports multiple ways to send authentication credentials over HTTP:
 
-| Cơ chế | HTTP Authorization scheme | Trường hợp sử dụng |
+| Mechanism | HTTP Authorization Scheme | Use Case |
 |---|---|---|
-| Username và password | `Basic` | Người dùng, quản trị viên hoặc tài khoản ứng dụng trong realm phù hợp. |
-| API key | `ApiKey` | Ứng dụng, job hoặc client cần credential riêng với quyền giới hạn và vòng đời có thể quản lý. |
-| Bearer token | `Bearer` | Token từ token service hoặc service account token. |
+| Username and password | `Basic` | Users, administrators, or application accounts in an appropriate realm. |
+| API key | `ApiKey` | Applications, jobs, or clients needing a dedicated credential with scoped permissions and a manageable lifecycle. |
+| Bearer token | `Bearer` | Tokens from a token service or service account tokens. |
 
-Bài học thuộc chương **Bảo mật** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục và tìm kiếm toàn văn, mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java hoặc Spring Data Elasticsearch. Xác thực đúng cách giúp các ứng dụng và người vận hành truy cập cluster theo đúng quyền cần thiết.
+This lesson belongs to the **Security** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers indexing and full-text search, mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard administration, query optimization, security, backups, and integrating Java or Spring Data Elasticsearch. Proper authentication enables applications and operators to access the cluster with the exact permissions needed.
 
-Sau bài học, bạn có thể tạo user và role riêng, gửi Basic authentication, tạo API key có giới hạn, dùng service account token cho tích hợp phù hợp, kiểm tra danh tính đã xác thực và thu hồi credential khi không còn sử dụng.
+After this lesson, you will be able to create dedicated users and roles, send Basic authentication, create scoped API keys, use service account tokens for appropriate integrations, inspect the authenticated identity, and revoke credentials when no longer in use.
 
-## 2. Realm xác minh danh tính người dùng
+## 2. Realms Verify User Identity
 
-Elasticsearch dùng **authentication realm** để xác minh người gửi request. Một realm là nguồn danh tính và cơ chế xác thực, ví dụ:
+Elasticsearch uses an **authentication realm** to verify who sent a request. A realm is an identity source and authentication mechanism, for example:
 
-- `native`: lưu user trong index bảo mật của Elasticsearch và quản lý qua Security APIs hoặc Kibana.
-- `file`: đọc user từ file cấu hình trên từng node; chỉ phù hợp các kiểu triển khai hỗ trợ file realm như self-managed và ECK.
-- `ldap` hoặc `active_directory`: tích hợp hệ thống danh tính doanh nghiệp.
-- `pki`: xác thực dựa trên chứng thư X.509.
-- Các realm tích hợp khác có thể hỗ trợ SAML, OpenID Connect hoặc Kerberos tùy kiến trúc và deployment.
+- `native`: stores users in Elasticsearch's security index and manages them via Security APIs or Kibana.
+- `file`: reads users from configuration files on each node; suitable only for deployment types supporting file realms such as self-managed and ECK.
+- `ldap` or `active_directory`: integrates with enterprise identity systems.
+- `pki`: authenticates based on X.509 certificates.
+- Other built-in realms may support SAML, OpenID Connect, or Kerberos depending on architecture and deployment.
 
-Native realm có sẵn và được bật mặc định trong cấu hình thông thường nếu không bị vô hiệu hóa hoặc thay đổi realm chain. Với native realm, user và role được quản lý tập trung trong cluster.
+The native realm is built-in and enabled by default in standard configurations unless disabled or modified in the realm chain. With the native realm, users and roles are managed centrally within the cluster.
 
-Realm chỉ xác định người dùng là ai. Quyền truy cập sau đó được quyết định bởi role mà user nhận được trực tiếp hoặc thông qua role mapping.
+A realm only determines who the user is. Access rights are subsequently determined by the roles the user receives directly or through role mappings.
 
-## 3. Tài khoản người dùng, role và privilege
+## 3. User Accounts, Roles, and Privileges
 
-Không nên gán quyền trực tiếp theo cảm tính cho từng request. Hãy thiết kế role theo nhiệm vụ, sau đó gán role cho user.
+Do not assign permissions ad hoc per request. Design roles by responsibility, then assign roles to users.
 
-Ví dụ:
+For example:
 
 ```text
 User: orders_api
@@ -48,20 +48,20 @@ User: orders_api
         └── Privileges: read, view_index_metadata
 ```
 
-Một role có thể chứa:
+A role can contain:
 
-- **Cluster privileges**: quyền trên cluster, ví dụ `monitor`, `manage_security`, `manage_api_key`.
-- **Index privileges**: quyền trên index hoặc data stream, ví dụ `read`, `write`, `create_index`, `view_index_metadata`.
-- **Application privileges**: quyền do ứng dụng tích hợp định nghĩa.
-- **Run-as privileges**: cho phép thực thi request dưới danh tính user khác trong các deployment hỗ trợ.
+- **Cluster privileges**: permissions at the cluster level, such as `monitor`, `manage_security`, `manage_api_key`.
+- **Index privileges**: permissions on indices or data streams, such as `read`, `write`, `create_index`, `view_index_metadata`.
+- **Application privileges**: permissions defined by integrated applications.
+- **Run-as privileges**: allow executing requests as another user in supported deployments.
 
-Một user có thể có nhiều role. Quyền hiệu lực là tổng hợp các quyền được cấp qua các role, vì vậy một role rộng có thể làm mất ý nghĩa của một role giới hạn khác.
+A user can have multiple roles. Effective permissions are the union of permissions granted across roles, so a broad role can negate the restrictions of a narrow role.
 
-Hãy dùng least privilege: cấp đúng index pattern và thao tác mà ứng dụng cần. Không dùng role `superuser` hoặc `all` cho tài khoản chỉ đọc dữ liệu.
+Follow least privilege: grant the exact index patterns and operations the application needs. Never use the `superuser` or `all` role for read-only accounts.
 
-## 4. Tạo role chỉ đọc cho ứng dụng
+## 4. Creating a Read-Only Role for an Application
 
-Tạo role `orders_reader` chỉ cho phép đọc các index `orders-*` và xem metadata cần thiết:
+Create the `orders_reader` role allowing only reading `orders-*` indices and viewing necessary metadata:
 
 ```http
 PUT /_security/role/orders_reader
@@ -80,20 +80,20 @@ PUT /_security/role/orders_reader
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `cluster: []`: role không được cấp cluster privilege.
-- `names`: index pattern mà role được phép truy cập.
-- `read`: cho phép các thao tác đọc document phù hợp.
-- `view_index_metadata`: cho phép xem metadata cần thiết cho một số thao tác đọc và khám phá index.
+- `cluster: []`: the role grants no cluster privileges.
+- `names`: the index pattern the role is allowed to access.
+- `read`: allows appropriate document read operations.
+- `view_index_metadata`: allows viewing metadata needed for certain read and index discovery operations.
 
-Nếu ứng dụng cần ghi document, hãy tạo role khác với privilege cụ thể như `index`, `create_doc` hoặc `write` tùy hành vi. Không cấp `all` chỉ để làm cho một request ghi hoạt động.
+If an application needs to write documents, create a separate role with specific privileges such as `index`, `create_doc`, or `write` depending on the behavior. Do not grant `all` just to make a write request work.
 
-API quản lý role yêu cầu cluster privilege `manage_security`. Role API là cách được khuyến nghị để quản lý role trong native realm; role được định nghĩa trong file không thể được sửa bằng API này.
+Role management APIs require the `manage_security` cluster privilege. The Role API is the recommended way to manage roles in the native realm; roles defined in files cannot be modified via this API.
 
-## 5. Tạo user trong native realm
+## 5. Creating a User in the Native Realm
 
-Sau khi có role, tạo user ứng dụng:
+Once the role exists, create the application user:
 
 ```http
 POST /_security/user/orders_api
@@ -108,71 +108,71 @@ POST /_security/user/orders_api
 }
 ```
 
-Các thuộc tính chính:
+Key properties:
 
-- `password`: mật khẩu user; truyền qua kết nối HTTPS.
-- `roles`: danh sách role gán cho user.
-- `full_name`, `email`: thông tin mô tả tùy chọn.
-- `enabled`: bật hoặc vô hiệu hóa user.
+- `password`: the user's password; transmitted over HTTPS.
+- `roles`: the list of roles assigned to the user.
+- `full_name`, `email`: optional descriptive information.
+- `enabled`: enables or disables the user.
 
-Tạo user yêu cầu quyền quản lý bảo mật phù hợp, thông thường là `manage_security`. Chỉ tài khoản quản trị mới nên được cấp quyền này.
+Creating users requires appropriate security management privileges, typically `manage_security`. Only administrative accounts should be granted this privilege.
 
-Không đưa mật khẩu thật vào tài liệu, source code, Git, shell history hoặc log. Trong ví dụ, chuỗi `REPLACE_WITH_A_STRONG_PASSWORD` chỉ là placeholder.
+Never put real passwords into documentation, source code, Git, shell history, or logs. In the example, `REPLACE_WITH_A_STRONG_PASSWORD` is only a placeholder.
 
-## 6. Gửi Basic authentication
+## 6. Sending Basic Authentication
 
-Basic authentication mã hóa chuỗi `username:password` bằng Base64 rồi gửi trong HTTP header:
+Basic authentication encodes the string `username:password` in Base64 and sends it in an HTTP header:
 
 ```http
 Authorization: Basic <base64(username:password)>
 ```
 
-Ví dụ dùng curl:
+Example using curl:
 
 ```bash
 curl --user 'orders_api' 'https://es.example.com:9200/orders-2026/_search'
 ```
 
-Với lệnh trên, curl sẽ hỏi password tương tác thay vì đưa password trực tiếp vào command line.
+With the command above, curl prompts for the password interactively instead of placing the password directly on the command line.
 
-Base64 chỉ là encoding, không phải mã hóa bảo mật. Nếu request đi qua HTTP không mã hóa, người có thể quan sát traffic có thể khôi phục username và password. Luôn dùng HTTPS với chứng thư được client tin cậy.
+Base64 is merely encoding, not secure encryption. If a request travels over unencrypted HTTP, anyone observing traffic can recover the username and password. Always use HTTPS with certificates trusted by the client.
 
-Không truyền credential trong query string hoặc URL. URL thường xuất hiện trong access log, proxy log, browser history và hệ thống quan sát.
+Never pass credentials in query strings or URLs. URLs often appear in access logs, proxy logs, browser history, and observability systems.
 
-Basic auth phù hợp với thao tác quản trị hoặc môi trường cần user identity, nhưng ứng dụng production nên dùng tài khoản dịch vụ riêng với role giới hạn và quản lý secret tập trung.
+Basic auth suits administrative operations or environments requiring a user identity, whereas production applications should use dedicated service accounts with restricted roles and centralized secret management.
 
-## 7. Built-in users và tài khoản quản trị
+## 7. Built-in Users and Administrative Accounts
 
-Elasticsearch có một số built-in users dành cho mục đích quản trị hoặc giao tiếp nội bộ giữa các thành phần. Ví dụ thường gặp:
+Elasticsearch includes built-in users for administration or internal component-to-component communication. Common examples:
 
-- `elastic`: superuser dùng cho bootstrap và quản trị khẩn cấp.
-- `kibana_system`: tài khoản hệ thống mà Kibana có thể dùng trong các cấu hình tương thích.
-- Các tài khoản hệ thống khác dành cho Beats, Logstash hoặc thành phần Stack tùy phiên bản.
+- `elastic`: superuser for bootstrapping and emergency administration.
+- `kibana_system`: system account that Kibana can use in compatible configurations.
+- Other system accounts for Beats, Logstash, or Stack components depending on the version.
 
-Không dùng `elastic` cho ứng dụng thông thường. Nếu credential superuser bị lộ, toàn bộ cluster có thể bị kiểm soát.
+Never use `elastic` for regular applications. If the superuser credential is compromised, the entire cluster can be taken over.
 
-Với tích hợp Kibana hiện đại, service account `elastic/kibana` và service account token là lựa chọn được thiết kế riêng cho giao tiếp Kibana với Elasticsearch. Cách cấu hình cụ thể phụ thuộc phiên bản và phương thức triển khai.
+For modern Kibana integrations, the `elastic/kibana` service account and service account tokens are purpose-built for Kibana-to-Elasticsearch communication. Exact configuration depends on version and deployment method.
 
-Built-in users, service accounts và user ứng dụng là các loại danh tính khác nhau. Không thay mật khẩu của tài khoản nội bộ hoặc sửa role hệ thống nếu chưa hiểu thành phần nào đang sử dụng credential đó.
+Built-in users, service accounts, and application users are distinct identity types. Do not change passwords of internal accounts or modify system roles without understanding which components use those credentials.
 
-## 8. Xác minh danh tính đã xác thực
+## 8. Verifying the Authenticated Identity
 
-Dùng Authenticate API:
+Use the Authenticate API:
 
 ```http
 GET /_security/_authenticate
 ```
 
-API trả về thông tin danh tính của request hiện tại, có thể gồm:
+The API returns identity details for the current request, which may include:
 
-- `username`: tên user hoặc principal.
-- `roles`: các role được gán.
-- `authentication_realm`: realm đã xác thực user.
-- `lookup_realm`: realm dùng để tra cứu thông tin user.
-- `authentication_type`: kiểu xác thực.
-- Thông tin API key hoặc token nếu request dùng credential tương ứng.
+- `username`: username or principal.
+- `roles`: assigned roles.
+- `authentication_realm`: realm that authenticated the user.
+- `lookup_realm`: realm used to look up user details.
+- `authentication_type`: authentication type.
+- API key or token details if the request used those credentials.
 
-Ví dụ response rút gọn:
+Abbreviated example response:
 
 ```json
 {
@@ -188,30 +188,30 @@ Ví dụ response rút gọn:
 }
 ```
 
-Response thực tế có thêm field và có thể khác nhau theo loại credential. API trả HTTP 401 nếu không xác thực được request.
+Actual responses contain additional fields and can differ by credential type. The API returns HTTP 401 if the request cannot be authenticated.
 
-Authenticate API rất hữu ích khi debug: thay vì suy đoán ứng dụng đang dùng user nào, hãy kiểm tra trực tiếp danh tính và realm mà Elasticsearch nhìn thấy.
+The Authenticate API is very useful when debugging: instead of guessing which user an application is using, check the exact identity and realm that Elasticsearch sees.
 
-## 9. API key là gì?
+## 9. What Is an API Key?
 
-API key là credential riêng được Elasticsearch tạo để client xác thực mà không cần gửi lại username và password của user.
+An API key is a dedicated credential generated by Elasticsearch so clients can authenticate without re-sending a user's username and password.
 
-API key gồm:
+An API key consists of:
 
-- `id`: định danh dùng để quản lý hoặc thu hồi key.
-- `api_key`: phần secret của key.
-- `encoded`: chuỗi Base64 của `id:api_key`, dùng trực tiếp trong HTTP Authorization header.
-- `name`, metadata và expiration nếu được cấu hình.
+- `id`: identifier used to manage or revoke the key.
+- `api_key`: the secret portion of the key.
+- `encoded`: Base64 string of `id:api_key`, used directly in the HTTP Authorization header.
+- `name`, metadata, and expiration if configured.
 
-API key được tạo bởi API key service. API key không tự có quyền tùy ý: quyền hiệu lực bị giới hạn bởi quyền của user tạo key và role descriptor được gán cho key.
+API keys are created by the API key service. An API key does not hold arbitrary permissions on its own: its effective permissions are bounded by the creating user's permissions and the role descriptors assigned to the key.
 
-Một key riêng cho từng ứng dụng hoặc môi trường giúp quản lý vòng đời độc lập. Ví dụ `orders-api-prod`, `orders-api-staging` và `nightly-report` nên dùng key riêng để có thể thu hồi từng credential mà không ảnh hưởng các thành phần khác.
+Using a separate key per application or environment allows independent lifecycle management. For example, `orders-api-prod`, `orders-api-staging`, and `nightly-report` should each use separate keys so any credential can be revoked without affecting other components.
 
-## 10. Tạo API key có giới hạn quyền
+## 10. Creating a Scoped API Key
 
-User hiện tại cần privilege `manage_own_api_key` để tạo API key cho chính mình.
+The current user needs the `manage_own_api_key` privilege to create an API key for themselves.
 
-Ví dụ tạo key chỉ đọc các index `orders-*`, có thời hạn 30 ngày:
+Example creating a key that only reads `orders-*` indices with a 30-day expiration:
 
 ```http
 POST /_security/api_key
@@ -240,7 +240,7 @@ POST /_security/api_key
 }
 ```
 
-Response thành công có dạng:
+A successful response looks like:
 
 ```json
 {
@@ -252,52 +252,52 @@ Response thành công có dạng:
 }
 ```
 
-Giá trị trong response chỉ minh họa. Hãy lưu `encoded` vào secret manager ngay khi tạo; không thể khôi phục secret từ ID sau khi đã bỏ mất response ban đầu.
+Values in the response are illustrative only. Save `encoded` into your secret manager immediately upon creation; the secret cannot be recovered from the ID once the initial response is discarded.
 
-Nếu bỏ `expiration`, API key mặc định không hết hạn. Với credential ứng dụng, nên đặt expiration và có lịch xoay vòng.
+If `expiration` is omitted, the API key does not expire by default. For application credentials, always set an expiration and maintain a rotation schedule.
 
-## 11. API key không thể cấp quyền vượt quá owner
+## 11. API Keys Cannot Grant More Permissions Than Their Owner
 
-Khi tạo API key, Elasticsearch kết hợp hai nguồn quyền:
+When creating an API key, Elasticsearch combines two permission sources:
 
-1. Role descriptors được chỉ định cho API key.
-2. Snapshot quyền của user sở hữu key tại thời điểm tạo hoặc cập nhật.
+1. The role descriptors specified for the API key.
+2. A snapshot of the owning user's permissions at the time of creation or update.
 
-Quyền hiệu lực là **giao của hai tập quyền**. API key không thể vượt quá quyền mà owner có.
+Effective permissions are the **intersection of the two permission sets**. An API key cannot exceed the permissions held by its owner.
 
-Nếu không khai báo `role_descriptors` hoặc gửi object rỗng, API key kế thừa snapshot quyền của user tại thời điểm tạo. Cách này tiện nhưng dễ cấp quá nhiều quyền nếu user có nhiều role.
+If `role_descriptors` is omitted or passed as an empty object, the API key inherits the creating user's permission snapshot at creation time. This is convenient but easily over-privileges the key if the user holds multiple roles.
 
-Ví dụ user có quyền đọc `orders-*` và quản trị một số index khác. Nếu tạo key không có role descriptor, key có thể mang toàn bộ snapshot quyền của user. Vì vậy, hãy chỉ định role descriptor rõ ràng cho key ứng dụng.
+For example, suppose a user can read `orders-*` and administer several other indices. Creating a key without role descriptors can give the key the user's entire permission snapshot. Therefore, always specify explicit role descriptors for application keys.
 
-Một API key được tạo bằng một API key khác không thể được cấp privilege. Elasticsearch từ chối việc tạo key con có quyền; nếu tạo key con không có privilege thì key đó không thể gọi API được bảo vệ.
+An API key created using another API key cannot be granted privileges. Elasticsearch rejects creating a child key with privileges; if a child key is created without privileges, it cannot call protected APIs.
 
-## 12. Dùng API key trong request
+## 12. Using an API Key in Requests
 
-API key sử dụng scheme `ApiKey` và giá trị `encoded` trong header:
+API keys use the `ApiKey` scheme and the `encoded` value in the header:
 
 ```http
 Authorization: ApiKey <encoded-api-key>
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 curl -H 'Authorization: ApiKey REPLACE_WITH_ENCODED_KEY'   'https://es.example.com:9200/orders-2026/_search'
 ```
 
-Không dùng riêng trường `api_key` làm giá trị header. Hãy dùng trường `encoded` do API tạo key trả về, hoặc tự encode chính xác cặp `id:api_key`.
+Do not use the raw `api_key` field alone as the header value. Use the `encoded` field returned by the create API key call, or properly encode the `id:api_key` pair yourself.
 
-API key phù hợp với ứng dụng, script tự động hóa và client cần credential độc lập với password. Không chia sẻ cùng một key cho nhiều ứng dụng không liên quan, vì khi cần thu hồi sẽ không thể tách ảnh hưởng.
+API keys suit applications, automation scripts, and clients needing credentials independent of user passwords. Never share one key across unrelated applications, as doing so prevents isolating impact during revocation.
 
-## 13. Xem thông tin và kiểm tra API key
+## 13. Inspecting and Auditing API Keys
 
-Có thể truy vấn API key theo ID, tên hoặc các tiêu chí quản lý qua Security APIs. Ví dụ tìm key theo tên:
+You can query API keys by ID, name, or management criteria via Security APIs. For example, finding a key by name:
 
 ```http
 GET /_security/api_key?name=orders-api-prod
 ```
 
-Hoặc dùng Query API để lọc key theo điều kiện:
+Or using the Query API to filter keys by condition:
 
 ```http
 POST /_security/_query/api_key
@@ -312,19 +312,19 @@ POST /_security/_query/api_key
 }
 ```
 
-Khi kiểm tra quyền, chú ý:
+When reviewing permissions, check:
 
-- `username` và `realm`: owner của key.
-- `role_descriptors`: quyền được gán cho key.
-- `limited_by`: snapshot quyền của owner giới hạn key.
-- `expiration`: thời điểm hết hạn nếu có.
-- `invalidated`: key đã bị thu hồi hay chưa.
+- `username` and `realm`: owner of the key.
+- `role_descriptors`: permissions assigned to the key.
+- `limited_by`: the owner's permission snapshot bounding the key.
+- `expiration`: expiration timestamp, if set.
+- `invalidated`: whether the key has been revoked.
 
-Không chỉ nhìn role descriptor. Quyền thực tế phải được đánh giá theo cả `role_descriptors` và `limited_by`.
+Do not inspect only the role descriptor. Effective permissions must be evaluated against both `role_descriptors` and `limited_by`.
 
-## 14. Thu hồi API key
+## 14. Revoking API Keys
 
-Khi ứng dụng ngừng hoạt động, key bị lộ hoặc credential cần xoay vòng, hãy invalidate key:
+When an application is decommissioned, a key is leaked, or a credential needs rotation, invalidate the key:
 
 ```http
 DELETE /_security/api_key
@@ -333,243 +333,242 @@ DELETE /_security/api_key
 }
 ```
 
-Có thể thu hồi theo tên hoặc theo owner nếu tài khoản có privilege phù hợp. Các quyền thường dùng gồm:
+You can invalidate by name or by owner if the account has appropriate privileges. Common privileges include:
 
-- `manage_own_api_key`: chỉ quản lý key do chính user sở hữu.
-- `manage_api_key`: quản lý REST API key rộng hơn.
-- `manage_security`: quyền quản trị bảo mật tổng quát, gồm cả các loại key khác theo phạm vi API.
+- `manage_own_api_key`: manages only keys owned by the current user.
+- `manage_api_key`: broader management of REST API keys.
+- `manage_security`: general security administration, including other key types within API scope.
 
-Key đã invalidate không thể xác thực request mới. Thông tin key vẫn có thể được truy vấn trong khoảng thời gian lưu giữ trước khi Elasticsearch tự xóa record.
+An invalidated key cannot authenticate new requests. Key metadata may remain queryable for a retention period before Elasticsearch automatically deletes the record.
 
-Quy trình xoay vòng an toàn:
+Safe rotation workflow:
 
-1. Tạo key mới với quyền và expiration phù hợp.
-2. Cập nhật secret ở ứng dụng.
-3. Xác minh ứng dụng đã dùng key mới.
-4. Thu hồi key cũ.
-5. Kiểm tra log và lỗi xác thực sau khi chuyển đổi.
+1. Create a new key with appropriate permissions and expiration.
+2. Update the secret in the application.
+3. Verify the application is using the new key.
+4. Invalidate the old key.
+5. Monitor logs and authentication errors after the cutover.
 
-## 15. Service account là gì?
+## 15. What Is a Service Account?
 
-Service account là danh tính dành cho một dịch vụ bên ngoài cần kết nối với Elasticsearch. Khác với user cá nhân, service account có tập privilege được định nghĩa sẵn cho vai trò tích hợp cụ thể.
+A service account is an identity intended for an external service connecting to Elasticsearch. Unlike individual users, a service account has a predefined set of privileges for a specific integration role.
 
-Ví dụ:
+Examples:
 
-- `elastic/kibana`: Kibana giao tiếp với Elasticsearch.
-- `elastic/fleet-server`: Fleet Server giao tiếp với Elasticsearch.
-- Các service account khác có thể được bổ sung theo tích hợp và phiên bản.
+- `elastic/kibana`: Kibana communicating with Elasticsearch.
+- `elastic/fleet-server`: Fleet Server communicating with Elasticsearch.
+- Additional service accounts may be provided depending on integrations and version.
 
-Service account được định nghĩa sẵn trong code và luôn được bật, nhưng không thể xác thực cho đến khi có service account token.
+Service accounts are predefined in code and are always enabled, but cannot authenticate until a service account token is created.
 
-Service account không dành cho đăng nhập của người dùng cuối. Không dùng token của `elastic/kibana` cho backend nghiệp vụ chỉ vì token đó hoạt động; nó có quyền theo vai trò Kibana, không theo nhu cầu của ứng dụng.
+Service accounts are not intended for end-user logins. Never use an `elastic/kibana` token for a business backend just because it works; it holds privileges tailored to Kibana's role, not your application's needs.
 
-Nếu ứng dụng nghiệp vụ cần quyền đọc/ghi index, tạo user riêng hoặc API key giới hạn quyền thường phù hợp hơn.
+If a business application needs index read/write access, creating a dedicated user or a scoped API key is usually more appropriate.
 
-## 16. Tạo service account token
+## 16. Creating a Service Account Token
 
-Tạo token cho service account `elastic/kibana`:
+Create a token for the `elastic/kibana` service account:
 
 ```http
 POST /_security/service/elastic/kibana/credential/token/kibana-prod-1
 ```
 
-Tên token phải duy nhất trong phạm vi service account đó. API trả về credential token trong response; giữ bí mật giá trị token và lưu vào secret manager.
+The token name must be unique within that service account. The API returns the credential token in the response; keep the token secret and store it in a secret manager.
 
-Service token được dùng với Bearer authentication:
+Service tokens are used with Bearer authentication:
 
 ```http
 Authorization: Bearer <service-account-token>
 ```
 
-Ví dụ gọi API:
+Example API call:
 
 ```bash
 curl -H 'Authorization: Bearer REPLACE_WITH_SERVICE_TOKEN'   'https://es.example.com:9200/_security/_authenticate'
 ```
 
-API tạo token yêu cầu privilege `manage_service_account` đối với built-in service account trong namespace `elastic`. Với các loại service account do người dùng quản lý ở những phiên bản hỗ trợ, yêu cầu quyền có thể khác; kiểm tra API reference của phiên bản đang chạy.
+Creating tokens requires the `manage_service_account` privilege for built-in service accounts in the `elastic` namespace. For user-managed service account types in supported versions, privilege requirements may differ; check the API reference for your running version.
 
-## 17. Service account token không tự hết hạn
+## 17. Service Account Tokens Do Not Expire Automatically
 
-Service account token không có expiration tự động. Khi không còn cần token, phải chủ động xóa.
+Service account tokens do not have automatic expiration. When a token is no longer needed, you must explicitly delete it.
 
-Ví dụ xóa token `kibana-prod-1`:
+Example deleting token `kibana-prod-1`:
 
 ```http
 DELETE /_security/service/elastic/kibana/credential/token/kibana-prod-1
 ```
 
-Response có thể trả `found: true` nếu token được xóa thành công.
+The response can return `found: true` if the token was deleted successfully.
 
-Có thể tạo nhiều token cho cùng một service account. Cách này giúp mỗi instance của cùng một dịch vụ có credential riêng; nếu một instance bị xâm phạm, có thể xóa token của instance đó mà không cần chia sẻ hoặc xoay vòng credential của mọi instance.
+Multiple tokens can be created for the same service account. This gives each instance of the same service its own credential; if one instance is compromised, its token can be deleted without sharing or rotating credentials across all instances.
 
-Không lưu service token trong file cấu hình công khai hoặc repository. Vì token không tự hết hạn, cần theo dõi owner, mục đích, thời điểm tạo và quy trình thu hồi.
+Do not store service tokens in public configuration files or repositories. Because tokens do not expire automatically, track the owner, purpose, creation time, and revocation procedure.
 
-## 18. Phân biệt API key, user và service account
+## 18. Comparing API Keys, Users, and Service Accounts
 
-| Tiêu chí | User + password | API key | Service account token |
+| Criterion | User + Password | API Key | Service Account Token |
 |---|---|---|---|
-| Danh tính | Người dùng hoặc tài khoản dịch vụ trong realm | Credential đại diện quyền owner bị giới hạn | Một dịch vụ tích hợp xác định |
-| Cách gửi | Basic | ApiKey | Bearer |
-| Quyền | Role của user | Giao giữa role descriptor và quyền owner | Fixed privileges của service account |
-| Thời hạn | Password không có expiration tự động mặc định | Mặc định không hết hạn; có thể đặt expiration | Không tự hết hạn |
-| Thu hồi | Disable/delete user hoặc đổi password | Invalidate key | Delete token |
-| Phù hợp | Người vận hành, người dùng hoặc tài khoản ứng dụng khi cần user identity | Ứng dụng, job, client | Tích hợp Stack như Kibana hoặc Fleet Server |
-| Tùy chỉnh quyền | Gán role | Role descriptor giới hạn quyền owner | Không tùy chỉnh privilege như role user thông thường |
+| Identity | User or service account in a realm | Credential representing bounded owner permissions | A specific integrated service |
+| Scheme | Basic | ApiKey | Bearer |
+| Permissions | User's roles | Intersection of role descriptor and owner permissions | Fixed privileges of the service account |
+| Expiration | Passwords have no automatic expiration by default | No expiration by default; expiration can be set | Does not expire automatically |
+| Revocation | Disable/delete user or change password | Invalidate key | Delete token |
+| Best suited for | Operators, end users, or app accounts needing a user identity | Applications, jobs, clients | Stack integrations like Kibana or Fleet Server |
+| Customizing permissions | Assign roles | Role descriptors bounding owner permissions | Privileges cannot be customized like regular user roles |
 
-Không có một credential duy nhất phù hợp cho mọi tình huống. Chọn theo danh tính cần đại diện, quyền cần cấp, khả năng xoay vòng và loại deployment.
+No single credential fits every scenario. Choose based on the identity being represented, required permissions, rotation capabilities, and deployment type.
 
-## 19. Kiểm tra lỗi 401 và 403
+## 19. Troubleshooting 401 and 403 Errors
 
-Hai lỗi thường gặp:
+Two common errors:
 
-| HTTP status | Ý nghĩa | Hướng kiểm tra |
+| HTTP Status | Meaning | What to Check |
 |---|---|---|
-| `401 Unauthorized` | Request chưa xác thực được | Kiểm tra header scheme, credential, expiration, token bị thu hồi, TLS và realm. |
-| `403 Forbidden` | Danh tính đã xác thực nhưng không đủ privilege | Kiểm tra role, index pattern, cluster privilege và giới hạn API key. |
+| `401 Unauthorized` | Request was not authenticated | Check header scheme, credential, expiration, revoked token, TLS, and realm. |
+| `403 Forbidden` | Identity authenticated, but lacks sufficient privileges | Check roles, index patterns, cluster privileges, and API key limits. |
 
-Dùng Authenticate API để xác minh user/realm hiện tại:
+Use the Authenticate API to verify the current user/realm:
 
 ```http
 GET /_security/_authenticate
 ```
 
-Sau đó kiểm tra role:
+Then inspect the role:
 
 ```http
 GET /_security/role/orders_reader
 ```
 
-Với API key, kiểm tra cả `role_descriptors` và `limited_by`. Với service account, xác nhận token thuộc đúng namespace/service và service account có đúng mục đích tích hợp.
+For API keys, check both `role_descriptors` and `limited_by`. For service accounts, verify the token belongs to the right namespace/service and the service account matches the intended integration.
 
-Không khắc phục 403 bằng cách cấp `superuser` ngay lập tức. Hãy tìm privilege cụ thể mà API yêu cầu và chỉ cấp phạm vi nhỏ nhất đủ dùng.
+Never fix a 403 by immediately granting `superuser`. Identify the exact privilege the API requires and grant only the smallest necessary scope.
 
-## 20. Bảo vệ credential trong ứng dụng
+## 20. Protecting Credentials in Applications
 
-Credential là bí mật có thể cấp quyền truy cập dữ liệu. Một số nguyên tắc:
+Credentials are secrets that grant access to data. Key practices:
 
-- Dùng HTTPS và xác minh certificate của Elasticsearch.
-- Lưu password, API key và service token trong secret manager hoặc cơ chế quản lý secret của nền tảng.
-- Không commit credential vào Git, Docker image, frontend bundle hoặc file cấu hình công khai.
-- Không ghi header Authorization vào log hoặc tracing.
-- Dùng credential riêng cho development, staging và production.
-- Đặt expiration cho API key và lập lịch xoay vòng.
-- Xóa service account token khi instance hoặc tích hợp kết thúc.
-- Theo dõi owner, purpose, environment và thời điểm tạo credential.
-- Cấp quyền tối thiểu cho user/role và API key.
-- Có quy trình xử lý khi secret bị lộ: rotate, invalidate, kiểm tra audit log và đối soát truy cập.
+- Use HTTPS and verify Elasticsearch's certificate.
+- Store passwords, API keys, and service tokens in a secret manager or platform secret management mechanism.
+- Do not commit credentials to Git, Docker images, frontend bundles, or public configuration files.
+- Do not log Authorization headers or include them in traces.
+- Use separate credentials for development, staging, and production.
+- Set expirations on API keys and schedule rotation.
+- Delete service account tokens when an instance or integration ends.
+- Track owner, purpose, environment, and creation time for every credential.
+- Grant least privilege to users/roles and API keys.
+- Have an incident response process if a secret leaks: rotate, invalidate, inspect audit logs, and reconcile access.
 
-Base64 trong Basic auth hoặc trường `encoded` của API key không phải mã hóa bí mật. Bảo vệ đường truyền bằng TLS và bảo vệ nơi lưu secret là bắt buộc.
+Base64 in Basic auth or the API key `encoded` field is not secret encryption. Protecting transport with TLS and securing secret storage are mandatory.
 
-## 21. Khác biệt theo deployment
+## 21. Deployment Differences
 
-Khả năng quản lý user và service account phụ thuộc kiểu triển khai:
+User and service account management capabilities depend on the deployment model:
 
-| Deployment | Lưu ý |
+| Deployment | Notes |
 |---|---|
-| Self-managed | Hỗ trợ native realm và file realm; file realm cần đồng bộ file user/role trên các node. |
-| ECK | Có thể dùng native realm và file realm; cần quản lý secret/config qua Kubernetes và operator. |
-| Elastic Cloud Hosted / ECE | Dùng cơ chế user, role, API key và service account mà deployment cung cấp; một số thiết lập node-level do nền tảng quản lý. |
-| Elasticsearch Serverless | Dùng các cơ chế xác thực và quản lý quyền được Serverless hỗ trợ; file-based realm/role không khả dụng. Người dùng không phải operator chỉ có thể tạo/xóa service token cho `elastic/fleet-server` và `elastic/fleet-server-remote`; các service account khác cần operator. |
+| Self-managed | Supports native and file realms; file realm requires syncing user/role files across nodes. |
+| ECK | Can use native and file realms; manage secrets/configs via Kubernetes and the operator. |
+| Elastic Cloud Hosted / ECE | Uses user, role, API key, and service account mechanisms provided by the deployment; some node-level settings are platform-managed. |
+| Elasticsearch Serverless | Uses authentication and permission mechanisms supported by Serverless; file-based realms/roles are unavailable. Non-operator users can only create/delete service tokens for `elastic/fleet-server` and `elastic/fleet-server-remote`; other service accounts require an operator. |
 
-Không suy luận rằng một cấu hình self-managed có thể áp dụng nguyên trạng trên Serverless hoặc Cloud Hosted. Đọc API reference và deployment documentation tương ứng.
+Do not assume a self-managed configuration applies verbatim on Serverless or Cloud Hosted. Consult the corresponding API reference and deployment documentation.
 
-## 22. Vận hành vòng đời credential
+## 22. Credential Lifecycle Operations
 
-Một quy trình quản lý credential nên có các bước rõ ràng:
+A credential management workflow should have clear steps:
 
-1. **Tạo danh tính**: user, API key hoặc service account token đúng mục đích.
-2. **Cấp quyền**: tạo role/role descriptor tối thiểu.
-3. **Phân phối secret**: đưa vào secret manager, chỉ cấp cho workload cần dùng.
-4. **Xác minh**: gọi Authenticate API và thử thao tác đúng phạm vi.
-5. **Theo dõi**: ghi nhận owner, expiration, usage và lỗi xác thực.
-6. **Xoay vòng**: tạo credential mới, chuyển client, xác minh rồi thu hồi credential cũ.
-7. **Thu hồi**: disable user, invalidate API key hoặc delete service token khi không còn cần.
-8. **Đối soát**: kiểm tra log và xác nhận credential cũ không còn được sử dụng.
+1. **Create identity**: purpose-built user, API key, or service account token.
+2. **Grant permissions**: create minimal roles/role descriptors.
+3. **Distribute secret**: store in a secret manager and expose only to the workload needing it.
+4. **Verify**: call the Authenticate API and test operations within scope.
+5. **Monitor**: track owner, expiration, usage, and authentication errors.
+6. **Rotate**: create the new credential, switch the client, verify, and then revoke the old credential.
+7. **Revoke**: disable user, invalidate API key, or delete service token when no longer needed.
+8. **Reconcile**: check logs to confirm the old credential is no longer used.
 
-Tạo credential mới trước khi thu hồi credential cũ giúp triển khai rotation không gián đoạn. Tuy nhiên, hãy giới hạn thời gian hai credential cùng hoạt động để giảm cửa sổ rủi ro.
+Creating the new credential before revoking the old one enables zero-downtime rotation. However, keep the overlap window where both credentials are active as short as possible to reduce exposure.
 
-## 23. Lỗi thường gặp và cách xử lý
+## 23. Common Errors and Fixes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Fix |
 |---|---|---|
-| Basic auth trả 401 | Sai password, user disabled hoặc realm không xác thực được. | Dùng Authenticate API, kiểm tra realm và trạng thái user. |
-| Basic auth hoạt động qua HTTP nhưng bị chặn trên HTTPS | Certificate không được client tin cậy hoặc hostname không khớp. | Cài CA đúng và xác minh certificate; không tắt kiểm tra TLS trong production. |
-| User đăng nhập được nhưng đọc index bị 403 | Role thiếu privilege hoặc index pattern không khớp. | Kiểm tra role và index privileges. |
-| Không tạo được API key | Thiếu `manage_own_api_key` hoặc API key service không khả dụng. | Kiểm tra privilege và cấu hình security service. |
-| API key có quyền rộng hơn dự kiến | Tạo key không có role descriptor nên kế thừa snapshot quyền owner. | Tạo key mới với role descriptor giới hạn; kiểm tra `limited_by`. |
-| API key không truy cập được index dù role descriptor có read | Owner không có quyền tương ứng hoặc key đã hết hạn/invalidated. | Kiểm tra `limited_by`, expiration và trạng thái key. |
-| API key dùng header sai | Dùng raw `api_key` thay vì encoded `id:api_key`. | Dùng trường `encoded` với scheme `ApiKey`. |
-| Không tạo được service token | Sai service principal hoặc thiếu `manage_service_account`. | Kiểm tra namespace/service và privilege. |
-| Service token không hoạt động sau khi rotate | Client vẫn dùng token cũ hoặc token đã bị xóa. | Cập nhật secret, xác minh Bearer header và kiểm tra token lifecycle. |
-| Token vẫn tồn tại sau khi dịch vụ dừng | Service account token không tự hết hạn. | Xóa token bằng Delete Service Account Tokens API. |
-| Serverless từ chối tạo token cho service khác Fleet | Hạn chế quyền operator của Serverless. | Dùng cơ chế tích hợp được hỗ trợ hoặc yêu cầu operator thực hiện. |
-| Request trả 403 sau khi xác thực thành công | Authentication thành công nhưng authorization không đủ. | Tìm privilege cần thiết; không cấp superuser để né lỗi. |
+| Basic auth returns 401 | Wrong password, disabled user, or realm failed to authenticate. | Use Authenticate API, check realm and user status. |
+| Basic auth works over HTTP but fails over HTTPS | Client does not trust certificate or hostname mismatches. | Install proper CA and verify certificate; never disable TLS checks in production. |
+| User logs in but index read returns 403 | Role lacks privileges or index pattern does not match. | Inspect roles and index privileges. |
+| Cannot create API key | Missing `manage_own_api_key` or API key service unavailable. | Check privileges and security service configuration. |
+| API key has broader permissions than expected | Key created without role descriptors so it inherited owner's permission snapshot. | Create a new key with scoped role descriptors; inspect `limited_by`. |
+| API key cannot access index despite read in role descriptor | Owner lacks matching permissions or key expired/invalidated. | Inspect `limited_by`, expiration, and key status. |
+| API key fails with wrong header | Used raw `api_key` instead of encoded `id:api_key`. | Use the `encoded` field with the `ApiKey` scheme. |
+| Cannot create service token | Wrong service principal or missing `manage_service_account`. | Check namespace/service and privileges. |
+| Service token fails after rotation | Client still uses old token or token was deleted. | Update secret, verify Bearer header, and check token lifecycle. |
+| Token still exists after service shutdown | Service account tokens do not expire automatically. | Delete token with the Delete Service Account Tokens API. |
+| Serverless rejects token creation for non-Fleet service | Serverless operator permission restrictions. | Use supported integration mechanisms or request an operator to act. |
+| Request returns 403 after successful authentication | Authentication succeeded, but authorization is insufficient. | Find the required privilege; never grant superuser to bypass the error. |
 
-## 24. Bài tập thực hành
+## 24. Practice Exercises
 
-**Bài 1 — Authentication và authorization.** User xác thực thành công nhưng gọi index ngoài phạm vi role và nhận 403. Lỗi nằm ở bước nào?
+**Exercise 1 — Authentication and authorization.** A user authenticates successfully but queries an index outside their role scope and receives 403. Which step failed?
 
-*Đáp án:* Authorization. Danh tính hợp lệ nhưng role không cấp quyền cho index đó.
+*Answer:* Authorization. The identity is valid, but the role does not grant permission for that index.
 
-**Bài 2 — Realm.** Native realm lưu user ở đâu?
+**Exercise 2 — Realms.** Where does the native realm store users?
 
-*Đáp án:* Trong index bảo mật của Elasticsearch; user được quản lý bằng Security APIs hoặc Kibana.
+*Answer:* In Elasticsearch's security index; users are managed using Security APIs or Kibana.
 
-**Bài 3 — Least privilege.** Ứng dụng chỉ đọc `orders-*`. Nên cấp privilege nào?
+**Exercise 3 — Least privilege.** An application only reads `orders-*`. Which privileges should be granted?
 
-*Đáp án:* `read` trên `orders-*`, cộng `view_index_metadata` nếu ứng dụng cần xem metadata index. Không cấp `all` hoặc `superuser`.
+*Answer:* `read` on `orders-*`, plus `view_index_metadata` if the application needs to inspect index metadata. Do not grant `all` or `superuser`.
 
-**Bài 4 — Basic auth.** Base64 có bảo vệ password khỏi người nghe lén mạng không?
+**Exercise 4 — Basic auth.** Does Base64 protect passwords from network eavesdroppers?
 
-*Đáp án:* Không. Base64 chỉ encoding; cần HTTPS/TLS để bảo vệ credential khi truyền.
+*Answer:* No. Base64 is only encoding; HTTPS/TLS is required to protect credentials in transit.
 
-**Bài 5 — API key.** Nếu bỏ `role_descriptors` khi tạo key, điều gì xảy ra?
+**Exercise 5 — API keys.** What happens if `role_descriptors` is omitted when creating a key?
 
-*Đáp án:* Key nhận snapshot quyền của user tạo key tại thời điểm tạo.
+*Answer:* The key receives a snapshot of the creating user's permissions at the time of creation.
 
-**Bài 6 — Giới hạn API key.** Vì sao role descriptor không thể cấp quyền vượt quyền owner?
+**Exercise 6 — API key bounds.** Why can a role descriptor not grant more permissions than the owner holds?
 
-*Đáp án:* Quyền hiệu lực là giao giữa role descriptors và snapshot quyền owner (`limited_by`).
+*Answer:* Effective permissions are the intersection of the role descriptors and the owner's permission snapshot (`limited_by`).
 
-**Bài 7 — API key header.** Dùng trường nào trong response để tạo Authorization header?
+**Exercise 7 — API key header.** Which response field is used to build the Authorization header?
 
-*Đáp án:* Trường `encoded`, theo dạng `Authorization: ApiKey <encoded>`.
+*Answer:* The `encoded` field, formatted as `Authorization: ApiKey <encoded>`.
 
-**Bài 8 — Service account.** Service account token có phù hợp cho người dùng đăng nhập Kibana không?
+**Exercise 8 — Service accounts.** Are service account tokens suitable for human users logging into Kibana?
 
-*Đáp án:* Không. Service account dành cho dịch vụ tích hợp, không dành cho người dùng cuối.
+*Answer:* No. Service accounts are for integrated services, not end users.
 
-**Bài 9 — Token lifecycle.** Service account token có tự hết hạn không?
+**Exercise 9 — Token lifecycle.** Do service account tokens expire automatically?
 
-*Đáp án:* Không. Phải chủ động xóa token khi không còn sử dụng.
+*Answer:* No. Tokens must be explicitly deleted when no longer in use.
 
-**Bài 10 — Thu hồi.** Khi một API key bị lộ, thao tác nào vô hiệu hóa key?
+**Exercise 10 — Revocation.** When an API key is compromised, which operation disables it?
 
-*Đáp án:* Gọi Invalidate API Key với ID của key; sau đó tạo credential mới nếu ứng dụng vẫn cần truy cập.
+*Answer:* Call Invalidate API Key with the key's ID; then create a new credential if the application still needs access.
 
-**Bài 11 — Chẩn đoán.** API nào xác minh danh tính và realm của request hiện tại?
+**Exercise 11 — Diagnostics.** Which API verifies the identity and realm of the current request?
 
-*Đáp án:* `GET /_security/_authenticate`.
+*Answer:* `GET /_security/_authenticate`.
 
-**Bài 12 — 401 và 403.** Khác biệt chính giữa hai status là gì?
+**Exercise 12 — 401 vs 403.** What is the key difference between these two statuses?
 
-*Đáp án:* 401 là chưa xác thực được; 403 là đã xác thực nhưng không đủ quyền.
+*Answer:* 401 means unauthenticated; 403 means authenticated, but lacking sufficient permissions.
 
-## 25. Tài liệu tham khảo
+## 25. References
 
-- [Elastic — User authentication](https://www.elastic.co/docs/deploy-manage/users-roles/cluster-or-deployment-auth/user-authentication): khái niệm xác thực, realms và tích hợp hệ thống danh tính.
-- [Elastic — Authentication realms](https://www.elastic.co/docs/deploy-manage/users-roles/cluster-or-deployment-auth/authentication-realms): native, file và external realms.
-- [Elastic — Native user authentication](https://www.elastic.co/docs/deploy-manage/users-roles/cluster-or-deployment-auth/native): quản lý user và password trong native realm.
-- [Elastic — Create or update roles API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-security-put-role): tạo role, cluster/index privileges và quyền quản lý role.
-- [Elastic — Authentication API schemes](https://www.elastic.co/docs/api/doc/elasticsearch/authentication): Basic, API key và Bearer Authorization headers.
-- [Elastic — Create an API key](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-security-create-api-key): tạo key, expiration, role descriptors và encoded credential.
-- [Elastic — Query API key information](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/query-api-keys): kiểm tra owner, role descriptors và limited_by.
-- [Elastic — Invalidate API keys](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-security-invalidate-api-key): thu hồi API key.
-- [Elastic — Service accounts](https://www.elastic.co/docs/deploy-manage/users-roles/cluster-or-deployment-auth/service-accounts): fixed privileges, service principals và service tokens.
-- [Elastic — Create a service account token](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-security-create-service-token): tạo token cho service account.
-- [Elastic — Delete service account tokens](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-security-delete-service-token): thu hồi service token.
-- [Elastic — Authenticate a user](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-security-authenticate): xác minh danh tính, roles và realm của request hiện tại.
+- [Elastic — User authentication](https://www.elastic.co/docs/deploy-manage/users-roles/cluster-or-deployment-auth/user-authentication): authentication concepts, realms, and identity system integration.
+- [Elastic — Authentication realms](https://www.elastic.co/docs/deploy-manage/users-roles/cluster-or-deployment-auth/authentication-realms): native, file, and external realms.
+- [Elastic — Native user authentication](https://www.elastic.co/docs/deploy-manage/users-roles/cluster-or-deployment-auth/native): managing users and passwords in the native realm.
+- [Elastic — Create or update roles API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-security-put-role): creating roles, cluster/index privileges, and role management permissions.
+- [Elastic — Authentication API schemes](https://www.elastic.co/docs/api/doc/elasticsearch/authentication): Basic, API key, and Bearer Authorization headers.
+- [Elastic — Create an API key](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-security-create-api-key): creating keys, expiration, role descriptors, and encoded credentials.
+- [Elastic — Query API key information](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/query-api-keys): inspecting owner, role descriptors, and limited_by.
+- [Elastic — Invalidate API keys](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-security-invalidate-api-key): revoking API keys.
+- [Elastic — Service accounts](https://www.elastic.co/docs/deploy-manage/users-roles/cluster-or-deployment-auth/service-accounts): fixed privileges, service principals, and service tokens.
+- [Elastic — Create a service account token](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-security-create-service-token): creating tokens for service accounts.
+- [Elastic — Delete service account tokens](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-security-delete-service-token): revoking service tokens.
+- [Elastic — Authenticate a user](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-security-authenticate): verifying the identity, roles, and realm of the current request.
 
-**Ghi nhớ:** User/password đại diện một danh tính trong realm; API key là credential riêng có quyền bị giới hạn bởi owner; service account token đại diện cho một dịch vụ có fixed privileges. Hãy cấp quyền tối thiểu, truyền credential qua TLS, lưu secret an toàn, xác minh bằng Authenticate API và có quy trình expiration, rotation hoặc revoke rõ ràng.
-
+**Key takeaway:** User/password represents an identity in a realm; an API key is a dedicated credential bounded by its owner's permissions; a service account token represents a service with fixed privileges. Apply least privilege, transmit credentials over TLS, store secrets securely, verify with the Authenticate API, and maintain clear expiration, rotation, or revocation workflows.

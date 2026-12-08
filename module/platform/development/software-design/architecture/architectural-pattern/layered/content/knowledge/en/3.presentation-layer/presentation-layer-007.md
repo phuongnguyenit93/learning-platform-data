@@ -1,77 +1,77 @@
-# Giữ controller gọn, không chứa quy tắc nghiệp vụ
+# Keeping Controllers Thin Without Business Rules
 
-Trong module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** (Học tổ chức phần mềm theo kiến trúc phân tầng), bài học này tập trung vào trách nhiệm của tầng trình bày. Ta dùng API tạo đơn hàng trong một cửa hàng trực tuyến để nhận diện phần việc của controller, cách chuyển yêu cầu HTTP thành lời gọi ca sử dụng, và cách giữ quy tắc nghiệp vụ ở đúng nơi.
+In the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module (Learning how to organize software with layered architecture), this lesson focuses on the responsibilities of the presentation layer. We use an order creation API in an online store to identify a controller's work, how to convert HTTP requests into use case calls, and how to keep business rules in the right place.
 
-Một controller gọn vẫn có công việc rõ ràng: nhận request, kiểm tra dữ liệu ở biên, chuyển đổi dữ liệu giao tiếp, gọi chức năng ứng dụng và tạo HTTP response. Controller trở nên cồng kềnh khi nó tự quyết định chính sách bán hàng, tính toán nghiệp vụ, truy vấn cơ sở dữ liệu hoặc điều phối nhiều bước vốn thuộc tầng ứng dụng và miền.
+A thin controller still has a clear job: receiving requests, validating boundary data, converting communication data, invoking application functionality, and building HTTP responses. A controller becomes bloated when it decides sales policies itself, performs business calculations, queries the database, or orchestrates multi-step flows that belong in the application and domain layers.
 
-## 1. Controller đứng ở đâu trong kiến trúc phân tầng?
+## 1. Where Does the Controller Sit in Layered Architecture?
 
-Tầng trình bày là ranh giới giữa bên ngoài và ứng dụng. Với một REST API Spring, controller là adapter nhận HTTP request và trả HTTP response. Nó biết những khái niệm như:
+The presentation layer is the boundary between the outside world and the application. For a Spring REST API, the controller is the adapter that receives HTTP requests and returns HTTP responses. It understands concepts such as:
 
-- Đường dẫn và HTTP method, ví dụ `POST /api/orders`.
-- Header, query parameter, path variable và JSON body.
-- Mã trạng thái HTTP, header `Location` và định dạng response.
-- Cách chuyển lỗi của ứng dụng thành phản hồi HTTP phù hợp.
+- Paths and HTTP methods, e.g. `POST /api/orders`.
+- Headers, query parameters, path variables, and JSON bodies.
+- HTTP status codes, the `Location` header, and response formats.
+- How to translate application errors into appropriate HTTP responses.
 
-Controller gọi một ca sử dụng ở tầng ứng dụng. Ca sử dụng điều phối công việc; mô hình miền bảo vệ quy tắc nghiệp vụ; các adapter hạ tầng thực hiện lưu trữ hoặc tích hợp với hệ thống khác.
+The controller invokes a use case in the application layer. The use case orchestrates the work; the domain model protects business rules; infrastructure adapters handle persistence or integration with external systems.
 
-| Thành phần | Câu hỏi mà thành phần chịu trách nhiệm trả lời |
+| Component | Question the Component Is Responsible for Answering |
 |---|---|
-| Controller | Request HTTP này được tiếp nhận và phản hồi theo giao thức như thế nào? |
-| Application service / use case | Để hoàn thành mục tiêu của người dùng, cần phối hợp những bước nào? |
-| Domain model | Trạng thái và hành động nào hợp lệ theo quy tắc nghiệp vụ? |
-| Repository / infrastructure adapter | Dữ liệu được đọc, ghi hoặc trao đổi với hệ thống ngoài bằng công nghệ nào? |
+| Controller | How is this HTTP request received and responded to according to the protocol? |
+| Application service / use case | To fulfill the user's goal, what steps need to be coordinated? |
+| Domain model | Which states and actions are valid according to business rules? |
+| Repository / infrastructure adapter | With what technology is data read, written, or exchanged with external systems? |
 
-Ranh giới này là cách tổ chức trách nhiệm trong mã nguồn. Một ứng dụng Spring Boot vẫn có thể đóng gói controller, application, domain và adapter trong cùng một tiến trình. Không cần tách mỗi tầng thành một máy chủ hoặc một dịch vụ riêng.
+This boundary is a way of organizing responsibilities in source code. A Spring Boot application can still package controllers, application, domain, and adapters within a single process. There is no need to split each layer into a separate server or service.
 
-## 2. Controller nên làm gì?
+## 2. What Should a Controller Do?
 
-Một controller có thể thực hiện những công việc gắn trực tiếp với giao thức và dữ liệu đầu vào/đầu ra.
+A controller can perform tasks tied directly to the protocol and input/output data.
 
-**Tiếp nhận và định tuyến request.** Annotation như `@PostMapping`, `@GetMapping`, `@PathVariable` và `@RequestParam` mô tả endpoint. Spring chuyển request đến đúng phương thức controller.
+**Receiving and routing requests.** Annotations such as `@PostMapping`, `@GetMapping`, `@PathVariable`, and `@RequestParam` describe the endpoint. Spring dispatches the request to the right controller method.
 
-**Kiểm tra cấu trúc dữ liệu ở biên.** Ví dụ, mã sản phẩm phải có mặt, danh sách dòng hàng không được rỗng, số lượng phải là số dương. Đây là kiểm tra định dạng và điều kiện đầu vào cơ bản trước khi gọi ca sử dụng.
+**Validating data structure at the boundary.** For instance, product ID must be present, line items list must not be empty, and quantity must be positive. These are basic format and input checks before invoking the use case.
 
-**Chuyển đổi DTO thành lệnh ứng dụng.** JSON request là hợp đồng giao tiếp HTTP. Controller có thể ánh xạ DTO thành command hoặc input model mà use case nhận.
+**Converting DTOs into application commands.** A JSON request is an HTTP communication contract. The controller can map the DTO into a command or input model accepted by the use case.
 
-**Gọi ca sử dụng và nhận kết quả.** Controller chuyển quyền xử lý cho application service. Nó không cần biết use case đã gọi bao nhiêu repository hoặc dịch vụ ngoài.
+**Invoking the use case and receiving the result.** The controller hands processing to the application service. It does not need to know how many repositories or external services the use case calls.
 
-**Tạo response theo HTTP.** Controller chuyển kết quả thành response DTO, chọn status code phù hợp và thêm header cần thiết. Ví dụ, tạo tài nguyên mới thường trả `201 Created` cùng header `Location`.
+**Building the HTTP response.** The controller converts the result into a response DTO, picks the right status code, and adds needed headers. For example, creating a new resource typically returns `201 Created` with a `Location` header.
 
-Các thao tác ánh xạ nhỏ ở controller không phải là quy tắc nghiệp vụ. Không cần tạo thêm một lớp chỉ để chuyển một DTO đơn giản nếu việc đó khiến mã khó theo dõi hơn. Khi ánh xạ phức tạp, dùng mapper riêng có thể làm controller dễ đọc hơn.
+Small mapping operations in the controller are not business rules. There is no need to add an extra class just to convert a simple DTO if doing so makes the code harder to follow. When mapping gets complex, using a dedicated mapper can make the controller easier to read.
 
-## 3. Những việc không nên đặt trong controller
+## 3. What Should Not Be Placed in a Controller?
 
-Controller không nên tự quyết định một đơn hàng có được phép tạo hay không theo chính sách bán hàng, tự tính giá cuối cùng, tự thay đổi trạng thái nghiệp vụ hoặc điều phối việc giữ tồn kho. Những quyết định đó cần nằm trong application service hoặc domain model tùy bản chất của quy tắc.
+A controller should not decide whether an order is allowed to be created under sales policies, calculate final prices itself, mutate business state itself, or coordinate inventory reservation. Those decisions belong in the application service or domain model depending on the nature of the rule.
 
-Ví dụ, controller không nên chứa các bước sau:
+For example, a controller should not contain steps like:
 
-- Đọc giá sản phẩm từ repository rồi tự tính tổng tiền.
-- Kiểm tra tồn kho và quyết định có được bán theo chính sách nghiệp vụ.
-- Áp dụng mã giảm giá, thuế hoặc giới hạn số lượng theo từng khách hàng.
-- Tự tạo entity JPA và gọi `save()` trực tiếp.
-- Gọi nhiều dịch vụ bên ngoài theo một quy trình nghiệp vụ.
-- Tự mở, commit hoặc rollback giao dịch cơ sở dữ liệu.
-- Tự quyết định một đơn hàng đã thanh toán có được hủy hay không.
+- Reading product prices from a repository and calculating the total amount itself.
+- Checking inventory and deciding whether an item may be sold per business policy.
+- Applying discount codes, taxes, or per-customer quantity limits.
+- Instantiating JPA entities directly and calling `save()`.
+- Calling multiple external services according to a business workflow.
+- Opening, committing, or rolling back database transactions itself.
+- Deciding itself whether a paid order can be cancelled.
 
-Một quy tắc hữu ích để phân loại: nếu quyết định đó phải đúng khi cùng nghiệp vụ được gọi từ REST API, tác vụ nền, message consumer hoặc giao diện dòng lệnh, thì nó không nên chỉ tồn tại trong controller HTTP.
+A useful rule of thumb for categorization: if a decision must still hold when the same business operation is called from a REST API, a background job, a message consumer, or a CLI, it should not exist only inside an HTTP controller.
 
-### Phân biệt validation ở biên và quy tắc nghiệp vụ
+### Distinguishing Boundary Validation from Business Rules
 
-Hai loại kiểm tra thường bị trộn lẫn:
+Two kinds of checks are often mixed up:
 
-| Loại kiểm tra | Ví dụ | Nơi phù hợp |
+| Check Type | Example | Appropriate Place |
 |---|---|---|
-| Cấu trúc và định dạng request | Trường bắt buộc, UUID đúng định dạng, danh sách không rỗng, số lượng lớn hơn 0 | DTO và Bean Validation ở tầng trình bày |
-| Quy tắc nghiệp vụ | Sản phẩm còn được bán, khách hàng đủ điều kiện mua, đơn được phép hủy ở trạng thái hiện tại | Application/domain |
-| Quyền truy cập endpoint | Người dùng đã đăng nhập và có role cần thiết để gọi API | Spring Security hoặc cơ chế bảo vệ ở biên |
-| Quyền thực hiện hành động trên tài nguyên | Người gọi có quyền hủy chính đơn hàng này hay không | Use case và chính sách nghiệp vụ/bảo mật phù hợp |
+| Request structure and format | Required fields, valid UUID format, non-empty list, quantity greater than 0 | DTO and Bean Validation in presentation layer |
+| Business rules | Product is still for sale, customer is eligible to purchase, order may be cancelled in current state | Application/domain |
+| Endpoint access permission | User is logged in and has required role to call the API | Spring Security or boundary protection mechanism |
+| Resource action permission | Caller is allowed to cancel this specific order | Use case and appropriate business/security policy |
 
-Validation ở controller giúp trả lỗi sớm và nhất quán cho request sai cấu trúc. Tuy nhiên, tầng miền vẫn phải bảo vệ bất biến của nó. Không thể giả định mọi nơi gọi use case đều đi qua controller hoặc mọi dữ liệu đều đã được Bean Validation kiểm tra.
+Validation in the controller helps return early, consistent errors for malformed requests. However, the domain layer must still protect its invariants. You cannot assume every caller of a use case goes through the controller or that all data has already been checked by Bean Validation.
 
-## 4. Theo dấu một request tạo đơn hàng
+## 4. Tracing an Order Creation Request
 
-Giả sử khách hàng gửi request tạo đơn với danh sách sản phẩm và số lượng. Luồng xử lý nên được phân chia như sau:
+Suppose a customer sends a request to create an order with a list of products and quantities. Processing should be divided as follows:
 
 ```mermaid
 sequenceDiagram
@@ -83,29 +83,29 @@ sequenceDiagram
     participant R as OrderRepository
     participant DB as Database
     C->>P: POST /api/orders + JSON
-    P->>P: Bind request và validate cấu trúc
+    P->>P: Bind request and validate structure
     P->>A: PlaceOrderCommand
-    A->>Catalog: Lấy sản phẩm có thể bán
-    Catalog->>DB: Truy vấn danh mục
-    DB-->>Catalog: Dữ liệu sản phẩm
+    A->>Catalog: Fetch sellable products
+    Catalog->>DB: Query catalog
+    DB-->>Catalog: Product data
     Catalog-->>A: ProductSnapshot
-    A->>D: Tạo Order và kiểm tra quy tắc
-    D-->>A: Order hợp lệ
-    A->>R: Lưu Order
+    A->>D: Create Order and check rules
+    D-->>A: Valid Order
+    A->>R: Save Order
     R->>DB: INSERT
-    DB-->>R: Kết quả lưu
-    R-->>A: Order đã lưu
+    DB-->>R: Save result
+    R-->>A: Saved Order
     A-->>P: PlaceOrderResult
     P-->>C: 201 Created + response DTO
 ```
 
-Sơ đồ chỉ minh họa một luồng đơn giản. Thực tế, application có thể gọi cổng lấy sản phẩm, dịch vụ định giá hoặc dịch vụ tồn kho; domain có thể từ chối thao tác nếu bất biến bị vi phạm. Controller không cần điều phối từng tương tác đó. Nó chỉ cần biết hợp đồng đầu vào và đầu ra của ca sử dụng.
+The diagram only illustrates a simple flow. In practice, application may call ports to fetch products, pricing services, or inventory services; domain may reject the operation if invariants are violated. The controller does not need to coordinate each of those interactions. It only needs to know the input and output contract of the use case.
 
-## 5. Ví dụ controller gọn với Java và Spring
+## 5. Thin Controller Example with Java and Spring
 
-### DTO dành cho HTTP
+### HTTP DTOs
 
-Request DTO biểu diễn dữ liệu mà client được phép gửi. Trong ví dụ này, client không tự khai báo `customerId` để xác định chủ sở hữu đơn hàng; danh tính khách hàng được lấy từ người dùng đã xác thực. Điều này tránh việc client có thể tùy ý gửi mã khách hàng khác và giả làm chủ đơn.
+The request DTO represents data the client is allowed to submit. In this example, the client does not self-declare `customerId` to identify the order owner; customer identity comes from the authenticated user. This prevents a client from arbitrarily sending someone else's customer ID and impersonating the order owner.
 
 ```java
 public record CreateOrderRequest(
@@ -125,9 +125,9 @@ public record OrderResponse(
 ) {}
 ```
 
-`@NotEmpty` kiểm tra danh sách có ít nhất một phần tử; `@Valid` yêu cầu kiểm tra từng phần tử; `@NotNull` và `@Positive` kiểm tra các trường tương ứng. Để Spring thực thi các ràng buộc này, endpoint cần nhận body với `@Valid` và ứng dụng cần cấu hình Bean Validation phù hợp.
+`@NotEmpty` checks that the list has at least one element; `@Valid` requests validation on each element; `@NotNull` and `@Positive` check their respective fields. For Spring to enforce these constraints, the endpoint must accept the body with `@Valid` and the application must have Bean Validation configured appropriately.
 
-### Controller chỉ làm nhiệm vụ ở biên
+### Controller Doing Only Boundary Work
 
 ```java
 @RestController
@@ -170,13 +170,13 @@ public class OrderController {
 }
 ```
 
-`CurrentUser` là kiểu principal của ứng dụng, được cấu hình trong Spring Security. Ví dụ giả định endpoint yêu cầu người dùng đã đăng nhập; nếu principal không tồn tại hoặc không đúng kiểu, cấu hình bảo mật cần xử lý trường hợp đó. Controller lấy định danh từ ngữ cảnh xác thực và truyền vào command. Với hệ thống có chính sách phân quyền phức tạp, use case vẫn cần kiểm tra người dùng có được phép thực hiện hành động trên tài nguyên cụ thể hay không.
+`CurrentUser` is the application's principal type, configured in Spring Security. The example assumes the endpoint requires a logged-in user; if the principal is missing or has the wrong type, security configuration must handle that case. The controller takes the identifier from the authentication context and passes it into the command. In systems with complex authorization policies, the use case still needs to check whether the user is allowed to perform the action on the specific resource.
 
-Controller trên thực hiện các việc ở biên: nhận DTO, chuyển các dòng hàng thành input của use case, gọi use case và tạo response. Nó không truy vấn repository, không tính tổng tiền, không tự kiểm tra tồn kho và không thay đổi trạng thái đơn hàng.
+The controller above performs boundary tasks: receiving the DTO, converting line items into use case input, calling the use case, and creating the response. It does not query repositories, calculate totals, check inventory itself, or mutate order status.
 
-### Hợp đồng của ca sử dụng
+### Use Case Contract
 
-Application cung cấp một hợp đồng mà controller có thể gọi:
+Application provides a contract the controller can invoke:
 
 ```java
 public interface PlaceOrderUseCase {
@@ -200,7 +200,7 @@ public record PlaceOrderResult(
 ) {}
 ```
 
-Tầng ứng dụng chịu trách nhiệm phối hợp việc lấy thông tin sản phẩm, yêu cầu domain tạo đơn, lưu đơn và trả kết quả. Ví dụ rút gọn:
+The application layer is responsible for coordinating product lookup, asking the domain to create the order, saving the order, and returning the result. Condensed example:
 
 ```java
 @Service
@@ -243,13 +243,13 @@ public class PlaceOrderService implements PlaceOrderUseCase {
 }
 ```
 
-Đây là nơi điều phối các bước và đặt ranh giới giao dịch cho thao tác lưu. Quy tắc như đơn hàng phải có dòng hàng, số lượng hợp lệ hoặc trạng thái nào cho phép chuyển đổi nên được mô hình miền bảo vệ. `ProductCatalog` và `OrderRepository` là các abstraction mà application cần; adapter cụ thể có thể sử dụng JPA, JDBC hoặc API của dịch vụ khác.
+This is where steps are coordinated and a transaction boundary is placed around persistence. Rules such as an order requiring line items, valid quantities, or allowed state transitions should be protected by the domain model. `ProductCatalog` and `OrderRepository` are abstractions needed by application; concrete adapters may use JPA, JDBC, or another service's API.
 
-Các kiểu `CurrentUser`, `ProductCatalog`, `ProductSnapshot`, `OrderRepository`, `Order`, `OrderLine` và `OrderStatus` là những thành phần minh họa thuộc các phần khác của ứng dụng, không phải định nghĩa đầy đủ trong đoạn mã này.
+The types `CurrentUser`, `ProductCatalog`, `ProductSnapshot`, `OrderRepository`, `Order`, `OrderLine`, and `OrderStatus` are illustrative components belonging to other parts of the application, not full definitions within this snippet.
 
-## 6. Ví dụ controller phình to và cách tách trách nhiệm
+## 6. Example of a Bloated Controller and How to Separate Responsibilities
 
-Một controller dễ trở nên khó bảo trì khi mỗi endpoint tự làm tất cả:
+A controller easily becomes hard to maintain when every endpoint does everything itself:
 
 ```java
 @PostMapping
@@ -258,7 +258,7 @@ public ResponseEntity<?> create(@RequestBody CreateOrderRequest request) {
         .orElseThrow();
 
     if (product.getStock() < request.quantity()) {
-        return ResponseEntity.badRequest().body("Không đủ hàng");
+        return ResponseEntity.badRequest().body("Insufficient stock");
     }
 
     var total = product.getPrice()
@@ -277,21 +277,21 @@ public ResponseEntity<?> create(@RequestBody CreateOrderRequest request) {
 }
 ```
 
-Đoạn mã này có nhiều vấn đề về trách nhiệm:
+This snippet has multiple responsibility issues:
 
-- Controller biết cách truy vấn và lưu entity JPA.
-- Controller tự quyết định điều kiện tồn kho và tính tổng tiền.
-- Quy tắc bán hàng chỉ được thực thi khi đi qua endpoint này; tác vụ nền có thể vô tình bỏ qua.
-- Việc ghi đơn và cập nhật tồn kho có thể không được đặt trong một ranh giới giao dịch nhất quán.
-- Entity lưu trữ bị trả trực tiếp ra API, khiến thay đổi schema có thể ảnh hưởng hợp đồng HTTP.
+- The controller knows how to query and persist JPA entities.
+- The controller decides stock conditions and calculates total price itself.
+- Sales rules are enforced only when requests go through this endpoint; background jobs can accidentally bypass them.
+- Writing the order and updating stock may not reside inside a consistent transaction boundary.
+- The persistence entity is returned directly from the API, causing schema changes to affect the HTTP contract.
 
-Cách tách là chuyển quy trình tạo đơn sang `PlaceOrderUseCase`/`PlaceOrderService`, đặt quy tắc của đơn hàng ở domain, và để repository adapter xử lý lưu trữ. Controller chỉ chuyển request thành command và kết quả use case thành response. Nếu nghiệp vụ cập nhật tồn kho cần tính nhất quán, application cần điều phối theo chính sách giao dịch phù hợp; không nên giải quyết bằng cách nhét thêm lệnh repository vào controller.
+The way to separate them is to move the order creation workflow into `PlaceOrderUseCase`/`PlaceOrderService`, place order rules in the domain, and let repository adapters handle persistence. The controller only converts the request into a command and the use case result into a response. If updating stock requires consistency, application must coordinate it under an appropriate transactional policy—not solve it by stuffing more repository calls into the controller.
 
-## 7. Xử lý lỗi mà không làm controller đầy try-catch
+## 7. Handling Errors Without Filling Controllers with Try-Catch
 
-Một controller có thể có nhiều endpoint cùng gặp các lỗi như không tìm thấy đơn, dữ liệu không hợp lệ, xung đột trạng thái hoặc lỗi xác thực. Viết `try-catch` lặp lại trong từng phương thức sẽ làm phần xử lý HTTP lấn át luồng chính.
+A controller can have multiple endpoints encountering errors such as order not found, invalid data, state conflicts, or authentication failures. Writing repeated `try-catch` blocks in every method lets HTTP error plumbing overshadow the main flow.
 
-Spring hỗ trợ xử lý lỗi tập trung bằng `@RestControllerAdvice`:
+Spring supports centralized error handling with `@RestControllerAdvice`:
 
 ```java
 @RestControllerAdvice
@@ -302,7 +302,7 @@ public class ApiExceptionHandler {
             OrderNotFoundException exception) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
             .body(new ApiError("ORDER_NOT_FOUND",
-                "Không tìm thấy đơn hàng"));
+                "Order not found"));
     }
 
     @ExceptionHandler(OrderStateConflictException.class)
@@ -310,79 +310,78 @@ public class ApiExceptionHandler {
             OrderStateConflictException exception) {
         return ResponseEntity.status(HttpStatus.CONFLICT)
             .body(new ApiError("ORDER_STATE_CONFLICT",
-                "Trạng thái đơn hàng không cho phép thao tác này"));
+                "Order state does not permit this operation"));
     }
 }
 
 public record ApiError(String code, String message) {}
 ```
 
-Đây là ví dụ rút gọn; ứng dụng cần định nghĩa exception và chính sách ánh xạ lỗi nhất quán. Spring MVC cũng có xử lý mặc định cho nhiều lỗi binding và validation. Có thể tùy chỉnh phản hồi validation tại advice hoặc cơ chế xử lý lỗi tập trung của ứng dụng.
+This is a condensed example; the application needs to define consistent exceptions and error mapping policies. Spring MVC also provides default handling for many binding and validation errors. Validation responses can be customized in the advice or centralized error-handling mechanism.
 
-Thông thường:
+Typically:
 
-- `400 Bad Request`: request sai cấu trúc hoặc không vượt qua validation đầu vào.
-- `401 Unauthorized`: chưa xác thực hoặc thông tin xác thực không hợp lệ.
-- `403 Forbidden`: đã xác thực nhưng không có quyền truy cập.
-- `404 Not Found`: tài nguyên không tồn tại hoặc không được phép tiết lộ sự tồn tại tùy chính sách.
-- `409 Conflict`: yêu cầu xung đột với trạng thái hiện tại của tài nguyên, ví dụ hủy đơn đã giao.
-- `201 Created`: tạo tài nguyên thành công.
+- `400 Bad Request`: malformed request structure or failed input validation.
+- `401 Unauthorized`: unauthenticated or invalid credentials.
+- `403 Forbidden`: authenticated but lacking access permission.
+- `404 Not Found`: resource does not exist or its existence must not be disclosed per policy.
+- `409 Conflict`: request conflicts with the resource's current state, e.g. cancelling a shipped order.
+- `201 Created`: resource created successfully.
 
-Không nên gửi stack trace, câu SQL, thông tin bí mật hoặc thông điệp exception nội bộ ra client. Phản hồi API nên có mã lỗi ổn định và nội dung đủ để client xử lý.
+Do not send stack traces, SQL statements, secrets, or internal exception messages to the client. API responses should have stable error codes and enough content for the client to handle.
 
-## 8. Ranh giới xác thực và phân quyền
+## 8. Authentication and Authorization Boundaries
 
-Xác thực trả lời câu hỏi "người gọi là ai?". Phân quyền trả lời "người gọi có được phép làm việc này không?". Spring Security thường xử lý xác thực và các quy tắc truy cập endpoint trước khi controller chạy. Controller có thể nhận principal để truyền danh tính vào command.
+Authentication answers "who is the caller?". Authorization answers "is the caller allowed to do this?". Spring Security typically handles authentication and endpoint access rules before the controller runs. The controller can receive the principal to pass identity into the command.
 
-Tuy nhiên, quyền thực hiện hành động trên một đơn hàng cụ thể có thể phụ thuộc vào dữ liệu và trạng thái nghiệp vụ. Ví dụ, khách hàng chỉ được xem đơn của mình; nhân viên hỗ trợ có thể xem đơn trong phạm vi được giao; đơn đã giao có thể không còn được hủy. Những kiểm tra đó cần được thực hiện ở nơi có đủ ngữ cảnh, thường là application service hoặc một chính sách miền được gọi bởi use case.
+However, permission to perform an action on a specific order can depend on data and business state. For example, a customer can view only their own orders; support staff can view orders within their assigned scope; shipped orders may no longer be cancellable. Those checks must happen where sufficient context exists—usually in the application service or a domain policy invoked by the use case.
 
-Không nên tin `customerId`, `ownerId` hoặc role nhạy cảm do client tự gửi trong JSON. Lấy danh tính từ ngữ cảnh xác thực và để use case kiểm tra quyền trên tài nguyên cụ thể.
+Do not trust `customerId`, `ownerId`, or sensitive roles submitted directly by the client in JSON. Obtain identity from the authentication context and let the use case check permissions on the specific resource.
 
-## 9. Kiểm thử controller và use case riêng biệt
+## 9. Testing Controllers and Use Cases Separately
 
-Tách trách nhiệm giúp kiểm thử tập trung vào đúng hợp đồng:
+Separating responsibilities keeps tests focused on the right contracts:
 
-| Loại kiểm thử | Điều cần xác minh | Ví dụ |
+| Test Type | What to Verify | Example |
 |---|---|---|
-| Web/controller test | Đường dẫn, HTTP method, binding, validation, status code, response DTO | `@WebMvcTest` và `MockMvc` |
-| Application test | Use case điều phối đúng, truyền dữ liệu đúng, xử lý kết quả và lỗi | Unit test với fake/mock `ProductCatalog` và `OrderRepository` |
-| Domain test | Bất biến và quy tắc nghiệp vụ luôn được giữ | Unit test cho `Order.place`, chuyển trạng thái |
-| Integration test | Các adapter và cấu hình hoạt động khi ghép lại | `@SpringBootTest`, database kiểm thử hoặc Testcontainers |
+| Web/controller test | Path, HTTP method, binding, validation, status code, response DTO | `@WebMvcTest` and `MockMvc` |
+| Application test | Use case orchestrates properly, passes right data, handles results and errors | Unit test with fake/mock `ProductCatalog` and `OrderRepository` |
+| Domain test | Invariants and business rules always hold | Unit test for `Order.place`, state transitions |
+| Integration test | Adapters and configuration work when wired together | `@SpringBootTest`, test database, or Testcontainers |
 
-Một web test có thể xác minh request thiếu dòng hàng nhận `400`, còn request hợp lệ gọi use case với command có đúng người dùng và sản phẩm. Test này không cần chứng minh phép tính tổng tiền đúng; đó là trách nhiệm của domain test. Ngược lại, domain test không chứng minh endpoint có trả `201 Created` hoặc header `Location` chính xác; controller test kiểm tra điều đó.
+A web test can verify that a request missing order lines receives `400`, while a valid request invokes the use case with a command containing the right user and products. That test does not need to prove the total-price calculation is correct; that is the domain test's job. Conversely, a domain test does not prove the endpoint returns `201 Created` or the exact `Location` header; the controller test verifies that.
 
-Tránh viết toàn bộ kiểm thử nghiệp vụ thông qua HTTP chỉ vì endpoint đã có sẵn. Cách đó thường làm test chậm, khó khoanh vùng lỗi và khiến quy tắc miền phụ thuộc vào cấu hình web.
+Avoid writing all business logic tests through HTTP just because an endpoint already exists. That approach tends to make tests slow, hard to isolate on failure, and ties domain rules to web configuration.
 
-## 10. Giữ controller gọn mà không tạo thêm tầng máy móc
+## 10. Keeping Controllers Thin Without Adding Mechanical Layers
 
-Controller gọn không có nghĩa là controller không được có bất kỳ dòng xử lý nào. Những việc như ánh xạ DTO, chọn status code, đọc query parameter, chuẩn hóa biểu diễn ngày giờ hoặc xây dựng header là trách nhiệm hợp lý của tầng trình bày.
+A thin controller does not mean the controller cannot have a single line of logic. Tasks such as mapping DTOs, choosing status codes, reading query parameters, normalizing date/time representations, or constructing headers are legitimate presentation-layer responsibilities.
 
-Cần cân nhắc tách mapper riêng khi:
+Consider extracting a separate mapper when:
 
-- Có nhiều endpoint dùng chung một phép ánh xạ phức tạp.
-- Việc chuyển đổi có nhiều nhánh theo loại response.
-- Quy tắc biểu diễn dữ liệu cần được tái sử dụng hoặc kiểm thử độc lập.
+- Multiple endpoints share a complex mapping.
+- Conversion has multiple branches depending on response type.
+- Data representation rules need to be reused or tested independently.
 
-Cần cân nhắc tạo application service khi:
+Consider creating an application service when:
 
-- Một hành động gồm nhiều bước phối hợp.
-- Hành động có thể được gọi từ nhiều adapter đầu vào.
-- Cần xác định ranh giới giao dịch, phân quyền hoặc xử lý lỗi ở cấp ca sử dụng.
+- An action involves multiple coordinated steps.
+- An action can be invoked from multiple input adapters.
+- A transaction boundary, authorization check, or use-case-level error handling must be defined.
 
-Không nên tạo interface, mapper hoặc service chỉ để chuyển tiếp một dòng mã nếu chưa có ranh giới trách nhiệm thực sự. Cũng không nên đưa quy tắc nghiệp vụ vào controller chỉ vì endpoint hiện tại là nơi duy nhất gọi nó. Mức độ phân tách nên tương xứng với độ phức tạp và nhu cầu thay đổi của ứng dụng; một ứng dụng CRUD nhỏ không bắt buộc phải áp dụng đầy đủ DDD hoặc một hệ thống phân lớp quá chi tiết.
+Do not create interfaces, mappers, or services solely to forward a single line of code if no real responsibility boundary exists yet. Nor should you place business rules inside a controller just because the current endpoint is currently the only caller. The degree of separation should match the application's complexity and rate of change; a small CRUD app does not have to adopt full DDD or overly granular layering.
 
-## 11. Danh sách tự rà soát một controller
+## 11. Self-Review Checklist for a Controller
 
-Khi xem lại một endpoint, hãy tự hỏi:
+When reviewing an endpoint, ask yourself:
 
-1. Phương thức này có chủ yếu xử lý HTTP và chuyển tiếp đến một ca sử dụng không?
-2. Validation ở đây có chỉ kiểm tra cấu trúc request, định dạng và điều kiện biên không?
-3. Quy tắc nghiệp vụ có còn được bảo vệ khi use case được gọi từ tác vụ nền hoặc adapter khác không?
-4. Controller có truy cập repository, entity JPA hoặc dịch vụ ngoài trực tiếp không?
-5. Danh tính và dữ liệu nhạy cảm có được lấy từ nguồn đáng tin cậy không?
-6. Response có dùng DTO dành cho API và status code phù hợp không?
-7. Xử lý lỗi chung có được tập trung để tránh lặp lại ở mọi endpoint không?
-8. Có thể kiểm thử hợp đồng HTTP độc lập với kiểm thử nghiệp vụ không?
+1. Does this method primarily handle HTTP concerns and forward to a use case?
+2. Is validation here limited to request structure, format, and boundary conditions?
+3. Are business rules still protected if the use case is invoked from a background job or another adapter?
+4. Does the controller access repositories, JPA entities, or external services directly?
+5. Are identity and sensitive data obtained from a trusted source?
+6. Does the response use an API-specific DTO and appropriate status code?
+7. Is common error handling centralized to avoid duplication across every endpoint?
+8. Can the HTTP contract be tested independently of business logic tests?
 
-Một controller được tổ chức tốt giúp người đọc nhìn thấy ngay endpoint nhận dữ liệu gì, gọi ca sử dụng nào và trả kết quả ra sao. Khi chính sách nghiệp vụ thay đổi, nhóm phát triển có thể sửa application hoặc domain mà không phải tìm và sửa cùng một quy tắc trong từng controller. Đó là lợi ích thiết thực của việc giữ tầng trình bày mỏng và có ranh giới rõ ràng.
-
+A well-organized controller lets readers see immediately what data an endpoint accepts, which use case it calls, and what result it returns. When business policies change, the development team can modify application or domain without hunting down and updating the same rule across individual controllers. That is the practical payoff of keeping the presentation layer thin with clear boundaries.

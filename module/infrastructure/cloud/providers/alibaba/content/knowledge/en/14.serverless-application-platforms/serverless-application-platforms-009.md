@@ -1,18 +1,18 @@
-# Serverless App Engine cho ứng dụng và tác vụ Java trên Alibaba Cloud
+# Serverless App Engine for Java Applications and Jobs on Alibaba Cloud
 
-## 1. Bối cảnh và mục tiêu học tập
+## 1. Context and Learning Objectives
 
-Một nền tảng học trực tuyến có thể gồm API Spring Boot phục vụ yêu cầu HTTP 24/7, dịch vụ xử lý nghiệp vụ Spring Cloud/Dubbo và những việc chạy theo lịch như xuất báo cáo, chấm điểm ngoại tuyến, tổng hợp thống kê hoặc dọn dữ liệu cũ. Nếu mọi thành phần chạy trên ECS do nhóm tự quản lý, nhóm phải cài máy, cập nhật OS, quản lý container/runtime, nâng cấp, load balancer, capacity và xử lý những máy nhàn rỗi. Nếu đưa toàn bộ vào một function chạy ngắn, các ứng dụng Java lớn hoặc job có nhiều bước vẫn cần được thiết kế lại.
+An online learning platform may consist of Spring Boot APIs serving HTTP traffic 24/7, Spring Cloud/Dubbo business services, and scheduled tasks such as report exports, offline grading, statistics aggregation, or purging stale data. If everything runs on self-managed ECS machines, the team must provision VMs, patch OSes, manage containers/runtimes, handle upgrades, maintain load balancers, size capacity, and pay for idle servers. Conversely, squeezing large Java apps or multi-step batch workflows into short-lived functions forces major redesigns.
 
-**Serverless App Engine (SAE)** của Alibaba Cloud là nền tảng lưu trữ ứng dụng do nhà cung cấp quản lý. SAE cho phép triển khai Java bằng **JAR, WAR hoặc container image** mà không phải tự điều hành một ACK cluster hay những ECS host phía dưới. SAE cũng có mô hình **Job Templates**, dùng cho tác vụ hữu hạn được kích hoạt theo lịch hoặc HTTP/HTTPS và tự giải phóng compute sau khi job hoàn tất.
+**Serverless App Engine (SAE)** is Alibaba Cloud's managed application-hosting platform. SAE lets you deploy Java via **JAR, WAR, or container images** without managing an ACK cluster or underlying ECS hosts yourself. SAE also provides **Job Templates** for finite tasks triggered on schedules or via HTTP/HTTPS that automatically release compute upon completion.
 
-Bài thuộc chương **Serverless và nền tảng ứng dụng**, trong module **CLOUD_PROVIDERS_ALIBABA**: xây dựng và vận hành ứng dụng Spring Boot trên Alibaba Cloud, kết nối RAM, VPC, ECS, OSS, database, container, serverless và hệ thống sự kiện; đồng thời đáp ứng bảo mật, tính mở rộng, giám sát và kiểm soát chi phí.
+This lesson belongs to the **Serverless and Application Platforms** chapter of the **CLOUD_PROVIDERS_ALIBABA** module: building and operating Spring Boot applications on Alibaba Cloud across RAM, VPC, ECS, OSS, databases, containers, serverless, and event systems—while meeting security, scalability, observability, and cost-control goals.
 
-**Mục tiêu:** Sau khi học, bạn sẽ phân biệt Application và Job; chọn artifact Java; thiết lập region/namespace/VPC, health checks, routing, autoscaling; viết Java batch trả exit code đúng; cấu hình cron, HTTP triggers, retry, concurrency, timeout; bảo vệ RAM/STS và dữ liệu RDS/OSS; giám sát bằng SLS/ARMS; dự toán CU; thực hành tích hợp và có runbook khi xảy ra sự cố.
+**Objectives:** After studying this lesson, you will distinguish Applications from Jobs; select Java artifacts; configure regions/namespaces/VPCs, health checks, routing, and autoscaling; write Java batch apps returning accurate exit codes; configure cron and HTTP triggers, retries, concurrency, and timeouts; protect RAM/STS and RDS/OSS data; monitor via SLS/ARMS; estimate CUs; practice integration; and follow incident runbooks.
 
-## 2. SAE so với ECS, ACK và Function Compute
+## 2. SAE vs. ECS, ACK, and Function Compute
 
-### 2.1. Cách SAE quản lý workload
+### 2.1. How SAE Manages Workloads
 
 ~~~mermaid
 flowchart TB
@@ -29,83 +29,83 @@ flowchart TB
     JOB --> OSS
 ~~~
 
-SAE quản lý một phần provisioning, lifecycle, instance count, log và monitoring. Nhưng **SAE không tự đảm bảo tính đúng đắn của code, quyền cloud API, nhất quán dữ liệu RDS/OSS, backup, network policy hay ngân sách**.
+SAE manages much of provisioning, lifecycles, instance counts, logging, and monitoring. Yet **SAE does not guarantee code correctness, cloud API permissions, RDS/OSS data consistency, backups, network policies, or budgets**.
 
-SAE sử dụng công nghệ nền tảng container/Kubernetes, nhưng **không phải cluster ACK mà người dùng có quyền quản trị Kubernetes API đầy đủ**. Không tự coi một namespace SAE là Kubernetes Namespace do bạn tạo bằng `kubectl`, cũng không coi YAML Helm/Kubernetes trong ACK có thể deploy trực tiếp sang SAE.
+SAE leverages container/Kubernetes technology underneath, **but is not an ACK cluster where users have full Kubernetes API administration**. Never equate an SAE namespace with a Kubernetes Namespace created via `kubectl`, nor assume ACK Helm charts/Kubernetes YAML can deploy directly onto SAE.
 
-### 2.2. Ma trận lựa chọn
+### 2.2. Selection Matrix
 
-| Nền tảng | Đơn vị deploy | Người dùng quản lý | Hợp với |
+| Platform | Deployment unit | User-managed scope | Best fit |
 | --- | --- | --- | --- |
-| SAE Application | Java JAR/WAR/image, application instances | App config, release, policy, IAM, dữ liệu | API và microservices lâu dài, ít muốn vận hành hạ tầng |
-| SAE Jobs | Job template, mỗi lần thực thi hữu hạn | Trigger, code, retries, timeout, idempotency | Scheduled reports, ETL nhỏ/vừa, batch offline |
-| ECS | VM, process/container | OS, patching, capacity và code | Workload cần tùy chỉnh hệ điều hành hoặc phần mềm đặc thù |
-| ACK | K8s Deployment/Job/CronJob/StatefulSet | Kubernetes resources, node pools, add-ons | Nhiều workload cần Kubernetes networking/scheduling và control sâu |
-| Function Compute | Function/event handler | Function logic, trigger/runtime constraints | Event-driven ngắn, coupling thấp, theo workload phù hợp |
+| SAE Application | Java JAR/WAR/image, application instances | App config, releases, policies, IAM, data | Long-running APIs and microservices with minimal infra ops |
+| SAE Jobs | Job template, finite executions | Triggers, code, retries, timeouts, idempotency | Scheduled reports, small/medium ETL, offline batch |
+| ECS | VMs, processes/containers | OS, patching, capacity, and code | Workloads needing custom OS tuning or specialized software |
+| ACK | K8s Deployment/Job/CronJob/StatefulSet | Kubernetes resources, node pools, add-ons | Large fleets needing Kubernetes networking/scheduling and deep control |
+| Function Compute | Function/event handler | Function logic, trigger/runtime constraints | Short, loosely coupled event-driven workloads fitting service limits |
 
-Không có nền tảng nào **luôn rẻ hơn**: phải so sánh tài nguyên, runtime, số lần gọi, SLO, chi phí các dịch vụ liên quan và công sức vận hành.
+No platform is **always cheapest**: compare resources, runtimes, invocation rates, SLOs, supporting service bills, and operational effort.
 
-### 2.3. Application và Job là hai vòng đời khác nhau
+### 2.3. Applications and Jobs Have Different Lifecycles
 
-| Đặc tính | SAE Application | SAE Job |
+| Characteristic | SAE Application | SAE Job |
 | --- | --- | --- |
-| Mục tiêu | Nhận traffic liên tục | Hoàn tất một nhiệm vụ |
-| Bắt đầu | Deploy app, platform duy trì instances | Cron hoặc HTTP/HTTPS trigger |
-| Kết thúc | Cho đến khi app stop/scale hoặc thay version | Khi job kết thúc, lỗi, timeout hoặc bị hủy |
-| Kết quả | Response HTTP/RPC, state bên ngoài | Output bền vững, exit status, job records |
-| Mở rộng | Scheduled, metric, hybrid policy | Concurrency, task instances/sharding |
-| An toàn khi retry | Request-level idempotency | Job-level idempotency bắt buộc khi có side effects |
-| Quan sát | App health, QPS, p95/p99, scaling | Job runs, duration, exit status, retries, output integrity |
+| Purpose | Serve continuous traffic | Complete a finite task |
+| Start | Deploy app; platform maintains instances | Cron or HTTP/HTTPS trigger |
+| End | Runs until stopped/scaled or version replaced | Exits on completion, failure, timeout, or cancellation |
+| Output | HTTP/RPC responses, external state | Durable outputs, exit status, job records |
+| Scaling | Scheduled, metric, hybrid policies | Concurrency, task instances/sharding |
+| Retry safety | Request-level idempotency | Mandatory job-level idempotency when side effects exist |
+| Observability | App health, QPS, p95/p99, scaling | Job runs, duration, exit status, retries, output integrity |
 
-**Ví dụ:** API `learning-api` nhận `POST /reports`, kiểm tra học viên có quyền, rồi yêu cầu `daily-report-job` tạo báo cáo. API nên trả trạng thái 202/reportId; Job sinh file và cập nhật RDS/OSS độc lập, tránh giữ HTTP request trong nhiều phút.
+**Example:** `learning-api` handles `POST /reports`, checks student authorization, and triggers `daily-report-job` to build the report. The API should return status 202/reportId; the Job generates the file and updates RDS/OSS asynchronously, avoiding holding an HTTP request open for minutes.
 
-## 3. Đóng gói ứng dụng Java cho SAE
+## 3. Packaging Java Applications for SAE
 
-### 3.1. JAR, WAR, image và runtime
+### 3.1. JAR, WAR, Image, and Runtimes
 
-| Phương pháp | Artifact | Runtime cần chọn | Khi nào phù hợp |
+| Method | Artifact | Runtime selection | When suitable |
 | --- | --- | --- | --- |
-| Executable JAR | Spring Boot fat JAR | Standard Java Application Runtime Environment | API, service, Spring Cloud/Dubbo dạng JAR |
-| WAR | Servlet WAR | Apache Tomcat tương thích | Legacy Spring MVC/Tomcat, packaging WAR |
-| Image | OCI container image trên ACR/registry | Startup trong image hoặc override theo SAE | Java/JDK tùy chỉnh, native dependencies, CI/CD chuẩn hóa |
-| HSF JAR/WAR | Artifact HSF | EDAS-Container version tương ứng | Dự án dùng middleware HSF, không phải mọi Spring Boot |
+| Executable JAR | Spring Boot fat JAR | Standard Java Application Runtime Environment | JAR-based APIs, services, Spring Cloud/Dubbo |
+| WAR | Servlet WAR | Compatible Apache Tomcat | Legacy Spring MVC/Tomcat, WAR packaging |
+| Image | OCI container image in ACR/registry | Startup in image or SAE override | Custom Java/JDK, native deps, standardized CI/CD |
+| HSF JAR/WAR | HSF artifact | Corresponding EDAS-Container version | Projects using HSF middleware, not generic Spring Boot |
 
-Theo tài liệu **Deploy a Java application** cập nhật 28/09/2026, SAE cung cấp các Java runtime tùy loại package. **Lightweight** và **Professional** là edition **invite-only beta** tại thời điểm tài liệu; ngoài beta, ứng dụng thường được tạo ở **Standard Edition**. Phạm vi Basic/Advanced Application Monitoring và Microservices Governance thay đổi theo edition và có thể tính phí khác nhau.
+Per **Deploy a Java application** docs updated 2026-09-28, SAE supplies Java runtimes by package type. **Lightweight** and **Professional** editions were **invite-only beta** at doc time; outside beta, apps usually run on **Standard Edition**. Basic/Advanced Application Monitoring and Microservices Governance scopes vary by edition and can be billed separately.
 
-Không giả định mọi JDK, edition, tính năng đều khả dụng ở mọi region. Kiểm tra console trước khi đóng gói hoặc chuyển workloads production.
+Never assume every JDK, edition, or feature exists in every region. Check the console before packaging or migrating production workloads.
 
-### 3.2. Build JAR và chọn memory
+### 3.2. Building JARs and Sizing Memory
 
-Với Spring Boot có plugin đóng gói executable JAR:
+With Spring Boot's executable JAR plugin configured:
 
 ~~~bash
-# Ví dụ dự án Maven đã cấu hình spring-boot-maven-plugin.
+# Example Maven project with spring-boot-maven-plugin configured.
 mvn -DskipTests=false clean package
 
-# Kiểm tra trên môi trường test, không chạy trực tiếp trong production.
+# Verify in test environment; do not run directly in production.
 java -XX:MaxRAMPercentage=65.0 -jar target/learning-api.jar \
   --spring.profiles.active=staging
 ~~~
 
-**Java memory:** `MaxRAMPercentage` chỉ điều chỉnh phần heap tương đối, không giới hạn toàn bộ bộ nhớ JVM. Metaspace, code cache, native buffers, thread stacks và monitoring agents cũng tiêu thụ RAM. Đo **RSS, GC pause, thread count**; không mặc định 1 GiB RAM của instance cho phép heap 1 GiB.
+**Java memory:** `MaxRAMPercentage` only sizes the relative heap fraction—not total JVM memory. Metaspace, code cache, native buffers, thread stacks, and monitoring agents also consume RAM. Measure **RSS, GC pauses, and thread counts**; never assume a 1 GiB instance allows a 1 GiB heap.
 
-### 3.3. WAR không tự tương thích với mọi Tomcat
+### 3.3. WAR Files Are Not Universally Compatible with Every Tomcat
 
-WAR chạy với Tomcat ngoài cần cấu hình bootstrap và dependencies tương thích. Nếu chuyển từ executable JAR sang WAR, kiểm tra:
+WAR deployments on external Tomcat require matching bootstrap config and dependencies. Moving from executable JAR to WAR means checking:
 
-- Spring Boot và Jakarta Servlet version.
-- Tomcat version trong SAE.
-- Context path và application port.
-- JVM options và profile.
-- Session persistence không phụ thuộc một process.
-- Health check path trong context path.
+- Spring Boot and Jakarta Servlet versions.
+- Tomcat version in SAE.
+- Context path and application port.
+- JVM options and active profiles.
+- Session persistence independent of a single process.
+- Health check path including the context path.
 
-Với HSF, phải chọn runtime EDAS phù hợp chứ không chỉ nhìn phần mở rộng `.war`.
+For HSF, select the matching EDAS runtime rather than just looking at the `.war` extension.
 
-### 3.4. Khi chọn image
+### 3.4. Choosing Container Images
 
 ~~~dockerfile
-# Ví dụ; production nên pin digest của base image đã được quét lỗi.
+# Example; production should pin digest of a scanned base image.
 FROM eclipse-temurin:17-jre
 WORKDIR /app
 COPY target/learning-api.jar /app/app.jar
@@ -115,72 +115,72 @@ EXPOSE 8080
 ENTRYPOINT ["java","-XX:MaxRAMPercentage=65.0","-jar","/app/app.jar"]
 ~~~
 
-Đây là Dockerfile hướng dẫn cho một base image có lệnh `useradd`. Nếu dùng Alpine/distroless, bước tạo user/permissions khác. Pin image digest, kiểm tra CVE/SBOM và giữ version trước để rollback.
+This Dockerfile targets a base image providing `useradd`. On Alpine/distroless, user creation differs. Pin image digests, check CVEs/SBOMs, and keep previous versions for rollbacks.
 
-**Không triển khai Helm chart trực tiếp vào SAE**: tài liệu SAE 12/08/2026 ghi rõ Helm không được hỗ trợ như ở ACK. Có thể dùng **saectl**, console, API hoặc CI/CD plugin theo **SAE-specific schema**, không sao chép ngẫu nhiên manifest K8s.
+**Never deploy Helm charts directly into SAE**: SAE documentation dated 2026-08-12 explicitly notes Helm is unsupported unlike in ACK. Use **`saectl`**, Console, APIs, or CI/CD plugins using the **SAE-specific schema** rather than copying K8s manifests blindly.
 
-## 4. Quy hoạch region, namespace và networking
+## 4. Planning Regions, Namespaces, and Networking
 
-### 4.1. SAE namespace
+### 4.1. SAE Namespaces
 
-Trong SAE, namespace là phạm vi logic cho quản lý ứng dụng, service discovery và phân tách môi trường. Nó được chọn theo **region** và liên kết tới mạng của dịch vụ.
+In SAE, a namespace provides logical scoping for application management, service discovery, and environment isolation. It is scoped to a **region** and linked to service networking.
 
 ~~~text
-Region: <region được phê duyệt>
+Region: <approved-region>
   Namespace: learning-dev
   Namespace: learning-staging
   Namespace: learning-prod
 ~~~
 
-Theo hướng dẫn deploy Java, **namespace của application không thể đổi sau khi tạo**. Nếu muốn đưa service sang namespace khác, hãy lên kế hoạch ứng dụng mới và cutover, không nghĩ đổi một tên trong config là đủ.
+Per Java deployment docs, **an application's namespace cannot be changed after creation**. Moving a service to another namespace requires creating a new application and cutting over—not editing a single config field.
 
-SAE namespace **không phải ranh giới bảo mật hoàn toàn**. Phải kết hợp VPC/SG, RAM, quyền RDS, OSS bucket policy và tách account/cluster nếu threat model yêu cầu.
+SAE namespaces **are not complete security boundaries**. Pair them with VPC/SGs, RAM, RDS grants, OSS bucket policies, and separate accounts/clusters if your threat model demands it.
 
-### 4.2. VPC, vSwitch, Security Group
+### 4.2. VPC, vSwitches, and Security Groups
 
-- **VPC:** network private cho SAE instances và các resource như RDS/Tair.
-- **vSwitch:** subnet trong một zone; cần đủ IP cho số instances và scale-out.
-- **Security Group:** kiểm soát luồng ingress/egress ở lớp VPC.
-- **NAT/EIP:** dùng cho outbound Internet khi workload cần, có chi phí riêng.
-- **CLB/NLB/ALB:** điểm vào ổn định và cân bằng tải tùy thiết kế.
+- **VPC:** private network hosting SAE instances and resources like RDS/Tair.
+- **vSwitch:** zone-scoped subnet; needs sufficient IPs for instances and scale-out.
+- **Security Group:** governs VPC-layer ingress/egress traffic.
+- **NAT/EIP:** provides outbound Internet when needed, billed separately.
+- **CLB/NLB/ALB:** stable ingress and load balancing per design.
 
-Hướng dẫn thay đổi network SAE (17/07/2026) cho phép một số ứng dụng triển khai qua **tối đa 3 vSwitch** theo tính năng hiện hành; không mặc định multi-zone bảo đảm HA nếu load balancer hay database vẫn có single point of failure.
+SAE network-change docs (2026-07-17) permit deploying certain applications across **up to 3 vSwitches**; multi-zone placement alone does not guarantee HA if the load balancer or database remains a single point of failure.
 
-### 4.3. Gọi RDS/OSS từ SAE
+### 4.3. Calling RDS/OSS from SAE
 
 ~~~mermaid
 flowchart LR
     USER["HTTPS client"] --> LB["CLB / ALB Gateway"]
-    subgraph VPC["VPC riêng"]
+    subgraph VPC["Private VPC"]
       LB --> API["SAE learning-api"]
       API --> RDS[("RDS private endpoint")]
       API --> REDIS[("Tair / Redis")]
       JOB["SAE Java Job"] --> RDS
       JOB --> OSS["OSS regional endpoint"]
     end
-    API -. "Internet outbound nếu cần" .-> NAT["NAT Gateway / EIP"]
+    API -. "Internet outbound if needed" .-> NAT["NAT Gateway / EIP"]
 ~~~
 
-Khi lỗi kết nối RDS:
+When RDS connections fail:
 
-1. Xác nhận SAE, RDS ở cùng VPC hoặc có route/CEN hợp lệ.
-2. Dùng **private RDS endpoint** khi cùng VPC.
-3. Kiểm tra RDS whitelist theo nguồn vSwitch/CIDR SAE và Security Group.
-4. Kiểm tra DNS/TCP connectivity trước.
-5. Nếu TCP thông nhưng MySQL báo `Access denied`, kiểm tra database account/privileges.
-6. Kiểm tra TLS và connection pool limits khi autoscaling.
+1. Confirm SAE and RDS share the same VPC or have valid routing/CEN.
+2. Use the **private RDS endpoint** inside the same VPC.
+3. Verify the RDS whitelist covers SAE's source vSwitch/CIDRs and Security Groups allow traffic.
+4. Test DNS/TCP reachability first.
+5. If TCP connects yet MySQL returns `Access denied`, check DB account/privileges.
+6. Check TLS settings and connection pool caps under autoscaling.
 
-**Không mở database ra `0.0.0.0/0` để giải quyết tạm**. Với OSS, network route/TLS đúng vẫn chưa đủ nếu RAM/STS/bucket policy từ chối thao tác.
+**Never open databases to `0.0.0.0/0` as a temporary workaround.** For OSS, working network routes/TLS still fail if RAM/STS/bucket policies deny access.
 
-### 4.4. Cách ứng dụng nhận traffic
+### 4.4. How Applications Receive Traffic
 
-SAE Application **không tự public trên Internet chỉ vì đã deploy thành công**. Muốn có endpoint ổn định, cấu hình CLB public/private, NLB hoặc ALB gateway route theo tính năng được hỗ trợ, kèm HTTPS/TLS và health check.
+An SAE Application **is not automatically exposed on the public Internet merely upon deployment**. To expose a stable endpoint, attach a public/private CLB, NLB, or ALB gateway route as supported, with HTTPS/TLS and health checks.
 
-**Không hard-code private IP của instance SAE**: địa chỉ có thể thay khi deploy/restart/scale. Tài liệu CLB SAE năm 2026 cũng nêu rõ vấn đề này.
+**Never hardcode SAE instance private IPs**: addresses change on every deploy, restart, or scale event. 2026 SAE CLB docs emphasize this explicitly.
 
-## 5. Spring Boot API: stateless và health checks
+## 5. Spring Boot API: Statelessness and Health Checks
 
-### 5.1. Ví dụ Spring Boot REST API
+### 5.1. Spring Boot REST API Example
 
 ~~~java
 package com.example.learning;
@@ -209,9 +209,9 @@ class HealthDemoController {
 }
 ~~~
 
-Ví dụ dùng Java 17+, Spring Boot 3 và dependencies **spring-boot-starter-web** cùng **spring-boot-starter-actuator**. Không coi đoạn code là repo hoàn chỉnh; cần build config và tests.
+Example uses Java 17+, Spring Boot 3, **`spring-boot-starter-web`**, and **`spring-boot-starter-actuator`**. Do not treat this snippet as a full repo; add proper build configuration and tests.
 
-### 5.2. Cấu hình Actuator, probes và shutdown
+### 5.2. Configuring Actuator, Probes, and Shutdown
 
 ~~~yaml
 server:
@@ -233,7 +233,7 @@ management:
         include: health,info
 ~~~
 
-Với Actuator phù hợp, có thể kiểm tra:
+With Actuator properly enabled, inspect:
 
 ~~~text
 GET /api/ping
@@ -241,86 +241,86 @@ GET /actuator/health/liveness
 GET /actuator/health/readiness
 ~~~
 
-Phân biệt:
+Distinguish:
 
-- **Startup probe:** chờ ứng dụng hoàn thành khởi động JVM/Spring Context.
-- **Liveness probe:** quyết định instance có cần restart khi ứng dụng thực sự không khỏe.
-- **Readiness probe:** quyết định instance đã đủ điều kiện nhận request qua load balancer/gateway chưa.
+- **Startup probe:** waits for JVM/Spring Context startup to finish.
+- **Liveness probe:** decides whether an instance must be restarted due to unrecoverable unhealthiness.
+- **Readiness probe:** decides whether an instance is ready to accept traffic from load balancers/gateways.
 
-Theo tài liệu SAE về health checks cập nhật 21/06/2026, HTTP response **200–399** được coi là thành công ở kiểu HTTP health check; có thresholds, initial delay, period và timeout. Không tạo liveness phụ thuộc một RDS đang lỗi tạm thời, khiến toàn bộ instances cùng restart. Cũng không public toàn bộ Actuator endpoints nhạy cảm ra Internet.
+Per SAE health-check docs updated 2026-06-21, HTTP **200–399** responses count as passing for HTTP health checks, configured with thresholds, initial delay, period, and timeout. Never tie liveness to a temporarily flaky RDS, causing all instances to restart in a storm. Also never expose sensitive Actuator endpoints publicly on the Internet.
 
-### 5.3. Graceful shutdown và dữ liệu bền vững
+### 5.3. Graceful Shutdown and Durable Data
 
-Khi deploy hoặc scale-in, SAE có thể dừng instances. Spring Boot nên:
+During deploys or scale-in, SAE terminates instances. Spring Boot should:
 
-- Ngừng nhận request mới bằng readiness/lifecycle.
-- Chờ request đang xử lý tới giới hạn cho phép.
-- Đóng connection pools, giảm retry storm.
-- Lưu file báo cáo lên OSS hoặc NAS thay vì filesystem tạm.
-- Lưu nghiệp vụ và transaction trong RDS.
-- Không giữ user session duy nhất trong một instance khi có nhiều replicas.
+- Stop receiving new requests via readiness/lifecycle hooks.
+- Drain in-flight requests up to the permitted timeout.
+- Close connection pools to curb retry storms.
+- Store report files in OSS or NAS rather than ephemeral filesystems.
+- Persist business state and transactions in RDS.
+- Avoid storing single-instance user sessions in memory when running multiple replicas.
 
-Không suy luận `server.shutdown=graceful` tự hoàn tất mọi WebSocket/streaming/job dài; phải phối hợp drain timeouts của load balancer và SAE lifecycle features.
+Do not assume `server.shutdown=graceful` automatically finishes long WebSockets, streams, or background jobs; coordinate load balancer drain timeouts and SAE lifecycle settings together.
 
-## 6. Deploy JAR/WAR qua SAE Console
+## 6. Deploying JAR/WAR via SAE Console
 
-### 6.1. Chuẩn bị
+### 6.1. Prerequisites
 
-Cần activate SAE, RAM identity có quyền, region/namespace/VPC, artifact JAR/WAR đã test, resource budget và các kết nối đến database/OSS. Không dùng Alibaba Cloud root account trong pipeline hằng ngày.
+Activate SAE, ensure RAM permissions, set up region/namespace/VPC, test the JAR/WAR artifact, allocate a resource budget, and verify database/OSS links. Never run daily pipelines with the Alibaba Cloud root account.
 
-### 6.2. Các bước tạo Java Application
+### 6.2. Steps to Create a Java Application
 
-1. Vào **SAE Console → Application List**.
-2. Chọn **region** và **namespace**.
-3. Chọn **Create Application**, edition phù hợp quyền tài khoản.
-4. Chọn **Code Package-based Deployment**.
-5. Chọn **Java**, sau đó **Deployment with JAR Packages** hoặc **Deployment with WAR Packages**.
-6. Với JAR Spring Boot, chọn **Standard Java Application Runtime Environment**; với WAR chọn Apache Tomcat tương thích.
-7. Upload local artifact hoặc URL package, gắn version dễ truy vết.
-8. Chọn instance resource type, CPU, memory, số instances ban đầu.
-9. Trong Advanced Settings, cấu hình startup command, env, health checks, network, logs.
-10. Tạo app, theo dõi **Change Records**, application instance status và readiness.
-11. Nếu cần public access, gắn CLB/NLB/ALB route với TLS/health phù hợp.
-12. Kiểm thử `/api/ping` và rollback plan trước khi cấp traffic production.
+1. Go to **SAE Console → Application List**.
+2. Choose **region** and **namespace**.
+3. Click **Create Application** with an account-eligible edition.
+4. Select **Code Package-based Deployment**.
+5. Pick **Java**, then **Deployment with JAR Packages** or **Deployment with WAR Packages**.
+6. For Spring Boot JARs, pick **Standard Java Application Runtime Environment**; for WARs, pick a compatible Apache Tomcat.
+7. Upload the local artifact or package URL with a traceable version tag.
+8. Select instance resource type, CPU, memory, and initial instance count.
+9. Under Advanced Settings, configure startup command, env vars, health checks, networking, and logs.
+10. Create the app and monitor **Change Records**, instance statuses, and readiness.
+11. If public access is required, bind a CLB/NLB/ALB route with TLS and health probes.
+12. Test `/api/ping` and verify the rollback plan before opening production traffic.
 
-Lưu ý lệnh khởi động Java có thể được SAE runtime tự dựng. Nếu console chỉ yêu cầu Java options/arguments, **đừng điền nguyên lệnh `java -jar`** vào trường không chấp nhận cú pháp đó.
+Note that SAE runtimes may auto-assemble the Java launch command. If a console field asks only for Java options/arguments, **do not paste a full `java -jar` command** into a field that rejects it.
 
-### 6.3. Ví dụ cấu hình JVM
+### 6.3. JVM Configuration Example
 
 ~~~bash
-# Minh họa khái niệm; trường command trên SAE phải theo đúng runtime.
+# Conceptual illustration; SAE command fields vary by runtime.
 java -XX:MaxRAMPercentage=65.0 \
   -Duser.timezone=Asia/Ho_Chi_Minh \
   -jar learning-api.jar \
   --spring.profiles.active=production
 ~~~
 
-Không chọn tỷ lệ heap 65% theo cảm tính ở production; hãy đo JVM RSS/GC và native memory. Health path có thể đổi khi dùng Tomcat context path hoặc management port riêng.
+Do not guess 65% heap in production; measure JVM RSS/GC and native memory. Health check paths can change if Tomcat sets a context path or Actuator uses a separate management port.
 
-## 7. Image deployment, ACR và CI/CD
+## 7. Image Deployment, ACR, and CI/CD
 
-### 7.1. Đường triển khai có thể kiểm toán
+### 7.1. Auditable Deployment Path
 
 ~~~text
 Git source + code review
   → unit/integration tests
   → build Spring Boot artifact
   → container image build
-  → scan vulnerabilities / SBOM
-  → push image lên ACR private registry
-  → staging SAE deploy theo immutable digest
+  → vulnerability scan / SBOM
+  → push image to ACR private registry
+  → deploy to staging SAE by immutable digest
   → smoke + integration + load tests
-  → approval + canary/phased release production
-  → theo dõi SLO, rollback nếu cần
+  → approval + canary/phased production release
+  → monitor SLOs, roll back if needed
 ~~~
 
-Với Java app đang chạy trên ACK, di chuyển sang SAE không phải chỉ đổi tên namespace. Chuyển phần **Deployment, Service, Ingress, HPA, ConfigMaps/Secrets và Pod volumes** sang cấu hình SAE tương ứng. Các CRDs/Helm charts không tự chuyển đổi.
+Migrating a Java app from ACK to SAE is more than renaming namespaces. Translate **Deployments, Services, Ingresses, HPAs, ConfigMaps/Secrets, and Pod volumes** into SAE equivalents. CRDs and Helm charts do not migrate automatically.
 
-### 7.2. saectl và bản thiết kế minh họa
+### 7.2. `saectl` and Illustrative Blueprint
 
-**saectl** có các lệnh kiểu `saectl apply -f application.yaml` và một **SAE-specific YAML schema**. Không giả định một Kubernetes Deployment YAML chuẩn sẽ chạy trực tiếp trên SAE.
+**`saectl`** supports commands like `saectl apply -f application.yaml` using an **SAE-specific YAML schema**. Never expect a standard Kubernetes Deployment YAML to run directly on SAE.
 
-Mẫu sau là **bản ghi thiết kế, không phải payload saectl/API**:
+The sample below is a **design worksheet, not a valid `saectl`/API payload**:
 
 ~~~yaml
 # Architecture worksheet only, not runnable saectl syntax.
@@ -344,13 +344,13 @@ saeApp:
     livenessPath: "/actuator/health/liveness"
 ~~~
 
-Để chạy bằng saectl thật, dùng hướng dẫn **Manage applications using the saectl tool** và schema đúng phiên bản/edition.
+To execute via `saectl`, consult **Manage applications using the saectl tool** and match your exact version/edition schema.
 
-## 8. Biến môi trường, secret và danh tính workload
+## 8. Environment Variables, Secrets, and Workload Identity
 
-### 8.1. Code và môi trường phải tách rời
+### 8.1. Code and Environment Must Be Decoupled
 
-Trong Spring Boot có thể tham chiếu giá trị từ environment bằng **placeholder**. Ví dụ ứng dụng cần:
+Spring Boot reads environment values via **placeholders**. For instance, an app expects:
 
 ~~~text
 DB_JDBC_URL
@@ -361,7 +361,7 @@ OSS_REGION
 SPRING_PROFILES_ACTIVE
 ~~~
 
-Dưới đây là **cú pháp Spring Boot chính thức** được dựng từ placeholder trong mã ví dụ:
+Below is **valid Spring Boot configuration syntax** consuming those placeholders:
 
 ~~~yaml
 spring:
@@ -376,103 +376,103 @@ app:
     region: "${OSS_REGION}"
 ~~~
 
-SAE hỗ trợ environment variables, configuration injection và một số tính năng secret/config phù hợp edition. **Không ghi giá trị bí mật vào Git, image hoặc log**. Tách profile và secrets giữa staging/production.
+SAE supports environment variables, config injection, and secret/config features per edition. **Never write secret values into Git, container images, or logs.** Separate profiles and secrets across staging and production.
 
-### 8.2. RAM, STS và quyền thấp nhất
+### 8.2. RAM, STS, and Least Privilege
 
-- CI/CD chỉ cần quyền tạo/cập nhật SAE apps trong scope được duyệt, không cần AdministratorAccess.
-- Java service đọc OSS chỉ cần `oss:GetObject` trên prefix cần dùng.
-- Job tạo report chỉ cần `oss:PutObject`/đọc đúng bucket/prefix và RDS permissions cần thiết.
-- Dùng credential provider, temporary identity hoặc RAM role **được SAE phiên bản sử dụng hỗ trợ**, không hard-code long-lived AccessKey.
-- Có chính sách rotation/thu hồi secret và giới hạn ai được xem môi trường runtime.
-- Không nhầm Kubernetes ServiceAccount/RRSA của ACK với quyền cloud workload tự động cấp sẵn trên mọi SAE app.
-- Không nhúng full signed OSS URL, STS Security Token, JDBC password vào logs.
+- CI/CD needs permissions only to create/update SAE apps in approved scopes, never AdministratorAccess.
+- Java services reading OSS need only `oss:GetObject` on required prefixes.
+- Reporting jobs need only `oss:PutObject`/reads on exact buckets/prefixes and scoped RDS privileges.
+- Use credential providers, temporary identities, or RAM roles **supported by your SAE version**; never hardcode long-lived AccessKeys.
+- Enforce secret rotation/revocation policies and restrict who can inspect runtime environments.
+- Do not confuse ACK's Kubernetes ServiceAccount/RRSA with workload identities assumed on every SAE app.
+- Never log full signed OSS URLs, STS Security Tokens, or JDBC passwords.
 
-### 8.3. Các dịch vụ có billing riêng
+### 8.3. Services Billed Separately
 
-| Phụ thuộc | Kiểm tra bảo mật/kết nối | Chi phí thường tách khỏi SAE |
+| Dependency | Security/connectivity check | Typical billing separate from SAE |
 | --- | --- | --- |
-| ApsaraDB RDS | Private endpoint, whitelist, DB account, TLS | DB compute, storage, backup |
+| ApsaraDB RDS | Private endpoint, whitelist, DB account, TLS | DB compute, storage, backups |
 | OSS | Endpoint, RAM/bucket policy, encryption | Requests, storage, egress |
 | MSE/Nacos | Discovery, authentication | MSE registry/governance |
 | Tair/Redis | Private networking, credentials | Cache instances/usage |
-| CLB/NLB/ALB | TLS, health, WAF/ACL theo nhu cầu | LB và network |
-| SLS/ARMS | Least privilege, dữ liệu log | Ingest/index/retention/traces |
-| NAT/EIP | Egress policy và giới hạn traffic | NAT/EIP data transfer |
+| CLB/NLB/ALB | TLS, health, WAF/ACLs as needed | LB and networking |
+| SLS/ARMS | Least privilege, log data hygiene | Ingest/indexing/retention/traces |
+| NAT/EIP | Egress policies and traffic bounds | NAT/EIP data transfer |
 
-## 9. Autoscaling SAE Application mà không gây dao động
+## 9. Autoscaling SAE Applications Without Oscillation
 
-### 9.1. Các policy hỗ trợ
+### 9.1. Supported Policies
 
-SAE có **manual scaling** và ba nhóm autoscaling policy theo tài liệu cập nhật **20/06/2026**:
+SAE supports **manual scaling** plus three autoscaling policy groups per docs updated **2026-06-20**:
 
-1. **Scheduled:** duy trì số instances theo lịch ngày/tuần/tháng.
-2. **Metric-based:** thay đổi số instances theo CPU, memory, TCP connections, application QPS/response time hoặc metric của CLB được hỗ trợ.
-3. **Hybrid:** kết hợp ngưỡng theo lịch với tín hiệu metric trong cùng policy.
+1. **Scheduled:** maintains instance counts on daily/weekly/monthly schedules.
+2. **Metric-based:** adjusts instances by CPU, memory, TCP connections, app QPS/response time, or supported CLB metrics.
+3. **Hybrid:** combines scheduled baselines with metric triggers in a single policy.
 
-Tại thời điểm tài liệu, một ứng dụng có thể có **tối đa 5 scheduled policies hoặc 1 metric-based hoặc 1 hybrid**; không bật đồng thời ba nhóm policy. **Giới hạn mặc định 50 instances/app** có thể cần xin mở quota khi tải lớn.
+At doc time, one app can hold **up to 5 scheduled policies, or 1 metric-based, or 1 hybrid**; the three policy types cannot be enabled simultaneously. The **default 50 instances/app limit** may require quota increases for heavy traffic.
 
-Tài liệu SAE lưu ý khi auto scaling policy đang bật, **không thực hiện các thao tác manual lifecycle** như deploy, restart, scale, stop hay thay instance specification theo quy trình khác; cần disable policy trước rồi thao tác và bật lại khi phù hợp. Nếu có activity chưa hoàn tất, phải đợi activity đó kết thúc trước khi thay policy.
+SAE docs warn that while an autoscaling policy is enabled, **do not run manual lifecycle actions** like deploy, restart, scale, stop, or changing instance specs via separate paths; disable the policy first, run the operation, and re-enable when appropriate. If an activity is still in progress, wait for it to finish before editing policies.
 
-### 9.2. Ví dụ giờ học cao điểm
+### 9.2. Peak Learning Hours Example
 
-Giả sử `learning-api` có yêu cầu giả định:
+Suppose `learning-api` has these hypothetical targets:
 
 ~~~text
-Giờ ít người dùng:
+Off-peak hours:
   2 instances × 1 vCPU, 2 GiB memory
-Giờ học cố định 08:00–10:00:
-  Dự kiến 6 instances
-Tải đột xuất:
-  Có thể cần tối đa 10 instances
+Fixed class hours 08:00–10:00:
+  6 instances expected
+Unexpected spikes:
+  Up to 10 instances allowed
 
-Application SLO (mục tiêu học tập):
+Application SLO (learning target):
   p95 HTTP latency < 300ms
   HTTP 5xx rate < 1%
 ~~~
 
-Một **hybrid policy** có thể tăng baseline trước giờ học và dùng QPS/CPU cho spike ngoài dự kiến. Nhưng app mới không có năng lực ngay lúc metric vượt ngưỡng; còn thời gian cấp instance, khởi động JVM, warm-up và readiness.
+A **hybrid policy** can raise the baseline ahead of class hours and let QPS/CPU handle unexpected spikes. Still, new instances do not become ready the instant a metric crosses a threshold—provisioning, JVM startup, warm-up, and readiness all take time.
 
 ~~~mermaid
 flowchart LR
-    L["Traffic tăng"] --> M["Metric sampling"]
+    L["Traffic rises"] --> M["Metric sampling"]
     M --> A["SAE autoscaling decision"]
     A --> P["New instance provision"]
     P --> J["JVM/Spring Boot startup"]
     J --> H["Readiness healthy"]
-    H --> LB["Load balancer gửi traffic"]
+    H --> LB["Load balancer routes traffic"]
 ~~~
 
-### 9.3. Scale-out không tự giải quyết downstream bottleneck
+### 9.3. Scale-Out Does Not Fix Downstream Bottlenecks
 
-Một Spring Boot instance có HikariCP max pool là 10 connections. Nếu tăng từ 2 lên 10 instances:
+A Spring Boot instance has HikariCP max pool 10. Scaling from 2 to 10 instances:
 
 ~~~text
-2 instances × 10 connections  = 20 connections (lý thuyết)
-10 instances × 10 connections = 100 connections (lý thuyết)
+2 instances × 10 connections  = 20 connections (theoretical)
+10 instances × 10 connections = 100 connections (theoretical)
 ~~~
 
-Kết quả phụ thuộc cách pool cấp kết nối thực tế, nhưng đủ cho thấy **RDS có thể thành bottleneck mới**. Tương tự, tăng instances có thể làm vượt quota OSS, MSE, Redis hoặc hệ thống downstream.
+Actual usage depends on pooling behavior, yet this illustrates **how RDS becomes the new bottleneck**. Scaling instances can similarly overwhelm OSS, MSE, Redis, or downstream APIs.
 
-Cần đo CPU, memory RSS, QPS, p95/p99, 5xx, DB connections, slow query và cache miss; không chỉ đếm số instances.
+Measure CPU, RSS memory, QPS, p95/p99, 5xx, DB connections, slow queries, and cache misses—not just instance counts.
 
-### 9.4. Chống flapping
+### 9.4. Preventing Flapping
 
-Metric/hybrid policy hỗ trợ **scale-out/scale-in step size, stabilization windows** và tùy chọn **disable scale-in**. Mục tiêu là không thêm/rút instances theo một mẫu ngắn hạn.
+Metric/hybrid policies support **scale-out/scale-in step sizes, stabilization windows**, and **disable scale-in** options so instances aren't added and torn down on brief noise.
 
-- Scale-out phải đủ nhanh để đáp ứng tải, nhưng chỉ thêm theo mức độ/quota hợp lý.
-- Scale-in thường cần quan sát lâu hơn để không rút backend giữa một burst.
-- Spring Boot readiness phải bảo đảm backend mới không nhận traffic khi cache/JVM chưa sẵn sàng.
-- Giữ baseline khi API cần trả lời nhanh, không coi “serverless” là bảo đảm scale-to-zero không cold-start.
-- Có thể dùng scheduled pre-scale nếu giờ học/thi đã biết.
+- Scale-out must be responsive enough for load, bounded by quotas.
+- Scale-in usually needs longer observation so capacity isn't dropped mid-burst.
+- Spring Boot readiness must keep traffic off new instances until caches/JVM are ready.
+- Hold baseline replicas when fast responses are required; never treat "serverless" as zero-cold-start scale-to-zero.
+- Use scheduled pre-scaling for predictable class/exam hours.
 
-**Không lấy ngưỡng CPU 60% hay 70% làm mặc định đúng với mọi API**. Cần benchmark với request mix và database thật hoặc test tương đương.
+**Never treat CPU 60% or 70% as universally optimal for every API.** Benchmark with realistic request mixes and databases.
 
-## 10. SAE Jobs: tác vụ Java hữu hạn và EventBridge
+## 10. SAE Jobs: Finite Java Tasks and EventBridge
 
-### 10.1. Job Template và từng lần thực thi
+### 10.1. Job Templates and Individual Executions
 
-**SAE Jobs** dành cho **batch/offline không quá nhạy cảm độ trễ**. Theo hướng dẫn ngày **25/08/2026**, tạo một **Job Template** chứa image/JAR/script, CPU/RAM, trigger, concurrency, timeout/retries. Mỗi trigger sinh lần thực thi; SAE cấp instance xử lý và giải phóng compute khi hoàn thành.
+**SAE Jobs** target **batch/offline work less sensitive to latency**. Per docs dated **2026-08-25**, create a **Job Template** defining image/JAR/script, CPU/RAM, trigger, concurrency, timeout, and retries. Each trigger fires a run; SAE provisions instances and releases compute once finished.
 
 ~~~mermaid
 flowchart TD
@@ -484,61 +484,61 @@ flowchart TD
     RUN --> JAVA["Java batch main()"]
     JAVA --> STATUS{"Exit status / timeout"}
     STATUS -->|"Success"| FIN["Mark Success / release compute"]
-    STATUS -->|"Failed"| RETRY["Retry theo template"]
-    RETRY -->|"Còn lần thử"| RUN
-    RETRY -->|"Hết lượt"| FAIL["Failed record + alert"]
+    STATUS -->|"Failed"| RETRY["Retry per template"]
+    RETRY -->|"Attempts left"| RUN
+    RETRY -->|"Exhausted"| FAIL["Failed record + alert"]
 ~~~
 
-**Không mặc định exactly-once**. Sự kiện, retries hoặc nhiều người gọi trigger có thể khiến cùng một logical job được xử lý hơn một lần nếu business code không phòng tránh.
+**Do not assume exactly-once.** Duplicate events, retries, or overlapping trigger calls can execute the same logical job multiple times unless business code guards against it.
 
-### 10.2. Phân biệt với Spring `@Scheduled`
+### 10.2. Contrast with Spring `@Scheduled`
 
-Nếu Spring Boot API có 4 instances và mỗi instance chạy:
+If a Spring Boot API runs 4 replicas and each executes:
 
 ~~~java
 @Scheduled(cron = "0 0 2 * * *")
 public void makeDailyReport() { /* ... */ }
 ~~~
 
-bốn tiến trình có thể chạy **bốn lần** cùng nhiệm vụ lúc 02:00, trừ khi có distributed lock/scheduler điều phối. Đó là ví dụ nguy hiểm cho tạo invoice, chấm điểm hoặc gửi email.
+four processes can run the same job **four times** at 02:00 unless coordinated by distributed locks/schedulers. That is dangerous for invoicing, grading, or emailing.
 
-Một SAE **Periodic Job** định nghĩa lịch riêng với Application. Với cùng logic báo cáo, việc khởi động batch theo template rõ ràng hơn so với một scheduler cài trong mọi API replica.
+An SAE **Periodic Job** defines schedules independently of the web Application. Separating batch execution into a Job Template is far cleaner than running schedulers inside every API replica.
 
-### 10.3. Ba dạng deployment Job
+### 10.3. Three Job Deployment Modes
 
-Theo tài liệu Job Template:
+Per Job Template documentation:
 
-- **Image Deployment:** lấy container image từ ACR, account khác hoặc custom image nếu được phép.
-- **Code Package Deployment:** chọn stack/language, runtime và package tương ứng.
-- **Shell Script:** chạy command/script theo cấu hình, phù hợp tác vụ quản trị có kiểm soát.
+- **Image Deployment:** pulls container images from ACR, cross-account registries, or custom images where allowed.
+- **Code Package Deployment:** selects stack/language, runtime, and code package.
+- **Shell Script:** runs configured commands/scripts for controlled admin tasks.
 
-Với Java Spring Boot batch, ưu tiên image hoặc JAR có **entrypoint chạy hữu hạn**. Nếu dùng lại image của HTTP service nhưng không override startup, Tomcat tiếp tục chạy và Job không kết thúc.
+For Java Spring Boot batch jobs, use an image or JAR with a **finite-running entrypoint**. Reusing an HTTP service image without overriding startup leaves Tomcat running so the Job never terminates.
 
-### 10.4. Default, BestEffort và BestEffort First
+### 10.4. Default, BestEffort, and BestEffort First
 
-| Instance Type | Tính chất | Phù hợp |
+| Instance Type | Behavior | Suitable for |
 | --- | --- | --- |
-| **Default** | Compute ổn định, không bị preempt theo đặc tính sản phẩm | Job có deadline chặt, không muốn gián đoạn |
-| **BestEffort** | Có thể bị preempt/evict, hiệu năng biến động | Batch chịu retry, đã có checkpoint/idempotency |
-| **BestEffort First** | Ưu tiên BestEffort, fallback Default khi bị preempt theo mô tả | Muốn cân bằng khả năng gián đoạn với tính sẵn sàng |
+| **Default** | Stable compute, not preempted per product spec | Tight-deadline jobs that must not be interrupted |
+| **BestEffort** | Can be preempted/evicted; variable performance | Retry-tolerant batches with checkpoints/idempotency |
+| **BestEffort First** | Prefers BestEffort, falls back to Default on preemption per docs | Balancing interruption risk and availability |
 
-Không chọn BestEffort chỉ vì thấy giá thấp nếu job đang viết dữ liệu nhiều bước không có khả năng resume.
+Never choose BestEffort purely for lower price if a multi-step data job cannot safely resume.
 
-## 11. Viết Java Job chạy một lần và thoát đúng
+## 11. Writing a Java Job That Runs Once and Exits Cleanly
 
-### 11.1. Không mở web server cho batch
+### 11.1. Do Not Start a Web Server for Batch Jobs
 
-Một Job Java phù hợp:
+A well-behaved Java Job should:
 
-1. Parse input và logical run key.
-2. Validate quyền và ràng buộc ngày/tenant.
-3. Claim idempotency lock trong RDS nếu có side effects.
-4. Xử lý một lần, ghi output có thể kiểm tra (OSS/RDS).
-5. Log kết quả, release lock/lease.
-6. Trả **exit code 0** khi thành công, **nonzero** khi lỗi.
-7. Dừng process; không giữ Tomcat hoặc thread chạy vô hạn.
+1. Parse inputs and a logical run key.
+2. Validate permissions and date/tenant bounds.
+3. Claim an idempotency lock in RDS when producing side effects.
+4. Process once and write verifiable outputs (OSS/RDS).
+5. Log outcomes and release locks/leases.
+6. Return **exit code 0** on success, **nonzero** on failure.
+7. Exit the JVM cleanly without leaving Tomcat or non-daemon threads running forever.
 
-Ví dụ Spring Boot 3.x / Java 17+ **dry-run**:
+Spring Boot 3.x / Java 17+ **dry-run** example:
 
 ~~~java
 package com.example.learning.job;
@@ -588,7 +588,7 @@ class DailyReportRunner implements ApplicationRunner {
         String runKey = "daily-report:" + reportDate;
         log.info("Job started: runKey={}", runKey);
 
-        // DRY-RUN: chưa thực sự ghi RDS hoặc OSS.
+        // DRY-RUN: does not actually write to RDS or OSS.
         // Production: acquire unique runKey, calculate,
         // write temporary object, verify, commit/publish.
 
@@ -597,9 +597,9 @@ class DailyReportRunner implements ApplicationRunner {
 }
 ~~~
 
-Đoạn trên là **phần ứng dụng minh họa**, cần một build project Spring Boot 3 đúng dependencies. Khi ApplicationRunner ném lỗi, Spring Boot run thất bại; kiểm tra mã thoát thật trong SAE Job Records. **Không bọc catch Exception rồi gọi `System.exit(0)`**, vì nó biến failure thành Success giả.
+This snippet is an **illustrative application fragment** requiring a properly configured Spring Boot 3 project. When `ApplicationRunner` throws, Spring Boot exits nonzero; verify actual exit codes in SAE Job Records. **Never wrap exceptions in a catch block and call `System.exit(0)`**, turning real failures into fake Successes.
 
-### 11.2. Container image Job
+### 11.2. Job Container Image
 
 ~~~dockerfile
 FROM eclipse-temurin:17-jre
@@ -609,9 +609,9 @@ USER 10001
 ENTRYPOINT ["java","-XX:MaxRAMPercentage=65.0","-jar","/app/app.jar"]
 ~~~
 
-Với UID numeric không tồn tại trong `/etc/passwd`, bảo đảm image/runtime hỗ trợ và file permissions phù hợp. Trong thực tế có thể tạo user non-root rõ ràng và dùng base image được pin digest.
+When using a numeric UID absent from `/etc/passwd`, confirm runtime support and file permissions. In production, define an explicit non-root user and pin base image digests.
 
-### 11.3. Tham số logical run
+### 11.3. Logical Run Parameters
 
 ~~~text
 REPORT_DATE=2026-11-29
@@ -620,106 +620,106 @@ REPORT_PREFIX=daily/
 SPRING_PROFILES_ACTIVE=job
 ~~~
 
-**Không hard-code REPORT_DATE cho Periodic Job production**. Khi retry qua nửa đêm, việc tự gọi `LocalDate.now()` có thể làm job đổi sang ngày mới và xử lý sai dữ liệu. Tốt hơn là truyền **logical schedule date** hoặc một `runKey` ổn định được ghi trong RDS.
+**Never hardcode `REPORT_DATE` in a production Periodic Job.** On retries crossing midnight, calling `LocalDate.now()` switches dates and processes the wrong day's data. Pass a **logical schedule date** or persist a stable `runKey` in RDS.
 
-Nếu job có thể chạy nhiều ngày/timezone, xác nhận cron timezone của EventBridge/SAE và `-Duser.timezone` của JVM, không đoán theo máy developer.
+If jobs span days or timezones, verify EventBridge/SAE cron timezones alongside JVM `-Duser.timezone` rather than relying on a developer's local clock.
 
-## 12. Thiết lập Job Template trên SAE Console
+## 12. Setting Up a Job Template in SAE Console
 
 ### 12.1. Prerequisites
 
-SAE Jobs cần **SAE + EventBridge** được activate và cấp quyền phù hợp. Tài liệu Job Template 2026 đề cập service-linked role **AliyunServiceRoleForEventBridgeSendToSAE** cho EventBridge gửi trigger đến SAE khi được yêu cầu.
+SAE Jobs require **SAE + EventBridge** activated with appropriate permissions. 2026 Job Template docs note service-linked role **`AliyunServiceRoleForEventBridgeSendToSAE`** enabling EventBridge triggers to invoke SAE where required.
 
-Với RAM user, phải kiểm tra quyền SAE, EventBridge và role authorization đúng scope. Không cấp AdministratorAccess chỉ để qua bước setup.
+For RAM users, scope SAE, EventBridge, and role permissions tightly. Never grant AdministratorAccess just to clear setup errors.
 
 ### 12.2. Periodic Job
 
-1. Mở **SAE Console → Job Templates**.
-2. Chọn region và namespace test.
-3. Chọn **Create Job Template**; đặt tên `learning-daily-report`.
-4. Chọn **Image** hoặc **Code Package Deployment** của Java Job.
-5. Chọn instance type, CPU/memory và số concurrent instances.
-6. Ở Task Settings chọn **Periodic Task**.
-7. Nhập cron đúng cú pháp console. Tutorial chính thức dùng `*/1 * * * ?` cho **mỗi phút**, nhưng production nên chọn lịch hợp nghiệp vụ và xác minh timezone.
-8. Chọn concurrency policy, timeout, retries và sharding nếu dùng.
-9. Cấu hình environment và SLS logs.
-10. Create, theo dõi **Job Records**, log/stdout và kết quả business.
+1. Open **SAE Console → Job Templates**.
+2. Select region and test namespace.
+3. Click **Create Job Template**; name it `learning-daily-report`.
+4. Choose **Image** or **Code Package Deployment** for the Java Job.
+5. Select instance type, CPU/memory, and concurrent instance count.
+6. Under Task Settings, pick **Periodic Task**.
+7. Enter valid console cron syntax. Official tutorials often use `*/1 * * * ?` for **every minute**, whereas production should use realistic business schedules with verified timezones.
+8. Configure concurrency policy, timeout, retries, and sharding if needed.
+9. Set environment variables and SLS logging.
+10. Create and inspect **Job Records**, stdout/logs, and business results.
 
-Không chạy báo cáo lớn mỗi phút trên RDS production chỉ để kiểm thử cron. Các con số bài lab nên dùng dataset giả và ngân sách hạn chế.
+Do not run heavy reports every minute against production RDS just to verify cron firing. Lab tests should use dummy datasets and tight budgets.
 
-### 12.3. One-time Job qua HTTPS
+### 12.3. One-Time Job via HTTPS
 
-1. Tạo Job Template khác với **One-time Task**.
-2. Chọn **HTTP/HTTPS** và request method, ưu tiên HTTPS POST khi tạo công việc.
-3. Chọn security settings; tài liệu mô tả các lựa chọn như **No configuration, Secure domain, IP range**.
-4. Nếu endpoint public, **không coi No configuration an toàn**: bất kỳ caller đến URL có thể tạo job và phát sinh chi phí hoặc side effects.
-5. Hạn chế bằng private endpoint/nguồn tin cậy hoặc đặt một API gateway/backend đã xác thực ở phía trước; gắn rate limiting/quota và audit.
-6. Sau khi tạo, lấy trigger URL và chỉ dùng trong môi trường được phép.
-7. Kiểm tra Job Records và không public URL đầy đủ trong log/tài liệu.
+1. Create a second Job Template set to **One-time Task**.
+2. Choose **HTTP/HTTPS** and request method, preferring HTTPS POST for triggering work.
+3. Pick security settings; docs list options such as **No configuration, Secure domain, IP range**.
+4. For public endpoints, **never treat No configuration as safe**: anyone reaching the URL can spawn jobs, incur costs, or trigger side effects.
+5. Restrict via private endpoints/trusted sources or place an authenticated API gateway/backend in front, with rate limits, quotas, and auditing.
+6. Retrieve the trigger URL after creation and restrict it to authorized environments.
+7. Check Job Records and never publish full trigger URLs in logs or documentation.
 
-### 12.4. Ví dụ gọi trigger
+### 12.4. Trigger Invocation Example
 
-Theo tài liệu `ExecJob`, một one-time HTTP trigger có thể nhận JSON chứa Envs:
+Per `ExecJob` docs, a one-time HTTP trigger can receive JSON containing `Envs`:
 
 ~~~bash
-# URL là placeholder: chỉ chạy với endpoint được cấp riêng cho bài lab.
+# URL is a placeholder: run only against an authorized lab endpoint.
 curl -X POST "<SAE_JOB_TRIGGER_URL>" \
   -H "Content-Type: application/json" \
   --data '{"Envs":[{"name":"REPORT_DATE","value":"2026-11-29"}]}'
 ~~~
 
-Payload trên minh họa SAE **Job trigger**, không phải REST endpoint của ứng dụng Java. Phải dùng request schema/permission đúng của version hiện hành, không tùy ý chèn environment secrets từ browser.
+This payload illustrates an SAE **Job trigger**, not a Java app REST endpoint. Use the exact schema and permissions for your active version, and never let browsers inject arbitrary environment secrets.
 
-## 13. Concurrency, timeout, retry và idempotency
+## 13. Concurrency, Timeouts, Retries, and Idempotency
 
-### 13.1. Các tham số SAE Job
+### 13.1. SAE Job Parameters
 
-Theo hướng dẫn **Manage Job Templates** cập nhật 25/08/2026:
+Per **Manage Job Templates** updated 2026-08-25:
 
-| Tham số | Nghĩa | Chú ý |
+| Parameter | Meaning | Note |
 | --- | --- | --- |
-| Concurrency **Allow** | Cho phép những lần chạy chồng lấn | Các lần phải độc lập hoặc có idempotency |
-| Concurrency **Forbid** | Không tạo job mới khi job trước chưa hoàn thành | Có thể bỏ kỳ chạy; cần alert và backfill |
-| Concurrency **Replace** | Lần mới thay lần đang chạy | Chỉ an toàn nếu job cũ có thể hủy/rollback |
-| **Timeout period** | Thời gian tối đa của mỗi job | Theo tài liệu 0–604800 giây; mặc định 3600 |
-| **Number of retries** | Số lần thử lại khi thất bại | Theo tài liệu 0–10; mặc định 3 |
-| **Concurrent instances** | Số instances thực thi song song | Tăng tải RDS/OSS theo số workers |
-| **Task sharding** | Chia dữ liệu thành shards | Mỗi shard cần key/offset ổn định |
+| Concurrency **Allow** | Permits overlapping runs | Runs must be independent or idempotent |
+| Concurrency **Forbid** | Skips starting new run while previous run is active | Periods can be skipped; needs alerts and backfills |
+| Concurrency **Replace** | Replaces running job with new run | Safe only if prior run can cancel/roll back cleanly |
+| **Timeout period** | Max duration per job | Docs cite 0–604,800 seconds; default 3,600 |
+| **Number of retries** | Retries on failure | Docs cite 0–10; default 3 |
+| **Concurrent instances** | Parallel worker instances | Multiplies load on RDS/OSS |
+| **Task sharding** | Splits work across shards | Each shard needs stable keys/offsets |
 
-Những giới hạn là từ workflow được tài liệu mô tả, không phải bảo đảm mọi account/edition và future release giữ nguyên.
+These bounds reflect documented workflows and are not guarantees across all accounts, editions, or future releases.
 
-### 13.2. Vì sao retry gây ghi trùng?
+### 13.2. Why Retries Cause Duplicate Writes
 
 ~~~text
-14:00:00  Job A ghi report.csv lên OSS thành công.
-14:00:04  Kết nối RDS lỗi trước khi ghi status COMPLETED.
-14:00:10  SAE ghi Job A Failed và retry theo policy.
-14:00:20  Retry ghi report.csv lần thứ hai, gửi email lần thứ hai.
+14:00:00  Job A writes report.csv to OSS successfully.
+14:00:04  RDS connection drops before writing status COMPLETED.
+14:00:10  SAE marks Job A Failed and retries per policy.
+14:00:20  Retry writes report.csv a second time and sends a second email.
 ~~~
 
-Retry nâng khả năng thành công, nhưng **không đem lại exactly-once side effects**. Hệ thống cần logical `runKey`, unique constraint và cơ chế publish/commit có thể lặp lại an toàn.
+Retries improve completion odds, **never guaranteeing exactly-once side effects**. Design logical `runKey`s, unique constraints, and safely repeatable publish/commit steps.
 
-### 13.3. Mô hình xử lý idempotent
+### 13.3. Idempotent Processing Model
 
 ~~~mermaid
 flowchart TD
-    START["Job được tạo hoặc retry"] --> KEY["runKey = reportDate + tenant"]
-    KEY --> LOCK{"Atomic claim<br/>unique key trong RDS"}
+    START["Job created or retried"] --> KEY["runKey = reportDate + tenant"]
+    KEY --> LOCK{"Atomic claim<br/>unique key in RDS"}
     LOCK -->|"COMPLETED"| EXIT["Skip, exit 0"]
-    LOCK -->|"RUNNING và lease còn"| WAIT["Skip/retry theo policy"]
-    LOCK -->|"Được phép claim"| CALC["Tính dữ liệu"]
-    CALC --> TEMP["Ghi OSS object tạm"]
-    TEMP --> VERIFY["Kiểm checksum/size"]
-    VERIFY --> COMMIT["Ghi trạng thái/công bố output"]
+    LOCK -->|"RUNNING with valid lease"| WAIT["Skip/retry per policy"]
+    LOCK -->|"Claim granted"| CALC["Compute data"]
+    CALC --> TEMP["Write temp OSS object"]
+    TEMP --> VERIFY["Verify checksum/size"]
+    VERIFY --> COMMIT["Record state/publish output"]
     COMMIT --> DONE["Job success"]
 ~~~
 
-Đây là mô hình khái niệm. **RDS transaction không tự bao trùm thao tác OSS PutObject**; cần quy trình outbox/reconciliation hoặc publish atomically theo năng lực sản phẩm để xử lý sự cố giữa DB commit và object publish.
+This is a conceptual model. **An RDS transaction does not automatically wrap OSS PutObject**; use outboxes/reconciliation or atomic publication patterns per product capabilities to handle failures between DB commits and object publishing.
 
-### 13.4. Bảng RDS tối thiểu
+### 13.4. Minimal RDS Ledger Table
 
 ~~~sql
--- Schema minh họa; tạo trên RDS test sau khi review.
+-- Illustrative schema; create on test RDS after review.
 CREATE TABLE report_job_run (
     run_key VARCHAR(150) NOT NULL PRIMARY KEY,
     status VARCHAR(20) NOT NULL,
@@ -730,21 +730,21 @@ CREATE TABLE report_job_run (
 );
 ~~~
 
-Một unique key cho logical run giúp chống hai workers cùng claim. Nhưng production còn cần **lease hết hạn, optimistic locking, timeout, transaction isolation, stale RUNNING cleanup và thứ tự commit/publish**. Chỉ thực hiện `SELECT` rồi `INSERT` mà không atomic claim là có race condition.
+A unique key per logical run stops two workers claiming the same job. Production also requires **lease expiry, optimistic locking, timeouts, transaction isolation, stale RUNNING cleanup, and commit/publish ordering**. Running `SELECT` then `INSERT` without atomic locking has race conditions.
 
-### 13.5. Chọn loại Job theo đặc tính công việc
+### 13.5. Matching Job Settings to Workload Traits
 
-- Gửi thông báo có hiệu ứng ngoài hệ thống: cần outbox và dedup.
-- Tạo báo cáo có thể tính lại: dùng runKey, object key tạm và hash.
-- Import dữ liệu hàng nghìn dòng: checkpoint theo batch, tránh restart từ đầu.
-- Task dễ bị preempt: BestEffort có thể phù hợp nếu bảo đảm retry.
-- Task deadline khắt khe: Default và resource headroom có thể phù hợp hơn.
+- Notifications with external effects: require outboxes and deduplication.
+- Recomputable reports: use `runKey`, staging object keys, and hashes.
+- Bulk multi-thousand-row imports: checkpoint by batch rather than restarting from scratch.
+- Preemption-tolerant tasks: BestEffort works when idempotent retries are solid.
+- Strict-deadline tasks: Default instances with resource headroom fit better.
 
-**Không chọn Replace** cho job đang có transaction dở dang trừ khi đã kiểm chứng shutdown/compensation.
+**Never choose Replace** for jobs holding incomplete transactions unless shutdown and compensation are proven safe.
 
-## 14. Tách HTTP API và batch Job thành kiến trúc event-driven
+## 14. Decoupling HTTP APIs and Batch Jobs into an Event-Driven Architecture
 
-### 14.1. Từ yêu cầu người dùng đến kết quả bất đồng bộ
+### 14.1. From User Request to Async Outcome
 
 ~~~mermaid
 sequenceDiagram
@@ -756,7 +756,7 @@ sequenceDiagram
     participant O as OSS
     U->>A: POST /api/reports
     A->>A: Authn/Authz + quota
-    A->>R: Insert request PENDING + runKey
+    A->>R: Insert PENDING request + runKey
     A->>E: Trigger Job / dispatch outbox
     A-->>U: 202 Accepted + reportId
     E->>J: New execution
@@ -767,39 +767,39 @@ sequenceDiagram
     A-->>U: Status + permitted download URL
 ~~~
 
-Bài toán cần phân biệt **Job được kích hoạt** với **báo cáo nghiệp vụ đã sẵn sàng**. Không trả HTTP 200 kèm file chưa có. Nếu commit PENDING thành công nhưng gọi EventBridge thất bại, cần **outbox/retry dispatcher** để tránh request bị bỏ quên.
+Separate **Job triggered** from **business report ready**. Never return HTTP 200 with a missing file. If committing PENDING succeeds while calling EventBridge fails, use an **outbox/retry dispatcher** so requests aren't stranded.
 
-### 14.2. Bảo vệ trigger và dữ liệu
+### 14.2. Protecting Triggers and Data
 
-- Backend API phải xác thực và phân quyền user/tenant/course.
-- Giới hạn report per user/day và tài nguyên tối đa.
-- Server tự cấp reportId và object key; client không được tự chọn arbitrary bucket.
-- Chỉ backend được gọi SAE trigger/ExecJob qua đường an toàn.
-- Không gửi public Job trigger URL, AccessKey hoặc Security Token cho browser.
-- Output OSS private; chỉ cấp signed GET URL sau khi backend kiểm tra quyền.
-- Có TTL/lifecycle cho output tạm và expired reports.
-- Đối với batch event rate cao, cân nhắc MNS/RocketMQ để gom/điều tiết event thay vì tạo job cho từng request đơn lẻ.
+- Backend API must authenticate and authorize user/tenant/course access.
+- Enforce per-user/day report quotas and resource limits.
+- Server generates `reportId` and object keys; clients never pick arbitrary buckets.
+- Only backend services call SAE triggers/`ExecJob` over secured paths.
+- Never leak public Job trigger URLs, AccessKeys, or Security Tokens to browsers.
+- Keep OSS output private; generate signed GET URLs only after backend authorization.
+- Set TTL/lifecycle policies for staging outputs and expired reports.
+- At high event rates, use MNS/RocketMQ to batch/throttle rather than spawning one Job per request.
 
-## 15. Logs, metrics, tracing và Job records
+## 15. Logs, Metrics, Tracing, and Job Records
 
-### 15.1. Application logging
+### 15.1. Application Logging
 
-SAE cung cấp real-time log và khả năng thu thập về **Simple Log Service (SLS)** hoặc Kafka theo cấu hình. **ARMS** phục vụ application monitoring/tracing, với mức basic/advanced phụ thuộc edition.
+SAE provides real-time logs and collection to **Simple Log Service (SLS)** or Kafka as configured. **ARMS** provides application monitoring/tracing, with basic/advanced tiers per edition.
 
-Cho Spring Boot API, giám sát:
+For Spring Boot APIs, monitor:
 
-- Request rate/QPS và HTTP 5xx.
-- Latency p50/p95/p99, slow APIs và tracing.
-- JVM heap/RSS, GC pause, thread pool saturation.
-- Healthy instance count và autoscaling events.
-- RDS connections, query latency, OSS failures.
-- Deployment version và change records.
+- Request rate/QPS and HTTP 5xx.
+- Latency p50/p95/p99, slow endpoints, and distributed traces.
+- JVM heap/RSS, GC pauses, thread pool saturation.
+- Healthy instance counts and autoscaling events.
+- RDS connections, query latencies, OSS failures.
+- Deployment versions and change records.
 
-### 15.2. Job logging
+### 15.2. Job Logging
 
-Tài liệu SAE Jobs **Log management** cập nhật 01/04/2026 nêu **real-time logs giới hạn 500 entries gần nhất**. Muốn tìm keyword, aggregate và giữ lịch sử lâu dài, cần bật **SLS persistent log collection**.
+SAE Jobs **Log management** docs updated 2026-04-01 state **real-time logs retain only the most recent 500 entries**. For keyword search, aggregation, and long-term history, enable **SLS persistent log collection**.
 
-Ví dụ log có cấu trúc (giá trị giả):
+Illustrative structured log (dummy values):
 
 ~~~json
 {
@@ -814,157 +814,157 @@ Ví dụ log có cấu trúc (giá trị giả):
 }
 ~~~
 
-Không log database password, raw JWT, RAM AccessKey, STS SecurityToken, signed URL hoặc dữ liệu cá nhân. Với job lỗi, log `runKey`, `jobExecutionId` và error category đủ để truy vết.
+Never log database passwords, raw JWTs, RAM AccessKeys, STS SecurityTokens, signed URLs, or personal data. On job failures, logging `runKey`, `jobExecutionId`, and error category is enough to investigate.
 
-### 15.3. Alert theo mục tiêu nghiệp vụ
+### 15.3. Business-Oriented Alerts
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Last successful run age | Phát hiện schedule bỏ lỡ, dù không có job báo Failed |
-| Failed runs / retry count | Lỗi hệ thống lặp lại |
-| Skipped runs vì Forbid | Công việc không được bắt đầu |
-| Duration p95/p99 | Chọn timeout và biết batch chậm |
-| Completed-but-empty output | Bắt lỗi business khi exit 0 nhưng không có report |
-| Duplicate runKey attempts | Phát hiện retries/overlap |
-| RDS lock waits / connections | Phát hiện tài nguyên downstream bị tranh |
-| OSS output checksum/size | Chứng minh output đã được ghi đầy đủ |
-| Cost per successful job | Tối ưu chi phí theo kết quả hữu ích |
+| Last successful run age | Catches missed schedules even with zero Failed jobs |
+| Failed runs / retry count | Recurring system errors |
+| Skipped runs due to Forbid | Work failed to start |
+| Duration p95/p99 | Tunes timeouts and spots slow batches |
+| Completed-but-empty output | Catches bugs exiting 0 without producing reports |
+| Duplicate runKey attempts | Spots retries/overlaps |
+| RDS lock waits / connections | Spots downstream contention |
+| OSS output checksum/size | Proves complete output write |
+| Cost per successful job | Optimizes cost relative to useful outcomes |
 
-**Kết luận quan sát:** SAE Job Records cho biết trạng thái runtime, **không tự chứng minh nghiệp vụ báo cáo đúng**. Phải so sánh recordsProcessed, data checksum và trạng thái RDS/OSS.
+**Observability takeaway:** SAE Job Records show runtime exit status, **not business correctness of the report**. Cross-check `recordsProcessed`, data checksums, and RDS/OSS state.
 
-## 16. Tính chi phí SAE Applications và Jobs
+## 16. Costing SAE Applications and Jobs
 
-### 16.1. Mô hình Cost Units
+### 16.1. Cost Units Model
 
-Theo trang **SAE Billing** cập nhật **27/05/2026**, SAE đo:
+Per **SAE Billing** updated **2026-05-27**, SAE meters:
 
-- `vCPU-seconds` = số cores của instances × thời gian chạy.
-- `GB-seconds` = memory spec × thời gian chạy.
-- `GiB-seconds` của temporary disk vượt mức miễn phí theo gói/phiên bản.
-- Quy đổi raw usage thành **CU (Cost Units)** theo hệ số của edition, instance/server type, và phương thức billing.
-- Phí pay-as-you-go = CU × đơn giá CU theo region; resource plan có thể được trừ theo cơ chế riêng.
+- `vCPU-seconds` = instance core count × runtime duration.
+- `GB-seconds` = configured memory × runtime duration.
+- `GiB-seconds` of temporary disk beyond free tier per plan/version.
+- Conversion of raw usage to **CU (Cost Units)** via edition, instance/server type, and billing-mode coefficients.
+- Pay-as-you-go fee = CU × regional CU unit price; resource plans deduct per plan rules.
 
-Tài liệu có đề cập **20 GiB temporary disk miễn phí mặc định mỗi application instance**, phần vượt có thể tính phí. **Temporary storage không phải persistent storage**; mọi file quan trọng cần lưu OSS/NAS/RDS.
+Docs mention **20 GiB free default temporary disk per application instance**, with overages billed. **Temporary storage is not persistent storage**; store critical files in OSS/NAS/RDS.
 
-### 16.2. Bài toán Application 30 phút
+### 16.2. 30-Minute Application Calculation
 
-Giả định **Standard Edition, default server**, 2 instances mỗi instance 2 vCPU và 4 GB memory chạy 30 phút. Lấy **hệ số ví dụ trong bảng billing hiện hành**: vCPU 1 CU/(vCPU-s), memory 0,25 CU/(GB-s).
+Assume **Standard Edition, default server**, 2 instances each with 2 vCPU and 4 GB memory running for 30 minutes. Using **illustrative coefficients from current billing tables**: vCPU 1 CU/(vCPU-s), memory 0.25 CU/(GB-s).
 
 ~~~text
-Duration = 30 × 60 = 1.800 seconds
+Duration = 30 × 60 = 1,800 seconds
 
-vCPU usage = 2 instances × 2 vCPU × 1.800 = 7.200 vCPU-s
-Memory usage = 2 instances × 4 GB × 1.800 = 14.400 GB-s
+vCPU usage = 2 instances × 2 vCPU × 1,800 = 7,200 vCPU-s
+Memory usage = 2 instances × 4 GB × 1,800 = 14,400 GB-s
 
-vCPU CU = 7.200 × 1 = 7.200 CU
-Memory CU = 14.400 × 0,25 = 3.600 CU
+vCPU CU = 7,200 × 1 = 7,200 CU
+Memory CU = 14,400 × 0.25 = 3,600 CU
 
-Illustrative total SAE resource usage = 10.800 CU
+Illustrative total SAE resource usage = 10,800 CU
 ~~~
 
-Chưa tính LB, SLS, RDS, OSS, NAT, ARMS/MSE, discount hoặc disk vượt mức. **Không tự đưa giá USD** khi chưa có region, edition, commercial offer và resource plan.
+Excludes LB, SLS, RDS, OSS, NAT, ARMS/MSE, discounts, or disk overages. **Never quote USD prices** without checking region, edition, commercial offers, and resource plans.
 
-### 16.3. Bài toán Job ngắn
+### 16.3. Short Job Calculation
 
-Giả sử 1 Job dùng 1 vCPU, 2 GB, thời gian 5 phút/lần và chạy 24 lần/ngày:
+Suppose 1 Job uses 1 vCPU, 2 GB, runs 5 minutes per execution, 24 times/day:
 
 ~~~text
-Daily runtime = 24 × 5 × 60 = 7.200 seconds
+Daily runtime = 24 × 5 × 60 = 7,200 seconds
 
-CPU raw usage = 1 vCPU × 7.200 = 7.200 vCPU-seconds
-Memory raw usage = 2 GB × 7.200 = 14.400 GB-seconds
+CPU raw usage = 1 vCPU × 7,200 = 7,200 vCPU-seconds
+Memory raw usage = 2 GB × 7,200 = 14,400 GB-seconds
 
 Job CU = raw usage × job-specific conversion coefficients.
 ~~~
 
-Không tự áp hệ số Standard **Application** cho **Jobs** nếu billing plan có hệ số riêng. Cần kiểm tra bảng SaaS version/Job task và loại instance thực tế.
+Do not blindly apply Standard **Application** coefficients to **Jobs** if your billing plan uses separate coefficients. Verify the SaaS version/Job task billing table and instance type.
 
-### 16.4. Idle Mode và BestEffort
+### 16.4. Idle Mode and BestEffort
 
-**Idle Mode** cho application theo tài liệu **17/07/2026** là **invite-only preview**, có điều kiện kích hoạt và chỉ hỗ trợ Standard/Professional theo mô tả lúc đó. Nó **giảm hệ số CU ở thời gian idle đạt điều kiện**, không đồng nghĩa miễn phí hay tự tắt toàn bộ instances.
+Application **Idle Mode**, per **2026-07-17** docs, was an **invite-only preview** with activation conditions supporting Standard/Professional at that time. It **lowers CU multipliers during qualifying idle intervals**, rather than making everything free or shutting down all instances automatically.
 
-**BestEffort** Jobs có thể giảm chi phí nhưng có preemption/biến động; chi phí rẻ không bù được kết quả sai do retry/duplicate nếu code không idempotent.
+**BestEffort** Jobs lower compute rates with preemption/variance risk; cheaper rates never compensate for corrupt duplicate outputs when code lacks idempotency.
 
-### 16.5. Các khoản cần dự toán thêm
+### 16.5. Additional Costs to Budget
 
-| Hạng mục | Nguồn phát sinh |
+| Item | Origin |
 | --- | --- |
-| Load balancer/gateway | CLB/NLB/ALB, listener, TLS, data processing |
+| Load balancer/gateway | CLB/NLB/ALB, listeners, TLS, data processing |
 | VPC egress | NAT, EIP, network data transfer |
-| RDS/Tair | DB/cache compute, storage, backup |
-| OSS | Object storage, requests, cross-region/Internet traffic |
-| MSE | Registry/governance theo edition |
+| RDS/Tair | DB/cache compute, storage, backups |
+| OSS | Object storage, requests, cross-region/Internet egress |
+| MSE | Registry/governance per edition |
 | SLS/ARMS | Logs/traces, indexes, retention |
 | ACR | Image storage, registry features |
-| Batch retries | Mỗi lần chạy lại tiêu thụ compute và API calls |
-| Long-lived service | Instances tồn tại khi traffic thấp |
-| DR/test | Môi trường staging, rollback, restore drills |
+| Batch retries | Each retry consumes compute and API calls |
+| Long-lived service | Instances running during low-traffic windows |
+| DR/test | Staging environments, rollbacks, restore drills |
 
-Đặt budget alerts, job duration limits, cleanup lịch/test templates và theo dõi **cost per useful report/request**, không chỉ tổng số CU.
+Set budget alerts, job duration limits, and cleanup for stale schedules/test templates, tracking **cost per useful report/request** instead of raw CUs alone.
 
-## 17. Release, high availability và rollback
+## 17. Releases, High Availability, and Rollbacks
 
-### 17.1. Web Application: zero/minimal downtime không tự xuất hiện
+### 17.1. Web Applications: Zero/Minimal Downtime Is Not Automatic
 
-Đối với API Spring Boot luôn có traffic:
+For always-on Spring Boot APIs:
 
-1. Duy trì số **healthy instances tối thiểu** phù hợp SLO; 2 instances là điểm xuất phát cho lab HA, không phải đảm bảo không gián đoạn mọi sự cố.
-2. Chọn vSwitches/zone tương thích và cân đối workload qua nhiều vùng khả dụng nếu sản phẩm hỗ trợ.
-3. Đặt startup/readiness/liveness đúng mốc JVM/DB dependency.
-4. Tạo release immutable version; dùng **phased/canary release** và rollback theo feature/edition.
-5. Theo dõi HTTP 5xx, p95/p99, DB connections, CPU/RSS/GC sau deployment.
-6. Kiểm tra connection draining/graceful shutdown trước khi scale-in hoặc stop.
-7. Cần một cửa sổ bảo trì/approval khi phải disable autoscaling policy để đổi application theo cảnh báo của SAE.
+1. Maintain **minimum healthy instances** matching SLOs; 2 instances is a lab HA starting point, not an absolute outage guarantee.
+2. Spread across compatible vSwitches/zones as supported while checking LB and data layers.
+3. Align startup/readiness/liveness probes with JVM and DB initialization.
+4. Create immutable release versions; use **phased/canary releases** and rollbacks per feature/edition support.
+5. Watch HTTP 5xx, p95/p99, DB connections, and CPU/RSS/GC post-deploy.
+6. Verify connection draining/graceful shutdown before scale-in or stops.
+7. Schedule maintenance/approval windows if autoscaling policies must be disabled before editing an app per SAE guidance.
 
-### 17.2. Job Template: rollout không rollback side effects
+### 17.2. Job Templates: Rollouts Do Not Roll Back Side Effects
 
-Khi sửa một Job Template, lần chạy mới có thể dùng image/script/config khác. Nhưng:
+Editing a Job Template changes images/scripts/configs for future runs. However:
 
-- Report đã ghi lên OSS **không tự quay lại version trước**.
-- DB migrations hay aggregation đã commit không tự được hoàn tác.
-- Retry của job phiên bản cũ có thể chạy sau khi đã deploy job phiên bản mới nếu workflow cho phép.
-- Idempotency key cần có cả **version/schema** hoặc strategy tương thích khi thay thuật toán.
+- Reports already written to OSS **do not revert automatically**.
+- Committed DB migrations or aggregations do not auto-undo.
+- Retries of an older job run may still execute alongside a newly updated template if permitted.
+- Idempotency keys should include **version/schema** or compatibility strategies when algorithms change.
 
-Khi thay job xử lý dữ liệu quan trọng, có thể dùng **template mới**, chạy song song trên dữ liệu test, so sánh output, ngừng trigger cũ và chuyển lịch sau khi phê duyệt. Có kế hoạch backfill khi các lần chạy đã bị bỏ.
+When changing critical data jobs, create a **new template**, test in parallel on staging data, compare outputs, disable the old trigger, and switch schedules after approval. Maintain backfill plans for missed periods.
 
-### 17.3. Database schema và object format
+### 17.3. Database Schemas and Object Formats
 
-Rollback ứng dụng Spring Boot từ `v2` về `v1` có thể không hoạt động nếu database mới đã thêm ràng buộc hoặc xóa cột mà v1 dùng. Vì vậy:
+Rolling back Spring Boot from `v2` to `v1` fails if the database added breaking constraints or dropped columns read by v1. Therefore:
 
-- Dùng **expand/contract migrations** với giai đoạn tương thích ngược.
-- Không chạy schema migration phá hủy từ mọi SAE instance khi scale-out.
-- Version hóa event schema và format report.
-- Có backup/PITR cho RDS, versioning/backup cho OSS.
-- Kiểm thử restore/rollback với bản build cũ trên staging.
+- Follow **expand-contract migrations** preserving backward compatibility during transitions.
+- Never execute destructive schema migrations on startup across scaling SAE instances.
+- Version event schemas and report formats.
+- Maintain RDS backups/PITR and OSS versioning/backups.
+- Test restoring/rolling back against old builds in staging.
 
-## 18. Bài thực hành A: Spring Boot API chạy trên SAE
+## 18. Hands-On Lab A: Running a Spring Boot API on SAE
 
-### 18.1. Phạm vi an toàn
+### 18.1. Safe Scope
 
-Bài thực hành dùng **SAE namespace test** và app không chứa dữ liệu học viên thật. Không thực hiện stress test hay thao tác delete trên tài nguyên production.
+Use a **test SAE namespace** with zero real student data. Never run stress tests or deletes against production resources.
 
-| Thành phần | Giá trị minh họa |
+| Component | Illustrative value |
 | --- | --- |
 | Application | learning-api-lab |
-| Region/namespace | Region có SAE, namespace learning-lab |
+| Region/namespace | SAE-supported region, namespace learning-lab |
 | Java | JDK 17 / Spring Boot 3 |
-| Deployment | Executable JAR hoặc image trên ACR |
+| Deployment | Executable JAR or ACR image |
 | Runtime | 1 vCPU, 2 GiB / instance |
-| Instances | 2 ban đầu, thử scale lên 4 |
+| Instances | 2 initially, test scaling to 4 |
 | HTTP port | 8080 |
 | Readiness | /actuator/health/readiness |
 | Liveness | /actuator/health/liveness |
-| Ingress | Private hoặc public LB có TLS/auth theo phạm vi bài lab |
-| Metrics | SAE basic monitoring, SLS/ARMS khi có |
+| Ingress | Private or public LB with TLS/auth per lab scope |
+| Metrics | SAE basic monitoring, SLS/ARMS if available |
 
-### 18.2. Bước A1 — Build và chạy local
+### 18.2. Step A1 — Build and Run Locally
 
-1. Tạo Spring Boot project với `spring-boot-starter-web` và `spring-boot-starter-actuator`.
-2. Dùng Java controller ở mục 5.1 và YAML ở mục 5.2.
-3. Build JAR từ project thật.
-4. Chạy `java -jar` local với profile test.
-5. Kiểm tra HTTP health và endpoint nghiệp vụ.
-6. Đo thời gian start, peak memory và response time.
+1. Create a Spring Boot project with `spring-boot-starter-web` and `spring-boot-starter-actuator`.
+2. Add the Java controller from Section 5.1 and YAML from Section 5.2.
+3. Build the JAR from the real project.
+4. Run `java -jar` locally with the test profile.
+5. Verify HTTP health and business endpoints.
+6. Measure startup time, peak memory, and response time.
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -974,114 +974,114 @@ curl --fail --silent --show-error \
   http://localhost:8080/actuator/health/readiness
 ~~~
 
-### 18.3. Bước A2 — Tạo ứng dụng
+### 18.3. Step A2 — Create the Application
 
-Trong SAE Console:
+In SAE Console:
 
-1. Kích hoạt SAE, chọn region/namespace test, VPC, vSwitch và Security Group được duyệt.
-2. Tạo ứng dụng `learning-api-lab`, chọn JAR Standard Java Runtime hoặc image của chính nhóm.
-3. Cấu hình 1 vCPU/2 GiB, 2 instances và port 8080.
-4. Đặt env variables không chứa secrets thật.
-5. Bật startup/readiness/liveness checks.
-6. Cấu hình internal/public CLB hoặc ALB route nếu thật sự cần truy cập từ client test.
-7. Deploy và xem Change Records, phiên bản artifact và health.
-8. Thử `/api/ping` qua endpoint được phép, lưu latency/status.
+1. Enable SAE and pick the test region/namespace, VPC, vSwitches, and approved Security Group.
+2. Create `learning-api-lab`, choosing JAR Standard Java Runtime or your own container image.
+3. Set 1 vCPU/2 GiB, 2 instances, and port 8080.
+4. Add non-secret env variables.
+5. Enable startup/readiness/liveness checks.
+6. Attach an internal/public CLB or ALB route only if test clients need network access.
+7. Deploy and inspect Change Records, artifact version, and health.
+8. Test `/api/ping` through the authorized endpoint and record latency/status.
 
-Nếu image/JAR placeholder không tồn tại, lỗi ImagePull/Startup là lỗi artifact, không phải chứng cứ SAE không hỗ trợ Java.
+If a placeholder image/JAR does not exist, ImagePull/Startup errors are artifact issues, not evidence SAE lacks Java support.
 
-### 18.4. Bước A3 — Kiểm thử autoscaling
+### 18.4. Step A3 — Test Autoscaling
 
-1. Đo baseline 2 instances ở tải nhẹ.
-2. Tạo một metric-based hoặc scheduled policy **trong môi trường lab**.
-3. Tăng tải có giới hạn RPS và concurrency, quan sát CPU, QPS, p95/p99, 5xx.
-4. Kiểm tra số instances/healthy count và thời gian ready sau scale-out.
-5. Đối chiếu RDS connections nếu có DB test.
-6. Đợi tải giảm; xác nhận scale-in không làm gián đoạn request đang chạy.
-7. Trước thay đổi manual lifecycle, disable policy theo hướng dẫn rồi thao tác.
-8. Xem CU usage và billing của lab.
+1. Measure baseline across 2 instances under light load.
+2. Create a metric-based or scheduled policy **in the lab environment**.
+3. Apply bounded RPS and concurrency; monitor CPU, QPS, p95/p99, and 5xx.
+4. Record healthy instance counts and time until ready after scale-out.
+5. Cross-check RDS connections if using a test DB.
+6. Drop load; confirm scale-in finishes cleanly without breaking in-flight requests.
+7. Before manual lifecycle edits, disable the policy per guidance, perform edits, then restore.
+8. Inspect lab CU usage and billing.
 
-Không dùng công cụ tạo tải không giới hạn hoặc gửi lưu lượng vào hệ thống người khác.
+Never use unbounded load generators or point traffic at other teams' systems.
 
-### 18.5. Bước A4 — Xác minh sự ổn định
+### 18.5. Step A4 — Verify Stability
 
-Kết quả cần có bằng chứng:
+Collect evidence showing:
 
-- Application health của mọi instances.
-- HTTP `/api/ping` thành công trước/sau rollout.
-- Logs không có credential, exception unexpected.
-- Không có mất state/session vì một instance bị thay.
-- Scale metrics, p95/p99, 5xx, healthy instance count.
-- RDS/OSS quyền truy cập đúng nếu đã tích hợp.
-- Chi phí và cleanup plan.
+- Application health across all instances.
+- `/api/ping` HTTP checks before and after rollout.
+- Logs free of credentials and unexpected exceptions.
+- Zero lost session/state when an instance is replaced.
+- Scaling metrics, p95/p99, 5xx, and healthy instance counts.
+- Accurate RDS/OSS access permissions if integrated.
+- Cost summary and cleanup plan.
 
-## 19. Bài thực hành B: SAE Job Java batch theo lịch và HTTP
+## 19. Hands-On Lab B: Scheduled and HTTP Java Batch SAE Jobs
 
-### 19.1. Bước B1 — Build một Java Job có thời gian hữu hạn
+### 19.1. Step B1 — Build a Finite Java Job
 
-Dùng `DailyReportJobApplication` ở mục 11. Tạo artifact riêng với entrypoint chạy `WebApplicationType.NONE`. Một dry-run thành công chỉ parse ngày và log kết quả; nó **chưa tạo báo cáo thật**.
+Use `DailyReportJobApplication` from Section 11. Build a separate artifact running `WebApplicationType.NONE`. A passing dry-run parses the date and logs completion; it **does not generate a real report yet**.
 
 ~~~bash
-# Ví dụ Linux shell sau khi JAR đã build.
+# Linux shell example after building the JAR.
 REPORT_DATE=2026-11-29 \
   java -jar target/daily-report-job.jar
 
-# Negative test: lỗi vì thiếu REPORT_DATE.
+# Negative test: fails when REPORT_DATE is unset.
 env -u REPORT_DATE java -jar target/daily-report-job.jar
 ~~~
 
-Kiểm tra:
+Verify:
 
-- Có log start/complete khi có ngày hợp lệ.
-- Process kết thúc và trả exit code 0 khi thành công.
-- Thiếu ngày hoặc sai định dạng cho exit nonzero.
-- Không còn web listener hay background thread giữ job chạy mãi.
+- Start/completion logs appear for valid dates.
+- Process exits with code 0 on success.
+- Missing or malformed dates exit nonzero.
+- No web listener or background threads keep the JVM hanging.
 
-### 19.2. Bước B2 — Periodic template
+### 19.2. Step B2 — Periodic Template
 
-Trong **SAE Job Templates**:
+In **SAE Job Templates**:
 
-1. Tạo Job Template mới tên `learning-report-lab`.
-2. Chọn image/JAR artifact riêng của batch.
-3. Chọn CPU/memory nhỏ, instance type **Default** trước khi thử BestEffort.
-4. Chọn **Periodic Task** và cron ở tần suất lab phù hợp.
-5. Đặt **Concurrency = Forbid** cho tác vụ chỉ nên có một kỳ đang chạy.
-6. Đặt timeout theo baseline; dry-run có thể thử 120 giây, retries = 1 như cấu hình lab **giả định**, không phải khuyến nghị production.
-7. Cấp biến REPORT_DATE test; không hard-code như thế trong lịch production.
-8. Bật SLS nếu muốn kiểm tra lịch sử lâu hơn 500 entries.
-9. Đợi hai kỳ trigger, xem Job Records/exit code/log và số task chồng lấn.
+1. Create Job Template `learning-report-lab`.
+2. Pick the dedicated batch image/JAR artifact.
+3. Choose small CPU/memory and **Default** instance type before trying BestEffort.
+4. Select **Periodic Task** with a modest lab-appropriate cron frequency.
+5. Set **Concurrency = Forbid** when only one period run should execute at a time.
+6. Set timeout from baseline; dry-runs can try 120 seconds, retries = 1 as an **illustrative** lab setting, not a production recommendation.
+7. Supply a test `REPORT_DATE`; never hardcode dates like that in production schedules.
+8. Enable SLS if inspecting logs beyond 500 entries.
+9. Wait through two triggers; inspect Job Records, exit codes, logs, and overlap counts.
 
-### 19.3. Bước B3 — One-time template
+### 19.3. Step B3 — One-Time Template
 
-Tạo một Job Template khác hoặc triển khai flow tương ứng:
+Create a second Job Template or equivalent flow:
 
-- **One-time Job**, HTTPS POST, hạn chế nguồn trigger.
-- Không chọn “No configuration” khi URL có thể bị lộ và chạy task có side effects.
-- Lấy trigger URL từ Job Template Details.
-- Gọi với JSON Envs theo schema chính thức, ví dụ REPORT_DATE hợp lệ.
-- Kiểm tra Job Records, thời gian chạy và success/failure.
-- Gửi lại cùng REPORT_DATE: bản dry-run sẽ chạy lại; phiên bản production phải dùng runKey + RDS unique constraint để ngăn output trùng.
+- **One-time Job**, HTTPS POST, restricted trigger sources.
+- Never choose "No configuration" if the URL could leak and trigger side effects.
+- Copy the trigger URL from Job Template Details.
+- Invoke with JSON `Envs` matching the official schema, e.g., a valid `REPORT_DATE`.
+- Inspect Job Records, duration, and success/failure.
+- Re-send the same `REPORT_DATE`: the dry-run will run again; production must enforce `runKey` + RDS unique constraints to block duplicate outputs.
 
-### 19.4. Bước B4 — Những failure modes cần thử
+### 19.4. Step B4 — Failure Modes to Test
 
-| Kịch bản | Kỳ vọng / bằng chứng |
+| Scenario | Expectation / evidence |
 | --- | --- |
-| Thiếu REPORT_DATE | Exit nonzero, Failed/Retry theo template |
-| Sai ISO date | Validation error, không tạo output |
-| RunKey trùng nhau | Business job bỏ qua hoặc reconcile an toàn |
-| Hai trigger khi Forbid đang active | Không tạo lần mới theo concurrency semantics |
-| Timeout thấp hơn thời gian job | Timeout/terminate và alert |
-| BestEffort bị preempt | Có checkpoint/idempotency, không nhân đôi side effects |
-| RDS timeout | Retry giới hạn, lock/reconcile nhất quán |
-| OSS đã ghi nhưng DB commit lỗi | Output tạm/retry không công bố hai lần |
-| Trigger public bị gọi nhiều lần | Rate limit/allowlist/authorization kiểm soát lạm dụng |
-| SLS chưa bật | Chỉ có giới hạn real-time logs, không có lịch sử sâu |
+| Missing REPORT_DATE | Nonzero exit, Failed/Retried per template |
+| Invalid ISO date | Validation error, no output written |
+| Duplicate runKey | Business job skips or reconciles safely |
+| Two triggers while Forbid is active | Second run prevented per concurrency semantics |
+| Timeout shorter than job runtime | Timeout/termination and alert |
+| BestEffort preempted | Checkpoints/idempotency prevent double side effects |
+| RDS timeout | Bounded retries, consistent locks/reconciliation |
+| OSS written, DB commit fails | Temp output/retry avoids publishing twice |
+| Public trigger hammered | Rate limits/allowlists/authorization block abuse |
+| SLS disabled | Only limited real-time logs retained, no deep history |
 
-Không mô phỏng lỗi bằng cách xóa RDS production hay vô hiệu hóa tài nguyên cloud thật.
+Never simulate failures by deleting production RDS or breaking live shared cloud resources.
 
-### 19.5. Bước B5 — Báo cáo kết quả
+### 19.5. Step B5 — Results Report
 
 ~~~yaml
-# Báo cáo mục tiêu, không phải SAE API schema.
+# Reporting template, not an SAE API schema.
 exercise:
   environment: "learning-lab"
   app:
@@ -1104,214 +1104,214 @@ exercise:
     approved: false
 ~~~
 
-**Những trường true chỉ là ví dụ cách ghi báo cáo.** Chỉ đánh dấu PASS sau khi thực sự chạy lab và có evidence; chưa có kết quả đo không được ghi là đã kiểm thử xong.
+**`true` values above merely illustrate the report structure.** Mark PASS only after executing the lab and capturing real evidence; never report unrun tests as completed.
 
-## 20. Xử lý sự cố Applications và Jobs
+## 20. Troubleshooting Applications and Jobs
 
-### 20.1. Bảng chẩn đoán
+### 20.1. Diagnostic Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Xem gì trước? |
+| Symptom | Likely causes | What to check first? |
 | --- | --- | --- |
-| Java JAR không start | Sai Java version/JAR main class/start command | Change Records, startup logs, JDK |
-| WAR trả 404 | Sai Tomcat context path | WAR packaging, Tomcat config, routing |
-| Image không pull được | ACR credentials/digest/registry reachability | Image URL, pull policy, network |
-| Deploy thành công nhưng 503 | Readiness fail, LB wrong port, app lỗi dependency | Probes, healthy instances, logs |
-| JVM restart lặp lại | Startup check quá sớm hoặc OOM | Startup duration, RSS/GC, check thresholds |
-| API gọi RDS bị timeout | VPC, Security Group, RDS whitelist | Private endpoint, TCP reachability |
-| MySQL Access denied | DB username/password/privileges | Authentication và secret state |
+| Java JAR fails to start | Wrong Java version/main class/startup command | Change Records, startup logs, JDK |
+| WAR returns 404 | Wrong Tomcat context path | WAR layout, Tomcat config, routing |
+| Image pull fails | ACR credentials/digest/registry reachability | Image URL, pull policy, network |
+| Deploy succeeds yet returns 503 | Readiness failing, LB wrong port, dependency error | Probes, healthy instances, logs |
+| Repeated JVM restarts | Startup probe too aggressive or OOM | Startup duration, RSS/GC, probe thresholds |
+| API times out calling RDS | VPC, Security Group, RDS whitelist | Private endpoint, TCP reachability |
+| MySQL Access denied | DB username/password/privileges | Authentication and secret state |
 | OSS AccessDenied | RAM/STS/bucket policy | Principal, Action, Resource, token validity |
-| Scale-out không giúp latency | DB bottleneck, GC, timeout retry | ARMS traces, pool size, RDS metrics |
-| Autoscaling không chạy | Policy disabled, activity đang chạy, quota | Policy status, scaling records |
-| Job không kích hoạt | Cron/timezone/EventBridge chưa sẵn sàng | Template/permissions/Job Records |
-| Job chạy mãi | Main mở Tomcat, thread không thoát | Job start command, WebApplicationType.NONE |
-| Job Failed liên tục | Input sai, dependency timeout, code lỗi | Exit code, logs, retry count |
-| Job chạy trùng | Retry/Allow policy, thiếu runKey | Job Records, RDS unique key, event IDs |
-| Job thành công nhưng file không có | Code nuốt lỗi, wrong bucket/key, verify thiếu | OSS HEAD/checksum, business status |
-| Logs không đủ | Chưa bật SLS, chỉ real-time 500 entries | Job SLS config, logstore |
-| Chi phí tăng | Nhiều retries, idle instances, LB/NAT/SLS | Billing CU, Job duration, cleanup |
+| Scale-out fails to cut latency | DB bottleneck, GC, timeout retries | ARMS traces, pool size, RDS metrics |
+| Autoscaling does not trigger | Policy disabled, active task running, quota | Policy status, scaling records |
+| Job does not trigger | Cron/timezone/EventBridge unready | Template/permissions/Job Records |
+| Job runs forever | Main started Tomcat, non-daemon thread alive | Job start command, `WebApplicationType.NONE` |
+| Job fails repeatedly | Bad input, dependency timeout, code bug | Exit code, logs, retry count |
+| Job runs twice | Retry/Allow policy, missing runKey | Job Records, RDS unique key, event IDs |
+| Job succeeds yet file missing | Code swallowed error, wrong bucket/key, missing verify | OSS HEAD/checksum, business status |
+| Missing older logs | SLS off, real-time capped at 500 entries | Job SLS config, logstore |
+| Rising bills | Excessive retries, idle instances, LB/NAT/SLS | Billing CU, Job duration, cleanup |
 
-### 20.2. Runbook điều tra theo tầng
+### 20.2. Layered Investigation Runbook
 
-1. Ghi **region, namespace, application hoặc job template ID, version, runKey và timestamp**.
-2. Đối chiếu deployment **Change Records** hoặc **Job Records**.
-3. Kiểm tra artifact, startup command, runtime env, JDK, container image.
-4. Với API, xác định startup/liveness/readiness và LB/gateway health.
-5. Với Job, xác định exit code, timeout, retries, concurrency policy, missed schedule.
-6. Kiểm tra đường mạng tới RDS/OSS, phân biệt TCP timeout với IAM/DB authentication.
-7. Xem SLS/real-time logs, ARMS traces và metrics; lọc secrets/PII.
-8. Đối chiếu DB/object output, idempotency state và logical run key.
-9. Chọn thay đổi nhỏ có rollback: fix env/timeout/code/policy; kiểm tra staging rồi production.
-10. Ghi nguyên nhân và cải tiến guardrail để ngăn lỗi lặp lại.
+1. Record **region, namespace, app or job template ID, version, runKey, and timestamp**.
+2. Inspect deployment **Change Records** or **Job Records**.
+3. Check artifact, startup command, runtime env, JDK, and container image.
+4. For APIs, verify startup/liveness/readiness and LB/gateway health.
+5. For Jobs, check exit codes, timeouts, retries, concurrency policies, and missed schedules.
+6. Test network paths to RDS/OSS, separating TCP timeouts from IAM/DB auth failures.
+7. Review SLS/real-time logs, ARMS traces, and metrics; mask secrets/PII.
+8. Reconcile DB/object outputs, idempotency states, and logical run keys.
+9. Apply the smallest reversible fix (env/timeout/code/policy), verify in staging, then production.
+10. Document root cause and strengthen guardrails against recurrence.
 
-### 20.3. Các biện pháp dễ phản tác dụng
+### 20.3. Counterproductive Measures to Avoid
 
-**Mở Security Group và RDS whitelist toàn Internet:** làm tăng rủi ro bảo mật, thường không giải quyết vấn đề credentials.
+**Opening Security Groups and RDS whitelists to the entire Internet:** adds severe exposure without fixing credential bugs.
 
-**Tăng vCPU và RAM vô hạn:** có thể tăng chi phí, vẫn không xử lý bottleneck RDS/OSS.
+**Bumping vCPU and RAM endlessly:** inflates costs without solving RDS/OSS bottlenecks.
 
-**Tắt readiness để “deploy nhanh”:** backend chưa đủ khả năng có thể nhận request và tạo 5xx.
+**Disabling readiness to "deploy faster":** sends traffic to unready backends and spikes 5xx errors.
 
-**Tăng retry lên 10 khi job ghi dữ liệu trùng:** có thể nhân lỗi business và chi phí lên nhiều lần.
+**Setting retries to 10 on non-idempotent jobs:** multiplies business corruption and compute bills.
 
-**Chọn Allow cho mọi Job:** có thể tạo concurrency spike, DB deadlocks và report trùng.
+**Setting Allow on every Job:** causes concurrency spikes, DB deadlocks, and duplicate reports.
 
-**Bật BestEffort cho việc không thể checkpoint:** làm tăng nguy cơ partial output do preemption.
+**Using BestEffort for uncheckpointed tasks:** risks partial outputs when preempted.
 
-**Đưa URL HTTP trigger SAE lên frontend:** biến một hành động client thành quyền khởi chạy compute không kiểm soát.
+**Exposing SAE HTTP job trigger URLs to frontends:** hands clients unchecked compute invocation power.
 
-**Chỉ xem console Success:** không kiểm tra RDS/OSS output và data validity.
+**Trusting Console "Success" alone:** ignores actual RDS/OSS outputs and data integrity.
 
-## 21. Bảo mật, tính sẵn sàng và quản trị production
+## 21. Security, Availability, and Production Governance
 
-### 21.1. Danh tính và quyền
+### 21.1. Identities and Permissions
 
-| Principal | Quyền cần | Không nên có mặc định |
+| Principal | Required permissions | Should not hold by default |
 | --- | --- | --- |
-| CI/CD deployer | Tạo/cập nhật SAE app trong namespace được duyệt | AdministratorAccess toàn cloud account |
-| Job trigger backend | Trigger Job được phê duyệt, có audit | Quyền tạo Job bất kỳ cho browser |
-| Application runtime | Read RDS / OSS prefix phù hợp | Quản trị RAM/KMS/OSS bucket tùy ý |
-| Job runtime | Ghi báo cáo, cập nhật trạng thái đúng DB/OSS | Quyền xóa dữ liệu ngoài phạm vi job |
-| Security operator | Quản lý role, secret lifecycle, audit | Không cần đọc toàn bộ business data |
-| Auditor | Xem metadata/log/billing | Không sửa/xóa backups và secrets |
+| CI/CD deployer | Create/update SAE apps in approved namespaces | Account-wide AdministratorAccess |
+| Job trigger backend | Invoke approved Jobs with audit | Unrestricted Job creation for browsers |
+| Application runtime | Read scoped RDS / OSS prefixes | Arbitrary RAM/KMS/OSS bucket admin |
+| Job runtime | Write reports, update scoped DB/OSS status | Deleting data outside job scope |
+| Security operator | Manage roles, secret lifecycles, audits | Unneeded access to read all business data |
+| Auditor | Read metadata/logs/billing | Modifying/deleting backups and secrets |
 
-**Cloud IAM** khác **Spring Security**: RAM cấp quyền sử dụng dịch vụ Alibaba Cloud, còn API vẫn phải kiểm tra người dùng, khóa học, tenant, dữ liệu và hoạt động nghiệp vụ.
+**Cloud IAM** differs from **Spring Security**: RAM grants Alibaba Cloud service access, while the API still validates end-user, course, tenant, data, and business authorization.
 
-### 21.2. Mạng và dữ liệu
+### 21.2. Networking and Data
 
-- Dùng VPC/private endpoint cho RDS và phù hợp cho OSS.
-- Security Group ingress chỉ nhận traffic từ LB/nguồn được duyệt.
-- Dùng TLS/HTTPS và xác thực token/service-to-service.
-- Không dùng temporary container filesystem làm data store.
-- Có backup RDS/PITR, OSS versioning/backup và DR plan riêng.
-- Secrets có rotation, hạn chế quyền xem/lưu; tránh log ký tự nhạy cảm.
-- Có quota và TTL cho output reports, job concurrency và trigger rate.
-- Nếu app tải URL do người dùng nhập, phòng ngừa SSRF vào internal endpoints.
-- Có kiểm toán thay đổi namespace, IAM roles, load balancer, scaling/job templates.
+- Use VPC/private endpoints for RDS and regional/internal paths for OSS.
+- Security Group ingress accepts traffic only from approved LBs/sources.
+- Enforce TLS/HTTPS and service-to-service token auth.
+- Never use temporary container filesystems as data stores.
+- Maintain separate RDS backups/PITR, OSS versioning/backups, and DR plans.
+- Rotate secrets, restrict inspection access, and avoid logging sensitive characters.
+- Enforce quotas and TTLs on output reports, job concurrency, and trigger rates.
+- If apps fetch user-provided URLs, guard against SSRF toward internal endpoints.
+- Audit changes to namespaces, IAM roles, load balancers, scaling rules, and job templates.
 
-### 21.3. HA và chi phí
+### 21.3. HA and Cost Discipline
 
-- Phân bổ các instances API qua nhiều vSwitch/zone khi hỗ trợ, nhưng vẫn phải kiểm tra LB/data layer.
-- Giữ capacity nền cho latency-sensitive endpoints và kiểm tra cold start.
-- Có metrics/alerts cho không đủ healthy instances, 5xx, p95/p99 và DB pool saturation.
-- Với Jobs, theo dõi last successful job, skipped runs, retries và output checksum.
-- Đặt resource limits, timeout và ngân sách.
-- Cleanup unused applications, Job templates, public LBs và logs/objects quá hạn sau khi phê duyệt.
+- Spread API instances across vSwitches/zones when supported while checking LB/data layers.
+- Keep baseline capacity for latency-sensitive endpoints and monitor cold starts.
+- Alert on insufficient healthy instances, 5xx, p95/p99, and DB pool saturation.
+- For Jobs, monitor last successful job age, skipped runs, retries, and output checksums.
+- Enforce resource limits, timeouts, and budgets.
+- Clean up unused applications, Job templates, public LBs, and expired logs/objects after approval.
 
-## 22. Những hiểu nhầm thường gặp
+## 22. Common Misconceptions
 
-**“SAE là ACK nên dùng Helm trực tiếp được.”** Sai. SAE có giao diện điều phối ứng dụng riêng, không hỗ trợ Helm deployment trực tiếp theo tài liệu hiện hành.
+**"SAE is ACK, so Helm charts deploy directly."** False. SAE has its own application control plane and does not support direct Helm deployments per current docs.
 
-**“Serverless là không có instance nào chạy khi API ít traffic.”** Không mặc định. Instance count và idle behavior phụ thuộc scaling/edition/feature.
+**"Serverless means zero instances run during low API traffic."** Not by default. Instance counts and idle behavior depend on scaling mode, edition, and features.
 
-**“Spring Boot `@Scheduled` trong một application có 8 replicas chỉ chạy một lần.”** Sai. Có thể chạy tám lần; cần scheduler/lock/Job riêng.
+**"Spring Boot `@Scheduled` across 8 replicas runs only once."** False. It can run eight times; use distributed locks/schedulers or dedicated Jobs.
 
-**“SAE Job tự biết đã xong khi in log Completed.”** Không. Process phải kết thúc đúng và trả exit status phù hợp.
+**"An SAE Job knows it succeeded when it logs Completed."** No. The process must terminate cleanly with the right exit status.
 
-**“Retries bảo đảm exactly-once.”** Sai. Side effects có thể lặp; cần idempotency.
+**"Retries guarantee exactly-once."** False. Side effects repeat without idempotency.
 
-**“Forbid queue mọi lần chạy bị bỏ để chạy tiếp.”** Không suy luận điều này; policy mô tả ngăn tạo run mới khi run cũ chưa hoàn thành.
+**"Forbid queues skipped runs to run next."** Do not assume this; docs describe Forbid as preventing new runs while an earlier run is active.
 
-**“Replace luôn an toàn vì job cũ sẽ bị dừng.”** Không khi job cũ có transaction đang xử lý hoặc chưa checkpoint.
+**"Replace is always safe because old jobs stop."** Unsafe if the old job holds incomplete transactions or lacks checkpoints.
 
-**“JAR deploy là tự có HTTPS endpoint.”** Không; cần LB/gateway route/TLS và quyền mạng.
+**"JAR deployment automatically creates a public HTTPS endpoint."** No; attach LB/gateway routes, TLS, and network rules.
 
-**“Pod/instance có IP riêng nên session lưu RAM sẽ luôn tồn tại.”** Không; autoscaling/redeploy thay process/IP.
+**"Each pod/instance has an IP, so in-memory sessions persist."** No; autoscaling and redeploys replace processes and IPs.
 
-**“Tăng số instances sẽ giải quyết mọi lỗi.”** Không nếu lỗi nằm ở RDS, OSS, memory leak hoặc logic code.
+**"Adding instances fixes every error."** Useless if failures stem from RDS, OSS, memory leaks, or code bugs.
 
-**“Temporary disk là persistent volume.”** Sai; phải lưu dữ liệu quan trọng ở OSS/NAS/RDS.
+**"Temporary disk is a persistent volume."** False; persist important data in OSS/NAS/RDS.
 
-**“Real-time logs lưu vô hạn.”** Với SAE Job, giao diện real-time chỉ có giới hạn gần nhất; dùng SLS cho lịch sử.
+**"Real-time logs keep infinite history."** SAE Job real-time UI caps recent entries; use SLS for history.
 
-**“Trigger URL khó đoán thì đủ bảo mật.”** Không; phải xác thực, giới hạn caller và giám sát lạm dụng.
+**"An unguessable trigger URL is secure enough."** No; enforce auth, caller limits, and abuse monitoring.
 
-**“SAE không cần backup vì là managed.”** Sai; dịch vụ dữ liệu có chiến lược backup riêng.
+**"SAE needs no backups because it is managed."** False; data services need their own backup strategies.
 
-**“Idle mode luôn sẵn và không mất tiền.”** Không; tài liệu 2026 ghi invite-only và billing có điều kiện.
+**"Idle mode is always ready and free."** No; 2026 docs mark it invite-only with conditional billing.
 
-**“Ứng dụng trả HTTP 200 thì file report chắc chắn đã đúng.”** Không; phải xác minh object, metadata và tính nhất quán nghiệp vụ.
+**"HTTP 200 proves the report file is right."** No; verify the object, metadata, and business consistency.
 
-## 23. Checklist triển khai và câu hỏi ôn tập
+## 23. Deployment Checklist and Review Questions
 
 ### 23.1. Checklist
 
-- [ ] Đã phân loại API liên tục và batch hữu hạn: SAE Application hay SAE Job.
-- [ ] Chọn region/namespace/VPC/vSwitch/SG và account boundary phù hợp.
-- [ ] Java runtime, JDK/JAR/WAR/image version đã được test, lưu artifact/digest.
-- [ ] Không dùng Helm deployment trực tiếp khi SAE không hỗ trợ.
-- [ ] Spring Boot API stateless, có startup/liveness/readiness và graceful shutdown.
-- [ ] Memory/CPU dựa trên RSS/GC/load test, không chỉ heap.
-- [ ] Ingress có LB/gateway, TLS, auth và health đúng đường dẫn.
-- [ ] Không dùng instance IP thay service endpoint ổn định.
-- [ ] RAM/STS/Secrets theo quyền tối thiểu và chính sách rotation.
-- [ ] RDS/OSS đường private/TLS phù hợp, quota và whitelist được kiểm tra.
-- [ ] Autoscaling policy đúng loại và không xung đột với manual lifecycle.
-- [ ] Scale-out không làm connection pool của RDS quá tải.
-- [ ] Java Job kết thúc với exit code 0 khi thành công, nonzero khi lỗi.
-- [ ] Job Template có schedule/trigger, timezone, timeout, retries, concurrency.
-- [ ] HTTP Job trigger bị giới hạn và API backend kiểm tra authz/rate limit.
-- [ ] Có idempotency key/unique constraint/lock và outbox/reconciliation.
-- [ ] Job chạy lại/missed schedule có kế hoạch backfill không trùng dữ liệu.
-- [ ] Có SLS/ARMS khi cần, logs không chứa secrets/PII.
-- [ ] Theo dõi last successful job, outputs và job cost, không chỉ exit status.
-- [ ] Có RDS backup/PITR và OSS versioning/backup.
-- [ ] Có CI/CD approval, canary/rollback, schema compatibility.
-- [ ] Đã tính CU theo edition/job và LB/NAT/RDS/OSS/SLS/ARMS costs.
-- [ ] Dọn lab theo phê duyệt, không xóa dữ liệu production.
-- [ ] Đã lưu runbook xử lý startup failure, AccessDenied, job timeout và retries.
+- [ ] Classified continuous APIs vs. finite batches: SAE Application vs. SAE Job.
+- [ ] Selected appropriate region/namespace/VPC/vSwitch/SG and account boundaries.
+- [ ] Tested Java runtime, JDK/JAR/WAR/image versions; archived artifact/digest.
+- [ ] Avoided direct Helm deployments where SAE does not support them.
+- [ ] Spring Boot API is stateless with startup/liveness/readiness and graceful shutdown.
+- [ ] Memory/CPU sized from RSS/GC/load tests rather than heap alone.
+- [ ] Ingress configured with LB/gateway, TLS, auth, and exact health paths.
+- [ ] Never using instance IPs as stable service endpoints.
+- [ ] Least-privilege RAM/STS/Secrets with rotation policies.
+- [ ] Private/TLS RDS and OSS paths verified alongside quotas and whitelists.
+- [ ] Autoscaling policy properly configured without conflicting with manual lifecycle actions.
+- [ ] Scale-out does not overwhelm RDS connection pools.
+- [ ] Java Job exits with code 0 on success and nonzero on errors.
+- [ ] Job Template configures schedule/trigger, timezone, timeout, retries, and concurrency.
+- [ ] HTTP Job triggers restricted; backend API enforces authz/rate limits.
+- [ ] Idempotency keys/unique constraints/locks and outbox/reconciliation implemented.
+- [ ] Retries/missed schedules have non-duplicating backfill plans.
+- [ ] SLS/ARMS configured as needed; logs free of secrets/PII.
+- [ ] Monitoring tracks last successful job, outputs, and job cost, not exit code alone.
+- [ ] RDS backups/PITR and OSS versioning/backups configured.
+- [ ] CI/CD approvals, canary/rollback, and schema compatibility in place.
+- [ ] Estimated CUs per edition/job plus LB/NAT/RDS/OSS/SLS/ARMS costs.
+- [ ] Lab cleanup approved without touching production data.
+- [ ] Runbooks archived for startup failures, AccessDenied, job timeouts, and retries.
 
-### 23.2. Câu hỏi tự đánh giá
+### 23.2. Self-Assessment Questions
 
-1. SAE khác ACK ở mức quản lý Kubernetes thế nào?
-2. Khi nào dùng JAR, WAR hoặc image cho Java?
-3. Vì sao cần chọn namespace/region trước khi deploy?
-4. Vì sao không dùng private IP của SAE instance làm endpoint cố định?
-5. Readiness khác liveness và startup probe ở mục tiêu gì?
-6. Tại sao JVM có thể OOM dù heap thấp hơn memory limit?
-7. Autoscaling scheduled, metric và hybrid khác nhau ra sao?
-8. Tại sao tăng instances có thể khiến RDS bị quá tải?
-9. Spring Boot `@Scheduled` ở nhiều replicas có nguy cơ gì?
-10. SAE Job Template khác SAE Application ở vòng đời nào?
-11. Vì sao Java batch không nên mở HTTP server và phải exit?
-12. Ý nghĩa của Allow, Forbid, Replace trong Jobs?
-13. Khi nào BestEffort instance phù hợp?
-14. Tại sao cần logical runKey cố định khi retry qua nửa đêm?
-15. Vì sao retry không bảo đảm exactly-once?
-16. RDS unique key và OSS temporary output giúp chống trùng thế nào?
-17. HTTP trigger public cần những lớp kiểm soát nào?
-18. SAE CU đo những resource units nào?
-19. Vì sao temporary storage không đủ cho báo cáo quan trọng?
-20. Khi nào nên chọn Function Compute, ACK CronJob hoặc queue worker?
-21. Job Record Success nhưng report thiếu cần xem dữ liệu gì?
-22. Rollback Java image có tự hoàn tác DB migrations không?
-23. Những metric nào chứng minh SLO đạt thay vì chỉ số instances tăng?
+1. How does SAE differ from ACK in Kubernetes management?
+2. When do you deploy JAR vs. WAR vs. container image for Java?
+3. Why pick namespace/region carefully before deploying?
+4. Why avoid using an SAE instance's private IP as a fixed endpoint?
+5. How do readiness, liveness, and startup probes differ, especially during transient RDS errors?
+6. Why can a JVM OOM even when heap is smaller than the instance memory limit?
+7. How do scheduled, metric, and hybrid autoscaling differ?
+8. Why can adding instances overload RDS?
+9. What risk does Spring Boot `@Scheduled` pose across multiple replicas?
+10. How does an SAE Job Template's lifecycle differ from an SAE Application?
+11. Why shouldn't a Java batch open an HTTP server, and why must it exit cleanly?
+12. What do Allow, Forbid, and Replace mean in Jobs?
+13. When is a BestEffort instance suitable?
+14. Why is a fixed logical `runKey` essential when retries cross midnight?
+15. Why don't retries guarantee exactly-once?
+16. How do RDS unique keys and temporary OSS outputs prevent duplicates?
+17. What controls are needed on a public HTTP job trigger?
+18. Which resource units make up SAE CUs?
+19. Why is temporary storage inadequate for important reports?
+20. When should you prefer Function Compute, ACK CronJob, or queue workers?
+21. If a Job Record says Success yet the report is missing, what should you inspect?
+22. Does rolling back a Java image automatically undo DB migrations?
+23. Which metrics prove SLO compliance rather than merely rising instance counts?
 
-**Gợi ý trả lời:** (1) SAE quản lý App/Jobs, ACK cho quản trị tài nguyên Kubernetes. (2) JAR cho Spring Boot chuẩn, WAR/Tomcat cho servlet, image khi cần runtime riêng. (3) Namespace gắn application và không đổi trực tiếp; region quyết định mạng. (4) IP thay khi instance restart/deploy/scale. (5) Startup kiểm tra boot, liveness quyết định restart, readiness quyết định nhận request. (6) Native memory/threads/metaspace không nằm hết trong heap. (7) Lịch, metric hoặc kết hợp. (8) Connection pools và downstream quotas tăng theo instances. (9) Có thể chạy nhiều bản cùng lúc. (10) Job hữu hạn, App liên tục. (11) Process cần dừng và trả exit status. (12) Cho overlap, cấm overlap, thay run cũ. (13) Task chịu preemption và có retry/checkpoint. (14) Không xử lý nhầm kỳ dữ liệu. (15) Retry lặp side effects. (16) Atomic claim/output verify. (17) Auth, TLS, IP/source policy, rate limit, audit. (18) vCPU-seconds, GB-seconds, disk excess usage. (19) Dữ liệu mất khi instance thay. (20) Theo duration, event rate, latency và Kubernetes needs. (21) Business metrics, RDS state, OSS object/checksum. (22) Không. (23) Latency/error rate, healthy instances, job success age, cost per output.
+**Answer pointers:** (1) SAE manages Apps/Jobs, ACK exposes Kubernetes resource management. (2) JAR for standard Spring Boot, WAR/Tomcat for servlet apps, images for custom runtimes. (3) Namespaces bind to apps and cannot be switched in place; region governs networking. (4) IPs change on restarts/deploys/scaling. (5) Startup verifies boot, liveness controls restarts, readiness gates traffic. (6) Native memory/threads/metaspace sit outside heap. (7) Schedule-driven, metric-driven, or combined. (8) Connection pools and downstream quotas scale with instances. (9) Can execute concurrently across replicas. (10) Jobs are finite; Apps run continuously. (11) Process must exit and return exit status. (12) Allow overlap, block overlap, replace running job. (13) Preemption-tolerant tasks with retries/checkpoints. (14) Prevents shifting to the wrong business period. (15) Retries repeat side effects. (16) Atomic claim and verified output. (17) Auth, TLS, IP/source rules, rate limits, auditing. (18) vCPU-seconds, GB-seconds, excess disk usage. (19) Data vanishes when instances rotate. (20) Based on duration, event rates, latency, and Kubernetes needs. (21) Business metrics, RDS state, OSS object/checksum. (22) No. (23) Latency/error rates, healthy instances, job success age, cost per output.
 
-## 24. Tài liệu Alibaba Cloud và Spring Boot tham khảo
+## 24. Official Alibaba Cloud and Spring Boot References
 
-Tài liệu SaaS/SAE thay đổi theo edition, region, account entitlement và preview. Các nguồn chính thức đã được đối chiếu theo các cập nhật năm **2026**:
+SaaS/SAE documentation varies by edition, region, account entitlement, and preview status. Official sources below reflect **2026** updates:
 
-- [SAE: What is Serverless App Engine?](https://www.alibabacloud.com/help/en/sae/product-overview/what-is-serverless-app-engine) — mô hình PaaS, Java và application lifecycle.
-- [SAE: Application hosting overview](https://www.alibabacloud.com/help/en/sae/application-deployment-overview) — cách triển khai Java và runtime.
-- [SAE: Deploy a Java application](https://www.alibabacloud.com/help/en/sae/deploy-java-applications-by-using-a-jar-package) — JAR/WAR, editions, runtime, namespaces; cập nhật 28/09/2026.
-- [SAE: Deploy applications](https://www.alibabacloud.com/help/en/sae/sae-application-deployment/) — JAR/Image, khác biệt với Helm; cập nhật 12/08/2026.
-- [SAE: Creating code packages](https://www.alibabacloud.com/help/en/sae/create-sae-compatible-packages) — đóng gói JAR/WAR.
-- [SAE: Example of image creation](https://www.alibabacloud.com/help/en/sae/create-sae-compatible-docker-images) — Dockerfile và image workflow.
-- [SAE: Manage applications using saectl](https://www.alibabacloud.com/help/en/sae/use-saectl-tool-to-configure-an-application) — CLI và SAE YAML schema.
-- [SAE: Configure health checks](https://www.alibabacloud.com/help/en/sae/set-health-check-2-0) — startup/liveness/readiness; cập nhật 21/06/2026.
-- [SAE: Configure auto scaling policies](https://www.alibabacloud.com/help/en/sae/configure-auto-scaling-new) — scheduled/metric/hybrid, stabilization, giới hạn; cập nhật 20/06/2026.
-- [SAE: Prerequisites](https://www.alibabacloud.com/help/en/sae/sae-2-preparations) — RAM, VPC và namespaces.
+- [SAE: What is Serverless App Engine?](https://www.alibabacloud.com/help/en/sae/product-overview/what-is-serverless-app-engine) — PaaS model, Java, and application lifecycles.
+- [SAE: Application hosting overview](https://www.alibabacloud.com/help/en/sae/application-deployment-overview) — Java deployment paths and runtimes.
+- [SAE: Deploy a Java application](https://www.alibabacloud.com/help/en/sae/deploy-java-applications-by-using-a-jar-package) — JAR/WAR, editions, runtimes, namespaces; updated 2026-09-28.
+- [SAE: Deploy applications](https://www.alibabacloud.com/help/en/sae/sae-application-deployment/) — JAR/Image, differences from Helm; updated 2026-08-12.
+- [SAE: Creating code packages](https://www.alibabacloud.com/help/en/sae/create-sae-compatible-packages) — JAR/WAR packaging.
+- [SAE: Example of image creation](https://www.alibabacloud.com/help/en/sae/create-sae-compatible-docker-images) — Dockerfiles and image workflows.
+- [SAE: Manage applications using saectl](https://www.alibabacloud.com/help/en/sae/use-saectl-tool-to-configure-an-application) — CLI and SAE YAML schema.
+- [SAE: Configure health checks](https://www.alibabacloud.com/help/en/sae/set-health-check-2-0) — startup/liveness/readiness; updated 2026-06-21.
+- [SAE: Configure auto scaling policies](https://www.alibabacloud.com/help/en/sae/configure-auto-scaling-new) — scheduled/metric/hybrid, stabilization, limits; updated 2026-06-20.
+- [SAE: Prerequisites](https://www.alibabacloud.com/help/en/sae/sae-2-preparations) — RAM, VPC, and namespaces.
 - [SAE: Change Security Group and vSwitch](https://www.alibabacloud.com/help/en/sae/change-the-security-group-and-vswitch-of-an-application-2-0) — multi-vSwitch.
-- [SAE: Bind CLB for public/private access](https://www.alibabacloud.com/help/en/sae/sae-2-bind-clb-for-application) — địa chỉ truy cập và IP lifecycle.
+- [SAE: Bind CLB for public/private access](https://www.alibabacloud.com/help/en/sae/sae-2-bind-clb-for-application) — access addresses and IP lifecycles.
 - [SAE: ALB application routes](https://www.alibabacloud.com/help/en/sae/set-routing-rules-for-an-application-alb/) — ingress/gateway.
-- [SAE: Run scheduled or manually triggered jobs](https://www.alibabacloud.com/help/en/sae/quick-start-with-job-tasks) — periodic/one-time tutorial; cập nhật 17/07/2026.
-- [SAE: Manage job templates](https://www.alibabacloud.com/help/en/sae/job-template-management-2-0) — EventBridge, concurrency, retries, timeout, task sharding; cập nhật 25/08/2026.
-- [SAE: Log management for Jobs](https://www.alibabacloud.com/help/en/sae/log-management-2-0) — real-time logs và SLS persistent logs.
-- [SAE: Billing](https://www.alibabacloud.com/help/en/sae/product-overview/billing-new) — CU, vCPU-seconds, GB-seconds, resource plans; cập nhật 27/05/2026.
-- [SAE: Idle Mode](https://www.alibabacloud.com/help/en/sae/idle-mode-new) — invite-only preview và idle CU.
-- [SAE: Network-related concepts](https://www.alibabacloud.com/help/en/sae/sae-network-related-concepts-and-capabilities/) — RDS, Redis, VPC/SG/whitelist.
-- [SAE: Configure SLS log collection](https://www.alibabacloud.com/help/en/sae/set-log-collection-to-sls-2-0) — logs và monitoring.
-- [Spring Boot: Actuator endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) — health probes, readiness/liveness và cấu hình.
+- [SAE: Run scheduled or manually triggered jobs](https://www.alibabacloud.com/help/en/sae/quick-start-with-job-tasks) — periodic/one-time tutorial; updated 2026-07-17.
+- [SAE: Manage job templates](https://www.alibabacloud.com/help/en/sae/job-template-management-2-0) — EventBridge, concurrency, retries, timeout, task sharding; updated 2026-08-25.
+- [SAE: Log management for Jobs](https://www.alibabacloud.com/help/en/sae/log-management-2-0) — real-time logs and SLS persistent logs.
+- [SAE: Billing](https://www.alibabacloud.com/help/en/sae/product-overview/billing-new) — CU, vCPU-seconds, GB-seconds, resource plans; updated 2026-05-27.
+- [SAE: Idle Mode](https://www.alibabacloud.com/help/en/sae/idle-mode-new) — invite-only preview and idle CUs.
+- [SAE: Network-related concepts](https://www.alibabacloud.com/help/en/sae/sae-network-related-concepts-and-capabilities/) — RDS, Redis, VPC/SG/whitelists.
+- [SAE: Configure SLS log collection](https://www.alibabacloud.com/help/en/sae/set-log-collection-to-sls-2-0) — logs and monitoring.
+- [Spring Boot: Actuator endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) — health probes, readiness/liveness, configuration.
 
-**Kết luận:** **Serverless App Engine cho ứng dụng và tác vụ Java** là bài toán chọn đúng lifecycle, không chỉ chuyển nơi chạy `java -jar`. **SAE Application** phù hợp API/microservices Java chạy liên tục; **SAE Jobs** phù hợp batch hữu hạn có cron hoặc event trigger. Cả hai vẫn phải được thiết kế với VPC/RAM, secret an toàn, JVM resource sizing, health/exit status đúng, idempotency khi retry, dữ liệu bền vững ở RDS/OSS/NAS, giám sát SLS/ARMS và kiểm soát chi phí CU. Nhờ vậy nền tảng học tập có thể mở rộng mà không hy sinh tính đúng đắn, bảo mật và khả năng phục hồi trên Alibaba Cloud.
+**Conclusion:** Using **Serverless App Engine for Java applications and jobs** is about choosing the right lifecycle, not just relocating `java -jar`. **SAE Applications** suit continuous Java APIs/microservices; **SAE Jobs** suit finite batches triggered by cron or events. Both still demand VPC/RAM security, safe secret handling, JVM resource sizing, accurate health/exit signals, retry idempotency, durable storage in RDS/OSS/NAS, SLS/ARMS observability, and CU cost discipline. That way, the learning platform scales without sacrificing correctness, security, or resilience on Alibaba Cloud.

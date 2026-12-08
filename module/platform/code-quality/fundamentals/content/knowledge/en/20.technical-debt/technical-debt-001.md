@@ -1,98 +1,98 @@
-# Nợ kỹ thuật là gì và khác khuyết điểm thông thường như thế nào?
+# What Is Technical Debt and How Does It Differ from Ordinary Defects?
 
-Một hệ thống có thể **đang chạy đúng** nhưng mỗi lần sửa một quy tắc lại phải thay đổi sáu nơi. Ngược lại, một hàm rất ngắn, rõ ràng và dễ đọc vẫn có thể chứa lỗi ở đúng một dấu so sánh. Cả hai đều ảnh hưởng đến chất lượng mã, nhưng chúng **không phải cùng một vấn đề**.
+A system may **currently run correctly**, yet every change to a single rule requires modifying six places. Conversely, a very short, clear, and readable function can still contain a bug in a single comparison operator. Both affect code quality, but they **are not the same problem**.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Ở chương **Nợ kỹ thuật**, cần phân biệt:
+In the **CODE_QUALITY_FUNDAMENTALS** module, we explore the attributes that determine whether source code is **reliable, understandable, and easy to change**. In the **Technical Debt** chapter, we need to distinguish:
 
-- **Khuyết điểm/lỗi (defect, bug):** phần mềm đang vi phạm một yêu cầu hoặc hành vi được kỳ vọng.
-- **Nợ kỹ thuật (technical debt):** một lựa chọn hoặc cấu trúc kỹ thuật đang tạo ra **chi phí, rủi ro hoặc hạn chế khi duy trì và thay đổi hệ thống trong tương lai**, so với một phương án phù hợp hơn.
-- **Đánh đổi thiết kế:** lựa chọn có chi phí và lợi ích, nhưng **không mặc nhiên là nợ kỹ thuật**.
-- **Thiếu tính năng:** nhu cầu chưa được triển khai; không tự động là bug hay nợ kỹ thuật.
+- **Defect / bug:** the software is violating a requirement or expected behavior.
+- **Technical debt:** a technical choice or structure that creates **future cost, risk, or constraints when maintaining and changing the system**, compared to a more suitable alternative.
+- **Design trade-off:** a choice with costs and benefits, which is **not inherently technical debt**.
+- **Missing feature:** a need that has not been implemented yet; it is not automatically a bug or technical debt.
 
-Mục tiêu của bài học là nhận diện đúng loại vấn đề, hiểu **“gốc” và “lãi”** của nợ kỹ thuật, và quyết định lúc nào nên trả nợ mà không đánh đồng mọi mã cũ hoặc mọi việc cần làm với nợ.
+The goal of this lesson is to accurately identify the type of issue, understand the **"principal" and "interest"** of technical debt, and decide when to pay down debt without equating all legacy code or every task to debt.
 
-## 1. Định nghĩa nợ kỹ thuật trong ngữ cảnh chất lượng mã
+## 1. Defining Technical Debt in the Context of Code Quality
 
-Nợ kỹ thuật là cách mô tả một **gánh nặng kỹ thuật được mang từ hiện tại sang những thay đổi sau này**. Gánh nặng có thể đến từ việc chọn giải pháp nhanh để đáp ứng thời hạn, thiếu hiểu biết ở thời điểm thiết kế, những thay đổi môi trường hoặc việc chưa cập nhật cấu trúc khi nhu cầu phát triển.
+Technical debt is a way to describe a **technical burden carried from the present into future changes**. The burden can come from choosing a quick solution to meet a deadline, a lack of understanding at design time, environmental changes, or not updating structures as needs evolve.
 
-Ví dụ:
+Examples:
 
-- Một quy tắc tính phí bị **sao chép** ở ba luồng; đổi mức phí phải nhớ sửa cả ba.
-- Mọi ca kiểm thử cần khởi động toàn bộ hệ thống; việc kiểm chứng thay đổi nhỏ rất chậm và khó cô lập lỗi.
-- Một module nghiệp vụ phụ thuộc trực tiếp vào SDK của nhà cung cấp bên ngoài; đổi nhà cung cấp kéo theo chỉnh sửa lan rộng.
-- Không có ranh giới transaction rõ ràng; mỗi tính năng ghi nhiều bảng lại phải tự xử lý logic khôi phục phức tạp.
-- Một đoạn mã đã từng phù hợp, nhưng nhu cầu mới làm giao diện và cấu trúc của nó trở thành điểm cản trở thay đổi.
+- A fee calculation rule is **copied** across three flows; changing the fee requires remembering to update all three.
+- Every test case requires booting the entire system; verifying small changes is very slow and isolating failures is difficult.
+- A business module directly depends on an external vendor's SDK; switching vendors triggers widespread modifications.
+- There are no clear transaction boundaries; each feature writing to multiple tables has to handle complex rollback logic on its own.
+- A piece of code used to be appropriate, but new requirements turn its interface and structure into a bottleneck for change.
 
-Điểm chung không chỉ là “mã chưa đẹp” mà là **hệ quả thực tế hoặc có cơ sở đối với việc sửa, mở rộng, kiểm thử, vận hành hay kiểm soát rủi ro**.
+The common thread is not just "ugly code," but **actual or well-founded consequences for modifying, extending, testing, operating, or controlling risk**.
 
-Một định nghĩa làm việc hữu ích:
+A useful working definition:
 
-> **Nợ kỹ thuật là quyết định hoặc tình trạng kỹ thuật khiến những công việc cần thực hiện về sau đắt hơn, chậm hơn hoặc rủi ro hơn, và có một hướng cải thiện được nhận diện đủ rõ.**
+> **Technical debt is a technical decision or condition that makes future work more expensive, slower, or riskier, and has a sufficiently clear direction for improvement.**
 
-Định nghĩa này không đòi hỏi mọi khoản nợ đều phải bắt đầu bằng một lựa chọn có chủ đích. Nhưng nếu không chỉ ra được **gánh nặng** và **việc cải thiện sẽ giải quyết điều gì**, nhãn “nợ kỹ thuật” rất dễ trở thành lời phê bình mơ hồ.
+This definition does not require every debt item to start with an intentional choice. However, without pointing out the **burden** and **what the improvement will solve**, the label "technical debt" easily becomes vague criticism.
 
-## 2. Vì sao gọi là “nợ”?
+## 2. Why Is It Called "Debt"?
 
-Ẩn dụ nợ giúp phân biệt hai loại chi phí:
+The debt metaphor helps distinguish two types of costs:
 
-| Khái niệm trong ẩn dụ | Ý nghĩa đối với phần mềm | Ví dụ |
+| Concept in the Metaphor | Meaning for Software | Example |
 | --- | --- | --- |
-| **Gốc nợ (principal)** | Công sức cần bỏ ra để loại bỏ hoặc giảm gánh nặng kỹ thuật đang tồn tại. | Hợp nhất ba bản sao quy tắc phí và bổ sung test tương đương. |
-| **Lãi nợ (interest)** | Chi phí hoặc rủi ro tăng thêm mỗi khi tiếp tục phát triển, vận hành và thay đổi trên cấu trúc đó. | Mỗi lần đổi phí phải sửa ba nơi, review lâu hơn và dễ quên một nơi. |
-| **Trả nợ** | Cải thiện có mục tiêu nhằm giảm gánh nặng trong tương lai. | Tách một chính sách dùng chung và chuyển các bên gọi qua chính sách ấy. |
-| **Tiếp tục mang nợ** | Giữ nguyên thiết kế hiện tại trong một thời gian, với hệ quả được chấp nhận. | Chưa refactor vì nhánh tích hợp cũ sẽ ngừng sử dụng trong một tháng. |
+| **Principal** | The effort required to remove or reduce the existing technical burden. | Consolidating three copies of a fee rule and adding equivalent tests. |
+| **Interest** | The extra cost or risk incurred each time development, operations, and changes continue on top of that structure. | Every fee change requires editing three places, reviews take longer, and it is easy to miss one place. |
+| **Paying down debt** | Targeted improvement aimed at reducing future burden. | Extracting a shared policy and migrating callers to use that policy. |
+| **Continuing to carry debt** | Keeping the current design for a period of time, with accepted consequences. | Deferring refactoring because the legacy integration branch will be retired in one month. |
 
-Đây là **ẩn dụ giúp thảo luận**, không phải công thức tài chính chính xác. “Lãi” không nhất thiết tăng đều theo ngày và không phải khoản nợ nào cũng có thể quy đổi chắc chắn thành tiền.
+This is a **metaphor to aid discussion**, not an exact financial formula. "Interest" does not necessarily compound evenly every day, and not every debt item can be reliably converted into money.
 
-Đặc biệt, **nợ kỹ thuật không phải luôn là lỗi đạo đức hoặc quyết định thiếu chuyên nghiệp**. Có trường hợp nhóm chủ động chọn giải pháp giới hạn để kiểm chứng sản phẩm sớm, ghi nhận tác động và lập kế hoạch cải thiện khi nhu cầu được xác nhận.
+In particular, **technical debt is not always a moral failing or an unprofessional decision**. There are cases where a team intentionally chooses a limited solution to validate a product early, records the impact, and plans improvements once the need is confirmed.
 
-## 3. Khác biệt cốt lõi: bug nói về điều đang sai, nợ nói về chi phí thay đổi
+## 3. Core Difference: Bugs Are About What Is Wrong Now, Debt Is About the Cost of Change
 
-Hãy so sánh theo tiêu chí:
+Let's compare by criteria:
 
-| Tiêu chí | Lỗi/khuyết điểm thông thường | Nợ kỹ thuật |
+| Criterion | Ordinary Bug / Defect | Technical Debt |
 | --- | --- | --- |
-| **Câu hỏi chính** | Phần mềm **đang** làm gì sai so với hợp đồng? | Cấu trúc hoặc quyết định nào khiến **việc tiếp theo** tốn kém/rủi ro? |
-| **Dấu hiệu trực tiếp** | Có đầu vào hoặc bối cảnh gây ra kết quả không đúng. | Có công việc lặp, thay đổi lan rộng, khó kiểm thử hoặc khó vận hành có thể chỉ ra. |
-| **Cần có lỗi chức năng hiện tại?** | Thường có sự sai lệch hiện tại so với yêu cầu. | **Không bắt buộc**; hệ thống có thể vẫn chạy đúng. |
-| **Cách khắc phục chính** | Sửa kết quả, điều kiện, hợp đồng hoặc tác dụng phụ bị sai. | Cải thiện cấu trúc, kiểm thử, phụ thuộc hoặc quy trình gây gánh nặng. |
-| **Bằng chứng xác nhận** | Test thất bại trước sửa và thành công sau sửa, hoặc dữ liệu vận hành chứng minh lỗi. | Thay đổi trở nên ít lan rộng hơn, dễ kiểm chứng hơn, giảm lỗi lặp hoặc giảm chi phí có cơ sở. |
-| **Ưu tiên** | Dựa trên mức ảnh hưởng, độ nghiêm trọng, khả năng tái hiện và rủi ro. | Dựa trên “lãi” đang trả, xác suất cần thay đổi, mức rủi ro và chi phí cải thiện. |
-| **Có thể cùng xuất hiện?** | **Có.** | **Có.** |
+| **Primary question** | What is the software **currently** doing wrong against its contract? | Which structure or decision makes **the next piece of work** costly or risky? |
+| **Direct symptom** | There is an input or context producing an incorrect result. | There is identifiable duplicated work, widespread change, hard-to-test code, or difficult operations. |
+| **Requires a current functional error?** | Usually involves a current deviation from requirements. | **Not required**; the system may still run correctly. |
+| **Primary fix** | Fix the incorrect result, condition, contract, or side effect. | Improve the structure, tests, dependencies, or process causing the burden. |
+| **Verification evidence** | Tests fail before the fix and pass after, or operational data proves the error. | Changes become less widespread, easier to verify, have fewer repeated errors, or show well-founded cost reduction. |
+| **Prioritization** | Based on impact, severity, reproducibility, and risk. | Based on "interest" being paid, probability of change, risk level, and improvement cost. |
+| **Can they appear together?** | **Yes.** | **Yes.** |
 
-Ví dụ một hàm tính phí dùng toán tử **>** thay vì **>=** ở ngưỡng miễn phí: đây là **bug** nếu hợp đồng quy định “từ ngưỡng trở lên”.
+For example, a fee calculation function uses **>** instead of **>=** at the free-shipping threshold: this is a **bug** if the contract specifies "from the threshold and above."
 
-Ví dụ cùng công thức phí được sao chép ở năm luồng nhưng hiện đều tính đúng: đây **có thể là nợ kỹ thuật**, vì một thay đổi chính sách phải được triển khai ở nhiều nơi. Chưa có bug nhưng đã tồn tại gánh nặng thay đổi và nguy cơ bỏ sót.
+For example, the same fee formula is copied across five flows, and all currently calculate correctly: this **can be technical debt**, because a policy change must be rolled out in multiple places. There is no bug yet, but a burden of change and risk of omission already exist.
 
-Khi một bản sao không được cập nhật và tính sai phí, **bug và nợ xuất hiện đồng thời**. Sửa số phí sai giải quyết triệu chứng hiện tại; loại bỏ việc sao chép có thể giảm nguy cơ lỗi tương tự tái diễn.
+When one copy is not updated and calculates the wrong fee, **bug and debt appear simultaneously**. Fixing the wrong fee addresses the current symptom; eliminating the duplication can reduce the risk of similar errors recurring.
 
-## 4. Không phải mọi khuyết điểm đều là nợ kỹ thuật
+## 4. Not Every Flaw Is Technical Debt
 
-“Khuyết điểm” trong ngôn ngữ đời thường có thể bao gồm nhiều dạng: sai hành vi, đặt tên chưa tốt, thiếu test, thiết kế khó sửa hoặc tài liệu lỗi thời. Trong công việc kỹ thuật, nên **phân loại theo câu hỏi cần giải quyết**.
+"Flaw" in everyday language can cover many forms: wrong behavior, poor naming, missing tests, hard-to-modify design, or outdated documentation. In engineering work, we should **classify by the question that needs to be solved**.
 
-| Tình huống | Phân loại ban đầu hợp lý | Vì sao |
+| Situation | Reasonable Initial Classification | Why |
 | --- | --- | --- |
-| Phí giao hàng tại đúng ngưỡng 500.000 VND bị tính sai | **Bug** | Có kết quả trái quy tắc hiện hành. |
-| Cùng quy tắc phí nằm ở ba file, hiện vẫn tính đúng | **Nợ kỹ thuật tiềm năng** | Mỗi lần đổi phí phải sửa nhiều nơi; cần xác minh các luồng có thực sự cùng chính sách. |
-| Một tên biến nội bộ khó hiểu ở phương thức ít thay đổi | **Vấn đề dễ đọc / cải thiện nhỏ**, chưa chắc là nợ đáng theo dõi | Chưa thấy chi phí tương lai đủ đáng kể để cần quản trị như một khoản nợ. |
-| Hệ thống chưa hỗ trợ xuất PDF dù chưa từng cam kết | **Thiếu tính năng** | Chưa phải hành vi sai hoặc một gánh nặng kiến trúc. |
-| Dùng một thư viện ổn định, được hỗ trợ, có hợp đồng phù hợp | **Đánh đổi kỹ thuật bình thường** | Sự tồn tại của phụ thuộc không tự tạo nợ. |
-| Bỏ test cho luồng hoàn tiền để kịp phát hành, khiến mỗi sửa đổi phải test tay tốn thời gian | **Nợ kiểm thử; có thể kèm rủi ro chất lượng hiện tại** | Có gánh nặng xác minh rõ và nguy cơ hồi quy. |
-| Một lỗ hổng cho phép người khác đọc dữ liệu riêng tư | **Vấn đề bảo mật cần xử lý theo mức rủi ro** | Không được giảm mức ưu tiên chỉ vì gọi là “nợ”. |
-| Một thư viện cũ không còn được vá, ngăn nâng nền tảng | **Nợ phụ thuộc, có thể kèm lỗ hổng bảo mật** | Vừa làm thay đổi khó, vừa có thể tạo rủi ro hiện tại. |
+| Delivery fee at the exact 500,000 VND threshold is calculated incorrectly | **Bug** | Produces a result contrary to current rules. |
+| Same fee rule exists in three files, currently still calculates correctly | **Potential technical debt** | Every fee change requires editing multiple places; need to verify whether the flows truly share the same policy. |
+| An unclear local variable name in a rarely changed method | **Readability issue / minor improvement**, not necessarily debt worth tracking | No significant future cost observed to warrant managing as a debt item. |
+| System does not support PDF export yet, though never promised | **Missing feature** | Neither wrong behavior nor an architectural burden. |
+| Using a stable, supported library with a suitable contract | **Normal technical trade-off** | The existence of a dependency does not by itself create debt. |
+| Skipping tests for the refund flow to meet a release, making every edit require slow manual testing | **Test debt; possibly accompanied by current quality risk** | Clear verification burden and regression risk. |
+| A vulnerability allowing someone to read private data | **Security issue requiring risk-based handling** | Must not be deprioritized just by calling it "debt." |
+| An old, unpatched library blocking platform upgrades | **Dependency debt, possibly with security vulnerabilities** | Both makes changes hard and may create current risk. |
 
-**Không dùng “technical debt” để làm nhẹ đi lỗi bảo mật, thất thoát tiền hoặc vi phạm dữ liệu.** Những vấn đề có tác động hiện tại cần được đánh giá và xử lý theo mức độ nghiêm trọng thực tế, dù nguyên nhân sâu xa có liên quan đến nợ kỹ thuật.
+**Do not use "technical debt" to downplay security vulnerabilities, financial loss, or data breaches.** Issues with current impact must be assessed and handled according to their actual severity, even if the root cause is related to technical debt.
 
-## 5. Ví dụ Java: mã chạy đúng nhưng tích lũy gánh nặng
+## 5. Java Example: Code That Runs Correctly but Accumulates Burden
 
-Giả sử hai luồng **web** và **đối tác** đều sử dụng **cùng chính sách** phí giao hàng:
+Suppose both the **web** and **partner** flows use the **same shipping fee policy**:
 
-- Tổng tiền hàng không được âm.
-- Đơn từ **500.000 VND** trở lên miễn phí giao hàng tiêu chuẩn.
-- Dưới ngưỡng, phí tiêu chuẩn là **30.000 VND**.
-- Giao nhanh cộng **20.000 VND** ở mọi trường hợp.
+- Merchandise subtotal must not be negative.
+- Orders from **500,000 VND** and above qualify for free standard shipping.
+- Below the threshold, the standard fee is **30,000 VND**.
+- Express shipping adds **20,000 VND** in all cases.
 
-Một thiết kế ban đầu sao chép công thức ở hai phương thức:
+An initial design copies the formula into two methods:
 
 ~~~java
 public final class LegacyShippingFees {
@@ -119,57 +119,57 @@ public final class LegacyShippingFees {
 }
 ~~~
 
-Hai phương thức này đều **đúng** theo chính sách giả định. Nếu gọi với **500.000 VND, giao tiêu chuẩn**, cả hai trả **0**.
+Both methods are **correct** under the assumed policy. If called with **500,000 VND, standard shipping**, both return **0**.
 
-Vấn đề nằm ở **cấu trúc phụ thuộc của thay đổi**. Khi doanh nghiệp đổi ngưỡng, người sửa phải nhớ hai nơi. Nếu có thêm luồng mobile và batch, số nơi cần giữ đồng bộ có thể tăng.
+The problem lies in the **dependency structure of change**. When the business changes the threshold, the developer must remember two places. If mobile and batch flows are added, the number of places to keep in sync can grow.
 
-Vì sao đây là một ứng viên nợ kỹ thuật chứ không phải chỉ một sở thích code style?
+Why is this a technical debt candidate rather than merely a code style preference?
 
-1. Hai luồng **được xác nhận dùng cùng quy tắc**.
-2. Quy tắc có khả năng thay đổi theo chính sách sản phẩm.
-3. Mỗi lần đổi có **chi phí chỉnh sửa và review lặp**.
-4. Nếu bỏ sót một luồng, cùng một đơn có thể bị tính phí khác nhau.
-5. Có phương án cụ thể để tập trung chính sách mà không trộn các trách nhiệm không liên quan.
+1. The two flows **are confirmed to share the same rule**.
+2. The rule is likely to change with product policy.
+3. Each change incurs **repeated editing and review costs**.
+4. If one flow is missed, the same order could be charged different fees.
+5. There is a concrete plan to centralize the policy without mixing unrelated responsibilities.
 
-Nếu hai luồng có **chính sách thực sự độc lập**, việc tách riêng chưa chắc là nợ. Hợp nhất sai những quy tắc chỉ “trông giống nhau” có thể tạo ghép nối mới nguy hiểm hơn.
+If the two flows have **genuinely independent policies**, keeping them separate is not necessarily debt. Wrongly merging rules that merely "look similar" can create new, more dangerous coupling.
 
-## 6. Từ nợ kỹ thuật đến bug: một thay đổi có thể làm lộ rủi ro
+## 6. From Technical Debt to Bug: A Change Can Expose Risk
 
-Sau một thời gian, yêu cầu mới được phê duyệt: ngưỡng miễn phí tiêu chuẩn đổi thành **600.000 VND** cho **cả hai luồng**.
+After some time, a new requirement is approved: the free standard shipping threshold changes to **600,000 VND** for **both flows**.
 
-Developer sửa web nhưng quên đối tác. Giờ mã ở hai nơi có dạng:
+A developer updates web but forgets partner. Now the code in the two places looks like this:
 
 ~~~java
-// Web: đã cập nhật theo chính sách mới.
+// Web: updated to the new policy.
 long webBase = subtotalVnd >= 600_000L ? 0L : 30_000L;
 
-// Đối tác: vẫn dùng ngưỡng cũ.
+// Partner: still using the old threshold.
 long partnerBase = subtotalVnd >= 500_000L ? 0L : 30_000L;
 ~~~
 
-Với tổng tiền **550.000 VND** và giao tiêu chuẩn:
+With a subtotal of **550,000 VND** and standard shipping:
 
-| Luồng | Kết quả thực tế | Kỳ vọng theo chính sách mới | Đánh giá |
+| Flow | Actual Result | Expected Under New Policy | Assessment |
 | --- | ---: | ---: | --- |
-| Web | 30.000 | 30.000 | Đúng. |
-| Đối tác | 0 | 30.000 | **Sai: bug.** |
+| Web | 30,000 | 30,000 | Correct. |
+| Partner | 0 | 30,000 | **Wrong: bug.** |
 
-Tại thời điểm này:
+At this point:
 
-- **Bug:** luồng đối tác trả sai phí theo hợp đồng mới.
-- **Nợ kỹ thuật nền:** một quy tắc dùng chung có nhiều bản sao cần duy trì.
-- **Tác động của “lãi nợ”:** tăng công sức sửa, tăng nguy cơ quên một nơi, tăng kiểm thử hồi quy cho mỗi thay đổi.
+- **Bug:** the partner flow returns the wrong fee under the new contract.
+- **Underlying technical debt:** a shared rule has multiple copies that must be maintained.
+- **Impact of "interest":** increased editing effort, higher risk of missing a place, more regression testing for every change.
 
-Phân biệt hai việc giúp tránh hai thái cực:
+Distinguishing the two tasks helps avoid two extremes:
 
-- **Chỉ sửa bug:** đổi ngưỡng trong luồng đối tác thì tính phí đúng trở lại, nhưng cấu trúc sao chép vẫn còn.
-- **Chỉ refactor:** gom hai phương thức vào một helper nhưng để ngưỡng cũ thì code có thể gọn hơn mà **vẫn sai nghiệp vụ**.
+- **Bug fix only:** changing the threshold in the partner flow makes the fee calculation right again, but the duplicated structure remains.
+- **Refactor only:** grouping the two methods into one helper while keeping the old threshold might make the code cleaner while **still being business-incorrect**.
 
-Cả **tính đúng hiện tại** và **khả năng thay đổi tương lai** đều cần được quan tâm, nhưng bằng chứng hoàn thành của chúng khác nhau.
+Both **current correctness** and **future changeability** need attention, but their verification criteria are different.
 
-## 7. Trả nợ bằng cách đưa quy tắc đến một nơi sở hữu rõ
+## 7. Paying Down Debt by Giving the Rule a Clear Owner
 
-Khi có cơ sở rằng web và đối tác thực sự dùng cùng chính sách, ta có thể đưa phép tính về một thành phần:
+Once there is evidence that web and partner truly use the same policy, we can place the calculation in a single component:
 
 ~~~java
 public final class ShippingFeePolicy {
@@ -195,32 +195,32 @@ public final class ShippingFeePolicy {
 }
 ~~~
 
-Hai luồng giờ gọi cùng một hợp đồng:
+Both flows now call the same contract:
 
 ~~~java
 long webFee = ShippingFeePolicy.calculate(subtotalVnd, express);
 long partnerFee = ShippingFeePolicy.calculate(subtotalVnd, express);
 ~~~
 
-Đây là ví dụ đơn giản. Trong hệ thống thực, cần xác định nơi sở hữu chính sách, đơn vị tiền tệ, cấu hình theo thời điểm hiệu lực và các điều kiện khác trước khi hợp nhất.
+This is a simple example. In a real system, you need to determine policy ownership, currency units, effective-date configuration, and other conditions before consolidating.
 
-**Mục tiêu trả nợ không phải chỉ giảm dòng mã.** Giá trị dự kiến là:
+**The goal of paying down debt is not just reducing lines of code.** The expected value is:
 
-- Một thay đổi chính sách được thực hiện ở một nơi chịu trách nhiệm.
-- Hai luồng sử dụng cùng điều kiện và cách tính.
-- Test biên cho chính sách được viết một cách có chủ đích.
-- Người bảo trì biết nơi tìm và sửa quy tắc trong những thay đổi tiếp theo.
+- A policy change is made in one responsible place.
+- Both flows use the same conditions and calculation.
+- Boundary tests for the policy are written intentionally.
+- Maintainers know where to find and update the rule in future changes.
 
-Tạo thêm nhiều lớp **FeeFacade → FeeManager → FeeProcessor → ShippingFeePolicy** chỉ để chuyển lời gọi có thể làm tăng nợ do gián tiếp không cần thiết. Cần cải thiện **chi phí thay đổi**, không chạy theo số lớp hay số dòng thấp nhất.
+Creating extra layers like **FeeFacade → FeeManager → FeeProcessor → ShippingFeePolicy** just to forward calls can increase debt due to unnecessary indirection. You want to improve the **cost of change**, not chase the lowest class count or line count.
 
-## 8. Kiểm thử cần chứng minh hai việc khác nhau
+## 8. Tests Need to Prove Two Different Things
 
-Một bộ kiểm thử đủ rõ cần bảo vệ:
+A sufficiently clear test suite should protect:
 
-1. **Kết quả đúng theo quy tắc hiện hành**: tổng dưới ngưỡng phải trả phí, tại ngưỡng phải miễn phí tiêu chuẩn.
-2. **Các luồng dùng chung chính sách**: web và đối tác không tự tính theo công thức khác nhau khi hợp đồng yêu cầu giống nhau.
+1. **Correct results under current rules**: subtotals below the threshold pay the fee; at the threshold, standard shipping is free.
+2. **Flows sharing the policy**: web and partner do not independently calculate with different formulas when the contract requires them to match.
 
-Ví dụ JUnit 5 cho ShippingFeePolicy:
+JUnit 5 example for ShippingFeePolicy:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -261,318 +261,318 @@ class ShippingFeePolicyTest {
 }
 ~~~
 
-Các kết quả **30.000, 0, 20.000, 50.000** được suy từ đặc tả, **không lấy từ chính hàm đang kiểm thử**.
+The results **30,000, 0, 20,000, 50,000** are derived from the specification, **not taken from the function under test**.
 
-Test của ShippingFeePolicy chưa chứng minh mọi caller đã chuyển sang dùng nó. Trong hệ thống thật, cần test tích hợp hoặc kiểm tra đường gọi của **web** và **đối tác**, đồng thời bảo vệ các hợp đồng bên ngoài như HTTP response hoặc dữ liệu được ghi.
+Tests for ShippingFeePolicy do not yet prove that all callers have migrated to use it. In a real system, integration tests or call-path checks for **web** and **partner** are needed, along with protecting external contracts such as HTTP responses or persisted data.
 
-### Nên xử lý bug và refactor theo thứ tự nào?
+### In What Order Should Bugs and Refactoring Be Handled?
 
-Tùy độ rủi ro và nhu cầu phát hành:
+Depending on risk and release needs:
 
-- Khi có lỗi đang gây hại: ưu tiên **bản vá nhỏ kèm test tái hiện**, rồi trả nợ ở một thay đổi riêng nếu hợp lý.
-- Khi refactor đủ nhỏ và có bằng chứng tốt: có thể thực hiện **cơ học giữ hành vi** trước, sau đó sửa quy tắc và test mới.
-- Khi cần gấp trên nhánh bảo trì: tránh ép đợt refactor diện rộng vào bản vá khẩn cấp.
-- Với dữ liệu, giao dịch và phân quyền: yêu cầu kiểm thử tích hợp và quy trình triển khai phù hợp, không chỉ unit test.
+- When a bug is actively causing harm: prioritize a **small patch with a reproduction test**, then pay down the debt in a separate change if appropriate.
+- When the refactor is small enough and well-evidenced: you can perform a **behavior-preserving mechanical refactor** first, then update the new rule and tests.
+- When urgent on a maintenance branch: avoid forcing a broad refactor into an emergency patch.
+- For data, transactions, and authorization: require appropriate integration tests and deployment procedures, not just unit tests.
 
-**Một thay đổi có thể giải quyết cả bug và nợ**, nhưng trong review vẫn nên chỉ rõ phần nào sửa kết quả hiện tại, phần nào giảm gánh nặng cấu trúc.
+**A single change can address both bug and debt**, but in review it should still be clear which part fixes the current output and which part reduces structural burden.
 
-## 9. Nợ kỹ thuật có thể được tạo ra có chủ đích hoặc vô tình
+## 9. Technical Debt Can Be Created Intentionally or Unintentionally
 
-Một cách phân loại hữu ích dựa trên mức độ hiểu biết và thái độ chấp nhận đánh đổi:
+A useful classification is based on awareness and attitude toward accepting trade-offs:
 
-| Bối cảnh | Ví dụ | Cách đánh giá |
+| Context | Example | How to Evaluate |
 | --- | --- | --- |
-| **Có chủ đích, cân nhắc** | Dùng giải pháp giản lược cho thử nghiệm sản phẩm 2 tuần, ghi rõ khi nào phải nâng cấp. | Có thể là khoản nợ được chấp nhận hợp lý, cần biết phạm vi và thời điểm xem lại. |
-| **Có chủ đích nhưng thiếu kiểm soát** | Bỏ tất cả test để kịp deadline dù tính năng liên quan đến tiền và không có kế hoạch bảo vệ. | Rủi ro cao; không thể xem “có chủ đích” là đủ biện minh. |
-| **Vô tình do chưa hiểu rõ** | Sao chép quy tắc trước khi biết chúng cần được quản lý chung. | Cần cải thiện khi hiểu được hợp đồng và tác động. |
-| **Phát sinh khi bối cảnh thay đổi** | Thiết kế cho một nhà cung cấp trở nên khó mở rộng khi phải tích hợp nhiều nhà cung cấp. | Không nhất thiết là quyết định sai ở thời điểm ban đầu. |
-| **Tích lũy vì bỏ qua bảo trì** | Lặp đi lặp lại nâng thư viện chậm, workarounds tăng và thay đổi nền tảng ngày càng khó. | Cần làm rõ “lãi” và rủi ro tiếp tục mang nợ. |
+| **Intentional, deliberate** | Using a simplified solution for a 2-week product experiment, noting when it must be upgraded. | Can be a reasonably accepted debt item; scope and review time must be known. |
+| **Intentional but uncontrolled** | Skipping all tests to meet a deadline even though the feature involves money and has no safety plan. | High risk; "intentional" cannot serve as sufficient justification. |
+| **Unintentional due to incomplete understanding** | Copying rules before realizing they need to be managed together. | Needs improvement once contracts and impacts are understood. |
+| **Emerging when context changes** | A design for a single vendor becomes hard to extend when multiple vendors must be integrated. | Not necessarily a wrong decision at the time it was made. |
+| **Accumulated from neglecting maintenance** | Repeatedly delaying library upgrades; workarounds grow and platform changes get harder. | Need to make the "interest" and risk of continuing to carry debt explicit. |
 
-Tránh phân loại nợ thành **tội lỗi của người viết mã trước**. Một thiết kế phù hợp tại thời điểm trước có thể trở thành gánh nặng khi tải, quy tắc hoặc tổ chức thay đổi.
+Avoid classifying debt as **the fault of the previous author**. A design appropriate at an earlier time can become a burden when load, rules, or organization change.
 
-Điều cần xem là **hệ thống hiện tại cần gì**, những ràng buộc cũ còn đúng không và có phương án cải thiện hợp lý hay không.
+What matters is **what the current system needs**, whether old constraints still hold, and whether a reasonable improvement path exists.
 
-## 10. Nợ kỹ thuật không chỉ là mã nguồn
+## 10. Technical Debt Is Not Just Source Code
 
-Những gánh nặng có thể xuất hiện ở nhiều lớp của hệ thống:
+Burdens can appear across many layers of a system:
 
-| Dạng nợ | Dấu hiệu thường gặp | “Lãi” có thể trả |
+| Type of Debt | Common Symptoms | Possible "Interest" Paid |
 | --- | --- | --- |
-| **Nợ mã nguồn / cấu trúc** | Trùng quy tắc, lớp nhiều trách nhiệm, phụ thuộc vòng. | Sửa một yêu cầu phải chạm nhiều nơi, dễ gây lỗi hồi quy. |
-| **Nợ kiến trúc** | Ranh giới module mờ, tích hợp bên ngoài lan vào nghiệp vụ. | Thêm tính năng hoặc thay nhà cung cấp cần thay đổi diện rộng. |
-| **Nợ kiểm thử** | Thiếu test ở các điểm rủi ro, fixture khó tạo, suite chậm hoặc không ổn định. | Tăng thời gian xác minh, sợ refactor, lỗi lọt qua. |
-| **Nợ dữ liệu** | Schema khó mở rộng, migration thiếu kế hoạch, định nghĩa dữ liệu thiếu thống nhất. | Phải chuyển đổi thủ công, tăng rủi ro dữ liệu sai khi thêm chức năng. |
-| **Nợ vận hành** | Thiếu observability, runbook lỗi thời, triển khai và khôi phục thủ công. | Mất thời gian điều tra, phục hồi chậm khi sự cố. |
-| **Nợ phụ thuộc** | Thư viện hoặc nền tảng lỗi thời, không còn được bảo trì. | Nâng cấp bị chặn, nguy cơ tương thích và bảo mật tăng. |
-| **Nợ tài liệu/hợp đồng** | API thay đổi mà ví dụ và hướng dẫn không cập nhật. | Tích hợp sai, cần hỏi chuyên gia, khó chuyển giao. |
+| **Code / structural debt** | Duplicated rules, multi-responsibility classes, circular dependencies. | Changing one requirement touches many places; high regression risk. |
+| **Architectural debt** | Blurry module boundaries; external integrations leaking into business logic. | Adding features or changing vendors requires widespread changes. |
+| **Test debt** | Missing tests at risky points, hard-to-build fixtures, slow or flaky suites. | Longer verification time, fear of refactoring, bugs slipping through. |
+| **Data debt** | Hard-to-extend schemas, unplanned migrations, inconsistent data definitions. | Manual conversions required; higher risk of corrupt data when adding features. |
+| **Operational debt** | Lack of observability, outdated runbooks, manual deployments and recovery. | Time lost investigating; slow recovery during incidents. |
+| **Dependency debt** | Outdated libraries or platforms no longer maintained. | Upgrades blocked; rising compatibility and security risks. |
+| **Documentation / contract debt** | APIs change without updating examples and guides. | Wrong integrations, needing to ask specialists, hard handovers. |
 
-Một dòng **TODO** không tự động đại diện cho khoản nợ đáng ưu tiên. Ngược lại, nhiều khoản nợ tồn tại **không có TODO nào**. Cần dựa vào gánh nặng và bằng chứng thực tế.
+A **TODO** comment does not automatically represent a priority debt item. Conversely, much debt exists **without any TODO**. Decisions should rely on actual burden and evidence.
 
-Đặc biệt, một lỗ hổng hoặc một tình trạng không đáp ứng yêu cầu pháp lý/bảo mật phải được quản trị theo **mức độ tác động hiện tại**, không chờ tới một “đợt trả nợ kỹ thuật” định kỳ.
+In particular, a vulnerability or non-compliance with legal/security requirements must be managed by **current impact level**, without waiting for a periodic "technical debt paydown sprint."
 
-## 11. Hiểu “lãi nợ” một cách có cơ sở
+## 11. Understanding "Interest" on a Solid Basis
 
-Trong ví dụ sao chép quy tắc, chi phí lặp có thể xuất hiện ở:
+In the duplicated rule example, repeated costs can appear in:
 
-- **Thời gian tìm kiếm:** xác định tất cả bản sao cần thay.
-- **Thời gian triển khai:** chỉnh nhiều nhánh và xử lý biến thể.
-- **Thời gian review:** so sánh để chắc chắn mọi luồng nhất quán.
-- **Thời gian kiểm thử:** chạy và đánh giá kết quả nhiều đường gọi.
-- **Rủi ro bỏ sót:** lỗi lọt production gây thêm công sửa và xử lý khách hàng.
-- **Khó thay đổi lớn hơn:** khi bổ sung kênh mới, không biết nên dùng bản sao nào.
+- **Search time:** locating all copies that need changing.
+- **Implementation time:** editing multiple branches and handling variants.
+- **Review time:** comparing to ensure all flows remain consistent.
+- **Testing time:** running and evaluating results across multiple call paths.
+- **Risk of omission:** bugs escaping to production causing extra rework and customer support.
+- **Harder large changes:** when adding a new channel, not knowing which copy to use.
 
-Nhưng không được tự kết luận “năm bản sao nghĩa là lãi gấp năm”. Chi phí còn phụ thuộc độ quen thuộc của nhóm, công cụ, tần suất đổi chính sách, độ khác biệt giữa các luồng và chất lượng test.
+However, do not automatically conclude "five copies means five times the interest." Cost also depends on team familiarity, tooling, frequency of policy changes, divergence between flows, and test quality.
 
-Có thể ghi nhận bằng chứng như:
+Evidence can be recorded such as:
 
-| Dấu hiệu | Cách thu thập hợp lý | Điều chưa thể kết luận |
+| Signal | Reasonable Way to Collect | What Cannot Be Concluded Yet |
 | --- | --- | --- |
-| Một thay đổi phí phải sửa bốn file | Xem PR/diff của các lần đổi trước. | Chưa biết cả bốn file đều là nợ; có thể thuộc bốn trách nhiệm hợp lệ. |
-| Mỗi lần đổi chính sách mất 2 ngày review | So sánh lịch sử PR cùng loại và nguyên nhân chờ. | Không thể quy toàn bộ 2 ngày cho trùng lặp mã. |
-| Có ba lỗi bỏ sót cập nhật ở các kênh | Liên kết bug với thay đổi và điểm phát sinh. | Không chắc mọi lỗi đều do một nguyên nhân. |
-| Test tích hợp mất 40 phút và hay thất bại ngẫu nhiên | Quan sát thời gian, flaky rate và log. | Không nhất thiết rút ngắn bằng mọi giá nếu test bảo vệ rủi ro quan trọng. |
+| One fee change had to edit four files | Inspect PRs/diffs from previous changes. | Do not yet know all four files are debt; they might belong to four valid responsibilities. |
+| Each policy change takes 2 days of review | Compare history of similar PRs and wait reasons. | Cannot attribute the entire 2 days to code duplication. |
+| Three missed-update bugs across channels | Link bugs to the changes and origin points. | Not certain every bug stems from one cause. |
+| Integration tests take 40 minutes and fail randomly | Observe duration, flaky rate, and logs. | Not necessarily worth shortening at any cost if tests protect critical risks. |
 
-**Chứng minh nợ kỹ thuật mạnh nhất** là chỉ ra được một quan hệ có thể kiểm tra: **cấu trúc X khiến loại thay đổi Y tốn công hoặc rủi ro hơn; cải thiện Z được kỳ vọng giảm gánh nặng đó**.
+**The strongest proof of technical debt** is showing a testable relationship: **structure X makes change type Y more costly or risky; improvement Z is expected to reduce that burden**.
 
-## 12. “Trả gốc” không bảo đảm “tiết kiệm lãi” ngay lập tức
+## 12. "Paying Principal" Does Not Guarantee Immediate "Interest Savings"
 
-Một refactor có thể tốn công hôm nay nhưng chỉ mang lợi ích khi có thay đổi tương tự trong tương lai. Nếu hệ thống sắp bị thay thế, lợi ích dự kiến có thể thấp.
+A refactor may cost effort today while only paying off when similar changes occur in the future. If the system is about to be replaced, the expected benefit may be low.
 
-Hãy xét hai tình huống:
+Consider two scenarios:
 
-**Trường hợp A:** Một service sẽ liên tục thêm chính sách mới mỗi tháng. Cùng một chính sách đang bị sao chép ở nhiều luồng. Hợp nhất hợp đồng có thể giảm chi phí và nguy cơ trong nhiều lần thay đổi.
+**Case A:** A service will continuously add new policies every month. The same policy is currently copied across multiple flows. Consolidating the contract can reduce cost and risk across many changes.
 
-**Trường hợp B:** Một ứng dụng nội bộ nhỏ sẽ ngừng dùng trong vài tuần. Có một lớp dài nhưng ổn định, không có thay đổi dự kiến và không chứa lỗ hổng hay lỗi nghiêm trọng. Một đợt refactor lớn có thể không tạo đủ giá trị so với chi phí và rủi ro triển khai.
+**Case B:** A small internal application will be decommissioned in a few weeks. It has a long but stable class, no planned changes, and no known vulnerabilities or severe bugs. A major refactor may not yield enough value relative to its cost and deployment risk.
 
-Vì vậy, **không phải mọi khoản nợ đều phải trả ngay**. Quyết định cần xem thời gian sử dụng còn lại, nhu cầu dự kiến, hậu quả lỗi, công sức trả nợ và mức chắc chắn của bằng chứng.
+Therefore, **not every debt item must be paid down immediately**. Decisions should weigh remaining lifetime, expected demand, bug consequences, paydown effort, and certainty of evidence.
 
-Tuy nhiên, **nợ có rủi ro hiện tại cao** (chẳng hạn tình trạng có thể làm mất dữ liệu hoặc kiểm soát quyền không đủ) không nên bị trì hoãn chỉ vì khó ước lượng lợi ích của refactor. Khi ấy cần quản trị rủi ro trực tiếp.
+However, **debt with high current risk** (such as conditions that could lose data or provide insufficient access control) should not be delayed simply because refactoring benefits are hard to estimate. In such cases, manage the risk directly.
 
-## 13. Ưu tiên trả nợ dựa trên hậu quả, không dựa trên độ “xấu”
+## 13. Prioritize Debt Paydown by Consequences, Not "Ugliness"
 
-Một backlog nợ kỹ thuật có thể được sắp xếp theo:
+A technical debt backlog can be ordered by:
 
-1. **Rủi ro hiện tại:** có nguy cơ bảo mật, mất dữ liệu, gián đoạn hay tác động lớn tới khách hàng không?
-2. **Tần suất chạm vào:** thành phần có được sửa thường xuyên không, hay gần như không đổi?
-3. **Mức cản trở:** một thay đổi bình thường phải vòng qua bao nhiêu bước, file hoặc nhóm?
-4. **Khả năng gây lỗi hồi quy:** có lịch sử bỏ sót, khó test hoặc khó đối soát không?
-5. **Công sức trả nợ:** cải thiện cần bao nhiêu công, có thể chia nhỏ không?
-6. **Mức chắc chắn:** có biết rõ nguyên nhân và giải pháp, hay chỉ đang nghi ngờ?
-7. **Thời hạn/điểm kích hoạt:** sắp có tính năng phụ thuộc vào khu vực đó hay đợt nâng cấp bắt buộc?
-8. **Ngân sách kiểm chứng:** có test, công cụ và phương án rollback phù hợp không?
+1. **Current risk:** is there security, data loss, outage, or major customer impact risk?
+2. **Touch frequency:** is the component edited often, or almost unchanged?
+3. **Friction level:** how many steps, files, or teams must a normal change work around?
+4. **Regression likelihood:** is there a history of omissions, hard testing, or hard reconciliation?
+5. **Paydown effort:** how much effort does improvement take, and can it be split?
+6. **Certainty:** are root cause and solution clear, or only suspected?
+7. **Deadlines / triggers:** is an upcoming feature depending on that area or a mandatory upgrade?
+8. **Verification budget:** are suitable tests, tooling, and rollback plans available?
 
-Một ma trận định tính:
+A qualitative matrix:
 
-| Nợ kỹ thuật | Tần suất thay đổi | Hậu quả khi sai | Chi phí cải thiện | Hướng ưu tiên |
+| Technical Debt | Change Frequency | Consequence If Wrong | Improvement Cost | Priority Direction |
 | --- | --- | --- | --- | --- |
-| Chính sách giá bị sao chép ở nhiều kênh đang phát triển | Cao | Cao | Vừa | **Đáng xử lý sớm**, nhất là trước đợt đổi giá tiếp theo. |
-| Test hoàn tiền thiếu ca gửi trùng | Vừa | Rất cao | Vừa | **Ưu tiên bảo vệ rủi ro**, không đợi chỉ số code style. |
-| Tên biến chưa đẹp ở helper ít thay đổi | Thấp | Thấp | Thấp | Cải thiện khi chạm đúng vùng, không cần dự án riêng. |
-| Tầng tương thích cũ sẽ bỏ trong 2 tuần | Thấp | Thấp nếu đã cô lập | Cao | Có thể trì hoãn refactor, tập trung kế hoạch loại bỏ an toàn. |
-| Thư viện không còn được vá trong luồng xử lý nhạy cảm | Tùy | Có thể rất cao | Vừa/cao | Đánh giá bảo mật và hạn nâng cấp; không chỉ coi là việc dọn mã. |
+| Pricing policy copied across multiple growing channels | High | High | Medium | **Worth addressing early**, especially before the next price change. |
+| Refund tests missing duplicate submission case | Medium | Very high | Medium | **Prioritize risk protection**, do not wait for code style metrics. |
+| Poor variable names in a rarely changed helper | Low | Low | Low | Improve when touching the area; no separate project needed. |
+| Legacy compatibility layer to be removed in 2 weeks | Low | Low if isolated | High | Can defer refactoring; focus on a safe removal plan. |
+| Unpatched library in a sensitive processing flow | Varies | Potentially very high | Medium/high | Assess security and upgrade deadline; do not treat merely as code cleanup. |
 
-Bảng này là **mô hình minh họa**, không phải điểm số cố định cho mọi tổ chức.
+This table is an **illustrative model**, not fixed scoring for every organization.
 
-## 14. Ghi một khoản nợ đủ cụ thể để có thể hành động
+## 14. Recording a Debt Item Specifically Enough to Be Actionable
 
-Một issue ghi “code xấu, cần refactor” chưa giúp nhóm quyết định. Một mô tả có ích nên nêu **vấn đề, bằng chứng, tác động, hướng giải quyết, người sở hữu và thời điểm xem lại**.
+An issue saying "bad code, needs refactoring" does not help the team decide. A useful description should state **the problem, evidence, impact, proposed direction, owner, and review point**.
 
-Ví dụ **phiếu nợ kỹ thuật**:
+Example **technical debt ticket**:
 
 ~~~markdown
-## Nợ kỹ thuật: Quy tắc phí giao hàng bị sao chép
+## Technical Debt: Duplicated shipping fee rule
 
-**Phạm vi:** Web checkout và partner checkout.
-**Owner:** Nhóm chịu trách nhiệm chính sách phí.
-**Tình trạng:** Chưa xử lý; các luồng phải dùng cùng hợp đồng.
+**Scope:** Web checkout and partner checkout.
+**Owner:** Team responsible for fee policy.
+**Status:** Unresolved; flows must share the same contract.
 
-**Bằng chứng:**
-- Cùng công thức và ngưỡng nằm tại hai đường gọi.
-- Một thay đổi ngưỡng gần đây đã bỏ sót partner checkout.
-- Test hiện có chưa kiểm tra tính nhất quán giữa các luồng.
+**Evidence:**
+- Same formula and threshold appear in two call paths.
+- A recent threshold change missed partner checkout.
+- Existing tests do not verify consistency across flows.
 
-**Hệ quả:**
-- Thay đổi chính sách phải sửa nhiều nơi.
-- Tăng nguy cơ tính phí khác nhau cho cùng điều kiện.
+**Consequences:**
+- Policy changes require editing multiple places.
+- Increases risk of charging different fees under identical conditions.
 
-**Hướng cải thiện:**
-- Xác nhận hai luồng vẫn dùng chung một chính sách.
-- Đặt phép tính trong ShippingFeePolicy.
-- Chuyển caller và bổ sung test cho ngưỡng, phụ phí và hai đường tích hợp.
+**Improvement Direction:**
+- Confirm both flows still share one policy.
+- Place calculation in ShippingFeePolicy.
+- Migrate callers and add tests for threshold, surcharge, and both integration paths.
 
-**Tiêu chí hoàn tất:**
-- Các luồng sử dụng một nơi sở hữu quy tắc.
-- Test tại 599.999/600.000 VND và với giao nhanh đạt.
-- Không đổi ngoài ý muốn hợp đồng API hoặc tác dụng phụ.
+**Definition of Done:**
+- Flows use a single rule owner.
+- Tests at 599,999/600,000 VND and with express shipping pass.
+- No unintended changes to API contract or side effects.
 
-**Điểm xem lại:** Trước lần thay đổi chính sách phí tiếp theo.
+**Review Point:** Before the next fee policy change.
 ~~~
 
-Một phiếu tốt **không cần ước lượng chính xác “lãi mỗi tháng”** khi chưa có dữ liệu. Có thể dùng mô tả định tính và bổ sung quan sát dần.
+A good ticket **does not need an exact estimate of "monthly interest"** when data is lacking. Qualitative descriptions can be used and observations added over time.
 
-Đừng biến backlog thành nơi chứa mọi TODO và mọi ý tưởng làm đẹp mã. Nếu mọi việc đều mang nhãn “nợ”, nhóm sẽ khó phân biệt **nguy cơ thực tế** và **sở thích cá nhân**.
+Do not turn the backlog into a dumping ground for every TODO and every code beautification idea. If everything is labeled "debt," the team will struggle to separate **real risk** from **personal preference**.
 
-## 15. Làm thế nào xác minh một khoản nợ đã được giảm?
+## 15. How Do You Verify a Debt Item Has Been Reduced?
 
-Không nên chỉ ghi “đã xóa 300 dòng nên nợ đã hết”. Giảm dòng có thể làm mã tốt hơn, cũng có thể chuyển logic sang nơi khó tìm hoặc bỏ mất kiểm tra quan trọng.
+Do not merely write "deleted 300 lines so the debt is gone." Reducing lines can make code better, or it can move logic somewhere harder to find or drop important checks.
 
-Các tiêu chí có ý nghĩa hơn:
+More meaningful criteria:
 
-| Mục tiêu cải thiện | Bằng chứng phù hợp |
+| Improvement Goal | Appropriate Evidence |
 | --- | --- |
-| Giảm sửa trùng lặp | Một thay đổi quy tắc chỉ cần sửa nơi sở hữu chính; các caller không tự có bản sao. |
-| Giảm rủi ro hồi quy | Test trước/sau bảo vệ những đường quan trọng; ca đã gây lỗi không tái xuất hiện. |
-| Tăng khả năng hiểu | Người review xác định rõ nơi quy tắc nằm và đường đi tới tác dụng phụ. |
-| Giảm thời gian xác minh | Thời gian test/chạy thử được đo theo điều kiện tương đương và giảm hợp lý. |
-| Giảm phụ thuộc hạ tầng | SDK nhà cung cấp được cách ly, phần nghiệp vụ không cần biết chi tiết giao thức. |
-| Giảm nợ vận hành | Runbook và tín hiệu quan sát giúp giải quyết sự cố nhanh, được thử theo quy trình. |
+| Reduce duplicate edits | A rule change only requires editing the primary owner; callers hold no copies. |
+| Reduce regression risk | Before/after tests protect critical paths; previously failing cases do not recur. |
+| Improve understandability | Reviewers clearly locate where the rule lives and the path to side effects. |
+| Reduce verification time | Test/execution duration is measured under comparable conditions and drops reasonably. |
+| Reduce infrastructure coupling | Vendor SDK is isolated; business logic needs no protocol details. |
+| Reduce operational debt | Runbooks and observability signals help resolve incidents quickly and are tested by procedure. |
 
-Nếu mục tiêu chưa có bằng chứng, hãy ghi “đã refactor” thay vì tự khẳng định “đã giảm 80% nợ kỹ thuật”.
+If the goal lacks evidence, record "refactored" rather than claiming "reduced technical debt by 80%."
 
-**Nợ kỹ thuật không có đơn vị chuẩn chung** giống mét hay giây. LOC, số lớp, độ phức tạp, churn và thời gian review chỉ là những **tín hiệu**, không phải phép đo tuyệt đối cho “lượng nợ”.
+**Technical debt has no universal standard unit** like meters or seconds. LOC, class count, complexity, churn, and review time are only **signals**, not absolute measurements of "amount of debt."
 
-## 16. Hai sai lầm khi sử dụng ẩn dụ nợ
+## 16. Two Mistakes When Using the Debt Metaphor
 
-### Sai lầm A — “Code nào không hoàn hảo đều là nợ”
+### Mistake A — "Any imperfect code is debt"
 
-Mọi thiết kế đều có đánh đổi. Có những lựa chọn đơn giản nhưng phù hợp trong nhiều năm. Nếu không có gánh nặng hoặc rủi ro đáng kể, việc gọi chúng là nợ có thể làm nhóm mất tập trung vào vấn đề thật.
+Every design has trade-offs. There are simple choices that remain appropriate for years. Without meaningful burden or risk, calling them debt can distract the team from real problems.
 
-Câu hỏi tốt hơn: **“Đối với thay đổi hay mục tiêu nào, cấu trúc này đang tạo chi phí không cần thiết?”**
+Better question: **"For which change or goal is this structure creating unnecessary cost?"**
 
-### Sai lầm B — “Đã gọi là nợ thì có thể hoãn mọi thứ”
+### Mistake B — "Once it's called debt, everything can be postponed"
 
-Một lỗi đang làm mất tiền hoặc rò rỉ dữ liệu cần được đánh giá theo mức độ ảnh hưởng hiện tại. Việc gắn nhãn “technical debt” không làm thay đổi nghĩa vụ xử lý an toàn.
+A bug currently losing money or leaking data must be assessed by current impact. Applying the label "technical debt" does not alter the obligation to handle it safely.
 
-Câu hỏi tốt hơn: **“Đây là rủi ro hiện tại cần sửa ngay, hay gánh nặng tương lai có thể lập kế hoạch?”**
+Better question: **"Is this a current risk that needs fixing now, or a future burden that can be scheduled?"**
 
-Cũng cần tránh giả định trả nợ là một hoạt động hoàn toàn tách khỏi phát triển tính năng. Nếu đang sửa quy tắc phí, có thể nhân dịp đó **loại bỏ bản sao liên quan** và bổ sung test, miễn là phạm vi thay đổi đủ nhỏ để kiểm chứng.
+Also avoid assuming debt paydown is an activity completely separate from feature development. When modifying a fee rule, you can take the opportunity to **remove related duplicates** and add tests, provided the change scope stays small enough to verify.
 
-## 17. Khi nào nên trả nợ dần, khi nào cần một dự án riêng?
+## 17. When to Pay Down Incrementally vs. When a Separate Project Is Needed
 
-**Trả nợ dần trong thay đổi thường ngày** phù hợp khi:
+**Incremental paydown during daily changes** fits when:
 
-- Đoạn mã đang được sửa vì tính năng mới.
-- Refactor có phạm vi rõ và không đòi hỏi migration lớn.
-- Có test đủ tốt hoặc có thể bổ sung test trước.
-- Cải thiện làm giảm công việc ngay trong thay đổi đang thực hiện.
+- The code is already being modified for a new feature.
+- The refactor has a clear scope and does not require a large migration.
+- Good tests exist or tests can be added beforehand.
+- The improvement immediately reduces work within the ongoing change.
 
-**Dự án trả nợ riêng** có thể phù hợp khi:
+**A separate debt paydown project** may fit when:
 
-- Cần nâng cấp nền tảng lớn hoặc chuyển mô hình dữ liệu.
-- Có nhiều service cùng phải thay đổi hợp đồng.
-- Cần kế hoạch chuyển đổi, khả năng chạy song song và rollback.
-- Chi phí phải trả một lần lớn nhưng tạo năng lực cho nhiều thay đổi sau.
-- Rủi ro bảo mật/vận hành đòi hỏi phối hợp giữa các nhóm.
+- A major platform upgrade or data model migration is needed.
+- Multiple services must change contracts together.
+- A transition plan, parallel run capability, and rollback are needed.
+- A large one-time cost unlocks capability for many subsequent changes.
+- Security/operational risks require cross-team coordination.
 
-Trong cả hai trường hợp, ưu tiên **bước nhỏ có thể kiểm chứng**, lưu lại quyết định và không trộn thay đổi định dạng hàng loạt với sửa bug nhạy cảm nếu không cần thiết.
+In both cases, prefer **small verifiable steps**, record decisions, and avoid mixing bulk formatting changes with sensitive bug fixes unnecessarily.
 
-## 18. Quy trình phân biệt bug, nợ và đánh đổi khi review
+## 18. Process for Distinguishing Bugs, Debt, and Trade-offs During Review
 
-Khi ai đó nói “đoạn này là nợ kỹ thuật”, hãy đi theo các bước:
+When someone says "this part is technical debt," follow these steps:
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện vấn đề trong mã"] --> B{"Đang vi phạm hành vi/hợp đồng hiện hành?"}
-    B -- "Có" --> C["Ghi bug hoặc rủi ro hiện tại"]
-    B -- "Không" --> D["Chưa có bug được chứng minh"]
-    C --> E{"Có nguyên nhân cấu trúc gây chi phí lặp?"}
+    A["Spot an issue in code"] --> B{"Violating current behavior/contract?"}
+    B -- "Yes" --> C["Log bug or current risk"]
+    B -- "No" --> D["No bug proven yet"]
+    C --> E{"Is there a structural cause creating repeated cost?"}
     D --> E
-    E -- "Có" --> F["Mô tả nợ: gánh nặng, bằng chứng, phương án"]
-    E -- "Chưa rõ" --> G["Đánh giá thêm, không tự gắn nhãn"]
-    F --> H["Ưu tiên theo tác động và chi phí cải thiện"]
-    G --> I["Giữ đánh đổi nếu phù hợp; theo dõi khi bối cảnh đổi"]
-    H --> J["Sửa/kiểm thử, đánh giá chi phí thay đổi sau cải thiện"]
+    E -- "Yes" --> F["Describe debt: burden, evidence, plan"]
+    E -- "Unclear" --> G["Evaluate further, do not auto-label"]
+    F --> H["Prioritize by impact and improvement cost"]
+    G --> I["Keep trade-off if fitting; monitor as context shifts"]
+    H --> J["Fix/test, evaluate cost of change after improvement"]
 ~~~
 
-Một câu hỏi quan trọng: **“Nếu cấu trúc vẫn giữ nguyên và có một yêu cầu mới trong tháng tới, nhóm sẽ phải làm gì thêm?”**. Nếu có thể chỉ ra các bước không cần thiết, khả năng đó là khoản nợ đáng điều tra sẽ rõ hơn.
+A key question: **"If the structure stays as is and a new requirement arrives next month, what extra work will the team have to do?"** If unnecessary steps can be pointed out, the case that this is debt worth investigating becomes clearer.
 
-Nếu hiện tại chỉ có lỗi độc lập, sửa xong và không còn gánh nặng lặp, có thể không cần mở thêm một issue “nợ kỹ thuật” cho cùng vấn đề.
+If currently there is only an isolated bug, fixing it leaves no recurring burden, so there may be no need to open an extra "technical debt" issue for the same problem.
 
-## 19. Dấu hiệu dễ nhầm giữa nợ kỹ thuật và độ phức tạp cần thiết
+## 19. Signs Easy to Confuse Between Technical Debt and Essential Complexity
 
-Không phải mọi sự phức tạp đều do nợ:
+Not all complexity comes from debt:
 
-- Hệ thống thanh toán phải xử lý idempotency, trạng thái chưa xác định và đối soát; đó có thể là **độ phức tạp nghiệp vụ cần thiết**.
-- Một thuật toán có nhiều trường hợp biên vì đặc tả toán học phức tạp; không thể “trả nợ” chỉ bằng cách xóa nhánh.
-- Một ranh giới authorization rõ ràng làm tăng số thành phần, nhưng có thể **giảm rủi ro bảo mật**.
-- Một lớp adapter cho API bên ngoài có thể tăng số file nhưng **giảm mức ghép nối**.
-- Kiểm thử chi tiết cho lỗi hiếm có thể dài hơn implementation nhưng tạo bằng chứng an toàn.
+- A payment system must handle idempotency, indeterminate states, and reconciliation; that may be **essential business complexity**.
+- An algorithm has many edge cases due to a complex mathematical specification; you cannot "pay down debt" simply by deleting branches.
+- A clear authorization boundary increases component count, but can **reduce security risk**.
+- An adapter layer for an external API may increase file count while **reducing coupling**.
+- Detailed tests for rare errors can be longer than the implementation, yet provide safety evidence.
 
-Điều cần giảm là **độ phức tạp không cần thiết so với yêu cầu**, không phải mọi sự phức tạp.
+What needs reducing is **unnecessary complexity relative to requirements**, not all complexity.
 
-Ngược lại, một phương thức rất ngắn vẫn có thể tạo nợ nếu nó giấu tác dụng phụ, sao chép logic hoặc tạo phụ thuộc khó thay.
+Conversely, a very short method can still create debt if it hides side effects, duplicates logic, or introduces hard-to-change dependencies.
 
-## 20. Bài tập áp dụng
+## 20. Practice Exercises
 
-### Tình huống A — Sai một điều kiện
+### Scenario A — One Wrong Condition
 
-Một phương thức đơn lẻ dùng **quantity > 10**, trong khi hợp đồng yêu cầu **quantity >= 10**. Phương thức dễ đọc, có test cho các trường hợp khác, không có bản sao nào.
+A single method uses **quantity > 10**, while the contract requires **quantity >= 10**. The method is readable, has tests for other cases, and has no duplicates.
 
-**Câu hỏi:** Đây là bug, nợ kỹ thuật hay cả hai?
+**Question:** Is this a bug, technical debt, or both?
 
-**Gợi ý:** Trước hết là **bug** tại ngưỡng 10. Hãy thêm test cho 9, 10, 11 và sửa điều kiện. Chưa đủ bằng chứng để coi cấu trúc hiện tại là một khoản nợ riêng.
+**Hint:** First and foremost, it is a **bug** at threshold 10. Add tests for 9, 10, 11 and fix the condition. There is not enough evidence to treat the current structure as a separate debt item.
 
-### Tình huống B — Ba bản sao đều đúng
+### Scenario B — Three Copies Are All Correct
 
-Ba kênh bán hàng cùng tính một loại phí bằng ba phương thức riêng. Chưa phát hiện kết quả sai. Mỗi lần thay đổi quy tắc, nhóm phải kiểm tra và sửa cả ba nơi.
+Three sales channels calculate the same type of fee in three separate methods. No wrong results have been observed. Each time the rule changes, the team must check and edit all three places.
 
-**Câu hỏi:** Vì sao vẫn có thể là nợ kỹ thuật?
+**Question:** Why can this still be technical debt?
 
-**Gợi ý:** Không cần bug hiện tại. Chi phí cập nhật lặp lại và nguy cơ không nhất quán là dấu hiệu “lãi nợ”. Trước khi hợp nhất, xác nhận cả ba kênh thực sự phải theo một hợp đồng.
+**Hint:** A current bug is not required. Repeated update costs and inconsistency risk are signs of "interest." Before consolidating, confirm all three channels truly follow one contract.
 
-### Tình huống C — MVP có thời hạn
+### Scenario C — Time-Boxed MVP
 
-Nhóm chọn xử lý thủ công một bước dữ liệu trong bản thử nghiệm một tháng, ghi rõ owner, rủi ro và thời điểm xem lại. Nếu sản phẩm tiếp tục phát triển, bước đó sẽ được tự động hóa.
+A team chooses to handle one data step manually in a one-month pilot, clearly documenting the owner, risks, and review date. If the product continues growing, that step will be automated.
 
-**Câu hỏi:** Quyết định này có mặc nhiên thiếu trách nhiệm không?
+**Question:** Is this decision inherently irresponsible?
 
-**Gợi ý:** Không. Đây có thể là đánh đổi chủ đích hợp lý nếu rủi ro chấp nhận được và có kế hoạch. Cần chú ý tới chi phí phát sinh nếu sản phẩm tiếp tục dùng lâu hơn dự kiến.
+**Hint:** No. This can be a reasonable intentional trade-off if risks are acceptable and a plan exists. Watch for accruing costs if the product stays in use longer than expected.
 
-### Tình huống D — Xóa test để “giảm nợ”
+### Scenario D — Deleting Tests to "Reduce Debt"
 
-Một refactor xóa 300 dòng test và làm báo cáo LOC giảm. Chưa có test thay thế, các ca lỗi thanh toán không còn được kiểm tra.
+A refactor deletes 300 lines of tests and causes the LOC report to drop. Without replacement tests, payment error cases are no longer checked.
 
-**Câu hỏi:** Có thể gọi là đã trả nợ không?
+**Question:** Can this be called paying down debt?
 
-**Gợi ý:** Không. Giảm LOC không chứng minh cải thiện, và khả năng kiểm chứng có thể kém đi. Cần xem rủi ro hiện tại, bằng chứng test và chi phí thay đổi.
+**Hint:** No. Lower LOC does not prove improvement, and verifiability may worsen. Consider current risk, test evidence, and cost of change.
 
-### Tình huống E — Hệ thống sắp ngừng hoạt động
+### Scenario E — System About to Be Decommissioned
 
-Một module cũ có cấu trúc khó mở rộng nhưng sẽ dừng sử dụng trong ba tuần. Chưa có thay đổi nghiệp vụ mới, không có lỗ hổng được biết và chi phí refactor lớn.
+An old module has a hard-to-extend structure but will stop being used in three weeks. There are no new business changes, no known vulnerabilities, and refactoring cost is high.
 
-**Câu hỏi:** Có nên lập tức trả hết nợ không?
+**Question:** Should all the debt be paid down immediately?
 
-**Gợi ý:** Không nhất thiết. Đánh giá rủi ro đến khi ngừng hoạt động, chi phí cải thiện và kế hoạch loại bỏ an toàn. Trì hoãn có chủ đích khác với quên vấn đề.
+**Hint:** Not necessarily. Evaluate risk until retirement, improvement cost, and safe removal plan. Intentional deferral differs from forgetting the problem.
 
-### Tình huống F — Lỗ hổng trong thư viện lỗi thời
+### Scenario F — Vulnerability in an Outdated Library
 
-Một thư viện không còn được duy trì đang có lỗ hổng ảnh hưởng luồng xác thực. Nhóm định đưa việc nâng cấp vào backlog “trả nợ quý sau”.
+An unmaintained library has a vulnerability affecting the authentication flow. The team plans to put the upgrade into the "next quarter debt paydown" backlog.
 
-**Câu hỏi:** Cách phân loại đó có đủ không?
+**Question:** Is that classification sufficient?
 
-**Gợi ý:** Không. Đây còn là **rủi ro bảo mật hiện tại** cần được đánh giá và xử lý theo mức độ nghiêm trọng, biện pháp giảm thiểu và kế hoạch khắc phục. Nhãn nợ kỹ thuật không thay thế quy trình xử lý lỗ hổng.
+**Hint:** No. This is also a **current security risk** that must be assessed and handled according to severity, mitigations, and remediation schedule. The technical debt label does not replace vulnerability handling processes.
 
-### Tình huống G — Có vẻ trùng nhưng khác chính sách
+### Scenario G — Looks Duplicated but Different Policies
 
-Công thức phí giao hàng cho hai thị trường trông giống nhau hôm nay, nhưng từng thị trường có nhóm quản lý, lịch áp dụng và quy định độc lập.
+The shipping fee formula for two markets looks identical today, yet each market has an independent management team, rollout schedule, and regulations.
 
-**Câu hỏi:** Có nên gom ngay thành một hàm với nhiều if để xóa trùng lặp?
+**Question:** Should you immediately merge them into one function with multiple ifs to remove duplication?
 
-**Gợi ý:** Chưa chắc. Có thể đó là **hai khái niệm khác nhau tình cờ trùng giá trị**. Hợp nhất sai có thể tăng ghép nối và tạo nợ mới; cần xác định nơi sở hữu thay đổi trước khi refactor.
+**Hint:** Not necessarily. These may be **two different concepts that happen to share values coincidentally**. Wrongly merging them can increase coupling and create new debt; identify change ownership before refactoring.
 
-## 21. Checklist trước khi ghi hoặc xử lý một khoản nợ
+## 21. Checklist Before Logging or Addressing a Debt Item
 
-- **Có vi phạm hợp đồng hiện tại không?** Nếu có, đã phân loại bug/rủi ro theo mức độ nghiêm trọng chưa?
-- **Gánh nặng tương lai cụ thể là gì?** Tìm kiếm nhiều nơi, sửa lặp, test chậm, migration khó hay phụ thuộc dễ vỡ?
-- **Có bằng chứng hoặc trường hợp thay đổi đại diện không?** Hay chỉ là cảm giác “code trông xấu”?
-- **Vì sao thiết kế hiện tại tồn tại?** Do deadline, ràng buộc cũ, thay đổi bối cảnh hay lựa chọn có chủ đích?
-- **Các phần định hợp nhất có cùng trách nhiệm/hợp đồng không?** Tránh tạo trừu tượng hóa sai.
-- **Lợi ích trả nợ xuất hiện khi nào?** Có thay đổi sắp tới hoặc rủi ro đang phải gánh không?
-- **Chi phí cải thiện và rủi ro triển khai là gì?** Có thể chia nhỏ, rollback hoặc giữ tương thích không?
-- **Test nào xác nhận kết quả không đổi ngoài yêu cầu?** Đã xét ca biên, lỗi và tác dụng phụ chưa?
-- **Ai sở hữu và khi nào xem lại?** Không để issue vô thời hạn chỉ có nhãn “technical debt”.
-- **Hoàn thành được xác nhận bằng gì?** Một thay đổi sau refactor có ít lan rộng hoặc ít rủi ro hơn ra sao?
+- **Is a current contract being violated?** If yes, have you classified the bug/risk by severity?
+- **What is the specific future burden?** Searching multiple places, repeated edits, slow tests, hard migrations, or brittle dependencies?
+- **Is there evidence or a representative change scenario?** Or just a feeling that "the code looks ugly"?
+- **Why does the current design exist?** Due to deadlines, legacy constraints, context changes, or intentional choice?
+- **Do the parts planned for consolidation share the same responsibility/contract?** Avoid creating the wrong abstraction.
+- **When does the benefit of paydown appear?** Are there upcoming changes or ongoing risks being carried?
+- **What are the improvement cost and deployment risk?** Can it be split, rolled back, or kept compatible?
+- **Which tests confirm behavior does not change unintentionally?** Have boundary cases, errors, and side effects been checked?
+- **Who owns it and when is it reviewed?** Do not leave indefinite issues labeled only "technical debt."
+- **How is completion verified?** How is a post-refactor change less widespread or less risky?
 
 ---
 
-**Ghi nhớ:** **Bug** nói rằng phần mềm **đang làm sai** một hành vi được yêu cầu. **Nợ kỹ thuật** nói rằng cấu trúc hoặc quyết định hiện tại đang khiến việc **duy trì và thay đổi về sau tốn kém hoặc rủi ro hơn**. Hai vấn đề có thể độc lập hoặc cùng tồn tại. Đừng gọi mọi đoạn mã chưa đẹp là nợ, cũng đừng dùng nhãn nợ để trì hoãn lỗi nghiêm trọng. Hãy chỉ ra **gánh nặng, bằng chứng, tác động và phương án cải thiện**, rồi ưu tiên trả nợ ở những nơi tạo giá trị và giảm rủi ro thực sự.
+**Takeaway:** A **bug** says the software **is currently doing something wrong** against required behavior. **Technical debt** says a current structure or decision is making **future maintenance and change costlier or riskier**. Both issues can exist independently or together. Do not call every unpolished snippet debt, and do not use the debt label to delay serious bugs. Point out the **burden, evidence, impact, and improvement plan**, then prioritize paydown where it delivers real value and risk reduction.

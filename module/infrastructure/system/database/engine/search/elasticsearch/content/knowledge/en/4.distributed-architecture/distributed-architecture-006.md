@@ -1,35 +1,35 @@
-# Hai pha query và fetch trong tìm kiếm phân tán
+# The two query and fetch phases in distributed search
 
-## 1. Vì sao một truy vấn Elasticsearch phải làm việc với nhiều shard?
+## 1. Why must an Elasticsearch query work across multiple shards?
 
-Trong ứng dụng thương mại điện tử, người dùng nhập **“tai nghe không dây”** và mong nhận 10 sản phẩm phù hợp nhất. Nhưng dữ liệu sản phẩm có thể được chia thành nhiều *primary shard*, mỗi shard lại có một hoặc nhiều *replica*. Elasticsearch không thể giả định tất cả document nằm trong một Lucene index duy nhất.
+In an e-commerce application, a user types **"wireless headphones"** and expects the top 10 most relevant products. However, product data may be partitioned across multiple *primary shards*, and each shard may have one or more *replicas*. Elasticsearch cannot assume all documents reside in a single Lucene index.
 
-Elasticsearch giải bài toán tìm kiếm phân tán bằng cách để một **coordinating node** điều phối nhiều shard, thu nhận kết quả cục bộ và trả về một danh sách chung. Với kiểu tìm kiếm thông dụng, hoạt động được mô tả bằng **hai pha logic: query phase và fetch phase**.
+Elasticsearch solves distributed search by having a **coordinating node** coordinate across shards, collect local results, and return a unified list. For common search types, execution is described in terms of **two logical phases: the query phase and the fetch phase**.
 
-- **Query phase:** tìm những document khớp điều kiện, tính điểm hoặc khóa sắp xếp, chọn các hit tốt nhất trên từng shard và hợp nhất thứ tự toàn cục.
-- **Fetch phase:** dựa vào danh sách hit đã chọn, lấy nội dung của các document cần trả về, xử lý các thành phần như `_source`, stored fields và highlight rồi dựng phản hồi.
+- **Query phase:** find documents matching the conditions, compute scores or sort keys, pick the top hits on each shard, and merge into a global ranking.
+- **Fetch phase:** based on the selected hit list, retrieve the contents of the documents to return, process components like `_source`, stored fields, and highlights, and assemble the response.
 
-Hai pha này giúp hệ thống chỉ cần chuyển **thông tin xếp hạng gọn nhẹ** từ nhiều shard ở bước đầu; phần nội dung document thường chỉ được lấy cho những hit cuối cùng. Đây là một nền tảng cho việc mở rộng full-text search, Query DSL, relevance scoring và cả truy vấn tìm kiếm hỗn hợp trên hệ thống phân tán.
+These two phases allow the system to transfer only **lightweight ranking metadata** from many shards in the first step; document payloads are typically retrieved only for the final winning hits. This is foundational for scaling full-text search, Query DSL, relevance scoring, and hybrid search in distributed systems.
 
-Bài thuộc chương **Kiến trúc phân tán** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`. Kiến thức được dùng trực tiếp khi thiết kế truy vấn, đọc kết quả từ REST API hoặc Java/Spring Data Elasticsearch, tối ưu shard và phân trang, chẩn đoán truy vấn chậm. Những cơ chế bảo mật, snapshot/restore và vector search chỉ được nhắc đến tại điểm liên quan đến quy trình tìm kiếm.
+This lesson belongs to the **Distributed Architecture** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module. Its concepts apply directly when designing queries, reading results from REST APIs or Java/Spring Data Elasticsearch, optimizing shards and pagination, and diagnosing slow queries. Security, snapshot/restore, and vector search are mentioned only where relevant to the search flow.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả đường đi của một yêu cầu `_search` qua coordinating node và các shard.
-2. Phân biệt metadata hit trong query phase với nội dung document trong fetch phase.
-3. Giải thích cách Elasticsearch chọn Top-K trên từng shard và hợp nhất thành kết quả toàn cục.
-4. Nhận biết tác động của shard-local scoring, `dfs_query_then_fetch`, aggregation, phân trang và partial shard failures.
-5. Đo và tối ưu chi phí query/fetch theo triệu chứng thực tế.
+1. Describe the path of a `_search` request across the coordinating node and shards.
+2. Distinguish hit metadata in the query phase from document contents in the fetch phase.
+3. Explain how Elasticsearch selects local Top-K on each shard and merges into global results.
+4. Recognize the effects of shard-local scoring, `dfs_query_then_fetch`, aggregations, pagination, and partial shard failures.
+5. Measure and optimize query/fetch costs based on observed symptoms.
 
-## 2. Các thành phần tham gia một yêu cầu tìm kiếm
+## 2. Components involved in a search request
 
-Một **index** được phân thành các **primary shard**. Mỗi shard là một Lucene index có inverted index, segment và dữ liệu phục vụ tìm kiếm. Một **replica shard** là bản sao của primary shard, có thể phục vụ yêu cầu đọc và tăng tính sẵn sàng. Các bản sao cùng một shard tạo thành một *shard group*.
+An **index** is partitioned into **primary shards**. Each shard is a Lucene index containing inverted indices, segments, and search data structures. A **replica shard** is a copy of a primary shard that can serve read requests and improve availability. Copies of the same shard form a *shard group*.
 
-Khi client gọi `GET /products/_search`, node nhận request đóng vai trò **coordinating node** cho chính request đó. Nó xác định tập shard cần tìm, gửi tác vụ đến các shard liên quan, kết hợp kết quả và trả JSON về client. Coordinating node có thể là node được cấu hình chuyên cho điều phối hoặc là node khác có khả năng tiếp nhận yêu cầu.
+When a client calls `GET /products/_search`, the receiving node acts as the **coordinating node** for that request. It determines the target shard set, dispatches tasks to the relevant shards, combines results, and returns JSON to the client. The coordinating node may be a dedicated coordinating node or any node capable of accepting requests.
 
-Ví dụ một index có 3 primary shard và mỗi shard có một replica:
+Example of an index with 3 primary shards and one replica per shard:
 
 ```text
                      HTTP /_search
@@ -44,32 +44,32 @@ Ví dụ một index có 3 primary shard và mỗi shard có một replica:
       Shard group 0   Shard group 1   Shard group 2
       P0      R0      P1      R1      P2      R2
        \      /        \      /        \      /
-        chọn 1          chọn 1          chọn 1
-         bản sao         bản sao         bản sao
+        pick 1          pick 1          pick 1
+         copy            copy            copy
             |             |             |
             +------+------+-------------+
                    Query results
                           |
-               Merge / chọn global Top-K
+               Merge / pick global Top-K
                           |
-                 Fetch từ shard chứa hit
+                 Fetch from shards with hits
                           |
                     JSON response
 ```
 
-**Một request search thông thường chọn một bản sao khả dụng của mỗi shard cần truy vấn**, có thể là primary hoặc replica; không gửi đồng thời đến cả primary và mọi replica để rồi cộng kết quả trùng nhau. Việc chọn bản sao chịu ảnh hưởng của cơ chế phân phối truy vấn, độ sẵn sàng, adaptive replica selection và tham số như `preference`. Nó không có nghĩa primary luôn dành cho ghi còn replica chỉ dành cho đọc.
+**A normal search request picks one available copy of each shard to query**, either a primary or a replica; it does not send the query to both the primary and all replicas simultaneously and double-count results. Copy selection is influenced by query distribution, availability, adaptive replica selection, and parameters such as `preference`. It does not mean primaries are exclusively for writes while replicas are exclusively for reads.
 
-Nếu search nhiều index hoặc qua alias, tập shard cần truy vấn là hợp của các shard liên quan. Cơ chế routing, lọc shard trước truy vấn và các tối ưu nội bộ có thể giảm số shard thực sự phải chạy phần tìm kiếm.
+When searching across multiple indices or via an alias, the target shard set is the union of relevant shards. Routing, shard pre-filtering, and internal optimizations can reduce how many shards actually run the search work.
 
-### Phân biệt hai loại “ID”
+### Distinguishing two types of "ID"
 
-Trong query phase, Lucene dùng **doc ID nội bộ** của từng shard/segment để định vị hit. Doc ID này không phải `_id` ứng dụng gửi khi lập chỉ mục. Kết quả phối hợp phải giữ được **shard nguồn cùng tham chiếu document nội bộ**, để fetch phase lấy đúng document. Sau fetch, phản hồi REST thường hiển thị `_index`, `_id`, `_score` và `_source`.
+During the query phase, Lucene uses an **internal doc ID** per shard/segment to identify hits. This doc ID is not the application's `_id` supplied at index time. Coordinated results must retain the **source shard and internal document reference** so the fetch phase retrieves the exact document. After fetch, the REST response normally displays `_index`, `_id`, `_score`, and `_source`.
 
-Không nên lưu Lucene doc ID để tìm document về sau: nó là chi tiết nội bộ, có thể thay đổi khi segment merge hoặc searcher thay đổi. Client nghiệp vụ nên dựa vào `_index`, `_id` và khóa nghiệp vụ ổn định.
+Never persist Lucene doc IDs to retrieve documents later: they are internal details that can change when segments merge or searchers refresh. Business clients should rely on `_index`, `_id`, and stable business keys.
 
-## 3. Toàn cảnh hai pha query và fetch
+## 3. Overview of the two query and fetch phases
 
-Giả sử truy vấn tìm 5 sản phẩm phù hợp nhất trên 4 shard:
+Suppose a query requests the top 5 most relevant products across 4 shards:
 
 ```mermaid
 sequenceDiagram
@@ -81,34 +81,34 @@ sequenceDiagram
     participant S3 as Shard 3
     C->>N: _search (query, size=5)
     par Query phase
-        N->>S0: Chạy query, lấy local Top-K
-        N->>S1: Chạy query, lấy local Top-K
-        N->>S2: Chạy query, lấy local Top-K
-        N->>S3: Chạy query, lấy local Top-K
+        N->>S0: Run query, collect local Top-K
+        N->>S1: Run query, collect local Top-K
+        N->>S2: Run query, collect local Top-K
+        N->>S3: Run query, collect local Top-K
     end
     S0-->>N: Hit refs, scores, sort values
     S1-->>N: Hit refs, scores, sort values
     S2-->>N: Hit refs, scores, sort values
     S3-->>N: Hit refs, scores, sort values
-    Note over N: Merge và chọn global Top-5
-    par Fetch phase (shard có hit được chọn)
-        N->>S0: Fetch hit được chọn
-        N->>S2: Fetch hit được chọn
+    Note over N: Merge and pick global Top-5
+    par Fetch phase (shards with selected hits)
+        N->>S0: Fetch selected hits
+        N->>S2: Fetch selected hits
     end
     S0-->>N: Source/fields/highlight
     S2-->>N: Source/fields/highlight
-    N-->>C: Hits theo thứ tự toàn cục
+    N-->>C: Globally ordered hits
 ```
 
-Sơ đồ cho thấy một tình huống mà global Top-5 chỉ nằm trên shard 0 và shard 2, nên fetch không nhất thiết diễn ra ở tất cả shard. Trong thực tế, dữ liệu phân bố trên shard nào thì fetch sẽ được gửi đến shard chứa các hit cuối cùng.
+The diagram shows a scenario where the global Top-5 happen to reside only on shard 0 and shard 2, so fetch does not necessarily run on every shard. In reality, fetch requests go to whichever shards hold the final selected hits.
 
-Tên **query then fetch** mô tả chiến lược mặc định của API search. Elasticsearch có những bước tối ưu bổ sung như kiểm tra shard có khả năng khớp (*can-match/pre-filter*), giảm kết quả từng đợt, rescoring, hoặc các pha bổ sung cho kiểu search đặc biệt. Do đó **hai pha là mô hình logic chính**, không phải cam kết rằng mọi request nội bộ chỉ có đúng hai lần trao đổi mạng.
+The name **query then fetch** describes the default Search API strategy. Elasticsearch applies additional optimizations such as checking whether a shard can possibly match (*can-match/pre-filter*), incremental result reduction, rescoring, or extra phases for specialized search types. Therefore, **two phases represent the core logical model**, not a promise that every internal request involves strictly two network round trips.
 
-## 4. Query phase: từ điều kiện tìm kiếm đến Top-K toàn cục
+## 4. Query phase: from search criteria to global Top-K
 
-### 4.1. Coordinating node chọn các shard và phát yêu cầu
+### 4.1. Coordinating node selects shards and dispatches requests
 
-Client gửi Query DSL, ví dụ:
+The client sends Query DSL, for example:
 
 ```http
 GET /shop-products/_search
@@ -117,67 +117,67 @@ GET /shop-products/_search
   "size": 10,
   "query": {
     "match": {
-      "name": "tai nghe không dây"
+      "name": "wireless headphones"
     }
   }
 }
 ```
 
-Coordinating node giải quyết tên `shop-products` thành index/alias đích, xác định shard cần truy vấn rồi chọn bản sao khả dụng cho mỗi shard. Nếu có điều kiện routing, tập shard có thể được thu hẹp.
+The coordinating node resolves `shop-products` to target indices/aliases, identifies the shards to query, and picks an available copy for each shard. If routing criteria apply, the shard set may be narrowed.
 
-### 4.2. Mỗi shard chạy truy vấn trên Lucene index cục bộ
+### 4.2. Each shard executes the query on its local Lucene index
 
-Shard thực hiện các công việc phù hợp với Query DSL:
+Each shard performs work corresponding to the Query DSL:
 
-- Xác định document khớp với từ khóa, bộ lọc và các điều kiện Boolean.
-- Dùng inverted index hoặc các cấu trúc tìm kiếm phù hợp để truy xuất candidate; lọc/sort có thể dùng doc values.
-- Tính `_score` nếu cần relevance scoring; hoặc tính khóa sort nếu sắp xếp theo giá, ngày tạo, độ ưu tiên...
-- Tạo **danh sách hit tốt nhất cục bộ**, kèm tham chiếu doc nội bộ, điểm và sort values.
-- Thu thập các kết quả tổng hợp cho aggregation nếu request có `aggs`; phần này sẽ được giảm/hợp nhất sau đó.
+- Identifies documents matching keywords, filters, and Boolean clauses.
+- Uses inverted indices or appropriate search structures to retrieve candidates; filtering/sorting can use doc values.
+- Computes `_score` when relevance scoring is needed, or evaluates sort keys when sorting by price, creation date, priority, etc.
+- Builds a **local top hits list** containing internal doc references, scores, and sort values.
+- Collects local aggregation states if the request includes `aggs`; these will be reduced/merged afterward.
 
-Mỗi shard chỉ nhìn thấy dữ liệu đã khả kiến với searcher của nó. Nếu document mới được ghi nhưng chưa refresh, query phase thường chưa tìm thấy document ấy dù Get API theo `_id` đã có thể đọc được.
+Each shard sees only data visible to its current searcher. If a document was just written and not yet refreshed, the query phase typically will not see it even though a Get API call by `_id` can already read it.
 
-### 4.3. Mỗi shard trả bao nhiêu candidate?
+### 4.3. How many candidates does each shard return?
 
-Với cách phân trang `from` và `size`, coordinator cần xác định đủ hit để bỏ qua `from` kết quả đầu và trả `size` hit tiếp theo. Vì vậy mỗi shard thường phải chuẩn bị **tối đa khoảng `from + size` hit tốt nhất cục bộ**. Đây là lý do deep pagination tốn CPU và bộ nhớ trên nhiều shard.
+With `from` and `size` pagination, the coordinator needs enough hits to skip the first `from` results and return the next `size` hits. Consequently, each shard typically prepares **up to roughly `from + size` local top hits**. This is why deep pagination consumes heavy CPU and memory across shards.
 
-Ví dụ `from=2000`, `size=20` trên 5 shard có thể khiến mỗi shard cần giữ tới 2020 candidate trước khi coordinator chọn 20 hit cuối. Tài nguyên thực tế còn phụ thuộc tối ưu nội bộ, trường sort, cách query và dữ liệu; không nên diễn giải thành công thức tính bộ nhớ chính xác.
+For example, `from=2000`, `size=20` across 5 shards can require each shard to retain up to 2020 candidates before the coordinator selects the final 20 hits. Actual resource usage also depends on internal optimizations, sort fields, query structure, and data; do not treat this as an exact memory formula.
 
-### 4.4. Coordinating node merge kết quả toàn cục
+### 4.4. Coordinating node merges global results
 
-Khi nhận danh sách Top-K cục bộ, coordinating node hợp nhất theo tiêu chí sort. Mặc định tìm kiếm có tính điểm sẽ ưu tiên `_score` cao hơn; nếu request có `sort` thì áp dụng thứ tự trường tương ứng.
+Upon receiving the local Top-K lists, the coordinating node merges them by sort criteria. Default scored searches rank higher `_score` first; if the request specifies `sort`, that field ordering is applied.
 
-Ở bước này, coordinator đã biết **hit nào nằm trong trang kết quả cần trả**, nhưng phần nội dung đầy đủ của document có thể chưa được nạp.
+At this point, the coordinator knows **which hits belong in the result page**, though full document contents may not have been loaded yet.
 
-Nếu không chỉ định sort ổn định và có nhiều hit đồng điểm, thứ tự giữa các shard hoặc bản sao có thể không ổn định. Khi cần phân trang nhất quán, dùng một khóa sort tường minh có tie-breaker duy nhất, tốt nhất kết hợp Point in Time (PIT) với `search_after`.
+If no stable sort is specified and multiple hits tie on score, ordering across shards or copies can be unstable. When consistent pagination is required, use an explicit sort key with a unique tie-breaker, ideally combining Point in Time (PIT) with `search_after`.
 
-## 5. Ví dụ số: ba shard cùng tranh vị trí Top-3
+## 5. Numerical example: three shards competing for Top-3
 
-Giả sử `size=3`, `from=0` và các shard đã tính được điểm tương đồng như bảng sau. **Các điểm là số minh họa**, không phải kết quả BM25 tính từ một index thật.
+Suppose `size=3`, `from=0`, and shards computed similarity scores as shown below. **Scores are illustrative numbers**, not BM25 values from a real index.
 
-| Shard | Candidate | Điểm `_score` | Thứ hạng cục bộ |
+| Shard | Candidate | `_score` | Local rank |
 |---|---|---:|---:|
-| Shard 0 | Sản phẩm A | 8.0 | 1 |
-| Shard 0 | Sản phẩm B | 5.0 | 2 |
-| Shard 1 | Sản phẩm C | 9.2 | 1 |
-| Shard 1 | Sản phẩm D | 7.6 | 2 |
-| Shard 2 | Sản phẩm E | 8.8 | 1 |
-| Shard 2 | Sản phẩm F | 4.0 | 2 |
+| Shard 0 | Product A | 8.0 | 1 |
+| Shard 0 | Product B | 5.0 | 2 |
+| Shard 1 | Product C | 9.2 | 1 |
+| Shard 1 | Product D | 7.6 | 2 |
+| Shard 2 | Product E | 8.8 | 1 |
+| Shard 2 | Product F | 4.0 | 2 |
 
-Query phase diễn ra như sau:
+The query phase unfolds as follows:
 
-1. Mỗi shard chạy cùng điều kiện tìm kiếm, lập thứ tự candidate của shard đó.
-2. Shard 0 trả A/B, shard 1 trả C/D, shard 2 trả E/F cùng score và tham chiếu hit.
-3. Coordinator merge thành **C (9.2), E (8.8), A (8.0), D (7.6), B (5.0), F (4.0)**.
-4. Với `size=3`, chỉ **C, E, A** được chọn làm global Top-3.
-5. Fetch phase chỉ cần tải nội dung của C từ shard 1, E từ shard 2 và A từ shard 0.
+1. Each shard runs the same search criteria and ranks its own candidates.
+2. Shard 0 returns A/B, shard 1 returns C/D, and shard 2 returns E/F along with scores and hit references.
+3. The coordinator merges them into **C (9.2), E (8.8), A (8.0), D (7.6), B (5.0), F (4.0)**.
+4. With `size=3`, only **C, E, and A** are selected as the global Top-3.
+5. The fetch phase only needs to load contents for C from shard 1, E from shard 2, and A from shard 0.
 
-Sơ đồ:
+Diagram:
 
 ```text
 Shard 0: [A:8.0] [B:5.0] ---\
 Shard 1: [C:9.2] [D:7.6] ----+--> COORDINATOR
-Shard 2: [E:8.8] [F:4.0] ---/      Merge & giữ Top-3
+Shard 2: [E:8.8] [F:4.0] ---/      Merge & keep Top-3
                                         |
                                         v
                                  C:9.2 E:8.8 A:8.0
@@ -188,29 +188,29 @@ Shard 2: [E:8.8] [F:4.0] ---/      Merge & giữ Top-3
                          |              |              |
                          +--------------+--------------+
                                         |
-                                  Trả 3 hits
+                                  Return 3 hits
 ```
 
-**Điểm mấu chốt:** coordinator **không cần tải `_source` của cả sáu candidate** chỉ để so sánh score. Nhưng nó vẫn phải thu nhận đủ metadata xếp hạng từ các shard để quyết định ba hit cuối.
+**Key point:** the coordinator **does not need to load `_source` for all six candidates** just to compare scores. Still, it must collect enough ranking metadata from the shards to pick the final three hits.
 
-Nếu chọn `sort: [{"price":"asc"}]` thay vì sort theo `_score`, coordinator merge dựa trên giá và các sort value, không dựa vào bảng score trên.
+If `sort: [{"price":"asc"}]` is used instead of sorting by `_score`, the coordinator merges based on price and sort values rather than the score table above.
 
-## 6. Fetch phase: lấy nội dung của các hit đã được chọn
+## 6. Fetch phase: retrieving contents of selected hits
 
-Fetch phase bắt đầu sau khi coordinator đã có danh sách hit thắng cuộc. Nó nhóm các tham chiếu hit theo shard và gửi yêu cầu lấy dữ liệu cần thiết tới những shard ấy. Shard trả nội dung cho đúng các hit được chỉ định, sau đó coordinator khôi phục thứ tự toàn cục đã chọn và dựng `hits.hits` trong phản hồi.
+The fetch phase starts once the coordinator has the winning hit list. It groups hit references by shard and sends data retrieval requests to those shards. Each shard returns contents for its specified hits, after which the coordinator restores the selected global order and builds `hits.hits` in the response.
 
-Tùy request, fetch có thể bao gồm:
+Depending on the request, fetch may include:
 
-| Thành phần | Ví dụ | Tác động |
+| Component | Example | Impact |
 |---|---|---|
-| `_source` | JSON gốc của sản phẩm | Trả trường nghiệp vụ phục vụ UI/API; có thể tốn I/O và băng thông nếu document lớn. |
-| `stored_fields` | Trường được cấu hình store riêng | Chỉ dùng được như mong muốn nếu mapping có stored fields phù hợp. |
-| `docvalue_fields` | Giá hoặc thời gian cần lấy theo doc values | Có thể tránh lấy toàn bộ `_source` cho một số use case đọc field. |
-| Highlight | Đánh dấu từ “tai nghe” trong tên/mô tả | Có thể cần phân tích nội dung và tốn CPU đáng kể. |
-| `script_fields` / runtime fields | Giá trị tính từ dữ liệu | Có thể tăng chi phí trên mỗi hit được lấy. |
-| `inner_hits` | Các phần tử nested hoặc parent/child liên quan | Có thể làm fetch phức tạp và tốn thêm tài nguyên. |
+| `_source` | Original product JSON | Returns business fields for UI/API; can cost I/O and bandwidth if documents are large. |
+| `stored_fields` | Fields explicitly configured as stored | Works as intended only if mapping defines appropriate stored fields. |
+| `docvalue_fields` | Prices or timestamps retrieved via doc values | Can avoid loading full `_source` for certain field-reading use cases. |
+| Highlight | Highlighting "headphones" in name/description | May require re-analyzing text and consume significant CPU. |
+| `script_fields` / runtime fields | Values computed from data | Can add per-fetched-hit computation cost. |
+| `inner_hits` | Related nested or parent/child items | Can make fetch more complex and resource-intensive. |
 
-Kết quả một hit thường có cấu trúc:
+A single hit typically looks like:
 
 ```json
 {
@@ -219,25 +219,25 @@ Kết quả một hit thường có cấu trúc:
   "_score": 8.0,
   "_source": {
     "sku": "sku-1001",
-    "name": "Tai nghe không dây",
+    "name": "Wireless headphones",
     "price": 1290000
   }
 }
 ```
 
-Ở ví dụ trên, `_score=8.0` chỉ mang tính minh họa. Khi chạy thật, điểm phụ thuộc nội dung index, analyzer, thống kê term và cấu hình scoring.
+In the example above, `_score=8.0` is purely illustrative. In real execution, scores depend on index contents, analyzers, term statistics, and scoring configuration.
 
-### Nếu không cần nội dung document thì sao?
+### What if document contents are not needed?
 
-Request có thể dùng `"_source": false` khi chỉ cần metadata hit, hoặc chọn các trường với `_source` filtering. Việc lọc field giúp giảm kích thước phản hồi; tuy nhiên **source filtering không nhất thiết loại bỏ thao tác đọc/phân giải toàn bộ `_source` từ lưu trữ**. Nếu ứng dụng cần tối ưu I/O nghiêm ngặt, hãy đánh giá mapping, doc values, stored fields và profile thực tế.
+A request can use `"_source": false` when only hit metadata is needed, or select specific fields with `_source` filtering. Filtering fields shrinks response payload size; however, **source filtering does not necessarily avoid reading and parsing the entire `_source` from storage**. If strict I/O optimization is required, evaluate mappings, doc values, stored fields, and real profiling.
 
-Nếu đặt `"size": 0`, request không trả hit document trong `hits.hits`, nên không cần fetch `_source` của các hit. Đây là mẫu thường gặp cho dashboard chỉ cần aggregation.
+With `"size": 0`, the request returns no hits in `hits.hits`, so no `_source` needs to be fetched for hits. This is a common pattern for dashboards needing only aggregations.
 
-## 7. Thực hành REST API: quan sát query, fetch và thứ tự kết quả
+## 7. Hands-on REST API: observing query, fetch, and result ordering
 
-Ví dụ dùng Kibana Dev Tools hoặc REST client trên cluster thử nghiệm. Để có nhiều shard ngay trên máy học tập, tạo index với 3 primary shard và 0 replica. Trong production, số shard và replica phải chọn dựa trên khối lượng dữ liệu, hiệu năng và yêu cầu sẵn sàng; đừng sao chép cấu hình lab này vào production.
+Examples use Kibana Dev Tools or a REST client on a test cluster. To observe multiple shards even on a single-node learning machine, create an index with 3 primary shards and 0 replicas. In production, choose primary and replica counts based on data volume, performance, and availability requirements; do not copy this lab configuration into production.
 
-### Bước 1 — Tạo index ba shard
+### Step 1 — Create a three-shard index
 
 ```http
 PUT /shop-products-query-fetch-lab
@@ -257,25 +257,25 @@ PUT /shop-products-query-fetch-lab
 }
 ```
 
-### Bước 2 — Nạp document với Bulk
+### Step 2 — Ingest documents with Bulk
 
 ```http
 POST /shop-products-query-fetch-lab/_bulk?refresh=wait_for
 {"index":{"_id":"sku-1001"}}
-{"sku":"sku-1001","name":"Tai nghe không dây chống ồn","category":"headphone","price":1290000}
+{"sku":"sku-1001","name":"Noise cancelling wireless headphones","category":"headphone","price":1290000}
 {"index":{"_id":"sku-1002"}}
-{"sku":"sku-1002","name":"Tai nghe Bluetooth thể thao","category":"headphone","price":590000}
+{"sku":"sku-1002","name":"Sports Bluetooth headphones","category":"headphone","price":590000}
 {"index":{"_id":"sku-1003"}}
-{"sku":"sku-1003","name":"Tai nghe có dây cho máy tính","category":"headphone","price":190000}
+{"sku":"sku-1003","name":"Wired headphones for computers","category":"headphone","price":190000}
 {"index":{"_id":"sku-1004"}}
-{"sku":"sku-1004","name":"Loa Bluetooth không dây","category":"speaker","price":850000}
+{"sku":"sku-1004","name":"Wireless Bluetooth speaker","category":"speaker","price":850000}
 {"index":{"_id":"sku-1005"}}
-{"sku":"sku-1005","name":"Hộp đựng tai nghe","category":"accessory","price":120000}
+{"sku":"sku-1005","name":"Headphones carrying case","category":"accessory","price":120000}
 ```
 
-Bulk API nhận **NDJSON**: mỗi dòng action và dòng document là một đối tượng JSON độc lập, không đặt trong JSON array. Nội dung truyền thực tế phải kết thúc bằng ký tự newline. Kiểm tra `errors` và các `items` trong phản hồi để chắc tất cả thao tác thành công.
+The Bulk API takes **NDJSON**: each action line and document line is a standalone JSON object, not wrapped in a JSON array. Actual request bodies must end with a newline character. Check `errors` and `items` in the response to confirm every operation succeeded.
 
-### Bước 3 — Xem shard được phân bổ trên node nào
+### Step 3 — Inspect which nodes hold the shards
 
 ```http
 GET /_cat/shards/shop-products-query-fetch-lab?v
@@ -283,9 +283,9 @@ GET /_cat/shards/shop-products-query-fetch-lab?v
 GET /shop-products-query-fetch-lab/_search_shards
 ```
 
-`_cat/shards` giúp đọc cấu hình phân bổ; `_search_shards` cho thấy shard mà search có thể nhắm tới. Trên cluster một node, cả ba primary shard có thể cùng nằm ở node ấy; chúng vẫn là ba Lucene index độc lập, nhưng ví dụ không tạo ra chi phí mạng giữa các node như production nhiều node.
+`_cat/shards` shows the allocation layout; `_search_shards` shows which shards a search targets. On a single-node cluster, all three primary shards sit on that same node; they remain three independent Lucene indices, though the example does not incur inter-node network cost like a multi-node production cluster.
 
-### Bước 4 — Chạy truy vấn Top-3
+### Step 4 — Run a Top-3 query
 
 ```http
 GET /shop-products-query-fetch-lab/_search?search_type=query_then_fetch
@@ -296,7 +296,7 @@ GET /shop-products-query-fetch-lab/_search?search_type=query_then_fetch
   "_source": ["sku", "name", "price"],
   "query": {
     "match": {
-      "name": "tai nghe"
+      "name": "headphones"
     }
   },
   "sort": [
@@ -311,16 +311,16 @@ GET /shop-products-query-fetch-lab/_search?search_type=query_then_fetch
 }
 ```
 
-Quan sát `hits.hits` và ghi lại:
+Observe `hits.hits` and record:
 
-1. `_index`, `_id`, `_score`, `sort` của từng hit.
-2. `_source` và `highlight` được trả cho các hit thuộc trang kết quả.
-3. `hits.total.value` thể hiện tổng số document khớp nếu `track_total_hits=true`, còn số phần tử trong `hits.hits` bị giới hạn bởi `size=3`.
-4. `_shards.total`, `_shards.successful`, `_shards.failed` để biết yêu cầu có hoàn tất trên các shard mục tiêu hay không.
+1. `_index`, `_id`, `_score`, and `sort` of each hit.
+2. `_source` and `highlight` returned for the hits on the result page.
+3. `hits.total.value` shows total matching documents when `track_total_hits=true`, while the number of entries in `hits.hits` is capped by `size=3`.
+4. `_shards.total`, `_shards.successful`, and `_shards.failed` to verify whether the request completed across target shards.
 
-Không nên dự đoán cứng thứ tự hoặc điểm cụ thể của ví dụ: dữ liệu được phân bố theo routing và điểm BM25 phụ thuộc thống kê term, analyzer, cách sắp xếp.
+Do not hardcode expectations for exact ordering or score values in the example: data is distributed by routing and BM25 scores depend on term statistics, analyzers, and sorting.
 
-### Bước 5 — Truy vấn không lấy document
+### Step 5 — Query without fetching documents
 
 ```http
 GET /shop-products-query-fetch-lab/_search
@@ -328,7 +328,7 @@ GET /shop-products-query-fetch-lab/_search
   "size": 0,
   "query": {
     "match": {
-      "name": "tai nghe"
+      "name": "headphones"
     }
   },
   "aggs": {
@@ -342,19 +342,19 @@ GET /shop-products-query-fetch-lab/_search
 }
 ```
 
-Request vẫn tìm trên các shard và tính aggregation, nhưng `hits.hits` không chứa document vì `size=0`. Nó giúp phân biệt **query/reduce** với việc fetch nội dung của hit.
+The request still searches shards and computes aggregations, yet `hits.hits` contains no documents because `size=0`. This separates **query/reduce** from fetching hit payloads.
 
-## 8. Scoring cục bộ và biến thể DFS query then fetch
+## 8. Local scoring and the DFS query then fetch variant
 
-### 8.1. Vì sao cùng truy vấn có thể được chấm điểm khác nhau giữa các shard?
+### 8.1. Why can the same query be scored differently across shards?
 
-Kiểu scoring thông dụng của Elasticsearch là BM25. Một phần thông tin liên quan đến term/document frequency được tính từ dữ liệu tìm kiếm. Trong chiến lược **`query_then_fetch`** mặc định, thống kê dùng để chấm điểm chủ yếu nằm trong phạm vi shard. Nếu dữ liệu giữa các shard phân bố lệch mạnh, IDF cục bộ có thể khác nhau, khiến điểm so sánh giữa shard không hoàn toàn tương đương với phép tính trên một chỉ mục hợp nhất.
+Elasticsearch's standard scoring model is BM25. Part of the term/document frequency statistics is computed from the searched data. Under the default **`query_then_fetch`** strategy, scoring statistics are primarily shard-local. If data is heavily skewed across shards, local IDF values can differ, making cross-shard scores not strictly equivalent to those computed over a single unified index.
 
-Ví dụ: shard A có rất ít document chứa “elasticsearch”, shard B gần như document nào cũng chứa từ này. Cùng một lần xuất hiện từ, đóng góp điểm có thể khác nhau do tần suất từ trên từng shard. Tác động thường rõ hơn với tập dữ liệu rất nhỏ hoặc bị phân bố không cân đối.
+For example, shard A has very few documents containing "elasticsearch", while nearly every document on shard B contains that term. The same term occurrence can contribute different score weights due to per-shard term frequencies. This effect is usually more noticeable on very small datasets or unevenly distributed shards.
 
-### 8.2. `dfs_query_then_fetch` làm gì?
+### 8.2. What does `dfs_query_then_fetch` do?
 
-Elasticsearch hỗ trợ `search_type=dfs_query_then_fetch` để thực hiện bước **distributed frequency search (DFS)** thu thập thống kê term/document liên quan trên các shard trước khi query phase xếp hạng. Điều này giúp việc tính score dựa trên thống kê mang tính toàn cục hơn.
+Elasticsearch supports `search_type=dfs_query_then_fetch` to perform a **distributed frequency search (DFS)** pre-phase that gathers relevant term/document statistics across shards before the query phase ranks hits. This makes scoring rely on more global statistics.
 
 ```http
 GET /shop-products-query-fetch-lab/_search?search_type=dfs_query_then_fetch
@@ -362,32 +362,32 @@ GET /shop-products-query-fetch-lab/_search?search_type=dfs_query_then_fetch
   "size": 3,
   "query": {
     "match": {
-      "name": "tai nghe"
+      "name": "headphones"
     }
   }
 }
 ```
 
-| Đặc điểm | `query_then_fetch` | `dfs_query_then_fetch` |
+| Characteristic | `query_then_fetch` | `dfs_query_then_fetch` |
 |---|---|---|
-| Trạng thái | Mặc định cho tìm kiếm phổ biến | Chỉ dùng khi yêu cầu rõ |
-| Thống kê phục vụ tính điểm | Chủ yếu lấy từ từng shard | Thu thập thông tin DFS qua các shard tham gia |
-| Chi phí mạng/độ trễ | Thường thấp hơn | Thêm công việc/round trip trước khi truy vấn chính |
-| Khi cân nhắc | Đa số truy vấn ứng dụng | Tập dữ liệu nhỏ, shard lệch phân bố và độ chính xác scoring liên shard quan trọng |
+| Status | Default for common searches | Used only when explicitly requested |
+| Statistics for scoring | Primarily taken per shard | Gathers DFS stats across participating shards |
+| Network/latency cost | Usually lower | Extra work / round trip before main query |
+| When to consider | Most application queries | Small datasets, skewed shards, and cross-shard scoring consistency matters |
 
-DFS không bảo đảm tài liệu “luôn đúng thứ hạng” theo nghĩa nghiệp vụ. Nó không giải quyết analyzer sai, mapping không đúng, tín hiệu ranking không hợp lý, shard failure hay sự thiếu nhất quán của ghi đang chờ refresh. Thông thường nên bắt đầu bằng `query_then_fetch` và chỉ đo thử DFS khi có bằng chứng lệch score liên shard.
+DFS does not guarantee documents are "always ranked correctly" in a business sense. It does not fix wrong analyzers, poor mappings, flawed ranking signals, shard failures, or inconsistencies from writes awaiting refresh. Normally, start with `query_then_fetch` and only test DFS when there is evidence of cross-shard scoring skew.
 
-### 8.3. Query theo trường sort không nhất thiết cần score
+### 8.3. Queries sorted by fields do not necessarily need scores
 
-Nếu request sắp xếp theo `created_at`, `price` hoặc một trường `keyword`, Elasticsearch có thể tối ưu đường thực thi khác với truy vấn xếp theo `_score`. Không nên bật `track_scores` vô điều kiện khi không cần trả score: tính score có thể có thêm chi phí.
+If a request sorts by `created_at`, `price`, or a `keyword` field, Elasticsearch can optimize execution differently than queries ranked by `_score`. Avoid enabling `track_scores` unconditionally when scores are not needed: computing scores can incur extra overhead.
 
-Điều này cũng giải thích vì sao phân trang ổn định cần trường sort rõ ràng, nhất là khi nhiều document đồng điểm.
+This also explains why stable pagination needs explicit sort fields, especially when multiple documents share identical scores.
 
-## 9. Aggregation chạy ở đâu trong mô hình phân tán?
+## 9. Where do aggregations run in the distributed model?
 
-Không phải mọi dữ liệu sinh trong query phase đều là Top-K document. Khi request có `aggs`, mỗi shard còn thu thập các giá trị, bucket hoặc thống kê cục bộ và trả cấu trúc tổng hợp trung gian. Coordinating node kết hợp chúng để tạo aggregation toàn cục.
+Not everything produced during the query phase is Top-K documents. When a request includes `aggs`, each shard also collects local values, buckets, or statistics and returns intermediate aggregation structures. The coordinating node combines them to form the global aggregation.
 
-Ví dụ yêu cầu:
+Example request:
 
 ```http
 GET /shop-products-query-fetch-lab/_search
@@ -409,27 +409,27 @@ GET /shop-products-query-fetch-lab/_search
 }
 ```
 
-Về mặt khái niệm:
+Conceptually:
 
 ```text
-Shard 0 -> bucket counts, sum/count cho avg ---\
-Shard 1 -> bucket counts, sum/count cho avg ----> Coordinator
-Shard 2 -> bucket counts, sum/count cho avg ---/       |
+Shard 0 -> bucket counts, sum/count for avg ---\
+Shard 1 -> bucket counts, sum/count for avg ----> Coordinator
+Shard 2 -> bucket counts, sum/count for avg ---/       |
                                                        v
                                                   Reduce aggs
                                                        |
                                            buckets + average_price
 ```
 
-**Aggregation không phụ thuộc vào việc fetch `_source` cho từng hit**. Do đó `size=0` thường thích hợp cho dashboard. Tuy vậy, một số aggregation như `terms` có thể cần chọn top bucket cục bộ trước khi reduce; kết quả theo mặc định có thể mang tính xấp xỉ trong các tình huống có nhiều bucket phân tán. `cardinality` cũng dùng thuật toán xấp xỉ. Không nên nghĩ rằng có merge nghĩa là mọi phép tổng hợp đều chính xác tuyệt đối.
+**Aggregations do not depend on fetching `_source` for individual hits.** Hence `size=0` fits dashboards well. Still, some aggregations like `terms` may select local top buckets before reducing; default results can be approximate when many buckets are distributed across shards. `cardinality` also uses an approximate algorithm. Never assume that merging guarantees every aggregation is exact.
 
-Nếu request vừa có hit vừa có aggregation, hai loại dữ liệu được xử lý chung trong một search request nhưng có các phần công việc khác nhau: **top hits có fetch**, còn aggregation chủ yếu thu thập và reduce ở các shard/coordinator.
+When a request includes both hits and aggregations, both are handled within one search request but involve distinct work: **top hits require fetch**, while aggregations primarily collect on shards and reduce at the coordinator.
 
-## 10. Deep pagination làm query phase đắt như thế nào?
+## 10. How deep pagination makes the query phase expensive
 
-### 10.1. `from + size` càng lớn, mỗi shard giữ càng nhiều candidate
+### 10.1. Larger `from + size` forces each shard to keep more candidates
 
-Ví dụ:
+Example:
 
 ```http
 GET /shop-products-query-fetch-lab/_search
@@ -445,28 +445,28 @@ GET /shop-products-query-fetch-lab/_search
 }
 ```
 
-Request hợp lệ khi cửa sổ kết quả nằm trong giới hạn của index, nhưng với ba shard, mỗi shard có thể phải giữ tới 9020 hit cục bộ để coordinator chỉ trả 20 hit cuối cùng. Đó là nguyên nhân phần **query/merge** có thể tốn nhiều tài nguyên trong khi **fetch** cuối chỉ lấy 20 document.
+This request is valid while the result window stays within index limits, yet with three shards, each shard may have to retain up to 9020 local hits so the coordinator can return just the final 20 hits. That is why **query/merge** becomes resource-heavy even though the final **fetch** retrieves only 20 documents.
 
-Mặc định, Elasticsearch đặt `index.max_result_window=10000`. Vì vậy `from=10000`, `size=20` thường bị từ chối nếu chưa đổi setting. Tăng giới hạn này không giải quyết nguyên nhân tốn tài nguyên.
+By default, Elasticsearch sets `index.max_result_window=10000`. Consequently, `from=10000`, `size=20` is typically rejected unless the setting is raised. Raising this limit does not fix the underlying resource cost.
 
-### 10.2. `search_after` và Point in Time (PIT)
+### 10.2. `search_after` and Point in Time (PIT)
 
-Để duyệt nhiều trang lớn, dùng `search_after` theo các giá trị sort của hit cuối trang trước. Kết hợp **PIT** để cố định một góc nhìn tìm kiếm trong thời gian phân trang, tránh việc refresh làm thay đổi dữ liệu giữa các trang.
+To paginate deeply through large result sets, use `search_after` with the sort values of the last hit from the previous page. Pair it with **PIT** to freeze a search view during pagination, preventing refreshes from shifting results between pages.
 
-Ví dụ mở PIT:
+Example opening a PIT:
 
 ```http
 POST /shop-products-query-fetch-lab/_pit?keep_alive=1m
 ```
 
-Giả sử API trả về `id` của PIT. Dùng ID đó để tìm trang đầu:
+Suppose the API returns a PIT `id`. Use that ID to fetch the first page:
 
 ```http
 POST /_search
 {
   "size": 2,
   "pit": {
-    "id": "<PIT_ID_TU_PHAN_HOI>",
+    "id": "<PIT_ID_FROM_RESPONSE>",
     "keep_alive": "1m"
   },
   "query": {
@@ -478,25 +478,25 @@ POST /_search
 }
 ```
 
-Với PIT, Elasticsearch cung cấp thêm tie-breaker `_shard_doc` để duyệt ổn định. Trên trang kế tiếp, thêm `"search_after": [...]` bằng **nguyên mảng `sort` của hit cuối trang trước** và tiếp tục dùng PIT ID mới nhất nếu response có thay đổi. Không tự đoán giá trị `_shard_doc` hoặc dùng `_id` trực tiếp làm trường sort khi chưa có mapping hỗ trợ.
+With PIT, Elasticsearch automatically supplies the `_shard_doc` tie-breaker for deterministic scrolling. On the next page, add `"search_after": [...]` using the **exact `sort` array from the previous page's last hit**, and continue passing the latest PIT ID if updated in the response. Do not guess `_shard_doc` values or sort directly on `_id` without mapping support.
 
-PIT giữ một search view ổn định nhưng có chi phí lưu giữ segment/tài nguyên; nên chọn `keep_alive` vừa đủ, quản lý vòng đời và đóng PIT khi hoàn tất. PIT không có nghĩa là kết quả sẽ tự bao gồm những document mới ghi sau lúc mở PIT.
+PIT maintains a consistent search view at the cost of retaining segments/resources; pick a sufficient `keep_alive`, manage its lifecycle, and close the PIT when done. PIT does not automatically include documents written after the PIT was opened.
 
-### 10.3. Khi nào không nên phân trang hàng chục nghìn hit?
+### 10.3. When should you avoid paginating tens of thousands of hits?
 
-Đối với giao diện tìm kiếm người dùng cuối, thường chỉ cần vài trang đầu. Nếu bài toán là xuất toàn bộ dữ liệu, hãy dùng cách duyệt phù hợp với workload, có kiểm soát `size`, PIT và `search_after`, hoặc quy trình batch riêng. Tránh đồng nhất “xuất toàn bộ document” với “xếp hạng relevance sâu hàng triệu kết quả”.
+For end-user search UIs, usually only the first few pages are needed. If the goal is exporting all data, use a workload-appropriate traversal with controlled `size`, PIT + `search_after`, or a dedicated batch process. Avoid conflating "exporting every document" with "deep relevance ranking across millions of results."
 
-## 11. Trạng thái NRT, lỗi shard và tính nhất quán của phản hồi
+## 11. NRT state, shard failures, and response consistency
 
-### 11.1. Hai pha không biến nhiều shard thành một transaction
+### 11.1. Two phases do not turn multiple shards into one transaction
 
-Mỗi shard có searcher và chu kỳ refresh của riêng nó. Khi coordinator phát query đến các shard, chúng có thể đang nhìn thấy các thời điểm khả kiến khác nhau. Query then fetch nhằm tìm và hợp nhất kết quả, **không tạo snapshot giao dịch toàn index** hoặc đảm bảo tất cả thay đổi trên các shard xuất hiện cùng lúc.
+Each shard has its own searcher and refresh cycle. When the coordinator dispatches a query across shards, they may reflect slightly different visibility points. Query then fetch retrieves and merges results; it **does not create an index-wide transactional snapshot** or guarantee changes across shards become visible simultaneously.
 
-Ví dụ đơn hàng mới nằm trên shard 0, lịch sử thanh toán cập nhật trên shard 2. Nếu một thay đổi đã refresh còn thay đổi kia chưa, search có thể phản ánh trạng thái pha trộn giữa các shard. PIT giúp ổn định góc nhìn đọc cho chuỗi request, nhưng không phải giao dịch ACID của hệ nguồn.
+For example, a new order lands on shard 0 while a payment history update lands on shard 2. If one change has refreshed and the other has not, search can observe a mixed state across shards. PIT stabilizes the read view across a sequence of paginated requests, but is not an ACID transaction from a source database.
 
-### 11.2. Phải đọc `_shards` và `timed_out`
+### 11.2. Always inspect `_shards` and `timed_out`
 
-Phản hồi search thường có dạng:
+A search response typically looks like:
 
 ```json
 {
@@ -518,15 +518,15 @@ Phản hồi search thường có dạng:
 }
 ```
 
-Đây là JSON rút gọn minh họa một request `size=0` với 5 document khớp, không phải kết quả cố định của lab.
+This is a condensed JSON illustration for a `size=0` request matching 5 documents, not a fixed lab output.
 
-- `_shards.total`: số shard thuộc phạm vi xử lý của request.
-- `_shards.successful`, `failed`, `skipped`: trạng thái xử lý ở mức shard.
-- `timed_out`: request có vượt giới hạn thời gian được xét hay không.
-- `took`: thời gian Elasticsearch báo cho việc xử lý search; khác với thời gian end-to-end đo ở client qua network.
-- `hits.total.relation`: có thể là `eq` hoặc `gte` tùy cách thu thập tổng hit, đặc biệt khi vượt ngưỡng đếm chính xác mặc định.
+- `_shards.total`: number of shards within the request's processing scope.
+- `_shards.successful`, `failed`, `skipped`: shard-level execution outcomes.
+- `timed_out`: whether the request exceeded the specified timeout.
+- `took`: server-side time reported by Elasticsearch for executing the search; differs from end-to-end client latency over the network.
+- `hits.total.relation`: can be `eq` or `gte` depending on how total hits are tracked, especially above the default exact-counting threshold.
 
-Tùy cấu hình và tùy request, Elasticsearch có thể trả kết quả **một phần** khi một số shard lỗi. Đối với tác vụ cần đủ mọi shard, cân nhắc tham số `allow_partial_search_results=false` và xử lý lỗi thay vì chấp nhận dữ liệu thiếu.
+Depending on configuration and request settings, Elasticsearch may return **partial** results when some shards fail. For tasks requiring all shards, consider `allow_partial_search_results=false` and handle errors explicitly rather than accepting incomplete data.
 
 ```http
 GET /shop-products-query-fetch-lab/_search?allow_partial_search_results=false
@@ -538,33 +538,33 @@ GET /shop-products-query-fetch-lab/_search?allow_partial_search_results=false
 }
 ```
 
-Ngay cả khi mọi shard thành công, kết quả vẫn tuân theo NRT visibility và có thể thay đổi theo refresh; không nên xem `failed=0` là bảo đảm dữ liệu “mới nhất” theo transaction của hệ thống khác.
+Even when all shards succeed, results remain subject to NRT visibility and can shift across refreshes; never treat `failed=0` as a guarantee of "latest transactional state" from another system.
 
-## 12. Các yếu tố làm query phase và fetch phase chậm
+## 12. Factors that slow down the query phase and fetch phase
 
-| Triệu chứng | Pha thường liên quan | Nguyên nhân nên kiểm tra |
+| Symptom | Commonly involved phase | Causes to investigate |
 |---|---|---|
-| Query lọc nhiều điều kiện hoặc full-text phức tạp mất nhiều thời gian | Query | Analyzer/query DSL, số document khớp, tổ hợp Boolean, script, shard quá tải. |
-| `from` rất lớn, `size` nhỏ nhưng truy vấn vẫn chậm | Query + merge | Mỗi shard giữ `from+size` candidate; coordinator phải merge nhiều kết quả. |
-| Aggregation nhiều bucket chậm dù `size=0` | Query + reduce | Cardinality cao, bucket lớn, số shard, giới hạn memory/circuit breaker. |
-| Query chỉ trả ID nhanh nhưng lấy cả document chậm | Fetch | `_source` lớn, storage I/O, giải nén, số hit, chuyển dữ liệu qua network. |
-| Bật highlight làm latency tăng mạnh | Fetch | Phân tích/đánh dấu văn bản dài, nhiều field hoặc nested hits. |
-| Search trên nhiều index/shard nhỏ chậm | Điều phối + query | Fan-out lớn, overhead từng shard, quá nhiều small shards. |
-| CPU và heap coordinating node cao | Merge/reduce + fetch assembly | Deep pagination, aggregation lớn, lượng hit/response lớn, nhiều search đồng thời. |
-| Cùng query latency dao động khi replica khác nhau | Shard execution | Tải node, cache, segment, lựa chọn replica, mạng, GC. |
+| Complex full-text or heavily filtered query takes a long time | Query | Analyzer/Query DSL, matching doc count, Boolean complexity, scripts, overloaded shards. |
+| Large `from`, small `size`, yet query is still slow | Query + merge | Each shard keeps `from+size` candidates; coordinator merges many items. |
+| Many-bucket aggregation is slow even with `size=0` | Query + reduce | High cardinality, large buckets, shard count, memory/circuit breaker limits. |
+| Returning IDs only is fast, fetching full docs is slow | Fetch | Large `_source`, storage I/O, decompression, hit count, network payload transfer. |
+| Enabling highlight sharply increases latency | Fetch | Analyzing/highlighting long text, many fields, or nested hits. |
+| Searching across many small indices/shards is slow | Coordination + query | High fan-out, per-shard overhead, too many small shards. |
+| High CPU and heap on coordinating node | Merge/reduce + fetch assembly | Deep pagination, large aggregations, large hits/responses, high search concurrency. |
+| Same query latency fluctuates across replicas | Shard execution | Node load, caches, segments, replica selection, network, GC. |
 
-Để có chẩn đoán đúng, bắt đầu bằng so sánh một số request:
+To diagnose systematically, start by comparing a few targeted requests:
 
-1. `size=0` với cùng query để ước lượng chi phí matching/aggregation không cần trả hit.
-2. `size=10, "_source":false` để tách phần băng thông/nội dung trả về ở mức tương đối.
-3. `size=10` với `_source` và highlight thực tế để xem chi phí fetch tăng thêm.
-4. `from=0` so với `from` lớn để nhận diện vấn đề deep pagination.
+1. `size=0` with the same query to estimate matching/aggregation cost without returning hits.
+2. `size=10, "_source":false` to roughly isolate payload transfer and source loading.
+3. `size=10` with actual `_source` and highlighting to observe added fetch cost.
+4. `from=0` vs. large `from` to identify deep pagination overhead.
 
-**Đây chỉ là phép phân lập nguyên nhân theo hành vi**, vì Elasticsearch có thể tối ưu khác nhau khi thay đổi `size`, field và cache. Không thể suy từ chênh lệch thời gian giữa hai request rằng toàn bộ phần còn lại chính xác bằng “thời gian fetch”.
+**This is strictly a behavioral isolation heuristic**, as Elasticsearch optimizes differently when `size`, fields, and caches change. Never subtract two request durations and assume the difference equals exact "fetch time."
 
 ### Search Profile API
 
-Thêm `"profile": true` vào request để xem breakdown hoạt động thực thi truy vấn tại shard:
+Add `"profile": true` to a request to see a per-shard breakdown of query execution:
 
 ```http
 GET /shop-products-query-fetch-lab/_search
@@ -573,40 +573,40 @@ GET /shop-products-query-fetch-lab/_search
   "size": 3,
   "query": {
     "match": {
-      "name": "tai nghe"
+      "name": "headphones"
     }
   }
 }
 ```
 
-Profile API rất hữu ích để nhận ra thành phần query/aggregation đắt tiền, nhưng **không phải công cụ đo đầy đủ mọi độ trễ từ client, queue, network, coordination và fetch**. Kết hợp với search slow logs, node stats, chỉ số heap/CPU/I/O, dashboard và đo latency từ ứng dụng. Profile có overhead nên chỉ bật có kiểm soát khi chẩn đoán.
+The Profile API is great for spotting expensive query/aggregation components, though **it does not measure every source of latency from client, queue, network, coordination, and fetch**. Combine it with search slow logs, node stats, heap/CPU/I/O metrics, dashboards, and application-side latency tracking. Profiling adds overhead, so enable it selectively during diagnostics.
 
-### Tối ưu thường có lợi hơn việc tăng cấu hình mù quáng
+### Optimizations that usually beat blind scaling
 
-- **Giảm fan-out:** truy vấn đúng index/alias, tận dụng routing nếu dữ liệu được thiết kế cho routing, tránh wildcard quét toàn cluster.
-- **Giảm chi phí query:** dùng `filter` cho điều kiện không cần tính điểm, chọn mapping `keyword`/`date`/numeric phù hợp, giới hạn số bucket aggregation và tránh script đắt tiền nếu có cấu trúc index tốt hơn.
-- **Giảm chi phí sort/merge:** bỏ deep pagination bằng PIT + `search_after`; đặt `size` vừa đủ; dùng trường sort có doc values và tie-breaker ổn định.
-- **Giảm chi phí fetch:** không trả toàn bộ trường không dùng, tránh highlight lớn trên nhiều hit, kiểm tra kích thước `_source`, giới hạn số inner hits.
-- **Quản lý shard:** cân đối kích thước và số lượng shard; quá nhiều shard nhỏ làm tăng overhead điều phối, còn shard quá lớn có thể gây tắc nghẽn công việc tại shard.
-- **Đo tải thực tế:** theo dõi p95/p99, số shard được quét, trường sort, kích thước response và thời gian từ phía client, thay vì chỉ nhìn một giá trị `took`.
+- **Reduce fan-out:** target specific indices/aliases, leverage routing when data is designed for it, avoid wildcards scanning the entire cluster.
+- **Cut query cost:** use `filter` for non-scoring conditions, pick appropriate `keyword`/`date`/numeric mappings, cap aggregation bucket counts, and avoid expensive scripts when better index modeling works.
+- **Cut sort/merge cost:** replace deep pagination with PIT + `search_after`; keep `size` modest; sort on fields with doc values and stable tie-breakers.
+- **Cut fetch cost:** omit unused fields, avoid heavy highlighting across many hits, watch `_source` size, limit inner hits.
+- **Manage shards:** balance shard size and count; too many tiny shards raise coordination overhead, while oversized shards create single-shard bottlenecks.
+- **Measure real load:** monitor p95/p99, shards scanned, sort fields, response size, and client-side latency instead of looking solely at a single `took` value.
 
-## 13. Tích hợp REST và Java: nhận diện điều gì diễn ra ở server
+## 13. REST and Java integration: understanding what happens on the server
 
-Trong Java API Client, người viết code chỉ gửi một request `search`; việc chia và hợp nhất query/fetch được Elasticsearch thực hiện phía server:
+In the Java API Client, developers send a single `search` request; splitting and merging query/fetch happens server-side in Elasticsearch:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
 import co.elastic.clients.elasticsearch.core.search.Hit;
 
-// client là ElasticsearchClient đã cấu hình.
-// Product là class/record nghiệp vụ ánh xạ với _source.
+// client is a configured ElasticsearchClient.
+// Product is a domain class/record mapped to _source.
 SearchResponse<Product> response = client.search(s -> s
         .index("shop-products-query-fetch-lab")
         .size(10)
         .query(q -> q.match(m -> m
                 .field("name")
-                .query("tai nghe"))),
+                .query("headphones"))),
     Product.class
 );
 
@@ -615,54 +615,54 @@ for (Hit<Product> hit : response.hits().hits()) {
         hit.index() + "/" + hit.id() + " score=" + hit.score()
     );
     Product product = hit.source();
-    // Hiển thị product cho người dùng, nếu _source được trả.
+    // Display product to the user, if _source is returned.
 }
 ```
 
-Khác biệt giữa `_id` và `_source` vẫn hiện diện ở client: `hit.id()` là metadata, còn `hit.source()` là đối tượng nghiệp vụ được deserialize từ nội dung fetch. Java API Client không yêu cầu ứng dụng tự gửi query/fetch tới từng shard.
+The distinction between `_id` and `_source` remains on the client: `hit.id()` is metadata, whereas `hit.source()` is the domain object deserialized from fetched content. The Java API Client does not require the application to send query/fetch calls to individual shards.
 
-Với Spring Data Elasticsearch, repository hoặc `ElasticsearchOperations` cũng xây dựng request tìm kiếm đến cluster. Mapping và query DSL quyết định nội dung query; Elasticsearch vẫn điều phối hai pha phía server. Khi điều tra truy vấn chậm, cần xem cả request DSL mà thư viện phát sinh và chỉ số cluster.
+With Spring Data Elasticsearch, repositories or `ElasticsearchOperations` likewise construct search requests to the cluster. Mappings and Query DSL dictate the query contents, while Elasticsearch still coordinates the two phases server-side. When investigating slow queries, inspect both the generated DSL request and cluster metrics.
 
-### Một số trường hợp không khớp mô hình “hai pha đơn giản”
+### Cases that do not fit a "simple two-phase" model
 
-- **`dfs_query_then_fetch`:** thêm bước thu thập thống kê term trước query.
-- **Aggregation và `size=0`:** có bước collect/reduce nhưng hầu như không fetch hit.
-- **kNN/vector search:** retrieval có thể gồm candidate selection, rescore và xử lý riêng cho approximate/exact search; cách thực hiện chi tiết thay đổi theo API/phiên bản, nhưng ý tưởng lấy dữ liệu cho các hit cuối vẫn hữu ích.
-- **Cross-cluster search:** việc phối hợp còn có thể diễn ra giữa nhiều cluster, làm tăng ý nghĩa của mạng và chiến lược minimize round trips.
-- **PIT, async search, rescore, collapse/inner hits:** bổ sung trạng thái hoặc công đoạn ngoài sơ đồ khái quát.
+- **`dfs_query_then_fetch`:** adds a pre-query step to collect term statistics.
+- **Aggregations with `size=0`:** performs collect/reduce with essentially no hit fetching.
+- **kNN/vector search:** retrieval may involve candidate selection, rescoring, and dedicated handling for approximate/exact search; exact execution varies by API/version, though fetching data only for final hits still applies conceptually.
+- **Cross-cluster search:** coordination spans multiple clusters, increasing network sensitivity and round-trip minimization strategies.
+- **PIT, async search, rescore, collapse/inner hits:** introduce state or extra stages beyond the basic diagram.
 
-Do đó hãy dùng mô hình query/fetch để **hiểu đường đi của dữ liệu và điểm phát sinh chi phí**, đồng thời kiểm tra API/phiên bản cụ thể khi phân tích trường hợp đặc biệt.
+Therefore, use the query/fetch model to **understand data flow and cost centers**, while checking version-specific API docs when analyzing specialized cases.
 
-## 14. Bài tập tình huống
+## 14. Scenario exercises
 
-Một dịch vụ tìm kiếm sản phẩm có 8 primary shard và 1 replica mỗi shard. Nhóm phát triển gặp các vấn đề sau:
+A product search service has 8 primary shards and 1 replica per shard. The engineering team runs into these issues:
 
-1. **Query trang 1 nhanh, trang 500 chậm:** với `from=9980`, `size=20`, giải thích vì sao query phase rất đắt dù fetch chỉ lấy 20 sản phẩm. Đề xuất PIT + `search_after`.
-2. **Bật highlight thì latency tăng:** mô tả tác vụ phát sinh trong fetch phase. Thử giảm field highlight và giới hạn số hit.
-3. **Lúc tìm “tai nghe”, score giữa shard có vẻ khác nhau:** giải thích BM25 với thống kê cục bộ và khi nào nên đo thử `dfs_query_then_fetch`.
-4. **Dashboard aggregation chậm dù `size=0`:** chỉ ra vì sao bỏ fetch document không làm query/reduce aggregation biến mất.
-5. **Search trả dữ liệu thiếu nhưng không có HTTP error:** chỉ ra cách đọc `_shards.failed`, `timed_out`, cách xử lý partial search và phân biệt với dữ liệu chưa refresh.
-6. **Có hai replica nhưng kết quả trả gấp đôi:** nhận định có đúng không? Giải thích vì sao search chọn một bản sao từ mỗi shard group thay vì cộng hit của primary và replica.
+1. **Page 1 is fast, page 500 is slow:** with `from=9980`, `size=20`, explain why the query phase is very expensive even though fetch only retrieves 20 products. Propose PIT + `search_after`.
+2. **Enabling highlight increases latency:** describe the work added during the fetch phase. Suggest reducing highlighted fields and limiting hit count.
+3. **When searching "headphones", scores across shards appear uneven:** explain BM25 with local statistics and when to benchmark `dfs_query_then_fetch`.
+4. **Aggregation dashboard is slow despite `size=0`:** point out why skipping document fetch does not eliminate query/reduce aggregation cost.
+5. **Search returns incomplete data without an HTTP error:** show how to read `_shards.failed`, `timed_out`, handle partial search, and distinguish it from unrefreshed writes.
+6. **"With two replicas, results are doubled":** is this claim accurate? Explain why search picks one copy per shard group rather than summing hits from primary and replicas.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Query phase trả về thông tin nào để coordinator hợp nhất global Top-K? Tại sao chưa cần chuyển toàn bộ `_source`?
-2. Khi `size=10` và có 50 shard, có phải fetch 500 document không? Phân biệt số candidate được xét và số hit cuối.
-3. Vì sao kết quả của `_search` có thể chưa thấy document vừa ghi dù Get API đã thấy?
-4. `_score` giữa hai shard luôn dùng thống kê toàn index hay không? DFS thay đổi điều gì và đánh đổi gì?
-5. Sự khác nhau giữa `hits.total.value` và số phần tử trong `hits.hits`?
-6. Khi nào nên dùng `allow_partial_search_results=false`? Cài đặt này có đảm bảo snapshot xuyên shard không?
-7. Vì sao deep pagination làm coordinating node và các shard chịu tải, ngay cả khi kết quả cuối có ít document?
-8. Khi `size=0` và có aggregation, hệ thống còn phải làm những bước nào?
+1. What information does the query phase return so the coordinator can merge global Top-K? Why is transferring full `_source` unnecessary yet?
+2. When `size=10` and there are 50 shards, must 500 documents be fetched? Distinguish candidates evaluated from final hits.
+3. Why might `_search` miss a newly written document even though the Get API already sees it?
+4. Does `_score` across two shards always use index-wide statistics? What does DFS change and at what trade-off?
+5. What is the difference between `hits.total.value` and the length of `hits.hits`?
+6. When should `allow_partial_search_results=false` be used? Does this setting guarantee a cross-shard snapshot?
+7. Why does deep pagination burden both the coordinating node and shards even when the final response has few documents?
+8. With `size=0` and an aggregation, what work must the system still perform?
 
-## 15. Những ý chính cần ghi nhớ
+## 15. Key takeaways
 
-| Phần | Câu hỏi cốt lõi | Sản phẩm chủ yếu |
+| Stage | Core question | Primary output |
 |---|---|---|
-| Shard selection | Search cần chạy trên shard nào, bản sao nào? | Danh sách shard/copy mục tiêu. |
-| Query phase | Document nào khớp, score/sort ra sao? | Candidate và metadata xếp hạng cục bộ. |
-| Coordinator merge | Hit nào thực sự thuộc trang kết quả toàn cục? | Tham chiếu hit thắng cuộc theo thứ tự chung. |
-| Fetch phase | Cần trả về những nội dung gì cho các hit đó? | `_source`, fields, highlight và metadata hit. |
-| Reduce aggregation | Các thống kê/bucket cục bộ kết hợp ra sao? | Aggregation toàn cục với đặc tính độ chính xác của từng loại. |
+| Shard selection | Which shards and copies must the search run on? | Target shard/copy list. |
+| Query phase | Which documents match, and what are their scores/sort keys? | Candidates and local ranking metadata. |
+| Coordinator merge | Which hits actually belong to the global result page? | Winning hit references in global order. |
+| Fetch phase | What content must be returned for those hits? | `_source`, fields, highlights, and hit metadata. |
+| Reduce aggregations | How are local statistics/buckets combined? | Global aggregations with each type's accuracy traits. |
 
-**Kết luận:** Elasticsearch mở rộng tìm kiếm bằng cách chạy phần truy vấn gần dữ liệu trên từng shard, **hợp nhất kết quả xếp hạng ở coordinating node**, rồi **fetch nội dung cho các hit được chọn**. Hiểu hai pha giúp giải thích vì sao nhiều shard, deep pagination, scoring, aggregation, highlight, source loading và shard failure ảnh hưởng đến latency và chất lượng phản hồi khác nhau. Đây là nền tảng để sử dụng Query DSL, tối ưu tìm kiếm và tích hợp Elasticsearch hiệu quả trong Java/Spring Boot.
+**Conclusion:** Elasticsearch scales search by executing query work close to the data on each shard, **merging ranked results at the coordinating node**, and then **fetching contents only for selected hits**. Understanding these two phases explains why shard counts, deep pagination, scoring, aggregations, highlighting, source loading, and shard failures affect latency and response completeness differently. This forms the foundation for using Query DSL, tuning search performance, and integrating Elasticsearch effectively in Java/Spring Boot.

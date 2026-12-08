@@ -1,41 +1,41 @@
-# Kiến thức nền và lộ trình học từ tham chiếu đối tượng tới lắp ghép ứng dụng
+# Foundations and Learning Roadmap: From Object References to Application Wiring
 
-Trong Java, một ứng dụng thường gồm nhiều đối tượng cộng tác: dịch vụ đăng ký sử dụng nơi lưu dữ liệu, nơi lưu dữ liệu sử dụng kết nối, bộ xử lý yêu cầu sử dụng dịch vụ nghiệp vụ. Khi chương trình lớn lên, câu hỏi không chỉ là **một đối tượng làm gì**, mà còn là **ai tạo đối tượng đó, ai đưa các phụ thuộc cho nó, và các đối tượng được dùng chung trong bao lâu**.
+In Java, an application typically consists of many collaborating objects: a registration service uses a data store, the data store uses a connection, and a request handler uses a business service. As a program grows, the question is not only **what an object does**, but also **who creates that object, who supplies its dependencies, and how long objects are shared**.
 
-Đây là nền tảng để học **Dependency Injection (DI)** và **Inversion of Control (IoC)**. Mục tiêu của DI là tách mã **sử dụng** một phụ thuộc khỏi mã **khởi tạo và lắp ghép** phụ thuộc ấy. Ta bắt đầu bằng Java thuần để thấy rõ cơ chế, sau đó mới tìm hiểu cách DI container tự động hóa việc lắp ghép.
+This forms the foundation for learning **Dependency Injection (DI)** and **Inversion of Control (IoC)**. The goal of DI is to separate code that **uses** a dependency from code that **instantiates and wires** that dependency. We start with plain Java to see the mechanics clearly before learning how a DI container automates wiring.
 
-Sau bài này, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Phân biệt đối tượng, biến tham chiếu, phụ thuộc, thao tác khởi tạo và thao tác sử dụng.
-- Nhìn một đoạn mã và xác định nơi đang quyết định lớp triển khai, nơi đang tạo đối tượng và nơi đang điều khiển vòng đời của chúng.
-- Giải thích quan hệ giữa IoC, DI và Dependency Inversion Principle (DIP) mà không xem chúng là ba tên gọi của cùng một thứ.
-- Tự lắp một đồ thị đối tượng nhỏ bằng **constructor injection**, kiểm thử nó bằng Java thuần và nhận ra bước tiếp theo cần học về scope, vòng đời, factory và DI container.
+- Distinguish objects, reference variables, dependencies, instantiation operations, and usage operations.
+- Look at a piece of code and identify where implementation classes are decided, where objects are created, and where their lifecycles are controlled.
+- Explain the relationship among IoC, DI, and the Dependency Inversion Principle (DIP) without treating them as three names for the same thing.
+- Wire a small object graph manually using **constructor injection**, test it in plain Java, and recognize what comes next regarding scope, lifecycle, factories, and DI containers.
 
-## 1. Bắt đầu với đối tượng và tham chiếu trong Java
+## 1. Starting with Objects and References in Java
 
-Xét hai dòng mã:
+Consider two lines of code:
 
 ```java
 Notifier notifier = new ConsoleNotifier();
 SignupService signupService = new SignupService(notifier);
 ```
 
-Để hiểu hai dòng này, cần tách bốn khái niệm:
+To understand these two lines, separate four concepts:
 
-| Khái niệm | Ý nghĩa trong ví dụ |
+| Concept | Meaning in the example |
 | --- | --- |
-| **Đối tượng (object)** | Thực thể `ConsoleNotifier` được tạo khi chạy `new ConsoleNotifier()`. |
-| **Tham chiếu (reference)** | Biến `notifier` giữ một tham chiếu đến đối tượng ấy; bản thân biến không phải là đối tượng. |
-| **Khởi tạo (construction)** | `new` gọi constructor để tạo đối tượng; biểu thức `new` trả về tham chiếu đến đối tượng mới. |
-| **Sử dụng (collaboration)** | `SignupService` nhận tham chiếu `notifier` để gọi hành vi gửi thông báo khi cần. |
+| **Object** | The `ConsoleNotifier` instance created when running `new ConsoleNotifier()`. |
+| **Reference** | The variable `notifier` holds a reference to that object; the variable itself is not the object. |
+| **Construction** | `new` invokes the constructor to create an object; the `new` expression returns a reference to the new object. |
+| **Collaboration (usage)** | `SignupService` receives the `notifier` reference to invoke notification behavior when needed. |
 
-Trong Java, truyền một tham chiếu vào constructor là **truyền giá trị của tham chiếu**. Đối tượng nhận được một tham chiếu đến **cùng đối tượng**, không phải bản sao của toàn bộ đối tượng. Vì vậy, hai dịch vụ có thể cùng sử dụng một notifier hoặc mỗi dịch vụ dùng một notifier khác nhau, tùy cách ta lắp ghép.
+In Java, passing a reference into a constructor is **passing the value of the reference**. The receiving object gets a reference to **the same object**, not a copy of the entire object. Therefore, two services can share one notifier or each use a separate notifier, depending on how we wire them.
 
-Một field `final` như `private final Notifier notifier;` giúp đối tượng không thể gán lại field ấy sau khi khởi tạo. `final` **không** làm đối tượng `Notifier` trở nên bất biến và cũng không tự xác định khi nào đối tượng được đóng hoặc thu hồi.
+A `final` field such as `private final Notifier notifier;` prevents the object from reassigning that field after construction. `final` **does not** make the `Notifier` object immutable, nor does it determine when the object is closed or garbage-collected.
 
-## 2. Từ “có tham chiếu” đến “có phụ thuộc”
+## 2. From "Having a Reference" to "Having a Dependency"
 
-Một lớp có **phụ thuộc (dependency)** vào thành phần khác khi hành vi của nó cần đến thành phần đó. Ví dụ, đăng ký tài khoản cần lưu tên đăng ký và gửi thông báo. Hai chức năng này có thể được diễn đạt thành các hợp đồng:
+A class has a **dependency** on another component when its behavior relies on that component. For example, account registration needs to save the username and send a notification. These two capabilities can be expressed as contracts:
 
 ```java
 interface EventStore {
@@ -47,9 +47,9 @@ interface Notifier {
 }
 ```
 
-Lớp `SignupService` phụ thuộc vào khả năng **lưu** và **gửi**, chưa nhất thiết phải biết dữ liệu lưu trong bộ nhớ hay cơ sở dữ liệu, và thông báo được in ra console hay gửi email.
+The `SignupService` class depends on the ability to **save** and **send**, without necessarily needing to know whether data is stored in memory or a database, or whether notifications are printed to the console or sent via email.
 
-Một cách viết ban đầu thường gặp là để chính dịch vụ tự quyết định việc khởi tạo:
+A common initial approach is to let the service itself decide instantiation:
 
 ```java
 final class SignupService {
@@ -63,13 +63,13 @@ final class SignupService {
 }
 ```
 
-Đoạn mã này có thể hoạt động cho bản thử nghiệm nhỏ. Tuy nhiên, `SignupService` đồng thời đảm nhiệm ba quyết định: **thực hiện nghiệp vụ**, **chọn lớp triển khai phụ thuộc** và **tạo các phụ thuộc**. Khi cần chuyển sang cơ sở dữ liệu thật, thay cách thông báo hoặc kiểm thử độc lập, ta phải can thiệp vào mã của dịch vụ. Việc tạo một `InMemoryEventStore` riêng cho từng `SignupService` cũng có thể vô tình làm dữ liệu không được chia sẻ như mong muốn.
+This code can work for a small prototype. However, `SignupService` simultaneously takes on three decisions: **executing business logic**, **choosing concrete dependency classes**, and **creating those dependencies**. When switching to a real database, changing notification delivery, or testing in isolation, we must edit the service's code. Creating a separate `InMemoryEventStore` for every `SignupService` may also unintentionally prevent data from being shared as expected.
 
-Điểm quan trọng: **vấn đề không nằm ở từ khóa `new` tự thân**. Tạo đối tượng là công việc bắt buộc ở đâu đó. Vấn đề là quyết định khởi tạo và cấu hình các thành phần bên ngoài đang bị trộn vào nơi xử lý nghiệp vụ.
+Key point: **the problem is not the `new` keyword itself**. Creating objects has to happen somewhere. The problem is that decisions about instantiating and configuring external components are mixed into the place handling business logic.
 
-## 3. Tách sử dụng, khởi tạo và lắp ghép
+## 3. Separating Usage, Instantiation, and Wiring
 
-Với **constructor injection**, đối tượng công bố những gì nó cần qua tham số constructor. Mã ở bên ngoài chịu trách nhiệm cung cấp các phụ thuộc đó:
+With **constructor injection**, an object declares what it needs through constructor parameters. External code takes responsibility for supplying those dependencies:
 
 ```java
 import java.util.Objects;
@@ -90,27 +90,27 @@ final class SignupService {
 }
 ```
 
-Mẫu thiết kế ở đây có ba vai trò rõ ràng:
+This design pattern shows three clear roles:
 
-1. **Hợp đồng phụ thuộc**: `EventStore` và `Notifier` mô tả năng lực mà dịch vụ cần.
-2. **Đối tượng sử dụng**: `SignupService` nhận và dùng các phụ thuộc, không tự chọn một lớp triển khai cụ thể.
-3. **Mã lắp ghép**: nơi khác tạo `InMemoryEventStore`, `ConsoleNotifier` rồi truyền chúng vào constructor của `SignupService`.
+1. **Dependency contracts:** `EventStore` and `Notifier` describe capabilities the service requires.
+2. **Consumer:** `SignupService` receives and uses the dependencies without selecting a concrete implementation class itself.
+3. **Wiring code:** another place creates `InMemoryEventStore` and `ConsoleNotifier`, then passes them into `SignupService`'s constructor.
 
-Constructor injection giúp dịch vụ được tạo trong **trạng thái sẵn sàng sử dụng**: hai phụ thuộc bắt buộc phải có ngay tại thời điểm xây dựng. Kiểm tra `null` trong constructor còn khiến lỗi cấu hình xuất hiện sớm, sát nguồn gốc của lỗi. Tuy nhiên, cách này không thay thế việc thiết kế hợp đồng rõ ràng; đối tượng được truyền vào vẫn cần thực hiện đúng hành vi đã hứa.
+Constructor injection ensures the service is created in a **ready-to-use state**: both required dependencies must exist right at construction time. Checking for `null` inside the constructor also surfaces configuration errors early, close to their source. However, this approach does not replace designing clear contracts; the passed-in object still has to fulfill the promised behavior.
 
-### IoC, DI và DIP khác nhau thế nào?
+### How Do IoC, DI, and DIP Differ?
 
-| Thuật ngữ | Câu hỏi trọng tâm | Áp dụng trong ví dụ |
+| Term | Core question | Applied in the example |
 | --- | --- | --- |
-| **Inversion of Control (IoC)** | Ai quyết định và điều phối việc cung cấp thành phần? | Việc chọn, tạo, nối các phụ thuộc chuyển ra khỏi `SignupService` và được điều phối từ bên ngoài. |
-| **Dependency Injection (DI)** | Phụ thuộc được đưa đến đối tượng bằng cách nào? | `SignupService` nhận `EventStore` và `Notifier` qua constructor. |
-| **Dependency Inversion Principle (DIP)** | Mã nghiệp vụ phụ thuộc vào mức trừu tượng hay chi tiết triển khai? | `SignupService` phụ thuộc vào các hợp đồng `EventStore`, `Notifier`, thay vì phụ thuộc trực tiếp vào lớp lưu bộ nhớ hay thông báo console. |
+| **Inversion of Control (IoC)** | Who decides and coordinates supplying components? | Choosing, creating, and connecting dependencies moves out of `SignupService` and is coordinated from outside. |
+| **Dependency Injection (DI)** | How are dependencies delivered to an object? | `SignupService` receives `EventStore` and `Notifier` through its constructor. |
+| **Dependency Inversion Principle (DIP)** | Does business code depend on abstractions or implementation details? | `SignupService` depends on the `EventStore` and `Notifier` contracts instead of depending directly on in-memory storage or console notifications. |
 
-**DI là một kỹ thuật có thể dùng để thực hiện IoC; DIP là nguyên tắc thiết kế phụ thuộc.** Ta hoàn toàn có thể truyền một lớp cụ thể qua constructor mà không tạo interface: đó vẫn là constructor injection. Ngược lại, chỉ thêm interface mà vẫn `new` một triển khai cụ thể bên trong dịch vụ thì chưa tách được trách nhiệm lắp ghép. DI container là công cụ tự động hóa một phần DI, không phải điều kiện để có DI hoặc IoC.
+**DI is a technique that can be used to implement IoC; DIP is a dependency design principle.** We can certainly pass a concrete class via a constructor without creating an interface: that is still constructor injection. Conversely, adding an interface while still calling `new` on a concrete implementation inside the service fails to separate wiring responsibilities. A DI container is a tool for automating part of DI, not a prerequisite for having DI or IoC.
 
-## 4. Một ứng dụng Java thuần từ đầu đến cuối
+## 4. A Plain Java Application from Start to Finish
 
-Ví dụ dưới đây dùng Java 17 trở lên và không cần thư viện, annotation hay framework. Đặt nội dung vào `App.java`:
+The example below uses Java 17 or higher and needs no libraries, annotations, or frameworks. Place the contents in `App.java`:
 
 ```java
 import java.util.ArrayList;
@@ -166,52 +166,52 @@ final class SignupService {
 
 public class App {
     public static void main(String[] args) {
-        // Composition root: nơi chọn triển khai, tạo và nối các đối tượng.
+        // Composition root: where implementations are chosen, objects created, and wired.
         InMemoryEventStore store = new InMemoryEventStore();
         Notifier notifier = new ConsoleNotifier();
         SignupService signupService = new SignupService(store, notifier);
 
-        // Sau khi lắp ghép xong, ứng dụng sử dụng dịch vụ nghiệp vụ.
+        // Once wired, the application uses the business service.
         signupService.register("an");
         System.out.println(store.snapshot());
     }
 }
 ```
 
-Chạy trong thư mục chứa tệp:
+Run in the directory containing the file:
 
 ```bash
 javac App.java
 java App
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Welcome, an!
 [an]
 ```
 
-Ở đây, `App.main()` đóng vai trò **composition root**: điểm cấp cao nơi chương trình chọn triển khai cụ thể, khởi tạo các đối tượng và nối chúng thành đồ thị phụ thuộc (**object graph**). `SignupService` không cần biết ai gọi constructor, đối tượng lưu trữ đến từ đâu, hay chương trình đang chạy bằng CLI hay web server.
+Here, `App.main()` acts as the **composition root**: the high-level location where the program selects concrete implementations, instantiates objects, and wires them into a dependency graph (**object graph**). `SignupService` does not need to know who invokes its constructor, where the store comes from, or whether the program runs as a CLI or a web server.
 
 ```mermaid
 flowchart TB
-    root["App.main(): composition root"] -->|tạo| store["InMemoryEventStore"]
-    root -->|tạo| notifier["ConsoleNotifier"]
-    root -->|tạo và truyền phụ thuộc| service["SignupService"]
+    root["App.main(): composition root"] -->|creates| store["InMemoryEventStore"]
+    root -->|creates| notifier["ConsoleNotifier"]
+    root -->|creates and passes dependencies| service["SignupService"]
     service -->|save| storeContract["EventStore"]
     service -->|send| notifyContract["Notifier"]
     store -.->|implements| storeContract
     notifier -.->|implements| notifyContract
 ```
 
-Các mũi tên nét liền từ `SignupService` đến interface thể hiện **phụ thuộc trong mã nguồn**; các mũi tên từ composition root thể hiện **lắp ghép khi chạy**. Một đối tượng `InMemoryEventStore` cụ thể được đưa vào tham số `EventStore`, nên dịch vụ gọi được phương thức `save` mà không cần biết lớp cụ thể. Nếu sau này thay bằng `DatabaseEventStore implements EventStore`, ta thay cấu hình lắp ghép và triển khai lưu trữ; mã nghiệp vụ vẫn có thể giữ nguyên **nếu hợp đồng và yêu cầu hành vi không đổi**.
+The solid arrows from `SignupService` to interfaces represent **compile-time source dependencies**; the arrows from the composition root represent **runtime wiring**. A concrete `InMemoryEventStore` object is passed into the `EventStore` parameter, so the service can invoke `save` without knowing the concrete class. If later swapped for `DatabaseEventStore implements EventStore`, we update wiring configuration and the storage implementation; business code can remain untouched **provided the contract and behavioral guarantees stay the same**.
 
-Việc `App.main()` biết các lớp cụ thể là có chủ đích. Một composition root cần đủ thông tin để kết nối ứng dụng. Không nên cố giấu tất cả các lần gọi `new` hoặc tạo interface chỉ để loại bỏ mọi tên lớp cụ thể khỏi chương trình.
+`App.main()` knowing the concrete classes is intentional. A composition root needs sufficient visibility to connect the application. Do not try to hide every `new` call or create interfaces solely to purge all concrete class names from the program.
 
-## 5. Kiểm thử khi đối tượng nhận phụ thuộc từ bên ngoài
+## 5. Testing When an Object Receives Dependencies from Outside
 
-Một lợi ích trực tiếp của DI là có thể kiểm tra `SignupService` độc lập với console hoặc cơ sở dữ liệu. Ta cung cấp **test double** đơn giản: các hàm nhận dữ liệu và ghi lại lời gọi. Trong cùng thư mục với `App.java`, tạo tệp `SignupServiceTest.java`:
+A direct benefit of DI is being able to test `SignupService` independently of the console or a database. We supply simple **test doubles**: functions that accept data and record calls. In the same directory as `App.java`, create `SignupServiceTest.java`:
 
 ```java
 import java.util.ArrayList;
@@ -245,13 +245,13 @@ javac App.java SignupServiceTest.java
 java SignupServiceTest
 ```
 
-`EventStore` và `Notifier` mỗi interface có một phương thức trừu tượng nên có thể dùng method reference làm triển khai thử nghiệm. Bài kiểm tra xác nhận cả kết quả lưu trữ lẫn thông điệp gửi đi; không phải kết nối tới dịch vụ thật. Khi dự án có bộ kiểm thử chuyên dụng như JUnit, ta chuyển các điều kiện này sang assertion trong test case, nhưng **cơ chế DI của mã nghiệp vụ không thay đổi**.
+Since `EventStore` and `Notifier` each have a single abstract method, method references can serve as test implementations. The test verifies both persistence outcomes and sent messages without connecting to real services. When a project uses a dedicated test framework like JUnit, we move these checks into test-case assertions, while **the DI mechanics in business code stay unchanged**.
 
-Để thử khả năng thay thế, hãy tạo `SilentNotifier implements Notifier` hoặc một `RecordingNotifier` lưu thông điệp vào danh sách, sau đó đưa nó vào composition root. Nếu phải sửa `SignupService` để thay notifier, cần xem lại ranh giới giữa nghiệp vụ và lắp ghép.
+To experiment with substitutability, create `SilentNotifier implements Notifier` or a `RecordingNotifier` that appends messages to a list, then wire it in at the composition root. If swapping the notifier forces edits to `SignupService`, revisit the boundary between business logic and wiring.
 
-## 6. Tham chiếu chung dẫn đến câu hỏi về scope và vòng đời
+## 6. Shared References Lead to Scope and Lifecycle Questions
 
-Trong ví dụ, `store` được tạo **một lần** rồi được truyền cho `SignupService`. Java không tự sao chép `store` khi truyền vào constructor. Ta cũng có thể lắp hai dịch vụ cùng dùng đối tượng ấy:
+In the example, `store` is created **once** and passed to `SignupService`. Java does not automatically copy `store` when passed into a constructor. We can also wire two services to use that same object:
 
 ```java
 InMemoryEventStore sharedStore = new InMemoryEventStore();
@@ -266,58 +266,58 @@ second.register("binh");
 System.out.println(sharedStore.snapshot()); // [an, binh]
 ```
 
-Hai đối tượng `SignupService` khác nhau giữ tham chiếu đến cùng một `sharedStore`. Điều này dẫn đến hai câu hỏi thiết kế cần tách biệt:
+Two distinct `SignupService` objects hold references to the same `sharedStore`. This leads to two separate design questions:
 
-- **Scope (phạm vi sử dụng / tái sử dụng)**: Với một lần khởi động ứng dụng, một request, một tác vụ, hay mỗi lần sử dụng, ta tạo đối tượng mới hay dùng lại đối tượng cũ?
-- **Lifecycle (vòng đời)**: Ai khởi tạo đối tượng, ai chịu trách nhiệm quản lý tài nguyên của nó, khi nào đóng hoặc giải phóng tài nguyên?
+- **Scope (usage/reuse boundary):** Per application startup, per request, per task, or per usage—do we create a new object or reuse an existing one?
+- **Lifecycle:** Who instantiates the object, who is responsible for managing its resources, and when are resources closed or released?
 
-Ví dụ trong bộ nhớ trên chỉ minh họa chia sẻ tham chiếu ở một luồng thực thi. `ArrayList` bên trong `InMemoryEventStore` không an toàn nếu nhiều luồng cùng ghi mà không có cơ chế đồng bộ. Trong ứng dụng thật, lựa chọn scope phải xét **trạng thái có thể thay đổi, tính an toàn luồng, chi phí tạo đối tượng và tài nguyên được giữ**. Dịch vụ không có trạng thái theo request thường có thể tái sử dụng, trong khi dữ liệu gắn với request không nên vô tình chia sẻ giữa các request.
+The in-memory example above only illustrates sharing references on a single execution thread. The `ArrayList` inside `InMemoryEventStore` is not safe if multiple threads write concurrently without synchronization. In real applications, choosing a scope must account for **mutable state, thread safety, instantiation cost, and held resources**. Services without per-request state can typically be reused, whereas per-request data must not be accidentally shared across requests.
 
-Đối tượng giữ kết nối mạng, kết nối cơ sở dữ liệu, file handle hoặc thread pool còn đòi hỏi quy ước đóng tài nguyên. Trong Java thuần, mã tạo và sở hữu tài nguyên thường cần quản lý việc `close()` (chẳng hạn bằng `try-with-resources` nếu kiểu tài nguyên implements `AutoCloseable`). **Garbage collection không thay thế việc đóng tài nguyên ngoài heap đúng thời điểm.** DI container có thể hỗ trợ scope và callback vòng đời, nhưng người thiết kế vẫn phải xác định quyền sở hữu phù hợp.
+Objects holding network connections, database connections, file handles, or thread pools also require resource-closing conventions. In plain Java, the code that creates and owns the resource generally needs to manage `close()` (for example using `try-with-resources` if the resource type implements `AutoCloseable`). **Garbage collection does not replace timely closing of off-heap resources.** A DI container can assist with scopes and lifecycle callbacks, yet the designer must still establish proper ownership.
 
-## 7. Lộ trình từ Java cơ bản đến DI container
+## 7. Roadmap from Core Java to a DI Container
 
-Bạn có thể học theo thứ tự sau; mỗi chặng tạo tiền đề trực tiếp cho chặng tiếp theo.
+You can follow this sequence; each stage directly prepares the foundation for the next.
 
-| Chặng | Cần nắm | Bài tập / dấu hiệu đã hiểu |
+| Stage | What to master | Practice / sign of understanding |
 | --- | --- | --- |
-| **1. Class, object, reference** | Constructor, field, `new`, truyền tham số, interface, đa hình; cùng tham chiếu nghĩa là cùng đối tượng. | Tạo hai dịch vụ dùng chung một đối tượng, rồi tạo hai đối tượng riêng; giải thích khác biệt về trạng thái. |
-| **2. Mô hình phụ thuộc** | Phân biệt **uses-a** và **creates-a**, phụ thuộc ở thời điểm biên dịch và các liên kết khi chạy. | Vẽ mũi tên phụ thuộc của một dịch vụ đang tự `new` các thành phần khác. |
-| **3. Constructor injection và DIP** | Công bố phụ thuộc bắt buộc, kiểm tra `null`, phụ thuộc vào hợp đồng khi có lý do thay thế triển khai. | Đưa các lần tạo `EventStore` và `Notifier` ra khỏi `SignupService`. |
-| **4. Composition root và object graph** | Chọn triển khai, xác định thứ tự khởi tạo, nối các thành phần, phát hiện vòng phụ thuộc. | Tự viết `main()` lắp đầy đủ một đường đi từ điểm vào ứng dụng đến nơi lưu trữ. |
-| **5. Kiểm thử Java thuần** | Fake, stub, ghi lại lời gọi, kiểm tra nghiệp vụ độc lập khỏi I/O. | Dùng `List` và method reference để xác nhận lưu dữ liệu và gửi thông báo. |
-| **6. Scope, lifecycle, factory** | Dùng chung hay tạo mới, đối tượng có trạng thái, đóng tài nguyên, tình huống cần tạo phụ thuộc theo dữ liệu lúc chạy. | Giải thích vì sao không nên dùng chung một đối tượng mang trạng thái request giữa các request; thử một factory đơn giản. |
-| **7. DI container / framework** | Đăng ký thành phần, quy tắc chọn triển khai, constructor resolution, scope, lifecycle callback, lỗi cấu hình. | Lắp lại ví dụ bằng container và so sánh đồ thị đối tượng cuối cùng với bản viết bằng Java thuần. |
+| **1. Class, object, reference** | Constructors, fields, `new`, parameter passing, interfaces, polymorphism; same reference means same object. | Create two services sharing one object, then using two separate objects; explain the difference in state. |
+| **2. Dependency model** | Distinguish **uses-a** from **creates-a**, compile-time dependencies from runtime links. | Draw dependency arrows for a service currently calling `new` on other components itself. |
+| **3. Constructor injection and DIP** | Declare required dependencies, check for `null`, depend on contracts when substitution is justified. | Move `EventStore` and `Notifier` creation out of `SignupService`. |
+| **4. Composition root and object graph** | Choose implementations, determine creation order, connect components, detect dependency cycles. | Write `main()` yourself to wire an entire path from application entry point to storage. |
+| **5. Plain Java testing** | Fakes, stubs, call recording, testing business logic independently of I/O. | Use `List` and method references to verify data saving and notification sending. |
+| **6. Scope, lifecycle, factory** | Sharing vs. fresh creation, stateful objects, closing resources, cases needing runtime-parameterized dependencies. | Explain why a request-stateful object should not be shared across requests; try a simple factory. |
+| **7. DI container / framework** | Component registration, implementation resolution rules, constructor resolution, scopes, lifecycle callbacks, configuration errors. | Rewire the example with a container and compare the resulting object graph against the plain Java version. |
 
-### Khi nào cần factory hoặc provider?
+### When Do You Need a Factory or Provider?
 
-Constructor injection phù hợp với những phụ thuộc đã biết tại thời điểm lắp ghép. Nếu chương trình cần **tạo một đối tượng mới theo mỗi tác vụ** hoặc **chọn triển khai dựa trên dữ liệu chỉ xuất hiện lúc chạy**, một factory/provider có thể nhận trách nhiệm tạo đối tượng theo yêu cầu. Không nên ép một đối tượng có vòng đời ngắn thành phụ thuộc được chia sẻ lâu dài chỉ để mọi thứ đều được truyền trực tiếp qua constructor.
+Constructor injection fits dependencies known at wiring time. If the program needs to **create a fresh object per task** or **select an implementation based on data that only exists at runtime**, a factory/provider can take charge of creating objects on demand. Avoid forcing a short-lived object into a long-lived shared dependency merely so everything gets passed directly through constructors.
 
-### Khi nào chuyển sang container?
+### When Should You Move to a Container?
 
-Hãy bắt đầu với `main()` hoặc một lớp cấu hình lắp ghép nhỏ. Khi số lượng thành phần và quy tắc vòng đời đủ phức tạp, container có thể giúp khai báo và tạo đồ thị đối tượng nhất quán. Tuy nhiên, container chỉ tự động hóa việc quản lý các quan hệ mà bạn thiết kế; **nó không tự sửa interface kém rõ ràng, vòng phụ thuộc hay quyết định scope sai**. Kinh nghiệm lắp ghép thủ công là cơ sở để đọc lỗi container và xác định đúng nơi sửa.
+Start with `main()` or a small wiring configuration class. Once the number of components and lifecycle rules becomes complex enough, a container can help declare and build the object graph consistently. However, a container only automates managing the relationships you design; **it cannot fix unclear interfaces, circular dependencies, or wrong scope decisions on its own**. Hands-on experience with manual wiring is the basis for reading container errors and pinpointing where to fix them.
 
-## 8. Những ngộ nhận dễ mắc ở giai đoạn đầu
+## 8. Early Misconceptions to Watch Out For
 
-| Ngộ nhận | Cách hiểu chính xác |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Dùng DI thì không được dùng `new`.” | `new` vẫn cần xuất hiện tại composition root, factory hoặc nơi tạo giá trị nội bộ; cần tách quyết định lắp ghép **phụ thuộc bên ngoài** khỏi nghiệp vụ. |
-| “Có interface nghĩa là đã dùng DI.” | Interface xác định hợp đồng; việc phụ thuộc được **đưa từ bên ngoài** mới là cơ chế injection. |
-| “DI luôn phải có interface cho mọi lớp.” | Có thể inject lớp cụ thể; chỉ tạo abstraction khi nó phục vụ một ranh giới hoặc khả năng thay thế có ý nghĩa. |
-| “DI, IoC và DIP là một.” | IoC là sự chuyển quyền điều phối, DI là một kỹ thuật cung cấp phụ thuộc, DIP là nguyên tắc hướng phụ thuộc mã nguồn. |
-| “Truyền đối tượng vào là tự quản lý được vòng đời.” | Constructor chỉ nhận tham chiếu; nơi lắp ghép vẫn phải quyết định tái sử dụng, đồng bộ trạng thái và đóng tài nguyên. |
-| “Container sẽ giải quyết mọi phụ thuộc.” | Container có thể tạo và nối đối tượng, nhưng không thay thế việc thiết kế graph, xử lý cycle, chọn scope và quản lý tài nguyên đúng. |
+| "Using DI means `new` is forbidden." | `new` still belongs at the composition root, in factories, or where internal values are created; separate wiring of **external dependencies** from business logic. |
+| "Having an interface means DI is used." | Interfaces define contracts; passing dependencies **from outside** is what constitutes injection. |
+| "DI always requires an interface for every class." | Concrete classes can be injected; create abstractions only when they serve a meaningful boundary or substitution need. |
+| "DI, IoC, and DIP are the same thing." | IoC is transferring coordination control, DI is a technique for supplying dependencies, and DIP is a principle governing source-code dependency direction. |
+| "Passing an object in automatically manages its lifecycle." | Constructors only receive references; wiring code still has to decide reuse, state synchronization, and resource closing. |
+| "A container will resolve every dependency problem." | Containers can instantiate and wire objects, but they do not replace proper graph design, cycle removal, scope selection, and resource management. |
 
-## 9. Bài thực hành kết nối các kiến thức
+## 9. Hands-On Exercise Connecting the Concepts
 
-Từ `App.java` ở trên, hãy thực hiện tuần tự:
+Starting from `App.java` above, work through these steps in order:
 
-1. **Đọc đồ thị:** Chỉ ra nơi `new` được gọi, nơi phụ thuộc được khai báo và nơi `SignupService` sử dụng phụ thuộc. Đánh dấu lớp nào biết `ConsoleNotifier`.
-2. **Đổi cách lắp ghép:** Tạo `RecordingNotifier` ghi các thông điệp vào `List<String>`. Thay đúng một dòng chọn notifier tại composition root, giữ nguyên mã `SignupService`.
-3. **Thử vòng đời:** Lắp hai `SignupService` dùng cùng `InMemoryEventStore`; kiểm tra rằng `snapshot()` nhận đủ dữ liệu từ cả hai. Sau đó dùng hai store khác nhau và giải thích vì sao trạng thái tách biệt.
-4. **Thêm kiểm thử lỗi đầu vào:** Gọi `register("  ")`, xác nhận `IllegalArgumentException`; kiểm tra rằng không ghi tên đăng ký hay gửi thông báo.
-5. **Thiết kế trước khi dùng container:** Vẽ object graph có thêm một `SignupController` nhận `SignupService` qua constructor. Ghi rõ điểm vào ứng dụng, thứ tự tạo đối tượng và đối tượng nào được tái sử dụng.
+1. **Read the graph:** Point out where `new` is called, where dependencies are declared, and where `SignupService` uses its dependencies. Mark which class knows about `ConsoleNotifier`.
+2. **Change the wiring:** Create `RecordingNotifier` that appends messages to a `List<String>`. Change a single line choosing the notifier at the composition root while keeping `SignupService` unchanged.
+3. **Experiment with lifecycle:** Wire two `SignupService` instances sharing the same `InMemoryEventStore`; verify that `snapshot()` contains data from both. Then use two separate stores and explain why their state stays isolated.
+4. **Add an invalid-input test:** Call `register("  ")`, assert `IllegalArgumentException`, and verify that neither username saving nor notification sending occurred.
+5. **Design before using a container:** Sketch an object graph adding a `SignupController` that receives `SignupService` via constructor. Indicate the application entry point, object creation order, and which objects are reused.
 
-Tự kiểm tra hiểu bài bằng ba câu hỏi: **(1)** Một dịch vụ nhận `Notifier` qua constructor có nhất thiết phải biết lớp `ConsoleNotifier` không? **(2)** Hai biến tham chiếu cùng trỏ tới một `InMemoryEventStore` có tạo ra hai kho lưu trữ độc lập không? **(3)** Ai nên quyết định tạo và đóng một thành phần giữ kết nối cơ sở dữ liệu: mã đăng ký tài khoản hay phần quản lý lắp ghép/tài nguyên?
+Check your understanding with three questions: **(1)** Must a service receiving `Notifier` via constructor know the `ConsoleNotifier` class? **(2)** Do two reference variables pointing to the same `InMemoryEventStore` create two independent stores? **(3)** Who should decide when to create and close a component holding a database connection: account registration code, or wiring/resource-management code?
 
-Khi trả lời và thực hành được các câu hỏi này, bạn đã có mô hình nền tảng để đi sâu vào constructor design, composition root, object graph, scope, lifecycle, factory/provider, testing và cuối cùng là DI container. Điểm xuyên suốt là **để các đối tượng tập trung vào hành vi của mình, còn việc tạo và kết nối các phụ thuộc trở thành quyết định rõ ràng ở ranh giới ứng dụng**.
+Once you can answer and practice these questions, you have the foundational mental model to go deeper into constructor design, composition roots, object graphs, scopes, lifecycles, factories/providers, testing, and finally DI containers. The unifying thread is **letting objects focus on their own behavior while making dependency creation and wiring an explicit decision at the application boundary**.

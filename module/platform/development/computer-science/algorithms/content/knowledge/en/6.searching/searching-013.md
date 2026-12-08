@@ -1,65 +1,65 @@
-# Tránh tràn khi tính trung điểm và lỗi lệch một đơn vị
+# Avoiding Midpoint Overflow and Off-by-One Errors
 
-**Tìm kiếm nhị phân** (*binary search*) thường được mô tả bằng vài dòng: chọn phần tử giữa, so sánh và loại một nửa khoảng tìm kiếm. Nhưng việc xác định “giữa” bằng phép cộng số nguyên và dịch biên sai một vị trí có thể khiến chương trình trả sai kết quả, truy cập ngoài mảng hoặc lặp vô hạn. Hai lỗi đặc biệt quan trọng là **tràn số nguyên khi tính trung điểm** (*integer overflow*) và **lỗi lệch một đơn vị** (*off-by-one*).
+**Binary search** is often summarized in a few lines: pick the middle element, compare, and discard half the search interval. Yet computing the "middle" with integer addition and shifting a boundary off by one position can make a program return wrong results, access out of bounds, or loop forever. Two especially critical bugs are **integer overflow when computing the midpoint** and **off-by-one errors**.
 
-Bài học này giải thích cách thiết kế các biên tìm kiếm, chứng minh thuật toán kết thúc, xử lý phần tử trùng nhau và viết mã Java 17+ có thể kiểm tra bằng những ca biên khó. Các kỹ thuật cũng áp dụng cho tìm kiếm nhị phân trên miền đáp án có điều kiện khả thi đơn điệu.
+This lesson explains how to design search boundaries, prove termination, handle duplicates, and write Java 17+ code verifiable against tricky boundary cases. These techniques also apply to binary search over an answer domain with a monotonic feasibility condition.
 
-## 1. Điều kiện để tìm kiếm nhị phân đúng
+## 1. Conditions for binary search correctness
 
-Trên mảng sắp xếp **không giảm** (các phần tử bằng nhau được phép đứng cạnh nhau), mục tiêu có thể là:
+On an array sorted **nondecreasingly** (equal elements may sit next to each other), the goal may be:
 
-- Tìm **một vị trí bất kỳ** chứa khóa cần tìm.
-- Tìm **vị trí đầu tiên** chứa khóa, gọi là *first occurrence*.
-- Tìm **vị trí cuối cùng** chứa khóa, gọi là *last occurrence*.
-- Tìm **lower bound**: chỉ số đầu tiên mà giá trị không nhỏ hơn khóa, tức phần tử có giá trị \(\ge x\).
-- Tìm **upper bound**: chỉ số đầu tiên mà giá trị lớn hơn khóa, tức phần tử có giá trị \(>x\).
+- Finding **any position** holding the search key.
+- Finding the **first position** holding the key, called *first occurrence*.
+- Finding the **last position** holding the key, called *last occurrence*.
+- Finding **lower bound**: the first index whose value is not less than the key, i.e., element \(\ge x\).
+- Finding **upper bound**: the first index whose value is greater than the key, i.e., element \(>x\).
 
-Nếu mảng đã sắp xếp không giảm, mệnh đề \(a[i]\ge x\) luôn có dạng **false, false, ..., true, true** theo chỉ số i. Mệnh đề \(a[i]>x\) cũng vậy. Tìm điểm chuyển từ false sang true là cách diễn đạt thống nhất và dễ chứng minh của tìm kiếm nhị phân.
+If the array is sorted nondecreasingly, the predicate \(a[i]\ge x\) always takes the form **false, false, ..., true, true** by index `i`. So does \(a[i]>x\). Locating the transition point from false to true is a unified and easily provable formulation of binary search.
 
-Nếu dữ liệu chưa được sắp xếp hoặc điều kiện không đơn điệu, việc bỏ nửa khoảng dựa trên một lần so sánh có thể làm mất đáp án. **Tối ưu cách tính trung điểm không thể cứu một thuật toán sử dụng sai giả thiết về dữ liệu.**
+If the data is unsorted or the condition is not monotonic, discarding half an interval from one comparison can lose the answer. **Optimizing midpoint calculation cannot rescue an algorithm built on a false assumption about the data.**
 
-## 2. Vì sao trung điểm thông thường có thể tràn?
+## 2. Why can the naive midpoint overflow?
 
-Công thức quen thuộc:
+The familiar formula:
 
 \[
 mid=\frac{left+right}{2}
 \]
 
-thường được viết trong Java thành:
+is often written in Java as:
 
 ~~~java
-int mid = (left + right) / 2; // Dễ tràn với int
+int mid = (left + right) / 2; // Prone to int overflow
 ~~~
 
-Java dùng kiểu **int có dấu 32 bit**, nhận giá trị từ \(-2^{31}\) đến \(2^{31}-1\). Phép cộng int tràn sẽ tạo ra giá trị theo biểu diễn 32 bit; Java không tự nâng kết quả thành long và không báo ngoại lệ. Vì vậy, dù left và right đều là chỉ số không âm hợp lệ, tổng của chúng có thể vượt Integer.MAX_VALUE.
+Java uses **32-bit signed `int`**, spanning \(-2^{31}\) to \(2^{31}-1\). Overflowing `int` addition wraps around in 32-bit representation; Java neither promotes the result to `long` nor throws an exception. Thus, even when `left` and `right` are valid nonnegative indices, their sum can exceed `Integer.MAX_VALUE`.
 
-**Ví dụ cụ thể:**
+**Concrete example:**
 
 ~~~text
 left  = 1_800_000_000
 right = 2_000_000_000
 
-Tổng toán học = 3_800_000_000
-Tổng int bị tràn = -494_967_296
+Mathematical sum = 3_800_000_000
+Overflowed int sum = -494_967_296
 
-(left + right) / 2 trong Java = -247_483_648  (SAI)
-Trung điểm toán học             = 1_900_000_000  (ĐÚNG)
+(left + right) / 2 in Java = -247_483_648  (WRONG)
+True mathematical midpoint = 1_900_000_000  (RIGHT)
 ~~~
 
-Một chỉ số âm có thể khiến phép truy cập mảng lỗi, hoặc khiến biên di chuyển sai dẫn tới kết quả không đúng. Điều nguy hiểm là với mảng nhỏ, công thức ngây thơ vẫn chạy bình thường; lỗi chỉ xuất hiện ở đầu vào lớn hoặc miền đáp án rộng.
+A negative index causes array access to fail, or shifts boundaries erroneously to yield wrong answers. The danger is that on small arrays the naive formula works fine; the bug surfaces only on huge inputs or wide answer domains.
 
-Với bất biến **\(0\le left\le right\le \mathrm{Integer.MAX\_VALUE}\)**, công thức an toàn là:
+Given the invariant **\(0\le left\le right\le \mathrm{Integer.MAX\_VALUE}\)**, the safe formula is:
 
 ~~~java
 int mid = left + (right - left) / 2;
 ~~~
 
-Vì \(0\le right-left\le\mathrm{Integer.MAX\_VALUE}\), phép trừ không tràn. Giá trị \((right-left)/2\) không âm và không vượt quá \(right-left\), nên \(mid\le right\); phép cộng cuối không tràn. Công thức chọn **trung điểm thấp** (*lower midpoint*), tức \(\lfloor(left+right)/2\rfloor\).
+Since \(0\le right-left\le\mathrm{Integer.MAX\_VALUE}\), subtraction cannot overflow. The term \((right-left)/2\) is nonnegative and at most \(right-left\), so \(mid\le right\); the final addition cannot overflow. This formula selects the **lower midpoint**, i.e., \(\lfloor(left+right)/2\rfloor\).
 
-Cách viết **left + (right-left)/2** phụ thuộc vào giả thiết khoảng và kiểu dữ liệu. **Không dùng máy móc** khi left có thể âm lớn và right dương lớn: hiệu right-left khi đó cũng có thể tràn int. Chẳng hạn left = Integer.MIN_VALUE, right = Integer.MAX_VALUE thì hiệu toán học vượt miền int.
+Writing **`left + (right-left)/2`** depends on interval assumptions and numeric types. **Do not use it blindly** when `left` can be large negative and `right` large positive: the difference `right-left` itself can then overflow `int`. For instance, with `left = Integer.MIN_VALUE` and `right = Integer.MAX_VALUE`, their mathematical distance exceeds `int` range.
 
-Nếu cần tìm trong **miền int có dấu bất kỳ**, nâng lên long **trước khi trừ**:
+If searching across an **arbitrary signed `int` domain**, widen to `long` **before subtracting**:
 
 ~~~java
 int left = Integer.MIN_VALUE;
@@ -69,31 +69,31 @@ long distance = (long) right - (long) left;
 int mid = (int) ((long) left + distance / 2L);
 ~~~
 
-Ở đây khoảng cách được tính bằng long nên không tràn. Công thức chọn trung điểm thấp theo khoảng cách từ left và cho một giá trị nằm giữa hai biên int; việc ép ngược lại int an toàn do mid vẫn nằm trong miền int. Trường hợp miền tìm kiếm được biểu diễn bằng long rộng gần hết miền 64 bit cần lập luận riêng để tránh tràn phép hiệu long.
+Here the distance is computed in `long`, avoiding overflow. The formula picks the lower midpoint relative to `left` and produces a value between both `int` endpoints; casting back to `int` is safe because `mid` stays within `int` range. When a search domain in `long` spans nearly the full 64-bit range, separate arithmetic reasoning is needed to prevent `long` subtraction overflow.
 
-**Một lỗi liên quan:** dùng phép trừ để so sánh số nguyên, ví dụ điều kiện a[mid] - target < 0. Phép trừ cũng có thể tràn. Nên viết **a[mid] < target**, **a[mid] > target** hoặc dùng Integer.compare, không biến so sánh thành phép trừ mà không chứng minh được khoảng giá trị.
+**A related bug:** using subtraction to compare integers, such as `a[mid] - target < 0`. Subtraction can also overflow. Write **`a[mid] < target`**, **`a[mid] > target`**, or `Integer.compare`, never turning a comparison into subtraction without proving range bounds.
 
-## 3. Chọn nhất quán một kiểu khoảng tìm kiếm
+## 3. Consistently choosing one search interval convention
 
-Hai quy ước thường dùng là **đoạn đóng** \([left,right]\) và **đoạn nửa mở** \([left,right)\). Cả hai đều đúng nếu khởi tạo, điều kiện vòng lặp và cách cập nhật biên đi cùng một quy ước.
+Two common conventions are the **closed interval** \([left,right]\) and the **half-open interval** \([left,right)\). Both work cleanly as long as initialization, loop condition, and boundary updates follow the same convention.
 
-| Quy tắc | Đoạn đóng \([left,right]\) | Nửa mở \([left,right)\) |
+| Rule | Closed \([left,right]\) | Half-open \([left,right)\) |
 |---|---|---|
-| Biên trái ban đầu | 0 | 0 |
-| Biên phải ban đầu | n - 1 | n |
-| Phần tử còn cần xét | left đến right, có cả hai biên | left đến right - 1 |
-| Điều kiện còn ứng viên | left <= right | left < right |
-| Số phần tử trong khoảng | right - left + 1 | right - left |
-| Điều kiện dừng | left > right nếu không tìm thấy | left == right khi thu hẹp điểm chèn |
-| Nguy cơ thường gặp | Dùng right = mid khi đã loại mid | Dùng right = n để truy cập a[right] |
+| Initial left bound | 0 | 0 |
+| Initial right bound | n - 1 | n |
+| Remaining elements to check | left through right, inclusive | left through right - 1 |
+| Loop continuation condition | left <= right | left < right |
+| Elements in interval | right - left + 1 | right - left |
+| Stopping state | left > right if not found | left == right when narrowed to insertion point |
+| Common pitfall | Setting right = mid after discarding mid | Using right = n to index a[right] |
 
-**Khoảng đóng** thuận tiện khi cần tìm một phần tử đúng bằng khóa và trả **-1** nếu không có. **Khoảng nửa mở** thuận tiện khi cần tìm biên đầu tiên thỏa điều kiện, trả về một vị trí chèn trong phạm vi \([0,n]\).
+**Closed intervals** are convenient when searching for an exact key match and returning **-1** if absent. **Half-open intervals** are convenient when finding the first boundary satisfying a condition, returning an insertion index in \([0,n]\).
 
-Phải coi left, right như phần của **bất biến**, không chỉ là biến đếm. Ví dụ, khi tìm lower bound, right = n là **biên loại trừ**, hoàn toàn hợp lệ dù a[n] không tồn tại. Không được truy cập a[right] mà phải luôn đảm bảo mid < right <= n.
+Treat `left` and `right` as part of the **invariant**, not mere loop counters. For instance, in lower bound, `right = n` is an **exclusive bound**, completely valid even though `a[n]` does not exist. Never read `a[right]`; always maintain `mid < right <= n`.
 
-## 4. Tìm một vị trí bằng đoạn đóng
+## 4. Finding a position using a closed interval
 
-Với mảng tăng không giảm, thuật toán tìm **một** vị trí có giá trị bằng target:
+On a nondecreasing array, finding **one** position equal to `target`:
 
 ~~~text
 left = 0
@@ -112,19 +112,19 @@ while left <= right:
 return -1
 ~~~
 
-**Bất biến:** nếu target có mặt trong mảng và chưa tìm thấy, thì vẫn có ít nhất một vị trí bằng target trong đoạn đóng \([left,right]\). Khi a[mid] < target, mọi vị trí \(i\le mid\) có giá trị không lớn hơn a[mid], nên không thể chứa target; phải chuyển left đến **mid + 1**. Khi a[mid] > target, phải chuyển right đến **mid - 1**.
+**Invariant:** if `target` is in the array and has not been found, at least one index equal to `target` lies inside \([left,right]\). When `a[mid] < target`, every index \(i\le mid\) has value at most `a[mid]`, so none can hold `target`; advance `left` to **`mid + 1`**. When `a[mid] > target`, pull `right` to **`mid - 1`**.
 
-Tại mỗi lần lặp mà chưa trả kết quả, mid bị loại khỏi khoảng. Do đó số vị trí còn lại giảm và vòng lặp kết thúc. Khi left > right, khoảng ứng viên rỗng và có thể trả -1.
+On every iteration that does not return, `mid` is removed from the interval. Thus the remaining count decreases and the loop terminates. Once `left > right`, the candidate interval is empty and `-1` can be returned.
 
-**Đừng dùng right = mid** ở nhánh a[mid] > target trong mô hình này khi vẫn giữ while left <= right: mid chưa bị loại; nếu left = right = mid và a[mid] > target, hai biên không đổi, dẫn đến vòng lặp vô hạn.
+**Never use `right = mid`** in the `a[mid] > target` branch of this model while keeping `while left <= right`: `mid` is not eliminated; if `left = right = mid` and `a[mid] > target`, neither bound changes, causing an infinite loop.
 
-**Đầu vào rỗng:** nếu n = 0, right = -1, điều kiện left <= right sai ngay; hàm trả -1 mà không truy cập mảng. Đây là lý do quan trọng phải kiểm tra chính xác điều kiện dừng.
+**Empty input:** if `n = 0`, `right = -1`, so `left <= right` is immediately false; the function returns `-1` without reading the array. This is a key reason to check stopping conditions carefully.
 
-Tìm kiếm theo đoạn đóng **không đảm bảo** vị trí đầu tiên hay cuối cùng khi có giá trị trùng: nó trả vị trí đầu tiên **theo thứ tự thử trung điểm**, có thể nằm giữa một nhóm phần tử bằng nhau.
+Closed-interval exact search **does not guarantee** the first or last occurrence when duplicates exist: it returns whichever index is hit first **by midpoint probing**, which can lie in the middle of an equal-value block.
 
-## 5. Lower bound bằng đoạn nửa mở
+## 5. Lower bound using a half-open interval
 
-**Lower bound** của target là chỉ số nhỏ nhất i thỏa \(a[i]\ge target\). Nếu không tồn tại, đáp án bằng **n**. Công thức dùng khoảng nửa mở:
+The **lower bound** of `target` is the smallest index `i` satisfying \(a[i]\ge target\). If none exists, the answer is **`n`**. Template using half-open interval:
 
 ~~~text
 left = 0
@@ -141,17 +141,17 @@ while left < right:
 return left
 ~~~
 
-Ba vùng được phân định trong quá trình chạy:
+Three regions are partitioned during execution:
 
-- **[0, left):** đã biết mọi phần tử đều **< target**.
-- **[left, right):** vùng chưa xác định, vẫn có thể chứa điểm chuyển.
-- **[right, n):** đã biết mọi phần tử đều **>= target**.
+- **[0, left):** every element is known to be **< target**.
+- **[left, right):** undecided region, which may still hold the transition point.
+- **[right, n):** every element is known to be **>= target**.
 
-Ban đầu left = 0, right = n nên hai vùng đã xác định đều rỗng: bất biến đúng. Nếu a[mid] < target, nhờ mảng không giảm, các phần tử tới mid đều < target, nên có thể chuyển left = mid+1. Nếu a[mid] >= target, vị trí mid **có thể chính là điểm chuyển**, nên phải giữ lại bằng right = mid, không phải mid-1.
+Initially `left = 0`, `right = n`, so both known regions are empty: the invariant holds. If `a[mid] < target`, by nondecreasing order all elements up to `mid` are `< target`, so we can move `left = mid+1`. If `a[mid] >= target`, `mid` **may itself be the transition point**, so we must preserve it via `right = mid`, not `mid-1`.
 
-Vì left < right, trung điểm thấp luôn thỏa left <= mid < right. Cập nhật left = mid+1 hoặc right = mid đều khiến độ dài khoảng chưa xác định giảm; thuật toán kết thúc khi left == right. Khi đó mọi phần tử ở trước left nhỏ hơn target, mọi phần tử từ left trở đi (nếu có) đều >= target, nên left chính là lower bound.
+Since `left < right`, the lower midpoint always satisfies `left <= mid < right`. Updating `left = mid+1` or `right = mid` strictly shrinks the undecided interval; the algorithm terminates at `left == right`. Then every element before `left` is `< target` and every element from `left` onward (if any) is `>= target`, making `left` the exact lower bound.
 
-**Upper bound** tương tự nhưng tìm chỉ số đầu tiên có giá trị **> target**, bằng cách thay điều kiện trong nhánh tiến left:
+**Upper bound** is analogous, finding the first index with value **> target** by changing the advancing condition for `left`:
 
 ~~~text
 if a[mid] <= target:
@@ -160,62 +160,62 @@ else:
     right = mid
 ~~~
 
-Vì lowerBound và upperBound đều có thể trả n, phải kiểm tra chỉ số trước khi đọc phần tử. Ví dụ:
+Since both `lowerBound` and `upperBound` can return `n`, always check the index before reading an element. For example:
 
 ~~~text
 first = lowerBound(a, target)
 if first < n AND a[first] == target:
-    tìm thấy vị trí đầu tiên là first
+    first position found is first
 else:
-    không có target
+    target is absent
 
 after = upperBound(a, target)
 last = after - 1
 if last >= 0 AND a[last] == target:
-    tìm thấy vị trí cuối cùng là last
+    last position found is last
 else:
-    không có target
+    target is absent
 ~~~
 
-Những điều kiện kiểm tra a[first] và a[last] chỉ đúng khi chỉ số nằm trong phạm vi; trong Java, toán tử **&&** đánh giá ngắn mạch từ trái sang phải nên giúp tránh truy cập ngoài mảng.
+Reading `a[first]` and `a[last]` is valid only when indices are in bounds; in Java, short-circuit evaluation of **`&&`** from left to right prevents out-of-bounds reads.
 
-## 6. Lỗi lệch một đơn vị xuất hiện như thế nào?
+## 6. How do off-by-one errors happen?
 
-Lỗi *off-by-one* xảy ra khi điều kiện dừng, biên trái/phải hoặc phép cập nhật sai đi đúng một đơn vị. Một thay đổi rất nhỏ có thể dẫn đến sai kết quả hoặc không kết thúc.
+An *off-by-one* error happens when a loop condition, left/right boundary, or update is off by a single unit. A tiny slip can yield wrong answers or infinite loops.
 
-| Tình huống sai | Hậu quả | Cách đúng |
+| Wrong pattern | Consequence | Correct fix |
 |---|---|---|
-| Đoạn nửa mở nhưng đặt right = n - 1 | Bỏ mất vị trí cuối hoặc vị trí chèn n | Bắt đầu right = n |
-| Đoạn đóng nhưng đặt right = n | Có khả năng truy cập a[n] | Bắt đầu right = n - 1 |
-| Đoạn đóng, nhánh a[mid] < target đặt left = mid | mid không bị loại khi left = mid | Dùng left = mid + 1 |
-| Đoạn đóng, nhánh a[mid] > target đặt right = mid | Không tiến triển khi left = right = mid | Dùng right = mid - 1 |
-| Lower bound, a[mid] >= target đặt right = mid - 1 | Có thể bỏ chính phần tử đầu tiên thỏa điều kiện | Dùng right = mid |
-| Lower bound, a[mid] < target đặt left = mid | Có thể lặp vô hạn khi right = left + 1 | Dùng left = mid + 1 |
-| Chỉ dùng a[lowerBound] == target, không kiểm tra lowerBound < n | Truy cập ngoài mảng nếu mọi giá trị đều < target | Kiểm tra biên trước |
-| Dùng while left < right cho tìm đúng bằng target trên đoạn đóng nhưng không kiểm tra phần tử còn lại | Có thể bỏ sót ứng viên cuối | Dùng while left <= right hoặc xử lý phần tử còn lại riêng |
+| Half-open interval yet setting `right = n - 1` | Misses last element or insertion position `n` | Start with `right = n` |
+| Closed interval yet setting `right = n` | Risks reading `a[n]` | Start with `right = n - 1` |
+| Closed interval, `a[mid] < target` sets `left = mid` | `mid` is not removed when `left = mid` | Use `left = mid + 1` |
+| Closed interval, `a[mid] > target` sets `right = mid` | Makes no progress when `left = right = mid` | Use `right = mid - 1` |
+| Lower bound, `a[mid] >= target` sets `right = mid - 1` | Can skip the first qualifying element | Use `right = mid` |
+| Lower bound, `a[mid] < target` sets `left = mid` | Can loop forever when `right = left + 1` | Use `left = mid + 1` |
+| Checking `a[lowerBound] == target` without `lowerBound < n` | Out-of-bounds read if all values `< target` | Check bounds first |
+| Using `while left < right` for closed exact search without checking last element | Can miss the final remaining candidate | Use `while left <= right` or check the leftover element separately |
 
-**Ví dụ lặp vô hạn:** left = 4, right = 5 và mid = (4+5)/2 = 4. Nếu thuật toán dùng nhánh “đúng thì left = mid”, left vẫn bằng 4 và right vẫn bằng 5; những lần lặp sau lặp lại trạng thái cũ.
+**Infinite-loop example:** `left = 4`, `right = 5`, and `mid = (4+5)/2 = 4`. If the code has a branch "when true, set `left = mid`", `left` stays 4 and `right` stays 5; every following iteration repeats the exact same state.
 
-Nếu bài toán tìm **vị trí cuối cùng thỏa điều kiện** với quy tắc left = mid, cần chọn **trung điểm cao** (*upper midpoint*) để bảo đảm mid > left khi left < right:
+If a problem finds the **last position satisfying a condition** using the `left = mid` rule, pick the **upper midpoint** so `mid > left` whenever `left < right`:
 
 \[
 mid=\left\lceil \frac{left+right}{2}\right\rceil.
 \]
 
-Đừng viết máy móc **left + (right - left + 1) / 2** bằng int: hiệu right-left có thể bằng Integer.MAX_VALUE, và cộng 1 khiến biểu thức trong ngoặc tràn dù hiệu ban đầu an toàn. Với giả thiết \(0\le left\le right\le\mathrm{Integer.MAX\_VALUE}\), dùng:
+Do not blindly write **`left + (right - left + 1) / 2`** in `int`: `right-left` can equal `Integer.MAX_VALUE`, and adding 1 makes the parenthesized expression overflow even though the difference itself was safe. Under \(0\le left\le right\le\mathrm{Integer.MAX\_VALUE}\), write:
 
 ~~~java
 int gap = right - left;
-int mid = left + gap / 2 + gap % 2; // Trung điểm cao an toàn
+int mid = left + gap / 2 + gap % 2; // Safe upper midpoint
 ~~~
 
-Vì gap không âm, phần dư gap % 2 chỉ là 0 hoặc 1; mid không vượt right. Đây là công thức cho biến thể thực sự cần giữ left = mid. Với lower bound thông thường, **trung điểm thấp + left = mid+1 hoặc right = mid** đã đảm bảo tiến triển và đơn giản hơn.
+Because `gap` is nonnegative, `gap % 2` is only 0 or 1; `mid` never exceeds `right`. Use this formula only for variants genuinely needing `left = mid`. For standard lower bound, **lower midpoint + `left = mid+1` or `right = mid`** guarantees progress and is simpler.
 
-## 7. Java 17+: cài đặt an toàn, xử lý trùng và phần tử vắng mặt
+## 7. Java 17+: safe implementation handling duplicates and missing keys
 
-Ví dụ đầy đủ dùng một mảng đã sắp xếp không giảm. Ta cài ba phép toán: tìm một vị trí bất kỳ, lowerBound và upperBound. Hai hàm đầu/cuối xuất hiện được xây dựng trên hai biên. Chương trình cũng in phép tính trung điểm sai và đúng để đối chiếu.
+The full example uses a nondecreasing sorted array. We implement three operations: find any position, `lowerBound`, and `upperBound`. First and last occurrence helpers build on the two bounds. The program also prints both the buggy and safe midpoint calculations for comparison.
 
-Lưu vào tệp **BinarySearchBoundaries.java**:
+Save to **`BinarySearchBoundaries.java`**:
 
 ~~~java
 import java.util.Arrays;
@@ -308,14 +308,14 @@ public class BinarySearchBoundaries {
 }
 ~~~
 
-Lệnh biên dịch và chạy:
+Compile and run commands:
 
 ~~~bash
 javac BinarySearchBoundaries.java
 java BinarySearchBoundaries
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Array: [-2147483648, -4, -4, 0, 2, 2, 2, 2147483647]
@@ -330,67 +330,67 @@ Unsafe midpoint: -247483648
 Safe midpoint: 1900000000
 ~~~
 
-Các kết quả cần giải thích:
+Results to note:
 
-- Giá trị 2 xuất hiện ở ba vị trí 4, 5, 6. **lowerBound(a,2) = 4** và **upperBound(a,2) = 7**, nên vị trí đầu là 4, vị trí cuối là \(7-1=6\).
-- Giá trị 1 không xuất hiện, nhưng lowerBound(a,1) = 4 là điểm chèn đúng để mảng vẫn tăng không giảm.
-- Các giá trị -4 ở chỉ số 1 và 2, nên upperBound(a,-4) = 3.
-- Không có số 3; findAny trả -1. Không được nhầm giá trị trả về của lowerBound (vị trí chèn) với “đã tìm thấy”.
-- Mảng rỗng có lower bound bằng 0 và không được truy cập phần tử nào.
-- Phép tính trung điểm thông thường tràn int; phép tính từ khoảng cách cho kết quả 1.900.000.000 chính xác dù hai biên lớn.
-- **Integer.MIN_VALUE** và **Integer.MAX_VALUE** trong mảng không ảnh hưởng đến thuật toán, vì mã dùng phép so sánh trực tiếp thay vì hiệu a[mid]-target.
+- Value 2 appears at indices 4, 5, 6. **`lowerBound(a,2) = 4`** and **`upperBound(a,2) = 7`**, so the first position is 4 and the last position is \(7-1=6\).
+- Value 1 is absent, yet `lowerBound(a,1) = 4` is the exact insertion position keeping the array nondecreasing.
+- Values -4 sit at indices 1 and 2, so `upperBound(a,-4) = 3`.
+- There is no 3; `findAny` returns -1. Never confuse the return value of `lowerBound` (an insertion point) with "found".
+- An empty array has lower bound 0 and reads no elements.
+- Naive midpoint calculation overflows `int`; the distance-based formula yields 1,900,000,000 accurately even with huge endpoints.
+- **`Integer.MIN_VALUE`** and **`Integer.MAX_VALUE`** inside the array do not break the algorithm, because the code uses direct comparisons instead of subtracting `a[mid]-target`.
 
-Đầu vào của ba hàm tìm kiếm được giả định **đã sắp xếp không giảm**. Mã cố ý không sắp xếp hoặc kiểm tra lại mảng tại mỗi lời gọi, vì kiểm tra như vậy sẽ mất O(n) thời gian và thay đổi hợp đồng sử dụng tìm kiếm nhị phân.
+Inputs to the three search methods are assumed **sorted nondecreasingly**. The code intentionally avoids sorting or scanning the array on each call, because doing so would cost O(n) time and alter the contract of using binary search.
 
-## 8. Chứng minh kết thúc và độ phức tạp
+## 8. Proving termination and complexity
 
-Đặt độ dài đoạn chưa giải quyết là \(d\).
+Let the length of the unresolved interval be \(d\).
 
-**Với lower bound nửa mở:**
+**For half-open lower bound:**
 
-- Ban đầu \(d=right-left=n\).
-- Khi left < right thì \(d\ge1\).
-- Trung điểm thấp thỏa \(left\le mid<right\).
-- Nhánh left = mid+1 làm d mới bằng \(right-mid-1\), nhỏ hơn d.
-- Nhánh right = mid làm d mới bằng \(mid-left\), cũng nhỏ hơn d.
+- Initially \(d=right-left=n\).
+- Whenever `left < right`, \(d\ge1\).
+- The lower midpoint satisfies \(left\le mid<right\).
+- The `left = mid+1` branch produces new \(d = right-mid-1\), strictly smaller than `d`.
+- The `right = mid` branch produces new \(d = mid-left\), also strictly smaller than `d`.
 
-Do d là số nguyên không âm và giảm nghiêm ngặt khi còn lặp, vòng lặp bắt buộc kết thúc. Sự thu hẹp xấp xỉ một nửa mỗi lần cho **O(log(n+1))** phép so sánh khi n >= 0. Bộ nhớ phụ là **O(1)** ngoài mảng đầu vào; không có ngăn xếp đệ quy.
+Because `d` is a nonnegative integer that strictly decreases while looping, the loop must terminate. Halving roughly by two each step gives **O(log(n+1))** comparisons for `n >= 0`. Auxiliary space is **O(1)** beyond the input array; there is no recursion stack.
 
-**Với tìm đúng bằng khóa trên đoạn đóng:** mỗi vòng lặp hoặc trả kết quả, hoặc loại bỏ mid và giữ không quá khoảng một nửa số ứng viên. Nếu không tìm thấy, left vượt right; bộ nhớ phụ vẫn O(1), thời gian O(log(n+1)).
+**For closed-interval exact match:** each iteration either returns a match or eliminates `mid` while retaining at most roughly half the candidates. If absent, `left` passes `right`; auxiliary space stays O(1) and time is O(log(n+1)).
 
-Khi nói “độ phức tạp O(log n)” trong tài liệu, thường ngầm giả định n >= 1; viết log(n+1) giúp bao gồm ca mảng rỗng mà không cần sử dụng log 0.
+When literature states "O(log n) complexity", it implicitly assumes `n >= 1`; writing `log(n+1)` covers empty arrays cleanly without taking `log 0`.
 
-**Về tính đúng của lower bound:** bất biến rằng mọi vị trí bên trái left có giá trị < target và mọi vị trí từ right đến n-1 có giá trị >= target được duy trì sau mỗi phép cập nhật. Khi left = right, vị trí này phân chia chính xác hai miền, nên là chỉ số đầu tiên đạt >= target hoặc n nếu không tồn tại. Lập luận tương tự với dấu <= chứng minh upper bound.
+**On lower bound correctness:** the invariant that all positions left of `left` are `< target` and all positions from `right` to `n-1` are `>= target` holds after every update. When `left = right`, this position cleanly splits both regions, making it the first index reaching `>= target` or `n` if none exists. An analogous argument with `<=` proves upper bound.
 
-## 9. Tìm kiếm nhị phân trên đáp án: vẫn phải giữ bất biến
+## 9. Binary search on the answer: still maintain the invariant
 
-Tìm kiếm nhị phân không chỉ áp dụng cho mảng. Giả sử có hàm **feasible(x)** kiểm tra một mức tài nguyên x có đáp ứng yêu cầu hay không, và tính khả thi là đơn điệu: nếu x khả thi thì mọi y >= x cũng khả thi.
+Binary search is not restricted to arrays. Suppose `feasible(x)` checks whether resource level `x` meets a requirement, and feasibility is monotonic: if `x` is feasible then every `y >= x` is also feasible.
 
-Để tìm **giá trị nhỏ nhất khả thi** trong miền số nguyên không âm [low, high], nếu đã biết high là khả thi và đáp án nằm trong miền này:
+To find the **smallest feasible value** in a nonnegative integer domain `[low, high]`, when `high` is known feasible and the answer lies in this range:
 
 ~~~text
 while low < high:
     mid = low + (high - low) / 2
 
     if feasible(mid):
-        high = mid     // Mid có thể là đáp án
+        high = mid     // mid might be the answer
     else:
-        low = mid + 1  // Mid chắc chắn không đạt
+        low = mid + 1  // mid definitely fails
 
 return low
 ~~~
 
-Đây là cùng cấu trúc lower bound, nhưng giá trị được kiểm tra thông qua feasible(mid) thay vì đọc a[mid].
+This is the exact same lower-bound structure, checking `feasible(mid)` instead of reading `a[mid]`.
 
-**Đặc tả không thể thiếu:** phải có ít nhất một đáp án khả thi trong khoảng (ví dụ high đã khả thi), và feasible phải đơn điệu theo chiều đã chọn. Nếu high không khả thi, thuật toán trên có thể trả một số **không khả thi**, dù mọi phép tính biên đều đúng. Nếu low âm và high dương lớn, cần sửa phép tính mid để không tràn hiệu như đã bàn ở phần 2.
+**Indispensable preconditions:** at least one feasible answer must exist in the range (e.g., `high` is feasible), and `feasible` must be monotonic in the chosen direction. If `high` is infeasible, the loop above can return an **infeasible** number even though every boundary update is bug-free. If `low` is negative and `high` is large positive, adjust midpoint arithmetic so the difference never overflows, as shown in Section 2.
 
-Đối với bài toán **tìm giá trị lớn nhất còn khả thi** khi feasible tạo một miền true ở bên trái và false ở bên phải, chiều cập nhật đảo lại; thường cần **trung điểm cao** nếu giữ low = mid để bảo đảm không lặp vô hạn. Trước khi viết mã, nên xác định rõ loại biên cần tìm: *first true*, *last true*, *first >= target*, hay *last <= target*.
+For **finding the largest feasible value** where `feasible` forms a true region on the left and false on the right, reverse the update direction; typically use the **upper midpoint** when keeping `low = mid` to avoid infinite loops. Before coding, clarify the exact boundary type: *first true*, *last true*, *first >= target*, or *last <= target*.
 
-## 10. Bộ kiểm thử tập trung vào biên
+## 10. Boundary-focused test suite
 
-Các ca thử sau nên được áp dụng cho lowerBound, upperBound, firstIndex và lastIndex; khi cần, so sánh với một phép quét tuyến tính đơn giản để xác nhận.
+Apply the following cases to `lowerBound`, `upperBound`, `firstIndex`, and `lastIndex`; cross-check against a simple linear scan when needed.
 
-| Mảng | Khóa | lowerBound | upperBound | Vị trí đầu | Vị trí cuối |
+| Array | Key | lowerBound | upperBound | First index | Last index |
 |---|---:|---:|---:|---:|---:|
 | [] | 5 | 0 | 0 | -1 | -1 |
 | [3] | 3 | 0 | 1 | 0 | 0 |
@@ -403,51 +403,51 @@ Các ca thử sau nên được áp dụng cho lowerBound, upperBound, firstInde
 | [-5,-1,0,8] | -1 | 1 | 2 | 1 | 1 |
 | [MIN,0,MAX] | MAX | 2 | 3 | 2 | 2 |
 
-Trong hàng cuối, **MIN = Integer.MIN_VALUE** và **MAX = Integer.MAX_VALUE**. Với mảng cực lớn, có thể không dễ cấp phát trong môi trường kiểm thử; vẫn nên kiểm tra riêng phép tính mid bằng cặp biên lớn như ví dụ Java để bắt lỗi tràn chỉ số.
+In the last row, **MIN = Integer.MIN_VALUE** and **MAX = Integer.MAX_VALUE**. Huge arrays may be impractical to allocate in unit tests; still test midpoint arithmetic directly with large boundary pairs like in the Java example to catch index overflow bugs.
 
-Ngoài các ca cụ thể, có thể kiểm tra ba thuộc tính với một mảng đã sắp xếp bất kỳ:
+Beyond specific cases, verify three properties on any sorted array:
 
 1. **0 <= lowerBound <= upperBound <= n.**
-2. Với \(p=lowerBound(a,x)\), mọi i < p đều có a[i] < x, còn mọi i >= p đều có a[i] >= x.
-3. Với \(q=upperBound(a,x)\), mọi i < q đều có a[i] <= x, còn mọi i >= q đều có a[i] > x.
+2. With \(p=lowerBound(a,x)\), all `i < p` have `a[i] < x`, and all `i >= p` have `a[i] >= x`.
+3. With \(q=upperBound(a,x)\), all `i < q` have `a[i] <= x`, and all `i >= q` have `a[i] > x`.
 
-Các thuộc tính này phát hiện nhiều lỗi lệch một đơn vị ngay cả khi chỉ số trả về trông có vẻ hợp lý.
+These invariants expose subtle off-by-one mistakes even when returned indices look plausible.
 
-## 11. Các lỗi thường gặp và cách phòng tránh
+## 11. Common pitfalls and how to prevent them
 
-- **Dùng (left+right)/2 cho hai biên int lớn:** thay bằng left+(right-left)/2 khi bảo đảm 0 <= left <= right; nếu miền có cả số âm lớn, tính khoảng cách trên long.
-- **Nâng kiểu quá muộn:** biểu thức (long)(right-left) vẫn đã tràn int trước khi ép kiểu. Phải viết (long)right - (long)left.
-- **Nhầm quy ước đoạn đóng và nửa mở:** cặp khởi tạo, điều kiện lặp, cập nhật biên phải thống nhất với nhau.
-- **Không loại bỏ mid trong nhánh đã chứng minh mid sai:** có thể làm khoảng không thu hẹp và lặp vô hạn.
-- **Loại bỏ mid khi mid có thể là đáp án biên:** ví dụ dùng right=mid-1 cho lower bound ở nhánh a[mid]>=target làm mất phần tử đạt ngưỡng đầu tiên.
-- **Quên kiểm tra chỉ số n:** lowerBound có thể hợp lệ khi trả n, nhưng a[n] luôn là truy cập ngoài phạm vi.
-- **Không xử lý trùng lặp:** phép tìm bằng thông thường không bảo đảm first/last; dùng lowerBound/upperBound để xác định hai biên.
-- **Tính trung điểm cao bằng right-left+1 trên int:** phép +1 có thể tràn; tính gap trước và cộng phần dư gap%2 để làm tròn lên.
-- **So sánh bằng phép trừ a[mid]-target:** phép trừ int cũng có thể tràn; so sánh trực tiếp.
-- **Bỏ kiểm tra điều kiện đơn điệu của predicate:** nếu true/false xen kẽ, thuật toán loại nửa miền không có cơ sở.
-- **Chỉ thử mảng lớn ngẫu nhiên:** lỗi off-by-one lộ rõ hơn trên n=0, n=1, hai phần tử, toàn giá trị bằng nhau và khóa nằm ngoài miền giá trị.
-- **Tính đúng vòng lặp nhưng sai hợp đồng:** lower bound là vị trí chèn, không có nghĩa khóa đã tồn tại; phải kiểm tra bằng điều kiện biên và so sánh bằng.
+- **Using `(left+right)/2` for large `int` bounds:** replace with `left+(right-left)/2` when `0 <= left <= right` holds; if negative numbers with large magnitudes are possible, compute the distance in `long`.
+- **Widening too late:** `(long)(right-left)` still overflows `int` before casting. Write `(long)right - (long)left`.
+- **Mixing closed and half-open interval rules:** initialization, loop condition, and boundary updates must align with one convention.
+- **Not discarding `mid` when `mid` is proven false:** can stall interval shrinkage and loop forever.
+- **Discarding `mid` when `mid` may be the boundary answer:** e.g., using `right=mid-1` in lower bound when `a[mid]>=target` drops the first qualifying element.
+- **Forgetting to guard index `n`:** `lowerBound` legitimately returns `n`, yet `a[n]` is always out of bounds.
+- **Ignoring duplicates:** standard equality search does not guarantee first/last; use `lowerBound`/`upperBound` for both boundaries.
+- **Computing upper midpoint with `right-left+1` in `int`:** `+1` can overflow; compute `gap` first and add `gap%2` to round up.
+- **Comparing via subtraction `a[mid]-target`:** `int` subtraction can overflow; compare directly.
+- **Skipping monotonicity verification of predicates:** if true/false alternate, interval-halving lacks justification.
+- **Testing only large random arrays:** off-by-one bugs show up far more clearly on `n=0`, `n=1`, two elements, all-equal arrays, and keys outside the value range.
+- **Right loop, wrong contract:** lower bound is an insertion point, not confirmation that the key exists; check bounds and equality explicitly.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-check exercises
 
-**Bài 1.** Với left = 1.800.000.000 và right = 2.000.000.000, công thức trung điểm nào đúng trong Java int? Tại sao?
+**Exercise 1.** With `left = 1,800,000,000` and `right = 2,000,000,000`, which midpoint formula is right in Java `int`? Why?
 
-**Đáp án:** left + (right-left)/2 = 1.900.000.000. Hiệu right-left = 200.000.000 nằm trong int, còn tổng left+right vượt Integer.MAX_VALUE nên bị tràn trước khi chia.
+**Answer:** `left + (right-left)/2 = 1,900,000,000`. The difference `right-left = 200,000,000` fits in `int`, whereas `left+right` exceeds `Integer.MAX_VALUE` and overflows before dividing.
 
-**Bài 2.** Với mảng [1,2,2,2,4] và khóa 2, hãy tìm lowerBound và upperBound.
+**Exercise 2.** With array `[1,2,2,2,4]` and key `2`, find `lowerBound` and `upperBound`.
 
-**Đáp án:** lowerBound = 1; upperBound = 4; ba vị trí bằng 2 là 1,2,3. Khoảng chứa các phần tử bằng khóa là **[lowerBound,upperBound)**.
+**Answer:** `lowerBound = 1`; `upperBound = 4`; the three positions equal to 2 are 1, 2, 3. The range of elements equal to the key is **`[lowerBound,upperBound)`**.
 
-**Bài 3.** Trong lower bound nửa mở, khi a[mid] >= target, vì sao phải đặt right = mid thay vì mid-1?
+**Exercise 3.** In half-open lower bound, when `a[mid] >= target`, why set `right = mid` instead of `mid-1`?
 
-**Đáp án:** mid có thể chính là phần tử **đầu tiên** đạt >= target. Loại mid sẽ có nguy cơ làm mất đáp án; dùng right=mid giữ ứng viên và vẫn làm khoảng nhỏ đi.
+**Answer:** `mid` itself may be the **first** element reaching `>= target`. Dropping `mid` risks losing the answer; setting `right=mid` keeps the candidate while still shrinking the interval.
 
-**Bài 4.** Một vòng lặp dùng while left < right, mid là trung điểm thấp, và ở một nhánh chỉ cập nhật left = mid. Điều gì xảy ra nếu right = left+1 và nhánh đó được chọn?
+**Exercise 4.** A loop uses `while left < right` with lower midpoint, and one branch updates only `left = mid`. What happens if `right = left+1` and that branch runs?
 
-**Đáp án:** mid = left, hai biên không đổi, vòng lặp có thể chạy mãi. Cần cập nhật left=mid+1 khi mid đã bị loại, hoặc chọn trung điểm cao nếu biến thể thật sự phải giữ left=mid và bất biến cho phép.
+**Answer:** `mid = left`, neither bound changes, and the loop runs forever. Update `left=mid+1` when `mid` is excluded, or choose the upper midpoint if the variant genuinely must keep `left=mid` and its invariant allows it.
 
-**Bài 5.** Lower bound có thể trả n không? Có được đọc a[n] để xác nhận khóa không?
+**Exercise 5.** Can `lowerBound` return `n`? May you read `a[n]` to check for the key?
 
-**Đáp án:** Có thể trả n khi không phần tử nào >= target; đó là vị trí chèn sau phần tử cuối. Không được đọc a[n] vì chỉ số hợp lệ của mảng là 0..n-1.
+**Answer:** It can return `n` when no element is `>= target`; that is the insertion point after the last element. Never read `a[n]`, because valid array indices are `0..n-1`.
 
-**Ghi nhớ:** An toàn của tìm kiếm nhị phân không nằm ở một công thức mid riêng lẻ mà ở **cả bộ ba: miền giá trị không tràn, bất biến khoảng, và cập nhật biên bảo đảm tiến triển**. Đặc tả rõ ràng loại đáp án cần tìm (bằng khóa, lower bound, upper bound, first/last) giúp loại bỏ phần lớn lỗi lệch một đơn vị ngay từ thiết kế.
+**Key takeaway:** binary search safety does not lie in one midpoint formula alone, but in **all three together: overflow-free value ranges, interval invariants, and progress-guaranteeing boundary updates**. Specifying the exact answer type (exact match, lower bound, upper bound, first/last) eliminates most off-by-one bugs right at design time.

@@ -1,23 +1,23 @@
-# Lỗi không thể giao cho bên nhận và cơ chế RxJavaPlugins
+# Undeliverable Errors and the RxJavaPlugins Mechanism
 
-Trong RxJava, một lỗi thông thường được truyền xuống Subscriber bằng tín hiệu `onError`. Nhưng có những thời điểm Subscriber đã hủy subscription, luồng đã hoàn tất hoặc một lỗi khác đã kết thúc luồng. Khi đó, không còn bên nhận hợp lệ để tiếp nhận lỗi mới.
+In RxJava, a normal error is propagated downstream to a Subscriber via the `onError` signal. However, there are times when the Subscriber has already canceled the subscription, the stream has already completed, or another error has already terminated the stream. At that point, there is no longer a valid recipient to accept a new error.
 
-Những lỗi như vậy được gọi là **undeliverable errors** (lỗi không thể giao cho bên nhận). RxJava chuyển chúng đến cơ chế xử lý lỗi toàn cục `RxJavaPlugins.onError`. Cơ chế này giúp ứng dụng ghi nhận các lỗi đến muộn, vi phạm hợp đồng hoặc lỗi không có error consumer, thay vì để chúng biến mất âm thầm.
+Such errors are called **undeliverable errors**. RxJava routes them to the global error-handling mechanism `RxJavaPlugins.onError`. This mechanism lets applications record late errors, contract violations, or errors lacking an error consumer, instead of letting them vanish silently.
 
-Cần phân biệt rõ hai nơi xử lý lỗi:
+Distinguish clearly between two places where errors are handled:
 
-- Toán tử như `onErrorResumeNext` xử lý lỗi thuộc luồng và có thể thay thế hoặc phục hồi kết quả cho downstream.
-- `RxJavaPlugins.setErrorHandler` xử lý lỗi không thể giao cho downstream hoặc lỗi được chuyển tới hook toàn cục.
+- Operators such as `onErrorResumeNext` handle errors belonging to a stream and can substitute or recover a result for downstream.
+- `RxJavaPlugins.setErrorHandler` handles errors that cannot be delivered downstream or errors routed to the global hook.
 
-Handler toàn cục không thay thế việc xử lý lỗi nghiệp vụ trong từng pipeline. Nó là tuyến quan sát và phân loại cuối cùng cho các lỗi không còn đường truyền hợp lệ.
+The global handler does not replace business error handling inside individual pipelines. It is the final observation and classification line for errors that no longer have a valid delivery path.
 
-## 1. Vòng đời tín hiệu và thời điểm lỗi không thể giao
+## 1. Signal Lifecycle and When an Error Becomes Undeliverable
 
-Theo Reactive Streams, một subscription có thể phát nhiều `onNext`, sau đó kết thúc bằng đúng một tín hiệu terminal: `onComplete` hoặc `onError`. Sau terminal signal, subscription không được phát thêm tín hiệu dữ liệu hoặc terminal khác.
+According to Reactive Streams, a subscription can emit multiple `onNext` signals, then terminate with exactly one terminal signal: `onComplete` or `onError`. After a terminal signal, the subscription must not emit additional data or terminal signals.
 
-RxJava áp dụng nguyên tắc tương tự cho Observable, Flowable và các kiểu Publisher khác. Khi downstream đã dispose hoặc luồng đã kết thúc, một lỗi mới không thể được gửi qua `onError` của subscription đó.
+RxJava applies the same rule to Observable, Flowable, and other Publisher types. Once downstream has disposed or the stream has ended, a new error cannot be sent via that subscription's `onError`.
 
-Ví dụ về vòng đời hợp lệ:
+Example of a valid lifecycle:
 
 ~~~text
 onSubscribe
@@ -32,7 +32,7 @@ onNext(value 2)
 onComplete
 ~~~
 
-Ví dụ về tín hiệu đến muộn:
+Example of a late signal:
 
 ~~~text
 onSubscribe
@@ -47,44 +47,44 @@ dispose
 onError(late failure)  ---> RxJavaPlugins.onError
 ~~~
 
-Trong tình huống thứ hai, downstream đã hủy đăng ký. Lỗi đến sau không thể được gửi ngược vào một subscription đã bị dispose. RxJava chuyển lỗi đó tới error handler toàn cục.
+In the second situation, downstream has already unsubscribed. A failure arriving afterward cannot be sent down an already-disposed subscription. RxJava routes that error to the global error handler.
 
-Một lỗi không thể giao không nhất thiết là lỗi của thuật toán nghiệp vụ. Nó có thể phát sinh từ một callback bất đồng bộ hoàn tất muộn sau khi người dùng rời màn hình, một request mạng bị hủy hoặc một nguồn phát lỗi sau khi downstream đã nhận kết quả terminal.
+An undeliverable error is not necessarily a bug in business algorithms. It can arise from an asynchronous callback completing late after the user leaves a screen, a canceled network request, or a source emitting an error after downstream has already received a terminal result.
 
-## 2. Các nguyên nhân thường gặp
+## 2. Common Causes
 
-Một số tình huống có thể tạo undeliverable error:
+Several situations can produce an undeliverable error:
 
-| Tình huống | Vì sao không thể giao? |
+| Situation | Why it cannot be delivered |
 |---|---|
-| Callback gọi `onError` sau khi downstream dispose | Subscription không còn nhận tín hiệu. |
-| Nguồn phát lỗi sau `onComplete` | Luồng đã kết thúc bình thường. |
-| Một lỗi thứ hai xuất hiện sau `onError` đầu tiên | Terminal signal đã được gửi. |
-| Nhánh `flatMap` khác phát lỗi sau khi một nhánh đã kết thúc toàn luồng | Downstream có thể đã nhận lỗi đầu tiên và các nhánh còn lại bị hủy. |
-| `subscribe` không có error consumer và nguồn phát lỗi | Không có callback nghiệp vụ để tiếp nhận lỗi. |
-| Callback bất đồng bộ báo lỗi sau khi request hoặc tác vụ đã bị hủy | Kết quả lỗi không còn nơi nhận ban đầu. |
+| A callback calls `onError` after downstream disposes | The subscription is no longer receiving signals. |
+| A source emits an error after `onComplete` | The stream has already terminated normally. |
+| A second error occurs after the first `onError` | A terminal signal has already been sent. |
+| Another `flatMap` branch emits an error after one branch already terminated the whole stream | Downstream may have received the first error and remaining branches were canceled. |
+| `subscribe` has no error consumer and the source emits an error | There is no business callback to receive the error. |
+| An asynchronous callback reports a failure after the request or task was canceled | The failure result no longer has its original recipient. |
 
-Ví dụ, giao diện đăng ký một nguồn dữ liệu dài hạn. Người dùng đóng màn hình và subscription bị dispose. Sau đó, callback từ thư viện bên ngoài trả về lỗi mạng. Lỗi đó không thể được giao cho màn hình đã đóng.
+For example, a UI subscribes to a long-lived data source. The user closes the screen and the subscription is disposed. Afterward, a callback from an external library returns a network error. That error cannot be delivered to the closed screen.
 
-Một ví dụ khác là nhiều Publisher con chạy đồng thời. Nếu một nhánh lỗi và chính sách mặc định kết thúc toàn bộ pipeline ngay, các nhánh còn lại bị hủy. Một nhánh khác có thể đang hoàn tất với lỗi đúng vào thời điểm hủy, khiến lỗi thứ hai không còn downstream để nhận.
+Another example is multiple inner Publishers running concurrently. If one branch fails and the default policy terminates the entire pipeline immediately, the remaining branches are canceled. Another branch might be completing with an error right at cancellation time, leaving the second error with no downstream recipient.
 
-Không nên xem mọi lỗi xuất hiện gần thời điểm dispose là có thể bỏ qua. Một lỗi đến muộn vẫn có thể chỉ ra lỗi cấu hình, lỗi giao thức hoặc một sự cố hệ thống cần điều tra.
+Do not treat every error appearing near dispose time as safe to ignore. A late error can still indicate a configuration error, protocol violation, or system issue that requires investigation.
 
-## 3. Phân biệt lỗi được giao với lỗi không thể giao
+## 3. Distinguishing Delivered Errors From Undeliverable Errors
 
-Lỗi được giao là lỗi xuất hiện khi subscription vẫn có thể nhận terminal signal. Downstream có thể xử lý bằng error consumer hoặc toán tử phục hồi:
+A delivered error occurs while the subscription can still receive a terminal signal. Downstream can handle it with an error consumer or recovery operator:
 
 ~~~java
 Observable<Order> orders = orderRepository.findOrders()
     .onErrorResumeNext(error -> {
-        log.warn("Không tải được đơn hàng", error);
+        log.warn("Failed to load orders", error);
         return Observable.empty();
     });
 ~~~
 
-Trong ví dụ, lỗi của nguồn được chuyển thành luồng rỗng. Downstream vẫn nhận một kết thúc bình thường sau khi toán tử xử lý lỗi.
+In the example, the source error is turned into an empty stream. Downstream still receives a normal completion after the error-handling operator.
 
-Lỗi không thể giao xuất hiện khi đường truyền `onError` không còn hợp lệ. Ví dụ, downstream đã dispose trước khi callback lỗi được gọi:
+An undeliverable error occurs when the `onError` delivery path is no longer valid. For example, downstream disposed before the error callback was invoked:
 
 ~~~java
 Observable<Order> orders = orderRepository.findOrders();
@@ -95,33 +95,33 @@ Disposable disposable = orders.subscribe(
 );
 
 disposable.dispose();
-// Một callback lỗi đến sau thời điểm này không thể được giao
-// cho Subscriber vừa dispose.
+// An error callback arriving after this point cannot be delivered
+// to the Subscriber that just disposed.
 ~~~
 
-Nếu một adapter nguồn tự gọi `RxJavaPlugins.onError` cho lỗi đến muộn, handler toàn cục sẽ nhận lỗi đó. Với các emitter do RxJava cung cấp, gọi `onError` sau dispose cũng có thể chuyển lỗi tới plugin.
+If a source adapter calls `RxJavaPlugins.onError` itself for a late error, the global handler receives that error. With emitters provided by RxJava, calling `onError` after dispose can also route the error to the plugin.
 
-Điểm quyết định không phải lỗi xảy ra ở tầng nào, mà là subscription còn một bên nhận hợp lệ hay không.
+The deciding factor is not which layer threw the error, but whether the subscription still has a valid recipient.
 
-## 4. RxJavaPlugins.onError và setErrorHandler
+## 4. RxJavaPlugins.onError and setErrorHandler
 
-`RxJavaPlugins` là điểm mở rộng toàn cục của RxJava. Ứng dụng có thể đăng ký error handler bằng `setErrorHandler`:
+`RxJavaPlugins` is RxJava's global extension point. Applications can register an error handler with `setErrorHandler`:
 
 ~~~java
 import io.reactivex.rxjava3.plugins.RxJavaPlugins;
 
 RxJavaPlugins.setErrorHandler(error -> {
-    log.error("RxJava nhận lỗi không thể giao", error);
+    log.error("RxJava received undeliverable error", error);
 });
 ~~~
 
-Sau khi handler được cài đặt, các lỗi được chuyển đến `RxJavaPlugins.onError` sẽ được gửi đến consumer này.
+Once the handler is installed, errors routed to `RxJavaPlugins.onError` are forwarded to this consumer.
 
-Nếu không có handler tùy chỉnh, RxJava dùng hành vi mặc định để in lỗi và chuyển nó đến uncaught exception handler của thread hiện tại. Vì vậy, một lỗi không thể giao vẫn có thể xuất hiện trong stderr hoặc log của runtime, ngay cả khi không có Subscriber nhận được nó.
+Without a custom handler, RxJava uses default behavior that prints the error and forwards it to the current thread's uncaught exception handler. Thus, an undeliverable error can still appear in stderr or runtime logs even when no Subscriber received it.
 
-`setErrorHandler` có phạm vi toàn cục trong JVM. Cần cài đặt một lần ở giai đoạn khởi động ứng dụng, nơi cấu hình RxJava được quản lý tập trung. Không nên gọi nó trong từng repository, service hoặc request vì các thành phần có thể ghi đè handler của nhau.
+`setErrorHandler` is JVM-global in scope. Install it once during application startup, where RxJava configuration is managed centrally. Do not call it inside individual repositories, services, or requests, because components can overwrite each other's handlers.
 
-Ví dụ cấu hình ở tầng khởi động:
+Example configuration at startup:
 
 ~~~java
 import io.reactivex.rxjava3.exceptions.Exceptions;
@@ -148,15 +148,15 @@ public final class RxJavaErrorConfiguration {
 }
 ~~~
 
-RxJava có thể bọc lỗi không thể giao trong `UndeliverableException` để chỉ ra rằng không còn Subscriber phù hợp. Một số lỗi thuộc nhóm vi phạm hợp đồng hoặc lỗi lập trình có thể được chuyển trực tiếp. Vì vậy, handler nên chấp nhận mọi `Throwable`, kiểm tra wrapper khi cần phân loại và vẫn giữ exception gốc trong log.
+RxJava may wrap undeliverable errors in `UndeliverableException` to indicate there is no longer an eligible Subscriber. Some errors representing contract violations or programming errors may be passed directly. Therefore, the handler should accept any `Throwable`, inspect the wrapper when classifying, and still preserve the original exception in logs.
 
-`Exceptions.throwIfFatal` bảo đảm các lỗi fatal như lỗi máy ảo không bị xử lý như lỗi ứng dụng thông thường. Không nên bắt rồi bỏ qua mọi `Throwable` trong handler.
+`Exceptions.throwIfFatal` ensures fatal errors such as virtual machine errors are not treated like ordinary application errors. Do not catch and swallow every `Throwable` inside the handler.
 
-## 5. Phân loại lỗi đến muộn thay vì bỏ qua tất cả
+## 5. Classifying Late Errors Instead of Ignoring Everything
 
-Một số lỗi I/O có thể xuất hiện khi thao tác mạng bị hủy. Ví dụ, socket bị đóng trong lúc downstream dispose. Tùy driver và thời điểm hủy, callback có thể báo `IOException` hoặc một exception cụ thể của thư viện mạng.
+Certain I/O errors can arise when a network operation is canceled. For instance, a socket is closed while downstream disposes. Depending on the driver and cancellation timing, the callback may report an `IOException` or a networking library-specific exception.
 
-Có thể phân loại những lỗi đã biết:
+Known errors can be classified:
 
 ~~~java
 RxJavaPlugins.setErrorHandler(error -> {
@@ -168,39 +168,39 @@ RxJavaPlugins.setErrorHandler(error -> {
     Exceptions.throwIfFatal(cause);
 
     if (isExpectedCancellationFailure(cause)) {
-        log.debug("Bỏ qua lỗi I/O đến sau cancellation", cause);
+        log.debug("Ignoring I/O error arriving after cancellation", cause);
         return;
     }
 
-    log.error("Lỗi RxJava không thể giao cần điều tra", error);
+    log.error("Undeliverable RxJava error requiring investigation", error);
     errorReporter.capture(error);
 });
 ~~~
 
-`isExpectedCancellationFailure` cần là quy tắc cụ thể của ứng dụng, dựa trên loại exception và bằng chứng cho thấy thao tác đã bị hủy. Không nên viết quy tắc kiểu `cause instanceof IOException` rồi bỏ qua mọi lỗi I/O: cùng loại exception đó cũng có thể biểu thị mất kết nối, lỗi DNS hoặc sự cố dịch vụ cần cảnh báo.
+`isExpectedCancellationFailure` must be an application-specific rule based on the exception type and evidence that the operation was canceled. Do not write a rule like `cause instanceof IOException` and ignore all I/O errors: the same exception type can also indicate connection drops, DNS failures, or service outages requiring alerts.
 
-Một chính sách phân loại an toàn nên:
+A safe classification policy should:
 
-- Giữ lại exception gốc và stack trace.
-- Chỉ hạ mức log cho các lỗi đến muộn đã biết và có thể giải thích.
-- Gửi lỗi không rõ nguyên nhân đến hệ thống quan sát hoặc error reporter.
-- Không bỏ qua lỗi fatal.
-- Không thực hiện I/O chặn hoặc công việc kéo dài trong error handler.
-- Tránh để chính handler ném lỗi mới.
+- Preserve the original exception and stack trace.
+- Lower log level only for known, explainable late errors.
+- Forward unexplained errors to observability systems or an error reporter.
+- Never ignore fatal errors.
+- Never perform blocking I/O or long-running work inside the error handler.
+- Avoid letting the handler itself throw a new error.
 
-Nếu handler ném exception, RxJava phải xử lý lỗi của handler theo cơ chế plugin và uncaught exception. Vì vậy, handler nên ngắn, ổn định và không phụ thuộc vào một service có thể đang lỗi.
+If the handler throws an exception, RxJava must process the handler's failure through the plugin and uncaught-exception mechanisms. Therefore, keep the handler short, stable, and independent of any service that might itself be failing.
 
-## 6. OnErrorNotImplementedException và subscribe thiếu error consumer
+## 6. OnErrorNotImplementedException and Subscribing Without an Error Consumer
 
-Một nguyên nhân phổ biến khác là đăng ký Observable mà không cung cấp callback lỗi:
+Another common cause is subscribing to an Observable without supplying an error callback:
 
 ~~~java
 source.subscribe(value -> render(value));
 ~~~
 
-Nếu `source` phát lỗi, không có error consumer nghiệp vụ. RxJava phát sinh `OnErrorNotImplementedException` và chuyển lỗi tới cơ chế plugin toàn cục.
+If `source` emits an error, there is no business error consumer. RxJava raises `OnErrorNotImplementedException` and forwards the error to the global plugin mechanism.
 
-Cách viết an toàn hơn:
+Safer ways to write this:
 
 ~~~java
 source.subscribe(
@@ -209,21 +209,21 @@ source.subscribe(
 );
 ~~~
 
-Hoặc giữ lỗi trong chuỗi toán tử và trả về một Publisher cho tầng gọi xử lý:
+Or keep the error inside the operator chain and return a Publisher for the caller to handle:
 
 ~~~java
 Observable<Dashboard> dashboard = loadDashboard()
     .onErrorResumeNext(error -> {
-        log.warn("Không thể tải dashboard", error);
+        log.warn("Could not load dashboard", error);
         return Observable.just(Dashboard.unavailable());
     });
 ~~~
 
-Không nên dựa vào `RxJavaPlugins.setErrorHandler` để thay thế error consumer cho các luồng nghiệp vụ. Handler toàn cục không biết request nào cần hiển thị thông báo, có nên retry hay cần trả mã lỗi HTTP nào. Những quyết định đó phải được xử lý ở pipeline hoặc tầng gọi phù hợp.
+Do not rely on `RxJavaPlugins.setErrorHandler` to replace error consumers for business streams. The global handler does not know which request needs an error message displayed, whether to retry, or which HTTP error code to return. Those decisions must be handled in the pipeline or appropriate calling layer.
 
-## 7. Dùng tryOnError khi adapter có thể nhận callback muộn
+## 7. Using tryOnError When Adapters Can Receive Late Callbacks
 
-Khi tích hợp API callback, emitter có thể bị dispose trước khi callback lỗi được gọi. `ObservableEmitter` cung cấp `tryOnError` để thử gửi lỗi và trả về kết quả thành công hay thất bại.
+When integrating callback APIs, the emitter may be disposed before the error callback fires. `ObservableEmitter` provides `tryOnError` to attempt sending the error and return whether delivery succeeded or failed.
 
 ~~~java
 Observable<Data> data = Observable.create(emitter -> {
@@ -237,7 +237,7 @@ Observable<Data> data = Observable.create(emitter -> {
         error -> {
             if (!emitter.tryOnError(error)) {
                 metrics.increment("rxjava.late_error");
-                log.debug("Lỗi đến sau khi emitter đã kết thúc", error);
+                log.debug("Error arrived after emitter finished", error);
             }
         }
     );
@@ -246,9 +246,9 @@ Observable<Data> data = Observable.create(emitter -> {
 });
 ~~~
 
-`tryOnError` trả về `false` khi không thể gửi lỗi vì emitter đã dispose hoặc đã kết thúc. Khác với `onError`, phương thức thử này cho phép adapter tự quyết định cách xử lý trường hợp gửi thất bại mà không tự động chuyển lỗi đó tới plugin.
+`tryOnError` returns `false` when the error cannot be delivered because the emitter is already disposed or terminated. Unlike `onError`, this try-method lets the adapter decide how to handle failed delivery without automatically routing the error to the plugin.
 
-Điều này hữu ích khi adapter có chính sách riêng, ví dụ đếm metric hoặc gửi lỗi đến một error reporter. Nếu muốn tập trung tất cả lỗi đến muộn tại handler toàn cục, có thể gọi `RxJavaPlugins.onError(error)` khi `tryOnError` trả về `false`:
+This is useful when the adapter has its own policy, such as incrementing a metric or sending the error to an error reporter. If you want to centralize all late errors at the global handler, you can call `RxJavaPlugins.onError(error)` when `tryOnError` returns `false`:
 
 ~~~java
 if (!emitter.tryOnError(error)) {
@@ -256,7 +256,7 @@ if (!emitter.tryOnError(error)) {
 }
 ~~~
 
-Không nên kiểm tra `isDisposed()` rồi mới gọi `onError` như một biện pháp bảo đảm tuyệt đối:
+Do not check `isDisposed()` and then call `onError` as an absolute guarantee:
 
 ~~~java
 if (!emitter.isDisposed()) {
@@ -264,20 +264,20 @@ if (!emitter.isDisposed()) {
 }
 ~~~
 
-Giữa hai lệnh vẫn có thể xảy ra race: downstream dispose ngay sau lần kiểm tra. `tryOnError` phù hợp hơn khi cần biết chính xác việc phát lỗi có thành công hay không.
+A race can still happen between the two statements: downstream disposes right after the check. `tryOnError` is better suited when you need to know accurately whether error emission succeeded.
 
-Với `FlowableEmitter`, cũng có API tương ứng để thử gửi lỗi. Khi tích hợp nguồn callback, cần đọc đúng hợp đồng của emitter và đảm bảo resource được hủy khi downstream dispose.
+`FlowableEmitter` also has a corresponding API to attempt sending an error. When integrating callback sources, read the emitter's contract carefully and ensure resources are canceled when downstream disposes.
 
-## 8. Lỗi từ các nhánh đồng thời
+## 8. Errors From Concurrent Branches
 
-Các toán tử hợp nhất nhiều Publisher con có thể gặp nhiều lỗi gần nhau về thời gian. Với chính sách fail-fast mặc định, lỗi đầu tiên có thể kết thúc downstream và hủy các nhánh còn lại. Nếu một nhánh khác báo lỗi trong lúc hủy, lỗi đó có thể trở thành undeliverable.
+Operators that merge multiple inner Publishers can encounter multiple errors close together in time. Under the default fail-fast policy, the first error can terminate downstream and cancel the remaining branches. If another branch reports an error while being canceled, that error can become undeliverable.
 
 ~~~java
 Observable<Result> results = ids
     .flatMap(id -> remoteClient.load(id));
 ~~~
 
-Nếu nghiệp vụ cần thu thập lỗi từ các nhánh thay vì kết thúc ngay khi gặp lỗi đầu tiên, RxJava có các biến thể trì hoãn lỗi, chẳng hạn `flatMap` với `delayErrors` hoặc `flatMapDelayError` tùy kiểu nguồn và overload.
+If business logic needs to collect errors from branches rather than terminating immediately on the first failure, RxJava offers error-delaying variants, such as `flatMap` with `delayErrors` or `flatMapDelayError` depending on source type and overload.
 
 ~~~java
 Observable<Result> results = ids
@@ -288,42 +288,42 @@ Observable<Result> results = ids
     );
 ~~~
 
-Trong ví dụ Observable, tham số `true` yêu cầu trì hoãn việc truyền lỗi cho đến khi các nhánh phù hợp kết thúc. Cần chọn overload theo kiểu nguồn và phiên bản RxJava đang dùng.
+In the Observable example, the `true` parameter delays forwarding errors until the appropriate branches complete. Choose the overload matching the source type and RxJava version in use.
 
-Trì hoãn lỗi không có nghĩa lỗi được bỏ qua. Nó thay đổi thời điểm lỗi được giao xuống downstream và có thể làm nhiều công việc tiếp tục chạy sau lỗi đầu tiên. Hãy dùng khi nghiệp vụ muốn thu thập kết quả/lỗi từ nhiều nhánh, đồng thời vẫn thiết kế cancellation và timeout cho các nhánh bị treo.
+Delaying errors does not mean ignoring errors. It changes when errors are delivered downstream and can allow more work to continue running after the first error. Use it when business logic wants to gather results/errors from multiple branches while still designing cancellation and timeouts for hung branches.
 
-## 9. Không nhầm RxJavaPlugins với toán tử phục hồi lỗi
+## 9. Do Not Confuse RxJavaPlugins With Error-Recovery Operators
 
-Hai cơ chế có mục đích khác nhau:
+The two mechanisms have different purposes:
 
-| Cơ chế | Phạm vi | Mục đích |
+| Mechanism | Scope | Purpose |
 |---|---|---|
-| `onErrorReturn` / `onErrorResumeNext` | Một pipeline | Thay lỗi bằng giá trị hoặc Publisher dự phòng. |
-| `retry` | Một pipeline | Đăng ký lại nguồn theo chính sách retry. |
-| `doOnError` | Một pipeline | Quan sát lỗi trước khi lỗi tiếp tục đi xuống. |
-| `subscribe(onNext, onError)` | Một subscription | Giao lỗi terminal cho callback của bên nhận. |
-| `RxJavaPlugins.setErrorHandler` | Toàn JVM | Quan sát và phân loại lỗi không thể giao hoặc lỗi được chuyển đến plugin. |
+| `onErrorReturn` / `onErrorResumeNext` | Single pipeline | Replaces an error with a fallback value or Publisher. |
+| `retry` | Single pipeline | Re-subscribes to the source per retry policy. |
+| `doOnError` | Single pipeline | Observes an error before it continues downstream. |
+| `subscribe(onNext, onError)` | Single subscription | Delivers the terminal error to the recipient's callback. |
+| `RxJavaPlugins.setErrorHandler` | Entire JVM | Observes and classifies undeliverable errors or errors routed to the plugin. |
 
-Ví dụ, lỗi dịch vụ có thể phục hồi bằng retry và fallback:
+For example, a service failure can recover via retry and fallback:
 
 ~~~java
 Observable<Profile> profile = profileClient.load(userId)
     .retry(2)
     .onErrorResumeNext(error -> {
-        log.warn("Không tải được hồ sơ", error);
+        log.warn("Could not load profile", error);
         return Observable.just(Profile.guest());
     });
 ~~~
 
-Nếu pipeline phục hồi thành công, downstream nhận giá trị thay thế. Handler toàn cục không cần tham gia.
+If the pipeline recovers successfully, downstream receives the fallback value. The global handler does not get involved.
 
-Ngược lại, nếu callback báo lỗi sau khi downstream dispose, `onErrorResumeNext` trong pipeline đã bị hủy không còn cơ hội chạy. Khi đó adapter phải xử lý lỗi đến muộn hoặc chuyển nó tới `RxJavaPlugins.onError`.
+Conversely, if a callback reports an error after downstream disposes, `onErrorResumeNext` in the already-canceled pipeline no longer gets a chance to run. In that case the adapter must handle the late error or forward it to `RxJavaPlugins.onError`.
 
-## 10. Kiểm thử undeliverable error
+## 10. Testing Undeliverable Errors
 
-`RxJavaPlugins` dùng cấu hình tĩnh toàn cục, vì vậy test cần khôi phục trạng thái plugin sau khi chạy. Không nên để handler của một test ảnh hưởng test khác; tránh chạy song song các test thay đổi plugin toàn cục nếu không có cơ chế cô lập.
+`RxJavaPlugins` uses global static configuration, so tests must restore plugin state after running. Do not let one test's handler affect another test; avoid running tests that mutate global plugins in parallel without isolation.
 
-Ví dụ kiểm tra emitter phát lỗi sau khi downstream dispose:
+Example testing an emitter emitting an error after downstream disposes:
 
 ~~~java
 import io.reactivex.rxjava3.core.Observable;
@@ -365,9 +365,9 @@ void loiSauDisposeDuocChuyenDenPluginHandler() {
 }
 ~~~
 
-Phép thử xác nhận rằng downstream đã dispose nên lỗi từ emitter không thể được giao qua subscription. RxJava chuyển lỗi đến handler toàn cục; lỗi I/O gốc vẫn có thể được lấy từ cause của `UndeliverableException`.
+The test verifies that downstream has disposed, so the error from the emitter cannot be delivered via the subscription. RxJava routes the error to the global handler; the original I/O error can still be read from the `UndeliverableException`'s cause.
 
-Có thể kiểm thử `tryOnError` riêng:
+You can test `tryOnError` separately:
 
 ~~~java
 import io.reactivex.rxjava3.core.Observable;
@@ -397,47 +397,46 @@ void tryOnErrorTraVeFalseKhiEmitterDaDispose() {
 }
 ~~~
 
-Trong test này, `tryOnError` không tự gửi lỗi đến plugin. Adapter nhận `false` và có thể chọn ghi metric, log hoặc gọi `RxJavaPlugins.onError` theo chính sách ứng dụng.
+In this test, `tryOnError` does not send the error to the plugin automatically. The adapter receives `false` and can choose to record metrics, log, or call `RxJavaPlugins.onError` per application policy.
 
-Các trường hợp nên kiểm thử thêm:
+Additional cases worth testing:
 
-- `onError` sau dispose được chuyển đến plugin handler.
-- `tryOnError` trả về `false` khi emitter đã dispose hoặc kết thúc.
-- Nguồn lỗi khi downstream còn hoạt động được giao cho error consumer thông thường.
-- `subscribe` không có error consumer tạo lỗi `OnErrorNotImplementedException`.
-- Nhiều nhánh lỗi được xử lý đúng theo chính sách fail-fast hoặc delay-errors.
-- Handler được reset sau test và không làm rò cấu hình sang test khác.
-- Lỗi fatal không bị phân loại thành lỗi có thể bỏ qua.
+- `onError` after dispose is routed to the plugin handler.
+- `tryOnError` returns `false` when the emitter is already disposed or terminated.
+- Source errors while downstream is active are delivered to the regular error consumer.
+- `subscribe` without an error consumer produces `OnErrorNotImplementedException`.
+- Multiple failing branches are handled properly under fail-fast or delay-errors policies.
+- The handler is reset after tests and does not leak configuration to other tests.
+- Fatal errors are not classified as ignorable.
 
-## 11. Cấu hình và vận hành handler toàn cục
+## 11. Configuring and Operating the Global Handler
 
-Một handler hữu ích trong production cần có giới hạn và khả năng quan sát:
+A useful production handler needs clear limits and observability:
 
-- Cài đặt một lần khi ứng dụng khởi động, trước khi các luồng cần cấu hình được chạy.
-- Ghi exception gốc cùng stack trace; nếu có wrapper, giữ thông tin wrapper và cause.
-- Gắn metric theo nhóm lỗi, module nguồn hoặc loại tích hợp nếu có thể xác định.
-- Chỉ hạ mức log cho các lỗi đến muộn đã được xác nhận là hệ quả bình thường của cancellation.
-- Tránh gọi API chặn, gửi mạng đồng bộ hoặc thực hiện retry trong handler.
-- Không ném exception mới từ handler.
-- Không dùng handler làm nơi phục hồi nghiệp vụ hoặc phát lại tín hiệu cho Subscriber đã dispose.
+- Install once at application startup, before streams needing the configuration run.
+- Log the original exception along with its stack trace; if wrapped, preserve both wrapper and cause details.
+- Attach metrics by error group, source module, or integration type when identifiable.
+- Lower log level only for late errors confirmed to be normal consequences of cancellation.
+- Avoid calling blocking APIs, synchronous network calls, or performing retries inside the handler.
+- Do not throw new exceptions from the handler.
+- Do not use the handler for business recovery or re-emitting signals to disposed Subscribers.
 
-`RxJavaPlugins.reset()` xóa các hook plugin toàn cục, không chỉ error handler. Vì vậy, chỉ nên dùng nó trong test hoặc nơi quản lý vòng đời plugin có chủ đích. Không gọi reset tùy tiện trong một request hoặc trong thư viện dùng chung.
+`RxJavaPlugins.reset()` clears all global plugin hooks, not just the error handler. Therefore, use it only in tests or where plugin lifecycles are intentionally managed. Do not call reset arbitrarily inside a request or shared library.
 
-Nếu ứng dụng có nhiều module, hãy để một thành phần cấu hình cấp ứng dụng sở hữu handler. Các module khác có thể cung cấp bộ phân loại hoặc error reporter cho thành phần đó, nhưng không nên tự ý thay thế handler toàn cục.
+If an application has multiple modules, let one application-level configuration component own the handler. Other modules can supply classifiers or error reporters to that component, rather than overwriting the global handler on their own.
 
-## 12. Quy trình xử lý lỗi không thể giao
+## 12. Process for Handling Undeliverable Errors
 
-Khi nhận một lỗi từ `RxJavaPlugins`, hãy xử lý theo trình tự:
+When receiving an error from `RxJavaPlugins`, handle it in this order:
 
-1. Giữ lại exception đầy đủ, gồm wrapper và cause.
-2. Nếu cần phân loại, nhận diện `UndeliverableException` và đọc cause.
-3. Gọi `Exceptions.throwIfFatal` để không nuốt lỗi fatal.
-4. Xác định liệu lỗi có phải hậu quả đã biết của cancellation hay là dấu hiệu của lỗi hệ thống.
-5. Ghi log và metric phù hợp; chuyển lỗi không rõ nguyên nhân tới hệ thống quan sát.
-6. Kiểm tra lại vòng đời subscription và adapter nguồn để giảm callback đến muộn.
-7. Bổ sung test cho race giữa dispose, terminal signal và callback bất đồng bộ.
+1. Preserve the full exception, including wrapper and cause.
+2. If classification is needed, detect `UndeliverableException` and read its cause.
+3. Call `Exceptions.throwIfFatal` so fatal errors are never swallowed.
+4. Determine whether the error is a known consequence of cancellation or a sign of a system fault.
+5. Record appropriate logs and metrics; route unexplained errors to observability systems.
+6. Review subscription lifecycles and source adapters to reduce late callbacks.
+7. Add tests for races between dispose, terminal signals, and asynchronous callbacks.
 
-Không phải mọi undeliverable error đều có thể ngăn chặn. Một callback bên ngoài có thể hoàn tất sau cancellation dù ứng dụng đã gọi cancel đúng cách. Điều quan trọng là phân loại có căn cứ, giữ được thông tin chẩn đoán và bảo đảm lỗi nghiệp vụ khi subscription còn hoạt động vẫn được giao qua pipeline bình thường.
+Not every undeliverable error can be prevented. An external callback can complete after cancellation even when the application called cancel properly. What matters is classifying with evidence, preserving diagnostic details, and ensuring business errors while a subscription is active are still delivered normally through the pipeline.
 
-`RxJavaPlugins` là cơ chế xử lý lỗi toàn cục cuối tuyến của RxJava. Dùng toán tử lỗi cho các tình huống nghiệp vụ, cung cấp error consumer cho subscription và cấu hình plugin để quan sát những lỗi không còn bên nhận. Khi hiểu rõ vòng đời terminal, cancellation và race của callback, ứng dụng có thể quản lý lỗi đến muộn mà không che giấu sự cố hoặc làm nhiễu các luồng xử lý khác.
-
+`RxJavaPlugins` is RxJava's final-line global error-handling mechanism. Use error operators for business scenarios, provide error consumers on subscriptions, and configure the plugin to observe errors that no longer have a recipient. By understanding terminal lifecycles, cancellation, and callback races, applications can manage late errors without hiding failures or disrupting other processing streams.

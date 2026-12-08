@@ -1,69 +1,69 @@
-# Chọn pointcut theo kiểu hoặc giá trị tham số khi được hỗ trợ
+# Selecting Pointcuts by Parameter Type or Value When Supported
 
-Trong lập trình hướng khía cạnh (**Aspect-Oriented Programming – AOP**), **pointcut** xác định những **join point** (điểm can thiệp) mà một **advice** có thể áp dụng. Ngoài tên phương thức, kiểu khai báo hoặc chữ ký phương thức, một số cơ chế AOP còn cho phép **chọn hoặc ràng buộc điểm can thiệp dựa trên tham số được truyền vào**.
+In **Aspect-Oriented Programming (AOP)**, a **pointcut** specifies the **join points** to which an **advice** can apply. Beyond method names, declaring types, or method signatures, some AOP mechanisms also allow **selecting or constraining join points based on passed parameters**.
 
-Có hai câu hỏi liên quan nhưng khác bản chất:
+There are two related but fundamentally different questions:
 
-1. **Tham số có kiểu gì?** Có thể nói đến **kiểu khai báo** trong chữ ký hoặc **kiểu thực tế** của đối tượng tại thời điểm gọi.
-2. **Tham số mang giá trị gì?** Chẳng hạn đối tượng có trạng thái được phép xử lý, chuỗi có tiền tố nhất định hay số tiền vượt một ngưỡng.
+1. **What type is the parameter?** This can refer to the **declared type** in the signature or the **actual runtime type** of the object at the time of the call.
+2. **What value does the parameter hold?** For instance, an object in an allowed processing state, a string with a certain prefix, or an amount exceeding a threshold.
 
-Điều kiện về kiểu khai báo thường có thể biết từ metadata của phương thức trước khi lời gọi xảy ra. Điều kiện về **kiểu runtime** và nhất là **giá trị runtime** đòi hỏi quan sát đối số của *từng lượt gọi*. Khả năng biểu đạt trực tiếp các điều kiện đó trong pointcut, cách binding tham số và thời điểm đánh giá là **đặc tính của hệ thống AOP cụ thể**, không phải một khả năng bắt buộc của mọi công cụ.
+Conditions on declared types can typically be known from method metadata before a call occurs. Conditions on **runtime types** and especially **runtime values** require observing the arguments of *each individual invocation*. The ability to express these conditions directly in a pointcut, how parameters are bound, and when evaluation occurs are **characteristics of a specific AOP system**, not a mandatory capability of every tool.
 
-> **Trọng tâm:** Hiểu khác biệt giữa **declared parameter type**, **runtime argument type** và **argument value**; biết cách thiết kế quy tắc chọn có điều kiện, kiểm thử các đường thực thi và nhận diện giới hạn của AOP động. Những biểu thức minh họa như `argumentType(0) == String` hoặc `value(0).startsWith("VIP-")` bên dưới chỉ là **ký pháp mô tả ý tưởng**, không phải cú pháp AOP phổ quát.
+> **Focus:** Understand the difference between **declared parameter type**, **runtime argument type**, and **argument value**; learn how to design conditional selection rules, test execution paths, and recognize the limits of dynamic AOP. Illustrative expressions below like `argumentType(0) == String` or `value(0).startsWith("VIP-")` are **conceptual notation**, not universal AOP syntax.
 
-## 1. Bối cảnh: tại sao cần pointcut theo ngữ cảnh tham số?
+## 1. Background: why parameter-contextual pointcuts are needed
 
-Giả sử một ứng dụng có phương thức:
+Suppose an application has a method:
 
 ```java
 void process(Object message)
 ```
 
-Một cơ chế audit có thể muốn thực hiện các hành vi khác nhau:
+An audit mechanism may want different behaviors:
 
-- Chỉ ghi thông tin bổ sung khi **đối số thực tế là chuỗi**, dù tham số được khai báo là `Object`.
-- Chỉ gắn nhãn ưu tiên khi chuỗi **bắt đầu bằng `VIP-`**.
-- Chỉ ghi metric cho yêu cầu có **độ dài dữ liệu vượt ngưỡng**.
-- Chỉ kiểm soát số lần gọi khi một thuộc tính của đối tượng cho biết yêu cầu thuộc một nhóm xử lý đặc biệt.
+- Log additional information only when the **actual argument is a string**, even though the parameter is declared as `Object`.
+- Attach a priority tag only when the string **starts with `VIP-`**.
+- Record metrics only for requests whose **data length exceeds a threshold**.
+- Rate-limit calls only when an object property indicates the request belongs to a special processing group.
 
-Một pointcut chỉ chọn chữ ký `process(Object)` không phân biệt được các trường hợp ấy. Nhưng việc dùng tham số để quyết định cần được thiết kế cẩn thận: **chọn một join point theo metadata tĩnh** khác với **đánh giá điều kiện động theo từng lượt gọi**.
+A pointcut selecting only the `process(Object)` signature cannot distinguish these cases. However, using parameters to decide must be designed carefully: **selecting a join point by static metadata** differs from **evaluating a dynamic condition per invocation**.
 
-### Điểm cần phân biệt
+### Key distinction
 
 ```text
-Tại thời điểm biết metadata phương thức:
+When method metadata is known:
     method = process
     parameterTypes = [Object]
              |
              v
-Tại một lượt gọi cụ thể:
+At a specific invocation:
     actualArgument = "VIP-72"
     runtimeType = String
     value = "VIP-72"
              |
              v
-Quy tắc động:
-    runtimeType là String?
-    value bắt đầu bằng "VIP-"?
+Dynamic rule:
+    runtimeType is String?
+    value starts with "VIP-"?
              |
-             +-- Có --> chạy advice theo chính sách
+             +-- Yes --> run advice per policy
              |
-             +-- Không --> bỏ qua advice có điều kiện
+             +-- No  --> skip conditional advice
 ```
 
-**Một phương thức có thể được gọi nhiều lần với những giá trị khác nhau.** Pointcut động có thể khớp ở lần thứ nhất và không khớp ở lần thứ hai dù chữ ký method, vị trí gọi và target không đổi.
+**A single method can be called multiple times with different values.** A dynamic pointcut can match on the first call and not match on the second even though the method signature, call site, and target remain unchanged.
 
-## 2. Ba mức độ thông tin về tham số
+## 2. Three levels of parameter information
 
-| Thông tin | Ví dụ | Biết được lúc nào? | Đặc điểm |
+| Information | Example | When is it known? | Characteristics |
 | --- | --- | --- | --- |
-| **Kiểu tham số khai báo** | `process(Object)` có `Object.class` | Từ method metadata | Không thay đổi theo mỗi lần gọi |
-| **Kiểu đối tượng lúc chạy** | Một lượt nhận `String`, lượt khác nhận `Integer` | Khi có đối số thực tế không null | Có thể thay đổi giữa các lượt gọi |
-| **Giá trị thực tế** | `"VIP-72"`, `42`, `null` | Khi đối số được đánh giá và truyền tới join point | Có thể thay đổi từng lượt, và với object mutable còn có thể thay đổi theo thời gian |
+| **Declared parameter type** | `process(Object)` has `Object.class` | From method metadata | Does not change per call |
+| **Runtime object type** | One call receives `String`, another `Integer` | When a non-null actual argument exists | Can vary across invocations |
+| **Actual value** | `"VIP-72"`, `42`, `null` | When arguments are evaluated and passed to the join point | Can vary per call, and for mutable objects can also change over time |
 
-**Kiểu khai báo** là một phần của chữ ký phương thức Java. **Kiểu runtime** là loại của object thực sự được tham chiếu; với reference `null` thì không có object để hỏi `getClass()`. **Giá trị** có thể được kiểm tra theo thuộc tính miền nghiệp vụ, nhưng pointcut không nhất thiết có hỗ trợ sẵn cho những biểu thức tùy ý đó.
+The **declared type** is part of the Java method signature. The **runtime type** is the class of the actual referenced object; for a `null` reference there is no object to query with `getClass()`. **Values** can be inspected via domain properties, though pointcuts do not necessarily provide built-in support for arbitrary expressions.
 
-Ví dụ:
+Example:
 
 ```java
 Object first = "VIP-72";
@@ -71,23 +71,23 @@ Object second = 42;
 Object third = null;
 ```
 
-Cả ba biến có **kiểu tĩnh `Object`**, nhưng đối tượng của `first` có runtime type `String`, `second` có runtime type `Integer`, và `third` không trỏ tới object. Nếu cả ba được truyền tới `process(Object)` thì **chữ ký phương thức không đổi**.
+All three variables have **static type `Object`**, yet the object of `first` has runtime type `String`, `second` has runtime type `Integer`, and `third` points to no object. If all three are passed to `process(Object)`, the **method signature does not change**.
 
-### Tránh ngộ nhận về “kiểu của tham số”
+### Avoiding misconceptions about “parameter type”
 
-Câu “chỉ chọn phương thức có tham số String” có thể có hai ý nghĩa khác nhau:
+The phrase “select only methods with a String parameter” can have two different meanings:
 
-- Chọn **phương thức khai báo** `process(String)`, bất kể giá trị thực tế có nội dung gì.
-- Chọn **lượt gọi** `process(Object)` mà giá trị đối số thực tế là instance của `String`.
+- Select the **declared method** `process(String)`, regardless of what content the actual value holds.
+- Select **invocations** of `process(Object)` whose actual argument value is an instance of `String`.
 
-Hai điều kiện này **không tương đương**. Khi thiết kế AOP, phải ghi rõ đang lọc *method metadata* hay *invocation data*.
+These two conditions are **not equivalent**. When designing AOP, explicitly state whether you are filtering *method metadata* or *invocation data*.
 
-## 3. Bộ lọc theo kiểu khai báo: nền tảng tĩnh
+## 3. Filtering by declared type: the static foundation
 
-Kiểu tham số khai báo cho phép phân biệt overload chính xác.
+Declared parameter types allow exact overload distinction.
 
 ```java
-// Minh họa khai báo, không phải chương trình độc lập.
+// Illustrative declarations, not a standalone program.
 class MessageHandler {
     void accept(String text) { }
     void accept(Object payload) { }
@@ -95,33 +95,33 @@ class MessageHandler {
 }
 ```
 
-Một matcher theo metadata:
+A metadata-based matcher:
 
 ```text
 methodName = accept
 declaredParameterTypes = [String]
 ```
 
-sẽ chọn `accept(String)` và không chọn `accept(Object)` hoặc `accept(int)`. Bộ lọc này có thể được xác định từ danh sách `Class<?>` phản ánh tham số phương thức.
+will select `accept(String)` and not `accept(Object)` or `accept(int)`. This filter can be determined from the `Class<?>` list reflecting the method's parameters.
 
-Nếu một biến được khai báo `Object payload = "hello"`, lời gọi `accept(payload)` trong Java có thể chọn overload `accept(Object)` ở **compile time**; việc giá trị bên trong là `String` **không tự làm Java chọn lại overload `accept(String)` ở runtime**. Dynamic dispatch của method override là một vấn đề riêng; **overload resolution** dựa trên kiểu và biểu thức tại điểm gọi theo quy tắc của Java.
+If a variable is declared as `Object payload = "hello"`, the call `accept(payload)` in Java chooses the `accept(Object)` overload at **compile time**; the fact that the underlying value is `String` **does not cause Java to re-select the `accept(String)` overload at runtime**. Dynamic dispatch of overridden methods is a separate matter; **overload resolution** is based on the types and expressions at the call site according to Java's rules.
 
-Điểm mấu chốt: **lọc signature không phải lọc runtime value**.
+Key point: **signature filtering is not runtime value filtering**.
 
-### Primitive và wrapper
+### Primitives and wrappers
 
-`int` trong chữ ký và `Integer` trong runtime metadata không giống nhau. Khi dùng reflection, `int.class` khác `Integer.class`. Lời gọi có thể boxing/unboxing theo quy tắc Java, nhưng matcher dựa vào danh sách kiểu khai báo sẽ không tự coi hai phương thức này là một signature.
+`int` in a signature and `Integer` in runtime metadata are not the same. Via reflection, `int.class` differs from `Integer.class`. Calls may undergo boxing/unboxing per Java rules, but a matcher based on declared parameter type lists will not automatically treat these two methods as the same signature.
 
-### Array và varargs
+### Arrays and varargs
 
-`String...` được biểu diễn với kiểu tham số array `String[]`. Hai khai báo `process(String[])` và `process(String...)` **không tạo hai overload hợp lệ** trong cùng class; ở reflection cả hai đều có parameter type `String[].class`, còn metadata `isVarArgs()` có thể phân biệt cách khai báo. Khi xét *giá trị runtime*, đối số array là một object kiểu array; mỗi phần tử trong array không tự trở thành một đối số join point riêng biệt.
+`String...` is represented with the array parameter type `String[]`. Two declarations `process(String[])` and `process(String...)` **do not create two valid overloads** in the same class; in reflection both have parameter type `String[].class`, while `isVarArgs()` metadata can distinguish the declaration style. When inspecting *runtime values*, an array argument is one object of array type; each element inside the array does not automatically become a separate join-point argument.
 
-## 4. Chọn theo kiểu thực tế của đối số
+## 4. Selecting by actual argument runtime type
 
-**Runtime type matching** xét loại đối tượng được truyền vào tại một lượt gọi. Ý tưởng này hữu ích khi API được khai báo qua interface, lớp cha hoặc kiểu tổng quát.
+**Runtime type matching** examines the type of the object passed into a single invocation. This idea is useful when APIs are declared via interfaces, superclasses, or general types.
 
 ```java
-// Minh họa ngắn, không có main().
+// Brief illustration, no main().
 interface Command { }
 
 final class CreateCommand implements Command { }
@@ -133,22 +133,22 @@ void dispatch(Command command) {
 }
 ```
 
-Nếu cơ chế pointcut hỗ trợ kiểm tra kiểu đối số runtime, ta có thể yêu cầu “áp dụng advice khi `command` thực tế là `CreateCommand`” mà không cần tạo overload riêng cho từng subtype.
+If the pointcut mechanism supports runtime argument type checks, we can request “apply advice when `command` is actually a `CreateCommand`” without creating separate overloads for every subtype.
 
-**Tuy nhiên, ý nghĩa phép khớp phải được làm rõ:**
+**However, the matching semantics must be clarified:**
 
-- **Exact type:** runtime class chính xác là `CreateCommand`.
-- **Subtype/assignability:** runtime object là `CreateCommand` hoặc subtype phù hợp.
-- **Interface membership:** object triển khai một interface nào đó.
-- **Declared parameter type:** kiểu ghi trong phương thức `dispatch(Command)`, hoàn toàn khác ba điều kiện trên.
+- **Exact type:** runtime class is strictly `CreateCommand`.
+- **Subtype/assignability:** runtime object is `CreateCommand` or a compatible subtype.
+- **Interface membership:** object implements a certain interface.
+- **Declared parameter type:** the type written in `dispatch(Command)`, completely distinct from the three conditions above.
 
-Một lựa chọn `instanceof CreateCommand` có ý nghĩa **tương thích kiểu**, không phải “đúng class duy nhất”. Nếu cần exact type, Java có thể kiểm tra `obj != null && obj.getClass() == CreateCommand.class`. Công cụ AOP có thể cung cấp ký pháp riêng, thường với các giới hạn do ngôn ngữ pointcut và cách triển khai.
+A check `instanceof CreateCommand` means **type compatibility**, not “strictly this single class”. If an exact type is needed, Java can check `obj != null && obj.getClass() == CreateCommand.class`. An AOP tool may provide its own notation, often with limitations imposed by the pointcut language and implementation.
 
-### Khi nào null khớp?
+### When does null match?
 
-Với `null`, không thể gọi `getClass()`. Tùy biểu thức được dùng, kiểm tra `instanceof` sẽ trả về `false`. Nhưng **không nên suy rộng rằng mọi DSL AOP đều xử lý null giống một phép `instanceof` Java**; một số ngôn ngữ có binding hoặc match type dựa trên tham số khai báo và quy tắc đặc biệt cho null.
+With `null`, `getClass()` cannot be called. Depending on the expression used, an `instanceof` check returns `false`. However, **do not generalize that every AOP DSL handles null like a Java `instanceof` check**; some languages have binding or type matching based on declared parameters and special rules for null.
 
-Trong ví dụ tự viết matcher, hãy định nghĩa tường minh:
+In a custom-written matcher example, define it explicitly:
 
 ```java
 static boolean isRuntimeString(Object value) {
@@ -156,57 +156,57 @@ static boolean isRuntimeString(Object value) {
 }
 ```
 
-Điều kiện này là `false` với `null`, số nguyên hay một object khác. Nó kiểm tra type **runtime**, không thay đổi signature khai báo.
+This condition is `false` for `null`, integers, or other objects. It checks the **runtime** type without altering the declared signature.
 
-### Interface, superclass và subclass
+### Interfaces, superclasses, and subclasses
 
-Giả sử một tham số khai báo `CharSequence` và lượt gọi truyền `StringBuilder` hoặc `String`. Matcher theo **declared type** chọn cùng một method; matcher theo **runtime type** có thể phân biệt. Nếu dùng `instanceof CharSequence` thì cả hai có thể khớp. Nếu dùng `value.getClass() == String.class` thì chỉ object `String` khớp.
+Suppose a parameter is declared as `CharSequence` and invocations pass `StringBuilder` or `String`. A **declared-type** matcher selects the same method; a **runtime-type** matcher can distinguish them. Using `instanceof CharSequence` matches both. Using `value.getClass() == String.class` matches only `String` objects.
 
-Việc chọn đúng phép toán kiểu quan trọng hơn tên biến hay tên pointcut.
+Choosing the right type predicate matters more than variable names or pointcut names.
 
-## 5. Chọn theo giá trị tham số
+## 5. Selecting by parameter value
 
-**Value-based condition** sử dụng nội dung/thuộc tính thực của đối số, ví dụ:
+A **value-based condition** uses the actual content/properties of an argument, for example:
 
 ```text
 arg[0] instanceof String
 AND arg[0] startsWith "VIP-"
 ```
 
-Hoặc:
+Or:
 
 ```text
 arg[0] instanceof PaymentRequest
 AND arg[0].amount > 100000
 ```
 
-Đây là **pseudocode**, chưa phải cú pháp pointcut chuẩn. Có công cụ chỉ cho phép **bind argument** vào advice rồi kiểm tra giá trị bên trong advice; có công cụ hỗ trợ predicate/điều kiện tại điểm khớp; có công cụ chỉ cho phép match tĩnh và không cung cấp value matching.
+This is **pseudocode**, not standard pointcut syntax. Some tools only allow **binding the argument** into advice and checking the value inside the advice; some tools support predicates/conditions at the match point; some tools only allow static matching and offer no value matching.
 
-### Phân biệt “pointcut khớp” với “advice tự kiểm tra điều kiện”
+### Distinguishing “pointcut matches” from “advice checks a guard itself”
 
-Hai cách cài có thể quan sát tương tự nhưng khác trách nhiệm:
+Two implementations may look similar in observation but differ in responsibility:
 
-1. **Dynamic pointcut:** hệ thống AOP đánh giá predicate theo đối số; chỉ khi điều kiện đúng, advice tương ứng mới được áp dụng.
-2. **Pointcut rộng + guard trong advice:** advice được gọi cho nhiều join point, sau đó tự kiểm tra và có thể không thực hiện hành vi bổ sung nếu điều kiện sai.
+1. **Dynamic pointcut:** the AOP system evaluates the predicate on arguments; only when the condition is true is the corresponding advice applied.
+2. **Broad pointcut + guard inside advice:** advice is invoked for many join points, then checks the condition itself and may skip performing additional behavior if false.
 
-Ở phương án 2, **advice vẫn được vào**, do đó có thể có overhead hoặc các tác động khác ngay cả khi phần hành vi chính được bỏ qua. Nếu advice là around và đi qua guard, nó vẫn phải tiếp tục lời gọi gốc theo contract; bỏ qua bước chuyển tiếp có thể làm nghiệp vụ không chạy.
+In approach 2, **advice is still entered**, so there can be overhead or other effects even when the main extra behavior is skipped. If the advice is `around` and falls through the guard, it must still proceed with the original call per contract; skipping the forwarding step can prevent business logic from running.
 
-### Khi nào chọn theo giá trị?
+### When to select by value?
 
-- Thu thập **metric tùy thuộc nhóm yêu cầu** mà dữ liệu đã đủ ổn định.
-- Ghi thêm thông tin **tracing** khi một loại payload đặc biệt xuất hiện.
-- Áp dụng giới hạn, bộ lọc hoặc kiểm tra tại ranh giới đã xác định.
-- Phân loại thao tác để audit theo một nhãn nghiệp vụ.
+- Collecting **metrics tailored to a request group** whose data is sufficiently stable.
+- Recording extra **tracing** information when a particular payload kind appears.
+- Applying limits, filters, or checks at a well-defined boundary.
+- Categorizing operations for auditing by a business label.
 
-Với **quyết định nghiệp vụ cốt lõi** hoặc **bảo mật bắt buộc**, cần đảm bảo quy tắc được thực thi ở ranh giới đáng tin cậy và không tồn tại đường bypass. Một điều kiện AOP chỉ chạy khi lời gọi đi qua proxy không bảo vệ được tất cả các đường gọi nếu đối tượng đích vẫn có thể được gọi trực tiếp.
+For **core business decisions** or **mandatory security**, ensure the rule is enforced at a trusted boundary with no bypass path. An AOP condition that only runs when calls pass through a proxy cannot protect all call paths if the target object can still be called directly.
 
-## 6. Ví dụ Java 17+ độc lập: một method, nhiều giá trị runtime
+## 6. Standalone Java 17+ example: one method, multiple runtime values
 
-Ví dụ dưới đây dùng **Java Dynamic Proxy** và `InvocationHandler` để mô phỏng **bộ lọc tĩnh theo chữ ký** kết hợp **kiểu runtime** và **điều kiện giá trị động**. Mỗi điều kiện là một hàm độc lập, vì vậy ta nhìn rõ cái gì được biết từ metadata và cái gì phụ thuộc vào lượt gọi.
+The example below uses a **Java Dynamic Proxy** and `InvocationHandler` to simulate a **static signature filter** combined with **runtime type** and **dynamic value conditions**. Each condition is an independent function, making clear what is known from metadata and what depends on each call.
 
-**Quan trọng:** Đây là **một ví dụ interception bằng Java SE**, không phải một ngôn ngữ pointcut AOP chung. Dynamic proxy chỉ quan sát những lời gọi đi qua proxy cho các phương thức interface. Với công cụ AOP khác, cách binding tham số và điểm thực thi được hỗ trợ có thể khác.
+**Important:** This is **a Java SE interception example**, not a general AOP pointcut language. A dynamic proxy only observes calls passing through the proxy for interface methods. With other AOP tools, parameter binding and supported execution points may differ.
 
-Lưu tệp `RuntimeArgumentPointcutDemo.java` bằng UTF-8:
+Save file `RuntimeArgumentPointcutDemo.java` in UTF-8:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -238,7 +238,7 @@ public class RuntimeArgumentPointcutDemo {
         }
     }
 
-    // Điều kiện tĩnh: chỉ chọn overload accept(Object).
+    // Static condition: select only the accept(Object) overload.
     static boolean matchesDeclaredMethod(Method method) {
         return method.getDeclaringClass() == Inbox.class
                 && method.getName().equals("accept")
@@ -247,14 +247,14 @@ public class RuntimeArgumentPointcutDemo {
                         new Class<?>[] { Object.class });
     }
 
-    // Điều kiện động: object thực tế là một String.
+    // Dynamic condition: actual object is a String.
     static boolean matchesRuntimeType(Object[] args) {
         return args != null
                 && args.length == 1
                 && args[0] instanceof String;
     }
 
-    // Điều kiện động theo nội dung String.
+    // Dynamic condition on String content.
     static boolean matchesValue(Object[] args) {
         return ((String) args[0]).startsWith("VIP-");
     }
@@ -268,7 +268,7 @@ public class RuntimeArgumentPointcutDemo {
                             && matchesRuntimeType(args)) {
                         System.out.println("[type] String");
 
-                        // Cast an toàn vì matchesRuntimeType() đã đúng.
+                        // Cast is safe because matchesRuntimeType() returned true.
                         if (matchesValue(args)) {
                             System.out.println("[value] VIP");
                         }
@@ -277,7 +277,7 @@ public class RuntimeArgumentPointcutDemo {
                     try {
                         return method.invoke(target, args);
                     } catch (InvocationTargetException error) {
-                        // Giữ nguyên ngoại lệ được target ném ra.
+                        // Preserve the exception thrown by the target.
                         throw error.getCause();
                     }
                 });
@@ -292,23 +292,23 @@ public class RuntimeArgumentPointcutDemo {
         System.out.println(proxy.accept((Object) 17));
         System.out.println(proxy.accept((Object) null));
 
-        // Java chọn overload accept(String) tại compile time.
+        // Java selects the accept(String) overload at compile time.
         System.out.println(proxy.accept("VIP-99"));
 
-        // Đối số đủ điều kiện về giá trị, nhưng method name khác.
+        // Argument satisfies value condition, but method name differs.
         System.out.println(proxy.check((Object) "VIP-42"));
     }
 }
 ```
 
-Biên dịch và chạy với Java 17 trở lên:
+Compile and run with Java 17 or later:
 
 ```bash
 javac -encoding UTF-8 RuntimeArgumentPointcutDemo.java
 java RuntimeArgumentPointcutDemo
 ```
 
-**Standard output chính xác:**
+**Exact standard output:**
 
 ```text
 [type] String
@@ -322,52 +322,52 @@ STRING:VIP-99
 CHECK:VIP-42
 ```
 
-### Phân tích từng lượt gọi
+### Analysis of each call
 
-| Lời gọi | Overload được chọn | Runtime type của payload | Value condition | Có in advice? |
+| Call | Chosen overload | Payload runtime type | Value condition | Advice printed? |
 | --- | --- | --- | --- | --- |
-| `accept((Object) "VIP-42")` | `accept(Object)` | `String` | Đúng | `[type]`, `[value]` |
-| `accept((Object) "NORMAL-1")` | `accept(Object)` | `String` | Sai | Chỉ `[type]` |
-| `accept((Object) 17)` | `accept(Object)` | `Integer` (boxing) | Không xét | Không |
-| `accept((Object) null)` | `accept(Object)` | Không có object | Không xét | Không |
-| `accept("VIP-99")` | `accept(String)` | `String` | Không xét do method khác | Không |
-| `check((Object) "VIP-42")` | `check(Object)` | `String` | Không xét do tên khác | Không |
+| `accept((Object) "VIP-42")` | `accept(Object)` | `String` | True | `[type]`, `[value]` |
+| `accept((Object) "NORMAL-1")` | `accept(Object)` | `String` | False | Only `[type]` |
+| `accept((Object) 17)` | `accept(Object)` | `Integer` (boxed) | Not evaluated | No |
+| `accept((Object) null)` | `accept(Object)` | No object | Not evaluated | No |
+| `accept("VIP-99")` | `accept(String)` | `String` | Not evaluated due to different method | No |
+| `check((Object) "VIP-42")` | `check(Object)` | `String` | Not evaluated due to different name | No |
 
-**Tại sao có cast `(Object)`?** Trong Java, overload resolution dựa trên kiểu biểu thức tại điểm gọi. `accept("VIP-42")` chọn overload `accept(String)`; `accept((Object) "VIP-42")` chọn `accept(Object)`. Dù object runtime đều là `String`, **metadata của method đã chọn khác nhau**. Cast giúp demo cố ý truyền `String` qua overload khai báo `Object`, để minh họa phần kiểm tra type động.
+**Why cast `(Object)`?** In Java, overload resolution is based on the expression types at the call site. `accept("VIP-42")` selects `accept(String)`; `accept((Object) "VIP-42")` selects `accept(Object)`. Even though the runtime object in both is `String`, **the metadata of the selected method differs**. The cast intentionally forces passing a `String` through the `Object`-declared overload to illustrate the dynamic type check.
 
-**Tại sao không lỗi với null?** `matchesRuntimeType` dùng `instanceof String` nên với `null` sẽ trả `false`. Vì có toán tử `&&` ngắn mạch, `matchesValue` chỉ chạy khi đối số chắc chắn là `String`. Phương thức target tiếp tục nhận null và `String.valueOf(null)` trả chuỗi `"null"`. Nếu viết guard sai rồi ép kiểu/dereference trước khi kiểm tra null, advice có thể ném lỗi trước khi nghiệp vụ chạy.
+**Why no error on null?** `matchesRuntimeType` uses `instanceof String`, which returns `false` for `null`. Because of short-circuit `&&`, `matchesValue` runs only when the argument is definitely a `String`. The target method still receives `null`, and `String.valueOf(null)` returns `"null"`. If a guard is written incorrectly and casts/dereferences before checking null, the advice can throw an error before business logic runs.
 
-**Tại sao đầu ra cho `"VIP-99"` không có advice?** Lời gọi chọn `accept(String)`; `matchesDeclaredMethod` chỉ cho phép `accept(Object)`. Điều kiện type/value của argument không thể làm thay đổi overload đã được Java chọn.
+**Why does `"VIP-99"` produce no advice output?** The call resolves to `accept(String)`; `matchesDeclaredMethod` allows only `accept(Object)`. Argument type/value conditions cannot alter the overload already selected by Java.
 
-**Tại sao `check("VIP-42")` không có advice?** Bộ lọc tĩnh kiểm tra tên `accept`. Một đối số trùng kiểu/trùng giá trị không đủ để làm khớp pointcut thuộc phương thức khác.
+**Why does `check("VIP-42")` produce no advice output?** The static filter checks the name `accept`. Having an argument with the same type and value is not enough to match a pointcut belonging to another method.
 
-### Điều gì là “pointcut” trong ví dụ?
+### What is the “pointcut” in this example?
 
-Cơ chế proxy chỉ gọi một `InvocationHandler` chung. `matchesDeclaredMethod` đại diện điều kiện tĩnh, `matchesRuntimeType` và `matchesValue` đại diện hai lớp điều kiện động. Việc in log trong handler được dùng để dễ nhìn cơ chế chọn. Trong một engine có **dynamic pointcut thực sự**, predicate có thể quyết định có kích hoạt advice hay không; handler demo chỉ làm một mô hình đơn giản.
+The proxy mechanism simply calls one shared `InvocationHandler`. `matchesDeclaredMethod` represents the static condition, while `matchesRuntimeType` and `matchesValue` represent two layers of dynamic conditions. Printing logs inside the handler is used to make the selection mechanism visible. In an engine with **true dynamic pointcuts**, a predicate can decide whether to invoke advice at all; the demo handler merely models a simplified setup.
 
-## 7. Binding argument và vị trí tham số
+## 7. Argument binding and parameter positions
 
-Một số mô hình AOP cho phép **ràng buộc tham số được chọn** vào biến của advice để tránh đọc thủ công một mảng `Object[]`. Điều quan trọng là xác định:
+Some AOP models allow **binding selected parameters** into advice variables to avoid manually reading an `Object[]` array. It is important to specify:
 
-- **Index:** tham số ở vị trí nào (0, 1, ...).
-- **Type:** khai báo là gì và actual argument có phù hợp với kiểu bind không.
-- **Nullability:** có cho phép null hay không.
-- **Mỗi lần gọi:** giá trị bind của lượt gọi này không được lẫn với lượt khác.
-- **Điều kiện khớp:** chỉ match type hay còn match value.
+- **Index:** which parameter position (0, 1, ...).
+- **Type:** what is declared and whether the actual argument matches the bound type.
+- **Nullability:** whether null is allowed.
+- **Per-call isolation:** bound values of this invocation must not mix with another invocation.
+- **Matching condition:** type match only, or value match as well.
 
-Ví dụ một chính sách áp dụng cho phương thức:
+For example, a policy applying to:
 
 ```java
 void transfer(String source, String destination, long amount)
 ```
 
-Nếu muốn kiểm tra ngưỡng `amount`, **đối số ở vị trí thứ ba** (index 2) mới là dữ liệu cần đọc. Nếu nhầm index 0 hoặc 1, advice có thể gặp sai kiểu hoặc kiểm tra nhầm dữ liệu.
+To check a threshold on `amount`, the **third argument** (index 2) is the data to read. Mistaking index 0 or 1 can cause the advice to encounter the wrong type or inspect the wrong data.
 
-**Với method đã được chọn bằng exact signature**, index/type thường có thể được xác định trước. Với wildcard “mọi method có một tham số bất kỳ”, phải kiểm tra số lượng và type trước khi ép kiểu. Một cơ chế binding tốt có thể làm bước này theo contract của DSL, nhưng không có bảo đảm chung rằng mọi hệ thống sẽ tự chuyển đổi kiểu an toàn.
+**With a method selected by exact signature**, indices and types can usually be determined beforehand. With a wildcard like “any method with one arbitrary parameter”, you must check argument count and type before casting. A good binding mechanism can do this per the DSL's contract, though there is no universal guarantee that every system performs safe type conversions automatically.
 
-## 8. Type matching, subtype và polymorphism
+## 8. Type matching, subtypes, and polymorphism
 
-Khi một method khai báo tham số interface:
+When a method declares an interface parameter:
 
 ```java
 interface Event { }
@@ -379,9 +379,9 @@ final class DeletedEvent implements Event { }
 void handle(Event event) { }
 ```
 
-Đây là mã minh họa. `handle(Event)` vẫn là một chữ ký duy nhất, nhưng mỗi lượt gọi có thể truyền loại event khác nhau.
+This is illustrative code. `handle(Event)` remains a single signature, yet each invocation can pass a different event kind.
 
-Những matcher có ý nghĩa riêng:
+Different matchers have distinct meanings:
 
 ```java
 value instanceof CreatedEvent
@@ -389,105 +389,105 @@ value instanceof Event
 value != null && value.getClass() == CreatedEvent.class
 ```
 
-- `instanceof CreatedEvent` nhận object của loại đó và subtype tương thích (nếu có).
-- `instanceof Event` có thể nhận nhiều implementation khác nhau.
-- So class chính xác bằng `getClass() == ...` không nhận subtype và cần kiểm tra null trước.
+- `instanceof CreatedEvent` accepts objects of that type and compatible subtypes (if any).
+- `instanceof Event` accepts many different implementations.
+- Exact class comparison via `getClass() == ...` rejects subtypes and requires a prior null check.
 
-Nếu loại `CreatedEvent` là `final`, nó không có subclass thông thường; ví dụ vẫn giúp làm rõ ý nghĩa khác nhau của **exact type** và **assignable type**.
+If `CreatedEvent` is `final`, it has no normal subclasses; the example still clarifies the difference between **exact type** and **assignable type**.
 
-### Generics và erasure
+### Generics and erasure
 
-Giả sử:
+Suppose:
 
 ```java
 void handle(java.util.List<String> messages)
 ```
 
-Ở runtime, phần generic `String` thường bị xóa theo **type erasure**. Một object `ArrayList<String>` không có runtime class duy nhất là “ArrayList of String” để kiểm tra bằng `instanceof List<String>`; phép `instanceof` trên generic parameterized type như vậy không hợp lệ trong Java. Runtime có thể kiểm tra `value instanceof java.util.List<?>`, nhưng điều đó **không chứng minh mọi phần tử là String**.
+At runtime, the generic `String` part is typically erased due to **type erasure**. An `ArrayList<String>` object does not have a distinct runtime class “ArrayList of String” that can be tested with `instanceof List<String>`; such an `instanceof` check on a parameterized generic type is illegal in Java. At runtime you can check `value instanceof java.util.List<?>`, but that **does not prove every element is a String**.
 
-Nếu chính sách phụ thuộc nội dung phần tử, phải kiểm tra dữ liệu theo một contract phù hợp; không sử dụng cast unchecked rồi giả định kiểu generic được JVM kiểm tra đầy đủ. Việc duyệt phần tử chỉ để chọn pointcut cũng có thể tạo overhead, chạm dữ liệu nhạy cảm hoặc gặp collection bị sửa đồng thời.
+If a policy depends on element contents, data must be validated under an appropriate contract; do not perform unchecked casts and assume the JVM fully checks generic types. Iterating over elements solely for pointcut selection can also incur overhead, touch sensitive data, or encounter concurrently modified collections.
 
-### Bridge methods và method metadata
+### Bridge methods and method metadata
 
-Khi generic method được override sau erasure, compiler có thể sinh **bridge method**. Công cụ AOP dựa trên bytecode/reflection có thể thấy nhiều method đại diện cho một ý định nghiệp vụ. Các API `Method.isBridge()` và `Method.isSynthetic()` có thể hỗ trợ phân tích, nhưng việc hệ thống AOP loại/gộp chúng như thế nào không có quy tắc phổ quát. Cần kiểm thử thực tế để tránh advice chạy trùng hoặc thiếu.
+When a generic method is overridden after erasure, the compiler may generate a **bridge method**. Bytecode/reflection-based AOP tools may see multiple methods representing one business intent. APIs such as `Method.isBridge()` and `Method.isSynthetic()` can help analyze them, but how an AOP system excludes or merges them has no universal rule. Real testing is needed to avoid duplicate or missed advice execution.
 
-## 9. Value predicate cần đặc biệt cẩn thận với trạng thái thay đổi
+## 9. Value predicates must be especially careful with mutable state
 
-Các kiểu bất biến như `String` tương đối dễ xử lý. Nhưng nếu đối số là một object mutable, giá trị dùng để xét khớp **có thể thay đổi** trước khi nghiệp vụ sử dụng nó.
+Immutable types like `String` are relatively easy to handle. However, if an argument is a mutable object, the value used for matching **may change** before business logic uses it.
 
-Ví dụ:
+Example:
 
 ```java
-// Pseudocode minh họa, không phải chương trình Java độc lập.
+// Illustrative pseudocode, not a standalone Java program.
 if (request.amount > threshold) {
     runSpecialAdvice();
 }
 proceedWithTarget(request);
 ```
 
-Nếu một thread khác thay đổi `request.amount` giữa lúc advice kiểm tra và lúc target xử lý, hai bên có thể dùng giá trị khác nhau. Đây là vấn đề **time-of-check/time-of-use (TOCTOU)**.
+If another thread modifies `request.amount` between when the advice checks it and when the target processes it, the two sides can observe different values. This is the **time-of-check/time-of-use (TOCTOU)** problem.
 
-Một số cách thiết kế an toàn hơn:
+Safer design patterns:
 
-1. Sử dụng đối tượng yêu cầu bất biến hoặc snapshot bất biến được chia sẻ giữa phần kiểm tra và thực thi.
-2. Ràng buộc nghiệp vụ cốt lõi phải được xác nhận tại tầng thực thi đáng tin cậy.
-3. Nếu cần tính nguyên tử, dùng chiến lược đồng bộ/giao dịch phù hợp chứ không dựa vào “đã kiểm tra một lần trong aspect”.
-4. Tránh predicate đọc các nguồn dữ liệu thay đổi ngoài ý muốn hoặc tạo tác dụng phụ.
+1. Use immutable request objects or an immutable snapshot shared between the check and execution.
+2. Core business constraints must be verified at the trusted execution layer.
+3. If atomicity is required, use appropriate synchronization/transactional strategies rather than relying on “already checked once in an aspect”.
+4. Avoid predicates that read unexpectedly mutating data sources or create side effects.
 
-**Pointcut theo giá trị chỉ mô tả điều kiện áp dụng tại một thời điểm.** Nó không tự tạo khóa, snapshot hay giao dịch.
+**A value-based pointcut only describes an applicability condition at one point in time.** It does not automatically create locks, snapshots, or transactions.
 
-## 10. Điểm khác nhau giữa method call và method execution
+## 10. Differences between method call and method execution
 
-Một loại pointcut **method call** có thể quan sát thông tin ở vị trí caller khi một lời gọi được phát ra; **method execution** gắn với ranh giới phương thức đích thật sự bắt đầu chạy.
+A **method call** pointcut can observe information at the caller location when an invocation is issued; **method execution** ties to the boundary where the target method actually begins running.
 
-Nếu dùng điều kiện runtime argument, phải biết engine có cho phép truy cập/bind đối số tại loại join point đó không. Thứ tự đánh giá đối số, receiver và thời điểm chạy advice có thể khác nhau theo ngôn ngữ và cơ chế weaving.
+When using runtime argument conditions, you must know whether the engine permits accessing/binding arguments at that join point kind. Argument evaluation order, receiver resolution, and advice execution timing can differ by language and weaving mechanism.
 
-Một số tình huống:
+Some scenarios:
 
-- **Đối số ném lỗi khi đang được tính:** thân target có thể chưa được vào; execution advice của target không nhất thiết chạy.
-- **Receiver là null:** không có target instance để thực thi phương thức instance; không suy ra có execution join point của target.
-- **Reflection/callback:** phương thức đích có thể thực thi từ đường gọi gián tiếp, không có call site `target.method()` tường minh trong source.
-- **Proxy:** handler thấy lời gọi qua proxy; lời gọi trực tiếp target hoặc từ bên trong target có thể bypass.
-- **Async:** method gửi tác vụ có thể trả về trước khi tác vụ kết thúc; điều kiện tại call không đồng nghĩa với điều kiện lúc task thực sự thực thi.
+- **An argument throws while being evaluated:** the target body may never be entered; target execution advice will not necessarily run.
+- **Receiver is null:** there is no target instance to execute an instance method; do not assume a target execution join point occurs.
+- **Reflection/callback:** the target method may execute via an indirect path without an explicit `target.method()` call site in source.
+- **Proxy:** the handler sees calls through the proxy; direct calls to the target or calls from inside the target may bypass it.
+- **Async:** a task-submitting method may return before the task finishes; conditions at call time do not equate to conditions when the task actually executes.
 
-Không coi pointcut theo tham số là thứ tự “đánh giá trước mọi thứ” bất biến. Hãy tham khảo semantics của công cụ và kiểm thử ngoại lệ ở phía caller lẫn callee.
+Do not treat parameter-based pointcuts as having an invariant “evaluated before everything” order. Consult your tool's semantics and test exceptions on both caller and callee sides.
 
-## 11. Điều kiện động và thứ tự advice
+## 11. Dynamic conditions and advice ordering
 
-Giả sử có hai concern:
+Suppose there are two concerns:
 
-- `TraceAspect` áp dụng lên mọi execution của `handle(Event)`.
-- `PriorityAspect` chỉ áp dụng nếu đối số thỏa predicate về loại hoặc giá trị.
+- `TraceAspect` applies to every execution of `handle(Event)`.
+- `PriorityAspect` applies only if the argument satisfies a type or value predicate.
 
-Nếu engine cho phép cả hai, có thể tồn tại nhiều chuỗi hành vi khác nhau:
+If the engine allows both, multiple execution sequences can exist:
 
 ```text
 Trace.before
-  Priority.before (nếu match)
+  Priority.before (if matched)
     Target.handle(...)
   Priority.after
 Trace.after
 ```
 
-hoặc một thứ tự khác, tùy **precedence**. Nếu `Trace` là lớp ngoài, metric của trace có thể bao gồm overhead từ priority advice; nếu đổi thứ tự, phạm vi đo thay đổi.
+or another order, depending on **precedence**. If `Trace` is the outer layer, trace metrics may include overhead from priority advice; reversing the order changes what is measured.
 
-**Pointcut quyết định nơi advice được áp dụng; precedence quyết định thứ tự khi nhiều advice cùng áp dụng.** Với around advice, việc có thực hiện hành vi gốc hay không phụ thuộc việc gọi tiếp theo contract. Một advice có thể bỏ qua hoặc gọi lại thao tác nếu cơ chế hỗ trợ; quyết định ấy phải được quản lý cẩn thận, nhất là với thao tác tạo tác dụng phụ.
+**Pointcuts decide where advice applies; precedence decides the order when multiple advices apply.** With around advice, whether original behavior executes depends on continuing per contract. Advice may skip or re-invoke an operation if supported; that decision must be managed carefully, especially for operations with side effects.
 
-Điều kiện động cũng có thể được đánh giá **nhiều lần** nếu chính sách hoặc cơ chế gọi lại đoạn xử lý. Vì vậy một predicate nên **không tạo side effect**, có kết quả dễ hiểu trong một trạng thái đã xác định và không thực hiện I/O nặng chỉ để xét khớp.
+Dynamic conditions can also be evaluated **multiple times** if policies or mechanisms re-invoke a handler. Therefore, a predicate should **have no side effects**, produce predictable results for a given state, and avoid heavy I/O just to test matching.
 
-## 12. Hiệu năng của kiểm tra theo kiểu và theo giá trị
+## 12. Performance of type-based and value-based checks
 
-Bộ lọc tĩnh theo tên/kiểu/chữ ký có thể được phân tích hoặc tối ưu từ metadata. Điều kiện động theo đối số cần thông tin runtime, vì vậy thường phải đánh giá ở những lượt gọi phù hợp. Không có một tỷ lệ overhead cố định cho mọi cơ chế.
+Static filters by name/type/signature can be analyzed or optimized from metadata. Dynamic argument conditions require runtime information and therefore typically must be evaluated on relevant calls. There is no fixed overhead ratio across all mechanisms.
 
-Chi phí có thể đến từ:
+Costs can arise from:
 
-- Kiểm tra runtime type, ép kiểu hoặc truy xuất các trường của object.
-- Tạo object trung gian, boxing/unboxing, reflection hoặc proxy dispatch.
-- Predicate phải parse dữ liệu, duyệt collection hoặc gọi hàm có tính toán lớn.
-- Ghi log/metric ngay trong advice, nhất là trên đường gọi tần suất cao.
-- Đồng bộ hoặc lấy ngữ cảnh chung khi nhiều luồng chạy song song.
+- Runtime type checks, casts, or accessing object fields.
+- Allocating intermediate objects, boxing/unboxing, reflection, or proxy dispatch.
+- Predicates that parse data, traverse collections, or perform expensive computations.
+- Writing logs/metrics directly inside advice, especially on high-frequency paths.
+- Synchronization or fetching shared context under high concurrency.
 
-Cách tối ưu đúng là **hạn chế số join point phải xét điều kiện động** bằng pointcut tĩnh đủ hẹp, sau đó kiểm tra type/value trên các lời gọi còn lại. Ví dụ điều kiện:
+The right optimization is to **limit how many join points undergo dynamic evaluation** using a sufficiently narrow static pointcut, then check type/value on the remaining calls. For example:
 
 ```text
 method = Inbox.accept(Object)
@@ -495,104 +495,104 @@ AND runtimeArgument[0] is String
 AND runtimeArgument[0] startsWith "VIP-"
 ```
 
-thường hợp lý hơn việc chạy phép đọc/parse payload VIP trên **mọi method của chương trình**. Nhưng thứ tự tối ưu thật sự và khả năng cache do engine quyết định; không khẳng định engine nào cũng tự áp dụng thứ tự lọc đó.
+is usually more sensible than running VIP payload parsing on **every method in the program**. Still, actual optimization order and caching capabilities depend on the engine; do not assume every engine automatically applies that filter order.
 
-## 13. Những sai lầm về kiểu và giá trị tham số
+## 13. Mistakes with parameter types and values
 
-### 13.1. Coi overload resolution là dispatch theo runtime value
+### 13.1. Treating overload resolution as runtime value dispatch
 
-Trong Java, `accept("VIP")` và `accept((Object) "VIP")` có thể chọn hai overload khác nhau. Việc object runtime là `String` không thay thế quyết định overload compile time. Phải phân biệt **static signature** và **runtime object type**.
+In Java, `accept("VIP")` and `accept((Object) "VIP")` can select two different overloads. The runtime object being a `String` does not override compile-time overload selection. You must distinguish **static signature** from **runtime object type**.
 
-### 13.2. Kiểm tra `getClass()` khi giá trị null
+### 13.2. Calling `getClass()` when a value is null
 
-`null` không có runtime class. Gọi `value.getClass()` sẽ ném `NullPointerException`. Dùng guard trước khi dereference; ghi rõ ý nghĩa của null trong chính sách thay vì ngầm loại bỏ nếu bài toán cần xử lý null đặc biệt.
+`null` has no runtime class. Calling `value.getClass()` throws `NullPointerException`. Guard before dereferencing; explicitly state null semantics in the policy rather than silently dropping it if the problem requires special null handling.
 
-### 13.3. Coi kiểu tham số generic là được JVM bảo đảm đầy đủ
+### 13.3. Assuming generic parameter types are fully enforced by the JVM
 
-`List<String>` và `List<Integer>` có thể cùng runtime raw class. `instanceof List<?>` chỉ xác nhận object là một danh sách, không xác nhận kiểu phần tử. Không dùng cast unchecked như bằng chứng điểm khớp đúng.
+`List<String>` and `List<Integer>` can share the same runtime raw class. `instanceof List<?>` only confirms the object is a list, not the element type. Do not use unchecked casts as proof of a valid match.
 
-### 13.4. Đặt logic nghiệp vụ cốt lõi vào điều kiện AOP mà không kiểm soát đường bypass
+### 13.4. Putting core business logic in AOP conditions without controlling bypass paths
 
-Một method có thể được gọi trực tiếp vào target, qua self-invocation hoặc qua một cơ chế không được weave. Nếu điều kiện value trong aspect là lớp bảo vệ duy nhất cho bất biến nghiệp vụ/bảo mật, những đường này có thể bỏ lọt kiểm tra. Điều kiện bắt buộc nên được bảo vệ tại ranh giới có tính toàn diện.
+A method can be called directly on the target, via self-invocation, or through an unwoven mechanism. If an aspect's value condition is the sole guard for a business/security invariant, those paths can slip past validation. Mandatory conditions should be enforced at comprehensive boundaries.
 
-### 13.5. Dùng predicate có side effect
+### 13.5. Using predicates with side effects
 
-Predicate ghi dữ liệu, gửi thông báo hoặc thay đổi argument trước khi trả boolean có thể khiến lời gọi không còn thuần là “chọn điểm”. Khi quy tắc hoặc advice bị đánh giá lại, tác dụng phụ có thể lặp. Nên giữ predicate là kiểm tra nhẹ và dễ dự đoán.
+A predicate that writes data, sends notifications, or mutates arguments before returning a boolean causes the call to cease being purely a “selection check”. When rules or advices are re-evaluated, side effects can repeat. Keep predicates lightweight and predictable.
 
-### 13.6. Không kiểm tra concurrency
+### 13.6. Neglecting concurrency checks
 
-Một aspect giữ “argument hiện tại” trong trường mutable của instance dùng chung có thể trộn dữ liệu giữa các thread. Dữ liệu theo lượt gọi nên đi qua biến cục bộ, đối số đã bind hoặc cơ chế context propagation phù hợp. Đặc biệt khi async, không mặc định dữ liệu gắn với thread của caller được chuyển sang task khác.
+An aspect storing the “current argument” in a shared mutable instance field can mix data across threads. Per-invocation data should travel via local variables, bound parameters, or proper context propagation mechanisms. Especially with async code, do not assume caller thread data transfers to other tasks automatically.
 
-### 13.7. Ghi toàn bộ argument vào log
+### 13.7. Logging entire arguments
 
-Pointcut theo giá trị thường làm người viết advice muốn in trực tiếp payload để debug. Đối số có thể chứa token, mật khẩu, thông tin cá nhân hoặc dữ liệu không cần thiết. Nên tạo field audit/metric có kiểm soát, tránh chuỗi nhãn với cardinality vô hạn, và kiểm tra chính sách bảo mật dữ liệu.
+Value-based pointcuts often tempt advice authors to print entire payloads for debugging. Arguments may contain tokens, passwords, personal information, or unnecessary data. Create controlled audit/metric fields, avoid unbounded-cardinality label strings, and check data privacy policies.
 
-### 13.8. Đánh đồng “advice không in log” với “pointcut không khớp”
+### 13.8. Equating “advice logged nothing” with “pointcut did not match”
 
-Trong cơ chế pointcut rộng + guard, advice có thể **đã chạy** rồi quyết định không in. Nếu chỉ dựa vào stdout để kết luận pointcut có khớp hay không, rất dễ nhầm. Kiểm thử nên phân biệt: matcher/engine có chọn join point, handler có vào, guard có đúng, và hành vi bổ sung có xảy ra.
+In a broad-pointcut + guard approach, advice may **have already run** and decided not to log. Concluding whether a pointcut matched solely from stdout leads to easy mistakes. Tests should separate: did the matcher/engine select the join point, did the handler enter, was the guard true, and did the extra behavior occur.
 
-## 14. Kiểm thử điểm can thiệp có điều kiện
+## 14. Testing conditional join points
 
-Bộ test tốt cần bao phủ **kiểu khai báo**, **kiểu runtime**, **giá trị** và **đường gọi**.
+A good test suite should cover **declared types**, **runtime types**, **values**, and **call paths**.
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| `accept(Object)` nhận `String` VIP | Bộ lọc tĩnh đúng; type match; value match. |
-| `accept(Object)` nhận `String` thường | Type match; value không match. |
-| `accept(Object)` nhận `Integer` | Overload đúng; runtime type không match. |
-| `accept(Object)` nhận `null` | Không dereference null; semantics đúng contract. |
-| `accept(String)` nhận chuỗi VIP | Có phân biệt overload theo chữ ký khai báo. |
-| `check(Object)` nhận chuỗi VIP | Tên method khác nên không khớp static filter. |
-| Gọi trực tiếp target | Có thể bypass proxy; không khẳng định policy được áp dụng. |
-| Object mutable đổi trạng thái | Predicate và target có dùng cùng snapshot/ngữ nghĩa không? |
-| Nhiều luồng gọi đồng thời | Không lẫn dữ liệu giữa các invocation. |
-| Target ném ngoại lệ | Handler không nuốt lỗi trái contract. |
-| Advice cùng khớp | Thứ tự, số lần gọi tiếp và dữ liệu context chính xác. |
-| Reflection hoặc method kế thừa | Có bao phủ theo cơ chế weaving thực tế không? |
+| `accept(Object)` receives VIP `String` | Static filter matches; type matches; value matches. |
+| `accept(Object)` receives normal `String` | Type matches; value does not match. |
+| `accept(Object)` receives `Integer` | Overload matches; runtime type does not match. |
+| `accept(Object)` receives `null` | Does not dereference null; semantics match contract. |
+| `accept(String)` receives VIP string | Distinguishes overload by declared signature. |
+| `check(Object)` receives VIP string | Different method name so static filter rejects. |
+| Direct call to target | May bypass proxy; do not claim policy is enforced. |
+| Mutable object changes state | Do predicate and target observe the same snapshot/semantics? |
+| Concurrent calls across threads | No data mixing between invocations. |
+| Target throws exception | Handler does not swallow errors against contract. |
+| Multiple advices match together | Order, proceed count, and context data are accurate. |
+| Reflection or inherited methods | Covered under the actual weaving mechanism? |
 
-### Tách ba mức kiểm thử
+### Separating three levels of tests
 
-1. **Unit test matcher**: cho `Method` và argument fixture, kiểm từng predicate tĩnh/động độc lập.
-2. **Integration test interception/weaving**: gọi qua cơ chế AOP đang dùng và xác nhận advice có/không chạy đúng ở những đường gọi quan trọng.
-3. **Behavioral test**: xác nhận giá trị trả về, lỗi, số lần thực thi target và chính sách dữ liệu vẫn đúng.
+1. **Matcher unit tests:** given `Method` and argument fixtures, verify static and dynamic predicates independently.
+2. **Interception/weaving integration tests:** invoke through the active AOP mechanism and confirm advice runs or does not run on key paths.
+3. **Behavioral tests:** confirm return values, errors, target execution counts, and data policies remain intact.
 
-Một test khớp thành công không đủ; cần test cả **false positive** (chạy ở điểm không mong muốn) lẫn **false negative** (bỏ lọt điểm cần áp dụng).
+One positive match test is insufficient; test both **false positives** (running at unwanted points) and **false negatives** (missing points that should apply).
 
-## 15. Khi nào nên chọn theo tham số?
+## 15. When should you select by parameter?
 
-**Chọn theo kiểu runtime** khi một contract rộng nhận nhiều subtype nhưng concern chỉ dành cho một nhóm subtype, và engine có khả năng quan sát/bind argument đúng. Chẳng hạn các handler chung nhận interface event, nhưng metric cần tách một loại event quan trọng.
+**Select by runtime type** when a broad contract accepts multiple subtypes, a concern targets only one subset of subtypes, and the engine can accurately observe/bind arguments. For example, generic handlers accepting an event interface where metrics need to isolate an important event type.
 
-**Chọn theo giá trị** khi hành vi bổ sung thực sự chỉ cần ở một trạng thái/nhóm dữ liệu nhất định, điều kiện ổn định và chi phí kiểm tra hợp lý. Ví dụ đặt nhãn tracing cho yêu cầu ưu tiên, có giới hạn quyền riêng tư và cardinality phù hợp.
+**Select by value** when extra behavior is truly needed only under specific data states/groups, the condition is stable, and checking cost is reasonable. For instance, tagging tracing for priority requests while respecting privacy and cardinality limits.
 
-**Không nên ép AOP làm mọi thứ** nếu điều kiện là quy tắc miền nghiệp vụ phức tạp quyết định kết quả chính, cần giao dịch/khóa/snapshot hoặc phải luôn được thấy tại call site. Khi đó, một hàm nghiệp vụ tường minh, thành phần policy hoặc validation ở boundary đáng tin cậy thường dễ kiểm soát hơn. AOP có thể tiếp tục dùng cho việc quan sát/audit xuyên suốt quanh logic ấy.
+**Do not force AOP to do everything** if the condition is a complex business domain rule governing primary outcomes, requires transactions/locks/snapshots, or must always be visible at the call site. In such cases, an explicit domain function, policy component, or validation at a trusted boundary is easier to control. AOP can continue handling cross-cutting observation/auditing around that logic.
 
-### Checklist thiết kế
+### Design checklist
 
-- **Join point:** Call, execution hay điểm nào được engine hỗ trợ?
-- **Static filter:** Đã thu hẹp bằng type/name/signature đủ chính xác chưa?
-- **Runtime type:** Match exact class, subtype hay interface? Xử lý null ra sao?
-- **Value:** Điều kiện có thuần, rẻ và có kết quả ổn định theo thời gian không?
-- **Binding:** Index tham số, kiểu ép và vùng đời dữ liệu có chính xác không?
-- **Semantics:** Advice chỉ quan sát hay có thể thay đổi luồng, kết quả hoặc ngoại lệ?
-- **Coverage:** Có đường gọi trực tiếp, nội bộ, reflection hoặc async bỏ qua advice không?
-- **Privacy:** Có in hoặc lưu thông tin đối số không cần thiết không?
-- **Tests:** Có test cả trường hợp khớp, không khớp, lỗi, null và chạy đồng thời không?
+- **Join point:** Is call, execution, or another point supported by the engine?
+- **Static filter:** Is it narrowed accurately enough by type/name/signature?
+- **Runtime type:** Match exact class, subtype, or interface? How is null handled?
+- **Value:** Is the condition pure, cheap, and stable over time?
+- **Binding:** Are parameter index, cast type, and data lifetime accurate?
+- **Semantics:** Does advice only observe or can it alter flow, result, or exceptions?
+- **Coverage:** Can direct, internal, reflection, or async calls bypass advice?
+- **Privacy:** Is unnecessary argument data printed or stored?
+- **Tests:** Are match, non-match, error, null, and concurrency cases tested?
 
-## 16. Bài tập vận dụng
+## 16. Practice exercises
 
-1. Trong `RuntimeArgumentPointcutDemo.java`, đổi điều kiện giá trị từ `startsWith("VIP-")` sang `endsWith("-42")`. Dự đoán chính xác các dòng `[value]` và chạy xác minh.
-2. Sửa `matchesDeclaredMethod` để chọn `accept(String)` thay cho `accept(Object)`. Vì sao `accept("VIP-99")` bắt đầu có log, còn `accept((Object) "VIP-42")` thì không?
-3. Thêm một overload `accept(Integer)`. Phân biệt `accept(17)` với `accept((Object) 17)` bằng overload resolution và runtime type.
-4. Thay `instanceof String` bằng một điều kiện kiểu chính xác dùng `getClass()` và kiểm tra null trước. Trong ví dụ này kết quả có đổi không?
-5. Viết một matcher cho `process(Number)` chỉ ghi metric khi runtime object là `Integer` và giá trị dương. Nếu đối số là `Long` cùng giá trị, nên khớp hay không? Nêu contract rõ ràng.
-6. Tạo một class yêu cầu có trường `priority` thay đổi được. Giải thích nguy cơ khi priority bị sửa giữa lúc pointcut xét khớp và lúc target xử lý.
-7. Bổ sung test gọi trực tiếp target để chứng minh handler proxy không quan sát được đường gọi đó.
-8. Tạo một predicate có counter ghi số lần đánh giá, chạy nhiều lượt gọi và giải thích vì sao counter đó không nhất thiết bằng số lần target thực thi trong mọi hệ thống AOP.
-9. Xây bảng có đủ ba trục: declared type, runtime type và actual value. Viết tối thiểu hai ca khớp và bốn ca không khớp cho một chính sách ưu tiên cụ thể.
-10. Đề xuất cách đo thời gian hoàn tất của tác vụ async nếu một method chỉ trả về `CompletableFuture` ngay sau khi gửi tác vụ; nêu điểm nào cần quan sát thêm ngoài thời điểm call.
+1. In `RuntimeArgumentPointcutDemo.java`, change the value condition from `startsWith("VIP-")` to `endsWith("-42")`. Predict the exact `[value]` lines and run to verify.
+2. Modify `matchesDeclaredMethod` to select `accept(String)` instead of `accept(Object)`. Why does `accept("VIP-99")` start logging while `accept((Object) "VIP-42")` does not?
+3. Add an `accept(Integer)` overload. Distinguish `accept(17)` from `accept((Object) 17)` via overload resolution and runtime type.
+4. Replace `instanceof String` with an exact type check using `getClass()` after checking null first. Does the output change in this example?
+5. Write a matcher for `process(Number)` that records metrics only when the runtime object is `Integer` and positive. If the argument is a `Long` with the same numeric value, should it match? State the contract clearly.
+6. Create a request class with a mutable `priority` field. Explain the risk if `priority` is modified between when the pointcut checks it and when the target processes it.
+7. Add a test calling the target directly to demonstrate the proxy handler does not observe that call path.
+8. Create a predicate with a counter recording evaluation count, run multiple calls, and explain why that counter does not necessarily equal the target execution count in every AOP system.
+9. Build a table covering all three axes: declared type, runtime type, and actual value. Write at least two matching cases and four non-matching cases for a specific priority policy.
+10. Propose how to measure completion time of an async task if a method returns `CompletableFuture` immediately after submitting work; state what additional point needs to be observed beyond call time.
 
-**Tự kiểm tra:** Runtime `String` có biến `accept(Object)` thành `accept(String)` không? Với `null`, có thể gọi `getClass()` để match type không? `instanceof List<?>` có chứng minh phần tử đều là `String` không? Vì sao matcher theo giá trị có thể thay đổi kết quả giữa hai lượt gọi cùng phương thức? Nếu target được gọi mà không đi qua proxy, chính sách advice có chắc chắn chạy không?
+**Self-check:** Does a runtime `String` turn `accept(Object)` into `accept(String)`? With `null`, can `getClass()` be called to match type? Does `instanceof List<?>` prove all elements are `String`? Why can a value-based matcher change results across two calls to the same method? If the target is called without going through a proxy, is the advice policy guaranteed to run?
 
-## Kết luận
+## Conclusion
 
-Pointcut theo tham số mở rộng khả năng chọn điểm từ metadata **tĩnh** của phương thức sang **ngữ cảnh từng lượt gọi**. Cần phân biệt **kiểu tham số khai báo**, **kiểu đối tượng runtime** và **giá trị thực tế**; xác nhận engine có hỗ trợ binding hoặc điều kiện động phù hợp; xử lý đúng overload, null, generics, mutability và concurrency. Một thiết kế tốt thường **thu hẹp tập join point bằng điều kiện tĩnh trước**, rồi đánh giá điều kiện runtime ở phạm vi cần thiết, đồng thời kiểm thử đường can thiệp thật và giữ các bất biến quan trọng tại ranh giới đáng tin cậy.
+Parameter-based pointcuts extend selection capability from **static** method metadata to **per-invocation context**. You must distinguish **declared parameter type**, **runtime object type**, and **actual value**; verify that the engine supports appropriate binding or dynamic conditions; and handle overloads, null, generics, mutability, and concurrency properly. A good design typically **narrows the join point set with static conditions first**, then evaluates runtime conditions within the necessary scope, while testing real interception paths and enforcing critical invariants at trusted boundaries.

@@ -1,52 +1,52 @@
-# Đồ thị có hướng, vô hướng, trọng số và không trọng số
+# Directed, Undirected, Weighted, and Unweighted Graphs
 
-**Đồ thị** (*graph*) mô hình hóa các đối tượng và mối quan hệ giữa chúng. Đối tượng được biểu diễn bằng **đỉnh** (*vertex*), quan hệ được biểu diễn bằng **cạnh** (*edge*). Ví dụ, trong mạng xã hội, người dùng là đỉnh và quan hệ theo dõi là cạnh; trong bản đồ, giao lộ là đỉnh và đoạn đường là cạnh.
+A **graph** models objects and the relationships between them. Objects are represented as **vertices**, and relationships are represented as **edges**. For example, in a social network, users are vertices and follow relationships are edges; in a map, intersections are vertices and road segments are edges.
 
-Có hai câu hỏi độc lập khi mô tả một đồ thị:
+There are two independent questions when describing a graph:
 
-1. **Cạnh có hướng hay không?** Nếu có hướng, quan hệ từ u tới v không nhất thiết cho phép đi ngược từ v tới u.
-2. **Cạnh có trọng số hay không?** Nếu có trọng số, mỗi cạnh mang một giá trị như khoảng cách, thời gian, chi phí hoặc dung lượng.
+1. **Are edges directed or undirected?** If directed, a relationship from u to v does not necessarily allow going backward from v to u.
+2. **Are edges weighted or unweighted?** If weighted, each edge carries a value such as distance, time, cost, or capacity.
 
-Hai câu hỏi này tạo ra bốn loại kết hợp: có hướng không trọng số, có hướng có trọng số, vô hướng không trọng số và vô hướng có trọng số. Hiểu đúng loại đồ thị là bước đầu để chọn cách lưu, tính bậc đỉnh, duyệt và áp dụng thuật toán.
+These two questions produce four combinations: directed unweighted, directed weighted, undirected unweighted, and undirected weighted. Understanding the exact graph type is the first step in choosing how to store it, compute vertex degrees, traverse it, and apply algorithms.
 
-Bài thuộc chương **Biểu diễn đồ thị** của học phần cấu trúc dữ liệu. Ta sẽ xây dựng định nghĩa, phân biệt các loại cạnh, xét self-loop và cạnh song song, rồi so sánh danh sách kề, ma trận kề và danh sách cạnh qua ví dụ Python và phân tích độ phức tạp.
+This lesson belongs to the **Graph Representations** chapter of the data structures module. We will establish definitions, distinguish edge types, examine self-loops and parallel edges, and compare adjacency lists, adjacency matrices, and edge lists via Python examples and complexity analysis.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả đồ thị bằng tập đỉnh V và tập cạnh E.
-- Phân biệt cạnh có hướng với cạnh vô hướng.
-- Phân biệt đồ thị có trọng số với đồ thị không trọng số.
-- Nhận diện cả bốn tổ hợp hướng/trọng số và chọn ví dụ đúng cho từng loại.
-- Tính bậc, bán bậc vào và bán bậc ra.
-- Giải thích cách lưu một đồ thị bằng danh sách kề, ma trận kề và danh sách cạnh.
-- Hiểu ảnh hưởng của self-loop, cạnh song song và trọng số bằng 0.
-- So sánh chi phí bộ nhớ, kiểm tra cạnh và duyệt láng giềng.
-- Chọn biểu diễn và thuật toán phù hợp với cấu trúc dữ liệu cùng bài toán.
+- Describe a graph using vertex set V and edge set E.
+- Distinguish directed edges from undirected edges.
+- Distinguish weighted graphs from unweighted graphs.
+- Recognize all four direction/weight combinations and choose accurate examples for each.
+- Compute degree, in-degree, and out-degree.
+- Explain how to store a graph using an adjacency list, adjacency matrix, and edge list.
+- Understand the impact of self-loops, parallel edges, and zero weights.
+- Compare memory costs, edge lookups, and neighbor iteration.
+- Select a representation and algorithm suited to the data structure and problem.
 
-## 1. Đồ thị gồm những thành phần nào?
+## 1. What Components Make Up a Graph?
 
-Một đồ thị thường được ký hiệu:
+A graph is commonly denoted:
 
 \[
 G=(V,E)
 \]
 
-Trong đó:
+Where:
 
-- V là tập các đỉnh.
-- E là tập các cạnh nối các đỉnh.
-- Nếu có trọng số, ta bổ sung hàm trọng số w gán một giá trị cho mỗi cạnh.
+- V is the set of vertices.
+- E is the set of edges connecting the vertices.
+- If weighted, we add a weight function w assigning a value to each edge.
 
-Ví dụ:
+Example:
 
 ~~~text
 V = {A, B, C, D}
 E = {(A, B), (A, C), (B, D)}
 ~~~
 
-Có thể hình dung:
+Visualized as:
 
 ~~~mermaid
 flowchart LR
@@ -55,135 +55,135 @@ flowchart LR
     B --- D((D))
 ~~~
 
-Hình này chỉ minh họa quan hệ kết nối; để biết cạnh có hướng hay không, ta phải xác định rõ loại đồ thị. Đường nối không có mũi tên thường được dùng để minh họa cạnh vô hướng.
+This diagram only illustrates connectivity; to know whether edges are directed, we must explicitly specify the graph type. Lines without arrowheads are typically used to depict undirected edges.
 
-### Đỉnh kề và láng giềng
+### Adjacent Vertices and Neighbors
 
-Hai đỉnh được gọi là kề nhau nếu có cạnh nối giữa chúng. Với đồ thị có hướng, cần nói rõ quan hệ đi ra hay đi vào:
+Two vertices are called adjacent if an edge connects them. For directed graphs, we must specify outgoing versus incoming:
 
-- v là láng giềng đi ra của u nếu có cạnh u → v.
-- v là láng giềng đi vào của u nếu có cạnh v → u.
+- v is an outgoing neighbor of u if edge u → v exists.
+- v is an incoming neighbor of u if edge v → u exists.
 
-### Đồ thị đơn, self-loop và cạnh song song
+### Simple Graphs, Self-Loops, and Parallel Edges
 
-Một **self-loop** là cạnh nối một đỉnh với chính nó, ví dụ (A, A). **Cạnh song song** là nhiều cạnh riêng biệt cùng nối một cặp đỉnh; trong đồ thị có hướng, chúng có thể cùng chiều hoặc ngược chiều.
+A **self-loop** is an edge connecting a vertex to itself, such as (A, A). **Parallel edges** are multiple distinct edges connecting the same pair of vertices; in a directed graph, they can point in the same or opposite directions.
 
-Đồ thị đơn (*simple graph*) thường không có self-loop và không có cạnh song song. Nhiều bài toán nhập môn mặc định đồ thị đơn, nhưng hệ thống thực tế có thể cần multigraph để lưu nhiều chuyến xe, nhiều giao dịch hoặc nhiều tuyến đường giữa cùng hai địa điểm.
+A *simple graph* typically has no self-loops and no parallel edges. Many introductory problems assume simple graphs, but real-world systems may need multigraphs to store multiple trips, multiple transactions, or multiple routes between the same two locations.
 
-## 2. Hai trục phân loại độc lập
+## 2. Two Independent Classification Axes
 
-Hướng và trọng số mô tả hai thuộc tính khác nhau. Có hướng không đồng nghĩa có trọng số; vô hướng cũng không đồng nghĩa không trọng số.
+Direction and weight describe two distinct properties. Being directed does not imply being weighted; being undirected does not imply being unweighted.
 
-| Loại | Hướng cạnh | Trọng số | Ví dụ |
+| Type | Edge direction | Weight | Examples |
 |---|---|---|---|
-| Có hướng, không trọng số | u → v | Không lưu giá trị cạnh | Quan hệ theo dõi, liên kết một chiều |
-| Có hướng, có trọng số | u → v | Mỗi cạnh có giá trị | Thời gian bay, phí gửi dữ liệu, dung lượng |
-| Vô hướng, không trọng số | u — v | Không lưu giá trị cạnh | Quan hệ bạn bè hai chiều |
-| Vô hướng, có trọng số | u — v | Mỗi cạnh có giá trị | Khoảng cách giữa hai điểm, chi phí nối cáp |
+| Directed, unweighted | u → v | No edge value stored | Follow relationships, one-way links |
+| Directed, weighted | u → v | Each edge has a value | Flight time, data transfer fee, capacity |
+| Undirected, unweighted | u — v | No edge value stored | Two-way friendships |
+| Undirected, weighted | u — v | Each edge has a value | Distance between two points, cabling cost |
 
-Ví dụ, một tuyến đường có thể là vô hướng nếu xe đi được cả hai chiều, nhưng có trọng số là độ dài hoặc thời gian. Một quan hệ theo dõi có thể là có hướng nhưng không có trọng số.
+For example, a road can be undirected if vehicles travel both ways, yet weighted by length or travel time. A follow relationship can be directed yet unweighted.
 
-### Bảng quyết định nhanh
+### Quick Decision Guide
 
-- Cần biết u có thể đi tới v nhưng chưa chắc đi ngược lại? Dùng cạnh có hướng.
-- Quan hệ giữa u và v luôn hai chiều? Dùng cạnh vô hướng.
-- Mọi cạnh chỉ được xem như một bước kết nối? Đồ thị không trọng số là đủ.
-- Cần phân biệt đường dài/ngắn, đắt/rẻ hoặc nhanh/chậm? Dùng đồ thị có trọng số.
+- Need to know u can reach v without necessarily going back? Use directed edges.
+- Is the relationship between u and v always symmetric? Use undirected edges.
+- Is every edge treated simply as one connection step? An unweighted graph suffices.
+- Need to distinguish long/short, expensive/cheap, or fast/slow paths? Use a weighted graph.
 
-## 3. Đồ thị có hướng (directed graph)
+## 3. Directed Graph
 
-Trong đồ thị có hướng, mỗi cạnh là một **cặp có thứ tự**:
+In a directed graph, each edge is an **ordered pair**:
 
 \[
 (u,v)
 \]
 
-Cạnh u → v cho biết có quan hệ hoặc khả năng di chuyển từ u sang v. Nó không tự động tạo cạnh v → u.
+Edge u → v indicates a relationship or ability to travel from u to v. It does not automatically create edge v → u.
 
-Ví dụ mạng theo dõi:
+Follow network example:
 
 ~~~mermaid
 flowchart LR
-    A((An)) --> B((Bình))
+    A((An)) --> B((Binh))
     B --> C((Chi))
     C --> A
-    D((Dũng)) --> B
+    D((Dung)) --> B
 ~~~
 
-An theo dõi Bình không có nghĩa Bình theo dõi An. Vì vậy cạnh A → B và B → A là hai quan hệ khác nhau.
+An following Binh does not mean Binh follows An. Thus edges A → B and B → A are two distinct relationships.
 
-### Đặc điểm
+### Characteristics
 
-- Thứ tự hai đầu cạnh có ý nghĩa.
-- Có thể đi từ u tới v nhưng không đi được từ v tới u.
-- Một đỉnh có thể có nhiều cạnh đi ra hoặc đi vào.
-- Đường đi phải tuân theo chiều mũi tên.
-- Ma trận kề của đồ thị có hướng thường không đối xứng.
+- The order of the two endpoints is significant.
+- It may be possible to go from u to v without being able to go from v to u.
+- A vertex can have multiple outgoing or incoming edges.
+- Paths must follow arrow directions.
+- The adjacency matrix of a directed graph is generally asymmetric.
 
-### Ví dụ khác
+### Other Examples
 
-- Đồ thị phụ thuộc công việc: công việc B chỉ bắt đầu sau A, biểu diễn A → B.
-- Liên kết trang web: trang A trỏ tới B không có nghĩa B trỏ lại A.
-- Mạng giao thông: đường một chiều từ u tới v.
-- Luồng dữ liệu: gói tin được chuyển từ thiết bị này sang thiết bị khác theo hướng xác định.
+- Task dependency graph: task B can start only after A, represented as A → B.
+- Web page links: page A linking to B does not mean B links back to A.
+- Traffic network: one-way street from u to v.
+- Data flow: packets forwarded from one device to another in a specified direction.
 
-### Đường đi và chu trình
+### Paths and Cycles
 
-Một đường đi có hướng là dãy đỉnh mà mỗi cặp liên tiếp có cạnh theo đúng chiều. Chu trình có hướng bắt đầu và kết thúc tại cùng một đỉnh. Đồ thị có hướng không nhất thiết có chu trình; nếu không có chu trình, nó là DAG (*directed acyclic graph*).
+A directed path is a sequence of vertices where each consecutive pair has an edge in the proper direction. A directed cycle starts and ends at the same vertex. A directed graph does not necessarily contain cycles; if it has no cycles, it is a DAG (*directed acyclic graph*).
 
-## 4. Đồ thị vô hướng (undirected graph)
+## 4. Undirected Graph
 
-Trong đồ thị vô hướng, cạnh nối hai đỉnh không có chiều. Ta biểu diễn cạnh bằng tập không thứ tự:
+In an undirected graph, an edge connecting two vertices has no direction. We represent an edge as an unordered set:
 
 \[
 \{u,v\}=\{v,u\}.
 \]
 
-Nếu A nối với B, ta có thể đi từ A tới B và từ B tới A theo cùng cạnh.
+If A is connected to B, we can traverse from A to B and from B to A along the same edge.
 
-Ví dụ quan hệ bạn bè hai chiều:
+Two-way friendship example:
 
 ~~~mermaid
 flowchart LR
-    A((An)) --- B((Bình))
+    A((An)) --- B((Binh))
     B --- C((Chi))
-    A --- D((Dũng))
+    A --- D((Dung))
 ~~~
 
-### Đặc điểm
+### Characteristics
 
-- Hai đầu cạnh không có thứ tự.
-- Một cạnh {u,v} biểu diễn quan hệ hai chiều.
-- Khi lưu bằng danh sách kề, thường ghi v trong danh sách của u và u trong danh sách của v.
-- Ma trận kề của đồ thị vô hướng đối xứng.
-- Đường đi có thể đi qua cạnh theo cả hai chiều.
+- The two endpoints are unordered.
+- An edge {u, v} represents a bidirectional relationship.
+- When stored as an adjacency list, v is typically recorded in u's list and u in v's list.
+- The adjacency matrix of an undirected graph is symmetric.
+- Paths can traverse edges in either direction.
 
-### Ví dụ
+### Examples
 
-- Quan hệ bạn bè hai chiều.
-- Kết nối cáp giữa hai máy mà dữ liệu truyền được theo hai hướng.
-- Đường đi hai chiều giữa hai giao lộ.
-- Quan hệ tương thích hoặc kết nối vật lý giữa các thành phần.
+- Two-way friendship relationships.
+- Cable connections between two machines where data flows in both directions.
+- Two-way roads between two intersections.
+- Compatibility or physical connection relationships between components.
 
-Một quan hệ có vẻ hai chiều ở mức nghiệp vụ vẫn cần xác nhận quy tắc thực tế. Chẳng hạn, một con đường có thể có hai chiều nhưng tốc độ, phí hoặc thời gian đi mỗi chiều khác nhau; khi đó mô hình có hướng với hai cạnh ngược chiều và hai trọng số riêng có thể chính xác hơn.
+A relationship that appears bidirectional at the business level still requires confirming real-world rules. For instance, a road might be two-way yet have different speed limits, tolls, or travel times in each direction; in that case, a directed model with two opposite edges and separate weights may be more accurate.
 
-## 5. Đồ thị có trọng số (weighted graph)
+## 5. Weighted Graph
 
-Trong đồ thị có trọng số, mỗi cạnh e có một giá trị:
+In a weighted graph, each edge e has a value:
 
 \[
 w:E\rightarrow \mathbb{R}
 \]
 
-Miền giá trị thực tế có thể là số nguyên, số thực hoặc kiểu dữ liệu khác theo bài toán. Trọng số có thể mô tả:
+The actual value domain can be integers, floating-point numbers, or other types depending on the problem. Weights can represent:
 
-- Khoảng cách hoặc thời gian di chuyển.
-- Chi phí, giá vé hoặc mức tiêu thụ năng lượng.
-- Dung lượng hoặc băng thông.
-- Độ tương đồng hoặc điểm số.
-- Độ trễ giữa hai dịch vụ.
+- Distance or travel time.
+- Cost, fare, or energy consumption.
+- Capacity or bandwidth.
+- Similarity or score.
+- Latency between two services.
 
-Ví dụ mạng đường có trọng số khoảng cách:
+Road network with distance weights example:
 
 ~~~mermaid
 flowchart LR
@@ -193,33 +193,33 @@ flowchart LR
     B ---|3 km| D((D))
 ~~~
 
-Trọng số của một đường đi thường được tính bằng tổng trọng số các cạnh nếu bài toán định nghĩa chi phí cộng dồn. Khi đó đường có ít cạnh nhất chưa chắc có tổng chi phí nhỏ nhất.
+The weight of a path is typically the sum of its edge weights when the problem defines additive costs. In that case, the path with the fewest edges does not necessarily have the smallest total cost.
 
-### Trọng số không nhất thiết phải dương
+### Weights Need Not Be Positive
 
-Tùy ý nghĩa bài toán, trọng số có thể:
+Depending on problem semantics, weights can be:
 
-- Dương: khoảng cách, thời gian hoặc chi phí thông thường.
-- Bằng 0: kết nối không phát sinh chi phí.
-- Âm: phần thưởng, lợi ích ròng hoặc mô hình tài chính có điều chỉnh.
+- Positive: distance, time, or ordinary cost.
+- Zero: zero-cost connection.
+- Negative: rewards, net gains, or financial models with adjustments.
 
-Không được tự giả định mọi trọng số đều dương nếu dữ liệu không bảo đảm. Thuật toán cần chọn phải phù hợp với miền trọng số: ví dụ Dijkstra yêu cầu trọng số cạnh không âm; Bellman–Ford có thể xử lý cạnh âm và phát hiện chu trình âm có thể đi tới.
+Never assume all weights are positive unless the data guarantees it. The chosen algorithm must match the weight domain: for instance, Dijkstra requires non-negative edge weights; Bellman–Ford handles negative edges and detects reachable negative cycles.
 
-### Tổng trọng số đường đi
+### Total Path Weight
 
-Với đường đi P gồm các cạnh e_1, ..., e_k:
+For a path P consisting of edges e_1, ..., e_k:
 
 \[
 W(P)=\sum_{i=1}^{k}w(e_i).
 \]
 
-Định nghĩa này phù hợp với chi phí cộng dồn. Nếu trọng số biểu diễn xác suất, năng lực cực đại hoặc một đại lượng cần phép kết hợp khác, bài toán có thể cần hàm tổng hợp khác thay cho phép cộng.
+This definition suits additive costs. If weights represent probabilities, bottleneck capacities, or another quantity requiring a different combining operator, the problem may require a different aggregation function instead of addition.
 
-## 6. Đồ thị không trọng số (unweighted graph)
+## 6. Unweighted Graph
 
-Trong đồ thị không trọng số, cạnh chỉ biểu diễn sự tồn tại của quan hệ hoặc kết nối; không lưu giá trị chi phí riêng cho cạnh.
+In an unweighted graph, an edge merely indicates the presence of a relationship or connection; no separate cost value is stored per edge.
 
-Ví dụ mạng kết bạn:
+Friendship network example:
 
 ~~~mermaid
 flowchart LR
@@ -228,30 +228,30 @@ flowchart LR
     C --- D((D))
 ~~~
 
-Nếu cần tính số bước trên một đường đi, ta có thể xem mỗi cạnh có chi phí bằng 1. Khi đó độ dài đường đi là số cạnh:
+To count steps along a path, each edge can be treated as having cost 1. The path length is then the number of edges:
 
 \[
 length(P)=|E(P)|.
 \]
 
-### Không trọng số không có nghĩa là trọng số bằng 0
+### Unweighted Does Not Mean Weight Zero
 
-Hai khái niệm này khác nhau:
+These two concepts are different:
 
-- **Không trọng số:** mô hình không gán giá trị cho từng cạnh.
-- **Có trọng số bằng 0:** cạnh có tồn tại và mang giá trị số 0.
+- **Unweighted:** the model assigns no value to individual edges.
+- **Weight zero:** the edge exists and carries the numeric value 0.
 
-Điểm khác biệt quan trọng khi dùng ma trận kề: nếu dùng số 0 để biểu thị “không có cạnh”, ta sẽ không thể biểu diễn đúng một cạnh có trọng số 0. Nên dùng sentinel riêng như `None`, hoặc một cấu trúc lưu trạng thái tồn tại độc lập với trọng số.
+This distinction matters when using an adjacency matrix: if 0 is used to indicate "no edge", you cannot properly represent an edge with weight 0. Use a dedicated sentinel such as `None`, or a structure that stores existence independently of weight.
 
-### Khi nào có thể xem đồ thị không trọng số là đồ thị trọng số đơn vị?
+### When Can an Unweighted Graph Be Viewed as a Unit-Weight Graph?
 
-Khi mục tiêu chỉ là đếm số cạnh trên đường đi, ta có thể quy ước mỗi cạnh có trọng số 1. Cách chuyển này giúp áp dụng một số công thức chung, nhưng không có nghĩa dữ liệu ban đầu đã lưu trọng số 1.
+When the goal is simply counting edges along a path, each edge can be conventionally treated as having weight 1. This conversion lets some general formulas apply, but it does not mean the original data stored weight 1.
 
-## 7. Bốn tổ hợp với ví dụ cụ thể
+## 7. Four Combinations with Concrete Examples
 
-Hãy xét bốn cách mô hình hóa cùng một nhóm địa điểm A, B, C.
+Consider four ways to model the same group of locations A, B, C.
 
-### Có hướng, không trọng số
+### Directed, Unweighted
 
 ~~~text
 A -> B
@@ -259,9 +259,9 @@ B -> C
 A -> C
 ~~~
 
-Mô tả các tuyến một chiều; chỉ cần biết có thể đi từ đâu tới đâu, không cần phân biệt chi phí.
+Describes one-way routes; we only need to know where we can go from where, without distinguishing costs.
 
-### Có hướng, có trọng số
+### Directed, Weighted
 
 ~~~text
 A -5-> B
@@ -269,9 +269,9 @@ B -2-> C
 A -9-> C
 ~~~
 
-Mỗi tuyến một chiều có thời gian hoặc chi phí riêng. Đường A → B → C có tổng chi phí 7, nhỏ hơn cạnh trực tiếp A → C có chi phí 9.
+Each one-way route has its own time or cost. Path A → B → C has total cost 7, which is less than the direct edge A → C with cost 9.
 
-### Vô hướng, không trọng số
+### Undirected, Unweighted
 
 ~~~text
 A --- B
@@ -279,9 +279,9 @@ A --- B
 C ---+
 ~~~
 
-Các cạnh biểu diễn kết nối hai chiều, không gắn chi phí. Nếu tìm đường ít bước nhất, ta đếm số cạnh.
+Edges represent two-way connections with no attached cost. When finding the fewest-step path, we count edges.
 
-### Vô hướng, có trọng số
+### Undirected, Weighted
 
 ~~~text
 A --5-- B
@@ -289,52 +289,52 @@ A --2-- C
 C --4-- B
 ~~~
 
-Mỗi kết nối dùng được cả hai chiều và có một trọng số chung cho cạnh đó. Nếu chi phí hai chiều khác nhau, mô hình vô hướng với một trọng số chung không còn phù hợp; hãy dùng hai cạnh có hướng riêng.
+Each connection works in both directions and shares a single weight for that edge. If costs differ by direction, an undirected model with one shared weight is no longer appropriate; use two separate directed edges instead.
 
-### Không chọn loại đồ thị chỉ dựa vào hình vẽ
+### Do Not Choose Graph Type Based Solely on a Drawing
 
-Cùng một hình gồm các điểm và đường nối có thể mô tả nhiều mô hình. Mũi tên quyết định hướng; con số hoặc nhãn chi phí quyết định trọng số. Luôn đọc quy tắc nghiệp vụ trước khi chọn cấu trúc.
+The same diagram of points and lines can depict different models. Arrows determine direction; numbers or cost labels determine weights. Always read the domain rules before choosing the structure.
 
-## 8. Bậc của đỉnh
+## 8. Vertex Degree
 
-**Bậc** (*degree*) đo số cạnh liên quan đến một đỉnh. Cách tính phụ thuộc đồ thị có hướng hay vô hướng.
+**Degree** measures how many edges involve a vertex. Calculation depends on whether the graph is directed or undirected.
 
-### Đồ thị vô hướng
+### Undirected Graph
 
-Bậc của đỉnh v, ký hiệu deg(v), là số cạnh kề với v. Một cạnh thông thường nối v với một đỉnh khác đóng góp 1 vào bậc của v.
+The degree of vertex v, denoted deg(v), is the number of edges incident to v. An ordinary edge connecting v to another vertex contributes 1 to deg(v).
 
-Với đồ thị vô hướng:
+For an undirected graph:
 
 \[
 \sum_{v\in V}deg(v)=2|E|.
 \]
 
-Mỗi cạnh có hai đầu, nên được tính một lần ở mỗi đầu.
+Each edge has two ends, so it is counted once at each end.
 
-Nếu có self-loop, theo quy ước bậc của đỉnh mà loop gắn vào tăng 2 vì hai đầu cạnh đều là cùng đỉnh đó.
+If there is a self-loop, by convention the degree of the vertex with the loop increases by 2 because both ends of the edge are the same vertex.
 
-### Đồ thị có hướng
+### Directed Graph
 
-Mỗi đỉnh có hai đại lượng:
+Each vertex has two quantities:
 
-- **Bán bậc ra** (*out-degree*): số cạnh đi ra từ v, ký hiệu outdeg(v).
-- **Bán bậc vào** (*in-degree*): số cạnh đi vào v, ký hiệu indeg(v).
+- **Out-degree**: number of edges leaving v, denoted outdeg(v).
+- **In-degree**: number of edges entering v, denoted indeg(v).
 
-Với đồ thị có hướng:
+For a directed graph:
 
 \[
 \sum_{v\in V}outdeg(v)=|E|
 \]
 
-và
+and
 
 \[
 \sum_{v\in V}indeg(v)=|E|.
 \]
 
-Mỗi cạnh có đúng một đỉnh đầu và một đỉnh cuối. Self-loop tại v đóng góp 1 vào indegree và 1 vào outdegree của v.
+Each edge has exactly one tail and one head. A self-loop at v contributes 1 to indegree and 1 to outdegree of v.
 
-### Ví dụ
+### Example
 
 ~~~text
 A -> B
@@ -342,23 +342,23 @@ A -> C
 C -> B
 ~~~
 
-| Đỉnh | Out-degree | In-degree |
+| Vertex | Out-degree | In-degree |
 |---|---:|---:|
 | A | 2 | 0 |
 | B | 0 | 2 |
 | C | 1 | 1 |
 
-Tổng out-degree = 3 và tổng in-degree = 3, bằng số cạnh.
+Total out-degree = 3 and total in-degree = 3, matching the number of edges.
 
-### Bậc có trọng số
+### Weighted Degree
 
-Một số lĩnh vực định nghĩa *strength* là tổng trọng số các cạnh đi vào/đi ra hoặc kề với một đỉnh. Đây là đại lượng bổ sung, không nên nhầm với degree cơ bản là số cạnh. Nếu cạnh song song được phép, mỗi cạnh riêng biệt được tính riêng theo quy ước của multigraph.
+Some fields define *strength* as the sum of weights of incoming/outgoing or incident edges of a vertex. This is a supplementary metric and should not be confused with basic degree, which counts edges. If parallel edges are allowed, each distinct edge is counted separately under multigraph conventions.
 
-## 9. Danh sách kề (adjacency list)
+## 9. Adjacency List
 
-Danh sách kề lưu tập láng giềng của mỗi đỉnh. Với mỗi đỉnh u, ta có danh sách các đỉnh v có cạnh đi từ u tới v; trong đồ thị vô hướng, danh sách hai đầu được cập nhật đối xứng.
+An adjacency list stores the set of neighbors for each vertex. For each vertex u, we keep a list of vertices v such that an edge goes from u to v; in an undirected graph, both endpoints' lists are updated symmetrically.
 
-Ví dụ vô hướng:
+Undirected example:
 
 ~~~text
 A --- B
@@ -366,7 +366,7 @@ A --- B
 C --- D
 ~~~
 
-Danh sách kề:
+Adjacency list:
 
 ~~~text
 A: [B, C]
@@ -375,7 +375,7 @@ C: [A, D]
 D: [B, C]
 ~~~
 
-Với đồ thị có hướng, chỉ lưu láng giềng đi ra:
+For a directed graph, only outgoing neighbors are stored:
 
 ~~~text
 A -> B
@@ -387,9 +387,9 @@ B: []
 C: [B]
 ~~~
 
-### Đồ thị có trọng số
+### Weighted Graph
 
-Mỗi láng giềng lưu cặp `(neighbor, weight)`:
+Each neighbor entry stores a `(neighbor, weight)` pair:
 
 ~~~text
 A: [(B, 5), (C, 2)]
@@ -397,28 +397,28 @@ B: [(C, 4)]
 C: []
 ~~~
 
-Nếu đồ thị vô hướng, cạnh A—B trọng số 5 xuất hiện trong cả danh sách A và danh sách B.
+If the graph is undirected, edge A—B with weight 5 appears in both A's list and B's list.
 
-### Chi phí
+### Costs
 
-Với V đỉnh và E cạnh:
+With V vertices and E edges:
 
-- Bộ nhớ: O(V+E).
-- Duyệt mọi đỉnh và cạnh: O(V+E).
-- Liệt kê láng giềng của u: O(deg(u)) hoặc O(outdeg(u)).
-- Kiểm tra u có cạnh tới v: O(deg(u)) nếu danh sách là list; có thể O(1) kỳ vọng nếu dùng set/hash map cho láng giềng.
-- Thêm cạnh: O(1) amortized nếu append vào list và không cần kiểm tra trùng.
+- Space: O(V+E).
+- Iterate all vertices and edges: O(V+E).
+- List neighbors of u: O(deg(u)) or O(outdeg(u)).
+- Check if u has an edge to v: O(deg(u)) if the list is an array/list; expected O(1) if using a set/hash map for neighbors.
+- Add an edge: O(1) amortized when appending to a list without duplicate checking.
 
-Đồ thị vô hướng lưu mỗi cạnh thông thường hai lần trong các danh sách kề, nên có khoảng 2E entry láng giềng; đồ thị có hướng lưu E entry đi ra.
+An undirected graph stores each ordinary edge twice across adjacency lists, yielding about 2E neighbor entries; a directed graph stores E outgoing entries.
 
-## 10. Ma trận kề (adjacency matrix)
+## 10. Adjacency Matrix
 
-Ma trận kề dùng ma trận V×V. Ô A[u][v] biểu diễn cạnh từ u tới v:
+An adjacency matrix uses a V×V matrix. Cell A[u][v] represents the edge from u to v:
 
-- Đồ thị không trọng số: giá trị Boolean hoặc 0/1.
-- Đồ thị có trọng số: lưu trọng số nếu cạnh tồn tại và sentinel nếu không có cạnh.
+- Unweighted graph: Boolean value or 0/1.
+- Weighted graph: stores the weight if the edge exists and a sentinel if there is no edge.
 
-Ví dụ đồ thị có hướng không trọng số:
+Directed unweighted graph example:
 
 ~~~text
 A -> B
@@ -426,7 +426,7 @@ A -> C
 C -> B
 ~~~
 
-Ma trận theo thứ tự đỉnh A, B, C:
+Matrix in vertex order A, B, C:
 
 |   | A | B | C |
 |---|---:|---:|---:|
@@ -434,17 +434,17 @@ Ma trận theo thứ tự đỉnh A, B, C:
 | B | 0 | 0 | 0 |
 | C | 0 | 1 | 0 |
 
-Đồ thị vô hướng có ma trận đối xứng:
+An undirected graph has a symmetric matrix:
 
 \[
 A[u][v]=A[v][u].
 \]
 
-Đồ thị có hướng không bắt buộc đối xứng.
+A directed graph need not be symmetric.
 
-### Ma trận trọng số
+### Weighted Matrix
 
-Với đồ thị có trọng số, không nên dùng 0 để đánh dấu không có cạnh nếu trọng số 0 hợp lệ. Dùng `None` hoặc một sentinel riêng:
+For a weighted graph, do not use 0 to mark a missing edge if weight 0 is valid. Use `None` or a dedicated sentinel:
 
 ~~~text
       A     B     C
@@ -453,27 +453,27 @@ B   None  None    4
 C   None  None  None
 ~~~
 
-Ma trận này biểu diễn đồ thị có hướng: A → B có trọng số 5, A → C có trọng số 2, B → C có trọng số 4.
+This matrix represents a directed graph: A → B has weight 5, A → C has weight 2, B → C has weight 4.
 
-### Chi phí
+### Costs
 
-- Bộ nhớ: O(V²), kể cả khi đồ thị rất thưa.
-- Kiểm tra có cạnh u → v: O(1).
-- Đọc trọng số u → v: O(1).
-- Liệt kê láng giềng của u: O(V) vì phải quét cả hàng.
-- Thêm/xóa cạnh: O(1) nếu chỉ thay ô tương ứng.
-- Duyệt toàn bộ ma trận: O(V²).
+- Space: O(V²), even when the graph is very sparse.
+- Check if edge u → v exists: O(1).
+- Read weight of u → v: O(1).
+- List neighbors of u: O(V) because the entire row must be scanned.
+- Add/remove an edge: O(1) when simply updating the corresponding cell.
+- Scan entire matrix: O(V²).
 
-Ma trận phù hợp với đồ thị dày hoặc bài toán thường xuyên kiểm tra kết nối giữa các cặp đỉnh. Với đồ thị thưa lớn, phần lớn ô không có cạnh nên danh sách kề thường tiết kiệm hơn.
+Matrices suit dense graphs or problems that frequently check connectivity between pairs of vertices. For large sparse graphs, most cells are empty, so an adjacency list is usually more economical.
 
-## 11. Danh sách cạnh (edge list)
+## 11. Edge List
 
-Danh sách cạnh lưu trực tiếp mọi cạnh:
+An edge list stores every edge directly:
 
-- Đồ thị không trọng số: `(u, v)`.
-- Đồ thị có trọng số: `(u, v, weight)`.
+- Unweighted graph: `(u, v)`.
+- Weighted graph: `(u, v, weight)`.
 
-Ví dụ:
+Example:
 
 ~~~python
 edges = [
@@ -483,38 +483,38 @@ edges = [
 ]
 ~~~
 
-Với đồ thị có hướng, mỗi tuple giữ đúng thứ tự nguồn và đích. Với đồ thị vô hướng, `(A, B, 5)` và `(B, A, 5)` biểu diễn cùng một cạnh theo quy ước chuẩn; chỉ cần một entry trong edge list cho mỗi cạnh.
+For a directed graph, each tuple preserves source and target order. For an undirected graph, `(A, B, 5)` and `(B, A, 5)` represent the same edge by standard convention; only one entry in the edge list is needed per edge.
 
-### Chi phí
+### Costs
 
-- Bộ nhớ: O(E).
-- Duyệt tất cả cạnh: O(E).
-- Tìm một cạnh cụ thể nếu không có chỉ mục bổ sung: O(E).
-- Sắp xếp cạnh theo trọng số: O(E log E).
+- Space: O(E).
+- Iterate all edges: O(E).
+- Find a specific edge without an auxiliary index: O(E).
+- Sort edges by weight: O(E log E).
 
-Edge list hữu ích khi thuật toán xử lý cạnh theo thứ tự, ví dụ Kruskal tìm cây khung nhỏ nhất. Nếu cần liệt kê láng giềng của nhiều đỉnh liên tục, edge list thường phải quét nhiều cạnh hoặc xây thêm chỉ mục.
+An edge list is useful when algorithms process edges in order, such as Kruskal's algorithm for minimum spanning tree. If neighbors of many vertices must be listed repeatedly, an edge list typically requires scanning many edges or building an auxiliary index.
 
-## 12. So sánh ba biểu diễn
+## 12. Comparison of the Three Representations
 
-| Tiêu chí | Danh sách kề | Ma trận kề | Danh sách cạnh |
+| Criterion | Adjacency list | Adjacency matrix | Edge list |
 |---|---:|---:|---:|
-| Bộ nhớ | O(V+E) | O(V²) | O(E) |
-| Kiểm tra cạnh u → v | O(deg(u)) với list; O(1) kỳ vọng với set | O(1) | O(E) |
-| Liệt kê láng giềng u | O(deg(u)) | O(V) | O(E) nếu không có index |
-| Duyệt tất cả cạnh | O(V+E) | O(V²) | O(E) |
-| Thêm một cạnh | O(1) amortized khi append | O(1) | O(1) amortized khi append |
-| Hợp với | Đồ thị thưa, BFS/DFS | Đồ thị dày, kiểm tra cạnh liên tục | Xử lý/sắp xếp cạnh |
+| Space | O(V+E) | O(V²) | O(E) |
+| Check edge u → v | O(deg(u)) with list; expected O(1) with set | O(1) | O(E) |
+| List neighbors of u | O(deg(u)) | O(V) | O(E) without index |
+| Iterate all edges | O(V+E) | O(V²) | O(E) |
+| Add an edge | O(1) amortized on append | O(1) | O(1) amortized on append |
+| Best suited for | Sparse graphs, BFS/DFS | Dense graphs, frequent edge checks | Processing/sorting edges |
 
-### Đồ thị thưa và đồ thị dày
+### Sparse and Dense Graphs
 
-- **Đồ thị thưa** (*sparse graph*): số cạnh E nhỏ so với V²; thường gần O(V) hoặc O(V log V). Danh sách kề thường tiết kiệm bộ nhớ.
-- **Đồ thị dày** (*dense graph*): E gần V²; ma trận kề có thể thuận tiện và chi phí bộ nhớ O(V²) không quá chênh lệch so với số cạnh.
+- **Sparse graph**: number of edges E is small relative to V²; often near O(V) or O(V log V). Adjacency lists usually save memory.
+- **Dense graph**: E is close to V²; an adjacency matrix can be convenient, and its O(V²) memory is not disproportionately larger than the edge count.
 
-Không có một ngưỡng mật độ duy nhất áp dụng cho mọi hệ thống. Kích thước phần tử, cache, ngôn ngữ, kiểu truy vấn và cách cài đặt cũng ảnh hưởng lựa chọn.
+No single density threshold applies to every system. Element size, cache behavior, language, query patterns, and implementation also affect the choice.
 
-## 13. Cài đặt danh sách kề bằng Python
+## 13. Implementing an Adjacency List in Python
 
-Ví dụ dưới đây hỗ trợ cả đồ thị có hướng/vô hướng và có trọng số/không trọng số. Đỉnh được đánh số từ 0 tới n−1.
+The example below supports both directed/undirected and weighted/unweighted graphs. Vertices are numbered from 0 to n−1.
 
 ~~~python
 def build_adjacency_list(n, edges, *, directed=False, weighted=False):
@@ -573,18 +573,18 @@ assert undirected_weighted[1] == [(0, 5)]
 assert undirected_weighted[0] == [(1, 5), (2, 2)]
 ~~~
 
-### Đọc mã theo quy tắc cạnh
+### Reading the Code by Edge Rules
 
-- Với đồ thị có hướng, chỉ thêm v vào danh sách của u.
-- Với đồ thị vô hướng, thêm cả v vào danh sách u và u vào danh sách v.
-- Với đồ thị có trọng số, mỗi entry là cặp `(neighbor, weight)`.
-- Với đồ thị không trọng số, mỗi entry chỉ là neighbor.
+- For directed graphs, only add v to u's list.
+- For undirected graphs, add both v to u's list and u to v's list.
+- For weighted graphs, each entry is a `(neighbor, weight)` pair.
+- For unweighted graphs, each entry is just the neighbor.
 
-Hàm giả định đầu vào hợp lệ và không tự loại bỏ cạnh trùng. Nếu cần đồ thị đơn, hãy kiểm tra duplicate khi thêm cạnh. Nếu cần multigraph, giữ các entry trùng để phân biệt nhiều cạnh.
+The function assumes valid input and does not deduplicate edges automatically. If you need a simple graph, check for duplicates when adding edges. If you need a multigraph, retain duplicate entries to distinguish multiple edges.
 
-## 14. Cài đặt ma trận kề bằng Python
+## 14. Implementing an Adjacency Matrix in Python
 
-Với ma trận không trọng số, dùng Boolean để thể hiện có/không có cạnh:
+For an unweighted matrix, use Booleans to indicate edge presence/absence:
 
 ~~~python
 def build_unweighted_matrix(n, edges, *, directed=False):
@@ -607,7 +607,7 @@ assert matrix[0][1] is True
 assert matrix[1][0] is False
 ~~~
 
-Với ma trận trọng số, dùng `None` để biểu diễn không có cạnh:
+For a weighted matrix, use `None` to represent the absence of an edge:
 
 ~~~python
 def build_weighted_matrix(n, edges, *, directed=False):
@@ -631,103 +631,103 @@ assert weighted_matrix[0][2] == 0
 assert weighted_matrix[1][0] is None
 ~~~
 
-Đoạn mã ma trận giả định đồ thị đơn hoặc mỗi cặp đỉnh chỉ có một trọng số cần lưu. Nếu có cạnh song song, cần quyết định lưu danh sách trọng số trong mỗi ô hay gộp theo quy tắc nghiệp vụ như min, max hoặc tổng. Không được ghi đè tùy tiện nếu mỗi cạnh là một đối tượng riêng.
+The matrix snippet assumes a simple graph or that at most one weight needs to be stored per vertex pair. If parallel edges exist, you must decide whether to store a list of weights in each cell or aggregate them according to domain rules such as min, max, or sum. Never overwrite arbitrarily when each edge is a distinct object.
 
-## 15. Chọn thuật toán theo loại đồ thị
+## 15. Choosing an Algorithm by Graph Type
 
-Cách phân loại đồ thị ảnh hưởng trực tiếp tới thuật toán:
+Graph classification directly determines the algorithm:
 
-| Bài toán | Đồ thị/điều kiện | Thuật toán thường dùng |
+| Problem | Graph/condition | Common algorithm |
 |---|---|---|
-| Duyệt thành phần/kết nối | Có hướng hoặc vô hướng | BFS hoặc DFS |
-| Đường đi ít cạnh nhất | Không trọng số | BFS |
-| Đường đi chi phí nhỏ nhất | Có trọng số không âm | Dijkstra |
-| Đường đi có cạnh âm | Có trọng số có thể âm | Bellman–Ford |
-| Thứ tự công việc phụ thuộc | DAG có hướng | Topological sort |
-| Cây khung nhỏ nhất | Đồ thị vô hướng có trọng số | Kruskal hoặc Prim |
+| Traverse components/connectivity | Directed or undirected | BFS or DFS |
+| Fewest-edge path | Unweighted | BFS |
+| Minimum-cost path | Non-negative weights | Dijkstra |
+| Paths with negative edges | Weights may be negative | Bellman–Ford |
+| Dependent task ordering | Directed DAG | Topological sort |
+| Minimum spanning tree | Weighted undirected graph | Kruskal or Prim |
 
-### Vì sao BFS phù hợp với đồ thị không trọng số?
+### Why Does BFS Fit Unweighted Graphs?
 
-BFS duyệt theo từng lớp số cạnh tính từ nguồn. Vì mọi cạnh được xem là một bước có chi phí bằng nhau, đỉnh được gặp đầu tiên có số cạnh ít nhất. Với danh sách kề, BFS có thời gian O(V+E).
+BFS traverses layer by layer in edge count from the source. Because every edge counts as an equal step of cost 1, the first time a vertex is reached yields a path with the fewest edges. With an adjacency list, BFS runs in O(V+E) time.
 
-### Vì sao Dijkstra cần trọng số không âm?
+### Why Does Dijkstra Require Non-Negative Weights?
 
-Dijkstra chốt dần khoảng cách ngắn nhất của đỉnh có khoảng cách tạm thời nhỏ nhất. Lập luận này dựa trên việc đi thêm cạnh không làm tổng chi phí giảm. Cạnh âm có thể phá giả định đó; dùng Bellman–Ford hoặc thuật toán phù hợp khác khi có trọng số âm.
+Dijkstra greedily finalizes the shortest distance of the unvisited vertex with the smallest tentative distance. This reasoning relies on adding more edges never decreasing total cost. Negative edges can break that assumption; use Bellman–Ford or another suitable algorithm when negative weights exist.
 
-### Hướng cạnh thay đổi cách duyệt
+### Edge Direction Changes Traversal
 
-Trong đồ thị có hướng, BFS/DFS chỉ đi theo cạnh ra từ đỉnh hiện tại. Nếu cần tìm các đỉnh có thể đi tới u, cần đồ thị đảo cạnh hoặc danh sách cạnh vào. Trong đồ thị vô hướng, danh sách kề thường đã chứa cả hai chiều.
+In a directed graph, BFS/DFS only follows outgoing edges from the current vertex. To find vertices that can reach u, you need a reversed-edge graph or incoming edge list. In an undirected graph, the adjacency list typically already contains both directions.
 
-## 16. Các lỗi thường gặp
+## 16. Common Mistakes
 
-1. **Cho rằng có hướng đồng nghĩa có trọng số:** hướng và trọng số là hai thuộc tính độc lập.
-2. **Đảo cạnh có hướng:** u → v không tự tạo v → u.
-3. **Lưu cạnh vô hướng một chiều:** danh sách kề thường phải cập nhật cả hai đầu.
-4. **Nhầm không trọng số với trọng số 0:** cạnh có trọng số 0 vẫn tồn tại.
-5. **Dùng 0 để biểu diễn không có cạnh trong weighted matrix:** có thể làm mất cạnh trọng số 0; dùng sentinel riêng.
-6. **Coi ma trận có hướng là đối xứng:** chỉ ma trận của đồ thị vô hướng mới đối xứng theo quy ước chuẩn.
-7. **Đếm bậc có hướng như bậc vô hướng:** cần phân biệt indegree và outdegree.
-8. **Quên self-loop:** loop đóng góp 2 vào degree vô hướng, 1 vào indegree và 1 vào outdegree có hướng.
-9. **Bỏ cạnh song song:** nếu mô hình là multigraph, không được tự loại duplicate.
-10. **Ghi đè cạnh song song trong ma trận:** cần quy tắc lưu hoặc gộp rõ ràng.
-11. **Dùng adjacency matrix cho đồ thị thưa lớn mà không cân nhắc bộ nhớ:** cần O(V²) ô.
-12. **Dùng edge list để liệt kê láng giềng lặp lại:** có thể phải quét O(E) mỗi lần.
-13. **Nói hash map lookup luôn O(1) worst-case:** thường là O(1) kỳ vọng, tùy implementation.
-14. **Dùng BFS để tìm tổng trọng số nhỏ nhất trong weighted graph:** BFS tối ưu số cạnh, không tối ưu tổng trọng số tùy ý.
-15. **Dùng Dijkstra với cạnh âm:** điều kiện không âm bị vi phạm.
-16. **Cho rằng đường hai chiều luôn có cùng chi phí:** nếu chi phí khác theo chiều, mô hình bằng hai cạnh có hướng.
+1. **Assuming directed implies weighted:** direction and weight are independent properties.
+2. **Reversing directed edges:** u → v does not automatically create v → u.
+3. **Storing an undirected edge in only one direction:** adjacency lists generally must update both endpoints.
+4. **Confusing unweighted with weight 0:** a weight-0 edge still exists.
+5. **Using 0 to represent no edge in a weighted matrix:** can hide weight-0 edges; use a dedicated sentinel.
+6. **Assuming a directed matrix is symmetric:** only an undirected graph's matrix is symmetric by standard convention.
+7. **Counting directed degree like undirected degree:** distinguish indegree and outdegree.
+8. **Forgetting self-loops:** a loop contributes 2 to undirected degree, 1 to directed indegree, and 1 to directed outdegree.
+9. **Dropping parallel edges:** if the model is a multigraph, do not silently discard duplicates.
+10. **Overwriting parallel edges in a matrix:** requires an explicit storage or aggregation rule.
+11. **Using an adjacency matrix for a large sparse graph without checking memory:** requires O(V²) cells.
+12. **Using an edge list to repeatedly list neighbors:** can require an O(E) scan each time.
+13. **Claiming hash map lookup is always O(1) worst-case:** it is typically expected O(1), depending on implementation.
+14. **Using BFS for minimum total weight in a weighted graph:** BFS optimizes edge count, not arbitrary total weight.
+15. **Using Dijkstra with negative edges:** violates the non-negativity condition.
+16. **Assuming a two-way road always has the same cost:** if costs differ by direction, model with two directed edges.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-**Câu 1.** Phân biệt cạnh có hướng và cạnh vô hướng bằng ký hiệu tập hợp/cặp có thứ tự.
+**Question 1.** Distinguish a directed edge and an undirected edge using set/ordered-pair notation.
 
-**Câu 2.** Một mạng xã hội lưu quan hệ “A theo dõi B”. Nên dùng đồ thị loại nào nếu không có điểm số cho quan hệ?
+**Question 2.** A social network stores "A follows B". Which graph type should be used if there is no score on the relationship?
 
-**Câu 3.** Một tuyến đường hai chiều có độ dài 8 km. Đồ thị nên là loại nào? Nếu thời gian đi A→B và B→A khác nhau thì nên thay đổi mô hình ra sao?
+**Question 3.** A two-way road has length 8 km. What kind of graph should it be? If travel time from A→B and B→A differs, how should the model change?
 
-**Câu 4.** Đồ thị có hướng có 12 cạnh. Tổng indegree và tổng outdegree lần lượt bằng bao nhiêu?
+**Question 4.** A directed graph has 12 edges. What are the total indegree and total outdegree respectively?
 
-**Câu 5.** Đồ thị vô hướng có 9 cạnh. Tổng bậc của tất cả đỉnh bằng bao nhiêu nếu tính self-loop theo quy ước chuẩn?
+**Question 5.** An undirected graph has 9 edges. What is the sum of degrees of all vertices under standard self-loop conventions?
 
-**Câu 6.** Một đỉnh có 3 cạnh đi vào, 2 cạnh đi ra và một self-loop. Indegree và outdegree của nó là bao nhiêu?
+**Question 6.** A vertex has 3 incoming edges, 2 outgoing edges, and one self-loop. What are its indegree and outdegree?
 
-**Câu 7.** Vì sao weighted adjacency matrix nên dùng `None` thay vì 0 để biểu diễn không có cạnh?
+**Question 7.** Why should a weighted adjacency matrix use `None` instead of 0 to represent no edge?
 
-**Câu 8.** Với đồ thị vô hướng có 5 đỉnh và 4 cạnh, danh sách kề lưu bao nhiêu entry láng giềng nếu không có self-loop và cạnh song song?
+**Question 8.** For an undirected graph with 5 vertices and 4 edges, how many neighbor entries does its adjacency list store if there are no self-loops or parallel edges?
 
-**Câu 9.** So sánh bộ nhớ adjacency list và adjacency matrix khi E=O(V).
+**Question 9.** Compare the memory of an adjacency list and an adjacency matrix when E=O(V).
 
-**Câu 10.** Khi nào edge list là biểu diễn phù hợp hơn adjacency list?
+**Question 10.** When is an edge list a better representation than an adjacency list?
 
-**Câu 11.** Đồ thị không trọng số có thể dùng BFS để tìm đường đi ít cạnh nhất vì sao?
+**Question 11.** Why can an unweighted graph use BFS to find a path with the fewest edges?
 
-**Câu 12.** Vì sao Dijkstra không phù hợp khi có cạnh âm?
+**Question 12.** Why is Dijkstra unsuitable when negative edges are present?
 
-**Câu 13.** Một ma trận kề của đồ thị có hướng có bắt buộc đối xứng không? Nêu phản ví dụ.
+**Question 13.** Must an adjacency matrix of a directed graph be symmetric? Give a counterexample.
 
-**Câu 14.** Trong multigraph vô hướng, hai cạnh song song giữa u và v được tính thế nào vào degree của u và v?
+**Question 14.** In an undirected multigraph, how do two parallel edges between u and v count toward the degrees of u and v?
 
-### Gợi ý đáp án
+### Answer Hints
 
-1. Cạnh có hướng là cặp có thứ tự (u,v), không đồng nhất với (v,u); cạnh vô hướng là cặp không thứ tự {u,v}={v,u}.
-2. Đồ thị có hướng, không trọng số: cạnh A→B biểu diễn việc A theo dõi B.
-3. Đồ thị vô hướng, có trọng số. Nếu thời gian khác theo chiều, dùng hai cạnh có hướng A→B và B→A với trọng số riêng.
-4. Tổng indegree = 12 và tổng outdegree = 12; mỗi cạnh đóng góp một lần vào mỗi tổng.
-5. Tổng bậc = 2×9 = **18**; self-loop đóng góp hai vào bậc của đỉnh gắn loop.
-6. Self-loop đóng góp một vào mỗi bán bậc: indegree = 4, outdegree = 3.
-7. Vì 0 có thể là trọng số hợp lệ; `None` tách trạng thái “không có cạnh” khỏi cạnh có trọng số 0.
-8. Mỗi cạnh vô hướng tạo hai entry, nên có **8 entry**.
-9. Adjacency list O(V+E)=O(V) khi E=O(V); adjacency matrix O(V²).
-10. Khi thuật toán xử lý toàn bộ cạnh hoặc sắp xếp cạnh, chẳng hạn Kruskal; edge list dùng O(E) bộ nhớ.
-11. BFS duyệt theo số cạnh từ nguồn; mọi cạnh tương đương một bước nên lần đầu tới đỉnh cho đường ít cạnh nhất.
-12. Cạnh âm có thể làm một đường đi mới giảm khoảng cách tới đỉnh đã được chốt, phá giả định tham lam của Dijkstra.
-13. Không. Ví dụ có cạnh A→B nhưng không có B→A, khi đó A[A][B]=1 còn A[B][A]=0.
-14. Mỗi cạnh song song được tính riêng; hai cạnh u—v đóng góp 2 vào degree(u) và 2 vào degree(v).
+1. A directed edge is an ordered pair (u,v), distinct from (v,u); an undirected edge is an unordered pair {u,v}={v,u}.
+2. Directed, unweighted graph: edge A→B represents A following B.
+3. Undirected, weighted graph. If time differs by direction, use two directed edges A→B and B→A with separate weights.
+4. Total indegree = 12 and total outdegree = 12; each edge contributes once to each sum.
+5. Total degree = 2×9 = **18**; a self-loop contributes two to the degree of the looped vertex.
+6. A self-loop contributes one to each directional degree: indegree = 4, outdegree = 3.
+7. Because 0 can be a valid weight; `None` separates the "no edge" state from a weight-0 edge.
+8. Each undirected edge creates two entries, so **8 entries**.
+9. Adjacency list takes O(V+E)=O(V) when E=O(V); adjacency matrix takes O(V²).
+10. When an algorithm processes all edges or sorts edges, such as Kruskal's; an edge list uses O(E) space.
+11. BFS explores by edge count from the source; every edge equals one step, so the first visit to a vertex gives a minimum-edge path.
+12. Negative edges allow a new path to reduce the distance to an already finalized vertex, breaking Dijkstra's greedy assumption.
+13. No. For example, edge A→B exists without B→A, so A[A][B]=1 while A[B][A]=0.
+14. Each parallel edge is counted separately; two u—v edges contribute 2 to degree(u) and 2 to degree(v).
 
-## Ghi nhớ
+## Key Takeaways
 
-Đồ thị được mô tả bởi **G=(V,E)**. Hai trục phân loại độc lập: cạnh **có hướng/vô hướng** và **có trọng số/không trọng số**, tạo thành bốn tổ hợp. Cạnh có hướng là cặp có thứ tự; cạnh vô hướng là cặp không thứ tự. Trọng số biểu diễn chi phí hoặc thuộc tính cạnh; không trọng số không đồng nghĩa trọng số bằng 0.
+A graph is described by **G=(V,E)**. Two independent classification axes—**directed/undirected** edges and **weighted/unweighted** edges—create four combinations. A directed edge is an ordered pair; an undirected edge is an unordered pair. Weights represent edge costs or attributes; unweighted does not mean weight zero.
 
-Với đồ thị có hướng, dùng indegree và outdegree; tổng mỗi loại đều bằng |E|. Với đồ thị vô hướng, tổng degree bằng 2|E|. Self-loop và cạnh song song cần được xử lý theo quy ước rõ ràng.
+For directed graphs, use indegree and outdegree; each sum equals |E|. For undirected graphs, total degree equals 2|E|. Self-loops and parallel edges must follow explicit conventions.
 
-Danh sách kề thường dùng O(V+E) bộ nhớ và phù hợp đồ thị thưa; ma trận kề dùng O(V²), kiểm tra cạnh O(1) và phù hợp đồ thị dày; danh sách cạnh dùng O(E), thuận tiện khi xử lý toàn bộ cạnh. Hãy chọn biểu diễn theo mật độ đồ thị và thao tác thường gặp. Đồng thời chọn thuật toán theo hướng cạnh và miền trọng số: BFS cho đường ít cạnh trên đồ thị không trọng số, Dijkstra cho trọng số không âm, và thuật toán khác khi có cạnh âm.
+Adjacency lists typically use O(V+E) space and suit sparse graphs; adjacency matrices use O(V²) space, offer O(1) edge checks, and suit dense graphs; edge lists use O(E) space and are convenient when processing all edges. Choose a representation based on graph density and frequent operations. Likewise, pick algorithms based on edge direction and weight domain: BFS for fewest-edge paths on unweighted graphs, Dijkstra for non-negative weights, and other algorithms when negative edges exist.

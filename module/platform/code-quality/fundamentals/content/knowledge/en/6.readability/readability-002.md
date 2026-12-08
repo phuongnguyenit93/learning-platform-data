@@ -1,72 +1,72 @@
-# Đặt tên theo ý nghĩa, đơn vị và phạm vi sử dụng
+# Naming by Meaning, Unit, and Scope of Use
 
-## 1. Vì sao tên gọi là một phần của chất lượng mã nguồn?
+## 1. Why Is Naming Part of Code Quality?
 
-Trong một hệ thống đang phát triển, lập trình viên dành nhiều thời gian đọc, đối chiếu và sửa mã có sẵn. Một biến có tên `t`, một phương thức tên `process()` hoặc một cờ tên `flag` có thể hoàn toàn hợp lệ về cú pháp, nhưng buộc người đọc phải tra ngược nhiều câu lệnh để đoán ý định. Ngược lại, những tên như `paymentTimeout`, `remainingInventory` hay `hasUnpaidInvoices` giúp truyền tải một phần hợp đồng ngay tại chỗ sử dụng.
+In an evolving system, developers spend a great deal of time reading, cross-checking, and modifying existing code. A variable named `t`, a method named `process()`, or a flag named `flag` may be completely valid syntactically, yet force readers to trace backward across many statements to guess the intent. Conversely, names like `paymentTimeout`, `remainingInventory`, or `hasUnpaidInvoices` convey part of the contract right at the point of use.
 
-Trong module `CODE_QUALITY_FUNDAMENTALS`, chúng ta tìm hiểu **những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Thuộc chương **Khả năng đọc**, bài này tập trung vào một kỹ năng có tác động lớn tới cả ba thuộc tính đó: **đặt tên dựa trên ý nghĩa nghiệp vụ, đơn vị đo và phạm vi sử dụng**.
+In the `CODE_QUALITY_FUNDAMENTALS` module, we study **the properties that determine whether source code is reliable, easy to understand, and easy to change**. In the **Readability** chapter, this lesson focuses on a skill that strongly impacts all three properties: **naming based on domain meaning, units of measurement, and scope of use**.
 
-Tên tốt không thể thay thế thuật toán đúng, kiểu dữ liệu phù hợp hoặc kiểm thử. Nhưng tên thiếu chính xác có thể dẫn tới lỗi thật: coi thời gian mili giây là giây, hiểu số tiền đã gồm thuế là chưa gồm thuế, dùng biến tổng số người dùng khi lẽ ra chỉ tính người dùng đang hoạt động, hoặc gọi một phương thức có tác dụng phụ vì tưởng nó chỉ truy vấn dữ liệu.
+Good names cannot replace a correct algorithm, appropriate data types, or testing. However, imprecise names can lead to real bugs: treating milliseconds as seconds, assuming a tax-inclusive amount is tax-exclusive, using a total user count when only active users should be counted, or calling a method with side effects while thinking it only queries data.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Chọn tên thể hiện **khái niệm, điều kiện, hành động và kết quả**, thay vì chỉ phản ánh kiểu dữ liệu hay chi tiết triển khai.
-- Diễn đạt **đơn vị, mốc thời gian, tỷ lệ, tiền tệ và quy ước biên** để hạn chế nhầm lẫn.
-- Điều chỉnh mức độ cụ thể của tên theo **phạm vi sống, số nơi sử dụng và mức độ công khai của hợp đồng**.
-- Áp dụng quy ước đặt tên Java nhất quán, nhận diện tên dễ gây hiểu lầm và cải thiện mã hiện có mà không vô tình phá vỡ API.
-- Kiểm chứng tính dễ hiểu bằng ví dụ, kiểm thử và câu hỏi review thay vì chỉ dựa vào cảm giác rằng một tên "nghe hay".
+- Choose names that express **concepts, conditions, actions, and outcomes**, rather than merely reflecting data types or implementation details.
+- Express **units, points in time, ratios, currencies, and boundary conventions** to reduce confusion.
+- Adjust the specificity of names according to **lifetime scope, number of call sites, and public visibility of the contract**.
+- Apply consistent Java naming conventions, identify misleading names, and improve existing code without accidentally breaking APIs.
+- Verify understandability using examples, tests, and review questions rather than relying only on whether a name "sounds good".
 
-## 2. Một tên hữu ích cần trả lời những câu hỏi nào?
+## 2. What Questions Should a Useful Name Answer?
 
-Khi nhìn thấy một định danh, người đọc thường cần biết ít nhất ba điều:
+When seeing an identifier, readers generally need to know at least three things:
 
-1. **Ý nghĩa:** giá trị này đại diện cho khái niệm gì; phương thức thực hiện hành vi gì; kết quả có ý nghĩa nào?
-2. **Đơn vị hoặc quy ước:** số lượng là cái gì, thời gian tính theo giây hay mili giây, tiền theo đồng hay đơn vị nhỏ nhất, tỷ lệ nằm trong khoảng `0..1` hay `0..100`?
-3. **Phạm vi:** tên được hiểu trong một vòng lặp ba dòng, trong cả phương thức, qua nhiều lớp hay là một hợp đồng công khai được sử dụng bởi nhiều hệ thống?
+1. **Meaning:** what concept does this value represent; what behavior does the method perform; what does the result signify?
+2. **Unit or convention:** what is being counted, is time in seconds or milliseconds, is money in whole currency units or minor units, is a ratio in `0..1` or `0..100`?
+3. **Scope:** is the name interpreted within a three-line loop, across an entire method, across multiple classes, or as a public contract used by multiple systems?
 
-Ví dụ, `count` có thể chấp nhận được trong một đoạn mã rất ngắn đã nói rõ đối tượng được đếm. Nhưng trong một lớp tính phí, `count` có thể là số kiện hàng, số người mua, số lần thử thanh toán hoặc số ngày thuê. Khi đó `itemCount`, `paymentAttemptCount` hay `rentalDayCount` làm giảm đáng kể khả năng hiểu nhầm.
+For example, `count` may be acceptable in a very short snippet that already clearly states what is counted. However, in a billing class, `count` might be the number of packages, buyers, payment attempts, or rental days. In that context, `itemCount`, `paymentAttemptCount`, or `rentalDayCount` significantly reduces the chance of misinterpretation.
 
-| Tên | Vấn đề khi đọc | Tên rõ hơn trong một ngữ cảnh xác định |
+| Name | Issue when reading | Clearer name in a defined context |
 | --- | --- | --- |
-| `data` | Không biết dữ liệu gì và đã được xử lý đến bước nào | `validatedOrder`, `rawWebhookPayload` |
-| `list` | Không biết phần tử thuộc tập hợp nào | `pendingInvoices`, `availableSeats` |
-| `status` | Không biết trạng thái của đối tượng nào | `paymentStatus`, `shipmentStatus` |
-| `time` | Không biết mốc thời gian hay khoảng thời gian, đơn vị nào | `createdAt`, `requestTimeout` |
-| `amount` | Không biết tiền hay số lượng, đã bao gồm thuế chưa | `refundAmount`, `netAmount` |
-| `check()` | Không biết kiểm tra điều kiện hay thay đổi trạng thái | `isEligibleForRefund()`, `validateOrder()` |
-| `result` | Không biết kết quả đã hoàn thành, được chấp nhận hay thất bại | `reservationOutcome`, `validationErrors` |
+| `data` | Unclear what data it is and which step processed it | `validatedOrder`, `rawWebhookPayload` |
+| `list` | Unclear which collection the elements belong to | `pendingInvoices`, `availableSeats` |
+| `status` | Unclear which object's status it represents | `paymentStatus`, `shipmentStatus` |
+| `time` | Unclear whether it is a timestamp or duration, or in what unit | `createdAt`, `requestTimeout` |
+| `amount` | Unclear whether it is money or quantity, or whether tax is included | `refundAmount`, `netAmount` |
+| `check()` | Unclear whether it evaluates a condition or mutates state | `isEligibleForRefund()`, `validateOrder()` |
+| `result` | Unclear whether the outcome is completed, accepted, or failed | `reservationOutcome`, `validationErrors` |
 
-Những tên "rõ hơn" trong bảng là **ví dụ theo từng ngữ cảnh**, không phải quy tắc đổi tên máy móc. Chẳng hạn, `validatedOrder` chỉ đúng khi đối tượng đã thực sự qua bước xác thực hoặc kiểm tra hợp lệ; đặt tên như vậy trước khi kiểm tra sẽ tạo ra sự bảo đảm giả.
+The "clearer" names in the table are **context-specific examples**, not mechanical renaming rules. For example, `validatedOrder` is only accurate after the object has actually passed validation; giving it that name beforehand creates a false guarantee.
 
-## 3. Đặt tên theo ý nghĩa: dùng ngôn ngữ của bài toán
+## 3. Naming by Meaning: Use the Language of the Problem Domain
 
-### 3.1. Gọi đúng khái niệm nghiệp vụ
+### 3.1. Name Domain Concepts Accurately
 
-Tên nên gắn với điều người dùng và hệ thống đang thực sự quan tâm. Nếu hệ thống quản lý đặt chỗ, `reservation`, `seat`, `holdExpiresAt` diễn đạt nghiệp vụ tốt hơn `record`, `item`, `date`. Nếu hệ thống quản lý thanh toán, cần phân biệt `authorizedAmount`, `capturedAmount`, `refundedAmount`; cả ba có thể cùng là `BigDecimal` nhưng ý nghĩa không giống nhau.
+Names should align with what users and the system actually care about. In a booking system, `reservation`, `seat`, and `holdExpiresAt` express the domain better than `record`, `item`, and `date`. In a payment system, `authorizedAmount`, `capturedAmount`, and `refundedAmount` must be distinguished; all three may be `BigDecimal`, yet their meanings are different.
 
 ```java
-// Người đọc phải suy từ phép tính ra ý nghĩa.
+// Reader must deduce meaning from the arithmetic.
 int a = orders.size();
 int b = canceled.size();
 int c = a - b;
 
-// Người đọc thấy rõ điều được đếm (với giả định canceled là tập con của orders).
+// Reader clearly sees what is counted (assuming canceled is a subset of orders).
 int totalOrderCount = orders.size();
 int canceledOrderCount = canceledOrders.size();
 int remainingOrderCount = totalOrderCount - canceledOrderCount;
 ```
 
-Cần đọc đúng quy tắc thực tế: nếu một đơn có thể nằm trong nhiều tập hoặc `canceledOrders` chứa đơn ngoài danh sách ban đầu, phép trừ trên không bảo đảm đúng. **Tên diễn đạt giả định, còn cấu trúc dữ liệu và kiểm thử phải bảo vệ giả định đó.**
+Be sure to read the real rule carefully: if an order can belong to multiple sets or `canceledOrders` contains orders outside the initial list, the subtraction above is not guaranteed to be valid. **Names express assumptions; data structures and tests must protect those assumptions.**
 
-### 3.2. Tên phương thức là lời hứa về hành vi
+### 3.2. Method Names Are a Promise About Behavior
 
-Một tên phương thức tốt giúp caller biết nó **truy vấn**, **tính toán**, **kiểm tra** hay **thay đổi trạng thái**. So sánh:
+A good method name tells the caller whether it **queries**, **computes**, **validates**, or **mutates state**. Compare:
 
 ```java
 OrderResult process(Order order);
 ```
 
-với các hành vi riêng biệt:
+with distinct behaviors:
 
 ```java
 ValidationResult validateOrder(Order order);
@@ -75,13 +75,13 @@ ReservationResult reserveInventory(Order order);
 PaymentResult capturePayment(PaymentRequest request);
 ```
 
-Các phương thức trên không nhất thiết phải được tách nếu thực tế chỉ cần một thao tác nghiệp vụ duy nhất. Ý chính là **không dùng một động từ quá chung khi người gọi cần phân biệt các tác dụng cụ thể**.
+These methods do not necessarily have to be split if a single business operation is genuinely all that is needed. The point is **not using an overly generic verb when callers need to distinguish specific effects**.
 
-Tên như `findCustomerById` thường gợi ý truy vấn; `deleteCustomer` gợi ý thay đổi trạng thái. Tuy vậy, tên không thể một mình bảo đảm việc truy vấn không có tác dụng phụ: hợp đồng, kiến trúc, giới hạn giao dịch và test vẫn cần xác nhận.
+Names like `findCustomerById` usually imply a query; `deleteCustomer` implies a state change. Still, a name alone cannot guarantee a query has no side effects: contracts, architecture, transaction boundaries, and tests must still confirm it.
 
-### 3.3. Tên boolean mô tả mệnh đề có thể đọc thành câu hỏi
+### 3.3. Boolean Names Describe a Proposition That Reads Like a Question
 
-Các tiền tố `is`, `has`, `can`, `should` thường làm mục đích cờ dễ hiểu hơn:
+Prefixes such as `is`, `has`, `can`, and `should` often make a flag's purpose easier to understand:
 
 ```java
 boolean isActive;
@@ -90,56 +90,56 @@ boolean canCancelReservation;
 boolean shouldRetryRequest;
 ```
 
-Một biểu thức như `if (canCancelReservation)` có thể đọc gần với ngôn ngữ tự nhiên. Tránh những tên quá chung hoặc phủ định lồng nhau:
+An expression like `if (canCancelReservation)` reads close to natural language. Avoid overly generic names or nested negations:
 
 ```java
-// Khó đọc: if (!notAllowed) nghĩa là gì?
+// Hard to read: what does if (!notAllowed) mean?
 boolean notAllowed = !hasPermission;
 if (!notAllowed) {
     // ...
 }
 
-// Dễ đọc hơn:
+// Easier to read:
 boolean canEditInvoice = hasPermission;
 if (canEditInvoice) {
     // ...
 }
 ```
 
-Đừng đổi một trạng thái nghiệp vụ có ba khả năng (`APPROVED`, `REJECTED`, `PENDING`) thành boolean chỉ để có tên ngắn. `isApproved` không biểu diễn được trạng thái chờ; dùng enum hoặc kết quả có kiểu để giữ trọn ý nghĩa.
+Do not turn a three-way domain status (`APPROVED`, `REJECTED`, `PENDING`) into a boolean just to have a shorter name. `isApproved` cannot represent the pending state; use an enum or a typed result to preserve full meaning.
 
-### 3.4. Tên phải phân biệt giá trị thô, đã kiểm tra và đã xử lý
+### 3.4. Names Must Distinguish Raw, Validated, and Processed Values
 
-Ở ranh giới hệ thống, sự khác biệt giữa `rawInput`, `parsedRequest`, `validatedCommand` và `persistedOrder` thường liên quan trực tiếp tới độ tin cậy. Những tên này có ích khi thực sự tồn tại các bước chuyển đổi tương ứng:
+At system boundaries, the difference between `rawInput`, `parsedRequest`, `validatedCommand`, and `persistedOrder` often relates directly to reliability. These names are useful when the corresponding transformation steps genuinely exist:
 
 ```java
 String rawEmailAddress = request.email();
 String normalizedEmailAddress = normalizeEmail(rawEmailAddress);
 ```
 
-Nhưng `normalizedEmailAddress` vẫn chưa đồng nghĩa với `verifiedEmailAddress`: chuẩn hóa định dạng không chứng minh người dùng sở hữu địa chỉ email. Việc đổi tên cần phản ánh **cam kết đã được thực thi**, không nâng cấp ý nghĩa bằng lời.
+However, `normalizedEmailAddress` is not synonymous with `verifiedEmailAddress`: normalizing format does not prove the user owns the email address. Renaming must reflect **guarantees that have been enforced**, not upgrade meaning through words alone.
 
-## 4. Đặt tên theo đơn vị: tránh lỗi nhìn hợp lý nhưng tính sai
+## 4. Naming by Unit: Avoiding Bugs That Look Plausible but Calculate Wrong
 
-### 4.1. Thời gian: mốc, khoảng và đơn vị
+### 4.1. Time: Instants, Durations, and Units
 
-Một trong những lỗi tên gọi phổ biến là lưu thời gian dưới kiểu số nguyên mà không ghi rõ đơn vị:
+One of the most common naming bugs is storing time as an integer without specifying the unit:
 
 ```java
 long timeout = 5000;
 long started = System.currentTimeMillis();
 ```
 
-`timeout` có nghĩa là 5.000 giây hay 5.000 mili giây? `started` là thời điểm bắt đầu dưới dạng epoch milliseconds hay số lượng tick của đồng hồ đơn điệu? Không có hợp đồng rõ, người khác rất dễ tạo lỗi khi chuyển giá trị giữa các API.
+Does `timeout` mean 5,000 seconds or 5,000 milliseconds? Is `started` a start timestamp in epoch milliseconds or a monotonic clock tick count? Without a clear contract, someone else can easily introduce a bug when passing values between APIs.
 
-Nếu vẫn cần kiểu số ở ranh giới, đặt tên có đơn vị:
+If primitive numeric types are still required at a boundary, include the unit in the name:
 
 ```java
 long requestTimeoutMillis = 5_000;
 long requestStartedAtEpochMillis = System.currentTimeMillis();
 ```
 
-Ở lớp nghiệp vụ Java, có thể dùng kiểu có ngữ nghĩa mạnh hơn:
+In Java domain layers, stronger semantic types can be used:
 
 ```java
 import java.time.Duration;
@@ -149,69 +149,69 @@ Duration requestTimeout = Duration.ofSeconds(5);
 Instant requestStartedAt = Instant.now();
 ```
 
-`Duration` biểu diễn **khoảng thời gian**, `Instant` biểu diễn **mốc thời gian tuyệt đối**. Tên `requestTimeoutMillis` không cần thiết khi biến đã có kiểu `Duration`, vì kiểu dữ liệu đã mang ý nghĩa đơn vị; `requestTimeout` là đủ rõ. Ngược lại, `requestStartedAt` tốt hơn `requestTime` vì `At` cho biết đó là mốc.
+`Duration` represents a **span of time**, while `Instant` represents an **absolute point in time**. The name `requestTimeoutMillis` is unnecessary when the variable already has type `Duration`, because the data type carries the unit meaning; `requestTimeout` is clear enough. Conversely, `requestStartedAt` is better than `requestTime` because `At` indicates a point in time.
 
-Với đo **thời gian thực thi**, nên dùng nguồn thời gian đơn điệu như `System.nanoTime()` để tính chênh lệch; đồng hồ hệ thống (`System.currentTimeMillis()` hoặc `Instant.now()`) có thể được điều chỉnh. Đừng dùng số tick từ `nanoTime()` như một mốc lịch để lưu trữ hoặc trao đổi giữa các tiến trình.
+For measuring **execution elapsed time**, use a monotonic time source such as `System.nanoTime()` to compute differences; the system wall clock (`System.currentTimeMillis()` or `Instant.now()`) can be adjusted. Do not use tick counts from `nanoTime()` as a calendar timestamp to persist or exchange across processes.
 
-| Ý nghĩa | Tên gợi ý | Kiểu hoặc quy ước phù hợp |
+| Meaning | Suggested name | Appropriate type or convention |
 | --- | --- | --- |
-| Thời điểm tạo bản ghi | `createdAt` | `Instant` (thường lưu UTC) |
-| Ngày sinh không gắn giờ | `birthDate` | `LocalDate` |
-| Khoảng tối đa để kết nối | `connectionTimeout` | `Duration` |
-| Số mili giây ở API chỉ nhận `long` | `connectionTimeoutMillis` | `long`, ghi rõ đơn vị |
-| Giá trị tick phục vụ đo thời lượng | `startedAtNanos` | `long` từ `System.nanoTime()` |
-| Ngày hết hạn theo lịch địa phương | `expiryDate` | `LocalDate`, phải xác định múi giờ khi chuyển thành mốc |
+| Record creation timestamp | `createdAt` | `Instant` (typically stored in UTC) |
+| Birth date without time of day | `birthDate` | `LocalDate` |
+| Maximum interval to connect | `connectionTimeout` | `Duration` |
+| Milliseconds at an API accepting only `long` | `connectionTimeoutMillis` | `long`, unit explicitly stated |
+| Tick value for measuring elapsed duration | `startedAtNanos` | `long` from `System.nanoTime()` |
+| Expiration date on a local calendar | `expiryDate` | `LocalDate`, time zone must be defined when converting to an instant |
 
-### 4.2. Tiền tệ: số tiền, đơn vị nhỏ nhất, giá trước/sau thuế
+### 4.2. Currency: Amounts, Minor Units, Pre-/Post-Tax Prices
 
-Đoạn mã `long amount = 1500;` không cho biết đó là 1.500 VND, 1.500 USD hay 1.500 cent. Với tiền, cần làm rõ **đơn vị tiền tệ, đơn vị biểu diễn và ngữ nghĩa nghiệp vụ**:
+The line `long amount = 1500;` does not tell you whether that is 1,500 VND, 1,500 USD, or 1,500 cents. For money, make **currency, representation unit, and business semantics** explicit:
 
 ```java
-long refundAmountCents = 1_500; // 15.00 USD nếu hệ thống dùng USD cents.
+long refundAmountCents = 1_500; // 15.00 USD if the system uses USD cents.
 ```
 
-Nếu hệ thống hỗ trợ nhiều đồng tiền, chỉ đặt hậu tố `Cents` là chưa đủ vì mỗi loại tiền có quy tắc đơn vị nhỏ nhất khác nhau. Có thể dùng một kiểu `Money` chứa cả `amount` và `currency`, hoặc một mô hình đã chuẩn hóa phù hợp với nghiệp vụ. Khi dùng `BigDecimal`, cần quy định **currency, scale, rounding** và tránh tính toán tiền thập phân bằng `double` nếu đòi hỏi độ chính xác thập phân.
+If the system supports multiple currencies, appending `Cents` alone is not enough because each currency has different minor-unit rules. You can use a `Money` type containing both `amount` and `currency`, or a standardized model fitting the domain. When using `BigDecimal`, specify **currency, scale, and rounding**, and avoid decimal monetary arithmetic with `double` when decimal precision is required.
 
-Tên `subtotalBeforeTax`, `taxAmount`, `totalAfterTax`, `capturedAmount` giúp người đọc nhận ra các phép tính không thể thay thế cho nhau. Tránh gọi hai biến là `price1` và `price2` khi thực tế một giá chưa áp dụng chiết khấu và một giá đã áp dụng chiết khấu.
+Names like `subtotalBeforeTax`, `taxAmount`, `totalAfterTax`, and `capturedAmount` help readers recognize calculations that are not interchangeable. Avoid naming two variables `price1` and `price2` when one is pre-discount and the other is post-discount.
 
-### 4.3. Tỷ lệ, phần trăm và các đơn vị khác
+### 4.3. Ratios, Percentages, and Other Units
 
 ```java
-double discountRate = 0.15;   // Quy ước: tỷ lệ trong [0, 1].
-double discountPercent = 15;  // Quy ước: phần trăm trong [0, 100].
+double discountRate = 0.15;   // Convention: ratio in [0, 1].
+double discountPercent = 15;  // Convention: percentage in [0, 100].
 ```
 
-Hai giá trị khác nhau 100 lần nhưng có thể biểu thị cùng mức giảm giá 15%. `discount` không tự thể hiện quy ước này. Tương tự, `speedKph`, `distanceMeters`, `fileSizeBytes`, `temperatureCelsius` và `weightGrams` hữu ích khi API buộc dùng kiểu số sơ cấp. Với các phép chuyển đổi phức tạp, dùng kiểu đơn vị hoặc đối tượng giá trị có kiểm tra sẽ an toàn hơn việc chỉ dựa vào tên.
+Two values differing by a factor of 100 can represent the same 15% discount. `discount` alone does not express this convention. Similarly, `speedKph`, `distanceMeters`, `fileSizeBytes`, `temperatureCelsius`, and `weightGrams` are useful when an API forces primitive numeric types. For complex conversions, using unit types or validated value objects is safer than relying solely on names.
 
-**Tính nhất quán rất quan trọng:** đừng để một phương thức nhận `timeoutSeconds` trong khi lớp gọi truyền `timeoutMillis` vì cả hai cùng là `long`. Ở ranh giới bắt buộc dùng số nguyên, kiểm thử chuyển đổi đơn vị và điều kiện biên phải đi cùng hợp đồng.
+**Consistency matters:** never let a method accept `timeoutSeconds` while the calling layer passes `timeoutMillis` simply because both are `long`. At boundaries that require integers, unit conversion tests and boundary conditions must accompany the contract.
 
-## 5. Đặt tên theo phạm vi: càng nhiều người thấy, càng cần nói rõ
+## 5. Naming by Scope: The More People See It, the Clearer It Must Be
 
-Một định danh trong vòng lặp ba dòng có **ngữ cảnh rất gần**. Một phương thức public trong thư viện có thể được gọi từ hàng trăm nơi, nên cần tên tự chứa nhiều thông tin hơn.
+An identifier in a three-line loop has **very close context**. A public method in a library may be called from hundreds of places, so its name needs to be more self-contained.
 
-| Phạm vi | Đặc điểm khi đọc | Cách chọn tên |
+| Scope | Reading characteristics | How to choose names |
 | --- | --- | --- |
-| Biến cục bộ, sống vài dòng | Ngữ cảnh nằm ngay bên cạnh | Có thể ngắn nhưng phải đủ phân biệt khái niệm |
-| Biến trong phương thức dài | Người đọc phải giữ thông tin trong đầu lâu hơn | Ưu tiên tên có chủ thể, trạng thái và đơn vị rõ |
-| Trường của lớp | Được dùng bởi nhiều phương thức | Nêu chính xác vai trò bền vững của dữ liệu |
-| Tham số phương thức | Người đọc phải hiểu hợp đồng và giá trị caller truyền | Tránh `x`, `arg`, `n` khi chúng đại diện cho các quy tắc khác nhau |
-| Public API / interface / sự kiện | Có nhiều caller và phiên bản khác nhau | Chọn thuật ngữ ổn định, không gắn quá chặt với triển khai |
-| Lớp hoặc module | Định hướng trách nhiệm ở quy mô lớn | Tên phản ánh miền nghiệp vụ và ranh giới trách nhiệm |
+| Local variable living a few lines | Context is right next to it | Can be short, but must still distinguish concepts |
+| Variable in a long method | Reader must hold information in mind longer | Prefer names with clear subject, state, and unit |
+| Class field | Used by multiple methods | State the durable role of the data accurately |
+| Method parameter | Reader must understand the contract and values callers pass | Avoid `x`, `arg`, `n` when they represent distinct rules |
+| Public API / interface / event | Has many callers and different versions | Choose stable terminology not overly tied to implementation |
+| Class or module | Guides large-scale responsibilities | Name reflects domain area and responsibility boundaries |
 
-### 5.1. Tên ngắn không phải lúc nào cũng sai
+### 5.1. Short Names Are Not Always Wrong
 
 ```java
 for (int i = 0; i < values.size(); i++) {
-    // i là chỉ số trong một vòng lặp rất ngắn.
+    // i is an index in a very short loop.
     sum += values.get(i);
 }
 ```
 
-Ở đây `i` có thể đủ rõ. Nhưng nếu cùng phương thức có nhiều chỉ số lồng nhau, hoặc các biến được dùng xa nơi khởi tạo, `itemIndex`, `rowIndex`, `columnIndex` có thể làm giảm nhầm lẫn.
+Here `i` may be clear enough. But if the same method has multiple nested indices, or variables are used far from initialization, `itemIndex`, `rowIndex`, and `columnIndex` can reduce confusion.
 
-Với phép biến đổi đơn giản dùng lambda, `invoice -> invoice.isOverdue()` thường rõ hơn `x -> x.isOverdue()`. Tuy nhiên, lặp lại những phần đã được ngữ cảnh xác định có thể khiến tên dài một cách vô ích: trong `InvoiceRepository`, tên `findInvoiceByInvoiceId` đôi khi có thể rút còn `findById` nếu hợp đồng và kiểu tham số đã chỉ rõ chủ thể.
+For simple lambda transformations, `invoice -> invoice.isOverdue()` is usually clearer than `x -> x.isOverdue()`. However, repeating parts already established by context can make names needlessly verbose: inside `InvoiceRepository`, `findInvoiceByInvoiceId` can sometimes be shortened to `findById` when the contract and parameter type already identify the subject.
 
-### 5.2. Tránh che khuất biến và dùng lại tên cho nhiều ý nghĩa
+### 5.2. Avoid Shadowing Variables and Reusing a Name for Multiple Meanings
 
 ```java
 private Duration timeout;
@@ -221,40 +221,40 @@ public void configure(Duration timeout) {
 }
 ```
 
-Việc tham số có cùng tên với trường trong Java có thể chấp nhận được vì `this.timeout` phân biệt rõ. Nhưng việc tạo một biến `timeout` cục bộ khác với đơn vị hoặc ý nghĩa khác ngay trong phương thức dễ gây nhầm lẫn. Đừng dùng cùng một tên cho ba giai đoạn dữ liệu có quy tắc khác nhau.
+Having a parameter share a name with a field in Java can be acceptable because `this.timeout` distinguishes them clearly. However, declaring another local `timeout` variable with a different unit or meaning inside the method easily causes confusion. Never reuse the same name for three data stages that obey different rules.
 
-### 5.3. Tên public là một phần của cam kết tương thích
+### 5.3. Public Names Are Part of Compatibility Commitments
 
-Đổi `calculateTotal()` thành `computeTotal()` trong mã nội bộ có thể chỉ là refactor. Nhưng nếu đó là phương thức public của thư viện đang được sử dụng bên ngoài, việc đổi tên có thể phá **tương thích mã nguồn hoặc nhị phân**. Với API HTTP, tên trường JSON hoặc query parameter cũng là hợp đồng; đổi tên có thể khiến client cũ không đọc được dữ liệu dù triển khai nội bộ đã được cải thiện.
+Renaming `calculateTotal()` to `computeTotal()` in internal code may be a simple refactor. But if it is a public library method already used externally, renaming it can break **source or binary compatibility**. For HTTP APIs, JSON field names or query parameters are also contracts; renaming them can prevent existing clients from reading data even if the internal implementation improved.
 
-Khi tên cũ gây hiểu lầm nhưng đã được sử dụng rộng, cân nhắc thêm API mới có tên chính xác, giữ adapter tương thích, đánh dấu API cũ deprecated, đo mức sử dụng và có lộ trình chuyển đổi. Không tự ý phá hợp đồng chỉ vì tên mới nghe hợp lý hơn.
+When an old name is misleading yet widely used, consider adding a new API with the accurate name, keeping a compatibility adapter, marking the old API deprecated, measuring usage, and establishing a migration timeline. Do not unilaterally break contracts just because a new name sounds better.
 
-## 6. Quy ước đặt tên Java và tính nhất quán trong dự án
+## 6. Java Naming Conventions and Project Consistency
 
-Java có các quy ước phổ biến giúp người đọc nhận biết loại định danh trước khi xem khai báo:
+Java has widely adopted conventions that help readers recognize identifier kinds before checking declarations:
 
-| Thành phần | Quy ước phổ biến | Ví dụ |
+| Element | Common convention | Example |
 | --- | --- | --- |
 | Class / record / interface / enum | `UpperCamelCase` | `InvoiceService`, `PaymentOutcome`, `CustomerId` |
-| Method và biến | `lowerCamelCase` | `calculateNetAmount`, `retryCount` |
-| Hằng số bất biến có ý nghĩa hằng | `UPPER_SNAKE_CASE` | `MAX_RETRY_ATTEMPTS`, `DEFAULT_TIMEOUT` |
-| Package | Chữ thường, tên có ý nghĩa theo miền | `com.example.billing.invoice` |
-| Tên boolean | Mệnh đề đọc được | `isExpired`, `hasPermission`, `canRetry` |
-| Tên tập hợp | Gợi ý nhiều phần tử | `pendingOrders`, `customerIds` |
-| Tên hành động | Động từ và đối tượng | `issueRefund`, `loadInvoice`, `validateRequest` |
-| Tên loại lỗi | Nêu điều kiện cụ thể | `InsufficientBalanceException`, `InvalidOrderException` |
+| Method and variable | `lowerCamelCase` | `calculateNetAmount`, `retryCount` |
+| Immutable constant with constant semantics | `UPPER_SNAKE_CASE` | `MAX_RETRY_ATTEMPTS`, `DEFAULT_TIMEOUT` |
+| Package | Lowercase, domain-meaningful names | `com.example.billing.invoice` |
+| Boolean name | Readable proposition | `isExpired`, `hasPermission`, `canRetry` |
+| Collection name | Suggests multiple elements | `pendingOrders`, `customerIds` |
+| Action name | Verb and object | `issueRefund`, `loadInvoice`, `validateRequest` |
+| Error type name | States the specific failure condition | `InsufficientBalanceException`, `InvalidOrderException` |
 
-Một hằng số số nguyên như `MAX_RETRY_ATTEMPTS = 3` cần mô tả **số lần thử tổng cộng hay số lần thử lại sau lượt đầu**. Nếu là số lần retry thêm, `MAX_ADDITIONAL_RETRIES` có thể chính xác hơn. Đổi tên mà không xem cách vòng lặp đếm có thể giữ nguyên lỗi ranh giới.
+An integer constant like `MAX_RETRY_ATTEMPTS = 3` needs to clarify **total attempts or retries after the initial attempt**. If it means additional retries, `MAX_ADDITIONAL_RETRIES` may be more accurate. Renaming without checking how the loop counts can leave an off-by-one boundary bug intact.
 
-Quy ước **không thay thế từ vựng nghiệp vụ**. Nếu toàn bộ hệ thống dùng `customer`, một lớp mới tên `ClientManager` có thể gây hiểu nhầm rằng `client` là một đối tượng khác. Hãy tạo và duy trì một bảng thuật ngữ chung (*ubiquitous language*) cho những khái niệm dễ bị dùng lẫn như `order`/`reservation`, `payment`/`settlement`, `active`/`enabled` và `amount`/`balance`.
+Conventions **do not replace domain vocabulary**. If the whole system uses `customer`, a new class named `ClientManager` can mislead readers into thinking `client` is a different entity. Create and maintain a shared glossary (*ubiquitous language*) for easily conflated concepts such as `order`/`reservation`, `payment`/`settlement`, `active`/`enabled`, and `amount`/`balance`.
 
-Tránh viết tắt không phổ biến như `cstmr`, `pmtSt`, `flg`; viết tắt đã thành thuật ngữ được mọi thành viên hiểu (chẳng hạn `HTTP`, `URL`, `ID`) có thể chấp nhận theo quy ước của dự án. Sự nhất quán với codebase và hệ sinh thái Java thường quan trọng hơn sở thích cá nhân về cách viết tắt.
+Avoid uncommon abbreviations like `cstmr`, `pmtSt`, `flg`; abbreviations that are established terms understood by all team members (such as `HTTP`, `URL`, `ID`) can be acceptable per project conventions. Consistency with the codebase and Java ecosystem usually matters more than personal abbreviation preferences.
 
-## 7. Ví dụ Java: từ `check(long, long)` đến một hợp đồng thời gian rõ ràng
+## 7. Java Example: From `check(long, long)` to a Clear Time Contract
 
-Giả sử hệ thống đặt hàng cho phép khách nhận hàng trong một khoảng thời gian kể từ lúc nhân viên đánh dấu **hàng đã sẵn sàng**. Quy tắc nghiệp vụ: **tại đúng thời điểm hết hạn, cửa sổ nhận hàng được coi là đã đóng**.
+Suppose an ordering system lets customers pick up orders within a window starting from when staff mark **the order ready**. Business rule: **at the exact expiration time, the pickup window is considered closed**.
 
-### 7.1. Cách viết khó đọc và dễ nhầm đơn vị
+### 7.1. Hard-to-Read and Unit-Confusing Implementation
 
 ```java
 public boolean check(long t, long n) {
@@ -262,11 +262,11 @@ public boolean check(long t, long n) {
 }
 ```
 
-Mã trên không nói rõ `t` là thời điểm nào, `n` tính theo giây hay mili giây, `check` trả về `true` có nghĩa là hết hạn hay vẫn còn hiệu lực. Nó còn lấy đồng hồ hệ thống trực tiếp, khiến việc tạo kiểm thử đúng tại ranh giới khó hơn. Người sửa dễ truyền `n = 15` với ý định 15 phút, trong khi phép so sánh thực tế dùng mili giây.
+The code above does not make clear what timestamp `t` represents, whether `n` is in seconds or milliseconds, or whether `check` returning `true` means expired or still valid. It also reads the system clock directly, making exact-boundary tests harder to write. Maintainers can easily pass `n = 15` intending 15 minutes while the comparison actually uses milliseconds.
 
-### 7.2. Thiết kế theo khái niệm và kiểu dữ liệu
+### 7.2. Designing with Concepts and Data Types
 
-Ví dụ sau dùng Java 17+, khai báo dưới dạng một lớp trong tệp `PickupWindowPolicy.java`:
+The following example uses Java 17+, declared as a class in `PickupWindowPolicy.java`:
 
 ```java
 import java.time.Duration;
@@ -277,8 +277,8 @@ public final class PickupWindowPolicy {
     private PickupWindowPolicy() {}
 
     /**
-     * Trả true khi cửa sổ nhận hàng đã đóng.
-     * Tại đúng deadline, cửa sổ được coi là đóng.
+     * Returns true when the pickup window has closed.
+     * At the exact deadline, the window is considered closed.
      */
     public static boolean isPickupWindowClosed(
             Instant orderReadyAt,
@@ -289,7 +289,7 @@ public final class PickupWindowPolicy {
         Objects.requireNonNull(evaluatedAt, "evaluatedAt");
         Objects.requireNonNull(pickupWindow, "pickupWindow");
         if (pickupWindow.isNegative() || pickupWindow.isZero()) {
-            throw new IllegalArgumentException("pickupWindow phải lớn hơn 0");
+            throw new IllegalArgumentException("pickupWindow must be greater than 0");
         }
 
         Instant pickupDeadline = orderReadyAt.plus(pickupWindow);
@@ -298,20 +298,20 @@ public final class PickupWindowPolicy {
 }
 ```
 
-Các tên đóng vai trò khác nhau:
+Each name plays a distinct role:
 
-| Tên | Điều nó giải thích |
+| Name | What it explains |
 | --- | --- |
-| `PickupWindowPolicy` | Đây là quy tắc nghiệp vụ về thời hạn nhận hàng, không phải một tiện ích thời gian chung chung |
-| `isPickupWindowClosed` | Kết quả boolean trả lời một câu hỏi cụ thể và có chiều nghĩa rõ |
-| `orderReadyAt` | Mốc bắt đầu là lúc hàng sẵn sàng, không phải lúc tạo đơn hay lúc thanh toán |
-| `evaluatedAt` | Mốc được đem ra đánh giá, do bên gọi cung cấp để có thể kiểm thử |
-| `pickupWindow` | Khoảng thời gian được biểu diễn bằng `Duration`, tránh nhầm giây với mili giây |
-| `pickupDeadline` | Mốc kết thúc tính từ thời điểm sẵn sàng và khoảng cho phép |
+| `PickupWindowPolicy` | This is a business rule about pickup deadlines, not a generic time utility |
+| `isPickupWindowClosed` | Boolean result answers a specific question with clear polarity |
+| `orderReadyAt` | Start instant is when the order is ready, not order creation or payment time |
+| `evaluatedAt` | Instant being evaluated, supplied by the caller for testability |
+| `pickupWindow` | Time interval represented with `Duration`, avoiding seconds vs. milliseconds confusion |
+| `pickupDeadline` | End instant computed from ready time and allowed window |
 
-Đây là một mô hình **quy tắc thuần**: không tự gọi database, không lấy đồng hồ hiện tại và không phát sinh tác dụng phụ. Ở lớp ngoài, có thể truyền `clock.instant()` hoặc một `Instant` đã ghi nhận từ yêu cầu. Nếu nghiệp vụ sử dụng lịch mở cửa hay múi giờ địa phương, cần bổ sung quy tắc tương ứng; `Duration` đơn thuần không thể đại diện cho mọi loại lịch.
+This is a **pure rule** model: it does not call a database, read the current clock, or produce side effects. In outer layers, callers can pass `clock.instant()` or an `Instant` recorded from a request. If the domain involves store opening hours or local time zones, corresponding rules must be added; `Duration` alone cannot represent every kind of schedule.
 
-### 7.3. Kiểm thử ranh giới bằng JUnit 5
+### 7.3. Boundary Testing with JUnit 5
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -350,15 +350,15 @@ class PickupWindowPolicyTest {
 }
 ```
 
-Tên từng test truyền đạt **hành vi biên**: `staysOpenJustBeforeDeadline`, `closesAtExactDeadline`, `rejectsNonPositivePickupWindow`. Chúng giúp người sửa hiểu quy ước mà chỉ nhìn tên phương thức `isPickupWindowClosed` chưa chắc suy ra được. Dữ liệu thời gian cố định làm test có thể chạy lặp lại mà không phụ thuộc vào thời điểm thực thi.
+Each test name communicates **boundary behavior**: `staysOpenJustBeforeDeadline`, `closesAtExactDeadline`, `rejectsNonPositivePickupWindow`. They help maintainers understand conventions that looking only at `isPickupWindowClosed` might not immediately reveal. Fixed timestamps make tests repeatable regardless of when they run.
 
-Đây là ví dụ minh họa cho cách đặt tên và bảo vệ quy tắc. Một hệ thống thật còn cần xử lý các giá trị cực hạn của `Instant` và `Duration`, trạng thái thay đổi khi nhiều người đặt cùng lúc, và tính nhất quán với cách lưu thời điểm ở database nếu các rủi ro đó tồn tại.
+This example illustrates naming and rule protection. A real system also needs to handle extreme values of `Instant` and `Duration`, state changes under concurrent bookings, and consistency with how timestamps are stored in the database if those risks exist.
 
-## 8. Tên của dữ liệu, kết quả và ngoại lệ cần phản ánh trạng thái thật
+## 8. Names of Data, Outcomes, and Exceptions Must Reflect True State
 
-### 8.1. Phân biệt dữ liệu nguồn với dữ liệu đã xác nhận
+### 8.1. Distinguish Source Data from Verified Data
 
-Một pipeline nhận dữ liệu có thể trải qua các bước: nhận payload → phân tích cú pháp → xác thực → lưu bền vững. Nếu mỗi bước đều gọi biến là `request`, người đọc sẽ khó biết đã đi qua ranh giới tin cậy nào.
+An ingestion pipeline may pass through steps: receive payload → parse → validate → persist. If every step names the variable `request`, readers can hardly tell which trust boundaries have been crossed.
 
 ```java
 String rawCustomerId = httpRequest.customerId();
@@ -366,11 +366,11 @@ CustomerId parsedCustomerId = CustomerId.parse(rawCustomerId);
 Customer customer = customerRepository.findById(parsedCustomerId);
 ```
 
-Đặt `parsedCustomerId` giúp phân biệt dữ liệu đã chuyển thành đối tượng với chuỗi thô. Tuy nhiên, nếu `CustomerId.parse()` chỉ kiểm tra cú pháp, điều đó **chưa chứng minh** khách hàng đã tồn tại hay người gọi có quyền truy cập. Tên `authorizedCustomer` chỉ được dùng sau khi có cơ chế phân quyền phù hợp.
+Using `parsedCustomerId` distinguishes data converted into a domain object from the raw string. However, if `CustomerId.parse()` only checks syntax, that **does not prove** the customer exists or that the caller is authorized. A name like `authorizedCustomer` must only be used after an appropriate authorization mechanism has run.
 
-### 8.2. Tên kết quả phân biệt các khả năng quan trọng
+### 8.2. Outcome Names Distinguish Important Possibilities
 
-Phương thức `processPayment()` trả `boolean` bắt caller tự nhớ `true`/`false` nghĩa là gì. Nhưng thao tác thanh toán có thể có ít nhất các trạng thái: đã hoàn tất, bị từ chối, hoặc **chưa rõ kết quả do timeout**. Nếu đánh đồng timeout với thất bại đã xác nhận, hệ thống có thể thử lại và thu tiền hai lần.
+A `processPayment()` method returning `boolean` forces callers to remember what `true`/`false` mean. Yet a payment operation can have at least these states: captured, declined, or **outcome unknown due to timeout**. Equating a timeout with a confirmed failure can cause the system to retry and double-charge.
 
 ```java
 enum PaymentOutcome {
@@ -380,82 +380,82 @@ enum PaymentOutcome {
 }
 ```
 
-Những tên này làm cho khác biệt nghiệp vụ xuất hiện trong chữ ký và các nhánh xử lý. Tên `PENDING_RECONCILIATION` chỉ có giá trị nếu hệ thống thực sự có đường lưu trạng thái và đối soát; enum tự nó không bảo đảm quy trình phục hồi.
+These names make domain distinctions visible in signatures and handling branches. `PENDING_RECONCILIATION` is only valuable if the system actually has a state-persistence and reconciliation path; an enum by itself does not guarantee a recovery workflow.
 
-### 8.3. Exception nên nói rõ điều kiện thất bại
+### 8.3. Exceptions Should State the Failure Condition Clearly
 
-Tên `BusinessException`, `ProcessingException` hoặc `RuntimeException` có thể quá chung khi caller cần phân biệt lỗi để quyết định trả phản hồi hay retry. Những loại như `InsufficientInventoryException` hoặc `InvalidReservationException` giúp người đọc hiểu nguyên nhân.
+Names like `BusinessException`, `ProcessingException`, or `RuntimeException` can be too generic when callers need to distinguish errors to decide whether to return a response or retry. Types such as `InsufficientInventoryException` or `InvalidReservationException` help readers understand the root cause.
 
-Đừng tạo hàng chục lớp ngoại lệ chỉ để tên dài hơn. Nếu API đã có một kiểu kết quả miền nghiệp vụ rõ ràng, có thể dùng kết quả đó cho các tình huống bình thường; ngoại lệ tập trung cho trường hợp mà luồng chính không thể tiếp tục. Quan trọng là **phân loại phù hợp với quyết định mà caller cần thực hiện**.
+Do not create dozens of exception classes just for longer names. If an API already has a clear domain result type, it can be used for normal outcomes; reserve exceptions for cases where the main flow cannot proceed. What matters is **categorizing failures to match the decisions callers need to make**.
 
-## 9. Những kiểu đặt tên dễ gây nợ chất lượng
+## 9. Naming Patterns That Create Quality Debt
 
-| Kiểu tên | Vấn đề | Cách cải thiện |
+| Naming pattern | Problem | How to improve |
 | --- | --- | --- |
-| `a`, `b`, `x`, `tmp` ở phạm vi rộng | Không có thông tin để phân biệt | Dựa vào vai trò thực: `previousBalance`, `parsedAmount` |
-| `data`, `info`, `obj`, `list` | Lặp lại kiểu hoặc mô tả quá rộng | Gọi đúng chủ thể và trạng thái: `pendingPayments`, `invoiceLines` |
-| `doWork`, `handle`, `process` | Không nói loại công việc và tác dụng phụ | `validateInvoice`, `dispatchNotification` khi ngữ cảnh cần phân biệt |
-| `isNotDisabled`, `notAllowed` | Phủ định kép khiến điều kiện khó đọc | Chọn mệnh đề dương `isEnabled`, `canProceed` nếu diễn đạt được chính xác |
-| `total1`, `total2` | Không phân biệt trước và sau bước nào | `subtotalBeforeTax`, `totalAfterDiscount` |
-| `date` hoặc `timestamp` cho `long` | Thiếu mốc và đơn vị | `createdAtEpochMillis` hoặc `Instant createdAt` |
-| `discount` dùng khi giá trị là phần trăm | Mơ hồ về miền giá trị | `discountRate` cho `0..1`, `discountPercent` cho `0..100` |
-| `newUser`, `oldUser` | Ý nghĩa thay đổi theo thời điểm hoặc phiên bản | `userBeforeUpdate`, `userAfterUpdate` nếu đó là điều muốn nói |
-| `customerStringValue` | Tên lặp kiểu và quá dài | `customerId` với kiểu `CustomerId` hoặc `String` có hợp đồng |
-| `IUserService`, `UserServiceImpl` | Dễ làm tên chỉ phản ánh cấu trúc kỹ thuật | Ưu tiên tên theo vai trò thật khi có nhiều triển khai: `RemoteUserDirectory`, `CachedUserDirectory` |
+| `a`, `b`, `x`, `tmp` in wide scope | No information to distinguish roles | Base on actual role: `previousBalance`, `parsedAmount` |
+| `data`, `info`, `obj`, `list` | Repeats the type or is overly broad | Name the actual subject and state: `pendingPayments`, `invoiceLines` |
+| `doWork`, `handle`, `process` | Does not specify work type or side effects | `validateInvoice`, `dispatchNotification` when context needs distinction |
+| `isNotDisabled`, `notAllowed` | Double negation makes conditions hard to read | Choose positive phrasing `isEnabled`, `canProceed` if accurate |
+| `total1`, `total2` | Does not distinguish before/after which step | `subtotalBeforeTax`, `totalAfterDiscount` |
+| `date` or `timestamp` for `long` | Missing reference epoch and unit | `createdAtEpochMillis` or `Instant createdAt` |
+| `discount` used when value is a percentage | Ambiguous value range | `discountRate` for `0..1`, `discountPercent` for `0..100` |
+| `newUser`, `oldUser` | Meaning shifts with time or version | `userBeforeUpdate`, `userAfterUpdate` if that is intended |
+| `customerStringValue` | Redundant type repetition and verbose | `customerId` with type `CustomerId` or `String` with clear contract |
+| `IUserService`, `UserServiceImpl` | Tends to reflect technical structure only | Prefer names by actual role when multiple implementations exist: `RemoteUserDirectory`, `CachedUserDirectory` |
 
-Đây là **tín hiệu để đặt câu hỏi**, không phải danh sách cấm tuyệt đối. `handle()` có thể đủ rõ trong interface chuyên biệt như `EventHandler`, `value` có thể đủ rõ trong một hàm chuyển đổi ngắn, `oldValue` và `newValue` có thể đúng trong callback phát thông báo thay đổi. Hãy đánh giá bằng cách xem người đọc có thể suy luận chính xác mà không cần lần theo quá nhiều chi tiết hay không.
+These are **signals to ask questions**, not an absolute ban list. `handle()` can be clear enough in a dedicated interface like `EventHandler`, `value` can be clear in a short conversion helper, and `oldValue`/`newValue` can be right in a change-notification callback. Evaluate by asking whether a reader can reason accurately without tracing excessive details.
 
-### Đừng dùng tên để che giấu thiết kế sai
+### Do Not Use Names to Hide Poor Design
 
-Đổi `data` thành `customerProfileDataTransferObject` có thể khiến tên dài hơn nhưng không làm trách nhiệm rõ hơn nếu đối tượng vẫn chứa dữ liệu của khách hàng, hóa đơn, tồn kho và báo cáo cùng lúc. Khi thiếu ranh giới, cần tách dữ liệu hoặc logic trước khi chọn tên mới. Tương tự, một boolean `wasSuccessfullyProcessed` không giải quyết được việc hệ thống không phân biệt thất bại và kết quả chưa xác định.
+Renaming `data` to `customerProfileDataTransferObject` makes the name longer without clarifying responsibility if the object still bundles customer, invoice, inventory, and reporting data together. When boundaries are missing, separate data or logic before picking new names. Likewise, a boolean `wasSuccessfullyProcessed` does not solve a system's failure to distinguish errors from indeterminate results.
 
-## 10. Khi nào nên đổi tên và làm thế nào để đổi an toàn?
+## 10. When Should You Rename and How to Rename Safely?
 
-Đổi tên có thể là refactor hữu ích vì làm rõ ý nghĩa mà không thay đổi hành vi. Nhưng phạm vi sửa và tác động tương thích phải được kiểm soát.
+Renaming can be a helpful refactor because it clarifies meaning without changing behavior. Still, the scope of edits and compatibility impact must be controlled.
 
-1. **Xác định sự thật trước:** biến đại diện cho gì, đơn vị nào, trạng thái trước/sau bước nào, điều kiện đúng/sai là gì? Đọc code và kiểm thử liên quan; tránh tự suy từ tên sai hiện tại.
-2. **Chọn tên diễn đạt hợp đồng:** ưu tiên thuật ngữ thống nhất với miền nghiệp vụ, vừa đủ ngắn theo phạm vi dùng.
-3. **Tìm mọi nơi sử dụng:** IDE rename refactoring có thể cập nhật tham chiếu Java nhưng không chắc cập nhật SQL, JSON, YAML, reflection, script và consumer bên ngoài.
-4. **Phân biệt tên nội bộ với hợp đồng công khai:** đổi local variable thường an toàn hơn đổi public method, tên cột database hay tên field JSON.
-5. **Giữ nguyên hành vi trong refactor:** có kiểm thử cho các kết quả và điều kiện biên quan trọng; khi cần thay API, dùng adapter hoặc lộ trình phiên bản.
-6. **Review tính nhất quán:** tên mới phải khớp với kiểu dữ liệu, đơn vị, log, tài liệu, phương thức liên quan và các trường dữ liệu cùng nghĩa.
-7. **Kiểm chứng sau đổi:** chạy kiểm thử phù hợp, kiểm tra diff và rủi ro tương thích; đối với API hay schema, xác minh các bên sử dụng thực tế.
+1. **Establish the truth first:** what does the variable represent, in what unit, before/after which step, and what are the true/false conditions? Read the code and related tests; avoid inferring from the current misleading name.
+2. **Choose a name that expresses the contract:** prefer terminology consistent with the business domain, concise enough for its scope.
+3. **Find all usages:** IDE rename refactoring updates Java references, but may miss SQL, JSON, YAML, reflection, scripts, and external consumers.
+4. **Distinguish internal names from public contracts:** renaming a local variable is generally safer than renaming a public method, database column, or JSON field.
+5. **Preserve behavior during refactoring:** have tests covering key outcomes and edge cases; when an API change is needed, use adapters or a versioned rollout.
+6. **Review for consistency:** new names must match data types, units, logs, documentation, related methods, and synonymous fields.
+7. **Verify after renaming:** run relevant tests, inspect the diff and compatibility risks; for APIs or schemas, verify real consumers.
 
-Ví dụ, nếu một phương thức public `getTimeout()` trả `long` là mili giây, đổi thành `getTimeoutSeconds()` **không** làm nó trả giây. Đổi tên đúng phải đi kèm quyết định về hành vi: giữ `getTimeoutMillis()` cho caller cũ và bổ sung `getTimeout()` trả `Duration` là một hướng chuyển tiếp, nhưng cũng cần chính sách tương thích vì tên và kiểu trả về mới là API khác.
+For example, if a public method `getTimeout()` returns a `long` in milliseconds, renaming it to `getTimeoutSeconds()` does **not** make it return seconds. A proper rename must accompany behavior decisions: keeping `getTimeoutMillis()` for legacy callers and adding `getTimeout()` returning `Duration` is one transition path, though compatibility policy is still needed since the new name and return type form a different API.
 
-## 11. Checklist review tên gọi
+## 11. Naming Review Checklist
 
-Khi review một đoạn Java, hãy dùng những câu hỏi cụ thể sau:
+When reviewing a piece of Java code, use these concrete questions:
 
-- **Ý nghĩa:** nếu chỉ nhìn chữ ký và vài dòng xung quanh, người đọc có biết giá trị/điều kiện/hành động này là gì không?
-- **Chủ thể:** `status` là trạng thái của đối tượng nào; `count` đếm loại phần tử nào; `amount` là khoản tiền nào?
-- **Đơn vị:** có giá trị số nào phải mang tên `Millis`, `Seconds`, `Bytes`, `Meters`, `Cents`, `Percent` hoặc được đổi sang kiểu dữ liệu mạnh hơn không?
-- **Mốc thời gian:** tên có phân biệt `createdAt`, `expiresAt`, `duration`, `elapsedTime` và ngày theo lịch không?
-- **Boolean:** một biểu thức `if (...)` có đọc thành mệnh đề đúng rõ ràng không; có phủ định kép hoặc trường hợp trạng thái thứ ba bị mất không?
-- **Tác dụng phụ:** tên method có khiến caller hiểu nhầm một hành động ghi dữ liệu là truy vấn thuần không?
-- **Phạm vi:** tên có đủ rõ khi dùng ở một tệp khác, class khác hoặc API công khai không; có bị dài do lặp ngữ cảnh đã quá rõ không?
-- **Trạng thái dữ liệu:** tên có nói đúng dữ liệu đã được kiểm tra, xác thực, phân quyền hoặc lưu bền vững chưa?
-- **Tính nhất quán:** các khái niệm giống nhau có cùng thuật ngữ ở code, test, API và tài liệu không?
-- **Tương thích:** đổi tên này có ảnh hưởng tới caller, schema, message, JSON, reflection hay công cụ vận hành không?
+- **Meaning:** looking only at the signature and a few surrounding lines, can a reader tell what this value, condition, or action represents?
+- **Subject:** whose `status` is it; what elements does `count` count; which monetary amount is `amount`?
+- **Units:** should any numeric value carry `Millis`, `Seconds`, `Bytes`, `Meters`, `Cents`, `Percent`, or be replaced with a stronger data type?
+- **Timestamps:** do names distinguish `createdAt`, `expiresAt`, `duration`, `elapsedTime`, and calendar dates?
+- **Booleans:** does an `if (...)` expression read as a clear positive proposition; are there double negations or lost third states?
+- **Side effects:** could a method name mislead callers into thinking a write operation is a pure query?
+- **Scope:** is the name clear enough when used in another file, class, or public API; is it bloated by repeating obvious context?
+- **Data state:** does the name accurately reflect whether data has been validated, authenticated, authorized, or persisted?
+- **Consistency:** do identical concepts share the same terminology across code, tests, APIs, and documentation?
+- **Compatibility:** does this rename affect callers, schemas, messages, JSON, reflection, or operational tooling?
 
-Một review tốt không chỉ phê bình "tên chưa đẹp", mà nêu **điều đang mơ hồ**, **hệ quả có thể xảy ra** và **tên mới chính xác hơn**. Ví dụ: "`delay` có thể bị hiểu là giây; API nhận milliseconds, nên dùng `retryDelayMillis` hoặc đổi kiểu sang `Duration`" là góp ý có thể kiểm chứng.
+A good review does not merely criticize "not a great name"; it states **what is ambiguous**, **the possible consequence**, and **a more accurate name**. For instance: "`delay` could be mistaken for seconds; the API takes milliseconds, so use `retryDelayMillis` or switch the type to `Duration`" is actionable feedback.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-**Bài 1 — Nhận diện sai đơn vị.** Một API gửi thời gian chờ dưới dạng `timeout = 30`; phía server lưu `long` và dùng với `Thread.sleep(timeout)`. Người viết API mong muốn 30 giây. Hãy chỉ ra sai lệch, đề xuất tên cho tham số ở ranh giới, kiểu dữ liệu trong miền nghiệp vụ, và test giúp phát hiện lỗi chuyển đổi.
+**Exercise 1 — Identifying unit mismatches.** An API sends a timeout as `timeout = 30`; the server stores it in a `long` and passes it to `Thread.sleep(timeout)`. The API author intended 30 seconds. Point out the discrepancy, propose a parameter name at the boundary, a data type for the domain layer, and a test that detects conversion errors.
 
-**Bài 2 — Chọn tên đúng theo trạng thái.** Luồng thanh toán có các giá trị: số tiền khách muốn thanh toán, số tiền cổng thanh toán đã xác nhận thu, số tiền đã hoàn trả. Hãy đặt tên ba biến, giải thích vì sao không nên dùng `amount1`, `amount2`, `amount3`, và xác định những phép so sánh nào cần thêm đơn vị tiền tệ hoặc một kiểu `Money`.
+**Exercise 2 — Choosing names by state.** A payment flow handles these values: the amount the customer intends to pay, the amount confirmed captured by the payment gateway, and the amount refunded. Name all three variables, explain why `amount1`, `amount2`, and `amount3` should not be used, and identify which comparisons require adding a currency unit or a `Money` type.
 
-**Bài 3 — Tên boolean.** Cho các biến `ok`, `notError`, `done`, `flag`. Với chức năng đặt vé, hãy đặt lại tên để phân biệt: còn ghế, có quyền đặt, đã xác nhận thanh toán, đang chờ đối soát. Có trạng thái nào nên dùng enum thay vì boolean không? Vì sao?
+**Exercise 3 — Boolean naming.** Given variables `ok`, `notError`, `done`, `flag`. In a ticket-booking feature, rename them to distinguish: seats remaining, booking permission, payment confirmed, and pending reconciliation. Should any of these states use an enum instead of a boolean? Why?
 
-**Bài 4 — Phạm vi và tính tương thích.** Một thư viện có phương thức `long getTime()` trả epoch milliseconds và nhiều ứng dụng đang gọi. Hãy lập phương án đưa vào API mới diễn đạt rõ mốc thời gian (`Instant` hoặc tên có đơn vị) mà không làm hỏng ứng dụng cũ ngay lập tức; nêu điều kiện và thời điểm có thể ngừng hỗ trợ API trước.
+**Exercise 4 — Scope and compatibility.** A library has a method `long getTime()` returning epoch milliseconds and many applications call it. Design a plan to introduce a new API that clearly expresses the timestamp (`Instant` or unit-qualified name) without immediately breaking existing applications; specify the conditions and timing for retiring the old API.
 
-**Bài 5 — Đọc test như tài liệu.** Dựa trên `PickupWindowPolicy`, hãy viết thêm test cho thời điểm sau deadline một giây và thời điểm trước lúc hàng sẵn sàng; đặt tên test diễn tả quy tắc thay vì gọi `test1()` hoặc `caseA()`. Xác định quy tắc nghiệp vụ nào cần hỏi thêm trước khi đổi điều kiện `>=` thành `>`.
+**Exercise 5 — Reading tests as documentation.** Building on `PickupWindowPolicy`, write additional tests for one second past the deadline and a timestamp before the order is ready; give the tests names that describe rules instead of `test1()` or `caseA()`. Identify which business rules must be clarified before changing `>=` to `>`.
 
-Với mỗi bài, trả lời theo ba yếu tố: **ý nghĩa cần bảo toàn, tên/kiểu đề xuất, và cách kiểm chứng lựa chọn không tạo hành vi sai**.
+For each exercise, structure your answer around three elements: **meaning to preserve, proposed names/types, and how to verify the choice introduces no incorrect behavior**.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Đặt tên có chất lượng là một quyết định thiết kế nhỏ nhưng xuất hiện ở mọi nơi. **Tên theo ý nghĩa** giúp người đọc nhận ra khái niệm và hành vi; **tên theo đơn vị** giảm lỗi chuyển đổi và hiểu nhầm giá trị; **tên theo phạm vi** cung cấp đủ ngữ cảnh ở đúng nơi người khác cần sử dụng.
+Quality naming is a small design decision that appears everywhere. **Names by meaning** help readers recognize concepts and behaviors; **names by unit** reduce conversion errors and value misunderstandings; **names by scope** provide enough context right where others need to use them.
 
-Hãy chọn tên chính xác, nhất quán với từ vựng nghiệp vụ và khớp với kiểu dữ liệu cũng như hành vi thực. Đừng cố giải quyết mọi vấn đề bằng cách viết tên thật dài: khi một khái niệm phải mang quá nhiều thông tin trong tên, hãy xem lại mô hình dữ liệu, ranh giới phương thức và hợp đồng. Mã đáng đọc là mã mà người tiếp theo có thể hiểu **nó biểu diễn điều gì, dùng đơn vị nào, có thể tin vào cam kết nào và thay đổi ra sao** mà không cần đoán.
+Choose names that are precise, consistent with domain vocabulary, and aligned with both data types and actual behavior. Do not try to solve every problem by writing ultra-long names: when one concept has to carry too much information in its name, revisit the data model, method boundaries, and contracts. Readable code is code where the next person can understand **what it represents, what unit it uses, what guarantees can be trusted, and how to change it** without guessing.

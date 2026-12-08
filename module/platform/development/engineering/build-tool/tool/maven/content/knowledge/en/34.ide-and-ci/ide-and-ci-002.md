@@ -1,48 +1,48 @@
-# Đồng bộ JDK, Maven, settings và profile giữa IDE với terminal
+# Synchronizing JDK, Maven, Settings, and Profiles Between IDE and Terminal
 
-## 1. Vì sao cùng một pom.xml nhưng IDE và terminal build khác nhau?
+## 1. Why Do the IDE and Terminal Build Differently with the Same `pom.xml`?
 
-Trong một dự án Java dùng Maven, tình huống phổ biến là terminal chạy `mvn clean verify` thành công nhưng IDE báo lỗi import, dùng sai JDK, không tải được dependency, hoặc một bài kiểm thử chỉ hỏng khi chạy bằng nút Run trong IDE. Cũng có trường hợp IDE xanh nhưng CI đỏ dù cả ba môi trường đều mở cùng một `pom.xml`.
+In a Java project using Maven, a common scenario is that the terminal runs `mvn clean verify` successfully while the IDE reports import errors, uses the wrong JDK, fails to download a dependency, or a test only breaks when launched via the IDE's Run button. The reverse also happens: the IDE is green while CI is red, even though all three environments open the exact same `pom.xml`.
 
-Nguyên nhân thường không nằm ở Java source mà ở **ngữ cảnh thực thi Maven**:
+The root cause usually lies not in the Java source code, but in the **Maven execution context**:
 
-- **JDK chạy Maven**: JVM khởi động Maven, ảnh hưởng plugin, TLS, system properties và quy tắc kích hoạt profile theo JDK.
-- **JDK biên dịch**: JDK/Javac thực sự dùng bởi Compiler Plugin hoặc Maven Toolchains.
-- **JDK chạy tests và app**: có thể khác JDK importer, compiler và Maven runner.
-- **Phiên bản Maven**: Maven hệ thống, bản kèm IDE, hoặc Maven Wrapper trong repository.
-- **Maven settings**: user/global `settings.xml`, mirrors, repositories, proxies, server credentials, offline mode và local repository.
-- **Maven profiles**: kích hoạt theo `-P`, `settings.xml`, JDK, OS, properties, environment, file hoặc `activeByDefault`.
-- **Maven command-line và JVM options**: `.mvn/maven.config`, `.mvn/jvm.config`, `MAVEN_OPTS`, `MAVEN_ARGS`, các `-D...` riêng của Run Configuration.
-- **Working directory và scope**: root aggregator hay một module con; build Maven Runner hay biên dịch/bấm Run bằng cơ chế native IDE.
+- **JDK running Maven**: the JVM that starts Maven, affecting plugins, TLS, system properties, and JDK-based profile activation rules.
+- **Compiler JDK**: the actual JDK/`javac` used by the Compiler Plugin or Maven Toolchains.
+- **JDK running tests and the app**: may differ from the importer, compiler, and Maven runner JDKs.
+- **Maven version**: system Maven, the version bundled with the IDE, or the Maven Wrapper in the repository.
+- **Maven settings**: user/global `settings.xml`, mirrors, repositories, proxies, server credentials, offline mode, and local repository.
+- **Maven profiles**: activated via `-P`, `settings.xml`, JDK, OS, properties, environment, file existence, or `activeByDefault`.
+- **Maven command-line and JVM options**: `.mvn/maven.config`, `.mvn/jvm.config`, `MAVEN_OPTS`, `MAVEN_ARGS`, and Run Configuration-specific `-D...` flags.
+- **Working directory and scope**: aggregator root versus a child module; Maven Runner build versus native IDE compilation/Run.
 
-Mục tiêu không phải làm tất cả máy có cùng absolute path, mà là bảo đảm **các thông số có tác động đến build và test giống nhau theo chính sách dự án**, đồng thời ghi rõ những khác biệt được phép: đường dẫn JDK, local Maven cache, tài khoản repository và thông số máy.
+The goal is not to force every machine to have identical absolute paths, but to ensure **the parameters that affect builds and tests are identical per project policy**, while documenting permissible differences: JDK paths, local Maven cache locations, repository accounts, and machine-specific settings.
 
-Trong bài, ta sử dụng **Java 17, Maven 3.9.x**, một Maven project đơn module, hai profile `local`/`ci`, một resource được Maven filtering và bốn JUnit 5 tests. Bài thực hành kiểm tra rằng **IDE Maven Runner, terminal và CI** chọn đúng profile thay vì chỉ có trạng thái `BUILD SUCCESS` chung chung.
+In this lesson, we use **Java 17, Maven 3.9.x**, a single-module Maven project, two profiles `local`/`ci`, a Maven-filtered resource, and four JUnit 5 tests. The lab verifies that **the IDE Maven Runner, terminal, and CI** select the intended profile rather than relying on a generic `BUILD SUCCESS` status.
 
-## 2. Ma trận đối chiếu trước khi sửa cấu hình
+## 2. Comparison Matrix Before Changing Configuration
 
-| Thành phần | Terminal thường lấy từ đâu? | IDE có thể dùng gì khác? | Kiểm chứng |
+| Component | Where does the terminal usually get it? | What might the IDE use differently? | Verification |
 | --- | --- | --- | --- |
-| JDK chạy Maven | `JAVA_HOME`, PATH, launcher | JDK for importer / Maven runner JRE | `mvn -version` trong cả hai ngữ cảnh |
-| JDK compiler | Maven runtime JDK hoặc Toolchain | Project SDK / native IDE compiler | Compiler release, Toolchains logs, test bytecode |
-| JDK chạy tests | Surefire JVM/toolchain | Native JUnit Run Configuration JRE | Maven test và native JUnit runner phân biệt |
-| Maven binary | Lệnh `mvn` trên PATH hoặc `./mvnw` | Bundled Maven / Custom Maven / Wrapper | `mvn -version`, IDE Maven home |
-| User settings | `${user.home}/.m2/settings.xml` hoặc `-s` | User settings file override riêng | `help:effective-settings` an toàn |
-| Global settings | `${maven.home}/conf/settings.xml` hoặc `-gs` | Global settings của bản Maven IDE chọn | Maven home + effective settings |
-| Local repository | Default hoặc `-Dmaven.repo.local` | Local repository override | Path thực tế, dependency tree |
-| Active profiles | `-P`, settings, activation | Tích chọn IDE Profiles, runner options | `help:active-profiles` |
-| Maven CLI flags | Shell, `MAVEN_ARGS`, `.mvn/maven.config` | IDE runner options khác | Lệnh Maven thực được chạy |
-| Maven JVM flags | `MAVEN_OPTS`, `.mvn/jvm.config` | Importer/runner VM options | Log JVM, system properties |
-| Dependency resolution | settings, mirrors, repos, offline | Cache khác, proxy khác, offline toggle | Dependency tree và transfer logs |
-| Build goal | `clean verify`, `test`, `package` | Native Build Project hoặc một goal khác | Chạy cùng Maven goals trước khi so sánh |
+| JDK running Maven | `JAVA_HOME`, PATH, launcher | JDK for importer / Maven runner JRE | `mvn -version` in both contexts |
+| Compiler JDK | Maven runtime JDK or Toolchain | Project SDK / native IDE compiler | Compiler release, Toolchains logs, test bytecode |
+| JDK running tests | Surefire JVM/toolchain | Native JUnit Run Configuration JRE | Distinguish Maven test vs. native JUnit runner |
+| Maven binary | `mvn` on PATH or `./mvnw` | Bundled Maven / Custom Maven / Wrapper | `mvn -version`, IDE Maven home |
+| User settings | `${user.home}/.m2/settings.xml` or `-s` | Separate user settings file override | Safe `help:effective-settings` |
+| Global settings | `${maven.home}/conf/settings.xml` or `-gs` | Global settings of the IDE's selected Maven | Maven home + effective settings |
+| Local repository | Default or `-Dmaven.repo.local` | Local repository override | Actual path, dependency tree |
+| Active profiles | `-P`, settings, activation | Ticked IDE Profiles, runner options | `help:active-profiles` |
+| Maven CLI flags | Shell, `MAVEN_ARGS`, `.mvn/maven.config` | Different IDE runner options | Exact Maven command executed |
+| Maven JVM flags | `MAVEN_OPTS`, `.mvn/jvm.config` | Importer/runner VM options | JVM logs, system properties |
+| Dependency resolution | settings, mirrors, repos, offline | Different cache, different proxy, offline toggle | Dependency tree and transfer logs |
+| Build goal | `clean verify`, `test`, `package` | Native Build Project or a different goal | Run the exact same Maven goals before comparing |
 
-**Không đồng nhất “Project SDK = JDK chạy Maven”.** Một IDE có thể dùng JDK 17 để phân tích Java code nhưng dùng JVM 21 để chạy Maven; compiler có thể tiếp tục tạo bytecode Java 17 nhờ `maven.compiler.release=17`. Nếu một plugin có ràng buộc JDK khác, hai build vẫn có thể khác.
+**Do not equate "Project SDK = JDK running Maven."** An IDE can use JDK 17 for Java code analysis while using JVM 21 to run Maven; the compiler may still emit Java 17 bytecode thanks to `maven.compiler.release=17`. If a plugin has a different JDK constraint, the two builds can still diverge.
 
-## 3. Bốn loại version Java cần phân biệt
+## 3. Four Kinds of Java Versions to Distinguish
 
-### 3.1. JDK chạy Maven
+### 3.1. JDK Running Maven
 
-Lệnh từ terminal:
+Commands from the terminal:
 
 ```bash
 java -version
@@ -50,13 +50,13 @@ javac -version
 mvn -version
 ```
 
-`java -version` cho biết executable `java` mà shell tìm thấy; `javac -version` cho biết compiler nằm trên PATH; còn **`mvn -version` hiển thị Java version và Java home của JVM thực sự chạy Maven**. Đây là bằng chứng quan trọng nhất để so terminal với Maven Runner.
+`java -version` shows the `java` executable found by the shell; `javac -version` shows the compiler on PATH; while **`mvn -version` displays the Java version and Java home of the JVM actually running Maven**. This is the most important evidence when comparing the terminal with the Maven Runner.
 
-Nếu `java -version` báo 17 nhưng `mvn -version` báo 21, rất có thể `JAVA_HOME` và PATH khác nhau. Ngược lại, `javac -version` báo 21 nhưng Maven đang chạy JDK 17 cũng có thể xảy ra.
+If `java -version` reports 17 while `mvn -version` reports 21, `JAVA_HOME` and PATH likely disagree. Conversely, `javac -version` reporting 21 while Maven runs on JDK 17 can also happen.
 
-### 3.2. JDK dùng để compile
+### 3.2. JDK Used to Compile
 
-Trong POM:
+In the POM:
 
 ```xml
 <properties>
@@ -64,112 +64,112 @@ Trong POM:
 </properties>
 ```
 
-Khi Maven Compiler Plugin hỗ trợ `--release`, cấu hình này chọn target language/API của Java 17. Nó **không tự tải một JDK 17**, không có nghĩa Maven đang chạy JDK 17 và không đặt JRE cho nút Run của IDE. Nếu chạy `javac` quá cũ để hỗ trợ release 17, build vẫn fail.
+When Maven Compiler Plugin supports `--release`, this setting selects Java 17 as the target language/API. It **does not download a JDK 17**, does not mean Maven is running on JDK 17, and does not set the JRE for the IDE's Run button. If `javac` is too old to support release 17, the build still fails.
 
-### 3.3. JDK chạy unit tests
+### 3.3. JDK Running Unit Tests
 
-Maven Surefire Plugin chạy test bằng Java mà Maven/test fork configuration chọn. Maven Toolchains và tùy chọn riêng của Surefire có thể thay JVM dùng cho test. Trong IDE, nút Run trên một test class có thể chạy bằng **IDE JUnit runner**, không đi qua Surefire và không nhận đúng Maven profiles/system properties.
+The Maven Surefire Plugin runs tests using the Java chosen by Maven or the test fork configuration. Maven Toolchains and Surefire-specific options can change the JVM used for tests. In an IDE, clicking Run on a test class may launch the **IDE JUnit runner**, bypassing Surefire and missing Maven profiles/system properties.
 
-Vì vậy phải phân biệt hai bằng chứng:
+Therefore, distinguish two forms of evidence:
 
-- `./mvnw -Pci ... test` chạy **Maven Surefire**.
-- Nhấn Run cạnh `@Test` chạy **IDE test runner** trừ khi IDE được cấu hình delegate build/test đến Maven.
+- `./mvnw -Pci ... test` runs **Maven Surefire**.
+- Clicking Run next to `@Test` runs the **IDE test runner** unless the IDE is configured to delegate build/test to Maven.
 
-Đừng lấy một native IDE JUnit PASS để kết luận một Maven profile đã được kích hoạt.
+Do not take a native IDE JUnit PASS as proof that a Maven profile was activated.
 
-### 3.4. JDK chạy ứng dụng
+### 3.4. JDK Running the Application
 
-Run Configuration có thể chọn JRE riêng, khác compiler/Maven. Một app được compile cho release 17 vẫn có thể fail ở runtime nếu chạy dưới JRE 11 với `UnsupportedClassVersionError`.
+A Run Configuration can pick its own JRE, separate from the compiler and Maven. An app compiled for release 17 can still fail at runtime with `UnsupportedClassVersionError` if run under JRE 11.
 
-Khi debug lỗi, ghi cụ thể JDK **Maven / compiler / tests / ứng dụng**, thay vì nói mơ hồ “dự án dùng Java 17”.
+When debugging errors, specify the **Maven / compiler / test / application** JDK explicitly, rather than vaguely saying "the project uses Java 17."
 
-## 4. Đồng bộ Maven binary bằng Maven Wrapper
+## 4. Synchronizing the Maven Binary with the Maven Wrapper
 
-Một shell có thể gọi Maven 3.9.x trong khi IDE dùng bản Maven bundled khác; kết quả của Maven core, plugin resolver, model builder và profile behavior có thể khác.
+A shell might invoke Maven 3.9.x while an IDE uses a different bundled Maven version; behavior of Maven core, the plugin resolver, the model builder, and profile activation can differ.
 
-Maven Wrapper cung cấp lệnh nằm trong repository:
+The Maven Wrapper provides commands stored in the repository:
 
 ```bash
 ./mvnw -version
 ./mvnw -B clean verify
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\mvnw.cmd -version
 .\mvnw.cmd -B clean verify
 ```
 
-Wrapper giúp sử dụng **Maven distribution đã pin** trong `.mvn/wrapper/maven-wrapper.properties`. Nó không tự cài JDK phù hợp cho mọi máy và không tự đồng bộ `settings.xml`, environment variables hay local repository. Những phần đó phải được cấu hình riêng.
+The Wrapper enforces the **pinned Maven distribution** in `.mvn/wrapper/maven-wrapper.properties`. It does not automatically install an appropriate JDK on every machine, nor does it synchronize `settings.xml`, environment variables, or the local repository. Those must be configured separately.
 
-### 4.1. Khởi tạo Wrapper một lần và review vào Git
+### 4.1. Initialize the Wrapper Once and Review in Git
 
-Ví dụ, khi project chưa có Wrapper và Maven hệ thống đã cài:
+For example, when a project does not yet have a Wrapper and system Maven is installed:
 
 ```bash
 mvn -N org.apache.maven.plugins:maven-wrapper-plugin:3.3.2:wrapper -Dmaven=3.9.9
 ```
 
-Đây là lệnh **thiết lập project**; chạy một lần theo quy trình, review các file được sinh ra rồi commit những thành phần Wrapper cần thiết. Maven 3.9.9 ở ví dụ là một **version được pin để học**, không khẳng định là bản mới nhất.
+This is a **project setup** command; run it once per procedure, review the generated files, and commit the necessary Wrapper components. Maven 3.9.9 in the example is a **pinned version for learning**, not a claim that it is the latest release.
 
-Sau khi đã có Wrapper, cả terminal, IDE và CI nên chọn **Maven Wrapper**, không mỗi môi trường tự dùng bundled/system Maven khác. Dùng `./mvnw -version` làm lệnh đối chiếu.
+Once the Wrapper is present, terminal, IDE, and CI should all select **Maven Wrapper**, rather than each environment using a different bundled/system Maven. Use `./mvnw -version` as the reference check.
 
-### 4.2. Những điểm cần kiểm khi Wrapper không hoạt động
+### 4.2. What to Check When the Wrapper Fails
 
-- Wrapper scripts `mvnw`, `mvnw.cmd` và `.mvn/wrapper/maven-wrapper.properties` có đủ trong checkout?
-- Script trên Unix có quyền thực thi? Nếu repository không bảo toàn mode, cần xử lý đúng trong Git.
-- `distributionUrl` dùng HTTPS/nguồn tin cậy và được phép qua firewall/proxy?
-- Mirror/settings có cho tải Maven distribution và plugins không?
-- IDE có thực sự chọn Wrapper, hay chỉ tìm thấy nó nhưng vẫn dùng Maven home khác?
-- `./mvnw -version` có in đúng pinned Maven version?
-- Maven Wrapper không biến `JAVA_HOME` thành JDK 17; cần kiểm `Java home` riêng.
+- Are the Wrapper scripts `mvnw`, `mvnw.cmd`, and `.mvn/wrapper/maven-wrapper.properties` all present in the checkout?
+- Does the Unix script have execute permission? If the repository did not preserve the file mode, fix it properly in Git.
+- Does `distributionUrl` use HTTPS/a trusted source and pass through firewalls/proxies?
+- Do mirror/settings allow downloading the Maven distribution and plugins?
+- Did the IDE actually select the Wrapper, or did it detect it while still using a different Maven home?
+- Does `./mvnw -version` print the pinned Maven version?
+- The Maven Wrapper does not turn `JAVA_HOME` into JDK 17; check `Java home` separately.
 
-Không vô tình kiểm tra checksum hoặc nguồn tải Wrapper bằng cách bỏ qua TLS verification hoặc tắt bảo mật repository. Tổ chức có thể yêu cầu tải qua artifact mirror được phê duyệt.
+Do not bypass checksums or disable TLS verification/repository security just to debug Wrapper downloads. Organizations may require downloading through an approved artifact mirror.
 
-## 5. Maven settings: hai file nguồn và cách ghi đè
+## 5. Maven Settings: Two Source Files and Override Precedence
 
-Theo Apache Maven, các settings phổ biến là:
+Per Apache Maven, common settings locations are:
 
 ```text
 ${maven.home}/conf/settings.xml        global settings
 ${user.home}/.m2/settings.xml         user settings
 ```
 
-Maven kết hợp settings ở hai mức, thường **user settings ưu tiên** khi có giá trị đè. Khi IDE dùng Maven home khác, nó cũng có thể dùng **global settings khác**. IDE còn cho phép chỉ định riêng **user settings file** và **local repository**, nên cùng một user account vẫn có thể resolve dependencies khác nhau.
+Maven merges settings from both levels, with **user settings taking precedence** on conflicting values. When an IDE uses a different Maven home, it may also pick up **different global settings**. IDEs also allow overriding the **user settings file** and **local repository**, so the same user account can still resolve dependencies differently.
 
-Dùng CLI khi cần một file settings được cấp riêng:
+Use the CLI when an environment-specific settings file is provided:
 
 ```bash
 ./mvnw -s /path/to/approved-settings.xml -B clean verify
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\mvnw.cmd -s 'C:\path\to\approved-settings.xml' -B clean verify
 ```
 
-Đường dẫn `/path/to/...` và `C:\path\to\...` là **placeholder đường dẫn môi trường**, phải thay bằng file thật. Không commit file settings chứa credentials vào repository.
+Paths `/path/to/...` and `C:\path\to\...` are **environment path placeholders** and must be replaced with real files. Never commit a settings file containing credentials to the repository.
 
-### 5.1. Settings có thể cấu hình gì?
+### 5.1. What Can Settings Configure?
 
-| Element | Vai trò |
+| Element | Role |
 | --- | --- |
-| `<localRepository>` | Nơi cache/download artifacts |
-| `<servers>` | Credentials và cấu hình server theo ID |
+| `<localRepository>` | Where artifacts are cached/downloaded |
+| `<servers>` | Credentials and server config keyed by ID |
 | `<mirrors>` | Mirror/proxy repository destinations |
-| `<proxies>` | Proxy mạng dùng bởi Maven |
-| `<profiles>` | Properties, repositories, pluginRepositories và activation được phép trong settings |
-| `<activeProfiles>` | Các ID profile mặc định được bật trong settings |
-| `<offline>` | Trạng thái Maven offline |
-| `<pluginGroups>` | Nhóm plugin dùng khi gọi goal qua prefix |
+| `<proxies>` | Network proxies used by Maven |
+| `<profiles>` | Properties, repositories, pluginRepositories, and activation permitted in settings |
+| `<activeProfiles>` | Profile IDs enabled by default in settings |
+| `<offline>` | Maven offline state |
+| `<pluginGroups>` | Plugin groups used when invoking goals by prefix |
 
-Settings profiles **không có đầy đủ khả năng của POM build profiles**: không đặt mọi cấu hình build plugin/execution trực tiếp trong settings như một POM. Các cấu hình như Maven Compiler Plugin, resources filtering và test configuration chính nên nằm trong project `pom.xml`.
+Settings profiles **do not have the full capabilities of POM build profiles**: do not put build plugin/execution configurations directly into settings as if it were a POM. Core configurations like Maven Compiler Plugin, resource filtering, and test configuration belong in the project `pom.xml`.
 
-### 5.2. Ví dụ mirror không chứa secret
+### 5.2. Secret-Free Mirror Example
 
-Một settings **chỉ minh họa**:
+An **illustrative-only** settings snippet:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
@@ -186,63 +186,63 @@ Một settings **chỉ minh họa**:
 </settings>
 ```
 
-Domain `example.invalid` **không phải repository có thật**. Dùng nó nguyên xi sẽ gây lỗi tải dependency; chỉ thay URL khi tổ chức đã cấp mirror phù hợp. Không điền username/password/token vào POM hoặc ví dụ chia sẻ.
+The domain `example.invalid` is **not a real repository**. Using it as-is will cause dependency download failures; only replace the URL when your organization provides a valid mirror. Never embed usernames/passwords/tokens in a POM or shared example.
 
-Nếu IDE dùng settings chứa mirror doanh nghiệp còn terminal dùng mặc định, terminal có thể gặp 401/403, PKIX/TLS, timeout hoặc tải artifacts khác. Khi đó việc sửa `pom.xml` thường **không phải giải pháp đúng**.
+If the IDE uses settings containing a corporate mirror while the terminal uses defaults, the terminal may hit 401/403, PKIX/TLS errors, timeouts, or fetch different artifacts. In that case, editing `pom.xml` is usually **not the right fix**.
 
-### 5.3. Local repository không đồng nghĩa remote repository
+### 5.3. Local Repository Is Not a Remote Repository
 
-Default Maven local repository là `${user.home}/.m2/repository`. Có thể chỉ định path kiểm chứng:
+The default Maven local repository is `${user.home}/.m2/repository`. You can specify a path for verification:
 
 ```bash
 ./mvnw -Dmaven.repo.local=/path/to/qa-m2 -B clean verify
 ```
 
-Nó đổi nơi cache local, **không** thay GAV và không tự thêm một remote repository. IDE local repository override và terminal `-Dmaven.repo.local` khác nhau có thể giải thích vì sao một bên có dependency đã cache và bên kia phải download.
+This changes the local cache location; it **does not** alter GAV coordinates or automatically add a remote repository. Different IDE local repository overrides vs. terminal `-Dmaven.repo.local` can explain why one side already has a cached dependency while the other must download it.
 
-Không xoá toàn bộ `~/.m2` chỉ để xử lý lỗi import IDE. Nên đối chiếu version, repo path, mirror và POM trước; chỉ dọn những artifact cache cụ thể khi có bằng chứng và quyền phù hợp.
+Do not delete all of `~/.m2` just to fix an IDE import error. Compare versions, repo paths, mirrors, and POM first; only purge specific cached artifacts when backed by evidence and proper permissions.
 
-## 6. Đọc effective settings mà không lộ credentials
+## 6. Inspecting Effective Settings Without Exposing Credentials
 
-Maven Help Plugin hỗ trợ `effective-settings` để hiển thị settings sau khi kết hợp global/user. Ví dụ:
+The Maven Help Plugin supports `effective-settings` to display settings after merging global and user configs. For example:
 
 ```bash
 ./mvnw -B org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-settings -DshowPasswords=false
 ```
 
-`showPasswords=false` là mặc định của goal ở plugin tương ứng. **Không dùng `-DshowPasswords=true` trong CI hoặc chia sẻ logs.** Dù passwords được ẩn, effective settings vẫn có thể chứa URL nội bộ, tên máy, repository path, username hoặc thông tin nhạy cảm khác; hãy rà soát trước khi upload/đưa vào ticket.
+`showPasswords=false` is the default for that goal in this plugin. **Do not use `-DshowPasswords=true` in CI or shared logs.** Even with passwords hidden, effective settings may still expose internal URLs, hostnames, repository paths, usernames, or other sensitive details; review before uploading or attaching to tickets.
 
-Để so IDE với terminal:
+To compare the IDE with the terminal:
 
-1. Kiểm Maven home và user settings file được chọn ở IDE.
-2. Kiểm `mvn -version`/Wrapper version và global settings thuộc Maven home đó.
-3. Chạy đúng goal effective-settings trong **IDE Maven Runner**, không chỉ trong IDE terminal.
-4. So mirror IDs, repository URLs, offline flag và local repository.
-5. Không so nội dung secrets giữa hai file bằng cách in plaintext ra chat/log.
+1. Check the Maven home and user settings file selected in the IDE.
+2. Check `mvn -version`/Wrapper version and global settings belonging to that Maven home.
+3. Run the exact `effective-settings` goal inside the **IDE Maven Runner**, not just in the IDE terminal.
+4. Compare mirror IDs, repository URLs, offline flag, and local repository.
+5. Do not compare secret contents between files by printing plaintext to chat/logs.
 
-Nếu CLI dùng `-s` riêng, mọi lệnh đối chiếu phải dùng cùng flag; nếu quên, `help:effective-settings` có thể báo khác với build lỗi.
+If the CLI uses a custom `-s`, every comparison command must pass the same flag; forgetting it causes `help:effective-settings` to report something different from the failing build.
 
-## 7. Profile Maven hoạt động ở đâu và kích hoạt thế nào?
+## 7. Where Do Maven Profiles Live and How Are They Activated?
 
-Maven profiles có thể định nghĩa trong project `pom.xml`, trong user settings hoặc global settings. Chúng được kích hoạt bởi nhiều cơ chế:
+Maven profiles can be defined in the project `pom.xml`, user settings, or global settings. They are activated through several mechanisms:
 
-- Tường minh bằng `-PprofileId`.
-- Danh sách `<activeProfiles>` trong settings.
-- `activeByDefault` trong POM.
-- Điều kiện JDK, OS, system/user property, environment variable, packaging hoặc file existence theo plugin/Maven version.
+- Explicitly with `-PprofileId`.
+- The `<activeProfiles>` list in settings.
+- `activeByDefault` in the POM.
+- Conditions on JDK, OS, system/user properties, environment variables, packaging, or file existence depending on plugin/Maven version.
 
-Lệnh minh họa:
+Illustrative commands:
 
 ```bash
 ./mvnw -Plocal clean verify
 ./mvnw -Pci clean verify
 ```
 
-Nếu mỗi profile thay dependency, resource filtering hoặc compiler options, hai lệnh có thể tạo artifacts khác nhau dù dùng cùng Java source.
+If each profile alters dependencies, resource filtering, or compiler options, the two commands can produce different artifacts from the exact same Java source.
 
-### 7.1. `activeByDefault` có thể gây lệch khó thấy
+### 7.1. `activeByDefault` Can Cause Subtle Divergence
 
-Khi một profile trong POM dùng:
+When a profile in the POM uses:
 
 ```xml
 <activation>
@@ -250,17 +250,17 @@ Khi một profile trong POM dùng:
 </activation>
 ```
 
-nó thường chỉ active nếu **không có profile khác trong cùng POM được kích hoạt**. Khi IDE bật `ci` còn terminal không bật gì, một profile default có thể bị vô hiệu và những properties/dependencies thay đổi.
+it is typically only active if **no other profile in the same POM is activated**. If the IDE enables `ci` while the terminal enables nothing, a default profile may be deactivated and properties/dependencies shift.
 
-Bài thực hành **không** dùng `activeByDefault`. Thay vào đó, luôn yêu cầu `-Plocal` hoặc `-Pci` rõ ràng; trường hợp không chọn profile được gắn giá trị `unselected` để test phát hiện.
+This lab **does not** use `activeByDefault`. Instead, it always requires explicit `-Plocal` or `-Pci`; when no profile is selected, the value defaults to `unselected` so tests catch the omission.
 
-### 7.2. Profile cùng ID ở settings và POM
+### 7.2. Same Profile ID in Settings and POM
 
-Profile activation được xử lý theo từng container model; profile trong settings và profile trong POM không thể được hiểu đơn giản như một “global profile object” duy nhất. Những properties có thể bị ảnh hưởng bởi precedence giữa user/CLI/POM/profile. Vì vậy tránh đặt profile ID trùng nhưng ý nghĩa khác nhau ở settings và POM; hãy kiểm **active profile list và effective POM** thực tế.
+Profile activation is evaluated per model container; a profile in settings and a profile in the POM cannot simply be treated as a single "global profile object." Properties can also be affected by precedence between user/CLI/POM/profile levels. Therefore, avoid reusing the same profile ID with different meanings in settings and POM; inspect the actual **active profile list and effective POM**.
 
-### 7.3. Profile theo environment có thể bất ngờ
+### 7.3. Environment-Based Profiles Can Be Surprising
 
-Ví dụ POM profile:
+Example POM profile fragment:
 
 ```xml
 <activation>
@@ -271,13 +271,13 @@ Ví dụ POM profile:
 </activation>
 ```
 
-Nếu CI process có `BUILD_FLAVOR=ci`, Maven có thể kích hoạt profile. IDE khởi chạy trước khi environment variable được cập nhật có thể **không** nhìn thấy biến đó trong process environment của nó.
+If the CI process has `BUILD_FLAVOR=ci`, Maven activates the profile. An IDE launched before that environment variable was updated might **not** see the variable in its process environment.
 
-Ví dụ trên chỉ là **một activation fragment**, không phải POM đầy đủ. Với một bài build cần tái lập, nên truyền `-Pci` và những user properties bắt buộc một cách tường minh, thay vì dựa vào biến tình cờ của máy.
+The snippet above is **only an activation fragment**, not a complete POM. For reproducible builds, pass `-Pci` and required user properties explicitly rather than relying on incidental machine environment variables.
 
-## 8. Kiểm tra active profiles và effective POM
+## 8. Checking Active Profiles and Effective POM
 
-Ba lệnh quan trọng:
+Three essential commands:
 
 ```bash
 ./mvnw -B org.apache.maven.plugins:maven-help-plugin:3.5.2:active-profiles
@@ -285,20 +285,20 @@ Ba lệnh quan trọng:
 ./mvnw -B org.apache.maven.plugins:maven-help-plugin:3.5.2:evaluate -Dexpression=maven.compiler.release -q -DforceStdout
 ```
 
-Khi cần xem profile cụ thể:
+When inspecting a specific profile:
 
 ```bash
 ./mvnw -Plocal -B org.apache.maven.plugins:maven-help-plugin:3.5.2:active-profiles
 ./mvnw -Pci -B org.apache.maven.plugins:maven-help-plugin:3.5.2:active-profiles
 ```
 
-Lệnh `active-profiles` cho biết profile nào đang active trong ngữ cảnh đó; `effective-pom` cho biết project model sau inheritance, profiles và configuration được áp dụng. Câu lệnh `evaluate` giúp xem một Maven expression/property trong project, không tự xác nhận JVM chạy Maven nếu expression chỉ là compiler release.
+`active-profiles` shows which profiles are active in that context; `effective-pom` shows the project model after inheritance, profiles, and configurations are applied. The `evaluate` command prints a Maven expression/property in the project, though it does not prove which JVM is running Maven if the expression is only the compiler release.
 
-**Đừng dùng mỗi `mvn help:active-profiles` từ IDE terminal rồi suy ra Maven Runner của IDE dùng cùng settings.** Terminal tích hợp là một shell; Maven import/build runner có thể dùng Maven/JDK/settings/profiles riêng.
+**Do not run `mvn help:active-profiles` in the IDE terminal and assume the IDE's Maven Runner uses the same settings.** The integrated terminal is a shell; the IDE's Maven import/build runner may use a separate Maven binary, JDK, settings file, or profiles.
 
-### 8.1. Ghi report theo lệnh Maven, không ghi secrets
+### 8.1. Recording Reports from Maven Commands Without Leaking Secrets
 
-Một form so sánh gọn:
+A concise comparison template:
 
 ```text
 Field                      IDE Maven Runner       Terminal
@@ -313,52 +313,52 @@ Dependency resolution      ...                    ...
 Test count/result          ...                    ...
 ```
 
-Điền **giá trị thật đã kiểm** của từng môi trường. Không commit file effective-settings có credentials hoặc địa chỉ nội bộ nếu tài liệu sẽ public.
+Fill in **actual verified values** from each environment. Never commit an effective-settings output containing credentials or internal addresses if the document will be public.
 
-## 9. .mvn/maven.config và .mvn/jvm.config: không cùng mục đích
+## 9. `.mvn/maven.config` and `.mvn/jvm.config`: Different Purposes
 
-Khi project dùng Maven 3.9.x, có thể lưu CLI flags chung trong `.mvn/maven.config`:
+When a project uses Maven 3.9.x, shared CLI flags can be stored in `.mvn/maven.config`:
 
 ```text
 --no-transfer-progress
 --fail-at-end
 ```
 
-**Maven 3.9.0+ yêu cầu mỗi argument của `.mvn/maven.config` nằm trên một dòng riêng.** Bắt đầu từ Maven 3.9.3, dòng `#` có thể được hiểu là comment trong file này; đừng áp dụng giả định đó cho mọi bản Maven cũ.
+**Maven 3.9.0+ requires each argument in `.mvn/maven.config` to be on its own line.** Starting in Maven 3.9.3, `#` lines can be treated as comments in this file; do not assume that holds for older Maven versions.
 
-File `.mvn/jvm.config` là **JVM startup options** cho Maven launcher, ví dụ:
+`.mvn/jvm.config` holds **JVM startup options** for the Maven launcher, for example:
 
 ```text
 -Xmx768m
 -Dfile.encoding=UTF-8
 ```
 
-Không để `-Xmx768m` trong `.mvn/maven.config` và không để `-Pci` trong `.mvn/jvm.config`: file thứ nhất chứa Maven CLI args, file thứ hai chứa JVM args.
+Do not put `-Xmx768m` in `.mvn/maven.config` and do not put `-Pci` in `.mvn/jvm.config`: the first file holds Maven CLI args, and the second holds JVM args.
 
-Cả hai có thể commit vào Git nếu **không chứa secrets hoặc absolute paths cá nhân** và mọi thành viên đồng thuận về defaults.
+Both can be committed to Git if they **contain no secrets or personal absolute paths** and everyone agrees on the defaults.
 
-### 9.1. Vì sao không commit profile -Pci làm mặc định?
+### 9.1. Why Not Commit `-Pci` as a Default Profile?
 
-Nếu `.mvn/maven.config` chứa `-Pci`, terminal có thể tự động bật CI profile cho mọi command. IDE có thể có lựa chọn “Use settings from .mvn/maven.config” hoặc cách importer xử lý khác, khiến người dùng khó hiểu vì sao profile lệch.
+If `.mvn/maven.config` contains `-Pci`, the terminal automatically activates the CI profile for every command. The IDE might have a "Use settings from .mvn/maven.config" toggle or handle imports differently, making it hard to tell why profiles diverge.
 
-Trong bài thực hành, giữ `.mvn/maven.config` **chỉ có flags vô hại**, rồi chọn `-Plocal`/`-Pci` tường minh ở cả IDE và terminal.
+In this lab, keep `.mvn/maven.config` **limited to harmless flags**, and choose `-Plocal` or `-Pci` explicitly in both the IDE and terminal.
 
-### 9.2. MAVEN_OPTS, MAVEN_ARGS, JAVA_TOOL_OPTIONS
+### 9.2. `MAVEN_OPTS`, `MAVEN_ARGS`, `JAVA_TOOL_OPTIONS`
 
-- `MAVEN_OPTS`: JVM options khi Maven launcher khởi động JVM, ví dụ `-Xmx1g`.
-- `MAVEN_ARGS`: từ Maven 3.9.0, có thể thêm Maven CLI args trước những arguments người dùng nhập.
-- `JAVA_TOOL_OPTIONS`/`JDK_JAVA_OPTIONS`: Java launcher/JVM có thể áp dụng theo cơ chế riêng, ảnh hưởng nhiều Java processes, không chỉ Maven.
-- `.mvn/jvm.config`: JVM options theo project qua Maven launcher.
+- `MAVEN_OPTS`: JVM options when the Maven launcher starts the JVM, e.g., `-Xmx1g`.
+- `MAVEN_ARGS`: since Maven 3.9.0, prepends Maven CLI args before user-supplied arguments.
+- `JAVA_TOOL_OPTIONS`/`JDK_JAVA_OPTIONS`: applied by the Java launcher/JVM itself, affecting many Java processes beyond Maven.
+- `.mvn/jvm.config`: per-project JVM options passed via the Maven launcher.
 
-Một terminal có `MAVEN_ARGS=-Pci` nhưng IDE process không kế thừa biến đó có thể gây khác profile. Một IDE chạy từ desktop icon thường không nhận environment từ shell mới mở sau đó. Trước khi so profile, kiểm environment của **process thực sự chạy Maven**.
+A terminal with `MAVEN_ARGS=-Pci` while the IDE process did not inherit that variable can cause profile divergence. An IDE launched from a desktop icon typically does not pick up environment variables set later in a new shell. Before comparing profiles, inspect the environment of **the process actually executing Maven**.
 
-Không in nguyên môi trường ra ticket vì có thể chứa tokens/secrets. Chỉ xem các biến liên quan và redact khi chia sẻ.
+Do not dump the entire environment into tickets since it may contain tokens/secrets. Inspect only relevant variables and redact before sharing.
 
-## 10. Dự án Java 17 thực hành: phát hiện sai profile bằng test
+## 10. Hands-On Java 17 Project: Catching Profile Mismatches with Tests
 
-Dự án có POM một module, hai Maven profiles, resource được filter và bốn JUnit 5 testcases.
+The project has a single-module POM, two Maven profiles, a filtered resource, and four JUnit 5 test cases.
 
-Cấu trúc:
+Structure:
 
 ```text
 env-parity-lab/
@@ -375,16 +375,16 @@ env-parity-lab/
 │   └── test/java/dev/parity/
 │       ├── BuildInfoTest.java
 │       └── MainTest.java
-└── target/                     (tạo sau khi Maven build)
+└── target/                     (generated after Maven build)
 ```
 
-**Lưu ý:** Wrapper files không có sẵn trong cấu trúc này. Sau khi chạy goal wrapper ở mục 4, có thêm `mvnw`, `mvnw.cmd` và `.mvn/wrapper/...`. Nếu chưa tạo Wrapper, thay `./mvnw` bằng `mvn` trong các lệnh thực hành. Để đạt parity lâu dài, nên review và commit Wrapper theo policy.
+**Note:** Wrapper files are not pre-created in this layout. After running the wrapper goal in section 4, `mvnw`, `mvnw.cmd`, and `.mvn/wrapper/...` are added. If you haven't created the Wrapper yet, substitute `mvn` for `./mvnw` in the lab commands. For long-term parity, review and commit the Wrapper per policy.
 
-Trong bài demo, POM quy định Maven 3.9.x/JDK 17 cho **JVM chạy Maven** bằng Enforcer Plugin. Phần Toolchains sau bài sẽ giải thích cách thiết kế khác khi Maven runtime và compiler JDK được phép tách ra.
+In this demo, the POM enforces Maven 3.9.x and JDK 17 for the **JVM running Maven** via the Enforcer Plugin. Section 19 on Toolchains later explains an alternative design when the Maven runtime and compiler JDK are allowed to differ.
 
-## 11. POM hoàn chỉnh: pin toolchain yêu cầu, resource filtering, Surefire và profiles
+## 11. Complete POM: Pinning Toolchain Requirements, Resource Filtering, Surefire, and Profiles
 
-Tệp `env-parity-lab/pom.xml`:
+File `env-parity-lab/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -491,24 +491,24 @@ Tệp `env-parity-lab/pom.xml`:
 </project>
 ```
 
-**Điểm kỹ thuật đáng chú ý:**
+**Notable technical details:**
 
-1. `demo.active.profile=unselected` ở phần properties mặc định giúp nhận ra profile bị bỏ quên.
-2. Profile `local` hoặc `ci` ghi đè property này khi được bật.
-3. Resource filtering thay `${demo.active.profile}` bằng giá trị profile hiệu lực khi chạy phase `process-resources`.
-4. Surefire truyền **`expectedFlavor` độc lập từ command** vào JVM tests, để test so được mong đợi của CI/developer với resource đã filter. Đây là phép thử phát hiện IDE/CLI chọn profile khác.
-5. `expectedFlavor=UNSET` là sentinel; nếu không truyền `-DexpectedFlavor=...`, test sẽ fail có chủ đích, tránh build xanh giả.
-6. Enforcer `requireJavaVersion [17,18)` yêu cầu Maven JVM chạy Java 17.x; `requireMavenVersion [3.9,4.0)` yêu cầu Maven 3.9.x. Nếu dùng Java 21 cho Maven runtime dù compiler release là 17, demo **cố ý fail** để chứng minh khác biệt.
-7. Plugin versions được pin trong POM để IDE/terminal/CI không ngầm chọn các default plugin versions khác nhau.
-8. Plugin Enforcer `enforce` mặc định gắn với phase `validate` khi execution không chỉ định phase khác, nên lỗi môi trường xuất hiện sớm trước compile.
-9. Chưa dùng Toolchains trong POM demo; nếu cần Maven runtime JDK khác compile JDK, xem phần 18 và điều chỉnh Enforcer policy.
-10. Không có repository credentials, absolute paths, môi trường công ty hoặc URLs thật trong POM.
+1. `demo.active.profile=unselected` in default properties makes an omitted profile immediately detectable.
+2. The `local` or `ci` profile overrides this property when enabled.
+3. Resource filtering replaces `${demo.active.profile}` with the effective profile value during `process-resources`.
+4. Surefire passes an **independent `expectedFlavor` from the command** to the test JVM so tests can compare the CI/developer expectation against the filtered resource. This detects IDE/CLI profile mismatches.
+5. `expectedFlavor=UNSET` is a sentinel; if `-DexpectedFlavor=...` is omitted, tests fail intentionally, preventing a false green build.
+6. Enforcer `requireJavaVersion [17,18)` requires the Maven JVM to run Java 17.x; `requireMavenVersion [3.9,4.0)` requires Maven 3.9.x. If you use Java 21 for the Maven runtime even with compiler release 17, the demo **intentionally fails** to demonstrate the distinction.
+7. Plugin versions are pinned in the POM so IDE, terminal, and CI do not silently pick different default plugin versions.
+8. Enforcer `enforce` binds to phase `validate` by default when no other phase is specified, so environment errors fail fast before compilation.
+9. Toolchains are not used in the demo POM; if you need the Maven runtime JDK to differ from the compile JDK, see section 19 and adjust the Enforcer policy.
+10. There are no repository credentials, absolute paths, corporate environments, or real URLs in the POM.
 
-Không coi `${project.version}` hay `${maven.compiler.release}` là biến shell; đây là **Maven model properties** được sử dụng khi Maven xử lý POM/resources.
+Do not treat `${project.version}` or `${maven.compiler.release}` as shell variables; they are **Maven model properties** expanded when Maven processes the POM/resources.
 
-## 12. Resource được Maven filtering: build-info.properties
+## 12. Maven-Filtered Resource: `build-info.properties`
 
-Tệp `src/main/resources/build-info.properties`:
+File `src/main/resources/build-info.properties`:
 
 ```properties
 profile=${demo.active.profile}
@@ -516,13 +516,13 @@ java.target=${maven.compiler.release}
 artifact=${project.groupId}:${project.artifactId}:${project.version}
 ```
 
-Sau:
+After:
 
 ```bash
 mvn -Plocal -DexpectedFlavor=local clean verify
 ```
 
-nếu build đúng, file đã được filter nằm tại `target/classes/build-info.properties` và nội dung kỳ vọng:
+if the build succeeds, the filtered file is at `target/classes/build-info.properties` with expected contents:
 
 ```properties
 profile=local
@@ -530,13 +530,13 @@ java.target=17
 artifact=dev.parity:env-parity-lab:1.0.0
 ```
 
-Sau:
+After:
 
 ```bash
 mvn -Pci -DexpectedFlavor=ci clean verify
 ```
 
-file cùng đường dẫn trong build output có nội dung:
+the file at the same path in the build output contains:
 
 ```properties
 profile=ci
@@ -544,13 +544,13 @@ java.target=17
 artifact=dev.parity:env-parity-lab:1.0.0
 ```
 
-Đây là **hai kết quả dự kiến từ hai lượt build riêng**. Trong thực tế, hãy đọc file sau từng lệnh. Phải có `clean` hoặc chính sách resource processing rõ để tránh đọc output từ lượt trước.
+These are **two expected outputs from two separate build runs**. In practice, inspect the file after each command. You need `clean` or a clear resource-processing policy to avoid reading stale output from a prior run.
 
-Nếu IDE chỉ chạy native Java compiler mà không thực hiện Maven resources filtering, file có thể còn literal `${demo.active.profile}`. Khi mục tiêu là đối chiếu build Maven, hãy chạy **Maven goal trong IDE**, không dùng native Build Project rồi kết luận filter đã hoạt động.
+If the IDE only runs its native Java compiler without Maven resource filtering, the file may still contain literal `${demo.active.profile}`. When verifying a Maven build, run the **Maven goal inside the IDE** rather than running native Build Project and assuming filtering ran.
 
-## 13. Java 17 model đọc resource: BuildInfo.java
+## 13. Java 17 Model Reading the Resource: `BuildInfo.java`
 
-Tệp `src/main/java/dev/parity/BuildInfo.java`:
+File `src/main/java/dev/parity/BuildInfo.java`:
 
 ```java
 package dev.parity;
@@ -579,13 +579,13 @@ public record BuildInfo(
 }
 ```
 
-Đây là một **record Java 17** có constructor/accessors được sinh bởi Java compiler. `Properties.load(InputStream)` phù hợp vì các value được filter trong ví dụ đều dùng ASCII. Nếu resource thật chứa ký tự Unicode ngoài Latin-1, cần lưu đúng encoding và cân nhắc `Reader` với UTF-8 thay vì mặc định của `Properties.load(InputStream)`.
+This is a **Java 17 record** whose constructor and accessors are generated by the Java compiler. `Properties.load(InputStream)` is suitable because all filtered values in the example use ASCII. If real resources contain Unicode characters outside Latin-1, store them with proper encoding and consider using a UTF-8 `Reader` instead of the `Properties.load(InputStream)` default.
 
-`BuildInfo.load()` không biết IDE hay terminal đã chạy Maven. Nó chỉ đọc **byte resource đã đóng vào classpath**; chính điều này cho phép test phát hiện profile được Maven chọn trong build output.
+`BuildInfo.load()` does not know whether the IDE or terminal ran Maven. It only reads **the resource bytes packaged onto the classpath**; this is precisely what lets tests detect which profile Maven selected in the build output.
 
-## 14. Main.java và stdout mong đợi
+## 14. `Main.java` and Expected Stdout
 
-Tệp `src/main/java/dev/parity/Main.java`:
+File `src/main/java/dev/parity/Main.java`:
 
 ```java
 package dev.parity;
@@ -609,35 +609,35 @@ public final class Main {
 }
 ```
 
-Với profile `local`:
+With the `local` profile:
 
 ```text
 Profile=local;JDK=17;Artifact=dev.parity:env-parity-lab:1.0.0
 ```
 
-Với profile `ci`:
+With the `ci` profile:
 
 ```text
 Profile=ci;JDK=17;Artifact=dev.parity:env-parity-lab:1.0.0
 ```
 
-Đây là stdout **của riêng Java Main**, không phải toàn bộ log Maven. Chuỗi `JDK=17` ở đây là **maven.compiler.release được filter**, không phải bằng chứng runtime `java.home` đang trỏ JDK 17. Chính Enforcer và `mvn -version` kiểm tra thêm JVM chạy Maven.
+This is the stdout **of Java Main alone**, not the full Maven log. The `JDK=17` string here is the **filtered `maven.compiler.release`**, not proof that runtime `java.home` points to JDK 17. Enforcer and `mvn -version` verify the JVM running Maven.
 
-### 14.1. Chạy Main sau Maven build
+### 14.1. Running Main After a Maven Build
 
-Từ project root, sau `mvn ... clean verify`:
+From the project root, after `mvn ... clean verify`:
 
 ```bash
 java -cp target/classes dev.parity.Main
 ```
 
-Dự án chỉ dùng Java standard library khi runtime, nên không cần thêm external JAR vào classpath. Output phụ thuộc profile được chọn ở **lần build gần nhất**. Nếu vừa build `ci`, `java -cp` sẽ đọc `profile=ci`.
+The project uses only the Java standard library at runtime, so no external JARs are needed on the classpath. Output depends on the profile selected in **the most recent build**. If you just built `ci`, `java -cp` will read `profile=ci`.
 
-Chạy `java -cp` không khởi động Maven, không kích hoạt Maven profile và không tự tạo lại filtered resources. Khi đổi profile, chạy Maven process-resources/build trước rồi mới chạy Main.
+Running `java -cp` does not start Maven, does not activate a Maven profile, and does not regenerate filtered resources. When switching profiles, run Maven `process-resources`/build first before running Main.
 
-## 15. JUnit Jupiter tests kiểm sai profile và cấu hình build
+## 15. JUnit Jupiter Tests Detecting Profile Mismatches and Build Config
 
-Tệp `src/test/java/dev/parity/BuildInfoTest.java`:
+File `src/test/java/dev/parity/BuildInfoTest.java`:
 
 ```java
 package dev.parity;
@@ -675,7 +675,7 @@ class BuildInfoTest {
 }
 ```
 
-Tệp `src/test/java/dev/parity/MainTest.java`:
+File `src/test/java/dev/parity/MainTest.java`:
 
 ```java
 package dev.parity;
@@ -698,20 +698,20 @@ class MainTest {
 }
 ```
 
-Tổng **4 tests** trên hai test classes:
+Total **4 tests** across two test classes:
 
-- `matchesProfileExpectedByCaller`: so profile được Maven filter với kỳ vọng **độc lập** của người gọi.
-- `recordsJavaTarget`: resource ghi target 17.
-- `recordsProjectCoordinates`: resource có GAV đúng.
-- `describesTheChosenBuildProfile`: API output khớp profile kỳ vọng.
+- `matchesProfileExpectedByCaller`: compares the Maven-filtered profile against the caller's **independent** expectation.
+- `recordsJavaTarget`: resource records target 17.
+- `recordsProjectCoordinates`: resource has the correct GAV.
+- `describesTheChosenBuildProfile`: API output matches the expected profile.
 
-Nếu terminal dùng `-Pci -DexpectedFlavor=ci` nhưng IDE dùng `-Plocal -DexpectedFlavor=ci`, test sẽ **fail** vì resource mang `local` còn kỳ vọng là `ci`. Đây là cách biến lỗi profile lệch thành bằng chứng QA rõ ràng.
+If the terminal runs `-Pci -DexpectedFlavor=ci` while the IDE runs `-Plocal -DexpectedFlavor=ci`, the test will **fail** because the resource carries `local` while the expectation is `ci`. This turns a profile mismatch into clear QA evidence.
 
-**Lưu ý với native IDE JUnit runner:** nó có thể không chạy Surefire và không truyền `systemPropertyVariables` từ POM. Muốn kiểm đúng điều kiện trên, chạy **Maven test goal** từ Maven tool window/runner. Native runner cần được cấu hình system property riêng nếu bạn chủ đích muốn đối chiếu thêm.
+**Note on the native IDE JUnit runner:** it may bypass Surefire and omit `systemPropertyVariables` from the POM. To test this condition properly, run the **Maven test goal** from the Maven tool window/runner. The native runner must be configured with its own system property if you intentionally want an additional comparison.
 
-## 16. Chạy hai profile và xác nhận kết quả
+## 16. Running Both Profiles and Verifying Results
 
-Nếu project đã có Wrapper và dùng JDK 17:
+If the project has the Wrapper and uses JDK 17:
 
 ```bash
 ./mvnw -version
@@ -719,9 +719,9 @@ Nếu project đã có Wrapper và dùng JDK 17:
 ./mvnw -B -Pci -DexpectedFlavor=ci clean verify
 ```
 
-Nếu chưa có Wrapper, trong buổi thực hành có thể dùng `mvn` hệ thống nhưng phải xác nhận version nằm trong `[3.9,4.0)` và JDK nằm trong `[17,18)` để qua Enforcer.
+If you do not have the Wrapper yet, you can use system `mvn` during practice, provided its version is within `[3.9,4.0)` and the JDK is within `[17,18)` to pass Enforcer.
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\mvnw.cmd -version
@@ -731,7 +731,7 @@ if ($LASTEXITCODE -ne 0) { throw 'local verification failed' }
 if ($LASTEXITCODE -ne 0) { throw 'ci verification failed' }
 ```
 
-Expected test summary trong mỗi lượt:
+Expected test summary for each run:
 
 ```text
 BuildInfoTest: 3 tests
@@ -743,131 +743,131 @@ Errors:        0
 Skipped:       0
 ```
 
-Output **không** phải log Surefire nguyên văn cố định; xem các file ở:
+This output is **not a fixed verbatim Surefire log**; inspect the files at:
 
 ```text
 target/surefire-reports/TEST-dev.parity.BuildInfoTest.xml
 target/surefire-reports/TEST-dev.parity.MainTest.xml
 ```
 
-Vì chạy `clean` trước mỗi profile, report thuộc một lượt hiện tại, giảm nguy cơ file stale. Tổng số lượt test khi chạy **hai command riêng** là 4 + 4, nhưng **mỗi build chỉ có 4 tests**, không phải một Maven run có 8 tests.
+Because `clean` runs before each profile, the reports belong to the current run, reducing the risk of stale files. The total test executions across **two separate commands** is 4 + 4, though **each build has 4 tests**, not a single Maven run of 8 tests.
 
-### 16.1. Thử lỗi profile không khớp
+### 16.1. Testing a Profile Mismatch Error
 
 ```bash
 ./mvnw -B -Plocal -DexpectedFlavor=ci clean test
 ```
 
-Kỳ vọng `BuildInfoTest.matchesProfileExpectedByCaller` và `MainTest.describesTheChosenBuildProfile` **thất bại có chủ đích**, vì resource `profile=local` khác expected `ci`. Maven phải trả exit code khác 0 nếu Surefire hoạt động đúng.
+Expect `BuildInfoTest.matchesProfileExpectedByCaller` and `MainTest.describesTheChosenBuildProfile` to **fail intentionally**, because the resource `profile=local` differs from expected `ci`. Maven must return a non-zero exit code if Surefire is working properly.
 
-Không “sửa” test bằng cách bỏ assertion khi muốn kiểm parity. Hãy đổi profile Maven hoặc expected parameter để cả hai phản ánh cùng workflow.
+Do not "fix" the test by removing assertions when verifying parity. Adjust the Maven profile or expected parameter so both reflect the same workflow.
 
-### 16.2. Thử thiếu profile
+### 16.2. Testing a Missing Profile
 
 ```bash
 ./mvnw -B clean test
 ```
 
-POM mặc định `demo.active.profile=unselected` và `expectedFlavor=UNSET`, nên `matchesProfileExpectedByCaller` fail theo thiết kế. Bài này **cố ý không có default profile** để việc quên `-P` được phát hiện thay vì lặng lẽ chọn một environment ngẫu nhiên.
+The POM defaults `demo.active.profile=unselected` and `expectedFlavor=UNSET`, so `matchesProfileExpectedByCaller` fails by design. This lab **intentionally has no default profile** so forgetting `-P` is caught instead of silently picking an arbitrary environment.
 
-### 16.3. Thử sai Java/Maven version
+### 16.3. Testing Wrong Java/Maven Versions
 
-Nếu IDE Maven Runner chạy Maven dưới JDK 21 trong khi Enforcer yêu cầu JDK 17, build sẽ fail ở `validate` trước unit tests. Nếu dùng Maven 4 nhưng require Maven `[3.9,4.0)`, cũng fail có chủ đích.
+If the IDE Maven Runner executes Maven under JDK 21 while Enforcer requires JDK 17, the build fails at `validate` before unit tests. If you use Maven 4 when `[3.9,4.0)` is required, it also fails intentionally.
 
-Đây là **policy của demo**, không phải tuyên bố mọi dự án bắt buộc chạy Maven 3.9/Java 17. Đối với một hệ thống cần Maven 4 hoặc JDK 21, cập nhật policy có review và giữ test matrix nhất quán.
+This is a **demo policy**, not a claim that every project must run Maven 3.9/Java 17. For a system requiring Maven 4 or JDK 21, update the policy via review and keep the test matrix consistent.
 
-## 17. Đối chiếu trong IntelliJ IDEA
+## 17. Comparing in IntelliJ IDEA
 
-IntelliJ có nhiều lựa chọn Maven/JDK không hoàn toàn đồng nhất với Project SDK. Tên menu có thể thay nhẹ theo bản IDEA, nhưng những mục quan trọng thường ở **Settings/Preferences → Build, Execution, Deployment → Build Tools → Maven**.
+IntelliJ has multiple Maven/JDK options that do not necessarily align with Project SDK. Menu names may vary slightly by IDEA version, but key settings are usually under **Settings/Preferences → Build, Execution, Deployment → Build Tools → Maven**.
 
-### 17.1. Chọn đúng Maven home
+### 17.1. Choosing the Right Maven Home
 
-Trong Maven settings, kiểm **Maven home path**:
+In Maven settings, check **Maven home path**:
 
-- Maven Wrapper từ `.mvn/wrapper/maven-wrapper.properties` (ưu tiên khi project có Wrapper đã kiểm).
-- Custom Maven installation đúng version được phê duyệt.
-- Bundled Maven chỉ dùng nếu version thực sự phù hợp.
+- Maven Wrapper from `.mvn/wrapper/maven-wrapper.properties` (preferred when the project has a verified Wrapper).
+- Custom Maven installation matching the approved version.
+- Bundled Maven only if its version actually matches policy.
 
-Không dựa vào `mvn -version` ở terminal tích hợp để kết luận Maven home của IDE Maven Runner đúng; đó có thể là Maven lấy từ PATH của shell.
+Do not rely on `mvn -version` in the integrated terminal to conclude the IDE Maven Runner's Maven home is right; the terminal may pick Maven from the shell's PATH.
 
-### 17.2. Phân biệt Project SDK / Importer JDK / Maven Runner JRE
+### 17.2. Distinguishing Project SDK / Importer JDK / Maven Runner JRE
 
-Kiểm:
+Check:
 
-1. **Project SDK** tại Project Structure.
-2. **JDK for importer** trong Maven Importing: JDK dùng khi import/resolve Maven project.
-3. **JRE của Maven Runner**: JDK dùng khi chạy Maven goals từ IDE.
-4. **JRE của Java/Unit Test Run Configuration**: JDK dùng khi chạy native app/test, có thể khác Runner.
+1. **Project SDK** in Project Structure.
+2. **JDK for importer** under Maven Importing: the JDK used when importing/resolving the Maven project.
+3. **JRE for Maven Runner**: the JDK used when running Maven goals from the IDE.
+4. **JRE for Java/Unit Test Run Configurations**: the JDK used when running native apps/tests, which can differ from the Runner.
 
-Với POM demo, chọn JDK 17 cho **Maven Runner** để qua Enforcer; importer và Project SDK nên được chọn phù hợp cho Java 17; nếu muốn native test so được, Run Configuration cũng chọn Java 17 và property kỳ vọng tương ứng.
+For the demo POM, select JDK 17 for **Maven Runner** to pass Enforcer; importer and Project SDK should also be set appropriately for Java 17; if you want to compare native tests as well, set the Run Configuration to Java 17 and pass the matching expected property.
 
-### 17.3. Đồng bộ user settings, local repo, Maven config
+### 17.3. Synchronizing User Settings, Local Repo, and Maven Config
 
-Trong Maven settings, tìm **User settings file** và **Local repository**. Nếu terminal dùng `-s /path/to/approved-settings.xml` thì IDEA phải dùng cùng file hoặc một file tương đương đã phê duyệt; nếu có local repository override, ghi lại sự khác biệt.
+In Maven settings, find **User settings file** and **Local repository**. If the terminal uses `-s /path/to/approved-settings.xml`, IDEA must use the same file or an approved equivalent; if there is a local repository override, note the difference.
 
-Kiểm tùy chọn **Use settings from `.mvn/maven.config`** nếu bản IDE cung cấp. Không giả định IDE tự dùng mọi lựa chọn `.mvn` giống terminal trong mọi version.
+Check the **Use settings from `.mvn/maven.config`** option if your IDE version offers it. Do not assume every IDE version applies `.mvn` options identically to the terminal.
 
-### 17.4. Bật đúng Maven profile và chạy Maven goals
+### 17.4. Enabling the Right Maven Profile and Running Maven Goals
 
-Trong Maven tool window, chọn/tích đúng profile `local` hoặc `ci` (tuỳ phiên bản IntelliJ). Sau đó chạy Maven command bằng Runner có user property:
+In the Maven tool window, select/check the `local` or `ci` profile (depending on IntelliJ version). Then run the Maven command via the Runner with the user property:
 
 ```text
 -Pci -DexpectedFlavor=ci clean verify
 ```
 
-hoặc:
+or:
 
 ```text
 -Plocal -DexpectedFlavor=local clean verify
 ```
 
-Đọc console của **Maven Runner**, đối chiếu Maven/Java version, active profiles và Surefire test summary. Nếu IDE bật profile bằng checkbox đồng thời command cũng chỉ định `-P`, tránh vô tình bật hai profile với property cùng tên; để dễ QA, dùng một nguồn điều khiển profile rõ ràng.
+Read the **Maven Runner** console output, verifying Maven/Java versions, active profiles, and the Surefire test summary. If the IDE enables a profile via checkbox while the command also specifies `-P`, avoid accidentally enabling two profiles that set the same property; for clean QA, use a single clear source of profile control.
 
-### 17.5. Reimport/Reload sau khi thay POM/settings
+### 17.5. Reimport/Reload After Changing POM/Settings
 
-Sau khi đổi settings, active profiles, dependencies hoặc JDK, yêu cầu IDE **Reload/Reimport Maven Projects** để mô hình dependencies đồng bộ. Đôi khi IDE indexes có trạng thái cũ; không xóa cache IDE ngay khi chưa đối chiếu Maven goals và reimport.
+After changing settings, active profiles, dependencies, or JDK, trigger **Reload/Reimport Maven Projects** in the IDE so the dependency model stays synchronized. Sometimes IDE indexes retain stale state; do not wipe IDE caches before checking Maven goals and reimporting.
 
-Nếu native IDE Run pass nhưng Maven Runner fail, xem khác biệt runner/profiles/settings trước. Nếu Maven Runner pass nhưng editor vẫn báo lỗi import, kiểm JDK importer, Maven reload và project modules/content roots.
+If native IDE Run passes while Maven Runner fails, inspect runner/profiles/settings differences first. If Maven Runner passes while the editor still shows import errors, check the importer JDK, Maven reload, and project modules/content roots.
 
-## 18. Eclipse/m2e, VS Code và các IDE khác
+## 18. Eclipse/m2e, VS Code, and Other IDEs
 
-Các IDE khác có cùng nhóm điểm cần đồng bộ nhưng tên menu khác:
+Other IDEs have the same synchronization points under different menu names:
 
-### 18.1. Eclipse với m2e
+### 18.1. Eclipse with m2e
 
-- Kiểm Maven Installations: Maven external/wrapper được hỗ trợ hay Maven tích hợp.
-- Kiểm Maven User Settings, global settings, local repository và active profiles.
-- Kiểm Installed JREs, Project JRE/JDK và Java Compiler compliance.
-- Chạy **Maven Build** với `-Plocal/-Pci` và `-DexpectedFlavor` đã chọn, không chỉ Project → Build.
-- Dùng **Maven → Update Project** khi POM/profile/settings đã thay.
+- Check Maven Installations: whether external/wrapper Maven is supported or embedded Maven is used.
+- Check Maven User Settings, global settings, local repository, and active profiles.
+- Check Installed JREs, Project JRE/JDK, and Java Compiler compliance.
+- Run **Maven Build** with `-Plocal`/`-Pci` and `-DexpectedFlavor` selected, not just Project → Build.
+- Use **Maven → Update Project** whenever POM/profiles/settings change.
 
-M2E có lifecycle mappings riêng; một IDE builder không nhất thiết chạy mọi plugin execution y hệt Maven CLI. Khi có khác biệt, ưu tiên tái hiện lỗi bằng cùng Maven goals và JDK.
+m2e has its own lifecycle mappings; an IDE builder does not necessarily run every plugin execution identically to the Maven CLI. When discrepancies arise, reproduce the issue with the exact same Maven goals and JDK.
 
-### 18.2. VS Code với Java/Maven extensions
+### 18.2. VS Code with Java/Maven Extensions
 
-- Kiểm JDK được Java extension/runtime cấu hình và JDK process thực thi Maven.
-- Kiểm Maven executable/Wrapper mà extension sử dụng.
-- Kiểm user settings/repository/profiles mà task Maven truyền.
-- Chạy Maven goals trong Maven explorer/task với đúng flags.
-- Không coi JDK được Java language server dùng là JDK Maven đang chạy nếu chưa xác nhận.
+- Check the JDK configured for the Java extension/runtime and the JDK process executing Maven.
+- Check the Maven executable/Wrapper used by the extension.
+- Check user settings/repository/profiles passed by Maven tasks.
+- Run Maven goals from the Maven Explorer/tasks with the exact required flags.
+- Do not assume the JDK used by the Java language server is the JDK running Maven without verifying.
 
-Các key/settings extension có thể đổi theo phiên bản. Dùng documentation của bản extension hiện có và `mvn -version`/Maven logs thay vì hardcode một key không được kiểm.
+Extension keys/settings can change across versions. Refer to the documentation of your installed extension version and `mvn -version`/Maven logs instead of hardcoding an unverified setting key.
 
-## 19. Đồng bộ JDK theo Toolchains khi cần tách runtime và compiler
+## 19. Synchronizing JDK via Toolchains When Runtime and Compiler Differ
 
-Mẫu POM ở phần 11 **chủ động bắt Maven chạy bằng Java 17** và compile target 17. Có những dự án cần Maven chạy JVM 21 nhưng vẫn compile code bằng JDK 17. Khi ấy, Maven Toolchains là cách chính thức để chọn JDK cho các plugin toolchain-aware.
+The POM sample in section 11 **deliberately forces Maven to run on Java 17** and compile for target 17. Some projects need Maven to run on JVM 21 while compiling code with JDK 17. In that case, Maven Toolchains is the official mechanism to select a JDK for toolchain-aware plugins.
 
-### 19.1. Khái niệm toolchain
+### 19.1. Toolchain Concept
 
-- JVM chạy Maven có thể là một JDK.
-- `maven-toolchains-plugin` chọn JDK khác theo requirement được khai báo.
-- Compiler Plugin, Surefire và một số plugin khác có khả năng sử dụng selected toolchain, tùy plugin/version và config.
-- File user-level `${user.home}/.m2/toolchains.xml` ánh xạ requirements đến `jdkHome` trên từng máy.
-- File toolchains **không** tự tạo JDK hoặc xác minh máy đã cài đúng JDK; đường dẫn phải hợp lệ.
+- The JVM running Maven can be one JDK.
+- `maven-toolchains-plugin` selects a different JDK matching declared requirements.
+- Compiler Plugin, Surefire, and certain other plugins can use the selected toolchain, depending on plugin/version and config.
+- User-level `${user.home}/.m2/toolchains.xml` maps requirements to `jdkHome` on each machine.
+- The toolchains file **does not** install a JDK or verify the machine has one installed; paths must be valid.
 
-### 19.2. POM toolchain fragment
+### 19.2. POM Toolchain Fragment
 
-**Đây là phương án THAY THẾ** cho policy JDK runtime quá chặt của POM runnable, không thêm mù vào demo rồi mong Enforcer tiếp tục cho Java 21 chạy Maven.
+**This is an ALTERNATIVE approach** to the strict runtime JDK policy in the runnable POM; do not blindly add it to the demo and expect Enforcer to suddenly allow Java 21 to run Maven.
 
 ```xml
 <plugin>
@@ -891,7 +891,7 @@ Mẫu POM ở phần 11 **chủ động bắt Maven chạy bằng Java 17** và 
 </plugin>
 ```
 
-Một file toolchains của developer (thay path thật):
+A developer's toolchains file (substitute a real path):
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -908,11 +908,11 @@ Một file toolchains của developer (thay path thật):
 </toolchains>
 ```
 
-JDK `version` có thể được khai báo theo full patch version như `17.0.x`; dùng version range `[17,18)` trong requirement để phù hợp cả `17` và các bản patch thuộc major 17 theo tài liệu Maven Toolchains. Nếu thêm vendor requirement, nó phải match dữ liệu vendor cung cấp.
+JDK `version` can be declared as a full patch version like `17.0.x`; use the version range `[17,18)` in the requirement so it matches both `17` and patch releases of major 17 per Maven Toolchains documentation. If a vendor requirement is added, it must match the provided vendor metadata.
 
-### 19.3. Enforcer và Toolchains không phải một cơ chế
+### 19.3. Enforcer and Toolchains Are Not the Same Mechanism
 
-POM runnable có:
+The runnable POM has:
 
 ```xml
 <requireJavaVersion>
@@ -920,36 +920,36 @@ POM runnable có:
 </requireJavaVersion>
 ```
 
-Rule này kiểm **Java chạy Maven**, không thay bằng việc chọn Toolchains. Nếu dự án cho Maven runtime JDK 21 nhưng compile JDK 17, phải **xem lại Enforcer rule**, bảo đảm Compiler/Surefire dùng đúng toolchain và test trên JDK hỗ trợ. Không chỉ thêm toolchain rồi bỏ qua build fail từ Enforcer.
+This rule checks **the Java running Maven**, and is not replaced by selecting Toolchains. If a project allows Maven runtime JDK 21 while compiling with JDK 17, you must **review the Enforcer rule**, ensure Compiler/Surefire use the right toolchain, and test on supported JDKs. Do not merely add a toolchain and ignore an Enforcer build failure.
 
-### 19.4. Không lộ đường dẫn cá nhân
+### 19.4. Do Not Expose Personal Paths
 
-`toolchains.xml` chứa absolute JDK home của từng máy, vì vậy thường được quản lý ngoài project. POM chỉ khai báo requirement như Java 17. CI cần cài JDK tương ứng và cấp toolchain hợp lệ; không commit local JDK paths của một developer.
+`toolchains.xml` contains each machine's absolute JDK home path, so it is usually managed outside the project. The POM only declares requirements like Java 17. CI must install the corresponding JDK and provide a valid toolchain; never commit a single developer's local JDK paths.
 
-## 20. Cấu hình CI dùng cùng build contract
+## 20. Configuring CI to Use the Same Build Contract
 
-CI cần dùng cùng nguồn phiên bản và lệnh:
+CI must use the same version source and commands:
 
 ```bash
 ./mvnw -version
 ./mvnw -B -Pci -DexpectedFlavor=ci clean verify
 ```
 
-Nếu chưa tạo Wrapper, dùng Maven 3.9.x đã được CI provision nhưng phải đối chiếu Enforcer và `mvn -version`. CI cần cài JDK 17, không chỉ đặt compiler release.
+If the Wrapper has not been created yet, use a CI-provisioned Maven 3.9.x, verifying against Enforcer and `mvn -version`. CI must install JDK 17, not merely set the compiler release.
 
-Một pipeline gồm:
+A pipeline includes:
 
 ```text
-Checkout cùng commit
+Checkout the same commit
        |
        v
-Cài / chọn JDK 17 theo build policy
+Install / select JDK 17 per build policy
        |
        v
-Sử dụng Maven Wrapper đã pin
+Use the pinned Maven Wrapper
        |
        v
-Cấp user settings/mirror/credentials an toàn
+Provide user settings/mirror/credentials securely
        |
        v
 ./mvnw -version
@@ -958,32 +958,32 @@ Cấp user settings/mirror/credentials an toàn
 ./mvnw -B -Pci -DexpectedFlavor=ci clean verify
        |
        v
-Đọc Surefire XML và expected 4 tests
+Read Surefire XML and expected 4 tests
        |
        v
-Lưu artifact/report/provenance theo policy
+Store artifacts/reports/provenance per policy
 ```
 
-Đừng commit `settings.xml` có password hoặc dùng credentials developer trong CI. Dùng secret management của CI, giới hạn log/debug và không in kết quả `help:effective-settings` chứa thông tin nội bộ nếu không cần.
+Do not commit a `settings.xml` containing passwords or use developer credentials in CI. Use CI secret management, limit log/debug verbosity, and avoid printing `help:effective-settings` output containing internal details unless necessary.
 
-### 20.1. Đối chiếu bằng chứng giữa terminal/IDE/CI
+### 20.1. Comparing Evidence Across Terminal / IDE / CI
 
-| Kiểm tra | IDE Maven Runner | Terminal | CI |
+| Check | IDE Maven Runner | Terminal | CI |
 | --- | --- | --- | --- |
 | Maven distribution | Wrapper | Wrapper | Wrapper |
 | Maven runtime JDK | 17 | 17 | 17 |
 | Compiler release | 17 | 17 | 17 |
-| Profile | `ci` hoặc `local` theo mục tiêu | Cùng profile khi so | `ci` |
-| `expectedFlavor` | Cùng profile | Cùng profile | `ci` |
-| Plugin versions | Từ POM | Từ POM | Từ POM |
-| User settings | File được cấp | File tương đương | Secret-injected file |
-| Repository mirror | Theo policy | Theo policy | Theo policy |
+| Profile | `ci` or `local` per target | Same profile when comparing | `ci` |
+| `expectedFlavor` | Same profile | Same profile | `ci` |
+| Plugin versions | From POM | From POM | From POM |
+| User settings | Provided file | Equivalent file | Secret-injected file |
+| Repository mirror | Per policy | Per policy | Per policy |
 | Unit tests | 4 expected | 4 expected | 4 expected |
-| Resource `profile` | Khớp profile đã chọn | Khớp | `ci` |
+| Resource `profile` | Matches chosen profile | Matches | `ci` |
 
-Không cần local repository path giống tuyệt đối trên ba máy. Đối với QA, quan trọng là dependency artifact versions/bytes resolve đúng và repository policy có thể kiểm chứng.
+The local repository path does not need to be string-identical across all three machines. For QA, what matters is that dependency artifact versions/bytes resolve consistently and repository policy is verifiable.
 
-### 20.2. Lưu báo cáo từ cùng build
+### 20.2. Saving Reports from the Same Build
 
 Surefire reports:
 
@@ -992,191 +992,191 @@ target/surefire-reports/TEST-dev.parity.BuildInfoTest.xml
 target/surefire-reports/TEST-dev.parity.MainTest.xml
 ```
 
-Nếu Maven fail ở Enforcer validate do sai JDK/Maven, **không có test XML mới**. Đừng đánh dấu test pass chỉ vì file cũ tồn tại từ lần run trước. CI phải ghi exit code cùng commit, Maven/JDK/profiles và đọc reports mới tương ứng.
+If Maven fails at Enforcer `validate` due to a wrong JDK/Maven, **no new test XMLs exist**. Do not mark tests as passing just because old files remain from a previous run. CI must record the exit code alongside the commit, Maven/JDK/profiles, and read the corresponding fresh reports.
 
-## 21. Khi IDE xanh nhưng terminal đỏ: quy trình điều tra
+## 21. When the IDE Is Green but the Terminal Is Red: Investigation Workflow
 
-### Bước 1. Tái hiện cùng một Maven goal
+### Step 1. Reproduce the Exact Same Maven Goal
 
-Từ root project, dùng command có cùng profile và expected property:
+From the project root, run the command with the same profile and expected property:
 
 ```bash
 ./mvnw -B -Pci -DexpectedFlavor=ci clean verify
 ```
 
-Chạy cùng goal/options từ **IDE Maven Runner**, không chỉ từ IDE terminal hoặc native Build Project.
+Run the exact same goal/options from the **IDE Maven Runner**, not just the IDE terminal or native Build Project.
 
-### Bước 2. So phiên bản
+### Step 2. Compare Versions
 
-Kiểm `mvn -version`/`mvnw -version` trong môi trường thực. Nếu khác:
+Check `mvn -version`/`mvnw -version` in the actual environments. If they differ:
 
-- JDK Maven runtime?
+- Maven runtime JDK?
 - Maven distribution?
 - Maven home/global settings?
 - Compiler release/toolchain?
-- Maven flags như `MAVEN_ARGS`?
+- Maven flags such as `MAVEN_ARGS`?
 
-### Bước 3. So Maven settings
+### Step 3. Compare Maven Settings
 
-Kiểm user settings path, mirrors, servers, proxies, local repository và offline. Với effective settings, giữ `showPasswords=false`, rà soát trước khi chia sẻ.
+Check user settings path, mirrors, servers, proxies, local repository, and offline mode. For effective settings, keep `showPasswords=false` and review before sharing.
 
-### Bước 4. So active profiles
+### Step 4. Compare Active Profiles
 
 ```bash
 ./mvnw -B -Pci org.apache.maven.plugins:maven-help-plugin:3.5.2:active-profiles
 ```
 
-Nếu IDE active hai profiles hoặc một profile settings khác, project properties/repositories có thể bị override.
+If the IDE activates two profiles or a different settings profile, project properties/repositories may be overridden.
 
-### Bước 5. So effective POM / resource output
+### Step 5. Compare Effective POM / Resource Output
 
 ```bash
 ./mvnw -Pci -B org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom
 ```
 
-Đọc `target/classes/build-info.properties` sau `clean verify`. Nếu profile ci mà resource là `local`, cần xác định Maven runner đã chọn profile nào hoặc có output stale/IDE-native filtering khác.
+Read `target/classes/build-info.properties` after `clean verify`. If the profile is `ci` yet the resource says `local`, determine which profile the Maven runner selected or whether stale output/IDE-native filtering is involved.
 
-### Bước 6. So dependency tree và test runner
+### Step 6. Compare Dependency Tree and Test Runner
 
-Chạy đúng Maven test ở hai ngữ cảnh, so Surefire reports mới, đừng dùng một bên native JUnit và bên kia Surefire rồi xem kết quả là tương đương.
+Run the exact Maven test goal in both contexts and compare fresh Surefire reports; do not run native JUnit on one side and Surefire on the other and treat the results as equivalent.
 
-### Bước 7. Sửa nguyên nhân, không chỉ làm mất triệu chứng
+### Step 7. Fix the Root Cause, Not Just the Symptom
 
-Nếu IDE không thấy dependency vì mirror/settings khác, sửa Maven settings/IDE configuration, không bỏ repository security hoặc đổi POM tùy tiện. Nếu JDK Maven khác, sửa Runner JRE hoặc dùng Toolchains theo policy. Nếu chỉ IDE editor lỗi, reload Maven project sau khi terminal build đã chứng minh POM hợp lệ.
+If the IDE misses a dependency due to a different mirror/settings, fix the Maven settings/IDE configuration rather than weakening repository security or arbitrarily editing the POM. If the Maven JDK differs, fix the Runner JRE or use Toolchains per policy. If only the IDE editor shows errors, reload the Maven project once the terminal build has proven the POM is valid.
 
-## 22. Bảng lỗi thường gặp và cách xử lý
+## 22. Common Issues and Fixes
 
-| Triệu chứng | Nguồn lệch thường gặp | Hướng kiểm |
+| Symptom | Common source of divergence | Where to check |
 | --- | --- | --- |
-| IDE compile Java 17, Maven báo invalid target release | Maven đang chạy JDK cũ | `mvn -version`, Runner JRE, Toolchains |
-| Terminal pass, IDE Enforcer fail Java version | Maven Runner dùng JDK 21/11 | Runner JRE; Project SDK không đủ |
-| Maven version khác dù cùng POM | IDE bundled Maven, terminal system Maven | Dùng Wrapper và kiểm version thật |
-| IDE không tải được dependency | User settings/mirror/proxy/repo khác | Effective settings, offline, logs |
-| Lỗi 401/403 repository | Server ID/credentials/quyền khác | Settings file phù hợp, secret manager |
-| `PKIX path building failed` | Truststore/JDK/mirror TLS khác | Java home, CA trust, proxy; không tắt TLS |
-| IDE báo offline resolution | IDE Maven Offline toggle | Bỏ offline khi cần tải dependency |
-| Terminal build dùng artifact cũ | Local `.m2` cache khác | Repo path, selected versions, tree |
-| `help:active-profiles` khác | IDE checkbox/Run Config/activation | Cùng `-P`, settings, environment |
-| `activeByDefault` tự tắt | Profile khác được bật trong cùng POM | Chọn explicit profile rõ ràng |
-| Resource còn `${demo.active.profile}` | Native IDE build chưa chạy Maven filtering | Chạy Maven process-resources/verify |
-| Build local nhưng app báo profile ci | `.mvn/maven.config` hoặc MAVEN_ARGS chứa `-Pci` | Xem flags thực, cấu hình IDE |
-| Maven run pass, native JUnit test fail | Native runner không có expectedFlavor | Dùng Maven test goal hoặc cấu hình JVM property |
-| Surefire không thấy tests | Tên class, config plugin, skip flags | Surefire XML + `failIfNoTests` |
-| `UnsupportedClassVersionError` | Runtime JDK thấp hơn compiled bytecode | Runtime Run Configuration/JDK |
-| Enforcer fail khi Toolchains chọn JDK 17 | Enforcer kiểm Maven runtime JDK khác | Sửa policy JDK runtime, không chỉ toolchain |
-| `.mvn/maven.config` không được áp dụng | IDE import/runner mode không đọc giống launcher | Kiểm IDE option và Maven Runner command |
-| Dòng `#` trong `.mvn/jvm.config` làm Maven 3 lỗi | Maven 3 không hỗ trợ comment cú pháp đó | Loại comment trong jvm.config |
-| Effective settings khác nhau | Global Maven home/user settings override khác | Maven home, `-s`, `-gs` |
-| CI thiếu artifact dù IDE có | CI clean repo, mạng/repository policy khác | POM dependency, mirror and credentials |
-| Bấm Build Project xanh nhưng `mvn verify` đỏ | Native IDE builder không chạy Maven lifecycle | Dùng Maven verify làm build gate |
-| `0 tests` nhưng build xanh | Skip/no tests discovered | `failIfNoTests`, số test tối thiểu |
-| Thay JDK env nhưng IDE không thấy | IDE process chưa nhận environment mới | Relaunch IDE hoặc chỉnh Runner JRE |
-| Parent POM khác | `-f`/root module/settings khác | Cùng project root, effective POM |
-| `-Pci` nhưng test local | Multiple active profiles ghi đè property | Active profiles + resource + effective POM |
+| IDE compiles Java 17, Maven reports invalid target release | Maven is running an older JDK | `mvn -version`, Runner JRE, Toolchains |
+| Terminal passes, IDE Enforcer fails Java version | Maven Runner uses JDK 21/11 | Runner JRE; Project SDK is not enough |
+| Different Maven version with same POM | IDE bundled Maven vs. terminal system Maven | Use Wrapper and verify actual version |
+| IDE fails to download dependency | Different user settings/mirror/proxy/repo | Effective settings, offline toggle, logs |
+| Repository 401/403 error | Different server ID/credentials/permissions | Appropriate settings file, secret manager |
+| `PKIX path building failed` | Different truststore/JDK/mirror TLS | Java home, CA trust, proxy; never disable TLS |
+| IDE reports offline resolution | IDE Maven Offline toggle enabled | Disable offline when downloads are needed |
+| Terminal build uses old artifact | Different local `.m2` cache | Repo path, selected versions, dependency tree |
+| `help:active-profiles` differs | IDE checkboxes/Run Config/activation | Match `-P`, settings, environment |
+| `activeByDefault` silently turns off | Another profile in the same POM is active | Specify explicit profiles clearly |
+| Resource still contains `${demo.active.profile}` | Native IDE build skipped Maven filtering | Run Maven `process-resources`/`verify` |
+| Built locally yet app reports `ci` profile | `.mvn/maven.config` or `MAVEN_ARGS` contains `-Pci` | Check actual flags, IDE config |
+| Maven run passes, native JUnit test fails | Native runner lacks `expectedFlavor` | Use Maven test goal or configure JVM property |
+| Surefire finds no tests | Class name, plugin config, skip flags | Surefire XML + `failIfNoTests` |
+| `UnsupportedClassVersionError` | Runtime JDK lower than compiled bytecode | Runtime Run Configuration/JDK |
+| Enforcer fails when Toolchains selects JDK 17 | Enforcer checks a different Maven runtime JDK | Adjust runtime JDK policy, not just toolchain |
+| `.mvn/maven.config` is not applied | IDE import/runner mode reads differently than launcher | Check IDE option and Maven Runner command |
+| `#` line in `.mvn/jvm.config` breaks Maven 3 | Maven 3 does not support that comment syntax | Remove comments from `jvm.config` |
+| Effective settings differ | Different global Maven home/user settings override | Maven home, `-s`, `-gs` |
+| CI misses artifact present in IDE | Clean CI repo, different network/repo policy | POM dependency, mirror, and credentials |
+| Build Project green but `mvn verify` red | Native IDE builder does not run Maven lifecycle | Use Maven `verify` as the build gate |
+| `0 tests` yet build is green | Skip/no tests discovered | `failIfNoTests`, minimum test counts |
+| Changed JDK env var, IDE doesn't see it | IDE process did not inherit new environment | Relaunch IDE or update Runner JRE |
+| Different parent POM | Different `-f`/root module/settings | Same project root, effective POM |
+| `-Pci` yet test sees `local` | Multiple active profiles override property | Active profiles + resource + effective POM |
 
-### 22.1. Không sửa lỗi bằng cách xóa cache bừa
+### 22.1. Do Not Troubleshoot by Blindly Deleting Caches
 
-Xóa `.idea`, workspace metadata, `.m2` hoặc cache toàn hệ thống có thể làm tốn thời gian và xóa dữ liệu không liên quan. Thứ tự tốt hơn là:
+Deleting `.idea`, workspace metadata, `.m2`, or system-wide caches wastes time and wipes unrelated data. A better order is:
 
-1. So command/JDK/Maven.
-2. So active profiles/settings.
-3. Kiểm dependency tree và resource output.
-4. Reload Maven project.
-5. Chỉ dọn cache hoặc output cụ thể khi có bằng chứng stale và quyền phù hợp.
+1. Compare command/JDK/Maven.
+2. Compare active profiles/settings.
+3. Check dependency tree and resource output.
+4. Reload the Maven project.
+5. Only purge specific cache entries or outputs when there is evidence of staleness and proper permissions.
 
-Một lỗi TLS/credentials sẽ không được sửa bằng cách xóa hàng nghìn dependency JAR.
+A TLS or credentials error will never be solved by deleting thousands of dependency JARs.
 
-## 23. Phân biệt build parity và environment parity hoàn toàn
+## 23. Distinguishing Build Parity from Total Environment Parity
 
-Không cần toàn bộ môi trường IDE, terminal và CI **giống tuyệt đối**. Chúng có thể có:
+The IDE, terminal, and CI environments do not need to be **completely identical**. They may legitimately have:
 
-- `JAVA_HOME` nằm ở ba đường dẫn khác nhau nhưng đều trỏ JDK 17 được phê duyệt.
-- `user.home` khác nhau và local Maven repo khác nhau.
-- Credential files khác nhau nhưng có cùng quyền repository.
-- Proxy khác nhau tùy mạng nội bộ/CI.
-- `MAVEN_OPTS` khác nhau về heap khi phù hợp memory budget.
-- IDE dùng indexer/language server riêng mà không ảnh hưởng Maven artifact.
+- `JAVA_HOME` at three different paths all pointing to an approved JDK 17.
+- Different `user.home` and different local Maven repo paths.
+- Different credential files that share the same repository permissions.
+- Different proxies depending on internal network vs. CI.
+- Different `MAVEN_OPTS` heap sizes appropriate to memory budgets.
+- IDE-specific indexers/language servers that do not affect Maven artifacts.
 
-Điều cần tương thích là:
+What must be compatible:
 
-1. Maven core version theo policy.
-2. JVM Maven/Compiler/Test/Runtime đáp ứng JDK constraints.
-3. Project/parent/plugin/dependency versions được resolve đúng.
-4. Profiles và user properties đúng với intended target.
-5. Effective POM và filtered resources cùng meaning.
-6. Surefire tests và output artifacts đạt chuẩn.
-7. Repository/security settings hợp lệ, không dựa vào cache ngẫu nhiên.
+1. Maven core version per policy.
+2. Maven/Compiler/Test/Runtime JVMs meeting JDK constraints.
+3. Project/parent/plugin/dependency versions resolved consistently.
+4. Profiles and user properties matching the intended target.
+5. Effective POM and filtered resources having identical semantics.
+6. Surefire tests and output artifacts meeting standards.
+7. Valid repository/security settings, not relying on accidental cache hits.
 
-Vì vậy không buộc copy file `settings.xml` có secrets từ máy một người sang máy khác. Dùng cấu hình độc lập phù hợp môi trường và so những **kết quả hiệu lực** quan trọng.
+Therefore, do not force copying a `settings.xml` containing secrets from one person's machine to another. Use environment-appropriate independent configurations and compare the **effective outcomes** that matter.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-**1. `java -version` báo 17 thì Maven có chắc chạy Java 17 không?**
+**1. If `java -version` reports 17, is Maven guaranteed to run Java 17?**
 
-Không. Maven launcher có thể dùng `JAVA_HOME` hoặc JDK runner riêng của IDE. Kiểm `mvn -version` trong môi trường thực.
+No. The Maven launcher may use `JAVA_HOME` or an IDE's separate runner JDK. Check `mvn -version` in the actual environment.
 
-**2. `maven.compiler.release=17` có tự cài JDK 17 không?**
+**2. Does `maven.compiler.release=17` automatically install JDK 17?**
 
-Không. Nó quy định target của compiler, không cung cấp JDK cho Maven hoặc JVM chạy ứng dụng.
+No. It specifies the compiler target; it does not supply a JDK for Maven or a JVM to run the application.
 
-**3. Maven Wrapper có đồng bộ Maven và Java bằng một lệnh duy nhất không?**
+**3. Does the Maven Wrapper synchronize both Maven and Java with one command?**
 
-Wrapper giúp pin Maven distribution; JDK, settings, profiles và credentials vẫn cần được cấu hình/kiểm chứng riêng.
+The Wrapper pins the Maven distribution; JDK, settings, profiles, and credentials still need to be configured and verified separately.
 
-**4. Vì sao IDE terminal PASS nhưng Maven Runner IDE FAIL?**
+**4. Why might the IDE terminal PASS while the IDE Maven Runner FAILS?**
 
-Terminal tích hợp và Maven Runner có thể dùng Maven binary, JDK, user settings và active profiles khác nhau.
+The integrated terminal and the Maven Runner may use different Maven binaries, JDKs, user settings, and active profiles.
 
-**5. `dependencyManagement` trong POM hoặc profiles có tự đưa dependency vào classpath không?**
+**5. Does `dependencyManagement` in a POM or profile automatically put a dependency on the classpath?**
 
-Không. Management quản lý metadata/version; cần actual `<dependencies>` phù hợp. Profile có thể thêm dependency khi được kích hoạt, vì vậy effective POM của profile cần được xem.
+No. Management controls metadata/versions; actual `<dependencies>` entries are required. A profile can add dependencies when activated, so inspect the profile's effective POM.
 
-**6. `.mvn/jvm.config` nên chứa `-Pci` không?**
+**6. Should `.mvn/jvm.config` contain `-Pci`?**
 
-Không. `-Pci` là Maven CLI option, thuộc `.mvn/maven.config` hoặc command runner; `.mvn/jvm.config` chứa JVM startup options.
+No. `-Pci` is a Maven CLI option belonging in `.mvn/maven.config` or the runner command; `.mvn/jvm.config` holds JVM startup options.
 
-**7. `-Plocal -DexpectedFlavor=ci clean test` trong demo sẽ thế nào?**
+**7. What happens in the demo with `-Plocal -DexpectedFlavor=ci clean test`?**
 
-Tests kiểm profile cố ý fail, vì build resource mang `local` còn expected property là `ci`.
+Profile-checking tests intentionally fail because the built resource carries `local` while the expected property is `ci`.
 
-**8. Có nên cho `activeByDefault` chọn CI profile ngầm không?**
+**8. Should `activeByDefault` be used to silently enable the CI profile?**
 
-Không nên nếu mục tiêu là parity rõ ràng; nó có thể bị vô hiệu khi profile khác trong cùng POM được kích hoạt. Lệnh CI nên dùng `-Pci` tường minh.
+Not if clear parity is the goal; it is deactivated whenever another profile in the same POM is enabled. CI commands should pass `-Pci` explicitly.
 
-**9. `help:effective-settings` an toàn để đăng nguyên văn công khai không?**
+**9. Is `help:effective-settings` safe to post publicly verbatim?**
 
-Không mặc nhiên. Passwords mặc định được che, nhưng URL/username/đường dẫn/cấu hình nội bộ có thể nhạy cảm. Rà soát trước khi chia sẻ.
+Not by default. Passwords are masked by default, but internal URLs, usernames, paths, and configurations can still be sensitive. Review before sharing.
 
-**10. Enforcer requireJavaVersion và Toolchains có giống nhau không?**
+**10. Are Enforcer `requireJavaVersion` and Toolchains the same mechanism?**
 
-Không. Enforcer rule kiểm JVM đang chạy Maven; Toolchains có thể chọn JDK cho các plugin hỗ trợ. Cần thiết kế cả hai theo policy.
+No. The Enforcer rule checks the JVM running Maven; Toolchains selects JDKs for supporting plugins. Design both according to policy.
 
-## 25. Checklist đồng bộ trước khi merge
+## 25. Pre-Merge Synchronization Checklist
 
-- [ ] IDE Maven Runner, terminal và CI chạy cùng Maven goals/flags khi so sánh?
-- [ ] `mvnw -version` xác nhận Maven distribution và Java home phù hợp?
-- [ ] `java -version`, `javac -version` và `mvn -version` được phân biệt?
-- [ ] Project SDK, Importer JDK, Maven Runner JRE và Run Configuration JRE được kiểm riêng?
-- [ ] Compiler `release`, test runtime JDK, Enforcer/Toolchains policy thống nhất?
-- [ ] Maven Wrapper được pin/commit và IDE thật sự chọn Wrapper?
-- [ ] User/global settings, mirrors, proxies và local repo được xác nhận?
-- [ ] `-s`/`-gs`/`maven.repo.local` overrides không bị quên ở một môi trường?
-- [ ] Không đưa credentials, truststore passwords hoặc tokens vào POM/logs?
-- [ ] Profiles POM/settings active đúng, không có `activeByDefault` hoặc env activation bất ngờ?
-- [ ] `.mvn/maven.config` và `.mvn/jvm.config` chứa đúng loại options?
-- [ ] Không có MAVEN_ARGS/MAVEN_OPTS/environment khác gây thay đổi build ngầm?
-- [ ] `help:active-profiles` và effective POM được đối chiếu trên từng Maven runner?
-- [ ] Resources được Maven filter đúng profile, không đọc output stale?
-- [ ] Surefire tests chạy đủ bốn cases, errors/failures/skipped bằng 0 trong demo?
-- [ ] Khi native IDE test khác Maven Surefire, đã xác định runner và system properties?
-- [ ] CI build từ cùng commit với JDK/Maven/toolchain được duyệt?
-- [ ] Logs/reports lưu provenance cần thiết nhưng không làm lộ thông tin nội bộ?
-- [ ] Không kết luận “parity hoàn toàn” chỉ dựa vào một nhãn BUILD SUCCESS?
-- [ ] Nếu môi trường khác nhau hợp lệ, đã ghi rõ constraints và lý do?
+- [ ] Do the IDE Maven Runner, terminal, and CI run the same Maven goals/flags when comparing?
+- [ ] Does `mvnw -version` confirm the right Maven distribution and Java home?
+- [ ] Are `java -version`, `javac -version`, and `mvn -version` properly distinguished?
+- [ ] Are Project SDK, Importer JDK, Maven Runner JRE, and Run Configuration JRE checked individually?
+- [ ] Are compiler `release`, test runtime JDK, and Enforcer/Toolchains policies consistent?
+- [ ] Is the Maven Wrapper pinned/committed and actually selected in the IDE?
+- [ ] Are user/global settings, mirrors, proxies, and local repo confirmed?
+- [ ] Have `-s`/`-gs`/`maven.repo.local` overrides not been overlooked in any environment?
+- [ ] Are credentials, truststore passwords, or tokens kept out of POMs and logs?
+- [ ] Are POM/settings profiles active as expected, with no unexpected `activeByDefault` or env activation?
+- [ ] Do `.mvn/maven.config` and `.mvn/jvm.config` contain the right categories of options?
+- [ ] Are there no hidden `MAVEN_ARGS`/`MAVEN_OPTS`/environment variables silently altering builds?
+- [ ] Have `help:active-profiles` and effective POM been compared on each Maven runner?
+- [ ] Are resources Maven-filtered with the intended profile, without reading stale output?
+- [ ] Do all four Surefire tests run with zero errors, failures, or skips in the demo?
+- [ ] When native IDE tests differ from Maven Surefire, have the runner and system properties been accounted for?
+- [ ] Does CI build from the same commit with an approved JDK/Maven/toolchain?
+- [ ] Do logs/reports preserve necessary provenance without leaking internal details?
+- [ ] Is "full parity" not concluded solely from a single `BUILD SUCCESS` label?
+- [ ] Where environments legitimately differ, are constraints and reasons documented?
 
-**Kết luận:** đồng bộ Maven giữa IDE với terminal không chỉ là chọn Java 17 trong Project SDK. Cần so chính xác **JDK chạy Maven, compiler/test runtime JDK, Maven binary/Wrapper, user/global settings, local repository, profiles và CLI/JVM options**. Dùng `mvn -version`, Help Plugin, effective POM/settings, Maven profile chọn tường minh và một test kiểm resource filtering để phát hiện build lệch. Khi IDE Maven Runner, terminal và CI đều dùng **cùng build contract** và QA chạy thật, kết quả mới có thể tái lập.
+**Conclusion:** synchronizing Maven between an IDE and the terminal is not just picking Java 17 in Project SDK. You must accurately align the **JDK running Maven, compiler/test runtime JDKs, Maven binary/Wrapper, user/global settings, local repository, profiles, and CLI/JVM options**. Use `mvn -version`, the Help Plugin, effective POM/settings, explicit Maven profile selection, and a resource-filtering test to detect build drift. Only when the IDE Maven Runner, terminal, and CI share **the same build contract** and QA actually runs can results be reproducible.
 
-### Tài liệu tham khảo
+### References
 
 - [Apache Maven — Configuring Maven](https://maven.apache.org/configure.html)
 - [Apache Maven — Settings Reference](https://maven.apache.org/settings.html)

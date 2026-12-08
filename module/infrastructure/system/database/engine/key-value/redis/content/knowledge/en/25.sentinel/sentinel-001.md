@@ -1,25 +1,25 @@
-# Vai trò Sentinel và kiến trúc khả dụng cao trong Redis
+# Sentinel's Role and High Availability Architecture in Redis
 
-## 1. Redis Sentinel giải quyết bài toán gì?
+## 1. What Problem Does Redis Sentinel Solve?
 
-Trong nền tảng học tập và các dịch vụ Java, Redis thường lưu cache, session, bộ đếm, Sorted Set, khóa có TTL và Streams phục vụ xử lý sự kiện. Nếu ứng dụng chỉ kết nối tới **một Redis primary duy nhất**, khi primary hoặc máy chủ bị lỗi, cả những dịch vụ vẫn khỏe có thể không đọc/ghi Redis được.
+In the learning platform and Java services, Redis commonly stores caches, sessions, counters, Sorted Sets, keys with TTL, and Streams for event processing. If an application connects only to **a single Redis primary**, when the primary or its host fails, even healthy services may be unable to read from or write to Redis.
 
-**Redis Sentinel** là cơ chế **giám sát, phát hiện lỗi, tự động chuyển vai primary** (*automatic failover*) và **cung cấp thông tin địa chỉ primary hiện tại** cho ứng dụng Redis kiểu primary–replica. Sentinel giúp giảm thời gian gián đoạn khi primary không còn phục vụ được, nhưng **không bảo đảm mọi write đã được xác nhận sẽ tồn tại sau failover**.
+**Redis Sentinel** is a mechanism for **monitoring, failure detection, automatic primary role switching** (*automatic failover*), and **providing the current primary address** to applications in a primary–replica Redis setup. Sentinel helps reduce downtime when the primary can no longer serve traffic, but it **does not guarantee that every acknowledged write will survive a failover**.
 
-Ví dụ trước và sau lỗi:
+Example before and after a failure:
 
 ```text
-Trước lỗi:
+Before failure:
 Java services ----> Redis primary A:6379
                          |          |
                          v          v
                    Replica B     Replica C
                          ^          ^
                          |          |
-                   Sentinel giám sát
+                   Sentinel monitors
 
-Khi primary A mất:
-Sentinels phát hiện, đạt quorum, bầu leader
+When primary A is lost:
+Sentinels detect, reach quorum, elect leader
                   |
                   v
              Promote B
@@ -31,55 +31,55 @@ Java (Sentinel-aware client) ---> Primary B
                                   Replica C
 ```
 
-**Mục tiêu học tập:** giải thích bốn vai trò Sentinel; nắm sơ đồ triển khai nhiều Sentinel và replica; phân biệt `SDOWN`, `ODOWN`, quorum và majority; mô tả bầu chọn leader và failover; cấu hình/kiểm tra bằng Redis CLI; sử dụng Java Lettuce qua Sentinel; hiểu ảnh hưởng tới RTO, RPO, split-brain, ACL và vận hành.
+**Learning objectives:** explain the four roles of Sentinel; understand multi-Sentinel and replica deployment diagrams; distinguish `SDOWN`, `ODOWN`, quorum, and majority; describe leader election and failover; configure and inspect using Redis CLI; use Java Lettuce through Sentinel; understand impacts on RTO, RPO, split-brain, ACLs, and operations.
 
-**Ngữ cảnh:** tài liệu thuộc module `DATABASE_ENGINE_KEY_VALUE_REDIS`, phục vụ thiết kế hệ thống Redis có cache, Streams, TTL, persistence, replication, clustering và Java client. Bài tập triển khai lỗi chỉ thực hiện trên môi trường thử nghiệm được phép.
+**Context:** this document belongs to the `DATABASE_ENGINE_KEY_VALUE_REDIS` module, supporting the design of Redis systems with cache, Streams, TTL, persistence, replication, clustering, and Java clients. Fault injection exercises are only performed in authorized test environments.
 
-## 2. Phân biệt Redis primary–replica, Sentinel, Cluster và persistence
+## 2. Distinguishing Redis Primary–Replica, Sentinel, Cluster, and Persistence
 
-| Thành phần | Chức năng chính | Không tự bảo đảm |
+| Component | Main function | Does not guarantee on its own |
 | --- | --- | --- |
-| **Redis primary–replica replication** | Sao chép dữ liệu từ primary sang replica, hỗ trợ scale đọc và thay thế primary. | Tự động bầu primary mới khi primary hỏng; ghi đã ACK trên primary luôn có ở replica. |
-| **Redis Sentinel** | Theo dõi các node, phát hiện lỗi, điều phối failover, công bố primary mới. | Sharding dữ liệu, exactly-once, zero data loss, khôi phục backup. |
-| **Redis Cluster** | Phân tán key theo hash slot, có mô hình replication/failover riêng. | Tự động sử dụng Sentinel; khả năng ghi trên mọi phân vùng mạng. |
-| **RDB/AOF persistence** | Lưu trạng thái Redis trên đĩa để phục hồi sau restart/sự cố. | Chuyển role primary tự động; DR khi mất toàn bộ storage và không có backup. |
-| **Backup/restore** | Khôi phục sau xóa nhầm, hỏng storage, mất máy/vùng tùy thiết kế. | RTO thấp nếu chưa diễn tập, hoặc dữ liệu luôn mới nhất. |
+| **Redis primary–replica replication** | Replicates data from primary to replicas, supporting read scaling and primary replacement. | Automatic election of a new primary when the primary fails; that writes ACKed on the primary always exist on replicas. |
+| **Redis Sentinel** | Monitors nodes, detects failures, coordinates failover, announces the new primary. | Data sharding, exactly-once, zero data loss, backup restoration. |
+| **Redis Cluster** | Distributes keys across hash slots, with its own replication/failover model. | Automatic use of Sentinel; ability to write across every network partition. |
+| **RDB/AOF persistence** | Saves Redis state on disk for recovery after restarts or crashes. | Automatic primary role switching; DR when all storage is lost without backups. |
+| **Backup/restore** | Recovers from accidental deletions, storage corruption, or host/zone loss depending on design. | Low RTO if unrehearsed, or always having the latest data. |
 
-**Không lắp Sentinel vào Redis Cluster như một thành phần bắt buộc.** Redis Cluster có cơ chế phát hiện lỗi và failover riêng; Sentinel thường dùng khi dữ liệu được quản lý bằng **một nhóm primary–replica không shard**, hoặc nhiều nhóm độc lập được Sentinel giám sát riêng.
+**Do not attach Sentinel to Redis Cluster as a required component.** Redis Cluster has its own failure detection and failover mechanisms; Sentinel is typically used when data is managed by **an unsharded primary–replica group**, or multiple independent groups monitored separately by Sentinel.
 
-Ví dụ hai dịch vụ đều dùng Redis: một nhóm Redis Sentinel cho session, một Redis Cluster cho key phân tán. Chúng là **hai kiến trúc khác nhau**, không phải hai chế độ của một lệnh Sentinel.
+For example, two services both use Redis: one Redis Sentinel group for sessions, one Redis Cluster for distributed keys. They are **two different architectures**, not two modes of a single Sentinel command.
 
-## 3. Bốn vai trò của Sentinel
+## 3. The Four Roles of Sentinel
 
-### 3.1. Monitoring — giám sát
+### 3.1. Monitoring
 
-Sentinel chủ động kiểm tra Redis primary và replica có phản hồi đúng không. Những Sentinel cũng trao đổi thông tin trạng thái với nhau. Các kết nối và chu kỳ kiểm tra được Redis quản lý nội bộ, không phải một Java cron job do ứng dụng phải tự viết.
+Sentinel actively checks whether Redis primaries and replicas are responding properly. Sentinels also exchange state information with one another. Connections and check intervals are managed internally by Redis, not by a Java cron job that the application has to write itself.
 
-### 3.2. Notification — gửi thông báo
+### 3.2. Notification
 
-Sentinel có các event mô tả thay đổi trạng thái như server bị nghi ngờ mất kết nối, master bị đánh giá down, bắt đầu failover hoặc master được chuyển. Client/ops có thể quan sát các event, log hoặc tích hợp script theo cơ chế được cấu hình.
+Sentinel emits events describing state changes such as a server suspected of losing connectivity, a master evaluated as down, a failover starting, or a master being switched. Clients and ops can observe these events, logs, or integrate scripts according to configured mechanisms.
 
-**Thông báo không phải durable event log:** nếu ứng dụng bỏ lỡ một event Sentinel, nó vẫn cần tự truy vấn trạng thái hiện tại từ Sentinel/Redis. Không dùng Sentinel Pub/Sub làm queue bắt buộc có replay.
+**Notifications are not a durable event log:** if an application misses a Sentinel event, it still needs to query the current state from Sentinel/Redis itself. Do not use Sentinel Pub/Sub as a queue requiring replay.
 
-### 3.3. Automatic failover — chuyển primary
+### 3.3. Automatic failover
 
-Khi nhiều Sentinel đồng thuận primary đã down và bầu được leader, Sentinel điều phối việc chọn một replica thích hợp để promote thành primary mới, rồi yêu cầu các replica còn lại theo primary mới.
+When multiple Sentinels agree that the primary is down and a leader is elected, Sentinel coordinates selecting a suitable replica to promote to the new primary, then instructs the remaining replicas to follow the new primary.
 
-### 3.4. Configuration provider — nguồn khám phá địa chỉ primary
+### 3.4. Configuration provider — primary address discovery source
 
-Ứng dụng có thể hỏi Sentinel primary của nhóm được giám sát đang ở host/port nào. Khi failover, **client hỗ trợ Sentinel** có thể tìm lại primary mới và kết nối lại.
+Applications can ask Sentinel for the current host/port of the monitored group's primary. During a failover, a **Sentinel-aware client** can rediscover the new primary and reconnect.
 
 ```redis
 SENTINEL GET-MASTER-ADDR-BY-NAME mymaster
 ```
 
-Lệnh trên gửi tới **Sentinel** (mặc định port `26379`), không gửi tới Redis data node `6379`. Nó thường trả hai thành phần địa chỉ và cổng primary được Sentinel biết.
+The command above is sent to **Sentinel** (default port `26379`), not to the Redis data node `6379`. It typically returns two components—the address and port of the primary known to Sentinel.
 
-Sentinel **không phải proxy chuyển tiếp GET/SET**: Java sử dụng địa chỉ mà Sentinel cung cấp để kết nối tới **Redis data node**.
+Sentinel **is not a proxy that forwards GET/SET**: Java uses the address provided by Sentinel to connect directly to the **Redis data node**.
 
-## 4. Kiến trúc khả dụng cao tối thiểu
+## 4. Minimum High Availability Architecture
 
-Một mô hình điển hình: một primary, ít nhất một replica, và **ba tiến trình Sentinel độc lập** đặt ở các miền lỗi phù hợp. Ví dụ minh họa:
+A typical model: one primary, at least one replica, and **three independent Sentinel processes** placed in appropriate failure domains. Illustrative example:
 
 ```text
                   Java Service A / Java Service B
@@ -106,248 +106,248 @@ Một mô hình điển hình: một primary, ít nhất một replica, và **ba
            10.0.10.12:6379 10.0.10.13:6379
 ```
 
-| Thành phần | Chạy ở đâu? | Trách nhiệm |
+| Component | Where does it run? | Responsibility |
 | --- | --- | --- |
-| Redis primary | Node A | Nhận write, cung cấp dữ liệu cho replica. |
-| Redis replica B/C | Node B/C | Nhận bản sao dữ liệu, là ứng viên được promote. |
-| Sentinel S1/S2/S3 | Ba môi trường độc lập | Giám sát, trao đổi nhận định, bầu leader, điều phối failover. |
-| Java clients | Application nodes | Tìm primary từ Sentinel, tự reconnect và xử lý lỗi/timeout. |
+| Redis primary | Node A | Receives writes, supplies data to replicas. |
+| Redis replica B/C | Node B/C | Receives data copies, serves as promotion candidates. |
+| Sentinel S1/S2/S3 | Three independent environments | Monitors, exchanges assessments, elects leader, coordinates failover. |
+| Java clients | Application nodes | Discovers primary from Sentinel, auto-reconnects, and handles errors/timeouts. |
 
-**Sentinel là tiến trình riêng** (mặc định nghe port `26379`); nó không lưu toàn bộ dataset thay Redis. Redis primary/replicas giữ dữ liệu. Có thể colocate một Sentinel với mỗi Redis node trong mô hình nhỏ, **nhưng** phải đánh giá miền lỗi: ba Sentinel nằm trên cùng một VM/host vật lý không mang lại khả năng sống sót qua lỗi host đó.
+**Sentinel is a separate process** (listening on port `26379` by default); it does not store the entire dataset on behalf of Redis. The Redis primary/replicas hold the data. A Sentinel can be colocated with each Redis node in small setups, **but** failure domains must be evaluated: three Sentinels on the same VM/physical host provide zero survivability against losing that host.
 
-Ba Sentinel là **khuyến nghị triển khai phổ biến**, không phải điều kiện cú pháp bắt buộc; một hay hai Sentinel vẫn có thể khởi chạy, nhưng không đáp ứng mức chịu lỗi/bầu chọn mong muốn khi gặp phân vùng hoặc mất node. Dùng số lượng **lẻ, thường từ ba trở lên**, giúp vận hành quorum/majority rõ ràng. Với nhiều site hoặc vùng mạng, placement và latency cần được thiết kế dựa trên failure domain thực tế.
+Three Sentinels is a **common deployment recommendation**, not a mandatory syntax requirement; one or two Sentinels can still start, but will not meet the desired fault-tolerance/election guarantees during partitions or node loss. Using an **odd number, usually three or more**, makes quorum/majority operations clear. Across multiple sites or network zones, placement and latency must be designed based on actual failure domains.
 
-## 5. Quorum khác majority như thế nào?
+## 5. How Does Quorum Differ from Majority?
 
-Đây là một trong những điểm dễ hiểu sai nhất của Sentinel.
+This is one of the most commonly misunderstood aspects of Sentinel.
 
-- **Quorum**: số Sentinel tối thiểu phải cùng cho rằng primary không còn hoạt động để đánh dấu primary **Objectively Down (ODOWN)**.
-- **Majority**: đa số Sentinel được biết trong tập giám sát phải bỏ phiếu để cho phép một Sentinel leader tiến hành failover; một quorum nhỏ **không tự cho phép** chuyển primary nếu thiếu đa số phiếu.
+- **Quorum**: the minimum number of Sentinels that must agree the primary is no longer operating to mark the primary **Objectively Down (ODOWN)**.
+- **Majority**: a majority of known Sentinels in the monitoring set must vote to authorize a Sentinel leader to proceed with failover; a small quorum **does not on its own authorize** switching the primary if a majority of votes is lacking.
 
-Ví dụ:
+Example:
 
 ```conf
 sentinel monitor mymaster 10.0.10.11 6379 2
 ```
 
-Số `2` cuối là **quorum ODOWN**, không phải số replica hay tổng Sentinel. Với 3 Sentinel, đa số là 2. Với 5 Sentinel, đa số là 3.
+The trailing `2` is the **ODOWN quorum**, not the number of replicas or total Sentinels. With 3 Sentinels, the majority is 2. With 5 Sentinels, the majority is 3.
 
-| Số Sentinel biết nhau | Quorum cấu hình | Để đánh dấu ODOWN | Để bầu leader failover |
+| Known Sentinels | Configured quorum | To mark ODOWN | To elect failover leader |
 | ---: | ---: | --- | --- |
-| 3 | 2 | Có ít nhất 2 Sentinel cùng nhận định down | Cần đa số 2 phiếu và yêu cầu quorum |
-| 5 | 2 | Có ít nhất 2 Sentinel cùng nhận định down | Vẫn cần đa số 3 phiếu, không chỉ 2 |
-| 5 | 3 | Có ít nhất 3 Sentinel cùng nhận định down | Cần đa số 3 phiếu và quorum |
-| 5 | 4 | Có ít nhất 4 Sentinel cùng nhận định down | Cần đáp ứng điều kiện quorum 4, dù majority là 3 |
+| 3 | 2 | At least 2 Sentinels agree it is down | Requires majority of 2 votes and quorum requirement |
+| 5 | 2 | At least 2 Sentinels agree it is down | Still requires majority of 3 votes, not just 2 |
+| 5 | 3 | At least 3 Sentinels agree it is down | Requires majority of 3 votes and quorum |
+| 5 | 4 | At least 4 Sentinels agree it is down | Must satisfy quorum condition of 4, even though majority is 3 |
 
-Về nguyên tắc, để thực hiện failover phải đạt **cả quorum và majority** (đối với tập Sentinel được biết ở thời điểm đó). Quorum quá thấp có thể tăng khả năng phán đoán ODOWN khi mạng chập chờn; quorum quá cao có thể khiến một nhóm mất kết nối không thể xác nhận ODOWN.
+In principle, executing a failover must satisfy **both quorum and majority** (for the set of Sentinels known at that time). A quorum that is too low can increase false ODOWN judgments during network flaps; a quorum that is too high can prevent a disconnected group from confirming ODOWN.
 
-### Ví dụ mất mạng
+### Network loss example
 
-Có 5 Sentinel, quorum = 2. Một phân vùng còn 2 Sentinel thấy primary down: họ có thể đi đến đánh giá ODOWN, **nhưng không thể tự bầu leader đủ 3 phiếu**, nên không chuyển primary nếu thiếu sự đồng thuận cần thiết.
+There are 5 Sentinels, quorum = 2. One partition leaves 2 Sentinels seeing the primary down: they can reach an ODOWN assessment, **but cannot elect a leader with 3 votes on their own**, so they will not switch the primary without the required consensus.
 
-Ngược lại, với 3 Sentinel và quorum 2, khi chỉ còn một Sentinel sống, nó có thể tiếp tục giám sát/ghi log nhưng **không được tự ý failover**.
+Conversely, with 3 Sentinels and quorum 2, when only one Sentinel remains alive, it can continue monitoring/logging but **must not unilaterally trigger a failover**.
 
-## 6. SDOWN và ODOWN: hai cấp độ phát hiện lỗi
+## 6. SDOWN and ODOWN: Two Levels of Failure Detection
 
 ### SDOWN — Subjectively Down
 
-Một Sentinel độc lập đánh giá một Redis instance không phản hồi phù hợp trong khoảng `down-after-milliseconds` do nó cấu hình. Đây là **nhận định cục bộ**; có thể do Redis crash, CPU/IO overload, mạng giữa Sentinel và Redis bị gián đoạn hoặc thời gian chờ quá ngắn.
+An independent Sentinel evaluates a Redis instance as not responding appropriately within its configured `down-after-milliseconds` window. This is a **local judgment**; it may be caused by a Redis crash, CPU/IO overload, a network interruption between Sentinel and Redis, or a timeout that is too short.
 
 ```conf
 sentinel down-after-milliseconds mymaster 10000
 ```
 
-Ví dụ `10000` tương ứng 10 giây. Không suy ra master sẽ luôn được phát hiện chết đúng sau 10,000 ms; kết quả còn phụ thuộc lịch kiểm tra, timeout, mạng và tải. Giá trị này có thể quá nhạy với môi trường có pause/latency dài; cần thử nghiệm và dùng runbook xác định chính sách.
+For example, `10000` corresponds to 10 seconds. Do not assume a master will always be detected dead at exactly 10,000 ms; the outcome also depends on check schedules, timeouts, network, and load. This value may be too sensitive for environments with long pauses/latency; testing and runbooks are needed to define policy.
 
 ### ODOWN — Objectively Down
 
-Một Sentinel thu thập đủ nhận định của các Sentinel khác để đáp ứng **quorum** đối với **primary được theo dõi**, từ đó đánh dấu ODOWN. Trạng thái này dùng để tiến đến việc bầu leader và failover.
+A Sentinel collects enough assessments from peer Sentinels to meet the **quorum** for the **monitored primary**, thereby marking it ODOWN. This state is used to proceed toward leader election and failover.
 
 ```text
-Primary bị timeout
+Primary times out
     |
     v
-S1 -> SDOWN (nhận định cục bộ)
-S2 -> SDOWN (nhận định cục bộ)
-S3 -> vẫn thấy primary bình thường
+S1 -> SDOWN (local judgment)
+S2 -> SDOWN (local judgment)
+S3 -> still sees primary normally
     |
     v
-Nếu quorum=2: S1/S2 có thể đánh giá ODOWN
+If quorum=2: S1/S2 can evaluate ODOWN
     |
     v
-Bầu leader, cần majority/quorum hợp lệ
+Elect leader, requiring valid majority/quorum
     |
     v
-Failover hoặc dừng nếu không đủ điều kiện
+Failover or stop if conditions are not met
 ```
 
-**Không nhầm ODOWN với “mọi Redis data node đều mất”.** Một primary có thể bị đánh giá down nhưng các replica vẫn khỏe. Sentinel có nhiệm vụ chọn replica đủ điều kiện thay primary. Ngược lại, nếu mọi replica đều chết hoặc lệch quá xa, Sentinel có thể phát hiện down nhưng không có ứng viên promote.
+**Do not confuse ODOWN with "all Redis data nodes are lost."** A primary may be judged down while replicas remain healthy. Sentinel's job is to select an eligible replica to replace the primary. Conversely, if all replicas are dead or too far behind, Sentinel may detect down but have no promotion candidate.
 
-**SDOWN/ODOWN không phải bằng chứng mất dữ liệu** và cũng không phải tín hiệu cho phép retry write không idempotent vô điều kiện.
+**SDOWN/ODOWN is not proof of data loss** and is not a signal to unconditionally retry non-idempotent writes.
 
-## 7. Leader election và failover theo từng giai đoạn
+## 7. Leader Election and Failover Step by Step
 
-Sentinels trao đổi thông tin trạng thái, cấu hình giám sát và epoch. Khi primary được đánh giá ODOWN và có khả năng failover, các Sentinel cố gắng bầu một **Sentinel leader trong epoch tương ứng**. Leader điều phối việc chuyển vai.
+Sentinels exchange state information, monitoring configuration, and epochs. When the primary is evaluated as ODOWN and failover is possible, Sentinels attempt to elect a **Sentinel leader for the corresponding epoch**. The leader coordinates the role transition.
 
-Luồng điển hình:
+Typical flow:
 
 ```text
-1. Một/một số Sentinel đánh dấu primary SDOWN
+1. One/some Sentinels mark primary SDOWN
                      |
-2. Đủ quorum -> ODOWN
+2. Quorum reached -> ODOWN
                      |
-3. Sentinel xin phiếu trong một epoch
+3. Sentinel requests votes in an epoch
                      |
-4. Đạt majority + quorum -> có leader
+4. Majority + quorum reached -> leader elected
                      |
-5. Leader chọn replica đủ điều kiện
+5. Leader selects an eligible replica
                      |
-6. Gửi yêu cầu promote replica (REPLICAOF NO ONE)
+6. Sends promotion request to replica (REPLICAOF NO ONE)
                      |
-7. Xác nhận replica đã trở thành primary
+7. Confirms replica has become primary
                      |
-8. Yêu cầu các replica khác theo primary mới
+8. Instructs other replicas to follow new primary
                      |
-9. Công bố cấu hình primary mới (+switch-master)
+9. Publishes new primary configuration (+switch-master)
                      |
-10. Nếu primary cũ quay lại: chuyển nó thành replica
+10. When old primary returns: reconfigures it as a replica
 ```
 
-Sơ đồ là trình tự khái quát. Thời điểm xuất hiện event, việc đồng bộ replica và hoàn tất chuyển cấu hình có thể chồng nhau; một quá trình thất bại có thể được thử lại ở epoch tiếp theo theo cơ chế Sentinel.
+This diagram is a conceptual sequence. Event timings, replica synchronization, and configuration updates may overlap; a failed attempt may be retried in a subsequent epoch per Sentinel's mechanism.
 
-Các event vận hành thường gặp gồm `+sdown`, `+odown`, `+try-failover`, `+elected-leader`, `+selected-slave`, `+promoted-slave` và `+switch-master`. Tên và chi tiết log có thể thay đổi theo phiên bản; hãy đọc theo ngữ nghĩa trạng thái thay vì chỉ dựa vào một thông báo.
+Common operational events include `+sdown`, `+odown`, `+try-failover`, `+elected-leader`, `+selected-slave`, `+promoted-slave`, and `+switch-master`. Event names and log details may vary by version; read by state semantics rather than relying solely on a single message string.
 
-### Tại sao phải bầu leader?
+### Why elect a leader?
 
-Nếu nhiều Sentinel cùng tự promote các replica khác nhau, sẽ xuất hiện nguy cơ hai primary độc lập do điều phối mâu thuẫn. Bầu leader theo epoch nhằm **phối hợp một hướng failover** trong nhóm Sentinel có thẩm quyền. Tuy nhiên, khả năng **primary cũ vẫn nhận write trong phân vùng mạng** là rủi ro riêng cần quản lý; không suy ra Sentinel loại bỏ mọi dạng split-brain.
+If multiple Sentinels simultaneously promoted different replicas, conflicting coordination would risk creating two independent primaries. Epoch-based leader election aims to **coordinate a single failover direction** among authorized Sentinels. However, the possibility that the **old primary still accepts writes in a network partition** is a separate risk to manage; do not assume Sentinel eliminates every form of split-brain.
 
-## 8. Sentinel chọn replica nào để promote?
+## 8. Which Replica Does Sentinel Choose to Promote?
 
-Không phải replica nào cũng hợp lệ. Sentinel xem trạng thái kết nối, mức độ cập nhật, ưu tiên được cấu hình và khả năng có dữ liệu thích hợp để chọn.
+Not every replica is valid. Sentinel examines connection status, how up to date it is, configured priority, and suitability of data when making a selection.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-1. Replica phải đủ khỏe, có kết nối/trạng thái phù hợp và không bị loại do quá cũ.
-2. `replica-priority 0` làm replica **không đủ điều kiện** được chọn làm primary bởi Sentinel.
-3. Trong nhóm ứng viên phù hợp, ưu tiên replica theo cấu hình (giá trị priority thấp thường được ưu tiên).
-4. Replication offset và các tiêu chí tie-break giúp so sánh mức dữ liệu đã nhận, nếu những yếu tố trước tương đương.
-5. Nếu **không có replica đủ điều kiện**, tự động failover có thể không hoàn thành.
+1. The replica must be healthy enough, have an appropriate connection/state, and not be disqualified as stale.
+2. `replica-priority 0` makes a replica **ineligible** to be chosen as primary by Sentinel.
+3. Among eligible candidates, priority is given based on configuration (lower positive priority values are preferred).
+4. Replication offset and tie-breaker criteria compare the amount of data received if prior factors are equal.
+5. If **no replica is eligible**, automatic failover may not complete.
 
-Ví dụ trong cấu hình replica:
+Example in replica configuration:
 
 ```conf
 replicaof 10.0.10.11 6379
 replica-priority 100
 ```
 
-Một replica phục vụ DR ở địa điểm xa và không được muốn promote có thể cấu hình `replica-priority 0` theo chính sách vận hành, nhưng **làm vậy giảm số ứng viên failover**. Không đặt toàn bộ replica priority bằng 0 rồi kỳ vọng Sentinel vẫn tự chuyển primary.
+A DR replica in a remote location that should not be promoted can be configured with `replica-priority 0` per operational policy, but **doing so reduces the number of failover candidates**. Do not set every replica's priority to 0 and still expect Sentinel to automatically switch primaries.
 
-**Ưu tiên không đồng nghĩa dữ liệu đầy đủ:** một replica priority tốt nhưng replication lag, quá hạn hoặc không đủ điều kiện vẫn có thể bị loại. Cần quan sát `INFO replication` và kiểm tra rủi ro mất write trên replica được promote.
+**Priority does not mean complete data:** a replica with good priority that has replication lag, is overdue, or is ineligible can still be disqualified. Observe `INFO replication` and check the risk of lost writes on the promoted replica.
 
-## 9. Replication bất đồng bộ và rủi ro mất ghi khi failover
+## 9. Asynchronous Replication and Write-Loss Risk During Failover
 
-Redis replication thông thường là **bất đồng bộ**. Primary có thể gửi thành công reply tới Java trước khi replica nhận write.
+Standard Redis replication is **asynchronous**. The primary may send a success reply to Java before the replica receives the write.
 
 ```text
 T1 Java -> primary A: INCR event:count
-T2 primary A tăng counter và ACK tới Java
-T3 primary A crash, chưa truyền thay đổi tới B
-T4 Sentinel promote B
-T5 B không chứa lần INCR đã ACK ở T2
+T2 primary A increments counter and ACKs to Java
+T3 primary A crashes before propagating change to B
+T4 Sentinel promotes B
+T5 B does not contain the INCR ACKed at T2
 ```
 
-Đây là một dạng **data loss window** có thể xảy ra, dù Sentinel failover thành công. **RTO thấp không chứng minh RPO bằng 0.**
+This is a form of **data loss window** that can occur even when Sentinel failover succeeds. **Low RTO does not prove RPO is 0.**
 
-### Split-brain trong phân vùng mạng
+### Split-brain in a network partition
 
-Giả sử primary A bị tách mạng khỏi đa số Sentinel, nhưng một Java client cũ vẫn kết nối và ghi vào A. Đa số Sentinel có thể promote B và các client mới ghi vào B. Trong khoảng ngắn, cả hai phía đều có thể nhận write theo góc nhìn client nếu thiếu cơ chế bảo vệ.
+Suppose primary A is network-partitioned from the majority of Sentinels, while an old Java client remains connected and writes to A. The Sentinel majority may promote B and new clients write to B. For a brief window, both sides may accept writes from the clients' perspective if safeguards are missing.
 
-Khi A nối lại, Sentinel thường yêu cầu A trở thành replica của B; những write chỉ tồn tại trên A có thể không được giữ lại theo cách người dùng mong đợi.
+When A reconnects, Sentinel typically reconfigures A to become a replica of B; writes that existed only on A may not be preserved as users expect.
 
-### Giảm rủi ro bằng kiểm soát replica
+### Reducing risk with replica controls
 
-Redis có các cấu hình trên primary, ví dụ:
+Redis provides configurations on the primary, for example:
 
 ```conf
 min-replicas-to-write 1
 min-replicas-max-lag 10
 ```
 
-Trong một số trạng thái mạng, cấu hình này khiến primary từ chối ghi nếu không có đủ replica phản hồi trong điều kiện lag yêu cầu. Nó **giảm khả năng primary cô lập tiếp tục ghi**, nhưng **không làm replication thành đồng bộ** và không đảm bảo zero data loss.
+In certain network states, this configuration causes the primary to reject writes if not enough replicas have responded within the required lag condition. It **reduces the chance of an isolated primary continuing to accept writes**, but **does not make replication synchronous** and does not guarantee zero data loss.
 
-Lệnh `WAIT` có thể yêu cầu chờ xác nhận replication từ một số replica; từ Redis 7.2 một số deployment có `WAITAOF` để chờ xác nhận AOF fsync theo ngữ nghĩa lệnh. Phải kiểm reply thực, topology và timeout; chúng không thay thế nguồn dữ liệu nghiệp vụ có durability thích hợp hoặc bảo đảm tất cả sự cố đều không mất dữ liệu.
+The `WAIT` command can wait for replication acknowledgments from a number of replicas; since Redis 7.2 some deployments have `WAITAOF` to wait for AOF fsync acknowledgments per command semantics. You must check the actual reply, topology, and timeout; they do not replace a business data source with proper durability or guarantee no data loss across all failures.
 
-### Retry của ứng dụng sau failover
+### Application retries after failover
 
-Nếu Java gửi `INCR`, nhận timeout rồi tự gửi lại sang primary mới, **có thể tăng hai lần hoặc không lần nào** tùy trạng thái ghi trước lỗi. Với thao tác tính phí, gửi email, cấp quyền hoặc khấu trừ tồn kho, cần `operationId`, idempotency, kiểm tra trạng thái hoặc source of truth có giao dịch phù hợp.
+If Java sends `INCR`, receives a timeout, and automatically retries on the new primary, it **may increment twice or not at all** depending on the pre-failure write state. For billing, sending email, granting permissions, or deducting inventory, you need `operationId`, idempotency, state checks, or a transactional source of truth.
 
-## 10. Cấu trúc HA phụ thuộc miền lỗi và placement
+## 10. HA Architecture Depends on Failure Domains and Placement
 
-Một hệ thống có ba Sentinel **không tự trở thành HA** nếu cùng nằm trên một host, một nguồn điện, một storage volume hay một availability zone có thể mất đồng thời.
+A system with three Sentinels **does not automatically become HA** if they all sit on the same host, power source, storage volume, or availability zone that can fail together.
 
-| Kịch bản | Placement kém | Placement nên thử |
+| Scenario | Poor placement | Recommended placement |
 | --- | --- | --- |
-| Mất một máy vật lý | 3 Sentinel + mọi Redis trên cùng máy | Sentinel và replicas trên nhiều máy độc lập |
-| Mất một availability zone | 3 Sentinel + Redis đều cùng zone | Phân bố Sentinel/replica giữa các zone phù hợp độ trễ |
-| Network partition | Hai Sentinel không liên lạc với nhóm còn lại | Đảm bảo phía được phép failover còn majority và replica khỏe |
-| Mất storage primary | Không có replica/backup ngoài host | Replica + backup kiểm thử trên storage tách miền lỗi |
-| Mất toàn region | Chỉ có HA trong region | Cần thiết kế DR cross-region phù hợp RPO/RTO |
+| Loss of a physical machine | 3 Sentinels + all Redis on the same host | Sentinels and replicas across multiple independent hosts |
+| Loss of an availability zone | 3 Sentinels + all Redis in the same zone | Distribute Sentinels/replicas across zones suitable for latency |
+| Network partition | Two Sentinels cannot reach the rest of the group | Ensure the side allowed to fail over retains majority and healthy replicas |
+| Primary storage loss | No off-host replica/backup | Replicas + tested backups on failure-domain-isolated storage |
+| Loss of an entire region | Only intra-region HA | Cross-region DR design matching RPO/RTO is required |
 
-Với **3 Sentinel**, cần tối thiểu **2 Sentinel có thể phối hợp** để đạt đa số bầu leader. Khi đặt ở ba zone, phải đánh giá trường hợp một zone mất và replica ở vùng còn lại có thể được promote. Không nên “giải quyết” bằng cách đặt hàng trăm Sentinel: tăng số node bỏ phiếu cũng làm tăng yêu cầu phối hợp và vận hành.
+With **3 Sentinels**, at least **2 Sentinels must be able to coordinate** to achieve a leader election majority. When placed across three zones, evaluate the case where one zone fails and a replica in the remaining zones can be promoted. Do not "solve" this by deploying hundreds of Sentinels: increasing voters also increases coordination and operational overhead.
 
-**Chọn placement dựa trên lỗi muốn chịu đựng**, không chỉ dựa trên số process. Client Java phải có thể truy cập cả Sentinel và **địa chỉ Redis primary/replica do Sentinel công bố**, kể cả khi đổi node.
+**Choose placement based on the faults you want to tolerate**, not just process count. Java clients must be able to reach both Sentinel and the **Redis primary/replica addresses advertised by Sentinel**, even when nodes change.
 
-## 11. sentinel.conf: cấu hình tối thiểu để hiểu cơ chế
+## 11. sentinel.conf: Minimum Configuration to Understand the Mechanism
 
-Một file cấu hình Sentinel riêng trên mỗi host thường có dạng:
+A separate Sentinel configuration file on each host typically looks like:
 
 ```conf
-# Sentinel instance (ví dụ trên host S1)
+# Sentinel instance (e.g., on host S1)
 port 26379
 dir /var/lib/redis/sentinel
 
-# Tên nhóm là "mymaster"; primary ban đầu 10.0.10.11:6379
-# Quorum nhận định ODOWN = 2 Sentinel
+# Group name is "mymaster"; initial primary 10.0.10.11:6379
+# ODOWN judgment quorum = 2 Sentinels
 sentinel monitor mymaster 10.0.10.11 6379 2
 
-# Dùng giá trị thực tế dựa trên network/latency và thử nghiệm
+# Use realistic values based on network/latency and testing
 sentinel down-after-milliseconds mymaster 10000
 sentinel failover-timeout mymaster 180000
 sentinel parallel-syncs mymaster 1
 ```
 
-**Cần hiểu từng tham số:**
+**Understand each parameter:**
 
-| Cấu hình | Công dụng | Ghi chú |
+| Configuration | Purpose | Notes |
 | --- | --- | --- |
-| `port 26379` | Port giao thức Sentinel | Khác Redis data port 6379 thông thường |
-| `sentinel monitor mymaster IP PORT 2` | Theo dõi một nhóm primary, quorum = 2 | Tên `mymaster` phải được client dùng đúng |
-| `down-after-milliseconds` | Ngưỡng thời gian để SDOWN | Quá ngắn dễ false positive khi mạng chập chờn |
-| `failover-timeout` | Tham số điều phối thời gian failover/retry | **Không phải** bảo đảm RTO tối đa |
-| `parallel-syncs` | Số replica được cấu hình đồng bộ lại song song ở giai đoạn failover | Đánh đổi phục hồi nhanh và tải primary mới |
-| `dir` | Thư mục làm việc Sentinel | Cần writable và được quản lý an toàn |
+| `port 26379` | Sentinel protocol port | Different from the standard Redis data port 6379 |
+| `sentinel monitor mymaster IP PORT 2` | Monitors a primary group, quorum = 2 | The name `mymaster` must match what clients use |
+| `down-after-milliseconds` | Time threshold for SDOWN | Too short risks false positives during network flaps |
+| `failover-timeout` | Failover/retry timing coordination parameter | **Not** a maximum RTO guarantee |
+| `parallel-syncs` | Number of replicas reconfigured to sync in parallel during failover | Trade-off between faster recovery and load on the new primary |
+| `dir` | Sentinel working directory | Must be writable and securely managed |
 
-Trong một triển khai thật, file có thể chứa nhiều phần **được Sentinel tự ghi lại** (known replicas, known sentinels, epoch, leader/config state). **Sentinel phải ghi được file cấu hình** để lưu trạng thái và cập nhật topology. Không vận hành nó với file read-only nếu cần failover và trạng thái bền, và không ghi đè file runtime bằng một bản template cũ mỗi lần restart.
+In a real deployment, the file may contain additional sections **rewritten by Sentinel itself** (known replicas, known sentinels, epoch, leader/config state). **Sentinel must be able to write to its configuration file** to persist state and topology updates. Do not run it with a read-only file if failover and durable state are needed, and do not overwrite the runtime file with an old template on every restart.
 
-Các ví dụ IP là địa chỉ minh họa nội bộ; không đưa cấu hình này vào production mà không điều chỉnh ACL, TLS, firewall và kiến trúc thực tế.
+The IP examples are internal illustrative addresses; do not put this configuration into production without adapting ACLs, TLS, firewalls, and the actual architecture.
 
-### Khởi chạy Sentinel
+### Starting Sentinel
 
-Các lựa chọn phổ biến trên một bản Redis hỗ trợ Sentinel:
+Common options on a Sentinel-capable Redis distribution:
 
 ```bash
 redis-sentinel /path/to/sentinel.conf
-# Hoặc dạng server:
+# Or server form:
 redis-server /path/to/sentinel.conf --sentinel
 ```
 
-Trên container/systemd/Kubernetes, cách quản lý tiến trình, volume và network quảng bá địa chỉ sẽ khác. **Không** dùng một Redis data-server process như thể đó là Sentinel; chúng có role và port riêng.
+In containers/systemd/Kubernetes, process management, volumes, and advertised network addresses will differ. **Do not** treat a Redis data-server process as if it were Sentinel; they have distinct roles and ports.
 
-## 12. Cấu hình Redis primary và replicas
+## 12. Configuring the Redis Primary and Replicas
 
-Sentinel **không tạo ra bản sao dữ liệu từ hư không**. Đầu tiên phải có một primary và các replica có khả năng replication.
+Sentinel **does not create data copies out of thin air**. First there must be a primary and replicas capable of replication.
 
-Trên replica B và C, ví dụ:
+On replicas B and C, for example:
 
 ```conf
 replicaof 10.0.10.11 6379
@@ -355,23 +355,23 @@ replica-read-only yes
 replica-priority 100
 ```
 
-Kiểm tra các data nodes:
+Inspect the data nodes:
 
 ```redis
 ROLE
 INFO replication
 ```
 
-- Primary phải có `role:master` và thấy replica phù hợp trong `INFO replication`.
-- Replica phải có `role:slave` theo cách đặt tên trường Redis truyền thống và trạng thái link/master phù hợp; command `ROLE` thể hiện role và metadata replication.
-- Với Sentinel, cần cung cấp thông tin authentication thích hợp để nó đọc trạng thái và cấu hình Redis node.
-- Có thể chọn RDB/AOF phù hợp dữ liệu nghiệp vụ; **HA không thay backup/persistence**.
+- The primary must have `role:master` and see the corresponding replicas in `INFO replication`.
+- Replicas must have `role:slave` per Redis's traditional field naming and appropriate link/master status; the `ROLE` command shows the role and replication metadata.
+- Sentinel needs appropriate authentication credentials to read state and configure Redis nodes.
+- Choose RDB/AOF suitable for business data; **HA does not replace backup/persistence**.
 
-Khi Sentinel promote replica, role thay đổi và các replica khác sẽ được cấu hình theo primary mới. Không duy trì một cron job ngoài Sentinel cứ vài phút chạy `REPLICAOF primary-cũ`, vì nó có thể **ghi đè quyết định failover** của Sentinel.
+When Sentinel promotes a replica, roles change and other replicas are reconfigured to follow the new primary. Do not keep an external cron job running `REPLICAOF old-primary` every few minutes, because it can **override Sentinel's failover decision**.
 
-## 13. Kiểm tra Sentinel bằng Redis CLI
+## 13. Inspecting Sentinel with Redis CLI
 
-Kết nối tới **Sentinel port 26379** để xem trạng thái nhóm:
+Connect to **Sentinel port 26379** to view group status:
 
 ```bash
 redis-cli -h 10.0.10.11 -p 26379 SENTINEL MASTERS
@@ -383,57 +383,57 @@ redis-cli -h 10.0.10.11 -p 26379 SENTINEL CKQUORUM mymaster
 redis-cli -h 10.0.10.11 -p 26379 INFO sentinel
 ```
 
-| Lệnh | Câu hỏi trả lời |
+| Command | Question answered |
 | --- | --- |
-| `SENTINEL MASTERS` | Sentinel này đang theo dõi những nhóm primary nào? |
-| `SENTINEL MASTER mymaster` | Primary được biết, trạng thái/flags, số replicas và thông tin nhóm? |
-| `SENTINEL REPLICAS mymaster` | Các replica nào được Sentinel biết, trạng thái và địa chỉ của chúng? |
-| `SENTINEL SENTINELS mymaster` | Các Sentinel đồng cấp nào đã được phát hiện cho nhóm? |
-| `SENTINEL GET-MASTER-ADDR-BY-NAME mymaster` | Địa chỉ primary hiện tại theo Sentinel này? |
-| `SENTINEL CKQUORUM mymaster` | Có đủ điều kiện quorum và quyền bầu chọn để failover hay không? |
-| `INFO sentinel` | Thông tin về Sentinel mode, số primary được theo dõi và trạng thái cơ bản. |
+| `SENTINEL MASTERS` | Which primary groups is this Sentinel monitoring? |
+| `SENTINEL MASTER mymaster` | Known primary, status/flags, replica count, and group info? |
+| `SENTINEL REPLICAS mymaster` | Which replicas are known to Sentinel, their status and addresses? |
+| `SENTINEL SENTINELS mymaster` | Which peer Sentinels have been discovered for the group? |
+| `SENTINEL GET-MASTER-ADDR-BY-NAME mymaster` | Current primary address according to this Sentinel? |
+| `SENTINEL CKQUORUM mymaster` | Are quorum and election authorization conditions satisfied for failover? |
+| `INFO sentinel` | Info about Sentinel mode, number of monitored primaries, and basic status. |
 
-Một lệnh `CKQUORUM` thành công là **dấu hiệu quorum/authorization hiện tại đủ**, không phải bằng chứng replica còn khỏe, dữ liệu không mất, network từ Java tới primary thông suốt hoặc lần failover chắc chắn đạt RTO mục tiêu.
+A successful `CKQUORUM` command is an **indication that current quorum/authorization is sufficient**, not proof that replicas are healthy, no data will be lost, the network from Java to the primary is clear, or a failover will certainly hit target RTO.
 
-### Đối chiếu cả Sentinel và data node
+### Cross-checking both Sentinel and data nodes
 
 ```bash
-# Data node primary hoặc replica, KHÔNG phải Sentinel port:
+# Primary or replica data node, NOT Sentinel port:
 redis-cli -h 10.0.10.11 -p 6379 ROLE
 redis-cli -h 10.0.10.12 -p 6379 INFO replication
 redis-cli -h 10.0.10.13 -p 6379 INFO replication
 ```
 
-**Không dựa vào duy nhất một Sentinel đang bị tách mạng** để kết luận topology toàn hệ thống. Hỏi các Sentinel còn lại và đối chiếu data nodes, đặc biệt ngay trong lúc bầu chọn/failover chưa hoàn tất.
+**Do not rely on a single network-partitioned Sentinel** to conclude system-wide topology. Query the remaining Sentinels and cross-check data nodes, especially while election/failover is still in progress.
 
-### Khi cấu hình có ACL/TLS
+### When ACL/TLS is configured
 
-Các dòng `redis-cli` trên dùng ví dụ Redis lab không yêu cầu auth. Trong môi trường bảo mật, phải truyền TLS, username/password hoặc credential store bằng cách được tổ chức cho phép, tránh để password trong shell history. Không cung cấp mật khẩu thật trong tài liệu bài học hoặc log.
+The `redis-cli` lines above use a lab Redis example without auth. In secure environments, pass TLS, username/password, or credential store via organization-approved methods, avoiding passwords in shell history. Do not include real passwords in lesson documentation or logs.
 
-## 14. Sentinel không tự chuyển hướng mọi Java client
+## 14. Sentinel Does Not Automatically Redirect Every Java Client
 
-Sau failover, địa chỉ primary có thể đổi từ `10.0.10.11:6379` sang `10.0.10.12:6379`. Nếu ứng dụng Java cấu hình cố định:
+After failover, the primary address may change from `10.0.10.11:6379` to `10.0.10.12:6379`. If the Java application hardcodes:
 
 ```text
 redis://10.0.10.11:6379
 ```
 
-nó có thể tiếp tục kết nối đến node cũ, gặp timeout, hoặc cố ghi lên một replica khi A quay lại. Sentinel **không đứng giữa đường** để tự động chuyển tiếp mỗi `GET`/`SET`.
+it may keep connecting to the old node, time out, or try writing to a replica when A returns. Sentinel **does not sit in the middle** to automatically forward every `GET`/`SET`.
 
-Một **Sentinel-aware Redis client** có nhiệm vụ:
+A **Sentinel-aware Redis client** is responsible for:
 
-1. Biết tên nhóm `mymaster` và nhiều Sentinel endpoints.
-2. Khám phá primary hiện tại qua Sentinel.
-3. Kết nối trực tiếp tới Redis primary phù hợp.
-4. Khi node đổi role hoặc kết nối lỗi, tìm lại primary; tránh dùng cấu hình IP cố định cũ.
-5. Phân loại các write chưa rõ kết quả trước khi thử lại.
-6. Giám sát reconnect/topology changes và kiểm tra hiệu năng sau failover.
+1. Knowing the group name `mymaster` and multiple Sentinel endpoints.
+2. Discovering the current primary via Sentinel.
+3. Connecting directly to the appropriate Redis primary.
+4. Rediscovering the primary when nodes change roles or connections fail; avoiding stale fixed-IP configs.
+5. Classifying writes with unknown outcomes before retrying.
+6. Monitoring reconnects/topology changes and verifying post-failover performance.
 
-**Không chỉ cấu hình một Sentinel endpoint** nếu muốn ứng dụng vẫn khám phá primary khi Sentinel đó chết. Cung cấp nhiều Sentinel endpoints thuộc các failure domain khác nhau.
+**Do not configure only a single Sentinel endpoint** if you want the application to still discover the primary when that Sentinel dies. Provide multiple Sentinel endpoints across different failure domains.
 
-## 15. Java Lettuce: kết nối qua Sentinel
+## 15. Java Lettuce: Connecting Through Sentinel
 
-Ví dụ minh họa cho Lettuce client hỗ trợ Redis Sentinel:
+Illustrative example for a Lettuce client supporting Redis Sentinel:
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -455,7 +455,7 @@ public class SentinelConnectionExample {
             var commands = connection.sync();
             System.out.println("Redis ping: " + commands.ping());
 
-            // Chỉ ghi một key test nếu đây là Redis lab được cho phép.
+            // Only write a test key if this is an authorized Redis lab.
             commands.set("lab:sentinel:health", "ok");
             System.out.println(
                     "Read back: " + commands.get("lab:sentinel:health"));
@@ -466,113 +466,113 @@ public class SentinelConnectionExample {
 }
 ```
 
-**Các điểm chính:**
+**Key points:**
 
-- `sentinel(host, port, masterId)` khai báo Sentinel đầu tiên và **tên nhóm primary** đã đăng ký trong `sentinel monitor`.
-- `withSentinel` bổ sung endpoints để client có thể khám phá khi một Sentinel hỏng.
-- Dùng `RedisClient` theo chế độ Sentinel, **không** dùng `RedisClusterClient` trừ khi kiến trúc thật là Redis Cluster.
-- Sau khi tìm primary, `connection.sync()` gửi lệnh tới Redis data server; không gửi `SET` vào Sentinel.
-- Khi primary đổi, cơ chế reconnect/topology refresh tùy phiên bản Lettuce và cấu hình. **Không kết luận mọi lệnh đang in-flight sẽ được thực hiện chính xác một lần.**
-- Ví dụ không dùng auth/TLS vì chỉ dành cho môi trường thử nghiệm; production cần thông số bảo mật đầy đủ cho cả Sentinel và data nodes.
+- `sentinel(host, port, masterId)` declares the first Sentinel and the **primary group name** registered in `sentinel monitor`.
+- `withSentinel` adds endpoints so the client can discover even if one Sentinel fails.
+- Use `RedisClient` in Sentinel mode, **not** `RedisClusterClient` unless the real architecture is Redis Cluster.
+- After discovering the primary, `connection.sync()` sends commands to the Redis data server; do not send `SET` to Sentinel.
+- When the primary changes, reconnection/topology refresh behavior depends on the Lettuce version and configuration. **Do not conclude every in-flight command will execute exactly once.**
+- The example omits auth/TLS because it is only for test environments; production requires complete security parameters for both Sentinel and data nodes.
 
-Cụ thể về API builder, timeouts, read-from-replica, retry và Sentinel authentication nên đối chiếu theo dependency Lettuce đã khóa của dự án. Không tự giả định tên method hoặc cách truyền credential cho mọi phiên bản.
+Exact API builders, timeouts, read-from-replica, retries, and Sentinel authentication should be verified against your project's pinned Lettuce dependency. Do not assume method names or credential-passing mechanisms across all versions.
 
-### Dùng pool và reconnect đúng cách
+### Using pools and reconnecting properly
 
-Trong một Java service thực, quản lý Redis client/connection theo lifecycle của application. Đặt connect timeout, command timeout và **deadline nghiệp vụ**. Với failover:
+In a real Java service, manage the Redis client/connection according to the application lifecycle. Set connect timeout, command timeout, and **business deadlines**. Around failover:
 
-- Lỗi kết nối trước khi ghi chưa chứng minh Redis không nhận write.
-- Timeout sau khi gửi `INCR` hoặc `XADD` tạo **unknown outcome**; retry không điều kiện có thể gây đếm trùng hoặc event trùng.
-- Các thao tác trạng thái quan trọng cần `operationId`/dedup/idempotency ở nơi có side effect.
-- Dùng metrics/trace ghi thời điểm mất primary, reconnect, tần suất `READONLY` và độ trễ app thực.
-- Connection pool có thể còn socket kết nối node cũ; phải kiểm tra thư viện quản lý invalid/refresh theo đúng phiên bản.
+- A connection error before writing does not prove Redis did not receive the write.
+- A timeout after sending `INCR` or `XADD` creates an **unknown outcome**; unconditional retries can cause double counts or duplicate events.
+- Critical state operations require `operationId`/dedup/idempotency wherever side effects occur.
+- Use metrics/traces to record when the primary was lost, reconnects, `READONLY` rates, and real app latency.
+- Connection pools may retain sockets connected to the old node; check how your library handles invalidation/refresh for its exact version.
 
-### Nếu ứng dụng cần đọc từ replica
+### If the application needs to read from replicas
 
-Replica read có thể giúp scale đọc nhưng kết quả có thể **stale** do replication lag. Trong thời điểm failover và đổi role, các kết nối replica cũng phải được cập nhật đúng. Với một thao tác nghiệp vụ cần read-your-writes hoặc kiểm tra quota chính xác, không đọc từ replica chậm chỉ để giảm latency.
+Replica reads can help scale reads, but results can be **stale** due to replication lag. During failover and role switches, replica connections must also be updated properly. For business operations requiring read-your-writes or exact quota checks, do not read from a lagging replica merely to reduce latency.
 
-## 16. Sự kiện Sentinel và cách ứng dụng nhận thay đổi
+## 16. Sentinel Events and How Applications Receive Changes
 
-Sentinel phát các sự kiện vận hành qua cơ chế Pub/Sub của riêng Sentinel. Một số event quan trọng:
+Sentinel publishes operational events via Sentinel's own Pub/Sub mechanism. Important events include:
 
-| Event thường gặp | Ý nghĩa gần đúng |
+| Common event | Approximate meaning |
 | --- | --- |
-| `+sdown` | Sentinel thấy một instance subjectively down |
-| `-sdown` | Nhận định sdown được rút lại |
-| `+odown` | Primary được đánh giá objectively down |
-| `+try-failover` | Bắt đầu cố gắng điều phối failover |
-| `+elected-leader` | Sentinel giành được vai trò leader trong lượt bầu |
-| `+selected-slave` | Chọn replica ứng viên |
-| `+promoted-slave` | Replica được xác nhận đã promote |
-| `+switch-master` | Cập nhật master được giám sát sang địa chỉ mới |
-| `+failover-end` | Một giai đoạn failover hoàn tất theo event |
+| `+sdown` | Sentinel sees an instance as subjectively down |
+| `-sdown` | The sdown judgment is cleared |
+| `+odown` | Primary is evaluated as objectively down |
+| `+try-failover` | Attempting to coordinate a failover |
+| `+elected-leader` | A Sentinel won the leader role in the election round |
+| `+selected-slave` | Candidate replica selected |
+| `+promoted-slave` | Replica confirmed as promoted |
+| `+switch-master` | Monitored master updated to a new address |
+| `+failover-end` | A failover phase finished per event |
 
-Trên một Sentinel test, có thể quan sát:
+On a test Sentinel, you can observe:
 
 ```bash
 redis-cli -h 10.0.10.11 -p 26379 PSUBSCRIBE '*'
 ```
 
-**Chỉ dùng để debug/lab.** Không dựa vào Pub/Sub event để khẳng định ứng dụng sẽ luôn nhận tất cả thay đổi khi offline: Pub/Sub không có persistence/replay. Sau reconnect, ứng dụng cần **hỏi lại địa chỉ master hiện tại** thay vì chỉ giữ event `+switch-master` cuối cùng từng thấy.
+**Use only for debugging/lab.** Do not rely on Pub/Sub events to guarantee an application will always receive every change while offline: Pub/Sub has no persistence/replay. After reconnecting, the application must **re-query the current master address** rather than keeping only the last `+switch-master` event it saw.
 
-Các cấu hình như `sentinel notification-script` và `sentinel client-reconfig-script` có thể tích hợp tác vụ vận hành trong một số môi trường, nhưng đó là **mã được Sentinel thực thi**, có tác động bảo mật và timeout riêng. Phải kiểm soát quyền script, idempotency, số lần retry, log và không đưa script không tin cậy vào shared production.
+Options like `sentinel notification-script` and `sentinel client-reconfig-script` can integrate operational tasks in some environments, but that is **code executed by Sentinel**, carrying its own security and timeout implications. You must control script permissions, idempotency, retry counts, and logs, and never put untrusted scripts into shared production.
 
-## 17. Bảo mật Sentinel, ACL và TLS
+## 17. Sentinel Security, ACLs, and TLS
 
-Một topology HA có nhiều endpoint cần được bảo vệ cả ở **Redis data plane** lẫn **Sentinel control plane**.
+An HA topology with multiple endpoints must be protected on both the **Redis data plane** and the **Sentinel control plane**.
 
-### Xác thực Sentinel tới Redis nodes
+### Sentinel authentication to Redis nodes
 
-Sentinel cần có quyền cần thiết để đọc trạng thái, điều phối replica và failover. Redis hỗ trợ cấu hình như:
+Sentinel needs the necessary permissions to read status, coordinate replicas, and fail over. Redis supports configurations such as:
 
 ```conf
-# Ví dụ placeholder; không lưu mật khẩu thật trong tài liệu.
+# Placeholder example; do not store real passwords in documentation.
 sentinel auth-user mymaster sentinel-user
 sentinel auth-pass mymaster <secret-from-secure-store>
 ```
 
-Tên ACL user và quyền cụ thể phải tương thích với các lệnh Sentinel cần thực hiện trên Redis data nodes, và chính sách ACL Redis tương ứng. Không chỉ cấp quyền `PING` nếu Sentinel còn cần cấu hình replication/failover.
+The ACL user name and specific permissions must match the commands Sentinel needs to run on Redis data nodes and the corresponding Redis ACL policy. Do not grant only `PING` if Sentinel also needs to configure replication/failover.
 
-### Xác thực client tới Sentinel
+### Client authentication to Sentinel
 
-Client Java cần quyền hỏi topology trên các Sentinel endpoints. Có thể có **hai tập credential riêng**: client → Sentinel, client → Redis data nodes. Đừng mặc định password cho Redis primary cũng chính là password của Sentinel.
+Java clients need permission to query topology on Sentinel endpoints. There may be **two separate credential sets**: client → Sentinel and client → Redis data nodes. Do not assume the Redis primary password is also the Sentinel password.
 
-### TLS và network
+### TLS and networking
 
-- Cấu hình TLS/certificate phù hợp cho kết nối app→Sentinel, Sentinel→Redis và các liên kết Redis node theo deployment.
-- Firewall cho phép kết nối giữa các Sentinel, các Redis data nodes và các Java service cần thiết; không mở port control plane ra Internet.
-- Giới hạn ACL cho nhóm command/key/channel theo vai trò; hạn chế quyền `SENTINEL FAILOVER`, `SENTINEL RESET`, `CONFIG` và thao tác quản trị.
-- Mã hóa secret khi lưu/backup và tránh ghi vào argv/log/shell history.
-- Kiểm tra quyền đọc/ghi `sentinel.conf` vì file runtime có metadata topology và có thể chứa cấu hình nhạy cảm.
+- Configure appropriate TLS/certificates for app→Sentinel, Sentinel→Redis, and Redis node links per deployment.
+- Firewalls should allow traffic between Sentinels, Redis data nodes, and required Java services; do not expose control-plane ports to the Internet.
+- Restrict ACLs by command/key/channel groups by role; restrict `SENTINEL FAILOVER`, `SENTINEL RESET`, `CONFIG`, and administrative operations.
+- Encrypt secrets in storage/backups and avoid exposing them in argv/logs/shell history.
+- Check read/write permissions on `sentinel.conf` because the runtime file holds topology metadata and may contain sensitive settings.
 
-**Sentinel không phải lớp ủy quyền nghiệp vụ.** Một client truy cập sai tenant hoặc sai key vẫn phải được chặn bởi authz ứng dụng và ACL/key namespace tương ứng, bất kể failover có hoạt động tốt.
+**Sentinel is not a business authorization layer.** A client accessing the wrong tenant or key must still be blocked by application authz and corresponding ACL/key namespaces, regardless of how well failover works.
 
-## 18. Container, NAT, Kubernetes và địa chỉ được quảng bá
+## 18. Containers, NAT, Kubernetes, and Advertised Addresses
 
-Sentinels và Redis nodes chia sẻ thông tin về **địa chỉ của nhau**. Trong môi trường Docker/NAT, một node có thể tự báo IP nội bộ mà Java hoặc Sentinel ở network khác **không truy cập được**.
+Sentinels and Redis nodes share information about **each other's addresses**. In Docker/NAT environments, a node may advertise an internal IP that Java or a Sentinel on another network **cannot reach**.
 
-Ví dụ:
+Example:
 
 ```text
-Sentinel A công bố: 172.18.0.5:6379
-Java chạy ngoài Docker network: không route được 172.18.0.5
-Result: GET-MASTER-ADDR-BY-NAME trả địa chỉ, client vẫn timeout
+Sentinel A advertises: 172.18.0.5:6379
+Java running outside Docker network: cannot route 172.18.0.5
+Result: GET-MASTER-ADDR-BY-NAME returns address, client still times out
 ```
 
-Những điểm cần kiểm tra:
+Items to verify:
 
-1. IP/hostname và port Redis node được Sentinel phát hiện có thể route từ các bên cần truy cập.
-2. Địa chỉ/port Sentinel công bố tới Sentinel khác phù hợp với bridge/NAT.
-3. Tùy phiên bản và deployment, dùng tùy chọn announce như `sentinel announce-ip`/`sentinel announce-port`, cùng Redis node announce settings phù hợp.
-4. Headless service/DNS, host networking, service IP và endpoint ổn định trong Kubernetes không bị hiểu nhầm như IP của một Redis primary cố định.
-5. Volume lưu `sentinel.conf` writable và tồn tại đúng vòng đời pod/restart nếu cần giữ state.
-6. Khi failover, **địa chỉ mới** cũng phải truy cập được từ Java, không chỉ primary ban đầu.
+1. The Redis node IP/hostname and port discovered by Sentinel are routable from all parties needing access.
+2. The address/port Sentinel advertises to other Sentinels works with bridge/NAT.
+3. Depending on version and deployment, use announce options like `sentinel announce-ip`/`sentinel announce-port` along with matching Redis node announce settings.
+4. Headless services/DNS, host networking, service IPs, and stable endpoints in Kubernetes are not mistaken for a single fixed Redis primary IP.
+5. The volume storing `sentinel.conf` is writable and persists across pod lifecycles/restarts if state retention is required.
+6. Upon failover, the **new address** must also be reachable from Java, not only the initial primary.
 
-Không dùng ba container trên một host làm bằng chứng đã chịu được mất host hoặc mất zone. Đó chỉ là bài lab thuận tiện để quan sát bầu chọn và chuyển vai.
+Do not use three containers on one host as proof of surviving host or zone loss. That is only a convenient lab for observing elections and role switches.
 
-## 19. RTO và RPO: đo Sentinel failover bằng bằng chứng
+## 19. RTO and RPO: Measuring Sentinel Failover with Evidence
 
-### RTO — thời gian ứng dụng phục vụ trở lại
+### RTO — time until the application resumes serving
 
 ```text
 T0 primary failure
@@ -580,27 +580,27 @@ T1 Sentinel detect SDOWN/ODOWN
 T2 leader elected
 T3 replica promoted
 T4 Java refresh master + reconnect
-T5 API/worker chạy ổn định
+T5 API/worker running stably
 Business RTO = T5 - T0
 ```
 
-Dùng timestamp từ fault controller, Sentinel logs, Redis data nodes và Java telemetry. **Không** lấy `failover-timeout` làm RTO bảo đảm: nó là tham số điều phối các chu kỳ failover, không tính toàn bộ client reconnect, retry, cache warm-up và phục hồi workflow.
+Use timestamps from the fault controller, Sentinel logs, Redis data nodes, and Java telemetry. **Do not** treat `failover-timeout` as guaranteed RTO: it is a coordination parameter for failover cycles and does not include full client reconnect, retries, cache warm-up, and workflow recovery.
 
-Một bảng giả định:
+A hypothetical table:
 
-| Mốc | Thời điểm từ sự cố |
+| Milestone | Time since failure |
 | --- | ---: |
-| Primary ngừng phục vụ | 0 giây |
-| Quorum xác nhận ODOWN | 12 giây |
-| Promote replica xong | 19 giây |
-| Java tìm primary và kết nối lại | 24 giây |
-| API p95 + Stream worker ổn định | 38 giây |
+| Primary stops serving | 0 seconds |
+| Quorum confirms ODOWN | 12 seconds |
+| Replica promotion completes | 19 seconds |
+| Java discovers primary and reconnects | 24 seconds |
+| API p95 + Stream worker stabilize | 38 seconds |
 
-Nếu RTO mục tiêu 30 giây, kịch bản này **không đạt**, dù Redis đã có primary mới sau 19 giây.
+If target RTO is 30 seconds, this scenario **fails**, even though Redis had a new primary after 19 seconds.
 
-### RPO — dữ liệu được ACK còn đến đâu?
+### RPO — how much ACKed data survives?
 
-Tạo external ACK ledger trong lab, ghi `writeId`, timestamp, checksum và trạng thái đã được client xác nhận, **lưu ở nơi độc lập với Redis đang thử**. Sau failover, kiểm tra toàn bộ marker được ACK thay vì chỉ xem `DBSIZE` hoặc write cuối.
+Create an external ACK ledger in the lab recording `writeId`, timestamp, checksum, and client-acknowledged status, **stored independently from the Redis under test**. After failover, check all ACKed markers instead of just checking `DBSIZE` or the final write.
 
 ```text
 ACKed before failure: write #1 ... write #1000
@@ -608,119 +608,119 @@ Promoted replica has:  #1 ... #997
 Observed missing ACKed writes: 3
 ```
 
-Phải phân biệt write có ACK, write unknown outcome và write business logic có TTL/eviction. Khi dữ liệu Stream có consumer group, kiểm tra cả entry, group và PEL sau failover; side effect ngoài Redis vẫn cần dedup/đối soát.
+Distinguish ACKed writes, unknown-outcome writes, and business writes with TTL/eviction. When Stream data uses consumer groups, check entries, groups, and PELs after failover; external side effects still require dedup/reconciliation.
 
-**Một lần failover không mất dữ liệu không có nghĩa RPO luôn bằng 0.** Thử nhiều lần với lag, tải, network partition, restart và các độ lớn dataset khác nhau trong staging.
+**One zero-loss failover does not mean RPO is always 0.** Test multiple times under lag, load, network partitions, restarts, and different dataset sizes in staging.
 
-## 20. Quan sát Sentinel ở production
+## 20. Observing Sentinel in Production
 
-| Metric / nguồn | Điều cần biết | Cách diễn giải |
+| Metric / source | What to know | How to interpret |
 | --- | --- | --- |
-| `SENTINEL CKQUORUM` | Có quorum và điều kiện bầu leader? | Cần kiểm trên nhiều Sentinel; không chứng minh replica khỏe |
-| `SENTINEL MASTER/REPLICAS` | Các flags, địa chỉ, role và độ khỏe theo Sentinel | Có thể khác tạm thời giữa Sentinel khi mạng phân vùng |
-| `INFO sentinel` | Sentinel mode và số primary được theo dõi | Không phải business readiness |
-| `INFO replication` | Role, replica links, offsets, lag | Giám sát nguy cơ mất ghi/failover |
-| Sentinel logs | SDOWN, ODOWN, leader vote, promote, switch | Theo dõi false positive/flapping |
-| Java connection metrics | Reconnect count, exception, primary URI changes | Đo mức app thực sự chịu ảnh hưởng |
-| API/worker p95/p99 | Thời gian khôi phục workflow | Điều kiện business-ready |
-| RDB/AOF/backup metrics | Bảo vệ dữ liệu khi nhiều node hỏng | Sentinel không thay persistence |
-| Disk/network/CPU/memory | Overload, timeout giả, replica lag | Tránh chẩn đoán nhầm crash với nghẽn |
+| `SENTINEL CKQUORUM` | Are quorum and leader election conditions met? | Must check on multiple Sentinels; does not prove replicas are healthy |
+| `SENTINEL MASTER/REPLICAS` | Flags, addresses, roles, and health per Sentinel | May temporarily differ across Sentinels during network partitions |
+| `INFO sentinel` | Sentinel mode and count of monitored primaries | Not business readiness |
+| `INFO replication` | Role, replica links, offsets, lag | Monitor write-loss/failover risk |
+| Sentinel logs | SDOWN, ODOWN, leader vote, promote, switch | Track false positives/flapping |
+| Java connection metrics | Reconnect count, exceptions, primary URI changes | Measure actual app impact |
+| API/worker p95/p99 | Workflow recovery time | Business-ready condition |
+| RDB/AOF/backup metrics | Data protection when multiple nodes fail | Sentinel does not replace persistence |
+| Disk/network/CPU/memory | Overload, false timeouts, replica lag | Avoid mistaking congestion for crashes |
 
-### Những alert đáng có
+### Alerts worth having
 
-- Không đạt `CKQUORUM` hoặc thiếu số Sentinel khỏe.
-- Primary SDOWN/ODOWN lặp lại nhiều lần (*flapping*).
-- Không có replica đủ điều kiện promotion, hoặc replica lag vượt ngưỡng.
-- Java reconnect liên tục sau `+switch-master`.
-- Tỉ lệ `READONLY`/connection timeout tăng hoặc p99 API vượt SLO.
-- Failover kéo dài hơn ngưỡng được phê duyệt.
-- Backup lỗi, AOF/RDB lỗi hoặc data disk sắp hết dung lượng.
+- `CKQUORUM` fails or insufficient healthy Sentinels.
+- Repeated primary SDOWN/ODOWN (*flapping*).
+- No replica eligible for promotion, or replica lag exceeding threshold.
+- Continuous Java reconnects after `+switch-master`.
+- Spike in `READONLY`/connection timeouts or API p99 exceeding SLO.
+- Failover taking longer than the approved threshold.
+- Backup failures, AOF/RDB errors, or data disk nearly full.
 
-**Theo dõi số lần failover không đủ**: một failover trông thành công nhưng gây mất write đã ACK hoặc phát sinh retry trùng vẫn là sự cố nghiêm trọng với ứng dụng.
+**Tracking failover count alone is insufficient**: a failover that appears successful while losing ACKed writes or causing duplicate retries is still a severe incident for the application.
 
-## 21. Các tình huống lỗi và kết quả kỳ vọng
+## 21. Failure Scenarios and Expected Outcomes
 
-| Tình huống | Điều Sentinel có thể làm | Điều ứng dụng phải làm |
+| Scenario | What Sentinel can do | What the application must do |
 | --- | --- | --- |
-| Primary crash, replicas khỏe, đủ phiếu | Phát hiện, bầu leader, promote replica | Reconnect primary mới, kiểm unknown writes |
-| Mất một Sentinel trong nhóm ba | Hai Sentinel còn lại có thể giữ majority | Tiếp tục; khôi phục Sentinel, theo dõi quorum |
-| Chỉ còn một Sentinel trong nhóm ba | Không đủ majority cho failover mới | Cảnh báo; không kỳ vọng failover tự động |
-| Primary bị cô lập khỏi majority nhưng vẫn nhận traffic cũ | Có thể promote primary mới ở phía majority | Chặn/giới hạn write cũ, xử lý split-brain/idempotency |
-| Không có replica đủ điều kiện | Failover không hoàn tất | Khôi phục replica hoặc dùng runbook thủ công |
-| Replica bị lag cao | Có thể bị loại/không phù hợp để promote | Đo RPO, xác minh dữ liệu trên primary mới |
-| Java chỉ biết một Sentinel bị hỏng | Không khám phá được topology dù hệ còn khỏe | Cấu hình nhiều Sentinel endpoints |
-| NAT công bố IP không route được | Sentinel vẫn báo địa chỉ theo hiểu biết của nó | Sửa announce/network và kiểm từ Java |
-| Sentinel config read-only | Không lưu được thay đổi topology/epoch đúng cách | Cấp writable runtime volume, kiểm log |
-| Server Redis trả `PING` nhưng Java lỗi | Sentinel failover có thể đã hoàn tất | Điều tra client pool, auth, DNS, TLS và API readiness |
-| Mất toàn zone chứa nhiều thành phần | Có thể thiếu majority hoặc replica | Thiết kế failure domain/DR ngoài zone |
+| Primary crashes, replicas healthy, enough votes | Detect, elect leader, promote replica | Reconnect to new primary, check unknown writes |
+| Loss of one Sentinel in a group of three | Remaining two Sentinels maintain majority | Continue; restore Sentinel, monitor quorum |
+| Only one Sentinel left in a group of three | Insufficient majority for a new failover | Alert; do not expect automatic failover |
+| Primary isolated from majority but still receiving old traffic | May promote new primary on majority side | Block/limit old writes, handle split-brain/idempotency |
+| No eligible replica | Failover does not complete | Restore replica or follow manual runbook |
+| High-lag replica | May be disqualified/unsuitable for promotion | Measure RPO, verify data on new primary |
+| Java knows only one failed Sentinel | Cannot discover topology even if cluster is healthy | Configure multiple Sentinel endpoints |
+| NAT advertises unroutable IP | Sentinel still reports addresses as it knows them | Fix announce/network and verify from Java |
+| Sentinel config read-only | Cannot properly persist topology/epoch changes | Provide writable runtime volume, check logs |
+| Redis server answers `PING` but Java errors | Sentinel failover may have completed | Investigate client pool, auth, DNS, TLS, and API readiness |
+| Loss of an entire zone containing multiple components | May lack majority or replicas | Design off-zone failure domains/DR |
 
-## 22. Sentinel không giải quyết những bài toán nào?
+## 22. Which Problems Does Sentinel Not Solve?
 
-**Không có sharding:** mỗi nhóm Sentinel chỉ quản lý một primary và các replica. Nếu dung lượng/keyspace lớn hơn một máy hoặc cần scale write theo nhiều shard, cần xem Redis Cluster hoặc kiến trúc phân vùng do ứng dụng quản lý.
+**No sharding:** each Sentinel group manages only one primary and its replicas. If dataset size/keyspace exceeds one machine or write scaling across shards is needed, evaluate Redis Cluster or application-managed partitioning.
 
-**Không bảo đảm zero data loss:** replication bất đồng bộ, split-brain, crash và mất response vẫn có thể gây mất hoặc trùng hiệu ứng. RDB/AOF, backup, replication policy và idempotency là lớp bổ sung.
+**No zero-data-loss guarantee:** asynchronous replication, split-brain, crashes, and lost responses can still cause lost or duplicate effects. RDB/AOF, backups, replication policies, and idempotency are complementary layers.
 
-**Không thay circuit breaker hay retry policy:** Java vẫn cần phát hiện lỗi kết nối, giới hạn retry, deadline và xử lý unknown outcomes. Retry vô hạn trong thời gian failover có thể biến gián đoạn ngắn thành retry storm.
+**Does not replace circuit breakers or retry policies:** Java still needs connection error detection, bounded retries, deadlines, and unknown-outcome handling. Infinite retries during failover can turn a brief outage into a retry storm.
 
-**Không làm durability cho hệ thống ngoài Redis:** `MULTI/EXEC`, Lua/Functions và Sentinel không tạo distributed transaction với PostgreSQL/Kafka/HTTP. Cần outbox/saga hoặc giao thức nghiệp vụ phù hợp.
+**Does not provide durability across external systems:** `MULTI/EXEC`, Lua/Functions, and Sentinel do not create distributed transactions with PostgreSQL/Kafka/HTTP. Use outbox/saga or appropriate business protocols.
 
-**Không thay nguồn backup:** có ba replica trên cùng một storage hỏng không giúp restore dữ liệu đã bị xóa nhầm đồng loạt.
+**Does not replace backups:** having three replicas on the same failing storage does not restore data deleted accidentally across all nodes.
 
-## 23. Quy trình triển khai từng bước
+## 23. Step-by-Step Deployment Procedure
 
-Một checklist triển khai ban đầu có thể như sau:
+An initial deployment checklist may look like:
 
-1. **Xác định yêu cầu:** RTO/RPO, dữ liệu có thể tái tạo, lượng write, chấp nhận consistency sau failover.
-2. **Thiết kế topology:** primary + ít nhất một replica, ba Sentinel ở failure domain phù hợp, network mở đúng hướng.
-3. **Thiết lập replication:** xác nhận `ROLE` và `INFO replication` trên tất cả data nodes.
-4. **Cấu hình Sentinel:** tên nhóm, quorum, `down-after-milliseconds`, `failover-timeout`, `parallel-syncs`, writable config.
-5. **Cấu hình bảo mật:** ACL/TLS và credential riêng cho Sentinel/app/data nodes nếu cần.
-6. **Kiểm tra discovery:** từ nhiều Sentinel chạy `SENTINEL GET-MASTER-ADDR-BY-NAME`, `SENTINEL REPLICAS`, `CKQUORUM`.
-7. **Kết nối Java:** dùng Sentinel-aware client, cấu hình nhiều endpoints, xác minh read/write trên key lab.
-8. **Thử failover trong staging:** dùng runbook có cho phép, ghi timeline, lỗi và duplicate, không gây lỗi production.
-9. **Kiểm tra RPO:** đối soát external ACK ledger, TTL/Streams và side effects.
-10. **Kiểm tra RTO:** từ fault T0 tới Java API/worker ổn định theo SLO.
-11. **Triển khai observability:** logs, metrics, alert cho quorum, replica lag, reconnect, backup và business readiness.
-12. **Diễn tập định kỳ:** mất primary, mất Sentinel, network partition, restore backup và sự cố nhiều miền lỗi.
+1. **Define requirements:** RTO/RPO, reconstructible data, write volume, acceptable post-failover consistency.
+2. **Design topology:** primary + at least one replica, three Sentinels in appropriate failure domains, network open in the right directions.
+3. **Set up replication:** verify `ROLE` and `INFO replication` on all data nodes.
+4. **Configure Sentinel:** group name, quorum, `down-after-milliseconds`, `failover-timeout`, `parallel-syncs`, writable config.
+5. **Configure security:** ACL/TLS and separate credentials for Sentinel/app/data nodes as needed.
+6. **Verify discovery:** from multiple Sentinels run `SENTINEL GET-MASTER-ADDR-BY-NAME`, `SENTINEL REPLICAS`, `CKQUORUM`.
+7. **Connect Java:** use a Sentinel-aware client, configure multiple endpoints, verify read/write on lab keys.
+8. **Test failover in staging:** follow an authorized runbook, record timelines, errors, and duplicates; never break production.
+9. **Verify RPO:** reconcile external ACK ledger, TTL/Streams, and side effects.
+10. **Verify RTO:** from fault T0 until Java API/workers stabilize within SLO.
+11. **Deploy observability:** logs, metrics, alerts for quorum, replica lag, reconnects, backups, and business readiness.
+12. **Conduct periodic drills:** primary loss, Sentinel loss, network partition, backup restore, and multi-failure-domain incidents.
 
-### Thao tác failover chủ động
+### Manual failover operation
 
-Redis có lệnh quản trị:
+Redis provides an administrative command:
 
 ```redis
 SENTINEL FAILOVER mymaster
 ```
 
-Lệnh này yêu cầu thử failover **không cần đợi master được đánh giá objectively down**, thường dùng cho tình huống được phép như diễn tập/chuyển vai có kiểm soát. **Chỉ thực hiện trên Redis lab hoặc production khi có runbook và phê duyệt rõ ràng**; không dùng để “xem lệnh có chạy không” trên hệ thống đang phục vụ người dùng.
+This command requests a failover attempt **without waiting for the master to be evaluated as objectively down**, commonly used in authorized situations such as drills or controlled role switches. **Execute only on lab Redis or in production with an explicit runbook and approval**; do not run it just to "see if the command works" on a user-facing system.
 
-Các lệnh `SENTINEL RESET`, `SENTINEL FLUSHCONFIG` và việc sửa file runtime cũng có thể ảnh hưởng topology/epoch; không dùng chúng để “xóa báo lỗi” khi chưa hiểu trạng thái.
+Commands like `SENTINEL RESET`, `SENTINEL FLUSHCONFIG`, and editing runtime files can also affect topology/epochs; do not use them to "clear alerts" without understanding the state.
 
-## 24. Bài thực hành trên Redis thử nghiệm
+## 24. Exercises on Test Redis
 
-### Bài A — Vẽ topology và đánh giá failure domain
+### Exercise A — Draw topology and evaluate failure domains
 
-Thiết kế một nhóm Redis có một primary, hai replicas, ba Sentinels. Đặt trên ba máy độc lập. Vẽ đường kết nối từ hai Java instances tới Sentinel và primary.
+Design a Redis group with one primary, two replicas, and three Sentinels. Place them on three independent machines. Draw connection paths from two Java instances to Sentinels and the primary.
 
-Trả lời:
+Answer:
 
-- Mất máy A chứa primary + Sentinel S1 có còn hai Sentinel đủ majority và replica khỏe không?
-- Mất network giữa site 1 và site 2 có tạo hai vùng cùng ghi không?
-- Có thể triển khai ba Sentinels trên một máy rồi báo “chịu được mất máy” không? Vì sao?
+- If machine A hosting primary + Sentinel S1 is lost, do two Sentinels remain for majority and is a healthy replica available?
+- Does losing network between site 1 and site 2 create two regions writing concurrently?
+- Can you deploy three Sentinels on one machine and claim "survives machine loss"? Why or why not?
 
-### Bài B — Phân biệt quorum và majority
+### Exercise B — Distinguish quorum and majority
 
-Một nhóm có 5 Sentinel và `quorum = 2`. Một network partition chia 2 Sentinel và 3 Sentinel.
+A group has 5 Sentinels and `quorum = 2`. A network partition splits 2 Sentinels and 3 Sentinels.
 
-1. Hai Sentinel ở phân vùng nhỏ cùng thấy primary down; họ có thể đạt đánh giá ODOWN không?
-2. Hai Sentinel này có đủ phiếu bầu leader không?
-3. Nhóm ba Sentinel có thể tiến hành failover trong điều kiện nào?
-4. Nếu cấu hình quorum thành 4, điều gì xảy ra khi chỉ còn ba Sentinel đồng thuận?
+1. The two Sentinels in the smaller partition both see the primary down; can they reach an ODOWN judgment?
+2. Do these two Sentinels have enough votes to elect a leader?
+3. Under what conditions can the group of three Sentinels proceed with failover?
+4. If quorum is configured as 4, what happens when only three Sentinels agree?
 
-**Đáp án định hướng:** quorum để xác định ODOWN, còn failover cần quyền bầu dựa trên majority và quorum. Không đồng nhất 2 với 3 phiếu.
+**Guiding answer:** quorum is for determining ODOWN, while failover requires election authorization based on majority and quorum. Do not equate 2 with 3 votes.
 
-### Bài C — Quan sát trạng thái mà không gây sự cố
+### Exercise C — Observe state without causing an outage
 
-Chạy trên Redis lab:
+Run on lab Redis:
 
 ```bash
 redis-cli -h 10.0.10.11 -p 26379 SENTINEL MASTER mymaster
@@ -728,85 +728,84 @@ redis-cli -h 10.0.10.11 -p 26379 SENTINEL REPLICAS mymaster
 redis-cli -h 10.0.10.11 -p 26379 SENTINEL CKQUORUM mymaster
 ```
 
-Trong bài thực tế, **thay IP bằng địa chỉ lab có thật**. Xác định primary, số replica, cờ trạng thái và khả năng quorum. So sánh kết quả từ S1/S2/S3: thông tin có trùng khớp không?
+In real practice, **replace the IP with an actual lab address**. Identify the primary, replica count, status flags, and quorum readiness. Compare outputs from S1/S2/S3: does the information match?
 
-### Bài D — Diễn tập failover có giám sát
+### Exercise D — Supervised failover drill
 
-Chỉ trên staging/lab được phép:
+Only in authorized staging/lab:
 
-1. Ghi key marker và log ACK vào hệ thống độc lập.
-2. Kiểm tra Java Lettuce kết nối qua Sentinel, gọi `GET`/`SET` theo nhịp.
-3. Dùng runbook tác động primary hoặc lệnh failover quản trị phù hợp.
-4. Quan sát event `+sdown`, `+odown`, `+switch-master` theo tình huống.
-5. Ghi T0, thời điểm promote, Java reconnect và API business-ready.
-6. Đối soát mọi write đã ACK với primary mới.
-7. Cho node cũ quay lại, xác nhận role và replication không tự tạo thêm primary cũ.
+1. Write marker keys and log ACKs in an independent system.
+2. Verify Java Lettuce connects via Sentinel and calls `GET`/`SET` periodically.
+3. Follow the runbook to affect the primary or run the appropriate administrative failover command.
+4. Observe `+sdown`, `+odown`, `+switch-master` events as applicable.
+5. Record T0, promotion time, Java reconnect, and API business-ready time.
+6. Reconcile all ACKed writes against the new primary.
+7. Bring the old node back and verify role and replication do not recreate an extra old primary.
 
-Không tạo sự cố production cho bài này.
+Do not induce production incidents for this exercise.
 
-### Bài E — Rủi ro dữ liệu khi retry
+### Exercise E — Data risk on retry
 
-Giả định Java gửi `INCR payment:attempts` tới primary, nhận timeout; Sentinel sau đó promote replica chưa nhận write.
+Suppose Java sends `INCR payment:attempts` to the primary and gets a timeout; Sentinel then promotes a replica that has not received the write.
 
-- Những trạng thái nào có thể xảy ra với counter?
-- Tại sao retry một `INCR` không đảm bảo kết quả đúng một lần?
-- Cần `operationId`/dedup và transaction ở nguồn dữ liệu nào?
-- Vì sao `WAIT 1 1000` không thể coi là cam kết zero data loss tuyệt đối?
+- What states can occur for the counter?
+- Why does retrying an `INCR` not guarantee an exactly-once result?
+- Where are `operationId`/dedup and transactions needed in data sources?
+- Why cannot `WAIT 1 1000` be treated as an absolute zero-data-loss guarantee?
 
-### Bài F — Chẩn đoán không reconnect sau failover
+### Exercise F — Diagnose failure to reconnect after failover
 
-Redis đã promote B, nhưng Java vẫn dùng endpoint A. Xác định các bước kiểm tra:
+Redis promoted B, but Java still uses endpoint A. Identify the verification steps:
 
-1. Client có sử dụng Sentinel discovery hay chỉ hardcode IP?
-2. Tên nhóm `mymaster` có khớp `sentinel monitor` không?
-3. Java có đủ Sentinel endpoints và có thể kết nối tới các endpoint đó?
-4. Địa chỉ B Sentinel trả có route qua Docker/NAT/firewall tới Java không?
-5. Client/pool có retry/backoff/topology refresh phù hợp không?
-6. Auth/ACL/TLS trên B có khớp cấu hình app?
-7. API business-ready sau khi sửa có đạt p95/p99 mục tiêu?
+1. Does the client use Sentinel discovery or a hardcoded IP?
+2. Does the group name `mymaster` match `sentinel monitor`?
+3. Does Java have enough Sentinel endpoints and can it connect to them?
+4. Is the address of B returned by Sentinel routable through Docker/NAT/firewall to Java?
+5. Do client/pool have appropriate retry/backoff/topology refresh?
+6. Do auth/ACL/TLS on B match app configuration?
+7. Does the business-ready API meet p95/p99 targets after fixing?
 
-## 25. Câu hỏi tự đánh giá
+## 25. Self-Assessment Questions
 
-1. Bốn vai trò chính của Sentinel là gì?
-2. Sentinel có lưu dữ liệu ứng dụng giống Redis primary không?
-3. Redis Sentinel và Redis Cluster khác nhau ở mục tiêu sharding và failover như thế nào?
-4. Tại sao phải có replication trước khi Sentinel có thể promote replica?
-5. `SDOWN` và `ODOWN` khác nhau ở mức đồng thuận nào?
-6. Với 5 Sentinel, quorum=2, vì sao hai Sentinel không đủ để tự failover?
-7. `down-after-milliseconds` có phải giới hạn RTO tối đa không?
-8. Một Sentinel leader được bầu để tránh vấn đề gì?
-9. `replica-priority 0` ảnh hưởng lựa chọn replica ra sao?
-10. Replica offset phản ánh thông tin gì trong việc chọn ứng viên?
-11. Tại sao primary đã ACK một write nhưng write có thể mất sau failover?
-12. Mô tả một split-brain do network partition.
-13. `min-replicas-to-write` có biến replication thành đồng bộ không?
-14. Vì sao Java phải hỗ trợ Sentinel discovery thay vì hardcode primary IP?
-15. `SENTINEL GET-MASTER-ADDR-BY-NAME` trả địa chỉ của ai?
-16. Sentinel có phải proxy chuyển tiếp dữ liệu `GET`/`SET` không?
-17. Cần kiểm tra gì nếu Sentinel công bố IP Docker không thể route?
-18. Vì sao config Sentinel phải writable?
-19. `SENTINEL CKQUORUM` có chứng minh replica chứa mọi write không?
-20. Những chỉ số nào chứng minh business RTO đạt yêu cầu?
-21. Làm thế nào đo lost ACKed writes sau failover?
-22. Vì sao operationId/idempotency vẫn quan trọng với Redis Sentinel?
-23. Với Redis Stream, cần kiểm tra thêm những trạng thái nào sau failover?
-24. Khi nào cần Redis Cluster thay Sentinel?
-25. Vì sao ba Sentinel trên cùng một VM không cung cấp HA trước lỗi VM?
+1. What are the four primary roles of Sentinel?
+2. Does Sentinel store application data like a Redis primary?
+3. How do Redis Sentinel and Redis Cluster differ in sharding and failover goals?
+4. Why must replication exist before Sentinel can promote a replica?
+5. At what consensus level do `SDOWN` and `ODOWN` differ?
+6. With 5 Sentinels and quorum=2, why are two Sentinels insufficient to fail over on their own?
+7. Is `down-after-milliseconds` an upper bound on maximum RTO?
+8. What problem is electing a Sentinel leader meant to avoid?
+9. How does `replica-priority 0` affect replica selection?
+10. What information does replica offset convey when selecting a candidate?
+11. Why can a primary ACK a write yet the write is lost after failover?
+12. Describe a split-brain caused by a network partition.
+13. Does `min-replicas-to-write` make replication synchronous?
+14. Why must Java support Sentinel discovery instead of hardcoding the primary IP?
+15. Whose address does `SENTINEL GET-MASTER-ADDR-BY-NAME` return?
+16. Is Sentinel a proxy forwarding `GET`/`SET` data commands?
+17. What must be checked if Sentinel advertises an unroutable Docker IP?
+18. Why must Sentinel's config be writable?
+19. Does `SENTINEL CKQUORUM` prove replicas contain every write?
+20. Which metrics prove business RTO meets requirements?
+21. How do you measure lost ACKed writes after failover?
+22. Why are `operationId`/idempotency still important with Redis Sentinel?
+23. For Redis Streams, what additional states should be checked after failover?
+24. When is Redis Cluster needed instead of Sentinel?
+25. Why do three Sentinels on the same VM fail to provide HA against VM failure?
 
-## 26. Kết luận
+## 26. Conclusion
 
-**Redis Sentinel** cung cấp bốn khả năng quan trọng cho nhóm primary–replica: **monitoring**, **notification**, **automatic failover** và **configuration discovery**. Nhiều Sentinel phối hợp nhận diện primary lỗi qua `SDOWN`/`ODOWN`, đạt **quorum** và **majority**, bầu leader, chọn replica đủ điều kiện rồi chuyển vai và công bố địa chỉ primary mới.
+**Redis Sentinel** provides four essential capabilities for primary–replica groups: **monitoring**, **notification**, **automatic failover**, and **configuration discovery**. Multiple Sentinels coordinate failure detection via `SDOWN`/`ODOWN`, reach **quorum** and **majority**, elect a leader, choose an eligible replica, switch roles, and publish the new primary address.
 
-Để kiến trúc thực sự khả dụng cao, cần **failure domains độc lập**, replica theo dõi được, Sentinel config bền và writable, network/ACL/TLS đúng, và **Java client có hỗ trợ Sentinel**. Đặc biệt, Sentinel **không tự bảo đảm zero data loss**, không sharding dữ liệu, không thay backup, không làm transaction xuyên dịch vụ và không khiến retry không idempotent trở nên an toàn.
+For an architecture to be truly highly available, it needs **independent failure domains**, trackable replicas, durable and writable Sentinel configs, proper network/ACL/TLS, and **Sentinel-aware Java clients**. In particular, Sentinel **does not guarantee zero data loss**, does not shard data, does not replace backups, does not provide cross-service transactions, and does not make non-idempotent retries safe.
 
-Đánh giá thành công bằng hai nhóm bằng chứng: **RTO từ sự cố tới API/worker phục vụ ổn định**, và **RPO từ nhật ký write đã ACK độc lập được đối soát sau failover**. Khi hai thước đo, tải hệ thống, bảo mật và runbook khôi phục đạt yêu cầu nghiệp vụ, Sentinel mới thực sự đóng góp vào độ tin cậy của Redis trong hệ thống Java.
+Measure success with two sets of evidence: **RTO from incident to stable API/worker service**, and **RPO from an independent ACKed-write ledger reconciled after failover**. Only when both metrics, system load, security, and recovery runbooks meet business requirements does Sentinel truly contribute to Redis reliability in Java systems.
 
-### Tài liệu tham khảo
+### References
 
 - Redis Docs — [Redis Sentinel](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/).
 - Redis Docs — [Replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/).
-- Redis Docs — [High availability](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/): quorum, leader election, failover và các trường hợp phân vùng mạng.
+- Redis Docs — [High availability](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/): quorum, leader election, failover, and network partition cases.
 - Redis command reference — [SENTINEL](https://redis.io/docs/latest/commands/sentinel/), [ROLE](https://redis.io/docs/latest/commands/role/), [INFO](https://redis.io/docs/latest/commands/info/).
 - Redis Docs — [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/).
 - Redis Docs — [Persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/), [WAIT](https://redis.io/docs/latest/commands/wait/).
-

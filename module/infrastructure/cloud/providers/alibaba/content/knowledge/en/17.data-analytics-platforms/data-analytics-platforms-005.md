@@ -1,23 +1,23 @@
-# Realtime Compute for Apache Flink và pipeline streaming trên Alibaba Cloud
+# Realtime Compute for Apache Flink and Streaming Pipelines on Alibaba Cloud
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vai trò của **Realtime Compute for Apache Flink** trong kiến trúc dữ liệu Alibaba Cloud và phân biệt **stream processing**, **batch processing**, **CDC**, **ETL**, **streaming aggregation** và **serving layer**.
-2. Thiết kế pipeline từ **Apache Kafka / Message Queue for Apache Kafka, Simple Log Service (SLS), RDS MySQL CDC** tới **Hologres, Paimon, MaxCompute, OSS** hoặc hệ thống phù hợp.
-3. Hiểu **workspace, namespace, resource queue, SQL draft, deployment, JobManager, TaskManager, operator và parallelism**, cũng như sự khác biệt giữa job phát triển và job đang chạy.
-4. Viết Flink SQL cơ bản dùng **source/sink tables**, filter, computed columns, **event time, watermark và tumbling window**; phân biệt SQL job với **Flink CDC ingestion YAML** và **DataStream JAR**.
-5. Thiết kế **state**, **checkpoint** và **savepoint**, hiểu vì sao **at-least-once** hoặc **exactly-once** chỉ có ý nghĩa khi xem cả source, Flink và sink.
-6. Chẩn đoán **backpressure, source lag, watermark không tiến, checkpoint timeout, dữ liệu đến muộn, schema drift và sink throughput bottleneck**.
-7. Bảo mật pipeline với **VPC, vSwitch, RAM roles, database grants, secret variables, TLS** và phân quyền theo môi trường.
-8. Ước tính resource **Compute Units (CUs)**, chi phí workspace/management, checkpoint OSS, network và downstream; triển khai lab có cách nghiệm thu và cleanup.
+1. Explain the role of **Realtime Compute for Apache Flink** in Alibaba Cloud data architectures and distinguish **stream processing**, **batch processing**, **CDC**, **ETL**, **streaming aggregation**, and **serving layers**.
+2. Design pipelines from **Apache Kafka / Message Queue for Apache Kafka, Simple Log Service (SLS), and RDS MySQL CDC** to **Hologres, Paimon, MaxCompute, OSS**, or other suitable targets.
+3. Understand **workspaces, namespaces, resource queues, SQL drafts, deployments, JobManager, TaskManager, operators, and parallelism**, as well as the difference between development code and running jobs.
+4. Write basic Flink SQL using **source/sink tables**, filters, computed columns, **event time, watermarks, and tumbling windows**; distinguish SQL jobs from **Flink CDC ingestion YAML** and **DataStream JARs**.
+5. Design **state**, **checkpoints**, and **savepoints**, understanding why **at-least-once** or **exactly-once** only has meaning when evaluating source, Flink, and sink together.
+6. Diagnose **backpressure, source lag, stalled watermarks, checkpoint timeouts, late-arriving data, schema drift, and sink throughput bottlenecks**.
+7. Secure pipelines using **VPC, vSwitches, RAM roles, database grants, secret variables, TLS**, and per-environment authorization.
+8. Estimate **Compute Units (CUs)**, workspace/management costs, checkpoint OSS, network, and downstream charges; run a lab with acceptance criteria and cleanup.
 
-## 1. Realtime analytics cần giải quyết bài toán gì?
+## 1. What Problems Does Real-Time Analytics Solve?
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, một ứng dụng thương mại điện tử chạy Spring Boot trên ECS hoặc ACK, lưu đơn hàng vào ApsaraDB RDS, ghi access/event logs vào SLS và dùng OSS cho tệp. Doanh nghiệp muốn xem **số đơn mỗi phút, doanh thu theo cửa hàng, hàng tồn kho có biến động, tỷ lệ lỗi thanh toán** mà không phải chạy full-table SQL query lên RDS liên tục.
+Within the **CLOUD_PROVIDERS_ALIBABA** module, an e-commerce application runs Spring Boot on ECS or ACK, persists orders in ApsaraDB RDS, writes access/event logs to SLS, and stores files on OSS. The business wants to view **orders per minute, revenue by store, inventory fluctuations, and payment failure rates** without constantly running full-table SQL queries on RDS.
 
-**Realtime Compute for Apache Flink** là dịch vụ managed stream/batch processing dựa trên Apache Flink do Alibaba Cloud cung cấp. Thay vì tự quản lý cluster Flink, JobManager, TaskManager, checkpoint infrastructure và nâng cấp runtime trên ECS/ACK, người vận hành phát triển job, cấp resources, cấu hình data connectors, quản lý deployments và giám sát job qua console/API.
+**Realtime Compute for Apache Flink** is Alibaba Cloud's managed stream/batch processing service based on Apache Flink. Instead of self-managing Flink clusters, JobManagers, TaskManagers, checkpoint infrastructure, and runtime upgrades on ECS/ACK, operators develop jobs, allocate resources, configure connectors, manage deployments, and monitor jobs via console/API.
 
 ~~~mermaid
 flowchart LR
@@ -34,34 +34,34 @@ flowchart LR
     MC --> BI
 ~~~
 
-**Đường dữ liệu không chỉ là copy từng record.** Flink có thể làm sạch JSON, chuẩn hóa thời gian, loại duplicate events, join thông tin danh mục, tính cửa sổ theo phút và xuất **updates/changelog** về nơi lưu kết quả.
+**The data path is more than copying individual records.** Flink can clean JSON, normalize timestamps, deduplicate events, join catalog information, compute per-minute windows, and emit **updates/changelogs** to result stores.
 
-### 1.1. Batch, streaming và CDC khác nhau ra sao?
+### 1.1. How Do Batch, Streaming, and CDC Differ?
 
-| Kiểu xử lý | Input | Thời điểm xử lý | Ví dụ | Đánh đổi |
-| --- | --- | --- | --- | --- |
-| **Batch ETL** | Dữ liệu hữu hạn ở OSS/RDS/MaxCompute | Theo lịch hoặc theo batch | Báo cáo cuối ngày | Đơn giản hơn, độ trễ lớn |
-| **Event streaming** | Kafka/SLS events liên tục | Khi event đến | Page views, order-created events | Cần time semantics/state/recovery |
-| **Database CDC** | Snapshot + transaction changes/binlog | Theo thay đổi DB | Đồng bộ orders từ RDS | Yêu cầu binlog, schema, privileges |
-| **Streaming enrichment** | Stream + dimension tables | Theo từng event | Join order với thông tin sản phẩm | Cần cache/lookup, temporal consistency |
-| **Streaming aggregation** | Stream có event time | Theo window/keys | Doanh thu mỗi phút | Watermark/late events/state |
-| **Stream–batch unification** | Cả finite/bounded và unbounded | Theo chế độ job | Backfill + xử lý incremental | Connector/SQL semantics có thể khác |
+| Processing Style | Input | Execution Timing | Example | Trade-Offs |
+|---|---|---|---|---|
+| **Batch ETL** | Bounded data in OSS/RDS/MaxCompute | Scheduled or batch-triggered | End-of-day reporting | Simpler, higher latency |
+| **Event streaming** | Continuous Kafka/SLS events | As events arrive | Page views, order-created events | Requires time semantics/state/recovery |
+| **Database CDC** | Snapshot + transaction changes/binlog | As DB mutations occur | Syncing orders from RDS | Requires binlog, schemas, privileges |
+| **Streaming enrichment** | Stream + dimension tables | Per event | Joining orders with product info | Needs caching/lookups, temporal consistency |
+| **Streaming aggregation** | Event-time stream | By window/keys | Per-minute revenue | Watermarks/late events/state |
+| **Stream–batch unification** | Both finite/bounded and unbounded | By job execution mode | Backfills + incremental updates | Connector/SQL semantics may differ |
 
-**Flink không thay thế trực tiếp RDS** làm transactional database và **Hologres không phải Kafka message broker**. Mỗi lớp có nhiệm vụ: broker giữ input log, Flink biến đổi/trạng thái, storage/sink phục vụ analytics.
+**Flink does not replace RDS directly** as a transactional database, and **Hologres is not a Kafka message broker**. Each layer has its role: brokers hold durable input logs, Flink transforms and manages state, and storage/sinks serve analytics.
 
-### 1.2. Nên dùng Flink khi nào?
+### 1.2. When Should You Use Flink?
 
-**Nên cân nhắc Flink** khi yêu cầu tổng hợp liên tục, event-time windows, nhiều sources, stateful joins, phát hiện pattern, CDC và pipeline có yêu cầu phục hồi. **Không nhất thiết cần Flink** cho một dashboard đọc vài bảng mỗi giờ: MaxCompute scheduled SQL hoặc một API query RDS được tối ưu có thể rẻ và đơn giản hơn.
+**Consider Flink** when you need continuous aggregations, event-time windows, multiple sources, stateful joins, pattern detection, CDC, and recoverable pipelines. **Flink is not strictly necessary** for a dashboard querying a few tables hourly: MaxCompute scheduled SQL or optimized RDS read queries may be simpler and cheaper.
 
-Một pipeline trung bình vẫn có thể có **latency vài giây hoặc hơn**, tùy broker lag, watermark, checkpoint, sink buffering và trạng thái resource. “Realtime” là một mục tiêu đo bằng **event-to-visibility latency**, không đồng nghĩa kết quả luôn xuất hiện tức thì.
+An average pipeline still incurs **latency of several seconds or more**, depending on broker lag, watermarks, checkpoints, sink buffering, and resource state. "Real-time" is a target measured by **event-to-visibility latency**, not instantaneous appearance.
 
-## 2. Kiến trúc dịch vụ và các khối điều hành
+## 2. Service Architecture and Operational Building Blocks
 
-### 2.1. Từ workspace đến running operators
+### 2.1. From Workspace to Running Operators
 
 ~~~mermaid
 flowchart TB
-    WS["Flink Workspace trong Region + VPC"] --> NS["Namespace: dev / prod"]
+    WS["Flink Workspace in Region + VPC"] --> NS["Namespace: dev / prod"]
     NS --> DRAFT["Data Development: SQL draft / JAR / Python / YAML CDC"]
     DRAFT --> DEPLOY["Deployment: version + settings"]
     DEPLOY --> QUEUE["Resource Queue: CUs / capacity"]
@@ -72,60 +72,60 @@ flowchart TB
     TM2 --> STATE
 ~~~
 
-| Thành phần | Trách nhiệm | Lưu ý vận hành |
-| --- | --- | --- |
-| **Workspace** | Ranh giới region/network/billing và console | Có VPC/vSwitch khi tạo; phí management có thể còn dù job dừng |
-| **Namespace** | Tổ chức tài nguyên, quyền và môi trường trong workspace | Không tự thay network isolation/app authentication |
-| **SQL draft** | Mã SQL trong Data Development | Sửa draft **chưa tự đổi** running job |
-| **Artifact** | JAR/Python dependency đưa lên môi trường | Quản lý checksum/versions, tránh upload secret |
-| **Deployment** | Bản job có thể start/restart với cấu hình cụ thể | Deploy xong **chưa phải** job đang Running |
-| **Resource queue** | Capacity và phân phối CUs cho jobs | Thiếu capacity có thể khiến job Pending/Failed |
-| **JobManager (JM)** | Điều phối, scheduling, recovery/checkpoints | Lỗi JM ảnh hưởng availability |
-| **TaskManager (TM)** | Thực thi các operator subtasks | Memory/CPU/network/backpressure |
-| **Operator** | Source, filter, join, aggregation, sink | Mỗi operator có parallelism/state khác nhau |
-| **Checkpoint/savepoint** | Lưu state để phục hồi/migration | Không thay backup/retention của sink |
+| Component | Responsibility | Operational Note |
+|---|---|---|
+| **Workspace** | Region/network/billing boundary and console | Binds VPC/vSwitch at creation; management fees may apply even when jobs stop |
+| **Namespace** | Organizes resources, permissions, and environments inside workspace | Does not replace network isolation or app authentication |
+| **SQL draft** | SQL code in Data Development | Editing a draft **does not automatically update** a running job |
+| **Artifact** | Uploaded JAR/Python dependencies | Manage checksums/versions; avoid uploading secrets |
+| **Deployment** | Deployable job version with settings | Deploying **does not mean** the job is Running |
+| **Resource queue** | Capacity and CU allocation for jobs | Insufficient capacity leaves jobs Pending/Failed |
+| **JobManager (JM)** | Coordinates scheduling, recovery, checkpoints | JM failure affects job availability |
+| **TaskManager (TM)** | Executes operator subtasks | Memory/CPU/network/backpressure |
+| **Operator** | Source, filter, join, aggregation, sink | Each operator has distinct parallelism and state |
+| **Checkpoint/savepoint** | Persists state for recovery/migration | Does not replace sink backups/retention |
 
 ### 2.2. Alibaba Cloud Ververica Runtime (VVR)
 
-Dịch vụ managed sử dụng **Ververica Runtime (VVR)** với phiên bản/tính năng có thể khác một Apache Flink tự cài. Khi mở SQL draft/JAR deployment, cần chọn **engine version** đang được hỗ trợ và đánh dấu **Recommended** hoặc **Stable** trên console.
+The managed service runs **Ververica Runtime (VVR)** whose versions and features can differ from self-hosted Apache Flink. When opening SQL drafts or JAR deployments, select a supported **engine version** labeled **Recommended** or **Stable** in the console.
 
-Một số ví dụ về khác biệt theo tài liệu năm 2026:
+Examples of version-specific differences in 2026 documentation:
 
-- **Flink CDC YAML ingestion** yêu cầu **VVR 8.0.9 trở lên**.
-- Kafka dùng làm **source trong YAML ingestion** có yêu cầu phiên bản riêng, ví dụ VVR 8.0.10 trở lên.
-- Các connector mới như PostgreSQL CDC hoặc Iceberg trong **YAML ingestion** có giới hạn VVR cao hơn; không tự suy hỗ trợ từ Apache Flink upstream.
-- Một số chức năng đặc thù như **APPLY_WATERMARK** yêu cầu **VVR 11.9+**, không dùng trong lab phiên bản cũ mà thiếu feature.
-- Python DataFrame API trong VVR 11.8+ có cách chuẩn bị dependency riêng, không giống PyFlink của mọi bản mã nguồn mở.
+- **Flink CDC YAML ingestion** requires **VVR 8.0.9 or later**.
+- Kafka used as a **source in YAML ingestion** has separate version requirements, e.g., VVR 8.0.10 or later.
+- Newer connectors like PostgreSQL CDC or Iceberg in **YAML ingestion** require higher VVR versions; never infer support blindly from upstream Apache Flink.
+- Specialized functions such as **`APPLY_WATERMARK`** require **VVR 11.9+**; do not use them in labs running older versions lacking the feature.
+- Python DataFrame API in VVR 11.8+ packages dependencies differently than open-source PyFlink releases.
 
-**Bắt buộc đối chiếu connector support matrix theo đúng VVR version** trước khi triển khai. Một job Flink SQL chạy ở máy local có thể không chạy nguyên trạng trên managed VVR nếu connector JAR, option hoặc UDF khác.
+**Always check the connector support matrix for your exact VVR version** before deploying. Flink SQL running locally may not execute unmodified on managed VVR if connector JARs, options, or UDFs differ.
 
-### 2.3. SQL, JAR, Python và YAML CDC
+### 2.3. SQL, JAR, Python, and YAML CDC
 
-| Hình thức | Nên dùng khi | Ưu điểm | Cần kiểm tra |
-| --- | --- | --- | --- |
-| **Flink SQL** | Filter, join, aggregation, CDC sources, sinks | Tương đối ít code, dễ review | SQL dialect, changelog semantics, connectors |
-| **DataStream JAR (Java/Scala)** | Stateful logic đặc thù, timers, custom process | Linh hoạt, type/state APIs | Dependencies, UIDs, serializer/state compatibility |
-| **Python / PyFlink** | Logic Python hỗ trợ trong managed runtime | Quen thuộc cho Python teams | Version Python, packaging, performance/UDF |
-| **Flink CDC YAML ingestion** | Full DB snapshot + incremental schema/data sync | Khai báo source/sink data ingestion | VVR/version và supported connectors |
+| Form | When to Use | Advantages | What to Check |
+|---|---|---|---|
+| **Flink SQL** | Filters, joins, aggregations, CDC sources, sinks | Concise code, easy review | SQL dialect, changelog semantics, connectors |
+| **DataStream JAR (Java/Scala)** | Custom stateful logic, timers, process functions | Flexible type/state APIs | Dependencies, UIDs, serializer/state compatibility |
+| **Python / PyFlink** | Python logic supported in managed runtime | Familiar for Python teams | Python version, packaging, UDF performance |
+| **Flink CDC YAML ingestion** | Full DB snapshot + incremental schema/data sync | Declarative source/sink ingestion | VVR version and supported connectors |
 
-**YAML ingestion là một loại job riêng**, không phải file YAML Kubernetes Deployment. Một SQL CDC table và một Flink CDC ingestion YAML đều có thể đọc MySQL changes nhưng có cấu hình và khả năng schema evolution khác nhau.
+**YAML ingestion is a distinct Flink job type**, not a Kubernetes Deployment YAML manifest. Both a SQL CDC table and a Flink CDC ingestion YAML can read MySQL changes, yet they have different configuration formats and schema evolution capabilities.
 
-### 2.4. Kiến trúc phát triển và production
+### 2.4. Development and Production Workflow
 
-Theo tài liệu Alibaba Cloud, deployment tách môi trường phát triển khỏi production: **edit draft → validate/preview → deploy → start/restart**. Thay đổi SQL draft không tự cập nhật job đang chạy. **Session cluster** có thể tiện cho debugging nhưng theo tài liệu không hỗ trợ đầy đủ monitoring/alerting/auto-tuning và không nên dùng làm production deployment target.
+Per Alibaba Cloud documentation, deployments separate development from production: **edit draft → validate/preview → deploy → start/restart**. Modifying a SQL draft never alters a running job automatically. **Session clusters** are convenient for debugging, yet per docs they lack full monitoring, alerting, and auto-tuning and should not be used as production deployment targets.
 
-Với team có GitOps/CI:
+With GitOps/CI teams:
 
-1. SQL/JAR được version control, review schema/connector options.
-2. Secret values không hardcode trong Git; lưu trong managed secret variables.
-3. Build artifact theo version/hash, deploy vào namespace dev.
-4. Validate schema, checkpoint/recovery, dữ liệu đối chiếu.
-5. Promote vào resource queue/namespace prod có quota và alerts.
-6. Khi đổi operator/state, chuẩn bị **savepoint + compatibility plan** thay vì restart stateless tùy tiện.
+1. Version-control SQL/JARs and review schemas and connector options.
+2. Never hardcode secrets in Git; use managed secret variables.
+3. Build versioned/hashed artifacts and deploy to a dev namespace.
+4. Validate schemas, checkpoints/recovery, and reconciliation data.
+5. Promote into a prod resource queue/namespace with quotas and alerts.
+6. When modifying operators/state, prepare a **savepoint + compatibility plan** rather than blindly restarting statelessly.
 
-## 3. Data pipeline từ ingestion đến serving
+## 3. Data Pipeline from Ingestion to Serving
 
-### 3.1. Kiến trúc thực tế cho doanh thu đơn hàng
+### 3.1. Practical Architecture for Order Revenue
 
 ~~~mermaid
 flowchart TB
@@ -140,37 +140,37 @@ flowchart TB
     LAKE --> MC["MaxCompute batch analytics"]
 ~~~
 
-Hai dòng dữ liệu **events do ứng dụng phát** và **CDC từ DB** có thể biểu diễn cùng một sự kiện kinh doanh. Nếu kết hợp cả hai mà không thiết kế correlation/deduplication, dashboard có thể **đếm doanh thu hai lần**. Chọn nguồn chuẩn (ví dụ RDS orders CDC hoặc outbox event) cho từng chỉ số, gắn event ID/transaction ID và xác định semantics rõ ràng.
+Two streams—**application-emitted events** and **DB CDC**—can represent the exact same business event. Combining both without correlation/deduplication can cause dashboards to **double-count revenue**. Pick one authoritative source (e.g., RDS orders CDC or outbox events) per metric, attach event/transaction IDs, and define semantics explicitly.
 
-### 3.2. Các lựa chọn source
+### 3.2. Source Options
 
-| Source | Dữ liệu và cơ chế | Khả năng | Cần lưu ý |
-| --- | --- | --- | --- |
-| **Apache Kafka/Message Queue for Apache Kafka** | Message log theo partition/offset | Event stream, replay theo retention | Partitions, consumer group, offset retention |
-| **RDS MySQL CDC** | Snapshot sau đó đọc binlog | Đồng bộ thay đổi INSERT/UPDATE/DELETE | Binlog retention, quyền user, PK, schema changes |
-| **SLS (Simple Log Service)** | Logs/events theo Logstore, shards/cursor | Clickstreams, access/security logs | Project/Logstore, token, quotas, timestamps |
-| **OSS/Paimon/MaxCompute** | Bounded hoặc analytic tables theo connector | Backfill, lakehouse/batch | Connector mode, partition/commit semantics |
-| **RocketMQ/EventBridge** | Event messaging/integration | Theo loại connector tương thích | Delivery/retry, schema, version support |
+| Source | Data and Mechanism | Capabilities | Considerations |
+|---|---|---|---|
+| **Apache Kafka / Message Queue for Apache Kafka** | Partitioned/offset message log | Event streams, replay within retention | Partitions, consumer groups, offset retention |
+| **RDS MySQL CDC** | Snapshot followed by binlog streaming | Syncs INSERT/UPDATE/DELETE changes | Binlog retention, DB user grants, PKs, DDL changes |
+| **SLS (Simple Log Service)** | Logs/events by Logstore, shards/cursors | Clickstreams, access/security logs | Project/Logstore, tokens, quotas, timestamps |
+| **OSS/Paimon/MaxCompute** | Bounded or analytic tables per connector | Backfills, lakehouse/batch | Connector mode, partition/commit semantics |
+| **RocketMQ/EventBridge** | Event messaging/integration | Per compatible connector type | Delivery/retries, schemas, version support |
 
-Không suy một connector có hỗ trợ **source/sink/lookup/batch/stream** chỉ từ tên dịch vụ. Ví dụ **Kafka SQL connector** chủ yếu dùng append event, còn **Hologres** và **Paimon** có thể giữ update/delete changelog tùy configuration; phải kiểm tra ma trận connector của VVR.
+Never infer whether a connector supports **source, sink, lookup, batch, or streaming modes** from the service name alone. For instance, the **Kafka SQL connector** primarily serves append events, whereas **Hologres** and **Paimon** handle update/delete changelogs depending on configuration; verify against the VVR connector matrix.
 
-### 3.3. Lựa chọn sink
+### 3.3. Sink Options
 
-| Sink | Dùng khi | Cần cân nhắc |
-| --- | --- | --- |
-| **Hologres** | Phân tích tương tác gần realtime, serving aggregates/BI | Primary key/upsert, write capacity, transactions |
-| **Paimon (data lake)** | Upsert lakehouse, snapshot và stream-batch analytic | Table catalog/storage, file compaction, schema evolution |
-| **MaxCompute** | Dữ liệu quy mô lớn, báo cáo batch/warehouse | Sink mode, partition/watermark, độ trễ visibility |
-| **OSS** | Raw/archive và intermediate storage | Không tự tạo transaction/changelog trên file rời |
-| **Kafka** | Đưa enriched events cho downstream | Append vs upsert/retract, topic retention |
-| **RDS MySQL** | Một số kết quả nhỏ cần phục vụ OLTP | Connection/TPS limit, không dùng làm massive write sink |
-| **Print** | Debug và học SQL | In vào TaskManager logs, **không phải production sink** |
+| Sink | When to Use | Considerations |
+|---|---|---|
+| **Hologres** | Near-real-time interactive analytics, serving aggregates/BI | Primary keys/upserts, write capacity, transactions |
+| **Paimon (data lake)** | Upsert lakehouse, snapshots, stream-batch analytics | Table catalog/storage, file compaction, schema evolution |
+| **MaxCompute** | Large-scale data, batch/warehouse reporting | Sink modes, partitions/watermarks, visibility latency |
+| **OSS** | Raw/archive and intermediate storage | Does not natively provide transactions/changelogs on loose files |
+| **Kafka** | Forwarding enriched events downstream | Append vs. upsert/retract, topic retention |
+| **RDS MySQL** | Small outputs needed by OLTP apps | Connection/TPS limits; never use as a massive write sink |
+| **Print** | Debugging and SQL learning | Writes to TaskManager logs; **never a production sink** |
 
-Nếu muốn **dashboard cập nhật số doanh thu phút hiện tại**, thường cân nhắc **Hologres upsert**; nếu chỉ cần phân tích cuối ngày, dữ liệu vào **MaxCompute/Paimon/OSS** có thể đủ.
+If you want a **dashboard updating current-minute revenue**, consider **Hologres upsert**; if end-of-day reporting suffices, writing to **MaxCompute/Paimon/OSS** may be enough.
 
-### 3.4. Schema contract và chất lượng dữ liệu
+### 3.4. Schema Contracts and Data Quality
 
-Sự kiện order ví dụ:
+Example order event:
 
 ~~~json
 {
@@ -185,100 +185,100 @@ Sự kiện order ví dụ:
 }
 ~~~
 
-**Các trường quan trọng:**
+**Critical fields:**
 
-- **event_id** giúp deduplicate khi producer/retry phát trùng.
-- **order_id** liên kết dữ liệu nghiệp vụ, không dùng làm event ID nếu một order có nhiều events.
-- **event_type** phân biệt CREATE, PAID, CANCELLED và REFUNDED; tính **gross vs net revenue** phải quy định từ đầu.
-- **amount** nên biểu diễn bằng DECIMAL (hoặc integer minor units) thay vì FLOAT/DOUBLE nếu cần tổng tiền chính xác.
-- **event_time_text** thể hiện business event time; với production nên chuẩn hóa timestamp kèm timezone/UTC/epoch từ nguồn.
-- **currency** bắt buộc nếu nhiều đồng tiền; cộng amount đa tiền tệ mà không chuyển đổi là sai.
+- **`event_id`** enables deduplication when producers or retries emit duplicates.
+- **`order_id`** links business records; never use it as the sole event ID when one order emits multiple events.
+- **`event_type`** distinguishes CREATE, PAID, CANCELLED, and REFUNDED; **gross vs. net revenue** definitions must be locked upfront.
+- **`amount`** should use DECIMAL (or integer minor units) rather than FLOAT/DOUBLE for accurate monetary totals.
+- **`event_time_text`** carries business event time; production should standardize timestamps with timezone/UTC/epoch from the source.
+- **`currency`** is mandatory across multiple currencies; summing amounts across currencies without conversion is wrong.
 
-Một pipeline chuẩn cần **schema version**, nullability, accepted event types, error handling cho JSON hỏng, PII minimization và retention. Không để biến đổi schema âm thầm khiến ORDER_PAID đổi tên trường mà dashboard vẫn cho số 0 không cảnh báo.
+A proper pipeline enforces **schema versions**, nullability, accepted event types, malformed JSON error handling, PII minimization, and retention. Never allow silent schema drift (such as `ORDER_PAID` renaming a field) to turn dashboard figures into zeros without alerting.
 
-## 4. Event time, processing time, watermark và kết quả đến muộn
+## 4. Event Time, Processing Time, Watermarks, and Late Results
 
-### 4.1. Ba khái niệm thời gian
+### 4.1. Three Time Concepts
 
-| Time | Nguồn | Ví dụ | Mục đích |
-| --- | --- | --- | --- |
-| **Event time** | Timestamp khi nghiệp vụ thật sự xảy ra | User thanh toán lúc 10:00:05 | Cửa sổ theo thời gian thực tế |
-| **Ingestion time** | Khi broker/ingestion nhận event | Kafka nhận lúc 10:00:08 | Quan sát delay ingestion |
-| **Processing time** | Clock của Flink lúc xử lý | Flink xử lý lúc 10:00:12 | Dễ chạy, nhưng kết quả chịu ảnh hưởng lag |
+| Time | Source | Example | Purpose |
+|---|---|---|---|
+| **Event time** | Timestamp when the business action happened | User paid at 10:00:05 | Windowing by actual event occurrence |
+| **Ingestion time** | When the broker/ingestion received the event | Kafka received at 10:00:08 | Observing ingestion delay |
+| **Processing time** | Flink wall clock during processing | Flink processed at 10:00:12 | Simple to run, yet results shift with lag |
 
-Với doanh thu “mỗi phút”, **event time** thường đúng hơn: nếu một event của 10:00 đến lúc 10:03, nó thuộc phút 10:00. Dùng processing time sẽ đưa nó sang phút 10:03 và gây lệch báo cáo.
+For "revenue per minute," **event time** is usually accurate: if an event from 10:00 arrives at 10:03, it belongs to the 10:00 minute. Using processing time shifts it to 10:03 and distorts reports.
 
-### 4.2. Watermark là tiến độ event-time, không phải timeout
+### 4.2. Watermarks Measure Event-Time Progress, Not Timeouts
 
-Trong Flink SQL:
+In Flink SQL:
 
 ~~~sql
--- Trích đoạn định nghĩa table; connector thật cấu hình ở phần WITH.
+-- Excerpt of table definition; real connector options go in WITH.
 event_time_text STRING,
 event_time AS TO_TIMESTAMP(event_time_text, 'yyyy-MM-dd HH:mm:ss'),
 WATERMARK FOR event_time AS event_time - INTERVAL '5' SECOND
 ~~~
 
-Watermark biểu thị **nhận định có tiến bộ theo event time**: engine tin rằng dữ liệu cũ hơn watermark có khả năng rất thấp còn đến, nên có thể hoàn tất các event-time windows. Dùng watermark trễ 5 giây **không bảo đảm** tất cả events đến trong 5 giây; những events đến sau có thể bị bỏ, đưa sang late side output (DataStream) hoặc xử lý theo semantics tương ứng.
+A watermark expresses an **assertion of event-time progress**: the engine estimates that older events are unlikely to keep arriving, allowing event-time windows to finalize. A 5-second watermark delay **does not guarantee** all events arrive within 5 seconds; later events may be dropped, routed to a late side output (DataStream), or handled per engine semantics.
 
 ~~~text
-Event time       Event đến ở Flink       Cửa sổ 1 phút
+Event time       Arrival at Flink        1-minute window
 10:00:10         10:00:10               [10:00,10:01)
 10:00:55         10:00:57               [10:00,10:01)
 10:00:45         10:01:02 (late 17s)    [10:00,10:01)
 10:01:12         10:01:13               [10:01,10:02)
 
-Kết quả phút 10:00 chỉ chốt khi watermark đã đi qua ranh giới window
-và theo chiến lược lateness/trigger mà job hỗ trợ.
+The 10:00 window finalizes only once the watermark passes the window end
+according to the job's supported lateness/trigger strategy.
 ~~~
 
-### 4.3. TUMBLE, HOP và SESSION windows
+### 4.3. TUMBLE, HOP, and SESSION Windows
 
-| Kiểu | Ý nghĩa | Ví dụ ứng dụng |
-| --- | --- | --- |
-| **Tumbling window** | Cửa sổ có kích thước cố định, không chồng lấn | Doanh thu mỗi phút |
-| **Hopping window** | Cửa sổ trượt theo bước nhảy, chồng lấn | Tổng doanh thu 10 phút gần nhất, cập nhật mỗi phút |
-| **Session window** | Nhóm sự kiện theo khoảng im lặng | Một phiên tương tác của user |
-| **Global/keyed state** | Không chia cửa sổ cố định, quản lý state liên tục | Last known status, dedup, CEP |
+| Type | Meaning | Application Example |
+|---|---|---|
+| **Tumbling window** | Fixed-size, non-overlapping windows | Revenue per minute |
+| **Hopping window** | Sliding windows with a hop interval, overlapping | Rolling 10-minute revenue updated every minute |
+| **Session window** | Groups events separated by inactivity gaps | User browsing session |
+| **Global/keyed state** | Continuous state without fixed windows | Last known status, deduplication, CEP |
 
-Trong Flink SQL VVR, **table-valued window functions** với cú pháp TUMBLE(TABLE ..., DESCRIPTOR(time_col), INTERVAL ...) là dạng thực hành phù hợp. Một số tài liệu cũ dùng group window TUMBLE(time_col, ...); không trộn các cú pháp của phiên bản khác trong cùng ví dụ.
+In Flink SQL VVR, **table-valued window functions** (`TUMBLE(TABLE ..., DESCRIPTOR(time_col), INTERVAL ...)`) are the recommended modern style. Older documentation uses legacy group window `TUMBLE(time_col, ...)` syntax; avoid mixing dialects from different versions in the same query.
 
-### 4.4. Watermark bị đứng và dữ liệu đến trễ
+### 4.4. Stalled Watermarks and Late Data
 
-Watermark có thể chậm hoặc không tiến khi một **Kafka partition idle**, một source shard có sự kiện cũ bất thường, upstream lag hoặc operator bị backpressure. Khi đó:
+Watermarks can stall or lag when a **Kafka partition goes idle**, a source shard carries unusually old timestamps, upstream lags, or an operator hits backpressure. When that happens:
 
-- Window chưa được chốt, dashboard ít cập nhật dù job vẫn Running.
-- State/window size tăng, checkpoint nặng.
-- Sau restart, event-time windows có thể chốt một loạt khi watermark bắt kịp.
+- Windows fail to finalize, leaving dashboards unupdated even while the job stays Running.
+- Window state grows, slowing checkpoints.
+- After restarts, many event-time windows can fire all at once when watermarks jump ahead.
 
-Để xử lý, kiểm tra **watermark per subtask**, Kafka lag, source idle handling và watermark strategy tương ứng. **Không tăng watermark delay vô hạn** để “không mất sự kiện”, vì thời gian chốt kết quả và state cost cũng tăng. Với báo cáo cần đối soát, dùng **correction/upsert/backfill** cho dữ liệu quá muộn.
+Mitigate by checking **per-subtask watermarks**, Kafka lag, idle-source handling, and watermark strategies. **Never inflate watermark delays endlessly** just to "never drop anything," because result latency and state size balloon. For auditable reporting, handle very late events via **corrections, upserts, or backfills**.
 
-### 4.5. Changelog output khác append-only
+### 4.5. Changelog Output vs. Append-Only
 
-Một query tính tổng theo một key trên stream liên tục có thể phát nhiều lần cập nhật:
+A continuous keyed sum query can emit multiple updates for the same key:
 
 ~~~text
 shop_id=42  revenue=250000   (+INSERT)
 shop_id=42  revenue=370000   (+UPDATE)
-shop_id=42  revenue=350000   (+UPDATE sau refund/correction)
+shop_id=42  revenue=350000   (+UPDATE after refund/correction)
 ~~~
 
-Không phải sink nào cũng nhận **UPDATE/DELETE/retraction**. Đưa một **updating stream** vào Kafka append-only sink hoặc một file sink chỉ nhận INSERT có thể không hợp lệ hoặc dẫn đến nhiều hàng đại diện cùng một business key. Với Hologres/Paimon, phải khai báo **PRIMARY KEY ... NOT ENFORCED** theo đúng connector và cấu hình upsert/changelog đúng.
+Not every sink accepts **UPDATE/DELETE/retraction** records. Routing an **updating stream** into an append-only Kafka sink or insert-only file sink can fail or emit multiple rows for the same business key. For Hologres/Paimon, declare **`PRIMARY KEY ... NOT ENFORCED`** matching the connector and configure upsert/changelog modes properly.
 
-## 5. Lab SQL không phụ thuộc hệ thống ngoài: Datagen → TUMBLE → Print
+## 5. Dependency-Free SQL Lab: Datagen → TUMBLE → Print
 
-### 5.1. Vì sao bắt đầu bằng Datagen và Print?
+### 5.1. Why Start with Datagen and Print?
 
-Khi mới học Flink SQL, việc phải tạo Kafka topic, security group, MySQL account, Hologres table và chỉnh quyền VPC cùng lúc dễ khiến người học không phân biệt được **lỗi SQL** với **lỗi connector/network**. Alibaba Cloud có **Datagen connector** phát sinh dữ liệu thử và **Print connector** ghi kết quả vào **TaskManager logs**.
+When learning Flink SQL, provisioning Kafka topics, security groups, MySQL accounts, Hologres tables, and VPC rules all at once makes it hard to tell **SQL errors** apart from **connector/network errors**. Alibaba Cloud includes a **Datagen connector** to generate synthetic rows and a **Print connector** to log results into **TaskManager logs**.
 
-Lab này cần **một Flink workspace được cấp quyền và ít CUs**, không cần Kafka/RDS/Hologres. Đây là stream **giả lập**, không tạo doanh thu thật và không làm thay đổi database nào.
+This lab requires only **an authorized Flink workspace and a few CUs**, without Kafka, RDS, or Hologres. The stream is **synthetic**—it produces no real revenue and touches no databases.
 
-### 5.2. Mã Flink SQL cho processing-time window
+### 5.2. Flink SQL Code for a Processing-Time Window
 
 ~~~sql
 -- SQL draft: sales-by-user-lab
--- Datagen tạo order_id tuần tự và user_id ngẫu nhiên.
--- pt AS PROCTIME() là processing-time column cho lab.
+-- Datagen generates sequential order_ids and random user_ids.
+-- pt AS PROCTIME() serves as the processing-time column for the lab.
 CREATE TEMPORARY TABLE orders_demo (
   order_id BIGINT,
   user_id BIGINT,
@@ -295,7 +295,7 @@ CREATE TEMPORARY TABLE orders_demo (
   'fields.user_id.max' = '20'
 );
 
--- Print nhận dữ liệu để kiểm tra, không dùng làm sink production.
+-- Print receives rows for inspection; never use as a production sink.
 CREATE TEMPORARY TABLE sales_print (
   window_start TIMESTAMP(3),
   window_end TIMESTAMP(3),
@@ -320,59 +320,59 @@ FROM TABLE(
 GROUP BY window_start, window_end, user_id;
 ~~~
 
-**Điều cần lưu ý về đoạn SQL:**
+**Important details about this SQL:**
 
-- Cú pháp **PROCTIME()** dùng clock xử lý; kết quả dễ kiểm tra nhưng **không phù hợp** để tính business minutes khi Kafka events đến muộn.
-- Datagen **không cung cấp dữ liệu giao dịch cố định**, nên amount là random và số liệu thay đổi theo lần chạy.
-- Ví dụ khai báo **order_id sequence 1..1.000.000** cho lab hữu hạn; khi nguồn hoàn tất hoặc replay phải nhận biết điều đó.
-- Với SQL engine/connector version khác, có thể cần điều chỉnh loại số, giới hạn datagen hoặc supported options. Validate draft trong console trước khi deploy.
-- **Print output nằm trong TaskManager logs**, không phải dòng dữ liệu hiển thị trong SQL editor như một query SELECT ở database.
-- Một số VVR sử dụng các cách cấu hình logger/print output khác; đối chiếu **Print connector** theo engine version.
+- **`PROCTIME()`** uses the processing clock; easy to inspect, yet **unsuitable** for business per-minute metrics when Kafka events arrive late.
+- Datagen **does not generate fixed financial totals**, so `amount` is random and figures vary per run.
+- `order_id` sequence `1..1,000,000` creates a finite bounded lab source; keep source completion/replay in mind.
+- Different engine/connector versions may require adjusting numeric bounds, datagen limits, or supported options. Validate the draft in the console before deploying.
+- **Print output appears in TaskManager logs**, not as interactive result rows inside the SQL editor like a database `SELECT`.
+- Some VVR releases configure logger/print output differently; check the **Print connector** docs for your engine version.
 
-### 5.3. Quy trình trên console
+### 5.3. Console Procedure
 
-1. Trong Realtime Compute console, chọn workspace và mở **Console**.
-2. Vào **Data Development / Development → ETL**, tạo **New Blank Stream Draft**.
-3. Đặt tên **sales-by-user-lab**, chọn VVR version có nhãn Recommended/Stable.
-4. Dán SQL, lưu, chạy **syntax validation/deep check** và **Debug/Preview** nếu có.
-5. Chọn **Deploy**, đặt target resource queue.
-6. Vào **O&M / Operation Center → Deployments / Job O&M**, tìm deployment.
-7. **Start** ở Initial Mode; quan sát trạng thái **Running**, JobManager/TaskManager và metrics.
-8. Trong **Logs → Running Task Managers**, mở TaskManager log và tìm **PrintSinkOutputWriter** hoặc log từ Print connector.
-9. Sau khi lấy đủ mẫu, **Cancel/Stop job lab** và xác minh job không còn chạy.
+1. In the Realtime Compute console, select your workspace and open the **Console**.
+2. Go to **Data Development / Development → ETL** and create a **New Blank Stream Draft**.
+3. Name it **`sales-by-user-lab`** and choose a VVR version tagged Recommended/Stable.
+4. Paste the SQL, save, and run **syntax validation/deep check** plus **Debug/Preview** if available.
+5. Click **Deploy** and assign a target resource queue.
+6. Go to **O&M / Operation Center → Deployments / Job O&M** and locate the deployment.
+7. **Start** in Initial Mode; verify **Running** status, JobManager/TaskManager health, and metrics.
+8. Under **Logs → Running Task Managers**, open TaskManager logs and search for **`PrintSinkOutputWriter`** or Print connector entries.
+9. Once samples are collected, **Cancel/Stop the lab job** and verify it is no longer running.
 
-**Không coi Deploy tương đương Start.** Tài liệu Alibaba Cloud nhấn mạnh bản deployment chỉ có hiệu lực chạy sau khi start/restart. Đổi SQL hoặc connector options cần redeploy và kiểm tra trạng thái khởi động.
+**Do not equate Deploy with Start.** Alibaba Cloud documentation stresses that a deployment only executes after starting/restarting. Editing SQL or connector options requires redeploying and verifying startup.
 
-### 5.4. Kết quả mong đợi
+### 5.4. Expected Results
 
-Với mỗi cửa sổ 1 phút, có một kết quả cho từng user ID xuất hiện. Bảng giả định:
+Each 1-minute window outputs one row per observed `user_id`. Illustrative table:
 
 | window_start | window_end | user_id | order_count | total_amount |
-| --- | --- | --- | --- | --- |
+|---|---|---|---|---|
 | 10:00:00 | 10:01:00 | 1 | 32 | 145623.90 |
 | 10:00:00 | 10:01:00 | 2 | 27 | 110834.20 |
 | 10:01:00 | 10:02:00 | 1 | 29 | 138402.10 |
 
-**Số trong bảng chỉ minh họa**, không phải kết quả thực tế Datagen. Nếu không thấy output ngay, có thể do **window chưa kết thúc**, log level, job chưa Running, sink lỗi hoặc source không phát rows.
+**Values above are illustrative**, not actual Datagen outputs. If output does not appear right away, check whether **the window has not closed yet**, log levels, job Running status, sink errors, or source emission.
 
-### 5.5. Đổi thành event-time lab
+### 5.5. Switching to an Event-Time Lab
 
-Khi dùng **Kafka/SLS với timestamp thật**, thay processing time bằng computed event time:
+When connecting **Kafka/SLS with real timestamps**, replace processing time with a computed event-time column:
 
 ~~~sql
--- Trích đoạn trong CREATE TABLE kafka_orders, xem phần tiếp theo.
+-- Excerpt inside CREATE TABLE kafka_orders, see the following section.
 event_time_text STRING,
 event_time AS TO_TIMESTAMP(event_time_text, 'yyyy-MM-dd HH:mm:ss'),
 WATERMARK FOR event_time AS event_time - INTERVAL '5' SECOND
 ~~~
 
-Sau đó thay **DESCRIPTOR(pt)** bằng **DESCRIPTOR(event_time)**. Đối chiếu timezone: chuỗi không kèm timezone phải có **quy ước** (ví dụ UTC), và các SQL timestamp types/SESSION LOCAL TIME ZONE có thể ảnh hưởng ranh giới cửa sổ. Production nên dùng timestamp có offset/UTC và kiểm thử daylight-saving time nếu phục vụ nhiều Region.
+Then replace **`DESCRIPTOR(pt)`** with **`DESCRIPTOR(event_time)`**. Verify timezones: strings without offsets need an explicit **convention** (such as UTC), and SQL timestamp types/`SESSION LOCAL TIME ZONE` affect window boundaries. Production should use UTC/offset timestamps and test daylight saving time across multi-Region markets.
 
-## 6. Pipeline Kafka → Flink SQL → Hologres
+## 6. Kafka → Flink SQL → Hologres Pipeline
 
-### 6.1. Khi nào đưa Kafka vào kiến trúc?
+### 6.1. When Does Kafka Belong in the Architecture?
 
-Kafka tạo **durable event log** với partitions và retention, cho phép Flink xử lý/replay theo offsets và nhiều consumers độc lập. Trường hợp tốt là **order events** phát từ outbox của Spring Boot/RDS qua event publisher có retry/deduplication.
+Kafka provides a **durable event log** with partitions and retention, enabling Flink offset replay and independent downstream consumers. A strong fit is **order events** published from a Spring Boot/RDS outbox via a retrying/deduplicating publisher.
 
 ~~~mermaid
 flowchart LR
@@ -384,11 +384,11 @@ flowchart LR
     HOLO --> DASH["Dashboard"]
 ~~~
 
-**Không gửi business event vào Kafka trước khi DB transaction COMMIT rồi giả định chúng là atomic**; nếu DB rollback, Kafka có thể đã nhận event. Transactional outbox hoặc một cơ chế dual-write đáng tin cậy giúp gắn event vào DB commit. Bản thân Flink checkpoint không sửa được dual-write ở producer.
+**Never publish a business event to Kafka before the DB transaction commits assuming atomicity**; if the DB rolls back, Kafka keeps the phantom event. A transactional outbox or reliable change-capture mechanism ties events to DB commits. Flink checkpoints cannot repair upstream dual-write inconsistencies.
 
-### 6.2. Topic và schema contract
+### 6.2. Topic and Schema Contract
 
-Ví dụ topic: **shop-order-events**, key là **shop_id** hoặc **order_id** theo yêu cầu ordering. JSON value:
+Example topic: **`shop-order-events`**, keyed by **`shop_id`** or **`order_id`** per ordering needs. JSON value:
 
 ~~~json
 {
@@ -402,13 +402,13 @@ Ví dụ topic: **shop-order-events**, key là **shop_id** hoặc **order_id** t
 }
 ~~~
 
-Kafka **chỉ bảo đảm thứ tự trong một partition**, không toàn bộ topic. Nếu dùng order_id làm key để giữ thứ tự các trạng thái của một order, phần tổng hợp theo shop_id vẫn có thể nhận events từ nhiều partitions; cần phân tích duplicate/out-of-order riêng.
+Kafka **only guarantees ordering within a single partition**, not across the whole topic. If you partition by `order_id` to preserve per-order state transitions, aggregations by `shop_id` still consume across multiple partitions and must handle duplicates and out-of-order arrivals.
 
-### 6.3. SQL Kafka Source với watermark
+### 6.3. Kafka Source SQL with Watermark
 
 ~~~sql
--- Các giá trị host/topic/group là placeholder.
--- Không hardcode SASL password hoặc AccessKey vào SQL source control.
+-- Host/topic/group values are placeholders.
+-- Never hardcode SASL passwords or AccessKeys in SQL source control.
 CREATE TEMPORARY TABLE kafka_orders (
   event_id STRING,
   order_id BIGINT,
@@ -431,22 +431,22 @@ CREATE TEMPORARY TABLE kafka_orders (
 );
 ~~~
 
-**Quan trọng về offsets:**
+**Critical notes on offsets:**
 
-- Với **stateful restart từ checkpoint/savepoint**, Flink ưu tiên **offset trong state** thay vì tùy ý đọc lại từ earliest.
-- Với **Initial/Stateless start**, lựa chọn **scan.startup.mode** và consumer group quyết định điểm đọc.
-- Nếu group mới chưa có committed offsets, **properties.auto.offset.reset = earliest** là fallback; mặc định và behavior có thể khác theo connector version.
-- Nếu Kafka retention đã xóa các offsets cần cho recovery, job có thể lỗi hoặc reset theo policy, gây **data gap hoặc replay**. Theo dõi retention và backup/backfill plan.
+- On a **stateful restart from checkpoint/savepoint**, Flink uses **offsets stored in state** rather than arbitrarily rewinding to earliest.
+- On an **Initial/Stateless start**, `scan.startup.mode` and consumer group offsets govern the starting position.
+- When a new consumer group lacks committed offsets, `properties.auto.offset.reset = earliest` acts as fallback; defaults and behavior vary by connector version.
+- If Kafka retention expires offsets required for recovery, the job can fail or reset per policy, causing **data gaps or unintended replays**. Align retention with backup/backfill plans.
 
-**Không dùng earliest-offset trên production mà chưa dự toán replay volume và sink deduplication.** Một job báo cáo tiền có thể đếm đôi cả tháng dữ liệu nếu làm lại từ đầu và sink chỉ append.
+**Never use `earliest-offset` in production without sizing replay volume and sink deduplication.** A revenue job could double-count a month of data if replayed from scratch into an append-only sink.
 
-### 6.4. Định nghĩa bảng kết quả Hologres
+### 6.4. Hologres Result Table Definition
 
-Giả sử DBA đã tạo bảng **shop_sales_1m** trong Hologres, có primary key **(shop_id, window_start)**. Flink SQL sink template:
+Suppose the DBA created **`shop_sales_1m`** in Hologres with primary key **`(shop_id, window_start)`**. Flink SQL sink template:
 
 ~~~sql
--- Template cấu hình theo Hologres connector version.
--- Physical table phải tồn tại và kiểu cột/primary key phải khớp.
+-- Configuration template per Hologres connector version.
+-- Physical table must exist and column types/primary keys must match.
 CREATE TEMPORARY TABLE hologres_sales_1m (
   window_start TIMESTAMP(3),
   window_end TIMESTAMP(3),
@@ -464,14 +464,14 @@ CREATE TEMPORARY TABLE hologres_sales_1m (
 );
 ~~~
 
-**Đây là template cần thay placeholders và xác minh trên VVR/Hologres phiên bản thật.** Tùy version, options cho conflict resolution, changelog, flush, partial update và chính sách upsert khác nhau. Với VVR 11+ có thể có **sink.on-conflict-action**; không trộn bất cẩn với các options VVR 8 cũ.
+**Replace placeholders and verify against your actual VVR/Hologres version.** Options for conflict resolution, changelogs, flushing, partial updates, and upsert behavior vary by release. VVR 11+ may support `sink.on-conflict-action`; avoid mixing it carelessly with older VVR 8 options.
 
-**PRIMARY KEY ... NOT ENFORCED** trong Flink SQL khai báo kỳ vọng/khả năng connector, **không tự tạo constraint vật lý** ở Hologres. DBA phải tạo schema/primary key/sort/distribution phù hợp và kiểm chứng update semantics.
+**`PRIMARY KEY ... NOT ENFORCED`** in Flink SQL declares metadata/connector expectations; it **does not create a physical constraint** in Hologres. The DBA must define matching physical keys, sorting, and distribution in Hologres and verify update semantics.
 
-### 6.5. Window aggregation về Hologres
+### 6.5. Window Aggregation into Hologres
 
 ~~~sql
--- Giả định đã khai báo kafka_orders và hologres_sales_1m ở trên.
+-- Assumes kafka_orders and hologres_sales_1m are declared above.
 INSERT INTO hologres_sales_1m
 SELECT
   window_start,
@@ -491,39 +491,39 @@ WHERE event_type = 'ORDER_PAID'
 GROUP BY window_start, window_end, shop_id;
 ~~~
 
-**Ví dụ này đếm ORDER_PAID events, không phải số order duy nhất và cũng chưa tính refunds.** Nếu producer có thể phát nhiều ORDER_PAID cho cùng một order/event ID, cần **deduplication** trước aggregation. Nếu có ORDER_REFUNDED hoặc ORDER_CANCELLED, muốn **net revenue** phải có logic changelog/bù trừ riêng và sink hỗ trợ updates; không được gọi kết quả trên là doanh thu ròng.
+**This example counts `ORDER_PAID` events—not unique orders—and excludes refunds.** If producers can emit multiple `ORDER_PAID` events for the same order/event ID, add **deduplication** before aggregating. To compute **net revenue** across `ORDER_REFUNDED` or `ORDER_CANCELLED`, implement explicit changelog/offsetting logic with a sink supporting updates; never label the query above as net revenue.
 
-### 6.6. Hologres sink và end-to-end exactly-once
+### 6.6. Hologres Sinks and End-to-End Exactly-Once
 
-Một aggregation window có thể xuất kết quả cuối theo watermark, nhưng **replay sau lỗi** vẫn có thể khiến sink nhận lại cùng window aggregate. **Flink exactly-once state không có nghĩa mọi external sink đều exactly-once**.
+An aggregation window emits finalized results per watermark, yet **replaying after a failure** can resend the same window aggregate to the sink. **Flink stateful exactly-once does not automatically make every external sink exactly-once.**
 
-| Kỹ thuật | Đạt được gì? | Điều kiện |
-| --- | --- | --- |
-| Kafka offsets trong checkpoint | Khôi phục vị trí đọc nhất quán với state | Checkpoint thành công, offsets còn trong retention |
-| Stateful window checkpoint | Không mất kết quả tích lũy nội bộ trước checkpoint | State compatible, storage phục hồi |
-| Hologres PK + upsert | Replay cùng key cập nhật/ghi đè record | PK vật lý và connector conflict semantics đúng |
-| Transactional/2PC sink | Có thể commit đồng bộ với checkpoint | Connector và sink hỗ trợ thực sự |
-| event_id dedup state | Giảm trùng business events | TTL đủ dài, event IDs chính xác |
-| Data reconciliation | Phát hiện sai lệch sau outage/replay | Có nguồn sự thật RDS/ledger đối chiếu |
+| Technique | What It Achieves | Conditions |
+|---|---|---|
+| Kafka offsets in checkpoints | Resumes reading consistent with operator state | Checkpoints succeed; offsets still within retention |
+| Stateful window checkpoints | Preserves in-progress window state across crashes | Compatible state and intact storage |
+| Hologres PK + upsert | Replaying the same key overwrites the record | Matching physical PK and conflict semantics |
+| Transactional/2PC sink | Coordinates sink commits with checkpoints | Connector and sink genuinely support 2PC |
+| `event_id` dedup state | Suppresses duplicate business events | Adequate TTL and accurate event IDs |
+| Data reconciliation | Detects drift after outages/replays | Authoritative RDS/ledger baseline |
 
-**Không dùng PK upsert như bằng chứng tổng tiền chắc chắn đúng** nếu tính SUM từ dữ liệu producer trùng lặp: upsert chỉ tránh duplicate rows ở **kết quả cuối**, không tránh giá trị aggregate bị đếm trùng bên trong.
+**Do not treat PK upsert as proof that monetary totals are correct** if `SUM` runs over duplicated producer events: upsert avoids duplicate result rows, not inflated sums inside the aggregate.
 
-### 6.7. Nếu dashboard cần “đang diễn ra” thay vì chỉ cửa sổ đã chốt
+### 6.7. When Dashboards Need "In-Progress" Minute Data
 
-Tumbling-window append kết quả khi window chốt theo watermark; dashboard có thể thiếu số **phút hiện tại**. Có thể:
+Tumbling windows emit rows only when watermarks close the window, so dashboards may miss the **current minute**. Options include:
 
-- Dùng **continuous/over aggregation** và upsert changelog vào Hologres.
-- Thiết kế một table cho **provisional metrics** và một table cho **finalized metrics**.
-- Chấp nhận dashboard cập nhật trễ một cửa sổ nhưng kết quả rõ nghĩa.
-- Khi dùng early firing hoặc custom triggers, phải kiểm chứng connector changelog support và late corrections.
+- Using **continuous/over aggregation** with upsert changelogs into Hologres.
+- Separating a **provisional metrics** table from a **finalized metrics** table.
+- Accepting a one-window dashboard delay for clean semantics.
+- Using early firing/custom triggers after verifying connector changelog support and late corrections.
 
-Lựa chọn nào cũng phải định nghĩa **event-to-visibility latency**, freshness SLO và dữ liệu sửa lại khi event quá muộn.
+Every choice requires specifying **event-to-visibility latency**, freshness SLOs, and correction behavior for late events.
 
-## 7. MySQL CDC: snapshot + binlog → pipeline
+## 7. MySQL CDC: Snapshot + Binlog Pipeline
 
-### 7.1. Vì sao cần CDC?
+### 7.1. Why CDC?
 
-Không phải ứng dụng nào cũng có event publisher tin cậy. **Change Data Capture (CDC)** đọc changes từ **RDS MySQL binlog**, cho phép lấy snapshot lịch sử rồi tiếp tục đọc INSERT/UPDATE/DELETE gần realtime. Với analytics order table, CDC giúp bám sát dữ liệu đã **commit**.
+Not every application has a reliable event publisher. **Change Data Capture (CDC)** reads changes from the **RDS MySQL binlog**, capturing an initial historical snapshot and then streaming committed INSERT/UPDATE/DELETE changes near real time.
 
 ~~~mermaid
 flowchart LR
@@ -535,33 +535,33 @@ flowchart LR
     DEDUP --> PAIMON["Paimon / Hologres upsert"]
 ~~~
 
-Theo Alibaba Cloud MySQL connector 2026, MySQL CDC source thường:
+Per Alibaba Cloud's 2026 MySQL connector docs, the MySQL CDC source typically:
 
-1. Phân chia bảng theo primary key để **scan dữ liệu ban đầu**.
-2. Ghi **binlog offset** và snapshot progress vào state/checkpoints.
-3. Hoàn tất snapshot và chuyển sang **binlog streaming**.
-4. Khi job failure, có thể resume chunks/offsets đã checkpointed, nếu dữ liệu và binlog còn khả dụng.
+1. Splits tables by primary key to **scan initial snapshot chunks**.
+2. Records **binlog offsets** and snapshot progress in checkpoints/state.
+3. Transitions seamlessly to **binlog streaming** after snapshot completion.
+4. Resumes from checkpointed chunks/offsets on failure while data and binlogs remain intact.
 
-### 7.2. Điều kiện trước khi bật MySQL CDC
+### 7.2. Prerequisites Before Enabling MySQL CDC
 
-| Điều kiện | Vì sao |
-| --- | --- |
-| Engine/edition/version RDS hỗ trợ binlog CDC | Connector cần đọc thay đổi |
-| Binlog enabled và retention đủ | Job outage lâu có thể mất offsets |
-| User riêng với quyền SELECT/REPLICATION cần thiết | Least privilege, không dùng root |
-| Table có primary key ổn định | Snapshot partitioning và upsert semantics |
-| VPC/private endpoint đúng | Flink workspace cần reachability đến RDS |
-| Server ID / replication connection uniqueness | Tránh collision khi parallel CDC readers |
-| Snapshot workload/baseline RDS | Initial scan có thể gây I/O/CPU |
-| Schema evolution policy | ADD/DROP/RENAME/type changes tác động sink |
-| Backup/PITR và rollback | CDC không thay RDS backups |
+| Prerequisite | Why |
+|---|---|
+| RDS engine/edition/version supports binlog CDC | Connector must read binary logs |
+| Binlog enabled with sufficient retention | Extended job outages risk losing offsets |
+| Dedicated user with minimal SELECT/REPLICATION grants | Least privilege; never use root |
+| Table has a stable primary key | Snapshot chunking and upsert semantics |
+| Proper VPC/private endpoint reachability | Flink workspace must reach RDS |
+| Unique Server ID / replication connections | Prevents collisions across parallel CDC readers |
+| Snapshot load / RDS baseline assessment | Initial scans consume RDS I/O and CPU |
+| Schema evolution policy | ADD/DROP/RENAME/type changes impact sinks |
+| Backups/PITR and rollback | CDC does not replace RDS backups |
 
-**Bảo mật:** User quyền đọc binlog chỉ nên được cấp đúng phạm vi, các secret variables/credentials quản lý trong console được cấp quyền. Không lưu plaintext RDS password trong SQL repo hoặc in logs.
+**Security:** restrict the binlog-reading DB user strictly to required scopes, and store credentials in console secret variables. Never place plaintext RDS passwords in SQL repos or logs.
 
-### 7.3. SQL CDC Source template
+### 7.3. SQL CDC Source Template
 
 ~~~sql
--- Template RDS MySQL; kiểm tra connector version trước khi deploy.
+-- RDS MySQL template; check connector version before deploying.
 CREATE TEMPORARY TABLE mysql_orders_cdc (
   order_id BIGINT,
   shop_id BIGINT,
@@ -581,16 +581,16 @@ CREATE TEMPORARY TABLE mysql_orders_cdc (
 );
 ~~~
 
-Một số MySQL connector examples dùng **server-id**, **scan.incremental.snapshot.enabled**, **server-time-zone**, **debezium.* options**. Các options/version có thể thay đổi; không copy options từ tài liệu cũ nếu connector mới có semantics khác. Với binary logs và clock/timezone, phải kiểm tra tính đúng của **updated_at**, đặc biệt TIMESTAMP vs DATETIME.
+Some MySQL connector examples use `server-id`, `scan.incremental.snapshot.enabled`, `server-time-zone`, or `debezium.*` options. Options vary by connector version; never copy legacy options blindly if newer connectors behave differently. Verify **`updated_at`** accuracy across binlogs and timezones, especially `TIMESTAMP` vs. `DATETIME`.
 
-### 7.4. SQL CDC table và YAML Flink CDC ingestion
+### 7.4. SQL CDC Table vs. YAML Flink CDC Ingestion
 
-**SQL CDC source** đọc table changes để dùng trong ETL, join và aggregation. **YAML Flink CDC ingestion** phục vụ đồng bộ dữ liệu/bảng, mapping schema và có thể hỗ trợ full database sync vào sinks như Paimon/Hologres.
+A **SQL CDC source** feeds table changes into SQL ETL, joins, and aggregations. **YAML Flink CDC ingestion** targets declarative table/database synchronization, schema mapping, and full-database syncs into sinks like Paimon/Hologres.
 
-Ví dụ định dạng tối giản của **YAML ingestion**, chỉ để đọc cấu trúc:
+Minimal illustrative **YAML ingestion** structure for reading syntax only:
 
 ~~~yaml
-# Pseudoconfiguration, KHÔNG phải file deploy hoàn chỉnh.
+# Pseudoconfiguration, NOT a complete deployable manifest.
 source:
   type: mysql
   name: MySQL Source
@@ -604,14 +604,14 @@ source:
 sink:
   type: paimon
   name: Paimon Sink
-  # Bổ sung catalog/warehouse/table mapping theo VVR và docs.
+  # Add catalog/warehouse/table mapping per VVR and docs.
 ~~~
 
-**Cảnh báo:** Đây là **khung mô tả**, thiếu Paimon catalog/warehouse config và các required options. Không apply trực tiếp. VVR 8.0.9+ hỗ trợ YAML ingestion, các loại source/sink được bổ sung theo phiên bản; xem **Supported Flink CDC source and sink modules** trước khi chọn.
+**Warning:** this is an **illustrative skeleton** missing Paimon catalog/warehouse settings and required options—do not apply directly. VVR 8.0.9+ supports YAML ingestion with evolving source/sink support; consult **Supported Flink CDC source and sink modules** before adopting it.
 
-### 7.5. Vì sao CDC không tự bảo đảm đúng business revenue?
+### 7.5. Why CDC Alone Does Not Guarantee Correct Business Revenue
 
-Một đơn có lifecycle:
+An order lifecycle looks like:
 
 ~~~text
 10:00  INSERT order status=PENDING amount=250000
@@ -619,35 +619,35 @@ Một đơn có lifecycle:
 10:10  UPDATE status=REFUNDED
 ~~~
 
-Nếu analytics đếm **INSERT + UPDATE** như ba đơn khác nhau, doanh thu sai. **CDC là changelog**, không phải một dòng append event cho mỗi giao dịch kinh tế. Phải xác định:
+If analytics counts **INSERT + UPDATE** as three distinct orders, revenue is wrong. **CDC is a changelog**, not an append-only stream of independent sales. You must define:
 
-- Latest-state view: upsert theo **order_id**.
-- Paid orders metric: chuyển từ **PENDING → PAID** mới cộng.
-- Refund metric: **PAID → REFUNDED** mới trừ theo business rules.
-- Handling update-before/update-after và delete events theo connector changelog.
-- RDS corrections/reversals có thể yêu cầu retractions/upserts ở sink.
+- Latest-state view: upsert keyed by `order_id`.
+- Paid orders metric: add only on **PENDING → PAID** transitions.
+- Refund metric: subtract on **PAID → REFUNDED** transitions per business rules.
+- Handling `update-before`/`update-after` and `delete` events per connector changelog semantics.
+- RDS corrections/reversals potentially requiring sink retractions/upserts.
 
-Với kế toán/thanh toán, pipeline analytics chỉ phục vụ giám sát; số quyết toán cần đối soát với ledger giao dịch chính thức.
+For accounting/settlement, streaming analytics serves monitoring; settlement numbers must reconcile with the official transaction ledger.
 
-### 7.6. CDC schema evolution
+### 7.6. CDC Schema Evolution
 
-Thay đổi schema RDS là sự kiện vận hành:
+RDS DDL changes are operational events:
 
-| DDL | Nguy cơ |
-| --- | --- |
-| ADD nullable column | Sink cũ có thể bỏ qua, schema mapping cần update |
-| RENAME column | SQL source/sink reference không còn hợp lệ |
-| Change DECIMAL precision/scale | Tràn/sai số hoặc incompatible schema |
-| DROP column | Sink/SQL UDF lỗi, cần migration |
-| Alter primary key | Snapshot/upsert/state key semantics thay đổi |
+| DDL | Risk |
+|---|---|
+| ADD nullable column | Older sinks may drop it; schema mappings need updates |
+| RENAME column | SQL source/sink references break |
+| Change DECIMAL precision/scale | Overflow/rounding or incompatible schema |
+| DROP column | Sink/SQL UDF failures requiring migration |
+| Alter primary key | Changes snapshot/upsert/state key semantics |
 
-Phải phối hợp **DB migration → connector validation → sink schema → Flink savepoint/restart**, có canary/backfill, không để CI của API tự đổi schema trong lúc streaming job đang chạy mà không đánh giá downstream.
+Coordinate **DB migration → connector validation → sink schema → Flink savepoint/restart** with canarying/backfills; never let an API CI pipeline alter DB schemas beneath a live streaming job unannounced.
 
-## 8. Stateful streaming, checkpoints, savepoints và recovery
+## 8. Stateful Streaming, Checkpoints, Savepoints, and Recovery
 
-### 8.1. Stateful vs stateless operators
+### 8.1. Stateful vs. Stateless Operators
 
-**Stateless operators** như SELECT projection hoặc filter có thể xử lý từng record độc lập. **Stateful operators** như keyed aggregate, join, deduplication, session window và CEP phải nhớ dữ liệu của các records trước.
+**Stateless operators** like `SELECT` projections or filters process each record independently. **Stateful operators** like keyed aggregations, joins, deduplication, session windows, and CEP remember prior records.
 
 ~~~mermaid
 flowchart LR
@@ -659,19 +659,19 @@ flowchart LR
     SRC -. "Offset state" .-> CHECKPOINT
 ~~~
 
-State có thể gồm:
+State can include:
 
-- Số đơn/doanh thu đang cộng dồn theo shop_id và window.
-- Event IDs đã xử lý để deduplicate.
-- Hai phía của stream join đang chờ match.
-- Temporal dimension version/cache.
-- Timers, watermarks và operator state theo từng parallel subtask.
+- Running order counts/revenue per `shop_id` and window.
+- Seen `event_id` sets for deduplication.
+- Both sides of a stream join awaiting matches.
+- Temporal dimension caches/versions.
+- Timers, watermarks, and operator state per parallel subtask.
 
-**State lớn làm checkpoint, memory, disk/network và recovery nặng hơn.** Với endless aggregation, nếu không có retention/window/TTL đúng, state có thể tăng vô hạn, dù lượng input nhỏ.
+**Large state slows checkpoints, memory, disk/network I/O, and recovery.** Unbounded aggregations without retention, windows, or TTLs grow state indefinitely even at low input rates.
 
-### 8.2. Checkpoint là gì?
+### 8.2. What Is a Checkpoint?
 
-**Checkpoint** ghi một snapshot nhất quán của **operator state** và **source positions/offsets** để job khôi phục sau lỗi. Flink dùng cơ chế **barriers** đi trong dataflow; khi mọi subtask liên quan đã snapshot phù hợp, coordinator đánh dấu checkpoint thành công.
+A **checkpoint** persists a consistent snapshot of **operator state** and **source positions/offsets** so a job can recover from failures. Flink injects **barriers** into the dataflow; once every subtask finishes snapshotting, the coordinator marks the checkpoint complete.
 
 ~~~mermaid
 sequenceDiagram
@@ -692,142 +692,142 @@ sequenceDiagram
     JM-->>JM: Complete checkpoint #42
 ~~~
 
-**Flink checkpoint không phải một snapshot đồng bộ toàn bộ RDS/Kafka/Hologres.** Nó ghi tiến độ và state của job. Kết quả end-to-end phụ thuộc connector:
+**A Flink checkpoint is not an atomic snapshot of all external RDS/Kafka/Hologres systems.** It records job state and progress. End-to-end correctness depends on connectors:
 
-- Source phải resume/replay được đúng offsets/records.
-- Stateful transformations phải restore đúng schema/serializer.
-- Sink phải idempotent, transactional hoặc xử lý replay theo cơ chế tương thích.
+- Sources must resume/replay accurately from saved offsets.
+- Stateful transforms must restore compatible schemas/serializers.
+- Sinks must be idempotent, transactional, or replay-safe.
 
-### 8.3. Alibaba Cloud: system checkpoints và savepoints
+### 8.3. Alibaba Cloud: System Checkpoints and Savepoints
 
-Theo tài liệu **Manage state sets (12/08/2026)**, cả checkpoints và savepoints thuộc nhóm **state sets**, nhưng vòng đời khác:
+Per **Manage state sets (12/08/2026)**, both checkpoints and savepoints belong to **state sets**, yet serve different lifecycles:
 
-| Thuộc tính | **System Checkpoint** | **Savepoint** |
-| --- | --- | --- |
-| Mục đích | Auto recovery định kỳ khi job lỗi | Dừng/chuyển version/scale có kiểm soát |
-| Tạo | Flink system khi đã bật interval | User kích hoạt hoặc lịch savepoint |
-| Delete | Hệ thống quản lý lifecycle | User quản lý/cleanup theo retention |
-| State | Offset + operator state | Offset + operator state có khả năng chuyển job |
-| Lúc dùng | Crash recovery | Planned upgrade, migrate, A/B testing |
-| Rủi ro | Chưa có successful checkpoint → mất resume state | Savepoint không tương thích job mới |
+| Property | **System Checkpoint** | **Savepoint** |
+|---|---|---|
+| Purpose | Periodic automatic recovery on crashes | Controlled stop, version upgrade, or rescaling |
+| Creation | Flink runtime when interval is enabled | User-triggered or scheduled savepoint |
+| Deletion | System-managed lifecycle | User-managed cleanup per retention |
+| State | Offsets + operator state | Portable offsets + operator state across job changes |
+| When used | Crash recovery | Planned upgrades, migrations, A/B testing |
+| Risk | No successful checkpoint yet → lost resume state | Savepoint incompatible with modified job |
 
-Theo docs, service mặc định giữ **một system checkpoint** cho job recovery theo chính sách hệ thống, nhưng retention/cơ chế có thể cấu hình khác theo version. **Đừng tự xóa OSS object chứa state** hoặc giả định giữ vô hạn; savepoints thủ công có thể vẫn tính phí OSS cho đến khi dọn.
+Per docs, the service retains **one system checkpoint** by default for recovery, though retention policies vary by configuration/version. **Never manually delete OSS objects holding state** or assume unlimited retention; manual savepoints continue incurring OSS storage fees until cleaned up.
 
-### 8.4. Checkpoint Interval, Timeout, Minimum Pause
+### 8.4. Checkpoint Interval, Timeout, and Minimum Pause
 
-| Tham số | Ý nghĩa | Mốc lab tham khảo |
-| --- | --- | --- |
-| **Checkpoint Interval** | Bao lâu Flink thử tạo checkpoint mới | 60 giây |
-| **Checkpoint Timeout** | Tối đa cho một checkpoint hoàn tất | 10 phút theo default docs |
-| **Min Pause Between Checkpoints** | Khoảng nghỉ tối thiểu sau checkpoint | 10–30 giây |
-| **Max Concurrent Checkpoints** | Số checkpoint in-flight nếu cấu hình hỗ trợ | Thường bắt đầu 1 |
-| **State TTL** | Giới hạn tuổi state SQL theo policy | Theo max event lateness/dedup/business retention |
-| **Restart Strategy** | Khi operator/job lỗi thì thử lại thế nào | Fixed-delay có giới hạn, backoff |
+| Parameter | Meaning | Lab Reference Baseline |
+|---|---|---|
+| **Checkpoint Interval** | How often Flink triggers a new checkpoint | 60 seconds |
+| **Checkpoint Timeout** | Max duration allowed for one checkpoint | 10 minutes per default docs |
+| **Min Pause Between Checkpoints** | Minimum quiet period after completion | 10–30 seconds |
+| **Max Concurrent Checkpoints** | In-flight checkpoints if supported | Typically start at 1 |
+| **State TTL** | Age limit for SQL state per policy | Based on max lateness/dedup/business retention |
+| **Restart Strategy** | Retry behavior on operator/job crash | Bounded fixed-delay with backoff |
 
-**Quan trọng:** Tài liệu **Configure deployment** nêu **nếu không cấu hình checkpoint interval thì checkpointing có thể bị tắt**, trong khi workspace defaults có thể cấu hình giá trị chung theo version. Vì vậy phải **đọc effective deployment configuration**, không đoán interval mặc định của một workspace khác.
+**Important:** **Configure deployment** documentation notes that **omitting a checkpoint interval may disable checkpointing**, while workspace defaults may supply global values depending on version. Always **inspect the effective deployment configuration** instead of guessing defaults from another workspace.
 
-### 8.5. Trade-off của checkpoint
+### 8.5. Checkpoint Trade-Offs
 
-**Interval ngắn:**
+**Short intervals:**
 
-- Giảm số records cần replay sau failure.
-- Tăng overhead snapshot/OSS writes/IO/network.
-- Với state lớn có thể tạo backpressure và khó hoàn tất đúng hạn.
+- Reduce the number of records replayed after failures.
+- Increase snapshot/OSS write/IO/network overhead.
+- With large state, can cause backpressure and checkpoint timeouts.
 
-**Interval dài:**
+**Long intervals:**
 
-- Giảm overhead checkpoint.
-- Tăng thời gian/source data cần replay khi lỗi.
-- Có thể làm **sink commit/visibility latency** dài hơn ở connector phụ thuộc checkpoint.
+- Lower checkpoint overhead.
+- Increase recovery duration and source replay volume on failures.
+- Increase **sink commit/visibility latency** for checkpoint-driven connectors.
 
-Mục tiêu không phải đặt 1 giây cho mọi job. Cần đo checkpoint **duration, size, alignment, async upload**, Kafka lag và recovery duration thực tế.
+Avoid setting 1-second checkpoints everywhere. Measure actual checkpoint **duration, size, alignment, async upload**, Kafka lag, and recovery times.
 
-### 8.6. Vì sao checkpoint timeout?
+### 8.6. Why Do Checkpoints Time Out?
 
-Theo Alibaba Cloud hướng dẫn cập nhật **02/11/2026**:
+Per Alibaba Cloud guidance updated **November 2, 2026**:
 
-- **Sync / alignment phase**: barriers truyền qua operators; khi job bị **backpressure** hoặc input bị lệch, barriers đến chậm.
-- **Async phase**: operator upload state về durable storage; state lớn hoặc OSS/network throughput thấp gây thời gian dài.
+- **Sync / alignment phase:** barriers propagate through operators; **backpressure** or skewed inputs delay barrier arrival.
+- **Async phase:** operators upload state to durable storage; large state or slow OSS/network throughput extends upload duration.
 
-| Dấu hiệu | Nguyên nhân nghi ngờ | Bước tiếp |
-| --- | --- | --- |
-| Alignment Duration cao | Backpressure, skew, slow sink | Xem operator/subtask metrics |
-| Async Duration cao | State quá lớn/OSS upload bottleneck | Kiểm tra checkpoint bytes, state layout |
-| Checkpoint size tăng liên tục | TTL không phù hợp, join/window giữ state lâu | Inspect keys/retention, state cleanup |
-| Source offset không cập nhật | Upstream stall/checkpoint fail | Check Kafka/SLS lag và checkpoint history |
-| Job restart lặp | Restart policy, SQL/connector exception | JobManager/TaskManager logs và failed checkpoint |
+| Symptom | Suspected Cause | Next Step |
+|---|---|---|
+| High Alignment Duration | Backpressure, skew, slow sink | Inspect operator/subtask metrics |
+| High Async Duration | Huge state / OSS upload bottleneck | Inspect checkpoint bytes and state layout |
+| Steadily growing checkpoint size | Missing/excessive TTL, unbounded joins/windows | Inspect keys/retention and state cleanup |
+| Source offset not advancing | Upstream stall or failing checkpoints | Inspect Kafka/SLS lag and checkpoint history |
+| Frequent job restarts | Restart policy, SQL/connector exceptions | Inspect JM/TM logs and failed checkpoints |
 
-**Không chỉ tăng Checkpoint Timeout** nếu alignment/async duration đang tăng vô hạn. Sửa bottleneck, giảm state/khai báo TTL đúng, tăng resources khi có bằng chứng rồi mới chỉnh timeout.
+**Never merely increase Checkpoint Timeout** when alignment or async durations grow unchecked. Fix bottlenecks, bound state with proper TTLs, and scale resources with evidence before raising timeouts.
 
-### 8.7. Savepoint trước khi chỉnh code hoặc parallelism
+### 8.7. Savepoint Before Changing Code or Parallelism
 
-Quy trình thay đổi stateful streaming job:
+Procedure for modifying stateful streaming jobs:
 
-1. Ghi current **deployment name/version, engine version, source offsets, state size**, business KPIs.
-2. Xác minh checkpoint gần nhất thành công, sink không còn lỗi.
-3. **Create savepoint** hoặc chọn stop-with-savepoint theo cách console hỗ trợ.
-4. Lưu savepoint ID/location và thời điểm, đặt retention đủ cho rollback.
-5. Review thay đổi **operator topology, UID, state type/serializer, primary keys**.
-6. Deploy artifact mới và **start from specific state/savepoint** khi tương thích.
-7. Giám sát watermark/lag, output correctness, duplicates, checkpoint success.
-8. Nếu fail, rollback artifact/config và restore từ savepoint cũ sau khi kiểm tra state/sink consistency.
+1. Record current **deployment name/version, engine version, source offsets, state size**, and business KPIs.
+2. Confirm the latest checkpoint succeeded and the sink has no errors.
+3. **Create a savepoint** or stop-with-savepoint per console support.
+4. Save the savepoint ID/location and timestamp with adequate rollback retention.
+5. Review changes to **operator topology, UIDs, state types/serializers, and primary keys**.
+6. Deploy the new artifact and **start from specific state/savepoint** if compatible.
+7. Monitor watermarks, lag, output correctness, duplicates, and checkpoint health.
+8. On failure, roll back artifact/config and restore the previous savepoint after checking state/sink consistency.
 
-**Restore từ Latest State/Specific State** có cơ chế **state compatibility check** theo tài liệu. Nếu incompatibility được báo, **không bỏ qua cảnh báo rồi start production**; việc thay keyed state type, UID hoặc keyBy có thể làm state không thể restore.
+**Restoring from Latest State/Specific State** executes a **state compatibility check** per docs. If incompatibility is flagged, **never bypass warnings into production**; altering keyed state types, UIDs, or `keyBy` can render state unrestorable.
 
-### 8.8. Stateless start là thay đổi có hậu quả dữ liệu
+### 8.8. Stateless Starts Have Data Consequences
 
-**Start without state/Initial Mode** có thể bỏ toàn bộ window/join/dedup state và dùng startup offsets theo policy. Với Kafka, nếu chọn earliest, job có thể replay hàng triệu events; nếu chọn latest, có thể bỏ qua events đã tích lũy trong lúc job dừng.
+**Start without state / Initial Mode** discards all window, join, and deduplication state and starts from configured startup offsets. With Kafka, choosing `earliest` can replay millions of events, while `latest` skips events accumulated during downtime.
 
-Không dùng stateless restart làm cách chữa checkpoint errors ở production khi không có **backfill/reconciliation plan**. Chuyển stateful sang stateless cần một quyết định được phê duyệt vì thay đổi kết quả analytics.
+Never use stateless restarts to "clear" checkpoint errors in production without a **backfill/reconciliation plan**. Switching from stateful to stateless alters analytical results and requires explicit sign-off.
 
-### 8.9. State TTL ảnh hưởng độ đúng
+### 8.9. State TTL Affects Correctness
 
-Giả sử dùng state lưu event_id để dedup **30 ngày** nhưng set TTL **1 giờ**. Một event trùng đến sau 2 giờ có thể không bị phát hiện và bị đếm lại.
+Suppose deduplication keeps `event_id` state for **30 days** of replay protection, yet TTL is set to **1 hour**. A duplicate arriving 2 hours later goes undetected and is counted again.
 
-| State | TTL nên dựa vào |
-| --- | --- |
-| Deduplication event IDs | Max replay window + event retry TTL + margin |
-| Event-time window | Window size + allowed lateness + downstream visibility |
-| Session window | Session gap, late events, business lifecycle |
-| Temporal join cache/state | Dimension consistency và valid time |
-| Long-lived aggregate | Business reset/backfill policy; có thể không TTL ngắn được |
+| State | Base TTL On |
+|---|---|
+| Deduplication event IDs | Max replay window + event retry TTL + safety margin |
+| Event-time windows | Window size + allowed lateness + downstream visibility |
+| Session windows | Session gap, late events, business lifecycle |
+| Temporal join cache/state | Dimension consistency and validity period |
+| Long-lived aggregates | Business reset/backfill policy; short TTLs may not apply |
 
-**TTL quá dài** làm state phình, còn **TTL quá ngắn** gây sai kết quả. Tài liệu Flink SQL 2026 còn cảnh báo một số mini-batch aggregates xử lý state expiration khác với non-mini-batch; cần test chính xác khi bật mini-batch và update sinks.
+**Overly long TTLs** bloat state; **overly short TTLs** break correctness. 2026 Flink SQL docs also warn that mini-batch aggregates can expire state differently from non-mini-batch mode; test carefully when combining mini-batching with updating sinks.
 
-## 9. Độ tin cậy end-to-end, duplicate events và corrections
+## 9. End-to-End Reliability, Duplicate Events, and Corrections
 
-### 9.1. Bốn lớp “exactly-once” khác nhau
+### 9.1. Four Distinct Layers of "Exactly-Once"
 
-| Phạm vi | Ví dụ | Có bảo đảm không? |
-| --- | --- | --- |
-| **Producer → broker** | Spring Boot tạo outbox event rồi publish Kafka | Tùy transactional outbox, producer config, dedup |
-| **Broker → Flink source** | Kafka offset trong checkpoint | Có cơ chế replay/recovery nhất quán nếu offsets còn |
-| **Trong Flink state** | SUM/COUNT/keyed state | Checkpoint barrier-based consistency khi bật đúng |
-| **Flink → external sink** | Hologres upsert, Kafka transactional sink, Paimon commit | Tùy connector/commit/replay semantics |
+| Scope | Example | Guaranteed? |
+|---|---|---|
+| **Producer → broker** | Spring Boot writes outbox and publishes to Kafka | Depends on transactional outbox, producer config, dedup |
+| **Broker → Flink source** | Kafka offsets in checkpoints | Consistent replay/recovery while offsets remain |
+| **Inside Flink state** | SUM/COUNT/keyed state | Barrier-consistent when checkpointing is properly enabled |
+| **Flink → external sink** | Hologres upsert, transactional Kafka sink, Paimon commit | Depends on connector/commit/replay semantics |
 
-Nói “Flink hỗ trợ exactly-once” chỉ đúng ở những **điều kiện cụ thể**. Với sink chỉ **append INSERT** và job replay cùng input sau failure, có thể xuất trùng rows. Với sink **upsert theo business key**, replay có thể ghi đè, nhưng aggregate vẫn sai nếu source có **duplicate business events**.
+Claiming "Flink supports exactly-once" holds only under **specific conditions**. With an **append INSERT** sink, replaying input after a crash creates duplicate rows. With a **keyed upsert** sink, replay overwrites safely, yet aggregates remain inflated if the source emitted **duplicate business events**.
 
-### 9.2. Tình huống thiếu exactly-once
+### 9.2. Scenario Lacking End-to-End Exactly-Once
 
 ~~~text
-Checkpoint #100 lưu Kafka offset=5000, sum=1.000.000
-Flink xử lý offsets 5001..5010 và ghi sink
-Job crash trước checkpoint #101
-Restore từ #100, xử lý lại 5001..5010
+Checkpoint #100 saves Kafka offset=5000, sum=1,000,000
+Flink processes offsets 5001..5010 and writes to sink
+Job crashes before checkpoint #101
+Restores from #100, reprocesses 5001..5010
 
-Nếu sink append-only:
-  Có thể có 2 bản ghi cho cùng event/window.
-Nếu sink upsert theo PK (shop_id, window_start):
-  Có thể tránh duplicate result row, nếu value tính nhất quán.
-Nếu side effect ngoài DB không idempotent:
-  Có thể gây double notification/payout.
+If sink is append-only:
+  Duplicate records appear for those events/windows.
+If sink upserts by PK (shop_id, window_start):
+  Duplicate result rows are avoided, provided values compute deterministically.
+If external side effects are non-idempotent:
+  Duplicate notifications or payouts can occur.
 ~~~
 
-Không gửi **payment payout** hoặc tác vụ không idempotent trực tiếp trong Flink UDF/sink mà không có transaction/outbox/idempotency. Streaming engine không tự biến mọi HTTP call ra ngoài thành exactly-once.
+Never trigger **payment payouts** or non-idempotent actions directly inside a Flink UDF/sink without transactions, outboxes, or idempotency keys. Streaming engines do not magically make arbitrary external HTTP calls exactly-once.
 
-### 9.3. Idempotency và deduplication
+### 9.3. Idempotency and Deduplication
 
-Một event có các trường:
+An event carrying:
 
 ~~~text
 event_id
@@ -837,10 +837,10 @@ event_time
 producer_version
 ~~~
 
-Với event có thể được publish lại, dedup theo **event_id**; với thay đổi trạng thái của một đơn, có thể cần identity khác như **order_id + state_version**. **ROW_NUMBER() OVER(PARTITION BY event_id ...)** là một cách thể hiện dedup trong SQL streaming nhưng cần state TTL/ordering rõ ràng và có thể sinh update/retract changelog; không mặc định dùng cho mọi connector/sink.
+For retried event publications, deduplicate by **`event_id`**; for order status transitions, you may need **`order_id + state_version`**. `ROW_NUMBER() OVER(PARTITION BY event_id ...)` expresses deduplication in streaming SQL, yet requires explicit state TTL/ordering and emits update/retraction changelogs incompatible with some connectors/sinks.
 
 ~~~sql
--- Ví dụ ý tưởng dedup với row number, không phải job hoàn chỉnh.
+-- Conceptual deduplication using row number, not a complete job.
 SELECT *
 FROM (
   SELECT event_id, order_id, event_type, event_time,
@@ -853,36 +853,36 @@ FROM (
 WHERE rn = 1;
 ~~~
 
-**Chú ý:** Khi hai events cùng event_id nhưng khác payload/event_time, phải có quy tắc conflict, không chỉ lấy đại bản nào đến trước. Dùng event time làm sort key mà dữ liệu null/trùng timestamp có thể không xác định được winner; có thể cần sequence/producer offset.
+**Note:** if two events share `event_id` with differing payloads or timestamps, define a conflict rule instead of blindly picking whichever arrives first. Sorting by `event_time` when timestamps can be null or identical produces nondeterministic winners; include sequence/producer offsets where needed.
 
-### 9.4. Late events và reconciliation
+### 9.4. Late Events and Reconciliation
 
-Nếu một ORDER_PAID đến sau watermark và kết quả 10:00 đã được ghi, hệ thống phải có policy:
+If an `ORDER_PAID` event arrives after the watermark already emitted the 10:00 window, you need a policy:
 
-- **Drop with metric/alert** nếu chỉ cần số gần đúng.
-- **Late data side output** (DataStream) vào DLQ/topic để backfill.
-- **Upsert correction** về Hologres hoặc Paimon khi business chấp nhận sửa số liệu.
-- **Daily reconciliation** với RDS/ledger và correction report cho số tài chính.
+- **Drop with metric/alert** if approximate live numbers suffice.
+- **Late data side output** (DataStream) routed to a DLQ/topic for backfill.
+- **Upsert corrections** to Hologres or Paimon when business allows revisions.
+- **Daily reconciliation** against RDS/ledger plus correction reports for financial figures.
 
-Không âm thầm coi window output là kết quả tài chính cuối cùng khi dữ liệu late, duplicate, refund hoặc lỗi sink có thể xảy ra.
+Never silently treat streaming window outputs as final financial truth when late arrivals, duplicates, refunds, or sink errors can occur.
 
-### 9.5. Retry, backoff và dead-letter
+### 9.5. Retries, Backoff, and Dead-Letter Queues
 
-Một connector lỗi do rate limit có thể retry có backoff. Tuy nhiên:
+Transient rate-limit failures can use backoff retries. However:
 
-- **Authentication denied** không tự sửa bằng retry.
-- **Schema incompatible** cần migration, không nên retry vô hạn.
-- **Malformed JSON** cần error output/quarantine record, không silently skip nếu KPI quan trọng.
-- **Sink overloaded** cần backpressure/resources/partitioning, không chỉ tăng retries.
-- **Poison record** lặp lại có thể giữ job FAILED, cần DLQ và thao tác vận hành được kiểm soát.
+- **Authentication denied** will not heal via retries.
+- **Incompatible schemas** need migrations, not endless retries.
+- **Malformed JSON** needs error outputs/quarantine rather than silent skipping on critical KPIs.
+- **Overloaded sinks** need backpressure handling, resources, or partitioning—not bigger retry counts.
+- **Poison records** repeatedly failing can trap jobs in restart loops, requiring DLQs and controlled remediation.
 
-Các connector có options cụ thể cho parse errors/ignore fail/retry. Việc bật **json.ignore-parse-errors=true** có thể **bỏ qua dữ liệu**; nếu bật trong sản xuất phải có metric, audit và cơ chế thu thập rejected records.
+Connectors expose parse-error/ignore/retry options. Setting **`json.ignore-parse-errors=true`** silently **drops bad records**; if enabled in production, pair it with metrics, audits, and dead-letter capture.
 
-## 10. Performance: parallelism, partitions, skew và backpressure
+## 10. Performance: Parallelism, Partitions, Skew, and Backpressure
 
-### 10.1. Throughput không chỉ phụ thuộc số CUs
+### 10.1. Throughput Depends on More Than CU Count
 
-Lưu lượng hiệu quả bị ràng buộc bởi nhiều lớp:
+Effective throughput is bounded across multiple stages:
 
 ~~~mermaid
 flowchart LR
@@ -893,83 +893,83 @@ flowchart LR
     H --> D["Dashboard visibility"]
 ~~~
 
-Nếu Kafka chỉ có **2 partitions** nhưng Flink source parallelism **16**, nhiều source subtasks không thể đọc partition có dữ liệu và thêm 14 subtask không làm tăng input throughput. Ngược lại, sink Hologres ghi chậm sẽ tạo **backpressure ngược** lên toàn bộ dataflow dù Kafka còn partitions.
+If Kafka has only **2 partitions** while Flink source parallelism is **16**, 14 source subtasks sit idle without adding read throughput. Conversely, a slow Hologres sink exerts **backpressure** all the way up the DAG even when Kafka has plenty of partitions.
 
-### 10.2. Parallelism và keyBy distribution
+### 10.2. Parallelism and `keyBy` Distribution
 
-**Parallelism** là số subtasks của một operator. Tăng parallelism có thể:
+**Parallelism** sets the number of parallel subtasks for an operator. Raising parallelism can:
 
-- Tăng CPU/bộ nhớ/throughput khi dữ liệu phân bố đều.
-- Tăng network shuffle, số connections tới sink và checkpoint state partitions.
-- Tạo gánh nặng rescale state khi đổi số subtasks.
+- Increase CPU/memory/throughput when keys distribute evenly.
+- Increase network shuffles, sink connections, and checkpoint state partitions.
+- Increase state rescaling cost when changing subtask counts.
 
-**Key skew** xảy ra khi một shop_id hoặc user_id có tỉ lệ event lớn bất thường. Vì các records cùng key phải gặp nhau tại cùng operator keyed-state, một hot key có thể làm một subtask chậm dù các subtasks khác rảnh.
+**Key skew** happens when one `shop_id` or `user_id` receives a disproportionate share of events. Because records sharing a key must route to the same keyed-state subtask, one hot key stalls its subtask while peers stay idle.
 
 ~~~text
 Flink aggregate parallelism = 4
-Subtask 0: 75% events (shop_id=42 hot)
+Subtask 0: 75% events (hot shop_id=42)
 Subtask 1:  9%
 Subtask 2:  8%
 Subtask 3:  8%
 
-→ Tăng parallelism lên 8 không tự chia shop_id=42 ra.
+→ Raising parallelism to 8 will not split shop_id=42 across subtasks.
 ~~~
 
-Giải pháp có thể dùng **two-stage aggregation/salting** cho các phép toán kết hợp được như SUM/COUNT, sau đó merge theo shop. Với DISTINCT, ordered events, session state hoặc transaction semantics phức tạp phải đánh giá cẩn thận trước khi tách key.
+You can apply **two-stage aggregation / salting** for associative operations like `SUM`/`COUNT`, followed by a final merge per shop. For `DISTINCT`, ordered sequences, session state, or complex transactions, evaluate carefully before splitting keys.
 
-### 10.3. Backpressure là triệu chứng, không phải nguyên nhân cuối
+### 10.3. Backpressure Is a Symptom, Not a Root Cause
 
-**Backpressure:** downstream tiêu thụ chậm hơn upstream sản xuất. Buffer/capacity đầy khiến upstream giảm tốc; nếu kéo dài sẽ làm Kafka lag tăng và watermark/checkpoint chậm.
+**Backpressure:** downstream consumes slower than upstream produces. Full buffers throttle upstream operators, eventually driving up Kafka lag and delaying watermarks and checkpoints.
 
-| Quan sát | Nơi nghi ngờ | Hành động |
-| --- | --- | --- |
-| Source lag cao, CPU operators thấp | Kafka partitions/network/source config | Kiểm tra source, ACL, broker lag |
-| Transform CPU 100%, UDF latency cao | Slow parsing/UDF/serialization | Profile, tối ưu UDF, tăng CU nếu phù hợp |
-| Chỉ một subtask 100% | Hot key/skew | Repartition/two-stage agg |
-| Sink busy/backpressured | Hologres/MaxCompute/OSS throttling | Check sink QPS/TPS/connection/flush |
-| Checkpoint alignment duration cao | Backpressure upstream/downstream | Sửa bottleneck trước tuning checkpoint |
-| Watermark đứng dù input có data | Idle partitions/out-of-order records | Check per-subtask watermark/idle |
-| State size tăng liên tục | TTL/window/join behavior | Cleanup state và kiểm tra SQL |
+| Observation | Suspected Bottleneck | Action |
+|---|---|---|
+| High source lag, low operator CPU | Kafka partitions/network/source config | Check source, ACLs, broker lag |
+| Transform CPU 100%, high UDF latency | Slow parsing/UDFs/serialization | Profile, optimize UDFs, add CUs if justified |
+| Single subtask at 100% | Hot key/skew | Repartition / two-stage aggregation |
+| Sink busy/backpressured | Hologres/MaxCompute/OSS throttling | Check sink QPS/TPS/connections/flushing |
+| High checkpoint alignment duration | Upstream/downstream backpressure | Fix bottleneck before tuning checkpoints |
+| Watermark stalled despite active input | Idle partitions/out-of-order records | Check per-subtask watermarks/idle detection |
+| State size growing steadily | TTL/window/join behavior | Add TTL/cleanup and review SQL |
 
-### 10.4. CPU, memory và state backend
+### 10.4. CPU, Memory, and State Backends
 
-Flink TaskManager cần memory cho operators, network buffers, RocksDB/other state backend, JVM overhead và serialization. **Tăng heap** không luôn chữa state lớn; hiệu quả phụ thuộc state backend, checkpoint mode, managed memory và UDF heap/native allocations.
+Flink TaskManagers allocate memory across operators, network buffers, RocksDB/other state backends, JVM overhead, and serialization. **Adding heap** does not always cure large state; impact depends on state backend, checkpoint mode, managed memory, and UDF heap/native usage.
 
-Chỉ chỉnh parameters như **parallelism, slots, taskmanager memory, checkpoint interval, state TTL** sau khi xem resource usage và connector throughput. Thay đổi keyBy/serializer/operator UID có thể ảnh hưởng restore state; sử dụng savepoint và compatibility check.
+Only tune **parallelism, slots, TaskManager memory, checkpoint intervals, and state TTL** after measuring resource utilization and sink throughput. Changing `keyBy`, serializers, or operator UIDs can break state restoration; use savepoints and compatibility checks.
 
-### 10.5. Scaling resource queues và tự động tuning
+### 10.5. Scaling Resource Queues and Auto-Tuning
 
-Realtime Compute hỗ trợ cấp CUs/resource queue, dynamic tuning và các cách scale thủ công/tự động theo version. Với workload ổn định:
+Realtime Compute provides CU allocation/resource queues and manual/automatic scaling depending on version. For steady workloads:
 
-1. Đo current input records/s, output/s, lag, p95 event-to-visible latency.
-2. Xác định operator backpressured/hot subtask.
-3. So CPU/memory, network, sink TPS và state/checkpoint size.
-4. Tăng resource hoặc parallelism **đúng operator** nếu có khả năng song song.
-5. Chạy với cùng dataset; so throughput/lag/cost trước–sau.
-6. Nếu giảm scale, kiểm tra lag catch-up, restore compatibility và SLA.
+1. Baseline input records/s, output/s, lag, and p95 event-to-visible latency.
+2. Locate backpressured operators or hot subtasks.
+3. Compare CPU/memory, network, sink TPS, and state/checkpoint sizes.
+4. Scale resources or parallelism **for the actual bottleneck operator** if parallelizable.
+5. Re-run with the same workload and compare throughput, lag, and cost before vs. after.
+6. When scaling down, check lag catch-up, restore compatibility, and SLAs.
 
-**Không bật auto-tuning mặc định cho mọi production job** khi chưa xem quyền, chi phí, state migration và giới hạn của phiên bản VVR. Session clusters theo docs không hỗ trợ đầy đủ các chức năng production monitoring/auto tuning.
+**Do not enable auto-tuning blindly across all production jobs** without reviewing permissions, costs, state migrations, and VVR version constraints. Per docs, session clusters lack full production monitoring and auto-tuning support.
 
-## 11. DataStream API và các pattern ngoài SQL
+## 11. DataStream API and Patterns Beyond SQL
 
-### 11.1. Khi nào cần Java DataStream?
+### 11.1. When Is Java DataStream Needed?
 
-Flink SQL tốt cho relational transformations, aggregations, temporal joins và CDC pipelines. **DataStream API** phù hợp khi cần:
+Flink SQL excels at relational transforms, aggregations, temporal joins, and CDC pipelines. **DataStream API** fits when you need:
 
-- Custom **KeyedProcessFunction** với timers, state và business decision logic.
-- Advanced **CEP** hoặc event correlation phức tạp.
-- Stateful deduplication với nhiều quy tắc thời gian/order.
-- Side outputs cho late events hoặc poison records.
-- Integrations đặc thù không sẵn SQL connector.
+- Custom **`KeyedProcessFunction`** with timers, state, and business decisions.
+- Advanced **CEP** or intricate event correlation.
+- Stateful deduplication with custom time/ordering rules.
+- Side outputs for late events or poison records.
+- Custom integrations lacking SQL connectors.
 
-DataStream có thể viết bằng Java/Scala phù hợp VVR, package thành **JAR artifact** và tạo JAR deployment ở console. Không nên chuyển tất cả SQL sang DataStream chỉ vì team Java quen code hơn; DataStream tăng trách nhiệm quản lý **state serializer, operator IDs, type information và dependencies**.
+DataStream jobs are written in VVR-compatible Java/Scala, packaged as **JAR artifacts**, and deployed as JAR deployments in the console. Avoid rewriting everything in DataStream merely out of Java familiarity; DataStream shifts **state serializer, operator UID, type information, and dependency management** onto your team.
 
-### 11.2. Ví dụ skeleton Java DataStream
+### 11.2. Java DataStream Skeleton Example
 
 ~~~java
-// Skeleton minh họa các khái niệm, không phải chương trình hoàn chỉnh.
-// Bổ sung imports, dependency versions, source/sink connector, timestamps,
-// checkpoint storage và serialization khi chạy trên VVR thực tế.
+// Illustrative conceptual skeleton, NOT a complete runnable program.
+// Add imports, dependency versions, source/sink connectors, timestamps,
+// checkpoint storage, and serialization when running on real VVR.
 StreamExecutionEnvironment env =
     StreamExecutionEnvironment.getExecutionEnvironment();
 
@@ -999,56 +999,56 @@ metrics.sinkTo(createIdempotentAnalyticSink())
 env.execute("shop-streaming-metrics");
 ~~~
 
-Đây là **pseudocode gần Java**, các helper **createKafkaOrderSource**, **StatefulShopMetricFunction**, **createIdempotentAnalyticSink** chưa được định nghĩa. Không copy chạy nguyên. Khi viết production:
+This is **Java-like pseudocode**; helpers `createKafkaOrderSource`, `StatefulShopMetricFunction`, and `createIdempotentAnalyticSink` are undefined. Do not copy-run verbatim. In production:
 
-1. Chọn Flink/VVR-supported Java version và connector JAR versions.
-2. Gắn **operator UIDs ổn định** trước khi tạo production state nếu cần hỗ trợ savepoint migration.
-3. Quản lý **KeyedState/ValueState/MapState** với serializer tương thích.
-4. Dùng allowed lateness/side outputs theo yêu cầu, không chỉ gắn watermark.
-5. Tránh gọi RDS/OSS HTTP sync chậm ngay trong operator hot path nếu có thể.
-6. Sử dụng checkpointed/idempotent sink thật, không giả định một method có tên “idempotent” đã đáp ứng.
+1. Match Flink/VVR-supported Java versions and connector JARs.
+2. Assign **stable operator UIDs** before generating production state to preserve savepoint compatibility.
+3. Manage **`KeyedState`/`ValueState`/`MapState`** with compatible serializers.
+4. Configure allowed lateness/side outputs as required rather than relying on watermarks alone.
+5. Avoid synchronous slow RDS/OSS HTTP calls inside operator hot paths whenever possible.
+6. Use genuinely checkpointed/idempotent sinks rather than trusting a method name.
 
-### 11.3. Dedupe với keyed state
+### 11.3. Deduplicating with Keyed State
 
-Một dạng xử lý event ID:
+Pattern for `event_id` deduplication:
 
 ~~~text
 Incoming event e(event_id, order_id, event_time)
   1. keyed state lookup event_id
-  2. Nếu chưa thấy: emit, đánh dấu seen
-  3. Nếu đã thấy: metric duplicate_count++, bỏ qua
-  4. Đặt timer/TTL phù hợp replay window
+  2. If unseen: emit and mark seen
+  3. If seen: increment duplicate_count metric, drop
+  4. Register timer/TTL sized to replay window
 ~~~
 
-Lưu ý: **state read/write** của một key trong một operator theo Flink semantics không đồng nghĩa cả pipeline external sink đã exactly-once. Khi một event có cùng event_id nhưng payload đổi, cần policy xử lý conflict và audit.
+Note: **keyed state read/write consistency** inside one operator does not make an external sink automatically exactly-once. If an event recurs with the same `event_id` yet altered payload, implement conflict handling and auditing.
 
-### 11.4. UDF nên thuần và kiểm soát side effects
+### 11.4. Keep UDFs Pure and Control Side Effects
 
-SQL UDF/Java map/filter lý tưởng nên **deterministic**:
+SQL UDFs and Java map/filter functions should ideally be **deterministic**:
 
-- Cùng input + cùng reference data version cho cùng output.
-- Không gửi email, trừ tiền, ghi external API không idempotent trong map.
-- Không phụ thuộc clock hiện tại tùy tiện nếu cần replay đúng.
-- Hạn chế global mutable state, thread-safety issues và hidden network calls.
-- Log error code/request ID nhưng không in raw PII/token.
+- Identical input + reference data version yields identical output.
+- Never send emails, charge money, or call non-idempotent external APIs inside `map()`.
+- Avoid relying arbitrarily on wall-clock time if deterministic replay is needed.
+- Avoid global mutable state, thread-safety bugs, and hidden network calls.
+- Log error codes/request IDs without printing raw PII or tokens.
 
-**Replay từ checkpoint** có thể chạy lại cùng record; side effect trong UDF có thể bị thực thi lại. Với yêu cầu gửi notification, tốt hơn phát event đến broker/sink có retry/idempotency, rồi để worker độc lập xử lý.
+**Checkpointed replays** reprocess the same records; side effects inside UDFs will re-execute. To send notifications, emit events to a retrying/idempotent broker or sink handled by dedicated downstream workers.
 
-## 12. VPC, RAM, secrets và quản trị dữ liệu
+## 12. VPC, RAM, Secrets, and Data Governance
 
-### 12.1. Network setup phải đúng ngay từ workspace
+### 12.1. Get Network Setup Right at Workspace Creation
 
-Theo **Create workspace** trên Alibaba Cloud 2026:
+Per **Create workspace** on Alibaba Cloud 2026:
 
-- Chọn **Region** gần data sources/sinks để giảm latency và cross-region transfer.
-- Chọn **VPC** theo yêu cầu connector; workspace có ràng buộc VPC **không thể thay đổi trực tiếp sau khi kích hoạt** trong quy trình nêu ở docs.
-- Chọn **vSwitch**, có thể dùng hai vSwitch khác AZ khi yêu cầu cross-zone.
-- Đảm bảo đủ **private IP capacity** và network routing cho Flink workers.
-- Nếu sink/source ở **VPC khác**, cần network connectivity theo giải pháp/giới hạn sản phẩm; không giả định workspace tự xuyên VPC.
+- Pick a **Region** close to data sources/sinks to minimize latency and cross-region transfer.
+- Select the **VPC** required by connectors; workspaces bind a VPC **that cannot be changed directly after activation** per documented procedures.
+- Select **vSwitches**—optionally across two AZs for cross-zone deployments.
+- Ensure sufficient **private IP capacity** and routing for Flink workers.
+- If sources/sinks live in **other VPCs**, plan supported cross-VPC connectivity; workspaces do not automatically traverse VPCs.
 
 ~~~mermaid
 flowchart TB
-    subgraph VPC["VPC analytics"]
+    subgraph VPC["Analytics VPC"]
       FLINK["Flink Workspace vSwitch AZ A/B"]
       SLS["SLS endpoint"]
       KAFKA["Kafka VPC endpoint"]
@@ -1061,139 +1061,139 @@ flowchart TB
     FLINK --> OSS["OSS private endpoint / state storage"]
 ~~~
 
-Với **MySQL Catalog** trong tài liệu Flink, tính năng này có yêu cầu Flink workspace và MySQL instance **cùng VPC**. Đừng suy rằng chỉ bật CEN là một catalog hoặc CDC connector sẽ chạy khi tài liệu feature yêu cầu same VPC; xác minh đúng connector/mode, route và endpoint.
+For **MySQL Catalogs** in Flink docs, the feature requires the Flink workspace and MySQL instance to be in the **same VPC**. Never assume CEN alone enables every catalog or CDC connector if feature docs mandate same-VPC; verify connector/mode routes and endpoints.
 
-### 12.2. Bộ kiểm tra network trước khi deploy
+### 12.2. Pre-Deployment Network Checklist
 
-| Thành phần | Cần xác minh |
-| --- | --- |
-| **Flink workspace** | Region, VPC, vSwitch, AZ, IP capacity, target namespace |
+| Component | Must Verify |
+|---|---|
+| **Flink workspace** | Region, VPC, vSwitches, AZs, IP capacity, target namespace |
 | **Kafka** | Broker private endpoints, TLS/SASL, ACL/topic permissions |
-| **RDS MySQL** | Private endpoint, port, IP whitelist/security group, binlog/CDC grants |
-| **Hologres** | VPC endpoint, DB user, table grants, PK schema và TPS |
-| **SLS** | Project/Logstore region, account/RAM policies, read cursor |
+| **RDS MySQL** | Private endpoint, port, IP whitelist/security groups, binlog/CDC grants |
+| **Hologres** | VPC endpoint, DB user, table grants, PK schema, and TPS |
+| **SLS** | Project/Logstore Region, account/RAM policies, read cursors |
 | **OSS** | Bound workspace bucket, artifact/state paths, RAM access |
 | **Cross-account access** | Role trust/authorization/namespace permissions |
-| **DNS/time** | Resolver, TLS hostname, timezone/event timestamps |
+| **DNS/time** | Resolvers, TLS hostnames, timezone/event timestamps |
 
-**Không mở RDS/Kafka/Hologres public endpoint để chữa nhanh timeout**. Lỗi networking thường phải sửa VPC, route, whitelist, domain/TLS hoặc credential, không loại bỏ lớp bảo mật.
+**Never open public RDS/Kafka/Hologres endpoints to "fix" timeouts quickly.** Networking issues should be solved via VPCs, routes, whitelists, DNS/TLS, or credentials—not by tearing down perimeter security.
 
-### 12.3. Quyền RAM và quyền dữ liệu là hai lớp
+### 12.3. RAM Permissions and Data Permissions Are Two Layers
 
-**RAM/namespace permission** quyết định ai được tạo workspace, quản lý artifacts, deploy/start/stop jobs và xem logs. **Database credentials/OSS/SLS/Kafka ACLs** quyết định job được đọc/ghi dữ liệu nào.
+**RAM/namespace permissions** govern who can create workspaces, manage artifacts, deploy/start/stop jobs, and read logs. **Database credentials/OSS/SLS/Kafka ACLs** govern which data a running job can read or write.
 
-| Actor | Quyền nên có | Tránh |
-| --- | --- | --- |
-| Developer Flink dev | Edit SQL draft, debug, deploy dev | Stop prod job hoặc read prod secrets |
-| Production operator | Start/stop/recover prod theo approval | RDS root/OSS full admin không cần |
-| Flink job runtime | Read topic/source, write sink/OSS state đúng scope | Admin toàn account |
-| DBA | Quản lý RDS CDC user, Hologres table/privileges | Chia sẻ master password cho Flink job |
-| Security/Compliance | Audit, metadata/log access có kiểm soát | Expose PII trong logs |
+| Actor | Appropriate Permissions | Avoid |
+|---|---|---|
+| Flink dev developer | Edit SQL drafts, debug, deploy in dev | Stopping prod jobs or reading prod secrets |
+| Production operator | Start/stop/recover prod per approval | Unneeded RDS root or OSS full admin |
+| Flink job runtime | Scoped topic/source read, sink/OSS state write | Account-wide admin |
+| DBA | Manage RDS CDC user, Hologres tables/privileges | Sharing master password for Flink jobs |
+| Security/Compliance | Controlled metadata/log/audit access | Exposing PII in logs |
 
-Với workspace có nhiều namespaces/teams, thiết lập quyền theo namespace, namespace-resource queue allocation và audit actions. **Namespace là ranh giới quản trị, không tự động thay mọi cơ chế network/data isolation**.
+In multi-team workspaces, configure namespace-level permissions, namespace-to-resource-queue quotas, and action auditing. **Namespaces are administrative boundaries; they do not automatically replace network or data isolation.**
 
-### 12.4. Secrets và biến cấu hình
+### 12.4. Secrets and Configuration Variables
 
-Trong Flink SQL/YAML:
+In Flink SQL/YAML:
 
-- Dùng cơ chế **managed variables/secret variables** do console hỗ trợ, ví dụ variable substitution theo docs.
-- Không commit AccessKey, Kafka SASL password, RDS/Hologres password vào SQL/JAR resources.
-- Đặt aliases/env-specific parameters, không copy production password sang dev.
-- Chỉ log connection ID/endpoint đã được làm sạch, không in full URL chứa credentials.
-- Xoay mật khẩu/AK hoặc STS roles theo lịch, test running job recovery sau rotation.
-- Audit quyền xem/edit job config vì connector options có thể chứa sensitive metadata.
+- Use console-supported **managed variables/secret variables** and variable substitution per docs.
+- Never commit AccessKeys, Kafka SASL passwords, or RDS/Hologres passwords into SQL or JARs.
+- Separate dev and prod parameters/aliases; never copy production passwords into dev.
+- Log sanitized connection IDs/endpoints rather than full URLs containing credentials.
+- Rotate passwords, AKs, or STS roles on schedule and test running job recovery after rotation.
+- Audit who can view/edit job configurations, since connector options may expose sensitive metadata.
 
-**Một secret variable được sử dụng trong SQL không tự bảo đảm job có database permissions**. Cần cấu hình đúng grants/roles tại source/sink.
+**Referencing a secret variable in SQL does not automatically grant database permissions.** Proper grants/roles must still exist at the source and sink.
 
-### 12.5. Data governance, PII và retention
+### 12.5. Data Governance, PII, and Retention
 
-Trước khi stream logs hoặc orders vào analytics:
+Before streaming logs or orders into analytics:
 
-1. Chỉ lấy các trường cần báo cáo, **minimize PII** (email, phone, address).
-2. Gắn schema/version, currency/unit/UTC convention.
-3. Quy định dữ liệu nào được lưu Raw/Silver/Gold và retention.
-4. Dùng masking/tokenization cho user IDs nếu dashboard không cần danh tính thật.
-5. Phân quyền Hologres/MaxCompute/Paimon tables theo team.
-6. Thiết kế **right-to-delete/correction** xuyên source→sink; late updates phải phản ánh ở serving tables.
-7. Không lưu raw payload có AccessKey, session cookie, Bearer token vào Print logs.
+1. Extract only fields needed for reporting; **minimize PII** (emails, phone numbers, addresses).
+2. Document schemas, versions, currencies, units, and UTC conventions.
+3. Define what persists in Raw/Silver/Gold and set retention policies.
+4. Mask/tokenize user IDs when dashboards do not need real identities.
+5. Restrict Hologres/MaxCompute/Paimon table permissions per team.
+6. Support **right-to-delete/correction** end-to-end from source to sink so late updates reach serving tables.
+7. Never send raw payloads containing AccessKeys, session cookies, or Bearer tokens to Print logs.
 
-**Print connector chỉ dùng debug** vì nó ghi rows vào TaskManager logs, nơi có thể được nhiều operators xem. Với dữ liệu thật, phải làm sạch fields hoặc dùng synthetic data.
+**Use the Print connector strictly for debugging** because it writes rows to TaskManager logs visible to multiple operators. With real environments, sanitize fields or use synthetic data.
 
-### 12.6. Multi-zone HA và Region DR
+### 12.6. Multi-Zone HA and Cross-Region DR
 
-Workspace có thể chọn **cross-zone deployment** khi dịch vụ và Region hỗ trợ; nhưng điều đó **không tự tạo DR ở Region khác**. Pipeline DR phải xem xét:
+Workspaces may support **cross-zone deployment** depending on service and Region, yet that **does not provide cross-Region DR**. Pipeline DR requires checking:
 
-- Nơi đặt Kafka topics, binlog retention, OSS state/checkpoints.
-- Khả năng tạo workspace trong Region khác và phiên bản connector tương thích.
-- Restore từ savepoint/checkpoint có truy cập được state files và endpoints sau DR không.
-- Hologres/MaxCompute target data replication/availability.
-- Exactly-once/idempotency khi chuyển sang consumer group hoặc sink khác.
-- DNS/service routing và chi phí network cross-region.
+- Where Kafka topics, binlog retention, and OSS state/checkpoints reside.
+- Workspace availability and compatible connector versions in the DR Region.
+- Whether savepoints/checkpoints and endpoints remain accessible during failover restores.
+- Target replication/availability for Hologres/MaxCompute.
+- Exactly-once/idempotency when failing over consumer groups or sinks.
+- DNS/service routing and cross-region transfer costs.
 
-Không gọi job Running ở Region B là hệ thống DR hoàn chỉnh khi input offsets, state và sink vẫn chỉ tồn tại ở Region A.
+Do not call a standby job running in Region B a complete DR setup if input offsets, state, and sinks still exist only in Region A.
 
-## 13. Quan sát, cảnh báo và runbook production
+## 13. Production Observability, Alerting, and Runbooks
 
-### 13.1. Một job Running chưa chắc đang xử lý data đúng
+### 13.1. A Running Job Is Not Always Healthy
 
-Job có thể **Running** nhưng:
+A job can stay **Running** while:
 
-- Kafka lag tăng vì sink chậm.
-- Watermark đứng vì source partition idle.
-- Checkpoints liên tục fail nhưng operator chưa chết.
-- Hologres đang rate limit và không ghi data đúng SLO.
-- Schema version mới làm parser bỏ qua một loại event.
-- Aggregation đếm trùng order hoặc thiếu refund logic.
+- Kafka lag climbs because the sink is slow.
+- Watermarks stall due to an idle source partition.
+- Checkpoints fail continuously without killing operators yet.
+- Hologres rate-limits writes, breaking freshness SLOs.
+- A new schema causes the parser to drop an event type.
+- Aggregations double-count orders or miss refund logic.
 
-Vì vậy monitoring phải có **technical metrics + business metrics** và cảnh báo riêng cho **freshness**.
+Monitoring must combine **technical metrics and business metrics** alongside **freshness** alerts.
 
-### 13.2. Dashboard tối thiểu
+### 13.2. Minimum Dashboard
 
-| Nhóm | Metric | Mục đích |
-| --- | --- | --- |
-| Job availability | Running/Restarting/Failed; restarts | Phát hiện job chết hoặc crash loop |
-| Source freshness | Kafka/SLS backlog, lag by partition | Đánh giá khả năng bắt kịp dữ liệu |
-| Dataflow throughput | numRecordsIn/Out, bytes in/out | Xác định operator nghẽn |
-| Operator health | busy/idle/backpressure time, CPU | Phân biệt CPU bound, idle và blocked |
-| Watermarks | Low Watermark, per-subtask watermark | Window có thể chốt đúng hạn không? |
-| State | State size, keyed state count, RocksDB/native pressure | TTL/joins/dedup có phình không? |
-| Checkpoints | lastCheckpointDuration, lastCheckpointSize, failed checkpoints | Recovery còn đáng tin không? |
-| Sink | Hologres write TPS/errors, Paimon commit time | Kết quả có được persist không? |
-| Data quality | Invalid records, duplicate event IDs, null/unknown types | Không silently bỏ event quan trọng |
-| Business | Revenue per minute, order count vs RDS watermark | Phát hiện sai logic dù job khỏe |
-| Cost | CU allocated/consumed, source/sink/OSS costs | Ngăn scale không kiểm soát |
+| Group | Metric | Purpose |
+|---|---|---|
+| Job availability | Running/Restarting/Failed; restarts | Detects crashed or crash-looping jobs |
+| Source freshness | Kafka/SLS backlog, lag by partition | Measures ability to keep up |
+| Dataflow throughput | `numRecordsIn/Out`, bytes in/out | Pinpoints bottlenecked operators |
+| Operator health | `busy`/`idle`/`backpressure` time, CPU | Separates CPU-bound, idle, and blocked stages |
+| Watermarks | Low Watermark, per-subtask watermarks | Predicts whether windows can finalize |
+| State | State size, keyed state count, RocksDB/native pressure | Spots unbounded TTL/joins/dedup |
+| Checkpoints | `lastCheckpointDuration`, `lastCheckpointSize`, failures | Verifies recoverability |
+| Sink | Hologres write TPS/errors, Paimon commit time | Ensures outputs persist |
+| Data quality | Invalid records, duplicate event IDs, null/unknown types | Catches silent data drops |
+| Business | Revenue per minute, order count vs. RDS watermark | Catches logic errors on healthy infra |
+| Cost | CUs allocated/consumed, source/sink/OSS charges | Prevents runaway scaling |
 
-Theo Alibaba Cloud **Monitoring and Alerting Best Practices 2026**, cần cảnh báo **job restart**, **checkpoint failures**, input/output anomalies và backlog. Ngưỡng nên dựa trên baseline/traffic pattern, không có một con số áp dụng cho mọi cửa hàng.
+Per Alibaba Cloud **Monitoring and Alerting Best Practices 2026**, alert on **job restarts**, **checkpoint failures**, input/output anomalies, and backlogs. Base thresholds on traffic baselines rather than universal constants.
 
-### 13.3. Cảnh báo có hành động cụ thể
+### 13.3. Actionable Alerts
 
-| Điều kiện ví dụ | Severity | Người nhận | Phản ứng |
-| --- | --- | --- | --- |
-| Job FAILED hoặc restart liên tục | P0/P1 | Data on-call | Đọc JM/TM exceptions, rollback/restore |
-| Không có successful checkpoint trong nhiều chu kỳ | P0/P1 | Flink operator | Kiểm tra backpressure, storage/state |
-| Kafka lag tăng liên tục 15 phút | P1/P2 | Data + Kafka team | Kiểm tra broker, source, downstream |
-| Watermark không tiến 10 phút khi có input | P1/P2 | Data pipeline owner | Kiểm tra partition idle, event timestamps |
-| Hologres write errors/429 vượt ngưỡng | P1 | DBA + data owner | Throttle, batch/flush, capacity |
-| Schema validation errors tăng | P1/P2 | Producer + data owner | Quarantine, sửa mapping, không bỏ thầm |
-| Business sales metric lệch ledger | P0 nếu tài chính | Data quality + finance | Dừng publish con số sai, reconcile |
-| Checkpoint OSS storage gần ngưỡng | P2 | Platform | Retention/cleanup theo ownership |
+| Example Condition | Severity | Recipient | Action |
+|---|---|---|---|
+| Job FAILED or crash-looping | P0/P1 | Data on-call | Inspect JM/TM exceptions, rollback/restore |
+| No successful checkpoint across cycles | P0/P1 | Flink operator | Inspect backpressure, storage/state |
+| Kafka lag climbing for 15 min | P1/P2 | Data + Kafka team | Inspect brokers, source, downstream |
+| Watermark stalled 10 min with active input | P1/P2 | Data pipeline owner | Check idle partitions and event timestamps |
+| Hologres write errors/429 over threshold | P1 | DBA + data owner | Throttle, tune batch/flush, scale capacity |
+| Schema validation errors spike | P1/P2 | Producer + data owner | Quarantine, fix mapping, never ignore silently |
+| Business sales diverge from ledger | P0 if financial | Data quality + finance | Halt bad publication, reconcile |
+| Checkpoint OSS storage near quota | P2 | Platform | Clean up per ownership and retention |
 
-**Không dùng trạng thái no records như incident bắt buộc** nếu cửa hàng đóng/nguồn hợp pháp không phát event. Dùng **expectation theo giờ và calendar**, phân biệt idle thật với ingestion outage.
+**Do not treat zero records as an automatic incident** during closed store hours or valid quiet periods. Apply **time-of-day and calendar expectations** to separate legitimate idle periods from ingestion outages.
 
-### 13.4. Operator metrics và Flink Web UI
+### 13.4. Operator Metrics and Flink Web UI
 
-Theo tài liệu Flink UI, ở **O&M → Deployments → Job Details → Logs / Checkpoints / Metrics** có thể xem:
+Per Flink UI docs, under **O&M → Deployments → Job Details → Logs / Checkpoints / Metrics**, you can inspect:
 
-- **Job graph** và operator relationships.
-- Operator/subtask **Busy/Idle/Backpressured**.
-- **Source lag/bytes/records** theo connector.
-- **Watermarks** ở subtask khác nhau.
-- **Checkpoint History**, size, sync/async/alignment durations.
-- **JobManager/TaskManager logs**, exceptions và restart count.
+- **Job graph** and operator links.
+- Per-operator/subtask **Busy/Idle/Backpressured** percentages.
+- **Source lag/bytes/records** by connector.
+- **Watermarks** per subtask.
+- **Checkpoint History**, sizes, and sync/async/alignment durations.
+- **JobManager/TaskManager logs**, exceptions, and restart counts.
 
-Nhiều metrics có tên/đường dẫn khác theo VVR/version/connector. Không xem raw machine CPU thấp là bằng chứng pipeline không bị backpressure; một sink chờ network/DB có thể khiến CPU thấp nhưng latency cao.
+Metric names and paths vary across VVR versions and connectors. Never treat low raw machine CPU as proof of no backpressure; a sink waiting on network/DB locks shows low CPU yet high latency.
 
-### 13.5. Ba đường thời gian cần đo
+### 13.5. Three Latency Timelines to Measure
 
 ~~~text
 Business event time = 10:00:00
@@ -1202,30 +1202,30 @@ Flink processing    = 10:00:04
 Hologres visible    = 10:00:06
 Dashboard refresh   = 10:00:10
 
-Ingestion latency      = 1 s
-Processing+sink latency= 5 s
-Event-to-visible       = 6 s
-User-view freshness    = 10 s
+Ingestion latency       = 1 s
+Processing+sink latency = 5 s
+Event-to-visible        = 6 s
+User-view freshness     = 10 s
 ~~~
 
-Các giá trị **giả định**. Cần thống nhất UTC/clock sync và định nghĩa mốc đo. Flink processing latency thấp **không bảo đảm dashboard đúng hạn** nếu Hologres/query cache/dashboard refresh chậm.
+Values are **hypothetical**. Align UTC/clock synchronization and exact measurement points. Low Flink processing latency **does not guarantee timely dashboards** if Hologres, query caches, or dashboard refreshes lag.
 
-### 13.6. Checkpoint failure runbook
+### 13.6. Checkpoint Failure Runbook
 
-1. Đọc job trạng thái, số failed checkpoints và thời điểm checkpoint cuối thành công.
-2. Vào **Checkpoint History**, xem End-to-End/Sync/Async/Alignment Duration.
-3. Nếu **Alignment cao**, điều tra operator backpressure/skew/sink.
-4. Nếu **Async cao**, xem state bytes, OSS upload latency, network/bandwidth.
-5. Nếu state tăng mãi, đánh giá TTL/window/join và data skew.
-6. Nếu object storage permission denied, sửa RAM/OSS grants thay vì tăng CPU.
-7. Sau mitigation, chạy qua nhiều successful checkpoints; đo lag catch-up và sink correctness.
-8. Ghi rollback/rescale details và điều kiện phục hồi từ last good state.
+1. Record job state, failed checkpoint count, and timestamp of the last successful checkpoint.
+2. Open **Checkpoint History** and inspect End-to-End, Sync, Async, and Alignment durations.
+3. If **Alignment is high**, investigate operator backpressure, skew, or slow sinks.
+4. If **Async is high**, inspect state bytes, OSS upload latency, and network/bandwidth.
+5. If state grows steadily, review TTLs, windows, joins, and data skew.
+6. If object storage returns permission denied, fix RAM/OSS grants instead of adding CPU.
+7. After mitigation, confirm several consecutive successful checkpoints, lag catch-up, and sink accuracy.
+8. Document rollback/rescale details and restore points from the last good state.
 
-Không xóa checkpoint/savepoint mà job đang dùng chỉ để “giải phóng disk” khi chưa có backup/recovery plan.
+Never delete active checkpoints or savepoints just to "free disk" without a backup/recovery plan.
 
-### 13.7. Schema break runbook
+### 13.7. Schema Break Runbook
 
-Ví dụ producer đổi **amount** từ DECIMAL string sang object:
+Suppose a producer switches **`amount`** from a DECIMAL string to an object:
 
 ~~~json
 {
@@ -1234,75 +1234,75 @@ Ví dụ producer đổi **amount** từ DECIMAL string sang object:
 }
 ~~~
 
-Nếu Flink source khai báo **amount DECIMAL(18,2)**, parse có thể lỗi hoặc được đánh dấu null tùy connector/options. Quy trình:
+If Flink declares **`amount DECIMAL(18,2)`**, parsing fails or yields nulls depending on connector options. Procedure:
 
-1. Phát hiện số parse failures, timestamp và topic partition.
-2. Giữ một vài sample payload **đã che PII**.
-3. Xác nhận change có được versioned và producer contract approval không.
-4. Điều chỉnh SQL schema/UDF hoặc áp schema registry compatibility.
-5. Tạo state/savepoint nếu cần, deploy canary ở dev, kiểm tra backfill.
-6. Reprocess failed data nếu retention còn, không tự bỏ qua.
-7. Update schema ownership/SLO và postmortem.
+1. Identify parse failure counts, timestamps, and topic partitions.
+2. Capture a few **PII-redacted** sample payloads.
+3. Verify whether the change was versioned and approved in the producer contract.
+4. Update SQL schema/UDFs or apply schema registry compatibility.
+5. Take a savepoint if needed, canary-deploy in dev, and test backfill.
+6. Reprocess failed data within retention—never ignore silently.
+7. Update schema ownership/SLOs and write a postmortem.
 
-### 13.8. Analytics correctness runbook
+### 13.8. Analytics Correctness Runbook
 
-Trong một giờ sale, dashboard báo **1.000 orders paid**, nhưng RDS có **980**:
+During a flash sale hour, the dashboard reports **1,000 paid orders**, whereas RDS shows **980**:
 
-- Có duplicate events/replay không?
-- Có CANCELLED/REFUNDED bị đếm không?
-- Event time vs processing time có lệch window không?
-- Có records vượt watermark/late ignored không?
-- Có source Kafka topic khác cũng được nhập vào không?
-- Sink có upsert key đúng hay append duplicate window rows?
-- Có filter currency/shop/timezone không?
+- Were duplicate events or replays processed?
+- Were CANCELLED/REFUNDED orders counted?
+- Did event time vs. processing time shift windows?
+- Were late events dropped past watermarks?
+- Did another Kafka topic feed into the same sink?
+- Is the sink using a proper upsert key or appending duplicate window rows?
+- Are currency/shop/timezone filters misaligned?
 
-Không “sửa số” bằng cách xóa all Hologres table và replay ngay. Phải xác định **range, source of truth, idempotent reprocessing plan, ảnh hưởng BI và cost**.
+Never "fix numbers" by wiping the Hologres table and blindly replaying. Determine **exact scope, source of truth, idempotent reprocessing steps, BI impact, and cost** first.
 
-## 14. Compute Units, billing và capacity planning
+## 14. Compute Units, Billing, and Capacity Planning
 
-### 14.1. Compute Unit (CU) có nghĩa gì?
+### 14.1. What Does Compute Unit (CU) Mean?
 
-Theo **Flink Billable Items (19/08/2026)**, **1 CU** tương đương tài nguyên quy ước:
+Per **Flink Billable Items (19/08/2026)**, **1 CU** corresponds to the nominal unit:
 
 **1 CPU core + 4 GiB memory + 20 GB local storage**.
 
-Local storage chủ yếu phục vụ logs/checkpoint-related local tasks; **durable state/checkpoints/savepoints** sử dụng cơ chế storage theo dịch vụ, không có nghĩa 20 GB local disk là nơi giữ duy nhất mọi state.
+Local storage primarily holds logs and checkpoint-related local scratch data; **durable state/checkpoints/savepoints** use service-managed storage—20 GB local disk does not hold all durable state.
 
-Tài liệu nhà cung cấp có benchmark tham khảo:
+Vendor reference benchmarks:
 
-| Loại workload | Throughput tham khảo trên 1 CU |
-| --- | --- |
-| Filter/cleaning streaming đơn giản | Khoảng **40.000–55.000 records/s** |
-| Aggregation/UDF phức tạp | Khoảng **5.000–10.000 records/s** |
+| Workload Type | Reference Throughput per 1 CU |
+|---|---|
+| Simple filtering/cleaning stream | Roughly **40,000–55,000 records/s** |
+| Complex aggregations/UDFs | Roughly **5,000–10,000 records/s** |
 
-**Đây là benchmark nội bộ giả định điều kiện riêng**, không bao gồm performance của Kafka/RDS/Hologres hay những event payload lớn. Không lấy 55.000 rồi chia event rate để cam kết job production chạy đúng số CU.
+**These are internal vendor benchmarks under specific assumptions**, excluding Kafka/RDS/Hologres performance and large event payloads. Never divide an event rate by 55,000 to promise production CU sizing.
 
-### 14.2. Hai nhóm chi phí của workspace
+### 14.2. Two Workspace Cost Categories
 
-| Billable item | Thành phần | Lưu ý |
-| --- | --- | --- |
-| **Management resources** | Development console, workspace components | Tài liệu nêu **khoảng 2 CU/workspace** |
-| **Computing resources** | CUs thực thi Flink deployments | Job count, parallelism, resources, billing method |
-| **OSS state/artifacts** | Checkpoints, savepoints, JAR/Python, data lake | Storage/requests/retention riêng |
-| **Kafka/SLS/Hologres/MaxCompute/RDS** | Source và sink services | Dịch vụ riêng có compute/storage/network pricing |
-| **Cross-zone/cross-region network** | HA/DR/network routes | Kiểm tra data transfer và architecture pricing |
-| **Logs/monitoring** | SLS/ARMS/alerts khi có | Retention/query/ingest fees |
+| Billable Item | Components | Notes |
+|---|---|---|
+| **Management resources** | Development console, workspace components | Documentation cites **around 2 CU/workspace** |
+| **Computing resources** | CUs executing Flink deployments | Job count, parallelism, resources, billing model |
+| **OSS state/artifacts** | Checkpoints, savepoints, JAR/Python, data lake | Separate storage/requests/retention fees |
+| **Kafka/SLS/Hologres/MaxCompute/RDS** | Source and sink services | Separate compute/storage/network billing |
+| **Cross-zone/cross-region network** | HA/DR/network routes | Verify transfer and architecture pricing |
+| **Logs/monitoring** | SLS/ARMS/alerts where used | Retention/query/ingest fees |
 
-**Quan trọng:** Pay-as-you-go workspace có thể **vẫn bị tính phí management resources ngay cả khi không có deployment nào đang chạy**. Theo Alibaba Cloud billing FAQ năm 2026, để ngừng **toàn bộ workspace charges**, thường phải **release workspace** theo quy trình, chứ không chỉ Stop SQL job. Release có thể xóa deployment metadata và là hành động phá hủy, phải kiểm tra ownership.
+**Important:** A pay-as-you-go workspace may **still incur management resource charges even when zero deployments are running**. Per 2026 Alibaba Cloud billing FAQs, stopping **all workspace charges** usually requires **releasing the workspace** properly, not merely stopping SQL jobs. Releasing destroys deployment metadata and requires ownership sign-off.
 
-### 14.3. Subscription, Pay-as-you-go và Hybrid
+### 14.3. Subscription, Pay-as-You-Go, and Hybrid
 
-| Model | Khi phù hợp | Đánh đổi |
-| --- | --- | --- |
-| **Subscription** | Job production chạy liên tục, capacity tương đối ổn định | Prepay CUs, có thể trả tiền cho CUs không dùng |
-| **Pay-as-you-go** | Lab, test, nhu cầu biến động | Cần quản lý idle management fees, capacity availability |
-| **Hybrid billing** | Có baseline ổn định + burst periods | Phải quản lý baseline/elastic ceiling và phiên bản hỗ trợ |
+| Model | When Suitable | Trade-Offs |
+|---|---|---|
+| **Subscription** | Continuously running prod jobs with stable capacity | Upfront CUs; risk paying for idle capacity |
+| **Pay-as-you-go** | Labs, tests, fluctuating demand | Must manage idle management fees and capacity availability |
+| **Hybrid billing** | Stable baseline + burst peaks | Must manage baseline/elastic ceilings and version support |
 
-Theo docs, **pay-as-you-go** có khả năng cần tài nguyên vật lý mới khi start/restart; nếu Region/AZ thiếu capacity, job có thể không start kịp. Với hệ thống nhạy cảm SLO, chọn billing và reserve resources phải tính cả khả năng sẵn tài nguyên, không chỉ đơn giá.
+Per docs, **pay-as-you-go** jobs may require provisioning fresh physical resources on start/restart; if a Region/AZ faces capacity constraints, startup can be delayed. For SLO-sensitive systems, factor capacity guarantees alongside unit price.
 
-### 14.4. Công thức tính CU sơ bộ
+### 14.4. Preliminary CU Formula
 
-Với resource cần **CPU cores** và **memory GiB** trong quy tắc phân bổ tương ứng, có thể ước lượng:
+Given required **CPU cores** and **memory GiB** under standard allocation rules, estimate:
 
 \[
 \text{CU} \approx \max\left(
@@ -1311,15 +1311,15 @@ Với resource cần **CPU cores** và **memory GiB** trong quy tắc phân bổ
 \right).
 \]
 
-Ví dụ job/queue cần **8 CPU cores và 24 GiB RAM**:
+Example job/queue needing **8 CPU cores and 24 GiB RAM**:
 
 \[
 \text{CU} \approx \max(8,\lceil24/4\rceil)=8.
 \]
 
-**Chú ý:** Đây là mô hình resource conversion dùng trong documentation, **không thay quy tắc booking/CU allocation cụ thể của workspace**, resource queues, session clusters hoặc billing plan. Vẫn có chi phí management và service khác.
+**Note:** this is a documentation resource-conversion model, **not a substitute for exact workspace booking/CU allocation rules**, resource queues, session clusters, or billing plans. Management and external service fees still apply.
 
-### 14.5. Mô hình tổng chi phí
+### 14.5. Total Cost Model
 
 \[
 \begin{aligned}
@@ -1330,133 +1330,133 @@ C_{\text{total}} &= C_{\text{management}}
 \end{aligned}
 \]
 
-Không gán đơn giá USD/CU cố định cho mọi Region vì giá thay đổi theo Region, cross-zone, architecture, subscription discount và thời điểm mua. Đánh giá **cost per million valid events** hoặc **cost per business metric** cùng với latency/SLO, không chỉ chi phí CU.
+Do not assign fixed USD/CU rates across Regions because prices vary by Region, cross-zone setup, architecture, subscription discounts, and purchase date. Evaluate **cost per million valid events** or **cost per business metric** alongside latency/SLOs rather than CU cost alone.
 
-### 14.6. Ước tính CU theo throughput: cách không dùng sai benchmark
+### 14.6. Throughput-Based CU Estimates: Avoiding Benchmark Traps
 
-Giả sử stream có **100.000 events/s**, tính aggregation phức tạp:
+Suppose a stream handles **100,000 events/s** with complex aggregations:
 
 ~~~text
-Benchmark manufacturer reference: 5k–10k records/s/CU (internal processing only)
-Naive estimate: 100000 / 10000 = 10 CU
-Conservative estimate: 100000 / 5000 = 20 CU
+Vendor reference benchmark: 5k–10k records/s/CU (internal processing only)
+Naive estimate:        100000 / 10000 = 10 CU
+Conservative estimate: 100000 / 5000  = 20 CU
 ~~~
 
-**Đây không phải sizing production cuối cùng.** Cần thêm:
+**This is not final production sizing.** Also factor in:
 
-- Serialization/JSON parsing overhead, event size.
-- Kafka partitions, watermark skew, state size.
-- Kafka/source read quota và Hologres sink TPS limits.
-- Checkpoint/saving overhead, late data, dedup TTL.
-- Burst headroom, multi-zone design, restart/recovery capacity.
-- Actual CPU/memory/latency và cost sau load test.
+- Serialization/JSON parsing overhead and payload sizes.
+- Kafka partitions, watermark skew, and state sizes.
+- Source read quotas and Hologres sink TPS limits.
+- Checkpoint/savepoint overhead, late data, and dedup TTLs.
+- Burst headroom, multi-zone design, and restart/recovery catch-up capacity.
+- Actual CPU, memory, latency, and cost measured under load testing.
 
-Trong môi trường thật, **operator profile và bottleneck** quyết định nên tăng CU hay sửa SQL/partitioning/sink. Một job sink-bound có thể không hưởng lợi đáng kể từ thêm CUs.
+In real environments, **operator profiles and bottlenecks** dictate whether to add CUs or fix SQL, partitioning, or sinks. A sink-bound job rarely speeds up significantly from extra Flink CUs.
 
-### 14.7. Cost guardrails
+### 14.7. Cost Guardrails
 
-1. Gắn tags **owner, project, environment, costcenter** cho workspace/jobs.
-2. Dùng resource queues tách dev/prod, đặt quotas phù hợp.
-3. Thiết lập Budget/Cost Management alerts cho Flink/OSS/Kafka/Hologres.
-4. Dọn artifacts/savepoints đã được xác định không còn dùng.
-5. Giới hạn print/debug logs, không lưu raw PII.
-6. Stop job lab sau test và xác minh **workspace management charges còn hay không**.
-7. Chỉ release workspace lab nếu ownership rõ và không có job người khác.
-8. So dùng subscription vs pay-as-you-go/hybrid dựa trên traffic theo giờ/tháng và kế hoạch recovery.
+1. Tag workspaces/jobs with **`owner, project, environment, costcenter`**.
+2. Separate dev/prod via resource queues with enforced quotas.
+3. Configure Budget/Cost Management alerts across Flink, OSS, Kafka, and Hologres.
+4. Clean up verified obsolete artifacts and savepoints.
+5. Limit print/debug logs and keep raw PII out of logs.
+6. Stop lab jobs after testing and verify whether **workspace management fees continue**.
+7. Release lab workspaces only after confirming ownership and ensuring no colleagues' jobs remain.
+8. Compare subscription vs. pay-as-you-go/hybrid using hourly/monthly traffic profiles and recovery plans.
 
-## 15. Troubleshooting theo triệu chứng
+## 15. Symptom-Based Troubleshooting
 
-| Triệu chứng | Nguyên nhân nghi ngờ | Bước xác minh |
-| --- | --- | --- |
-| SQL draft Deploy thành công nhưng không có data | Job chưa Start, Print logs không xem đúng TM | Deployment status, TaskManager logs |
-| Job stuck Pending | Resource queue/CU quota thiếu | Resource queues, billing/capacity |
-| Kafka connector timeout | VPC, broker endpoints, ACL, SASL/TLS | Network reachability, Kafka auth logs |
-| No data with group-offsets | Consumer group offset đang ở cuối/không có data | Kafka consumer group, startup policy |
-| Sau restart replay từ đầu | Start stateless, group/offset changed | State recovery mode, Kafka connector config |
-| Kafka offset expired | Retention quá ngắn so outage | Broker retention, reset policy, backfill |
-| CDC không đọc được RDS | VPC, whitelist, grants, binlog off | MySQL CDC permissions/instance logs |
-| CDC snapshot kéo dài | RDS query/PK/snapshot chunking và CU | CDC progress, RDS performance |
-| Job crash khi RDS schema đổi | DDL/field/serializer incompatible | Source/sink schemas, migration plan |
-| Watermark không tiến | Idle source partition/old timestamp | Per-subtask watermarks, source idle |
-| Window không xuất kết quả | Window chưa đóng, watermark chậm | Watermark vs window end |
-| Event quá muộn không được tính | Watermark đã chốt window | Late data policy, correction/backfill |
-| Hologres trả write errors | PK/schema grants, QPS/TPS/connection | Sink logs, Hologres monitoring |
-| Hologres có nhiều rows cùng window | Append vs upsert, PK sai | Physical PK, Flink NOT ENFORCED, sink mode |
-| Revenue cao hơn RDS ledger | Duplicate events, replay, wrong status | Event ID dedup, filter, replay plan |
-| Checkpoint timeout | Backpressure, large state/OSS upload | Alignment/Async durations, state size |
-| Savepoint không restore | Operator UID/serializer/graph mismatch | State compatibility check |
-| Increasing memory/CPU over time | State TTL không đúng hoặc join unbounded | Keyed state counts, TTL |
-| Một subtask 100% và các subtask rảnh | Hot key/partition skew | Key distribution, subtask metrics |
-| CU tăng mà lag không giảm | Sink/broker bottleneck | Sink TPS/latency, Kafka partition count |
-| Job Running nhưng output stale | Watermark, sink buffering, dashboard refresh | End-to-end freshness timeline |
-| Job không chạy sau deploy VVR mới | Connector API/options incompatible | Release notes, connector matrix |
-| Debug log chứa PII/secret | Print/raw logging sai | Redaction, permissions, log retention |
-| Workspace dừng jobs nhưng vẫn có phí | Management 2 CU và resources | Billing, active workspace, owner |
+| Symptom | Suspected Cause | Verification Step |
+|---|---|---|
+| SQL draft deployed successfully yet no data | Job never Started, or checking wrong TM for Print logs | Deployment status, TaskManager logs |
+| Job stuck Pending | Insufficient resource queue/CU quota | Resource queues, billing/capacity |
+| Kafka connector timeout | VPC, broker endpoints, ACLs, SASL/TLS | Network reachability, Kafka auth logs |
+| No data with `group-offsets` | Consumer group offset already at end or empty topic | Kafka consumer group, startup policy |
+| Restarts replay from start | Stateless start, group/offset changed | State recovery mode, Kafka connector config |
+| Kafka offset expired | Retention shorter than outage duration | Broker retention, reset policy, backfill |
+| CDC fails reading RDS | VPC, whitelist, grants, binlog disabled | MySQL CDC permissions/instance logs |
+| CDC snapshot drags on | RDS query/PK/snapshot chunking and CUs | CDC progress, RDS performance |
+| Job crashes on RDS schema change | Incompatible DDL/fields/serializers | Source/sink schemas, migration plan |
+| Watermark stalls | Idle source partition / old timestamps | Per-subtask watermarks, source idleness |
+| Window produces no output | Window still open, slow watermark | Watermark vs. window end |
+| Very late event omitted | Watermark already closed window | Late-data policy, correction/backfill |
+| Hologres returns write errors | PK/schema grants, QPS/TPS/connections | Sink logs, Hologres monitoring |
+| Hologres shows multiple rows per window | Append vs. upsert, wrong PK | Physical PK, Flink NOT ENFORCED, sink mode |
+| Revenue higher than RDS ledger | Duplicate events, replays, wrong status filter | Event ID dedup, filters, replay plan |
+| Checkpoint timeout | Backpressure, large state / OSS upload | Alignment/Async durations, state size |
+| Savepoint fails to restore | Operator UID/serializer/graph mismatch | State compatibility check |
+| Rising memory/CPU over time | Wrong state TTL or unbounded join | Keyed state counts, TTL |
+| One subtask 100%, peers idle | Hot key/partition skew | Key distribution, subtask metrics |
+| Increasing CUs does not reduce lag | Sink/broker bottleneck | Sink TPS/latency, Kafka partition count |
+| Job Running yet output stale | Watermark, sink buffering, dashboard refresh | End-to-end freshness timeline |
+| Job fails after VVR upgrade | Incompatible connector API/options | Release notes, connector matrix |
+| Debug logs expose PII/secrets | Misconfigured Print/raw logging | Redaction, permissions, log retention |
+| Jobs stopped yet workspace still billed | ~2 CU management and active resources | Billing, active workspace, owner |
 
-### 15.1. Trình tự điều tra theo hop
+### 15.1. Hop-by-Hop Diagnostic Sequence
 
 ~~~mermaid
 flowchart TD
-    ERR["Dashboard stale / wrong KPI"] --> SRC{"Source đang có event?"}
-    SRC -- "Không" --> BROKER["Kafka/SLS/RDS CDC/network"]
-    SRC -- "Có" --> LAG{"Source lag/backpressure tăng?"}
-    LAG -- "Có" --> PERF["Partitions, parallelism, skew, sink bottleneck"]
-    LAG -- "Không" --> W{"Watermark/window chốt đúng?"}
-    W -- "Không" --> TIME["Event time, idle partitions, late events"]
-    W -- "Có" --> ST{"State/checkpoint/sink OK?"}
-    ST -- "Không" --> REC["Checkpoint history, state, Hologres sink"]
-    ST -- "Có" --> BIZ["Schema, dedup, refund rules, ledger reconciliation"]
+    ERR["Dashboard stale / wrong KPI"] --> SRC{"Are source events arriving?"}
+    SRC -- "No" --> BROKER["Kafka/SLS/RDS CDC/network"]
+    SRC -- "Yes" --> LAG{"Are source lag/backpressure rising?"}
+    LAG -- "Yes" --> PERF["Partitions, parallelism, skew, sink bottleneck"]
+    LAG -- "No" --> W{"Are watermarks/windows closing properly?"}
+    W -- "No" --> TIME["Event time, idle partitions, late events"]
+    W -- "Yes" --> ST{"State/checkpoints/sink OK?"}
+    ST -- "No" --> REC["Checkpoint history, state, Hologres sink"]
+    ST -- "Yes" --> BIZ["Schema, dedup, refund rules, ledger reconciliation"]
 ~~~
 
-### 15.2. Chuẩn đoán source vs sink
+### 15.2. Isolating Source vs. Sink
 
-**Nếu Kafka lag tăng và Flink source records/s giảm:** Kiểm tra consumer lag, broker quotas, auth, partitions, backpressure. Source có thể không phải bottleneck nếu downstream làm nó chậm.
+**If Kafka lag rises while Flink source records/s drops:** check consumer lag, broker quotas, auth, partitions, and backpressure. The source is rarely the bottleneck when downstream backpressure throttles it.
 
-**Nếu Kafka lag ổn nhưng Hologres data không đổi:** Kiểm tra window watermark, sink flush/commit, errors và dashboard refresh. Một job có thể xử lý input nhưng không tạo final window output do watermark đứng.
+**If Kafka lag is healthy yet Hologres data stays unchanged:** check window watermarks, sink flush/commits, write errors, and dashboard refreshes. A job can process inputs steadily yet emit no final window results if watermarks stall.
 
-**Nếu Flink có output nhưng BI thiếu rows:** Đọc physical schema/partition/PK và dashboard query filter/timezone. Không kết luận từ Flink sink success metric rằng mọi bảng BI đã chính xác.
+**If Flink emits outputs yet BI misses rows:** inspect physical schemas/partitions/PKs and dashboard query filters/timezones. Never conclude from Flink sink metrics alone that BI tables are accurate.
 
-### 15.3. Kỹ thuật tối ưu sai cần tránh
+### 15.3. Anti-Patterns to Avoid
 
-- Tăng parallelism vô hạn khi chỉ có 2 Kafka partitions.
-- Chọn watermark delay 1 giờ để khỏi mất event nhưng dashboard phải realtime.
-- Tắt checkpoint để tăng throughput mà không chấp nhận data loss/replay.
-- Giảm TTL state rất thấp khiến dedup mất tác dụng.
-- Chọn Initial start sau khi error để job Running lại, nhưng không đối soát replay/gaps.
-- Dùng Print connector/JSON raw logs chứa dữ liệu khách hàng ở production.
-- Tăng CU khi Hologres sink bị giới hạn TPS/RDS thiếu index.
-- Mở public MySQL/Kafka endpoint hoặc cấp RAM FullAccess để chữa lỗi connector.
-- Không có savepoint trước khi đổi operator UID/engine version.
+- Raising parallelism endlessly on a 2-partition Kafka topic.
+- Setting a 1-hour watermark delay to never miss events on a real-time dashboard.
+- Disabling checkpoints for speed without accepting data loss/replay impacts.
+- Setting state TTL so low that deduplication stops catching duplicates.
+- Using Initial start after crashes to get the job Running again without reconciling replays/gaps.
+- Leaving the Print connector or raw customer JSON logs enabled in production.
+- Adding CUs when a Hologres sink is TPS-throttled or RDS lacks indexes.
+- Opening public MySQL/Kafka endpoints or granting RAM FullAccess to silence connector errors.
+- Skipping savepoints before modifying operator UIDs or engine versions.
 
-## 16. Bài thực hành tổng hợp: pipeline doanh thu theo phút
+## 16. Comprehensive Lab: Per-Minute Revenue Pipeline
 
-### 16.1. Yêu cầu nghiệp vụ
+### 16.1. Business Requirements
 
-Team thương mại điện tử muốn một dashboard gần realtime:
+An e-commerce team wants a near-real-time dashboard showing:
 
-- **ORDER_PAID** mỗi phút theo **shop_id**.
-- **Gross revenue VND** từ các events đã thanh toán.
-- Cập nhật sau khi event phát sinh trong khoảng **10–30 giây** ở baseline, trừ khi window cần chốt theo watermark.
-- Không đếm trùng **event_id**, tách **ORDER_REFUNDED** khỏi gross revenue.
-- Có đường **reconciliation** với RDS MySQL ledger/order table.
-- Có alarm khi Kafka lag, Flink failures hoặc Hologres write errors.
-- Các tài nguyên được giới hạn trong tài khoản/namespace lab; có owner và budget.
+- **`ORDER_PAID`** per minute by **`shop_id`**.
+- **Gross VND revenue** from paid events.
+- Updated within **10–30 seconds** of event occurrence at baseline, subject to watermark window closure.
+- No double-counting of **`event_id`**, keeping **`ORDER_REFUNDED`** separate from gross revenue.
+- A **reconciliation** path against the RDS MySQL ledger/orders table.
+- Alarms for Kafka lag, Flink failures, or Hologres write errors.
+- Resources strictly scoped to a lab account/namespace with an owner and budget.
 
-**SLO, traffic và schema chỉ để học**, không phải cam kết hiệu năng Alibaba Cloud. Có thể nộp thiết kế và giả lập kết quả nếu không có account được phép. Chỉ thao tác trên môi trường lab, không dùng database/order production.
+**SLOs, traffic rates, and schemas are educational**, not Alibaba Cloud performance guarantees. Design docs and simulated metrics are acceptable if no live account is provisioned. Operate strictly in a lab environment—never touch production databases or orders.
 
-### 16.2. Ba cấp độ lab
+### 16.2. Three Lab Tiers
 
-| Cấp độ | Nguồn | Sink | Mục tiêu |
-| --- | --- | --- | --- |
-| **A – Không external source/sink** | Datagen | Print | Hiểu Flink SQL, window, deployment |
-| **B – Event streaming** | Kafka topic lab | Hologres lab hoặc Print | Event time, watermark, lag, upsert, checkpoint |
-| **C – CDC analytics** | RDS MySQL lab | Paimon/Hologres lab | Snapshot+binlog, schema evolution, state recovery |
+| Tier | Source | Sink | Goal |
+|---|---|---|---|
+| **A – No external source/sink** | Datagen | Print | Master Flink SQL, windows, deployments |
+| **B – Event streaming** | Lab Kafka topic | Lab Hologres or Print | Event time, watermarks, lag, upserts, checkpoints |
+| **C – CDC analytics** | Lab RDS MySQL | Lab Paimon/Hologres | Snapshot+binlog, schema evolution, state recovery |
 
-Thực hành cấp A trước vì chỉ cần workspace. Cấp B/C có thêm Kafka, RDS, Hologres, OSS, RAM và network costs; **không tự tạo tài nguyên có phí nếu không được giao**.
+Complete Tier A first because it needs only a workspace. Tiers B and C incur Kafka, RDS, Hologres, OSS, RAM, and network fees; **never spin up paid resources without authorization**.
 
-### 16.3. Nhiệm vụ A – Thiết kế kiến trúc và phân quyền
+### 16.3. Task A — Design Architecture and Permissions
 
-Vẽ sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart TB
@@ -1472,66 +1472,66 @@ flowchart TB
     FLINK --> MON["CloudMonitor / alerts"]
 ~~~
 
-Lập bảng với các trường:
+Document decisions in a table:
 
-| Quyết định | Lựa chọn lab tham khảo | Lý do |
-| --- | --- | --- |
-| Region | Cùng Region Kafka, RDS, Hologres | Giảm latency/egress |
-| VPC/vSwitch | Same VPC, private endpoints | Reachability/bảo mật |
-| Workspace | Pay-as-you-go nếu chỉ lab | Dễ tạo, nhưng management có phí |
-| Namespace | shop-analytics-dev | Tách quyền/quota |
+| Decision | Reference Lab Choice | Rationale |
+|---|---|---|
+| Region | Same Region as Kafka, RDS, Hologres | Cuts latency/egress |
+| VPC/vSwitch | Same VPC, private endpoints | Reachability/security |
+| Workspace | Pay-as-you-go for lab use | Quick setup, note management fees |
+| Namespace | `shop-analytics-dev` | Isolates permissions/quotas |
 | Engine | VVR Recommended/Stable | Connector/SQL compatibility |
-| SQL source | Kafka hoặc Datagen ở cấp A | Reproduce/replay |
-| Event schema | event_id, order_id, shop_id, status, amount, event_time | Dedup/consistency |
-| Watermark | Event time − 5s lab | Cho phép trễ nhỏ |
-| Window | TUMBLE 1 phút | Metric theo phút |
-| Sink | Hologres upsert theo shop_id/window_start | Dashboard near real time |
-| State | Checkpoint 60s, savepoint trước upgrade | Recover và rollback |
-| Budget | CU cap + alerts | Kiểm soát phí |
+| SQL source | Kafka or Datagen in Tier A | Reproducible/replayable |
+| Event schema | `event_id, order_id, shop_id, status, amount, event_time` | Dedup/consistency |
+| Watermark | Event time − 5s lab | Tolerates minor jitter |
+| Window | TUMBLE 1 minute | Per-minute metric |
+| Sink | Hologres upsert by `shop_id/window_start` | Near-real-time dashboard |
+| State | Checkpoint 60s, savepoint pre-upgrade | Recovery and rollback |
+| Budget | CU cap + alerts | Cost control |
 
-**Không coi tên Kafka consumer group là security feature**; job phải có Kafka ACL, network reachability và credential.
+**Never treat Kafka consumer group names as security boundaries**; enforce Kafka ACLs, network reachability, and credentials.
 
-### 16.4. Nhiệm vụ B – Tạo workspace và kiểm tra chi phí
+### 16.4. Task B — Create Workspace and Verify Costs
 
-1. Mở **Realtime Compute for Apache Flink console**.
-2. Chọn Region; ghi rõ Region/AZ, VPC và vSwitch.
-3. Chọn billing model theo ngân sách, đọc phí management/compute.
-4. Tạo namespace/resource queue lab với CUs nhỏ nhưng đủ chạy window job.
-5. Gắn tags owner/project/environment và Budget alert.
-6. Kiểm tra RAM namespace permissions và OSS artifacts/state paths.
-7. Ghi **workspace ID**, queue, VVR engine version, CU allocation.
+1. Open the **Realtime Compute for Apache Flink console**.
+2. Choose a Region; record Region/AZ, VPC, and vSwitches.
+3. Choose a billing model per budget and review management/compute fees.
+4. Create a lab namespace/resource queue with small CUs sufficient for a window job.
+5. Apply `owner/project/environment` tags and set a Budget alert.
+6. Verify RAM namespace permissions and OSS artifact/state paths.
+7. Record **workspace ID**, queue, VVR engine version, and CU allocation.
 
-**Dừng lại trước khi tạo** nếu workspace VPC sai hoặc không có cách truy cập Kafka/RDS lab; docs có ràng buộc VPC tại thời điểm kích hoạt workspace.
+**Stop before provisioning** if the workspace VPC is wrong or cannot reach lab Kafka/RDS; docs specify VPC binding at workspace activation.
 
-### 16.5. Nhiệm vụ C – Chạy SQL Datagen → Print
+### 16.5. Task C — Run Datagen → Print SQL
 
-Sao chép SQL ở **mục 5**, dùng đúng VVR version tương thích:
+Use the SQL from **Section 5** matching a compatible VVR version:
 
-1. **Create SQL draft** với tên mới.
-2. Validate syntax/DDL/compute columns.
-3. **Deploy** vào resource queue lab, **Start Initial Mode**.
-4. Tìm Print rows trong TaskManager logs.
-5. Đối chiếu số rows trong 1 phút và tổng amount với dataset giả lập.
-6. Quan sát Source/Sink records in/out và watermarks (nếu processing time window, watermark behavior khác event time).
-7. Dừng job khi đủ dữ liệu và ghi resource usage.
+1. **Create SQL draft** under a fresh name.
+2. Validate syntax, DDL, and computed columns.
+3. **Deploy** to the lab resource queue and **Start Initial Mode**.
+4. Locate Print rows inside TaskManager logs.
+5. Reconcile 1-minute row counts and total amounts against synthetic inputs.
+6. Inspect Source/Sink records in/out and watermarks (note processing-time window watermark behavior differs from event time).
+7. Stop the job once verified and record resource usage.
 
-Đầu ra cần nêu rõ: **Flink SQL draft ≠ running deployment**, Print sink logs ≠ Hologres persisted data.
+Explicitly note in your output: **Flink SQL draft ≠ running deployment**, and Print sink logs ≠ persisted Hologres data.
 
-### 16.6. Nhiệm vụ D – Cấu hình Kafka events lab
+### 16.6. Task D — Configure Lab Kafka Events
 
-Nếu có Kafka lab, tạo topic **shop-order-events-lab** với số partitions được cấp phép (ví dụ 3). Producer phát một bộ dữ liệu có kiểm soát:
+If a lab Kafka cluster is available, create topic **`shop-order-events-lab`** with authorized partitions (e.g., 3). Produce a controlled dataset:
 
 | event_id | order_id | shop_id | event_type | amount | event_time_text |
-| --- | --- | --- | --- | --- | --- |
+|---|---|---|---|---|---|
 | e001 | 101 | 42 | ORDER_PAID | 250000 | 10:00:10 |
 | e002 | 102 | 42 | ORDER_PAID | 180000 | 10:00:30 |
 | e003 | 103 | 43 | ORDER_PAID | 400000 | 10:00:45 |
 | e004 | 104 | 42 | ORDER_REFUNDED | 50000 | 10:00:50 |
 | e002 | 102 | 42 | ORDER_PAID | 180000 | 10:00:30 |
 
-**e002 bị phát lặp** để kiểm thử dedup; **e004 là refund**, không được tính vào gross revenue. Bảng thời gian rút gọn chỉ minh họa, payload thật dùng date+time/UTC theo schema contract.
+**`e002` is deliberately duplicated** to test deduplication; **`e004` is a refund** and excluded from gross revenue. Shortened timestamps are illustrative; real payloads include full date+time/UTC per schema contract.
 
-Kết quả **gross paid** kỳ vọng nếu dedup đúng:
+Expected **gross paid** totals with proper deduplication:
 
 ~~~text
 shop_id 42, minute 10:00 → 2 unique paid events
@@ -1540,39 +1540,39 @@ gross amount = 250000 + 180000 = 430000 VND
 shop_id 43, minute 10:00 → 1 unique paid event
 gross amount = 400000 VND
 
-Refund 50000 VND là chỉ tiêu riêng; không cộng vào gross.
+Refund 50000 VND is tracked separately; never added into gross.
 ~~~
 
-**Nếu chạy SQL aggregation đơn giản ở mục 6 mà chưa thêm dedup, số e002 lặp có thể bị tính hai lần**; bài lab phải phát hiện sai lệch đó và thiết kế bước dedup thích hợp.
+**Running the simple aggregation SQL from Section 6 without deduplication will double-count `e002`**; your lab must catch that discrepancy and implement deduplication.
 
-### 16.7. Nhiệm vụ E – Thử event time và late arrivals
+### 16.7. Task E — Testing Event Time and Late Arrivals
 
-1. Chạy Kafka source SQL với **WATERMARK - 5 SECOND**.
-2. Gửi các events theo thứ tự business time ban đầu.
-3. Gửi thêm event có timestamp 10:00:20 **sau khi hệ thống đã xử lý event 10:01:30**.
-4. Quan sát event có được tính hay bị coi late, dựa trên **watermark actual**.
-5. Thay watermark strategy ở môi trường lab, đo time-to-finalization và sự thay đổi kết quả.
-6. Thiết kế **correction/backfill** khi event quá muộn.
-7. Viết rõ trade-off **freshness vs completeness**.
+1. Run Kafka source SQL with **`WATERMARK - 5 SECOND`**.
+2. Send initial events in business-time order.
+3. Send an additional event timestamped `10:00:20` **after the system has processed `10:01:30`**.
+4. Observe whether it is included or treated as late based on the **actual watermark**.
+5. Adjust the watermark strategy in the lab and measure time-to-finalization vs. result changes.
+6. Design a **correction/backfill** mechanism for overly late events.
+7. Document the **freshness vs. completeness** trade-off.
 
-**Không cho rằng event được coi late chỉ do wall-clock delay.** Điều kiện chính là watermark đã tiến qua ranh giới event-time window, cùng semantics connector/SQL.
+**Never assume an event is late purely by wall-clock delay.** Determining lateness depends on whether the watermark has passed the event-time window boundary under your connector/SQL semantics.
 
-### 16.8. Nhiệm vụ F – Ghi Hologres bằng primary key
+### 16.8. Task F — Writing to Hologres by Primary Key
 
-Nếu được phép tạo Hologres table lab:
+If authorized to create a lab Hologres table:
 
-1. Tạo physical table **shop_sales_1m_lab** với primary key tương ứng.
-2. Tạo Flink Hologres sink table khớp schema/PK.
-3. Dùng một source có duplicate events cố ý để thấy vấn đề.
-4. Thêm dedup theo event_id/unique business event identity.
-5. Chạy lại, so Hologres rows và business totals.
-6. So sánh **append rows vs upsert** và các conflict semantics.
-7. Xác minh truy vấn dashboard chỉ đọc finalized/corrected metric phù hợp.
+1. Create physical table **`shop_sales_1m_lab`** with the matching primary key.
+2. Create the Flink Hologres sink table matching schema and PK.
+3. Intentionally feed duplicate events from a source to expose issues.
+4. Add deduplication by `event_id`/unique business event identity.
+5. Rerun and compare Hologres rows against business totals.
+6. Contrast **append rows vs. upserts** and conflict semantics.
+7. Verify dashboard queries read only finalized/corrected metrics appropriately.
 
-Ví dụ SQL đọc kết quả trong Hologres:
+Example SQL to inspect Hologres results:
 
 ~~~sql
--- Tham khảo, phải thay schema/table theo physical Hologres lab.
+-- Reference only; replace schema/table per your physical Hologres lab.
 SELECT shop_id, window_start, window_end,
        order_count, total_amount
 FROM shop_sales_1m_lab
@@ -1581,318 +1581,318 @@ WHERE window_start >= TIMESTAMP '2026-11-29 10:00:00'
 ORDER BY shop_id, window_start;
 ~~~
 
-Đừng chạy full scan tài khoản Hologres production chỉ để kiểm tra một window. Giới hạn range/partition và có owner được cấp quyền.
+Never run full scans on a production Hologres account just to verify one window. Scope ranges/partitions and use authorized owners.
 
-### 16.9. Nhiệm vụ G – Checkpoint, state và restart
+### 16.9. Task G — Checkpoints, State, and Restarts
 
-1. Bật **Checkpoint Interval = 60s** hoặc giá trị lab tương tự.
-2. Chờ **ít nhất một successful checkpoint**, lưu ID/offset/state size.
-3. Khi được phép, dừng/restart job từ **Latest State**, không đổi SQL logic.
-4. Ghi source offsets trước/sau, số events replay và sink rows.
-5. Thử **manual savepoint**, lưu metadata và kế hoạch cleanup.
-6. Thay một cấu hình **không phá state** rồi start từ savepoint khi tương thích.
-7. So sánh với **Initial/Stateless start** trên bảng test riêng: dữ liệu có thể replay hoặc mất.
-8. Ghi cách phát hiện duplicate rows hoặc missing windows.
+1. Enable **Checkpoint Interval = 60s** or a comparable lab value.
+2. Wait for **at least one successful checkpoint**; record its ID, offsets, and state size.
+3. When authorized, stop and restart the job from **Latest State** without changing SQL logic.
+4. Record source offsets before/after, replayed event counts, and sink rows.
+5. Trigger a **manual savepoint**, recording metadata and a cleanup plan.
+6. Modify a **state-compatible setting** and start from the savepoint.
+7. Compare against **Initial/Stateless start** on a separate test table, observing replay or data loss.
+8. Document how duplicate rows or missing windows are detected.
 
-**Không bắt buộc cố tình kill TaskManager** trên managed service. Stop/restart từ state theo console đủ để luyện basic recovery; failure injection thật chỉ trên lab được phê duyệt và không ảnh hưởng shared workspace.
+**Do not intentionally kill TaskManagers** on the managed service. Stopping/restarting from state via the console suffices for basic recovery drills; live failure injection belongs strictly in approved isolated labs.
 
-### 16.10. Nhiệm vụ H – CDC snapshot+binlog trên RDS lab
+### 16.10. Task H — CDC Snapshot + Binlog on Lab RDS
 
-Nếu có RDS lab và quyền CDC:
+If a lab RDS with CDC permissions is available:
 
-1. Tạo bảng **shop.orders_lab** có primary key, vài chục rows dữ liệu giả.
-2. Bật/kiểm tra binlog retention và permissions.
-3. Tạo MySQL CDC SQL source hoặc YAML ingestion được VVR hỗ trợ.
-4. Chạy snapshot, ghi số rows lịch sử đọc được.
-5. Thêm INSERT/UPDATE/DELETE, kiểm tra changelog vào Hologres/Paimon sink.
-6. Stop/restart từ checkpoint, xác nhận không bỏ hoặc double-apply changes.
-7. Mô phỏng schema ADD nullable column với phê duyệt, quan sát compatibility.
-8. Kiểm tra RDS CPU/QPS trong snapshot và giới hạn tài nguyên để không ảnh hưởng OLTP.
+1. Create **`shop.orders_lab`** with a primary key and a few dozen synthetic rows.
+2. Enable/verify binlog retention and user permissions.
+3. Create a VVR-supported MySQL CDC SQL source or YAML ingestion job.
+4. Run the initial snapshot and record historical rows read.
+5. Execute INSERT/UPDATE/DELETE operations and verify changelogs in the Hologres/Paimon sink.
+6. Stop and restart from checkpoint, confirming no missed or double-applied changes.
+7. Simulate an approved `ADD` nullable column DDL and observe compatibility.
+8. Monitor RDS CPU/QPS during snapshot and throttle resources to protect OLTP.
 
-**Không dùng tài khoản root/RDS production để học CDC**; dùng DB lab, grants tối thiểu và backup trước thay đổi schema.
+**Never use root or production RDS to learn CDC**; use a lab DB, minimal grants, and pre-DDL backups.
 
-### 16.11. Nhiệm vụ I – Backpressure và capacity
+### 16.11. Task I — Backpressure and Capacity
 
-1. Trong lab, giảm sink throughput giả lập hoặc tăng Datagen rows-per-second ở mức cho phép.
-2. Theo dõi **records in/out, busy, backpressured, watermark, checkpoint duration**.
-3. Xác định operator/subtask nghẽn.
-4. Tăng parallelism/capacity trong giới hạn budget, đo lại.
-5. Nếu Kafka topic chỉ có ít partitions, giải thích tại sao tăng source parallelism không giúp.
-6. Nếu một shop_id quá hot, mô tả two-stage aggregation và state implications.
-7. Ghi **cost/CU và p95 freshness** trước–sau.
+1. In the lab, throttle a simulated sink or raise Datagen `rows-per-second` within safe limits.
+2. Monitor **records in/out, busy, backpressured, watermarks, and checkpoint duration**.
+3. Identify the bottlenecked operator/subtask.
+4. Raise parallelism/capacity within budget and re-measure.
+5. If a Kafka topic has few partitions, explain why increasing source parallelism does not help.
+6. If one `shop_id` is hot, explain two-stage aggregation and state implications.
+7. Record **cost/CU and p95 freshness** before vs. after.
 
-**Không tạo traffic storm vào Kafka/Hologres production.** Có thể chỉ phân tích bộ metrics giả lập nếu không có lab.
+**Never generate traffic storms against production Kafka or Hologres.** Analyzing simulated metrics is fine if no live lab exists.
 
-### 16.12. Nhiệm vụ J – Alerting và DR review
+### 16.12. Task J — Alerting and DR Review
 
-Cấu hình hoặc viết thiết kế cho:
+Configure or design alerts for:
 
 - Job Failed/restarts.
 - Consecutive checkpoint failures.
-- Kafka/SLS lag vượt ngưỡng.
-- Watermark đứng dù events mới vẫn đến.
+- Kafka/SLS lag over threshold.
+- Stalled watermarks while events continue arriving.
 - Hologres write failures.
-- Business reconciliation sai lệch.
-- Workspace budget vượt dự báo.
+- Business reconciliation discrepancies.
+- Workspace budget overruns.
 
-Lập runbook **Kafka outage 15 phút**: khi broker hồi phục, liệu retention đủ, offsets/state còn dùng được, Flink có catch up không, dữ liệu late có làm lệch windows không? Sau đó lập **Region disaster scenario** với Flink workspace + Kafka + Hologres + OSS state và single-source-of-truth policy.
+Write a runbook for a **15-minute Kafka outage**: once the broker recovers, is retention sufficient, do offsets/state remain valid, can Flink catch up, and will late events distort windows? Next, design a **Region disaster scenario** covering the Flink workspace, Kafka, Hologres, OSS state, and a single-source-of-truth policy.
 
-### 16.13. Nhiệm vụ K – Tính chi phí và cleanup
+### 16.13. Task K — Costing and Cleanup
 
-Lập bảng:
+Fill out the cost table:
 
-| Item | Qty | Unit | Price source | Estimated cost |
-| --- | --- | --- | --- | --- |
-| Workspace management | Khoảng 2 | CU | Billing region | Điền |
-| Flink compute | Theo allocation/usage | CU-hours hoặc CU-months | Billing plan | Điền |
-| Kafka | Topics/partitions/storage/traffic | Theo broker plan | Kafka bill | Điền |
-| Hologres | Compute/storage | Theo tier | Hologres bill | Điền |
-| OSS | State/savepoints/artifacts | GB-month/requests | OSS bill | Điền |
-| SLS/monitoring | Data ingest/retention | Theo service | SLS bill | Điền |
-| Network | Cross-zone/Region | GB transfer | Network bill | Điền |
+| Item | Qty | Unit | Price Source | Estimated Cost |
+|---|---|---|---|---|
+| Workspace management | ~2 | CU | Billing region | Fill in |
+| Flink compute | Per allocation/usage | CU-hours or CU-months | Billing plan | Fill in |
+| Kafka | Topics/partitions/storage/traffic | Per broker plan | Kafka bill | Fill in |
+| Hologres | Compute/storage | Per tier | Hologres bill | Fill in |
+| OSS | State/savepoints/artifacts | GB-month/requests | OSS bill | Fill in |
+| SLS/monitoring | Data ingest/retention | Per service | SLS bill | Fill in |
+| Network | Cross-zone/Region | GB transfer | Network bill | Fill in |
 
-**Không xóa workspace/các state sets có owner khác.** Sau lab:
+**Never delete workspaces or state sets owned by others.** Post-lab cleanup:
 
-1. Stop deployments lab và xác minh chúng đã dừng.
-2. Xác định savepoints/artifacts/outputs lab còn cần cho báo cáo/rollback không.
-3. Kiểm tra workspace pay-as-you-go **vẫn có management fee** nếu không release.
-4. Release chỉ **workspace lab thuộc quyền sở hữu** đã được phê duyệt; thao tác này có thể xóa metadata deployments.
-5. Xác nhận billing/account đã trở về mức dự kiến, ghi cleanup checklist.
+1. Stop lab deployments and confirm they are halted.
+2. Check whether any lab savepoints/artifacts/outputs are still needed for reports/rollbacks.
+3. Verify pay-as-you-go workspaces **still incur management fees** until released.
+4. Release only **your authorized lab workspace**; note this wipes deployment metadata.
+5. Confirm account billing returns to expected baselines and complete the cleanup checklist.
 
-### 16.14. Kết quả cần nộp
+### 16.14. Deliverables
 
-| Kết quả | Tiêu chí đạt |
-| --- | --- |
-| **Architecture diagram** | Đủ source, Flink workspace, sink, OSS state, monitoring |
-| **Flink SQL** | Validated source/window/print sink hoặc tương đương |
-| **Event-time analysis** | Giải thích timestamp, watermark, late event |
-| **Data correctness** | Event ID dedup, refund policy, đối soát RDS |
-| **State recovery** | Có checkpoint/savepoint và start modes |
-| **Sink semantics** | Phân biệt append/changelog/upsert/transactional |
-| **Capacity plan** | CU/parallelism/partitions/bottleneck có bằng chứng |
+| Deliverable | Acceptance Criteria |
+|---|---|
+| **Architecture diagram** | Covers sources, Flink workspace, sinks, OSS state, monitoring |
+| **Flink SQL** | Validated source/window/print sink or equivalent |
+| **Event-time analysis** | Explains timestamps, watermarks, and late events |
+| **Data correctness** | Event ID dedup, refund policy, RDS reconciliation |
+| **State recovery** | Covers checkpoints/savepoints and start modes |
+| **Sink semantics** | Distinguishes append/changelog/upsert/transactional |
+| **Capacity plan** | Evidenced CU/parallelism/partition/bottleneck sizing |
 | **Security review** | VPC, IAM/database grants, TLS, secrets, PII |
-| **Monitoring** | Job failures, lag, watermark, checkpoint, business KPI |
-| **Cost plan** | Management vs compute và chi phí nguồn/đích |
+| **Monitoring** | Job failures, lag, watermarks, checkpoints, business KPIs |
+| **Cost plan** | Separates management vs. compute plus source/sink costs |
 | **Rollback/cleanup** | Savepoint compatibility, ownership, retention |
 
-Một báo cáo tốt **phân biệt giả định, số đo thực tế và điều kiện chưa được kiểm chứng**, không đưa bảng benchmark nhà cung cấp thành kết quả chạy trên hệ thống của mình.
+A strong report **separates assumptions, measured figures, and unverified conditions** rather than presenting vendor benchmarks as your own system's results.
 
-## 17. Sai lầm phổ biến khi xây dựng pipeline streaming
+## 17. Common Streaming Pipeline Mistakes
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
-| --- | --- | --- |
-| Coi Flink như RDS transactional database | Không có nguồn dữ liệu giao dịch chính thức | RDS/ledger là source of truth; Flink xử lý stream |
-| Dùng processing time cho business order minute | Sai window khi Kafka lag | Dùng event time + watermark |
-| Đặt watermark delay tùy ý quá ngắn | Bỏ/thiếu late events | Đo event lateness distribution |
-| Đặt watermark delay quá dài | Dashboard chậm chốt window, state tăng | Chọn freshness/completeness trade-off |
-| Coi watermark là timeout | Thiết kế sai triggering | Theo dõi per-subtask watermarks |
-| Không xử lý idle Kafka partitions | Watermark có thể đứng | Idle detection theo connector/version |
-| Coi ORDER_PAID events luôn duy nhất | Doanh thu bị đếm đôi | Event ID/transaction ID dedup |
-| Tính mọi UPDATE CDC là một đơn hàng mới | Overcount | Model changelog/latest-state |
-| Cộng nhiều currencies mà không chuẩn hóa | Tổng doanh thu vô nghĩa | Currency contract và conversion |
-| Dùng DOUBLE cho tiền | Sai số số học | DECIMAL hoặc integer minor units |
-| Ghép cả Kafka order events và RDS CDC vào một COUNT | Double-count cùng nghiệp vụ | Chọn canonical event source |
-| Không có schema version | Parser lỗi khi producer đổi payload | Schema compatibility/registry |
-| Bật ignore-parse-errors mà không báo | Mất data thầm lặng | Quarantine + audit metrics |
-| Dùng append sink cho updating stream | Duplicate/retraction errors | Connector changelog/upsert support |
-| Coi PK NOT ENFORCED tự tạo constraint vật lý | Sink trùng business key | Tạo PK/unique ở storage thật |
-| Coi exactly-once trong Flink là exactly-once mọi HTTP side effect | Duplicate payment/email | Idempotent sink/outbox |
-| Dùng Kafka earliest sau lỗi để “cho chắc” | Replay lớn, đếm trùng | Restore checkpoint và đối soát |
-| Giảm Kafka retention thấp hơn downtime dự kiến | Không resume offset | Retention/replay/DR plan |
-| Quên bật checkpoint interval | Job stateless khi recovery | Kiểm tra effective config |
-| Chỉ tăng checkpoint timeout | Không sửa backpressure/state size | Xem alignment và async phases |
-| TTL state quá ngắn | Mất dedup/join history | TTL theo replay/business window |
-| Đổi state serializer/UID không savepoint test | Restore thất bại | State compatibility check |
-| Tăng parallelism khi Kafka chỉ có ít partitions | Tốn CU không tăng throughput | Đo source partitioning |
-| Dồn mọi event vào một shop_id hot | Một subtask quá tải | Two-stage aggregation khi hợp lệ |
-| Tăng CU khi Hologres bị rate-limit | Vẫn chậm, tốn tiền | Tối ưu sink/backpressure |
-| Dùng Print connector cho production PII | Lộ thông tin và tốn log | Synthetic data/debug only |
-| Cho RAM FullAccess để chữa connector error | Tăng security exposure | Least privilege/ACL |
-| Hardcode Kafka SASL/RDS password vào SQL | Lộ credentials | Managed secret variables |
-| Thử CDC snapshot trên production không giới hạn | Ảnh hưởng RDS OLTP | Lab, capacity plan, throttle |
-| Đổi RDS schema không báo pipeline owner | CDC job lỗi | Migration coordination |
-| Coi cross-zone tương đương cross-region DR | Vẫn mất khi Region lỗi | DR workspace/source/state/sink |
-| Dừng deployments rồi nghĩ pay-as-you-go hết phí | Management CUs vẫn bị tính | Billing review/release có approval |
-| Release workspace dùng chung để cleanup | Mất deployments/state metadata | Ownership và change plan |
+| Mistake | Consequence | Prevention |
+|---|---|---|
+| Treating Flink as a transactional RDS DB | Lacks authoritative transaction storage | Keep RDS/ledger as source of truth; Flink processes streams |
+| Using processing time for business order minutes | Windows skew during Kafka lag | Use event time + watermarks |
+| Setting watermark delay arbitrarily short | Drops/misses late events | Measure real event lateness distributions |
+| Setting watermark delay overly long | Dashboards close slowly, state balloons | Balance freshness vs. completeness trade-off |
+| Treating watermarks as timeouts | Broken triggering designs | Monitor per-subtask watermarks |
+| Ignoring idle Kafka partitions | Watermarks can stall | Enable idle detection per connector/version |
+| Assuming `ORDER_PAID` events are always unique | Double-counted revenue | Deduplicate by Event ID / Transaction ID |
+| Counting every CDC `UPDATE` as a new order | Overcounting | Model changelogs and latest state |
+| Summing mixed currencies unnormalized | Nonsensical revenue totals | Currency contracts and FX conversion |
+| Using `DOUBLE` for money | Arithmetic rounding drift | Use `DECIMAL` or integer minor units |
+| Unioning Kafka order events and RDS CDC into one `COUNT` | Double-counting the same business event | Pick one authoritative event source |
+| Missing schema versions | Parsers break when producers alter payloads | Schema compatibility/registry |
+| Enabling `ignore-parse-errors` silently | Silent data loss | Quarantine + audit metrics |
+| Writing updating streams to append sinks | Duplicate or retraction errors | Match connector changelog/upsert support |
+| Assuming `PK NOT ENFORCED` creates a physical constraint | Duplicate business keys in sink | Define real PK/unique constraints in storage |
+| Assuming Flink exactly-once makes HTTP side effects exactly-once | Duplicate payments/emails | Idempotent sinks/outboxes |
+| Picking Kafka `earliest` after errors "just to be safe" | Massive replay, double counting | Restore from checkpoints and reconcile |
+| Setting Kafka retention shorter than outage recovery | Cannot resume offsets | Align retention, replay, and DR plans |
+| Forgetting to enable checkpoint interval | Job recovers statelessly | Inspect effective deployment config |
+| Only raising checkpoint timeout | Leaves backpressure/state bloat unfixed | Diagnose alignment and async phases |
+| State TTL too short | Loses dedup/join history | Align TTL with replay/business window |
+| Changing state serializers/UIDs without savepoint testing | Restore fails | Run state compatibility checks |
+| Raising parallelism with too few Kafka partitions | Wastes CUs with zero throughput gain | Match source partitioning |
+| Funnelling all events into one hot `shop_id` | One subtask saturated | Two-stage aggregation when valid |
+| Adding CUs when Hologres is rate-limiting | Still slow, higher bill | Optimize sink and backpressure |
+| Using Print connector with production PII | Leaks data and floods logs | Use synthetic data / debug only |
+| Granting RAM FullAccess to fix connector errors | Broad security exposure | Least privilege / ACLs |
+| Hardcoding Kafka SASL/RDS passwords in SQL | Credential leakage | Managed secret variables |
+| Running unthrottled CDC snapshots on production | Degrades OLTP RDS | Lab first, capacity plan, throttle |
+| Altering RDS schemas without telling pipeline owners | CDC jobs crash | Coordinate DB migrations |
+| Equating cross-zone with cross-region DR | Fails during Region outages | Cross-Region DR for workspace/sources/state/sinks |
+| Stopping deployments thinking pay-as-you-go billing stops | Management CUs continue billing | Billing review / approved workspace release |
+| Releasing a shared workspace during cleanup | Wipes others' deployments/state metadata | Verify ownership and change plans |
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**1. Flink thuộc lớp nào trong kiến trúc dữ liệu Alibaba Cloud?**
+**1. Which layer does Flink occupy in an Alibaba Cloud data architecture?**
 
-Là **stream/batch processing engine**, đọc source streams/tables, xử lý operators/state và ghi kết quả tới sink. Không thay transactional RDS, Kafka broker hoặc Hologres serving database.
+It is a **stream/batch processing engine** reading source streams/tables, executing stateful operators, and writing to sinks. It does not replace transactional RDS, Kafka brokers, or Hologres serving databases.
 
-**2. Batch và streaming khác nhau thế nào?**
+**2. How do batch and streaming differ?**
 
-Batch xử lý tập dữ liệu hữu hạn theo từng lượt; streaming xử lý dòng dữ liệu liên tục, thường dùng state/watermark/checkpoint để quản lý time và recovery.
+Batch processes bounded datasets per run; streaming processes continuous data streams using state, watermarks, and checkpoints to manage time and recovery.
 
-**3. Flink SQL draft, deployment và Running job có đồng nghĩa không?**
+**3. Are a Flink SQL draft, deployment, and Running job the same thing?**
 
-Không. Draft là mã phát triển; deployment là bản job có cấu hình; Running job chỉ xuất hiện sau khi start, và thay đổi draft không tự áp dụng vào job đang chạy.
+No. A draft is development code; a deployment packages job artifacts and configs; a Running job exists only after starting, and draft edits never apply automatically to running jobs.
 
-**4. Khi nào nên chọn DataStream JAR thay vì Flink SQL?**
+**4. When should you pick a DataStream JAR over Flink SQL?**
 
-Khi cần custom stateful logic/timers/side outputs/CEP hoặc connector đặc thù mà SQL chưa diễn đạt tốt; đổi lại phải quản lý artifacts/serializer/UID.
+When you need custom stateful logic, timers, side outputs, CEP, or specialized connectors that SQL cannot express cleanly—at the cost of managing artifacts, serializers, and UIDs.
 
-**5. Datagen và Print dùng để làm gì?**
+**5. What are Datagen and Print used for?**
 
-Datagen sinh test events, Print ghi rows ra TaskManager logs. Chúng phù hợp lab/debug, không thay Kafka/Hologres production.
+Datagen produces synthetic test events and Print writes rows to TaskManager logs. They fit labs and debugging, not production Kafka/Hologres workloads.
 
-**6. Vì sao event time phù hợp với doanh thu mỗi phút hơn processing time?**
+**6. Why is event time better than processing time for per-minute revenue?**
 
-Sự kiện đến muộn vẫn thuộc thời điểm nghiệp vụ đã xảy ra; processing time gắn sự kiện với lúc Flink xử lý và có thể lệch window.
+Late-arriving events still belong to the minute the business action occurred; processing time assigns them to Flink's execution clock and shifts windows.
 
-**7. Watermark FOR ts AS ts - INTERVAL '5' SECOND có bảo đảm không có event nào trễ quá 5 giây không?**
+**7. Does `WATERMARK FOR ts AS ts - INTERVAL '5' SECOND` guarantee no event arrives over 5 seconds late?**
 
-Không. Nó là heuristic/event-time progress để chốt windows. Events quá muộn vẫn có thể đến, cần policy xử lý.
+No. It is a heuristic tracking event-time progress to close windows. Events later than 5 seconds can still arrive and need a late-data policy.
 
-**8. TUMBLE và HOP khác nhau thế nào?**
+**8. How do TUMBLE and HOP differ?**
 
-TUMBLE tạo cửa sổ cố định không chồng lấn; HOP tạo các cửa sổ trượt chồng lấn theo kích thước và bước nhảy.
+TUMBLE creates fixed, non-overlapping windows; HOP creates overlapping sliding windows defined by size and hop step.
 
-**9. Một Kafka topic có 3 partitions mà source parallelism=12 có tự tăng throughput gấp 4 không?**
+**9. Does setting `source parallelism=12` on a 3-partition Kafka topic multiply throughput by 4?**
 
-Không. Mỗi Kafka partition chỉ phục vụ giới hạn nguồn đồng thời nhất định; có thể có subtasks rảnh. Phải xem partitions, operator và sink bottlenecks.
+No. Parallelism above the partition count leaves extra subtasks idle; inspect partitions, operators, and sink bottlenecks.
 
-**10. Checkpoint chứa gì?**
+**10. What does a checkpoint contain?**
 
-Source positions/offsets và operator state tại một thời điểm nhất quán, phục vụ khôi phục Flink job theo cấu hình; không phải database backup của sink.
+Consistent source positions/offsets and operator state for Flink job recovery per configuration; it is not a sink database backup.
 
-**11. Savepoint khác checkpoint ở điểm nào?**
+**11. How does a savepoint differ from a checkpoint?**
 
-Savepoint có lifecycle do người vận hành chủ động dùng cho planned stop/upgrade/migration; system checkpoint chủ yếu dùng recovery tự động.
+Savepoints have operator-managed lifecycles for planned stops, upgrades, and migrations; system checkpoints drive automatic crash recovery.
 
-**12. Nếu job đổi operator UID/type serializer có thể restore từ savepoint cũ không?**
+**12. Can a job changing operator UIDs or type serializers restore from an old savepoint?**
 
-Có thể **không** nếu state incompatible. Cần state compatibility check/test và migration plan.
+Potentially **no** if state becomes incompatible. Always run state compatibility checks/tests and prepare a migration plan.
 
-**13. Chỉ bật checkpoint thì mọi sink có exactly-once không?**
+**13. Does enabling checkpoints make every sink automatically exactly-once?**
 
-Không. Cần transactional/idempotent sink hoặc connector commit semantics phù hợp. Side effects external không được Flink tự bảo đảm.
+No. You still need transactional/idempotent sinks or compatible commit semantics. External side effects are not automatically made exactly-once by Flink.
 
-**14. Vì sao Kafka offset trong checkpoint được ưu tiên hơn scan.startup.mode?**
+**14. Why do Kafka offsets in checkpoints take precedence over `scan.startup.mode`?**
 
-Stateful restore phải tiếp tục ở vị trí đã snapshot để đồng bộ với operator state; stateless/initial start mới dùng startup policy.
+Stateful restores must resume from the exact snapshot offset aligned with operator state; startup modes govern initial/stateless starts.
 
-**15. Điều gì xảy ra nếu Kafka xóa log chứa offset job cần khi restart?**
+**15. What happens if Kafka purges logs containing an offset needed on job restart?**
 
-Job có thể lỗi hoặc reset offset theo policy, dẫn đến gap/replay. Cần retention và backup/backfill plan.
+The job can fail or reset offsets per policy, causing data gaps or massive replays. Align retention with backup/backfill plans.
 
-**16. Kafka event ORDER_PAID được publish hai lần có làm aggregate sai không?**
+**16. Can a duplicate `ORDER_PAID` Kafka event skew aggregates even with Flink exactly-once?**
 
-Có thể, dù mỗi event được xử lý exactly-once trong Flink. Cần business event ID dedup hoặc event producer có bảo đảm tương ứng.
+Yes, even if Flink processes each Kafka record once. You need business `event_id` deduplication or idempotent producers.
 
-**17. MySQL CDC đọc dữ liệu theo trình tự cơ bản nào?**
+**17. What sequence does MySQL CDC follow?**
 
-Snapshot bảng ban đầu, lưu progress/binlog offset, sau đó đọc binlog changes liên tục. Checkpoint giúp resume nếu state/log còn.
+Initial table snapshot while tracking progress/binlog offsets, followed by continuous binlog change reading. Checkpoints allow resuming while state and binlogs remain valid.
 
-**18. Dùng CDC UPDATE để đếm số đơn mới có đúng không?**
+**18. Is counting CDC `UPDATE` events a valid way to count new orders?**
 
-Không. UPDATE là thay đổi trạng thái của cùng row; cần model lifecycle và changelog, không mặc định mỗi UPDATE tương đương một đơn.
+No. `UPDATE` mutates an existing row's state; model the lifecycle and changelog rather than equating every `UPDATE` with a new order.
 
-**19. PRIMARY KEY NOT ENFORCED của Flink có tự tạo unique index ở Hologres không?**
+**19. Does Flink's `PRIMARY KEY NOT ENFORCED` create a unique index in Hologres?**
 
-Không. Đó là metadata/contract trong Flink SQL; Hologres physical table phải có PK/constraints đúng.
+No. It is Flink SQL contract metadata; the physical Hologres table must define actual PKs and constraints.
 
-**20. Vì sao dashboard có thể không cập nhật dù job Running?**
+**20. Why might a dashboard stop updating even while a Flink job is Running?**
 
-Watermark chưa chốt window, Kafka lag, checkpoint/sink buffering, Hologres write errors, query cache/dashboard refresh hoặc lỗi logic.
+Unclosed window watermarks, Kafka lag, checkpoint/sink buffering, Hologres write failures, query cache/dashboard refresh issues, or logic bugs.
 
-**21. Backpressure là gì?**
+**21. What is backpressure?**
 
-Downstream chậm hơn upstream, làm buffers/flow control giảm tốc ngược lên trước. Cần tìm bottleneck thay vì chỉ thêm CPU.
+Downstream consuming slower than upstream produces, filling buffers and throttling upstream stages. Fix the bottleneck rather than blindly adding CPU.
 
-**22. Nếu checkpoint Alignment Duration lớn, cần xem gì trước?**
+**22. If checkpoint Alignment Duration is high, what should you check first?**
 
-Operator/subtask backpressure và barrier progress. Nếu Async Duration lớn cùng state size lớn, kiểm tra state upload/storage.
+Operator/subtask backpressure and barrier progress. If Async Duration is high alongside large state, check state uploads and storage throughput.
 
-**23. TTL state quá ngắn ảnh hưởng deduplication ra sao?**
+**23. How does an overly short state TTL break deduplication?**
 
-Seen-event IDs bị xóa trước khi duplicate tới, dẫn tới cùng event bị tính thêm lần nữa.
+Seen event IDs expire before duplicates arrive, causing the same event to be processed and counted again.
 
-**24. Một CU tương đương bao nhiêu tài nguyên theo docs 2026?**
+**24. How many resources equal 1 CU per 2026 docs?**
 
-Theo mô hình quy đổi: **1 CPU core, 4 GiB memory và 20 GB local storage**. Sizing/billing thực phải xem workspace và resource policy.
+Under the nominal model: **1 CPU core, 4 GiB memory, and 20 GB local storage**. Actual sizing and billing depend on workspace and resource policies.
 
-**25. Dừng toàn bộ deployments trong workspace pay-as-you-go có ngừng hết phí không?**
+**25. Does stopping every deployment in a pay-as-you-go workspace stop all charges?**
 
-Không nhất thiết. Tài liệu nêu **management resources ~2 CU** vẫn có thể bị tính phí khi workspace idle. Release workspace chỉ sau khi xác nhận ownership và cleanup plan.
+Not necessarily. Docs note **~2 CU of management resources** can still be billed while the workspace remains active. Release workspaces only after verifying ownership and cleanup plans.
 
-**26. Khi nào dùng Hologres thay cho MaxCompute?**
+**26. When should you use Hologres instead of MaxCompute?**
 
-Hologres phù hợp với realtime serving và interactive SQL/updates; MaxCompute phù hợp với large-scale warehousing/batch. Độ trễ/connector mode theo sản phẩm phải được xác minh.
+Hologres suits real-time serving and interactive SQL/updates; MaxCompute suits large-scale warehousing and batch processing. Verify latency and connector modes per product.
 
-**27. Vì sao Kafka order events và RDS CDC có thể tạo double count?**
+**27. How can combining Kafka order events and RDS CDC cause double counting?**
 
-Vì cả hai có thể mô tả cùng một business transition. Nếu union/aggregate mà không correlation/dedup, doanh thu bị đếm hai lần.
+Both can represent the same business transition. Unioning or aggregating without correlation/deduplication counts revenue twice.
 
-**28. Source lag thấp nhưng dashboard lệch ledger nên làm gì?**
+**28. Source lag is low yet the dashboard diverges from the ledger—what do you check?**
 
-Kiểm tra business filters, event ID dedup, refunds, event-time window, sink upsert keys và reconciliation. Lag thấp không chứng minh dữ liệu đúng.
+Inspect business filters, event ID deduplication, refunds, event-time windows, sink upsert keys, and reconciliation. Low lag does not prove accuracy.
 
-**29. Vì sao SQL/CDC cần đặt workspace trong VPC phù hợp ngay từ đầu?**
+**29. Why must a Flink workspace be placed in the right VPC from the very start?**
 
-Workspace có network/VPC constraints; private Kafka/RDS/Hologres endpoints phải reachable. Một số features như MySQL catalog yêu cầu same VPC.
+Workspaces enforce VPC constraints; private Kafka/RDS/Hologres endpoints must be reachable, and features like MySQL Catalogs require the same VPC.
 
-**30. Cross-zone Flink workspace có tự bảo vệ khỏi outage toàn Region không?**
+**30. Does a cross-zone Flink workspace protect against a full-Region outage?**
 
-Không. Phải có DR cho workspace, source streams, state storage, sink data và cutover ở Region khác theo RPO/RTO.
+No. You need cross-Region DR covering workspaces, source streams, state storage, sink data, and cutover procedures aligned to RPO/RTO.
 
-## 19. Thuật ngữ
+## 19. Glossary
 
-| Thuật ngữ | Diễn giải |
-| --- | --- |
+| Term | Definition |
+|---|---|
 | **Apache Flink** | Distributed stream/batch processing engine |
-| **Realtime Compute for Apache Flink** | Managed Flink service của Alibaba Cloud |
-| **VVR** | Ververica Runtime, engine distribution/version dùng trong dịch vụ |
-| **Workspace** | Phạm vi vận hành, VPC/Region và billing Flink |
-| **Namespace** | Phạm vi logic/permissions tổ chức jobs trong workspace |
-| **Resource Queue** | Cấu hình phân phối capacity/CUs cho deployments |
-| **SQL Draft** | Mã SQL đang phát triển |
-| **Deployment** | Job artifact/config đã deploy, cần start để chạy |
-| **JobManager** | Điều phối scheduling/checkpoints/recovery |
-| **TaskManager** | Thực thi operator subtasks |
-| **Operator / Subtask** | Bước xử lý Flink và một bản thực thi song song |
-| **Parallelism** | Số instances/subtasks của operator |
-| **Source / Sink** | Đầu vào / đầu ra pipeline |
-| **Connector** | Thành phần tích hợp Flink với Kafka/RDS/Hologres/SLS/Paimon |
-| **ETL** | Extract–Transform–Load: trích xuất, biến đổi, nạp |
-| **CDC** | Change Data Capture, lấy thay đổi DB từ transaction logs |
-| **Full Snapshot** | Chụp/đọc dữ liệu hiện hữu trước stream changes |
-| **Binlog** | MySQL binary log chứa thay đổi |
-| **Event Time** | Thời điểm nghiệp vụ phát sinh event |
-| **Processing Time** | Thời điểm Flink xử lý event |
-| **Watermark** | Tiến độ ước lượng event-time để chốt windows |
-| **TUMBLE/HOP/SESSION** | Fixed non-overlap / sliding / session windows |
-| **Late Event** | Event đến sau mốc tiến độ xử lý/watermark |
-| **Changelog** | Dòng INSERT/UPDATE/DELETE thể hiện biến động dữ liệu |
-| **Upsert** | Insert hoặc update theo business/primary key |
-| **State** | Dữ liệu operator nhớ qua events |
-| **Keyed State** | State phân vùng theo key |
-| **Checkpoint** | Snapshot state/source positions phục vụ recovery |
-| **Savepoint** | Snapshot có quản lý phục vụ planned restore/upgrade |
-| **Barrier** | Dấu mốc đồng bộ state trong distributed graph |
-| **Exactly-once** | Mỗi record/effect đúng một lần trong phạm vi điều kiện đã định |
-| **At-least-once** | Có thể xử lý lặp lại sau retry |
-| **Idempotency** | Lặp thao tác không tạo side effect trùng |
-| **Outbox Pattern** | Ghi business data và event record trong cùng DB transaction |
-| **Backpressure** | Downstream chậm gây giảm tốc upstream |
-| **Data Skew** | Data/keys phân bố lệch giữa subtasks |
-| **Kafka Consumer Group/Offset** | Nhóm đọc và vị trí đọc log Kafka |
+| **Realtime Compute for Apache Flink** | Alibaba Cloud's managed Flink service |
+| **VVR** | Ververica Runtime, the engine distribution/version used in the service |
+| **Workspace** | Operational, VPC/Region, and billing boundary in Flink |
+| **Namespace** | Logical/permission scope organizing jobs inside a workspace |
+| **Resource Queue** | Configuration allocating CUs/capacity to deployments |
+| **SQL Draft** | SQL code under development |
+| **Deployment** | Packaged job artifact/configuration ready to start |
+| **JobManager** | Coordinates scheduling, checkpoints, and recovery |
+| **TaskManager** | Executes operator subtasks |
+| **Operator / Subtask** | Flink processing step and one parallel execution instance |
+| **Parallelism** | Number of parallel subtasks per operator |
+| **Source / Sink** | Pipeline input / output |
+| **Connector** | Component integrating Flink with Kafka/RDS/Hologres/SLS/Paimon |
+| **ETL** | Extract–Transform–Load |
+| **CDC** | Change Data Capture, reading DB changes from transaction logs |
+| **Full Snapshot** | Capturing existing table state before streaming changes |
+| **Binlog** | MySQL binary log recording mutations |
+| **Event Time** | Timestamp when the business event occurred |
+| **Processing Time** | Wall-clock time when Flink processes the event |
+| **Watermark** | Estimated event-time progress marker closing windows |
+| **TUMBLE/HOP/SESSION** | Fixed non-overlapping / sliding / session windows |
+| **Late Event** | Event arriving after the watermark/progress marker passed |
+| **Changelog** | Stream of INSERT/UPDATE/DELETE mutations |
+| **Upsert** | Insert or update keyed by business/primary key |
+| **State** | Data remembered across events by operators |
+| **Keyed State** | State partitioned by key |
+| **Checkpoint** | Consistent state/offset snapshot for automatic recovery |
+| **Savepoint** | Operator-managed snapshot for planned restores/upgrades |
+| **Barrier** | Synchronization marker flowing through the distributed graph |
+| **Exactly-once** | Each record/effect applied once within defined conditions |
+| **At-least-once** | Records may reprocess on retries |
+| **Idempotency** | Repeating an operation produces no duplicate side effects |
+| **Outbox Pattern** | Writing business state and event record in the same DB transaction |
+| **Backpressure** | Slow downstream throttling upstream |
+| **Data Skew** | Uneven data/key distribution across subtasks |
+| **Kafka Consumer Group/Offset** | Consumer group and log read position in Kafka |
 | **SLS** | Simple Log Service |
 | **Hologres** | Real-time interactive analytics/serving database |
-| **Paimon** | Lakehouse table format phục vụ stream/batch |
+| **Paimon** | Lakehouse table format for unified streaming/batch |
 | **MaxCompute** | Large-scale data warehouse/analytics service |
-| **OSS** | Object Storage Service, chứa artifacts/state/lake files |
-| **CU** | Compute Unit, đơn vị capacity/billing Flink |
+| **OSS** | Object Storage Service storing artifacts, state, and lake files |
+| **CU** | Compute Unit, Flink capacity/billing unit |
 | **RAM** | Alibaba Cloud Resource Access Management |
-| **RPO / RTO** | Mức mất dữ liệu/thời gian phục hồi chấp nhận |
-| **SLO / p95** | Mục tiêu chất lượng và phân vị latency |
-| **Schema Evolution** | Thay đổi định nghĩa dữ liệu qua thời gian |
-| **DLQ** | Dead-letter queue, giữ records xử lý thất bại |
+| **RPO / RTO** | Recovery Point Objective / Recovery Time Objective |
+| **SLO / p95** | Service Level Objective and 95th-percentile latency |
+| **Schema Evolution** | Evolving data schemas over time |
+| **DLQ** | Dead-letter queue capturing failed records |
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-Các tài liệu bên dưới thuộc **Alibaba Cloud Documentation Center**, ưu tiên nội dung cập nhật trong **năm 2026**. Hướng dẫn và connector options có thể thay đổi theo **VVR/Flink version, Region, runtime, workspace network mode và edition**; phải kiểm tra tại thời điểm triển khai. Một số ví dụ trong bài là **template/pseudocode có placeholders**, không phải cấu hình production áp dụng nguyên trạng.
+References below come from the **Alibaba Cloud Documentation Center**, prioritizing **2026** updates. Guidance and connector options vary by **VVR/Flink version, Region, runtime, workspace network mode, and edition**; verify before deployment. Examples here are **templates/pseudocode with placeholders**, not verbatim production configs.
 
 1. [Realtime Compute for Apache Flink – Product overview](https://www.alibabacloud.com/help/en/flink/realtime-flink/product-overview/what-is-alibaba-cloud-realtime-compute-for-apache-flink).
 2. [Realtime Compute – Feature overview](https://www.alibabacloud.com/help/en/flink/realtime-flink/product-overview/product-function-custom-node-sc-normal).
@@ -1923,4 +1923,4 @@ Các tài liệu bên dưới thuộc **Alibaba Cloud Documentation Center**, ư
 27. [Realtime Compute – Hybrid billing](https://www.alibabacloud.com/help/en/flink/realtime-flink/product-overview/hybrid-pricing).
 28. [Realtime Compute – Billing and permissions FAQ](https://www.alibabacloud.com/help/en/flink/realtime-flink/support/faq-about-activation-and-billing).
 
-**Ghi nhớ:** Một pipeline Flink đáng tin cậy không chỉ là **source → SQL → sink**. Cần chọn **event time/watermark**, định nghĩa **schema và business deduplication**, bật **checkpoint/savepoint**, kiểm tra **changelog và sink commit semantics**, đo **lag/backpressure/end-to-end freshness**, bảo vệ **VPC/RAM/secrets**, rồi tối ưu **CUs và chi phí workspace**. Trước mọi upgrade/restore, phải có kế hoạch **state compatibility, replay, reconciliation và rollback**.
+**Key Takeaway:** A reliable Flink pipeline is more than **source → SQL → sink**. You must select **event time/watermarks**, define **schemas and business deduplication**, enable **checkpoints/savepoints**, verify **changelog and sink commit semantics**, monitor **lag, backpressure, and end-to-end freshness**, lock down **VPC, RAM, and secrets**, and optimize **CUs and workspace costs**. Always prepare **state compatibility, replay, reconciliation, and rollback** plans before upgrades or restores.

@@ -1,89 +1,89 @@
-# Quản lý đăng ký theo dõi và giải phóng tài nguyên
+# Managing Subscriptions and Releasing Resources
 
-Trong một ứng dụng MVC có tương tác, các thành phần thường đăng ký lắng nghe sự kiện hoặc theo dõi thay đổi trạng thái để cập nhật giao diện. Ví dụ, View lắng nghe thao tác nhấn nút, Controller theo dõi trạng thái của Model, một thành phần giao diện quan sát kích thước vùng hiển thị hoặc ứng dụng nhận dữ liệu mới qua WebSocket. Những đăng ký này giúp giao diện phản hồi theo thời gian thực, nhưng chúng cũng tạo ra mối liên kết và giữ tham chiếu giữa các đối tượng.
+In an interactive MVC application, components frequently subscribe to events or observe state changes to update the UI. For example, a View listens for button clicks, a Controller observes changes on a Model, a UI component observes viewport dimensions, or the app receives new data via WebSocket. These subscriptions enable real-time responsiveness, yet they also create links and retain references between objects.
 
-Khi một màn hình hoặc thành phần giao diện không còn được sử dụng, các đăng ký và tài nguyên thuộc về nó cần được giải phóng. Nếu không, callback cũ vẫn có thể chạy, một sự kiện có thể bị xử lý nhiều lần, request có thể tiếp tục tiêu tốn tài nguyên và các đối tượng giao diện đã rời màn hình vẫn bị giữ trong bộ nhớ. Vì vậy, quản lý vòng đời đăng ký và giải phóng tài nguyên là một phần của thiết kế MVC tương tác.
+When a screen or UI component is no longer in use, the subscriptions and resources belonging to it must be released. Otherwise, stale callbacks may keep executing, single events may be handled multiple times, requests may continue consuming resources, and off-screen UI objects remain pinned in memory. Therefore, managing subscription lifecycles and releasing resources is an integral part of interactive MVC design.
 
-## 1. Subscription và resource là gì?
+## 1. What Are Subscriptions and Resources?
 
-**Subscription (đăng ký theo dõi)** là việc một thành phần thông báo cho nguồn phát rằng nó muốn nhận sự kiện hoặc thay đổi trong tương lai. Nguồn phát có thể là Model, event emitter, DOM element, observable, WebSocket hoặc một dịch vụ thông báo.
+A **subscription** is when a component registers with an emitter to receive future events or changes. The emitter can be a Model, event emitter, DOM element, observable, WebSocket, or notification service.
 
-Ví dụ:
+Examples:
 
-- View đăng ký nhận sự kiện `click` từ nút xác nhận.
-- Controller đăng ký nhận thay đổi trạng thái từ Model để cập nhật giao diện.
-- Một widget đăng ký sự kiện thay đổi kích thước từ `ResizeObserver`.
-- Một màn hình đăng ký nhận thông báo mới từ WebSocket.
-- Một thành phần đăng ký nhận kết quả từ luồng dữ liệu hoặc thư viện reactive.
+- A View subscribes to `click` events from a confirmation button.
+- A Controller subscribes to state changes from a Model to update the UI.
+- A widget subscribes to resize events from `ResizeObserver`.
+- A screen subscribes to incoming messages from a WebSocket.
+- A component subscribes to results from a data stream or reactive library.
 
-**Resource (tài nguyên)** là thứ mà ứng dụng tạo ra, mở hoặc chiếm dụng và cần được quản lý trong một khoảng thời gian. Tài nguyên có thể là listener, timer, kết nối mạng, stream, file handle, observer, subscription hoặc một đối tượng giữ tham chiếu đến nhiều thành phần khác.
+A **resource** is anything the application creates, opens, or acquires that must be managed over a period of time. A resource can be a listener, timer, network connection, stream, file handle, observer, subscription, or an object retaining references to multiple other components.
 
-**Unsubscribe / dispose / close** là các thao tác ngừng nhận sự kiện hoặc giải phóng tài nguyên. Tên phương thức phụ thuộc API, nhưng mục tiêu giống nhau: chấm dứt việc sử dụng tài nguyên khi vòng đời của chủ sở hữu kết thúc.
+**Unsubscribe / dispose / close** are operations that stop receiving events or release resources. Method names depend on the API, yet the goal is the same: ending resource usage when the owner's lifecycle ends.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Subscribe | Bắt đầu nhận sự kiện hoặc thay đổi | `model.subscribe(listener)` |
-| Unsubscribe | Ngừng nhận sự kiện | Gọi hàm hủy đăng ký được trả về |
-| Dispose | Kết thúc vòng đời một thành phần và dọn tài nguyên thuộc nó | `view.dispose()` |
-| Close | Đóng một tài nguyên có trạng thái mở | `socket.close()` hoặc `stream.close()` |
-| Abort / cancel | Yêu cầu dừng một công việc đang chạy | `AbortController.abort()` |
+| Subscribe | Start receiving events or changes | `model.subscribe(listener)` |
+| Unsubscribe | Stop receiving events | Calling the returned unsubscribe function |
+| Dispose | End a component's lifecycle and clean up its resources | `view.dispose()` |
+| Close | Close an open stateful resource | `socket.close()` or `stream.close()` |
+| Abort / cancel | Request stopping an ongoing operation | `AbortController.abort()` |
 
-Subscription không chỉ là một callback. Nguồn phát thường lưu callback trong một danh sách hoặc cấu trúc tương tự. Nếu không xóa callback, nguồn phát vẫn giữ tham chiếu đến hàm; hàm có thể tiếp tục giữ View, Controller hoặc DOM node trong closure của nó. Đây là một nguyên nhân phổ biến gây rò rỉ bộ nhớ.
+A subscription is not just a callback. The emitter typically stores callbacks in a list or similar structure. Without removing the callback, the emitter continues holding a reference to the function; that function may retain the View, Controller, or DOM nodes in its closure. This is a common cause of memory leaks.
 
-## 2. Vai trò của Model, View và Controller
+## 2. Roles of Model, View, and Controller
 
-Trong một ứng dụng MVC tương tác, mỗi thành phần có thể tạo hoặc sở hữu những đăng ký khác nhau:
+In an interactive MVC application, each component can create or own different subscriptions:
 
-| Thành phần | Đăng ký thường gặp | Trách nhiệm khi kết thúc vòng đời |
+| Component | Typical Subscriptions | Responsibility at End of Lifecycle |
 |---|---|---|
-| Model | Listener theo dõi thay đổi dữ liệu, subscription đến nguồn dữ liệu bên ngoài | Ngừng phát sự kiện hoặc đóng tài nguyên do Model sở hữu khi chính Model bị hủy |
-| View | DOM event listener, observer, timer phục vụ hiển thị | Gỡ listener, ngắt observer và dừng timer khi View bị tháo khỏi giao diện |
-| Controller | Theo dõi Model, lắng nghe sự kiện từ View, điều phối request bất đồng bộ | Hủy subscription, dừng công việc còn thuộc Controller và tháo các liên kết đã tạo |
-| Ứng dụng / composition root | Tài nguyên dùng chung như kết nối, event bus hoặc dịch vụ nền | Đóng tài nguyên dùng chung khi ứng dụng kết thúc |
+| Model | Listeners watching data changes, subscriptions to external data sources | Stop emitting events or close Model-owned resources when the Model itself is destroyed |
+| View | DOM event listeners, observers, display timers | Remove listeners, disconnect observers, and stop timers when the View is unmounted |
+| Controller | Observing Model, listening to View events, coordinating async requests | Cancel subscriptions, abort Controller-owned work, and tear down created links |
+| Application / composition root | Shared resources such as connections, event buses, or background services | Close shared resources when the application shuts down |
 
-Một quy tắc quan trọng là **thành phần tạo hoặc nhận quyền sở hữu một tài nguyên phải xác định nơi và thời điểm giải phóng nó**. Thành phần chỉ mượn hoặc sử dụng tài nguyên dùng chung không được tự ý đóng tài nguyên đó.
+An important rule is that **the component creating or taking ownership of a resource must define where and when it is released**. Components merely borrowing or using a shared resource must not arbitrarily close that resource.
 
-Ví dụ, một View đăng ký nhận thay đổi từ Model dùng chung. Khi View biến mất, View phải hủy subscription của mình. Nó không được hủy toàn bộ Model nếu Model còn được các View khác hoặc tác vụ khác sử dụng.
+For example, a View subscribes to changes from a shared Model. When the View disappears, the View must cancel its own subscription. It must not destroy the entire Model if other Views or tasks still use that Model.
 
-## 3. Vòng đời của một thành phần giao diện
+## 3. Lifecycle of a UI Component
 
-Một thành phần tương tác thường có bốn giai đoạn:
+An interactive component typically goes through four phases:
 
-1. **Tạo (create):** khởi tạo đối tượng, nhận dependency và chuẩn bị trạng thái ban đầu.
-2. **Gắn vào giao diện (mount / attach):** đăng ký event listener, theo dõi Model, bắt đầu observer hoặc công việc cần thiết.
-3. **Hoạt động (active):** nhận sự kiện, cập nhật trạng thái và phản hồi tương tác.
-4. **Tháo khỏi giao diện (unmount / detach / dispose):** ngừng nhận sự kiện, hủy subscription, dừng công việc và giải phóng tài nguyên thuộc thành phần.
+1. **Create:** instantiate the object, receive dependencies, and prepare initial state.
+2. **Mount / attach:** register event listeners, subscribe to the Model, start observers or needed work.
+3. **Active:** receive events, update state, and respond to interactions.
+4. **Unmount / detach / dispose:** stop receiving events, cancel subscriptions, stop ongoing work, and release resources owned by the component.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Created
     Created --> Mounted: mount()
-    Mounted --> Active: đăng ký hoàn tất
-    Active --> Active: sự kiện / thay đổi trạng thái
+    Mounted --> Active: registration complete
+    Active --> Active: events / state changes
     Active --> Disposed: dispose()
-    Mounted --> Disposed: dispose sớm
+    Mounted --> Disposed: early dispose
     Disposed --> [*]
 ```
 
-`mount()` và `dispose()` nên có hành vi rõ ràng. Nếu một thành phần có thể được mount nhiều lần trong suốt vòng đời ứng dụng, cần xác định liệu mount lần hai là hợp lệ hay phải tạo một instance mới. Không nên để mỗi lần mount tự động thêm một listener mới mà không có cơ chế ngăn đăng ký trùng.
+`mount()` and `dispose()` should have clear behavior. If a component can be mounted multiple times across the application lifecycle, decide whether mounting a second time is valid or whether a new instance must be created. Never let each mount automatically add another listener without preventing duplicate registration.
 
-### Tại sao phải cleanup đúng thời điểm?
+### Why must cleanup happen on time?
 
-Giả sử người dùng mở trang chi tiết đơn hàng, sau đó chuyển sang trang khác. Nếu Controller cũ vẫn đăng ký với Model dùng chung, mỗi lần Model thay đổi nó vẫn gọi View cũ. Điều này có thể gây ra các lỗi:
+Suppose a user opens an order detail page and then navigates to another page. If the old Controller stays subscribed to a shared Model, every Model update still triggers the old View. This can cause bugs:
 
-- Cập nhật DOM đã bị tháo khỏi tài liệu.
-- Callback thao tác trên trạng thái cũ hoặc dữ liệu không còn phù hợp.
-- Một hành động bị thực hiện nhiều lần do listener được đăng ký lặp.
-- Đối tượng View không được garbage collector thu hồi vì còn được nguồn phát giữ tham chiếu.
-- Timer, kết nối hoặc request tiếp tục chạy dù người dùng không còn nhìn thấy thành phần.
+- Updating DOM nodes already detached from the document.
+- Callbacks operating on stale state or irrelevant data.
+- A single action executing multiple times due to duplicated listeners.
+- View objects not being collected by the garbage collector because emitters still reference them.
+- Timers, connections, or requests continuing to run even though the user no longer sees the component.
 
-Cleanup không phải chỉ để tiết kiệm bộ nhớ. Nó còn bảo đảm tính đúng đắn của luồng tương tác và ngăn các tác động ngoài ý muốn sau khi một thành phần đã kết thúc vòng đời.
+Cleanup is not just for saving memory. It also guarantees interaction flow correctness and prevents unintended side effects after a component's lifecycle has ended.
 
-## 4. Đăng ký và hủy theo dõi thay đổi của Model
+## 4. Subscribing and Unsubscribing from Model Changes
 
-Một Model có thể cung cấp phương thức `subscribe()` để thành phần khác nhận thông báo khi trạng thái thay đổi. Một hợp đồng tốt thường trả về một hàm unsubscribe để bên đăng ký chủ động kết thúc subscription.
+A Model can expose a `subscribe()` method so other components receive notifications when state changes. A clean contract usually returns an unsubscribe function so the subscriber can end the subscription itself.
 
-Ví dụ Model JavaScript đơn giản:
+Simple JavaScript Model example:
 
 ```javascript
 class OrderModel {
@@ -130,9 +130,9 @@ class OrderModel {
 }
 ```
 
-Trong ví dụ, `subscribe()` trả về một hàm có thể gọi nhiều lần mà không gây lỗi. Model phát một snapshot mới khi trạng thái thay đổi. Dùng bản sao danh sách listener trong lúc phát sự kiện giúp vòng lặp ổn định nếu một listener hủy đăng ký trong khi sự kiện đang được xử lý.
+In the example, `subscribe()` returns a function that can be called multiple times safely without error. The Model emits a new snapshot when state changes. Iterating over a copy of the listener list while emitting keeps the loop stable if a listener unsubscribes during event handling.
 
-Controller có thể đăng ký theo dõi Model và chuyển snapshot đến View:
+The Controller can subscribe to Model updates and forward snapshots to the View:
 
 ```javascript
 class OrderController {
@@ -158,37 +158,37 @@ class OrderController {
 }
 ```
 
-Controller giữ lại hàm unsubscribe vì Controller là thành phần đã tạo subscription. Khi Controller kết thúc vòng đời, nó gọi hàm đó và xóa tham chiếu. Nếu Model tiếp tục được dùng ở nơi khác, Model vẫn hoạt động bình thường.
+The Controller holds onto the unsubscribe function because the Controller created the subscription. When the Controller's lifecycle ends, it invokes that function and clears the reference. If the Model continues to be used elsewhere, the Model keeps working normally.
 
-### Subscription nên có hợp đồng rõ ràng
+### Subscriptions should have a clear contract
 
-Khi thiết kế API đăng ký, cần xác định:
+When designing a subscription API, clarify:
 
-- Callback có được gọi ngay với trạng thái hiện tại hay chỉ nhận thay đổi tiếp theo?
-- Callback nhận snapshot bất biến, bản sao dữ liệu hay tham chiếu đến trạng thái nội bộ?
-- Hàm unsubscribe có thể gọi nhiều lần không?
-- Nếu listener phát sinh lỗi, các listener khác có tiếp tục được gọi không?
-- Thứ tự thông báo có được bảo đảm không?
-- Subscription có tự kết thúc khi nguồn phát bị đóng hay không?
+- Is the callback called immediately with current state, or only on subsequent changes?
+- Does the callback receive an immutable snapshot, a data copy, or a reference to internal state?
+- Can the unsubscribe function be called multiple times?
+- If one listener throws an error, do remaining listeners continue to be called?
+- Is notification order guaranteed?
+- Do subscriptions automatically terminate when the emitter is closed?
 
-Những quy ước này giúp các thành phần dùng chung cơ chế theo dõi mà không phải đoán hành vi của nguồn phát.
+These conventions let components share an observation mechanism without guessing emitter behavior.
 
-## 5. Quản lý DOM event listener trong View
+## 5. Managing DOM Event Listeners in the View
 
-View thường đăng ký sự kiện DOM để nhận thao tác người dùng. Với `addEventListener`, listener có thể được gỡ bằng `removeEventListener`, nhưng cần truyền đúng tham chiếu hàm và tùy chọn `capture` tương ứng.
+Views often register DOM events to receive user interactions. With `addEventListener`, listeners can be removed with `removeEventListener`, provided the exact same function reference and matching `capture` option are passed.
 
-Ví dụ dễ mắc lỗi:
+Common mistake example:
 
 ```javascript
 button.addEventListener("click", () => controller.confirm());
 
-// Không thể gỡ bằng cách tạo một arrow function mới:
+// Cannot remove by creating a new arrow function:
 button.removeEventListener("click", () => controller.confirm());
 ```
 
-Hai arrow function trên là hai đối tượng hàm khác nhau. Vì vậy, lời gọi `removeEventListener` không gỡ listener ban đầu.
+Those two arrow functions are two distinct function objects. Therefore, the `removeEventListener` call does not remove the original listener.
 
-Có thể lưu tham chiếu hàm:
+Store the function reference:
 
 ```javascript
 class ConfirmButtonView {
@@ -212,7 +212,7 @@ class ConfirmButtonView {
 }
 ```
 
-Một lựa chọn tiện lợi trên trình duyệt hiện đại là dùng `AbortController` làm scope cho các listener:
+A convenient option in modern browsers is using `AbortController` as a listener scope:
 
 ```javascript
 class OrderView {
@@ -241,41 +241,41 @@ class OrderView {
 }
 ```
 
-Gọi `abort()` sẽ gỡ các listener đã đăng ký với signal đó. Cách này phù hợp khi một View có nhiều listener thuộc cùng vòng đời. Nếu trình duyệt hoặc môi trường mục tiêu không hỗ trợ tùy chọn `signal`, hãy lưu hàm listener và gỡ bằng `removeEventListener`.
+Calling `abort()` removes all listeners registered with that signal. This works well when one View has multiple listeners sharing the same lifecycle. If the target browser or runtime does not support the `signal` option, store the listener function and remove it with `removeEventListener`.
 
-### Event delegation và listener trùng
+### Event delegation and duplicate listeners
 
-Thay vì gắn listener cho hàng trăm phần tử con, View có thể gắn một listener ở phần tử cha rồi xác định phần tử phát sinh sự kiện bằng `closest()`. Cách này gọi là event delegation. Nó giảm số listener và vẫn hoạt động khi các phần tử con được render lại.
+Instead of attaching listeners to hundreds of child elements, a View can attach one listener to a parent element and identify the originating element with `closest()`. This is called event delegation. It reduces listener count and keeps working when child elements re-render.
 
-Tuy nhiên, listener ở phần tử cha cũng phải được gỡ khi View kết thúc vòng đời. Event delegation giảm số đăng ký, không loại bỏ nhu cầu cleanup.
+However, the listener on the parent element must still be removed when the View's lifecycle ends. Event delegation reduces registration count; it does not eliminate the need for cleanup.
 
-## 6. Quản lý các loại tài nguyên khác
+## 6. Managing Other Resource Types
 
-Mỗi API có phương thức giải phóng riêng. Cần ghi nhận thao tác cleanup ngay tại nơi tạo hoặc đăng ký tài nguyên.
+Each API has its own release mechanism. Record the cleanup action right where the resource is created or registered.
 
-| Tài nguyên | Cách bắt đầu | Cách kết thúc |
+| Resource | How to Start | How to End |
 |---|---|---|
-| DOM event listener | `addEventListener()` | `removeEventListener()` hoặc `AbortController.abort()` |
-| Model subscription | `subscribe()` | Gọi hàm unsubscribe |
+| DOM event listener | `addEventListener()` | `removeEventListener()` or `AbortController.abort()` |
+| Model subscription | `subscribe()` | Call unsubscribe function |
 | Event emitter listener | `on()` / `addListener()` | `off()` / `removeListener()` |
 | RxJS subscription | `observable.subscribe()` | `subscription.unsubscribe()` |
 | `MutationObserver` | `observe()` | `disconnect()` |
-| `ResizeObserver` | `observe()` | `unobserve()` hoặc `disconnect()` |
-| `IntersectionObserver` | `observe()` | `unobserve()` hoặc `disconnect()` |
+| `ResizeObserver` | `observe()` | `unobserve()` or `disconnect()` |
+| `IntersectionObserver` | `observe()` | `unobserve()` or `disconnect()` |
 | Timeout / interval | `setTimeout()` / `setInterval()` | `clearTimeout()` / `clearInterval()` |
-| Fetch đang chạy | `fetch(..., { signal })` | `AbortController.abort()` |
-| WebSocket | `new WebSocket()` | Gỡ handler cần thiết và `close()` |
+| In-flight fetch | `fetch(..., { signal })` | `AbortController.abort()` |
+| WebSocket | `new WebSocket()` | Remove needed handlers and `close()` |
 | EventSource | `new EventSource()` | `close()` |
-| Readable stream | Đọc stream | `cancel()` và giải phóng reader lock khi phù hợp |
-| File / database handle | Mở tài nguyên | `close()` hoặc `release()` |
+| Readable stream | Read stream | `cancel()` and release reader lock when appropriate |
+| File / database handle | Open resource | `close()` or `release()` |
 
-Không phải tài nguyên nào cũng được giải phóng bằng cách xóa một callback. Một WebSocket cần đóng kết nối; timer cần được dừng; stream có thể cần hủy việc đọc và nhả lock. Hãy dùng đúng phương thức do API cung cấp.
+Not every resource is released by clearing a callback. A WebSocket needs its connection closed; timers must be stopped; streams may need reading canceled and locks released. Use the exact method provided by the API.
 
-## 7. Gom cleanup vào một scope
+## 7. Grouping Cleanups into a Scope
 
-Một thành phần có thể tạo nhiều đăng ký trong `mount()`. Nếu mỗi nơi phải nhớ một biến riêng và tự gọi cleanup, rất dễ bỏ sót một tài nguyên. Có thể dùng một danh sách hàm dọn dẹp hoặc một đối tượng quản lý vòng đời để gom chúng lại.
+A component may create many registrations inside `mount()`. Remembering a separate variable for each and cleaning them up manually makes it easy to miss a resource. You can use a list of cleanup functions or a lifecycle manager object to group them together.
 
-Ví dụ một cleanup scope nhỏ:
+Example of a small cleanup scope:
 
 ```javascript
 class CleanupScope {
@@ -315,9 +315,9 @@ class CleanupScope {
 }
 ```
 
-Scope gọi cleanup theo thứ tự ngược với thứ tự đăng ký. Điều này hữu ích khi tài nguyên được tạo theo quan hệ phụ thuộc: một tài nguyên được tạo sau thường phụ thuộc vào tài nguyên được tạo trước. Việc bắt lỗi riêng từng cleanup giúp các tài nguyên còn lại vẫn được giải phóng nếu một thao tác cleanup gặp lỗi.
+The scope invokes cleanups in reverse registration order. This helps when resources are created with dependencies: a resource created later often depends on one created earlier. Catching errors per cleanup ensures remaining resources are still released even if one cleanup fails.
 
-Sử dụng scope trong View:
+Using the scope in a View:
 
 ```javascript
 class DashboardView {
@@ -348,13 +348,13 @@ class DashboardView {
 }
 ```
 
-Ví dụ minh họa cách gom các cleanup có vòng đời giống nhau. Trong ứng dụng thực tế, chỉ tạo timer hoặc observer khi giao diện thật sự cần chúng; không tạo một interval chỉ để cập nhật dữ liệu mà không có yêu cầu rõ ràng.
+This example illustrates grouping cleanups that share the same lifecycle. In real applications, create timers or observers only when the UI truly needs them; do not create an interval to refresh data without a clear requirement.
 
-## 8. Hủy request bất đồng bộ và ngăn kết quả cũ cập nhật View
+## 8. Aborting Async Requests and Preventing Stale Results from Updating the View
 
-Một request có thể bắt đầu khi View đang mở nhưng hoàn tất sau khi người dùng đã chuyển trang. Nếu callback vẫn cập nhật View cũ, ứng dụng có thể phát sinh lỗi hoặc ghi đè trạng thái của màn hình mới.
+A request may start while a View is open and finish after the user has navigated elsewhere. If the callback still updates the old View, the app may throw errors or overwrite the new screen's state.
 
-Với Fetch API, `AbortController` cho phép yêu cầu trình duyệt hủy việc chờ kết quả:
+With the Fetch API, `AbortController` lets you ask the browser to stop waiting for the result:
 
 ```javascript
 class SearchController {
@@ -383,7 +383,7 @@ class SearchController {
       this.view.showResults(results);
     } catch (error) {
       if (error.name !== "AbortError" && this.#request === request) {
-        this.view.showError("Không thể tải kết quả tìm kiếm");
+        this.view.showError("Unable to load search results");
       }
     } finally {
       if (this.#request === request) {
@@ -402,15 +402,15 @@ class SearchController {
 }
 ```
 
-So sánh tham chiếu `this.#request !== request` giúp bỏ qua kết quả của request cũ khi một tìm kiếm mới đã bắt đầu. Đây là cách ngăn kết quả đến sai thứ tự làm View hiển thị dữ liệu lỗi thời.
+Comparing the reference `this.#request !== request` skips results from an old request once a new search has begun. This prevents out-of-order results from making the View display stale data.
 
-**Lưu ý:** `AbortController.abort()` hủy việc chờ hoặc đọc response ở phía trình duyệt khi API hỗ trợ signal. Nó không bảo đảm máy chủ chưa nhận request hoặc đã rollback một thao tác nghiệp vụ. Nếu request thay đổi trạng thái đã đến máy chủ, máy chủ vẫn có thể xử lý và commit. Vì vậy, thao tác quan trọng cần có quy tắc idempotency, kiểm tra trạng thái và cơ chế xác nhận kết quả phù hợp.
+**Note:** `AbortController.abort()` cancels waiting for or reading the response in the browser when the API supports `signal`. It does not guarantee the server has not received the request or has rolled back a business operation. If a state-changing request already reached the server, the server may still execute and commit it. Therefore, critical operations need idempotency rules, state checks, and proper outcome confirmation mechanisms.
 
-## 9. Quản lý vòng đời trong ứng dụng server-side và tài nguyên dùng chung
+## 9. Lifecycle Management in Server-Side Apps and Shared Resources
 
-Trong ứng dụng MVC server-side, mỗi HTTP request thường có vòng đời ngắn: request được tiếp nhận, Controller xử lý, response được tạo và request kết thúc. Những tài nguyên gắn với request nên được giải phóng khi xử lý xong.
+In server-side MVC applications, each HTTP request usually has a short lifecycle: the request is received, the Controller processes it, a response is produced, and the request ends. Resources tied to a request should be released when processing completes.
 
-Với tài nguyên Java hỗ trợ `AutoCloseable`, dùng try-with-resources để bảo đảm đóng cả khi có ngoại lệ:
+For Java resources implementing `AutoCloseable`, use try-with-resources to guarantee closing even on exceptions:
 
 ```java
 try (InputStream input = fileStorage.open(fileId)) {
@@ -418,7 +418,7 @@ try (InputStream input = fileStorage.open(fileId)) {
 }
 ```
 
-Đối với bean Spring có vòng đời ứng dụng, có thể dùng `@PreDestroy` để đóng subscription hoặc tài nguyên nền do bean sở hữu:
+For Spring beans with application lifecycle scope, use `@PreDestroy` to close bean-owned subscriptions or background resources:
 
 ```java
 @Component
@@ -430,7 +430,7 @@ public class NotificationBridge {
     }
 
     private void onNotification(Notification event) {
-        // Xử lý thông báo dùng chung ở cấp ứng dụng.
+        // Handle shared application-level notification.
     }
 
     @PreDestroy
@@ -440,29 +440,29 @@ public class NotificationBridge {
 }
 ```
 
-Ví dụ trên giả định `NotificationBus.subscribe()` trả về một `Subscription` có phương thức `unsubscribe()`. Với thư viện khác, tên kiểu và phương thức có thể khác.
+The example above assumes `NotificationBus.subscribe()` returns a `Subscription` with an `unsubscribe()` method. With other libraries, type and method names may differ.
 
-Không nên đăng ký listener theo từng request vào một singleton bean rồi giữ callback có tham chiếu đến request, session hoặc View. Singleton sống lâu hơn request; nếu không gỡ listener đúng cách, dữ liệu request cũ có thể bị giữ trong bộ nhớ hoặc callback có thể chạy sai ngữ cảnh. Tài nguyên dùng chung nên được quản lý ở scope ứng dụng; tài nguyên riêng của màn hình hoặc request nên được quản lý ở scope tương ứng.
+Do not register per-request listeners on a singleton bean while retaining callbacks that reference the request, session, or View. Singletons outlive requests; without proper listener removal, old request data can remain pinned in memory or callbacks can execute in the wrong context. Shared resources should be managed at application scope; screen- or request-specific resources should be managed in their corresponding scopes.
 
-## 10. Tránh các lỗi thường gặp
+## 10. Avoiding Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách phòng tránh |
+| Mistake | Cause | Prevention |
 |---|---|---|
-| Listener bị đăng ký nhiều lần | `mount()` được gọi lặp mà không có guard hoặc cleanup | Làm `mount()` idempotent hoặc tạo instance mới cho mỗi vòng đời |
-| View cũ vẫn nhận thay đổi | Quên unsubscribe khỏi Model hoặc event bus | Giữ disposer và gọi trong `dispose()` |
-| Listener không thể gỡ | Tạo hàm callback mới khi gọi `removeEventListener()` | Lưu tham chiếu hàm hoặc dùng `AbortSignal` |
-| Timer chạy sau khi đóng màn hình | Không gọi `clearInterval()` / `clearTimeout()` | Ghi nhận timer ID và gắn cleanup vào scope |
-| Request cũ ghi đè kết quả mới | Không hủy request hoặc không kiểm tra request hiện hành | Abort request cũ và bỏ qua kết quả lỗi thời |
-| Đóng tài nguyên dùng chung quá sớm | Thành phần sử dụng nhầm quyền sở hữu | Phân biệt owner với borrower; chỉ owner đóng tài nguyên |
-| Cleanup đầu tiên lỗi khiến các cleanup sau không chạy | Dừng vòng lặp khi một hàm cleanup ném lỗi | Cô lập lỗi từng cleanup và tiếp tục giải phóng |
-| Singleton giữ tham chiếu đến View hoặc request | Đăng ký callback ngắn hạn vào nguồn phát sống lâu | Unsubscribe khi scope ngắn hạn kết thúc |
-| Callback chạy sau dispose | Công việc bất đồng bộ đã xếp hàng trước khi cleanup | Kiểm tra cờ disposed hoặc token vòng đời trước khi cập nhật |
+| Listeners registered multiple times | `mount()` called repeatedly without guards or cleanup | Make `mount()` idempotent or create a new instance per lifecycle |
+| Old View keeps receiving changes | Forgot to unsubscribe from Model or event bus | Retain disposer and call it in `dispose()` |
+| Listener cannot be removed | Created a new callback function when calling `removeEventListener()` | Store function reference or use `AbortSignal` |
+| Timer runs after screen closes | Forgot `clearInterval()` / `clearTimeout()` | Record timer ID and register cleanup in scope |
+| Old request overwrites new results | Did not abort old request or check active request | Abort old requests and discard stale results |
+| Closing shared resource prematurely | Consumer confused ownership | Distinguish owner from borrower; only owner closes resource |
+| First failing cleanup stops later cleanups | Loop aborted when one cleanup throws | Isolate errors per cleanup and keep releasing |
+| Singleton retains references to View or request | Registered short-lived callback on long-lived emitter | Unsubscribe when the short-lived scope ends |
+| Callback runs after dispose | Async work was queued before cleanup | Check disposed flag or lifecycle token before updating |
 
-### Cleanup nên an toàn khi gọi nhiều lần
+### Cleanup should be safe to call multiple times
 
-Một hàm `dispose()` tốt thường có tính idempotent: gọi lần đầu giải phóng tài nguyên, những lần tiếp theo không gây lỗi hoặc tác động phụ. Điều này hữu ích vì nhiều đường điều hướng có thể cùng yêu cầu đóng một thành phần.
+A good `dispose()` function is usually idempotent: calling it the first time releases resources, and subsequent calls produce no errors or side effects. This helps because multiple navigation paths might simultaneously ask to close a component.
 
-Ví dụ:
+Example:
 
 ```javascript
 class PollingController {
@@ -481,24 +481,24 @@ class PollingController {
 }
 ```
 
-Tính idempotent giúp lifecycle dễ dự đoán và làm cho việc cleanup ở nhiều cấp an toàn hơn.
+Idempotency makes lifecycles predictable and makes multi-level cleanup safer.
 
-## 11. Kiểm thử subscription và cleanup
+## 11. Testing Subscriptions and Cleanup
 
-Kiểm thử cần xác minh cả hành vi khi thành phần đang hoạt động lẫn sau khi nó đã được dispose.
+Tests must verify behavior both while the component is active and after it has been disposed.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Mount lần đầu | Listener và subscription được đăng ký đúng một lần |
-| Model thay đổi khi View đang mở | View nhận snapshot mới và hiển thị đúng |
-| Dispose View | Listener DOM và subscription không còn hoạt động |
-| Model tiếp tục thay đổi sau dispose | View cũ không được gọi lại |
-| Mount/dispose lặp | Không tăng số listener theo mỗi vòng lặp |
-| Request đang chạy khi dispose | Request bị abort hoặc kết quả đến muộn bị bỏ qua |
-| Một cleanup phát sinh lỗi | Các cleanup còn lại vẫn được thực hiện |
-| Hai thành phần cùng dùng Model | Dispose một thành phần không làm hỏng thành phần còn lại |
+| First mount | Listeners and subscriptions are registered exactly once |
+| Model changes while View is open | View receives new snapshot and renders properly |
+| Dispose View | DOM listeners and subscriptions are no longer active |
+| Model keeps changing after dispose | Old View is not invoked again |
+| Repeated mount/dispose | Listener count does not grow per cycle |
+| Request in flight during dispose | Request is aborted or late result is ignored |
+| One cleanup throws an error | Remaining cleanups still execute |
+| Two components share a Model | Disposing one component does not break the remaining one |
 
-Ví dụ kiểm thử một subscription:
+Example test for a subscription:
 
 ```javascript
 it("does not notify a listener after unsubscribe", () => {
@@ -514,20 +514,20 @@ it("does not notify a listener after unsubscribe", () => {
 });
 ```
 
-Ví dụ kiểm thử trên tập trung vào hợp đồng subscribe/unsubscribe của Model. Kiểm thử View có thể dùng DOM giả hoặc công cụ kiểm thử giao diện để xác minh nút không còn kích hoạt Controller sau khi View đã dispose.
+The test above focuses on the Model's subscribe/unsubscribe contract. View tests can use a simulated DOM or UI testing tools to verify buttons no longer trigger the Controller after the View has been disposed.
 
-## 12. Checklist quản lý vòng đời
+## 12. Lifecycle Management Checklist
 
-- Mỗi listener, subscription, observer, timer hoặc request có chủ sở hữu rõ ràng không?
-- Nơi đăng ký có lưu lại cách hủy đăng ký hoặc giải phóng không?
-- `mount()` có tránh đăng ký trùng khi được gọi lại không?
-- `dispose()` có idempotent và giải phóng mọi tài nguyên thuộc thành phần không?
-- Callback có kiểm tra trạng thái vòng đời trước khi cập nhật giao diện không?
-- Request bất đồng bộ có thể được abort hoặc bỏ qua nếu kết quả đã lỗi thời không?
-- Tài nguyên dùng chung có được phân biệt với tài nguyên riêng của View/Controller không?
-- Cleanup có tiếp tục chạy khi một thao tác giải phóng bị lỗi không?
-- Có kiểm thử hành vi trước và sau dispose, kể cả khi Model vẫn tiếp tục hoạt động không?
+- Does every listener, subscription, observer, timer, or request have a clear owner?
+- Does the registration site save the handle to unsubscribe or release?
+- Does `mount()` avoid duplicate registration if invoked again?
+- Is `dispose()` idempotent and does it release every resource owned by the component?
+- Do callbacks check lifecycle state before updating the UI?
+- Can async requests be aborted or ignored if their results are stale?
+- Are shared resources distinguished from View/Controller-owned resources?
+- Does cleanup continue running if one release action fails?
+- Are behaviors tested both before and after dispose, including when the Model remains active?
 
-## Kết luận
+## Conclusion
 
-Trong MVC tương tác, đăng ký theo dõi giúp View và Controller phản ứng với sự kiện cùng thay đổi trạng thái. Mỗi đăng ký và tài nguyên cần gắn với một vòng đời cụ thể, có chủ sở hữu và có cách giải phóng tương ứng. Khi thành phần bị tháo khỏi giao diện hoặc scope kết thúc, cần hủy subscription, gỡ listener, dừng timer, đóng kết nối và xử lý request còn chạy. Cleanup rõ ràng giúp tránh listener trùng, callback lỗi thời, rò rỉ bộ nhớ và hành vi sai sau khi giao diện đã đóng.
+In interactive MVC, subscriptions let Views and Controllers react to events and state changes. Every subscription and resource must belong to a concrete lifecycle, with an explicit owner and corresponding release mechanism. When a component is removed from the UI or its scope ends, cancel subscriptions, remove listeners, stop timers, close connections, and handle in-flight requests. Clean cleanup prevents duplicate listeners, stale callbacks, memory leaks, and incorrect behavior after the UI has closed.

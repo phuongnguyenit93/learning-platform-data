@@ -1,124 +1,124 @@
 # Transaction isolation choice
 
-## 1. Chọn isolation để bảo vệ quy tắc nào?
+## 1. Selecting isolation to protect which rules?
 
-Trong chương **Transactions** của module bảo vệ logic nghiệp vụ, transaction không chỉ dùng để gom nhiều câu SQL thành một lần commit. Nó còn tham gia bảo vệ các quyết định nghiệp vụ trước những yêu cầu chạy đồng thời.
+In the **Transactions** chapter of the business logic security module, transactions are not used merely to bundle multiple SQL statements into a single commit. They also participate in protecting business decisions against concurrent requests.
 
-Một giao dịch có thể hoàn toàn atomic nhưng vẫn đưa ra quyết định từ dữ liệu không còn phù hợp khi giao dịch khác cùng hoạt động. Ví dụ, hai request cùng thấy còn đủ hạn mức, cùng được chấp nhận, rồi tổng số tiền đã giữ chỗ vượt hạn mức. Mỗi request có thể chạy trong transaction riêng và commit thành công, nhưng quy tắc chung vẫn bị phá vỡ.
+A transaction can be completely atomic yet still make decisions from data that is no longer valid while another transaction runs concurrently. For example, two requests both see sufficient remaining budget, both get accepted, and total reserved funds exceed the limit. Each request can run in its own transaction and commit successfully, yet the shared rule is broken.
 
-**Transaction isolation choice** là lựa chọn mức cô lập cùng các cơ chế dữ liệu cần thiết để những cách thực thi đồng thời được cho phép không làm sai invariant của nghiệp vụ.
+**Transaction isolation choice** is selecting the isolation level alongside the necessary data mechanisms so that permitted concurrent executions cannot violate business invariants.
 
-Không nên bắt đầu bằng câu hỏi “mức isolation nào mạnh nhất?”. Hãy bắt đầu bằng:
+Do not start with the question "which isolation level is the strongest?". Start with:
 
-> Hai hay nhiều thao tác hợp lệ khi chạy riêng có thể kết hợp thành trạng thái sai nào khi chạy đồng thời?
+> What invalid state can two or more individually valid operations combine to produce when executed concurrently?
 
-Bài học tập trung vào cách trả lời câu hỏi đó, chọn giữa cập nhật có điều kiện, khóa, constraint và serializable, rồi xác định ranh giới transaction và chiến lược retry. Các ví dụ SQL dùng PostgreSQL khi cần chỉ rõ hành vi; không mặc định tên isolation có cùng cách triển khai ở mọi cơ sở dữ liệu.
+This lesson focuses on answering that question, choosing among conditional updates, locking, constraints, and serializable isolation, then defining transaction boundaries and retry strategies. SQL examples use PostgreSQL when specifying behavior; never assume isolation names share identical implementations across all databases.
 
-## 2. Invariant phải được viết trước khi chọn cơ chế
+## 2. Invariants must be written before choosing mechanisms
 
-Một invariant có ích cần đủ cụ thể để kiểm tra ở trạng thái đã commit:
+A useful invariant must be specific enough to verify against committed state:
 
-| Nghiệp vụ | Invariant minh họa |
-| --- | --- |
-| Giữ chỗ ngân sách | Tổng giá trị đang được giữ không vượt ngân sách của đúng tenant và kỳ |
-| Trừ tồn kho | Tồn khả dụng của một mặt hàng không âm |
-| Phê duyệt | Một phiên bản yêu cầu chỉ chuyển từ `PENDING` sang trạng thái kết thúc một lần |
-| Hoàn tiền | Tổng phần đã hoàn và đã dành cho yêu cầu đang xử lý không vượt phần được phép |
-| Quản trị | Mỗi tổ chức vẫn còn ít nhất một quản trị viên hoạt động |
-| Xử lý lệnh trùng | Một định danh ý định nghiệp vụ không tạo hai tác động thành công |
+| Business domain | Illustrative invariant |
+|---|---|
+| Budget reservation | Total currently reserved value never exceeds the budget for the exact tenant and period |
+| Inventory deduction | Available stock of an item is non-negative |
+| Approval | One request version transitions from `PENDING` to a terminal state only once |
+| Refunds | Total refunded plus amounts reserved for in-flight requests never exceeds the allowed amount |
+| Administration | Each organization retains at least one active administrator |
+| Duplicate command handling | One business intent identifier never creates two successful effects |
 
-Sau đó xác định:
+Next, identify:
 
-1. Dữ liệu nào tham gia quyết định: một hàng, nhiều hàng đã biết hay một tập được tìm bằng điều kiện?
-2. Những thao tác nào có thể thay đổi dữ liệu đó: tạo, sửa, hủy, hoàn tác, import, job nền, công cụ quản trị?
-3. Ranh giới invariant nằm trong một database hay đi qua nhiều dịch vụ?
-4. Đường ghi nào đang dựa vào dữ liệu đọc từ replica, cache hoặc trước transaction?
-5. Hệ thống chấp nhận chờ khóa, retry hay từ chối cạnh tranh ở mức nào?
+1. Which data participates in the decision: one row, several known rows, or a set matched by a predicate?
+2. Which operations can mutate that data: creates, edits, cancellations, reversals, imports, background jobs, admin tools?
+3. Does the invariant boundary reside within a single database or span multiple services?
+4. Which write paths rely on data read from replicas, caches, or prior to the transaction?
+5. To what extent does the system tolerate lock waits, retries, or contention rejections?
 
-Không thể kết luận một mức isolation là đủ nếu chưa biết toàn bộ đường ghi có thể phá invariant. Một API khóa đúng nhưng job đồng bộ cập nhật trực tiếp không theo cùng quy tắc vẫn để lại lỗ hổng.
+You cannot conclude an isolation level is sufficient without knowing every write path capable of breaking the invariant. An API locking properly while a sync job writes directly without following the same rule still leaves a vulnerability.
 
-## 3. Atomicity khác với isolation
+## 3. Atomicity differs from isolation
 
-**Atomicity** yêu cầu các thay đổi thuộc cùng transaction cùng được commit hoặc cùng bị rollback. **Isolation** quy định các transaction đồng thời được nhìn thấy và tương tác với nhau như thế nào.
+**Atomicity** requires changes belonging to the same transaction to commit together or roll back together. **Isolation** defines how concurrent transactions observe and interact with each other.
 
-Ví dụ logic dễ sai:
+Error-prone logic example:
 
 ```text
 BEGIN
-    đọc số dư
-    nếu số dư >= số tiền cần trừ:
-        ghi số dư mới
-        ghi giao dịch chi
+    read balance
+    if balance >= amount to debit:
+        write new balance
+        record debit transaction
 COMMIT
 ```
 
-Việc đặt tất cả trong transaction giúp tránh chỉ ghi số dư mà quên ghi giao dịch chi khi rollback. Nó chưa chứng minh hai transaction không cùng quyết định dựa trên một số dư cũ.
+Putting everything in a transaction avoids writing the balance while forgetting the debit record on rollback. It does not prove two transactions cannot make decisions based on the same stale balance.
 
-Một lịch thực thi có thể xảy ra khi ứng dụng đọc rồi ghi đè giá trị ở mức cô lập không ngăn trường hợp này:
+An execution schedule possible when the application reads then overwrites values under an isolation level that does not prevent this case:
 
-| Bước | Transaction A | Transaction B |
-| --- | --- | --- |
-| 1 | Đọc số dư `100` | |
-| 2 | | Đọc số dư `100` |
-| 3 | Chấp nhận khoản chi `80` | |
-| 4 | | Chấp nhận khoản chi `80` |
-| 5 | Ghi số dư `20`, ghi khoản chi `80`, commit | |
-| 6 | | Ghi số dư `20`, ghi khoản chi `80`, commit |
+| Step | Transaction A | Transaction B |
+|---|---|---|
+| 1 | Reads balance `100` | |
+| 2 | | Reads balance `100` |
+| 3 | Accepts debit `80` | |
+| 4 | | Accepts debit `80` |
+| 5 | Writes balance `20`, records debit `80`, commits | |
+| 6 | | Writes balance `20`, records debit `80`, commits |
 
-Kết quả là đã ghi nhận hai khoản chi tổng `160` nhưng số dư chỉ phản ánh một lần trừ. Đây là mất cập nhật theo mô hình đọc rồi ghi đè, đồng thời phá invariant kế toán.
+The result records two debits totaling `160` while the balance reflects only one deduction. This is a lost update via the read-modify-write pattern, breaking the accounting invariant as well.
 
-Nếu đổi câu ghi thành `balance = balance - 80` nhưng giữ kiểm tra số dư ở câu đọc trước đó, hai lần trừ có thể đều được áp dụng và làm số dư âm. Tránh ghi đè không có nghĩa là đã bảo vệ điều kiện đủ số dư.
+Even if the write changes to `balance = balance - 80` while keeping the balance check in the earlier read query, both debits may still apply and drive the balance negative. Avoiding overwrites does not mean the sufficient-balance condition was protected.
 
-Với logic nhạy cảm, caller có thể cố ý tạo lịch cạnh tranh bằng nhiều request đồng thời. Vì thế, đây là một vấn đề bảo mật nghiệp vụ, không chỉ là lỗi hiệu năng hiếm gặp.
+For sensitive logic, callers can deliberately induce contention schedules using concurrent requests. Thus, this is a business logic security issue, not merely a rare performance bug.
 
-## 4. Các mức isolation và giới hạn của bảng tên gọi
+## 4. Isolation levels and the limits of the standard phenomena table
 
-Theo mô hình phân loại quen thuộc của SQL, các hiện tượng đọc thường được mô tả như sau:
+Under the familiar SQL classification model, read phenomena are typically described as follows:
 
-| Mức | Dirty read | Non-repeatable read | Phantom read |
-| --- | --- | --- | --- |
-| Read Uncommitted | Có thể được phép | Có thể được phép | Có thể được phép |
-| Read Committed | Không được phép | Có thể được phép | Có thể được phép |
-| Repeatable Read | Không được phép | Không được phép | Có thể được phép theo mô hình phân loại này |
-| Serializable | Không được phép | Không được phép | Không được phép |
+| Level | Dirty read | Non-repeatable read | Phantom read |
+|---|---|---|---|
+| Read Uncommitted | May be allowed | May be allowed | May be allowed |
+| Read Committed | Not allowed | May be allowed | May be allowed |
+| Repeatable Read | Not allowed | Not allowed | May be allowed per this classification model |
+| Serializable | Not allowed | Not allowed | Not allowed |
 
-- **Dirty read:** đọc dữ liệu mà transaction khác chưa commit.
-- **Non-repeatable read:** đọc lại một hàng và thấy giá trị khác vì transaction khác đã commit thay đổi.
-- **Phantom read:** chạy lại truy vấn theo điều kiện và thấy tập hàng thay đổi do transaction khác.
+- **Dirty read:** reading data that another transaction has not yet committed.
+- **Non-repeatable read:** re-reading a row and seeing a different value because another transaction committed changes.
+- **Phantom read:** re-running a predicate query and seeing the row set changed by another transaction.
 
-Bảng này không mô tả hết các vấn đề như write skew, cập nhật mất dữ liệu hoặc quy tắc kết hợp nhiều hàng. Không nên chọn isolation chỉ bằng cách đánh dấu ba cột này.
+This table does not fully capture issues such as write skew, lost updates, or multi-row combined rules. Do not pick isolation merely by checking off these three columns.
 
 ### 4.1. Read Committed
 
-Trong PostgreSQL, một câu lệnh thường đọc snapshot của dữ liệu đã commit tại thời điểm câu lệnh bắt đầu. Hai câu SELECT trong cùng transaction có thể thấy những thay đổi đã được commit giữa hai câu lệnh.
+In PostgreSQL, a statement generally reads a snapshot of committed data as of the moment the statement begins. Two SELECTs in the same transaction can observe changes committed between those two statements.
 
-Read Committed có thể đủ cho nhiều invariant nếu dùng câu UPDATE có điều kiện, unique constraint hoặc khóa hàng đúng cách. Bản thân mức cô lập này không bảo vệ một quy trình “đọc điều kiện rồi ghi sau” tùy ý.
+Read Committed can suffice for many invariants when paired properly with conditional UPDATEs, unique constraints, or row locks. This isolation level itself does not protect an arbitrary "check condition then write later" workflow.
 
-### 4.2. Repeatable Read và snapshot isolation
+### 4.2. Repeatable Read and snapshot isolation
 
-Trong PostgreSQL, Repeatable Read cung cấp snapshot ổn định cho các lần đọc thông thường trong transaction và ngăn phantom theo cách triển khai của nó. Tuy vậy, nó vẫn có thể cho phép write skew.
+In PostgreSQL, Repeatable Read provides a stable snapshot for regular reads throughout the transaction and prevents phantoms under its implementation. Even so, it can still allow write skew.
 
-Hai transaction có thể cùng đọc một trạng thái hợp lệ rồi ghi vào hai hàng khác nhau, làm trạng thái kết hợp trở nên không hợp lệ. “Tôi đọc lại vẫn thấy như cũ” không đồng nghĩa “không ai có thể thay đổi điều kiện tôi đang dựa vào”.
+Two transactions can both read a valid state and write to two different rows, making the combined state invalid. "Re-reading still shows the same data" does not mean "nobody can invalidate the condition I am relying on".
 
-Một số xung đột ghi ở mức này có thể làm transaction bị hủy và cần retry. Không nên suy ra rằng mọi lịch cạnh tranh nguy hiểm đều sẽ bị hủy.
+Some write conflicts at this level can cause a transaction to abort and require retry. Do not assume every dangerous concurrent schedule will be aborted.
 
 ### 4.3. Serializable
 
-Serializable yêu cầu kết quả của các transaction được bảo đảm trong phạm vi đó tương đương với một thứ tự thực thi tuần tự nào đó. Nó không nhất thiết chạy từng transaction một hoặc khóa toàn bộ database.
+Serializable requires that the outcome of transactions protected within that scope is equivalent to some serial execution order. It does not necessarily execute transactions one by one or lock the entire database.
 
-PostgreSQL có thể phát hiện các phụ thuộc đọc–ghi nguy hiểm và hủy một transaction để giữ bảo đảm serializable. Ứng dụng phải chấp nhận và retry các transaction bị hủy theo thiết kế.
+PostgreSQL can detect dangerous read-write dependencies and abort a transaction to preserve the serializable guarantee. The application must accept and retry aborted transactions by design.
 
-Serializable không sửa một quy tắc vốn sai ngay cả khi chạy tuần tự. Nó cũng không tạo transaction phân tán với cổng thanh toán, không thay thế authorization và không bao phủ một quyết định đã đọc ở ngoài transaction.
+Serializable does not fix a rule that is already wrong even when run serially. Nor does it create a distributed transaction with a payment gateway, replace authorization, or cover decisions read outside the transaction.
 
-### 4.4. Không sao chép kết luận giữa các hệ quản trị
+### 4.4. Do not copy conclusions across DBMSs
 
-Read Uncommitted của PostgreSQL được xử lý như Read Committed. Repeatable Read của PostgreSQL cũng có các bảo đảm khác với những gì chỉ nhìn từ bảng phân loại tối thiểu có thể gợi ra.
+PostgreSQL's Read Uncommitted behaves like Read Committed. PostgreSQL's Repeatable Read also provides different guarantees than what a minimal classification table alone might suggest.
 
-Các hệ quản trị khác có thể dùng cách khóa, snapshot, khóa khoảng hoặc quy tắc cập nhật khác. Khi triển khai, cần kiểm tra hành vi của đúng hệ quản trị, cấu hình và loại truy vấn đang dùng, thay vì coi tên isolation là mô tả đầy đủ.
+Other DBMSs may use different locking, snapshots, range locks, or update rules. When implementing, verify the behavior of the exact DBMS, configuration, and query types in use, rather than treating an isolation name as a complete specification.
 
-## 5. Read Committed có thể đủ khi cập nhật đúng một điểm tranh chấp
+## 5. Read Committed can suffice when updates target one contention point
 
-Giả sử mọi yêu cầu giữ ngân sách của cùng một phạm vi đều đi qua một hàng tổng hợp:
+Suppose every budget reservation request for the same scope goes through a single aggregate row:
 
 ```sql
 CREATE TABLE budget_account (
@@ -133,13 +133,13 @@ CREATE TABLE budget_account (
 );
 ```
 
-Invariant trên hàng:
+Row invariant:
 
 ```text
 0 <= reserved_minor <= limit_minor
 ```
 
-Thay vì đọc hạn mức rồi tính ở application, dùng cập nhật có điều kiện:
+Instead of reading the limit and computing in the application, use a conditional update:
 
 ```sql
 BEGIN;
@@ -153,34 +153,34 @@ WHERE tenant_id = :tenantId
   AND :amountMinor <= limit_minor - reserved_minor
 RETURNING reserved_minor, limit_minor;
 
--- Chỉ khi UPDATE trả đúng một hàng:
--- INSERT reservation của cùng ý định trong transaction này.
--- Nếu INSERT hoặc bước liên quan thất bại, rollback toàn bộ.
+-- Only when UPDATE returns exactly one row:
+-- INSERT the reservation for the same intent within this transaction.
+-- If INSERT or a related step fails, roll back everything.
 
 COMMIT;
 ```
 
-Các tham số là bind parameter, không phải chuỗi SQL được nối từ input. Số tiền phải được kiểm tra kiểu, miền giá trị, đơn vị và quyền sử dụng ngân sách ở phía server. Điều kiện số tiền dương ngăn việc dùng khoản giữ âm để mở thêm hạn mức.
+Parameters are bind parameters, not SQL strings concatenated from input. Amounts must undergo server-side validation for type, range, unit, and budget usage permissions. The positive amount check prevents using negative reservations to inflate available limit.
 
-Với các hàng và phép cập nhật như ví dụ, PostgreSQL phân xử các cập nhật cạnh tranh trên cùng hàng. Sau khi đợi một cập nhật đồng thời, điều kiện UPDATE được xét lại trên phiên bản hàng thích hợp theo hành vi Read Committed. Hai request không thể chỉ dựa vào cùng một giá trị còn trống đã đọc trước đó.
+With rows and updates like this example, PostgreSQL arbitrates concurrent updates on the same row. After waiting for a concurrent update, the UPDATE condition is re-evaluated against the appropriate row version per Read Committed behavior. Two requests cannot rely solely on the same previously read remaining balance.
 
-Ví dụ còn `100`, hai request đều muốn giữ `80`: một request có thể thành công, request còn lại sẽ không cập nhật được nếu không có thay đổi khác mở thêm hạn mức.
+For example, with `100` remaining and two requests each trying to reserve `80`: one request can succeed, while the other fails to update unless another change freed more limit.
 
-Những điều kiện để kết luận này có giá trị:
+Conditions required for this conclusion to hold:
 
-- Mọi đường giữ ngân sách đều cập nhật cùng hàng có thẩm quyền.
-- Record reservation và bộ đếm được ghi nhất quán trong cùng transaction.
-- Hủy, giải phóng, tăng giảm hạn mức và công cụ quản trị cũng giữ các invariant tương ứng.
-- Giải phóng một reservation chỉ được thực hiện một lần theo state machine của nó.
-- Không coi kết quả UPDATE là thành công bền vững trước khi transaction commit.
+- Every budget-reserving path updates the same authoritative row.
+- The reservation record and counter are written consistently within the same transaction.
+- Cancellations, releases, limit adjustments, and admin tools also uphold corresponding invariants.
+- Releasing a reservation executes at most once per its state machine.
+- Never treat the UPDATE result as durably succeeded before the transaction commits.
 
-`UPDATE` không trả hàng có thể do không tồn tại, không đủ hạn mức hoặc không đáp ứng một điều kiện khác. Việc trả lỗi cho client phải tuân thủ quyền truy cập; không cần lộ ngân sách của một đối tượng caller không được phép xem.
+An `UPDATE` returning zero rows can mean missing record, insufficient limit, or failing another condition. Error responses returned to the client must respect access permissions; do not expose the budget of an object the caller is unauthorized to view.
 
-Ví dụ này chỉ chứng minh invariant đã đưa về cùng một hàng. Không được suy rộng rằng mọi UPDATE chứa subquery hay mọi điều kiện liên quan nhiều bảng đều an toàn tương tự ở Read Committed.
+This example only proves an invariant consolidated onto a single row. Never generalize that every UPDATE with a subquery or multi-table condition is equally safe under Read Committed.
 
-## 6. Khóa hàng khi quyết định cần đọc rồi ghi nhiều dữ liệu
+## 6. Row locking when decisions require reading and writing multiple items
 
-Khi logic cần đọc nhiều thuộc tính, tính toán và ghi các hàng liên quan, khóa một hàng có thẩm quyền có thể tạo điểm phân xử rõ ràng:
+When logic must read multiple attributes, compute, and write related rows, locking an authoritative row creates a clear arbitration point:
 
 ```sql
 BEGIN;
@@ -191,30 +191,30 @@ WHERE tenant_id = :tenantId
   AND budget_id = :budgetId
 FOR UPDATE;
 
--- Đọc dữ liệu cần thiết và kiểm tra quyền, trạng thái, hạn mức.
--- Mọi đường thay đổi cùng phạm vi phải tuân theo cùng giao thức khóa.
--- Ghi reservation và thay đổi budget_account.
+-- Read necessary data and check permissions, states, and limits.
+-- Every path modifying the same scope must follow the same locking protocol.
+-- Write reservation and update budget_account.
 
 COMMIT;
 ```
 
-Điểm quan trọng là **khóa trước khi dựa vào dữ liệu để quyết định**. Đọc ở ngoài transaction, tính toán, rồi vào transaction khóa hàng nhưng không đọc lại không bảo vệ được quyết định cũ.
+The key point is **lock before relying on data to decide**. Reading outside the transaction, computing, then entering the transaction to lock the row without re-reading does not protect the stale decision.
 
-Một số nguyên tắc:
+Several principles:
 
-- Chọn hàng khóa theo đúng phạm vi tenant và tài nguyên.
-- Khóa được giữ đến khi transaction kết thúc, không đến lúc application đọc xong.
-- Mọi transaction có thể phá cùng invariant phải dùng một cơ chế bảo vệ tương thích.
-- Khi cần khóa nhiều tài khoản, dùng thứ tự xác định, ví dụ theo tenant và account ID.
-- Giữ transaction ngắn; không chờ người dùng hoặc gọi mạng chậm trong khi giữ khóa.
+- Select locked rows scoped precisely by tenant and resource.
+- Locks are held until the transaction ends, not just until the application finishes reading.
+- All transactions capable of breaking the same invariant must use a compatible protection mechanism.
+- When locking multiple accounts, use a deterministic order, such as by tenant and account ID.
+- Keep transactions short; never wait for user input or slow network calls while holding locks.
 
-Khóa trong bộ nhớ Java như `synchronized` chỉ điều phối các luồng dùng chung đối tượng trong một process. Nó không thay thế khóa hoặc ràng buộc dữ liệu khi có nhiều instance, job nền hoặc công cụ khác cùng ghi.
+In-memory Java locks like `synchronized` only coordinate threads sharing an object within one process. They do not replace database locks or constraints when multiple instances, background jobs, or other tools write concurrently.
 
-### 6.1. Khóa một hàng không khóa mọi điều kiện liên quan
+### 6.1. Locking a row does not lock every related condition
 
-Nếu invariant dựa trên “số hàng thỏa điều kiện”, khóa các hàng hiện có không mặc định ngăn việc thêm một hàng mới thỏa điều kiện đó.
+If an invariant depends on "the number of rows matching a condition", locking existing rows does not by default block inserting a new row that matches that condition.
 
-Đặc biệt, trong PostgreSQL:
+Specifically, in PostgreSQL:
 
 ```sql
 SELECT id
@@ -224,55 +224,55 @@ WHERE tenant_id = :tenantId
 FOR UPDATE;
 ```
 
-Nếu chưa có reservation, câu lệnh không khóa được một hàng nào để ngăn hai request cùng tạo reservation mới. Không nên dùng “khóa tập rỗng” làm bảo đảm uniqueness hoặc giới hạn tổng.
+If no reservations exist yet, the statement locks zero rows and cannot stop two requests from concurrently inserting new reservations. Never rely on "locking an empty set" to guarantee uniqueness or aggregate limits.
 
-Có thể khóa một hàng cha ổn định như `budget_account`, dùng unique constraint khi invariant là duy nhất, hoặc dùng serializable cho quyết định theo predicate. Không dựa vào giả định khóa khoảng của một hệ quản trị khác nếu database đang dùng không có cùng hành vi.
+You can lock a stable parent row such as `budget_account`, use a unique constraint when the invariant is uniqueness, or use serializable isolation for predicate-based decisions. Do not rely on another DBMS's range-locking assumptions if the database in use behaves differently.
 
-## 7. Write skew: snapshot ổn định vẫn có thể phá invariant
+## 7. Write skew: a stable snapshot can still break invariants
 
-Giả sử một tổ chức có hai quản trị viên hoạt động A và B. Quy tắc là:
+Suppose an organization has two active administrators A and B. The rule is:
 
 ```text
-Mỗi tổ chức phải còn ít nhất một quản trị viên hoạt động.
+Every organization must retain at least one active administrator.
 ```
 
-Mỗi transaction cho phép tắt một quản trị viên nếu vẫn còn người khác hoạt động.
+Each transaction allows deactivating an administrator if another remains active.
 
-| Bước | Transaction A | Transaction B |
-| --- | --- | --- |
-| 1 | Đọc thấy A và B đang hoạt động | |
-| 2 | | Đọc thấy A và B đang hoạt động |
-| 3 | Kết luận có thể tắt A vì còn B | |
-| 4 | | Kết luận có thể tắt B vì còn A |
-| 5 | Cập nhật hàng A thành không hoạt động | |
-| 6 | | Cập nhật hàng B thành không hoạt động |
+| Step | Transaction A | Transaction B |
+|---|---|---|
+| 1 | Reads A and B as active | |
+| 2 | | Reads A and B as active |
+| 3 | Concludes A can be deactivated because B remains | |
+| 4 | | Concludes B can be deactivated because A remains |
+| 5 | Updates row A to inactive | |
+| 6 | | Updates row B to inactive |
 | 7 | Commit | Commit |
 
-Dưới snapshot isolation như Repeatable Read của PostgreSQL, hai transaction ghi vào hai hàng khác nhau có thể cùng commit trong tình huống này. Kết quả không còn quản trị viên nào hoạt động.
+Under snapshot isolation such as PostgreSQL's Repeatable Read, two transactions writing to two different rows can both commit in this scenario. The result leaves zero active administrators.
 
-Đây là **write skew**: quyết định đọc phụ thuộc chéo nhưng phần ghi không tranh chấp trực tiếp trên cùng hàng. Không có yêu cầu nào tự nó vi phạm invariant khi nhìn từ snapshot riêng.
+This is **write skew**: read decisions depend crosswise on shared conditions, yet the writes do not contend directly on the same row. Neither request violates the invariant on its own when viewed from its isolated snapshot.
 
-Ba hướng bảo vệ thường dùng:
+Three common protection approaches:
 
-1. **Khóa một hàng cha của tổ chức.** Mọi thay đổi ảnh hưởng số quản trị viên phải khóa hàng đó trước khi kiểm tra.
-2. **Duy trì bộ đếm có thẩm quyền.** Cập nhật số quản trị viên bằng điều kiện không xuống dưới một, cùng transaction với thay đổi thành viên.
-3. **Dùng Serializable.** Đọc điều kiện và ghi trong cùng transaction, xử lý serialization failure rồi chạy lại toàn bộ quyết định.
+1. **Lock an organization parent row.** Any change affecting administrator count must lock that row before checking.
+2. **Maintain an authoritative counter.** Update the administrator count conditionally so it never drops below one, in the same transaction as the membership change.
+3. **Use Serializable.** Read the condition and write in the same transaction, handle serialization failures, and re-run the entire decision.
 
-Hướng thứ nhất và thứ hai đưa invariant về một điểm tranh chấp chung. Hướng thứ ba để database phát hiện lịch không thể coi là tuần tự và buộc một transaction làm lại.
+The first and second approaches funnel the invariant onto a shared contention point. The third lets the database detect non-serializable schedules and force one transaction to retry.
 
-Chỉ tăng từ Read Committed lên một snapshot ổn định chưa đủ để kết luận write skew biến mất.
+Merely upgrading from Read Committed to a stable snapshot is insufficient to conclude write skew is eliminated.
 
-## 8. Khi nào nên chọn Serializable?
+## 8. When should Serializable be chosen?
 
-Serializable đáng cân nhắc khi:
+Serializable is worth considering when:
 
-- Quyết định phụ thuộc tổng, sự tồn tại hoặc tập hàng được chọn bằng predicate.
-- Khó xác định đầy đủ các hàng cần khóa trước khi đọc.
-- Có nhiều phụ thuộc đọc–ghi mà giao thức khóa thủ công dễ thiếu sót.
-- Cần kết quả tương đương một thứ tự thực thi tuần tự cho nhóm transaction tham gia.
-- Ứng dụng có thể thực hiện lại một transaction bị hủy mà không lặp tác động bên ngoài.
+- Decisions depend on aggregates, existence, or sets of rows selected by a predicate.
+- It is hard to identify all rows requiring locks before reading.
+- Complex read-write dependencies make manual locking protocols error-prone.
+- Outcomes must be equivalent to a serial execution order across participating transactions.
+- The application can re-execute an aborted transaction without repeating external effects.
 
-Ví dụ quy trình:
+Example flow:
 
 ```sql
 BEGIN;
@@ -285,39 +285,39 @@ WHERE tenant_id = :tenantId
   AND role_code = 'ADMIN'
   AND active = true;
 
--- Nếu việc tắt thành viên vẫn giữ ít nhất một admin:
--- UPDATE đúng thành viên trong cùng transaction.
+-- If deactivating the member still keeps at least one admin:
+-- UPDATE the exact member within the same transaction.
 
 COMMIT;
 ```
 
-Ở lịch write skew, database có thể hủy một transaction thay vì cho cả hai cùng commit. Sau retry, transaction bị hủy phải đọc lại trạng thái; lúc đó có thể phải từ chối tắt người cuối cùng.
+In the write skew schedule, the database can abort one transaction instead of letting both commit. On retry, the aborted transaction must re-read state; it may then have to reject deactivating the last person.
 
-Không phải mọi transaction serializable đều sẽ thành công sau retry. Retry có thể dẫn đến một quyết định nghiệp vụ khác, và đó chính là hành vi cần thiết để giữ invariant.
+Not every serializable transaction will succeed after retrying. Retrying can lead to a different business decision, and that is precisely the behavior required to preserve the invariant.
 
-Những giới hạn cần nhớ:
+Limitations to keep in mind:
 
-- Các bước đọc quyết định phải nằm trong cùng transaction được bảo vệ.
-- Mọi đường ghi liên quan phải dùng cơ chế phù hợp; không giả định một transaction serializable tự sửa được đường ghi khác bỏ qua toàn bộ quy tắc.
-- Unique constraint, foreign key và check constraint vẫn nên tồn tại khi mô hình biểu diễn được bằng chúng.
-- Tác động ở dịch vụ bên ngoài không được rollback theo transaction nội bộ.
-- Truy vấn rộng và transaction dài có thể làm tăng lượng phụ thuộc, tranh chấp và khả năng phải retry.
+- Decision-making reads must reside inside the same protected transaction.
+- All related write paths must use suitable mechanisms; never assume one serializable transaction fixes another write path that ignores all rules.
+- Unique constraints, foreign keys, and check constraints should still exist whenever the model can express them.
+- Effects in external services are not rolled back with the internal transaction.
+- Broad queries and long transactions can increase dependency tracking, contention, and retry rates.
 
-Trong PostgreSQL, cơ chế theo dõi predicate của serializable không nên được hiểu như một khóa ứng dụng đơn giản làm mọi writer chờ ngay. Có thể có transaction cùng tiến triển rồi một transaction bị hủy khi phát hiện không thể duy trì bảo đảm.
+In PostgreSQL, serializable predicate tracking should not be thought of as a simple application lock that immediately blocks all writers. Transactions can progress concurrently and then one aborts when the guarantee cannot be maintained.
 
-## 9. Constraint và optimistic concurrency bổ sung cho isolation
+## 9. Constraints and optimistic concurrency complement isolation
 
-### 9.1. Uniqueness nên được biểu diễn bằng unique constraint
+### 9.1. Uniqueness should be expressed via unique constraints
 
-Mẫu dễ sai:
+Error-prone pattern:
 
 ```text
-SELECT xem business_intent_id đã tồn tại chưa
-nếu chưa có:
-    INSERT kết quả
+SELECT whether business_intent_id already exists
+if absent:
+    INSERT result
 ```
 
-Hai request có thể cùng không thấy dữ liệu. Nếu invariant là “một kết quả cho một intent trong cùng tenant”, hãy biểu diễn nó ở database:
+Two requests can both see nothing. If the invariant is "one result per intent within the same tenant", express it in the database:
 
 ```sql
 ALTER TABLE operation_result
@@ -325,11 +325,11 @@ ADD CONSTRAINT operation_result_tenant_intent_unique
 UNIQUE (tenant_id, business_intent_id);
 ```
 
-Ứng dụng vẫn cần xử lý xung đột đúng: tìm kết quả thuộc đúng scope, so sánh command nếu cần và kiểm tra quyền trước khi replay. Không chuyển unique violation thành quyền bỏ kiểm tra rồi thực thi lại bằng ID khác.
+The application must still handle conflicts properly: locate the result within the proper scope, compare commands if required, and check permissions before replaying. Never turn a unique violation into permission to skip checks and re-execute under another ID.
 
-### 9.2. Phiên bản giúp phát hiện cập nhật dựa trên dữ liệu cũ
+### 9.2. Versions help detect updates based on stale data
 
-Ví dụ chuyển trạng thái yêu cầu phê duyệt:
+Example approval request state transition:
 
 ```sql
 UPDATE approval_request
@@ -343,103 +343,103 @@ WHERE tenant_id = :tenantId
 RETURNING id, version;
 ```
 
-Nếu không trả hàng, command không đáp ứng điều kiện chuyển trạng thái. Ứng dụng không được coi như đã duyệt thành công hoặc bỏ điều kiện để cập nhật lại.
+If zero rows are returned, the command did not meet the transition conditions. The application must not treat it as approved or drop the condition to force the update.
 
-Trường `approved_by` không tự kiểm tra người gọi có quyền duyệt. Authorization, phân tách nhiệm vụ và invariant như “người tạo không tự phê duyệt” cần được thực thi bằng logic và dữ liệu có thẩm quyền.
+The `approved_by` field does not automatically verify the caller is authorized to approve. Authorization, separation of duties, and invariants like "requester cannot self-approve" must be enforced by logic and authoritative data.
 
-Optimistic concurrency trên một hàng không tự bảo vệ một invariant về tổng nhiều hàng. Nếu hai transaction cập nhật hai request khác nhau, cả hai phiên bản riêng có thể hợp lệ nhưng vẫn vượt hạn mức chung.
+Optimistic concurrency on a single row does not automatically protect a multi-row aggregate invariant. If two transactions update two different requests, both individual versions can be valid while still exceeding a shared limit.
 
-### 9.3. Constraint chỉ bảo vệ điều nó thực sự diễn đạt
+### 9.3. Constraints only protect what they actually express
 
-`CHECK (balance >= 0)` bảo vệ số dư không âm trên hàng đó. Nó không chứng minh mọi khoản chi đã ghi sổ đều được phản ánh đúng trong số dư, không kiểm tra quyền đối tượng và không ngăn hoàn tiền trùng dưới nhiều định danh.
+`CHECK (balance >= 0)` protects non-negative balance on that row. It does not prove every recorded debit is accurately reflected in the balance, does not enforce object permissions, and does not prevent duplicate refunds under different identifiers.
 
-Các invariant liên hàng hoặc liên bảng cần mô hình và cơ chế bổ sung. Không giả định một CHECK thông thường có thể tự duy trì một tổng tùy ý của các hàng ở bảng khác.
+Cross-row or cross-table invariants need additional models and mechanisms. Do not assume a standard CHECK can maintain an arbitrary sum over rows in another table.
 
-## 10. Ranh giới transaction, quyền và dữ liệu đọc
+## 10. Transaction boundaries, permissions, and read data
 
-### 10.1. Quyết định không được đọc ở ngoài phạm vi bảo vệ
+### 10.1. Decisions must not be read outside the protected scope
 
-Mẫu sai về ranh giới:
+Incorrect boundary pattern:
 
 ```text
-Đọc hạn mức hoặc trạng thái từ cache/replica.
-Kết luận được phép thực hiện.
-Mở transaction Serializable.
-Chỉ ghi kết quả dựa trên kết luận cũ.
+Read limit or state from cache/replica.
+Conclude execution is permitted.
+Open Serializable transaction.
+Write only the result based on the stale conclusion.
 ```
 
-Transaction không thể bảo vệ một phép đọc mà nó không thực hiện. Dữ liệu có thẩm quyền tham gia quyết định cần được đọc hoặc kiểm tra có điều kiện tại nơi tạo tác động.
+A transaction cannot protect a read it never performed. Authoritative data participating in a decision must be read or conditionally checked where the effect is applied.
 
-Cache và replica có thể phục vụ hiển thị hoặc tối ưu các bước không quyết định. Nếu dùng chúng để cấp phép chi tiền hay chuyển trạng thái mà không có hàng rào kiểm tra lại, độ trễ dữ liệu có thể trở thành đường lạm dụng.
+Caches and replicas can serve display views or optimize non-decision steps. If used to authorize spending funds or changing states without a re-verification gate, data lag can become an abuse vector.
 
-### 10.2. Một transaction phải dùng đúng kết nối và nguồn dữ liệu
+### 10.2. A transaction must use the right connection and data source
 
-Nếu bước đọc dùng một connection và bước ghi dùng connection khác ngoài transaction, đặt isolation trên connection ghi không bảo vệ bước đọc đó.
+If reads use one connection and writes use another connection outside the transaction, setting isolation on the write connection does not protect those reads.
 
-Khi dùng transaction qua framework, cần xác nhận ranh giới thực tế: thao tác nào tham gia transaction, thao tác nào mở transaction khác, và dữ liệu có đi qua cùng database hay không. Tên phương thức hoặc annotation trong mã nguồn không thay thế bằng chứng về hành vi khi chạy.
+When using framework-managed transactions, confirm the real boundary: which operations join the transaction, which open another transaction, and whether data hits the same database. Method names or source-code annotations do not substitute for evidence of runtime behavior.
 
-### 10.3. Quyền bị thu hồi đồng thời cần ngữ nghĩa rõ ràng
+### 10.3. Concurrently revoked permissions need explicit semantics
 
-Giả sử request kiểm tra quyền duyệt trong khi một transaction khác thu hồi quyền. Serializable có thể sắp xếp request đang chồng lấn như diễn ra trước việc thu hồi. Không thể suy ra rằng “quyền phải còn ở đúng thời điểm commit thực tế” đã được bảo đảm chỉ bằng tên mức cô lập.
+Suppose a request checks approval permission while another transaction revokes that permission. Serializable isolation may order the overlapping request as occurring before the revocation. You cannot deduce that "permission must still exist at exact physical commit time" is guaranteed solely by an isolation level name.
 
-Nếu nghiệp vụ yêu cầu quy tắc chặt hơn cho việc thu hồi và các thao tác đang thực hiện, cần định nghĩa rõ chúng được phân xử ở điểm nào. Có thể dùng hàng phân xử chung, khóa hoặc kiểm tra phiên bản quyền tại bước tạo tác động, với cả đường thu hồi cùng tuân theo giao thức.
+If the business requires stricter rules for revocations versus in-flight operations, explicitly define where they are arbitrated. A shared arbitration record, lock, or permission version check at the mutation step can be used, with the revocation path following the same protocol.
 
-Trong mọi trường hợp, truy vấn phải giới hạn đúng tenant và tài nguyên được phép. Isolation không sửa lỗi dùng ID của người khác hoặc thiếu điều kiện tenant.
+In all cases, queries must scope strictly to the permitted tenant and resource. Isolation does not fix using someone else's ID or omitting tenant predicates.
 
-## 11. Retry là một phần của lựa chọn isolation
+## 11. Retries are part of the isolation choice
 
-Khi chọn Serializable hoặc dùng khóa có thể deadlock, cần thiết kế transaction như một đơn vị có thể bị hủy rồi thực hiện lại.
+When choosing Serializable or locks that can deadlock, design the transaction as a unit that can abort and re-execute.
 
-Với PostgreSQL, các SQLSTATE thường cần phân loại gồm:
+With PostgreSQL, SQLSTATEs commonly requiring classification include:
 
-| SQLSTATE | Ý nghĩa | Cách xử lý khái quát |
-| --- | --- | --- |
-| `40001` | Serialization failure | Rollback và cân nhắc retry toàn bộ transaction |
-| `40P01` | Deadlock detected | Rollback và cân nhắc retry toàn bộ transaction; xem lại thứ tự khóa |
+| SQLSTATE | Meaning | General handling |
+|---|---|---|
+| `40001` | Serialization failure | Roll back and consider retrying the entire transaction |
+| `40P01` | Deadlock detected | Roll back and consider retrying the entire transaction; review lock ordering |
 
-Không retry mọi lỗi SQL. Unique violation, lỗi quyền, dữ liệu không hợp lệ hoặc từ chối nghiệp vụ có cách xử lý riêng.
+Do not retry every SQL error. Unique violations, permission errors, invalid data, or business rejections have their own handling.
 
-Mã giả cho vòng retry:
+Pseudocode for a retry loop:
 
 ```text
 executeCommand(command, authenticatedContext):
-    for attempt từ 1 đến giới hạn:
-        mở một transaction mới với isolation đã chọn
+    for attempt from 1 to limit:
+        open a new transaction with the chosen isolation
         try:
-            đọc lại dữ liệu có thẩm quyền
-            kiểm tra lại quyền cần thiết và invariant
-            thực hiện toàn bộ thay đổi nội bộ
-            ghi kết quả và outbox nếu cần
+            re-read authoritative data
+            re-check required permissions and invariants
+            apply all internal changes
+            persist result and outbox if needed
             commit
-            trả kết quả đã commit
-        catch lỗi xác định transaction đã bị hủy và được phép retry:
-            rollback, đóng transaction
-            nếu đã hết giới hạn: trả lỗi có kiểm soát
-            chờ backoff ngắn có jitter ngoài transaction
-        catch lỗi khác:
-            rollback nếu cần và chuyển lỗi theo hợp đồng
+            return committed result
+        catch error confirming transaction aborted and retryable:
+            roll back, close transaction
+            if limit reached: return controlled error
+            wait short backoff with jitter outside transaction
+        catch other error:
+            roll back if needed and propagate error per contract
 ```
 
-Các điểm bắt buộc:
+Mandatory points:
 
-- Retry từ đầu, gồm cả những phép đọc làm cơ sở cho quyết định.
-- Không chỉ retry câu UPDATE cuối dựa trên snapshot cũ.
-- Mỗi lần thử phải dùng transaction mới; transaction đã lỗi không được tiếp tục như bình thường.
-- Có giới hạn số lần, thời hạn tổng và quan sát tỷ lệ abort.
-- Backoff không được giữ transaction hoặc khóa cũ.
-- Giữ nguyên định danh ý định nghiệp vụ để retry không tạo command mới.
+- Retry from the beginning, including the reads forming the decision basis.
+- Never retry only the final UPDATE based on an old snapshot.
+- Each attempt must use a fresh transaction; a failed transaction must not proceed normally.
+- Enforce attempt limits, overall deadlines, and monitor abort rates.
+- Backoff must not hold old transactions or locks.
+- Preserve the business intent identifier so retries never create new commands.
 
-Một lỗi serialization có thể xuất hiện ở bước đọc, ghi hoặc commit; không chỉ bao quanh một câu UPDATE bằng khối retry.
+A serialization error can occur during reading, writing, or commit; do not wrap only a single UPDATE statement in a retry block.
 
-### 11.1. Mất kết nối lúc commit khác với serialization failure
+### 11.1. Connection loss at commit differs from serialization failure
 
-Nếu database đã commit nhưng client mất kết nối trước khi nhận xác nhận, kết quả có thể chưa xác định từ phía ứng dụng. Không được mặc định đó là rollback và tạo lại tác động bằng một ý định mới.
+If the database committed yet the client lost connection before receiving acknowledgment, the outcome may be unknown from the application's side. Never assume it rolled back and recreate the effect with a new intent.
 
-Cần dùng business intent, idempotency record hoặc đường tra cứu để xác định kết quả. Chỉ tự retry theo cùng cơ chế khi hệ thống có thể nhận diện và xử lý ý định đã commit mà không lặp tác động.
+Use business intents, idempotency records, or lookup paths to determine the outcome. Only auto-retry under the same mechanism when the system can recognize and handle an already-committed intent without duplicating effects.
 
-### 11.2. Ranh giới JDBC minh họa
+### 11.2. Illustrative JDBC boundary
 
-Đoạn Java sau minh họa việc đặt isolation và rollback trên cùng connection; phần vòng retry nằm bên ngoài mỗi lần thử này:
+The Java snippet below illustrates setting isolation and rolling back on the same connection; the retry loop sits outside each attempt:
 
 ```java
 try (java.sql.Connection connection = dataSource.getConnection()) {
@@ -448,9 +448,9 @@ try (java.sql.Connection connection = dataSource.getConnection()) {
     connection.setAutoCommit(false);
 
     try {
-        // Tất cả phép đọc quyết định và phép ghi của lần thử
-        // phải dùng connection này hoặc cùng transaction thực tế.
-        // Không tạo tác động mạng không thể rollback tại đây.
+        // All decision reads and writes for this attempt
+        // must use this connection or the same actual transaction.
+        // Do not perform non-rollbackable network effects here.
 
         connection.commit();
     } catch (java.sql.SQLException | RuntimeException ex) {
@@ -464,121 +464,121 @@ try (java.sql.Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Đây là khung minh họa, chưa phải executor hoàn chỉnh. Khi dùng connection pool hoặc framework, cấu hình và khôi phục trạng thái connection phải theo cơ chế của hệ thống đó. SQLSTATE cần được đọc từ lỗi database phù hợp thay vì phân loại bằng chuỗi thông báo có thể thay đổi.
+This is an illustrative skeleton, not a complete executor. When using connection pools or frameworks, connection configuration and state restoration must follow that system's mechanisms. SQLSTATE should be read from the proper database error rather than classifying via mutable message strings.
 
-## 12. Tác động bên ngoài không thuộc rollback nội bộ
+## 12. External effects do not belong to internal rollback
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```text
 BEGIN Serializable
-    kiểm tra hạn mức
-    gọi cổng thanh toán thu tiền
-    ghi kết quả nội bộ
-COMMIT bị serialization failure
+    check limit
+    call payment gateway to capture funds
+    write internal result
+COMMIT hits serialization failure
 ```
 
-Rollback database không hoàn tác lần thu tiền đã xảy ra. Retry transaction có thể thu thêm lần nữa. Transaction càng dài và giữ khóa càng lâu thì tranh chấp, timeout và sự không chắc chắn càng khó xử lý.
+Database rollback does not undo the already-executed charge. Retrying the transaction can charge a second time. Longer transactions holding locks longer also make contention, timeouts, and uncertainty harder to handle.
 
-Một hướng thiết kế phù hợp hơn:
+A better design direction:
 
-1. Trong transaction nội bộ, kiểm tra quyền và invariant, ghi ý định hoặc khoản giữ chỗ cùng outbox.
-2. Commit các dữ liệu nội bộ đó.
-3. Worker giao command từ outbox với định danh ổn định.
-4. Phía tạo tác động dùng idempotency hoặc cơ chế nhận diện command tương ứng.
-5. Lưu trạng thái kết quả, xử lý lỗi và đối soát khi chưa biết tác động đã xảy ra hay chưa.
+1. Inside the internal transaction, check permissions and invariants, persist the intent or reservation alongside an outbox record.
+2. Commit that internal data.
+3. A worker dispatches commands from the outbox with a stable identifier.
+4. The effect-applying side uses idempotency or an equivalent command-recognition mechanism.
+5. Persist outcome states, handle errors, and reconcile when it is unknown whether the effect happened.
 
-Outbox không tự làm giao nhận đúng một lần. Nó có thể giao lại thông điệp; consumer và nơi tạo tác động cuối vẫn cần chống trùng.
+Outbox does not automatically yield exactly-once delivery. It can redeliver messages; consumers and final effect appliers still need deduplication.
 
-Nếu invariant trải qua nhiều database hoặc dịch vụ, cần mô hình phối hợp như giữ chỗ, saga, bù trừ có kiểm soát hoặc một nơi có thẩm quyền cho quyết định. Serializable ở một database chỉ bảo vệ phạm vi transaction mà database đó quản lý.
+If an invariant spans multiple databases or services, coordination models such as reservations, sagas, controlled compensation, or a single authoritative decision point are needed. Serializable on one database only protects transactions managed by that database.
 
-## 13. Bảng lựa chọn theo hình dạng invariant
+## 13. Selection guide by invariant shape
 
-| Hình dạng vấn đề | Lựa chọn có thể phù hợp | Điều kiện và giới hạn |
-| --- | --- | --- |
-| Một giá trị không được xuống dưới 0 | Read Committed + UPDATE có điều kiện + CHECK | Mọi đường ghi phải giữ cùng invariant |
-| Một intent chỉ có một kết quả | Unique constraint + xử lý conflict trong transaction | Scope phải đúng; replay cần quyền và so sánh command |
-| Một tài nguyên chỉ chuyển từ trạng thái hoặc phiên bản kỳ vọng | UPDATE có điều kiện hoặc optimistic concurrency | Không tự bảo vệ hạn mức nhiều tài nguyên |
-| Quyết định trên một số hàng đã biết | Khóa hàng theo thứ tự + transaction ngắn | Khóa trước khi quyết định; tất cả đường ghi liên quan phải phối hợp |
-| Tổng hoặc sự tồn tại của tập hàng có thể thêm/bớt | Hàng phân xử chung, bộ đếm có thẩm quyền hoặc Serializable | Khóa các hàng hiện có không mặc định khóa tập điều kiện |
-| Đọc báo cáo cần snapshot ổn định | Repeatable Read có thể phù hợp tùy mục tiêu | Snapshot ổn định không đồng nghĩa bảo vệ quyết định ghi nhiều hàng |
-| Nhiều phụ thuộc đọc–ghi khó liệt kê khóa | Serializable + retry toàn transaction | Phải giữ các phép đọc và ghi trong đúng phạm vi bảo vệ |
-| Tác động đi qua dịch vụ ngoài | Transaction nội bộ + điều phối bền vững + idempotency | Isolation cục bộ không rollback tác động mạng |
+| Problem shape | Potentially suitable choice | Conditions and limitations |
+|---|---|---|
+| A value must not drop below 0 | Read Committed + conditional UPDATE + CHECK | All write paths must enforce the same invariant |
+| One intent has at most one outcome | Unique constraint + conflict handling in transaction | Scope must be accurate; replay needs permissions and command comparison |
+| A resource transitions only from expected state or version | Conditional UPDATE or optimistic concurrency | Does not protect multi-resource limits on its own |
+| Decision over a known small set of rows | Ordered row locking + short transaction | Lock before deciding; all related write paths must coordinate |
+| Sum or existence of a set where rows can be added/removed | Shared arbitration row, authoritative counter, or Serializable | Locking existing rows does not by default lock predicate sets |
+| Reporting reads needing a stable snapshot | Repeatable Read may fit depending on goal | Stable snapshot does not equal protecting multi-row write decisions |
+| Complex read-write dependencies hard to lock manually | Serializable + full transaction retry | Must keep reads and writes inside the exact protected scope |
+| Effects crossing external services | Internal transaction + durable coordination + idempotency | Local isolation does not roll back network effects |
 
-Đây là bảng định hướng, không phải thuật toán chọn mức bằng tên endpoint. Cùng một nghiệp vụ có thể đổi lựa chọn khi đổi mô hình dữ liệu.
+This is an orientation table, not an algorithm for picking levels by endpoint name. The same business domain can change choices when its data model changes.
 
-Ví dụ, giới hạn tổng của hàng nghìn reservation có thể khó bảo vệ bằng cách quét và khóa tập hàng. Nếu đưa số đã giữ về một hàng ngân sách có thẩm quyền, cập nhật có điều kiện ở Read Committed có thể đủ. Đổi lại, hàng này trở thành điểm tranh chấp cần đo tải và duy trì nhất quán với chi tiết reservation.
+For example, capping the sum across thousands of reservations can be hard to protect by scanning and locking row sets. Moving the reserved total onto one authoritative budget row may allow conditional updates under Read Committed to suffice. In trade-off, that row becomes a contention hotspot requiring load measurement and consistency with reservation details.
 
-Không tách bộ đếm thành nhiều shard chỉ để giảm chờ khóa nếu sau đó không còn cơ chế bảo đảm giới hạn tổng. Tối ưu cách lưu không được âm thầm đổi invariant từ “không vượt” thành “có thể vượt rồi sửa sau” khi nghiệp vụ chưa cho phép.
+Never shard counters solely to reduce lock contention if doing so leaves no mechanism enforcing the aggregate cap. Storage optimizations must never silently change an invariant from "never exceed" to "may exceed and fix later" unless the business permits it.
 
-## 14. Kiểm thử lựa chọn isolation bằng lịch cạnh tranh
+## 14. Testing isolation choices with contention schedules
 
-Kiểm thử tuần tự chỉ xác nhận từng thao tác riêng. Cần tạo lịch mà nhiều request cùng đi qua điểm quyết định nguy hiểm.
+Sequential tests only verify individual operations in isolation. You must construct schedules where multiple requests pass through dangerous decision points together.
 
-| Tình huống | Kết quả cần kiểm tra |
-| --- | --- |
-| Hai khoản giữ `80`, hạn mức còn `100` | Không có hai khoản giữ cùng thành công vượt hạn mức |
-| Hai lần cập nhật cùng phiên bản phê duyệt | Tối đa một chuyển trạng thái được chấp nhận |
-| Hai transaction cùng tắt hai admin cuối | Vẫn còn ít nhất một admin sau các commit |
-| Hai transaction cùng thấy tập reservation rỗng | Không tạo trạng thái vi phạm giới hạn hoặc uniqueness |
-| Hai intent khác nhau nhắm cùng tài nguyên | Invariant vẫn giữ dù idempotency key khác nhau |
-| Cùng intent qua nhiều instance | Constraint hoặc cơ chế chung ngăn kết quả trùng |
-| API giữ đúng khóa nhưng job nền ghi song song | Job cũng phải giữ invariant; test phát hiện đường bỏ qua |
-| Đọc điều kiện từ replica trễ rồi ghi trên primary | Hàng rào kiểm tra ở primary ngăn quyết định dựa trên dữ liệu cũ |
-| Lỗi serialization tại commit | Toàn transaction được làm lại từ phép đọc đầu |
-| Retry sau khi trạng thái đã thay đổi | Có thể từ chối nghiệp vụ thay vì cưỡng ép thành công |
-| Hai transaction khóa tài khoản theo thứ tự ngược nhau | Deadlock được xử lý; thiết kế thống nhất thứ tự khóa |
-| Mất kết nối lúc commit | Không tự tạo tác động mới khi kết quả chưa xác định |
-| Nhà cung cấp đã nhận command nhưng nội bộ timeout | Đối soát bằng intent ổn định, không thu tiền lại mù |
-| Thu hồi quyền đồng thời với tạo tác động | Hành vi đúng ngữ nghĩa phân xử quyền đã công bố |
-| Chuyển hạn mức sang giá trị thấp hơn phần đang giữ | Constraint hoặc logic cập nhật từ chối trạng thái không hợp lệ |
-| Hủy reservation hai lần đồng thời | Không giải phóng hạn mức hai lần |
+| Scenario | Result to verify |
+|---|---|
+| Two `80` reservations with `100` remaining | Never let both reservations succeed beyond limit |
+| Two updates on the same approval version | At most one state transition is accepted |
+| Two transactions deactivating the last two admins | At least one admin remains active after commits |
+| Two transactions seeing an empty reservation set | Never create limit-violating or duplicate states |
+| Two distinct intents targeting the same resource | Invariant holds despite different idempotency keys |
+| Same intent across multiple instances | Shared constraint or mechanism prevents duplicate outcomes |
+| API holds proper locks while background job writes concurrently | Job also respects invariant; test catches bypass paths |
+| Read condition from lagging replica then write on primary | Primary verification gate blocks stale-data decisions |
+| Serialization failure at commit | Entire transaction re-runs from initial reads |
+| Retry after state already changed | Can reject on business grounds rather than forcing success |
+| Two transactions locking accounts in opposite orders | Deadlocks are handled; design enforces consistent lock order |
+| Connection lost at commit | Never create a new effect when outcome is unknown |
+| Provider accepted command while internal side timed out | Reconcile via stable intent, never blindly charge again |
+| Permission revocation racing with effect creation | Behavior matches documented permission-arbitration semantics |
+| Lowering limit below currently reserved amount | Constraint or update logic rejects invalid state |
+| Canceling a reservation twice concurrently | Does not release limit twice |
 
-Một cách tổ chức test:
+One way to organize tests:
 
 ```text
-1. Chuẩn bị dữ liệu ở sát giới hạn invariant.
-2. Mở các connection độc lập tới đúng loại database cần kiểm tra.
-3. Dùng barrier/latch để các transaction cùng đọc hoặc cùng tới điểm tranh chấp.
-4. Cho chúng tiếp tục, thu kết quả commit, abort và quyết định nghiệp vụ.
-5. Đọc lại dữ liệu đã commit bằng connection kiểm tra riêng.
-6. Kiểm tra invariant và số tác động thực tế, không chỉ status code.
+1. Seed data right at the invariant boundary.
+2. Open independent connections to the exact database type to verify.
+3. Use barriers/latches so transactions read together or reach contention points together.
+4. Release them, collect commits, aborts, and business outcomes.
+5. Re-read committed data via a separate verification connection.
+6. Assert invariants and actual effect counts, not just status codes.
 ```
 
-Không dùng một connection cho mọi luồng rồi kết luận isolation hoạt động. Không thay database mục tiêu bằng một kho in-memory có hành vi khóa và snapshot khác rồi coi đó là bằng chứng đầy đủ.
+Never use a single connection across all threads and conclude isolation works. Never substitute the target database with an in-memory store having different locking and snapshot behavior and treat that as sufficient proof.
 
-Một test có thể chấp nhận serialization failure hoặc deadlock được retry đúng, nhưng không chấp nhận trạng thái sai cuối cùng. Khi đo hiệu năng, cần tính cả tỷ lệ abort, số lần retry, thời gian chờ khóa và độ trễ đuôi, không chỉ số transaction bắt đầu mỗi giây.
+A test may accept properly retried serialization failures or deadlocks, yet never accept an invalid final state. When benchmarking performance, measure abort rates, retry counts, lock wait times, and tail latency—not just transactions started per second.
 
-## 15. Quy trình quyết định và các điểm cần nhớ
+## 15. Decision workflow and key takeaways
 
-Trước khi chốt lựa chọn cho một thao tác, hãy ghi được một bản giải thích ngắn theo mẫu:
+Before finalizing a choice for an operation, write a brief explanation following this template:
 
 ```text
 Invariant:
-  Điều gì phải đúng sau các transaction đã commit?
+  What must hold true across committed transactions?
 
-Phạm vi:
-  Tenant, tài nguyên, tập dữ liệu và các đường ghi tham gia là gì?
+Scope:
+  What are the participating tenant, resources, datasets, and write paths?
 
-Lịch nguy hiểm:
-  Hai request nào có thể cùng quyết định đúng riêng lẻ nhưng sai khi kết hợp?
+Dangerous schedule:
+  Which two requests can each decide validly alone yet fail when combined?
 
-Cơ chế:
-  Constraint, UPDATE có điều kiện, khóa chung, version hay Serializable?
+Mechanism:
+  Constraint, conditional UPDATE, shared lock, version, or Serializable?
 
 Isolation:
-  Mức được chọn có đủ cùng các cơ chế trên ở database mục tiêu không?
+  Is the chosen level sufficient alongside those mechanisms on the target database?
 
-Ranh giới:
-  Mọi phép đọc quyết định và phép ghi có nằm trong phạm vi được bảo vệ không?
+Boundary:
+  Do all decision reads and writes lie inside the protected scope?
 
-Thất bại và phục hồi:
-  Retry toàn transaction ra sao? Xử lý commit chưa xác định và tác động ngoài thế nào?
+Failure and recovery:
+  How does full transaction retry work? How are unknown commits and external effects handled?
 
-Kiểm chứng:
-  Lịch cạnh tranh nào chứng minh invariant vẫn giữ?
+Verification:
+  Which contention schedule proves the invariant still holds?
 ```
 
-Lựa chọn tốt là lựa chọn có thể giải thích được bằng invariant và lịch cạnh tranh cụ thể. Read Committed kết hợp cập nhật có điều kiện hoặc khóa đúng có thể bảo vệ một quy tắc tốt hơn Repeatable Read dùng sai. Serializable giúp bảo vệ các quyết định phức tạp, nhưng chỉ phát huy khi transaction bao trọn dữ liệu quyết định và ứng dụng xử lý abort đúng.
+A good choice is one explainable via explicit invariants and concrete contention schedules. Read Committed paired with proper conditional updates or locks can protect a rule better than misused Repeatable Read. Serializable helps protect complex decisions, yet only works when the transaction encompasses all decision data and the application handles aborts properly.
 
-Nguyên tắc cốt lõi: **atomic không đồng nghĩa với an toàn trước cạnh tranh; snapshot ổn định không đồng nghĩa với invariant được giữ**. Chọn isolation cùng mô hình dữ liệu, constraint, quyền và chiến lược phục hồi để mọi lịch được chấp nhận đều tạo ra kết quả nghiệp vụ hợp lệ.
+Core principle: **atomic does not mean concurrency-safe; a stable snapshot does not mean invariants are preserved**. Choose isolation alongside data modeling, constraints, permissions, and recovery strategies so every permitted schedule produces a valid business outcome.

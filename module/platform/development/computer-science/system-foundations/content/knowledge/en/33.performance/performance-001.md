@@ -1,56 +1,56 @@
-# Thời gian thực, thời gian CPU và cách phân loại thời gian chờ
+# Wall-Clock Time, CPU Time, and Classifying Waiting Time
 
-Khi một chương trình mất 5 giây để hoàn thành, con số 5 giây đó chưa cho biết CPU đã làm việc trong bao lâu. Chương trình có thể chỉ dùng CPU trong một phần nhỏ thời gian, còn lại chờ đọc đĩa, nhận dữ liệu mạng, lấy khóa đồng bộ hoặc đợi được bộ lập lịch cấp CPU. Ngược lại, một chương trình nhiều luồng có thể sử dụng nhiều lõi song song và tích lũy tổng thời gian CPU lớn hơn thời gian đã trôi qua.
+When a program takes 5 seconds to complete, that 5-second figure does not tell you how long the CPU was actually working. The program might have used the CPU for only a fraction of that time, spending the rest waiting to read from disk, receive network data, acquire a synchronization lock, or wait for the scheduler to allocate CPU time. Conversely, a multithreaded program can use multiple cores in parallel and accumulate more total CPU time than the elapsed time.
 
-Để hiểu hiệu năng, cần phân biệt **thời gian thực đã trôi qua** (*elapsed time* hoặc *wall-clock time*), **thời gian CPU** (*CPU time*) và **thời gian chờ** (*waiting time*). Ba khái niệm này trả lời những câu hỏi khác nhau: người dùng phải đợi bao lâu, CPU thực thi công việc bao lâu và chương trình bị giữ lại ở đâu.
+To understand performance, you need to distinguish **wall-clock time** (*elapsed time*), **CPU time**, and **waiting time**. These three concepts answer different questions: how long the user had to wait, how long the CPU executed work, and where the program was held up.
 
-Bài này thuộc chương **Hiệu năng** trong lộ trình nền tảng hệ thống máy tính. Người học sẽ đọc được các số liệu thời gian, phân loại nguyên nhân chờ, tính mức sử dụng CPU và chọn công cụ quan sát phù hợp để tránh kết luận sai khi tối ưu chương trình hoặc hệ thống.
+This lesson belongs to the **Performance** chapter in the Computer Science System Foundations track. You will learn how to read timing metrics, classify causes of waiting, calculate CPU utilization, and choose appropriate observation tools to avoid drawing wrong conclusions when optimizing a program or system.
 
-## 1. Ba góc nhìn về thời gian thực thi
+## 1. Three Perspectives on Execution Time
 
-Xét một chương trình nhận yêu cầu, tính toán, đọc dữ liệu và trả kết quả. Có ba đại lượng cơ bản:
+Consider a program that receives a request, performs computation, reads data, and returns a result. There are three fundamental quantities:
 
-- **Thời gian thực đã trôi qua:** khoảng thời gian từ lúc bắt đầu đến lúc kết thúc theo quan sát bên ngoài.
-- **Thời gian CPU:** tổng thời gian CPU thực thi mã của chương trình, được chia thành thời gian ở chế độ người dùng và chế độ kernel.
-- **Thời gian chờ:** khoảng thời gian chương trình chưa thể tiếp tục tiến triển vì đang chờ một sự kiện, tài nguyên hoặc lượt thực thi.
+- **Elapsed time (wall-clock time):** the duration from start to finish as observed from the outside.
+- **CPU time:** the total time the CPU spent executing the program's code, divided into user-mode time and kernel-mode time.
+- **Waiting time:** the time during which the program cannot make forward progress because it is waiting for an event, a resource, or an execution turn.
 
 ~~~mermaid
 flowchart TD
-    START["Bắt đầu yêu cầu"] --> WORK["Chương trình hoạt động"]
-    WORK --> CPU["Được CPU thực thi"]
-    WORK --> WAIT["Chờ sự kiện hoặc tài nguyên"]
+    START["Start request"] --> WORK["Program active"]
+    WORK --> CPU["Executed by CPU"]
+    WORK --> WAIT["Waiting for event or resource"]
     CPU --> WORK
     WAIT --> WORK
-    WORK --> END["Hoàn tất yêu cầu"]
-    START -.-> ELAPSED["Elapsed time: toàn bộ khoảng bắt đầu đến kết thúc"]
+    WORK --> END["Complete request"]
+    START -.-> ELAPSED["Elapsed time: entire span from start to finish"]
     END -.-> ELAPSED
 ~~~
 
-Sơ đồ nhấn mạnh rằng elapsed time bao gồm cả lúc chạy và lúc chờ. CPU time chỉ cộng phần CPU thực sự thực thi cho chương trình. Trong chương trình đa luồng, nhiều luồng có thể chạy cùng lúc nên tổng CPU time còn có thể lớn hơn elapsed time.
+The diagram emphasizes that elapsed time includes both running time and waiting time. CPU time only counts the portion where the CPU actually executes on behalf of the program. In a multithreaded program, multiple threads can run simultaneously, so total CPU time can even exceed elapsed time.
 
-## 2. Thời gian thực đã trôi qua (elapsed time)
+## 2. Elapsed Time
 
-**Elapsed time** là thời lượng thực tế mà người dùng hoặc hệ thống quan sát được từ một mốc bắt đầu đến một mốc kết thúc. Trong nhiều công cụ dòng lệnh, đại lượng này được in dưới tên **real**. Tên real ở đây có nghĩa là thời gian theo đồng hồ bên ngoài, không phải thời gian CPU.
+**Elapsed time** is the actual duration that a user or system observes from a defined start point to a defined end point. In many command-line tools, this quantity is printed as **real**. Here, "real" means external clock time, not CPU time.
 
-Ví dụ, một yêu cầu bắt đầu lúc 10:00:00.000 và hoàn thành lúc 10:00:02.500. Elapsed time xấp xỉ 2,5 giây, dù CPU có thể chỉ chạy chương trình trong 0,7 giây.
+For example, a request starts at 10:00:00.000 and finishes at 10:00:02.500. The elapsed time is approximately 2.5 seconds, even though the CPU may have only run the program for 0.7 seconds.
 
-Elapsed time quan trọng với:
+Elapsed time matters for:
 
-- **Độ trễ (latency):** người dùng hoặc dịch vụ phải chờ bao lâu để nhận kết quả.
-- **Thời gian phản hồi (response time):** thời gian từ khi gửi yêu cầu đến khi nhận phản hồi theo định nghĩa của hệ thống đo.
-- **Thời gian hoàn thành (completion time):** thời điểm một tác vụ kết thúc so với lúc bắt đầu.
-- **Thời hạn (deadline):** mốc cuối mà một tác vụ cần hoàn thành, đặc biệt trong hệ thống thời gian thực.
+- **Latency:** how long a user or service must wait to receive a result.
+- **Response time:** the time from sending a request to receiving a response as defined by the measurement system.
+- **Completion time:** the point at which a task finishes relative to when it started.
+- **Deadline:** the cutoff by which a task must finish, especially in real-time systems.
 
-### Đồng hồ lịch và đồng hồ đo thời lượng
+### Calendar Clocks vs. Duration Clocks
 
-Không phải đồng hồ nào trong hệ điều hành cũng phù hợp để đo elapsed time:
+Not every clock in an operating system is suitable for measuring elapsed time:
 
-- **Đồng hồ thời gian thực của hệ thống** (*realtime clock*) biểu diễn thời điểm lịch, ví dụ ngày giờ hiện tại. Nó có thể được điều chỉnh bởi đồng bộ thời gian, quản trị viên hoặc thay đổi cấu hình.
-- **Đồng hồ đơn điệu** (*monotonic clock*) được thiết kế để đo khoảng thời gian tăng đều, không bị lùi do việc chỉnh giờ lịch thông thường. Đây thường là lựa chọn phù hợp để đo thời lượng.
+- **System real-time clock:** represents calendar time, such as the current date and time. It can be adjusted by time synchronization, administrators, or configuration changes.
+- **Monotonic clock:** designed to measure intervals that increase steadily without jumping backward due to ordinary calendar clock adjustments. This is typically the right choice for measuring durations.
 
-Vì vậy, khi đo một đoạn mã, nên lấy hai mốc từ đồng hồ đơn điệu rồi trừ cho nhau. Không nên lấy hai chuỗi ngày giờ trên máy rồi mặc định hiệu số luôn chính xác nếu đồng hồ hệ thống có thể được điều chỉnh giữa hai lần đọc.
+Therefore, when timing a block of code, take two timestamps from a monotonic clock and subtract them. You should not read two calendar date-time strings on a machine and assume the difference is always accurate if the system clock might be adjusted between the two reads.
 
-Trong Python có thể dùng đồng hồ đơn điệu như sau:
+In Python, you can use a monotonic clock as follows:
 
 ~~~python
 import time
@@ -61,65 +61,65 @@ elapsed = time.perf_counter() - start
 print(f"Elapsed: {elapsed:.3f} seconds")
 ~~~
 
-Đoạn mã giả định hàm do_work đã được định nghĩa. perf_counter phù hợp để đo khoảng thời gian ngắn với độ phân giải cao; giá trị gốc của đồng hồ không phải thời điểm lịch và không cần diễn giải như một ngày giờ.
+This snippet assumes `do_work` is already defined. `perf_counter` is suitable for measuring short durations with high resolution; the clock's origin is not a calendar timestamp and should not be interpreted as a date or time.
 
-### Thời gian thực trong hệ thống thời gian thực
+### Real-Time in Real-Time Systems
 
-Thuật ngữ *real-time system* còn chỉ **hệ thống thời gian thực**, nơi tính đúng đắn phụ thuộc cả kết quả lẫn thời điểm kết quả được tạo ra. Ví dụ, bộ điều khiển phanh cần đáp ứng trong giới hạn thời gian đã định. Điều này khác với việc chỉ đo elapsed time của một chương trình thông thường.
+The term *real-time system* also refers to systems where correctness depends on both the result and the time at which the result is produced. For example, a brake controller must respond within a specified time bound. This differs from simply measuring the elapsed time of an ordinary program.
 
-Trong hệ thống thời gian thực:
+In real-time systems:
 
-- **Hard real-time:** bỏ lỡ deadline có thể gây hậu quả không chấp nhận được theo yêu cầu hệ thống.
-- **Soft real-time:** bỏ lỡ deadline làm giảm chất lượng dịch vụ, nhưng không nhất thiết khiến hệ thống mất an toàn hoặc hoàn toàn thất bại.
-- **Deadline:** thời điểm hoặc khoảng thời gian tối đa mà công việc cần đáp ứng.
+- **Hard real-time:** missing a deadline can cause unacceptable consequences according to system requirements.
+- **Soft real-time:** missing a deadline degrades service quality, but does not necessarily make the system unsafe or cause complete failure.
+- **Deadline:** the maximum point in time or duration within which work must be completed.
 
-Một chương trình chạy nhanh trung bình vẫn có thể không đáp ứng yêu cầu real-time nếu đôi khi có độ trễ đuôi rất lớn. Cần đánh giá thời gian đáp ứng xấu nhất hoặc giới hạn có thể bảo đảm, tùy loại hệ thống.
+A program that runs fast on average may still fail real-time requirements if it occasionally exhibits very high tail latency. You must evaluate worst-case response time or guaranteed bounds depending on the system type.
 
-## 3. Thời gian CPU: user time và system time
+## 3. CPU Time: User Time and System Time
 
-**CPU time** là thời gian CPU đã thực thi công việc thay mặt cho tiến trình hoặc luồng. Trên các công cụ phổ biến, CPU time thường được chia thành hai thành phần:
+**CPU time** is the time the CPU spent executing work on behalf of a process or thread. In common tools, CPU time is typically split into two components:
 
-### User CPU time
+### User CPU Time
 
-**User time** là thời gian CPU thực thi mã ở chế độ người dùng (*user mode*), chẳng hạn:
+**User time** is the time the CPU spends executing code in user mode, such as:
 
-- Tính toán số học trong ứng dụng.
-- Duyệt mảng, xử lý chuỗi, nén hoặc mã hóa dữ liệu bằng mã thư viện chạy ở user mode.
-- Thực hiện thuật toán trong mã chương trình.
+- Arithmetic computation in the application.
+- Array traversal, string processing, data compression, or encryption using library code running in user mode.
+- Executing algorithms in application code.
 
-User time phản ánh phần CPU dùng để chạy logic ứng dụng và thư viện ở chế độ người dùng.
+User time reflects the portion of CPU spent running application and library logic in user mode.
 
-### System CPU time
+### System CPU Time
 
-**System time** là thời gian CPU thực thi mã kernel thay mặt cho tiến trình, thường phát sinh khi chương trình yêu cầu dịch vụ hệ điều hành, ví dụ:
+**System time** is the time the CPU spends executing kernel code on behalf of the process, typically incurred when the program requests operating system services, such as:
 
-- Gọi system call để đọc hoặc ghi tệp.
-- Tạo tiến trình, quản lý bộ nhớ hoặc thao tác với socket.
-- Xử lý một số ngoại lệ và hoạt động kernel liên quan tới tiến trình.
+- Calling system calls to read or write files.
+- Creating processes, managing memory, or operating on sockets.
+- Handling certain exceptions and kernel activities associated with the process.
 
-Một lệnh đọc tệp có thể khiến CPU chạy mã ứng dụng để chuẩn bị yêu cầu, sau đó chạy mã kernel để kiểm tra quyền và điều phối thao tác. Thời gian CPU thực thi trong kernel được tính vào system time. Thời gian chờ thiết bị hoàn tất I/O không tự động được tính là system CPU time của tiến trình.
+A file read call may cause the CPU to run application code to prepare the request, then run kernel code to check permissions and coordinate the operation. The time the CPU executes inside the kernel is counted toward system time. The time spent waiting for the device to complete I/O is not automatically counted as the process's system CPU time.
 
-### Quan hệ giữa các đại lượng
+### Relationship Between Quantities
 
-Với một phép đo CPU time của tiến trình:
+For a process CPU time measurement:
 
 \[
 T_{\text{CPU}}=T_{\text{user}}+T_{\text{system}}.
 \]
 
-Với một chương trình đơn luồng chạy trên một CPU logic tại một thời điểm, CPU time thường không vượt elapsed time, nếu hai đại lượng được đo cùng phạm vi và cùng khoảng chạy. Nhưng với chương trình đa luồng, CPU time thường là tổng thời gian CPU của các luồng; nhiều luồng chạy song song làm tổng này có thể lớn hơn elapsed time.
+For a single-threaded program running on one logical CPU at a time, CPU time generally does not exceed elapsed time, provided both quantities are measured over the same scope and the same run window. However, for a multithreaded program, CPU time is usually the sum of CPU time across all threads; multiple threads running in parallel allow this total to exceed elapsed time.
 
-Ví dụ, bốn luồng mỗi luồng chạy CPU trong khoảng 1 giây đồng thời có thể tích lũy gần 4 giây CPU time trong khoảng 1 giây elapsed time, nếu chúng thực sự được chạy song song trên các CPU logic khác nhau.
+For example, four threads each running on the CPU for about 1 second concurrently can accumulate nearly 4 seconds of CPU time within 1 second of elapsed time, if they actually run in parallel on different logical CPUs.
 
-## 4. Đọc kết quả lệnh time
+## 4. Reading Output from the `time` Command
 
-Trên nhiều hệ thống Unix-like, lệnh time báo ba số liệu thường gặp:
+On many Unix-like systems, the `time` command reports three common metrics:
 
 ~~~sh
 time ./my_program
 ~~~
 
-Ví dụ đầu ra:
+Example output:
 
 ~~~text
 real    2.50
@@ -127,18 +127,18 @@ user    0.60
 sys     0.15
 ~~~
 
-Diễn giải:
+Interpretation:
 
-- **real = 2,50 giây:** người quan sát đợi 2,50 giây từ lúc bắt đầu đến lúc kết thúc.
-- **user = 0,60 giây:** CPU chạy mã user mode của chương trình trong 0,60 giây tích lũy.
-- **sys = 0,15 giây:** CPU chạy mã kernel thay mặt cho chương trình trong 0,15 giây tích lũy.
-- Tổng CPU time là \(0,60+0,15=0,75\) giây.
+- **real = 2.50 seconds:** the observer waited 2.50 seconds from start to finish.
+- **user = 0.60 seconds:** the CPU ran the program's user-mode code for 0.60 cumulative seconds.
+- **sys = 0.15 seconds:** the CPU ran kernel code on behalf of the program for 0.15 cumulative seconds.
+- Total CPU time is \(0.60+0.15=0.75\) seconds.
 
-Nếu đây là chương trình đơn luồng và phép đo cùng phạm vi, phần chênh lệch khoảng \(2,50-0,75=1,75\) giây là thời gian chương trình không tích lũy CPU time. Phần này có thể bao gồm chờ I/O, chờ mạng, chờ khóa, ngủ, chờ được lập lịch hoặc các khoảng khác. Chỉ từ ba số liệu trên **không thể kết luận** toàn bộ 1,75 giây là chờ đĩa.
+If this is a single-threaded program and the measurements share the same scope, the difference of approximately \(2.50-0.75=1.75\) seconds is time during which the program did not accumulate CPU time. This portion may include waiting for I/O, network waits, lock waits, sleeping, scheduler wait, or other intervals. From these three numbers alone, **you cannot conclude** that all 1.75 seconds were spent waiting on disk.
 
-### Ước lượng mức sử dụng CPU
+### Estimating CPU Utilization
 
-Với phép đo một tiến trình trong một khoảng elapsed time, có thể tính mức sử dụng CPU quy đổi theo một CPU logic:
+Given a measurement of a process over an elapsed time interval, you can compute CPU utilization normalized to a single logical CPU:
 
 \[
 U_{\text{one-core}}=
@@ -146,13 +146,13 @@ U_{\text{one-core}}=
 \times100\%.
 \]
 
-Với ví dụ trên:
+For the example above:
 
 \[
-U_{\text{one-core}}=\frac{0,75}{2,50}\times100\%=30\%.
+U_{\text{one-core}}=\frac{0.75}{2.50}\times100\%=30\%.
 \]
 
-Nếu muốn chuẩn hóa theo \(N\) CPU logic có thể sử dụng:
+If you want to normalize across \(N\) available logical CPUs:
 
 \[
 U_{\text{normalized}}=
@@ -160,93 +160,93 @@ U_{\text{normalized}}=
 \times100\%.
 \]
 
-Đây chỉ là phép ước lượng theo khoảng đo và số CPU logic được chọn làm mẫu số. Khi tiến trình có nhiều luồng, CPU time có thể vượt elapsed time nên phần trăm theo một lõi có thể lớn hơn 100%. Cũng cần chú ý CPU affinity, giới hạn container, quota và cách công cụ cộng thời gian giữa các luồng.
+This is only an estimate based on the measurement interval and the number of logical CPUs chosen as the denominator. When a process has multiple threads, CPU time can exceed elapsed time, so the single-core percentage can exceed 100%. You must also consider CPU affinity, container limits, quotas, and how the tool aggregates time across threads.
 
-## 5. Phân loại thời gian chờ
+## 5. Classifying Waiting Time
 
-Khi chương trình không chạy trên CPU, nguyên nhân có thể rất khác nhau. Xác định đúng loại chờ giúp chọn đúng hướng tối ưu.
+When a program is not running on the CPU, the causes can vary widely. Identifying the right type of wait helps you choose the right optimization direction.
 
-### Chờ được lập lịch CPU (runnable / scheduler wait)
+### CPU Scheduler Wait (Runnable / Scheduler Wait)
 
-Luồng đã sẵn sàng chạy nhưng chưa được bộ lập lịch cấp CPU. Nguyên nhân có thể là:
+A thread is ready to run, but the scheduler has not yet assigned it a CPU. Causes may include:
 
-- Nhiều tiến trình hoặc luồng cùng tranh CPU.
-- Máy chủ có quá nhiều workload so với năng lực xử lý.
-- Luồng bị giới hạn bởi CPU quota hoặc cấu hình affinity.
-- Trong môi trường máy ảo, vCPU phải chờ hypervisor lập lịch lên CPU vật lý.
+- Many processes or threads competing for the CPU.
+- The host has too much workload relative to its processing capacity.
+- The thread is throttled by a CPU quota or affinity configuration.
+- In a virtualized environment, a vCPU must wait for the hypervisor to schedule it onto a physical CPU.
 
-Loại chờ này thường được gọi là *run-queue wait* hoặc *CPU scheduling wait*. Tối ưu thuật toán để giảm số lệnh, giảm mức cạnh tranh hoặc điều chỉnh phân bổ tài nguyên có thể giúp ích.
+This type of wait is often called *run-queue wait* or *CPU scheduling wait*. Optimizing algorithms to reduce instructions, reducing contention, or adjusting resource allocation can help.
 
-### Chờ I/O
+### I/O Wait
 
-Luồng có thể bị chặn khi yêu cầu đọc/ghi chưa hoàn thành. Các nguồn I/O gồm:
+A thread can be blocked while a read/write request has not yet completed. I/O sources include:
 
-- Đĩa hoặc thiết bị lưu trữ.
-- Hệ thống tệp và thiết bị mạng.
-- Thiết bị ngoại vi hoặc bộ điều khiển chuyên dụng.
+- Disks or storage devices.
+- Filesystems and network devices.
+- Peripherals or specialized controllers.
 
-Khi yêu cầu I/O đang chờ, CPU có thể chạy luồng khác. Do đó, thời gian chờ I/O của một tiến trình không có nghĩa CPU của toàn máy phải rảnh. Một máy chủ có thể vừa có một tiến trình chờ đĩa vừa có nhiều tiến trình khác sử dụng CPU.
+While an I/O request is waiting, the CPU can run another thread. Therefore, one process waiting on I/O does not mean the entire machine's CPU must be idle. A server can have one process waiting on disk while many other processes are using the CPU.
 
-### Chờ mạng và dịch vụ bên ngoài
+### Network and External Service Wait
 
-Một chương trình gửi yêu cầu qua socket có thể phải chờ:
+A program sending a request over a socket may have to wait for:
 
-- Gói tin đi qua mạng và tới máy đích.
-- Máy chủ từ xa xử lý yêu cầu.
-- Phản hồi quay lại.
-- DNS, TLS hoặc một dịch vụ phụ trợ hoàn tất công việc.
+- Packets to traverse the network and reach the destination host.
+- The remote server to process the request.
+- The response to travel back.
+- DNS, TLS, or a backend service to finish its work.
 
-Khoảng chờ này thường chiếm phần lớn latency của ứng dụng phân tán. Tăng CPU cho máy khách không nhất thiết làm yêu cầu hoàn thành nhanh hơn nếu nút thắt nằm ở máy chủ từ xa hoặc đường truyền.
+This wait often accounts for most of the latency in distributed applications. Adding CPU to the client is unlikely to make the request finish significantly faster if the bottleneck lies at the remote server or network path.
 
-### Chờ khóa và đồng bộ
+### Lock and Synchronization Wait
 
-Trong chương trình đa luồng, một luồng có thể cần mutex, semaphore, condition variable hoặc một tài nguyên đang được luồng khác giữ. Nó phải đợi cho đến khi điều kiện đồng bộ được thỏa mãn.
+In a multithreaded program, a thread may need a mutex, semaphore, condition variable, or a resource held by another thread. It must wait until the synchronization condition is satisfied.
 
-Ví dụ, nếu một luồng giữ mutex quá lâu trong khi thực hiện I/O, các luồng khác cần mutex đó có thể bị chặn dù CPU vẫn còn khả năng xử lý. Giảm thời gian giữ khóa, chia nhỏ vùng tới hạn hoặc dùng cấu trúc dữ liệu phù hợp có thể giảm thời gian chờ.
+For example, if one thread holds a mutex for a long time while performing I/O, other threads needing that mutex can be blocked even when the CPU still has capacity to process work. Reducing lock hold times, shrinking critical sections, or using appropriate data structures can reduce waiting time.
 
-### Chờ timer, sleep hoặc sự kiện
+### Timer, Sleep, or Event Wait
 
-Chương trình có thể chủ động ngủ trong một khoảng thời gian, đợi timer, đợi sự kiện hoặc đợi lịch chạy định kỳ. Khi đó luồng không cần tiêu thụ CPU trong suốt khoảng ngủ. Đây là hành vi có chủ ý trong nhiều ứng dụng, không nhất thiết là lỗi hiệu năng.
+A program can intentionally sleep for a duration, wait for a timer, wait for an event, or wait for a periodic schedule. During this time, the thread does not consume CPU throughout the sleep interval. This is intentional behavior in many applications, not necessarily a performance bug.
 
-### Chờ trang bộ nhớ (page fault)
+### Memory Page Fault Wait
 
-Khi truy cập một trang chưa sẵn sàng, CPU có thể phát sinh page fault. Hệ điều hành xử lý sự kiện, có thể cấp phát trang, nạp dữ liệu từ tệp hoặc thực hiện copy-on-write. Nếu cần đọc dữ liệu từ lưu trữ, luồng có thể chờ trong thời gian đó.
+When accessing a page that is not yet ready, the CPU can raise a page fault. The operating system handles the event, which may involve allocating a page, loading data from a file, or performing copy-on-write. If data must be read from storage, the thread may wait during that time.
 
-Page fault không phải lúc nào cũng là lỗi ứng dụng. Tuy nhiên, lỗi trang thường xuyên do thiếu RAM hoặc truy cập bộ nhớ kém cục bộ có thể gây ra hiện tượng *thrashing*, làm hiệu năng giảm mạnh.
+Page faults are not always an application bug. However, frequent page faults caused by insufficient RAM or poor memory locality can trigger *thrashing*, severely degrading performance.
 
-### Chờ tài nguyên hoặc hàng đợi ở tầng ứng dụng
+### Application-Level Resource or Queue Wait
 
-Ứng dụng có thể chờ connection pool, worker pool, hàng đợi tác vụ, giới hạn tốc độ, khóa phân tán hoặc dịch vụ phụ trợ. Những khoảng chờ này có thể xảy ra trước khi yêu cầu tạo ra công việc CPU đáng kể.
+An application may wait for a connection pool, worker pool, task queue, rate limiter, distributed lock, or auxiliary service. These waits can occur before the request generates any significant CPU work.
 
-## 6. Bảng tổng hợp các loại thời gian chờ
+## 6. Summary Table of Waiting Time Types
 
-| Loại chờ | Trạng thái điển hình | Dấu hiệu cần quan sát | Hướng điều tra |
+| Wait Type | Typical State | Signals to Observe | Investigation Direction |
 |---|---|---|---|
-| Chờ CPU scheduler | Runnable nhưng chưa được chạy | Run queue dài, CPU contention, CPU ready | Đo tải CPU, số luồng, quota, affinity và mức tranh chấp |
-| Chờ I/O lưu trữ | Blocked trong thao tác đọc/ghi | Độ trễ I/O cao, hàng đợi thiết bị | Đo latency, IOPS, throughput và truy cập tệp |
-| Chờ mạng | Đợi gửi/nhận hoặc phản hồi | RTT cao, timeout, retransmission | Đo mạng, DNS, TLS và thời gian xử lý phía dịch vụ |
-| Chờ khóa | Blocked trên mutex/semaphore | Lock contention, thời gian giữ khóa dài | Phân tích vùng tới hạn và thứ tự khóa |
-| Chờ timer/sleep | Ngủ hoặc đợi thời điểm | Khoảng ngủ có chủ đích | Kiểm tra chu kỳ, timer và lịch công việc |
-| Chờ trang | Xử lý page fault hoặc nạp trang | Fault, áp lực bộ nhớ, swap | Kiểm tra working set, RAM và locality |
-| Chờ hàng đợi ứng dụng | Chưa được worker nhận xử lý | Queue depth, pool cạn | Đo thời gian xếp hàng và năng lực consumer |
+| CPU scheduler wait | Runnable but not yet running | Long run queue, CPU contention, CPU ready | Measure CPU load, thread count, quotas, affinity, and contention |
+| Storage I/O wait | Blocked in read/write operations | High I/O latency, device queues | Measure latency, IOPS, throughput, and file access patterns |
+| Network wait | Waiting to send/receive or for response | High RTT, timeouts, retransmissions | Measure network, DNS, TLS, and service-side processing time |
+| Lock wait | Blocked on mutex/semaphore | Lock contention, long lock hold times | Analyze critical sections and lock ordering |
+| Timer/sleep wait | Sleeping or waiting for a scheduled time | Intentional sleep intervals | Inspect intervals, timers, and job schedules |
+| Page wait | Handling page fault or paging in | Faults, memory pressure, swap | Check working set, RAM, and locality |
+| Application queue wait | Not yet picked up by a worker | Queue depth, pool exhaustion | Measure queueing time and consumer capacity |
 
-Các trạng thái và tên chỉ số cụ thể phụ thuộc hệ điều hành và công cụ. Một luồng có thể chuyển qua nhiều loại chờ trong cùng một yêu cầu.
+Specific states and metric names depend on the operating system and tools. A single thread can transition through multiple wait types during a single request.
 
-## 7. Không nên đồng nhất CPU idle, I/O wait và thời gian chờ của tiến trình
+## 7. Do Not Equate CPU Idle, System I/O Wait, and Process Wait Time
 
-Ba khái niệm này thường bị nhầm:
+These three concepts are often confused:
 
-- **CPU idle:** CPU logic không có công việc runnable để chạy tại thời điểm đó.
-- **I/O wait trong chỉ số hệ thống:** một cách thống kê thời gian CPU nhàn rỗi trong khi hệ thống có I/O đang chờ hoàn thành, theo quy ước của hệ điều hành.
-- **I/O wait của một tiến trình:** khoảng thời gian luồng hoặc tiến trình bị chặn chờ I/O của chính nó.
+- **CPU idle:** a logical CPU has no runnable work to execute at that moment.
+- **System-wide I/O wait metric:** a way of accounting for CPU idle time while the system has pending I/O awaiting completion, according to operating system conventions.
+- **Process I/O wait:** the duration a thread or process is blocked waiting on its own I/O.
 
-Trong Linux, chỉ số CPU iowait không phải bộ đếm hoàn hảo cho tổng thời gian mọi tiến trình chờ I/O. Việc gán một khoảng idle cho I/O phụ thuộc cách kernel thống kê và trạng thái các CPU. Một tiến trình chờ I/O vẫn có thể tồn tại trong lúc CPU đang bận xử lý tiến trình khác.
+In Linux, the CPU `iowait` metric is not a perfect counter for the total time all processes spend waiting on I/O. Attributing an idle interval to I/O depends on how the kernel accounts for it and the state of the CPUs. A process waiting on I/O can still exist while the CPU is busy executing other processes.
 
-Vì vậy, không thể nhìn một con số iowait thấp rồi kết luận không có tiến trình nào đang chờ I/O. Cũng không thể lấy phần chênh lệch real trừ user và sys rồi gọi toàn bộ là I/O wait.
+Therefore, you cannot look at a low `iowait` number and conclude that no process is waiting on I/O. Nor can you take the difference `real - (user + sys)` and label all of it as I/O wait.
 
-## 8. Ví dụ phân tích một chương trình
+## 8. Example: Analyzing a Program
 
-Giả sử công cụ time báo:
+Suppose the `time` tool reports:
 
 ~~~text
 real    4.00
@@ -254,116 +254,116 @@ user    0.40
 sys     0.10
 ~~~
 
-Tổng CPU time là 0,50 giây. Mức sử dụng quy đổi theo một lõi là:
+Total CPU time is 0.50 seconds. Single-core equivalent utilization is:
 
 \[
-\frac{0,50}{4,00}\times100\%=12,5\%.
+\frac{0.50}{4.00}\times100\%=12.5\%.
 \]
 
-Chương trình chỉ tích lũy 0,50 giây CPU trong 4 giây elapsed time. Điều này cho thấy phần lớn thời gian không được tính là CPU time của chương trình. Nhưng nó chưa cho biết nguyên nhân là mạng, đĩa, khóa, sleep hay chờ scheduler.
+The program accumulated only 0.50 seconds of CPU time over 4 seconds of elapsed time. This indicates that most of the time was not counted as the program's CPU time. However, it does not reveal whether the cause was network, disk, locks, sleep, or scheduler wait.
 
-Giả sử trace cho thấy chương trình gửi một yêu cầu HTTP và chờ phản hồi 3,2 giây, trong khi xử lý dữ liệu cục bộ mất 0,5 giây CPU. Khi đó, hướng tối ưu nên tập trung vào thời gian phản hồi dịch vụ từ xa, giao thức, cache hoặc cách tổ chức yêu cầu. Tăng số lõi CPU cho máy khách khó cải thiện đáng kể thời gian phản hồi nếu thời gian mạng và dịch vụ từ xa vẫn chiếm phần lớn.
+Suppose a trace shows the program sent an HTTP request and waited 3.2 seconds for the response, while local data processing took 0.5 seconds of CPU time. In this case, optimization efforts should focus on remote service response time, protocol overhead, caching, or request structure. Adding CPU cores to the client is unlikely to noticeably improve response time if network and remote service time still dominate.
 
-Ngược lại, nếu một phép tính thuần CPU có real = 4 giây, user = 15 giây và sys = 0,2 giây, đây có thể là chương trình đa luồng đã chạy song song trung bình trên nhiều CPU logic. CPU time lớn hơn elapsed time trong trường hợp này là hợp lý.
+Conversely, if a CPU-bound computation has `real = 4` seconds, `user = 15` seconds, and `sys = 0.2` seconds, this may be a multithreaded program running in parallel across multiple logical CPUs on average. Having CPU time exceed elapsed time is reasonable in this case.
 
-## 9. Phân biệt latency, throughput và thời gian phục vụ
+## 9. Distinguishing Latency, Throughput, and Service Time
 
-Hiệu năng không chỉ có một con số:
+Performance is not a single number:
 
-- **Latency (độ trễ):** thời gian để một yêu cầu cụ thể hoàn tất hoặc phản hồi.
-- **Throughput (thông lượng):** số lượng công việc hoàn thành trong một đơn vị thời gian, ví dụ yêu cầu/giây hoặc MB/giây.
-- **Service time (thời gian phục vụ):** khoảng thời gian tài nguyên hoặc thành phần thực sự dành để xử lý công việc, theo định nghĩa của hệ thống đo.
-- **Queueing time (thời gian xếp hàng):** thời gian yêu cầu chờ trước khi được phục vụ.
+- **Latency:** the time for a specific request to complete or respond.
+- **Throughput:** the amount of work completed per unit of time, such as requests/second or MB/second.
+- **Service time:** the duration a resource or component actually spends processing work, as defined by the measurement system.
+- **Queueing time:** the time a request waits before being served.
 
-Trong mô hình đơn giản, response time có thể được phân tích thành thời gian xếp hàng và thời gian phục vụ:
+In a simple model, response time can be broken down into queueing time and service time:
 
 \[
 T_{\text{response}}=T_{\text{queue}}+T_{\text{service}}.
 \]
 
-Một dịch vụ có thể xử lý từng yêu cầu rất nhanh khi không tải, nhưng latency tăng mạnh khi hàng đợi dài. Ngược lại, batching có thể tăng throughput nhưng làm một yêu cầu phải chờ lâu hơn trước khi được gom đủ để xử lý.
+A service may process each request very quickly when unloaded, yet latency rises sharply when queues grow. Conversely, batching can increase throughput but cause an individual request to wait longer before enough items are collected for processing.
 
-Ví dụ, hệ thống xử lý 100 yêu cầu trong một giây có throughput 100 yêu cầu/giây trong khoảng đo đó. Con số này không nói rằng mỗi yêu cầu có latency 10 ms; nếu yêu cầu được xử lý song song hoặc có thời gian xếp hàng, latency riêng lẻ có thể khác đáng kể.
+For example, a system completing 100 requests in one second has a throughput of 100 requests/second over that measurement interval. This figure does not mean each request had a latency of 10 ms; if requests are processed in parallel or experience queueing, individual latencies can differ considerably.
 
-## 10. Đo và quan sát thời gian trong thực tế
+## 10. Measuring and Observing Time in Practice
 
-Không có một công cụ duy nhất cho biết chính xác mọi loại chờ. Nên bắt đầu bằng phép đo tổng quát, sau đó thu hẹp theo giả thuyết.
+No single tool reveals every kind of wait accurately. Start with coarse measurements, then narrow down based on hypotheses.
 
-### Đo elapsed và CPU time
+### Measuring Elapsed and CPU Time
 
 ~~~sh
 time ./my_program
 ~~~
 
-Lệnh này cho biết thời gian thực và CPU time tổng quát. Cần nhớ rằng cú pháp và cách hiển thị có thể khác giữa shell builtin và chương trình GNU time.
+This command shows overall wall-clock time and CPU time. Keep in mind that syntax and output formatting can differ between the shell builtin and the GNU `time` binary.
 
-Trên Linux, GNU time có thể cung cấp thêm thống kê:
+On Linux, GNU `time` can provide additional statistics:
 
 ~~~sh
 /usr/bin/time -v ./my_program
 ~~~
 
-Các thông tin bổ sung có thể gồm số lần chuyển ngữ cảnh, page fault, mức sử dụng CPU và mức bộ nhớ cực đại. Ý nghĩa chính xác của từng trường cần đọc theo phiên bản công cụ và hệ điều hành.
+Additional information may include context switches, page faults, CPU utilization, and maximum resident set size. The exact meaning of each field must be read according to the tool version and operating system.
 
-### Quan sát CPU và chuyển ngữ cảnh
+### Observing CPU and Context Switches
 
 ~~~sh
 pidstat -u -w 1
 vmstat 1
 ~~~
 
-pidstat có thể cho thấy mức sử dụng CPU và số lần chuyển ngữ cảnh theo tiến trình; vmstat cung cấp góc nhìn tổng thể về run queue, bộ nhớ, swap và hoạt động hệ thống. Các cột và đơn vị phụ thuộc hệ điều hành.
+`pidstat` can show per-process CPU utilization and context switch counts; `vmstat` provides a system-wide view of the run queue, memory, swap, and system activity. Exact columns and units depend on the operating system.
 
-### Quan sát lưu trữ
+### Observing Storage
 
 ~~~sh
 iostat -xz 1
 ~~~
 
-Công cụ này giúp kiểm tra throughput, IOPS, độ trễ và hàng đợi của thiết bị lưu trữ trên Linux khi có sysstat. Một thiết bị có độ trễ cao và hàng đợi dài có thể là dấu hiệu nút thắt I/O, nhưng cần đối chiếu với tiến trình và workload thực tế.
+This tool helps inspect storage device throughput, IOPS, latency, and queues on Linux when `sysstat` is installed. A device with high latency and a long queue can be a sign of an I/O bottleneck, though it should be cross-referenced against actual processes and workloads.
 
-### Quan sát system call và thời gian ở kernel
+### Observing System Calls and Kernel Time
 
 ~~~sh
 strace -T -tt -p PID
 ~~~
 
-strace có thể hiển thị system call và thời gian thực thi từng lời gọi theo cách công cụ đo. Nó hữu ích để phát hiện chương trình đang dành nhiều thời gian trong thao tác nào, nhưng việc tracing có thể tạo overhead và làm thay đổi timing.
+`strace` can display system calls and the execution duration of each call as measured by the tool. It is useful for spotting which operations a program spends a lot of time in, though tracing can introduce overhead and alter timing.
 
-### Phân tích lịch CPU và thời gian ngoài CPU
+### Analyzing CPU Scheduling and Off-CPU Time
 
-Các công cụ profiling như perf trên Linux hoặc tracing dựa trên eBPF có thể giúp tìm thời gian chạy trên CPU, chuyển ngữ cảnh, thời gian chờ khóa và khoảng thời gian luồng không được chạy. Để kết luận chính xác cần chọn đúng sự kiện, cấu hình lấy mẫu và phạm vi tiến trình.
+Profiling tools such as `perf` on Linux or eBPF-based tracing can help identify time spent on the CPU, context switches, lock wait times, and periods when threads are not running. To draw accurate conclusions, choose appropriate events, sampling configuration, and process scope.
 
-## 11. Quy trình tìm nguyên nhân chậm
+## 11. Workflow for Finding the Cause of Slowness
 
-Khi người dùng phản ánh một thao tác chậm, có thể điều tra theo trình tự:
+When users report a slow operation, you can investigate in sequence:
 
-1. **Định nghĩa khoảng đo:** xác định điểm bắt đầu, điểm kết thúc và điều kiện tải. Dùng đồng hồ đơn điệu để đo duration.
-2. **Đo latency và throughput:** lấy cả phân bố, chẳng hạn median, p95 và p99, thay vì chỉ nhìn trung bình.
-3. **Đo CPU time:** tách user và system để biết CPU đang làm công việc ứng dụng hay kernel.
-4. **Kiểm tra mức tranh chấp CPU:** quan sát run queue, thời gian chờ scheduler, quota và CPU ready trong môi trường ảo hóa.
-5. **Kiểm tra I/O và mạng:** đo độ trễ thiết bị, hàng đợi, RTT, timeout và thời gian xử lý phía dịch vụ phụ trợ.
-6. **Kiểm tra đồng bộ và hàng đợi ứng dụng:** tìm lock contention, pool cạn, queue depth và thời gian chờ worker.
-7. **Đối chiếu trace với giả thuyết:** tối ưu thành phần chiếm nhiều thời gian có thể cải thiện mục tiêu; đo lại sau mỗi thay đổi.
+1. **Define the measurement interval:** identify the start point, end point, and load conditions. Use a monotonic clock to measure duration.
+2. **Measure latency and throughput:** capture the distribution, such as median, p95, and p99, rather than looking only at the mean.
+3. **Measure CPU time:** separate user and system time to see whether the CPU is doing application work or kernel work.
+4. **Check CPU contention:** observe the run queue, scheduler wait time, quotas, and CPU ready time in virtualized environments.
+5. **Check I/O and network:** measure device latency, queues, RTT, timeouts, and backend service processing time.
+6. **Check synchronization and application queues:** look for lock contention, pool exhaustion, queue depth, and worker wait times.
+7. **Correlate traces with hypotheses:** optimize the component consuming the most time in a way that improves the goal; re-measure after each change.
 
-Không nên chỉ tối ưu đoạn mã có CPU time lớn nhất nếu mục tiêu là giảm latency của yêu cầu. Nếu phần lớn latency đến từ một dịch vụ từ xa hoặc hàng đợi, cải thiện thuật toán cục bộ có thể không tạo ra khác biệt đáng kể.
+Do not blindly optimize the code path with the highest CPU time if your goal is to reduce request latency. If most of the latency comes from a remote service or a queue, improving a local algorithm may not make a noticeable difference.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-1. **Cho rằng real trong lệnh time là CPU time.** Thông thường real là elapsed time; user và sys mới là CPU time.
-2. **Cho rằng real trừ user và sys chính xác bằng I/O wait.** Phần chênh lệch có thể gồm nhiều loại chờ và khoảng thời gian khác.
-3. **Cho rằng CPU time luôn nhỏ hơn elapsed time.** Điều này không đúng với chương trình đa luồng chạy song song.
-4. **Cho rằng system time là thời gian chờ kernel.** System time là thời gian CPU thực thi mã kernel thay mặt tiến trình; thời gian blocked chờ thiết bị không được cộng như CPU time.
-5. **Cho rằng iowait hệ thống là tổng thời gian chờ I/O của mọi tiến trình.** Đây là chỉ số thống kê CPU ở cấp hệ thống với quy ước riêng.
-6. **Chỉ đo trung bình.** Trung bình có thể che giấu các yêu cầu chậm ở p95 hoặc p99.
-7. **Dùng đồng hồ lịch để đo duration mà không xét điều chỉnh thời gian.** Nên dùng đồng hồ monotonic cho khoảng thời gian.
-8. **Cho rằng CPU sử dụng thấp nghĩa là ứng dụng hiệu quả.** CPU thấp có thể do ứng dụng đang chờ mạng, khóa, lưu trữ hoặc bị giới hạn tài nguyên.
+1. **Assuming `real` in the `time` command is CPU time.** Typically `real` is elapsed time; `user` and `sys` are CPU time.
+2. **Assuming `real - (user + sys)` equals I/O wait.** The difference can include many other wait types and intervals.
+3. **Assuming CPU time is always less than elapsed time.** This is false for multithreaded programs running in parallel.
+4. **Assuming system time is time spent waiting on the kernel.** System time is CPU time spent executing kernel code on behalf of the process; blocked time waiting for a device is not added as CPU time.
+5. **Assuming system-wide `iowait` is the total I/O wait time of all processes.** It is a system-level CPU accounting metric with its own convention.
+6. **Measuring only averages.** Averages can hide slow requests at p95 or p99.
+7. **Using a calendar clock to measure duration without accounting for time adjustments.** Use a monotonic clock for durations.
+8. **Assuming low CPU usage means the application is efficient.** Low CPU usage may happen because the application is waiting on network, locks, storage, or is resource-throttled.
 
-## 13. Bài tập tính toán và diễn giải
+## 13. Calculation and Interpretation Exercises
 
-### Bài 1: Tính CPU time và mức sử dụng
+### Exercise 1: Calculating CPU Time and Utilization
 
-Một chương trình đơn luồng có kết quả:
+A single-threaded program produces:
 
 ~~~text
 real = 5.0 s
@@ -374,20 +374,20 @@ sys  = 0.3 s
 CPU time:
 
 \[
-T_{\text{CPU}}=1,2+0,3=1,5\text{ s}.
+T_{\text{CPU}}=1.2+0.3=1.5\text{ s}.
 \]
 
-Mức sử dụng quy đổi theo một lõi:
+Single-core equivalent utilization:
 
 \[
-U=\frac{1,5}{5,0}\times100\%=30\%.
+U=\frac{1.5}{5.0}\times100\%=30\%.
 \]
 
-Khoảng thời gian còn lại không được tính vào CPU time là khoảng 3,5 giây. Không thể kết luận nó hoàn toàn là I/O; cần thêm dữ liệu để xác định chương trình chờ mạng, đĩa, khóa, timer hay scheduler.
+The remaining time not counted toward CPU time is roughly 3.5 seconds. You cannot conclude it is purely I/O; further data is needed to determine whether the program waited on network, disk, locks, timers, or the scheduler.
 
-### Bài 2: CPU time lớn hơn elapsed time
+### Exercise 2: CPU Time Greater Than Elapsed Time
 
-Một chương trình có 8 luồng, kết quả:
+A program with 8 threads produces:
 
 ~~~text
 real = 2.0 s
@@ -395,22 +395,22 @@ user = 11.0 s
 sys  = 0.2 s
 ~~~
 
-Tổng CPU time là 11,2 giây, lớn hơn 2 giây elapsed. Tỷ lệ quy đổi theo một lõi là:
+Total CPU time is 11.2 seconds, exceeding the 2 seconds of elapsed time. The single-core equivalent ratio is:
 
 \[
-\frac{11,2}{2,0}=5,6
+\frac{11.2}{2.0}=5.6
 \]
 
-Tức chương trình tích lũy trung bình tương đương 5,6 CPU logic trong khoảng đo. Nếu máy có đủ CPU logic và các luồng chạy song song, kết quả này có thể hợp lý. Nó không có nghĩa đồng hồ đo bị sai.
+This means the program accumulated an average equivalent of 5.6 logical CPUs over the measurement interval. If the machine has enough logical CPUs and the threads ran in parallel, this result is valid. It does not mean the clock is broken.
 
-### Bài 3: Chọn hướng điều tra
+### Exercise 3: Choosing an Investigation Direction
 
-Một API có p95 latency 1,8 giây, CPU time trung bình phía ứng dụng chỉ 0,08 giây cho mỗi yêu cầu. Dữ liệu trace cho thấy thời gian chờ phản hồi cơ sở dữ liệu chiếm khoảng 1,4 giây.
+An API has a p95 latency of 1.8 seconds, while average application-side CPU time is only 0.08 seconds per request. Trace data shows that waiting for database responses takes roughly 1.4 seconds.
 
-Hướng điều tra hợp lý là truy vấn, chỉ mục, connection pool, tải cơ sở dữ liệu và độ trễ mạng giữa ứng dụng với cơ sở dữ liệu. Tăng CPU cho máy ứng dụng khó giải quyết nút thắt chính đã được trace chỉ ra.
+A reasonable investigation direction covers queries, indexes, the connection pool, database load, and network latency between the application and the database. Adding CPU to the application host is unlikely to resolve the primary bottleneck identified by the trace.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-Elapsed time cho biết người dùng phải đợi bao lâu. CPU time cho biết CPU đã thực thi bao lâu, thường được chia thành user time và system time. Thời gian chờ cần được phân loại theo nguyên nhân: chờ được lập lịch CPU, I/O, mạng, khóa, timer, trang bộ nhớ hoặc hàng đợi ứng dụng.
+Elapsed time tells you how long the user had to wait. CPU time tells you how long the CPU executed work, typically split into user time and system time. Waiting time must be classified by cause: CPU scheduler wait, I/O, network, locks, timers, memory page faults, or application queues.
 
-Khi đo hiệu năng, hãy dùng đồng hồ đơn điệu cho duration, đọc đúng ý nghĩa real/user/sys, phân biệt latency với throughput và dùng trace hoặc chỉ số phù hợp để xác định nơi thời gian bị tiêu tốn. **Đo đúng đại lượng trước khi tối ưu** giúp tránh tăng tài nguyên ở sai tầng và tập trung vào nút thắt thực sự của hệ thống.
+When measuring performance, use a monotonic clock for durations, read `real`/`user`/`sys` accurately, distinguish latency from throughput, and use appropriate traces or metrics to pinpoint where time is spent. **Measuring the right quantities before optimizing** helps avoid scaling resources at the wrong layer and keeps the focus on the true bottleneck of the system.

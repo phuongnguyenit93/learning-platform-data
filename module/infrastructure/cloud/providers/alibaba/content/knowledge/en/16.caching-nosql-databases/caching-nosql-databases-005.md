@@ -1,30 +1,30 @@
-# Redis cluster, hot key và thiết kế phân bố key trên Alibaba Cloud
+# Redis Cluster, Hot Keys, and Key Distribution Design on Alibaba Cloud
 
-## 1. Bối cảnh: cluster nhiều shard nhưng ứng dụng vẫn chậm
+## 1. Context: Multi-Shard Cluster Still Runs Slow
 
-Nền tảng Orders chạy nhiều microservice trên ECS/ACK và dùng cache Redis-compatible để lưu product detail, cart, session, rate-limit counters và kết quả tra cứu thường xuyên. Một chiến dịch flash sale thu hút hàng trăm nghìn lượt truy cập vào cùng sản phẩm. Giám sát cho thấy một data shard đạt gần giới hạn CPU/network, trong khi ba shard còn lại vẫn rảnh. Đội vận hành tăng số shards nhưng độ trễ không giảm như dự kiến.
+The Orders platform runs multiple microservices on ECS/ACK and uses a Redis-compatible cache for product details, carts, sessions, rate-limit counters, and frequent lookups. A flash-sale campaign drives hundreds of thousands of requests to the same product. Monitoring shows one data shard hitting near CPU/network limits while the other three shards sit idle. The operations team adds more shards, yet latency does not drop as expected.
 
-Nguyên nhân không nhất thiết là thiếu tổng dung lượng: **một Redis key cụ thể thuộc đúng một hash slot và được phục vụ bởi một shard ở một thời điểm**. Nếu hầu hết request đánh vào `product:42`, tăng shard count không tự chia một key thành nhiều phần. Ngược lại, một key Hash chứa hàng triệu fields có thể quá lớn và làm lệch memory dù lưu lượng truy cập chưa cao.
+The root cause is not necessarily total capacity: **a specific Redis key belongs to exactly one hash slot and is served by one shard at any given time**. If nearly all traffic hits `product:42`, raising the shard count never splits that single key across shards. Conversely, a Hash key holding millions of fields can grow huge and skew memory even under light traffic.
 
-Trong chương **Cache và cơ sở dữ liệu NoSQL** của module **CLOUD_PROVIDERS_ALIBABA**, bài này sử dụng **Tair (Redis OSS-compatible)** của Alibaba Cloud (gồm Redis Open-Source Edition tương thích và các khả năng Tair Enterprise phù hợp) để học cơ chế Redis Cluster, nhận diện hot/big keys, đặt tên key, chọn hash tag, thiết kế read/write distribution, bảo vệ hệ nguồn RDS/PolarDB và kiểm soát hiệu năng–chi phí.
+In the **Caching and NoSQL Databases** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, this lesson uses Alibaba Cloud **Tair (Redis OSS-compatible)** (including compatible Redis Open-Source Edition and relevant Tair Enterprise capabilities) to cover Redis Cluster mechanics, identifying hot/big keys, key naming, hash tag selection, read/write distribution design, protecting source RDS/PolarDB, and balancing performance with cost.
 
-Sau khi học, người học có thể:
+After studying, learners can:
 
-1. Phân biệt **standard**, **cluster**, **proxy mode**, **direct connection mode**, master/replica và read/write splitting.
-2. Giải thích **16.384 hash slots**, `CRC16`, quy tắc hash tag `{...}`, `MOVED`/`ASK` và `CROSSSLOT`.
-3. Thiết kế key namespace có version, tenant, entity ID và TTL hợp lý để phân tán lưu lượng.
-4. Phân biệt **hot key**, **big key**, **data skew** và cache stampede/penetration/avalanche.
-5. Dùng metrics, **Top Key Statistics**, `CLUSTER KEYSLOT`, `INFO KEY` và những lệnh đọc ít rủi ro để khoanh vùng sự cố.
-6. Chọn biện pháp read-hot như local L1, proxy query cache, read replicas hoặc controlled key replicas; biết trade-off stale data.
-7. Xử lý write-hot counters/inventory bằng atomicity, serialization, batching hoặc bucketization có kiểm soát, không đánh đổi tính đúng đắn.
-8. Thiết lập VPC, authentication/TLS, client pooling, fallback, failure recovery, alert và dự toán cluster.
-9. Chạy một bài lab có phân bố slot, tạo hot/big keys giả lập, chẩn đoán và đo hiệu quả giảm tải.
+1. Distinguish **standard**, **cluster**, **proxy mode**, **direct connection mode**, master/replica, and read/write splitting.
+2. Explain **16,384 hash slots**, `CRC16`, hash tag rules `{...}`, `MOVED`/`ASK`, and `CROSSSLOT`.
+3. Design key namespaces with versions, tenants, entity IDs, and sensible TTLs to distribute traffic.
+4. Distinguish **hot keys**, **big keys**, **data skew**, and cache stampede/penetration/avalanche.
+5. Use metrics, **Top Key Statistics**, `CLUSTER KEYSLOT`, `INFO KEY`, and low-risk read commands to isolate incidents.
+6. Choose read-hot mitigations such as local L1, proxy query cache, read replicas, or controlled replica keys, understanding stale-data trade-offs.
+7. Handle write-hot counters/inventory via atomicity, serialization, batching, or controlled bucketing without sacrificing correctness.
+8. Configure VPC, authentication/TLS, client pooling, fallbacks, failure recovery, alerts, and cluster cost estimation.
+9. Run a lab verifying slot distribution, simulating hot/big keys, diagnosing skew, and measuring load reduction.
 
-**Tư duy nền tảng:** Redis là cache/dữ liệu tốc độ cao, không tự thay thế authoritative transaction của RDS/PolarDB, backup hoặc kiểm soát business invariants. “Tăng số shard” chỉ giải quyết một lớp giới hạn.
+**Core mindset:** Redis is a high-speed cache/data layer, not a replacement for authoritative RDS/PolarDB transactions, backups, or business invariant enforcement. "Adding shards" solves only one dimension of limits.
 
-## 2. Kiến trúc Redis-compatible trên Alibaba Cloud: standard, cluster và proxy
+## 2. Redis-Compatible Architecture on Alibaba Cloud: Standard, Cluster, and Proxy
 
-Theo tài liệu **Tair (Redis OSS-compatible)** cập nhật tháng 08/2026, dịch vụ có hai kiểu kiến trúc chính: **Standard** (không chia data thành shards) và **Cluster** (nhiều shards). Mỗi shard thường gồm master node và một hay nhiều replica nodes tùy cấu hình, edition và HA mode.
+Per **Tair (Redis OSS-compatible)** documentation updated August 2026, the service offers two primary architectures: **Standard** (unsharded data) and **Cluster** (multiple shards). Each shard typically contains a master node and one or more replica nodes depending on configuration, edition, and HA mode.
 
 ```mermaid
 flowchart TD
@@ -42,273 +42,273 @@ flowchart TD
     S3 --> K3["Subset of 16,384 slots"]
 ```
 
-**Sơ đồ là mô hình logic**: mode kết nối phụ thuộc instance, không nhất thiết được bật đồng thời. Một số cloud-native cluster chỉ chọn **một** mode khi tạo và không đổi trực tiếp trên instance đang chạy.
+**This diagram is a logical model**: connection modes depend on the instance and are not necessarily active simultaneously. Certain cloud-native clusters pick **one** mode at creation and cannot switch directly on a running instance.
 
-| Lựa chọn | Cách hoạt động | Phù hợp | Điểm cần kiểm tra |
+| Option | How It Works | Best For | What to Check |
 | --- | --- | --- | --- |
-| **Standard instance** | Một data shard; master + replica khi có HA | Data nhỏ, traffic ổn định, chi phí/vận hành đơn giản | Cả keyspace ở một shard; không scale-out qua slot |
-| **Cluster – proxy mode** | Tair Proxy định tuyến key tới shard, client có thể giống Redis single endpoint | Ứng dụng cũ, muốn đơn giản topology và failover | Proxy capabilities khác native Redis; extra hop/limit |
-| **Cluster – direct mode** | Client dùng Redis Cluster protocol, route slot trực tiếp tới data shards | Cần giảm proxy hop, dùng cluster-aware client | `MOVED`/`ASK`, nhiều node connections, routing và network |
-| **Read/write splitting** | Cho phép read-only nodes phục vụ phần đọc theo chính sách | Read-heavy, chấp nhận replication lag | Read-after-write có thể stale, không giải quyết write-hot |
-| **Tair Enterprise** | Edition có thêm khả năng proxy cache, specialized structures theo loại instance | Hot read, cấu trúc dữ liệu đặc thù | Feature và tham số chỉ có ở đúng edition/series/minor version |
+| **Standard instance** | Single data shard; master + replica with HA | Small datasets, steady traffic, simpler ops/cost | Entire keyspace on one shard; no slot scale-out |
+| **Cluster – proxy mode** | Tair Proxy routes keys to shards; clients connect like single-endpoint Redis | Legacy apps wanting simple topology and failover | Proxy capabilities differ from native Redis; extra hop/limits |
+| **Cluster – direct mode** | Client speaks Redis Cluster protocol, routing slots directly to data shards | Lowering proxy hops with cluster-aware clients | `MOVED`/`ASK`, multi-node connections, routing, and network |
+| **Read/write splitting** | Allows read-only nodes to serve part of reads per policy | Read-heavy workloads tolerating replication lag | Read-after-write can be stale; does not fix write-hot |
+| **Tair Enterprise** | Edition adding proxy cache and specialized data structures per series | Hot reads, specialized data structures | Features and parameters tied to exact edition/series/minor version |
 
-### 2.1. Shard, master và replica
+### 2.1. Shards, Masters, and Replicas
 
-**Shard** là tập dữ liệu phục vụ một nhóm hash slots. **Master** xử lý ghi và những read cần nhất quán theo routing, còn **replica** dùng để HA và có thể nhận đọc nếu bật read/write splitting đúng cấu hình. Một số replica chỉ làm dự phòng, **không tự động phục vụ read traffic**; đừng tính mọi replica như read capacity của ứng dụng.
+A **shard** stores the data serving a subset of hash slots. The **master** handles writes and reads requiring primary routing, while **replicas** provide HA and may serve reads if read/write splitting is configured. Some replicas act purely as standbys and **do not automatically serve read traffic**; never count every replica toward app read capacity.
 
-HA failover có thể promote replica thành master. Dù endpoint logic ổn định, client connections đang mở có thể reset; các lệnh đang thực thi có trạng thái không chắc chắn khi connection mất. Với counter/inventory, phải dùng operation idempotency hoặc đối chiếu transaction nguồn trước khi retry.
+HA failover can promote a replica to master. Even when logical endpoints stay stable, open client sockets may reset; in-flight commands have uncertain outcomes when connections drop. For counters/inventory, enforce operation idempotency or reconcile against the source transaction before retrying.
 
-### 2.2. Proxy mode khác native Redis Cluster
+### 2.2. How Proxy Mode Differs from Native Redis Cluster
 
-Trong **proxy mode**, client thường chỉ biết một endpoint và proxy định tuyến commands. Tài liệu Tair 2026 cho biết proxy hỗ trợ **một số lệnh đa key xuyên slot** như `MGET`, `MSET`, `DEL`, `EXISTS`, `UNLINK`; phạm vi và atomicity phải kiểm tra theo command. **Không suy ra multi-key transaction/Lua xuyên slots trở nên atomic** nhờ proxy.
+In **proxy mode**, clients typically talk to a single endpoint while the proxy routes commands. Tair 2026 docs state the proxy supports **certain cross-slot multi-key commands** such as `MGET`, `MSET`, `DEL`, `EXISTS`, and `UNLINK`; exact scope and atomicity must be verified per command. **Do not infer that multi-key transactions/Lua across slots become atomic** because of the proxy.
 
-Trong **direct mode**, client cần Redis Cluster-aware, nhận `MOVED` hoặc `ASK` khi slot owner thay đổi. `SELECT db1` không được native Redis Cluster hỗ trợ: mặc định dùng database `0`. Proxy mode của Tair có thể hỗ trợ nhiều logical DB theo phiên bản, nhưng **không nên dựa vào logical DB để cô lập tenant hoặc dữ liệu nhạy cảm**.
+In **direct mode**, clients must be Redis Cluster-aware, handling `MOVED` or `ASK` when slot owners change. `SELECT db1` is unsupported in native Redis Cluster: it defaults to database `0`. Tair proxy mode may support multiple logical DBs depending on version, yet **never rely on logical DBs to isolate tenants or sensitive data**.
 
-Với **cloud-native cluster instance**, tài liệu Alibaba Cloud tháng 03/2026 lưu ý proxy/direct mode chỉ có **một mode hoạt động** và không chuyển ngay trên instance đang chạy: cần restore backup sang instance mới chọn mode, rồi đổi cách kết nối ứng dụng. **Classic cluster** có quy trình direct endpoint và giới hạn riêng; đọc đúng loại instance trước khi thay.
+For **cloud-native cluster instances**, Alibaba Cloud documentation (March 2026) notes only **one** of proxy/direct mode is active and cannot be switched in-place on a running instance: you must restore a backup to a new instance with the target mode and update app connections. **Classic clusters** have separate direct-endpoint procedures and limits; check the exact instance type before making changes.
 
-### 2.3. Phân biệt scaling tổng thể với giới hạn một shard
+### 2.3. Distinguishing Aggregate Scaling from Single-Shard Limits
 
 ```text
-Tổng QPS của N shards ≠ bất kỳ một key nào cũng chịu được N × QPS của 1 shard.
+Total QPS of N shards ≠ any single key can handle N × QPS of 1 shard.
 
-Case A: 100.000 keys phân bố đều -> nhiều shards xử lý song song.
-Case B: 1 key có 30.000 GET/s -> request tập trung vào 1 shard.
-Case C: 1 key chứa 1.000.000 members -> RAM/network/command latency lệch.
+Case A: 100,000 evenly distributed keys -> multiple shards process in parallel.
+Case B: 1 key at 30,000 GET/s -> traffic concentrates on 1 shard.
+Case C: 1 key with 1,000,000 members -> RAM/network/command latency skews.
 ```
 
-Số liệu chỉ minh họa. Hiệu năng còn phụ thuộc command complexity, payload, bandwidth, client network và edition/quota.
+Numbers are illustrative only. Actual performance also depends on command complexity, payloads, bandwidth, client networking, and edition/quotas.
 
-## 3. Hash slots: từ tên key đến shard
+## 3. Hash Slots: From Key Name to Shard
 
-Redis Cluster chia không gian khóa thành **16.384 slots**, đánh số từ `0` đến `16383`. Với key không có hash tag, slot được tính:
+Redis Cluster partitions the keyspace into **16,384 slots**, numbered `0` to `16383`. For keys without hash tags, the slot is computed as:
 
 ```text
 slot = CRC16(key_bytes) mod 16384
 
-Key -> hash slot -> node owner của slot -> master/replica theo routing
+Key -> hash slot -> slot owner node -> master/replica per routing
 ```
 
-Ví dụ **ba shards phân bổ đều theo slot count**:
+Example **three shards evenly splitting slot counts**:
 
-| Shard giả định | Slot range | Số slot |
+| Hypothetical Shard | Slot Range | Slot Count |
 | --- | --- | --- |
-| A | 0–5460 | 5.461 |
-| B | 5461–10922 | 5.462 |
-| C | 10923–16383 | 5.461 |
+| A | 0–5460 | 5,461 |
+| B | 5461–10922 | 5,462 |
+| C | 10923–16383 | 5,461 |
 
-Đây là **minh họa mapping**, không phải slot assignment cố định của mọi Alibaba Cloud cluster. Khi scale-in/scale-out hoặc reshard, slot ownership thay đổi nhưng **slot ID của một key không đổi** nếu key bytes/hashtag không đổi.
+This is an **illustrative mapping**, not a fixed slot assignment for every Alibaba Cloud cluster. During scale-in/scale-out or resharding, slot ownership shifts while **a key's slot ID stays constant** as long as its key bytes/hash tag do not change.
 
-### 3.1. Hash tag `{...}`: chỉ hash một phần của key
+### 3.1. Hash Tag `{...}`: Hashing Only Part of the Key
 
-Redis Cluster nhận dạng cặp dấu ngoặc nhọn hợp lệ đầu tiên có nội dung **không rỗng** làm **hash tag**. Khi có tag hợp lệ, chỉ chuỗi nằm trong `{...}` được dùng tính hash:
+Redis Cluster extracts the first valid curly-brace pair with **non-empty** content as the **hash tag**. When present, only the substring inside `{...}` is hashed:
 
 ```text
-cart:{tenant42:cart567}:items    -> hash "tenant42:cart567"
-cart:{tenant42:cart567}:total    -> hash "tenant42:cart567"
-cart:{tenant42:cart568}:items    -> hash "tenant42:cart568"
+cart:{tenant42:cart567}:items    -> hashes "tenant42:cart567"
+cart:{tenant42:cart567}:total    -> hashes "tenant42:cart567"
+cart:{tenant42:cart568}:items    -> hashes "tenant42:cart568"
 
-orders:tenant42:order1001       -> hash toàn bộ key
-orders:tenant42:order1002       -> hash toàn bộ key
+orders:tenant42:order1001        -> hashes entire key
+orders:tenant42:order1002        -> hashes entire key
 ```
 
-Cặp `cart:{tenant42:cart567}:items` và `cart:{tenant42:cart567}:total` có **cùng slot** nên dùng được thao tác đa key yêu cầu same slot khi driver/command hỗ trợ. Nhưng nếu dùng tag `{tenant42}` cho **mọi key của tenant 42**, tất cả key của tenant đó sẽ dồn một slot: traffic của tenant lớn gây hotspot.
+`cart:{tenant42:cart567}:items` and `cart:{tenant42:cart567}:total` share the **same slot**, enabling same-slot multi-key operations when supported by drivers/commands. However, tagging `{tenant42}` across **all keys of tenant 42** puts the entire tenant onto one slot: high-volume tenants cause hotspots.
 
-### 3.2. Khi nào cần cố ý cùng slot?
+### 3.2. When Should Keys Intentionally Share a Slot?
 
-- Một Lua script/transaction chỉ được phép chạm keys trong cùng slot.
-- Cần `MSET`/`MGET` atomic hoặc multi-key operation theo semantics native Redis Cluster.
-- Một nhóm nhỏ keys thuộc **cùng một aggregate**, ví dụ một cart có items + totals, có ranh giới business rõ.
+- A Lua script/transaction needs to touch multiple keys in the same slot.
+- Atomic `MSET`/`MGET` or multi-key commands are required under native Redis Cluster semantics.
+- A small group of keys belongs to the **same aggregate** (e.g., one cart's items + totals) with tight business bounds.
 
-**Không nên** hash tag theo toàn hệ thống `{orders}`, toàn tenant `{tenant42}` hay ngày `{2026-11-29}` nếu có lưu lượng lớn; đây chính là cách phá phân phối slot đồng đều.
+**Never** apply hash tags across the whole system `{orders}`, an entire tenant `{tenant42}`, or a date `{2026-11-29}` under heavy traffic; that destroys uniform slot distribution.
 
-### 3.3. Kiểm tra slot và node đích
+### 3.3. Checking Target Slots and Nodes
 
 ```bash
-# Chỉ dùng với endpoint/credential lab được phép.
-# Với direct connection dùng redis-cli -c để xử lý redirect.
+# Run only with authorized lab endpoints/credentials.
+# In direct connection mode, use redis-cli -c to follow redirects.
 redis-cli -c -h REDIS_CLUSTER_HOST -p 6379 \
   CLUSTER KEYSLOT 'cart:{tenant42:cart567}:items'
 redis-cli -c -h REDIS_CLUSTER_HOST -p 6379 \
   CLUSTER KEYSLOT 'cart:{tenant42:cart567}:total'
 
-# Với Tair proxy mode (chỉ khi instance hỗ trợ):
+# In Tair proxy mode (only if supported by instance):
 redis-cli -h REDIS_PROXY_HOST -p 6379 \
   INFO KEY 'cart:{tenant42:cart567}:items'
 ```
 
-Hai lệnh `CLUSTER KEYSLOT` đầu phải trả **cùng một số slot**. `INFO KEY` là lệnh mở rộng của Tair Proxy, có thể trả `slot` và `node_index`. Dùng credential từ secret store hoặc biến môi trường được bảo vệ; **không đưa mật khẩu vào command line, log hay bài nộp**. Nếu dùng TLS, áp dụng flags/certificate phù hợp với endpoint và client.
+The first two `CLUSTER KEYSLOT` commands must return the **exact same slot number**. `INFO KEY` is a Tair Proxy extension returning `slot` and `node_index`. Supply credentials via a secret store or protected environment variables; **never put passwords in command lines, logs, or submissions**. With TLS, apply endpoint-appropriate flags and certificates.
 
-## 4. Thiết kế tên key: namespace, cardinality và vòng đời
+## 4. Key Naming Design: Namespace, Cardinality, and Lifecycle
 
-Một key schema hữu ích phải phục vụ cả **truy vấn nghiệp vụ**, **phân bố tải**, **chi phí memory**, **quản lý TTL** và **migration**. Gợi ý:
+A sound key schema supports **business queries**, **load distribution**, **memory efficiency**, **TTL management**, and **migrations**. Suggested format:
 
 ```text
 <service>:<env>:<tenant>:<entity-type>:<entity-id>:<schema-version>
 ```
 
-Ví dụ:
+Examples:
 
-| Key | Value | TTL | Dùng để làm gì? |
+| Key | Value | TTL | Purpose |
 | --- | --- | --- | --- |
-| `catalog:prod:t42:product:1001:v3` | JSON nhỏ hoặc MessagePack | 10 phút ± jitter | Cache product detail |
-| `orders:prod:t42:order:5001:v1` | Summary DTO | 30 giây | Cache đọc order (nguồn đúng là RDS) |
-| `cart:prod:{t42:cart321}:items` | Hash của cart321 | 2 giờ theo hoạt động | Atomic update cùng aggregate |
-| `cart:prod:{t42:cart321}:total` | Amount summary | 2 giờ | Same slot với items |
-| `session:prod:t42:user:901` | Session token hash/opaque data | Theo session policy | Session lookup |
-| `ratelimit:prod:t42:user901:window202611290930` | Counter nhỏ | Kết thúc window | Phân bố theo user/time |
-| `stats:prod:sku1001:stripe:05` | Counter shard 05 | Theo retention | Ghi phân tán nếu cho phép eventual aggregate |
+| `catalog:prod:t42:product:1001:v3` | Small JSON or MessagePack | 10 min ± jitter | Product detail cache |
+| `orders:prod:t42:order:5001:v1` | Summary DTO | 30 seconds | Order read cache (RDS is authoritative) |
+| `cart:prod:{t42:cart321}:items` | Hash for cart321 | 2 hours sliding activity | Atomic updates on same aggregate |
+| `cart:prod:{t42:cart321}:total` | Amount summary | 2 hours | Same slot as items |
+| `session:prod:t42:user:901` | Session token hash/opaque data | Per session policy | Session lookup |
+| `ratelimit:prod:t42:user901:window202611290930` | Small counter | End of window | Distributed by user/time |
+| `stats:prod:sku1001:stripe:05` | Counter shard 05 | Per retention | Distributed writes if eventual totals suffice |
 
-**Sử dụng `{...}` có chủ ý.** Hệ thống lưu toàn bộ cart ở một key lớn có thể tăng big-key risk; chia từng cart theo ID thường tốt, nhưng một cart bất thường vẫn phải có limit số dòng.
+**Use `{...}` deliberately.** Storing an entire cart in one large key raises big-key risks; splitting by cart ID helps, yet abnormal carts must still cap item counts.
 
-### 4.1. Key names mang tính hợp đồng
+### 4.1. Key Names Are Contracts
 
-Trước khi phát hành một thay đổi key schema từ v1 sang v2:
+Before shipping a key schema change from v1 to v2:
 
-1. Ghi rõ component tạo key, consumer đọc key, TTL, owner và mức nhạy cảm.
-2. Dùng **namespace/version** để tránh hai ứng dụng ghi vào cùng key nhưng schema khác.
-3. Chọn migration: dual-read có fallback, dual-write có kiểm soát hoặc warm-up v2.
-4. Đánh giá tỷ lệ cache misses khi rollout gây thêm tải DB nguồn.
-5. Không xóa v1 sớm khi còn Pod cũ; chỉ cleanup theo plan/quota.
+1. Document producer components, consumers, TTL, owner, and sensitivity level.
+2. Include **namespace/version** so old and new app versions never collide on different schemas under the same key.
+3. Choose a migration strategy: dual-read with fallback, controlled dual-write, or v2 warm-up.
+4. Estimate extra DB load from cache misses during rollout.
+5. Do not delete v1 prematurely while old Pods are running; clean up per plan/quotas.
 
-**Tránh PII trong key** (email, số điện thoại, token raw) vì key có thể nằm trong logs, metrics và diagnostic Top Key; dùng surrogate ID/HMAC khi cần.
+**Avoid PII in keys** (emails, phone numbers, raw tokens) since key names appear in logs, metrics, and Top Key diagnostics; use surrogate IDs or HMACs instead.
 
-### 4.2. Cardinality và data skew
+### 4.2. Cardinality and Data Skew
 
-Một field `tenantId` có 10 tenant, trong đó tenant lớn nhất chiếm 90% traffic. Nếu hash theo tenant, 90% tải sẽ vào một slot/shard. Nếu hash theo **entity ID có đủ cardinality** (hàng triệu product/order/user IDs), traffic có cơ hội phân bố tốt hơn. Tuy nhiên sản phẩm trending `product:1001` vẫn có thể hot dù các product IDs khác phân bố đồng đều.
+Suppose `tenantId` has 10 tenants where the largest tenant accounts for 90% of traffic. Hashing by tenant sends 90% of load to one slot/shard. Hashing by a **high-cardinality entity ID** (millions of product/order/user IDs) spreads traffic much more evenly. Even then, a trending `product:1001` can still become hot while all other product IDs spread evenly.
 
-| Cách đặt key | Cơ hội phân bố | Nguy cơ |
+| Key Pattern | Distribution Potential | Risk |
 | --- | --- | --- |
-| `order:<unique-order-id>` | Tốt nếu order IDs đa dạng | Một order cực hot vẫn tập trung |
-| `product:<product-id>` | Tốt ở tổng thể; hot SKU vẫn single shard | Hot key read QPS |
-| `{tenant42}:order:<id>` | **Kém**: toàn tenant cùng slot | Tenant lớn gây nóng một shard |
-| `cart:{tenant42:cart321}:items` | Theo từng cart, keys liên quan cùng slot | Cart khổng lồ vẫn big key |
-| `rate:<tenant>:<user>:<window>` | Theo user/window | Nếu một user quá hot, counter vẫn nóng |
-| `rate:<tenant>:<global-window>` | Một key mỗi window | Toàn traffic cùng counter và slot |
+| `order:<unique-order-id>` | Good if order IDs are diverse | One ultra-hot order still concentrates |
+| `product:<product-id>` | Good overall; hot SKU hits single shard | Hot-key read QPS |
+| `{tenant42}:order:<id>` | **Poor**: entire tenant in one slot | Large tenant overloads one shard |
+| `cart:{tenant42:cart321}:items` | Per cart; related keys share slot | Huge single cart still a big key |
+| `rate:<tenant>:<user>:<window>` | Per user/window | One hyperactive user creates hot counter |
+| `rate:<tenant>:<global-window>` | One key per window | All traffic hits one counter and slot |
 
-## 5. Hot key, big key, data skew và cache stampede khác nhau thế nào?
+## 5. How Hot Keys, Big Keys, Data Skew, and Cache Stampedes Differ
 
-| Vấn đề | Định nghĩa | Dấu hiệu | Ví dụ |
+| Issue | Definition | Symptoms | Example |
 | --- | --- | --- | --- |
-| **Hot key** | Một key nhận request read/write quá cao hoặc có traffic bytes lớn | QPS/CPU/bandwidth lệch shard | `product:1001` được đọc 20.000 lần/s |
-| **Big key** | Value hoặc collection của một key chiếm nhiều RAM/bytes/members | Memory skew, slow `HGETALL`, network spikes | Hash một user chứa hàng triệu order IDs |
-| **Data skew** | Lượng key/memory/traffic phân bố không đều giữa shards | Shard A 90% RAM, B/C 30% | Hash tag quá rộng hoặc vài big keys |
-| **Cache penetration** | Query key không tồn tại liên tục đi xuyên cache xuống DB | Miss rate cao cho unknown IDs | Bot hỏi `product:-999` |
-| **Cache breakdown/stampede** | Key phổ biến hết TTL cùng lúc, nhiều callers rebuild | DB QPS đột ngột tăng sau expiry | Hot product cache expired |
-| **Cache avalanche** | Rất nhiều keys hết TTL hoặc cache service mất hàng loạt | DB miss burst trên nhiều keys | Warmed keys cùng TTL 10 phút |
+| **Hot key** | One key receives excessive read/write requests or byte traffic | Shard QPS/CPU/bandwidth imbalance | `product:1001` read 20,000 times/s |
+| **Big key** | A key's value or collection holds excessive RAM/bytes/members | Memory skew, slow `HGETALL`, network spikes | User Hash containing millions of order IDs |
+| **Data skew** | Uneven key/memory/traffic distribution across shards | Shard A at 90% RAM, B/C at 30% | Overly broad hash tags or a few big keys |
+| **Cache penetration** | Repeated queries for nonexistent keys bypass cache to DB | High miss rate on unknown IDs | Bots querying `product:-999` |
+| **Cache breakdown/stampede** | Popular key's TTL expires, many callers rebuild concurrently | Sudden DB QPS spike upon expiry | Hot product cache expires |
+| **Cache avalanche** | Massive keys expire together or cache service drops | Multi-key DB miss burst | Prewarmed keys share flat 10-min TTL |
 
-Không có một ngưỡng kích thước “big key” tuyệt đối cho mọi kiểu dữ liệu và instance. Tài liệu Top Key Statistics năm 2026 cho một số Tair memory-optimized minor versions định nghĩa threshold mặc định như **500 MB tổng memory** hoặc **1 MB trung bình mỗi field**, trong khi hot-key QPS mặc định là **5.000 QPS** khi tính năng hỗ trợ. Đây là **ngưỡng của công cụ**, không phải ngưỡng an toàn phổ quát; một key nhỏ 3.000 QPS vẫn có thể làm instance nhỏ nghẽn.
+There is no single universal "big key" threshold across all data types and instances. 2026 Top Key Statistics docs for certain Tair memory-optimized minor versions set default thresholds such as **500 MB total memory** or **1 MB average per field**, and a default hot-key threshold of **5,000 QPS** where supported. These are **tool defaults**, not universal safety limits; a small 3,000 QPS key can still saturate a small instance.
 
-### 5.1. Vì sao big key nguy hiểm ngay cả khi ít truy cập?
+### 5.1. Why Big Keys Are Dangerous Even When Rarely Accessed
 
-- `HGETALL`, `SMEMBERS`, `LRANGE 0 -1` trên collection khổng lồ có thể tạo payload lớn và block shard.
-- Key lớn làm shard memory vượt xa shards khác; eviction hoặc OOM xảy ra dù tổng cluster còn RAM.
-- Migration/reshard và serialization/deserialization tốn CPU/bandwidth; một key là đơn vị di chuyển nhỏ nhất.
-- `DEL` key lớn có thể tạo spike; dùng `UNLINK` khi driver/engine hỗ trợ để giải phóng bộ nhớ không đồng bộ.
-- Log/tracing ghi raw value lớn làm tăng chi phí và rò rỉ dữ liệu.
+- `HGETALL`, `SMEMBERS`, or `LRANGE 0 -1` on giant collections produce massive payloads and block the shard.
+- Large keys push one shard's RAM far past peers, triggering eviction or OOM despite cluster-wide headroom.
+- Migration/resharding and serialization consume heavy CPU/bandwidth; a single key is the smallest migration unit.
+- `DEL` on a huge key causes latency spikes; use `UNLINK` where supported to free memory asynchronously.
+- Logs/traces printing huge raw values bloat spend and leak data.
 
-### 5.2. Vì sao một hot key không được tự phân tán khi thêm shard?
+### 5.2. Why Adding Shards Does Not Distribute a Single Hot Key
 
-Trong Redis Cluster, một key chỉ thuộc **một hash slot**, và một slot chỉ có **một owner master tại một thời điểm**. Reshard có thể **chuyển** slot chứa hot key sang shard mới, nhưng không **nhân bản chính key** để chia read requests. Tăng node count tốt cho keyspace lớn đa dạng, không giải quyết tận gốc một key có lượng truy cập đơn lẻ vượt giới hạn shard.
+In Redis Cluster, one key belongs to **one hash slot**, and one slot has **one master owner at a time**. Resharding can **move** the hot slot to another shard, but cannot **split a single key** across shards to divide read requests. Adding nodes scales diverse keyspaces; it does not cure a single key whose traffic exceeds one shard's limits.
 
-## 6. Chẩn đoán hot/big keys trong Alibaba Cloud Console
+## 6. Diagnosing Hot/Big Keys in the Alibaba Cloud Console
 
-Theo tài liệu Tair tháng 08/2026, ưu tiên chức năng **Top Key Statistics** thay vì chạy toàn bộ lệnh scan trong Production. Quy trình:
+Per August 2026 Tair docs, prefer **Top Key Statistics** over running full keyspace scans in production. Workflow:
 
-1. Mở **Tair (Redis OSS-compatible) Console → Instances**, chọn đúng Region/instance ID.
-2. Chọn **CloudDBA → Top Key Statistics** (giao diện mới có thể ghi Real-time Key Analysis); xem hot keys theo **QPS**, **traffic**, big keys theo **memory** hoặc **member count**.
-3. Xem lịch sử quanh thời điểm lỗi, chọn đúng data node/shard, ghi timestamp, top key hashes, CPU, network, connections và latency.
-4. Dùng **Performance Monitoring** so CPU/memory/read QPS/write QPS/bandwidth **giữa shards**. Kiểm tra có một shard vượt 90% trong khi shards khác còn thấp không.
-5. Nếu memory lệch nhưng key count tương đối đều, nghi **big keys**; nếu key count cũng lệch, nghi **key naming/hash tags hoặc partitioning**.
-6. Xem **Slow Logs**, commands statistics và application traces để xác định `HGETALL`, `KEYS`, script nặng hay `GET` nhỏ nhưng lặp nhiều lần.
-7. Thử mitigation trên lab/canary; đo lại tại cùng workload trước khi nâng sản phẩm/instance.
+1. Open **Tair (Redis OSS-compatible) Console → Instances**, select Region and instance ID.
+2. Open **CloudDBA → Top Key Statistics** (newer UIs may show Real-time Key Analysis); inspect hot keys by **QPS** or **traffic**, and big keys by **memory** or **member count**.
+3. Inspect history around the incident window, choose the target data node/shard, and record timestamps, top key hashes, CPU, network, connections, and latency.
+4. Use **Performance Monitoring** to compare CPU/memory/read QPS/write QPS/bandwidth **across shards**. Check if one shard exceeds 90% while peers sit low.
+5. If memory skews while key counts are even, suspect **big keys**; if key counts also skew, suspect **key naming/hash tags or partitioning**.
+6. Inspect **Slow Logs**, command stats, and app traces to spot `HGETALL`, `KEYS`, heavy scripts, or tiny `GET`s repeated massively.
+7. Test mitigations in lab/canary and re-measure on the same workload before resizing production specs.
 
-### 6.1. Giới hạn của công cụ Top Key
+### 6.1. Limitations of Top Key Tools
 
-- Chỉ thống kê các keys được **client truy cập gần đây**; không phải danh sách mọi key trong database.
-- Với một số editions, hiển thị top **50 hot keys** theo QPS và nhiều top big keys theo cấu trúc/threshold; phiên bản cũ có giới hạn nhỏ hơn.
-- Dữ liệu lịch sử trong tài liệu có thể giữ **4 ngày**; sau restart/failover thống kê có thể bị reset.
-- Tính năng **Offline Full Key Analysis** dùng RDB backup, không real-time, có độ trễ và không được hỗ trợ trên mọi disk-based instance.
-- Các tính năng high-traffic detection, Hot Key cache hoặc hotkey threshold phụ thuộc Redis OSS edition/Tair Enterprise, series và engine minor version.
+- Tracks only **recently client-accessed** keys, not an inventory of every key in the DB.
+- On some editions, displays the top **50 hot keys** by QPS and top big keys by type/threshold; older versions show fewer.
+- Docs state history is retained for roughly **4 days**; restarts/failovers can reset stats.
+- **Offline Full Key Analysis** parses RDB backups, is not real-time, incurs delay, and is unsupported on some disk-based instances.
+- High-traffic detection, Hot Key cache, or hotkey thresholds depend on Redis OSS/Tair Enterprise, series, and engine minor version.
 
-Không tuyên bố “không có hot key” chỉ vì bảng Top Key rỗng: có thể chưa được truy cập, chưa đủ ngưỡng hoặc tính năng chưa hỗ trợ.
+Never declare "no hot keys exist" solely because the Top Key table is empty: keys might be unaccessed, below threshold, or unsupported by the edition.
 
-### 6.2. Lệnh chỉ đọc và rủi ro khi chạy
+### 6.2. Read-Only Commands and Execution Risks
 
 ```bash
-# Với credential qua REDISCLI_AUTH được cấp từ secret manager; không lộ trong log.
+# Supply credentials via REDISCLI_AUTH from a secret manager; never expose in logs.
 redis-cli -c -h REDIS_CLUSTER_HOST -p 6379 INFO
 redis-cli -c -h REDIS_CLUSTER_HOST -p 6379 CLUSTER INFO
 redis-cli -c -h REDIS_CLUSTER_HOST -p 6379 CLUSTER SLOTS
 redis-cli -c -h REDIS_CLUSTER_HOST -p 6379 CLUSTER KEYSLOT 'product:1001'
 
-# Trên đúng key lab đã xác minh:
+# On verified lab keys only:
 redis-cli -c -h REDIS_CLUSTER_HOST -p 6379 TYPE 'catalog:lab:product:1001'
 redis-cli -c -h REDIS_CLUSTER_HOST -p 6379 TTL 'catalog:lab:product:1001'
 redis-cli -c -h REDIS_CLUSTER_HOST -p 6379 STRLEN 'catalog:lab:product:1001'
 ```
 
-Các lệnh `CLUSTER *`, `INFO KEY` có thể bị hạn chế theo proxy/engine/version và ACL. `STRLEN` chỉ dành cho `string`; với `hash/list/set/zset/stream` dùng `HLEN/LLEN/SCARD/ZCARD/XLEN` để đếm phần tử.
+`CLUSTER *` and `INFO KEY` may be restricted depending on proxy/engine/version and ACLs. `STRLEN` works on `string` only; for `hash/list/set/zset/stream`, use `HLEN/LLEN/SCARD/ZCARD/XLEN` to count elements.
 
 ```bash
-# Chỉ chạy lab hoặc cửa sổ giám sát có phê duyệt:
+# Run only in lab or an approved maintenance window:
 redis-cli -c -h REDIS_CLUSTER_HOST -p 6379 --bigkeys
 redis-cli -c -h REDIS_CLUSTER_HOST -p 6379 --memkeys
 redis-cli -c -h REDIS_CLUSTER_HOST -p 6379 --hotkeys
 ```
 
-Các chế độ `--bigkeys/--memkeys/--hotkeys` quét keyspace và có thể tốn tài nguyên/không chính xác, tùy Redis version và thiết lập tracking. Tránh `KEYS *`, `MONITOR` kéo dài, `DEBUG OBJECT` hoặc `MEMORY USAGE` trên collection khổng lồ ở Production. Nếu cần scan, dùng `SCAN` incremental với rate limit và xem mỗi shard trong direct cluster.
+`--bigkeys/--memkeys/--hotkeys` scan the keyspace and can consume significant resources or yield approximate results depending on Redis version and tracking settings. Avoid `KEYS *`, prolonged `MONITOR`, `DEBUG OBJECT`, or `MEMORY USAGE` on huge production collections. When scanning is mandatory, run rate-limited incremental `SCAN` per shard in direct cluster mode.
 
-## 7. Giảm read-hot: cache gần ứng dụng, phân bản và proxy query cache
+## 7. Mitigating Read-Hot Keys: App-Local Cache, Key Copies, and Proxy Query Cache
 
-Một sản phẩm hot có 20.000 `GET product:1001` mỗi giây, mỗi response 4 KiB. Chỉ riêng payload có thể tương đương khoảng **78 MiB/s** từ shard (20.000 × 4 KiB), trước overhead/protocol. Phần lớn kết quả không thay đổi giữa các requests, vì vậy **giảm số lần gọi vào shard** có thể hiệu quả hơn tăng tổng số shards.
+Suppose a hot product receives 20,000 `GET product:1001` per second at 4 KiB per reply. Payload alone approaches **78 MiB/s** from that shard (20,000 × 4 KiB) before protocol overhead. Because most replies don't change between requests, **cutting calls reaching the shard** outperforms adding shards.
 
-### 7.1. Lựa chọn theo yêu cầu fresh data
+### 7.1. Choosing Mitigations by Freshness Needs
 
-| Biện pháp | Tác động | Độ mới dữ liệu | Mức phức tạp |
+| Mitigation | Impact | Data Freshness | Complexity |
 | --- | --- | --- | --- |
-| **Local L1 cache** trong từng API Pod | Nhiều GET dừng ngay ở process, giảm Redis QPS | Có cửa sổ stale theo TTL/invalidation | Trung bình, phải xử lý đa Pods |
-| **Tair Proxy Query Cache** | Proxy cache result của hot requests, giảm tải data shard | Có thể stale trong thời gian cache | Thấp–trung bình nếu edition hỗ trợ |
-| **Read/write splitting** | Đẩy một phần read tới read-only nodes của shard | Phụ thuộc replica lag và routing | Trung bình, cần kiểm chứng consistency |
-| **Controlled replica keys** | Tạo nhiều bản copy cùng content ở keys thuộc slots khác nhau | Stale nếu đồng bộ copies chậm | Cao, cần app code/version |
-| **CDN/HTTP cache** | Đẩy read gần client hơn nếu data public/cacheable | Cache headers/TTL | Phù hợp catalog public, không dùng cho dữ liệu riêng |
-| **Rate limiting/queue** | Hạn chế traffic quá mức, bảo vệ DB/cache | Có thể trả 429/degrade | Phải công bố giới hạn và UX |
+| **Local L1 cache** per API Pod | Many GETs resolve in-process, slashing Redis QPS | Stale window bounded by TTL/invalidation | Medium; must coordinate across Pods |
+| **Tair Proxy Query Cache** | Proxy caches hot request replies, offloading shards | Stale during proxy cache window | Low–medium if edition supports it |
+| **Read/write splitting** | Offloads reads to read-only shard replicas | Dependent on replica lag and routing | Medium; verify consistency |
+| **Controlled replica keys** | Multiple copies of same content across distinct slots | Stale if copies sync unevenly | High; requires app code/versioning |
+| **CDN/HTTP cache** | Pushes public/cacheable reads closer to clients | Cache headers/TTL | Suits public catalogs; never for private data |
+| **Rate limiting/queueing** | Caps excessive traffic, protects DB/cache | Can return 429/degrade | Must communicate limits and UX |
 
-### 7.2. L1 cache trong ACK Pods
+### 7.2. L1 Cache Inside ACK Pods
 
 ```text
-API request -> Caffeine/L1 cache (TTL 200–500 ms ví dụ)
+API request -> Caffeine/L1 cache (e.g., 200–500 ms TTL)
                   |
-                  +-- hit -> trả kết quả tại Pod
+                  +-- hit -> serve directly from Pod
                   |
                   +-- miss -> Redis/Tair Cluster
                                    |
-                                   +-- hit -> trả và warm L1
+                                   +-- hit -> return and warm L1
                                    +-- miss -> RDS/PolarDB source -> fill cache
 ```
 
-**Ưu điểm:** mỗi Pod có thể hấp thụ nhiều lượt đọc cùng sản phẩm trong một khoảng ngắn. **Nhược điểm:** nhiều Pods có bản sao khác nhau, invalidate theo event có độ trễ, memory process tăng và khi HPA scale-out sẽ có đợt cold cache.
+**Pros:** each Pod absorbs repeated reads over short bursts. **Cons:** Pods hold diverging copies, event-driven invalidation lags, JVM heap grows, and HPA scale-out creates cold caches.
 
-Với product detail ít thay đổi, TTL 300 ms–vài giây có thể là trade-off hợp lý. Với inventory/payment balance, không dùng L1 eventual cache để quyết định **có còn hàng, có đủ tiền hoặc có được thu phí**.
+For rarely changing product details, a 300 ms–few-second TTL can be a sensible trade-off. For inventory or payment balances, never trust eventual L1 caches to decide **stock availability, funds, or charging**.
 
-Để giảm rebuild đồng thời: dùng singleflight ở **mỗi Pod** cho cùng key (một request load, các request khác chờ kết quả) và đặt TTL ngẫu nhiên/jitter cho L1. Giới hạn kích thước L1 và cảnh báo heap usage khi có hàng triệu keys.
+To prevent concurrent rebuilds: apply **per-Pod** singleflight on the same key (one loader runs, others wait) and add L1 TTL jitter. Cap L1 size and alert on heap pressure if millions of keys exist.
 
 ### 7.3. Tair Proxy Query Cache
 
-Theo tài liệu **Tair Proxy features** tháng 04/2026, Tair Enterprise memory-optimized/persistent memory-optimized trong những mode hỗ trợ có thể bật tham số **`query_cache_enabled`**. Proxy cache **request và kết quả**, không sao chép nguyên toàn bộ key vào proxy. Theo cấu hình được hỗ trợ, `query_cache_expire` có khoảng **100–60.000 ms**, mặc định 1.000 ms; cache bị disabled theo mặc định.
+Per **Tair Proxy features** docs (April 2026), supported Tair Enterprise memory-optimized / persistent-memory-optimized proxy modes can enable **`query_cache_enabled`**. The proxy caches **requests and replies** rather than copying entire keys. On supported setups, `query_cache_expire` ranges roughly **100–60,000 ms** (default 1,000 ms); disabled by default.
 
-**Cảnh báo nhất quán:** khi backend value thay đổi, proxy cached response **không được cập nhật ngay**; các request trong TTL có thể đọc stale. Không bật cho stock, limit, payment hoặc user privileges nếu yêu cầu strong read consistency. Kiểm tra edition/engine version và giới hạn per-thread memory trước khi dùng:
+**Consistency warning:** when backend values mutate, proxy-cached responses **do not update immediately**; requests within the TTL receive stale replies. Never enable it for stock, limits, payments, or user privileges needing strong read consistency. Check edition/engine version and per-thread memory caps before enabling:
 
 ```text
-query_cache_enabled: 1          # tham số Tair Proxy, CHỈ minh họa
-query_cache_expire: 300         # 300 ms (không phải mọi instance hỗ trợ)
-query_cache_mode: 0            # chỉ cache hotkey do shard phát hiện
+query_cache_enabled: 1          # Tair Proxy parameter, ILLUSTRATIVE ONLY
+query_cache_expire: 300         # 300 ms (not supported on all instances)
+query_cache_mode: 0             # cache only shard-detected hotkeys
 ```
 
-Đây **không phải YAML apply trực tiếp**. Thay đổi thông qua parameter configuration của đúng instance theo change management. Có thể dùng lệnh Tair-specific `QUERYCACHE INFO`/`QUERYCACHE KEYS` khi instance hỗ trợ để xem hoạt động; không áp dụng trên Redis OSS/direct mode.
+This is **not directly applyable YAML**. Change settings via the instance's parameter console under change management. Where supported, Tair-specific `QUERYCACHE INFO`/`QUERYCACHE KEYS` inspect activity; unavailable on Redis OSS/direct mode.
 
-### 7.4. Copy hot key sang nhiều slots (chỉ khi chấp nhận stale)
+### 7.4. Replicating Hot Keys Across Multiple Slots (Only If Staleness Is Acceptable)
 
-Thay vì một `catalog:product:1001`, thử nhiều bản:
+Instead of one `catalog:product:1001`, maintain N copies:
 
 ```text
 catalog:product:1001:replica:0
@@ -317,27 +317,27 @@ catalog:product:1001:replica:2
 catalog:product:1001:replica:3
 ```
 
-Các key này không dùng cùng hash tag nên có **khả năng** rơi ở nhiều slots/shards; phải dùng `CLUSTER KEYSLOT` xác minh, vì khác tên không bảo đảm khác shard. Client chọn replica dựa trên `hash(userId) % 4` hoặc chọn được điều phối; không để mọi client chọn `replica:0`.
+Because these omit shared hash tags, they **can** land on different slots/shards; verify via `CLUSTER KEYSLOT`, since distinct names don't guarantee distinct shards. Clients pick a replica via `hash(userId) % 4` or coordinated selection—never let all clients hit `replica:0`.
 
-**Khó nhất là nhất quán:** khi product đổi giá, phải update/invalidate cả 4 bản. Giải pháp tốt hơn trong một số hệ thống là lưu dữ liệu theo **immutable versioned keys** và dùng một pointer/currentVersion có TTL ngắn; nhưng pointer bản thân cũng có thể hot. Nếu business không chịu stale, tránh replica keys cho giá cuối/stock và đọc nguồn có transaction.
+**Hardest challenge is consistency:** price updates must update/invalidate all 4 copies. A cleaner variant in some systems writes **immutable versioned keys** behind a short-TTL `currentVersion` pointer—though the pointer itself can turn hot. If strict accuracy is mandatory, avoid replica keys for final prices/stock and query the transactional source.
 
-### 7.5. Chọn hành động theo loại read-hot
+### 7.5. Action Matrix by Read-Hot Workload
 
-| Workload | Ưu tiên | Tránh |
+| Workload | Prefer | Avoid |
 | --- | --- | --- |
-| Trending product/catalog public | CDN/HTTP, L1 TTL ngắn, Tair query cache có điều kiện | Ép mọi request xuống một shard |
-| Session lookup | Key theo session ID, L1 rất ngắn nếu policy cho phép | L1 lâu khiến logout/revoke không hiệu lực |
-| Stock quantity | Đọc cached hints, xác nhận bằng transaction nguồn khi checkout | Quyết định oversell từ stale cache |
-| Config flags | Versioned L1 + invalidation | Dùng cache cũ cho quyền truy cập nghiêm ngặt |
-| Global leaderboard | Paginate/top-N và precompute | `ZRANGE 0 -1` liên tục trên sorted set khổng lồ |
+| Trending public catalog/products | CDN/HTTP, short L1 TTL, conditional Tair query cache | Funneling every request onto one shard |
+| Session lookup | Keyed by session ID; ultra-short L1 only if policy permits | Long L1 breaking logout/revocation |
+| Stock display | Cached hint reads, re-verified via source transaction at checkout | Overselling from stale cache |
+| Config flags | Versioned L1 + invalidation | Serving stale cache for strict access controls |
+| Global leaderboard | Paginated/top-N and precomputed snapshots | Repeated `ZRANGE 0 -1` on giant sorted sets |
 
-## 8. Write-hot: counter, inventory và yêu cầu nguyên tử
+## 8. Write-Hot Workloads: Counters, Inventory, and Atomicity
 
-**Write-hot khác read-hot.** Thêm L1 cache không giảm `INCR` thật. Nếu mọi request mua sản phẩm 1001 đều thao tác `DECR stock:1001`, cùng một key và một shard sẽ tiếp nhận toàn bộ write traffic.
+**Write-hot differs from read-hot.** Adding L1 caches does not eliminate real `INCR` mutations. If every purchase of product 1001 executes `DECR stock:1001`, one key and one shard absorb all write traffic.
 
-### 8.1. Rate-limit counter có thể phân tán theo user/window
+### 8.1. Rate-Limit Counters Distributed by User/Window
 
-Thay `rate:global:202611290930` bằng:
+Replace `rate:global:202611290930` with:
 
 ```text
 rate:api:prod:t42:user901:202611290930
@@ -345,11 +345,11 @@ rate:api:prod:t42:user902:202611290930
 rate:api:prod:t42:user903:202611290930
 ```
 
-Mỗi user/window là một key nên tải tự nhiên phân bố. Tuy nhiên **global rate limit cho cả tenant** không thể được đảm bảo chỉ bằng việc đếm rời rạc rồi cộng bất đồng bộ nếu yêu cầu giới hạn cứng. Có thể dùng token bucket ở edge/gateway, phân tầng quotas hoặc rate limiting service có consistency đã định nghĩa.
+Each user/window gets its own key, distributing load naturally. However, a **strict global rate limit across an entire tenant** cannot be enforced reliably by counting disjoint keys and summing asynchronously if hard caps are required. Use edge/gateway token buckets, hierarchical quotas, or consistency-defined rate-limiting services.
 
-### 8.2. Stripe counters cho thống kê không cần tức thời
+### 8.2. Striped Counters for Non-Instant Analytics
 
-Một `views:sku1001` tăng 50.000 lần/s có thể chia thành `views:sku1001:stripe:0..15` và cộng dồn khi báo cáo:
+A `views:sku1001` key incremented 50,000 times/s can be split into `views:sku1001:stripe:0..15` and summed on read:
 
 ```text
 write event -> stripeIndex = stableHash(eventId) % 16
@@ -359,26 +359,26 @@ read approximate total:
            -> sum(GET all stripe keys)
 ```
 
-Đặt keys **không có hashtag chung `{sku1001}`** nếu mục tiêu là trải slots! `MGET` đa slot trong native Redis Cluster có thể trả CROSSSLOT; ứng dụng dùng pipelined individual GET theo slot/node, hoặc Tair Proxy multi-key feature đúng mode. Tổng qua nhiều slots **không phải một atomic snapshot**: trong lúc đọc, writers vẫn tăng; chỉ phù hợp telemetry/views với độ trễ/chấp nhận sai số đã định nghĩa.
+Omit any shared `{sku1001}` hash tag if the goal is spreading across slots! Cross-slot `MGET` fails with `CROSSSLOT` in native Redis Cluster; pipeline individual GETs per slot/node or check Tair Proxy multi-key support. Summing across slots is **not an atomic snapshot**: writers keep incrementing during reads; suitable only for telemetry/view counts with defined error/delay tolerance.
 
-### 8.3. Flash-sale inventory cần độ chính xác cao
+### 8.3. Flash-Sale Inventory Requires High Accuracy
 
-Một stock counter không thể đơn giản tách thành 16 stripes rồi đọc `SUM` để quyết định còn hàng: hai người mua có thể cùng thấy đủ và tạo **overselling**.
+A stock counter cannot simply split into 16 stripes and read `SUM` to check availability: two concurrent buyers can both see stock and cause **overselling**.
 
-Những lựa chọn thực tế:
+Practical options:
 
-1. **RDS/PolarDB authoritative transaction:** sử dụng row lock hoặc conditional update để bảo đảm `stock >= qty`; Redis chỉ làm read cache/hint.
-2. **Atomically decrement trên một shard:** dùng Lua/single-key atomic operation có điều kiện; hiệu quả khi throughput trong giới hạn shard, có cơ chế idempotent request ID.
-3. **Preallocated stock buckets:** phân bổ stock vào các buckets/partitions có tổng không vượt tồn kho và giao mỗi request tới bucket phù hợp; cần phân phối quota và reconciliation chính xác, nhiều độ phức tạp.
-4. **Serialize qua queue:** event từ gateway vào MNS/RocketMQ/consumer partitions theo SKU, một hoặc ít workers xử lý authoritative stock theo thứ tự; tăng latency nhưng kiểm soát overselling.
+1. **Authoritative RDS/PolarDB transaction:** row locks or conditional updates enforcing `stock >= qty`; Redis serves only as a display hint.
+2. **Single-shard atomic decrement:** conditional Lua/single-key atomic ops; works while within one shard's throughput, paired with idempotent request IDs.
+3. **Preallocated stock buckets:** partition stock into buckets/partitions summing to no more than real stock and route requests per bucket; requires careful quota allocation/reconciliation and adds complexity.
+4. **Queue serialization:** gateway routes events into SKU-partitioned MNS/RocketMQ consumers where one or few workers process authoritative stock sequentially; raises latency while strictly preventing overselling.
 
-**Không dùng Redis `DECR` đơn lẻ để tạo charge/order một lần duy nhất.** Nếu client timeout sau khi DECR đã thành công, retry DECR có thể giảm kho hai lần. Thiết kế idempotency ledger/request ID và transaction nguồn; nếu dùng Lua, tất cả keys liên quan phải cùng slot theo Redis Cluster và script vẫn không thay ACID với RDS/payment.
+**Never rely on bare Redis `DECR` to charge/place an order once.** If the client times out after `DECR` succeeds, retrying `DECR` deducts stock twice. Maintain an idempotency ledger/request ID and source transactions; in Lua, all referenced keys must share a Redis Cluster slot, and scripts still do not replace RDS/payment ACID.
 
-### 8.4. Lua trong cùng hash slot: ví dụ ràng buộc
+### 8.4. Same-Slot Lua Constraint Example
 
 ```lua
--- Pseudocode Lua chỉ minh họa atomic single-shard stock guard.
--- KEYS[1] = stock count, KEYS[2] = request marker (cùng hash tag).
+-- Lua pseudocode illustrating an atomic single-shard stock guard only.
+-- KEYS[1] = stock count, KEYS[2] = request marker (same hash tag).
 -- ARGV[1] = quantity, ARGV[2] = marker TTL seconds.
 if redis.call('EXISTS', KEYS[2]) == 1 then
     return 'DUPLICATE'
@@ -392,26 +392,26 @@ redis.call('SET', KEYS[2], 'RESERVED', 'EX', tonumber(ARGV[2]))
 return 'RESERVED'
 ```
 
-Hai keys phải cùng tag, ví dụ `stock:{tenant42:sku1001}:available` và `stock:{tenant42:sku1001}:req:<requestId>`, nên cùng slot. **Đây là demo logic, chưa đủ Production**: cần TTL phù hợp, validation, ledger lâu dài, xử lý lỗi client sau khi script chạy, restock/cancel/reconcile, không dùng Redis như bản ghi tiền hoặc nguồn tồn kho duy nhất.
+Both keys must share a tag, e.g., `stock:{tenant42:sku1001}:available` and `stock:{tenant42:sku1001}:req:<requestId>`, co-locating them on one slot. **This is logic demo only, not production-ready**: you need proper TTLs, validation, durable ledgers, timeout handling post-script, restock/cancel/reconcile flows, and never treat Redis as the sole financial or stock record.
 
-## 9. Tách big keys, quản lý collection và offload dữ liệu
+## 9. Splitting Big Keys, Bounding Collections, and Offloading Data
 
-**Big key là vấn đề về cấu trúc và dung lượng một key**, khác trường hợp một key nhỏ rất hot. Những hướng xử lý:
+**Big keys are structural and capacity issues on a single key**, distinct from tiny hot keys. Mitigations:
 
-| Loại | Anti-pattern | Cách cải tiến |
+| Type | Anti-Pattern | Improvement |
 | --- | --- | --- |
-| String | Lưu file ảnh/PDF/giấy tờ lớn | Đưa payload vào OSS, Redis chỉ giữ object ID, metadata nhỏ |
-| Hash | `user:42:all-orders` chứa hàng triệu fields | Chia theo user+tháng, bucket/scope, lưu dữ liệu gốc ở DB |
-| List | Queue phình vô hạn do consumer lỗi | Dùng MNS/RocketMQ, giới hạn queue length và checkpoint |
-| Set | Một set chứa toàn bộ active users của site | Partition theo tenant/time và batch cleanup |
-| Sorted Set | Leaderboard khổng lồ, mỗi lần gọi `ZRANGE 0 -1` | Pagination/top-N, phân league/region/window |
-| Stream | `XADD` tăng mãi, không có trimming | Retention/consumer group, `MAXLEN` có kiểm soát |
+| String | Storing large images/PDFs/documents | Move payloads to OSS; keep only object ID and small metadata in Redis |
+| Hash | `user:42:all-orders` holding millions of fields | Split by user+month, buckets/scope; store full history in DB |
+| List | Queue growing unbounded when consumers fail | Use MNS/RocketMQ; cap queue length and checkpoint |
+| Set | One Set holding every active user on the site | Partition by tenant/time and batch-clean |
+| Sorted Set | Giant leaderboard calling `ZRANGE 0 -1` every read | Paginate/top-N, shard by league/region/window |
+| Stream | `XADD` growing forever without trimming | Retention/consumer groups, controlled `MAXLEN` |
 
-### 9.1. Phân Hash lớn thành nhiều keys
+### 9.1. Sharding a Large Hash Across Multiple Keys
 
 ```text
 BAD:
-  orders:all:2026         -> Hash nhiều triệu fields
+  orders:all:2026         -> Hash with millions of fields
 
 BETTER:
   orders:t42:2026-11:bucket:00
@@ -420,78 +420,78 @@ BETTER:
   orders:t42:2026-11:bucket:31
 ```
 
-Bucket index theo hash(orderId) giúp tránh toàn bộ data dồn một slot. **Không đặt tag `{t42:2026-11}` trên mọi bucket**, vì như vậy 32 buckets vẫn cùng slot. Việc tách dữ liệu làm thay đổi cách list, sort và range query; nếu business cần SQL `WHERE`, nên để RDS/PolarDB lưu full dataset và Redis chỉ cache từng record.
+Bucket indexing by `hash(orderId)` prevents cramming everything into one slot. **Do not place `{t42:2026-11}` on every bucket**, or all 32 buckets land on the same slot. Splitting changes listing, sorting, and range queries; if SQL `WHERE` queries are needed, keep full datasets in RDS/PolarDB and cache individual records in Redis.
 
-### 9.2. Tránh lệnh quét/blocking trên Production
-
-```text
-Tránh: KEYS *, HGETALL huge-hash, SMEMBERS huge-set, LRANGE 0 -1
-Ưu tiên: SCAN, HSCAN, SSCAN, ZSCAN với COUNT có kiểm soát;
-         pagination, smaller values, set TTL, UNLINK khi phù hợp.
-```
-
-`SCAN` không bảo đảm snapshot nhất quán khi keyspace thay đổi, có thể trả trùng hoặc bỏ sót tùy thời điểm. Nếu dùng `SCAN` để migrate/cleanup, phải implement idempotency và checkpoint. `UNLINK` giảm blocking khi xóa, nhưng không phải thao tác khôi phục và có thể làm mất dữ liệu cache; chỉ dùng đúng key đã phê duyệt.
-
-### 9.3. Compression và schema
-
-JSON object 50 KiB có thể giảm kích thước nhờ schema tối giản, Protobuf/MessagePack hoặc compression; nhưng CPU serialize/decompress, network và memory fragmentation vẫn quan trọng. Benchmark p95 latency end-to-end trước khi bật compression đại trà, không chỉ nhìn bytes tiết kiệm.
-
-## 10. Cache penetration, breakdown và avalanche: ba dạng miss khác nhau
-
-### 10.1. Cache penetration: key không tồn tại
-
-Bot liên tục truy vấn `GET /products/invalid-id`. Cache miss → RDS query trả 404 → lần sau vẫn miss → RDS chịu tải không cần thiết.
-
-Biện pháp: **input validation**, negative caching có TTL ngắn (ví dụ marker `NOT_FOUND` 15–60 giây), Bloom filter nếu keyspace đủ ổn định và có chiến lược cập nhật khi dữ liệu mới xuất hiện, rate-limit tại gateway. **Bloom filter có false positives** (có thể cho qua ID không tồn tại) và việc xóa/update cần xử lý riêng; không dùng làm nguồn xác thực quyền truy cập.
-
-### 10.2. Cache breakdown/stampede: hot key hết hạn
+### 9.2. Avoid Scanning/Blocking Commands in Production
 
 ```text
-T0: hot product:1001 cache hết TTL
-T1: 5.000 concurrent GET -> cache miss
-T2: 5.000 callers đều SELECT RDS product:1001
-T3: DB connection pool đầy, latency spike
+Avoid:  KEYS *, HGETALL huge-hash, SMEMBERS huge-set, LRANGE 0 -1
+Prefer: SCAN, HSCAN, SSCAN, ZSCAN with bounded COUNT;
+        pagination, smaller values, TTLs, and UNLINK where supported.
 ```
 
-Giải pháp:
+`SCAN` does not guarantee a consistent snapshot while keys mutate, and may return duplicates or skip entries. If using `SCAN` for migrations/cleanup, implement idempotency and checkpoints. `UNLINK` lowers blocking during deletion, yet is irreversible and drops cached data—run only on approved keys.
 
-- **Singleflight** trong mỗi Pod và/hoặc distributed rebuild lease với TTL có giới hạn.
-- **Stale-while-revalidate** đối với dữ liệu có thể cũ, có hard deadline và quyền trả stale rõ.
-- **Cache warming** trước flash sale, nhưng không tạo hàng loạt keys cùng TTL.
-- **Rate-limit/backpressure** trên DB fallback và circuit breaker khi nguồn quá tải.
-- **Jitter TTL** và logical expiration để tránh nhiều workers cùng rebuild.
+### 9.3. Compression and Schema Tightening
 
-### 10.3. Cache avalanche: nhiều keys hết hạn đồng thời
+A 50 KiB JSON object can shrink via minimal schemas, Protobuf/MessagePack, or compression; however, serialization/decompression CPU, network, and fragmentation still matter. Benchmark end-to-end p95 latency before rolling out compression broadly—never look solely at bytes saved.
 
-Ví dụ job warm-up tạo 100.000 product keys lúc 09:00, tất cả `EX 600`. Lúc 09:10, gần như đồng thời tất cả hết hạn → DB bị flood. Giải pháp: TTL jitter theo key, phân tán warm-up, ưu tiên app fallbacks không vượt database capacity, cache prefetch cho top products và thực hành chaos khi cache unavailable.
+## 10. Cache Penetration, Breakdown, and Avalanche: Three Distinct Miss Patterns
 
-**Không tăng TTL mọi key lên “vô hạn” để chữa avalanche:** dữ liệu có thể sai, không được invalidate và tăng chi phí memory; hãy phân loại freshness và failure handling.
+### 10.1. Cache Penetration: Nonexistent Keys
 
-### 10.4. Distributed rebuild lock: giới hạn rõ
+Bots repeatedly request `GET /products/invalid-id`. Cache misses → RDS returns 404 → next request misses again → unnecessary RDS load.
+
+Mitigations: **input validation**, short-TTL negative caching (e.g., `NOT_FOUND` marker for 15–60 s), Bloom filters if the keyspace is stable and updated cleanly, and gateway rate limiting. **Bloom filters have false positives** (occasionally passing nonexistent IDs) and require deletion/update strategies; never use them as authorization sources.
+
+### 10.2. Cache Breakdown/Stampede: Hot Key Expiration
+
+```text
+T0: hot product:1001 cache TTL expires
+T1: 5,000 concurrent GETs -> cache miss
+T2: 5,000 callers all SELECT RDS product:1001
+T3: DB connection pool saturates, latency spikes
+```
+
+Mitigations:
+
+- Per-Pod **singleflight** and/or a bounded-TTL distributed rebuild lease.
+- **Stale-while-revalidate** for staleness-tolerant data with explicit hard deadlines and stale rules.
+- **Cache warming** before flash sales without assigning identical TTLs.
+- **Rate limits/backpressure** on DB fallbacks and circuit breakers when sources overload.
+- **TTL jitter** and logical expiration to prevent concurrent rebuilds.
+
+### 10.3. Cache Avalanche: Massive Simultaneous Expirations
+
+Suppose a warmup job inserts 100,000 product keys at 09:00, all `EX 600`. At 09:10 they expire simultaneously → DB floods. Fix with per-key TTL jitter, staggered warm-ups, DB-capacity-capped app fallbacks, top-product prefetching, and chaos testing for cache outages.
+
+**Never set "infinite TTL" on everything to cure avalanches:** data goes stale, misses invalidation, and balloons memory; classify freshness and failure handling instead.
+
+### 10.4. Distributed Rebuild Lock: Clear Limits
 
 ```text
 SET cache:rebuild:product1001 <random-token> NX PX 3000
 ```
 
-Chỉ một builder nhận `OK`; các callers khác chờ có timeout hoặc trả stale. Khi release lock phải **so đúng token rồi xóa nguyên tử** bằng Lua/primitive được hỗ trợ; không `DEL` khóa của worker khác khi lease đã hết và được cấp lại. Với RDS side effects hoặc inventory, lock Redis có TTL **không thay** transaction/idempotency/fencing của authoritative database.
+Only one builder receives `OK`; other callers wait with timeouts or serve stale. On release, **verify token ownership and delete atomically** via Lua/supported primitives; never `DEL` another worker's lock if your lease expired. For RDS side effects or inventory, a TTL-based Redis lock **does not replace** authoritative DB transactions/idempotency/fencing.
 
-## 11. TTL, eviction và key lifecycle ảnh hưởng trực tiếp đến phân bố tải
+## 11. TTL, Eviction, and Key Lifecycle Directly Shape Load Distribution
 
-### 11.1. TTL theo nhu cầu nghiệp vụ
+### 11.1. TTL by Business Requirement
 
-| Dữ liệu | TTL minh họa | Chọn dựa trên |
+| Data | Illustrative TTL | Determined By |
 | --- | --- | --- |
-| Product catalog public | 5–20 phút, có jitter | Tần suất thay đổi giá/mô tả và invalidation |
-| Stock display hint | Vài giây hoặc push invalidation | Không dùng làm nguồn quyết định checkout |
-| Order summary | 10–60 giây | Read-after-write và session consistency |
-| Session | Theo idle/hard timeout của chính sách bảo mật | Logout/revocation, hết hạn |
-| User rate-limit window | Đến khi kết thúc window + buffer | Không giữ counter vô hạn |
-| Negative cache | 15–60 giây | Mức chấp nhận trễ khi ID mới xuất hiện |
-| Leaderboard | Theo chu kỳ cập nhật | Trade-off freshness/compute |
+| Public product catalog | 5–20 min, jittered | Price/description churn and invalidation |
+| Stock display hint | Few seconds or push invalidation | Never used as checkout decision source |
+| Order summary | 10–60 seconds | Read-after-write and session consistency |
+| Session | Idle/hard timeouts per security policy | Logout/revocation, expiration |
+| User rate-limit window | Until window ends + buffer | Never retain counters infinitely |
+| Negative cache | 15–60 seconds | Acceptable delay for newly created IDs |
+| Leaderboard | Update cycle | Freshness/compute trade-off |
 
-Các thời gian trên là **ví dụ để thử**, không phải default Alibaba Cloud. Mỗi key cần owner, TTL hoặc chính sách cleanup, điều kiện invalidate và phương án nếu nguồn cache mất.
+These durations are **test examples**, not Alibaba Cloud defaults. Every key needs an owner, a TTL or cleanup policy, invalidation triggers, and cache-loss handling.
 
-### 11.2. Phân tán TTL bằng jitter
+### 11.2. Spreading TTLs with Jitter
 
 ```text
 TTL_base = 600 seconds
@@ -499,90 +499,90 @@ Jitter   = random integer in [0, 120]
 TTL_real = 600 + Jitter
 ```
 
-Giá trị ngẫu nhiên giúp tránh expiry cùng một giây. Nếu cần hard deadline của token/session, **không làm rộng TTL ngẫu nhiên vượt hạn bảo mật**; dùng `TTL_base - jitter` hoặc expiration timestamp chính thức.
+Randomness avoids expiring in the exact same second. For strict token/session deadlines, **never extend random TTLs past security limits**; use `TTL_base - jitter` or authoritative expiration timestamps.
 
-### 11.3. Expiration khác eviction
+### 11.3. Expiration vs. Eviction
 
-**Expiration:** key hết hạn do TTL. **Eviction:** Redis/Tair giải phóng key khi tiến gần giới hạn memory theo `maxmemory-policy` hoặc cơ chế dịch vụ. Với `allkeys-lru` một hot key có thể được giữ nhưng cold keys bị đẩy ra; với `volatile-ttl`, chỉ keys có TTL mới thuộc tập eviction; lựa chọn khác nhau ảnh hưởng cache misses và data durability.
+**Expiration:** key hits its TTL deadline. **Eviction:** Redis/Tair drops keys near memory limits per `maxmemory-policy` or service rules. With `allkeys-lru`, hot keys stay while cold keys get evicted; with `volatile-ttl`, only TTL-bearing keys are eligible; each choice affects miss rates and durability.
 
-Nếu cache chứa rate-limit counters hoặc session state quan trọng, eviction không được xem như hoạt động vô hại. Tránh dùng một instance duy nhất vừa làm LRU cache có thể rơi dữ liệu, vừa làm authoritative queue/lock/session state không có cơ chế phục hồi.
+If caches store rate-limit counters or important session state, eviction is not harmless. Avoid mixing evictable LRU caches with unrecoverable queues/locks/sessions in one instance.
 
-### 11.4. Không dồn mọi key vào cùng nhóm TTL và hashtag
+### 11.4. Do Not Bundle Unrelated Keys Under One TTL and Hash Tag
 
-Đặt tên `{2026-11-29}:product:<id>` để “dọn dễ” nhưng khiến **mọi product cùng một slot**. TTL/jitter giải quyết thời điểm expiry, **không sửa sai phân bố hash slots**. Hãy tách namespace/prefix để tìm và quản lý bằng công cụ, không dùng một tag chung chỉ để xóa nhanh toàn bộ ngày.
+Naming keys `{2026-11-29}:product:<id>` for "easy cleanup" forces **every product onto one slot**. TTL/jitter spreads expiry timing—it **never fixes skewed hash slots**. Use prefixes/namespaces for tooling discovery rather than one global hash tag just to bulk-delete a day's keys.
 
-## 12. Read/write splitting và consistency khi cluster có replicas
+## 12. Read/Write Splitting and Consistency with Cluster Replicas
 
-Khi bật **read/write splitting**, Tair có thể đưa read requests tới read-only replicas để tăng read QPS trên một shard. Tuy nhiên replication bất đồng bộ có thể gây lag; khi lưu lượng ghi cao hoặc failover xảy ra, một read từ replica có thể trả dữ liệu cũ.
+Enabling **read/write splitting** lets Tair route reads to read-only replicas to raise shard read QPS. However, asynchronous replication lags; during heavy writes or failovers, replica reads can return stale data.
 
-| Truy vấn | Hành vi mong muốn | Giải pháp |
+| Query | Desired Behavior | Solution |
 | --- | --- | --- |
-| GET catalog công khai | Chấp nhận stale vài giây | Read replica / L1 / proxy query cache có hạn TTL |
-| GET session sau logout | Phải phản ánh revoke kịp thời | Không dùng stale replica cho quyền nếu không có cơ chế invalidate |
-| GET inventory trước thanh toán | Không được oversell | Recheck stock ở authoritative RDS/transaction |
-| INCR rate counter | Cần giới hạn theo user/window | Xác định chỉ master xử lý ghi, có chính sách retry/dedup |
-| Lua script nhiều keys | Atomicity trong một shard | Hash tags đúng scope và kiểm tra script supported |
+| GET public catalog | Tolerates few seconds staleness | Read replica / L1 / TTL-bounded proxy query cache |
+| GET session post-logout | Must reflect revocation promptly | Never serve stale replicas for permissions without invalidation |
+| GET inventory pre-checkout | Zero overselling | Recheck stock in authoritative RDS/transaction |
+| INCR rate counter | Per-user/window capping | Ensure writes hit master only, with retry/dedup policies |
+| Multi-key Lua script | Single-shard atomicity | Properly scoped hash tags and verified script support |
 
-**Đừng nhầm read replica của từng shard với việc tăng số shards.** Replicas chia read load cho dữ liệu hiện có, shards chia keyspace; hai phép scale giải quyết hai bottlenecks khác nhau. Hot **write** vẫn vào master của một shard và không được giải quyết bằng replicas.
+**Do not confuse per-shard read replicas with adding shards.** Replicas scale reads over existing data; shards partition the keyspace—the two solve different bottlenecks. Hot **writes** still hit one shard's master and are not helped by read replicas.
 
-### 12.1. Multi-key commands và tính nguyên tử
+### 12.1. Multi-Key Commands and Atomicity
 
-| Tác vụ | Native direct Redis Cluster | Tair Proxy mode |
+| Operation | Native Direct Redis Cluster | Tair Proxy Mode |
 | --- | --- | --- |
-| `GET key` | Route theo slot | Proxy route |
-| `MGET k1 k2` khi khác slot | `CROSSSLOT` | Một số mode/versions hỗ trợ cross-slot `MGET` |
-| `MULTI/EXEC` trên keys khác slots | Không hợp lệ | Không coi proxy là distributed atomic transaction |
-| Lua `EVAL` keys khác slots | Không hợp lệ | Tùy khả năng hỗ trợ; không dựa vào cross-slot atomic |
-| `CLUSTER KEYSLOT` | Kiểm tra slot | Tùy command support |
-| `INFO KEY` | Không phải lệnh Redis native | Tair Proxy-specific |
+| `GET key` | Routed by slot | Proxy-routed |
+| `MGET k1 k2` across slots | `CROSSSLOT` | Some modes/versions support cross-slot `MGET` |
+| `MULTI/EXEC` across slots | Invalid | Never treat proxy as distributed atomic transactions |
+| Lua `EVAL` across slots | Invalid | Depends on support; never rely on cross-slot atomicity |
+| `CLUSTER KEYSLOT` | Inspect slot | Depends on command support |
+| `INFO KEY` | Not native Redis | Tair Proxy-specific |
 
-**Một thao tác proxy có khả năng tách nhiều requests xuống các shards không đồng nghĩa có snapshot/transaction atomic xuyên shards.** Khi nghiệp vụ cần multi-record consistency, đặt data liên quan trong một aggregate slot **có giới hạn** hoặc dùng database giao dịch phù hợp.
+**A proxy splitting requests across shards does not create an atomic cross-shard snapshot or transaction.** When business logic needs multi-record consistency, co-locate a **bounded** aggregate in one slot or use a transactional database.
 
-## 13. Scaling, resharding và migration: không chữa hot key bằng may rủi
+## 13. Scaling, Resharding, and Migration: Do Not Guess Hot-Key Fixes
 
-### 13.1. Khi nào tăng số shards?
+### 13.1. When to Add Shards?
 
-Tăng shards phù hợp khi **nhiều key khác nhau** đang tăng cả data size, CPU và QPS, đa số shards tiến gần capacity, và key distribution có cardinality đủ lớn. Nếu một shard quá nóng do một hot key, thêm shards không bảo đảm giảm QPS của key đó.
+Adding shards helps when **many distinct keys** grow in size, CPU, and QPS, most shards approach capacity, and key cardinality is high. If one shard is hot due to a single hot key, adding shards won't reduce that key's QPS.
 
 ```text
-Trước: 4 shards × 4 GiB, slot distribution đúng
-Tăng lên 8 shards:
-  -> một phần hash slots được chuyển sang các shards mới
-  -> nhiều keys phân bố đều hơn
-  -> key product:1001 vẫn thuộc một slot duy nhất
+Before: 4 shards × 4 GiB, healthy slot distribution
+Scale to 8 shards:
+  -> a portion of hash slots migrates to new shards
+  -> diverse keys distribute more evenly
+  -> key product:1001 still belongs to a single slot
 ```
 
-### 13.2. Resharding là hoạt động có rủi ro
+### 13.2. Resharding Carries Operational Risk
 
-Tùy edition/architecture, Alibaba Cloud có chức năng **Change Configuration / Add Shards**. Trong lúc migration, client direct có thể nhận `MOVED`, `ASK`, `TRYAGAIN`, connection resets hoặc latency tăng; proxy mode có thể che một số topology changes nhưng không loại bỏ rủi ro O&M.
+Depending on edition/architecture, Alibaba Cloud provides **Change Configuration / Add Shards**. During migration, direct clients may see `MOVED`, `ASK`, `TRYAGAIN`, connection resets, or latency spikes; proxy mode hides some topology churn yet doesn't remove O&M risks.
 
-Các bước:
+Procedure:
 
-1. Xác định baseline per-shard CPU, memory, QPS, bandwidth, p95/p99 latency, errors.
-2. Rà keys lớn/hot, vì di chuyển một big key hoặc gây spike trong reshard có thể kéo dài.
-3. Xác minh edition/Region, quota, worker/client topology, mode và change window.
-4. Trên Staging thử Redis Cluster-aware client với MOVED/ASK, reconnect/backoff/jitter.
-5. Thay cấu hình cluster theo Console, quan sát migration events và ứng dụng.
-6. Kiểm tra slot coverage, memory distribution và endpoint/connection behavior.
-7. Thử phương án giảm tải/quay về topology theo khả năng sản phẩm; không giả định có nút rollback an toàn cho mọi migration.
+1. Capture baselines for per-shard CPU, memory, QPS, bandwidth, p95/p99 latency, and errors.
+2. Audit big/hot keys, as moving a big key or spiking traffic mid-reshard can drag out migrations.
+3. Verify edition/Region, quotas, worker/client topology, mode, and change window.
+4. Test Redis Cluster-aware clients in Staging for `MOVED`/`ASK`, reconnects/backoff/jitter.
+5. Scale via Console, watching migration events and application health.
+6. Verify slot coverage, memory balance, and endpoint/connection behavior.
+7. Prepare load-shedding or topology rollback options per product capabilities; never assume an instant zero-impact rollback button exists.
 
-Với **cloud-native cluster**, proxy/direct mode không thể đổi trực tiếp trên instance đang hoạt động theo tài liệu 2026; phải lập kế hoạch restore sang instance mới. Không chuyển client library sang direct mode khi endpoint vẫn là proxy mà chưa kiểm chứng protocol.
+For **cloud-native clusters**, 2026 docs state proxy/direct modes cannot switch in place on running instances; plan a restore to a new instance. Never switch client libraries to direct mode against a proxy endpoint without verifying protocol support.
 
-### 13.3. Multi-key compatibility trong migration
+### 13.3. Multi-Key Compatibility During Migration
 
-Một ứng dụng legacy chạy Redis standard có thể dùng `MGET` khác slots hoặc `SELECT 1`. Khi chuyển sang native Redis Cluster direct, các lệnh này có thể lỗi. **Chạy compatibility inventory** trước migration: commands, Lua scripts, data types, default DB index, pipelining, transactions và library phiên bản. Nếu cần proxy cho compatibility, xem chính xác tính năng Tair đang mua; không tự suy luận proxy xử lý mọi multi-key atomic.
+Legacy apps on Standard Redis may use cross-slot `MGET` or `SELECT 1`. Moving to native direct Redis Cluster breaks those commands. **Run a compatibility inventory** before migrating: commands, Lua scripts, data types, default DB index, pipelining, transactions, and library versions. If relying on proxy compatibility, check the exact Tair features purchased rather than assuming all multi-key ops are atomic.
 
-## 14. High availability và durability: cache cũng có failure modes
+## 14. High Availability and Durability: Caches Have Failure Modes Too
 
-Một Tair cluster có master/replica thường cung cấp HA trong shard theo mode triển khai. Khi master lỗi, replica phù hợp có thể được promote. Tuy nhiên:
+Tair clusters with master/replica provide intra-shard HA depending on deployment mode. When a master fails, an eligible replica promotes. However:
 
-- Có thể ngắt connections, tăng latency, mất một phần thao tác chưa được replication xác nhận.
-- Client đang retry lệnh thay đổi trạng thái phải xử lý **ambiguous outcome**; ví dụ `INCR` đã thành công nhưng response mất.
-- Với direct mode, client phải cập nhật slot ownership `MOVED`/`ASK`; với proxy, endpoints/connection pool phải reconnect.
-- AZ/Region failure domain phụ thuộc single-/multi-zone deployment và phương án disaster recovery, không chỉ số replica.
-- Persistence/backup tính năng Tair theo edition không thay RDS/PolarDB và business backup nếu Redis được dùng giữ dữ liệu quan trọng.
+- Connections can drop, latency spikes, and unreplicated writes can be lost.
+- Clients retrying state-changing commands face **ambiguous outcomes** (e.g., `INCR` succeeded before reply dropped).
+- Direct clients must refresh `MOVED`/`ASK` slot ownership; proxy clients must reconnect pools.
+- AZ/Region failure tolerance depends on single/multi-zone layout and DR plans, not replica count alone.
+- Edition-dependent Tair persistence/backups do not replace RDS/PolarDB or business backups when holding critical state.
 
-### 14.1. Cache miss khi cluster unavailable
+### 14.1. Cache Misses When the Cluster Is Unavailable
 
 ```mermaid
 flowchart TD
@@ -590,62 +590,62 @@ flowchart TD
     REDIS -->|Hit| HIT["Return cached result"]
     REDIS -->|Miss / timeout| LIMIT["Circuit breaker + request budget"]
     LIMIT --> DB{"RDS/PolarDB healthy?"}
-    DB -->|Có| SOURCE["Read source, return result; best-effort refill"]
-    DB -->|Không| SAFE["Controlled degradation / 503 / stale if allowed"]
+    DB -->|Yes| SOURCE["Read source, return result; best-effort refill"]
+    DB -->|No| SAFE["Controlled degradation / 503 / stale if allowed"]
 ```
 
-**Không cho mọi Redis timeout tự động đẩy toàn bộ QPS xuống DB**. Với fallback, dùng concurrency cap, cache stale hợp lệ, rate limit và bulkheads để tránh cache outage kéo sập database.
+**Never let Redis timeouts push 100% of QPS directly onto the DB.** Guard fallbacks with concurrency caps, safe stale responses, rate limits, and bulkheads so a cache outage never topples the database.
 
-### 14.2. Dữ liệu không được mất
+### 14.2. Data That Must Not Be Lost
 
-**Cart/session/stock/rate-limit** có yêu cầu khác với product cache. Nếu giỏ hàng là dữ liệu nghiệp vụ duy nhất nằm trong Redis, mất dữ liệu sau failover/eviction có thể ảnh hưởng người dùng. Cân nhắc durable DB/write-through/outbox, persistence và backup theo RPO/RTO. Đối với checkout/payment, authoritative transactions phải ở nguồn có consistency và khả năng phục hồi được kiểm thử.
+**Carts/sessions/stock/rate-limits** differ from pure product caches. If the cart lives solely in Redis, failover/eviction loss impacts users directly. Consider durable DBs, write-through/outbox, persistence, and backups matched to RPO/RTO. For checkout/payments, authoritative transactions belong in systems with tested consistency and recovery.
 
-## 15. Thiết kế VPC, authentication, TLS, RAM và quyền Redis
+## 15. VPC, Authentication, TLS, RAM, and Redis Permissions Design
 
-### 15.1. Luồng kết nối private trong Alibaba Cloud
+### 15.1. Private Connection Flow on Alibaba Cloud
 
 ```mermaid
 flowchart LR
-    CLIENT["Client public"] --> ALB["ALB / API Gateway"]
+    CLIENT["Public client"] --> ALB["ALB / API Gateway"]
     ALB --> ACK["Orders API — ACK/ECS in VPC"]
-    ACK --> TAIR["Tair private endpoint\nproxy/direct theo cấu hình"]
+    ACK --> TAIR["Tair private endpoint\nproxy/direct per config"]
     ACK --> DB["RDS/PolarDB authoritative"]
     TAIR --> SHARD["Master/replica shards"]
 ```
 
-Trong thiết kế thông thường, **chỉ ứng dụng backend** kết nối Tair qua private endpoint/VPC, không mở Redis trực tiếp cho Internet hoặc trình duyệt. Kiểm tra Region, VPC/vSwitch, Security Group/ACL, IP whitelist, DNS và port thực tế. Với **direct mode**, các client có thể cần truy cập **nhiều địa chỉ node/shard** do topology discovery; không chỉ cho phép đi tới một VIP/endpoint rồi giả định mọi kết nối sẽ hoạt động.
+Normally, **only backend services** reach Tair via private VPC endpoints—never expose Redis directly to browsers or the Internet. Verify Region, VPC/vSwitch, Security Groups/ACLs, IP whitelists, DNS, and actual ports. In **direct mode**, clients may connect to **multiple shard VIPs/hosts** discovered via topology; allowing only one VIP/endpoint in firewall rules will break direct connections.
 
-### 15.2. Quyền cloud khác quyền lệnh Redis
+### 15.2. Cloud Permissions vs. Redis Command Permissions
 
-| Lớp | Bảo vệ | Sai lầm thường gặp |
+| Layer | Protects | Common Mistake |
 | --- | --- | --- |
-| **RAM** | Ai được tạo/xóa instance, sửa config, endpoint, backup, whitelist | Cho runtime app quyền quản trị Tair API |
-| **Network/IP whitelist** | Client source IP hoặc SG được phép vào endpoint | Mở `0.0.0.0/0` để chữa lỗi timeout |
-| **Redis authentication/ACL** | User/password và tập lệnh/key patterns theo engine/version | Dùng một admin user cho toàn bộ microservices |
-| **TLS** | Mã hóa kết nối client–service nếu mode hỗ trợ | Đổi sang plain TCP khi gặp certificate error |
-| **Application authorization** | User nào được xem product/cart/tenant | Coi namespace Redis là ranh giới bảo mật tenant |
-| **Audit/logging** | Thay đổi config và lệnh nhạy cảm theo khả năng dịch vụ | In raw key/token/password trong log |
+| **RAM** | Who creates/deletes instances, edits configs, endpoints, backups, whitelists | Giving runtime apps Tair API admin rights |
+| **Network/IP whitelist** | Allowed client source IPs or SGs reaching endpoint | Opening `0.0.0.0/0` to silence timeouts |
+| **Redis auth/ACL** | Users/passwords and permitted commands/key patterns per version | Sharing one admin user across all microservices |
+| **TLS** | Encrypts client–service traffic if mode supports it | Falling back to plain TCP on cert errors |
+| **Application auth** | Which user can view a product/cart/tenant | Treating Redis key namespaces as tenant security |
+| **Audit/logging** | Config changes and sensitive commands per service features | Printing raw keys/tokens/passwords in logs |
 
-ACL theo Redis version và edition có thể hạn chế commands/key patterns. Với Tair/Redis OSS-compatible, kiểm tra `AUTH`/`ACL`, engine version và account type trước khi dùng cú pháp trong Redis OSS thuần. Không để AccessKey hoặc Redis password trong Docker image, Helm chart công khai, `redis-cli -a...` trong shell history hay source code.
+ACL command/key pattern rules vary by Redis version and edition. Check `AUTH`/`ACL`, engine version, and account type before applying vanilla Redis OSS syntax. Never put AccessKeys or Redis passwords in Docker images, public Helm charts, `redis-cli -a...` history, or source code.
 
-### 15.3. TLS và direct mode
+### 15.3. TLS and Direct Mode
 
-Với **classic cluster direct endpoint**, tài liệu tháng 08/2026 nêu điều kiện bật direct mode bao gồm **TLS phải disabled**. Đây là ràng buộc của **đường chức năng cụ thể**, không phải lý do bỏ yêu cầu encryption ở toàn tổ chức. Nếu chính sách bảo mật bắt buộc TLS, chọn kiến trúc proxy/edition/connection method đáp ứng và kiểm tra tài liệu hiện tại; không ép bật direct chỉ vì benchmark thấp hơn vài ms.
+For **classic cluster direct endpoints**, August 2026 docs state prerequisites include **TLS disabled**. That is a constraint of that **specific legacy feature path**, not an excuse to waive encryption organization-wide. If policy mandates TLS, select a proxy/edition/connection architecture that supports it and check current docs rather than forcing direct mode for a few milliseconds.
 
-Với các mode khác, xác minh port, CA certificate, TLS mode và client compatibility trước triển khai. Hệ thống có network private vẫn có thể phải dùng TLS theo policy nội bộ.
+For other modes, verify ports, CA certificates, TLS modes, and client compatibility beforehand. Even private VPC networks frequently require TLS per internal security policies.
 
-### 15.4. Multi-tenant isolation
+### 15.4. Multi-Tenant Isolation
 
-Đặt tiền tố `tenantId` trong key giúp **quản lý namespace**, nhưng không ngăn tenant A đọc key tenant B nếu app cho phép truyền key tùy ý. Bắt buộc kiểm tra tenant identity ở API, không lấy `tenantId` tin cậy từ input chưa xác thực; nếu cần bảo mật cứng, tách Redis accounts/instance, encryption và access policy theo tài khoản.
+Prefixing keys with `tenantId` provides **namespace organization**, not isolation against a buggy app accepting arbitrary user-supplied keys. Always validate tenant identity in the API rather than trusting unauthenticated inputs; for strict isolation, separate Redis accounts/instances, encryption, and per-account access policies.
 
-## 16. Client Spring Boot/Lettuce: proxy và direct phải cấu hình khác nhau
+## 16. Spring Boot / Lettuce Client: Proxy and Direct Require Different Configs
 
-### 16.1. Chọn connection mode theo instance
+### 16.1. Match Connection Mode to Instance
 
-Với Spring Boot 3 + Spring Data Redis/Lettuce, cấu hình **proxy mode** có dạng single endpoint:
+With Spring Boot 3 + Spring Data Redis/Lettuce, **proxy mode** uses a single endpoint:
 
 ```yaml
-# application-proxy.yaml (minh họa, không phải endpoint thật)
+# application-proxy.yaml (illustrative, not a real endpoint)
 spring:
   data:
     redis:
@@ -664,12 +664,12 @@ spring:
           min-idle: 2
 ```
 
-`ssl.enabled: true` chỉ phù hợp khi endpoint/port thật **đã bật TLS**. Khi chưa có TLS cần cấu hình đúng theo mode cho phép và chính sách an ninh, không copy YAML rồi mong kết nối được. Các biến lấy từ secret/config system an toàn; không dùng user/pass có quyền quản trị cho app.
+`ssl.enabled: true` only works when the target endpoint/port actually **enables TLS**. Configure TLS properly per allowed mode and security policy rather than blindly copying YAML. Inject variables from a secure secret/config system; never grant apps admin credentials.
 
-Với **direct mode**, client phải biết topology cluster:
+With **direct mode**, the client must discover cluster topology:
 
 ```yaml
-# application-direct.yaml (chỉ minh họa cơ chế cluster-aware)
+# application-direct.yaml (illustrative cluster-aware config only)
 spring:
   data:
     redis:
@@ -682,27 +682,27 @@ spring:
       timeout: 2s
 ```
 
-Seed endpoint phải trả về thông tin topology mà **Lettuce có thể truy cập**. Với direct, app có thể mở connections tới nhiều shard VIPs/hosts, xử lý `MOVED`/`ASK`, và phải định kỳ refresh cluster topology khi reshard/failover. Không dùng cùng một client ở proxy mode với thuộc tính cluster-aware mà chưa kiểm tra khuyến nghị của Alibaba Cloud cho instance đó.
+The seed endpoint must return topology addresses **reachable by Lettuce**. In direct mode, the app opens connections to multiple shard VIPs/hosts, follows `MOVED`/`ASK`, and must refresh cluster topology periodically on resharding/failover. Never configure cluster-aware settings against proxy mode without checking Alibaba Cloud guidance for that instance.
 
-**Ghi chú về code:** Hai tệp YAML là **ví dụ cấu hình thay thế nhau**, không ghép cả `host` và `cluster.nodes` trong một profile rồi kỳ vọng Spring Boot tự chọn đúng. Các field Spring Boot, Lettuce và TLS/ACL cần xác minh theo phiên bản app thực tế.
+**Config note:** These two YAML files are **mutually exclusive alternatives**—never mix `host` and `cluster.nodes` in one profile expecting Spring Boot to guess right. Verify Spring Boot, Lettuce, and TLS/ACL properties against your exact library versions.
 
-### 16.2. Pipelining, pooling và timeout
+### 16.2. Pipelining, Pooling, and Timeouts
 
-| Thành phần | Khuyến nghị |
+| Component | Recommendation |
 | --- | --- |
-| Connections | Dùng connection reuse, có max và idle limit; không tạo TCP/TLS mỗi GET |
-| Command timeout | Ngắn hơn HTTP request deadline; phân biệt connect timeout và command timeout |
-| Retry | Bounded exponential backoff với jitter; không retry `INCR/DECR` mù quáng khi outcome không rõ |
-| Pipelining | Batch operations giảm RTT, nhưng trong direct mode phải chia theo node/slot; không coi batch là atomic |
-| Multi-key | `MGET/MSET` yêu cầu same-slot trên direct; proxy support khác theo phiên bản |
-| Serialization | JSON/MessagePack/Protobuf schema version, max value size, không serialize object graph vô hạn |
-| HPA scaling | Max Pod replicas × max connections phải phù hợp proxy/data-node limits |
-| Health checks | Không đặt Redis lỗi nhỏ vào liveness khiến tất cả API Pods restart đồng loạt |
+| Connections | Reuse connections with max/idle caps; never open TCP/TLS per GET |
+| Command timeout | Shorter than HTTP request deadline; separate connect vs. command timeouts |
+| Retries | Bounded exponential backoff + jitter; never blindly retry `INCR/DECR` on ambiguous outcomes |
+| Pipelining | Batch commands to cut RTTs, splitting by node/slot in direct mode; not atomic |
+| Multi-key | `MGET/MSET` need same slot in direct mode; proxy support varies by version |
+| Serialization | Versioned JSON/MessagePack/Protobuf schemas, max value size, no unbounded object graphs |
+| HPA scaling | Max Pod replicas × max connections must stay within proxy/data-node limits |
+| Health checks | Don't tie minor Redis blips to Pod liveness probes causing mass restarts |
 
-### 16.3. Cache-aside với TTL jitter (Java pseudocode)
+### 16.3. Cache-Aside with TTL Jitter (Java Pseudocode)
 
 ```java
-// Pseudocode Java, giả định redis và productRepository là abstractions của app.
+// Java pseudocode assuming app-defined redis and productRepository abstractions.
 ProductDto getProduct(String tenantId, long productId) {
     String key = "catalog:prod:" + tenantId + ":product:" + productId + ":v3";
 
@@ -713,16 +713,16 @@ ProductDto getProduct(String tenantId, long productId) {
             return decodeAndValidate(cached);
         }
     } catch (RedisTimeoutException err) {
-        // Không đẩy vô hạn mọi request xuống DB;
-        // áp dụng circuit breaker / concurrency limiter ở tầng repository.
+        // Never push unbounded traffic to DB;
+        // enforce circuit breaker / concurrency limiter at repository tier.
         metrics.increment("cache_timeout");
     }
 
-    // Singleflight theo key tại mỗi Pod hoặc tầng rebuild có lease.
+    // Per-Pod singleflight or leased rebuild tier.
     return singleflight.run(key, () -> {
         ProductDto product = productRepository.findOne(tenantId, productId);
         if (product == null) {
-            safeCacheWrite(key, "__NOT_FOUND__", 20); // seconds, minh họa
+            safeCacheWrite(key, "__NOT_FOUND__", 20); // seconds, illustrative
             return null;
         }
         int ttlSeconds = 600 + secureRandom.nextInt(121);
@@ -732,28 +732,28 @@ ProductDto getProduct(String tenantId, long productId) {
 }
 ```
 
-Đây là **pseudocode định hướng**, không phải class Java compile sẵn: `singleflight`, `safeCacheWrite`, `RedisTimeoutException` phải được khai báo/cấu hình theo thư viện thật. Khi cache trả dữ liệu cũ do L1/Tair Proxy hoặc read replica, TTL jitter không đủ để đạt read-after-write; cần invalidation/revision đúng business.
+This is **illustrative pseudocode**, not ready-to-compile Java: `singleflight`, `safeCacheWrite`, and `RedisTimeoutException` depend on your libraries. Whenever L1/Tair Proxy/read replicas may serve stale data, TTL jitter cannot enforce read-after-write; use explicit invalidation/revisions per business rules.
 
-### 16.4. Key invalidation khi Orders thay trạng thái
+### 16.4. Key Invalidation on Order Status Transitions
 
-Tốt hơn việc để `orders:prod:t42:order:5001` stale suốt 10 phút sau `PAID` là có **event invalidation** sau commit RDS/PolarDB, với retry/outbox được bảo vệ. Đối với dữ liệu quan trọng, endpoint trả ngay authoritative status từ DB hoặc kiểm tra revision. Một event invalidate bị mất vẫn có TTL là cơ chế giới hạn stale window, không phải bảo đảm cập nhật tức thời.
+Rather than letting `orders:prod:t42:order:5001` stay stale for 10 minutes after `PAID`, emit **event invalidation** after RDS/PolarDB commits, protected by retries/outbox. For critical views, fetch authoritative status from the DB or verify revisions. A lost invalidation still falls back to TTL as a staleness cap, not an instant guarantee.
 
-## 17. Quy trình benchmark: đo theo key, shard và end-to-end latency
+## 17. Benchmarking Workflow: Measure per Key, Shard, and End-to-End Latency
 
-### 17.1. Cần có hai loại workload
+### 17.1. Test Both Workload Shapes
 
-1. **Uniform workload:** ví dụ 100.000 product keys được truy cập gần đều, để kiểm tra tổng cluster throughput.
-2. **Skewed workload:** 90% GET vào một product key, 10% vào các key khác, để mô phỏng viral/flash sale.
+1. **Uniform workload:** e.g., 100,000 product keys accessed evenly to measure aggregate cluster throughput.
+2. **Skewed workload:** 90% GETs on one product key, 10% across others, simulating viral/flash-sale traffic.
 
-So sánh số **requests/s**, p50/p95/p99 latency, errors, CPU/bandwidth từng shard, connections, evictions, DB fallbacks và tỷ lệ cache hit. Không chỉ so QPS toàn cluster vì hot shard có thể timeout trong khi nhiều shards còn rảnh.
+Compare **requests/s**, p50/p95/p99 latency, errors, per-shard CPU/bandwidth, connections, evictions, DB fallbacks, and hit rates. Never look only at total cluster QPS, as one hot shard can time out while peers sit idle.
 
-### 17.2. Sinh tải lab có giới hạn
+### 17.2. Bounded Lab Load Generation
 
 ```text
 prepare:
-  create 10,000 small keys (100–500 bytes each) with TTL varied
+  create 10,000 small keys (100–500 bytes each) with varied TTLs
   record CLUSTER KEYSLOT of representative keys
-  verify shard distribution and no production data
+  verify shard distribution and zero production data
 
 uniform:
   20 clients × 1,000 requests each, random keys
@@ -766,16 +766,16 @@ skewed:
 
 mitigated:
   enable application L1 singleflight (within controlled TTL)
-  repeat same skewed workload
-  compare Redis request count, data freshness and p95/p99
+  repeat identical skewed workload
+  compare Redis request count, data freshness, and p95/p99
 ```
 
-Không chạy các mức tải này khi chưa có quota hoặc ngân sách. Các số là gợi ý lab **nhỏ**, không mô tả kết quả chắc chắn; máy benchmark và network path cũng ảnh hưởng số đo. Nếu dùng `redis-benchmark`, kiểm tra tính tương thích cluster direct/proxy, cách command tạo key và randomization; **không** dùng benchmark single-key rồi báo cáo là cluster chịu tải đồng đều.
+Never run load tests without approved quotas and budget. These figures are **small lab suggestions**, not guaranteed benchmarks; load-generator hardware and network paths also skew measurements. When using `redis-benchmark`, verify direct/proxy compatibility, key generation, and randomization; **never** run a single-key benchmark and report it as uniform cluster capacity.
 
-### 17.3. Kiểm tra hash tag và phân bố keys
+### 17.3. Verifying Hash Tags and Key Distribution
 
 ```bash
-# Trong cluster lab với key mẫu, thay HOST/PORT và credential.
+# In a cluster lab with sample keys; replace HOST/PORT and supply secure auth.
 redis-cli -c -h REDIS_CLUSTER_HOST -p 6379 \
   CLUSTER KEYSLOT 'cart:{t42:cart321}:items'
 redis-cli -c -h REDIS_CLUSTER_HOST -p 6379 \
@@ -783,82 +783,82 @@ redis-cli -c -h REDIS_CLUSTER_HOST -p 6379 \
 redis-cli -c -h REDIS_CLUSTER_HOST -p 6379 \
   CLUSTER KEYSLOT 'cart:{t42:cart322}:items'
 
-# Không dùng hash tag cố định cho toàn tenant:
+# Avoid tenant-wide fixed hash tags:
 redis-cli -c -h REDIS_CLUSTER_HOST -p 6379 \
   CLUSTER KEYSLOT 'orders:{t42}:order:1001'
 redis-cli -c -h REDIS_CLUSTER_HOST -p 6379 \
   CLUSTER KEYSLOT 'orders:{t42}:order:1002'
 ```
 
-Hai keys của cùng cart phải có slot giống nhau; hai keys `orders:{t42}:...` cũng giống nhau dù order ID khác — đây là **dấu hiệu thiết kế không tốt** khi tenant lớn. Keys khác tag có thể trùng slot ngẫu nhiên; chỉ dùng thống kê đủ nhiều để đánh giá phân bố.
+Both keys for `cart321` must output the same slot. `cart322` uses a distinct tag and **normally** lands on a different slot; if a rare hash collision matches them, pick another ID and retest. In direct Redis Cluster, `MGET` across the two `cart321` keys succeeds in one slot; `MGET` across different carts throws `CROSSSLOT`.
 
-### 17.4. Thử multi-key và CROSSSLOT trên direct mode
+### 17.4. Testing Multi-Key and CROSSSLOT in Direct Mode
 
 ```bash
-# Chỉ dùng trong lab:
+# Lab only:
 redis-cli -c -h REDIS_CLUSTER_HOST -p 6379 \
   MGET 'cart:{t42:cart321}:items' 'cart:{t42:cart321}:total'
 
-# Trên native direct cluster, hai keys khác slot thường báo CROSSSLOT:
+# On native direct cluster, keys in distinct slots normally return CROSSSLOT:
 redis-cli -c -h REDIS_CLUSTER_HOST -p 6379 \
   MGET 'catalog:lab:product:1001' 'cart:{t42:cart321}:items'
 ```
 
-Phần demo có thể trả nil nếu keys chưa được khởi tạo nhưng vẫn chứng minh slot validation. **Không chạy phần “CROSSSLOT phải lỗi” bằng proxy mode rồi kết luận sai:** proxy Tair có thể có support khác cho `MGET` đa slot.
+The demo may return nil if keys aren't set yet, while still proving slot validation. **Never run the "CROSSSLOT must fail" test against proxy mode and misinterpret the result:** Tair proxy can handle cross-slot `MGET` differently.
 
-## 18. Quan sát và cảnh báo: từ shard CPU tới lỗi nghiệp vụ
+## 18. Observability and Alerting: From Shard CPU to Business Errors
 
-### 18.1. Bộ metrics cần thu
+### 18.1. Metrics to Collect
 
-| Metric | Nguồn | Tín hiệu |
+| Metric | Source | Signal |
 | --- | --- | --- |
-| CPU utilization theo shard | Tair Performance Monitoring / CloudMonitor | Một shard nóng trong khi others idle |
-| Memory used/max theo shard | Data node metrics | Big keys, thiếu TTL, eviction pressure |
-| Key count theo shard | Key statistics/INFO | Uneven distribution theo key naming |
-| Read/write QPS theo shard | Tair metrics | Read-hot vs write-hot, spike |
-| Inbound/outbound bandwidth | Instance/shard/network | Payload/big key hoặc traffic amplification |
-| Connected clients/proxy connections | Proxy/data node metrics | App HPA hoặc connection leaks |
-| Evicted/expired keys | Redis INFO/metrics | Memory policy và TTL synchronization |
-| Slowlog/blocking commands | CloudDBA/Slow Log | `HGETALL`, Lua script, `KEYS` gây stall |
-| Hot key QPS/top key | Top Key Statistics | Xác định key và loại operation nóng |
+| CPU utilization per shard | Tair Performance Monitoring / CloudMonitor | One shard hot while peers idle |
+| Memory used/max per shard | Data node metrics | Big keys, missing TTLs, eviction pressure |
+| Key count per shard | Key statistics/INFO | Uneven key-naming distribution |
+| Read/write QPS per shard | Tair metrics | Read-hot vs. write-hot, spikes |
+| Inbound/outbound bandwidth | Instance/shard/network | Large payloads/big keys or traffic amplification |
+| Connected clients/proxy connections | Proxy/data node metrics | App HPA scaling or connection leaks |
+| Evicted/expired keys | Redis INFO/metrics | Memory policy pressure and synchronized TTLs |
+| Slowlog/blocking commands | CloudDBA/Slow Log | `HGETALL`, heavy Lua scripts, `KEYS` stalls |
+| Hot key QPS/top keys | Top Key Statistics | Identifies exact hot keys and operations |
 | Cache hit/miss rate | App metrics | Breakdown/penetration/avalanche |
-| RDS QPS/connection pool | RDS/PolarDB monitoring | Cache miss storm xuống DB |
-| p95/p99 application latency/5xx | ALB/APM/SLS | Tác động thực tới người dùng |
-| Failover/reconnect/redirects | Tair events và client logs | Slot changes, connection resilience |
+| RDS QPS/connection pool | RDS/PolarDB monitoring | Cache miss storms hitting DB |
+| Application p95/p99 latency/5xx | ALB/APM/SLS | Actual end-user impact |
+| Failover/reconnects/redirects | Tair events and client logs | Slot migrations, connection resilience |
 
-### 18.2. Ngưỡng và SLO
+### 18.2. Thresholds and SLOs
 
-Một công cụ mặc định phát hiện hot key ở **5.000 QPS** không có nghĩa chỉ cảnh báo từ 5.000 QPS. Đặt SLO và ngưỡng theo instance size, command mix và read/write ratio. Ví dụ **tham khảo, cần hiệu chỉnh**:
+A tool flagging hot keys at **5,000 QPS** by default does not mean you only alert at 5,000 QPS. Tune SLOs and thresholds to instance size, command mix, and read/write ratio. **Illustrative starting examples (must calibrate):**
 
-- CPU một shard tăng trên 70–80% kéo dài trong nhiều phút và cao gấp nhiều lần shard median.
-- Read p99 của API tăng trên SLO dù instance aggregate CPU thấp.
-- `evicted_keys` tăng bất thường, hit ratio giảm và backend DB queries tăng đồng thời.
-- Một key chiếm tỷ lệ lớn trong tổng QPS/traffic của shard, dù chưa chạm 5.000 QPS.
-- Tăng `CROSSSLOT`, `MOVED`, timeout hoặc reconnect sau deployment/migration.
+- Single-shard CPU stays above 70–80% for several minutes and far exceeds the shard median.
+- API read p99 breaches SLO despite low aggregate instance CPU.
+- `evicted_keys` jumps, hit ratio drops, and DB fallback queries rise together.
+- One key dominates a shard's QPS/traffic even below 5,000 QPS.
+- Spikes in `CROSSSLOT`, `MOVED`, timeouts, or reconnects after deploys/migrations.
 
-Quan sát **CPU, network, memory và application requests cùng khoảng thời gian** để tránh kết luận nhầm. Một shard có CPU cao vì Lua script O(N), không nhất thiết do hot key GET.
+Inspect **CPU, network, memory, and app requests over the same timeline** to avoid misdiagnosis. High shard CPU might stem from an O(N) Lua script rather than hot GETs.
 
-### 18.3. Log nhạy cảm
+### 18.3. Sensitive Data in Logs
 
-Key có thể chứa customer IDs, session identifiers hoặc product information. Khi xuất Top Key/Slow Log, nên hash/mask ID nhạy cảm, tránh dump raw values hoặc JWT/token trong SLS/incident ticket. Cấu hình log retention, quyền auditor và bucket backup riêng.
+Keys may contain customer IDs, session identifiers, or product info. When exporting Top Key / Slow Logs, hash/mask sensitive identifiers and never dump raw values or JWTs/tokens into SLS or incident tickets. Enforce log retention, auditor permissions, and isolated backup buckets.
 
-## 19. FinOps: cluster lớn không đồng nghĩa chi phí tối ưu
+## 19. FinOps: Bigger Clusters Do Not Mean Optimal Cost
 
-Chi phí Alibaba Cloud Tair/Redis-compatible thay đổi theo Region, edition, node/shard specification, cloud-native/classic deployment, HA mode, billing method và feature phụ trợ:
+Alibaba Cloud Tair/Redis-compatible pricing varies by Region, edition, node/shard spec, cloud-native/classic deployment, HA mode, billing method, and add-on features:
 
-| Nhóm chi phí | Nguyên nhân | Tối ưu |
+| Cost Category | Driver | Optimization |
 | --- | --- | --- |
-| Shards/master/replica nodes | Nhiều node và RAM/compute trong từng shard | Đo phân phối theo shard trước khi scale |
-| Read/write splitting | Read-only nodes/proxy resources theo configuration | Chỉ bật nếu thật sự read-heavy |
-| Tair Enterprise features | Specialized structure, proxy cache/edition fee | So lợi ích vs upgrade edition |
-| Memory/disk storage | Keys và values/overhead, fragmentation/persistence | TTL, limit collection size, offload BLOB → OSS |
-| Traffic/bandwidth | Key payload, cross-AZ/Region path, egress | Giảm repeated reads bằng L1/CDN, nén có kiểm chứng |
-| Observability | CloudMonitor/SLS/DAS, log retention | Sampling, hạn chế raw key/value |
-| Backup/DR | Snapshot, cross-region copies, restore tests | Retention đúng RPO/RTO |
-| Database nguồn | DB miss storms khi cache hỏng | Singleflight, rate limit, warmed cache |
-| Application operations | Incident response, data migration và test | Chuẩn hóa key naming, runbook, alerts |
+| Shards/master/replica nodes | Node counts and RAM/compute per shard | Measure per-shard distribution before scaling |
+| Read/write splitting | Read-only nodes/proxy resources per config | Enable only for genuinely read-heavy loads |
+| Tair Enterprise features | Specialized structures, proxy cache/edition fees | Weigh benefits vs. edition upgrade cost |
+| Memory/disk storage | Keys/values/overhead, fragmentation/persistence | TTLs, cap collection sizes, offload BLOBs → OSS |
+| Traffic/bandwidth | Key payloads, cross-AZ/Region paths, egress | Cut repeated reads via L1/CDN; test compression |
+| Observability | CloudMonitor/SLS/DAS, log retention | Sampling, avoid logging raw keys/values |
+| Backup/DR | Snapshots, cross-region copies, restore tests | Match retention to RPO/RTO |
+| Source database | DB miss storms during cache outages | Singleflight, rate limits, warmed caches |
+| Application operations | Incident response, data migrations, testing | Standardize key naming, runbooks, alerts |
 
-### 19.1. Công thức sơ bộ
+### 19.1. Preliminary Cost Formula
 
 ```text
 Monthly_cluster_cost ≈
@@ -871,80 +871,80 @@ End_to_end_cost = Monthly_cluster_cost + RDS/PolarDB fallback load
                 + ECS/ACK app resources + operations
 ```
 
-Ví dụ: bốn shards đều 25% CPU nhưng một key chiếm 90% traffic ở shard A. Tăng lên tám shards có thể **tăng giá** trong khi shard chứa key hot vẫn quá tải. Nếu L1 làm giảm 80% Redis GET của key đó (số giả định từ lab), có thể cải thiện SLO mà không phải tăng shard count. So sánh hóa đơn **sau khi đo**, không áp một đơn giá USD chung cho mọi Region.
+Example: four shards average 25% CPU while one key sends 90% of traffic to Shard A. Scaling to eight shards **raises cost** while the hot shard stays overloaded. If L1 cuts 80% of Redis GETs for that key (hypothetical lab figure), SLO improves without adding shards. Compare bills **after measuring**, rather than applying a uniform USD price across Regions.
 
-### 19.2. Hệ quả của key replication
+### 19.2. Memory Impact of Key Replication
 
-Giả sử một value 128 KiB được copy thành 16 keys để phân phối đọc, riêng value data đã tăng từ 128 KiB lên 2 MiB (chưa tính metadata/fragmentation). Khi update, có thêm 16 writes và nguy cơ cache invalidation chậm. Với bộ dữ liệu lớn, chọn L1/proxy caching hoặc giảm payload trước khi tạo hàng nghìn replicas của một key.
+Copying a 128 KiB value across 16 replica keys grows raw value memory alone from 128 KiB to 2 MiB (excluding metadata/fragmentation). Writes must update 16 keys and risk slow invalidation. For large values, favor L1/proxy caching or shrink payloads before creating numerous key replicas.
 
-## 20. Runbook sự cố: một Redis shard nóng làm Orders API timeout
+## 20. Incident Runbook: One Hot Redis Shard Causes Orders API Timeouts
 
-### Giai đoạn A — Khoanh vùng và giữ an toàn
+### Phase A — Isolate and Protect Safety
 
-1. Ghi **Region, instance ID, architecture, mode (proxy/direct), edition, number of shards** và thời điểm sự cố.
-2. Xác định ảnh hưởng nghiệp vụ: catalog chậm, checkout lỗi, rate limiter trả sai, hay Redis unavailable.
-3. Giữ snapshot dashboard **per-shard CPU, memory, QPS, bandwidth, connections**, application p99/5xx và RDS QPS cùng một khoảng thời gian.
-4. Nếu traffic bất thường do bot/flash sale, áp rate limit ở ALB/API Gateway và circuit breaker, không lập tức xóa key hoặc tăng shard.
-5. Nếu có nguy cơ overselling, **không bỏ qua kiểm tra stock trong RDS/PolarDB** chỉ vì Redis đang quá tải; có thể hạ lưu lượng checkout theo business policy.
-6. Đóng băng thay đổi Redis key schema/TTL hoặc node configuration không liên quan để dễ điều tra.
+1. Record **Region, instance ID, architecture, mode (proxy/direct), edition, shard count**, and incident start time.
+2. Identify business impact: slow catalog, failed checkouts, misbehaving rate limiters, or full Redis outage.
+3. Capture aligned dashboard snapshots: **per-shard CPU, memory, QPS, bandwidth, connections**, app p99/5xx, and RDS QPS.
+4. If bots/flash-sale surges drive traffic, apply ALB/API Gateway rate limits and circuit breakers rather than immediately deleting keys or adding shards.
+5. If overselling is possible, **never bypass RDS/PolarDB stock checks** just because Redis is overloaded; throttle checkout per business policy instead.
+6. Freeze unrelated Redis key schema/TTL or node config changes during triage.
 
-### Giai đoạn B — Xác định loại lệch tải
+### Phase B — Identify Skew Type
 
-| Quan sát | Kết luận ưu tiên kiểm tra | Bước tiếp |
+| Observation | Likely Bottleneck | Next Step |
 | --- | --- | --- |
-| Một shard CPU/read QPS cao, memory tương đương shards khác | **Read-hot key** | Top Key Statistics, L1/proxy cache, read splitting |
-| Một shard CPU/write QPS cao | **Write-hot key** | INCR/DECR/Lua frequency, giới hạn serial operations |
-| Một shard RAM cao, key count tương tự các shard còn lại | **Big key** hoặc nhiều values lớn | Offline key analysis, Top Big Keys, HLEN/ZCARD |
-| Một shard key count cao hơn hẳn | **Key distribution/tag skew** | `CLUSTER KEYSLOT`, kiểm tra tags và app key builder |
-| Tất cả shards QPS tăng đột ngột cùng lúc, DB QPS cũng tăng | **Cache avalanche/traffic surge** | TTL jitter, fallback limit, rate-limit |
-| Redis QPS giảm nhưng RDS QPS tăng và miss rate lên cao | **Cache breakdown/penetration** | Singleflight, negative cache, source validation |
-| Sau reshard, `MOVED`/timeouts tăng | **Topology/client mismatch** | Client cluster refresh, endpoint mode và ACL/VPC |
-| CPU/latency cao nhưng không hot key nổi bật | **Slow command/script** | Slow Log, O(N) commands, large response payload |
+| One shard high CPU/read QPS, normal memory | **Read-hot key** | Top Key Statistics, L1/proxy cache, read splitting |
+| One shard high CPU/write QPS | **Write-hot key** | INCR/DECR/Lua frequency, limit serial writes |
+| One shard high RAM, normal key count | **Big key** or many large values | Offline key analysis, Top Big Keys, HLEN/ZCARD |
+| One shard far higher key count | **Key distribution/tag skew** | `CLUSTER KEYSLOT`, audit tags and app key builders |
+| All shards spike QPS simultaneously alongside DB QPS | **Cache avalanche / traffic surge** | TTL jitter, fallback caps, rate limits |
+| Redis QPS drops while RDS QPS & misses climb | **Cache breakdown/penetration** | Singleflight, negative caching, input validation |
+| `MOVED`/timeouts jump after resharding | **Topology/client mismatch** | Client cluster refresh, endpoint mode, ACL/VPC |
+| High CPU/latency with no standout hot key | **Slow command/script** | Slow Log, O(N) commands, huge response payloads |
 
-### Giai đoạn C — Hạ nhiệt có kiểm soát
+### Phase C — Controlled Mitigation
 
-**Read-hot:** bật cache ngắn hạn ở app L1, giảm response payload, tối ưu CDN nếu dữ liệu public, cân nhắc Tair proxy query cache có điều kiện hoặc read replicas. Phải xác nhận **độ trễ cập nhật dữ liệu** người dùng chấp nhận.
+**Read-hot:** enable short-lived app L1 cache, trim response payloads, leverage CDN for public content, or evaluate Tair proxy query cache / read replicas if **data staleness lag** is acceptable.
 
-**Write-hot:** giới hạn input rate, tách theo user/entity hoặc batching nếu semantics cho phép; với stock chuyển sang queue/transaction nguồn. Không nhân stock key tùy tiện rồi làm mất atomicity.
+**Write-hot:** rate-limit inputs, partition by user/entity or batch where semantics permit; move stock to queues/source transactions. Never clone stock keys arbitrarily and break atomicity.
 
-**Big key:** thay lệnh truy vấn full collection bằng pagination/SCAN, giới hạn cardinality, offload large BLOB sang OSS và cleanup qua migration có checkpoint. Không `DEL`/HGETALL toàn bộ key Production để chẩn đoán nhanh.
+**Big key:** replace full-collection fetches with pagination/SCAN, cap cardinality, offload large BLOBs to OSS, and clean up via checkpointed migrations. Never run `DEL`/`HGETALL` on giant production keys as a quick check.
 
-**Data skew do hash tag:** sửa key builder ở bản release mới, dùng namespace v2, warm-up/migrate có kiểm soát và TTL old keys. Không thay hash tag đồng loạt ngay lúc cao điểm mà chưa đo DB miss spike.
+**Hash-tag skew:** fix the key builder in a new release under a v2 namespace, warm/migrate cleanly, and expire old keys via TTL. Never flip hash tags wholesale during peak load without measuring the resulting DB miss spike.
 
-### Giai đoạn D — Xác minh và quyết định scale
+### Phase D — Verify and Decide on Scaling
 
-1. So sánh p95/p99, 5xx, timeouts, CPU/bandwidth của **shard nóng**, hit/miss ratio và RDS load trước/sau.
-2. Kiểm tra tính đúng đắn: giá, session/logout, stock, duplicate orders và rate-limit business rules.
-3. Nếu tải phân bố rộng và mọi shards tiếp tục sát giới hạn, mới đề xuất scale shards/spec hoặc read-only nodes theo bài toán cụ thể.
-4. Nếu có reshard, quan sát MOVED/ASK/TRYAGAIN và kiểm tra mode client/endpoint, slot coverage, application errors.
-5. Ghi timeline, thay đổi đã làm, rủi ro stale data, kế hoạch rollback và owner cho preventive action.
+1. Compare before/after p95/p99, 5xx, timeouts, **hot-shard** CPU/bandwidth, hit/miss ratios, and RDS load.
+2. Verify correctness: pricing, session/logout, stock, duplicate orders, and rate-limit enforcement.
+3. Only if load is evenly distributed and all shards approach limits should you propose adding shards/specs or read-only nodes.
+4. During resharding, watch `MOVED`/`ASK`/`TRYAGAIN`, client/endpoint modes, slot coverage, and app errors.
+5. Document timeline, changes made, staleness risks, rollback plan, and preventive action owners.
 
-### Giai đoạn E — Phòng ngừa
+### Phase E — Prevention
 
-Chuẩn hóa key ownership, schema version, TTL+jitter, per-shard monitoring, cảnh báo hot/big key, capacity test skewed traffic và DR rehearsal. Cài pre-merge checks hoặc review architecture để phát hiện `{tenant}`/`{global}` tag đặt sai chỗ.
+Standardize key ownership, schema versions, TTL+jitter, per-shard monitoring, hot/big key alerts, skewed-load testing, and DR drills. Add pre-merge checks or architecture reviews to catch misplaced `{tenant}`/`{global}` tags.
 
-## 21. Bài thực hành: phân bố hash slots và giảm hot key có đo đạc
+## 21. Hands-On Lab: Hash-Slot Distribution and Measured Hot-Key Mitigation
 
-### 21.1. Điều kiện lab
+### 21.1. Lab Prerequisites
 
-Sử dụng một **Tair/Redis OSS-compatible cluster riêng cho lab**, có ít nhất **ba shards** nếu quota/budget cho phép; kết nối qua proxy hoặc direct mode phù hợp. Thực hiện từ ECS/ACK Pod lab cùng VPC, Redis client có quyền cần thiết và credential lấy từ secret manager.
+Use a **dedicated lab Tair/Redis OSS-compatible cluster** with at least **three shards** if quotas/budget permit, connected via proxy or direct mode as appropriate. Run from an ECS/ACK Pod in the same VPC using scoped Redis credentials from a secret manager.
 
-**Không chạy traffic generator trên Production, không truy vấn `MONITOR` kéo dài, không dùng `FLUSHDB`/`FLUSHALL`, không xóa key ngoài prefix lab.** Tên host, user và password trong ví dụ là placeholders. Nếu chưa có cluster và quyền, thực hiện bài thiết kế + phân tích expected results; không báo như đã benchmark thật.
+**Never run traffic generators in Production, never run prolonged `MONITOR`, never run `FLUSHDB`/`FLUSHALL`, and never delete keys outside the lab prefix.** Hosts, users, and passwords in examples are placeholders. Without a live cluster/permissions, complete the design + expected-results analysis without claiming real benchmarks were executed.
 
-### 21.2. Nhiệm vụ A — Khảo sát cluster
+### 21.2. Task A — Survey the Cluster
 
-1. Ghi Region, edition (Redis OSS/Tair Enterprise), architecture, shard count, HA mode, proxy/direct connection mode và endpoint.
-2. Chạy `INFO`, `CLUSTER INFO`, `CLUSTER SLOTS` nếu mode cho phép; lưu `slot coverage`.
-3. Đọc **Performance Monitoring** ghi per-shard CPU/QPS/memory/traffic baseline.
-4. Kiểm tra client có hỗ trợ `MOVED`/`ASK` nếu ở direct mode; lưu một sơ đồ key → slot → shard.
-5. Rà IP whitelist, TLS, ACL, TTL policy và giới hạn/giá trước khi sinh dữ liệu.
+1. Record Region, edition (Redis OSS/Tair Enterprise), architecture, shard count, HA mode, proxy/direct mode, and endpoint.
+2. Run `INFO`, `CLUSTER INFO`, and `CLUSTER SLOTS` if supported; record `slot coverage`.
+3. Inspect **Performance Monitoring** for per-shard CPU/QPS/memory/traffic baselines.
+4. Confirm direct-mode clients handle `MOVED`/`ASK`; draw a key → slot → shard map.
+5. Audit IP whitelists, TLS, ACLs, TTL policies, and quotas/pricing before generating data.
 
-### 21.3. Nhiệm vụ B — Chứng minh hash tag
+### 21.3. Task B — Prove Hash Tag Behavior
 
-Tạo ít key nhỏ trong prefix `lab:` (thời gian lưu ngắn và không chứa dữ liệu thật):
+Create a few small keys under `lab:` (short TTL, synthetic data only):
 
 ```bash
-# Dùng endpoint lab và một credential bảo mật, không đưa password lên argv.
+# Use the lab endpoint and secure credentials; never put passwords in argv.
 redis-cli -c -h REDIS_CLUSTER_HOST -p 6379 \
   SET 'lab:cart:{t42:cart321}:items' '2-products' EX 600
 redis-cli -c -h REDIS_CLUSTER_HOST -p 6379 \
@@ -960,126 +960,123 @@ redis-cli -c -h REDIS_CLUSTER_HOST -p 6379 \
   CLUSTER KEYSLOT 'lab:cart:{t42:cart322}:items'
 ```
 
-Kết luận cần đạt: hai keys cùng cart321 có slot bằng nhau. Key cart322 có tag khác và **thường** khác slot; nếu trùng do hash collision thì đổi cart ID và đo lại. Với direct Redis Cluster, `MGET` của hai keys cùng cart có thể được thực hiện cùng slot; `MGET` giữa các cart khác slot gây `CROSSSLOT`.
+Expected conclusion: both `cart321` keys share the exact same slot. `cart322` uses a different tag and **usually** maps elsewhere; if a hash collision occurs, swap the cart ID and retest. On direct Redis Cluster, `MGET` on the two `cart321` keys works in one slot, while cross-cart `MGET` fails with `CROSSSLOT`.
 
-### 21.4. Nhiệm vụ C — Tạo phân bố lệch giả lập
+### 21.4. Task C — Simulate Skewed Distribution
 
-Thiết kế hai nhóm:
+Create two key groups:
 
 ```text
 Group GOOD:
   lab:order:100001, lab:order:100002, ... lab:order:110000
-  -> nhiều unique keys, không có hashtag chung
+  -> many unique keys, no shared hash tag
 
 Group BAD:
   lab:{tenant42}:order:100001, lab:{tenant42}:order:100002, ...
-  -> toàn bộ keys cùng hash tag, một slot duy nhất
+  -> all keys share one hash tag, single slot
 ```
 
-Tạo số lượng **đủ nhỏ** so với quota lab, set TTL 300–900 giây; dùng script/app client có thể batch với concurrency giới hạn. Đếm phân bố slots bằng `CLUSTER KEYSLOT` và xem metrics của data nodes.
+Generate a **small count** well within lab quotas with 300–900 s TTL using a concurrency-limited script/client. Count slot distribution with `CLUSTER KEYSLOT` and inspect data-node metrics.
 
-**Điều cần chứng minh:** group BAD sẽ dồn vào một slot; group GOOD thường trải nhiều slots. Không cần tạo một triệu keys để học bài. Tập key có tag cố định có thể không làm CPU nóng ngay nếu traffic thấp, nhưng làm tăng rủi ro khi tenant có nhiều request.
+**To prove:** Group BAD piles into one slot; Group GOOD spreads across many slots. You do not need a million keys to verify this. Static tagged keys won't spike CPU at idle, yet demonstrate the structural risk when one tenant gets busy.
 
-### 21.5. Nhiệm vụ D — Hot key read và cách giảm
+### 21.5. Task D — Hot-Key Reads and Mitigation
 
-1. Upload/cache một `lab:catalog:product:1001` nhỏ, TTL đủ dài để không hết trong khi đo.
-2. Tạo hai loại traffic: uniform (nhiều product IDs) và skewed (90% GET cùng key); **rate-limit generator** và dừng nếu p99 hoặc CPU vượt ngưỡng lab.
-3. Xem Top Key Statistics/CPU per shard và kiểm tra liệu 1 key có nằm top QPS không.
-4. Bật **L1 cache có TTL ngắn và singleflight trong ứng dụng thử nghiệm**; chạy lại cùng profile tải.
-5. Nếu có Tair Enterprise proxy query cache và được phép, đo thêm một run có cache; ghi rõ stale window.
-6. So Redis GET count, hottest-shard CPU, p95/p99 app latency, cache freshness và nguồn DB.
+1. Seed a small `lab:catalog:product:1001` with enough TTL to outlast the run.
+2. Generate two workloads: uniform (across many product IDs) and skewed (90% GET on the single key); **rate-limit the generator** and abort if p99 or CPU breaches lab thresholds.
+3. Inspect Top Key Statistics / per-shard CPU to confirm whether the key tops QPS.
+4. Enable **short-TTL L1 cache and singleflight in the test app** and re-run the exact same load profile.
+5. If Tair Enterprise proxy query cache is available and permitted, measure an additional run and record its stale window.
+6. Compare Redis GET counts, hottest-shard CPU, app p95/p99 latency, cache freshness, and DB load.
 
-**Không tăng traffic để cố vượt threshold 5.000 QPS** nếu quota không đủ; có thể dùng mô phỏng 100–500 QPS và đo skew tại client hoặc metric tổng. Không dùng một Redis benchmark read miss để kết luận cache hit performance.
+**Never push traffic just to cross the 5,000 QPS threshold** if quotas don't permit; 100–500 QPS suffices to measure client-side and aggregate skew. Never use cache-miss benchmarks to report cache-hit performance.
 
-### 21.6. Nhiệm vụ E — Big key và an toàn cleanup
+### 21.6. Task E — Big Key Inspection and Safe Cleanup
 
-1. Tạo **một Hash nhỏ** 100–1.000 fields trong prefix lab, không tạo key hàng trăm MB.
-2. Đọc `HLEN`, `TYPE`, `TTL`; so `HGET field` với `HSCAN` nhiều trang.
-3. Giải thích vì sao `HGETALL` trên Hash thật hàng triệu fields có nguy cơ block/huge payload.
-4. Đề xuất schema `lab:orders:<month>:bucket:<N>` thay cho `lab:all-orders`.
-5. Xóa **chỉ key lab đã được xác nhận** bằng `UNLINK` nếu engine hỗ trợ; kiểm tra TTL/key còn lại.
+1. Create **one small Hash** of 100–1,000 fields under the lab prefix—never create multi-hundred-MB keys.
+2. Check `HLEN`, `TYPE`, and `TTL`; compare `HGET field` with paginated `HSCAN`.
+3. Explain why `HGETALL` on a real Hash with millions of fields risks blocking and massive payloads.
+4. Propose `lab:orders:<month>:bucket:<N>` instead of `lab:all-orders`.
+5. Delete **only verified lab keys** with `UNLINK` if supported; verify remaining TTL/keys.
 
-### 21.7. Nhiệm vụ F — Cache stampede và failure mode
+### 21.7. Task F — Cache Stampede and Failure Modes
 
-1. Tạo key hot, giảm TTL lab và cho nhiều callers đọc khi key expired.
-2. Đo số RDS/mock backend reads trên một cache miss cùng lúc.
-3. Bổ sung **singleflight**, TTL jitter và negative cache cho unknown product, đo lại.
-4. Giả lập Tair timeout trong **mock/staging**, xem circuit breaker có tránh DB fallback storm không.
-5. Ghi rủi ro nếu read replicas/proxy cache trả stale product data; không dùng experiment trên thanh toán thật.
+1. Seed a hot key, shorten lab TTL, and let concurrent callers hit it upon expiration.
+2. Count RDS/mock backend reads per simultaneous miss.
+3. Add **singleflight**, TTL jitter, and negative caching for unknown products, then re-measure.
+4. Simulate a Tair timeout in **mock/staging** and verify circuit breakers prevent DB fallback storms.
+5. Document staleness risks if read replicas/proxy cache serve old product data; never test against live payments.
 
-### 21.8. Ma trận nghiệm thu
+### 21.8. Acceptance Matrix
 
-| Test | Kịch bản | Điều kiện đạt |
+| Test | Scenario | Passing Criteria |
 | --- | --- | --- |
-| T01 | Inventory cluster | Có mode, edition, 3+ shards (nếu đủ quota) và baseline |
-| T02 | Hash slots | 16.384 slots, key mapping được giải thích chính xác |
-| T03 | Hash tag cùng cart | Items và total cùng slot |
-| T04 | Hash tag toàn tenant | Nhiều order keys bị dồn cùng slot; nêu anti-pattern |
-| T05 | Direct multi-key | `MGET` cross-slot lỗi theo native protocol |
-| T06 | Proxy capability | Nêu khác biệt cross-slot theo Tair edition/mode |
-| T07 | Uniform workload | Per-shard metrics có phân bố và QPS ứng dụng |
-| T08 | Hot-key workload | Tìm được key/slot/node nóng hoặc bằng chứng mô phỏng |
-| T09 | L1/proxy mitigation | Redis requests/shard load giảm, freshness được đo |
-| T10 | Read-only replicas | Giải thích replication lag và không cải thiện write-hot |
-| T11 | Write-hot inventory | Có idempotency/transaction hoặc queue, không oversell |
-| T12 | Big-key analysis | Biết HLEN/SCAN, tránh HGETALL khổng lồ |
-| T13 | Cache breakdown | Singleflight/negative caching giảm backend fanout |
-| T14 | Redis unavailable | Có circuit breaker và fallback có giới hạn |
-| T15 | Security | Private endpoint, ACL/TLS theo mode, không lộ credential |
-| T16 | FinOps | Đánh giá shards/nodes, RAM, TTL và cost khi scale |
-| T17 | Cleanup | Chỉ xóa keys lab, không còn tài nguyên vượt retention |
+| T01 | Cluster inventory | Mode, edition, 3+ shards (if quota allows), and baseline recorded |
+| T02 | Hash slots | 16,384 slots and key mapping explained accurately |
+| T03 | Same-cart hash tag | `items` and `total` share one slot |
+| T04 | Tenant-wide hash tag | Multiple order keys collapse onto one slot; anti-pattern documented |
+| T05 | Direct multi-key | Cross-slot `MGET` errors per native protocol |
+| T06 | Proxy capability | Cross-slot differences documented per Tair edition/mode |
+| T07 | Uniform workload | Per-shard metrics balanced alongside app QPS |
+| T08 | Hot-key workload | Hot key/slot/node identified or simulated with evidence |
+| T09 | L1/proxy mitigation | Redis requests/shard load drops and freshness measured |
+| T10 | Read-only replicas | Explains replication lag and zero write-hot relief |
+| T11 | Write-hot inventory | Idempotency/transactions or queues prevent overselling |
+| T12 | Big-key analysis | Uses `HLEN`/`SCAN`, avoids giant `HGETALL` |
+| T13 | Cache breakdown | Singleflight/negative caching cuts backend fan-out |
+| T14 | Redis unavailable | Circuit breaker and bounded fallback active |
+| T15 | Security | Private endpoint, ACL/TLS per mode, zero leaked credentials |
+| T16 | FinOps | Evaluates shards/nodes, RAM, TTL, and scaling cost |
+| T17 | Cleanup | Removes only lab keys, leaves zero resources past retention |
 
-**Bằng chứng nộp:** sơ đồ cluster và slot, key schema và hash tags, script tải giới hạn, kết quả Top Key/per-shard metrics, latency trước/sau, mô tả consistency/stock, lệnh chẩn đoán, security checklist và cost estimate. Với phần không có môi trường chạy, ghi rõ **kết quả dự kiến**, không mô tả là đã thực thi trên Alibaba Cloud.
+**Evidence to submit:** cluster and slot diagrams, key schema and hash tags, bounded load scripts, Top Key/per-shard metrics, before/after latency, consistency/stock notes, diagnostic commands, security checklist, and cost estimate. Where a live environment wasn't available, label outputs as **expected results** rather than executed Alibaba Cloud benchmarks.
 
-## 22. Checklist thiết kế Production
+## 22. Production Design Checklist
 
-- [ ] Đã chọn Standard hay Cluster dựa trên cardinality, data size, QPS, read/write mix, không chỉ tổng RAM.
-- [ ] Biết mode proxy/direct, giới hạn feature và khả năng client xử lý `MOVED/ASK/CROSSSLOT`.
-- [ ] Không trộn cấu hình client direct/proxy hoặc chuyển mode cloud-native mà không có migration plan.
-- [ ] Key schema có service/env/tenant/entity ID/version, không chứa secret/PII raw.
-- [ ] Không dùng hash tag toàn tenant/global khiến nhiều keys dồn một slot.
-- [ ] Chỉ dùng hash tag same-slot cho nhóm keys thật sự cần atomic multi-key operations.
-- [ ] Key cardinality đủ cao; có review trường hợp hot SKU/user và limits trên collection.
-- [ ] Có TTL/expiration/invalidation owner, jitter đúng policy và negative cache khi phù hợp.
-- [ ] Có giải pháp stampede/penetration/avalanche và DB fallback được giới hạn.
-- [ ] Hot reads có L1/proxy query cache/read replicas nếu stale tolerance cho phép.
-- [ ] Hot writes và inventory được bảo vệ bằng idempotency, authoritative DB/queue/transaction.
-- [ ] Không coi proxy multi-key support là distributed atomicity.
-- [ ] Tránh big keys, `HGETALL` hoặc `KEYS *` trên Production; migration dùng SCAN/UNLINK an toàn.
-- [ ] Có Top Key Statistics/per-shard metrics và cảnh báo trước khi shards saturate.
-- [ ] Các phép đo gồm p95/p99 application latency, Redis shard CPU, DB fallback và error rate.
-- [ ] Có HA/master-replica, network/TLS, ACL, client reconnect và thử nghiệm failover.
-- [ ] Redis cache không giữ bản duy nhất của dữ liệu giao dịch quan trọng nếu chưa có durability/DR phù hợp.
-- [ ] RAM và Redis permissions tách biệt; app chỉ có quyền và key patterns cần thiết.
-- [ ] Có runbook resharding, topology change, credential rotation và controlled cleanup.
-- [ ] FinOps tính shards/replicas/edition/network/backup/logging và downstream DB cost.
-- [ ] Có load test cả **uniform và skewed key distribution**, không chỉ benchmark throughput tổng.
+- [ ] Chosen Standard vs. Cluster based on cardinality, data size, QPS, and read/write mix—not just total RAM.
+- [ ] Verified proxy/direct mode, feature limits, and client handling of `MOVED/ASK/CROSSSLOT`.
+- [ ] Avoided mixing direct/proxy client configs or planning mode switches on cloud-native without migration plans.
+- [ ] Key schema encodes service/env/tenant/entity ID/version and omits raw secrets/PII.
+- [ ] Avoided tenant-wide/global hash tags collapsing keys onto one slot.
+- [ ] Used same-slot hash tags strictly for bounded groups truly needing atomic multi-key ops.
+- [ ] Verified sufficient key cardinality, reviewed hot-SKU/user cases, and bounded collection sizes.
+- [ ] Assigned owners for TTL/expiration/invalidation, policy-aligned jitter, and negative caching where appropriate.
+- [ ] Implemented stampede/penetration/avalanche protections and bounded DB fallbacks.
+- [ ] Addressed hot reads with L1/proxy query cache/read replicas where staleness tolerance allows.
+- [ ] Protected hot writes and inventory via idempotency and authoritative DB/queues/transactions.
+- [ ] Never equated proxy multi-key support with cross-shard distributed atomicity.
+- [ ] Avoided big keys, `HGETALL`, or `KEYS *` in Production; migrations use safe `SCAN`/`UNLINK`.
+- [ ] Configured Top Key Statistics/per-shard metrics and alerts before shards saturate.
+- [ ] Tracked app p95/p99 latency, Redis shard CPU, DB fallbacks, and error rates together.
+- [ ] Configured HA master-replica, VPC/TLS, ACLs, client reconnects, and failover drills.
+- [ ] Ensured Redis cache never holds the sole copy of critical transactions without matching durability/DR.
+- [ ] Separated RAM and Redis permissions; apps hold only needed commands and key patterns.
+- [ ] Documented runbooks for resharding, topology changes, credential rotation, and controlled cleanup.
+- [ ] Modeled FinOps across shards/replicas/edition/network/backups/logging and downstream DB fallback costs.
+- [ ] Load-tested both **uniform and skewed key distributions**, not just aggregate throughput.
 
-## 23. Tài liệu Alibaba Cloud và Redis tham khảo
+## 23. Alibaba Cloud and Redis Reference Documentation
 
-Ưu tiên kiểm tra tài liệu chính thức **Tair (Redis OSS-compatible)** theo đúng Region, edition, instance architecture và minor version đang dùng. Những giới hạn ở bài phản ánh tài liệu công bố đến **11/2026**, có thể được thay đổi khi nâng cấp:
+Verify against official **Tair (Redis OSS-compatible)** documentation for your exact Region, edition, instance architecture, and minor version. Limits stated reflect docs published through **11/2026** and may evolve across upgrades:
 
 - [Tair — Service architectures](https://www.alibabacloud.com/help/en/redis/product-overview/product-architecture) — standard/cluster, master/replica, read/write split (08/2026).
-- [Tair — Cluster architecture](https://www.alibabacloud.com/help/en/redis/product-overview/cluster-master-replica-instances) — proxy/direct modes và cluster HA (08/2026).
-- [Tair — Core terms](https://www.alibabacloud.com/help/en/redis/product-overview/terms) — 16.384 slots, số shards và node definitions.
-- [Tair — Handle data skew](https://www.alibabacloud.com/help/en/redis/user-guide/deal-with-data-skew-issues) — nguyên nhân uneven memory/key counts và hash tags.
-- [Tair — Query slot or node for a key](https://www.alibabacloud.com/help/en/redis/support/query-the-data-node-and-slot-of-a-key) — `CLUSTER KEYSLOT` và `INFO KEY` (08/2026).
-- [Tair — Top Key Statistics](https://www.alibabacloud.com/help/en/redis/user-guide/use-the-real-time-key-statistics-feature) — hot/big key QPS/memory thresholds và history (08/2026).
-- [Tair — Identify and handle large keys and hotkeys](https://www.alibabacloud.com/help/en/redis/user-guide/identify-and-handle-large-keys-and-hotkeys) — chẩn đoán, split keys, replica keys và tránh O(N).
-- [DAS — Top Key Analysis](https://www.alibabacloud.com/help/en/das/user-guide/key-analysis) — thống kê hot/big keys theo Redis/Tair.
-- [Tair — Proxy features](https://www.alibabacloud.com/help/en/redis/product-overview/features-of-proxy-nodes) — cross-slot commands, proxy query cache và stale responses (04/2026).
+- [Tair — Cluster architecture](https://www.alibabacloud.com/help/en/redis/product-overview/cluster-master-replica-instances) — proxy/direct modes and cluster HA (08/2026).
+- [Tair — Core terms](https://www.alibabacloud.com/help/en/redis/product-overview/terms) — 16,384 slots, shard counts, and node definitions.
+- [Tair — Handle data skew](https://www.alibabacloud.com/help/en/redis/user-guide/deal-with-data-skew-issues) — causes of uneven memory/key counts and hash tags.
+- [Tair — Query slot or node for a key](https://www.alibabacloud.com/help/en/redis/support/query-the-data-node-and-slot-of-a-key) — `CLUSTER KEYSLOT` and `INFO KEY` (08/2026).
+- [Tair — Top Key Statistics](https://www.alibabacloud.com/help/en/redis/user-guide/use-the-real-time-key-statistics-feature) — hot/big key QPS/memory thresholds and history (08/2026).
+- [Tair — Identify and handle large keys and hotkeys](https://www.alibabacloud.com/help/en/redis/user-guide/identify-and-handle-large-keys-and-hotkeys) — diagnostics, splitting keys, replica keys, and avoiding O(N).
+- [DAS — Top Key Analysis](https://www.alibabacloud.com/help/en/das/user-guide/key-analysis) — hot/big key analytics for Redis/Tair.
+- [Tair — Proxy features](https://www.alibabacloud.com/help/en/redis/product-overview/features-of-proxy-nodes) — cross-slot commands, proxy query cache, and stale responses (04/2026).
 - [Tair — Direct connection mode](https://www.alibabacloud.com/help/en/redis/user-guide/use-a-private-endpoint-to-connect-to-an-apsaradb-for-redis-instance) — cluster-aware clients, routing, MOVED/ASK (02/2026).
 - [Tair — Manage direct endpoints](https://www.alibabacloud.com/help/en/redis/user-guide/manage-direct-address/) — classic mode TLS/upgrade/zone limits (08/2026).
-- [Tair — Cloud-native proxy/direct switching](https://www.alibabacloud.com/help/en/redis/support/why-am-i-unable-to-switch-between-the-proxy-mode-and-the-direct-connection-mode-when-i-use-cloud-disk-based-cluster-instances) — phải restore sang instance mới (03/2026).
+- [Tair — Cloud-native proxy/direct switching](https://www.alibabacloud.com/help/en/redis/support/why-am-i-unable-to-switch-between-the-proxy-mode-and-the-direct-connection-mode-when-i-use-cloud-disk-based-cluster-instances) — requires restore to new instance (03/2026).
 - [Tair — Change architecture](https://www.alibabacloud.com/help/en/redis/user-guide/change-the-architecture-of-an-instance) — standard↔cluster migration limits (08/2026).
-- [Tair — High CPU troubleshooting](https://www.alibabacloud.com/help/en/redis/user-guide/troubleshoot-high-cpu-utilization-on-an-apsaradb-for-redis-instance) — per-shard CPU và hotkeys (08/2026).
-- [Tair — High traffic troubleshooting](https://www.alibabacloud.com/help/en/redis/user-guide/troubleshoot-high-traffic-usage-on-an-apsaradb-for-redis-instance) — key skew, slow SQL-equivalent commands và QPS throttling (2026).
-- [Tair — High memory troubleshooting](https://www.alibabacloud.com/help/en/redis/user-guide/troubleshoot-the-high-memory-usage-of-an-apsaradb-for-redis-instance) — TTL, memory pressure và evictions (2026).
-- [Tair — Common connection errors](https://www.alibabacloud.com/help/en/redis/support/common-errors-and-troubleshooting) — CROSSSLOT, READONLY, DNS/whitelist và TLS (2026).
-- [Redis documentation — Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/) — key hash slots, hashtags, MOVED/ASK và topology.
-- [Redis documentation — Key eviction](https://redis.io/docs/latest/develop/reference/eviction/) — TTL và maxmemory policies.
+- [Tair — High CPU troubleshooting](https://www.alibabacloud.com/help/en/redis/user-guide/troubleshoot-high-cpu-utilization-on-an-apsaradb-for-redis-instance) — per-shard CPU and hotkeys (08/2026).
+- [Tair — High traffic troubleshooting](https://www.alibabacloud.com/help/en/redis/user-guide/troubleshoot-high-traffic-usage-on-an-apsaradb-for-redis-instance) — key skew, slow O(N)-style commands, and QPS throttling (2026).
+- [Tair — High memory troubleshooting](https://www.alibabacloud.com/help/en/redis/user-guide/troubleshoot-the-high-memory-usage-of-an-apsaradb-for-redis-instance) — TTL, memory pressure, and evictions (2026).
+- [Tair — Common connection errors](https://www.alibabacloud.com/help/en/redis/support/common-errors-and-troubleshooting) — CROSSSLOT, READONLY, DNS/whitelist, and TLS (2026).
+- [Redis documentation — Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/) — key hash slots, hash tags, MOVED/ASK, and topology.
+- [Redis documentation — Key eviction](https://redis.io/docs/latest/develop/reference/eviction/) — TTL and maxmemory policies.
 
-**Ghi chú thực hành:** Tên Redis key, các endpoint, traffic profile, TTL, QPS và giá trị threshold trong bài chỉ dùng để minh họa; lệnh thay đổi dữ liệu phải chạy trên tài nguyên lab. Kết quả business vẫn do RDS/PolarDB hoặc hệ thống giao dịch có độ tin cậy phù hợp bảo đảm. **Thiết kế key tốt giúp phân bố tải, nhưng không tự loại bỏ hot key khi một thực thể được truy cập quá nhiều; phải kết hợp observability, cache hợp lý, rate limiting và thiết kế consistency.**
-
-
-
+**Lab note:** Redis key names, endpoints, traffic profiles, TTLs, QPS, and threshold figures here are illustrative only; run mutating commands strictly on lab resources. Business outcomes remain anchored by RDS/PolarDB or an appropriately durable transactional system. **Good key design distributes load, yet cannot eliminate hot keys when one entity gets massive traffic; combine observability, sensible caching, rate limiting, and proper consistency design.**

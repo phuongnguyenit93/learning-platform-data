@@ -1,40 +1,40 @@
-# Truyền project property bằng -P và JVM system property bằng -D trong Gradle
+# Passing Project Properties with -P and JVM System Properties with -D in Gradle
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Khi chạy Gradle từ terminal, đôi khi ta cần thay đổi môi trường build, bật một tùy chọn kiểm tra hoặc cấu hình JVM mà không sửa file build.gradle. Hai cờ thường gặp là **-P** và **-D**. Chúng có cú pháp gần giống nhau nhưng **đưa giá trị vào hai không gian cấu hình khác nhau**.
+When running Gradle from the terminal, you sometimes need to switch build environments, toggle a verification flag, or configure the JVM without editing build.gradle. Two common flags are **-P** and **-D**. They look syntactically similar, yet they **place values into two different configuration spaces**.
 
-Sau bài này, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Truyền và đọc đúng **Gradle project property** bằng -P.
-- Truyền và đọc đúng **Java system property của JVM chạy Gradle** bằng -D.
-- Phân biệt giá trị được Gradle build script nhìn thấy với giá trị trong JVM chạy test hoặc ứng dụng.
-- Dùng Provider API để có giá trị mặc định và đọc cấu hình theo cách phù hợp với cơ chế cấu hình của Gradle.
-- Kiểm tra thứ tự ưu tiên, cú pháp trên Windows/macOS/Linux, và xử lý lỗi thường gặp.
+- Pass and read a **Gradle project property** properly using -P.
+- Pass and read a **Java system property of the JVM running Gradle** properly using -D.
+- Distinguish values visible to the Gradle build script from values inside the JVM running tests or the application.
+- Use the Provider API to supply defaults and read configuration in a way compatible with Gradle's configuration model.
+- Check precedence order, syntax across Windows/macOS/Linux, and handle common errors.
 
-Bài thuộc nhóm **Dòng lệnh** trong Build Tool Gradle. Trọng tâm là **cách truyền tham số và tác động của tham số**; không cần cài đặt thêm plugin ngoài Gradle để thử ví dụ chính.
+This lesson belongs to the **Command Line** section under Gradle Build Tool. The focus is on **how arguments are passed and their effects**; no extra plugins beyond Gradle are required to run the main examples.
 
-## 2. Phân biệt -P và -D trước khi thực hành
+## 2. Distinguishing -P and -D Before Practicing
 
-| Tiêu chí | -P (project property) | -D (JVM system property) |
+| Criterion | -P (project property) | -D (JVM system property) |
 | --- | --- | --- |
-| Vai trò | Cung cấp thuộc tính cấu hình của Gradle project/build | Thiết lập Java system property cho tiến trình Gradle |
-| Cú pháp | -Pten=giaTri | -Dten=giaTri |
-| Ví dụ | -PappEnv=staging | -Ddemo.trace=true |
-| Cách đọc đề xuất trong build.gradle | providers.gradleProperty("appEnv") | providers.systemProperty("demo.trace") |
-| API trực tiếp khác | project.findProperty("appEnv") | System.getProperty("demo.trace") |
-| Nơi thường sử dụng | Chọn profile, biến thể build, cờ tác vụ, phiên bản xuất bản | Proxy/TLS, tùy chọn thư viện chạy trong Gradle JVM, cờ hệ thống |
-| Có tự động truyền sang JVM test hoặc ứng dụng? | Không | Cũng không |
+| Role | Supplies a configuration property for the Gradle project/build | Sets a Java system property for the Gradle process |
+| Syntax | -Pname=value | -Dname=value |
+| Example | -PappEnv=staging | -Ddemo.trace=true |
+| Recommended read API in build.gradle | providers.gradleProperty("appEnv") | providers.systemProperty("demo.trace") |
+| Other direct APIs | project.findProperty("appEnv") | System.getProperty("demo.trace") |
+| Typical uses | Selecting profiles, build variants, task flags, release versions | Proxy/TLS, options for libraries running in the Gradle JVM, system flags |
+| Automatically forwarded to test or app JVMs? | No | Also no |
 
-**Điểm cốt lõi:** -P không đặt Java system property cùng tên; -D không mặc nhiên tạo một Gradle project property cùng tên. Hai cờ không thể hoán đổi tùy ý.
+**Core point:** -P does not set a Java system property of the same name; -D does not automatically create a Gradle project property of the same name. The two flags are not interchangeable.
 
-Ngoại lệ có chủ đích là **-Dorg.gradle.project.ten=giaTri**: Gradle diễn giải tên system property theo quy ước đặc biệt này để thiết lập project property **ten**. Quy ước đó không làm thay đổi ý nghĩa của một -D thông thường.
+An intentional exception is **-Dorg.gradle.project.name=value**: Gradle interprets a system property matching this special convention to set the project property **name**. That convention does not alter the meaning of an ordinary -D flag.
 
-Dùng **Gradle Wrapper** của dự án trong tất cả ví dụ, thay vì phụ thuộc vào phiên bản Gradle đã cài toàn cục.
+Use the project's **Gradle Wrapper** in all examples instead of relying on a globally installed Gradle version.
 
-## 3. Cú pháp chuẩn trên terminal
+## 3. Standard Terminal Syntax
 
-### 3.1. macOS hoặc Linux
+### 3.1. macOS or Linux
 
 ~~~bash
 ./gradlew help -PappEnv=staging
@@ -50,16 +50,16 @@ Dùng **Gradle Wrapper** của dự án trong tất cả ví dụ, thay vì ph�
 .\gradlew.bat help -PappEnv=staging -Ddemo.trace=true
 ~~~
 
-Gradle chấp nhận các tùy chọn toàn cục trước hoặc sau tên task. Ví dụ, cả hai lệnh sau mang cùng ý nghĩa về hai giá trị được truyền:
+Gradle accepts global options before or after task names. For example, both of the following commands carry the same meaning for the two passed values:
 
 ~~~bash
 ./gradlew -PappEnv=staging -Ddemo.trace=true help
 ./gradlew help -PappEnv=staging -Ddemo.trace=true
 ~~~
 
-Trong các ví dụ này, **help** là task Gradle có sẵn; nó không tự in appEnv hay demo.trace. Muốn quan sát giá trị, cần viết build logic đọc chúng hoặc dùng cách kiểm tra phù hợp ở phần sau.
+In these examples, **help** is a built-in Gradle task; it does not print appEnv or demo.trace on its own. To observe the values, you need build logic that reads them or an inspection method shown in the next section.
 
-**Truyền giá trị có khoảng trắng:** bao toàn bộ một đối số trong dấu nháy, để shell không tách giá trị thành nhiều đối số:
+**Passing values with spaces:** wrap the entire argument in quotes so the shell does not split the value into multiple arguments:
 
 ~~~bash
 ./gradlew help '-PdisplayName=Team Preview' '-Ddemo.label=Quality Check'
@@ -69,11 +69,11 @@ Trong các ví dụ này, **help** là task Gradle có sẵn; nó không tự in
 .\gradlew.bat help '-PdisplayName=Team Preview' '-Ddemo.label=Quality Check'
 ~~~
 
-Dấu nháy ở đây dành cho **shell**, không phải ký tự thuộc giá trị nhận được. Shell khác nhau có quy tắc escape ký tự đặc biệt khác nhau; nếu giá trị chứa dấu cách, $, &, dấu nháy hoặc dấu bằng, hãy kiểm tra quy tắc quoting của shell đang chạy. Tên property nên rõ nghĩa, nhất quán về chữ hoa/thường.
+The quotes here are for the **shell**, not characters belonging to the received value. Different shells have different escaping rules for special characters; if a value contains spaces, $, &, quotes, or equals signs, verify the quoting rules of the shell you are running. Property names should be descriptive and consistent in casing.
 
-## 4. Ví dụ chạy được: quan sát hai loại property
+## 4. Runnable Example: Observing Both Property Types
 
-Tạo một thư mục thử nghiệm Gradle có hai file văn bản:
+Create a Gradle test directory with two text files:
 
 **settings.gradle**
 
@@ -81,7 +81,7 @@ Tạo một thư mục thử nghiệm Gradle có hai file văn bản:
 rootProject.name = 'property-demo'
 ~~~
 
-**build.gradle** — dùng Groovy DSL, tương thích với các phiên bản Gradle hiện đại:
+**build.gradle** — using Groovy DSL, compatible with modern Gradle versions:
 
 ~~~groovy
 tasks.register('showInputs') {
@@ -98,32 +98,32 @@ tasks.register('showInputs') {
 }
 ~~~
 
-Giải thích từng thành phần:
+Explanation of each part:
 
-1. **providers.gradleProperty('appEnv')** yêu cầu Gradle cung cấp giá trị project property appEnv một cách lazy.
-2. **providers.systemProperty('demo.trace')** lấy system property demo.trace từ môi trường build Gradle.
-3. **orElse('dev')** và **orElse('false')** cung cấp giá trị mặc định nếu property không có.
-4. **inputs.property(...)** khai báo hai giá trị là input của task, giúp Gradle biết tác vụ phụ thuộc vào cấu hình nào.
-5. **doLast** chỉ thực hiện phần in khi task chạy; **get()** lấy giá trị cuối cùng từ Provider.
+1. **providers.gradleProperty('appEnv')** asks Gradle to provide the project property appEnv lazily.
+2. **providers.systemProperty('demo.trace')** retrieves the system property demo.trace from the Gradle build environment.
+3. **orElse('dev')** and **orElse('false')** supply default values when the property is absent.
+4. **inputs.property(...)** declares the two values as task inputs so Gradle knows which configuration the task depends on.
+5. **doLast** executes printing only when the task runs; **get()** resolves the final value from the Provider.
 
-Không cần cài plugin Java hay viết file .java để chạy task ví dụ này. Giả sử thư mục thử nghiệm đã có Gradle Wrapper hợp lệ. Nếu tạo dự án từ đầu mà chưa có Wrapper, hãy tạo Wrapper bằng quy trình được hướng dẫn của Gradle trước khi chạy các lệnh sau.
+No Java plugin or .java files are needed to run this example task. Assume the test directory already has a valid Gradle Wrapper. If creating a project from scratch without a Wrapper, generate the Wrapper using Gradle's standard procedure before running the commands below.
 
-### 4.1. Không truyền tham số
+### 4.1. Passing No Arguments
 
 ~~~bash
 ./gradlew showInputs
 ~~~
 
-Hai dòng do task in ra:
+Two lines printed by the task:
 
 ~~~text
 appEnv=dev
 demo.trace=false
 ~~~
 
-Gradle cũng sẽ in thông tin về task và trạng thái build, phụ thuộc phiên bản/cấu hình; phần trên chỉ là **hai dòng quan sát cần đối chiếu**, không phải toàn bộ stdout.
+Gradle will also print task headers and build status depending on version/configuration; the block above shows only the **two lines to compare**, not the complete stdout.
 
-### 4.2. Chỉ truyền -P
+### 4.2. Passing Only -P
 
 ~~~bash
 ./gradlew showInputs -PappEnv=staging
@@ -134,9 +134,9 @@ appEnv=staging
 demo.trace=false
 ~~~
 
-Property appEnv nhận giá trị staging; system property demo.trace vẫn là mặc định.
+The project property appEnv receives staging; the system property demo.trace stays at its default.
 
-### 4.3. Chỉ truyền -D
+### 4.3. Passing Only -D
 
 ~~~bash
 ./gradlew showInputs -Ddemo.trace=true
@@ -147,7 +147,7 @@ appEnv=dev
 demo.trace=true
 ~~~
 
-### 4.4. Truyền cả hai trong cùng một lệnh
+### 4.4. Passing Both in the Same Command
 
 ~~~bash
 ./gradlew showInputs -PappEnv=production -Ddemo.trace=true
@@ -158,19 +158,19 @@ appEnv=production
 demo.trace=true
 ~~~
 
-**Lệnh tương đương trong PowerShell:**
+**Equivalent command in PowerShell:**
 
 ~~~powershell
 .\gradlew.bat showInputs -PappEnv=production -Ddemo.trace=true
 ~~~
 
-Lưu ý: các giá trị nhận được từ tham số dạng key=value là **chuỗi**. Văn bản 'true' không tự động là Boolean true trong build logic, và '42' không tự động là số nguyên 42. Nếu code cần kiểu Boolean/số, hãy chuyển kiểu rõ ràng và kiểm tra đầu vào.
+Note: values received from key=value arguments are **strings**. The text 'true' is not automatically a Boolean true in build logic, and '42' is not automatically the integer 42. If code needs a Boolean or numeric type, convert explicitly and validate the input.
 
-## 5. Cách đọc project property (-P) trong Gradle
+## 5. How to Read Project Properties (-P) in Gradle
 
-### 5.1. Ưu tiên Provider API
+### 5.1. Prefer the Provider API
 
-Trong build.gradle (Groovy DSL):
+In build.gradle (Groovy DSL):
 
 ~~~groovy
 def environment = providers.gradleProperty('appEnv').orElse('dev')
@@ -184,41 +184,41 @@ tasks.register('printProjectConfig') {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew printProjectConfig -PappEnv=qa -PbuildNumber=105
 ~~~
 
-Hai dòng do task in ra:
+Two lines printed by the task:
 
 ~~~text
 Environment: qa
 Build number: 105
 ~~~
 
-Có thể truyền nhiều -P với các tên khác nhau. Provider API giúp tách việc **khai báo nguồn giá trị** khỏi thời điểm thực sự sử dụng, phù hợp với mô hình Gradle hiện đại. Với dự án có Configuration Cache, ưu tiên Provider API thay vì đọc tùy tiện biến môi trường hoặc truy cập Project từ task action.
+You can pass multiple -P flags with different names. The Provider API separates **declaring the value source** from when it is actually consumed, fitting Gradle's modern model. In projects using Configuration Cache, prefer the Provider API over reading environment variables arbitrarily or accessing Project from a task action.
 
-### 5.2. Các API cũ/dynamic và sự khác biệt
+### 5.2. Legacy / Dynamic APIs and Their Differences
 
-Một đoạn build script vẫn có thể dùng:
+A build script snippet might still use:
 
 ~~~groovy
 def valueOrNull = project.findProperty('appEnv')
 def isPresent = project.hasProperty('appEnv')
 ~~~
 
-- **findProperty(name)** trả về null khi không tìm thấy.
-- **hasProperty(name)** trả về true/false.
-- **property(name)** ném MissingPropertyException nếu property không tồn tại.
+- **findProperty(name)** returns null when not found.
+- **hasProperty(name)** returns true/false.
+- **property(name)** throws MissingPropertyException if the property does not exist.
 
-Tuy nhiên, **providers.gradleProperty(name)** chỉ đọc các nguồn Gradle project property cấp build; nó không tự động đọc các extra property được gán động hoặc property đặt trong gradle.properties riêng của subproject. Trong khi đó, các API dynamic của Project có thể tìm nhiều loại phần tử của project model (extra properties, extension, task...). Vì vậy hai cách đọc có thể cho kết quả khác nhau nếu tên bị trùng hoặc được gán động.
+However, **providers.gradleProperty(name)** only reads build-level Gradle project property sources; it does not automatically read dynamically assigned extra properties or properties placed in a subproject's own gradle.properties. By contrast, Project's dynamic APIs can search across several kinds of project model elements (extra properties, extensions, tasks, etc.). Therefore, the two ways of reading can yield different results if names collide or are assigned dynamically.
 
-**Khuyến nghị:** đối với cấu hình đến từ lệnh -P, biến môi trường hay gradle.properties, hãy ưu tiên providers.gradleProperty('ten') để diễn đạt rõ mục đích.
+**Recommendation:** for configuration coming from -P flags, environment variables, or gradle.properties, prefer providers.gradleProperty('name') to express intent clearly.
 
-### 5.3. Xử lý giá trị Boolean và kiểm tra hợp lệ
+### 5.3. Handling Boolean Values and Validation
 
-Ví dụ một cờ bật/tắt được truyền bằng -Pfeature.enabled=true:
+Example of a toggle flag passed via -Pfeature.enabled=true:
 
 ~~~groovy
 def featureEnabled = providers.gradleProperty('feature.enabled')
@@ -240,11 +240,11 @@ tasks.register('showFeatureFlag') {
 Feature enabled: true
 ~~~
 
-**Không nên** dùng if (project.findProperty('feature.enabled')) để kiểm tra Boolean: chuỗi "false" vẫn là một giá trị có nội dung và có thể được Groovy coi là truthy. Hàm Boolean.parseBoolean chỉ trả true khi chuỗi tương đương "true" (không phân biệt hoa/thường); các chuỗi khác trả false. Nếu cấu hình quan trọng, hãy kiểm tra chặt chẽ hai giá trị cho phép "true"/"false" và báo lỗi khi nhập sai, thay vì im lặng coi mọi giá trị lạ là false.
+**Do not** use if (project.findProperty('feature.enabled')) to test a Boolean: the string "false" is still a non-empty value and is treated as truthy by Groovy. Boolean.parseBoolean returns true only when the string equals "true" (case-insensitive); other strings return false. When a setting is critical, strictly validate the two allowed values "true"/"false" and fail on invalid input rather than silently treating any typo as false.
 
-## 6. Cách đọc JVM system property (-D)
+## 6. How to Read JVM System Properties (-D)
 
-### 6.1. Trong build script chạy bởi Gradle
+### 6.1. Inside a Build Script Run by Gradle
 
 ~~~groovy
 def traceProvider = providers.systemProperty('demo.trace').orElse('false')
@@ -264,30 +264,30 @@ tasks.register('showSystemConfig') {
 Trace setting: true
 ~~~
 
-Có thể kiểm tra trực tiếp bằng Java API thông thường:
+You can check directly with the standard Java API:
 
 ~~~groovy
 def directTrace = System.getProperty('demo.trace', 'false')
 ~~~
 
-Nhưng với dữ liệu cấu hình dùng trong build logic, **providers.systemProperty(...)** thường là cách phù hợp hơn vì Gradle có thể theo dõi nguồn cấu hình và tính giá trị khi cần. System.getProperty đọc trực tiếp trạng thái của JVM hiện tại; nơi gọi và thời điểm gọi quyết định giá trị quan sát.
+For configuration data used in build logic, however, **providers.systemProperty(...)** is usually better because Gradle can track the configuration source and evaluate the value when needed. System.getProperty reads directly from the state of the current JVM; where and when it is called determine the observed value.
 
-### 6.2. -D là của JVM nào?
+### 6.2. Which JVM Does -D Belong To?
 
-Trong lệnh **./gradlew ... -Ddemo.trace=true**, cờ -D được Gradle CLI xử lý để thiết lập system property cho runtime Gradle. Điều này không đồng nghĩa mọi Java process mà Gradle khởi chạy sau đó đều có thuộc tính demo.trace.
+In **./gradlew ... -Ddemo.trace=true**, the -D flag is processed by the Gradle CLI to set a system property for the Gradle runtime. That does not mean every Java process Gradle subsequently launches will also have the demo.trace property.
 
-Trong một build điển hình có thể có nhiều tiến trình JVM:
+In a typical build, multiple JVM processes may exist:
 
-- JVM khởi chạy Wrapper/Gradle client.
-- JVM chạy Gradle Daemon và thực hiện build logic.
-- JVM chạy test của task Test, tách khỏi Daemon.
-- JVM chạy ứng dụng qua JavaExec, application plugin, bootRun hoặc công cụ khác.
+- The JVM launching the Wrapper / Gradle client.
+- The JVM running the Gradle Daemon and executing build logic.
+- The JVM running tests for a Test task, separate from the Daemon.
+- The JVM running an application via JavaExec, the application plugin, bootRun, or another tool.
 
-Việc một task **fork JVM con** tạo ra ranh giới tiến trình: JVM con **không mặc định thừa hưởng toàn bộ Java system properties của Gradle Daemon**. Phải truyền rõ những property mà task con cần bằng cấu hình phù hợp. Vì vậy câu “đã có -D rồi sao test không đọc được?” là lỗi hiểu nhầm rất thường gặp.
+When a task **forks a child JVM**, it creates a process boundary: the child JVM **does not automatically inherit all Java system properties from the Gradle Daemon**. Properties needed by the child task must be forwarded explicitly through proper configuration. Hence "I passed -D, why can't my test read it?" is a very common misunderstanding.
 
-### 6.3. Truyền property đến JVM chạy test
+### 6.3. Forwarding a Property to the Test JVM
 
-Khi dự án dùng Java plugin và có task test:
+When a project uses the Java plugin and has a test task:
 
 ~~~groovy
 plugins {
@@ -302,24 +302,24 @@ tasks.named('test', Test) {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew test -Ddemo.trace=true
 ~~~
 
-Trong mã test Java (ví dụ một đoạn trong phương thức @Test), giá trị có thể được đọc bằng:
+Inside Java test code (for instance, inside a @Test method), the value can be read with:
 
 ~~~java
 String trace = System.getProperty("demo.trace", "false");
 System.out.println(trace);
 ~~~
 
-Đoạn Java trên **chỉ là ví dụ mã nằm bên trong test**, không phải chương trình Java đầy đủ để biên dịch độc lập. Khi test thực sự được chạy và cấu hình Test ở trên có hiệu lực, biến trace nhận chuỗi "true". Dữ liệu in từ test có xuất hiện trên console Gradle hay không còn phụ thuộc test logging; không nên giả định mọi println từ test đều được hiển thị.
+The Java snippet above is **only an example inside a test**, not a complete standalone compilable Java program. When the test actually executes and the Test configuration above is active, the variable trace receives the string "true". Whether printed output from a test appears on the Gradle console also depends on test logging settings; do not assume every println inside a test is displayed.
 
-### 6.4. Truyền property đến ứng dụng chạy bằng JavaExec
+### 6.4. Forwarding a Property to an Application Run via JavaExec
 
-Nếu dự án có task thuộc kiểu JavaExec, ví dụ task run của application plugin, cấu hình có thể là:
+If the project has a JavaExec-type task, such as the application plugin's run task, the configuration can be:
 
 ~~~groovy
 plugins {
@@ -338,21 +338,21 @@ tasks.named('run', JavaExec) {
 }
 ~~~
 
-Đây là **mẫu build.gradle cho dự án đã có lớp example.Main** trên source set ứng dụng; cần có lớp main tương ứng mới chạy được. Khi gọi:
+This is a **sample build.gradle for a project that already has an example.Main class** on the application source set; the corresponding main class must exist to run. When invoking:
 
 ~~~bash
 ./gradlew run -Ddemo.trace=true
 ~~~
 
-JVM chạy ứng dụng mới nhận được demo.trace theo cấu hình của JavaExec. Với Spring Boot, task bootRun cũng có cơ chế cấu hình JVM/system properties, nhưng cần xem loại task và cấu hình plugin thực tế thay vì giả định -D sẽ truyền qua tự động.
+Only then does the application JVM receive demo.trace per the JavaExec configuration. With Spring Boot, the bootRun task also has mechanisms to configure JVM/system properties, so check the actual task type and plugin configuration instead of assuming -D forwards automatically.
 
-## 7. Những nguồn giá trị khác ngoài -P và -D
+## 7. Other Value Sources Beyond -P and -D
 
-Hai cờ CLI là cách ghi đè linh hoạt trong một lần chạy. Gradle còn cho phép đặt cấu hình từ file hoặc biến môi trường.
+The two CLI flags provide flexible overrides for a single run. Gradle also lets you configure properties from files or environment variables.
 
-### 7.1. Cấu hình trong gradle.properties
+### 7.1. Configuration in gradle.properties
 
-Ví dụ file gradle.properties tại **gốc build**:
+Example gradle.properties file at the **build root**:
 
 ~~~properties
 appEnv=dev
@@ -360,31 +360,31 @@ buildNumber=0
 systemProp.demo.trace=false
 ~~~
 
-- **appEnv=dev** và **buildNumber=0** là các project property.
-- **systemProp.demo.trace=false** khai báo Java system property demo.trace cho runtime Gradle.
-- **Không có tiền tố systemProp.**, một dòng tên tùy ý trong file gradle.properties được dùng làm Gradle project property, chứ không tự thành Java system property.
+- **appEnv=dev** and **buildNumber=0** are project properties.
+- **systemProp.demo.trace=false** declares the Java system property demo.trace for the Gradle runtime.
+- **Without the systemProp. prefix**, an arbitrary key in gradle.properties is treated as a Gradle project property, not automatically as a Java system property.
 
-Một lệnh CLI có thể ghi đè các giá trị:
+A CLI command can override these values:
 
 ~~~bash
 ./gradlew showInputs -PappEnv=staging -Ddemo.trace=true
 ~~~
 
-Lúc này showInputs trong phần 4 sẽ in appEnv=staging và demo.trace=true, mặc dù file mặc định đặt dev/false.
+Now showInputs from Section 4 prints appEnv=staging and demo.trace=true, even though the file defaults to dev/false.
 
-Trong multi-project build, **systemProp.** ở file gradle.properties của subproject không được Gradle áp dụng theo cách tương tự root; đặt các systemProp cần dùng ở root hoặc cấu hình cấp người dùng theo quy tắc của Gradle.
+In multi-project builds, **systemProp.** in a subproject's gradle.properties is not applied by Gradle in the same way as at root; place needed systemProp entries in root or user-level configuration per Gradle's rules.
 
-### 7.2. Truyền project property bằng -D với tiền tố đặc biệt
+### 7.2. Passing a Project Property via -D with a Special Prefix
 
-Gradle nhận diện quy ước:
+Gradle recognizes the convention:
 
 ~~~bash
 ./gradlew showInputs -Dorg.gradle.project.appEnv=qa
 ~~~
 
-Ở đây project property appEnv có giá trị **qa**, dù không dùng -P. Đây là trường hợp có chủ đích được Gradle hỗ trợ.
+Here the project property appEnv has the value **qa**, even without -P. This is an intentional mechanism supported by Gradle.
 
-So sánh ba lệnh:
+Compare three commands:
 
 ~~~bash
 ./gradlew showInputs -DappEnv=qa
@@ -392,13 +392,13 @@ So sánh ba lệnh:
 ./gradlew showInputs -PappEnv=qa
 ~~~
 
-- Lệnh thứ nhất đặt **system property appEnv**; task showInputs không đọc system property này, nên appEnv của task vẫn lấy từ project property hoặc mặc định.
-- Lệnh thứ hai thiết lập **project property appEnv** thông qua quy ước org.gradle.project.
-- Lệnh thứ ba thiết lập **project property appEnv** trực tiếp bằng -P; đây là cách rõ ràng nhất khi chỉ muốn truyền project property.
+- The first sets **system property appEnv**; the showInputs task does not read this system property, so the task's appEnv still comes from the project property or default.
+- The second sets **project property appEnv** via the org.gradle.project. convention.
+- The third sets **project property appEnv** directly with -P; this is the clearest form when you simply want to pass a project property.
 
-### 7.3. Truyền project property từ biến môi trường
+### 7.3. Passing a Project Property from an Environment Variable
 
-Tên biến dạng **ORG_GRADLE_PROJECT_appEnv** là một cách cung cấp project property appEnv.
+A variable named **ORG_GRADLE_PROJECT_appEnv** is one way to provide the project property appEnv.
 
 macOS/Linux:
 
@@ -413,41 +413,41 @@ $env:ORG_GRADLE_PROJECT_appEnv = 'staging'
 .\gradlew.bat showInputs
 ~~~
 
-Lệnh PowerShell đầu tiên thay đổi biến môi trường trong phiên terminal hiện tại; muốn hủy giá trị thử nghiệm sau đó, có thể dùng Remove-Item Env:ORG_GRADLE_PROJECT_appEnv.
+The first PowerShell statement modifies the environment variable in the current terminal session; to clear the test value afterward, you can run Remove-Item Env:ORG_GRADLE_PROJECT_appEnv.
 
-Cách đưa cấu hình từ biến môi trường hữu ích trong CI vì có thể cung cấp giá trị ở thời điểm chạy mà không cần sửa file trong repository. Dù vậy, vẫn phải sử dụng cơ chế quản lý bí mật của CI đối với dữ liệu nhạy cảm, tránh cố tình in chúng vào log.
+Providing configuration via environment variables is useful in CI because values can be supplied at runtime without modifying files in the repository. Still, you must use CI secret management for sensitive data and avoid printing them into logs.
 
-### 7.4. Thứ tự ưu tiên của project property
+### 7.4. Precedence Order for Project Properties
 
-Đối với project property lấy từ các nguồn chuẩn của môi trường build, Gradle ưu tiên thông thường như sau (**cao → thấp**):
+For project properties obtained from standard build-environment sources, Gradle's typical precedence is (**highest → lowest**):
 
-1. **-Pten=giaTri** trên CLI.
-2. **-Dorg.gradle.project.ten=giaTri** trên CLI hoặc system property tương ứng.
-3. **ORG_GRADLE_PROJECT_ten** trong environment.
-4. **gradle.properties** trong Gradle User Home, rồi build root, rồi Gradle installation (theo thứ tự áp dụng của Gradle).
+1. **-Pname=value** on the CLI.
+2. **-Dorg.gradle.project.name=value** on the CLI or matching system property.
+3. **ORG_GRADLE_PROJECT_name** in the environment.
+4. **gradle.properties** in Gradle User Home, then build root, then Gradle installation (following Gradle's application order).
 
-Ví dụ:
+Example:
 
 ~~~properties
-# gradle.properties ở build root
+# gradle.properties at build root
 appEnv=dev
 ~~~
 
-Nếu đồng thời thiết lập ORG_GRADLE_PROJECT_appEnv=qa và chạy lệnh có -PappEnv=staging, giá trị mà providers.gradleProperty('appEnv') nhận được là **staging**. Nếu bỏ -P nhưng giữ biến môi trường, kết quả là **qa**.
+If you simultaneously set ORG_GRADLE_PROJECT_appEnv=qa and run a command with -PappEnv=staging, the value received by providers.gradleProperty('appEnv') is **staging**. If you omit -P while keeping the environment variable, the result is **qa**.
 
-Đây là thứ tự cho **nguồn project property từ môi trường build**. Một extra property hoặc thuộc tính project model được code gán trực tiếp có quy tắc phân giải riêng; không nên sử dụng tên trùng nhau cho nhiều loại dữ liệu.
+This is the precedence for **build-environment project property sources**. Extra properties or project model properties assigned directly in code follow their own resolution rules; avoid reusing the same name across different kinds of data.
 
-### 7.5. Thứ tự ưu tiên của JVM system property
+### 7.5. Precedence Order for JVM System Properties
 
-Với một Java system property thông thường trong môi trường Gradle, cách chỉ định rõ trực tiếp bằng **-Ddemo.trace=true** có ưu tiên hơn giá trị **systemProp.demo.trace=false** từ gradle.properties. Khi không truyền -D, giá trị trong file có thể được áp dụng.
+For a regular Java system property in the Gradle environment, explicitly specifying **-Ddemo.trace=true** takes precedence over **systemProp.demo.trace=false** from gradle.properties. When -D is omitted, the file value can apply.
 
-Không nhầm **-Ddemo.trace=true** với **-Dorg.gradle.jvmargs=...** hoặc **-Dorg.gradle.java.home=...**: các tên org.gradle.* là cấu hình đặc thù của Gradle cho quá trình build/Daemon; hãy tra tài liệu nếu cần điều chỉnh JVM flags hoặc đường dẫn JDK.
+Do not confuse **-Ddemo.trace=true** with **-Dorg.gradle.jvmargs=...** or **-Dorg.gradle.java.home=...**: org.gradle.* names are Gradle-specific configuration for the build/Daemon process; check the documentation when adjusting JVM flags or JDK paths.
 
-## 8. Ví dụ tình huống thực tế
+## 8. Real-World Scenario Examples
 
-### 8.1. Chọn môi trường phát hành bằng -P
+### 8.1. Selecting a Release Environment with -P
 
-Build script có thể dùng project property appEnv để chọn hành vi một task phát hành:
+A build script can use the project property appEnv to choose behavior for a release task:
 
 ~~~groovy
 def appEnv = providers.gradleProperty('appEnv').orElse('dev')
@@ -471,92 +471,92 @@ tasks.register('showPublishTarget') {
 Target environment: staging
 ~~~
 
-Đây chỉ là task **minh họa kiểm tra cấu hình**; nó không phát hành artifact. Trong một build thật, tác vụ publish/deploy cần được thiết kế riêng và nên xác minh môi trường trước khi thực hiện thao tác có tác dụng bên ngoài. Tránh dùng -D cho cấu hình được dự định là project property.
+This is only an **illustrative configuration-checking task**; it does not publish artifacts. In a real build, publish/deploy tasks should be designed separately and validate the target environment before performing side effects. Avoid using -D for configuration intended as a project property.
 
-### 8.2. Bật chẩn đoán cho code chạy trong Gradle
+### 8.2. Enabling Diagnostics for Code Running Inside Gradle
 
-Một plugin hoặc build script đọc Java system property **demo.trace** có thể nhận giá trị qua:
+A plugin or build script reading the Java system property **demo.trace** can receive a value via:
 
 ~~~bash
 ./gradlew help -Ddemo.trace=true
 ~~~
 
-Điều kiện là code cần chẩn đoán thật sự đọc property có tên đó trong **Gradle JVM**. Không phải bất kỳ -Ddemo.trace nào cũng làm Gradle tự in thêm log. Nếu cần log chẩn đoán tích hợp của Gradle, các cờ **--info**, **--debug** hoặc **--stacktrace** phục vụ mục đích khác và có hành vi riêng:
+The prerequisite is that the diagnostic code actually reads that property name in the **Gradle JVM**. Passing an arbitrary -Ddemo.trace does not automatically make Gradle print extra logs. If you want Gradle's built-in diagnostic logs, the flags **--info**, **--debug**, or **--stacktrace** serve different purposes and have their own behavior:
 
 ~~~bash
 ./gradlew help --info
 ./gradlew help --stacktrace
 ~~~
 
-### 8.3. Dùng kết hợp -P và -D trong một build
+### 8.3. Combining -P and -D in One Build
 
-Một pipeline có thể chọn profile và bật chẩn đoán đồng thời:
+A pipeline can select a profile and enable diagnostics at the same time:
 
 ~~~bash
 ./gradlew test -PappEnv=ci -Ddemo.trace=true
 ~~~
 
-- **appEnv=ci** là project property dùng trong build.
-- **demo.trace=true** là system property trong Gradle runtime.
-- Nếu test JVM cũng cần demo.trace, **cần có cấu hình forwarding cho Test**, như phần 6.3; chính lệnh trên không tự chứng minh test đã nhận giá trị.
+- **appEnv=ci** is a project property used in the build.
+- **demo.trace=true** is a system property in the Gradle runtime.
+- If the test JVM also needs demo.trace, **forwarding configuration on Test is required**, as in Section 6.3; this command alone does not guarantee tests receive the value.
 
-## 9. Lỗi phổ biến và cách tự kiểm tra
+## 9. Common Mistakes and Self-Checks
 
-| Triệu chứng | Nguyên nhân có thể gặp | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| Đã truyền -DappEnv=qa mà providers.gradleProperty('appEnv') không đổi | -DappEnv là JVM system property, không phải project property | Dùng -PappEnv=qa hoặc quy ước -Dorg.gradle.project.appEnv=qa |
-| Đã truyền -Pdemo.trace=true mà System.getProperty('demo.trace') là null | -P chỉ tạo project property | Dùng -Ddemo.trace=true nếu build logic cần Java system property |
-| Truyền -D vào Gradle nhưng test thấy null | Test chạy trong JVM riêng | Cấu hình systemProperty của task Test |
-| Giá trị 'false' lại bị xử lý như đã bật | Code kiểm tra chuỗi không rỗng thay vì chuyển Boolean | Dùng Boolean.parseBoolean và xác thực giá trị hợp lệ |
-| Gõ -PappEnv=Team Preview bị tách đối số | Chưa quote giá trị chứa dấu cách | Quote toàn bộ đối số: '-PappEnv=Team Preview' |
-| Build dùng giá trị khác file gradle.properties | Có nguồn ưu tiên cao hơn như -P hoặc environment | Kiểm tra các nguồn theo thứ tự ưu tiên |
-| IDE/CI đọc khác terminal | JVM, môi trường hoặc tham số gọi Gradle không giống nhau | Đối chiếu lệnh gọi, Gradle Wrapper, biến môi trường và cấu hình IDE/CI |
-| Cờ -D không làm ứng dụng chạy qua JavaExec đổi giá trị | JVM ứng dụng được fork riêng | Forward vào JavaExec hoặc task tương ứng |
+| Passed -DappEnv=qa yet providers.gradleProperty('appEnv') did not change | -DappEnv is a JVM system property, not a project property | Use -PappEnv=qa or the -Dorg.gradle.project.appEnv=qa convention |
+| Passed -Pdemo.trace=true yet System.getProperty('demo.trace') is null | -P creates only a project property | Use -Ddemo.trace=true if build logic expects a Java system property |
+| Passed -D to Gradle but tests see null | Tests run in a separate JVM | Configure systemProperty on the Test task |
+| Value 'false' was treated as enabled | Code checked non-empty string instead of parsing Boolean | Use Boolean.parseBoolean and validate allowed values |
+| Typing -PappEnv=Team Preview split the argument | Value containing spaces was not quoted | Quote the whole argument: '-PappEnv=Team Preview' |
+| Build uses a different value from gradle.properties | A higher-precedence source like -P or environment is set | Check sources in precedence order |
+| IDE/CI reads differently from terminal | JVM, environment, or Gradle invocation flags differ | Compare invocation command, Gradle Wrapper, environment variables, and IDE/CI config |
+| -D flag did not change value in app run via JavaExec | Application JVM is forked separately | Forward into JavaExec or the corresponding task |
 
-### Checklist chẩn đoán theo thứ tự
+### Step-by-Step Diagnostic Checklist
 
-1. Ghi lại **lệnh Gradle Wrapper đầy đủ** và shell đang chạy.
-2. Kiểm tra tên property có đúng chính tả và đúng chữ hoa/thường không.
-3. Xác định code đọc **project property** hay **Java system property**.
-4. Chạy task showInputs trong mục 4 để xác nhận cơ chế đọc, không thay đổi mã ứng dụng.
-5. Kiểm tra các nguồn khác: gradle.properties, ORG_GRADLE_PROJECT_* và -Dorg.gradle.project.*.
-6. Nếu lỗi ở test/ứng dụng, kiểm tra tiến trình JVM thực sự sử dụng property và cấu hình chuyển tiếp.
-7. Không đưa password, token, khóa truy cập hay thông tin nhạy cảm vào log hoặc chụp màn hình chẩn đoán.
+1. Record the **full Gradle Wrapper command** and the shell in use.
+2. Check property name spelling and exact casing.
+3. Determine whether the code reads a **project property** or a **Java system property**.
+4. Run the showInputs task from Section 4 to verify the reading mechanism without modifying application code.
+5. Inspect other sources: gradle.properties, ORG_GRADLE_PROJECT_*, and -Dorg.gradle.project.*.
+6. If the issue is in tests or the app, check which JVM process actually uses the property and its forwarding configuration.
+7. Never place passwords, tokens, access keys, or sensitive data into diagnostic logs or screenshots.
 
-## 10. Lưu ý về dữ liệu nhạy cảm và tính lặp lại của build
+## 10. Notes on Sensitive Data and Build Reproducibility
 
-**Không nên đặt secret trực tiếp trong lệnh -P/-D** vì lịch sử shell, process listing hoặc log CI có thể lưu tham số command line. Với pipeline, dùng hệ thống secret của CI và truyền theo cơ chế được dự án duyệt; khi Gradle nhận qua biến môi trường như ORG_GRADLE_PROJECT_*, vẫn phải tránh log giá trị. Không mặc định coi biến môi trường là an toàn tuyệt đối.
+**Do not pass secrets directly in -P/-D commands** because shell history, process listings, or CI logs can capture command-line arguments. For pipelines, use CI secret stores and pass values via project-approved mechanisms; even when Gradle reads via environment variables like ORG_GRADLE_PROJECT_*, avoid logging the values. Do not assume environment variables are completely risk-free.
 
-Chọn tên property cụ thể theo chức năng (appEnv, buildNumber, demo.trace), có giá trị mặc định hợp lý và xác thực các giá trị quan trọng. Với task có đầu ra phụ thuộc vào property, hãy khai báo property là **task input** (như ví dụ showInputs). Nếu không khai báo đầy đủ các đầu vào, kiểm tra incremental build/up-to-date hoặc caching có thể đánh giá sai việc đầu ra cần được tính lại.
+Choose clear, purpose-specific property names (appEnv, buildNumber, demo.trace), provide sensible defaults, and validate critical values. For tasks whose output depends on a property, declare the property as a **task input** (as in the showInputs example). Without declaring all inputs, incremental builds / up-to-date checks or caching can wrongly judge whether outputs need recomputation.
 
-Khi cần xác định build có tái lập được giữa máy cá nhân và CI, hãy lưu lại **phiên bản Gradle Wrapper**, bộ tham số -P/-D có ý nghĩa, nguồn biến môi trường cần thiết, và phiên bản Java/Gradle; đừng chỉ ghi tên task.
+When verifying build reproducibility between a developer machine and CI, record the **Gradle Wrapper version**, meaningful -P/-D arguments, required environment variable sources, and Java/Gradle versions; do not record only the task name.
 
-## 11. Tóm tắt bằng một quy tắc chọn cờ
+## 11. Summary as a Flag-Selection Rule
 
-- **Cần đưa cấu hình vào build/project?** Dùng **-Pten=giaTri**, đọc bằng **providers.gradleProperty('ten')**.
-- **Cần đặt Java system property cho runtime Gradle?** Dùng **-Dten=giaTri**, đọc bằng **providers.systemProperty('ten')**.
-- **Muốn dùng -D nhưng tạo project property?** Chỉ khi chủ động dùng quy ước **-Dorg.gradle.project.ten=giaTri**.
-- **Cần property trong JVM test/ứng dụng?** Cấu hình task **Test/JavaExec/bootRun** để truyền sang tiến trình tương ứng.
+- **Need to pass configuration into the build/project?** Use **-Pname=value**, read via **providers.gradleProperty('name')**.
+- **Need to set a Java system property for the Gradle runtime?** Use **-Dname=value**, read via **providers.systemProperty('name')**.
+- **Want to use -D yet create a project property?** Only when intentionally using **-Dorg.gradle.project.name=value**.
+- **Need the property inside the test or app JVM?** Configure **Test/JavaExec/bootRun** to forward it to the target process.
 
-Ví dụ ghép cả hai:
+Combined example:
 
 ~~~bash
 ./gradlew showInputs -PappEnv=staging -Ddemo.trace=true
 ~~~
 
-Hai dòng kết quả của task minh họa:
+Two output lines from the demo task:
 
 ~~~text
 appEnv=staging
 demo.trace=true
 ~~~
 
-## 12. Tài liệu chính thức
+## 12. Official Documentation
 
 1. Gradle – Build Environment Configuration (project properties, system properties, precedence): https://docs.gradle.org/current/userguide/build_environment.html
-2. Gradle – Command-Line Interface (cú pháp -P, -D và các cờ chạy task): https://docs.gradle.org/current/userguide/command_line_interface.html
-3. Gradle – Testing in Java & JVM Projects (JVM riêng của task Test): https://docs.gradle.org/current/userguide/java_testing.html
+2. Gradle – Command-Line Interface (-P, -D syntax and task execution flags): https://docs.gradle.org/current/userguide/command_line_interface.html
+3. Gradle – Testing in Java & JVM Projects (separate JVM for Test task): https://docs.gradle.org/current/userguide/java_testing.html
 4. Gradle – Test task API, systemProperty: https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/testing/Test.html
 5. Gradle – Build Cache/Task Inputs: https://docs.gradle.org/current/userguide/incremental_build.html
 
-Tài liệu tại đường dẫn current có thể thay đổi theo phiên bản Gradle mới nhất. Khi một dự án dùng Wrapper cũ, nên tra thêm tài liệu đúng phiên bản đó để xác nhận hành vi cụ thể.
+Documentation at the current URL may evolve with the latest Gradle release. When a project uses an older Wrapper, also consult the documentation for that exact version to confirm specific behavior.

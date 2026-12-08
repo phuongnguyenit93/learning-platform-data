@@ -1,47 +1,47 @@
-# Phân biệt monorepo, dự án nhiều mô-đun và build kết hợp
+# Distinguishing Monorepos, Multi-Project Builds, and Composite Builds
 
-Khi một hệ thống Java lớn lên, mã nguồn thường được chia thành nhiều phần: ứng dụng, thư viện dùng chung, công cụ build, adapter tích hợp và các dịch vụ độc lập. Có nhiều cách tổ chức những phần này trong repository và trong Gradle. Ba thuật ngữ dễ bị dùng lẫn là **monorepo**, **multi-project build** và **composite build**.
+As a Java system grows, source code is often divided into multiple parts: applications, shared libraries, build tools, integration adapters, and independent services. There are several ways to organize these parts in a repository and in Gradle. Three terms that are easily conflated are **monorepo**, **multi-project build**, and **composite build**.
 
-Chúng mô tả những khía cạnh khác nhau:
+They describe different dimensions:
 
-- **Monorepo** nói về cách tổ chức mã nguồn trong hệ thống quản lý phiên bản: nhiều project hoặc thành phần cùng nằm trong một repository.
-- **Multi-project build** nói về cấu trúc của một Gradle build: một root build quản lý nhiều Gradle project/subproject qua một settings file.
-- **Composite build** nói về cách kết hợp nhiều Gradle build độc lập trong một lần làm việc: mỗi build giữ settings và ranh giới riêng, nhưng Gradle có thể phối hợp chúng, chẳng hạn thay dependency module bằng project source từ một included build.
+- **Monorepo** describes how source code is organized in version control: multiple projects or components reside in a single repository.
+- **Multi-project build** describes the structure of one Gradle build: a single root build manages multiple Gradle projects/subprojects through one settings file.
+- **Composite build** describes combining multiple independent Gradle builds in a single workspace session: each build retains its own settings and boundaries, while Gradle coordinates them—for instance, substituting a module dependency with project sources from an included build.
 
-Ba khái niệm này không loại trừ nhau. Một monorepo có thể chứa một multi-project build, nhiều Gradle build độc lập hoặc một composite build gồm nhiều build. Một multi-project build cũng có thể nằm trong repository chỉ chứa một ứng dụng. Composite build có thể kết hợp các build nằm cùng repository hoặc ở những repository khác nhau trên máy phát triển.
+These three concepts are not mutually exclusive. A monorepo can contain one multi-project build, multiple independent Gradle builds, or a composite build spanning multiple builds. A multi-project build can also live inside a repository containing only a single application. A composite build can combine builds located in the same repository or across different repositories on a developer's machine.
 
-Muốn chọn cấu trúc phù hợp, cần tách biệt ba câu hỏi: mã nguồn được lưu ở đâu, Gradle build được chia thành những ranh giới nào, và các project phụ thuộc lẫn nhau ra sao.
+To pick the right structure, separate three questions: where source code is stored, what boundaries divide Gradle builds, and how projects depend on one another.
 
-## 1. Ba khái niệm trả lời ba câu hỏi khác nhau
+## 1. Three Concepts Answer Three Different Questions
 
-| Khái niệm | Trả lời câu hỏi | Ranh giới chính | Cấu hình thường gặp |
+| Concept | Question Answered | Primary Boundary | Common Configuration |
 |---|---|---|---|
-| Monorepo | Các thành phần được lưu trong repository nào? | Repository/version control | Git repository, thư mục và quy ước ownership |
-| Multi-project build | Một Gradle build gồm những project nào? | Gradle build root | `settings.gradle`, `include`, `project(...)` |
-| Composite build | Những Gradle build độc lập nào được phối hợp? | Nhiều Gradle build root | `includeBuild(...)`, dependency substitution |
+| Monorepo | Which repository stores the components? | Repository/version control | Git repository, directories, and ownership conventions |
+| Multi-project build | Which projects make up a single Gradle build? | Gradle build root | `settings.gradle`, `include`, `project(...)` |
+| Composite build | Which independent Gradle builds are coordinated? | Multiple Gradle build roots | `includeBuild(...)`, dependency substitution |
 
-Có thể biểu diễn mối quan hệ như sau:
+The relationships can be represented as follows:
 
 ~~~mermaid
 flowchart TD
-    R["Git repository"] --> M["Monorepo: một repo chứa nhiều thành phần"]
+    R["Git repository"] --> M["Monorepo: one repo holding multiple components"]
     M --> B1["Gradle build A"]
     M --> B2["Gradle build B"]
     B1 --> P1["Project :app"]
     B1 --> P2["Project :domain"]
     B2 --> P3["Project :build-logic"]
-    B1 -. "Composite build có thể include" .-> B2
+    B1 -. "Composite build can include" .-> B2
 ~~~
 
-Sơ đồ chỉ minh họa một cách tổ chức. Không có yêu cầu rằng một repository phải chứa đúng một Gradle build, hoặc một Gradle build phải chứa mọi thành phần của sản phẩm.
+This diagram illustrates just one layout. There is no rule that a repository must hold exactly one Gradle build, or that one Gradle build must contain every component of a product.
 
-Một điểm cần nhớ nữa: **monorepo không đồng nghĩa với monolith**. Monorepo là lựa chọn lưu trữ mã nguồn. Monolith, modular monolith và microservices là những cách tổ chức kiến trúc hoặc triển khai phần mềm. Một monorepo hoàn toàn có thể chứa nhiều microservice được build và deploy độc lập.
+Another key point: **monorepo does not mean monolith**. A monorepo is a source-code storage choice. Monolith, modular monolith, and microservices are software architecture or deployment choices. A monorepo can certainly house multiple microservices built and deployed independently.
 
-## 2. Monorepo là mô hình tổ chức repository
+## 2. Monorepo Is a Repository Organization Model
 
-Monorepo (monolithic repository) là cách lưu trữ nhiều project, thư viện, ứng dụng hoặc dịch vụ trong cùng một repository Git. Các thành phần có thể dùng chung lịch sử commit, công cụ phát triển, quy tắc review và một số cấu hình hạ tầng.
+A monorepo (monolithic repository) is a way of storing multiple projects, libraries, applications, or services in the same Git repository. Components can share commit history, developer tooling, review rules, and certain infrastructure configuration.
 
-Ví dụ một repository Java:
+Example of a Java repository:
 
 ~~~text
 commerce-platform/
@@ -60,40 +60,40 @@ commerce-platform/
 └── README.md
 ~~~
 
-Cấu trúc này chỉ thể hiện cách chia thư mục. Chưa thể kết luận repository có một Gradle build hay nhiều Gradle build. Mỗi thư mục service hoặc library có thể là subproject của một root build, hoặc là root của một Gradle build độc lập.
+This structure only shows directory layout. It does not yet tell you whether the repository has one Gradle build or many Gradle builds. Each service or library directory could be a subproject of a single root build, or the root of an independent Gradle build.
 
-### 2.1. Ưu điểm của monorepo
+### 2.1. Advantages of a Monorepo
 
-Monorepo có thể đem lại một số lợi ích:
+A monorepo can offer several benefits:
 
-- **Thay đổi đồng bộ:** một commit có thể cập nhật API của library và các consumer cùng lúc.
-- **Dễ tìm mã nguồn liên quan:** developer có thể tra cứu service, library và tài liệu trong cùng repository.
-- **Chia sẻ quy ước:** nhóm có thể thống nhất formatter, static analysis, build logic và chính sách dependency.
-- **Review thay đổi xuyên thành phần:** pull request có thể thể hiện đầy đủ tác động của một thay đổi tới nhiều project.
-- **Quản lý phiên bản phối hợp:** khi cần, nhiều thành phần có thể được nâng version hoặc phát hành theo cùng một mốc.
-- **Tái sử dụng tooling:** CI, scripts, convention plugins và quy trình kiểm tra có thể được tổ chức chung.
+- **Atomic cross-component changes:** one commit can update a library's API and its consumers together.
+- **Easy discovery of related code:** developers can search services, libraries, and docs in the same repository.
+- **Shared conventions:** teams can standardize formatters, static analysis, build logic, and dependency policies.
+- **Cross-component change review:** pull requests can show the full impact of a change across multiple projects.
+- **Coordinated versioning:** when needed, multiple components can bump versions or release on a shared milestone.
+- **Tooling reuse:** CI, scripts, convention plugins, and verification workflows can be organized centrally.
 
-Những lợi ích này không tự xuất hiện chỉ vì mọi mã nguồn nằm chung một repository. Chúng cần quy ước ownership, cấu trúc thư mục, build boundaries và CI phù hợp.
+These benefits do not appear automatically just because all code sits in one repository. They require ownership conventions, directory structure, build boundaries, and well-designed CI.
 
-### 2.2. Chi phí và thách thức của monorepo
+### 2.2. Costs and Challenges of a Monorepo
 
-Repository lớn cũng tạo ra một số vấn đề:
+Large repositories also introduce challenges:
 
-- Checkout, indexing hoặc thao tác Git có thể nặng khi repository chứa nhiều file và lịch sử.
-- Build toàn bộ repository mỗi lần thay đổi có thể tốn thời gian.
-- Một thay đổi ở library dùng chung có thể ảnh hưởng nhiều consumer.
-- Quyền truy cập và ownership theo thư mục cần được thiết kế rõ.
-- CI cần biết project nào bị ảnh hưởng để tránh chạy mọi pipeline không cần thiết.
-- Các nhóm có thể bị phụ thuộc vào một lịch release chung nếu không thiết kế versioning phù hợp.
-- Quy tắc build chung có thể trở nên phức tạp khi các thành phần có yêu cầu khác nhau.
+- Checkouts, indexing, or Git operations can become heavy when a repository holds many files and deep history.
+- Building the entire repository on every change can take too long.
+- A change in a shared library can affect many consumers.
+- Directory-based access control and ownership need clear design.
+- CI must determine which projects are affected to avoid running every pipeline unnecessarily.
+- Teams can become coupled to a shared release schedule unless versioning is designed appropriately.
+- Shared build rules can grow complex when components have differing requirements.
 
-Các vấn đề trên được giải quyết bằng cách tổ chức build, dependency và CI hợp lý. Chia thành nhiều repository không tự động làm chúng biến mất; nó chỉ chuyển một phần chi phí sang quản lý phiên bản, publication và tích hợp giữa các repository.
+These issues are addressed through proper build, dependency, and CI design. Splitting into multiple repositories does not make them disappear; it shifts part of the cost into version management, publishing, and cross-repository integration.
 
-### 2.3. Monorepo không quy định Gradle build topology
+### 2.3. A Monorepo Does Not Dictate Gradle Build Topology
 
-Cùng một cấu trúc monorepo có thể triển khai theo nhiều cách.
+The same monorepo layout can be implemented in several ways.
 
-**Một multi-project build:**
+**A single multi-project build:**
 
 ~~~text
 commerce-platform/
@@ -107,7 +107,7 @@ commerce-platform/
     └── observability/
 ~~~
 
-**Nhiều Gradle build độc lập:**
+**Multiple independent Gradle builds:**
 
 ~~~text
 commerce-platform/
@@ -127,7 +127,7 @@ commerce-platform/
         └── build.gradle
 ~~~
 
-**Nhiều build được kết hợp thành composite:**
+**Multiple builds combined into a composite:**
 
 ~~~text
 commerce-platform/
@@ -140,13 +140,13 @@ commerce-platform/
 └── build-logic/
 ~~~
 
-Ở ví dụ cuối, settings của một build có thể dùng `includeBuild` để phối hợp build khác. Monorepo chỉ mô tả repository; cấu hình Gradle quyết định build topology.
+In the last example, one build's settings can use `includeBuild` to coordinate other builds. Monorepo describes only the repository; Gradle configuration defines the build topology.
 
-## 3. Multi-project build: một Gradle build, nhiều project
+## 3. Multi-Project Build: One Gradle Build, Multiple Projects
 
-Multi-project build là một Gradle build có root project và một hoặc nhiều subproject. Cấu trúc các project được khai báo trong settings file của root build.
+A multi-project build is a single Gradle build with a root project and one or more subprojects. Project structure is declared in the root build's settings file.
 
-Ví dụ:
+For example:
 
 ~~~text
 commerce-platform/
@@ -160,7 +160,7 @@ commerce-platform/
     └── build.gradle
 ~~~
 
-File `settings.gradle`:
+The `settings.gradle` file:
 
 ~~~groovy
 rootProject.name = 'commerce-platform'
@@ -170,17 +170,17 @@ include 'orders-domain'
 include 'reporting'
 ~~~
 
-Gradle nhận diện ba subproject với project path:
+Gradle recognizes three subprojects with project paths:
 
 - `:orders-app`
 - `:orders-domain`
 - `:reporting`
 
-Mỗi project có thể áp dụng plugin, khai báo dependency, tạo source set, task và artifact riêng. Root project có thể quản lý cấu hình chung hoặc điều phối task ở cấp toàn build.
+Each project can apply plugins, declare dependencies, and define its own source sets, tasks, and artifacts. The root project can manage shared configuration or coordinate build-wide tasks.
 
-### 3.1. Dependency giữa các subproject
+### 3.1. Dependencies Between Subprojects
 
-Trong multi-project build, một project có thể khai báo project dependency trực tiếp:
+In a multi-project build, a project can declare a project dependency directly:
 
 ~~~groovy
 // orders-app/build.gradle
@@ -193,9 +193,9 @@ dependencies {
 }
 ~~~
 
-Điều đó cho Gradle biết output/component của `orders-domain` là dependency của `orders-app`. Gradle có thể thiết lập quan hệ task cần thiết để build producer trước khi consumer sử dụng output.
+This tells Gradle that `orders-domain`'s output/component is a dependency of `orders-app`. Gradle sets up the necessary task relationships to build the producer before the consumer uses the output.
 
-Ví dụ graph:
+Example graph:
 
 ~~~text
 :orders-app
@@ -205,11 +205,11 @@ Ví dụ graph:
                                       +---- external dependency ----> jackson
 ~~~
 
-Project dependency được khai báo bằng project path trong cùng Gradle build. Đây là cơ chế phù hợp khi các module thuộc cùng một build boundary và cần được phát triển, kiểm thử hoặc build phối hợp.
+A project dependency is declared using a project path within the same Gradle build. This is the right mechanism when modules share a build boundary and need coordinated development, testing, or building.
 
-### 3.2. Cấu hình chung ở root project
+### 3.2. Shared Configuration in the Root Project
 
-Root build có thể áp dụng cấu hình dùng chung. Ví dụ:
+The root build can apply shared configuration. For example:
 
 ~~~groovy
 allprojects {
@@ -224,7 +224,7 @@ subprojects {
 }
 ~~~
 
-Hoặc khai báo plugin ở root nhưng không áp dụng ngay:
+Or declare plugins at the root without applying them immediately:
 
 ~~~groovy
 plugins {
@@ -233,56 +233,56 @@ plugins {
 }
 ~~~
 
-Sau đó từng subproject áp dụng plugin cần thiết. Với dự án lớn, convention plugins thường giúp tránh lặp lại các block cấu hình dài trong từng project.
+Each subproject then applies the plugins it needs. For large projects, convention plugins help avoid repeating long configuration blocks across projects.
 
-Cần sử dụng cấu hình root có chủ đích. Những block như `allprojects` hoặc `subprojects` tác động rộng, có thể khiến project mới nhận cấu hình ngoài dự kiến. Một build logic rõ ràng giúp developer biết convention nào áp dụng cho project nào.
+Use root configuration deliberately. Blocks such as `allprojects` or `subprojects` have broad reach and can cause new projects to receive unexpected configuration. Clear build logic helps developers see which conventions apply to which projects.
 
-### 3.3. Một invocation có thể điều phối nhiều project
+### 3.3. A Single Invocation Can Orchestrate Multiple Projects
 
-Từ root directory, có thể chạy task của một project:
+From the root directory, you can run a task on one project:
 
 ~~~bash
 ./gradlew :orders-app:build
 ~~~
 
-Hoặc chạy task cùng tên trên các project phù hợp:
+Or run tasks with the same name across matching projects:
 
 ~~~bash
 ./gradlew build
 ~~~
 
-Gradle lập task graph từ các task được yêu cầu và dependency giữa chúng. Chạy `:orders-app:build` có thể kéo theo task cần thiết của `orders-domain` vì project dependency. Chạy `build` ở root có thể thực thi các task build được nối vào lifecycle task của các subproject, tùy cấu hình build.
+Gradle builds a task graph from the requested tasks and dependencies between them. Running `:orders-app:build` can pull in necessary tasks from `orders-domain` because of the project dependency. Running `build` at the root can execute build tasks wired to subproject lifecycle tasks, depending on build configuration.
 
-Một build invocation không nhất thiết thực thi mọi task của mọi project. Gradle chỉ chạy những task có trong task graph được yêu cầu và các task phụ thuộc.
+A single build invocation does not necessarily run every task of every project. Gradle runs only the tasks present in the requested task graph and their prerequisite tasks.
 
-### 3.4. Ưu điểm của multi-project build
+### 3.4. Advantages of a Multi-Project Build
 
-Multi-project build phù hợp khi các thành phần có quan hệ phát triển chặt:
+A multi-project build fits when components are tightly coordinated in development:
 
-- Project có thể tham chiếu nhau bằng project dependency.
-- Một thay đổi API và consumer có thể được compile/test trong cùng invocation.
-- Root build có thể chia sẻ toolchain, repository và convention.
-- Task graph thể hiện quan hệ build giữa các project.
-- Gradle có thể thực hiện các task độc lập song song khi điều kiện cho phép.
-- Developer có một entry point rõ ràng để build hoặc test hệ thống.
+- Projects can reference each other via project dependencies.
+- An API change and its consumers can be compiled/tested in the same invocation.
+- The root build can share toolchains, repositories, and conventions.
+- The task graph reflects build relationships between projects.
+- Gradle can run independent tasks in parallel when conditions permit.
+- Developers have one clear entry point to build or test the system.
 
-### 3.5. Giới hạn của một build boundary lớn
+### 3.5. Limits of One Large Build Boundary
 
-Khi tất cả project nằm trong một build, settings và build logic trở thành trung tâm điều phối. Với repository rất lớn, điều này có thể dẫn tới:
+When every project resides in one build, settings and build logic become the central coordinator. In very large repositories, this can lead to:
 
-- Settings và configuration logic phức tạp.
-- Thời gian configuration tăng khi có nhiều project hoặc plugin.
-- Các nhóm khó duy trì ranh giới build độc lập.
-- Thay đổi cấu hình chung ảnh hưởng rộng.
-- Release lifecycle của các project có thể bị gắn với nhau nếu quy trình không hỗ trợ versioning riêng.
+- Complex settings and configuration logic.
+- Longer configuration times as projects and plugins grow.
+- Difficulty for teams to maintain independent build boundaries.
+- Wide-reaching impact from changes to shared configuration.
+- Coupled release lifecycles across projects if workflows do not support separate versioning.
 
-Gradle có các cơ chế tối ưu như configuration cache và project isolation theo mức hỗ trợ của phiên bản/plugin, nhưng không nên xem chúng là lý do để gom mọi project vào một build duy nhất. Cấu trúc nên phản ánh ranh giới ownership, dependency và release thực tế.
+Gradle offers optimizations such as the configuration cache and project isolation depending on version/plugin support, but do not use them as an excuse to force every project into a single build. Structure should reflect real ownership, dependency, and release boundaries.
 
-## 4. Composite build: kết hợp nhiều Gradle build độc lập
+## 4. Composite Build: Combining Multiple Independent Gradle Builds
 
-Composite build là một tập hợp các Gradle builds độc lập được Gradle phối hợp trong một lần làm việc. Mỗi included build giữ settings, project structure và build logic của chính nó. Build chính khai báo các build khác bằng `includeBuild`.
+A composite build is a set of independent Gradle builds coordinated by Gradle during a single working session. Each included build retains its own settings, project structure, and build logic. The main build declares other builds via `includeBuild`.
 
-Ví dụ:
+For example:
 
 ~~~text
 workspace/
@@ -294,7 +294,7 @@ workspace/
     └── build.gradle
 ~~~
 
-`orders-app` và `money-types` là hai Gradle build riêng. Mỗi build có settings file riêng. Khi phát triển local, build app có thể include build library:
+`orders-app` and `money-types` are two separate Gradle builds. Each has its own settings file. During local development, the app build can include the library build:
 
 ~~~groovy
 // orders-app/settings.gradle
@@ -303,9 +303,9 @@ rootProject.name = 'orders-app'
 includeBuild('../money-types')
 ~~~
 
-Nếu dependency trong app có tọa độ khớp với component được cung cấp bởi included build, Gradle có thể tự động thay external module dependency bằng project tương ứng từ included build. Đây là dependency substitution trong composite build.
+If a dependency in `app` has coordinates matching a component provided by an included build, Gradle can automatically substitute the external module dependency with the corresponding project from the included build. This is dependency substitution in a composite build.
 
-Ví dụ build app khai báo:
+For example, the app build declares:
 
 ~~~groovy
 // orders-app/build.gradle
@@ -318,7 +318,7 @@ dependencies {
 }
 ~~~
 
-Included build có project cung cấp module tương ứng:
+The included build has a project providing the matching module:
 
 ~~~groovy
 // money-types/build.gradle
@@ -326,28 +326,28 @@ group = 'com.example'
 version = '1.2.0'
 ~~~
 
-Nếu coordinates của project trong included build khớp với module dependency, Gradle có thể dùng source project local thay cho việc tải binary publication từ repository. Nhờ vậy, developer sửa library và kiểm tra consumer ngay trong workspace mà không phải publish snapshot cho mỗi lần thay đổi.
+When coordinates of a project in the included build match the module dependency, Gradle can use the local source project instead of downloading a published binary from a repository. Thus, a developer can edit the library and verify the consumer immediately in the workspace without publishing a snapshot for every change.
 
-Cần bảo đảm group, module name và version/coordinates phù hợp với dependency đang được thay thế. Nếu không khớp, cần cấu hình substitution rõ ràng hoặc điều chỉnh publication identity.
+Ensure group, module name, and version/coordinates align with the dependency being substituted. If they do not match, configure explicit substitution rules or adjust publication identity.
 
-### 4.1. Included build vẫn giữ ranh giới riêng
+### 4.1. An Included Build Keeps Its Own Boundaries
 
-Composite build không biến các build thành một multi-project build lớn. Mỗi included build có:
+A composite build does not merge builds into one giant multi-project build. Each included build has:
 
-- Settings file riêng.
-- Root project riêng.
-- Project paths riêng trong build của nó.
-- Build logic và plugin management riêng.
-- Dependency repositories và versioning riêng theo cấu hình.
-- Khả năng build độc lập khi không được include.
+- Its own settings file.
+- Its own root project.
+- Its own project paths within its build.
+- Its own build logic and plugin management.
+- Its own dependency repositories and versioning per its configuration.
+- The ability to build independently when not included.
 
-Build chính phối hợp các build qua composite relationship. Đây là ranh giới quan trọng: included build không trở thành subproject chỉ vì được khai báo bằng `includeBuild`.
+The main build coordinates builds through a composite relationship. This is an important boundary: an included build does not become a subproject merely because it is declared with `includeBuild`.
 
-### 4.2. Dependency substitution trong composite build
+### 4.2. Dependency Substitution in Composite Builds
 
-Dependency substitution cho phép Gradle thay một module dependency bằng một component khác. Khi composite build tự nhận diện được coordinates, substitution có thể diễn ra tự động.
+Dependency substitution lets Gradle replace a module dependency with another component. When the composite build recognizes matching coordinates, substitution can happen automatically.
 
-Nếu coordinates không trùng hoặc project không tự nhận diện đúng module, có thể cấu hình tường minh:
+If coordinates do not match or a project does not auto-register the expected module, configure substitution explicitly:
 
 ~~~groovy
 // orders-app/settings.gradle
@@ -359,13 +359,13 @@ includeBuild('../money-types') {
 }
 ~~~
 
-Trong ví dụ, dependency có tọa độ `com.example:money-types` được thay bằng root project của included build. Với included build có nhiều project, có thể trỏ tới project path tương ứng bên trong build đó.
+In this example, the dependency with coordinates `com.example:money-types` is substituted with the root project of the included build. For an included build with multiple projects, point to the corresponding project path inside that build.
 
-Hãy kiểm tra chính xác module coordinates và project path. Substitution là quy tắc resolution có ảnh hưởng tới dependency graph; nếu khai báo nhầm, consumer có thể nhận component không đúng.
+Verify module coordinates and project paths carefully. Substitution is a resolution rule affecting the dependency graph; misconfiguring it can give the consumer the wrong component.
 
-### 4.3. Composite build không yêu cầu publish trước để phát triển local
+### 4.3. Composite Builds Do Not Require Pre-Publishing for Local Development
 
-Một lợi ích quan trọng là có thể phát triển nhiều build độc lập như thể chúng đang phối hợp trong một workspace:
+A major benefit is developing multiple independent builds as if they were working together in one workspace:
 
 ~~~text
 workspace/
@@ -374,33 +374,33 @@ workspace/
 └── tax-library/
 ~~~
 
-Build `checkout-service` có thể include hai build library. Khi dependency coordinates khớp, Gradle dùng project source từ các included builds. Developer có thể thay đổi API library và build consumer để phát hiện lỗi tích hợp sớm.
+The `checkout-service` build can include both library builds. When dependency coordinates match, Gradle uses project sources from the included builds. Developers can modify library APIs and build the consumer to catch integration issues early.
 
-Khi CI hoặc release cần kiểm tra publication thật, vẫn cần kiểm tra riêng quy trình publish/consume từ repository. Composite substitution chứng minh tích hợp source trong workspace; nó không tự chứng minh publication metadata trên artifact repository đã đúng.
+When CI or a release needs to verify real publication, still test publishing and consuming from the repository separately. Composite substitution proves source integration in the workspace; it does not prove publication metadata on an artifact repository is correct.
 
-### 4.4. Chạy build độc lập và build kết hợp
+### 4.4. Running Builds Independently and Combined
 
-Một included build vẫn có thể được chạy độc lập từ thư mục của chính nó:
+An included build can still be run independently from its own directory:
 
 ~~~bash
 cd money-types
 ./gradlew build
 ~~~
 
-Khi cần phối hợp với consumer, chạy Gradle từ build chính có include build:
+When coordinating with the consumer, run Gradle from the main build that includes the other build:
 
 ~~~bash
 cd ../orders-app
 ./gradlew build
 ~~~
 
-Gradle có thể resolve dependency của app qua included build và thực hiện task cần thiết ở build đó. Cách chạy cụ thể phụ thuộc task và dependency được yêu cầu.
+Gradle resolves the app's dependency via the included build and executes the required tasks in that build. Exact execution depends on the requested tasks and dependencies.
 
-Điểm quan trọng là build library vẫn có thể build/test độc lập. Composite build chỉ thêm khả năng phối hợp khi cần tích hợp.
+The key point is that the library build remains independently buildable and testable. The composite build simply adds coordination when integration is needed.
 
-## 5. Build logic cũng có thể là một included build
+## 5. Build Logic Can Also Be an Included Build
 
-Một trường hợp thường gặp là tách convention plugins hoặc build logic ra thành một build riêng. Ví dụ:
+A common pattern is separating convention plugins or build logic into its own build. For example:
 
 ~~~text
 commerce-platform/
@@ -415,7 +415,7 @@ commerce-platform/
         └── build.gradle
 ~~~
 
-Build chính có thể include build logic trong plugin management:
+The main build can include build logic inside `pluginManagement`:
 
 ~~~groovy
 // settings.gradle
@@ -428,7 +428,7 @@ include 'services:orders'
 include 'services:payments'
 ~~~
 
-Build logic cung cấp convention plugin để các project áp dụng:
+Build logic provides convention plugins for projects to apply:
 
 ~~~groovy
 plugins {
@@ -436,27 +436,27 @@ plugins {
 }
 ~~~
 
-Cách này giúp đóng gói build logic thành một Gradle build có cấu trúc riêng, dễ kiểm thử và tái sử dụng. Nó cũng tránh để root build script chứa quá nhiều cấu hình lặp.
+This encapsulates build logic into a structured, testable, reusable Gradle build. It also keeps the root build script from accumulating excessive repeated configuration.
 
-`buildSrc` là một cơ chế khác để chứa build logic đặc biệt gắn với build hiện tại. Khi cần một build logic có ranh giới và khả năng tái sử dụng rõ ràng, included build như `build-logic` thường là lựa chọn linh hoạt hơn. Hai cơ chế có cách tích hợp khác nhau; không nên coi `buildSrc` và included build là cùng một khái niệm.
+`buildSrc` is another mechanism for holding build logic tied closely to the current build. When you want build logic with clear boundaries and reusability, an included build like `build-logic` is often the more flexible choice. The two mechanisms integrate differently; do not treat `buildSrc` and an included build as identical concepts.
 
-## 6. So sánh multi-project build và composite build
+## 6. Comparing Multi-Project Builds and Composite Builds
 
-Hai cấu trúc đều cho phép phối hợp nhiều project hoặc thành phần, nhưng build boundary khác nhau.
+Both structures allow coordinating multiple projects or components, but their build boundaries differ.
 
-| Tiêu chí | Multi-project build | Composite build |
+| Criterion | Multi-project build | Composite build |
 |---|---|---|
-| Số Gradle build | Một build | Nhiều build độc lập |
-| Settings | Một settings file cho build | Mỗi included build có settings riêng |
-| Project relationship | Subproject trong cùng build | Build chính include build khác |
-| Dependency nội bộ | `project(':module')` | Thường dùng module coordinates và substitution |
-| Build độc lập | Subproject không có settings/root build riêng theo cấu trúc thông thường | Included build có thể build độc lập |
-| Build logic | Có thể chia sẻ từ root/convention plugin | Mỗi build giữ logic riêng; có thể include build logic dùng chung |
-| Versioning | Có thể đồng bộ hoặc độc lập theo cấu hình | Các build có thể quản lý version độc lập |
-| Use case điển hình | Các module thuộc cùng một sản phẩm và release/build lifecycle | Phối hợp các build độc lập hoặc phát triển library source cùng consumer |
-| Ranh giới ownership | Thường nằm trong một build boundary | Có thể phản ánh team/repository/build boundary riêng |
+| Number of Gradle builds | One build | Multiple independent builds |
+| Settings | One settings file for the build | Each included build has its own settings |
+| Project relationship | Subprojects within the same build | Main build includes other builds |
+| Internal dependencies | `project(':module')` | Typically module coordinates and substitution |
+| Independent buildability | Subprojects lack separate settings/root builds under standard structure | Included builds can build independently |
+| Build logic | Can be shared from root/convention plugins | Each build keeps its own logic; can include shared build logic |
+| Versioning | Can be synchronized or independent per configuration | Builds can manage versions independently |
+| Typical use case | Modules belonging to one product and build/release lifecycle | Coordinating independent builds or developing library sources alongside consumers |
+| Ownership boundary | Usually inside one build boundary | Can reflect distinct team/repository/build boundaries |
 
-### 6.1. Ví dụ multi-project
+### 6.1. Multi-Project Example
 
 ~~~groovy
 // settings.gradle
@@ -471,9 +471,9 @@ dependencies {
 }
 ~~~
 
-Hai project cùng một build. Quan hệ dependency dùng project path.
+Two projects in the same build. Dependencies use project paths.
 
-### 6.2. Ví dụ composite
+### 6.2. Composite Example
 
 ~~~groovy
 // orders-app/settings.gradle
@@ -488,26 +488,26 @@ dependencies {
 }
 ~~~
 
-Build app và build domain độc lập. Khi coordinates khớp, composite build có thể thay module dependency bằng project source của included build.
+The app build and domain build are independent. When coordinates match, the composite build can substitute the module dependency with the included build's source project.
 
-Hai ví dụ có thể tạo ra trải nghiệm phát triển gần giống nhau, nhưng cách quản lý settings, project identity và build lifecycle khác nhau.
+Both examples can provide a very similar development experience, yet they manage settings, project identity, and build lifecycles differently.
 
-## 7. Monorepo, multi-project và composite có thể kết hợp ra sao?
+## 7. How Monorepos, Multi-Project Builds, and Composite Builds Combine
 
-Không nên xem ba khái niệm như ba lựa chọn loại trừ. Có nhiều tổ hợp hợp lệ.
+Do not view these three concepts as mutually exclusive choices. Many valid combinations exist.
 
-| Repository | Gradle topology | Ví dụ |
+| Repository | Gradle Topology | Example |
 |---|---|---|
-| Một monorepo | Một multi-project build | Một root build quản lý app, library và module |
-| Một monorepo | Nhiều build độc lập | Mỗi service có settings và pipeline riêng |
-| Một monorepo | Composite build | Root/consumer build include library hoặc build-logic |
-| Nhiều repository | Mỗi repo một build độc lập | Các service publish và consume library qua repository |
-| Nhiều repository | Composite build local | Developer checkout nhiều repo và include build library source khi phát triển |
-| Một repository | Một project đơn giản | Không cần multi-project hoặc composite chỉ vì repo có nhiều thư mục |
+| Single monorepo | One multi-project build | One root build managing apps, libraries, and modules |
+| Single monorepo | Multiple independent builds | Each service has its own settings and pipeline |
+| Single monorepo | Composite build | Root/consumer build includes libraries or build-logic |
+| Multiple repositories | One independent build per repo | Services publish and consume libraries through a repository |
+| Multiple repositories | Local composite build | Developer checks out multiple repos and includes library source builds during development |
+| Single repository | Single simple project | No need for multi-project or composite just because a repo has multiple folders |
 
-### 7.1. Một monorepo với nhiều build độc lập
+### 7.1. A Monorepo with Multiple Independent Builds
 
-Ví dụ:
+For example:
 
 ~~~text
 platform/
@@ -525,13 +525,13 @@ platform/
     └── api-contracts/
 ~~~
 
-Mỗi service có thể được build/test/deploy độc lập. Shared libraries được publish lên repository nội bộ. Khi developer muốn sửa library và consumer cùng lúc, có thể checkout library và dùng composite build trong workspace local.
+Each service can be built, tested, and deployed independently. Shared libraries are published to an internal repository. When a developer wants to edit a library and a consumer together, they can check out the library and use a composite build in their local workspace.
 
-Cách này giữ ranh giới release của service nhưng vẫn hỗ trợ phát triển tích hợp.
+This preserves service release boundaries while still supporting integrated development.
 
-### 7.2. Một multi-project build bên trong monorepo
+### 7.2. A Multi-Project Build Inside a Monorepo
 
-Ví dụ:
+For example:
 
 ~~~text
 platform/
@@ -545,13 +545,13 @@ platform/
     └── api-contracts/
 ~~~
 
-Root settings include các project. Các service dùng project dependency tới library. CI có thể build các phần liên quan theo task graph và các quy tắc path filtering.
+Root settings includes the projects. Services use project dependencies on the libraries. CI can build relevant parts using the task graph and path filtering rules.
 
-Cách này phù hợp khi nhóm muốn một build graph thống nhất và thay đổi API/consumer thường được kiểm tra đồng bộ.
+This fits when the team wants a unified build graph and API/consumer changes are frequently verified together.
 
-### 7.3. Một composite build gồm các build cùng repository
+### 7.3. A Composite Build of Builds in the Same Repository
 
-Ví dụ:
+For example:
 
 ~~~text
 platform/
@@ -562,68 +562,68 @@ platform/
 └── build-logic/
 ~~~
 
-`orders-app` có settings riêng và include `money-types` cùng `build-logic`. Cả ba cùng nằm trong một Git repository nhưng vẫn là Gradle builds riêng. Điều này hữu ích khi muốn mỗi phần giữ cấu hình và vòng đời build độc lập.
+`orders-app` has its own settings and includes `money-types` and `build-logic`. All three live in one Git repository yet remain separate Gradle builds. This is useful when each part should keep independent configuration and build lifecycles.
 
-## 8. Chọn cấu trúc theo ranh giới phụ thuộc và phát hành
+## 8. Choosing a Structure by Dependency and Release Boundaries
 
-Không có một topology tốt nhất cho mọi dự án. Cần xem xét những yếu tố thực tế.
+There is no single best topology for every project. Practical factors must be weighed.
 
-### 8.1. Mức độ gắn kết của các project
+### 8.1. Coupling Between Projects
 
-Nếu các module luôn thay đổi cùng nhau, thường cần compile/test phối hợp và thuộc cùng một sản phẩm, multi-project build có thể đơn giản hơn.
+If modules always change together, frequently require coordinated compilation/testing, and belong to a single product, a multi-project build may be simpler.
 
-Nếu các thư viện hoặc service có thể phát triển, kiểm thử và phát hành độc lập, các build riêng có thể phản ánh ranh giới đó tốt hơn. Composite build giúp phối hợp source khi cần mà không buộc các build phải nhập làm subproject.
+If libraries or services can be developed, tested, and released independently, separate builds may reflect those boundaries better. Composite builds help coordinate sources when needed without forcing builds to merge as subprojects.
 
-### 8.2. Quyền sở hữu của team
+### 8.2. Team Ownership
 
-Nếu nhiều team cùng làm trong một repository, cần xác định:
+If multiple teams work in the same repository, clarify:
 
-- Ai chịu trách nhiệm API của từng library?
-- Ai duyệt thay đổi ở mỗi service?
-- Convention build nào là bắt buộc?
-- Thành phần nào được phép phát hành độc lập?
-- Khi thay đổi library, consumer nào phải được kiểm tra?
+- Who owns each library's API?
+- Who approves changes in each service?
+- Which build conventions are mandatory?
+- Which components are allowed to release independently?
+- When a library changes, which consumers must be verified?
 
-Multi-project build không tự tạo ra ownership rõ ràng. Composite build cũng không tự bảo đảm độc lập team. Các ranh giới này cần được mô tả qua CODEOWNERS, quy trình review, API contract và release policy.
+A multi-project build does not automatically create clear ownership. A composite build does not automatically guarantee team independence either. Those boundaries must be defined via `CODEOWNERS`, review workflows, API contracts, and release policies.
 
-### 8.3. Versioning và release cadence
+### 8.3. Versioning and Release Cadence
 
-Các project trong multi-project build có thể dùng chung version hoặc version riêng. Gradle không bắt buộc mọi subproject phải có cùng version. Tuy nhiên, nếu nhiều project được phát hành theo một release train, dùng chung version có thể đơn giản hóa việc theo dõi tương thích.
+Projects in a multi-project build can share a version or use separate versions. Gradle does not force every subproject to have the same version. However, if many projects ship on a single release train, sharing a version can simplify compatibility tracking.
 
-Với các build độc lập, mỗi build thường có thể phát hành version riêng. Consumer khai báo module coordinates tương ứng. Composite build giúp thay dependency đã publish bằng source local trong quá trình phát triển.
+With independent builds, each build can usually release its own version. Consumers declare the matching module coordinates. Composite builds let you replace published dependencies with local sources during development.
 
-Cần phân biệt:
+Distinguish:
 
-- **Build version:** version được gán cho project/artifact.
-- **Repository revision:** commit Git chứa source.
-- **Release version:** version được công bố cho consumer.
-- **Included build substitution:** source project local được dùng thay module dependency trong composite.
+- **Build version:** version assigned to a project/artifact.
+- **Repository revision:** Git commit containing the source.
+- **Release version:** version published to consumers.
+- **Included build substitution:** local source project used in place of a module dependency in a composite.
 
-Các khái niệm này liên quan nhưng không nhất thiết trùng nhau.
+These concepts are related but do not necessarily coincide.
 
-### 8.4. Tác động tới CI
+### 8.4. Impact on CI
 
-Với monorepo, CI thường cần xác định project nào bị ảnh hưởng bởi thay đổi. Có thể dùng:
+In a monorepo, CI usually needs to determine which projects are affected by a change. It can use:
 
-- Phân tích đường dẫn file thay đổi.
-- Dependency graph giữa project.
-- Task graph Gradle.
-- Convention để chọn test suite phù hợp.
-- Remote build cache và configuration cache khi tương thích.
+- Changed-file path analysis.
+- Inter-project dependency graphs.
+- The Gradle task graph.
+- Conventions for selecting appropriate test suites.
+- Remote build cache and configuration cache where compatible.
 
-Với multi-project build, Gradle hiểu project dependency nội bộ và có thể lập task graph theo quan hệ đó. Nhưng pipeline vẫn cần quyết định có chạy lifecycle task ở root hay chỉ task của project liên quan.
+In a multi-project build, Gradle understands internal project dependencies and can construct the task graph from those relationships. Still, the pipeline must decide whether to run root lifecycle tasks or only tasks of affected projects.
 
-Với nhiều build độc lập hoặc composite build, CI có thể chạy từng build theo pipeline riêng, hoặc tạo một integration job include các build cần thiết. Điều này cho phép giữ pipeline release độc lập nhưng vẫn có bước kiểm thử tương tác.
+With multiple independent builds or a composite build, CI can run each build in its own pipeline, or create an integration job that includes the needed builds. This preserves independent release pipelines while retaining an interaction testing step.
 
-### 8.5. Thời gian configuration và quy mô build
+### 8.5. Configuration Time and Build Scale
 
-Một build có rất nhiều project/plugin có thể tốn thời gian ở giai đoạn configuration. Chia build thành các build độc lập có thể giúp thu hẹp phạm vi configuration và ownership, nhưng cũng tăng số lượng settings, plugin management, repository và pipeline cần quản lý.
+A build with a huge number of projects/plugins can spend significant time in the configuration phase. Splitting a build into independent builds can narrow configuration and ownership scopes, while increasing the number of settings files, plugin management setups, repositories, and pipelines to maintain.
 
-Không nên tách build chỉ dựa trên số lượng thư mục. Hãy đo thời gian configuration/execution, xem quan hệ dependency, tần suất thay đổi chung và nhu cầu release trước khi quyết định.
+Do not split builds based solely on directory count. Measure configuration/execution times, examine dependency relationships, co-change frequency, and release needs before deciding.
 
-## 9. Dependency giữa các ranh giới build
+## 9. Dependencies Across Build Boundaries
 
-Trong multi-project build, dependency nội bộ thường được khai báo bằng project dependency:
+In a multi-project build, internal dependencies are usually declared via project dependencies:
 
 ~~~groovy
 dependencies {
@@ -631,7 +631,7 @@ dependencies {
 }
 ~~~
 
-Trong composite build, consumer thường khai báo module dependency theo tọa độ:
+In a composite build, consumers usually declare module dependencies by coordinates:
 
 ~~~groovy
 dependencies {
@@ -639,36 +639,36 @@ dependencies {
 }
 ~~~
 
-Sau đó settings include build cung cấp source project local:
+Settings then includes the build supplying the local source project:
 
 ~~~groovy
 includeBuild('../shared-library')
 ~~~
 
-Khi module coordinates được nhận diện và substitution áp dụng, Gradle dùng project từ included build thay cho module external.
+When module coordinates are recognized and substitution applies, Gradle uses the project from the included build instead of the external module.
 
-### 9.1. Vì sao composite build thường dùng coordinates?
+### 9.1. Why Do Composite Builds Usually Use Coordinates?
 
-Mỗi included build giữ project identity riêng. Build chính không tham chiếu project của build khác bằng project path như cách dùng giữa subproject cùng build. Thay vào đó, consumer khai báo dependency theo module identity, rồi composite build quyết định module đó được cung cấp bởi included build nào.
+Each included build preserves its own project identity. The main build does not reference another build's project by project path as subprojects within the same build do. Instead, the consumer declares dependencies by module identity, and the composite build decides which included build provides that module.
 
-Điều này giúp consumer vẫn có thể dùng cùng dependency declaration trong hai tình huống:
+This lets the consumer keep the same dependency declaration in two scenarios:
 
-- Khi phát triển local có included build: Gradle có thể dùng source project.
-- Khi build độc lập/CI không include source build: Gradle resolve module từ repository.
+- During local development with an included build: Gradle can use the source project.
+- During standalone/CI builds without including the source build: Gradle resolves the module from a repository.
 
-Nhờ vậy, build script consumer không nhất thiết phải thay đổi giữa local development và CI. Settings của workspace quyết định có include source build hay không.
+As a result, the consumer's build script does not have to change between local development and CI. Workspace settings control whether source builds are included.
 
-### 9.2. Tránh nhiều included builds cùng cung cấp một module
+### 9.2. Avoid Having Multiple Included Builds Provide the Same Module
 
-Nếu nhiều included builds cùng cung cấp cùng coordinates, Gradle có thể gặp xung đột substitution hoặc lựa chọn không rõ ràng. Cần xác định một nguồn source provider cho mỗi module coordinates trong composite.
+If multiple included builds provide the same coordinates, Gradle can encounter substitution conflicts or ambiguous selection. Designate one source provider for each set of module coordinates in a composite.
 
-Đừng dùng composite build để âm thầm thay một dependency bằng project khác có API hoặc version identity không tương thích. Substitution nên phản ánh đúng module mà consumer mong đợi.
+Do not use a composite build to silently swap a dependency for a different project with an incompatible API or version identity. Substitution should reflect the actual module the consumer expects.
 
-## 10. Convention plugins và cấu hình dùng chung
+## 10. Convention Plugins and Shared Configuration
 
-Khi có nhiều build độc lập, một thách thức là tránh copy-paste cấu hình plugin, compiler options, test setup và static analysis.
+When maintaining multiple independent builds, one challenge is avoiding copy-pasted plugin configuration, compiler options, test setup, and static analysis.
 
-Có thể tách convention plugins thành một included build:
+You can extract convention plugins into an included build:
 
 ~~~text
 workspace/
@@ -681,7 +681,7 @@ workspace/
         └── com.example.java-library-conventions.gradle
 ~~~
 
-Trong settings của build consumer:
+In the consuming build's settings:
 
 ~~~groovy
 pluginManagement {
@@ -689,7 +689,7 @@ pluginManagement {
 }
 ~~~
 
-Sau đó áp dụng plugin:
+Then apply the plugin:
 
 ~~~groovy
 plugins {
@@ -697,15 +697,15 @@ plugins {
 }
 ~~~
 
-Convention plugin có thể cấu hình Java toolchain, compiler warnings, test framework, publication defaults và các quy tắc build chung. Mỗi build vẫn giữ settings và project structure riêng nhưng dùng cùng convention.
+The convention plugin can configure Java toolchains, compiler warnings, test frameworks, publication defaults, and shared build rules. Each build retains its own settings and project structure while adhering to the same conventions.
 
-Một convention plugin tốt nên cung cấp chính sách ổn định và cho phép project khai báo phần khác biệt cần thiết. Tránh tạo plugin tổng quát đến mức mọi project đều phải đi vòng qua nhiều option khó hiểu.
+A good convention plugin supplies stable policy while letting projects declare necessary differences. Avoid making a plugin so generic that every project has to work around confusing options.
 
-## 11. Kiểm thử và phát triển khi dùng composite build
+## 11. Testing and Developing with Composite Builds
 
-Composite build đặc biệt hữu ích khi một consumer cần thử thay đổi source của dependency mà không phát hành mỗi lần.
+Composite builds are especially helpful when a consumer needs to test source changes in a dependency without publishing on every edit.
 
-Ví dụ workspace:
+Example workspace:
 
 ~~~text
 workspace/
@@ -713,14 +713,14 @@ workspace/
 └── pricing-library/
 ~~~
 
-Trong build app:
+In the app build:
 
 ~~~groovy
 // checkout-service/settings.gradle
 includeBuild('../pricing-library')
 ~~~
 
-Consumer khai báo module coordinates:
+The consumer declares module coordinates:
 
 ~~~groovy
 dependencies {
@@ -728,69 +728,69 @@ dependencies {
 }
 ~~~
 
-Developer có thể sửa code trong `pricing-library` rồi chạy test của `checkout-service`. Khi dependency substitution hoạt động, Gradle dùng source project local. Điều này giúp kiểm tra API integration trước khi publish library.
+Developers can edit code in `pricing-library` and then run tests in `checkout-service`. When dependency substitution is active, Gradle uses the local source project. This helps verify API integration before publishing the library.
 
-### 11.1. Kiểm tra cả hai chế độ
+### 11.1. Testing Both Modes
 
-Nên kiểm tra hai trường hợp:
+Verify both cases:
 
-1. **Composite mode:** consumer include library source và resolve qua substitution.
-2. **Published mode:** consumer không include build, resolve dependency từ repository release/snapshot thực tế.
+1. **Composite mode:** consumer includes the library source and resolves via substitution.
+2. **Published mode:** consumer does not include the build, resolving the dependency from an actual release/snapshot repository.
 
-Composite mode kiểm tra khả năng phối hợp source project. Published mode kiểm tra POM/Gradle metadata, artifact, version và repository. Chỉ kiểm tra composite mode có thể bỏ sót lỗi publication như thiếu dependency metadata hoặc artifact classifier.
+Composite mode verifies source project compatibility. Published mode verifies POM/Gradle metadata, artifacts, versions, and repositories. Testing only composite mode can miss publication errors such as missing dependency metadata or artifact classifiers.
 
-### 11.2. Locking và verification
+### 11.2. Locking and Verification
 
-Dependency locking và dependency verification vẫn có vai trò trong build độc lập hoặc composite. Tuy nhiên, khi source module được thay bằng project dependency trong included build, phần được resolve không còn giống một binary module tải từ repository. Cần hiểu lock state và verification policy của từng build, đặc biệt khi CI thay đổi giữa composite mode và published mode.
+Dependency locking and dependency verification still play a role in independent or composite builds. However, when a module is substituted with a project dependency from an included build, what gets resolved is no longer identical to a binary module downloaded from a repository. Understand each build's lock state and verification policy, especially when CI switches between composite mode and published mode.
 
-## 12. Những lỗi thường gặp khi chọn hoặc cấu hình topology
+## 12. Common Mistakes When Choosing or Configuring Topology
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `Project with path ... could not be found` | Dùng project path không thuộc cùng multi-project build hoặc chưa include subproject | Kiểm tra settings và project path; nếu khác build, cân nhắc module dependency/composite |
-| Included build không thay dependency external | Coordinates của included project không khớp module dependency hoặc substitution chưa cấu hình | Kiểm tra group/name/version và substitution rule |
-| Consumer vẫn tải binary cũ | Included build chưa được include, module identity không khớp hoặc dependency khác đang được resolve | Xem dependencyInsight và composite settings |
-| Nhiều project dùng chung cấu hình khó kiểm soát | Root script có quá nhiều cấu hình áp dụng rộng | Tách convention plugins và giới hạn phạm vi áp dụng |
-| CI build quá nhiều project | Pipeline luôn chạy root lifecycle task hoặc không phân tích project bị ảnh hưởng | Dùng dependency graph và changed-path analysis |
-| Local build pass nhưng published consumer fail | Chỉ kiểm tra source substitution, chưa kiểm tra publication thật | Chạy integration job consume từ repository |
-| Nhiều included builds cung cấp cùng module | Coordinates trùng hoặc substitution mơ hồ | Chỉ định một provider hoặc sửa identity |
-| Version library không rõ ràng | Dùng chung version hoặc release cadence không được quy định | Xác định versioning policy cho từng component |
-| Build logic bị copy giữa nhiều repo | Chưa có convention plugin hoặc build-logic build dùng chung | Tạo và version hóa convention plugin phù hợp |
-| Monorepo bị nhầm là một ứng dụng duy nhất | Đồng nhất repository boundary với architecture boundary | Tách khái niệm repo, build và deployment architecture |
+| `Project with path ... could not be found` | Used a project path not in the same multi-project build or forgot to include subproject | Check settings and project path; if across builds, consider module dependencies/composite |
+| Included build does not substitute external dependency | Coordinates of included project do not match module dependency or substitution is not configured | Check group/name/version and substitution rules |
+| Consumer still downloads old binary | Included build not included, module identity mismatch, or a different dependency is being resolved | Inspect `dependencyInsight` and composite settings |
+| Multiple projects share hard-to-control configuration | Root script has too much broadly applied configuration | Extract convention plugins and limit scope of application |
+| CI builds too many projects | Pipeline always runs root lifecycle tasks or lacks affected-project analysis | Use the dependency graph and changed-path analysis |
+| Local build passes yet published consumer fails | Only tested source substitution without testing real publication | Run an integration job consuming from the repository |
+| Multiple included builds provide the same module | Duplicate coordinates or ambiguous substitution | Designate a single provider or fix identities |
+| Library versions are unclear | Shared version or release cadence is undefined | Establish a versioning policy for each component |
+| Build logic copied across multiple repos | No shared convention plugin or `build-logic` build | Create and version an appropriate convention plugin |
+| Monorepo mistaken for a single application | Equating repository boundaries with architecture boundaries | Separate repo, build, and deployment architecture concepts |
 
-## 13. Quy trình quyết định cấu trúc
+## 13. Decision Workflow for Structuring Builds
 
-Có thể dùng trình tự sau khi thiết kế repository và Gradle builds.
+You can follow this sequence when designing repositories and Gradle builds.
 
-### Bước 1: Xác định ranh giới repository
+### Step 1: Identify Repository Boundaries
 
-Hỏi các thành phần có cần chia sẻ lịch sử Git, review, ownership và quy trình phát hành không. Nếu nhiều team cần thay đổi xuyên thành phần thường xuyên, monorepo có thể hữu ích. Nếu quyền sở hữu và release độc lập rõ rệt, nhiều repository có thể phù hợp hơn.
+Ask whether components need to share Git history, reviews, ownership, and release workflows. If multiple teams frequently make cross-component changes, a monorepo can help. If ownership and independent releases are sharply separated, multiple repositories may fit better.
 
-### Bước 2: Xác định ranh giới Gradle build
+### Step 2: Identify Gradle Build Boundaries
 
-Hỏi project nào cần cùng một settings, plugin management và build lifecycle. Nếu các module thường được compile/test cùng nhau và dùng project dependency trực tiếp, multi-project build có thể phù hợp.
+Ask which projects need to share settings, plugin management, and build lifecycles. If modules are frequently compiled/tested together and use direct project dependencies, a multi-project build may fit.
 
-Nếu các thành phần có thể build và phát hành độc lập, có settings và build logic riêng, hãy cân nhắc nhiều Gradle builds.
+If components can build and release independently with their own settings and build logic, consider multiple Gradle builds.
 
-### Bước 3: Xác định nhu cầu phối hợp source
+### Step 3: Identify Source Coordination Needs
 
-Nếu các build độc lập nhưng developer thường sửa library và consumer cùng lúc, composite build có thể cung cấp local source substitution. Nếu không cần phát triển đồng thời, consumer có thể chỉ dùng publication từ repository.
+If builds are independent yet developers frequently edit a library and a consumer together, a composite build can provide local source substitution. If simultaneous development is unnecessary, consumers can simply use publications from a repository.
 
-### Bước 4: Thiết kế dependency identity
+### Step 4: Design Dependency Identity
 
-Với project dependency trong cùng build, dùng project path. Với dependency qua build boundary, dùng module coordinates và bảo đảm included build cung cấp đúng identity nếu muốn substitution.
+For project dependencies within the same build, use project paths. For dependencies across build boundaries, use module coordinates and ensure included builds provide matching identities when substitution is desired.
 
-### Bước 5: Thiết kế convention và CI
+### Step 5: Design Conventions and CI
 
-Quyết định convention plugin dùng chung, build cache, configuration cache, test scope, changed-path filtering, integration build và release workflow.
+Decide on shared convention plugins, build caching, configuration caching, test scopes, changed-path filtering, integration builds, and release workflows.
 
-### Bước 6: Xác nhận hai chế độ tiêu thụ
+### Step 6: Verify Both Consumption Modes
 
-Nếu dùng composite, kiểm tra cả source substitution và published artifact. Nếu dùng multi-project, kiểm tra task graph và các consumer project. Nếu dùng nhiều build độc lập, kiểm tra version/repository contract giữa chúng.
+If using composite builds, verify both source substitution and published artifacts. If using multi-project builds, verify the task graph and consuming projects. If using multiple independent builds, verify version/repository contracts between them.
 
-## 14. Ví dụ tổng hợp: monorepo chứa nhiều build và một composite workspace
+## 14. End-to-End Example: A Monorepo Containing Multiple Builds and a Composite Workspace
 
-Giả sử tổ chức có một monorepo:
+Suppose an organization has a monorepo:
 
 ~~~text
 commerce/
@@ -813,7 +813,7 @@ commerce/
     └── build.gradle
 ~~~
 
-Mỗi service và library là một Gradle build độc lập. Mỗi build có thể chạy riêng trong CI và phát hành version riêng. Khi phát triển orders cùng money-types, settings của orders có thể include library và build logic:
+Each service and library is an independent Gradle build. Each build can run individually in CI and publish its own versions. When developing `orders` alongside `money-types`, `orders`'s settings can include the libraries and build logic:
 
 ~~~groovy
 // services/orders/settings.gradle
@@ -827,7 +827,7 @@ includeBuild('../../libraries/money-types')
 includeBuild('../../libraries/api-contracts')
 ~~~
 
-Build script của orders vẫn khai báo dependency theo coordinates:
+`orders`'s build script still declares dependencies by coordinates:
 
 ~~~groovy
 dependencies {
@@ -836,54 +836,54 @@ dependencies {
 }
 ~~~
 
-Nếu included build cung cấp đúng module identity, Gradle có thể thay dependency external bằng source project local. Khi chạy CI release của orders mà không include các library builds, dependency được resolve từ repository nội bộ theo version đã khai báo.
+When the included builds provide the matching module identities, Gradle substitutes external dependencies with local source projects. When running a release CI build for `orders` without including the library builds, dependencies resolve from the internal repository at the declared versions.
 
-Mô hình này có cả ba khái niệm:
+This model brings all three concepts together:
 
-- Monorepo: tất cả thành phần được lưu trong Git repository commerce.
-- Nhiều Gradle builds: service và library giữ settings/build boundary riêng.
-- Composite build: orders phối hợp với library và build logic khi cần phát triển/tích hợp.
+- Monorepo: all components are stored in the `commerce` Git repository.
+- Multiple Gradle builds: services and libraries retain separate settings/build boundaries.
+- Composite build: `orders` coordinates with libraries and build logic when development/integration requires it.
 
-Nếu thay bằng một multi-project build, root settings sẽ include các project orders, payments, money-types và api-contracts trong cùng một Gradle build; dependency nội bộ có thể dùng project path. Đó là một topology khác, dù vẫn ở cùng monorepo.
+If replaced with a single multi-project build, root settings would include `orders`, `payments`, `money-types`, and `api-contracts` inside one Gradle build, and internal dependencies could use project paths. That is a different topology, even within the same monorepo.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| Monorepo nghĩa là chỉ có một Gradle build | Một repo có thể chứa nhiều Gradle builds |
-| Monorepo nghĩa là monolith | Repository layout không quyết định kiến trúc triển khai |
-| Nhiều thư mục nghĩa là multi-project build | Subproject phải thuộc một Gradle build và được khai báo trong settings |
-| `include()` và `includeBuild()` giống nhau | Một bên thêm subproject vào build; bên kia include một Gradle build độc lập |
-| Composite build biến included build thành subproject | Included build giữ settings và project identity riêng |
-| Có thể dùng `project(':x')` để tham chiếu project của build khác | Project dependency path chỉ có ý nghĩa trong build tương ứng; qua build boundary thường dùng module coordinates/substitution |
-| Composite build luôn thay mọi dependency external | Chỉ module được nhận diện hoặc cấu hình substitution phù hợp mới được thay |
-| Composite build thay thế publication | Nó hỗ trợ source development; vẫn cần kiểm tra published artifact/metadata |
-| Multi-project build bắt buộc dùng chung một version | Version của từng project có thể được cấu hình độc lập |
-| Mỗi service phải là một repository | Có thể có nhiều service độc lập trong monorepo |
-| Nhiều repository không thể phát triển cùng lúc | Composite build có thể include các build local từ nhiều checkout |
-| Convention plugin là một project dependency thông thường | Convention plugin là build logic được cung cấp qua plugin mechanism |
-| Tách build luôn làm build nhanh hơn | Cần cân bằng chi phí configuration, orchestration, dependency và CI |
+| Monorepo means there is only one Gradle build | One repo can contain many Gradle builds |
+| Monorepo means monolith | Repository layout does not dictate deployment architecture |
+| Many folders mean a multi-project build | Subprojects must belong to one Gradle build and be declared in settings |
+| `include()` and `includeBuild()` are the same | One adds a subproject to a build; the other includes an independent Gradle build |
+| Composite build turns an included build into a subproject | Included builds retain their own settings and project identities |
+| You can use `project(':x')` to reference another build's project | Project dependency paths apply only within their build; across build boundaries use module coordinates/substitution |
+| Composite builds always replace every external dependency | Only recognized modules or configured substitutions are replaced |
+| Composite builds replace publication | They assist source development; published artifacts/metadata must still be verified |
+| Multi-project builds require sharing a single version | Each project's version can be configured independently |
+| Every service must be its own repository | Multiple independent services can reside in a monorepo |
+| Multiple repositories cannot be developed together | Composite builds can include local builds from multiple checkouts |
+| A convention plugin is an ordinary project dependency | Convention plugins are build logic supplied through the plugin mechanism |
+| Splitting builds always makes builds faster | Configuration, orchestration, dependency, and CI overhead must be weighed |
 
-## 16. Checklist chọn mô hình phù hợp
+## 16. Checklist for Choosing the Right Model
 
-Trước khi quyết định cấu trúc, hãy trả lời:
+Before deciding on a structure, answer:
 
-- [ ] Repository boundary có phản ánh ownership và quy trình review không?
-- [ ] Có cần một commit thay đổi nhiều thành phần cùng lúc không?
-- [ ] Những project nào thường xuyên compile/test cùng nhau?
-- [ ] Chúng có cần dùng chung settings và plugin management không?
-- [ ] Dependency giữa các module nên là project path hay module coordinates?
-- [ ] Thành phần nào cần build và release độc lập?
-- [ ] Developer có thường sửa library source cùng consumer không?
-- [ ] Composite substitution có giúp giảm vòng lặp publish snapshot không?
-- [ ] Publication từ repository có được kiểm tra riêng không?
-- [ ] Convention plugins có thể chia sẻ build logic mà không tạo phụ thuộc quá rộng không?
-- [ ] CI có thể chỉ chạy project/build bị ảnh hưởng không?
-- [ ] Versioning policy và release cadence đã rõ chưa?
-- [ ] Có cần integration build phối hợp nhiều service/library không?
+- [ ] Do repository boundaries reflect ownership and review workflows?
+- [ ] Does a single commit need to modify multiple components together?
+- [ ] Which projects are frequently compiled/tested together?
+- [ ] Do they need to share settings and plugin management?
+- [ ] Should dependencies between modules use project paths or module coordinates?
+- [ ] Which components need to build and release independently?
+- [ ] Do developers frequently edit library sources alongside consumers?
+- [ ] Would composite substitution reduce snapshot publish loops?
+- [ ] Are repository publications verified separately?
+- [ ] Can convention plugins share build logic without creating overly broad coupling?
+- [ ] Can CI run only affected projects/builds?
+- [ ] Are versioning policy and release cadence clear?
+- [ ] Is an integration build needed to coordinate multiple services/libraries?
 
-## Kết luận
+## Conclusion
 
-Monorepo, multi-project build và composite build mô tả ba lớp khác nhau. Monorepo quyết định nhiều thành phần được lưu trong cùng repository. Multi-project build gom nhiều Gradle project dưới một Gradle build root và thường dùng project dependency để nối chúng. Composite build phối hợp nhiều Gradle builds độc lập, giữ settings và project identity riêng, đồng thời có thể thay module dependency bằng source project local thông qua dependency substitution.
+Monorepos, multi-project builds, and composite builds describe three distinct layers. A monorepo determines that multiple components are stored in the same repository. A multi-project build groups multiple Gradle projects under one Gradle build root and typically connects them with project dependencies. A composite build coordinates multiple independent Gradle builds—keeping their settings and project identities separate—while allowing module dependencies to be substituted with local source projects via dependency substitution.
 
-Các mô hình có thể kết hợp. Một monorepo có thể chứa một multi-project build, nhiều build độc lập hoặc một composite workspace. Lựa chọn nên dựa trên ranh giới ownership, mức độ thay đổi cùng nhau, dependency contract, release cadence và nhu cầu CI. Khi cần phát triển đồng thời các build độc lập, composite build tạo cầu nối hữu ích; khi các module thuộc cùng một build lifecycle, multi-project build thường đơn giản hơn.
+These models can be combined. A monorepo can house one multi-project build, multiple independent builds, or a composite workspace. The choice should rest on ownership boundaries, co-change frequency, dependency contracts, release cadences, and CI needs. When independent builds need simultaneous development, composite builds provide a clean bridge; when modules share a single build lifecycle, a multi-project build is usually simpler.

@@ -1,49 +1,49 @@
-# Kiểm thử async Servlet và WebSocket
+# Testing Async Servlets and WebSockets
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Một ứng dụng Java chạy trên Apache Tomcat có thể xử lý request đồng bộ, chuyển request sang **Servlet asynchronous processing**, hoặc nâng cấp kết nối thành **WebSocket** để trao đổi dữ liệu hai chiều lâu dài. Ba cơ chế này có vòng đời, giới hạn tài nguyên và cách kiểm thử khác nhau. Bài kiểm thử chỉ gọi một HTTP GET rồi thấy `200 OK` không đủ chứng minh ứng dụng chịu được timeout, cancellation, disconnect, reconnect, tải đồng thời hay rolling deployment.
+A Java application running on Apache Tomcat can process requests synchronously, hand requests off to **Servlet asynchronous processing**, or upgrade connections to **WebSocket** for long-lived bidirectional communication. These three mechanisms have distinct lifecycles, resource limits, and testing approaches. A test that merely sends an HTTP GET and observes `200 OK` is not enough to prove the application handles timeouts, cancellation, disconnects, reconnects, concurrent load, or rolling deployments.
 
-Bài thuộc chương **Kiểm thử** của module **RUNTIME_SERVLET_CONTAINER_TOMCAT**, gắn với kiến trúc Tomcat Servlet container cho ứng dụng Java: HTTP Connector, Executor/worker threads, Servlet lifecycle, Context, session, TLS, log, giám sát và xử lý sự cố production.
+This lesson belongs to the **Testing** chapter of the **RUNTIME_SERVLET_CONTAINER_TOMCAT** module and aligns with Tomcat's Servlet container architecture for Java applications: HTTP Connectors, Executor/worker threads, Servlet lifecycles, Contexts, sessions, TLS, logging, monitoring, and production troubleshooting.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-1. Phân biệt đồng bộ, async Servlet và WebSocket theo **kết nối – request – thread – session**.
-2. Test đúng `AsyncContext`, `AsyncListener`, timeout, lỗi, `dispatch()`/`complete()` và non-blocking I/O.
-3. Kiểm chứng HTTP async và WebSocket qua **Tomcat thật**, không chỉ qua mock/controller unit test.
-4. Test handshake, message, framing, close, invalid payload, concurrency, backpressure, proxy và mạng lỗi.
-5. Xây một bộ integration/CI test quyết định được **PASS/FAIL**, có timeout hữu hạn, cleanup và evidence hữu ích khi fail.
+1. Distinguish synchronous Servlets, async Servlets, and WebSockets across **connections, requests, threads, and sessions**.
+2. Properly test `AsyncContext`, `AsyncListener`, timeouts, errors, `dispatch()`/`complete()`, and non-blocking I/O.
+3. Verify HTTP async and WebSocket behavior through **real Tomcat**, not solely through mock/controller unit tests.
+4. Test handshakes, messages, framing, close behavior, invalid payloads, concurrency, backpressure, proxies, and network faults.
+5. Build an integration/CI test suite that determines **PASS/FAIL** cleanly with bounded timeouts, cleanup, and useful failure evidence.
 
-Ví dụ minh họa lấy **JDK 17 + Tomcat 10.1 + Jakarta Servlet 6.0** làm mốc để dùng namespace `jakarta.servlet.*`. Nếu dự án dùng Tomcat 9, Servlet API ở `javax.servlet.*`; Tomcat 11 hoặc các bản Spring Boot mới có thể thay đổi APIs hoặc dependency packages. Luôn kiểm tra phiên bản thực và security patch được phê duyệt, không trộn Servlet/Jakarta APIs từ hai thế hệ.
+Examples use **JDK 17 + Tomcat 10.1 + Jakarta Servlet 6.0** as a reference baseline with the `jakarta.servlet.*` namespace. If your project uses Tomcat 9, Servlet APIs reside in `javax.servlet.*`; Tomcat 11 or newer Spring Boot releases may shift APIs or dependency packages. Always verify the exact runtime versions and approved security patches, and never mix Servlet/Jakarta APIs across two generations.
 
-## 2. Async Servlet khác WebSocket thế nào?
+## 2. How Do Async Servlets Differ from WebSockets?
 
-| Đặc điểm | Servlet HTTP đồng bộ | Servlet HTTP async | WebSocket |
+| Aspect | Synchronous HTTP Servlet | Async HTTP Servlet | WebSocket |
 |---|---|---|---|
-| Điểm bắt đầu | HTTP request | HTTP request | HTTP handshake |
-| Kết thúc exchange | Khi `service()` hoàn tất và response được gửi | Khi `AsyncContext.complete()`/dispatch hoàn tất theo lifecycle | Khi WebSocket connection đóng |
-| Hai chiều lâu dài | Không | Không theo mô hình WebSocket; vẫn HTTP request/response | Có, gửi/nhận messages hai chiều |
-| Worker giữ chỗ khi chờ | Có thể bị block | Có thể trả container thread về pool | Không cần một worker giữ nguyên trong suốt idle connection |
-| Các API liên quan | `HttpServlet` | `AsyncContext`, `AsyncListener`, `ReadListener`, `WriteListener` | Jakarta WebSocket / Spring WebSocket |
-| Kịch bản test trọng tâm | Status, headers, body | Deferred response, timeout, completion, races | Handshake, frames, close, backpressure, reconnect |
-| Trạng thái dài hạn | HTTP request | Request/response trong giới hạn async lifetime | WebSocket session/connection state |
+| Entry point | HTTP request | HTTP request | HTTP handshake |
+| Exchange completion | When `service()` returns and response is sent | When `AsyncContext.complete()` or dispatch finishes per lifecycle | When the WebSocket connection closes |
+| Long-lived bidirectional | No | Not like WebSocket; still HTTP request/response | Yes, bidirectional messages |
+| Worker held while waiting | May block | Can release container thread back to pool | No dedicated worker held during idle connection |
+| Related APIs | `HttpServlet` | `AsyncContext`, `AsyncListener`, `ReadListener`, `WriteListener` | Jakarta WebSocket / Spring WebSocket |
+| Core test scenarios | Status, headers, body | Deferred response, timeout, completion, races | Handshake, frames, close, backpressure, reconnect |
+| Long-lived state | HTTP request | Request/response within async lifetime | WebSocket session/connection state |
 
-**Async Servlet không tự tạo WebSocket.** Nó cho phép một HTTP request được hoàn tất sau khi thread ban đầu đã thoát khỏi `service()`, giúp giảm thời gian giữ thread khi có xử lý chờ. WebSocket là protocol hai chiều sau HTTP opening handshake, có frame, close codes và những quy tắc riêng.
+**Async Servlets do not create WebSockets.** They allow an HTTP request to complete after the initial thread exits `service()`, reducing thread occupancy while waiting on I/O or external work. WebSocket is a bidirectional protocol after an HTTP opening handshake, with frames, close codes, and separate rules.
 
-Cả hai đều dùng tài nguyên thật của Tomcat: connection, buffers, Servlet/Context classloader, Executor, application tasks và các dependency như database. Không coi “async” là đồng nghĩa “không có thread” hoặc “không bao giờ bị nghẽn”.
+Both consume real Tomcat resources: connections, buffers, Servlet/Context classloaders, Executors, application tasks, and dependencies like databases. Never equate "async" with "no threads" or "never blocks."
 
-## 3. Ba timeline phải đo riêng
+## 3. Three Timelines to Measure Separately
 
 ~~~text
-A. HTTP đồng bộ
+A. Synchronous HTTP
 Client: GET --------- waits --------------------------> Response
 Tomcat:       worker enters Servlet -> blocking I/O -> exit
 
-B. Servlet async
+B. Async Servlet
 Client: GET --------- waits --------------------------> Response
 Tomcat:       worker -> startAsync -> release worker
-                               background task / callback
-                                          -> complete()
+                              background task / callback
+                                         -> complete()
 
 C. WebSocket
 Client: GET Upgrade -> 101 Switching Protocols
@@ -51,19 +51,19 @@ Client: GET Upgrade -> 101 Switching Protocols
 Tomcat: handshake worker -> WS endpoint/session handlers on demand
 ~~~
 
-Trong hình, async **không bảo đảm** mọi tác vụ nền dùng thread riêng. Có thể ứng dụng dùng `AsyncContext.start()`, CompletableFuture, Servlet non-blocking I/O hoặc event callback; thread/executor thực phụ thuộc cách triển khai.
+In this diagram, async **does not guarantee** every background task runs on a separate thread. Applications may use `AsyncContext.start()`, `CompletableFuture`, Servlet non-blocking I/O, or event callbacks; actual threads and executors depend on implementation.
 
-Các số liệu test phải tách:
+Test metrics should separate:
 
-- **HTTP latency:** request tới lúc nhận response (bao gồm thời gian chờ async).
-- **Servlet worker occupancy:** thời gian worker thực sự được dùng, không suy từ HTTP latency.
-- **WebSocket connection lifetime:** thời gian mở connection.
-- **WebSocket message latency:** từ lúc client gửi một message tới khi nhận kết quả theo contract.
-- **Outstanding work:** tác vụ đang chờ, queue, stream/buffer và downstream pool waits.
+- **HTTP latency:** Request arrival to response receipt (including async wait time).
+- **Servlet worker occupancy:** Actual time a worker thread is busy, never inferred from HTTP latency.
+- **WebSocket connection lifetime:** Duration the connection stays open.
+- **WebSocket message latency:** Time from client sending a message to receiving the expected reply.
+- **Outstanding work:** Pending tasks, queues, streams/buffers, and downstream pool waits.
 
-## 4. Các trạng thái của Servlet async
+## 4. Async Servlet States
 
-Một Servlet có thể gọi `request.startAsync()` khi request nằm trên chuỗi hỗ trợ async. Kết quả là `AsyncContext` quản lý vòng đời bất đồng bộ.
+A Servlet may call `request.startAsync()` when the request traverses an async-capable chain. This yields an `AsyncContext` governing the asynchronous lifecycle.
 
 ~~~text
 HTTP request arrives
@@ -84,13 +84,13 @@ Servlet.service / doGet
 service returns; HTTP request may remain outstanding
 ~~~
 
-Khi `startAsync()` được gọi thành công, response **chưa tự hoàn tất** lúc `doGet()` trả về. Chỉ một đường kết thúc hợp lệ được phép quản lý request; gọi `complete()` sau khi response đã bị complete/dispatch có thể gây `IllegalStateException` hoặc behavior khác theo tình huống.
+Once `startAsync()` succeeds, the response **does not complete automatically** when `doGet()` returns. Only one valid terminal path may finish the request; calling `complete()` after the response has already been completed or dispatched can throw `IllegalStateException` or trigger other errors.
 
-Quan trọng: **startAsync là một trạng thái Servlet request**, không phải lời hứa hoàn tất trong một thời gian cụ thể. Test phải xác nhận request còn outstanding trong lúc tác vụ chưa xong và hoàn thành đúng khi được kích hoạt.
+Crucially: **`startAsync` is a Servlet request state**, not a promise to finish within a specific time. Tests must verify the request remains outstanding while work is pending and completes properly once triggered.
 
-## 5. Test asyncSupported ở cả Servlet và Filter
+## 5. Testing `asyncSupported` on Both Servlets and Filters
 
-Async phải được hỗ trợ bởi Servlet và toàn bộ thành phần trong dispatch chain có ảnh hưởng. Với annotation Servlet:
+Async must be supported by the Servlet and every component along the dispatch chain. With an annotated Servlet:
 
 ~~~java
 import jakarta.servlet.annotation.WebServlet;
@@ -98,26 +98,26 @@ import jakarta.servlet.http.HttpServlet;
 
 @WebServlet(urlPatterns = "/async/example", asyncSupported = true)
 public class ExampleAsyncServlet extends HttpServlet {
-    // Override doGet() để thực hiện asynchronous processing.
+    // Override doGet() to perform asynchronous processing.
 }
 ~~~
 
-Trong Tomcat webapp dùng annotation scanning phù hợp, container có thể xử lý `@WebServlet`. Trong ứng dụng Spring Boot executable JAR, annotation scanning không nên được mặc định từ một class chỉ có `@WebServlet`: cần cấu hình `@ServletComponentScan` hoặc dùng `ServletRegistrationBean`.
+In a Tomcat webapp with annotation scanning enabled, the container processes `@WebServlet`. In a Spring Boot executable JAR, do not assume annotation scanning runs automatically just from `@WebServlet`: configure `@ServletComponentScan` or use `ServletRegistrationBean`.
 
-Một Filter trong chain có `asyncSupported=false` có thể khiến gọi `startAsync()` thất bại với `IllegalStateException`. Nếu Filter do ứng dụng tự đăng ký, phải kiểm tra cả registration tương ứng.
+A Filter in the chain with `asyncSupported=false` can cause `startAsync()` to fail with `IllegalStateException`. If the application registers Filters itself, inspect their registrations too.
 
-Kịch bản âm tính cần có:
+Required negative scenario:
 
-1. Một request đi qua Filter không hỗ trợ async.
-2. Servlet cố `startAsync()`.
-3. Test kỳ vọng cơ chế từ chối/exception được handling đúng, thay vì giữ request vô hạn.
-4. Sửa Filter registration thành hỗ trợ async rồi xác nhận request hoạt động.
+1. A request passes through a Filter that does not support async.
+2. The Servlet attempts `startAsync()`.
+3. The test asserts that the rejection/exception is handled cleanly rather than hanging indefinitely.
+4. Update the Filter registration to enable async support and confirm the request succeeds.
 
-Không biến một test `200` thành bằng chứng toàn bộ Filter chain đã hỗ trợ asynchronous processing.
+Never treat a single `200` test as proof that the entire Filter chain supports asynchronous processing.
 
-## 6. Một async Servlet nhỏ để kiểm thử
+## 6. A Minimal Async Servlet for Testing
 
-Đoạn sau minh họa `AsyncContext.start()` và `complete()` trong một ứng dụng lab, với đường thành công. Đây chưa phải handler production có cancellation/error races hoàn chỉnh.
+The snippet below demonstrates `AsyncContext.start()` and `complete()` in a lab app along the happy path. It is not yet a production handler with full cancellation and error-race protection.
 
 ~~~java
 package com.example.testing;
@@ -146,14 +146,14 @@ public class AsyncHelloServlet extends HttpServlet {
                 resp.setContentType("text/plain;charset=UTF-8");
                 resp.getWriter().write("async-ok");
             } catch (IOException ex) {
-                // Log/audit theo policy; client có thể đã ngắt kết nối.
+                // Log/audit per policy; client may have disconnected.
             } finally {
-                // Trong lab chỉ kích hoạt 1 completion path.
-                // Khi thêm timeout handler phải phối hợp để tránh race.
+                // In this lab only one completion path triggers.
+                // Adding a timeout handler requires coordination to prevent races.
                 try {
                     async.complete();
                 } catch (IllegalStateException alreadyCompleted) {
-                    // AsyncContext có thể đã kết thúc, không retry complete.
+                    // AsyncContext may already be finished; do not retry complete.
                 }
             }
         });
@@ -161,13 +161,13 @@ public class AsyncHelloServlet extends HttpServlet {
 }
 ~~~
 
-Servlet trên cố tình đơn giản để thấy rõ thread ban đầu trả về sau `startAsync()`. **Không** dùng riêng mẫu này để kiểm chứng timeout: một tác vụ hoàn thành quá nhanh sẽ không kích hoạt `onTimeout`. Hãy tạo một test handler điều khiển bằng latch/callback thay vì `Thread.sleep()` tùy tiện.
+This Servlet is intentionally simple to show the initial thread returning after `startAsync()`. **Do not** use this sample alone to test timeouts: a task finishing immediately will never fire `onTimeout`. Build a test handler gated by a latch or callback instead of arbitrary `Thread.sleep()`.
 
-Nếu downstream fail, không chỉ log exception và trả một HTTP 200 rỗng; một implementation production phải quyết định response status, error mapping và trạng thái terminal atomically. Việc catch `IllegalStateException` giúp tránh lặp thao tác trong lab, **không thay thế** một state machine chống race.
+If a downstream call fails, never just log the exception and return an empty HTTP 200; a production implementation must determine response status, error mapping, and terminal state atomically. Catching `IllegalStateException` avoids duplicate calls in a lab, **not** a substitute for a race-safe state machine.
 
-## 7. Đăng ký Servlet async trong Spring Boot
+## 7. Registering Async Servlets in Spring Boot
 
-Với Spring Boot 3.x sử dụng Tomcat và Servlet API Jakarta, có thể dùng `ServletRegistrationBean`:
+With Spring Boot 3.x using Tomcat and the Jakarta Servlet API, you can use `ServletRegistrationBean`:
 
 ~~~java
 package com.example.testing;
@@ -190,55 +190,55 @@ public class ServletTestConfiguration {
 }
 ~~~
 
-Ở ví dụ này, nếu dùng registration bean, hãy bỏ `@WebServlet` trên class hoặc bảo đảm nó **không bị quét đăng ký lần thứ hai**, tránh duplicate mappings. `ServletRegistrationBean` cung cấp một điểm cấu hình rõ và có thể dùng trong integration test mà không phụ thuộc annotation scanning.
+Here, if using a registration bean, remove `@WebServlet` from the class or ensure it is **not scanned and registered a second time**, preventing duplicate mappings. `ServletRegistrationBean` gives an explicit configuration point usable in integration tests without relying on annotation scanning.
 
-Chú ý các Filters xử lý request, kể cả security, request logging, CORS hoặc tracing filters, phải tương thích async dispatch. Một Filter được đăng ký bằng `FilterRegistrationBean` có thể cần `setAsyncSupported(true)` và dispatcher types phù hợp theo cách filter được dùng.
+Note that Filters handling the request—including security, request logging, CORS, and tracing filters—must support async dispatch. Filters registered with `FilterRegistrationBean` may need `setAsyncSupported(true)` and matching dispatcher types depending on how they operate.
 
-## 8. Sự khác biệt giữa AsyncContext.start và thread tự tạo
+## 8. Difference Between `AsyncContext.start` and Spawning Threads Manually
 
-`AsyncContext.start(Runnable)` yêu cầu container chạy công việc asynchronous theo cơ chế của nó. Điều này thường tốt hơn việc tự tạo một `new Thread(...)` cho mỗi request, nhưng cũng **không miễn phí**:
+`AsyncContext.start(Runnable)` asks the container to run asynchronous work using its managed mechanism. This is generally better than spawning `new Thread(...)` per request, yet it is **not free**:
 
-- Runnable vẫn cần execution capacity và CPU.
-- Nếu runnable gọi database/HTTP client theo kiểu blocking, nó có thể giữ một thread trong lúc chờ.
-- Nếu có nhiều request đồng thời, thread pool và downstream pool vẫn có thể bão hòa.
-- Servlet request/response chỉ hợp lệ theo vòng đời async; không lưu reference để dùng mãi sau complete.
-- Không assume `AsyncContext.start()` luôn chạy trên chính Tomcat Connector worker hay một thread cố định; kiểm tra container/Executor version.
+- The `Runnable` still needs execution capacity and CPU.
+- If it makes blocking database or HTTP calls, it still occupies a thread while waiting.
+- Under high concurrency, both the executor pool and downstream pools can saturate.
+- Servlet request/response objects are valid only during the async lifecycle; never retain references past `complete()`.
+- Do not assume `AsyncContext.start()` runs on the exact Tomcat Connector worker or a dedicated fixed thread; verify container/Executor behavior.
 
-Đối với chương trình production, nên đánh giá event-driven callbacks, bounded executor, non-blocking clients và timeout budgets. Đừng dùng `CompletableFuture.supplyAsync()` với common pool mà không hiểu contention, cancellation và lifecycle.
+For production code, evaluate event-driven callbacks, bounded executors, non-blocking clients, and timeout budgets. Never blindly use `CompletableFuture.supplyAsync()` on the common pool without understanding contention, cancellation, and lifecycle.
 
-## 9. AsyncContext.setTimeout không phải timeout của tất cả dependencies
+## 9. `AsyncContext.setTimeout` Is Not the Timeout for All Dependencies
 
-Ví dụ:
+Example:
 
 ~~~java
 AsyncContext async = request.startAsync();
 async.setTimeout(2500); // milliseconds
 ~~~
 
-Đây là timeout của **Servlet async processing** theo cơ chế container, không phải:
+This is the container's **Servlet async processing** timeout, not:
 
-- TCP connect timeout của database/HTTP client.
-- Socket read timeout của remote API.
+- TCP connect timeout of database or HTTP clients.
+- Socket read timeout of remote APIs.
 - Proxy/LB upstream timeout.
 - Browser/client request timeout.
-- Deadline của một tác vụ nền có thể vẫn đang chạy sau khi response kết thúc.
+- Deadline of a background task that may continue running after the response ends.
 
-Nếu remote API call chậm 10 giây và async timeout là 2,5 giây, response có thể bị timeout trong khi công việc nền vẫn đang tiếp tục tiêu CPU/connection nếu không có cancellation/deadline quản lý riêng.
+If a remote API call takes 10 seconds while async timeout is 2.5 seconds, the HTTP response may time out while background work keeps burning CPU and connections unless explicit cancellation/deadlines are wired.
 
-Một test tốt đo cả **client-observed HTTP outcome** và **cleanup**: tác vụ đã được hủy hoặc trở về pool chưa, số active requests giảm chưa, resources có bị leak không.
+A strong test measures both **client-observed HTTP outcome** and **cleanup**: whether background work is canceled or returns to its pool, whether active requests drop, and whether resources leak.
 
-## 10. AsyncListener và bốn callback chính
+## 10. `AsyncListener` and Its Four Core Callbacks
 
-`AsyncListener` có các callbacks:
+`AsyncListener` exposes four callbacks:
 
-| Callback | Ý nghĩa | Trường hợp test |
+| Callback | Meaning | Test Scenario |
 |---|---|---|
-| `onComplete(AsyncEvent)` | Async cycle hoàn tất | Một request thành công phải kết thúc |
-| `onTimeout(AsyncEvent)` | Container phát hiện async timeout | Request chậm vượt deadline |
-| `onError(AsyncEvent)` | Có lỗi trong async cycle | Lỗi I/O, worker hoặc async processing |
-| `onStartAsync(AsyncEvent)` | Một async cycle mới được bắt đầu | Async redispatch rồi startAsync lần nữa |
+| `onComplete(AsyncEvent)` | Async cycle finished | Successful request must finish |
+| `onTimeout(AsyncEvent)` | Container detected async timeout | Slow request exceeds deadline |
+| `onError(AsyncEvent)` | Error during async cycle | I/O, worker, or async processing failure |
+| `onStartAsync(AsyncEvent)` | A new async cycle started | Async redispatch followed by another `startAsync` |
 
-Một listener phục vụ quan sát trạng thái:
+An observer listener for tests:
 
 ~~~java
 import jakarta.servlet.AsyncEvent;
@@ -268,18 +268,18 @@ final class CountingAsyncListener implements AsyncListener {
 
     @Override
     public void onStartAsync(AsyncEvent event) throws IOException {
-        // Đánh dấu một chu kỳ async mới.
+        // Marks a new async cycle.
     }
 }
 ~~~
 
-Listener minh họa cho test; đăng ký qua `async.addListener(listener)` ở đúng nơi. Không dùng counters trong một singleton test mà không reset/isolating theo request, vì requests chạy song song có thể làm assertions lẫn nhau.
+This listener is illustrative for testing; register it via `async.addListener(listener)` at the right point. Never share counters in a singleton across parallel tests without per-request isolation, as concurrent requests will corrupt assertions.
 
-**Đừng giả định onTimeout và onError loại trừ lẫn nhau** trong mọi lỗi transport. Một async cycle có thể có nhiều thông báo liên quan; phải xác định invariant cuối như request hoàn tất đúng một lần và không còn task/leak.
+**Do not assume `onTimeout` and `onError` are mutually exclusive** across every transport failure. An async cycle may trigger multiple notifications; verify final invariants such as exactly-once completion and zero leaked tasks.
 
-## 11. Async timeout race và completion một lần
+## 11. Async Timeout Races and Single Completion
 
-Hai tác nhân có thể gần như cùng lúc muốn kết thúc request:
+Two actors can race to terminate the request nearly simultaneously:
 
 ~~~text
 Worker completes DB query  <---- race ---->  Async timeout fires
@@ -289,23 +289,23 @@ Worker completes DB query  <---- race ---->  Async timeout fires
       complete()                           error / complete
 ~~~
 
-Nếu cả hai cùng ghi response hoặc gọi `complete()` mà không phối hợp, có thể xuất hiện body lỗi, status sai, double completion hoặc exception do response đã commit.
+If both write to the response or call `complete()` without coordination, corrupted bodies, wrong statuses, double completion, or committed-response exceptions can occur.
 
-Một cách thiết kế ứng dụng là dùng request-scoped terminal state (`AtomicBoolean.compareAndSet`), kết hợp deadline/cancellation và một đường ghi response đã được đồng bộ hóa. Nhưng cờ boolean **không đủ** nếu một thread đã bắt đầu ghi body trước khi thread khác chuyển trạng thái hoặc timeout xảy ra giữa các bước I/O; cần kiểm soát cả ownership của response write và lifecycle.
+One application pattern uses a request-scoped terminal state (`AtomicBoolean.compareAndSet`) combined with deadlines, cancellation, and synchronized response writing. However, a boolean flag alone **is insufficient** if one thread starts writing the body before another flips the state or if timeout fires mid-I/O; govern ownership of both response writes and lifecycle completion.
 
-Kịch bản test tối thiểu:
+Minimum test scenarios:
 
-1. Worker xong rõ ràng **trước** timeout: nhận success và exactly-once completion.
-2. Worker không hoàn tất: timeout response theo contract và cleanup.
-3. Worker xong **gần** timeout: lặp nhiều lần, chấp nhận chỉ một trong các kết quả hợp lệ đã định nghĩa; tuyệt đối không hai response/chạy resource leak.
-4. Client disconnect lúc worker đang chờ: xử lý write failure/cancel thích hợp.
-5. Async error xảy ra khi response đã committed: không cố thay status hoặc gửi body lỗi lần nữa.
+1. Worker finishes clearly **before** timeout: receives success and completes exactly once.
+2. Worker never finishes: timeout response matches contract and cleans up.
+3. Worker finishes **near** timeout: repeat multiple times; allow either defined valid outcome, never dual responses or resource leaks.
+4. Client disconnects while worker waits: handle write failures and cancellation cleanly.
+5. Async error occurs after response is committed: do not try changing status or writing an error body again.
 
-Khi triển khai, dùng tracing với request ID và terminal outcome, không sử dụng `Thread.sleep` làm duy nhất cơ chế điều phối test race; test nên có latch/barrier hoặc dependency được điều khiển.
+In test harnesses, use request-ID tracing and terminal-outcome logging rather than coordinating races solely with `Thread.sleep`; use latches, barriers, or controlled stubs.
 
-## 12. async.dispatch() khác async.complete()
+## 12. `async.dispatch()` vs. `async.complete()`
 
-`AsyncContext.complete()` yêu cầu container kết thúc xử lý bất đồng bộ và hoàn tất HTTP response. `AsyncContext.dispatch()` đưa request trở lại Servlet pipeline để tiếp tục xử lý ở một Servlet/đích cụ thể.
+`AsyncContext.complete()` tells the container to finish async processing and close the HTTP response. `AsyncContext.dispatch()` routes the request back through the Servlet pipeline to continue execution at a target Servlet or path.
 
 ~~~text
 startAsync()
@@ -320,7 +320,7 @@ startAsync()
                     +-- or starts a new async cycle
 ~~~
 
-Ví dụ fragment Servlet đang có một `AsyncContext`:
+Example fragment inside a Servlet holding an `AsyncContext`:
 
 ~~~java
 AsyncContext async = request.startAsync();
@@ -331,15 +331,15 @@ async.start(() -> {
 });
 ~~~
 
-Phải có Servlet mapping `/async/render` xử lý attribute và viết response. Không gọi thêm `complete()` ngay sau `dispatch()` như thể hai thao tác có thể đồng thời hoàn tất cùng một response.
+There must be a Servlet mapped to `/async/render` that reads the attribute and writes the response. Never call `complete()` right after `dispatch()` as if both could simultaneously finalize the same response.
 
-Integration test phải xác nhận đích dispatch được gọi, `DispatcherType.ASYNC` khi phù hợp, request attributes và status đúng, Filter chain cho ASYNC dispatch hoạt động theo registration. Nếu Servlet đích gọi `startAsync()` lần nữa, đó là một async cycle mới với quy tắc listener và timeout riêng.
+Integration tests must verify that the dispatch target runs, `DispatcherType.ASYNC` applies where expected, request attributes and status are accurate, and the Filter chain for `ASYNC` dispatches behaves per registration. If the target Servlet calls `startAsync()` again, that starts a fresh async cycle with its own listener and timeout rules.
 
-## 13. Filter cần cấu hình DispatcherType phù hợp
+## 13. Filters Must Configure Appropriate `DispatcherType`s
 
-Một Filter có thể chạy trên request đầu tiên với `DispatcherType.REQUEST`, và chỉ chạy trên async redispatch nếu nó đã được map cho `DispatcherType.ASYNC`.
+A Filter runs on the initial request with `DispatcherType.REQUEST`, and runs on an async redispatch only if mapped to `DispatcherType.ASYNC`.
 
-Trong Spring Boot 3.x, một registration fragment:
+In Spring Boot 3.x, a registration fragment:
 
 ~~~java
 FilterRegistrationBean<MyFilter> registration =
@@ -351,13 +351,13 @@ registration.setDispatcherTypes(
         DispatcherType.REQUEST, DispatcherType.ASYNC);
 ~~~
 
-`MyFilter` là class implementing `jakarta.servlet.Filter` đã tồn tại; cần import `jakarta.servlet.DispatcherType` và `org.springframework.boot.web.servlet.FilterRegistrationBean`. Mẫu này không phải class độc lập.
+`MyFilter` is an existing class implementing `jakarta.servlet.Filter`; import `jakarta.servlet.DispatcherType` and `org.springframework.boot.web.servlet.FilterRegistrationBean`. This snippet is not a standalone class.
 
-Không tự động cho mọi Filter chạy lại trong dispatch: chẳng hạn Filter ghi audit hoặc đếm request có thể tạo số liệu đúp nếu không phân biệt REQUEST/ASYNC. Test phải xác định **số lần** và **thứ tự** filter invocations theo yêu cầu, đồng thời xác minh authentication/tracing context không bị mất.
+Do not blindly re-run every Filter on dispatch: an audit or request-counting Filter may double-count metrics unless it distinguishes `REQUEST` from `ASYNC`. Tests must verify **invocation count** and **order** per requirement, and confirm authentication/tracing context is preserved.
 
-## 14. AsyncListener khi có nhiều async cycles
+## 14. `AsyncListener` Across Multiple Async Cycles
 
-Khi một Servlet được async dispatch rồi gọi `startAsync()` lần nữa, callback `onStartAsync` có thể được kích hoạt ở listener đã đăng ký trước đó. Một listener cần theo dõi cycle mới có thể đăng ký nó lại:
+When a Servlet receives an async dispatch and calls `startAsync()` again, `onStartAsync` may fire on listeners registered in the previous cycle. A listener tracking the new cycle can re-register itself:
 
 ~~~java
 @Override
@@ -366,24 +366,24 @@ public void onStartAsync(AsyncEvent event) throws IOException {
 }
 ~~~
 
-Không mặc định mọi listener tự động được giữ nguyên qua nhiều cycles. Test cần kiểm tra callbacks theo request/cycle IDs, callback đếm đúng, timeout behavior và request cuối cùng được hoàn tất.
+Never assume every listener stays attached automatically across multiple cycles. Tests should verify callbacks per request/cycle ID, callback counts, timeout behavior, and final completion.
 
-`onComplete` là một sự kiện kết thúc asynchronous request processing theo lifecycle, không phải “một lần cho từng bước trung gian”. Không giữ reference tới `HttpServletRequest`, `HttpServletResponse` hoặc classloader trong static registry sau khi request đã kết thúc.
+`onComplete` marks the end of asynchronous request processing per lifecycle, not "once per intermediate step." Never retain references to `HttpServletRequest`, `HttpServletResponse`, or classloaders in static registries after the request completes.
 
-## 15. Servlet non-blocking I/O: ReadListener và WriteListener
+## 15. Servlet Non-Blocking I/O: `ReadListener` and `WriteListener`
 
-Servlet 3.1+ hỗ trợ non-blocking I/O với `ServletInputStream`/`ServletOutputStream` và callbacks.
+Servlet 3.1+ supports non-blocking I/O via `ServletInputStream`/`ServletOutputStream` callbacks.
 
-| Thành phần | Callback/operation | Điều kiện test |
+| Component | Callback / Operation | Test Condition |
 |---|---|---|
-| `ServletInputStream.setReadListener` | Đăng ký đọc async | Request ở trạng thái phù hợp |
-| `ReadListener.onDataAvailable` | Có dữ liệu có thể đọc | Đọc theo readiness |
-| `ReadListener.onAllDataRead` | Input đọc hết | Kết thúc body processing |
-| `ReadListener.onError` | Lỗi input | Error/cleanup |
-| `ServletOutputStream.setWriteListener` | Đăng ký ghi async | Response còn hợp lệ |
-| `WriteListener.onWritePossible` | Có thể ghi | Không busy-spin |
-| `WriteListener.onError` | Lỗi output | Client disconnect/cleanup |
-| `isReady()` | Trạng thái stream | Chỉ thao tác khi ready |
+| `ServletInputStream.setReadListener` | Register async read | Request in valid state |
+| `ReadListener.onDataAvailable` | Data available to read | Read while ready |
+| `ReadListener.onAllDataRead` | Input exhausted | Finish body processing |
+| `ReadListener.onError` | Input error | Error/cleanup |
+| `ServletOutputStream.setWriteListener` | Register async write | Response still valid |
+| `WriteListener.onWritePossible` | Writable | Avoid busy-spinning |
+| `WriteListener.onError` | Output error | Client disconnect/cleanup |
+| `isReady()` | Stream readiness | Operate only when ready |
 
 ~~~text
 Async request
@@ -400,30 +400,30 @@ Async request
             +-- onError: abort / cleanup
 ~~~
 
-Không dùng loop ghi không giới hạn khi `isReady()` đã false. Kỹ thuật non-blocking I/O chỉ thực sự hữu ích nếu application tuân thủ **backpressure** và không đẩy toàn bộ payload vào buffer memory.
+Never write unbounded loops when `isReady()` returns `false`. Non-blocking I/O works only if the application respects **backpressure** rather than buffering entire payloads in heap memory.
 
-Test request body rỗng, nhiều chunks, client gửi chậm, client đọc chậm, malformed payload và error giữa chừng. Cần giới hạn body size, buffer capacity và số requests đang xử lý, tránh nhầm async với vô hạn tài nguyên.
+Test empty request bodies, multi-chunk bodies, slow senders, slow readers, malformed payloads, and mid-stream errors. Enforce bounds on body size, buffer capacity, and active requests so "async" is never mistaken for infinite resources.
 
-## 16. Slow client và việc đo backpressure
+## 16. Slow Clients and Measuring Backpressure
 
-Một test download report lớn có thể sử dụng một client cố ý đọc mỗi lần một số bytes nhỏ, với khoảng ngắt ngắn và deadline tổng hữu hạn.
+A large report download test can use a client that intentionally reads small byte chunks with short pauses and a bounded overall deadline.
 
-Yêu cầu quan sát:
+Observations required:
 
-- Server không queue vô hạn dữ liệu khi receiver chậm.
-- `WriteListener` tuân thủ `isReady()` và callback lifecycle.
-- HTTP response kết thúc đúng hoặc báo lỗi rõ khi client đóng socket.
-- Tomcat worker pool vẫn phục vụ request khác trong khi stream chờ network.
-- Memory/RSS/direct buffer usage không tăng không giới hạn.
-- Proxy có thể buffer response: cần biết chặng client → proxy → Tomcat để kết luận đúng nơi backpressure xuất hiện.
+- The server does not queue unbounded data when the receiver is slow.
+- `WriteListener` respects `isReady()` and callback lifecycles.
+- The HTTP response finishes cleanly or logs clear failure when the client closes the socket.
+- Tomcat's worker pool continues serving other requests while slow streams wait on network I/O.
+- Heap/RSS/direct buffers do not grow without bound.
+- Proxies can buffer responses: know the full client → proxy → Tomcat path before concluding where backpressure occurs.
 
-**Không** chạy slow-client stress test trên một endpoint production không được phép; tạo bài lab có giới hạn connection, concurrency, bandwidth và thời gian.
+**Never** run slow-client stress tests against unauthorized production endpoints; run controlled labs with capped connections, concurrency, bandwidth, and duration.
 
-HTTP/2 có flow-control và TCP HOL behavior khác một số mô hình HTTP/1.1, nên ghi lại protocol đang dùng khi so sánh response streaming.
+HTTP/2 flow control and TCP head-of-line behavior differ from HTTP/1.1, so record the active protocol when comparing streaming results.
 
-## 17. Integration test cần Tomcat và TCP thật
+## 17. Integration Tests Require Real Tomcat and Real TCP
 
-Unit test bằng mock có thể xác minh code gọi `startAsync()`, nhưng không thể chứng minh Connector, socket timeouts, Filter dispatcher types hoặc async I/O của Tomcat hoạt động. Một integration test đúng cần đi qua network loopback tới server:
+Mock unit tests can verify code calls `startAsync()`, yet cannot prove Tomcat's Connector, socket timeouts, Filter dispatcher types, or async I/O work. Real integration tests traverse loopback networking to the server:
 
 ~~~text
 JUnit runner
@@ -438,7 +438,7 @@ Connector -> Filter chain -> Async Servlet
 HTTP status/body from client perspective
 ~~~
 
-Với Spring Boot 3.x có `spring-boot-starter-web` và `spring-boot-starter-test`:
+With Spring Boot 3.x including `spring-boot-starter-web` and `spring-boot-starter-test`:
 
 ~~~java
 @SpringBootTest(
@@ -448,13 +448,13 @@ class AsyncHttpIntegrationTest {
 }
 ~~~
 
-Ở đây `@LocalServerPort` thuộc `org.springframework.boot.test.web.server.LocalServerPort` (Spring Boot 3.x). Test cần nạp `ServletTestConfiguration` để đăng ký `AsyncHelloServlet`.
+Here `@LocalServerPort` comes from `org.springframework.boot.test.web.server.LocalServerPort` (Spring Boot 3.x). The test must load `ServletTestConfiguration` to register `AsyncHelloServlet`.
 
-`RANDOM_PORT` giảm xung đột CI, cho biết port hiệu dụng sau khi server bind. Đừng hardcode 8080 và vô tình gọi một process Tomcat khác đang chạy trên máy test.
+`RANDOM_PORT` avoids CI port conflicts by reporting the actual bound port after startup. Never hardcode port 8080 and accidentally hit another Tomcat process running on the test host.
 
-## 18. HTTP integration test với java.net.http.HttpClient
+## 18. HTTP Integration Test with `java.net.http.HttpClient`
 
-Trong dự án có `AsyncHelloServlet` và `ServletTestConfiguration` đã đăng ký, JUnit có thể gọi TCP thật:
+In a project with `AsyncHelloServlet` and `ServletTestConfiguration` registered, JUnit can make real TCP requests:
 
 ~~~java
 package com.example.testing;
@@ -497,13 +497,13 @@ class AsyncHttpIntegrationTest {
 }
 ~~~
 
-Ví dụ này test success path, không chứng minh timeout hoặc race correctness. Nếu dự án bật `server.servlet.context-path=/orders`, URL cần thêm `/orders`; nếu endpoint được bảo vệ bởi Spring Security, thêm credential test thích hợp chứ không vô hiệu hóa toàn bộ security.
+This example tests the happy path, not timeouts or race correctness. If `server.servlet.context-path=/orders` is set, prepend `/orders` to the URL; if Spring Security protects the endpoint, supply valid test credentials rather than disabling security wholesale.
 
-`HttpRequest.timeout` giúp test không treo vô hạn khi server quên gọi `complete()`. Khi CI chạy trên máy chậm, giới hạn nên lớn hơn timeout nội bộ đủ để nhận response theo contract.
+`HttpRequest.timeout` prevents CI from hanging forever if the server forgets to call `complete()`. On slow CI runners, keep client timeout comfortably larger than the server's internal timeout to observe server behavior.
 
-## 19. Deterministic timeout test thay vì Thread.sleep
+## 19. Deterministic Timeout Tests Instead of `Thread.sleep`
 
-Một test timeout đáng tin thường tạo dependency giả có thể bị khóa bởi `CountDownLatch` hoặc một `CompletableFuture` mà test giữ quyền hoàn tất.
+A reliable timeout test uses a controlled fake dependency gated by a `CountDownLatch` or `CompletableFuture` whose completion the test controls.
 
 ~~~text
 ControlledAsyncServlet:
@@ -526,20 +526,20 @@ Test B (timeout):
   release/cancel gate in finally
 ~~~
 
-Các invariant quan trọng:
+Key invariants:
 
-- Test client timeout phải **lớn hơn** Servlet async timeout theo ngân sách đã chọn, để quan sát outcome server.
-- Không assert timeout đúng một millisecond; CI scheduler có jitter.
-- Sau timeout, task nền phải hủy, trở về pool hoặc cleanup theo contract.
-- Khi success xảy ra sát deadline, test chấp nhận một terminal outcome đã định nghĩa nhưng không chấp nhận double response/leaked resources.
-- Khi client disconnect sớm, test xác minh I/O error không bị biến thành server-wide crash.
-- Dùng test fixture riêng theo request/test, tránh một static latch bị reuse làm các test khác phụ thuộc nhau.
+- Test client timeout must be **greater than** the Servlet async timeout budget so the server outcome can be observed.
+- Never assert exact millisecond timeout timing; CI schedulers have jitter.
+- After timeout, background work must cancel, return to pool, or clean up per contract.
+- When completion races near the deadline, tests accept either defined terminal outcome but never dual responses or leaked resources.
+- On early client disconnect, tests confirm I/O errors do not crash the server.
+- Use per-request/per-test fixtures rather than reusing a static latch that couples test cases.
 
-**Test trả 503 vì timeout là PASS hay FAIL phụ thuộc hợp đồng API**. Cần đặt chuẩn status, body, retry headers và metrics trước khi viết assertion; Servlet API không mặc định mọi ứng dụng phải dùng một status code giống nhau cho timeout.
+**Whether returning 503 on timeout is PASS or FAIL depends on the API contract.** Agree on status, body, retry headers, and metrics before writing assertions; the Servlet API does not mandate a single universal timeout status code.
 
-## 20. MockMvc asyncDispatch: test Spring MVC riêng
+## 20. `MockMvc` `asyncDispatch`: Testing Spring MVC Separately
 
-Spring MVC Controller trả `Callable` hoặc `DeferredResult` có thể được test bằng `MockMvc`:
+Spring MVC controllers returning `Callable` or `DeferredResult` can be tested with `MockMvc`:
 
 ~~~java
 MvcResult pending = mockMvc.perform(get("/mvc/async"))
@@ -550,15 +550,15 @@ mockMvc.perform(asyncDispatch(pending))
         .andExpect(status().isOk());
 ~~~
 
-Fragment này giả định `mockMvc` được cấu hình và controller `/mvc/async` thực sự dùng Spring MVC async processing. Nó **không phải** integration test thực của `AsyncHelloServlet` hay Tomcat Connector.
+This fragment assumes `mockMvc` is configured and `/mvc/async` uses Spring MVC async processing. It is **not** a real integration test of `AsyncHelloServlet` or the Tomcat Connector.
 
-Dùng MockMvc để kiểm tra MVC routing/serialization/security dispatch logic nhanh; dùng `@SpringBootTest(RANDOM_PORT)` với HttpClient để kiểm tra socket, Servlet async lifecycle, connection timeout và xử lý disconnect thực.
+Use `MockMvc` for fast feedback on MVC routing, serialization, and security dispatch logic; use `@SpringBootTest(RANDOM_PORT)` with `HttpClient` to verify real sockets, Servlet async lifecycles, connection timeouts, and disconnect handling.
 
-Không kết luận “async Servlet production hoạt động” nếu chỉ test một controller future dưới MockMvc.
+Never claim "production async Servlets work" based solely on testing a controller future in `MockMvc`.
 
-## 21. WebSocket bắt đầu bằng HTTP handshake
+## 21. WebSockets Begin with an HTTP Handshake
 
-WebSocket là protocol hai chiều. Với WebSocket thông thường qua HTTP/1.1, client gửi một opening handshake yêu cầu Upgrade; server chấp nhận và trả status `101 Switching Protocols`, sau đó hai bên trao đổi WebSocket frames.
+WebSocket is a bidirectional protocol. Over HTTP/1.1, the client sends an opening handshake requesting Upgrade; the server accepts with `101 Switching Protocols`, after which both sides exchange WebSocket frames.
 
 ~~~text
 Client                                   Tomcat
@@ -574,26 +574,26 @@ Client                                   Tomcat
   | text / binary / ping / pong / close   |
 ~~~
 
-Các điểm cần kiểm chứng:
+Checks required:
 
-- Đúng HTTP(S) endpoint, route và `ws://`/`wss://` scheme.
-- Proxy/LB có chuyển handshake và hỗ trợ giữ connection.
-- HTTP/1.1 Upgrade header/response đúng khi đi qua HTTP/1.1.
-- HTTP/2 có cơ chế extended CONNECT cho WebSocket trên một số stack; không mặc định mọi client/proxy/Tomcat đều hỗ trợ. Do đó đừng dùng `101` làm luật cho mọi topology/giao thức.
-- HTTP status 101 **không chứng minh** ứng dụng đã xử lý message đúng hoặc có authentication.
+- Accurate HTTP(S) endpoint, route, and `ws://`/`wss://` scheme.
+- Proxy/LB forwards the handshake and supports long-lived connections.
+- HTTP/1.1 `Upgrade` headers and response match when running over HTTP/1.1.
+- HTTP/2 uses extended CONNECT for WebSockets on some stacks; do not assume every client, proxy, or Tomcat setup supports it, and do not hardcode `101` for every protocol topology.
+- HTTP 101 **does not prove** the application processes messages accurately or enforces authentication.
 
-Với browser, WebSocket over TLS dùng `wss://`; không khuyên triển khai `ws://` công khai khi ứng dụng mang session/token nhạy cảm.
+In browsers, WebSockets over TLS use `wss://`; avoid public `ws://` whenever sessions or sensitive tokens are involved.
 
-## 22. Chọn cách test WebSocket với Tomcat
+## 22. Choosing How to Test WebSockets with Tomcat
 
-Có hai hướng triển khai phổ biến:
+Two common implementation approaches:
 
-1. **Jakarta WebSocket endpoint:** dùng `jakarta.websocket.@ServerEndpoint`, `@OnOpen`, `@OnMessage`, `@OnClose`, `@OnError` và Jakarta `ServerContainer`. Tomcat cung cấp implementation tương ứng khi module WebSocket đã được tích hợp đúng.
-2. **Spring WebSocket handler:** dùng `WebSocketConfigurer`, `WebSocketHandlerRegistry`, `TextWebSocketHandler`/`BinaryWebSocketHandler`, thường chạy trên embedded Tomcat của Spring Boot Servlet app.
+1. **Jakarta WebSocket endpoints:** Use `jakarta.websocket.@ServerEndpoint`, `@OnOpen`, `@OnMessage`, `@OnClose`, `@OnError`, and Jakarta `ServerContainer`. Tomcat provides the implementation when its WebSocket module is included.
+2. **Spring WebSocket handlers:** Use `WebSocketConfigurer`, `WebSocketHandlerRegistry`, and `TextWebSocketHandler`/`BinaryWebSocketHandler`, commonly running on embedded Tomcat in Spring Boot Servlet apps.
 
-Hai hướng có giao diện khác nhau; chọn một hướng để giữ test nhất quán, đừng đăng ký trùng đường `/ws/echo` bằng cả Jakarta endpoint lẫn Spring handler.
+These two models have different lifecycles and registration APIs; pick one consistently in tests and never register `/ws/echo` under both a Jakarta endpoint and a Spring handler simultaneously.
 
-Trong Spring Boot 3.x Servlet app, cần có WebSocket dependency, ví dụ:
+In a Spring Boot 3.x Servlet app, include the WebSocket starter, e.g.:
 
 ~~~xml
 <dependency>
@@ -602,11 +602,11 @@ Trong Spring Boot 3.x Servlet app, cần có WebSocket dependency, ví dụ:
 </dependency>
 ~~~
 
-Khi dùng dependency này với Spring Boot BOM tương ứng, cần bảo đảm Tomcat websocket implementation và Jakarta WebSocket APIs đồng bộ. Nếu chạy WAR trên external Tomcat, dependencies và container scope/lifecycle có thể khác; kiểm tra integration test trên đúng packaging.
+When using this dependency with the Spring Boot BOM, ensure Tomcat's WebSocket implementation and Jakarta WebSocket APIs stay aligned. For WARs deployed to external Tomcat, dependencies and container lifecycle scanning differ; run integration tests against the exact packaging.
 
-## 23. Spring WebSocket echo server tối thiểu
+## 23. Minimal Spring WebSocket Echo Server
 
-Dự án Spring Boot 3.x có `spring-boot-starter-websocket` có thể đăng ký một handler:
+A Spring Boot 3.x project with `spring-boot-starter-websocket` can register a handler:
 
 ~~~java
 package com.example.testing;
@@ -639,34 +639,34 @@ public class EchoWebSocketConfiguration implements WebSocketConfigurer {
 }
 ~~~
 
-Đây là **echo server dành cho lab**, không phải một public chat server production. Nó không có authentication/authorization, Origin policy theo đối tượng cụ thể, rate limit, frame size limit hay backpressure strategy khi một session có nhiều concurrent senders.
+This is a **lab echo server**, not a production public chat server. It lacks authentication/authorization, explicit Origin policies, rate limits, frame-size limits, and backpressure strategies when multiple threads send concurrently to one session.
 
-Nếu ứng dụng có Servlet context path `/orders`, URL WebSocket bên ngoài sẽ nằm dưới `/orders/ws/echo` theo cách đăng ký và routing phù hợp. Nếu đi qua proxy, cần kiểm tra proxy route, forwarded headers và WebSocket Upgrade support.
+If the application sets Servlet context path `/orders`, the external WebSocket URL becomes `/orders/ws/echo` per routing configuration. Behind a proxy, test proxy routing, forwarded headers, and WebSocket Upgrade support.
 
-Một production handler có thể cần `ConcurrentWebSocketSessionDecorator` hoặc send queue riêng để tuần tự hóa sends khi nhiều threads cùng gửi tới một session. Đừng dùng code echo đơn giản làm bằng chứng concurrent broadcast an toàn.
+Production handlers often need `ConcurrentWebSocketSessionDecorator` or a dedicated outbound send queue to serialize concurrent writes to a session. Never use a single-sender echo test as proof of concurrent broadcast thread-safety.
 
-## 24. Java WebSocket client không cần browser
+## 24. Java WebSocket Client Without a Browser
 
-JDK 11+ cung cấp `java.net.http.WebSocket` trong HTTP Client API. Nó cho phép integration test tạo WebSocket connection tới endpoint thật mà không cần tự thao tác TCP frames.
+JDK 11+ provides `java.net.http.WebSocket` in the HTTP Client API. It lets integration tests open real WebSocket connections without hand-crafting TCP frames.
 
-Các thành phần:
+Key components:
 
-- `HttpClient.newWebSocketBuilder()` xây client handshake.
-- `buildAsync(URI, WebSocket.Listener)` tạo connection bất đồng bộ.
-- `WebSocket.Listener.onOpen` nhận sự kiện kết nối được mở.
-- `onText`/`onBinary` nhận message data theo từng callback, có thể chia fragment.
-- `request(n)` cho phép nhận thêm events theo demand model của client API.
-- `sendText(..., last)` gửi text (có thể nhiều fragments).
-- `sendClose(code, reason)` bắt đầu close handshake.
-- `onClose`, `onError` giúp kiểm tra lifecycle và lỗi.
+- `HttpClient.newWebSocketBuilder()` prepares the client handshake.
+- `buildAsync(URI, WebSocket.Listener)` opens the connection asynchronously.
+- `WebSocket.Listener.onOpen` fires when the connection opens.
+- `onText`/`onBinary` deliver message data per callback, possibly split across fragments.
+- `request(n)` requests additional message events under the client API's demand model.
+- `sendText(..., last)` sends text (optionally across multiple fragments).
+- `sendClose(code, reason)` initiates the close handshake.
+- `onClose` and `onError` observe lifecycle closure and errors.
 
-Điểm dễ sai: client API `onText` có tham số `last`. Một WebSocket message có thể đến qua nhiều callbacks; **không assert mỗi callback tương đương một message hoàn chỉnh**. Test cần reassemble hoặc chờ fragment cuối, nhất là khi kiểm tra payload lớn.
+Common pitfall: `onText` receives a `last` boolean. A single WebSocket message may arrive across multiple callbacks; **never assume every callback equals one complete message**. Reassemble until `last` is true, especially for large payloads.
 
-Với mục tiêu học Java Servlet/Tomcat, JDK client là lựa chọn phù hợp để kiểm thử handshake/message thực mà không phụ thuộc tính năng riêng của browser. Dù vậy, browser security rules về Origin/cookies có thể khác và vẫn cần E2E browser test khi sản phẩm phụ thuộc chúng.
+For learning Java Servlet/Tomcat integration, the JDK client nicely tests real handshakes and messaging without browser dependencies. Still, browser security rules for Origin and cookies differ and require browser E2E tests when relied upon.
 
-## 25. Integration test echo WebSocket với RANDOM_PORT
+## 25. WebSocket Echo Integration Test with `RANDOM_PORT`
 
-Dưới đây là ví dụ JUnit 5 chạy với `EchoWebSocketConfiguration` đã được Spring Boot test context nạp:
+JUnit 5 example running with `EchoWebSocketConfiguration` loaded by the Spring Boot test context:
 
 ~~~java
 package com.example.testing;
@@ -749,13 +749,13 @@ class WebSocketEchoIntegrationTest {
 }
 ~~~
 
-Đoạn test dùng `CountDownLatch` và deadline hữu hạn thay vì chờ vô hạn. `StringBuilder` được callback listener tích lũy text; việc `CountDownLatch.countDown()`/`await()` thiết lập quan hệ đồng bộ đủ cho kiểm tra kết quả sau khi latch được giải phóng. Production test nên thêm timeout/cleanup nếu server không phản hồi close hoặc client bị lỗi trong lúc đóng socket.
+This test uses `CountDownLatch` and bounded timeouts instead of unbounded waits. `StringBuilder` accumulates text inside listener callbacks, and `CountDownLatch.countDown()`/`await()` establishes synchronization before reading the result. Production tests should also guard cleanup if the server fails to acknowledge close or the socket errors during teardown.
 
-Mẫu test giả định context path root, không có authentication và endpoint `/ws/echo` đã đăng ký. Khi có security, hãy gửi auth/cookie/token hợp lệ theo cơ chế đã được duyệt. Đừng bỏ qua handshake authorization chỉ để làm test dễ pass.
+This sample assumes root context path, no authentication, and `/ws/echo` registered. When security is enabled, supply approved auth/cookies/tokens rather than disabling handshake authorization to make tests pass.
 
-## 26. Browser E2E test và scheme ws/wss
+## 26. Browser E2E Tests and `ws://` vs. `wss://`
 
-Browser API cơ bản:
+Basic browser API:
 
 ~~~javascript
 const socket = new WebSocket("wss://staging.example.com/ws/echo");
@@ -777,42 +777,42 @@ socket.addEventListener("close", (event) => {
 });
 ~~~
 
-Đây là mã demo, không phải kiểm thử tự động đầy đủ. Một browser test nghiêm túc dùng automation/test framework và assertions rõ:
+This is demo code, not a full automated test. A proper browser test uses an automation framework and explicit assertions:
 
 - Connection opens within deadline.
-- Message echo đúng và nhận trong deadline.
-- Đúng origin/cookie/credential policy.
-- Server close code và reason được xử lý.
-- Reconnect sau network loss hoặc deployment theo retry/backoff policy.
-- Không xuất hiện mixed content khi trang HTTPS dùng `ws://`.
-- Không phát tán token/PII vào console log.
+- Echoed messages match and arrive within deadline.
+- Origin, cookie, and credential policies are enforced.
+- Server close code and reason are handled properly.
+- Reconnect after network drop or deployment follows retry/backoff policy.
+- No mixed-content errors from using `ws://` on an HTTPS page.
+- No tokens or PII logged to the browser console.
 
-Trên trang HTTPS, browser thường không cho insecure WebSocket theo chính sách mixed-content; dùng `wss://` cho đường public và kiểm chứng TLS certificate/hostname. Khi reverse proxy terminate TLS, backend Tomcat có thể dùng connection khác — phải biết rõ từng chặng.
+On HTTPS pages, browsers block insecure `ws://` connections under mixed-content rules; use `wss://` publicly and verify TLS certificates and hostnames. When a reverse proxy terminates TLS, Tomcat may see a different backend hop—understand each segment.
 
-## 27. Kiểm thử handshake âm tính
+## 27. Negative Handshake Tests
 
-Một WebSocket endpoint không được coi là an toàn chỉ vì echo thành công. Cần test cả những request không hợp lệ:
+A WebSocket endpoint is not verified just because echo succeeds. Test invalid requests too:
 
-| Trường hợp | Điều cần khẳng định |
+| Scenario | What to Assert |
 |---|---|
-| Sai path | Không vào endpoint khác; trả lỗi theo route |
-| Authentication thiếu | Handshake bị từ chối hoặc bị chặn trước endpoint |
-| Token không hợp lệ/hết hạn | Không nâng cấp thành WebSocket |
-| Origin không được phép | Chặn theo Origin policy đã định |
-| Thiếu/sai Upgrade headers trên HTTP/1.1 | Không handshake thành công |
-| Sai `Sec-WebSocket-Version` | Trả phản hồi handshake phù hợp specification/implementation |
-| Subprotocol không được hỗ trợ | Không giả vờ đã thương lượng protocol không hợp lệ |
-| TLS certificate không tin cậy | Client từ chối `wss://` theo trust policy |
-| Proxy không hỗ trợ WebSocket | Phát hiện 400/404/426/502 hoặc timeout đúng tầng |
-| Giới hạn connections/handshake rate | Từ chối có kiểm soát, không crash server |
+| Wrong path | Does not hit another endpoint; returns expected route error |
+| Missing authentication | Handshake rejected or blocked before endpoint opens |
+| Invalid / expired token | Connection does not upgrade to WebSocket |
+| Disallowed Origin | Rejected per configured Origin policy |
+| Missing / wrong HTTP/1.1 Upgrade headers | Handshake fails |
+| Wrong `Sec-WebSocket-Version` | Returns spec/implementation-compliant handshake error |
+| Unsupported subprotocol | Does not claim to negotiate an invalid protocol |
+| Untrusted TLS certificate | Client rejects `wss://` per trust policy |
+| Proxy lacks WebSocket support | Exposes 400/404/426/502 or timeout at the right layer |
+| Connection / handshake rate cap | Rejects cleanly without crashing the server |
 
-Không cứng hóa mã lỗi HTTP **duy nhất** cho mọi hành vi bảo mật: tùy Spring Security, proxy và Tomcat, handshake có thể nhận `401`, `403` hoặc error được mapping khác. Hợp đồng test phải quyết định rõ kết quả được phép và không leak dữ liệu.
+Do not hardcode a **single** HTTP status code for every security failure: depending on Spring Security, the proxy, and Tomcat, rejected handshakes may return `401`, `403`, or another mapped error. Define acceptable outcomes cleanly without leaking data.
 
-Không thử dò brute-force auth hoặc stress handshake trên production. Chỉ dùng môi trường được cấp quyền và số requests giới hạn.
+Never brute-force auth or flood handshakes against production. Use authorized test environments with bounded request counts.
 
-## 28. Jakarta WebSocket endpoint và lifecycle
+## 28. Jakarta WebSocket Endpoints and Lifecycle
 
-Nếu ứng dụng dùng Jakarta WebSocket API thay vì Spring `TextWebSocketHandler`, một endpoint có thể có các callbacks:
+If the app uses the Jakarta WebSocket API rather than Spring's `TextWebSocketHandler`, an endpoint defines callbacks:
 
 ~~~java
 package com.example.testing;
@@ -829,7 +829,7 @@ public class HelloEndpoint {
 
     @OnOpen
     public void onOpen(Session session) {
-        // Session vừa được mở; kiểm tra principal/attributes nếu cần.
+        // Session opened; inspect principal/attributes if needed.
     }
 
     @OnMessage
@@ -839,92 +839,92 @@ public class HelloEndpoint {
 
     @OnClose
     public void onClose(Session session) {
-        // Dọn state của session.
+        // Clean up session state.
     }
 
     @OnError
     public void onError(Session session, Throwable error) {
-        // Ghi thông tin lỗi đã được làm sạch, không lộ payload/secret.
+        // Log sanitized error details without exposing payloads or secrets.
     }
 }
 ~~~
 
-**Một class có `@ServerEndpoint` không bảo đảm sẽ được deploy** trong mọi cách dựng Context. Với external WAR, annotation scanning và Servlet container initializer thường xử lý theo cơ chế webapp. Với Spring Boot embedded/executable JAR hoặc Tomcat `addContext` thuần, có thể cần đăng ký `ServerEndpointExporter` hoặc cơ chế `ServerContainer`/`WsSci` phù hợp.
+**Annotating a class with `@ServerEndpoint` does not guarantee deployment** across all Context setups. In an external WAR, annotation scanning and the WebSocket SCI handle discovery. In Spring Boot executable JARs or minimal programmatic `Tomcat.addContext`, you may need `ServerEndpointExporter` or explicit `ServerContainer`/`WsSci` registration.
 
-Với Spring Boot 3 dùng `@ServerEndpoint` và embedded container, `ServerEndpointExporter` là một lựa chọn thường dùng nếu framework setup và Jakarta provider tương thích. Với external servlet container, không tự tạo exporter nếu container đã đảm trách endpoint discovery — hãy kiểm tra packaging và tránh duplicate registration.
+With Spring Boot 3 using `@ServerEndpoint` on an embedded container, `ServerEndpointExporter` is commonly needed when framework setup and Jakarta provider match. In an external servlet container, avoid registering a duplicate exporter if the container already discovers endpoints—verify packaging to avoid duplicate registrations.
 
-Test phải quan sát `onOpen`/`onMessage`/`onClose` và error cleanup trên **server instance đang chạy**, không chỉ tạo endpoint object rồi gọi phương thức bằng tay.
+Tests must exercise `onOpen`/`onMessage`/`onClose` and error cleanup against a **running server instance**, not by instantiating the endpoint object and calling methods directly.
 
-## 29. Text, binary và message fragmentation
+## 29. Text, Binary, and Message Fragmentation
 
-WebSocket có text/binary frames và cơ chế phân mảnh message. Một message có thể gồm nhiều frames; kích thước packet TCP cũng **không** tương đương kích thước WebSocket frame hoặc message.
+WebSockets distinguish text and binary frames and support message fragmentation. One message may span multiple frames; TCP packet boundaries likewise **do not** equal WebSocket frame or message boundaries.
 
-Các trường hợp cần kiểm tra:
+Cases to test:
 
-- Text UTF-8 hợp lệ có ký tự Việt, emoji và nhiều byte.
-- Text rất dài trong giới hạn cho phép.
-- Message bị chia thành nhiều fragments.
-- Binary payload gồm bytes 0 và non-UTF8; không ép thành String.
-- Khung không hợp lệ, payload vượt giới hạn; server đóng connection theo policy.
-- Ứng dụng không xử lý message trước khi hoàn tất nếu contract yêu cầu full-message.
-- Với streaming partial messages, callback và sequence đúng theo Jakarta API hoặc Spring handler được chọn.
+- Valid UTF-8 text including Vietnamese diacritics, emojis, and multi-byte sequences.
+- Very long text within allowed limits.
+- Messages split across multiple fragments.
+- Binary payloads containing `0x00` bytes and non-UTF-8 sequences; never coerce blindly to `String`.
+- Malformed frames or oversized payloads; server closes the connection per policy.
+- Application does not process partial messages prematurely when full-message semantics apply.
+- For streaming partial-message handlers, callbacks and ordering conform to the chosen Jakarta or Spring API.
 
-Ví dụ JDK client có thể gửi text thành hai fragments:
+Example sending a fragmented text message with the JDK client:
 
 ~~~java
 socket.sendText("xin ", false).get(3, TimeUnit.SECONDS);
 socket.sendText("chao", true).get(3, TimeUnit.SECONDS);
 ~~~
 
-Đây là fragment của **một message**. Một server handler nhận complete text message có thể echo `xin chao` một lần. Không dùng test payload quá lớn để gây resource exhaustion: phải có message/buffer limits trong lab.
+These are two fragments of **one message**. A server handler configured for complete text messages echoes `xin chao` once. Never use huge payloads to exhaust resources in tests: enforce message/buffer limits in the lab.
 
-## 30. Close handshake và close codes
+## 30. Close Handshakes and Close Codes
 
-WebSocket close là một protocol exchange, không chỉ gọi `socket.close()` trên TCP.
+Closing a WebSocket is a protocol exchange, not merely calling `socket.close()` on TCP.
 
-| Code | Ý nghĩa phổ biến | Test |
+| Code | Common Meaning | Test |
 |---|---|---|
-| `1000` | Normal closure | Client/server dừng có kiểm soát |
-| `1001` | Going away | Server shutdown/tab navigation |
-| `1002` | Protocol error | Frame/handshake protocol violation |
-| `1003` | Unsupported data | Endpoint không hỗ trợ payload type |
-| `1007` | Invalid payload data | Ví dụ text không hợp lệ |
-| `1008` | Policy violation | Authentication/policy/rate limit |
-| `1009` | Message too big | Vượt giới hạn message size |
-| `1011` | Internal server error | Lỗi server khi xử lý |
-| `1006` | Abnormal closure, reserved status | Quan sát tại client; **không gửi** như close frame |
+| `1000` | Normal closure | Controlled client or server stop |
+| `1001` | Going away | Server shutdown or tab navigation |
+| `1002` | Protocol error | Frame or handshake protocol violation |
+| `1003` | Unsupported data | Endpoint rejects payload type |
+| `1007` | Invalid payload data | E.g., invalid UTF-8 text |
+| `1008` | Policy violation | Authentication, policy, or rate limit violation |
+| `1009` | Message too big | Exceeds message size limit |
+| `1011` | Internal server error | Unhandled server processing error |
+| `1006` | Abnormal closure, reserved status | Observed locally by client; **never send** in a close frame |
 
-Đừng dùng `1006` như close code trong `sendClose()`; nó là mã dành cho việc mô tả abnormal closure và không được truyền trong close control frame theo protocol.
+Never pass `1006` to `sendClose()`; it is reserved to report abnormal drops and is forbidden in wire close frames by the protocol.
 
-Test cần phân biệt:
+Tests should distinguish:
 
-- **Application-initiated close**: client nhận close code/reason dự kiến.
-- **Client-initiated close**: server giải phóng session/resources.
-- **Abrupt TCP disconnect**: có thể không có clean close frame, client thấy abnormal closure.
-- **Server crash/redeploy**: client reconnect theo policy, không được coi tiếp nối tự động cùng session.
+- **Application-initiated close:** Client receives expected close code and reason.
+- **Client-initiated close:** Server cleans up session and resources.
+- **Abrupt TCP disconnect:** No clean close frame arrives; client observes abnormal closure.
+- **Server crash/redeploy:** Client reconnects per policy rather than assuming the same session survives.
 
-Lưu ý một vài mã có thể do container tự chọn khi gặp framing/protocol error; nếu không kiểm soát trực tiếp lớp framing, assertion nên chọn phạm vi kết quả hợp lệ theo spec và implementation, không quá gắn với một lỗi HTTP duy nhất.
+Note that containers may pick specific codes on framing/protocol errors; where framing is container-owned, assert valid code ranges per spec and implementation rather than a single brittle code.
 
-## 31. Ping/Pong, idle timeout và heartbeat
+## 31. Ping/Pong, Idle Timeouts, and Heartbeats
 
-WebSocket Ping/Pong là **control frames** được định nghĩa bởi protocol, khác với ứng dụng tự gửi chuỗi `"ping"` dạng text. Container/JS browser API có thể không cho ứng dụng JavaScript tự tạo raw Ping frame, nhưng server/client libraries có thể có hỗ trợ.
+WebSocket Ping/Pong are **protocol control frames**, distinct from sending the literal string `"ping"` as a text message. Browser JavaScript APIs do not let app scripts craft raw Ping frames, whereas server and native/Java client libraries often support them.
 
-Một heartbeat test nên chỉ ra:
+A heartbeat test should specify:
 
-1. Ai phát Ping frame: proxy, client SDK hay server?
-2. Pong cần về trong thời gian nào?
-3. Nếu không có Pong, connection được đóng sau mấy lần/bao lâu?
-4. Idle timeout áp trên chặng nào: proxy, Tomcat, client?
-5. Một text message bình thường có reset timer nào không?
-6. Sau reconnect, session state/subscriptions có được khôi phục bằng protocol ứng dụng không?
+1. Who sends Ping frames: proxy, client SDK, or server?
+2. Within what deadline must Pong return?
+3. After how many missed Pongs or seconds is the connection closed?
+4. Which hop enforces idle timeout: proxy, Tomcat, or client?
+5. Do normal text messages reset idle timers?
+6. After reconnect, how does the application protocol restore session state and subscriptions?
 
-Không gửi heartbeat quá dày làm tăng traffic và CPU cho hàng nghìn WebSocket sessions. Giới hạn phải được chọn theo mobile network behavior, proxy idle timeout, SLA và ngân sách connection resources.
+Do not send heartbeats excessively frequently, inflating traffic and CPU across thousands of sessions. Tune intervals to mobile networks, proxy idle timeouts, SLAs, and connection budgets.
 
-Phân biệt HTTP keep-alive, WebSocket Ping/Pong và application heartbeat; đây là các cơ chế khác nhau.
+Distinguish HTTP keep-alive, WebSocket Ping/Pong, and application-level heartbeats; they are separate mechanisms.
 
-## 32. Concurrent sends tới cùng một WebSocket session
+## 32. Concurrent Sends to the Same WebSocket Session
 
-Một lỗi production khó tái hiện là nhiều threads cùng gửi vào **cùng một WebSocket session**. Ví dụ một message nhận từ client kích hoạt callback, đồng thời background publisher và event bus cũng gửi message tới session đó.
+A hard-to-reproduce production bug occurs when multiple threads write concurrently to **the same WebSocket session**. For example, an inbound message handler replies while a background publisher and an event bus push to the same session simultaneously.
 
 ~~~text
 Publisher A -----\
@@ -934,86 +934,86 @@ Publisher B -----/
 Inbound handler --+
 ~~~
 
-Nhiều implementation không cho phép các concurrent writes tự do trên cùng session: có thể xuất hiện `IllegalStateException`, lỗi write-in-progress, frame corruption hoặc messages bị bỏ tùy API/implementation.
+Many implementations forbid unsynchronized concurrent writes on one session, triggering `IllegalStateException`, write-in-progress errors, frame corruption, or dropped messages.
 
-Với Spring WebSocket, `ConcurrentWebSocketSessionDecorator` có thể giúp serialize sends và áp buffer/time limits. Một mô hình an toàn hơn là **mỗi session có một outbound queue hữu hạn và một sender được quản lý**, kết hợp policy khi queue đầy.
+In Spring WebSocket, `ConcurrentWebSocketSessionDecorator` serializes sends with buffer and time limits. A safer pattern gives **each session a bounded outbound queue and a managed sender** with an explicit queue-full policy.
 
-Integration test nên:
+Integration tests should:
 
-1. Mở một WebSocket session.
-2. Cho nhiều producer cùng gửi N messages có sequence ID.
-3. Chờ đúng N messages hoặc lỗi terminal theo policy.
-4. Kiểm tra không bị trộn payload, duplicate hoặc mất message trong điều kiện được cam kết.
-5. Lặp trên nhiều sessions và dưới tải vừa phải.
-6. Đóng session rồi xác nhận producer không còn gửi hoặc leak queue.
-7. Khi queue đầy, kiểm tra policy reject/drop/close, không chờ vô hạn.
+1. Open a WebSocket session.
+2. Have multiple producers send `N` sequenced messages concurrently.
+3. Wait for all `N` messages or defined terminal errors.
+4. Verify no payload interleaving, duplication, or loss under promised guarantees.
+5. Repeat across multiple sessions under moderate load.
+6. Close the session and confirm producers stop sending and leak no queues.
+7. Trigger queue saturation and verify reject/drop/close behavior instead of hanging.
 
-**Không mặc định thứ tự giữa nhiều producer threads được bảo đảm** nếu kiến trúc chưa định nghĩa serialization order. Chỉ assert ordering trong phạm vi đã được API/app contract cam kết.
+**Do not assume cross-thread ordering is preserved** unless your architecture defines a serialization order. Assert ordering only within guarantees promised by the app contract.
 
-## 33. Backpressure và slow WebSocket consumer
+## 33. Backpressure and Slow WebSocket Consumers
 
-WebSocket có thể giữ connection mở lâu và nhận nhiều outbound messages. Một client đọc rất chậm có thể khiến server giữ pending messages/bytes trong bộ nhớ.
+WebSockets stay open long-term and can push high outbound volumes. A very slow reader can force the server to accumulate pending messages/bytes in memory.
 
-Những metric và invariant cần kiểm tra:
+Metrics and invariants to check:
 
-| Vấn đề | Tín hiệu | Kỳ vọng |
+| Problem | Signal | Expectation |
 |---|---|---|
-| Queue tăng mãi | Pending messages/bytes | Có bounded limit |
-| Client đọc chậm | Send completion latency tăng | Backpressure/close policy |
-| Server CPU cao | Busy loop/retries | Không spin hoặc retry vô hạn |
-| Memory tăng | Heap/RSS/direct buffers | Có memory budget theo session |
-| Session đóng | Outbound pending còn tồn tại | Cleanup và giải phóng queue |
-| Nhiều session cùng chậm | Worker/Executor bị chiếm | Không gây sự cố toàn cluster |
+| Unbounded queue growth | Rising pending messages/bytes | Bounded queue limit enforced |
+| Slow reader | Rising send completion latency | Backpressure or close policy triggers |
+| High server CPU | Busy loops or spin retries | No spinning or infinite retries |
+| Growing memory | Climbing heap, RSS, or direct buffers | Per-session memory budget enforced |
+| Closed session | Outbound pending messages linger | Queues cleaned and released |
+| Many slow sessions | Workers/Executors stall | Isolated without cluster-wide outage |
 
-Với Jakarta WebSocket, `RemoteEndpoint.Basic` có semantics gửi có thể block tùy implementation; `RemoteEndpoint.Async` dùng callbacks/futures. Sử dụng API async **không đồng nghĩa** có buffering vô hạn an toàn; phải quản lý send completion, failures và rate.
+In Jakarta WebSocket, `RemoteEndpoint.Basic` may block depending on implementation, while `RemoteEndpoint.Async` uses callbacks/futures. Using the async API **does not grant infinite safe buffering**; manage send completions, errors, and pacing explicitly.
 
-Test slow consumer nên có giới hạn connections, message rate và thời gian, chỉ trên staging/lab được phép. Đừng tạo một “stress test” tiếp tục push vô hạn cho đến khi JVM OOM.
+Slow-consumer tests must cap connections, message rates, and duration in authorized staging/lab environments. Never run an unbounded "stress test" until the JVM OOMs.
 
-## 34. Giới hạn kích thước message và số connections
+## 34. Message Size and Connection Limits
 
-WebSocket endpoints cần giới hạn rõ dữ liệu và tài nguyên:
+WebSocket endpoints need explicit data and resource bounds:
 
-- Text/binary message size.
-- Per-session send/receive buffer.
-- Idle timeout.
-- Concurrent sessions/connections.
+- Text and binary message sizes.
+- Per-session send and receive buffers.
+- Idle timeouts.
+- Concurrent sessions and connections.
 - Handshake rate.
-- Inbound message rate và application request budget.
-- Number of subscriptions/topics mỗi session.
-- Memory/FD/CPU/Executor budget toàn Tomcat process.
+- Inbound message rate and application request budgets.
+- Subscriptions/topics per session.
+- Process-wide memory, FD, CPU, and Executor budgets.
 
-Một client gửi text 5 MiB tới endpoint chỉ cho phép 64 KiB cần bị từ chối/đóng theo policy, **không** được silently ghi vào một `StringBuilder` vô hạn.
+A client sending 5 MiB of text to an endpoint capped at 64 KiB must be rejected/closed per policy, **not** buffered silently into an unbounded `StringBuilder`.
 
-Ở Jakarta WebSocket, `Session.setMaxTextMessageBufferSize` và `setMaxBinaryMessageBufferSize` là các APIs liên quan, nhưng semantics của partial/full message handlers, buffer policy và default phụ thuộc implementation. Với Spring WebSocket, có thể cấu hình container-specific message/buffer settings tương ứng phiên bản.
+In Jakarta WebSocket, `Session.setMaxTextMessageBufferSize` and `setMaxBinaryMessageBufferSize` are relevant APIs, though partial vs. full handler semantics and defaults vary by implementation. In Spring WebSocket, configure container-specific buffer settings matching your version.
 
-Cần test cả **đúng ngưỡng**, **ngay vượt ngưỡng** và **nhiều clients đồng thời**. Không dùng một value giới hạn lớn chỉ để làm passing test với payload khổng lồ.
+Test **right at the threshold**, **just above the threshold**, and **across multiple concurrent clients**. Never raise limits arbitrarily just to make a giant-payload test pass.
 
-## 35. Authentication, Origin và WebSocket CSRF/CSWSH
+## 35. Authentication, Origin, and WebSocket CSRF/CSWSH
 
-WebSocket handshake có thể dùng HTTP cookies/session và các cơ chế xác thực khác; đây là điểm nhạy cảm với tấn công **Cross-Site WebSocket Hijacking (CSWSH)** nếu server tự động tin cookie mà không kiểm tra Origin hoặc chính sách xác thực/ủy quyền.
+WebSocket handshakes can carry HTTP cookies/sessions, exposing **Cross-Site WebSocket Hijacking (CSWSH)** if the server trusts cookies without checking `Origin` and auth/authz policies.
 
-Một test security matrix:
+Security test matrix:
 
-| Test | Điều cần kiểm chứng |
+| Test | What to Verify |
 |---|---|
-| Không có cookie/token | Không mở session có quyền nếu endpoint yêu cầu auth |
-| Session cookie hợp lệ | Server gắn principal/user identity đúng |
-| Cookie hết hạn | Handshake bị từ chối hoặc session bị đóng theo policy |
-| Origin ngoài allowlist | Không được nâng cấp |
-| User A gửi command dành cho User B | Application authorization từ chối |
-| Token hết hạn khi connection đang mở | Policy reauth/close được áp dụng |
-| Logout hoặc quyền bị thu hồi | Server xử lý session tồn tại theo policy |
-| Không dùng TLS | Public traffic không truyền credential không bảo mật |
+| Missing cookie / token | Cannot open privileged session if endpoint requires auth |
+| Valid session cookie | Server binds the right principal/user identity |
+| Expired cookie | Handshake rejected or session closed per policy |
+| Unlisted Origin | Connection fails to upgrade |
+| User A sends command targeting User B | Application authorization rejects |
+| Token expires while connection is open | Re-auth or close policy enforced |
+| Logout or permission revocation | Server handles existing open session per policy |
+| Missing TLS | Public credentials never sent in plaintext |
 
-Browser WebSocket API không cho đặt mọi custom header tùy ý như một HTTP client. Hệ thống có thể dùng session cookie, subprotocol, handshake endpoint hoặc token mechanism phù hợp; không đặt bearer token trong query string dễ bị access logs ghi lại nếu tránh được.
+The browser WebSocket API does not allow arbitrary custom request headers like an HTTP client. Applications rely on session cookies, subprotocols, handshake endpoints, or token mechanisms; avoid putting bearer tokens in query strings where access logs record them whenever possible.
 
-**Origin validation khác authentication.** Một Origin được cho phép không chứng minh user hợp lệ. Một user đã login cũng không được phép gửi mọi command trên mọi WebSocket channel.
+**Origin validation is not authentication.** An allowed Origin does not authenticate the user, and an authenticated user is not authorized for every command on every channel.
 
-Test cả handshake-time authorization và **per-message authorization**, vì quyền có thể thay đổi sau khi connection được thiết lập.
+Test both handshake-time authorization and **per-message authorization**, as permissions can change after connection establishment.
 
-## 36. Reverse proxy, TLS và WebSocket timeout
+## 36. Reverse Proxies, TLS, and WebSocket Timeouts
 
-Nhiều hệ thống Tomcat nằm sau Nginx/HAProxy/Apache HTTP Server/Ingress. Một đường đi:
+Many Tomcat deployments sit behind Nginx, HAProxy, Apache HTTP Server, or Ingress:
 
 ~~~text
 Browser -- wss:// -- TLS edge/Ingress
@@ -1025,49 +1025,49 @@ Browser -- wss:// -- TLS edge/Ingress
                        WebSocket endpoint
 ~~~
 
-Nếu handshake thành công qua localhost nhưng thất bại qua domain, phải kiểm tra:
+If handshakes succeed on localhost yet fail over the domain, check:
 
-- Proxy có forward HTTP/1.1 Upgrade/Connection headers khi cần?
-- Proxy route có forward đúng context path?
-- Backend TLS/HTTP protocol có khớp config?
-- Proxy upstream idle timeout có ngắn hơn heartbeat interval?
-- LB có giới hạn maximum connection duration?
-- Sticky routing có cần thiết với session state không?
-- Proxy có buffer hoặc giới hạn kích thước message/frame không?
-- TLS certificate/hostname và cookie policy ở public origin có đúng không?
+- Does the proxy forward HTTP/1.1 `Upgrade` and `Connection` headers when needed?
+- Does the proxy route preserve the expected context path?
+- Do backend TLS and HTTP protocol settings match?
+- Is the proxy upstream idle timeout shorter than the heartbeat interval?
+- Does the LB enforce a maximum connection lifetime?
+- Is sticky routing needed for stateful handshake/session lookup?
+- Does the proxy buffer or cap message/frame sizes?
+- Are public TLS certificates, hostnames, and cookie policies accurate?
 
-Không mặc định browser dùng `wss://` đồng nghĩa Tomcat nhận TLS trực tiếp. Proxy có thể terminate TLS và forward plain HTTP/1.1 trong private network. Nếu backend cần mTLS, phải test chặng đó riêng.
+Do not assume browser `wss://` means Tomcat terminates TLS directly. The proxy may terminate TLS and speak plain HTTP/1.1 internally. If backend mTLS is required, test that hop separately.
 
-Một test staging nên mở WebSocket qua **đúng public-equivalent ingress**, gửi messages trước/sau một khoảng idle hợp lý và quan sát cả frontend lẫn backend logs.
+Staging tests should open WebSockets through the **public-equivalent ingress**, send messages before and after a realistic idle pause, and inspect both frontend and backend logs.
 
-## 37. Reconnect không đồng nghĩa session recovery
+## 37. Reconnect Is Not Session Recovery
 
-Khi TCP/WS connection chết, client có thể tạo connection mới. Đó là **một WebSocket session mới**; server không tự khôi phục messages chưa giao, room subscriptions, cursor hoặc identity state chỉ nhờ cùng user đăng nhập.
+When a TCP/WS connection drops, the client opens a new connection. That creates **a brand-new WebSocket session**; the server does not automatically restore undelivered messages, room subscriptions, cursors, or state merely because the same user logged in.
 
-Một protocol ứng dụng cần quyết định:
+Application protocols must define:
 
-- Có resume token/session identifier không?
-- Last acknowledged sequence number có được lưu ở đâu?
-- Có replay missed events không? Có deduplication không?
-- Sự kiện có at-most-once, at-least-once hay stronger semantics?
-- Khi reconnect, client có phải subscribe lại topics không?
-- Backoff/jitter và maximum retry rate khi server outage?
-- Nếu server đã xử lý command nhưng response mất, retry có cần idempotency key không?
+- Whether a resume token or session identifier exists.
+- Where the last acknowledged sequence number is stored.
+- Whether missed events are replayed and deduplicated.
+- Whether delivery is at-most-once, at-least-once, or stronger.
+- Whether reconnecting clients must re-subscribe to topics.
+- Backoff/jitter and maximum retry rate during server outages.
+- Whether retried commands require idempotency keys if responses were lost.
 
 Test:
 
-1. Gửi command có message ID.
-2. Cắt connection trước khi client nhận acknowledgement.
-3. Kết nối lại với credentials hợp lệ.
-4. Query/replay trạng thái theo contract.
-5. Xác minh không tạo side effects trùng lặp, không mất event ngoài semantics đã công bố.
-6. Thử logout/token revoke trước reconnect.
+1. Send a command carrying a message ID.
+2. Sever the connection before the client receives the acknowledgement.
+3. Reconnect with valid credentials.
+4. Query or replay state per contract.
+5. Verify no duplicate side effects occurred and no events were lost beyond published guarantees.
+6. Test logout or token revocation before reconnecting.
 
-Không giả định WebSocket TCP delivery là exactly-once business processing. Chuyện có lưu/nhân bản dữ liệu hay không do application protocol và storage quyết định.
+Never assume WebSocket TCP delivery gives exactly-once business processing. Persistence and deduplication belong to the application protocol and storage layer.
 
-## 38. Rolling deploy và graceful shutdown
+## 38. Rolling Deployments and Graceful Shutdown
 
-Tomcat có thể đang phục vụ nhiều async HTTP requests và WebSocket sessions khi Pod nhận SIGTERM.
+Tomcat may be serving active async HTTP requests and WebSocket sessions when a Pod receives `SIGTERM`.
 
 ~~~text
 Old Pod / Tomcat                    New Pod
@@ -1085,98 +1085,98 @@ stop/destroy Context / Executor / Tomcat
 process exits
 ~~~
 
-Chỉ dùng `server.shutdown=graceful` trong Spring Boot hoặc Tomcat stop lifecycle không đảm bảo **mọi WebSocket session** sẽ tồn tại sau deploy. Long-lived sockets cần close/reconnect policy; client phải xử lý connection closure và subscribe lại khi cần.
+Setting `server.shutdown=graceful` in Spring Boot or Tomcat stop lifecycles will not keep **WebSocket sessions** alive across a Pod replacement. Long-lived sockets need a close/reconnect policy; clients must handle closures and re-subscribe as needed.
 
-Các bài test bắt buộc:
+Mandatory tests:
 
-- Một async HTTP request ngắn hoàn tất trước shutdown grace deadline.
-- Request dài hơn deadline có failure/cancel outcome được định nghĩa.
-- WebSocket client đang mở nhận close hoặc abrupt disconnect theo tình huống, sau đó reconnect thành công.
-- Node NOT_READY không nhận connection mới sau khi routing propagation hoàn tất.
-- Không leak background tasks, scheduler/Executor, DB connections và session registries.
-- Client retry POST/message command không tạo duplicate business effects.
+- A short async HTTP request completes before the shutdown grace deadline.
+- A request exceeding the deadline hits a defined failure/cancellation outcome.
+- Open WebSocket clients receive a clean close or handle abrupt disconnect, then reconnect cleanly.
+- A `NOT_READY` node receives no new connections once routing propagation finishes.
+- Background tasks, schedulers/Executors, DB connections, and session registries do not leak.
+- Client retries of POST or message commands do not create duplicate business side effects.
 
-Nếu Proxy/Ingress có timeout ngắn hơn ứng dụng, client có thể mất connection trước khi Tomcat graceful drain kết thúc. Phải đo end-to-end thay vì chỉ xem log Tomcat.
+If the proxy/ingress has a shorter timeout than the app, clients drop before Tomcat finishes draining. Measure end-to-end rather than reading Tomcat logs alone.
 
-## 39. Failure injection có kiểm soát
+## 39. Controlled Failure Injection
 
-Để chứng minh độ bền, test nên đưa lỗi vào **đúng tầng** và xác minh tác động dự kiến:
+To verify resilience, inject faults at the **exact target layer** and confirm expected behavior:
 
-| Lỗi mô phỏng | Kịch bản | Quan sát |
+| Injected Fault | Scenario | Observation |
 |---|---|---|
-| Database delay | Async Servlet đang chờ query | Timeout, cancellation, pool cleanup |
-| Remote API exception | Async worker error | Error mapping, onError, no double complete |
-| Client closes HTTP socket | Servlet đang stream | I/O handling, resource cleanup |
-| WebSocket client closes normally | Connection idle | onClose/session removal |
-| Abrupt TCP loss | WS đang có pending events | onError/onClose/reconnect behavior |
-| Proxy idle timeout | WS yên lặng qua ingress | Heartbeat/close/reconnect |
-| Large WS message | Server message size limit | Policy close, no OOM |
+| Database delay | Async Servlet awaiting query | Timeout, cancellation, pool cleanup |
+| Remote API exception | Async worker error | Error mapping, `onError`, no double complete |
+| Client closes HTTP socket | Servlet streaming | I/O error handling, resource cleanup |
+| WebSocket client closes normally | Idle connection | `onClose` / session removal |
+| Abrupt TCP drop | WS with pending events | `onError` / `onClose` / reconnect behavior |
+| Proxy idle timeout | Quiet WS through ingress | Heartbeat, close, reconnect |
+| Oversized WS message | Server message size limit | Policy close, no OOM |
 | Concurrent producers | Same WS session outbound | Serialization, bounded queue |
-| Pod termination | HTTP async + WebSocket in flight | Drain, cleanup and reconnect |
-| Slow consumer | Outbound WS queue | Backpressure, no unbounded memory |
+| Pod termination | In-flight HTTP async + WS | Drain, cleanup, and reconnect |
+| Slow consumer | Outbound WS queue | Backpressure, bounded memory |
 
-Các fault injection tests phải dùng staging, test credentials và load budget nhỏ. Không tấn công endpoint public, không flood handshakes, không làm nghẽn database production.
+Run fault-injection tests in staging with test credentials and small load budgets. Never attack public endpoints, flood handshakes, or stall production databases.
 
-Một failed test hữu ích cần có timestamp, test case, request/session ID, cause và resource metrics — không chỉ thông báo “connection closed”.
+A useful failure record captures timestamp, test case, request/session ID, cause, and resource metrics—never just "connection closed."
 
-## 40. Load test phải đo cả throughput lẫn resource saturation
+## 40. Load Tests Must Measure Both Throughput and Resource Saturation
 
-Một API async có thể tăng throughput so với blocking synchronous khi chủ yếu chờ remote I/O, nhưng không đảm bảo hiệu năng nếu downstream pool bão hòa. WebSocket còn tạo áp lực FD, direct buffers, session state và send queues.
+An async API can boost throughput over blocking synchronous handlers when waiting on remote I/O, yet still stalls if downstream pools saturate. WebSockets also pressure FDs, direct buffers, session state, and outbound queues.
 
-Các biến số độc lập nên thay từng nhóm:
+Independent variables to vary systematically:
 
-- Số concurrent HTTP async requests.
-- Tỷ lệ requests thành công, timeout và client disconnect.
-- Số WebSocket connections và message rate/connection.
-- Message size và fan-out (một event tới nhiều sessions).
-- Client network RTT/bandwidth và slow consumers.
-- CPU/memory/FD limits của Pod.
-- Size của Tomcat Executor, JDBC pool và application queues.
-- Proxy/LB connection limits và timeouts.
+- Concurrent HTTP async requests.
+- Ratios of successful, timed-out, and client-aborted requests.
+- Open WebSocket connections and message rate per connection.
+- Message sizes and fan-out (one event broadcast to many sessions).
+- Client network RTT/bandwidth and slow consumers.
+- Pod CPU, memory, and FD limits.
+- Tomcat Executor, JDBC pool, and application queue sizes.
+- Proxy/LB connection caps and timeouts.
 
-Metric đánh giá:
+Evaluation metrics:
 
-| Chỉ số | HTTP async | WebSocket |
+| Metric | HTTP Async | WebSocket |
 |---|---|---|
-| Request/message success | Success, timeouts, errors | Delivered/failed app messages |
-| Latency | p50/p95/p99 request | p50/p95/p99 message round-trip |
-| Concurrency | Active async requests | Active sessions/pending sends |
+| Request / message success | Successes, timeouts, errors | Delivered / failed app messages |
+| Latency | p50/p95/p99 request latency | p50/p95/p99 message round-trip |
+| Concurrency | Active async requests | Active sessions / pending sends |
 | Connections | Open sockets | WS sockets, reconnect rate |
-| Resource | Threads, CPU, memory, GC | FD, buffers, CPU, memory, queues |
-| Dependency | JDBC/remote API wait | Event broker/DB latency |
+| Resources | Threads, CPU, memory, GC | FDs, buffers, CPU, memory, queues |
+| Dependencies | JDBC/remote API wait | Broker/DB latency |
 | Reliability | Cancellation, cleanup | Close codes, abnormal closes |
 
-Báo cáo benchmark theo **offered load và achieved load**, không chỉ RPS tối đa. Một service có thể đạt throughput cao trên các client nhanh nhưng p99 và timeout rất tệ khi có vài client chậm.
+Report benchmarks with both **offered load and achieved load**, never peak RPS alone. A service may score high throughput with fast clients while suffering terrible p99 and timeouts as soon as a few slow clients appear.
 
-Không khẳng định asynchronous Servlet “nhanh hơn X%” nếu chưa giữ cùng workload, concurrency, CPU, proxy và dependency conditions.
+Never claim an asynchronous Servlet is "X% faster" without holding workload, concurrency, CPU, proxy, and dependency conditions constant.
 
-## 41. Metrics cho HTTP async và WebSocket
+## 41. Metrics for HTTP Async and WebSockets
 
-Một dashboard hữu ích cần tách số liệu của HTTP request với WebSocket connection/message; không gom chúng vào một loại request rate.
+A useful dashboard separates HTTP request metrics from WebSocket connection/message metrics instead of lumping them into one request rate.
 
-| Nhóm | Metric gợi ý | Mục đích |
+| Group | Suggested Metrics | Purpose |
 |---|---|---|
-| Tomcat Connector | HTTP requests, errors, processing time | Traffic thực sự đến Tomcat |
-| Tomcat ThreadPool/Executor | Current/busy/max threads | Tìm thread saturation |
-| HTTP async app | Active async requests, completed, timeout, error | Theo dõi request lifetime |
-| Background tasks | Active/queued, reject, cancellation | Tìm công việc vẫn tồn tại sau timeout |
-| WebSocket | Active sessions, opened, closed | Connection lifecycle |
-| WebSocket messages | Sent/received/errors, size | Throughput và payload |
-| Outbound queue | Pending messages/bytes, drops | Slow consumer/backpressure |
-| WS reliability | Close codes, abnormal close, reconnect count | Phát hiện mạng và lifecycle issues |
-| JVM/OS | CPU, GC, RSS, FD, socket states | Đo capacity ngoài Servlet threads |
-| Dependencies | JDBC pool waits, broker lag, remote I/O latency | Tìm bottleneck ngoài Tomcat |
-| Proxy | Upstream errors, idle disconnects, response latency | Phân biệt lỗi edge và backend |
+| Tomcat Connector | HTTP requests, errors, processing time | Actual traffic reaching Tomcat |
+| Tomcat ThreadPool/Executor | Current/busy/max threads | Detect thread saturation |
+| HTTP async app | Active async requests, completed, timed out, errored | Track async request lifetimes |
+| Background tasks | Active/queued, rejected, canceled | Catch work lingering after timeout |
+| WebSocket | Active sessions, opened, closed | Track connection lifecycle |
+| WebSocket messages | Sent/received/errors, sizes | Throughput and payload size |
+| Outbound queue | Pending messages/bytes, drops | Slow consumers and backpressure |
+| WS reliability | Close codes, abnormal closes, reconnect counts | Spot network and lifecycle issues |
+| JVM / OS | CPU, GC, RSS, FDs, socket states | Measure capacity outside Servlet threads |
+| Dependencies | JDBC pool waits, broker lag, remote I/O latency | Locate bottlenecks outside Tomcat |
+| Proxy | Upstream errors, idle disconnects, response latency | Separate edge vs. backend faults |
 
-Không phải phiên bản Tomcat nào cũng có MBean cho **active async contexts** hoặc **WebSocket pending send bytes**; các metric đó có thể cần instrumentation tại application/proxy hoặc library metrics riêng. Đừng đặt tên metric giả rồi coi là sẵn có mặc định.
+Not every Tomcat version provides built-in MBeans for **active async contexts** or **WebSocket pending send bytes**; those often require application, proxy, or library instrumentation. Never invent metric names assuming they exist by default.
 
-Trên nhiều replicas, xem per-node cùng cluster aggregate. Một Pod có 90% busy threads có thể bị che bởi average toàn cluster. Với WebSocket, lượng connections phân bố lệch theo sticky routing làm tail latency khác biệt.
+Across multiple replicas, inspect per-node metrics alongside cluster aggregates. One Pod at 90% busy threads can be masked by a cluster average. Sticky routing for WebSockets can also skew connection distribution and tail latency across Pods.
 
-## 42. Logs, correlation ID và không làm lộ dữ liệu
+## 42. Logs, Correlation IDs, and Avoiding Data Exposure
 
-Async callbacks và WebSocket messages có thể chạy trên những threads khác nhau hoặc sau thời gian dài kể từ request ban đầu. Nếu tracing/MDC chỉ dựa vào thread-local của `doGet()`, logs từ background thread có thể mất correlation.
+Async callbacks and WebSocket handlers can run on different threads long after the initial request. If tracing/MDC relies solely on `doGet()`'s thread-local, background logs lose correlation.
 
-Một record được thiết kế tốt có thể gồm:
+A well-designed log record can include:
 
 ~~~text
 timestamp
@@ -1189,20 +1189,20 @@ error_category (sanitized)
 instance / pod
 ~~~
 
-Điểm cần cẩn trọng:
+Precautions:
 
-- Không in Authorization, Cookie, session IDs, tokens, private WS payloads hoặc raw request body mặc định.
-- Không đưa user ID/request ID có cardinality rất cao vào metric labels; sử dụng trace/log cho correlation chi tiết.
-- Xóa/khôi phục MDC trong callback/Executor đúng vòng đời, tránh context của user A rò sang user B.
-- Logging một WS message lớn nhiều lần có thể tạo I/O pressure và lộ dữ liệu nghiệp vụ.
-- Khi client disconnect, IOException/Broken pipe có thể là sự kiện thường gặp; phân loại thay vì alert khẩn cấp cho mọi lần.
-- Heap dump/JFR/thread dumps có thể chứa dữ liệu nhạy cảm: dùng quyền truy cập và retention riêng.
+- Never log `Authorization`, cookies, session IDs, tokens, private WS payloads, or raw request bodies by default.
+- Never put high-cardinality user IDs or request IDs into metric labels; keep fine correlation in traces and logs.
+- Clear/restore MDC properly across callbacks and Executors so User A's context never leaks into User B's logs.
+- Logging large WS payloads repeatedly creates heavy I/O pressure and leaks business data.
+- On client disconnects, `IOException`/`Broken pipe` may be routine; classify rather than paging on every occurrence.
+- Heap dumps, JFR recordings, and thread dumps can contain sensitive data: enforce strict access controls and retention.
 
-Một test ổn định nên có test correlation IDs riêng, xác minh logs cho success, timeout và close, nhưng không assert toàn bộ nội dung log phụ thuộc timestamp/thread name vốn không ổn định.
+Stable tests verify correlation IDs across success, timeout, and close paths without asserting brittle log timestamps or thread names.
 
-## 43. Tổ chức CI test theo tầng
+## 43. Organizing CI Tests by Layer
 
-Một pipeline kiểm thử thực tế có thể chia như sau:
+A practical test pipeline can be structured as:
 
 ~~~text
 Commit / Pull Request
@@ -1211,7 +1211,7 @@ Unit tests:
   async state machine, auth, input validation
          |
 Spring MVC/Servlet slice tests:
-  mapping, filters, serializing, asyncDispatch
+  mapping, filters, serialization, asyncDispatch
          |
 Real embedded Tomcat integration tests:
   HTTP async + WebSocket loopback, RANDOM_PORT
@@ -1226,173 +1226,173 @@ Canary rollout:
   readiness, drain, reconnect and metrics
 ~~~
 
-Không bắt mọi pull request phải chạy một load test hàng chục phút trên database thực. PR nên có bộ unit/integration test ổn định, cô lập và chạy đủ nhanh; stress/resilience tests phù hợp scheduled CI, staging hoặc release gate đã có ngân sách.
+Do not force every pull request to run a 20-minute real-database load test. PRs need fast, isolated, deterministic unit/integration suites; reserve stress and resilience tests for scheduled CI, staging, or budgeted release gates.
 
-Các nguyên tắc chống flaky test:
+Anti-flakiness principles:
 
-1. Bind port 0 hoặc Spring Boot `RANDOM_PORT`; không hardcode cổng chia sẻ.
-2. Có timeout cho mọi `Future.get`, `Latch.await`, HTTP request và WebSocket close.
-3. Cleanup sockets, tasks, executors và test data trong `finally` hoặc teardown.
-4. Không phụ thuộc service ngoài Internet không kiểm soát.
-5. Không dùng `Thread.sleep` như cơ chế đồng bộ chính.
-6. Tách state giữa test cases, tránh static registries/sessions.
-7. Thu logs/metrics khi test fail nhưng mask secrets.
-8. Kiểm tra pipeline trên đúng JDK/Tomcat/Boot versions và packaging production.
+1. Bind port 0 or Spring Boot `RANDOM_PORT`; never hardcode shared ports.
+2. Put timeouts on every `Future.get`, `Latch.await`, HTTP call, and WebSocket close.
+3. Clean up sockets, tasks, executors, and test data in `finally` or teardown hooks.
+4. Avoid uncontrolled external Internet dependencies.
+5. Never use `Thread.sleep` as the primary synchronization mechanism.
+6. Isolate state across tests; avoid static registries or shared sessions.
+7. Capture logs/metrics on failure with secrets masked.
+8. Run CI against the exact production JDK, Tomcat, Boot versions, and packaging.
 
-## 44. Bài thực hành A: kiểm thử AsyncContext
+## 44. Practical Exercise A: Testing `AsyncContext`
 
-**Mục tiêu:** học async Servlet theo đúng Servlet lifecycle qua HTTP thật.
+**Goal:** Exercise async Servlets across the full Servlet lifecycle over real HTTP.
 
-### Chuẩn bị
+### Setup
 
-1. Có môi trường lab Spring Boot Servlet trên Tomcat hoặc Tomcat embedded thuần, JDK/Tomcat version tương thích.
-2. Đăng ký `AsyncHelloServlet` hỗ trợ async và một Filter mẫu.
-3. Viết endpoint `/async/gated` sử dụng dependency giả/`CountDownLatch` để giữ request chờ có kiểm soát.
-4. Bật logging/metrics test cho async start, completion, timeout và error.
-5. Chỉ dùng loopback, không tác động dữ liệu production.
+1. Use a lab environment with Spring Boot Servlet on Tomcat or standalone embedded Tomcat with matching JDK/Tomcat versions.
+2. Register `AsyncHelloServlet` with async enabled and a sample Filter.
+3. Add `/async/gated` backed by a fake dependency / `CountDownLatch` to hold requests deterministically.
+4. Enable test logging/metrics for async start, completion, timeout, and errors.
+5. Bind loopback only; touch no production data.
 
-### Các bài kiểm tra
+### Test Cases
 
-| Case | Thao tác | Kết quả |
+| Case | Action | Expected Result |
 |---|---|---|
 | A1 | `GET /async/hello` | 200, body `async-ok` |
-| A2 | Hold gate, sau đó release | Chờ rồi trả body, complete đúng |
-| A3 | Hold gate quá timeout | HTTP outcome theo contract, task cleanup |
-| A4 | Filter `asyncSupported=false` | Fail rõ và được mapping |
-| A5 | Đổi Filter thành asyncSupported true | Async request hoạt động |
-| A6 | Async dispatch sang `/async/render` | Servlet đích được gọi |
-| A7 | Client disconnect trước completion | Không leak/không treo |
-| A8 | Hai request có IDs khác | Không trộn state |
-| A9 | N requests đang chờ + 1 request nhanh | Request nhanh vẫn phục vụ theo capacity |
-| A10 | Đóng context khi request đang chờ | Graceful/failure outcome đúng policy |
+| A2 | Hold gate, then release | Waits then returns body, completes cleanly |
+| A3 | Hold gate past timeout | HTTP outcome matches contract, task cleaned up |
+| A4 | Filter `asyncSupported=false` | Fails cleanly and maps error |
+| A5 | Switch Filter to `asyncSupported=true` | Async request succeeds |
+| A6 | Async dispatch to `/async/render` | Target Servlet invoked |
+| A7 | Client disconnects before completion | No leak, no hang |
+| A8 | Two requests with distinct IDs | No state cross-talk |
+| A9 | `N` waiting requests + 1 fast request | Fast request served within capacity |
+| A10 | Stop context while request waits | Graceful/failure outcome per policy |
 
-Ghi lại **expected terminal state, actual response, callbacks, cleanup và elapsed time**. Nếu một test pass status nhưng pending background tasks vẫn tăng, nó chưa đạt yêu cầu reliability.
+Record **expected terminal state, actual response, callbacks, cleanup, and elapsed time**. If a test passes HTTP status while pending background tasks keep climbing, it fails reliability.
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-- Vì sao worker có thể được trả về pool trong lúc client còn chờ response?
-- Timeout của Servlet có hủy được JDBC/remote API operation không?
-- Kịch bản nào cần `dispatch()` thay vì `complete()`?
-- Tại sao một Filter không hỗ trợ async lại làm `startAsync()` thất bại?
-- Vì sao `onStartAsync()` cần xét khi async cycle được mở lại?
+- Why can the worker thread return to the pool while the client still waits for a response?
+- Does Servlet timeout cancel an active JDBC query or remote API call?
+- Which scenarios call for `dispatch()` instead of `complete()`?
+- Why does a Filter without async support cause `startAsync()` to fail?
+- Why must `onStartAsync()` be handled when a new async cycle starts?
 
-## 45. Bài thực hành B: kiểm thử WebSocket
+## 45. Practical Exercise B: Testing WebSockets
 
-**Mục tiêu:** tạo echo WebSocket trên Tomcat và test cả đường thành công, sai định dạng, đóng kết nối và reconnect.
+**Goal:** Build a WebSocket echo server on Tomcat and test happy paths, malformed inputs, close codes, and reconnects.
 
-### Chuẩn bị
+### Setup
 
-1. Dùng `EchoWebSocketConfiguration` của mục 23.
-2. Test qua `WebSocketEchoIntegrationTest` ở mục 25.
-3. Có endpoint staging qua proxy/tunnel hợp lệ nếu muốn kiểm thử `wss://`.
-4. Dùng test credentials, không khai báo token qua query string/log.
-5. Thiết lập message size, số connections và tốc độ test trong ngân sách.
+1. Use `EchoWebSocketConfiguration` from Section 23.
+2. Test with `WebSocketEchoIntegrationTest` from Section 25.
+3. Use a staging endpoint behind a valid proxy/tunnel if testing `wss://`.
+4. Use test credentials; never pass tokens in query strings or logs.
+5. Bound message size, connection counts, and test rate within budget.
 
-### Các bài kiểm tra
+### Test Cases
 
 | Case | Input | Assertion |
 |---|---|---|
-| B1 | Connect, send `hello` | Nhận `echo:hello` |
-| B2 | Text Unicode tiếng Việt | Payload giữ nguyên |
-| B3 | Text gửi thành fragments | Một message hoàn chỉnh theo contract |
-| B4 | Payload vượt size limit | Close/reject theo policy, không OOM |
-| B5 | Client `sendClose(1000)` | Server dọn session |
-| B6 | Network cut không close frame | Client phát hiện abnormal closure |
-| B7 | Invalid Origin | Handshake bị từ chối |
-| B8 | Missing/invalid authentication | Không vào protected session |
-| B9 | Hai sessions độc lập | Không lẫn state/messages |
-| B10 | N concurrent senders vào một session | Serialized sends/queue policy |
-| B11 | Slow consumer | Bounded pending bytes và cleanup |
-| B12 | Idle qua proxy | Heartbeat/timeout/reconnect đúng |
-| B13 | Redeploy Pod | Client reconnect, subscribe lại |
-| B14 | Repeated reconnect với backoff | Không tạo retry storm |
+| B1 | Connect, send `hello` | Receives `echo:hello` |
+| B2 | Vietnamese Unicode text | Payload preserved intact |
+| B3 | Text sent across fragments | Assembled into one message per contract |
+| B4 | Payload over size limit | Closed/rejected per policy, no OOM |
+| B5 | Client `sendClose(1000)` | Server cleans up session |
+| B6 | Network cut without close frame | Client detects abnormal closure |
+| B7 | Invalid Origin | Handshake rejected |
+| B8 | Missing/invalid authentication | Cannot open protected session |
+| B9 | Two independent sessions | No state or message leakage |
+| B10 | `N` concurrent senders on one session | Serialized sends or bounded queue policy |
+| B11 | Slow consumer | Bounded pending bytes and cleanup |
+| B12 | Idle across proxy | Heartbeat, timeout, and reconnect work |
+| B13 | Pod redeploy | Client reconnects and re-subscribes |
+| B14 | Repeated reconnects with backoff | No retry storm |
 
-Không dùng Javascript browser demo của mục 26 làm bằng chứng tất cả các assertions trên đã được tự động hóa. Cần có test harness hoặc browser automation kiểm chứng kết quả và timeout.
+Do not treat the browser snippet in Section 26 as automated proof for all these assertions. Use a proper test harness or browser automation verifying outcomes and timeouts.
 
-## 46. Runbook lỗi async Servlet và WebSocket
+## 46. Async Servlet and WebSocket Troubleshooting Runbook
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 |---|---|---|
-| `startAsync()` ném IllegalStateException | Servlet/Filter không hỗ trợ async hoặc lifecycle đã sai | asyncSupported, dispatch chain |
-| HTTP request treo mãi | Không complete/dispatch, worker/dependency kẹt | AsyncContext, pending task, thread dump |
-| Timeout nhưng DB vẫn bận | Không truyền deadline/cancel xuống dependency | DB timeout, JDBC pool wait, job cleanup |
-| Response body bị ghi hai lần | Success/timeout race | Response ownership, terminal state |
-| Async dispatch trả 404 | Sai Context path/Servlet mapping | `dispatch` target, Context |
-| Async Filter không chạy lần hai | Thiếu `DispatcherType.ASYNC` | FilterRegistrationBean dispatcher types |
-| WebSocket handshake 404 | Path/context/handler registration sai | Endpoint map, Boot config, proxy routing |
-| Handshake 401/403 | Authentication/Origin policy | Security filter, headers, principal |
-| Handshake 502 qua ingress | Proxy Upgrade/upstream timeout/TLS sai | Proxy logs, backend Connector |
-| WS mở rồi đóng sau 60 giây | Proxy idle timeout/heartbeat thiếu | Ingress timeout, Ping/Pong |
-| WS send failed do concurrent writes | Nhiều writers/session | Serialize sends, bounded queue |
-| WS memory tăng | Slow client, buffers, state leak | Pending bytes, heap/GC, WS sessions |
-| Client thấy code 1006 | Connection mất bất thường | TCP/proxy/crash logs; không gửi code 1006 |
-| Reconnect làm duplicate command | Thiếu idempotency/dedup | Message IDs, state store, retry rules |
-| Pod shutdown mất WS session | Kết nối không thể chuyển process tự động | Drain/reconnect/resubscribe |
-| Test pass local, fail CI | Cổng xung đột, timing, shared test state | RANDOM_PORT, bounded waits, isolation |
-| Tomcat RPS cao nhưng WS messages chậm | WebSocket outbound queue hoặc broker latency | App message metrics, queues |
+| `startAsync()` throws `IllegalStateException` | Servlet/Filter lacks async support or invalid lifecycle state | `asyncSupported`, dispatch chain |
+| HTTP request hangs indefinitely | Missing `complete()`/`dispatch()`, stuck worker/dependency | `AsyncContext`, pending tasks, thread dump |
+| Timeout fires yet DB stays busy | Deadline/cancellation not propagated downstream | DB timeout, JDBC pool waits, job cleanup |
+| Response body written twice | Success/timeout race | Response ownership, terminal state machine |
+| Async dispatch returns 404 | Wrong Context path or Servlet mapping | `dispatch` target, Context |
+| Async Filter misses second pass | Missing `DispatcherType.ASYNC` | `FilterRegistrationBean` dispatcher types |
+| WebSocket handshake 404 | Wrong path, context, or handler registration | Endpoint map, Boot config, proxy routing |
+| Handshake 401/403 | Authentication or Origin policy | Security filter, headers, principal |
+| Handshake 502 through ingress | Proxy Upgrade, upstream timeout, or TLS mismatch | Proxy logs, backend Connector |
+| WS opens then drops after 60s | Proxy idle timeout / missing heartbeat | Ingress timeout, Ping/Pong |
+| WS send fails under concurrent writes | Multiple writers per session | Serialize sends, bounded queue |
+| WS memory climbs | Slow client, buffers, state leak | Pending bytes, heap/GC, WS sessions |
+| Client observes code 1006 | Abnormal connection drop | TCP/proxy/crash logs; never send 1006 |
+| Reconnect duplicates commands | Missing idempotency/deduplication | Message IDs, state store, retry rules |
+| Pod shutdown drops WS sessions | Connections cannot migrate across processes | Drain, reconnect, re-subscribe |
+| Passes locally, fails in CI | Port collision, timing, shared test state | `RANDOM_PORT`, bounded waits, isolation |
+| High Tomcat RPS, slow WS messages | Outbound WS queue or broker latency | App message metrics, queues |
 
-Đi theo thứ tự **client/handshake → proxy/TLS → Tomcat Connector → Servlet/WebSocket endpoint → Executor/buffer/queue → downstream dependency → application state**. Một WebSocket timeout có thể bắt nguồn từ proxy trước khi request đến Tomcat; không mặc định sửa `maxThreads`.
+Investigate in order: **client/handshake → proxy/TLS → Tomcat Connector → Servlet/WebSocket endpoint → Executor/buffers/queues → downstream dependencies → application state**. A WebSocket timeout may stem from the proxy before reaching Tomcat; do not reflexively tune `maxThreads`.
 
-## 47. Những hiểu lầm thường gặp
+## 47. Common Misconceptions
 
-**“Async Servlet không dùng thread.”** Sai. Nó giảm thời gian giữ thread khi chờ, nhưng callbacks/tác vụ vẫn cần execution capacity.
+**"Async Servlets use no threads."** False. They free the request thread while waiting, yet callbacks and tasks still require execution capacity.
 
-**“startAsync tự động tạo response 200.”** Sai. Ứng dụng phải kết thúc request đúng lifecycle.
+**"`startAsync` automatically returns HTTP 200."** False. The application must complete the request per lifecycle rules.
 
-**“setTimeout hủy mọi tác vụ và JDBC query.”** Sai. Timeout Servlet khác cancellation ở downstream.
+**"`setTimeout` cancels all background tasks and JDBC queries."** False. Servlet timeout is distinct from downstream cancellation.
 
-**“Gọi complete và dispatch đều được.”** Không. Chúng là các đường xử lý khác nhau, cần kiểm soát trạng thái request.
+**"Calling both `complete` and `dispatch` is fine."** No. They are mutually exclusive terminal paths requiring explicit state management.
 
-**“MockMvc pass nghĩa Tomcat async I/O pass.”** Sai. MockMvc không kiểm tra real Connector/socket.
+**"MockMvc passing proves Tomcat async I/O works."** False. MockMvc never tests real Connectors or sockets.
 
-**“WebSocket connection thành công là messaging đã đúng.”** Sai. Cần test frames, message semantics, auth, close và backpressure.
+**"A successful WebSocket connection means messaging works."** False. You must test frames, message semantics, auth, close handling, and backpressure.
 
-**“Mỗi onText callback là một message đầy đủ.”** Sai. Listener có thể nhận fragments; xem `last`.
+**"Every `onText` callback is a full message."** False. Listeners can receive fragments; check `last`.
 
-**“WebSocket tự bảo đảm exactly-once delivery sau reconnect.”** Sai. Cần application protocol, acknowledgements và persistence.
+**"WebSockets guarantee exactly-once delivery across reconnects."** False. That requires application protocols, acknowledgements, and persistence.
 
-**“Concurrent send trên cùng session luôn thread-safe.”** Không; cần serialization/queue theo library/implementation.
+**"Concurrent sends on one session are always thread-safe."** No; serialize writes or use a bounded queue per library/implementation.
 
-**“1006 là close code để server gửi cho client.”** Sai. Đây là status reserved cho abnormal closure, không dùng trong close frame.
+**"`1006` is a close code the server sends to clients."** False. It is a reserved local status for abnormal closure, forbidden in close frames.
 
-**“Có wss tại browser tức Tomcat tự xử lý TLS.”** Không; proxy có thể terminate TLS.
+**"Browser `wss://` means Tomcat handles TLS directly."** No; a proxy often terminates TLS.
 
-**“Graceful shutdown giữ mọi WebSocket sống mãi.”** Không; long-lived connections phải có close/reconnect policy.
+**"Graceful shutdown keeps WebSockets open forever."** No; long-lived connections require close and reconnect policies.
 
-## 48. Checklist đưa Async Servlet/WebSocket vào production
+## 48. Production Readiness Checklist for Async Servlets and WebSockets
 
-**Kiến trúc và cấu hình**
+**Architecture and Configuration**
 
-- Xác định đúng Tomcat/JDK/Jakarta Servlet/WebSocket versions, Connector và Executor.
-- Phân biệt HTTP sync/async, WebSocket, WebFlux hay HTTP/2 streams theo topology.
-- Servlet và Filter registration hỗ trợ async khi cần.
-- Có async timeout, downstream deadline, cancellation và state machine chống double completion.
-- Có giới hạn message size, pending sends, connections, queues và buffer memory.
-- Đúng TLS/Origin/auth/authorization cho handshake và messages.
+- Pin compatible Tomcat, JDK, Jakarta Servlet/WebSocket versions, Connectors, and Executors.
+- Distinguish sync/async HTTP, WebSockets, WebFlux, and HTTP/2 streams across the topology.
+- Enable `asyncSupported` on all required Servlets and Filters.
+- Implement async timeouts, downstream deadlines, cancellation, and race-safe completion state machines.
+- Bound message sizes, pending sends, connections, queues, and buffer memory.
+- Enforce TLS, Origin, authentication, and authorization on handshakes and messages.
 
-**Kiểm thử**
+**Testing**
 
-- Có unit test cho logic, state transitions và input validation.
-- Có HTTP async integration test đi qua Tomcat thật.
-- Có WebSocket handshake/message/close integration test qua network thật.
-- Có timeout/error/dispatch/Filter và race/slow-client tests.
-- Có negative tests auth, Origin, protocol, payload size.
-- Có thử concurrent sends, disconnect, reconnect, restart.
-- Có end-to-end staging test qua reverse proxy/wss và production-like TLS.
-- Mọi test có timeout hữu hạn, cleanup và không đụng production dữ liệu thật.
+- Unit test business logic, state transitions, and input validation.
+- Run HTTP async integration tests through real Tomcat.
+- Run WebSocket handshake, message, and close integration tests over real networking.
+- Test timeouts, errors, dispatches, Filters, races, and slow clients.
+- Run negative tests for auth, Origin, protocol headers, and payload size limits.
+- Test concurrent sends, disconnects, reconnects, and restarts.
+- Run end-to-end staging tests through the reverse proxy with `wss://` and production-like TLS.
+- Give every test bounded timeouts and cleanup, without touching real production data.
 
-**Vận hành**
+**Operations**
 
-- Có metric active async requests/timeouts/cleanup và WS sessions/close/errors.
-- Theo dõi worker threads, FD, CPU, heap/GC, queues và downstream waits.
-- Có dashboard per-node, alert theo p95/p99/error rate và resource saturation.
-- Có readiness, bounded graceful shutdown, WS close/reconnect policy.
-- Client retry có backoff/jitter, commands có idempotency khi cần.
-- Không log raw payload/token/cookie hoặc mở JMX/diagnostics public.
-- Canary và rollback có thể kiểm chứng bằng request/message thực.
+- Monitor active async requests, timeouts, cleanup, and WebSocket sessions, closes, and errors.
+- Track worker threads, FDs, CPU, heap/GC, queues, and downstream waits.
+- Maintain per-node dashboards and alert on p95/p99, error rates, and resource saturation.
+- Configure readiness probes, bounded graceful shutdown, and WS close/reconnect policies.
+- Use backoff/jitter on client retries and idempotency keys on commands where needed.
+- Never log raw payloads, tokens, or cookies, and never expose JMX/diagnostics publicly.
+- Verify canary and rollback deployments with real requests and messages.
 
-## 49. Kết luận
+## 49. Conclusion
 
-**Kiểm thử async Servlet và WebSocket phải kiểm tra vòng đời, không chỉ đầu ra cuối cùng.** Async Servlet cho phép HTTP request tồn tại sau khi Servlet thread ban đầu đã kết thúc; điểm khó là `AsyncContext`, timeout, error, dispatch, completion và các race với client disconnect. WebSocket cho trao đổi hai chiều qua connection lâu dài; điểm khó là handshake, message fragmentation, close, concurrent sends, backpressure, bảo mật và reconnect.
+**Testing async Servlets and WebSockets means testing the full lifecycle, not just the final output.** Async Servlets let an HTTP request outlive its initial Servlet thread; the hard parts are `AsyncContext`, timeouts, errors, dispatches, completion, and races with client disconnects. WebSockets enable long-lived bidirectional communication; the hard parts are handshakes, message fragmentation, close semantics, concurrent writes, backpressure, security, and reconnects.
 
-Một chiến lược đáng tin cậy kết hợp unit tests, MockMvc khi phù hợp và **integration tests qua Tomcat thật** cho HTTP async/WebSocket, với fake dependencies điều khiển được, timeout hữu hạn và cleanup sau mỗi bài. Khi mở rộng ra production, cần đo tail latency, worker/buffer/queue pressure, TLS/proxy behavior, readiness và graceful drain. Kết quả thành công không chỉ là `200` hay một message echo: đó là bằng chứng rằng **hệ thống xử lý đúng cả yêu cầu thành công, lỗi, tải đồng thời, ngắt kết nối và thay thế instance** mà không rò rỉ tài nguyên hoặc tạo sai lệch nghiệp vụ.
+A reliable strategy pairs unit tests and `MockMvc` (where appropriate) with **real-Tomcat integration tests** for HTTP async and WebSockets using controllable fake dependencies, bounded timeouts, and post-test cleanup. Moving toward production, measure tail latency, worker/buffer/queue pressure, TLS/proxy behavior, readiness, and graceful draining. Success is not merely an HTTP `200` or one echoed message: it is evidence that **the system handles successes, failures, concurrency, disconnects, and instance replacements cleanly** without leaking resources or corrupting business state.

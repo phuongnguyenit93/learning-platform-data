@@ -1,156 +1,156 @@
-# Rollover theo kích thước, tuổi và số lượng tài liệu
+# Rollover by Size, Age, and Document Count
 
-## 1. Vì sao cần rollover?
+## 1. Why is rollover needed?
 
-Một index Elasticsearch có thể tiếp tục nhận dữ liệu cho đến khi dung lượng và số document tăng rất lớn. Với log, metric, sự kiện ứng dụng và dữ liệu time-series, việc ghi mãi vào một index khiến shard ngày càng lớn, thao tác bảo trì khó kiểm soát và chi phí truy vấn tăng.
+An Elasticsearch index can keep receiving data until its size and document count grow very large. For logs, metrics, application events, and time-series data, writing indefinitely to a single index causes shards to grow continuously, makes maintenance operations hard to control, and increases query costs.
 
-**Rollover** là thao tác chuyển write target sang một index mới khi index hiện tại thỏa các điều kiện đã đặt. Index cũ vẫn tồn tại để phục vụ tìm kiếm và được quản lý ở các giai đoạn lifecycle tiếp theo.
+**Rollover** is the operation of switching the write target to a new index when the current index meets configured conditions. The old index remains available to serve search queries and is managed in subsequent lifecycle stages.
 
-Ví dụ, ứng dụng ghi log qua alias `app-events-write`. Ban đầu alias trỏ tới `app-events-000001`. Khi primary shard lớn nhất đạt 40 GB hoặc index đủ 7 ngày tuổi, Elasticsearch tạo `app-events-000002` và chuyển write alias sang index mới. Ứng dụng tiếp tục ghi vào cùng alias mà không cần đổi tên index trong code.
+For example, an application writes logs through the alias `app-events-write`. Initially, the alias points to `app-events-000001`. When the largest primary shard reaches 40 GB or the index reaches 7 days old, Elasticsearch creates `app-events-000002` and moves the write alias to the new index. The application continues writing to the same alias without changing index names in code.
 
-Rollover thường kết hợp với Index Lifecycle Management (ILM). Với dữ liệu append-only như log và metric, data stream là lựa chọn phù hợp cho hệ thống mới; rollover có thể được quản lý tự động qua lifecycle policy.
+Rollover is commonly combined with Index Lifecycle Management (ILM). For append-only data such as logs and metrics, data streams are a suitable choice for new systems; rollover can be managed automatically through a lifecycle policy.
 
-Bài này tập trung vào ba nhóm điều kiện: kích thước, tuổi index và số lượng document. Điểm quan trọng là hiểu mỗi điều kiện đo trên toàn index hay trên primary shard lớn nhất.
+This lesson focuses on three groups of conditions: size, index age, and document count. The key point is understanding whether each condition is measured across the entire index or on the largest primary shard.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích rollover và lý do cần xoay vòng index.
-2. Phân biệt index alias, write index và data stream.
-3. Hiểu các điều kiện max_primary_shard_size, max_size, max_age, max_docs và max_primary_shard_docs.
-4. Phân biệt số liệu của primary shard với replica.
-5. Kết hợp nhiều điều kiện max và min đúng semantics.
-6. Tạo ILM policy có rollover action.
-7. Bootstrap alias-based index đúng quy tắc đặt tên.
-8. Tạo data stream và gắn lifecycle policy.
-9. Kiểm tra điều kiện rollover bằng REST API và dry_run.
-10. Theo dõi ILM, xử lý lỗi và benchmark ngưỡng rollover.
+1. Explain rollover and why rotating indices is necessary.
+2. Distinguish between an index alias, write index, and data stream.
+3. Understand `max_primary_shard_size`, `max_size`, `max_age`, `max_docs`, and `max_primary_shard_docs`.
+4. Distinguish primary shard metrics from replica metrics.
+5. Combine multiple `max` and `min` conditions with the right semantics.
+6. Create an ILM policy with a rollover action.
+7. Bootstrap an alias-based index following naming rules.
+8. Create a data stream and attach a lifecycle policy.
+9. Check rollover conditions using the REST API and `dry_run`.
+10. Monitor ILM, troubleshoot errors, and benchmark rollover thresholds.
 
-## 2. Rollover hoạt động như thế nào?
+## 2. How does rollover work?
 
-Rollover tạo index backing mới và chuyển write target sang index đó:
+Rollover creates a new backing index and switches the write target to that index:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng ghi vào app-events-write"] --> B["app-events-000001<br/>write index"]
-    B --> C{"Điều kiện rollover đạt?"}
-    C -->|Chưa| B
-    C -->|Đạt| D["Tạo app-events-000002"]
-    D --> E["Chuyển write alias"]
-    E --> F["app-events-000001<br/>index cũ, read/search"]
-    E --> G["app-events-000002<br/>write index mới"]
+    A["Application writes to app-events-write"] --> B["app-events-000001<br/>write index"]
+    B --> C{"Rollover condition met?"}
+    C -->|Not yet| B
+    C -->|Met| D["Create app-events-000002"]
+    D --> E["Switch write alias"]
+    E --> F["app-events-000001<br/>old index, read/search"]
+    E --> G["app-events-000002<br/>new write index"]
     A --> G
 ```
 
-Sau khi rollover:
+After rollover:
 
-- Index cũ vẫn giữ dữ liệu và có thể tiếp tục được search.
-- Index mới trở thành write index.
-- Alias hoặc data stream tiếp tục là tên đích mà ứng dụng sử dụng.
-- ILM có thể chuyển index cũ sang warm, cold, frozen hoặc delete theo policy.
+- The old index retains its data and can continue serving searches.
+- The new index becomes the write index.
+- The alias or data stream continues to be the target name used by applications.
+- ILM can transition the old index to warm, cold, frozen, or delete according to policy.
 
-Rollover không tự xóa dữ liệu cũ. Việc retention và xóa index là hành động lifecycle riêng.
+Rollover does not automatically delete old data. Retention and index deletion are separate lifecycle actions.
 
-### 2.1. Rollover không đồng nghĩa tạo index theo ngày
+### 2.1. Rollover does not mean creating daily indices
 
-Có thể đặt tên index có ngày, nhưng quyết định rollover nên dựa trên mục tiêu vận hành: giới hạn kích thước shard, số document và tuổi dữ liệu. Nếu lưu lượng thay đổi lớn, tạo index mỗi ngày cố định có thể sinh nhiều shard rất nhỏ vào ngày ít dữ liệu.
+You can include dates in index names, but rollover decisions should be driven by operational goals: limiting shard size, document count, and data age. If traffic varies widely, creating a fixed daily index can produce many tiny shards on low-traffic days.
 
-### 2.2. Rollover không di chuyển document
+### 2.2. Rollover does not move documents
 
-Rollover tạo write index mới. Document đã nằm trong index cũ vẫn ở đó; Elasticsearch không tự copy toàn bộ document cũ sang index mới. Alias hoặc data stream cho phép truy vấn nhiều backing indices như một logical target.
+Rollover creates a new write index. Documents already stored in the old index stay there; Elasticsearch does not copy old documents into the new index. An alias or data stream allows querying multiple backing indices as a single logical target.
 
-### 2.3. Rollover có thể xảy ra sau khi vượt ngưỡng
+### 2.3. Rollover can occur after thresholds are exceeded
 
-ILM kiểm tra điều kiện theo chu kỳ nền và rollover cần thời gian thực thi. Khi ingest liên tục, index có thể lớn hơn ngưỡng một khoảng trước khi thao tác hoàn tất. Hãy xem ngưỡng là mục tiêu kiểm soát kích thước, không phải hard limit tại từng byte hoặc document.
+ILM evaluates conditions on a background schedule, and rollover takes time to execute. Under continuous ingestion, an index may exceed a threshold slightly before the operation finishes. Treat thresholds as size-control targets, not exact hard limits down to a single byte or document.
 
-## 3. Các loại rollover target
+## 3. Types of rollover targets
 
-Elasticsearch hỗ trợ rollover cho hai target chính:
+Elasticsearch supports rollover for two main targets:
 
-| Target | Cách hoạt động | Use case |
+| Target | How it works | Use case |
 | --- | --- | --- |
-| Index alias | Alias trỏ tới một hoặc nhiều index và chỉ định write index | Hệ thống hiện có, index truyền thống |
-| Data stream | Data stream quản lý backing indices và write index | Logs, metrics, events, time-series append-only |
+| Index alias | Alias points to one or more indices and designates a write index | Existing systems, traditional indices |
+| Data stream | Data stream manages backing indices and the write index | Logs, metrics, events, append-only time series |
 
 ### 3.1. Index alias
 
-Alias là tên logic trỏ tới một hoặc nhiều index. Với rollover, một index được đánh dấu `is_write_index: true` để nhận thao tác ghi.
+An alias is a logical name pointing to one or more indices. For rollover, one index is marked `is_write_index: true` to receive write operations.
 
-Ví dụ:
+Example:
 
 ```http
 GET /_alias/app-events-write
 ```
 
-Alias có thể được dùng cho cả đọc và ghi. Khi rollover, index cũ vẫn thuộc alias; write index được chuyển sang index mới.
+An alias can be used for both reads and writes. On rollover, the old index stays in the alias; the write index moves to the new index.
 
 ### 3.2. Data stream
 
-Data stream gom các backing indices dưới một tên logical. Ứng dụng ghi vào tên data stream; Elasticsearch quản lý backing index nhận dữ liệu.
+A data stream groups backing indices under a single logical name. Applications write to the data stream name; Elasticsearch manages the backing index receiving writes.
 
-Data stream phù hợp với dữ liệu append-only có timestamp, ví dụ application logs, infrastructure metrics, audit events, security events và IoT telemetry.
+Data streams fit append-only data with timestamps, such as application logs, infrastructure metrics, audit events, security events, and IoT telemetry.
 
-Nếu cần update hoặc delete document cụ thể, có thể thao tác trực tiếp trên backing index theo quy tắc của data stream. Hãy xác nhận use case có phù hợp mô hình append-only trước khi chọn.
+If you need to update or delete specific documents, you can operate directly on the backing index following data stream rules. Confirm that your use case fits the append-only model before choosing it.
 
-### 3.3. Nên chọn cách nào?
+### 3.3. Which approach should you choose?
 
-Với dự án mới lưu logs/metrics, ưu tiên xem xét data stream và index template. Với hệ thống alias-based đang chạy ổn định hoặc cần quản lý index theo mô hình cũ, tiếp tục dùng alias rollover là lựa chọn hợp lệ.
+For new projects storing logs or metrics, prioritize evaluating data streams and index templates. For stable existing alias-based systems or when legacy index management is required, continuing with alias rollover is a valid choice.
 
-Elasticsearch Serverless không hỗ trợ ILM; data streams trong Serverless dùng Data Stream Lifecycle (DLM). Hãy kiểm tra loại deployment trước khi thiết kế policy.
+Elasticsearch Serverless does not support ILM; data streams in Serverless use Data Stream Lifecycle (DLM). Check your deployment type before designing policies.
 
-## 4. Hiểu từng điều kiện rollover
+## 4. Understanding each rollover condition
 
-Rollover action có thể dùng các điều kiện max và min. Một policy phải có ít nhất một điều kiện max.
+The rollover action supports `max` and `min` conditions. A policy must define at least one `max` condition.
 
-| Điều kiện | Đo lường | Phạm vi |
+| Condition | What it measures | Scope |
 | --- | --- | --- |
-| max_primary_shard_size | Kích thước primary shard lớn nhất | Một primary shard lớn nhất |
-| max_size | Tổng dung lượng các primary shard | Toàn index, deprecated từ Elasticsearch 9.3 |
-| max_age | Thời gian từ lúc tạo index | Tuổi index |
-| max_docs | Số document trong tất cả primary shard | Toàn index |
-| max_primary_shard_docs | Số document ở primary shard có nhiều document nhất | Một primary shard lớn nhất |
+| `max_primary_shard_size` | Size of the largest primary shard | Single largest primary shard |
+| `max_size` | Total size of all primary shards | Entire index, deprecated as of Elasticsearch 9.3 |
+| `max_age` | Time elapsed since index creation | Index age |
+| `max_docs` | Number of documents across all primary shards | Entire index |
+| `max_primary_shard_docs` | Number of documents in the primary shard with the most documents | Single largest primary shard |
 
-Replica shard không được tính vào các điều kiện size và docs này.
+Replica shards are not counted toward these size and document conditions.
 
-### 4.1. Điều kiện max kết hợp theo OR
+### 4.1. Max conditions combine with OR
 
-Nếu khai báo nhiều điều kiện max, chỉ cần **một điều kiện max đạt** là rollover có thể được kích hoạt, miễn mọi điều kiện min cũng đạt.
+If multiple `max` conditions are declared, meeting **just one `max` condition** can trigger rollover, provided all `min` conditions are also met.
 
-Ví dụ:
+Example:
 
-- Primary shard lớn nhất đạt 40 GB; hoặc
-- Index đạt 7 ngày; hoặc
-- Tổng document trên primary shards đạt 50 triệu.
+- The largest primary shard reaches 40 GB; or
+- The index reaches 7 days old; or
+- Total documents across primary shards reach 50 million.
 
-Một trong ba điều kiện max đạt là đủ nếu không bị min condition chặn.
+Any one of the three `max` conditions being met is sufficient unless blocked by a `min` condition.
 
-### 4.2. Điều kiện min kết hợp theo AND
+### 4.2. Min conditions combine with AND
 
-Nếu khai báo nhiều điều kiện min, **tất cả điều kiện min phải đạt** trước khi rollover diễn ra.
+If multiple `min` conditions are declared, **all `min` conditions must be satisfied** before rollover occurs.
 
-Ví dụ có `min_docs: 1000` thì index phải có ít nhất 1.000 document, dù đã đạt `max_age` hoặc `max_primary_shard_size`.
+For example, with `min_docs: 1000`, the index must contain at least 1,000 documents even if `max_age` or `max_primary_shard_size` has been reached.
 
-### 4.3. Công thức logic
+### 4.3. Logical formula
 
 \[
 Rollover =
-(\text{ít nhất một max condition đạt})
+(\text{at least one max condition is met})
 \land
-(\text{mọi min condition đạt})
+(\text{all min conditions are met})
 \]
 
-Nếu không có min condition, chỉ cần một max condition đạt, cùng các điều kiện hợp lệ khác của target.
+If no `min` conditions are set, only one `max` condition needs to be met, along with other valid target requirements.
 
-## 5. Rollover theo kích thước
+## 5. Size-based rollover
 
-Kích thước là điều kiện phổ biến nhất khi mục tiêu là giữ primary shard ở mức có thể quản lý.
+Size is the most common condition when the goal is keeping primary shards at a manageable size.
 
 ### 5.1. max_primary_shard_size
 
-max_primary_shard_size kích hoạt rollover khi primary shard lớn nhất đạt ngưỡng.
+`max_primary_shard_size` triggers rollover when the largest primary shard reaches the threshold.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -160,7 +160,7 @@ Ví dụ:
 }
 ```
 
-Giả sử index có ba primary shards:
+Suppose an index has three primary shards:
 
 | Primary shard | Store size |
 | --- | ---: |
@@ -168,40 +168,40 @@ Giả sử index có ba primary shards:
 | shard 1 | 39 GB |
 | shard 2 | 18 GB |
 
-Với ngưỡng 40 GB, index chưa đạt điều kiện. Khi shard 1 đạt hoặc vượt ngưỡng, điều kiện được thỏa.
+With a 40 GB threshold, the index has not met the condition yet. When shard 1 reaches or exceeds the threshold, the condition is satisfied.
 
-Đây thường là điều kiện phù hợp hơn khi muốn kiểm soát kích thước shard, bởi một shard lớn có thể gây áp lực memory, recovery và search dù các shard còn lại nhỏ.
+This is usually the better condition when aiming to control shard size, because a single oversized shard can cause memory, recovery, and search pressure even when the other shards are small.
 
 ### 5.2. max_size
 
-max_size tính tổng dung lượng của tất cả primary shards trong index. Ví dụ index có ba primary shard lần lượt 20 GB, 18 GB và 15 GB thì tổng primary size là 53 GB.
+`max_size` calculates the total size of all primary shards in the index. For example, if an index has three primary shards of 20 GB, 18 GB, and 15 GB, the total primary size is 53 GB.
 
-Tuy nhiên, max_size đã deprecated từ Elasticsearch 9.3. Với cấu hình mới, dùng max_primary_shard_size để kiểm soát shard lớn nhất. Với cluster cũ, kiểm tra tài liệu đúng phiên bản trước khi thay đổi policy.
+However, `max_size` is deprecated as of Elasticsearch 9.3. For new configurations, use `max_primary_shard_size` to bound the largest shard. For older clusters, check version-specific documentation before modifying policies.
 
-### 5.3. Replica không được cộng vào điều kiện size
+### 5.3. Replicas are not added to size conditions
 
-Nếu mỗi primary có một replica, tổng store size hiển thị trên cluster có thể gần gấp đôi phần primary. Rollover size conditions bỏ qua replica.
+If each primary has one replica, the total store size displayed across the cluster can be nearly double the primary portion. Rollover size conditions ignore replicas.
 
-Ví dụ:
+Example:
 
 - Primary shard: 40 GB.
 - Replica shard: 40 GB.
-- Tổng disk của hai bản sao: khoảng 80 GB.
-- max_primary_shard_size 40gb đã đạt ở primary.
+- Total disk across both copies: about 80 GB.
+- `max_primary_shard_size` of `40gb` is already met on the primary.
 
-Không dùng tổng disk có replica để tự suy ra trạng thái điều kiện rollover.
+Do not use total disk including replicas to infer rollover condition status.
 
-### 5.4. Vì sao nên theo dõi shard lớn nhất?
+### 5.4. Why track the largest shard?
 
-Các primary shard có thể không cân bằng hoàn toàn vì routing, dữ liệu và phân bố document. Theo dõi trung bình dung lượng có thể che khuất một shard quá lớn.
+Primary shards may not be perfectly balanced due to routing, data characteristics, and document distribution. Tracking average size can hide a single oversized shard.
 
-Với mục tiêu giữ shard trong vùng vận hành phù hợp, hãy xem kích thước từng primary shard và cấu hình ngưỡng dựa trên shard lớn nhất.
+When aiming to keep shards within a healthy operating range, inspect individual primary shard sizes and configure thresholds based on the largest shard.
 
-## 6. Rollover theo tuổi index
+## 6. Age-based rollover
 
-max_age kích hoạt rollover khi index đạt tuổi tối đa tính từ thời điểm tạo index.
+`max_age` triggers rollover when the index reaches its maximum age measured from index creation time.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -211,19 +211,19 @@ Ví dụ:
 }
 ```
 
-Nếu index được tạo vào ngày 1 và chưa rollover sau 7 ngày, điều kiện tuổi đạt. Trong ILM, max_age được tính từ creation time của index, kể cả khi index có origination date tùy chỉnh.
+If an index is created on day 1 and has not rolled over after 7 days, the age condition is met. In ILM, `max_age` is measured from the index creation time, even if the index has a custom origination date.
 
-### 6.1. max_age không phải tuổi document
+### 6.1. max_age is not document age
 
-Document có thể chứa timestamp từ nhiều ngày trước hoặc timestamp đến muộn. max_age không đo timestamp của từng document; nó đo tuổi index.
+Documents may contain timestamps from days earlier or late-arriving timestamps. `max_age` does not measure individual document timestamps; it measures index age.
 
-Với dữ liệu event-time, timestamp của document và thời gian tạo backing index là hai khái niệm khác nhau.
+For event-time data, a document's timestamp and the backing index's creation time are two distinct concepts.
 
-### 6.2. max_age giúp giới hạn index ít dữ liệu
+### 6.2. max_age limits low-volume indices
 
-Một hệ thống ingest thấp có thể không bao giờ đạt ngưỡng size. max_age đóng vai trò giới hạn tuổi để index cũ vẫn được chuyển sang lifecycle tiếp theo.
+A low-ingest system might never reach the size threshold. `max_age` acts as an age cap so older indices still move into subsequent lifecycle stages.
 
-Ví dụ, kết hợp size và age:
+For example, combining size and age:
 
 ```json
 {
@@ -234,23 +234,23 @@ Ví dụ, kết hợp size và age:
 }
 ```
 
-Index rollover khi shard lớn nhất đạt 40 GB hoặc index đạt 7 ngày tuổi.
+The index rolls over when the largest shard reaches 40 GB or when the index reaches 7 days old.
 
-### 6.3. Không nhầm max_age với min_age của phase sau
+### 6.3. Do not confuse max_age with subsequent phase min_age
 
-Sau rollover, thời điểm rollover được lưu lại và dùng làm mốc tính min_age cho các phase ILM tiếp theo. Ví dụ delete phase có min_age 90d nghĩa là index cũ có thể được xóa sau 90 ngày kể từ lần rollover, không nhất thiết 90 ngày từ creation date ban đầu.
+After rollover, the rollover timestamp is recorded and used as the baseline for calculating `min_age` in subsequent ILM phases. For example, a delete phase with `min_age: 90d` means the old index becomes eligible for deletion 90 days after rollover, not necessarily 90 days from the original creation date.
 
-Trong khi đó, max_age của rollover action được tính từ thời điểm tạo index hiện tại.
+Meanwhile, `max_age` on the rollover action is measured from the current index's creation time.
 
-## 7. Rollover theo số lượng document
+## 7. Document-count-based rollover
 
-Có hai cách đo số document, phục vụ hai mục tiêu khác nhau.
+There are two ways to measure document counts, serving different objectives.
 
-### 7.1. max_docs — tổng document của index
+### 7.1. max_docs — total index documents
 
-max_docs đếm document trên tất cả primary shards của index.
+`max_docs` counts documents across all primary shards of the index.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -260,15 +260,15 @@ Ví dụ:
 }
 ```
 
-Nếu index có ba primary shards và tổng số document trên các primary đạt 50 triệu, điều kiện đạt.
+If an index has three primary shards and the total document count across primaries reaches 50 million, the condition is satisfied.
 
-Document trong replica không được cộng thêm. Document được thêm từ lần refresh gần nhất chưa được tính vào document count của điều kiện này.
+Documents in replicas are not added. Documents added since the last refresh are not yet included in the document count used by this condition.
 
-### 7.2. max_primary_shard_docs — số document ở shard lớn nhất
+### 7.2. max_primary_shard_docs — documents on the largest shard
 
-max_primary_shard_docs kích hoạt rollover khi primary shard có nhiều document nhất đạt ngưỡng.
+`max_primary_shard_docs` triggers rollover when the primary shard with the most documents reaches the threshold.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -278,92 +278,92 @@ Ví dụ:
 }
 ```
 
-Giả sử ba primary shards có:
+Suppose three primary shards have:
 
 | Shard | Document count |
 | --- | ---: |
-| shard 0 | 12 triệu |
-| shard 1 | 20 triệu |
-| shard 2 | 11 triệu |
+| shard 0 | 12 million |
+| shard 1 | 20 million |
+| shard 2 | 11 million |
 
-Điều kiện đã đạt vì shard 1 có 20 triệu document.
+The condition is satisfied because shard 1 has 20 million documents.
 
-### 7.3. Vì sao cần hai điều kiện docs?
+### 7.3. Why have two doc conditions?
 
-max_docs kiểm soát tổng số document trên index. max_primary_shard_docs kiểm soát shard có nhiều document nhất, hữu ích khi phân bố không đồng đều hoặc muốn tránh một shard chứa quá nhiều document.
+`max_docs` controls the total number of documents across the index. `max_primary_shard_docs` controls the shard with the most documents, which helps when distribution is uneven or when avoiding a single shard holding too many documents.
 
-Nếu mục tiêu là bảo vệ shard, điều kiện per-primary thường sát mục tiêu hơn.
+If the goal is protecting individual shards, the per-primary condition aligns more closely with the objective.
 
-### 7.4. Ngưỡng tích hợp 200 triệu document trên một shard
+### 7.4. Built-in 200-million-document limit per shard
 
-Elasticsearch có ngưỡng rollover tích hợp nếu bất kỳ shard nào chứa từ 200.000.000 document trở lên. Đây là giới hạn bảo vệ; đặt max_primary_shard_docs cao hơn 200 triệu không làm tăng giới hạn hiệu quả.
+Elasticsearch has a built-in rollover limit if any shard contains 200,000,000 or more documents. This is a safety safeguard; setting `max_primary_shard_docs` higher than 200 million does not raise the effective limit.
 
-Một shard thường đạt giới hạn dung lượng trước ngưỡng document này, nhưng dữ liệu có thể rất nhỏ và nén tốt nên cần theo dõi cả hai chỉ số.
+A shard typically reaches its size limit before hitting this document limit, but very small, highly compressible documents make it necessary to monitor both metrics.
 
-## 8. Những lưu ý quan trọng về document count
+## 8. Important notes about document counts
 
-### 8.1. Document chưa refresh chưa được tính vào max_docs
+### 8.1. Unrefreshed documents are not counted in max_docs
 
-Elasticsearch là near-real-time. Document mới ghi vào nhưng chưa được refresh có thể chưa xuất hiện trong số đếm mà rollover action sử dụng.
+Elasticsearch is near-real-time. Newly written documents that have not yet been refreshed may not appear in the count used by the rollover action.
 
-Nếu ingest tốc độ cao, số document thực tế có thể vượt ngưỡng một khoảng trước khi điều kiện được đánh giá.
+Under high ingest rates, the actual document count can exceed the threshold somewhat before the condition is evaluated.
 
-### 8.2. Không tính replica
+### 8.2. Replicas are excluded
 
-Điều kiện docs chỉ dùng số liệu primary. Không cộng document count của replica khi tính ngưỡng.
+Document conditions use primary metrics only. Do not add replica document counts when calculating thresholds.
 
-### 8.3. Document count không phải số event nghiệp vụ
+### 8.3. Document count is not business event count
 
-Một document có thể được update nhiều lần, hoặc một event có thể tạo nhiều document. Rollover đo document trong index, không hiểu ý nghĩa event của ứng dụng.
+A document may be updated multiple times, or one business event may produce multiple documents. Rollover counts documents in the index and does not understand application event semantics.
 
-Nếu muốn giới hạn số event nghiệp vụ, cần xác định cách ứng dụng biểu diễn event thành document và chọn threshold tương ứng.
+If you need to limit business events, determine how the application maps events to documents and choose the threshold accordingly.
 
-### 8.4. Deleted documents và thống kê Lucene
+### 8.4. Deleted documents and Lucene statistics
 
-Các API thống kê document có thể hiển thị thêm deleted docs hoặc chỉ số live docs theo từng endpoint. Khi đối chiếu số liệu, cần biết field đang đọc có tính deleted docs không. Không dùng một con số từ dashboard rồi mặc định nó giống chính xác điều kiện rollover.
+Document statistics APIs may include deleted docs or report live docs depending on the endpoint. When reconciling numbers, verify whether the field being read includes deleted docs. Do not grab a number from a dashboard and assume it exactly matches the rollover condition.
 
-## 9. Chọn ngưỡng rollover
+## 9. Choosing rollover thresholds
 
-Ngưỡng phù hợp phụ thuộc kích thước document, số primary shards, tốc độ ingest, retention và khả năng của node.
+Suitable thresholds depend on document size, primary shard count, ingest rate, retention, and node capacity.
 
-Một số hướng dẫn thực hành:
+Practical guidelines:
 
-- Theo dõi primary shard lớn nhất, không chỉ tổng index size.
-- Dùng size làm ngưỡng chính nếu cần giữ shard trong giới hạn dung lượng.
-- Dùng age làm giới hạn trên cho index ít dữ liệu.
-- Dùng document count nếu kích thước document nhỏ nhưng số lượng document lớn.
-- Tránh quá nhiều primary shards nhỏ.
-- Dành headroom cho thời gian ILM kiểm tra và rollover hoàn tất.
+- Monitor the largest primary shard, not only total index size.
+- Use size as the primary threshold when keeping shards within size limits.
+- Use age as an upper bound for low-volume indices.
+- Use document count when documents are small but numerous.
+- Avoid creating too many tiny primary shards.
+- Leave headroom for ILM polling and rollover completion time.
 
-Elastic thường đưa ra khoảng 10–50 GB như vùng kích thước shard được khuyến nghị trong nhiều workload, nhưng đây không phải một ngưỡng bắt buộc cho mọi cluster. Search workload, hardware, document size, replica và recovery objective đều ảnh hưởng.
+Elastic often cites 10–50 GB as a recommended shard size range across many workloads, though this is not a mandatory rule for every cluster. Search workload, hardware, document size, replicas, and recovery objectives all matter.
 
-### 9.1. Ví dụ theo tốc độ ingest
+### 9.1. Example based on ingest rate
 
-Giả sử ứng dụng tạo 5 GB primary data mỗi ngày và muốn mỗi shard gần 35 GB. Có thể bắt đầu benchmark với:
+Suppose an application generates 5 GB of primary data per day and targets roughly 35 GB per shard. You can start benchmarking with:
 
-- max_primary_shard_size 35gb.
-- max_age 14d.
-- max_primary_shard_docs theo số document/shard dự kiến.
+- `max_primary_shard_size`: `35gb`.
+- `max_age`: `14d`.
+- `max_primary_shard_docs` based on expected docs/shard.
 
-Nếu lưu lượng giảm, max_age giúp index không tồn tại quá lâu. Nếu lưu lượng tăng, size condition rollover sớm hơn.
+If traffic drops, `max_age` prevents the index from staying open too long. If traffic spikes, the size condition rolls over earlier.
 
-### 9.2. Chọn số primary shards trước khi chọn ngưỡng
+### 9.2. Choose primary shard count before thresholds
 
-Rollover không tự sửa thiết kế shard count. Nếu một index có quá nhiều primary shards, nó có thể rollover thường xuyên và tạo nhiều shard nhỏ. Nếu có quá ít shard, mỗi primary có thể quá lớn.
+Rollover does not fix a poor shard count design. If an index has too many primary shards, it may roll over frequently and create many tiny shards. If it has too few shards, each primary may grow too large.
 
-Ước tính tổng ingest trong vòng đời write index và chia theo số primary shards dự kiến. Sau đó kiểm tra bằng dữ liệu thật và điều chỉnh.
+Estimate total ingestion over the write index lifespan and divide by the planned primary shard count. Then validate with real data and adjust.
 
-### 9.3. Tránh tạo index nhỏ liên tục
+### 9.3. Avoid creating tiny indices continuously
 
-Với workload ít dữ liệu, chỉ dùng max_age có thể tạo backing indices nhỏ. Có thể dùng min_docs hoặc min_primary_shard_size để ngăn rollover khi chưa đủ dữ liệu.
+For low-volume workloads, using only `max_age` can generate small backing indices. You can use `min_docs` or `min_primary_shard_size` to prevent rollover until enough data accumulates.
 
-Nhưng min condition cũng có thể làm index tồn tại lâu hơn mong muốn. Chọn nó theo retention, yêu cầu time-series và chi phí shard.
+However, `min` conditions can also keep an index open longer than intended. Choose them based on retention, time-series requirements, and shard overhead.
 
-## 10. Cấu hình ILM policy cho rollover
+## 10. Configuring an ILM policy for rollover
 
-ILM policy mô tả hành động lifecycle của index. Rollover action chỉ được cấu hình trong hot phase.
+An ILM policy describes an index's lifecycle actions. The rollover action can only be configured in the `hot` phase.
 
-Ví dụ policy kết hợp size, age, document count và min_docs:
+Example policy combining size, age, document count, and `min_docs`:
 
 ```http
 PUT /_ilm/policy/app-events-policy
@@ -386,39 +386,39 @@ PUT /_ilm/policy/app-events-policy
 }
 ```
 
-Diễn giải:
+Interpretation:
 
-- Rollover nếu primary shard lớn nhất đạt 40 GB; hoặc index đạt 7 ngày; hoặc tổng primary documents đạt 50 triệu; hoặc primary shard nhiều document nhất đạt 20 triệu.
-- Nhưng index phải có ít nhất 1.000 document.
-- Replica không ảnh hưởng các điều kiện size/docs.
+- Rollover if the largest primary shard reaches 40 GB; or the index reaches 7 days old; or total primary documents reach 50 million; or the primary shard with the most documents reaches 20 million.
+- However, the index must contain at least 1,000 documents.
+- Replicas do not affect the size/docs conditions.
 
-### 10.1. Điều kiện min_docs
+### 10.1. The min_docs condition
 
-min_docs giúp tránh rollover index rất ít dữ liệu chỉ vì tuổi index đã đạt. Nếu muốn rollover cả index rỗng, policy có thể đặt min_docs 0. Hành vi mặc định là không rollover index rỗng.
+`min_docs` helps prevent rolling over very small indices just because the index age was reached. If you want to roll over empty indices as well, the policy can set `min_docs` to `0`. The default behavior is not to roll over empty indices.
 
-### 10.2. Policy chỉ chứa hot phase
+### 10.2. Hot-phase-only policy
 
-Ví dụ trên chỉ minh họa rollover. Một policy production có thể thêm warm, cold, frozen và delete phase theo retention, storage tier và yêu cầu truy vấn.
+The example above illustrates rollover only. A production policy may add warm, cold, frozen, and delete phases depending on retention, storage tiers, and query requirements.
 
-Không thêm delete phase nếu chưa xác định thời hạn lưu trữ và yêu cầu pháp lý/nghiệp vụ của dữ liệu.
+Do not add a delete phase without confirming retention requirements and legal/business obligations for the data.
 
-### 10.3. Kiểm tra policy
+### 10.3. Verifying the policy
 
 ```http
 GET /_ilm/policy/app-events-policy
 ```
 
-Xác minh policy được lưu đúng và có ít nhất một max condition.
+Verify that the policy is saved properly and defines at least one `max` condition.
 
-## 11. Alias-based rollover: điều kiện bắt buộc
+## 11. Alias-based rollover: mandatory requirements
 
-Nếu dùng index alias, cần thỏa ba điều kiện:
+When using an index alias, three requirements must be met:
 
-1. Tên index có suffix số, ví dụ `app-events-000001`.
-2. Index setting `index.lifecycle.rollover_alias` trỏ tới alias cần rollover.
-3. Alias đánh dấu index hiện tại là write index bằng `is_write_index: true`.
+1. The index name ends with a numeric suffix, e.g., `app-events-000001`.
+2. The index setting `index.lifecycle.rollover_alias` points to the alias to roll over.
+3. The alias marks the current index as the write index with `is_write_index: true`.
 
-Ví dụ cấu hình index ban đầu:
+Example initial index configuration:
 
 ```http
 PUT /app-events-000001
@@ -450,27 +450,27 @@ PUT /app-events-000001
 }
 ```
 
-Tên index có hậu tố -000001, setting rollover alias khớp alias và alias trỏ write index.
+The index name has the `-000001` suffix, the rollover alias setting matches the alias, and the alias designates the write index.
 
-### 11.1. Vì sao cần write index?
+### 11.1. Why is a write index required?
 
-Nếu alias trỏ tới nhiều index, Elasticsearch cần biết index nào nhận document mới. Nếu không có write index rõ ràng, thao tác ghi qua alias có thể thất bại hoặc không có semantics như ứng dụng mong đợi.
+When an alias points to multiple indices, Elasticsearch needs to know which index receives new documents. Without an explicit write index, writes through the alias can fail or behave differently than the application expects.
 
-### 11.2. Tên index phải tăng được
+### 11.2. Index names must be incrementable
 
-Với alias rollover, tên write index cần có phần số ở cuối để Elasticsearch tạo tên kế tiếp, ví dụ:
+For alias rollover, the write index name needs a trailing numeric component so Elasticsearch can generate the next name, for example:
 
 - `app-events-000001`
 - `app-events-000002`
 - `app-events-000003`
 
-Không đặt tên index bootstrap tùy ý như `app-events-current` nếu muốn dùng cơ chế tự tăng suffix.
+Do not use arbitrary bootstrap index names such as `app-events-current` if you want to use automatic suffix incrementing.
 
-## 12. Dùng index template cho alias rollover
+## 12. Using an index template for alias rollover
 
-Trong production, nên quản lý settings và mappings qua index template để index mới tạo ra khi rollover nhận cùng cấu hình.
+In production, manage settings and mappings through an index template so new indices created on rollover receive the same configuration.
 
-Ví dụ:
+Example:
 
 ```http
 PUT /_index_template/app-events-template
@@ -503,7 +503,7 @@ PUT /_index_template/app-events-template
 }
 ```
 
-Tạo index bootstrap sau khi policy và template đã có:
+Create the bootstrap index after the policy and template exist:
 
 ```http
 PUT /app-events-000001
@@ -516,19 +516,19 @@ PUT /app-events-000001
 }
 ```
 
-Index đầu tiên nhận alias write. Khi rollover, index mới khớp template nên có mapping/settings cần thiết.
+The first index receives the write alias. On rollover, the new index matches the template and inherits the required mappings and settings.
 
-### 12.1. Thứ tự triển khai
+### 12.1. Deployment order
 
-1. Tạo ILM policy.
-2. Tạo index template chứa lifecycle settings.
-3. Tạo index bootstrap có alias write.
-4. Ghi dữ liệu qua alias.
-5. Kiểm tra ILM explain và rollover conditions.
+1. Create the ILM policy.
+2. Create the index template containing lifecycle settings.
+3. Create the bootstrap index with the write alias.
+4. Write data through the alias.
+5. Inspect ILM explain and rollover conditions.
 
-### 12.2. Ứng dụng luôn ghi vào alias
+### 12.2. Applications always write to the alias
 
-Ví dụ ghi document:
+Example document write:
 
 ```http
 POST /app-events-write/_doc
@@ -539,13 +539,13 @@ POST /app-events-write/_doc
 }
 ```
 
-Ứng dụng không cần biết backing index hiện tại là app-events-000001 hay app-events-000002.
+The application does not need to know whether the current backing index is `app-events-000001` or `app-events-000002`.
 
-## 13. Data stream và rollover
+## 13. Data streams and rollover
 
-Với data stream, không cần tự tạo write alias. Data stream giữ write backing index và rollover sẽ tạo backing index kế tiếp.
+With a data stream, you do not manually create a write alias. The data stream maintains the write backing index, and rollover creates the next backing index.
 
-Ví dụ policy:
+Example policy:
 
 ```http
 PUT /_ilm/policy/app-logs-policy
@@ -565,7 +565,7 @@ PUT /_ilm/policy/app-logs-policy
 }
 ```
 
-Tạo index template:
+Create the index template:
 
 ```http
 PUT /_index_template/app-logs-template
@@ -595,13 +595,13 @@ PUT /_index_template/app-logs-template
 }
 ```
 
-Tạo data stream:
+Create the data stream:
 
 ```http
 PUT /_data_stream/app-logs-prod
 ```
 
-Ghi document qua tên data stream:
+Write documents via the data stream name:
 
 ```http
 POST /app-logs-prod/_doc
@@ -612,13 +612,13 @@ POST /app-logs-prod/_doc
 }
 ```
 
-Data stream được thiết kế cho dữ liệu append-only. Với Elastic Stack deployment có ILM, lifecycle policy quản lý rollover. Với Serverless, dùng data stream lifecycle theo khả năng của deployment.
+Data streams are designed for append-only data. In Elastic Stack deployments with ILM, the lifecycle policy manages rollover. In Serverless, use Data stream lifecycle according to deployment capabilities.
 
-## 14. Rollover thủ công bằng API
+## 14. Manual rollover via API
 
-Rollover API hữu ích để kiểm tra điều kiện hoặc thực hiện một thao tác được kiểm soát. Trong vận hành thường xuyên, để ILM quản lý tự động khi policy đã cấu hình.
+The Rollover API is useful for testing conditions or performing a controlled operation. In routine operations, let ILM manage rollover automatically once the policy is configured.
 
-Kiểm tra điều kiện bằng dry run:
+Check conditions with a dry run:
 
 ```http
 POST /app-events-write/_rollover?dry_run=true
@@ -631,9 +631,9 @@ POST /app-events-write/_rollover?dry_run=true
 }
 ```
 
-dry_run=true kiểm tra điều kiện nhưng không tạo index mới. Response có trạng thái từng condition, tên old/new index dự kiến và cờ rolled_over.
+`dry_run=true` evaluates conditions without creating a new index. The response includes the status of each condition, expected old/new index names, and the `rolled_over` flag.
 
-Thực hiện rollover có điều kiện:
+Perform a conditional rollover:
 
 ```http
 POST /app-events-write/_rollover
@@ -646,98 +646,98 @@ POST /app-events-write/_rollover
 }
 ```
 
-API chỉ rollover nếu điều kiện được thỏa. Nếu bỏ conditions, API có thể thực hiện rollover vô điều kiện; hãy thận trọng khi dùng.
+The API rolls over only if the conditions are met. If `conditions` is omitted, the API can perform an unconditional rollover; use with caution.
 
-### 14.1. Khi nào dùng API và khi nào dùng ILM?
+### 14.1. When to use the API vs. ILM?
 
-| Cách | Mục đích |
+| Approach | Purpose |
 | --- | --- |
-| ILM policy | Rollover tự động, nhất quán theo lifecycle |
-| Rollover API với conditions | Kiểm thử hoặc thao tác thủ công có điều kiện |
-| Rollover API với dry_run | Xác minh điều kiện mà không thay đổi index |
+| ILM policy | Automatic, consistent lifecycle-driven rollover |
+| Rollover API with conditions | Testing or conditional manual operations |
+| Rollover API with `dry_run` | Verify conditions without modifying indices |
 
-Không để script cron và ILM cùng điều khiển rollover của một target nếu không có thiết kế phối hợp rõ ràng.
+Do not let a cron script and ILM simultaneously control rollover for the same target without clear coordination.
 
-## 15. Kiểm tra size và docs trước rollover
+## 15. Inspecting size and docs before rollover
 
-Dùng Cat APIs để quan sát số liệu.
+Use Cat APIs to observe metrics.
 
-### 15.1. Tổng size primary của index
+### 15.1. Total primary size of an index
 
 ```http
 GET /_cat/indices/app-events-*?v&h=index,docs.count,pri,rep,pri.store.size,store.size
 ```
 
-- pri.store.size: tổng dung lượng primary shards.
-- store.size: dung lượng gồm primary và replica.
-- docs.count: số document được hiển thị cho index.
-- pri và rep: số primary và replica shard.
+- `pri.store.size`: total size of primary shards.
+- `store.size`: size including primaries and replicas.
+- `docs.count`: document count displayed for the index.
+- `pri` and `rep`: number of primary and replica shards.
 
-### 15.2. Kích thước từng shard
+### 15.2. Individual shard size
 
 ```http
 GET /_cat/shards/app-events-*?v&h=index,shard,prirep,docs,store,node
 ```
 
-Dùng prirep để phân biệt primary (p) và replica (r). Với max_primary_shard_size, tập trung vào các dòng primary và tìm shard có store size lớn nhất.
+Use `prirep` to distinguish primary (`p`) and replica (`r`). For `max_primary_shard_size`, focus on primary rows and find the shard with the largest store size.
 
-### 15.3. Đếm document theo primary shard
+### 15.3. Counting documents per primary shard
 
-Cột docs trong Cat Shards giúp quan sát số document từng shard. Chỉ so sánh primary shards khi phân tích điều kiện rollover; replica là bản sao, không cộng thêm.
+The `docs` column in Cat Shards helps observe document counts per shard. Compare only primary shards when analyzing rollover conditions; replicas are copies and are not added.
 
-### 15.4. Đọc số liệu đúng thời điểm
+### 15.4. Reading metrics at the right moment
 
-Các API thống kê phản ánh trạng thái index tại thời điểm gọi. Document mới chưa refresh, merge đang chạy và indexing traffic có thể làm số liệu thay đổi. Hãy ghi thời điểm lấy mẫu khi benchmark.
+Statistics APIs reflect index state at the time of the call. Unrefreshed documents, running merges, and indexing traffic can change metrics. Record sampling timestamps when benchmarking.
 
-## 16. Theo dõi ILM và rollover
+## 16. Monitoring ILM and rollover
 
 ### 16.1. Explain lifecycle
 
-Kiểm tra trạng thái lifecycle của index:
+Check the lifecycle state of indices:
 
 ```http
 GET /app-events-*/_ilm/explain
 ```
 
-Response cho biết index có đang được ILM quản lý, phase, action, step và lỗi nếu có. Dùng API này khi index chưa rollover dù số liệu có vẻ đã đạt ngưỡng.
+The response reports whether the index is managed by ILM, its phase, action, step, and any errors. Use this API when an index has not rolled over even though metrics appear to meet thresholds.
 
-### 16.2. Kiểm tra ILM service
+### 16.2. Checking the ILM service
 
 ```http
 GET /_ilm/status
 ```
 
-Nếu ILM bị dừng hoặc không hoạt động, policy có thể không thực thi các bước rollover. Kiểm tra cluster health và trạng thái ILM trước khi thay đổi policy.
+If ILM is stopped or inactive, policies will not execute rollover steps. Check cluster health and ILM status before modifying policies.
 
-### 16.3. Kiểm tra alias
+### 16.3. Checking the alias
 
 ```http
 GET /_alias/app-events-write
 ```
 
-Xác minh write index và alias mapping. Với alias rollover, index phải có setting index.lifecycle.rollover_alias trùng tên alias.
+Verify the write index and alias mapping. For alias rollover, the index must have `index.lifecycle.rollover_alias` matching the alias name.
 
-### 16.4. Kiểm tra policy đã gắn
+### 16.4. Checking the attached policy
 
 ```http
 GET /_ilm/policy/app-events-policy
 ```
 
-Kiểm tra tên policy, rollover conditions và các phase. Một policy tồn tại trong cluster chưa có nghĩa index đã được gắn policy.
+Verify the policy name, rollover conditions, and phases. A policy existing in the cluster does not guarantee an index has it attached.
 
-## 17. ILM phase sau rollover
+## 17. ILM phases after rollover
 
-Rollover thường là bước đầu của lifecycle cho dữ liệu time-series.
+Rollover is typically the first lifecycle step for time-series data.
 
-Một policy đầy đủ có thể:
+A complete policy may include:
 
-- Hot: nhận dữ liệu và rollover.
-- Warm: tối ưu lưu trữ, có thể giảm replica hoặc force merge theo workload.
-- Cold: lưu trữ ít truy cập hơn.
-- Frozen: dùng searchable snapshot trong kiến trúc hỗ trợ.
-- Delete: xóa index khi hết retention.
+- Hot: ingests data and rolls over.
+- Warm: optimizes storage, potentially reducing replicas or force merging depending on workload.
+- Cold: less frequently accessed storage.
+- Frozen: uses searchable snapshots in supported architectures.
+- Delete: deletes the index when retention expires.
 
-Ví dụ minh họa hot và delete:
+Illustrative example with hot and delete:
 
 ```http
 PUT /_ilm/policy/app-events-retention
@@ -763,76 +763,76 @@ PUT /_ilm/policy/app-events-retention
 }
 ```
 
-min_age 90d của delete phase được tính từ rollover time của index đã rollover. Policy này minh họa retention 90 ngày sau rollover; hãy kiểm tra yêu cầu lưu trữ thực tế trước khi áp dụng.
+`min_age: 90d` in the delete phase is measured from the rollover time of the rolled-over index. This policy illustrates 90-day retention after rollover; verify actual retention requirements before applying it.
 
-## 18. Ảnh hưởng của rollover đến truy vấn
+## 18. Impact of rollover on queries
 
-Khi ứng dụng tìm kiếm qua alias hoặc data stream, query có thể đi qua nhiều backing indices. Số lượng backing indices tăng theo thời gian, vì vậy cần kết hợp rollover với retention và lifecycle.
+When applications search through an alias or data stream, queries can span multiple backing indices. The number of backing indices grows over time, so rollover must be paired with retention and lifecycle policies.
 
-### 18.1. Alias đọc qua nhiều index
+### 18.1. Aliases reading across multiple indices
 
-Alias có thể trỏ tới index cũ và index write mới. Truy vấn qua alias sẽ tìm trên các index mà alias bao phủ, tùy filter/routing của alias.
+An alias can point to old indices and the new write index. Queries via the alias search across the indices covered by the alias, depending on alias filters/routing.
 
-### 18.2. Data stream truy vấn qua backing indices
+### 18.2. Data streams querying across backing indices
 
-Ứng dụng dùng tên data stream. Elasticsearch xử lý truy vấn qua các backing indices thuộc stream.
+Applications use the data stream name. Elasticsearch processes queries across the backing indices belonging to the stream.
 
-### 18.3. Rollover không thay thế retention
+### 18.3. Rollover does not replace retention
 
-Nếu không có policy xóa hoặc lưu trữ, index cũ vẫn tiếp tục tồn tại. Sau nhiều tháng, số backing indices và disk usage vẫn tăng. Cần có chiến lược retention rõ ràng.
+Without a deletion or archival policy, old indices continue to exist. Over months, backing index counts and disk usage keep growing. A clear retention strategy is essential.
 
-## 19. Tối ưu shard size và số lượng shard
+## 19. Optimizing shard size and shard count
 
-Rollover thường giúp giữ shard size ổn định, nhưng ngưỡng không thể chọn tách rời số primary shards.
+Rollover helps keep shard sizes stable, but thresholds cannot be chosen independently of the primary shard count.
 
-Ví dụ index có ba primary shards và mỗi shard khoảng 40 GB. Tổng primary store có thể gần 120 GB. Khi primary shard lớn nhất đạt 40 GB, rollover tạo index mới.
+For example, an index has three primary shards at roughly 40 GB each. Total primary store can be close to 120 GB. When the largest primary shard reaches 40 GB, rollover creates a new index.
 
-Nếu tăng primary shard count lên sáu mà ingest volume giữ nguyên, mỗi shard có thể nhỏ hơn nhiều và index rollover có thể diễn ra thường xuyên hơn theo điều kiện per-primary.
+If you increase the primary shard count to six while ingest volume stays the same, each shard may be much smaller and rollover may happen more frequently under per-primary conditions.
 
-### 19.1. Cân bằng giữa quá lớn và quá nhỏ
+### 19.1. Balancing too large vs. too small
 
-Shard quá lớn có thể làm recovery, relocation và merge nặng. Quá nhiều shard nhỏ tăng overhead cluster và search fan-out.
+Oversized shards make recovery, relocation, and merges heavy. Too many small shards increase cluster overhead and search fan-out.
 
-### 19.2. Chọn ngưỡng dựa trên recovery objective
+### 19.2. Choosing thresholds based on recovery objectives
 
-Một shard cần được phục hồi trong thời gian chấp nhận được. Kích thước shard nên phù hợp network, disk throughput, CPU và thời gian recovery mà hệ thống yêu cầu.
+A shard must recover within an acceptable time. Shard size should align with network, disk throughput, CPU, and the system's recovery time objectives.
 
-### 19.3. Dùng document count khi document nhỏ
+### 19.3. Using document count for small documents
 
-Với document rất nhỏ, shard có thể chứa rất nhiều document trước khi đạt size threshold. max_primary_shard_docs giúp kiểm soát số document trên shard trong tình huống này.
+With very small documents, a shard can hold huge numbers of documents before reaching the size threshold. `max_primary_shard_docs` helps control document counts per shard in this scenario.
 
-## 20. Troubleshooting: vì sao chưa rollover?
+## 20. Troubleshooting: why hasn't rollover occurred?
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Đã đủ tuổi nhưng không rollover | Index rỗng hoặc min_docs chưa đạt | ILM explain, policy conditions |
-| Tổng store size lớn nhưng chưa rollover | Replica được cộng vào store.size hoặc max_primary_shard_size chưa đạt | Cat shards, chỉ xem primary |
-| Tổng docs đạt nhưng chưa rollover | max_primary_shard_docs khác ngưỡng hoặc document chưa refresh | Cat shards và refresh state |
-| Alias không rollover | Alias thiếu write index hoặc setting sai | Get alias và index settings |
-| Index không được ILM quản lý | Policy chưa gắn hoặc template không áp dụng | ILM explain và get settings |
-| Tên index không hợp lệ | Không có suffix số phù hợp alias rollover | Kiểm tra index naming |
-| ILM có error step | Lỗi quyền, allocation hoặc action | ILM explain |
-| Rollover chậm hơn ngưỡng | ILM chạy nền, ingest tiếp tục trong lúc chờ | Theo dõi ILM và tốc độ ingest |
+| Reached age but did not roll over | Empty index or `min_docs` not met | ILM explain, policy conditions |
+| Total store size large but no rollover | Replicas are included in `store.size` or `max_primary_shard_size` not met | Cat shards, check primaries only |
+| Total docs met but no rollover | `max_primary_shard_docs` has a different threshold or documents not refreshed | Cat shards and refresh state |
+| Alias does not roll over | Alias missing write index or wrong setting | Get alias and index settings |
+| Index not managed by ILM | Policy not attached or template did not match | ILM explain and get settings |
+| Invalid index name | Missing numeric suffix compatible with alias rollover | Check index naming |
+| ILM has an error step | Permission, allocation, or action error | ILM explain |
+| Rollover happens past threshold | ILM runs in background, ingest continues while waiting | Monitor ILM and ingest rate |
 
-### 20.1. Kiểm tra index settings
+### 20.1. Checking index settings
 
 ```http
 GET /app-events-000001/_settings?filter_path=*.settings.index.lifecycle
 ```
 
-Xác minh index.lifecycle.name và index.lifecycle.rollover_alias.
+Verify `index.lifecycle.name` and `index.lifecycle.rollover_alias`.
 
-### 20.2. Xem ILM explain
+### 20.2. Viewing ILM explain
 
 ```http
 GET /app-events-000001/_ilm/explain
 ```
 
-Đọc phase, action, step, failed_step và step_info nếu có. Sửa nguyên nhân gốc rồi mới retry failed step theo hướng dẫn của phiên bản.
+Read `phase`, `action`, `step`, `failed_step`, and `step_info` if present. Fix the root cause before retrying the failed step according to version guidance.
 
-### 20.3. Kiểm tra allocation và cluster health
+### 20.3. Checking allocation and cluster health
 
-Rollover cần tạo index mới và allocate shard. Nếu cluster thiếu disk, shard không allocate được hoặc cluster đang có vấn đề, hành động có thể chậm hoặc thất bại.
+Rollover must create a new index and allocate shards. If the cluster lacks disk space, shards fail to allocate, or the cluster is unhealthy, the operation can stall or fail.
 
 ```http
 GET /_cluster/health
@@ -840,51 +840,51 @@ GET /_cat/allocation?v
 GET /_cat/shards/app-events-*?v
 ```
 
-## 21. Benchmark ngưỡng rollover
+## 21. Benchmarking rollover thresholds
 
-Không chọn ngưỡng chỉ theo ví dụ 50 GB. Hãy thu thập tốc độ ingest và kích thước thực tế.
+Do not pick thresholds just from a 50 GB example. Measure actual ingest rates and sizes.
 
-Một benchmark nên ghi:
+A benchmark should record:
 
-- Document ingest mỗi giây.
-- Bytes primary data tăng mỗi giờ/ngày.
-- Kích thước primary shard lớn nhất.
-- Documents trên primary shard lớn nhất.
-- Thời gian ILM phát hiện điều kiện và hoàn tất rollover.
-- Thời gian tạo/allocate shard mới.
-- Search latency trước và sau rollover.
-- Disk headroom trong lúc rollover.
-- Recovery time và merge activity.
+- Documents ingested per second.
+- Primary data bytes added per hour/day.
+- Largest primary shard size.
+- Documents on the largest primary shard.
+- Time for ILM to detect conditions and complete rollover.
+- Time to create/allocate new shards.
+- Search latency before and after rollover.
+- Disk headroom during rollover.
+- Recovery time and merge activity.
 
-### 21.1. Tính tốc độ tăng dung lượng
+### 21.1. Calculating storage growth rate
 
-Nếu primary data tăng trung bình `r` GB/ngày và muốn rollover gần `S` GB, thời gian dự kiến để đạt ngưỡng size:
+If primary data grows on average by `r` GB/day and you want to roll over near `S` GB, the expected time to reach the size threshold is:
 
 \[
 T \approx \frac{S}{r}
 \]
 
-Ví dụ tăng 5 GB/ngày và mục tiêu 40 GB thì khoảng 8 ngày. Dùng max_age để giới hạn tuổi trong giai đoạn ingest thấp.
+For example, growing 5 GB/day with a 40 GB target takes about 8 days. Use `max_age` to cap age during low-ingest periods.
 
-### 21.2. Ước lượng document count
+### 21.2. Estimating document count
 
-Nếu trung bình `q` document/ngày và muốn shard có tối đa `D` document:
+If an average of `q` documents/day arrives and you want at most `D` documents per shard:
 
 \[
 T_{\text{docs}} \approx \frac{D}{q}
 \]
 
-Đây là ước lượng. Document update/delete, refresh và phân phối routing có thể làm số liệu thực khác.
+This is an estimate. Document updates/deletes, refreshes, and routing distribution can shift actual numbers.
 
-### 21.3. Dùng dữ liệu production-like
+### 21.3. Using production-like data
 
-Benchmark với document size, mapping, routing, replica, ingest concurrency và query pattern tương tự production. Dữ liệu giả có kích thước đồng nhất có thể không phản ánh phân bố thực.
+Benchmark with document sizes, mappings, routing, replicas, ingest concurrency, and query patterns similar to production. Synthetic data with uniform sizes may not reflect real distribution.
 
-## 22. Lab thực hành
+## 22. Hands-on lab
 
-Lab dùng alias `app-events-lab-write` và policy rollover theo size, age, docs.
+This lab uses the alias `app-events-lab-write` and a policy rolling over by size, age, and docs.
 
-### Bài A — Tạo policy nhỏ cho lab
+### Exercise A — Create a small policy for the lab
 
 ```http
 PUT /_ilm/policy/app-events-lab-policy
@@ -905,9 +905,9 @@ PUT /_ilm/policy/app-events-lab-policy
 }
 ```
 
-Ngưỡng nhỏ chỉ dùng lab. Không sao chép vào production.
+Small thresholds are for lab use only. Do not copy them into production.
 
-### Bài B — Tạo template
+### Exercise B — Create the template
 
 ```http
 PUT /_index_template/app-events-lab-template
@@ -936,7 +936,7 @@ PUT /_index_template/app-events-lab-template
 }
 ```
 
-### Bài C — Bootstrap index
+### Exercise C — Bootstrap the index
 
 ```http
 PUT /app-events-lab-000001
@@ -949,7 +949,7 @@ PUT /app-events-lab-000001
 }
 ```
 
-### Bài D — Index document
+### Exercise D — Index documents
 
 ```http
 POST /app-events-lab-write/_doc
@@ -959,9 +959,9 @@ POST /app-events-lab-write/_doc
 }
 ```
 
-Gửi thêm document để đạt ngưỡng docs hoặc size trong lab. max_age cần thời gian thực để đạt nếu không chỉnh điều kiện.
+Send additional documents to hit the lab docs or size threshold. `max_age` requires real elapsed time unless conditions are adjusted.
 
-### Bài E — Kiểm tra điều kiện
+### Exercise E — Check conditions
 
 ```http
 POST /app-events-lab-write/_rollover?dry_run=true
@@ -974,114 +974,114 @@ POST /app-events-lab-write/_rollover?dry_run=true
 }
 ```
 
-Ghi lại condition nào trả true/false. Không dự đoán kết quả trước khi gọi cluster.
+Record which conditions return `true` or `false`. Do not predict results before calling the cluster.
 
-### Bài F — Thực hiện rollover có điều kiện
+### Exercise F — Perform conditional rollover
 
-Nếu dry run cho thấy điều kiện đã đạt, có thể thực hiện request rollover có điều kiện hoặc chờ ILM xử lý. Kiểm tra alias sau thao tác:
+If the dry run shows conditions are met, you can send the conditional rollover request or wait for ILM to process it. Inspect the alias afterward:
 
 ```http
 GET /_alias/app-events-lab-write
 GET /_cat/indices/app-events-lab-*?v
 ```
 
-### Bài G — Kiểm tra ILM
+### Exercise G — Check ILM
 
 ```http
 GET /app-events-lab-*/_ilm/explain
 ```
 
-Xác minh index cũ được quản lý và index mới nhận lifecycle settings.
+Verify the old index is managed and the new index inherits the lifecycle settings.
 
-### Bài H — Ghi kết quả
+### Exercise H — Record results
 
-| Thử nghiệm | Giá trị quan sát |
+| Test item | Observed value |
 | --- | --- |
-| Primary shard size trước rollover | … |
-| Primary shard docs trước rollover | … |
+| Primary shard size before rollover | … |
+| Primary shard docs before rollover | … |
 | Index age | … |
-| max condition đạt | … |
-| min condition đạt | … |
-| Tên index cũ | … |
-| Tên index mới | … |
-| Write alias sau rollover | … |
+| `max` condition met | … |
+| `min` condition met | … |
+| Old index name | … |
+| New index name | … |
+| Write alias after rollover | … |
 | ILM phase/action/step | … |
 
-Ghi response thực tế của cluster.
+Record the actual cluster responses.
 
-## 23. Những lỗi thường gặp
+## 23. Common mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng max_size cho cấu hình mới | Dùng field đã deprecated trong Elasticsearch 9.3 | Ưu tiên max_primary_shard_size |
-| Nhầm max_size với shard lớn nhất | Dự đoán sai thời điểm rollover | Phân biệt tổng primary size và largest primary |
-| Cộng replica vào size condition | Tính ngưỡng sai | Chỉ dùng primary shard metrics |
-| Dùng max_docs như số docs của shard lớn nhất | Không kiểm soát được shard skew | Dùng max_primary_shard_docs nếu cần |
-| Nghĩ max_age dựa trên timestamp | Rollover sai kỳ vọng | Hiểu age theo creation time |
-| Quên min_docs | Rollover bị chặn | Kiểm tra tất cả min conditions |
-| Mong index rỗng rollover theo age | Index không rollover theo mặc định | Dùng min_docs: 0 nếu thật sự cần |
-| Alias thiếu write index | Ghi hoặc rollover thất bại | Đánh dấu is_write_index |
-| Tên bootstrap không có số cuối | Không thể tự tăng tên index theo quy tắc alias rollover | Dùng suffix số, ví dụ 000001 |
-| Thiếu rollover_alias setting | ILM không biết alias cần rollover | Gắn index.lifecycle.rollover_alias |
-| Ghi trực tiếp vào backing index | Ứng dụng phụ thuộc tên index cụ thể | Ghi qua alias hoặc data stream |
-| Chỉ rollover mà không retention | Index cũ tích lũy mãi | Thiết kế warm/cold/delete |
-| Cron và ILM cùng rollover | Tạo thao tác cạnh tranh | Chọn một cơ chế điều khiển |
-| Chọn ngưỡng quá thấp | Nhiều shard nhỏ | Benchmark ingest và shard size |
+| Using `max_size` in new configurations | Uses a field deprecated in Elasticsearch 9.3 | Prefer `max_primary_shard_size` |
+| Confusing `max_size` with largest shard | Mispredicts rollover timing | Distinguish total primary size from largest primary |
+| Adding replicas to size conditions | Miscalculates thresholds | Use primary shard metrics only |
+| Treating `max_docs` as largest shard doc count | Fails to control shard skew | Use `max_primary_shard_docs` when needed |
+| Assuming `max_age` uses document timestamp | Unexpected rollover timing | Understand age is from creation time |
+| Forgetting `min_docs` | Rollover gets blocked | Check all `min` conditions |
+| Expecting empty indices to roll over by age | Index does not roll over by default | Use `min_docs: 0` if genuinely required |
+| Alias missing write index | Writes or rollover fail | Mark `is_write_index` |
+| Bootstrap name lacks trailing number | Cannot auto-increment index name under alias rollover rules | Use a numeric suffix like `000001` |
+| Missing `rollover_alias` setting | ILM does not know which alias to roll over | Set `index.lifecycle.rollover_alias` |
+| Writing directly to backing index | Application depends on concrete index name | Write via alias or data stream |
+| Rollover without retention | Old indices accumulate indefinitely | Design warm/cold/delete phases |
+| Both cron and ILM performing rollover | Competing operations | Choose a single control mechanism |
+| Setting thresholds too low | Many tiny shards | Benchmark ingest and shard size |
 
-## 24. Checklist trước khi triển khai
+## 24. Pre-deployment checklist
 
-- [ ] Chọn alias hay data stream theo use case.
-- [ ] Xác định dữ liệu có append-only không.
-- [ ] Ước tính ingest bytes/ngày và docs/ngày.
-- [ ] Chọn số primary shards hợp lý.
-- [ ] Xác định ngưỡng max_primary_shard_size.
-- [ ] Xác định max_age cho workload ingest thấp.
-- [ ] Chọn max_docs hoặc max_primary_shard_docs khi cần.
-- [ ] Hiểu replica không được tính vào rollover size/docs.
-- [ ] Kiểm tra max_size nếu cluster còn phiên bản cũ; ưu tiên field mới.
-- [ ] Kiểm tra điều kiện min_* có chặn rollover không.
-- [ ] Kiểm tra hành vi index rỗng.
-- [ ] Gắn ILM policy vào template/index.
-- [ ] Với alias, cấu hình rollover_alias và write index.
-- [ ] Bootstrap index có suffix số.
-- [ ] Dùng dry_run trước khi thao tác thủ công.
-- [ ] Theo dõi Cat Indices, Cat Shards và ILM Explain.
-- [ ] Dành disk headroom cho index mới, merge và recovery.
-- [ ] Có retention policy cho index cũ.
-- [ ] Benchmark với dữ liệu và traffic gần production.
-- [ ] Ghi lại version Elasticsearch và API/condition đang dùng.
+- [ ] Chosen alias or data stream according to use case.
+- [ ] Confirmed whether data is append-only.
+- [ ] Estimated daily ingested bytes and docs.
+- [ ] Selected a reasonable primary shard count.
+- [ ] Determined `max_primary_shard_size` threshold.
+- [ ] Determined `max_age` for low-ingest workloads.
+- [ ] Chosen `max_docs` or `max_primary_shard_docs` where needed.
+- [ ] Understood that replicas are excluded from rollover size/docs.
+- [ ] Checked `max_size` if cluster runs an older version; prefer newer fields.
+- [ ] Verified `min_*` conditions do not block rollover.
+- [ ] Verified empty index behavior.
+- [ ] Attached ILM policy to template/index.
+- [ ] For aliases, configured `rollover_alias` and write index.
+- [ ] Bootstrapped index with numeric suffix.
+- [ ] Used `dry_run` before manual operations.
+- [ ] Monitored Cat Indices, Cat Shards, and ILM Explain.
+- [ ] Reserved disk headroom for new indices, merges, and recovery.
+- [ ] Configured a retention policy for old indices.
+- [ ] Benchmarked with production-like data and traffic.
+- [ ] Documented Elasticsearch version and APIs/conditions in use.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-check questions
 
-1. Rollover là gì và giải quyết vấn đề nào?
-2. Index alias khác data stream ra sao?
-3. Vì sao alias rollover cần write index?
-4. Tên index bootstrap cần đáp ứng quy tắc nào?
-5. max_primary_shard_size đo kích thước nào?
-6. max_size khác max_primary_shard_size ở điểm nào?
-7. Vì sao không cộng replica vào rollover size?
-8. max_age được tính từ thời điểm nào?
-9. max_docs khác max_primary_shard_docs ra sao?
-10. Document chưa refresh ảnh hưởng max_docs thế nào?
-11. Vì sao Elasticsearch có ngưỡng 200 triệu docs/shard?
-12. Khi có nhiều max conditions, điều kiện kết hợp theo logic nào?
-13. Nhiều min conditions kết hợp theo logic nào?
-14. Vì sao index rỗng không rollover theo mặc định?
-15. min_docs: 0 thay đổi hành vi gì?
-16. Khi nào nên dùng max_age cùng max_primary_shard_size?
-17. Vì sao time-based rollover có thể tạo shard nhỏ?
-18. ILM rollover action được đặt trong phase nào?
-19. Index template hỗ trợ rollover như thế nào?
-20. Data stream có lợi thế gì cho logs và metrics?
-21. dry_run của rollover API có tác dụng gì?
-22. Dùng API nào để xem kích thước từng primary shard?
-23. Dùng API nào để xem ILM step và lỗi?
-24. Vì sao rollover cần đi cùng retention policy?
-25. Những số liệu nào cần đo trước khi chọn ngưỡng production?
+1. What is rollover, and what problem does it solve?
+2. How does an index alias differ from a data stream?
+3. Why does alias rollover require a write index?
+4. What naming rule must a bootstrap index satisfy?
+5. What size does `max_primary_shard_size` measure?
+6. How does `max_size` differ from `max_primary_shard_size`?
+7. Why are replicas not added to rollover size?
+8. From what point in time is `max_age` measured?
+9. How does `max_docs` differ from `max_primary_shard_docs`?
+10. How do unrefreshed documents affect `max_docs`?
+11. Why does Elasticsearch have a 200-million-docs/shard threshold?
+12. When multiple `max` conditions are configured, what logic combines them?
+13. What logic combines multiple `min` conditions?
+14. Why do empty indices not roll over by default?
+15. What behavior does `min_docs: 0` change?
+16. When should you use `max_age` alongside `max_primary_shard_size`?
+17. Why can time-based rollover create small shards?
+18. Which phase hosts the ILM rollover action?
+19. How do index templates support rollover?
+20. What advantages do data streams offer for logs and metrics?
+21. What does `dry_run` on the rollover API do?
+22. Which API shows the size of each primary shard?
+23. Which API shows ILM steps and errors?
+24. Why must rollover be paired with a retention policy?
+25. Which metrics should be measured before choosing production thresholds?
 
-**Ghi nhớ:** Rollover tạo write index mới khi điều kiện đạt. Với điều kiện size, max_primary_shard_size đo primary shard lớn nhất, còn max_size đo tổng primary size và đã deprecated từ Elasticsearch 9.3. max_age đo tuổi index từ creation time; max_docs đo tổng document trên primary shards, còn max_primary_shard_docs đo shard có nhiều document nhất. Nhiều điều kiện max kết hợp OR, mọi điều kiện min phải đạt. Dùng ILM hoặc data stream lifecycle để tự động hóa, kiểm tra bằng dry run và theo dõi trạng thái thực tế trước khi chọn ngưỡng production.
+**Key takeaway:** Rollover creates a new write index when conditions are met. For size conditions, `max_primary_shard_size` measures the largest primary shard, whereas `max_size` measures total primary size and is deprecated as of Elasticsearch 9.3. `max_age` measures index age from creation time; `max_docs` counts documents across all primary shards, while `max_primary_shard_docs` measures the shard with the most documents. Multiple `max` conditions combine with OR, and all `min` conditions must be met. Use ILM or Data stream lifecycle to automate, verify with `dry_run`, and monitor actual cluster status before finalizing production thresholds.
 
-## Tài liệu tham khảo
+## References
 
 - [ILM Rollover action — Elasticsearch Reference](https://www.elastic.co/docs/reference/elasticsearch/index-lifecycle-actions/ilm-rollover)
 - [Index rollover and routing allocation — Elastic Docs](https://www.elastic.co/docs/manage-data/lifecycle/index-lifecycle-management/rollover)
@@ -1089,4 +1089,4 @@ Ghi response thực tế của cluster.
 - [Manage time-series data with data streams — Elastic Docs](https://www.elastic.co/docs/manage-data/lifecycle/index-lifecycle-management/tutorial-time-series-with-data-streams)
 - [Data stream lifecycle settings — Elasticsearch Reference](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/data-stream-lifecycle-settings)
 
-Tên field, điều kiện tương thích và khả năng lifecycle có thể thay đổi theo phiên bản hoặc loại deployment. Luôn xác nhận tài liệu đúng với cluster đang chạy.
+Field names, compatibility conditions, and lifecycle capabilities may vary by version or deployment type. Always confirm documentation for your running cluster.

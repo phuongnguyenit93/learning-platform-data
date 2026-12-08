@@ -1,30 +1,30 @@
-# Mảng LCP và thuật toán Kasai
+# The LCP Array and Kasai's Algorithm
 
-**LCP array (Longest Common Prefix array)** là mảng lưu độ dài **tiền tố chung dài nhất của hai hậu tố đứng kề nhau trong thứ tự từ điển**. Khi đã có **suffix array (SA)** của một chuỗi, thuật toán **Kasai** xây mảng LCP trong **O(n)** thời gian và O(n) bộ nhớ phụ.
+The **LCP array (Longest Common Prefix array)** stores the length of the **longest common prefix of two adjacent suffixes in lexicographic order**. Once a string's **suffix array (SA)** is built, **Kasai's algorithm** constructs the LCP array in **O(n)** time and O(n) auxiliary space.
 
-Đây là kiến thức nền tảng của **Xử lý chuỗi nâng cao**, được dùng để đếm substring phân biệt, tìm substring lặp dài nhất, giải truy vấn LCP của hai suffix, nghiên cứu các đoạn lặp và làm tiền xử lý cho nhiều bài toán ghép chuỗi.
+This is a foundational topic in **Advanced String Processing**, used to count distinct substrings, find the longest repeated substring, answer LCP queries between arbitrary suffixes, analyze repeated segments, and serve as preprocessing for many string-matching problems.
 
-Ba ý tưởng phải hiểu đúng:
+Three ideas must be understood clearly:
 
-1. **Suffix array** sắp xếp các hậu tố của chuỗi theo thứ tự từ điển.
-2. **LCP array** chỉ lưu LCP giữa **hai hậu tố kề nhau trong SA**, không phải hai vị trí kề nhau trong văn bản gốc.
-3. **Kasai** đi qua **vị trí bắt đầu hậu tố theo thứ tự gốc 0,1,...,n−1**, dùng mảng **rank** để biết vị trí của từng hậu tố trong SA và tái sử dụng số ký tự khớp đã biết.
+1. The **Suffix array** sorts the string's suffixes in lexicographic order.
+2. The **LCP array** stores only the LCP between **two adjacent suffixes in SA**, not two adjacent positions in the original text.
+3. **Kasai** iterates over **suffix starting positions in original order `0,1,...,n−1`**, using the **rank** array to find each suffix's location in SA and reusing already-known matched character counts.
 
-Câu ghi nhớ: **SA cho thứ tự, rank cho vị trí ngược, Kasai cho LCP giữa các suffix kề nhau trong SA.**
+Mnemonic: **SA gives order, rank gives inverse position, and Kasai gives LCP between adjacent suffixes in SA.**
 
-Trong bài, chỉ số Java đều bắt đầu từ **0** và xét chuỗi theo **UTF-16 code units**, tương ứng với String.length(), charAt(), substring() và compareTo(). Đây là định nghĩa cố ý: nếu đề yêu cầu vị trí theo Unicode code points, cần chuyển dữ liệu trước.
+In this lesson, Java indices are **0-based** and strings are processed by **UTF-16 code units**, matching `String.length()`, `charAt()`, `substring()`, and `compareTo()`. This is an intentional definition: if a problem requires positions by Unicode code points, the data must be converted beforehand.
 
-## 1. Suffix và thứ tự từ điển
+## 1. Suffixes and Lexicographic Order
 
-Với chuỗi s dài n, một **suffix** bắt đầu ở vị trí i được ký hiệu:
+For a string `s` of length n, a **suffix** starting at position i is denoted:
 
 **Sᵢ = s[i..n−1]**.
 
-Nó bao gồm ký tự tại i và kéo dài đến cuối chuỗi. Trong cách đánh chỉ số half-open của Java, hậu tố đó chính là **s.substring(i)**.
+It includes the character at i and runs to the end of the string. In Java's half-open indexing, that suffix is **`s.substring(i)`**.
 
-Ví dụ s = "banana", n=6:
+For `s = "banana"`, n=6:
 
-| Vị trí bắt đầu i | Suffix s[i..] |
+| Starting position i | Suffix s[i..] |
 | ---: | --- |
 | 0 | banana |
 | 1 | anana |
@@ -33,9 +33,9 @@ Ví dụ s = "banana", n=6:
 | 4 | na |
 | 5 | a |
 
-Sắp xếp suffix theo thứ tự từ điển chuẩn, với **chuỗi ngắn hơn đứng trước nếu là tiền tố của chuỗi dài hơn**:
+Sorting suffixes in standard lexicographic order, where **a shorter string precedes a longer one if it is its prefix**:
 
-| Rank từ điển r | SA[r] | Suffix |
+| Lexicographic rank r | SA[r] | Suffix |
 | ---: | ---: | --- |
 | 0 | 5 | a |
 | 1 | 3 | ana |
@@ -44,45 +44,45 @@ Sắp xếp suffix theo thứ tự từ điển chuẩn, với **chuỗi ngắn 
 | 4 | 4 | na |
 | 5 | 2 | nana |
 
-Mảng suffix array:
+Suffix array:
 
 **SA = [5, 3, 1, 0, 4, 2]**.
 
-SA[r] là **vị trí bắt đầu của suffix đứng thứ r**, không phải ký tự hay thứ tự xuất hiện của chúng trong chuỗi gốc.
+`SA[r]` is the **starting position of the r-th suffix**, not a character or its original position order in the string.
 
-### Không tự thêm ký tự sentinel vào chuỗi gốc
+### Do Not Append an Actual Sentinel Character to the Original String
 
-Một số thuật toán xây suffix array sử dụng ký tự kết thúc đặc biệt, ví dụ '$', và cả hậu tố rỗng. Trong bài này, chúng ta **không thêm sentinel thật** và **không đưa suffix rỗng vào SA**: có đúng n hậu tố bắt đầu tại 0..n−1.
+Some suffix array algorithms append a special terminator character, such as `'$'`, along with the empty suffix. In this lesson, we **do not append a real sentinel** and **do not include the empty suffix in SA**: there are exactly n suffixes starting at `0..n−1`.
 
-Khi xây SA bằng so sánh cặp rank, phần nằm ngoài cuối chuỗi được xem là **rank ảo −1**, nhỏ hơn mọi giá trị ký tự hợp lệ. Đây chỉ là quy ước so sánh, không thêm ký tự nào vào dữ liệu gốc.
+When building SA by comparing rank pairs, positions past the end of the string receive a **virtual rank −1**, smaller than every valid character value. This is solely a comparison convention and adds no character to the original data.
 
-Nếu một bài dùng SA dài n+1 có suffix rỗng, mảng LCP sẽ khác chỉ số. Trước khi dùng công thức phải xác định quy ước.
+If a problem uses an SA of length n+1 containing the empty suffix, the LCP array indices will shift. Verify the convention before applying formulas.
 
-## 2. LCP của hai chuỗi và hai suffix
+## 2. LCP of Two Strings and Two Suffixes
 
-**LCP(A,B)** là số ký tự liên tiếp giống nhau tính từ **đầu** hai chuỗi.
+**LCP(A,B)** is the number of consecutive matching characters from the **beginning** of two strings.
 
-Ví dụ:
+Examples:
 
-- LCP("anana","ana") = **3** vì cùng bắt đầu bằng "ana".
-- LCP("banana","nana") = **0** vì ký tự đầu khác.
-- LCP("aaaa","aa") = **2**.
-- LCP("abc","abc") = **3**.
-- LCP("abc","abx") = **2**.
+- `LCP("anana","ana") = 3` because both begin with `"ana"`.
+- `LCP("banana","nana") = 0` because their first characters differ.
+- `LCP("aaaa","aa") = 2`.
+- `LCP("abc","abc") = 3`.
+- `LCP("abc","abx") = 2`.
 
-Định nghĩa:
+Definition:
 
-**LCP(Sᵢ,Sⱼ) = số k lớn nhất sao cho s[i..i+k) = s[j..j+k).**
+**LCP(Sᵢ,Sⱼ) = largest k such that s[i..i+k) = s[j..j+k).**
 
-Không được vượt phần cuối của một trong hai hậu tố:
+It cannot extend past the end of either suffix:
 
 **0 ≤ LCP(Sᵢ,Sⱼ) ≤ min(n−i,n−j)**.
 
-Nếu i=j thì hai hậu tố giống nhau:
+If i=j, the two suffixes are identical:
 
 **LCP(Sᵢ,Sᵢ)=n−i**.
 
-Trong Java, phép tính LCP trực tiếp của hai suffix có thể dùng vòng while:
+In Java, computing the LCP of two suffixes directly can use a `while` loop:
 
 ~~~java
 int k = 0;
@@ -93,23 +93,23 @@ while (i + k < s.length()
 }
 ~~~
 
-Cách trực tiếp có thể tốn O(n) cho một cặp. Mảng LCP cho **toàn bộ những cặp kề nhau trong SA** được Kasai xây tổng cộng trong **O(n)**, không phải O(n²).
+The direct method can take O(n) for a single pair. The LCP array for **all adjacent pairs in SA** is built by Kasai in **O(n)** total time, not O(n²).
 
-## 3. Định nghĩa mảng LCP theo quy ước của bài
+## 3. LCP Array Definition Under This Lesson's Convention
 
-Có nhiều biến thể chỉ số, nên cần ghi rõ:
+Several indexing variants exist, so let us state ours explicitly:
 
 **LCP[0]=0**.
 
-Với **1≤r<n**:
+For **1≤r<n**:
 
-**LCP[r] = LCP(suffix bắt đầu tại SA[r−1], suffix bắt đầu tại SA[r]).**
+**LCP[r] = LCP(suffix starting at SA[r−1], suffix starting at SA[r]).**
 
-Nói cách khác, LCP[r] đo mức khớp của hậu tố ở **hàng r−1 với hàng r trong suffix array**.
+In other words, `LCP[r]` measures the match between the suffix at **row r−1 and row r in the suffix array**.
 
-Với s="banana":
+For `s="banana"`:
 
-| r | SA[r] | Suffix | LCP[r] với suffix hàng trước |
+| r | SA[r] | Suffix | LCP[r] with preceding row's suffix |
 | ---: | ---: | --- | ---: |
 | 0 | 5 | a | 0 |
 | 1 | 3 | ana | 1 |
@@ -118,23 +118,23 @@ Với s="banana":
 | 4 | 4 | na | 0 |
 | 5 | 2 | nana | 2 |
 
-Vậy:
+So:
 
 **LCP = [0, 1, 3, 0, 0, 2]**.
 
-Ví dụ LCP[2]=3 vì SA[1]=3 ("ana") và SA[2]=1 ("anana") có tiền tố chung "ana".
+For example, `LCP[2]=3` because `SA[1]=3` (`"ana"`) and `SA[2]=1` (`"anana"`) share the common prefix `"ana"`.
 
-LCP[5]=2 vì SA[4]=4 ("na") và SA[5]=2 ("nana") có tiền tố chung "na".
+`LCP[5]=2` because `SA[4]=4` (`"na"`) and `SA[5]=2` (`"nana"`) share the common prefix `"na"`.
 
-### Một quy ước khác
+### Another Convention
 
-Một số sách dùng **height[r] = LCP(SA[r],SA[r+1])** cho 0≤r<n−1. Khi đó mảng có n−1 phần tử, hoặc thêm giá trị 0 ở cuối.
+Some textbooks define **`height[r] = LCP(SA[r],SA[r+1])`** for `0≤r<n−1`. That array has n−1 elements, or a trailing 0.
 
-Hai định nghĩa **dịch nhau một vị trí**. Mã Java và tất cả công thức bên dưới chỉ dùng **LCP[0]=0, LCP[r]=LCP(SA[r−1],SA[r])**.
+The two definitions are **shifted by one position**. The Java code and all formulas below strictly use **`LCP[0]=0, LCP[r]=LCP(SA[r−1],SA[r])`**.
 
-## 4. Vì sao tính từng LCP một cách ngây thơ là chậm?
+## 4. Why Is Computing Each LCP Naively Slow?
 
-Sau khi đã có SA, một cách đơn giản là:
+Once SA is built, a naive approach is:
 
 ~~~text
 for r = 1 .. n-1:
@@ -147,7 +147,7 @@ for r = 1 .. n-1:
     LCP[r] = k
 ~~~
 
-Nếu chuỗi có nhiều ký tự lặp, các cặp suffix có thể chung tiền tố dài. Ví dụ:
+If the string has many repeated characters, adjacent suffix pairs can share long prefixes. For example:
 
 ~~~text
 s = aaaaa
@@ -160,21 +160,21 @@ aaaaa
 LCP = [0,1,2,3,4]
 ~~~
 
-Cách tính ngây thơ thực hiện 1+2+3+4 phép so khớp thành công, và tổng quát có thể tốn **Θ(n²)** với một chuỗi "aaaa...a" dài n.
+Naive computation performs `1+2+3+4` successful character matches, and in general can take **Θ(n²)** on a string `"aaaa...a"` of length n.
 
-Kasai tránh việc **khởi tạo k=0 rồi quét lại từ đầu** ở mọi cặp. Nó dùng một bất biến đặc biệt: khi chuyển từ suffix bắt đầu i sang suffix bắt đầu i+1, **độ dài LCP cần kiểm tra thường không nhỏ hơn giá trị đã biết trừ 1**.
+Kasai avoids **resetting k=0 and rescanning from scratch** for every pair. It relies on a special invariant: when moving from the suffix starting at i to the suffix starting at i+1, **the LCP length to check is never smaller than the already-known value minus 1**.
 
-## 5. Mảng rank: phép ánh xạ ngược của SA
+## 5. The rank Array: Inverse Mapping of SA
 
-Đặt:
+Define:
 
-**rank[i] = vị trí r sao cho SA[r]=i**.
+**rank[i] = position r such that SA[r]=i**.
 
-Như vậy:
+Thus:
 
-**rank[SA[r]] = r** và **SA[rank[i]] = i**.
+**rank[SA[r]] = r** and **SA[rank[i]] = i**.
 
-Với "banana", SA=[5,3,1,0,4,2]:
+For `"banana"`, `SA=[5,3,1,0,4,2]`:
 
 | i | Suffix | rank[i] |
 | ---: | --- | ---: |
@@ -187,56 +187,56 @@ Với "banana", SA=[5,3,1,0,4,2]:
 
 **rank = [3,2,5,1,4,0]**.
 
-Lưu ý rank ở đây là **inverse suffix array**. Trong thuật toán xây SA bằng doubling, cũng có một mảng rank tạm đại diện cho **nhóm tương đương của các tiền tố độ dài 2ᵏ**. Hai loại rank có liên quan nhưng **không nên trộn lẫn** khi giải thích/cài đặt:
+Note that `rank` here is the **inverse suffix array**. In SA construction by doubling, there is also a temporary `rank` array representing **equivalence classes of prefixes of length 2ᵏ**. Although related, the two must **not be conflated** when explaining or implementing:
 
-- **Doubling rank:** tạm thay đổi khi xây SA.
-- **Inverse SA rank:** mảng cuối cùng để Kasai biết vị trí của suffix trong SA.
+- **Doubling rank:** changes temporarily during SA construction.
+- **Inverse SA rank:** final array telling Kasai a suffix's position in SA.
 
-### Tra suffix đứng trước trong thứ tự từ điển
+### Looking Up the Preceding Suffix in Lexicographic Order
 
-Nếu rank[i]=r>0, suffix đứng ngay trước Sᵢ trong SA bắt đầu ở:
+If `rank[i]=r>0`, the suffix immediately preceding `Sᵢ` in SA starts at:
 
 **j=SA[r−1]**.
 
-Kasai so Sᵢ với Sⱼ. Nếu rank[i]=0, suffix Sᵢ là nhỏ nhất theo từ điển, không có suffix đứng trước; không cần so và đặt h=0.
+Kasai compares `Sᵢ` with `Sⱼ`. If `rank[i]=0`, suffix `Sᵢ` is lexicographically smallest and has no preceding suffix; no comparison is needed and we set `h=0`.
 
-## 6. Ý tưởng cốt lõi của Kasai: giảm k nhiều nhất một đơn vị
+## 6. Kasai's Core Idea: Decreasing k by at Most One
 
-Giả sử tại suffix bắt đầu i, ta đã biết **LCP(Sᵢ, suffix đứng trước nó trong SA)=h**, h>0.
+Suppose at the suffix starting at i, we know **`LCP(Sᵢ, its predecessor in SA)=h`**, with `h>0`.
 
-Gọi suffix đứng trước Sᵢ là Sⱼ. Vì h>0, hai suffix bắt đầu bằng cùng một ký tự. Sau khi **bỏ ký tự đầu**, ta có:
+Let the predecessor of `Sᵢ` be `Sⱼ`. Since `h>0`, both suffixes start with the same character. After **dropping the first character**, we get:
 
-**Sᵢ₊₁ và Sⱼ₊₁ có ít nhất h−1 ký tự đầu bằng nhau.**
+**`Sᵢ₊₁` and `Sⱼ₊₁` share at least their first `h−1` characters.**
 
-Từ Sⱼ < Sᵢ và hai suffix có ký tự đầu giống nhau, suy ra **Sⱼ₊₁ < Sᵢ₊₁** theo thứ tự từ điển.
+From `Sⱼ < Sᵢ` and equal first characters, it follows that **`Sⱼ₊₁ < Sᵢ₊₁`** in lexicographic order.
 
-Suffix đứng trước **ngay sát** Sᵢ₊₁ trong SA là phần tử lớn nhất trong các suffix nhỏ hơn Sᵢ₊₁. Khi một suffix nhỏ hơn Sᵢ₊₁ đã chung prefix dài h−1, suffix đứng sát Sᵢ₊₁ cũng phải có ít nhất prefix dài ấy, do **các chuỗi có cùng tiền tố dài k tạo thành một đoạn liên tiếp trong thứ tự từ điển**.
+The **immediate** predecessor of `Sᵢ₊₁` in SA is the largest among all suffixes smaller than `Sᵢ₊₁`. Since some suffix smaller than `Sᵢ₊₁` already shares a prefix of length `h−1`, the immediate predecessor of `Sᵢ₊₁` must also share at least that prefix, because **strings sharing a prefix of length k form a contiguous range in lexicographic order**.
 
-Do đó:
+Therefore:
 
-**LCP của Sᵢ₊₁ với suffix đứng sát nó trong SA ≥ h−1**, nếu h>0.
+**LCP of `Sᵢ₊₁` with its immediate predecessor in SA ≥ h−1**, whenever `h>0`.
 
-Nói cách khác, khi tăng vị trí xuất phát từ i lên i+1, ta không cần so lại h−1 ký tự đầu đã biết chắc chắn bằng nhau.
+In other words, when advancing the starting position from i to i+1, we do not need to re-compare the first `h−1` characters already guaranteed to match.
 
-### Cách duy trì biến k
+### Maintaining Variable k
 
-- Sau khi tính xong LCP của suffix i, nếu k>0 thì **k--** trước khi xử lý suffix i+1.
-- Trong suffix kế tiếp, dùng k làm **cận dưới ban đầu**, rồi so thêm từng ký tự trong vòng while.
-- Nếu suffix i đang có rank 0, đặt k=0 vì không có suffix đứng trước trong SA.
+- After computing LCP for suffix i, if `k>0`, execute **`k--`** before processing suffix i+1.
+- For the next suffix, use `k` as the **initial lower bound**, then compare further characters in the `while` loop.
+- If suffix i has rank 0, set `k=0` since it has no predecessor in SA.
 
-Ký hiệu k trong Kasai là **số ký tự đang biết khớp**, không phải vị trí suffix hoặc số vòng xây SA.
+In Kasai, `k` denotes the **number of characters currently known to match**, not a suffix position or doubling round index.
 
-### Chi tiết quan trọng
+### Important Details
 
-Đừng lấy nguyên k từ cặp cũ mà không giảm 1. Hai suffix mới đã bỏ một ký tự đầu, nên chỉ còn đảm bảo **k−1** ký tự đầu trùng.
+Do not carry `k` over from the old pair without subtracting 1. Both new suffixes dropped one leading character, so only **`k−1`** leading characters are guaranteed to match.
 
-Đừng giảm k xuống âm: dùng **if(k>0) k--**.
+Do not let `k` go negative: use **`if(k>0) k--`**.
 
-Đừng thay rank[i] bằng rank[i−1]; Kasai duyệt suffix theo **i=0..n−1**, còn suffix đứng trước trong thứ tự từ điển là **SA[rank[i]−1]**.
+Do not replace `rank[i]` with `rank[i−1]`; Kasai iterates over suffixes by **`i=0..n−1`**, while the lexicographic predecessor is **`SA[rank[i]−1]`**.
 
-## 7. Pseudocode Kasai: O(n) sau khi có SA
+## 7. Kasai Pseudocode: O(n) Given SA
 
-Giả sử s có n ký tự và SA là một **hoán vị chính xác của 0..n−1** đã sắp suffix theo từ điển.
+Assume s has n characters and SA is a **valid permutation of `0..n−1`** sorted lexicographically by suffix.
 
 ~~~text
 KASAI(s, SA):
@@ -270,291 +270,291 @@ KASAI(s, SA):
     return LCP
 ~~~
 
-**Điểm mấu chốt:** vòng for **duyệt i theo thứ tự vị trí gốc**, không duyệt r theo thứ tự SA. Nhờ vậy khi chuyển từ i sang i+1, tính chất k giảm tối đa 1 mới áp dụng được.
+**Key point:** the `for` loop **iterates i in original text order**, not r in SA order. Only when moving from i to i+1 does the property that k decreases by at most 1 apply.
 
-Nếu làm vòng ngoài trên r=0..n−1, các hậu tố kế tiếp theo SA có thể bắt đầu ở những vị trí gốc rất xa nhau. Khi đó không có quyền tái sử dụng k theo công thức trên.
+If the outer loop iterated over `r=0..n−1`, consecutive suffixes in SA could start at arbitrary distant text positions, so reusing k via that formula would be invalid.
 
-### Dữ liệu cần có
+### Required Data
 
-- s: chuỗi gốc.
-- SA: suffix array đã sắp đúng.
-- rank: inverse SA.
-- LCP: output, độ dài n.
-- k: số ký tự khớp được duy trì.
+- `s`: original string.
+- `SA`: properly sorted suffix array.
+- `rank`: inverse SA.
+- `LCP`: output array, length n.
+- `k`: maintained matched-character count.
 
-Cả rank và LCP đều chiếm O(n) bộ nhớ. Không cần lưu một bản String riêng cho mỗi suffix.
+Both `rank` and `LCP` take O(n) memory. There is no need to store separate `String` objects for each suffix.
 
-## 8. Truy vết Kasai với "banana"
+## 8. Tracing Kasai on "banana"
 
-Ta có:
+We have:
 
 ~~~text
 s     = banana
 SA    = [5, 3, 1, 0, 4, 2]
 rank  = [3, 2, 5, 1, 4, 0]
 
-LCP sau khi tinh xong = [0, 1, 3, 0, 0, 2]
+Final LCP = [0, 1, 3, 0, 0, 2]
 ~~~
 
-Đi từng **i trong chuỗi gốc**:
+Stepping through **i in the original string**:
 
-| i | Suffix i | rank[i] | j=SA[rank[i]−1] | So khớp | LCP[rank[i]] | k sau giảm |
+| i | Suffix i | rank[i] | j=SA[rank[i]−1] | Comparison | LCP[rank[i]] | k after decrement |
 | ---: | --- | ---: | ---: | --- | ---: | ---: |
 | 0 | banana | 3 | 1 | banana / anana | 0 | 0 |
 | 1 | anana | 2 | 3 | anana / ana | 3 | 2 |
 | 2 | nana | 5 | 4 | nana / na | 2 | 1 |
 | 3 | ana | 1 | 5 | ana / a | 1 | 0 |
 | 4 | na | 4 | 0 | na / banana | 0 | 0 |
-| 5 | a | 0 | — | không có predecessor | — | 0 |
+| 5 | a | 0 | — | no predecessor | — | 0 |
 
-Lưu ý thứ tự **điền mảng LCP** là các vị trí r: **3,2,5,1,4**, không phải 1,2,3,4,5.
+Notice the order in which **`LCP` entries are filled** is at indices r: **`3,2,5,1,4`**, not `1,2,3,4,5`.
 
-Ví dụ khi i=1, LCP=3, Kasai giảm k còn 2. Khi i=2, suffix "nana" và predecessor "na" đã chắc chắn trùng **hai ký tự đầu**, nên có thể nhận LCP=2 mà không cần bắt đầu so lại từ vị trí 0.
+For example, when i=1, `LCP=3`, and Kasai decrements k to 2. At i=2, suffix `"nana"` and predecessor `"na"` are already guaranteed to match in their **first two characters**, so `LCP=2` is obtained without restarting comparisons from position 0.
 
-### Kiểm tra cách đọc bảng
+### How to Read the Table
 
-Cột "k sau giảm" là k **chuẩn bị cho vòng i+1**, không phải giá trị LCP vừa lưu. Giá trị thật của LCP tại rank[i] được ghi **trước khi giảm**.
+The column "k after decrement" is `k` **prepared for iteration i+1**, not the stored LCP value. The true LCP value at `rank[i]` is recorded **before decrementing**.
 
-## 9. Chứng minh Kasai chạy O(n)
+## 9. Proving Kasai Runs in O(n)
 
-Điều dễ gây nhầm: trong Kasai vẫn có một vòng **while so từng ký tự** bên trong một vòng for n phần tử. Nhưng **không phải mọi vòng while đều bắt đầu k từ 0**, nên tổng không thành O(n²).
+A common source of confusion: Kasai still has a character-comparing **`while` loop** inside an n-element `for` loop. However, **not every `while` loop starts k from 0**, so the total does not become O(n²).
 
-Xét biến k:
+Examine variable k:
 
-1. Ban đầu k=0.
-2. Mỗi lần vòng while so thành công một cặp ký tự, k tăng đúng 1.
-3. Sau mỗi suffix, thuật toán giảm k **nhiều nhất 1** (hoặc reset k=0 nếu rank[i]=0).
-4. Trong mọi trạng thái, 0≤k≤n.
-5. Do k không thể âm, tổng số lần tăng k trên n vòng ngoài bị chặn bởi **O(n)**, cộng phần tăng ban đầu tối đa n và những lần giảm tổng tối đa n. Lần reset k=0 chỉ có thể xảy ra khi xử lý đúng **một suffix nhỏ nhất** trong SA, nên không tạo nhiều lần reset lớn.
+1. Initially k=0.
+2. Each successful character match in the `while` loop increments k by 1.
+3. After each suffix, the algorithm decrements k by **at most 1** (or resets k=0 if `rank[i]=0`).
+4. In every state, `0≤k≤n`.
+5. Since k cannot be negative, the total number of increments of k across all n outer iterations is bounded by **O(n)**: any increments must be paid for by at most n unit decrements plus a final remainder of at most n. Resetting k=0 happens only for the **single smallest suffix** in SA, so it causes at most one reset.
 
-Mỗi vòng ngoài còn có tối đa một phép so ký tự không thành công hoặc chạm cuối chuỗi trước khi dừng while.
+Each outer iteration also performs at most one mismatching comparison or boundary termination before exiting the `while` loop.
 
-Vậy tổng phép so là O(n), và cả thuật toán:
+Thus total comparisons are O(n), and the entire algorithm is:
 
 **Kasai time = O(n)**.
 
-Bộ nhớ thêm:
+Extra memory:
 
 **rank[n] + LCP[n] = O(n)**.
 
-### Phân biệt với thời gian dựng suffix array
+### Distinguishing from Suffix Array Construction Time
 
-Kasai yêu cầu **SA đã có sẵn**. Nếu tạo SA bằng một thuật toán mất O(n log²n), rồi mới chạy Kasai O(n), toàn pipeline vẫn có tổng thời gian:
+Kasai requires **SA to already be available**. If SA is built using an O(n log²n) algorithm and then Kasai runs in O(n), the whole pipeline still takes:
 
 **O(n log²n + n) = O(n log²n)**.
 
-Không được viết “thuật toán trong ví dụ dựng cả SA và LCP trong O(n)” khi phần dựng SA có chi phí cao hơn.
+Do not state “the example algorithm builds both SA and LCP in O(n)” when SA construction has a higher cost.
 
-Các thuật toán xây SA nâng cao như SA-IS hoặc DC3 có thể đạt O(n) theo mô hình phù hợp, nhưng **Kasai không tự xây SA**.
+Advanced SA algorithms like SA-IS or DC3 can achieve O(n) in suitable models, but **Kasai itself does not build SA**.
 
-## 10. Dựng suffix array cho demo: doubling
+## 10. Building the Suffix Array for the Demo: Doubling
 
-Để có chương trình Java tự chạy độc lập, bài này dùng thuật toán **prefix doubling** xây SA trước khi gọi Kasai.
+To make a standalone runnable Java program, this lesson uses **prefix doubling** to build SA before calling Kasai.
 
-Ở vòng có độ dài khối k:
+In the round with block length k:
 
-- Mỗi suffix được so bằng cặp:
+- Each suffix is compared by the pair:
 
 **(rank[i], rank[i+k])**,
 
-trong đó phần ngoài chuỗi có rank **−1**.
+where out-of-bounds positions receive rank **−1**.
 
-- Hai cặp được so từ điển: thành phần đầu trước, nếu bằng nhau thì thành phần sau.
-- Sau khi sắp xếp vị trí suffix theo cặp, cấp rank nhóm mới: những cặp bằng nhau nhận cùng rank; cặp khác nhau nhận rank mới.
-- Nhân đôi k: 1,2,4,8,... đến khi các rank phân biệt hết hoặc độ dài khối đủ bao phủ chuỗi.
+- Two pairs are compared lexicographically: first component first, second component on ties.
+- After sorting suffix positions by pairs, assign new group ranks: equal pairs get the same rank; differing pairs get a new rank.
+- Double k: `1,2,4,8,...` until all ranks are distinct or the block length covers the string.
 
-Mỗi vòng so các cặp rank độ dài O(1). Bản Java dùng **Arrays.sort(Integer[], comparator)**, mất **O(n log n)** cho mỗi vòng; có O(log n) vòng:
+Each round compares rank pairs in O(1). The Java code uses **`Arrays.sort(Integer[], comparator)`**, taking **O(n log n)** per round; across O(log n) rounds:
 
-**Time build SA = O(n log²n)**, **extra memory O(n)** ngoài những đối tượng boxed Integer[] của Java.
+**SA build time = O(n log²n)**, **extra memory O(n)** besides Java's boxed `Integer[]` objects.
 
-Nếu dùng radix/counting sort để sắp các cặp rank trong mỗi vòng, có thể xây SA trong **O(n log n)** với giả thiết bảng chữ cái và phép toán số nguyên phù hợp.
+If radix/counting sort is used to sort rank pairs each round, SA can be built in **O(n log n)** under appropriate alphabet and integer-operation assumptions.
 
-### Một chi tiết dễ sai khi có tie
+### A Subtle Bug on Ties
 
-Khi hai cặp rank bằng nhau, comparator phải trả **0**. Nếu dùng vị trí i để phá tie trong comparator rồi **cũng dùng comparator đó để gán nhóm rank mới**, ta có thể tách những cặp thực ra tương đương thành hai rank khác nhau.
+When two rank pairs are equal, the comparator must return **0**. If position i is used to break ties inside the comparator and **that same comparator is used to assign new rank groups**, equivalent pairs may get split into different ranks.
 
-Trong code, phần gán nhóm chỉ xét **hai thành phần rank** của cặp, không xét vị trí i như một tiêu chí phân biệt.
+In the code, group assignment inspects only the **two rank components** of the pair, not position i as a distinguishing key.
 
-### Tại sao rank ngoài chuỗi = −1?
+### Why Is Out-of-Bounds Rank = −1?
 
-Vì mọi rank ký tự hợp lệ đều không âm. Khi một hậu tố kết thúc sớm hơn, đoạn ngoài cuối được xem nhỏ hơn ký tự tiếp theo của hậu tố dài; đảm bảo quy tắc **chuỗi ngắn hơn đứng trước nếu là tiền tố của chuỗi dài hơn**.
+Because all valid character ranks are nonnegative. When a suffix ends earlier, the missing tail is considered smaller than the next character of a longer suffix, ensuring **a shorter prefix string comes before a longer string**.
 
-## 11. Ứng dụng 1 — đếm số substring phân biệt
+## 11. Application 1 — Counting Distinct Substrings
 
-Một chuỗi dài n có:
+A string of length n has:
 
-**n(n+1)/2** đoạn substring không rỗng nếu phân biệt theo **vị trí bắt đầu và kết thúc**, chưa loại các đoạn có nội dung trùng.
+**n(n+1)/2** nonempty substrings if distinguished by **start and end positions**, before deduplicating identical contents.
 
-Một suffix bắt đầu tại i có **n−i tiền tố không rỗng**; mỗi tiền tố ấy là một substring của chuỗi gốc.
+A suffix starting at i has **n−i nonempty prefixes**, each being a substring of the original string.
 
-Khi duyệt các suffix theo SA từ nhỏ đến lớn, những prefix của suffix ở rank r mà **đã xuất hiện trước đó** có độ dài từ 1 đến **LCP[r]**. Vì vậy suffix này đóng góp:
+Traversing suffixes in SA from smallest to largest, prefixes of the suffix at rank r that **appeared previously** have lengths 1 through **`LCP[r]`**. Thus this suffix contributes:
 
-**(n−SA[r]) − LCP[r]** substring mới.
+**(n−SA[r]) − LCP[r]** new substrings.
 
-Cộng tất cả:
+Summing over all suffixes:
 
 **distinctSubstrings(s) = n(n+1)/2 − Σ LCP[r]**.
 
-### Ví dụ "banana"
+### Example "banana"
 
-n=6, tổng substring theo vị trí:
+n=6, total positional substrings:
 
 **6·7/2 = 21**.
 
-LCP=[0,1,3,0,0,2], tổng LCP:
+`LCP=[0,1,3,0,0,2]`, sum of LCP:
 
 **0+1+3+0+0+2=6**.
 
-Vậy số substring khác nhau:
+Thus distinct substrings:
 
 **21−6=15**.
 
-### Ví dụ "aaaaa"
+### Example "aaaaa"
 
-Có tổng 5·6/2=15 đoạn theo vị trí nhưng các substring khác nhau chỉ là:
+Total positional segments `5·6/2=15`, yet distinct substrings are only:
 
-"a", "aa", "aaa", "aaaa", "aaaaa".
+`"a"`, `"aa"`, `"aaa"`, `"aaaa"`, `"aaaaa"`.
 
-LCP=[0,1,2,3,4], tổng 10. Kết quả:
+`LCP=[0,1,2,3,4]`, sum 10. Result:
 
 **15−10=5**.
 
-### Lưu ý overflow trong Java
+### Overflow Warning in Java
 
-Công thức nên dùng **long**:
+The formula should use **`long`**:
 
 ~~~java
 long total = (long) n * (n + 1L) / 2L;
 for (int h : lcp) total -= h;
 ~~~
 
-Nếu viết n*(n+1)/2 bằng **int**, phép nhân có thể overflow ngay cả khi kết quả thực vẫn nằm trong long.
+If written `n*(n+1)/2` using **`int`**, multiplication can overflow even when the final result fits in `long`.
 
-## 12. Ứng dụng 2 — substring lặp dài nhất
+## 12. Application 2 — Longest Repeated Substring
 
-Một substring xuất hiện tại **hai vị trí bắt đầu khác nhau** khi và chỉ khi nó là tiền tố chung của ít nhất hai suffix.
+A substring occurs at **two different starting positions** if and only if it is a common prefix of at least two suffixes.
 
-Theo thứ tự từ điển, những suffix chung một prefix tạo thành một đoạn liên tiếp. Nếu có hai suffix chung prefix dài L, trong đoạn SA giữa chúng sẽ có ít nhất một **cặp kề nhau** chung prefix dài ≥L.
+In lexicographic order, suffixes sharing a prefix form a contiguous range. If two suffixes share a prefix of length L, the SA segment between them contains at least one **adjacent pair** sharing a prefix of length ≥L.
 
-Vậy:
+Thus:
 
-**Độ dài longest repeated substring = max LCP[r]**, với r=1..n−1.
+**Longest repeated substring length = max LCP[r]**, over `r=1..n−1`.
 
-Để lấy một substring minh họa, tìm một r có LCP[r] lớn nhất và lấy:
+To obtain an illustrative substring, find an r maximizing `LCP[r]` and extract:
 
-**s.substring(SA[r], SA[r]+LCP[r])**.
+**`s.substring(SA[r], SA[r]+LCP[r])`**.
 
-### Ví dụ
+### Examples
 
-- "banana": max LCP=3, substring lặp dài nhất **"ana"**, xuất hiện ở các vị trí 1 và 3.
-- "mississippi": max LCP=4, substring lặp dài nhất **"issi"**, xuất hiện ở các vị trí 1 và 4.
-- "aaaaa": max LCP=4, substring lặp dài nhất **"aaaa"**, xuất hiện ở 0 và 1.
-- "abc": max LCP=0, không có substring **không rỗng** lặp lại.
+- `"banana"`: max LCP=3, longest repeated substring **`"ana"`**, occurring at positions 1 and 3.
+- `"mississippi"`: max LCP=4, longest repeated substring **`"issi"`**, occurring at positions 1 and 4.
+- `"aaaaa"`: max LCP=4, longest repeated substring **`"aaaa"`**, occurring at 0 and 1.
+- `"abc"`: max LCP=0, no repeated **nonempty** substring.
 
-Trong định nghĩa này, hai lần xuất hiện **được phép chồng lấp**. Nếu bài yêu cầu hai đoạn **không giao nhau**, không thể chỉ lấy max LCP; phải kiểm tra thêm khoảng cách vị trí.
+Under this definition, the two occurrences **are allowed to overlap**. If a problem requires two **disjoint** segments, taking max LCP alone is **insufficient**; position separation must also be checked.
 
-### Khi có nhiều đáp án
+### When Multiple Answers Exist
 
-Có thể có nhiều substring cùng độ dài tối đa. Bản Java quét LCP từ trái sang phải và chỉ cập nhật khi tìm thấy độ dài **lớn hơn**, trả một đáp án xác định theo thứ tự duyệt.
+Multiple substrings may tie for maximum length. The Java code scans LCP from left to right and updates only on **strictly greater** lengths, returning a deterministic answer based on traversal order.
 
-Nếu đề yêu cầu **đáp án nhỏ nhất từ điển** khi hòa, cần nêu và chứng minh tie-breaking phù hợp; nếu yêu cầu vị trí xuất hiện nhỏ nhất thì dùng tiêu chí khác.
+If a problem requires the **lexicographically smallest** answer on ties, state and prove the appropriate tie-breaking rule; if it asks for the earliest occurrence, use a different criterion.
 
-## 13. Ứng dụng 3 — LCP của hai suffix bất kỳ bằng RMQ
+## 13. Application 3 — LCP of Any Two Suffixes Using RMQ
 
-Mảng LCP trực tiếp chỉ chứa LCP giữa **hai suffix kề nhau trong SA**. Nhưng ta có thể tìm LCP của hai suffix bắt đầu ở vị trí **i và j bất kỳ**.
+The LCP array directly stores only the LCP of **adjacent suffixes in SA**. However, we can find the LCP of two suffixes starting at **any positions i and j**.
 
-Gọi:
+Let:
 
 **a=rank[i]**, **b=rank[j]**.
 
-Giả sử a<b. Khi đó:
+Assume `a<b`. Then:
 
 **LCP(Sᵢ,Sⱼ) = min(LCP[a+1], LCP[a+2], ..., LCP[b])**.
 
-Nếu a>b, đổi chỗ hai rank. Nếu i=j, đáp án là **n−i**.
+If `a>b`, swap the two ranks. If `i=j`, the answer is **`n−i`**.
 
-### Vì sao dùng min?
+### Why Take the Minimum?
 
-Các suffix được sắp theo từ điển. Mọi chuỗi trong một khoảng SA từ rank a tới rank b đều chia sẻ với hai đầu khoảng một prefix dài ít nhất bằng **minimum của các LCP kề nhau** trên khoảng đó.
+Suffixes are sorted lexicographically. Every string in the SA interval from rank a to rank b shares with both endpoints a prefix at least as long as the **minimum of the adjacent LCPs** over that interval.
 
-Ngược lại, nếu hai đầu chia sẻ prefix dài L thì mọi suffix nằm giữa chúng trong thứ tự từ điển cũng có prefix dài L. Vì vậy tất cả LCP kề nhau trong khoảng ít nhất L.
+Conversely, if the two endpoints share a prefix of length L, every suffix between them in lexicographic order also has that prefix of length L. Hence all adjacent LCPs in the range are at least L.
 
-Hai chiều suy ra đẳng thức.
+Both directions establish equality.
 
-### Ví dụ với "banana"
+### Example with "banana"
 
-SA=[5,3,1,0,4,2], rank=[3,2,5,1,4,0], LCP=[0,1,3,0,0,2].
+`SA=[5,3,1,0,4,2]`, `rank=[3,2,5,1,4,0]`, `LCP=[0,1,3,0,0,2]`.
 
-- LCP suffix bắt đầu **1** ("anana") và **3** ("ana"): rank lần lượt 2 và 1, min(LCP[2])=**3**.
-- LCP suffix bắt đầu **2** ("nana") và **4** ("na"): rank 5 và 4, min(LCP[5])=**2**.
-- LCP suffix bắt đầu **0** ("banana") và **2** ("nana"): rank 3 và 5, min(LCP[4],LCP[5])=min(0,2)=**0**.
-- LCP suffix bắt đầu **0** với chính nó: **n−0=6**.
+- LCP of suffixes starting at **1** (`"anana"`) and **3** (`"ana"`): ranks are 2 and 1, `min(LCP[2])=3`.
+- LCP of suffixes starting at **2** (`"nana"`) and **4** (`"na"`): ranks 5 and 4, `min(LCP[5])=2`.
+- LCP of suffixes starting at **0** (`"banana"`) and **2** (`"nana"`): ranks 3 and 5, `min(LCP[4],LCP[5])=min(0,2)=0`.
+- LCP of suffix starting at **0** with itself: **`n−0=6`**.
 
 ### Range Minimum Query (RMQ)
 
-Để hỏi minimum trên nhiều đoạn LCP:
+To query minimums over many LCP intervals:
 
-- **Quét trực tiếp:** O(n) mỗi query, không cần cấu trúc phụ.
-- **Segment Tree:** tiền xử lý O(n), query O(log n), thêm O(n) bộ nhớ.
-- **Sparse Table:** tiền xử lý O(n log n), query **O(1)**, thêm O(n log n) bộ nhớ, phù hợp vì mảng LCP **tĩnh** sau khi xây.
+- **Direct scan:** O(n) per query, no extra structure.
+- **Segment Tree:** O(n) preprocessing, O(log n) query, O(n) extra space.
+- **Sparse Table:** O(n log n) preprocessing, **O(1)** query, O(n log n) extra space, well suited because the LCP array is **static** once built.
 
-Mã Java dùng **Sparse Table** để minh họa truy vấn LCP hai suffix O(1) sau tiền xử lý.
+The Java code uses a **Sparse Table** to demonstrate O(1) LCP queries for two suffixes after preprocessing.
 
-### Cảnh báo ở công thức chỉ số
+### Index Formula Warning
 
-Đoạn RMQ là:
+The RMQ interval is:
 
-**[min(rank[i],rank[j])+1, max(rank[i],rank[j])]**, hai đầu **bao gồm**.
+**`[min(rank[i],rank[j])+1, max(rank[i],rank[j])]`**, **inclusive** on both ends.
 
-Nếu dùng [a,b] thay vì [a+1,b] theo định nghĩa LCP[0]=0 thì có thể nhận 0 sai cho những suffix thực sự có prefix chung.
+Using `[a,b]` instead of `[a+1,b]` under `LCP[0]=0` can erroneously return 0 for suffixes that actually share a common prefix.
 
-## 14. Ứng dụng 4 — so sánh hai đoạn, tìm kiếm và cấu trúc nâng cao
+## 14. Application 4 — Comparing Slices, Searching, and Advanced Structures
 
-### So sánh hai substring cùng độ dài
+### Comparing Two Equal-Length Substrings
 
-Với hai đoạn [i,i+len) và [j,j+len), cả hai nằm trong chuỗi, ta có thể hỏi:
+Given two valid slices `[i,i+len)` and `[j,j+len)` within the string, we can ask:
 
 **LCP(Sᵢ,Sⱼ) ≥ len**?
 
-Nếu đúng thì hai đoạn bằng nhau. Với rank + RMQ đã chuẩn bị, phép kiểm tra này O(1).
+If true, the two slices are equal. With `rank + RMQ` prepared, this check takes O(1).
 
-Nếu hỏi **thứ tự từ điển** của hai substring, cần so ký tự đầu tiên sau phần prefix chung, trừ khi một đoạn hết trước. Có thể dùng LCP để tìm vị trí khác nhau đầu tiên trong O(1) sau tiền xử lý.
+If asking for **lexicographic order** of two substrings, compare the first character after their common prefix, unless one slice ends first. LCP finds the first differing position in O(1) after preprocessing.
 
-### Tìm pattern bằng suffix array
+### Searching a Pattern Using Suffix Array
 
-Sau khi có SA, dùng **hai phép binary search** trên thứ tự suffix để tìm khoảng các suffix bắt đầu bằng pattern:
+Once SA is built, use **two binary searches** over suffix order to locate the range of suffixes starting with `pattern`:
 
-- Mọi suffix có prefix bằng pattern tạo thành **một đoạn liên tiếp** trong SA.
-- Lấy lower bound và upper bound theo comparator tiền tố đúng quy tắc.
-- Với mỗi so sánh trực tiếp pattern-suffix có thể cần O(m) ký tự, nên tìm khoảng có thể mất **O(m log n)**.
+- Every suffix having `pattern` as a prefix forms **one contiguous range** in SA.
+- Compute lower bound and upper bound with a proper prefix comparator.
+- Because each direct pattern-suffix comparison may inspect O(m) characters, finding the range can take **O(m log n)**.
 
-Có thể tối ưu hơn bằng LCP hoặc cấu trúc khác, nhưng đây là ứng dụng của SA; Kasai **không tự thay thế binary search**.
+This can be optimized further with LCP or other structures, which is an application of SA; Kasai **does not itself replace binary search**.
 
-### Các đề nâng cao liên quan
+### Related Advanced Problems
 
-- Longest common substring giữa hai chuỗi: xây **generalized suffix array** cho chuỗi ghép có ký tự phân cách/sentinel an toàn, kiểm tra LCP của suffix thuộc hai chuỗi khác nhau.
-- Tìm số substring xuất hiện ít nhất k lần: phân tích các cửa sổ/khoảng SA có LCP tối thiểu đủ lớn.
-- Lexicographically smallest repeated substring: kết hợp LCP và quy tắc tie.
-- Phân tích độ lặp và dựng cấu trúc khoảng LCP.
-- Suffix tree: có liên hệ sâu với SA+LCP; nhưng không nên coi một vector LCP là toàn bộ suffix tree mà không xây cấu trúc tương ứng.
+- Longest common substring between two strings: build a **generalized suffix array** for the concatenated string with safe separator/sentinels, checking LCP of suffixes from different strings.
+- Finding substrings occurring at least k times: analyze SA windows/intervals with sufficiently large minimum LCP.
+- Lexicographically smallest repeated substring: combine LCP with tie-breaking rules.
+- Analyzing periodicity and building LCP interval structures.
+- Suffix tree: deeply connected to SA+LCP; however, one should not equate an LCP vector alone with a full suffix tree without constructing the corresponding structure.
 
-### Separator cho nhiều chuỗi
+### Separators for Multiple Strings
 
-Nếu ghép A + '#' + B, ký tự '#' phải **không xung đột với dữ liệu gốc**. Chọn dấu '#' một cách tùy tiện có thể sai nếu input cũng chứa '#'. Một cách an toàn hơn là làm việc trên dãy **mã số nguyên** với các sentinel phân biệt nằm ngoài bảng chữ cái, hoặc escape/encode dữ liệu.
+If concatenating `A + '#' + B`, the character `'#'` must **not collide with original data**. Arbitrarily picking `'#'` can fail if the input also contains `'#'`. A safer approach operates on **integer code sequences** using distinct sentinels outside the alphabet, or escapes/encodes the data.
 
-## 15. Java 17+: chương trình hoàn chỉnh SA + Kasai + Sparse Table
+## 15. Java 17+: Complete Program SA + Kasai + Sparse Table
 
-Chương trình dưới đây tạo:
+The program below builds:
 
-1. **SA** bằng prefix doubling + Arrays.sort comparator: O(n log²n).
-2. **LCP** bằng thuật toán **Kasai: O(n)**.
-3. **rank** cuối để tra vị trí suffix trong SA: O(n).
-4. **Sparse Table RMQ** trên LCP: O(n log n) tiền xử lý, O(1) query.
-5. Hàm đếm distinct substrings và lấy longest repeated substring.
+1. **SA** via prefix doubling + `Arrays.sort` comparator: O(n log²n).
+2. **LCP** via **Kasai's algorithm: O(n)**.
+3. Final **rank** to locate suffixes in SA: O(n).
+4. **Sparse Table RMQ** on LCP: O(n log n) preprocessing, O(1) query.
+5. Methods to count distinct substrings and extract the longest repeated substring.
 
-Đây là chương trình **độc lập**, chỉ dùng thư viện chuẩn Java 17, không cần nhập stdin. Để tránh mơ hồ, mọi vị trí kết quả là **chỉ số UTF-16 0-based**; chuỗi rỗng có SA=[] và LCP=[].
+This is a **standalone** program using only the Java 17 standard library, needing no stdin. To avoid ambiguity, all output positions are **0-based UTF-16 indices**; an empty string has `SA=[]` and `LCP=[]`.
 
-**Lưu tệp: KasaiLcpDemo.java**
+**Save file: `KasaiLcpDemo.java`**
 
 ~~~java
 import java.util.Arrays;
@@ -808,14 +808,14 @@ public class KasaiLcpDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng **JDK 17 trở lên**:
+Compile/run with **JDK 17 or newer**:
 
 ~~~bash
 javac -encoding UTF-8 KasaiLcpDemo.java
 java KasaiLcpDemo
 ~~~
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ~~~text
 banana SA: [5, 3, 1, 0, 4, 2]
@@ -849,36 +849,36 @@ empty distinct: 0
 empty longest repeat: (none)
 ~~~
 
-### Các lựa chọn cài đặt cần hiểu
+### Implementation Choices to Understand
 
-**buildSuffixArray** nhận String và trả một hoán vị SA của 0..n−1. Dùng rank của ký tự UTF-16 và ghép đôi rank ở vị trí cách k, với sentinel ảo −1 ở ngoài cuối chuỗi.
+**buildSuffixArray** takes a `String` and returns an SA permutation of `0..n−1`. It uses UTF-16 character ranks and pairs ranks at offset k, with virtual sentinel −1 past the end of the string.
 
-**buildKasai** nhận SA và tính LCP[0]=0; nếu rank[i]>0, so suffix i với suffix tại SA[rank[i]−1]. Biến k giảm tối đa 1 sau mỗi vòng. Độ phức tạp của **riêng hàm này** là O(n).
+**buildKasai** takes SA and computes `LCP[0]=0`; if `rank[i]>0`, it compares suffix i with `SA[rank[i]−1]`. Variable k decreases by at most 1 after each iteration. The complexity of **this function alone** is O(n).
 
-**SparseMin** lưu min trên các khoảng có độ dài 2ᵏ; dùng hai khoảng phủ [left,right] để trả min O(1). Vì phép min là **idempotent**, hai khoảng phủ có thể chồng lên nhau mà không làm thay đổi đáp án.
+**SparseMin** stores minimums over intervals of length `2ᵏ`; it uses two intervals covering `[left,right]` to answer min in O(1). Because `min` is **idempotent**, the two covering intervals may overlap without changing the answer.
 
-**Index.lcpSuffixes** không nhận vị trí rank; nó nhận **hai vị trí bắt đầu trong String gốc**. Nó tự đổi sang rank, rồi gọi RMQ đúng đoạn.
+**Index.lcpSuffixes** does not take rank positions; it takes **two starting positions in the original `String`**. It converts them to ranks, then invokes RMQ on the proper range.
 
-**Index.distinctSubstrings** dùng long để chứa n(n+1)/2 mà không tràn int.
+**Index.distinctSubstrings** uses `long` to hold `n(n+1)/2` without `int` overflow.
 
-**Index.longestRepeated** trả chuỗi rỗng nếu không có đoạn không rỗng lặp lại. Hàm không trả vị trí xuất hiện hay yêu cầu hai lần xuất hiện không chồng lấp.
+**Index.longestRepeated** returns an empty string if no nonempty repeated segment exists. It does not return occurrence positions or require two occurrences to be non-overlapping.
 
-### Quy tắc chạy với input lớn
+### Running with Large Inputs
 
-Code này ưu tiên dễ học, không tối ưu tối đa. Arrays.sort(Integer[]) tạo boxed references, comparator được gọi nhiều lần; với n rất lớn có thể tốn thời gian/RAM. Trong bài đòi hiệu năng cao, cân nhắc radix/counting sort cho doubling hoặc thuật toán xây SA tuyến tính, và dùng primitive arrays.
+This code prioritizes readability over maximum optimization. `Arrays.sort(Integer[])` allocates boxed references and invokes the comparator repeatedly; for very large n, time and RAM usage can be significant. In high-performance tasks, consider radix/counting sort for doubling or a linear-time SA algorithm, using primitive arrays.
 
-Nếu chỉ cần LCP array sau khi **đề đã cho s và SA**, bỏ hẳn bước buildSuffixArray; Kasai vẫn chạy O(n). Nếu cần RMQ mà hạn chế RAM, dùng Segment Tree thay cho Sparse Table.
+If only the LCP array is needed when **the problem already gives s and SA**, skip `buildSuffixArray`; Kasai still runs in O(n). If RMQ is needed under tight RAM constraints, use a Segment Tree instead of a Sparse Table.
 
-## 16. Ví dụ thứ hai: "mississippi"
+## 16. Second Example: "mississippi"
 
-Với s="mississippi", n=11:
+For `s="mississippi"`, n=11:
 
 ~~~text
 SA  = [10,7,4,1,0,9,8,6,3,5,2]
 LCP = [0,1,1,4,0,0,1,0,2,1,3]
 ~~~
 
-Các hậu tố đầu theo thứ tự:
+Sorted suffixes:
 
 ~~~text
 i
@@ -894,29 +894,29 @@ ssippi
 ssissippi
 ~~~
 
-Đoạn **"issi"** xuất hiện trong cả suffix bắt đầu tại 4 và suffix bắt đầu tại 1:
+The segment **`"issi"`** appears in both the suffix starting at 4 and the suffix starting at 1:
 
-- S₄="issippi".
-- S₁="ississippi".
-- LCP của chúng là **4**.
+- `S₄="issippi"`.
+- `S₁="ississippi"`.
+- Their LCP is **4**.
 
-Vì vậy mảng LCP có giá trị 4 ở rank của cặp kề nhau này; đó cũng là giá trị LCP lớn nhất, suy ra substring lặp dài nhất có độ dài 4.
+Thus the LCP array has value 4 at the rank of this adjacent pair; it is also the maximum LCP value, so the longest repeated substring has length 4.
 
-Tổng substring theo vị trí: **11·12/2=66**.
+Total positional substrings: **11·12/2=66**.
 
-Tổng LCP: **13**.
+Sum of LCP: **13**.
 
-Số substring phân biệt: **66−13=53**.
+Distinct substrings: **66−13=53**.
 
-### Lưu ý với các cặp LCP bằng nhau
+### Note on Equal LCP Values
 
-Mảng LCP có thể chứa nhiều phần tử cùng giá trị. Điều này không có nghĩa đó là cùng một substring: cần nhìn thêm suffix tương ứng hoặc nội dung prefix.
+The LCP array can contain multiple entries with the same value. That does not mean they correspond to the same substring: you must inspect the respective suffixes or prefix contents.
 
-Từ **LCP[r]=k**, ta chỉ biết hai suffix kề nhau có chung **ít nhất đúng k ký tự đầu (và không chung ký tự tiếp theo khi cả hai còn ký tự)**. Muốn biết substring cụ thể, lấy prefix dài k từ một trong hai suffix ấy.
+From **`LCP[r]=k`**, we only know two adjacent suffixes share **exactly the first k characters (and differ at the next character whenever both have characters left)**. To inspect the substring itself, take the length-k prefix of either suffix.
 
-## 17. Trường hợp toàn ký tự giống nhau
+## 17. All-Identical-Characters Case
 
-Cho s="aaaaa":
+Given `s="aaaaa"`:
 
 ~~~text
 suffixes sorted:
@@ -930,205 +930,205 @@ SA  = [4,3,2,1,0]
 LCP = [0,1,2,3,4]
 ~~~
 
-Đây là bài kiểm tra rất tốt:
+This is an excellent test case:
 
-- Nếu Kasai khởi tạo k=0 mỗi vòng, số ký tự phải so tăng lên đáng kể, lộ lỗi tối ưu thời gian.
-- Nếu đặt rank sentinel sai, có thể sắp suffix dài trước suffix ngắn.
-- Nếu quên giới hạn i+k<n hoặc j+k<n, sẽ truy cập ngoài String.
-- Nếu dùng quy ước LCP lệch chỉ số, kết quả có thể là [1,2,3,4,0] thay vì [0,1,2,3,4].
-- Distinct substring phải là **5**, không phải 15.
-- Longest repeated substring là **"aaaa"**, được phép chồng lấp khi xuất hiện tại 0 và 1.
+- If Kasai resets `k=0` every iteration, the number of comparisons rises sharply, exposing the time-complexity bug.
+- If the sentinel rank is wrong, longer suffixes may be sorted before shorter ones.
+- If bounds `i+k<n` or `j+k<n` are forgotten, out-of-bounds access occurs.
+- If an index-shifted LCP convention is used, output may become `[1,2,3,4,0]` instead of `[0,1,2,3,4]`.
+- Distinct substrings must be **5**, not 15.
+- Longest repeated substring is **`"aaaa"`**, with overlapping occurrences at 0 and 1 allowed.
 
-Với chuỗi rỗng, không có suffix bắt đầu ở vị trí hợp lệ:
+For the empty string, there are no suffixes starting at valid positions:
 
-**SA=[]**, **LCP=[]**, **distinct=0**, **longestRepeated=""**.
+**`SA=[]`**, **`LCP=[]`**, **`distinct=0`**, **`longestRepeated=""`**.
 
-Với một ký tự, SA=[0], LCP=[0], distinct=1, không có repeated substring không rỗng.
+For a single character, `SA=[0]`, `LCP=[0]`, `distinct=1`, and there is no nonempty repeated substring.
 
-## 18. Unicode, sentinel, dấu cách và ký tự đặc biệt
+## 18. Unicode, Sentinels, Whitespace, and Special Characters
 
-Java String được lưu theo **UTF-16 code units**. Khi có ký tự ngoài BMP như emoji, một ký tự hiển thị có thể chiếm **hai char**.
+Java `String` is stored in **UTF-16 code units**. With non-BMP characters like emoji, one displayed character can occupy **two `char`s**.
 
-Trong demo:
+In the demo:
 
-- s.length() đếm code units.
-- Mọi SA[r] là chỉ số char 0-based.
-- LCP[r] là **số code units**, không nhất thiết là số code points hiển thị.
-- String.compareTo() và comparator theo charAt dùng cùng thứ tự code units.
+- `s.length()` counts code units.
+- Every `SA[r]` is a 0-based `char` index.
+- `LCP[r]` is the **number of code units**, not necessarily displayed code points.
+- `String.compareTo()` and the `charAt` comparator use the same code-unit ordering.
 
-Điều này nhất quán cho chương trình, nhưng nếu bài yêu cầu vị trí theo Unicode code points, cần:
+This is consistent for the program, but if a problem asks for positions in Unicode code points, you must:
 
-1. Chuyển String sang **int[] codePoints**.
-2. Xây suffix array trên dãy số nguyên ấy.
-3. Chạy Kasai trên int[].
-4. Chuyển chỉ số trở lại UTF-16 offset nếu cần truy cập String gốc.
+1. Convert `String` to **`int[] codePoints`**.
+2. Build the suffix array on that integer sequence.
+3. Run Kasai on `int[]`.
+4. Map indices back to UTF-16 offsets if accessing the original `String`.
 
-### Chuỗi hiển thị giống nhau nhưng mã Unicode khác nhau
+### Visually Identical Strings with Different Unicode Encodings
 
-Ví dụ chữ có dấu có thể được biểu diễn bằng **một code point dựng sẵn** hoặc **chữ cơ sở cộng dấu kết hợp**. Hai cách có thể trông như nhau nhưng không bằng nhau ở cấp code units.
+For example, accented characters can be represented as **one precomposed code point** or **a base letter plus a combining mark**. Both look identical yet differ at the code-unit level.
 
-Muốn tìm theo **ngữ nghĩa Unicode đã chuẩn hóa**, cần thống nhất normalization (như NFC) **trước khi** xây SA/LCP. Khi chuẩn hóa có thể thay đổi độ dài và vị trí chỉ số, nên phải xác định rõ điều đề bài muốn.
+To match under **normalized Unicode semantics**, apply consistent normalization (such as NFC) **before** building SA/LCP. Because normalization can change lengths and index positions, clarify what the problem expects.
 
-### Dấu xuống dòng, khoảng trắng, ký tự 0
+### Newlines, Spaces, Null Characters
 
-Suffix array không cần dữ liệu chỉ là chữ cái a..z. Bản doubling so sánh theo mã UTF-16, nên các khoảng trắng và ký tự điều khiển cũng có thể được sắp xếp hợp lệ.
+Suffix arrays do not restrict data to letters `a..z`. Doubling compares UTF-16 codes, so whitespace and control characters are also sorted validly.
 
-Virtual sentinel rank −1 khác với ký tự mã 0 thật; vì vậy một String chứa ký tự NUL cũng không bị nhầm với kết thúc chuỗi.
+Virtual sentinel rank −1 differs from an actual character code 0; thus a `String` containing NUL characters will never be mistaken for end-of-string.
 
-## 19. Các lỗi phổ biến khi học Kasai
+## 19. Common Mistakes When Learning Kasai
 
-1. **Hiểu LCP[r] là LCP của vị trí r và r−1 trong chuỗi gốc**, thay vì của SA[r] và SA[r−1].
-2. **Nhầm SA[r] là rank của suffix bắt đầu r**, trong khi SA[r] là vị trí bắt đầu suffix thứ r.
-3. **Không xây inverse rank[]**, rồi tìm vị trí suffix trong SA bằng duyệt O(n) ở mỗi vòng.
-4. **Duyệt suffix theo r của SA**, nhưng dùng tối ưu k-- vốn chỉ đúng khi tăng vị trí gốc i.
-5. **Lấy j=SA[rank[i]+1]** dù quy ước đang dùng predecessor SA[rank[i]−1].
-6. **Không xử lý rank[i]=0**, truy cập SA[-1].
-7. **Quên k-- sau khi lưu LCP**, khiến lcp tiếp theo bị tính quá lớn.
-8. **Giảm k xuống âm** khi k=0.
-9. **Reset k=0 cho mọi i**, làm mất ưu thế tuyến tính.
-10. **Không kiểm tra giới hạn i+k<n và j+k<n**, truy cập ngoài.
-11. **Dùng LCP[0] không nhất quán**, làm sai RMQ hoặc công thức đếm substring.
-12. **Bỏ +1 trong RMQ [rankLow+1,rankHigh]**, đưa cả một LCP không thuộc đoạn.
-13. **Trả min LCP của cả mảng cho mọi cặp suffix**, thay vì đúng khoảng giữa hai rank.
-14. **Không xử lý i=j trong truy vấn LCP**, tạo khoảng RMQ rỗng dù đáp án là n−i.
-15. **Coi max LCP là longest repeated non-overlapping substring**, mặc dù hai lần xuất hiện có thể chồng nhau.
-16. **Đếm distinct bằng tổng n−SA[r] nhưng không trừ LCP[r]**, đếm trùng prefix cũ.
-17. **Dùng int cho n(n+1)/2**, gây overflow với n lớn.
-18. **Nhầm thời gian Kasai O(n) với thời gian toàn pipeline có build SA**.
-19. **Dùng sentinel ký tự có thể xuất hiện trong dữ liệu**, sai thứ tự suffix.
-20. **Cho mọi cặp rank bằng nhau thành rank khác nhau trong doubling**, phá việc so prefix.
-21. **Đánh giá mã Java Arrays.sort comparator là O(n log n) cho toàn bộ SA**, quên có O(log n) vòng doubling.
-22. **Nhầm ký tự Unicode code point với UTF-16 char positions**, làm output lệch khi có emoji.
-23. **Dùng String.substring ở mọi lần so suffix trong construction**, tạo cấp phát nhiều và tốn thời gian.
-24. **Chỉ thử "banana" mà không thử "aaaaa", chuỗi rỗng, một ký tự, ký tự trùng nhau**.
-25. **So chính xác nội dung longestRepeated khi có nhiều đáp án hòa mà không xét tie-break**, báo sai cho một kết quả vẫn hợp lệ.
-26. **Quên rằng SA có n hậu tố không rỗng nếu không thêm sentinel**, làm sai kích thước mảng.
-27. **Trộn lẫn giá trị LCP (số ký tự) với vị trí trong SA**, dẫn tới so sánh chỉ số sai.
-28. **Dùng binary search theo pattern nhưng so comparator toàn suffix sai quy ước prefix**, bỏ sót kết quả có pattern là tiền tố.
-29. **Giữ SA/LCP cũ sau khi chỉnh sửa ký tự của chuỗi**, dù dữ liệu tiền xử lý đã lỗi thời.
-30. **Kết luận mọi substring chung có thể đọc trực tiếp từ max LCP một cặp**, bỏ qua yêu cầu nhiều lần xuất hiện hay nhiều chuỗi.
+1. **Thinking `LCP[r]` is the LCP of positions r and r−1 in the original string**, instead of `SA[r]` and `SA[r−1]`.
+2. **Confusing `SA[r]` with the rank of suffix starting at r**, whereas `SA[r]` is the starting position of the r-th suffix.
+3. **Not building inverse `rank[]`**, and instead searching for a suffix's position in SA via an O(n) scan per iteration.
+4. **Iterating suffixes by SA index r**, while applying the `k--` optimization that is only valid when incrementing original position i.
+5. **Picking `j=SA[rank[i]+1]`** despite using predecessor convention `SA[rank[i]−1]`.
+6. **Failing to handle `rank[i]=0`**, accessing `SA[-1]`.
+7. **Forgetting `k--` after saving LCP**, causing subsequent LCP values to be overstated.
+8. **Decrementing `k` below zero** when `k=0`.
+9. **Resetting `k=0` for every i**, losing linear time.
+10. **Omitting bounds `i+k<n` and `j+k<n`**, causing out-of-bounds access.
+11. **Using `LCP[0]` inconsistently**, breaking RMQ or substring-counting formulas.
+12. **Omitting `+1` in RMQ `[rankLow+1,rankHigh]`**, including an irrelevant LCP outside the range.
+13. **Returning the minimum LCP of the entire array for every suffix pair**, instead of the exact range between the two ranks.
+14. **Not handling `i=j` in LCP queries**, producing an empty RMQ interval when the answer is `n−i`.
+15. **Treating max LCP as longest non-overlapping repeated substring**, even though occurrences can overlap.
+16. **Counting distinct substrings as sum of `n−SA[r]` without subtracting `LCP[r]`**, double-counting earlier prefixes.
+17. **Using `int` for `n(n+1)/2`**, causing overflow on large n.
+18. **Confusing Kasai's O(n) time with the entire pipeline including SA construction**.
+19. **Using a character sentinel that can appear in the data**, breaking suffix order.
+20. **Assigning distinct ranks to equal rank pairs in doubling**, breaking prefix comparisons.
+21. **Evaluating Java's `Arrays.sort` comparator SA build as O(n log n)**, forgetting the O(log n) doubling rounds.
+22. **Confusing Unicode code points with UTF-16 char positions**, shifting outputs when emoji appear.
+23. **Calling `String.substring` on every suffix comparison during construction**, creating excessive allocations and overhead.
+24. **Testing only `"banana"` without testing `"aaaaa"`, empty string, single character, or repeated symbols**.
+25. **Comparing exact string content for `longestRepeated` when ties exist without considering tie-breaking**, rejecting an equally valid answer.
+26. **Forgetting SA has n nonempty suffixes when no sentinel is appended**, mis-sizing arrays.
+27. **Mixing up LCP values (character counts) with positions in SA**, leading to invalid index comparisons.
+28. **Using binary search for pattern matching with a full-suffix comparator violating prefix convention**, missing suffixes where the pattern is a prefix.
+29. **Keeping old SA/LCP after modifying characters in the string**, when preprocessed data is stale.
+30. **Concluding every common substring can be read straight from a single pair's max LCP**, ignoring multiple occurrences or multiple strings.
 
-## 20. Chiến lược kiểm thử độc lập
+## 20. Independent Testing Strategy
 
-Cần xác minh **cả suffix array lẫn mảng Kasai**, vì Kasai có thể làm đúng với một SA đúng nhưng kết quả pipeline vẫn sai nếu SA được sắp sai.
+Both the **suffix array and Kasai's array** must be verified, because Kasai can work properly on a valid SA while the pipeline still fails if SA itself is wrongly ordered.
 
-Với chuỗi ngắn, tạo oracle không tối ưu:
+For short strings, write a non-optimized oracle:
 
-1. Sinh các vị trí 0..n−1.
-2. Sắp xếp các vị trí bằng cách so **toàn bộ s.substring(i)** theo lex order.
-3. Với mỗi cặp suffix kề trong SA oracle, đếm LCP từ ký tự đầu tới khi khác hoặc hết chuỗi.
-4. So **SA** và **LCP** của code với hai mảng oracle.
-5. Kiểm tra rank[SA[r]]=r và SA[rank[i]]=i.
-6. Với nhiều cặp i,j, so **lcpSuffixes(i,j)** với LCP tính trực tiếp.
-7. Đếm distinct substrings bằng **HashSet<String>** của mọi s.substring(i,j) trên n nhỏ, rồi so với công thức.
-8. Tìm longest repeat bằng vét cạn cặp vị trí i<j, so **độ dài** với max LCP; xác nhận chuỗi kết quả thật sự xuất hiện ở ít nhất hai vị trí.
+1. Generate positions `0..n−1`.
+2. Sort positions by comparing **full `s.substring(i)`** in lexicographic order.
+3. For each adjacent suffix pair in the oracle SA, count LCP from the first character until mismatch or end of string.
+4. Compare the code's **SA** and **LCP** against both oracle arrays.
+5. Verify `rank[SA[r]]=r` and `SA[rank[i]]=i`.
+6. Over many pairs `i,j`, compare **`lcpSuffixes(i,j)`** against directly computed LCP.
+7. Count distinct substrings using a **`HashSet<String>`** of every `s.substring(i,j)` for small n, and compare with the formula.
+8. Find longest repeat by brute-forcing pairs `i<j`, comparing **length** against max LCP; verify the returned string truly occurs at least twice.
 
-### Các ca nên thử
+### Cases to Test
 
-| Chuỗi | Điều kiểm tra |
+| String | What it verifies |
 | --- | --- |
-| "" | SA/LCP đều rỗng, distinct=0 |
-| "a" | SA=[0], LCP=[0], distinct=1 |
-| "banana" | SA=[5,3,1,0,4,2], LCP=[0,1,3,0,0,2] |
-| "aaaaa" | SA=[4,3,2,1,0], LCP=[0,1,2,3,4] |
-| "mississippi" | LRS="issi", distinct=53 |
-| "abracadabra" | LRS="abra", distinct=54 |
-| "abababab" | LCP tăng theo các nhóm hậu tố |
-| "zZ0" | thứ tự chữ hoa/thường/số theo UTF-16 |
-| "😀a😀" | chỉ số, LCP tính theo UTF-16 |
-| "a\u0000a" | ký tự code unit 0 thật, không trùng sentinel ảo |
+| `""` | SA/LCP both empty, distinct=0 |
+| `"a"` | SA=[0], LCP=[0], distinct=1 |
+| `"banana"` | SA=[5,3,1,0,4,2], LCP=[0,1,3,0,0,2] |
+| `"aaaaa"` | SA=[4,3,2,1,0], LCP=[0,1,2,3,4] |
+| `"mississippi"` | LRS="issi", distinct=53 |
+| `"abracadabra"` | LRS="abra", distinct=54 |
+| `"abababab"` | LCP grows across suffix groups |
+| `"zZ0"` | uppercase/lowercase/digit order in UTF-16 |
+| `"😀a😀"` | indices and LCP measured in UTF-16 |
+| `"a\u0000a"` | real code unit 0, no collision with virtual sentinel |
 
-### Tại sao oracle độc lập?
+### Why Is the Oracle Independent?
 
-Nếu oracle tính LCP bằng chính hàm Kasai, cả hai có thể mắc cùng lỗi k--. So suffix bằng **substring trực tiếp** và LCP bằng **vòng lặp từng ký tự** dùng cơ chế khác hẳn, dễ phát hiện sai số.
+If the oracle computed LCP using Kasai itself, both could share the same `k--` bug. Comparing suffixes via **direct `substring`** and LCP via a **character-by-character loop** uses a completely different mechanism, easily exposing off-by-one errors.
 
-Với dữ liệu dài, oracle brute-force quá chậm; chọn **n nhỏ nhưng nhiều cấu hình ngẫu nhiên**, đủ bắt lỗi indexing và các điều kiện biên. Sau đó thử thêm chuỗi dài dạng lặp để kiểm tra runtime.
+For long data, brute-force oracles are too slow; use **small n with many random configurations** to catch indexing bugs and boundary cases, then test long repeated strings to check runtime behavior.
 
-### Property testing
+### Property Testing
 
-Hai thuộc tính đặc biệt mạnh:
+Two especially strong properties:
 
-**SA là một hoán vị:** mọi giá trị từ 0 đến n−1 xuất hiện đúng một lần.
+**SA is a permutation:** every value from 0 to n−1 appears exactly once.
 
-**Suffixes tăng chặt theo lex order:** với mọi r>0, s.substring(SA[r−1]) < s.substring(SA[r]) vì các vị trí bắt đầu khác nhau cho các suffix **khác nhau** của một chuỗi hữu hạn (hai suffix có thể có nội dung bằng nhau không? Nếu độ dài khác nhau thì không thể, nên thứ tự là chặt).
+**Suffixes strictly increase in lexicographic order:** for all `r>0`, `s.substring(SA[r−1]) < s.substring(SA[r])` because different starting positions yield **distinct** suffixes of a finite string (can two suffixes have equal content? Not if their lengths differ, so the order is strict).
 
-Mọi LCP[r] phải thỏa:
+Every `LCP[r]` must satisfy:
 
-**0≤LCP[r]≤min(n−SA[r−1],n−SA[r])** với r>0.
+**`0≤LCP[r]≤min(n−SA[r−1],n−SA[r])`** for `r>0`.
 
-Mọi truy vấn LCP(i,j) trả kết quả trong [0,min(n−i,n−j)] và đối xứng theo i,j.
+Every `LCP(i,j)` query must return a result in `[0,min(n−i,n−j)]` and be symmetric in i and j.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-**Câu 1.** Mảng LCP trong bài được định nghĩa thế nào?  
-**Đáp án:** LCP[0]=0; LCP[r]=LCP của hai suffix bắt đầu tại SA[r−1] và SA[r], với r≥1.
+**Question 1.** How is the LCP array defined in this lesson?  
+**Answer:** `LCP[0]=0`; `LCP[r]=LCP` of the two suffixes starting at `SA[r−1]` and `SA[r]`, for `r≥1`.
 
-**Câu 2.** SA của "banana" là gì?  
-**Đáp án:** [5,3,1,0,4,2].
+**Question 2.** What is SA of `"banana"`?  
+**Answer:** `[5,3,1,0,4,2]`.
 
-**Câu 3.** LCP của "banana" theo quy ước trên?  
-**Đáp án:** [0,1,3,0,0,2].
+**Question 3.** What is LCP of `"banana"` under the above convention?  
+**Answer:** `[0,1,3,0,0,2]`.
 
-**Câu 4.** rank[i] nghĩa là gì?  
-**Đáp án:** Vị trí của suffix s[i..] trong SA; rank[SA[r]]=r.
+**Question 4.** What does `rank[i]` mean?  
+**Answer:** Position of suffix `s[i..]` in SA; `rank[SA[r]]=r`.
 
-**Câu 5.** Vì sao Kasai duyệt i=0..n−1 thay vì thứ tự SA?  
-**Đáp án:** Tính chất tái sử dụng prefix k−1 áp dụng khi bỏ ký tự đầu và chuyển suffix i sang suffix i+1.
+**Question 5.** Why does Kasai iterate `i=0..n−1` instead of SA order?  
+**Answer:** The `k−1` prefix reuse property applies when dropping the first character and moving from suffix i to suffix i+1.
 
-**Câu 6.** Kasai làm gì khi rank[i]=0?  
-**Đáp án:** Không có predecessor trong SA; đặt k=0 và bỏ qua.
+**Question 6.** What does Kasai do when `rank[i]=0`?  
+**Answer:** There is no predecessor in SA; set `k=0` and continue.
 
-**Câu 7.** Vì sao Kasai có độ phức tạp O(n) dù chứa while bên trong for?  
-**Đáp án:** Tổng lần tăng k bằng số so khớp thành công là O(n), vì k giảm tối đa 1 mỗi vòng, không thể âm và chỉ có tối đa một lần reset ở rank0.
+**Question 7.** Why does Kasai have O(n) complexity despite having a `while` loop inside a `for` loop?  
+**Answer:** Total increments of k equal successful matches and are O(n), because k decreases by at most 1 per iteration, cannot be negative, and resets at most once at rank 0.
 
-**Câu 8.** Distinct substrings tính bằng công thức nào?  
-**Đáp án:** n(n+1)/2−ΣLCP[r].
+**Question 8.** What formula computes distinct substrings?  
+**Answer:** `n(n+1)/2−ΣLCP[r]`.
 
-**Câu 9.** "banana" có bao nhiêu substring phân biệt?  
-**Đáp án:** 15.
+**Question 9.** How many distinct substrings does `"banana"` have?  
+**Answer:** 15.
 
-**Câu 10.** Longest repeated substring của "banana" là gì?  
-**Đáp án:** "ana", độ dài 3.
+**Question 10.** What is the longest repeated substring of `"banana"`?  
+**Answer:** `"ana"`, length 3.
 
-**Câu 11.** Hai suffix tùy ý có rank a<b thì LCP bằng gì?  
-**Đáp án:** min LCP[a+1..b].
+**Question 11.** For any two suffixes with ranks `a<b`, what is their LCP?  
+**Answer:** `min LCP[a+1..b]`.
 
-**Câu 12.** Nếu so một suffix với chính nó, LCP bằng bao nhiêu?  
-**Đáp án:** n−i với suffix bắt đầu tại i.
+**Question 12.** When comparing a suffix with itself, what is the LCP?  
+**Answer:** `n−i` for the suffix starting at i.
 
-**Câu 13.** Khi dùng Sparse Table cho RMQ trên LCP, complexity?  
-**Đáp án:** O(n log n) thời gian/bộ nhớ tiền xử lý và O(1) mỗi query.
+**Question 13.** When using a Sparse Table for RMQ on LCP, what is the complexity?  
+**Answer:** O(n log n) preprocessing time/space and O(1) per query.
 
-**Câu 14.** Code xây SA bằng comparator-based doubling có complexity?  
-**Đáp án:** O(n log²n), khác với Kasai O(n).
+**Question 14.** What is the complexity of the comparator-based doubling SA builder in the code?  
+**Answer:** O(n log²n), distinct from Kasai's O(n).
 
-**Câu 15.** LRS max LCP có bảo đảm hai lần xuất hiện không chồng nhau không?  
-**Đáp án:** Không; yêu cầu không chồng lấp cần xử lý bổ sung.
+**Question 15.** Does LRS max LCP guarantee the two occurrences do not overlap?  
+**Answer:** No; non-overlap requires additional handling.
 
-**Câu 16.** Java String.length() đếm gì với emoji?  
-**Đáp án:** UTF-16 code units, không nhất thiết đếm Unicode code points.
+**Question 16.** What does Java's `String.length()` count for emoji?  
+**Answer:** UTF-16 code units, not necessarily Unicode code points.
 
-**Câu 17.** Vì sao hậu tố rỗng không nằm trong SA của bài?  
-**Đáp án:** Quy ước chỉ lấy các vị trí bắt đầu 0..n−1; không thêm sentinel thật.
+**Question 17.** Why is the empty suffix excluded from SA in this lesson?  
+**Answer:** By convention only starting positions `0..n−1` are taken; no actual sentinel is appended.
 
-**Câu 18.** Nếu cần SA+LCP sau khi chuỗi thay đổi ký tự, có dùng mảng cũ không?  
-**Đáp án:** Không; tiền xử lý tĩnh không còn phản ánh chuỗi mới, phải xây lại hoặc dùng cấu trúc động thích hợp.
+**Question 18.** If characters in the string change, can the old SA+LCP arrays still be used?  
+**Answer:** No; static preprocessing no longer reflects the new string, so it must be rebuilt or replaced with a suitable dynamic structure.
 
-## 22. Tổng kết và checklist áp dụng
+## 22. Summary and Application Checklist
 
-Để giải một bài có **mảng LCP/Kasai**:
+To solve a problem with **LCP array / Kasai**:
 
-1. **Xác nhận quy ước SA và LCP:** số hậu tố, sentinel, 0-based hay 1-based, LCP[0] là gì.
-2. **Dựng SA đúng thứ tự từ điển** trên cùng cách mã hóa ký tự.
-3. Xây **inverse rank**: rank[SA[r]]=r.
-4. Với i tăng từ 0 tới n−1, so suffix i với **SA[rank[i]−1]** khi rank[i]>0.
-5. **Tái sử dụng k và giảm k tối đa 1 sau mỗi suffix**, nhờ đó Kasai O(n).
-6. Khi đếm substring phân biệt, dùng **n(n+1)/2−ΣLCP** và kiểu long.
-7. Khi tìm repeated substring dài nhất, dùng **max LCP**, nhớ có thể chồng lấp.
-8. Khi hỏi LCP(i,j) tùy ý, truy vấn **min trên LCP[rankLow+1..rankHigh]**; tự xử lý i=j.
-9. Dùng **Segment Tree** cho O(log n) RMQ hoặc **Sparse Table** cho O(1) query khi LCP tĩnh.
-10. Tách riêng complexity của **xây SA** với complexity của **Kasai**.
-11. QA bằng cách so toàn suffix và tính LCP trực tiếp trên chuỗi nhỏ; thử cả chuỗi rỗng, một ký tự, toàn ký tự trùng và Unicode.
-12. Nếu đề nói code points thay vì UTF-16 positions, đổi cách mã hóa ngay từ đầu.
+1. **Confirm SA and LCP conventions:** suffix count, sentinel, 0-based vs. 1-based, what `LCP[0]` is.
+2. **Build SA in exact lexicographic order** under the same character encoding.
+3. Build **inverse rank**: `rank[SA[r]]=r`.
+4. For i increasing from 0 to n−1, compare suffix i with **`SA[rank[i]−1]`** when `rank[i]>0`.
+5. **Reuse k and decrease k by at most 1 after each suffix**, making Kasai O(n).
+6. To count distinct substrings, use **`n(n+1)/2−ΣLCP`** and type `long`.
+7. To find the longest repeated substring, use **max LCP**, remembering overlaps are allowed.
+8. To query arbitrary `LCP(i,j)`, query **min over `LCP[rankLow+1..rankHigh]`**; handle `i=j` separately.
+9. Use a **Segment Tree** for O(log n) RMQ or a **Sparse Table** for O(1) queries when LCP is static.
+10. Separate the complexity of **building SA** from the complexity of **Kasai**.
+11. QA by comparing full suffixes and computing LCP directly on small strings; test empty strings, single characters, all-equal characters, and Unicode.
+12. If a problem specifies code points instead of UTF-16 positions, change the encoding from the start.
 
-**Tổng kết:** SA biến các suffix thành một danh sách có thứ tự; LCP mô tả mức khớp của những suffix kề nhau; thuật toán Kasai tận dụng quan hệ giữa suffix i và i+1 để xây LCP **trong O(n)**. Kết hợp rank và RMQ, ta có thể trả LCP của **bất kỳ hai suffix** nhanh, từ đó giải nhiều bài toán lặp chuỗi và đếm substring.
+**Summary:** SA arranges suffixes into an ordered list; LCP describes the overlap between adjacent suffixes; Kasai's algorithm exploits the relationship between suffix i and i+1 to build LCP **in O(n)**. Combining `rank` and RMQ answers the LCP of **any two suffixes** quickly, solving many string repetition and substring-counting problems.

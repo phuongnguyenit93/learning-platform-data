@@ -1,105 +1,105 @@
-# Swap, áp lực bộ nhớ, cạn bộ nhớ và hành vi OOM
+# Swap, Memory Pressure, Out-of-Memory Conditions, and OOM Behavior
 
-Trong module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, người học tìm hiểu cách hệ thống máy tính biểu diễn dữ liệu, thực thi chương trình, quản lý bộ nhớ và phối hợp các tài nguyên để duy trì hiệu năng, độ tin cậy. Bài này thuộc chương **Bộ nhớ ảo** và tập trung vào điều xảy ra khi các tiến trình cần nhiều bộ nhớ hơn lượng RAM hiện có: hệ điều hành thu hồi trang, chuyển một số trang sang vùng swap, chịu áp lực bộ nhớ và xử lý tình trạng cạn bộ nhớ (out of memory, OOM).
+In the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, learners study how computer systems represent data, execute programs, manage memory, and coordinate resources to sustain performance and reliability. This lesson belongs to the **Virtual Memory** chapter and focuses on what happens when processes demand more memory than available physical RAM: the operating system reclaims pages, moves some pages to swap space, experiences memory pressure, and handles out-of-memory (OOM) situations.
 
-## 1. Vì sao máy tính cần swap?
+## 1. Why do computers need swap?
 
-Mỗi tiến trình thường làm việc với một không gian địa chỉ ảo. Không gian này tạo cảm giác rằng tiến trình có một vùng địa chỉ riêng, liên tục và có thể lớn hơn phần RAM đang được cấp cho nó. Hệ điều hành cùng đơn vị quản lý bộ nhớ (MMU) ánh xạ các trang địa chỉ ảo sang khung trang vật lý, hoặc xác định rằng nội dung của một trang hiện không nằm trong RAM và cần được nạp lại.
+Each process typically works with a virtual address space. This space gives the illusion that the process has a private, contiguous address range potentially larger than the RAM currently assigned to it. The operating system and memory management unit (MMU) map virtual address pages to physical page frames, or determine that a page's contents are not currently in RAM and must be reloaded.
 
-RAM có dung lượng hữu hạn, trong khi nhiều tiến trình có thể đồng thời tạo ra vùng nhớ, giữ dữ liệu, ánh xạ tệp và sử dụng bộ đệm. Khi nhu cầu tăng, hệ điều hành phải quyết định trang nào nên tiếp tục ở RAM, trang nào có thể thu hồi và trang nào cần được giữ lại ở một nơi khác để dùng về sau.
+RAM has finite capacity, while multiple processes can simultaneously allocate regions, retain data, map files, and use buffers. As demand increases, the operating system must decide which pages should stay in RAM, which can be reclaimed, and which must be saved elsewhere for later use.
 
-**Swap** là vùng lưu trữ phụ mà hệ điều hành có thể dùng để giữ nội dung của một số trang bộ nhớ, thường là các trang ẩn danh (anonymous pages) không thể đơn giản đọc lại từ một tệp gốc. Swap có thể là phân vùng hoặc tệp trên thiết bị lưu trữ. Trên Linux, swap còn có thể được cung cấp bởi zram, nơi các trang được nén và lưu trong RAM thay vì ghi trực tiếp xuống ổ đĩa.
+**Swap** is secondary storage space the operating system can use to hold the contents of certain memory pages, typically anonymous pages that cannot simply be re-read from a backing file. Swap can be a partition or a file on a storage device. On Linux, swap can also be provided by `zram`, where pages are compressed and stored in RAM rather than written directly to disk.
 
-Swap tạo thêm không gian để hệ điều hành quản lý các trang ít được sử dụng gần đây. Nó không biến ổ SSD hay HDD thành RAM có cùng tốc độ: truy cập thiết bị lưu trữ thường có độ trễ cao hơn RAM nhiều bậc. Nếu chương trình liên tục cần những trang đã bị chuyển ra swap, hệ thống phải đọc chúng trở lại, làm tăng độ trễ và giảm thông lượng.
+Swap gives the operating system room to manage pages that have not been used recently. It does not turn an SSD or HDD into RAM of equal speed: storage device accesses typically have orders of magnitude higher latency than RAM. If programs repeatedly need pages that were moved to swap, the system must read them back, raising latency and lowering throughput.
 
-## 2. Trang bộ nhớ nào có thể được thu hồi?
+## 2. Which memory pages can be reclaimed?
 
-Không phải mọi vùng nhớ đều được xử lý giống nhau. Một khác biệt quan trọng là trang gắn với tệp (file-backed page) và trang ẩn danh (anonymous page).
+Not all memory regions are handled alike. An important distinction is between file-backed pages and anonymous pages.
 
-| Loại trang | Ví dụ | Cách hệ điều hành có thể thu hồi |
+| Page type | Examples | How the OS can reclaim it |
 |---|---|---|
-| File-backed, sạch (clean) | Trang của tệp thực thi, thư viện dùng chung, tệp được ánh xạ chỉ đọc | Có thể bỏ khỏi RAM; khi cần lại, đọc nội dung từ tệp gốc |
-| File-backed, bẩn (dirty) | Trang bộ đệm tệp đã bị sửa đổi nhưng chưa ghi xuống thiết bị | Cần ghi lại (write back) trước khi loại bỏ hoặc xử lý theo cơ chế lưu trữ tương ứng |
-| Anonymous | Heap, stack, dữ liệu riêng của tiến trình không có tệp gốc | Có thể giữ trong RAM hoặc ghi nội dung sang swap để khôi phục sau |
+| File-backed, clean | Executable pages, shared libraries, read-only mapped files | Can be dropped from RAM; when needed again, read contents from original file |
+| File-backed, dirty | File buffer pages modified but not yet written to device | Must be written back before dropping or handled per storage mechanism |
+| Anonymous | Heap, stack, private process data without a backing file | Can be kept in RAM or written to swap for later restoration |
 
-Trang sạch có thể được nạp lại từ nguồn ban đầu, nên không nhất thiết phải chiếm chỗ trong swap. Trang ẩn danh thường không có bản sao bền vững tương đương trong một tệp; nếu hệ điều hành muốn giải phóng khung trang vật lý mà vẫn bảo toàn nội dung, nó cần một nơi lưu nội dung đó, chẳng hạn swap.
+Clean pages can be reloaded from their original source, so they do not need to occupy swap space. Anonymous pages generally lack an equivalent persistent copy in a file; if the operating system wants to free a physical frame while preserving contents, it needs somewhere to store them, such as swap.
 
-Hệ điều hành cũng tận dụng RAM nhàn rỗi làm page cache để lưu dữ liệu tệp vừa đọc hoặc sắp ghi. Vì vậy, nhìn thấy RAM được sử dụng gần hết không tự động có nghĩa là máy đang thiếu bộ nhớ nghiêm trọng. Một phần lớn có thể đang được dùng làm cache và có thể thu hồi khi ứng dụng cần RAM. Cần phân biệt bộ nhớ đang được tiến trình sử dụng, bộ nhớ có thể thu hồi, bộ nhớ không thể thu hồi ngay và mức độ hoạt động swap.
+Operating systems also use idle RAM as a page cache for recently read or soon-to-be-written file data. Therefore, seeing RAM nearly full does not automatically mean the machine is critically short on memory. Much of it may be cache that can be reclaimed when applications need RAM. Distinguish memory actively used by processes, reclaimable memory, non-immediately-reclaimable memory, and swap activity levels.
 
-## 3. Swap hoạt động như thế nào?
+## 3. How does swap work?
 
-Một trang ẩn danh có thể trải qua chu trình đơn giản sau:
+An anonymous page can go through the following simple lifecycle:
 
 ```mermaid
 flowchart TD
-    A[Trang đang ở RAM] --> B[Áp lực bộ nhớ tăng]
-    B --> C{Trang có cần giữ trong RAM?}
-    C -->|Ít được dùng, có thể hoán đổi| D[Ghi nội dung trang ra swap]
-    C -->|Có thể đọc lại từ tệp| E[Thu hồi khung trang]
-    C -->|Đang hoạt động| F[Tiếp tục giữ trong RAM]
-    D --> G[Khung trang RAM được giải phóng]
-    G --> H[Tiến trình truy cập lại trang]
-    H --> I[Page fault vì trang chưa có trong RAM]
-    I --> J[Đọc trang từ swap vào khung trang]
-    J --> K[Cập nhật ánh xạ và tiếp tục thực thi]
+    A[Page is in RAM] --> B[Memory pressure increases]
+    B --> C{Keep page in RAM?}
+    C -->|Infrequently used, swappable| D[Write page contents to swap]
+    C -->|Can be re-read from file| E[Reclaim page frame]
+    C -->|Actively used| F[Keep in RAM]
+    D --> G[RAM frame is freed]
+    G --> H[Process accesses page again]
+    H --> I[Page fault because page is not in RAM]
+    I --> J[Read page from swap into frame]
+    J --> K[Update mapping and resume execution]
 ```
 
-Diễn biến chi tiết thường gồm các bước:
+Detailed progression typically includes:
 
-1. Tiến trình truy cập dữ liệu trong một trang đang nằm ở RAM. Hệ điều hành ghi nhận mẫu truy cập để ước lượng trang nào có khả năng còn được sử dụng.
-2. Khi cần khung trang, bộ quản lý bộ nhớ tìm trang có thể thu hồi. Trang sạch gắn với tệp có thể bị loại bỏ để đọc lại khi cần; trang ẩn danh có thể được ghi ra swap.
-3. Sau khi nội dung được lưu an toàn và ánh xạ được cập nhật, khung trang vật lý có thể được dùng cho mục đích khác.
-4. Nếu tiến trình truy cập lại trang đã chuyển ra swap, CPU phát sinh page fault. Bộ xử lý lỗi trang của hệ điều hành xác định trang nằm trong swap, cấp khung trang, đọc nội dung vào RAM và cập nhật bảng trang.
-5. Tiến trình tiếp tục từ lệnh truy cập sau khi trang đã sẵn sàng.
+1. A process accesses data in a page located in RAM. The operating system tracks access patterns to estimate which pages are likely to be used again.
+2. When frames are needed, the memory manager looks for reclaimable pages. Clean file-backed pages can be dropped to be re-read later; anonymous pages can be written out to swap.
+3. Once contents are safely stored and mappings updated, the physical frame can be reused for another purpose.
+4. If the process accesses the swapped-out page again, the CPU raises a page fault. The OS page fault handler sees the page resides in swap, allocates a frame, reads the contents into RAM, and updates the page table.
+5. The process resumes from the faulting instruction once the page is ready.
 
-Page fault không đồng nghĩa với lỗi chương trình. Một lỗi trang có thể là hợp lệ và được hệ điều hành xử lý bình thường. Lỗi trang nhẹ (minor page fault) thường được xử lý mà không cần đọc dữ liệu từ thiết bị lưu trữ, ví dụ khi ánh xạ đã có thể thiết lập từ dữ liệu đang ở RAM. Lỗi trang nặng (major page fault) cần thao tác I/O, chẳng hạn đọc trang từ tệp hoặc swap, nên thường tốn thời gian hơn.
+A page fault does not mean a program bug. A page fault can be valid and handled normally by the operating system. Minor page faults are usually resolved without reading data from a storage device—for example, when a mapping can be established from data already in RAM. Major page faults require I/O, such as reading a page from a file or swap, so they usually take longer.
 
-Việc chọn trang để thu hồi không chỉ dựa vào một quy tắc “trang cũ nhất”. Các hệ điều hành dùng những biến thể của thuật toán thay thế trang, thông tin truy cập gần đây, trạng thái dirty, chi phí I/O và các mục tiêu khác. Một số trang có thể bị thu hồi rồi nạp lại nhiều lần nếu mẫu truy cập thay đổi liên tục.
+Selecting pages to reclaim does not rely solely on an "oldest page" rule. Operating systems use variants of page replacement algorithms, recent access information, dirty state, I/O costs, and other objectives. Some pages may be reclaimed and reloaded repeatedly if access patterns shift constantly.
 
-## 4. Áp lực bộ nhớ là gì?
+## 4. What is memory pressure?
 
-**Áp lực bộ nhớ (memory pressure)** xuất hiện khi nhu cầu sử dụng bộ nhớ có thể cấp phát vượt quá lượng tài nguyên mà hệ thống có thể cung cấp một cách thoải mái. Khi đó, hệ điều hành phải làm việc nhiều hơn để thu hồi cache, ghi trang bẩn, chuyển trang ẩn danh sang swap hoặc từ chối một yêu cầu cấp phát.
+**Memory pressure** arises when allocatable memory demand exceeds what the system can comfortably supply. When that happens, the operating system must work harder to reclaim caches, write back dirty pages, move anonymous pages to swap, or reject allocation requests.
 
-Áp lực bộ nhớ có thể xuất hiện trước khi RAM được dùng hết hoàn toàn. Chẳng hạn, hệ thống còn một ít RAM trống nhưng phần lớn trang còn lại đang hoạt động mạnh, khó thu hồi; hoặc một nhóm tiến trình trong container đã chạm giới hạn bộ nhớ riêng dù máy chủ vẫn còn RAM. Vì vậy, đánh giá tình trạng bộ nhớ cần xét cả lượng RAM khả dụng, tốc độ cấp phát, hoạt động reclaim, swap I/O và giới hạn của nhóm tiến trình.
+Memory pressure can arise before RAM hits zero free bytes. For instance, the system may have some free RAM left, yet most remaining pages are heavily active and hard to reclaim; or a group of processes in a container may hit its own memory limit even while the host still has RAM. Thus, evaluating memory health requires examining available RAM, allocation rates, reclaim activity, swap I/O, and group limits.
 
-Các dấu hiệu thường gặp gồm:
+Common symptoms include:
 
-- Ứng dụng phản hồi chậm, thời gian chờ tăng dù CPU không bận tương ứng.
-- Hoạt động đọc/ghi swap tăng; thiết bị lưu trữ có thể bận vì page-in và page-out.
-- Hệ điều hành liên tục thu hồi cache hoặc quét trang để tìm khung trang có thể sử dụng.
-- Các page fault cần I/O tăng, khiến tiến trình thường xuyên phải chờ dữ liệu.
-- Một số yêu cầu cấp phát bộ nhớ thất bại hoặc tiến trình bị hệ thống kết thúc.
-- Thông lượng giảm dù số lượng công việc được gửi vào hệ thống không đổi.
+- Applications respond slowly, with wait times rising without matching CPU busyness.
+- Swap read/write activity increases; storage devices may become busy with page-ins and page-outs.
+- The operating system continuously reclaims caches or scans pages to find usable frames.
+- I/O-requiring page faults increase, forcing processes to wait on data frequently.
+- Some memory allocation requests fail or processes are terminated by the system.
+- Throughput drops even while incoming work stays constant.
 
-Không có một chỉ số đơn lẻ nào đủ để kết luận máy đang chịu áp lực bộ nhớ. Ví dụ, swap đã dùng nhiều có thể chỉ phản ánh những trang ít hoạt động đã được chuyển ra từ trước; nếu swap-in và swap-out hiện tại thấp, hệ thống vẫn có thể hoạt động ổn định. Ngược lại, một máy gần như chưa dùng swap vẫn có thể chịu áp lực nghiêm trọng nếu giới hạn cấp phát bị chạm hoặc RAM khả dụng giảm đột ngột.
+No single metric alone proves a machine is under memory pressure. For example, high used swap may simply reflect idle pages moved out earlier; if current swap-in and swap-out rates are low, the system may still run stably. Conversely, a machine using almost no swap can still suffer severe pressure if allocation limits are hit or available RAM drops abruptly.
 
-## 5. Working set và hiện tượng thrashing
+## 5. Working sets and thrashing
 
-**Working set** của một tiến trình là tập các trang mà tiến trình đang cần trong một khoảng thời gian quan sát. Nếu tổng working set của các tiến trình hoạt động vượt quá lượng RAM có thể cấp, hệ điều hành phải liên tục chuyển trang ra rồi nạp lại trang khác.
+A process's **working set** is the set of pages the process actively needs during an observation window. If the aggregate working set of active processes exceeds allocatable RAM, the operating system must continually page out some pages and reload others.
 
-Khi hiện tượng này xảy ra ở mức nghiêm trọng, hệ thống rơi vào **thrashing**: phần lớn thời gian và I/O được dùng để chuyển trang thay vì thực hiện công việc hữu ích. Tiến trình bị chậm, hoàn thành ít công việc hơn, trong khi hoạt động bộ nhớ và thiết bị lưu trữ tăng mạnh.
+When this becomes severe, the system falls into **thrashing**: most time and I/O go toward moving pages rather than performing useful work. Processes slow down and complete less work while memory and storage device activity spike.
 
-Ví dụ, một máy có thể chạy đồng thời nhiều tiến trình phân tích dữ liệu, mỗi tiến trình liên tục quét một tập dữ liệu lớn. Nếu tổng tập trang được truy cập thường xuyên lớn hơn RAM, các trang của tiến trình A có thể bị đẩy ra khi tiến trình B chạy; đến lượt A tiếp tục, hệ thống lại phải nạp các trang của A và có thể đẩy trang của B ra. Vòng lặp đó làm máy chậm dù các tiến trình vẫn đang hoạt động.
+For example, a machine might run multiple data-analysis processes simultaneously, each scanning a large dataset. If the combined frequently accessed pages exceed RAM, process A's pages may be evicted when process B runs; when A resumes, the system must reload A's pages and potentially evict B's. That loop slows the machine even while processes remain active.
 
-Thrashing khác với việc chỉ có swap được sử dụng. Một hệ thống dùng swap nhưng các trang được chuyển ra ít khi cần lại có thể vẫn ổn định. Dấu hiệu quan trọng của thrashing là hoạt động chuyển trang liên tục đi kèm độ trễ tăng và lượng công việc hoàn thành giảm.
+Thrashing differs from merely having swap in use. A system using swap where swapped-out pages are rarely needed again can remain stable. Key signs of thrashing are continuous paging activity accompanied by rising latency and falling work completion.
 
-Các cách giảm thrashing gồm giảm số tác vụ đồng thời, giới hạn mức sử dụng bộ nhớ, tăng RAM, điều chỉnh kích thước dữ liệu xử lý theo lô, cải thiện tính cục bộ truy cập và tránh để nhiều tiến trình có working set lớn tranh chấp cùng lúc. Chỉ tăng dung lượng swap thường không giải quyết nguyên nhân: nó có thể trì hoãn thời điểm cạn không gian lưu trang nhưng không làm tăng tốc độ truy cập RAM.
+Ways to reduce thrashing include reducing concurrent tasks, bounding memory usage, adding RAM, processing data in batches, improving access locality, and avoiding running many large-working-set processes simultaneously. Simply adding swap space usually does not fix the root cause: it may delay running out of backing space without making RAM accesses faster.
 
-## 6. Cạn bộ nhớ và OOM
+## 6. Out-of-memory conditions and OOM
 
-**Out of memory (OOM)** mô tả tình trạng hệ điều hành không thể đáp ứng một yêu cầu bộ nhớ trong các giới hạn và chính sách hiện tại. OOM không nhất thiết có nghĩa toàn bộ RAM và swap đều bằng 0. Một yêu cầu có thể thất bại vì tiến trình vượt giới hạn riêng, không gian địa chỉ không đủ, chính sách overcommit từ chối cam kết bộ nhớ hoặc hệ thống không tìm được tài nguyên phù hợp.
+**Out of memory (OOM)** describes the state where the operating system cannot satisfy a memory request within current limits and policies. OOM does not necessarily mean total RAM and swap are both zero. A request can fail because a process exceeded its own limit, address space is exhausted, overcommit policy denied the commitment, or the system cannot find suitable resources.
 
-Một số tình huống cần phân biệt:
+Several situations must be distinguished:
 
-| Tình huống | Điều gì xảy ra | Hệ quả có thể thấy |
+| Situation | What happens | Observable outcome |
 |---|---|---|
-| Hết RAM có thể cấp | Không còn đủ khung trang có thể cấp sau khi thu hồi | Reclaim mạnh, swap hoặc OOM |
-| Hết swap hoặc không thể dùng swap | Không còn nơi phù hợp để giữ thêm trang ẩn danh bị thu hồi | Áp lực tăng và nguy cơ OOM cao hơn |
-| Chạm giới hạn container/cgroup | Nhóm tiến trình vượt mức bộ nhớ được cấu hình | Một tiến trình trong nhóm có thể bị OOM kill dù máy chủ còn RAM |
-| Giới hạn tiến trình hoặc không gian địa chỉ | Yêu cầu vượt giới hạn như `RLIMIT_AS` hoặc không gian địa chỉ khả dụng | Hàm cấp phát có thể thất bại với lỗi như `ENOMEM` |
-| Chính sách overcommit từ chối | Hệ điều hành không chấp nhận cam kết thêm bộ nhớ theo chính sách | Yêu cầu cấp phát có thể bị từ chối trước khi RAM vật lý cạn |
+| Out of allocatable RAM | Not enough allocatable frames left after reclaim | Heavy reclaim, swapping, or OOM |
+| Out of swap or swap unavailable | Nowhere suitable to store additional reclaimed anonymous pages | Pressure rises and OOM risk increases |
+| Hit container/cgroup limit | Process group exceeds configured memory limit | A process in the group can be OOM-killed even while host has RAM |
+| Process or address space limit | Request exceeds limits like `RLIMIT_AS` or available address space | Allocator may fail with errors like `ENOMEM` |
+| Overcommit policy refusal | OS declines to commit more memory under policy | Allocation request can be denied before physical RAM runs out |
 
-Ứng dụng cần xử lý khả năng cấp phát thất bại. Ví dụ với C, `malloc` trả về con trỏ null khi không cấp phát được vùng nhớ:
+Applications must handle allocation failures. For example, in C, `malloc` returns a null pointer when it cannot allocate memory:
 
 ```c
 #include <stdio.h>
@@ -121,68 +121,68 @@ int main(void) {
 }
 ```
 
-Kiểm tra kết quả `malloc` là cần thiết, nhưng không phải lúc nào cũng chứng minh rằng toàn bộ bộ nhớ vật lý đã sẵn sàng. Trên hệ thống hỗ trợ overcommit, việc cấp phát vùng địa chỉ có thể được chấp nhận trước; các trang vật lý chỉ được cần đến khi chương trình thực sự chạm vào chúng. Vì vậy, một lần cấp phát thành công không bảo đảm mọi lần truy cập về sau chắc chắn thành công nếu hệ thống rơi vào áp lực bộ nhớ.
+Checking `malloc`'s return value is necessary, yet does not always prove all physical memory is already backed. On systems supporting overcommit, reserving address space may succeed upfront; physical pages are only needed when the program actually touches them. Therefore, a successful allocation does not guarantee all future accesses will succeed if the system enters memory pressure.
 
-## 7. Overcommit và thời điểm lỗi xuất hiện
+## 7. Overcommit and when errors surface
 
-Trong hệ thống có bộ nhớ ảo, việc dành một vùng địa chỉ cho tiến trình và việc bảo đảm có tài nguyên vật lý để chứa mọi trang của vùng đó là hai việc khác nhau. Hệ điều hành có thể cho phép tiến trình tạo ánh xạ hoặc yêu cầu cấp phát trước, sau đó chỉ cấp trang vật lý khi tiến trình chạm tới từng trang. Cách quản lý này giúp sử dụng RAM hiệu quả vì không phải mọi vùng đã yêu cầu đều được truy cập.
+In virtual memory systems, reserving an address range for a process and ensuring physical resources exist to hold every page of that range are two separate steps. The operating system can allow processes to create mappings or request allocations upfront, then allocate physical pages only as individual pages are touched. This improves RAM utilization because not every requested region is accessed.
 
-**Memory overcommit** là chính sách cho phép tổng lượng bộ nhớ mà các tiến trình cam kết vượt quá lượng RAM và swap có thể hỗ trợ trong một số điều kiện. Nó tận dụng thực tế rằng nhiều tiến trình không sử dụng đồng thời toàn bộ bộ nhớ đã yêu cầu. Tuy nhiên, nếu nhiều tiến trình thực sự chạm tới phần bộ nhớ đã cam kết cùng lúc, hệ thống có thể không đáp ứng được và phải từ chối cấp phát hoặc xử lý OOM.
+**Memory overcommit** is a policy allowing total memory committed by processes to exceed the RAM and swap that could back it under certain conditions. It leverages the fact that processes often do not use all requested memory simultaneously. However, if many processes touch their committed memory at the same time, the system may be unable to satisfy it and must deny allocations or trigger OOM handling.
 
-Trên Linux, `vm.overcommit_memory` điều khiển chính sách overcommit ở mức hệ thống. Giá trị `0` dùng cơ chế ước lượng; `1` cho phép overcommit rộng rãi; `2` áp dụng giới hạn cam kết chặt hơn dựa trên tài nguyên được tính theo chính sách. Cách tính cụ thể còn phụ thuộc `vm.overcommit_ratio` hoặc `vm.overcommit_kbytes` và cấu hình swap. Đây là thiết lập hệ thống có ảnh hưởng rộng, không nên thay đổi tùy tiện chỉ để xử lý một ứng dụng đang dùng quá nhiều bộ nhớ.
+On Linux, `vm.overcommit_memory` controls system-wide overcommit policy. Value `0` uses heuristic estimation; `1` permits liberal overcommit; `2` enforces stricter commit limits based on resources calculated per policy. Exact calculations also depend on `vm.overcommit_ratio` or `vm.overcommit_kbytes` and swap configuration. This is a system-wide setting with broad impact and should not be altered casually just to work around one memory-hungry application.
 
-Do cấp phát có thể được trì hoãn, lỗi có thể xuất hiện ở thời điểm khác với lời gọi `malloc`: tiến trình có thể được chấp nhận cấp phát, nhưng sau đó gặp lỗi khi chạm tới trang và hệ thống không thể cung cấp tài nguyên. Tùy hệ điều hành, chính sách và loại ánh xạ, yêu cầu có thể thất bại đồng bộ, tiến trình có thể nhận tín hiệu hoặc kernel có thể kích hoạt cơ chế OOM.
+Because physical allocation can be deferred, errors can surface at a different time than the `malloc` call: the process's allocation request may be accepted, yet fail later when touching a page and the system cannot supply resources. Depending on the operating system, policy, and mapping type, requests may fail synchronously, the process may receive a signal, or the kernel may invoke its OOM mechanism.
 
-## 8. OOM killer trên Linux
+## 8. The OOM killer on Linux
 
-Khi Linux không thể thu hồi đủ bộ nhớ để tiếp tục đáp ứng nhu cầu, kernel có thể kích hoạt **OOM killer** để chọn và kết thúc một hoặc nhiều tiến trình, qua đó giải phóng tài nguyên. Mục đích là bảo vệ khả năng hoạt động của hệ thống khi không thể tiếp tục cấp phát bình thường.
+When Linux cannot reclaim enough memory to continue meeting demand, the kernel can invoke the **OOM killer** to select and terminate one or more processes, freeing resources. Its goal is to protect system operability when normal allocation can no longer proceed.
 
-OOM killer xem xét nhiều yếu tố để chọn tiến trình, trong đó có lượng bộ nhớ đang sử dụng và điểm ưu tiên OOM. Vì vậy, không nên hiểu đơn giản rằng kernel luôn giết tiến trình lớn nhất. Giá trị `oom_score` thể hiện điểm đánh giá tương đối; `oom_score_adj` cho phép điều chỉnh mức độ ưu tiên bị chọn. Giá trị điều chỉnh thấp hơn có thể làm tiến trình ít có khả năng bị chọn hơn, còn giá trị cao hơn làm khả năng bị chọn tăng. Việc bảo vệ một tiến trình quan trọng bằng cách điều chỉnh điểm cần cân nhắc vì nếu tiến trình đó không bị chọn, một tiến trình khác có thể bị kết thúc thay thế.
+The OOM killer weighs multiple factors when choosing a process, including memory usage and OOM priority scores. You should not oversimplify this as the kernel always killing the largest process. `oom_score` reflects a relative evaluation score; `oom_score_adj` lets you adjust selection preference. Lower adjustments make a process less likely to be chosen, while higher values increase likelihood. Protecting a critical process via score adjustments requires care because if it is spared, another process will be killed instead.
 
-OOM có thể xảy ra trên toàn hệ thống hoặc trong một giới hạn tài nguyên cụ thể. Với cgroup, kernel có thể xử lý OOM trong phạm vi nhóm bị giới hạn. Chẳng hạn, một container có `memory.max` thấp có thể chạm giới hạn và bị OOM kill trong khi máy chủ vẫn còn RAM khả dụng. Điều này giải thích vì sao chỉ xem mức RAM tổng của máy chủ chưa đủ để chẩn đoán OOM trong container.
+OOM can occur system-wide or within a specific resource limit. With cgroups, the kernel can handle OOM within the constrained group's scope. For example, a container with a low `memory.max` can hit its limit and experience an OOM kill while the host machine still has free RAM. This explains why checking only host-wide RAM is insufficient for diagnosing container OOMs.
 
-Trên một số hệ thống Linux, `systemd-oomd` là dịch vụ ở không gian người dùng theo dõi áp lực bộ nhớ và có thể chủ động kết thúc một cgroup trước khi kernel rơi vào tình huống OOM nghiêm trọng. Cơ chế này khác với OOM killer của kernel, dù mục tiêu đều là giúp hệ thống phục hồi khi tài nguyên bộ nhớ không đủ.
+On some Linux systems, `systemd-oomd` is a user-space service that monitors memory pressure and can proactively terminate a cgroup before the kernel reaches a severe OOM state. This mechanism differs from the kernel OOM killer, though both aim to help the system recover when memory resources fall short.
 
-OOM kill thường làm tiến trình kết thúc bất thường. Ứng dụng có thể mất dữ liệu chưa lưu, tác vụ đang chạy bị gián đoạn hoặc dịch vụ cần được bộ quản lý tiến trình khởi động lại. Vì vậy, xử lý OOM không chỉ là tăng swap; cần thiết kế ứng dụng để giới hạn mức sử dụng, xử lý lỗi cấp phát, lưu trạng thái có thể khôi phục và đặt giới hạn tài nguyên phù hợp.
+An OOM kill terminates a process abruptly. Applications can lose unsaved data, running tasks are interrupted, or services must be restarted by a process supervisor. Therefore, addressing OOM is not merely about adding swap; applications must be designed to bound usage, handle allocation errors, persist recoverable state, and set proper resource limits.
 
-## 9. Theo dõi áp lực bộ nhớ trên Linux
+## 9. Monitoring memory pressure on Linux
 
-Khi điều tra một máy Linux chậm hoặc có dấu hiệu OOM, nên quan sát nhiều chỉ số trong cùng khoảng thời gian. Các lệnh sau là điểm bắt đầu:
+When investigating a slow Linux machine or signs of OOM, observe multiple metrics over the same time window. The following commands are a starting point:
 
 ```bash
-# Tóm tắt RAM và swap
+# Summary of RAM and swap
 free -h
 
-# Liệt kê thiết bị swap đang hoạt động
+# List active swap devices
 swapon --show
 
-# Quan sát hoạt động bộ nhớ và swap theo chu kỳ một giây
+# Observe memory and swap activity at one-second intervals
 vmstat 1
 
-# Đọc các chỉ số bộ nhớ chi tiết
+# Read detailed memory metrics
 cat /proc/meminfo
 
-# Đọc thông tin áp lực tài nguyên (PSI) nếu kernel hỗ trợ
+# Read Pressure Stall Information (PSI) if supported by the kernel
 cat /proc/pressure/memory
 
-# Tìm thông báo OOM trong nhật ký kernel (quyền truy cập có thể bị giới hạn)
+# Search for OOM messages in kernel logs (access may be restricted)
 dmesg -T | grep -i -E 'oom|killed process'
 ```
 
-Một số trường và cột đáng chú ý:
+Notable fields and columns:
 
-| Chỉ số | Ý nghĩa | Cách diễn giải |
+| Metric | Meaning | Interpretation |
 |---|---|---|
-| `MemAvailable` trong `/proc/meminfo` | Ước lượng lượng RAM có thể cấp cho ứng dụng mà không cần swap đáng kể | Thường hữu ích hơn chỉ số RAM trống thuần túy |
-| `SwapTotal`, `SwapFree` | Tổng swap và phần còn trống | Cho biết dung lượng swap còn lại, không cho biết tốc độ swap hiện tại |
-| `si`, `so` trong `vmstat` | Lượng dữ liệu swap-in và swap-out mỗi chu kỳ | Giá trị tăng liên tục cùng độ trễ cao là dấu hiệu cần điều tra |
-| `r` và `b` trong `vmstat` | Tiến trình runnable và tiến trình đang chờ I/O | Chờ I/O tăng có thể đi kèm hoạt động swap hoặc lưu trữ khác |
-| `pgmajfault` trong `/proc/vmstat` | Số lỗi trang nặng tích lũy | Cần so sánh mức tăng theo thời gian, không chỉ nhìn tổng số |
-| `some` và `full` trong PSI memory | Thời gian tác vụ bị trì hoãn do tranh chấp bộ nhớ | Mức tăng cho thấy áp lực đang ảnh hưởng tới tiến trình |
+| `MemAvailable` in `/proc/meminfo` | Estimate of RAM allocatable to applications without significant swapping | Usually more informative than raw free RAM |
+| `SwapTotal`, `SwapFree` | Total and remaining free swap | Shows remaining swap capacity, not current swap rate |
+| `si`, `so` in `vmstat` | Swap-in and swap-out volume per interval | Sustained rises alongside high latency merit investigation |
+| `r` and `b` in `vmstat` | Runnable processes and processes waiting on I/O | Rising I/O waits can accompany swap or other storage activity |
+| `pgmajfault` in `/proc/vmstat` | Cumulative major page faults | Compare rate of increase over time, not just total count |
+| `some` and `full` in memory PSI | Time tasks are stalled waiting on memory contention | Rising values show pressure is actively impacting tasks |
 
-PSI (Pressure Stall Information) giúp quan sát thời gian tác vụ bị đình trệ do thiếu tài nguyên. Với memory PSI, `some` phản ánh khoảng thời gian ít nhất một tác vụ bị trì hoãn vì áp lực bộ nhớ; `full` phản ánh khoảng thời gian tất cả tác vụ không-idle bị đình trệ cùng lúc. Không phải mọi kernel đều cung cấp đầy đủ các tệp PSI, nên cần kiểm tra khả năng hỗ trợ của hệ thống.
+PSI (Pressure Stall Information) helps observe how much time tasks are stalled due to resource shortages. For memory PSI, `some` reflects time at least one task is delayed due to memory pressure; `full` reflects time all non-idle tasks are stalled simultaneously. Not all kernels expose all PSI files, so verify system support.
 
-Để kiểm tra giới hạn bộ nhớ cgroup v2, có thể đọc các tệp tương ứng trong thư mục cgroup của tiến trình hoặc container:
+To inspect cgroup v2 memory limits, read the corresponding files in the process's or container's cgroup directory:
 
 ```bash
 cat memory.current
@@ -190,54 +190,54 @@ cat memory.max
 cat memory.events
 ```
 
-`memory.current` cho biết mức sử dụng hiện tại của cgroup; `memory.max` là giới hạn cứng, trong đó giá trị `max` biểu thị không đặt giới hạn tại cấp đó; `memory.events` ghi nhận các sự kiện như chạm ngưỡng `high`, `max`, OOM và OOM kill. Đường dẫn thực tế phụ thuộc cách hệ thống gắn và tổ chức cgroup, vì vậy cần xác định đúng cgroup trước khi đọc các tệp này. Cgroup v1 có giao diện và tên chỉ số khác.
+`memory.current` shows the cgroup's current usage; `memory.max` is the hard limit, where `max` indicates no limit is set at that level; `memory.events` records events such as hitting `high`, `max`, OOM, and OOM kill. Exact paths depend on how the system mounts and organizes cgroups, so locate the right cgroup before reading these files. Cgroup v1 uses different interfaces and metric names.
 
-Không nên kết luận OOM chỉ từ `free -h` hoặc phần trăm RAM đang dùng. Hãy ghép mức sử dụng với tốc độ swap, page fault, PSI, giới hạn cgroup và log kernel. Dữ liệu theo thời gian thường hữu ích hơn một ảnh chụp tại một thời điểm.
+Do not conclude OOM solely from `free -h` or percentage of RAM used. Combine usage with swap rates, page faults, PSI, cgroup limits, and kernel logs. Time-series data is usually far more helpful than a single point-in-time snapshot.
 
-## 10. Quy trình điều tra một sự cố OOM
+## 10. Workflow for investigating an OOM incident
 
-Khi một dịch vụ bị chậm, cấp phát thất bại hoặc bất ngờ khởi động lại, có thể lần lượt thực hiện các bước sau:
+When a service becomes slow, fails allocations, or restarts unexpectedly, walk through these steps:
 
-1. **Xác định phạm vi:** sự cố ảnh hưởng toàn máy, một tiến trình hay một container/cgroup? Ghi lại thời điểm bắt đầu và tiến trình bị ảnh hưởng.
-2. **Kiểm tra mức sử dụng:** xem RAM khả dụng, swap còn trống, bộ nhớ của tiến trình và giới hạn cgroup. Xác định liệu mức dùng tăng dần hay tăng đột ngột.
-3. **Kiểm tra áp lực:** quan sát `si`/`so`, page fault nặng, PSI và thời gian chờ I/O. Hoạt động swap cao kéo dài cùng độ trễ tăng gợi ý working set vượt quá RAM khả dụng.
-4. **Đọc log:** tìm thông báo kernel OOM, tên tiến trình bị chọn, giới hạn cgroup và các sự kiện OOM. Xác định đây là OOM toàn hệ thống hay OOM trong một nhóm bị giới hạn.
-5. **Tìm nguyên nhân cấp phát:** kiểm tra rò rỉ bộ nhớ, cache không giới hạn, dữ liệu đầu vào tăng, số tác vụ đồng thời, kích thước batch và cấu hình giới hạn.
-6. **Chọn biện pháp:** giảm đồng thời, giới hạn mức sử dụng, sửa rò rỉ, xử lý dữ liệu theo lô, tăng RAM hoặc điều chỉnh swap khi phù hợp. Thay đổi overcommit hay OOM priority cần hiểu tác động trước khi áp dụng.
-7. **Xác minh sau điều chỉnh:** theo dõi cùng nhóm chỉ số trong tải tương tự và so sánh độ trễ, thông lượng, swap I/O, PSI cùng số sự kiện OOM.
+1. **Determine scope:** does the issue affect the whole host, a single process, or a container/cgroup? Record start time and affected processes.
+2. **Check usage:** inspect available RAM, free swap, process memory, and cgroup limits. Determine whether usage grew gradually or spiked suddenly.
+3. **Check pressure:** inspect `si`/`so`, major page faults, PSI, and I/O wait times. Sustained high swap activity with rising latency suggests working sets exceed available RAM.
+4. **Read logs:** look for kernel OOM messages, the selected process name, cgroup limits, and OOM events. Determine whether this is system-wide OOM or group-scoped OOM.
+5. **Find allocation causes:** check for memory leaks, unbounded caches, growing inputs, concurrency levels, batch sizes, and limit configurations.
+6. **Choose mitigations:** reduce concurrency, cap usage, fix leaks, process data in batches, add RAM, or adjust swap appropriately. Changing overcommit or OOM priorities requires understanding broader impacts before applying.
+7. **Verify after adjustment:** monitor the same set of metrics under similar load and compare latency, throughput, swap I/O, PSI, and OOM event counts.
 
-Ví dụ: một dịch vụ xử lý ảnh chạy trong container bị kết thúc, nhưng máy chủ vẫn báo còn nhiều RAM. Nếu `memory.events` của cgroup ghi nhận `oom_kill` tăng và `memory.current` tiến sát `memory.max`, nguyên nhân trực tiếp có thể là container chạm giới hạn bộ nhớ. Tăng RAM máy chủ có thể không thay đổi kết quả nếu giới hạn cgroup vẫn giữ nguyên. Cần xem lại giới hạn, mức sử dụng thực tế và khả năng xử lý ảnh theo lô của dịch vụ.
+Example: an image-processing service running in a container is terminated, yet the host still reports plenty of RAM. If the cgroup's `memory.events` shows `oom_kill` incrementing and `memory.current` approaching `memory.max`, the immediate cause may be the container hitting its memory limit. Adding RAM to the host may not change the outcome if the cgroup limit stays the same. Review the limit, actual usage, and whether the service can process images in batches.
 
-## 11. Những cách xử lý thường dùng và giới hạn của chúng
+## 11. Common mitigations and their limits
 
-| Biện pháp | Khi hữu ích | Giới hạn hoặc đánh đổi |
+| Mitigation | When helpful | Limitations or trade-offs |
 |---|---|---|
-| Tăng RAM | Working set của tải hợp lệ lớn hơn khả năng RAM hiện tại | Tăng chi phí; không khắc phục rò rỉ hoặc mức dùng không giới hạn |
-| Bổ sung swap | Tạo thêm nơi giữ trang ít hoạt động và giúp hệ thống có thêm dư địa | Chậm hơn RAM; swap liên tục có thể làm hệ thống rất chậm |
-| Giảm tác vụ đồng thời | Nhiều tiến trình có working set lớn tranh chấp RAM | Có thể giảm thông lượng tối đa nếu giới hạn quá thấp |
-| Đặt giới hạn bộ nhớ | Ngăn một dịch vụ chiếm hết tài nguyên của máy hoặc cụm | Giới hạn quá thấp gây OOM trong nhóm dù máy chủ còn RAM |
-| Sửa rò rỉ và giới hạn cache | Mức dùng tăng dần theo thời gian hoặc không giảm sau khi tải kết thúc | Cần đo và xác định đúng nguồn giữ tham chiếu |
-| Xử lý dữ liệu theo lô | Tập dữ liệu hoặc working set tạm thời quá lớn | Có thể tăng số lượt I/O hoặc thời gian xử lý tổng thể |
-| Dùng zram | Muốn tận dụng nén để tăng hiệu quả vùng nhớ dành cho swap trên một số thiết bị | Tốn CPU cho nén/giải nén và vẫn bị giới hạn bởi RAM |
+| Add RAM | Legitimate workload working set exceeds current RAM capacity | Increases cost; does not fix leaks or unbounded growth |
+| Add swap | Provides extra space for idle pages and gives the system more headroom | Slower than RAM; continuous swapping can severely slow the system |
+| Reduce concurrency | Multiple processes with large working sets contend for RAM | Can lower peak throughput if restricted too far |
+| Set memory limits | Prevents one service from exhausting host or cluster resources | Too-low limits cause group OOMs even when host has RAM |
+| Fix leaks and bound caches | Usage climbs steadily over time or fails to drop after load ends | Requires profiling and identifying retained references |
+| Batch processing | Temporary dataset or working set is too large | Can increase I/O passes or total processing time |
+| Use `zram` | Leverages compression to expand effective swap space on certain devices | Consumes CPU for compression/decompression and remains bounded by RAM |
 
-Swap là một cơ chế hỗ trợ quản lý bộ nhớ, không phải giải pháp thay thế cho việc kiểm soát working set. Nếu một ứng dụng liên tục truy cập toàn bộ dữ liệu lớn hơn RAM, thêm swap có thể chỉ kéo dài thời gian trước khi hệ thống chậm nghiêm trọng. Nếu nguyên nhân là rò rỉ, dữ liệu tăng không giới hạn hoặc số tác vụ đồng thời quá cao, cần xử lý nguyên nhân ở ứng dụng hoặc cách triển khai.
+Swap is an aid to memory management, not a substitute for controlling working sets. If an application continually accesses a dataset larger than RAM, adding swap may only delay severe slowdown. If the root cause is a leak, unbounded data growth, or excessive concurrency, address the cause in the application or deployment configuration.
 
-## 12. Tự kiểm tra
+## 12. Self-check
 
-**Tình huống 1:** Một máy có 32 GB RAM, `free -h` cho thấy RAM trống thấp nhưng `MemAvailable` vẫn khá lớn, swap đã dùng 2 GB và `vmstat` cho thấy `si`/`so` gần bằng 0 trong nhiều phút. Có thể kết luận máy đang thrashing không?
+**Scenario 1:** A machine has 32 GB of RAM; `free -h` shows low free RAM, yet `MemAvailable` remains fairly large, 2 GB of swap is used, and `vmstat` shows `si`/`so` near 0 for many minutes. Can we conclude the machine is thrashing?
 
-**Gợi ý:** Chưa đủ cơ sở. RAM có thể đang được dùng làm cache có thể thu hồi; swap đã dùng không chứng minh đang swap liên tục. Cần theo dõi thêm độ trễ, PSI và mức tăng swap-in/swap-out.
+**Hint:** Insufficient evidence. RAM may be holding reclaimable caches; used swap does not prove active continuous swapping. Monitor latency, PSI, and rising swap-in/swap-out rates.
 
-**Tình huống 2:** Một container bị OOM kill trong khi máy chủ còn nhiều RAM khả dụng. Điều gì có thể giải thích hiện tượng này?
+**Scenario 2:** A container is OOM-killed while the host has plenty of available RAM. What can explain this?
 
-**Gợi ý:** Container có thể đã chạm giới hạn bộ nhớ cgroup. Kiểm tra `memory.current`, `memory.max`, `memory.events` và log để xác định phạm vi OOM.
+**Hint:** The container may have hit its cgroup memory limit. Check `memory.current`, `memory.max`, `memory.events`, and logs to identify the OOM scope.
 
-**Tình huống 3:** Một dịch vụ chạy bình thường sau khi khởi động nhưng chậm dần trong nhiều giờ, sau đó bị OOM kill. Những nguyên nhân nào cần được kiểm tra?
+**Scenario 3:** A service runs normally after startup, slows down gradually over several hours, and is then OOM-killed. What causes should be checked?
 
-**Gợi ý:** Xem xu hướng mức sử dụng theo thời gian, rò rỉ bộ nhớ, cache không giới hạn, hàng đợi tăng, số tác vụ đồng thời và working set. Đối chiếu log OOM cùng giới hạn bộ nhớ để phân biệt nguyên nhân trong ứng dụng với giới hạn triển khai.
+**Hint:** Inspect usage trends over time, memory leaks, unbounded caches, growing queues, concurrency levels, and working set size. Cross-check OOM logs with memory limits to separate application bugs from deployment limits.
 
-**Tình huống 4:** Một nhóm tiến trình có working set lớn hơn RAM khả dụng và hệ thống liên tục đọc trang từ swap rồi ghi các trang khác ra swap. Vì sao tăng dung lượng swap có thể không cải thiện tốc độ?
+**Scenario 4:** A group of processes has a working set larger than available RAM, and the system continually reads pages from swap while writing others out. Why might adding more swap capacity fail to improve speed?
 
-**Gợi ý:** Nút thắt là các trang đang hoạt động không vừa RAM, khiến hệ thống thrashing. Thêm swap tăng dung lượng lưu trang nhưng không giảm chi phí I/O hoặc làm RAM nhanh hơn.
+**Hint:** The bottleneck is that active pages do not fit in RAM, causing thrashing. More swap increases page storage capacity without lowering I/O cost or making RAM faster.
 
-Khi hiểu được quan hệ giữa trang ảo, RAM, swap, working set, giới hạn cấp phát và OOM, người học có thể giải thích vì sao một máy vẫn có swap trống nhưng ứng dụng đã bị OOM, vì sao swap được dùng mà hệ thống chưa chắc gặp sự cố, và vì sao tăng swap đôi khi không cải thiện hiệu năng. Đây là nền tảng để phân tích hiệu năng và độ tin cậy của hệ điều hành, ứng dụng và container.
+By understanding the relationships among virtual pages, RAM, swap, working sets, allocation limits, and OOM, learners can explain why a machine can hit OOM while swap still has space, why swap being used does not automatically indicate trouble, and why adding swap sometimes fails to improve performance. This forms the foundation for analyzing performance and reliability across operating systems, applications, and containers.

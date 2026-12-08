@@ -1,143 +1,143 @@
-# Xác nhận bản sửa bằng lần kiểm tra mới
+# Confirming a Fix with a Fresh Check
 
-Trong module `CODE_QUALITY_FUNDAMENTALS`, mục tiêu là hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Ở chương **Cổng chất lượng**, một bản sửa chỉ có bằng chứng đáng tin khi các kiểm tra cần thiết đã chạy trên **đúng phiên bản mã và cấu hình mà ta định chấp nhận**. Một dấu xanh từ lần chạy trước, một báo cáo cũ được giữ lại hoặc một test đã bị bỏ qua không chứng minh bản sửa hiện tại hoạt động đúng.
+In the `CODE_QUALITY_FUNDAMENTALS` module, the goal is understanding the attributes that determine whether source code is **reliable, understandable, and changeable**. In the **Quality Gates** chapter, a fix has trustworthy evidence only when the required checks ran on **the exact version of code and configuration we intend to accept**. A green checkmark from an earlier run, a retained stale report, or a skipped test does not prove the current fix works properly.
 
-Hãy xét tình huống một test báo lỗi tại ngưỡng giảm giá. Lập trình viên đổi điều kiện, chạy test và thấy pass. Sau đó họ sửa thêm một dòng trong cùng phương thức, cập nhật test, rồi mở PR. Nếu không chạy lại sau thay đổi cuối, kết quả xanh trước đó không còn đại diện cho mã đang được review. Tương tự, một pipeline xanh trên commit cha hoặc trên một revision cũ của PR không xác minh commit mới.
+Consider a scenario where a test reports a failure at a discount threshold. The developer changes the condition, runs the test, and sees it pass. Afterward, they edit one more line in the same method, update the test, and open a PR. Without re-running after the last edit, that earlier green result no longer represents the code under review. Similarly, a green pipeline on a parent commit or an earlier PR revision does not verify the new commit.
 
-**Lần kiểm tra mới (fresh check)** là lần thực thi có thể truy nguyên tới **đúng revision, đúng phạm vi, đúng cấu hình và đúng đầu vào liên quan**, được hoàn tất sau các thay đổi cần xác minh. “Mới” ở đây không chỉ là thời gian gần đây: một lần chạy vừa xong nhưng dùng nhầm commit vẫn là bằng chứng sai đối tượng.
+A **fresh check** is an execution traceable to the **exact revision, exact scope, exact configuration, and exact relevant inputs**, completed after all changes needing verification. "Fresh" here does not mean merely recent in time: a run that finished moments ago yet checked the wrong commit is still evidence for the wrong target.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định vì sao kết quả xanh cũ không còn đủ giá trị sau khi mã hoặc cấu hình thay đổi.
-- Kiểm tra đúng commit, merge candidate, workflow, toolchain, dependency và phạm vi test.
-- Tái hiện lỗi trước sửa và xác nhận test hồi quy phát hiện đúng nguyên nhân.
-- Chọn tập kiểm tra phù hợp rủi ro, từ test mục tiêu tới toàn bộ quality gate bắt buộc.
-- Đánh giá cache, incremental build, test selection, flaky test và retry đúng giới hạn.
-- Đọc trạng thái CI, lưu bằng chứng và ghi rõ phần chưa được kiểm chứng.
+- Explain why an older green result loses validity once code or configuration changes.
+- Verify the exact commit, merge candidate, workflow, toolchain, dependencies, and test scope.
+- Reproduce the bug pre-fix and confirm the regression test catches the exact cause.
+- Choose a risk-appropriate check set, from targeted tests to the full mandatory quality gate.
+- Evaluate caches, incremental builds, test selection, flaky tests, and bounded retries.
+- Read CI statuses, retain evidence, and clearly document unverified parts.
 
-## 1. Vì sao phải xác nhận bằng một lần kiểm tra mới?
+## 1. Why Must You Confirm with a Fresh Check?
 
-Một kết quả kiểm tra chỉ nói về **đầu vào mà lần chạy đó thực sự sử dụng**. Nếu đầu vào thay đổi, kết quả cũ có thể không còn áp dụng.
+A check result speaks only to **the inputs that specific run actually used**. If inputs change, the old result may no longer apply.
 
-Những thay đổi có thể làm mất hiệu lực của bằng chứng:
+Changes that can invalidate prior evidence:
 
-- Mã sản phẩm thay đổi sau khi test đã chạy.
-- Test hoặc assertion thay đổi; test xanh cũ không kiểm tra phiên bản assertion mới.
-- Cấu hình build, ruleset, quality gate hoặc workflow CI thay đổi.
-- Dependency, lockfile, plugin, JDK hoặc image môi trường thay đổi.
-- Phạm vi tệp, module hoặc bộ test được chọn thay đổi.
-- Một artifact được tạo từ commit khác được tái sử dụng.
-- Kết quả đến từ nhánh nguồn cũ, trong khi PR đã nhận thêm commit hoặc merge thêm thay đổi từ nhánh đích.
-- Lần chạy trước bị timeout, hủy hoặc chỉ chạy một phần nhưng giao diện tổng hợp hiển thị trạng thái dễ gây hiểu nhầm.
+- Production code changed after tests ran.
+- Tests or assertions changed; an older green test did not verify the new assertion version.
+- Build config, rulesets, quality gates, or CI workflows changed.
+- Dependencies, lockfiles, plugins, JDK, or environment images changed.
+- File scope, modules, or selected test sets changed.
+- An artifact built from another commit was reused.
+- Results came from an older source branch state while the PR received new commits or merged updates from the target branch.
+- Prior run timed out, was cancelled, or ran partially while an aggregated UI shows a misleading status.
 
-### Kết quả xanh phải gắn với đối tượng được kiểm tra
+### Green Results Must Tie to the Exact Checked Target
 
-Khi đọc CI, không chỉ hỏi “có dấu xanh không?” mà hãy hỏi:
+When reading CI, do not ask only "is there a green checkmark?" Ask:
 
-1. **Revision nào?** Commit SHA hoặc tree mà job đã checkout.
-2. **Cấu hình nào?** Phiên bản workflow, script, ruleset, build config và tham số.
-3. **Môi trường nào?** JDK, hệ điều hành/container, dependency và biến môi trường có ảnh hưởng.
-4. **Phạm vi nào?** Module, source set, test được chạy, test bị skip và loại phân tích.
-5. **Kết quả nào?** Bước đã chạy, bước pass/fail/blocked, report có đầy đủ không?
-6. **Sau lần chạy có thay đổi gì nữa không?** Có commit, chỉnh sửa file, thay cấu hình hoặc cập nhật test sau khi job kết thúc không?
+1. **Which revision?** The commit SHA or tree the job checked out.
+2. **Which configuration?** Workflow version, scripts, rulesets, build config, and parameters.
+3. **Which environment?** JDK, OS/container, dependencies, and relevant environment variables.
+4. **Which scope?** Modules, source sets, executed tests, skipped tests, and analysis types.
+5. **Which outcome?** Steps executed, pass/fail/blocked statuses, and report completeness?
+6. **Did anything change after the run?** Any commits, file edits, config updates, or test changes after the job finished?
 
-Một pipeline xanh ở commit `A` không xác minh commit `B` chỉ vì `B` được tạo ngay sau `A`. Tương tự, pipeline của PR head có thể chưa xác minh kết quả sau khi hợp nhất với thay đổi mới nhất ở nhánh đích.
+A green pipeline on commit `A` does not verify commit `B` just because `B` followed right after `A`. Likewise, a green PR head pipeline may not verify the result after merging with the latest target-branch changes.
 
-### Freshness không chỉ là timestamp
+### Freshness Is Not Just a Timestamp
 
-| Tình huống | Có phải bằng chứng mới cho bản sửa hiện tại? | Lý do |
+| Situation | Fresh Evidence for the Current Fix? | Reason |
 | --- | --- | --- |
-| Job vừa hoàn tất nhưng checkout commit cũ | **Không** | Đã kiểm tra sai revision |
-| Job chạy trên commit mới nhất, đầy đủ các bước bắt buộc | **Có**, trong phạm vi job | Đầu vào khớp với revision được xác minh |
-| Job xanh trên PR head, sau đó có commit mới | **Không** cho commit mới | Mã đã thay đổi sau lần chạy |
-| Job xanh trên PR head, merge queue tạo merge candidate mới | **Chưa đủ** cho merge candidate | Kết quả hợp nhất có thể khác PR head |
-| Job dùng cache hợp lệ có khóa theo mọi đầu vào liên quan | **Có thể có** | Cache không tự làm kết quả cũ; cần chứng minh cache tương ứng đúng đầu vào |
-| Job bỏ qua test nhưng vẫn kết thúc thành công | **Không** cho tuyên bố bao phủ test đó | Test chưa được thực thi |
-| Rerun pass sau một lần fail cùng commit | **Có thêm bằng chứng**, nhưng cần điều tra lần fail | Rerun không xóa tính không ổn định hoặc lỗi môi trường trước đó |
+| Job just finished yet checked out an old commit | **No** | Checked the wrong revision |
+| Job ran on latest commit, all required steps complete | **Yes**, within job scope | Inputs match the revision under verification |
+| Job green on PR head, followed by a new commit | **No** for the new commit | Code changed after the run |
+| Job green on PR head, merge queue creates a new merge candidate | **Insufficient** for merge candidate | Combined result may differ from PR head |
+| Job uses valid cache keyed on all relevant inputs | **Possibly** | Caching does not automatically make results stale; must prove cache matches exact inputs |
+| Job skips tests yet exits successfully | **No** for claiming test coverage | Tests never executed |
+| Rerun passes after a failure on the same commit | **Adds evidence**, yet requires investigating the failure | Rerun does not erase prior flakiness or environment faults |
 
-**Thời điểm chạy gần nhất không thay thế định danh revision.** Hãy kiểm tra commit và trạng thái hoàn tất trước khi dựa vào badge.
+**Most recent run time does not replace revision identity.** Verify the commit and completion status before trusting a badge.
 
-## 2. Xác định chính xác thứ cần xác minh
+## 2. Define Exactly What Needs Verification
 
-Trước khi chạy lại mọi thứ, hãy xác định **bản sửa đang tuyên bố giải quyết điều gì**. Một câu như “đã fix lỗi” quá rộng; một tuyên bố có thể kiểm chứng rõ hơn là:
+Before re-running everything, state **what the fix claims to solve**. Saying "fixed the bug" is too broad; a clearer verifiable claim is:
 
-> “Với đơn hàng có tổng trước giảm giá bằng 500.000 đồng, chính sách giảm 10% phải được áp dụng. Đơn ngay dưới ngưỡng không giảm. Test hồi quy phải fail với mã cũ và pass với mã đã sửa.”
+> "For orders with pre-discount subtotal equal to 500,000 VND, the 10% discount policy must apply. Orders just below the threshold receive no discount. The regression test must fail on the old code and pass on the fixed code."
 
-Tuyên bố rõ giúp chọn đúng test, tránh chạy một bộ test rất lớn mà vẫn bỏ qua lỗi mục tiêu.
+A clear claim helps pick the right tests, avoiding running a huge suite that still misses the target bug.
 
-### Tạo danh sách bằng chứng theo rủi ro
+### Build a Risk-Based Evidence Checklist
 
-| Loại thay đổi | Bằng chứng mục tiêu | Bằng chứng mở rộng có thể cần |
+| Change Type | Targeted Evidence | Extended Evidence Potentially Needed |
 | --- | --- | --- |
-| Điều kiện hoặc phép tính | Unit test tái hiện lỗi, giá trị biên, đầu vào hợp lệ | Test module liên quan, regression suite |
-| Trạng thái nghiệp vụ | Test chuyển trạng thái hợp lệ/không hợp lệ, thao tác lặp | Integration test với transaction và dữ liệu thật |
-| SQL/schema/migration | Test repository, migration trên schema phù hợp | Test dữ liệu lịch sử, tương thích phiên bản ứng dụng |
-| HTTP/API/serialization | Test status, payload, validation và contract | Consumer/provider hoặc end-to-end test |
-| Đồng thời/idempotency | Test cạnh tranh, retry, cùng định danh request | Integration test và kiểm tra bất biến sau commit |
-| Cấu hình/build/ruleset | Kiểm tra đúng config, phạm vi và trạng thái analyzer | Chạy lại các quality gate bị ảnh hưởng |
-| Hiệu năng/tài nguyên | Benchmark hoặc load test với dữ liệu và tải mô tả | Quan sát p95/p99, throughput, CPU, memory và lỗi |
-| Phụ thuộc/bảo mật | Test tương thích, kiểm tra advisory/rule phù hợp | Quét toàn bộ dependency hoặc security gate theo chính sách |
+| Condition or calculation | Unit tests reproducing bug, boundary values, valid inputs | Related module tests, regression suite |
+| Business state | Valid/invalid state transition tests, repeated operations | Integration tests with real transactions and data |
+| SQL/schema/migration | Repository tests, migrations on matching schemas | Historical data tests, app version compatibility |
+| HTTP/API/serialization | Status, payload, validation, and contract tests | Consumer/provider or end-to-end tests |
+| Concurrency/idempotency | Contention, retry, duplicate request ID tests | Integration tests and post-commit invariant checks |
+| Config/build/ruleset | Verify exact config, scope, and analyzer status | Re-run affected quality gates |
+| Performance/resources | Benchmarks or load tests with documented data and load | Observe p95/p99, throughput, CPU, memory, and errors |
+| Dependencies/security | Compatibility tests, relevant advisory/rule checks | Full dependency scan or security gate per policy |
 
-Không phải mọi thay đổi cần mọi tầng kiểm tra. Mục tiêu là **không bỏ qua bằng chứng bắt buộc đối với rủi ro đã thay đổi**, đồng thời không dùng kiểm tra không liên quan để tạo cảm giác chắc chắn.
+Not every change needs every tier of checks. The goal is **never skipping mandatory evidence for changed risks**, while avoiding irrelevant checks that create false confidence.
 
-### Phân biệt test mục tiêu với quality gate đầy đủ
+### Distinguish Targeted Tests from Full Quality Gates
 
-- **Test mục tiêu:** kiểm tra trực tiếp lỗi hoặc hành vi đang sửa; thường chạy nhanh và dễ chẩn đoán.
-- **Regression suite:** kiểm tra những hành vi liên quan có thể bị ảnh hưởng.
-- **Quality gate:** tập điều kiện bắt buộc của dự án, có thể gồm build, test, phân tích tĩnh, bảo mật, coverage hoặc kiểm tra khác.
-- **Kiểm tra sau hợp nhất:** xác minh kết quả trên revision được tạo bởi merge/merge queue hoặc trạng thái gần với bản sẽ phát hành.
+- **Targeted tests:** directly check the bug or changed behavior; usually fast and easy to diagnose.
+- **Regression suite:** checks related behaviors that could be affected.
+- **Quality gate:** project's mandatory conditions, potentially including builds, tests, static analysis, security, coverage, or other checks.
+- **Post-merge checks:** verify the revision created by merge/merge queues or states close to release builds.
 
-Test mục tiêu pass là tín hiệu quan trọng, nhưng không tự thay thế quality gate. Ngược lại, quality gate xanh cũng không bảo đảm test mục tiêu có assertion đúng nếu gate không chạy hoặc không bao gồm test đó.
+Passing targeted tests is a crucial signal, yet does not replace quality gates. Conversely, a green quality gate does not guarantee targeted tests have right assertions if the gate omitted or failed to run those tests.
 
-## 3. Quy trình xác minh một bản sửa
+## 3. Process for Verifying a Fix
 
-Một quy trình có thể áp dụng cho PR:
+A workflow applicable to PRs:
 
-**Bước 1 — Ghi nhận lỗi gốc.** Lưu đầu vào, trạng thái, thông báo lỗi, commit gây lỗi và điều kiện tái hiện. Không chỉ lưu ảnh chụp dấu đỏ; cần biết chính xác test hoặc hành vi nào thất bại.
+**Step 1 — Record the original bug.** Save inputs, state, error messages, failing commit, and reproduction conditions. Do not save just a screenshot of a red mark; record which exact test or behavior failed.
 
-**Bước 2 — Xác nhận test tái hiện lỗi.** Chạy test với mã trước sửa hoặc tạo một phép thử độc lập chứng minh lỗi. Nếu không thể chạy mã cũ, giải thích cách xác nhận test thực sự phân biệt hành vi sai và đúng.
+**Step 2 — Confirm the test reproduces the bug.** Run the test against pre-fix code or create an independent trial proving the failure. If running old code is impractical, explain how you confirmed the test separates wrong vs. right behavior.
 
-**Bước 3 — Viết test hồi quy.** Expected lấy từ hợp đồng đã xác nhận; test phải thất bại vì nguyên nhân mục tiêu trước khi sửa, không phải do setup, môi trường hoặc lỗi không liên quan.
+**Step 3 — Write a regression test.** Expected values come from the confirmed contract; the test must fail for the target cause pre-fix, not due to setup, environment, or unrelated errors.
 
-**Bước 4 — Thực hiện bản sửa.** Giữ phạm vi thay đổi rõ, tránh đồng thời thay cả test, rule và cấu hình mà không có lý do.
+**Step 4 — Implement the fix.** Keep change scope clear, avoiding simultaneous edits to tests, rules, and configs without reason.
 
-**Bước 5 — Chạy test mục tiêu trên mã đã sửa.** Xác nhận test pass, report cho biết test đã thực thi và đúng revision.
+**Step 5 — Run targeted tests on fixed code.** Confirm tests pass and reports show they executed on the right revision.
 
-**Bước 6 — Chạy regression suite và quality gate liên quan.** Xác minh các luồng đối chứng, tích hợp và kiểm tra bắt buộc không bị bỏ qua.
+**Step 6 — Run regression suite and relevant quality gates.** Verify control flows, integration, and mandatory checks are not skipped.
 
-**Bước 7 — Chạy lại sau thay đổi cuối cùng.** Nếu sửa mã, test, workflow, dependency hoặc cấu hình sau lần chạy xanh, chạy lại các bước bị ảnh hưởng trên revision cuối.
+**Step 7 — Re-run after the final edit.** If code, tests, workflows, dependencies, or configs change after a green run, re-run affected steps on the final revision.
 
-**Bước 8 — Đọc kết quả và lưu bằng chứng.** Ghi commit, trạng thái từng bước, số test, skip, lỗi và giới hạn; không kết luận chỉ từ màu tổng hợp.
+**Step 8 — Read results and save evidence.** Record commit, per-step statuses, test counts, skips, errors, and limits; never conclude from summary colors alone.
 
-**Bước 9 — Xác minh revision sẽ được hợp nhất.** Nếu nhánh đích thay đổi hoặc hệ thống dùng merge queue, bảo đảm merge candidate cũng được kiểm tra theo chính sách.
+**Step 9 — Verify the revision to be merged.** If the target branch moved or the system uses a merge queue, ensure the merge candidate is checked per policy.
 
-### Sơ đồ từ lỗi đến bằng chứng
+### Diagram from Bug to Evidence
 
 ```mermaid
 flowchart TD
-    A["Ghi nhận lỗi và revision gây lỗi"] --> B["Tạo test hồi quy"]
-    B --> C{"Test phát hiện lỗi trước sửa?"}
-    C -->|Không| D["Kiểm tra lại expected, setup và nguyên nhân"]
+    A["Record bug and failing revision"] --> B["Create regression test"]
+    B --> C{"Does test catch bug pre-fix?"}
+    C -->|No| D["Recheck expectations, setup, and cause"]
     D --> B
-    C -->|Có| E["Sửa mã"]
-    E --> F["Chạy test mục tiêu trên revision mới"]
-    F --> G{"Test pass và đã thực thi?"}
-    G -->|Không| E
-    G -->|Có| H["Chạy regression suite + quality gates"]
-    H --> I{"Các bước bắt buộc đều hoàn tất?"}
-    I -->|Không| J["Ghi blocked/failed và xử lý nguyên nhân"]
+    C -->|Yes| E["Fix code"]
+    E --> F["Run targeted tests on new revision"]
+    F --> G{"Tests pass and actually executed?"}
+    G -->|No| E
+    G -->|Yes| H["Run regression suite + quality gates"]
+    H --> I{"All mandatory steps completed?"}
+    I -->|No| J["Record blocked/failed and fix root cause"]
     J --> H
-    I -->|Có| K["Đọc report, ghi giới hạn"]
-    K --> L["Kiểm tra merge candidate nếu có"]
+    I -->|Yes| K["Read reports, record limitations"]
+    K --> L["Check merge candidate if applicable"]
 ```
 
-Chu trình này nhấn mạnh hai điều: test hồi quy cần **thực sự bắt được lỗi**, và lần kiểm tra sau sửa phải **chạy trên đúng revision**.
+This cycle stresses two points: regression tests must **actually catch the bug**, and post-fix verification must **run on the exact revision**.
 
-## 4. Ví dụ Java: chứng minh test bắt lỗi trước và sau sửa
+## 4. Java Example: Proving a Test Catches the Bug Before and After Fix
 
-Giả sử hợp đồng đã xác nhận: đơn có tổng trước giảm giá **từ 500.000 đồng trở lên** được giảm 10%; dưới ngưỡng không giảm. Kết quả làm tròn đến đồng nguyên bằng `HALF_UP`.
+Suppose the confirmed contract states: orders with pre-discount subtotal **500,000 VND or more** get a 10% discount; below the threshold, no discount applies. Results round to whole VND using `HALF_UP`.
 
-### 4.1. Mã cũ có lỗi tại ngưỡng
+### 4.1. Old Code with Threshold Bug
 
 ```java
 import java.math.BigDecimal;
@@ -154,7 +154,7 @@ final class DiscountCalculator {
             throw new IllegalArgumentException("Negative subtotal");
         }
 
-        // Bug: bỏ qua đơn có giá trị đúng bằng ngưỡng.
+        // Bug: skips orders equal to the threshold.
         if (subtotal.compareTo(THRESHOLD) > 0) {
             return subtotal.multiply(BigDecimal.ONE.subtract(RATE))
                     .setScale(0, RoundingMode.HALF_UP);
@@ -164,9 +164,9 @@ final class DiscountCalculator {
 }
 ```
 
-Với đầu vào `500000`, mã cũ trả `500000` trong khi hợp đồng yêu cầu `450000`. Một test chỉ chạy với `400000` hoặc `600000` có thể không bắt được lỗi này.
+With input `500000`, the old code returns `500000` while the contract requires `450000`. Tests running only `400000` or `600000` fail to catch this bug.
 
-### 4.2. Test hồi quy phải có expected độc lập
+### 4.2. Regression Tests Need Independent Expectations
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -203,11 +203,11 @@ class DiscountCalculatorTest {
 }
 ```
 
-Expected được tính từ quy tắc nghiệp vụ đã xác nhận, không lấy từ chính phương thức production. Khi chạy trên mã cũ, test tại đúng ngưỡng phải fail; hai test đối chứng giúp bảo vệ phía dưới và phía trên.
+Expectations derive from the confirmed business rule, not from calling production code. On the old code, the exact-threshold test must fail; the two control tests protect below and above.
 
-### 4.3. Bản sửa và lần chạy mới
+### 4.3. The Fix and Fresh Run
 
-Sửa điều kiện thành:
+Change the condition to:
 
 ```java
 if (subtotal.compareTo(THRESHOLD) >= 0) {
@@ -217,273 +217,273 @@ if (subtotal.compareTo(THRESHOLD) >= 0) {
 return subtotal.setScale(0, RoundingMode.HALF_UP);
 ```
 
-Sau khi thay đổi, cần chạy lại test trên **revision chứa điều kiện mới**. Bằng chứng phù hợp gồm:
+After changing, re-run tests on the **revision containing the new condition**. Proper evidence includes:
 
-| Kiểm tra | Kết quả cần thấy |
+| Check | Expected Result |
 | --- | --- |
-| Test đúng ngưỡng trên mã cũ | Fail với expected 450.000, actual 500.000 |
-| Test đúng ngưỡng trên mã mới | Pass với expected 450.000 |
-| Test dưới ngưỡng | Pass và không áp dụng giảm |
-| Test trên ngưỡng | Pass và áp dụng giảm |
-| Test task trong CI | Trạng thái đã thực thi, không phải skipped |
-| Commit của report | Trùng với revision chứa bản sửa và test hồi quy |
+| Exact-threshold test on old code | Fails with expected 450,000, actual 500,000 |
+| Exact-threshold test on new code | Passes with expected 450,000 |
+| Below-threshold test | Passes with no discount applied |
+| Above-threshold test | Passes with discount applied |
+| Test task in CI | Executed status, not skipped |
+| Report commit | Matches the revision containing fix and regression test |
 
-Không phải lúc nào CI cũng có sẵn hai job trên mã cũ và mã mới. Có thể xác nhận test fail trước sửa bằng một lần chạy baseline có lưu commit và report, hoặc tạm áp dụng test vào mã cũ trong một worktree/nhánh thử nghiệm có kiểm soát. Điều quan trọng là **có bằng chứng test phân biệt được lỗi**, không phải bắt buộc tạo một quy trình phức tạp cho mọi bug.
+CI will not always run two parallel jobs on old and new code. You can confirm pre-fix failure via a baseline run saving commit and report, or by temporarily applying the test to old code in a controlled worktree/branch. What matters is **evidence that the test distinguishes the bug**, not creating elaborate machinery for every fix.
 
-### 4.4. Những gì ví dụ chưa chứng minh
+### 4.4. What the Example Does Not Prove
 
-Ba test đơn vị không xác minh DB lưu đúng giá, API trả đúng JSON, quyền áp dụng ưu đãi, chính sách kết hợp khuyến mãi hoặc tính nhất quán khi hai request đồng thời. Nếu PR thay đổi các ranh giới đó, phải bổ sung kiểm tra tương ứng. Kết luận cần giới hạn đúng phạm vi: “đã xác minh điều kiện ngưỡng trong calculator” chính xác hơn “đã xác minh toàn bộ thanh toán”.
+Three unit tests do not verify that the DB stores the right price, the API returns the right JSON, promotion eligibility permissions hold, promotion stacking rules work, or two concurrent requests stay consistent. If the PR touches those boundaries, add matching checks. Bound conclusions accurately: "verified the threshold condition in calculator" is more truthful than "verified the whole checkout."
 
 
-## 5. Xác minh đúng revision trong PR và merge queue
+## 5. Verifying the Right Revision in PRs and Merge Queues
 
-Một PR thường có nhiều revision:
+A PR typically involves multiple revisions:
 
-- **Base commit:** phiên bản nhánh đích mà PR đang dựa vào.
-- **Head commit:** commit mới nhất của nhánh PR.
-- **Merge result/candidate:** kết quả giả lập hoặc commit tạm được tạo khi kết hợp head với base.
-- **Final merge commit:** commit thực sự được ghi vào nhánh đích, tùy chiến lược merge của nền tảng.
+- **Base commit:** version of the target branch the PR builds upon.
+- **Head commit:** latest commit on the PR branch.
+- **Merge result/candidate:** simulated result or temporary commit combining head with base.
+- **Final merge commit:** actual commit recorded on the target branch, depending on merge strategy.
 
-Các revision này có thể chứa nội dung khác nhau. Test pass trên head không tự động chứng minh kết quả merge sẽ pass nếu nhánh đích đã thay đổi, có xung đột được giải quyết hoặc pipeline dùng merge queue.
+These revisions can hold different contents. Passing tests on head does not prove the merge result will pass if the target branch moved, conflicts were resolved, or the pipeline uses a merge queue.
 
-### Khi PR nhận commit mới
+### When a PR Receives a New Commit
 
-Giả sử:
+Suppose:
 
-1. Commit `A` được push, CI pass.
-2. Tác giả thêm commit `B` sửa test hoặc code.
-3. Giao diện vẫn hiển thị một job xanh thuộc `A`.
+1. Commit `A` is pushed; CI passes.
+2. Author adds commit `B` editing tests or code.
+3. The UI still shows a green job belonging to `A`.
 
-Job đó **không xác minh `B`**. Cần một lần chạy trên head mới hoặc một cơ chế CI được nền tảng xác nhận là tự động tái sử dụng kết quả khi các đầu vào vẫn tương đương. Không nên tự suy rằng badge xanh vẫn áp dụng cho commit mới chỉ vì nó xuất hiện ở PR.
+That job **does not verify `B`**. You need a run on the new head or a platform-verified CI mechanism that safely reuses results only when all inputs remain equivalent. Never assume a green badge applies to a new commit just because it sits on the PR page.
 
-Nếu thay đổi chỉ là comment không ảnh hưởng build, một số hệ thống có thể tối ưu không chạy lại mọi job. Tuy vậy, chính sách required checks phải xác định rõ những thay đổi nào có thể tái sử dụng kết quả và hệ thống phải chứng minh điều đó bằng cơ chế tin cậy.
+If an edit touches only comments with no build impact, some systems optimize away re-running every job. Even then, required-check policies must clearly specify which changes permit result reuse and prove it reliably.
 
-### Khi nhánh đích thay đổi
+### When the Target Branch Changes
 
-Một PR có thể pass trên base `A`, nhưng trong lúc review nhánh đích nhận commit `B`. Khi merge, kết quả kết hợp có thể khác: cùng một file được sửa ở cả hai nhánh, API dùng chung thay đổi hoặc một test mới tương tác với code mới.
+A PR may pass on base `A`, yet during review the target branch receives commit `B`. When merged, combined behavior may differ: both branches touched the same file, a shared API shifted, or a new test interacts with new code.
 
-Nếu dự án yêu cầu kiểm tra merge result, hãy xác minh **merge candidate mới nhất** hoặc để merge queue chạy lại quality gate trên ứng viên hợp nhất. Điều này đặc biệt quan trọng khi có thay đổi đồng thời ở dependency, schema, contract hoặc cấu hình chung.
+If the project requires merge-result verification, verify the **latest merge candidate** or let a merge queue re-run quality gates on the candidate. This is critical when concurrent edits touch dependencies, schemas, contracts, or shared configuration.
 
-### Merge queue và trạng thái required check
+### Merge Queues and Required Check Statuses
 
-Với merge queue, nền tảng có thể tạo một revision tạm đại diện cho PR cùng những thay đổi đang chờ merge. Kết quả trên PR head và kết quả trên merge candidate có mục đích khác nhau:
+With a merge queue, the platform creates a temporary revision combining the PR with queued predecessors. Results on PR head vs. merge candidate answer different questions:
 
-| Revision được kiểm tra | Câu hỏi được trả lời |
+| Checked Revision | Question Answered |
 | --- | --- |
-| PR head | Thay đổi của nhánh PR tự nó có đạt các kiểm tra đã chạy không? |
-| Merge candidate | PR có hoạt động khi kết hợp với base/những thay đổi được xếp trước nó không? |
-| Final branch commit | Phiên bản cuối trên nhánh đích có đúng là nội dung đã được xác minh theo chính sách không? |
+| PR head | Do the PR branch's own changes pass executed checks? |
+| Merge candidate | Does the PR work when combined with base and changes ahead of it in queue? |
+| Final branch commit | Does the final version on target branch match what policy verified? |
 
-Tên và cách nền tảng tạo revision có thể khác. Reviewer cần xem **SHA gắn với required check** và chính sách bảo vệ nhánh của dự án, không dựa vào tên hiển thị chung như “CI”.
+Exact names and revision creation vary by platform. Reviewers should inspect the **SHA bound to required checks** and branch protection rules rather than relying on generic labels like "CI."
 
-### Kiểm tra sau merge khi cần
+### Post-Merge Checks When Needed
 
-Ngay cả khi merge candidate đã pass, một số dự án vẫn chạy smoke test hoặc deploy verification sau merge. Những kiểm tra này xác minh trạng thái nhánh đích hoặc môi trường triển khai thực tế. Chúng không thay thế PR gate: chúng là một lớp bằng chứng khác.
+Even when a merge candidate passes, some projects run post-merge smoke tests or deployment verification. These check target-branch state or live deployment environments. They do not replace PR gates: they form an additional layer of evidence.
 
-Nếu một commit mới được thêm sau khi merge để sửa lỗi, các kiểm tra của commit trước không xác minh commit sửa mới. Chu trình xác nhận lại phải áp dụng cho revision mới.
+If a follow-up commit is added post-merge to fix an error, prior commit checks do not verify the new fix commit. The re-verification cycle applies to the new revision.
 
-## 6. Cache và incremental build: dùng đúng đầu vào
+## 6. Caches and Incremental Builds: Using the Right Inputs
 
-**Cache không mặc nhiên làm kết quả lỗi thời.** Cache hợp lệ giúp tránh tính toán lại những đầu ra có thể tái sử dụng khi tất cả đầu vào ảnh hưởng đến đầu ra vẫn tương đương. Vấn đề xuất hiện khi khóa cache hoặc logic incremental không bao gồm một đầu vào quan trọng, hoặc pipeline dùng nhầm artifact từ revision khác.
+**Caching does not automatically make results stale.** Valid caches avoid recomputing reusable outputs when every input affecting the output remains identical. Trouble starts when cache keys or incremental logic omit an important input, or pipelines pull artifacts from the wrong revision.
 
-### Cache cần phản ánh những đầu vào nào?
+### Which Inputs Should Caches Reflect?
 
-Tùy công cụ, cache key hoặc metadata có thể cần bao gồm:
+Depending on the tool, cache keys or metadata may need to include:
 
-- Commit hoặc nội dung tệp nguồn liên quan.
-- Build script, plugin và phiên bản toolchain.
-- File dependency lock/version và artifact đầu vào.
-- Cấu hình compiler, analyzer, ruleset và test runner.
-- Biến môi trường có ảnh hưởng đến kết quả.
-- Schema, generated source hoặc dữ liệu fixture liên quan.
-- Hệ điều hành/kiến trúc khi output phụ thuộc nền tảng.
+- Commit or relevant source file contents.
+- Build scripts, plugins, and toolchain versions.
+- Dependency lock/version files and input artifacts.
+- Compiler, analyzer, ruleset, and test runner configurations.
+- Environment variables affecting outputs.
+- Schemas, generated sources, or relevant fixture data.
+- OS/architecture when outputs are platform-dependent.
 
-Không phải cache nào cũng cần commit SHA đầy đủ. Một cache cho dependency đã tải có thể tái sử dụng giữa nhiều commit nếu tọa độ và checksum artifact giống nhau; một cache kết quả test phải gắn với mã, cấu hình và đầu vào mà test phụ thuộc. **Khóa cache phải phù hợp với loại artifact**, không áp dụng một quy tắc chung cho mọi thứ.
+Not every cache needs a full commit SHA. A downloaded-dependency cache can be shared across commits if artifact coordinates and checksums match; a test-result cache must tie to the code, config, and inputs the tests depend on. **Cache keys must fit the artifact type**, never applying one blanket rule everywhere.
 
-### Dấu hiệu cache có thể làm sai bằng chứng
+### Signs Caching May Be Corrupting Evidence
 
-- Sửa file test nhưng test runner báo không có test nào được chạy dù pipeline tuyên bố đã kiểm tra.
-- Thay ruleset nhưng report phân tích vẫn có timestamp/metadata của cấu hình cũ.
-- Generated source không được tạo lại sau khi schema thay đổi.
-- Build incremental bỏ sót file phụ thuộc hoặc annotation processor.
-- Artifact tải từ cache không khớp checksum hoặc revision dự kiến.
-- CI dùng report được tải từ job cũ mà không xác nhận commit.
+- Editing a test file yet the runner reports zero tests run while pipeline claims checked.
+- Changing rulesets yet the analysis report still carries old config timestamps/metadata.
+- Generated sources fail to regenerate after schema edits.
+- Incremental build skips dependent files or annotation processors.
+- Restored cache artifact mismatches expected checksum or revision.
+- CI serves a report uploaded from an older job without verifying commit.
 
-Khi nghi ngờ, hãy kiểm tra metadata cache, dependency graph và log của công cụ; chạy lại tác vụ liên quan với cache được vô hiệu hóa hoặc làm mới **trong một lần chẩn đoán có kiểm soát**. Không cần xóa toàn bộ cache mỗi lần chạy: điều đó làm pipeline chậm hơn và không sửa được khóa cache sai.
+When suspicious, inspect cache metadata, dependency graphs, and tool logs; re-run affected tasks with caching disabled or invalidated **in a controlled diagnostic run**. Do not wipe all caches on every build: that slows pipelines without fixing broken cache keys.
 
-### Fresh check không có nghĩa mọi thứ phải clean build
+### Fresh Checks Do Not Mean Everything Must Be a Clean Build
 
-Một clean build có ích khi:
+A clean build helps when:
 
-- Cần chứng minh build không phụ thuộc artifact cũ trong workspace.
-- Thay đổi liên quan generated code, compiler plugin hoặc dependency resolution.
-- Có bằng chứng về lỗi incremental build hoặc cache không nhất quán.
+- Proving builds do not rely on leftover workspace artifacts.
+- Changes touch generated code, compiler plugins, or dependency resolution.
+- Evidence indicates incremental build bugs or cache inconsistency.
 
-Incremental build có thể đủ tin cậy nếu công cụ theo dõi đầy đủ đầu vào và pipeline đã được xác minh. Reviewer cần xem **đầu ra nào được tái sử dụng và vì sao**. “Chạy clean” không thay thế việc kiểm tra đúng commit, đúng phạm vi và đúng test.
+Incremental builds can be trustworthy if tooling tracks all inputs accurately and pipelines are verified. Reviewers should see **which outputs were reused and why**. Running "clean" does not replace verifying the exact commit, scope, and tests.
 
-### Artifact báo cáo cũng cần gắn revision
+### Report Artifacts Must Also Bind to Revisions
 
-Một report có thể được lưu làm artifact để reviewer đọc sau, nhưng nên kèm:
+Reports saved as artifacts for later review should include:
 
-| Metadata | Vì sao cần |
+| Metadata | Why Needed |
 | --- | --- |
-| Commit/tree SHA | Biết report thuộc mã nào |
-| Pipeline/job ID | Truy ngược lần chạy và log gốc |
-| Thời điểm và trạng thái hoàn tất | Phân biệt job hoàn tất với artifact tạo dở |
-| Toolchain/ruleset version | Hiểu cách kết quả được tạo |
-| Phạm vi source/test | Biết những gì được và không được kiểm tra |
-| Cache/incremental metadata khi liên quan | Xác định kết quả có tái sử dụng đầu ra nào |
+| Commit/tree SHA | Know which exact code the report describes |
+| Pipeline/job ID | Trace back to the run and raw logs |
+| Timestamp and completion status | Distinguish finished jobs from partial artifacts |
+| Toolchain/ruleset versions | Understand how results were generated |
+| Source/test scope | Know what was and was not checked |
+| Cache/incremental metadata where relevant | Identify whether outputs were reused |
 
-Nếu artifact chỉ có tổng số “0 lỗi” mà thiếu revision và phạm vi, giá trị điều tra của nó rất thấp.
+An artifact stating just "0 errors" without revision and scope has very low investigative value.
 
-## 7. Test selection: chạy đúng tập test và công bố phần bị bỏ qua
+## 7. Test Selection: Running the Right Tests and Disclosing What Was Skipped
 
-Để rút ngắn thời gian phản hồi, pipeline có thể chỉ chạy test của module thay đổi hoặc test được xác định là chịu ảnh hưởng. Cách chọn lọc này hữu ích, nhưng **tính đúng đắn của test selection cũng là một phần của bằng chứng**.
+To shorten feedback times, pipelines may run only tests for modified modules or impacted areas. Selective execution is helpful, provided **correctness of test selection is itself part of the evidence**.
 
-### Khi chạy test mục tiêu là đủ?
+### When Are Targeted Tests Enough?
 
-Test mục tiêu thường phù hợp cho vòng phản hồi đầu tiên:
+Targeted tests usually suffice for the first feedback loop:
 
-- Xác nhận một bug fix trong hàm tính toán thuần.
-- Kiểm tra một lớp mapper hoặc validator.
-- Tái hiện một lỗi đã có test riêng.
-- Chẩn đoán một nhánh thất bại mà không cần chờ toàn bộ suite.
+- Confirming a bug fix in a pure calculation function.
+- Checking a mapper or validator class.
+- Reproducing a bug with a dedicated test.
+- Diagnosing a failing branch without waiting for the entire suite.
 
-Nhưng nếu thay đổi chạm vào hợp đồng dùng chung, dependency, transaction, schema, security hoặc luồng gọi qua nhiều module, chỉ chạy test của một lớp có thể bỏ qua tác động liên quan.
+However, if changes touch shared contracts, dependencies, transactions, schemas, security, or cross-module flows, running tests for a single class can miss downstream impacts.
 
-### Tập test chọn lọc phải hiểu được dependency
+### Selective Suites Must Understand Dependencies
 
-Một bộ chọn test dựa trên file thay đổi cần biết những quan hệ như:
+A file-diff-based selector must account for relationships like:
 
-- Module A gọi module B; thay đổi ở B có thể ảnh hưởng test của A.
-- Một interface hoặc schema dùng chung được nhiều thành phần tiêu thụ.
-- Một plugin/compiler option thay đổi cách biên dịch nhiều module.
-- Một migration DB tác động tới tất cả repository dùng schema.
-- Một cấu hình authentication ảnh hưởng nhiều endpoint dù code endpoint không đổi.
+- Module A calls Module B; editing B can break A's tests.
+- Shared interfaces or schemas consumed by multiple components.
+- Plugins/compiler options altering compilation across modules.
+- DB migrations affecting every repository using that schema.
+- Authentication configs affecting multiple endpoints even when endpoint code didn't change.
 
-Nếu hệ thống không thể chứng minh dependency graph hoặc test selection chính xác, cần mở rộng phạm vi chạy hoặc ghi rõ giới hạn. **Test selection sai có thể tạo một pipeline nhanh nhưng không đáng tin.**
+If the system cannot prove accurate dependency graphs or test selection, widen the run scope or state limitations explicitly. **Faulty test selection produces fast yet untrustworthy pipelines.**
 
-### Phân biệt test không cần chạy với test chưa chạy
+### Distinguish Unneeded Tests from Unexecuted Tests
 
-| Trạng thái | Cách diễn giải |
+| Status | Interpretation |
 | --- | --- |
-| Test không thuộc phạm vi thay đổi theo quy tắc selection đã xác minh | Có thể không cần chạy trong job đó; cần ghi tiêu chí selection |
-| Test bị skip bởi điều kiện môi trường | Chưa có bằng chứng từ test đó |
-| Test bị disable trong cấu hình | Không được kiểm tra; cần lý do và quản lý rủi ro |
-| Test không được discover | Có thể là lỗi cấu hình hoặc tên; không được xem là pass |
-| Test bị timeout/hủy | Chưa có kết quả hoàn chỉnh |
-| Test được chạy và pass | Có bằng chứng trong phạm vi test, đầu vào và môi trường |
+| Test outside change scope per verified selection rules | May be omitted in that job; state selection criteria |
+| Test skipped by environment condition | Zero evidence from that test |
+| Test disabled in config | Unverified; requires rationale and risk management |
+| Test not discovered | Possible config or naming bug; never count as pass |
+| Test timed out/cancelled | Incomplete result |
+| Test executed and passed | Evidence within test scope, inputs, and environment |
 
-Một report có `0 failed` nhưng cũng có `120 skipped` không tương đương với “120 test đã pass”. Cần đọc cả số đã chạy, số pass, fail, skipped, aborted và lỗi setup.
+A report showing `0 failed` alongside `120 skipped` does not equal "120 tests passed." Read executed, passed, failed, skipped, aborted, and setup-error counts together.
 
-### Chạy theo tầng để phản hồi nhanh
+### Tiered Execution for Fast Feedback
 
-Một chiến lược phổ biến:
+A common strategy:
 
-1. **Kiểm tra nhanh tại máy phát triển:** compile/test mục tiêu để phát hiện lỗi sớm.
-2. **PR checks:** unit test liên quan, static analysis và quality gate bắt buộc.
-3. **Regression/integration:** các module, DB hoặc contract có liên quan.
-4. **Merge candidate:** kiểm tra kết quả hợp nhất nếu chính sách yêu cầu.
-5. **Post-merge/smoke:** xác minh build hoặc môi trường triển khai theo chính sách.
+1. **Fast developer-machine checks:** targeted compile/tests to catch errors early.
+2. **PR checks:** relevant unit tests, static analysis, and mandatory quality gates.
+3. **Regression/integration:** affected modules, DBs, or contracts.
+4. **Merge candidate:** verify merged results if policy requires.
+5. **Post-merge/smoke:** verify builds or target deployment environments per policy.
 
-Các tầng có thể chạy song song khi độc lập, nhưng trạng thái tổng hợp chỉ được coi là đạt khi **mọi bước bắt buộc cho revision đó** đã hoàn tất theo chính sách. Không nên đánh dấu một job tổng hợp pass khi job phụ quan trọng bị bỏ qua ngoài dự kiến.
+Independent tiers can run in parallel, yet aggregate status passes only when **every mandatory step for that revision** completes per policy. Never mark an aggregate job passed if an important sub-job was unexpectedly skipped.
 
-## 8. Flaky test, rerun và retry: giữ nguyên bằng chứng lần đầu
+## 8. Flaky Tests, Reruns, and Retries: Preserve First-Run Evidence
 
-Một test flaky có thể pass ở lần chạy này và fail ở lần khác dù không có thay đổi có chủ đích. Khi gặp hiện tượng đó, rerun giúp thu thập thêm dữ liệu, nhưng **không biến lần fail đầu thành không có thật**.
+A flaky test can pass on one run and fail on another without intentional changes. When this occurs, rerunning gathers data, yet **never erases the initial failure**.
 
-### Quy trình khi test fail không ổn định
+### Process When a Test Fails Intermittently
 
-1. Lưu report và log của **lần fail đầu**, gồm commit SHA và môi trường.
-2. Rerun cùng revision và cấu hình để xem hiện tượng có lặp lại không.
-3. So sánh thứ tự test, seed, thời gian, tải, tài nguyên và trạng thái dịch vụ phụ thuộc.
-4. Tìm nguyên nhân: dữ liệu chia sẻ, sleep cố định, race, timeout quá ngắn, dependency không ổn định hoặc test cleanup thiếu.
-5. Sửa nguyên nhân hoặc quarantine có kiểm soát nếu cần khôi phục pipeline.
-6. Chạy lại test sau sửa trên revision mới và lưu bằng chứng ổn định phù hợp.
+1. Save reports and logs from the **first failure**, including commit SHA and environment.
+2. Rerun the exact same revision and configuration to see if it repeats.
+3. Compare test order, seeds, timing, load, resources, and dependent service health.
+4. Find root cause: shared data, fixed sleeps, races, tight timeouts, unstable dependencies, or missing test cleanup.
+5. Fix the root cause or apply controlled quarantine if needed to unblock the pipeline.
+6. Re-run after fixing on a new revision and store stability evidence.
 
-### Rerun pass có ý nghĩa gì?
+### What Does a Passing Rerun Mean?
 
-| Lần đầu | Rerun | Kết luận thận trọng |
+| First Run | Rerun | Cautious Conclusion |
 | --- | --- | --- |
-| Fail | Fail cùng cách | Có khả năng lỗi tái hiện; điều tra nguyên nhân |
-| Fail | Pass | Có biến động; chưa chứng minh bản sửa hoặc môi trường đã ổn định |
-| Pass | Fail | Test không ổn định hoặc điều kiện chạy khác; không được chấp nhận chỉ vì lần đầu xanh |
-| Pass | Pass | Có bằng chứng cho hai lần chạy; mức tin cậy còn tùy khả năng tái hiện và phạm vi |
-| Timeout | Bị hủy | Không có kết quả hoàn chỉnh; cần kiểm tra hạ tầng hoặc thời gian chạy |
+| Fail | Fail the same way | Likely reproducible bug; investigate cause |
+| Fail | Pass | Instability present; does not prove fix or stable environment |
+| Pass | Fail | Unstable test or altered run conditions; never accept solely because first run was green |
+| Pass | Pass | Evidence for two runs; confidence still depends on reproducibility and scope |
+| Timeout | Cancelled | Incomplete result; inspect infra or runtime |
 
-Không dùng retry vô hạn để che lỗi. Nếu pipeline tự động retry, report cần phân biệt **lần chạy đầu**, **các lần thử lại** và **trạng thái cuối**. Với kiểm tra có tác dụng phụ, retry của chính test cũng phải an toàn và idempotent.
+Never use unlimited retries to mask failures. When pipelines auto-retry, reports must separate **first attempt**, **retry attempts**, and **final status**. For tests with side effects, test retries themselves must be safe and idempotent.
 
-### Quarantine test cần có thời hạn và chủ sở hữu
+### Quarantining Tests Requires Deadlines and Owners
 
-Trong một số trường hợp, test flaky nghiêm trọng có thể tạm được đưa ra khỏi required gate để các thay đổi khác không bị chặn liên tục. Nếu làm vậy, phải:
+Occasionally, a severely flaky test is temporarily removed from required gates to stop blocking unrelated work. When doing so:
 
-- Giữ lại bằng chứng fail ban đầu và lý do quarantine.
-- Xác định test/hành vi không còn được kiểm tra.
-- Đặt chủ sở hữu và thời hạn hoặc điều kiện xem lại.
-- Có test thay thế hoặc kiểm tra bù nếu rủi ro cao.
-- Hiển thị trạng thái quarantine rõ trong CI/report.
-- Theo dõi việc khôi phục test sau khi xử lý nguyên nhân.
+- Retain initial failure evidence and quarantine rationale.
+- Identify which test/behavior is no longer gated.
+- Assign an owner and expiration date or review trigger.
+- Maintain alternative or compensating checks if risk is high.
+- Display quarantine status prominently in CI/reports.
+- Track test restoration once root cause is fixed.
 
-Quarantine không đồng nghĩa xóa nợ test. Với luồng thanh toán, phân quyền hoặc ghi dữ liệu, có thể cần giữ một kiểm tra ổn định khác làm gate cho tới khi test gốc được sửa.
+Quarantine does not erase test debt. For payments, authorization, or data-write flows, keep another stable check gating until the original test is fixed.
 
-## 9. Trạng thái CI và quality gate phải phản ánh kết quả thật
+## 9. CI and Quality Gate Statuses Must Reflect Real Outcomes
 
-Một quality gate thường tổng hợp nhiều bước. Để diễn giải đúng, hãy phân biệt:
+Quality gates aggregate many steps. To interpret accurately, distinguish:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| **PASSED** | Bước đã chạy và đáp ứng điều kiện trong phạm vi xác định |
-| **FAILED** | Bước đã chạy nhưng vi phạm assertion, rule hoặc điều kiện gate |
-| **SKIPPED** | Bước không được thực thi theo cấu hình/điều kiện |
-| **CANCELLED** | Bước bị hủy trước khi có kết quả hoàn chỉnh |
-| **BLOCKED/ERROR** | Không thể thực hiện do hạ tầng, dependency, quyền hoặc lỗi công cụ |
-| **INCONCLUSIVE** | Có một phần dữ liệu nhưng thiếu bằng chứng cần thiết để kết luận |
+| **PASSED** | Step ran and met criteria within defined scope |
+| **FAILED** | Step ran yet violated assertions, rules, or gate conditions |
+| **SKIPPED** | Step did not execute per config/condition |
+| **CANCELLED** | Step aborted before producing complete results |
+| **BLOCKED/ERROR** | Could not execute due to infra, dependencies, permissions, or tool errors |
+| **INCONCLUSIVE** | Partial data exists yet lacks required evidence to conclude |
 
-Tên trạng thái thay đổi theo nền tảng CI. Dù nhãn nào được dùng, nguyên tắc vẫn là **không đánh đồng “không phát hiện lỗi” với “không chạy được kiểm tra”**.
+Exact status names vary across CI platforms. Regardless of labels, the rule remains: **never equate "no errors found" with "check failed to run."**
 
-### Fail closed cho kiểm tra bắt buộc
+### Fail Closed on Mandatory Checks
 
-Nếu analyzer bắt buộc bị lỗi, test task không được discover, hoặc artifact report không được tạo, gate không nên báo pass chỉ vì không có finding nào. Cần một trạng thái rõ như blocked/error để người review biết chưa có bằng chứng.
+If a mandatory analyzer errors out, test tasks fail discovery, or report artifacts fail generation, the gate must not pass simply because zero findings were reported. Surface clear statuses like blocked/error so reviewers see evidence is missing.
 
-Một ngoại lệ vận hành có thể được chấp nhận trong tình huống hạ tầng đặc biệt, nhưng phải có:
+An operational exception may be granted in special infrastructure outages, provided there is:
 
-- Người có thẩm quyền chấp nhận.
-- Lý do và phạm vi của ngoại lệ.
-- Thời hạn hoặc điều kiện hết hiệu lực.
-- Bằng chứng thay thế nếu có.
-- Kế hoạch chạy bù hoặc khôi phục kiểm tra bắt buộc.
+- An authorized acceptor.
+- Rationale and exception scope.
+- Expiration date or termination trigger.
+- Replacement evidence if available.
+- Follow-up or recovery plan for mandatory checks.
 
-Không dùng ngoại lệ để biến lỗi công cụ thành thành công kỹ thuật.
+Never use exceptions to turn tool failures into technical passes.
 
-### Gate nên kiểm tra cả việc kiểm tra đã thực thi
+### Gates Should Also Verify That Checks Actually Executed
 
-Ví dụ các điều kiện cần có:
+Required conditions might include:
 
-- Test task bắt buộc được gọi và có report.
-- Số test thực thi không giảm bất thường ngoài dự kiến.
-- Static analysis hoàn tất trên các đường dẫn yêu cầu.
-- Không có test bắt buộc bị skip mà không có ngoại lệ được chấp nhận.
-- Report gắn với đúng revision.
-- Kết quả của từng job phụ được tổng hợp đúng; lỗi job phụ không bị nuốt.
+- Mandatory test tasks were invoked and emitted reports.
+- Executed test counts did not drop anomalously below expectations.
+- Static analysis finished over required paths.
+- No mandatory tests were skipped without an approved exception.
+- Reports bind to the exact revision.
+- Sub-job results aggregate faithfully without swallowing errors.
 
-Một gate “không có lỗi nghiêm trọng” cần xác nhận **analyzer đã chạy đầy đủ**. Nếu phạm vi tệp đột ngột giảm từ 2.000 xuống 10 mà gate vẫn pass, đó có thể là vấn đề cấu hình chứ không phải chất lượng tăng vượt bậc.
+A "zero critical errors" gate must verify the **analyzer ran completely**. If scanned file counts suddenly plunge from 2,000 to 10 while the gate stays green, that points to a config bug, not miraculous quality gains.
 
-## 10. CI minh họa: gắn kết quả với revision và phạm vi
+## 10. Illustrative CI: Binding Results to Revision and Scope
 
-Các bước dưới đây là **mô hình khái niệm**, không phải cú pháp của một nền tảng CI cụ thể:
+The steps below form a **conceptual model**, not syntax for any specific CI platform:
 
 ```text
-1. Checkout đúng commit/revision được yêu cầu kiểm tra
-2. Xác nhận JDK, build tool và dependency theo phiên bản dự án
-3. Compile source và test
-4. Chạy test mục tiêu và regression suite bắt buộc
-5. Chạy static analysis / security / coverage theo policy
-6. Xác nhận report đầy đủ và ghi phạm vi test/source
-7. Tổng hợp required checks, giữ trạng thái skip/error rõ ràng
-8. Gắn artifact với commit SHA và pipeline run ID
+1. Checkout the exact commit/revision requested for verification
+2. Confirm JDK, build tool, and dependencies per project versions
+3. Compile source and tests
+4. Run targeted tests and mandatory regression suites
+5. Run static analysis / security / coverage per policy
+6. Verify complete reports and record test/source scope
+7. Aggregate required checks, preserving explicit skip/error statuses
+8. Bind artifacts to commit SHA and pipeline run ID
 ```
 
-Một cấu trúc metadata minh họa:
+An illustrative metadata structure:
 
 ```yaml
 verification:
@@ -510,212 +510,211 @@ verification:
   conclusion: INCONCLUSIVE
 ```
 
-Ví dụ trên cho thấy unit test và analyzer đã pass, nhưng integration test bắt buộc bị blocked; kết luận tổng thể vì vậy là **INCONCLUSIVE**, không phải PASSED. Đây không phải schema chuẩn của một công cụ cụ thể. Khi triển khai, cần dùng cấu trúc và trạng thái mà nền tảng hỗ trợ, đồng thời bảo đảm report không chứa secret.
+This example shows unit tests and static analysis passed while mandatory integration tests were blocked; overall conclusion is therefore **INCONCLUSIVE**, not PASSED. This is not a standard schema for a specific tool. In production implementations, use platform-supported structures and ensure reports omit secrets.
 
-### Cách viết kết luận CI trung thực
+### Writing Honest CI Conclusions
 
-Thay vì:
+Instead of:
 
-> “CI xanh, bản sửa an toàn.”
+> "CI is green, the fix is safe."
 
-Hãy viết:
+Write:
 
-> “Trên revision `abc123`, unit test (182 test) và static analysis trên `src/main/java` đã pass. Integration test bắt buộc bị blocked do dịch vụ DB không sẵn sàng; phần transaction và mapping DB chưa được xác minh. Cần chạy lại integration gate trước khi chấp nhận phát hành.”
+> "On revision `abc123`, unit tests (182 tests) and static analysis on `src/main/java` passed. Mandatory integration tests were blocked because the DB service was unavailable; transactions and DB mappings remain unverified. Re-run the integration gate before accepting for release."
 
-Kết luận sau nêu đúng điều đã kiểm tra và điều còn thiếu. Người review có thể quyết định tiếp theo dựa trên rủi ro thay vì một badge tổng hợp.
+The second conclusion states precisely what was verified and what is missing. Reviewers can make risk-based decisions rather than trusting a summary badge.
 
-## 11. Khi nào phải chạy lại sau một thay đổi?
+## 11. When Must Checks Re-Run After a Change?
 
-Không phải mỗi thay đổi trong PR đều buộc chạy lại **mọi** job, nhưng phải đánh giá đầu vào nào của job đã thay đổi. Một lần chạy chỉ còn áp dụng nếu những đầu vào ảnh hưởng tới kết quả vẫn tương đương và cơ chế CI có thể chứng minh điều đó.
+Not every PR edit forces re-running **every** job, yet you must assess which job inputs changed. Prior runs remain valid only if all inputs affecting outcomes stayed equivalent and CI proves it.
 
-| Thay đổi sau lần kiểm tra xanh | Việc cần làm |
+| Change After a Green Run | Required Action |
 | --- | --- |
-| Sửa mã production trong phạm vi test | Chạy lại test liên quan và các gate chịu ảnh hưởng |
-| Sửa hoặc thêm test | Chạy lại test task; kết quả cũ không xác minh assertion mới |
-| Sửa build script, plugin hoặc cấu hình compiler | Chạy lại compile/build và test bị ảnh hưởng |
-| Sửa workflow CI hoặc điều kiện chọn test | Xác minh lại chính workflow và phạm vi test thực thi |
-| Sửa ruleset, threshold hoặc suppression | Chạy lại analyzer và quality gate tương ứng |
-| Thay dependency/lockfile/JDK | Chạy lại build và test trong toolchain mới |
-| Thay tài liệu không được build/kiểm tra | Có thể không cần chạy lại test code; kiểm tra định dạng/tài liệu nếu gate yêu cầu |
-| Chỉ đổi comment không ảnh hưởng công cụ | Có thể không cần chạy lại mọi gate nếu policy xác định và đầu vào thực sự không đổi |
-| Merge base mới hoặc tạo merge candidate mới | Chạy kiểm tra theo revision hợp nhất nếu chính sách yêu cầu |
+| Edit production code within test scope | Re-run related tests and affected gates |
+| Edit or add tests | Re-run test task; old results do not verify new assertions |
+| Edit build scripts, plugins, or compiler config | Re-run compile/build and affected tests |
+| Edit CI workflow or test selection conditions | Re-verify the workflow itself and executed test scope |
+| Edit rulesets, thresholds, or suppressions | Re-run analyzer and corresponding quality gates |
+| Change dependencies/lockfile/JDK | Re-run builds and tests under the new toolchain |
+| Edit unbuilt/unchecked docs | Code tests may not need re-running; run doc/format checks if required |
+| Comment-only edit not affecting tools | Full gates may be skipped if policy defines and inputs truly stayed unchanged |
+| New merge base or merge candidate | Run checks on combined revision per policy |
 
-**Đừng chỉ dựa vào tên file thay đổi.** Một file cấu hình ở thư mục gốc có thể ảnh hưởng toàn bộ module; một file test có thể không tác động production nhưng vẫn làm mất hiệu lực bằng chứng về test. Cần hiểu dependency và cách công cụ tạo kết quả.
+**Do not judge solely by filename.** A root config file can affect every module; a test file might not change production code yet invalidates test evidence. Understand dependencies and how tools derive results.
 
-### Quy tắc “sửa lần cuối thì xác minh lần cuối”
+### The "Last Edit, Last Verification" Rule
 
-Một cách làm thực tế:
+A practical discipline:
 
-1. Hoàn tất thay đổi mã, test và cấu hình.
-2. Chạy các kiểm tra cần thiết.
-3. Nếu có bất kỳ thay đổi tiếp theo nào ảnh hưởng tới đầu vào kiểm tra, đánh giá job nào bị ảnh hưởng và chạy lại chúng.
-4. Trước khi merge, xác nhận required checks gắn với đúng revision.
+1. Finish code, test, and configuration edits.
+2. Run required checks.
+3. If any follow-up edit touches check inputs, assess affected jobs and re-run them.
+4. Before merging, confirm required checks match the exact revision.
 
-Nếu chỉ sửa typo trong comment, không nhất thiết phải chạy lại integration suite hàng giờ; nếu sửa assertion hoặc code sau lần xanh, cần chạy lại test liên quan. **Tính tương đương của đầu vào**, không phải số phút đã trôi qua, quyết định kết quả có còn áp dụng không.
+Fixing a typo in a comment does not require re-running an hour-long integration suite; editing assertions or code after a green run requires re-running relevant checks. **Input equivalence**, not elapsed minutes, determines whether results still apply.
 
-## 12. Lưu và trình bày bằng chứng xác minh
+## 12. Storing and Presenting Verification Evidence
 
-Một báo cáo ngắn nhưng đủ thông tin giúp reviewer, người phát hành và người điều tra sau này biết chính xác điều gì đã được kiểm tra.
+A concise, informative report lets reviewers, releasers, and future investigators see exactly what was verified.
 
-### Mẫu báo cáo
+### Report Template
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Revision | Commit SHA/tree của mã đã kiểm tra |
-| Pipeline run | ID/link tới job và thời điểm hoàn tất |
-| Thay đổi mục tiêu | Hành vi hoặc bug được sửa |
-| Test hồi quy | Tên test, kết quả trên mã cũ (nếu có), kết quả trên mã mới |
-| Test/regression scope | Các module/tập test thực thi; số pass/fail/skipped |
-| Quality gates | Build, analyzer, security, coverage và trạng thái từng gate |
-| Toolchain/config | JDK, build tool, dependency/ruleset/workflow version |
-| Cache/artifact | Có tái sử dụng cache không; metadata chứng minh tính hợp lệ |
-| Revision merge | PR head hay merge candidate; có cần kiểm tra sau merge không |
-| Giới hạn | Test blocked, môi trường chưa sẵn sàng, giả định và rủi ro còn lại |
-| Kết luận | Đã xác minh điều gì và điều kiện nào còn phải hoàn tất |
+| Revision | Commit SHA/tree of checked code |
+| Pipeline run | Job ID/link and completion timestamp |
+| Target change | Behavior or bug fixed |
+| Regression test | Test name, pre-fix result (if available), post-fix result |
+| Test/regression scope | Executed modules/suites; pass/fail/skipped counts |
+| Quality gates | Build, analyzer, security, coverage, and per-gate status |
+| Toolchain/config | JDK, build tool, dependency/ruleset/workflow versions |
+| Cache/artifacts | Any cache reuse; metadata proving validity |
+| Merge revision | PR head vs. merge candidate; post-merge checks needed |
+| Limitations | Blocked tests, unready environments, assumptions, residual risks |
+| Conclusion | What is verified and what conditions remain to complete |
 
-Không cần ghi mọi dòng log vào PR. Hãy gắn report hoặc artifact có thể truy cập, trích những thông tin giúp đánh giá và tránh đưa secret, token, dữ liệu cá nhân hoặc thông tin sản xuất không cần thiết vào phần mô tả.
+Do not paste full logs into PRs. Attach accessible reports or artifacts, summarize decision-relevant facts, and avoid putting secrets, personal data, or unneeded production data in descriptions.
 
-### Ví dụ báo cáo cho bug ngưỡng
+### Example Report for a Threshold Bug
 
-> **Thay đổi:** sửa điều kiện giảm giá để bao gồm đơn đúng 500.000 đồng.
+> **Change:** fixed discount condition to include orders at exactly 500,000 VND.
 >
-> **Revision:** `abc123` — commit chứa cả bản sửa và test hồi quy.
+> **Revision:** `abc123` — commit containing both fix and regression tests.
 >
-> **Bằng chứng lỗi:** test `appliesDiscountAtExactThreshold` fail trên mã trước sửa (expected 450.000, actual 500.000).
+> **Bug evidence:** test `appliesDiscountAtExactThreshold` failed on pre-fix code (expected 450,000, actual 500,000).
 >
-> **Bằng chứng sau sửa:** test đúng ngưỡng, dưới ngưỡng và trên ngưỡng đều pass trên `abc123`. Unit test task đã thực thi, không có test bị skip.
+> **Post-fix evidence:** exact-threshold, below-threshold, and above-threshold tests all pass on `abc123`. Unit test task executed with zero skipped tests.
 >
-> **Quality gate:** compile, unit test và static analysis đã pass. Integration test không nằm trong phạm vi thay đổi này theo policy đã xác định.
+> **Quality gate:** compile, unit tests, and static analysis passed. Integration tests were outside this change's scope under defined policy.
 >
-> **Giới hạn:** chưa xác minh luồng tính tiền tích hợp với nhà cung cấp thanh toán; thay đổi chỉ nằm trong calculator thuần.
+> **Limitations:** integrated checkout flow with payment provider unverified; change is isolated to pure calculator.
 
-Đây là mẫu minh họa. Nếu integration test là required check của dự án, không được bỏ qua nó chỉ bằng câu “không nằm trong phạm vi”; phải có chính sách selection hoặc ngoại lệ được chấp nhận.
+This is an illustrative template. If integration tests are a required project check, never skip them just by writing "outside scope"; require a valid selection policy or approved exception.
 
-### Bằng chứng cần đủ để tái hiện
+### Evidence Must Be Sufficient to Reproduce
 
-Với một lỗi CI, giữ:
+For a CI failure, retain:
 
-- Commit SHA và lệnh/task đã chạy.
-- Phiên bản toolchain, cấu hình và test selection.
-- Log phần thất bại, stack trace hoặc report tương ứng.
-- Seed random, timezone hoặc dữ liệu fixture khi liên quan.
-- Metadata cache/artifact nếu nghi ngờ kết quả cũ.
-- Thời điểm và trạng thái của từng lần thử.
+- Commit SHA and exact command/task run.
+- Toolchain versions, configuration, and test selection.
+- Failure log excerpts, stack traces, or relevant reports.
+- Random seeds, timezones, or fixture data where relevant.
+- Cache/artifact metadata if stale results are suspected.
+- Timestamps and status of every attempt.
 
-Nếu log quá lớn, lưu artifact có quyền truy cập phù hợp và dẫn tới phần liên quan. Không sao chép toàn bộ dữ liệu sản xuất hoặc thông tin xác thực vào ticket.
+If logs are large, store artifacts with proper access controls and link to relevant sections. Never copy full production data or credentials into tickets.
 
-## 13. Cách xử lý khi lần kiểm tra mới thất bại
+## 13. Handling Failures on a Fresh Check
 
-Một lần chạy mới có thể phát hiện lỗi thực, lỗi test, lỗi hạ tầng hoặc thay đổi môi trường. Không nên lập tức sửa mã sản phẩm trước khi phân loại.
+A fresh run may uncover real bugs, test bugs, infrastructure faults, or environment changes. Do not rush to edit product code before classifying.
 
-| Quan sát | Câu hỏi điều tra | Bước tiếp theo |
+| Observation | Investigation Question | Next Step |
 | --- | --- | --- |
-| Test hồi quy fail ổn định trên revision mới | Expected và hợp đồng có đúng? Bản sửa có bỏ sót điều kiện? | Đọc assertion, tái hiện và sửa nguyên nhân |
-| Test cũ trước sửa fail, test mới vẫn fail | Test có thực sự tái hiện lỗi mục tiêu? | Kiểm tra giả thuyết và phạm vi sửa |
-| Test pass tại máy cá nhân nhưng fail trên CI | JDK, timezone, dữ liệu, thứ tự, concurrency hay cấu hình khác? | So sánh môi trường và log, tạo điều kiện tái hiện |
-| Analyzer báo thêm finding | Mã thay đổi hay rule/scope/tool version thay đổi? | So sánh ruleset, phạm vi và finding cụ thể |
-| Test task không discover test mới | Source set, tên lớp, annotation, profile hoặc lệnh CI? | Sửa cấu hình/discovery rồi chạy lại |
-| Job timeout hoặc bị hủy | Tác vụ quá lâu hay runner/hạ tầng gặp sự cố? | Kiểm tra thời gian từng bước, tài nguyên và report một phần |
-| Chỉ rerun mới pass | Flaky test, race, phụ thuộc ngoài hay tài nguyên biến động? | Giữ lần fail đầu, điều tra, không xóa lịch sử |
-| Report rỗng hoặc thiếu artifact | Analyzer/test có chạy và hoàn tất không? | Đánh dấu blocked/inconclusive, khôi phục bước kiểm tra |
+| Regression test fails consistently on new revision | Are expectations and contracts right? Did the fix miss a case? | Read assertions, reproduce, fix root cause |
+| Old pre-fix code failed, new code still fails | Does the test actually reproduce the target bug? | Re-examine hypothesis and fix scope |
+| Test passes locally yet fails on CI | Different JDK, timezone, data, order, concurrency, or config? | Compare environments and logs, recreate trigger |
+| Analyzer reports more findings | Did code change or did rule/scope/tool version change? | Compare rulesets, scope, and specific findings |
+| Test task fails to discover new tests | Source sets, class names, annotations, profiles, or CI command? | Fix config/discovery and re-run |
+| Job timed out or cancelled | Task too slow or runner/infra outage? | Check step durations, resources, and partial reports |
+| Passes only on rerun | Flaky test, race, external dependency, or resource variance? | Preserve first failure, investigate, keep history |
+| Empty report or missing artifact | Did analyzer/tests run and finish? | Mark blocked/inconclusive, restore check step |
 
-### Không dùng “rerun until green”
+### Do Not Use "Rerun Until Green"
 
-Nếu tự động chạy lại cho tới khi có một lần pass, xác suất che giấu test không ổn định tăng lên. Điều đó đặc biệt nguy hiểm khi lỗi chỉ xuất hiện theo lịch xen kẽ hoặc tải. Một test fail ở 1/10 lần vẫn có thể chỉ ra race gây hậu quả nghiêm trọng.
+Auto-retrying until one run passes raises the odds of hiding unstable tests. That is especially dangerous when bugs surface intermittently under alternating schedules or load. A test failing 1 in 10 times can still point to a high-consequence race condition.
 
-Nếu policy cho phép retry giới hạn để xử lý lỗi runner tạm thời, phải giữ kết quả lần đầu và báo rõ trạng thái cuối. Retry chỉ nên giải quyết **lỗi thực thi đã được phân loại**, không dùng để hợp thức hóa một kiểm tra thất bại.
+If policy permits bounded retries for transient runner errors, preserve first-run results and clearly report final status. Retries should address **classified execution faults**, never legitimize a failing verification check.
 
-### Phân biệt lỗi sản phẩm với lỗi môi trường
+### Distinguish Product Bugs from Environment Errors
 
-Ví dụ CI không kết nối được DB test:
+For example, CI fails to reach the test DB:
 
-- Đây là bằng chứng integration test **không hoàn tất**.
-- Nó chưa chứng minh logic repository đúng hay sai.
-- Unit test với fake có thể vẫn pass, nhưng không thay thế bằng chứng SQL/transaction.
-- Quality gate bắt buộc cần trạng thái blocked/error hoặc ngoại lệ được quản lý, không được coi report thiếu là pass.
+- This is evidence that integration tests **did not complete**.
+- It neither proves nor disproves repository logic.
+- Fake-backed unit tests may still pass, yet do not replace SQL/transaction evidence.
+- Mandatory quality gates need blocked/error status or managed exceptions, never counting missing reports as passing.
 
-Khi hạ tầng phục hồi, chạy lại integration gate trên đúng revision đang cần chấp nhận. Nếu trong lúc chờ có commit mới, dùng revision mới và ghi lại SHA.
+Once infrastructure recovers, re-run the integration gate on the exact revision awaiting acceptance. If new commits arrived while waiting, verify the new revision and record its SHA.
 
-## 14. Checklist review một lần kiểm tra mới
+## 14. Checklist for Reviewing a Fresh Check
 
-Trước khi chấp nhận một bản sửa, reviewer có thể dùng checklist ngắn sau:
+Before accepting a fix, reviewers can use this short checklist:
 
-- [ ] Test hồi quy mô tả đúng lỗi hoặc hành vi thay đổi.
-- [ ] Expected lấy từ hợp đồng độc lập, không tính bằng chính implementation.
-- [ ] Test có bằng chứng fail trên mã cũ hoặc có cách khác chứng minh nó phân biệt lỗi.
-- [ ] Test pass sau sửa trên revision chứa thay đổi cuối cùng.
-- [ ] Các ca đối chứng và giá trị biên quan trọng đã được chạy.
-- [ ] Test task thực sự discover và thực thi test mới; không bị skip ngoài dự kiến.
-- [ ] Regression suite và quality gates bắt buộc đã hoàn tất.
-- [ ] Report thuộc đúng commit/merge candidate, đúng workflow và toolchain.
-- [ ] Cache/incremental build không làm tái sử dụng đầu ra sai đầu vào.
-- [ ] Lần fail đầu và mọi rerun được giữ lại nếu test không ổn định.
-- [ ] Phần blocked/skipped/inconclusive được nêu rõ và xử lý theo policy.
-- [ ] Kết luận chỉ tuyên bố trong phạm vi đã có bằng chứng.
+- [ ] Regression test accurately describes the bug or changed behavior.
+- [ ] Expectations come from an independent contract, not calculated using the implementation.
+- [ ] Evidence shows the test fails on old code or otherwise proves bug detection.
+- [ ] Tests pass post-fix on the revision holding the final edit.
+- [ ] Important control cases and boundary values ran.
+- [ ] Test task actually discovered and executed new tests without unexpected skips.
+- [ ] Regression suite and mandatory quality gates completed.
+- [ ] Reports belong to the exact commit/merge candidate, workflow, and toolchain.
+- [ ] Cache/incremental builds did not reuse outputs from mismatched inputs.
+- [ ] First failures and all reruns are preserved if tests are unstable.
+- [ ] Blocked/skipped/inconclusive parts are disclosed and handled per policy.
+- [ ] Conclusions claim only what has supporting evidence.
 
-Không phải mọi mục đều áp dụng cho mọi PR. Reviewer nên đánh dấu những mục liên quan rủi ro thay đổi, và giải thích ngoại lệ khi một kiểm tra không cần thiết theo chính sách dự án.
+Not every item applies to every PR. Reviewers should flag items matching change risk and explain exceptions when a check is unneeded under project policy.
 
-## 15. Những sai lầm phổ biến
+## 15. Common Mistakes
 
-| Sai lầm | Vì sao không đáng tin | Cách làm tốt hơn |
+| Mistake | Why Untrustworthy | Better Practice |
 | --- | --- | --- |
-| Dùng badge xanh cũ sau commit mới | Badge gắn với revision khác | Kiểm tra SHA và chạy lại trên revision hiện tại |
-| Chỉ chạy test mục tiêu rồi kết luận toàn bộ gate pass | Không có bằng chứng từ các bước bắt buộc khác | Chạy regression/gate theo phạm vi rủi ro và policy |
-| Test mới tồn tại nhưng không được discover | Không có assertion nào thực sự chạy | Kiểm tra report và số test thực thi |
-| Rerun đến khi xanh | Che flaky test hoặc lỗi ngẫu nhiên | Giữ lần fail đầu, phân loại và sửa nguyên nhân |
-| Xóa cache toàn bộ mỗi lần để gọi là fresh | Tốn thời gian và không chứng minh đúng revision | Kiểm tra cache key/metadata, chỉ làm mới khi có lý do |
-| Report cũ được đính vào PR mới | Không chứng minh mã hiện tại | Gắn report với commit SHA và pipeline run |
-| Merge base thay đổi nhưng không kiểm tra merge result | Kết quả kết hợp có thể khác head | Dùng merge queue/candidate theo policy |
-| Test skip nhưng gate vẫn pass | Không có bằng chứng từ test bắt buộc | Fail closed hoặc quản lý ngoại lệ minh bạch |
-| Chỉ nhìn số test pass, bỏ qua skipped | Số pass không mô tả toàn bộ phạm vi | Báo pass/fail/skipped/aborted và task |
-| Test pass sau sửa nhưng không có bằng chứng test bắt lỗi | Test có thể quá yếu hoặc expected sai | Chứng minh fail trước sửa hoặc kiểm tra mutant/đối chứng |
-| Kết luận “đã xác minh toàn bộ hệ thống” từ unit test | Phạm vi kết luận vượt quá phạm vi test | Nêu rõ tầng và giới hạn đã kiểm tra |
+| Relying on an old green badge after a new commit | Badge belongs to another revision | Check SHA and re-run on current revision |
+| Running only targeted tests and claiming full gate pass | Lacks evidence from other mandatory steps | Run regression/gates per risk scope and policy |
+| New test exists yet was never discovered | Zero assertions actually ran | Check reports and executed test counts |
+| Rerunning until green | Masks flaky tests or intermittent bugs | Keep first failure, classify, fix root cause |
+| Wiping all caches every run to call it fresh | Wastes time without proving right revision | Verify cache keys/metadata, invalidate only with cause |
+| Attaching an old report to a new PR | Does not prove current code | Bind reports to commit SHA and pipeline run |
+| Merge base changed without checking merge result | Combined result may differ from head | Use merge queue/candidate checks per policy |
+| Skipped tests yet gate passes | Missing evidence from mandatory tests | Fail closed or manage exceptions transparently |
+| Looking only at passed count, ignoring skipped | Pass count hides omitted scope | Report pass/fail/skipped/aborted and tasks |
+| Tests pass post-fix with no proof they caught the bug | Tests may be too weak or expectations wrong | Prove pre-fix failure or check mutants/controls |
+| Concluding "whole system verified" from unit tests | Claim exceeds test scope | State exact tiers and verified limits |
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài 1 — Nhận diện kết quả cũ
+### Exercise 1 — Spotting Stale Results
 
-Một PR có commit `A` với CI xanh. Sau đó tác giả thêm commit `B` thay đổi điều kiện và test. Trang PR vẫn hiển thị một số job xanh của `A`. Hãy giải thích vì sao không thể dùng các job đó làm bằng chứng cho `B`, và xác định thông tin cần kiểm tra để xác nhận job mới.
+A PR has commit `A` with green CI. The author pushes commit `B` modifying conditions and tests. The PR page still shows some green jobs from `A`. Explain why those jobs cannot serve as evidence for `B`, and list what details verify the new jobs.
 
-### Bài 2 — Test hồi quy phải bắt lỗi
+### Exercise 2 — Regression Tests Must Catch the Bug
 
-Dựa trên `DiscountCalculator`, hãy chạy hoặc mô phỏng test đúng ngưỡng trên mã dùng `>` và mã dùng `>=`. Viết bảng expected/actual trước và sau sửa. Giải thích vì sao chỉ test 400.000 và 600.000 không phân biệt hai điều kiện.
+Using `DiscountCalculator`, run or simulate the exact-threshold test on code using `>` vs. `>=`. Build an expected/actual table before and after fixing. Explain why testing only 400,000 and 600,000 fails to distinguish the two conditions.
 
-### Bài 3 — Sửa sau lần chạy xanh
+### Exercise 3 — Editing After a Green Run
 
-CI pass trên commit `C1`. Tác giả sửa thêm một assertion trong test nhưng không tạo commit mới hoặc chạy lại. Hãy xác định bằng chứng nào đã mất hiệu lực và các bước cần chạy lại. Có cần clean build không? Giải thích dựa trên đầu vào bị thay đổi.
+CI passes on commit `C1`. The author edits an assertion in a test without making a new commit or re-running. Identify which evidence lost validity and which steps must re-run. Is a clean build needed? Explain based on changed inputs.
 
-### Bài 4 — Cache và artifact
+### Exercise 4 — Caches and Artifacts
 
-Analyzer báo 0 findings sau khi ruleset đổi, nhưng metadata report vẫn chỉ phiên bản cũ. Hãy nêu giả thuyết, cách kiểm tra cache key/artifact, cách chạy chẩn đoán có kiểm soát và kết luận tạm thời phù hợp trước khi có report mới.
+An analyzer reports 0 findings after ruleset changes, yet report metadata still shows the old version. State hypotheses, how to inspect cache keys/artifacts, how to run controlled diagnostics, and an appropriate interim conclusion before obtaining a new report.
 
-### Bài 5 — Test selection
+### Exercise 5 — Test Selection
 
-PR chỉ thay một interface được 5 module sử dụng. Pipeline chỉ chạy test module chứa interface và pass. Hãy phân tích dependency nào cần xem, cách xác định test consumer bị ảnh hưởng và khi nào phải chạy regression rộng hơn.
+A PR modifies an interface used by 5 modules. The pipeline runs tests only for the module containing the interface and passes. Analyze which dependencies need inspection, how to identify affected consumer tests, and when broader regression must run.
 
-### Bài 6 — Flaky test
+### Exercise 6 — Flaky Test
 
-Test timeout fail ở lần đầu, rerun pass trên cùng commit. Viết báo cáo giữ lại cả hai kết quả, liệt kê dữ liệu cần thu và kế hoạch điều tra. Giải thích vì sao không thể gọi đây là “đã xác minh bản sửa”.
+A test times out on the first run, then passes on rerun on the same commit. Write a report preserving both outcomes, list data to collect, and outline an investigation plan. Explain why this cannot be called "fix verified."
 
-### Bài 7 — Merge candidate
+### Exercise 7 — Merge Candidate
 
-PR head pass. Trong lúc review, nhánh đích nhận thay đổi cùng một API mà PR đang sửa. Hãy giải thích vì sao merge candidate có thể thất bại dù PR head pass và những required checks nào cần chạy lại.
+PR head passes. During review, the target branch merges a change to the exact API the PR edits. Explain why the merge candidate may fail despite PR head passing, and which required checks must re-run.
 
-### Bài 8 — Quality gate bị blocked
+### Exercise 8 — Blocked Quality Gate
 
-Unit test và static analysis pass, integration test bắt buộc blocked vì DB test không sẵn sàng. Hãy viết kết luận CI trung thực, nêu phần đã xác minh, phần chưa xác minh và điều kiện cần có trước phát hành.
+Unit tests and static analysis pass, while mandatory integration tests are blocked because the test DB is unavailable. Write an honest CI conclusion stating what is verified, what is unverified, and prerequisites before release.
 
-### Bài 9 — Đánh giá ngoại lệ
+### Exercise 9 — Evaluating an Exception
 
-Nhóm muốn tạm bỏ một test flaky khỏi required gate trong một tuần. Hãy đề xuất cách lưu bằng chứng, chủ sở hữu, thời hạn, kiểm tra bù và điều kiện khôi phục. Chọn một ví dụ rủi ro cao mà không nên bỏ test nếu chưa có bằng chứng thay thế.
+A team wants to temporarily remove a flaky test from the required gate for one week. Propose how to store evidence, owner, deadline, compensating checks, and restoration criteria. Pick a high-risk example where dropping the test without replacement evidence is unacceptable.
 
-### Bài 10 — Báo cáo xác minh hoàn chỉnh
+### Exercise 10 — Complete Verification Report
 
-Chọn một bug fix trong dự án hoặc ví dụ ở bài học. Viết báo cáo gồm revision, test fail trước sửa, test pass sau sửa, test đối chứng, quality gate, cache/toolchain, trạng thái skip/blocked và giới hạn. Một reviewer không tham gia thực hiện có thể xác định chính xác **điều gì đã được kiểm tra và trên phiên bản nào** không?
+Pick a bug fix from a project or lesson example. Write a report covering revision, pre-fix failing test, post-fix passing test, control tests, quality gates, cache/toolchain, skipped/blocked status, and limitations. Can a reviewer who did not write the fix determine **exactly what was checked and on which version**?
 
-**Tiêu chí tự đánh giá:** người học phân biệt được lần chạy gần nhất với lần chạy đúng revision, biết chứng minh test bắt lỗi, kiểm tra phạm vi thực thi và diễn giải trạng thái CI trung thực. Không kết luận vượt quá bằng chứng đã có.
+**Self-assessment criteria:** learners distinguish the most recent run from a run on the exact revision, prove tests catch bugs, verify execution scope, and interpret CI status honestly without overclaiming beyond available evidence.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Một bản sửa được xác minh bằng lần kiểm tra mới khi kết quả gắn với đúng revision, đúng cấu hình, đúng phạm vi và các bước bắt buộc đã thực sự hoàn tất.** Hãy tái hiện lỗi, tạo test hồi quy có expected độc lập, chạy lại sau thay đổi cuối, kiểm tra cache và test selection, giữ bằng chứng của lần fail và phân biệt pass với skip/blocked. Nếu merge candidate khác PR head, hãy xác minh đúng revision theo chính sách. Kết luận phải nói rõ điều đã kiểm tra và giới hạn còn lại. Một badge xanh chỉ có ý nghĩa khi ta biết **nó đang xác nhận phiên bản nào và đã thực hiện những kiểm tra gì**.
-
+**A fix is confirmed with a fresh check when results bind to the exact revision, exact configuration, exact scope, and mandatory steps actually completed.** Reproduce the bug, write regression tests with independent expectations, re-run after the last edit, check caching and test selection, preserve failure evidence, and distinguish pass from skip/blocked. When merge candidates differ from PR head, verify the right revision per policy. Conclusions must explicitly state what was verified and remaining limitations. A green badge is meaningful only when we know **which version it confirms and which checks ran**.

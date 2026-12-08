@@ -1,64 +1,64 @@
-# Sắp xếp nổi bọt và điều kiện dừng sớm
+# Bubble Sort and Early-Exit Condition
 
-**Bubble sort (sắp xếp nổi bọt)** là thuật toán sắp xếp so sánh dựa trên việc quét dãy và **đổi chỗ hai phần tử kề nhau nếu chúng sai thứ tự**. Mỗi lượt quét đầy đủ đưa một phần tử lớn nhất của vùng chưa được cố định về phía cuối, giống như “nổi” lên đúng vị trí. Thuật toán đơn giản để học cách xây dựng **bất biến vòng lặp**, tính số phép so sánh/đổi chỗ và hiểu vì sao một điều kiện **dừng sớm khi không có lần đổi chỗ nào** có thể cải thiện thời gian trên dữ liệu gần như đã sắp xếp.
+**Bubble sort** is a comparison sorting algorithm based on scanning a sequence and **swapping two adjacent elements if they are out of order**. Each full pass moves a largest element of the unfixed region to the end, as if "bubbling" it up into its right spot. The algorithm is simple for learning how to construct **loop invariants**, count comparisons/swaps, and understand how an **early-exit condition when no swaps occur** improves running time on nearly sorted data.
 
-Trong thực tế, bubble sort thường **không phải thuật toán nên chọn để sắp xếp mảng lớn** vì thời gian trường hợp xấu nhất là `Θ(n²)`. Giá trị học tập của nó nằm ở lời giải có thể giải thích và kiểm chứng từng bước, tính ổn định, sắp xếp tại chỗ, cùng kỹ thuật theo dõi sự tiến triển để bỏ công việc không cần thiết.
+In practice, bubble sort is generally **not the algorithm to choose for sorting large arrays** because its worst-case time is `Θ(n²)`. Its pedagogical value lies in a solution that can be explained and verified step by step, its stability, in-place execution, and the technique of tracking progress to skip unnecessary work.
 
-## 1. Đặc tả bài toán và giả định
+## 1. Problem Specification and Assumptions
 
-Input là mảng `a` gồm `n` phần tử, cần sắp xếp **tăng không giảm**:
+The input is an array `a` of `n` elements to be sorted **non-decreasingly**:
 
 ```text
 a[0] <= a[1] <= ... <= a[n-1]
 ```
 
-Ta xét mảng `int[]` trong Java. Phần tử có thể âm, bằng nhau, đã sắp xếp hoặc đảo ngược hoàn toàn. Phương pháp mẫu **sửa trực tiếp mảng đầu vào**; nếu hợp đồng yêu cầu giữ nguyên input thì phải sao chép trước.
+We consider `int[]` arrays in Java. Elements can be negative, equal, already sorted, or completely reversed. The sample method **modifies the input array directly**; if the contract requires preserving the input, copy it first.
 
-Định nghĩa các phép cơ bản:
+Definitions of elementary operations:
 
-- **Một lần so sánh:** kiểm tra cặp kề `a[i]` và `a[i+1]` bằng điều kiện `a[i] > a[i+1]`.
-- **Một lần đổi chỗ (swap):** chỉ diễn ra khi `a[i] > a[i+1]`. Sau đổi chỗ, phần tử lớn hơn chuyển một vị trí sang **phải**.
-- **Một lượt quét (pass):** đi từ trái sang phải qua các cặp kề trong vùng đang xử lý.
-- **Đuôi đã cố định:** sau mỗi lượt quét cần thiết, phần tử lớn nhất của vùng chưa cố định nằm ở cuối vùng đó. Các lượt tiếp theo không cần so sánh lại phần tử đã cố định ở phía phải.
+- **One comparison:** checking the adjacent pair `a[i]` and `a[i+1]` with the condition `a[i] > a[i+1]`.
+- **One swap:** occurs only when `a[i] > a[i+1]`. After swapping, the larger element moves one position to the **right**.
+- **One pass:** moving left to right across adjacent pairs in the active region.
+- **Fixed tail:** after each required pass, the largest element of the unfixed region rests at the end of that region. Subsequent passes do not need to re-compare elements already fixed on the right.
 
-Với `n=0` hoặc `n=1`, dãy đã sắp: **không cần so sánh, không cần đổi chỗ**.
+For `n=0` or `n=1`, the sequence is already sorted: **zero comparisons, zero swaps**.
 
-Hai ký hiệu khác nhau cần phân biệt: `O(n²)` mô tả **cận tăng trưởng thời gian**; `n(n−1)/2` là **số so sánh chính xác** của bản bubble chuẩn chạy đủ `n−1` lượt theo độ dài giảm dần, bất kể dữ liệu.
+Two different notations must be distinguished: `O(n²)` describes the **asymptotic time growth bound**; `n(n−1)/2` is the **exact comparison count** of standard bubble sort running all `n−1` passes of decreasing length, regardless of the data.
 
-## 2. Quan sát một lượt “nổi bọt”
+## 2. Observing a "Bubbling" Pass
 
-Cho mảng ban đầu:
+Given the initial array:
 
 ```text
 [5, 1, 4, 2, 8]
 ```
 
-Quét từ trái sang phải và chỉ đổi chỗ khi cặp kề bị đảo thứ tự:
+Scan from left to right and swap only when an adjacent pair is out of order:
 
-| Bước trong lượt 1 | Cặp kề so sánh | Kết quả |
+| Step in Pass 1 | Adjacent Pair Compared | Result |
 | --- | --- | --- |
-| 1 | `5 > 1` | Đổi → `[1, 5, 4, 2, 8]` |
-| 2 | `5 > 4` | Đổi → `[1, 4, 5, 2, 8]` |
-| 3 | `5 > 2` | Đổi → `[1, 4, 2, 5, 8]` |
-| 4 | `5 > 8` sai | Không đổi → `[1, 4, 2, 5, 8]` |
+| 1 | `5 > 1` | Swap → `[1, 5, 4, 2, 8]` |
+| 2 | `5 > 4` | Swap → `[1, 4, 5, 2, 8]` |
+| 3 | `5 > 2` | Swap → `[1, 4, 2, 5, 8]` |
+| 4 | `5 > 8` false | No swap → `[1, 4, 2, 5, 8]` |
 
-Trong một lượt đầy đủ, phần tử lớn nhất của vùng chưa cố định bị đẩy dần qua các phần tử nhỏ hơn, cuối cùng ở **vị trí cuối vùng**. Ở ví dụ này `8` vốn đã ở cuối, nên vẫn đúng rằng sau lượt 1, phần tử ở cuối `8` là lớn nhất.
+During one full pass, the largest element of the unfixed region is pushed past smaller elements, ending at the **end of the region**. In this example `8` was already at the end, so it still holds that after pass 1, the element at the end `8` is the largest.
 
-Các lượt tiếp theo chỉ xét phần bên trái của phần tử đã cố định:
+Subsequent passes inspect only the portion to the left of fixed elements:
 
-| Lượt | Vùng so sánh | Mảng sau lượt | Số so sánh | Số đổi chỗ |
+| Pass | Comparison Region | Array After Pass | Comparisons | Swaps |
 | --- | --- | --- | ---: | ---: |
-| 1 | Chỉ số `0..4` | `[1, 4, 2, 5, 8]` | 4 | 3 |
-| 2 | Chỉ số `0..3` | `[1, 2, 4, 5, 8]` | 3 | 1 |
-| 3 | Chỉ số `0..2` | `[1, 2, 4, 5, 8]` | 2 | 0 → **dừng sớm** |
+| 1 | Indices `0..4` | `[1, 4, 2, 5, 8]` | 4 | 3 |
+| 2 | Indices `0..3` | `[1, 2, 4, 5, 8]` | 3 | 1 |
+| 3 | Indices `0..2` | `[1, 2, 4, 5, 8]` | 2 | 0 → **early exit** |
 
-Tổng cho ví dụ: **9 lần so sánh, 4 lần đổi chỗ, 3 lượt quét**. Dãy đã được sắp xếp sau lượt 2, nhưng thuật toán không thể khẳng định phần còn lại có thứ tự chỉ từ việc đã có một số lần đổi chỗ; lượt 3 **không có lần đổi chỗ nào** cung cấp chứng cứ để kết thúc ngay.
+Total for this example: **9 comparisons, 4 swaps, 3 passes**. The sequence is already sorted after pass 2, yet the algorithm cannot certify the rest is ordered solely from a pass where swaps occurred; pass 3 having **zero swaps** provides the proof to stop immediately.
 
-Nếu cứ chạy thêm cho đủ số lượt cố định, lượt thứ tư vẫn so sánh một cặp không cần thiết. Với mảng lớn đã gần có thứ tự, tiết kiệm bằng dừng sớm có thể đáng kể.
+If we kept running a fixed number of passes, a fourth pass would still compare one pair unnecessarily. For large nearly sorted arrays, early exit can save substantial work.
 
-## 3. Thuật toán bubble sort chuẩn với dừng sớm
+## 3. Standard Bubble Sort with Early Exit
 
-Dưới đây là lõi xử lý dành cho `int[] a`; `end` là chỉ số **cuối cùng của phần chưa cố định**, và `swapped` cho biết trong lượt hiện tại có đổi chỗ hay không:
+Below is the core logic for `int[] a`; `end` is the **last index of the unfixed part**, and `swapped` indicates whether any swap occurred in the current pass:
 
 ```java
 for (int end = a.length - 1; end > 0; end--) {
@@ -79,70 +79,70 @@ for (int end = a.length - 1; end > 0; end--) {
 }
 ```
 
-*Đoạn trên là phần lõi thuật toán; chương trình Java đầy đủ có `main` ở mục 9.*
+*The snippet above is the algorithm core; a complete Java program with `main` is in Section 9.*
 
-Quy tắc cập nhật:
+Update rules:
 
-1. Khởi đầu `end=n−1` vì chưa có đuôi được bảo đảm đã ở vị trí cuối.
-2. Trong lượt, so sánh tất cả cặp `(i,i+1)` với `i=0..end−1`. Chỉ đổi khi `a[i]>a[i+1]`.
-3. Sau lượt, `a[end]` là phần tử lớn nhất của đoạn `a[0..end]` đã xét. Do đó lần tiếp theo chỉ cần xét đến `end−1`.
-4. Nếu cả lượt **không có bất kỳ swap nào**, các cặp kề trong đoạn đang xét đều đã thỏa `a[i]≤a[i+1]`. Kết hợp với đuôi đã cố định, **toàn mảng tăng không giảm** và có thể `break`.
-5. Nếu `end` giảm đến `0`, phần tử cuối cùng còn lại mặc nhiên ở vị trí đúng. Không cần một lượt quét độ dài 0.
+1. Initialize `end=n−1` because no tail is guaranteed to be in its final position yet.
+2. Within a pass, compare all pairs `(i,i+1)` for `i=0..end−1`. Swap only when `a[i]>a[i+1]`.
+3. After the pass, `a[end]` is the largest element of the scanned slice `a[0..end]`. Thus the next pass only needs to scan up to `end−1`.
+4. If an entire pass has **no swaps at all**, all adjacent pairs in the inspected range satisfy `a[i]≤a[i+1]`. Combined with the fixed tail, **the entire array is non-decreasing** and we can `break`.
+5. If `end` reaches `0`, the remaining single element is automatically in its right place. No length-0 pass is needed.
 
-Biến `swapped` phải được đặt về **`false` ở đầu mỗi lượt**, không phải đặt một lần trước tất cả vòng lặp. Nếu quên reset, sau khi gặp swap ở lượt đầu, điều kiện dừng sớm có thể không bao giờ kích hoạt.
+The `swapped` flag must be reset to **`false` at the start of every pass**, not initialized once before all loops. Forgetting to reset it prevents the early-exit condition from ever triggering after a swap in the first pass.
 
-Dùng `>`, không dùng `>=`, để hai phần tử **bằng nhau** không bị đổi chỗ; đây là điều kiện then chốt cho tính **ổn định** của sắp xếp.
+Use `>`, not `>=`, so two **equal** elements are not swapped; this is the key condition for sorting **stability**.
 
-## 4. Chứng minh bubble sort đúng bằng bất biến vòng lặp
+## 4. Proving Bubble Sort Correct with a Loop Invariant
 
-Để chứng minh tính đúng, không cần dựa vào hình ảnh “bọt nổi” mang tính trực giác. Ta cần mệnh đề bảo toàn sau mỗi lượt quét.
+To prove correctness, we do not rely on the intuitive "floating bubbles" picture. We need a proposition preserved after every pass.
 
-**Bất biến trước lượt có `end`:** Đoạn đuôi `a[end+1..n−1]` đã tăng không giảm, và **mọi phần tử trong đuôi đó lớn hơn hoặc bằng mọi phần tử còn ở `a[0..end]`**. Vì vậy các phần tử đuôi đã ở những vị trí cuối đúng của dãy đã sắp xếp.
+**Invariant before pass `end`:** The tail `a[end+1..n−1]` is non-decreasing, and **every element in that tail is greater than or equal to every element still in `a[0..end]`**. Thus the tail elements already occupy their final sorted positions at the end.
 
-**Khởi tạo:** Khi `end=n−1`, đoạn đuôi rỗng, nên bất biến hiển nhiên đúng.
+**Initialization:** When `end=n−1`, the tail is empty, so the invariant holds trivially.
 
-**Bổ đề một lượt quét:** Sau khi so sánh/đổi chỗ liên tiếp các cặp `(0,1),(1,2),...,(end−1,end)`, giá trị ở `a[end]` bằng **giá trị lớn nhất vốn có trong `a[0..end]` ở đầu lượt**. Có thể chứng minh bằng quy nạp theo vị trí: sau khi xử lý cặp tới chỉ số `i`, phần tử ở `a[i+1]` là lớn nhất trong các phần tử ban đầu của tiền tố `a[0..i+1]`; phần tử lớn hơn luôn nằm bên phải cặp vừa xử lý.
+**Single-pass lemma:** After sequentially comparing/swapping pairs `(0,1),(1,2),...,(end−1,end)`, the value at `a[end]` equals **the largest value originally in `a[0..end]` at the start of the pass**. This is proved by induction on position: after processing the pair up to index `i`, the element at `a[i+1]` is the largest among the initial elements of the prefix `a[0..i+1]`; the larger element always ends on the right of the processed pair.
 
-**Duy trì:** Bổ đề cho thấy `a[end]` được đưa về đúng nhóm vị trí cuối của vùng chưa cố định. Đuôi cũ vốn đã tăng không giảm và không nhỏ hơn phần đang xử lý; khi thêm `a[end]` vào đầu đuôi, đuôi mới vẫn tăng không giảm và không nhỏ hơn mọi phần tử còn bên trái. Bất biến đúng ở lượt kế tiếp với `end−1`.
+**Maintenance:** The lemma shows `a[end]` moves into the final position of the unfixed region. The old tail was already non-decreasing and no smaller than the active region; prepending `a[end]` to the tail yields a new tail that remains non-decreasing and no smaller than any element remaining on the left. The invariant holds for the next pass with `end−1`.
 
-**Kết thúc thông thường:** Sau tối đa `n−1` lượt, chỉ còn một phần tử chưa cố định, và đuôi đã được bảo đảm ở các vị trí cuối. Mọi phần tử theo thứ tự tăng không giảm.
+**Normal termination:** After at most `n−1` passes, only one element remains unfixed, and the tail is guaranteed to sit at the end positions. All elements are in non-decreasing order.
 
-**Kết thúc sớm:** Nếu lượt không swap, với mọi `i=0..end−1` đã có `a[i]≤a[i+1]` tại thời điểm so sánh. Vì không swap ở bất kỳ bước nào, không phần tử nào đổi giá trị/vị trí suốt lượt, nên **toàn tiền tố `a[0..end]` tăng không giảm**. Bất biến cho biết đuôi bên phải cũng tăng không giảm và không nhỏ hơn tiền tố. Suy ra **toàn dãy đã sắp xếp**; `break` là an toàn.
+**Early termination:** If a pass makes no swaps, for every `i=0..end−1` we had `a[i]≤a[i+1]` when compared. Because no swap occurred at any step, no element changed value/position during the pass, so **the entire prefix `a[0..end]` is non-decreasing**. The invariant states the right tail is also non-decreasing and no smaller than the prefix. Therefore **the whole sequence is sorted**; `break` is safe.
 
-**Tính kết thúc:** `end` giảm một đơn vị mỗi lượt, còn vòng trong có tối đa `end` lần so sánh; ngoài ra có thể thoát sớm. Số lượt hữu hạn với mọi `n≥0`.
+**Termination guarantee:** `end` decreases by one each pass, and the inner loop makes at most `end` comparisons; additionally, early exit can occur. The number of steps is finite for every `n≥0`.
 
-Chứng minh này không phụ thuộc vào các giá trị cụ thể, nên áp dụng được cho phần tử âm, bằng nhau hay thứ tự ban đầu bất kỳ.
+This proof does not depend on specific values, so it applies to negative elements, equal elements, or any initial ordering.
 
-## 5. Điều kiện dừng sớm cải thiện trường hợp nào?
+## 5. Which Cases Does Early Exit Improve?
 
-So sánh hai phiên bản:
+Compare two versions:
 
-- **Không dừng sớm:** Luôn chạy các lượt có `end=n−1,n−2,...,1`. Có đúng `(n−1)+(n−2)+...+1=n(n−1)/2` lần so sánh, dù dữ liệu ban đầu đã có thứ tự.
-- **Có dừng sớm:** Sau mỗi lượt, nếu không swap thì thoát. Với input đã tăng không giảm, chỉ cần **một lượt gồm `n−1` phép so sánh** khi `n≥2`; với `n≤1` là 0. Trường hợp xấu nhất vẫn `n(n−1)/2` so sánh, chẳng hạn mảng giảm dần toàn phần tử phân biệt.
+- **Without early exit:** Always runs passes with `end=n−1,n−2,...,1`. Makes exactly `(n−1)+(n−2)+...+1=n(n−1)/2` comparisons, even if the input data is already ordered.
+- **With early exit:** After each pass, exits if no swap occurred. For an already non-decreasing input, only **one pass of `n−1` comparisons** is needed when `n≥2`; `0` for `n≤1`. Worst case remains `n(n−1)/2` comparisons, e.g., a descending array of distinct elements.
 
-Ví dụ `[1,2,3,4,5]`: một lượt so sánh bốn cặp, không swap, dừng ngay. Từ `Θ(n²)` của bản cố định số lượt, **trường hợp tốt nhất** của bản dừng sớm trở thành `Θ(n)` khi `n≥2`.
+Example `[1,2,3,4,5]`: one pass compares four pairs, makes zero swaps, and stops immediately. From `Θ(n²)` in the fixed-pass version, the **best case** of the early-exit version becomes `Θ(n)` for `n≥2`.
 
-Ví dụ `[2,1,3,4,5]`: lượt đầu đổi cặp `(2,1)` rồi tiếp tục kiểm tra các cặp phía sau, được `[1,2,3,4,5]`. Vì đã xảy ra một swap, bản dừng sớm cơ bản **phải làm lượt thứ hai** để phát hiện không còn swap: tổng **7 so sánh, 1 swap, 2 lượt**. Đây là chỗ còn có thể cải tiến bằng cách ghi lại **vị trí swap cuối cùng**.
+Example `[2,1,3,4,5]`: the first pass swaps `(2,1)` and continues checking subsequent pairs, yielding `[1,2,3,4,5]`. Because one swap occurred, the basic early-exit version **must run a second pass** to detect zero swaps: total **7 comparisons, 1 swap, 2 passes**. This is where we can improve further by recording the **last swap position**.
 
-Dừng sớm không có nghĩa mỗi input “gần sắp xếp” đều chạy `O(n)`. Một phần tử rất nhỏ đứng gần cuối có thể cần nhiều lượt để dịch từng bước sang trái, khiến tổng phép so sánh vẫn bậc hai. Để kết luận, phải phân tích cấu trúc dữ liệu cụ thể, không chỉ đếm số vị trí sai ban đầu.
+Early exit does not mean every "nearly sorted" input runs in `O(n)`. A very small element near the end can require many passes to shift left one slot at a time, keeping total comparisons quadratic. Conclusions require analyzing the specific data layout rather than just counting misplaced elements.
 
-## 6. Tối ưu thêm: chỉ quét đến vị trí đổi chỗ cuối cùng
+## 6. Further Optimization: Scan Only Up to the Last Swap Position
 
-Trong một lượt từ trái sang phải, các cặp **phía sau vị trí swap cuối cùng** đều đã được so sánh mà **không cần đổi**, và chúng nằm trong vùng đã được kiểm chứng đúng thứ tự. Ta có thể thu nhỏ giới hạn quét mạnh hơn mức giảm một đơn vị.
+During a left-to-right pass, pairs **after the last swap position** were already compared **without needing a swap**, and they sit within a region verified to be ordered. We can shrink the scan bound more aggressively than decreasing by one.
 
-Một cách triển khai dùng `bound` là **số phần tử của đoạn còn cần xem xét**; vòng trong so sánh cặp `a[i−1],a[i]` với `i` chạy từ `1` đến `bound−1`:
+One implementation uses `bound` as the **length of the segment still needing inspection**; the inner loop compares pairs `a[i−1],a[i]` with `i` running from `1` to `bound−1`:
 
 ```java
 int bound = a.length;
 while (bound > 1) {
-    int lastSwap = 1; // Nếu không swap: kết thúc ở bound = 1.
+    int lastSwap = 1; // If no swap: finishes with bound = 1.
 
     for (int i = 1; i < bound; i++) {
         if (a[i - 1] > a[i]) {
             int temp = a[i - 1];
             a[i - 1] = a[i];
             a[i] = temp;
-            lastSwap = i; // Chỉ số bên phải của cặp vừa đổi.
+            lastSwap = i; // Right-side index of the swapped pair.
         }
     }
 
@@ -150,74 +150,74 @@ while (bound > 1) {
 }
 ```
 
-*Đây là phần lõi minh họa; chương trình hoàn chỉnh bên dưới còn ghi số lượt và số phép so sánh.*
+*This is the core illustration; the complete program below also tracks passes and comparisons.*
 
-**Vì sao cập nhật `bound=lastSwap` là an toàn?** Tại cuối lượt, các vị trí ở **từ `lastSwap` trở về sau** đã nằm trong phần đuôi đúng thứ tự: từ swap cuối trở đi không còn cặp nào đảo thứ tự; giá trị di chuyển sang vị trí `lastSwap` là giá trị lớn nhất đã gặp trong tiền tố tới đó, và bất biến của phần đuôi cũ vẫn được giữ. Các cặp cần kiểm tra ở lượt sau chỉ có chỉ số bên phải `i<lastSwap`. Nếu không có swap nào, toàn vùng hiện tại đã tăng không giảm và đặt `bound=1` để kết thúc.
+**Why is updating `bound=lastSwap` safe?** At the end of the pass, positions **from `lastSwap` onward** already belong to the ordered tail: from the final swap onward no inverted pair remains; the value moved to `lastSwap` is the largest encountered in the prefix up to there, and the old tail invariant still holds. Pairs needing inspection in the next pass only have right-hand index `i<lastSwap`. If no swaps occurred, the entire current region is non-decreasing and setting `bound=1` terminates the loop.
 
-**Đặc biệt:** Không dùng `bound=lastSwap−1` trong đúng mẫu vòng này vì `bound` là **cận trên loại trừ** của chỉ số phải `i`. Giảm thêm một có thể bỏ cặp ở chỉ số phải `lastSwap−1` đang cần xử lý. Đừng trộn quy ước `i=0..end−1` của mẫu trước với `i=1..bound−1` của mẫu này.
+**Especially:** Do not use `bound=lastSwap−1` in this exact loop pattern because `bound` is an **exclusive upper bound** on the right-hand index `i`. Subtracting one more can skip the pair with right-hand index `lastSwap−1` that still needs checking. Do not mix the `i=0..end−1` convention of the previous snippet with `i=1..bound−1` here.
 
-Với `[2,1,3,4,5]`, swap cuối cùng (và duy nhất) xảy ra khi `i=1`. Sau lượt đầu, `lastSwap=1`, `bound=1`, vòng lặp dừng ngay: **4 so sánh, 1 swap, 1 lượt**. Bản chỉ dùng cờ `swapped` cần **7 so sánh**. Hai phiên bản đều sắp xếp đúng, đều ổn định, đều dùng `O(1)` bộ nhớ phụ. Tối ưu này không thay đổi mức **`Θ(n²)` trường hợp xấu nhất**.
+For `[2,1,3,4,5]`, the last (and only) swap occurs at `i=1`. After the first pass, `lastSwap=1`, `bound=1`, and the loop stops immediately: **4 comparisons, 1 swap, 1 pass**. The flag-only `swapped` version needs **7 comparisons**. Both versions sort correctly, are stable, and use `O(1)` auxiliary space. This optimization does not change the **`Θ(n²)` worst case**.
 
-## 7. Số phép so sánh, số swap và độ phức tạp
+## 7. Comparisons, Swaps, and Complexity
 
-Gọi `n` là số phần tử:
+Let `n` be the number of elements:
 
-| Thuộc tính | Bubble cố định số lượt | Bubble có dừng sớm | Bubble có vị trí swap cuối |
+| Property | Fixed-Pass Bubble | Early-Exit Bubble | Last-Swap Bubble |
 | --- | --- | --- | --- |
-| Thời gian tốt nhất khi đã sắp | `Θ(n²)` nếu cố chạy đủ lượt | `Θ(n)` với `n≥2` | `Θ(n)` với `n≥2` |
-| Thời gian xấu nhất | `Θ(n²)` | `Θ(n²)` | `Θ(n²)` |
-| Số so sánh xấu nhất | `n(n−1)/2` | Không vượt `n(n−1)/2` | Không vượt `n(n−1)/2` |
-| Bộ nhớ phụ cho mảng nguyên thủy tại chỗ | `O(1)` | `O(1)` | `O(1)` |
-| Stable nếu chỉ swap khi `>` | Có | Có | Có |
-| Có thay đổi thứ tự input | Có thể | Có thể | Có thể |
+| Best time when already sorted | `Θ(n²)` if forced to run all passes | `Θ(n)` for `n≥2` | `Θ(n)` for `n≥2` |
+| Worst time | `Θ(n²)` | `Θ(n²)` | `Θ(n²)` |
+| Worst-case comparisons | `n(n−1)/2` | At most `n(n−1)/2` | At most `n(n−1)/2` |
+| Auxiliary space for in-place primitive array | `O(1)` | `O(1)` | `O(1)` |
+| Stable if swapping only on `>` | Yes | Yes | Yes |
+| Mutates input order | Can | Can | Can |
 
-Với bản dừng sớm, **trường hợp tốt nhất** là một lượt `n−1` so sánh (khi `n≥2`). **Trường hợp xấu nhất** với input đảo ngược có `n(n−1)/2` so sánh và cũng có thể có đúng số swap đó. Dù có dừng sớm, mảng đảo ngược `[5,4,3,2,1]` vẫn cần `10` so sánh, `10` swap, `4` lượt.
+With early exit, the **best case** is one pass of `n−1` comparisons (for `n≥2`). The **worst case** on reversed input makes `n(n−1)/2` comparisons and can also make that exact number of swaps. Even with early exit, the reversed array `[5,4,3,2,1]` still requires `10` comparisons, `10` swaps, and `4` passes.
 
-### Mối liên hệ với số nghịch thế (inversions)
+### Relationship to Inversions
 
-Một **nghịch thế** là cặp chỉ số `(i,j)` với `i<j` nhưng `a[i]>a[j]`. Dãy tăng không giảm có **0 nghịch thế**; dãy giảm dần gồm `n` giá trị phân biệt có tối đa `n(n−1)/2` nghịch thế.
+An **inversion** is a pair of indices `(i,j)` with `i<j` yet `a[i]>a[j]`. A non-decreasing sequence has **0 inversions**; a descending sequence of `n` distinct values has the maximum `n(n−1)/2` inversions.
 
-Mỗi lần bubble đổi **một cặp kề đang nghịch thế**, số nghịch thế giảm **đúng 1**: thứ tự tương đối của đúng hai phần tử kề đó đổi, còn quan hệ vị trí giữa chúng với mọi phần tử khác không đổi. Vì thuật toán chỉ kết thúc khi hết nghịch thế, nên:
+Each time bubble sort swaps **an adjacent inverted pair**, the inversion count decreases by **exactly 1**: the relative order of those two adjacent elements changes, while the relative positions between them and all other elements are unchanged. Because the algorithm stops only when no inversions remain:
 
-**Số swap thực hiện bằng đúng số nghịch thế của input ban đầu** (với điều kiện so sánh `>` và swap kề như trên), bất kể có dừng sớm hay thu hẹp theo swap cuối.
+**The number of swaps performed equals the exact number of inversions in the initial input** (given `>` comparison and adjacent swaps as above), regardless of early exit or shrinking via the last swap.
 
-Ví dụ `[5,1,4,2,8]` có bốn nghịch thế: `(5,1)`, `(5,4)`, `(5,2)`, `(4,2)`, nên cần đúng **4 swap**; nó không phụ thuộc vào cách đếm số lượt quét. Đây là một cách kiểm tra triển khai: nếu code chỉ swap cặp kề bị đảo mà số swap khác số nghịch thế ban đầu, nhiều khả năng logic có lỗi.
+For example, `[5,1,4,2,8]` has four inversions: `(5,1)`, `(5,4)`, `(5,2)`, `(4,2)`, so it takes exactly **4 swaps**; this does not depend on how passes are counted. This provides a sanity check for implementations: if code only swaps inverted adjacent pairs yet the swap count differs from the initial inversion count, there is likely a logic bug.
 
-Lưu ý **số so sánh** không đơn giản bằng số nghịch thế: phần tử cần được kiểm tra ngay cả khi không swap. Dãy đã sắp xếp có số nghịch thế 0 nhưng bản có dừng sớm vẫn cần `n−1` phép so sánh để xác nhận.
+Note that **comparison count** does not simply equal inversion count: elements must still be checked even when no swap occurs. An already sorted array has 0 inversions, yet the early-exit version still makes `n−1` comparisons to verify it.
 
-### Không nhầm “ít swap” với “ít thời gian”
+### Do Not Confuse "Few Swaps" with "Little Time"
 
-Một input có rất ít nghịch thế có thể dẫn đến ít swap nhưng vẫn cần nhiều so sánh. Tối ưu `lastSwap` giúp cắt bớt vùng đã chắc chắn có thứ tự, nhưng bubble sort vẫn không có bảo đảm `O(n log n)` trên dữ liệu tổng quát.
+An input with very few inversions may result in few swaps while still requiring many comparisons. The `lastSwap` optimization trims regions guaranteed to be ordered, yet bubble sort still offers no `O(n log n)` guarantee on general inputs.
 
-Trong thực tế, với mảng đủ lớn nên cân nhắc `Arrays.sort` hoặc thuật toán khác được thiết kế phù hợp với kiểu dữ liệu, điều kiện stable, số phần tử và bộ nhớ. Bubble sort là lựa chọn tốt để **học bất biến và phân tích hoạt động**, hoặc cho các bộ dữ liệu rất nhỏ trong tình huống phù hợp.
+In practice, for sufficiently large arrays consider `Arrays.sort` or another algorithm suited to the data type, stability requirements, size, and memory budget. Bubble sort is a good choice for **learning invariants and analyzing behavior**, or for tiny datasets in suitable situations.
 
-## 8. Tính ổn định (stability) và quyền sửa input
+## 8. Stability and Input Mutation Contract
 
-Thuật toán sắp xếp **ổn định** nếu các phần tử có **khóa so sánh bằng nhau** giữ nguyên thứ tự tương đối. Điều này có ý nghĩa khi mỗi bản ghi có thêm thông tin khác ngoài khóa.
+A sorting algorithm is **stable** if elements with **equal comparison keys** retain their relative order. This matters when each record carries additional fields besides the key.
 
-Ví dụ:
+Example:
 
 ```text
-Trước:  [(2,A), (1,X), (2,B), (1,Y)]
-Sau:    [(1,X), (1,Y), (2,A), (2,B)]
+Before: [(2,A), (1,X), (2,B), (1,Y)]
+After:  [(1,X), (1,Y), (2,A), (2,B)]
 ```
 
-Trong kết quả ổn định, hai bản ghi khóa `1` giữ thứ tự `X` trước `Y`; hai bản ghi khóa `2` giữ `A` trước `B`. Bubble sort dùng điều kiện **`left.key > right.key`** sẽ không bao giờ đổi trực tiếp hai khóa bằng nhau. Vì chỉ swap **kề nhau**, hai bản ghi có cùng khóa không thể vượt qua nhau mà không trực tiếp đổi chỗ; do đó thuật toán **ổn định**.
+In a stable result, the two key-`1` records keep `X` before `Y`; the two key-`2` records keep `A` before `B`. Bubble sort using **`left.key > right.key`** never directly swaps two equal keys. Because it only swaps **adjacent** elements, two equal-key records cannot pass one another without being directly swapped; therefore the algorithm is **stable**.
 
-Nếu đổi điều kiện thành `>=`, phần tử có khóa bằng nhau cũng bị swap. Khi đó tính ổn định bị phá, số swap vô ích tăng và điều kiện “không swap thì dừng” có thể không xuất hiện dù dãy đã tăng không giảm.
+Changing the condition to `>=` swaps equal-key elements as well. That breaks stability, adds useless swaps, and can prevent the "no swaps so stop" condition from triggering even when the sequence is already non-decreasing.
 
-**In-place:** Các ví dụ đầu tiên sửa trực tiếp `int[] a`: `O(1)` bộ nhớ phụ cho các biến chỉ số và biến tạm. Nếu caller cần giữ nguyên input, có thể làm:
+**In-place:** The initial examples modify `int[] a` directly: `O(1)` auxiliary space for index and temporary variables. If a caller must preserve the input, it can do:
 
 ```java
 int[] copy = original.clone();
-bubbleEarly(copy); // Hàm xử lý trên bản sao.
+bubbleEarly(copy); // Function operates on the copy.
 ```
 
-Bản sao mảng `int[]` một chiều cần `O(n)` thời gian và `O(n)` bộ nhớ; việc sort `copy` không đổi các phần tử của `original`. Mảng đối tượng chứa các đối tượng **mutable** đòi hỏi chú ý aliasing: `clone()` chỉ sao chép mảng chứa các tham chiếu, không sao chép sâu từng đối tượng.
+Cloning a one-dimensional `int[]` takes `O(n)` time and `O(n)` space; sorting `copy` does not change elements of `original`. Arrays holding **mutable** objects require care regarding aliasing: `clone()` only copies the array of references, without deep-copying each object.
 
-## 9. Java 17+ — chương trình hoàn chỉnh có số đo và kiểm chứng
+## 9. Java 17+ — Complete Program with Metrics and Verification
 
-Chương trình **BubbleSortDemo.java** triển khai hai phiên bản dừng sớm, ví dụ stable trên bản ghi có nhãn và một phép kiểm tra với tất cả mảng độ dài từ 0 đến 6 tạo từ ba giá trị `−1,0,1`. Mỗi input được đối chiếu với `Arrays.sort` và được kiểm thêm rằng **số swap bằng số nghịch thế ban đầu**.
+The program **BubbleSortDemo.java** implements both early-exit versions, a stability example on tagged records, and an exhaustive check over all arrays of length 0 to 6 formed from the three values `−1,0,1`. Each input is checked against `Arrays.sort` and verified that **swaps equal the initial inversion count**.
 
 ```java
 import java.util.Arrays;
@@ -225,7 +225,7 @@ import java.util.Arrays;
 public class BubbleSortDemo {
     record Metrics(long comparisons, long swaps, int passes) {}
 
-    // Sắp xếp trực tiếp mảng, dừng khi trọn một lượt không swap.
+    // Sorts the array in-place, stopping when a full pass makes no swaps.
     static Metrics bubbleEarly(int[] a) {
         long comparisons = 0;
         long swaps = 0;
@@ -252,7 +252,7 @@ public class BubbleSortDemo {
         return new Metrics(comparisons, swaps, passes);
     }
 
-    // Tối ưu ranh giới theo chỉ số phải của swap cuối.
+    // Optimizes the bound using the right index of the last swap.
     static Metrics bubbleLastSwap(int[] a) {
         long comparisons = 0;
         long swaps = 0;
@@ -285,7 +285,7 @@ public class BubbleSortDemo {
         }
     }
 
-    // Cố ý chỉ đổi khi key trái LỚN HƠN key phải.
+    // Intentionally swaps only when left key is STRICTLY GREATER than right key.
     static void stableBubble(Tagged[] a) {
         for (int end = a.length - 1; end > 0; end--) {
             boolean swapped = false;
@@ -303,7 +303,7 @@ public class BubbleSortDemo {
         }
     }
 
-    // Đếm số nghịch thế bằng cách trực tiếp, chỉ dùng trong test nhỏ.
+    // Direct inversion count, used only for small tests.
     static long inversions(int[] a) {
         long result = 0;
         for (int i = 0; i < a.length; i++) {
@@ -316,7 +316,7 @@ public class BubbleSortDemo {
         return result;
     }
 
-    // Tổng 1+3+9+27+81+243+729 = 1093 mảng.
+    // Total 1+3+9+27+81+243+729 = 1093 arrays.
     static int checkSmallCases() {
         int variants = 1;
         int checked = 0;
@@ -394,14 +394,14 @@ public class BubbleSortDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 BubbleSortDemo.java
 java BubbleSortDemo
 ```
 
-Stdout dự kiến:
+Expected stdout:
 
 ```text
 Sample: [1, 2, 4, 5, 8]
@@ -418,69 +418,69 @@ Singleton: Metrics[comparisons=0, swaps=0, passes=0]
 Small exhaustive check: OK (1093 arrays)
 ```
 
-**Cách đọc chương trình:**
+**How to read the program output:**
 
-- `Metrics` được trả về sau khi sort, ghi lại **so sánh thực sự**, **swap thực sự** và **số lượt thực sự**; không suy ra các số này từ Big-O.
-- Input `sample` có 4 nghịch thế, đúng bằng 4 swap, dù số so sánh là 9.
-- Mảng đã tăng không giảm cần một lượt không swap; mảng đảo hoàn toàn cần đủ bốn lượt.
-- Cả hai phiên bản đều trả mảng `[1,2,3,4,5]` cho input gần sắp xếp, nhưng phiên bản `lastSwap` bỏ được lượt kiểm tra cuối không cần thiết.
-- Thứ tự nhãn `X` trước `Y` và `A` trước `B` cho thấy sort theo `key` là stable.
-- Hàm `checkSmallCases` sinh `1+3+9+27+81+243+729=1.093` mảng khác nhau **theo dãy đầu vào** (có thể trùng sau khi sort), với độ dài 0 đến 6. So với `Arrays.sort` và phép đếm nghịch thế giúp phát hiện lỗi thuật toán hoặc lỗi thống kê.
-- Dù kiểm thử nhiều trường hợp nhỏ, **chứng minh bằng bất biến** ở mục 4 vẫn là lý do tổng quát để tin tưởng tính đúng.
+- `Metrics` is returned after sorting, recording **actual comparisons**, **actual swaps**, and **actual passes**; do not infer these numbers from Big-O.
+- Input `sample` has 4 inversions, matching the 4 swaps, even though comparisons equal 9.
+- The already non-decreasing array takes one pass with zero swaps; the completely reversed array takes all four passes.
+- Both versions return `[1,2,3,4,5]` for the nearly sorted input, yet `lastSwap` skips the unnecessary final check pass.
+- The tag order `X` before `Y` and `A` before `B` shows sorting by `key` is stable.
+- `checkSmallCases` generates `1+3+9+27+81+243+729=1,093` distinct **input sequences** (sorted outputs may repeat) of lengths 0 through 6. Comparing against `Arrays.sort` and the inversion count helps catch algorithm or metric bugs.
+- Despite testing many small cases, the **invariant proof** in Section 4 remains the general justification for correctness.
 
-## 10. Những lỗi triển khai thường gặp
+## 10. Common Implementation Mistakes
 
-**Lỗi 1 — So sánh nhầm vùng đuôi.** Khi mảng dài `n`, lượt đầu có `end=n−1` và `i<end`; cặp cuối cần kiểm tra là `a[n−2]` với `a[n−1]`. Nếu dùng `i<=end` sẽ truy cập `a[end+1]` ngoài vùng; nếu dừng `i<end−1` ở lượt đầu sẽ bỏ sót cặp cuối.
+**Mistake 1 — Comparing past the tail boundary.** When an array has length `n`, the first pass has `end=n−1` and `i<end`; the last pair checked is `a[n−2]` and `a[n−1]`. Using `i<=end` accesses `a[end+1]` out of bounds; stopping at `i<end−1` on the first pass misses the last pair.
 
-**Lỗi 2 — Quên reset cờ `swapped`.** Cờ phải trở về `false` đầu **mỗi lượt**. Nếu chỉ khởi tạo một lần, sau swap đầu tiên sẽ không bao giờ thấy lượt sạch, mất tối ưu dừng sớm.
+**Mistake 2 — Forgetting to reset the `swapped` flag.** The flag must be reset to `false` at the start of **each pass**. Initializing it only once prevents ever seeing a clean pass after the first swap, losing early exit.
 
-**Lỗi 3 — Đặt `break` sai vị trí.** Không được dừng ngay khi **một cặp không cần swap**, vì những cặp phía sau vẫn có thể sai thứ tự. Chỉ được dừng khi **cả lượt quét** không có swap.
+**Mistake 3 — Placing `break` in the wrong spot.** Do not stop as soon as **a single pair needs no swap**, because later pairs may still be out of order. Stop only when an **entire pass** makes zero swaps.
 
-**Lỗi 4 — Dùng `>=` để swap.** Hai phần tử có khóa bằng nhau bị đổi vô ích; với dữ liệu có nhãn, mất tính stable. Bản có dừng sớm còn có thể tiếp tục swap trên dãy chỉ gồm các giá trị giống nhau.
+**Mistake 4 — Swapping with `>=`.** Two equal-key elements get swapped pointlessly; on tagged data, stability is lost. Early-exit versions may also keep swapping on arrays containing only identical values.
 
-**Lỗi 5 — Hiểu nhầm “mỗi lượt cố định một phần tử”.** Điều này cho phép **giảm biên so sánh ở phía phải**; không cho phép tự ý bỏ các phần tử giữa mảng. Nếu đổi hướng quét, phần tử được cố định có thể ở phía **trái** và cần chứng minh bất biến lại.
+**Mistake 5 — Misunderstanding "each pass fixes one element."** This allows **shrinking the comparison boundary on the right**; it does not allow skipping middle elements arbitrarily. If you reverse scan direction, the fixed element sits on the **left** and the invariant must be re-proved.
 
-**Lỗi 6 — Trộn hai quy ước chỉ số.** `end` trong bản đầu là chỉ số phải **bao gồm**; `bound` trong bản `lastSwap` là giới hạn **loại trừ** của chỉ số phải `i`. Copy công thức `bound=lastSwap−1` từ một mã khác có thể gây bỏ cặp cần xét.
+**Mistake 6 — Mixing two indexing conventions.** `end` in the first version is an **inclusive** right index; `bound` in `lastSwap` is an **exclusive** upper bound on the right index `i`. Copying `bound=lastSwap−1` from another snippet can skip a pair that still needs checking.
 
-**Lỗi 7 — Đếm sai số swap và so sánh.** So sánh được tính cả khi điều kiện `>` sai. Swap chỉ tính khi đổi chỗ thực sự. Với bubble chỉ swap cặp kề sai thứ tự, số swap đúng bằng số nghịch thế ban đầu, không bằng số lượt quét.
+**Mistake 7 — Miscounting swaps and comparisons.** Comparisons are counted even when `>` is false. Swaps are counted only when an actual exchange happens. For bubble sort that swaps only out-of-order adjacent pairs, swaps equal the initial inversion count, not the pass count.
 
-**Lỗi 8 — Quên hợp đồng sửa input.** `bubbleEarly(a)` trực tiếp thay đổi `a`. Nếu yêu cầu giữ input, truyền `a.clone()`, rồi tính cả chi phí sao chép. Nếu đối tượng có các trường mutable bên trong, một bản sao nông cần được xem xét thêm.
+**Mistake 8 — Forgetting the input-mutation contract.** `bubbleEarly(a)` mutates `a` directly. If preserving input is required, pass `a.clone()` and account for copy cost. If objects contain mutable fields inside, a shallow copy needs further care.
 
-**Lỗi 9 — Đánh giá hiệu năng chỉ bằng ví dụ đã sắp.** Dừng sớm cho `Θ(n)` ở trường hợp tốt nhất nhưng **không đổi** trường hợp xấu nhất `Θ(n²)`. Phải thử cả dãy đảo ngược và các trường hợp cần nhiều lượt đưa phần tử nhỏ sang trái.
+**Mistake 9 — Evaluating performance solely on sorted examples.** Early exit yields `Θ(n)` in the best case yet **does not change** the `Θ(n²)` worst case. You must also test reversed arrays and cases requiring many passes to move a small element leftward.
 
-**Lỗi 10 — Dùng bubble sort cho mọi bài sort.** Nếu không có yêu cầu học thuật hoặc ràng buộc đặc biệt, nên chọn thuật toán/thư viện có hiệu quả tốt hơn ở quy mô lớn. Việc có tối ưu dừng sớm không biến bubble sort thành sắp xếp `O(n log n)`.
+**Mistake 10 — Using bubble sort for every sorting problem.** Unless there is an academic requirement or special constraint, choose an algorithm/library better suited to larger scales. Having an early-exit optimization does not turn bubble sort into an `O(n log n)` sort.
 
-## 11. Bài tập tự luyện và hướng suy luận
+## 11. Practice Exercises and Reasoning Prompts
 
-**Bài 1 — Theo dõi trạng thái.** Với `[4,3,1,2]`, hãy ghi chính xác mảng sau từng lần swap, sau từng lượt và tổng số so sánh/swap ở bản dừng sớm. Chỉ rõ lượt nào chứng minh có thể dừng.
+**Exercise 1 — Trace states.** For `[4,3,1,2]`, write the exact array after each swap, after each pass, and the total comparisons/swaps under early exit. Identify which pass proves the algorithm can stop.
 
-*Gợi ý:* Lượt đầu đưa `4` về cuối; lượt sau tiếp tục đưa phần tử lớn nhất còn lại về vị trí đúng. Khi đã sort xong, hãy xem có cần thêm lượt không swap hay vòng ngoài tự kết thúc.
+*Hint:* Pass 1 moves `4` to the end; later passes move each remaining maximum to its spot. Once sorted, check whether another swap-free pass is needed or the outer loop ends naturally.
 
-**Bài 2 — Chứng minh bất biến.** Phát biểu bằng ký hiệu rằng đuôi `a[end+1..n−1]` đã tăng không giảm và chứa các giá trị cuối lớn nhất. Chứng minh sau một lượt quét, `a[end]` trở thành phần tử lớn nhất của đoạn chưa cố định.
+**Exercise 2 — Invariant proof.** State symbolically that the tail `a[end+1..n−1]` is non-decreasing and holds the largest final values. Prove that after one pass, `a[end]` becomes the largest element of the unfixed segment.
 
-**Bài 3 — Dừng sớm.** Giải thích vì sao “không swap trong **một phép so sánh**” chưa cho phép dừng, trong khi “không swap trong **cả lượt**” là đủ. Dùng một phản ví dụ nếu cần.
+**Exercise 3 — Early exit.** Explain why "no swap during **one comparison**" does not allow stopping, whereas "no swap during an **entire pass**" is sufficient. Give a counterexample if needed.
 
-**Bài 4 — Swap cuối.** Với `[2,1,3,4,5,6]`, dự đoán số so sánh của bản `swapped` và bản `lastSwap`. Giải thích vì sao giới hạn vòng tiếp theo được tính theo **chỉ số bên phải** của swap cuối.
+**Exercise 4 — Last swap.** For `[2,1,3,4,5,6]`, predict comparison counts for the `swapped` version and the `lastSwap` version. Explain why the next loop bound is computed from the **right-hand index** of the last swap.
 
-*Gợi ý:* Bản cơ bản làm `5+4=9` so sánh; bản tối ưu chỉ `5`.
+*Hint:* The basic version makes `5+4=9` comparisons; the optimized version makes only `5`.
 
-**Bài 5 — Inversions.** Đếm nghịch thế của `[3,1,2,1]`, rồi dự đoán số swap của bubble sort dùng điều kiện `>`. Kiểm tra trực tiếp bằng mã và giải thích vì sao mỗi swap giảm đúng một nghịch thế.
+**Exercise 5 — Inversions.** Count the inversions of `[3,1,2,1]`, then predict the swap count of bubble sort using `>`. Verify directly with code and explain why each swap reduces inversions by one.
 
-**Bài 6 — Stability.** Dữ liệu `[(2,A),(1,X),(2,B),(1,Y)]` phải sắp theo khóa số và giữ thứ tự nhãn bằng khóa. Vì sao `>` bảo đảm kết quả stable còn `>=` không?
+**Exercise 6 — Stability.** Data `[(2,A),(1,X),(2,B),(1,Y)]` must be sorted by numeric key while preserving tag order on equal keys. Why does `>` guarantee a stable result while `>=` does not?
 
-**Bài 7 — Chọn thuật toán.** Với mảng dài `1.000.000` có thể bị đảo ngược, vì sao thêm `swapped` chưa đủ để bubble sort thành lựa chọn phù hợp? Hãy so sánh trường hợp xấu `Θ(n²)` với hướng thuật toán `O(n log n)`.
+**Exercise 7 — Algorithm choice.** For an array of length `1,000,000` that might be reversed, why is adding `swapped` insufficient to make bubble sort a suitable choice? Compare its `Θ(n²)` worst case against an `O(n log n)` approach.
 
-## 12. Checklist để áp dụng và chứng minh đúng
+## 12. Checklist for Applying and Proving Correctness
 
-Trước khi kết luận “bubble sort với dừng sớm đã đúng và đủ nhanh”, cần kiểm tra:
+Before concluding "bubble sort with early exit is correct and fast enough," verify:
 
-1. **Đặc tả:** Sắp tăng hay giảm; được phép sửa input không; cần stable nếu các phần tử có khóa bằng nhau không?
-2. **Điều kiện swap:** Chỉ đổi khi cặp kề sai thứ tự (`>` với tăng dần); không đổi các khóa bằng nhau.
-3. **Ranh giới:** Lượt quét xét đúng cặp kề trong vùng chưa cố định, không truy cập ngoài `a[n−1]`.
-4. **Bất biến:** Sau mỗi lượt cần thiết, một phần tử lớn nhất của vùng chưa cố định nằm ở cuối và phần đuôi đã đúng vị trí.
-5. **Dừng sớm:** Reset cờ mỗi lượt; chỉ `break` khi **cả lượt** không swap, hoặc thu nhỏ bằng **swap cuối** theo đúng quy ước chỉ số.
-6. **Tính kết thúc:** Biên giảm, các vòng lặp hữu hạn, xử lý `n=0` và `n=1` không cần so sánh.
-7. **Độ phức tạp:** Best `Θ(n)` với dừng sớm (`n≥2`), worst `Θ(n²)`, bộ nhớ phụ tại chỗ `O(1)`; tính thêm clone và output khi cần.
-8. **Kiểm thử:** Mảng rỗng, một phần tử, đã tăng, đảo ngược, tất cả bằng nhau, có số âm, nhiều khóa bằng nhau có nhãn; đối chiếu với `Arrays.sort` và số nghịch thế.
+1. **Specification:** Ascending or descending; is input mutation allowed; is stability required when keys are equal?
+2. **Swap condition:** Swap only when an adjacent pair is out of order (`>` for ascending); never swap equal keys.
+3. **Bounds:** The pass checks exact adjacent pairs in the unfixed region without accessing past `a[n−1]`.
+4. **Invariant:** After each needed pass, a largest element of the unfixed region sits at the end and the tail is in final position.
+5. **Early exit:** Reset the flag each pass; `break` only when an **entire pass** has no swaps, or shrink via **last swap** following the right indexing convention.
+6. **Termination:** Bounds shrink, loops are finite, and `n=0` and `n=1` are handled without comparisons.
+7. **Complexity:** Best `Θ(n)` with early exit (`n≥2`), worst `Θ(n²)`, in-place auxiliary space `O(1)`; account for clones and output when relevant.
+8. **Testing:** Empty array, single element, already ascending, reversed, all equal, negative values, multiple equal keys with tags; compare against `Arrays.sort` and inversion count.
 
-**Tiêu chí hoàn thành:** Bạn có thể viết lại bubble sort có dừng sớm từ nguyên lý swap cặp kề, truy vết mảng và thống kê số so sánh/swap, giải thích **bằng bất biến** tại sao sau lượt không swap đã sắp xếp, chứng minh thuật toán stable khi chỉ swap với dấu `>` và hiểu giới hạn của việc tối ưu dừng sớm trước khi chọn thuật toán cho dữ liệu thật.
+**Completion criteria:** You can rewrite early-exit bubble sort from the principle of adjacent swaps, trace the array and tally comparisons/swaps, explain **via invariants** why a swap-free pass guarantees sortedness, prove stability when swapping strictly with `>`, and recognize the limits of early-exit optimization before choosing an algorithm for real data.

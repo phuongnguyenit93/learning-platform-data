@@ -1,10 +1,10 @@
-# Tính dễ đọc
+# Readability
 
-Khi thiết kế một ngôn ngữ miền đặc thù (Domain-Specific Language — DSL), người thiết kế thường phải cân bằng nhiều mục tiêu: biểu đạt đúng nghiệp vụ, dễ viết, dễ học, dễ phân tích, dễ tối ưu, an toàn và dễ bảo trì. Một cú pháp ngắn có thể giúp tác giả viết nhanh nhưng khiến người đọc phải suy luận nhiều. Một cú pháp tường minh có thể dài hơn nhưng làm rõ điều kiện, tác động và thứ tự thực thi. Vì vậy, **tính dễ đọc** (*readability*) là một đánh đổi thiết kế quan trọng, không phải một thuộc tính tự động xuất hiện khi DSL có ít từ khóa hoặc ít dòng code.
+When designing a Domain-Specific Language (DSL), designers must often balance multiple goals: accurately expressing the business domain, ease of writing, ease of learning, ease of analysis, ease of optimization, safety, and maintainability. A concise syntax may help authors write faster, but it forces readers to infer more. An explicit syntax may be longer, yet it clarifies conditions, effects, and execution order. Therefore, **readability** is a crucial design trade-off, not an automatic property that emerges simply when a DSL has fewer keywords or fewer lines of code.
 
-Tính dễ đọc là mức độ mà người đọc có thể nhanh chóng hiểu cấu trúc, ý nghĩa, luồng điều khiển, dữ liệu và tác động của một chương trình. Nó phụ thuộc vào cú pháp, naming, formatting, abstraction, diagnostics, documentation, convention và kiến thức của nhóm người sử dụng. Với DSL, người đọc có thể là developer, analyst nghiệp vụ, operator, reviewer hoặc người quản trị; mỗi nhóm có mục tiêu và vốn từ khác nhau.
+Readability is the degree to which readers can quickly understand the structure, meaning, control flow, data, and effects of a program. It depends on syntax, naming, formatting, abstraction, diagnostics, documentation, conventions, and the background knowledge of the user group. For a DSL, readers may be developers, business analysts, operators, reviewers, or administrators; each group has different goals and vocabularies.
 
-Ví dụ hai cách mô tả cùng một quy tắc:
+Consider two ways to describe the same rule:
 
 ~~~text
 when c.a >= 18 && c.s && !c.b then p(c.id);
@@ -20,99 +20,99 @@ rule ApproveEligibleCustomer {
 }
 ~~~
 
-Cách đầu ngắn hơn, nhưng người đọc phải biết c, a, s, b và p đại diện cho gì. Cách thứ hai dài hơn nhưng tên miền nghiệp vụ và cấu trúc rule rõ hơn. Tuy nhiên, nếu một DSL yêu cầu lặp lại quá nhiều boilerplate hoặc dùng từ ngữ dài không cần thiết, nó cũng làm giảm khả năng đọc. Mục tiêu là giảm nỗ lực nhận thức để hiểu đúng chương trình, không phải tối đa hóa độ dài hoặc độ ngắn.
+The first approach is shorter, but the reader must know what `c`, `a`, `s`, `b`, and `p` stand for. The second approach is longer, yet the business domain terms and rule structure are clearer. However, if a DSL requires repeating excessive boilerplate or using unnecessarily verbose wording, it also harms readability. The goal is to reduce the cognitive effort needed to understand the program accurately, not to maximize length or brevity.
 
-## 1. Tính dễ đọc là gì?
+## 1. What Is Readability?
 
-Tính dễ đọc mô tả mức độ dễ hiểu của source code đối với người đọc dự kiến. Nó khác với việc code có chạy đúng hay không. Một chương trình có thể đúng về semantics nhưng rất khó hiểu; ngược lại, code trông rõ ràng vẫn có thể chứa logic sai.
+Readability describes how easy source code is to understand for its intended audience. It is distinct from whether the code executes correctly. A program can be semantically correct yet very hard to understand; conversely, clear-looking code can still contain faulty logic.
 
-Một chương trình dễ đọc thường giúp người đọc trả lời nhanh:
-- Đoạn này đang mô tả nghiệp vụ hoặc hành động nào?
-- Dữ liệu nào được sử dụng và đến từ đâu?
-- Điều kiện nào khiến một nhánh được thực hiện?
-- Bước nào xảy ra trước/sau?
-- Có side effect hoặc external call nào?
-- Khi nào chương trình hoàn tất, thất bại hoặc chờ?
-- Thay đổi một phần có ảnh hưởng đến phần nào khác?
+A readable program typically helps readers quickly answer:
+- Which business rule or action is this section describing?
+- Which data is used and where does it come from?
+- What conditions cause a branch to execute?
+- Which step happens before or after?
+- Are there any side effects or external calls?
+- When does the program complete, fail, or wait?
+- Which other parts are affected by changing a given part?
 
-### Readability và correctness
+### Readability vs. correctness
 
-Correctness xác định chương trình có tuân thủ semantics/specification hay không. Readability giúp con người nhận ra và duy trì correctness. Hai yếu tố hỗ trợ nhau nhưng không thay thế nhau.
+Correctness determines whether a program adheres to its semantics/specification. Readability helps humans recognize and maintain correctness. The two support each other but do not replace each other.
 
-### Readability và writability
+### Readability vs. writability
 
-Writability là mức độ dễ viết chương trình. Syntax ngắn, autocomplete tốt và API fluent có thể tăng writability. Nhưng một biểu thức quá cô đọng có thể khó đọc với reviewer hoặc operator.
+Writability is the ease of writing programs. Short syntax, good autocomplete, and fluent APIs can improve writability. However, an overly terse expression can be hard to read for reviewers or operators.
 
-### Readability và learnability
+### Readability vs. learnability
 
-Learnability là mức độ dễ học language. Một DSL có vocabulary gần nghiệp vụ có thể dễ tiếp cận với analyst, nhưng vẫn cần quy tắc cú pháp nhất quán và ví dụ để tránh người học phải đoán.
+Learnability is the ease of learning a language. A DSL with vocabulary close to the business domain may be approachable for analysts, yet it still needs consistent syntax rules and examples so learners do not have to guess.
 
-### Readability và maintainability
+### Readability vs. maintainability
 
-Maintainability là khả năng sửa đổi an toàn theo thời gian. Readability là một yếu tố lớn vì người sửa thường không phải tác giả ban đầu. Naming, module boundary, comment và diagnostics giúp giảm thời gian hiểu code.
+Maintainability is the ability to modify software safely over time. Readability is a major factor because the person making changes is often not the original author. Naming, module boundaries, comments, and diagnostics help reduce code comprehension time.
 
-### Readability và visual appearance
+### Readability vs. visual appearance
 
-Code được format đẹp chưa chắc dễ hiểu. Căn lề, màu syntax và line break giúp scan, nhưng semantics, naming và abstraction mới quyết định người đọc có hiểu đúng không.
+Nicely formatted code is not necessarily easy to understand. Indentation, syntax highlighting, and line breaks aid scanning, but semantics, naming, and abstraction determine whether the reader understands it correctly.
 
-## 2. Vì sao readability là một design trade-off?
+## 2. Why Is Readability a Design Trade-Off?
 
-DSL phục vụ nhiều mục tiêu. Một lựa chọn làm cú pháp ngắn hơn có thể tăng ambiguity; một lựa chọn làm semantics tường minh hơn có thể tăng boilerplate.
+A DSL serves multiple goals. A choice that makes syntax shorter may increase ambiguity; a choice that makes semantics more explicit may increase boilerplate.
 
-### Concision và explicitness
+### Concision vs. explicitness
 
-Cú pháp ngắn giúp giảm lượng ký tự cần viết. Cú pháp tường minh giúp thể hiện rõ ý định. Cần chọn điểm cân bằng phù hợp với domain và người dùng.
+Concise syntax reduces the number of characters to write. Explicit syntax makes intent clear. An appropriate balance must be chosen for the domain and its users.
 
-### Flexibility và predictability
+### Flexibility vs. predictability
 
-Một language quá linh hoạt có nhiều cách biểu đạt cùng ý tưởng, khiến reviewer khó nhận ra convention. Một language quá cứng có thể buộc người dùng viết workaround dài.
+An overly flexible language offers many ways to express the same idea, making it hard for reviewers to recognize conventions. An overly rigid language can force users to write verbose workarounds.
 
-### Abstraction và transparency
+### Abstraction vs. transparency
 
-Abstraction giúp che chi tiết lặp lại. Nhưng abstraction quá sâu có thể giấu luồng điều khiển, side effect hoặc nguồn dữ liệu.
+Abstraction helps hide repetitive details. Yet overly deep abstraction can conceal control flow, side effects, or data sources.
 
-### Familiarity và domain fit
+### Familiarity vs. domain fit
 
-Cú pháp giống Java/SQL/JSON có thể quen với developer. Từ khóa gần ngôn ngữ nghiệp vụ có thể phù hợp analyst. Không có lựa chọn đúng cho mọi audience.
+Syntax resembling Java/SQL/JSON may feel familiar to developers. Keywords closer to business language may suit analysts. There is no single right choice for every audience.
 
-### Power và cognitive load
+### Power vs. cognitive load
 
-Feature như macro, operator overloading, implicit conversion hoặc metaprogramming có thể tăng khả năng biểu đạt nhưng làm người đọc phải hiểu nhiều quy tắc ẩn.
+Features such as macros, operator overloading, implicit conversions, or metaprogramming can increase expressive power, but they force readers to understand many hidden rules.
 
-### Local clarity và global consistency
+### Local clarity vs. global consistency
 
-Một biểu thức có thể rõ khi nhìn riêng nhưng dùng convention khác phần còn lại của language. Consistency toàn DSL thường giúp người đọc học một lần rồi áp dụng ở nhiều nơi.
+An expression may look clear in isolation while following a different convention from the rest of the language. DSL-wide consistency usually helps readers learn once and apply everywhere.
 
-## 3. Người đọc là ai?
+## 3. Who Are the Readers?
 
-Readability không có một tiêu chuẩn duy nhất cho mọi người. Cần xác định audience trước khi chọn cú pháp và vocabulary.
+Readability does not have a single standard for everyone. The audience should be identified before choosing syntax and vocabulary.
 
-| Người đọc | Câu hỏi chính | Thiết kế nên ưu tiên |
+| Reader | Primary question | Design should prioritize |
 |---|---|---|
-| Developer | Cấu trúc, type, control flow và API là gì? | Consistency, tooling, diagnostics, abstraction. |
-| Business analyst | Quy tắc nghiệp vụ có đúng ý định không? | Domain vocabulary, câu điều kiện rõ, ít chi tiết kỹ thuật. |
-| Operator | Process đang làm gì, chờ gì, tác động ra sao? | State, side effect, retry, timeout và trace rõ. |
-| Reviewer | Thay đổi này ảnh hưởng điều kiện nào? | Diff dễ đọc, naming, scope và explicit behavior. |
-| Platform engineer | Dependency và runtime capability nào được dùng? | Import, version, permission và execution model. |
-| Auditor | Ai quyết định điều gì, theo policy nào? | Provenance, rule identity, version và explanation. |
+| Developer | What are the structure, types, control flow, and APIs? | Consistency, tooling, diagnostics, abstraction. |
+| Business analyst | Does the business rule match the intent? | Domain vocabulary, clear conditionals, minimal technical detail. |
+| Operator | What is the process doing, waiting on, and affecting? | Clear state, side effects, retries, timeouts, and traces. |
+| Reviewer | Which conditions does this change affect? | Readable diffs, naming, scope, and explicit behavior. |
+| Platform engineer | Which dependencies and runtime capabilities are used? | Imports, versions, permissions, and execution model. |
+| Auditor | Who decided what, and under which policy? | Provenance, rule identity, version, and explanation. |
 
-### Một DSL có nhiều audience
+### One DSL with multiple audiences
 
-Một language có thể có syntax authoring dành cho developer, form builder cho analyst và visualization cho operator. Không nhất thiết buộc mọi người đọc cùng một representation. Tuy nhiên, các view cần có mapping rõ về cùng một source/model để tránh diễn giải khác nhau.
+A language can provide an authoring syntax for developers, a form builder for analysts, and a visualization for operators. Everyone does not necessarily have to read the exact same representation. However, views must map cleanly to the same source/model to avoid differing interpretations.
 
-### Vocabulary của domain
+### Domain vocabulary
 
-Từ ngữ nghiệp vụ cần được xác nhận với domain owner. Một tên có vẻ tự nhiên với developer có thể mang nghĩa khác trong ngành. Glossary và examples giúp thống nhất.
+Business terminology should be validated with domain owners. A name that seems natural to a developer may carry a different meaning in the industry. A glossary and examples help align terminology.
 
-### Tránh tối ưu cho tác giả duy nhất
+### Avoid optimizing for a single author
 
-DSL thường tồn tại lâu hơn người viết ban đầu. Naming và convention nên giúp người mới vào dự án hiểu mà không cần hỏi tác giả mọi dòng.
+A DSL often outlives its original author. Naming and conventions should help newcomers to the project understand the code without asking the author about every line.
 
-## 4. Cú pháp tường minh và cú pháp cô đọng
+## 4. Explicit Syntax vs. Concise Syntax
 
-Cú pháp tường minh thường bộc lộ cấu trúc; cú pháp cô đọng giảm boilerplate. Mỗi kiểu có giá trị riêng.
+Explicit syntax usually exposes structure; concise syntax reduces boilerplate. Each style has its own value.
 
-### Tường minh
+### Explicit
 
 ~~~text
 rule HighValueOrder {
@@ -123,49 +123,49 @@ rule HighValueOrder {
 }
 ~~~
 
-Người đọc nhìn thấy tên rule, condition và action. Cấu trúc phù hợp cho business rule cần review hoặc audit.
+The reader sees the rule name, condition, and action. This structure fits business rules that require review or auditing.
 
-### Cô đọng
+### Concise
 
 ~~~text
 HighValueOrder := total >= 1000 USD && managerApproval
 ~~~
 
-Biểu thức ngắn và có thể dễ đọc nếu người dùng quen DSL. Nhưng cần biết managerApproval là boolean, action hay shorthand cho một policy; đơn vị USD được hiểu như thế nào; điều kiện có side effect không.
+The expression is short and can be easy to read if users are familiar with the DSL. However, one needs to know whether `managerApproval` is a boolean, an action, or shorthand for a policy; how the `USD` unit is interpreted; and whether the condition has side effects.
 
-### Khi nào nên chọn explicit syntax?
+### When should you choose explicit syntax?
 
-- Khi rule có tác động tài chính, bảo mật hoặc pháp lý.
-- Khi điều kiện gồm nhiều predicate.
-- Khi evaluation order hoặc side effect quan trọng.
-- Khi người đọc không chuyên về programming.
-- Khi source cần được audit hoặc giải thích.
+- When rules carry financial, security, or legal impact.
+- When conditions consist of multiple predicates.
+- When evaluation order or side effects matter.
+- When readers are not programming specialists.
+- When source code must be audited or explained.
 
-### Khi nào concise syntax phù hợp?
+### When is concise syntax appropriate?
 
-- Biểu thức nhỏ và có convention rõ.
-- Người dùng chuyên môn đã quen language.
-- Syntax có semantics đơn giản, không có side effect ẩn.
-- Boilerplate lặp lại đã được chuẩn hóa.
-- Tooling cung cấp hover, completion và formatted view.
+- Expressions are small and follow clear conventions.
+- Specialized users are already familiar with the language.
+- The syntax has simple semantics with no hidden side effects.
+- Repetitive boilerplate has already been standardized.
+- Tooling provides hover information, completion, and formatted views.
 
-### Không đánh đồng ngắn với dễ đọc
+### Do not equate brevity with readability
 
-Một dòng có thể chứa nhiều phép biến đổi và nested conditional, trong khi nhiều dòng có thể thể hiện cùng logic theo từng bước. Độ dài chỉ là một tín hiệu yếu; cognitive complexity và semantics mới quan trọng.
+A single line can pack multiple transformations and nested conditionals, whereas multiple lines can express the same logic step by step. Length is only a weak signal; cognitive complexity and semantics are what matter.
 
-## 5. Naming và domain vocabulary
+## 5. Naming and Domain Vocabulary
 
-Tên là một trong những yếu tố có tác động lớn nhất đến khả năng hiểu code.
+Names are one of the highest-impact factors in code comprehension.
 
-### Tên thể hiện ý nghĩa
+### Meaningful names
 
-So sánh:
+Compare:
 
 ~~~text
 if x > 0 and y == 1 then z();
 ~~~
 
-với:
+with:
 
 ~~~text
 if invoice.balance > 0
@@ -173,81 +173,81 @@ if invoice.balance > 0
 then notifyCollections(invoice.id);
 ~~~
 
-Tên tốt giúp người đọc hiểu vai trò của dữ liệu và hành động mà không phải lần theo định nghĩa ở nơi khác.
+Good names help readers understand the role of data and actions without tracing definitions elsewhere.
 
 ### Consistent naming
 
-Nếu một khái niệm được gọi là customer ở nơi này, client ở nơi khác và accountHolder ở nơi thứ ba, người đọc phải tự xác định chúng có cùng nghĩa hay không. Domain glossary giúp thống nhất.
+If a concept is called `customer` in one place, `client` in another, and `accountHolder` in a third, readers must determine on their own whether they mean the same thing. A domain glossary helps keep naming unified.
 
-### Verb và noun
+### Verbs and nouns
 
-Nên dùng noun cho entity/value và verb cho action/operation. Ví dụ customer, invoice, eligibility; approve, reserve, dispatch. Naming convention nên nhất quán.
+Use nouns for entities/values and verbs for actions/operations—for example, `customer`, `invoice`, `eligibility`; `approve`, `reserve`, `dispatch`. Naming conventions should remain consistent.
 
-### Tránh abbreviation không phổ biến
+### Avoid uncommon abbreviations
 
-Abbreviation có thể tiết kiệm không gian nhưng tạo chi phí giải mã. Chỉ dùng viết tắt đã phổ biến trong domain hoặc được định nghĩa trong glossary.
+Abbreviations may save space, but they impose a decoding cost. Only use abbreviations that are well established in the domain or defined in the glossary.
 
-### Tránh tên quá chung
+### Avoid overly generic names
 
-Tên như data, value, result hoặc process có thể phù hợp trong scope nhỏ, nhưng thiếu ý nghĩa khi xuất hiện trong DSL lớn.
+Names like `data`, `value`, `result`, or `process` may be acceptable in a narrow scope, but they lack meaning in a large DSL.
 
 ### Boolean naming
 
-Tên predicate nên gợi câu hỏi yes/no như isActive, hasPermission hoặc canShip. Điều này giúp condition đọc tự nhiên.
+Predicate names should suggest yes/no questions such as `isActive`, `hasPermission`, or `canShip`. This makes conditions read naturally.
 
 ### Action naming
 
-Tên action nên thể hiện side effect: sendInvoice, reserveInventory, cancelSubscription. Một function tên calculate có thể thuần; một action tên process có thể quá mơ hồ.
+Action names should convey side effects: `sendInvoice`, `reserveInventory`, `cancelSubscription`. A function named `calculate` may be pure; an action named `process` can be overly vague.
 
-### Naming collision
+### Naming collisions
 
-DSL cần namespace, qualification hoặc import alias để tên rõ nguồn gốc. Không nên để cùng tên function từ nhiều extension được chọn ngẫu nhiên.
+A DSL needs namespaces, qualification, or import aliases so that names clearly indicate their origin. Functions with the same name from multiple extensions should not be resolved arbitrarily.
 
-## 6. Grammar nhất quán
+## 6. Consistent Grammar
 
-Grammar là hệ thống quy tắc định hình cách người dùng đọc và dự đoán cú pháp.
+Grammar is the set of rules shaping how users read and predict syntax.
 
-### Một ý tưởng, một pattern chính
+### One idea, one primary pattern
 
-Nếu cùng một loại declaration có ba cách viết không cần thiết, người đọc phải nhớ nhiều convention. Cho phép variation khi nó có giá trị rõ, không chỉ vì parser có thể hỗ trợ.
+If the same kind of declaration has three unnecessary ways to be written, readers must memorize multiple conventions. Allow variations only when they add clear value, not simply because the parser can support them.
 
-### Keyword nhất quán
+### Consistent keywords
 
-Nếu language dùng when/then cho rule, không nên dùng if/do cho cấu trúc tương tự mà không có khác biệt semantics rõ ràng.
+If a language uses `when`/`then` for rules, it should not use `if`/`do` for a similar construct without a clear semantic difference.
 
-### Delimiter và block
+### Delimiters and blocks
 
-Brace, indentation hoặc keyword block đều có thể dùng. Quan trọng là cách mở/đóng scope nhất quán và parser/formatter hiển thị rõ.
+Braces, indentation, or keyword blocks can all work. What matters is that opening/closing scopes are consistent and clearly displayed by the parser/formatter.
 
 ### Operator precedence
 
-Precedence phải dễ dự đoán và được tài liệu hóa. Với biểu thức dài hoặc operator ít quen, ngoặc tường minh có thể tăng readability dù parser không bắt buộc.
+Precedence must be predictable and documented. For long expressions or unfamiliar operators, explicit parentheses can improve readability even when not required by the parser.
 
 ### Associativity
 
-Các chain như a - b - c hoặc a ?? b ?? c cần quy tắc rõ. Nếu người đọc phải nhớ quy tắc đặc biệt cho từng operator, nên cân nhắc cú pháp hoặc formatting hỗ trợ.
+Chains like `a - b - c` or `a ?? b ?? c` require clear rules. If readers must memorize special rules for individual operators, consider syntax or formatting support.
 
-### Contextual keyword
+### Contextual keywords
 
-Contextual keyword giúp giữ identifier cũ hợp lệ, nhưng cần giải thích khi nào token là keyword và khi nào là identifier.
+Contextual keywords help keep legacy identifiers valid, but it must be clear when a token acts as a keyword and when it acts as an identifier.
 
-### Grammar extension
+### Grammar extensions
 
-Plugin thêm syntax có thể làm người đọc khó dự đoán grammar. Cần namespace, import hoặc explicit activation để syntax mở rộng không xuất hiện ngoài ý muốn.
+Plugins that add syntax can make grammar harder for readers to predict. Namespaces, imports, or explicit activation are needed so extended syntax does not appear unexpectedly.
 
-## 7. Precedence, grouping và expression readability
+## 7. Precedence, Grouping, and Expression Readability
 
-Expression là nơi readability dễ suy giảm khi nhiều operator được ghép trong một dòng.
+Expressions are where readability degrades quickly when multiple operators are combined on a single line.
 
-Ví dụ:
+For example:
 
 ~~~text
 eligible = active && age >= 18 || premium && !blocked
 ~~~
 
-Người đọc phải nhớ precedence giữa AND/OR và hiểu nhóm điều kiện.
+The reader must recall precedence between AND/OR and figure out how conditions are grouped.
 
-Có thể viết:
+This can be written as:
 
 ~~~text
 eligible =
@@ -255,11 +255,11 @@ eligible =
     or (premium and not blocked)
 ~~~
 
-### Dùng ngoặc theo ý nghĩa
+### Use parentheses for meaning
 
-Ngoặc có thể không cần cho parser nhưng giúp người đọc thấy nhóm logic. Không nên thêm ngoặc dư thừa đến mức che cấu trúc chính.
+Parentheses may be unnecessary for the parser, yet they help readers see logical grouping. Do not add so many redundant parentheses that they obscure the main structure.
 
-### Tách predicate có tên
+### Extract named predicates
 
 ~~~text
 isAdult = customer.age >= 18;
@@ -267,391 +267,391 @@ isInGoodStanding = customer.accountStatus == ACTIVE;
 isEligible = isAdult and isInGoodStanding;
 ~~~
 
-Cách này hữu ích khi predicate có ý nghĩa nghiệp vụ hoặc được dùng lại. Không nên tạo biến trung gian cho mọi biểu thức nhỏ vì có thể làm flow bị vụn.
+This approach helps when predicates carry business meaning or are reused. Avoid creating intermediate variables for every tiny expression, as that can fragment the flow.
 
-### Tránh nested ternary
+### Avoid nested ternaries
 
-Nhiều conditional lồng nhau khó scan. Có thể dùng match/switch, if/else hoặc rule table để thể hiện mapping.
+Multiple nested conditionals are hard to scan. Use `match`/`switch`, `if`/`else`, or a rule table to represent mappings.
 
-### Short-circuit và side effect
+### Short-circuiting and side effects
 
-Nếu AND/OR có short-circuit, documentation cần nêu rõ. Không đặt side-effect function ở vế phải rồi kỳ vọng người đọc tự đoán lúc nào nó chạy.
+If AND/OR short-circuit, the documentation must state this clearly. Do not place side-effecting functions on the right-hand side and expect readers to guess when they run.
 
-### Unit và literal
+### Units and literals
 
-Giá trị 30 có thể là seconds, minutes hoặc count. Literal có unit như 30 seconds dễ đọc hơn số trần.
+A value of `30` could mean seconds, minutes, or a count. Literals with units such as `30 seconds` are easier to read than bare numbers.
 
-## 8. Control flow dễ theo dõi
+## 8. Easy-to-Follow Control Flow
 
-Người đọc cần hiểu đường đi của chương trình.
+Readers need to understand the program's execution paths.
 
 ### Sequential flow
 
-Các bước tuần tự nên được thể hiện theo thứ tự thực thi. Tránh implicit ordering dựa trên thứ tự file nếu điều đó không rõ trong language.
+Sequential steps should be presented in execution order. Avoid implicit ordering based on file order if that is not obvious in the language.
 
-### Branch
+### Branches
 
-Điều kiện branch nên có tên hoặc comment khi nghiệp vụ phức tạp. Tránh nhiều nested if không có cấu trúc.
+Branch conditions should be named or commented when business logic is complex. Avoid deep, unstructured nested `if` blocks.
 
 ### Parallelism
 
-Parallel block cần cho biết các nhánh chạy đồng thời và điều kiện join. Từ parallel hoặc fork/join rõ hơn một ký hiệu ngắn không phổ biến.
+Parallel blocks need to show which branches run concurrently and what the join condition is. Words like `parallel` or `fork`/`join` are clearer than an obscure shorthand symbol.
 
-### Loop
+### Loops
 
-Loop cần thể hiện nguồn collection, iteration variable và điều kiện dừng. Với loop có side effect, nên dễ nhận ra số lần lặp và phạm vi.
+Loops should make the collection source, iteration variable, and stopping condition clear. For loops with side effects, the iteration count and scope should be easy to recognize.
 
-### Early exit
+### Early exits
 
-Return, break, continue hoặc terminate cần semantics nhất quán. Các lệnh kết thúc sớm nên dễ nhận ra khi đọc block.
+`return`, `break`, `continue`, or `terminate` need consistent semantics. Early-exit statements should be easy to spot when reading a block.
 
 ### Exception/error flow
 
-Error handler, retry và compensation nên được phân biệt với success path. Không giấu retry trong một annotation khó thấy nếu nó ảnh hưởng thời gian và side effect.
+Error handlers, retries, and compensation should be distinguished from the success path. Do not hide retries inside an inconspicuous annotation if they affect timing and side effects.
 
 ### Async/wait
 
-Một workflow có thể chờ event, timer hoặc human input. Syntax nên thể hiện rõ điểm suspend/resume và dữ liệu được giữ qua thời gian.
+A workflow may wait for events, timers, or human input. Syntax should clearly indicate suspend/resume points and what data is persisted over time.
 
-## 9. Abstraction: giảm lặp nhưng không che logic
+## 9. Abstraction: Reducing Duplication Without Hiding Logic
 
-Abstraction giúp người đọc tập trung vào mục tiêu thay vì chi tiết lặp lại. Nhưng abstraction không tốt có thể biến logic thành hộp đen.
+Abstraction helps readers focus on intent instead of repetitive details. However, poor abstraction can turn logic into a black box.
 
-### Reusable function
+### Reusable functions
 
-Một function có tên tốt đóng gói logic có ý nghĩa và có contract rõ. Ví dụ validateCustomerEligibility dễ hiểu hơn một đoạn condition dài được copy nhiều nơi.
+A well-named function encapsulates meaningful logic and exposes a clear contract. For instance, `validateCustomerEligibility` is easier to understand than a long conditional duplicated across multiple places.
 
-### Subprocess/module
+### Subprocesses/modules
 
-Subprocess phù hợp khi một phần flow có lifecycle hoặc trách nhiệm riêng. Không nên tách một block vài dòng nếu người đọc phải nhảy qua nhiều file chỉ để hiểu một thao tác đơn giản.
+Subprocesses fit when a portion of the flow has its own lifecycle or responsibility. Do not extract a block of a few lines if readers must jump across multiple files just to understand a simple operation.
 
-### Domain concept
+### Domain concepts
 
-Một abstraction tốt biểu diễn khái niệm có thật trong domain: risk assessment, credit check, shipment reservation. Một abstraction chỉ đổi tên cú pháp có thể không giảm cognitive load.
+A good abstraction represents a real concept in the domain: risk assessment, credit check, shipment reservation. An abstraction that merely renames syntax may fail to reduce cognitive load.
 
-### Hidden side effect
+### Hidden side effects
 
-Function call trông như phép tính thuần nhưng lại ghi database hoặc gửi message là nguồn gây hiểu nhầm. Naming, type metadata hoặc effect annotation cần thể hiện side effect.
+A function call that looks like a pure calculation but writes to a database or sends a message is a major source of confusion. Naming, type metadata, or effect annotations should indicate side effects.
 
 ### Abstraction depth
 
-Nếu để hiểu một rule phải mở qua nhiều lớp helper, macro và plugin, người đọc mất context. Cần giữ abstraction depth vừa đủ và cung cấp navigation/tooling.
+If understanding a rule requires opening layers of helpers, macros, and plugins, readers lose context. Keep abstraction depth reasonable and provide navigation/tooling.
 
 ### Avoid generic indirection
 
-Một function tên executeStep(handler, payload, config) có thể che hành vi thực. API chuyên biệt theo domain thường rõ hơn khi semantics khác nhau.
+A function named `executeStep(handler, payload, config)` can obscure actual behavior. Domain-specific APIs are usually clearer when semantics differ.
 
-## 10. Explicitness và implicit behavior
+## 10. Explicitness vs. Implicit Behavior
 
-Implicit behavior giảm cú pháp nhưng yêu cầu người đọc biết nhiều quy tắc ngầm.
+Implicit behavior reduces syntax, yet it requires readers to know many hidden rules.
 
-### Implicit conversion
+### Implicit conversions
 
-Tự động đổi String thành Date hoặc Integer có thể tiện, nhưng có thể tạo lỗi locale/format hoặc precision. Conversion quan trọng nên explicit.
+Automatically converting a `String` to a `Date` or `Integer` can be convenient, but it can introduce locale/format or precision bugs. Important conversions should be explicit.
 
-### Default value
+### Default values
 
-Default có thể giảm boilerplate. Nhưng nếu default ảnh hưởng business outcome, cần hiển thị trong documentation, editor hover hoặc generated explanation.
+Defaults can reduce boilerplate. However, if a default affects business outcomes, it should be surfaced in documentation, editor hover info, or generated explanations.
 
-### Implicit import
+### Implicit imports
 
-Tự động import mọi function trong package giúp viết ngắn nhưng làm namespace không rõ và dễ collision. Explicit import có thể tăng readability.
+Automatically importing every function in a package makes code shorter, but it blurs namespaces and invites collisions. Explicit imports can improve readability.
 
-### Implicit transaction
+### Implicit transactions
 
-Một block có thể tự mở transaction. Cần biết transaction boundary, commit/rollback và side effect ngoài transaction.
+A block might open a transaction automatically. Readers need to know transaction boundaries, commit/rollback rules, and side effects occurring outside the transaction.
 
-### Implicit retry
+### Implicit retries
 
-Retry annotation có thể làm task chạy nhiều lần. Nên khai báo retry policy và idempotency expectation rõ ràng.
+A retry annotation can cause a task to run multiple times. Retry policies and idempotency expectations should be declared explicitly.
 
 ### Implicit ordering
 
-Nếu rule hoặc declaration order ảnh hưởng kết quả, language cần làm rõ. Tốt hơn là dùng priority/order property có tên.
+If rule or declaration order affects outcomes, the language must make that clear. Named priority/order properties are preferable.
 
 ### Convention over configuration
 
-Convention có thể tăng readability khi phổ biến và nhất quán. Khi convention có ngoại lệ, cần cách hiển thị hoặc override tường minh.
+Conventions can improve readability when widely understood and consistent. When conventions have exceptions, there must be a clear way to inspect or override them explicitly.
 
-## 11. Type system và readability
+## 11. Type Systems and Readability
 
-Type có thể truyền đạt ý nghĩa dữ liệu và giới hạn operation.
+Types can convey data meaning and constrain valid operations.
 
-### Domain type
+### Domain types
 
-Money, EmailAddress, CustomerId và Duration diễn tả semantics rõ hơn String hoặc Number chung.
+`Money`, `EmailAddress`, `CustomerId`, and `Duration` express semantics more clearly than generic `String` or `Number`.
 
-### Unit-aware type
+### Unit-aware types
 
-Một field timeout kiểu Duration rõ hơn Integer không ghi unit. Type system có thể ngăn cộng milliseconds với bytes hoặc currency khác nhau.
+A `timeout` field of type `Duration` is clearer than an `Integer` without a unit. The type system can prevent adding milliseconds to bytes or mixing different currencies.
 
 ### Nullability
 
-Phân biệt optional, nullable và required giúp người đọc hiểu dữ liệu có thể vắng mặt hay không. Không nên để null semantics phụ thuộc vào convention ngầm.
+Distinguishing `optional`, `nullable`, and `required` helps readers see whether data can be absent. Null semantics should not depend on implicit conventions.
 
-### Sum type và enum
+### Sum types and enums
 
-Một enum như PaymentStatus thể hiện tập trạng thái. Discriminated union thể hiện các biến thể dữ liệu và giúp pattern matching rõ.
+An enum like `PaymentStatus` defines a closed set of states. Discriminated unions represent data variants and make pattern matching clear.
 
-### Generic type
+### Generic types
 
-Generic giúp reuse nhưng cú pháp quá phức tạp có thể làm DSL khó đọc với audience không chuyên. Có thể cung cấp alias/domain type để che type expression dài.
+Generics promote reuse, but overly complex generic syntax can make a DSL hard to read for non-specialist audiences. Aliases/domain types can hide lengthy type expressions.
 
 ### Type inference
 
-Inference giảm annotation nhưng quá nhiều implicit type có thể khiến người đọc phải suy ra kiểu từ xa. Có thể hiển thị type trong editor và yêu cầu annotation ở boundary quan trọng.
+Inference reduces annotations, yet too many implicit types force readers to deduce types from afar. Editors can display inferred types while requiring annotations at important boundaries.
 
-### Effect type/metadata
+### Effect types/metadata
 
-Nếu function có network, database hoặc nondeterminism, metadata về effect giúp reviewer hiểu tác động.
+If a function uses the network, database, or nondeterminism, effect metadata helps reviewers understand its impact.
 
-## 12. Naming và tổ chức module
+## 12. Naming and Module Organization
 
-Cấu trúc file/module ảnh hưởng cách người đọc tìm thông tin.
+File/module structure affects how readers locate information.
 
 ### Cohesion
 
-Một module nên nhóm các khái niệm liên quan. Đặt rule thanh toán và rule giao hàng trong cùng file chỉ vì chúng cùng workflow có thể làm module lớn và khó điều hướng.
+A module should group related concepts. Putting payment rules and shipping rules in the same file simply because they belong to the same workflow can make the module large and hard to navigate.
 
-### Bounded context
+### Bounded contexts
 
-Tên module nên phản ánh domain boundary. Tránh một thư mục common chứa mọi thứ không biết đặt ở đâu.
+Module names should reflect domain boundaries. Avoid a `common` directory holding everything that did not have a clear place.
 
-### File size và navigation
+### File size and navigation
 
-File quá lớn làm người đọc mất overview; file quá nhỏ làm context phân tán. Tổ chức theo domain, capability hoặc lifecycle phù hợp hơn áp một ngưỡng dòng cứng.
+Overly large files make readers lose the big picture; overly small files scatter context. Organizing by domain, capability, or lifecycle works better than enforcing a rigid line-count threshold.
 
-### Import rõ ràng
+### Clear imports
 
-Import nên cho biết source của symbol. Alias hữu ích khi tên trùng nhưng alias cần có ý nghĩa.
+Imports should indicate the source of a symbol. Aliases are useful when names collide, provided the alias itself is meaningful.
 
 ### Public/private surface
 
-Phân biệt declaration public và internal giúp người đọc biết contract nào được dùng bên ngoài.
+Separating `public` and `internal` declarations helps readers see which contracts are exposed externally.
 
 ### Module graph
 
-Dependency nên một chiều hoặc có quy tắc rõ. Circular import làm khó hiểu ownership và build order.
+Dependencies should be unidirectional or follow clear rules. Circular imports obscure ownership and build order.
 
-## 13. Formatting và visual structure
+## 13. Formatting and Visual Structure
 
-Formatting giúp mắt người đọc nhận ra cấu trúc nhanh.
+Formatting helps the reader's eye recognize structure quickly.
 
 ### Consistent indentation
 
-Block cùng cấp nên dùng cùng indentation. Formatter tự động giảm tranh luận về style và tránh diff chỉ do spacing.
+Blocks at the same nesting level should use the same indentation. An automatic formatter eliminates style debates and prevents whitespace-only diffs.
 
 ### Line length
 
-Line quá dài làm người đọc phải cuộn ngang hoặc khó scan. Có thể đặt line width guideline, nhưng không ngắt literal/identifier theo cách làm sai semantics.
+Overly long lines force horizontal scrolling or impede scanning. A line-width guideline helps, provided literals/identifiers are never broken in a way that alters semantics.
 
 ### Blank lines
 
-Blank line nên phân tách nhóm logic, không phải chèn ngẫu nhiên sau mọi statement.
+Blank lines should separate logical groups rather than being inserted arbitrarily after every statement.
 
 ### Alignment
 
-Căn lề bảng/argument có thể giúp scan, nhưng không nên tạo format mong manh khiến một thay đổi nhỏ làm diff lớn.
+Aligning tables/arguments can aid scanning, but avoid fragile formatting where a tiny edit causes a huge diff.
 
 ### Table syntax
 
-Rule table hoặc mapping table có thể dễ đọc hơn nhiều if/else. Column name và cell value cần rõ semantics.
+Rule tables or mapping tables can be easier to read than many `if`/`else` blocks. Column names and cell values must have clear semantics.
 
 ### Comment placement
 
-Comment nên gắn với đoạn code liên quan và giải thích lý do/constraint, không lặp lại điều source đã nói.
+Comments should sit next to the relevant code and explain rationale/constraints rather than repeating what the source already states.
 
-### Formatter as language tool
+### Formatter as a language tool
 
-Một formatter chuẩn giúp codebase nhất quán. Nếu nhiều formatter tạo output khác nhau, readability và diff review giảm.
+A standard formatter keeps the codebase consistent. If multiple formatters produce different outputs, readability and diff review suffer.
 
-## 14. Comments, documentation và examples
+## 14. Comments, Documentation, and Examples
 
-Comment và docs bổ sung thông tin không thể hiện trực tiếp trong syntax.
+Comments and docs supplement information that cannot be expressed directly in syntax.
 
 ### Explain why, not merely what
 
-Comment hữu ích giải thích lý do nghiệp vụ, constraint bên ngoài hoặc trade-off. Không cần viết “increment count” cạnh câu lệnh increment hiển nhiên.
+Useful comments explain business rationale, external constraints, or trade-offs. Do not write “increment count” next to an obvious increment statement.
 
 ### Keep comments current
 
-Comment lỗi thời có thể nguy hiểm hơn không có comment. Một số metadata quan trọng nên được biểu diễn thành type/constraint có thể kiểm tra.
+Outdated comments can be more dangerous than no comments at all. Important metadata should, where possible, be expressed as checkable types/constraints.
 
-### DSL docstring
+### DSL docstrings
 
-Declaration có thể có description, owner, example và deprecation note. IDE có thể hiển thị khi hover.
+Declarations can include descriptions, owners, examples, and deprecation notes. An IDE can display these on hover.
 
 ### Examples
 
-Ví dụ nên bao gồm happy path, boundary và failure behavior. Ví dụ nhỏ giúp người mới học syntax nhanh hơn.
+Examples should cover happy paths, boundaries, and failure behavior. Small examples help newcomers learn syntax faster.
 
 ### Living documentation
 
-Có thể lấy example từ source hoặc executable test để tránh docs lệch với behavior. Nhưng không nên dùng mọi comment trong code làm documentation public.
+Examples can be extracted from source code or executable tests to prevent docs from drifting away from behavior. However, not every internal code comment should become public documentation.
 
 ### Glossary
 
-Domain vocabulary cần có glossary thống nhất để người đọc hiểu các khái niệm như eligible, active, settled hoặc overdue.
+Domain vocabulary needs a unified glossary so readers understand terms like `eligible`, `active`, `settled`, or `overdue`.
 
-## 15. Diagnostics và error message cũng là readability
+## 15. Diagnostics and Error Messages Are Readability Too
 
-Readability không chỉ áp dụng cho source hợp lệ. Khi source lỗi, diagnostic là phần giao tiếp giữa language và tác giả.
+Readability does not apply only to valid source code. When source code has errors, diagnostics are the communication channel between the language and the author.
 
 ### Error location
 
-Diagnostic cần line/column hoặc source range chính xác. Người đọc phải biết lỗi nằm ở token/field nào.
+Diagnostics need exact line/column numbers or source ranges. Readers must know which token/field caused the error.
 
-### Stable error code
+### Stable error codes
 
-Error code cho phép IDE, CI và documentation liên kết tới hướng dẫn sửa. Message text có thể thay đổi hoặc dịch.
+Error codes allow IDEs, CI, and documentation to link directly to fix guides. Message text can evolve or be localized.
 
-### Explain expected và actual
+### Explain expected vs. actual
 
-Ví dụ “Expected Decimal but found String at payment.amount” hữu ích hơn “Type error”.
+For example, “Expected Decimal but found String at payment.amount” is far more useful than “Type error”.
 
-### Suggestion
+### Suggestions
 
-Parser/type checker có thể gợi ý sửa khi confidence cao, ví dụ thiếu semicolon hoặc import chưa khai báo. Không tự sửa semantics mơ hồ.
+A parser/type checker can suggest fixes when confidence is high, such as a missing semicolon or undeclared import. Do not auto-fix ambiguous semantics.
 
 ### Avoid cascaded errors
 
-Một lỗi parse đầu có thể tạo nhiều lỗi downstream không liên quan. Error recovery nên hạn chế noise và ưu tiên root cause.
+A single initial parse error can trigger many unrelated downstream errors. Error recovery should limit noise and prioritize the root cause.
 
 ### Domain-aware diagnostics
 
-Thông báo “customer is blocked by compliance policy” hữu ích hơn một exception kỹ thuật nếu người đọc là business analyst. Có thể có nhiều diagnostic view cho nhiều audience.
+A message like “customer is blocked by compliance policy” is more useful than a technical exception when the reader is a business analyst. Multiple diagnostic views can serve different audiences.
 
 ### Explain hidden behavior
 
-Nếu một rule bị shadowed, skipped hoặc conflict-resolved, engine có thể giải thích vì sao nó không chạy. Điều này giúp người đọc hiểu runtime behavior.
+If a rule is shadowed, skipped, or conflict-resolved, the engine can explain why it did not fire. This helps readers understand runtime behavior.
 
-## 16. Readability và tooling
+## 16. Readability and Tooling
 
-Tooling tốt làm tăng khả năng hiểu mà không buộc mọi thông tin phải nằm trong source.
+Good tooling improves comprehension without forcing every piece of information into the source text.
 
 ### Syntax highlighting
 
-Highlight keyword, type, literal, function, comment và deprecated symbol giúp scan.
+Highlighting keywords, types, literals, functions, comments, and deprecated symbols aids scanning.
 
 ### Completion
 
-Autocomplete hiển thị tên và documentation của symbol, giảm typo và giúp người viết khám phá API.
+Autocomplete shows symbol names and documentation, reducing typos and helping authors discover APIs.
 
 ### Hover information
 
-Hover có thể hiển thị type, source module, version, description, permission và side-effect classification.
+Hover can show types, source modules, versions, descriptions, permissions, and side-effect classifications.
 
 ### Go to definition
 
-Đi đến declaration của function/type/variable giảm chi phí tìm kiếm.
+Jumping to a function/type/variable declaration reduces lookup cost.
 
 ### Find references
 
-Cho biết nơi symbol được dùng, hỗ trợ hiểu blast radius.
+Shows where a symbol is used, helping readers assess blast radius.
 
 ### Rename refactoring
 
-Rename symbol theo semantic reference tránh sửa text sai hoặc bỏ sót usage.
+Renaming symbols via semantic references prevents erroneous text edits or missed usages.
 
-### Outline và graph view
+### Outline and graph views
 
-Workflow/rule graph có thể giúp operator nhìn flow mà source text khó thể hiện. View phải liên kết với source node để người dùng quay lại code.
+Workflow/rule graphs can help operators see flows that source text alone makes hard to visualize. Views should link back to source nodes so users can return to the code.
 
 ### Explain/trace view
 
-Engine có thể trình bày rule nào match, condition nào false, branch nào chọn và action nào chạy. Đây là phần readability ở runtime.
+The engine can show which rules matched, which conditions evaluated to false, which branches were chosen, and which actions ran. This is readability at runtime.
 
-## 17. Readability trong rule DSL
+## 17. Readability in Rule DSLs
 
-Rule DSL thường có condition và action, nên tên, thứ tự và conflict policy rất quan trọng.
+Rule DSLs typically consist of conditions and actions, making names, ordering, and conflict policies especially important.
 
-### Rule name
+### Rule names
 
-Tên nên mô tả mục tiêu nghiệp vụ, ví dụ ApproveLowRiskApplication thay vì Rule17.
+Names should describe the business goal, such as `ApproveLowRiskApplication` rather than `Rule17`.
 
 ### Condition grouping
 
-Các nhóm điều kiện có thể được đặt tên hoặc chia thành predicate rõ. Tránh một dòng chứa nhiều phép AND/OR lẫn lộn.
+Condition groups can be named or split into clear predicates. Avoid a single line mixing multiple AND/OR operators.
 
 ### Action transparency
 
-Action cần cho biết side effect. Một rule có thể update status, publish event hoặc call external service; reviewer phải nhận ra.
+Actions must reveal side effects. A rule might update status, publish an event, or call an external service; reviewers must be able to spot this.
 
-### Priority và conflict resolution
+### Priority and conflict resolution
 
-Nếu nhiều rule match, cần hiển thị priority/hit policy rõ. Không để thứ tự file vô tình quyết định winner nếu đó không phải contract.
+If multiple rules match, display priority/hit policy clearly. Do not let file order accidentally determine the winner unless that is the explicit contract.
 
-### Rule table
+### Rule tables
 
-Decision table có thể dễ đọc hơn nhiều rule lặp lại khi logic là tổ hợp condition/output. Nhưng cột/row cần có tên và hit policy.
+Decision tables can be easier to read than many repetitive rules when logic is a combination of conditions and outputs. Still, columns/rows need clear names and hit policies.
 
 ### Explanation
 
-Rule engine nên hỗ trợ trace để giải thích match, non-match, suppressed hoặc fired rule. Điều này giúp audit và debugging.
+A rule engine should support tracing to explain matched, unmatched, suppressed, or fired rules. This aids auditing and debugging.
 
-## 18. Readability trong workflow/process DSL
+## 18. Readability in Workflow/Process DSLs
 
-Workflow DSL mô tả chuỗi và quan hệ task.
+Workflow DSLs describe task sequences and relationships.
 
 ### Step names
 
-Tên step nên mô tả công việc: ValidateOrder, ReserveInventory, CapturePayment. Tên như StepA hoặc ProcessData khó giải thích.
+Step names should describe the work: `ValidateOrder`, `ReserveInventory`, `CapturePayment`. Names like `StepA` or `ProcessData` are hard to explain.
 
 ### Branch clarity
 
-Condition và branch label nên phản ánh quyết định nghiệp vụ. Branch true/false có thể không đủ khi có nhiều lựa chọn.
+Conditions and branch labels should reflect business decisions. `true`/`false` branches may be insufficient when there are multiple choices.
 
-### Parallel join
+### Parallel joins
 
-Nêu rõ join all, any hoặc quorum. Người đọc cần biết process tiếp tục khi điều kiện nào thỏa.
+State `join all`, `any`, or `quorum` explicitly. Readers need to know under what condition the process resumes.
 
-### Human task
+### Human tasks
 
-Assignment, due date, escalation và completion condition nên hiển thị rõ.
+Assignment, due dates, escalation, and completion conditions should be clearly visible.
 
 ### Retry/compensation
 
-Retry policy và compensation ảnh hưởng side effect. Không giấu trong default khó nhìn.
+Retry policies and compensation affect side effects. Do not bury them in hard-to-see defaults.
 
-### Wait state
+### Wait states
 
-Điểm chờ external event/timer cần thể hiện rõ để người đọc biết process có thể suspend trong bao lâu và điều gì resume nó.
+Wait points for external events/timers must be shown clearly so readers know how long a process may suspend and what resumes it.
 
-### Subprocess
+### Subprocesses
 
-Subprocess nên có tên và contract rõ. Quá nhiều tầng nested process khiến người đọc phải mở nhiều file để hiểu một luồng.
+Subprocesses need clear names and contracts. Too many layers of nested processes force readers to open multiple files to follow one flow.
 
-## 19. Readability trong schema/API DSL
+## 19. Readability in Schema/API DSLs
 
-Schema/API DSL cần thể hiện data contract.
+Schema/API DSLs must clearly express data contracts.
 
 ### Field names
 
-Tên field cần domain meaning và unit. amount không đủ rõ nếu không biết gross/net/currency.
+Field names need domain meaning and units. `amount` is not clear enough without knowing gross/net/currency.
 
 ### Required/optional/null
 
-Các marker nên dễ phân biệt. Default và computed field cũng cần hiển thị.
+Markers should be easy to distinguish. Defaults and computed fields also need to be visible.
 
-### Constraint
+### Constraints
 
-Constraint quan trọng nên được đặt gần field hoặc trong block dễ tìm. Cross-field constraint cần tên và description.
+Important constraints should sit near the field or in an easy-to-find block. Cross-field constraints need names and descriptions.
 
 ### Request/response direction
 
-Field read-only/write-only cần được thể hiện rõ để người đọc không nhầm dữ liệu client được gửi.
+Read-only/write-only fields must be marked clearly so readers do not mistake which data clients are allowed to send.
 
-### Version/deprecation
+### Versioning/deprecation
 
-Field deprecated cần có replacement và removal plan. Tooling có thể highlight để tác giả thấy ngay.
+Deprecated fields need a replacement and a removal plan. Tooling can highlight them so authors notice immediately.
 
-### Example payload
+### Example payloads
 
-Ví dụ JSON/request giúp người đọc hình dung dữ liệu thực tế. Không dùng example chứa secret/PII thật.
+JSON/request examples help readers picture real data. Do not use examples containing real secrets or PII.
 
-## 20. DSL readability và host language
+## 20. DSL Readability and the Host Language
 
-Một DSL embedded trong Java có thể dùng fluent API, annotation hoặc builder; một external DSL có grammar riêng.
+A DSL embedded in Java can use fluent APIs, annotations, or builders; an external DSL has its own grammar.
 
 ### Fluent API
 
@@ -662,7 +662,7 @@ workflow("FulfillOrder")
     .then("CapturePayment", this::capture);
 ~~~
 
-Fluent API quen với Java developer nhưng có thể bị hạn chế bởi type inference, lambda nesting và compiler diagnostics.
+A fluent API is familiar to Java developers, though it can be constrained by type inference, lambda nesting, and compiler diagnostics.
 
 ### External DSL
 
@@ -674,228 +674,227 @@ workflow FulfillOrder {
 }
 ~~~
 
-External DSL có thể gần domain hơn và dễ cho tooling chuyên biệt, nhưng cần parser, formatter, versioning và diagnostics riêng.
+An external DSL can align more closely with the domain and support specialized tooling, but it requires its own parser, formatter, versioning, and diagnostics.
 
 ### Embedded DSL trade-off
 
-Tận dụng type system và IDE host language nhưng cú pháp bị giới hạn bởi host language. Error message có thể phản ánh Java type inference thay vì domain terms.
+Leverages the host language's type system and IDE, yet syntax is constrained by the host language. Error messages may reflect Java type inference rather than domain terms.
 
 ### External DSL trade-off
 
-Kiểm soát syntax/semantics tốt hơn nhưng phải xây toàn bộ toolchain. Readability cần được thiết kế và kiểm chứng với user.
+Provides better control over syntax/semantics, yet requires building the entire toolchain. Readability must be designed and validated with users.
 
 ### Interoperability
 
-Một DSL có thể gọi Java API. Cần giới hạn surface và đặt tên theo domain thay vì expose class/method nội bộ của host.
+A DSL may invoke Java APIs. Limit the exposed surface and use domain-oriented naming rather than exposing internal host classes/methods.
 
 ### Avoid two mental models
 
-Nếu DSL trông giống Java nhưng semantics khác Java, người đọc dễ áp dụng nhầm giả định. Nêu rõ khác biệt quan trọng như null, equality, truthiness và evaluation order.
+If a DSL looks like Java while having different semantics from Java, readers easily apply wrong assumptions. Clearly document critical differences such as null handling, equality, truthiness, and evaluation order.
 
-## 21. Đo và đánh giá readability
+## 21. Measuring and Evaluating Readability
 
-Readability khó đo bằng một con số duy nhất. Có thể kết hợp quan sát định tính và chỉ số hỗ trợ.
+Readability is hard to measure with a single number. Combine qualitative observation with supporting metrics.
 
-### Comprehension task
+### Comprehension tasks
 
-Đưa một đoạn DSL cho người dùng đại diện và yêu cầu họ trả lời: rule làm gì, branch nào chạy, field nào bắt buộc, action nào có side effect. Đo thời gian và tỷ lệ trả lời đúng.
+Give a DSL snippet to representative users and ask them to answer: what does the rule do, which branch runs, which fields are required, and which actions have side effects? Measure time and accuracy.
 
 ### Review time
 
-Quan sát thời gian reviewer hiểu và approve thay đổi. Review lâu có thể do complexity, thiếu context hoặc tool, không chỉ do syntax.
+Observe how long reviewers take to understand and approve changes. Long reviews may stem from complexity, missing context, or tooling gaps—not just syntax.
 
-### Defect rate
+### Defect rates
 
-Theo dõi lỗi do hiểu nhầm condition, precedence, default hoặc hidden side effect. Cần phân loại nguyên nhân thay vì quy mọi bug cho readability.
+Track bugs caused by misunderstanding conditions, precedence, defaults, or hidden side effects. Categorize root causes instead of blaming every bug on readability.
 
 ### Cognitive complexity
 
-Có thể dùng nesting depth, branch count, expression complexity và abstraction depth như tín hiệu. Chúng không phải thước đo tuyệt đối.
+Nesting depth, branch count, expression complexity, and abstraction depth can serve as signals. They are not absolute measures.
 
-### Change task
+### Change tasks
 
-Yêu cầu người mới thêm một rule hoặc sửa một field. Đo thời gian, số lần cần hỏi và số lỗi phát sinh.
+Ask a newcomer to add a rule or modify a field. Measure completion time, number of questions asked, and errors introduced.
 
-### Think-aloud study
+### Think-aloud studies
 
-Quan sát người dùng giải thích source trong lúc đọc để tìm tên gây nhầm, convention khó hiểu và phần semantics bị ẩn.
+Observe users explaining source code as they read it to spot misleading names, confusing conventions, and hidden semantics.
 
 ### Persona coverage
 
-Thực hiện đánh giá với developer, analyst và operator nếu DSL phục vụ nhiều nhóm.
+Evaluate with developers, analysts, and operators if the DSL serves multiple groups.
 
-### Không tối ưu chỉ số máy móc
+### Do not optimize mechanical metrics
 
-Giảm line count hoặc số token không đồng nghĩa tăng readability. Metric chỉ giúp phát hiện vùng cần xem xét; đánh giá cuối cùng phải gắn với task thực tế.
+Reducing line count or token count does not automatically increase readability. Metrics only flag areas to inspect; final evaluation must tie back to real tasks.
 
-## 22. Readability và performance
+## 22. Readability and Performance
 
-Một số lựa chọn dễ đọc có thể tạo runtime overhead; một số tối ưu hiệu năng có thể làm source khó hiểu.
+Some readable choices introduce runtime overhead; some performance optimizations make source code harder to understand.
 
-### High-level construct
+### High-level constructs
 
-Loop, query hoặc rule table có thể dễ đọc nhưng engine cần compile/optimize thành plan hiệu quả.
+Loops, queries, or rule tables may be easy to read, yet the engine must compile/optimize them into efficient execution plans.
 
-### Explicit intermediate value
+### Explicit intermediate values
 
-Tạo biến trung gian giúp hiểu từng bước nhưng có thể tạo nhiều object nếu runtime không optimize. Có thể dùng immutable IR hoặc compiler lowering để giữ readability mà vẫn tối ưu.
+Creating intermediate variables helps readers follow each step, though it may allocate extra objects if the runtime does not optimize them away. Immutable IR or compiler lowering can preserve readability while optimizing execution.
 
-### Macro và code generation
+### Macros and code generation
 
-Macro giảm lặp nhưng source sau expansion có thể khó debug. Tooling cần hiển thị expanded view và source mapping.
+Macros reduce repetition, but expanded source can be hard to debug. Tooling should provide an expanded view and source mappings.
 
 ### Caching
 
-Cache giúp performance nhưng thêm lifecycle/invalidations. Không nên để cache policy xuất hiện trong mọi rule nếu đó là runtime concern.
+Caching improves performance while adding lifecycle/invalidation concerns. Do not clutter every rule with cache policies if caching is a runtime concern.
 
 ### Abstraction cost
 
-Một abstraction quá generic có thể làm code khó đọc và runtime chậm. Đo performance rồi tối ưu hotspot cụ thể, giữ API high-level nếu compiler có thể lower tốt.
+Overly generic abstractions can make code both hard to read and slow at runtime. Profile performance and optimize specific hotspots while keeping high-level APIs if the compiler can lower them well.
 
 ### Optimize for readers first, measure runtime
 
-Với DSL business-facing, source thường là tài liệu vận hành. Tối ưu readability là ưu tiên hợp lý; performance nên được đo ở compiled/runtime layer trước khi làm syntax khó hiểu.
+For business-facing DSLs, source code often acts as operational documentation. Prioritizing readability is sensible; runtime performance should be measured at the compiled/runtime layer before complicating syntax.
 
-## 23. Readability, security và auditability
+## 23. Readability, Security, and Auditability
 
-Code dễ đọc giúp reviewer nhận ra quyền và tác động, nhưng cần syntax làm rõ trust boundary.
+Readable code helps reviewers spot permissions and impacts, yet syntax must also clarify trust boundaries.
 
 ### Side-effect markers
 
-Function có thể khai báo effect như pure, read, write, network hoặc external. Editor hiển thị effect để người đọc biết operation có tác động ngoài không.
+Functions can declare effects such as `pure`, `read`, `write`, `network`, or `external`. Editors display effects so readers know whether an operation has external impact.
 
-### Permission declaration
+### Permission declarations
 
-Một workflow gọi extension cần khai báo capability/permission. Không để quyền truy cập ẩn trong plugin implementation.
+A workflow calling an extension should declare capabilities/permissions. Do not hide access rights inside plugin implementations.
 
 ### Secret handling
 
-Tên/metadata có thể đánh dấu secret field và redaction. Source không nên chứa credential trực tiếp.
+Naming/metadata can mark secret fields and redaction rules. Source files should never embed credentials directly.
 
-### Audit explanation
+### Audit explanations
 
-Rule decision nên liên kết với rule version, input reference, reason code và action trace. Người audit cần biết tại sao outcome xảy ra.
+Rule decisions should link to the rule version, input reference, reason codes, and action traces. Auditors need to know why an outcome occurred.
 
-### Explicit trust boundary
+### Explicit trust boundaries
 
-Call external service hoặc evaluate untrusted script nên được thể hiện bằng construct rõ. Người đọc cần nhận ra dữ liệu nào đi qua boundary.
+Calling external services or evaluating untrusted scripts should use distinct constructs. Readers must be able to see which data crosses the boundary.
 
 ### Avoid magic behavior
 
-Một annotation nhỏ có thể kích hoạt network call, retry hoặc permission elevation. Nếu tác động lớn, syntax hoặc tooling phải làm nó dễ thấy.
+A tiny annotation might trigger network calls, retries, or permission elevation. If the impact is significant, syntax or tooling must make it prominent.
 
-## 24. Readability và version evolution
+## 24. Readability and Version Evolution
 
-Cú pháp thay đổi có thể làm giảm khả năng đọc nếu không có migration.
+Syntax changes can hurt readability if migration is missing.
 
 ### Naming evolution
 
-Rename keyword/function cần có deprecation alias và tooling hỗ trợ refactor.
+Renaming keywords/functions requires deprecation aliases and refactoring tooling.
 
 ### Grammar consistency
 
-Thêm syntax mới cần tuân theo pattern đã học. Nếu có lý do phá convention, documentation phải giải thích.
+New syntax should follow previously learned patterns. If there is a reason to break convention, documentation must explain why.
 
 ### Default changes
 
-Default mới có thể làm code cũ mang nghĩa khác. Hiển thị effective default trong IDE/diagnostic hoặc yêu cầu explicit config với behavior quan trọng.
+New defaults can give old code a different meaning. Display effective defaults in the IDE/diagnostics or require explicit configuration for critical behavior.
 
 ### Formatter migration
 
-Formatter mới có thể đổi toàn bộ file và tạo diff lớn. Có thể cung cấp format version hoặc migration mode.
+A new formatter may reformat entire files and produce massive diffs. Provide format versions or a migration mode.
 
-### Deprecation warning
+### Deprecation warnings
 
-Warning nên chỉ rõ replacement và version removal. Tránh warning chung chung khiến người dùng không biết cách sửa.
+Warnings should specify the replacement and removal version. Avoid vague warnings that leave users unsure how to fix their code.
 
-### Mixed language version
+### Mixed language versions
 
-Project lớn có thể chứa module ở language version khác nhau. Tooling cần hiển thị version tại module boundary và tránh semantics mơ hồ khi import.
+Large projects may contain modules targeting different language versions. Tooling should display versions at module boundaries and avoid ambiguous semantics across imports.
 
-## 25. Quy trình cải thiện readability của một DSL
+## 25. Process for Improving DSL Readability
 
-Một quy trình thiết kế/đánh giá có thể gồm:
+A design/evaluation process may include:
 
-1. **Xác định audience:** developer, analyst, operator, reviewer hay auditor.
-2. **Chọn vocabulary:** thống nhất domain terms, naming và glossary.
-3. **Định nghĩa syntax principles:** explicitness, concision, consistency và precedence.
-4. **Thiết kế grammar:** một pattern chính cho mỗi construct và tránh ambiguity không cần thiết.
-5. **Thiết kế type/effect model:** thể hiện data meaning, unit, nullability và side effect.
-6. **Tổ chức module:** cohesion, import, visibility và dependency direction.
-7. **Định nghĩa formatting:** indentation, line width, blank lines, table và comment convention.
-8. **Xây diagnostics/tooling:** source location, completion, hover, navigation và explain trace.
-9. **Tạo examples:** happy path, boundary, error và migration.
-10. **Đánh giá với người dùng:** comprehension task, review task và change task.
-11. **Theo dõi maintenance:** bug do misunderstanding, review time và support question.
-12. **Cải tiến có kiểm soát:** giữ semantics/version contract và cung cấp migration khi cần.
+1. **Identify the audience:** developers, analysts, operators, reviewers, or auditors.
+2. **Choose vocabulary:** align domain terms, naming, and the glossary.
+3. **Define syntax principles:** explicitness, concision, consistency, and precedence.
+4. **Design the grammar:** one primary pattern per construct and no unnecessary ambiguity.
+5. **Design the type/effect model:** convey data meaning, units, nullability, and side effects.
+6. **Organize modules:** cohesion, imports, visibility, and dependency direction.
+7. **Define formatting:** indentation, line width, blank lines, tables, and comment conventions.
+8. **Build diagnostics/tooling:** source locations, completion, hover, navigation, and explain traces.
+9. **Create examples:** happy path, boundaries, errors, and migrations.
+10. **Evaluate with users:** comprehension tasks, review tasks, and change tasks.
+11. **Monitor maintenance:** bugs from misunderstandings, review times, and support questions.
+12. **Evolve with control:** preserve semantic/version contracts and provide migration paths when needed.
 
-## 26. Những lỗi thiết kế thường gặp
+## 26. Common Design Mistakes
 
-**Tối ưu số dòng thay vì khả năng hiểu.** Cú pháp quá cô đọng có thể làm người đọc giải mã nhiều ký hiệu. Đánh giá bằng task comprehension.
+**Optimizing line count instead of comprehension.** Overly terse syntax forces readers to decode symbols. Evaluate using comprehension tasks.
 
-**Tên ngắn và mơ hồ.** Tên x, d, p hoặc processData làm mất domain meaning. Dùng tên phản ánh vai trò.
+**Short and ambiguous names.** Names like `x`, `d`, `p`, or `processData` strip away domain meaning. Use names that reflect roles.
 
-**Nhiều cách viết cho cùng một ý.** Người đọc phải nhớ nhiều pattern. Chuẩn hóa grammar và formatter.
+**Multiple ways to write the same idea.** Readers have to memorize multiple patterns. Standardize grammar and the formatter.
 
-**Ẩn side effect trong function trông thuần.** Reviewer không nhận ra network/write/action. Dùng effect metadata và naming rõ.
+**Hiding side effects in pure-looking functions.** Reviewers miss network/write/action effects. Use effect metadata and clear naming.
 
-**Quá nhiều abstraction.** Logic bị phân tán qua helper/module/macro. Giữ abstraction gắn với domain concept và cung cấp navigation.
+**Too much abstraction.** Logic gets scattered across helpers/modules/macros. Keep abstractions tied to domain concepts and provide navigation.
 
-**Quá ít abstraction.** Logic lặp lại làm các bản copy lệch nhau. Tạo function/rule/subprocess có contract rõ khi có ý nghĩa dùng lại.
+**Too little abstraction.** Duplicated logic causes copies to drift apart. Create functions/rules/subprocesses with clear contracts when reuse is meaningful.
 
-**Dựa vào implicit default quan trọng.** Người đọc không biết timeout, retry hoặc null behavior. Làm default có thể khám phá và pin khi cần.
+**Relying on important implicit defaults.** Readers do not know timeout, retry, or null behavior. Make defaults discoverable and pinnable when needed.
 
-**Precedence không quen thuộc.** Expression parse khác cách người đọc suy luận. Dùng precedence convention phổ biến hoặc yêu cầu ngoặc tường minh.
+**Unfamiliar precedence.** Expressions parse differently from how readers mentally group them. Follow common precedence conventions or require explicit parentheses.
 
-**Diagnostic chỉ mang tính kỹ thuật.** Người viết DSL không biết sửa ở đâu. Cung cấp domain-aware message và source span.
+**Purely technical diagnostics.** DSL authors do not know where or how to fix issues. Provide domain-aware messages and source spans.
 
-**Comment thay cho model.** Một comment dài giải thích invariant có thể nên trở thành type/constraint có thể kiểm tra.
+**Comments instead of modeling.** A long comment explaining an invariant should often become a checkable type or constraint.
 
-**Formatting tùy từng tác giả.** Source khó scan và diff nhiễu. Có formatter chuẩn.
+**Author-by-author formatting.** Source code becomes hard to scan and diffs get noisy. Provide a standard formatter.
 
-**Chỉ đánh giá với developer.** Analyst/operator có thể không hiểu vocabulary hoặc control flow. Test với audience thật.
+**Evaluating only with developers.** Analysts/operators may misunderstand vocabulary or control flow. Test with real audiences.
 
-**Tooling không theo kịp syntax.** Parser hiểu language nhưng editor không có completion/diagnostics. Readability trong thực tế giảm.
+**Tooling lagging behind syntax.** The parser understands the language, yet the editor lacks completion/diagnostics. Practical readability suffers.
 
-## 27. Checklist đánh giá tính dễ đọc
+## 27. Readability Review Checklist
 
-Khi review một DSL hoặc một definition, có thể xem xét:
+When reviewing a DSL or a definition, consider:
 
-- Người đọc mục tiêu đã được xác định chưa?
-- Domain vocabulary có thống nhất và dễ hiểu không?
-- Tên entity, field, function, rule và action có phản ánh ý nghĩa không?
-- Cùng một construct có syntax nhất quán không?
-- Precedence, associativity và grouping có dễ dự đoán không?
-- Side effect, retry, timeout và external call có dễ nhận ra không?
-- Default, nullability, unit và implicit conversion có rõ không?
-- Control flow, branch, loop, parallel join và wait state có dễ theo dõi không?
-- Abstraction có giảm lặp mà không che logic không?
-- Module boundary, import và ownership có rõ không?
-- Formatter và code style có nhất quán không?
-- Comment giải thích lý do/constraint thay vì lặp lại source không?
-- Diagnostic có source location, error code và expected/actual không?
-- IDE có completion, hover, navigation và explain view không?
-- Example/documentation có phản ánh behavior thực tế không?
-- Người mới có thể thực hiện change task mà không cần hỏi tác giả không?
-- Version migration có giữ convention và cung cấp replacement rõ không?
+- Has the target reader been identified?
+- Is the domain vocabulary consistent and easy to understand?
+- Do entity, field, function, rule, and action names reflect their meaning?
+- Does the same construct use consistent syntax?
+- Are precedence, associativity, and grouping predictable?
+- Are side effects, retries, timeouts, and external calls easy to spot?
+- Are defaults, nullability, units, and implicit conversions clear?
+- Are control flow, branches, loops, parallel joins, and wait states easy to follow?
+- Does abstraction reduce duplication without hiding logic?
+- Are module boundaries, imports, and ownership clear?
+- Are the formatter and code style consistent?
+- Do comments explain rationale/constraints instead of repeating the source?
+- Do diagnostics include source locations, error codes, and expected/actual details?
+- Does the IDE provide completion, hover, navigation, and explain views?
+- Do examples and documentation reflect actual behavior?
+- Can a newcomer complete change tasks without asking the original author?
+- Do version migrations preserve conventions and provide clear replacements?
 
-## 28. Kết quả cần có sau khi thiết kế tính dễ đọc
+## 28. Expected Deliverables After Designing for Readability
 
-Một chiến lược readability hoàn chỉnh cho DSL thường cung cấp:
+A complete readability strategy for a DSL typically delivers:
 
-- **Audience model:** persona, nhiệm vụ và kiến thức nền của người đọc.
-- **Domain vocabulary:** glossary, naming convention và stable terminology.
-- **Syntax principles:** explicitness/concision, grammar consistency và precedence.
-- **Expression rules:** grouping, operator associativity, condition naming và side-effect clarity.
-- **Control-flow model:** branch, loop, parallel, wait, retry và error path dễ nhận diện.
-- **Abstraction policy:** function, module, subprocess và giới hạn indirection.
-- **Type/effect semantics:** domain type, unit, nullability, default và effect metadata.
-- **Module organization:** cohesion, namespace, imports, visibility và dependency direction.
-- **Formatting standard:** formatter, indentation, line width, comments và table style.
-- **Documentation/diagnostics:** examples, glossary, source spans, error codes và migration guidance.
-- **Developer tooling:** highlighting, completion, hover, navigation, refactoring và explain trace.
-- **Evaluation method:** comprehension task, review/change task, defect analysis và persona feedback.
-- **Evolution policy:** deprecation, formatter migration, language version và semantic compatibility.
+- **Audience model:** personas, tasks, and background knowledge of readers.
+- **Domain vocabulary:** glossary, naming conventions, and stable terminology.
+- **Syntax principles:** explicitness/concision balance, grammar consistency, and precedence.
+- **Expression rules:** grouping, operator associativity, condition naming, and side-effect clarity.
+- **Control-flow model:** easily recognizable branches, loops, parallelism, wait states, retries, and error paths.
+- **Abstraction policy:** functions, modules, subprocesses, and indirection limits.
+- **Type/effect semantics:** domain types, units, nullability, defaults, and effect metadata.
+- **Module organization:** cohesion, namespaces, imports, visibility, and dependency direction.
+- **Formatting standard:** formatter, indentation, line width, comments, and table style.
+- **Documentation/diagnostics:** examples, glossary, source spans, error codes, and migration guidance.
+- **Developer tooling:** highlighting, completion, hover, navigation, refactoring, and explain traces.
+- **Evaluation method:** comprehension tasks, review/change tasks, defect analysis, and persona feedback.
+- **Evolution policy:** deprecation, formatter migration, language versioning, and semantic compatibility.
 
-Tính dễ đọc của DSL là kết quả của nhiều quyết định phối hợp: vocabulary gần domain, syntax nhất quán, tên có nghĩa, control flow rõ, type/effect minh bạch, abstraction vừa đủ và tooling hỗ trợ người đọc. Cú pháp ngắn có thể giảm công sức viết nhưng không nhất thiết giảm công sức hiểu; cú pháp tường minh có thể dài hơn nhưng giúp reviewer, operator và auditor nhận ra điều kiện cùng tác động của chương trình. Vì vậy, nên đánh giá readability bằng những nhiệm vụ thực tế của các nhóm người dùng, không chỉ bằng số dòng hoặc số ký tự. Khi convention, formatter, diagnostics, examples và migration policy cùng nhất quán, DSL trở nên dễ học, dễ review và dễ bảo trì mà vẫn giữ được khả năng biểu đạt và hiệu năng ở runtime.
-
+DSL readability is the outcome of many coordinated decisions: domain-aligned vocabulary, consistent syntax, meaningful names, clear control flow, transparent types and effects, measured abstraction, and reader-focused tooling. Concise syntax can reduce writing effort without necessarily reducing comprehension effort; explicit syntax may be longer, yet it helps reviewers, operators, and auditors spot a program's conditions and effects. Readability should therefore be evaluated using realistic tasks across user groups, not merely line or character counts. When conventions, formatters, diagnostics, examples, and migration policies align, a DSL becomes easy to learn, review, and maintain while retaining expressive power and runtime performance.

@@ -1,126 +1,126 @@
-# Default pipeline, final pipeline và gọi pipeline khi ghi trong Elasticsearch
+# Default Pipeline, Final Pipeline, and Invoking Pipelines on Write in Elasticsearch
 
-Khi ứng dụng gửi một document vào Elasticsearch, dữ liệu thường cần được chuẩn hóa, bổ sung metadata hoặc kiểm tra trước khi lưu. Ingest pipeline cho phép thực hiện các bước đó ngay trên đường ghi dữ liệu. Một index có thể khai báo **default pipeline** để tự động xử lý document khi request không chỉ định pipeline, và **final pipeline** để áp dụng một bước xử lý cuối cùng cho mọi lần index document.
+When an application sends a document to Elasticsearch, the data often needs normalization, metadata enrichment, or validation before being stored. Ingest pipelines allow running those steps directly on the write path. An index can declare a **default pipeline** to process documents automatically when requests do not specify a pipeline, and a **final pipeline** to apply a mandatory last step to every document indexed.
 
-Ứng dụng cũng có thể chỉ định pipeline cụ thể trong Index API hoặc Bulk API. Khi làm vậy, pipeline được chỉ định sẽ thay thế default pipeline cho request đó; final pipeline của index vẫn được chạy sau cùng. Nếu muốn pipeline riêng vẫn dùng chung bước chuẩn hóa, hãy gọi pipeline dùng chung bằng processor loại pipeline.
+Applications can also specify a particular pipeline in the Index API or Bulk API. When doing so, the specified pipeline replaces the default pipeline for that request; the index's final pipeline still executes afterward. If a specialized pipeline still needs shared normalization steps, invoke the shared pipeline using a `pipeline` processor.
 
-Bài học thuộc chương **Ingest pipeline** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng tới lập chỉ mục, tìm kiếm toàn văn và phân tích document, từ mapping, analyzer, Query DSL, relevance scoring đến aggregation và vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java/Spring Data Elasticsearch. Nội dung tập trung vào vòng đời pipeline khi ghi, cách chọn pipeline theo request, vai trò của default/final pipeline và cách kiểm thử chuỗi xử lý.
+This lesson belongs to the **Ingest pipeline** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module focuses on indexing, full-text search, and document analytics—from mapping, analyzers, Query DSL, and relevance scoring to aggregations and vector search—alongside hands-on shard administration, query optimization, security, backups, and Java/Spring Data Elasticsearch integration. The content centers on the write-time pipeline lifecycle, per-request pipeline selection, roles of default/final pipelines, and testing processing chains.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích ingest pipeline và processor.
-2. Phân biệt request pipeline, default pipeline và final pipeline.
-3. Mô tả thứ tự xử lý khi index document.
-4. Cấu hình default_pipeline và final_pipeline cho index.
-5. Gọi pipeline cụ thể trong Index API và Bulk API.
-6. Dùng pipeline processor để tái sử dụng pipeline dùng chung.
-7. Hiểu ý nghĩa của pipeline=_none.
-8. Mô phỏng pipeline bằng Ingest Simulate API.
-9. Xử lý lỗi processor bằng on_failure và hiểu lỗi từng item trong bulk.
-10. Tích hợp pipeline vào ứng dụng Java và vận hành pipeline an toàn.
+1. Explain ingest pipelines and processors.
+2. Distinguish request pipelines, default pipelines, and final pipelines.
+3. Describe the processing order when indexing a document.
+4. Configure `default_pipeline` and `final_pipeline` on an index.
+5. Invoke a specific pipeline in the Index API and Bulk API.
+6. Use the `pipeline` processor to reuse shared pipelines.
+7. Understand the meaning of `pipeline=_none`.
+8. Simulate pipelines using the Ingest Simulate API.
+9. Handle processor errors with `on_failure` and inspect per-item errors in bulk responses.
+10. Integrate pipelines into Java applications and operate pipelines safely.
 
-## 2. Ingest pipeline là gì?
+## 2. What is an ingest pipeline?
 
-Ingest pipeline là chuỗi processor chạy trên document trước khi document được index. Mỗi processor thực hiện một thao tác, ví dụ:
+An ingest pipeline is a sequence of processors executed on a document before the document is indexed. Each processor performs a single operation, for example:
 
-- set: thêm hoặc thay đổi field.
-- remove: xóa field.
-- rename: đổi tên field.
-- lowercase/uppercase: chuẩn hóa chuỗi.
-- convert: chuyển kiểu dữ liệu.
-- date: phân tích chuỗi ngày giờ.
-- script: chạy logic Painless trên document ingest.
-- pipeline: gọi một pipeline khác.
-- fail: dừng xử lý với lỗi có chủ đích.
+- `set`: adds or modifies a field.
+- `remove`: deletes a field.
+- `rename`: renames a field.
+- `lowercase`/`uppercase`: normalizes string casing.
+- `convert`: converts data types.
+- `date`: parses date-time strings.
+- `script`: runs Painless logic on the ingest document.
+- `pipeline`: invokes another pipeline.
+- `fail`: intentionally stops processing with an error.
 
-Pipeline nhận document, chạy các processor theo thứ tự khai báo, sau đó chuyển document đã xử lý tới bước index. Một pipeline có thể có điều kiện if, tag để nhận diện processor, on_failure để xử lý lỗi và metadata ingest để đọc thông tin của lần xử lý.
+The pipeline receives the document, executes processors in declared order, and passes the processed document to indexing. A pipeline can include `if` conditions, `tag` identifiers for processors, `on_failure` for error handling, and ingest metadata for inspecting processing context.
 
-Ingest pipeline thường được dùng để chuẩn hóa dữ liệu từ nhiều nguồn, bổ sung thời điểm ingest, chuyển kiểu dữ liệu, tạo field dẫn xuất và áp dụng quy tắc chung trước khi lưu.
+Ingest pipelines are commonly used to normalize multi-source data, populate ingest timestamps, cast types, compute derived fields, and enforce shared rules before storage.
 
-## 3. Ba loại pipeline cần phân biệt
+## 3. Three pipeline types to distinguish
 
-| Loại | Được chọn như thế nào? | Khi nào chạy? | Có thể bị thay thế/bỏ qua? |
+| Type | How is it selected? | When does it run? | Can it be replaced/skipped? |
 |---|---|---|---|
-| Request pipeline | Tham số pipeline của request ghi | Khi request chỉ định ID pipeline | Thay thế default pipeline cho request đó |
-| Default pipeline | Setting index.default_pipeline | Khi request không chỉ định pipeline khác | Có thể bị bỏ qua bằng pipeline=_none |
-| Final pipeline | Setting index.final_pipeline | Sau pipeline request hoặc default khi stage trước tiếp tục thành công | Không thể bị request ghi đè hoặc tắt bằng pipeline=_none |
+| Request pipeline | `pipeline` parameter on write request | When the request specifies a pipeline ID | Replaces the default pipeline for that request |
+| Default pipeline | `index.default_pipeline` setting | When the request does not specify another pipeline | Can be bypassed via `pipeline=_none` |
+| Final pipeline | `index.final_pipeline` setting | After the request or default pipeline when the earlier stage continues successfully | Cannot be overridden or disabled via `pipeline=_none` by the request |
 
-Default và final pipeline là cấu hình của index. Request pipeline là lựa chọn của từng thao tác ghi. Cả ba đều là ingest pipeline bình thường; khác biệt nằm ở cách Elasticsearch chọn và gọi chúng. Nếu request/default pipeline thất bại và lỗi không được xử lý, document bị từ chối ở bước đó và final pipeline không tiếp tục xử lý document.
+Default and final pipelines are index configurations. Request pipelines are per-write choices. All three are ordinary ingest pipelines; the difference lies in how Elasticsearch selects and invokes them. If a request/default pipeline fails and the error is unhandled, the document is rejected at that stage and the final pipeline does not continue processing it.
 
 ### 3.1. Default pipeline
 
-Default pipeline chạy khi Index API/Bulk API không chỉ định pipeline cụ thể và index có cấu hình index.default_pipeline.
+The default pipeline runs when the Index API/Bulk API does not specify a pipeline and the index configures `index.default_pipeline`.
 
-Nó phù hợp với các bước xử lý mặc định mà phần lớn document của index cần dùng, chẳng hạn chuẩn hóa category, chuyển kiểu amount hoặc thêm ingested_at.
+It suits default processing steps needed by most documents in the index, such as normalizing `category`, converting `amount`, or adding `ingested_at`.
 
 ### 3.2. Final pipeline
 
-Final pipeline chạy sau pipeline được chọn ở request hoặc default pipeline. Nó phù hợp với các quy tắc cuối cùng mà mọi document phải đi qua, ví dụ:
+The final pipeline runs after the pipeline selected by the request or the default pipeline. It fits final rules that every document must pass through, such as:
 
-- Gắn schema_version.
-- Kiểm tra field bắt buộc.
-- Chuẩn hóa metadata kiểm toán.
-- Áp dụng quy tắc nhất quán trước khi index.
+- Setting `schema_version`.
+- Validating required fields.
+- Normalizing audit metadata.
+- Enforcing consistency rules before indexing.
 
-Final pipeline được cấu hình bằng index.final_pipeline. Request không thể thay final pipeline bằng một pipeline khác, và pipeline=_none cũng không vô hiệu hóa final pipeline.
+The final pipeline is configured via `index.final_pipeline`. Requests cannot swap out the final pipeline for another pipeline, nor can `pipeline=_none` disable it.
 
 ### 3.3. Request pipeline
 
-Request pipeline được truyền trong query parameter của thao tác ghi:
+A request pipeline is passed as a query parameter on a write operation:
 
-- pipeline=orders-partner-v1 chọn pipeline đó.
-- Khi request chỉ định pipeline, default pipeline không tự chạy.
-- Final pipeline vẫn chạy sau request pipeline nếu index có cấu hình final pipeline.
+- `pipeline=orders-partner-v1` selects that pipeline.
+- When a request specifies a pipeline, the default pipeline does not run automatically.
+- The final pipeline still runs after the request pipeline if the index configures a final pipeline.
 
-Nếu pipeline riêng cần dùng các bước chuẩn hóa chung, hãy gọi pipeline chung từ pipeline riêng bằng processor pipeline. Không dựa vào default pipeline để tự động chạy trước request pipeline.
+If a specialized pipeline needs shared normalization steps, invoke the shared pipeline from the specialized pipeline using the `pipeline` processor. Do not rely on the default pipeline running automatically before a request pipeline.
 
-## 4. Thứ tự thực thi
+## 4. Execution order
 
-Quy tắc chọn pipeline có thể biểu diễn như sau. Final pipeline chạy sau stage trước nếu stage đó hoàn tất thành công hoặc lỗi đã được xử lý để pipeline tiếp tục:
+Pipeline selection rules can be represented as follows. The final pipeline runs after the previous stage if that stage completes successfully or recovers from errors to allow continuation:
 
 ```mermaid
 flowchart TD
-    A["Index hoặc Bulk request"] --> B{"Request có chỉ định pipeline?"}
-    B -- "Có" --> C["Chạy request pipeline"]
-    B -- "Không" --> D{"Index có default_pipeline?"}
-    D -- "Có" --> E["Chạy default pipeline"]
-    D -- "Không" --> F["Bỏ qua default stage"]
-    C --> G{"Index có final_pipeline?"}
+    A["Index or Bulk request"] --> B{"Request specifies pipeline?"}
+    B -- "Yes" --> C["Run request pipeline"]
+    B -- "No" --> D{"Index has default_pipeline?"}
+    D -- "Yes" --> E["Run default pipeline"]
+    D -- "No" --> F["Skip default stage"]
+    C --> G{"Index has final_pipeline?"}
     E --> G
     F --> G
-    G -- "Có" --> H["Chạy final pipeline"]
-    G -- "Không" --> I["Index document"]
+    G -- "Yes" --> H["Run final pipeline"]
+    G -- "No" --> I["Index document"]
     H --> I
 ```
 
-Ví dụ:
+Examples:
 
-| Request | Pipeline chạy trước final | Final pipeline |
+| Request | Pipeline run before final | Final pipeline |
 |---|---|---|
-| Không có tham số pipeline, index có default | Default pipeline | Có, nếu được cấu hình |
-| pipeline=orders-partner-v1 | Request pipeline orders-partner-v1 | Có, nếu được cấu hình |
-| pipeline=_none | Không chạy default pipeline | Có, nếu được cấu hình |
-| Index không có default và request không chỉ định | Không có pipeline ở stage này | Có, nếu được cấu hình |
+| No `pipeline` param, index has default | Default pipeline | Yes, if configured |
+| `pipeline=orders-partner-v1` | Request pipeline `orders-partner-v1` | Yes, if configured |
+| `pipeline=_none` | Skips default pipeline | Yes, if configured |
+| Index has no default and request specifies none | No pipeline at this stage | Yes, if configured |
 
-Nếu request pipeline được chỉ định, Elasticsearch không chạy thêm default pipeline của index. Đây là điểm quan trọng khi thiết kế các pipeline riêng cho từng nguồn dữ liệu.
+If a request pipeline is specified, Elasticsearch does not additionally run the index's default pipeline. This is an important detail when designing source-specific pipelines.
 
-## 5. Chuẩn bị index và dữ liệu mẫu
+## 5. Preparing the index and sample data
 
-Ta xây dựng index orders với các field đơn hàng:
+Let's build an `orders` index with order fields:
 
-- order_id: mã đơn hàng.
-- category: danh mục.
-- amount: giá trị đơn hàng.
-- ingest_source: nguồn ghi dữ liệu.
-- ingested_at: thời điểm ingest.
-- priority: mức ưu tiên.
-- schema_version: phiên bản schema sau xử lý.
+- `order_id`: order identifier.
+- `category`: category.
+- `amount`: order amount.
+- `ingest_source`: data ingestion source.
+- `ingested_at`: ingest timestamp.
+- `priority`: priority level.
+- `schema_version`: post-processing schema version.
 
-### 5.1. Tạo pipeline chuẩn hóa dùng chung
+### 5.1. Creating a shared normalization pipeline
 
-Pipeline orders-common-v1 chuẩn hóa category, chuyển amount sang số và thêm thời điểm ingest. Nó cũng đặt ingest_source mặc định nếu document chưa có giá trị này.
+The `orders-common-v1` pipeline normalizes `category`, converts `amount` to numeric, and adds the ingest timestamp. It also sets a default `ingest_source` if the document lacks one.
 
 ```http
 PUT /_ingest/pipeline/orders-common-v1
@@ -162,9 +162,9 @@ PUT /_ingest/pipeline/orders-common-v1
 }
 ```
 
-### 5.2. Tạo pipeline riêng cho đối tác
+### 5.2. Creating a partner-specific pipeline
 
-Pipeline orders-partner-v1 gọi pipeline chung trước, sau đó ghi đè nguồn và gắn priority dựa trên amount. Đây là cách composition rõ ràng: pipeline riêng chủ động gọi bước dùng chung.
+The `orders-partner-v1` pipeline invokes the shared pipeline first, then sets the source and assigns `priority` based on `amount`. This is clean composition: the specialized pipeline explicitly calls the shared steps.
 
 ```http
 PUT /_ingest/pipeline/orders-partner-v1
@@ -203,11 +203,11 @@ PUT /_ingest/pipeline/orders-partner-v1
 }
 ```
 
-Processor pipeline gọi một pipeline khác theo tên. Các processor trong pipeline được gọi chạy tại vị trí processor pipeline trong chuỗi cha; sau khi pipeline con hoàn tất, chuỗi cha tiếp tục với processor tiếp theo. Thiết kế dependency theo một chiều và tránh để các pipeline gọi vòng lặp lẫn nhau.
+The `pipeline` processor invokes another pipeline by name. Processors in the called pipeline execute at the position of the `pipeline` processor in the parent chain; once the sub-pipeline finishes, the parent chain continues to the next processor. Keep dependencies unidirectional and avoid circular calls between pipelines.
 
-### 5.3. Tạo final pipeline
+### 5.3. Creating a final pipeline
 
-Final pipeline đặt schema_version và kiểm tra field bắt buộc. Nếu thiếu order_id hoặc amount, processor fail làm lần index document thất bại.
+The final pipeline sets `schema_version` and validates required fields. If `order_id` or `amount` is missing, the `fail` processor fails the document index operation.
 
 ```http
 PUT /_ingest/pipeline/orders-final-v1
@@ -239,11 +239,11 @@ PUT /_ingest/pipeline/orders-final-v1
 }
 ```
 
-Không đặt on_failure để nuốt lỗi validation nếu mục tiêu của final pipeline là từ chối document sai. Nếu pipeline bắt lỗi và tiếp tục index, quy tắc bắt buộc có thể bị vô hiệu hóa.
+Do not configure `on_failure` to swallow validation errors if the final pipeline's purpose is to reject invalid documents. If the pipeline catches the error and proceeds to indexing, mandatory enforcement is defeated.
 
-### 5.4. Tạo index và gắn default/final pipeline
+### 5.4. Creating an index and attaching default/final pipelines
 
-Tạo các pipeline trước, sau đó tạo index có mapping và settings:
+Create the pipelines first, then create the index with mappings and settings:
 
 ```http
 PUT /orders
@@ -282,11 +282,11 @@ PUT /orders
 }
 ```
 
-Index chỉ tham chiếu tới pipeline ID; mapping xác định kiểu dữ liệu của các field sau khi xử lý.
+The index merely references pipeline IDs; the mapping defines the data types of fields after processing.
 
-## 6. Ghi document không chỉ định pipeline
+## 6. Indexing documents without specifying a pipeline
 
-Vì index orders có default_pipeline, request không có tham số pipeline sẽ chạy orders-common-v1. Sau đó orders-final-v1 chạy để áp dụng quy tắc cuối.
+Because the `orders` index has a `default_pipeline`, requests without a `pipeline` parameter run `orders-common-v1`. Then `orders-final-v1` runs to apply the final rules.
 
 ```http
 PUT /orders/_doc/o-100
@@ -297,28 +297,28 @@ PUT /orders/_doc/o-100
 }
 ```
 
-Luồng xử lý:
+Processing flow:
 
-1. Request không chọn pipeline cụ thể.
-2. Elasticsearch chọn default pipeline orders-common-v1.
-3. category được chuyển thành lowercase.
-4. amount được convert từ chuỗi thành double.
-5. ingested_at được gán timestamp ingest nếu chưa có.
-6. ingest_source được đặt thành default nếu chưa có.
-7. Final pipeline orders-final-v1 đặt schema_version và kiểm tra order_id/amount.
-8. Document đã xử lý được index.
+1. Request does not select a specific pipeline.
+2. Elasticsearch chooses the default pipeline `orders-common-v1`.
+3. `category` is converted to lowercase.
+4. `amount` is converted from string to double.
+5. `ingested_at` is populated with the ingest timestamp if absent.
+6. `ingest_source` is set to `default` if absent.
+7. Final pipeline `orders-final-v1` sets `schema_version` and checks `order_id`/`amount`.
+8. The processed document is indexed.
 
-Đọc document:
+Read the document:
 
 ```http
 GET /orders/_doc/o-100
 ```
 
-Kết quả cần kiểm tra gồm category là headphones, amount là số, ingest_source là default, ingested_at có giá trị và schema_version bằng 1.
+Fields to verify include `category` as `headphones`, `amount` as numeric, `ingest_source` as `default`, `ingested_at` populated, and `schema_version` equal to `1`.
 
-## 7. Gọi pipeline cụ thể khi ghi
+## 7. Invoking a specific pipeline on write
 
-Khi một nguồn cần xử lý riêng, request có thể chỉ định pipeline bằng query parameter.
+When a source needs custom processing, the request can specify a pipeline via query parameter.
 
 ```http
 PUT /orders/_doc/o-200?pipeline=orders-partner-v1
@@ -329,27 +329,27 @@ PUT /orders/_doc/o-200?pipeline=orders-partner-v1
 }
 ```
 
-Luồng xử lý:
+Processing flow:
 
-1. Request chỉ định orders-partner-v1.
-2. Default pipeline orders-common-v1 không được tự động chạy.
-3. orders-partner-v1 chủ động gọi orders-common-v1 qua pipeline processor.
-4. Pipeline chung chuẩn hóa category, amount và ingested_at.
-5. Pipeline đối tác đặt ingest_source thành partner-api và priority thành high.
-6. Final pipeline orders-final-v1 vẫn chạy.
-7. Document được index nếu vượt qua các kiểm tra cuối.
+1. Request specifies `orders-partner-v1`.
+2. Default pipeline `orders-common-v1` does not run automatically.
+3. `orders-partner-v1` explicitly calls `orders-common-v1` via the `pipeline` processor.
+4. The shared pipeline normalizes `category`, `amount`, and `ingested_at`.
+5. The partner pipeline sets `ingest_source` to `partner-api` and `priority` to `high`.
+6. Final pipeline `orders-final-v1` still runs.
+7. The document is indexed if it passes final checks.
 
-Đọc document:
+Read the document:
 
 ```http
 GET /orders/_doc/o-200
 ```
 
-Kết quả cần có category là speakers, amount là số, ingest_source là partner-api, priority là high và schema_version bằng 1.
+The result should show `category` as `speakers`, `amount` as numeric, `ingest_source` as `partner-api`, `priority` as `high`, and `schema_version` equal to `1`.
 
-### 7.1. Request pipeline không tự động kế thừa default pipeline
+### 7.1. Request pipelines do not automatically inherit the default pipeline
 
-Đây là điểm dễ gây lỗi thiết kế. Khi gọi:
+This is a common design pitfall. When calling:
 
 ```http
 PUT /orders/_doc/o-201?pipeline=orders-partner-v1
@@ -360,13 +360,13 @@ PUT /orders/_doc/o-201?pipeline=orders-partner-v1
 }
 ```
 
-Elasticsearch chạy pipeline được chỉ định thay cho default pipeline. Vì orders-partner-v1 gọi orders-common-v1, document vẫn được chuẩn hóa. Nếu pipeline riêng không gọi pipeline chung, các bước lowercase, convert và set ingested_at trong default pipeline sẽ không chạy.
+Elasticsearch runs the specified pipeline in place of the default pipeline. Because `orders-partner-v1` invokes `orders-common-v1`, the document is still normalized. If a custom pipeline failed to invoke the shared pipeline, the `lowercase`, `convert`, and `set ingested_at` steps in the default pipeline would not run.
 
-Vì vậy nên tách pipeline dùng chung thành một pipeline có tên ổn định, sau đó gọi nó từ các pipeline chuyên biệt cần dùng chung logic.
+Therefore, extract shared normalization into a pipeline with a stable name, then call it from specialized pipelines that need that shared logic.
 
-## 8. Gọi pipeline bằng Bulk API
+## 8. Invoking pipelines with the Bulk API
 
-Bulk API có thể chọn một pipeline cho toàn bộ request bằng query parameter pipeline. Mọi thao tác index/create trong bulk request sẽ dùng pipeline được chỉ định, sau đó final pipeline của index đích vẫn được áp dụng nếu có.
+The Bulk API can select a single pipeline for the entire request via the `pipeline` query parameter. Every index/create operation in the bulk request uses the specified pipeline, after which the target index's final pipeline still runs if present.
 
 ```http
 POST /_bulk?pipeline=orders-partner-v1
@@ -376,28 +376,28 @@ POST /_bulk?pipeline=orders-partner-v1
 {"order_id":"o-302","category":"EARBUDS","amount":"350000"}
 ```
 
-Bulk request trên dùng orders-partner-v1 cho các thao tác index trong request. Pipeline này gọi pipeline chung, sau đó áp dụng logic riêng; final pipeline vẫn chạy ở cuối cho từng document.
+This bulk request uses `orders-partner-v1` for the index operations in the request. That pipeline invokes the shared pipeline, then applies custom logic; the final pipeline still executes at the end for each document.
 
-### 8.1. Bulk API và default pipeline
+### 8.1. Bulk API and default pipelines
 
-Nếu Bulk API không chỉ định pipeline, từng index đích có thể dùng default pipeline của index đó. Nếu Bulk API chỉ định pipeline, pipeline request được dùng thay default pipeline của các index tương ứng.
+If the Bulk API does not specify a pipeline, each target index can use its own default pipeline. If the Bulk API specifies a pipeline, the request pipeline replaces the default pipelines of the target indices.
 
-Trong một bulk request ghi vào nhiều index, hãy cẩn thận khi chọn một pipeline chung: pipeline có thể giả định field hoặc mapping không tồn tại ở tất cả index đích. Tốt nhất giữ các thao tác trong request tương thích với pipeline được chọn.
+In a bulk request writing to multiple indices, be careful when choosing a single shared pipeline: the pipeline may assume fields or mappings that do not exist across all target indices. It is best to keep operations within a bulk request compatible with the chosen pipeline.
 
-### 8.2. Đọc kết quả bulk
+### 8.2. Reading bulk results
 
-Bulk API có thể trả HTTP thành công cho toàn request nhưng một số item thất bại. Luôn kiểm tra:
+The Bulk API can return HTTP success for the overall request while individual items fail. Always check:
 
-- errors: cho biết có item lỗi hay không.
-- items: trạng thái từng thao tác.
-- error.type và error.reason: loại lỗi và thông tin processor/pipeline.
-- status của từng item.
+- `errors`: indicates whether any item failed.
+- `items`: status of each operation.
+- `error.type` and `error.reason`: error classification and processor/pipeline information.
+- `status` of each item.
 
-Không coi HTTP 200 là bằng chứng mọi document đã được index thành công.
+Never treat HTTP 200 as proof that all documents were indexed successfully.
 
-## 9. Bỏ qua default pipeline bằng _none
+## 9. Bypassing the default pipeline with _none
 
-Tham số pipeline=_none yêu cầu Elasticsearch bỏ qua default pipeline của index cho request đó:
+The parameter `pipeline=_none` tells Elasticsearch to skip the index's default pipeline for that request:
 
 ```http
 PUT /orders/_doc/o-400?pipeline=_none
@@ -409,27 +409,27 @@ PUT /orders/_doc/o-400?pipeline=_none
 }
 ```
 
-Trong request này:
+In this request:
 
-- orders-common-v1 bị bỏ qua.
-- category không được lowercase bởi default pipeline.
-- amount không được convert bởi default pipeline.
-- ingested_at không được set bởi default pipeline.
-- orders-final-v1 vẫn chạy và đặt schema_version, đồng thời kiểm tra field bắt buộc.
+- `orders-common-v1` is skipped.
+- `category` is not lowercased by the default pipeline.
+- `amount` is not converted by the default pipeline.
+- `ingested_at` is not set by the default pipeline.
+- `orders-final-v1` still runs, setting `schema_version` and checking required fields.
 
-Vì final pipeline vẫn chạy, pipeline=_none không phải cách tắt mọi ingest processing. Nó chỉ bỏ qua default pipeline.
+Because the final pipeline still executes, `pipeline=_none` is not a way to turn off all ingest processing. It only skips the default pipeline.
 
-Chỉ cho phép ứng dụng dùng _none khi thực sự cần và đã hiểu các bước chuẩn hóa bị bỏ qua. Nếu dữ liệu cần tuân theo schema chung, hạn chế bỏ qua default pipeline.
+Allow applications to use `_none` only when genuinely necessary and after understanding which normalization steps are bypassed. If data must conform to a shared schema, restrict bypassing the default pipeline.
 
-## 10. Cấu hình và cập nhật pipeline trên index
+## 10. Configuring and updating pipelines on an index
 
-Có thể xem settings:
+You can view settings:
 
 ```http
 GET /orders/_settings?include_defaults=true
 ```
 
-Để thay đổi pipeline mặc định hoặc cuối cùng của index đang tồn tại, cập nhật index settings theo API và trạng thái hỗ trợ của phiên bản Elasticsearch:
+To change the default or final pipeline of an existing index, update index settings per your Elasticsearch version's API and support status:
 
 ```http
 PUT /orders/_settings
@@ -441,11 +441,11 @@ PUT /orders/_settings
 }
 ```
 
-Việc đổi cấu hình chỉ ảnh hưởng các lần ghi tiếp theo. Document đã index không tự chạy lại pipeline. Muốn xử lý lại dữ liệu cũ, cần một thao tác reindex/update phù hợp và đánh giá tác động trước khi thực hiện.
+Changing the setting only affects subsequent writes. Already-indexed documents do not re-run the pipeline automatically. To reprocess older data, perform an appropriate reindex or update operation after evaluating its impact.
 
-### 10.1. Xóa default pipeline
+### 10.1. Clearing the default pipeline
 
-Có thể đặt default_pipeline thành _none để không có default pipeline:
+You can set `default_pipeline` to `_none` so there is no default pipeline:
 
 ```http
 PUT /orders/_settings
@@ -456,13 +456,13 @@ PUT /orders/_settings
 }
 ```
 
-Final pipeline nếu vẫn cấu hình sẽ tiếp tục chạy. Chỉ khôi phục default pipeline khi các document mới cần lại quy trình chuẩn hóa chung.
+The final pipeline, if still configured, continues to run. Restore `default_pipeline` only when incoming documents require the shared normalization flow again.
 
-## 11. Mô phỏng pipeline trước khi ghi
+## 11. Simulating pipelines before writing
 
-Ingest Simulate API cho phép gửi document thử nghiệm qua một pipeline mà không index document vào index đích.
+The Ingest Simulate API lets you send test documents through a pipeline without indexing them into the target index.
 
-### 11.1. Simulate pipeline dùng chung
+### 11.1. Simulating the shared pipeline
 
 ```http
 POST /_ingest/pipeline/orders-common-v1/_simulate?verbose=true
@@ -481,9 +481,9 @@ POST /_ingest/pipeline/orders-common-v1/_simulate?verbose=true
 }
 ```
 
-Với verbose=true, response cho biết kết quả sau từng processor. Hãy kiểm tra category, amount, ingested_at và ingest_source.
+With `verbose=true`, the response shows results after each processor. Check `category`, `amount`, `ingested_at`, and `ingest_source`.
 
-### 11.2. Simulate pipeline riêng
+### 11.2. Simulating the specialized pipeline
 
 ```http
 POST /_ingest/pipeline/orders-partner-v1/_simulate?verbose=true
@@ -502,20 +502,20 @@ POST /_ingest/pipeline/orders-partner-v1/_simulate?verbose=true
 }
 ```
 
-Simulation chạy pipeline được gọi, bao gồm pipeline con orders-common-v1. Kết quả cuối của pipeline riêng cần có ingest_source partner-api và priority high.
+Simulation runs the specified pipeline, including the sub-pipeline `orders-common-v1`. The final output of the specialized pipeline should have `ingest_source` `partner-api` and `priority` `high`.
 
-### 11.3. Simulate không tự chạy final pipeline của index
+### 11.3. Pipeline simulation does not automatically run the index's final pipeline
 
-Khi gọi endpoint simulate một pipeline cụ thể, API mô phỏng pipeline được chỉ định. Nó không tự suy ra và chạy cả index.default_pipeline hoặc index.final_pipeline từ setting của index đích.
+When calling the endpoint to simulate a specific pipeline, the API simulates only that specified pipeline. It does not automatically infer and execute `index.default_pipeline` or `index.final_pipeline` from the target index settings.
 
-Do đó:
+Therefore:
 
-- Simulate orders-common-v1 để kiểm tra bước chung.
-- Simulate orders-partner-v1 để kiểm tra composition.
-- Simulate orders-final-v1 để kiểm tra validation cuối.
-- Dùng một index thử nghiệm có default/final settings để kiểm thử toàn bộ đường ghi end-to-end trước khi rollout.
+- Simulate `orders-common-v1` to verify shared steps.
+- Simulate `orders-partner-v1` to verify composition.
+- Simulate `orders-final-v1` to verify final validation.
+- Use a test index configured with default/final settings to verify the complete end-to-end write path before rollout.
 
-Ví dụ simulate final pipeline:
+Example simulating the final pipeline:
 
 ```http
 POST /_ingest/pipeline/orders-final-v1/_simulate?verbose=true
@@ -533,9 +533,9 @@ POST /_ingest/pipeline/orders-final-v1/_simulate?verbose=true
 }
 ```
 
-### 11.4. Kiểm thử lỗi validation
+### 11.4. Testing validation failures
 
-Thử document thiếu order_id:
+Test a document missing `order_id`:
 
 ```http
 POST /_ingest/pipeline/orders-final-v1/_simulate
@@ -550,20 +550,20 @@ POST /_ingest/pipeline/orders-final-v1/_simulate
 }
 ```
 
-Pipeline sẽ báo lỗi từ fail processor. Đây là kết quả mong đợi vì final pipeline đang enforce field bắt buộc.
+The pipeline will report an error from the `fail` processor. This is the expected result because the final pipeline enforces required fields.
 
-## 12. Xử lý lỗi trong pipeline
+## 12. Error handling in pipelines
 
-Một processor có thể thất bại do dữ liệu sai kiểu, field thiếu, script lỗi hoặc điều kiện nghiệp vụ không đạt. Mặc định lỗi có thể làm lần ingest document thất bại. Có hai cơ chế thường gặp:
+A processor can fail due to mistyped data, missing fields, script errors, or unmet business rules. By default, errors fail document ingestion. Two common mechanisms exist:
 
-- ignore_failure: bỏ qua lỗi của processor đó và tiếp tục pipeline.
-- on_failure: chạy các processor xử lý lỗi khi processor hiện tại thất bại.
+- `ignore_failure`: ignores errors from that processor and continues the pipeline.
+- `on_failure`: runs error-handling processors when the current processor fails.
 
-Pipeline cũng có thể khai báo on_failure ở cấp pipeline để xử lý lỗi chưa được xử lý ở processor.
+A pipeline can also declare `on_failure` at the pipeline level to handle errors not handled at the processor level.
 
-### 12.1. Dùng on_failure để gắn metadata lỗi
+### 12.1. Using on_failure to attach error metadata
 
-Ví dụ pipeline cố chuyển amount thành double. Nếu chuyển đổi thất bại, gắn thông tin lỗi vào document:
+Example pipeline attempting to convert `amount` to `double`. If conversion fails, attach error information to the document:
 
 ```http
 PUT /_ingest/pipeline/orders-convert-safe-v1
@@ -594,35 +594,35 @@ PUT /_ingest/pipeline/orders-convert-safe-v1
 }
 ```
 
-Khi on_failure xử lý lỗi, pipeline có thể tiếp tục với các processor sau. Đây là lựa chọn phù hợp nếu nghiệp vụ cho phép lưu document vào trạng thái cần kiểm tra. Nếu dữ liệu bắt buộc phải hợp lệ để index, hãy để lỗi tiếp tục truyền ra ngoài hoặc dùng fail processor ở final pipeline.
+When `on_failure` handles the error, the pipeline can continue with subsequent processors. This is appropriate if business rules permit storing the document in a review state. If data must be valid to be indexed, allow the error to propagate or use a `fail` processor in the final pipeline.
 
-### 12.2. Metadata lỗi ingest
+### 12.2. Ingest error metadata
 
-Trong on_failure có thể tham chiếu các giá trị metadata như:
+Inside `on_failure`, you can reference metadata values such as:
 
-- _ingest.on_failure_message.
-- _ingest.on_failure_processor_type.
-- _ingest.on_failure_processor_tag.
-- _ingest.on_failure_pipeline.
+- `_ingest.on_failure_message`.
+- `_ingest.on_failure_processor_type`.
+- `_ingest.on_failure_processor_tag`.
+- `_ingest.on_failure_pipeline`.
 
-Không lưu toàn bộ thông tin nội bộ hoặc dữ liệu nhạy cảm vào document nếu không cần thiết. Chọn các trường lỗi đủ để vận hành và truy vết.
+Do not store full internal details or sensitive data inside documents unnecessarily. Choose error fields sufficient for operations and tracing.
 
-### 12.3. Pipeline lỗi trong Bulk API
+### 12.3. Pipeline errors in the Bulk API
 
-Nếu một document trong bulk gặp lỗi ingest:
+If a document inside a bulk request encounters an ingest error:
 
-- Item tương ứng trả lỗi.
-- Các item khác vẫn có thể được xử lý.
-- Response bulk có thể có errors=true.
-- Ứng dụng cần đọc từng item và quyết định retry, dead-letter hoặc báo lỗi.
+- The corresponding item returns an error.
+- Other items can still be processed.
+- The bulk response may have `errors=true`.
+- The application must inspect every item and decide whether to retry, dead-letter, or raise an error.
 
-Chỉ retry lỗi tạm thời. Lỗi mapping, dữ liệu không hợp lệ hoặc validation fail thường cần sửa dữ liệu trước khi gửi lại.
+Only retry transient errors. Mapping errors, invalid data, or validation failures generally require fixing the data before resubmitting.
 
-## 13. Quản lý pipeline và phiên bản
+## 13. Pipeline management and versioning
 
-Pipeline là tài nguyên cluster có ID. API PUT tạo mới hoặc cập nhật pipeline cùng ID. Vì vậy, tránh sửa pipeline đang được nhiều ứng dụng sử dụng mà không kiểm thử và quản lý thay đổi.
+Pipelines are cluster resources with IDs. The `PUT` API creates or updates a pipeline under the same ID. Therefore, avoid modifying a pipeline currently shared by multiple applications without testing and change management.
 
-### 13.1. Đọc pipeline
+### 13.1. Reading pipelines
 
 ```http
 GET /_ingest/pipeline/orders-common-v1
@@ -632,88 +632,88 @@ GET /_ingest/pipeline/orders-partner-v1
 GET /_ingest/pipeline/orders-final-v1
 ```
 
-### 13.2. Liệt kê pipeline
+### 13.2. Listing pipelines
 
 ```http
 GET /_ingest/pipeline
 ```
 
-### 13.3. Version hóa ID
+### 13.3. Versioning pipeline IDs
 
-Đặt ID có version như orders-common-v1, orders-common-v2 để:
+Use versioned IDs like `orders-common-v1` and `orders-common-v2` to:
 
-- Biết ứng dụng đang dùng logic nào.
-- Thử pipeline mới song song.
-- Rollback bằng cách đổi setting hoặc request về ID cũ.
-- Tránh thay đổi hành vi bất ngờ cho producer chưa được cập nhật.
+- Know which logic an application is using.
+- Test new pipelines in parallel.
+- Roll back by switching settings or requests back to the old ID.
+- Avoid unexpected behavior changes for producers that have not been updated yet.
 
-Khi tạo version mới:
+When introducing a new version:
 
-1. Tạo pipeline mới.
-2. Simulate với dữ liệu hợp lệ và không hợp lệ.
-3. Kiểm thử pipeline con và final pipeline.
-4. Thử trên index staging.
-5. Chuyển request hoặc setting sang version mới.
-6. Theo dõi lỗi ingest và kết quả document.
-7. Chỉ xóa version cũ khi không còn index/ứng dụng phụ thuộc.
+1. Create the new pipeline.
+2. Simulate with both valid and invalid data.
+3. Test sub-pipelines and final pipelines.
+4. Test on a staging index.
+5. Switch requests or settings to the new version.
+6. Monitor ingest errors and document outputs.
+7. Delete the old version only when no indices or applications depend on it.
 
-### 13.4. Xóa pipeline
+### 13.4. Deleting pipelines
 
 ```http
 DELETE /_ingest/pipeline/orders-common-v1
 ```
 
-Không xóa pipeline đang được default_pipeline, final_pipeline hoặc pipeline processor khác tham chiếu. Hãy kiểm tra dependency trước khi xóa.
+Do not delete a pipeline that is still referenced by `default_pipeline`, `final_pipeline`, or another `pipeline` processor. Check dependencies before deleting.
 
-## 14. Quyền và bảo mật
+## 14. Permissions and security
 
-Người tạo/quản lý ingest pipeline cần quyền quản trị tương ứng với pipeline và index settings. Ứng dụng ghi document cần quyền ghi vào index và quyền sử dụng pipeline theo cấu hình bảo mật của cluster.
+Users who create/manage ingest pipelines need administrative privileges for pipelines and index settings. Applications writing documents need index write privileges and permission to use pipelines according to cluster security settings.
 
-Một số nguyên tắc:
+Principles:
 
-- Không cho client không tin cậy tự chọn pipeline tùy ý nếu pipeline có thể sửa dữ liệu ngoài phạm vi.
-- Không nhận Painless source tùy ý từ request người dùng.
-- Giới hạn quyền quản lý pipeline cho nhóm vận hành phù hợp.
-- Kiểm tra tenant và field nhạy cảm trước khi index.
-- Không coi ingest pipeline là cơ chế authorization duy nhất.
-- Tránh ghi token, thông tin cá nhân hoặc bí mật vào ingest_error.
+- Do not allow untrusted clients to choose arbitrary pipelines if those pipelines could alter data out of scope.
+- Do not accept arbitrary Painless `source` from user requests.
+- Restrict pipeline management permissions to the appropriate operations team.
+- Validate tenants and sensitive fields before indexing.
+- Do not treat ingest pipelines as the sole authorization mechanism.
+- Avoid writing tokens, personal data, or secrets into `ingest_error`.
 
-Final pipeline hữu ích để thực thi quy tắc chung ở tầng index, nhưng vẫn cần mapping, role và chính sách truy cập phù hợp.
+Final pipelines are useful for enforcing shared rules at the index tier, yet proper mappings, roles, and access policies are still necessary.
 
-## 15. Hiệu năng và vận hành
+## 15. Performance and operations
 
-Mỗi processor làm tăng công việc trên đường ingest. Pipeline dài hoặc script nặng có thể giảm throughput và tăng latency ghi.
+Every processor adds work along the ingest path. Long pipelines or heavy scripts can reduce throughput and increase write latency.
 
-### 15.1. Giữ processor đơn giản
+### 15.1. Keep processors simple
 
-- Ưu tiên processor có sẵn cho thao tác chuẩn hóa phổ biến.
-- Chỉ dùng script khi processor có sẵn không đáp ứng được.
-- Tránh vòng lặp lớn hoặc truy cập cấu trúc lồng sâu không cần thiết.
-- Không gọi external service đồng bộ từ mỗi document.
-- Chỉ thêm field thực sự cần cho search/reporting.
+- Prefer built-in processors for common normalization operations.
+- Use `script` only when built-in processors cannot meet requirements.
+- Avoid large loops or unnecessary deep nested access.
+- Never call external services synchronously for every document.
+- Only add fields genuinely needed for search or reporting.
 
-### 15.2. Tái sử dụng pipeline
+### 15.2. Reusing pipelines
 
-Dùng pipeline processor để gọi pipeline chung thay vì sao chép cùng logic vào nhiều pipeline. Khi thay đổi logic chung, kiểm thử tất cả pipeline phụ thuộc trước khi chuyển version.
+Use the `pipeline` processor to invoke a shared pipeline instead of duplicating the same logic across multiple pipelines. When modifying shared logic, test all dependent pipelines before switching versions.
 
-### 15.3. Theo dõi lỗi và throughput
+### 15.3. Monitoring errors and throughput
 
-Theo dõi:
+Monitor:
 
-- Tỷ lệ item bulk thất bại.
-- Processor/pipeline gây lỗi.
-- Ingest throughput và latency.
-- Thời gian xử lý script.
-- Kích thước document sau enrich.
-- Tỷ lệ document bị đưa vào trạng thái needs_review.
+- Bulk item failure rate.
+- Processors/pipelines causing errors.
+- Ingest throughput and latency.
+- Script processing time.
+- Document size after enrichment.
+- Percentage of documents marked `needs_review`.
 
-### 15.4. Pipeline không chạy lại trên document cũ
+### 15.4. Pipelines do not re-run on older documents
 
-Đổi default/final pipeline chỉ tác động lần ghi tiếp theo. Nếu cần áp dụng logic mới cho document đã có, dùng reindex hoặc update-by-query với thiết kế pipeline phù hợp và kiểm thử trên tập nhỏ trước.
+Changing default/final pipelines affects only subsequent writes. To apply new logic to existing documents, use `reindex` or `update-by-query` with an appropriate pipeline design and test on a small dataset first.
 
-## 16. Java API Client và Spring Data Elasticsearch
+## 16. Java API Client and Spring Data Elasticsearch
 
-Với Java API Client, request Index có thể chỉ định pipeline bằng builder pipeline(...). Ví dụ:
+With the Java API Client, an `IndexRequest` can specify a pipeline using the `.pipeline(...)` builder method. Example:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -740,112 +740,112 @@ public class OrderIngestService {
 }
 ```
 
-Request này chỉ định orders-partner-v1. Pipeline đó gọi orders-common-v1; final pipeline được cấu hình ở index orders vẫn chạy sau cùng.
+This request specifies `orders-partner-v1`. That pipeline calls `orders-common-v1`; the final pipeline configured on the `orders` index still runs afterward.
 
-Nếu bỏ .pipeline(...), index.default_pipeline sẽ được dùng. Nếu cần bỏ qua default pipeline, có thể chỉ định .pipeline("_none"), nhưng final pipeline vẫn chạy.
+If `.pipeline(...)` is omitted, `index.default_pipeline` is used. If you need to skip the default pipeline, specify `.pipeline("_none")`, though the final pipeline still runs.
 
-Với Spring Data Elasticsearch, có thể dùng IndexQuery/ElasticsearchOperations hoặc API phù hợp phiên bản để ghi document. Nếu abstraction không expose tham số pipeline cần thiết, dùng Elasticsearch Java API Client trực tiếp cho thao tác ghi này. Hãy xác nhận request thực tế có pipeline ID mong muốn.
+With Spring Data Elasticsearch, you can use `IndexQuery`/`ElasticsearchOperations` or the version-appropriate API to write documents. If the abstraction does not expose the needed `pipeline` parameter, use the Elasticsearch Java API Client directly for that write operation. Verify that actual outgoing requests carry the intended pipeline ID.
 
-### 16.1. Bulk trong ứng dụng
+### 16.1. Bulk in applications
 
-Khi gửi bulk, chọn pipeline ở cấp Bulk request nếu mọi item dùng chung pipeline. Nếu các nhóm document cần logic khác nhau, chia thành các bulk request theo pipeline hoặc thiết kế một pipeline điều phối có điều kiện rõ ràng.
+When sending bulk requests, select the pipeline at the Bulk request level if all items share one pipeline. If groups of documents require different logic, split into separate bulk requests per pipeline or design an orchestrating pipeline with clear conditions.
 
-Sau bulk, luôn đọc item errors thay vì chỉ kiểm tra exception của request. Với lỗi ingest, cần lưu lại ID và lý do của item thất bại để xử lý lại an toàn.
+After a bulk call, always read item errors instead of relying solely on request exceptions. For ingest failures, preserve the IDs and reasons of failed items for safe reprocessing.
 
-## 17. Quy trình kiểm thử end-to-end
+## 17. End-to-end testing workflow
 
-Trước khi đưa pipeline vào production:
+Before rolling a pipeline out to production:
 
-1. Đọc mapping và xác nhận kiểu field đầu ra.
-2. Tạo pipeline chung và simulate với document hợp lệ.
-3. Simulate pipeline riêng có gọi pipeline chung.
-4. Simulate final pipeline với document đủ field.
-5. Simulate final pipeline với document thiếu field bắt buộc.
-6. Tạo index staging có default_pipeline và final_pipeline.
-7. Ghi document không chỉ định pipeline.
-8. Ghi document có request pipeline.
-9. Ghi document với pipeline=_none và xác nhận final pipeline vẫn chạy.
-10. Gửi bulk có nhiều item, trong đó một item cố ý lỗi.
-11. Kiểm tra GET document và bulk item response.
-12. Đo ingest throughput trước/sau khi bật pipeline.
+1. Inspect the mapping and confirm output field types.
+2. Create the shared pipeline and simulate with valid documents.
+3. Simulate specialized pipelines calling the shared pipeline.
+4. Simulate the final pipeline with complete documents.
+5. Simulate the final pipeline with documents missing required fields.
+6. Create a staging index configured with `default_pipeline` and `final_pipeline`.
+7. Write a document without specifying a pipeline.
+8. Write a document with a request pipeline.
+9. Write a document with `pipeline=_none` and confirm the final pipeline still runs.
+10. Send a bulk request with multiple items, including one intentionally invalid item.
+11. Inspect GET document results and bulk item responses.
+12. Measure ingest throughput before and after enabling the pipelines.
 
-Tách các trường hợp thử nghiệm để xác định rõ pipeline nào đã chạy. Dùng field như ingest_source, priority và schema_version trong lab để quan sát kết quả.
+Isolate test cases to verify clearly which pipelines executed. Use fields like `ingest_source`, `priority`, and `schema_version` in the lab to observe outcomes.
 
-## 18. Bài tập thực hành
+## 18. Practice exercises
 
-### Bài 1 — Default pipeline
+### Exercise 1 — Default pipeline
 
-Tạo pipeline chuẩn hóa category, convert amount và set ingested_at. Gắn nó làm default pipeline rồi index document không có tham số pipeline.
+Create a pipeline normalizing `category`, converting `amount`, and setting `ingested_at`. Attach it as the default pipeline and index a document without a `pipeline` parameter.
 
-**Kết quả mong đợi:** document được chuẩn hóa tự động.
+**Expected result:** the document is normalized automatically.
 
-### Bài 2 — Final pipeline
+### Exercise 2 — Final pipeline
 
-Tạo final pipeline đặt schema_version và fail nếu thiếu order_id. Index document hợp lệ và document thiếu order_id.
+Create a final pipeline setting `schema_version` and failing if `order_id` is missing. Index both a valid document and a document missing `order_id`.
 
-**Kết quả mong đợi:** document hợp lệ được index; document sai bị từ chối.
+**Expected result:** valid document is indexed; invalid document is rejected.
 
-### Bài 3 — Request pipeline
+### Exercise 3 — Request pipeline
 
-Tạo pipeline riêng cho partner, chỉ định nó trong Index API. Xác nhận default pipeline không tự chạy.
+Create a partner-specific pipeline and pass it in the Index API. Confirm the default pipeline does not run automatically.
 
-**Kết quả mong đợi:** hiểu request pipeline thay thế default pipeline.
+**Expected result:** understand that a request pipeline replaces the default pipeline.
 
-### Bài 4 — Pipeline processor
+### Exercise 4 — Pipeline processor
 
-Sửa pipeline partner để gọi pipeline common bằng processor pipeline.
+Update the partner pipeline to call the common pipeline using the `pipeline` processor.
 
-**Kết quả mong đợi:** tái sử dụng logic chung mà vẫn có xử lý riêng.
+**Expected result:** reuse shared logic while keeping specialized processing.
 
-### Bài 5 — pipeline=_none
+### Exercise 5 — pipeline=_none
 
-Index document với pipeline=_none. Kiểm tra default bị bỏ qua và final vẫn chạy.
+Index a document with `pipeline=_none`. Verify that the default pipeline is skipped while the final pipeline still runs.
 
-**Kết quả mong đợi:** phân biệt bỏ qua default với vô hiệu hóa final.
+**Expected result:** distinguish skipping the default pipeline from disabling the final pipeline.
 
-### Bài 6 — Bulk API
+### Exercise 6 — Bulk API
 
-Gửi hai document bằng Bulk API có pipeline query parameter. Một document thiếu field bắt buộc để final pipeline từ chối.
+Send two documents via the Bulk API with the `pipeline` query parameter. Make one document miss a required field so the final pipeline rejects it.
 
-**Kết quả mong đợi:** đọc errors và trạng thái từng item.
+**Expected result:** inspect `errors` and each item's status.
 
-### Bài 7 — Simulate
+### Exercise 7 — Simulate
 
-Chạy simulate cho pipeline common, partner và final với dữ liệu hợp lệ/không hợp lệ.
+Run simulate on the common, partner, and final pipelines with valid and invalid data.
 
-**Kết quả mong đợi:** kiểm tra từng processor mà không ghi dữ liệu vào index.
+**Expected result:** inspect every processor without writing data to an index.
 
-### Bài 8 — Java integration
+### Exercise 8 — Java integration
 
-Viết service index partner order bằng Java API Client với pipeline ID. Thử bỏ pipeline parameter để quan sát default pipeline.
+Write a service indexing partner orders via the Java API Client with a pipeline ID. Try omitting the `pipeline` parameter to observe the default pipeline.
 
-**Kết quả mong đợi:** hiểu cách request từ ứng dụng chọn pipeline.
+**Expected result:** understand how application requests select pipelines.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-1. Ingest pipeline là gì?
-2. Processor thực hiện vai trò gì?
-3. Default pipeline được chọn trong trường hợp nào?
-4. Final pipeline chạy ở thời điểm nào?
-5. Request pipeline có thay thế default pipeline không?
-6. Request pipeline có bỏ qua final pipeline không?
-7. pipeline=_none có tác dụng gì?
-8. Làm sao gọi pipeline chung từ pipeline riêng?
-9. Thứ tự processor trong một pipeline có quan trọng không?
-10. index.default_pipeline và index.final_pipeline được cấu hình ở đâu?
-11. Đổi setting pipeline có xử lý lại document cũ không?
-12. Simulate API có ghi document vào index không?
-13. Simulate một pipeline cụ thể có tự chạy final pipeline của index không?
-14. on_failure và ignore_failure khác nhau thế nào?
-15. Vì sao final validation không nên nuốt lỗi?
-16. Bulk API báo lỗi ingest ở đâu?
-17. Vì sao HTTP 200 không đảm bảo mọi bulk item thành công?
-18. Pipeline processor giúp giảm trùng lặp thế nào?
-19. Nên version hóa pipeline ID ra sao?
-20. Cần kiểm thử những trường hợp nào trước production?
+1. What is an ingest pipeline?
+2. What role do processors play?
+3. Under what conditions is the default pipeline chosen?
+4. When does the final pipeline run?
+5. Does a request pipeline replace the default pipeline?
+6. Does a request pipeline bypass the final pipeline?
+7. What does `pipeline=_none` do?
+8. How do you invoke a shared pipeline from a specialized pipeline?
+9. Does processor order inside a pipeline matter?
+10. Where are `index.default_pipeline` and `index.final_pipeline` configured?
+11. Does changing pipeline settings reprocess older documents?
+12. Does the Simulate API write documents to an index?
+13. Does simulating a specific pipeline automatically run the index's final pipeline?
+14. How do `on_failure` and `ignore_failure` differ?
+15. Why should final validation not swallow errors?
+16. Where does the Bulk API report ingest errors?
+17. Why does HTTP 200 not guarantee all bulk items succeeded?
+18. How does the `pipeline` processor reduce duplication?
+19. How should pipeline IDs be versioned?
+20. What cases should be tested before production?
 
-## 20. Ghi nhớ
+## 20. Key takeaways
 
-Default pipeline chạy khi request không chỉ định pipeline khác. Request pipeline thay thế default pipeline cho request đó. Final pipeline chạy sau pipeline đã chọn và không thể bị request ghi đè hoặc bỏ qua bằng pipeline=_none. Nếu pipeline riêng cần dùng bước chuẩn hóa chung, hãy gọi pipeline chung bằng processor pipeline.
+The default pipeline runs when a request does not specify another pipeline. A request pipeline replaces the default pipeline for that request. The final pipeline runs after the selected pipeline and cannot be overridden or skipped by a request using `pipeline=_none`. If a specialized pipeline needs shared normalization steps, invoke the shared pipeline via the `pipeline` processor.
 
-Hãy mô phỏng từng pipeline trước khi ghi, kiểm tra lỗi từng item trong Bulk API, version hóa pipeline ID và đo chi phí ingest. Thay đổi pipeline chỉ tác động document được ghi sau đó; muốn áp dụng cho dữ liệu cũ cần quy trình reindex/update có kiểm soát.
+Simulate each pipeline before writing, check per-item errors in the Bulk API, version pipeline IDs, and measure ingest costs. Pipeline changes affect only subsequently written documents; applying changes to older data requires a controlled reindex or update process.

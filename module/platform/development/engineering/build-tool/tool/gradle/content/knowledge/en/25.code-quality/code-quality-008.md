@@ -1,38 +1,38 @@
-# Quản lý cấu hình dùng chung, baseline và ngoại lệ có giải thích trong chất lượng mã Gradle
+# Managing Shared Configuration, Baselines, and Justified Exceptions in Gradle Code Quality
 
-## 1. Mục tiêu và bối cảnh
+## 1. Goals and context
 
-Trong một dự án Java nhỏ, mỗi module có thể tự đặt vài quy tắc chất lượng mã. Nhưng khi codebase có hàng chục subprojects, việc để mỗi nơi dùng **phiên bản công cụ, ruleset, mức độ nghiêm khắc và danh sách ngoại lệ khác nhau** tạo ra nhiều vấn đề:
+In a small Java project, each module can define a few code quality rules on its own. Once a codebase grows to dozens of subprojects, letting each one use **different tool versions, rulesets, strictness levels, and exception lists** creates several problems:
 
-- Module A dùng Checkstyle 10.x, module B dùng bản khác nên cùng một file Java có thể được đánh giá khác nhau.
-- Một nhóm vô tình bật `ignoreFailures = true` để build xanh, trong khi CI không còn chặn lỗi mới.
-- Một ruleset mới phát hiện hàng nghìn lỗi cũ; nếu bật fail toàn bộ ngay, nhóm không thể nâng cấp dần.
-- Một suppression được thêm mà không có lý do hoặc người chịu trách nhiệm, rồi tồn tại vĩnh viễn.
-- PR cải tiến code ở module mới bị làm khó, nhưng những đoạn legacy nguy hiểm lại được miễn trừ quá rộng.
-- Một rule bị tắt trên toàn repository chỉ vì một package cũ chưa sẵn sàng sửa.
+- Module A uses Checkstyle 10.x while module B uses another version, so the same Java file gets evaluated differently.
+- One team accidentally enables `ignoreFailures = true` to get a green build, leaving CI unable to block new defects.
+- A new ruleset uncovers thousands of pre-existing violations; enabling failures globally immediately prevents gradual upgrades.
+- A suppression is added without rationale or an owner and remains forever.
+- PRs improving code in new modules face strict checks, while risky legacy code receives overly broad exemptions.
+- A rule gets disabled across the entire repository just because one legacy package isn't ready to be fixed.
 
-Để giải quyết, cần kết hợp ba lớp quản trị:
+Solving this requires combining three governance layers:
 
-1. **Cấu hình dùng chung (shared configuration)**: một nguồn chuẩn cho tool version, rules, Gradle tasks, reports và chính sách CI.
-2. **Baseline (đường cơ sở)**: ảnh chụp hoặc danh mục **những vi phạm đã tồn tại và được chấp nhận tạm thời** tại thời điểm bắt đầu áp dụng chính sách; từ đó theo dõi không tăng thêm nợ kỹ thuật.
-3. **Ngoại lệ có giải thích (documented exceptions)**: suppression/exclusion có **phạm vi nhỏ, lý do, chủ sở hữu, ticket và điều kiện xem xét/xóa**; không phải tắt kiểm tra vô thời hạn.
+1. **Shared configuration**: a single source of truth for tool versions, rules, Gradle tasks, reports, and CI policies.
+2. **Baseline**: a snapshot or inventory of **pre-existing violations temporarily accepted** when the policy is introduced, ensuring technical debt does not grow further.
+3. **Documented exceptions**: suppressions/exclusions with **narrow scope, rationale, owner, ticket, and review/removal criteria**, rather than disabling checks indefinitely.
 
-Bài học thuộc chủ đề **Chất lượng mã** của Build Tool Gradle. Các ví dụ dùng **Groovy DSL**, Java 17, core plugins `java`, `checkstyle`, `pmd` và các lệnh Gradle Wrapper. Phần thực hành chính là **project Java 17 chạy được** với Checkstyle: một file legacy cố tình vi phạm `AvoidStarImport`, suppression chỉ nhắm file/rule đó và một test JUnit Jupiter. Những ví dụ convention plugin và PMD được ghi rõ là **mẫu mở rộng cho multi-project**, không phải thành phần bắt buộc của project demo.
+This lesson belongs to the **Code Quality** topic of Build Tool Gradle. Examples use **Groovy DSL**, Java 17, core plugins `java`, `checkstyle`, `pmd`, and Gradle Wrapper commands. The main hands-on section is a **runnable Java 17 project** with Checkstyle: one legacy file intentionally violating `AvoidStarImport`, a suppression targeting solely that file/rule, and a JUnit Jupiter test. Convention plugin and PMD examples are clearly marked as **multi-project extension patterns**, not mandatory pieces of the demo project.
 
-Sau bài, bạn sẽ biết quản lý một bộ quy tắc nhất quán cho nhiều modules, tạo và thu hẹp baseline, review một ngoại lệ, vận hành CI chặn lỗi mới và phân biệt baseline ở cấp tổ chức với khả năng kỹ thuật thật sự của từng công cụ.
+After this lesson, you will know how to manage a consistent ruleset across modules, create and shrink a baseline, review exceptions, operate CI to block new defects, and distinguish organizational baselines from each tool's actual technical capabilities.
 
-## 2. Các công cụ chất lượng mã trong Gradle
+## 2. Code quality tools in Gradle
 
-| Công cụ | Mục đích | Tích hợp Gradle | Những gì không nên nhầm |
+| Tool | Purpose | Gradle Integration | Common Misconceptions |
 | --- | --- | --- | --- |
-| **Checkstyle** | Kiểm tra Java coding conventions, imports, formatting/rules cú pháp | Core plugin `id 'checkstyle'` | Không thay Java compiler hoặc tests |
-| **PMD** | Phát hiện code smells, error-prone patterns, maintainability issues | Core plugin `id 'pmd'` | Không mặc định biết mọi bug runtime |
-| **SpotBugs** | Phân tích bytecode để tìm bug patterns | Plugin cộng đồng `com.github.spotbugs` với version được pin | Không phải core Gradle plugin; cần cấu hình riêng |
-| **JaCoCo** | Thu thập code coverage từ test executions | Core plugin `id 'jacoco'` | Coverage cao không chứng minh logic đúng |
-| **SonarQube/SonarCloud** | Tổng hợp nhiều chỉ số và quality gates, có khái niệm new code | Plugin/dịch vụ bên ngoài | Không đồng nhất quality gate server với task `check` |
-| **JUnit Jupiter** | Kiểm tra hành vi bằng automated tests | Java `test` task + JUnit dependencies | Test pass không tự chứng minh code tuân coding style |
+| **Checkstyle** | Checks Java coding conventions, imports, formatting/syntax rules | Core plugin `id 'checkstyle'` | Does not replace the Java compiler or tests |
+| **PMD** | Detects code smells, error-prone patterns, maintainability issues | Core plugin `id 'pmd'` | Does not automatically catch all runtime bugs |
+| **SpotBugs** | Analyzes bytecode for bug patterns | Community plugin `com.github.spotbugs` with pinned version | Not a core Gradle plugin; requires dedicated setup |
+| **JaCoCo** | Collects code coverage from test executions | Core plugin `id 'jacoco'` | High coverage does not prove logic is correct |
+| **SonarQube/SonarCloud** | Aggregates metrics and quality gates, with a new-code concept | External plugin/service | Server quality gate is not identical to the `check` task |
+| **JUnit Jupiter** | Verifies behavior via automated tests | Java `test` task + JUnit dependencies | Passing tests do not prove coding style compliance |
 
-Một code-quality pipeline thường gồm:
+A typical code-quality pipeline looks like:
 
 ~~~text
 Java source changes
@@ -57,11 +57,11 @@ Java source changes
                         Merge eligible                 Fix / explain exception
 ~~~
 
-Sơ đồ thể hiện các bước **mang tính khái niệm**, không khẳng định mọi plugin tự áp dụng hoặc mọi task đều chạy song song. Theo Gradle Java plugin, `check` là lifecycle task để tập hợp verification; Checkstyle/PMD core plugins gắn các task tương ứng vào `check` khi được áp dụng. Nếu dùng SpotBugs hoặc dịch vụ khác, cần kiểm tra cách plugin cụ thể nối vào task graph.
+The diagram illustrates **conceptual** steps and does not claim every plugin is applied automatically or all tasks run in parallel. Per Gradle's Java plugin, `check` is the lifecycle task aggregating verification; Checkstyle/PMD core plugins attach their tasks to `check` when applied. For SpotBugs or external services, check how each specific plugin wires into the task graph.
 
-### 2.1. Checkstyle và PMD có task nào?
+### 2.1. Which tasks do Checkstyle and PMD provide?
 
-Khi áp dụng `java`, `checkstyle` và `pmd`:
+When applying `java`, `checkstyle`, and `pmd`:
 
 ~~~groovy
 plugins {
@@ -71,43 +71,43 @@ plugins {
 }
 ~~~
 
-thường có các task sau:
+the following tasks typically exist:
 
-| Task | Phạm vi | Quan hệ |
+| Task | Scope | Relationship |
 | --- | --- | --- |
-| `checkstyleMain` | Java sources thuộc `main` | Checkstyle plugin đăng ký và gắn vào `check` |
-| `checkstyleTest` | Java sources thuộc `test` | Tương tự |
-| `pmdMain` | Java sources thuộc `main` | PMD plugin đăng ký và gắn vào `check` |
-| `pmdTest` | Java sources thuộc `test` | Tương tự |
-| `test` | Chạy unit tests | Java plugin gắn vào `check` |
-| `check` | Verification lifecycle | Gọi những kiểm tra được nối vào graph |
-| `build` | `assemble` + `check` | Build thường có cả packaging và verification |
+| `checkstyleMain` | Java sources in `main` | Registered by Checkstyle plugin and wired to `check` |
+| `checkstyleTest` | Java sources in `test` | Same |
+| `pmdMain` | Java sources in `main` | Registered by PMD plugin and wired to `check` |
+| `pmdTest` | Java sources in `test` | Same |
+| `test` | Runs unit tests | Wired to `check` by Java plugin |
+| `check` | Verification lifecycle | Invokes checks wired into the graph |
+| `build` | `assemble` + `check` | Build normally includes both packaging and verification |
 
-Checkstyle `checkstyleMain` theo Java plugin phụ thuộc `classes`, `checkstyleTest` phụ thuộc `testClasses`. PMD tasks có mô hình riêng; không tự giả định các mối quan hệ hoàn toàn giống Checkstyle ở mọi version. Hãy xem `./gradlew check --dry-run` trong chính build.
+Per the Java plugin, Checkstyle's `checkstyleMain` depends on `classes` and `checkstyleTest` depends on `testClasses`. PMD tasks follow their own model; never assume identical wiring across every version. Inspect `./gradlew check --dry-run` in your actual build.
 
-**Không có một tác vụ Gradle core tên `baseline` dùng chung cho tất cả công cụ.** Checkstyle dùng suppression XML; PMD dùng rulesets và suppression/exclusion cơ chế riêng; SpotBugs dùng exclude filter; các hệ thống khác có snapshot, issue history hoặc new-code baseline. Cần xác định chính xác tool và version trước khi thiết kế baseline.
+**There is no unified core Gradle `baseline` task shared across all tools.** Checkstyle uses suppression XML; PMD uses rulesets and its own suppression/exclusion mechanisms; SpotBugs uses exclude filters; other platforms provide snapshots, issue histories, or new-code baselines. Identify the exact tool and version before designing a baseline.
 
-## 3. Cấu hình dùng chung gồm những gì?
+## 3. What does shared configuration include?
 
-Một **quality policy** có thể được biểu diễn như sau:
+A **quality policy** can be broken down as follows:
 
-| Lớp | Dữ liệu nên được chuẩn hóa | Nơi lưu |
+| Layer | Data to Standardize | Where Stored |
 | --- | --- | --- |
-| Công cụ | Checkstyle/PMD/SpotBugs/plugin versions | Convention plugin hoặc Gradle build configuration |
-| Ruleset | Quy tắc nào bật, severity, threshold | `config/checkstyle/checkstyle.xml`, `config/pmd/ruleset.xml` |
-| Task wiring | Source sets nào được quét, report formats, failure policy | Convention plugin hoặc shared Gradle logic |
-| Ngoại lệ | File/rule được miễn, lý do, owner, issue, kỳ xem xét | `suppressions.xml` hoặc tool-specific config |
-| Baseline | Danh mục findings cũ và mốc đo, số lỗi theo rule/module | File quản trị có review hoặc issue tracker |
-| CI | Commands thực thi, fail condition, review diff | CI workflow trong Git |
-| Review | Ai có quyền approve thay đổi policy và suppression | CODEOWNERS/pull request policy |
+| Tools | Checkstyle/PMD/SpotBugs/plugin versions | Convention plugin or Gradle build configuration |
+| Rulesets | Enabled rules, severities, thresholds | `config/checkstyle/checkstyle.xml`, `config/pmd/ruleset.xml` |
+| Task wiring | Scanned source sets, report formats, failure policy | Convention plugin or shared Gradle logic |
+| Exceptions | Exempted file/rule, rationale, owner, issue, review period | `suppressions.xml` or tool-specific config |
+| Baseline | Inventory of legacy findings and snapshots, counts per rule/module | Reviewed governance file or issue tracker |
+| CI | Execution commands, failure conditions, diff review | CI workflow in Git |
+| Review | Who has approval authority for policy and suppression changes | `CODEOWNERS`/pull request policy |
 
-**Nguyên tắc:** code và quality configuration cần cùng phiên bản trong Git. Nếu PR thay một rule, mọi người phải thấy rule diff và tác động đến modules trong cùng review. Không dùng một đường dẫn cá nhân trên máy developer làm nguồn mặc định cho ruleset ở CI.
+**Principle:** code and quality configuration must be versioned together in Git. When a PR changes a rule, everyone should see the rule diff and its impact across modules in the same review. Never rely on a personal path on a developer's machine as CI's default ruleset source.
 
-### 3.1. Pin cả phiên bản công cụ và ruleset
+### 3.1. Pin both tool versions and rulesets
 
-Checkstyle/PMD có thể thay đổi default rules hoặc cách phát hiện lỗi qua các releases. Khi tool version trôi độc lập với code và rules, cùng một commit có thể pass hôm nay nhưng fail sau khi CI nâng tool.
+Checkstyle/PMD can alter default rules or detection behavior across releases. If tool versions drift independently of code and rules, the same commit can pass today and fail tomorrow after CI upgrades the tool.
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
 ~~~groovy
 checkstyle {
@@ -119,27 +119,27 @@ pmd {
 }
 ~~~
 
-Đây là **trích đoạn mở rộng** yêu cầu đã áp dụng hai plugins. Hai version là ví dụ **được chọn có chủ đích** để tương thích Java 17, không phải tuyên bố chúng là bản mới nhất ở mọi thời điểm.
+This is an **extension snippet** requiring both plugins to be applied. Both versions are **deliberately chosen examples** compatible with Java 17, not claims that they are always the latest releases.
 
-Nên kiểm tra ba thay đổi riêng trong PR update tool:
+Check three things separately in tool-upgrade PRs:
 
-1. Tool/plugin version thay đổi gì?
-2. Rule IDs, messages hoặc engine behavior có đổi?
-3. Những findings mới nào do **công cụ mới** phát hiện thay vì do **code mới** gây ra?
+1. What changed in the tool/plugin version?
+2. Did rule IDs, messages, or engine behavior change?
+3. Which new findings are caused by the **newer tool** rather than **new code**?
 
-Không đổ mọi finding mới cho người sửa code nếu chính policy đã thay. Nhưng cũng không tự động chấp nhận findings mới mà không review mức độ rủi ro.
+Do not blame code authors for every new finding if the policy itself changed. Equally, do not rubber-stamp new findings without reviewing their risk.
 
-### 3.2. Quy tắc fail phải rõ ràng
+### 3.2. Failure rules must be explicit
 
-Trong Checkstyle, `ignoreFailures = false` có nghĩa không âm thầm bỏ qua violations. Có thể dùng `maxErrors`/`maxWarnings` để đặt ngưỡng cho reporting level. Không nên đặt `ignoreFailures = true` trên toàn build chỉ để baseline một vài lỗi legacy.
+In Checkstyle, `ignoreFailures = false` prevents silently ignoring violations. Use `maxErrors`/`maxWarnings` to set reporting-level thresholds. Never set `ignoreFailures = true` build-wide merely to baseline a handful of legacy errors.
 
-Trong PMD, cũng có `ignoreFailures`. Khi có nhiều tool, phải hiểu **mỗi plugin có failure policy riêng**; đặt nghiêm ở Checkstyle không tự buộc PMD hoặc test coverage tuân cùng quy tắc.
+PMD also has `ignoreFailures`. With multiple tools, understand that **each plugin has its own failure policy**; configuring Checkstyle strictly does not force PMD or test coverage to obey the same behavior.
 
-Baseline được thiết kế để quản lý **nợ chất lượng cũ**, chứ không phải tắt khả năng phát hiện và báo lỗi trong code mới.
+Baselines are designed to manage **legacy quality debt**, not to turn off detection and reporting in new code.
 
-## 4. Dùng chung file rules qua nhiều modules
+## 4. Sharing rule files across multiple modules
 
-Một monorepo Java có thể có cấu trúc:
+A Java monorepo can be structured as:
 
 ~~~text
 quality-monorepo/
@@ -161,9 +161,9 @@ quality-monorepo/
     └── build.gradle
 ~~~
 
-Các file rules được giữ **một bản ở root của repository**. Một convention plugin dùng chung khai báo plugin versions, ruleset location và task policy, rồi mỗi Java module chỉ áp dụng convention plugin tương ứng.
+Rule files live as **a single copy at the repository root**. A shared convention plugin declares plugin versions, ruleset locations, and task policies, and each Java module simply applies that convention plugin.
 
-Với Checkstyle, config directory có thể được chỉ định theo root:
+For Checkstyle, `configDirectory` can point to the root:
 
 ~~~groovy
 checkstyle {
@@ -173,9 +173,9 @@ checkstyle {
 }
 ~~~
 
-Checkstyle plugin của Gradle dùng `checkstyle.xml` trong `configDirectory` theo quy ước, đồng thời cung cấp biến `config_loc` để file XML tìm `suppressions.xml` cùng thư mục. Cách này giúp `:app` và `:library` dùng đúng **cùng một ruleset và suppression policy**, không phụ thuộc working directory của mỗi module.
+Gradle's Checkstyle plugin uses `checkstyle.xml` inside `configDirectory` by convention while exposing `config_loc` so the XML file can find `suppressions.xml` in the same directory. This guarantees `:app` and `:library` enforce the **exact same ruleset and suppression policy**, independent of each module's working directory.
 
-Với PMD, một trích đoạn cấu hình tương ứng:
+For PMD, a corresponding configuration snippet:
 
 ~~~groovy
 pmd {
@@ -187,11 +187,11 @@ pmd {
 }
 ~~~
 
-Đây là trích đoạn **khi plugin `pmd` đã được áp dụng**. `ruleSets = []` bỏ các built-in rulesets mặc định nếu muốn chỉ dùng custom ruleset; `ruleSetFiles` trỏ đến file ruleset được version-control. Không paste đoạn này vào dự án chưa có `config/pmd/ruleset.xml`.
+This snippet applies **when the `pmd` plugin is already applied**. `ruleSets = []` clears default built-in rulesets when using only a custom ruleset; `ruleSetFiles` points to the version-controlled ruleset file. Do not paste this into a project lacking `config/pmd/ruleset.xml`.
 
-### 4.1. Ví dụ ruleset PMD riêng
+### 4.1. Example custom PMD ruleset
 
-Một file PMD ruleset tối giản (mẫu cho PMD 7.x):
+A minimal PMD ruleset file (PMD 7.x template):
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -202,15 +202,15 @@ Một file PMD ruleset tối giản (mẫu cho PMD 7.x):
 </ruleset>
 ~~~
 
-Nếu PMD chạy với ruleset này, nó kiểm tra catch block rỗng trong Java source. PMD rules khác cũng có thể được thêm sau khi thử trên codebase, xem mức độ nhiễu và quyết định scope phù hợp. Đừng giả định XML Checkstyle và XML PMD có chung schema: cùng là XML, nhưng là **hai hệ thống rule khác nhau**.
+Running PMD with this ruleset checks for empty `catch` blocks in Java sources. Additional PMD rules can be added after testing on the codebase, assessing noise, and deciding scope. Never assume Checkstyle XML and PMD XML share a schema: both are XML, yet they belong to **two distinct rule systems**.
 
-### 4.2. Nên dùng convention plugin thay vì sao chép block ở mọi module
+### 4.2. Prefer convention plugins over copy-pasting blocks into every module
 
-Sao chép các block `checkstyle { }`/`pmd { }` vào 30 file `build.gradle` gây drift: một module thiếu rule, một module đổi version, một module bật ignore failures. Một **convention plugin** đóng gói thiết lập chung thành một plugin ID và áp dụng ở từng Java project.
+Copying `checkstyle { }`/`pmd { }` blocks into 30 `build.gradle` files causes drift: one module misses a rule, another changes a version, another enables `ignoreFailures`. A **convention plugin** packages shared settings under one plugin ID applied by each Java project.
 
-Trong Gradle, có thể dùng included build `build-logic` với precompiled script plugins. Ví dụ **kiến trúc multi-project minh họa**, không phải phần runnable single-project ở mục 8:
+In Gradle, you can use an included build `build-logic` with precompiled script plugins. **Illustrative multi-project architecture** (not the runnable single-project demo in section 8):
 
-`settings.gradle` của root:
+Root `settings.gradle`:
 
 ~~~groovy
 pluginManagement {
@@ -287,13 +287,13 @@ plugins {
 }
 ~~~
 
-**Giới hạn của ví dụ:** đây là bộ khung convention plugin. Để chạy thành một monorepo thực sự, phải tạo modules `app`/`library` hợp lệ, file PMD/Checkstyle thật, settings cần thiết, Java source và test configuration tương ứng. Phần này minh họa **nơi đặt policy** và **cách apply**, không cam kết một vài snippet riêng lẻ có thể chạy khi thiếu thư mục/file đi kèm.
+**Limitations of this example:** this is a convention plugin skeleton. To run as a real monorepo, you must create valid `app`/`library` modules, real PMD/Checkstyle files, required settings, Java sources, and test configuration. This section illustrates **where policy lives** and **how it is applied**, not standalone runnable snippets lacking accompanying directories/files.
 
-Lưu ý khi tách convention plugin thành included build: `rootProject` trong script plugin được apply vào một project thuộc **main build** là root của main build đó. Nếu hệ thống áp dụng convention này cho nhiều builds khác nhau, mỗi build cần cung cấp ruleset đúng đường dẫn/quy ước; không nên dùng absolute path của máy tác giả.
+Note when extracting a convention plugin into an included build: `rootProject` inside a script plugin applied to a project in the **main build** refers to that main build's root. If the convention plugin is shared across multiple separate builds, each build must supply rulesets at the expected path/convention; never hard-code an author's machine path.
 
-### 4.3. Khi nào không dùng `subprojects { }` ở root?
+### 4.3. When to avoid `subprojects { }` at the root
 
-Một lối viết nhanh:
+A quick shorthand:
 
 ~~~groovy
 subprojects {
@@ -301,128 +301,128 @@ subprojects {
 }
 ~~~
 
-không phải lúc nào sai, nhưng **cross-project configuration** có thể làm build logic khó module hóa và kém phù hợp với isolated projects, configuration cache hoặc mô hình build lớn. Với Java modules có policy thống nhất, convention plugin thường rõ ownership, dễ test và dễ áp dụng từng module hơn.
+is not always wrong, yet **cross-project configuration** makes build logic harder to modularize and aligns poorly with isolated projects, configuration cache, and large builds. For Java modules sharing a uniform policy, convention plugins offer clearer ownership, easier testing, and opt-in application per module.
 
-Nếu một module chứa generated Java source hoặc code từ bên thứ ba, không nhất thiết áp cùng mọi quy tắc như source nội bộ; nhưng ngoại lệ cần được mô tả tại policy/convention plugin thay vì âm thầm vô hiệu hóa toàn bộ quality checks.
+If one module contains generated Java sources or third-party code, it need not enforce the exact same rules as internal handwritten sources; document such exceptions inside the policy/convention plugin instead of silently disabling all quality checks.
 
-## 5. Baseline là gì và vì sao không có cờ baseline chung?
+## 5. What is a baseline and why is there no universal baseline flag?
 
-**Baseline** là **tập những vấn đề đã tồn tại trước khi bật/siết policy**, được ghi nhận có kiểm soát để đội phát triển có thể:
+A **baseline** is the **set of issues already present before enabling or tightening a policy**, recorded in a controlled way so the team can:
 
-- Chặn **vi phạm mới** ngay từ hôm nay.
-- Vẫn build được khi code legacy có những vi phạm đã được phân loại.
-- Nhìn thấy số lượng nợ chất lượng cũ thay vì giấu nó.
-- Thu hẹp số lượng/độ rộng ngoại lệ theo từng sprint.
-- Chuyển dần sang kiểm tra strict toàn bộ codebase.
+- Block **new violations** starting today.
+- Keep building while legacy code holds triaged violations.
+- Maintain visibility of legacy quality debt instead of hiding it.
+- Shrink exception count and scope sprint by sprint.
+- Transition gradually to strict repository-wide enforcement.
 
-Nhưng các tools khác nhau có khả năng khác nhau:
+However, different tools provide different capabilities:
 
-| Công cụ | Có sẵn một file baseline thống nhất của Gradle không? | Cách triển khai có thể |
+| Tool | Does Gradle provide a unified baseline file out of the box? | Possible Implementations |
 | --- | --- | --- |
-| Checkstyle | **Không** có baseline universal do Gradle cung cấp | Snapshot XML reports và suppression XML scoped |
-| PMD | **Không** có cờ Gradle `--baseline` dùng chung | Snapshot reports, rule exclusions hoặc PMD-specific suppressions; có thể dùng job so sánh delta |
-| SpotBugs | Không có cùng cơ chế với Checkstyle | Exclude filter và reports của plugin cụ thể |
-| SonarQube/SonarCloud | Dịch vụ có khái niệm new-code period/gate | Cấu hình trên dịch vụ theo project/branch |
-| JaCoCo | Coverage metric khác violation list | Threshold có lý do hoặc target tăng dần; task verification cần được nối phù hợp |
+| Checkstyle | **No** universal Gradle-provided baseline | Snapshotted XML reports and scoped suppression XML |
+| PMD | **No** shared Gradle `--baseline` flag | Snapshotted reports, rule exclusions, or PMD-specific suppressions; optional delta-comparison job |
+| SpotBugs | Different mechanism from Checkstyle | Exclude filters and plugin-specific reports |
+| SonarQube/SonarCloud | Service provides a new-code period/gate concept | Configured on the server per project/branch |
+| JaCoCo | Coverage metrics differ from violation lists | Justified thresholds or incremental targets; verification task must be wired |
 
-Không được trình bày `--baseline` hoặc `baselineFile` như một API chung của `checkstyle` và `pmd` Gradle core plugins. Phải đọc tài liệu tool thực tế trước khi dùng một tính năng baseline.
+Do not present `--baseline` or `baselineFile` as a universal API shared across `checkstyle` and `pmd` core Gradle plugins. Always check the documentation for the exact tool before relying on a baseline feature.
 
-### 5.1. Quy trình tạo baseline lần đầu
+### 5.1. Workflow for creating an initial baseline
 
-Ví dụ một Java repository đã có 700 Checkstyle findings. Quy trình an toàn:
+Suppose a Java repository already has 700 Checkstyle findings. A safe workflow:
 
-1. **Pin Checkstyle version và ruleset** để phép đo có thể lặp lại.
-2. Chạy phân tích trên một commit xác định, lưu XML/HTML reports cùng commit SHA, tool version, ruleset hash/phiên bản và scope của modules.
-3. Phân loại findings: lỗi quan trọng cần sửa ngay, lỗi có thể sửa tự động, lỗi legacy tạm chấp nhận.
-4. Tạo danh mục baseline những findings tạm chấp nhận, gắn issue, owner và mục tiêu xử lý.
-5. Chỉ tạo suppression/exclusion thật sự cần để **giữ strict gate cho lỗi mới**.
-6. Chạy strict check sau khi baseline đã tạo; đảm bảo code mới không được che bởi ngoại lệ quá rộng.
-7. Review baseline theo lịch, xóa ngoại lệ ngay khi vấn đề được sửa.
+1. **Pin Checkstyle version and ruleset** so measurements are reproducible.
+2. Run analysis on a fixed commit and archive XML/HTML reports alongside the commit SHA, tool version, ruleset hash/version, and module scope.
+3. Classify findings: critical bugs to fix immediately, auto-fixable issues, and legacy issues temporarily accepted.
+4. Create a baseline inventory of temporarily accepted findings with linked issues, owners, and target remediation dates.
+5. Add only the suppressions/exclusions strictly needed to **keep the strict gate active for new errors**.
+6. Run the strict check after creating the baseline; verify new code is not masked by overly broad exceptions.
+7. Review the baseline on schedule and remove exceptions immediately once issues are fixed.
 
-Một bảng baseline **minh họa**:
+An **illustrative** baseline table:
 
-| Module/file | Rule | Findings ban đầu | Owner | Issue | Kỳ xem lại |
+| Module/File | Rule | Initial Findings | Owner | Issue | Review Date |
 | --- | --- | ---: | --- | --- | --- |
 | `:legacy:src/main/java/demo/legacy/LegacyAdapter.java` | `AvoidStarImport` | 1 | Team Legacy | `QUAL-142` | 2027-03-31 |
 | `:backend:.../OldParser.java` | `EmptyBlock` | 2 | Team Backend | `QUAL-193` | 2027-02-28 |
 
-Những tên/issue/ngày trên chỉ là **ví dụ minh họa policy**, không phải dữ liệu nội bộ hay ticket có thật. Trong repository thực tế, baseline phải dựa trên reports được tạo và kiểm chứng trên đúng commit.
+These names, issues, and dates are **illustrative policy examples**, not real internal data or tickets. In real repositories, baselines must be derived from verified reports generated on an exact commit.
 
-### 5.2. Baseline khác suppression
+### 5.2. Baselines differ from suppressions
 
-- **Baseline** là thông tin về **những lỗi đã tồn tại**, có thể lưu ở báo cáo/CSV/issue tracker. Mục tiêu là quan sát và quản lý nợ kỹ thuật.
-- **Suppression** là rule kỹ thuật **không phát ra/fail một tập violations khớp điều kiện**. Nó có thể làm findings bị ẩn khỏi report.
-- **Exclusion** bỏ qua một số source files/package/task hoặc rules.
-- **Quality gate** quyết định build/PR có pass không theo rule và tiêu chí tổ chức.
+- **Baseline**: records information about **pre-existing issues**, stored in reports, CSVs, or an issue tracker. Its purpose is visibility and debt management.
+- **Suppression**: a technical rule that **prevents emitting or failing on matching violations**. It can hide findings from reports.
+- **Exclusion**: skips certain source files, packages, tasks, or rules.
+- **Quality gate**: decides whether a build/PR passes based on organizational rules and criteria.
 
-Không có bảo đảm “tôi đã tạo file baseline” sẽ tự làm Checkstyle chấp nhận violations. Ngược lại, nếu bạn suppress cả package, công cụ có thể không còn quan sát các lỗi mới trong package đó. Vì vậy baseline nên **độc lập** với thông số suppression và có phép đo định kỳ để biết debt còn bao nhiêu.
+Saying "I created a baseline file" does not automatically make Checkstyle tolerate violations. Conversely, suppressing an entire package may blind the tool to new errors inside that package. Therefore, keep baseline tracking **independent** of suppression mechanics and measure raw debt periodically.
 
-### 5.3. Khi nào chấp nhận baseline?
+### 5.3. When is accepting a baseline appropriate?
 
-Thường phù hợp khi đang áp dụng công cụ mới vào **legacy codebase lớn**, và việc sửa toàn bộ findings ngay lập tức có chi phí/rủi ro cao. Baseline phải có kế hoạch giảm dần.
+Usually when adopting a new tool on a **large legacy codebase**, where fixing all findings immediately carries high cost or risk. A baseline must always have a drawdown plan.
 
-Không nên baseline một lỗi nghiêm trọng mới xuất hiện chỉ vì “build đang đỏ”, nhất là lỗi có thể gây rò rỉ dữ liệu, unsafe deserialization, lỗi bảo mật hoặc API behavior nguy hiểm. Những trường hợp rủi ro cao nên có đánh giá/exception approval nghiêm ngặt hơn theo policy bảo mật.
+Never baseline a newly introduced critical defect simply because "the build is red"—especially issues risking data leaks, unsafe deserialization, security vulnerabilities, or dangerous API behavior. High-risk cases require stricter security review and exception approval.
 
-### 5.4. Baseline nên được đối chiếu thế nào?
+### 5.4. How should baselines be compared?
 
-Một số cách:
+Several approaches:
 
-- **Diff theo identities ổn định**: tool, rule ID, file path, vị trí gần đúng, hoặc fingerprint do analyzer phát ra. Chú ý line number có thể trôi khi thêm code.
-- **Per-rule/per-module budget**: số findings mới không vượt mức baseline; phải lưu baseline theo từng rule/module để tránh lỗi nghiêm trọng mới được “bù” bằng việc sửa lỗi nhẹ khác.
-- **Scope theo new/changed code**: PR gate kiểm tra chặt file/hunk mới, đồng thời job định kỳ phân tích toàn repo để tránh nợ tăng ở files khác.
-- **Suppression theo file/rule**: phù hợp một số legacy findings, nhưng thường che cả violations mới cùng rule trong cùng file; cần kết hợp review và kế hoạch loại bỏ.
+- **Diff by stable identities**: tool, rule ID, file path, approximate location, or analyzer-emitted fingerprint. Note that line numbers shift when code is added.
+- **Per-rule/per-module budgets**: new findings cannot exceed the baseline; store baselines per rule/module so new severe bugs cannot be "offset" by fixing minor issues elsewhere.
+- **Scope to new/changed code**: PR gates strictly check modified files/hunks, while scheduled jobs scan the entire repo to prevent debt creeping into untouched files.
+- **File/rule suppression**: works for certain legacy findings, though it often masks new violations of the same rule in that file; combine with code review and a removal plan.
 
-Một phép so sánh thô `totalViolations <= baselineCount` có lỗ hổng: bạn có thể sửa 5 lỗi định dạng nhưng thêm 5 bug patterns mới và tổng vẫn không đổi. Do đó cần kiểm **delta theo mức độ/rule/identity**, không chỉ so một số tổng.
+A naive comparison `totalViolations <= baselineCount` is flawed: you could fix 5 formatting issues while introducing 5 new bug patterns and leave the total unchanged. Always compare **deltas by severity, rule, and identity**, not just a single aggregate count.
 
-## 6. Ngoại lệ có giải thích: quy tắc bắt buộc
+## 6. Justified exceptions: mandatory rules
 
-Mỗi ngoại lệ cần trả lời:
+Every exception must answer:
 
-1. **Áp vào đâu?** Module, file, package, rule ID, và nếu tool hỗ trợ thì dòng/ID chính xác.
-2. **Vì sao?** Chẳng hạn legacy protocol, generated code, API compatibility, false positive đã xác minh.
-3. **Ai chịu trách nhiệm?** Người/nhóm ownership rõ ràng.
-4. **Có bằng chứng không?** Link issue/PR, phân tích false positive, report mẫu.
-5. **Bao giờ xem lại?** Kỳ hạn review hoặc điều kiện xóa suppression.
-6. **Rủi ro là gì?** Lỗi mới nào sẽ có thể bị che bởi suppression.
-7. **Điều kiện đóng ngoại lệ?** Refactor hoàn thành, upstream analyzer fix hoặc generated code chuyển scope.
+1. **Where does it apply?** Module, file, package, rule ID, and line/ID if supported by the tool.
+2. **Why?** For instance, legacy protocol constraints, generated code, API compatibility, or a verified false positive.
+3. **Who owns it?** Explicit person/team ownership.
+4. **What is the evidence?** Issue/PR link, false-positive analysis, sample report.
+5. **When will it be reviewed?** Review deadline or removal condition.
+6. **What is the risk?** Which new bugs could be masked by the suppression.
+7. **What closes the exception?** Completed refactor, upstream analyzer fix, or moving generated code out of scope.
 
-Một lý do kiểu “CI đỏ, bỏ qua” không đủ. Một exception thiếu owner và không có review date thường biến thành nợ kỹ thuật vô hạn.
+A reason like "CI was red, skipping" is unacceptable. An exception without an owner or review date routinely turns into permanent technical debt.
 
-### 6.1. Thứ tự xử lý trước khi suppress
+### 6.1. Order of action before suppressing
 
-Thường nên ưu tiên:
+Prefer this sequence:
 
-1. **Sửa code** nếu lỗi thực, dễ sửa và rủi ro thấp.
-2. **Điều chỉnh rule configuration** nếu chính sách chung thật sự sai cho cả codebase.
-3. **Xác minh false positive** bằng example cụ thể, tool version/changelog.
-4. **Scope ngoại lệ tối thiểu**: một rule/file/line thay vì toàn project.
-5. **Đưa về baseline có kiểm soát** khi nợ cũ chưa thể xử lý ngay.
-6. **Đặt lịch loại bỏ ngoại lệ**, kiểm tra lại sau khi tool upgrade hoặc code refactor.
+1. **Fix the code** if the defect is real, cheap to fix, and low risk.
+2. **Adjust rule configuration** if the general policy truly does not fit the codebase.
+3. **Verify false positives** using concrete examples and tool versions/changelogs.
+4. **Minimize exception scope**: a single rule/file/line rather than the whole project.
+5. **Record in a controlled baseline** when legacy debt cannot be fixed immediately.
+6. **Schedule exception removal**, re-checking after tool upgrades or code refactors.
 
-Không dùng `ignoreFailures = true` hoặc `exclude '**/*.java'` để thay cho một suppression đúng scope.
+Never use `ignoreFailures = true` or `exclude '**/*.java'` as a substitute for a properly scoped suppression.
 
-### 6.2. Những kiểu ngoại lệ dễ gây rủi ro
+### 6.2. High-risk exception anti-patterns
 
-| Cách làm | Rủi ro | Phương án tốt hơn |
+| Practice | Risk | Better Alternative |
 | --- | --- | --- |
-| Disable `checkstyleMain` toàn module | Code mới không được kiểm tra | File/rule-scoped suppression |
-| `ignoreFailures = true` mọi modules | Gate fail-open | Strict gate và exception được review |
-| Suppress toàn bộ `.*` rules | Che mọi violation | Chỉ rule thực sự có false positive/legacy debt |
-| Suppress cả package lớn | Lỗi mới trong package được che | Giảm scope theo file hoặc vị trí |
-| Dựa vào số dòng cứng | Chèn vài dòng làm suppression lệch | Stable identifier/path hoặc review khi line changes |
-| Không có thời hạn | Nợ tồn tại mãi | Review date và owner |
-| Chỉ dùng tổng số violation | Một lỗi mới có thể được bù bằng lỗi đã sửa | Delta theo rule/severity/fingerprint |
-| Không lưu config trong Git | Máy dev và CI khác policy | Version control và code review |
+| Disable `checkstyleMain` module-wide | New code goes unchecked | File/rule-scoped suppression |
+| `ignoreFailures = true` across modules | Fail-open gate | Strict gate with reviewed exceptions |
+| Suppress `.*` rules | Masks all violations | Suppress only the specific false positive/legacy rule |
+| Suppress an entire large package | New bugs in the package are hidden | Narrow scope to specific file or location |
+| Rely on brittle line numbers | Inserting lines shifts suppression off-target | Stable identifier/path or review on line edits |
+| No expiration | Debt persists indefinitely | Review date and owner |
+| Track only total violation count | A severe new bug can be masked by fixing a minor one | Delta by rule/severity/fingerprint |
+| Keep config outside Git | Developer and CI policies diverge | Version control and code review |
 
-## 7. Checkstyle suppression XML: một baseline kỹ thuật có giới hạn
+## 7. Checkstyle suppression XML: a technical baseline with limits
 
-Gradle Checkstyle plugin sử dụng Checkstyle config ở `config/checkstyle/checkstyle.xml` và có thể tham chiếu file `suppressions.xml` bằng biến **`config_loc`**.
+Gradle's Checkstyle plugin reads Checkstyle config at `config/checkstyle/checkstyle.xml` and can reference `suppressions.xml` via the **`config_loc`** variable.
 
-Một `SuppressionFilter` hoạt động bằng cách loại bỏ Checkstyle audit events khớp thuộc tính của `suppress`, ví dụ `files`, `checks`, `lines`, `columns` hoặc `id`. Không nhất thiết phải khai hết thuộc tính; càng ít điều kiện thì suppression thường càng rộng.
+A `SuppressionFilter` filters out Checkstyle audit events matching the `<suppress>` attributes such as `files`, `checks`, `lines`, `columns`, or `id`. You do not have to specify every attribute; fewer constraints yield a broader suppression.
 
-**Điều quan trọng:** Checkstyle suppression XML không tự chứa các trường nghiệp vụ “owner”, “issue”, “expiry” dưới dạng attributes chuẩn. Nếu muốn lưu giải thích, hãy dùng **XML comment** và issue tracker/baseline inventory; không tự thêm attributes tùy ý vào `suppress` rồi hy vọng Checkstyle hiểu.
+**Important:** Checkstyle suppression XML has no standard attributes for business metadata like "owner", "issue", or "expiry". To record rationale, use **XML comments** alongside an issue tracker/baseline inventory; never invent custom attributes on `<suppress>` expecting Checkstyle to understand them.
 
-### 7.1. Cấu hình Checkstyle minh họa
+### 7.1. Illustrative Checkstyle configuration
 
 `config/checkstyle/checkstyle.xml`:
 
@@ -446,11 +446,11 @@ Một `SuppressionFilter` hoạt động bằng cách loại bỏ Checkstyle aud
 </module>
 ~~~
 
-Khi nạp qua Gradle Checkstyle plugin, `${config_loc}` trong ví dụ trên được hiểu là **biến cấu hình Checkstyle có ký hiệu dollar-braces** (sẽ được thể hiện đúng ở Markdown được lưu). `optional=false` có chủ đích: nếu file suppression bị thiếu, check phải báo lỗi thay vì âm thầm bỏ qua rule filter.
+When loaded by the Gradle Checkstyle plugin, `${config_loc}` is resolved as a **Checkstyle configuration variable using dollar-braces**. `optional=false` is intentional: if the suppression file goes missing, the check must fail loudly rather than silently ignoring the filter rule.
 
-`AvoidStarImport` phát hiện Java wildcard import như `import java.util.*;`. `UnusedImports` phát hiện import không sử dụng theo rule của Checkstyle. Đây là ruleset nhỏ để làm thí nghiệm; project thật thường cần nhiều rules hơn sau khi thảo luận và kiểm chứng.
+`AvoidStarImport` detects Java wildcard imports such as `import java.util.*;`. `UnusedImports` detects unused imports per Checkstyle's rules. This is a small ruleset for experimentation; real projects usually need more rules after team discussion and testing.
 
-### 7.2. File suppression thật
+### 7.2. Actual suppression file
 
 `config/checkstyle/suppressions.xml`:
 
@@ -470,29 +470,29 @@ Khi nạp qua Gradle Checkstyle plugin, `${config_loc}` trong ví dụ trên đ�
 </suppressions>
 ~~~
 
-Rule này chỉ loại bỏ `AvoidStarImport` findings ở file có basename `LegacyAdapter.java` khớp regex. Nó **không loại bỏ** `UnusedImports` ở file đó và không cho phép wildcard imports ở files khác.
+This rule suppresses only `AvoidStarImport` findings on files whose basename matches `LegacyAdapter.java`. It **does not suppress** `UnusedImports` in that file, nor does it permit wildcard imports in any other file.
 
-**Giới hạn quan trọng:** vì regex được thiết kế theo basename, một module khác cũng có tên `LegacyAdapter.java` có thể khớp khi được Checkstyle quét với cùng policy. Trong monorepo, nên cân nhắc regex khớp đường dẫn package/module chính xác hơn, hoặc đặt exclusions theo task/module với review, để không vô tình mở ngoại lệ cho file khác. XML comment cung cấp lý do nhưng Checkstyle **không tự hết hạn** suppression khi tới review date; CI/owner phải kiểm và xóa.
+**Important limitation:** because the regex matches on basename, another module containing a file named `LegacyAdapter.java` would also match when scanned with the same policy. In a monorepo, prefer regexes matching exact package/module paths, or scope exclusions per task/module with review so unrelated files are never accidentally exempted. XML comments record rationale, yet Checkstyle **does not automatically expire** suppressions on the review date; CI or owners must check and remove them.
 
-### 7.3. Tránh suppression dựa vào message locale
+### 7.3. Avoid locale-dependent message suppressions
 
-Checkstyle `SuppressionFilter` có thể lọc theo `message`, nhưng message thường phụ thuộc ngôn ngữ runtime/phiên bản tool. Khi có thể, dùng **rule ID/check name** và file scope ổn định hơn. Với suppression theo `lines`, chú ý chỉ cần chèn một đoạn code trước đó là số dòng có thể lệch; cần kiểm lại sau refactor.
+Checkstyle `SuppressionFilter` can filter by `message`, yet messages often vary by runtime locale or tool version. Whenever possible, rely on **rule ID/check name** and stable file scope. When suppressing by `lines`, remember that inserting code above shifts line numbers; re-verify after refactoring.
 
-### 7.4. Vì sao suppression không phải baseline hoàn hảo?
+### 7.4. Why suppressions are not a perfect baseline
 
-Khi `AvoidStarImport` được suppress toàn file legacy, **một wildcard import mới trong cùng file cũng có thể bị che**. Baseline lý tưởng chỉ chấp nhận các **findings cũ đã ghi nhận**, không chấp nhận findings mới. Do đó:
+When `AvoidStarImport` is suppressed across an entire legacy file, **a new wildcard import added inside that same file will also be hidden**. An ideal baseline accepts only **recorded pre-existing findings**, not new ones. Therefore:
 
-- Không mở scope lớn hơn cần thiết.
-- Dùng review file diff và bot/CI chuyên biệt nếu cần so exact findings.
-- Theo dõi một inventory riêng; so raw reports định kỳ khi giảm debt.
-- Khi có thể, sửa violation cũ thay vì giữ exception.
-- Không tự động thêm mọi finding mới vào suppression sau mỗi build đỏ.
+- Never widen scope further than necessary.
+- Review file diffs and use dedicated bots/CI checks when exact finding matching is required.
+- Maintain a separate inventory and run periodic raw scans while burning down debt.
+- Fix pre-existing violations whenever feasible rather than keeping exceptions.
+- Never automatically append every new finding to suppressions after a red build.
 
-## 8. Demo hoàn chỉnh Java 17 + Checkstyle + documented exception
+## 8. Complete demo: Java 17 + Checkstyle + documented exception
 
-Đây là project nhỏ **chạy được** khi đã có Gradle Wrapper thật, JDK 17 phù hợp và truy cập Maven Central (cho Checkstyle/JUnit dependencies khi chưa cached). Demo có **một lỗi legacy có chủ đích**, được suppress theo rule/file, và một class main/test hoàn toàn bình thường.
+This is a small **runnable** project once paired with a real Gradle Wrapper, compatible JDK 17, and Maven Central access (for uncached Checkstyle/JUnit dependencies). The demo includes **one intentional legacy violation** suppressed by rule/file, plus clean main and test classes.
 
-### 8.1. Cây thư mục
+### 8.1. Directory tree
 
 ~~~text
 quality-baseline-demo/
@@ -521,7 +521,7 @@ quality-baseline-demo/
                 └── QualityAppTest.java
 ~~~
 
-Các file Wrapper không thể thay bằng placeholder; chúng phải là Gradle Wrapper distribution scripts/JAR/properties hợp lệ. Ví dụ dùng Java toolchain 17 và Checkstyle 10.24.0; các phiên bản được nêu là **phiên bản mục tiêu đã chọn**, không phải công bố latest.
+Wrapper files cannot be replaced with placeholders; they must be valid Gradle Wrapper scripts/JAR/properties. The example uses Java toolchain 17 and Checkstyle 10.24.0; listed versions are **chosen target versions**, not claims of latest releases.
 
 ### 8.2. `settings.gradle`
 
@@ -529,7 +529,7 @@ Các file Wrapper không thể thay bằng placeholder; chúng phải là Gradle
 rootProject.name = 'quality-baseline-demo'
 ~~~
 
-### 8.3. `build.gradle` hoàn chỉnh
+### 8.3. Complete `build.gradle`
 
 ~~~groovy
 plugins {
@@ -578,26 +578,26 @@ tasks.withType(Checkstyle).configureEach {
 }
 ~~~
 
-Từng khối có vai trò khác nhau:
+Each block has a clear role:
 
-- `java` tạo source sets và Java compile/test lifecycle.
-- `checkstyle` đăng ký `checkstyleMain`/`checkstyleTest`, và bổ sung chúng vào `check`.
-- `testImplementation`/`testRuntimeOnly` chỉ dành cho JUnit test runtime, không đưa JUnit vào production JAR.
-- `java.toolchain` yêu cầu JDK 17 cho các Java tasks thích hợp; Checkstyle cũng có cơ chế chọn JVM/toolchain của Gradle plugin tương ứng.
-- `checkstyle.toolVersion` pin Checkstyle engine.
-- `configDirectory` chỉ đến rules/suppressions lưu trong Git.
-- `ignoreFailures = false` và `maxErrors = 0` yêu cầu lỗi quality không bị lờ đi.
-- Báo cáo XML và HTML thuận tiện cho CI và người review.
+- `java` creates source sets and the Java compile/test lifecycle.
+- `checkstyle` registers `checkstyleMain`/`checkstyleTest` and attaches them to `check`.
+- `testImplementation`/`testRuntimeOnly` apply only to JUnit test runtime without bundling JUnit into production JARs.
+- `java.toolchain` requests JDK 17 for appropriate Java tasks; Checkstyle also has its plugin's JVM/toolchain selection mechanism.
+- `checkstyle.toolVersion` pins the Checkstyle engine.
+- `configDirectory` points to rules/suppressions stored in Git.
+- `ignoreFailures = false` and `maxErrors = 0` ensure quality violations are not ignored.
+- XML and HTML reports assist CI and reviewers.
 
-**Không kết hợp `ignoreFailures=true` để làm baseline.** Demo sẽ pass vì **duy nhất lỗi được chấp nhận đã có suppression có scope**, không phải vì tắt quality gate.
+**Do not use `ignoreFailures=true` as a baseline.** The demo passes solely because **the one accepted legacy violation has a narrowly scoped suppression**, not because the quality gate was disabled.
 
 ### 8.4. `config/checkstyle/checkstyle.xml`
 
-Dùng chính nội dung ở mục 7.1, với biến `config_loc` chuẩn của Checkstyle Gradle plugin. Dù file chính có thuộc tính XML và DTD, người học không cần khai báo một task Groovy mới để nạp file; Checkstyle Gradle plugin nhận diện `checkstyle.xml` từ `configDirectory`.
+Use the exact content from section 7.1, with the Checkstyle Gradle plugin's standard `config_loc` variable. Despite XML properties and DTDs, no custom Groovy task is needed to load the file; the Checkstyle plugin locates `checkstyle.xml` inside `configDirectory`.
 
 ### 8.5. `config/checkstyle/suppressions.xml`
 
-Dùng nội dung mục 7.2. Rule dành cho `LegacyAdapter.java` được review theo mẫu issue/owner/review date. Nếu xóa entry `<suppress .../>` mà không sửa legacy code, `checkstyleMain` sẽ phát hiện `AvoidStarImport` và fail. Đó là cách xác nhận tool đang thực sự kiểm tra, không phải được tắt toàn cục.
+Use the content from section 7.2. The rule for `LegacyAdapter.java` is documented with issue/owner/review date. Removing `<suppress .../>` without fixing the legacy code causes `checkstyleMain` to detect `AvoidStarImport` and fail—confirming the tool is actively enforcing rather than globally disabled.
 
 ### 8.6. `src/main/java/demo/legacy/LegacyAdapter.java`
 
@@ -616,9 +616,9 @@ public final class LegacyAdapter {
 }
 ~~~
 
-Đây là Java 17 code hợp lệ: `List.of` tạo list hai phần tử và `count()` trả `2`. Nhưng `import java.util.*;` vi phạm rule `AvoidStarImport`.
+This is valid Java 17 code: `List.of` creates a two-element list and `count()` returns `2`. Yet `import java.util.*;` violates `AvoidStarImport`.
 
-**Vì sao chấp nhận tạm thời?** Trong demo, ta mô phỏng một file legacy được tổ chức quản lý. Khi học xong, nên sửa thành `import java.util.List;` và **xóa suppression**, bởi đây là việc đơn giản và có rủi ro thấp. Không lấy ví dụ này làm lý do giữ wildcard import trong production vĩnh viễn.
+**Why accept temporarily?** In the demo, this simulates an organization-managed legacy file. After completing the exercise, replace it with `import java.util.List;` and **delete the suppression**, since fixing it is trivial and low risk. Do not cite this example to keep wildcard imports in production permanently.
 
 ### 8.7. `src/main/java/demo/QualityApp.java`
 
@@ -637,7 +637,7 @@ public final class QualityApp {
 }
 ~~~
 
-Class này import đúng loại, không vi phạm hai rules của demo. Stdout của `main` là một dòng xác định: `quality-ok:2`. Không cần Maven runtime library để chạy class chính, vì nó chỉ dùng Java standard library và `LegacyAdapter`.
+This class imports explicitly and violates neither demo rule. `main`'s stdout is a deterministic single line: `quality-ok:2`. Running the main class requires no external Maven runtime library, using only the Java standard library and `LegacyAdapter`.
 
 ### 8.8. `src/test/java/demo/QualityAppTest.java`
 
@@ -657,9 +657,9 @@ class QualityAppTest {
 }
 ~~~
 
-`QualityAppTest` là test JUnit Jupiter hoàn chỉnh; `compileTestJava` cần JUnit API và compiled `LegacyAdapter`. `test` mới thực thi `@Test`. Checkstyle `checkstyleTest` cũng sẽ quét Java test source khi Checkstyle plugin được bật.
+`QualityAppTest` is a complete JUnit Jupiter test; `compileTestJava` requires the JUnit API and compiled `LegacyAdapter`. `test` runs `@Test`. Checkstyle's `checkstyleTest` also scans test Java sources when the plugin is enabled.
 
-### 8.9. Các lệnh thực hiện
+### 8.9. Commands to run
 
 Linux/macOS:
 
@@ -680,26 +680,26 @@ Windows PowerShell:
 .\gradlew.bat check
 ~~~
 
-Với đủ 5 file config/source/test trong demo và Checkstyle/JUnit downloads thành công, các checks sẽ pass nhờ suppression **chỉ** cho violation trong `LegacyAdapter.java`. Đây là ví dụ học tập: kết quả cụ thể phụ thuộc việc bạn có tạo đúng các file và không thêm source vi phạm khác.
+With all 5 config/source/test files present and Checkstyle/JUnit downloaded successfully, checks pass because the suppression covers **only** the violation in `LegacyAdapter.java`. This is a learning example: exact outcomes depend on creating the files accurately without introducing unrelated violations.
 
-**`check` kéo tasks quality vào graph** theo plugin; `build` kéo `assemble` và `check`. `checkstyleMain` là Checkstyle analysis cho main sources, không chạy JUnit. `test` chạy JUnit, không thay thế Checkstyle.
+**`check` pulls quality tasks into the graph** per plugins; `build` pulls `assemble` and `check`. `checkstyleMain` runs Checkstyle on main sources without running JUnit. `test` runs JUnit without replacing Checkstyle.
 
-### 8.10. Chạy Java main và kiểm stdout
+### 8.10. Running Java main and checking stdout
 
-Sau khi compiled classes sẵn:
+After classes are compiled:
 
 ~~~bash
 ./gradlew classes
 java -cp build/classes/java/main demo.QualityApp
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 quality-ok:2
 ~~~
 
-Có thể thử Java 17 độc lập, vì hai main classes không cần thư viện thứ ba:
+You can also test standalone Java 17, as the two main classes need no third-party libraries:
 
 ~~~bash
 javac -encoding UTF-8 -d out \
@@ -708,13 +708,13 @@ javac -encoding UTF-8 -d out \
 java -cp out demo.QualityApp
 ~~~
 
-Trên Unix shell, `\` cuối dòng trong command là continuation; nếu dùng Windows PowerShell, có thể đặt `javac` và hai file arguments trên một dòng rồi gọi `java -cp out demo.QualityApp`.
+On Unix shells, trailing `\` continues the command line; in Windows PowerShell, place `javac` and both file arguments on one line before calling `java -cp out demo.QualityApp`.
 
-Output vẫn là `quality-ok:2`. Lệnh `javac` **không chạy Checkstyle**. Đây là điểm học tập quan trọng: mã có wildcard import vẫn biên dịch được, nhưng quality gate có thể coi nó là violation.
+Output remains `quality-ok:2`. `javac` **does not run Checkstyle**. This is a key lesson: code with a wildcard import compiles fine, yet the quality gate flags it as a violation.
 
-### 8.11. Reports ở đâu?
+### 8.11. Where are the reports?
 
-Với Gradle Checkstyle plugin và report configuration trên:
+With the Gradle Checkstyle plugin and report configuration above:
 
 ~~~text
 build/
@@ -730,11 +730,11 @@ build/
         └── test/
 ~~~
 
-Tên/thư mục report phụ thuộc Gradle version/report settings, nhưng `build/reports/checkstyle` là convention thông dụng. Báo cáo sau suppression thường **không còn hiển thị violations đã bị filter**. Nếu cần đánh giá lượng nợ legacy thực tế, phải lưu baseline inventory hoặc thực hiện **raw scan có kiểm soát** mà không dùng suppression rồi lưu report riêng.
+Report names/folders depend on Gradle version/report settings, though `build/reports/checkstyle` is standard convention. Post-suppression reports typically **omit filtered violations**. To measure true legacy debt, maintain a baseline inventory or run a **controlled raw scan** without suppressions and save that report separately.
 
-### 8.12. Chứng minh gate bắt lỗi mới
+### 8.12. Proving the gate catches new errors
 
-Tạo thêm **file mới, không nằm trong suppression scope**:
+Create a **new file outside the suppression scope**:
 
 `src/main/java/demo/NewCode.java`:
 
@@ -753,15 +753,15 @@ public final class NewCode {
 }
 ~~~
 
-Lệnh:
+Running:
 
 ~~~bash
 ./gradlew checkstyleMain
 ~~~
 
-sẽ báo `AvoidStarImport` cho `NewCode.java` vì suppression chỉ khớp `LegacyAdapter.java`. Build có thể fail, báo cáo chỉ rõ file/rule. Đây là dấu hiệu gate đang hoạt động cho code mới.
+reports `AvoidStarImport` on `NewCode.java` because the suppression only matches `LegacyAdapter.java`. The build fails and the report identifies the file and rule—proving the gate enforces rules on new code.
 
-Sửa đúng cách:
+Proper fix:
 
 ~~~java
 package demo;
@@ -778,61 +778,61 @@ public final class NewCode {
 }
 ~~~
 
-Chạy lại `./gradlew checkstyleMain` để xác nhận violation mới được giải quyết. **Không thêm `NewCode.java` vào suppression** chỉ để đạt trạng thái xanh.
+Re-run `./gradlew checkstyleMain` to verify the new violation is resolved. **Never add `NewCode.java` to suppressions** just to turn the build green.
 
-### 8.13. Thu hẹp và xóa baseline legacy
+### 8.13. Shrinking and removing the legacy baseline
 
-Sau khi cả nhóm đồng ý sửa file legacy, thay:
+Once the team agrees to clean up the legacy file, replace:
 
 ~~~java
 import java.util.*;
 ~~~
 
-bằng:
+with:
 
 ~~~java
 import java.util.List;
 ~~~
 
-Sau đó **xóa entry `<suppress files=".*LegacyAdapter[.]java" .../>`** khỏi `suppressions.xml`, giữ nguyên file XML hợp lệ và chạy:
+Then **delete `<suppress files=".*LegacyAdapter[.]java" .../>`** from `suppressions.xml`, keep the XML valid, and run:
 
 ~~~bash
 ./gradlew clean check
 ~~~
 
-Nếu project chỉ còn những file code sạch, Checkstyle và tests sẽ pass. Đây là **thước đo tiến bộ thực**: một ngoại lệ đã bị xóa, chứ không phải chỉ giảm số lỗi bằng cách mở rộng suppressions.
+With only clean code remaining, Checkstyle and tests pass. This is a **real measure of progress**: an exception was eliminated, rather than reducing reported errors by widening suppressions.
 
-## 9. Chia sẻ chính sách Checkstyle/PMD qua build-logic trong Git
+## 9. Sharing Checkstyle/PMD policies via `build-logic` in Git
 
-Trong project lớn, convention plugin là một cách tránh lặp code và đảm bảo các modules cùng được review. Những file nên commit:
+In large projects, a convention plugin avoids duplication and keeps modules reviewed together. Files to commit:
 
 - `build-logic/src/main/groovy/company.java-quality.gradle`: tool versions, plugin application, shared reports, gate behavior.
-- `config/checkstyle/checkstyle.xml` và `config/checkstyle/suppressions.xml`.
-- `config/pmd/ruleset.xml`, nếu dùng PMD.
-- Quality baseline inventory (nếu chính sách yêu cầu lưu tại Git).
-- CI workflow và CODEOWNERS/review policy.
-- Gradle Wrapper để dev/CI dùng Gradle distribution nhất quán.
+- `config/checkstyle/checkstyle.xml` and `config/checkstyle/suppressions.xml`.
+- `config/pmd/ruleset.xml`, if using PMD.
+- Quality baseline inventory (if policy stores it in Git).
+- CI workflows and `CODEOWNERS`/review policies.
+- Gradle Wrapper so devs and CI use a consistent Gradle distribution.
 
-Những thứ **không nên commit**: `.gradle/`, `build/`, downloaded analyzer JARs, local reports tùy máy, credentials, private tokens.
+Things **not to commit**: `.gradle/`, `build/`, downloaded analyzer JARs, machine-specific local reports, credentials, and private tokens.
 
-### 9.1. Tránh lệch policy giữa main và test sources
+### 9.1. Avoid policy drift between main and test sources
 
-Nếu tổ chức muốn Checkstyle quét cả tests, nên chạy cả `checkstyleMain`/`checkstyleTest` trong CI, hoặc gọi `check` đã được gắn đúng tasks. Không mặc định disable `checkstyleTest` vì “test code ít quan trọng”. Nhưng nếu một số generated sources hoặc framework fixtures có coding conventions riêng, ghi rõ exceptions theo scope/rules.
+If the organization wants Checkstyle to scan tests as well, run both `checkstyleMain` and `checkstyleTest` in CI, or invoke `check` with all tasks properly attached. Do not disable `checkstyleTest` by default assuming "test code matters less". Where generated sources or framework fixtures require special conventions, document explicit scoped/rule exceptions.
 
-### 9.2. Không bắt mọi module giống nhau bất kể mục đích
+### 9.2. Do not force every module to be identical regardless of purpose
 
-Shared policy không có nghĩa cấm tùy chỉnh. Ví dụ:
+Shared policy does not prohibit justified customization. For example:
 
-- Module Java library có public API nghiêm khắc hơn internal tooling.
-- Generated Java source cần scope riêng hoặc không được sửa tay; loại trừ generated directory được tạo có kiểm soát.
-- Ứng dụng legacy có baseline riêng, trong khi module mới strict hoàn toàn.
-- Test fixtures có rule khác khi có lý do chính đáng.
+- A Java library with a public API has stricter rules than internal tooling.
+- Generated Java sources need separate scope or should not be hand-edited; exclude controlled generated directories.
+- A legacy application has its own baseline while new modules are strictly enforced.
+- Test fixtures use tailored rules when justified.
 
-Giải pháp là **convention variants** hoặc policy override được review, không phải để mỗi module tự ý copy rồi chỉnh file ruleset kín đáo.
+The solution is **convention variants** or reviewed policy overrides—never letting individual modules copy and quietly edit private ruleset files.
 
-## 10. CI và pull request: thực thi chính sách mới
+## 10. CI and pull requests: enforcing updated policies
 
-Một CI job đơn giản dùng Wrapper:
+A simple CI job using the Wrapper:
 
 ~~~bash
 ./gradlew --version
@@ -840,45 +840,45 @@ Một CI job đơn giản dùng Wrapper:
 ./gradlew build
 ~~~
 
-Trong Java project có Checkstyle và PMD, `check` có thể chạy quality tasks, tests và verification tasks khác đã được nối. `build` đã phụ thuộc `check`, nên nếu chỉ muốn một lệnh đầy đủ thường có thể dùng `./gradlew build`. Gọi cả hai ở ví dụ trên là để thấy hai mục tiêu; Gradle sẽ tránh làm lại task outputs phù hợp.
+In a Java project with Checkstyle and PMD, `check` runs quality tasks, tests, and other wired verifications. `build` already depends on `check`, so when a single full command is desired, `./gradlew build` typically suffices. Listing both above highlights the two goals; Gradle skips redundant work on matching up-to-date outputs.
 
-**Không nên biến CI thành chỉ chạy `compileJava`:** compiler có thể chấp nhận code vi phạm Checkstyle/PMD. Cũng không mặc định `./gradlew test` thay `check`, bởi tests xác minh hành vi chứ không chạy mọi static analysis tool.
+**Do not reduce CI to running only `compileJava`:** the compiler accepts code that violates Checkstyle/PMD. Nor should `./gradlew test` substitute for `check`, since tests verify behavior without running all static analyzers.
 
-### 10.1. Một pull request thay policy cần những gì?
+### 10.1. What should a policy-change PR include?
 
-Người review nên thấy:
+Reviewers should see:
 
-1. Tool version cũ và mới, lý do nâng.
-2. Ruleset diff: rule nào bật/tắt, severity thay đổi ra sao.
-3. Trích report trước/sau, số findings theo module/rule.
-4. Baseline entries thêm/xóa và vì sao.
-5. Ngoại lệ mới có **owner, issue, review date và phạm vi nhỏ**.
-6. Tests/quality tasks được chạy trên CI và Gradle version nào.
-7. Tác động tới developers: có cần autoformatter, IDE config, compiler upgrade hoặc migration?
-8. Kế hoạch rollback nếu ruleset mới gây false positive trên quy mô lớn.
+1. Old and new tool versions, plus reason for upgrading.
+2. Ruleset diff: which rules were enabled/disabled and how severities changed.
+3. Before/after report excerpts showing finding counts by module/rule.
+4. Added or removed baseline entries and why.
+5. Any new exceptions with **owner, issue, review date, and narrow scope**.
+6. Which tests/quality tasks ran on CI and under which Gradle version.
+7. Developer impact: whether autoformatters, IDE configs, compiler upgrades, or migrations are needed.
+8. Rollback plan if a new ruleset triggers widespread false positives.
 
-Nếu PR chỉ chỉnh logic sản phẩm nhưng thêm suppression không liên quan, nên yêu cầu giải thích riêng hoặc tách PR policy để review minh bạch.
+If a PR modifies product logic yet sneaks in unrelated suppressions, require a separate justification or split out a dedicated policy PR for transparent review.
 
-### 10.2. Review tác động trên code mới và code cũ
+### 10.2. Reviewing impact on new versus existing code
 
-Một mô hình vận hành thực tế:
+A practical operating model:
 
-| Loại code/finding | Quy tắc mặc định | Ngoại lệ có thể xét |
+| Code / Finding Type | Default Rule | Possible Exceptions |
 | --- | --- | --- |
-| Java file mới | Quality gate nghiêm | False positive thật sự, có bằng chứng |
-| Java file đã sửa | Không tạo thêm vi phạm; ưu tiên sửa cả đoạn liên quan | Legacy debt ngoài phạm vi được ghi nhận rõ |
-| Legacy file không sửa | Chấp nhận đúng baseline đã review | Theo lịch giảm nợ và kiểm định định kỳ |
-| Generated code | Không bắt buộc cùng formatting rules | Cần quy tắc generated scope, owner và tooling |
-| Security-critical finding | Ưu tiên sửa/đánh giá ngay | Chỉ qua quy trình exception bảo mật riêng |
+| New Java file | Strict quality gate | Confirmed false positive with evidence |
+| Modified Java file | No new violations; prefer cleaning adjacent lines | Clearly documented out-of-scope legacy debt |
+| Untouched legacy file | Tolerated per reviewed baseline | Scheduled debt reduction and periodic audit |
+| Generated code | Different formatting rules allowed | Requires documented scope, owner, and tooling |
+| Security-critical finding | Immediate fix/assessment priority | Only through dedicated security exception process |
 
-Đừng giả định mọi công cụ tự nhận biết “new lines” hay “new issues”. CI hoặc dịch vụ phân tích cần cơ chế tính diff/new-code riêng; Checkstyle suppression XML chỉ dựa trên những điều kiện matching của Checkstyle.
+Never assume every tool automatically distinguishes "new lines" from "existing issues". CI or an analysis platform needs dedicated diff/new-code logic; Checkstyle suppression XML only evaluates Checkstyle's matching criteria.
 
-### 10.3. Tránh fail-open trong CI
+### 10.3. Avoiding fail-open CI
 
-Một số anti-pattern:
+Some anti-patterns:
 
 ~~~groovy
-// Chỉ minh họa các cấu hình KHÔNG nên dùng làm chính sách chung:
+// Illustrative configurations NOT to use as general policy:
 checkstyle {
     ignoreFailures = true
 }
@@ -887,184 +887,184 @@ pmd {
 }
 ~~~
 
-Hoặc:
+Or:
 
 ~~~bash
-# Không phù hợp để xác nhận quality gate:
+# Unsuitable for validating a quality gate:
 ./gradlew build -x checkstyleMain -x checkstyleTest
 ~~~
 
-Các cách đó có thể làm pipeline xanh trong khi findings không được xử lý. Khi tool có false positives, hãy sửa rule hoặc thêm exception có review thay vì mặc định bỏ qua toàn bộ tasks.
+These turn pipelines green while leaving findings unresolved. When a tool generates false positives, fix the rule or add a reviewed exception instead of disabling tasks wholesale.
 
-## 11. Theo dõi baseline như một chỉ số kỹ thuật có thể hành động
+## 11. Tracking the baseline as an actionable engineering metric
 
-Một inventory có thể ghi:
+An inventory might record:
 
 ~~~text
 Policy version: 2026.11
 Analyzer: Checkstyle 10.24.0
 Ruleset: config/checkstyle/checkstyle.xml
 Scope: Java main and test sources
-Baseline commit: <commit SHA được lấy từ repository thực>
+Baseline commit: <commit SHA taken from actual repository>
 Owner: Code Quality Team
 Review cadence: monthly
 ~~~
 
-Các giá trị trên **minh họa cấu trúc ghi chép**, không phải dữ liệu thật của một repository cụ thể. Trong quy trình thực, thay commit SHA bằng giá trị từ Git, không để placeholder trong file được phê duyệt.
+These values **illustrate the record structure**, not real data from a specific repository. In real workflows, replace the commit SHA with a real Git SHA and never leave placeholders in approved files.
 
-Một bảng theo dõi công nợ:
+A debt-tracking table:
 
-| Thời điểm | Baseline đang còn | Lỗi mới bị chặn | Ngoại lệ đã xóa |
+| Milestone | Remaining Baseline | New Errors Blocked | Exceptions Removed |
 | --- | ---: | ---: | ---: |
-| Lần khởi tạo | 120 | 0 | 0 |
+| Initial baseline | 120 | 0 | 0 |
 | Review 1 | 100 | 3 | 4 |
 | Review 2 | 74 | 2 | 6 |
 
-Đây là **số liệu minh họa**, không phải metric thực của dự án. Đánh giá tiến bộ theo chất lượng lỗi, scope và remediation, không chạy theo số lượng đơn thuần. Xóa một suppression nhưng di chuyển nó sang rule global disable **không phải** cải thiện chất lượng.
+These are **illustrative figures**, not actual project metrics. Measure progress by defect severity, scope, and remediation rather than chasing raw counts alone. Removing a suppression by globally disabling the rule **is not** a quality improvement.
 
-### 11.1. Khi số lượng baseline tăng bất ngờ
+### 11.1. When the baseline count spikes unexpectedly
 
-Hãy hỏi:
+Ask:
 
-- Tool version hoặc ruleset có vừa đổi không?
-- Scan scope có mở rộng sang test/generated sources?
-- Có module mới được thêm vào monorepo?
-- Có duplicate findings do cách thu thập report?
-- Có violation mới thực sự chưa được chặn?
-- Có exception đã hết hạn hoặc không còn phù hợp?
-- CI có thực sự chạy `check` hay đã vô tình bỏ qua `checkstyleMain`/`pmdMain`?
+- Did tool versions or rulesets just change?
+- Did scan scope expand to test or generated sources?
+- Was a new module added to the monorepo?
+- Did report collection duplicate findings?
+- Did an unblocked new violation slip in?
+- Did an exception expire or stop matching?
+- Did CI actually run `check`, or accidentally skip `checkstyleMain`/`pmdMain`?
 
-Không tự chốt “nợ tăng do developer viết code kém” khi nguyên nhân có thể là thay đổi độ nhạy của analyzer hoặc phạm vi quét.
+Never conclude "debt rose because developers wrote worse code" when the cause might be analyzer sensitivity or scan-scope changes.
 
-### 11.2. “Fail on new issues” cần xác định danh tính issue
+### 11.2. "Fail on new issues" requires issue identity
 
-Nếu chỉ so raw số lượng, bạn có thể xóa hai issues cũ nhưng thêm hai issues mới. Tổng bằng nhau không chứng minh compliance. Một gate dựa vào new findings cần ít nhất danh tính theo **tool + rule + file + fingerprint/vị trí ổn định**, xử lý việc line numbers thay đổi, renamed files và analyzer version changes.
+Comparing only raw counts lets someone delete two minor issues and add two severe ones while keeping the total unchanged. An equal total does not prove compliance. A new-issue gate needs identities built from at least **tool + rule + file + stable fingerprint/location**, handling line shifts, renamed files, and analyzer upgrades.
 
-Với những tool không có fingerprint ổn định, có thể dùng quy trình kiểm thận trọng: report diff kèm manual review khi đổi file/path, và kết hợp strict rule scope cho code mới. Đừng tự quảng cáo một script `count(findings) <= baseline` là giải pháp toàn diện.
+For tools lacking stable fingerprints, combine cautious diff-based report comparisons with manual review on file renames and strict rules on new files. Never market a naive `count(findings) <= baseline` script as a complete solution.
 
 ## 12. Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `checkstyleMain` không tồn tại | Chưa áp dụng `checkstyle` trong module Java | Kiểm plugin scope và `tasks --all` |
-| `check` không chạy Checkstyle | Plugin chưa apply hoặc tasks bị disable/exclude | Kiểm `check --dry-run` |
-| Rule XML không được nạp | Sai `configDirectory`/`checkstyle.xml` | Kiểm paths từ root và file có trong Git |
-| `suppressions.xml` không được tìm thấy | `config_loc` hoặc file path sai | Dùng built-in variable và `optional=false` |
-| Suppression không có hiệu lực | Regex `files`/`checks` không khớp event | Xem report rule ID và actual file path |
-| Suppression che quá nhiều lỗi | Regex quá rộng hoặc `checks=".*"` | Thu hẹp file/rule; kiểm new-code gate |
-| Violation mới trong file legacy không bị bắt | File-level suppression che cùng rule | Dùng detailed report comparison/review hoặc sửa debt cũ |
-| Tool upgrade làm hàng loạt violations đổi | New rules/semantics/Java support | Pin version, tạo impact report rồi approve change |
-| PMD không thấy ruleset | `ruleSetFiles` path sai | Trỏ đến root config file và kiểm tồn tại |
-| PMD chạy nhưng không report rule muốn thấy | `ruleSets`/`ruleSetFiles` hoặc priority config chưa đúng | Kiểm applied rules và PMD version |
-| Checkstyle fail do DTD/config parse | XML invalid, DTD/module name sai, load policy | Kiểm XML và Checkstyle docs, không bật external DTD tùy tiện |
-| Gradle không tải được tool | Offline cache chưa có, repository/credentials thiếu | Chuẩn bị cache hoặc dùng repository có quyền |
-| Java 17 code compile nhưng Checkstyle fail startup | Analyzer version cần JDK khác JVM chạy task | Chọn compatible toolVersion/javaLauncher |
-| `ignoreFailures=true` khiến PR pass dù lỗi | Fail-open policy | Chuyển strict, tạo exception thật sự |
-| Build pass trên máy dev nhưng CI fail | Khác Wrapper/tool versions/ruleset/JDK | Pin versions và commit config |
-| Generated sources có nhiều false positives | Plugin quét generated directories | Tách source set/exclude scope có review |
-| Checkstyle report rỗng sau suppress | Audit events bị filter khỏi report | Giữ baseline inventory và raw scans định kỳ |
-| `build` xanh nhưng coverage chưa được kiểm | `jacocoTestCoverageVerification` chưa wire vào `check` | Thiết kế coverage gate và task dependency cụ thể |
-| Lỗi security mới bị baseline hóa | Quy trình không phân cấp mức rủi ro | Yêu cầu security review riêng, đừng auto-suppress |
+| `checkstyleMain` does not exist | `checkstyle` not applied in Java module | Check plugin scope and `tasks --all` |
+| `check` skips Checkstyle | Plugin unapplied or tasks disabled/excluded | Run `check --dry-run` |
+| Rule XML fails to load | Wrong `configDirectory`/`checkstyle.xml` | Verify paths from root and presence in Git |
+| `suppressions.xml` not found | Wrong `config_loc` or file path | Use built-in variable and `optional=false` |
+| Suppression has no effect | `files`/`checks` regex does not match event | Inspect report rule ID and actual file path |
+| Suppression hides too many errors | Overly broad regex or `checks=".*"` | Narrow file/rule; check new-code gate |
+| New violation in legacy file missed | File-level suppression masks same rule | Compare detailed reports or clean legacy debt |
+| Tool upgrade changes tons of violations | New rules/semantics/Java support | Pin version, review impact report, approve PR |
+| PMD cannot find ruleset | Wrong `ruleSetFiles` path | Point to root config file and verify existence |
+| PMD runs yet misses expected rule | Wrong `ruleSets`/`ruleSetFiles` or priority | Check applied rules and PMD version |
+| Checkstyle fails on DTD/config parse | Invalid XML, wrong DTD/module name, load policy | Check XML and Checkstyle docs; don't blindly enable external DTDs |
+| Gradle fails to download tool | Missing offline cache or repo/credentials | Populate cache or use authorized repository |
+| Java 17 compiles yet Checkstyle fails startup | Analyzer requires different JDK than task JVM | Pick compatible `toolVersion`/`javaLauncher` |
+| `ignoreFailures=true` lets broken PR pass | Fail-open policy | Switch to strict with real exceptions |
+| Passes locally, fails on CI | Differing Wrapper/tool versions/ruleset/JDK | Pin versions and commit config |
+| Generated sources cause false positives | Plugin scans generated directories | Isolate source set or add reviewed exclusion |
+| Empty Checkstyle report after suppressions | Audit events filtered from report | Keep baseline inventory and periodic raw scans |
+| Green `build` yet coverage unchecked | `jacocoTestCoverageVerification` not wired to `check` | Design coverage gate and explicit dependency |
+| New security flaw gets baselined | Process lacks risk tiers | Require security review; never auto-suppress |
 
-### 12.1. Chuỗi chẩn đoán gợi ý
+### 12.1. Suggested diagnostic flow
 
 ~~~text
-Tool/plugin đã apply đúng module?
+Tool/plugin applied to the right module?
             |
             v
-Gradle tasks --all / check --dry-run có quality tasks?
+Gradle tasks --all / check --dry-run list quality tasks?
             |
             v
-ToolVersion/ruleset/configDirectory đúng?
+ToolVersion/ruleset/configDirectory accurate?
             |
             v
-Report cho biết file/rule/violation gì?
+What file/rule/violation does the report show?
             |
             v
-Violation là lỗi mới, nợ cũ hay false positive?
+Is the violation new, legacy debt, or a false positive?
             |
             v
-Có baseline/exception scope và owner hợp lệ?
+Valid baseline/exception scope and owner?
             |
             v
-Sửa code / rule / suppression tối thiểu
+Fix code / rule / minimal suppression
             |
             v
-Chạy lại check và review Git diff + CI
+Re-run check and review Git diff + CI
 ~~~
 
-Đừng xóa toàn bộ `~/.gradle` khi Checkstyle báo vi phạm kiểu import. Dependency cache không phải nguyên nhân gốc của một rule violation hợp lệ.
+Do not delete all of `~/.gradle` when Checkstyle reports an import violation. The dependency cache is not the root cause of a legitimate rule violation.
 
-## 13. Bài tập có đáp án gợi ý
+## 13. Exercises with suggested answers
 
-### Bài A — baseline khác suppression
+### Exercise A — Baseline vs. suppression
 
-**Câu hỏi:** baseline có tự làm Checkstyle pass không? **Không.** Baseline là inventory của findings cũ; muốn Gradle strict gate pass khi còn violations cũ cần cơ chế hỗ trợ như narrowly scoped suppression hoặc new-issue comparison gate. Suppression có thể che findings khỏi report, nên baseline inventory vẫn cần được quản lý riêng.
+**Question:** Does having a baseline automatically make Checkstyle pass? **No.** A baseline is an inventory of pre-existing findings; making a strict Gradle gate pass despite legacy violations requires supporting mechanics such as narrowly scoped suppressions or a new-issue comparison gate. Because suppressions can hide findings from reports, the baseline inventory must still be managed separately.
 
-### Bài B — người mới viết wildcard import
+### Exercise B — New contributor writes a wildcard import
 
-Thêm `src/main/java/demo/NewCode.java` với `import java.util.*;`. Với suppression chỉ nhắm `LegacyAdapter.java`, `checkstyleMain` phải báo `AvoidStarImport`. Sửa thành `import java.util.List;`; không mở rộng suppression sang file mới.
+Add `src/main/java/demo/NewCode.java` with `import java.util.*;`. With the suppression targeting only `LegacyAdapter.java`, `checkstyleMain` must report `AvoidStarImport`. Fix to `import java.util.List;`; do not extend the suppression to the new file.
 
-### Bài C — sao không dùng `ignoreFailures=true`?
+### Exercise C — Why not use `ignoreFailures=true`?
 
-Vì nó cho phép build tiếp tục khi analyzer phát hiện violations, làm CI khó phân biệt baseline cũ và lỗi mới. Chọn strict gate cộng exception có reason/owner/review date.
+Because it lets builds continue despite analyzer violations, making it hard for CI to separate old baseline debt from new errors. Choose a strict gate paired with exceptions carrying rationale, owner, and review date.
 
-### Bài D — Checkstyle 10.24.0 có phù hợp Java 17?
+### Exercise D — Is Checkstyle 10.24.0 suitable for Java 17?
 
-Đây là một phiên bản có thể dùng trong demo Java 17. Tuy nhiên phiên bản Checkstyle mới hơn có thể đòi JDK cao hơn; khi nâng tool, đọc requirement của chính version đó và chọn Java launcher/toolchain tương ứng. Đừng suy JDK của compiler luôn giống JVM chạy analyzer.
+It is a workable version for the Java 17 demo. Newer Checkstyle releases may require higher JDKs; when upgrading, check that exact version's requirements and select a matching Java launcher/toolchain. Never assume the compiler target JDK always matches the analyzer JVM.
 
-### Bài E — ngoại lệ nào đáng review?
+### Exercise E — Which exception is review-worthy?
 
-Một suppression chỉ có `files=".*" checks=".*"` **không đủ**. Nó che mọi lỗi. Một ngoại lệ tốt chỉ nhắm `LegacyAdapter.java` và `AvoidStarImport`, có comment và issue/owner/review date, đồng thời có kế hoạch xóa.
+A suppression with just `files=".*" checks=".*"` is **unacceptable**—it hides everything. A proper exception targets solely `LegacyAdapter.java` and `AvoidStarImport`, carries a comment with issue/owner/review date, and includes a removal plan.
 
-### Bài F — tên file trùng ở hai module
+### Exercise F — Duplicate filename across two modules
 
-Với regex `.*LegacyAdapter[.]java`, file trùng basename ở module khác cũng có thể bị suppress. Giải pháp là tăng độ chính xác của regex dựa trên package/path, đặt suppression trong scope module thích hợp hoặc chuyển sang mechanism theo ID/line khi ổn định.
+With regex `.*LegacyAdapter[.]java`, a file with the same basename in another module can also get suppressed. Fix by tightening the regex to include package/path segments, scoping suppressions per module, or switching to stable ID/line mechanisms where reliable.
 
-### Bài G — Checkstyle và PMD có chung baseline flag?
+### Exercise G — Do Checkstyle and PMD share a baseline flag?
 
-Không. Đây là hai engines với rulesets, reports, exception capabilities khác nhau. Gradle core plugins không cung cấp một cờ `--baseline` dùng chung cho cả hai. Muốn chung policy, xây inventory/report comparison và cấu hình riêng từng tool.
+No. They are separate engines with distinct rulesets, reports, and exception models. Gradle core plugins provide no shared `--baseline` flag across both. Standardize policy through shared inventories/report comparisons and tool-specific configuration.
 
-### Bài H — vì sao convention plugin hữu ích?
+### Exercise H — Why are convention plugins useful?
 
-Nó gom Checkstyle/PMD versions, ruleset locations, failure policy và reports vào một nơi, áp dụng thống nhất cho modules. Khi thay rule, một PR có thể review tác động toàn repo. Nếu dùng snippets lặp lại ở nhiều modules, drift dễ xuất hiện.
+They centralize Checkstyle/PMD versions, ruleset locations, failure policies, and reports in one place applied uniformly across modules. Updating a rule lets one PR review repo-wide impact, whereas repeating snippets across modules invites drift.
 
-### Bài I — sửa nợ legacy
+### Exercise I — Cleaning up legacy debt
 
-Sửa `LegacyAdapter.java` từ wildcard import thành `java.util.List`. Sau đó xóa entry suppression, chạy `./gradlew check`. Baseline debt giảm mà không làm gate yếu đi.
+Update `LegacyAdapter.java` from a wildcard import to `java.util.List`. Then remove the suppression entry and run `./gradlew check`. Baseline debt shrinks without weakening the gate.
 
-### Bài J — gate “tổng violation không tăng” có đủ?
+### Exercise J — Is "total violations did not increase" sufficient as a gate?
 
-Không. Nếu sửa một lỗi nhẹ và thêm một lỗi nặng, tổng vẫn bằng nhau. Nên so delta theo rule/severity/file/fingerprint và review code mới, không chỉ số tổng.
+No. Fixing one minor issue while adding one severe issue leaves the total unchanged. Compare deltas by rule, severity, file, and fingerprint, and review new code rather than relying on total counts alone.
 
-## 14. Checklist áp dụng cho dự án thực tế
+## 14. Checklist for production projects
 
-1. Đã phân biệt **shared quality policy**, **baseline** và **exception**?
-2. Checkstyle/PMD/SpotBugs versions có được pin và được test với JDK/toolchains?
-3. Ruleset/configurations có được lưu trong Git và dùng chung giữa modules?
-4. Có convention plugin thay vì copy policy thủ công vào mọi build.gradle?
-5. `check`/`build` có thực sự kéo quality tasks cần thiết vào graph?
-6. Có dùng `ignoreFailures=false` với exception riêng, tránh fail-open toàn cục?
-7. Baseline có commit/tool version/scan scope/rule IDs và inventory có thể đối chiếu?
-8. Ngoại lệ có file/rule cụ thể, reason, owner, issue và review/expiry?
-9. Có kế hoạch xóa suppressions sau khi sửa legacy debt?
-10. Có cơ chế phát hiện findings mới không bị che bởi baseline quá rộng?
-11. Code mới và code đã sửa có quality gate đủ nghiêm?
-12. Generated/external code có exclusions có lý do, không lạm dụng exclude cả package?
-13. CI chạy chính xác cùng Gradle Wrapper, JDK và analyzer configuration đã commit?
-14. PR thay policy có report trước/sau, rule changes và tác động tới các modules?
-15. Có phân biệt quality analysis với JUnit tests, JaCoCo coverage và dependency verification?
-16. Khi tool nâng version, đã xem breaking changes và baseline drift trước khi merge?
+1. Clearly distinguish **shared quality policy**, **baseline**, and **exceptions**?
+2. Are Checkstyle/PMD/SpotBugs versions pinned and tested with JDK/toolchains?
+3. Are rulesets and configs committed in Git and shared across modules?
+4. Do you use a convention plugin instead of manually copying policy into every `build.gradle`?
+5. Do `check` and `build` actually pull required quality tasks into the graph?
+6. Is `ignoreFailures=false` enforced alongside scoped exceptions rather than global fail-open settings?
+7. Does the baseline record commit, tool version, scan scope, rule IDs, and a verifiable inventory?
+8. Do exceptions include specific file/rule scope, rationale, owner, issue, and review/expiry?
+9. Is there a plan to remove suppressions as legacy debt is resolved?
+10. Is there a mechanism to catch new findings rather than masking them under an overly broad baseline?
+11. Are new and modified files held to a sufficiently strict quality gate?
+12. Do generated/external files have justified exclusions without abusing package-wide excludes?
+13. Does CI run the exact same committed Gradle Wrapper, JDK, and analyzer configuration?
+14. Do policy-change PRs include before/after reports, rule diffs, and module impact?
+15. Are quality analyses distinguished from JUnit tests, JaCoCo coverage, and dependency verification?
+16. On tool upgrades, were breaking changes and baseline drift reviewed before merging?
 
-## 15. Tài liệu chính thức
+## 15. Official documentation
 
 - [Gradle — Checkstyle Plugin](https://docs.gradle.org/current/userguide/checkstyle_plugin.html): `checkstyleMain`, `checkstyleTest`, `check` wiring, `configDirectory`, `config_loc`, tool versions, reports.
 - [Gradle — PMD Plugin](https://docs.gradle.org/current/userguide/pmd_plugin.html): `pmdMain`, `pmdTest`, `ruleSets`/`ruleSetFiles`, failure/report settings.
-- [Gradle — Sharing Build Logic](https://docs.gradle.org/current/userguide/sharing_build_logic_between_subprojects.html): convention plugins, precompiled script plugins và build logic reuse.
-- [Gradle — Organizing Gradle Projects](https://docs.gradle.org/current/userguide/multi_project_builds.html): root/subproject settings và plugin application.
+- [Gradle — Sharing Build Logic](https://docs.gradle.org/current/userguide/sharing_build_logic_between_subprojects.html): convention plugins, precompiled script plugins, and build logic reuse.
+- [Gradle — Organizing Gradle Projects](https://docs.gradle.org/current/userguide/multi_project_builds.html): root/subproject settings and plugin application.
 - [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): Java compiler/analyzer launcher requirements.
-- [Gradle — Base Plugin](https://docs.gradle.org/current/userguide/base_plugin.html): verification lifecycle `check` và `build`.
-- [Checkstyle — SuppressionFilter](https://checkstyle.sourceforge.io/filters/suppressionfilter.html): cấu hình `suppressions.xml`, `files`/`checks` và giới hạn suppression.
-- [Checkstyle — Configuration](https://checkstyle.sourceforge.io/config.html): XML module configuration, checks và properties.
-- [PMD — Rule References](https://docs.pmd-code.org/latest/pmd_rules_java.html): các rule groups và ruleset syntax.
-- [Gradle — JaCoCo Plugin](https://docs.gradle.org/current/userguide/jacoco_plugin.html): phân biệt coverage data và coverage verification tasks.
+- [Gradle — Base Plugin](https://docs.gradle.org/current/userguide/base_plugin.html): verification lifecycle `check` and `build`.
+- [Checkstyle — SuppressionFilter](https://checkstyle.sourceforge.io/filters/suppressionfilter.html): `suppressions.xml` configuration, `files`/`checks`, and suppression limits.
+- [Checkstyle — Configuration](https://checkstyle.sourceforge.io/config.html): XML module configuration, checks, and properties.
+- [PMD — Rule References](https://docs.pmd-code.org/latest/pmd_rules_java.html): rule groups and ruleset syntax.
+- [Gradle — JaCoCo Plugin](https://docs.gradle.org/current/userguide/jacoco_plugin.html): distinguishing coverage data from coverage verification tasks.

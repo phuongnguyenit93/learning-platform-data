@@ -1,70 +1,70 @@
-# Dấu vân tay dữ liệu, va chạm băm và bước xác minh
+# Data Fingerprints, Hash Collisions, and the Verification Step
 
-## 1. Bài toán: nhận diện nhanh không đồng nghĩa chứng minh giống nhau
+## 1. The Problem: Fast Identification Does Not Mean Proof of Equality
 
-Khi xử lý nhiều chuỗi, tệp hoặc đoạn dữ liệu, ta thường muốn trả lời: “Hai đối tượng này có bằng nhau không?”, “Một mẫu có xuất hiện trong văn bản không?”, hoặc “Những đối tượng nào đáng kiểm tra là trùng lặp?”. So sánh toàn bộ nội dung có thể tốn thời gian nếu đối tượng dài và số cặp ứng viên lớn. Một cách phổ biến là tính trước **dấu vân tay dữ liệu (fingerprint)**: một giá trị ngắn đại diện cho nội dung.
+When processing many strings, files, or data segments, we frequently want to answer: "Are these two objects equal?", "Does a pattern appear in a text?", or "Which objects are worth checking as duplicates?". Comparing full contents can be expensive when objects are long and candidate pairs are numerous. A common approach is to precompute a **data fingerprint**: a compact value representing the content.
 
-Ví dụ:
+For example:
 
 ~~~text
-Dữ liệu A ──> hàm băm ──> dấu vân tay h(A)
-Dữ liệu B ──> hàm băm ──> dấu vân tay h(B)
+Data A ──> hash function ──> fingerprint h(A)
+Data B ──> hash function ──> fingerprint h(B)
 
-h(A) khác h(B)  ──> A và B chắc chắn khác nhau,
-                      nếu dùng cùng cách biểu diễn và hàm băm.
-h(A) bằng h(B) ──> A, B có thể giống nhau;
-                      phải xác minh nội dung nếu cần kết luận chính xác.
+h(A) != h(B)  ──> A and B are definitely different,
+                  given the same representation and hash function.
+h(A) == h(B)  ──> A and B might be equal;
+                  must verify content if an exact conclusion is required.
 ~~~
 
-Bước băm là **bộ lọc ứng viên**, không phải phép chứng minh hai nội dung giống hệt. Với miền dữ liệu có nhiều khả năng hơn số giá trị băm, **va chạm băm (hash collision)** không thể loại bỏ hoàn toàn.
+The hashing step is a **candidate filter**, not a proof that two contents are identical. Whenever the data domain has more possibilities than hash values, **hash collisions** cannot be eliminated completely.
 
-Chủ đề này nằm trong nhóm **biến đổi và tiền xử lý**: ta biến dữ liệu dài thành giá trị dễ so sánh để giảm số lần kiểm tra đắt tiền, sau đó dùng phép đối chiếu chính xác khi cần. Tư duy “băm trước, xác minh sau” xuất hiện trong Rabin–Karp, tìm chuỗi, khử trùng lặp, bảng băm và nhiều hệ thống lập chỉ mục.
+This topic falls under **transformations and preprocessing**: we transform long data into easily comparable values to cut down expensive comparisons, then apply exact matching when needed. The "hash first, verify after" mindset appears in Rabin–Karp, string search, deduplication, hash tables, and many indexing systems.
 
-## 2. Hợp đồng và các khái niệm phải phân biệt
+## 2. Contracts and Concepts to Distinguish
 
-Đầu tiên phải xác định **chính xác thế nào là cùng dữ liệu**. Hai chuỗi có thể giống về mặt hiển thị nhưng khác chuỗi mã hóa Unicode; hai tệp có thể trông giống nhau nhưng có byte khác nhau. Đối với bài toán so khớp chuỗi Java trong ví dụ, ta chọn hợp đồng:
+First, define **precisely what constitutes equal data**. Two strings may look identical visually while having different Unicode encodings; two files may appear similar yet differ in bytes. For the Java string-matching example, we choose this contract:
 
-- Đầu vào gồm text và pattern là các đối tượng String không null.
-- Một lần xuất hiện là **dãy đơn vị mã UTF-16 bằng nhau theo thứ tự**, có phân biệt chữ hoa/chữ thường; không tự chuẩn hóa Unicode.
-- Trả chỉ số bắt đầu nhỏ nhất, đếm từ 0 theo chỉ số char của Java, nếu tìm thấy; trả −1 nếu không.
-- Mẫu rỗng khớp tại vị trí 0, kể cả khi văn bản rỗng.
-- Không sửa dữ liệu; không cần tạo mọi chuỗi con.
-- Băm chỉ được dùng để chọn vị trí cần kiểm tra; **chỉ phép so sánh từng ký tự mới quyết định có khớp**.
+- Inputs `text` and `pattern` are non-null `String` objects.
+- An occurrence is an **equal sequence of UTF-16 code units in order**, case-sensitive, with no automatic Unicode normalization.
+- Return the smallest 0-based Java `char` starting index if found; return `−1` otherwise.
+- An empty pattern matches at index `0`, even when `text` is empty.
+- Do not modify inputs; do not materialize every substring.
+- Hashing is used strictly to select positions to inspect; **only character-by-character comparison determines a match**.
 
-Một số thuật ngữ:
+Key terminology:
 
-| Thuật ngữ | Nghĩa |
+| Term | Meaning |
 | --- | --- |
-| Dữ liệu gốc | Chuỗi, byte hoặc bản ghi cần so sánh |
-| Hàm băm H | Phép ánh xạ xác định từ nội dung sang một miền giá trị hữu hạn |
-| Fingerprint | Giá trị H(data) dùng để nhận diện sơ bộ |
-| Va chạm | Hai nội dung khác nhau A≠B nhưng H(A)=H(B) |
-| Ứng viên | Cặp/đoạn có fingerprint phù hợp, cần kiểm tra sâu |
-| Xác minh chính xác | So sánh biểu diễn nội dung đã định nghĩa, byte-by-byte hoặc ký tự-by-ký tự |
-| False positive do băm | Băm bằng nhau khiến ta nghi ngờ trùng, nhưng nội dung khác |
-| False negative khi lọc bằng băm | Nếu dữ liệu **thực sự bằng nhau** và băm đúng cùng cách thì không xảy ra; nếu xảy ra, có lỗi triển khai hoặc chuẩn hóa không nhất quán |
+| Original data | String, bytes, or record to compare |
+| Hash function `H` | Deterministic mapping from content into a finite value domain |
+| Fingerprint | Value `H(data)` used for preliminary identification |
+| Collision | Two distinct contents `A≠B` sharing `H(A)=H(B)` |
+| Candidate | Pair/segment with matching fingerprints requiring deep inspection |
+| Exact verification | Comparing the defined content representation byte-by-byte or char-by-char |
+| Hash false positive | Equal hashes trigger suspicion of a match, yet actual contents differ |
+| Hash false negative | Should never occur when data is **genuinely equal** and hashed identically; if it happens, there is an implementation bug or inconsistent normalization |
 
-Một cách xây dựng đúng phải bảo đảm: **nội dung bằng nhau ⇒ fingerprint bằng nhau**. Chiều ngược lại thường không đúng. Nếu cần so sánh dữ liệu về mặt ngữ nghĩa, hãy định nghĩa cách chuẩn hóa trước khi băm, đồng thời xác minh trên cùng biểu diễn chuẩn hóa đó.
+A sound construction must guarantee: **equal content ⇒ equal fingerprint**. The converse generally fails. If semantic equality is desired, define normalization before hashing and verify on that same normalized representation.
 
-## 3. Vì sao va chạm là điều không thể tránh?
+## 3. Why Are Collisions Unavoidable?
 
-Giả sử hàm băm trả về một số trong miền có M giá trị, ví dụ các số từ 0 đến M−1. Nếu có nhiều hơn M dữ liệu đầu vào khác nhau, **nguyên lý Dirichlet (pigeonhole principle)** bảo đảm phải tồn tại ít nhất hai đầu vào khác nhau có cùng giá trị băm.
+Suppose a hash function returns a number in a range of `M` values, e.g., `0` through `M−1`. If more than `M` distinct inputs exist, the **pigeonhole principle** guarantees at least two distinct inputs share the same hash value.
 
 ~~~text
-H: miền dữ liệu rất lớn ──> {0, 1, ..., M-1}
+H: huge data domain ──> {0, 1, ..., M-1}
 
-Có M+1 đầu vào phân biệt nhưng chỉ M ô đầu ra:
-ít nhất một ô chứa dấu vân tay của hai đầu vào khác nhau.
+M+1 distinct inputs into only M output slots:
+at least one slot holds the fingerprint of two different inputs.
 ~~~
 
-Đây là giới hạn toán học, không phải lỗi riêng của một thư viện. Với băm 32-bit có tối đa 2³² dấu vân tay, còn số chuỗi khả dĩ là lớn hơn rất nhiều. Ngay cả fingerprint dài 256 bit cũng vẫn có miền đầu ra hữu hạn: va chạm vẫn tồn tại về mặt toán học, chỉ khác ở mức khó tìm hoặc xác suất xảy ra với dữ liệu ngẫu nhiên theo mô hình phù hợp.
+This is a mathematical limit, not a bug in a specific library. A 32-bit hash has at most `2³²` fingerprints, far fewer than possible strings. Even a 256-bit digest still has a finite output domain: collisions still exist mathematically, differing only in difficulty of finding them or probability on random inputs under a suitable model.
 
-### Ví dụ va chạm minh họa có thể tính tay
+### Hand-computable collision example
 
-Xét một hàm băm đồ chơi cho chuỗi hai ký tự ASCII:
+Consider a toy hash for two-character ASCII strings:
 
 ~~~text
-H(s0 s1) = (31 * mã(s0) + mã(s1)) mod 101
+H(s0 s1) = (31 * code(s0) + code(s1)) mod 101
 
 H("aZ") = (31 * 97 + 90) mod 101
          = 3097 mod 101 = 67
@@ -73,47 +73,47 @@ H("b;") = (31 * 98 + 59) mod 101
          = 3097 mod 101 = 67
 ~~~
 
-Hai chuỗi **"aZ" và "b;" khác nhau**, nhưng dấu vân tay đều là 67. Đây là một **va chạm thực sự** trong hàm băm đồ chơi (base 31, mod 101). Hàm băm rolling trong chương trình Java sau sẽ dùng **tham số khác** để minh họa cách triển khai ở quy mô hợp lý hơn; không được suy ra hai chuỗi trên nhất thiết va chạm dưới mọi hàm băm.
+The two strings **`"aZ"` and `"b;"` are different**, yet both yield fingerprint `67`. This is a **real collision** under the toy hash (`base 31, mod 101`). The rolling hash in the Java program below uses **different parameters** to illustrate a more practical scale; do not assume those two strings collide under every hash function.
 
-**Quan trọng:** một fingerprint bằng nhau không chứng minh trùng nội dung, dù đó là CRC, hashCode của Java, rolling hash, hay digest mạnh. Nếu đầu ra của hệ thống đòi **tính đúng tuyệt đối**, phải so sánh dữ liệu thật hoặc dựa vào một biểu diễn đã được chứng minh không va chạm trong miền đầu vào đã giới hạn.
+**Critical point:** equal fingerprints never prove equal content, whether from CRC, Java's `hashCode`, rolling hashes, or strong digests. If a system requires **absolute correctness**, compare the actual data or rely on a representation proven collision-free on a bounded input domain.
 
-## 4. Hai bước: lọc bằng dấu vân tay rồi xác minh
+## 4. Two Steps: Filter by Fingerprint, Then Verify
 
-Chiến lược tổng quát:
+General strategy:
 
-1. **Tiền xử lý:** tính fingerprint cho mẫu hoặc các đối tượng cần truy vấn. Với dữ liệu dạng cửa sổ trượt, có thể dùng rolling hash để cập nhật nhanh từ cửa sổ trước.
-2. **Lọc:** so giá trị fingerprint. Nếu khác, bỏ ứng viên ngay; hai nội dung bằng nhau không thể cho hai fingerprint khác nhau dưới cùng quy tắc băm.
-3. **Xác minh:** nếu fingerprint bằng nhau, so từng ký tự/byte của hai nội dung theo hợp đồng.
-4. **Kết luận:** chỉ khi xác minh thành công mới công nhận bằng nhau; khi xác minh thất bại, ghi nhận một ứng viên dương tính giả và tiếp tục tìm.
+1. **Preprocessing:** compute fingerprints for the pattern or queried objects. For sliding-window data, rolling hashes allow fast updates from the previous window.
+2. **Filtering:** compare fingerprints. If they differ, discard the candidate immediately; equal contents cannot yield different fingerprints under the same hash rule.
+3. **Verification:** if fingerprints match, compare every character/byte of both contents per contract.
+4. **Conclusion:** accept a match only when verification succeeds; when verification fails, treat it as a false-positive candidate and continue searching.
 
 ~~~text
-                   fingerprint ứng viên
-                           |
-                           v
-                 Có bằng fingerprint mẫu?
-                        /        \
-                      Không       Có
+                   candidate fingerprint
+                            |
+                            v
+                 Equals pattern fingerprint?
+                         /      \
+                       No        Yes
                        |          |
                        v          v
-                    Bỏ qua      So nội dung gốc
-                                     /      \
-                                   Khác     Bằng
-                                    |        |
-                                    v        v
-                                Bỏ qua   Xác nhận khớp
+                    Skip    Compare original content
+                                    /        \
+                                Different    Equal
+                                   |           |
+                                   v           v
+                                 Skip     Confirm match
 ~~~
 
-Đây là kiểu **filter-and-verify**. Việc chọn fingerprint có thể làm giảm số ứng viên cần so sánh đầy đủ, nhưng không được loại bỏ bước so chính xác nếu mục tiêu là tìm sự giống nhau tuyệt đối.
+This is the **filter-and-verify** pattern. Choosing fingerprints reduces the number of candidates needing full comparison, yet exact comparison cannot be dropped when exact equality is the goal.
 
-### Ví dụ trong khử trùng lặp tệp
+### Example in file deduplication
 
-Một hệ thống có thể nhóm các tệp theo (kích thước, fingerprint). Nếu kích thước khác nhau thì chắc chắn byte khác nhau. Nếu kích thước và fingerprint đều bằng nhau, cần đọc và đối chiếu byte thật để khẳng định trùng, trước khi xóa bản sao hoặc cập nhật dữ liệu quan trọng. Trường hợp chỉ lưu digest mà không còn nội dung gốc thì **không thể xác minh tuyệt đối bằng dữ liệu đã mất**; chỉ có thể nói mức tin cậy theo loại digest và mô hình rủi ro.
+A system may group files by `(size, fingerprint)`. Different sizes immediately prove different bytes. Equal size and equal fingerprint require reading and comparing actual bytes to confirm duplication before deleting copies or updating critical data. If only digests are stored and original contents are gone, **absolute verification against lost data is impossible**; one can only reason probabilistically based on digest strength and threat model.
 
-Tương tự, một HashMap có thể dùng giá trị hashCode để tìm **bucket**, nhưng phép nhận biết khóa bằng nhau còn phụ thuộc equals. Trùng hashCode không có nghĩa hai khóa là cùng đối tượng hay có cùng nội dung.
+Similarly, a `HashMap` uses `hashCode` to locate a **bucket**, yet key equality still relies on `equals`. Matching `hashCode` never implies two keys are identical objects or hold equal content.
 
-## 5. Dấu vân tay đa thức cho chuỗi
+## 5. Polynomial Fingerprints for Strings
 
-Để có một fingerprint **phụ thuộc thứ tự ký tự**, dùng hàm băm đa thức:
+To build a fingerprint **sensitive to character order**, use a polynomial hash:
 
 ~~~text
 H(s[0..m)) =
@@ -123,15 +123,15 @@ H(s[0..m)) =
    + s[m-1]) mod P
 ~~~
 
-Trong đó:
+where:
 
-- m là độ dài chuỗi theo đơn vị mã đang xét.
-- s[i] là mã số của ký tự tại vị trí i.
-- B là cơ số dương, ví dụ 65.537.
-- P là mô-đun nguyên dương, ví dụ 1.000.000.007.
-- Kết quả trong [0, P−1] được lưu bằng kiểu long trong Java.
+- `m` is the string length in the chosen code unit.
+- `s[i]` is the numeric code of the character at position `i`.
+- `B` is a positive base, e.g. `65,537`.
+- `P` is a positive integer modulus, e.g. `1,000,000,007`.
+- The result in `[0, P−1]` is stored as a Java `long`.
 
-Cũng có thể tính liên tiếp bằng công thức Horner:
+It can also be evaluated sequentially via Horner's rule:
 
 ~~~text
 h = 0
@@ -139,25 +139,25 @@ for each codeUnit c:
     h = (h * B + c) mod P
 ~~~
 
-Chọn B lớn hơn giá trị char tối đa 65.535 làm cách biểu diễn trước khi lấy mod dễ hiểu hơn, dù **không loại trừ va chạm sau modulo**. Mọi phép tính cần dùng kiểu đủ rộng: với B=65.537 và P=1.000.000.007, tích của một phần dư nhỏ hơn P với B nằm trong giới hạn long, nên không xảy ra tràn long trong những phép nhân này.
+Choosing `B` larger than the maximum `char` value `65,535` makes the pre-modulo polynomial representation cleaner, though it **does not eliminate collisions after modulo**. All arithmetic must use a sufficiently wide type: with `B=65,537` and `P=1,000,000,007`, the product of a remainder below `P` and `B` fits well inside `long`, preventing `long` overflow in these multiplications.
 
-Một số băm còn dùng nhiều mô-đun để giảm xác suất va chạm trong các mô hình phù hợp. Hai hash độc lập hoặc gần độc lập giảm rủi ro nhưng **không tạo bằng chứng tuyệt đối**; đối với yêu cầu chính xác, phép xác minh nội dung vẫn là điều quyết định.
+Some hashes also use multiple moduli to lower collision probabilities under appropriate models. Two independent or nearly independent hashes reduce risk without providing **mathematical proof**; for exactness, content verification remains decisive.
 
-## 6. Rolling hash: cập nhật dấu vân tay của cửa sổ kế tiếp
+## 6. Rolling Hash: Updating the Next Window's Fingerprint
 
-Khi tìm mẫu dài m trong văn bản dài n, ta cần kiểm tra các cửa sổ liên tiếp có độ dài m:
+When searching for a pattern of length `m` inside text of length `n`, we examine consecutive windows of length `m`:
 
 ~~~text
 text:    z z a b a c a b a
 window:  [z z a]
           [z a b]
-            [a b a]  <-- khớp mẫu "aba" tại 2
+            [a b a]  <-- matches "aba" at 2
               ...
 ~~~
 
-Nếu băm mỗi cửa sổ từ đầu, riêng việc tính hash đã có thể tốn O((n−m+1)·m). **Rolling hash** tránh tính lại toàn bộ cửa sổ khi trượt sang phải một ký tự.
+Hashing every window from scratch takes `O((n−m+1)·m)` just for hashing. **Rolling hash** avoids recomputing the whole window when sliding right by one character.
 
-Gọi oldHash là dấu vân tay của cửa sổ dài m, oldFirst là mã ký tự đầu, newLast là mã ký tự mới đi vào. Đặt:
+Let `oldHash` be the fingerprint of a window of length `m`, `oldFirst` be the outgoing first character code, and `newLast` be the incoming last character code. Set:
 
 ~~~text
 power = B^(m-1) mod P
@@ -166,53 +166,53 @@ removed = (oldHash - oldFirst * power) mod P
 newHash = (removed * B + newLast) mod P
 ~~~
 
-Ta loại hạng tử trọng số cao nhất, nhân B để dịch các hạng tử còn lại sang trái một bậc, rồi cộng mã ký tự mới. Mỗi lần trượt chỉ cần **O(1)** phép toán số nguyên dưới mô hình đang dùng.
+We subtract the highest-weight term, multiply by `B` to shift remaining terms left by one position, and add the new character code. Each slide takes **`O(1)`** integer operations under the model.
 
-Với số âm khi trừ modulo, trong Java tính:
+To handle negative values after modular subtraction in Java:
 
 ~~~java
 windowHash = (windowHash - outgoing + MOD) % MOD;
 windowHash = (windowHash * BASE + incoming) % MOD;
 ~~~
 
-Nếu oldHash và outgoing đều nằm trong [0, MOD−1], cộng thêm MOD làm giá trị trước phép % không âm. Đây là một chi tiết quan trọng: Java dùng phép chia lấy dư có thể cho số âm nếu toán hạng âm, nên không nên quên chuẩn hóa.
+If both `oldHash` and `outgoing` lie in `[0, MOD−1]`, adding `MOD` keeps the dividend non-negative before `%`. This detail is vital: Java's `%` operator can return negative remainders when the left operand is negative, so normalization must not be omitted.
 
-### Rabin–Karp: băm để sàng lọc, so sánh để xác nhận
+### Rabin–Karp: Hash to Filter, Compare to Confirm
 
-Thuật toán tìm chuỗi Rabin–Karp phù hợp để minh họa:
+The Rabin–Karp string-search algorithm illustrates this cleanly:
 
-- Tính H(pattern) một lần và H(cửa sổ đầu) một lần.
-- Duyệt các vị trí bắt đầu cửa sổ từ trái sang phải.
-- Nếu hai hash khác nhau, chắc chắn cửa sổ không bằng pattern.
-- Nếu hai hash bằng nhau, dùng phép so sánh ký tự chính xác.
-- Nếu chưa khớp, cập nhật hash cửa sổ kế tiếp bằng công thức rolling.
+- Compute `H(pattern)` once and `H(first window)` once.
+- Iterate window start positions from left to right.
+- If the two hashes differ, the window definitely differs from `pattern`.
+- If the two hashes match, run an exact character comparison.
+- If not matched, update the next window's hash using the rolling formula.
 
-Lưu ý đây là **tìm kiếm chính xác** chứ không phải tìm chuỗi “gần giống”. Nếu muốn tìm bản ghi tương tự về ngữ nghĩa, cần một định nghĩa độ tương tự khác (ví dụ khoảng cách chỉnh sửa hoặc kỹ thuật phân cụm) và không thể mặc nhiên dùng đồng nhất hash làm độ tương tự.
+Note that this is **exact matching**, not "fuzzy/approximate" string search. Finding semantically similar records requires another similarity metric (such as edit distance or clustering) and cannot simply equate hash proximity with similarity.
 
-## 7. Truy vết trên ví dụ cụ thể
+## 7. Tracing a Concrete Example
 
-Cho text = "zzabacaba", pattern = "aba", m=3.
+Given `text = "zzabacaba"`, `pattern = "aba"`, `m=3`.
 
-| start | Cửa sổ | Kết quả sau lọc | Quyết định |
+| start | Window | Filter outcome | Decision |
 | ---: | --- | --- | --- |
-| 0 | zza | Không cùng nội dung mẫu | Chưa khớp; tiếp tục |
-| 1 | zab | Không cùng nội dung mẫu | Chưa khớp; tiếp tục |
-| 2 | aba | Hash bằng và ký tự bằng | Trả chỉ số 2 |
+| 0 | `zza` | Content differs from pattern | No match; continue |
+| 1 | `zab` | Content differs from pattern | No match; continue |
+| 2 | `aba` | Hashes equal and characters equal | Return index `2` |
 
-Ở start=2, ba mã ký tự giống nhau theo thứ tự nên hash cũng giống nhau; việc so chính xác xác nhận một lần xuất hiện. Hàm trả **chỉ số đầu tiên** vì duyệt từ trái sang phải, không dừng ở một ứng viên hash bằng nhưng dữ liệu khác.
+At `start=2`, the three character codes match in order, so the hashes match too; exact comparison confirms an occurrence. The function returns the **first index** because it scans left to right without stopping at a hash-equal non-matching candidate.
 
-Cần phân biệt hai loại số đo:
+Distinguish two counts:
 
-- **Số cửa sổ có thể xét** khi m>0 và m≤n là n−m+1.
-- **Số lần xác minh thực tế** phụ thuộc dữ liệu và chất lượng hash. Không được bịa số lần so sánh chính xác hay thời gian chạy trên một máy nếu chưa thực sự đo.
+- **Possible windows examined** when `m>0` and `m≤n`: `n−m+1`.
+- **Actual verifications performed**: depends on data and hash quality. Never fabricate exact comparison counts or machine runtimes without measuring them.
 
-Đối với pattern rỗng, trong ví dụ Java ta áp dụng hợp đồng tương tự String.indexOf: trả vị trí 0 và không tạo cửa sổ độ dài 0 để rolling. Khi m>n, trả −1 ngay vì không có cửa sổ đủ dài.
+For an empty pattern, the Java example follows `String.indexOf`'s contract: return `0` without constructing length-0 rolling windows. When `m>n`, return `−1` immediately since no window is long enough.
 
-## 8. Java 17+: chương trình Rabin–Karp có xác minh chính xác
+## 8. Java 17+: Rabin–Karp with Exact Verification
 
-Chương trình dưới đây **chạy độc lập** và không dùng thư viện bên ngoài. Mục tiêu là tìm lần xuất hiện **đầu tiên** của pattern trong text theo đơn vị mã UTF-16 của Java. Mẫu rỗng trả 0; đầu vào null gây NullPointerException. Hash dùng một mô-đun; va chạm chỉ làm tăng số lần xác minh, **không làm trả vị trí sai**, vì mọi ứng viên đều phải vượt phép so ký tự.
+The program below **runs standalone** with no external libraries. Its goal is to find the **first** occurrence of `pattern` in `text` by Java UTF-16 code units. Empty pattern returns `0`; null inputs throw `NullPointerException`. Hashing uses a single modulus; collisions only increase verifications and **never return a wrong index**, because every candidate must pass character-by-character verification.
 
-Lưu tệp **FingerprintVerification.java**:
+Save as **`FingerprintVerification.java`**:
 
 ~~~java
 import java.util.Objects;
@@ -323,14 +323,14 @@ public final class FingerprintVerification {
 }
 ~~~
 
-Biên dịch mã nguồn được lưu bằng UTF-8 và chạy trên JDK 17+:
+Compile the UTF-8 source and run on JDK 17+:
 
 ~~~bash
 javac -encoding UTF-8 FingerprintVerification.java
 java FingerprintVerification
 ~~~
 
-Stdout dự kiến:
+Expected stdout:
 
 ~~~text
 First match: 2
@@ -344,72 +344,72 @@ Toy strings equal: false
 Null: NullPointerException
 ~~~
 
-Hai chuỗi "aZ" và "b;" trong phần toyHash **không bằng nhau**, dù có cùng hash 67; phép equals trả false. Đây là ví dụ trực tiếp cho lý do **không được kết luận hai dữ liệu bằng nhau từ hash**. Mẫu "😀B" nằm từ chỉ số char 1 của chuỗi "A😀B😀": emoji chiếm **hai đơn vị mã UTF-16**, nên chỉ số trả về theo String không phải luôn là số ký tự Unicode người dùng nhìn thấy.
+The two strings `"aZ"` and `"b;"` in `toyHash` **are not equal**, despite sharing hash `67`; `equals` returns `false`. This directly illustrates **why equality must never be concluded from hashes alone**. `"😀B"` starts at char index `1` of `"A😀B😀"`: the emoji occupies **two UTF-16 code units**, so `String` indices do not always match user-perceived Unicode character counts.
 
-**Phạm vi an toàn số học:** mọi hash đều nằm trong [0, MOD−1]. Với BASE=65.537 và MOD=1.000.000.007, tích lớn nhất trong update nhỏ hơn khoảng 6,6×10¹³, nhỏ hơn rất nhiều giới hạn long có dấu. Trước phép modulo sau khi loại ký tự cũ, biểu thức đã được cộng thêm MOD, nên không âm theo các giới hạn vừa nêu.
+**Arithmetic safety range:** all hashes remain in `[0, MOD−1]`. With `BASE=65,537` and `MOD=1,000,000,007`, the largest intermediate product during an update is below roughly `6.6×10¹³`, far below signed `long` limits. Adding `MOD` before the modulo after subtracting the outgoing term keeps values non-negative within these bounds.
 
-## 9. Bất biến và chứng minh tính đúng
+## 9. Invariants and Proof of Correctness
 
-Đặt H(S) là hash đa thức của chuỗi S độ dài m trên cùng mô-đun, cơ số và quy ước ký tự.
+Let `H(S)` denote the polynomial hash of string `S` of length `m` under the same modulus, base, and character convention.
 
-### 9.1. Bất biến rolling hash
+### 9.1. Rolling hash invariant
 
-Ở đầu mỗi vòng lặp với chỉ số start, windowHash **bằng H(text[start..start+m))** và patternHash bằng H(pattern). Đúng tại start=0 vì hai hash được tính từ đầu. Nếu chưa phải cửa sổ cuối, phép trừ hạng tử đầu, nhân BASE rồi cộng ký tự mới đúng bằng công thức H của cửa sổ dịch phải một đơn vị; lấy modulo duy trì cùng giá trị phần dư. Vì vậy bất biến đúng ở vòng tiếp theo.
+At the start of each loop iteration for `start`, `windowHash` **equals `H(text[start..start+m))`** and `patternHash` equals `H(pattern)`. This holds at `start=0` because both are computed from scratch. If not at the last window, subtracting the leading term, multiplying by `BASE`, and adding the incoming character matches the formula `H` of the window shifted right by one unit; taking modulo preserves the residue. Hence the invariant holds for the next iteration.
 
-### 9.2. Không bỏ qua kết quả thật
+### 9.2. Never missing a true match
 
-Nếu một cửa sổ **thực sự bằng** pattern theo từng đơn vị mã, hai chuỗi có cùng độ dài và cùng thứ tự mã, nên H(cửa sổ)=H(pattern). Do đó **điều kiện hash bằng không thể loại bỏ một khớp thật**, miễn hàm băm và rolling được triển khai đúng. Khi hash bằng, equalsAt sẽ trả true cho cửa sổ ấy.
+If a window **genuinely equals** `pattern` code-unit by code-unit, both strings share the same length and code sequence, so `H(window)=H(pattern)`. Hence **the hash equality filter can never discard a true match**, provided hashing and rolling updates are implemented right. When hashes match, `equalsAt` returns `true` for that window.
 
-Nếu hash khác, cửa sổ chắc chắn không bằng pattern, nên bỏ qua là an toàn. Nếu hash bằng nhưng equalsAt trả false, đó là một va chạm tại cửa sổ, và bỏ qua cũng đúng vì dữ liệu thật khác.
+If hashes differ, the window definitely differs from `pattern`, so skipping is safe. If hashes match while `equalsAt` returns `false`, it is a collision at that window, and skipping is also right because the actual contents differ.
 
-### 9.3. Kết quả là khớp đầu tiên
+### 9.3. Result is the first match
 
-Các giá trị start được xét lần lượt 0, 1, 2,..., n−m. Khi trả start, hàm đã kiểm tra mọi vị trí trước đó mà không tìm thấy khớp chính xác; vì vậy đây là vị trí đầu tiên. Nếu duyệt hết mà không có vị trí nào được xác minh, trả −1 là đúng. Vòng lặp hữu hạn và mỗi bước tăng start nên luôn kết thúc.
+Values of `start` are inspected sequentially `0, 1, 2, ..., n−m`. Upon returning `start`, the method has already checked every prior position without finding an exact match; thus this is the earliest occurrence. If the loop completes without verifying any match, returning `−1` is right. The loop is finite and increments `start` every step, guaranteeing termination.
 
-Đối với m=0 hoặc m>n, hàm xử lý riêng theo hợp đồng ngay đầu phương thức, không dựa vào bất biến cửa sổ độ dài m dương.
+Cases `m=0` and `m>n` are handled explicitly per contract at the start of the method, without relying on positive-length window invariants.
 
-**Hệ quả:** va chạm hash chỉ có thể làm tăng chi phí xác minh, không làm mất hoặc tạo ra một kết quả khớp sai ở chương trình này. Bằng chứng nằm ở bước so dữ liệu, không nằm ở giả định hash “đủ tốt”.
+**Corollary:** hash collisions can only increase verification work; they can never drop a match or produce a false match in this program. Correctness rests on content comparison, not on assuming the hash is "good enough."
 
-## 10. Phân tích độ phức tạp đúng theo số ứng viên
+## 10. Complexity Analysis Parameterized by Candidate Count
 
-Gọi n=text.length(), m=pattern.length() theo đơn vị mã UTF-16, giả định m>0, m≤n.
+Let `n=text.length()`, `m=pattern.length()` in UTF-16 code units, assuming `m>0`, `m≤n`.
 
-- Tính highestPower=B^(m−1) mod P: Θ(m).
-- Tính hash của pattern và cửa sổ đầu: Θ(m).
-- Duyệt tối đa n−m+1 cửa sổ, cập nhật hash cửa sổ mới O(1) mỗi bước: O(n).
-- Mỗi lần hai hash bằng nhau, equalsAt có thể so tối đa m ký tự: O(m) cho một ứng viên.
+- Compute `highestPower=B^(m−1) mod P`: `Θ(m)`.
+- Compute hashes of `pattern` and the first window: `Θ(m)`.
+- Iterate at most `n−m+1` windows, updating the window hash in `O(1)` per step: `O(n)`.
+- Whenever hashes match, `equalsAt` compares up to `m` characters: `O(m)` per candidate.
 
-Nếu q là số cửa sổ có hash bằng pattern và thực sự được kiểm tra trước khi hàm trả kết quả, tổng thời gian có cận:
+If `q` is the number of windows whose hash matches `pattern` and are actually checked before returning, total time is bounded by:
 
 ~~~text
-O(n + m + q*m), trong đó 0 <= q <= n-m+1.
+O(n + m + q*m), where 0 <= q <= n-m+1.
 ~~~
 
-Ở nhiều dữ liệu thông thường khi hash phân tán tốt và ít ứng viên, chi phí gần O(n+m). Nhưng **trường hợp tệ nhất vẫn O(nm)** nếu có rất nhiều ứng viên hash bằng cần so sánh dài rồi thất bại, chẳng hạn khi một đối thủ chủ động tạo dữ liệu va chạm. Không được ghi “Rabin–Karp có bảo đảm O(n) cho mọi dữ liệu” chỉ vì phép cập nhật hash là O(1).
+On typical inputs with well-distributed hashes and few candidates, cost stays near `O(n+m)`. Yet **worst-case time remains `O(nm)`** if many colliding candidates trigger long comparisons that fail, such as adversarial collision inputs. Never claim "Rabin–Karp guarantees `O(n)` on all inputs" just because rolling updates take `O(1)`.
 
-Bộ nhớ phụ của chương trình là **O(1)** ngoài hai chuỗi đầu vào: vài biến số và không tạo mảng hash tiền tố hay bản sao cửa sổ. Nếu lựa chọn tiền xử lý prefix hashes để hỗ trợ rất nhiều truy vấn đoạn, bộ nhớ có thể tăng O(n), tùy cấu trúc.
+Auxiliary space of the program is **`O(1)`** besides the two input strings: a handful of scalar variables, with no prefix hash array or window substrings allocated. Preprocessing prefix hashes to serve many substring queries increases space to `O(n)`, depending on the structure.
 
-### Xác suất va chạm không phải bảo đảm
+### Collision probability is not a guarantee
 
-Một mô hình hash ngẫu nhiên đều trên M giá trị thường cho xác suất va chạm của **một cặp cố định** khoảng 1/M. Nhưng chương trình sử dụng hash đa thức xác định với cơ số và mô-đun cố định; đầu vào thực tế hoặc dữ liệu do đối thủ chọn **không nhất thiết tuân theo mô hình ngẫu nhiên đều**. Vì vậy không suy ra được cận thời gian kỳ vọng từ 1/M nếu chưa nêu giả thiết phân phối hoặc cách lấy tham số ngẫu nhiên.
+A uniform random hash over `M` outputs typically gives a collision probability of roughly `1/M` for **a fixed pair**. Yet this program uses a deterministic polynomial hash with fixed base and modulus; real inputs or adversarial inputs **need not follow a uniform random distribution**. Therefore, expected-time bounds cannot be derived from `1/M` without stating distributional or randomization assumptions.
 
-Nếu xét khoảng t dấu vân tay trong mô hình độc lập lý tưởng, xác suất có ít nhất một va chạm có thể tăng đáng kể khi t lớn (hiệu ứng sinh nhật), chứ không chỉ phụ thuộc vào xác suất của một cặp. Chọn hai mô-đun hoặc thêm bước so dữ liệu là các biện pháp cho những mục tiêu khác nhau: giảm số ứng viên so với **đảm bảo tính đúng**.
+Across roughly `t` fingerprints under an ideal independence model, the probability of at least one collision grows significantly as `t` grows (birthday paradox), not merely scaling with a single pair's probability. Choosing two moduli versus adding content comparison target different goals: reducing candidate counts vs. **guaranteeing correctness**.
 
-## 11. Ứng dụng trong tiền xử lý, tìm kiếm và khử trùng lặp
+## 11. Applications in Preprocessing, Search, and Deduplication
 
-### 11.1. Tìm chuỗi con trong văn bản
+### 11.1. Substring search in text
 
-Rabin–Karp tiền xử lý hash mẫu và duy trì hash của cửa sổ văn bản. Đây là ví dụ điển hình vì **mỗi cửa sổ kế tiếp gần giống cửa sổ trước**, nên rolling hash tiết kiệm công sức tính lại. Nếu kết quả phải đúng 100%, xác minh vẫn bắt buộc cho từng hash-equal candidate.
+Rabin–Karp preprocesses the pattern's hash and maintains the text window's hash. It is a classic fit because **consecutive windows share almost all characters**, so rolling updates avoid redundant work. When 100% accuracy is required, verification remains mandatory for every hash-equal candidate.
 
-### 11.2. Lập chỉ mục các đoạn nội dung
+### 11.2. Indexing content chunks
 
-Có thể chia tài liệu thành đoạn/chunk, tính fingerprint để **gom các đoạn đáng so sánh**, sau đó đối chiếu nội dung thật. Hash giúp giảm số cặp cần kiểm tra; nó không tự bảo đảm mọi chunk trong cùng bucket là cùng dữ liệu.
+Documents can be split into chunks, fingerprinted to **group comparable chunks**, and then compared byte-for-byte. Hashing cuts down pairs to check; it never guarantees all chunks sharing a bucket hold identical data.
 
-Nếu chunk được lấy theo ranh giới khác nhau, hai nguồn giống phần lớn nội dung nhưng lệch một byte có thể bị chia chunk khác hẳn. Đây là một vấn đề về **cách phân đoạn dữ liệu**, tách biệt với va chạm hash.
+If chunks are sliced at fixed offsets, two sources sharing nearly identical content shifted by one byte produce completely different chunks. That is a **data chunking** problem, distinct from hash collisions.
 
-### 11.3. Truy vấn nhiều đoạn bằng prefix hash
+### 11.3. Multi-range queries via prefix hashes
 
-Với cùng cơ số B và modulo P, có thể tiền xử lý:
+With the same base `B` and modulus `P`, preprocess:
 
 ~~~text
 prefix[0] = 0
@@ -420,107 +420,107 @@ H(s[l..r)) =
     (prefix[r] - prefix[l] * power[r-l]) mod P
 ~~~
 
-Khi đã có prefix và power, có thể lấy fingerprint của một đoạn bất kỳ trong O(1) phép toán số, còn xây mảng tiền xử lý O(n) thời gian và **O(n) bộ nhớ**. Nếu cần kết luận hai đoạn bằng nhau tuyệt đối, bước đối chiếu nội dung vẫn cần thiết hoặc phải dùng cấu trúc dữ liệu có bảo đảm khác.
+Once `prefix` and `power` exist, any substring fingerprint takes `O(1)` arithmetic operations, at `O(n)` preprocessing time and **`O(n)` memory**. To conclude with certainty that two segments are identical, content comparison or another deterministic data structure is still required.
 
-### 11.4. Dò bản sao tệp
+### 11.4. File duplicate detection
 
-Kích thước khác nhau ⇒ chắc chắn nội dung byte khác nhau. Kích thước giống và hash khác ⇒ chắc chắn byte khác nếu hash được tính trên đúng toàn bộ nội dung theo cùng quy tắc. Kích thước và hash giống ⇒ **ứng viên trùng**, cần so byte nếu quyết định đòi hỏi chính xác, ví dụ trước khi xóa bản sao duy nhất hoặc hợp nhất dữ liệu quan trọng.
+Different sizes ⇒ definitely different byte contents. Equal size and different hash ⇒ definitely different bytes if hashed identically over the full content. Equal size and equal hash ⇒ **duplicate candidate**, requiring byte verification whenever accuracy matters, such as before deleting the last extra copy or merging critical data.
 
-Trước khi lưu fingerprint lâu dài, nên xác định phiên bản thuật toán và cách mã hóa; thay đổi cách băm hoặc chuẩn hóa mà không gắn phiên bản có thể làm việc so sánh sau này không nhất quán.
+Before persisting fingerprints long-term, record the algorithm version and encoding; changing hashing or normalization without versioning breaks later comparisons.
 
-## 12. Dữ liệu văn bản, Unicode và cách xác định “bằng nhau”
+## 12. Text Data, Unicode, and Defining "Equality"
 
-Java String.length() và charAt(i) làm việc theo **đơn vị mã UTF-16**, không phải luôn theo “ký tự” người đọc cảm nhận. Một emoji ngoài Basic Multilingual Plane thường chiếm hai char. Thuật toán ở mục 8 tìm theo đơn vị mã UTF-16, tương tự quy ước chỉ số của String.indexOf(String).
+Java's `String.length()` and `charAt(i)` operate on **UTF-16 code units**, not always user-perceived "characters." An emoji outside the Basic Multilingual Plane usually takes two `char`s. The algorithm in Section 8 searches by UTF-16 code units, matching `String.indexOf(String)`'s indexing contract.
 
-Các lựa chọn khác nhau dẫn đến fingerprint khác nhau:
+Different choices yield different fingerprints:
 
-- **Chuỗi UTF-16**: cùng một dãy char thì cùng fingerprint, bao gồm cả thứ tự các surrogate code units.
-- **Byte UTF-8**: cần mã hóa cả hai chuỗi bằng cùng charset (ví dụ StandardCharsets.UTF_8) rồi băm đúng byte. Chỉ số kết quả nếu tìm trên byte không còn là chỉ số char.
-- **Unicode normalization**: chuỗi có “é” dạng một code point và dạng “e” cộng dấu kết hợp có thể hiển thị tương tự nhưng không bằng nhau theo UTF-16. Nếu coi là bằng về ngữ nghĩa chuẩn hóa, phải dùng cùng cách chuẩn hóa, chẳng hạn NFC, **trước cả băm và xác minh**.
-- **Phân biệt hoa/thường, khoảng trắng, dấu câu**: muốn bỏ qua hay giữ phải đưa vào hợp đồng. Không được thay đổi quy tắc ở riêng một phía.
-- **Bản ghi nhiều trường**: xác định serialization rõ ràng (độ dài, thứ tự trường, encoding), nếu không dữ liệu khác nhau có thể nối thành cùng chuỗi byte ngay **trước khi băm**; ví dụ các cặp ("ab","c") và ("a","bc") đều có chuỗi nối trực tiếp là "abc".
+- **UTF-16 strings**: identical `char` sequences give identical fingerprints, including surrogate code unit order.
+- **UTF-8 bytes**: encode both strings with the same charset (e.g., `StandardCharsets.UTF_8`) and hash exact bytes. Byte offsets no longer match `char` indices.
+- **Unicode normalization**: "é" as a single code point vs. "e" plus combining accent can render identically while differing in UTF-16. If canonical equivalence is required, apply the same normalization—such as NFC—**before both hashing and verification**.
+- **Case sensitivity, whitespace, punctuation**: document whether ignored or preserved in the contract. Never change rules on only one side.
+- **Multi-field records**: specify unambiguous serialization (lengths, field order, encoding); otherwise distinct records can serialize to identical byte strings **before hashing**—for example, `("ab","c")` and `("a","bc")` both concatenate directly to `"abc"`.
 
-Cần phân biệt **va chạm do hàm băm** (hai byte sequence khác nhau cho cùng digest) với **nhập nhằng do mã hóa/serialization** (hai đối tượng khác nhau được mã hóa thành cùng byte sequence). Bước so sánh nội dung gốc sau băm phải dùng định nghĩa bằng nhau mà ứng dụng thực sự mong muốn.
+Distinguish **hash collisions** (two distinct byte sequences yielding the same digest) from **encoding/serialization ambiguity** (two distinct objects serialized into the same byte sequence). Verification after hashing must use the exact equality definition intended by the application.
 
-## 13. Hash không mật mã, hash mật mã và xác thực
+## 13. Non-Cryptographic Hashes, Cryptographic Hashes, and Authentication
 
-Fingerprint dùng cho sàng lọc thuật toán (như rolling hash modulo nguyên tố nhỏ) **không phải công cụ chứng thực an ninh**. Có ít nhất ba mục tiêu:
+Fingerprints used for algorithmic filtering (like rolling hashes modulo a small prime) **are not security authentication tools**. There are at least three distinct goals:
 
-| Mục tiêu | Công cụ phù hợp hơn | Điều không nên suy luận |
+| Goal | More appropriate tool | What not to infer |
 | --- | --- | --- |
-| Tìm nhanh vị trí chuỗi con | Rolling hash + so ký tự | Hash bằng chứng minh hai đoạn bằng |
-| Kiểm tra lỗi ngẫu nhiên khi truyền tải | Checksum/CRC hoặc digest theo yêu cầu | CRC bảo vệ trước kẻ tấn công chủ động |
-| Phát hiện thay đổi có đối thủ | Hash mật mã kết hợp nguồn digest tin cậy; HMAC hoặc chữ ký số khi cần xác thực | Chỉ công bố SHA-256 bên cạnh dữ liệu là bằng chứng dữ liệu do bên đáng tin tạo |
+| Fast substring positioning | Rolling hash + char comparison | Equal hashes prove two segments match |
+| Detecting accidental transmission errors | Checksum/CRC or appropriate digest | CRC protects against an active attacker |
+| Detecting adversarial tampering | Cryptographic hash with a trusted digest source; HMAC or digital signatures when authentication is needed | Publishing SHA-256 alongside data alone proves a trusted party created the data |
 
-**SHA-256** được thiết kế để chống va chạm và các dạng tấn công khác mạnh hơn rolling hash, nhưng không tạo định lý “hai thông điệp có SHA-256 giống nhau thì chắc chắn bằng nhau”. Với nhu cầu bảo đảm tuyệt đối và dữ liệu gốc khả dụng, so byte vẫn là kiểm tra quyết định.
+**SHA-256** is designed to resist collisions and attacks far better than rolling hashes, yet it creates no theorem saying "two messages with matching SHA-256 are certainly equal." When absolute certainty is required and original data is available, byte comparison remains the decisive check.
 
-Nếu đối thủ có thể sửa cả dữ liệu lẫn digest được lưu bên cạnh, tự kiểm tra SHA-256 của dữ liệu với digest do cùng đối thủ cung cấp **không chứng minh tính xác thực**. Khi có khóa bí mật chia sẻ phù hợp, HMAC giúp xác thực tính toàn vẹn và nguồn tạo đối với các bên có khóa; chữ ký số giải quyết tình huống xác thực bằng khóa công khai theo mô hình tin cậy của ứng dụng.
+If an adversary can alter both the data and an adjacent stored digest, verifying SHA-256 against that attacker-supplied digest **does not prove authenticity**. With a shared secret key, HMAC authenticates integrity and origin for key holders; digital signatures address public-key authentication under the application's trust model.
 
-Đây là hai bài toán khác nhau: **so trùng chính xác** và **bảo mật/xác thực**. Không nên biến một hàm băm nhanh cho tìm chuỗi thành cơ chế an ninh.
+These are two separate problems: **exact matching** and **security/authentication**. Never repurpose a fast string-search hash as a security mechanism.
 
-## 14. Bộ kiểm thử và cách tự xác minh thuật toán
+## 14. Test Suite and Self-Verification
 
-### 14.1. Các tình huống cố định
+### 14.1. Fixed test cases
 
-| text | pattern | Kết quả | Ý nghĩa |
+| text | pattern | Result | Meaning |
 | --- | --- | ---: | --- |
-| "zzabacaba" | "aba" | 2 | Lấy lần xuất hiện đầu tiên |
-| "zzabacaba" | "xyz" | −1 | Không có mẫu |
-| "abc" | "" | 0 | Mẫu rỗng |
-| "" | "" | 0 | Cả hai rỗng |
-| "" | "a" | −1 | Văn bản rỗng, mẫu không rỗng |
-| "ab" | "abc" | −1 | Mẫu dài hơn văn bản |
-| "aaaaa" | "aaa" | 0 | Các lần xuất hiện chồng nhau; trả đầu tiên |
-| "A😀B😀" | "😀B" | 1 | Chỉ số theo UTF-16 |
-| "abc" | "ABC" | −1 | Phân biệt chữ hoa/chữ thường |
-| null | "a" | NullPointerException | Không chấp nhận null |
+| `"zzabacaba"` | `"aba"` | `2` | Returns first occurrence |
+| `"zzabacaba"` | `"xyz"` | `−1` | Pattern absent |
+| `"abc"` | `""` | `0` | Empty pattern |
+| `""` | `""` | `0` | Both empty |
+| `""` | `"a"` | `−1` | Empty text, non-empty pattern |
+| `"ab"` | `"abc"` | `−1` | Pattern longer than text |
+| `"aaaaa"` | `"aaa"` | `0` | Overlapping matches; returns first |
+| `"A😀B😀"` | `"😀B"` | `1` | UTF-16 index |
+| `"abc"` | `"ABC"` | `−1` | Case-sensitive |
+| `null` | `"a"` | `NullPointerException` | Rejects `null` |
 
-Ngoài các ví dụ cố định, nên so sánh phương thức indexOf tự viết với **String.indexOf(pattern)** trên nhiều cặp chuỗi ngắn sinh tự động, có ký tự trùng, ký tự không ASCII, emoji, mẫu rỗng và mẫu không tồn tại. Hai phương thức cùng hợp đồng trả vị trí bắt đầu theo UTF-16 nên có thể đối chiếu trực tiếp.
+Beyond fixed cases, compare your `indexOf` against **`String.indexOf(pattern)`** across many short auto-generated string pairs, covering repeated characters, non-ASCII characters, emojis, empty patterns, and absent patterns. Both follow the same UTF-16 start-index contract and can be compared directly.
 
-Khi viết property test, đừng chỉ kiểm tra “kết quả nằm trong khoảng”: cần xác nhận rằng nếu kết quả i≥0 thì đoạn từ i dài m bằng đúng pattern, **không có vị trí trước i khớp**, và nếu trả −1 thì không có khớp nào.
+When writing property tests, do not check only "result is in bounds": verify that if `i≥0`, the slice of length `m` at `i` equals `pattern`, **no index before `i` matches**, and if `−1`, no match exists anywhere.
 
-### 14.2. Kiểm thử va chạm có chủ đích
+### 14.2. Testing intentional collisions
 
-Hàm toyHash trong chương trình tạo cùng giá trị 67 cho "aZ" và "b;", dù hai chuỗi khác. Kết quả này kiểm tra **không được bỏ qua phép so dữ liệu**.
+`toyHash` in the program gives `67` for both `"aZ"` and `"b;"`, even though the strings differ. This verifies **content comparison must never be skipped**.
 
-Với một hash dùng trong thuật toán thực tế, có thể tạo bộ test nhỏ với MOD đồ chơi để dễ gây va chạm và kiểm tra rằng ứng viên va chạm **không được công nhận** khi equalsAt thất bại. Lưu ý bản chính dùng MOD lớn và vẫn so ký tự: thay MOD trong một bản test phải bảo đảm tính toán không tràn và phép rolling đồng nhất trên cả pattern lẫn các cửa sổ.
+For a real algorithmic hash, construct a small test using a toy `MOD` to induce frequent collisions and assert that colliding candidates **are rejected** when `equalsAt` fails. Note the main implementation uses a large `MOD` and still verifies characters; lowering `MOD` in a test must keep arithmetic overflow-free and rolling logic consistent across both pattern and windows.
 
-### 14.3. Kiểm thử độ phức tạp, không bịa số đo
+### 14.3. Complexity testing without fabricated numbers
 
-Có thể đếm riêng số lần trượt cửa sổ, số lần hash bằng và số ký tự thực sự được đối chiếu. Đo thời gian JVM cần khởi động/warm-up, lặp lại nhiều lần và dùng cùng dữ liệu cho các thuật toán so sánh. Không suy ra “luôn nhanh hơn String.indexOf” từ việc có rolling hash: thư viện Java có thể có triển khai tìm chuỗi tối ưu và độ dài mẫu/phân bố dữ liệu ảnh hưởng hiệu quả thực tế.
+You can separately count window slides, hash matches, and characters actually compared. JVM timing requires warm-up, repeated runs, and identical inputs across compared algorithms. Never claim "always faster than `String.indexOf`" merely because a rolling hash is used: the JDK may employ highly optimized string search, and pattern length/data distribution strongly affect real speed.
 
-Tách độ phức tạp của **tiền xử lý** và **một truy vấn**, nhất là khi dùng prefix hashes cho nhiều truy vấn. Bộ nhớ bảng prefix O(n) không được nhầm với bộ nhớ O(1) của bản rolling chỉ giữ một cửa sổ.
+Separate **preprocessing** complexity from **single-query** complexity, especially when using prefix hashes for many queries. Never confuse `O(n)` prefix-table space with the `O(1)` space of a single-window rolling scan.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-1. **So hash rồi trả “giống nhau” ngay.** Một va chạm có thể biến kết luận thành sai. Với yêu cầu chính xác, phải đối chiếu nội dung.
-2. **Cho rằng hash mật mã không thể va chạm.** Hash đầu ra hữu hạn luôn có va chạm trên miền đầu vào đủ lớn, dù độ khó tìm có thể rất cao.
-3. **Dùng HashMap hashCode như phép định danh duy nhất.** equals quyết định bằng nhau theo hợp đồng khóa; hashCode chỉ hỗ trợ chọn bucket.
-4. **Trộn nhiều cách mã hóa.** UTF-8 bytes và UTF-16 code units tạo fingerprint khác nhau, ngay cả khi hiển thị cùng văn bản.
-5. **Nhầm chiều suy luận.** H(A)≠H(B) chứng minh A≠B nếu H được áp dụng đúng trên cùng biểu diễn; H(A)=H(B) không chứng minh A=B.
-6. **Quên cập nhật hash khi trượt.** Phải bỏ đúng ký tự đầu với trọng số B^(m−1), nhân B rồi thêm ký tự mới.
-7. **Để số dư âm sau phép trừ.** Chuẩn hóa modulo đúng trước khi nhân/cộng ký tự vào.
-8. **Dùng kiểu int cho tích lớn.** Phép nhân có thể tràn trước khi lấy %; dùng long và kiểm tra giới hạn nhân với MOD/BASE đã chọn.
-9. **Không xử lý mẫu rỗng hoặc mẫu dài hơn văn bản.** Dễ dẫn đến sai ranh giới hoặc lặp không cần thiết.
-10. **Tuyên bố worst-case O(n+m) cho Rabin–Karp có xác minh.** Nhiều ứng viên hash bằng và khác nội dung có thể gây O(nm).
-11. **Dùng hai hash và bỏ bước xác minh vì “gần như chắc chắn”.** Giảm rủi ro không tương đương chứng minh đúng tuyệt đối.
-12. **Gán fingerprint của dữ liệu đang thay đổi cho kết quả bất biến.** Nếu nội dung bị sửa sau khi tính, fingerprint cũ không đại diện cho phiên bản mới.
-13. **Đồng nhất trùng nội dung với trùng ngữ nghĩa.** Dữ liệu hiển thị giống nhau, khác chuẩn hóa Unicode hay trường dữ liệu, cần quy tắc so sánh cụ thể.
-14. **Sử dụng rolling hash cho xác thực chống giả mạo.** Đây là công cụ thuật toán, không phải MAC hay chữ ký số.
-15. **Không đếm chi phí xác minh.** Băm nhanh nhưng nhiều false positives có thể làm tổng thời gian tăng mạnh.
+1. **Comparing hashes and immediately returning "equal."** A single collision falsifies the conclusion. Exact requirements demand content verification.
+2. **Believing cryptographic hashes cannot collide.** Finite-output hashes always have collisions over sufficiently large domains, even if hard to find.
+3. **Treating `HashMap` `hashCode` as a unique identifier.** `equals` defines key equality per contract; `hashCode` only aids bucket selection.
+4. **Mixing encodings.** UTF-8 bytes and UTF-16 code units produce different fingerprints even for visually identical text.
+5. **Confusing implication direction.** `H(A)≠H(B)` proves `A≠B` if `H` is applied identically on the same representation; `H(A)=H(B)` does not prove `A=B`.
+6. **Updating rolling hash wrongly when sliding.** Subtract the outgoing leading char weighted by `B^(m−1)`, multiply by `B`, then add the incoming char.
+7. **Leaving negative remainders after subtraction.** Normalize modulo properly before multiplying/adding the next character.
+8. **Using `int` for large products.** Multiplication can overflow before `%`; use `long` and check product bounds for the chosen `MOD`/`BASE`.
+9. **Mishandling empty patterns or patterns longer than text.** Easily causes out-of-bounds bugs or unnecessary loops.
+10. **Claiming worst-case `O(n+m)` for verified Rabin–Karp.** Many colliding non-matching candidates can cause `O(nm)`.
+11. **Using two hashes and skipping verification because it is "almost certain."** Lowering risk is not equivalent to proving exactness.
+12. **Binding a mutable object's old fingerprint to immutable results.** If content mutates after hashing, the old fingerprint no longer represents the new version.
+13. **Equating byte equality with semantic equality.** Visually identical strings with differing Unicode normalization or serialization need explicit comparison rules.
+14. **Using rolling hashes for tamper-resistant authentication.** They are algorithmic tools, not MACs or digital signatures.
+15. **Ignoring verification costs.** Fast hashing with high false-positive rates can severely inflate total runtime.
 
-## 16. Checklist áp dụng
+## 16. Application Checklist
 
-- [ ] Đã định nghĩa chính xác đơn vị dữ liệu cần so: byte, UTF-16, code point hay bản ghi được chuẩn hóa?
-- [ ] Hàm băm được áp dụng nhất quán cho cả mẫu và ứng viên?
-- [ ] Đã hiểu va chạm tồn tại dù dấu vân tay trông “duy nhất”?
-- [ ] Khi hash bằng, đã có bước **xác minh nội dung thật** nếu đòi kết quả chắc chắn?
-- [ ] Với rolling hash, đã kiểm tra công thức bỏ ký tự đầu, dịch trọng số và thêm ký tự cuối?
-- [ ] Kiểu số và phép modulo có tránh tràn/giá trị âm sai không?
-- [ ] Ranh giới cửa sổ, mẫu rỗng, null và Unicode được xử lý theo hợp đồng?
-- [ ] Đã phân biệt cận thời gian rolling O(n+m) và chi phí xác minh ứng viên O(qm)?
-- [ ] Đã cộng đủ chi phí bảng prefix nếu dùng tiền xử lý nhiều truy vấn?
-- [ ] Nếu có đối thủ, đã dùng cơ chế mật mã phù hợp thay vì hash không mật mã?
-- [ ] Đã kiểm thử va chạm đồ chơi và so kết quả tìm kiếm với một oracle chính xác?
+- [ ] Clearly defined the data unit compared: bytes, UTF-16, code points, or normalized records?
+- [ ] Hash function applied consistently to both pattern and candidates?
+- [ ] Understood that collisions exist even when fingerprints appear "unique"?
+- [ ] Included an **exact content verification** step on hash matches whenever exact results are required?
+- [ ] For rolling hashes, verified outgoing weight subtraction, base shift, and incoming addition?
+- [ ] Checked numeric types and modulo arithmetic against overflow and negative remainders?
+- [ ] Handled window bounds, empty patterns, `null`, and Unicode per contract?
+- [ ] Distinguished rolling scan bound `O(n+m)` from candidate verification cost `O(qm)`?
+- [ ] Included prefix-table build cost if preprocessing for many queries?
+- [ ] Used proper cryptographic primitives instead of non-cryptographic hashes in adversarial settings?
+- [ ] Tested toy collisions and cross-checked search outputs against an exact oracle?
 
-**Kết luận:** dấu vân tay dữ liệu là công cụ **tiền xử lý và lọc nhanh**. Tính chất đáng tin cậy là “nội dung bằng nhau ⇒ hash bằng nhau”; chiều ngược lại không đúng do **va chạm**. Vì vậy, trong những thuật toán như Rabin–Karp hoặc hệ thống khử trùng lặp đòi đáp án chính xác, **hash chọn ứng viên, còn phép so nội dung xác nhận kết quả**.
+**Conclusion:** data fingerprinting is a **preprocessing and fast-filtering** tool. Its reliable property is "equal content ⇒ equal hash"; the reverse fails due to **collisions**. Therefore, in algorithms like Rabin–Karp or deduplication systems requiring exact answers, **hashing selects candidates, while content comparison confirms the result**.

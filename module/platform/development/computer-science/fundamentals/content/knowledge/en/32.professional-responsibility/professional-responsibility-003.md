@@ -1,199 +1,199 @@
-# Thiên lệch dữ liệu, công bằng và nhóm người có thể bị ảnh hưởng
+# Data Bias, Fairness, and Potentially Affected Groups
 
-Một thuật toán có thể thực hiện đúng các phép toán, vượt qua tất cả bài kiểm thử kỹ thuật, nhưng vẫn tạo ra kết quả thiếu công bằng. Hãy hình dung hệ thống gợi ý khóa học dựa vào lịch sử đăng nhập. Người dùng có kết nối Internet ổn định thường đăng nhập nhiều hơn, nên được gợi ý các khóa nâng cao. Người học thường tải tài liệu về để học ngoại tuyến có thể bị đánh giá nhầm là ít quan tâm, dù năng lực và nhu cầu của họ không kém. Lỗi ở đây không nhất thiết nằm trong phép tính: nó có thể bắt đầu từ **cách đo lường và đại diện cho thực tế bằng dữ liệu**.
+An algorithm can execute every operation correctly and pass all technical tests yet still produce unfair outcomes. Imagine a course recommendation system based on login history. Users with stable Internet connections log in more frequently, so they are recommended advanced courses. Learners who regularly download materials to study offline may be misjudged as less engaged, even though their ability and needs are no lesser. The flaw here does not necessarily lie in the arithmetic: it can start with **how reality is measured and represented as data**.
 
-Chủ đề này thuộc **trách nhiệm nghề nghiệp** trong khoa học máy tính. Để thiết kế hệ thống đáng tin cậy, người làm nghề phải liên kết tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp với thực tế sử dụng. Các quyết định về cơ sở dữ liệu, hệ điều hành, mạng và cách vận hành cũng quyết định ai được phục vụ tốt, ai bị bỏ sót và ai có thể khiếu nại khi sai sót xảy ra.
+This topic belongs to **professional responsibility** in computer science. To design trustworthy systems, practitioners must connect computational thinking, information representation, logic, algorithms, data structures, and complexity to real-world usage. Decisions about databases, operating systems, networks, and operations also determine who is well served, who is left behind, and who can appeal when errors occur.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích thiên lệch (bias) của dữ liệu và kết quả thuật toán; phân biệt thiên lệch với sai số ngẫu nhiên và với khác biệt thực tế giữa các nhóm.
-2. Nhận diện các điểm hình thành thiên lệch trong quy trình thu thập, gán nhãn, lưu trữ, xử lý, huấn luyện, đánh giá và vận hành hệ thống.
-3. Xác định nhóm có thể chịu tác động bất lợi, kể cả những người không xuất hiện trong tập dữ liệu.
-4. Tính và diễn giải một số chỉ số công bằng cơ bản, hiểu giới hạn và đánh đổi của từng chỉ số.
-5. Đề xuất cách kiểm tra, giảm thiểu thiên lệch và thiết lập trách nhiệm giải trình với dữ liệu cùng thuật toán.
+1. Explain data bias and algorithmic output bias; distinguish bias from random error and from real differences between groups.
+2. Identify points where bias enters during collection, labeling, storage, processing, training, evaluation, and system operation.
+3. Identify groups that may experience adverse impacts, including people absent from the dataset.
+4. Compute and interpret basic fairness metrics, understanding each metric's limitations and trade-offs.
+5. Propose methods to audit, mitigate bias, and establish accountability for data and algorithms.
 
-## 2. Khái niệm nền tảng
+## 2. Foundational Concepts
 
-### 2.1. Thiên lệch là gì?
+### 2.1. What Is Bias?
 
-Trong bài này, **thiên lệch dữ liệu** là sự lệch có hệ thống giữa dữ liệu mà hệ thống thu thập, biểu diễn hoặc sử dụng và đặc điểm của người, hiện tượng hoặc mục tiêu mà nó cần phản ánh. Thiên lệch có thể khiến một số nhóm thường xuyên bị dự đoán sai, nhận ít cơ hội hoặc gánh nhiều rủi ro hơn.
+In this lesson, **data bias** is a systematic deviation between the data a system collects, represents, or uses and the characteristics of the people, phenomena, or goals it is meant to reflect. Bias can cause certain groups to be repeatedly mispredicted, receive fewer opportunities, or bear greater risks.
 
-Không phải mọi khác biệt quan sát được đều chứng minh có thiên lệch. Nếu hai nhóm có tỷ lệ hoàn thành khóa học khác nhau, trước tiên phải xem dữ liệu có đầy đủ, hai nhóm có cùng điều kiện học, chỉ số “hoàn thành” được định nghĩa thế nào và chênh lệch có đáng tin cậy hay không. Ngược lại, hai nhóm có tỷ lệ nhận kết quả giống nhau cũng chưa đủ để kết luận hệ thống công bằng.
+Not every observed difference proves bias. If two groups have different course completion rates, one must first examine whether the data is complete, whether both groups had equal learning conditions, how "completion" is defined, and whether the gap is reliable. Conversely, equal outcome rates across two groups do not suffice to conclude a system is fair.
 
-Phân biệt ba khái niệm dễ nhầm:
+Distinguish three easily confused concepts:
 
-| Khái niệm | Đặc điểm | Ví dụ |
+| Concept | Characteristic | Example |
 |---|---|---|
-| Sai số ngẫu nhiên | Dao động không có hướng cố định, thường giảm khi có nhiều quan sát phù hợp | Độ trễ mạng thay đổi khiến thời điểm ghi nhận lệch vài giây |
-| Thiên lệch có hệ thống | Sai khác có xu hướng lặp lại theo một cơ chế | Hồ sơ nộp tại quầy luôn được nhập chậm hơn hồ sơ trực tuyến |
-| Khác biệt thực tế | Các nhóm thật sự khác nhau ở một đặc điểm có liên quan đến mục tiêu | Nhu cầu sử dụng lớp học ban ngày khác nhau giữa người làm theo ca và người có giờ làm cố định |
+| Random error | Fluctuations without a fixed direction, often shrinking with sufficient appropriate observations | Varying network latency shifts recorded timestamps by a few seconds |
+| Systematic bias | Discrepancy that consistently repeats via an underlying mechanism | Desk-submitted applications are always entered later than online applications |
+| Real difference | Groups genuinely differ on a trait relevant to the goal | Daytime class demand differs between shift workers and fixed-schedule workers |
 
-**Công bằng (fairness)** là việc đánh giá cách một hệ thống phân chia cơ hội, lợi ích, rủi ro và gánh nặng giữa những người liên quan. Công bằng là khái niệm có yếu tố đạo đức, pháp lý và bối cảnh; không tồn tại một công thức toán học duy nhất giải quyết đúng mọi bài toán.
+**Fairness** is the evaluation of how a system distributes opportunities, benefits, risks, and burdens among stakeholders. Fairness involves ethical, legal, and contextual considerations; no single mathematical formula solves every problem correctly.
 
-Một hệ thống phân loại chính xác trên toàn bộ dữ liệu có thể vẫn có lỗi nghiêm trọng ở một nhóm nhỏ. Vì thế, **độ chính xác tổng thể** và **đánh giá công bằng giữa các nhóm** là hai câu hỏi có liên quan nhưng không thay thế được nhau.
+A classifier that is accurate across the overall dataset can still suffer severe errors on a small group. Therefore, **overall accuracy** and **cross-group fairness assessment** are related questions that cannot substitute for each other.
 
-### 2.2. Nhóm có thể bị ảnh hưởng
+### 2.2. Potentially Affected Groups
 
-Nhóm có thể bị ảnh hưởng không chỉ là nhóm được đặt tên trong dữ liệu. Tùy bài toán, cần xem xét:
+Potentially affected groups are not limited to named groups inside the dataset. Depending on the problem, consider:
 
-- **Người trực tiếp sử dụng:** người nhận đề xuất, điểm số, thông báo hoặc quyết định.
-- **Người bị quyết định nhưng không trực tiếp thao tác:** ứng viên được chấm hồ sơ, bệnh nhân có hồ sơ được phân loại, người dân có yêu cầu được sắp thứ tự.
-- **Người khó tiếp cận dịch vụ:** người có đường truyền yếu, dùng thiết bị cũ, dùng công nghệ hỗ trợ, ít kỹ năng số hoặc không có tài khoản.
-- **Người nằm trong nhóm ít quan sát:** nhóm có rất ít mẫu, sinh sống ở vùng ít dữ liệu hoặc có đặc điểm kết hợp hiếm gặp.
-- **Người chịu tác động gián tiếp:** gia đình, người chăm sóc, nhân viên hỗ trợ, tổ chức tiếp nhận kết quả và cộng đồng.
+- **Direct users:** people receiving recommendations, scores, notices, or decisions.
+- **Subjects of decisions who do not directly operate the system:** applicants whose files are scored, patients whose records are triaged, citizens whose requests are prioritized.
+- **People facing service access barriers:** users with weak connections, older devices, assistive technologies, limited digital skills, or no accounts.
+- **Underrepresented groups:** groups with few samples, living in data-sparse areas, or having rare combinations of traits.
+- **Indirectly affected parties:** families, caregivers, support staff, receiving organizations, and communities.
 
-Các đặc điểm cần cân nhắc có thể bao gồm khả năng tiếp cận công nghệ, khu vực sinh sống, ngôn ngữ, hoàn cảnh kinh tế, tuổi tác, tình trạng khuyết tật và các đặc điểm khác có liên quan, tùy mục đích đánh giá. Một số đặc điểm là dữ liệu nhạy cảm hoặc chịu giới hạn xử lý theo quy định: **không được tự ý thu thập chỉ vì muốn phân tích công bằng**. Cần xác định mục đích, cơ sở xử lý phù hợp, bảo vệ dữ liệu và cách đánh giá thay thế khi không thể sử dụng thông tin đó.
+Relevant characteristics may include technology access, geographic area, language, economic circumstances, age, disability status, and other factors depending on evaluation goals. Some attributes constitute sensitive data or face processing restrictions under regulations: **do not collect them arbitrarily merely to run fairness analyses**. One must establish clear purposes, appropriate legal bases, data safeguards, and alternative evaluation methods when such information cannot be used.
 
-### 2.3. Thiên lệch, bất bình đẳng và phân biệt đối xử
+### 2.3. Bias, Inequality, and Discrimination
 
-Thiên lệch kỹ thuật có thể tạo ra hậu quả bất lợi, nhưng việc xác định một hành vi có phải phân biệt đối xử theo pháp luật hay không đòi hỏi xem xét quy định và sự kiện cụ thể. Ngược lại, một kết quả có vẻ hợp lệ về mặt kỹ thuật vẫn cần được kiểm tra nếu nó liên tục tạo bất lợi cho một nhóm mà không có lý do phù hợp.
+Technical bias can create adverse consequences, though determining whether an action constitutes unlawful discrimination requires examining specific laws and facts. Conversely, a technically valid output still demands scrutiny if it persistently disadvantages a group without sound justification.
 
-Ví dụ, hai người có năng lực tương đương nhưng hệ thống chỉ nhìn thấy số giờ trực tuyến: người học ngoại tuyến có thể bị xếp thấp hơn. Đây là dấu hiệu cần điều tra **độ phù hợp của biến đo lường**, không đủ cơ sở để tự động quy kết ý định của người phát triển.
+For example, two people of equal ability where the system sees only online hours: the offline learner may receive a lower ranking. This signals a need to investigate **measurement variable suitability**, rather than automatically inferring developer intent.
 
-## 3. Thiên lệch xuất hiện ở những đâu?
+## 3. Where Does Bias Emerge?
 
-Thiên lệch có thể bắt đầu từ yêu cầu sản phẩm và tiếp tục tích lũy sau khi triển khai:
+Bias can begin in product requirements and continue compounding after deployment:
 
 ~~~mermaid
 flowchart TD
-    A["Mục tiêu và quy tắc lựa chọn"] --> B["Ai có thể tạo ra dữ liệu?"]
-    B --> C["Thu thập và biểu diễn dữ liệu"]
-    C --> D["Làm sạch, gán nhãn, kết hợp dữ liệu"]
-    D --> E["Thiết kế thuật toán, mô hình hoặc quy tắc"]
-    E --> F["Đánh giá theo các nhóm phù hợp"]
-    F --> G["Triển khai trên thiết bị và hạ tầng thực"]
-    G --> H["Kết quả tác động đến con người"]
-    H --> I["Hành vi mới, dữ liệu mới"]
+    A["Goals and selection rules"] --> B["Who can generate data?"]
+    B --> C["Data collection and representation"]
+    C --> D["Cleaning, labeling, joining data"]
+    D --> E["Algorithm, model, or rule design"]
+    E --> F["Evaluation across relevant groups"]
+    F --> G["Deployment on real devices and infrastructure"]
+    G --> H["Outcomes affecting people"]
+    H --> I["New behaviors, new data"]
     I --> B
 ~~~
 
-| Dạng thiên lệch | Cơ chế thường gặp | Minh họa | Câu hỏi kiểm tra |
+| Bias Type | Common Mechanism | Illustration | Audit Question |
 |---|---|---|---|
-| Thiên lệch chọn mẫu | Người có dữ liệu không đại diện cho người cần phục vụ | Chỉ khảo sát người có tài khoản và Internet ổn định | Ai không có khả năng tham gia lấy mẫu? |
-| Thiên lệch bao phủ | Một phần đối tượng không đi vào hệ thống ghi nhận | Đăng ký qua điện thoại không được đồng bộ vào ứng dụng | Có kênh hoặc nhóm nào bị bỏ sót? |
-| Thiên lệch đo lường | Biến được ghi nhận không phản ánh đúng khái niệm cần đo | Dùng số lần nhấp để suy ra chất lượng học tập | Biến này có cùng ý nghĩa giữa các nhóm không? |
-| Thiên lệch gán nhãn | Nhãn chứa đánh giá chủ quan hoặc sai sót có hệ thống | “Không tích cực” được gán cho người học ngoại tuyến | Ai gán nhãn, dựa vào tiêu chí nào? |
-| Thiên lệch lịch sử | Dữ liệu quá khứ phản ánh điều kiện cơ hội không đồng đều | Học viên ở khu vực có ít lớp thường ít chứng chỉ | Có đang biến thiếu cơ hội trước đây thành quy tắc tương lai? |
-| Thiên lệch qua biến đại diện | Biến tưởng trung tính lại tương quan với đặc điểm cần bảo vệ | Mã bưu chính đại diện gián tiếp cho điều kiện sống | Biến có liên quan hợp lý đến mục tiêu không? |
-| Thiên lệch do thiếu dữ liệu | Giá trị thiếu nhiều hơn hoặc khác nguyên nhân ở một nhóm | Số điện thoại thiếu vì người dùng không có SIM cá nhân | Giá trị thiếu có thật sự ngẫu nhiên không? |
-| Thiên lệch đánh giá | Tập thử nghiệm, chỉ số hoặc điều kiện thử chưa phù hợp | Chỉ thử mạng nhanh và máy đời mới | Kết quả ở môi trường thực có khác không? |
-| Thiên lệch phản hồi | Đầu ra của hệ thống tác động dữ liệu thu vào về sau | Khóa được gợi ý nhiều có thêm lượt nhấp nên lại được gợi ý | Có vòng lặp tự khuếch đại không? |
+| Selection bias | People in the data do not represent those needing service | Surveying only users with accounts and stable Internet | Who could not participate in sampling? |
+| Coverage bias | Part of the population never enters the recording system | Phone registrations fail to sync into the app | Are any channels or groups omitted? |
+| Measurement bias | Recorded variable fails to reflect the target concept | Using click counts to infer learning quality | Does this variable mean the same across groups? |
+| Label bias | Labels embed subjective judgments or systematic errors | "Inactive" assigned to offline learners | Who assigns labels, and by what criteria? |
+| Historical bias | Past data reflects unequal opportunity conditions | Learners in areas with fewer classes hold fewer certificates | Are past opportunity gaps becoming future rules? |
+| Proxy bias | Seemingly neutral variable correlates with protected attributes | Postal codes indirectly proxy living conditions | Is the variable legitimately tied to the goal? |
+| Missing-data bias | Missing values occur more often or for different reasons in a group | Phone numbers missing because users lack personal SIMs | Is missingness truly random? |
+| Evaluation bias | Test sets, metrics, or test conditions are unsuitable | Testing only on fast networks and new devices | Do results differ in real environments? |
+| Feedback bias | System outputs influence future incoming data | Frequently recommended courses get more clicks and stay recommended | Is there a self-reinforcing loop? |
 
-Những dạng này có thể xuất hiện đồng thời. Một mô hình gợi ý được huấn luyện bằng dữ liệu chọn mẫu lệch, gán nhãn chưa phù hợp và đo bằng chỉ số tổng hợp có thể vẫn đạt kết quả rất đẹp trong báo cáo nội bộ.
+These forms can appear simultaneously. A recommendation model trained on biased samples, poorly labeled data, and measured by aggregate metrics can still look impressive in internal reports.
 
-### 3.1. Những người không xuất hiện trong bảng dữ liệu
+### 3.1. People Absent from the Data Table
 
-Giả sử nhà phát triển đo mức hài lòng bằng biểu mẫu xuất hiện sau khi người dùng hoàn tất đăng ký. Người không truy cập được trang hoặc bỏ dở giữa chừng sẽ không nhận biểu mẫu. Kết quả “95% người trả lời hài lòng” chỉ mô tả nhóm đã đến được cuối quy trình và phản hồi, không chứng minh 95% người cần dịch vụ đều hài lòng.
+Suppose developers measure satisfaction using a form displayed after users finish registration. People unable to load the page or dropping off mid-way never receive the form. A result of "95% of respondents satisfied" describes only those who reached the end and answered—it does not prove 95% of prospective users are satisfied.
 
-Đây là **thiên lệch sống sót/chọn lọc**: quan sát kết quả của người vượt qua các bước trước, bỏ quên người không vượt qua. Một cách khắc phục là xem thêm dữ liệu thất bại, kênh hỗ trợ, phỏng vấn người không hoàn tất và điều kiện tiếp cận của nhóm chưa có tài khoản.
+This is **survivorship/selection bias**: observing outcomes of people who passed earlier hurdles while overlooking those who did not. One remedy is examining failure metrics, support channels, interviewing non-completers, and assessing access conditions for people without accounts.
 
-### 3.2. Giá trị thiếu không nhất thiết mang cùng ý nghĩa
+### 3.2. Missing Values Do Not Always Carry the Same Meaning
 
-Ví dụ trường **số buổi đăng nhập**:
+Consider the **login sessions** field:
 
-| Người học | Buổi đăng nhập được ghi | Thực tế |
+| Learner | Recorded Logins | Reality |
 |---|---:|---|
-| An | 20 | Học và làm bài trực tuyến |
-| Bình | 4 | Tải bài xuống, học ngoại tuyến, chỉ đăng nhập để nộp bài |
-| Chi | Không có dữ liệu | Bản ghi chưa đồng bộ do mạng ngắt |
+| An | 20 | Studied and completed exercises online |
+| Binh | 4 | Downloaded lessons, studied offline, logged in only to submit |
+| Chi | No data | Records failed to sync due to network drop |
 
-Nếu thay mọi giá trị thiếu bằng 0 và xem “đăng nhập nhiều = học tốt”, hệ thống có thể đánh giá thấp Bình và Chi theo hai cơ chế khác nhau. Về thiết kế dữ liệu, **không ghi nhận**, **đã ghi nhận bằng 0**, và **không áp dụng** là các trạng thái khác nhau. Để phân biệt đúng, có thể cần thêm trạng thái nguồn dữ liệu hoặc lý do thiếu thay vì thêm một giá trị giả.
+If all missing values are replaced with 0 and the system assumes "more logins = better learning," it may undervalue Binh and Chi for two distinct reasons. In data design, **not recorded**, **recorded as 0**, and **not applicable** are distinct states. Properly distinguishing them may require adding data-source status or missingness reason fields rather than inserting synthetic values.
 
-### 3.3. Thiên lệch qua cách kết hợp dữ liệu
+### 3.3. Bias Through Data Joins
 
-Khi nối bảng học viên với bảng hoạt động trực tuyến bằng phép **INNER JOIN**, chỉ các học viên có bản ghi ở cả hai bảng được giữ lại. Người chưa có hoạt động, hoạt động ngoại tuyến hoặc bản ghi bị lỗi có thể biến mất khỏi tập phân tích.
+When joining the learners table with the online activity table via **INNER JOIN**, only learners present in both tables remain. Learners with no online activity yet, offline study, or failed sync records may vanish from analysis.
 
-Giả sử bảng học viên có 1.000 người nhưng sau phép nối chỉ còn 750. Việc tiếp tục phân tích mà không đối chiếu 250 hồ sơ bị loại có thể làm kết quả lệch. Không có phép nối nào luôn đúng: **LEFT JOIN** có thể giữ danh sách đầy đủ hơn nhưng sinh giá trị NULL cần được xử lý chính xác. Người làm dữ liệu phải hiểu tính chất nghiệp vụ của mỗi phép nối, không chỉ cú pháp truy vấn.
+Suppose the learners table has 1,000 rows, but after joining only 750 remain. Continuing analysis without accounting for the 250 dropped records can skew results. No single join is always right: **LEFT JOIN** preserves the fuller list but produces NULL values that must be handled properly. Data practitioners must understand the business semantics of each join, not merely query syntax.
 
-### 3.4. Thiên lệch do điều kiện vận hành
+### 3.4. Bias from Operational Conditions
 
-Thuật toán chạy trên máy chủ có thể giống nhau cho mọi người, nhưng kết quả cuối cùng chịu ảnh hưởng của thiết bị, hệ điều hành, trình duyệt, băng thông, thời điểm gửi yêu cầu, giới hạn tốc độ và khả năng khôi phục khi mất kết nối. Ví dụ, một bộ đếm thời gian đăng ký chỉ đặt ở trình duyệt có thể không phản ánh chính xác thời điểm máy chủ ghi nhận; cơ chế thử lại có thể khiến một hồ sơ tạo hai bản ghi.
+Server-side algorithms may treat every request identically, yet final outcomes are shaped by devices, operating systems, browsers, bandwidth, submission timing, rate limits, and reconnection behavior. For instance, a registration countdown running solely in the browser may diverge from server receipt timestamps; retry logic might cause one submission to create duplicate records.
 
-Vì vậy, kiểm thử công bằng cần có kiểm thử hệ thống và mạng thực tế, kiểm tra sự kiện bị mất, gửi trùng và trạng thái không nhất quán. Đó là mối liên hệ trực tiếp giữa công bằng với nền tảng hệ điều hành, mạng và cơ sở dữ liệu.
+Consequently, fairness testing requires realistic system and network testing, checking dropped events, duplicate submissions, and inconsistent states. This directly connects fairness to operating systems, networks, and databases.
 
-## 4. Ví dụ xuyên suốt: xét duyệt hỗ trợ học tập bằng thuật toán
+## 4. Running Example: Algorithmic Triage for Learning Support
 
-Một trung tâm học tập có nguồn hỗ trợ hạn chế và muốn dùng phần mềm **đề xuất thứ tự xem xét hồ sơ**. Mục tiêu hợp lý là hỗ trợ nhân viên tìm hồ sơ cần xử lý; quyết định cuối cùng về quyền lợi cần có quy trình được phê duyệt, giải thích và xem xét lại phù hợp.
+A learning center has limited support resources and wants software to **suggest an order for reviewing applications**. A reasonable goal is helping staff prioritize files to examine; final decisions about benefits require approved, explainable, and appealable procedures.
 
-Nếu dữ liệu quá khứ chủ yếu gồm học viên có kết nối tốt, mô hình có thể xem “số lần đăng nhập” là tín hiệu tích cực. Khi triển khai toàn cộng đồng, nhóm học ngoại tuyến dễ có điểm thấp dù có nhu cầu hỗ trợ cao. Nếu nhân viên dùng điểm số như kết luận chắc chắn, thiên lệch từ dữ liệu sẽ biến thành khác biệt trong cơ hội được xem xét.
+If historical data mostly includes learners with strong Internet connections, a model might treat "login count" as a positive signal. When rolled out community-wide, offline learners easily receive low scores despite high support need. If staff treat the score as a definitive verdict, data bias becomes unequal access to review.
 
-### 4.1. Xác định mục tiêu đúng
+### 4.1. Defining the Right Goal
 
-Cần phân biệt các bài toán:
+Different problems must be distinguished:
 
-| Mục tiêu giả định | Đầu ra có thể tạo | Câu hỏi phải trả lời |
+| Hypothetical Goal | Possible Output | Questions to Answer |
 |---|---|---|
-| Tìm hồ sơ thiếu thông tin | Danh sách cần bổ sung | Trường nào thực sự bắt buộc, có đường bổ sung ngoại tuyến không? |
-| Xác định hồ sơ đủ điều kiện | Kết quả đối chiếu điều kiện đã công bố | Điều kiện có được áp dụng nhất quán, có ngoại lệ được xác nhận không? |
-| Ưu tiên hỗ trợ theo nhu cầu | Thứ tự tham khảo cho người xét duyệt | “Nhu cầu” đo bằng gì, ai định nghĩa và kiểm tra? |
-| Dự báo người học có nguy cơ bỏ học | Cảnh báo để chủ động hỗ trợ | Cảnh báo dẫn đến giúp đỡ hay khiến người học bị từ chối? |
+| Spot incomplete applications | List needing follow-up | Which fields are truly mandatory; is there an offline submission path? |
+| Check eligibility | Comparison against published rules | Are rules applied consistently; are exceptions verified? |
+| Prioritize need-based support | Reference ordering for reviewers | How is "need" measured; who defines and verifies it? |
+| Predict dropout risk | Alert for proactive assistance | Does the alert trigger help or lead to exclusion? |
 
-**Cùng một điểm số có thể gây hậu quả rất khác tùy hành động đi kèm.** Một dự báo dùng để mời người học nhận trợ giúp phải được đánh giá khác với dự báo dùng để cắt cơ hội. Vì vậy, không thể chỉ hỏi “mô hình chính xác bao nhiêu?” mà bỏ qua tác động của quyết định.
+**The same score can cause vastly different consequences depending on the attached action.** A forecast used to invite learners to tutoring must be evaluated differently from one used to deny opportunities. One cannot simply ask "how accurate is the model?" while ignoring decision impact.
 
-### 4.2. Các bên có thể chịu ảnh hưởng
+### 4.2. Potentially Affected Stakeholders
 
-| Nhóm | Khả năng gặp bất lợi | Cách kiểm tra |
+| Group | Potential Disadvantage | How to Check |
 |---|---|---|
-| Người học ít trực tuyến | Số lần đăng nhập thấp dù vẫn học | Đối chiếu với bài tập, tiến độ ngoại tuyến và phản hồi |
-| Người dùng mạng yếu | Thiếu dữ liệu, nộp hồ sơ thất bại | Thử trên mạng chậm, ghi nhận tỷ lệ lỗi và kênh hỗ trợ |
-| Người dùng công nghệ hỗ trợ | Biểu mẫu khó nhập hoặc thời hạn không phù hợp | Kiểm thử bàn phím, trình đọc màn hình và tương tác thực tế |
-| Người mới tham gia | Ít lịch sử hơn người dùng lâu năm | Đánh giá trường hợp thiếu lịch sử và cách mặc định |
-| Người ở khu vực ít cơ hội học | Ít chứng chỉ trước đây | Xem xét chênh lệch cơ hội, tránh coi số chứng chỉ là toàn bộ năng lực |
-| Người có nhiều đặc điểm giao nhau | Bị ảnh hưởng kết hợp mà từng phân tích riêng lẻ không thấy | Kiểm tra nhóm giao nhau khi đủ dữ liệu và có cơ sở xử lý phù hợp |
-| Nhân viên và người xét duyệt | Tin quá mức vào điểm tự động | Theo dõi mức độ đồng ý mù quáng, đào tạo cách phát hiện sai |
+| Infrequently online learners | Low login counts despite active study | Cross-check with assignments, offline progress, and feedback |
+| Weak-network users | Missing data, failed submissions | Test on slow networks, log error rates and support channels |
+| Assistive-tech users | Hard-to-use forms or unsuitable timeouts | Test keyboards, screen readers, and real interactions |
+| Newcomers | Less history than long-term users | Evaluate cold-start cases and default handling |
+| Learners from low-opportunity areas | Fewer prior certificates | Account for opportunity gaps; avoid equating certificates with total ability |
+| Intersectionally situated people | Compounded effects missed by single-axis checks | Analyze intersecting groups where sample size and lawful basis permit |
+| Staff and reviewers | Over-reliance on automated scores | Monitor blind agreement rates; train staff to spot errors |
 
-Điều quan trọng là đặt câu hỏi **ai thiếu quyền xuất hiện và phản hồi trong dữ liệu**. Nhóm không nhận được đề xuất hoặc chưa từng đăng ký cũng có thể đang chịu tác động của thiết kế.
+It is essential to ask **who lacks visibility and feedback channels in the data**. Groups receiving no recommendations or never completing registration may still be affected by system design.
 
-## 5. Đo lường công bằng bằng những chỉ số nào?
+## 5. Which Metrics Measure Fairness?
 
-Chỉ số là công cụ quan sát một khía cạnh của hệ thống; không có chỉ số nào tự chứng minh mọi khía cạnh công bằng.
+Metrics observe specific facets of a system; no metric single-handedly proves fairness in all respects.
 
-Xét một bộ phân loại giả định, dự đoán “nên chuyển hồ sơ sang vòng hỗ trợ ưu tiên” (dương tính) hay “không chuyển” (âm tính). Kết quả chuẩn để đánh giá được xác minh riêng theo một tiêu chí nghiệp vụ đáng tin cậy. Đây là ví dụ học thuật với số liệu giả định; chưa phải dữ liệu thật và không đề xuất dùng thuật toán để tự quyết định quyền lợi.
+Consider a hypothetical classifier predicting whether to "route application to priority support review" (positive) or "do not route" (negative). Ground truth for evaluation is verified independently against a reliable business criterion. This is a pedagogical example using synthetic figures; it does not represent real data nor endorse automating benefit decisions.
 
-### 5.1. Ma trận nhầm lẫn
+### 5.1. Confusion Matrix
 
-| Thực tế / Dự đoán | Dự đoán dương tính | Dự đoán âm tính |
+| Actual / Predicted | Predicted Positive | Predicted Negative |
 |---|---|---|
-| Thực tế dương tính | TP: dương tính đúng | FN: bỏ sót trường hợp cần hỗ trợ |
-| Thực tế âm tính | FP: gợi ý nhầm cần hỗ trợ | TN: âm tính đúng |
+| Actual Positive | TP: true positive | FN: missed case needing support |
+| Actual Negative | FP: mistakenly suggested for support | TN: true negative |
 
-Ý nghĩa của **FP** và **FN** phụ thuộc bài toán. Trong dịch vụ hỗ trợ, một FP có thể làm tăng công việc xét duyệt; một FN có thể khiến người thực sự cần hỗ trợ bị bỏ sót. Trong bài toán khác, chi phí của hai loại lỗi có thể đảo ngược. Không thể chọn ngưỡng phân loại chỉ từ độ chính xác mà không xét hậu quả.
+The significance of **FP** and **FN** depends on the problem. In a support service, an FP may add review workload; an FN may leave someone genuinely needing help unassisted. In another domain, error costs may reverse. Thresholds cannot be chosen from accuracy alone without weighing consequences.
 
-### 5.2. Ví dụ số học cho hai nhóm
+### 5.2. Numerical Example for Two Groups
 
-Giả sử có 200 hồ sơ được đánh giá; mỗi nhóm A và B có 100 hồ sơ. Các nhóm được đặt tên trung tính để trình bày cách tính, không đại diện cho bất kỳ cộng đồng thật nào.
+Suppose 200 applications are evaluated, with 100 in group A and 100 in group B. Groups carry neutral labels to demonstrate calculation and do not represent any real community.
 
-| Nhóm | TP | FN | FP | TN | Tổng | Thực tế cần hỗ trợ |
+| Group | TP | FN | FP | TN | Total | Actually Needing Support |
 |---|---:|---:|---:|---:|---:|---:|
 | A | 32 | 8 | 12 | 48 | 100 | 40 |
 | B | 12 | 8 | 8 | 72 | 100 | 20 |
-| **Tổng** | **44** | **16** | **20** | **120** | **200** | **60** |
+| **Total** | **44** | **16** | **20** | **120** | **200** | **60** |
 
-Các chỉ số:
+Metrics:
 
-- **Tỷ lệ được chọn (selection rate):** (TP + FP) / tổng hồ sơ.
-- **Độ nhạy (true positive rate, TPR hoặc recall):** TP / (TP + FN), là tỷ lệ trường hợp thật sự cần hỗ trợ được phát hiện.
-- **Tỷ lệ dương tính giả (false positive rate, FPR):** FP / (FP + TN), là tỷ lệ trường hợp không thuộc diện cần hỗ trợ nhưng bị chọn nhầm.
-- **Độ chính xác của dự đoán dương tính (precision, PPV):** TP / (TP + FP), là tỷ lệ trường hợp thật sự cần hỗ trợ trong những hồ sơ được chọn.
-- **Accuracy:** (TP + TN) / tổng hồ sơ.
+- **Selection rate:** (TP + FP) / total applications.
+- **True positive rate (TPR or recall):** TP / (TP + FN), proportion of cases actually needing support that are detected.
+- **False positive rate (FPR):** FP / (FP + TN), proportion of cases not needing support that are mistakenly selected.
+- **Positive predictive value (precision, PPV):** TP / (TP + FP), proportion of selected applications that actually need support.
+- **Accuracy:** (TP + TN) / total applications.
 
-Tính từ bảng:
+Calculated from the table:
 
-| Chỉ số | Nhóm A | Nhóm B | Diễn giải |
+| Metric | Group A | Group B | Interpretation |
 |---|---:|---:|---|
-| Tỷ lệ được chọn | 44% | 20% | Người nhóm A được đưa vào danh sách thường xuyên hơn |
-| TPR | 80% | 60% | Nhóm B bị bỏ sót nhiều hơn trong số người thực sự cần hỗ trợ |
-| FPR | 20% | 10% | Nhóm A được chọn nhầm với tỷ lệ cao hơn |
-| Precision | 72,7% | 60% | Một phần hồ sơ được chọn ở cả hai nhóm không thực sự thuộc diện ưu tiên |
-| Accuracy | 80% | 84% | Accuracy nhóm B cao hơn, dù TPR của B thấp hơn |
+| Selection rate | 44% | 20% | Group A applicants are routed to the list more frequently |
+| TPR | 80% | 60% | Group B is missed more often among those genuinely needing support |
+| FPR | 20% | 10% | Group A is mistakenly selected at a higher rate |
+| Precision | 72.7% | 60% | Some selected files in both groups do not actually qualify as priority |
+| Accuracy | 80% | 84% | Group B accuracy is higher despite B having lower TPR |
 
-Trên toàn bộ 200 hồ sơ, accuracy là (44 + 120) / 200 = **82%**. Chỉ nhìn con số 82% sẽ che khuất chênh lệch TPR là **20 điểm phần trăm** giữa hai nhóm.
+Across all 200 applications, overall accuracy is (44 + 120) / 200 = **82%**. Looking solely at 82% obscures a **20-percentage-point** TPR gap between the two groups.
 
-### 5.3. Tự tính chỉ số bằng Python
+### 5.3. Computing Metrics with Python
 
-Đoạn mã dưới đây minh họa cách tính từ các số đếm đã tổng hợp. Nếu mẫu số bằng 0, hàm trả về **None** để báo chỉ số không xác định; không thay mặc định bằng 0%.
+The code below illustrates computing metrics from aggregated counts. If a denominator is 0, the function returns **None** to indicate an undefined metric rather than defaulting to 0%.
 
 ~~~python
 def ti_le(tu_so, mau_so):
@@ -219,282 +219,282 @@ for ten, ket_qua in [("A", nhom_a), ("B", nhom_b)]:
     print(ten, ket_qua)
 ~~~
 
-Một chương trình triển khai thật cần kiểm tra tính đúng của nhãn chuẩn, nguồn số đếm, cách chọn nhóm, mẫu dữ liệu, thời gian đo và quyền truy cập thông tin; mã tính chỉ số không tự bảo đảm rằng kết luận là đúng.
+Real-world implementations must verify ground-truth label accuracy, count sources, group definitions, data samples, measurement windows, and access permissions; metric code alone does not guarantee valid conclusions.
 
-### 5.4. Một số tiêu chí công bằng thường gặp
+### 5.4. Common Fairness Criteria
 
-| Tiêu chí | Điều muốn so sánh | Khi nào có thể hữu ích | Giới hạn |
+| Criterion | What It Compares | When Helpful | Limitations |
 |---|---|---|---|
-| **Demographic parity** (ngang bằng tỷ lệ chọn) | Tỷ lệ nhận kết quả dương tính giữa các nhóm | Sàng lọc chênh lệch về phân bổ cơ hội | Không xét ai thực sự đáp ứng tiêu chí |
-| **Equal opportunity** (cơ hội bình đẳng theo TPR) | TPR giữa các nhóm | Cần tránh bỏ sót một nhóm người đủ điều kiện | Không trực tiếp kiểm soát FP |
-| **Equalized odds** | Cả TPR và FPR giữa các nhóm | Muốn so sánh hai loại lỗi theo nhóm | Có thể xung đột với mục tiêu khác và bị ảnh hưởng bởi kích thước mẫu |
-| **Predictive parity** | Precision hoặc PPV giữa các nhóm | Quan tâm độ tin cậy của kết quả dương tính | Không bảo đảm TPR hoặc FPR bằng nhau |
-| **Calibration** | Với người được gán cùng một mức điểm, tần suất kết quả thực có tương ứng không? | Điểm xác suất dùng làm thông tin hỗ trợ quyết định | Không có nghĩa hai nhóm được chọn với tỷ lệ bằng nhau |
-| **Individual fairness** | Người giống nhau về đặc điểm liên quan được đối xử tương tự | Kiểm tra tính nhất quán theo trường hợp | Rất khó xác định thế nào là “giống nhau” một cách hợp lý |
+| **Demographic parity** | Positive prediction rates across groups | Screening disparities in opportunity allocation | Ignores who actually meets criteria |
+| **Equal opportunity** | TPR across groups | Avoiding under-detection of eligible people | Does not directly control FP |
+| **Equalized odds** | Both TPR and FPR across groups | Comparing both error types across groups | Can conflict with other goals and suffer from small sample sizes |
+| **Predictive parity** | Precision or PPV across groups | Caring about reliability of positive predictions | Does not guarantee equal TPR or FPR |
+| **Calibration** | Among people assigned the same score, do actual outcome frequencies match? | Probability scores supporting decisions | Does not imply equal selection rates across groups |
+| **Individual fairness** | People similar on relevant traits receive similar treatment | Checking case-level consistency | Very hard to define "similar" appropriately |
 
-Trong ví dụ trên, nhóm A và B **không thỏa ngang bằng tỷ lệ chọn, equal opportunity hay equalized odds** theo các số liệu quan sát. Kết luận đó chỉ nói về các chỉ số đã định nghĩa cho mẫu giả định; chưa đủ để xác định nguyên nhân hoặc cách sửa.
+In the example above, groups A and B **do not satisfy demographic parity, equal opportunity, or equalized odds** on observed counts. That finding describes only the defined metrics on a hypothetical sample; it is not enough to identify causes or remedies.
 
-### 5.5. Vì sao không có một thước đo vạn năng?
+### 5.5. Why No Universal Metric Exists
 
-Nếu tỷ lệ trường hợp thực sự cần hỗ trợ khác nhau giữa các nhóm và dự đoán chưa hoàn hảo, một số yêu cầu như cân bằng các tỷ lệ lỗi và duy trì cùng độ tin cậy dự đoán có thể không đồng thời đạt được. Việc dùng nhiều tiêu chí có thể tạo ra đánh đổi; từng bài toán phải xác định mục tiêu, hậu quả của FP/FN và ràng buộc hợp pháp trước khi chọn chỉ số.
+When base rates of genuine support need differ across groups and predictions are imperfect, goals like equalizing error rates and maintaining equal predictive precision cannot be satisfied simultaneously. Applying multiple criteria creates trade-offs; each problem must define goals, FP/FN consequences, and legal constraints before selecting metrics.
 
-Không nên áp dụng máy móc mục tiêu “mọi nhóm phải có tỷ lệ kết quả giống nhau”. Chẳng hạn, một hệ thống phân bổ theo **nhu cầu thực sự** có thể hợp lý khi tỷ lệ được chọn khác nhau nếu có cơ sở đầy đủ, phù hợp và không phản ánh việc đo lường thiếu công bằng. Ngược lại, tỷ lệ tổng thể tương đương có thể che giấu việc một nhóm cần hỗ trợ nhiều hơn nhưng bị bỏ sót.
+One should not mechanically enforce "every group must have identical outcome rates." For instance, a **need-based** allocation system may legitimately have different selection rates when well-justified and free of unfair measurement bias. Conversely, equal overall rates can mask a group with higher need being overlooked.
 
-Các chỉ số liên quan đến quyết định có ngưỡng (như TPR, FPR, precision) phải được tính tại **ngưỡng đang dùng trong vận hành**. Thay ngưỡng làm các chỉ số thay đổi, dù thuật toán chấm điểm không đổi.
+Threshold-dependent metrics (such as TPR, FPR, precision) must be computed at the **operational threshold actually deployed**. Changing the threshold changes the metrics even if the scoring algorithm stays identical.
 
-## 6. Những giới hạn thống kê dễ dẫn đến kết luận sai
+## 6. Statistical Pitfalls Leading to False Conclusions
 
-### 6.1. Kích thước mẫu nhỏ
+### 6.1. Small Sample Sizes
 
-Nếu một nhóm chỉ có 5 trường hợp thực sự dương tính, việc phát hiện đúng 4 trường hợp tạo TPR = 80%; chỉ cần một trường hợp thay đổi, TPR có thể trở thành 60% hoặc 100%. Khi nhóm nhỏ, chỉ số dao động mạnh. Cần báo số mẫu ở mẫu số, xem khoảng không chắc chắn phù hợp và tránh công bố tỷ lệ như kết luận chắc chắn.
+If a group has only 5 actual positive cases, catching 4 yields TPR = 80%; changing just one case shifts TPR to 60% or 100%. In small groups, metrics fluctuate sharply. Always report denominator sample sizes, examine appropriate uncertainty intervals, and avoid presenting ratios as definitive conclusions.
 
-Đối với nhóm rất nhỏ hoặc đặc điểm nhạy cảm, công bố bảng chi tiết còn có nguy cơ tiết lộ cá nhân. Cần kết hợp đánh giá trong môi trường bảo mật, ngưỡng công bố thích hợp, tổng hợp ở mức phù hợp và xem xét định tính; không mặc định “càng chia nhóm nhỏ càng tốt”.
+For very small groups or sensitive traits, publishing detailed breakdowns also risks exposing individuals. Combine evaluations in secure environments, appropriate disclosure thresholds, suitable aggregation, and qualitative reviews; never assume "the finer the split, the better."
 
-### 6.2. Kết luận tổng hợp có thể che khuất bất lợi
+### 6.2. Aggregate Conclusions Can Conceal Disadvantages
 
-Giả sử hệ thống được đánh giá bằng accuracy chung. Nếu 90% hồ sơ thuộc nhóm đông và mô hình làm tốt nhóm đó, accuracy tổng thể có thể cao dù nhóm còn lại bị bỏ sót nhiều. Đây là lý do cần báo cáo **theo nhóm và theo bối cảnh** thay vì chỉ báo cáo trung bình.
+Suppose a system is evaluated by overall accuracy. If 90% of applications belong to a majority group where the model excels, overall accuracy can appear high even while the minority group suffers high miss rates. This is why reporting **by group and context** is vital rather than reporting averages alone.
 
-Ngoài ra, tỷ lệ của các nhóm có thể thay đổi khi so sánh trong từng loại hồ sơ với khi gộp tất cả loại hồ sơ. Hiện tượng thay đổi hoặc đảo chiều khi tổng hợp, thường được gọi là **nghịch lý Simpson**, nhắc chúng ta kiểm tra biến gây nhiễu như mức độ khó, thời điểm, khu vực hoặc kênh tiếp nhận trước khi kết luận nguyên nhân.
+Furthermore, group rates can shift when comparing within specific application types versus pooling all types together. This reversal or shift upon aggregation, often called **Simpson's paradox**, reminds us to inspect confounding variables like difficulty level, timing, region, or intake channel before attributing cause.
 
-### 6.3. Nhãn chuẩn có thể sai hoặc chịu thiên lệch
+### 6.3. Ground-Truth Labels May Be Wrong or Biased
 
-“Thực tế cần hỗ trợ” không phải lúc nào cũng có thể quan sát trực tiếp. Nếu nhãn chuẩn được tạo từ quyết định lịch sử của người xét duyệt, nó có thể mang theo hạn chế hoặc thành kiến trước đó. Đạt TPR cao theo nhãn sai không chứng minh hệ thống đối xử công bằng với nhu cầu thực tế.
+"Actual support need" is not always directly observable. If ground-truth labels derive from past reviewer decisions, they can inherit earlier limitations or prejudices. Achieving high TPR against flawed labels does not prove the system fairly serves real needs.
 
-Để cải thiện chất lượng đánh giá, cần mô tả rõ quy trình gán nhãn, kiểm tra mức thống nhất giữa người gán nhãn khi thích hợp, đánh giá hồ sơ tranh chấp và cung cấp cơ chế sửa nhãn.
+To improve evaluation quality, clearly document labeling procedures, check inter-annotator agreement where appropriate, audit disputed files, and provide label-correction mechanisms.
 
-### 6.4. Dữ liệu tương quan không cho biết nguyên nhân
+### 6.4. Correlation Does Not Reveal Cause
 
-Nếu nhóm ở khu vực A có tỷ lệ hoàn thành thấp hơn, không thể suy ra ngay nguyên nhân là năng lực thấp. Khác biệt có thể liên quan thời lượng làm việc, băng thông, số lần ngừng dịch vụ, mức hỗ trợ hoặc khả năng truy cập nội dung. Cần tránh suy luận quan hệ nhân quả từ một bảng so sánh đơn giản.
+If group A in a region shows lower completion rates, one cannot immediately infer lower capability. Differences may stem from work schedules, bandwidth, service outages, support availability, or content accessibility. Avoid inferring causality from a simple comparison table.
 
-Việc thêm một đặc điểm vào mô hình vì nó tương quan với nhãn không đủ để chứng minh đặc điểm ấy **thích hợp về mặt nghiệp vụ hay công bằng**. Cần cân nhắc cơ chế tạo dữ liệu, mục tiêu sử dụng và hậu quả của quyết định.
+Adding a feature to a model solely because it correlates with the label does not prove the feature is **business-appropriate or fair**. Consider data-generation mechanisms, intended usage, and decision consequences.
 
-## 7. Phân tích nhóm giao nhau và người dùng không điển hình
+## 7. Intersectional Analysis and Atypical Users
 
-Kiểm tra từng nhóm riêng lẻ có thể bỏ sót người chịu nhiều rào cản đồng thời. Ví dụ, hệ thống có thể đạt kết quả tương đối tốt với người sử dụng kết nối chậm nói chung và người dùng công nghệ hỗ trợ nói chung, nhưng thất bại thường xuyên với người dùng **vừa kết nối chậm vừa cần công nghệ hỗ trợ**.
+Checking groups one by one can miss people facing multiple barriers simultaneously. For instance, a system may perform reasonably well for slow-connection users overall and assistive-tech users overall, yet fail frequently for users **with both slow connections and assistive technology**.
 
-Đây là phân tích **giao nhau** (intersectional analysis): quan sát một tổ hợp điều kiện khi chúng có cơ chế tác động chung. Khi áp dụng cần:
+This is **intersectional analysis**: observing combinations of conditions when they interact. When applying it:
 
-1. Xác định các nhóm có liên quan đến nguy cơ cụ thể, thay vì thu thập mọi đặc điểm có thể có.
-2. Xem đủ số quan sát để tránh suy diễn từ vài trường hợp.
-3. Bảo vệ dữ liệu cá nhân và không công bố chi tiết dẫn đến nhận diện.
-4. Kết hợp kiểm thử thao tác, phỏng vấn và tiếp nhận phản hồi khi dữ liệu định lượng ít.
-5. Không coi người thuộc cùng một nhóm là có nhu cầu hoặc hành vi đồng nhất.
+1. Identify groups tied to specific risks rather than collecting every conceivable attribute.
+2. Ensure sufficient observations before extrapolating from a handful of cases.
+3. Protect personal data and avoid publishing details that enable identification.
+4. Combine usability testing, interviews, and feedback collection when quantitative data is sparse.
+5. Never assume everyone in the same group shares uniform needs or behaviors.
 
-Ngoài các nhóm được phân tích, trường hợp ít gặp như người dùng mới, biểu mẫu gửi lại sau khi mất mạng, ngày mở đăng ký cao điểm hoặc cấu hình trình duyệt khác thường cũng cần được kiểm tra. Một hệ thống đúng ở trường hợp trung bình có thể vẫn không phù hợp với những người dễ chịu hậu quả nhất.
+Beyond analyzed groups, infrequent cases such as brand-new users, resubmissions after network drops, peak registration opening days, or unusual browser setups must also be tested. A system accurate for the average case can still fail those most vulnerable to harm.
 
-## 8. Kỹ thuật giảm thiểu thiên lệch trong vòng đời hệ thống
+## 8. Bias Mitigation Across the System Lifecycle
 
-Không có kỹ thuật đơn lẻ nào xóa được mọi thiên lệch. Cách làm hiệu quả là kết hợp thiết kế nghiệp vụ, chất lượng dữ liệu, lựa chọn thuật toán, đánh giá thực tế và kênh xử lý khiếu nại.
+No single technique eliminates all bias. Effective practice combines domain design, data quality, algorithm choices, real-world evaluation, and appeal channels.
 
-### 8.1. Trước khi thu thập dữ liệu
+### 8.1. Before Data Collection
 
-- **Xác định mục tiêu sử dụng:** Điểm số dùng để gợi ý hỗ trợ hay quyết định phân bổ nguồn lực? Ai có quyền quyết định cuối cùng?
-- **Lập bản đồ bên liên quan:** Ai được phục vụ, ai có thể bị từ chối và ai không xuất hiện trong dữ liệu?
-- **Kiểm tra điều kiện tham gia:** Có người sử dụng ngoại tuyến, người cần hỗ trợ hay người ở khu vực mạng yếu không?
-- **Chọn biến đo phù hợp:** Nếu muốn đo tiến bộ học tập, có nên dùng kết quả bài đánh giá và hoạt động ngoại tuyến thay vì chỉ dùng thời lượng đăng nhập?
-- **Giới hạn dữ liệu:** Chỉ thu thập dữ liệu cần thiết; thông tin nhạy cảm dành cho kiểm tra công bằng cần có cơ sở và biện pháp quản lý rõ ràng.
+- **Define intended use:** Are scores suggesting assistance or deciding resource allocation? Who holds final authority?
+- **Map stakeholders:** Who is served, who might be rejected, and who is absent from the data?
+- **Check participation conditions:** Are there offline users, users needing assistance, or weak-network areas?
+- **Choose suitable measurements:** To measure learning progress, should assessments and offline activities be used rather than login duration alone?
+- **Minimize data:** Collect only necessary data; sensitive attributes used for fairness audits require clear basis and governance.
 
-Một **bảng mô tả dữ liệu** có thể ghi nguồn gốc, thời kỳ thu thập, đối tượng bao phủ, tỷ lệ thiếu, cách định nghĩa trường, các thay đổi trong quy trình và mục đích sử dụng được phép. Bảng này giúp phát hiện tập dữ liệu thích hợp cho nghiên cứu nhưng không thích hợp cho quyết định về quyền lợi.
+A **datasheet for datasets** can document provenance, collection period, population coverage, missingness rates, field definitions, workflow changes, and permitted uses. This helps spot datasets suitable for research yet unsuitable for benefit decisions.
 
-### 8.2. Khi chuẩn bị dữ liệu
+### 8.2. During Data Preparation
 
-Kiểm tra số hồ sơ tại mỗi bước xử lý, lý do loại bản ghi, khác biệt tỷ lệ thiếu theo nhóm phù hợp và chất lượng gán nhãn. Những thao tác “làm sạch” tưởng vô hại có thể xóa đi nhóm quan trọng:
+Track record counts at each processing step, rejection reasons, missingness differences across relevant groups, and label quality. Seemingly harmless "cleaning" steps can erase important groups:
 
-- Xóa toàn bộ dòng có NULL sẽ loại nhiều hồ sơ của người ít có điều kiện cung cấp thông tin.
-- Chuyển toàn bộ trạng thái thiếu thành số 0 tạo ra thông tin giả.
-- Chỉ giữ người có đủ lịch sử sẽ loại phần lớn người mới.
-- Ghép nhiều nguồn bằng khóa không ổn định có thể tạo hồ sơ trùng hoặc gán nhầm hoạt động.
+- Dropping all rows with NULL eliminates many records from users less able to provide full details.
+- Converting all missing values to 0 fabricates false information.
+- Keeping only users with long histories excludes most newcomers.
+- Joining sources on unstable keys can create duplicates or misattribute activity.
 
-Giải pháp tùy nguyên nhân: cải thiện quy trình ghi nhận, định nghĩa trạng thái thiếu, hỗ trợ kênh ngoại tuyến, hiệu chỉnh bản ghi, cân nhắc phương pháp xử lý thiếu phù hợp và **ghi lại số lượng bị loại**. Các phương pháp như cân bằng mẫu hoặc gán trọng số có thể hữu ích khi có lý do thống kê vững chắc, nhưng không tự giải quyết nhãn sai, mục tiêu sai hoặc sự loại trừ ngoài tập dữ liệu.
+Remedies depend on causes: improve capture workflows, explicitly define missingness states, support offline channels, reconcile records, apply appropriate missing-data methods, and **log excluded record counts**. Techniques like resampling or reweighting help when statistically justified, but cannot fix wrong labels, flawed goals, or off-dataset exclusion.
 
-### 8.3. Khi xây thuật toán
+### 8.3. During Algorithm Construction
 
-Có thể cân nhắc chọn biến có ý nghĩa nghiệp vụ, loại biến không phù hợp, cải thiện tính nhất quán của quy tắc, hiệu chỉnh ngưỡng hoặc áp dụng ràng buộc công bằng phù hợp. Nếu dùng mô hình học máy, phải kiểm tra dữ liệu huấn luyện có đại diện cho người dùng tương lai không.
+Consider selecting domain-meaningful features, removing unsuitable variables, improving rule consistency, calibrating thresholds, or applying appropriate fairness constraints. If using machine learning, verify training data represents future users.
 
-**Xóa một trường đặc điểm nhạy cảm không bảo đảm loại bỏ thiên lệch.** Các biến khác có thể đóng vai trò đại diện, chẳng hạn mã khu vực, loại thiết bị hoặc khung giờ truy cập. Ngược lại, việc sử dụng đặc điểm nhạy cảm để đo tác động hoặc hiệu chỉnh quyết định cũng phải có cơ sở pháp lý, đạo đức và bảo mật phù hợp. Đây là lựa chọn cần đánh giá bối cảnh chứ không thể giải quyết bằng một câu lệnh xóa cột.
+**Deleting a sensitive feature column does not guarantee bias removal.** Other variables can act as proxies, such as area codes, device types, or access hours. Conversely, using sensitive attributes to measure impact or calibrate decisions requires valid legal, ethical, and security grounds. This is a contextual judgment, not something solved by a single drop-column command.
 
-Đối với quyết định có hậu quả lớn, nên xác định khi nào nhân viên phải xem xét thay vì chấp nhận máy móc điểm số. Tuy nhiên, chỉ thêm bước “có người phê duyệt” cũng chưa đủ: người phê duyệt cần dữ liệu, năng lực, thời gian và quyền thực sự để phản biện kết quả.
+For high-consequence decisions, specify when staff must review rather than rubber-stamp scores. However, merely adding a "human-in-the-loop" step is insufficient: reviewers need data, competence, time, and genuine authority to override outputs.
 
-### 8.4. Khi đánh giá
+### 8.4. During Evaluation
 
-Ngoài chỉ số tổng thể, kiểm tra theo các nhóm và hoàn cảnh thích hợp; đặc biệt theo tình huống dễ bị lỗi:
+Beyond aggregate metrics, test across relevant groups and contexts, especially failure-prone scenarios:
 
-| Hạng mục | Câu hỏi kiểm tra |
+| Category | Audit Question |
 |---|---|
-| Chất lượng dữ liệu | Có nhóm nào thiếu nhãn hoặc bị loại nhiều hơn? |
-| Hiệu năng theo nhóm | TPR, FPR, precision, tỷ lệ chọn và số mẫu khác nhau thế nào? |
-| Hiệu năng theo bối cảnh | Kết quả trên thiết bị cũ, mạng chậm, trường hợp ngoại tuyến ra sao? |
-| Độ ổn định | Chỉ số có đổi khi dữ liệu đến từ thời kỳ mới hoặc phân bố người dùng khác không? |
-| Tính giải thích | Có thể nêu rõ mục tiêu, quy tắc và lý do liên quan đến một quyết định không? |
-| Quyền sửa sai | Người bị ảnh hưởng có kênh bổ sung, điều chỉnh và khiếu nại không? |
-| Tác động thực tế | Hệ thống có giúp đỡ người cần hỗ trợ hay làm tăng số trường hợp bị bỏ sót? |
+| Data quality | Is any group missing labels or dropped at higher rates? |
+| Per-group performance | How do TPR, FPR, precision, selection rate, and sample sizes differ? |
+| Contextual performance | How do results look on older devices, slow networks, and offline cases? |
+| Stability | Do metrics shift on newer data or different user distributions? |
+| Explainability | Can goals, rules, and reasons behind a decision be clearly stated? |
+| Redress | Do affected people have channels to supplement, correct, and appeal? |
+| Real-world impact | Does the system assist people in need or increase missed cases? |
 
-Khi chia dữ liệu huấn luyện và kiểm thử, cần tránh **rò rỉ dữ liệu**: ví dụ, bản ghi gần như giống nhau của cùng một người xuất hiện ở cả hai tập có thể khiến kết quả thử nghiệm tốt hơn thực tế. Với dữ liệu theo thời gian, đánh giá trên giai đoạn tương lai phù hợp có thể phản ánh triển khai tốt hơn phép chia ngẫu nhiên đơn giản. Không công bố số phần trăm với độ chính xác giả tạo khi kích thước mẫu không đủ.
+When splitting training and test sets, prevent **data leakage**: for example, near-duplicate records of the same person appearing in both sets can inflate test results. For temporal data, evaluating on an appropriate future period often reflects deployment better than simple random splits. Never report overly precise percentages when sample sizes are inadequate.
 
-### 8.5. Khi vận hành
+### 8.5. During Operation
 
-Sau triển khai, phân bố người dùng và cách sử dụng thay đổi; một hệ thống từng ổn định có thể dần gây bất lợi cho nhóm mới. Quy trình vận hành nên gồm giám sát lỗi, khiếu nại, thay đổi nguồn dữ liệu, kiểm thử hồi quy sau cập nhật và mốc đánh giá lại chính sách.
+Post-deployment, user populations and behaviors shift; a once-stable system can gradually disadvantage new groups. Operational workflows should include monitoring errors, appeals, data-source shifts, regression tests after updates, and scheduled policy reviews.
 
-Nếu người dùng chỉ thấy những khóa học đã được hệ thống chọn để gợi ý, dữ liệu lượt nhấp tiếp theo sẽ phản ánh **những gì từng được hiển thị**, không phải sở thích đầy đủ của mọi người. Cần phân biệt ảnh hưởng của thuật toán phân phối với hành vi thật, cân nhắc thử nghiệm có kiểm soát phù hợp và tránh tự động củng cố sự thiếu đa dạng.
+If users only see courses selected for recommendation, subsequent click data reflects **what was displayed**, not everyone's full preferences. Distinguish distribution-algorithm effects from genuine behavior, consider controlled experiments where appropriate, and avoid automatically reinforcing narrow diversity.
 
-## 9. Tình huống thực hành: cải thiện hệ thống gợi ý khóa học
+## 9. Practice Scenario: Improving a Course Recommendation System
 
-Một nền tảng học tập cung cấp các khóa cơ bản, trung cấp và nâng cao. Hệ thống hiện gợi ý khóa nâng cao cho người có ít nhất 20 phiên đăng nhập trong tháng. Một phản hồi cho biết người học ngoại tuyến ít được gợi ý dù vẫn hoàn thành bài tập tốt.
+A learning platform offers beginner, intermediate, and advanced courses. Currently, the system recommends advanced courses to users with at least 20 login sessions per month. Feedback reports that offline learners rarely receive recommendations despite completing exercises well.
 
-### 9.1. Phân tích quy tắc hiện tại
+### 9.1. Analyzing the Current Rule
 
 ~~~python
 def de_xuat_khoa_nang_cao(so_lan_dang_nhap):
     return so_lan_dang_nhap >= 20
 ~~~
 
-Đoạn mã **đúng logic** theo quy tắc đã viết, nhưng quy tắc giả định số lần đăng nhập phản ánh năng lực học. Nếu người học tải bài về và học ngoại tuyến, giả định này có thể sai. Tăng độ phức tạp thuật toán hoặc thay đổi cấu trúc dữ liệu không tự sửa được sai lầm trong cách định nghĩa mục tiêu.
+The code is **logically correct** for the written rule, yet the rule assumes login count reflects learning capability. When learners download lessons and study offline, that assumption fails. Increasing algorithmic complexity or changing data structures will not fix a flawed goal definition.
 
-### 9.2. Làm rõ mục tiêu và dữ liệu
+### 9.2. Clarifying Goal and Data
 
-Nếu mục tiêu thật là “gợi ý nội dung phù hợp năng lực và nhu cầu”, thông tin liên quan hơn có thể gồm kết quả bài đánh giá có giá trị, kỹ năng tiên quyết, lựa chọn của người học và tiến độ đã được xác minh cả trực tuyến lẫn ngoại tuyến.
+If the true goal is "recommend content matching capability and needs," more relevant signals include valid assessment results, prerequisite skills, learner preferences, and verified progress across both online and offline channels.
 
-Với người chưa có đủ dữ liệu, hệ thống nên có lựa chọn tự đánh giá, làm bài kiểm tra đầu vào hoặc yêu cầu tư vấn, thay vì tự động xếp vào nhóm năng lực thấp. Mỗi lựa chọn đều cần kiểm tra xem có tạo thêm rào cản về thời gian, thiết bị hoặc khả năng tiếp cận không.
+For learners lacking sufficient data, the system should offer self-assessment, placement quizzes, or advising requests rather than defaulting them to low-capability tiers. Every option must be checked to ensure it does not introduce new time, device, or accessibility barriers.
 
-### 9.3. So sánh hai cách thiết kế
+### 9.3. Comparing Two Designs
 
-| Thành phần | Quy tắc ban đầu | Hướng cải tiến |
+| Component | Initial Rule | Improvement Direction |
 |---|---|---|
-| Mục tiêu được đo | Số phiên đăng nhập | Năng lực, nhu cầu và điều kiện học được xác định rõ |
-| Người học ngoại tuyến | Ít tín hiệu, dễ bị xếp thấp | Có cách ghi nhận kết quả học ngoại tuyến |
-| Dữ liệu thiếu | Mặc định không đạt điều kiện | Trạng thái “chưa đủ thông tin”, có cách bổ sung |
-| Quyền lựa chọn | Chỉ nhận gợi ý tự động | Có thể tìm kiếm khóa khác và yêu cầu tư vấn |
-| Đánh giá | Tỷ lệ nhấp tổng thể | Mức phù hợp, kết quả học, lỗi theo hoàn cảnh và phản hồi |
-| Vận hành | Ít kiểm tra thay đổi | Theo dõi chênh lệch, tiếp nhận khiếu nại và đánh giá lại |
+| Measured target | Login session count | Clearly defined capability, needs, and study conditions |
+| Offline learners | Sparse signal, easily ranked low | Mechanism to record offline learning outcomes |
+| Missing data | Defaulted to ineligible | Explicit "insufficient info" state with completion options |
+| User agency | Passive automated recommendations only | Ability to browse other courses and request advice |
+| Evaluation | Overall click-through rate | Relevance, learning outcomes, contextual errors, and feedback |
+| Operations | Minimal change checks | Track disparities, intake complaints, and re-evaluate |
 
-Đây là hướng thiết kế có điều kiện, chưa chứng minh cải tiến cụ thể sẽ công bằng hơn. Nhóm cần thu thập phản hồi, kiểm thử với người dùng phù hợp, đánh giá tác động và chọn giải pháp khả thi theo quy định bảo vệ dữ liệu.
+This is a conditional design direction, not yet proof that a specific change will be fairer. The team needs to gather feedback, test with relevant users, assess impacts, and pick a feasible solution under data-protection rules.
 
-### 9.4. Một quy trình xử lý phản hồi minh bạch
+### 9.4. A Transparent Feedback-Handling Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Nhận phản hồi: người học bị gợi ý không phù hợp"] --> B["Xác minh tình huống và xin thông tin cần thiết"]
-    B --> C["Kiểm tra dữ liệu, quy tắc và đường đi quyết định"]
-    C --> D{"Sai dữ liệu hay mục tiêu đánh giá?"}
-    D -->|Dữ liệu| E["Sửa nguồn dữ liệu, bổ sung kênh ghi nhận"]
-    D -->|Mục tiêu hoặc quy tắc| F["Rà soát cách đo năng lực và thiết kế gợi ý"]
-    E --> G["Kiểm thử theo nhóm, hoàn cảnh và thời gian"]
+    A["Receive feedback: learner got unsuitable recommendations"] --> B["Verify situation and request needed context"]
+    B --> C["Inspect data, rules, and decision path"]
+    C --> D{"Data issue or evaluation goal issue?"}
+    D -->|Data| E["Fix data source, add recording channel"]
+    D -->|Goal or rule| F["Review capability metrics and recommendation design"]
+    E --> G["Test across groups, contexts, and time"]
     F --> G
-    G --> H["Triển khai có giám sát, thông báo và kênh sửa sai"]
+    G --> H["Deploy with monitoring, notice, and correction channel"]
 ~~~
 
-Mục tiêu của quy trình không phải chứng minh người báo lỗi đã sai, mà là xác định vì sao kết quả xảy ra, ai còn có thể bị ảnh hưởng và cách sửa vừa hiệu quả vừa có thể giải trình.
+The goal of this workflow is not to prove the complainant wrong, but to determine why the outcome occurred, who else might be affected, and how to implement an effective, accountable fix.
 
-## 10. Trách nhiệm nghề nghiệp và quản trị
+## 10. Professional Responsibility and Governance
 
-Phát hiện chênh lệch là bước đầu, không phải kết thúc. Nhóm phát triển và đơn vị sử dụng phải xác định người có thẩm quyền quyết định khi nhiều mục tiêu xung đột, cách lưu bằng chứng và cách phục hồi quyền lợi khi hệ thống sai.
+Detecting disparities is the starting line, not the finish. Development teams and deploying organizations must define who holds authority when goals conflict, how evidence is retained, and how rights are restored when systems err.
 
-| Vai trò | Trách nhiệm cần làm rõ |
+| Role | Responsibilities to Clarify |
 |---|---|
-| Đơn vị sở hữu nghiệp vụ | Mục tiêu chính đáng, đối tượng phục vụ, điều kiện ra quyết định và phương án khiếu nại |
-| Người thu thập hoặc quản trị dữ liệu | Nguồn dữ liệu, quyền sử dụng, chất lượng, thời hạn lưu, kiểm soát truy cập |
-| Kỹ sư phần mềm và dữ liệu | Quy trình biến đổi, lựa chọn biến và thuật toán, tính đúng của mã, kiểm soát lỗi |
-| Người kiểm thử hoặc đánh giá | Chỉ số tổng thể và theo nhóm, trường hợp biên, sai lệch giữa môi trường thử và thật |
-| Người vận hành | Theo dõi thay đổi, nhận phản hồi, ghi nhận và xử lý sự cố |
-| Người ra quyết định cuối cùng | Hiểu giới hạn của điểm số, có khả năng bác bỏ và sửa quyết định |
-| Người hoặc nhóm bị ảnh hưởng | Có cách hiểu thông tin phù hợp, đưa phản hồi và yêu cầu xem xét lại |
+| Business owner | Legitimate goals, target audience, decision conditions, and appeals process |
+| Data collector or steward | Data provenance, usage rights, quality, retention periods, access controls |
+| Software and data engineers | Transformation pipelines, variable and algorithm choices, code correctness, error controls |
+| Testers or evaluators | Overall and per-group metrics, edge cases, gaps between test and production environments |
+| Operators | Monitoring shifts, handling feedback, logging and resolving incidents |
+| Final decision-maker | Understanding score limitations, ability to override and correct decisions |
+| Affected individuals or groups | Accessible information to understand outputs, give feedback, and request review |
 
-Một **hồ sơ quyết định** ngắn gọn có thể ghi: mục tiêu, phạm vi sử dụng, nguồn dữ liệu, nhóm dễ bị ảnh hưởng, chỉ số đã kiểm tra, ngưỡng chấp nhận, rủi ro còn lại, người phê duyệt và lịch xem xét tiếp theo. Đối với hệ thống rủi ro cao, quá trình thẩm định có thể cần thêm chuyên gia bảo mật, pháp lý, lĩnh vực sử dụng và đại diện người chịu ảnh hưởng.
+A concise **decision record** can document: purpose, scope of use, data sources, vulnerable groups, audited metrics, acceptance thresholds, residual risks, approver, and next review date. For high-risk systems, vetting may require security, legal, domain specialists, and affected-community representatives.
 
-Những nguyên tắc quan trọng:
+Key principles:
 
-1. **Không hứa hẹn công bằng tuyệt đối.** Nêu rõ công bằng theo tiêu chí nào, đối với nhóm nào, trong bối cảnh nào và dữ liệu nào chưa đủ.
-2. **Không che giấu kết quả bất lợi sau tỷ lệ trung bình.** Công bố hoặc báo cáo các chênh lệch liên quan cùng số mẫu, mức không chắc chắn và giải thích giới hạn.
-3. **Không nhầm tương quan với nguyên nhân.** Kiểm tra cơ chế nghiệp vụ và nguyên nhân hình thành dữ liệu trước khi sửa quy tắc.
-4. **Không tự động hóa việc thiếu trách nhiệm.** Có người chịu trách nhiệm, kênh xử lý ngoại lệ và quyền sửa sai thực tế.
-5. **Bảo vệ cả người được đánh giá.** Phân tích công bằng không trao quyền thu thập hay công khai vô hạn thông tin nhạy cảm.
-6. **Kiểm tra liên tục theo vòng đời.** Điều kiện xã hội, thiết bị, mạng, nguồn dữ liệu và mục tiêu tổ chức có thể thay đổi.
+1. **Do not promise absolute fairness.** Specify fairness according to which criterion, for which groups, in which context, and where data remains insufficient.
+2. **Do not hide adverse outcomes behind averages.** Publish or report relevant disparities alongside sample sizes, uncertainty levels, and limitation notes.
+3. **Do not confuse correlation with causation.** Investigate business mechanisms and data-generation causes before changing rules.
+4. **Do not automate away accountability.** Maintain identifiable owners, exception handling, and real error-correction authority.
+5. **Protect evaluated individuals too.** Fairness auditing does not grant unlimited license to collect or expose sensitive data.
+6. **Monitor continuously across the lifecycle.** Social conditions, devices, networks, data sources, and organizational goals evolve.
 
-## 11. Phương pháp phân tích một trường hợp mới
+## 11. Method for Analyzing a New Case
 
-Khi gặp hệ thống có dấu hiệu thiên lệch, có thể sử dụng khung câu hỏi theo thứ tự sau:
+When encountering a system showing signs of bias, apply this ordered framework of questions:
 
-**Bước 1 — Xác định tác động.** Hệ thống đưa ra điểm, gợi ý hay quyết định gì? Ai nhận lợi ích, ai chịu thiệt hại? Hậu quả xảy ra ngay hay tích lũy lâu dài?
+**Step 1 — Identify impacts.** What scores, recommendations, or decisions does the system produce? Who benefits, and who suffers harm? Are consequences immediate or cumulative?
 
-**Bước 2 — Kiểm tra mục tiêu.** Biến nào được dùng để biểu diễn mục tiêu? Biến đó có hợp lý với người sử dụng và hoàn cảnh thực tế không?
+**Step 2 — Inspect the target.** Which variables represent the goal? Are those variables valid for actual users and circumstances?
 
-**Bước 3 — Lần theo dữ liệu.** Ai được đưa vào tập dữ liệu? Ai không thể tạo bản ghi? Có thiếu dữ liệu, lỗi nối bảng, gán nhãn hoặc khác biệt thời kỳ không?
+**Step 3 — Trace the data.** Who enters the dataset? Who cannot generate records? Are there missing values, table-join drops, labeling flaws, or time-period shifts?
 
-**Bước 4 — Xem thuật toán và điều kiện vận hành.** Quy tắc, ngưỡng, sắp xếp, thời điểm gửi yêu cầu, thiết bị, hệ điều hành, mạng và cơ sở dữ liệu có gây bất lợi có hệ thống không?
+**Step 4 — Examine algorithms and operational conditions.** Do rules, thresholds, sorting, submission timing, devices, operating systems, networks, or databases create systematic disadvantages?
 
-**Bước 5 — So sánh nhóm phù hợp.** Báo số mẫu, chỉ số liên quan đến hậu quả, điều kiện phân nhóm và mức không chắc chắn. Kiểm tra giao nhau khi có cơ sở.
+**Step 5 — Compare relevant groups.** Report sample sizes, consequence-aligned metrics, grouping criteria, and uncertainty. Check intersectional combinations where warranted.
 
-**Bước 6 — Đối chiếu với người thật.** Tìm phản hồi từ người bị bỏ sót, nhân viên hỗ trợ và người chịu hậu quả gián tiếp. Không mặc định dữ liệu hiện có bao phủ hết vấn đề.
+**Step 6 — Cross-check with real people.** Seek feedback from overlooked groups, support staff, and indirectly affected parties. Never assume existing data captures every issue.
 
-**Bước 7 — Đề xuất biện pháp và người chịu trách nhiệm.** Sửa tiêu chí, dữ liệu, cách triển khai, cơ chế giải thích hoặc kênh hỗ trợ tùy nguyên nhân; đánh giá lại sau sửa và theo dõi tác động thực tế.
+**Step 7 — Propose remedies and owners.** Adjust criteria, data, deployment, explanations, or support channels based on root causes; re-evaluate after fixes and track real-world outcomes.
 
-Có thể tóm tắt kết quả trong bảng sau:
+Findings can be summarized in a table like this:
 
-| Câu hỏi | Mẫu câu trả lời cần cung cấp |
+| Question | Sample Answer to Provide |
 |---|---|
-| Quyết định và hậu quả là gì? | Hệ thống xếp hồ sơ ưu tiên; hồ sơ bị xếp thấp có thể chậm nhận hỗ trợ |
-| Ai bị ảnh hưởng? | Người có ít dữ liệu trực tuyến, nhân viên xét duyệt, người cần hỗ trợ |
-| Dấu hiệu thiên lệch? | TPR nhóm ít kết nối thấp hơn; cần kiểm tra số mẫu và chất lượng nhãn |
-| Cơ chế nghi ngờ? | Lịch sử đăng nhập được dùng thay cho bằng chứng về nhu cầu |
-| Việc cần kiểm tra? | Dữ liệu ngoại tuyến, tỷ lệ thiếu, cách gán nhãn, đường truyền và quy tắc |
-| Giảm thiểu và giải trình? | Điều chỉnh biến đo, cho phép bổ sung thông tin, có người xét lại, theo dõi kết quả sau sửa |
+| What is the decision and consequence? | System ranks priority applications; low-ranked files may face delayed aid |
+| Who is affected? | Users with sparse online history, review staff, aid seekers |
+| Signs of bias? | Lower TPR for low-connectivity groups; verify sample size and label quality |
+| Suspected mechanism? | Login history used as a proxy for need evidence |
+| What to inspect? | Offline data, missingness rates, labeling rules, connectivity, and logic |
+| Mitigation and accountability? | Adjust measurement variables, allow supplemental info, human review, post-fix tracking |
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercises
 
-### Bài 1 — Thiên lệch chọn mẫu
+### Exercise 1 — Selection Bias
 
-Một ứng dụng khảo sát 500 người đã hoàn tất đăng ký và báo rằng 96% hài lòng. Tất cả những người bỏ dở biểu mẫu đều không được khảo sát. Hãy nêu hai lý do không thể dùng kết quả này để suy ra chất lượng trải nghiệm của toàn bộ người cần đăng ký, rồi đề xuất hai nguồn thông tin bổ sung.
+An app surveys 500 users who completed registration and reports 96% satisfaction. Everyone who abandoned the form was excluded from the survey. Give two reasons why this result cannot generalize to the experience of all prospective registrants, and suggest two additional information sources.
 
-*Gợi ý:* Người không hoàn tất bị loại khỏi mẫu; người đã hoàn tất nhưng không phản hồi cũng có thể khác người trả lời. Có thể xem tỷ lệ bỏ dở theo bước và theo loại thiết bị, kết hợp phản hồi qua quầy hỗ trợ hoặc khảo sát những người không hoàn tất khi có thể tiếp cận phù hợp.
+*Hint:* Non-completers are excluded from the sample; completers who chose not to respond may also differ from respondents. Review drop-off rates by step and device type, paired with desk feedback or outreach surveys for non-completers where appropriate.
 
-### Bài 2 — Tính chỉ số
+### Exercise 2 — Calculating Metrics
 
-Một nhóm C có TP = 18, FN = 2, FP = 12, TN = 68. Tính tỷ lệ được chọn, TPR, FPR, precision và accuracy. Nếu nhóm D có TPR = 70%, hãy nêu điều có thể kết luận và điều chưa thể kết luận.
+Group C has TP = 18, FN = 2, FP = 12, TN = 68. Calculate selection rate, TPR, FPR, precision, and accuracy. If Group D has TPR = 70%, state what can be concluded and what cannot yet be concluded.
 
-*Đáp án tham khảo:* Nhóm C có 100 hồ sơ; tỷ lệ được chọn = 30%, TPR = 90%, FPR = 15%, precision = 60%, accuracy = 86%. TPR của C cao hơn D 20 điểm phần trăm trên số liệu quan sát; chưa biết nguyên nhân, độ tin cậy thống kê, chất lượng nhãn, hậu quả và các chỉ số khác của D.
+*Reference answer:* Group C has 100 records; selection rate = 30%, TPR = 90%, FPR = 15%, precision = 60%, accuracy = 86%. C's observed TPR is 20 percentage points higher than D's; causes, statistical reliability, label quality, consequences, and D's other metrics remain unknown.
 
-### Bài 3 — Biến đại diện
+### Exercise 3 — Proxy Variables
 
-Một hệ thống gợi ý hỗ trợ học tập muốn thêm “giá thiết bị truy cập” vào mô hình vì tương quan với số lần đăng nhập. Hãy giải thích vì sao đặc điểm này có thể gây bất lợi và nhóm phải kiểm tra điều gì trước khi sử dụng.
+A learning-support recommendation system wants to add "access device price" to its model because it correlates with login counts. Explain why this feature may cause disadvantage and what the team must verify before using it.
 
-*Gợi ý:* Giá thiết bị có thể phản ánh điều kiện kinh tế hoặc khả năng kết nối hơn là năng lực hay nhu cầu học. Cần đánh giá mục tiêu, tính phù hợp của biến, chất lượng dữ liệu, hậu quả theo nhóm và khả năng dùng một tín hiệu thích hợp hơn.
+*Hint:* Device price may reflect economic status or connectivity rather than learning ability or need. Evaluate purpose, feature appropriateness, data quality, group impacts, and whether a more suitable signal exists.
 
-### Bài 4 — Dữ liệu thiếu và JOIN
+### Exercise 4 — Missing Data and JOINs
 
-Bảng người học có 800 dòng, bảng hoạt động trực tuyến có dữ liệu của 520 người. Phép INNER JOIN theo mã người học tạo 520 dòng. Hãy giải thích vì sao đánh giá tiến độ dựa vào kết quả nối này có thể sai và đề xuất một cách kiểm tra.
+The learners table has 800 rows, while the online activity table has data for 520 people. An INNER JOIN on learner ID yields 520 rows. Explain why evaluating progress from this join result can be wrong and propose one check.
 
-*Gợi ý:* 280 người không có hoạt động trực tuyến bị loại, nhưng có thể vẫn học ngoại tuyến, mới tham gia hoặc gặp lỗi đồng bộ. Đối chiếu danh sách gốc với tập kết quả, phân loại nguyên nhân thiếu, xem xét phép LEFT JOIN và giữ trạng thái “chưa quan sát” thay vì gán tự động tiến độ bằng 0.
+*Hint:* 280 learners without online activity are dropped, yet they may study offline, be new, or have sync errors. Reconcile the original roster against the joined output, categorize missingness reasons, consider a LEFT JOIN, and preserve an "unobserved" state rather than defaulting progress to 0.
 
-### Bài 5 — Chọn tiêu chí công bằng
+### Exercise 5 — Choosing Fairness Criteria
 
-Trong ứng dụng cảnh báo người học cần được nhân viên tư vấn, một trường hợp bị bỏ sót (FN) có thể khiến người đó không được giúp đỡ. Hãy đề xuất chỉ số nên theo dõi, một đánh đổi cần cân nhắc và cơ chế để hạn chế tác động của lỗi.
+In an app alerting counselors to learners needing outreach, a missed case (FN) may leave someone without help. Propose a metric to monitor, one trade-off to weigh, and a mechanism to limit error impact.
 
-*Gợi ý:* TPR theo các nhóm thích hợp giúp nhận diện tình trạng bỏ sót không đồng đều; cần đồng thời xem FPR, số mẫu, tải công việc và chất lượng nhãn. Có thể bổ sung yêu cầu tư vấn chủ động, kênh tiếp cận không phụ thuộc điểm tự động và cơ chế xét lại.
+*Hint:* Monitoring TPR across relevant groups helps reveal uneven miss rates; simultaneously watch FPR, sample sizes, workload, and label quality. Add proactive advising requests, non-automated outreach channels, and review mechanisms.
 
-### Bài 6 — Trách nhiệm khi triển khai
+### Exercise 6 — Deployment Responsibility
 
-Một mô hình đạt accuracy chung 94% trên dữ liệu thử nghiệm, nhưng sau ba tháng người dùng phản ánh nhóm thiết bị cũ thường bị lỗi và chưa ai chịu trách nhiệm tiếp nhận phản hồi. Hãy viết đề xuất 5 bước xử lý.
+A model achieves 94% overall accuracy on test data, yet three months post-launch users report frequent failures on older devices with no one assigned to handle complaints. Write a 5-step remediation proposal.
 
-*Gợi ý:* Ghi nhận và hỗ trợ trường hợp đang bị ảnh hưởng; xác minh tỷ lệ lỗi theo thiết bị và mạng; kiểm tra dữ liệu, mã và điều kiện vận hành; sửa và kiểm thử lại trên môi trường phù hợp; chỉ định đầu mối giải quyết và đo tác động sau sửa. Trường hợp rủi ro nghiêm trọng có thể cần tạm dừng quy trình tự động liên quan.
+*Hint:* Log and assist currently affected users; verify failure rates by device and network; inspect data, code, and runtime conditions; fix and retest in suitable environments; assign an owner for complaints and measure post-fix impact. Severe-risk cases may require pausing the affected automated workflow.
 
-## 13. Thuật ngữ cần nhớ
+## 13. Key Terms to Remember
 
-| Thuật ngữ | Giải thích ngắn |
+| Term | Brief Explanation |
 |---|---|
-| Bias (thiên lệch) | Sự lệch có hệ thống trong dữ liệu, cách đo, thuật toán hoặc kết quả |
-| Selection bias | Mẫu được chọn không đại diện cho đối tượng cần đánh giá |
-| Measurement bias | Đại lượng đo không phản ánh đúng khái niệm cần đo ở các hoàn cảnh |
-| Label bias | Nhãn dùng làm chuẩn chứa sai sót hoặc đánh giá thiếu nhất quán |
-| Proxy variable | Biến có thể gián tiếp biểu hiện một đặc điểm khác |
-| Feedback loop | Đầu ra của hệ thống ảnh hưởng dữ liệu hoặc hành vi tương lai |
-| Stakeholder (bên liên quan) | Người hoặc nhóm nhận lợi ích, chịu rủi ro, vận hành hay quyết định về hệ thống |
-| TPR / Recall | Tỷ lệ trường hợp thật sự dương tính được phát hiện |
-| FPR | Tỷ lệ trường hợp thật sự âm tính bị dự đoán nhầm là dương tính |
-| Precision / PPV | Tỷ lệ dự đoán dương tính thực sự đúng |
-| Calibration | Mức độ điểm xác suất tương ứng với tần suất kết quả thực tế |
-| Intersectional analysis | Xem xét tác động tại giao điểm nhiều điều kiện hoặc đặc điểm |
-| Accountability | Khả năng xác định trách nhiệm, giải thích và khắc phục quyết định |
+| Bias | Systematic skew in data, measurement, algorithms, or outcomes |
+| Selection bias | Chosen sample does not represent the target population |
+| Measurement bias | Measured variable fails to accurately reflect the target concept across contexts |
+| Label bias | Ground-truth labels contain errors or inconsistent evaluations |
+| Proxy variable | Variable that indirectly represents another characteristic |
+| Feedback loop | System outputs influencing future data or behavior |
+| Stakeholder | Person or group receiving benefits, bearing risks, operating, or governing a system |
+| TPR / Recall | Proportion of actual positive cases correctly detected |
+| FPR | Proportion of actual negative cases mistakenly predicted positive |
+| Precision / PPV | Proportion of positive predictions that are truly positive |
+| Calibration | Extent to which probability scores match actual outcome frequencies |
+| Intersectional analysis | Examining impact at the intersection of multiple conditions or traits |
+| Accountability | Ability to identify responsibility, explain, and remedy decisions |
 
-## Kết luận
+## Conclusion
 
-Thiên lệch không chỉ xuất hiện ở mô hình học máy phức tạp. Nó có thể bắt đầu từ một câu hỏi khảo sát, một trường dữ liệu, phép nối bảng, ngưỡng trong điều kiện logic, thiết kế biểu mẫu hoặc một đường truyền mạng thiếu ổn định. Đánh giá công bằng vì thế phải bao quát **mục tiêu, dữ liệu, thuật toán, hạ tầng, con người và hậu quả**. Người làm khoa học máy tính cần kiểm tra ai được ghi nhận, ai bị bỏ sót, chỉ số nào phù hợp, những đánh đổi nào được chấp nhận và ai có quyền yêu cầu sửa sai. Kết quả có trách nhiệm là hệ thống có thể được kiểm chứng, giải thích, điều chỉnh và phục vụ con người trong những điều kiện sử dụng thực tế.
+Bias does not arise only in complex machine learning models. It can start with a survey question, a data field, a table join, a conditional threshold, a form design, or an unstable network link. Fair evaluation must therefore cover **goals, data, algorithms, infrastructure, people, and consequences**. Computer scientists must verify who is recorded, who is omitted, which metrics fit, which trade-offs are acceptable, and who holds the right to demand correction. A responsible outcome is a system that can be verified, explained, adjusted, and relied upon to serve people under real-world conditions.

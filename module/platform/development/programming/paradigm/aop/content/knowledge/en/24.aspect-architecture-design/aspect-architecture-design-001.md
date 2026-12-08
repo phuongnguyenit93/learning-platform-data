@@ -1,209 +1,209 @@
-# Chọn mối quan tâm đủ ổn định để tách thành Aspect
+# Choosing Concerns Stable Enough to Separate into an Aspect
 
-## 1. Mục tiêu của quyết định kiến trúc
+## 1. Goal of the architectural decision
 
-Trong **lập trình hướng khía cạnh (Aspect-Oriented Programming, AOP)**, một **aspect** tập trung xử lý một mối quan tâm xuyên suốt (**cross-cutting concern**) xuất hiện tại nhiều vị trí trong hệ thống. Các mối quan tâm thường gặp gồm ghi nhật ký tại ranh giới nghiệp vụ, đo lường, tracing, kiểm soát truy cập, giao dịch, kiểm toán hoặc cơ chế giới hạn tài nguyên.
+In **Aspect-Oriented Programming (AOP)**, an **aspect** centralizes a **cross-cutting concern** that appears at multiple locations across a system. Common concerns include logging at business boundaries, metrics, tracing, access control, transactions, auditing, or resource-limiting mechanisms.
 
-Tuy nhiên, **việc một đoạn mã lặp lại nhiều lần chưa đủ để biến nó thành aspect**. Logic có thể lặp vì nhiều use case chia sẻ cùng quy tắc nghiệp vụ, cùng thuật toán hoặc cùng đối tượng miền. Những phần này thường phù hợp hơn với service, component, hàm chung hoặc abstraction nghiệp vụ tường minh.
+However, **repeating a piece of code multiple times is not enough to turn it into an aspect**. Logic may repeat because multiple use cases share the same business rule, the same algorithm, or the same domain object. Those parts are usually better suited for a service, component, shared function, or explicit business abstraction.
 
-Tách thành aspect là một quyết định về **ranh giới trách nhiệm**: hành vi được đưa ra khỏi thân chương trình nhưng vẫn được thực thi bằng cách chặn các điểm thích hợp. Vì thế cần xem xét cả **độ ổn định của quy tắc**, **độ ổn định của điểm cắt**, **tính nhất quán giữa các nơi áp dụng**, **hợp đồng lỗi**, **khả năng kiểm thử** và **chi phí diễn giải hành vi ẩn**.
+Separating something into an aspect is a decision about **responsibility boundaries**: behavior is moved out of the program body while still being executed by intercepting appropriate points. Therefore, one must consider **rule stability**, **pointcut stability**, **consistency across application sites**, **error contracts**, **testability**, and **the cost of interpreting hidden behavior**.
 
-**Luận điểm chính:** chỉ nên chọn một concern làm aspect khi nó có chính sách đủ chung và bền vững, có điểm áp dụng xác định được, ít phụ thuộc chi tiết nội bộ của từng use case và đem lại lợi ích nhất quán lớn hơn độ phức tạp của cơ chế interception.
+**Core thesis:** a concern should only be chosen as an aspect when it has a sufficiently general and durable policy, has identifiable application points, depends minimally on the internal details of individual use cases, and delivers consistency benefits that outweigh the complexity of the interception mechanism.
 
-## 2. Các thuật ngữ nền tảng của AOP
+## 2. Foundational AOP terminology
 
-- **Concern:** một mối quan tâm hoặc trách nhiệm của hệ thống, chẳng hạn bảo mật hay ghi log.
-- **Cross-cutting concern:** concern áp dụng trên nhiều thành phần hoặc luồng xử lý, làm mã xử lý phân tán nếu viết trực tiếp ở từng nơi.
-- **Join point:** điểm trong hoạt động chương trình mà cơ chế AOP có thể can thiệp, chẳng hạn lần gọi hoặc thực thi một phương thức. Loại join point được hỗ trợ tùy cơ chế.
-- **Pointcut:** quy tắc chọn một tập join point để áp dụng hành vi chung.
-- **Advice:** hành vi chạy before, after, after returning, after throwing hoặc around join point, tùy mô hình AOP.
-- **Aspect:** đơn vị đóng gói pointcut cùng advice cho một hoặc nhiều chính sách liên quan.
-- **Weaving/interception:** cách đưa advice vào đường thực thi, có thể qua công cụ biến đổi mã hoặc lớp trung gian kiểu proxy/interceptor.
-- **Proceed:** hành động cho phép đường thực thi tiếp tục tới join point/chuỗi advice tiếp theo; lời gọi quanh proceed có thể mang ý nghĩa khác nhau tùy hệ thống AOP.
+- **Concern:** a system concern or responsibility, such as security or logging.
+- **Cross-cutting concern:** a concern that applies across multiple components or processing flows, causing handling code to scatter if written directly at each site.
+- **Join point:** a point in program execution where the AOP mechanism can intervene, such as a method call or method execution. Supported join point kinds depend on the mechanism.
+- **Pointcut:** a rule that selects a set of join points to apply shared behavior.
+- **Advice:** behavior that runs before, after, after returning, after throwing, or around a join point, depending on the AOP model.
+- **Aspect:** a unit encapsulating a pointcut together with advice for one or more related policies.
+- **Weaving/interception:** the way advice is introduced into the execution path, either via code transformation tools or an intermediary layer such as a proxy/interceptor.
+- **Proceed:** the action that allows execution to continue to the next join point/advice chain; calls around proceed can carry different meanings depending on the AOP system.
 
-Điểm quan trọng về mặt kiến trúc: **aspect không phải nơi chứa mọi logic dùng chung**. Nó là nơi quản lý một chính sách hoặc hành vi áp dụng **theo các join point được chọn**, thường không nằm trong API nghiệp vụ công khai. Nếu caller cần chủ động chọn chính sách tại từng lần gọi, một lời gọi API rõ ràng có thể phù hợp hơn.
+An important architectural point: **an aspect is not a place to store all shared logic**. It is a place to manage a policy or behavior applied **at selected join points**, usually outside the public business API. If the caller needs to actively choose the policy on each invocation, an explicit API call may be more appropriate.
 
-## 3. Phân biệt ba loại mã thường bị nhầm
+## 3. Distinguishing three commonly confused kinds of code
 
-| Loại trách nhiệm | Ví dụ | Giải pháp thường phù hợp |
+| Responsibility Type | Examples | Usually Appropriate Solution |
 | --- | --- | --- |
-| Quy tắc nghiệp vụ dùng chung | Tính chiết khấu theo hợp đồng, định giá, xác nhận hạn mức | Domain service, policy object, hàm nghiệp vụ |
-| Cơ chế hạ tầng tái sử dụng | Serialize dữ liệu, truy vấn kho lưu trữ, gửi HTTP | Thư viện, component, adapter |
-| Chính sách áp dụng tại nhiều boundary | Ghi business outcome, kiểm tra quyền theo action, đo duration | Aspect nếu thỏa các điều kiện lựa chọn |
+| Shared business rules | Contract discount calculation, pricing, quota validation | Domain service, policy object, business function |
+| Reusable infrastructure mechanisms | Data serialization, repository querying, HTTP dispatch | Library, component, adapter |
+| Policy applied at multiple boundaries | Recording business outcomes, action-based permission checks, measuring duration | Aspect if selection criteria are met |
 
-Ví dụ “ghi thời gian của mọi operation nghiệp vụ được đánh dấu rõ” có thể tách thành aspect vì **thuật toán quan sát** gần như giống nhau. Nhưng “đơn hàng của khách VIP giảm 7%” là quy tắc định giá; dù nhiều phương thức cần tính chiết khấu, không nên giấu nó trong advice bắt các phương thức có tên chứa “calculate”.
+For example, "recording the duration of every explicitly marked business operation" can be separated into an aspect because the **observation algorithm** is nearly identical. However, "VIP customer orders receive a 7% discount" is a pricing rule; even if many methods need discount calculation, it should not be hidden inside advice matching methods whose names contain "calculate".
 
-Một trường hợp nằm giữa là **kiểm soát truy cập**: mechanism kiểm tra và deny có thể làm aspect, còn **quyết định Alice được sửa tài liệu X không** phải dựa trên policy và resource thực, thường cần một thành phần phân quyền có hợp đồng rõ. Aspect điều phối tại boundary chứ không tự thay thế logic miền.
+A borderline case is **access control**: the checking and denial mechanism can be an aspect, whereas **deciding whether Alice is allowed to edit document X** must rely on actual policy and resource state, usually requiring an authorization component with an explicit contract. The aspect coordinates at the boundary rather than replacing domain logic itself.
 
-## 4. Tính ổn định ở đây nghĩa là gì?
+## 4. What does stability mean here?
 
-Một concern đủ ổn định không có nghĩa **không bao giờ thay đổi**. Nó có nghĩa có thể dự đoán thay đổi và quản lý trong một điểm chung mà ít gây tác động ngoài ý muốn.
+A sufficiently stable concern does not mean it **never changes**. It means changes are predictable and can be managed in one shared place with minimal unintended side effects.
 
-Có ít nhất bốn chiều ổn định:
+There are at least four dimensions of stability:
 
-1. **Ổn định ngữ nghĩa:** ý nghĩa của hành vi không đổi khi các use case được refactor. Ví dụ “một completion event trên mỗi operation” có ý nghĩa ổn định hơn “in tên mọi method private”.
-2. **Ổn định chính sách:** cách áp dụng phần chung gần như thống nhất; khác biệt được biểu diễn qua metadata hoặc tham số policy rõ ràng, không phải vô số nhánh if theo tên class.
-3. **Ổn định điểm cắt:** các join point được chọn biểu diễn contract có ý nghĩa, không phụ thuộc đường dẫn package, tên helper hoặc chữ ký nội bộ dễ thay đổi.
-4. **Ổn định vòng đời:** advice hiểu chính xác mốc bắt đầu, mốc kết thúc, lỗi và cancellation của công việc mà nó đo hoặc kiểm soát.
+1. **Semantic stability:** the meaning of the behavior does not change when use cases are refactored. For example, "one completion event per operation" is semantically more stable than "printing the name of every private method".
+2. **Policy stability:** how the shared part applies is largely uniform; differences are expressed through explicit metadata or policy parameters, not countless `if` branches based on class names.
+3. **Pointcut stability:** selected join points represent a meaningful contract rather than depending on package paths, helper names, or volatile internal signatures.
+4. **Lifecycle stability:** the advice accurately understands the start, completion, failure, and cancellation boundaries of the work it measures or controls.
 
-Một concern có thể ổn định về chính sách nhưng không ổn định về điểm cắt. Chẳng hạn đo kết quả của một workflow kéo dài là yêu cầu bền vững, song không thể chỉ chặn một phương thức trả về Future rồi coi đó là kết thúc workflow. Khi ấy phải thiết kế lại điểm quan sát hoặc observer theo kết quả bất đồng bộ; không ép vào một around advice đồng bộ.
+A concern can be stable in policy yet unstable in pointcut. For instance, measuring the outcome of a long-running workflow is a durable requirement, yet you cannot simply intercept a method returning a `Future` and treat that return as workflow completion. In that case, you must redesign the observation point or attach an asynchronous outcome observer rather than forcing it into synchronous around advice.
 
-## 5. Các câu hỏi sàng lọc trước khi tạo Aspect
+## 5. Screening questions before creating an Aspect
 
-### 5.1. Concern có thật sự cắt ngang nhiều vùng độc lập không?
+### 5.1. Does the concern truly cut across multiple independent areas?
 
-Nếu chỉ một use case áp dụng, mã tường minh tại use case thường dễ đọc hơn. Nếu nhiều chức năng độc lập cùng cần chính sách tương đương, AOP có thể giảm phân tán. Nhưng đừng lấy **số dòng trùng** làm chỉ số duy nhất: đôi khi vài dòng ghi log lặp lại là hợp lý, trong khi một aspect có pointcut khó hiểu gây rủi ro lớn.
+If only a single use case applies it, explicit code inside the use case is usually easier to read. If multiple independent features require an equivalent policy, AOP can reduce scattering. However, do not use **duplicate line count** as the sole metric: sometimes a few repeated logging lines are reasonable, whereas an aspect with a hard-to-understand pointcut poses a major risk.
 
-### 5.2. Có thể mô tả chính sách bằng một câu ngắn, không kể tên từng use case?
+### 5.2. Can the policy be described in one short sentence without listing individual use cases?
 
-Một chính sách phù hợp: “Ghi đúng một bản ghi outcome với duration cho mỗi operation được đánh dấu”. Một “chính sách” đáng nghi: “Khi loại invoice X thì kiểm tra A, loại order Y thì sửa dữ liệu B, trừ khi class nằm ở package Z”. Trường hợp sau chứa nhiều nhánh nghiệp vụ, khó giữ ổn định trong aspect.
+A suitable policy: "Record exactly one outcome entry with duration for each marked operation." A suspect "policy": "When invoice type is X check A, when order type is Y modify data B, unless the class is in package Z." The latter contains many business branches and is hard to keep stable inside an aspect.
 
-### 5.3. Có điểm cắt tường minh, đủ tin cậy không?
+### 5.3. Is there an explicit, reliable pointcut?
 
-Tốt: operation được đánh dấu bằng một metadata rõ hoặc contract interface được review. Dễ vỡ: mọi phương thức có tên bắt đầu bằng process, mọi public method, hoặc mọi method trong package dễ bị di chuyển. Một điểm cắt tốt còn phải bao phủ **các đường gọi thực tế**; nếu một phần nghiệp vụ bypass proxy, mục tiêu bảo vệ/quan sát không đạt.
+Good: operations marked by explicit metadata or a reviewed contract interface. Fragile: every method whose name starts with `process`, every public method, or every method in a package prone to relocation. A good pointcut must also cover **actual call paths**; if part of the business flow bypasses the proxy, the protection/observation goal fails.
 
-### 5.4. Advice có thể bảo toàn hành vi của join point không?
+### 5.4. Can the advice preserve the behavior of the join point?
 
-Đối với logging hoặc metric, việc thêm advice thường không được đổi kết quả, exception hay số lần thực hiện nghiệp vụ. Với authorization, chủ ý duy nhất là từ chối những lời gọi không được phép trước side effect. Với transaction hoặc retry, hành vi là một phần của hợp đồng và phải được công bố rõ; không tự biến read operation thành retry có side effect lặp.
+For logging or metrics, adding advice generally must not alter the result, exception, or number of business executions. For authorization, the sole intent is to reject unauthorized calls before side effects occur. For transactions or retries, the behavior is part of the contract and must be explicitly documented; never silently turn a read operation into a retry with repeated side effects.
 
-### 5.5. Ai sở hữu vòng đời và kết quả?
+### 5.5. Who owns the lifecycle and outcome?
 
-Nếu một method trả CompletionStage, advice sau method return có thể đo duration của lời gọi ngắn, chưa đo tác vụ. Nếu concern cần toàn bộ duration thì cần completion observer hoặc điểm khác. Với stream lười, publisher creation và subscription là hai thời điểm khác nhau. Nếu vòng đời không phù hợp với join point sẵn có, AOP không nên che giấu vấn đề.
+If a method returns a `CompletionStage`, advice running after method return may measure only the short invocation duration, not the task itself. If the concern needs end-to-end duration, a completion observer or a different point is required. With lazy streams, publisher creation and subscription are two separate moments. If the lifecycle does not align with available join points, AOP should not mask the mismatch.
 
-### 5.6. Có kiểm chứng được phạm vi và outcome không?
+### 5.6. Can coverage and outcomes be verified?
 
-Có thể kiểm thử rằng mọi protected operation thật sự bị chặn, mỗi operation được đo một lần, lỗi gốc không bị nuốt và helper không bị instrument ngoài ý muốn không? Nếu không, complexity của aspect có thể lớn hơn lợi ích.
+Can you test that every protected operation is actually intercepted, each operation is measured once, original errors are not swallowed, and helpers are not unintentionally instrumented? If not, the complexity of the aspect may outweigh its benefits.
 
-## 6. Ma trận đánh giá trước khi quyết định
+## 6. Evaluation matrix before deciding
 
-Dùng bảng dưới như công cụ trao đổi, không phải thuật toán cộng điểm cứng.
+Use the table below as a discussion tool, not a rigid scoring algorithm.
 
-| Tiêu chí | Tín hiệu thuận lợi | Tín hiệu rủi ro |
+| Criterion | Favorable Signal | Risk Signal |
 | --- | --- | --- |
-| Nhiều nơi cùng cần | Nhiều use case có nhu cầu giống nhau | Chỉ một caller đặc thù |
-| Chính sách đồng nhất | Một contract và một cách xử lý rõ | Nhiều ngoại lệ dựa trên loại nghiệp vụ |
-| Điểm cắt ổn định | Boundary/annotation/contract rõ | Glob package hoặc tên helper dễ đổi |
-| Coupling với miền | Chỉ cần metadata tối thiểu | Cần đọc và sửa nhiều đối tượng nghiệp vụ |
-| Bảo toàn hành vi | Advice không đổi result/exception ngoài chủ đích | Retry/sửa kết quả ngầm |
-| Vòng đời | Khớp invocation hoặc có lifecycle observer đúng | Async completion bị coi như method return |
-| Kiểm thử | Có thể xác minh số lượt, lỗi và exclusion | Hành vi ẩn, coverage không biết |
-| Thứ tự composition | Quan hệ với advice khác rõ | Kết quả phụ thuộc thứ tự khó kiểm soát |
-| Khả năng vận hành | Có owner, metric/log ổn định | Log trùng, counter tăng đôi, overhead lớn |
-| Khả năng thay đổi | Thêm use case mới qua metadata rõ | Mỗi tính năng phải sửa nhiều if trong aspect |
+| Needed in many places | Multiple use cases share the same need | Only one specialized caller |
+| Uniform policy | One contract and one clear handling approach | Many exceptions based on business type |
+| Stable pointcut | Clear boundary/annotation/contract | Package glob or volatile helper names |
+| Domain coupling | Needs only minimal metadata | Must read and mutate many business objects |
+| Behavior preservation | Advice does not alter result/exception unintentionally | Hidden retries or result modification |
+| Lifecycle | Matches invocation or has proper lifecycle observer | Async completion treated as method return |
+| Testing | Can verify call counts, errors, and exclusions | Hidden behavior, unknown coverage |
+| Composition order | Clear relationship with other advice | Outcome depends on hard-to-control ordering |
+| Operability | Clear owner, stable metrics/logs | Duplicate logs, double-counted counters, high overhead |
+| Evolvability | Add new use case via explicit metadata | Every feature requires editing multiple `if`s in aspect |
 
-Nếu nhiều ô ở cột rủi ro cùng xuất hiện, ưu tiên component hoặc API tường minh, hoặc tách concern thành **mechanism chung + policy nghiệp vụ riêng**. Không cần “cố đạt đủ điểm” để dùng AOP.
+If many cells in the risk column appear together, prefer an explicit component or API, or split the concern into **shared mechanism + separate business policy**. Do not "force enough points" just to use AOP.
 
-## 7. Những concern thường có tiềm năng tách thành Aspect
+## 7. Concerns that are often candidates for an Aspect
 
-### 7.1. Logging tại ranh giới nghiệp vụ
+### 7.1. Logging at business boundaries
 
-Aspect có thể nhận operation name ổn định, timestamp, duration, outcome và correlation ID, rồi ghi event theo schema chung. Điểm cắt nên là boundary có ý nghĩa, không phải mọi method helper.
+An aspect can receive a stable operation name, timestamp, duration, outcome, and correlation ID, then emit an event following a shared schema. The pointcut should be a meaningful boundary, not every helper method.
 
-Điều ổn định: **hợp đồng log và nơi đặt logging**. Điều biến thiên: tên operation và một số metadata cho phép.
+What is stable: **the log contract and logging placement**. What varies: the operation name and certain permitted metadata.
 
-Rủi ro: log tất cả arguments làm lộ dữ liệu, log success khi method trả về stage chưa xong, nhiều aspect cùng phát event cuối khiến đếm trùng.
+Risks: logging all arguments exposes sensitive data, logging success when a method returns an incomplete stage, multiple aspects emitting terminal events causing double counting.
 
-### 7.2. Metrics và tracing
+### 7.2. Metrics and tracing
 
-Đếm mỗi business operation một lần hoặc tạo trace span ở boundary rõ ràng là ví dụ điển hình của cross-cutting concern. Phải xác định đơn vị: request, operation, attempt hay dependency call.
+Counting each business operation once or creating trace spans at clear boundaries are classic examples of cross-cutting concerns. The unit must be defined: request, operation, attempt, or dependency call.
 
-Rủi ro: hai instrumenter cùng tăng counter, tạo hai semantic duplicate spans hoặc trộn thời gian invocation đồng bộ với thời gian completion bất đồng bộ trong một histogram. Có thể có nhiều span hợp lệ; chúng phải mô tả **phạm vi khác nhau**.
+Risks: two instrumenters incrementing the same counter, creating two semantically duplicate spans, or mixing synchronous invocation duration with asynchronous completion duration in a single histogram. Having multiple spans can be valid; they must describe **different scopes**.
 
-### 7.3. Phân quyền tại operation boundary
+### 7.3. Authorization at operation boundaries
 
-Một authorization advice có thể nhận context đã xác thực, resolve action và resource, hỏi policy evaluator và từ chối trước khi proceed. Cơ chế chung là **đọc context và enforce decision**; logic đánh giá quyền theo tenant/resource có thể ở policy engine hoặc domain boundary.
+Authorization advice can obtain the authenticated context, resolve the action and resource, query a policy evaluator, and deny before proceeding. The shared mechanism is **reading context and enforcing the decision**; tenant/resource permission evaluation logic can live in a policy engine or domain boundary.
 
-Rủi ro: bypass pointcut, tin context caller tự tạo, nhầm authenticated với authorized, bỏ qua TOCTOU và quyền bị thu hồi.
+Risks: bypassing the pointcut, trusting caller-supplied context, confusing authenticated with authorized, ignoring TOCTOU and revoked permissions.
 
-### 7.4. Transaction boundary
+### 7.4. Transaction boundaries
 
-Một aspect có thể bắt đầu/kết thúc transaction theo contract use case. Nhưng transaction không chỉ là một before/after đơn giản: commit, rollback, exception semantics, nested invocation, transaction propagation và thread affinity có quy tắc riêng. Không gắn transaction vòng quanh mọi phương thức chỉ vì chúng gọi repository.
+An aspect can begin/end a transaction according to the use case contract. However, a transaction is not just a simple before/after hook: commit, rollback, exception semantics, nested invocations, transaction propagation, and thread affinity all have their own rules. Do not wrap every method in a transaction merely because it calls a repository.
 
-Rủi ro: transaction được giữ qua tác vụ async, commit sớm hơn nghiệp vụ cần thiết hoặc rollback theo lỗi không đúng policy.
+Risks: holding a transaction across async tasks, committing earlier than business requires, or rolling back on errors that violate policy.
 
-### 7.5. Audit quyết định hoặc sự kiện đã xác nhận
+### 7.5. Auditing decisions or confirmed events
 
-Nếu nhiều operation cần chuẩn audit và có điểm commit/decision đáng tin, một aspect có thể hỗ trợ thêm metadata và ghi nhận đúng mốc. Nhưng **audit có tính bền vững** không được bảo đảm chỉ bằng một lệnh logger chạy trong advice; phải thiết kế trách nhiệm lưu trữ, tính nhất quán và failure semantics riêng.
+If many operations require an audit standard and have a reliable commit/decision point, an aspect can help attach metadata and record at the right milestone. However, **durable auditing** is not guaranteed simply by running a logger statement inside advice; storage responsibility, consistency, and failure semantics must be designed separately.
 
-### 7.6. Giới hạn tài nguyên hoặc rate limiting
+### 7.6. Resource limiting or rate limiting
 
-Aspect có thể bảo vệ operation boundary bằng permit/budget theo policy, nhưng chỉ khi khóa giới hạn, vòng đời permit và cách giải phóng được xác định. Không giữ permit của lời gọi ngắn cho công việc kéo dài nếu chúng thuộc hai vòng đời khác nhau; một task dài cần cơ chế sở hữu permit theo task.
+An aspect can protect an operation boundary with permits/budgets according to policy, but only when the limiting key, permit lifecycle, and release mechanism are well defined. Do not hold a permit tied to a short invocation across long-running work if they belong to two different lifecycles; a long-running task needs task-scoped permit ownership.
 
-## 8. Những concern thường không nên giấu trong Aspect
+## 8. Concerns that usually should not be hidden in an Aspect
 
-**Định giá, tính thuế, chiết khấu:** đây là quyết định miền; thay đổi thường theo loại đơn hàng và luật nghiệp vụ, cần được biểu diễn tường minh trong domain service hoặc policy object.
+**Pricing, tax calculation, discounts:** these are domain decisions; they frequently vary by order type and business rules and should be expressed explicitly in a domain service or policy object.
 
-**Tạo/chỉnh sửa trạng thái miền:** một advice tự thay đổi order status sau bất kỳ method tên save nào làm hành vi khó kiểm chứng và khó giữ invariant giao dịch.
+**Creating/mutating domain state:** advice that automatically changes order status after any method named `save` makes behavior hard to verify and makes transaction invariants hard to uphold.
 
-**Validation nghiệp vụ đặc thù:** một số validation cấu trúc có thể là cơ chế chung, nhưng quy tắc “chỉ duyệt đơn khi tồn kho và hạn mức thỏa” thường phải gắn với use case/domain. Không đồng nhất validation mọi DTO với authorization mọi operation.
+**Domain-specific business validation:** some structural validation may be a shared mechanism, but rules like "approve order only when inventory and credit limit are satisfied" usually belong to the use case/domain. Do not equate validating every DTO with authorizing every operation.
 
-**Chọn luồng xử lý:** nếu aspect quyết định gọi nhà cung cấp A hay B, rẽ nhánh sản phẩm theo loại khách hoặc tính toán cách hoàn tiền, luồng nghiệp vụ bị giấu; strategy/policy object dễ review hơn.
+**Routing execution flow:** if an aspect decides whether to call provider A or B, branches products by customer tier, or computes how refunds work, the business flow is hidden; a strategy/policy object is easier to review.
 
-**Mặc định retry mọi thứ:** retry có thể lặp side effect, gây double charge hoặc gửi notification nhiều lần. Chỉ khi policy có hợp đồng idempotency, loại lỗi retry được và giới hạn attempts rõ mới xem xét đưa mechanism retry vào một aspect.
+**Retrying everything by default:** retries can repeat side effects, causing double charges or sending duplicate notifications. Only when a policy has a clear idempotency contract, retryable error types, and attempt limits should a retry mechanism be considered for an aspect.
 
-**Caching mọi getter:** cache key, TTL, invalidation, tenant isolation, tính nhất quán và dữ liệu nhạy cảm khác nhau giữa operations. Một điểm chung về mechanism chưa đủ chứng minh chính sách cache đồng nhất.
+**Caching every getter:** cache keys, TTL, invalidation, tenant isolation, consistency, and sensitive data vary across operations. Sharing a caching mechanism is not enough to prove a uniform caching policy.
 
-Một phép thử đơn giản: **nếu bỏ aspect đi, business rule có bị mất nghĩa hay chỉ mất một cơ chế hạ tầng?** Nếu mất logic quyết định kết quả nghiệp vụ, concern có thể nằm sai nơi. Tuy nhiên security enforcement là trường hợp đặc biệt: được phép thay đổi quyền thực thi theo chính sách, nên câu hỏi đúng hơn là “policy bảo mật có được mô tả tường minh và bao phủ đầy đủ không?”
+A simple test: **if the aspect is removed, does the business rule lose its meaning or only an infrastructure mechanism?** If logic determining business outcomes is lost, the concern may be in the wrong place. Security enforcement, however, is a special case: it is permitted to alter execution rights according to policy, so the better question is "is the security policy explicitly described and fully covered?"
 
-## 9. Thiết kế pointcut như một hợp đồng kiến trúc
+## 9. Designing pointcuts as an architectural contract
 
-Pointcut bền vững phải gắn với **ý nghĩa của boundary**. Những lựa chọn có thể dùng:
+A durable pointcut must be tied to **boundary semantics**. Viable options include:
 
-1. **Annotation tường minh:** một method hoặc contract được đánh dấu là operation cần quan sát. Người review nhìn thấy ý định.
-2. **Interface nghiệp vụ có phạm vi rõ:** một tập operation public được chỉ định thuộc nhóm được bảo vệ.
-3. **Contract metadata ngoài mã:** dùng registry/config được kiểm soát, có kiểm thử tương ứng.
-4. **Cấu trúc module ổn định:** package/class pointcut chỉ nên dùng khi kiến trúc thực sự bảo đảm tên/phạm vi bền.
+1. **Explicit annotations:** a method or contract is marked as an operation to observe. Reviewers can see the intent.
+2. **Well-scoped business interfaces:** a designated set of public operations belongs to a protected group.
+3. **External contract metadata:** controlled registries/configs backed by corresponding tests.
+4. **Stable module structure:** package/class pointcuts should only be used when the architecture genuinely guarantees stable naming/scoping.
 
-Ví dụ hai pointcut giả định:
+Example of two hypothetical pointcuts:
 
 ~~~text
-Dễ vỡ: mọi method public trong package *service*
-Ổn định hơn: các method được chỉ định là BusinessOperation
+Fragile: every public method in package *service*
+More stable: methods designated as BusinessOperation
 ~~~
 
-Trong thực tế, annotation đặt trên interface có thể không được một công cụ nhìn thấy trên implementation nếu nó không tìm metadata phù hợp. Proxy có thể không chặn self-invocation; weaving theo execution join point có cách bao phủ khác. Cần kiểm chứng **đường gọi runtime**, không chỉ điểm cắt trên giấy.
+In practice, an annotation placed on an interface may not be visible on the implementation to a tool if it does not look up metadata appropriately. Proxies may not intercept self-invocation; weaving on execution join points has different coverage. You must verify **runtime call paths**, not just pointcuts on paper.
 
-Không nên yêu cầu mọi team nhớ thêm annotation bằng thói quen. Hãy có coverage test hoặc checklist review đối chiếu tập protected operations với tập được instrument. Một protected method mới bị bỏ sót có thể nguy hiểm hơn việc giữ một ít code tường minh.
+Do not rely on every team remembering to add annotations out of habit. Maintain coverage tests or review checklists comparing the set of protected operations against the instrumented set. Missing a newly added protected method can be more dangerous than keeping a small amount of explicit code.
 
-## 10. Advice phải có contract rất rõ
+## 10. Advice must have a very clear contract
 
 ### Before
 
-Phù hợp kiểm tra precondition, authorization trước side effect hoặc thiết lập một scope đã định nghĩa. Nhưng advice phải tránh tác dụng phụ không dự kiến; nếu nó từ chối, cần exception/kết quả theo hợp đồng.
+Suitable for checking preconditions, authorizing before side effects, or establishing a defined scope. However, advice must avoid unintended side effects; if it rejects a call, it must throw an exception or return a result according to the contract.
 
 ### After returning
 
-Quan sát method đã trả về bình thường; **không đồng nghĩa operation bất đồng bộ đã thành công**. Một method trả Result.Failure vẫn là return bình thường.
+Observes that a method returned normally; **it does not imply an asynchronous operation succeeded**. A method returning `Result.Failure` is still a normal return.
 
 ### After throwing
 
-Quan sát exception xảy ra ở invocation được chặn; có thể không nhìn thấy lỗi task nền nếu lỗi xảy ra sau khi method return.
+Observes exceptions thrown by the intercepted invocation; it may not see background task failures occurring after the method returns.
 
 ### Around
 
-Cho phép đo thời gian, quản lý scope hoặc điều phối proceed. Đây là điểm mạnh nhưng cũng rủi ro: advice có thể vô tình gọi proceed hai lần, thay đổi exception, giữ lock quá lâu, làm nghẽn lời gọi hoặc tác động đến return type.
+Allows measuring time, managing scope, or coordinating `proceed`. This is powerful yet risky: advice can accidentally call `proceed` twice, alter exceptions, hold locks too long, block the call, or affect the return type.
 
-Một contract nên viết rõ:
+A contract should explicitly state:
 
 ~~~text
-Một lời gọi được áp dụng advice:
-  - cách chọn join point và loại trừ
-  - metadata bắt buộc
-  - số lần proceed được phép (thường đúng một)
-  - mốc bắt đầu/kết thúc được đo
-  - hành vi với return bình thường, lỗi đồng bộ, async failure
-  - cách bảo toàn result/exception
-  - thời điểm tạo và đóng scope
-  - overhead và failure policy của observer
+An invocation subject to advice:
+  - join point selection and exclusion rules
+  - required metadata
+  - permitted proceed count (usually exactly one)
+  - start/end boundaries being measured
+  - behavior on normal return, synchronous error, async failure
+  - how result/exception is preserved
+  - when scope is created and closed
+  - observer overhead and failure policy
 ~~~
 
-Nếu không thể viết contract ngắn gọn mà phải dựa vào điều kiện của từng tính năng mới, hãy xem lại mức độ ổn định của concern.
+If you cannot write a concise contract without depending on conditions of every new feature, re-evaluate the stability of the concern.
 
-## 11. Java 17: minh họa tách một concern có hợp đồng ổn định
+## 11. Java 17: illustrating separating a concern with a stable contract
 
-Ví dụ dùng JDK dynamic proxy để minh họa AOP độc lập với thư viện cụ thể. Chúng ta muốn ghi **bắt đầu và kết quả cho mỗi operation được đánh dấu**, không log các helper hoặc mọi method. Chính sách logging ổn định và có thể dùng cho nhiều operation. Trong khi đó, quyết định chuẩn hóa mã đơn hàng vẫn nằm trong implementation nghiệp vụ.
+This example uses a JDK dynamic proxy to demonstrate AOP independently of any specific library. We want to log **start and outcome for each marked operation**, without logging helpers or every method. The logging policy is stable and reusable across operations, while the decision of how to normalize an order ID remains inside the business implementation.
 
-Tạo tệp **StableAspectDemo.java**:
+Create file **StableAspectDemo.java**:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -308,14 +308,14 @@ public final class StableAspectDemo {
 }
 ~~~
 
-Biên dịch và chạy với Java 17 trở lên:
+Compile and run with Java 17 or later:
 
 ~~~bash
 javac StableAspectDemo.java
 java StableAspectDemo
 ~~~
 
-Stdout xác định:
+Deterministic stdout:
 
 ~~~text
 status=PENDING
@@ -327,61 +327,61 @@ END order.submit outcome=failure type=IllegalArgumentException
 caller_error=IllegalArgumentException
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- Metadata BusinessOperation là **dấu hiệu lựa chọn join point**; chỉ method submit được instrument theo chính sách log. Method status không phát log, và normalize chỉ làm nhiệm vụ miền.
-- Advice gọi target **một lần** rồi trả lại kết quả nguyên vẹn; trường hợp lỗi thì ném lại nguyên nhân gốc qua InvocationTargetException để không đổi contract ngoại lệ.
-- Hành vi logging không cần biết cách normalize order ID. Nếu thay thuật toán normalize hoặc tách thành nhiều helper, điểm phát log tại operation boundary vẫn đúng.
-- Chính sách ở ví dụ chỉ cho rằng “method trả bình thường” là outcome success của invocation đồng bộ. Nếu trả Result chứa failure hoặc CompletionStage chưa hoàn tất, cần thiết kế outcome observer phù hợp; không dùng nguyên xi advice này để báo hoàn thành nghiệp vụ bất đồng bộ.
-- System.out được dùng để có stdout kiểm chứng. Trong sản phẩm thật nên dùng structured logger có schema ổn định, redaction, level, ngân sách log và xử lý lỗi observer.
-- Proxy chỉ chặn lời gọi qua interface proxy. Gọi trực tiếp RealOrderService không qua advice; các cơ chế weaving khác có tập join point khác. Đây là mô hình giảng dạy, không phải bảo đảm interception toàn cục.
+- The `BusinessOperation` metadata is the **join point selection marker**; only the `submit` method is instrumented according to the logging policy. The `status` method emits no log, and `normalize` performs only its domain task.
+- The advice invokes the target **once** and returns the result intact; on error, it rethrows the original cause unwrapped from `InvocationTargetException` so the exception contract is preserved.
+- The logging behavior does not need to know how order IDs are normalized. If the normalization algorithm changes or is split into multiple helpers, the log emission at the operation boundary remains accurate.
+- The policy in this example only assumes "normal method return" equals a synchronous invocation `success` outcome. If a method returns a `Result` containing failure or an incomplete `CompletionStage`, an appropriate outcome observer must be designed; do not reuse this advice verbatim to report asynchronous business completion.
+- `System.out` is used for verifiable stdout. In real production systems, use a structured logger with a stable schema, redaction, log levels, log budgets, and observer error handling.
+- The proxy only intercepts calls through the interface proxy. Calling `RealOrderService` directly bypasses the advice; other weaving mechanisms have different join point sets. This is a teaching model, not a guarantee of global interception.
 
-Điều làm concern logging này đủ thích hợp cho aspect không phải vì nó chỉ chiếm vài dòng, mà vì **ý nghĩa, đầu vào cần thiết, điểm cắt và kết quả quan sát đều ổn định khi miền thay đổi**.
+What makes this logging concern suitable for an aspect is not that it takes only a few lines, but that **its semantics, required inputs, pointcut, and observed outcomes all remain stable as the domain evolves**.
 
-## 12. So sánh phương án trước và sau
+## 12. Comparing before and after approaches
 
-**Trước khi tách**: mỗi use case tự viết các dòng bắt đầu, kết thúc, duration và phân loại lỗi. Nếu một nhóm quên finally, log có thể thiếu outcome; nếu thêm một trường correlation, phải chỉnh ở nhiều nơi.
+**Before separation:** each use case writes its own start, end, duration, and error classification lines. If a team forgets a `finally` block, logs may lack an outcome; if a correlation field is added, multiple places must be edited.
 
-**Sau khi tách một concern ổn định**: phương thức nghiệp vụ khai báo rõ boundary, một advice chung phát event theo schema. Thêm operation có thể chỉ cần khai báo metadata và test coverage. Ngược lại, caller phải hiểu rằng advice sẽ chạy; cần tài liệu thiết kế và quan sát được runtime weaving/proxy.
+**After separating a stable concern:** business methods clearly declare their boundaries, and a shared advice emits events following a schema. Adding an operation may only require declaring metadata and coverage tests. Conversely, callers must understand that advice will run; design documentation and observable runtime weaving/proxy behavior are required.
 
-| Thuộc tính | Viết ở từng use case | Aspect ở boundary rõ |
+| Attribute | Written per Use Case | Aspect at Clear Boundaries |
 | --- | --- | --- |
-| Vị trí chính sách logging | Phân tán | Tập trung |
-| Thêm metadata thống nhất | Sửa nhiều chỗ | Sửa một advice/schema |
-| Hiện rõ hành vi ngay trong method | Rõ | Cần biết pointcut |
-| Nguy cơ thiếu logging | Từng method có thể quên | Có thể bỏ sót join point |
-| Bảo toàn kết quả nghiệp vụ | Dễ nhìn trực tiếp | Cần kiểm thử advice |
-| Thay đổi thuật toán miền | Ít ảnh hưởng cơ chế | Không cần đổi pointcut nếu boundary ổn định |
-| Khả năng chẩn đoán | Phụ thuộc từng tác giả | Có schema đồng nhất |
-| Chi phí abstraction | Thấp khi ít điểm | Đáng giá khi nhiều điểm phù hợp |
+| Location of logging policy | Scattered | Centralized |
+| Adding uniform metadata | Edit many places | Edit one advice/schema |
+| Visibility of behavior in method | Explicit | Requires knowing pointcut |
+| Risk of missing logging | Individual methods may forget | Join points may be missed |
+| Preserving business results | Directly visible | Requires testing advice |
+| Changing domain algorithm | Minimal impact on mechanism | No pointcut change if boundary stays stable |
+| Diagnostic consistency | Depends on individual authors | Uniform schema |
+| Abstraction cost | Low for few sites | Worthwhile across many suitable sites |
 
-AOP không loại mọi sự phân tán. Một số thông tin chuyên biệt như lỗi nghiệp vụ có mã riêng vẫn cần được nghiệp vụ/policy cung cấp. Đừng biến một aspect chung thành nơi chứa điều kiện của từng use case chỉ để giữ tất cả logic trong một lớp.
+AOP does not eliminate all scattering. Certain specialized details such as business errors with specific codes still need to be supplied by business logic/policy. Do not turn a shared aspect into a container for per-use-case conditions just to keep all logic in one class.
 
-## 13. Khi cơ chế và chính sách cần tách đôi
+## 13. When mechanism and policy need to be split in two
 
-Một mô hình bền vững cho concern có nhiều biến thể là:
+A durable model for concerns with multiple variants is:
 
 ~~~text
 Business operation
-   -> AOP advice tại boundary
-      -> cung cấp trusted context, action, resource
-      -> gọi Policy / Strategy được chỉ định
-      -> áp dụng quyết định chung
-   -> proceed hoặc từ chối
+   -> AOP advice at boundary
+      -> supplies trusted context, action, resource
+      -> invokes designated Policy / Strategy
+      -> applies shared decision
+   -> proceed or deny
 ~~~
 
-Ví dụ:
+For example:
 
-- Aspect biết **khi nào** kiểm tra authorization; policy engine biết **ai được làm gì trên tài nguyên nào**.
-- Aspect biết **khi nào** bắt đầu/đóng metric; metadata nghiệp vụ biết tên operation/outcome code.
-- Aspect biết **khi nào** bắt đầu transaction; transaction policy chỉ ra read-only, propagation hoặc rollback conditions.
-- Aspect biết **khi nào** xin rate-limit permit; rate-limit policy biết key/quota/time window và vòng đời permit.
+- The aspect knows **when** to check authorization; the policy engine knows **who can do what on which resource**.
+- The aspect knows **when** to start/stop a metric; business metadata provides the operation name/outcome code.
+- The aspect knows **when** to start a transaction; the transaction policy specifies read-only, propagation, or rollback conditions.
+- The aspect knows **when** to request a rate-limit permit; the rate-limit policy defines the key/quota/time window and permit lifecycle.
 
-Tách như vậy giúp chính sách có thể thay đổi mà không ép pointcut thành một ma trận if/else theo tên class. Tuy nhiên, không tách bằng mọi giá: khi chỉ một operation có nhu cầu rất riêng, một API tường minh dễ hiểu và ít rủi ro hơn.
+Splitting this way lets policies evolve without forcing the pointcut into a class-name `if/else` matrix. However, do not split at all costs: when only one operation has a highly specific need, an explicit API is simpler and less risky.
 
-## 14. Thứ tự nhiều Aspect và tác động đến quyết định
+## 14. Aspect ordering and its impact on the decision
 
-Một operation có thể đồng thời chịu nhiều concern:
+An operation may be subject to multiple concerns simultaneously:
 
 ~~~text
 TracingAdvice
@@ -391,175 +391,175 @@ TracingAdvice
            -> businessOperation
 ~~~
 
-Chỉ cần đổi thứ tự, hành vi quan sát đã có thể khác:
+Simply changing the order can alter observed behavior:
 
-- **Authorization ngoài retry:** kiểm tra quyền một lần trước mọi attempt; cần xem quyền có thể hết hạn giữa các lần thử không.
-- **Authorization trong retry:** kiểm tra lại mỗi attempt; hữu ích trong một số hoàn cảnh nhưng có chi phí và failure semantics khác.
-- **Timer ngoài retry:** duration bao gồm các attempt và thời gian chờ giữa chúng.
-- **Timer trong retry:** tạo một mẫu mỗi attempt, phải đặt tên attempt duration.
-- **Transaction ngoài retry:** có thể giữ cùng transaction trong nhiều attempts và khó rollback đúng, trong khi transaction bên trong có scope khác.
-- **Tracing ngoài/in giữa:** span cha và child spans có thể mang phạm vi khác nhau; đừng phát semantic duplicate spans do instrument hai tầng cùng một công việc.
+- **Authorization outside retry:** checks permissions once before all attempts; consider whether permissions can expire between retries.
+- **Authorization inside retry:** re-checks on each attempt; useful in some contexts but carries different cost and failure semantics.
+- **Timer outside retry:** duration includes all attempts and waiting time between them.
+- **Timer inside retry:** produces one sample per attempt, which must be named as attempt duration.
+- **Transaction outside retry:** may hold the same transaction across multiple attempts and make proper rollback difficult, whereas an inner transaction has a different scope.
+- **Tracing outside/in between:** parent and child spans may cover different scopes; avoid emitting semantically duplicate spans by instrumenting the same work at two layers.
 
-**Một concern dù ổn định một mình cũng có thể không còn ổn định khi kết hợp với concern khác.** Vì thế quyết định tách thành aspect phải xét luật composition: thứ tự, nesting, exception propagation, context propagation và idempotency.
+**A concern that is stable in isolation may no longer be stable when combined with other concerns.** Therefore, the decision to extract an aspect must consider composition rules: ordering, nesting, exception propagation, context propagation, and idempotency.
 
-Với retry, phải xác minh nghiệp vụ có chịu lặp hay không. Không chọn retry aspect rộng chỉ vì “xử lý lỗi mạng” xuất hiện ở nhiều method; một operation chuyển tiền không thể bị gọi lại tùy tiện chỉ dựa trên exception type.
+With retries, you must verify whether the business operation tolerates repetition. Do not choose a broad retry aspect simply because "network error handling" appears in many methods; a money transfer operation cannot be arbitrarily retried based solely on exception type.
 
-## 15. Vòng đời đồng bộ và bất đồng bộ
+## 15. Synchronous and asynchronous lifecycles
 
-Một around advice chạy quanh phương thức đồng bộ thường có thể xác định thời điểm vào, return, throw. Nhưng khi một phương thức chỉ gửi công việc đi và trả handle, **invocation** kết thúc trước **task**.
+Around advice wrapping a synchronous method can usually determine entry, return, and throw times. However, when a method merely dispatches work and returns a handle, the **invocation** ends before the **task**.
 
 ~~~text
 Caller / Aspect                  Worker
 --------------                   ---------------------
 before proceed()
-proceed() -> trả CompletionStage
+proceed() -> returns CompletionStage
 after returning
-caller tiếp tục                 task chạy
-                                task thất bại/thành công
-                                completion callback
+caller continues                 task runs
+                                 task fails/succeeds
+                                 completion callback
 ~~~
 
-Đối với concern logging/metric “thời gian hoàn tất operation”, cơ chế chung cần hiểu loại async API. Một advice sau proceed không thể tự khẳng định task đã thành công. Có thể cần quan sát CompletionStage, Future theo hợp đồng, callback lifecycle, job completion hoặc subscription. Với Publisher lười, việc tạo publisher không đồng nghĩa có subscription; không tự subscribe để ép đo.
+For a logging/metric concern measuring "operation completion time", the shared mechanism must understand the async API kind. Advice running after `proceed` cannot assume the task succeeded. It may need to observe a `CompletionStage`, a `Future` per contract, a lifecycle callback, job completion, or a subscription. For lazy `Publisher`s, creating the publisher does not imply a subscription; do not subscribe yourself just to force measurement.
 
-Khi gắn callback, giữ những quy tắc:
+When attaching callbacks, follow these rules:
 
-- Callback có thể chạy ở thread khác hoặc chạy ngay lúc đăng ký nếu stage đã xong.
-- Không giữ lock, transaction hay scope ngắn của invocation tới lúc công việc dài hoàn tất nếu resource không có hợp đồng như vậy.
-- Không cho observer tự ném exception làm thay đổi kết quả của dependent stage ngoài chủ đích.
-- Không tăng business outcome ở cả method return và completion.
-- Timeout hoặc cancel của handle chưa bảo đảm task đã dừng và tài nguyên nền đã cleanup.
+- Callbacks may execute on a different thread or immediately at registration time if the stage is already complete.
+- Do not hold short-lived invocation locks, transactions, or scopes until long-running work finishes unless the resource contract allows it.
+- Do not let an observer throw exceptions that unintentionally alter the result of dependent stages.
+- Do not increment business outcome counters on both method return and completion.
+- Handle timeout or cancellation does not guarantee the background task has stopped and background resources have been cleaned up.
 
-**Nếu concern không có cùng vòng đời giữa các điểm áp dụng, nó có thể cần nhiều adapter rõ ràng hơn là một aspect “tổng quát cho mọi method”.**
+**If a concern does not share the same lifecycle across application points, it may require multiple explicit adapters rather than one "universal aspect for every method".**
 
-## 16. Scope, thread và các rủi ro ẩn
+## 16. Scopes, threads, and hidden risks
 
-Một số aspect tạo scope theo thread để gắn tracing context, security context hoặc transaction. Với tác vụ đồng bộ, try/finally có thể bảo đảm cleanup; nhưng thread pool và callbacks làm scope phức tạp hơn.
+Some aspects create thread-bound scopes to attach tracing context, security context, or transactions. For synchronous tasks, `try/finally` can ensure cleanup; however, thread pools and callbacks complicate scopes.
 
-Các rủi ro:
+Risks include:
 
-- ThreadLocal còn dữ liệu sau lời gọi, khiến request sau trên cùng thread dùng nhầm context.
-- Lời gọi lồng nhau remove context nhưng không restore parent.
-- Callback ở thread khác cố đóng scope có thread affinity của caller.
-- Advice giữ connection hoặc permit đến lúc async completion dù task không cần giữ nó.
-- Context của caller được truyền sang task dài hơn hiệu lực của token/ủy quyền.
+- `ThreadLocal` retains data after a call, causing subsequent requests on the same thread to use the wrong context.
+- Nested calls remove context without restoring the parent.
+- A callback on another thread attempts to close a scope that has caller thread affinity.
+- Advice holds a connection or permit until async completion even though the task does not need it.
+- Caller context is propagated to a task that outlives token/authorization validity.
 
-Giải pháp thường là gắn scope với đúng logical operation, truyền snapshot tối thiểu và bất biến tới worker, tạo worker scope riêng và cleanup ở chính worker. Với security, context propagation không tự xác minh quyền; cần nguồn context tin cậy và quy tắc reauthorization/expiry phù hợp.
+The solution is typically to tie the scope to the proper logical operation, pass a minimal immutable snapshot to the worker, create a dedicated worker scope, and clean up on the worker itself. For security, context propagation does not automatically verify permissions; a trusted context source and appropriate reauthorization/expiry rules are needed.
 
-Một concern cần phức tạp hóa lifecycle như vậy mới vận hành đúng có thể vẫn đáng tách, nhưng chi phí kiến trúc phải được nhận diện trước.
+A concern requiring such lifecycle complexity to operate correctly may still be worth separating, but the architectural cost must be recognized upfront.
 
-## 17. Tính dễ kiểm thử là tiêu chí lựa chọn
+## 17. Testability as a selection criterion
 
-Một aspect phù hợp nên có bộ kiểm thử tập trung để giữ contract chung:
+A suitable aspect should have a focused test suite to uphold its shared contract:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Method thuộc boundary hợp lệ | Advice chạy đúng số lần đã quy định |
-| Method helper ngoài pointcut | Không bị áp dụng ngoài chủ đích |
-| Method return bình thường | Kết quả nguyên vẹn, event theo contract |
-| Method ném lỗi | Lỗi gốc được lan truyền, cleanup đúng |
-| Nested aspect | Không đo trùng, thứ tự có thể giải thích |
-| Retry | Operation và attempt được phân biệt |
-| Direct target/self-invocation | Không có bypass ngoài ý muốn |
-| Method mới/overload mới | Coverage được review và kiểm thử |
-| Async completion | Mốc return khác mốc hoàn tất được giữ đúng |
-| Scope nested / thread reuse | Context được restore và remove |
-| Observer/logger gặp lỗi | Chính sách failure rõ, không che lỗi nghiệp vụ |
-| Nhiều requests đồng thời | Không chia sẻ mutable state làm lẫn outcome |
-| Đầu vào nhạy cảm | Không log token, credential hoặc payload nguyên bản |
+| Method within valid boundary | Advice runs the exact specified number of times |
+| Helper method outside pointcut | Not unintentionally applied |
+| Method returns normally | Result intact, event emitted per contract |
+| Method throws exception | Original error propagated, proper cleanup |
+| Nested aspects | No duplicate counting, explainable order |
+| Retry | Operation and attempts are distinguished |
+| Direct target/self-invocation | No unintended bypass |
+| New method/new overload | Coverage reviewed and tested |
+| Async completion | Difference between return time and completion time preserved |
+| Nested scope / thread reuse | Context restored and removed |
+| Observer/logger fails | Clear failure policy, does not mask business error |
+| Concurrent requests | No shared mutable state mixing outcomes |
+| Sensitive inputs | No raw tokens, credentials, or payloads logged |
 
-Nên kiểm thử **pointcut mapping ở runtime** và một vài đường gọi tích hợp, không chỉ unit test trực tiếp advice. Một advice unit test có thể pass dù proxy không được lắp vào hệ thống hoặc một protected method bị gọi trực tiếp.
+You should test **runtime pointcut mapping** and several integration paths, not only unit-testing the advice directly. An advice unit test can pass even if the proxy is never wired into the system or a protected method is called directly.
 
-Kiểm thử số lần **proceed** đặc biệt quan trọng với around advice. Khi một lời gọi đủ điều kiện, target thường chạy đúng một lần; khi bị từ chối truy cập trước side effect, target phải chạy 0 lần. Với policy retry chủ ý, nhiều lần chạy phải được ghi nhận theo attempt và có bảo đảm idempotency.
+Testing the **proceed** invocation count is especially critical for around advice. When a call is eligible, the target usually runs exactly once; when access is denied before side effects, the target must run 0 times. With an intentional retry policy, multiple executions must be recorded per attempt with idempotency guarantees.
 
-## 18. Khả năng quan sát chính cơ chế AOP
+## 18. Observability of the AOP mechanism itself
 
-Aspect che bớt mã lặp nhưng cũng tạo **hành vi không hiện trên thân method**. Do đó cần cơ chế giúp người đọc biết:
+Aspects hide boilerplate code, yet they also create **behavior not visible in the method body**. Therefore, mechanisms are needed so readers can determine:
 
-- Một operation đang chịu những aspect nào?
-- Pointcut có chọn đúng những join point dự kiến không?
-- Advice chạy theo thứ tự nào?
-- Vì sao một lời gọi bị DENY, RETRY, ROLLBACK hoặc bị ghi metric?
-- Có bao nhiêu nguồn phát cùng signal?
-- Khi một aspect bị lỗi, result/exception nghiệp vụ thay đổi ra sao?
+- Which aspects apply to a given operation?
+- Does the pointcut select the intended join points?
+- In what order do the advice layers run?
+- Why was a call DENIED, RETRIED, ROLLED BACK, or recorded in a metric?
+- How many sources emit the same signal?
+- When an aspect fails, how do the business result/exception change?
 
-Nên có tài liệu ngắn về metadata, ownership của event/metric, biểu đồ invocation chain và kết quả kiểm thử hiệu lực. Tránh log mọi lần chặn để “debug aspect” trong môi trường production: dễ tạo vòng lặp logging, lộ dữ liệu và thêm overhead. Dùng diagnostic logging có kiểm soát, giới hạn phạm vi và không chứa bí mật.
+Maintain concise documentation covering metadata, event/metric ownership, invocation chain diagrams, and effectiveness test results. Avoid logging every interception to "debug the aspect" in production: this easily causes logging loops, data leaks, and extra overhead. Use controlled diagnostic logging with bounded scope and no secrets.
 
-## 19. Chi phí hiệu năng, coupling và tiến hóa
+## 19. Performance, coupling, and evolution costs
 
-AOP có thể giảm số dòng lặp nhưng không xóa chi phí:
+AOP can reduce duplicated lines, but it does not eliminate cost:
 
-1. Proxy/interceptor/weaving có overhead gọi method; có thể tạo allocation cho metadata, timer, closure.
-2. Mỗi advice có thể ghi log, metric, trace và gửi exporter, làm tăng I/O và áp lực GC.
-3. Pointcut rộng làm instrument nhiều helper không cần thiết.
-4. Cơ chế lấy tham số bằng reflection hoặc resolve resource có thể đắt hơn bản thân nghiệp vụ ngắn.
-5. Multiple aspect layers làm stack trace và exception flow khó theo dõi.
-6. Một aspect chứa danh sách special-case của nhiều domain trở thành điểm coupling cao: team A sửa chính sách làm team B đổi hành vi.
+1. Proxies/interceptors/weaving introduce method invocation overhead and can allocate metadata, timers, and closures.
+2. Each advice layer can emit logs, metrics, traces, and send to exporters, increasing I/O and GC pressure.
+3. Broad pointcuts instrument many unnecessary helpers.
+4. Reading parameters via reflection or resolving resources can cost more than a short business method itself.
+5. Multiple aspect layers make stack traces and exception flows harder to follow.
+6. An aspect holding a list of special cases from many domains becomes a high-coupling bottleneck: Team A edits a policy and alters Team B's behavior.
 
-Khi đánh giá lợi ích, so sánh tổng chi phí sửa đổi, test coverage, readability, runtime overhead và xác suất bỏ sót policy. Với codebase nhỏ, một interceptor tường minh hoặc hàm wrapper đơn giản có thể rõ ràng hơn. Với nhiều module có boundary chung, aspect được kiểm soát tốt có thể giảm lỗi phân tán đáng kể.
+When evaluating benefits, compare total modification cost, test coverage, readability, runtime overhead, and probability of missing a policy. For small codebases, an explicit interceptor or simple wrapper function may be clearer. Across many modules sharing common boundaries, a well-governed aspect can significantly reduce scattered bugs.
 
-Không nên dựa vào số dòng code giảm để xác định hiệu quả kiến trúc. Một aspect duy nhất nhưng thay đổi hành vi của 500 phương thức có thể có tác động lớn hơn 500 lời gọi API tường minh.
+Do not rely on lines of code saved to judge architectural effectiveness. A single aspect altering the behavior of 500 methods can have a far greater blast radius than 500 explicit API calls.
 
-## 20. Các dấu hiệu một Aspect đang phình thành “God Aspect”
+## 20. Signs an Aspect is bloating into a "God Aspect"
 
-Cảnh báo khi:
+Watch out when:
 
-- Pointcut khớp gần như mọi method trong hệ thống nhưng loại trừ bằng danh sách dài.
-- Advice chứa nhiều switch/if dựa trên tên class, tên method, loại khách hàng hoặc trạng thái nghiệp vụ.
-- Muốn thêm một use case mới phải sửa logic aspect thay vì chỉ khai báo contract/metadata.
-- Aspect tự đọc và ghi nhiều aggregate/domain object.
-- Một advice vừa retry, cache, authorize, log, transform result và cập nhật database.
-- Thứ tự chạy giữa các aspect không còn ai giải thích được.
-- Nhiều team cùng sửa một aspect khi policy nghiệp vụ từng team thay đổi.
-- Thay tên helper gây lỗi không mong đợi ở metric, transaction hoặc authorization.
-- Kiểm thử phải bật hàng loạt infrastructure mới xác minh một quy tắc nhỏ.
+- The pointcut matches nearly every method in the system and uses a long exclusion list.
+- Advice contains many `switch`/`if` statements based on class name, method name, customer type, or business state.
+- Adding a new use case requires modifying aspect logic instead of merely declaring a contract/metadata.
+- The aspect itself reads and writes multiple aggregates/domain objects.
+- A single advice simultaneously retries, caches, authorizes, logs, transforms results, and updates the database.
+- Nobody can explain the execution order among aspects anymore.
+- Multiple teams edit the same aspect whenever individual team business policies change.
+- Renaming a helper causes unexpected failures in metrics, transactions, or authorization.
+- Tests must spin up massive amounts of infrastructure just to verify one small rule.
 
-Cách cải thiện: thu hẹp pointcut, chia theo trách nhiệm thật, đưa policy đặc thù về domain service/strategy và giữ advice làm bộ điều phối cơ chế chung. Nếu chỉ một số nhỏ join point cần policy, có thể thay bằng API tường minh cho dễ đánh giá.
+How to improve: narrow the pointcut, split by genuine responsibility, move specialized policies into domain services/strategies, and keep advice as a shared-mechanism coordinator. If only a few join points need the policy, replacing it with an explicit API may be easier to evaluate.
 
-## 21. Quy trình quyết định và triển khai
+## 21. Decision and implementation process
 
-**Bước 1 — Nêu vấn đề bằng kết quả mong muốn.** Ví dụ: “Mọi operation được bảo vệ phải kiểm tra quyền trước side effect và ghi một audit decision”, thay vì “muốn thêm aspect cho module”.
+**Step 1 — State the problem in terms of desired outcome.** For example: "Every protected operation must verify permissions before side effects and record an audit decision," rather than "we want to add an aspect to the module."
 
-**Bước 2 — Kiểm kê các điểm áp dụng.** Có bao nhiêu use case thực sự cần concern? Chúng chia sẻ cùng contract? Có ngoại lệ mang tính nghiệp vụ không?
+**Step 2 — Inventory application sites.** How many use cases truly need the concern? Do they share the same contract? Are there business-specific exceptions?
 
-**Bước 3 — Viết hợp đồng chính sách.** Ghi rõ input, outcome, exception, lifecycle, giới hạn dữ liệu, tính bất biến và các điều kiện loại trừ.
+**Step 3 — Write the policy contract.** Specify inputs, outcomes, exceptions, lifecycle, data limits, invariants, and exclusion conditions.
 
-**Bước 4 — Đánh giá bốn chiều ổn định.** Ngữ nghĩa, chính sách, pointcut và lifecycle có giữ nguyên qua một lần refactor hợp lý không?
+**Step 4 — Evaluate the four stability dimensions.** Do semantics, policy, pointcut, and lifecycle remain intact across a reasonable refactor?
 
-**Bước 5 — Đối chiếu các phương án khác.** Service, policy object, decorator, explicit interceptor, wrapper function hoặc middleware có thể đáp ứng đơn giản hơn? Chọn phương án với coupling và nguy cơ ẩn ít nhất cho nhu cầu hiện tại.
+**Step 5 — Compare alternatives.** Could a service, policy object, decorator, explicit interceptor, wrapper function, or middleware satisfy the need more simply? Choose the option with the least coupling and hidden risk for current needs.
 
-**Bước 6 — Thiết kế pointcut tường minh.** Ưu tiên contract/annotation/registry có thể kiểm chứng, tránh quét toàn bộ helper.
+**Step 6 — Design an explicit pointcut.** Prefer verifiable contracts/annotations/registries, avoiding scanning all helpers.
 
-**Bước 7 — Định nghĩa composition.** Khi có authorization, transaction, retry, cache, trace, xác định thứ tự và owner của kết quả/metric.
+**Step 7 — Define composition.** When authorization, transactions, retries, caching, and tracing coexist, specify ordering and outcome/metric ownership.
 
-**Bước 8 — Kiểm thử và đo overhead.** Kịch bản thành công, lỗi, nested, async, concurrency, bypass, double counting và mã nghiệp vụ không bị thay đổi ngoài dự tính.
+**Step 8 — Test and measure overhead.** Success, error, nested, async, concurrency, bypass, double counting, and ensuring business code is not altered unexpectedly.
 
-**Bước 9 — Triển khai theo phạm vi nhỏ trước.** Chọn vài operation đại diện, đo độ rõ và sự chính xác, rồi mở rộng nếu policy thật sự đủ chung.
+**Step 9 — Roll out in a narrow scope first.** Pick a few representative operations, measure clarity and accuracy, then expand if the policy is truly general enough.
 
-**Bước 10 — Giữ governance.** Khi thêm operation, thay metadata hay sửa pointcut, yêu cầu review phạm vi ảnh hưởng và chạy lại kiểm thử coverage/behavior.
+**Step 10 — Maintain governance.** Whenever adding operations, changing metadata, or modifying pointcuts, require impact-scope review and re-run coverage/behavior tests.
 
-## 22. Câu hỏi tự đánh giá
+## 22. Self-assessment questions
 
-1. Một concern áp dụng ở ba nơi khác nhau nhưng mỗi nơi có điều kiện nghiệp vụ riêng. Nên đưa tất cả vào một aspect không? **Thông thường không**: trước hết tách mechanism chung khỏi policy miền, sau đó đánh giá liệu còn có boundary policy ổn định để instrument không.
-2. Thêm một method helper làm số log tăng gấp ba. Dấu hiệu gì? **Pointcut có thể quá rộng hoặc phụ thuộc cấu trúc mã thay vì operation contract**.
-3. Hai timers đo cùng method, một timer ngoài retry và một timer trong retry. Có chắc đo trùng không? **Không** nếu chúng lần lượt đo operation và attempts, có tên/scope rõ. Nếu cùng phát một loại business-operation sample thì có nguy cơ trùng ngữ nghĩa.
-4. Aspect đo duration của method trả CompletionStage. Đó có phải end-to-end duration không? **Không nhất thiết**: method có thể chỉ trả handle. Cần observer theo completion contract.
-5. Một aspect kiểm tra role trước phương thức chuyển tiền, nhưng method được gọi trực tiếp không qua proxy. Có an toàn không? **Không**: enforcement có thể bị bypass; cần quản lý các đường gọi và bảo vệ invariant ở vị trí thích hợp.
-6. Một chính sách logging ổn định nhưng nhiều use case cần ẩn dữ liệu khác nhau. Có nên bỏ AOP không? **Chưa chắc**: schema chung và allowlist metadata có thể tách biệt; không để aspect tự serialize toàn bộ arguments.
+1. A concern applies in three different places, each with its own business conditions. Should all of it go into one aspect? **Usually no**: first separate the shared mechanism from domain policies, then assess whether a stable boundary policy remains worth instrumenting.
+2. Adding a helper method triples the number of log entries. What does this indicate? **The pointcut may be too broad or coupled to code structure rather than an operation contract**.
+3. Two timers measure the same method—one outside retry and one inside retry. Is this guaranteed to be double counting? **No**, if they respectively measure operation and attempts with clear names/scopes. If both emit the same business-operation sample type, there is a risk of semantic duplication.
+4. An aspect measures the duration of a method returning `CompletionStage`. Is that end-to-end duration? **Not necessarily**: the method may only return a handle. An observer following the completion contract is required.
+5. An aspect checks roles before a money transfer method, but the method is called directly bypassing the proxy. Is it safe? **No**: enforcement can be bypassed; call paths must be governed and invariants protected at the appropriate location.
+6. A logging policy is stable, yet different use cases require redacting different fields. Should AOP be abandoned? **Not necessarily**: a shared schema and metadata allowlist can be separated; do not let the aspect serialize all arguments indiscriminately.
 
-## 23. Checklist review thiết kế
+## 23. Design review checklist
 
-- [ ] Concern thực sự xuyên nhiều boundary độc lập.
-- [ ] Có contract chung ổn định, không phải tập hợp quy tắc nghiệp vụ rời rạc.
-- [ ] Pointcut dựa vào ngữ nghĩa operation, có coverage test và exclusion rõ.
-- [ ] Advice biết chính xác mốc invocation, completion, failure và cancellation.
-- [ ] Kết quả và exception nghiệp vụ được bảo toàn ngoài thay đổi có chủ đích.
-- [ ] Ownership metric/log/trace được phân định, không double count.
-- [ ] Thứ tự aspect với transaction, retry, authorization, cache đã được kiểm tra.
-- [ ] Cơ chế không cho phép bypass quyền hoặc transaction invariant quan trọng.
-- [ ] Context/thread scope được cleanup đúng; async có propagation phù hợp.
-- [ ] Concern không biến thành kho chứa if/else theo từng use case.
-- [ ] Logging không lộ dữ liệu; cardinality metric được kiểm soát.
-- [ ] Có thử nghiệm performance và behavior khi nhiều aspect cùng hoạt động.
-- [ ] Có kế hoạch review pointcut và metadata khi chương trình tiến hóa.
+- [ ] The concern truly cuts across multiple independent boundaries.
+- [ ] There is a stable shared contract, not a collection of disconnected business rules.
+- [ ] The pointcut is based on operation semantics, with coverage tests and clear exclusions.
+- [ ] The advice accurately knows invocation, completion, failure, and cancellation boundaries.
+- [ ] Business results and exceptions are preserved outside intentional modifications.
+- [ ] Metric/log/trace ownership is defined without double counting.
+- [ ] Aspect ordering with transactions, retries, authorization, and caching has been verified.
+- [ ] The mechanism does not permit bypassing permissions or critical transaction invariants.
+- [ ] Context/thread scopes are cleaned up properly; async flows have appropriate propagation.
+- [ ] The concern has not turned into a repository of per-use-case `if/else` branches.
+- [ ] Logging does not expose sensitive data; metric cardinality is controlled.
+- [ ] Performance and behavior have been tested when multiple aspects operate together.
+- [ ] A plan exists to review pointcuts and metadata as the program evolves.
 
-**Kết luận:** một concern là ứng viên tốt cho aspect khi **quy tắc chung ổn định hơn những phương thức mà nó áp dụng**, điểm cắt diễn đạt được ý nghĩa nghiệp vụ hoặc hạ tầng, và advice có hợp đồng đủ rõ để giữ đúng hành vi. AOP hiệu quả nhất ở nơi nó **tập trung được chính sách chung** mà không che giấu các quyết định miền vốn cần xuất hiện công khai trong thiết kế.
+**Conclusion:** a concern is a good candidate for an aspect when **the shared rule is more stable than the methods it applies to**, the pointcut expresses business or infrastructure meaning, and the advice has a clear enough contract to preserve correct behavior. AOP is most effective where it **centralizes shared policy** without hiding domain decisions that belong openly in the design.

@@ -1,175 +1,175 @@
-# So sánh build lạnh với build đã có kho phụ thuộc cục bộ trong Maven
+# Comparing Cold Builds vs. Warm Builds with a Local Dependency Repository in Maven
 
-## 1. Mục tiêu học tập và câu hỏi cần trả lời
+## 1. Learning Objectives and Key Question
 
-Một dự án Maven có thể mất rất nhiều thời gian ở lần build đầu tiên trên máy mới nhưng chạy nhanh hơn đáng kể ở các lượt tiếp theo. Một nguyên nhân quan trọng là **Maven local repository** đã lưu JAR, POM, Maven plugins và những dependencies bắc cầu vừa được tải từ remote repositories. Tuy nhiên, sự khác biệt về thời gian **không hoàn toàn** do riêng kho Maven: filesystem cache, JVM startup/JIT, DNS/TLS, repository mirror, network congestion, antivirus và test workloads đều có thể ảnh hưởng.
+A Maven project can take a long time on its first build on a fresh machine, yet run noticeably faster on subsequent builds. One major reason is that the **Maven local repository** has cached JARs, POMs, Maven plugins, and transitive dependencies downloaded from remote repositories. However, the timing difference is **not solely** due to the Maven repository alone: filesystem caching, JVM startup/JIT, DNS/TLS, repository mirrors, network congestion, antivirus software, and test workloads can all play a role.
 
-Bài học này hướng dẫn cách so sánh có kiểm soát:
+This lesson explains how to run a controlled comparison:
 
-- **Cold dependency-cache build**: chạy cùng Maven goals với một **local repository mới, trống**.
-- **Warm dependency-cache build**: chạy lại cùng Maven goals trên **chính local repository đã được lượt cold điền đầy**.
-- **Cả hai lượt đều dùng `clean verify`** để cùng phải compile/test/package từ output đã dọn; không đánh đồng cache dependency với incremental build.
-- Ghi **wall-clock elapsed time** bằng đồng hồ bên ngoài Maven, kiểm tra exit code và số test, lặp nhiều cặp đo rồi tính trung vị.
-- Phân tích phần thời gian có thể quy cho repository cache và phần không thể tách hoàn toàn, đưa ra hướng sử dụng cache trong CI an toàn.
+- **Cold dependency-cache build:** run the same Maven goals using a **new, empty local repository**.
+- **Warm dependency-cache build:** re-run the exact same Maven goals using **the same local repository just populated by the cold run**.
+- **Both runs use `clean verify`** so both must compile, test, and package from cleaned outputs; do not conflate dependency caching with incremental builds.
+- Record **wall-clock elapsed time** with a clock outside Maven, verify exit codes and test counts, repeat multiple paired measurements, and compute the median.
+- Analyze how much time can be attributed to the repository cache versus factors that cannot be cleanly separated, and establish safe CI caching practices.
 
-Mục tiêu là tìm ra câu trả lời có căn cứ cho: “Build chậm do Maven cần tải artifact từ xa, hay do chính các công đoạn compile/test/package?” Không dùng một lần bấm nút Build trong IDE rồi kết luận Maven cache đã tăng tốc bao nhiêu.
+The goal is to reach an evidence-based answer to: "Is the build slow because Maven must download remote artifacts, or because compilation, testing, and packaging themselves are expensive?" Do not click Build once in an IDE and jump to conclusions about how much the Maven cache sped things up.
 
-## 2. Maven local repository lưu những gì?
+## 2. What Does the Maven Local Repository Store?
 
-Maven có **local repository** trên máy đang chạy và **remote repositories** được cấu hình qua POM/settings/super POM. Đường dẫn local mặc định thường là `${user.home}/.m2/repository`, nhưng có thể thay bằng:
+Maven uses a **local repository** on the current machine and **remote repositories** configured via POMs, settings, or the Super POM. The default local path is typically `${user.home}/.m2/repository`, which can be overridden with:
 
 ```bash
 mvn -Dmaven.repo.local=/path/to/isolated-repo -B clean verify
 ```
 
-Đường dẫn trong lệnh trên là **ví dụ cú pháp**, phải thay bằng một thư mục thực tế được phép ghi. `-Dmaven.repo.local` chọn vị trí **local artifact cache**, không tự thay remote repositories, Maven version, JDK hay project GAV.
+The path in the command above is a **syntax example**; replace it with an actual writable directory. `-Dmaven.repo.local` selects the **local artifact cache** location and does not change remote repositories, Maven version, JDK, or project GAV.
 
-Một local repository có thể chứa:
+A local repository can contain:
 
-| Nhóm artifact | Ví dụ | Lý do nó có thể được tải |
+| Artifact Group | Example | Why It May Be Downloaded |
 | --- | --- | --- |
-| Dependency trực tiếp | `org.apache.commons:commons-lang3:3.14.0` | Project khai báo ở `<dependencies>` |
-| Dependency bắc cầu | JUnit Platform/Jupiter components | Dependency khác cần chúng |
-| Maven build plugin | Compiler, Surefire, Resources, Clean, JAR | Maven lifecycle gọi plugin goals |
-| Dependency của plugin | Libraries do plugins dùng | Plugin có dependency graph riêng |
-| Parent POM/BOM | Project dùng `<parent>`, import BOM | Maven phải xây effective model |
-| Metadata / tracking | File mô tả artifact và nguồn repository | Maven Resolver quản lý cache/resolution |
-| Artifact đã install | JAR/POM từ `mvn install` | Local repository còn là nơi lưu artifact do developer build |
+| Direct dependency | `org.apache.commons:commons-lang3:3.14.0` | Declared in the project's `<dependencies>` |
+| Transitive dependency | JUnit Platform/Jupiter components | Required by other dependencies |
+| Maven build plugin | Compiler, Surefire, Resources, Clean, JAR | Lifecycle invokes plugin goals |
+| Plugin dependency | Libraries used by plugins | Plugins have their own dependency graphs |
+| Parent POM/BOM | Project uses `<parent>` or imports a BOM | Maven must construct the effective model |
+| Metadata / tracking | Files describing artifacts and source repositories | Maven Resolver manages cache/resolution |
+| Installed artifact | JAR/POM from `mvn install` | Local repo also stores developer-built artifacts |
 
-**Không phải mọi file trong `.m2` là “download cache”.** Maven local repository vừa lưu remote downloads vừa lưu các artifacts được install tại chỗ. Maven Resolver có metadata, locking và các biến thể layout; không nên tự thao tác/xóa các file nội bộ bằng script như một API chính thức.
+**Not every file inside `.m2` is a "download cache."** The Maven local repository stores both remote downloads and locally installed artifacts. Maven Resolver maintains metadata, locking, and layout variants; do not manipulate or delete internal files by script as if they were a public API.
 
-### 2.1. Các thư mục phải phân biệt
+### 2.1. Directories to Distinguish
 
 ```text
 project/
 ├── pom.xml
 ├── src/
-└── target/                     build output của project
+└── target/                     project build outputs
 
-~/.m2/repository/                Maven local repository mặc định
-~/.m2/settings.xml               user settings, KHÔNG phải artifact cache
-~/.m2/wrapper/dists/             ví dụ nơi Maven Wrapper cache distribution
+~/.m2/repository/                default Maven local repository
+~/.m2/settings.xml               user settings, NOT an artifact cache
+~/.m2/wrapper/dists/             example location where Maven Wrapper caches distributions
 ```
 
-`mvn clean` thường xóa output `target/` của project nhờ Maven Clean Plugin. Nó **không có nhiệm vụ xóa `~/.m2/repository`**. Do đó:
+`mvn clean` typically deletes the project's `target/` output via the Maven Clean Plugin. It is **not responsible for deleting `~/.m2/repository`**. Therefore:
 
 ```bash
 mvn clean verify
 mvn clean verify
 ```
 
-là hai clean builds của **project output**, nhưng lần thứ hai thường vẫn sử dụng local Maven repository đã warm. Không thể gọi lần thứ hai là “dependency-cold” chỉ vì có chữ `clean`.
+are two clean builds of **project outputs**, yet the second run typically still uses a warmed local Maven repository. Do not call the second run "dependency-cold" merely because `clean` was passed.
 
-### 2.2. Maven Wrapper có cache riêng
+### 2.2. Maven Wrapper Has Its Own Cache
 
-Nếu dùng `./mvnw`, lần đầu Wrapper có thể cần tải Maven distribution trước cả khi Maven chạy. Download đó là **Wrapper bootstrap**, không đồng nhất với Maven local repository download. Khi benchmark, cần chạy `./mvnw -version` trước chuỗi đo để **chốt/chuẩn bị Maven distribution**, đồng thời ghi rõ thao tác bootstrap không được tính trong cold artifact-cache build.
+If using `./mvnw`, the first run may need to download the Maven distribution before Maven itself even starts. That download is **Wrapper bootstrap**, not a Maven local repository download. When benchmarking, run `./mvnw -version` before the timing loop to **lock in and prepare the Maven distribution**, and explicitly note that bootstrap is excluded from the cold artifact-cache build.
 
-Wrapper pin Maven version, **không tự pin JDK hay tự tải mọi project dependency**. Để đối chiếu công bằng, cố định JDK, Maven distribution, Wrapper version và settings.
+The Wrapper pins the Maven version, **not the JDK or project dependencies**. For a fair comparison, keep JDK, Maven distribution, Wrapper version, and settings fixed.
 
-## 3. Bốn loại “cold/warm” dễ bị nhầm
+## 3. Four Types of "Cold/Warm" That Often Get Confused
 
-| Tình huống | `target/` | Maven local repository | Câu hỏi thực sự |
+| Scenario | `target/` | Maven Local Repository | Actual Question |
 | --- | --- | --- | --- |
-| **A. Cold repository, clean build** | Được clean | Mới/trống | Giá tải mới dependencies/plugins + toàn bộ build |
-| **B. Warm repository, clean build** | Được clean | Đã chứa dependencies từ A | Chi phí build khi không phải tải lại phần lớn artifacts |
-| C. Warm repository, incremental build | Giữ output trước đó | Warm | Lợi ích tránh làm lại compile/resources/test khi có up-to-date checks |
-| D. Warm repository, offline clean build | Được clean | Đã có artifacts | Khả năng build khi không truy cập remote |
+| **A. Cold repository, clean build** | Cleaned | New/empty | Cost of fresh dependency/plugin downloads + full build |
+| **B. Warm repository, clean build** | Cleaned | Populated by A | Build cost when most artifacts do not need re-downloading |
+| C. Warm repository, incremental build | Retains prior output | Warm | Benefit of skipping compile/resources/tests via up-to-date checks |
+| D. Warm repository, offline clean build | Cleaned | Has all artifacts | Ability to build with no remote access |
 
-**Phép so sánh đúng chủ đề này là A so với B**, không phải A so với C hoặc D.
+**The exact comparison for this topic is A vs. B**, not A vs. C or D.
 
-Trong A và B, cả hai lệnh nên giống hệt, chẳng hạn:
+In both A and B, the commands should be identical, such as:
 
 ```bash
 mvn -B -ntp "-Dmaven.repo.local=/absolute/path/to/repo" clean verify
 ```
 
-Chỉ **trạng thái repository trước lệnh** thay đổi. Tên directory có thể khác giữa các cặp benchmark, nhưng trong mỗi cặp cold/warm phải dùng **cùng path**.
+Only the **repository state before the command** changes. Directory names can vary across benchmark pairs, but within each cold/warm pair you must use the **same path**.
 
-C và D vẫn hữu ích, nhưng là **những thí nghiệm riêng**: incremental caching có thể làm ít công việc hơn; offline mode thay chính sách truy cập remote.
+C and D are still useful, but they are **separate experiments**: incremental caching does less work, while offline mode alters remote access policy.
 
-## 4. Điều gì xảy ra trong một cold build?
+## 4. What Happens During a Cold Build?
 
-Quá trình đơn giản hóa:
+Simplified flow:
 
 ```text
-Maven khởi động và đọc POM/settings
+Maven starts and reads POM/settings
            |
            v
-Xây effective POM và plugin/dependency graph
+Build effective POM and plugin/dependency graph
            |
            v
-Local repository thiếu JAR/POM/plugin?
+JAR/POM/plugin missing from local repository?
            |
-       có  |  không
+      yes  |  no
            v
-Resolve từ remote repositories/mirrors
-           |
-           v
-Tải artifact/metadata, xác thực/checksum theo cấu hình
+Resolve from remote repositories/mirrors
            |
            v
-Lưu artifact vào local repository
+Download artifacts/metadata, verify checksums per config
            |
            v
-Chạy Clean → Resources → Compile → Test → Package → Verify
+Save artifacts into local repository
            |
            v
-Ghi logs, Surefire XML, JAR và thời gian
+Run Clean -> Resources -> Compile -> Test -> Package -> Verify
+           |
+           v
+Write logs, Surefire XML, JAR, and timing
 ```
 
-Khi repo trống, Maven có thể phải tải **không chỉ một dependency trực tiếp** mà còn rất nhiều POMs/transitive dependencies/plugin artifacts. Ví dụ project cần Compiler/Surefire plugins, các artifact của JUnit và Apache Commons Lang. Số lượng và thời lượng tải phụ thuộc effective POM, Maven version, mirrors và bộ artifact đã có.
+When the repo is empty, Maven may have to download **not just one direct dependency**, but also many POMs, transitive dependencies, and plugin artifacts. For example, the project needs the Compiler and Surefire plugins, JUnit artifacts, and Apache Commons Lang. Download count and duration depend on the effective POM, Maven version, mirrors, and which artifacts are already present.
 
-Với repo warm, Maven có thể resolve phần lớn artifact từ đĩa cục bộ, **nhưng không đảm bảo mọi remote request biến mất**: SNAPSHOT update policy, metadata checks, thiếu artifact mới, changed profiles, dynamic version ranges và repository rules vẫn có thể kích hoạt network.
+With a warm repo, Maven can resolve most artifacts from local disk, **but not all remote requests are guaranteed to vanish**: SNAPSHOT update policies, metadata checks, newly missing artifacts, changed profiles, dynamic version ranges, and repository rules can still trigger network traffic.
 
-### 4.1. “Cold” của Maven repo không phải “cold” toàn máy
+### 4.1. A "Cold" Maven Repo Is Not a Fully "Cold" Machine
 
-Ngay cả khi `.m2` mới, hệ điều hành có thể vẫn giữ OS file cache, DNS cache, TLS session state hoặc trạng thái antivirus từ một lần chạy khác. CPU có thể đổi tần số; remote repository CDN có thể gần hơn hoặc chậm hơn. Bởi vậy chỉ nói:
+Even with a fresh `.m2`, the operating system may still retain OS file cache, DNS cache, TLS session state, or antivirus state from an earlier run. CPU frequencies can vary; a remote repository CDN may be closer or slower. Therefore, only claim:
 
-> “Lượt cold của **Maven local artifact repository** trong môi trường đo này.”
+> "A cold run of the **Maven local artifact repository** in this measurement environment."
 
-Không nói “đã mô phỏng máy mới hoàn toàn” trừ khi có môi trường VM/container mới, mạng và cache được kiểm soát sâu hơn.
+Do not claim "we simulated a brand-new machine" unless you use a fresh VM/container with network and caches controlled much more strictly.
 
-## 5. Thiết kế benchmark công bằng
+## 5. Designing a Fair Benchmark
 
-### 5.1. Những biến phải giữ cố định
+### 5.1. Variables to Hold Constant
 
-1. **Cùng source commit, POM, dependency versions và profiles.** Không thay code giữa hai lượt.
-2. **Cùng Maven version**, tốt nhất dùng Maven Wrapper đã pin.
-3. **Cùng JDK** cho Maven, compiler và tests; kiểm `mvn -version`.
-4. **Cùng Maven goals**, ví dụ `clean verify` trong cả cold và warm.
-5. **Cùng flags**, không thêm `-o`, `-U`, `-DskipTests` hoặc `-T` chỉ cho một bên.
-6. **Cùng settings, mirrors, credentials, proxy**, kể cả repository plugin.
-7. **Cùng máy/CPU/memory/disk**, hạn chế workloads lớn khác khi đo.
-8. **Cùng test workload**; không dùng flaky tests hoặc data thay đổi qua thời gian.
-9. **Cùng cách thu thập thời gian**, ưu tiên `time.perf_counter()` hoặc monotonic wall clock.
-10. **Cùng điều kiện kết thúc**, kiểm Maven return code và test count.
+1. **Same source commit, POM, dependency versions, and profiles.** Do not edit code between runs.
+2. **Same Maven version**, ideally via a pinned Maven Wrapper.
+3. **Same JDK** for Maven, compiler, and tests; verify with `mvn -version`.
+4. **Same Maven goals**, e.g., `clean verify` in both cold and warm runs.
+5. **Same flags**; do not add `-o`, `-U`, `-DskipTests`, or `-T` to only one side.
+6. **Same settings, mirrors, credentials, and proxy**, including plugin repositories.
+7. **Same machine/CPU/memory/disk**, avoiding heavy concurrent workloads while measuring.
+8. **Same test workload**; no flaky tests or time-dependent data.
+9. **Same timing method**, preferring `time.perf_counter()` or a monotonic wall clock.
+10. **Same completion checks**, verifying Maven's exit code and test count.
 
-Không thay log verbosity giữa hai lượt: `-B` không tương tác và `-ntp` tắt thanh tiến độ transfer để console output ổn định hơn. Dùng `-ntp` ở **cả hai**.
+Do not vary log verbosity between runs: `-B` sets non-interactive mode and `-ntp` suppresses transfer progress bars for steadier console output. Use `-ntp` on **both** sides.
 
-### 5.2. Khuyến nghị lặp theo cặp
+### 5.2. Recommended Paired Repetition
 
-Một cặp benchmark:
+One benchmark pair:
 
 ```text
-Tạo repo R1 mới (ban đầu trống)
+Create fresh repo R1 (initially empty)
     cold(R1): clean verify
     warm(R1): clean verify
-Kết thúc cặp, bỏ R1
-Tạo repo R2 mới
+End pair, discard R1
+Create fresh repo R2
     cold(R2): clean verify
     warm(R2): clean verify
 ...
 ```
 
-Lặp ít nhất **3 cặp** khi khả thi. Báo **median cold**, **median warm**, **median của chênh lệch trong từng cặp**, và số cặp. Dữ liệu thực tế có thể dao động mạnh do mạng; không khẳng định số đo từ một cặp là “mức tăng tốc của Maven” nói chung.
+Repeat at least **3 pairs** when feasible. Report **median cold**, **median warm**, **median of per-pair differences**, and the number of pairs. Real-world measurements can swing widely due to the network; never declare the numbers from one pair to be "Maven's universal speedup."
 
-**Thứ tự cold rồi warm trong cùng cặp là bắt buộc để warm chính repo đã được cold điền đầy.** Nó tạo độ lệch có thể có do OS cache/JIT/điều kiện máy theo thời gian. Nếu cần nghiên cứu nghiêm ngặt, thực hiện thêm những đối chứng nhiệt độ máy, VM snapshots và điều kiện mạng/CPU khác. Với mục tiêu training và CI, paired benchmark đã cung cấp thông tin hữu ích về tác động của dependency repository cache.
+**Running cold then warm within each pair is mandatory so the warm run uses the exact repo populated by the cold run.** This can introduce some ordering bias from OS caching, JIT, or machine state over time. For rigorous research, add controls for machine temperature, VM snapshots, and varying network/CPU conditions. For training and CI evaluation, paired benchmarks already yield solid insight into dependency repository cache impact.
 
-## 6. Ví dụ Maven Java 17 có dependencies và tests thật
+## 6. Java 17 Maven Example with Real Dependencies and Tests
 
-Ta dùng một project nhỏ, đơn module. Nó được chọn để dễ quan sát tải Commons Lang và JUnit, không nhằm mô phỏng thời lượng của một repository vài triệu dòng.
+We use a small single-module project. It is chosen to make observing Commons Lang and JUnit downloads straightforward, not to mimic the runtime of a multi-million-line repository.
 
-Cấu trúc:
+Structure:
 
 ```text
 cache-build-lab/
@@ -182,11 +182,11 @@ cache-build-lab/
 └── benchmark.py
 ```
 
-Điều kiện: JDK 17+, Maven 3.9.x (hoặc Maven 3 hỗ trợ plugins đã pin), Python 3.9+ để chạy script benchmark, truy cập repository/mirror được phép. Thực hành không cần database, container hoặc dịch vụ ngoài Maven repositories.
+Prerequisites: JDK 17+, Maven 3.9.x (or Maven 3 supporting the pinned plugins), Python 3.9+ to run the benchmark script, and access to permitted repositories/mirrors. This exercise needs no database, container, or external service beyond Maven repositories.
 
-### 6.1. pom.xml hoàn chỉnh
+### 6.1. Complete `pom.xml`
 
-Tệp `cache-build-lab/pom.xml`:
+File `cache-build-lab/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -255,20 +255,20 @@ Tệp `cache-build-lab/pom.xml`:
 </project>
 ```
 
-Những điểm quan trọng cho benchmark:
+Important points for the benchmark:
 
-- Compiler Plugin dùng `release=17`; Java code và tests chạy dưới JDK phù hợp.
-- Commons Lang **thực sự được sử dụng** trong production code, vì vậy Maven phải resolve nó cho compile.
-- JUnit Jupiter 5.10.2 ở scope test, Surefire 3.2.5 chạy các test methods.
-- Clean, Resources, Compiler, Surefire và JAR Plugin được pin, tránh các plugin version ngầm thay đổi giữa lần cold/warm.
-- Artifact là một JAR thông thường; không cần `install`, `deploy`, network services hay DB.
-- `clean verify` biên dịch, kiểm thử và đóng gói lại ở **cả hai lượt**.
+- The Compiler Plugin uses `release=17`; Java code and tests run on a compatible JDK.
+- Commons Lang **is actually used** in production code, so Maven must resolve it to compile.
+- JUnit Jupiter 5.10.2 is in test scope, and Surefire 3.2.5 runs the test methods.
+- Clean, Resources, Compiler, Surefire, and JAR Plugins are pinned to prevent plugin versions from changing silently between cold and warm runs.
+- The artifact is an ordinary JAR; no `install`, `deploy`, network services, or DB are needed.
+- `clean verify` recompiles, tests, and repackages on **both runs**.
 
-Đây là một project minh họa có artifact version 1.0.0; plugin/dependency versions chỉ được pin để bài tập tái hiện dễ hơn, **không khẳng định chúng là phiên bản mới nhất hoặc có support/security status phù hợp mọi dự án**.
+This is an illustrative project at version 1.0.0; plugin and dependency versions are pinned only to make the exercise reproducible, **not as a claim that they are the latest releases or meet every project's support/security requirements**.
 
-## 7. Production code: PriceLabel.java
+## 7. Production Code: `PriceLabel.java`
 
-Tệp `src/main/java/demo/cache/PriceLabel.java`:
+File `src/main/java/demo/cache/PriceLabel.java`:
 
 ```java
 package demo.cache;
@@ -294,9 +294,9 @@ public final class PriceLabel {
 }
 ```
 
-`StringUtils.trimToEmpty` và `StringUtils.upperCase(String,Locale)` thuộc Commons Lang; nếu dependency không resolve, compile sẽ fail. `Locale.ROOT` bảo đảm uppercase ổn định thay vì phụ thuộc locale máy. `String.isBlank()` có trong Java 11+, nên Java 17 hợp lệ.
+`StringUtils.trimToEmpty` and `StringUtils.upperCase(String, Locale)` come from Commons Lang; if the dependency fails to resolve, compilation fails. `Locale.ROOT` ensures deterministic uppercasing independent of the host locale. `String.isBlank()` is in Java 11+, so Java 17 is valid.
 
-Tệp `src/main/java/demo/cache/Main.java`:
+File `src/main/java/demo/cache/Main.java`:
 
 ```java
 package demo.cache;
@@ -311,23 +311,23 @@ public final class Main {
 }
 ```
 
-Sau `mvn clean verify`, có thể chạy bằng classpath gồm ứng dụng và Commons Lang. Ví dụ trên Linux/macOS khi local repository mặc định được sử dụng:
+After `mvn clean verify`, you can run it with a classpath containing the application and Commons Lang. For example, on Linux/macOS when using the default local repository:
 
 ```bash
 java -cp "target/classes:$HOME/.m2/repository/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.jar" demo.cache.Main
 ```
 
-Stdout **chính xác của chương trình Java**, nếu classpath có đúng Commons Lang:
+**Exact stdout of the Java program**, when Commons Lang is properly on the classpath:
 
 ```text
 SKU TEA / 2500 cents
 ```
 
-**Quan trọng:** các benchmark ở phần sau đặt `-Dmaven.repo.local` vào **repository tạm**. Khi đó lệnh `java -cp` trỏ `~/.m2` ở trên **không còn đúng vị trí dependency đã tải**. Mục tiêu của bài là so sánh `mvn clean verify`, không bắt buộc chạy Main. Nếu muốn chạy main từ isolated repo, thay đường dẫn JAR theo local repo tương ứng hoặc dùng Exec Plugin để dựng runtime classpath. Đừng nhầm lỗi classpath khi chạy `java` thủ công với lỗi Maven benchmark.
+**Important:** the benchmarks below point `-Dmaven.repo.local` to a **temporary repository**. In that case, the `java -cp` command pointing to `~/.m2` above **no longer matches where the dependency was downloaded**. The objective of this lesson is comparing `mvn clean verify`, not necessarily running `Main`. If you want to run `Main` from an isolated repo, adjust the JAR path to match that local repo or use the Exec Plugin to assemble the runtime classpath. Do not mistake a manual `java` classpath error for a Maven benchmark failure.
 
-## 8. Unit tests: bốn trường hợp để bảo đảm workload tương đương
+## 8. Unit Tests: Four Cases to Ensure Comparable Workload
 
-Tệp `src/test/java/demo/cache/PriceLabelTest.java`:
+File `src/test/java/demo/cache/PriceLabelTest.java`:
 
 ```java
 package demo.cache;
@@ -369,7 +369,7 @@ class PriceLabelTest {
 }
 ```
 
-Mỗi lượt build có **4 JUnit tests**, kỳ vọng failures/errors/skipped đều bằng 0:
+Each build runs **4 JUnit tests**, expecting zero failures, errors, and skipped tests:
 
 ```text
 PriceLabelTest: 4 tests
@@ -378,52 +378,52 @@ Errors:    0
 Skipped:   0
 ```
 
-Đây là **expected test summary**, không phải log Maven đã thực sự được chạy. Script đo phải **kiểm lại báo cáo Surefire XML sau từng lượt**: nếu một lượt skip tests hoặc fail thì thời gian của nó không còn so sánh công bằng với lượt thành công còn lại.
+This is the **expected test summary**, not an actual Maven log. The measurement script must **re-verify the Surefire XML report after every run**: if one run skips tests or fails, its timing is no longer fairly comparable to a successful run.
 
-Không chọn flag `-DskipTests`, `-Dmaven.test.skip=true` hoặc bỏ `clean` cho riêng warm build; các flags đó làm thay đổi khối lượng công việc, không chỉ thay repository cache.
+Do not pass `-DskipTests`, `-Dmaven.test.skip=true`, or omit `clean` solely on the warm build; those flags change the amount of work, not just the repository cache.
 
-## 9. Cách đo thủ công: cùng local repository, cold trước warm sau
+## 9. Manual Measurement: Same Local Repository, Cold First and Warm Second
 
-Trước tiên xác nhận công cụ:
+First confirm your tools:
 
 ```bash
 java -version
 mvn -version
 ```
 
-Nếu repository có Maven Wrapper đã kiểm tra/commit, có thể dùng `./mvnw` và chạy `./mvnw -version` **trước khi bắt đầu timing**. Để ví dụ tự đứng độc lập khi chưa có Wrapper, các lệnh bên dưới dùng `mvn` đã cài.
+If the repository has a vetted/committed Maven Wrapper, you can use `./mvnw` and run `./mvnw -version` **before starting timing**. To keep the example self-contained when no Wrapper exists, the commands below use installed `mvn`.
 
 ### 9.1. Linux/macOS
 
-Từ thư mục `cache-build-lab/`:
+From the `cache-build-lab/` directory:
 
 ```bash
 REPO="$(mktemp -d)"
 
-# Cold: local artifact repo mới.
+# Cold: fresh local artifact repo.
 time mvn -B -ntp "-Dmaven.repo.local=$REPO" clean verify
 
-# Warm: dùng lại chính repository của cold.
+# Warm: reuse the exact repository from cold.
 time mvn -B -ntp "-Dmaven.repo.local=$REPO" clean verify
 ```
 
-`mktemp -d` tạo một directory trống ở vị trí do hệ điều hành chọn. **Lệnh đo thứ hai dùng lại đúng `$REPO`**, do đó phần lớn dependencies/plugins đã được tải ở lượt đầu. Cả hai lệnh đều thực hiện `clean verify`.
+`mktemp -d` creates an empty directory at an OS-chosen location. **The second measurement reuses the exact same `$REPO`**, so most dependencies and plugins were already downloaded during the first run. Both commands execute `clean verify`.
 
-Đọc:
+What to read:
 
-- Shell `real`/elapsed time (không so nhầm `user`/`sys` CPU time).
-- Maven `BUILD SUCCESS` và exit code.
-- Số test có trong Surefire XML.
-- Những dòng “Downloading from ...”, “Downloaded from ...” hoặc resolver logs khi có (cách hiển thị phụ thuộc flags/version).
-- Kích thước/điểm đặt local repo, thông tin mirror/remote policy.
+- Shell `real`/elapsed time (do not confuse with `user`/`sys` CPU time).
+- Maven `BUILD SUCCESS` and exit code.
+- Test counts in Surefire XML.
+- Lines such as `Downloading from ...`, `Downloaded from ...`, or resolver logs when present (display depends on flags/version).
+- Size and location of the local repo, plus mirror/remote policy info.
 
-**Không dùng `rm -rf ~/.m2` để làm cold build.** Lệnh đó có thể xóa cache nhiều dự án và locally installed artifacts. Tạo repo riêng để không tác động dữ liệu thường ngày.
+**Do not use `rm -rf ~/.m2` to run a cold build.** That command can wipe caches for many projects as well as locally installed artifacts. Create an isolated repo so everyday data is untouched.
 
-Nếu người đọc định dọn directory `$REPO`, chỉ dọn đúng directory tạm đã tạo cho phép đo theo quy định máy. Bài không yêu cầu script xóa hay sửa cache mặc định của người dùng.
+If you plan to clean up `$REPO`, remove only the temporary directory created for the measurement per your machine's policies. This lesson does not ask any script to delete or alter the user's default cache.
 
 ### 9.2. Windows PowerShell
 
-Từ `cache-build-lab/`:
+From `cache-build-lab/`:
 
 ```powershell
 $repo = Join-Path $env:TEMP (
@@ -443,28 +443,28 @@ Write-Output ("Cold seconds: {0:F3}" -f $cold.TotalSeconds)
 Write-Output ("Warm seconds: {0:F3}" -f $warm.TotalSeconds)
 ```
 
-PowerShell `Measure-Command` trả một `TimeSpan`, lấy `TotalSeconds` (không lấy `Seconds`, vì `Seconds` chỉ là thành phần giây 0–59). `Guid.NewGuid()` giúp tránh tái sử dụng repo cũ. Cần đảm bảo Maven đã cài và truy cập được remote dependencies.
+PowerShell `Measure-Command` returns a `TimeSpan`; read `TotalSeconds` (never `Seconds`, because `Seconds` is only the 0-59 seconds component). `Guid.NewGuid()` avoids reusing an old repo. Ensure Maven is installed and can reach remote dependencies.
 
-Khi có `mvnw.cmd` trong project, thay `mvn` bằng `.\mvnw.cmd` ở cả hai lệnh. Không đo lần Wrapper tải Maven distribution nếu mục tiêu là **local artifact-cache performance**.
+When `mvnw.cmd` exists in the project, replace `mvn` with `.\mvnw.cmd` in both commands. Do not time the Wrapper downloading the Maven distribution if your goal is measuring **local artifact-cache performance**.
 
-### 9.3. Những trường hợp phép đo thủ công chưa đủ
+### 9.3. When Manual Measurement Is Not Enough
 
-Hai lần chạy chỉ là **một cặp sample**; mạng lúc đầu có thể nhanh/chậm bất thường. OS/JVM cũng được làm nóng dần. Kết luận tốt hơn cần nhiều cặp và thống kê trung vị. Phần sau có script Python thu thập đồng nhất, không bắt người đọc tính tay và không giả định thời gian cố định.
+Two runs are just **one sample pair**; the network at the start might be unusually fast or slow. The OS and JVM also warm up gradually. Stronger conclusions require multiple pairs and median statistics. The next section provides a Python script that collects timings consistently without manual arithmetic or fixed timing assumptions.
 
-## 10. Script Python 3 đầy đủ: ba cặp cold/warm, tự kiểm tests
+## 10. Complete Python 3 Script: Three Cold/Warm Pairs with Automated Test Verification
 
-Tạo tệp `cache-build-lab/benchmark.py`. Script:
+Create `cache-build-lab/benchmark.py`. The script:
 
-- Tự chọn `mvnw.cmd`/`mvnw` nếu Wrapper tồn tại, ngược lại dùng `mvn` trên PATH.
-- Chạy `-version` trước benchmark để chuẩn bị Maven distribution nếu dùng Wrapper.
-- Với mỗi cặp, tạo `TemporaryDirectory` trống làm Maven local repository.
-- Chạy **cold `clean verify`**, rồi **warm `clean verify`** trên cùng directory.
-- Tính wall-clock bằng `time.perf_counter()`.
-- Bỏ phép đo và báo lỗi nếu Maven return code khác 0.
-- Đọc **Surefire `TEST-*.xml`** mới và xác nhận chính xác 4 tests, không failure/error/skipped.
-- Xác nhận main JAR sau build tồn tại.
-- In elapsed seconds của từng cặp, sau đó median cold/warm và median phần trăm chênh lệch.
-- Tự thu dọn **chỉ những TemporaryDirectory do script tạo**, không đụng đến `~/.m2`.
+- Automatically picks `mvnw.cmd`/`mvnw` if the Wrapper exists, otherwise falls back to `mvn` on PATH.
+- Runs `-version` before benchmarking to prepare the Maven distribution if using the Wrapper.
+- Creates an empty `TemporaryDirectory` as the Maven local repository for each pair.
+- Runs **cold `clean verify`**, then **warm `clean verify`** against that same directory.
+- Computes wall-clock duration using `time.perf_counter()`.
+- Aborts and raises an error if Maven returns a non-zero exit code.
+- Parses fresh **Surefire `TEST-*.xml`** reports and verifies exactly 4 tests with zero failures, errors, or skipped tests.
+- Verifies that the main JAR exists after the build.
+- Prints elapsed seconds for each pair, followed by cold/warm medians and the median percentage reduction.
+- Cleans up **only the `TemporaryDirectory` folders it created**, never touching `~/.m2`.
 
 ```python
 from pathlib import Path
@@ -587,27 +587,27 @@ if __name__ == "__main__":
     main()
 ```
 
-### 10.1. Chạy script
+### 10.1. Running the Script
 
-Tại project root:
+At the project root:
 
 ```bash
 python3 benchmark.py
 ```
 
-Windows PowerShell, nếu dùng Python launcher:
+Windows PowerShell, if using the Python launcher:
 
 ```powershell
 py -3 benchmark.py
 ```
 
-Script dùng các package thuộc Python standard library, không cần pip install. Mỗi cặp tạo một local Maven repository mới, vì vậy **cả ba cold lượt đều có thể tải nhiều plugins/dependencies từ xa**, tốn mạng và disk. Đừng chạy lặp lớn trên repository manager có quota hoặc môi trường có giới hạn băng thông mà không xét chi phí.
+The script uses only the Python standard library and requires no `pip install`. Each pair creates a new local Maven repository, so **all three cold runs may download many plugins and dependencies remotely**, consuming bandwidth and disk I/O. Do not run large repetition counts against a rate-limited repository manager or metered network without considering the cost.
 
-### 10.2. Định dạng output và ý nghĩa
+### 10.2. Output Format and Interpretation
 
-Script sẽ in **số đo thực tế**, không có một stdout thời gian cố định vì mỗi máy/mạng khác nhau. Mỗi dòng `Pair` chứa elapsed cold, elapsed warm và observed percentage reduction; cuối có median của các nhóm.
+The script prints **actual measured timings**; there is no fixed stdout timing because every machine and network differs. Each `Pair` line reports elapsed cold time, elapsed warm time, and observed percentage reduction, followed by the group medians.
 
-Công thức trong từng cặp:
+Per-pair formula:
 
 \[
 \text{reduction (\%)} =
@@ -615,438 +615,438 @@ Công thức trong từng cặp:
 {T_{\mathrm{cold}}}\times100
 \]
 
-Nếu warm chậm hơn cold, phần trăm **âm**; đó là một quan sát cần điều tra chứ không được sửa dữ liệu cho đẹp. Nếu cold và warm gần bằng nhau, phần tải artifacts có thể nhỏ so với compile/test hoặc local mirror đã rất nhanh.
+If warm is slower than cold, the percentage is **negative**; that is an observation to investigate, never data to massage into looking good. If cold and warm are nearly identical, artifact downloads may be small relative to compilation/tests, or a local mirror may already be very fast.
 
-Median của từng nhóm và **median tỷ lệ giảm theo cặp** không nhất thiết bằng cách lấy tỷ số từ hai median. Script trình bày riêng các giá trị đó để tránh suy diễn sai.
+The group medians and the **median paired reduction** do not necessarily equal the ratio computed from the two medians. The script prints them separately to prevent false inferences.
 
-### 10.3. Vì sao xác minh JAR size nhưng không gọi đó là reproducible build?
+### 10.3. Why Verify JAR Size Without Calling It a Reproducible Build?
 
-Script kiểm cùng test count và cùng kích thước JAR trong mỗi cặp như một **sanity check**. Hai JAR cùng kích thước **không chứng minh byte giống nhau**. Các entry ZIP timestamps và metadata có thể làm SHA-256 khác dù Java behavior giống nhau. Khi cần reproducibility analysis, phải thiết kế deterministic packaging, output timestamps và so checksum theo chính sách riêng.
+The script checks matching test counts and matching JAR sizes within each pair as a **sanity check**. Two JARs with the same byte size **do not prove byte-for-byte identity**. ZIP entry timestamps and metadata can yield different SHA-256 hashes even when Java behavior is identical. When reproducibility analysis is needed, configure deterministic packaging, output timestamps, and compare checksums per policy.
 
-### 10.4. Khi script dừng do lỗi
+### 10.4. When the Script Stops with an Error
 
-`call_maven()` trả nonzero sẽ khiến script báo những dòng cuối của Maven output. Đó là **failed benchmark sample**, không được đưa vào median như một số đo build thành công.
+A non-zero return from `call_maven()` makes the script surface the tail of Maven's output. That is a **failed benchmark sample** and must never be included in the median as a successful build time.
 
-`check_build_output()` cũng fail nếu Surefire không tạo đúng một `TEST-*.xml`, nếu test count không phải 4 hoặc có errors/failures/skips. Với project thực tế có nhiều suites/tests, phải sửa expected policy cho đúng; không dùng script mẫu như parser tổng quát cho mọi Maven project.
+`check_build_output()` also fails if Surefire does not produce exactly one `TEST-*.xml`, if the test count is not 4, or if any errors, failures, or skips occur. For real projects with multiple suites or tests, update the expected policy appropriately rather than treating this sample script as a universal parser for every Maven build.
 
-**Bảo mật:** Maven console logs có thể chứa URL nội bộ, đường dẫn hoặc thông tin test nhạy cảm. Chỉ chia sẻ các giá trị đã rà soát; không tải raw logs lên nơi công khai theo thói quen.
+**Security:** Maven console logs can contain internal URLs, file paths, or sensitive test details. Share only reviewed values; do not upload raw logs to public places out of habit.
 
-## 11. Đọc đúng các thành phần của thời gian build
+## 11. Reading Build Time Components Accurately
 
-Wall-clock của một lượt `mvn clean verify` có thể gồm:
+The wall-clock time of a `mvn clean verify` run can include:
 
-| Thành phần | Có ở cold? | Có ở warm? | Nhận định |
+| Component | Present in Cold? | Present in Warm? | Assessment |
 | --- | --- | --- | --- |
-| Maven JVM startup, đọc settings/POM | Có | Có | Không phải dependency download |
-| Tạo Maven effective model và dependency graph | Có | Có | Có thể rẻ hơn nếu metadata sẵn |
-| Resolve/tải plugin JAR và dependencies | Có thể nhiều | Thường ít hơn | Đây là mục tiêu so cache |
-| Remote metadata/SNAPSHOT check | Tùy policy | Có thể vẫn xảy ra | Warm không đồng nghĩa 0 request |
-| Clean `target` | Có | Có | Workload cố định |
-| Process resources | Có | Có | Cả hai đều xây lại output |
-| Compile source | Có | Có | Không nên bị bỏ qua do incremental |
-| Compile/run JUnit tests | Có | Có | Cần cùng test count |
-| JAR packaging | Có | Có | Giữ cấu hình plugin như nhau |
-| OS page cache/antivirus/JIT effects | Có | Có | Nhiễu khó loại bỏ hoàn toàn |
+| Maven JVM startup, reading settings/POM | Yes | Yes | Not dependency downloading |
+| Building Maven effective model & dependency graph | Yes | Yes | Can be cheaper if metadata is ready |
+| Resolving/downloading plugin JARs and dependencies | Potentially heavy | Usually less | Primary cache comparison target |
+| Remote metadata/SNAPSHOT checks | Policy-dependent | Can still happen | Warm does not mean 0 requests |
+| Clean `target` | Yes | Yes | Fixed workload |
+| Process resources | Yes | Yes | Both rebuild outputs |
+| Compile source | Yes | Yes | Should not be skipped incrementally |
+| Compile/run JUnit tests | Yes | Yes | Must keep identical test count |
+| JAR packaging | Yes | Yes | Keep plugin config identical |
+| OS page cache/antivirus/JIT effects | Yes | Yes | Noise difficult to eliminate completely |
 
-Trong log Maven, `Total time` mô tả thời gian mà Maven đo nội bộ; thời gian shell/Python đo **cả Maven launcher/JVM startup**. Hai con số có thể khác, nên ghi **loại thời gian** khi so benchmark.
+In Maven logs, `Total time` describes the duration Maven measures internally; shell/Python timing measures **Maven launcher/JVM startup as well**. The two figures can differ, so state **which metric** when comparing benchmarks.
 
-### 11.1. Phân biệt tải lần đầu với dependency graph luôn phải resolve
+### 11.1. Distinguishing First-Time Downloads from Always-Executed Graph Resolution
 
-Maven có thể vẫn phải xây graph, đọc POM, kiểm metadata và tra local cache mỗi lần. “Có file trong cache” không có nghĩa Maven không chạy Maven Resolver nữa. Nhưng không phải tải lại đầy đủ JAR từ remote sẽ thường giúp giảm thời gian khi mạng là một bottleneck.
+Maven may still build the graph, read POMs, check metadata, and look up local cache entries on every run. "Files exist in the cache" does not mean Maven skips running the Maven Resolver. However, avoiding full JAR downloads from remote servers usually reduces build time when the network is a bottleneck.
 
-### 11.2. Repository cache nóng chưa chắc làm build nhanh
+### 11.2. A Warm Repository Cache Does Not Guarantee a Fast Build
 
-Một build CPU-bound với rất nhiều annotation processing, compile hoặc integration tests chậm có thể gần như không thay đổi giữa cold/warm. Một remote mirror nội bộ rất nhanh cũng làm chênh lệch nhỏ. Ngược lại, một corporate proxy chậm hoặc nhiều plugin downloads có thể khiến cold vượt warm rất xa.
+A CPU-bound build with heavy annotation processing, compilation, or slow integration tests may barely change between cold and warm. A very fast internal remote mirror also narrows the gap. Conversely, a slow corporate proxy or extensive plugin downloads can make cold runs vastly slower than warm ones.
 
-**Chỉ có kết quả đo trên workload thật** mới cho phép ưu tiên tối ưu hóa cache so với compiler/test/IO.
+**Only measurements on the real workload** justify prioritizing cache optimizations over compiler, test, or I/O improvements.
 
-## 12. Offline mode: phép thử riêng, không phải warm build tương đương
+## 12. Offline Mode: A Separate Experiment, Not an Equivalent Warm Build
 
-Maven CLI `-o`/`--offline` yêu cầu Maven **không truy cập remote repositories**.
+Maven CLI `-o`/`--offline` instructs Maven **not to contact remote repositories**.
 
-Sau một lần warm repo:
+After warming a repo:
 
 ```bash
 mvn -B -o -ntp "-Dmaven.repo.local=/absolute/path/to/warm-repo" clean verify
 ```
 
-Nếu mọi artifact cần thiết đã được cache với metadata phù hợp, offline build có thể pass. Nếu thiếu một plugin, POM, dependency, artifact platform-specific hoặc snapshot metadata thì offline build fail. **Lần cold với repo trống thường không thể offline thành công** trong một project cần plugins/dependencies chưa có, và không có ý nghĩa so hiệu năng remote download.
+If every required artifact is cached with valid metadata, the offline build can pass. If a plugin, POM, dependency, platform-specific artifact, or snapshot metadata is missing, the offline build fails. **A cold run with an empty repo normally cannot succeed offline** in a project needing uncached plugins/dependencies, and provides no meaningful comparison of remote download cost.
 
-Đừng so:
+Do not compare:
 
 ```text
 cold online build
 warm offline build
 ```
 
-rồi quy toàn bộ chênh lệch cho Maven cache. Bạn đã thay đổi **cả cache state và network policy**. Offline là một thí nghiệm **khả năng build không cần mạng**, nên giữ riêng bảng kết quả.
+and attribute the entire difference to Maven caching. You changed **both cache state and network policy**. Offline mode is a **network-free build capability experiment** and belongs in a separate table.
 
-### 12.1. dependency:go-offline có tác dụng gì?
+### 12.1. What Does `dependency:go-offline` Do?
 
-Maven Dependency Plugin cung cấp goal `dependency:go-offline` để resolve project dependencies cùng nhiều plugin/report dependencies trước khi offline. Ví dụ, nếu dùng plugin phù hợp với Maven hiện tại:
+The Maven Dependency Plugin provides `dependency:go-offline` to resolve project dependencies along with many plugin and report dependencies before going offline. For example, using a plugin version compatible with your Maven version:
 
 ```bash
 mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.6.1:go-offline
 ```
 
-Goal này hữu ích để chuẩn bị cache nhưng **không phải bằng chứng tuyệt đối** mọi build goal/profile/extension sẽ chạy offline: có những dependency chỉ được resolve trong một goal, profile, plugin execution hoặc môi trường runtime cụ thể.
+This goal is useful for preparing a cache, but **is not an absolute guarantee** that every build goal, profile, or extension will run offline: some dependencies are resolved only during a specific goal, profile, plugin execution, or runtime environment.
 
-Nếu muốn benchmark **cold download**, đừng chạy `go-offline` trên repo thử nghiệm **trước lượt cold**, vì nó đã warm repo và làm hỏng phép so sánh. Có thể dùng `go-offline` trong một **nghiên cứu khác** về chiến lược prefetch cache của CI, hoặc để chuẩn bị môi trường offline.
+If you want to benchmark **cold downloads**, do not run `go-offline` on the test repo **before the cold run**, because it warms the repo and invalidates the comparison. You can use `go-offline` in a **separate study** of CI cache prefetch strategies or to prepare an offline environment.
 
-## 13. -U, SNAPSHOT, updatePolicy và cache freshness
+## 13. `-U`, SNAPSHOTs, `updatePolicy`, and Cache Freshness
 
-Maven CLI `-U`/`--update-snapshots` có thể ép kiểm tra remote về missing releases/updated snapshots. SNAPSHOT versions có thể được deploy nhiều lần và remote metadata/updatePolicy quyết định khi nào Maven hỏi lại. Vì vậy một repo đã “warm” nhưng dùng SNAPSHOT vẫn có thể thực hiện network I/O.
+Maven CLI `-U`/`--update-snapshots` forces checking remotes for missing releases and updated snapshots. SNAPSHOT versions may be redeployed repeatedly, and remote metadata/`updatePolicy` governs when Maven checks again. Thus, even a "warm" repo using SNAPSHOTs can still perform network I/O.
 
-Để benchmark tác động **cache artifact download cơ bản**, ví dụ sử dụng **version cố định dạng release** của Commons Lang/JUnit/plugins. Không bật `-U` riêng cho cold hoặc warm. Với dự án dùng SNAPSHOT/metadata động, ghi rõ:
+To benchmark **basic artifact download caching**, this example uses **fixed release versions** for Commons Lang, JUnit, and plugins. Do not enable `-U` exclusively on either cold or warm runs. For projects using SNAPSHOTs or dynamic metadata, document:
 
-- Có artifact SNAPSHOT nào?
-- Remote updatePolicy hiện hành?
-- Có `-U` hay `-nsu` hay không?
-- Có metadata/POM được update ngoài ý muốn không?
-- Mirror/server có cache policy thế nào?
+- Which SNAPSHOT artifacts exist?
+- What is the active remote `updatePolicy`?
+- Were `-U` or `-nsu` passed?
+- Could metadata or POMs have been updated unexpectedly?
+- What caching policy does the mirror/server use?
 
-**Chọn một thử nghiệm riêng** nếu muốn đo “warm cache + kiểm tra cập nhật SNAPSHOT” hoặc “dependency update latency”. Không pha lẫn với cold/warm baseline.
+**Run a separate experiment** if you want to measure "warm cache + SNAPSHOT update checks" or "dependency update latency." Never mix it into the cold/warm baseline.
 
-## 14. Cache phụ thuộc và build incrementality là hai vấn đề khác nhau
+## 14. Dependency Caching and Build Incrementality Are Two Different Problems
 
-So sánh:
+Compare:
 
 ```bash
 mvn clean verify
 mvn clean verify
 ```
 
-và:
+against:
 
 ```bash
 mvn verify
 mvn verify
 ```
 
-Khác nhau ở chỗ cặp thứ hai có thể giữ lại `target/classes`, processed resources và test outputs. Maven compiler/plugin/test behavior có thể dùng một số kiểm tra up-to-date, song mức incremental thực tế phụ thuộc plugin/version/configuration. Dòng `mvn verify` không tự có nghĩa Java compile/test được bỏ qua hoàn toàn.
+They differ because the second pair can retain `target/classes`, processed resources, and test outputs. Maven compiler, plugin, and test behavior may apply up-to-date checks, though actual incrementality depends on the plugin, version, and configuration. Running `mvn verify` does not automatically mean Java compilation or tests are skipped completely.
 
-Để đo hiệu quả của local artifact cache, **luôn giữ `clean verify` ở cả hai lượt**, khi đó code vẫn được compile/test/package. Nếu mục tiêu tối ưu iteration development, đo thêm một bảng riêng cho incremental build và ghi rõ source files có thay đổi hay không.
+To measure the effectiveness of the local artifact cache, **always keep `clean verify` on both runs** so code is still compiled, tested, and packaged. If your goal is optimizing the developer iteration loop, measure a separate table for incremental builds and note whether source files changed.
 
-| Benchmark | Câu hỏi | Lệnh hai phía |
+| Benchmark | Question | Commands on Both Sides |
 | --- | --- | --- |
-| Dependency cache | Download/resolution có làm cold chậm? | `clean verify` vs `clean verify` |
-| Incremental build | Giữ `target` có giảm công việc? | `verify` sau một build vs `verify` tiếp |
-| Compile-only | Test workload ảnh hưởng bao nhiêu? | Đo cùng mục tiêu phase, tách thí nghiệm |
-| Offline readiness | Có thể build không cần network? | Warm cache rồi `-o clean verify` |
-| Multi-module selection | Chỉ build module liên quan có nhanh hơn? | `-pl/-am` theo graph, khác phạm vi workload |
-| Parallelism | `-T` có giảm elapsed time? | Cùng cache state, cùng workload, thread count khác |
+| Dependency cache | Do downloads/resolution slow cold runs? | `clean verify` vs. `clean verify` |
+| Incremental build | Does keeping `target` reduce work? | `verify` after a build vs. next `verify` |
+| Compile-only | How much does the test workload weigh? | Compare identical target phases in a separate experiment |
+| Offline readiness | Can it build without a network? | Warm cache then `-o clean verify` |
+| Multi-module selection | Is building only related modules faster? | `-pl/-am` per graph, different workload scope |
+| Parallelism | Does `-T` reduce elapsed time? | Same cache state, same workload, varying thread count |
 
-Không tự coi `-DskipTests`, `-Dmaven.test.skip` hoặc `-T4` là cách “warm cache” — chúng thay công việc/phân phối CPU.
+Do not treat `-DskipTests`, `-Dmaven.test.skip`, or `-T4` as ways to "warm the cache"—they alter the work performed or CPU scheduling.
 
-## 15. Vì sao không nên xóa ~/.m2/repository để làm benchmark?
+## 15. Why Shouldn't You Delete `~/.m2/repository` to Benchmark?
 
-Một người dùng có thể có hàng GB dependencies, project-local installed artifacts, plugin metadata và private packages trong local Maven repository. Xóa toàn bộ kho để đo cold build:
+A user may have gigabytes of dependencies, locally installed project artifacts, plugin metadata, and private packages in the local Maven repository. Deleting the whole repository to time a cold build:
 
-- Gây mất cache của **nhiều project khác**.
-- Gây downloads lớn, tăng tải lên corporate repository manager.
-- Có thể làm mất artifacts do `mvn install` mà chưa được deploy ở đâu.
-- Làm developer hoặc CI jobs khác chậm đi.
-- Không bảo đảm “cold toàn hệ thống” vì OS/Maven Wrapper/network caches vẫn còn.
-- Gây rủi ro khi nhiều Maven processes đồng thời dùng cùng local repo.
+- Wipes caches for **many other projects**.
+- Forces massive re-downloads and adds load to corporate repository managers.
+- Can destroy artifacts installed via `mvn install` that were never deployed elsewhere.
+- Slows down other developer tasks or CI jobs.
+- Still does not guarantee a "system-wide cold state" because OS, Maven Wrapper, and network caches remain.
+- Risks corruption if concurrent Maven processes share the same local repo.
 
-**Cách đúng:** tạo **một local repository riêng, mới/trống**, trỏ nó qua `-Dmaven.repo.local`, thử trên đó và chỉ dọn directory thử nghiệm do chính workflow tạo ra. Đừng can thiệp default cache của người khác. Trong CI, hãy dùng unique directory hoặc cache policy được vận hành có kiểm soát.
+**Correct approach:** create **an isolated, fresh/empty local repository**, point to it via `-Dmaven.repo.local`, test against it, and clean up only the test directory created by your workflow. Never tamper with someone else's default cache. In CI, use a unique directory or controlled cache policy.
 
-## 16. Cache strategy cho CI
+## 16. Cache Strategy for CI
 
-Các CI platforms thường cho phép lưu cache Maven local repository giữa những jobs/runs. Ý tưởng:
+CI platforms commonly allow caching the Maven local repository across jobs/runs. Concept:
 
 ```text
-Checkout source tại commit N
+Checkout source at commit N
           |
           v
-Khôi phục cache Maven theo key/policy
+Restore Maven cache by key/policy
           |
           v
 Maven clean verify
           |
           v
-Lưu test reports/artifacts
+Save test reports/artifacts
           |
           v
-Lưu cache Maven (nếu policy cho phép)
+Save Maven cache (if policy allows)
 ```
 
-Điều quan trọng là **cache không thay thế artifact provenance hoặc QA**. Dù cache hit, CI vẫn phải compile/test đúng commit.
+Crucially, **caching never replaces artifact provenance or QA**. Even on a cache hit, CI must still compile and test the exact commit.
 
-### 16.1. Cache key nên xét gì?
+### 16.1. What Should the Cache Key Consider?
 
-| Chiều | Vì sao có thể quan trọng |
+| Dimension | Why It Can Matter |
 | --- | --- |
-| OS/CPU architecture | Native/classifier artifacts có thể khác |
-| JDK major/vendor khi có native/toolchain deps | Classifier và plugin compatibility có thể khác |
-| Maven major/version | Resolver/plugin behavior và layout có thể thay |
-| POM/parent/BOM/lockfiles | Tập dependency và plugins thay đổi |
-| Active profiles | Dependencies có thể khác |
-| settings/mirror namespace | Private artifacts và nguồn tải khác |
-| Snapshot/update policy | Cache có thể stale, không dùng như immutable release |
-| Security boundary | Không tái sử dụng private artifact của dự án/tài khoản khác |
+| OS/CPU architecture | Native/classifier artifacts can differ |
+| JDK major/vendor when native/toolchain deps exist | Classifiers and plugin compatibility can differ |
+| Maven major/version | Resolver/plugin behavior and layout can change |
+| POM/parent/BOM/lockfiles | Set of dependencies and plugins changes |
+| Active profiles | Resolved dependencies can change |
+| Settings/mirror namespace | Private artifacts and download sources differ |
+| Snapshot/update policy | Cache can go stale; not immutable like releases |
+| Security boundary | Do not reuse private artifacts across projects/accounts |
 
-Không nhất thiết mỗi lần `pom.xml` đổi là phải bỏ toàn bộ cache; Maven Resolver vẫn có thể dùng các artifact version cũ hợp lệ và chỉ tải phần thiếu. Cache key có thể chọn chiến lược **strict** hoặc **prefix/fallback**, theo mức độ tin cậy và nguy cơ stale.
+You do not necessarily need to discard the entire cache on every `pom.xml` edit; Maven Resolver can still reuse valid existing artifact versions and download only what is missing. Cache keys can adopt a **strict** or **prefix/fallback** strategy depending on trust requirements and staleness risk.
 
-### 16.2. Cache Maven an toàn
+### 16.2. Safe Maven Caching
 
-- Không cache secrets trong `settings.xml`, token/cert private hoặc logs chứa credentials.
-- Không dùng chung cache ghi được giữa các job không tin cậy nếu có nguy cơ artifact poisoning.
-- Giới hạn quyền đọc/ghi và scope của private dependencies.
-- Xử lý repository manager/certificate update thay vì vô hiệu TLS validation.
-- Không mặc định tin SHA-256 của local cache bằng artifact remote nếu provenance yêu cầu mạnh: cần verify repository/checksum/signature theo policy.
-- Chống cache restore thành nguồn supply-chain không kiểm soát.
-- Nếu nhiều job dùng chung một local repository thực, phải lưu ý file locking/concurrent Maven Resolver; ưu tiên một cache snapshot restore riêng cho mỗi job thay vì cùng thao tác vào một thư mục writable.
+- Never cache secrets from `settings.xml`, tokens/private certificates, or logs containing credentials.
+- Never share a writable cache across untrusted jobs if artifact poisoning is a risk.
+- Restrict read/write permissions and scope for private dependencies.
+- Handle repository manager/certificate updates properly instead of disabling TLS validation.
+- Do not assume a local cache entry's SHA-256 equals the remote artifact when strong provenance is required: verify repository/checksums/signatures per policy.
+- Guard cache restoration against becoming an unvetted supply-chain vector.
+- If multiple jobs share a real local repository, account for file locking and concurrent Maven Resolver access; prefer restoring an isolated cache snapshot per job rather than writing concurrently to one shared writable folder.
 
-### 16.3. Cache hit không bằng test pass
+### 16.3. Cache Hit Does Not Equal Test Pass
 
-Một job có cache hit có thể vẫn fail vì Java source sai, flaky tests, missing configuration, stale SNAPSHOT, dependency conflict hoặc repository permissions. CI chỉ nên promote artifact khi Maven exit code/test reports đạt chính sách.
+A job with a cache hit can still fail because of broken Java code, flaky tests, missing configuration, stale SNAPSHOTs, dependency conflicts, or repository permission issues. CI must only promote artifacts when Maven's exit code and test reports satisfy policy.
 
-### 16.4. Tối ưu chi phí thực tế
+### 16.4. Optimizing Actual End-to-End Cost
 
-Đôi khi việc upload/download cache artifact qua CI cache service còn **chậm hơn** truy cập một repository manager nội bộ nhanh. Để quyết định, so:
+Sometimes uploading and downloading cached artifacts through a CI cache service is **slower** than fetching from a fast internal repository manager. To decide, compare:
 
-1. Thời gian restore cache.
-2. Thời gian Maven build.
-3. Thời gian save cache.
-4. Dung lượng cache và chi phí truyền tải.
-5. Cache hit rate và tần suất eviction.
-6. Mức độ ổn định/quyền truy cập remote repository.
+1. Cache restore time.
+2. Maven build time.
+3. Cache save time.
+4. Cache size and transfer cost.
+5. Cache hit rate and eviction frequency.
+6. Reliability and access controls of the remote repository.
 
-**Thời gian pipeline tổng** mới là chỉ số giá trị kinh doanh; không chỉ nhìn `mvn verify` sau khi cache đã được restore.
+**Total pipeline duration** is the metric that delivers business value—not just `mvn verify` after the cache has already been restored.
 
-## 17. Hai loại elapsed time cần phân biệt
+## 17. Two Kinds of Elapsed Time to Distinguish
 
-Maven thường in một dòng `Total time`, còn Python script đo từ lúc khởi động Maven command đến khi process kết thúc.
+Maven typically prints a `Total time` line, whereas the Python script measures from launching the Maven command until the process exits.
 
-- **External wall-clock**: gồm shell/launcher/JVM startup, xử lý Maven goals và process shutdown.
-- **Maven internal Total time**: Maven đo phần do nó quản lý; không nhất thiết gồm toàn bộ launcher overhead.
-- **CPU time**: tổng thời gian CPU của process(es), không đồng nhất với elapsed wall-clock.
-- **Download elapsed**: phụ thuộc network latency, transfer sizes, TLS/proxy và metadata calls.
+- **External wall-clock:** includes shell, launcher, JVM startup, Maven goal execution, and process teardown.
+- **Maven internal Total time:** measures the portion Maven manages; does not necessarily cover full launcher overhead.
+- **CPU time:** total CPU time consumed by the process(es), not identical to elapsed wall-clock time.
+- **Download elapsed:** depends on network latency, transfer sizes, TLS/proxy, and metadata calls.
 
-Đừng trộn số `real` từ `time`, `TotalSeconds` từ PowerShell và Maven `Total time` vào một chart mà không ghi rõ loại metric. Để benchmark cặp, script sử dụng **một loại metric nhất quán: external monotonic elapsed seconds**.
+Do not mix `real` from `time`, `TotalSeconds` from PowerShell, and Maven's `Total time` in a single chart without labeling the metric type. For paired benchmarks, the script uses **one consistent metric: external monotonic elapsed seconds**.
 
-### 17.1. Median, chênh lệch và bất định
+### 17.1. Median, Difference, and Uncertainty
 
-Có thể báo:
+You can report:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| N cặp | Số cold/warm pairs chạy hoàn chỉnh |
-| Median cold | Trung vị wall-clock của các cold runs |
-| Median warm | Trung vị wall-clock của các warm runs |
-| Median paired reduction | Trung vị phần trăm giảm trong từng cặp |
-| Min/max hoặc IQR | Độ dao động kết quả nếu có nhiều lần đo |
-| Failures/missing tests | Loại samples không hợp lệ, không đưa vào thống kê |
+| N pairs | Number of completed cold/warm pairs |
+| Median cold | Wall-clock median of cold runs |
+| Median warm | Wall-clock median of warm runs |
+| Median paired reduction | Median of per-pair percentage reductions |
+| Min/max or IQR | Result spread across multiple runs |
+| Failures/missing tests | Invalid samples excluded from statistics |
 | Environment | JDK/Maven, OS, source commit, mirror/network |
 
-Một vài lượt benchmark không đủ để đưa ra cam kết SLA; dùng như phép chẩn đoán. Nếu kết quả có outlier lớn do lỗi remote/CI queue, ghi nhận nguyên nhân và đo lại theo protocol, không âm thầm loại sample bất lợi.
+A handful of benchmark runs are not enough to commit to an SLA; treat them as diagnostics. If a large outlier occurs due to a remote outage or CI queue spike, document the cause and re-measure per protocol rather than silently discarding unfavorable samples.
 
-## 18. Kiểm nguồn tải khi đọc Maven logs
+## 18. Checking Download Sources When Reading Maven Logs
 
-Trong cold repo, Maven có thể ghi:
+With a cold repo, Maven may print:
 
 ```text
 Downloading from ...
 Downloaded from ...
 ```
 
-Đây là **kiểu dòng log minh họa**, không phải bằng chứng mọi artifact đều được tải từ cùng một URL. Maven có thể dùng mirror từ `settings.xml`, repository manager, remote HTTP cache hoặc internal proxy.
+This is an **illustrative log pattern**, not proof that every artifact came from the same URL. Maven may be using a mirror from `settings.xml`, a repository manager, a remote HTTP cache, or an internal proxy.
 
-Đối với benchmark production:
+For production benchmarks:
 
-- Ghi mirror/repository ID và trạng thái network.
-- Không log credentials hoặc dùng `-X` một cách bừa bãi trong CI public.
-- Kiểm Maven update policies và SNAPSHOTs.
-- Nếu cần download count/bytes chính xác, dùng Maven transfer listener/repository manager metrics có kiểm soát.
-- Không coi việc log không hiện transfer progress khi có `-ntp` là bằng chứng tuyệt đối không có remote requests: `-ntp` tắt **progress**, không cấm network.
+- Record the mirror/repository ID and network conditions.
+- Never log credentials or blindly run `-X` in public CI logs.
+- Check Maven update policies and SNAPSHOTs.
+- If exact download counts or byte totals are needed, use a controlled Maven transfer listener or repository manager metrics.
+- Do not treat the absence of transfer progress bars under `-ntp` as proof of zero remote requests: `-ntp` hides **progress**, not network activity.
 
-Nếu cold build rất chậm vì một repository endpoint lỗi rồi fallback sang endpoint khác, đây là vấn đề mirror/repository health, không chỉ “Maven chậm”.
+If a cold build is slow because one repository endpoint times out and falls back to another, that is a mirror/repository health issue rather than simply "Maven is slow."
 
-## 19. Quyết định tối ưu hóa dựa trên kết quả
+## 19. Making Optimization Decisions Based on Results
 
-### 19.1. Cold chậm hơn warm rất nhiều
+### 19.1. Cold Is Much Slower Than Warm
 
-Các hướng cần xem:
+Areas to inspect:
 
-- Dùng repository manager/mirror gần CI runners.
-- Tránh tải lại dependencies/plugins cho mỗi job khi cache restore là an toàn và hiệu quả.
-- Pin plugin/dependency versions, tránh version ranges không cần thiết.
-- Kiểm các transitive dependencies và plugin graphs không cần.
-- Tối ưu repository availability/TLS/proxy/DNS.
-- Với job ngắn, xem tổng restore+build+save cost trước khi dùng cache service.
+- Use a repository manager/mirror close to CI runners.
+- Avoid re-downloading dependencies/plugins on every job when cache restore is safe and faster.
+- Pin plugin/dependency versions and avoid unnecessary version ranges.
+- Audit unnecessary transitive dependencies and plugin graphs.
+- Improve repository availability, TLS, proxy, and DNS latency.
+- For short jobs, weigh total restore + build + save cost before enabling a cache service.
 
-**Không cắt tests hoặc tắt checksum/TLS validation** để làm benchmark trông nhanh hơn.
+**Never remove tests or disable checksum/TLS validation** just to make benchmark numbers look faster.
 
-### 19.2. Cold gần bằng warm
+### 19.2. Cold Is Nearly Equal to Warm
 
-Có thể vì tests/compilation chiếm phần lớn; remote mirror quá nhanh; project ít dependencies; hoặc local OS cache/network conditions khiến chênh lệch khó quan sát. Khi đó cần đo chi tiết:
+This can happen because tests/compilation dominate runtime, the remote mirror is very fast, the project has few dependencies, or local OS caching/network conditions mask the difference. Measure in finer detail:
 
-- Thời gian Maven goals/plugins.
-- Thời gian test suites (Surefire XML).
-- Compilation/Javac và annotation processing.
-- File I/O và compiler daemon/tooling (nếu có).
-- Xác minh cold repo thật sự trống trước lượt đầu.
-- Kiểm `settings.xml`/mirrors và Maven wrapper bootstrap.
+- Per-goal/plugin Maven durations.
+- Test suite durations (Surefire XML).
+- Compilation/`javac` and annotation processing.
+- File I/O and compiler daemons/tooling (if used).
+- Verify the cold repo was genuinely empty before the first run.
+- Check `settings.xml`/mirrors and Maven Wrapper bootstrap.
 
-**Không kết luận cache Maven vô dụng** chỉ vì một project mẫu nhỏ có chênh lệch thấp.
+**Do not conclude the Maven cache is useless** simply because a small sample project shows a minor difference.
 
-### 19.3. Warm chậm hơn cold
+### 19.3. Warm Is Slower Than Cold
 
-Có thể do noise, OS scheduling, antivirus scan, JVM/GC, snapshot update, thread contention hoặc network metadata. Cần:
+Possible causes include noise, OS scheduling, antivirus scans, JVM/GC, snapshot updates, thread contention, or network metadata checks. You should:
 
-1. Lặp thêm cặp samples.
-2. Xem Maven logs/error/repository requests.
-3. Xác nhận tất cả lệnh dùng đúng repo/flags/JDK.
-4. Kiểm Surefire test count và POM/profile không đổi.
-5. Xem máy có bị CPU throttling, memory pressure hoặc I/O contention.
-6. Tránh sửa số đo để cho ra “warm luôn nhanh”.
+1. Repeat additional sample pairs.
+2. Inspect Maven logs, errors, and repository requests.
+3. Confirm every command used the intended repo, flags, and JDK.
+4. Confirm Surefire test counts, POMs, and profiles did not change.
+5. Check the host for CPU throttling, memory pressure, or I/O contention.
+6. Avoid massaging numbers so that "warm always wins."
 
-Một quan sát âm vẫn là kết quả cần được giữ nguyên trong báo cáo.
+A negative observation is still a valid finding that must remain in the report.
 
-## 20. Multi-module builds: một reactor có thể che việc tải dependency
+## 20. Multi-Module Builds: A Reactor Can Mask Dependency Downloads
 
-Trong Maven Reactor nhiều module, Maven có thể resolve một module artifact từ **reactor project** đang được build thay vì tải nó từ local repository. Khi đó, cold/warm local artifact cache vẫn ảnh hưởng các third-party dependencies và plugins, nhưng **không thể mặc định xem mọi inter-module dependency là network download**.
+In a multi-module Maven Reactor, Maven can resolve a sibling module artifact from the **reactor project** currently being built rather than downloading it from the local repository. Cold vs. warm local artifact caches still affect third-party dependencies and plugins, but **inter-module dependencies must not be assumed to be network downloads**.
 
-Khi đo multi-module:
+When measuring multi-module builds:
 
 ```bash
 mvn -B -ntp clean verify
 ```
 
-phải chạy từ **cùng aggregator root** và cùng active profiles ở hai phía. Không chạy cold cho toàn Reactor nhưng warm chỉ một module:
+must be run from the **same aggregator root** with identical active profiles on both sides. Do not run cold across the entire Reactor and warm on a single module:
 
 ```bash
 mvn -B -ntp -pl :app -am clean verify
 ```
 
-rồi quy chênh lệch cho cache, vì bạn đã thay số module và số tests thực thi. `-pl`, `-am`, `-amd`, `-rf` là các lựa chọn **Reactor scope**, không phải tùy chọn warm/cold.
+and attribute the difference to caching, because you altered the number of modules and tests executed. `-pl`, `-am`, `-amd`, and `-rf` are **Reactor scope** selectors, not cold/warm switches.
 
-Dùng effective POM và dependency tree để xác nhận workload và versions, rồi ghi số modules/tests được build ở mỗi run. Nếu muốn benchmark incremental reactor selection, làm một experiment riêng.
+Use effective POM and `dependency:tree` to verify workload and versions, and record how many modules and tests ran in each run. If you want to benchmark selective reactor builds, run that as a separate experiment.
 
-## 21. Dùng build cache cho artifact không đồng nghĩa local Maven dependency cache
+## 21. Build Output Caching Is Not the Same as Local Maven Dependency Caching
 
-Một số build tools/plugins có **build output cache** hoặc remote cache cho results của tasks/compilation/tests. Maven local repository trong bài này chủ yếu cache **artifact dependencies và plugin distribution**, không mặc nhiên cache kết quả compile của project.
+Some build tools and plugins offer a **build output cache** or remote cache for task, compilation, or test results. The Maven local repository discussed here primarily caches **artifact dependencies and plugin distributions**, not compilation outputs of the current project by default.
 
-Phân biệt:
+Distinguish them:
 
-| Loại cache | Cái gì được tái sử dụng? | Ví dụ |
+| Cache Type | What Is Reused? | Example |
 | --- | --- | --- |
 | Maven local repository | Downloaded/installed JARs, POMs, plugins | `.m2/repository` |
-| Maven Wrapper distribution cache | Maven binary distribution | `.m2/wrapper/dists` hoặc nơi tương đương |
-| Project build outputs | Compiled classes, test outputs, JAR trong target | `target/` |
-| OS filesystem cache | Disk pages và metadata hot | Do hệ điều hành quản lý |
-| CI cache service | Archived/restored folder do CI config chọn | Maven repo cache snapshot |
-| Build tool output cache | Task outputs có thể reuse | Chỉ khi có giải pháp/plugin cụ thể |
+| Maven Wrapper distribution cache | Maven binary distribution | `.m2/wrapper/dists` or equivalent |
+| Project build outputs | Compiled classes, test outputs, JARs in `target` | `target/` |
+| OS filesystem cache | Hot disk pages and metadata | Managed by the OS |
+| CI cache service | Archived/restored folder chosen by CI config | Maven repo cache snapshot |
+| Build tool output cache | Reusable task outputs | Only when a specific solution/plugin is enabled |
 
-Khi một nhóm nói “Maven warm build nhanh”, cần hỏi họ **đã warm loại cache nào**. Thí nghiệm A/B của bài tập chỉ đổi **trạng thái Maven local artifact repo**, đồng thời dùng `clean verify` để giữ khối lượng compile/test theo khả năng kiểm soát.
+When a team says "Maven warm builds are fast," ask **which cache was warmed**. This exercise's A/B test varies **only the Maven local artifact repository state**, while using `clean verify` to hold compilation and testing work steady.
 
-## 22. Lỗi thường gặp và khắc phục
+## 22. Common Issues and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Cold build không download gì | Repo không trống, dùng sai `maven.repo.local` | In absolute repo path và kiểm cách gọi Maven |
-| Warm vẫn download nhiều | SNAPSHOT/update policy, artifact mới, metadata | Kiểm profiles, `-U`, repo logs |
-| `mvn clean` nhưng không “cold” | Clean chỉ dọn project target | Dùng local repo riêng mới |
-| `-o` fail dù warm online pass | Chưa cache đủ plugin/dependency/report artifact | Kiểm missing GAV, làm warm đúng goals |
-| Benchmark có thời gian cực lớn lần đầu | Wrapper bootstrap, JDK/Maven download | Chạy Maven `-version` trước đo |
-| Script báo test count sai | Surefire không chạy đủ, đổi test names/config | Xem TEST XML và Maven exit code |
-| Script báo JAR size khác | Project output không ổn định hoặc đã sửa source | Xem POM, commit, jar contents |
-| Windows benchmark không chạy | `mvn` không trên PATH, quoting repo path sai | Dùng `mvnw.cmd`, kiểm `mvn -version` |
-| Linux benchmark permission denied | `mvnw` thiếu executable bit | Kiểm git mode/permission của Wrapper |
-| Maven 401/403/PKIX | Credentials, proxy/TLS/mirror | So settings và repository policy |
-| Cold hàng loạt làm nghẽn proxy | N cặp cùng tải plugins từ remote | Giảm N theo policy, dùng test mirror |
-| CI cache hit nhưng verify fail | Build logic/tests sai, cache stale | Giữ QA gate độc lập |
-| Maven báo thiếu transitive dependency | POM/remote artifact/version không resolve | Xem effective POM và repo logs |
-| `-ntp` không hiện progress | Flag cố ý ẩn thanh tiến độ | Không suy ra “không có mạng” |
-| Warm > cold | Scheduler/OS cache/SNAPSHOT/check metadata | Đo nhiều cặp, xem logs |
-| Profile khác giữa runs | `.mvn/maven.config`, settings hoặc `-P` | So command/effective POM |
-| JDK khác giữa runs | JAVA_HOME/runner JRE khác | So `mvn -version` |
-| Compile nhanh do bỏ test | Một bên có `-DskipTests` | So flags và Surefire XML |
-| Repo nhiều installed artifacts | Local repo không còn là chỉ download cache | Cần isolated cold repo |
-| Cache service restore tốn nhiều phút | Cache archive lớn, WAN xa | Đo tổng pipeline time |
-| Offline warm pass nhưng cold online fail | Repository outage/network auth | Không coi là so sánh hiệu năng công bằng |
-| Multi-module warm build ít modules | `-pl`/`-am` khác nhau | Giữ Reactor selection như nhau |
-| Maven plugin bất ngờ đổi version | Không pin plugin hoặc dynamic ranges | Xem effective POM/plugin resolution |
-| Thời gian CPU khác elapsed | Dùng `user`/`sys` thay wall-clock | Dùng `perf_counter` / `real` |
-| Xóa toàn bộ `.m2` làm hỏng dự án khác | Xóa cache toàn máy | Chỉ dùng/dọn repo thử nghiệm |
+| Cold build downloads nothing | Repo was not empty, wrong `maven.repo.local` | Print absolute repo path and verify Maven invocation |
+| Warm still downloads heavily | SNAPSHOT/update policy, new artifacts, metadata | Check profiles, `-U`, repo logs |
+| `mvn clean` is not "cold" | Clean only deletes project `target` | Use a fresh isolated local repo |
+| `-o` fails even though warm online passed | Missing plugin/dependency/report artifact in cache | Inspect missing GAV, warm with exact goals |
+| Huge first-run duration in benchmark | Wrapper bootstrap, JDK/Maven download | Run Maven `-version` before timing |
+| Script reports wrong test count | Surefire skipped tests or test names/config changed | Inspect TEST XML and Maven exit code |
+| Script reports differing JAR sizes | Non-deterministic output or edited source | Inspect POM, commit, and JAR contents |
+| Windows benchmark fails to run | `mvn` not on PATH, bad repo path quoting | Use `mvnw.cmd`, check `mvn -version` |
+| Linux benchmark permission denied | `mvnw` lacks executable bit | Check git file mode/permissions on Wrapper |
+| Maven 401/403/PKIX | Credentials, proxy/TLS/mirror issue | Check settings and repository policies |
+| Batch cold runs overload proxy | N pairs concurrently pulling plugins remotely | Reduce N per policy, use test mirror |
+| CI cache hit yet `verify` fails | Broken build logic/tests, stale cache | Keep QA gates independent |
+| Maven reports missing transitive dependency | Unresolved POM/remote artifact/version | Inspect effective POM and repo logs |
+| `-ntp` shows no progress | Flag intentionally hides progress bars | Do not infer "no network used" |
+| Warm > cold | Scheduler/OS cache/SNAPSHOT/metadata checks | Measure more pairs, inspect logs |
+| Different profiles between runs | `.mvn/maven.config`, settings, or `-P` | Compare command and effective POM |
+| Different JDK between runs | Different `JAVA_HOME`/runner JRE | Compare `mvn -version` |
+| Faster compile because tests were skipped | One side had `-DskipTests` | Compare flags and Surefire XML |
+| Repo full of installed artifacts | Local repo is no longer just a download cache | Use an isolated cold repo |
+| Cache service restore takes minutes | Large cache archive, distant WAN | Measure total pipeline time |
+| Offline warm passes while cold online fails | Repository outage/network auth | Not a valid performance comparison |
+| Multi-module warm builds fewer modules | Different `-pl`/`-am` | Keep Reactor selection identical |
+| Maven plugin version changes unexpectedly | Unpinned plugin or dynamic ranges | Inspect effective POM/plugin resolution |
+| CPU time differs from elapsed time | Using `user`/`sys` instead of wall-clock | Use `perf_counter` / `real` |
+| Deleting whole `.m2` breaks other projects | Wiped machine-wide cache | Only use and clean isolated test repos |
 
-## 23. Bài tự kiểm tra
+## 23. Self-Check Questions
 
-**Câu 1.** Vì sao `mvn clean verify` lần thứ hai không phải cold dependency build?
+**Q1.** Why is a second run of `mvn clean verify` not a cold dependency build?
 
-Vì `clean` dọn build output, không xóa Maven local artifact repository; dependencies/plugins đã tải vẫn được giữ.
+Because `clean` deletes build outputs, not the Maven local artifact repository; previously downloaded dependencies and plugins remain cached.
 
-**Câu 2.** Nếu lượt warm không dùng `clean` thì kết quả sai ở đâu?
+**Q2.** If the warm run omits `clean`, where does the comparison go wrong?
 
-Bạn đồng thời thay local repository state và giữ compiled/test output. Vì vậy phần giảm thời gian có thể do incremental build chứ không phải riêng dependency cache.
+You simultaneously change the local repository state and retain compiled/test outputs. Thus, part of the speedup may come from incremental builds rather than dependency caching alone.
 
-**Câu 3.** `-Dmaven.repo.local=...` có buộc Maven dùng một remote repository khác không?
+**Q3.** Does `-Dmaven.repo.local=...` force Maven to use a different remote repository?
 
-Không. Nó chọn đường dẫn local repository; remote repositories/mirrors còn phụ thuộc POM/settings.
+No. It selects the local repository path; remote repositories and mirrors still depend on POMs and settings.
 
-**Câu 4.** Vì sao không chạy `dependency:go-offline` trước cold benchmark?
+**Q4.** Why shouldn't you run `dependency:go-offline` right before a cold benchmark?
 
-Goal này tải dependencies/plugins để chuẩn bị cache, làm repo không còn trống trước lượt cold.
+That goal downloads dependencies and plugins to prime the cache, leaving the repo non-empty before the cold run.
 
-**Câu 5.** `-ntp` có nghĩa Maven không dùng mạng không?
+**Q5.** Does `-ntp` mean Maven uses no network?
 
-Không. Nó chỉ tắt hiển thị transfer progress. `-o` mới là tùy chọn offline.
+No. It only disables transfer progress output. `-o` is the offline flag.
 
-**Câu 6.** Có thể dùng `-o` ở warm rồi so trực tiếp với cold online không?
+**Q6.** Can you pass `-o` on the warm run and compare it directly with a cold online run?
 
-Không phải baseline A/B chuẩn vì chính sách network đã thay; offline readiness là thí nghiệm riêng.
+Not as a standard A/B baseline because the network policy changed; offline readiness is a separate experiment.
 
-**Câu 7.** Nếu cold 60 giây và warm 20 giây, tỷ lệ giảm elapsed trong cặp là bao nhiêu?
+**Q7.** If cold takes 60 seconds and warm takes 20 seconds, what is the paired elapsed reduction percentage?
 
-Theo công thức `(60-20)/60 × 100 = 66,7%` (làm tròn một chữ số). Đây chỉ là **phép toán minh họa**, không phải số benchmark thực của project mẫu.
+By the formula `(60 - 20) / 60 * 100 = 66.7%` (rounded to one decimal place). This is an **illustrative calculation**, not a real benchmark result of the sample project.
 
-**Câu 8.** Vì sao script đo kiểm cả Surefire XML?
+**Q8.** Why does the measurement script also inspect Surefire XML?
 
-Để tránh so thời gian giữa một build đã chạy đủ 4 tests và một build bị skip/fail; workload phải tương đương.
+To avoid comparing a build that ran all 4 tests against one that skipped or failed tests; the workload must be equivalent.
 
-**Câu 9.** Local repo warm có đảm bảo không còn network request không?
+**Q9.** Does a warm local repo guarantee zero network requests?
 
-Không. SNAPSHOT metadata, updatePolicy, missing artifacts hoặc profiles mới vẫn có thể gây network.
+No. SNAPSHOT metadata, `updatePolicy`, missing artifacts, or newly activated profiles can still trigger network calls.
 
-**Câu 10.** Có thể xóa toàn bộ `~/.m2/repository` để lấy số cold “chuẩn” không?
+**Q10.** Should you delete `~/.m2/repository` to get a "true" cold number?
 
-Không nên. Dùng repository riêng mới/trống an toàn và kiểm soát hơn, tránh mất artifacts của các dự án khác.
+No. Using a fresh, empty isolated repository is safer and more controlled, avoiding destroying artifacts for other projects.
 
-**Câu 11.** Khi cold nhanh hơn warm, phải làm gì?
+**Q11.** What should you do when cold is faster than warm?
 
-Giữ số liệu, lặp cặp samples và xem timing/network/CPU/cache/test consistency thay vì sửa kết quả để phù hợp giả định.
+Keep the data, run more sample pairs, and inspect timing, network, CPU, cache, and test consistency instead of doctoring results to match expectations.
 
-**Câu 12.** CI restore cache Maven có tự đảm bảo artifact phát hành tương thích không?
+**Q12.** Does CI restoring the Maven cache automatically guarantee a release artifact is compatible?
 
-Không. Vẫn cần compile/test/verification và quản lý artifact provenance, security, immutability.
+No. You still need compilation, testing, verification, and management of artifact provenance, security, and immutability.
 
-## 24. Checklist đo và báo cáo hiệu năng
+## 24. Performance Measurement and Reporting Checklist
 
-- [ ] Đã định nghĩa cold **Maven local artifact repository** chứ không phải “máy lạnh hoàn toàn”?
-- [ ] Thư mục cold repo mới và trống, không dùng repository mặc định của người khác?
-- [ ] Warm dùng lại đúng repo đã điền đầy ở cold?
-- [ ] JDK, Maven version, profiles, POM, commit, settings và mirror cố định?
-- [ ] Maven Wrapper bootstrap được thực hiện ngoài timing (nếu dùng Wrapper)?
-- [ ] Cả hai đều `clean verify`, không đổi `-o`, `-U`, `-T`, skip flags?
-- [ ] Dependencies và plugins có version cố định theo policy?
-- [ ] Đã đo wall-clock bằng cùng một clock/method?
-- [ ] Cả hai builds return code 0?
-- [ ] Surefire XML cho cùng số tests, failures/errors/skipped đạt QA?
-- [ ] Main JAR xuất hiện sau mỗi lượt, không bị đổi project source/POM?
-- [ ] Đã lặp ít nhất vài cặp thay vì dựa vào một run?
-- [ ] Báo median cold, median warm và paired reduction; lưu N và sự dao động?
-- [ ] Có ghi network/mirror/OS/CPU/memory/toolchain để hiểu giới hạn?
-- [ ] Snapshot/updatePolicy, plugin metadata và CI cache policy được ghi rõ?
-- [ ] Nếu có offline experiment, giữ riêng, không trộn vào cold/warm?
-- [ ] Nếu có incremental experiment, giữ riêng, không trộn với repo cache?
-- [ ] Không xóa global `.m2`, không làm rò credentials trong logs?
-- [ ] Chi phí restore/save CI cache được tính khi đánh giá tổng pipeline?
-- [ ] Kết luận ghi rõ giới hạn: local cache đóng góp, không quy toàn bộ chênh lệch cho Maven Resolver?
+- [ ] Defined cold as **Maven local artifact repository** cold, not "completely cold machine"?
+- [ ] Cold repo directory is fresh and empty, not someone else's default repository?
+- [ ] Warm run reuses the exact repo populated by the cold run?
+- [ ] JDK, Maven version, profiles, POM, commit, settings, and mirrors are held constant?
+- [ ] Maven Wrapper bootstrap is performed outside timing (if using the Wrapper)?
+- [ ] Both sides run `clean verify` without changing `-o`, `-U`, `-T`, or skip flags?
+- [ ] Dependencies and plugins have fixed versions per policy?
+- [ ] Wall-clock time is measured with the same clock and method?
+- [ ] Both builds return exit code 0?
+- [ ] Surefire XML confirms identical test counts with failures/errors/skipped meeting QA?
+- [ ] Main JAR exists after every run without altering project sources or POM?
+- [ ] Repeated at least several pairs instead of relying on a single run?
+- [ ] Reported median cold, median warm, and paired reduction along with N and variance?
+- [ ] Documented network/mirror/OS/CPU/memory/toolchain to establish boundaries?
+- [ ] Documented snapshot/`updatePolicy`, plugin metadata, and CI cache policies?
+- [ ] Kept any offline experiments separate rather than mixing them into cold/warm?
+- [ ] Kept any incremental experiments separate rather than mixing them with repo cache results?
+- [ ] Did not delete global `.m2` and did not leak credentials in logs?
+- [ ] Accounted for CI cache restore/save overhead when evaluating total pipeline duration?
+- [ ] Scoped conclusions accurately: local cache contributes, without attributing 100% of the difference solely to Maven Resolver?
 
-**Kết luận:** so sánh chính xác Maven dependency-cache performance cần hai lượt **`clean verify` cùng workload**, một lượt dùng local repo mới/trống và lượt sau dùng **chính repo đã được warm**; đo nhiều cặp, kiểm kết quả build/test, dùng external wall-clock và báo trung vị. `mvn clean` không làm local repository lạnh; `-o`, `-U`, incremental compile, Maven Wrapper bootstrap và CI cache restore là những biến khác phải tách riêng. Khi quan sát được dependency download là bottleneck, mới cân nhắc mirror/cache CI; khi không, tập trung vào compile, tests hoặc build configuration.
+**Conclusion:** accurately comparing Maven dependency-cache performance requires two **`clean verify` runs with identical workloads**, one using a fresh empty local repo and the next using **that same warmed repo**; measure multiple pairs, verify build/test outputs, use an external wall-clock timer, and report medians. `mvn clean` does not make the local repository cold; `-o`, `-U`, incremental compilation, Maven Wrapper bootstrap, and CI cache restore are distinct variables that must be isolated. Only when dependency downloads are shown to be a bottleneck should you focus on mirrors or CI caching; otherwise, focus on compilation, tests, or build configuration.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - [Apache Maven — Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories.html)
 - [Apache Maven — Local Repositories](https://maven.apache.org/repositories/local.html)

@@ -1,44 +1,44 @@
-# Biến thể và điểm mở rộng
+# Variants and Extension Points
 
-DSL (*Domain-Specific Language* – ngôn ngữ chuyên biệt theo miền) được thiết kế để diễn đạt công việc trong một miền vấn đề. Tuy nhiên, DSL không có một hình thức duy nhất. Có DSL dùng cú pháp văn bản riêng, có DSL được nhúng trong ngôn ngữ lập trình; có DSL mô tả kết quả mong muốn, có DSL mô tả từng bước thực hiện. Một số DSL có phạm vi rất hẹp, trong khi số khác phục vụ một hoạt động chung xuất hiện ở nhiều lĩnh vực.
+A DSL (*Domain-Specific Language*) is designed to express work within a problem domain. However, a DSL does not come in a single form. Some DSLs use custom textual syntax, while others are embedded in a programming language; some describe desired outcomes, while others describe step-by-step execution. Some DSLs have a very narrow scope, whereas others serve a general activity that appears across many fields.
 
-Khi tìm hiểu phạm vi miền, cần xem DSL theo hai khía cạnh liên quan: **biến thể** cho biết DSL được tổ chức và sử dụng theo cách nào; **điểm mở rộng** cho biết người dùng có thể bổ sung khái niệm, quy tắc hoặc khả năng mới vào DSL ở đâu và bằng cách nào.
+When examining domain scope, a DSL should be viewed along two related dimensions: **variants** indicate how the DSL is structured and used; **extension points** indicate where and how users can add new concepts, rules, or capabilities to the DSL.
 
-## 1. Các chiều phân loại DSL
+## 1. Dimensions for Classifying DSLs
 
-Các cách phân loại dưới đây mô tả những chiều thiết kế khác nhau. Chúng không phải các nhóm loại trừ lẫn nhau. Một DSL có thể đồng thời là DSL bên ngoài, dạng văn bản, khai báo và có cơ chế mở rộng bằng plugin.
+The classifications below describe different design dimensions. They are not mutually exclusive categories. A single DSL can simultaneously be external, textual, declarative, and extensible via plugins.
 
-### 1.1. Theo phạm vi miền: DSL dọc và DSL ngang
+### 1.1. By Domain Scope: Vertical DSLs and Horizontal DSLs
 
-**DSL dọc** (*vertical DSL*) tập trung vào một ngành hoặc một miền nghiệp vụ tương đối cụ thể. Từ vựng và quy tắc của nó phản ánh kiến thức chuyên môn trong miền đó.
+A **vertical DSL** focuses on a specific industry or business domain. Its vocabulary and rules reflect specialized knowledge in that domain.
 
-Ví dụ:
+Examples:
 
-- Ngôn ngữ mô tả hợp đồng bảo hiểm có thể có các khái niệm về hợp đồng, quyền lợi, phí và điều kiện chi trả.
-- Ngôn ngữ mô hình hóa quy trình sản xuất có thể mô tả dây chuyền, công đoạn, thiết bị và tiêu chuẩn chất lượng.
-- Ngôn ngữ mô tả giao dịch tài chính có thể biểu diễn lệnh, tài khoản, hạn mức và quy tắc quyết toán.
+- A language describing insurance contracts may include concepts for policies, benefits, premiums, and payout conditions.
+- A language modeling manufacturing workflows may describe production lines, stages, equipment, and quality standards.
+- A language describing financial transactions may express orders, accounts, limits, and settlement rules.
 
-DSL dọc có thể giúp chuyên gia nghiệp vụ diễn đạt quy tắc gần với cách họ hiểu công việc. Đổi lại, nó cần mô hình miền đủ chính xác và thường có phạm vi áp dụng hẹp hơn.
+A vertical DSL helps domain experts express rules close to how they understand their work. In return, it requires an accurate domain model and typically has a narrower applicability.
 
-**DSL ngang** (*horizontal DSL*) tập trung vào một loại hoạt động có thể xuất hiện trong nhiều ngành hoặc nhiều dự án. Ví dụ:
+A **horizontal DSL** focuses on a type of activity that can appear across many industries or projects. Examples:
 
-- SQL tập trung vào truy vấn và thao tác dữ liệu quan hệ, được dùng trong nhiều lĩnh vực.
-- Regex mô tả mẫu văn bản và được sử dụng trong nhiều loại ứng dụng.
-- Ngôn ngữ cấu hình build mô tả mục tiêu, phụ thuộc và tác vụ xây dựng phần mềm.
+- SQL focuses on querying and manipulating relational data and is used across many fields.
+- Regex describes text patterns and is used in many types of applications.
+- Build configuration languages describe targets, dependencies, and software build tasks.
 
-DSL ngang thường tái sử dụng được ở nhiều nơi vì nó tập trung vào một công việc chung. Tuy vậy, người dùng vẫn cần kết nối các khái niệm tổng quát của DSL với mô hình cụ thể của hệ thống.
+Horizontal DSLs are often reusable in many places because they center on a shared task. Even so, users still need to connect the DSL's general concepts to their system's specific model.
 
-Ranh giới dọc và ngang phụ thuộc vào cách xác định miền. Một DSL truy vấn có thể là ngang nếu xét trên nhiều ngành, nhưng lại là chuyên biệt nếu xét trong phạm vi một hệ quản trị dữ liệu cụ thể.
+The vertical/horizontal distinction depends on how the domain is scoped. A query DSL may be horizontal across industries, yet specialized within the scope of a specific database management system.
 
-### 1.2. Theo cách triển khai: DSL bên ngoài và DSL nhúng
+### 1.2. By Implementation Approach: External DSLs and Embedded DSLs
 
-**DSL bên ngoài** (*external DSL*) có cú pháp riêng, thường được lưu trong tệp hoặc nhập vào một công cụ chuyên biệt. Công cụ đó phân tích cú pháp, kiểm tra quy tắc rồi diễn giải hoặc chuyển đổi nội dung DSL.
+An **external DSL** has its own syntax, usually stored in files or entered into a dedicated tool. That tool parses syntax, validates rules, and interprets or translates the DSL content.
 
-Ví dụ, SQL có cú pháp truy vấn riêng và được hệ quản trị cơ sở dữ liệu phân tích. CSS có cú pháp khai báo quy tắc hiển thị và được trình duyệt xử lý. Người viết không cần biểu diễn các câu lệnh này bằng cú pháp của Java hay Python.
+For example, SQL has its own query syntax parsed by a database management system. CSS has declarative presentation syntax processed by browsers. Authors do not need to express these statements in Java or Python syntax.
 
-**DSL nhúng** (*embedded DSL* hoặc *internal DSL*) được xây dựng bên trong một ngôn ngữ chủ (*host language*). DSL tận dụng cú pháp, hàm, đối tượng, toán tử hoặc hệ kiểu của ngôn ngữ chủ để tạo cách diễn đạt gần với ngôn ngữ miền.
+An **embedded DSL** (or *internal DSL*) is built inside a *host language*. The DSL leverages the host language's syntax, functions, objects, operators, or type system to create notation close to the domain language.
 
-Ví dụ, một thư viện Kotlin có thể cung cấp DSL để khai báo tác vụ build:
+For example, a Kotlin library can provide a DSL to declare build tasks:
 
 ```kotlin
 tasks.register("packageApp") {
@@ -49,23 +49,23 @@ tasks.register("packageApp") {
 }
 ```
 
-Đoạn mã vẫn tuân theo cú pháp Kotlin, nhưng các tên như `tasks`, `dependsOn` và `doLast` tạo thành từ vựng hướng đến miền build. Gradle Kotlin DSL là một ví dụ về cách tổ chức DSL nhúng.
+The snippet still obeys Kotlin syntax, yet names like `tasks`, `dependsOn`, and `doLast` form a vocabulary oriented toward the build domain. Gradle Kotlin DSL is an example of organizing an embedded DSL.
 
-| Tiêu chí | DSL bên ngoài | DSL nhúng |
+| Criterion | External DSL | Embedded DSL |
 |---|---|---|
-| Cú pháp | Có thể thiết kế cú pháp riêng | Dựa trên cú pháp của ngôn ngữ chủ |
-| Phân tích | Thường cần parser hoặc công cụ riêng | Thường tận dụng parser và compiler của ngôn ngữ chủ |
-| Tích hợp | Cần cơ chế kết nối với chương trình và công cụ khác | Có thể gọi trực tiếp kiểu, hàm và thư viện của ngôn ngữ chủ |
-| Trải nghiệm | Có thể gần với ngôn ngữ nghiệp vụ hơn | Có thể hưởng lợi từ IDE, kiểm tra kiểu và gỡ lỗi của ngôn ngữ chủ |
-| Giới hạn | Phải xây dựng và duy trì cú pháp, công cụ riêng | Cú pháp bị giới hạn phần nào bởi ngôn ngữ chủ |
+| Syntax | Can design custom syntax | Based on the host language's syntax |
+| Parsing | Usually requires a custom parser or tool | Usually leverages the host language's parser and compiler |
+| Integration | Needs mechanisms to connect with external programs and tools | Can directly call host language types, functions, and libraries |
+| Experience | Can be closer to business language | Can benefit from the host language's IDE, type checking, and debugging |
+| Limitations | Must build and maintain custom syntax and tooling | Syntax is somewhat constrained by the host language |
 
-Không có lựa chọn luôn tốt hơn. DSL bên ngoài phù hợp khi cần cú pháp độc lập, dễ trao đổi giữa nhiều công cụ hoặc hướng đến người dùng không muốn viết bằng ngôn ngữ chủ. DSL nhúng phù hợp khi người dùng chủ yếu là lập trình viên và việc tích hợp với mã nguồn hiện có quan trọng.
+Neither choice is universally better. External DSLs fit when independent syntax is needed, easy exchange across multiple tools is desired, or target users do not want to write in a host language. Embedded DSLs fit when users are primarily programmers and integration with existing source code is important.
 
-### 1.3. Theo cách diễn đạt: khai báo và mệnh lệnh
+### 1.3. By Expression Style: Declarative and Imperative
 
-**DSL khai báo** (*declarative DSL*) mô tả trạng thái, kết quả hoặc quy tắc mong muốn. Công cụ thực thi chịu trách nhiệm quyết định các bước cần thiết để đạt kết quả đó.
+A **declarative DSL** describes desired state, outcomes, or rules. The execution engine is responsible for determining the steps needed to achieve that outcome.
 
-Ví dụ SQL:
+SQL example:
 
 ```sql
 SELECT name
@@ -73,51 +73,51 @@ FROM employees
 WHERE department = 'Engineering';
 ```
 
-Câu lệnh nêu dữ liệu cần lấy và điều kiện lọc. Người viết không phải chỉ rõ hệ quản trị cơ sở dữ liệu cần đọc từng trang dữ liệu theo thứ tự nào.
+The statement specifies the data to retrieve and the filter condition. The author does not have to specify in what order the database engine must scan individual data pages.
 
-**DSL mệnh lệnh** (*imperative DSL*) mô tả các bước hoặc hành động cần thực hiện theo trình tự. Ví dụ, một DSL tự động hóa có thể cho phép khai báo lần lượt các bước tải dữ liệu, kiểm tra, chuyển đổi và lưu kết quả.
+An **imperative DSL** describes steps or actions to execute in sequence. For example, an automation DSL might allow declaring sequential steps to load data, validate, transform, and save results.
 
-Một DSL cũng có thể pha trộn hai phong cách. Tệp cấu hình có thể khai báo trạng thái mong muốn, trong khi phần mở rộng cho phép viết các bước xử lý cụ thể. Vì vậy, nên xem khai báo và mệnh lệnh là một chiều thiết kế thay vì kết luận chỉ dựa trên tên gọi của ngôn ngữ.
+A DSL can also blend both styles. A configuration file may declare desired state, while extensions allow writing concrete processing steps. Therefore, declarative and imperative should be viewed as a design spectrum rather than a conclusion drawn solely from a language's label.
 
-### 1.4. Theo cách tương tác: văn bản và trực quan
+### 1.4. By Interaction Mode: Textual and Visual
 
-**DSL dạng văn bản** biểu diễn chương trình bằng ký tự, từ khóa, biểu thức và cấu trúc văn bản. SQL, CSS, regex và HCL là các ví dụ quen thuộc. Văn bản thuận tiện cho quản lý phiên bản, tìm kiếm, so sánh thay đổi và tự động sinh nội dung.
+A **textual DSL** represents programs using characters, keywords, expressions, and text structures. SQL, CSS, regex, and HCL are familiar examples. Text is convenient for version control, searching, diffing changes, and automated generation.
 
-**DSL trực quan** (*visual DSL*) biểu diễn mô hình bằng sơ đồ, khối, nút hoặc kết nối. Người dùng có thể kéo thả các thành phần để mô tả luồng công việc, quy trình nghiệp vụ, mạch logic hoặc luồng dữ liệu.
+A **visual DSL** represents models using diagrams, blocks, nodes, or connections. Users can drag and drop components to describe workflows, business processes, logic circuits, or data flows.
 
-Ví dụ, trong công cụ tự động hóa quy trình, người dùng có thể nối các khối `Trigger`, `Filter`, `Transform` và `Send` để mô tả một luồng xử lý. Mỗi khối đại diện cho một thao tác trong miền.
+For example, in a workflow automation tool, users might connect `Trigger`, `Filter`, `Transform`, and `Send` blocks to describe a processing flow. Each block represents an operation in the domain.
 
-DSL trực quan có thể giúp người dùng nhìn thấy quan hệ và luồng xử lý, nhưng cần thiết kế tốt để tránh sơ đồ quá lớn hoặc khó quản lý thay đổi. Một số hệ thống cho phép chuyển đổi qua lại giữa biểu diễn trực quan và văn bản để tận dụng ưu điểm của cả hai.
+Visual DSLs help users see relationships and processing flows, yet require careful design to avoid oversized diagrams or hard-to-manage diffs. Some systems allow converting back and forth between visual and textual representations to combine the strengths of both.
 
-## 2. Mức độ mở của DSL
+## 2. Degree of Openness of a DSL
 
-Ngoài cách phân loại theo hình thức, DSL còn khác nhau ở mức độ cho phép người dùng mở rộng.
+Besides classification by form, DSLs also differ in how much they allow users to extend them.
 
-**DSL đóng** cung cấp một tập cú pháp và khả năng được xác định trước. Người dùng có thể cấu hình dữ liệu đầu vào hoặc chọn các tùy chọn mà DSL đã hỗ trợ, nhưng không thể tự thêm cấu trúc hay hành vi mới vào ngôn ngữ.
+A **closed DSL** provides a predefined set of syntax and capabilities. Users can configure input data or select options the DSL already supports, but cannot add new constructs or behaviors to the language themselves.
 
-**DSL có thể cấu hình** cho phép điều chỉnh tham số, khai báo biến, nạp tệp, tái sử dụng module hoặc kết hợp các thành phần đã có. Cách này mở rộng những trường hợp sử dụng mà không nhất thiết thay đổi cú pháp hoặc ngữ nghĩa của DSL.
+A **configurable DSL** allows tuning parameters, declaring variables, loading files, reusing modules, or composing existing components. This expands use cases without necessarily changing the DSL's syntax or semantics.
 
-**DSL có thể mở rộng** cung cấp giao diện hoặc cơ chế để bổ sung hành vi mới, chẳng hạn hàm, kiểu dữ liệu, toán tử, loại tài nguyên, quy tắc hoặc plugin. Mức mở rộng có thể chỉ nằm ở thư viện và API, hoặc đi sâu đến parser, bộ kiểm tra kiểu và runtime.
+An **extensible DSL** provides interfaces or mechanisms to add new behaviors, such as functions, data types, operators, resource kinds, rules, or plugins. Extensibility may stay at the library and API level, or reach down into the parser, type checker, and runtime.
 
-Ba mức trên là cách mô tả thực tế về thiết kế, không phải một chuẩn phân loại bắt buộc. Một DSL có thể đóng ở phần cú pháp nhưng mở ở phần hàm mở rộng; một DSL khác có thể cho phép plugin thêm tài nguyên nhưng vẫn giữ nguyên ngữ pháp.
+These three levels are practical design descriptors, not a rigid taxonomy. A DSL may be closed in syntax yet open in extension functions; another DSL may let plugins add resource types while keeping the grammar unchanged.
 
-## 3. Điểm mở rộng là gì?
+## 3. What Is an Extension Point?
 
-**Điểm mở rộng** (*extension point*) là vị trí hoặc giao diện được thiết kế để bổ sung khả năng cho DSL mà không phải viết lại toàn bộ công cụ xử lý. Cơ chế mở rộng (*extension mechanism*) là cách người dùng hoặc nhà phát triển sử dụng điểm đó.
+An **extension point** is a designed place or interface for adding capabilities to a DSL without rewriting the entire processing tool. An **extension mechanism** is how users or developers utilize that point.
 
-Ví dụ, một DSL triển khai pipeline dữ liệu có thể cung cấp điểm mở rộng để đăng ký phép biến đổi mới. Người dùng có thể thêm thao tác `normalize_dates` vào tập thao tác có sẵn. Khi pipeline gặp tên thao tác đó, engine gọi phần triển khai đã đăng ký.
+For example, a data pipeline DSL might provide an extension point for registering new transformations. Users could add a `normalize_dates` operation to the built-in set of operations. When the pipeline encounters that operation name, the engine invokes the registered implementation.
 
-Điểm mở rộng cần có hợp đồng rõ ràng: tên thao tác, kiểu đầu vào, kiểu đầu ra, tham số, cách báo lỗi và điều kiện thực thi. Nếu hợp đồng không rõ, các phần mở rộng dễ xung đột hoặc hoạt động khác nhau giữa các môi trường.
+Extension points need a clear contract: operation name, input types, output types, parameters, error reporting, and execution conditions. If the contract is unclear, extensions easily conflict or behave differently across environments.
 
-## 4. Các lớp điểm mở rộng phổ biến
+## 4. Common Layers of Extension Points
 
-Một DSL có thể hỗ trợ mở rộng ở nhiều lớp. Không phải DSL nào cũng cần tất cả các lớp này.
+A DSL can support extensibility across several layers. Not every DSL needs all of these layers.
 
-### 4.1. Mở rộng dữ liệu và cấu hình
+### 4.1. Data and Configuration Extensions
 
-Đây thường là mức đơn giản nhất. Người dùng có thể cung cấp giá trị, biến, tham số, bí danh, tệp cấu hình hoặc module tái sử dụng.
+This is usually the simplest level. Users can provide values, variables, parameters, aliases, config files, or reusable modules.
 
-Ví dụ, một DSL cấu hình triển khai có thể cho phép khai báo môi trường:
+For example, a deployment config DSL might allow declaring environment settings:
 
 ```yaml
 environment: staging
@@ -125,49 +125,49 @@ replicas: 3
 region: asia-southeast1
 ```
 
-Thay đổi giá trị giúp tái sử dụng cùng cấu trúc cho nhiều môi trường. Tuy nhiên, việc thay đổi cấu hình không đồng nghĩa với việc thêm cú pháp hoặc khả năng mới vào DSL.
+Changing values enables reusing the same structure across environments. However, changing configuration does not mean adding new syntax or capabilities to the DSL.
 
-### 4.2. Mở rộng thư viện, hàm và quy tắc miền
+### 4.2. Library, Function, and Domain Rule Extensions
 
-DSL có thể cho phép đăng ký hàm, bộ lọc, bộ kiểm tra hoặc quy tắc nghiệp vụ mới. Người dùng vẫn viết theo cú pháp hiện có, nhưng có thêm thao tác để sử dụng.
+A DSL may allow registering new functions, filters, validators, or business rules. Users still write using existing syntax, yet gain additional operations to invoke.
 
-Ví dụ SQL hỗ trợ hàm do người dùng định nghĩa (*user-defined function – UDF*) trong nhiều hệ quản trị cơ sở dữ liệu. Hàm mới bổ sung phép tính hoặc thao tác có thể gọi trong câu truy vấn. Một số hệ quản trị còn hỗ trợ kiểu dữ liệu, toán tử hoặc thủ tục do người dùng định nghĩa.
+For instance, SQL supports *user-defined functions (UDFs)* in many database management systems. New functions add computations or operations callable in queries. Some DBMSs also support user-defined data types, operators, or stored procedures.
 
-Mở rộng bằng thư viện phù hợp khi cấu trúc ngôn ngữ đã đủ biểu đạt, nhưng tập thao tác có sẵn chưa đáp ứng mọi nhu cầu.
+Library-level extension fits when the language's structure is already expressive enough, while the built-in set of operations does not cover every need.
 
-### 4.3. Mở rộng bằng module và template
+### 4.3. Module and Template Extensions
 
-Module cho phép gom các khai báo liên quan thành thành phần có thể nhập và tái sử dụng. Template hoặc macro có thể tạo ra cấu trúc lặp lại từ tham số.
+Modules allow grouping related declarations into importable, reusable components. Templates or macros can generate recurring structures from parameters.
 
-Ví dụ, một DSL mô tả hạ tầng có thể cho phép đóng gói nhóm tài nguyên mạng thành module. Nhiều dự án gọi lại module với các tham số khác nhau thay vì sao chép toàn bộ khai báo.
+For example, an infrastructure DSL may allow packaging a group of network resources into a module. Multiple projects invoke the module with different parameters instead of copying the entire declaration.
 
-Module giúp tổ chức và chia sẻ mô hình miền. Cần quản lý phiên bản, giao diện đầu vào và phụ thuộc để thay đổi một module không làm hỏng các nơi đang sử dụng nó.
+Modules help organize and share domain models. Versioning, input interfaces, and dependencies must be managed so changing a module does not break its consumers.
 
-### 4.4. Mở rộng cú pháp và ngữ nghĩa
+### 4.4. Syntax and Semantics Extensions
 
-Một số DSL cho phép thêm cấu trúc cú pháp, toán tử, biểu thức hoặc quy tắc mới. Đây là mức mở rộng sâu vì nó ảnh hưởng đến cách phân tích và hiểu chương trình DSL.
+Some DSLs allow adding new syntactic constructs, operators, expressions, or rules. This is a deep level of extension because it affects how DSL programs are parsed and understood.
 
-Ví dụ, một ngôn ngữ truy vấn có thể cho phép plugin đăng ký toán tử mới; một ngôn ngữ luật có thể cho phép định nghĩa cú pháp cho một loại điều kiện nghiệp vụ. Công cụ cần biết cách phân tích cấu trúc mới và cách kiểm tra ý nghĩa của nó.
+For example, a query language might let plugins register new operators; a rule language might allow defining syntax for a specific business condition. The tooling must know how to parse the new construct and check its meaning.
 
-Mở rộng cú pháp có thể làm ngôn ngữ linh hoạt hơn, nhưng cũng khiến tài liệu, trình định dạng, IDE, parser và công cụ kiểm tra phức tạp hơn. Nếu nhiều nhóm tự định nghĩa cú pháp khác nhau, mã DSL có thể khó đọc và khó trao đổi.
+Syntax extensions make a language more flexible, yet also complicate documentation, formatters, IDEs, parsers, and validation tools. If multiple teams invent different syntax, DSL code can become hard to read and hard to share.
 
-### 4.5. Mở rộng engine, backend và tích hợp
+### 4.5. Engine, Backend, and Integration Extensions
 
-DSL có thể cho phép thêm bộ thực thi, bộ sinh mã, adapter hoặc kết nối đến hệ thống bên ngoài. Phần DSL mô tả ý định, còn backend mới quyết định cách chuyển ý định đó thành hành động trên một nền tảng cụ thể.
+A DSL may allow adding execution engines, code generators, adapters, or connectors to external systems. The DSL describes intent, while a new backend determines how to turn that intent into actions on a specific platform.
 
-Ví dụ, một DSL pipeline có thể giữ nguyên mô tả các bước nhưng chạy trên engine cục bộ hoặc engine phân tán. Một DSL hạ tầng có thể dùng provider để bổ sung khả năng làm việc với một nền tảng đám mây hoặc dịch vụ mới.
+For example, a pipeline DSL can keep the same step descriptions while running on a local engine or a distributed engine. An infrastructure DSL can use providers to add support for a new cloud platform or service.
 
-Trong Terraform, provider bổ sung các loại tài nguyên và nguồn dữ liệu mà cấu hình HCL có thể tham chiếu. Provider mở rộng khả năng miền và tích hợp của công cụ; nó không có nghĩa là mỗi provider đều thêm cú pháp mới vào ngữ pháp HCL.
+In Terraform, providers add resource types and data sources that HCL configurations can reference. Providers extend the tool's domain and integration capabilities; it does not mean each provider adds new syntax to the HCL grammar.
 
-### 4.6. Mở rộng công cụ phát triển
+### 4.6. Developer Tooling Extensions
 
-Một DSL có thể hỗ trợ plugin cho IDE, trình định dạng, linter, kiểm tra tĩnh, gợi ý mã, tài liệu hoặc công cụ trực quan hóa. Các phần mở rộng này cải thiện trải nghiệm phát triển mà không nhất thiết thay đổi ngôn ngữ hay hành vi runtime.
+A DSL can support plugins for IDEs, formatters, linters, static analyzers, code completion, documentation, or visualization tools. These extensions improve developer experience without necessarily changing the language or runtime behavior.
 
-Ví dụ, một DSL cấu hình có thể có linter kiểm tra tên tài nguyên không hợp lệ và plugin IDE cung cấp gợi ý các trường được phép. Những công cụ đó giúp phát hiện lỗi sớm, đặc biệt khi DSL được sử dụng trong nhiều dự án.
+For example, a configuration DSL can have a linter checking invalid resource names and an IDE plugin offering autocomplete for allowed fields. Such tools help catch errors early, especially when the DSL is used across many projects.
 
-## 5. Ví dụ tổng hợp: DSL xử lý pipeline dữ liệu
+## 5. Comprehensive Example: Data Pipeline Processing DSL
 
-Giả sử một nhóm xây dựng DSL nhỏ để mô tả quy trình xử lý dữ liệu. Cú pháp giả định dưới đây chỉ minh họa ý tưởng, không phải cú pháp của một công cụ cụ thể:
+Suppose a team builds a small DSL to describe data processing workflows. The hypothetical syntax below only illustrates the idea, not the syntax of a specific tool:
 
 ```text
 pipeline "daily-report" {
@@ -178,97 +178,97 @@ pipeline "daily-report" {
 }
 ```
 
-DSL có từ vựng thuộc miền pipeline: `pipeline`, `source`, `transform` và `sink`. Người viết mô tả nguồn, các bước chuyển đổi và đích lưu dữ liệu.
+The DSL has pipeline-domain vocabulary: `pipeline`, `source`, `transform`, and `sink`. Authors describe sources, transformation steps, and data storage sinks.
 
-Ban đầu, engine chỉ hỗ trợ một số phép biến đổi tích hợp sẵn. Sau đó, nhóm có thể mở rộng theo nhiều cách:
+Initially, the engine supports only a few built-in transformations. Later, the team can extend it in several ways:
 
-| Nhu cầu | Điểm mở rộng | Kết quả |
+| Need | Extension point | Result |
 |---|---|---|
-| Thay đổi đường dẫn theo môi trường | Biến và tham số cấu hình | Cùng pipeline chạy với dữ liệu đầu vào khác nhau |
-| Bổ sung thao tác chuẩn hóa mã nhân viên | Hàm hoặc transform do người dùng đăng ký | Có thêm phép biến đổi mà không đổi cấu trúc pipeline |
-| Dùng lại nhóm bước làm sạch dữ liệu | Module hoặc template | Nhiều pipeline chia sẻ một quy trình chuẩn |
-| Đọc dữ liệu từ kho đối tượng | Connector hoặc plugin nguồn dữ liệu | DSL hỗ trợ thêm loại nguồn |
-| Chạy trên engine phân tán | Backend hoặc adapter thực thi | Giữ mô tả pipeline nhưng thay đổi môi trường chạy |
-| Gợi ý tên transform trong IDE | Plugin công cụ phát triển | Người viết dễ khám phá khả năng đang có |
+| Change paths per environment | Variables and config parameters | Same pipeline runs against different input data |
+| Add employee ID normalization operation | User-registered function or transform | Adds a transformation without changing pipeline structure |
+| Reuse a group of data-cleaning steps | Module or template | Multiple pipelines share one standard process |
+| Read data from object storage | Data source connector or plugin | DSL supports an additional source type |
+| Run on a distributed engine | Execution backend or adapter | Keeps pipeline description while changing runtime environment |
+| Autocomplete transform names in IDE | Developer tooling plugin | Authors easily discover available capabilities |
 
-Ví dụ cho thấy mở rộng DSL không nhất thiết có nghĩa là thay đổi cú pháp. Nhiều nhu cầu có thể được giải quyết bằng cách bổ sung thư viện, module, connector hoặc backend. Chỉ khi cách diễn đạt hiện tại không thể biểu đạt một khái niệm mới thì mới cần xem xét mở rộng ngữ pháp.
+The example shows that extending a DSL does not necessarily mean changing syntax. Many needs can be addressed by adding libraries, modules, connectors, or backends. Only when current expression mechanisms cannot represent a new concept should grammar extension be considered.
 
-## 6. Thiết kế điểm mở rộng có kiểm soát
+## 6. Designing Controlled Extension Points
 
-Mở rộng giúp DSL thích nghi với nhiều tình huống, nhưng mỗi điểm mở rộng cũng tạo thêm hợp đồng mà công cụ phải duy trì. Một thiết kế tốt cần cân bằng khả năng tùy biến với tính nhất quán.
+Extensibility helps a DSL adapt to many scenarios, yet every extension point also introduces another contract the tool must maintain. Good design balances customizability with consistency.
 
-### 6.1. Xác định đúng lớp cần mở rộng
+### 6.1. Identify the Right Layer to Extend
 
-Trước tiên, xác định nhu cầu thuộc dữ liệu, thao tác miền, cấu trúc tái sử dụng, cú pháp, engine hay công cụ phát triển. Nếu chỉ cần một phép biến đổi mới, API đăng ký hàm có thể đủ; không cần thêm từ khóa hoặc sửa grammar.
+First, determine whether the need belongs to data, domain operations, reusable structures, syntax, the engine, or developer tooling. If only a new transformation is needed, a function registration API may suffice; there is no need to add keywords or alter the grammar.
 
-### 6.2. Định nghĩa hợp đồng ổn định
+### 6.2. Define a Stable Contract
 
-Mỗi extension nên có quy tắc về:
+Each extension should specify rules for:
 
-- Tên và namespace để tránh trùng lặp.
-- Kiểu và cấu trúc dữ liệu đầu vào, đầu ra.
-- Tham số bắt buộc, giá trị mặc định và cách kiểm tra.
-- Quy tắc báo lỗi và thông tin chẩn đoán.
-- Phiên bản API, khả năng tương thích và cách nâng cấp.
-- Quyền truy cập tài nguyên nếu extension có thể đọc tệp, gọi mạng hoặc thực hiện hành động bên ngoài.
+- Name and namespace to avoid collisions.
+- Input and output data types and structures.
+- Required parameters, default values, and validation rules.
+- Error reporting conventions and diagnostic information.
+- API versioning, compatibility, and upgrade paths.
+- Resource access permissions if the extension can read files, make network calls, or perform external actions.
 
-Hợp đồng rõ ràng giúp extension có thể được phát triển và kiểm thử độc lập với phần lõi DSL.
+A clear contract allows extensions to be developed and tested independently from the DSL core.
 
-### 6.3. Kiểm soát an toàn và độ tin cậy
+### 6.3. Control Safety and Reliability
 
-Extension có thể thực thi mã hoặc truy cập hệ thống. Công cụ cần cân nhắc nguồn tin cậy, quyền hạn, giới hạn tài nguyên và khả năng cô lập. Với DSL cấu hình, cũng cần tránh để một plugin có thể âm thầm thay đổi ý nghĩa của cấu hình ở nơi khác.
+Extensions may execute code or access system resources. Tooling must consider trust boundaries, permissions, resource limits, and isolation. For configuration DSLs, also prevent a plugin from silently altering the meaning of configuration elsewhere.
 
-Các quy tắc quan trọng nên được kiểm tra trước khi thực thi. Nếu DSL hướng đến kết quả có thể tái lập, cần quy định rõ cách xử lý thời gian, thứ tự, trạng thái dùng chung và phụ thuộc bên ngoài.
+Important rules should be checked before execution. If the DSL aims for reproducible results, clearly specify how time, ordering, shared state, and external dependencies are handled.
 
-### 6.4. Giữ khả năng đọc và khả năng tương thích
+### 6.4. Preserve Readability and Compatibility
 
-Không nên để mỗi extension tự tạo một cách viết hoàn toàn khác cho cùng một khái niệm. Cần quy ước đặt tên, định dạng, tài liệu và thông báo lỗi thống nhất. Khi thay đổi API hoặc ngữ nghĩa, nên có phiên bản và lộ trình chuyển đổi để dự án cũ tiếp tục hoạt động trong khoảng thời gian phù hợp.
+Do not let every extension invent a completely different notation for the same concept. Consistent naming conventions, formatting, documentation, and error messages are needed. When changing APIs or semantics, provide versioning and a migration path so existing projects continue working for an appropriate period.
 
-### 6.5. Chỉ mở rộng khi có nhu cầu thực tế
+### 6.5. Extend Only When Needed in Practice
 
-Một DSL nhỏ, có miền rõ ràng thường dễ học và dễ kiểm soát. Nếu mở rộng mọi lớp ngay từ đầu, hệ thống sẽ phải duy trì nhiều giao diện và quy tắc mà có thể không ai sử dụng. Nên bắt đầu từ các trường hợp sử dụng thực tế, quan sát phần nào thường xuyên thay đổi, rồi thiết kế điểm mở rộng ở phần đó.
+A small DSL with a clear domain is usually easy to learn and control. Extending every layer from the start forces the system to maintain numerous interfaces and rules that nobody may use. Start from real use cases, observe which parts change frequently, and design extension points there.
 
-## 7. Lựa chọn biến thể và chiến lược mở rộng
+## 7. Choosing Variants and Extension Strategies
 
-Khi thiết kế hoặc lựa chọn DSL, có thể dùng các câu hỏi sau để xác định hình thức phù hợp:
+When designing or selecting a DSL, the following questions help determine the right form:
 
-1. **Miền rộng đến đâu?** DSL phục vụ một ngành cụ thể hay một hoạt động dùng chung ở nhiều lĩnh vực?
-2. **Ai là người viết?** Chuyên gia nghiệp vụ có cần đọc và sửa trực tiếp không, hay chủ yếu là lập trình viên?
-3. **Cần tích hợp với mã nguồn thế nào?** Một cú pháp riêng có lợi hơn hay DSL nhúng trong ngôn ngữ hiện có sẽ thuận tiện hơn?
-4. **Cần mô tả điều gì?** Người dùng chỉ khai báo trạng thái mong muốn hay cần điều khiển các bước thực thi?
-5. **Cách biểu diễn nào phù hợp?** Văn bản có lợi cho quản lý phiên bản, còn biểu diễn trực quan có thể hữu ích với sơ đồ và quy trình?
-6. **Điều gì cần thay đổi theo thời gian?** Tham số, thao tác miền, loại tài nguyên, cú pháp hay backend?
-7. **Ai duy trì extension?** Có đội ngũ, tài liệu, kiểm thử và cam kết tương thích cho các phần mở rộng không?
+1. **How broad is the domain?** Does the DSL serve one specific industry or a shared activity across many fields?
+2. **Who are the authors?** Do business experts need to read and edit directly, or is the audience primarily programmers?
+3. **How must it integrate with source code?** Is custom syntax more beneficial, or is an embedded DSL in an existing language more convenient?
+4. **What needs to be described?** Do users only declare desired state, or do they need to control execution steps?
+5. **Which representation fits best?** Text benefits version control, while visual representations can help with diagrams and workflows.
+6. **What needs to change over time?** Parameters, domain operations, resource types, syntax, or backends?
+7. **Who maintains extensions?** Are there teams, documentation, tests, and compatibility commitments for extensions?
 
-Một DSL có thể kết hợp nhiều lựa chọn: ví dụ một DSL văn bản, bên ngoài, khai báo, có phạm vi ngang và mở rộng thông qua module cùng plugin. Việc chọn biến thể nên dựa trên người dùng, miền vấn đề, môi trường triển khai và chi phí duy trì.
+One DSL can combine multiple choices: for instance, a textual, external, declarative DSL with horizontal scope, extensible via modules and plugins. Choosing variants should be grounded in users, the problem domain, deployment environment, and maintenance cost.
 
-## 8. Những nhầm lẫn cần tránh
+## 8. Misconceptions to Avoid
 
-**Mở rộng khả năng không đồng nghĩa với mở rộng cú pháp.** Thêm hàm, provider hoặc connector có thể bổ sung hành vi trong khi grammar vẫn giữ nguyên.
+**Extending capabilities does not mean extending syntax.** Adding functions, providers, or connectors can add behaviors while the grammar remains unchanged.
 
-**Tham số cấu hình không phải lúc nào cũng là extension.** Thay đổi giá trị đầu vào thường chỉ tạo một cấu hình khác. Nó chỉ trở thành một cơ chế mở rộng theo nghĩa rộng khi DSL được thiết kế để người dùng bổ sung thành phần hoặc hành vi có thể tái sử dụng.
+**Configuration parameters are not always extensions.** Changing input values usually just creates another configuration. It becomes an extension mechanism in a broader sense only when the DSL is designed for users to add reusable components or behaviors.
 
-**DSL nhúng không phải chỉ là một thư viện thông thường.** Một API có thể tạo thành DSL nhúng khi nó cung cấp từ vựng, cấu trúc và cách kết hợp có chủ đích để diễn đạt một miền. Tuy nhiên, không phải mọi lời gọi hàm đều cần được xem là DSL.
+**An embedded DSL is not just an ordinary library.** An API forms an embedded DSL when it provides deliberate vocabulary, structure, and combinators to express a domain. However, not every function call needs to be labeled a DSL.
 
-**DSL mở rộng không có nghĩa là cho phép mọi thứ.** Một ngôn ngữ có thể mở ở lớp hàm và plugin nhưng vẫn giới hạn cú pháp, quyền truy cập và loại hành động để bảo đảm tính nhất quán.
+**An extensible DSL does not mean allowing everything.** A language can be open at the function and plugin layers while still restricting syntax, access rights, and action types to preserve consistency.
 
-**Nhiều biến thể có thể cùng tồn tại.** Một DSL vừa có thể là dọc, vừa là nhúng, vừa có phong cách khai báo và có plugin. Các nhãn này mô tả những chiều khác nhau của thiết kế.
+**Multiple variants can coexist.** A single DSL can be vertical, embedded, declarative in style, and plugin-extensible. These labels describe different design dimensions.
 
-## 9. Ghi nhớ
+## 9. Takeaways
 
-- DSL có thể được phân loại theo phạm vi miền, cách triển khai, phong cách diễn đạt và cách tương tác.
-- DSL dọc tập trung vào một ngành hoặc miền nghiệp vụ; DSL ngang tập trung vào một hoạt động có thể dùng trong nhiều lĩnh vực.
-- DSL bên ngoài có cú pháp và công cụ phân tích riêng; DSL nhúng tận dụng cú pháp của một ngôn ngữ chủ.
-- Điểm mở rộng là giao diện được thiết kế để bổ sung dữ liệu, thao tác, module, cú pháp, backend hoặc công cụ.
-- Mở rộng có kiểm soát cần hợp đồng rõ ràng, phiên bản, kiểm tra lỗi, giới hạn quyền và tài liệu.
-- Chỉ nên mở rộng ở lớp giải quyết đúng nhu cầu; không phải mọi DSL đều cần plugin hoặc cú pháp có thể tùy biến.
+- DSLs can be classified by domain scope, implementation approach, expression style, and interaction mode.
+- Vertical DSLs focus on an industry or business domain; horizontal DSLs focus on an activity usable across many fields.
+- External DSLs have custom syntax and parsing tools; embedded DSLs leverage a host language's syntax.
+- Extension points are interfaces designed to add data, operations, modules, syntax, backends, or tooling.
+- Controlled extensibility requires clear contracts, versioning, error checking, permission limits, and documentation.
+- Extend only at the layer that solves the actual need; not every DSL needs plugins or customizable syntax.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. DSL dọc và DSL ngang khác nhau ở cách xác định phạm vi miền như thế nào?
-2. Nêu một ưu điểm và một giới hạn của DSL nhúng so với DSL bên ngoài.
-3. SQL là ví dụ cho phong cách khai báo ở điểm nào?
-4. Vì sao thêm một provider cho DSL hạ tầng không nhất thiết có nghĩa là thay đổi cú pháp của ngôn ngữ?
-5. Phân biệt điểm mở rộng và cơ chế mở rộng bằng một ví dụ.
-6. Một DSL pipeline cần hỗ trợ thao tác chuyển đổi dữ liệu mới. Nên cân nhắc mở rộng thư viện, cú pháp hay backend trong trường hợp nào?
-7. Nêu ba điều cần quy định trong hợp đồng của một plugin để tránh lỗi tích hợp.
+1. How do vertical DSLs and horizontal DSLs differ in defining domain scope?
+2. State one advantage and one limitation of an embedded DSL compared to an external DSL.
+3. In what way is SQL an example of the declarative style?
+4. Why does adding a provider for an infrastructure DSL not necessarily mean changing the language's syntax?
+5. Distinguish an extension point from an extension mechanism with an example.
+6. A pipeline DSL needs to support a new data transformation operation. Under what circumstances should library, syntax, or backend extensions be considered?
+7. State three things that must be specified in a plugin contract to avoid integration errors.

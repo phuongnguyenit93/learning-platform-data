@@ -1,86 +1,86 @@
-# Tái cấu trúc tên gọi, quan hệ và ranh giới theo hiểu biết mới
+# Refactoring Names, Relationships, and Boundaries Around New Understanding
 
-Một mô hình miền tốt phản ánh cách doanh nghiệp thực sự hiểu và vận hành công việc. Khi đội phát triển mới bắt đầu một dự án, hiểu biết thường chưa đầy đủ: một từ có thể được dùng cho nhiều khái niệm, một quy trình có thể bị xem như một trạng thái đơn giản, hoặc nhiều đối tượng có vòng đời khác nhau bị gom vào cùng một Entity. Khi trao đổi với chuyên gia nghiệp vụ và quan sát thêm các trường hợp thực tế, đội ngũ có thể phát hiện mô hình ban đầu không còn diễn đạt đúng miền.
+A good domain model reflects how the business actually understands and runs its work. When a development team first starts a project, understanding is often incomplete: one word may be used for multiple concepts, a process may be treated as a simple status, or multiple objects with different lifecycles may be lumped into one Entity. As the team talks with domain experts and observes more real-world cases, they may discover that the initial model no longer expresses the domain accurately.
 
-Trong Domain-Driven Design (DDD), việc thay đổi mô hình theo hiểu biết mới là một phần của quá trình xây dựng mô hình sâu (deep domain model). Tái cấu trúc không chỉ là đổi tên class hay sắp xếp lại package. Nó có thể đòi hỏi phân biệt các khái niệm từng bị gọi chung một tên, thay đổi quan hệ giữa Entity và Value Object, tách hoặc gộp Aggregate, điều chỉnh ranh giới Bounded Context và chuyển đổi dữ liệu đang tồn tại.
+In Domain-Driven Design (DDD), changing the model as understanding grows is part of building a deep domain model. Refactoring is not merely renaming classes or reorganizing packages. It can require distinguishing concepts previously called by one name, changing relationships between Entities and Value Objects, splitting or merging Aggregates, adjusting Bounded Context boundaries, and migrating existing data.
 
-Bài học này trình bày cách nhận ra mô hình không còn phù hợp, cách dùng ngôn ngữ miền để đặt lại tên, cách thay đổi quan hệ và ranh giới dựa trên invariant, và cách triển khai chuyển đổi an toàn trong code, database và hợp đồng tích hợp. Ví dụ xuyên suốt bắt đầu từ một mô hình Order đơn giản rồi được làm rõ thành các khái niệm Sales Order, Fulfillment Order, Invoice, Buyer và Delivery Recipient.
+This lesson explains how to recognize when a model no longer fits, how to rename using the domain language, how to reshape relationships and boundaries around invariants, and how to execute safe transitions across code, databases, and integration contracts. The running example starts from a simple Order model and refines it into the concepts of Sales Order, Fulfillment Order, Invoice, Buyer, and Delivery Recipient.
 
-## 1. Mô hình miền phải tiến hóa cùng hiểu biết
+## 1. Domain Models Must Evolve Alongside Understanding
 
-### 1.1. Mô hình ban đầu luôn là giả thuyết
+### 1.1. The Initial Model Is Always a Hypothesis
 
-Khi bắt đầu khám phá một miền, đội phát triển thường có một mô hình tạm thời. Mô hình đó giúp trao đổi và thử nghiệm, nhưng chưa chắc đã phản ánh đúng mọi quy tắc.
+When beginning to explore a domain, the development team usually forms a tentative model. That model aids discussion and experimentation, yet it may not reflect all rules accurately.
 
-Ví dụ ban đầu, nhóm bán hàng nói: “Khách đặt đơn, đơn được giao, rồi xuất hóa đơn”. Đội phát triển tạo một Entity Order với các thuộc tính:
+For example, initially the sales team says: "A customer places an order, the order is delivered, and then an invoice is issued." The development team creates an `Order` Entity with properties:
 
-- Customer.
-- OrderLines.
-- Shipment.
-- Invoice.
-- Status.
+- `Customer`.
+- `OrderLines`.
+- `Shipment`.
+- `Invoice`.
+- `Status`.
 
-Mô hình có thể chạy được, nhưng nó đang giả định rằng người mua, người nhận hàng và người nhận hóa đơn luôn là một người; một đơn chỉ có một shipment; hóa đơn luôn được tạo sau khi giao hàng; và toàn bộ các đối tượng có thể thay đổi cùng một vòng đời.
+The model may run, yet it assumes that the buyer, delivery recipient, and invoice recipient are always the same person; one order has only one shipment; the invoice is always created after delivery; and all objects share one lifecycle.
 
-Sau các buổi trao đổi, nhóm nghiệp vụ giải thích:
+After further discussions, the business team explains:
 
-- Người mua có thể đặt hàng để gửi cho người khác.
-- Một đơn có thể được chia thành nhiều đợt giao từ các kho khác nhau.
-- Hóa đơn được phát hành theo quy tắc kế toán riêng.
-- Việc giao hàng do bộ phận Fulfillment quản lý, không phải bộ phận Sales.
-- Một shipment có thể thất bại hoặc được giao lại mà đơn bán vẫn tồn tại.
+- A buyer can place an order to be sent to someone else.
+- One order can be split into multiple shipments from different warehouses.
+- Invoices are issued under separate accounting rules.
+- Delivery is managed by the Fulfillment department, not Sales.
+- A shipment can fail or be re-attempted while the sales order still exists.
 
-Những thông tin mới làm thay đổi ý nghĩa của mô hình. Giữ nguyên Order và chỉ thêm nhiều field sẽ khiến class ngày càng phức tạp mà vẫn không thể hiện rõ quyền sở hữu và vòng đời.
+This new information changes the model's meaning. Keeping `Order` unchanged and merely adding more fields makes the class increasingly complex while still obscuring ownership and lifecycles.
 
-### 1.2. Deep domain model không phải mô hình phức tạp hơn
+### 1.2. A Deep Domain Model Is Not a More Complex Model
 
-Mô hình sâu là mô hình thể hiện được những quy tắc và phân biệt quan trọng của miền. Nó có thể làm cho một số khái niệm trở nên rõ ràng hơn và loại bỏ những cấu trúc không cần thiết.
+A deep model expresses the important rules and distinctions of the domain. It can make certain concepts clearer and eliminate unnecessary structures.
 
-Một mô hình tốt giúp trả lời:
+A good model helps answer:
 
-- Đối tượng này đại diện cho điều gì trong nghiệp vụ?
-- Ai có quyền thay đổi nó?
-- Nó tồn tại qua những trạng thái nào?
-- Quy tắc nào phải luôn đúng?
-- Nó có cùng vòng đời với đối tượng đang tham chiếu không?
-- Từ ngữ nào giúp chuyên gia và lập trình viên hiểu cùng một ý?
+- What does this object represent in the business?
+- Who has the authority to change it?
+- Which states does it pass through?
+- Which rules must always hold?
+- Does it share the same lifecycle as the object it references?
+- Which terms help experts and programmers understand the exact same idea?
 
-Mục tiêu không phải tạo thật nhiều class hoặc abstraction. Mục tiêu là mô hình hóa đúng những khác biệt có ý nghĩa.
+The goal is not to create as many classes or abstractions as possible. The goal is to model the distinctions that truly matter.
 
-### 1.3. Refactoring mô hình là hoạt động học hỏi liên tục
+### 1.3. Model Refactoring Is a Continuous Learning Activity
 
-Một lần tái cấu trúc có thể bắt đầu từ một ví dụ nghiệp vụ mới, một ngoại lệ mà mô hình cũ không giải thích được hoặc một cuộc thảo luận cho thấy hai nhóm đang dùng cùng từ với hai ý nghĩa khác nhau.
+A refactoring effort can start from a new business example, an exception the old model cannot explain, or a discussion revealing that two teams use the same word with two different meanings.
 
-Chu trình thường là:
+The typical cycle is:
 
-1. Thu thập ví dụ và cách chuyên gia mô tả công việc.
-2. Nêu giả thuyết về khái niệm và quy tắc.
-3. Kiểm tra giả thuyết bằng các tình huống thực tế.
-4. Điều chỉnh tên gọi, quan hệ hoặc ranh giới.
-5. Cập nhật code, dữ liệu và hợp đồng liên quan.
-6. Kiểm chứng rằng mô hình mới diễn đạt đúng các quy tắc đã khám phá.
+1. Collect examples and how experts describe the work.
+2. Form hypotheses about concepts and rules.
+3. Test hypotheses against real scenarios.
+4. Adjust names, relationships, or boundaries.
+5. Update code, data, and related contracts.
+6. Verify that the new model expresses the discovered rules accurately.
 
-Mỗi thay đổi nên dựa trên bằng chứng nghiệp vụ, không chỉ dựa trên sở thích thiết kế của lập trình viên.
+Every change should rest on business evidence, not merely developer design preferences.
 
-## 2. Dấu hiệu cho thấy mô hình hiện tại cần được tái cấu trúc
+## 2. Signs That the Current Model Needs Refactoring
 
-### 2.1. Một tên gọi đang đại diện cho nhiều khái niệm
+### 2.1. One Name Represents Multiple Concepts
 
-Nếu cùng một từ được dùng trong nhiều cuộc hội thoại nhưng mỗi nhóm hiểu khác nhau, mô hình có thể đang gộp các khái niệm riêng.
+If the same word is used in several conversations yet each group understands it differently, the model may be conflating separate concepts.
 
-Ví dụ từ Customer có thể chỉ:
+For example, the word `Customer` could refer to:
 
-- Người mua và chịu trách nhiệm đặt hàng.
-- Người nhận kiện hàng.
-- Đơn vị nhận hóa đơn.
-- Tổ chức ký hợp đồng.
-- Người thanh toán.
+- The buyer responsible for placing the order.
+- The recipient receiving the parcel.
+- The entity receiving the invoice.
+- The organization signing the contract.
+- The payer making the payment.
 
-Trong trường hợp đơn giản, tất cả vai trò có thể là cùng một người. Nhưng khi nghiệp vụ cho phép các vai trò khác nhau, một trường customerId duy nhất không còn đủ nghĩa.
+In simple cases, all roles might be the same person. Yet when the business allows distinct roles, a single `customerId` field no longer carries enough meaning.
 
-### 2.2. Một trạng thái đang che giấu nhiều vòng đời
+### 2.2. One Status Hides Multiple Lifecycles
 
-Một field status có thể bị dùng để mô tả đồng thời đơn bán, giao hàng và hóa đơn:
+A single `status` field may be used to describe sales order, shipping, and invoicing simultaneously:
 
 ~~~java
 enum OrderStatus {
@@ -93,95 +93,95 @@ enum OrderStatus {
 }
 ~~~
 
-Các trạng thái này không nhất thiết thuộc cùng một state machine. Đơn có thể đã xác nhận nhưng chưa được giao; shipment có thể đã giao trong khi hóa đơn chưa phát hành; hóa đơn có thể đã phát hành nhưng sau đó được điều chỉnh.
+These states do not necessarily belong to the same state machine. An order may be confirmed yet unshipped; a shipment may be delivered while the invoice has not been issued; an invoice may be issued and later adjusted.
 
-Nếu mọi tiến trình đều cập nhật cùng một OrderStatus, các chuyển đổi dễ xung đột và không thể diễn đạt các trạng thái song song.
+If every process updates the same `OrderStatus`, transitions easily conflict and parallel states cannot be expressed.
 
-### 2.3. Một Entity có quá nhiều lý do để thay đổi
+### 2.3. An Entity Has Too Many Reasons to Change
 
-Nếu Order phải thay đổi khi chính sách bán hàng, quy tắc kho, vận chuyển, kế toán và thanh toán đổi, có thể nó đang ôm trách nhiệm của nhiều mô hình.
+If `Order` must change whenever sales policies, warehouse rules, shipping, accounting, and payment rules change, it may be taking on responsibilities from multiple models.
 
-Hãy xem xét:
+Consider:
 
-- Quy tắc có cùng một chuyên gia nghiệp vụ sở hữu không?
-- Các dữ liệu có thay đổi cùng nhau không?
-- Một thay đổi ở bộ phận này có bắt buộc làm thay đổi trạng thái của bộ phận kia không?
-- Có thể mô tả các khái niệm như các Aggregate độc lập và phối hợp bằng sự kiện không?
+- Are the rules owned by the same domain expert?
+- Do the data fields change together?
+- Does a change in one department require changing the state of another department's part?
+- Can the concepts be modeled as independent Aggregates coordinated via events?
 
-Nhiều lý do thay đổi là tín hiệu cần xem lại ranh giới, nhưng chưa đủ để tự động tách class hoặc Aggregate.
+Multiple reasons to change are a signal to review boundaries, though not by themselves an automatic mandate to split classes or Aggregates.
 
-### 2.4. Code thường xuyên phải giải thích bằng comment
+### 2.4. Code Frequently Requires Explanatory Comments
 
-Các comment như “customer ở đây thực ra là người nhận hóa đơn”, “shipmentStatus chỉ dùng cho đợt giao cuối” hoặc “nếu đơn có nhiều kho thì field này có ý nghĩa khác” thường cho thấy tên gọi và cấu trúc không còn phản ánh ngôn ngữ miền.
+Comments such as "customer here is actually the invoice recipient," "shipmentStatus only applies to the final delivery," or "if the order uses multiple warehouses, this field means something else" usually show that names and structure no longer reflect the domain language.
 
-Một mô hình tốt nên làm cho ý nghĩa xuất hiện ngay trong tên kiểu, quan hệ và hành vi.
+A good model makes meaning visible directly in type names, relationships, and behaviors.
 
-### 2.5. Quy tắc chỉ có thể kiểm tra ở nhiều nơi
+### 2.5. Rules Can Only Be Checked in Many Scattered Places
 
-Nếu cùng một điều kiện được kiểm tra ở controller, service, repository và batch job, có thể mô hình chưa xác định rõ ai sở hữu quyết định.
+If the same condition is checked across controllers, services, repositories, and batch jobs, the model may not have clearly assigned who owns the decision.
 
-Ví dụ, quy tắc “chỉ đơn đã xác nhận mới được đưa vào xử lý giao hàng” nên có một chủ thể chịu trách nhiệm phát hành hoặc tiếp nhận hành vi phù hợp, thay vì mỗi adapter tự diễn giải trạng thái.
+For example, the rule "only confirmed orders enter delivery processing" should have a responsible subject issuing or accepting the appropriate behavior, rather than every adapter interpreting statuses on its own.
 
-## 3. Khám phá lại ngôn ngữ và đặt tên chính xác
+## 3. Rediscovering Language and Naming Accurately
 
-### 3.1. Bắt đầu từ từ ngữ chuyên gia sử dụng
+### 3.1. Start from the Words Experts Use
 
-Khi một từ có vẻ mơ hồ, hãy yêu cầu ví dụ cụ thể:
+When a word seems ambiguous, ask for concrete examples:
 
-- “Người đặt hàng” có luôn là “người nhận hàng” không?
-- “Đơn hàng đã hoàn tất” nghĩa là đã giao, đã thanh toán hay đã xuất hóa đơn?
-- “Hủy đơn” có hủy shipment và hóa đơn đã phát hành không?
-- “Giao hàng” là một lần giao hay toàn bộ quá trình thực hiện đơn?
+- Is "the person placing the order" always "the person receiving the goods"?
+- Does "completed order" mean delivered, paid, or invoiced?
+- Does "cancel order" cancel shipments and already issued invoices?
+- Does "delivery" mean one delivery attempt or the entire order fulfillment process?
 
-Ví dụ thực tế giúp phân biệt ý nghĩa tốt hơn việc hỏi một định nghĩa trừu tượng.
+Real examples distinguish meaning better than asking for an abstract definition.
 
-### 3.2. Đặt tên theo vai trò và ngữ cảnh
+### 3.2. Name by Role and Context
 
-Thay vì một kiểu Customer dùng ở mọi nơi, có thể cần:
+Instead of one `Customer` type used everywhere, you may need:
 
-- Buyer: người hoặc tổ chức thực hiện việc mua.
-- DeliveryRecipient: người nhận hàng.
-- BillToParty: chủ thể nhận hóa đơn.
-- AccountHolder: chủ thể sở hữu tài khoản thanh toán.
+- `Buyer`: person or organization making the purchase.
+- `DeliveryRecipient`: person receiving the shipment.
+- `BillToParty`: party receiving the invoice.
+- `AccountHolder`: party owning the payment account.
 
-Các tên này không mặc định là bốn Entity riêng. Một số có thể là vai trò của cùng một Party, một số là snapshot Value Object, hoặc ID tham chiếu đến Aggregate trong context khác. Quyết định phụ thuộc vào danh tính, vòng đời và quy tắc nghiệp vụ.
+These names do not automatically imply four separate Entities. Some may be roles of the same Party, some may be snapshot Value Objects, or IDs referencing an Aggregate in another context. The decision depends on identity, lifecycle, and business rules.
 
-### 3.3. Dùng động từ để làm rõ hành vi
+### 3.3. Use Verbs to Clarify Behavior
 
-Tên hành vi cũng cần phản ánh điều xảy ra:
+Behavior names must also reflect what happens:
 
-- confirmSalesOrder() thay cho process().
-- assignDelivery() thay cho updateStatus().
-- issueInvoice() thay cho completeOrder().
-- recordDeliveryAttempt() thay cho setDelivered().
+- `confirmSalesOrder()` instead of `process()`.
+- `assignDelivery()` instead of `updateStatus()`.
+- `issueInvoice()` instead of `completeOrder()`.
+- `recordDeliveryAttempt()` instead of `setDelivered()`.
 
-Một động từ rõ nghĩa giúp người đọc biết quyết định nào đang được thực hiện và tránh method tổng quát thay đổi nhiều trạng thái không liên quan.
+A clear verb tells readers which decision is being executed and avoids generic methods mutating unrelated states.
 
-### 3.4. Ubiquitous Language phải nhất quán trong code và trao đổi
+### 3.4. Ubiquitous Language Must Be Consistent in Code and Conversation
 
-Khi nhóm thống nhất dùng SalesOrder, tên đó nên xuất hiện trong:
+Once the team agrees on `SalesOrder`, that name should appear in:
 
-- Tài liệu nghiệp vụ.
-- Entity và Aggregate Root.
-- Repository.
-- Domain Event.
-- API contract khi công bố khái niệm này.
-- Test case.
-- Log và metric nếu cần truy vết.
+- Business documentation.
+- Entities and Aggregate Roots.
+- Repositories.
+- Domain Events.
+- API contracts when exposing this concept.
+- Test cases.
+- Logs and metrics where traceability is needed.
 
-Không nhất thiết mọi tên nội bộ phải lộ ra ngoài API. Nhưng các lớp chuyển đổi phải có mapping rõ để không làm mất ý nghĩa.
+Internal names do not always have to leak into external APIs. However, translation layers must map cleanly so meaning is not lost.
 
-### 3.5. Không đổi tên chỉ để chạy theo xu hướng
+### 3.5. Do Not Rename Just to Follow Trends
 
-Một tên mới không tự làm mô hình sâu hơn. Nếu Order đã có một định nghĩa rõ ràng, một vòng đời duy nhất và được các bên hiểu thống nhất, đổi thành SalesOrderAggregateRoot có thể chỉ làm code dài hơn.
+A new name does not make a model deeper by itself. If `Order` already has a clear definition, a single lifecycle, and shared understanding across stakeholders, renaming it to `SalesOrderAggregateRoot` may simply make code more verbose.
 
-Hãy đổi tên khi có bằng chứng rằng tên cũ mơ hồ, sai ngữ nghĩa hoặc che giấu một phân biệt nghiệp vụ quan trọng.
+Rename when there is evidence that the old name is ambiguous, semantically wrong, or hides an important business distinction.
 
-## 4. Ví dụ khám phá lại mô hình Order
+## 4. Example of Rediscovering the Order Model
 
-### 4.1. Mô hình ban đầu
+### 4.1. Initial Model
 
-Giả sử ứng dụng đang dùng một Aggregate:
+Suppose the application currently uses one Aggregate:
 
 ~~~java
 public class Order {
@@ -194,10 +194,10 @@ public class Order {
     private OrderStatus status;
 
     public void confirm() {
-        // kiểm tra điều kiện bán hàng
-        // giữ hàng
-        // tạo shipment
-        // phát hành invoice
+        // check sales conditions
+        // reserve inventory
+        // create shipment
+        // issue invoice
         status = OrderStatus.CONFIRMED;
     }
 
@@ -208,34 +208,34 @@ public class Order {
 }
 ~~~
 
-Mô hình này có một số giả định ẩn:
+This model contains several hidden assumptions:
 
-- Customer chỉ có một vai trò.
-- Shipment là một đối tượng duy nhất thuộc Order.
-- Invoice nằm trong cùng vòng đời của Order.
-- Xác nhận đơn đồng thời thực hiện nhiều bước ở các bộ phận.
-- OrderStatus mô tả mọi tiến trình.
+- `Customer` has only one role.
+- `Shipment` is a single object owned by `Order`.
+- `Invoice` lives within the same lifecycle as `Order`.
+- Confirming an order simultaneously executes multiple steps across departments.
+- `OrderStatus` describes all progress.
 
-Khi nghiệp vụ mở rộng, các giả định này không còn đúng.
+As the business expands, these assumptions no longer hold.
 
-### 4.2. Thu thập ví dụ phản chứng
+### 4.2. Collecting Counterexamples
 
-Chuyên gia nghiệp vụ đưa ra các tình huống:
+Domain experts provide scenarios:
 
-| Tình huống | Mô hình cũ gặp khó khăn |
+| Scenario | Where the Old Model Struggles |
 |---|---|
-| Người mua đặt quà cho người khác | Không phân biệt Buyer và Delivery Recipient |
-| Đơn có hàng ở hai kho | Một Shipment không biểu diễn được nhiều đợt giao |
-| Giao hàng thất bại rồi giao lại | Không thể lưu lịch sử nhiều lần giao thử |
-| Hóa đơn được phát hành sau khi giao một phần | Invoice không cùng trạng thái với Order |
-| Hóa đơn được điều chỉnh | Không nên sửa trực tiếp trạng thái đơn bán |
-| Một đơn bị hủy sau khi đã giữ hàng | Cần phối hợp giải phóng hàng và cập nhật đơn |
+| Buyer orders a gift for someone else | Does not distinguish Buyer and Delivery Recipient |
+| Order has items in two warehouses | One Shipment cannot represent multiple delivery batches |
+| Delivery fails and is re-attempted | Cannot store history of multiple delivery attempts |
+| Invoice is issued after partial delivery | Invoice does not share status with Order |
+| Invoice is adjusted | Should not directly mutate sales order status |
+| An order is cancelled after stock reservation | Must coordinate stock release and order update |
 
-Những tình huống này chứng minh mô hình cần phân biệt các khái niệm và vòng đời.
+These scenarios prove the model needs to distinguish concepts and lifecycles.
 
-### 4.3. Mô hình sau khi hiểu rõ hơn
+### 4.3. Model After Deeper Understanding
 
-Có thể mô hình hóa thành:
+It can be modeled as:
 
 ~~~text
 Sales Context
@@ -264,40 +264,40 @@ Billing Context
         InvoiceStatus
 ~~~
 
-SalesOrder sở hữu quyết định thương mại. FulfillmentOrder sở hữu tiến trình thực hiện giao hàng. Invoice sở hữu chứng từ kế toán. Các Aggregate tham chiếu nguồn gốc bằng ID theo hợp đồng, không chia sẻ trực tiếp object graph nội bộ.
+`SalesOrder` owns the commercial decision. `FulfillmentOrder` owns delivery execution. `Invoice` owns the accounting document. Aggregates reference their origin by ID per contract rather than sharing internal object graphs directly.
 
-### 4.4. Mô hình mới không nhất thiết làm quy trình đồng bộ
+### 4.4. A New Model Does Not Require Synchronous Processes
 
-Sau khi xác nhận SalesOrder, Sales có thể phát SalesOrderConfirmed. Fulfillment nhận sự kiện và tạo một hoặc nhiều FulfillmentOrder. Billing có thể nhận sự kiện hoặc một tín hiệu nghiệp vụ phù hợp để tạo hóa đơn theo chính sách.
+After confirming `SalesOrder`, Sales can emit `SalesOrderConfirmed`. Fulfillment receives the event and creates one or more `FulfillmentOrder`s. Billing can receive the event or an appropriate business signal to create an invoice per policy.
 
-Nếu một bước thất bại, quy trình điều phối xử lý retry, trạng thái chờ hoặc hành động bù trừ. Không nên giữ một transaction database xuyên qua Sales, Fulfillment và Billing chỉ để mô hình trông như một object duy nhất.
+If a step fails, orchestration handles retries, waiting states, or compensating actions. You should not hold a single database transaction spanning Sales, Fulfillment, and Billing just to make the model look like a single object.
 
-## 5. Tái cấu trúc quan hệ giữa Entity và Value Object
+## 5. Refactoring Relationships Between Entities and Value Objects
 
-### 5.1. Phân biệt danh tính với giá trị
+### 5.1. Distinguishing Identity from Value
 
-Một Entity được nhận diện bằng ID. Một Value Object được xác định bằng giá trị thuộc tính và thường bất biến.
+An Entity is identified by an ID. A Value Object is defined by its attribute values and is typically immutable.
 
-Ví dụ:
+Examples:
 
-- SalesOrder là Entity/Aggregate Root.
-- SalesOrderLine có thể là Entity nội bộ nếu cần danh tính riêng hoặc vòng đời riêng trong Aggregate.
-- Money là Value Object.
-- DeliveryAddressSnapshot là Value Object nếu chỉ lưu thông tin địa chỉ tại thời điểm đặt.
-- BuyerId là Value Object biểu diễn định danh tham chiếu.
+- `SalesOrder` is an Entity/Aggregate Root.
+- `SalesOrderLine` can be an internal Entity if it needs its own identity or lifecycle within the Aggregate.
+- `Money` is a Value Object.
+- `DeliveryAddressSnapshot` is a Value Object if it merely records the address at order placement time.
+- `BuyerId` is a Value Object representing a reference identifier.
 
-Nếu một đối tượng chỉ là tập hợp dữ liệu không có vòng đời độc lập, đừng tạo Entity chỉ vì nó có nhiều field.
+If an object is merely a bundle of data with no independent lifecycle, do not make it an Entity just because it has many fields.
 
-### 5.2. Chuyển một thuộc tính thành Value Object khi ý nghĩa trở nên quan trọng
+### 5.2. Turning an Attribute into a Value Object When Meaning Matters
 
-Mô hình ban đầu có thể lưu:
+The initial model might store:
 
 ~~~java
 private String currency;
 private BigDecimal total;
 ~~~
 
-Khi quy tắc tiền tệ được khám phá rõ hơn, có thể thay bằng:
+Once currency rules become clear, this can become:
 
 ~~~java
 public record Money(
@@ -311,21 +311,21 @@ public record Money(
 }
 ~~~
 
-Money giúp gom các quy tắc về currency, so sánh, cộng trừ và làm tròn vào một kiểu có ý nghĩa. Việc chuyển đổi phải rà soát các phép tính cũ để tránh thay đổi semantics ngoài dự kiến.
+`Money` consolidates rules on currency, comparisons, addition/subtraction, and rounding into a meaningful type. Converting to it requires reviewing old calculations to avoid unintended semantic changes.
 
-### 5.3. Chuyển Entity thành Value Object hoặc ngược lại
+### 5.3. Converting an Entity to a Value Object or Vice Versa
 
-Một khái niệm ban đầu có thể bị mô hình hóa sai cấp độ.
+A concept may initially be modeled at the wrong level.
 
-Ví dụ DeliveryAddress ban đầu được tạo thành Entity có AddressId. Sau khi tìm hiểu, nhóm thấy địa chỉ trong đơn chỉ là snapshot tại thời điểm đặt; thay đổi địa chỉ sổ địa chỉ của khách không được làm thay đổi đơn cũ. Trong trường hợp đó, địa chỉ snapshot có thể là Value Object nằm trong SalesOrder.
+For instance, `DeliveryAddress` might initially be created as an Entity with an `AddressId`. After investigation, the team finds that an order's address is only a snapshot at purchase time; updating a customer's address book must not alter past orders. In that case, the address snapshot can be a Value Object inside `SalesOrder`.
 
-Ngược lại, nếu doanh nghiệp quản lý một địa điểm giao nhận có danh tính, lịch sử, trạng thái hoạt động và nhiều đơn tham chiếu, Warehouse hoặc DeliveryLocation có thể là Entity hoặc Aggregate riêng.
+Conversely, if the business manages a pickup/delivery location with its own identity, history, operational status, and many orders referencing it, `Warehouse` or `DeliveryLocation` may be a separate Entity or Aggregate.
 
-Câu hỏi quyết định là danh tính và vòng đời nghiệp vụ, không phải số lượng field.
+The deciding factor is business identity and lifecycle, not field count.
 
-### 5.4. Dùng snapshot khi cần bảo toàn ý nghĩa lịch sử
+### 5.4. Use Snapshots When Historical Meaning Must Be Preserved
 
-Một SalesOrderLine có thể lưu:
+A `SalesOrderLine` can store:
 
 ~~~java
 public record ProductSnapshot(
@@ -337,57 +337,57 @@ public record ProductSnapshot(
 }
 ~~~
 
-Snapshot giữ tên, mã hàng và đơn giá tại thời điểm đặt. Nó giúp lịch sử đơn không thay đổi khi Catalog cập nhật tên hoặc giá hiện tại.
+The snapshot preserves product name, SKU, and unit price at order time. It keeps order history intact when the Catalog updates current names or prices.
 
-Snapshot không có nghĩa Order sở hữu Product Catalog. Nó chỉ lưu các dữ liệu cần thiết để bảo toàn giao dịch.
+A snapshot does not mean `Order` owns the Product Catalog. It only stores the data needed to preserve the transaction.
 
-## 6. Tái cấu trúc quan hệ giữa các đối tượng
+## 6. Refactoring Relationships Between Objects
 
-### 6.1. Quan hệ trong code không đồng nghĩa với quyền sở hữu
+### 6.1. Code References Do Not Mean Ownership
 
-Một field object reference có thể khiến người đọc nghĩ đối tượng này sở hữu đối tượng kia:
+An object reference field can mislead readers into thinking one object owns the other:
 
 ~~~java
 private Customer customer;
 ~~~
 
-Nhưng quan hệ nghiệp vụ có thể chỉ là tham chiếu. Nếu Customer thuộc Customer Context, SalesOrder không nên sửa trực tiếp trạng thái Customer thông qua reference đó.
+Yet the business relationship may only be a reference. If `Customer` belongs to the Customer Context, `SalesOrder` should not mutate `Customer` state directly through that reference.
 
-Có thể dùng:
+You can use:
 
 ~~~java
 private BuyerId buyerId;
 ~~~
 
-Khi cần tên hoặc thông tin hiển thị, query service lấy dữ liệu qua API hoặc read model phù hợp.
+When names or display details are needed, a query service retrieves data through an appropriate API or read model.
 
-### 6.2. Phân biệt association, ownership và lifecycle
+### 6.2. Distinguish Association, Ownership, and Lifecycle
 
-Khi xem một quan hệ, hãy hỏi:
+When examining a relationship, ask:
 
-- Hai đối tượng chỉ cần biết đến nhau hay một đối tượng sở hữu vòng đời của đối tượng kia?
-- Xóa đối tượng cha có làm đối tượng con mất ý nghĩa không?
-- Đối tượng con có được truy cập hoặc thay đổi độc lập không?
-- Quy tắc nào cần được bảo đảm nguyên tử?
-- Quan hệ có thể là một-nhiều hoặc nhiều-nhiều theo nghiệp vụ không?
+- Do two objects merely need to know about each other, or does one own the other's lifecycle?
+- Does deleting the parent make the child meaningless?
+- Can the child be accessed or modified independently?
+- Which rules must be enforced atomically?
+- Can the relationship be one-to-many or many-to-many in the business?
 
-Ví dụ SalesOrder sở hữu các dòng hàng của chính đơn. Khi đơn bị xóa theo chính sách lưu trữ, các dòng hàng không còn ý nghĩa độc lập. Ngược lại, Product Catalog có vòng đời riêng và không bị xóa khi một đơn hàng bị hủy.
+For example, `SalesOrder` owns its own order lines. When an order is deleted under retention policy, its lines have no independent meaning. By contrast, the Product Catalog has its own lifecycle and is not deleted when an order is cancelled.
 
-### 6.3. Cardinality phải xuất phát từ nghiệp vụ
+### 6.3. Cardinality Must Come from the Business
 
-Không giả định mọi quan hệ là one-to-one vì mô hình ban đầu chỉ có một field.
+Do not assume every relationship is one-to-one just because the initial model had a single field.
 
-Ví dụ:
-- Một SalesOrder có thể có nhiều FulfillmentOrder.
-- Một FulfillmentOrder có thể có nhiều DeliveryAttempt.
-- Một SalesOrder có thể có nhiều Invoice hoặc CreditNote tùy chính sách.
-- Một Buyer có thể đặt nhiều SalesOrder.
+Examples:
+- One `SalesOrder` can have multiple `FulfillmentOrder`s.
+- One `FulfillmentOrder` can have multiple `DeliveryAttempt`s.
+- One `SalesOrder` can have multiple `Invoice`s or `CreditNote`s depending on policy.
+- One `Buyer` can place multiple `SalesOrder`s.
 
-Cardinality cần được xác nhận qua tình huống thực tế, không chỉ dựa trên dữ liệu mẫu hiện tại.
+Cardinality must be verified against real scenarios, not solely from current sample data.
 
-### 6.4. Dùng ID để tham chiếu giữa Aggregate
+### 6.4. Reference Between Aggregates by ID
 
-Một Aggregate thường tham chiếu Aggregate khác bằng ID. Điều này giúp giữ ranh giới thay đổi và tránh tải toàn bộ object graph.
+One Aggregate typically references another Aggregate by ID. This preserves change boundaries and avoids loading entire object graphs.
 
 ~~~java
 public final class SalesOrder {
@@ -395,7 +395,7 @@ public final class SalesOrder {
     private final SalesOrderId id;
     private final BuyerId buyerId;
 
-    // Các thành phần thuộc SalesOrder Aggregate
+    // Components belonging to the SalesOrder Aggregate
 
     public SalesOrderId id() {
         return id;
@@ -407,75 +407,75 @@ public final class SalesOrder {
 }
 ~~~
 
-Nếu cần thông tin Buyer để hiển thị, application/query layer lấy thông tin riêng. Hành vi của SalesOrder không nên gọi trực tiếp repository của Buyer để tự điều phối nhiều Aggregate.
+If Buyer details are needed for display, the application/query layer fetches them separately. `SalesOrder` behaviors should not call the Buyer repository directly to coordinate multiple Aggregates.
 
-## 7. Tái xác định Aggregate boundary theo invariant
+## 7. Redefining Aggregate Boundaries Around Invariants
 
-### 7.1. Aggregate boundary được quyết định bởi consistency rule
+### 7.1. Aggregate Boundaries Are Decided by Consistency Rules
 
-Aggregate là ranh giới nhất quán. Aggregate Root bảo vệ invariant của các thành phần bên trong.
+An Aggregate is a consistency boundary. The Aggregate Root protects the invariants of its internal members.
 
-Ví dụ SalesOrder có thể bảo vệ:
+For example, `SalesOrder` can protect:
 
-- Chỉ đơn ở trạng thái Draft mới được sửa dòng hàng.
-- Số lượng mỗi dòng hàng phải dương.
-- Tổng tiền được tính từ các dòng và chính sách giá đã chốt.
-- Chỉ đơn hợp lệ mới được xác nhận.
-- Sau khi xác nhận, các thuộc tính thương mại quan trọng không được sửa tùy tiện.
+- Only orders in `Draft` status may modify lines.
+- Each line item quantity must be positive.
+- Total amount is computed from the lines and locked pricing policy.
+- Only valid orders may be confirmed.
+- After confirmation, key commercial attributes must not be arbitrarily modified.
 
-Các dòng hàng thuộc cùng Aggregate nếu cần thay đổi cùng SalesOrder để giữ những invariant này.
+Order lines belong in the same Aggregate if they must change together with `SalesOrder` to uphold these invariants.
 
-### 7.2. Không gom đối tượng chỉ vì chúng có quan hệ
+### 7.2. Do Not Group Objects Just Because They Are Related
 
-Shipment, Invoice và Payment có thể tham chiếu SalesOrder nhưng có vòng đời, trạng thái và chuyên gia nghiệp vụ sở hữu riêng. Chúng không nhất thiết phải nằm trong SalesOrder Aggregate.
+`Shipment`, `Invoice`, and `Payment` may reference `SalesOrder` while having their own lifecycles, states, and domain expert owners. They do not necessarily belong inside the `SalesOrder` Aggregate.
 
-Một Aggregate lớn có thể buộc hệ thống tải và khóa nhiều dữ liệu cho một thay đổi nhỏ. Nó cũng làm tăng xung đột cập nhật giữa các thao tác độc lập.
+A large Aggregate can force the system to load and lock lots of data for a small edit. It also increases update contention among independent operations.
 
-### 7.3. Không tách Aggregate chỉ vì class quá dài
+### 7.3. Do Not Split Aggregates Just Because a Class Is Long
 
-Nếu một invariant phải được bảo vệ đồng bộ giữa các đối tượng, tách chúng ra có thể làm quy tắc trở nên khó bảo đảm.
+If an invariant must be protected synchronously across objects, splitting them apart can make the rule hard to enforce.
 
-Ví dụ, nếu SalesOrder cần tính tổng tiền từ toàn bộ OrderLine trước khi xác nhận, việc đưa OrderLine sang Aggregate độc lập sẽ tạo bài toán phối hợp mới. Cần có lý do nghiệp vụ rõ và một chiến lược nhất quán phù hợp trước khi tách.
+For example, if `SalesOrder` must compute the total from all `OrderLine`s before confirmation, moving `OrderLine` into an independent Aggregate introduces a new coordination problem. You need a clear business reason and a suitable consistency strategy before splitting.
 
-### 7.4. Dấu hiệu cần xem lại boundary
+### 7.4. Signs a Boundary Needs Review
 
-- Aggregate thường xuyên tải collection rất lớn.
-- Nhiều use case cập nhật các phần độc lập nhưng liên tục xung đột version.
-- Các đối tượng con có vòng đời và quy tắc riêng.
-- Một thay đổi nghiệp vụ ở context khác thường xuyên buộc Aggregate này thay đổi.
-- Có thể xác định invariant riêng cho từng nhóm dữ liệu.
-- Việc phối hợp giữa các nhóm có thể chấp nhận eventual consistency.
+- The Aggregate routinely loads a very large collection.
+- Multiple use cases update independent parts yet continually collide on version conflicts.
+- Child objects have their own lifecycles and rules.
+- A business change in another context frequently forces this Aggregate to change.
+- Distinct invariants can be identified for each group of data.
+- Coordination between groups can tolerate eventual consistency.
 
-Đây là dấu hiệu để điều tra, không phải quy tắc tự động tách.
+These are signals to investigate, not automatic rules to split.
 
-### 7.5. Khi nào nên gộp lại các Aggregate đã tách?
+### 7.5. When Should Split Aggregates Be Merged Back Together?
 
-Việc khám phá thêm cũng có thể cho thấy hai Aggregate trước đây được tách riêng thực ra phải bảo vệ cùng một invariant và luôn thay đổi như một đơn vị nghiệp vụ.
+Further discovery may also reveal that two previously separated Aggregates actually protect the same invariant and always change as one business unit.
 
-Ví dụ, nhóm từng tách Order và OrderLine thành hai Aggregate để dễ cập nhật từng dòng. Sau khi làm rõ quy tắc, chuyên gia xác nhận tổng tiền và trạng thái xác nhận của đơn phải được tính từ toàn bộ dòng hàng trong cùng một quyết định; một dòng không thể được thêm hoặc xóa độc lập sau khi đơn xác nhận. Nếu mọi thao tác hợp lệ đều cần tải và phối hợp cả hai Aggregate, việc tách có thể tạo ra độ phức tạp không cần thiết.
+For example, a team once split `Order` and `OrderLine` into two Aggregates to make editing individual lines easier. After clarifying rules, experts confirm that total amount and confirmation state must be computed across all lines in a single decision; a line cannot be added or removed independently once confirmed. If every valid operation must load and coordinate both Aggregates, splitting creates unnecessary complexity.
 
-Có thể cân nhắc gộp khi:
+Consider merging when:
 
-- Invariant bắt buộc phải được bảo đảm nguyên tử giữa hai nhóm dữ liệu.
-- Hai nhóm có cùng chủ sở hữu quyết định và vòng đời gắn chặt với nhau.
-- Các thao tác gần như luôn phải tải và cập nhật cả hai.
-- Chi phí điều phối và xử lý trạng thái trung gian lớn hơn lợi ích của việc tách.
+- An invariant must strictly be enforced atomically across both data groups.
+- Both groups share the same decision owner and tightly coupled lifecycles.
+- Operations almost always load and update both together.
+- Coordination and intermediate-state handling costs outweigh the benefits of splitting.
 
-Trước khi gộp, kiểm tra kích thước dữ liệu, tần suất cập nhật và mức độ tranh chấp. Gộp Aggregate không có nghĩa phải gộp mọi bảng hoặc mọi Bounded Context có liên quan.
+Before merging, check data size, update frequency, and contention levels. Merging Aggregates does not mean merging every related table or Bounded Context.
 
-## 8. Tái cấu trúc Bounded Context và Context Map
+## 8. Refactoring Bounded Contexts and Context Maps
 
-### 8.1. Khi nào một khái niệm cần context riêng?
+### 8.1. When Does a Concept Need Its Own Context?
 
-Nếu một nhóm nghiệp vụ có ngôn ngữ, mô hình và quy tắc riêng, nó có thể cần Bounded Context riêng. Ví dụ Order trong Sales và Order trong Fulfillment không nhất thiết là cùng một model.
+If a business area has its own language, model, and rules, it may need its own Bounded Context. For instance, Order in Sales and Order in Fulfillment are not necessarily the same model.
 
-Sales tập trung vào cam kết thương mại với người mua. Fulfillment tập trung vào việc lấy hàng, đóng gói và giao. Billing tập trung vào chứng từ và nghĩa vụ thanh toán.
+Sales focuses on commercial commitments with the buyer. Fulfillment focuses on picking, packing, and delivery. Billing focuses on accounting documents and payment obligations.
 
-Một tên giống nhau bên ngoài không có nghĩa phải dùng chung class bên trong.
+Sharing an external name does not mean sharing internal classes.
 
-### 8.2. Context Map mô tả quan hệ giữa các mô hình
+### 8.2. Context Maps Describe Relationships Between Models
 
-Một Context Map có thể mô tả:
+A Context Map can illustrate:
 
 ~~~text
 Sales Context
@@ -497,122 +497,122 @@ Fulfillment Context
 Sales Context
 ~~~
 
-Sơ đồ thể hiện hướng trao đổi thông tin, không có nghĩa các context dùng chung Entity hoặc database.
+The diagram shows the direction of information exchange; it does not mean the contexts share Entities or databases.
 
-### 8.3. Anti-Corruption Layer bảo vệ ngôn ngữ nội bộ
+### 8.3. Anti-Corruption Layers Protect Internal Language
 
-Khi một context nhận dữ liệu từ context khác hoặc đối tác, ACL chuyển đổi hợp đồng bên ngoài sang mô hình nội bộ.
+When a context receives data from another context or partner, an ACL translates external contracts into the internal model.
 
-Ví dụ Fulfillment nhận SalesOrderConfirmed và tạo FulfillmentOrder. Nó có thể chuyển SalesOrderId thành SourceSalesOrderId trong mô hình của mình. Các kiểu dữ liệu và quy tắc của Sales không cần được import trực tiếp vào Domain Model của Fulfillment.
+For example, Fulfillment receives `SalesOrderConfirmed` and creates a `FulfillmentOrder`. It can map `SalesOrderId` to `SourceSalesOrderId` inside its own model. Sales data types and rules do not need to be imported directly into Fulfillment's Domain Model.
 
-### 8.4. Chọn quan hệ tích hợp theo thực tế
+### 8.4. Choose Integration Relationships Based on Reality
 
-Tùy mức độ phụ thuộc và quyền lực giữa các nhóm, có thể dùng:
+Depending on dependency levels and power dynamics between teams, you can use:
 - Customer/Supplier.
 - Conformist.
 - Anti-Corruption Layer.
 - Published Language.
 - Open Host Service.
-- Shared Kernel khi có phần mô hình thực sự cần chia sẻ và được quản lý chung.
+- Shared Kernel when part of the model genuinely must be shared and jointly governed.
 
-Không chọn pattern chỉ vì tên nghe phù hợp. Hãy xác định ai kiểm soát hợp đồng, ai chịu chi phí thay đổi và consumer cần bảo vệ mô hình của mình đến mức nào.
+Do not pick a pattern just because its name sounds fitting. Determine who controls the contract, who bears the cost of change, and how strongly the consumer must protect its model.
 
-### 8.5. Khi nào nên xem xét gộp Bounded Context?
+### 8.5. When Should You Consider Merging Bounded Contexts?
 
-Một ranh giới context có thể được tạo ra quá sớm hoặc vì lý do tổ chức kỹ thuật. Sau khi hiểu miền sâu hơn, có thể thấy hai context dùng cùng ngôn ngữ, cùng mô hình và cùng nhóm chịu trách nhiệm cho các quyết định; lớp chuyển đổi giữa chúng chỉ làm tăng chi phí mà không bảo vệ một khác biệt nghiệp vụ thực sự.
+A context boundary may have been drawn prematurely or for technical organizational reasons. After deeper domain understanding, you may see two contexts use the same language, the same model, and the same team responsible for decisions; the translation layer between them merely adds cost without protecting any real business difference.
 
-Khi đó, có thể xem xét hợp nhất mô hình hoặc tổ chức lại context. Tuy nhiên, không nên gộp chỉ vì hai hệ thống dùng chung một Entity hoặc một database. Hãy kiểm tra:
+In that case, you can consider unifying the models or reorganizing contexts. However, do not merge merely because two systems share an Entity or a database. Check:
 
-- Các thuật ngữ có cùng ý nghĩa trong mọi use case không?
-- Các quy tắc và thay đổi có cùng chủ sở hữu không?
-- Có cần giữ hai state machine và chính sách khác nhau không?
-- Việc hợp nhất có làm một nhóm phải chịu trách nhiệm cho miền mà họ không kiểm soát không?
-- Hợp đồng tích hợp hiện tại có đang bảo vệ một khác biệt cần thiết không?
+- Do terms have the exact same meaning across all use cases?
+- Do rules and changes share the same owner?
+- Is there any need to keep two distinct state machines and policies?
+- Would merging force one team to own a domain it does not control?
+- Does the current integration contract protect a necessary distinction?
 
-Nếu hai nhóm thực sự có ngôn ngữ hoặc quyền sở hữu khác nhau, giữ Bounded Context riêng và cải thiện hợp đồng thường phù hợp hơn. Nếu hợp nhất, cần có kế hoạch chuyển dữ liệu, API, event và trách nhiệm vận hành như một thay đổi kiến trúc có kiểm soát.
+If two teams truly have different languages or ownership, keeping separate Bounded Contexts and improving contracts is usually better. If merging, plan data migration, APIs, events, and operational ownership as a controlled architectural change.
 
-## 9. Quy trình tái cấu trúc mô hình theo hiểu biết mới
+## 9. Process for Refactoring a Model Around New Understanding
 
-### 9.1. Bước 1 — ghi nhận ví dụ và điểm chưa rõ
+### 9.1. Step 1 — Record Examples and Ambiguities
 
-Thu thập:
-- Từ chuyên gia thường dùng.
-- Ví dụ bình thường và ngoại lệ.
-- Các quyết định nghiệp vụ.
-- Ai chịu trách nhiệm cho từng hành động.
-- Những dữ liệu cần giữ lại để giải thích lịch sử.
+Collect:
+- Terms experts regularly use.
+- Normal examples and exceptions.
+- Business decisions.
+- Who is responsible for each action.
+- Data that must be preserved to explain history.
 
-Ghi lại câu hỏi chưa có lời giải. Không biến giả định của đội phát triển thành quy tắc chính thức khi chưa được xác nhận.
+Record unresolved questions. Do not turn developer assumptions into official rules before confirmation.
 
-### 9.2. Bước 2 — tạo mô hình hiện tại và mô hình đề xuất
+### 9.2. Step 2 — Outline the Current Model and Proposed Model
 
-Mô tả rõ:
-- Khái niệm hiện tại.
-- Vấn đề hoặc mâu thuẫn.
-- Hiểu biết mới.
-- Khái niệm mới.
-- Quan hệ và invariant bị ảnh hưởng.
+Describe clearly:
+- Current concepts.
+- Problems or contradictions.
+- New understanding.
+- New concepts.
+- Affected relationships and invariants.
 
-Có thể dùng bảng:
+A table can help:
 
-| Hiện tại | Hiểu biết mới | Thay đổi đề xuất |
+| Current | New Understanding | Proposed Change |
 |---|---|---|
-| Customer | Người mua, người nhận và người nhận hóa đơn có thể khác nhau | Buyer, DeliveryRecipient, BillToParty |
-| Order | Bán hàng và giao hàng có vòng đời riêng | SalesOrder và FulfillmentOrder |
-| Shipment đơn | Một đơn có thể chia nhiều kho | Một-nhiều FulfillmentOrder |
-| OrderStatus chung | Trạng thái giao và hóa đơn độc lập | Các state machine riêng |
-| Invoice nằm trong Order | Hóa đơn có quy tắc kế toán riêng | Invoice Aggregate |
+| Customer | Buyer, recipient, and invoice recipient can differ | Buyer, DeliveryRecipient, BillToParty |
+| Order | Sales and delivery have separate lifecycles | SalesOrder and FulfillmentOrder |
+| Single Shipment | One order can split across multiple warehouses | One-to-many FulfillmentOrder |
+| Shared OrderStatus | Delivery and invoicing states are independent | Separate state machines |
+| Invoice inside Order | Invoices have separate accounting rules | Invoice Aggregate |
 
-### 9.3. Bước 3 — xác định invariant và ownership
+### 9.3. Step 3 — Identify Invariants and Ownership
 
-Trước khi sửa code, trả lời:
-- Aggregate nào sở hữu quyết định?
-- Ai có quyền tạo hoặc đổi trạng thái?
-- Dữ liệu nào phải commit cùng nhau?
-- Dữ liệu nào chỉ cần tham chiếu?
-- Có cần Domain Event hoặc Process Manager để phối hợp không?
+Before editing code, answer:
+- Which Aggregate owns the decision?
+- Who has authority to create or change state?
+- Which data must commit together?
+- Which data only needs to be referenced?
+- Are Domain Events or a Process Manager needed for coordination?
 
-Đây là bước tránh tách class cơ học mà không cải thiện mô hình.
+This step avoids mechanically splitting classes without improving the model.
 
-### 9.4. Bước 4 — thống nhất từ ngữ với chuyên gia
+### 9.4. Step 4 — Align Terminology with Domain Experts
 
-Đưa tên và ví dụ mới trở lại buổi trao đổi. Hỏi chuyên gia xem Buyer, DeliveryRecipient và BillToParty có phản ánh đúng vai trò không; FulfillmentOrder có đúng là đơn vị công việc mà bộ phận kho sở hữu không.
+Bring the new names and examples back to the discussion. Ask experts whether `Buyer`, `DeliveryRecipient`, and `BillToParty` accurately reflect the roles; whether `FulfillmentOrder` matches the unit of work owned by the warehouse team.
 
-Nếu chuyên gia vẫn dùng cùng một từ cho hai nghĩa, có thể cần giữ từ đó trong ngữ cảnh cụ thể hoặc chọn một thuật ngữ khác. Đừng áp đặt từ kỹ thuật chỉ vì code dễ đặt tên.
+If experts still use one word for two meanings, you may need to keep that word within a specific context or pick another term. Do not impose technical terms just because they are easy to name in code.
 
-### 9.5. Bước 5 — thay đổi mô hình nhỏ và có kiểm chứng
+### 9.5. Step 5 — Make Small, Verifiable Model Changes
 
-Có thể chia thành các thay đổi:
-1. Thêm kiểu và tên mới.
-2. Chuyển một use case sang mô hình mới.
-3. Thêm adapter hoặc mapping.
-4. Chuyển dữ liệu.
-5. Chuyển event/API consumer.
-6. Loại bỏ cấu trúc cũ khi không còn người dùng.
+Changes can be broken down into:
+1. Add new types and names.
+2. Migrate one use case to the new model.
+3. Add adapters or mappings.
+4. Migrate data.
+5. Switch event/API consumers.
+6. Remove old structures once no users remain.
 
-Không nhất thiết phải đổi toàn bộ hệ thống trong một commit hoặc một lần triển khai.
+You do not have to change the entire system in a single commit or deployment.
 
-## 10. Tái cấu trúc code mà vẫn giữ hành vi đúng
+## 10. Refactoring Code While Preserving Correct Behavior
 
-### 10.1. Đổi tên theo ngữ nghĩa
+### 10.1. Semantic Renaming
 
-IDE refactoring hỗ trợ rename class, field, method và package. Tuy nhiên, cần kiểm tra các điểm không được IDE nhận diện đầy đủ:
+IDE refactoring tools support renaming classes, fields, methods, and packages. However, check spots the IDE does not fully detect:
 
-- Tên bảng và cột.
-- JSON property.
-- Tên field trong event.
-- Query JPQL/SQL dạng chuỗi.
-- Reflection và framework mapping.
-- Log, metric và dashboard.
-- Script batch hoặc dữ liệu cấu hình.
+- Table and column names.
+- JSON properties.
+- Field names inside events.
+- String-based JPQL/SQL queries.
+- Reflection and framework mappings.
+- Logs, metrics, and dashboards.
+- Batch scripts or configuration data.
 
-Đổi tên trong code không tự động đổi hợp đồng hoặc schema an toàn.
+Renaming in code does not automatically update contracts or schemas safely.
 
-### 10.2. Tách trách nhiệm trước khi di chuyển logic
+### 10.2. Separate Responsibilities Before Moving Logic
 
-Nếu Order.confirm() đang giữ hàng, tạo shipment và phát hành invoice, hãy xác định từng quyết định thuộc context nào. Có thể thay bằng hành vi xác nhận thương mại và phát Domain Event sau khi transaction SalesOrder commit.
+If `Order.confirm()` currently reserves stock, creates a shipment, and issues an invoice, determine which context owns each decision. You can replace it with commercial confirmation behavior and emit a Domain Event after the `SalesOrder` transaction commits.
 
-Ví dụ:
+Example:
 
 ~~~java
 public final class SalesOrder {
@@ -635,16 +635,16 @@ public final class SalesOrder {
         }
 
         status = SalesOrderStatus.CONFIRMED;
-        // Ghi nhận SalesOrderConfirmed để phát sau commit.
+        // Record SalesOrderConfirmed to publish after commit.
     }
 }
 ~~~
 
-Ví dụ chỉ minh họa hành vi Sales. Cơ chế lưu event an toàn có thể dùng Transactional Outbox để tránh phát event trước khi transaction commit.
+This example only illustrates Sales behavior. Safe event storage can use a Transactional Outbox to avoid publishing events before transaction commit.
 
-### 10.3. Dùng application service để điều phối
+### 10.3. Use Application Services for Orchestration
 
-Application Service có thể tải Aggregate, gọi hành vi và lưu nó. Việc điều phối các context khác thường diễn ra qua message hoặc Process Manager.
+An Application Service can load an Aggregate, invoke behavior, and save it. Coordinating other contexts typically happens via messages or a Process Manager.
 
 ~~~java
 public final class ConfirmSalesOrderHandler {
@@ -663,88 +663,88 @@ public final class ConfirmSalesOrderHandler {
 }
 ~~~
 
-Không nên để SalesOrder gọi trực tiếp FulfillmentRepository hoặc InvoiceRepository để thay đổi Aggregate của context khác.
+`SalesOrder` should not call `FulfillmentRepository` or `InvoiceRepository` directly to mutate Aggregates in other contexts.
 
-### 10.4. Giữ tương thích trong giai đoạn chuyển tiếp
+### 10.4. Maintain Compatibility During Transition
 
-Nếu các module khác vẫn gọi OrderService, có thể giữ một facade hoặc adapter tạm thời chuyển lời gọi cũ sang use case mới.
+If other modules still call `OrderService`, you can retain a temporary facade or adapter routing old calls to the new use case.
 
-Facade cần có kế hoạch loại bỏ. Nếu giữ mã tương thích vô thời hạn, mô hình cũ có thể tiếp tục lan rộng.
+Facades need a retirement plan. Keeping compatibility code indefinitely allows the old model to keep spreading.
 
-## 11. Chuyển đổi dữ liệu và schema an toàn
+## 11. Safe Data and Schema Migration
 
-### 11.1. Đổi mô hình trong code chưa đủ
+### 11.1. Changing the Model in Code Is Not Enough
 
-Khi một bảng orders trước đây chứa customer_id, shipment_id và invoice_id, việc tách Aggregate có thể cần schema mới:
+When an `orders` table previously held `customer_id`, `shipment_id`, and `invoice_id`, splitting Aggregates may require new schemas:
 
-- sales_orders.
-- fulfillment_orders.
-- invoices.
-- external_order_references.
+- `sales_orders`.
+- `fulfillment_orders`.
+- `invoices`.
+- `external_order_references`.
 
-Cần xác định cách chuyển dữ liệu cũ sang các bảng mới mà không mất lịch sử hoặc tạo liên kết sai.
+You must determine how to migrate legacy data to the new tables without losing history or creating broken links.
 
-### 11.2. Dùng chiến lược Expand–Migrate–Contract
+### 11.2. Use the Expand–Migrate–Contract Strategy
 
-Một cách triển khai an toàn gồm ba giai đoạn:
+A safe rollout consists of three phases:
 
 **Expand**
-- Thêm bảng, cột, index và constraint mới.
-- Triển khai code có thể đọc cấu trúc mới.
-- Nếu cần, ghi dữ liệu mới vào cả cấu trúc cũ và mới trong thời gian chuyển tiếp.
+- Add new tables, columns, indexes, and constraints.
+- Deploy code capable of reading the new structure.
+- If necessary, dual-write new data to both old and new structures during the transition.
 
 **Migrate**
-- Backfill dữ liệu lịch sử.
-- Tạo mapping giữa ID cũ và ID mới.
-- Đối chiếu số lượng và quan hệ.
-- Chuyển dần read path sang mô hình mới.
-- Theo dõi các bản ghi chưa thể chuyển đổi.
+- Backfill historical data.
+- Create mappings between old IDs and new IDs.
+- Reconcile counts and relationships.
+- Gradually shift read paths to the new model.
+- Monitor records that could not yet be migrated.
 
 **Contract**
-- Xác nhận không còn consumer đọc cấu trúc cũ.
-- Dừng dual-write.
-- Xóa cột hoặc bảng cũ trong một lần phát hành riêng.
-- Loại bỏ adapter tương thích sau khi hết thời hạn hỗ trợ.
+- Confirm no consumers still read the old structure.
+- Stop dual-writing.
+- Drop old columns or tables in a separate release.
+- Remove compatibility adapters after the support period ends.
 
-Không xóa schema cũ ngay khi code mới vừa được triển khai.
+Do not drop the old schema immediately when new code is first deployed.
 
-### 11.3. Backfill phải có thể chạy lại an toàn
+### 11.3. Backfills Must Be Safely Re-Runnable
 
-Một migration có thể bị gián đoạn. Hãy thiết kế để:
-- Mỗi bản ghi có khóa nguồn ổn định.
-- Mapping được bảo vệ bằng unique constraint.
-- Backfill có thể tiếp tục từ checkpoint.
-- Bản ghi đã chuyển không bị tạo trùng.
-- Lỗi dữ liệu được ghi nhận và có quy trình xử lý.
+A migration can be interrupted. Design so that:
+- Each record has a stable source key.
+- Mappings are protected by unique constraints.
+- Backfills can resume from a checkpoint.
+- Already migrated records are not duplicated.
+- Data errors are logged and have a handling workflow.
 
-Không giả định script migration chỉ chạy một lần hoàn hảo trong mọi môi trường.
+Never assume a migration script will run once flawlessly in every environment.
 
-### 11.4. Đối chiếu dữ liệu sau migration
+### 11.4. Reconcile Data After Migration
 
-Các kiểm tra có thể gồm:
-- Số lượng SalesOrder trước và sau.
-- Số lượng dòng hàng theo từng đơn.
-- Tổng tiền và currency.
-- Buyer, Delivery Recipient và BillToParty được ánh xạ đúng.
-- Quan hệ một-nhiều giữa SalesOrder và FulfillmentOrder.
-- Invoice và trạng thái của nó được bảo toàn.
-- Các ID nguồn và ID nội bộ có mapping duy nhất theo phạm vi.
+Checks may include:
+- Count of `SalesOrder`s before and after.
+- Line item counts per order.
+- Totals and currencies.
+- `Buyer`, `DeliveryRecipient`, and `BillToParty` mapped accurately.
+- One-to-many relationship between `SalesOrder` and `FulfillmentOrder`.
+- `Invoice`s and their statuses preserved.
+- Source IDs and internal IDs uniquely mapped within scope.
 
-Nếu có sai lệch, không nên tiếp tục contract cho đến khi biết nguyên nhân và có quyết định nghiệp vụ.
+If discrepancies appear, do not proceed to contract until the root cause is known and a business decision is made.
 
-## 12. Tương thích API, Domain Event và dữ liệu tích hợp
+## 12. API, Domain Event, and Integration Data Compatibility
 
-### 12.1. Đổi tên nội bộ không bắt buộc đổi API ngay
+### 12.1. Internal Renaming Does Not Force Immediate API Changes
 
-Một API cũ có thể trả customerId trong khi mô hình nội bộ mới phân biệt buyerId và deliveryRecipientId. Có thể giữ API cũ trong giai đoạn chuyển tiếp bằng adapter, miễn là semantics cũ được hiểu và ánh xạ chính xác.
+An old API may return `customerId` while the new internal model distinguishes `buyerId` and `deliveryRecipientId`. You can preserve the old API during transition via an adapter, provided the old semantics are understood and mapped accurately.
 
-Nếu API cũ thực sự không thể diễn đạt mô hình mới, cần thiết kế version hoặc field mới và có thời gian chuyển đổi consumer.
+If the old API genuinely cannot express the new model, design a new version or new fields and provide a consumer migration window.
 
-### 12.2. Event là hợp đồng, không phải object nội bộ
+### 12.2. Events Are Contracts, Not Internal Objects
 
-Không serialize trực tiếp Entity hoặc Aggregate vào message. Hãy dùng integration event có schema rõ ràng.
+Do not serialize Entities or Aggregates directly into messages. Use integration events with explicit schemas.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record SalesOrderConfirmedV2(
@@ -758,38 +758,38 @@ public record SalesOrderConfirmedV2(
 }
 ~~~
 
-Event V2 bổ sung vai trò mới. Consumer cũ có thể tiếp tục dùng event V1 trong giai đoạn tương thích, hoặc một adapter chuyển đổi giữa schema. Không đổi ý nghĩa của field cũ mà không version hóa hợp đồng.
+The V2 event adds the new role. Legacy consumers can continue using the V1 event during the compatibility period, or an adapter can translate between schemas. Do not change the meaning of an old field without versioning the contract.
 
-### 12.3. Phân biệt event nội bộ và integration event
+### 12.3. Distinguish Internal Events from Integration Events
 
-Domain Event mô tả điều xảy ra trong mô hình nội bộ. Integration Event là thông điệp công bố cho context hoặc hệ thống khác.
+A Domain Event describes what occurred inside the internal model. An Integration Event is a message published to other contexts or external systems.
 
-Không phải mọi Domain Event đều cần phát ra ngoài. Khi công bố, hãy chọn dữ liệu cần thiết và chuyển đổi sang ngôn ngữ của hợp đồng tích hợp.
+Not every Domain Event needs to be published externally. When publishing, select necessary data and translate it into the integration contract's language.
 
-### 12.4. Xử lý message lặp và đến muộn
+### 12.4. Handling Duplicate and Late-Arriving Messages
 
-Trong giai đoạn chuyển đổi, một event có thể được phát từ luồng cũ và mới. Consumer cần:
-- Deduplicate theo Event ID hoặc khóa nghiệp vụ phù hợp.
-- Kiểm tra source version hoặc schema version.
-- Không áp dụng cùng một hành vi hai lần.
-- Ghi nhận correlation để truy vết.
-- Xử lý event đến muộn theo quy tắc trạng thái.
+During transition, an event might be emitted from both old and new flows. Consumers must:
+- Deduplicate by Event ID or appropriate business key.
+- Check source version or schema version.
+- Never apply the same behavior twice.
+- Record correlation IDs for tracing.
+- Handle late-arriving events according to state rules.
 
-Không dùng Aggregate ID làm khóa deduplication cho mọi event vì một Aggregate có thể phát nhiều sự kiện hợp lệ.
+Do not use Aggregate ID as the deduplication key for all events, because one Aggregate can validly emit multiple events.
 
-## 13. Kiểm thử mô hình sau khi tái cấu trúc
+## 13. Testing the Model After Refactoring
 
-### 13.1. Characterization test cho hành vi cũ
+### 13.1. Characterization Tests for Legacy Behavior
 
-Trước khi thay đổi một hệ thống đang chạy, có thể viết characterization test để ghi lại hành vi hiện tại của các use case quan trọng.
+Before changing a running system, write characterization tests to capture the current behavior of critical use cases.
 
-Những test này không khẳng định mọi hành vi cũ đều đúng. Chúng giúp nhận biết thay đổi nào là chủ đích và thay đổi nào là hồi quy ngoài dự kiến.
+These tests do not assert that all legacy behavior is correct. They help identify which changes are intentional and which are unintended regressions.
 
-### 13.2. Domain test cho quy tắc mới
+### 13.2. Domain Tests for New Rules
 
-Sau khi mô hình hóa, viết test thể hiện các phân biệt mới:
+After modeling, write tests expressing the new distinctions:
 
-Ví dụ dưới đây minh họa ý tưởng kiểm thử; các factory và kiểu snapshot được giả định là đã được định nghĩa trong mô hình mới, còn import và phần dựng fixture được lược bỏ.
+The example below illustrates the testing idea; factories and snapshot types are assumed to be defined in the new model, with imports and fixture setup omitted.
 
 ~~~java
 @Test
@@ -811,152 +811,151 @@ void buyerCanBeDifferentFromDeliveryRecipient() {
 }
 ~~~
 
-Test cho thấy Buyer và Delivery Recipient là hai vai trò riêng. Trong triển khai thật, dữ liệu cá nhân trong test nên là dữ liệu giả.
+The test shows that `Buyer` and `DeliveryRecipient` are two distinct roles. In real implementations, personal data in tests should be synthetic.
 
-### 13.3. Test invariant của từng Aggregate
+### 13.3. Testing Each Aggregate's Invariants
 
-Kiểm tra SalesOrder không thể xác nhận khi chưa có dòng hàng; FulfillmentOrder không thể đánh dấu hoàn tất khi còn DeliveryTask chưa xử lý; Invoice không thể phát hành khi thiếu dữ liệu bắt buộc theo chính sách kế toán.
+Verify that `SalesOrder` cannot confirm without line items; `FulfillmentOrder` cannot be marked complete while unhandled `DeliveryTask`s remain; `Invoice` cannot be issued when data required by accounting policy is missing.
 
-Các test này xác nhận ranh giới mới có trách nhiệm bảo vệ đúng invariant.
+These tests confirm the new boundaries enforce the right invariants.
 
-### 13.4. Integration test cho mapping và migration
+### 13.4. Integration Tests for Mapping and Migration
 
-Kiểm tra:
-- Bản ghi cũ được chuyển sang đúng Aggregate mới.
-- Quan hệ one-to-many được bảo toàn.
-- External reference tra được nguồn.
-- Mapping không tạo trùng.
-- Read path mới trả cùng kết quả nghiệp vụ cần thiết.
-- Consumer event cũ và mới xử lý đúng trong thời gian chuyển tiếp.
+Verify:
+- Legacy records map to the right new Aggregates.
+- One-to-many relationships are preserved.
+- External references resolve back to their source.
+- Mappings do not create duplicates.
+- New read paths return required business results.
+- Legacy and new event consumers handle transitions properly.
 
-### 13.5. Contract test cho consumer
+### 13.5. Contract Tests for Consumers
 
-Nếu event hoặc API đổi schema, test hợp đồng xác nhận producer vẫn phát đúng schema và consumer có thể xử lý phiên bản được hỗ trợ.
+If an event or API changes schema, contract tests verify that the producer still emits the expected schema and consumers can handle supported versions.
 
-Một thay đổi tên field tưởng nhỏ có thể phá consumer nếu JSON property được dùng trực tiếp. Cần kiểm tra ở ranh giới giao tiếp.
+A seemingly minor field rename can break consumers if JSON properties are used directly. Test at communication boundaries.
 
-### 13.6. Kiểm thử song song trong giai đoạn chuyển đổi
+### 13.6. Parallel Testing During Transition
 
-Nếu hệ thống tạm thời dual-write, có thể chạy shadow read hoặc so sánh kết quả giữa mô hình cũ và mới. Chỉ dùng kết quả mới để phục vụ người dùng sau khi đã có độ tin cậy phù hợp.
+If the system temporarily dual-writes, you can run shadow reads or compare results between old and new models. Serve the new results to users only once sufficient confidence is reached.
 
-Không nên dual-write vô thời hạn vì hai nguồn dữ liệu có thể lệch nhau. Cần metric, cảnh báo, thời hạn và điều kiện kết thúc rõ ràng.
+Do not dual-write indefinitely, as the two data sources can drift apart. Define clear metrics, alerts, deadlines, and exit criteria.
 
-## 14. Những sai lầm thường gặp khi tái cấu trúc mô hình
+## 14. Common Mistakes When Refactoring a Model
 
-### Đổi tên class nhưng giữ nguyên ý nghĩa mơ hồ
+### Renaming Classes While Keeping Ambiguous Meanings
 
-Order đổi thành SalesOrder nhưng vẫn chứa shipment, invoice và trạng thái thanh toán không làm mô hình sâu hơn. Cần thay đổi trách nhiệm và quan hệ theo hiểu biết mới.
+Renaming `Order` to `SalesOrder` while keeping shipment, invoice, and payment status inside does not deepen the model. Responsibilities and relationships must change alongside new understanding.
 
-### Tách class theo sơ đồ kỹ thuật
+### Splitting Classes by Technical Diagrams
 
-Tách một class thành nhiều class chỉ vì file quá dài có thể không thay đổi mô hình miền. Hãy dựa trên khái niệm, vòng đời và invariant.
+Splitting one class into multiple classes just because a file grew long may not change the domain model. Base splits on concepts, lifecycles, and invariants.
 
-### Gộp mọi vai trò vào một Customer
+### Merging All Roles into One Customer
 
-Buyer, người nhận hàng và chủ thể nhận hóa đơn có thể là các vai trò khác nhau. Dùng một ID duy nhất chỉ khi nghiệp vụ bảo đảm các vai trò luôn cùng một chủ thể.
+Buyer, delivery recipient, and invoice recipient can be different roles. Use a single ID only when the business guarantees those roles are always the same party.
 
-### Tạo quá nhiều Aggregate nhỏ
+### Creating Too Many Small Aggregates
 
-Tách mỗi bảng thành một Aggregate riêng có thể khiến một hành vi đơn giản phải điều phối quá nhiều transaction. Hãy giữ các thành phần cần nhất quán cùng nhau.
+Turning every table into its own Aggregate can force simple actions to coordinate too many transactions. Keep components that must remain consistent together.
 
-### Giữ Aggregate khổng lồ để tránh message
+### Keeping Giant Aggregates to Avoid Messages
 
-Aggregate quá lớn có thể làm tăng tải dữ liệu, lock contention và xung đột cập nhật. Nếu các vòng đời độc lập, hãy cân nhắc sự kiện và quy trình điều phối.
+Overly large Aggregates increase data loading, lock contention, and update conflicts. When lifecycles are independent, consider events and coordination workflows.
 
-### Dùng quan hệ ORM quyết định ranh giới miền
+### Letting ORM Relationships Dictate Domain Boundaries
 
-@ManyToOne hoặc @OneToMany mô tả quan hệ lưu trữ. Nó không tự chứng minh hai đối tượng thuộc cùng Aggregate.
+`@ManyToOne` or `@OneToMany` describes persistence relationships. It does not prove two objects belong in the same Aggregate.
 
-### Thay đổi schema và code cùng một bước không có kế hoạch
+### Changing Schema and Code in One Unplanned Step
 
-Một deployment có thể làm phiên bản ứng dụng cũ không đọc được schema mới hoặc consumer cũ không xử lý được event mới. Dùng expand–migrate–contract và kế hoạch tương thích.
+A single deployment can prevent old application instances from reading the new schema or prevent old consumers from parsing new events. Use expand–migrate–contract and compatibility planning.
 
-### Chuyển dữ liệu mà không đối chiếu
+### Migrating Data Without Reconciliation
 
-Migration chạy xong không đồng nghĩa dữ liệu đúng. Cần kiểm tra cardinality, tổng tiền, mapping và các ngoại lệ.
+A completed migration script does not guarantee accurate data. Check cardinality, totals, mappings, and exceptions.
 
-### Coi mọi hiểu biết mới là lý do phải sửa ngay
+### Treating Every New Insight as a Reason to Edit Immediately
 
-Một nhận định chưa được kiểm chứng không nên lập tức làm thay đổi mô hình production. Hãy xác nhận bằng ví dụ, chính sách và người có thẩm quyền nghiệp vụ.
+An unverified observation should not immediately alter production models. Confirm with examples, policies, and business owners.
 
-### Duy trì hai mô hình quá lâu
+### Maintaining Two Models for Too Long
 
-Adapter tương thích và dual-write có ích trong chuyển tiếp, nhưng nếu không có tiêu chí kết thúc, mô hình cũ sẽ tiếp tục tồn tại và làm tăng chi phí bảo trì.
+Compatibility adapters and dual-writes help during transition, yet without exit criteria, the old model lingers and drives up maintenance cost.
 
-## 15. Bài tập thực hành: tái cấu trúc mô hình xử lý đơn hàng
+## 15. Practice Exercise: Refactoring an Order Processing Model
 
-Một hệ thống thương mại điện tử đang dùng một Order Aggregate chứa Customer, OrderLine, Shipment, Invoice và Payment. Một số quy tắc hiện tại:
+An e-commerce system currently uses a single `Order` Aggregate containing `Customer`, `OrderLine`, `Shipment`, `Invoice`, and `Payment`. Current rules include:
 
-- Một đơn có thể giao từ nhiều kho.
-- Người đặt hàng có thể khác người nhận.
-- Hóa đơn có thể phát hành theo từng đợt giao.
-- Thanh toán có thể được ủy quyền trước và capture sau.
-- Một đợt giao có thể thất bại rồi được giao lại.
-- Bộ phận Sales, Fulfillment, Billing và Payment do các nhóm nghiệp vụ khác nhau quản lý.
+- An order can ship from multiple warehouses.
+- The buyer can differ from the recipient.
+- Invoices can be issued per delivery batch.
+- Payment can be pre-authorized and captured later.
+- A shipment can fail and be re-attempted.
+- Sales, Fulfillment, Billing, and Payment are managed by different business teams.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Liệt kê những giả định của mô hình cũ.
-2. Tạo các ví dụ phản chứng cho từng giả định.
-3. Đề xuất Ubiquitous Language mới cho các vai trò và quy trình.
-4. Phân biệt Entity, Value Object và snapshot.
-5. Xác định Aggregate Root và invariant của Sales, Fulfillment, Billing và Payment.
-6. Vẽ Context Map thể hiện các sự kiện trao đổi.
-7. Xác định các ID tham chiếu giữa context.
-8. Thiết kế schema mới và chiến lược expand–migrate–contract.
-9. Xác định API/Event contract cần giữ tương thích.
-10. Viết characterization test, domain test và integration test cho quá trình chuyển đổi.
+1. List the assumptions of the old model.
+2. Create counterexamples for each assumption.
+3. Propose a new Ubiquitous Language for the roles and processes.
+4. Distinguish Entities, Value Objects, and snapshots.
+5. Identify the Aggregate Roots and invariants for Sales, Fulfillment, Billing, and Payment.
+6. Draw a Context Map showing exchanged events.
+7. Identify reference IDs between contexts.
+8. Design the new schemas and expand–migrate–contract strategy.
+9. Identify API/Event contracts needing backward compatibility.
+10. Write characterization tests, domain tests, and integration tests for the transition.
 
-### 15.1. Gợi ý mô hình mới
+### 15.1. Suggested New Model
 
-| Context | Aggregate | Trách nhiệm chính |
+| Context | Aggregate | Primary Responsibility |
 |---|---|---|
-| Sales | SalesOrder | Cam kết thương mại, người mua, dòng hàng và tổng tiền |
-| Fulfillment | FulfillmentOrder | Phân bổ kho, picking, packing và giao hàng |
-| Billing | Invoice | Phát hành, điều chỉnh và trạng thái hóa đơn |
-| Payment | Payment | Authorization, capture, refund và đối soát |
+| Sales | SalesOrder | Commercial commitment, buyer, line items, and totals |
+| Fulfillment | FulfillmentOrder | Warehouse allocation, picking, packing, and delivery |
+| Billing | Invoice | Issuance, adjustment, and invoice status |
+| Payment | Payment | Authorization, capture, refund, and reconciliation |
 
-Các Aggregate có thể tham chiếu SalesOrderId hoặc ID nguồn theo hợp đồng. Không chia sẻ trực tiếp object graph giữa context.
+Aggregates can reference `SalesOrderId` or source IDs per contract. Do not share internal object graphs directly across contexts.
 
-### 15.2. Câu hỏi thảo luận với chuyên gia nghiệp vụ
+### 15.2. Discussion Questions with Domain Experts
 
-- “Đơn hoàn tất” nghĩa là Sales đã hoàn tất, hàng đã giao hay hóa đơn đã phát hành?
-- Khi giao một phần, SalesOrder có được xem là hoàn tất không?
-- Người nhận hàng có cần danh tính độc lập hay chỉ là snapshot?
-- Hóa đơn có thể tồn tại khi đơn bị hủy một phần không?
-- Payment authorization hết hạn có làm SalesOrder bị hủy tự động không?
-- Ai có quyền quyết định giao lại một shipment thất bại?
+- Does "completed order" mean Sales finished, goods delivered, or invoice issued?
+- On partial delivery, is `SalesOrder` considered completed?
+- Does the delivery recipient need an independent identity or only a snapshot?
+- Can an invoice exist when an order is partially cancelled?
+- Does an expired payment authorization automatically cancel the `SalesOrder`?
+- Who has authority to decide to re-attempt a failed shipment?
 
-Câu trả lời giúp xác định state machine, ownership và các invariant của mô hình mới.
+The answers establish state machines, ownership, and invariants for the new model.
 
-## 16. Checklist tái cấu trúc mô hình theo hiểu biết mới
+## 16. Checklist for Refactoring a Model Around New Understanding
 
-Trước khi hoàn thành một lần thay đổi mô hình, hãy kiểm tra:
+Before completing a model change, verify:
 
-- Hiểu biết mới được chứng minh bằng ví dụ nghiệp vụ cụ thể.
-- Các từ mơ hồ đã được làm rõ và thống nhất với chuyên gia.
-- Tên Entity, Value Object và hành vi phản ánh đúng ngôn ngữ miền.
-- Vai trò khác nhau không bị gộp vào một khái niệm chung.
-- Danh tính, snapshot và thuộc tính đã được phân biệt.
-- Cardinality và lifecycle của quan hệ đã được xác nhận.
-- Ownership của từng thay đổi đã rõ.
-- Aggregate boundary dựa trên invariant và consistency requirement.
-- Bounded Context phản ánh mô hình và ngôn ngữ riêng.
-- Context Map và integration contract được cập nhật.
-- Tham chiếu giữa Aggregate dùng ID phù hợp.
-- Domain Event không làm lộ object graph nội bộ.
-- Migration có chiến lược expand–migrate–contract.
-- Backfill có thể chạy lại và có đối chiếu dữ liệu.
-- API và event có kế hoạch tương thích/versioning.
-- Có characterization test, domain test và integration test.
-- Dual-write hoặc adapter tương thích có thời hạn kết thúc.
-- Chuyên gia nghiệp vụ xác nhận mô hình mới diễn đạt đúng quy tắc.
+- New understanding is backed by concrete business examples.
+- Ambiguous terms have been clarified and agreed with experts.
+- Names of Entities, Value Objects, and behaviors accurately reflect the domain language.
+- Distinct roles are not merged into one generic concept.
+- Identities, snapshots, and attributes have been distinguished.
+- Relationship cardinalities and lifecycles have been confirmed.
+- Ownership of every change is clear.
+- Aggregate boundaries are based on invariants and consistency requirements.
+- Bounded Contexts reflect distinct models and languages.
+- Context Maps and integration contracts are updated.
+- Cross-Aggregate references use appropriate IDs.
+- Domain Events do not expose internal object graphs.
+- Migrations follow an expand–migrate–contract strategy.
+- Backfills are safely re-runnable and data-reconciled.
+- APIs and events have compatibility/versioning plans.
+- Characterization, domain, and integration tests are in place.
+- Dual-writes or compatibility adapters have explicit end dates.
+- Domain experts confirm the new model expresses the rules accurately.
 
-## Kết luận
+## Conclusion
 
-Tái cấu trúc tên gọi, quan hệ và ranh giới theo hiểu biết mới là một phần thiết yếu của quá trình phát triển mô hình sâu. Khi một từ che giấu nhiều vai trò, một trạng thái đại diện cho nhiều vòng đời hoặc một Aggregate ôm nhiều quy tắc độc lập, đội ngũ cần quay lại ví dụ nghiệp vụ, làm rõ ngôn ngữ và điều chỉnh mô hình.
+Refactoring names, relationships, and boundaries around new understanding is essential to growing a deep domain model. When one word hides multiple roles, one status represents multiple lifecycles, or one Aggregate holds independent rules, the team must return to business examples, clarify the language, and reshape the model.
 
-Tên mới phải phản ánh khái niệm thật; quan hệ phải thể hiện đúng danh tính, ownership và lifecycle; Aggregate phải bảo vệ invariant; Bounded Context phải giữ được mô hình và ngôn ngữ riêng. Khi mô hình thay đổi, code, database, API và event cũng cần được chuyển đổi có kế hoạch để bảo toàn dữ liệu và tương thích hệ thống.
+New names must reflect real concepts; relationships must accurately capture identity, ownership, and lifecycles; Aggregates must protect invariants; Bounded Contexts must preserve their own models and languages. When the model changes, code, databases, APIs, and events must also transition with a plan to preserve data and system compatibility.
 
-Một mô hình sâu không phải là mô hình được thiết kế hoàn hảo ngay từ đầu. Đó là mô hình ngày càng diễn đạt đúng hơn những gì tổ chức hiểu về miền, và có thể tiếp tục thay đổi khi hiểu biết ấy phát triển.
-
+A deep model is not a model designed perfectly from day one. It is a model that increasingly expresses what the organization understands about its domain, and can continue evolving as that understanding grows.

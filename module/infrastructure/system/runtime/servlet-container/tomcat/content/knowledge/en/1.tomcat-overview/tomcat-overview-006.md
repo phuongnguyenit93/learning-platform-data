@@ -1,40 +1,40 @@
-# Tomcat độc lập và Tomcat nhúng
+# Standalone Tomcat vs. embedded Tomcat
 
-Apache Tomcat có thể được vận hành như một máy chủ Servlet riêng hoặc được đóng gói cùng ứng dụng Java. Hai cách dùng này dựa trên cùng nền tảng Tomcat, nhưng tạo ra khác biệt rõ rệt về cách khởi động, triển khai, cấu hình, nâng cấp và mở rộng hệ thống.
+Apache Tomcat can be operated as a separate Servlet server or packaged alongside a Java application. Both approaches rely on the same Tomcat foundation, yet they produce significant differences in how systems are started, deployed, configured, upgraded, and scaled.
 
-Tomcat độc lập thường nhận ứng dụng đã đóng gói thành WAR từ một máy chủ Tomcat được cài đặt và quản lý riêng. Tomcat nhúng đưa các thư viện Tomcat vào dependency của ứng dụng; ứng dụng khởi động máy chủ trong chính tiến trình JVM của nó. Spring Boot sử dụng Tomcat nhúng làm lựa chọn mặc định khi tạo ứng dụng web theo cấu hình thông thường.
+Standalone Tomcat typically receives applications packaged as WARs on an independently installed and managed Tomcat server. Embedded Tomcat brings Tomcat libraries into the application's dependencies; the application starts the server inside its own JVM process. Spring Boot uses embedded Tomcat as its default choice when creating web applications under standard configurations.
 
-## 1. Tomcat độc lập là gì?
+## 1. What is standalone Tomcat?
 
-Tomcat độc lập (standalone Tomcat) là bản phân phối Apache Tomcat được cài đặt và chạy như một máy chủ riêng. Quản trị viên hoặc hệ thống triển khai khởi động Tomcat bằng script, service của hệ điều hành hoặc cơ chế quản lý tiến trình. Tomcat tạo JVM, mở các connector để nhận kết nối và quản lý vòng đời của những ứng dụng web được triển khai lên nó.
+Standalone Tomcat is an Apache Tomcat distribution installed and run as a separate server. An administrator or deployment system starts Tomcat via scripts, an OS service, or a process manager. Tomcat spawns a JVM, opens connectors to accept connections, and manages the lifecycle of web applications deployed onto it.
 
-Một bản cài đặt Tomcat thường có hai khái niệm thư mục quan trọng:
+A Tomcat installation typically involves two important directory concepts:
 
-- `CATALINA_HOME` chứa bộ cài Tomcat: chương trình khởi động, thư viện lõi và các file mặc định.
-- `CATALINA_BASE` chứa cấu hình và dữ liệu của một instance: `conf`, `logs`, `webapps`, `work`, `temp` và các thư mục liên quan.
+- `CATALINA_HOME` contains the Tomcat installation: startup binaries, core libraries, and default files.
+- `CATALINA_BASE` contains the configuration and data for an instance: `conf`, `logs`, `webapps`, `work`, `temp`, and related directories.
 
-`CATALINA_HOME` và `CATALINA_BASE` có thể trỏ đến cùng một thư mục trong cấu hình đơn giản. Khi cần chạy nhiều instance từ cùng một bộ cài, mỗi instance có thể dùng một `CATALINA_BASE` riêng, với cổng, cấu hình, log và thư mục triển khai độc lập. Mỗi instance như vậy thường là một tiến trình JVM riêng.
+`CATALINA_HOME` and `CATALINA_BASE` can point to the same directory in simple setups. When running multiple instances from a single installation, each instance can use its own `CATALINA_BASE`, with independent ports, configurations, logs, and deployment directories. Each such instance is typically a separate JVM process.
 
-Ứng dụng được triển khai dưới dạng WAR hoặc thư mục đã giải nén. Ví dụ, khi đặt `orders.war` vào `webapps`, Tomcat có thể triển khai ứng dụng với context path `/orders` theo quy tắc đặt tên mặc định. Quản trị viên cũng có thể cấu hình context path và vị trí ứng dụng bằng cơ chế triển khai của Tomcat.
+Applications are deployed as WAR files or unpacked directories. For example, placing `orders.war` into `webapps` allows Tomcat to deploy the application under the `/orders` context path according to default naming rules. Administrators can also configure context paths and application locations using Tomcat's deployment mechanisms.
 
 ```text
 CATALINA_BASE/
-├── conf/       # server.xml, context.xml và cấu hình instance
-├── logs/       # log của Tomcat và access log nếu được bật
-├── webapps/    # các ứng dụng WAR hoặc thư mục ứng dụng
-├── work/       # dữ liệu làm việc được sinh trong quá trình chạy
-└── temp/       # file tạm
+├── conf/       # server.xml, context.xml, and instance configuration
+├── logs/       # Tomcat logs and access logs if enabled
+├── webapps/    # WAR applications or application directories
+├── work/       # working data generated during runtime
+└── temp/       # temporary files
 ```
 
-Tomcat độc lập phù hợp với môi trường có đội vận hành quản lý tập trung máy chủ ứng dụng, có nhiều ứng dụng WAR cần dùng chung một nền tảng Tomcat, hoặc có quy trình triển khai và cấu hình server đã được chuẩn hóa.
+Standalone Tomcat fits environments where an operations team centrally manages application servers, multiple WAR applications share a common Tomcat platform, or server deployment and configuration workflows are already standardized.
 
-## 2. Tomcat nhúng là gì?
+## 2. What is embedded Tomcat?
 
-Tomcat nhúng (embedded Tomcat) là Tomcat được sử dụng như một thư viện trong ứng dụng Java. Dependency của ứng dụng chứa các thành phần Tomcat cần thiết; mã khởi động ứng dụng tạo và khởi chạy web server. Web server và mã ứng dụng thường chạy trong cùng một JVM, cùng vòng đời tiến trình.
+Embedded Tomcat is Tomcat used as a library inside a Java application. The application's dependencies include the required Tomcat components; application startup code creates and launches the web server. The web server and application code typically run in the same JVM, sharing the same process lifecycle.
 
-Với Spring Boot, dependency `spring-boot-starter-web` thường đưa Tomcat nhúng vào ứng dụng. Khi gọi `SpringApplication.run(...)`, Spring Boot tạo application context, cấu hình embedded web server và khởi động connector. Người triển khai có thể chạy ứng dụng bằng `java -jar` mà không cần cài một Tomcat bên ngoài.
+With Spring Boot, the `spring-boot-starter-web` dependency typically pulls embedded Tomcat into the application. When `SpringApplication.run(...)` is called, Spring Boot creates the application context, configures the embedded web server, and starts the connector. Deployers can run the application via `java -jar` without installing an external Tomcat.
 
-Ví dụ ứng dụng Spring Boot sử dụng Tomcat nhúng:
+Example Spring Boot application using embedded Tomcat:
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -49,7 +49,7 @@ public class OrdersApplication {
 }
 ```
 
-Dependency web thông thường trong Gradle:
+Typical web dependency in Gradle:
 
 ```groovy
 dependencies {
@@ -57,71 +57,71 @@ dependencies {
 }
 ```
 
-Khi đóng gói thành executable JAR, ứng dụng và các thư viện runtime, bao gồm Tomcat nhúng, được phân phối cùng nhau. Khi khởi động JAR, ứng dụng khởi động luôn cả Tomcat.
+When packaged as an executable JAR, the application and its runtime libraries, including embedded Tomcat, are distributed together. Starting the JAR starts Tomcat as well.
 
-“Nhúng” mô tả cách ứng dụng sử dụng và quản lý Tomcat; nó không có nghĩa Tomcat biến mất hoặc không còn là một web server. Các thành phần như connector, engine, host, context, servlet và filter vẫn tham gia xử lý request. Tomcat nhúng cũng không bắt buộc phải chạy trong Docker hay Kubernetes; đó chỉ là cách triển khai thường gặp.
+"Embedded" describes how the application uses and manages Tomcat; it does not mean Tomcat disappears or stops being a web server. Components such as connectors, engine, host, context, servlets, and filters still participate in request processing. Embedded Tomcat also does not have to run in Docker or Kubernetes; those are merely common deployment environments.
 
-## 3. Hai mô hình trong kiến trúc triển khai
+## 3. The two models in deployment architecture
 
-Ở mô hình độc lập, hệ điều hành hoặc service manager quản lý tiến trình Tomcat. Tomcat nhận request, chọn ứng dụng theo host và context rồi chuyển request đến thành phần web tương ứng.
+In the standalone model, the OS or service manager manages the Tomcat process. Tomcat accepts requests, selects the application by host and context, and routes requests to the corresponding web component.
 
 ```mermaid
 flowchart TB
-    OS[Hệ điều hành / Service Manager] --> JVM[JVM của Tomcat]
-    JVM --> BOOT[Tomcat Bootstrap và Catalina]
+    OS[Operating System / Service Manager] --> JVM[Tomcat JVM]
+    JVM --> BOOT[Tomcat Bootstrap and Catalina]
     BOOT --> SERVER[Server / Service]
     SERVER --> CONNECTOR[Coyote Connector]
     CONNECTOR --> ENGINE[Engine / Host / Context]
-    ENGINE --> WAR[Ứng dụng WAR]
-    WAR --> SERVLET[Servlet, Filter và mã ứng dụng]
+    ENGINE --> WAR[WAR Application]
+    WAR --> SERVLET[Servlets, Filters, and application code]
 ```
 
-Ở mô hình nhúng, tiến trình ứng dụng là điểm khởi đầu. Framework hoặc mã khởi động tạo Tomcat, sau đó Tomcat tiếp nhận request và gọi các thành phần web của ứng dụng.
+In the embedded model, the application process is the starting point. The framework or startup code creates Tomcat, which then accepts requests and invokes the application's web components.
 
 ```mermaid
 flowchart TB
-    OS[Hệ điều hành / Runtime container] --> JVM[JVM của ứng dụng]
+    OS[Operating System / Container Runtime] --> JVM[Application JVM]
     JVM --> MAIN[Application main()]
-    MAIN --> FRAMEWORK[Spring Boot hoặc mã bootstrap]
+    MAIN --> FRAMEWORK[Spring Boot or bootstrap code]
     FRAMEWORK --> EMBEDDED[Embedded Tomcat]
     EMBEDDED --> CONNECTOR[Coyote Connector]
     CONNECTOR --> CONTEXT[Engine / Host / Context]
-    CONTEXT --> APP[Servlet và mã ứng dụng]
+    CONTEXT --> APP[Servlets and application code]
 ```
 
-Điểm khác biệt cốt lõi nằm ở chủ thể sở hữu vòng đời server. Với Tomcat độc lập, đội vận hành quản lý tiến trình Tomcat và triển khai các ứng dụng vào đó. Với Tomcat nhúng, tiến trình ứng dụng quản lý cả web server; khởi động hoặc dừng ứng dụng cũng làm Tomcat khởi động hoặc dừng theo.
+The core difference lies in who owns the server lifecycle. With standalone Tomcat, the operations team manages the Tomcat process and deploys applications onto it. With embedded Tomcat, the application process manages the web server as well; starting or stopping the application starts or stops Tomcat accordingly.
 
-## 4. So sánh hai cách triển khai
+## 4. Comparing the two deployment approaches
 
-| Tiêu chí | Tomcat độc lập | Tomcat nhúng |
+| Criterion | Standalone Tomcat | Embedded Tomcat |
 |---|---|---|
-| Tiến trình | Tomcat thường chạy trong JVM riêng, được quản lý như service | Tomcat chạy trong JVM của ứng dụng |
-| Đơn vị triển khai phổ biến | WAR được triển khai lên instance Tomcat | Executable JAR chứa ứng dụng và thư viện Tomcat |
-| Khởi động | Khởi động Tomcat, sau đó Tomcat triển khai hoặc nạp ứng dụng | Khởi động ứng dụng, ứng dụng tạo và khởi động Tomcat |
-| Cấu hình server | Chủ yếu qua `CATALINA_BASE/conf`, `server.xml` và cấu hình context | Chủ yếu qua cấu hình ứng dụng, biến môi trường và API tùy biến server |
-| Quản lý phiên bản Tomcat | Nâng cấp bộ cài hoặc instance Tomcat | Nâng cấp dependency Tomcat do ứng dụng hoặc framework quản lý |
-| Nhiều ứng dụng | Một instance có thể phục vụ nhiều web application | Thông thường mỗi tiến trình phục vụ một ứng dụng; có thể cấu hình nhiều context nếu có nhu cầu đặc biệt |
-| Mở rộng | Có thể thêm instance Tomcat và phân phối request qua load balancer | Thường nhân bản tiến trình, container hoặc pod của ứng dụng |
-| Cấu hình dùng chung | Có thể chia sẻ một số cấu hình và thư viện ở cấp server | Mỗi ứng dụng thường mang cấu hình và dependency runtime riêng |
-| Vận hành | Tập trung vào vòng đời server và các ứng dụng được triển khai | Tập trung vào vòng đời, cấu hình và sức khỏe của từng ứng dụng |
+| Process | Tomcat typically runs in its own JVM, managed as a service | Tomcat runs inside the application's JVM |
+| Common deployment unit | WAR deployed onto a Tomcat instance | Executable JAR containing application and Tomcat libraries |
+| Startup | Start Tomcat, then Tomcat deploys or loads applications | Start application, and the application creates and starts Tomcat |
+| Server configuration | Primarily via `CATALINA_BASE/conf`, `server.xml`, and context configs | Primarily via application configuration, environment variables, and server customization APIs |
+| Tomcat version management | Upgrade Tomcat installation or instance | Upgrade Tomcat dependency managed by the application or framework |
+| Multiple applications | One instance can serve multiple web applications | Typically one application per process; multiple contexts can be configured if specifically needed |
+| Scaling | Add Tomcat instances and distribute requests via a load balancer | Typically replicate application processes, containers, or pods |
+| Shared configuration | Can share some server-level configurations and libraries | Each application usually carries its own runtime configuration and dependencies |
+| Operations | Focused on server lifecycle and deployed applications | Focused on lifecycle, configuration, and health of each application |
 
-Không nên kết luận Tomcat nhúng luôn nhanh hơn hoặc Tomcat độc lập luôn ổn định hơn. Cả hai sử dụng cùng nền tảng xử lý request của Tomcat. Hiệu năng thực tế phụ thuộc vào phiên bản, cấu hình connector, thread pool, heap, garbage collector, ứng dụng, database và hạ tầng mạng.
+Do not conclude that embedded Tomcat is always faster or standalone Tomcat is always more stable. Both use Tomcat's same request-processing foundation. Actual performance depends on versions, connector configuration, thread pools, heap, garbage collector, application logic, database, and network infrastructure.
 
-## 5. Đóng gói và triển khai WAR
+## 5. Packaging and deploying WARs
 
-### Triển khai lên Tomcat độc lập
+### Deploying to standalone Tomcat
 
-Quy trình phổ biến gồm các bước:
+The common workflow consists of these steps:
 
-1. Build ứng dụng thành file WAR.
-2. Cấu hình context path, biến môi trường, datasource và các tài nguyên cần thiết.
-3. Đưa WAR vào `webapps` hoặc vị trí triển khai đã cấu hình.
-4. Để Tomcat triển khai ứng dụng, sau đó kiểm tra log, endpoint health và access log.
-5. Khi phát hành phiên bản mới, thực hiện quy trình thay thế WAR hoặc triển khai có kiểm soát, rồi xác minh ứng dụng đã khởi động đúng.
+1. Build the application into a WAR file.
+2. Configure context path, environment variables, datasources, and required resources.
+3. Place the WAR into `webapps` or the configured deployment location.
+4. Let Tomcat deploy the application, then inspect logs, health endpoints, and access logs.
+5. When releasing a new version, perform a controlled WAR replacement or deployment process, then verify the application started properly.
 
-Ví dụ, `orders.war` được triển khai vào một instance Tomcat có thể phục vụ tại `https://example.com/orders`, tùy cấu hình reverse proxy, connector và context path.
+For example, `orders.war` deployed into a Tomcat instance can serve at `https://example.com/orders`, depending on reverse proxy, connector, and context path configuration.
 
-Với Spring Boot, nếu cần triển khai WAR lên Tomcat bên ngoài, dự án phải được cấu hình để tạo WAR và đánh dấu Tomcat runtime là dependency được cung cấp bởi container. Lớp khởi động cần hỗ trợ cơ chế khởi tạo từ Servlet container:
+With Spring Boot, if you need to deploy a WAR to an external Tomcat, the project must be configured to produce a WAR and mark the Tomcat runtime as a container-provided dependency. The startup class needs to support initialization from a Servlet container:
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -144,7 +144,7 @@ public class OrdersApplication extends SpringBootServletInitializer {
 }
 ```
 
-Ví dụ dependency với Gradle và Spring Boot plugin:
+Example dependencies with Gradle and the Spring Boot plugin:
 
 ```groovy
 plugins {
@@ -159,18 +159,18 @@ dependencies {
 }
 ```
 
-Phiên bản Spring Boot và Tomcat bên ngoài phải tương thích với Jakarta Servlet API mà ứng dụng sử dụng. Cách cấu hình build cụ thể cần theo tài liệu của phiên bản Spring Boot trong dự án.
+Spring Boot and the external Tomcat version must be compatible with the Jakarta Servlet API used by the application. Exact build configuration should follow the documentation for the Spring Boot version in the project.
 
-### Chạy ứng dụng với Tomcat nhúng
+### Running applications with embedded Tomcat
 
-Với ứng dụng Spring Boot dùng Tomcat nhúng, quy trình phổ biến là build executable JAR rồi khởi động:
+For a Spring Boot application using embedded Tomcat, the common workflow is to build an executable JAR and start it:
 
 ```bash
 ./gradlew clean bootJar
 java -jar build/libs/orders.jar
 ```
 
-Ứng dụng có thể cấu hình cổng và một số thuộc tính Tomcat trong `application.yml`:
+The application can configure the port and several Tomcat properties in `application.yml`:
 
 ```yaml
 server:
@@ -181,23 +181,23 @@ server:
       max: 200
 ```
 
-Ví dụ trên minh họa cách cấu hình của Spring Boot; tên và phạm vi thuộc tính cần được đối chiếu với phiên bản framework đang sử dụng. Khi đóng gói ứng dụng trong container, cổng lắng nghe của ứng dụng phải khớp với cấu hình expose hoặc target port của container platform.
+The example above illustrates Spring Boot configuration; property names and scopes should be checked against the framework version in use. When packaging the application in a container, the application's listening port must match the container platform's exposed or target port configuration.
 
-Một executable WAR của Spring Boot cũng có thể được thiết kế để chạy bằng `java -jar` và triển khai lên Servlet container bên ngoài. Cần cấu hình đúng dependency và packaging theo hướng dẫn Spring Boot; không nên mặc định mọi file WAR đều chạy được theo cả hai cách.
+A Spring Boot executable WAR can also be designed to run via `java -jar` and deploy onto an external Servlet container. Dependencies and packaging must be configured properly per Spring Boot guides; do not assume every WAR file works both ways.
 
-## 6. Cấu hình server và cấu hình ứng dụng
+## 6. Server configuration and application configuration
 
-### Với Tomcat độc lập
+### With standalone Tomcat
 
-Các cấu hình cấp server thường nằm trong `CATALINA_BASE/conf`:
+Server-level configurations typically live in `CATALINA_BASE/conf`:
 
-- `server.xml` định nghĩa server, service, connector, engine, host và một số thành phần hạ tầng.
-- `context.xml` cung cấp cấu hình context mặc định hoặc cấu hình context theo phạm vi được chọn.
-- `web.xml` chứa cấu hình triển khai mặc định của web application.
-- `logging.properties` và các cấu hình logging liên quan điều khiển log của Tomcat.
-- Tài nguyên JNDI như datasource có thể được khai báo ở phạm vi server hoặc context tùy cách quản lý.
+- `server.xml` defines the server, services, connectors, engine, hosts, and several infrastructure components.
+- `context.xml` provides default context configuration or context configuration at the chosen scope.
+- `web.xml` holds default deployment configuration for web applications.
+- `logging.properties` and related logging configurations control Tomcat logs.
+- JNDI resources such as datasources can be declared at the server or context scope depending on management practices.
 
-Ví dụ một HTTP connector cơ bản trong `server.xml`:
+Example of a basic HTTP connector in `server.xml`:
 
 ```xml
 <Connector port="8080"
@@ -206,13 +206,13 @@ Ví dụ một HTTP connector cơ bản trong `server.xml`:
            redirectPort="8443" />
 ```
 
-Không nên chỉnh sửa `server.xml` theo kiểu sao chép một cấu hình từ môi trường khác mà không hiểu tác động của connector, port, TLS, proxy và thread pool. Một lỗi cấu hình cấp server có thể ảnh hưởng đến tất cả ứng dụng đang chạy trên instance đó.
+Do not edit `server.xml` by copying a configuration from another environment without understanding the impact on connectors, ports, TLS, proxies, and thread pools. A server-level misconfiguration can affect every application running on that instance.
 
-### Với Tomcat nhúng
+### With embedded Tomcat
 
-Các cấu hình thường nằm cùng cấu hình ứng dụng, ví dụ `application.yml`, `application.properties`, biến môi trường hoặc cấu hình Java. Với Spring Boot, có thể dùng thuộc tính `server.*` hoặc `WebServerFactoryCustomizer<TomcatServletWebServerFactory>` để tùy biến embedded Tomcat.
+Configurations usually live alongside application settings, such as `application.yml`, `application.properties`, environment variables, or Java configuration. In Spring Boot, you can use `server.*` properties or `WebServerFactoryCustomizer<TomcatServletWebServerFactory>` to customize embedded Tomcat.
 
-Ví dụ bật TLS ở cấp ứng dụng:
+Example enabling TLS at the application level:
 
 ```yaml
 server:
@@ -223,98 +223,98 @@ server:
     key-store-password: ${TLS_KEYSTORE_PASSWORD}
 ```
 
-Đường dẫn keystore và mật khẩu nên được cấp từ cấu hình bảo mật của môi trường triển khai. Không commit private key hoặc mật khẩu thật vào source control. Trong môi trường có reverse proxy hoặc ingress, cần quyết định rõ TLS kết thúc ở proxy hay ở Tomcat và cấu hình forwarded headers một cách tin cậy.
+Keystore paths and passwords should be supplied from the deployment environment's secure configuration. Never commit private keys or real passwords to source control. In environments with a reverse proxy or ingress, clearly decide whether TLS terminates at the proxy or at Tomcat and configure forwarded headers in a trusted manner.
 
-## 7. Nhiều ứng dụng, classloader và mức độ cô lập
+## 7. Multiple applications, classloaders, and isolation level
 
-Một instance Tomcat độc lập có thể phục vụ nhiều web application. Mỗi ứng dụng có context riêng và classloader riêng theo cơ chế của Tomcat. Các thư viện đặt trong `WEB-INF/lib` thuộc phạm vi ứng dụng; thư viện được đặt ở cấp server có thể được chia sẻ theo cấu hình classloader.
+A single standalone Tomcat instance can serve multiple web applications. Each application gets its own context and its own classloader under Tomcat's mechanism. Libraries placed in `WEB-INF/lib` are scoped to the application; server-level libraries can be shared according to classloader configuration.
 
-Việc chạy nhiều ứng dụng trong cùng một instance giúp tập trung vận hành và có thể giảm số tiến trình cần quản lý. Tuy nhiên, các ứng dụng vẫn chia sẻ JVM, heap, garbage collector, CPU, thread và tài nguyên hệ điều hành. Một ứng dụng tiêu thụ quá nhiều bộ nhớ hoặc tạo quá nhiều thread có thể ảnh hưởng đến ứng dụng khác. Lỗi rò rỉ thread, timer, JDBC driver hoặc tài nguyên khi undeploy cũng có thể làm instance suy giảm sau nhiều lần triển khai.
+Running multiple applications in one instance centralizes operations and can reduce the number of processes to manage. However, applications still share the JVM, heap, garbage collector, CPU, threads, and OS resources. One application consuming too much memory or spawning too many threads can affect the others. Leaked threads, timers, JDBC drivers, or resources on undeployment can also degrade an instance over repeated deployments.
 
-Tomcat nhúng thường được triển khai theo mô hình một ứng dụng trên một tiến trình. Mỗi ứng dụng có thể mang phiên bản Tomcat, cấu hình và lịch phát hành riêng. Cách làm này thuận tiện khi cần mở rộng hoặc triển khai từng dịch vụ độc lập. Đổi lại, mỗi tiến trình có overhead bộ nhớ và tài nguyên riêng, đồng thời đội vận hành cần quản lý nhiều instance hơn.
+Embedded Tomcat is usually deployed under a one-application-per-process model. Each application can carry its own Tomcat version, configuration, and release schedule. This works well when services need independent scaling or deployment. In return, each process incurs its own memory and resource overhead, and the operations team has more instances to manage.
 
-Tomcat nhúng không bị giới hạn kỹ thuật ở đúng một ứng dụng; có thể cấu hình nhiều context trong một embedded server. Tuy nhiên, cách triển khai phổ biến của Spring Boot là một ứng dụng web trong một tiến trình, vì cách này làm rõ ranh giới sở hữu, phát hành và mở rộng.
+Embedded Tomcat is not technically limited to a single application; multiple contexts can be configured in one embedded server. However, the common Spring Boot deployment pattern is one web application per process, because it clarifies ownership, release, and scaling boundaries.
 
-Không mô hình nào tạo ra ranh giới bảo mật mạnh chỉ nhờ classloader. Nếu các ứng dụng không tin cậy lẫn nhau, cần dùng ranh giới tiến trình, tài khoản hệ điều hành, container hoặc máy ảo cùng các chính sách quyền phù hợp.
+Neither model establishes a strong security boundary through classloaders alone. If applications do not trust each other, use OS-level process boundaries, service accounts, containers, or virtual machines with appropriate permission policies.
 
-## 8. Vòng đời, mở rộng và quản lý session
+## 8. Lifecycle, scaling, and session management
 
-Với Tomcat độc lập, service manager có thể khởi động hoặc dừng instance Tomcat. Tomcat quản lý quá trình nạp, khởi tạo, phục vụ và dừng từng web application. Khi cần nâng cấp Tomcat hoặc thay đổi cấu hình cấp server, thường phải lập kế hoạch restart instance; mọi ứng dụng trên instance đó đều chịu ảnh hưởng.
+With standalone Tomcat, a service manager can start or stop the Tomcat instance. Tomcat manages loading, initializing, serving, and stopping each web application. When upgrading Tomcat or changing server-level configurations, you usually need to schedule an instance restart; every application on that instance is affected.
 
-Với Tomcat nhúng, vòng đời server gắn với application context và tiến trình ứng dụng. Khi ứng dụng khởi động thành công, connector bắt đầu nhận request. Khi ứng dụng dừng, embedded server cũng dừng. Cần cấu hình graceful shutdown và readiness để load balancer ngừng gửi request mới trước khi tiến trình kết thúc, đồng thời cho request đang xử lý đủ thời gian hoàn tất.
+With embedded Tomcat, the server lifecycle is tied to the application context and application process. When the application finishes starting, the connector begins accepting requests. When the application stops, the embedded server stops as well. Configure graceful shutdown and readiness so load balancers stop sending new requests before the process exits while giving in-flight requests enough time to finish.
 
-Khi mở rộng nhiều instance, cả hai mô hình đều cần tính đến HTTP session. Session lưu trong bộ nhớ của một JVM không tự động được chia sẻ với instance khác. Có thể sử dụng sticky session ở load balancer hoặc lưu trạng thái session ở hệ thống dùng chung như Redis hay một giải pháp session store phù hợp. Nếu ứng dụng dựa vào session cục bộ, việc restart hoặc chuyển request sang instance khác có thể làm người dùng mất trạng thái đăng nhập hoặc giỏ hàng.
+When scaling across multiple instances, both models must account for HTTP sessions. Sessions stored in one JVM's memory are not automatically shared with other instances. You can use sticky sessions at the load balancer or store session state in a shared system such as Redis or a suitable session store. If an application relies on local sessions, restarting or routing requests to another instance can cause users to lose login state or shopping carts.
 
-Trong môi trường container orchestration, Tomcat nhúng thường đi cùng mô hình mỗi replica là một tiến trình ứng dụng. Tomcat độc lập cũng có thể chạy trong container và được nhân bản thành nhiều replica. Ranh giới container không phụ thuộc vào việc Tomcat là độc lập hay nhúng.
+In container orchestration environments, embedded Tomcat commonly aligns with one replica per application process. Standalone Tomcat can also run in containers and be replicated across multiple pods. Container boundaries do not depend on whether Tomcat is standalone or embedded.
 
-## 9. Logging, giám sát và xử lý sự cố
+## 9. Logging, monitoring, and troubleshooting
 
-Với Tomcat độc lập, cần phân biệt log của server và log của ứng dụng. Tùy hệ điều hành và cách khởi động, output của tiến trình có thể được chuyển vào `catalina.out`, system journal hoặc hệ thống thu thập log. Tomcat cũng có thể tạo access log để ghi nhận request. Cần theo dõi cả log triển khai ứng dụng lẫn log connector và JVM.
+With standalone Tomcat, distinguish server logs from application logs. Depending on the OS and startup method, process output may be redirected to `catalina.out`, the system journal, or a log collector. Tomcat can also produce access logs to record requests. Monitor application deployment logs as well as connector and JVM logs.
 
-Với Tomcat nhúng, log thường đi qua logging framework của ứng dụng và được ghi ra stdout/stderr hoặc hệ thống log tập trung của nền tảng triển khai. Có thể bật access log của Tomcat nhúng khi cần điều tra request. Cần thống nhất request ID hoặc trace ID để liên kết log giữa reverse proxy, ứng dụng và dịch vụ phụ thuộc.
+With embedded Tomcat, logs typically flow through the application's logging framework to stdout/stderr or the deployment platform's centralized logging system. Embedded Tomcat access logs can be enabled when investigating requests. Standardize a request ID or trace ID to correlate logs across reverse proxies, applications, and downstream services.
 
-Các chỉ số cần quan sát ở cả hai mô hình gồm heap và garbage collection, số thread đang hoạt động, connector và connection pool, số request, độ trễ, tỷ lệ lỗi, CPU, số file descriptor và trạng thái health. Khi ứng dụng chậm, không nên chỉ tăng `maxThreads`; cần xác định request đang chờ ở connector, thread pool, database, HTTP client hay một đoạn xử lý đồng bộ nào khác.
+Metrics to monitor in both models include heap and garbage collection, active thread counts, connectors and connection pools, request counts, latency, error rates, CPU, open file descriptors, and health status. When an application slows down, do not just raise `maxThreads`; determine whether requests are waiting at the connector, thread pool, database, HTTP client, or another synchronous bottleneck.
 
-Một số hướng kiểm tra ban đầu:
+Initial troubleshooting directions:
 
-| Triệu chứng | Tomcat độc lập | Tomcat nhúng |
+| Symptom | Standalone Tomcat | Embedded Tomcat |
 |---|---|---|
-| Không mở được cổng | Kiểm tra connector trong `server.xml`, port đang bị chiếm và quyền bind | Kiểm tra `server.port`, cấu hình customizer và port đang bị chiếm |
-| Ứng dụng không triển khai | Kiểm tra tên và vị trí WAR, context, log deploy và tính tương thích Servlet | Kiểm tra lỗi khởi động application context, dependency và log embedded server |
-| Lỗi `ClassNotFoundException` hoặc `NoClassDefFoundError` | Kiểm tra `WEB-INF/lib`, thư viện cấp server và xung đột classloader | Kiểm tra dependency tree, thư viện bị thiếu hoặc phiên bản bị xung đột |
-| Lỗi liên quan `javax.servlet` và `jakarta.servlet` | Kiểm tra phiên bản Tomcat và API mà WAR được biên dịch | Kiểm tra phiên bản Spring Boot, Tomcat nhúng và API của ứng dụng |
-| Request timeout hoặc chậm | Theo dõi connector, thread pool, JVM và tài nguyên dùng chung của các ứng dụng | Theo dõi thread pool, JVM và tài nguyên của tiến trình ứng dụng |
-| Mất session khi scale | Kiểm tra sticky session, replication hoặc session store dùng chung | Kiểm tra cùng các cơ chế session ở cấp ứng dụng và nền tảng |
+| Cannot bind port | Check connector in `server.xml`, port conflicts, and bind permissions | Check `server.port`, customizer config, and port conflicts |
+| Application fails to deploy | Check WAR filename/location, context, deploy logs, and Servlet compatibility | Check application context startup errors, dependencies, and embedded server logs |
+| `ClassNotFoundException` or `NoClassDefFoundError` | Check `WEB-INF/lib`, server-level libraries, and classloader conflicts | Check dependency tree, missing libraries, or version conflicts |
+| Errors involving `javax.servlet` vs. `jakarta.servlet` | Check Tomcat version and the API the WAR was compiled against | Check Spring Boot version, embedded Tomcat version, and application APIs |
+| Request timeouts or slowness | Inspect connectors, thread pools, JVM, and shared resources across apps | Inspect thread pool, JVM, and process resources of the application |
+| Lost sessions when scaling | Check sticky sessions, replication, or shared session store | Check the same session mechanisms at application and platform levels |
 
-Khi xử lý sự cố, hãy đối chiếu thời điểm lỗi với log khởi động, thay đổi cấu hình, lần triển khai gần nhất và chỉ số tài nguyên. Một thông báo “Tomcat started” chỉ xác nhận server đã khởi động; không chứng minh mọi endpoint, datasource hoặc luồng nghiệp vụ đều hoạt động đúng.
+When troubleshooting, correlate error timestamps with startup logs, configuration changes, recent deployments, and resource metrics. A "Tomcat started" log message only confirms the server came up; it does not prove all endpoints, datasources, or business flows work properly.
 
-## 10. Nâng cấp và bảo mật
+## 10. Upgrades and security
 
-Tomcat độc lập được vá bằng cách cập nhật bộ cài hoặc instance Tomcat, kiểm tra cấu hình và thư viện tùy biến, sau đó triển khai hoặc khởi động lại theo quy trình kiểm soát thay đổi. Khi dùng chung một instance cho nhiều ứng dụng, cần kiểm tra tương thích của tất cả ứng dụng trước khi nâng cấp server.
+Standalone Tomcat is patched by updating the Tomcat installation or instance, verifying configuration and custom libraries, and deploying or restarting under change control. When sharing one instance across multiple applications, verify compatibility for all applications before upgrading the server.
 
-Tomcat nhúng được nâng cấp thông qua dependency do ứng dụng hoặc framework quản lý. Với Spring Boot, nên dùng phiên bản Spring Boot được hỗ trợ và để dependency management chọn phiên bản Tomcat tương thích; chỉ override Tomcat riêng khi có lý do và đã kiểm thử. Sau khi nâng cấp cần build lại, kiểm tra dependency tree, chạy kiểm thử tích hợp và phát hành artifact mới.
+Embedded Tomcat is upgraded via dependencies managed by the application or framework. With Spring Boot, use a supported Spring Boot version and let dependency management select the compatible Tomcat version; override Tomcat separately only with good reason and thorough testing. After upgrading, rebuild, inspect the dependency tree, run integration tests, and release a new artifact.
 
-Ở cả hai mô hình, cần giới hạn connector được mở ra mạng, cấu hình TLS phù hợp, cập nhật bản vá bảo mật, bảo vệ thông tin xác thực, tắt hoặc hạn chế endpoint quản trị không cần thiết và đặt ứng dụng dưới tài khoản có quyền tối thiểu. Nếu TLS kết thúc ở reverse proxy, chỉ tin forwarded headers từ proxy được kiểm soát; không nhận các header này một cách mù quáng từ client bên ngoài.
+In both models, restrict exposed network connectors, configure TLS properly, apply security patches, protect credentials, disable or lock down unnecessary management endpoints, and run under a least-privilege account. If TLS terminates at a reverse proxy, trust forwarded headers only from controlled proxies; never accept these headers blindly from external clients.
 
-Đặc biệt chú ý sự thay đổi namespace Servlet: Tomcat 9 thuộc thế hệ Java EE với API `javax.servlet`; Tomcat 10 trở đi sử dụng Jakarta Servlet với namespace `jakarta.servlet`. Ứng dụng biên dịch cho namespace cũ thường cần được chuyển đổi hoặc giữ trên container tương thích trước khi chạy trên thế hệ Tomcat mới. Không đưa một bản Servlet API không tương thích vào `WEB-INF/lib` để cố ghi đè API do container cung cấp.
+Pay close attention to the Servlet namespace change: Tomcat 9 belongs to the Java EE generation with the `javax.servlet` API; Tomcat 10 onward uses Jakarta Servlet with the `jakarta.servlet` namespace. Applications compiled for the old namespace generally need conversion or must stay on a compatible container before running on newer Tomcat generations. Do not place an incompatible Servlet API inside `WEB-INF/lib` to try to override the container-provided API.
 
-## 11. JNDI và kết nối datasource
+## 11. JNDI and datasource connections
 
-Tomcat độc lập thường được tích hợp với tài nguyên do container quản lý, chẳng hạn datasource JNDI. Quản trị viên có thể khai báo tài nguyên ở cấp global hoặc context, cấp thông tin kết nối từ môi trường triển khai và để ứng dụng tra cứu theo tên JNDI. Cách này giúp tách cấu hình kết nối khỏi artifact WAR, nhưng cần quản lý quyền truy cập, pool, timeout và vòng đời tài nguyên ở đúng phạm vi.
+Standalone Tomcat is frequently integrated with container-managed resources, such as JNDI datasources. Administrators can declare resources at global or context scope, supply connection details from the deployment environment, and let applications look them up by JNDI name. This separates connection configuration from the WAR artifact, though permissions, pools, timeouts, and resource lifecycles must be managed at the right scope.
 
-Với Tomcat nhúng, ứng dụng Spring Boot thường cấu hình datasource trực tiếp qua `spring.datasource.*` hoặc tạo bean datasource từ secret và biến môi trường. Embedded Tomcat vẫn có thể được tùy biến để sử dụng JNDI, nhưng cần cấu hình rõ ràng; không nên giả định mọi tài nguyên JNDI của một Tomcat độc lập sẽ tự xuất hiện trong embedded server.
+With embedded Tomcat, Spring Boot applications typically configure datasources directly via `spring.datasource.*` or create datasource beans from secrets and environment variables. Embedded Tomcat can still be customized to use JNDI, but it must be configured explicitly; do not assume JNDI resources from a standalone Tomcat will automatically exist in an embedded server.
 
-## 12. Khi nào nên chọn mô hình nào?
+## 12. When should you choose each model?
 
-| Nhu cầu | Lựa chọn thường phù hợp | Lý do |
+| Need | Usually appropriate choice | Reason |
 |---|---|---|
-| Có nền tảng Tomcat tập trung và quy trình vận hành WAR ổn định | Tomcat độc lập | Tận dụng cấu hình, giám sát và quy trình vận hành hiện có |
-| Một instance cần phục vụ nhiều ứng dụng web | Tomcat độc lập | Quản lý nhiều context trong cùng một server thuận tiện |
-| Ứng dụng Spring Boot cần đóng gói và chạy độc lập | Tomcat nhúng | Artifact mang theo web server và tự quản lý vòng đời |
-| Mỗi dịch vụ cần phát hành và mở rộng độc lập | Tomcat nhúng | Mỗi tiến trình hoặc replica có thể được triển khai riêng |
-| Ứng dụng phụ thuộc nhiều vào JNDI hoặc cấu hình cấp container đã có | Tomcat độc lập thường thuận tiện hơn | Có thể tận dụng tài nguyên và cấu hình do container quản lý |
-| Muốn container hóa ứng dụng theo mô hình một dịch vụ một tiến trình | Tomcat nhúng thường thuận tiện | Server được khởi động cùng ứng dụng trong cùng image hoặc artifact |
+| Centralized Tomcat platform and established WAR operations | Standalone Tomcat | Leverages existing configuration, monitoring, and operational workflows |
+| One instance needs to serve multiple web applications | Standalone Tomcat | Conveniently manages multiple contexts within one server |
+| Spring Boot application needs standalone packaging and execution | Embedded Tomcat | Artifact carries its own web server and manages its lifecycle |
+| Each service needs independent release and scaling | Embedded Tomcat | Each process or replica can be deployed independently |
+| Application relies heavily on JNDI or existing container-level config | Standalone Tomcat is often more convenient | Leverages container-managed resources and configuration |
+| Want to containerize applications as one-service-per-process | Embedded Tomcat is often convenient | Server starts alongside the application inside the same image or artifact |
 
-Trước khi chọn, hãy trả lời các câu hỏi sau:
+Before deciding, answer these questions:
 
-1. Ai chịu trách nhiệm khởi động, dừng, vá lỗi và cấu hình Tomcat: đội nền tảng hay đội sở hữu ứng dụng?
-2. Ứng dụng được phát hành dưới dạng WAR lên một server dùng chung hay artifact tự chạy?
-3. Có cần nhiều ứng dụng dùng chung JVM, datasource hoặc tài nguyên JNDI không?
-4. Khi nâng cấp Tomcat, có thể phát hành lại từng ứng dụng hay phải phối hợp restart một instance dùng chung?
-5. Hệ thống cần cô lập tài nguyên và mở rộng theo từng ứng dụng đến mức nào?
-6. Phiên bản Java, Tomcat và Jakarta Servlet API có tương thích với ứng dụng hiện tại không?
+1. Who is responsible for starting, stopping, patching, and configuring Tomcat: a platform team or the application team?
+2. Is the application released as a WAR onto a shared server or as a self-contained runnable artifact?
+3. Do multiple applications need to share a JVM, datasources, or JNDI resources?
+4. When upgrading Tomcat, can individual applications be re-released, or must a shared instance restart be coordinated?
+5. What level of resource isolation and per-application scaling does the system need?
+6. Are Java, Tomcat, and Jakarta Servlet API versions compatible with the current application?
 
-Nếu tổ chức đã có nền tảng Tomcat được quản lý tốt, dùng Tomcat độc lập có thể giảm công việc thay đổi kiến trúc. Nếu ứng dụng được thiết kế như dịch vụ tự vận hành, cần phát hành và scale độc lập, Tomcat nhúng thường đơn giản hóa đóng gói và triển khai.
+If an organization already has a well-managed Tomcat platform, standalone Tomcat can reduce architectural churn. If applications are designed as self-operated services requiring independent releases and scaling, embedded Tomcat usually simplifies packaging and deployment.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common misconceptions
 
-- **Tomcat nhúng không phải là một web server khác.** Nó vẫn là Tomcat; khác biệt nằm ở cách đưa dependency vào ứng dụng và khởi động server.
-- **Tomcat độc lập không đồng nghĩa chỉ chạy được một ứng dụng.** Một instance có thể phục vụ nhiều web application; nhiều instance cũng có thể dùng chung `CATALINA_HOME` với `CATALINA_BASE` riêng.
-- **Tomcat nhúng không tự động tạo cô lập bảo mật.** Nhiều ứng dụng cùng JVM vẫn chia sẻ tài nguyên và chịu ảnh hưởng lẫn nhau.
-- **Đóng gói Tomcat nhúng không loại bỏ nhu cầu vận hành.** Vẫn phải cấu hình cổng, TLS, log, giám sát, health check, graceful shutdown và bản vá.
-- **Hai mô hình không tự chia sẻ HTTP session.** Session trong bộ nhớ của một JVM không tự đồng bộ sang instance khác.
-- **Không thể tùy ý đổi phiên bản Tomcat mà bỏ qua Servlet API.** Đặc biệt cần kiểm tra thay đổi từ `javax.servlet` sang `jakarta.servlet`.
+- **Embedded Tomcat is not a different web server.** It is still Tomcat; the difference is how dependencies are bundled into the application and how the server is started.
+- **Standalone Tomcat does not mean running only one application.** One instance can serve multiple web applications; multiple instances can also share `CATALINA_HOME` with separate `CATALINA_BASE` directories.
+- **Embedded Tomcat does not automatically create security isolation.** Multiple applications in the same JVM still share resources and affect one another.
+- **Packaging embedded Tomcat does not eliminate operational work.** Ports, TLS, logging, monitoring, health checks, graceful shutdown, and patching still must be configured.
+- **Neither model automatically shares HTTP sessions.** Sessions in one JVM's memory are not automatically synchronized to other instances.
+- **You cannot freely swap Tomcat versions while ignoring the Servlet API.** Specifically check the change from `javax.servlet` to `jakarta.servlet`.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Tomcat độc lập phù hợp khi server là một nền tảng được vận hành tập trung và ứng dụng được triển khai vào đó, thường dưới dạng WAR. Tomcat nhúng phù hợp khi ứng dụng mang theo web server và tự quản lý vòng đời của nó, thường dưới dạng executable JAR hoặc executable WAR. Việc lựa chọn nên dựa trên ranh giới sở hữu vận hành, cách phát hành, nhu cầu cô lập, khả năng mở rộng và tương thích phiên bản. Cả hai mô hình đều cần cấu hình và giám sát Tomcat như một thành phần production thực sự.
+Standalone Tomcat fits when the server is a centrally operated platform and applications are deployed onto it, usually as WARs. Embedded Tomcat fits when an application carries its own web server and manages its lifecycle, usually as an executable JAR or executable WAR. The choice should be based on operational ownership boundaries, release practices, isolation needs, scalability requirements, and version compatibility. Both models require configuring and monitoring Tomcat as a genuine production component.

@@ -1,20 +1,20 @@
-# Build song song bằng -T và quan hệ với đồ thị reactor trong Maven
+# Parallel Builds with `-T` and Their Relationship to the Maven Reactor Graph
 
-**`mvn -T` cho phép Maven 3 xây nhiều module độc lập cùng lúc, nhưng không làm mất thứ tự phụ thuộc giữa các module.** Maven Reactor xây dựng một đồ thị các project thuộc cùng build, xác định module nào phải hoàn thành trước module khác, rồi chỉ xếp lịch chạy đồng thời cho các module đã sẵn sàng. Số thread lớn không thể biến một chuỗi dependency nối tiếp thành song song; hiệu năng thực tế phụ thuộc **độ rộng đồ thị**, **đường găng (critical path)**, tính thread-safe của plugin, tải CPU/RAM/I/O, test forks và các tài nguyên chia sẻ.
+**`mvn -T` lets Maven 3 build multiple independent modules simultaneously without violating inter-module dependency order.** The Maven Reactor constructs a graph of all projects in the build, determines which modules must finish before others, and only schedules ready modules for concurrent execution. A high thread count cannot turn a sequential dependency chain into parallel work; real performance depends on **graph width**, the **critical path**, plugin thread safety, CPU/RAM/I/O load, test forks, and shared resources.
 
-Bài thuộc nhóm **Hiệu năng**, tập trung vào đúng mối quan hệ **tham số `-T` ↔ đồ thị phụ thuộc Reactor**. Ta sẽ:
+This lesson belongs to the **Performance** track and focuses specifically on the relationship **between `-T` and the Reactor dependency graph**. We will:
 
-1. Hiểu cú pháp `-T 4`, `-T 1C`, `-T 1.5C` và sự khác nhau với song song hóa test methods.
-2. Đọc đồ thị Reactor, phân biệt các cạnh do `dependencies`/`parent`/plugin/extension tạo ra với thứ tự liệt kê `<modules>`.
-3. Xây ví dụ Maven 3.9.x, Java 17 với **5 child modules** tạo hai nhánh độc lập rồi hợp nhất ở CLI; POM, Java source và JUnit tests đều có thể chạy.
-4. So sánh `mvn -T 1` và `mvn -T 2`, quan sát build order, chạy Java app có stdout xác định.
-5. Xử lý plugin `@threadSafe`, Surefire forks, shared ports/filesystem, fail-fast/fail-at-end, `-pl/-am/-amd/-rf`, cách benchmark thực tế và các rủi ro trong CI.
+1. Understand `-T 4`, `-T 1C`, and `-T 1.5C` syntax and how it differs from parallelizing test methods.
+2. Read a Reactor graph, distinguishing edges created by `dependencies`/`parent`/plugins/extensions from `<modules>` listing order.
+3. Build a Maven 3.9.x, Java 17 example with **5 child modules** forming two independent branches that converge at a CLI module; POMs, Java sources, and JUnit tests are all runnable.
+4. Compare `mvn -T 1` and `mvn -T 2`, observe build order, and run the Java app with deterministic stdout.
+5. Handle `@threadSafe` plugins, Surefire forks, shared ports/filesystem paths, fail-fast/fail-at-end, `-pl/-am/-amd/-rf`, practical benchmarking, and CI risks.
 
-**Phạm vi phiên bản:** Nội dung và syntax lấy từ tài liệu **Parallel builds in Maven 3** và **Guide to Working with Multiple Modules (Maven 3)** của Apache. Maven 4 có hướng dẫn và cơ chế riêng, không tự suy rằng mọi chi tiết về scheduler hoặc CLI của Maven 3 áp dụng nguyên vẹn cho Maven 4.
+**Version scope:** Content and syntax come from Apache's **Parallel builds in Maven 3** and **Guide to Working with Multiple Modules (Maven 3)**. Maven 4 has its own guides and mechanisms; do not assume every scheduler or CLI detail of Maven 3 applies unchanged to Maven 4.
 
-## 1. Lệnh -T: số lượng thread dành cho Reactor
+## 1. The `-T` Option: Number of Threads Dedicated to the Reactor
 
-Các lệnh hợp lệ trong Maven 3.x:
+Valid commands in Maven 3.x:
 
 ```bash
 mvn -B -T 1 clean verify
@@ -24,37 +24,37 @@ mvn -B -T 1C clean verify
 mvn -B -T 1.5C clean verify
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Cú pháp | Cách hiểu | Khi nào phù hợp |
+| Syntax | Interpretation | When Appropriate |
 | --- | --- | --- |
-| Không có `-T` | Maven reactor chạy theo builder tuần tự mặc định | Baseline, chẩn đoán race, các plugin chưa an toàn song song |
-| `-T 1` | Yêu cầu tối đa một thread build module | Baseline tương tự chạy tuần tự; vẫn là yêu cầu cấu hình thread |
-| `-T 2` | Tối đa hai module build tasks cùng chạy nếu đồ thị cho phép | Bắt đầu thử với CI 2 vCPU/ít RAM |
-| `-T 4` | Tối đa bốn module build tasks cùng chạy nếu sẵn sàng | Reactor đủ nhiều nhánh độc lập |
-| `-T 1C` | Hệ số một build thread trên mỗi CPU core Maven nhìn thấy | Cân nhắc dựa trên CPU/memory thực tế |
-| `-T 1.5C` | Hệ số 1,5 thread trên mỗi CPU core Maven nhìn thấy | Có thể hữu ích khi tasks chờ I/O, nhưng dễ oversubscribe |
+| No `-T` | Maven reactor uses the default sequential builder | Baseline, diagnosing races, non-thread-safe plugins |
+| `-T 1` | Requests at most one module-build thread | Baseline similar to sequential; still explicitly sets threaded mode |
+| `-T 2` | Up to two module build tasks run concurrently if graph allows | Starting point on 2-vCPU/low-RAM CI runners |
+| `-T 4` | Up to four module build tasks run concurrently when ready | Reactor has enough independent branches |
+| `-T 1C` | Factor of one build thread per CPU core visible to Maven | Consider based on actual CPU and memory |
+| `-T 1.5C` | Factor of 1.5 threads per CPU core visible to Maven | Can help with I/O-bound tasks, but easily oversubscribes |
 
-Tài liệu Apache ghi chính xác các ví dụ `mvn -T 4 clean install`, `mvn -T 1C clean install` và `mvn -T 1.5C clean install`. Chữ `C` là cách tính **theo số CPU cores mà Maven/Java thấy**, không phải ký hiệu một máy có “một core cố định”; trong container/CI, giới hạn cgroups, CPU quota và `availableProcessors` có thể ảnh hưởng số thread hiệu dụng.
+Apache's documentation explicitly lists examples such as `mvn -T 4 clean install`, `mvn -T 1C clean install`, and `mvn -T 1.5C clean install`. The `C` suffix scales **by the number of CPU cores Maven/Java detects**, not a hardcoded "single fixed core" notation; inside containers/CI, cgroup limits, CPU quotas, and `availableProcessors` affect the effective thread count.
 
-**`-T` là tham số của Maven build session**, không phải Java compiler flag. Không khai `-T` trong `maven-compiler-plugin` và không kỳ vọng nó song song hóa một `javac` invocation hoặc JUnit methods trong cùng một module.
+**`-T` is a Maven build session option**, not a Java compiler flag. Do not place `-T` in `maven-compiler-plugin`, and do not expect it to parallelize a single `javac` invocation or JUnit methods within one module.
 
-### 1.1. Khi nào -T không mang lại ích lợi?
+### 1.1. When Does `-T` Provide No Benefit?
 
-- Project chỉ có **một module**: không có nhiều reactor projects để chạy đồng thời.
-- Project có nhiều module nhưng một đường phụ thuộc dài: phần lớn thời gian chỉ một module đang sẵn sàng.
-- Một module đơn lẻ chiếm gần hết thời gian, ví dụ integration test nặng cuối chuỗi.
-- CPU/RAM, disk I/O, network repository hoặc test containers đã là điểm nghẽn.
-- Plugin thiếu thread safety, tác vụ dùng tài nguyên chung hoặc test thường xuyên flake khi concurrency tăng.
-- Tăng thread vượt **số module sẵn sàng** chỉ làm tăng contention/context switching, không sinh thêm công việc song song.
+- The project has only **one module**: there are no other reactor projects to run concurrently.
+- The project has multiple modules arranged in a single long dependency chain: most of the time only one module is ready.
+- One single module dominates build duration, such as a heavy integration test at the end of the chain.
+- CPU/RAM, disk I/O, network repository, or test containers are already saturated.
+- Plugins lack thread safety, tasks share resources, or tests turn flaky under concurrency.
+- Increasing threads beyond the **number of ready modules** only increases contention and context switching without generating parallel work.
 
-Một ví dụ sai: `-T 16` cho reactor có chuỗi `core → service → app` không tạo ra 16 modules concurrent; khi chỉ một node ready, 15 worker threads sẽ không có module thích hợp để làm.
+A bad example: `-T 16` on a reactor with `core -> service -> app` will not run 16 modules concurrently; while only one node is ready, 15 worker threads sit idle with no eligible module.
 
-## 2. Reactor là gì và tạo đồ thị phụ thuộc thế nào?
+## 2. What Is the Reactor and How Does It Build the Dependency Graph?
 
-Maven **Reactor** thu thập các projects/modules của một build nhiều module, sắp xếp thứ tự phù hợp rồi thực thi lifecycle theo lựa chọn. Với xây song song, các module **chỉ có thể chạy sau khi các tiền nhiệm cần thiết đã hoàn thành theo scheduler**.
+The Maven **Reactor** collects all projects/modules in a multi-module build, sorts them into a valid order, and executes the requested lifecycle. In parallel builds, modules **can only run after all required predecessors have completed according to the scheduler**.
 
-Một đồ thị hướng không chu trình (DAG) minh họa:
+An illustrative directed acyclic graph (DAG):
 
 ```text
                  parent (pom)
@@ -70,32 +70,32 @@ Một đồ thị hướng không chu trình (DAG) minh họa:
                    cli
 ```
 
-Hướng cạnh phụ thuộc là:
+Dependency edge direction:
 
 ```text
 core    -> billing -> cli
 catalog -> audit   -> cli
-parent  -> các child do parent POM nội bộ
+parent  -> children via internal parent POM
 ```
 
-Trong hai nhánh chính, `core` không phụ thuộc `catalog`, `billing` không phụ thuộc `audit`, nên **có thể** chạy đồng thời khi đã đủ input. `cli` phụ thuộc cả `billing` và `audit`, nên không được chạy trước khi **cả hai** đã thành công. Parent POM nằm trong reactor và các child tham chiếu parent đó; Maven có thể sắp parent trước các child vì quan hệ parent.
+Across the two main branches, `core` does not depend on `catalog`, and `billing` does not depend on `audit`, so they **can** run concurrently once their inputs are ready. `cli` depends on both `billing` and `audit`, so it cannot run until **both** have succeeded. The parent POM lives in the reactor and the children reference it; Maven orders the parent before the children because of that parent relationship.
 
-### 2.1. Reactor sorting dùng những quan hệ nào?
+### 2.1. Which Relationships Drive Reactor Sorting?
 
-Theo hướng dẫn chính thức Apache Maven cho multi-module, những **tham chiếu đã được instantiated** sau có thể ảnh hưởng thứ tự:
+According to Apache Maven's official multi-module guide, the following **instantiated references** affect ordering:
 
-1. Một Maven module có `<dependency>` thực sự tới module khác trong cùng reactor.
-2. Project sử dụng một plugin được xây bởi module khác trong reactor.
-3. Plugin có dependency tới module đang được xây trong reactor.
-4. Project dùng một build extension do module reactor khác cung cấp.
-5. Child có `<parent>` trỏ tới parent project cũng nằm trong reactor.
-6. Thứ tự trong `<modules>` khi không có quan hệ khác quyết định thứ tự.
+1. A Maven module declares a real `<dependency>` on another module in the same reactor.
+2. A project uses a plugin built by another module in the reactor.
+3. A plugin declares a dependency on a module built in the reactor.
+4. A project uses a build extension provided by another reactor module.
+5. A child declares `<parent>` pointing to a parent project also in the reactor.
+6. The order in `<modules>` breaks ties when no other relationship dictates precedence.
 
-**Không phải mọi tên artifact nhắc trong POM đều tạo cạnh.** `dependencyManagement` và `pluginManagement` chỉ quản lý cấu hình và phiên bản; **không tạo thay đổi reactor sort order** nếu thiếu việc sử dụng/dependency thực sự. Điều này rất quan trọng khi kiểm graph.
+**Not every artifact name mentioned in a POM creates an edge.** `dependencyManagement` and `pluginManagement` only manage versions and configuration; **they do not alter reactor sort order** without an actual usage or dependency. This is crucial when auditing graphs.
 
-### 2.2. Aggregation khác inheritance
+### 2.2. Aggregation vs. Inheritance
 
-Ví dụ:
+For example:
 
 ```xml
 <modules>
@@ -107,50 +107,50 @@ Ví dụ:
 </modules>
 ```
 
-`<modules>` chỉ **gom** các module và không phải một danh sách “build cli đầu tiên”. Các phụ thuộc project-to-project sẽ quyết định lại thứ tự. Một child khai `<parent>` để **kế thừa** POM cấu hình; chỉ ở cùng thư mục root trong `<modules>` không tự khiến child kế thừa parent.
+`<modules>` merely **aggregates** modules and is not a "build `cli` first" instruction. Project-to-project dependencies govern the final order. A child declares `<parent>` to **inherit** POM configuration; simply residing under the root's `<modules>` does not automatically make a child inherit from the root.
 
-Trong ví dụ hoàn chỉnh dưới đây, ta cố tình liệt kê modules gần như **ngược** thứ tự mong muốn để chứng minh Reactor thực thi theo graph thay vì copy danh sách `<modules>`.
+In the complete example below, we intentionally list modules nearly in **reverse** order of execution to prove the Reactor sorts by the dependency graph rather than blindly copying `<modules>`.
 
-### 2.3. Các module độc lập không nhất thiết chạy đúng một thứ tự cố định
+### 2.3. Independent Modules Do Not Have a Fixed Execution Order
 
-Trong hai lần `-T 2`, scheduler có thể bắt đầu `core` trước `catalog` hoặc ngược lại; log từ các modules xen kẽ. Điều cần kiểm là **không bao giờ xử lý `billing` như một output hợp lệ trước khi input `core` đã sẵn sàng**; tương tự `audit` đợi `catalog`, và `cli` đợi hai nhánh.
+Across two `-T 2` runs, the scheduler might start `core` before `catalog` or vice versa, with module logs interleaved. What matters is **never processing `billing` as if `core` were ready before `core` completes**; likewise `audit` waits for `catalog`, and `cli` waits for both branches.
 
-Không suy ra từ một dòng log xen kẽ rằng Maven đã vi phạm dependency graph. Một module có thể in các dòng logging khác tại thời điểm task scheduling, repository access hoặc test child process; kiểm **reactor summary và task completion**, không chỉ thứ tự những dòng INFO.
+Do not conclude from interleaved log lines that Maven violated the dependency graph. Modules print log messages at varying points during scheduling, repository access, or test subprocess execution; inspect the **reactor summary and task completion**, not just the order of INFO lines.
 
-## 3. Độ rộng đồ thị, critical path và giới hạn speedup
+## 3. Graph Width, Critical Path, and Speedup Limits
 
-Hiệu năng `-T` phụ thuộc cấu trúc DAG. Hai khái niệm hữu ích:
+`-T` performance depends on DAG structure. Three useful concepts:
 
-- **Work (tổng công):** tổng thời gian CPU/elapsed của từng node nếu chạy tuần tự trong điều kiện tương đương.
-- **Critical path (đường găng):** chuỗi quan hệ phụ thuộc có tổng độ dài lớn nhất. Dù có vô hạn threads, build không thể hoàn tất trước khi đường găng kết thúc.
-- **Graph width/ready set:** số module đồng thời không bị chặn bởi tiền nhiệm ở một thời điểm. Nếu width là 2, đặt `-T 8` không làm 8 modules cùng hoạt động.
+- **Work:** sum of CPU/elapsed durations of every node when executed sequentially under equivalent conditions.
+- **Critical path:** the dependency chain with the greatest total duration. Even with infinite threads, the build cannot finish before the critical path completes.
+- **Graph width / ready set:** how many modules are simultaneously unblocked by predecessors at a given time. If the width is 2, setting `-T 8` will not keep 8 modules busy.
 
-Ví dụ **minh họa toán học, không phải benchmark thực tế**:
+**Hypothetical mathematical illustration, not a real benchmark:**
 
-| Module | Thời lượng giả định | Phụ thuộc trong reactor |
+| Module | Hypothetical Duration | Reactor Dependencies |
 | --- | ---: | --- |
-| parent | 1 giây | Không |
-| core | 4 giây | parent |
-| catalog | 3 giây | parent |
-| billing | 6 giây | core |
-| audit | 3 giây | catalog |
-| cli | 2 giây | billing và audit |
+| parent | 1 s | None |
+| core | 4 s | parent |
+| catalog | 3 s | parent |
+| billing | 6 s | core |
+| audit | 3 s | catalog |
+| cli | 2 s | billing and audit |
 
-Nếu làm tuần tự, tổng thời lượng lý tưởng là `1+4+3+6+3+2=19 giây`. Hai nhánh sau parent có độ dài `core + billing = 10 giây` và `catalog + audit = 6 giây`. Đường găng gồm `parent → core → billing → cli`, tổng `1+4+6+2=13 giây`. Với tài nguyên không giới hạn, không có overhead và đúng các thời gian giả định, wall time **không thể nhỏ hơn 13 giây**. Tỷ lệ speedup lý tưởng tối đa khoảng `19/13 ≈ 1,46×`, **không phải 4×** chỉ vì chọn `-T 4`.
+Run sequentially, ideal total duration is `1+4+3+6+3+2 = 19 s`. After `parent`, the two branches take `core + billing = 10 s` and `catalog + audit = 6 s`. The critical path is `parent -> core -> billing -> cli`, totaling `1+4+6+2 = 13 s`. With unlimited resources, zero overhead, and these exact durations, wall time **cannot be shorter than 13 s**. Maximum ideal speedup is roughly `19/13 ≈ 1.46x`, **not 4x** just because `-T 4` was specified.
 
-Trong đời thực, plugin startup, disk/network I/O, CPU contention, GC, Surefire forks, scheduling overhead và cache có thể làm thời lượng khác. Với project lab rất nhỏ, build song song **có thể chậm hơn** build tuần tự; không hứa tăng tốc cố định.
+In reality, plugin startup, disk/network I/O, CPU contention, GC, Surefire forks, scheduling overhead, and caching shift durations. On a tiny lab project, a parallel build **can be slower** than a sequential build; fixed speedups are never guaranteed.
 
-### 3.1. Tối ưu graph không phải “càng nhiều module càng tốt”
+### 3.1. Graph Optimization Is Not "More Modules Is Always Better"
 
-Tách một module lớn thành hàng chục module chỉ để tăng số nút có thể làm tăng compile overhead, module metadata/dependency management và rủi ro build. Thiết kế hợp lý là **tách theo ranh giới chức năng và phụ thuộc thực**, giữ modules nhẹ phục vụ các nhánh downstream có thể build song song; tránh tạo dependency giả hoặc vòng phụ thuộc.
+Splitting one large module into dozens of tiny modules solely to add graph nodes can increase compilation overhead, module metadata/dependency management, and build complexity. Good design **splits along real functional and dependency boundaries**, keeping shared modules lean so downstream branches can build in parallel without inventing fake dependencies or cycles.
 
-Đừng xóa một dependency thực chỉ để “mở khóa” scheduler; điều đó có thể khiến build dùng artifact cũ ở local repository, làm kết quả sai.
+Never delete a real dependency just to "unblock" the scheduler; doing so can make the build consume stale artifacts from the local repository and produce incorrect results.
 
-## 4. Lab Maven 3.9.x + Java 17: reactor hai nhánh hội tụ
+## 4. Maven 3.9.x + Java 17 Lab: Two-Branch Converging Reactor
 
-Đây là một project **runnable từ mã nguồn**, không dùng Docker/database/service bên ngoài. Có **1 parent POM + 5 child modules**, hai module tests có tổng cộng **4 JUnit test methods** và một CLI chạy qua Maven Exec Plugin.
+This project is **runnable from source** with no Docker, database, or external services. It has **1 parent POM + 5 child modules**, two test modules with **4 JUnit test methods total**, and a CLI runnable via the Maven Exec Plugin.
 
-### 4.1. Cấu trúc file
+### 4.1. File Structure
 
 ```text
 parallel-reactor-lab/
@@ -174,17 +174,17 @@ parallel-reactor-lab/
     └── src/main/java/vn/example/cli/App.java
 ```
 
-Các cạnh **do child `<dependencies>` thực sự khai**:
+Edges created by **actual child `<dependencies>`**:
 
-- `billing` dùng API từ `core`.
-- `audit` dùng API từ `catalog`.
-- `cli` dùng API từ cả `billing` và `audit`.
-- `core` và `catalog` không phụ thuộc nhau.
-- Tất cả child có cùng parent Maven POM.
+- `billing` uses APIs from `core`.
+- `audit` uses APIs from `catalog`.
+- `cli` uses APIs from both `billing` and `audit`.
+- `core` and `catalog` do not depend on each other.
+- All children share the same parent Maven POM.
 
-Đây là ví dụ đủ rõ cho `-T 2`: sau khi xử lý parent, hai nhánh có thể chạy độc lập, rồi `cli` mới được build.
+This is a clear demonstration for `-T 2`: after processing the parent, both branches can run concurrently, and only then is `cli` built.
 
-### 4.2. Root pom.xml: aggregation và plugin versions
+### 4.2. Root `pom.xml`: Aggregation and Plugin Versions
 
 File `parallel-reactor-lab/pom.xml`:
 
@@ -264,15 +264,15 @@ File `parallel-reactor-lab/pom.xml`:
 </project>
 ```
 
-**Chú ý ba điểm:**
+**Notice three points:**
 
-1. `<modules>` cố tình liệt kê `cli` trước `core`. Maven vẫn phải sort `core` trước `billing` và `billing` trước `cli` nhờ declared dependencies.
-2. `dependencyManagement` của JUnit **chỉ quản lý version/scope khi child dùng nó**, không tự thêm JUnit vào `core`/`catalog` hoặc tạo Reactor edge tới external JUnit.
-3. `pluginManagement` ghim versions cho các plugins mà default lifecycle `jar` sử dụng; nó **không tạo một Maven module dependency edge**. `maven.compiler.release` được Compiler Plugin đọc để compile Java 17.
+1. `<modules>` intentionally lists `cli` before `core`. Maven still sorts `core` before `billing` and `billing` before `cli` because of declared dependencies.
+2. `dependencyManagement` for JUnit **only manages version/scope when a child uses it**; it does not add JUnit to `core`/`catalog` or create a Reactor edge to external JUnit.
+3. `pluginManagement` pins versions for plugins used by the default `jar` lifecycle; it **does not create a Maven module dependency edge**. `maven.compiler.release` is read by the Compiler Plugin to compile for Java 17.
 
-Root `packaging=pom` không có `src/main/java` và không phải một chương trình Java. Nó tồn tại để gom reactor và chia sẻ cấu hình theo inheritance.
+The root `packaging=pom` has no `src/main/java` and is not a Java program. It exists to aggregate the reactor and share configuration via inheritance.
 
-### 4.3. core/pom.xml
+### 4.3. `core/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -292,7 +292,7 @@ Root `packaging=pom` không có `src/main/java` và không phải một chương
 </project>
 ```
 
-### 4.4. catalog/pom.xml
+### 4.4. `catalog/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -312,9 +312,9 @@ Root `packaging=pom` không có `src/main/java` và không phải một chương
 </project>
 ```
 
-Hai modules này chỉ có parent dependency, **không phụ thuộc nhau**; vì thế là hai candidate chạy song song sau parent.
+These two modules depend only on the parent and **not on each other**, making them candidates to run in parallel after the parent.
 
-### 4.5. billing/pom.xml: phụ thuộc core
+### 4.5. `billing/pom.xml`: Depends on `core`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -346,9 +346,9 @@ Hai modules này chỉ có parent dependency, **không phụ thuộc nhau**; vì
 </project>
 ```
 
-Ở đây `core` là dependency **thực**; Maven phải chờ `core` được build đủ để `billing` resolve nó. JUnit là external test dependency nên không phải node của Reactor nội bộ.
+Here `core` is a **real** dependency; Maven must wait until `core` has been built sufficiently for `billing` to resolve it. JUnit is an external test dependency and not an internal Reactor node.
 
-### 4.6. audit/pom.xml: phụ thuộc catalog
+### 4.6. `audit/pom.xml`: Depends on `catalog`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -380,9 +380,9 @@ Hai modules này chỉ có parent dependency, **không phụ thuộc nhau**; vì
 </project>
 ```
 
-`audit` có thể bắt đầu sau `catalog` và không cần đợi `billing` nếu đủ threads và resources. Nó cũng có JUnit dependency test scope với version lấy từ root dependencyManagement.
+`audit` can start after `catalog` without waiting for `billing` when threads and resources permit. It also declares test-scoped JUnit with the version managed by the root's `dependencyManagement`.
 
-### 4.7. cli/pom.xml: cần cả billing và audit
+### 4.7. `cli/pom.xml`: Requires Both `billing` and `audit`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -428,9 +428,9 @@ Hai modules này chỉ có parent dependency, **không phụ thuộc nhau**; vì
 </project>
 ```
 
-Exec Maven Plugin chỉ được cấu hình ở `cli` để sau `install` có thể gọi `mvn -pl :cli exec:java`. **Không đưa `exec:java` trực tiếp vào lệnh chạy từ root cho mọi module**, vì các module `core/catalog/billing/audit` không có class `vn.example.cli.App` và không phải tất cả modules đều cần goal đó.
+The Exec Maven Plugin is configured only in `cli` so that after `install`, you can invoke `mvn -pl :cli exec:java`. **Do not invoke `exec:java` directly from the root across every module**, because `core`, `catalog`, `billing`, and `audit` do not contain `vn.example.cli.App` and do not need that goal.
 
-### 4.8. core: Money.java
+### 4.8. `core`: `Money.java`
 
 File `core/src/main/java/vn/example/core/Money.java`:
 
@@ -454,9 +454,9 @@ public final class Money {
 }
 ```
 
-Công thức trả tiền bằng integer cents, tránh floating-point rounding. `Math.multiplyExact` bảo vệ tràn `long` bằng exception.
+Uses integer cents to avoid floating-point rounding. `Math.multiplyExact` guards against `long` overflow by throwing an exception.
 
-### 4.9. catalog: TextLabel.java
+### 4.9. `catalog`: `TextLabel.java`
 
 File `catalog/src/main/java/vn/example/catalog/TextLabel.java`:
 
@@ -478,9 +478,9 @@ public final class TextLabel {
 }
 ```
 
-`strip`/`isBlank`/`Locale.ROOT` cho output ổn định trong Java 17. Class này không tham chiếu `Money`, củng cố hai nhánh độc lập.
+`strip`/`isBlank`/`Locale.ROOT` provide consistent output in Java 17. This class never references `Money`, reinforcing the two independent branches.
 
-### 4.10. billing: Invoice.java
+### 4.10. `billing`: `Invoice.java`
 
 File `billing/src/main/java/vn/example/billing/Invoice.java`:
 
@@ -499,9 +499,9 @@ public final class Invoice {
 }
 ```
 
-Vì `Invoice` thực sự sử dụng `Money`, POM billing khai dependency core không phải phụ thuộc giả để điều chỉnh sort order.
+Because `Invoice` actually calls `Money`, `billing`'s POM declares a genuine dependency on `core`, not an artificial edge just to tweak sort order.
 
-### 4.11. audit: AuditEvent.java
+### 4.11. `audit`: `AuditEvent.java`
 
 File `audit/src/main/java/vn/example/audit/AuditEvent.java`:
 
@@ -520,9 +520,9 @@ public final class AuditEvent {
 }
 ```
 
-Class này thực sự dùng `catalog` nhưng không biết đến `billing`.
+This class genuinely uses `catalog` and has no knowledge of `billing`.
 
-### 4.12. cli: App.java và stdout
+### 4.12. `cli`: `App.java` and Stdout
 
 File `cli/src/main/java/vn/example/cli/App.java`:
 
@@ -543,16 +543,16 @@ public final class App {
 }
 ```
 
-**Stdout chính xác từ chương trình Java**:
+**Exact stdout from the Java program**:
 
 ```text
 totalCents=300
 audit=SALE
 ```
 
-`cli` cần cả nhánh billing và audit để compile/chạy. Nếu Reactor xây `cli` trước `billing` hoặc `audit`, nó có thể lỗi missing classes. Maven sẽ sắp theo dependency graph nên lệnh full reactor hợp lệ không có vấn đề đó.
+`cli` needs both the `billing` and `audit` branches to compile and run. If the Reactor built `cli` before `billing` or `audit`, it would fail with missing classes. Maven sorts by the dependency graph, so a full reactor invocation avoids that problem.
 
-### 4.13. billing: InvoiceTest.java
+### 4.13. `billing`: `InvoiceTest.java`
 
 File `billing/src/test/java/vn/example/billing/InvoiceTest.java`:
 
@@ -579,9 +579,9 @@ class InvoiceTest {
 }
 ```
 
-JUnit Jupiter ở test scope của `billing`. Đây là **hai test methods**, không phải các Maven modules mới.
+JUnit Jupiter in `billing`'s test scope. These are **two test methods**, not new Maven modules.
 
-### 4.14. audit: AuditEventTest.java
+### 4.14. `audit`: `AuditEventTest.java`
 
 File `audit/src/test/java/vn/example/audit/AuditEventTest.java`:
 
@@ -608,30 +608,30 @@ class AuditEventTest {
 }
 ```
 
-Có **hai test methods** ở audit. Tổng hai test classes = **bốn JUnit test methods** trong ví dụ. Hai modules core/catalog không có tests; Surefire mặc định không fail build chỉ vì một module không có test class (miễn là policy không đổi `failIfNoTests`).
+There are **two test methods** in `audit`. Across both test classes = **four JUnit test methods** in the example. `core` and `catalog` have no tests; Surefire does not fail a build merely because a module has no test class by default (provided `failIfNoTests` policy is not enabled).
 
-## 5. Chạy tuần tự và song song để kiểm đồ thị
+## 5. Running Sequentially and in Parallel to Verify the Graph
 
-### 5.1. Kiểm Java/Maven trước
+### 5.1. Check Java/Maven First
 
 ```bash
 java -version
 mvn --version
 ```
 
-Dùng **Maven 3.9.x và JDK 17+**. Khi dùng Java 17, các Java source ở phần 4 compile được. Lần đầu Maven cần có kết nối repository để resolve JUnit/Surefire/Compiler/Exec plugins. Các plugin versions được pin trong POM; không có service ngoài.
+Use **Maven 3.9.x and JDK 17+**. Under Java 17, the Java sources in section 4 compile cleanly. On the first run, Maven needs repository access to resolve JUnit, Surefire, Compiler, and Exec plugins. Plugin versions are pinned in the POM; no external services are used.
 
-### 5.2. Baseline tuần tự
+### 5.2. Sequential Baseline
 
-Từ root `parallel-reactor-lab`:
+From the `parallel-reactor-lab` root:
 
 ```bash
 mvn -B -T 1 clean verify
 ```
 
-Reactor phải build đủ parent và năm child modules. Quan sát Reactor Build Order: `core` đứng trước `billing`, `catalog` đứng trước `audit`, `billing` và `audit` đứng trước `cli`, dù danh sách `<modules>` trong root có `cli` đầu tiên.
+The Reactor must build the parent and all five child modules. Observe the Reactor Build Order: `core` precedes `billing`, `catalog` precedes `audit`, and both `billing` and `audit` precede `cli`, even though `<modules>` in the root lists `cli` first.
 
-Sau tests, Maven dự kiến có:
+After tests complete, Maven is expected to produce:
 
 ```text
 billing/target/surefire-reports/TEST-vn.example.billing.InvoiceTest.xml
@@ -639,78 +639,78 @@ audit/target/surefire-reports/TEST-vn.example.audit.AuditEventTest.xml
 cli/target/cli-1.0.0.jar
 ```
 
-Tên file Surefire report có thể khác chút theo plugin và test provider; có thể đọc report XML để kiểm tổng cộng **4 executed tests**, zero failures/errors khi code chính xác.
+Surefire report filenames may vary slightly depending on plugin and test provider; inspect the XML reports to verify **4 executed tests** with zero failures or errors when the code is intact.
 
-### 5.3. Build song song với hai threads
+### 5.3. Parallel Build with Two Threads
 
 ```bash
 mvn -B -T 2 clean verify
 ```
 
-Theo đồ thị:
+According to the graph:
 
-- parent xử lý trước các child cần nó;
-- `core` và `catalog` có thể cùng lúc;
-- khi `core` xong, `billing` có thể bắt đầu ngay cả nếu `catalog` chưa kết thúc, tùy số thread;
-- khi `catalog` xong, `audit` có thể bắt đầu;
-- `cli` chỉ chạy sau khi cả `billing` và `audit` đã đạt đủ điều kiện Reactor.
+- `parent` is processed before the children that depend on it;
+- `core` and `catalog` can run concurrently;
+- once `core` finishes, `billing` can start even if `catalog` has not finished yet, depending on thread availability;
+- once `catalog` finishes, `audit` can start;
+- `cli` starts only after both `billing` and `audit` satisfy Reactor requirements.
 
-**Đây là các điều kiện thứ tự, không phải lịch cố định.** Log có thể xen kẽ. Với tốc độ máy và download/JVM startup khác nhau, không đảm bảo thấy từng cặp module bắt đầu chính xác cùng một mili-giây. Maven vẫn giữ dependency ordering và không chạy hai phiên bản cùng một module như hai node song song.
+**These are ordering constraints, not a fixed schedule.** Logs may interleave. Depending on machine speed, downloads, and JVM startup, there is no guarantee each pair of modules starts at the exact same millisecond. Maven still preserves dependency ordering and never builds two instances of the same module in parallel.
 
-### 5.4. Thử -T 4 và -T 1C
+### 5.4. Trying `-T 4` and `-T 1C`
 
 ```bash
 mvn -B -T 4 clean verify
 mvn -B -T 1C clean verify
 ```
 
-Có thể cả hai không nhanh hơn `-T 2` với lab này vì sau parent, đồ thị chỉ có **hai nhánh độc lập** và `cli` là nút hợp nhất. Số thread lớn không vượt được critical path. Ngoài ra chính Maven startup/test fork overhead của project nhỏ có thể chiếm phần đáng kể.
+Neither is necessarily faster than `-T 2` on this lab because after `parent`, the graph only has **two independent branches**, and `cli` is a convergence node. Higher thread counts cannot beat the critical path. Moreover, Maven startup and test fork overhead on a small project can dominate total time.
 
-Không có output thời gian chuẩn cho các lệnh trên; **phải đo trên máy thật** chứ không bịa “-T 4 nhanh hơn 50%”.
+There is no standard timing output for these commands; **measure on your real machine** rather than inventing "-T 4 is 50% faster."
 
-### 5.5. Chạy CLI sau khi install
+### 5.5. Running the CLI After Install
 
-Để Exec Plugin resolve các sibling module dependencies khi chỉ chọn `cli` trong một Maven invocation riêng, trước tiên cài đủ các modules vào local repository:
+So the Exec Plugin can resolve sibling module dependencies when selecting only `:cli` in a separate Maven invocation, install all modules into the local repository first:
 
 ```bash
 mvn -B -T 2 clean install
 mvn -q -pl :cli exec:java
 ```
 
-Lần hai chỉ chọn project `cli`; `exec:java` nhận mainClass cấu hình trong `cli/pom.xml` và classpath `runtime`, resolve `billing`/`audit` (và transitive core/catalog) từ artifacts đã `install`. **Stdout của chính App**, không tính Maven logs, là:
+The second command selects only the `cli` project; `exec:java` reads `mainClass` from `cli/pom.xml` with the `runtime` classpath, resolving `billing`/`audit` (and transitive `core`/`catalog`) from the installed artifacts. **Exact stdout of `App` itself**, excluding Maven logs:
 
 ```text
 totalCents=300
 audit=SALE
 ```
 
-Nếu chỉ chạy `mvn -pl :cli exec:java` **trước khi install** sibling artifacts, CLI có thể không resolve đúng reactor dependencies từ local repo. Khi đó dùng full reactor build/install hoặc chạy goal với project selection phù hợp, không copy từng JAR vào classpath thủ công.
+If you run `mvn -pl :cli exec:java` **before installing** sibling artifacts, CLI may fail to resolve reactor dependencies from the local repo. In that case, run a full reactor build/install or use appropriate project selection rather than copying JARs onto a manual classpath.
 
-### 5.6. Khi muốn chạy trực tiếp Java class?
+### 5.6. What About Running the Java Class Directly?
 
-Plain JAR `cli-1.0.0.jar` không chứa tất cả runtime dependencies và không mặc định có manifest `Main-Class`. Lệnh kiểu:
+The plain JAR `cli-1.0.0.jar` does not bundle runtime dependencies and has no `Main-Class` manifest entry by default. A command like:
 
 ```bash
 java -cp cli/target/cli-1.0.0.jar vn.example.cli.App
 ```
 
-có thể fail vì thiếu `Invoice`, `AuditEvent` và transitive classes trên runtime classpath. Đây **không phải lỗi Reactor** mà là vấn đề packaging/runtime classpath. `mvn -pl :cli exec:java` sau install có ý nghĩa vì plugin tạo runtime classpath dựa trên Maven dependency model.
+will fail due to missing `Invoice`, `AuditEvent`, and transitive classes on the runtime classpath. That is **not a Reactor bug**, but a packaging/runtime classpath issue. `mvn -pl :cli exec:java` after `install` works because the plugin constructs the runtime classpath from the Maven dependency model.
 
-## 6. -T xây song song module, không mặc định song song method/test
+## 6. `-T` Parallelizes Modules, Not Methods or Tests by Default
 
-Có **ba lớp concurrency** khác nhau:
+There are **three distinct layers of concurrency**:
 
-| Lớp | Bộ điều khiển | Đơn vị chạy song song |
+| Layer | Controller | Unit of Parallel Execution |
 | --- | --- | --- |
-| Reactor modules | Maven CLI `-T N` | Các Maven projects không bị dependency chặn |
-| Test JVM forks | Maven Surefire/Failsafe `forkCount`/`reuseForks` | Các test JVM processes của module |
-| Test methods/classes | JUnit Platform config, Surefire/TestNG tùy provider | Test classes hoặc methods trong một JVM/process |
+| Reactor modules | Maven CLI `-T N` | Maven projects not blocked by dependencies |
+| Test JVM forks | Maven Surefire/Failsafe `forkCount`/`reuseForks` | Test JVM processes within a module |
+| Test methods/classes | JUnit Platform config, Surefire/TestNG per provider | Test classes or methods inside one JVM/process |
 
-`-T 2` **không tự bật** JUnit Jupiter parallel execution, cũng không có nghĩa mỗi module chỉ chạy tối đa một Java thread. Mỗi module có thể khởi chạy JVM fork cho Surefire, compiler JVM/service hoặc một external tool. Tổng mức CPU/RAM concurrency có thể lớn hơn giá trị `-T`.
+`-T 2` **does not automatically enable** JUnit Jupiter parallel execution, nor does it mean each module runs only one Java thread. Each module may launch a forked JVM for Surefire, compiler JVMs/services, or external tools. Total CPU/RAM concurrency can exceed the value of `-T`.
 
-### 6.1. forkCount và -T phải được tính cùng nhau
+### 6.1. `forkCount` and `-T` Must Be Budgeted Together
 
-Ví dụ một module cấu hình Surefire:
+Suppose a module configures Surefire:
 
 ```xml
 <plugin>
@@ -724,135 +724,135 @@ Ví dụ một module cấu hình Surefire:
 </plugin>
 ```
 
-Đây là **fragment thay thế cấu hình Surefire của một module**, không có trong POM chạy mặc định của lab. Nếu cùng lúc có nhiều Maven modules ở test phase, mỗi module có thể yêu cầu test fork(s), khiến tổng JVM processes/heap cao hơn trực giác “-T có 2 threads”.
+This is a **module-level Surefire configuration snippet**, not present in the lab's default runnable POM. If multiple Maven modules are in the `test` phase simultaneously, each module can spawn test fork(s), pushing total JVM processes and heap usage far above an intuitive "-T only uses 2 threads."
 
-Với test classes dùng DB/ports/files chung, concurrency có thể gây xung đột. Apache Surefire docs nhắc kỹ về `forkCount`, `reuseForks` và việc dùng `${surefire.forkNumber}` cho tên working directory/port khi phù hợp. Phải xem chính xác công thức forkNumber trong plugin docs nếu nhiều modules và forks, không tự hardcode một dãy số cố định.
+When test classes share DBs, ports, or files, concurrency causes collisions. Apache Surefire docs discuss `forkCount`, `reuseForks`, and `${surefire.forkNumber}` for per-fork working directories or ports where appropriate. Consult the plugin docs for exact `forkNumber` behavior across modules and forks rather than hardcoding port offsets blindly.
 
-### 6.2. Vì sao forkCount=0 đặc biệt rủi ro?
+### 6.2. Why Is `forkCount=0` Especially Risky?
 
-Tài liệu Surefire cảnh báo không nên kết hợp parallel Maven reactor builds với test thực thi không fork (`forkCount=0` trong nhiều cấu hình) vì các Maven builder threads cùng process có thể đụng **JVM system properties** và test environment toàn cục. Những biến dùng chung như `basedir`, system properties, locale/timezone hoặc logging configuration dễ race.
+Surefire documentation warns against combining parallel Maven reactor builds with non-forked test execution (`forkCount=0` in many configurations) because concurrent Maven builder threads inside the same process can collide on **JVM system properties** and global test state. Shared settings such as `basedir`, system properties, locale/timezone, or logging configurations are prone to races.
 
-Thay vì bật `-T 8` rồi xóa forks để “tiết kiệm RAM”, hãy đánh giá isolation, number of JVMs và test runner setup. Nếu test thật sự cần chạy trong Maven JVM, nên giữ build tuần tự hoặc thiết kế lại test lifecycle có kiểm soát.
+Instead of turning on `-T 8` and eliminating forks to "save RAM," evaluate isolation, JVM counts, and test runner setup. If tests genuinely must run inside the Maven JVM, keep the build sequential or redesign the test lifecycle carefully.
 
-### 6.3. JUnit Jupiter parallel chưa chắc được bật bởi Surefire parallel
+### 6.3. JUnit Jupiter Parallelism Is Not Enabled Simply by Surefire Parallel Settings
 
-Với JUnit 5/6, parallel execution của tests được điều khiển qua **JUnit Platform configuration**; các thuộc tính Surefire `parallel` của JUnit4/TestNG không phải cấu hình thay thế tương đương cho mọi JUnit Platform version. Phần lớn dự án bắt đầu với JUnit 5 tests chạy tuần tự trong một module, nhưng vẫn có **concurrency giữa nhiều module** nếu `-T` được bật.
+In JUnit 5/6, parallel test execution is controlled via **JUnit Platform configuration**; Surefire's `parallel` properties from JUnit 4/TestNG are not equivalent drop-in settings across every JUnit Platform version. Most projects start with JUnit 5 tests running sequentially within a module, while still gaining **concurrency across modules** when `-T` is enabled.
 
-Khi cần song song hóa unit tests trong một module duy nhất, hãy tìm tài liệu **JUnit Jupiter Parallel Execution** và thiết kế tests thread-safe trước, không kỳ vọng `-T` giải quyết.
+When you need to parallelize unit tests inside a single module, consult **JUnit Jupiter Parallel Execution** docs and make tests thread-safe first rather than expecting `-T` to do it.
 
-## 7. Plugin thread safety: @threadSafe không thể bỏ qua
+## 7. Plugin Thread Safety: `@threadSafe` Cannot Be Ignored
 
-Maven core hỗ trợ parallel reactor builds, nhưng một plugin/goal (**Mojo**) có thể dùng state toàn cục hoặc external tool không an toàn khi nhiều modules gọi đồng thời. Maven plugin descriptor có cờ **`threadSafe`** cho goal; khi session chạy parallel và execution plan có goals **không được đánh dấu thread-safe**, Maven 3 có thể in warning.
+Maven Core supports parallel reactor builds, yet an individual plugin/goal (**Mojo**) might touch global state or external tools unsafely when invoked concurrently across modules. The Maven plugin descriptor carries a **`threadSafe`** flag per goal; when a parallel session includes goals **not marked thread-safe**, Maven 3 prints a warning.
 
-Warning thường có ý:
+The warning typically conveys:
 
 ```text
 Your build is requesting parallel execution, but this project
 contains plugin(s) that have goals not marked as thread-safe.
 ```
 
-Đây là **mô tả thông điệp**, không phải output đã thu được từ lab. Nếu thấy warning, **không bỏ qua chỉ vì build đã SUCCESS một lần**. Kiểm tên plugin/goal, plugin version và documentation. Nâng cấp tới version đã được xác nhận thread-safe, thử tuần tự và song song nhiều lần, kiểm outputs; nếu cần, tách goal không an toàn sang stage tuần tự.
+This is a **message description**, not output captured from the lab. If you see this warning, **do not ignore it merely because the build succeeded once**. Check the plugin/goal name, plugin version, and documentation. Upgrade to a confirmed thread-safe version, run sequential and parallel builds repeatedly, and inspect outputs; if needed, move unsafe goals to a sequential stage.
 
-### 7.1. @threadSafe chỉ là một phần của an toàn thực tế
+### 7.1. `@threadSafe` Is Only Part of Real-World Safety
 
-Một plugin được đánh dấu threadSafe có thể vẫn gặp lỗi do **hệ thống bên ngoài** không cô lập:
+Even a plugin marked `threadSafe` can still fail due to unisolated **external systems**:
 
-- Hai modules dùng cùng file `../target/generated.xml` và cùng ghi.
-- Một plugin có static mutable state/singleton không khóa.
-- Hai JVM test cùng bind port `8080`.
-- Integration tests dùng chung schema database và dọn dữ liệu lẫn nhau.
-- Cùng một Docker container name hoặc working directory dùng cho nhiều module.
-- Test runner ghi `/tmp/result.txt` với cùng filename.
-- Local cache thư viện/plugin bên thứ ba bị ghi không an toàn.
-- Generator tạo file dưới một thư mục shared thay vì `${project.build.directory}` riêng.
+- Two modules point to the same `../target/generated.xml` and write concurrently.
+- A plugin holds an unsynchronized static mutable field or singleton.
+- Two test JVMs both bind port `8080`.
+- Integration tests share one database schema and wipe each other's data.
+- Multiple modules share one Docker container name or working directory.
+- Test runners write to `/tmp/result.txt` with the same filename.
+- A third-party library/plugin cache file is written unsafely.
+- A generator writes files into a shared folder instead of each module's `${project.build.directory}`.
 
-**Thread-safe code không đồng nghĩa tests được isolation.** Phải loại trừ những external resources singleton và kiểm side effects thực tế.
+**Thread-safe code does not guarantee isolated tests.** Eliminate shared mutable singletons and verify actual side effects.
 
-### 7.2. Giải pháp tốt hơn việc tắt -T toàn hệ thống
+### 7.2. Better Remedies Than Disabling `-T` Globally
 
-- Thiết kế plugin output theo **`${project.build.directory}`** của từng module.
-- Dùng thư mục tạm độc lập, ví dụ JUnit `@TempDir` cho filesystem tests.
-- Với integration tests, cấp port động hoặc port range riêng và service instance riêng.
-- Dùng schema/database riêng cho từng module hoặc serial hóa integration stage phải dùng chung DB.
-- Đặt **resource lock**/test isolation ở tầng test framework khi cần.
-- Pin plugin versions và chú ý goals có thread-safety documented.
-- Tránh thay đổi JVM/global system properties trong test chạy cạnh nhau.
-- Nếu một goal bắt buộc tạo artifact tổng hợp duy nhất, chuyển sang **aggregator/final reporting stage** sau khi các modules hoàn tất, không để nhiều modules cùng overwrite file.
+- Keep plugin outputs scoped under each module's **`${project.build.directory}`**.
+- Use isolated temporary directories, such as JUnit `@TempDir` for filesystem tests.
+- For integration tests, allocate dynamic ports or dedicated port ranges and isolated service instances.
+- Give each module its own schema/database, or serialize integration stages that must share a DB.
+- Apply **resource locks** or test-framework isolation where needed.
+- Pin plugin versions and verify documented goal thread safety.
+- Avoid mutating JVM/global system properties in concurrently running tests.
+- When a goal must produce one aggregated artifact, move it to an **aggregator/final reporting stage** after modules complete instead of letting modules overwrite one file.
 
-Nếu không thể bảo đảm safety, **`mvn -B clean verify` tuần tự là lựa chọn đúng**; hiệu năng không đáng để đánh đổi tính đúng đắn của artifacts.
+When safety cannot be guaranteed, sequential **`mvn -B clean verify` is the right engineering choice**; speed is never worth corrupted artifacts.
 
-## 8. Lệnh -pl, -am, -amd và -rf thay đổi đồ thị nào được xây
+## 8. `-pl`, `-am`, `-amd`, and `-rf` Change Which Subgraph Is Built
 
-Tăng `-T` và thu hẹp **tập nodes Reactor** là hai cách khác nhau để tiết kiệm thời gian:
+Increasing `-T` and narrowing the **set of Reactor nodes** are two orthogonal ways to save time:
 
-- `-pl` / `--projects`: chỉ chọn các modules được nêu.
-- `-am` / `--also-make`: thêm các **reactor dependencies cần thiết** của modules đã chọn.
-- `-amd` / `--also-make-dependents`: thêm các **modules phụ thuộc vào** modules đã chọn.
-- `-rf` / `--resume-from`: tiếp tục build reactor từ một module sau lỗi hoặc theo thứ tự chọn.
-- `-N` / `--non-recursive`: chỉ build POM/module hiện tại, không đi vào các modules; không hữu ích để đo parallel reactor.
-- `-T`: quyết định tối đa số module được scheduler xây song song **trong tập đã chọn**, không chọn module nào.
+- `-pl` / `--projects`: select only the specified modules.
+- `-am` / `--also-make`: add **required upstream reactor dependencies** of the selected modules.
+- `-amd` / `--also-make-dependents`: add **downstream modules that depend on** the selected modules.
+- `-rf` / `--resume-from`: resume building the reactor from a module after a failure or at a chosen point.
+- `-N` / `--non-recursive`: build only the current POM/module without descending into modules; not useful for measuring parallel reactors.
+- `-T`: sets the maximum number of modules scheduled in parallel **within the selected set**; it does not choose which modules run.
 
-### 8.1. Build CLI và các dependencies
+### 8.1. Building CLI and Its Dependencies
 
 ```bash
 mvn -B -T 2 -pl :cli -am clean verify
 ```
 
-Chọn `cli`, thêm các reactor dependencies cần thiết: `billing` và `audit`; chúng lại cần `core`/`catalog`, cùng root parent. Vì vậy với lab này, build phải bao phủ phần lớn/toàn bộ đồ thị cần cho CLI. Đừng dùng `mvn -pl :cli clean verify` trên clean checkout rồi chèn JAR từ một build cũ ở local repo làm “giải pháp”.
+Selects `cli` and pulls in its required reactor dependencies: `billing` and `audit`, which in turn require `core`/`catalog` and the root parent. Thus, in this lab, the build covers most/all of the graph needed for CLI. Never run `mvn -pl :cli clean verify` on a fresh checkout and rely on stale JARs in the local repo as a "workaround."
 
-### 8.2. Build module core và downstream dependents
+### 8.2. Building `core` and Downstream Dependents
 
 ```bash
 mvn -B -T 2 -pl :core -amd verify
 ```
 
-Dự kiến chọn `core` và dependents như `billing`, `cli`, **nhưng `cli` còn phụ thuộc nhánh `audit` không thuộc upstream `core`**. Nếu chưa có `audit`/`catalog` artifacts trong repository và chúng không nằm trong tập được chọn, lệnh có thể fail dependency resolution. Đây là ví dụ vì sao `-amd` không tự đồng nghĩa với `-am` hay “mọi module cần để build toàn project”.
+This selects `core` and downstream dependents such as `billing` and `cli`, **but `cli` also depends on the `audit` branch, which is not upstream of `core`**. If `audit`/`catalog` artifacts are not already in the repository and are excluded from selection, dependency resolution may fail. This shows why `-amd` is not equivalent to `-am` or "everything needed to build the whole project."
 
-Khi cần kiểm mọi module từ source sạch, chạy full reactor `mvn -T 2 clean verify` hoặc chọn target với `-am` đúng cách.
+When you need to verify every module from clean source, run the full reactor `mvn -T 2 clean verify` or select targets with `-am` appropriately.
 
-### 8.3. Resume sau một module fail
+### 8.3. Resuming After a Module Failure
 
 ```bash
 mvn -B -T 2 -rf :billing verify
 ```
 
-`-rf` dựa trên Reactor order/scope của build, không tự rebuild toàn bộ các module upstream đã chạy thành công nếu bạn chỉ resume. Trong multi-module session trước đó, các artifacts upstream có thể chưa được `install`; một lượt resume mới có thể thiếu artifact ở local repo, nhất là nếu phase trước chưa tới `install` hoặc workspace bị clean.
+`-rf` resumes along the build's Reactor order/scope and does not automatically rebuild upstream modules that succeeded earlier. If an earlier multi-module session did not reach `install`, a new resume run may fail to find upstream artifacts in the local repo, especially if the workspace was cleaned.
 
-Do vậy, với CI clean job, **full reactor clean verify lại thường đáng tin hơn**. Dùng resume khi bạn hiểu các upstream artifacts đã sẵn sàng và output của chúng còn hợp lệ. Lệnh resume không tự áp “sửa dependency graph”, cũng không nên copy/paste tùy tiện từ log khi working directory/settings khác.
+Hence, for clean CI jobs, **a full reactor `clean verify` is usually more reliable**. Use resume only when upstream artifacts are known to be present and up to date. Resume does not fix broken dependency graphs and should not be blindly copy-pasted across different working directories or settings.
 
-## 9. Build thất bại và -ff / -fae / -fn khi chạy -T
+## 9. Build Failures and `-ff` / `-fae` / `-fn` Under `-T`
 
-Maven Reactor có các failure policy:
+The Maven Reactor offers three failure policies:
 
-| Cờ | Ý nghĩa | Dùng trong CI |
+| Flag | Meaning | Use in CI |
 | --- | --- | --- |
-| `-ff` / `--fail-fast` | Dừng scheduling thêm công việc sớm khi module fail (mặc định) | Hợp lý cho fail-fast feedback |
-| `-fae` / `--fail-at-end` | Tiếp tục các modules khác vẫn có thể build, báo lỗi cuối reactor | Hữu ích để thu nhiều lỗi độc lập trong một run |
-| `-fn` / `--fail-never` | Maven tiếp tục bất chấp failure và có thể trả exit 0 | **Không dùng để làm release gate** |
+| `-ff` / `--fail-fast` | Stop scheduling further work soon after a module fails (default) | Good for fast failure feedback |
+| `-fae` / `--fail-at-end` | Continue independent modules that can still build, fail at the end | Useful to collect multiple independent errors in one run |
+| `-fn` / `--fail-never` | Continue despite failures and may return exit code 0 | **Never use as a release gate** |
 
-Ví dụ:
+Example:
 
 ```bash
 mvn -B -T 2 -fae clean verify
 ```
 
-Nếu `billing` fail, `cli` phụ thuộc billing sẽ không có artifact hợp lệ và bị skip hoặc không được xây thành công; **audit** và những modules độc lập có thể tiếp tục. Log Reactor Summary cuối có thể có `SUCCESS`, `FAILURE` và `SKIPPED` theo tình huống. `-fae` không làm dependencies “thành công giả” để dependent build được.
+If `billing` fails, `cli` (which depends on `billing`) lacks a valid artifact and gets skipped or cannot build successfully; **`audit`** and other independent modules can still proceed. The final Reactor Summary may show `SUCCESS`, `FAILURE`, and `SKIPPED` accordingly. `-fae` does not fake dependency success so dependents can build.
 
-Với `-ff` khi đã có nhiều modules đang chạy, một số tác vụ đã khởi chạy có thể vẫn in logs/cleanup; không diễn giải rằng tất cả JVM đã dừng tức thì đúng ở dòng failure đầu tiên.
+With `-ff` while several modules are already active, in-flight tasks may still print logs or finish cleanup; do not assume every JVM terminates instantaneously at the first error line.
 
-`-fn` nguy hiểm: exit code có thể là 0 dù có lỗi trong module; CI dễ đánh giá xanh giả. Không kết hợp `-fn` với deployment/release gates.
+`-fn` is dangerous: exit code may be 0 despite module failures, causing CI to report a false green. Never combine `-fn` with deployment or release gates.
 
-## 10. Chọn số thread dựa trên CPU, RAM và workload
+## 10. Choosing Thread Count Based on CPU, RAM, and Workload
 
-Đừng áp dụng một con số `-T` cho mọi repository. Có ba loại workload:
+Never apply a single `-T` number to every repository. Consider three workload profiles:
 
-1. **CPU-bound:** javac, code analysis, bytecode transforms; tăng threads quá số vCPU hiệu quả có thể làm contention.
-2. **Memory-bound:** nhiều Surefire fork JVMs, compiler workers hoặc plugin ăn heap. `-T` cao dễ OOM dù CPU chưa đầy.
-3. **I/O/network-bound:** dependency downloads, file generation, container startup, remote metadata. Một ít concurrency có thể che latency, nhưng quá nhiều threads dễ lock/contention hoặc gây 429 từ artifact repository.
+1. **CPU-bound:** `javac`, static analysis, bytecode transforms; pushing threads beyond effective vCPUs causes contention.
+2. **Memory-bound:** multiple Surefire fork JVMs, compiler workers, or heap-hungry plugins. High `-T` easily causes OOM even before CPU hits 100%.
+3. **I/O/network-bound:** dependency downloads, file generation, container startup, remote metadata. Modest concurrency hides latency, while excessive threads cause lock contention or HTTP 429 errors from artifact repositories.
 
-**Quy tắc thực dụng:** bắt đầu tuần tự, sau đó thử `-T 2`, `-T 1C` và tối đa vừa đủ các nhánh graph. Quan sát elapsed time, CPU load, RSS/heap, test fork count, I/O wait, network, flaky test frequency và correctness output. Chỉ tăng khi số liệu chứng minh có lợi.
+**Practical rule:** start sequentially, then test `-T 2`, `-T 1C`, and at most enough threads to cover graph branches. Monitor elapsed time, CPU load, RSS/heap, test fork count, I/O wait, network, flaky test frequency, and output correctness. Only increase when measurements prove a net gain.
 
-### 10.1. Benchmark trên Linux/macOS
+### 10.1. Benchmarking on Linux/macOS
 
 ```bash
 time mvn -B -T 1 clean verify
@@ -860,9 +860,9 @@ time mvn -B -T 2 clean verify
 time mvn -B -T 4 clean verify
 ```
 
-Không so một lần duy nhất rồi kết luận. Chạy nhiều lượt trong điều kiện **cùng source, JDK, profiles, settings và warmed dependency cache**, tránh so một lượt phải download dependencies với một lượt đã có cache. Có thể đo median/p95 từ CI khi repo đủ lớn. Trong lúc benchmark, tránh các background jobs thay đổi đáng kể CPU/I/O và bảo đảm không chạy nhiều Maven builds **cùng ghi vào một target directory**.
+Do not judge from a single run. Run multiple iterations under **identical source, JDK, profiles, settings, and a warmed dependency cache**, avoiding comparing a download-heavy run against a cached run. Measure median/p95 in CI on large repos. While benchmarking, avoid background jobs that alter CPU/I/O and ensure no two Maven processes **write to the same target directory concurrently**.
 
-### 10.2. Benchmark trên Windows PowerShell
+### 10.2. Benchmarking on Windows PowerShell
 
 ```powershell
 $serial = Measure-Command {
@@ -875,97 +875,97 @@ $parallel = Measure-Command {
 "parallel_seconds=" + $parallel.TotalSeconds
 ```
 
-Chú ý: PowerShell `Measure-Command` đo wall-clock time; redirect/Out-Host có overhead riêng, nên giữ cùng cách đo cho hai lệnh. Kết quả phụ thuộc máy; bài không cung cấp số đo giả định như output thực tế.
+Note: PowerShell `Measure-Command` measures wall-clock time; `Out-Host`/redirection adds its own overhead, so keep measurement identical across both commands. Results depend on the host machine; this lesson does not invent fake benchmark numbers as actual output.
 
-### 10.3. Định nghĩa tốc độ đo thực
+### 10.3. Defining Measured Speedup
 
 ```text
 speedup = elapsed_serial / elapsed_parallel
 efficiency = speedup / number_of_build_threads
 ```
 
-Nếu `elapsed_parallel` lớn hơn `elapsed_serial`, speedup nhỏ hơn 1, không phải một thất bại của Maven scheduler; đó là dữ liệu nói cấu trúc graph/workload/tài nguyên hiện tại không hưởng lợi từ tham số `-T` đang thử.
+If `elapsed_parallel` exceeds `elapsed_serial`, speedup is below 1—not a failure of the Maven scheduler, but data showing the current graph, workload, or resources do not benefit from that `-T` value.
 
-Không đo mỗi tổng CPU time rồi gọi đó là “build nhanh hơn”; người dùng thường quan tâm **wall time** đến khi Reactor Summary hoàn tất và output đúng.
+Do not measure only total CPU time and declare the build "faster"; users care about **wall time** until Reactor Summary completes with valid outputs.
 
-## 11. Cách đọc Maven logs khi chạy -T
+## 11. Reading Maven Logs Under `-T`
 
-Các logs thường có:
+Logs typically include:
 
-- Dòng xác nhận Maven đang dùng multi-threaded builder/number of threads.
-- `Reactor Build Order` là **thứ tự topo hợp lệ**, không phải lịch start/completion của từng module chính xác.
-- Những đoạn plugin logs có thể xuất hiện **xen kẽ** vì nhiều module thực thi đồng thời.
-- `Reactor Summary` ở cuối cho biết mỗi module thành công/thất bại/skip và tổng build elapsed time.
+- A line confirming Maven is using the multi-threaded builder and its thread count.
+- `Reactor Build Order`, which is a **valid topological order**, not an exact start/completion schedule for each module.
+- Plugin log segments **interleaved** across concurrently executing modules.
+- `Reactor Summary` at the end showing each module's status (succeeded/failed/skipped) and total build elapsed time.
 
-Đừng lấy thứ tự `INFO` in ra làm graph đầy đủ, nhất là khi Surefire JVM forks và plugin logs ghi không đồng bộ. Để kiểm cạnh graph, **đọc effective module POMs và `dependency:tree`**; để tìm race, so sánh `-T 1` và `-T 2` trên cùng source, kiểm shared outputs/resources.
+Do not rely on printed `INFO` line order to deduce the graph, especially when Surefire JVM forks and plugin logs flush asynchronously. To verify graph edges, **inspect effective module POMs and `dependency:tree`**; to diagnose races, compare `-T 1` and `-T 2` on identical source and audit shared outputs/resources.
 
-### 11.1. Plugin aggregator và tác vụ global
+### 11.1. Aggregator Plugins and Global Tasks
 
-Một số goals có tính **aggregator** (thu thông tin toàn reactor hoặc sinh một artifact report tổng hợp). Chúng có thể yêu cầu phối hợp/serialize khác các per-module goals, và gọi chúng trong một phase ở nhiều modules có thể làm giảm concurrency hoặc sinh outputs sai. Thiết kế tổng hợp report nên rõ:
+Some goals are **aggregators** (collecting data across the whole reactor or producing one combined report artifact). They may coordinate or serialize differently from per-module goals, and invoking them in a phase across multiple modules can reduce concurrency or corrupt outputs. Structure reporting cleanly:
 
 ```text
 Stage 1: -T 2 clean verify    # per-module compile/test/package
-Stage 2: reporting goal      # aggregate/coverage/report với plugin thích hợp
-Stage 3: deployment approval # nếu có chính sách phát hành
+Stage 2: reporting goal      # aggregate/coverage/report with the right plugin
+Stage 3: deployment approval # if release policy applies
 ```
 
-Không áp đặt stage 2 chung cho mọi plugin; phải đọc documentation từng goal về aggregator, threadSafe, bind phase và output location. Ví dụ JaCoCo report-aggregate hay một code generator toàn reactor không phải công việc “an toàn song song mặc định” chỉ vì build tool chấp nhận `-T`.
+Do not blindly apply Stage 2 to every plugin; read each goal's documentation on `aggregator`, `threadSafe`, phase binding, and output path. For example, JaCoCo `report-aggregate` or a reactor-wide code generator is not automatically parallel-safe simply because Maven accepts `-T`.
 
-## 12. Tài nguyên chia sẻ: nguyên nhân phổ biến của flaky parallel builds
+## 12. Shared Resources: Common Cause of Flaky Parallel Builds
 
-Dù Reactor sắp đúng dependencies, hai modules độc lập vẫn có thể tranh tài nguyên **không nằm trong Maven dependency graph**.
+Even when the Reactor orders POM dependencies correctly, two independent modules can still contend over resources **outside the Maven dependency graph**.
 
-| Tài nguyên chung | Lỗi thường thấy | Biện pháp |
+| Shared Resource | Common Failure | Remedy |
 | --- | --- | --- |
-| TCP port cố định `8080` | `BindException: Address already in use` | Port động hoặc port riêng module/fork |
-| Một schema database `test` | Unique constraint/cleanup xóa dữ liệu nhau | Schema/database riêng hoặc test stage tuần tự |
-| File `/tmp/report.json` | Ghi đè/truncated/corrupt output | `@TempDir`, module-scoped file path |
-| Docker container name chung | Container name conflict/stale service | Unique namespace/job ID |
-| Một thư mục generated sources ngoài modules | Plugin A xóa file B | Output dưới `${project.build.directory}` từng module |
-| System properties trong non-forked tests | Race thay `user.dir`/`basedir` | Fork JVM, không sửa global props tùy tiện |
-| Remote service rate limits | HTTP 429/timeouts | Hạn chế concurrency, mock/service quotas |
-| Maven local repo shared giữa nhiều CI jobs | Lock/writes/corruption do tool ngoài Maven | CI isolation/cache strategy, tránh cùng target |
-| Trình tạo timestamp/random resource | Build output không reproducible | Stable input/outputTimestamp và deterministic generator |
-| Test data cố định | Assert thất thường theo lịch chạy | Isolated fixture, idempotent setup/teardown |
+| Fixed TCP port `8080` | `BindException: Address already in use` | Dynamic ports or per-module/fork ports |
+| Shared `test` database schema | Unique constraint/cleanup deletes sibling data | Isolated schema/DB or sequential IT stage |
+| File `/tmp/report.json` | Overwritten/truncated/corrupt output | `@TempDir`, module-scoped file path |
+| Shared Docker container name | Container name conflict/stale service | Unique namespace/job ID |
+| Shared generated-sources dir outside modules | Plugin A deletes Plugin B's files | Output under each module's `${project.build.directory}` |
+| System properties in non-forked tests | Races altering `user.dir`/`basedir` | Fork test JVMs; avoid arbitrary global mutations |
+| Remote service rate limits | HTTP 429/timeouts | Limit concurrency, use mocks/service quotas |
+| Shared Maven local repo across CI jobs | Lock contention/corruption from non-Maven tools | CI isolation/caching policy; never share `target` |
+| Timestamp/random resource generators | Non-reproducible build outputs | Stable inputs/`outputTimestamp` and deterministic generators |
+| Hardcoded test fixtures | Intermittent assertion failures by timing | Isolated fixtures, idempotent setup/teardown |
 
-**Thêm `-T` không tạo các edge mới cho shared DB/port/file.** Maven chỉ hiểu các quan hệ đã khai trong reactor/POM. Nếu hai tests có dependency ngầm qua external resource, đó là lỗi thiết kế test hoặc pipeline; cần làm resource isolation rõ ràng hoặc serialize có chủ đích.
+**Adding `-T` creates no new edges for shared DBs, ports, or files.** Maven knows only what is declared in the reactor/POM. If two tests have an implicit dependency through an external resource, that is a test or pipeline design bug requiring explicit resource isolation or deliberate serialization.
 
-### 12.1. Kiểm độ ổn định chứ không chỉ một lần BUILD SUCCESS
+### 12.1. Verifying Stability, Not Just One `BUILD SUCCESS`
 
-Một repo trước khi bật parallel trên CI nên:
+Before enabling parallel builds in CI, a repo should:
 
-1. Chạy `mvn -B clean verify` tuần tự làm baseline.
-2. Chạy `mvn -B -T 2 clean verify` nhiều lần trên clean target.
-3. Đối chiếu số lượng tests, failures/errors/skipped trong Surefire/Failsafe XML.
-4. Kiểm artifacts được tạo từ cùng source, không lẫn file của build trước.
-5. Chạy test có stress/ports/database trong môi trường cô lập.
-6. Nếu gặp race, thử `-T 1` để phân biệt issue concurrency với bug ổn định.
-7. Đọc plugin warnings, nâng plugins khi thread-safe release khả dụng.
-8. Chỉ áp dụng cho production/release pipelines sau khi chất lượng và performance được chứng minh.
+1. Run sequential `mvn -B clean verify` as a baseline.
+2. Run `mvn -B -T 2 clean verify` repeatedly on a clean target.
+3. Compare test counts, failures, errors, and skipped tests in Surefire/Failsafe XMLs.
+4. Verify artifacts come from current sources without stale leftovers.
+5. Stress-test suites involving ports or databases in isolated environments.
+6. If a race appears, test `-T 1` to separate concurrency issues from deterministic bugs.
+7. Check plugin warnings and upgrade when thread-safe releases are available.
+8. Roll out to production/release pipelines only after both quality and performance are proven.
 
-## 13. Java 17 example: xác minh không có data race trong business code
+## 13. Java 17 Example: Confirming Zero Data Races in Business Code
 
-Các class demo ở phần 4 đều sử dụng method **stateless** và không ghi file hay system property. Vì vậy bản thân business logic không tạo shared mutable state giữa modules; build còn phụ thuộc plugins và test toolchain, nhưng workload minh họa không chứa các external resource conflicts.
+All demo classes in section 4 use **stateless** methods and write no files or system properties. Thus, the business logic itself introduces no shared mutable state across modules; the build still relies on plugins and the test toolchain, but the illustrative workload contains no external resource conflicts.
 
-Có thể thử Java main nhiều lần sau `install`:
+You can run the Java main repeatedly after `install`:
 
 ```bash
 mvn -q -pl :cli exec:java
 mvn -q -pl :cli exec:java
 ```
 
-Cả hai lần dự kiến in:
+Both runs are expected to print:
 
 ```text
 totalCents=300
 audit=SALE
 ```
 
-**Kết quả chương trình giống nhau không chứng minh JAR files byte-identical** giữa các lần build. Nếu cần reproducible build verification, so hashes của đúng artifacts đã tạo bằng `sha256sum`/`Get-FileHash` hoặc Maven Artifact Plugin compare với reference được giữ nguyên. Đây là bài hiệu năng + Reactor, không biến sự giống nhau của stdout thành kiểm chứng supply chain.
+**Identical program stdout does not prove JAR files are byte-identical** across builds. For reproducible build verification, compare hashes of the built artifacts with `sha256sum`/`Get-FileHash` or Maven Artifact Plugin against a preserved reference. This lesson covers performance + Reactor; do not mistake matching stdout for supply-chain verification.
 
-### 13.1. Một script kiểm artifact presence trong multi-module
+### 13.1. Script to Verify Artifact Presence Across Multiple Modules
 
-Linux/macOS sau `mvn clean verify`:
+Linux/macOS after `mvn clean verify`:
 
 ```bash
 for module in core catalog billing audit cli; do
@@ -975,9 +975,9 @@ test -s "billing/target/surefire-reports/TEST-vn.example.billing.InvoiceTest.xml
 test -s "audit/target/surefire-reports/TEST-vn.example.audit.AuditEventTest.xml"
 ```
 
-Đoạn trên dùng shell variable `$module`; khi lưu thành bài Markdown sẽ là `$module` chuẩn POSIX. Có thể thêm script XML parsing để xác nhận `tests=2` trong mỗi module, nhưng **không coi chỉ có file XML là bằng chứng tests pass** nếu build trả exit code thất bại.
+The snippet uses POSIX shell variable `$module`. You can add XML parsing to assert `tests=2` per module, though **do not treat XML presence alone as proof tests passed** if the build exited non-zero.
 
-Với Windows PowerShell:
+Windows PowerShell:
 
 ```powershell
 foreach ($module in @("core", "catalog", "billing", "audit", "cli")) {
@@ -989,15 +989,15 @@ foreach ($module in @("core", "catalog", "billing", "audit", "cli")) {
 "All five module JARs exist."
 ```
 
-Các JAR files có thể chứa Maven metadata bên trong; source code không tạo fat executable JAR. Để chạy CLI từ Maven-managed runtime classpath, tiếp tục dùng `mvn -pl :cli exec:java` sau install như phần 5.
+These JARs contain Maven metadata inside; the source does not build a fat executable JAR. To run the CLI via the Maven-managed runtime classpath, keep using `mvn -pl :cli exec:java` after `install` as shown in section 5.
 
-## 14. Tuning trong CI: không cho -T vượt tài nguyên runner
+## 14. Tuning in CI: Never Let `-T` Exceed Runner Resources
 
-Một CI runner “8 CPU” có thể chia CPU quota cho nhiều jobs; mỗi Maven parallel module lại dùng Java compiler, Surefire process và một phần bộ nhớ. Do đó, số thread hiệu quả phụ thuộc **quota và cấu hình tests**, không chỉ tên máy hoặc số logical cores.
+An "8 CPU" CI runner may share CPU quota across multiple jobs; meanwhile each parallel Maven module spawns Java compilation, Surefire processes, and heap allocations. Hence, effective thread count depends on **quotas and test configuration**, not host marketing labels or logical core count alone.
 
-### 14.1. Cấu hình CI tối giản
+### 14.1. Minimal CI Configuration
 
-Ví dụ **fragment shell** dành cho job Linux đã checkout source và cung cấp Maven/JDK 17:
+Example **shell fragment** for a Linux job with checked-out source and Maven/JDK 17 already provisioned:
 
 ```bash
 #!/usr/bin/env sh
@@ -1009,150 +1009,150 @@ mvn --version
 mvn -B --no-transfer-progress -T 2 clean verify
 ```
 
-Script không tự cài JDK/Maven, không login repository và không khởi chạy parallel jobs bên ngoài. Đối với project có Maven Wrapper, thay lệnh bằng `./mvnw -B --no-transfer-progress -T 2 clean verify` để sử dụng Maven distribution được pin. Maven Wrapper **không tự cài JDK**, nên runner vẫn phải đáp ứng toolchain.
+The script does not install JDK/Maven, authenticate to repositories, or launch external parallel jobs. For projects with Maven Wrapper, use `./mvnw -B --no-transfer-progress -T 2 clean verify` to pin the Maven distribution. Maven Wrapper **does not install the JDK**, so the runner must still supply the toolchain.
 
-### 14.2. Khi CI có nhiều jobs song song
+### 14.2. When CI Runs Multiple Concurrent Jobs
 
-Giả sử CI chạy **3 jobs Maven cùng lúc**, mỗi job dùng `-T 4`, và mỗi module có `forkCount=2`. Tổng số active JVM processes/CPU competitors có thể rất cao dù mỗi job chỉ thấy “4 threads”. Cần quản lý giới hạn ở **cả tầng CI jobs và Maven threads**, cộng với Surefire/Failsafe forks và Docker/DB services.
+Suppose CI runs **3 Maven jobs concurrently**, each using `-T 4`, and each module has `forkCount=2`. Active JVM processes and CPU competitors can climb dramatically even though each job says "4 threads." Manage limits at **both the CI job level and the Maven thread level**, accounting for Surefire/Failsafe forks and Docker/DB services.
 
-Đừng tự tính công thức “3 × 4 × 2 = 24 CPU cores bắt buộc”; forks chỉ là số tiến trình có thể cạnh tranh, CPU dùng tùy workload. Đo memory peak, OOMKills, garbage collection và tổng elapsed pipeline thay vì chỉ nhìn một job.
+Do not blindly assert "3 x 4 x 2 = 24 CPU cores required"; forks represent competing processes whose actual CPU draw depends on the workload. Measure peak memory, OOMKills, GC pauses, and total pipeline elapsed time rather than inspecting one job in isolation.
 
-### 14.3. Khi nào nên tách stages?
+### 14.3. When Should Stages Be Split?
 
-- **Fast unit build:** `-T 2 clean verify` với unit tests stateless.
-- **Integration test với resource chung:** chạy tuần tự hoặc cấp resource riêng từng module.
-- **Aggregator reporting:** chạy sau modules theo goal/plugin semantics.
-- **Release/signing/deploy:** chỉ chạy khi artifact completeness và policy kiểm được; không mặc định dùng `-T` nếu plugin/signature workflow không được kiểm an toàn.
+- **Fast unit build:** `-T 2 clean verify` with stateless unit tests.
+- **Integration tests with shared resources:** run sequentially or allocate isolated resources per module.
+- **Aggregator reporting:** run after modules per goal/plugin semantics.
+- **Release/signing/deploy:** run only when artifact completeness and policy checks pass; do not enable `-T` blindly if plugin/signing workflows have not been verified safe.
 
-Tách stages không có nghĩa mọi integration tests đều phải tuần tự; chúng vẫn có thể song song nếu được thiết kế isolation tốt. Nhưng đừng bật `-T` vì “CI nhanh hơn” rồi mặc nhiên coi data race là lỗi Maven core.
+Splitting stages does not mean all integration tests must be sequential; they can still run in parallel if properly isolated. Just never turn on `-T` for "faster CI" and then blame data races on Maven Core.
 
-## 15. So sánh -T với song song hóa trong JUnit và CI matrix
+## 15. Comparing `-T` with JUnit Parallelism and CI Matrices
 
-Ví dụ có một module `integration-tests` chứa 500 test methods. `-T 8` chỉ thêm concurrency nếu **có các Maven modules độc lập khác** chạy cùng lúc; nó **không** chia 500 methods đó cho 8 threads trong một module. Muốn tăng tốc suite đơn module, dùng:
+Suppose a single `integration-tests` module has 500 test methods. `-T 8` adds concurrency only if **other independent Maven modules** are running at the same time; it **does not** distribute those 500 methods across 8 threads inside one module. To speed up a single-module suite, use:
 
-- JUnit Jupiter parallel configuration (khi tests an toàn).
-- Surefire/Failsafe forks/parallel capabilities theo provider và plugin version.
-- Chia test suites hợp lý theo modules hoặc CI matrix, nhưng không tạo dependencies giả.
-- Test sharding/tooling có contract rõ về result collection.
+- JUnit Jupiter parallel configuration (when tests are thread-safe).
+- Surefire/Failsafe fork/parallel capabilities per provider and plugin version.
+- Splitting test suites logically across modules or a CI matrix, without creating fake dependencies.
+- Test sharding/tooling with a clear result-collection contract.
 
-CI matrix có thể chạy nhiều Maven commands trong nhiều processes/containers **độc lập**. Đó là concurrency ngoài Reactor; nếu chúng share workspace/target, local ports, DB schema hoặc remote repository, có thể race. Không nhầm với `-T` của một Maven process.
+A CI matrix runs multiple Maven commands in **independent** processes or containers. That concurrency lives outside the Reactor; if jobs share a workspace/`target`, local ports, DB schema, or writable local repository, they can race. Do not confuse it with `-T` inside a single Maven process.
 
-### 15.1. Maven Daemon (mvnd) không phải cú pháp -T
+### 15.1. Maven Daemon (`mvnd`) Is Not `-T` Syntax
 
-Apache Maven wiki nhắc **mvnd** như một giải pháp thay thế cho parallel builds, với daemon và cơ chế logging/scheduler riêng. Nếu tổ chức đã dùng mvnd, cần đánh giá cách cấu hình concurrency và support matrix của mvnd độc lập; **không suy rằng command `mvn -T 2` và mọi command mvnd có cùng kết quả/logging/performance**.
+The Apache Maven wiki mentions **mvnd** as an alternative approach with a persistent daemon and its own logging/scheduler behavior. If your organization uses `mvnd`, evaluate its concurrency flags and support matrix independently; **do not assume `mvn -T 2` and every `mvnd` command behave identically in output, logging, or performance**.
 
-Trong bài, tất cả lệnh chính đều dành cho **Apache Maven 3.x CLI tiêu chuẩn**.
+In this lesson, all primary commands target standard **Apache Maven 3.x CLI**.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách làm đúng |
+| Mistake | Why It Is Wrong | Correct Practice |
 | --- | --- | --- |
-| Chọn `-T 16` với một Java module | Không có nhiều reactor nodes ready | Dùng compiler/test-specific tuning, hoặc giữ serial |
-| Nghĩ `<modules>` sắp theo danh sách là cố định | Reactor sort theo instantiated edges | Khai dependencies thật, đọc Reactor Build Order |
-| Chỉ khai `dependencyManagement` và mong có edge | DependencyManagement không instantiate dependency | Khai child `<dependencies>` thực sự |
-| Cho `cli` build trước core vì root liệt kê cli đầu | POM list không thắng dependency graph | Thêm đúng module dependencies; Maven tự sort |
-| Nghĩ `-T` tự chạy JUnit methods đồng thời | Reactor module concurrency khác test parallel | Cấu hình JUnit/Surefire đúng tầng |
-| Bật `-T` với Surefire non-forked tests chia sẻ props | JVM global state dễ race | Fork tests, cô lập hoặc chạy serial |
-| Bỏ qua plugin not thread-safe warning | Plugin có thể race dù build xanh một lần | Nâng plugin, audit goal threadSafe, stress tests |
-| Hai modules ghi chung `target/report.xml` | Scheduler không biết file dependency ngầm | Chuyển output về module-local path |
-| Test integration dùng cùng port 8080 | Parallel modules tranh cổng | Port động/unique module port |
-| Copy JAR vào local repo thay vì khai dependency | Che dependency graph và khó tái lập | Khai module dependency trong POM |
-| `-pl :core -amd` tưởng full graph | Downstream có thể cần upstream nhánh khác | Dùng full reactor hoặc `-pl :cli -am` |
-| `-rf` sau clean mới mà thiếu upstream jars | Resume không tự build lại tất cả upstream | Dùng full reactor sạch nếu không chắc |
-| Dùng `-fn` trong CI | Có thể exit 0 dù module thất bại | Dùng `-ff` hoặc `-fae`, kiểm exit code |
-| Tăng threads theo logical CPU không xem RAM | OOM, test forks/GC contention | Benchmark trong quota thật |
-| So cold-cache serial với warm-cache parallel | Dependency downloads làm số đo không công bằng | Warm cache hoặc đo có kiểm soát |
-| Build song song 1 lần PASS rồi publish | Race/flaky tests có thể chỉ xảy ra ngẫu nhiên | Lặp nhiều lần, giữ baseline serial |
-| Bật cache giữa builds chung target directory | Hai Maven processes có thể overwrite outputs | Cô lập workspace/output và cache theo policy |
-| Tách module vô cớ để có “nhiều nodes” | Tăng complexity/startup overhead | Thiết kế modules theo domain boundary thực |
+| Setting `-T 16` on a single Java module | No parallel reactor nodes ready | Use compiler/test-level tuning or keep serial |
+| Assuming `<modules>` list order is fixed | Reactor sorts by instantiated edges | Declare real dependencies; inspect Reactor Build Order |
+| Putting an artifact in `dependencyManagement` expecting an edge | `dependencyManagement` does not instantiate a dependency | Declare actual child `<dependencies>` |
+| Expecting `cli` to build before `core` because root lists `cli` first | POM list order yields to the dependency graph | Declare proper module dependencies; Maven sorts |
+| Assuming `-T` runs JUnit methods concurrently | Module concurrency differs from test parallelism | Configure JUnit/Surefire at the proper layer |
+| Enabling `-T` with non-forked tests sharing properties | Global JVM state races easily | Fork tests, isolate, or run sequentially |
+| Ignoring "plugin not thread-safe" warnings | Plugins can race even if one build passes | Upgrade plugins, audit goal `threadSafe`, stress test |
+| Two modules writing to shared `target/report.xml` | Scheduler cannot see implicit file dependencies | Point outputs to module-local paths |
+| Integration tests binding the same port 8080 | Parallel modules collide on the port | Use dynamic or per-module ports |
+| Copying JARs to local repo instead of declaring dependencies | Hides the graph and breaks reproducibility | Declare module dependencies in the POM |
+| Thinking `-pl :core -amd` builds the full graph | Downstream modules may need another upstream branch | Use full reactor or `-pl :cli -am` |
+| Running `-rf` after a fresh clean missing upstream JARs | Resume does not rebuild all upstream modules | Run a clean full reactor if unsure |
+| Using `-fn` in CI | Can exit 0 despite module failures | Use `-ff` or `-fae`, check exit codes |
+| Scaling threads by logical CPUs without checking RAM | OOM, test fork/GC contention | Benchmark within actual resource quotas |
+| Comparing cold-cache serial vs. warm-cache parallel | Downloads skew the comparison unfairly | Warm cache or control downloads equally |
+| Publishing after a single parallel PASS | Races/flaky tests may appear intermittently | Repeat runs and maintain a serial baseline |
+| Sharing caches between builds using the same `target` | Two Maven processes overwrite outputs | Isolate workspaces/outputs and caches per policy |
+| Splitting modules artificially just for "more nodes" | Increases complexity and startup overhead | Split along genuine domain boundaries |
 
-### 16.1. Quy trình debug một build chỉ fail khi -T
+### 16.1. Debugging Workflow When a Build Fails Only Under `-T`
 
-1. Ghi lại exact Maven/JDK/version, `-T`, modules và profiles đang chạy.
-2. Tái hiện `mvn -B clean verify` tuần tự.
-3. Thử `mvn -B -T 2 clean verify`, quan sát module nào lỗi/skip.
-4. Xem warning plugin goals không marked threadSafe.
-5. Đối chiếu declared inter-module dependencies: có thiếu cạnh nào cần thiết không?
-6. Xác định shared file/port/database/container/system properties.
-7. Kiểm Surefire/Failsafe forkCount và test parallel settings.
-8. Dùng module-specific temp paths, ports và DB schemas.
-9. So serial/parallel test reports, artifacts, screenshots/logs theo đúng commit.
-10. Giảm concurrency hoặc tách integration/reporting stage nếu chưa an toàn.
-11. Chạy lặp lại để bảo đảm không còn flaky race.
-12. Chỉ áp `-T` lên CI/release sau khi cả correctness lẫn performance đạt yêu cầu.
+1. Record exact Maven/JDK versions, `-T`, modules, and active profiles.
+2. Reproduce sequentially with `mvn -B clean verify`.
+3. Test `mvn -B -T 2 clean verify` and note which modules fail or get skipped.
+4. Inspect warnings about plugin goals not marked `threadSafe`.
+5. Check declared inter-module dependencies: is a required edge missing?
+6. Identify shared files, ports, databases, containers, or system properties.
+7. Inspect Surefire/Failsafe `forkCount` and test parallel settings.
+8. Switch to module-specific temp paths, ports, and DB schemas.
+9. Compare serial vs. parallel test reports, artifacts, and logs on the same commit.
+10. Reduce concurrency or isolate integration/reporting stages if unsafe.
+11. Run repeated iterations to confirm flaky races are gone.
+12. Apply `-T` to CI/release only after both correctness and performance are verified.
 
-## 17. Bài tập áp dụng và đáp án
+## 17. Practice Exercises and Answers
 
-**Bài 1.** Có 6 module nối thành chuỗi `a → b → c → d → e → f`. Chạy `-T 8` có làm 8 modules cùng build không?
+**Exercise 1.** Six modules form a chain `a -> b -> c -> d -> e -> f`. Does running `-T 8` build 8 modules simultaneously?
 
-**Đáp án:** Không. Mỗi module phải đợi module ngay trước nó; độ rộng graph về phần dependency chỉ là một node ready tại phần lớn thời gian.
+**Answer:** No. Each module must wait for its immediate predecessor; graph width along the dependency chain is one ready node most of the time.
 
-**Bài 2.** Root liệt kê `cli` trước `core`, nhưng `cli` transitively phụ thuộc `core`. Module nào phải được xây trước?
+**Exercise 2.** Root lists `cli` before `core`, yet `cli` transitively depends on `core`. Which module must build first?
 
-**Đáp án:** `core` trước `billing` trước `cli`. Declared inter-module dependencies có ưu tiên trong reactor sorting so với thứ tự liệt kê `<modules>`.
+**Answer:** `core` before `billing` before `cli`. Declared inter-module dependencies take precedence in reactor sorting over `<modules>` listing order.
 
-**Bài 3.** Hai modules `core` và `catalog` không phụ thuộc nhau. `-T 2` có bắt buộc chúng start cùng thời điểm không?
+**Exercise 3.** `core` and `catalog` have no mutual dependencies. Does `-T 2` guarantee they start at the exact same instant?
 
-**Đáp án:** Không. Chúng **được phép** song song, nhưng lịch thực tế phụ thuộc ready set, parent build, worker availability, I/O/JVM startup.
+**Answer:** No. They are **eligible** to run concurrently, while actual scheduling depends on the ready set, parent build, worker availability, I/O, and JVM startup.
 
-**Bài 4.** `-T 4` có tự bật `@Test` methods trong `InvoiceTest` chạy song song không?
+**Exercise 4.** Does `-T 4` make `@Test` methods in `InvoiceTest` run in parallel?
 
-**Đáp án:** Không. `-T` song song hóa Maven modules; test-level parallelism do Surefire/JUnit/TestNG tùy provider điều khiển.
+**Answer:** No. `-T` parallelizes Maven modules; test-level parallelism is controlled by Surefire/JUnit/TestNG per provider.
 
-**Bài 5.** Parent `dependencyManagement` khai `core` version nhưng child `billing` không khai dependency core. Reactor có tự thêm edge `core → billing` không?
+**Exercise 5.** Parent `dependencyManagement` declares `core`'s version, while child `billing` does not declare a dependency on `core`. Does the Reactor automatically add a `core -> billing` edge?
 
-**Đáp án:** Không. DependencyManagement chỉ quản lý, không tạo instantiated project dependency.
+**Answer:** No. `dependencyManagement` only manages configuration; it does not create an instantiated project dependency.
 
-**Bài 6.** Chạy `mvn -pl :core -amd verify` trong một clean repo mà `cli` cần audit. Tại sao có thể fail?
+**Exercise 6.** Running `mvn -pl :core -amd verify` in a clean repo where `cli` needs `audit`. Why might it fail?
 
-**Đáp án:** `-amd` chọn downstream dependents, không đảm bảo kéo thêm nhánh `audit/catalog` làm dependencies của `cli` nếu chúng chưa có trong local repo.
+**Answer:** `-amd` selects downstream dependents, and does not automatically pull in the `audit`/`catalog` branch needed by `cli` if those artifacts are missing from the local repo.
 
-**Bài 7.** Hai modules test cùng bind `localhost:8080` và chỉ fail khi `-T 2`. Có phải Maven Reactor sort sai?
+**Exercise 7.** Two test modules both bind `localhost:8080` and fail only under `-T 2`. Did the Maven Reactor sort incorrectly?
 
-**Đáp án:** Không nhất thiết. Chúng có thể độc lập theo POM nhưng tranh external port; dùng port/service isolation hoặc chạy stage phù hợp.
+**Answer:** Not necessarily. They may be independent in the POM yet collide on an external port; use port/service isolation or separate stages.
 
-**Bài 8.** Plugin goal không marked threadSafe, nhưng `-T 2` PASS một lần. Có an toàn để release không?
+**Exercise 8.** A plugin goal is not marked `threadSafe`, yet `-T 2` passes once. Is it safe for release?
 
-**Đáp án:** Chưa. Cần kiểm plugin documentation/version, shared state, repeated tests và correctness of outputs.
+**Answer:** Not yet. Review plugin docs/version, shared state, repeated stress tests, and output correctness.
 
-**Bài 9.** `-T 1C` trên runner 8 vCPU có nghĩa chắc chắn 8 modules cùng chạy không?
+**Exercise 9.** Does `-T 1C` on an 8-vCPU runner guarantee 8 modules run concurrently?
 
-**Đáp án:** Không. Nó đặt concurrency dựa trên CPU Maven nhìn thấy, còn số modules sẵn sàng và resource limits quyết định mức đồng thời thực.
+**Answer:** No. It sets concurrency from the CPUs Maven detects, while ready modules and resource limits govern actual concurrency.
 
-**Bài 10.** `-fae` cho phép `cli` build thành công dù `billing` fail không?
+**Exercise 10.** Does `-fae` allow `cli` to build successfully even if `billing` fails?
 
-**Đáp án:** Không. Dependents của failed module không thể được xem là thành công hợp lệ; các modules độc lập có thể tiếp tục và kết quả fail báo cuối.
+**Answer:** No. Dependents of a failed module cannot succeed validly; unrelated modules may proceed and the final build still fails.
 
-**Bài 11.** Hai lần Maven build in cùng stdout `totalCents=300`; đã chứng minh outputs byte-identical chưa?
+**Exercise 11.** Two Maven builds print identical `totalCents=300` stdout; does that prove the output JARs are byte-identical?
 
-**Đáp án:** Chưa. Muốn kiểm reproducibility phải so bytes/digests/attached artifacts từ cùng inputs.
+**Answer:** No. To verify reproducibility, compare bytes/digests/attached artifacts from identical inputs.
 
-**Bài 12.** Bật nhiều thread mà elapsed time tăng. Phải làm gì?
+**Exercise 12.** Adding threads increased elapsed build time. What should you do?
 
-**Đáp án:** Đo CPU, RAM, disk I/O, test forks, reactor width và critical path; giảm `-T` hoặc tối ưu dependencies/tests bottleneck thay vì tăng vô hạn.
+**Answer:** Measure CPU, RAM, disk I/O, test forks, reactor width, and critical path; reduce `-T` or optimize bottlenecked dependencies/tests instead of adding more threads.
 
-## 18. Checklist quyết định bật -T trong dự án thật
+## 18. Checklist Before Enabling `-T` on a Real Project
 
-- [ ] Xác nhận sử dụng Maven 3.x và hiểu syntax `-T N` / `-T nC`.
-- [ ] Xem full Reactor modules, declared dependencies, parent/plugin/extension edges.
-- [ ] Không dựa vào `dependencyManagement`/thứ tự `<modules>` như dependency edge.
-- [ ] Xác định graph width và critical path; biết tại sao thread count không thể vượt graph constraints.
-- [ ] Có một baseline `mvn -B clean verify` và cách đo elapsed time nhất quán.
-- [ ] Thử từ `-T 2`; `-T 1C` chỉ khi CPU/RAM/I/O và test forks phù hợp.
-- [ ] Không nhầm `-T` với Surefire/JUnit method parallelism.
-- [ ] Kiểm warning `@threadSafe` và plugin versions/goal descriptors.
-- [ ] Tests/resources có isolation: ports, DB, files, containers, JVM props.
-- [ ] Multi-module POM đúng dependencies; CLI không cần artifacts cũ “lấp chỗ trống”.
-- [ ] `-pl/-am/-amd/-rf` được dùng theo đúng scope và không làm CI kiểm thiếu modules.
-- [ ] `-ff`/`-fae` policy rõ, không dùng `-fn` che build failures.
-- [ ] Benchmark nhiều lượt, cùng source/JDK/settings/cache policy, ghi median và failure rate.
-- [ ] Sau parallel build, test reports/artifacts được đối chiếu với baseline serial.
-- [ ] Release/signing/aggregate reporting có kiểm tính tương thích `-T`.
-- [ ] CI sizing xét cả concurrent jobs, Maven threads, Surefire forks và memory.
-- [ ] Khi chưa an toàn, dùng serial build; ưu tiên correctness/reproducibility hơn tốc độ.
-- [ ] Lệnh chạy demo tạo đúng `totalCents=300` và `audit=SALE`, bốn unit tests pass.
+- [ ] Confirmed Maven 3.x usage and understood `-T N` / `-T nC` syntax.
+- [ ] Inspected full Reactor modules, declared dependencies, and parent/plugin/extension edges.
+- [ ] Not relying on `dependencyManagement` or `<modules>` order as dependency edges.
+- [ ] Identified graph width and critical path; understand why threads cannot exceed graph constraints.
+- [ ] Established a `mvn -B clean verify` baseline and consistent elapsed-time measurement.
+- [ ] Started from `-T 2`; use `-T 1C` only when CPU/RAM/I/O and test forks fit comfortably.
+- [ ] Not confusing `-T` with Surefire/JUnit method parallelism.
+- [ ] Checked `@threadSafe` warnings and plugin versions/goal descriptors.
+- [ ] Verified test/resource isolation: ports, DBs, files, containers, JVM properties.
+- [ ] Verified multi-module POM dependencies; CLI never relies on stale artifacts to "fill gaps."
+- [ ] Used `-pl/-am/-amd/-rf` within proper scope so CI never skips required modules.
+- [ ] Defined `-ff`/`-fae` policy clearly; never use `-fn` to mask build failures.
+- [ ] Benchmarked multiple runs with identical source/JDK/settings/cache policy, recording median and failure rate.
+- [ ] Compared parallel build test reports and artifacts against the serial baseline.
+- [ ] Verified `-T` compatibility for release, signing, and aggregate reporting.
+- [ ] Sized CI accounting for concurrent jobs, Maven threads, Surefire forks, and memory.
+- [ ] Kept serial builds where safety is unverified; prioritized correctness and reproducibility over speed.
+- [ ] Verified the demo run prints `totalCents=300` and `audit=SALE` with all four unit tests passing.
 
-## 19. Tài liệu chính thức
+## 19. Official Documentation
 
 - [Apache Maven — Parallel builds in Maven 3](https://cwiki.apache.org/confluence/display/MAVEN/Parallel+builds+in+Maven+3)
 - [Apache Maven — Guide to Working with Multiple Modules (Maven 3)](https://maven.apache.org/guides/mini/guide-multiple-modules.html)

@@ -1,68 +1,68 @@
-# Độ sâu, chiều cao, bậc của nút và quy ước tính chiều cao
+# Depth, Height, Node Degree, and Height Conventions
 
-## 1. Vì sao ba đại lượng này quan trọng?
+## 1. Why Do These Three Quantities Matter?
 
-Trong một hệ thống thư mục, tệp nằm sâu bao nhiêu cấp tính từ thư mục gốc? Trong cây biểu thức, cần đi qua tối đa bao nhiêu lớp lời gọi để tính kết quả? Trong một cây tìm kiếm, một nút có bao nhiêu nhánh con, và thao tác tìm khóa có thể đi qua bao nhiêu cạnh?
+In a directory tree, how many levels deep does a file sit from the root directory? In an expression tree, how many call layers at most are needed to evaluate the result? In a search tree, how many child branches does a node have, and how many edges might a key search traverse?
 
-Đó là ba loại câu hỏi khác nhau:
+Those are three different questions:
 
-- **Độ sâu** (*depth*) đo khoảng cách **từ gốc xuống một nút**.
-- **Chiều cao** (*height*) đo đường đi dài nhất **từ một nút xuống một nút lá**.
-- **Bậc của nút** (*degree* trong cây có gốc) là **số con trực tiếp** của nút.
+- **Depth** measures distance **from the root down to a node**.
+- **Height** measures the longest path **from a node down to a leaf**.
+- **Node degree** (*degree* in a rooted tree) is the node's **number of direct children**.
 
-Trong chương **Cây cơ bản** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**, việc phân biệt các đại lượng này là nền tảng để học cây tìm kiếm nhị phân, heap, các phép duyệt DFS/BFS và các cấu trúc phân cấp. Giống như khi chọn mảng, danh sách liên kết, stack, queue, bảng băm hay cách biểu diễn đồ thị, ta cần nắm **bất biến, thao tác và độ phức tạp về thời gian, bộ nhớ** thay vì suy luận chỉ dựa vào hình vẽ.
+In the **Basic Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, distinguishing these quantities forms the foundation for learning binary search trees, heaps, DFS/BFS traversals, and hierarchical structures. Just as when choosing arrays, linked lists, stacks, queues, hash tables, or graph representations, we need to understand **invariants, operations, and time/space complexity** rather than reasoning solely from drawings.
 
-Đặc biệt, tài liệu và thư viện có thể dùng **hai quy ước chiều cao**: đếm **số cạnh** hoặc đếm **số nút** trên đường dài nhất. Nếu không ghi rõ quy ước, hai đáp án khác nhau một đơn vị có thể đều đúng trong ngữ cảnh của chúng.
+In particular, textbooks and libraries may use **two height conventions**: counting **edges** or counting **nodes** along the longest path. Without stating the convention, two answers differing by one unit can both be right in their respective contexts.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Xác định gốc, cha, con, nút lá, đường đi và các tầng của cây có gốc.
-2. Tính đúng `depth(v)`, `height(v)` và `degree(v)` trên một ví dụ cụ thể.
-3. Chuyển đổi giữa quy ước đếm cạnh và đếm nút, kể cả cây rỗng.
-4. Giải thích quan hệ giữa chiều cao, độ sâu lớn nhất, độ phân nhánh và chi phí duyệt/tìm kiếm.
-5. Cài thuật toán BFS và xử lý từ con lên cha để tính các đại lượng, kèm kiểm tra tính hợp lệ của cây.
+1. Identify the root, parents, children, leaves, paths, and levels of a rooted tree.
+2. Accurately compute `depth(v)`, `height(v)`, and `degree(v)` on a concrete example.
+3. Convert between edge-counting and node-counting conventions, including empty trees.
+4. Explain relationships among height, maximum depth, branching factor, and traversal/search costs.
+5. Implement BFS and bottom-up child-to-parent processing to compute these quantities along with tree validation.
 
-## 2. Đặc tả cây có gốc trước khi tính toán
+## 2. Specifying a Rooted Tree Before Computing
 
-Một **cây có gốc** (*rooted tree*) hữu hạn gồm các nút và liên kết cha–con, thỏa các điều kiện:
+A finite **rooted tree** consists of nodes and parent–child links satisfying:
 
-1. Có đúng một nút **gốc** (*root*) nếu cây không rỗng.
-2. Mỗi nút khác gốc có **đúng một cha**; gốc không có cha.
-3. Từ gốc đến mỗi nút có **đúng một đường đi** theo liên kết cha–con.
-4. Không có chu trình và không có nút nằm ngoài thành phần của gốc.
+1. Exactly one **root** node if the tree is non-empty.
+2. Every non-root node has **exactly one parent**; the root has no parent.
+3. From the root to each node there is **exactly one path** along parent–child links.
+4. No cycles and no nodes outside the root's component.
 
-Trong biểu diễn bằng danh sách con, mỗi nút `u` có danh sách `children(u)`. Các con có thể được lưu theo thứ tự trái–phải để phục vụ thuật toán, nhưng **độ sâu, chiều cao và bậc** không phụ thuộc vào việc các anh chị em được xếp theo thứ tự nào.
+In a children-list representation, each node `u` has a list `children(u)`. Children may be stored in left-to-right order for algorithmic purposes, yet **depth, height, and degree** do not depend on how siblings are ordered.
 
-**Thuật ngữ cơ bản:**
+**Basic terminology:**
 
-| Thuật ngữ | Nghĩa |
+| Term | Meaning |
 | --- | --- |
-| Gốc (*root*) | Nút không có cha |
-| Cha (*parent*) | Nút đứng ngay trước trên đường từ gốc |
-| Con (*child*) | Nút nằm ngay sau một liên kết từ cha |
-| Anh chị em (*siblings*) | Các nút có cùng cha |
-| Tổ tiên (*ancestor*) | Nút nằm trên đường từ gốc tới nút đang xét |
-| Hậu duệ (*descendant*) | Nút nằm trong cây con phía dưới nút đang xét |
-| Nút lá (*leaf*) | Nút **không có con** |
-| Nút trong (*internal node*) | Nút **có ít nhất một con** |
-| Cây con gốc `v` (*subtree*) | Nút `v` cùng toàn bộ hậu duệ của nó |
-| Đường đi (*path*) | Dãy các nút nối tiếp qua các cạnh |
+| Root | Node with no parent |
+| Parent | Node immediately preceding on the path from the root |
+| Child | Node immediately following a link from a parent |
+| Siblings | Nodes sharing the same parent |
+| Ancestor | Node lying on the path from the root to the given node |
+| Descendant | Node lying in the subtree below the given node |
+| Leaf | Node **with no children** |
+| Internal node | Node **with at least one child** |
+| Subtree rooted at `v` | Node `v` together with all of its descendants |
+| Path | Sequence of nodes connected successively through edges |
 
-Một **cây rỗng** (*empty tree*) có `0` nút và không có gốc. Đây là trường hợp hữu ích khi định nghĩa hàm đệ quy, nhưng các đại lượng của **một nút** không có ý nghĩa nếu nút đó không tồn tại.
+An **empty tree** has `0` nodes and no root. This is a useful case when defining recursive functions, though per-node metrics are meaningless when no node exists.
 
-### 2.1. Số cạnh và số nút trên một đường đi
+### 2.1. Edges vs. Nodes on a Path
 
-Ví dụ đường đi:
+Example path:
 
 ```text
 A ──► B ──► F ──► H
 ```
 
-Đường này có **4 nút** nhưng **3 cạnh**. Mọi đường đi đơn chứa `q≥1` nút có đúng `q-1` cạnh. Chính quan hệ này tạo ra hai quy ước chiều cao khác nhau đúng **1** với cây không rỗng.
+This path has **4 nodes** yet **3 edges**. Every simple path containing `q≥1` nodes has exactly `q-1` edges. That exact relation creates the two height conventions differing by **1** for non-empty trees.
 
-## 3. Một cây ví dụ dùng xuyên suốt bài
+## 3. A Running Example Tree Used Throughout the Lesson
 
-Xét cây có gốc `A`:
+Consider the tree rooted at `A`:
 
 ```text
                  A
@@ -74,7 +74,7 @@ Xét cây có gốc `A`:
                   H
 ```
 
-Các quan hệ con:
+Child relationships:
 
 ```text
 A: [B, C, D]
@@ -87,37 +87,37 @@ G: []
 H: []
 ```
 
-Có **8 nút** và **7 cạnh**. `A` là gốc; `E`, `C`, `G` và `H` là nút lá. Ví dụ `F` là cha của `H`; `B` là tổ tiên của `H` nhưng **không** là cha trực tiếp của `H`.
+There are **8 nodes** and **7 edges**. `A` is the root; `E`, `C`, `G`, and `H` are leaves. For instance, `F` is the parent of `H`; `B` is an ancestor of `H` yet **not** the direct parent of `H`.
 
-Đường dài nhất bắt đầu từ gốc là `A → B → F → H`, gồm **3 cạnh** và **4 nút**.
+The longest path starting from the root is `A → B → F → H`, consisting of **3 edges** and **4 nodes**.
 
-Ta sẽ dùng quy ước mặc định sau, trừ khi ghi rõ khác:
+We will use the following default convention unless stated otherwise:
 
-> **Độ sâu gốc bằng 0; chiều cao tính bằng số cạnh; nút lá có chiều cao 0; cây rỗng có chiều cao -1.**
+> **Root depth is 0; height is measured in edges; a leaf has height 0; an empty tree has height -1.**
 
-Đây là **quy ước của bài học**, không phải quy tắc bắt buộc của mọi tài liệu hoặc API.
+This is **this lesson's convention**, not a mandatory rule across all references or APIs.
 
-## 4. Độ sâu của nút: khoảng cách từ gốc
+## 4. Node Depth: Distance from the Root
 
-### 4.1. Định nghĩa theo số cạnh
+### 4.1. Edge-Count Definition
 
-Với gốc `r`:
+For root `r`:
 
 \[
 \operatorname{depth}(r)=0.
 \]
 
-Với mọi nút `v` khác gốc, có cha `p`:
+For every non-root node `v` with parent `p`:
 
 \[
 \operatorname{depth}(v)=\operatorname{depth}(p)+1.
 \]
 
-Tương đương, `depth(v)` là **số cạnh** trên đường đi duy nhất từ gốc đến `v`.
+Equivalently, `depth(v)` is the **number of edges** on the unique path from the root to `v`.
 
-Áp dụng cho cây ví dụ:
+Applied to the example tree:
 
-| Nút | Đường từ gốc | Độ sâu tính theo cạnh |
+| Node | Path from root | Depth in edges |
 | --- | --- | ---: |
 | `A` | `A` | 0 |
 | `B` | `A → B` | 1 |
@@ -128,327 +128,327 @@ Tương đương, `depth(v)` là **số cạnh** trên đường đi duy nhất 
 | `G` | `A → D → G` | 2 |
 | `H` | `A → B → F → H` | 3 |
 
-**Nút sâu nhất** ở đây là `H` với độ sâu `3`. Độ sâu không đo “cây con phía dưới còn bao nhiêu tầng”; nó chỉ đo vị trí **so với gốc**.
+The **deepest node** here is `H` with depth `3`. Depth does not measure "how many layers remain in the subtree below"; it only measures position **relative to the root**.
 
-### 4.2. Tầng (*level*) không phải lúc nào cũng đánh số giống nhau
+### 4.2. Levels Are Not Always Numbered the Same Way
 
-Có hai cách thường gặp:
+Two conventions are common:
 
-- **Đánh số tầng từ 0:** `level(v)=depth(v)`. Gốc thuộc tầng `0`.
-- **Đánh số tầng từ 1:** `level(v)=depth(v)+1`. Gốc thuộc tầng `1`.
+- **0-based levels:** `level(v)=depth(v)`. The root is on level `0`.
+- **1-based levels:** `level(v)=depth(v)+1`. The root is on level `1`.
 
-Ví dụ `F` có độ sâu `2`, thuộc tầng `2` nếu đếm từ `0` và thuộc tầng `3` nếu đếm từ `1`.
+For example, `F` has depth `2`, belonging to level `2` if counting from `0` and level `3` if counting from `1`.
 
-| Vị trí | Depth (gốc 0) | Level bắt đầu 0 | Level bắt đầu 1 |
+| Position | Depth (root 0) | 0-based level | 1-based level |
 | --- | ---: | ---: | ---: |
-| Gốc `A` | 0 | 0 | 1 |
+| Root `A` | 0 | 0 | 1 |
 | `B`, `C`, `D` | 1 | 1 | 2 |
 | `E`, `F`, `G` | 2 | 2 | 3 |
 | `H` | 3 | 3 | 4 |
 
-Nếu đề yêu cầu “số tầng của cây”, phải hỏi rõ là **số lượng tầng** hay **chỉ số tầng lớn nhất**. Cây trên có **4 tầng** theo số lượng, nhưng tầng sâu nhất có chỉ số **3** khi bắt đầu từ 0.
+If a problem asks for "the number of levels in the tree", clarify whether it means **level count** or **maximum level index**. The tree above has **4 levels** by count, yet the deepest level has index **3** when 0-based.
 
-### 4.3. Độ sâu khi thay đổi gốc
+### 4.3. Depth When Changing the Root
 
-Độ sâu phụ thuộc nút nào được chọn làm gốc. Nếu giữ cùng các cạnh nhưng chọn gốc khác và định hướng lại quan hệ cha–con, độ sâu các nút có thể thay đổi.
+Depth depends on which node is chosen as root. Keeping the same edges while picking another root and re-orienting parent–child relationships can change node depths.
 
-Ví dụ đường `A–B–F–H`: với gốc `A`, `depth(H)=3`; nếu chọn `H` làm gốc, `depth(A)=3` và các nhánh khác cũng phải định hướng lại.
+For example, path `A–B–F–H`: with root `A`, `depth(H)=3`; if `H` is chosen as root, `depth(A)=3` and the other branches must also be re-oriented.
 
-Không được tính độ sâu theo một “gốc mặc định” chưa được xác định khi dữ liệu chỉ là đồ thị vô hướng.
+Never compute depth from an unspecified "default root" when the data is merely an undirected graph.
 
-## 5. Chiều cao của một nút: đường đi xuống lá xa nhất
+## 5. Node Height: Path Down to the Farthest Leaf
 
-### 5.1. Quy ước đếm cạnh
+### 5.1. Edge-Counting Convention
 
-Chiều cao tính bằng cạnh của nút `v` là **số cạnh lớn nhất trên một đường đi từ `v` xuống bất kỳ nút lá nào thuộc cây con gốc `v`**:
+The edge-based height of node `v` is the **maximum number of edges on a path from `v` down to any leaf in the subtree rooted at `v`**:
 
 \[
 h_e(v)=
 \begin{cases}
-0, & \text{nếu }v\text{ là lá},\\
-1+\max\limits_{c\in children(v)}h_e(c), & \text{nếu }v\text{ có con}.
+0, & \text{if }v\text{ is a leaf},\\
+1+\max\limits_{c\in children(v)}h_e(c), & \text{if }v\text{ has children}.
 \end{cases}
 \]
 
-Hậu tố `e` viết tắt cho *edges*. Trong một cây có gốc hợp lệ, mọi nút đều nằm trên ít nhất một đường đi đến lá nên công thức trên xác định được chiều cao cho mọi nút tồn tại.
+The subscript `e` stands for *edges*. In a valid rooted tree, every node lies on at least one path to a leaf, so the formula determines a height for every existing node.
 
-Ví dụ:
+Examples:
 
-- `H` là lá ⇒ `h_e(H)=0`.
-- `F` có con `H` ⇒ `h_e(F)=1+0=1`.
-- `B` có `E` cao `0` và `F` cao `1` ⇒ `h_e(B)=1+max(0,1)=2`.
-- `D` có `G` cao `0` ⇒ `h_e(D)=1`.
-- `A` có `B` cao `2`, `C` cao `0` và `D` cao `1` ⇒ `h_e(A)=1+max(2,0,1)=3`.
+- `H` is a leaf ⇒ `h_e(H)=0`.
+- `F` has child `H` ⇒ `h_e(F)=1+0=1`.
+- `B` has `E` of height `0` and `F` of height `1` ⇒ `h_e(B)=1+max(0,1)=2`.
+- `D` has `G` of height `0` ⇒ `h_e(D)=1`.
+- `A` has `B` of height `2`, `C` of height `0`, and `D` of height `1` ⇒ `h_e(A)=1+max(2,0,1)=3`.
 
-Chiều cao tính từ **nút đi xuống**, còn độ sâu tính **từ gốc đi xuống nút**.
+Height measures from **a node downward**, whereas depth measures **from the root down to a node**.
 
-### 5.2. Chiều cao của cây
+### 5.2. Height of the Tree
 
-Trong cây không rỗng có gốc `r`:
+In a non-empty tree with root `r`:
 
 \[
 H_e(T)=h_e(r).
 \]
 
-Vì đường đi dài nhất từ gốc sẽ kết thúc ở một lá, ta có:
+Because a longest path from the root ends at a leaf, we have:
 
 \[
 \boxed{H_e(T)=\max_{v\in T}\operatorname{depth}(v)}.
 \]
 
-Với cây ví dụ: `H_e(T)=3` và độ sâu lớn nhất cũng bằng `3`.
+For the example tree: `H_e(T)=3` and the maximum depth is also `3`.
 
-**Không phải chiều cao của mọi nút đều bằng độ sâu lớn nhất của cây trừ độ sâu nút đó.** Chẳng hạn `C` có `depth(C)=1` và `height(C)=0`, trong khi `H_e(T)-depth(C)=3-1=2`. Sự khác nhau xuất hiện vì nhánh dưới `C` không dài như nhánh đi qua `B`.
+**Every node's height does NOT equal the tree's maximum depth minus that node's depth.** For instance, `C` has `depth(C)=1` and `height(C)=0`, whereas `H_e(T)-depth(C)=3-1=2`. The discrepancy occurs because the branch under `C` is not as long as the branch through `B`.
 
-### 5.3. Bảng chiều cao và độ sâu đầy đủ
+### 5.3. Complete Table of Height and Depth
 
-| Nút | Depth (cạnh) | Height (cạnh) | Nhận xét |
+| Node | Depth (edges) | Height (edges) | Notes |
 | --- | ---: | ---: | --- |
-| `A` | 0 | 3 | Gốc, đường sâu nhất xuống `H` |
-| `B` | 1 | 2 | Nhánh `B → F → H` |
-| `C` | 1 | 0 | Nút lá |
-| `D` | 1 | 1 | Nhánh `D → G` |
-| `E` | 2 | 0 | Nút lá |
-| `F` | 2 | 1 | Nhánh `F → H` |
-| `G` | 2 | 0 | Nút lá |
-| `H` | 3 | 0 | Nút lá sâu nhất |
+| `A` | 0 | 3 | Root, deepest path down to `H` |
+| `B` | 1 | 2 | Branch `B → F → H` |
+| `C` | 1 | 0 | Leaf node |
+| `D` | 1 | 1 | Branch `D → G` |
+| `E` | 2 | 0 | Leaf node |
+| `F` | 2 | 1 | Branch `F → H` |
+| `G` | 2 | 0 | Leaf node |
+| `H` | 3 | 0 | Deepest leaf node |
 
-Chú ý `B`, `C` và `D` **cùng độ sâu 1** nhưng có chiều cao lần lượt **2, 0, 1**. Ngược lại, `E`, `C`, `G`, `H` đều cao `0` dù độ sâu khác nhau.
+Notice that `B`, `C`, and `D` **all have depth 1** yet have heights **2, 0, 1** respectively. Conversely, `E`, `C`, `G`, `H` all have height `0` despite differing depths.
 
-## 6. Hai quy ước tính chiều cao: đếm cạnh và đếm nút
+## 6. Two Height Conventions: Counting Edges vs. Counting Nodes
 
-Đây là phần cần thống nhất ngay khi đọc đề bài hoặc thiết kế API.
+This is the point to settle immediately when reading a problem or designing an API.
 
-### 6.1. Quy ước A — Chiều cao theo số cạnh
+### 6.1. Convention A — Height by Edge Count
 
-Quy ước được dùng ở các phần trước:
+The convention used in the earlier sections:
 
-- **Nút lá:** chiều cao `0`.
-- **Cây một nút:** chiều cao `0`.
-- **Cây không rỗng:** chiều cao là số cạnh dài nhất từ gốc đến lá.
-- **Cây rỗng:** thường quy ước chiều cao `-1` để giữ công thức đệ quy.
+- **Leaf node:** height `0`.
+- **Single-node tree:** height `0`.
+- **Non-empty tree:** height is the maximum number of edges from root to leaf.
+- **Empty tree:** typically defined as height `-1` to preserve the recursive formula.
 
-Ví dụ với gốc `A` và đường sâu nhất `A → B → F → H`:
+Example with root `A` and deepest path `A → B → F → H`:
 
 ```text
-4 nút và 3 cạnh:
+4 nodes and 3 edges:
 A ─── B ─── F ─── H
 
 height_edges(A) = 3
 height_edges(H) = 0
-height_edges(empty_tree) = -1    (theo quy ước đã chọn)
+height_edges(empty_tree) = -1    (under the chosen convention)
 ```
 
-### 6.2. Quy ước B — Chiều cao theo số nút
+### 6.2. Convention B — Height by Node Count
 
-Một tài liệu khác có thể định nghĩa chiều cao là **số nút lớn nhất** trên đường đi từ nút đang xét đến một lá:
+Other references define height as the **maximum number of nodes** on a path from the node under consideration to a leaf:
 
-- **Nút lá:** chiều cao `1`.
-- **Cây một nút:** chiều cao `1`.
-- **Cây rỗng:** thường quy ước chiều cao `0`.
+- **Leaf node:** height `1`.
+- **Single-node tree:** height `1`.
+- **Empty tree:** typically defined as height `0`.
 
-Với nút không rỗng:
+For a non-empty node:
 
 \[
 h_n(v)=
 \begin{cases}
-1, & \text{nếu }v\text{ là lá},\\
-1+\max\limits_{c\in children(v)}h_n(c), & \text{nếu }v\text{ có con}.
+1, & \text{if }v\text{ is a leaf},\\
+1+\max\limits_{c\in children(v)}h_n(c), & \text{if }v\text{ has children}.
 \end{cases}
 \]
 
-Với nút thực sự tồn tại:
+For an actually existing node:
 
 \[
 \boxed{h_n(v)=h_e(v)+1}.
 \]
 
-Ví dụ `h_n(A)=4` và `h_n(H)=1`.
+For example, `h_n(A)=4` and `h_n(H)=1`.
 
-### 6.3. Quy ước cây rỗng phải được ghi riêng
+### 6.3. Empty-Tree Convention Must Be Stated Separately
 
-Cho `T=∅` không có gốc:
+Let `T=∅` have no root:
 
-| Trường hợp | Quy ước đếm cạnh | Quy ước đếm nút |
+| Case | Edge-counting convention | Node-counting convention |
 | --- | ---: | ---: |
-| Cây rỗng | Thường `-1` | Thường `0` |
-| Cây có đúng một nút | `0` | `1` |
-| Cây sâu nhất 3 cạnh | `3` | `4` |
-| Nút lá tồn tại | `0` | `1` |
+| Empty tree | Usually `-1` | Usually `0` |
+| Tree with exactly one node | `0` | `1` |
+| Tree with deepest path of 3 edges | `3` | `4` |
+| Existing leaf node | `0` | `1` |
 
-Có tài liệu chọn **chiều cao cây rỗng bằng `0` ngay cả khi dùng số cạnh cho cây không rỗng**. Đây là quy ước API hợp lệ nếu được nêu rõ, nhưng công thức đệ quy cần xử lý cây rỗng riêng. Một số tài liệu dùng “chiều cao của nút rỗng/null” bằng `-1` để làm **giá trị nền**; nút `null` không phải nút dữ liệu thực.
+Some references choose **empty-tree height equal to `0` even when using edge count for non-empty trees**. This is a valid API convention if explicitly stated, though the recursive formula must handle empty trees separately. Some sources use "height of a null/empty node" equal to `-1` as a **base value**; a `null` node is not an actual data node.
 
-Không thể mặc nhiên trả `0` cho cả **cây rỗng** và **cây một nút** rồi suy ra mọi phép tính bằng cùng công thức mà không kiểm tra trường hợp biên.
+You cannot blindly return `0` for both an **empty tree** and a **single-node tree** and then deduce every calculation with the same formula without checking boundary cases.
 
-### 6.4. Cách đọc đề không bị lệch một đơn vị
+### 6.4. How to Avoid Off-by-One Errors When Reading Problems
 
-Khi gặp bài toán về chiều cao, hãy xác nhận lần lượt:
+When encountering a height problem, verify in order:
 
-1. Đề nói **số cạnh**, **số nút** hay **số tầng**?
-2. Gốc được quy định depth bằng `0` hay level bằng `1`?
-3. Chiều cao **nút lá** bằng `0` hay `1`?
-4. Chiều cao **cây rỗng** bằng `-1`, `0` hay không xác định?
-5. Kết quả cần là chiều cao **của cây**, **của nút cụ thể** hay độ sâu lớn nhất của toàn cây?
+1. Does the problem refer to **edges**, **nodes**, or **levels**?
+2. Is the root defined with depth `0` or level `1`?
+3. Is a **leaf's** height `0` or `1`?
+4. Is an **empty tree's** height `-1`, `0`, or undefined?
+5. Is the desired result the height **of the tree**, **of a specific node**, or the maximum depth across the tree?
 
-Chỉ cần kiểm tra **cây rỗng**, **cây một nút** và **một cạnh nối hai nút** là có thể nhận diện hầu hết sai khác quy ước.
+Checking just **an empty tree**, **a single-node tree**, and **one edge joining two nodes** suffices to detect almost any convention mismatch.
 
-## 7. Bậc của nút: số con trực tiếp
+## 7. Node Degree: Direct Child Count
 
-### 7.1. Định nghĩa trong cây có gốc
+### 7.1. Definition in a Rooted Tree
 
-Với nút `v`:
+For node `v`:
 
 \[
 \boxed{\operatorname{degree}(v)=|children(v)|}.
 \]
 
-Trong cây ví dụ:
+In the example tree:
 
-| Nút | Các con trực tiếp | Bậc |
+| Node | Direct children | Degree |
 | --- | --- | ---: |
 | `A` | `B, C, D` | 3 |
 | `B` | `E, F` | 2 |
-| `C` | Không có | 0 |
+| `C` | None | 0 |
 | `D` | `G` | 1 |
-| `E` | Không có | 0 |
+| `E` | None | 0 |
 | `F` | `H` | 1 |
-| `G` | Không có | 0 |
-| `H` | Không có | 0 |
+| `G` | None | 0 |
+| `H` | None | 0 |
 
-**Lá có bậc 0**. Nút chỉ có **một con** là nút trong với bậc `1`, không phải nút lá. Gốc `A` có bậc `3` nhưng độ sâu `0`; đây là hai khái niệm độc lập.
+**Leaves have degree 0**. A node with just **one child** is an internal node of degree `1`, not a leaf. Root `A` has degree `3` yet depth `0`; these are two independent concepts.
 
-### 7.2. Bậc của cây là gì?
+### 7.2. What Is the Degree of a Tree?
 
-Một quy ước phổ biến định nghĩa **bậc của cây có gốc** là **bậc lớn nhất trong các nút**:
+A common convention defines the **degree of a rooted tree** as the **maximum degree among its nodes**:
 
 \[
 \operatorname{degree}(T)=\max_{v\in T}\operatorname{degree}(v).
 \]
 
-Trong ví dụ, `degree(T)=3` vì gốc `A` có ba con. Với cây rỗng, phép lấy `max` không có tập nút để xét; thư viện có thể trả `0` theo quy ước hoặc coi đại lượng không xác định.
+In the example, `degree(T)=3` because root `A` has three children. For an empty tree, `max` has no node set to inspect; a library may return `0` by convention or consider it undefined.
 
-**Không nhầm:** “cây bậc tối đa 3” chỉ nói mỗi nút có **không quá 3 con**, không nói mọi nút đều có đúng 3 con.
+**Do not confuse:** "a tree of maximum degree 3" only states that each node has **no more than 3 children**, not that every node has exactly 3 children.
 
-### 7.3. Cây nhị phân và cây `b`-phân
+### 7.3. Binary Trees and `b`-ary Trees
 
-**Cây nhị phân** (*binary tree*) có tối đa **hai vị trí con** cho mỗi nút: con trái và con phải. Một nút có thể có:
+A **binary tree** has at most **two child positions** per node: left child and right child. A node may have:
 
-- Không con (bậc 0).
-- Chỉ một con (bậc 1).
-- Cả hai con (bậc 2).
+- No children (degree 0).
+- Only one child (degree 1).
+- Both children (degree 2).
 
-“Cây nhị phân” **không đồng nghĩa** với “mọi nút trong đều có hai con”. Một **cây nhị phân đầy đủ theo nghĩa *full/strict*** thường yêu cầu mỗi nút có `0` hoặc `2` con; một **cây hoàn hảo** (*perfect*) còn yêu cầu tất cả lá nằm cùng độ sâu.
+"Binary tree" is **not synonymous** with "every internal node has two children". A **full/strict binary tree** requires each node to have `0` or `2` children; a **perfect** tree further requires all leaves to lie at the same depth.
 
-Trong cây nhị phân, **con trái và con phải có vai trò khác nhau** khi cài BST, heap hoặc biểu thức toán học. Khi tính **bậc**, ta chỉ đếm có bao nhiêu con thực sự tồn tại, không đếm ô con `null` như nút dữ liệu.
+In a binary tree, **left and right children serve distinct roles** when implementing BSTs, heaps, or mathematical expressions. When computing **degree**, count only children that actually exist—do not count `null` child slots as data nodes.
 
-### 7.4. Phân biệt bậc trong cây có gốc và bậc đồ thị vô hướng
+### 7.4. Distinguishing Rooted-Tree Degree from Undirected Graph Degree
 
-Trong lý thuyết đồ thị, **bậc của một đỉnh** trên đồ thị **vô hướng** là số cạnh kề đỉnh đó. Nếu chuyển cây có gốc sang đồ thị vô hướng:
+In graph theory, a **vertex's degree** in an **undirected** graph is the number of edges incident to it. When converting a rooted tree to an undirected graph:
 
-- **Gốc:** bậc đồ thị bằng số con.
-- **Nút khác gốc:** bậc đồ thị bằng số con **cộng 1 cạnh nối tới cha**.
+- **Root:** graph degree equals child count.
+- **Non-root node:** graph degree equals child count **plus 1 edge connecting to its parent**.
 
-Ví dụ `F` có **một con** là `H`, nên bậc trong cây có gốc là `1`; nhưng xét như đỉnh của đồ thị vô hướng, `F` kề cả `B` và `H` nên bậc đồ thị là `2`.
+For instance, `F` has **one child** `H`, so its degree in the rooted tree is `1`; yet viewed as a vertex in an undirected graph, `F` is adjacent to both `B` and `H`, giving graph degree `2`.
 
-Nếu biểu diễn các cạnh có hướng **cha → con**:
+If represented with directed **parent → child** edges:
 
-- Gốc có `in-degree = 0`.
-- Mỗi nút khác gốc có `in-degree = 1`.
-- `out-degree(v) = số con(v)`.
+- Root has `in-degree = 0`.
+- Every non-root node has `in-degree = 1`.
+- `out-degree(v) = childCount(v)`.
 
-Không được lấy nhầm **bậc đồ thị** để tính độ phân nhánh của cây có gốc.
+Never mistake **graph degree** for a rooted tree's branching factor.
 
-## 8. Những quan hệ quan trọng giữa depth, height và degree
+## 8. Key Relationships Between Depth, Height, and Degree
 
-### 8.1. Số cạnh bằng tổng số con
+### 8.1. Edge Count Equals Total Child Count
 
-Với một cây không rỗng có `n` nút:
+For a non-empty tree with `n` nodes:
 
 \[
 |E|=n-1.
 \]
 
-Vì mỗi nút trừ gốc có đúng **một cạnh nối từ cha tới**, mọi cạnh được đếm đúng một lần trong tổng bậc cha–con:
+Since every node except the root has exactly **one incoming edge from its parent**, every edge is counted once in the sum of parent–child degrees:
 
 \[
 \boxed{\sum_{v\in T}\operatorname{degree}(v)=n-1}.
 \]
 
-Kiểm tra cây ví dụ:
+Checking the example tree:
 
 \[
 3+2+0+1+0+1+0+0=7=8-1.
 \]
 
-Đây là phép kiểm tra bất biến rất hữu ích khi tự cài cây. Tuy nhiên, **chỉ tổng bậc bằng `n-1` không đủ chứng minh cấu trúc là cây**: một đồ thị có chu trình ở một phần và phần khác rời gốc vẫn có thể trùng số cạnh. Cần kiểm tra thêm **không chu trình** và **mọi nút đều đến được từ gốc**.
+This is a very useful invariant check when implementing trees yourself. However, **merely having the sum of degrees equal `n-1` does not prove the structure is a tree**: a graph with a cycle in one part and another part disconnected from the root can still happen to match the edge count. You must also check **acyclicity** and **reachability of all nodes from the root**.
 
-### 8.2. Số lá và số nút trong
+### 8.2. Leaf Count and Internal Node Count
 
-Với một cây không rỗng:
+For a non-empty tree:
 
 \[
 n=n_{\text{leaf}}+n_{\text{internal}}.
 \]
 
-Trong ví dụ, lá là `C, E, G, H` nên `n_leaf=4`; nút trong là `A, B, D, F` nên `n_internal=4`.
+In the example, leaves are `C, E, G, H` so `n_leaf=4`; internal nodes are `A, B, D, F` so `n_internal=4`.
 
-**Cẩn thận cây một nút:** nút gốc đồng thời là **lá**, vì nó không có con. Không phải cứ là gốc thì bắt buộc là nút trong.
+**Beware the single-node tree:** the root is simultaneously a **leaf** because it has no children. Being a root does not force a node to be an internal node.
 
-### 8.3. Quan hệ depth và height trên một nút
+### 8.3. Depth and Height Relationship on a Node
 
-Với quy ước cả hai đo bằng **cạnh**:
+Under the convention where both are measured in **edges**:
 
 \[
 \operatorname{depth}(v)+h_e(v)\le H_e(T).
 \]
 
-**Vì sao đúng?** Ghép đường từ gốc đến `v` (có `depth(v)` cạnh) với đường dài nhất từ `v` tới lá của cây con `v` (có `h_e(v)` cạnh), ta nhận một đường từ gốc xuống lá. Nó không thể dài hơn đường sâu nhất của toàn cây.
+**Why does this hold?** Concatenating the path from the root to `v` (`depth(v)` edges) with the longest path from `v` to a leaf in `v`'s subtree (`h_e(v)` edges) produces a root-to-leaf path. It cannot be longer than the deepest path in the whole tree.
 
-Với `F`: `depth(F)=2`, `h_e(F)=1`, tổng bằng `3=H_e(T)`. Với `C`: `depth(C)=1`, `h_e(C)=0`, tổng chỉ bằng `1<3`.
+For `F`: `depth(F)=2`, `h_e(F)=1`, summing to `3=H_e(T)`. For `C`: `depth(C)=1`, `h_e(C)=0`, summing to only `1<3`.
 
-Đẳng thức đúng khi cây con của `v` chứa **một lá sâu nhất toàn cây**.
+Equality holds when `v`'s subtree contains **one of the deepest leaves of the whole tree**.
 
-### 8.4. Chiều cao và đường kính khác nhau
+### 8.4. Height and Diameter Are Different
 
-**Chiều cao cây có gốc** là độ dài lớn nhất từ **gốc tới lá**. **Đường kính** (*diameter*) của cây vô hướng tương ứng là số cạnh trên **đường ngắn nhất dài nhất giữa hai nút bất kỳ**.
+**Rooted tree height** is the maximum length from **root to leaf**. The **diameter** of the corresponding undirected tree is the number of edges on the **longest shortest path between any two nodes**.
 
-Nếu `H=H_e(T)`:
+If `H=H_e(T)`:
 
 \[
 H\le\operatorname{diameter}(T)\le 2H
 \]
 
-với cây không rỗng và chiều cao tính bằng cạnh. Đường dài nhất giữa hai nút có thể đi **từ lá nhánh trái qua tổ tiên chung rồi tới lá nhánh phải**, chứ không bắt buộc bắt đầu ở gốc.
+for a non-empty tree with height in edges. The longest path between two nodes may travel **from a leaf in a left branch through a common ancestor to a leaf in a right branch**, rather than having to start at the root.
 
-Trong cây ví dụ, đường `H → F → B → A → D → G` có **5 cạnh**. Vậy đường kính bằng **5**, trong khi chiều cao gốc `A` chỉ bằng **3**. Không được thay một đại lượng bằng đại lượng kia.
+In the example tree, path `H → F → B → A → D → G` has **5 edges**. Thus the diameter is **5**, whereas the height from root `A` is only **3**. Never substitute one quantity for the other.
 
-## 9. Bậc tối đa và chiều cao giới hạn số nút như thế nào?
+## 9. How Do Maximum Degree and Height Bound Node Count?
 
-Giả sử **mỗi nút có tối đa `b` con** và gốc có độ sâu `0`. Số nút tối đa tại độ sâu `i` là `b^i`; tổng số nút tối đa của cây cao `h` cạnh:
+Suppose **each node has at most `b` children** and the root has depth `0`. The maximum number of nodes at depth `i` is `b^i`; the maximum total nodes of a tree of height `h` edges is:
 
 \[
 n\le\sum_{i=0}^{h}b^i.
 \]
 
-Nếu `b\ge2`:
+If `b\ge2`:
 
 \[
 \boxed{n\le\frac{b^{h+1}-1}{b-1}}.
 \]
 
-Nếu `b=1`, cấu trúc chỉ là một chuỗi và `n\le h+1`. Với một cây thực sự có chiều cao đúng `h`, đường đi sâu nhất đã gồm `h+1` nút nên `n\ge h+1`.
+If `b=1`, the structure is merely a chain and `n\le h+1`. For a tree that actually has height `h`, the deepest path already contains `h+1` nodes, so `n\ge h+1`.
 
-### 9.1. Cây nhị phân
+### 9.1. Binary Trees
 
-Với `b=2`:
+For `b=2`:
 
 \[
 n\le2^{h+1}-1.
 \]
 
-Một cây nhị phân **hoàn hảo** cao `h` cạnh đạt dấu bằng, vì mọi vị trí ở từng tầng đều có nút:
+A **perfect** binary tree of height `h` edges achieves equality because every position at every level is occupied:
 
-| Chiều cao theo cạnh `h` | Tối đa số nút `2^(h+1)-1` |
+| Height in edges `h` | Maximum node count `2^(h+1)-1` |
 | ---: | ---: |
 | 0 | 1 |
 | 1 | 3 |
@@ -456,20 +456,20 @@ Một cây nhị phân **hoàn hảo** cao `h` cạnh đạt dấu bằng, vì m
 | 3 | 15 |
 | 4 | 31 |
 
-Do đó với `n` nút trong cây nhị phân bất kỳ, chiều cao `h` phải thỏa:
+Hence for `n` nodes in any binary tree, height `h` must satisfy:
 
 \[
 h\ge\left\lceil\log_2(n+1)\right\rceil-1.
 \]
 
-**Đây là cận dưới, không phải cận trên.** Chỉ biết “mỗi nút tối đa hai con” **không đủ** để kết luận `h=O(\log n)`.
+**This is a lower bound, not an upper bound.** Knowing only "each node has at most two children" is **not enough** to conclude `h=O(\log n)`.
 
-### 9.2. Cây dây và cây cân đối
+### 9.2. Chain Trees vs. Balanced Trees
 
-Hai cây đều có 7 nút:
+Both trees have 7 nodes:
 
 ```text
-Cây suy biến dạng chuỗi:      Cây nhị phân hoàn hảo:
+Degenerate chain tree:          Perfect binary tree:
 
 A                                      A
  \                                   /   \
@@ -489,56 +489,56 @@ height_edges = 6                  height_edges = 2
 max_degree = 1                    max_degree = 2
 ```
 
-Với `n` nút trong cây dây, `h=n-1`. Với những họ cây được giữ cân đối đủ tốt, `h` có thể ở bậc `O(\log n)`. Hình dạng cây và **bất biến cân bằng** mới tạo ra bảo đảm về chiều cao, không phải chỉ con số bậc tối đa.
+With `n` nodes in a chain tree, `h=n-1`. For tree families kept sufficiently balanced, `h` can be on the order of `O(\log n)`. Tree shape and **balancing invariants** create height guarantees—not the maximum degree number alone.
 
-### 9.3. Đánh đổi khi bậc lớn
+### 9.3. Trade-off When Degree Is Large
 
-Một gốc có nhiều con có thể làm **chiều cao nhỏ** nhưng **độ rộng tầng lớn**. Với cây sao gồm 1 gốc và `n-1` lá:
+A root with many children can make **height small** while making **level width large**. For a star tree with 1 root and `n-1` leaves:
 
-- `height_edges(root)=1` khi `n>1`.
+- `height_edges(root)=1` when `n>1`.
 - `degree(root)=n-1`.
-- BFS có thể phải giữ `n-1` nút trong queue.
+- BFS may have to hold `n-1` nodes in the queue.
 
-Vì vậy chiều cao thấp **không bảo đảm** mọi thuật toán chỉ cần ít bộ nhớ: DFS phụ thuộc độ sâu đường xử lý, còn BFS thường phụ thuộc số nút chờ ở các tầng rộng.
+Therefore, low height **does not guarantee** that every algorithm uses little memory: DFS depends on the depth of the active path, while BFS typically depends on pending nodes across wide levels.
 
-## 10. Tính độ sâu bằng BFS và chiều cao bằng duyệt từ dưới lên
+## 10. Computing Depth via BFS and Height via Bottom-Up Traversal
 
-Để tính **depth**, ta bắt đầu từ gốc và lan xuống theo quan hệ cha–con. **Queue BFS** rất trực tiếp: khi biết độ sâu `u`, đặt `depth(child)=depth(u)+1`.
+To compute **depth**, start from the root and propagate downward along parent–child links. A **BFS queue** is very direct: once `u`'s depth is known, set `depth(child)=depth(u)+1`.
 
-Để tính **height**, phải biết chiều cao các con **trước khi** tính chiều cao cha. Có thể dùng **postorder DFS** hoặc lấy thứ tự BFS rồi xử lý **ngược lại**; trong một cây, con luôn được BFS ghi sau cha, vì vậy quét ngược bảo đảm con được xử lý trước.
+To compute **height**, children's heights must be known **before** computing the parent's height. You can use **postorder DFS** or take the BFS order and process it **in reverse**; in a tree, children are always recorded after their parent by BFS, so scanning in reverse ensures children are processed first.
 
-### 10.1. Giả mã
+### 10.1. Pseudocode
 
 ```text
 ANALYZE_TREE(children, root):
-    yêu cầu: dữ liệu mô tả một cây có gốc hữu hạn, hợp lệ
+    requires: data describes a valid, finite rooted tree
 
     depth[root] = 0
     queue = [root]
     order = []
 
-    while queue còn phần tử:
-        u = lấy từ đầu queue
-        đưa u vào cuối order
-        for mỗi v trong children[u]:
+    while queue is non-empty:
+        u = pop from front of queue
+        append u to back of order
+        for each v in children[u]:
             depth[v] = depth[u] + 1
-            đưa v vào cuối queue
+            append v to back of queue
 
-    for u trong order theo thứ tự đảo ngược:
-        degree[u] = số con của u
+    for u in reverse order:
+        degree[u] = number of children of u
         if degree[u] == 0:
             height[u] = 0
         else:
-            height[u] = 1 + max(height[v] cho v thuộc children[u])
+            height[u] = 1 + max(height[v] for v in children[u])
 
     return depth, degree, height
 ```
 
-**Bất biến BFS:** trước khi xử lý một nút `u`, độ sâu của `u` đã được xác định đúng từ gốc. **Bất biến quét ngược:** khi tính `height[u]`, mọi `height[v]` của các con `v` đã có sẵn.
+**BFS invariant:** before processing a node `u`, `u`'s depth from the root has already been determined accurately. **Reverse-scan invariant:** when computing `height[u]`, all `height[v]` values for children `v` are already available.
 
-## 11. Cài đặt Python có kiểm tra cây hợp lệ
+## 11. Python Implementation with Tree Validation
 
-Ví dụ dùng map `node → danh sách con`. Mọi nút phải là **khóa** của map, kể cả nút lá có danh sách con rỗng. Nhãn nút cần hashable; ví dụ dùng chuỗi.
+This example uses a `node → children list` map. Every node must appear as a **key** of the map, including leaves with empty children lists. Node labels must be hashable; strings are used here.
 
 ```python
 from collections import deque
@@ -546,42 +546,42 @@ from collections import deque
 
 def analyze_rooted_tree(children, root):
     """
-    Tính depth, height (đếm cạnh) và degree (số con).
-    Mọi nút phải có khóa trong children.
-    Chỉ chấp nhận một cây có gốc, không có chu trình và
-    không có nút dùng chung giữa hai cha.
+    Compute depth, height (in edges), and degree (child count).
+    Every node must have a key in children.
+    Accepts only a single rooted tree with no cycles and
+    no node shared between two parents.
     """
     if root not in children:
-        raise ValueError("Không tìm thấy nút gốc")
+        raise ValueError("Root node not found")
 
     depth = {root: 0}
     parent = {root: None}
     order = []
     queue = deque([root])
 
-    # Duyệt từ trên xuống, đồng thời xác thực liên kết cha-con.
+    # Traverse top-down while validating parent-child links.
     while queue:
         u = queue.popleft()
         order.append(u)
 
         for v in children[u]:
             if v not in children:
-                raise ValueError(f"Nút con {v!r} chưa được khai báo")
+                raise ValueError(f"Child node {v!r} is not declared")
             if v in parent:
                 raise ValueError(
-                    f"Nút {v!r} bị lặp, nhiều cha hoặc tạo chu trình"
+                    f"Node {v!r} is repeated, has multiple parents, or forms a cycle"
                 )
             parent[v] = u
             depth[v] = depth[u] + 1
             queue.append(v)
 
     if len(parent) != len(children):
-        raise ValueError("Có nút không đến được từ gốc")
+        raise ValueError("Some nodes are unreachable from the root")
 
     degree = {u: len(children[u]) for u in order}
     height = {}
 
-    # Con luôn xuất hiện sau cha trong thứ tự BFS.
+    # Children always appear after their parent in BFS order.
     for u in reversed(order):
         if degree[u] == 0:
             height[u] = 0
@@ -630,9 +630,9 @@ print(info["max_degree"])         # 3
 print(info["leaves"])             # ['C', 'E', 'G', 'H']
 ```
 
-### 11.1. Kết quả của chương trình
+### 11.1. Program Output
 
-| Nút | Depth | Height theo cạnh | Degree |
+| Node | Depth | Height in edges | Degree |
 | --- | ---: | ---: | ---: |
 | `A` | 0 | 3 | 3 |
 | `B` | 1 | 2 | 2 |
@@ -643,48 +643,48 @@ print(info["leaves"])             # ['C', 'E', 'G', 'H']
 | `G` | 2 | 0 | 0 |
 | `H` | 3 | 0 | 0 |
 
-**Vì sao cần kiểm tra dữ liệu?** Một map chứa quan hệ cha–con tùy ý có thể mô tả **đồ thị có chu trình**, **nút có nhiều cha** hoặc **nhiều thành phần rời nhau**, không phải cây. Thuật toán tính chiều cao giả định mọi đường đi xuống sẽ kết thúc ở lá; nếu có chu trình, khái niệm chiều cao cây như trên không còn phù hợp.
+**Why validate the data?** An arbitrary map holding parent–child links could describe a **cyclic graph**, a **node with multiple parents**, or **disconnected components**, rather than a tree. The height algorithm assumes every downward path terminates at a leaf; if cycles exist, tree height as defined above no longer applies.
 
-Hàm minh họa từ chối:
+The demo function rejects:
 
 ```python
-# Nút A quay lại chính nó: có chu trình.
+# Node A points back to itself: cycle.
 try:
     analyze_rooted_tree({"A": ["A"]}, "A")
 except ValueError as error:
-    print("Dữ liệu không hợp lệ:", error)
+    print("Invalid data:", error)
 
-# Hai nút B, C đều có con D: D có hai cha.
+# Both nodes B and C have child D: D has two parents.
 try:
     analyze_rooted_tree(
         {"A": ["B", "C"], "B": ["D"], "C": ["D"], "D": []},
         "A",
     )
 except ValueError as error:
-    print("Dữ liệu không hợp lệ:", error)
+    print("Invalid data:", error)
 ```
 
-Đây là phép kiểm tra **cấu trúc của dữ liệu đầu vào**, không phải kiểm thử độ phức tạp hay xác nhận kiểu dữ liệu nghiệp vụ của các nhãn.
+This is **structural validation of input data**, not complexity testing or business-type validation of labels.
 
-### 11.2. Phân tích thời gian và bộ nhớ
+### 11.2. Time and Space Analysis
 
-Gọi `n` là số nút và `e` là số liên kết cha–con được khai báo:
+Let `n` be the number of nodes and `e` the number of declared parent–child links:
 
-- BFS duyệt mỗi nút và mỗi liên kết một lần: `O(n+e)`.
-- Quét ngược để tính chiều cao cũng xét mỗi nút và các con của nó: `O(n+e)`.
-- Đối với **cây hợp lệ**, `e=n-1`, nên **tổng thời gian `O(n)`**.
-- Các map `depth`, `parent`, `height`, `degree` và danh sách `order` dùng `O(n)` bộ nhớ phụ; queue có thể giữ tới `O(n)` nút trong trường hợp xấu nhất.
+- BFS visits each node and each link once: `O(n+e)`.
+- Reverse scan to compute heights also inspects each node and its children: `O(n+e)`.
+- For a **valid tree**, `e=n-1`, so **total time is `O(n)`**.
+- Maps `depth`, `parent`, `height`, `degree`, and list `order` use `O(n)` auxiliary space; the queue can hold up to `O(n)` nodes in the worst case.
 
-Việc tính **chiều cao cây** có thể làm bằng DFS dùng stack theo độ cao `h`, nhưng ví dụ này tính **thông tin cho mọi nút**, nên vẫn cần `O(n)` bộ nhớ để lưu các kết quả. Đừng nhầm bộ nhớ của queue BFS với bộ nhớ của bản thân cây đầu vào.
+Computing just **tree height** can be done via DFS using stack space proportional to height `h`, yet this example computes **metrics for all nodes**, so it still needs `O(n)` space to store the results. Do not confuse BFS queue space with the memory of the input tree itself.
 
-## 12. Cách khác: tính chiều cao bằng đệ quy hậu tự
+## 12. Alternative: Computing Height with Postorder Recursion
 
-Nếu đầu vào đã được chứng minh là cây và chỉ cần **chiều cao của một nút**, có thể định nghĩa một hàm đệ quy rất ngắn:
+If the input is already proven to be a tree and only **one node's height** is needed, a very short recursive function can be written:
 
 ```python
 def height_edges(node, children):
-    # Tiền điều kiện: cây hữu hạn, không chu trình,
-    # mọi con xuất hiện trong children.
+    # Precondition: finite, acyclic tree,
+    # all children present in children.
     if not children[node]:
         return 0
 
@@ -699,138 +699,138 @@ print(height_edges("B", children))  # 2
 print(height_edges("H", children))  # 0
 ```
 
-**Vì sao gọi là xử lý hậu tự (*postorder*)?** Muốn tính chiều cao cha, phải xử lý **các con trước**, rồi mới cộng thêm một cạnh. Thuật toán tuân theo công thức:
+**Why is this called postorder processing?** To compute a parent's height, **its children must be processed first**, before adding one edge. The algorithm follows:
 
 \[
 h_e(v)=1+\max_{c\in children(v)}h_e(c)
 \]
 
-cho nút có con. Trong mô hình cây hợp lệ, duyệt toàn bộ một cây con có `s` nút tốn `O(s)` thời gian, với stack lời gọi đệ quy sâu tối đa `O(h+1)` khung theo quy ước chiều cao cạnh.
+for nodes with children. In a valid tree model, traversing an entire `s`-node subtree takes `O(s)` time, with recursive call stack depth at most `O(h+1)` frames under the edge-height convention.
 
-**Lưu ý Python:** cây quá sâu có thể vượt giới hạn đệ quy của runtime. Với cây suy biến hàng nghìn nút hoặc dữ liệu không được tin cậy, nên cân nhắc DFS/BFS lặp bằng **stack/queue tường minh** và kiểm tra chu trình trước khi tính.
+**Python note:** very deep trees can exceed the runtime recursion limit. For degenerate trees of thousands of nodes or untrusted data, consider iterative DFS/BFS with an **explicit stack/queue** and check for cycles before computing.
 
-### 12.1. Phiên bản xử lý từ dưới lên mà không gọi đệ quy
+### 12.1. Non-Recursive Bottom-Up Version
 
-Khi cần giữ tiến độ giữa các con hoặc kiểm soát độ sâu đệ quy, có thể dùng **stack khung** chứa `(node, next_child_index)`:
+When you need to track progress across children or control recursion depth, you can use a **frame stack** storing `(node, next_child_index)`:
 
 ```text
-Đẩy khung (root, 0)
+Push frame (root, 0)
 
-Trong khi stack không rỗng:
-    lấy khung u ở đỉnh
-    nếu u còn con chưa duyệt:
-        tăng chỉ số con tiếp theo của u
-        đẩy khung của con đó
-    ngược lại:
-        tính height[u] từ các height[child] đã có
-        pop khung u
+While stack is non-empty:
+    peek top frame u
+    if u still has unvisited children:
+        increment u's next child index
+        push frame for that child
+    else:
+        compute height[u] from existing height[child] values
+        pop frame u
 ```
 
-Đây là postorder lặp, hữu ích khi muốn lưu một đường xử lý sâu nhất bằng `O(h)` khung (nếu mỗi khung lưu tiến độ của chính nút). Với đồ thị tùy ý, cần thêm trạng thái đã thăm và phát hiện chu trình; không thể dùng nguyên thuật toán cây như thể mọi nút chỉ có một cha.
+This is iterative postorder, useful when you want to store a single deepest processing path in `O(h)` frames (if each frame stores that node's own progress). On an arbitrary graph, visited state and cycle detection must be added; you cannot apply a tree algorithm unchanged as if every node had only one parent.
 
-## 13. Liên hệ với các cấu trúc dữ liệu khác
+## 13. Connections to Other Data Structures
 
-### 13.1. Cây tìm kiếm nhị phân (BST)
+### 13.1. Binary Search Trees (BST)
 
-Với BST không cân bằng, tìm khóa phải đi theo một đường từ gốc xuống; số lần so sánh thường ở bậc `O(h+1)`, với `h` là chiều cao **theo số cạnh**.
+In an unbalanced BST, searching for a key follows a path from the root downward; the number of comparisons is typically `O(h+1)`, where `h` is height **in edges**.
 
-- BST suy biến dạng chuỗi với `n` nút: `h=n-1`, nên tìm kiếm có thể `O(n)`.
-- BST được giữ cân bằng phù hợp: `h=O(\log n)`, nên tìm kiếm có thể `O(\log n)`.
+- Degenerate chain-shaped BST with `n` nodes: `h=n-1`, so search can be `O(n)`.
+- Properly balanced BST: `h=O(\log n)`, so search can be `O(\log n)`.
 
-**Cây là “nhị phân” không tự đồng nghĩa với “cân bằng”**. Điều quyết định chi phí ở đây là chiều cao.
+**A tree being "binary" does not automatically mean "balanced"**. What determines cost here is height.
 
-### 13.2. Heap nhị phân
+### 13.2. Binary Heaps
 
-Heap nhị phân thường được biểu diễn bằng **mảng** vì hình dạng cây là **cây nhị phân hoàn chỉnh** (*complete binary tree*): các tầng trước tầng cuối đầy đủ, tầng cuối được điền từ trái sang phải.
+Binary heaps are commonly represented with an **array** because the tree shape is a **complete binary tree**: all levels before the last are full, and the last level is filled from left to right.
 
-Với `n` phần tử, chiều cao theo cạnh của hình dạng này là `⌊log₂ n⌋` khi `n≥1`, tức `O(log n)`. Bằng cách lưu theo thứ tự tầng trong mảng đánh chỉ số từ `0`:
+With `n` elements, the edge height of this shape is `⌊log₂ n⌋` when `n≥1`, i.e. `O(log n)`. By storing in level order in a 0-indexed array:
 
 ```text
 left_child(i)  = 2*i + 1
 right_child(i) = 2*i + 2
-parent(i)      = floor((i - 1)/2), khi i > 0
+parent(i)      = floor((i - 1)/2), when i > 0
 ```
 
-Số con của một nút có thể là `0`, `1` hoặc `2` tùy vị trí và số phần tử thực tế; không được đếm ô con ngoài phạm vi mảng như một nút.
+A node's child count can be `0`, `1`, or `2` depending on position and actual element count; do not count out-of-bounds array slots as nodes.
 
-### 13.3. Duyệt DFS và BFS
+### 13.3. DFS and BFS Traversals
 
-- **DFS** ưu tiên đi sâu theo một nhánh; khi cài đệ quy, độ sâu lời gọi có liên hệ trực tiếp với **chiều cao đường đang duyệt**. Dùng stack tường minh có thể tránh giới hạn call stack.
-- **BFS** thăm theo tầng, nên rất thuận tiện để tính **depth** và số nút ở mỗi độ sâu; dùng queue lưu các nút chờ.
-- Thuật toán tính **height** thường xử lý theo hậu tự (con trước cha), không chỉ dựa vào việc thăm theo tầng từ trên xuống.
+- **DFS** prioritizes going deep down one branch; when implemented recursively, call depth directly relates to the **height of the branch being traversed**. An explicit stack can avoid call-stack limits.
+- **BFS** visits level by level, making it very convenient for computing **depth** and node counts per depth; uses a queue to hold pending nodes.
+- Algorithms computing **height** typically process in postorder (children before parent), rather than relying solely on top-down level-by-level visitation.
 
-### 13.4. Cây thư mục, cây phân tích cú pháp và trie
+### 13.4. Directory Trees, Parse Trees, and Tries
 
-Trong một cây thư mục có gốc là thư mục chính, depth đo số cạnh từ thư mục gốc tới mục hiện tại; degree của thư mục là số mục con trực tiếp; height đo độ sâu lớn nhất của một mục hậu duệ.
+In a directory tree rooted at the home/main folder, depth measures edges from the root directory to the current item; a folder's degree is its direct item count; height measures the maximum depth of any descendant item.
 
-Trong cây phân tích cú pháp, height liên hệ số lớp cấu trúc lồng nhau cần xử lý. Với trie, degree mô tả số nhánh ký tự tiếp theo, còn height của một nút biểu diễn độ dài nhánh sâu nhất từ tiền tố đó tới nút lá theo cấu trúc đang lưu.
+In a parse tree, height relates to the number of nested structural layers to process. In a trie, degree describes the number of next-character branches, while a node's height represents the length of the deepest branch from that prefix to a leaf in the stored structure.
 
-**Thực tế có ngoại lệ:** thư mục có symbolic link, hệ thống phân cấp có nhiều cha hoặc cấu trúc DAG không còn là cây đơn thuần. Muốn áp dụng công thức của cây, phải xác định rõ các liên kết nào cấu thành **cây có gốc** và có cấm chu trình hay không.
+**Real-world exceptions exist:** folders with symbolic links, multi-parent hierarchies, or DAG structures are no longer pure trees. To apply tree formulas, clearly identify which links form the **rooted tree** and whether cycles are disallowed.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-### Lỗi 1 — Dùng chiều cao thay cho độ sâu
+### Mistake 1 — Using Height in Place of Depth
 
-`depth(v)` đo đường từ **gốc tới v**, còn `height(v)` đo đường dài nhất từ **v tới lá**. `C` và `B` cùng depth 1 nhưng height lần lượt 0 và 2.
+`depth(v)` measures the path from **root to v**, while `height(v)` measures the longest path from **v to a leaf**. `C` and `B` both have depth 1 yet heights 0 and 2 respectively.
 
-### Lỗi 2 — Nhầm đếm cạnh với đếm nút
+### Mistake 2 — Confusing Edge Count with Node Count
 
-Đường `A → B → F → H` có 3 cạnh, 4 nút. Cần ghi rõ `height_edges(A)=3` hay `height_nodes(A)=4`, không gọi chung rồi bỏ quy ước.
+Path `A → B → F → H` has 3 edges and 4 nodes. Specify `height_edges(A)=3` or `height_nodes(A)=4`, never leave the convention unstated.
 
-### Lỗi 3 — Nút lá cao 1 trong khi thuật toán dùng quy ước cạnh
+### Mistake 3 — Giving Leaves Height 1 While the Algorithm Uses Edge Convention
 
-Theo quy ước **đếm cạnh**, lá phải có chiều cao 0. Nếu đặt lá cao 1 nhưng vẫn so với bài dùng cạnh, mọi kết quả ở cây không rỗng sẽ lệch +1.
+Under the **edge-counting** convention, leaves must have height 0. Setting leaves to height 1 while comparing against edge-based references shifts every non-empty tree result by +1.
 
-### Lỗi 4 — Cây rỗng và cây một nút cùng được xử lý không phân biệt
+### Mistake 4 — Handling Empty Trees and Single-Node Trees Indistinguishably
 
-Theo quy ước đếm cạnh của bài, `height(empty)=-1` và `height(singleton)=0`. Nếu API chọn chiều cao rỗng 0, phải mô tả đây là **ngoại lệ**, không được tự suy ra nút lá cao 0 từ trường hợp rỗng.
+Under this lesson's edge-counting convention, `height(empty)=-1` and `height(singleton)=0`. If an API chooses 0 for an empty tree's height, document it as an **exception**, and do not deduce leaf height 0 from the empty case.
 
-### Lỗi 5 — Nhầm bậc nút với tổng số hậu duệ
+### Mistake 5 — Confusing Node Degree with Total Descendant Count
 
-`degree(B)=2` vì chỉ có `E` và `F` là con **trực tiếp**, dù `B` còn có hậu duệ `H`. Bậc không đếm cháu, chắt.
+`degree(B)=2` because only `E` and `F` are **direct** children, even though `B` also has descendant `H`. Degree does not count grandchildren or further descendants.
 
-### Lỗi 6 — Nhầm bậc cây có gốc với bậc đỉnh vô hướng
+### Mistake 6 — Confusing Rooted-Tree Degree with Undirected Vertex Degree
 
-Nút khác gốc có thêm **cạnh tới cha** trong bậc đồ thị vô hướng. Nếu không ghi rõ phạm vi, kết quả `degree(F)=1` hoặc `2` có thể đang nói hai khái niệm khác nhau.
+A non-root node has an extra **edge to its parent** in its undirected graph degree. Without specifying scope, `degree(F)=1` or `2` may refer to two different concepts.
 
-### Lỗi 7 — Suy ra cây có tối đa hai con là cây cân bằng
+### Mistake 7 — Assuming a Tree with at Most Two Children Is Balanced
 
-Cây dây có `n` nút vẫn là cây nhị phân theo nghĩa bậc tối đa 2, nhưng chiều cao `n-1`. Muốn kết luận các thao tác theo đường đi là `O(log n)`, phải có **bất biến cân bằng/hình dạng** đủ mạnh.
+A chain tree of `n` nodes is still a binary tree in the max-degree-2 sense, yet has height `n-1`. To conclude path operations are `O(log n)`, a sufficiently strong **balancing/shape invariant** is required.
 
-### Lỗi 8 — Tính chiều cao cha trước chiều cao con
+### Mistake 8 — Computing Parent Height Before Child Heights
 
-Công thức `height(parent)=1+max(height(child))` phụ thuộc dữ liệu con. Phải dùng postorder, quét ngược thứ tự mà cha đứng trước con, hoặc cơ chế tính giá trị từ dưới lên khác.
+The formula `height(parent)=1+max(height(child))` depends on child data. You must use postorder, a reverse scan of an order where parents precede children, or another bottom-up evaluation mechanism.
 
-### Lỗi 9 — Không phát hiện chu trình hoặc nút nhiều cha
+### Mistake 9 — Failing to Detect Cycles or Multi-Parent Nodes
 
-Một map `children` có thể vô tình mô tả đồ thị có chu trình hoặc DAG. Khi đó phép tính chiều cao cây theo lá có thể không kết thúc hoặc đếm lặp. Cần kiểm tra cấu trúc trước.
+A `children` map can accidentally describe a cyclic graph or a DAG. Then leaf-based tree height computation may fail to terminate or double-count. Validate the structure first.
 
-### Lỗi 10 — Đo chiều cao cây nhưng chọn sai gốc
+### Mistake 10 — Measuring Tree Height with the Wrong Root
 
-Thay đổi gốc có thể thay đổi độ sâu và chiều cao của cây có gốc. Nếu đề cho một đồ thị cây **vô hướng** nhưng chưa chỉ định gốc, phải ghi rõ nút được chọn để định hướng.
+Changing the root can change the depth and height of a rooted tree. If a problem gives an **undirected** tree graph without specifying a root, explicitly state the vertex chosen to orient it.
 
-### Lỗi 11 — Cho rằng chiều cao nhỏ nên BFS dùng ít RAM
+### Mistake 11 — Assuming Small Height Means BFS Uses Little RAM
 
-Trong cây hình sao, height chỉ 1 nhưng queue BFS có thể chứa gần toàn bộ các lá cùng lúc. Bộ nhớ BFS phụ thuộc **bề rộng các tầng**, không chỉ chiều cao.
+In a star tree, height is only 1 yet the BFS queue can hold nearly all the leaves at once. BFS memory depends on **level widths**, not just height.
 
-## 15. Kiểm tra tính đúng bằng những bất biến nhỏ
+## 15. Verifying Correctness with Small Invariants
 
-Sau khi tính các đại lượng, có thể kiểm tra:
+After computing the metrics, you can verify:
 
-1. Với cây không rỗng, `depth(root)=0`.
-2. Với mỗi cạnh cha `u` → con `v`, `depth(v)=depth(u)+1`.
-3. Nút lá có `degree(v)=0` và `height_edges(v)=0`.
-4. Nút trong có `height_edges(v)=1+max(height_edges(child))`.
+1. For a non-empty tree, `depth(root)=0`.
+2. For every edge parent `u` → child `v`, `depth(v)=depth(u)+1`.
+3. Leaf nodes have `degree(v)=0` and `height_edges(v)=0`.
+4. Internal nodes have `height_edges(v)=1+max(height_edges(child))`.
 5. `height_edges(root)=max(depth(v))`.
-6. Tổng bậc trong cây bằng `n-1`.
-7. `0≤degree(v)≤max_degree` với mọi nút.
+6. Total degree across the tree equals `n-1`.
+7. `0≤degree(v)≤max_degree` for all nodes.
 8. `depth(v)+height_edges(v)≤height_edges(root)`.
-9. Với cây không rỗng, `height_nodes(v)=height_edges(v)+1`.
-10. Nếu mỗi nút có tối đa `b≥2` con, số nút không vượt `(b^(h+1)-1)/(b-1)`.
+9. For a non-empty tree, `height_nodes(v)=height_edges(v)+1`.
+10. If each node has at most `b≥2` children, node count does not exceed `(b^(h+1)-1)/(b-1)`.
 
-### Kiểm chứng trong Python
+### Verification in Python
 
-Mã sau giả định `children` và `info` từ phần cài đặt trước:
+The code below assumes `children` and `info` from the earlier implementation:
 
 ```python
 def check_tree_metrics(children, root, info):
@@ -861,59 +861,59 @@ def check_tree_metrics(children, root, info):
 check_tree_metrics(children, "A", info)
 ```
 
-**Lưu ý:** các phép `assert` kiểm tra **kết quả** trong mô hình đã xác định, nhưng không thay thế toàn bộ bước xác thực dữ liệu đầu vào. Cũng không nên chạy quét mọi nút sau từng thao tác cập nhật cây trong đường thực thi yêu cầu hiệu năng cao, vì một lần kiểm tra đầy đủ tốn `O(n)`.
+**Note:** `assert` statements verify **results** within an established model, yet do not replace full input validation. Nor should you scan every node after every tree update in a high-performance execution path, since a full check costs `O(n)`.
 
-### 15.1. Bộ trường hợp biên phải thử
+### 15.1. Edge-Case Suite to Test
 
-| Cấu trúc | Depth gốc | Height gốc theo cạnh | Height gốc theo nút | Max degree |
+| Structure | Root depth | Root height (edges) | Root height (nodes) | Max degree |
 | --- | ---: | ---: | ---: | ---: |
-| Cây rỗng | Không xác định | Theo quy ước: `-1` | Theo quy ước: `0` | Không xác định hoặc theo quy ước API |
-| Một nút `A` | 0 | 0 | 1 | 0 |
-| Hai nút `A → B` | 0 | 1 | 2 | 1 |
-| Chuỗi `n` nút | 0 | `n-1` | `n` | 1 nếu `n>1` |
-| Gốc có `k` con đều là lá, `k≥1` | 0 | 1 | 2 | `k` |
+| Empty tree | Undefined | By convention: `-1` | By convention: `0` | Undefined or per API convention |
+| Single node `A` | 0 | 0 | 1 | 0 |
+| Two nodes `A → B` | 0 | 1 | 2 | 1 |
+| Chain of `n` nodes | 0 | `n-1` | `n` | 1 if `n>1` |
+| Root with `k` leaf children, `k≥1` | 0 | 1 | 2 | `k` |
 
-Trong hàng “cây rỗng”, không có **depth gốc** vì gốc không tồn tại. Đó không phải lỗi tính toán; nó là điều kiện phải được quy định ở API.
+In the "empty tree" row, there is no **root depth** because no root exists. That is not a computation bug; it is a condition the API must specify.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Bài 1 — Tính trên hình vẽ.** Với cây ở phần 3, hãy ghi `depth`, `height_edges` và `degree` của `A, B, C, D, E, F, G, H`. Có những nút nào là lá?
+**Exercise 1 — Computing on a Diagram.** For the tree in Section 3, write `depth`, `height_edges`, and `degree` for `A, B, C, D, E, F, G, H`. Which nodes are leaves?
 
-**Bài 2 — Đổi quy ước.** Một đề cho cây có đường sâu nhất gồm 6 nút. Chiều cao theo số cạnh là bao nhiêu? Chiều cao theo số nút là bao nhiêu? Gốc có level bao nhiêu nếu đếm từ 0 và từ 1?
+**Exercise 2 — Converting Conventions.** A problem states a tree's deepest path has 6 nodes. What is the height in edges? What is the height in nodes? What level is the root if 0-based vs. 1-based?
 
-**Bài 3 — Cây rỗng.** Nếu thuật toán dùng `height(null)=-1` và `height(node)=1+max(height(left),height(right))`, chiều cao lá và cây một nút là bao nhiêu? Nếu dùng `height(null)=0` thì kết quả thay đổi thế nào?
+**Exercise 3 — Empty Trees.** If an algorithm uses `height(null)=-1` and `height(node)=1+max(height(left),height(right))`, what are the heights of a leaf and a single-node tree? How do results change if `height(null)=0` is used instead?
 
-**Bài 4 — Bậc và hậu duệ.** Nút `B` có hai con `E`, `F`; `F` có thêm con `H`. Bậc của `B` là mấy? Số hậu duệ **không kể chính `B`** là mấy? Hai kết quả có cần bằng nhau không?
+**Exercise 4 — Degree vs. Descendants.** Node `B` has two children `E`, `F`; `F` also has child `H`. What is `B`'s degree? How many descendants **excluding `B` itself** does `B` have? Must the two numbers be equal?
 
-**Bài 5 — Kiểm tra tổng bậc.** Một cây có 12 nút. Tổng số con trực tiếp của tất cả các nút là bao nhiêu? Nếu từ dữ liệu bạn thu được 13 cạnh cha–con, cần nghi ngờ những lỗi gì?
+**Exercise 5 — Checking Total Degree.** A tree has 12 nodes. What is the sum of direct children across all nodes? If your data yields 13 parent–child edges, what errors should you suspect?
 
-**Bài 6 — Phân biệt depth và height.** Hai nút khác nhau ở cùng độ sâu có bắt buộc cùng chiều cao không? Tìm phản ví dụ trong cây phần 3. Hai nút có cùng chiều cao có bắt buộc cùng độ sâu không?
+**Exercise 6 — Distinguishing Depth and Height.** Must two distinct nodes at the same depth have the same height? Find a counterexample in the tree from Section 3. Must two nodes with the same height have the same depth?
 
-**Bài 7 — Chiều cao và cân bằng.** So sánh cây dây 15 nút với cây nhị phân hoàn hảo 15 nút. Hai chiều cao theo cạnh lần lượt là bao nhiêu? Cả hai có thỏa điều kiện “mỗi nút không quá hai con” không?
+**Exercise 7 — Height and Balance.** Compare a 15-node chain tree with a 15-node perfect binary tree. What are their heights in edges? Do both satisfy "each node has at most two children"?
 
-**Bài 8 — Giới hạn số nút.** Một cây có tối đa 3 con mỗi nút và chiều cao theo cạnh bằng 2. Số nút tối đa là bao nhiêu? Số nút ít nhất là bao nhiêu để chiều cao **đúng 2**?
+**Exercise 8 — Bounding Node Count.** A tree has at most 3 children per node and height 2 in edges. What is the maximum number of nodes? What is the minimum number of nodes for the height to be **exactly 2**?
 
-**Bài 9 — Lập trình.** Viết hàm `tree_height_edges(children, root)` và `tree_height_nodes(children, root)`, tái sử dụng `analyze_rooted_tree`. Giải thích vì sao cả hai cần một quy ước riêng cho cây rỗng.
+**Exercise 9 — Programming.** Write `tree_height_edges(children, root)` and `tree_height_nodes(children, root)`, reusing `analyze_rooted_tree`. Explain why both need a separate convention for empty trees.
 
-**Bài 10 — Kiểm thử lỗi dữ liệu.** Vì sao `{"A": ["B", "C"], "B": ["D"], "C": ["D"], "D": []}` không phải cây có gốc `A`, dù không có chu trình? Phân tích lỗi xảy ra khi tính depth của `D`.
+**Exercise 10 — Testing Invalid Data.** Why is `{"A": ["B", "C"], "B": ["D"], "C": ["D"], "D": []}` not a tree rooted at `A`, even though it has no cycles? Analyze the error that occurs when computing `D`'s depth.
 
-**Bài 11 — Cây nhị phân trong mảng.** Với heap chứa `n=10` phần tử ở chỉ số `0..9`, chỉ số con của nút tại `i=4` là bao nhiêu? Có bao nhiêu con **thực**? Chiều cao cây theo cạnh là bao nhiêu?
+**Exercise 11 — Binary Tree in an Array.** In a heap holding `n=10` elements at indices `0..9`, what are the child indices for the node at `i=4`? How many **actual** children does it have? What is the tree height in edges?
 
-**Bài 12 — Ứng dụng BFS/DFS.** Cây hình sao có một gốc và 1.000 lá. Chiều cao theo cạnh bằng bao nhiêu, bậc lớn nhất là bao nhiêu? Giải thích vì sao BFS có thể dùng nhiều bộ nhớ chờ dù chiều cao rất nhỏ.
+**Exercise 12 — BFS/DFS Applications.** A star tree has a root and 1,000 leaves. What is its height in edges and maximum degree? Explain why BFS can use significant queue memory despite the very small height.
 
-### Gợi ý đáp án chọn lọc
+### Selected Answer Hints
 
-- **Bài 1:** `A=(0,3,3)`, `B=(1,2,2)`, `C=(1,0,0)`, `D=(1,1,1)`, `E=(2,0,0)`, `F=(2,1,1)`, `G=(2,0,0)`, `H=(3,0,0)`; mỗi bộ theo thứ tự `(depth,height_edges,degree)`. Lá: `C, E, G, H`.
-- **Bài 2:** chiều cao theo cạnh `5`, theo nút `6`; level gốc `0` hoặc `1`.
-- **Bài 3:** nếu `height(null)=-1` thì lá cao `0`; nếu đặt `height(null)=0` cùng công thức nhị phân, lá cao `1`.
-- **Bài 4:** bậc `B=2`, số hậu duệ của `B` là `3` (E, F, H); chúng không cần bằng nhau.
-- **Bài 5:** tổng số con `=11`; 13 cạnh có thể do liên kết lặp, nút có nhiều cha, chu trình hoặc dữ liệu không mô tả một cây có gốc hợp lệ.
-- **Bài 7:** cây dây cao `14` cạnh; cây hoàn hảo 15 nút cao `3` cạnh. Cả hai đều có bậc tối đa không vượt 2.
-- **Bài 8:** tối đa `1+3+9=13` nút; ít nhất `3` nút trên một đường gốc–con–cháu.
-- **Bài 10:** `D` có hai cha trực tiếp `B` và `C`; đường từ gốc đến `D` không còn duy nhất, nên vi phạm cấu trúc cây.
-- **Bài 11:** chỉ số con ứng viên `9` và `10`, nhưng `10≥n` nên chỉ có một con thực tại ô `9`; cây heap cao `⌊log₂10⌋=3` cạnh.
-- **Bài 12:** chiều cao `1`, bậc lớn nhất `1.000`; queue BFS có thể lưu gần 1.000 lá sau khi mở rộng gốc.
+- **Exercise 1:** `A=(0,3,3)`, `B=(1,2,2)`, `C=(1,0,0)`, `D=(1,1,1)`, `E=(2,0,0)`, `F=(2,1,1)`, `G=(2,0,0)`, `H=(3,0,0)`; each tuple in `(depth,height_edges,degree)` order. Leaves: `C, E, G, H`.
+- **Exercise 2:** height in edges `5`, in nodes `6`; root level `0` or `1`.
+- **Exercise 3:** if `height(null)=-1`, a leaf has height `0`; if `height(null)=0` with the same binary formula, a leaf has height `1`.
+- **Exercise 4:** degree `B=2`, descendant count of `B` is `3` (E, F, H); they do not have to be equal.
+- **Exercise 5:** total children `=11`; 13 edges could indicate duplicate links, a node with multiple parents, cycles, or data not describing a valid rooted tree.
+- **Exercise 7:** chain tree height `14` edges; 15-node perfect tree height `3` edges. Both have maximum degree at most 2.
+- **Exercise 8:** maximum `1+3+9=13` nodes; minimum `3` nodes along a root–child–grandchild path.
+- **Exercise 10:** `D` has two direct parents `B` and `C`; the path from root to `D` is no longer unique, violating the tree structure.
+- **Exercise 11:** candidate child indices `9` and `10`, but `10≥n` so there is only one actual child at slot `9`; heap height is `⌊log₂10⌋=3` edges.
+- **Exercise 12:** height `1`, max degree `1,000`; the BFS queue can hold nearly 1,000 leaves after expanding the root.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-Trong cây có gốc, **độ sâu** `depth(v)` là số cạnh từ **gốc tới `v`**; **chiều cao** `height(v)` là độ dài đường đi dài nhất từ **`v` tới một lá**; **bậc** `degree(v)` là số **con trực tiếp**. Theo quy ước **đếm cạnh**, gốc có độ sâu `0`, lá có chiều cao `0`, cây rỗng thường có chiều cao `-1`; theo quy ước **đếm nút**, lá cao `1` và cây rỗng thường cao `0`. Với cây không rỗng, chiều cao theo nút bằng chiều cao theo cạnh cộng `1`, còn chiều cao cây theo cạnh bằng **độ sâu lớn nhất**. Sự khác biệt giữa **bậc tối đa** và **bất biến cân bằng** quyết định liệu chiều cao có thể tuyến tính hay bị giới hạn theo logarit; vì vậy hãy ghi rõ quy ước trước khi tính toán hoặc phân tích độ phức tạp.
+In a rooted tree, **depth** `depth(v)` is the number of edges from the **root to `v`**; **height** `height(v)` is the length of the longest path from **`v` to a leaf**; **degree** `degree(v)` is the number of **direct children**. Under the **edge-counting** convention, the root has depth `0`, leaves have height `0`, and empty trees typically have height `-1`; under the **node-counting** convention, leaves have height `1` and empty trees typically have height `0`. For non-empty trees, node-based height equals edge-based height plus `1`, and edge-based tree height equals the **maximum depth**. The difference between **maximum degree** and a **balancing invariant** determines whether height can be linear or logarithmically bounded; therefore, always state conventions explicitly before computing or analyzing complexity.

@@ -1,107 +1,107 @@
-# Kiểm thử, chứng minh và phân tích tĩnh cung cấp những bằng chứng khác nhau
+# Testing, Proofs, and Static Analysis Provide Different Evidence
 
-## 1. “Chương trình chạy đúng” là một kết luận cần bằng chứng
+## 1. “The Program Works Right” Is a Claim That Needs Evidence
 
-Một chức năng trong nền tảng học tập nhận danh sách điểm, tính điểm trung bình rồi quyết định học viên có đạt hay không. Chạy thử với ba danh sách đều cho kết quả hợp lý. Vậy có thể kết luận chức năng **luôn đúng** không?
+A feature in a learning platform takes a list of scores, computes the average, and decides whether a learner passes. Running it on three lists yields reasonable results. Can we conclude the feature is **always right**?
 
-Chưa thể. Có thể chương trình sai khi danh sách rỗng, có điểm âm, giá trị rất lớn hoặc một thao tác khác sửa dữ liệu trong lúc tính toán. Để đánh giá **độ đúng chương trình (program correctness)**, ta cần xác định rõ:
+Not yet. The program might fail on an empty list, negative scores, very large values, or concurrent modification of data during calculation. To evaluate **program correctness**, we must state clearly:
 
-- **Yêu cầu:** kết quả nào được coi là đúng với đầu vào hợp lệ?
-- **Giả định:** kiểu dữ liệu, giới hạn giá trị, trạng thái môi trường, cách xử lý lỗi là gì?
-- **Bằng chứng:** điều gì cho phép tin rằng mã nguồn thực hiện yêu cầu?
-- **Phạm vi:** bằng chứng nói về một lần chạy, nhiều lớp đầu vào, mọi đầu vào trong một mô hình hay một cấu hình triển khai cụ thể?
+- **Requirement:** which outcomes count as right for valid inputs?
+- **Assumptions:** what are data types, value bounds, environmental state, and error handling?
+- **Evidence:** what supports confidence that the source code meets the requirement?
+- **Scope:** does evidence cover one run, several input classes, all inputs in a model, or a specific deployment configuration?
 
-Ba nhóm kỹ thuật quan trọng là **kiểm thử (testing)**, **chứng minh (proof/verification)** và **phân tích tĩnh (static analysis)**. Chúng bổ sung cho nhau nhưng **không cho cùng một loại kết luận**.
+Three major technique groups are **testing**, **proof / formal verification**, and **static analysis**. They complement each other yet **do not yield the same kind of conclusion**.
 
-| Cách tiếp cận | Hoạt động điển hình | Loại bằng chứng cốt lõi |
+| Approach | Typical activity | Core type of evidence |
 | --- | --- | --- |
-| **Kiểm thử** | Chạy chương trình với các trường hợp đầu vào và đối chiếu kết quả | Chương trình đã thực hiện đúng hoặc sai trong **những tình huống được kiểm tra** |
-| **Chứng minh hình thức** | Lập luận từ đặc tả, các giả định và quy tắc suy diễn | Một **tính chất được bảo đảm trong mô hình**, nếu chứng minh và giả định đều đúng |
-| **Phân tích tĩnh** | Phân tích mã hoặc biểu diễn trung gian mà không cần chạy chương trình trên từng đầu vào thực | Những kết luận hoặc cảnh báo **theo quy tắc và mô hình của bộ phân tích** |
+| **Testing** | Run the program on input cases and compare outputs | Program behaved rightly or wrongly in **the tested scenarios** |
+| **Formal proof** | Reason from specifications, assumptions, and deduction rules | A **property guaranteed inside the model**, if proof and assumptions hold |
+| **Static analysis** | Analyze code or intermediate representation without running on every real input | Conclusions or warnings **per analyzer rules and model** |
 
-Không nên suy ra “đã chạy nhiều test nên đã chứng minh mọi đầu vào đều đúng”, cũng không nên suy ra “đã qua static analyzer nên chương trình không có lỗi”. Ngược lại, một chứng minh đúng trên mô hình cũng chưa tự bảo đảm ứng dụng triển khai thực tế không gặp lỗi hạ tầng, cấu hình hay sai đặc tả.
+Do not conclude “many tests passed so every input is proven right”, nor “passed static analyzer so the program is bug-free”. Conversely, a proof right on a model does not guarantee a deployed application faces no infrastructure, configuration, or specification errors.
 
-Trong chương **Độ đúng chương trình** của nền tảng khoa học máy tính, bài học nối logic, bất biến, thuật toán và độ phức tạp với cách phát triển, kiểm tra và vận hành phần mềm thực tế.
+Within the **Program Correctness** chapter of computer science fundamentals, this lesson links logic, invariants, algorithms, and complexity to how real software is developed, checked, and operated.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-1. Phân biệt **đặc tả**, **thực thi**, **quan sát** và **lập luận về tất cả đầu vào**.
-2. Đọc đúng ý nghĩa của kiểm thử đơn vị, tích hợp, kiểm thử thuộc tính, fuzzing, coverage và mutation testing.
-3. Hiểu điều kiện trước, điều kiện sau, bất biến và chứng minh tính đúng đắn từng phần/toàn phần.
-4. Giải thích phân tích tĩnh, hệ kiểu, luồng dữ liệu, phân tích trừu tượng, false positive và false negative.
-5. Nhận ra giới hạn của từng công cụ, đặc biệt khi chương trình tổng quát không thể được quyết định hoàn toàn.
-6. Kết hợp cả ba cách để xây một bộ bằng chứng phù hợp với rủi ro của hệ thống.
+1. Distinguish **specification**, **execution**, **observation**, and **reasoning over all inputs**.
+2. Interpret unit testing, integration testing, property-based testing, fuzzing, coverage, and mutation testing accurately.
+3. Understand preconditions, postconditions, invariants, and partial/total correctness proofs.
+4. Explain static analysis, type systems, data flow, abstract interpretation, false positives, and false negatives.
+5. Recognize limitations of each tool, especially since general programs cannot be decided completely.
+6. Combine all three approaches to build an evidence suite matching system risks.
 
-## 2. Tính đúng phụ thuộc đặc tả, không chỉ đầu ra “trông hợp lý”
+## 2. Correctness Depends on Specification, Not Just “Plausible” Output
 
-Một chương trình **đúng theo đặc tả** khi hành vi của nó đáp ứng những điều kiện đã được nêu trong phạm vi xét.
+A program is **correct against specification** when its behavior meets stated conditions within the scope under consideration.
 
-Giả sử cần tìm chỉ số xuất hiện đầu tiên của một số `x` trong mảng đã sắp xếp. Những câu dưới đây là **các đặc tả khác nhau**:
+Suppose we need the first index of a number `x` in a sorted array. The sentences below are **different specifications**:
 
-- “Trả về chỉ số bất kỳ có phần tử bằng `x`.”
-- “Trả về **chỉ số đầu tiên** có phần tử bằng `x`.”
-- “Trả về chỉ số đầu tiên có phần tử **lớn hơn hoặc bằng `x`**.”
-- “Trả về `−1` nếu không có phần tử bằng `x`.”
-- “Trả về độ dài mảng nếu không có phần tử lớn hơn hoặc bằng `x`.”
+- “Return any index whose element equals `x`.”
+- “Return the **first index** whose element equals `x`.”
+- “Return the first index whose element is **greater than or equal to `x`**.”
+- “Return `−1` if no element equals `x`.”
+- “Return array length if no element is greater than or equal to `x`.”
 
-Một cài đặt có thể hoàn toàn đúng với đặc tả thứ ba nhưng **sai** với đặc tả thứ nhất nếu nó trả về phần tử lớn hơn `x`. Trước khi kiểm thử hay chứng minh, phải chọn đúng **hợp đồng đầu vào–đầu ra**.
+An implementation can be completely right for the third specification yet **wrong** for the first if it returns an element greater than `x`. Before testing or proving, choose the right **input–output contract**.
 
-### 2.1. Yêu cầu chức năng và phi chức năng
+### 2.1. Functional and Non-Functional Requirements
 
-**Tính đúng chức năng** nói về giá trị, trạng thái và hành vi được phép: tìm đúng học viên, không trừ tồn kho hai lần, không trả về chỉ số sai.
+**Functional correctness** concerns values, states, and permitted behaviors: finding the right learner, not deducting inventory twice, not returning wrong indices.
 
-Những yêu cầu phi chức năng gồm:
+Non-functional requirements include:
 
-- Phản hồi trong một thời hạn.
-- Giữ giới hạn bộ nhớ.
-- Không lộ thông tin cá nhân.
-- Chịu được nhiều yêu cầu đồng thời.
-- Tiếp tục hoạt động khi mạng hoặc ổ đĩa lỗi.
+- Responding within a deadline.
+- Staying within memory limits.
+- Not leaking personal data.
+- Handling many concurrent requests.
+- Continuing operation when network or disk fails.
 
-Các yêu cầu này có thể được viết thành **thuộc tính cần kiểm tra**, nhưng cần đúng mô hình đo: một chứng minh tính toán số học chính xác không tự chứng minh yêu cầu mạng luôn phản hồi trong 100 ms.
+These requirements can be written as **checkable properties**, yet require appropriate measurement models: a proof of accurate arithmetic does not prove a network endpoint always responds within 100 ms.
 
-### 2.2. Bốn lớp cần phân biệt
+### 2.2. Four Layers to Distinguish
 
 ~~~text
-YÊU CẦU NGHIỆP VỤ
-  "Chỉ được cấp chứng chỉ nếu đã đạt mọi bài bắt buộc"
+BUSINESS REQUIREMENT
+  "Issue certificate only if all required lessons are passed"
         |
         v
-ĐẶC TẢ CÓ THỂ KIỂM TRA
+TESTABLE SPECIFICATION
   Complete(s) => ForAll(required lessons, Passed(s, lesson))
         |
         v
-THIẾT KẾ + MÃ NGUỒN
-  Thuật toán, dữ liệu, xử lý lỗi, giao dịch
+DESIGN + SOURCE CODE
+  Algorithms, data, error handling, transactions
         |
         v
-CHƯƠNG TRÌNH TRIỂN KHAI
-  Runtime, cấu hình, mạng, DB, tác vụ đồng thời
+DEPLOYED PROGRAM
+  Runtime, config, network, DB, concurrent tasks
 ~~~
 
-Bằng chứng có thể chắc chắn ở một lớp nhưng không bao trùm các lớp khác. Ví dụ chứng minh một hàm có điều kiện trước “danh sách đã sắp xếp” **không** giúp ích nếu phía gọi thường xuyên truyền danh sách chưa sắp xếp.
+Evidence can be solid at one layer without covering others. For example, proving a function with precondition “sorted list” **does not help** if callers routinely pass unsorted lists.
 
-## 3. Khung lập luận: điều kiện trước, điều kiện sau, bất biến
+## 3. Reasoning Framework: Preconditions, Postconditions, Invariants
 
-Trong logic Hoare, một hợp đồng dạng:
+In Hoare logic, a contract of the form:
 
 \[
 \{P\}\ C\ \{Q\}
 \]
 
-gồm:
+consists of:
 
-- `P`: **điều kiện trước (precondition)**.
-- `C`: chương trình hoặc thao tác.
-- `Q`: **điều kiện sau (postcondition)**.
+- `P`: **precondition**.
+- `C`: program or operation.
+- `Q`: **postcondition**.
 
-Theo cách hiểu chuẩn của **đúng đắn từng phần (partial correctness)**: nếu `P` đúng trước khi chạy, và `C` **kết thúc bình thường**, thì `Q` đúng sau khi chạy. Nó **chưa chứng minh `C` sẽ kết thúc**.
+Under the standard **partial correctness** interpretation: if `P` holds before running, and `C` **terminates normally**, then `Q` holds afterward. It **does not yet prove `C` will terminate**.
 
-**Đúng đắn toàn phần (total correctness)** cần cả tính đúng đắn từng phần và **tính kết thúc**, trong mô hình và phạm vi đã định.
+**Total correctness** requires both partial correctness and **termination**, within the defined model and scope.
 
-Đối với chương trình có thể ném ngoại lệ, hủy tác vụ hoặc thay đổi trạng thái bên ngoài, cần xác định thêm **hậu điều kiện cho đường lỗi**, hoặc chủ động giới hạn hợp đồng vào đường chạy bình thường.
+For programs that can throw exceptions, cancel tasks, or modify external state, one must additionally define **error-path postconditions**, or explicitly scope the contract to normal paths.
 
-### 3.1. Ví dụ: tổng tích lũy
+### 3.1. Example: Cumulative Sum
 
 ~~~python
 def tong(a: list[int]) -> int:
@@ -115,16 +115,16 @@ def tong(a: list[int]) -> int:
     return result
 ~~~
 
-Giả sử `a` là danh sách số nguyên hữu hạn, không bị sửa đồng thời trong lúc tính; các phép cộng dùng ngữ nghĩa số nguyên Python.
+Assume `a` is a finite list of integers, not mutated concurrently while running; additions use Python integer semantics.
 
-**Điều kiện sau** mong muốn:
+Desired **postcondition**:
 
 \[
 result=\sum_{k=0}^{n-1}a[k],
 \quad n=len(a).
 \]
 
-Một **bất biến vòng lặp** thích hợp ở đầu mỗi lần kiểm tra điều kiện là:
+A suitable **loop invariant** at the start of each condition check is:
 
 \[
 0\le i\le n
@@ -132,34 +132,34 @@ Một **bất biến vòng lặp** thích hợp ở đầu mỗi lần kiểm tr
 result=\sum_{k=0}^{i-1}a[k].
 \]
 
-Quy ước tổng trên đoạn rỗng bằng 0.
+By convention, the sum over an empty segment equals 0.
 
-- **Khởi tạo:** `i=0`, `result=0` nên bất biến đúng.
-- **Duy trì:** khi `i<n`, thêm `a[i]` vào `result` và tăng `i` một đơn vị, bất biến đúng với chỉ số mới.
-- **Khi dừng:** `i<n` sai và `i≤n` nên `i=n`; từ bất biến suy ra tổng đúng.
-- **Tiến triển:** đại lượng `n−i` là số nguyên không âm, giảm đúng 1 mỗi vòng, nên vòng lặp kết thúc.
+- **Initialization:** `i=0`, `result=0`, so invariant holds.
+- **Maintenance:** when `i<n`, adding `a[i]` to `result` and incrementing `i` by one preserves the invariant for the new index.
+- **At termination:** `i<n` is false and `i≤n`, so `i=n`; the invariant implies the exact sum.
+- **Progress:** `n−i` is a non-negative integer decreasing by exactly 1 each iteration, so the loop halts.
 
-Đó là một **lập luận tổng quát** về mọi danh sách hợp lệ theo mô hình, khác với việc chạy thử `a=[2,3,5]` rồi nhìn thấy kết quả 10.
+That is a **general argument** over every valid list in the model, unlike running `a=[2,3,5]` and seeing 10.
 
-### 3.2. Bất biến không nhất thiết đúng giữa từng câu lệnh
+### 3.2. Invariants Need Not Hold Between Individual Statements
 
-Ở ví dụ trên, giữa lệnh `result += a[i]` và `i += 1`, quan hệ tổng theo **giá trị `i` hiện tại** tạm thời không còn đúng. Bất biến được yêu cầu tại **đầu vòng sau khi thân vòng đã hoàn tất**, không phải ở mọi điểm trung gian.
+In the example above, between `result += a[i]` and `i += 1`, the sum relation against the **current `i`** temporarily stops holding. The invariant is required at the **top of the loop after body completion**, not at every intermediate point.
 
-Nếu một luồng khác có thể nhìn vào các biến trong lúc cập nhật, hoặc callback/ngoại lệ có thể xảy ra giữa hai câu lệnh, ta cần xác định thêm **ranh giới quan sát** và tính nguyên tử. Chứng minh tuần tự không tự động trở thành chứng minh cho chương trình đa luồng.
+If another thread can inspect variables during updates, or callbacks/exceptions can happen between two statements, one must also specify **observation boundaries** and atomicity. A sequential proof does not automatically become a proof for multithreaded programs.
 
-## 4. Kiểm thử: bằng chứng từ những lần thực thi quan sát được
+## 4. Testing: Evidence from Observed Executions
 
-**Kiểm thử phần mềm** chạy mã dưới những điều kiện nhất định, sau đó so sánh hành vi thực tế với **kết quả mong đợi (test oracle)**.
+**Software testing** runs code under specific conditions, then compares actual behavior against **expected outcomes (test oracle)**.
 
-Một ca kiểm thử thường gồm:
+A test case typically includes:
 
-1. **Đầu vào và trạng thái ban đầu**.
-2. **Hành động thực hiện**.
-3. **Kết quả hoặc thuộc tính mong đợi**.
-4. **Quan sát thực tế**: đầu ra, ngoại lệ, thay đổi dữ liệu, thời gian, log...
-5. **Kết luận Pass/Fail** dựa trên điều kiện so sánh.
+1. **Initial inputs and state**.
+2. **Executed action**.
+3. **Expected result or property**.
+4. **Actual observation**: output, exception, data change, timing, logs...
+5. **Pass/Fail verdict** based on comparison criteria.
 
-Ví dụ, cho hàm `tong`:
+Example for `tong`:
 
 ~~~python
 def test_tong():
@@ -169,140 +169,140 @@ def test_tong():
     assert tong([0, 0, 0]) == 0
 ~~~
 
-Những ca trên giúp phát hiện các kiểu lỗi thường gặp: thiếu giá trị khởi tạo, bỏ phần tử cuối, giả định sai về số âm, xử lý mảng rỗng.
+These cases catch common bug classes: missing initialization, skipping last element, wrong assumptions about negatives, empty-array handling.
 
-**Bằng chứng chúng cung cấp:** hàm trả kết quả kỳ vọng **trong các ca đã chạy**, với môi trường và phiên bản mã đã dùng. Nếu ca thử thất bại, ta có một **phản ví dụ cụ thể** cho giả thuyết chương trình đúng với mọi đầu vào.
+**Evidence provided:** the function returned expected results **in the executed cases**, under the used environment and code version. If a test fails, we obtain a **concrete counterexample** to the hypothesis that the program works for all inputs.
 
-**Điều chưa chứng minh được:** hàm đúng với tất cả danh sách số nguyên có độ dài bất kỳ.
+**What remains unproven:** that the function works for all integer lists of arbitrary length.
 
-### 4.1. Vì sao kiểm thử rất mạnh trong việc phát hiện lỗi?
+### 4.1. Why Testing Is Very Powerful at Finding Bugs
 
-Giả sử có phát biểu:
+Suppose we claim:
 
 \[
 \forall x\in D:\ Program(x)=Specification(x).
 \]
 
-Để **bác bỏ** phát biểu phổ quát, chỉ cần tìm **một** `x∈D` khiến hai vế khác nhau.
+To **refute** a universal statement, we need find only **one** `x∈D` where both sides differ.
 
-Một test thất bại được kiểm tra chính xác chính là phản ví dụ như thế. Nhưng một triệu test thành công chỉ xác nhận một triệu đầu vào đã được thử, trừ khi số đầu vào ấy thực sự bao phủ **toàn bộ miền xét** và mọi điều kiện quan sát.
+An accurately checked failing test is precisely such a counterexample. Yet a million passing tests only confirm the million tested inputs, unless those inputs actually cover the **entire examined domain** and all observation conditions.
 
-Vì vậy kiểm thử đặc biệt hữu ích để **tìm lỗi**, không tự động chứng minh **vắng mặt mọi lỗi**.
+Hence testing excels at **finding bugs**, rather than automatically proving **absence of all bugs**.
 
-### 4.2. Kiểm thử có thể chứng minh trên miền hữu hạn đã duyệt hết
+### 4.2. Testing Can Prove Exhaustively on a Finite Domain
 
-Không nên khẳng định tuyệt đối rằng “kiểm thử không bao giờ chứng minh gì”. Nếu miền đầu vào là **hữu hạn và đủ nhỏ**, mọi đầu vào hợp lệ đã được kiểm thử đầy đủ với oracle đáng tin cậy và môi trường/thực thi xác định, ta có thể kết luận chính xác cho **miền hữu hạn đó**.
+One should not claim absolutely that “testing never proves anything”. If the input domain is **finite and small enough**, every valid input is tested exhaustively with a trustworthy oracle and deterministic environment/execution, we can conclude accurately for **that finite domain**.
 
-Ví dụ, một hàm Boolean thuần chỉ nhận **ba bit**, có đúng `2^3=8` đầu vào; thử đầy đủ cả tám đầu vào có thể kiểm chứng toàn bộ bảng chân lý trong mô hình đã xét.
+For example, a pure Boolean function taking **three bits** has exactly `2^3=8` inputs; testing all eight inputs verifies the entire truth table within the considered model.
 
-Nhưng nếu còn trạng thái ẩn, lịch chạy đồng thời, cấu hình, ngoại lệ hoặc dữ liệu ngoài, “đã thử hết các giá trị tham số” **không nhất thiết** là đã thử hết mọi tình huống thực thi.
+Yet if hidden state, concurrent schedules, configs, exceptions, or external data exist, “testing all parameter values” **does not necessarily** mean testing every execution scenario.
 
-## 5. Những tầng kiểm thử trả lời các câu hỏi khác nhau
+## 5. Testing Layers Answer Different Questions
 
-| Tầng hoặc kiểu | Trọng tâm | Ví dụ trong nền tảng học tập |
+| Layer or type | Focus | Example in learning platform |
 | --- | --- | --- |
-| **Unit test** | Hàm hoặc mô-đun nhỏ, phụ thuộc thường được kiểm soát | Tính điểm trung bình |
-| **Integration test** | Tương tác giữa nhiều thành phần | Ghi kết quả vào cơ sở dữ liệu rồi đọc lại |
-| **Contract/API test** | Hợp đồng giữa bên gọi và bên phục vụ | Mã lỗi, schema JSON, phiên bản API |
-| **End-to-end test** | Luồng nghiệp vụ qua nhiều lớp hệ thống | Học viên hoàn thành bài rồi được cấp chứng chỉ |
-| **Regression test** | Hành vi trước đây không bị hỏng sau thay đổi | Đảm bảo sửa lỗi điểm âm không hỏng tổng điểm |
-| **Property-based test** | Những quy luật đúng với nhiều đầu vào được sinh | Kết quả sắp xếp phải có thứ tự và giữ đa tập phần tử |
-| **Fuzzing** | Sinh nhiều đầu vào tự động, thường chú trọng tính đa dạng và dữ liệu bất thường | Tệp bài nộp sai cấu trúc, đầu vào biên của parser |
-| **Performance/load test** | Thời gian và tài nguyên khi tải xác định | 1.000 người nộp bài gần đồng thời |
-| **Security test** | Hành vi trước đầu vào không tin cậy hoặc quyền truy cập | Học viên không thể xem điểm của người khác |
+| **Unit test** | Small function or module, dependencies usually controlled | Computing average score |
+| **Integration test** | Interaction across multiple components | Writing results to database and reading back |
+| **Contract/API test** | Contract between caller and server | Error codes, JSON schemas, API versions |
+| **End-to-end test** | Business flow across multiple system layers | Learner completes lessons then gets certificate |
+| **Regression test** | Prior behavior stays unbroken after changes | Ensuring negative-score fix does not break total |
+| **Property-based test** | Laws holding across many generated inputs | Sorted result must be ordered and preserve multiset |
+| **Fuzzing** | Auto-generate/mutate diverse inputs, often unusual data | Malformed submission files, parser boundary inputs |
+| **Performance/load test** | Time and resources under specified load | 1,000 learners submitting near-simultaneously |
+| **Security test** | Behavior on untrusted inputs or access control | Learner cannot view another learner's grades |
 
-Tất cả đều là **kiểm thử**, nhưng đo các tính chất và tầng hệ thống khác nhau. Một bộ unit test hoàn hảo đối với hàm tính điểm không chứng minh các giao dịch cơ sở dữ liệu không bị thất lạc khi mất kết nối.
+All of these are **testing**, yet measure different properties and system layers. A flawless unit-test suite for grade calculation does not prove database transactions are never lost on disconnect.
 
-### 5.1. Test oracle: biết kết quả đúng bằng cách nào?
+### 5.1. Test Oracle: How Do We Know the Right Result?
 
-Một test chỉ có ích khi điều kiện mong đợi đủ đáng tin cậy. Nếu code dùng cùng công thức sai cả ở chương trình và trong oracle, test có thể “Pass” mà không phát hiện lỗi.
+A test is only as useful as the trustworthiness of its expected condition. If code uses the same wrong formula in both the program and the oracle, tests can “Pass” while missing the bug.
 
-Ví dụ để kiểm thử hàm tìm kiếm nhị phân, ta có thể dùng một cách **độc lập, đơn giản hơn**: duyệt tuyến tính để tìm vị trí đầu tiên thỏa điều kiện. Việc oracle chậm hơn không quan trọng nếu chỉ thử dữ liệu nhỏ.
+For example, to test binary search, we can use a **simpler, independent** method: linear scan to find the first qualifying position. A slower oracle does not matter when testing small inputs.
 
-**Câu hỏi cần hỏi:** nếu chương trình sai, bằng cách nào test biết nó sai? Oracle có đang sao chép chính logic cần kiểm tra không?
+**Question to ask:** if the program is wrong, how does the test know it is wrong? Is the oracle copying the exact logic under test?
 
-## 6. Chọn dữ liệu kiểm thử: phân lớp và giá trị biên
+## 6. Choosing Test Data: Partitioning and Boundary Values
 
-Không thể tùy tiện chọn vài ví dụ thuận tay rồi kỳ vọng phát hiện mọi lỗi. Một cách hệ thống là chia miền đầu vào thành **các lớp tương đương** có khả năng gây hành vi tương tự và kiểm tra **ranh giới** giữa các lớp.
+One cannot pick a few convenient examples and expect to catch all bugs. A systematic method divides the input domain into **equivalence partitions** likely to trigger similar behavior and checks **boundaries** between partitions.
 
-Với hàm nhận điểm từ 0 đến 10:
+For a function accepting scores from 0 to 10:
 
-| Lớp dữ liệu | Ví dụ | Mục tiêu kiểm tra |
+| Data partition | Example | Test goal |
 | --- | --- | --- |
-| Giá trị nhỏ nhất hợp lệ | 0 | Biên dưới |
-| Giá trị lớn nhất hợp lệ | 10 | Biên trên |
-| Giá trị trong khoảng | 5, 7 | Luồng thông thường |
-| Nhỏ hơn biên | −1 | Từ chối dữ liệu lỗi |
-| Lớn hơn biên | 11 | Từ chối dữ liệu lỗi |
-| Sai kiểu | `None` hoặc chuỗi | Hợp đồng kiểu / xử lý lỗi |
-| Dữ liệu thiếu | Không có trường `score` | Chính sách dữ liệu đầu vào |
-| Giá trị cực hạn | Số rất lớn hoặc float đặc biệt | Tràn, kiểm tra miền, so sánh |
+| Minimum valid value | 0 | Lower boundary |
+| Maximum valid value | 10 | Upper boundary |
+| In-range values | 5, 7 | Normal flow |
+| Below lower bound | −1 | Reject invalid data |
+| Above upper bound | 11 | Reject invalid data |
+| Wrong type | `None` or string | Type contract / error handling |
+| Missing data | No `score` field | Input data policy |
+| Extreme values | Huge numbers or special floats | Overflow, domain checks, comparisons |
 
-Ranh giới `<` và `≤` rất dễ gây lỗi lệch một đơn vị (*off-by-one*). Với mảng, các trường hợp `n=0`, `n=1`, vị trí đầu/cuối, phần tử trùng và không tìm thấy thường cần được ưu tiên.
+Boundaries `<` and `≤` easily cause **off-by-one** bugs. For arrays, `n=0`, `n=1`, first/last positions, duplicates, and not-found should be prioritized.
 
-### 6.1. Khác biệt giữa kiểm tra dữ liệu và assertion nội bộ
+### 6.1. Difference Between Input Validation and Internal Assertions
 
-Đầu vào từ người dùng, mạng hay tệp cần được **xác thực và xử lý lỗi rõ ràng**. Không nên dùng riêng lệnh `assert` của Python để bảo vệ dữ liệu không tin cậy, vì assertion có thể bị tắt khi chạy Python ở chế độ tối ưu hóa.
+Inputs from users, networks, or files need **explicit validation and error handling**. Do not rely solely on Python's `assert` statement to guard untrusted data, since assertions can be disabled when running Python in optimization mode.
 
 ~~~python
 def chuan_hoa_diem(score):
     if type(score) not in (int, float):
-        raise TypeError("Diem phai la so")
+        raise TypeError("Score must be a number")
     if not (0 <= score <= 10):
-        raise ValueError("Diem phai trong [0, 10]")
+        raise ValueError("Score must be in [0, 10]")
     return score
 ~~~
 
-Phần kiểm tra trên còn cần chính sách rõ cho các kiểu số và tính chính xác của số thực theo nghiệp vụ; ví dụ `NaN` không thỏa điều kiện khoảng và sẽ bị từ chối qua phép kiểm tra đã viết. Chương trình sản phẩm cần quyết định có chấp nhận `Decimal`, `bool`, chuỗi số hay không, và tránh làm tròn sai khi điểm có ý nghĩa tài chính hoặc pháp lý.
+The check above also needs clear policies for numeric types and floating-point precision per business rules; e.g., `NaN` fails the range check and will be rejected by the written test. Production code must decide whether to accept `Decimal`, `bool`, or numeric strings, and avoid rounding bugs when scores carry financial or legal weight.
 
-## 7. Coverage: đã đi qua đâu, chưa nói đúng đến mức nào
+## 7. Coverage: Where Execution Went, Not How Right It Is
 
-**Độ bao phủ kiểm thử (test coverage)** đo những phần mã hoặc cấu trúc chương trình đã được thực thi trong một tập ca thử.
+**Test coverage** measures which parts of code or program structure were executed by a test suite.
 
-Các loại chỉ số thường gặp:
+Common metrics:
 
-- **Statement/line coverage:** tỷ lệ câu lệnh hoặc dòng thực thi được chạy.
-- **Branch coverage:** tỷ lệ nhánh quyết định đã được thực hiện.
-- **Condition coverage:** các thành phần điều kiện Boolean có từng nhận đúng và sai hay không.
-- **Path coverage:** những đường thực thi khác nhau; có thể rất nhiều hoặc vô hạn do vòng lặp.
-- **MC/DC:** một tiêu chí mạnh hơn ở một số lĩnh vực yêu cầu cho thấy mỗi điều kiện đơn có thể ảnh hưởng độc lập đến kết quả quyết định theo quy tắc cụ thể.
+- **Statement/line coverage:** fraction of executable statements or lines run.
+- **Branch coverage:** fraction of decision branches taken.
+- **Condition coverage:** whether Boolean sub-expressions each evaluated true and false.
+- **Path coverage:** distinct execution paths; potentially huge or infinite due to loops.
+- **MC/DC:** a stronger criterion in certain domains requiring each atomic condition to independently affect decision outcomes under specific rules.
 
-### 7.1. 100% line coverage vẫn có thể bỏ lỗi
+### 7.1. 100% Line Coverage Can Still Miss Bugs
 
 ~~~python
 def chia(a: int, b: int) -> float:
     return a / b
 ~~~
 
-Một test `chia(8,2)==4` chạy qua **toàn bộ dòng mã**, nên có thể đạt 100% line coverage cho hàm. Nhưng `chia(8,0)` ném ngoại lệ. Nếu đặc tả yêu cầu hàm xử lý rõ trường hợp `b=0`, bộ test chưa kiểm chứng yêu cầu ấy.
+A single test `chia(8,2)==4` executes **every line of code**, achieving 100% line coverage. Yet `chia(8,0)` raises an exception. If the specification requires handling `b=0` explicitly, the suite has not verified that requirement.
 
-Một ví dụ khác: chạy mọi dòng của hàm tính thuế với vài số nhỏ không chứng minh đúng khi số lớn, biên làm tròn hoặc chính sách thuế thay đổi.
+Another example: running all lines of a tax function with small numbers does not prove correctness for large numbers, rounding ties, or policy changes.
 
-**Coverage cho biết phạm vi đã đi qua, không phải tỷ lệ lỗi đã được loại bỏ.**
+**Coverage shows executed scope, not percentage of bugs eliminated.**
 
-### 7.2. Coverage vẫn có giá trị
+### 7.2. Coverage Still Has Value
 
-Nếu một nhánh xử lý ngoại lệ chưa từng chạy, đó là dấu hiệu bộ test thiếu chứng cứ cho nhánh ấy. Coverage giúp định hướng ca thử bổ sung và phát hiện vùng mã chưa được kiểm tra.
+If an exception-handling branch has never executed, that signals the test suite lacks evidence for that branch. Coverage guides additional tests and exposes untested code regions.
 
-Không nên tối ưu chỉ số coverage bằng cách tạo các test không có assertion hoặc không có oracle đáng tin. Một test “chạy qua” không nhất thiết “đã kiểm tra đúng”.
+Do not optimize coverage numbers by writing tests lacking assertions or reliable oracles. A test that “ran through” did not necessarily “verify correctness”.
 
-## 8. Kiểm thử thuộc tính, metamorphic testing và fuzzing
+## 8. Property-Based Testing, Metamorphic Testing, and Fuzzing
 
-### 8.1. Thay ví dụ riêng lẻ bằng thuộc tính tổng quát
+### 8.1. Replacing Individual Examples with General Properties
 
-Giả sử `sort` trả về danh sách đã sắp xếp không giảm. Những thuộc tính cần đúng:
+Suppose `sort` returns a non-decreasingly sorted list. Properties that must hold:
 
-1. **Có thứ tự**:
+1. **Ordered**:
 
 \[
 \forall i\in\{0,\ldots,n-2\}:\ result[i]\le result[i+1].
 \]
 
-2. **Giữ nguyên đa tập giá trị**: mỗi giá trị xuất hiện cùng số lần như đầu vào.
-3. **Độ dài không đổi**: `len(result)=len(input)`.
-4. **Không thay đổi đầu vào**, nếu hợp đồng yêu cầu hàm thuần trả về bản sao.
+2. **Preserves value multiset**: each value appears the exact same number of times as in input.
+3. **Unchanged length**: `len(result)=len(input)`.
+4. **Input unmodified**, if the contract requires a pure function returning a copy.
 
-Chỉ kiểm tra tính có thứ tự là **chưa đủ**: một hàm luôn trả về danh sách rỗng cũng tạo kết quả “đã sắp xếp”.
+Checking ordering alone is **insufficient**: a function always returning an empty list produces “sorted” output.
 
 ~~~python
 from collections import Counter
@@ -313,121 +313,121 @@ def check_sort_properties(original, result):
     assert Counter(result) == Counter(original)
 ~~~
 
-Với các giá trị là số nguyên thông thường, ba thuộc tính đầu đủ để xác nhận `result` là một dãy sắp xếp hợp lệ của đầu vào. Nếu có các giá trị đặc biệt như `NaN`, quy tắc so sánh và đếm cần được xác định lại.
+For ordinary integers, the first three properties suffice to verify `result` is a valid sorting of the input. With special values like `NaN`, comparison and counting rules must be redefined.
 
-**Property-based testing** có thể sinh nhiều danh sách (rỗng, trùng, âm, dài...) và kiểm tra thuộc tính này. Một số công cụ còn **thu nhỏ phản ví dụ (shrinking)** để tạo ca thất bại ngắn và dễ hiểu hơn.
+**Property-based testing** can generate diverse lists (empty, duplicates, negatives, long...) and check these properties. Some tools also **shrink counterexamples** to produce shorter, easier-to-understand failing cases.
 
-### 8.2. Metamorphic testing khi không có oracle trực tiếp
+### 8.2. Metamorphic Testing Without Direct Oracles
 
-Đôi khi rất khó biết ngay đáp án chính xác của một đầu vào lớn. Ta kiểm tra **quan hệ giữa nhiều lần chạy**.
+Sometimes it is very hard to know the exact answer for a large input immediately. We check **relations across multiple runs**.
 
-Ví dụ với hàm tổng:
+Example for summation:
 
 \[
 sum(a+b)=sum(a)+sum(b),
 \]
 
-trong đó `a+b` là phép nối hai danh sách.
+where `a+b` is list concatenation.
 
-Hoặc với hàm tìm giá trị lớn nhất trên danh sách không rỗng:
+Or for maximum on non-empty lists:
 
 \[
 max(a+[x])=\max(max(a),x).
 \]
 
-Nếu quan hệ này bị phá, có thể có lỗi. Tuy nhiên, một hàm sai vẫn có thể thỏa một số quan hệ metamorphic; các quan hệ đó **không tự đủ** để chứng minh mọi yêu cầu.
+If these relations break, a bug exists. However, a buggy function can still satisfy certain metamorphic relations; such relations are **not by themselves enough** to prove all requirements.
 
-### 8.3. Fuzzing và kiểm thử khác biệt
+### 8.3. Fuzzing and Differential Testing
 
-**Fuzzing** tự động sinh hoặc biến đổi nhiều đầu vào để phát hiện crash, sai bộ nhớ, timeout, vi phạm bất biến hoặc đầu ra bất thường. Nó đặc biệt hữu ích với parser, decoder và các thành phần nhận dữ liệu từ bên ngoài.
+**Fuzzing** automatically generates or mutates many inputs to uncover crashes, memory errors, timeouts, invariant violations, or abnormal outputs. It is especially effective on parsers, decoders, and components accepting external data.
 
-**Differential testing** chạy cùng đầu vào trên hai cài đặt độc lập và so sánh kết quả. Khi có bất đồng, ít nhất một thành phần hoặc giả định đang không nhất quán, nhưng vẫn cần biết đặc tả để xác định cái nào đúng.
+**Differential testing** runs the same input through two independent implementations and compares outputs. Disagreement reveals at least one component or assumption is inconsistent, though a specification is still needed to tell which is right.
 
-Không nên kết luận hai cài đặt giống kết quả là chắc chắn đúng: chúng có thể chia sẻ cùng một lỗi hoặc cùng diễn giải sai đặc tả.
+Never conclude two matching implementations are definitely right: they may share the same bug or misread the specification identically.
 
-## 9. Mutation testing: liệu bộ test có đủ nhạy để phát hiện lỗi?
+## 9. Mutation Testing: Is the Test Suite Sensitive Enough to Catch Bugs?
 
-**Mutation testing** chủ động tạo các thay đổi nhỏ trong mã, chẳng hạn thay `<` bằng `<=`, `+` bằng `−` hoặc xóa một kiểm tra, rồi chạy lại bộ test.
+**Mutation testing** deliberately injects small code changes, such as swapping `<` for `<=`, `+` for `−`, or deleting a check, then reruns the test suite.
 
-Nếu test phát hiện được biến thể sai, ta nói **mutation bị tiêu diệt (killed)**. Nếu biến thể vẫn vượt qua test, nó có thể chỉ ra ca thử thiếu hoặc oracle yếu.
+If tests catch the faulty variant, the **mutation is killed**. If the variant still passes all tests, it may indicate missing test cases or weak oracles.
 
-Ví dụ:
+Example:
 
 ~~~python
 def thuoc_khoang(x: int) -> bool:
     return 0 <= x <= 10
 ~~~
 
-Một mutation có thể biến thành:
+A mutation might alter it to:
 
 ~~~python
 def thuoc_khoang_mutant(x: int) -> bool:
     return 0 < x <= 10
 ~~~
 
-Nếu bộ test không có `x=0`, mutation có thể sống sót. Bổ sung test cho biên dưới giúp phát hiện.
+If the test suite omits `x=0`, the mutant survives. Adding a lower-boundary test catches it.
 
-### 9.1. Không phải mọi mutation sống sót đều chứng minh test yếu
+### 9.1. Not Every Surviving Mutant Proves Tests Are Weak
 
-Có các mutation **tương đương về mặt ngữ nghĩa** trên miền đầu vào hợp lệ; chúng không thể bị phân biệt bằng test chỉ quan sát đầu ra hợp đồng. Một số mutation có thể không thuộc vùng mã được gọi hoặc không làm thay đổi hành vi có ý nghĩa nghiệp vụ.
+Some mutants are **semantically equivalent** on the valid input domain; they cannot be distinguished by tests observing only contract outputs. Other mutants may sit in unreachable code or not alter meaningful business behavior.
 
-Do đó chỉ số mutation score hữu ích nhưng không phải **chứng minh độ đúng của chương trình** và phải được diễn giải trong phạm vi công cụ tạo mutation.
+Thus mutation score is useful yet is not a **program correctness proof**, and must be interpreted within the mutation tool's scope.
 
-## 10. Chứng minh hình thức: kết luận dựa trên logic và mô hình
+## 10. Formal Proof: Conclusions Grounded in Logic and Models
 
-**Chứng minh hình thức (formal proof)** khác với kiểm thử ở chỗ nó xây dựng một chuỗi suy luận từ **tiên đề, quy tắc logic và giả định được ghi rõ**, nhằm thiết lập một thuộc tính trên **toàn bộ miền đầu vào được mô hình hóa**.
+**Formal proof** differs from testing by building a deductive chain from **axioms, logical rules, and stated assumptions**, establishing a property across **the entire modeled input domain**.
 
-Các phong cách thường gặp:
+Common styles:
 
-- Chứng minh bằng tay từ điều kiện trước/sau và bất biến.
-- Dùng một hệ quy tắc như **logic Hoare**.
-- Dùng **proof assistant** để máy kiểm tra các bước chứng minh.
-- Sử dụng **SMT solver** hoặc công cụ kiểm chứng để tìm bằng chứng, phản ví dụ hoặc kết luận trong một lý thuyết được hỗ trợ.
-- Dùng **model checking** để khám phá không gian trạng thái và kiểm tra tính chất trên mô hình được khai báo.
+- Hand proofs from pre/postconditions and invariants.
+- Using a rule system like **Hoare logic**.
+- Using a **proof assistant** so a machine checks proof steps.
+- Using an **SMT solver** or verifier to find proofs, counterexamples, or verdicts in supported theories.
+- Using **model checking** to explore state spaces and verify properties on a declared model.
 
-Điểm quan trọng là **phát biểu chính xác** điều được chứng minh: kết quả đúng, không vượt giới hạn mảng, không có deadlock, mọi yêu cầu cuối cùng được phục vụ, hay một ràng buộc dữ liệu luôn được duy trì.
+The critical point is **stating precisely** what is proven: right outputs, no out-of-bounds array access, deadlock freedom, every request eventually served, or an invariant always maintained.
 
-### 10.1. Một chứng minh có điều kiện
+### 10.1. A Proof Is Conditional
 
-Nếu ta chứng minh:
+If we prove:
 
 \[
 \{Sorted(a)\}\ BinarySearch(a,x)\ \{CorrectIndex\},
 \]
 
-thì kết luận dựa trên điều kiện `Sorted(a)`. Nó không có nghĩa hàm sẽ đúng khi nhận mảng chưa sắp xếp.
+the conclusion relies on `Sorted(a)`. It does not mean the function works when passed an unsorted array.
 
-Tương tự, nếu mô hình số học coi số nguyên có độ chính xác vô hạn, chứng minh không mặc nhiên bảo đảm cho kiểu số nguyên 32 bit có giới hạn và các quy tắc tràn số khác nhau.
+Likewise, if an arithmetic model assumes unbounded integers, the proof does not automatically apply to bounded 32-bit integers with different overflow rules.
 
-**Độ tin cậy của chứng minh** phụ thuộc vào độ đúng của đặc tả, các giả định môi trường, mô hình ngôn ngữ và sự tương ứng giữa mã đã chứng minh với mã thật được triển khai.
+**Trustworthiness of a proof** depends on specification accuracy, environmental assumptions, language models, and correspondence between proven code and deployed code.
 
-### 10.2. Chứng minh bằng tay có giá trị gì?
+### 10.2. What Value Does a Hand Proof Have?
 
-Một chứng minh có cấu trúc giúp:
+A structured proof helps:
 
-1. Làm rõ **trường hợp biên**.
-2. Nêu các giả định ẩn.
-3. Chỉ ra **lý do** thuật toán đúng, thay vì chỉ thấy nó chạy đúng.
-4. Hướng dẫn thiết kế các test cho đường lỗi và điều kiện trước.
-5. Phát hiện những chỗ mã sửa đổi có thể phá bất biến.
+1. Clarify **boundary cases**.
+2. Surface hidden assumptions.
+3. Show **why** the algorithm is right, rather than just seeing it pass runs.
+4. Guide designing tests for error paths and preconditions.
+5. Spot places where code edits could break invariants.
 
-Không nhất thiết phải có một proof assistant mới có thể suy luận hình thức, nhưng với hệ thống lớn, việc kiểm tra cơ học có thể giúp hạn chế lỗi lập luận hoặc bỏ sót nghĩa vụ chứng minh.
+A proof assistant is not strictly required to reason formally, though on large systems mechanized checking helps prevent reasoning slips or missed proof obligations.
 
-## 11. Ví dụ xuyên suốt: tìm vị trí đầu tiên không nhỏ hơn x
+## 11. Running Example: Finding the First Position Not Smaller Than x
 
-Để so sánh ba phương pháp bằng một đối tượng cụ thể, xét **lower bound** trên danh sách số nguyên đã sắp xếp không giảm.
+To compare the three methods on one concrete problem, consider **lower bound** on a non-decreasingly sorted integer list.
 
-### 11.1. Đặc tả rõ ràng
+### 11.1. Clear Specification
 
-Đầu vào:
+Inputs:
 
-- Danh sách hữu hạn `a` gồm số nguyên, đã sắp xếp **không giảm**.
-- Giá trị mục tiêu `x` là số nguyên.
-- Danh sách không bị sửa đồng thời khi hàm chạy.
+- Finite list `a` of integers, sorted **non-decreasingly**.
+- Target value `x` is an integer.
+- List is not mutated concurrently while running.
 
-Đầu ra: chỉ số `p` đầu tiên sao cho `a[p]≥x`. Nếu không có phần tử nào thỏa, trả `p=len(a)`.
+Output: first index `p` such that `a[p]≥x`. If no element satisfies this, return `p=len(a)`.
 
-Có thể viết điều kiện sau:
+Postconditions can be written:
 
 \[
 0\le p\le n,
@@ -441,9 +441,9 @@ Có thể viết điều kiện sau:
 \forall k\ (p\le k<n):\ a[k]\ge x.
 \]
 
-Với `n=len(a)`. Đây là đặc tả mạnh hơn câu “trả về một vị trí có phần tử ≥x”, vì nó bắt buộc vị trí trả về phải là **đầu tiên**.
+Where `n=len(a)`. This specification is stronger than “return a position with element ≥x”, because it forces the returned position to be the **first**.
 
-### 11.2. Cài đặt
+### 11.2. Implementation
 
 ~~~python
 def lower_bound(a: list[int], x: int) -> int:
@@ -460,9 +460,9 @@ def lower_bound(a: list[int], x: int) -> int:
     return lo
 ~~~
 
-Thuật toán duy trì khoảng chưa được phân loại `[lo,hi)` và mỗi bước giảm kích thước khoảng này. Trong Python, biểu thức tính `mid` không bị tràn số nguyên thông thường; ở ngôn ngữ dùng số nguyên có giới hạn, cách tính trung điểm là một chi tiết cài đặt cần xét.
+The algorithm maintains unclassified interval `[lo,hi)` and shrinks it at each step. In Python, `mid` computation does not overflow ordinary integers; in bounded-integer languages, midpoint calculation is an implementation detail requiring attention.
 
-### 11.3. Kiểm thử ví dụ
+### 11.3. Example-Based Tests
 
 ~~~python
 def test_lower_bound_examples():
@@ -475,13 +475,13 @@ def test_lower_bound_examples():
     assert lower_bound([1, 3, 3, 3, 8], 9) == 5
 ~~~
 
-Các ca này kiểm tra danh sách rỗng, một phần tử, giá trị trùng, phần tử không có trong danh sách, nhỏ hơn tất cả và lớn hơn tất cả.
+These test empty list, single element, duplicates, absent value, smaller than all, and larger than all.
 
-Chúng hữu ích, nhưng không chứng minh mọi danh sách sắp xếp có độ dài bất kỳ đều cho kết quả đúng.
+They are useful, yet do not prove every sorted list of arbitrary length gives the right answer.
 
-### 11.4. Kiểm thử thuộc tính với oracle độc lập
+### 11.4. Property Testing with an Independent Oracle
 
-Một oracle đơn giản là duyệt từ trái sang phải:
+A simple oracle scans left to right:
 
 ~~~python
 def oracle_lower_bound(a: list[int], x: int) -> int:
@@ -502,13 +502,13 @@ def test_lower_bound_small_domain():
                 assert lower_bound(a, x) == oracle_lower_bound(a, x)
 ~~~
 
-Bộ test trên thử **toàn bộ danh sách không giảm có độ dài từ 0 đến 5 trên tập giá trị `{-2,0,2}`**, với `x` từ −3 đến 3. Vì vậy nó kiểm tra toàn diện **miền hữu hạn đã định nghĩa**, không phải mọi danh sách số nguyên.
+This suite tests **all non-decreasing lists of length 0 to 5 over `{-2,0,2}`**, for `x` from −3 to 3. Thus it exhaustively checks **the defined finite domain**, not all integer lists.
 
-Oracle duyệt tuyến tính dùng logic đơn giản hơn tìm kiếm nhị phân, giúp giảm nguy cơ sao chép cùng một lỗi ranh giới.
+The linear-scan oracle uses simpler logic than binary search, reducing the chance of duplicating the same boundary bug.
 
-### 11.5. Chứng minh hình thức bằng bất biến
+### 11.5. Formal Proof via Invariant
 
-Ở đầu mỗi lần kiểm tra điều kiện vòng lặp, giữ:
+At the start of each loop condition check, preserve:
 
 \[
 I:\quad 0\le lo\le hi\le n,
@@ -522,49 +522,49 @@ I:\quad 0\le lo\le hi\le n,
 \forall k\ (hi\le k<n):\ a[k]\ge x.
 \]
 
-Nghĩa là mọi vị trí bên trái `lo` đã được xác nhận có giá trị nhỏ hơn `x`; mọi vị trí từ `hi` tới cuối đã được xác nhận có giá trị ≥`x`. Khoảng `[lo,hi)` chứa các vị trí chưa phân loại.
+Meaning every position left of `lo` is confirmed smaller than `x`; every position from `hi` to the end is confirmed ≥`x`. Interval `[lo,hi)` contains unclassified positions.
 
-**Khởi tạo:** `lo=0`, `hi=n`. Hai vùng được phân loại đều rỗng; mệnh đề về chúng đúng. Bất biến chỉ số cũng đúng.
+**Initialization:** `lo=0`, `hi=n`. Both classified regions are empty; propositions about them hold. Index invariant also holds.
 
-**Duy trì — nhánh `a[mid]<x`:** danh sách đã sắp xếp không giảm, nên mọi phần tử từ `lo` đến `mid` đều nhỏ hơn `x`. Kết hợp vùng trước `lo`, ta có thể đặt `lo=mid+1`. Vùng từ `hi` trở đi không đổi.
+**Maintenance — branch `a[mid]<x`:** since the list is non-decreasing, all elements from `lo` to `mid` are smaller than `x`. Combining with the region before `lo`, we can set `lo=mid+1`. The region from `hi` onward stays unchanged.
 
-**Duy trì — nhánh `a[mid]≥x`:** vì danh sách không giảm, mọi phần tử từ `mid` đến `hi−1` đều ≥`x`. Kết hợp vùng từ `hi` trở đi, ta đặt `hi=mid`. Vùng trước `lo` không đổi.
+**Maintenance — branch `a[mid]≥x`:** since the list is non-decreasing, all elements from `mid` to `hi−1` are ≥`x`. Combining with the region from `hi` onward, we set `hi=mid`. The region before `lo` stays unchanged.
 
-**Kết thúc:** khi `lo<hi` sai nhưng bất biến vẫn cho `lo≤hi`, suy ra `lo=hi`. Hai vùng phân loại phủ toàn bộ mảng: trước `lo` mọi phần tử nhỏ hơn `x`, từ `lo` trở đi mọi phần tử ≥`x`. Vì vậy `p=lo` thỏa đúng hậu điều kiện.
+**Termination:** when `lo<hi` is false while invariant still gives `lo≤hi`, we deduce `lo=hi`. Both classified regions cover the entire array: before `lo` all elements are smaller than `x`, from `lo` onward all elements are ≥`x`. Thus `p=lo` satisfies the exact postcondition.
 
-**Chứng minh dừng:** khi `lo<hi`, ta có:
+**Termination proof:** when `lo<hi`, we have:
 
 \[
 lo\le mid<hi.
 \]
 
-Nếu cập nhật `lo=mid+1`, độ dài `hi−lo` giảm ít nhất 1; nếu cập nhật `hi=mid`, độ dài cũng giảm ít nhất 1. Đại lượng `hi−lo` là số nguyên không âm, không thể giảm nghiêm ngặt mãi. Vòng lặp kết thúc.
+If updating `lo=mid+1`, length `hi−lo` decreases by at least 1; if updating `hi=mid`, length also decreases by at least 1. Quantity `hi−lo` is a non-negative integer and cannot strictly decrease forever. The loop halts.
 
-Cùng một bài toán, **kiểm thử** cho bằng chứng từ nhiều ca quan sát, còn **chứng minh** cho một kết luận tổng quát **trong điều kiện mảng đã sắp xếp và mô hình xử lý số nguyên đã nêu**.
+On the same problem, **testing** supplies evidence from observed cases, while **proof** yields a general conclusion **under the sorted-list condition and stated integer model**.
 
-### 11.6. Phân tích tĩnh nhìn thấy gì?
+### 11.6. What Does Static Analysis See?
 
-Một bộ kiểm tra kiểu có thể xác minh một số quan hệ kiểu: `a` là danh sách số nguyên và `x` được dùng như số nguyên trong những phép so sánh/cộng trừ.
+A type checker can verify certain type relations: `a` is a list of integers and `x` is used as an integer in comparisons and arithmetic.
 
-Một bộ phân tích khoảng giá trị có thể suy diễn từ `lo<hi`, `mid=lo+(hi−lo)//2` rằng:
+A value-range analyzer may deduce from `lo<hi`, `mid=lo+(hi−lo)//2` that:
 
 \[
 0\le lo\le mid<hi\le n
 \]
 
-nếu nó có đủ khả năng xử lý bất biến và số học của vòng lặp. Từ đó có thể **chứng minh không truy cập ngoài biên `a[mid]`** trong mô hình thích hợp.
+if it is capable enough to handle loop invariants and arithmetic. From that, it can **prove no out-of-bounds access at `a[mid]`** in the appropriate model.
 
-Tuy nhiên, **không phải mọi static analyzer tự động có thể tìm hoặc chứng minh đầy đủ bất biến về thứ tự của mọi phần tử**. Công cụ có thể cần chú thích, chứng minh thủ công hoặc một mô hình mạnh hơn để kết luận rằng vị trí trả về là **đầu tiên**.
+However, **not every automatic static analyzer can discover or fully prove ordering invariants over all elements**. A tool might need annotations, manual proofs, or a stronger model to conclude the returned index is the **first**.
 
-Sự khác nhau rất quan trọng:
+This distinction matters greatly:
 
-- **Kiểm tra kiểu thành công** không đồng nghĩa chứng minh thuật toán tìm đúng đáp án.
-- **Không cảnh báo truy cập ngoài biên** không đồng nghĩa chứng minh tính đúng của điều kiện sau.
-- **Một bất biến hình thức được chứng minh** có thể bao phủ mạnh hơn các thuộc tính mà một static analyzer cụ thể kiểm tra.
+- **Successful type checking** does not mean the algorithm finds the right answer.
+- **No out-of-bounds warning** does not prove postcondition correctness.
+- **A proven formal invariant** can cover stronger properties than what a specific static analyzer checks.
 
-## 12. Một lỗi nhỏ và ba cách tìm ra nó
+## 12. One Small Bug and Three Ways to Catch It
 
-Giả sử ai đó sửa nhánh `else` thành:
+Suppose someone edits the `else` branch to:
 
 ~~~python
 def lower_bound_loi(a: list[int], x: int) -> int:
@@ -575,245 +575,245 @@ def lower_bound_loi(a: list[int], x: int) -> int:
         if a[mid] < x:
             lo = mid + 1
         else:
-            hi = mid - 1  # SAI với quy ước [lo, hi)
+            hi = mid - 1  # WRONG for [lo, hi) convention
 
     return lo
 ~~~
 
-Với `a=[3]` và `x=3`:
+For `a=[3]` and `x=3`:
 
-- Ban đầu `lo=0`, `hi=1`, `mid=0`.
-- `a[mid]≥x` nên `hi=−1`.
-- Điều kiện vòng lặp sai và hàm trả `lo=0`; trường hợp này **ngẫu nhiên đúng**.
+- Initially `lo=0`, `hi=1`, `mid=0`.
+- `a[mid]≥x` so `hi=−1`.
+- Loop condition is false and function returns `lo=0`; this case is **right by coincidence**.
   
-Nhưng với `a=[1,3]` và `x=3`:
+Yet for `a=[1,3]` and `x=3`:
 
-- Ban đầu `lo=0`, `hi=2`, `mid=1`, `a[1]=3`.
-- Nhánh sai đặt `hi=0`, loại vị trí 1.
-- Vòng lặp kết thúc với `lo=0`, trả 0 dù phần tử đầu tiên ≥3 ở vị trí 1.
+- Initially `lo=0`, `hi=2`, `mid=1`, `a[1]=3`.
+- Wrong branch sets `hi=0`, discarding index 1.
+- Loop ends with `lo=0`, returning 0 even though the first element ≥3 is at index 1.
 
-### 12.1. Kiểm thử phát hiện phản ví dụ
+### 12.1. Testing Catches a Counterexample
 
 ~~~python
 assert lower_bound_loi([1, 3], 3) == 1
-# AssertionError: hàm trả 0
+# AssertionError: function returns 0
 ~~~
 
-Một test thất bại **bác bỏ** tính đúng tổng quát của hàm sai. Không cần chạy hàng triệu trường hợp.
+A single failing test **refutes** general correctness of the buggy function. No need to run millions of cases.
 
-### 12.2. Chứng minh chỉ ra nghĩa vụ bị vi phạm
+### 12.2. Proof Pinpoints the Violated Obligation
 
-Khi `a[mid]≥x`, vị trí `mid` có thể **chính là vị trí đầu tiên hợp lệ**. Đặt `hi=mid−1` loại mất `mid` mà không có bằng chứng rằng `mid` không thể là đáp án. Phép cập nhật phá **bất biến vùng từ `hi` trở đi đều ≥`x`**, vì vùng mới có thể chứa một phần tử nhỏ hơn `x`.
+When `a[mid]≥x`, position `mid` may **itself be the first valid position**. Setting `hi=mid−1` discards `mid` without evidence that `mid` cannot be the answer. The update breaks the **invariant that all positions from `hi` onward are ≥`x`**, because the new region may contain an element smaller than `x`.
 
-Do đó không thể hoàn thành chứng minh bước duy trì theo bất biến đã chọn.
+Hence the maintenance proof cannot be completed under the chosen invariant.
 
-### 12.3. Phân tích tĩnh có nhất thiết phát hiện không?
+### 12.3. Must Static Analysis Catch It?
 
-Không. Hàm sai có thể vẫn **hợp lệ về kiểu**, không đọc phần tử ngoài biên và kết thúc. Một bộ phân tích chỉ kiểm tra kiểu và truy cập bộ nhớ có thể **không cảnh báo**.
+No. The buggy function can remain **type-valid**, never read out of bounds, and always halt. An analyzer checking only types and memory bounds may emit **no warning**.
 
-Một công cụ phân tích mạnh hơn, biết hậu điều kiện của lower bound và có cơ chế kiểm tra bất biến hoặc chứng minh tự động, **có thể** tìm được phản ví dụ hoặc báo không chứng minh được điều kiện mong muốn. Nhưng không nên mặc định mọi công cụ phân tích tĩnh đều hiểu **ngữ nghĩa nghiệp vụ** của hàm.
+A stronger analyzer aware of the lower-bound postcondition and equipped with invariant checking or automated proving **might** find a counterexample or report inability to prove the desired condition. Yet one must not assume every static analyzer understands a function's **business semantics**.
 
-Bài học: ba phương pháp không thay thế nhau. Chúng kiểm tra các **mệnh đề khác nhau**, và chỉ khi đặt câu hỏi đủ rõ mới so sánh được bằng chứng.
+Lesson: the three methods do not replace each other. They check **different propositions**, and evidence can only be compared once questions are stated clearly enough.
 
-## 13. Phân tích tĩnh: suy luận về mã mà không chạy theo từng đầu vào thực
+## 13. Static Analysis: Reasoning About Code Without Running Every Real Input
 
-**Phân tích tĩnh (static analysis)** là họ phương pháp kiểm tra thuộc tính của chương trình dựa trên **mã nguồn, mã trung gian, bytecode hoặc mô hình chương trình**, không cần thực thi toàn bộ chương trình với mọi dữ liệu đầu vào thực như kiểm thử động.
+**Static analysis** is a family of methods checking program properties from **source code, intermediate code, bytecode, or program models**, without executing the entire program on real inputs like dynamic testing does.
 
-Các công cụ rất khác nhau về mục tiêu:
+Tools differ widely in goals:
 
-| Loại phân tích | Đầu ra thường gặp | Ví dụ |
+| Analysis type | Common output | Example |
 | --- | --- | --- |
-| **Lint / quy tắc mã** | Cảnh báo mẫu cú pháp hoặc phong cách dễ gây lỗi | Biến chưa dùng, nhánh điều kiện đáng ngờ |
-| **Kiểm tra kiểu tĩnh** | Xác nhận hoặc cảnh báo về quan hệ kiểu trong mô hình | Dùng chuỗi ở nơi cần số |
-| **Luồng dữ liệu (data-flow)** | Thuộc tính có thể truyền qua các điểm chương trình | Biến chưa khởi tạo, giá trị có thể null |
-| **Phân tích khoảng / giá trị** | Cận giá trị biến hoặc chỉ số | Chỉ số có thể âm hoặc vượt kích thước |
-| **Phân tích taint** | Luồng dữ liệu từ nguồn không tin cậy tới điểm nhạy cảm | Chuỗi người dùng đi vào câu lệnh SQL |
-| **Phân tích điều khiển** | Các nhánh, đường thực thi, mã không thể tới | Code không thể được chạy theo mô hình |
-| **Phân tích rò rỉ tài nguyên** | Đường xử lý có thể bỏ quên giải phóng | File mở nhưng không đóng |
-| **Phân tích luồng đồng thời** | Truy cập dữ liệu chia sẻ và ràng buộc đồng bộ | Khả năng data race |
-| **Phân tích trừu tượng** | Xấp xỉ có cấu trúc của nhiều trạng thái chạy | Chứng minh một biến luôn thuộc miền hợp lệ |
+| **Lint / code rules** | Warnings on error-prone syntax or style patterns | Unused variables, suspicious condition branches |
+| **Static type checking** | Confirms or warns on type relations in the model | Passing a string where a number is expected |
+| **Data-flow** | Properties propagating across program points | Uninitialized variables, possibly null values |
+| **Range / value analysis** | Bounds on variables or indices | Index may be negative or exceed length |
+| **Taint analysis** | Data flow from untrusted sources to sensitive sinks | User string reaching SQL statement |
+| **Control-flow analysis** | Branches, execution paths, unreachable code | Code unreachable under the model |
+| **Resource-leak analysis** | Paths that may forget cleanup | File opened yet not closed |
+| **Concurrency analysis** | Shared data accesses and synchronization constraints | Potential data race |
+| **Abstract interpretation** | Structured approximation of many runtime states | Proving a variable always stays in valid range |
 
-Một công cụ có thể kết hợp nhiều loại phân tích trên. Tên “static analyzer” **không nói đủ** nó chứng minh được gì.
+One tool can combine several analyses above. Calling something a “static analyzer” **does not say enough** about what it proves.
 
-### 13.1. Phân biệt linter, type checker và bộ kiểm chứng
+### 13.1. Distinguishing Linters, Type Checkers, and Verifiers
 
-Một **linter** phát hiện các mẫu dễ gây lỗi hoặc vi phạm quy ước; nhiều cảnh báo là **heuristic**, không phải định lý.
+A **linter** detects error-prone patterns or style violations; many warnings are **heuristics**, not theorems.
 
-Một **bộ kiểm tra kiểu** chứng minh một số quan hệ về kiểu trên chương trình mà nó chấp nhận, theo hệ kiểu đang dùng. Điều này có thể loại trừ **một lớp lỗi kiểu**, nhưng thường không bảo đảm tính đúng của thuật toán hoặc ràng buộc nghiệp vụ.
+A **type checker** proves certain type relations on programs it accepts, under the active type system. This can eliminate **a class of type bugs**, yet usually does not ensure algorithmic correctness or business constraints.
 
-Một **bộ kiểm chứng hình thức** có thể nhận đặc tả và kiểm tra/đòi chứng minh những tính chất cụ thể. Một số công cụ kiểm chứng cũng dùng phân tích tĩnh. Các tên gọi **có giao nhau về kỹ thuật**, không phải ba hộp công cụ tách biệt hoàn toàn.
+A **formal verifier** can take specifications and check/require proofs for concrete properties. Some verifiers also use static analysis. These labels **overlap technically**, rather than being three completely isolated toolboxes.
 
-## 14. Phân tích luồng dữ liệu và phép xấp xỉ trừu tượng
+## 14. Data-Flow Analysis and Abstract Approximation
 
-### 14.1. Control-flow graph (CFG)
+### 14.1. Control-Flow Graph (CFG)
 
-Một chương trình có thể được biểu diễn thành **đồ thị luồng điều khiển**:
+A program can be represented as a **control-flow graph**:
 
 ~~~text
-        Đầu hàm
-           |
-           v
-       Điều kiện?
-       /       \
-   Đúng       Sai
-     |          |
-  Nhánh A     Nhánh B
-     \          /
-      \        /
-       v      v
-       Điểm gộp
-           |
-           v
-         Kết thúc
+      Function entry
+            |
+            v
+       Condition?
+       /        \
+    True        False
+     |            |
+  Branch A    Branch B
+     \            /
+      \          /
+       v        v
+       Merge point
+            |
+            v
+           Exit
 ~~~
 
-Bộ phân tích quan sát trạng thái trừu tượng tại mỗi điểm và truyền thông tin dọc theo các cạnh theo từng phép gán/điều kiện.
+An analyzer tracks abstract state at each point and propagates information along edges according to assignments and conditions.
 
-Ví dụ: sau kiểm tra `if x is None: return`, một bộ kiểm tra kiểu có thể suy ra `x` không còn `None` trên đường đi tiếp, nên truy cập phương thức của `x` an toàn hơn về kiểu.
+For example, after checking `if x is None: return`, a type checker can deduce `x` is no longer `None` along the continuing path, making method access on `x` type-safe.
 
-### 14.2. Phân tích khoảng (interval analysis)
+### 14.2. Interval Analysis
 
-Giả sử có:
+Suppose we have:
 
 ~~~python
 def read_at(a: list[int], index: int) -> int:
     if index < 0 or index >= len(a):
-        raise IndexError("chi so ngoai gioi han")
+        raise IndexError("index out of bounds")
     return a[index]
 ~~~
 
-Trên đường tới lệnh `return`, điều kiện rẽ nhánh cho phép suy ra:
+Along the path reaching `return`, branch conditions allow deducing:
 
 \[
 0\le index<len(a).
 \]
 
-Một bộ phân tích **có khả năng theo dõi ràng buộc này** có thể kết luận chỉ số an toàn.
+An analyzer **capable of tracking this constraint** can conclude the index is safe.
 
-Ngược lại:
+Conversely:
 
 ~~~python
 def read_at_unsafe(a: list[int], index: int) -> int:
     if index > len(a):
-        raise IndexError("chi so qua lon")
+        raise IndexError("index too large")
     return a[index]
 ~~~
 
-Điều kiện thiếu `index==len(a)` và `index<0`. Một bộ phân tích khoảng có thể chỉ ra các đường thực thi `index=len(a)` hoặc `index=−1` vẫn đi tới phép đọc. Trong Python, chỉ số âm có ngữ nghĩa riêng và không nhất thiết ném ngoại lệ, nhưng nếu **đặc tả** yêu cầu chỉ số không âm thì đó vẫn là một lỗi hợp đồng.
+The condition misses `index==len(a)` and `index<0`. An interval analyzer can point out that paths with `index=len(a)` or `index=−1` still reach the read. In Python, negative indices have special semantics and do not always raise exceptions, yet if the **specification** requires non-negative indices, it remains a contract bug.
 
-### 14.3. Abstract interpretation: theo dõi tập trạng thái bằng một mô hình nhỏ
+### 14.3. Abstract Interpretation: Tracking State Sets with a Small Model
 
-**Phân tích trừu tượng (abstract interpretation)** thay vì giữ chính xác mọi trạng thái cụ thể, giữ một biểu diễn **bao phủ** nhiều trạng thái.
+Instead of tracking every exact concrete state, **abstract interpretation** maintains a representation **covering** many states.
 
-Ví dụ, một biến có thể mang một trong vô số số nguyên, nhưng ta chỉ ghi:
+For instance, a variable might hold any of infinitely many integers, yet we record only:
 
 \[
 x\in[0,100].
 \]
 
-Khi gặp `y=x+1`, một phép chuyển trừu tượng có thể suy ra:
+Upon `y=x+1`, an abstract transfer step can deduce:
 
 \[
 y\in[1,101].
 \]
 
-Sau điều kiện `if y < 50`, ở nhánh Đúng có thể làm hẹp thành:
+After `if y < 50`, along the True branch it can narrow to:
 
 \[
 y\in[1,49].
 \]
 
-Đây không phải một lần chạy với giá trị `y` cụ thể mà là **suy luận về mọi giá trị được biểu diễn trong khoảng trừu tượng**.
+This is not a run with a concrete value of `y`, but **reasoning over all values represented by the abstract interval**.
 
-Một phép xấp xỉ **bao trên (over-approximation)** an toàn không bỏ sót trạng thái thực có thể xảy ra, nhưng đôi khi đưa vào cả **trạng thái không thể xảy ra**. Nếu một trạng thái trừu tượng có thể vi phạm điều kiện, công cụ có thể cảnh báo dù không tồn tại ca thực nào gây lỗi.
+A sound **over-approximation** never misses real reachable states, yet sometimes admits **impossible states**. If an abstract state can violate a condition, the tool may warn even when no real failing execution exists.
 
-Ví dụ, nếu biết `x∈[0,10]`, `y∈[0,10]` nhưng không theo dõi quan hệ `x=y`, công cụ có thể cho rằng `x−y` thuộc `[−10,10]`; trong chương trình thực nếu `x==y` luôn đúng thì hiệu luôn 0. Sự mất **thông tin quan hệ** tạo ra cảnh báo bảo thủ.
+For example, knowing `x∈[0,10]` and `y∈[0,10]` without tracking `x=y` lets the tool assume `x−y` lies in `[−10,10]`, even if in the real program `x==y` always holds so the difference is always 0. Losing **relational information** causes conservative warnings.
 
-### 14.4. Hợp nhất nhánh và điểm cố định
+### 14.4. Merging Branches and Fixed Points
 
-Khi hai nhánh điều khiển gặp nhau, bộ phân tích cần **hợp nhất thông tin** từ cả hai nhánh. Với vòng lặp, thông tin có thể được truyền qua vòng nhiều lần cho tới một **điểm cố định** của phân tích.
+When two control branches meet, the analyzer must **join information** from both branches. For loops, information may propagate around the loop repeatedly until reaching an analysis **fixed point**.
 
-Để công cụ luôn kết thúc trên những chương trình phức tạp, một số phân tích dùng kỹ thuật như **widening** để đẩy nhanh hội tụ; điều đó có thể làm kết quả **kém chính xác hơn**.
+To guarantee termination on complex programs, some analyses use techniques like **widening** to speed up convergence, which can make results **less precise**.
 
-Vì vậy “không chứng minh được” có thể là vì công cụ thiếu miền trừu tượng đủ mạnh hoặc hết ngân sách phân tích, **không có nghĩa chương trình thật sự sai**.
+Thus “unprovable” may mean the tool lacked a strong enough abstract domain or hit analysis budget, **not that the program is actually buggy**.
 
-## 15. Soundness, completeness và ý nghĩa cảnh báo
+## 15. Soundness, Completeness, and Warning Semantics
 
-Hai thuật ngữ dễ bị hiểu sai trong phân tích chương trình là **soundness** và **completeness**. Phải nói rõ công cụ đang cố chứng minh **tính an toàn** hay đang cố phát hiện **lỗi**.
+Two terms easily misunderstood in program analysis are **soundness** and **completeness**. One must specify whether the tool tries to prove **safety** or detect **bugs**.
 
-### 15.1. Ví dụ một bộ phân tích an toàn
+### 15.1. Example of a Safety Analyzer
 
-Giả sử công cụ muốn kiểm tra thuộc tính:
+Suppose a tool checks the property:
 
-> “Mọi đường chạy hợp lệ đều không đọc bộ nhớ ngoài giới hạn.”
+> “Every valid execution path never reads out-of-bounds memory.”
 
-Một bộ phân tích **sound cho việc xác nhận an toàn** chỉ được trả về `SAFE` nếu thuộc tính **thật sự đúng** trong mô hình đã cho.
+An analyzer **sound for safety verification** may return `SAFE` only if the property **truly holds** in the given model.
 
-Nếu công cụ dùng xấp xỉ bao trên, nó có thể thấy một lỗi **khả dĩ** trong mô hình trừu tượng và trả `POSSIBLE_ERROR`, kể cả khi thực tế không có đường chạy lỗi.
+Using over-approximation, it may see a **potential** bug in the abstract model and return `POSSIBLE_ERROR`, even when no real buggy path exists.
 
-- **False positive (cảnh báo giả):** công cụ báo có khả năng lỗi, nhưng không có lỗi thật trong phạm vi xét.
-- **False negative (bỏ sót lỗi):** công cụ cho qua/đánh dấu an toàn dù có một đường chạy lỗi thật.
+- **False positive:** tool warns of a possible bug, yet no real bug exists in scope.
+- **False negative:** tool passes/marks safe even though a real buggy path exists.
 
-Một công cụ sound khi khẳng định `SAFE` **không được có false negative theo nghĩa này**, nhưng có thể có false positive. Điều này phụ thuộc vào việc mô hình hóa chính xác mã, dữ liệu ngoài, aliasing, ngoại lệ và môi trường.
+A sound tool declaring `SAFE` **must have no false negatives in this sense**, though it may have false positives. This depends on accurately modeling code, external data, aliasing, exceptions, and environment.
 
-### 15.2. Nếu công cụ tập trung phát hiện lỗi thì cách gọi có thể đổi
+### 15.2. Bug-Finding Tools May Use Different Terminology
 
-Có công cụ được thiết kế để **chỉ báo lỗi khi có bằng chứng lỗi**, chấp nhận không phát hiện mọi lỗi. Khi đó người ta đôi khi mô tả “soundness của báo cáo lỗi” là mỗi cảnh báo đã chứng thực thật sự tương ứng một lỗi.
+Some tools are designed to **report bugs only when bug evidence exists**, accepting missed bugs. People then sometimes describe “soundness of bug reports” as every confirmed warning corresponding to a real bug.
 
-Do hướng diễn đạt khác nhau, câu “công cụ sound” **chưa đủ** nếu không nói nó bảo đảm điều gì:
+Because phrasing varies, saying “the tool is sound” is **not enough** without specifying what it guarantees:
 
-- **Không báo `SAFE` sai**?
-- Hay **không đưa cảnh báo lỗi giả**?
-- Hay đang bảo đảm một mệnh đề trong một phân tích trừu tượng nhất định?
+- **Never falsely reports `SAFE`**?
+- Or **never emits false bug warnings**?
+- Or guarantees a proposition within a specific abstract analysis?
 
-Đọc tài liệu công cụ, xác định **ý nghĩa mỗi trạng thái kết quả** và những giả định về ngôn ngữ/phiên bản.
+Read tool documentation and identify the **meaning of each status verdict** and language/version assumptions.
 
-### 15.3. Ba trạng thái tốt hơn hai trạng thái
+### 15.3. Three States Are Better Than Two
 
-Một bộ phân tích nghiêm túc thường cần phân biệt:
+A rigorous analyzer usually needs to distinguish:
 
-| Kết quả | Diễn giải đúng |
+| Result | Right interpretation |
 | --- | --- |
-| **PROVED / SAFE** | Thuộc tính đã được chứng minh trong mô hình và giả định |
-| **COUNTEREXAMPLE / BUG** | Có đường thực thi hoặc mô hình phản ví dụ; cần xác minh nó tương ứng chương trình thật |
-| **UNKNOWN / INCONCLUSIVE** | Công cụ không đủ bằng chứng để kết luận đúng hoặc sai |
+| **PROVED / SAFE** | Property proven within model and assumptions |
+| **COUNTEREXAMPLE / BUG** | Execution path or counterexample model found; verify correspondence to real program |
+| **UNKNOWN / INCONCLUSIVE** | Tool lacked enough evidence to conclude right or wrong |
 
-Đối với một công cụ chính xác tuyệt đối trên mô hình, phản ví dụ phải là đường thực thi thật trong mô hình. Nhưng **mô hình trừu tượng** có thể đưa ra *spurious counterexample* (phản ví dụ giả), cần được tinh chỉnh hoặc kiểm tra.
+For an exact model checker, a counterexample must be a real path in the model. Yet **abstract models** can yield *spurious counterexamples* needing refinement or inspection.
 
-**UNKNOWN không đồng nghĩa UNSAFE**, cũng không đồng nghĩa SAFE.
+**UNKNOWN does not mean UNSAFE**, nor does it mean SAFE.
 
-## 16. Tại sao không có bộ phân tích hoàn hảo cho mọi chương trình?
+## 16. Why Is There No Perfect Analyzer for All Programs?
 
-Trong mô hình chương trình tổng quát đủ sức mô phỏng máy Turing, **bài toán dừng** không có một thuật toán luôn kết thúc và luôn trả lời đúng cho mọi chương trình/đầu vào.
+In general programming models powerful enough to simulate Turing machines, the **halting problem** has no algorithm that always halts and always answers rightly for every program/input.
 
-Vì vậy nếu một bộ phân tích có thể đọc **mọi chương trình**, luôn kết thúc và trả lời chính xác chương trình sẽ dừng hay chạy vô hạn, nó sẽ là một bộ quyết định bài toán dừng — điều đã được chứng minh là không thể.
+Therefore, if an analyzer could read **any program**, always halt, and decide accurately whether it halts or runs forever, it would decide the halting problem — proven impossible.
 
-Nhiều tính chất **ngữ nghĩa không tầm thường** của hàm mà chương trình tổng quát tính được cũng có kết quả bất khả tương ứng, thường được liên hệ với **định lý Rice**. Điều này không có nghĩa mọi câu hỏi về mã đều không quyết định được.
+Many **non-trivial semantic properties** of functions computed by general programs carry corresponding undecidability results, commonly tied to **Rice's theorem**. This does not mean every question about code is undecidable.
 
-Ví dụ:
+Examples:
 
-- Kiểm tra **mã nguồn có chứa từ khóa `while`** hay không là câu hỏi cú pháp trên chuỗi hữu hạn, quyết định được.
-- Kiểm tra **mọi lần chạy có dừng** đối với một chương trình Turing-complete nói chung có thể dẫn đến bài toán không quyết định được.
-- Kiểm tra một **hệ trạng thái hữu hạn** có đạt trạng thái lỗi hay không thường quyết định được bằng duyệt đồ thị trạng thái, dù tập trạng thái có thể rất lớn.
-- Kiểm tra một chương trình **đã được giới hạn số bước** có đến trạng thái lỗi trong giới hạn đó không là một bài toán khác, quyết định được bằng mô phỏng hữu hạn.
+- Checking whether **source code contains the `while` keyword** is a syntactic question on finite strings, decidable.
+- Checking whether **all runs halt** for a Turing-complete program in general leads to an undecidable problem.
+- Checking whether a **finite-state system** reaches an error state is typically decidable by state-graph traversal, though state sets can be huge.
+- Checking whether a **step-bounded** program reaches an error state within that bound is another problem, decidable by finite simulation.
 
-Giới hạn bất khả là lý do các bộ phân tích thực tế dùng **xấp xỉ, giả định, tập con ngôn ngữ hoặc kết quả UNKNOWN**, không phải lý do để bỏ công cụ phân tích.
+Undecidability limits explain why real analyzers use **approximations, assumptions, language subsets, or `UNKNOWN` verdicts**, not a reason to abandon analysis tools.
 
-### 16.1. Độ phức tạp khác tính quyết định được
+### 16.1. Complexity Differs from Decidability
 
-Một câu hỏi có thể **quyết định được** nhưng phải duyệt tới `2^n` trạng thái, `n!` phương án hoặc nhiều hơn. Một bộ model checker có thể hết RAM, hết thời gian hoặc dừng ở trạng thái UNKNOWN dù tính chất đang xét **về lý thuyết vẫn quyết định được** trên mô hình hữu hạn.
+A question may be **decidable** yet require exploring `2^n` states, `n!` combinations, or more. A model checker may run out of RAM, time out, or stop at `UNKNOWN` even though the property is **theoretically decidable** on finite models.
 
-Không nên diễn giải timeout của công cụ như một chứng minh “bài toán không giải được về mặt toán học”.
+Do not interpret a tool timeout as proof that “the problem is mathematically unsolvable”.
 
-## 17. Model checking, SMT, chứng minh tự động và kiểm chứng giới hạn
+## 17. Model Checking, SMT, Automated Proving, and Bounded Verification
 
-Các phương pháp dưới đây liên quan mật thiết tới phân tích tĩnh hoặc chứng minh hình thức, nhưng **không thể gộp tất cả thành một “máy chứng minh đúng toàn hệ thống”**.
+The methods below closely relate to static analysis or formal proof, yet **cannot all be lumped into one “whole-system correctness prover”**.
 
-### 17.1. Model checking trên hệ trạng thái hữu hạn
+### 17.1. Model Checking on Finite-State Systems
 
-**Model checking** biểu diễn hệ thống thành các **trạng thái** và **chuyển trạng thái**, rồi kiểm tra tính chất đã nêu.
+**Model checking** models a system as **states** and **transitions**, then checks stated properties.
 
-Ví dụ, một quy trình cấp chứng chỉ có trạng thái:
+For instance, a certificate-issuance workflow has states:
 
 ~~~text
 START
@@ -828,50 +828,50 @@ EXAM_PASSED
 CERTIFICATE_ISSUED
 ~~~
 
-Có thể muốn kiểm tra bất biến:
+We may want to check the invariant:
 
 \[
 status=CERTIFICATE\_ISSUED
 \Rightarrow lessonsDone\land examPassed.
 \]
 
-Một model checker có thể duyệt trạng thái có thể đạt của mô hình và xác định **có trạng thái nào phát hành chứng chỉ mà chưa đạt điều kiện** hay không.
+A model checker can explore reachable model states and determine **whether any state issues a certificate without meeting conditions**.
 
-Nếu tìm thấy đường đi:
+If it finds a path:
 
 ~~~text
 START -> CERTIFICATE_ISSUED
 ~~~
 
-trong mô hình, đó là **phản ví dụ** cho tính chất. Nó cũng giúp người phát triển xác định chuyển trạng thái nào chưa được ràng buộc.
+in the model, that is a **counterexample** to the property. It also helps developers pinpoint which transition lacked constraints.
 
-Nhưng kết luận chỉ áp dụng cho **mô hình được cung cấp**, không tự động cho mã ứng dụng thật. Nếu mô hình bỏ qua cơ chế quản trị có thể cấp chứng chỉ trực tiếp, ta có thể chứng minh đúng trên mô hình thiếu một đường thao tác quan trọng.
+Yet conclusions apply only to the **supplied model**, not automatically to real application code. If the model omits an admin endpoint capable of issuing certificates directly, we might prove correctness on a model missing a crucial operation path.
 
-### 17.2. State-space explosion
+### 17.2. State-Space Explosion
 
-Nếu một thành phần có 10 trạng thái và có 20 thành phần độc lập, tích không gian trạng thái có thể có tới:
+If one component has 10 states and there are 20 independent components, the product state space can reach:
 
 \[
 10^{20}
 \]
 
-tổ hợp. Không gian trạng thái lớn là thách thức ngay cả khi mỗi thành phần hữu hạn và bài toán kiểm chứng có thể quyết định về lý thuyết.
+combinations. Huge state spaces remain challenging even when every component is finite and verification is theoretically decidable.
 
-Các công cụ có thể dùng trừu tượng hóa, giảm thứ tự bộ phận, biểu diễn ký hiệu, tìm kiếm có hướng hoặc các kỹ thuật khác để tránh duyệt tường minh toàn bộ tổ hợp.
+Tools may use abstraction, partial-order reduction, symbolic representation, directed search, or other techniques to avoid explicitly enumerating all combinations.
 
-### 17.3. Bounded model checking
+### 17.3. Bounded Model Checking
 
-**Bounded model checking (BMC)** tìm đường phản ví dụ có độ dài **không vượt giới hạn `k`** theo mô hình, thường bằng cách mã hóa thành một bài toán SAT/SMT.
+**Bounded model checking (BMC)** searches for counterexample paths of length **at most `k`** in the model, often by encoding into a SAT/SMT problem.
 
-Nếu công cụ báo tìm thấy một phản ví dụ độ dài 12, ta đã có một dấu hiệu cụ thể để kiểm tra. Nếu công cụ báo **không có phản ví dụ trong 12 bước**, không được tùy tiện kết luận **không có phản ví dụ ở bước thứ 13, 100 hay 1 triệu**.
+If the tool finds a 12-step counterexample, we have concrete evidence to investigate. If the tool reports **no counterexamples within 12 steps**, do not assume **none exist at step 13, 100, or 1 million**.
 
-Chỉ khi có một lập luận bổ sung chứng minh **giới hạn `k` đã đủ bao trùm** mọi hành vi cần xét (ví dụ một giới hạn hoàn chỉnh đã chứng minh) mới có thể suy rộng thành kết luận toàn phần.
+Only with an extra argument proving **bound `k` suffices to cover** all relevant behavior (e.g., a proven completeness threshold) can one generalize to a full conclusion.
 
-### 17.4. SMT solver và nghĩa vụ chứng minh
+### 17.4. SMT Solvers and Proof Obligations
 
-**SMT (Satisfiability Modulo Theories)** giải các công thức logic kết hợp với một số lý thuyết như số nguyên, số thực, mảng, bit-vector hoặc các cấu trúc khác.
+**SMT (Satisfiability Modulo Theories)** solves logic formulas combined with theories such as integers, reals, arrays, bit-vectors, or other structures.
 
-Ví dụ một nghĩa vụ chứng minh an toàn chỉ số có thể là:
+For instance, an index-safety proof obligation might be:
 
 \[
 0\le lo<hi\le n
@@ -881,284 +881,284 @@ mid=lo+\left\lfloor\frac{hi-lo}{2}\right\rfloor
 0\le mid<n.
 \]
 
-Một SMT solver hỗ trợ các lý thuyết phù hợp có thể kiểm tra tính hợp lệ của mệnh đề thông qua việc tìm mô hình phản ví dụ cho phủ định.
+An SMT solver supporting suitable theories can check validity of the proposition by seeking a counterexample model for its negation.
 
-Tuy nhiên, hỗ trợ lý thuyết, giới hạn tài nguyên và chiến lược giải khác nhau. Công cụ có thể trả **SAT**, **UNSAT** hoặc **UNKNOWN** trong bài toán kiểm tra tính thỏa, và cần diễn giải đúng hướng mã hóa:
+However, theory support, resource limits, and solver strategies differ. A tool can return **SAT**, **UNSAT**, or **UNKNOWN** on satisfiability queries, and encoding direction must be read rightly:
 
-- **UNSAT của phủ định nghĩa vụ** cho biết không tồn tại phản ví dụ trong mô hình, nên nghĩa vụ được chứng minh.
-- **SAT của phủ định** cho một cách gán vi phạm nghĩa vụ trong mô hình.
-- **UNKNOWN** không cho phép kết luận nghĩa vụ đúng hay sai.
+- **UNSAT of the negated obligation** means no counterexample exists in the model, so the obligation is proven.
+- **SAT of the negation** yields an assignment violating the obligation in the model.
+- **UNKNOWN** does not allow concluding the obligation is true or false.
 
-### 17.5. Proof assistant và khoảng cách từ mã tới sản phẩm
+### 17.5. Proof Assistants and the Gap Between Code and Production
 
-Một **proof assistant** cho phép mô tả định lý, chương trình hoặc hệ suy diễn và kiểm tra máy móc những bước chứng minh hợp lệ.
+A **proof assistant** lets us express theorems, programs, or deductive systems and mechanically verify valid proof steps.
 
-Dù có bằng chứng hình thức, vẫn cần quan tâm:
+Even with formal proof, still check:
 
-- Đặc tả có **diễn đạt đúng yêu cầu nghiệp vụ** không?
-- Mã chạy thực tế có **trùng với mã đã chứng minh** hoặc là kết quả của một quy trình dịch đáng tin không?
-- Các thư viện, trình biên dịch, môi trường chạy và thành phần ngoài mô hình có giả định nào?
-- Phép toán thực có phải số nguyên lý tưởng, số dấu phẩy động hay bit-vector có tràn số?
+- Does the specification **express real business requirements**?
+- Does actually running code **match the proven code** or come from a trustworthy translation pipeline?
+- What assumptions hold on libraries, compilers, runtimes, and external components?
+- Is actual arithmetic ideal integers, floating-point, or overflowing bit-vectors?
 
-Đây thường được gọi là vấn đề **khoảng cách giữa mô hình và hiện thực (model–implementation gap)**. Một bằng chứng đúng không sửa được một đặc tả bị viết sai.
+This is often called the **model–implementation gap**. A valid proof cannot fix a poorly written specification.
 
-## 18. Chương trình đồng thời: bằng chứng phụ thuộc lịch chạy
+## 18. Concurrent Programs: Evidence Depends on Schedules
 
-Một hàm tuần tự có thể vượt mọi unit test nhưng vẫn sai khi hai yêu cầu chạy song song.
+A sequential function can pass every unit test yet fail when two requests run in parallel.
 
-Giả sử biến `count` dùng chung và mỗi yêu cầu tăng nó một lần:
+Suppose `count` is shared and each request increments it once:
 
 ~~~text
-Ban đầu count = 0
+Initially count = 0
 
-Luồng A đọc count -> 0
-Luồng B đọc count -> 0
-Luồng A ghi count = 1
-Luồng B ghi count = 1
+Thread A reads count -> 0
+Thread B reads count -> 0
+Thread A writes count = 1
+Thread B writes count = 1
 
-Hai lần tăng đã thực hiện, nhưng count chỉ bằng 1.
+Two increments executed, yet count is only 1.
 ~~~
 
-Nếu đặc tả yêu cầu `count` bằng tổng số lần tăng đã hoàn tất, đây là một **lost update**.
+If the specification requires `count` to equal total completed increments, this is a **lost update**.
 
-### 18.1. Kiểm thử đồng thời có giới hạn
+### 18.1. Concurrency Testing Has Limits
 
-Một test cho hai yêu cầu cùng chạy có thể phát hiện lỗi trên một lịch xen kẽ nhất định. Nhưng nhiều lần test “Pass” không chứng minh mọi lịch xen kẽ đều an toàn:
+A test running two concurrent requests may expose a bug on a particular interleaving. Yet many “Pass” runs do not prove all interleavings are safe:
 
-- Bộ lập lịch có thể gần như luôn chọn cùng một thứ tự.
-- Lỗi chỉ xuất hiện khi tải cao hoặc trên kiến trúc CPU khác.
-- Race condition có thể biến mất khi thêm log/debugger.
+- The scheduler may almost always pick the same ordering.
+- Bugs may appear only under high load or different CPU architectures.
+- Race conditions can vanish when adding logging or debuggers.
 
-Để tăng cơ hội phát hiện, có thể dùng stress testing, công cụ phát hiện race, bộ lập lịch có kiểm soát hoặc mô hình hóa những lịch xen kẽ quan trọng.
+To improve detection, use stress testing, race detectors, controlled schedulers, or model critical interleavings.
 
-### 18.2. Phân tích tĩnh và chứng minh đồng thời
+### 18.2. Static Analysis and Concurrency Proofs
 
-Một bộ phân tích có thể tìm những đường truy cập cùng biến mà thiếu quan hệ đồng bộ; một hệ thống kiểu có thể yêu cầu dữ liệu chia sẻ phải có quyền sở hữu hoặc khóa phù hợp.
+An analyzer can spot unsynchronized accesses to shared variables; a type system can require shared data to hold proper ownership or locks.
 
-Chứng minh đồng thời có thể yêu cầu **bất biến tài nguyên**, quy tắc về **tính nguyên tử (atomicity)** hoặc một quan hệ tuyến tính hóa thao tác (**linearizability**). Những khái niệm này phức tạp hơn chứng minh tuần tự vì mọi bước trung gian có thể bị quan sát hoặc xen kẽ.
+Concurrency proofs may require **resource invariants**, **atomicity** rules, or **linearizability** of operations. These concepts are harder than sequential proofs because intermediate steps can be observed or interleaved.
 
-### 18.3. Giao dịch cơ sở dữ liệu: ranh giới được bảo đảm ở đâu?
+### 18.3. Database Transactions: Where Are Guarantees Enforced?
 
-Trong hệ thống học tập, hai tác vụ có thể đồng thời ghi tiến độ, cấp chứng chỉ hoặc điều chỉnh lượt thi. Việc duy trì bất biến như:
+In a learning platform, two tasks might concurrently record progress, issue certificates, or adjust exam attempts. Maintaining an invariant such as:
 
 \[
 Issued(s)\Rightarrow
 CompletedRequired(s)\land PassedExam(s)
 \]
 
-cần xem xét **tất cả đường cập nhật**, mức cô lập và những trạng thái được phép quan sát.
+requires inspecting **all update paths**, isolation levels, and observable states.
 
-Một giao dịch nguyên tử có thể bảo đảm một nhóm cập nhật cục bộ **cùng thành công hoặc cùng bị hủy**, nhưng các lỗi nghiệp vụ, điều kiện tranh chấp hoặc việc cập nhật nhiều dịch vụ vẫn cần thiết kế riêng.
+An atomic transaction can guarantee a local group of updates **succeeds together or aborts together**, yet business bugs, race conditions, or multi-service updates still need dedicated design.
 
-Kiểm thử tích hợp kiểm chứng một số tình huống thật; phân tích tĩnh kiểm tra một số luồng mã; mô hình hóa/chứng minh giúp phát biểu các bất biến cần duy trì qua mọi chuyển trạng thái **trong phạm vi đã mô hình hóa**.
+Integration tests check some real scenarios; static analysis checks some code flows; modeling/proofs articulate invariants needed across all state transitions **within the modeled scope**.
 
-## 19. Bảo mật: kiểm thử, phân tích taint và chứng minh kiểm soát quyền
+## 19. Security: Testing, Taint Analysis, and Access-Control Proofs
 
-Bảo mật là ví dụ rõ cho việc mỗi bằng chứng có một phạm vi.
+Security clearly illustrates how each form of evidence has a scope.
 
-### 19.1. Kiểm thử an toàn của một API
+### 19.1. Security Testing of an API
 
-Yêu cầu: người học chỉ xem được điểm của chính mình.
+Requirement: a learner can view only their own scores.
 
-Kiểm thử có thể thử:
+Tests may check:
 
-- Tài khoản A xem điểm của A: thành công.
-- Tài khoản A truy cập mã bài nộp của B: bị từ chối.
-- Người dùng chưa đăng nhập: bị từ chối.
-- Đường dẫn API khác hoặc phiên bản cũ: vẫn thực thi quy tắc.
-- Yêu cầu đồng thời hoặc cache: không lộ kết quả trái quyền.
+- Account A views A's scores: succeeds.
+- Account A accesses B's submission ID: rejected.
+- Unauthenticated user: rejected.
+- Alternate API routes or older versions: still enforce the rule.
+- Concurrent requests or caches: do not leak unauthorized data.
 
-Các ca này là bằng chứng hành vi cho **những ngữ cảnh được kiểm tra**, nhưng không tự bao phủ mọi đường truy cập.
+These cases provide behavioral evidence for **tested contexts**, yet do not automatically cover every access path.
 
-### 19.2. Phân tích taint
+### 19.2. Taint Analysis
 
-Phân tích taint theo dõi dữ liệu từ **nguồn không tin cậy (source)** đến **điểm nhạy cảm (sink)**.
+Taint analysis tracks data from **untrusted sources** to **sensitive sinks**.
 
-Ví dụ, tham số do người dùng nhập đi trực tiếp vào một câu truy vấn SQL được ghép chuỗi:
+For example, user-supplied parameters concatenated directly into a SQL query string:
 
 ~~~python
-# Minh họa kiểu thiết kế không an toàn; không dùng trong sản phẩm.
+# Illustrating unsafe design pattern; do not use in production.
 query = "SELECT * FROM students WHERE student_id = " + user_input
 ~~~
 
-Một công cụ phân tích taint có thể cảnh báo luồng dữ liệu từ `user_input` tới câu lệnh SQL chưa được bảo vệ theo chính sách.
+A taint analyzer can warn of data flowing from `user_input` to a SQL statement unprotected by policy.
 
-Thay vì ghép dữ liệu trực tiếp vào chuỗi lệnh, nên dùng **truy vấn có tham số** do thư viện DB hỗ trợ, kết hợp kiểm tra quyền truy cập và kiểu dữ liệu:
+Instead of string concatenation, use **parameterized queries** supported by the DB driver, combined with authorization and type checks:
 
 ~~~python
-# Cú pháp placeholder phụ thuộc driver cơ sở dữ liệu.
+# Placeholder syntax depends on database driver.
 cursor.execute(
     "SELECT * FROM students WHERE student_id = ?",
     (student_id,),
 )
 ~~~
 
-Sử dụng tham số hóa giúp tách **dữ liệu** khỏi **cấu trúc câu lệnh** theo cách driver hỗ trợ, nhưng không tự chứng minh API có kiểm tra **quyền sở hữu bản ghi**. Một truy vấn được tham số hóa vẫn có thể trả về thông tin của người khác nếu điều kiện phân quyền sai.
+Parameterization separates **data** from **query structure** as supported by the driver, yet does not by itself prove the API checks **record ownership**. A parameterized query can still return someone else's data if authorization predicates are wrong.
 
-### 19.3. Cần nhiều thuộc tính độc lập
+### 19.3. Multiple Independent Properties Are Needed
 
-Một hệ thống an toàn có thể cần chứng minh hoặc kiểm tra đồng thời:
+A secure system may need to prove or test simultaneously:
 
-- Không có injection trên những đường dữ liệu nhạy cảm.
-- Mọi truy vấn cần quyền đều kiểm tra đúng chủ sở hữu.
-- Không lộ dữ liệu trong log và cache.
-- Xác thực và phân quyền được thực thi ở mọi điểm vào.
-- Cấu hình môi trường không mở quyền sai.
+- No injection on sensitive data paths.
+- Every protected query checks the exact owner.
+- No data leaks in logs and caches.
+- Authentication and authorization enforced at every entry point.
+- Environment configurations do not expose improper permissions.
 
-**Một loại kiểm tra thành công không bao phủ những thuộc tính khác.**
+**One passing check class does not cover the others.**
 
-## 20. Bảng so sánh sâu: bằng chứng, giới hạn và cách diễn giải
+## 20. Deep Comparison Table: Evidence, Limits, and Interpretation
 
-| Câu hỏi | Kiểm thử động | Chứng minh hình thức | Phân tích tĩnh |
+| Question | Dynamic testing | Formal proof | Static analysis |
 | --- | --- | --- | --- |
-| Có phải thực thi mã? | Có, trên các ca thử | Không nhất thiết | Thông thường không chạy với các ca đầu vào thực |
-| Có thể tìm một lỗi cụ thể? | Có, qua test thất bại | Có thể qua phản ví dụ hoặc lỗi nghĩa vụ chứng minh | Có thể, qua phân tích đường đi và cảnh báo |
-| Có thể xác nhận mọi đầu vào? | Có nếu duyệt hết một miền hữu hạn với oracle đáng tin; thường không | Có, trong mô hình/đặc tả và giả định đã chứng minh | Có thể cho **một số thuộc tính**, nếu công cụ sound và đủ mạnh |
-| Phụ thuộc đặc tả? | Có, qua test oracle | Rất trực tiếp, là mệnh đề cần chứng minh | Tùy loại phân tích; nhiều công cụ cần quy tắc hoặc đặc tả |
-| Có thể bỏ sót lỗi? | Có, do thiếu ca thử hoặc oracle | Chứng minh có thể không bao phủ loại lỗi, giả định hoặc mã triển khai | Có thể, tùy mục tiêu và bảo đảm của công cụ |
-| Có thể báo lỗi giả? | Một test oracle sai có thể gây thất bại không có lỗi thật | Phản ví dụ từ mô hình trừu tượng có thể giả đối với thực thi | Có, đặc biệt khi xấp xỉ bảo thủ |
-| Chi phí nổi bật | Tạo và chạy test, dữ liệu, môi trường | Xây đặc tả, bất biến, nghĩa vụ chứng minh | Phân tích luồng, độ chính xác, chạy solver |
-| Phù hợp nhất cho | Hành vi thực tế và hồi quy | Thuộc tính đòi bảo đảm tổng quát | Phát hiện sớm lỗi có mẫu hoặc bảo đảm tính chất cụ thể |
+| Executes code? | Yes, on test cases | Not necessarily | Typically does not run on real input cases |
+| Can find a specific bug? | Yes, via failing test | Yes, via counterexample or failed proof obligation | Yes, via path analysis and warnings |
+| Can confirm all inputs? | Yes if exhausting finite domain with reliable oracle; usually no | Yes, within proven model/spec and assumptions | Yes for **certain properties**, if tool is sound and strong enough |
+| Depends on specification? | Yes, via test oracle | Very directly, as the proposition to prove | Depends on analysis; many need rules or specs |
+| Can miss bugs? | Yes, due to missing cases or weak oracles | Proof may exclude bug classes, assumptions, or deployed code | Yes, depending on tool goals and guarantees |
+| Can emit false alarms? | A wrong oracle can fail when no real bug exists | Counterexample from abstract model may be spurious at runtime | Yes, especially under conservative approximations |
+| Notable cost | Writing/running tests, data, environments | Writing specs, invariants, proof obligations | Flow/precision analysis, running solvers |
+| Best suited for | Real runtime behavior and regressions | Properties demanding universal guarantees | Early pattern bug detection or specific property guarantees |
 
-Bảng này không phải thứ hạng “phương pháp nào tốt nhất”. **Phương pháp phù hợp phụ thuộc loại rủi ro và điều cần chứng minh.**
+This table is not a ranking of “which method is best”. **The right method depends on risk type and what must be proven.**
 
-### 20.1. Ba câu kết luận có mức độ mạnh khác nhau
+### 20.1. Three Conclusion Statements with Different Strengths
 
-**Kết luận dựa trên test:**
+**Test-based conclusion:**
 
-> “Phiên bản 1.2 đã vượt 2.000 ca kiểm thử trên Python 3.x trong môi trường thử nghiệm; không ghi nhận lỗi theo các oracle đã cài đặt.”
+> “Version 1.2 passed 2,000 test cases on Python 3.x in the test environment; no failures were recorded against implemented oracles.”
 
-**Kết luận dựa trên chứng minh:**
+**Proof-based conclusion:**
 
-> “Với tiền điều kiện danh sách hữu hạn đã sắp xếp không giảm, thuật toán lower bound trả vị trí đầu tiên có giá trị ≥`x` và kết thúc theo mô hình số nguyên Python được giả định.”
+> “Under the precondition of a finite non-decreasing list, the lower-bound algorithm returns the first position ≥`x` and halts under the assumed Python integer model.”
 
-**Kết luận dựa trên phân tích tĩnh:**
+**Static-analysis conclusion:**
 
-> “Bộ phân tích phiên bản X không phát hiện truy cập ngoài biên trong những đường mã được mô hình hóa” hoặc “đã chứng minh không truy cập ngoài biên trong phạm vi kiểm tra”, **tùy chính xác bảo đảm của công cụ**.
+> “Analyzer version X found no out-of-bounds accesses along modeled code paths” or “proved absence of out-of-bounds access within checked scope”, **depending precisely on tool guarantees**.
 
-Cả ba đều có ích, nhưng **không được thay bằng câu chung “hệ thống đã được chứng minh an toàn 100%”**.
+All three are useful, yet **must not be replaced by a blanket claim “the system is proven 100% safe”**.
 
-## 21. Kết hợp bằng chứng trong một quy trình phát triển thực tế
+## 21. Combining Evidence in a Real Development Workflow
 
-Một quy trình hiệu quả không chọn duy nhất “test”, “proof” hay “static analysis”. Nó chọn **bộ kỹ thuật bổ sung nhau** theo độ quan trọng của tính chất.
+An effective workflow does not pick only “tests”, “proofs”, or “static analysis”. It picks a **complementary set of techniques** tailored to property criticality.
 
-### 21.1. Bắt đầu bằng rủi ro và đặc tả
+### 21.1. Start with Risk and Specifications
 
-Giả sử xây một dịch vụ cấp chứng chỉ. Đầu tiên xác định:
+Suppose we build a certificate-issuance service. First define:
 
-- **Thuộc tính chức năng:** chứng chỉ chỉ được cấp khi hoàn tất các bài bắt buộc và đạt kỳ thi.
-- **Thuộc tính dữ liệu:** một lượt cấp chứng chỉ được ghi nhận nhất quán, không ghi trùng khi yêu cầu được gửi lại.
-- **Thuộc tính quyền:** người học không thể tự cấp chứng chỉ cho tài khoản khác.
-- **Thuộc tính vận hành:** API trả trạng thái rõ ràng nếu gặp lỗi kết nối, tranh chấp hoặc timeout.
+- **Functional property:** certificates issue only upon completing required lessons and passing the exam.
+- **Data property:** a single issuance is recorded consistently, never duplicated on retried requests.
+- **Permission property:** learners cannot issue certificates for other accounts.
+- **Operational property:** API returns clear statuses upon connection loss, contention, or timeout.
 
-Mỗi yêu cầu có **phạm vi chứng cứ riêng**. Chẳng hạn, chứng minh hàm `eligible(student)` trả về đúng Boolean không chứng minh giao dịch ghi chứng chỉ tránh được hai yêu cầu đồng thời.
+Each requirement has its **own evidence scope**. For instance, proving `eligible(student)` returns the right Boolean does not prove the issuance transaction prevents two concurrent requests.
 
-### 21.2. Xây một ma trận bằng chứng
+### 21.2. Build an Evidence Matrix
 
-| Yêu cầu | Kiểm thử phù hợp | Chứng minh/lập luận | Phân tích tĩnh phù hợp |
+| Requirement | Appropriate testing | Proof / reasoning | Appropriate static analysis |
 | --- | --- | --- | --- |
-| Điểm phải từ 0 đến 10 | Biên −1, 0, 10, 11; sai kiểu | Hợp đồng `0≤score≤10` | Kiểm tra kiểu, phân tích khoảng trong các đường xử lý |
-| Trả đúng lower bound | Ca rỗng, trùng, không tìm thấy; oracle tuyến tính | Bất biến phân hoạch, biến thiên `hi−lo` | Kiểm tra kiểu/chỉ số; nghĩa vụ điều kiện sau nếu có đặc tả |
-| Không cấp chứng chỉ sai | Test kịch bản chưa hoàn tất bài, chưa đạt thi | Bất biến trạng thái `Issued⇒Eligible` | Phân tích luồng cấp chứng chỉ, đường gọi thiếu kiểm tra |
-| Không nhân đôi giao dịch | Test yêu cầu lặp lại và đồng thời | Lập luận về giao dịch, idempotency, ràng buộc dữ liệu | Phân tích vùng dùng chung, đường cập nhật không nhất quán |
-| Không lộ điểm người khác | API test với hai tài khoản khác nhau | Bất biến phân quyền trên các đường truy cập | Taint/path analysis nếu hỗ trợ; kiểm tra cách dùng API |
-| Đáp ứng tải dự kiến | Load test, profile, theo dõi độ trễ | Phân tích độ phức tạp và giới hạn tài nguyên | Tìm vòng lặp đáng ngờ, rò rỉ tài nguyên ở một số đường |
+| Score must be 0 to 10 | Boundaries −1, 0, 10, 11; wrong types | Contract `0≤score≤10` | Type checks, range analysis on handling paths |
+| Return right lower bound | Empty, duplicates, not-found; linear oracle | Partition invariant, variant `hi−lo` | Type/index checks; postcondition obligations if spec exists |
+| Never issue wrong certificate | Scenarios missing lessons or failed exam | State invariant `Issued⇒Eligible` | Issuance-flow analysis, paths missing checks |
+| Never duplicate transactions | Retried and concurrent request tests | Transaction, idempotency, constraint arguments | Shared-region analysis, inconsistent update paths |
+| Never leak others' scores | API tests across two distinct accounts | Access-control invariant across paths | Taint/path analysis if supported; API usage checks |
+| Meet expected load | Load tests, profiling, latency monitoring | Complexity and resource-bound analysis | Suspicious loops, resource leaks on some paths |
 
-Không có một hàng kiểm thử “Pass” nào mặc nhiên chứng minh tất cả các hàng còn lại.
+No single “Pass” test row automatically proves all the remaining rows.
 
-### 21.3. Một chu trình làm việc có thể áp dụng
+### 21.3. A Practical Working Cycle
 
-1. **Viết yêu cầu và điều kiện trước/sau** đủ cụ thể để biết kết quả đúng là gì.
-2. **Chọn ví dụ biên, ví dụ lỗi và thuộc tính** để hình thành bộ test.
-3. **Thiết kế thuật toán** với bất biến hoặc lập luận đúng đắn; nếu là thành phần rủi ro cao, xem xét bằng chứng hình thức sâu hơn.
-4. **Tổ chức phân tích tĩnh sớm**, bắt lỗi kiểu, luồng dữ liệu, nguồn không tin cậy và các điều kiện có thể chứng minh.
-5. **Viết unit test** cho những quy tắc nghiệp vụ và thuật toán độc lập.
-6. **Viết integration test** cho cơ sở dữ liệu, API, hàng đợi và những đường lỗi thực tế.
-7. **Dùng property-based/fuzzing** khi miền dữ liệu đa dạng hoặc có parser, định dạng đầu vào phức tạp.
-8. **Đối chiếu công cụ với đặc tả**, sửa lỗi thật và kiểm tra cảnh báo giả; không vô hiệu hóa cảnh báo chỉ để báo cáo đẹp.
-9. **Chạy hồi quy khi mã đổi**; theo dõi phiên bản mã, môi trường và giả định.
-10. **Ghi rõ giới hạn của bằng chứng** trong tài liệu giao hàng và giám sát khi hệ thống đã triển khai.
+1. **Write requirements and pre/postconditions** concretely enough to know what right outcomes are.
+2. **Select boundary examples, failure examples, and properties** to form the test suite.
+3. **Design algorithms** with invariants or correctness arguments; for high-risk components, consider deeper formal evidence.
+4. **Run static analysis early**, catching type bugs, data-flow issues, untrusted sources, and provable conditions.
+5. **Write unit tests** for standalone business rules and algorithms.
+6. **Write integration tests** for databases, APIs, queues, and real error paths.
+7. **Use property-based testing/fuzzing** when input domains are diverse or parsers/complex formats exist.
+8. **Compare tool findings against specs**, fix real bugs, and inspect false positives; never suppress warnings merely for clean reports.
+9. **Run regressions when code changes**; track code versions, environments, and assumptions.
+10. **Document evidence limits** in delivery docs and monitor once deployed.
 
-### 21.4. Đưa vào CI nhưng không nhầm tự động hóa với bảo đảm tuyệt đối
+### 21.4. Integrate into CI Without Confusing Automation with Absolute Proof
 
-Một pipeline tích hợp liên tục (CI) có thể:
+A continuous integration (CI) pipeline can look like:
 
 ~~~text
-Thay đổi mã / Pull Request
+Code change / Pull Request
           |
           v
-Kiểm tra cú pháp, định dạng, kiểu
+Syntax, formatting, type checks
           |
           v
-Static analysis theo bộ quy tắc đã chọn
+Static analysis per selected ruleset
           |
           v
 Unit tests + property tests
           |
           v
-Integration tests với DB/API giả lập hoặc thử nghiệm
+Integration tests with mock or test DB/API
           |
           v
-Kiểm tra bảo mật, hiệu năng chọn lọc
+Selective security and performance checks
           |
           v
-Báo cáo kết quả, quyết định phát hành
+Report results, release decision
 ~~~
 
-CI giúp **chạy lặp lại cùng quy trình**, phát hiện hồi quy sớm và lưu vết, nhưng không tự biến những bước kiểm tra có phạm vi hữu hạn thành một chứng minh tổng quát.
+CI **re-runs the same checks consistently**, catches regressions early, and logs traces, yet does not automatically turn finite-scope checks into a general proof.
 
-## 22. Quản lý chất lượng bằng chứng: những câu hỏi cần lưu trong báo cáo
+## 22. Managing Evidence Quality: Questions to Record in Reports
 
-Một kết quả `PASS` chỉ hữu ích nếu người đọc biết **PASS nghĩa là gì**.
+A `PASS` result is only helpful if readers know **what PASS means**.
 
-Với kiểm thử, nên lưu:
+For testing, record:
 
-- Phiên bản/commit của mã.
-- Danh sách test và phiên bản oracle hoặc tiêu chuẩn mong đợi.
-- Dữ liệu sinh, seed ngẫu nhiên nếu có.
-- Phiên bản runtime, cấu hình, hệ điều hành và các phụ thuộc quan trọng.
-- Số ca đã chạy, số thất bại và những ca bị bỏ qua.
-- Điều kiện môi trường đối với test cần mạng, cơ sở dữ liệu, thời gian hoặc tác vụ nền.
+- Code version/commit.
+- Test list and oracle or expected-standard version.
+- Generated data and random seeds if used.
+- Runtime version, configuration, OS, and key dependencies.
+- Run count, failure count, and skipped tests.
+- Environmental conditions for tests requiring network, DB, timing, or background tasks.
 
-Với phân tích tĩnh, nên lưu:
+For static analysis, record:
 
-- Tên và phiên bản công cụ.
-- Cấu hình quy tắc, phạm vi tệp đã quét.
-- Những giả định, thư viện tóm tắt và cấu hình ngôn ngữ.
-- Cảnh báo đã xử lý, bị bỏ qua và lý do.
-- Ý nghĩa chính xác của kết luận như `SAFE`, `UNKNOWN`, `NOT_CHECKED`.
+- Tool name and version.
+- Rule configuration and scanned file scope.
+- Assumptions, library summaries, and language settings.
+- Addressed warnings, suppressed warnings, and rationales.
+- Exact meaning of verdicts such as `SAFE`, `UNKNOWN`, `NOT_CHECKED`.
 
-Với chứng minh hình thức, nên lưu:
+For formal proofs, record:
 
-- Phát biểu định lý, điều kiện trước/sau và môi trường mô hình.
-- Giả định về kiểu số, thời gian, bộ nhớ, song song và thành phần bên ngoài.
-- Những định lý hoặc thư viện được tin cậy.
-- Liên hệ giữa mã được chứng minh và bản triển khai.
-- Nghĩa vụ chưa chứng minh, nếu có.
+- Theorem statements, pre/postconditions, and modeled environment.
+- Assumptions on numeric types, timing, memory, concurrency, and external components.
+- Trusted theorems or libraries.
+- Correspondence between proven code and deployed artifact.
+- Unproven obligations, if any.
 
-### 22.1. Hệ thống sống thay đổi sau khi kiểm tra
+### 22.1. Living Systems Change After Verification
 
-Đặc tả, mã, thư viện, trình biên dịch, cấu hình cơ sở dữ liệu và môi trường chạy có thể thay đổi. Một chứng minh, báo cáo phân tích tĩnh hay bộ test chạy hôm qua không nhất thiết bao trùm phiên bản đã triển khai hôm nay.
+Specifications, code, libraries, compilers, database configs, and runtime environments can change. A proof, static-analysis report, or test run from yesterday does not necessarily cover today's deployed version.
 
-Khi có thay đổi, hãy xem **giả định nào bị ảnh hưởng** và chạy lại những bằng chứng tương ứng. Việc lưu vết đầu vào và phiên bản là điều kiện để **tái lập kết quả**.
+When changes occur, check **which assumptions are affected** and re-run corresponding evidence. Logging inputs and versions is required to **reproduce results**.
 
-## 23. Bài tập vận dụng có đáp án và giải thích
+## 23. Practice Exercises with Answers and Explanations
 
-### Bài 1. Một triệu test đều Pass
+### Exercise 1. One Million Tests All Passed
 
-**Đề:** Một hàm tính tổng trên danh sách số nguyên chạy đúng một triệu test ngẫu nhiên. Có thể khẳng định hàm đúng với mọi danh sách số nguyên không?
+**Prompt:** An integer-list summation function passes one million random tests. Can we claim the function is right for all integer lists?
 
-**Đáp án:** Không. Số danh sách có thể có độ dài bất kỳ là vô hạn; một triệu lần chạy chỉ kiểm tra các đầu vào và trạng thái thực thi đã quan sát. Kết quả là **bằng chứng thực nghiệm mạnh hơn vài ca thử**, nhưng chưa chứng minh phổ quát. Có thể dùng bất biến tổng tiền tố để chứng minh trong mô hình phù hợp.
+**Answer:** No. Lists of arbitrary length are infinitely many; one million runs only checked observed inputs and execution states. That is **stronger empirical evidence than a few samples**, yet not universal proof. Prefix-sum invariants can prove it in an appropriate model.
 
-### Bài 2. 100% line coverage
+### Exercise 2. 100% Line Coverage
 
-**Đề:** Unit test cho hàm `a/b` chạy qua toàn bộ dòng mã nhưng chỉ dùng `b=2`. Báo cáo 100% line coverage nói lên điều gì?
+**Prompt:** Unit tests for `a/b` execute every line of code yet only pass `b=2`. What does a 100% line-coverage report say?
 
-**Đáp án:** Các dòng mã đã được thực thi trong ca thử, không chứng minh hành vi đúng khi `b=0` hay các giá trị khác. Cần xem đặc tả xử lý chia cho 0 và bổ sung test phù hợp.
+**Answer:** Code lines executed in test runs, proving nothing about behavior when `b=0` or other values. Inspect the division-by-zero specification and add appropriate tests.
 
-### Bài 3. Bất biến và điều kiện kết thúc
+### Exercise 3. Invariant and Termination Condition
 
-**Đề:** Với vòng:
+**Prompt:** For loop:
 
 ~~~python
 i = 0
@@ -1166,100 +1166,98 @@ while i < len(a):
     i += 1
 ~~~
 
-Hãy đề xuất bất biến và đại lượng chứng minh dừng.
+propose an invariant and a quantity proving termination.
 
-**Đáp án:** Bất biến `0≤i≤len(a)`, giả sử danh sách không bị thay đổi độ dài. Biến thiên `V=len(a)−i` là số nguyên không âm ở đầu vòng, giảm một đơn vị sau mỗi bước. Khi dừng, `i=len(a)`.
+**Answer:** Invariant `0≤i≤len(a)`, assuming list length does not change. Variant `V=len(a)−i` is a non-negative integer at loop top, decreasing by one unit per step. At exit, `i=len(a)`.
 
-Bất biến này chứng minh **ranh giới chỉ số** và cùng biến thiên chứng minh dừng; nó không tự chứng minh bất kỳ kết quả tổng hợp nào nếu vòng lặp còn thực hiện tính toán khác.
+This invariant proves **index bounds** and with the variant proves termination; it does not prove any aggregate computation if the loop also computes something else.
 
-### Bài 4. Kết luận từ lỗi lower bound
+### Exercise 4. Conclusions from Lower-Bound Bug
 
-**Đề:** Một mutation thay `hi=mid` bằng `hi=mid−1`. Test với `[1,3]`, `x=3` thất bại. Kết luận nào được phép?
+**Prompt:** A mutation replaces `hi=mid` with `hi=mid−1`. Testing `[1,3]`, `x=3` fails. What conclusion is justified?
 
-**Đáp án:** Có một **phản ví dụ cụ thể** cho tính đúng tổng quát của bản mutation. Cũng có thể kiểm tra việc mất bất biến “mọi vị trí từ `hi` trở đi ≥`x`”. Không thể từ thất bại này kết luận rằng **mọi chương trình có kiểu đúng đều sai** hoặc bộ kiểm tra kiểu phải phát hiện lỗi.
+**Answer:** We have a **concrete counterexample** against general correctness of the mutant. We can also inspect the broken invariant “all positions from `hi` onward ≥`x`”. One cannot conclude from this failure that **every well-typed program is wrong** or that a type checker should have caught it.
 
-### Bài 5. Static analyzer báo possible error
+### Exercise 5. Static Analyzer Reports Possible Error
 
-**Đề:** Một static analyzer sound cho việc xác nhận không truy cập ngoài biên báo `POSSIBLE_ERROR`. Có thể kết luận chắc chắn có lỗi thật không?
+**Prompt:** A static analyzer sound for out-of-bounds absence reports `POSSIBLE_ERROR`. Can we conclude with certainty a real bug exists?
 
-**Đáp án:** Chưa. Kết quả có thể là **cảnh báo giả** do mô hình trừu tượng bao trên các trạng thái thực và mất quan hệ giữa biến. Cần xem đường dẫn báo lỗi, thử tái hiện hoặc bổ sung chứng minh/đặc tả. Nếu công cụ báo `SAFE` với các giả định đã bảo đảm, kết luận an toàn mới có ý nghĩa mạnh hơn.
+**Answer:** Not yet. It could be a **false positive** from abstract over-approximation losing variable relations. Inspect the reported path, try reproducing, or refine specs/proofs. If the tool reports `SAFE` under guaranteed assumptions, the safety conclusion carries stronger weight.
 
-### Bài 6. SMT trả UNKNOWN
+### Exercise 6. SMT Returns UNKNOWN
 
-**Đề:** Một công cụ dùng SMT không chứng minh được một nghĩa vụ và trả `UNKNOWN`. Mệnh đề cần chứng minh có sai không?
+**Prompt:** An SMT-based tool fails to prove an obligation and returns `UNKNOWN`. Is the proposition false?
 
-**Đáp án:** Không thể suy ra. `UNKNOWN` chỉ có nghĩa bộ giải chưa xác định được kết quả trong phạm vi hỗ trợ/tài nguyên/cấu hình đã dùng. Muốn bác bỏ phải có một mô hình phản ví dụ hợp lệ hoặc một lập luận khác.
+**Answer:** Cannot infer that. `UNKNOWN` merely means the solver could not determine the outcome within supported theories, resources, or configuration. Refutation requires a valid counterexample model or another argument.
 
-### Bài 7. Model checker không tìm lỗi trong 20 bước
+### Exercise 7. Model Checker Finds No Bugs in 20 Steps
 
-**Đề:** Bounded model checker không tìm thấy phản ví dụ với độ dài tối đa 20 bước. Có thể nói hệ thống không bao giờ có trạng thái lỗi?
+**Prompt:** A bounded model checker finds no counterexamples up to 20 steps. Can we say the system never reaches an error state?
 
-**Đáp án:** Chưa. Kết quả chỉ loại trừ phản ví dụ trong **giới hạn 20 bước** của mô hình. Có thể có lỗi ở bước 21 hoặc muộn hơn. Chỉ khi có chứng minh giới hạn 20 đã bao phủ đủ mọi hành vi cần xét mới được suy ra tính chất toàn phần.
+**Answer:** Not yet. The result only rules out counterexamples within the **20-step bound** of the model. A bug might occur at step 21 or later. Only with a proof that 20 steps cover all reachable behaviors can full safety be concluded.
 
-### Bài 8. Đã chứng minh hàm nhưng ứng dụng vẫn sai
+### Exercise 8. Proven Function Yet Application Still Fails
 
-**Đề:** Một hàm tìm kiếm nhị phân được chứng minh đúng khi mảng đã sắp xếp, nhưng dịch vụ thường gọi nó với mảng chưa sắp xếp. Điều gì sai?
+**Prompt:** A binary search function was proven right for sorted arrays, yet a service frequently calls it with unsorted arrays. What went wrong?
 
-**Đáp án:** **Điều kiện trước không được đáp ứng.** Chứng minh vẫn có thể đúng trong mô hình của nó, nhưng không áp dụng cho những lời gọi vi phạm điều kiện trước. Phải bảo đảm dữ liệu được sắp xếp hoặc dùng thuật toán khác phù hợp.
+**Answer:** **Precondition unmet.** The proof remains valid in its model, yet does not apply to calls violating preconditions. Ensure data is sorted or switch to a suitable algorithm.
 
-### Bài 9. Hai luồng cập nhật biến đếm
+### Exercise 9. Two Threads Update a Counter
 
-**Đề:** Một hàm `count += 1` chạy đúng trong unit test tuần tự. Khi hai luồng chạy, cuối cùng mất một lần tăng. Bằng chứng nào còn thiếu?
+**Prompt:** `count += 1` passes sequential unit tests. When two threads run, one increment is lost. What evidence was missing?
 
-**Đáp án:** Chưa có bằng chứng cho **tất cả lịch xen kẽ đồng thời**. Cần ràng buộc đồng bộ, phép toán nguyên tử hoặc mô hình hóa truy cập chia sẻ; bổ sung test đồng thời và công cụ phân tích nếu phù hợp.
+**Answer:** Evidence covering **all concurrent interleavings**. Need synchronization constraints, atomic operations, or shared-access modeling; add concurrency tests and analysis tools where applicable.
 
-### Bài 10. Truy vấn SQL tham số hóa
+### Exercise 10. Parameterized SQL Queries
 
-**Đề:** Đã thay ghép chuỗi SQL bằng câu lệnh có tham số. Có thể kết luận API không lộ dữ liệu tài khoản khác không?
+**Prompt:** String-concatenated SQL was replaced with parameterized statements. Can we conclude the API leaks no data of other accounts?
 
-**Đáp án:** Không. Tham số hóa xử lý một loại rủi ro injection, nhưng **phân quyền bản ghi** là thuộc tính khác. Cần xác thực người dùng và kiểm tra đúng quyền trên mọi đường truy cập.
+**Answer:** No. Parameterization addresses one class of injection risk, whereas **record authorization** is a separate property. User authentication and ownership checks are needed on every access path.
 
-### Bài 11. Ba trạng thái của bộ kiểm chứng
+### Exercise 11. Three Verifier Verdicts
 
-**Đề:** Với một thuộc tính an toàn, công cụ trả `SAFE`, `BUG` hoặc `UNKNOWN`. Vì sao `UNKNOWN` không nên tự đổi thành `BUG` để hệ thống “an toàn hơn”?
+**Prompt:** For a safety property, a tool returns `SAFE`, `BUG`, or `UNKNOWN`. Why should `UNKNOWN` not simply be relabeled as `BUG` to “stay safer”?
 
-**Đáp án:** `UNKNOWN` có nghĩa **chưa đủ bằng chứng**. Khi cần ưu tiên an toàn, quy trình phát hành có thể **chặn deploy** nếu còn UNKNOWN, nhưng không nên báo sai rằng đã tìm thấy lỗi thật. Phân biệt **chính sách quyết định phát hành** với **kết luận khoa học về chương trình**.
+**Answer:** `UNKNOWN` means **insufficient evidence**. When prioritizing safety, a release gate may **block deployment** on `UNKNOWN`, yet should not falsely claim a real bug was found. Distinguish **release-policy decisions** from **scientific conclusions about the program**.
 
-### Bài 12. Test đầy đủ một hàm có ba bit đầu vào
+### Exercise 12. Exhaustive Testing of a Three-Bit Function
 
-**Đề:** Một hàm thuần xác định nhận đúng ba bit, không đọc thời gian, tệp, mạng hay trạng thái toàn cục. Nếu đã thử cả tám giá trị và so với một bảng chân lý đúng, có thể kết luận gì?
+**Prompt:** A pure deterministic function takes exactly three bits, reading no clock, files, network, or global state. If all eight values are tested against a right truth table, what can be concluded?
 
-**Đáp án:** Với giả định hàm thuần, xác định, môi trường nhất quán và bảng chân lý đúng, việc thử cả `2^3=8` đầu vào là **kiểm chứng đầy đủ trên miền hữu hạn ấy**. Kết luận không tự mở rộng sang kiểu dữ liệu, phiên bản hoặc trạng thái ẩn chưa được xét.
+**Answer:** Assuming purity, determinism, consistent environment, and a right truth table, testing all `2^3=8` inputs is **exhaustive verification over that finite domain**. Conclusions do not extend automatically to unexamined data types, versions, or hidden states.
 
-## 24. Checklist lựa chọn và diễn giải bằng chứng
+## 24. Checklist for Selecting and Interpreting Evidence
 
-Khi sắp công bố “chương trình đúng”, hãy tự hỏi:
+When about to declare “the program is right”, ask:
 
-1. **Đúng cái gì?** Kết quả, bất biến, bảo mật, tính kết thúc, hiệu năng hay trạng thái dữ liệu?
-2. **Đúng trong miền đầu vào nào?** Rỗng, dữ liệu lỗi, giá trị biên, trường hợp đồng thời có nằm trong miền không?
-3. **Đặc tả có nói rõ mọi giả định không?**
-4. **Test oracle dựa trên nguồn nào?** Có độc lập với code cần kiểm tra không?
-5. **Coverage đo dòng/nhánh nào?** Có hiểu rằng coverage không đo tính đúng không?
-6. **Kiểm thử thuộc tính có xét cả điều kiện cần và đủ không?**
-7. **Các test thất bại cho biết phản ví dụ nào?** Có tái lập được không?
-8. **Bất biến có đúng ban đầu, được duy trì và suy ra hậu điều kiện không?**
-9. **Đã chứng minh kết thúc hay mới chỉ chứng minh đúng đắn từng phần?**
-10. **Bộ phân tích tĩnh có bảo đảm soundness cho thuộc tính đang xét không?**
-11. **Cảnh báo là lỗi thật, cảnh báo khả dĩ hay trạng thái chưa biết?**
-12. **Model checker có giới hạn số bước/trạng thái không?**
-13. **Mã đã chứng minh có trùng phiên bản đang triển khai không?**
-14. **Số nguyên, số thực, tràn số, ngoại lệ, song song và dữ liệu ngoài được mô hình hóa ra sao?**
-15. **Tôi có đang dùng một kết quả yếu để tuyên bố một kết quả mạnh hơn không?**
+1. **Right about what?** Output values, invariants, security, termination, performance, or data state?
+2. **Right over which input domain?** Are empty, invalid, boundary, and concurrent cases included?
+3. **Does the specification state every assumption?**
+4. **What source backs the test oracle?** Is it independent of the code under test?
+5. **Which lines/branches does coverage measure?** Do we recognize coverage does not measure correctness?
+6. **Do property tests check both necessary and sufficient conditions?**
+7. **Which counterexamples do failing tests reveal?** Are they reproducible?
+8. **Does the invariant hold initially, stay maintained, and imply the postcondition?**
+9. **Was termination proven, or only partial correctness?**
+10. **Does the static analyzer guarantee soundness for the examined property?**
+11. **Is a warning a real bug, potential warning, or unknown state?**
+12. **Does the model checker bound step counts or state spaces?**
+13. **Does proven code match the deployed version?**
+14. **How are integers, floats, overflow, exceptions, concurrency, and external data modeled?**
+15. **Am I using weak evidence to claim a stronger conclusion?**
 
-Một tuyên bố đáng tin cậy có dạng:
+A trustworthy claim takes the form:
 
-> “Với [miền đầu vào], [phiên bản mã] và [giả định/mô hình], [phương pháp] đã xác nhận [thuộc tính cụ thể], còn [những phần khác] chưa được bao phủ.”
+> “Given [input domain], [code version], and [assumptions/model], [method] confirmed [specific property], while [other aspects] remain uncovered.”
 
-Cách diễn đạt đó không làm giảm giá trị của bằng chứng; nó giúp người khác **sử dụng bằng chứng đúng phạm vi**.
+This phrasing does not diminish evidence value; it helps others **apply the evidence within its exact valid scope**.
 
-## 25. Tổng kết: ba phương pháp tạo ba lớp tin cậy bổ sung
+## 25. Summary: Three Methods Build Three Complementary Layers of Confidence
 
-**Kiểm thử** cho thấy chương trình **đã hoạt động ra sao** trên những đầu vào và trạng thái cụ thể. Một test thất bại có thể là phản ví dụ rất mạnh; một tập test thành công lớn vẫn cần được diễn giải theo phạm vi đã chạy.
+**Testing** shows **how the program actually behaved** on concrete inputs and states. A failing test can be a powerful counterexample; a large passing test suite must still be interpreted within its executed scope.
 
-**Chứng minh** cho thấy **vì sao một tính chất đúng** với toàn bộ miền đầu vào theo một đặc tả và mô hình rõ ràng. Bất biến, quy tắc suy diễn và chứng minh kết thúc có thể mang lại bảo đảm mạnh, nhưng chỉ khi giả định và liên hệ với mã triển khai được tôn trọng.
+**Proof** shows **why a property holds** across an entire input domain under an explicit specification and model. Invariants, deductive rules, and termination proofs provide strong guarantees, yet only when assumptions and correspondence to deployed code are respected.
 
-**Phân tích tĩnh** giúp suy luận hoặc phát hiện khả năng lỗi mà không cần chạy chương trình trên từng đầu vào. Nó có thể chứng minh một số thuộc tính, phát hiện nhiều dạng lỗi sớm, nhưng kết quả phụ thuộc phạm vi, độ chính xác và bảo đảm của công cụ; `UNKNOWN` không phải `SAFE` hay `BUG`.
+**Static analysis** reasons about or detects potential bugs without running every input. It can prove certain properties and catch many bug patterns early, yet outcomes depend on scope, precision, and tool guarantees; `UNKNOWN` is neither `SAFE` nor `BUG`.
 
-Trong thực hành khoa học máy tính, **độ đúng không đến từ tên của công cụ**, mà đến từ một chuỗi suy luận rõ: *đặc tả đúng → giả định được đáp ứng → bằng chứng phù hợp → kết luận không vượt quá bằng chứng*. Kết hợp kiểm thử, chứng minh và phân tích tĩnh giúp người phát triển hiểu sâu thuật toán, bảo vệ các bất biến dữ liệu, phát hiện hồi quy và xây dựng hệ thống đáng tin cậy hơn.
-
-
+In computer science practice, **correctness comes not from a tool's name**, but from a clear chain of reasoning: *right specification → met assumptions → appropriate evidence → claims never exceeding evidence*. Combining testing, proofs, and static analysis helps developers understand algorithms deeply, protect data invariants, catch regressions, and build more reliable systems.

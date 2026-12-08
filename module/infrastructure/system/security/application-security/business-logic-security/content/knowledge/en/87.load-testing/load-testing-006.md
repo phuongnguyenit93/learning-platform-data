@@ -1,72 +1,72 @@
-# Kiểm thử tải bộ giới hạn tốc độ (Rate limiter load)
+# Rate Limiter Load
 
-Một endpoint xuất báo cáo có thể cho phép một tài khoản gửi nhiều request đồng thời, tạo hàng nghìn job hoặc làm nghẽn database. Thêm rate limiter giúp kiểm soát lượng việc được nhận, nhưng chỉ trả nhiều mã 429 chưa chứng minh cơ chế đó đúng: mỗi replica có thể cấp một ngân sách riêng ngoài dự kiến, người dùng có thể đổi key để lấy thêm lượt, hoặc request bị từ chối vẫn tạo job.
+A report export endpoint might let one account send many concurrent requests, spawning thousands of jobs or saturating the database. Adding a rate limiter helps control admitted work, yet returning lots of `429` codes alone does not prove the mechanism is sound: each replica may grant its own unexpected budget, users may rotate keys for extra turns, or rejected requests may still create jobs.
 
-Trong chương **Load Testing** của module Business Logic Security, kiểm thử tải rate limiter phải nối ba câu hỏi: **ai đang dùng ngân sách nào, bao nhiêu chi phí thực sự được cho đi qua, và những request đó tạo hiệu lực nghiệp vụ gì?** Độ trễ và throughput có ý nghĩa khi được đối chiếu với hợp đồng giới hạn cùng dữ liệu đã commit.
+In the **Load Testing** chapter of Business Logic Security, rate limiter load testing must connect three questions: **who is consuming which budget, how much cost is actually admitted, and what business effects do those requests produce?** Latency and throughput are meaningful only when reconciled against the rate-limit contract and committed data.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định thuật toán, phạm vi key, chi phí và ranh giới áp dụng của rate limiter.
-- Thiết kế tải burst, tải duy trì và tải nhiều danh tính để kiểm tra đúng chính sách.
-- Phân biệt tải dự kiến, request đã phát, quyết định admission và thao tác nghiệp vụ.
-- Xây oracle theo token bucket hoặc cửa sổ đếm, không áp cùng một công thức cho mọi thuật toán.
-- Kiểm tra tính đúng khi có nhiều replica, retry, mất phản hồi và lỗi kho trạng thái.
-- Đo tác động của rate limiter lên caller hợp lệ, pipeline và khả năng phục hồi.
-- Báo cáo riêng tính đúng, hiệu năng và các kết quả chưa xác định.
+- Identify the algorithm, key scope, cost model, and enforcement boundary of a rate limiter.
+- Design burst, sustained, and multi-identity workloads to test the exact policy.
+- Distinguish scheduled load, dispatched requests, admission decisions, and business operations.
+- Build oracles for token bucket or counting windows rather than forcing one formula onto every algorithm.
+- Test correctness across multiple replicas, retries, lost responses, and state-store failures.
+- Measure a rate limiter's impact on legitimate callers, pipelines, and recovery.
+- Separately report correctness, performance, and undetermined outcomes.
 
-Rate limiting hạn chế mức sử dụng theo thời gian. Nó không thay thế quyền theo đối tượng, quy trình phê duyệt, giới hạn quota toàn kỳ, transaction hoặc idempotency. Hai request vẫn có thể cùng tranh một tài nguyên dù tốc độ tổng thấp hơn ngưỡng.
+Rate limiting bounds usage over time. It does not replace object-level authorization, approval workflows, full-period business quotas, transactions, or idempotency. Two requests can still race on the same resource even when total rate stays below the threshold.
 
-### 1.1. Phân biệt các loại giới hạn
+### 1.1. Distinguish Limit Mechanisms
 
-| Cơ chế | Điều được giới hạn | Ví dụ |
+| Mechanism | What Is Bounded | Example |
 |---|---|---|
-| Rate limit | Lượng công việc theo thời gian | Ngân sách burst và tốc độ cấp lại cho một principal |
-| Concurrency limit | Số tác vụ đang thực thi | Tối đa một số job nặng đang chạy cùng lúc |
-| Quota nghiệp vụ | Tổng quyền sử dụng theo phạm vi/kỳ | Mỗi tenant có một số lượt xuất trong kỳ hợp đồng |
-| Idempotency | Hiệu lực của cùng một ý định gửi lại | Retry không tạo job xuất thứ hai |
-| Authorization | Chủ thể được làm gì trên object nào | Chỉ xuất dữ liệu thuộc phạm vi được phép |
+| Rate limit | Work over time | Burst budget and refill rate for a principal |
+| Concurrency limit | Currently executing tasks | Max number of heavy jobs running simultaneously |
+| Business quota | Total usage per scope/period | Each tenant gets N exports per billing cycle |
+| Idempotency | Effect of retrying the same intent | Retry does not create a second export job |
+| Authorization | Which subject can act on which object | Export only data within permitted scope |
 
-Một rate limiter cho 10 request mỗi giây không tự ngăn 1.000 job tồn tại đồng thời nếu mỗi job kéo dài rất lâu. Cần quan sát cả hàng đợi và tác vụ đang chạy.
+A rate limiter allowing 10 requests per second does not prevent 1,000 jobs from existing simultaneously if each job runs for a long time. Monitor queues and running tasks too.
 
-## 2. Chốt hợp đồng trước khi phát tải
+## 2. Lock the Contract Before Generating Load
 
-### 2.1. Những thông số phải được định nghĩa
+### 2.1. Parameters That Must Be Defined
 
 ```text
-Thuật toán và cấu hình:
-    fixed window, sliding window, token bucket hoặc cơ chế khác
+Algorithm and configuration:
+    fixed window, sliding window, token bucket, or other mechanism
 
 Scope:
-    tenant, principal, operation class, IP, resource hoặc tổ hợp
+    tenant, principal, operation class, IP, resource, or combination
 
 Cost:
-    mỗi request tốn một đơn vị hay cost do server tính
+    one unit per request or server-computed cost
 
 Admission boundary:
-    request được tính trước hay sau xác thực, validation, idempotency
+    whether requests are counted before or after auth, validation, idempotency
 
 State:
-    cục bộ, dùng chung, chia ngân sách hoặc xấp xỉ có giới hạn
+    local, shared, partitioned budget, or bounded approximation
 
 Failure policy:
-    kho trạng thái chậm/mất kết nối thì từ chối, chờ hay cho qua có kiểm soát
+    on slow/unavailable state store: reject, wait, or allow boundedly
 
 Response:
-    mã, business code và thông tin chờ theo hợp đồng
+    status code, business code, and contractual wait hints
 ```
 
-Không có hợp đồng này, test dễ coi một hành vi đúng của thuật toán là lỗi, hoặc hợp thức hóa một lần cấp dư bằng cách tự thêm dung sai sau khi nhìn kết quả.
+Without this contract, tests easily mistake valid algorithm behavior for bugs, or rationalize over-grants by adding ad-hoc tolerances after inspecting results.
 
-### 2.2. Mô hình xuyên suốt: endpoint xuất báo cáo
+### 2.2. Running Example: Report Export Endpoint
 
-Fixture dùng:
+Fixture uses:
 
 ```http
 POST /v1/reports/exports HTTP/1.1
 Host: reports.test
-Authorization: Bearer <token-hop-le>
+Authorization: Bearer <valid-token>
 Content-Type: application/json
 Idempotency-Key: export-operation-001
 
@@ -76,275 +76,275 @@ Idempotency-Key: export-operation-001
 }
 ```
 
-Hợp đồng cơ sở:
+Baseline contract:
 
-- Key là `tenant + principal + operationClass`, với operationClass của thao tác xuất báo cáo.
-- Token bucket có capacity B = 20 đơn vị, cấp lại r = 5 đơn vị mỗi giây.
-- Ban đầu bucket đầy; mỗi attempt tới limiter có cost = 1.
-- Xác thực danh tính diễn ra trước limiter nghiệp vụ này.
-- Limiter quyết định admission trước idempotency và transaction tạo job.
-- Attempt được nhận sẽ tiêu một đơn vị, kể cả sau đó bị từ chối do điều kiện nghiệp vụ.
-- Attempt bị limiter từ chối không bị trừ thêm token theo chính sách cơ sở.
-- Cùng operation gửi lại vẫn là một attempt dùng ngân sách, nhưng không tạo thêm job.
-- Request mới hợp lệ được nhận trả 202 sau khi tạo job và dữ liệu cần thiết đã commit.
-- Request bị rate limiter từ chối trả 429 với business code `RATE_LIMITED`.
+- Key is `tenant + principal + operationClass`, where `operationClass` represents report exports.
+- Token bucket has capacity `B = 20` units, refilling at `r = 5` units per second.
+- Initially the bucket is full; each attempt reaching the limiter has `cost = 1`.
+- Identity authentication runs before this business limiter.
+- The limiter decides admission before idempotency and the job-creation transaction.
+- An admitted attempt consumes one unit, even if subsequently rejected by business validation.
+- A limiter-denied attempt deducts no extra tokens under the baseline policy.
+- Replaying the same operation still counts as a budget-consuming attempt, without creating another job.
+- Valid admitted new requests return `202` after the job and required data commit.
+- Requests rejected by the rate limiter return `429` with business code `RATE_LIMITED`.
 
-Đây là thông số minh họa cho bài tập, không phải SLO hoặc cấu hình dùng sẵn. Một API chỉ tính cost cho operation mới cần hợp đồng và test khác.
+These are illustrative exercise values, not SLOs or production-ready configs. An API charging cost only for new operations requires a different contract and test.
 
-### 2.3. Scope phải đến từ nguồn có thẩm quyền
+### 2.3. Scope Must Come from Authoritative Sources
 
-Caller không được tạo ngân sách mới bằng cách đổi:
+Callers must not mint a new budget by altering:
 
-- tenantId hoặc userId tùy ý trong body.
-- Idempotency key.
-- Chữ hoa/thường hoặc biến thể route không làm thay đổi thao tác nghiệp vụ.
-- Một header nhận diện caller mà hệ thống chưa xác thực.
+- Arbitrary `tenantId` or `userId` in the body.
+- Idempotency keys.
+- Case sensitivity or route variants that leave the business operation unchanged.
+- Unauthenticated caller-identifying headers.
 
-Nếu có giới hạn theo IP, cần xác định địa chỉ client từ chuỗi proxy được tin cậy theo cấu hình. Không xem một giá trị forwarded header tùy ý do client gửi là danh tính đã được xác minh.
+When limiting by IP, extract client address only from trusted proxy chains per config. Never treat an arbitrary client-supplied forwarded header as a verified identity.
 
-Giới hạn theo IP có thể chia sẻ giữa nhiều người dùng phía sau cùng một mạng. Nó không tương đương giới hạn theo principal và cần nhóm kiểm thử riêng.
+IP-based limits may be shared across many users behind the same NAT. They are not equivalent to per-principal limits and require separate test groups.
 
-## 3. Invariant và oracle theo thuật toán
+## 3. Algorithm-Specific Invariants and Oracles
 
-### 3.1. Token bucket
+### 3.1. Token Bucket
 
-Bucket chứa tối đa B token. Trong khoảng thời gian d, nó được cấp lại tối đa r × d, phần vượt B bị bỏ.
+The bucket holds at most `B` tokens. Over duration `d`, it refills at most `r × d`, discarding excess above `B`.
 
-Với cùng một key và cost tính bằng đơn vị token, tổng cost được admission trong bất kỳ khoảng đo có độ dài T không vượt:
+For the same key and cost measured in token units, total admitted cost over any measurement interval of length `T` never exceeds:
 
 ```text
 admittedCost <= B + r * T
 ```
 
-Đây là một giới hạn trên; không phải cam kết mọi lượt chạy sẽ dùng hết ngân sách. Với cost nguyên, phải tính chính xác phần token cần thiết thay vì làm tròn lên.
+This is an upper bound, not a promise that every run consumes the full budget. With integer costs, calculate required fractional tokens accurately rather than rounding up.
 
-Quan hệ mạnh hơn cho mô hình tuần tự:
+Stronger relation for a sequential model:
 
 ```text
 tokensBefore = min(B, tokensPrevious + r * elapsed)
 
-nếu cost <= tokensBefore:
+if cost <= tokensBefore:
     ADMITTED
     tokensAfter = tokensBefore - cost
-ngược lại:
+else:
     DENIED
     tokensAfter = tokensBefore
 ```
 
-Một request bị từ chối không trừ cost, nhưng token vẫn có thể tăng do thời gian trôi và timestamp nội bộ có thể thay đổi. Vì vậy không assert toàn bộ trạng thái limiter giống hệt trước request.
+A denied request does not subtract cost, yet tokens may still rise due to elapsed time and internal timestamps may update. Therefore, do not assert the full limiter state looks identical to before the request.
 
-### 3.2. Fixed window và sliding window
+### 3.2. Fixed Window and Sliding Window
 
-Với fixed window, ngân sách tính trong từng cửa sổ cố định. Gần ranh giới, một burst cuối cửa sổ rồi burst đầu cửa sổ tiếp có thể tạo nhiều request trong một khoảng ngắn mà vẫn đúng thuật toán.
+In fixed windows, budgets are scoped to discrete windows. Near a boundary, a burst at the end of one window plus a burst at the start of the next can admit many requests over a short span while still obeying the algorithm.
 
-Với sliding window, giới hạn gắn với cửa sổ trượt theo thời gian; cách thực hiện có thể chính xác hoặc xấp xỉ.
+In sliding windows, limits track a moving time window; implementations may be exact or approximate.
 
-Không lấy `B + r * T` của token bucket làm oracle cho fixed window. Cũng không gán cho một sliding counter xấp xỉ cam kết chính xác mà implementation không cung cấp. Sai số cho phép phải có trong thiết kế trước lượt thử.
+Do not apply the token bucket bound `B + r * T` as an oracle for fixed windows. Nor should you impose exact-window guarantees onto an approximate sliding counter that makes no such promise. Permissible error margins must be defined in design prior to testing.
 
-### 3.3. Những invariant ngoài phép đếm
+### 3.3. Invariants Beyond Counting
 
 ```text
-Key và cost được xác định theo danh tính và quy tắc server.
+Key and cost are determined by server identity and rules.
 
-Request bị limiter từ chối không tạo job hoặc tác dụng phụ nghiệp vụ mới.
+Limiter-rejected requests create no new jobs or business side effects.
 
-Request được admission vẫn phải qua quyền theo object và state machine.
+Admitted requests must still pass object-level authorization and state machines.
 
-Replay không tạo hiệu lực nghiệp vụ trùng.
+Replays produce no duplicate business effects.
 
-Các scope độc lập không chia sẻ nhầm trạng thái.
+Independent scopes never accidentally share state.
 ```
 
-Nếu có giới hạn phân cấp theo principal và tenant, một attempt chỉ được coi là admission khi đáp ứng chính sách kết hợp. Phải nói rõ việc thất bại ở một tầng có được tính chi phí ở tầng khác không; không tự mặc định mọi triển khai đều hoàn nguyên tất cả counter.
+With hierarchical limits across principal and tenant, an attempt is admitted only when it satisfies the combined policy. Clarify whether failing at one tier still consumes budget at another tier; never assume all implementations roll back every counter.
 
-## 4. Fixture, clock và điều kiện môi trường
+## 4. Fixtures, Clocks, and Environmental Conditions
 
-### 4.1. Dữ liệu cần chuẩn bị
+### 4.1. Data to Prepare
 
-- Principal A và B cùng tenant T1; principal C thuộc tenant T2.
-- Report thuộc đúng phạm vi mỗi caller và một report caller không có quyền.
-- Key limiter mới hoặc trạng thái ban đầu đã biết.
-- Idempotency key riêng cho operation mới, key giữ nguyên cho replay.
-- Quyền quan sát quyết định admission, job, outbox và adapter xuất dữ liệu.
-- Cấu hình limiter, số replica và giới hạn các lớp phía trước.
+- Principals A and B in tenant T1; principal C in tenant T2.
+- Reports within each caller's authorized scope plus one unauthorized report.
+- Fresh limiter keys or known initial states.
+- Distinct idempotency keys for new operations, preserved keys for replays.
+- Observability into admission decisions, jobs, outbox, and export adapters.
+- Limiter configuration, replica count, and limits of upstream layers.
 
-Không để nhiều bài test vô tình dùng chung bucket rồi làm sai giả định “ban đầu đầy”. Nếu quota hay concurrency limit có thể chặn endpoint trước limiter đang xét, cần biết và ghi rõ điều đó.
+Avoid letting multiple tests accidentally share a bucket and violate the "initially full" assumption. If quotas or concurrency limits can block the endpoint ahead of the limiter under test, know and document that interaction.
 
-### 4.2. Hai cách kiểm soát thời gian
+### 4.2. Two Ways to Control Time
 
-**Test thuật toán với clock điều khiển được:** phù hợp kiểm tra đúng số token, ranh giới và làm tròn. Đây là nơi có thể đóng băng refill để kiểm tra chính xác B lần admission ban đầu.
+**Algorithm tests with controllable clocks:** suited to checking exact token counts, boundaries, and rounding. Here you can freeze refill to verify exactly `B` initial admissions.
 
-**Load test với thời gian thực:** phù hợp đánh giá distributed state, contention và độ trễ. Cần mốc quyết định đáng tin cậy hoặc oracle bảo thủ; không giả định request gửi gần nhau đều được xử lý tại cùng thời điểm.
+**Load tests in real time:** suited to evaluating distributed state, contention, and latency. Require reliable decision timestamps or conservative oracles; never assume requests sent close together are processed at the same instant.
 
-Chỉ đổi clock của generator không đổi clock của server hoặc kho trạng thái. Clock test phải được đưa vào đúng thành phần sử dụng nó.
+Changing only the generator's clock does not change the server's or state store's clock. Inject test clocks into the exact components that read time.
 
-### 4.3. Kiểm tra baseline
+### 4.3. Baseline Verification
 
-Ở tải thấp, xác nhận:
+At low load, confirm:
 
-1. Caller hợp lệ có thể tạo một job.
-2. Caller không có quyền không xuất được report.
-3. Replay trả về operation cũ mà không tạo job thứ hai.
-4. Sự kiện admission có scope và cost dự kiến.
+1. An authorized caller can create one job.
+2. An unauthorized caller cannot export the report.
+3. A replay returns the existing operation without creating a second job.
+4. Admission events carry expected scope and cost.
 
-Nếu baseline sai vì token đăng nhập hết hạn, report không tồn tại hoặc payload không hợp lệ, chưa thể đánh giá cơ chế giới hạn tải.
+If baseline fails due to expired login tokens, missing reports, or invalid payloads, you cannot yet evaluate rate-limiting behavior.
 
-## 5. Ma trận kịch bản tải
+## 5. Load Scenario Matrix
 
-Các kịch bản dưới cần fixture riêng hoặc trạng thái bucket được kiểm soát, không dùng nối tiếp rồi giả định mỗi lần đều bắt đầu đầy.
+The scenarios below need isolated fixtures or controlled bucket state; do not run them sequentially on the same bucket assuming each starts full.
 
-| Kịch bản | Cách tạo tải | Điều cần chứng minh |
+| Scenario | How Load Is Generated | What Must Be Proven |
 |---|---|---|
-| Burst đầu bucket đầy | Nhiều attempt gần nhau trên một key | Tổng admission đúng ngân sách và refill thực tế |
-| Tải duy trì dưới tốc độ cấp lại | Dòng request đủ chậm, payload hợp lệ | Không từ chối sai khi có token và không có giới hạn khác |
-| Tải duy trì vượt tốc độ cấp lại | Giữ nhu cầu đến lớn hơn r | Hạn mức được giữ, độ trễ và lượng từ chối được quan sát |
-| Nhiều principal cùng tenant | A và B dùng report hợp lệ | Scope cá nhân không trộn; quota tenant hoạt động theo cấu hình |
-| Nhiều tenant | T1 và T2 có tải khác nhau | Không nhầm ngân sách hoặc rò dữ liệu giữa tenant |
-| Cùng operation gửi lại | Cùng key idempotency | Attempt được tính theo hợp đồng, job không nhân đôi |
-| Đổi key liên tục | Một principal, nhiều operation key | Không làm mới bucket của principal |
-| Nhiều replica | Cùng key đi qua nhiều instance | Không cấp dư do mỗi process tự có ngân sách đầy |
-| Cost khác nhau | Request hợp lệ có chi phí do server tính | Không đếm số request thay cho tổng cost |
-| Kho trạng thái lỗi | Chậm, timeout, mất kết nối có kiểm soát | Fallback đúng chính sách, không bỏ qua quyền/nghiệp vụ |
-| Phục hồi sau overload | Dừng đỉnh tải, tiếp tục probe hợp lệ | Hàng đợi giảm, token hồi phục và service tiếp tục hoạt động |
+| Initial burst on full bucket | Many attempts close together on one key | Total admissions match budget plus actual refill |
+| Sustained load below refill rate | Steady requests slow enough, valid payload | No false rejections when tokens exist and no other limit blocks |
+| Sustained load above refill rate | Demand kept above `r` | Limit holds; latency and rejection volume observed |
+| Multiple principals in same tenant | A and B using valid reports | Individual scopes stay isolated; tenant quota behaves per config |
+| Multiple tenants | T1 and T2 with differing loads | No budget mixing or cross-tenant data leakage |
+| Same operation retried | Same idempotency key | Attempts charged per contract; jobs not duplicated |
+| Rotating keys continuously | One principal, many operation keys | Does not refresh the principal's bucket |
+| Multiple replicas | Same key routed across instances | No over-grants from per-process full budgets |
+| Variable costs | Valid requests with server-computed costs | Does not count request count instead of total cost |
+| State-store faults | Controlled slowness, timeouts, disconnects | Fallback obeys policy without skipping auth/business rules |
+| Post-overload recovery | Stop peak load, continue valid probes | Queues drain, tokens refill, service continues operating |
 
-### 5.1. Burst không có nghĩa thời gian bằng không
+### 5.1. A Burst Does Not Mean Zero Elapsed Time
 
-Với B = 20, r = 5 và request cost 1, không thể kết luận “trên 20 admission là lỗi” nếu đợt burst thực sự kéo dài nhiều giây.
+With `B = 20`, `r = 5`, and `cost = 1`, you cannot conclude "more than 20 admissions is a bug" if the burst actually spanned several seconds.
 
-Muốn kiểm tra đúng 20 admission ban đầu, dùng clock đóng băng hoặc cấu hình refill bằng 0 trong một test thuật toán được xác định rõ. Muốn kiểm tra load thực, dùng khoảng thời gian quyết định và tính phần refill.
+To test exact initial `20` admissions, freeze the clock or set refill to `0` in an explicit algorithm test. To test under real load, use the decision interval and include refill.
 
-Một bài test dùng thời gian thực vẫn cần có khả năng phát hiện race cấp quá mức; chỉ cần oracle phản ánh thời gian thực, không tùy ý nới số token sau khi thấy kết quả.
+A real-time test must still be able to detect over-grant races; just ensure the oracle reflects real elapsed time rather than loosening token bounds after seeing results.
 
-### 5.2. Tải thấp cũng quan trọng
+### 5.2. Low Load Matters Too
 
-Một limiter từ chối toàn bộ request có thể giữ giới hạn trên nhưng không thực hiện đúng chức năng. Kiểm tra attempt hợp lệ khi bucket đầy và không có lớp chặn khác phải được nhận.
+A limiter that rejects every request satisfies the upper bound yet fails its core function. Verify valid attempts on a full bucket without upstream blocks are admitted.
 
-Với cost khác nhau, token còn 3 có thể nhận cost 2 nhưng chưa nhận cost 4. Không coi mọi từ chối là sai chỉ vì bucket không bằng 0.
+With variable costs, 3 remaining tokens can admit a cost-2 request while denying a cost-4 request. Do not treat every rejection as wrong simply because remaining tokens are non-zero.
 
-### 5.3. Không trộn kiểm tra fairness vào cam kết chưa có
+### 5.3. Do Not Mix Unpromised Fairness Checks into Expectations
 
-Rate limit tổng theo tenant không tự đảm bảo mỗi principal được một phần công bằng. Một principal ồn có thể dùng phần lớn ngân sách chung nếu không có cơ chế phân chia.
+An aggregate per-tenant rate limit does not automatically guarantee each principal gets a fair share. One noisy principal can consume most of a shared budget unless partitioning exists.
 
-Nếu sản phẩm yêu cầu mỗi principal có ngân sách riêng hoặc dung lượng tối thiểu, phải có mô hình đó và phép thử noisy neighbor. Không đánh giá FIFO hoặc chia đều chỉ từ thứ tự gửi ở client.
+If the product promises per-principal budgets or minimum guarantees, model that explicitly and run noisy-neighbor tests. Do not judge FIFO or equal sharing purely from client send order.
 
-## 6. Phát tải và ghi nhận kết quả
+## 6. Generating Load and Recording Results
 
-### 6.1. Tách số liệu của generator
+### 6.1. Separate Generator Counts
 
-Ghi riêng:
+Record separately:
 
 ```text
-scheduled = số attempt kế hoạch đến hạn
-started = số attempt thực sự được bắt đầu
-notStarted = phần không phát được theo chính sách lập lịch
-httpResponses = attempt có response quan sát được
-transportFailures = attempt kết thúc bằng lỗi truyền tải
+scheduled = attempts whose schedule time arrived
+started = attempts actually launched
+notStarted = attempts skipped per scheduling policy
+httpResponses = attempts with observed responses
+transportFailures = attempts ending in transport errors
 ```
 
-Khi lịch đóng, không còn phần việc chờ và mọi lời gọi phía client đã kết thúc:
+Once the schedule closes, pending queue clears, and all client calls complete:
 
 ```text
 scheduled = started + notStarted
 started = httpResponses + transportFailures
 ```
 
-Các đẳng thức này không xác định bao nhiêu attempt được limiter nhận hoặc bao nhiêu job đã commit. Request timeout có thể đã tạo hiệu lực.
+These identities do not tell you how many attempts the limiter admitted or how many jobs committed. Timed-out requests may still have created effects.
 
-### 6.2. Mô hình đóng và mô hình mở
+### 6.2. Closed Model vs. Open Model
 
-Mô hình đóng giữ tối đa W request đang chạy rồi phát request mới khi có tác vụ kết thúc. Khi server chậm, tốc độ đến tự giảm; hữu ích cho đo mức cạnh tranh có giới hạn nhưng có thể che nhu cầu tăng cao.
+A closed model keeps at most `W` requests in flight and launches a new one when one completes. When the server slows down, arrival rate drops naturally; useful for bounded contention, though it can mask surging demand.
 
-Mô hình mở phát theo lịch đến độc lập, trong giới hạn của generator. Cần ghi scheduler lag, backlog hoặc attempt bị bỏ. Đừng tích lũy backlog vô hạn rồi gọi đó là đã tạo đúng tải mục tiêu.
+An open model dispatches on an independent arrival schedule within generator limits. Record scheduler lag, backlog, or dropped attempts. Never build an unbounded backlog and claim you sustained the target load.
 
-Với cả hai, đặt giới hạn in-flight, tổng thời gian, request timeout và ngân sách retry. Đo CPU, connection và lỗi generator để không nhầm máy phát tải nghẽn với server có khả năng giới hạn tốt.
+For both, set in-flight caps, total duration, request timeouts, and retry budgets. Monitor generator CPU, connections, and errors so a bottlenecked generator is never mistaken for a well-limiting server.
 
-### 6.3. Pseudocode cho một lượt thử
+### 6.3. Pseudocode for a Test Run
 
 ```text
-chuẩn bị scope và trạng thái bucket đã biết
-chuẩn bị danh tính, operation key và payload
-bắt đầu quan sát quyết định limiter và hiệu lực nghiệp vụ
+prepare scope and known initial bucket state
+prepare identities, operation keys, and payloads
+start observing limiter decisions and business effects
 
-theo lịch cấu hình:
-    nếu còn ngân sách tài nguyên:
-        bắt đầu attempt, ghi attemptId và thời gian
-    ngược lại:
-        ghi notStarted hoặc backlog theo chính sách
+per configured schedule:
+    if resource budget allows:
+        start attempt, record attemptId and timestamp
+    else:
+        record notStarted or backlog per policy
 
-với mỗi attempt kết thúc:
-    lưu response hoặc exception
-    giữ operation key nếu retry cùng ý định
-    chỉ retry khi hợp đồng và ngân sách cho phép
+as each attempt completes:
+    save response or exception
+    preserve operation key if retrying same intent
+    retry only when contract and budget permit
 
-dừng tạo attempt mới
-thu tác vụ còn lại
-đối soát request/operation chưa rõ hiệu lực
-chờ công việc thuộc fixture kết thúc trong deadline
-đọc snapshot và kiểm tra oracle
+stop launching new attempts
+collect remaining tasks
+reconcile requests/operations with unknown effects
+wait for fixture work to complete within deadline
+read snapshot and evaluate oracle
 ```
 
-Hủy future chỉ yêu cầu hủy phía client; không chứng minh server đã dừng. Không cleanup dữ liệu rồi để request cũ có thể commit vào fixture tái dùng.
+Cancelling a future requests cancellation client-side only; it does not prove the server stopped. Do not clean up data while old requests might still commit into a reused fixture.
 
-### 6.4. Retry không được làm sai tải
+### 6.4. Retries Must Not Distort Load Accounting
 
-Ghi lượt gốc và lượt phát sinh riêng. Một request bị 429 rồi retry ngay liên tục có thể tạo retry storm, làm phép đo khác hoàn toàn nhu cầu ban đầu.
+Track original and retry attempts separately. Retrying immediately in a tight loop after `429` can trigger a retry storm, making actual load diverge completely from initial demand.
 
-Nếu response cung cấp thời gian chờ, kiểm tra thông tin đó theo hợp đồng và dùng chính sách retry phù hợp. Không kỳ vọng mọi request retry đúng lúc đều được nhận nếu nhiều caller vẫn tranh cùng ngân sách.
+If responses return wait hints, validate them per contract and obey an appropriate retry policy. Do not expect every timely retry to succeed if many callers contend for the same budget.
 
-## 7. Oracle cho quyết định admission
+## 7. Oracle for Admission Decisions
 
-### 7.1. Không lấy HTTP 2xx làm số admission
+### 7.1. Do Not Treat HTTP 2xx as Admission Count
 
-Theo hợp đồng mẫu, attempt có thể:
+Under the sample contract, an attempt may be:
 
-1. Được limiter nhận và tạo job.
-2. Được limiter nhận nhưng bị business validation từ chối.
-3. Được limiter nhận nhưng gặp lỗi sau đó.
-4. Bị limiter từ chối.
-5. Chưa tới limiter vì bị một lớp khác chặn.
+1. Admitted by the limiter and create a job.
+2. Admitted by the limiter then rejected by business validation.
+3. Admitted by the limiter then hit a downstream error.
+4. Denied by the limiter.
+5. Blocked before reaching the limiter by another layer.
 
-Nhóm 1, 2 và 3 đều đã dùng ngân sách ở ranh giới đang xét. Replay cũng dùng ngân sách nếu đi qua limiter theo chính sách này.
+Groups 1, 2, and 3 all consumed budget at the boundary under test. Replays also consume budget if routed through the limiter under this policy.
 
-Cần dữ liệu quyết định hoặc tín hiệu tương đương từ chính lớp limiter. Metric lấy mẫu hay log có thể rơi bản ghi không đủ làm sổ cái chính xác nếu không có cơ chế đối soát.
+Obtain decision data or equivalent signals directly from the limiter layer. Sampled metrics or drop-prone logs cannot serve as an exact ledger without reconciliation.
 
-### 7.2. Dùng mốc thời gian ở đúng ranh giới
+### 7.2. Use Timestamps at the Right Boundary
 
-Để kiểm tra envelope token bucket, cần tổng cost admission cùng khoảng thời gian chứa các quyết định đó, trên cùng key.
+To check the token bucket envelope, take total admitted cost alongside the time span covering those decisions on the same key.
 
-Nếu chỉ có thời gian client, có thể dùng khoảng bảo thủ từ trước lần gửi đầu tới sau lần nhận kết quả cuối cho tập request đã hoàn tất. Khoảng này thường dài hơn khoảng quyết định thực, nên giới hạn trên lỏng hơn.
+If only client timestamps exist, use a conservative span from before the first send until after the last observed result for completed requests. That span is wider than the actual decision window, giving a looser upper bound.
 
-Nếu tập admission đã biết vẫn vượt giới hạn bảo thủ đó, có bằng chứng vi phạm với các giả định phù hợp. Nếu không vượt, chưa chứng minh mọi quyết định đều chính xác, nhất là khi còn request chưa rõ.
+If known admissions still exceed even that conservative bound, you have violation evidence under the assumptions. Staying below it does not prove every decision was exact, especially while unknowns remain.
 
-Không dựng một thứ tự chính xác bằng timestamp từ nhiều máy chưa được đồng bộ. Với kiểm tra nhỏ có điều phối, dùng clock điều khiển được và thứ tự quyết định của authority phù hợp.
+Never establish exact ordering from timestamps across unsynchronized machines. For small coordinated checks, use controllable clocks and authoritative decision ordering.
 
-### 7.3. Kiểm tra nhiều đoạn, không chỉ tổng cuối
+### 7.3. Check Multiple Windows, Not Only the Final Total
 
-Một lượt dài có thể vượt burst ở đầu rồi từ chối quá lâu phía sau, khiến tổng toàn lượt vẫn dưới `B + r * T`.
+A long run could over-admit during an early burst and over-deny later, keeping the full-run sum below `B + r * T`.
 
-Trên trace có mốc đáng tin cậy, kiểm tra các đoạn liên quan:
+On traces with reliable timestamps, check relevant slices:
 
-- Burst đầu.
-- Đoạn quanh lúc token cạn.
-- Đoạn sau khi refill.
-- Đoạn khi replica hoặc kho trạng thái thay đổi.
+- Initial burst.
+- Window around token exhaustion.
+- Post-refill window.
+- Windows when replicas or the state store change.
 
-Với trace nhỏ, có thể kiểm tra các khoảng giữa những quyết định admission. Với test thuật toán tuần tự, chạy model trên cả admission lẫn denial để phát hiện cả cấp dư và từ chối sai.
+On small traces, check intervals between admission decisions. In sequential algorithm tests, step the model across both admissions and denials to catch both over-grants and false denials.
 
-Giới hạn envelope là điều kiện cần; một mình nó không chứng minh đúng toàn bộ quyết định hoặc quyền theo scope.
+The envelope bound is a necessary condition; alone it does not prove every decision or scope authorization was right.
 
-### 7.4. Cost phải do oracle xác định được
+### 7.4. Cost Must Be Determinable by the Oracle
 
-Nếu export lớn có cost 10 và export nhỏ cost 1, 10 request không thể được coi là 10 đơn vị mà không xem payload và chính sách server.
+If large exports cost 10 and small exports cost 1, 10 requests cannot be treated as 10 units without inspecting payloads and server rules.
 
-Kiểm tra caller không thể gửi `cost = 0`, quantity âm hoặc chia đổi tên route để giảm cost ngoài chính sách. Dữ liệu client có thể là đầu vào cho tính cost, nhưng kết quả phải được server xác định và kiểm tra miền giá trị.
+Verify callers cannot send `cost = 0`, negative quantities, or altered route spellings to cut cost illicitly. Client data may feed cost calculation, yet final cost must be server-determined and range-checked.
 
-Một request có cost lớn hơn B sẽ không đủ token dù chờ bao lâu trong token bucket cơ sở. API cần xử lý theo hợp đồng, không báo một thời gian chờ hữu hạn như thể refill có thể vượt capacity.
+A request whose cost exceeds `B` will never accumulate enough tokens in a basic token bucket no matter how long it waits. The API must handle this per contract instead of reporting a finite wait time as if refill could exceed capacity.
 
-## 8. Ví dụ Java: model token bucket dùng số chính xác
+## 8. Java Example: Exact-Arithmetic Token Bucket Model
 
-Đoạn Java 17 sau là oracle tuần tự cho B và r nguyên, cost nguyên. Model không xử lý đồng thời và không phải limiter production phân tán.
+The Java 17 snippet below is a sequential oracle for integer `B`, `r`, and cost. It is not concurrent and is not a distributed production limiter.
 
-Để giữ phần token lẻ, một token được biểu diễn bằng 1.000.000.000 credit. Với r token/giây và d nanosecond, số credit được cấp lại là r × d. Dùng số nguyên lớn tránh overflow và tránh làm tròn lặp khiến token bị tạo thêm hoặc mất đi.
+To preserve fractional tokens, one token equals 1,000,000,000 credits. At `r` tokens/sec over `d` nanoseconds, credited refill is `r × d`. Using `BigInteger` prevents overflow and repeated rounding drift that could mint or lose tokens.
 
 ```java
 import java.math.BigInteger;
@@ -393,9 +393,9 @@ final class TokenBucketModel {
 }
 ```
 
-`nowNanos` trong model là thời gian logic không âm và không giảm, không phải giá trị thô tùy ý từ mọi máy. Khi dùng clock thực, adapter phải xác định gốc và miền biểu diễn phù hợp.
+`nowNanos` in the model is non-negative, non-decreasing logical time, not arbitrary raw timestamps from random machines. With real clocks, an adapter must establish a clean epoch and domain.
 
-Một chuỗi kiểm tra nhỏ:
+A small verification sequence:
 
 ```text
 B = 2, r = 1, initial time = 0
@@ -403,378 +403,378 @@ B = 2, r = 1, initial time = 0
 time 0:             cost 1 -> ADMITTED
 time 0:             cost 1 -> ADMITTED
 time 0:             cost 1 -> DENIED
-time 500.000.000:   cost 1 -> DENIED, giữ 0,5 token
-time 1.000.000.000: cost 1 -> ADMITTED
-time 1.000.000.000: cost 1 -> DENIED
+time 500,000,000:   cost 1 -> DENIED, retains 0.5 token
+time 1,000,000,000: cost 1 -> ADMITTED
+time 1,000,000,000: cost 1 -> DENIED
 ```
 
-Chuỗi này phát hiện cách làm tròn mỗi lần refill gây mất phần lẻ hoặc cấp dư. Với rate dạng phân số, lịch refill rời rạc hoặc thuật toán xấp xỉ, cần model đúng hợp đồng thay vì ép implementation giống đoạn mã.
+This sequence catches per-refill rounding that drops fractions or over-credits. For fractional rates, discrete refill schedules, or approximate algorithms, model the exact contract rather than forcing implementations to match this snippet.
 
-Giữ model độc lập với hàm tính token của production. Nếu cả oracle lẫn limiter gọi cùng hàm sai, test có thể xác nhận lại cùng lỗi.
+Keep the oracle independent of production's token math. If both oracle and limiter call the same buggy helper, tests simply validate the bug.
 
-## 9. Nhiều replica, clock và vòng đời trạng thái
+## 9. Multiple Replicas, Clocks, and State Lifecycle
 
-### 9.1. Ngân sách chung không được tự nhân theo replica
+### 9.1. Shared Budgets Must Not Multiply by Replica Count
 
-Với scope toàn service, B = 20 không có nghĩa mỗi replica được tự cấp 20 rồi cộng kết quả. Nếu ba instance đều giữ bucket đầy riêng, một principal có thể nhận nhiều hơn ngân sách chung.
+For a service-wide scope, `B = 20` does not mean each replica grants 20 independently and sums them up. If three instances each hold their own full bucket, a principal can receive multiples of the shared budget.
 
-Kiểm tra:
+Verify:
 
-- Cùng một key thực sự được routing tới nhiều instance.
-- Cơ chế cập nhật state phối hợp đúng khi có cạnh tranh.
-- Đọc token, xét điều kiện và trừ cost không bị tách thành các bước có thể ghi đè lẫn nhau.
-- Retry sau lỗi cập nhật không tự làm mới bucket.
+- The same key genuinely routes across multiple instances.
+- State updates coordinate properly under contention.
+- Reading tokens, checking eligibility, and subtracting cost are not split into race-prone steps that overwrite one another.
+- Retries after update errors do not reset the bucket.
 
-Một kiến trúc chia trước ngân sách cho replica có thể hợp lệ nếu tổng phần được cấp và phần cấp lại giữ đúng cam kết. Khi đó test theo mô hình phân bổ đó, không mặc định mọi limiter đều phải có một counter vật lý duy nhất.
+Pre-partitioning budgets across replicas can be valid if total grants and refills uphold the commitment. In that case, test against that allocation model rather than assuming every limiter must share one physical counter.
 
-Sticky session có thể làm test đi mãi vào một instance. Số replica cấu hình không chứng minh load đã kiểm tra coordination giữa chúng.
+Sticky sessions can route a test to a single instance indefinitely. Simply configuring multiple replicas does not prove load exercised cross-instance coordination.
 
-### 9.2. Restart, eviction và TTL
+### 9.2. Restarts, Eviction, and TTL
 
-Những sự kiện cần tạo áp lực:
+Events to stress-test:
 
-- Restart instance sau khi bucket gần cạn.
-- Key bị hết hạn.
-- Kho cache đẩy key ra do áp lực bộ nhớ.
-- Chuyển shard hoặc đổi node lưu state.
+- Instance restarts right after a bucket nears exhaustion.
+- Key expirations.
+- Cache evictions under memory pressure.
+- Shard rebalancing or state-node failover.
 
-Nếu quên state rồi khởi tạo lại bucket đầy quá sớm, caller nhận thêm token ngoài chính sách. TTL phải phù hợp với ngữ nghĩa; trong token bucket cơ sở, việc quên state chỉ tương đương bucket đầy khi đã đủ thời gian hồi đầy theo mô hình.
+Forgetting state and reinitializing a full bucket too early grants extra tokens beyond policy. TTL must fit the semantics; in a basic token bucket, dropping state matches a full bucket only after enough time has elapsed to refill fully.
 
-Nếu thiết kế chấp nhận mất state và cho thêm burst trong một số tình huống, đó là nới cam kết cần được mô tả, đo và đánh giá riêng. Không gọi một đợt như vậy là tuân thủ giới hạn nghiêm ngặt ban đầu.
+If the design accepts state loss and extra burst in certain failure modes, treat that as a relaxed guarantee to document, measure, and evaluate separately. Do not call such a run compliant with strict baseline limits.
 
-### 9.3. Clock không đồng nhất
+### 9.3. Non-Uniform Clocks
 
-Nếu các node tự dùng clock khác nhau để refill cùng bucket, bước nhảy tiến có thể cấp dư còn bước nhảy lùi có thể chặn quá lâu.
+If nodes use separate clocks to refill the same bucket, forward jumps can over-grant while backward jumps can block too long.
 
-Test cần biết authority thời gian nằm ở đâu và hành vi khi timestamp không tăng. Với hệ phân tán, không trộn timestamp từ các nguồn khác nhau rồi chạy model như một clock đơn.
+Tests must identify where time authority lives and how non-monotonic timestamps are handled. In distributed systems, never feed mixed-source timestamps into a single-clock model.
 
-Đối với fixed window, thử trước, đúng và sau ranh giới cửa sổ. Đối với token bucket, thử khoảng refill nhỏ liên tiếp, idle dài và refill chạm capacity. Các phép thử này thuộc tính đúng của thuật toán; load test kiểm tra chúng khi có contention và biến động môi trường.
+For fixed windows, test before, on, and after window boundaries. For token buckets, test rapid tiny refill steps, long idle gaps, and refills hitting capacity. Those checks verify algorithm correctness; load tests validate them under contention and environmental jitter.
 
-### 9.4. Đổi cấu hình khi đang chạy
+### 9.4. Runtime Config Changes
 
-Nếu B hoặc r thay đổi, mô hình phải nói rõ:
+If `B` or `r` changes dynamically, the model must specify:
 
-- Token hiện có được giữ, cắt xuống hay quy đổi thế nào?
-- Cấu hình mới có hiệu lực từ mốc nào?
-- Các replica có cùng một phiên bản chính sách không?
-- Hạ hạn mức có vô tình làm đầy bucket không?
+- How existing tokens are preserved, capped, or converted.
+- When the new config takes effect.
+- Whether replicas share one policy version.
+- Whether lowering limits accidentally refills buckets.
 
-Không dùng cấu hình cuối lượt thử để giải thích mọi quyết định trước đó. Lưu phiên bản chính sách và mốc thay đổi trong trace.
+Do not use end-of-run configuration to judge earlier decisions. Record policy versions and change timestamps in traces.
 
-## 10. Lỗi kho trạng thái và cơ chế fallback
+## 10. State Store Failures and Fallback Mechanisms
 
-### 10.1. Phân biệt hết ngân sách với không quyết định được
+### 10.1. Distinguish Budget Exhaustion from Inability to Decide
 
-Kho state timeout không đồng nghĩa principal đã hết token. API có thể trả lỗi tạm thời khác với 429 theo hợp đồng. Nếu mọi lỗi store đều biến thành RATE_LIMITED, caller và báo cáo khó biết hệ thống thực sự đã ra quyết định gì.
+A state-store timeout does not mean the principal ran out of tokens. The API may return a different transient error than `429` per contract. Turning every store error into `RATE_LIMITED` obscures what the system actually decided.
 
-Mô phỏng riêng:
+Separately simulate:
 
-- Timeout trước khi cập nhật state.
-- Cập nhật đã thành công nhưng response từ store bị mất.
-- Một phần node không truy cập được state.
-- Store phục hồi sau một giai đoạn lỗi.
+- Timeout before updating state.
+- Update succeeded while store response was lost.
+- Partial node failure reaching state.
+- Store recovery after an outage window.
 
-Không mặc định retry lại phép trừ là vô hại. Theo thiết kế, một attempt có thể cần định danh quyết định hoặc cách giải quyết kết quả chưa rõ; oracle phải biết việc đó được xử lý thế nào.
+Do not assume retrying a decrement is harmless. Depending on design, an attempt may require a decision ID or undetermined-outcome resolution; the oracle must reflect how that is handled.
 
-### 10.2. Fallback là một phần hợp đồng
+### 10.2. Fallback Is Part of the Contract
 
-Các khả năng gồm:
+Options include:
 
-- Từ chối khi không thể quyết định admission.
-- Chờ trong một deadline có giới hạn.
-- Dùng ngân sách dự phòng được cấp rõ.
-- Cho qua trong phạm vi đã được sản phẩm chấp nhận.
+- Reject when admission cannot be decided.
+- Wait up to a bounded deadline.
+- Use an explicitly provisioned fallback budget.
+- Fail open within product-accepted limits.
 
-Mỗi lựa chọn tạo kỳ vọng khác nhau. Nếu cho qua khi lỗi, tách số quyết định bypass/fallback khỏi admission bình thường và ghi rõ ngân sách hoặc giới hạn được áp dụng. Không áp công thức token bucket bình thường rồi bỏ qua phần vượt vì “đang fallback”.
+Each choice yields different expectations. When failing open during faults, separate bypass/fallback decisions from normal admissions and specify applicable budgets or limits. Never apply normal token-bucket math and hand-wave overruns away as "fallback."
 
-Giới hạn vẫn cần quan sát được trong các chế độ dự phòng mà thiết kế cam kết. Một local fallback trên mỗi replica có thể tiếp tục nhân burst nếu không có chính sách tổng.
+Limits must still be observable in promised fallback modes. Per-replica local fallbacks can multiply bursts if no aggregate policy exists.
 
-### 10.3. Không bỏ qua quy tắc nghiệp vụ khi limiter lỗi
+### 10.3. Never Skip Business Rules When the Limiter Fails
 
-Dù fallback cho request đi tiếp, các kiểm tra sau vẫn phải hoạt động:
+Even if fallback lets a request proceed, these checks must still hold:
 
-- Quyền xuất report của caller.
-- Điều kiện dữ liệu đã được duyệt nếu nghiệp vụ yêu cầu.
-- Giới hạn quota theo kỳ.
-- State machine của operation.
-- Idempotency và tính nguyên tử khi tạo job/outbox.
+- Caller's authorization to export the report.
+- Approved data preconditions if required by business rules.
+- Per-period business quotas.
+- Operation state machine.
+- Idempotency and atomicity of job/outbox creation.
 
-Cho phép qua rate limiter không phải cấp vai trò mới hoặc cho xuất dữ liệu của tenant khác. Kịch bản lỗi store nên có cả caller hợp lệ và request nhắm object không được phép.
+Bypassing a rate limiter never grants new roles or cross-tenant data exports. Store-fault scenarios should mix authorized callers with requests targeting unauthorized objects.
 
-### 10.4. Phục hồi không được gây burst ngoài hợp đồng
+### 10.4. Recovery Must Not Trigger Out-of-Contract Bursts
 
-Khi store trở lại, kiểm tra state không bị thay thế bằng nhiều bucket đầy hoặc cộng hai lần ngân sách dự phòng. Đối soát operation đã được nhận trong fallback, worker còn chạy và số job thực tế.
+When the store returns, verify state is not overwritten by fresh full buckets or double-credited fallback budgets. Reconcile operations admitted during fallback, active workers, and actual jobs.
 
-Nếu kiến trúc không hỗ trợ hợp nhất chính xác state dự phòng, báo giới hạn bảo đảm thực tế. Đừng báo PASS cho một cam kết nghiêm ngặt hơn khả năng thiết kế.
+If the architecture cannot accurately merge fallback state, report the real guarantee bounds. Never report `PASS` against a stricter guarantee than the design can uphold.
 
-## 11. Ví dụ đối soát một lượt tải
+## 11. Example Reconciliation of a Load Run
 
-Giả sử bucket ban đầu đầy, B = 20, r = 5 token/giây, cost = 1. Các quyết định trong ví dụ thuộc cùng key, trong khoảng thời gian authority dài 10 giây. Mọi operation key đều mới; không có replay trong lượt này.
+Suppose the bucket starts full with `B = 20`, `r = 5` tokens/sec, and `cost = 1`. All decisions in this example share one key over a 10-second authoritative interval. Every operation key is new; no replays occur in this run.
 
-Giới hạn trên cho tổng cost admission:
+Upper bound on total admitted cost:
 
 ```text
-20 + 5 * 10 = 70 đơn vị
+20 + 5 * 10 = 70 units
 ```
 
-### 11.1. Số liệu generator
+### 11.1. Generator Numbers
 
-| Quan sát | Số lượng |
+| Observation | Count |
 |---|---:|
-| Attempt đến hạn theo lịch | 500 |
-| Attempt thực sự bắt đầu | 480 |
-| Attempt không phát được theo chính sách | 20 |
+| Attempts due per schedule | 500 |
+| Attempts actually started | 480 |
+| Attempts skipped per policy | 20 |
 | HTTP 202 | 65 |
-| HTTP 400 do điều kiện nghiệp vụ sau limiter | 1 |
+| HTTP 400 from post-limiter business validation | 1 |
 | HTTP 500 | 1 |
 | HTTP 429 | 411 |
-| Lỗi truyền tải, chưa rõ hiệu lực ban đầu | 2 |
+| Transport errors, initial effect unknown | 2 |
 
-Response quan sát được là 478; cộng hai lỗi truyền tải bằng 480 attempt bắt đầu. Không được gọi 500 là tải đã tới service, cũng không được tính 65 response 202 thành toàn bộ số admission.
+Observed responses total 478; plus two transport errors equals 480 started attempts. Do not call 500 the load reaching the service, nor equate 65 `202` responses with total admissions.
 
-### 11.2. Quyết định limiter và hiệu lực
+### 11.2. Limiter Decisions and Effects
 
-Dữ liệu có thẩm quyền cho thấy:
+Authoritative data shows:
 
 ```text
-ADMITTED = 68 attempt, tổng cost = 68
-DENIED = 412 attempt
-Job mới durable = 66
+ADMITTED = 68 attempts, total cost = 68
+DENIED = 412 attempts
+New durable jobs = 66
 ```
 
-Đối soát:
+Reconciliation:
 
-- 65 attempt nhận 202 được admission và tạo 65 job.
-- Một attempt được admission nhưng thất bại điều kiện nghiệp vụ, không tạo job.
-- Một attempt được admission rồi gặp lỗi; đối soát xác nhận không commit job.
-- Một lỗi truyền tải xảy ra sau admission và commit, tạo job thứ 66.
-- Lỗi truyền tải còn lại thuộc attempt đã bị limiter từ chối.
-- 411 response 429 còn lại khớp các quyết định DENIED.
+- 65 attempts receiving `202` were admitted and created 65 jobs.
+- One attempt was admitted then failed business validation, creating no job.
+- One attempt was admitted then errored; reconciliation confirms no job committed.
+- One transport error occurred after admission and commit, creating job #66.
+- The other transport error belonged to a limiter-denied attempt.
+- The remaining 411 `429` responses match `DENIED` decisions.
 
-Tổng admission là 68, không phải 65 hoặc 66. Số job nhỏ hơn admission phù hợp hợp đồng tính phí trước validation nghiệp vụ.
+Total admissions equal 68, not 65 or 66. Having fewer jobs than admissions aligns with the contract charging cost before business validation.
 
-### 11.3. Điều có thể và chưa thể kết luận
+### 11.3. What Can and Cannot Be Concluded
 
-`68 <= 70` thỏa giới hạn trên cho cả đoạn. Vẫn cần kiểm tra burst và các đoạn ngắn, scope, cost cùng trạng thái tạo job. Tổng cuối đúng không loại trừ việc limiter đã cấp dư lúc đầu rồi chặn quá lâu sau đó.
+`68 <= 70` satisfies the full-window upper bound. Still inspect initial bursts, shorter slices, scopes, costs, and job creation states. A sound final total does not rule out early over-grants offset by later over-denials.
 
-Hai lỗi truyền tải đã được đối soát hết nên không còn operation chưa rõ trong ví dụ. Nếu còn, phải giữ kết luận chưa đầy đủ cho phần tương ứng.
+Both transport errors were resolved, leaving zero unknowns in this example. If any remained, conclusions for that portion would stay incomplete.
 
-Đến mốc pipeline hoàn tất, kiểm tra 66 job và hiệu lực xuất tương ứng theo hợp đồng. Request bị từ chối không tạo job mới; request lỗi 500 chỉ được coi không có hiệu lực vì đã có bằng chứng, không phải vì bản thân status đó bảo đảm rollback.
+At pipeline completion, verify all 66 jobs and their export effects per contract. Denied requests created no new jobs; the `500` request is deemed effectless only because evidence confirmed it, not because `500` guarantees rollback by itself.
 
-### 11.4. Một số kết quả phải phát hiện
+### 11.4. Findings Tests Must Catch
 
-| Quan sát | Vấn đề |
+| Observation | Issue |
 |---|---|
-| Tổng admission cost = 75 trong cùng đoạn 10 giây | Vượt envelope 70 của mô hình |
-| 21 admission cost 1 trong đoạn 0,1 giây | Vượt 20,5 đơn vị cho đoạn đó |
-| Đổi idempotency key làm bucket đầy trở lại | Scope limiter bị caller điều khiển sai |
-| Mỗi replica nhận 20 burst nhưng cam kết B chung là 20 | Ngân sách bị nhân theo instance |
-| Response 429 nhưng có job mới từ attempt đó | Admission và hiệu lực bị tách sai |
-| Chỉ 2xx được tính vào cost dù hợp đồng tính trước business validation | Oracle hoặc accounting sai ranh giới |
-| Không có trace cho hai timeout nhưng báo không tạo job | Kết luận vượt quá bằng chứng |
+| Total admitted cost = 75 in the same 10-second span | Exceeds model envelope of 70 |
+| 21 cost-1 admissions in a 0.1-second span | Exceeds 20.5 units for that slice |
+| Changing idempotency key refills the bucket | Limiter scope improperly caller-controlled |
+| Each replica accepts 20 burst despite shared B = 20 promise | Budget multiplied per instance |
+| `429` response yet a new job exists from that attempt | Admission and effect decoupled erroneously |
+| Only `2xx` counted toward cost despite pre-validation charging | Oracle or accounting boundary error |
+| No trace for two timeouts yet reported zero jobs created | Conclusion overreaches evidence |
 
-## 12. Oracle cho dữ liệu và tác dụng phụ nghiệp vụ
+## 12. Oracle for Business Data and Side Effects
 
-### 12.1. Request bị limiter từ chối
+### 12.1. Limiter-Rejected Requests
 
-Với operation mới, kiểm tra không có:
+For new operations, confirm there are zero:
 
-- Job export mới.
-- Outbox yêu cầu xuất mới.
-- Thay đổi quota, trạng thái phê duyệt hoặc object nghiệp vụ.
-- Lệnh xuất dữ liệu tới worker/hệ thống ngoài do attempt đó.
+- New export jobs.
+- New export-request outbox entries.
+- Changes to business quotas, approval states, or domain objects.
+- Export commands dispatched to workers/external systems by that attempt.
 
-Audit và trạng thái limiter có thể thay đổi theo thời gian/chính sách. Chỉ so projection nghiệp vụ liên quan, không yêu cầu toàn database bất biến.
+Audit logs and limiter state may evolve over time/policy. Compare only relevant business projections rather than asserting the entire database stayed immutable.
 
-Nếu một replay bị 429 sau lần đầu đã thành công, job cũ vẫn tồn tại. Oracle phải kiểm tra **không tạo thêm hiệu lực**, không assert operation chưa từng có job.
+If a replay receives `429` after an earlier successful attempt, the old job still exists. The oracle must verify **no additional effect was created**, not assert the operation never had a job.
 
-### 12.2. Request được admission
+### 12.2. Admitted Requests
 
-Admission chỉ cho phép request đi tới bước sau; nó không chứng minh request được phép tạo hiệu lực.
+Admission merely lets a request proceed; it does not prove the request is authorized to create effects.
 
-Trên request trái quyền hoặc sai state, kiểm tra từ chối đúng quy tắc và không có job trái phép, kể cả khi token đã bị trừ theo hợp đồng.
+On unauthorized or invalid-state requests, verify proper business rejections and zero unauthorized jobs, even when tokens were deducted per contract.
 
-Trên request hợp lệ, kiểm tra job đúng report, tenant và principal, cùng dữ liệu đã được duyệt. Nếu có retry hoặc giao lại event, kiểm tra một hiệu lực nghiệp vụ theo operation thay vì đòi đúng một lần gọi mạng trong mọi kiến trúc.
+On valid requests, verify jobs reference the right report, tenant, principal, and approved data. Under retries or event redeliveries, verify one business effect per operation rather than requiring single network calls across all architectures.
 
-### 12.3. Chọn mốc đọc và hoàn tất
+### 12.3. Read Points and Completion
 
-Đọc nguồn có thẩm quyền sau commit; tránh cache hoặc replica trễ. Với worker nền, theo dõi operation/correlation ID và chờ điều kiện cuối trong deadline.
+Read authoritative sources post-commit; avoid stale caches or lagging replicas. For background workers, track operation/correlation IDs and wait for terminal conditions within a deadline.
 
-Không chỉ sleep một khoảng cố định rồi chụp dữ liệu. Nếu chưa rõ request server có còn chạy hay không, snapshot chưa đủ để kết luận không có tác dụng phụ đến muộn.
+Do not simply sleep a fixed duration before snapshotting. If in-flight server requests may still be running, a snapshot cannot rule out late side effects.
 
-Các bảng job, outbox và kết quả xuất có thể quan hệ một-nhiều. Đối chiếu từng tập trước khi tổng hợp; join trực tiếp rồi COUNT có thể tự nhân số dòng và tạo lỗi oracle.
+Job, outbox, and export-output tables can have one-to-many relationships. Reconcile each set before aggregating; joining directly and running `COUNT` can multiply rows and introduce oracle bugs.
 
-## 13. Chỉ số, trace và cách đọc kết quả
+## 13. Metrics, Traces, and Interpreting Results
 
-### 13.1. Nhóm chỉ số cần tách
+### 13.1. Metric Groups to Separate
 
-| Nhóm | Chỉ số ví dụ | Ý nghĩa |
+| Group | Example Metrics | Meaning |
 |---|---|---|
-| Generator | Scheduled, started, not started, scheduler lag | Tải thực có theo kế hoạch không |
-| Admission | Allowed cost, denied, bypass, thời gian quyết định | Chính sách limiter thực sự làm gì |
-| HTTP | Latency theo status/business code, lỗi truyền tải | Caller quan sát gì |
-| Scope | Nhóm principal/tenant của fixture, phiên bản policy | Có nhầm phạm vi hoặc cấu hình không |
-| State store | Latency, timeout, conflict, eviction | Nút nghẽn và sự cố ở đâu |
-| Nghiệp vụ | Job mới, replay, từ chối quyền, quota | Admission tạo những hiệu lực nào |
-| Pipeline | Queue depth, lag, thời gian hoàn tất | Hệ thống có xử lý kịp việc đã nhận không |
-| Tính đúng | Vượt envelope, job từ denial, unknown còn lại | Cam kết nào bị phá hoặc chưa kiểm chứng được |
+| Generator | Scheduled, started, not started, scheduler lag | Did actual load match the plan? |
+| Admission | Allowed cost, denied, bypass, decision latency | What did the limiter policy actually do? |
+| HTTP | Latency by status/business code, transport errors | What did callers observe? |
+| Scope | Fixture principal/tenant groups, policy version | Any scope or config mix-ups? |
+| State store | Latency, timeouts, conflicts, evictions | Where are bottlenecks and faults? |
+| Business | New jobs, replays, auth denials, quotas | What effects did admissions produce? |
+| Pipeline | Queue depth, lag, completion duration | Can downstream keep up with admitted work? |
+| Correctness | Envelope breaches, jobs from denials, remaining unknowns | Which guarantees broke or lack evidence? |
 
-Không gộp latency 429 rất nhanh với đường tạo job rồi kết luận p95 chung tốt. Tách ít nhất admission thành công, denial, lỗi store và request được nhận nhưng thất bại phía sau.
+Never lump fast `429` latencies with job-creation paths and declare p95 healthy. Separate at least successful admissions, denials, store errors, and admitted-then-failed requests.
 
-### 13.2. Thông lượng có nhiều mẫu số
+### 13.2. Throughput Has Multiple Denominators
 
 ```text
-request throughput: attempt có kết quả trong một khoảng đo
-admission throughput: tổng cost được nhận trong một khoảng đo
-business throughput: job hợp lệ mới đã commit trong một khoảng đo
-completion throughput: công việc hợp lệ hoàn tất trong một khoảng đo
+request throughput: attempts with outcomes per measurement interval
+admission throughput: total cost admitted per measurement interval
+business throughput: new valid committed jobs per measurement interval
+completion throughput: valid completed jobs per measurement interval
 ```
 
-Ghi rõ khoảng đo và đơn vị. Cost/giây khác request/giây; job hoàn tất/giây khác request đã được nhận.
+State the interval and units clearly. Cost/sec differs from requests/sec; completed jobs/sec differs from admitted requests.
 
-Nếu workload dùng nhiều replay, request throughput cao và job mới ít có thể đúng. Nếu workload gồm operation mới hợp lệ nhưng phần lớn bị throttled, phải xem admission throughput và mục tiêu phục vụ, không tự coi ít job là khả năng chống trùng tốt.
+If a workload sends many replays, high request throughput with few new jobs can be right. If a workload sends valid new operations and most are throttled, inspect admission throughput and serving targets rather than mistaking few jobs for good deduplication.
 
-### 13.3. Đừng để observability làm sai phép đo
+### 13.3. Do Not Let Observability Skew Measurements
 
-Trace đủ để đối soát attempt, key scope, cost, policy version, quyết định và operation. Tuy nhiên việc ghi đồng bộ toàn bộ payload cho mọi request có thể làm đổi tải đáng kể.
+Trace enough to reconcile attempts, key scope, cost, policy version, decisions, and operations. However, synchronously logging full payloads on every request can alter load dramatically.
 
-Một thiết kế quan sát phục vụ kiểm thử cần biết:
+Test observability needs to know:
 
-- Sự kiện quyết định có đầy đủ hay chỉ lấy mẫu.
-- Log có thể rơi bản ghi khi quá tải không.
-- Có đối chiếu được tổng event với counter nguồn không.
-- Timestamp và thứ tự sự kiện đến từ authority nào.
+- Whether decision events are complete or sampled.
+- Whether logs can drop records under overload.
+- Whether event counts reconcile against source counters.
+- Which authority supplies timestamps and event ordering.
 
-Giữ token xác thực và bí mật ra khỏi log. Dùng alias trong fixture; không gắn mọi idempotency key hoặc attemptId thành nhãn metric không giới hạn. Những ID cần điều tra có thể nằm trong trace phù hợp.
+Keep auth tokens and secrets out of logs. Use fixture aliases; do not turn every idempotency key or `attemptId` into unbounded metric labels. Investigative IDs belong in appropriate traces.
 
-### 13.4. Tách đạt giới hạn khỏi phục vụ đúng chức năng
+### 13.4. Separate Holding Limits from Serving Functionality
 
-Ba câu sau không tương đương:
+These three statements are not equivalent:
 
-- Không có bằng chứng cấp quá token.
-- Mọi quyết định đúng với thuật toán và cấu hình.
-- Hệ thống phục vụ workload theo yêu cầu hiệu năng.
+- No evidence of over-granting tokens.
+- Every decision matched the algorithm and config.
+- The system served the workload within performance requirements.
 
-Một limiter từ chối quá mức có thể đạt câu đầu nhưng không đạt câu hai. Một limiter đúng có thể vẫn tạo latency lớn hoặc queue không thoát được, làm câu ba không đạt.
+An overly aggressive limiter can satisfy the first yet fail the second. An accurate limiter can still introduce high latency or non-draining queues, failing the third.
 
-Các ngưỡng độ trễ, tỷ lệ lỗi kỹ thuật, thời gian phục hồi và lượng phục vụ tối thiểu cần được chốt từ yêu cầu thực tế. Không dùng số B = 20, r = 5 của bài để suy ra SLO chung.
+Latency thresholds, technical error rates, recovery times, and minimum throughput must be grounded in actual system requirements. Never extrapolate SLOs from `B = 20, r = 5` in this lesson.
 
-## 14. Quy trình thực hiện một lượt kiểm thử
+## 14. Step-by-Step Test Execution Workflow
 
-### Bước 1: Mô tả hợp đồng và điều đang kiểm tra
+### Step 1: Document the Contract and Scope Under Test
 
-Ghi thuật toán, scope, cost, trạng thái đầu, vị trí limiter, policy lỗi store và các lớp giới hạn khác. Chốt oracle nào kiểm tra chính xác thuật toán, oracle nào chỉ kiểm tra envelope và hiệu lực.
+Record algorithm, scope, cost, initial state, limiter placement, store-failure policy, and other limiting layers. Lock which oracle checks exact algorithm math versus envelope and effects.
 
-Với giới hạn xấp xỉ hoặc ngân sách chia replica, mô tả sai số và điều kiện trước khi chạy. Không thêm ngoại lệ chỉ để biến số liệu thực thành PASS.
+For approximate limits or per-replica budgets, specify error margins and conditions upfront. Never invent exceptions afterward just to turn actual data into `PASS`.
 
-### Bước 2: Chuẩn bị fixture cô lập và baseline
+### Step 2: Prepare Isolated Fixtures and Baseline
 
-Tạo principal, report và operation key rõ nguồn gốc. Xác nhận các request đối chứng ở tải thấp. Kiểm tra bucket thực sự ở trạng thái dự kiến và trace phản ánh đúng cost/scope.
+Create well-sourced principals, reports, and operation keys. Verify control requests at low load. Confirm buckets truly start in expected state and traces reflect intended costs/scopes.
 
-### Bước 3: Chạy test thuật toán có clock kiểm soát
+### Step 3: Run Controllable-Clock Algorithm Tests
 
-Kiểm tra burst đầu, phần token lẻ, idle dài, cost sát capacity, cost vượt capacity, ranh giới window hoặc các thuộc tính tương ứng.
+Test initial bursts, fractional tokens, long idle spans, costs near capacity, costs exceeding capacity, window boundaries, or equivalent properties.
 
-Các test nhỏ này giúp phân biệt lỗi công thức với lỗi chỉ xuất hiện khi phân tán hoặc quá tải.
+These small tests separate formula bugs from bugs appearing only under distribution or overload.
 
-### Bước 4: Chạy workload theo ma trận
+### Step 4: Run Workloads Across the Matrix
 
-Chạy từng nhóm có mục tiêu riêng: một key nóng, nhiều principal, nhiều tenant, cùng key idempotency, đổi key và nhiều replica.
+Run targeted groups separately: single hot key, multiple principals, multiple tenants, same idempotency key, rotating keys, and multiple replicas.
 
-Giữ cấu hình generator, workload, seed nếu có và tải thực tế của mỗi lượt. Seed tái tạo kế hoạch dữ liệu không tự tái tạo scheduler hoặc distributed race.
+Preserve generator config, workload, seeds if used, and actual achieved load per run. A data-plan seed reproduces plans, not scheduler timing or distributed races.
 
-### Bước 5: Gây lỗi theo kịch bản riêng
+### Step 5: Inject Faults in Separate Scenarios
 
-Tạo chậm/timeout kho state, restart hoặc expiration theo khả năng fixture. Xác minh fallback cùng các quy tắc nghiệp vụ còn lại. Đừng trộn nhiều thay đổi không kiểm soát rồi không biết cơ chế nào đã quyết định admission.
+Induce state-store slowness/timeouts, restarts, or expirations as fixtures allow. Verify fallbacks alongside remaining business rules. Avoid mixing uncontrolled changes that obscure which mechanism drove admission.
 
-### Bước 6: Dừng phát, đối soát và chờ phục hồi
+### Step 6: Stop Generation, Reconcile, and Verify Recovery
 
-Thu tác vụ client, tra cứu operation chưa rõ, xác định tác vụ server còn chạy và chờ pipeline theo deadline. Chụp dữ liệu có thẩm quyền ở mức nhất quán phù hợp.
+Collect client tasks, look up unknown operations, identify still-running server tasks, and wait for the pipeline per deadline. Capture authoritative snapshots at an appropriate consistency level.
 
-Sau overload, probe một workload còn đủ điều kiện để xác nhận limiter refill và service vẫn tạo được công việc. Chỉ thấy 429 giảm không đủ nếu mọi request sau đó lại lỗi quyền hoặc hết quota.
+Post-overload, probe with an eligible workload to confirm the limiter refills and the service creates new work again. Seeing `429` counts drop is insufficient if subsequent requests all fail authorization or quota.
 
-### Bước 7: Báo cáo các kết luận riêng
+### Step 7: Report Separate Conclusions
 
 ```text
-Scenario và environment:
-Algorithm / capacity hoặc window / refill / cost:
-Key scope / policy version / số replica:
+Scenario and environment:
+Algorithm / capacity or window / refill / cost:
+Key scope / policy version / replica count:
 Initial state / clock authority:
-Failure policy và fallback đã kích hoạt:
+Failure policy and activated fallback:
 
 Scheduled / started / not started:
 HTTP outcomes / transport failures:
-Admission count và tổng cost:
+Admission count and total cost:
 Denied / bypass / unknown:
-Latency theo nhóm:
-Job mới / replay / hiệu lực cuối:
+Latency by group:
+New jobs / replays / final effects:
 
 Algorithm correctness: PASS / FAIL / INCONCLUSIVE
 Business invariants: PASS / FAIL / INCONCLUSIVE
 Performance: PASS / FAIL / NOT_EVALUATED
 Recovery: PASS / FAIL / INCONCLUSIVE
-Trace, snapshot và giới hạn bằng chứng:
+Traces, snapshots, and evidence limits:
 ```
 
-Nếu tải thực tế thấp hơn mục tiêu, có thể đánh giá tính đúng trong phạm vi đã quan sát nhưng chưa đủ kết luận hiệu năng ở mục tiêu đó. Nếu còn operation chưa rõ, không báo đã chứng minh không có tác dụng phụ.
+If actual load fell short of target, you may evaluate correctness within the observed scope while leaving target-load performance `NOT_EVALUATED`. If unknown operations remain, do not claim zero side effects were proven.
 
-### Bước 8: Thu nhỏ lỗi và tạo hồi quy
+### Step 8: Shrink Failures into Regressions
 
-Ví dụ, lỗi nhiều replica nhận dư có thể thu về B = 1, r = 0 và hai instance cùng xử lý một key trong fixture được kiểm soát. Sau đó bổ sung test race có điều phối phù hợp.
+For example, a multi-replica over-grant bug can shrink to `B = 1, r = 0` with two instances handling one key in a controlled fixture. Then add an appropriate coordinated race test.
 
-Giữ phản ví dụ nghiệp vụ và trạng thái đầu. Không chỉ lưu đồ thị RPS rồi chạy lại toàn bộ tải đến khi có một lần xanh.
+Preserve the business counterexample and initial state. Do not merely save RPS charts and re-run full load until one run happens to turn green.
 
-## 15. Bài thực hành
+## 15. Hands-On Exercise
 
-Xây fixture cho endpoint xuất báo cáo:
+Build a fixture for the report export endpoint:
 
-- Hai principal A, B trong T1 và một principal C trong T2.
-- Một report mỗi người có quyền, một report A không có quyền.
-- Token bucket theo principal/operation, B = 2, r = 1.
-- Adapter job/outbox có thể truy vấn theo operation.
+- Two principals `A`, `B` in `T1` and one principal `C` in `T2`.
+- One authorized report per user, plus one report `A` is not authorized to access.
+- Per-principal/operation token bucket with `B = 2, r = 1`.
+- Job/outbox adapter queryable by operation.
 
-Thực hiện theo thứ tự:
+Execute in order:
 
-1. Với clock kiểm soát, gửi ba attempt cost 1 tại cùng thời điểm; kỳ vọng hai admission và một denial.
-2. Tiến 0,5 giây, thử thêm một attempt; chưa đủ một token nên bị từ chối.
-3. Tiến đến 1 giây tính từ đầu, thử tiếp; được nhận đúng một attempt.
-4. Cho A gửi dồn, xác minh bucket của B và C vẫn hoạt động theo scope đã định nghĩa.
-5. Đổi idempotency key liên tục dưới cùng principal; không làm mới bucket.
-6. Gửi lại cùng operation sau khi có token; số attempt tính đúng nhưng không tạo job thứ hai.
-7. Dùng report A không được quyền; admission nếu có không tạo quyền xuất dữ liệu.
-8. Chạy cùng key qua hai instance, đối chiếu tổng cost với ngân sách chung.
-9. Gây timeout kho trạng thái, kiểm tra fallback và phân loại kết quả chưa rõ.
-10. Dừng đỉnh tải, chờ refill/phục hồi và kiểm tra request mới hợp lệ.
+1. With a controlled clock, send three cost-1 attempts at the same instant; expect two admissions and one denial.
+2. Advance 0.5 seconds, try one more attempt; expect denial since less than one token accrued.
+3. Advance to 1 second from start, try again; expect exactly one admission.
+4. Have `A` send a burst; verify `B` and `C`'s buckets keep operating within their defined scopes.
+5. Rotate idempotency keys continuously under the same principal; verify the bucket does not refresh.
+6. Resend the same operation after tokens accrue; verify attempt accounting while creating no second job.
+7. Target the report `A` is unauthorized for; admission if any must not grant export access.
+8. Run the same key across two instances; reconcile total cost against the shared budget.
+9. Induce state-store timeouts; verify fallback behavior and classification of undetermined outcomes.
+10. Stop peak load, wait for refill/recovery, and verify fresh valid requests succeed.
 
-Sau các test nhỏ, tăng workload bằng thời gian thực với mô hình phát tải được ghi rõ. Bổ sung cost khác nhau nếu endpoint có ngữ nghĩa đó.
+After the small tests, ramp real-time workloads with an explicit load model. Add variable costs if the endpoint supports them.
 
-Mỗi lượt cần nộp:
+For each run, submit:
 
-- Hợp đồng và trạng thái bucket đầu.
-- Kế hoạch cùng tải thực tế.
-- Trace admission/denial và nhóm kết quả HTTP.
-- Đối soát operation/job/outbox/hiệu lực.
-- Oracle áp dụng và những kết luận chưa đủ bằng chứng.
+- Contract and initial bucket state.
+- Planned and actual achieved load.
+- Admission/denial traces and HTTP outcome groups.
+- Reconciliation of operations/jobs/outbox/effects.
+- Applied oracles and conclusions lacking sufficient evidence.
 
-Phần mở rộng: trong bản lỗi cô lập, để mỗi replica tự tạo bucket đầy. Chứng minh test phát hiện cấp vượt ngân sách chung, thu nhỏ phản ví dụ rồi khôi phục cơ chế đúng.
+Extension: in an isolated buggy build, let each replica initialize its own full bucket. Prove tests catch the shared-budget overrun, shrink the counterexample, and restore the proper coordination mechanism.
 
-## 16. Checklist hoàn thành
+## 16. Completion Checklist
 
-- [ ] Thuật toán, scope, cost và ranh giới admission được định nghĩa.
-- [ ] Trạng thái bucket đầu được biết, không chia sẻ vô tình với lượt khác.
-- [ ] Oracle phù hợp thuật toán; không dùng envelope token bucket cho fixed window.
-- [ ] Có test cấp dư và từ chối sai, không chỉ giới hạn trên.
-- [ ] Clock và phần refill được tính chính xác; tránh overflow/làm tròn sai trong oracle.
-- [ ] Burst thời gian thực tính cả refill, không giả định diễn ra tức thời.
-- [ ] Tải dự kiến, tải đã phát và tải tới limiter được tách.
-- [ ] Quyết định admission và tổng cost không suy đơn thuần từ HTTP 2xx.
-- [ ] Caller không thể đổi tenant, header hoặc idempotency key để lấy bucket mới trái phép.
-- [ ] Có kiểm tra nhiều principal, nhiều tenant và nhiều replica theo cam kết.
-- [ ] Restart, TTL, eviction và lỗi state store có oracle/policy rõ.
-- [ ] Fallback không bỏ qua quyền, phê duyệt, quota, state machine hoặc idempotency.
-- [ ] Request bị limiter từ chối không tạo hiệu lực mới.
-- [ ] Request được admission vẫn được kiểm tra nghiệp vụ đầy đủ.
-- [ ] Retry có ngân sách; timeout được đối soát thay vì tính như denial.
-- [ ] Báo cáo tách tính đúng thuật toán, nghiệp vụ, hiệu năng và phục hồi.
+- [ ] Algorithm, scope, cost, and admission boundary are defined.
+- [ ] Initial bucket state is known and never unintentionally shared across runs.
+- [ ] Oracle matches the algorithm; token-bucket envelopes are not applied to fixed windows.
+- [ ] Both over-grants and false denials are tested, not only upper bounds.
+- [ ] Clocks and refills are computed accurately; overflow and rounding drift are avoided in oracles.
+- [ ] Real-time bursts account for refill rather than assuming zero elapsed time.
+- [ ] Scheduled load, started load, and load reaching the limiter are separated.
+- [ ] Admission decisions and total cost are not inferred solely from HTTP 2xx.
+- [ ] Callers cannot swap tenant, headers, or idempotency keys to get a fresh bucket illicitly.
+- [ ] Multi-principal, multi-tenant, and multi-replica behaviors are tested per commitment.
+- [ ] Restarts, TTLs, evictions, and state-store faults have clear oracles/policies.
+- [ ] Fallbacks never skip authorization, approvals, quotas, state machines, or idempotency.
+- [ ] Limiter-denied requests create no new business effects.
+- [ ] Admitted requests still undergo full business checks.
+- [ ] Retries have budgets; timeouts are reconciled instead of counted as denials.
+- [ ] Reports separate algorithm correctness, business invariants, performance, and recovery.
 
-Rate limiter load có giá trị khi chứng minh được ngân sách được cấp cho đúng chủ thể, đúng thời gian và đúng chi phí, đồng thời phần việc đi qua vẫn tuân thủ quy tắc nghiệp vụ. Một hệ thống có thể từ chối thêm tải theo hợp đồng, nhưng không được dùng việc giới hạn request để che cấp vượt ngân sách, tạo tác dụng phụ từ request bị chặn hoặc bỏ qua quyền trên đối tượng.
+Rate limiter load delivers value when it proves budgets go to the right subjects, at the right rate, and for the right cost, while admitted work still obeys all business rules. A system may shed excess traffic per contract, yet must never use rate limiting to mask budget overruns, side effects from blocked requests, or bypassed object-level authorization.

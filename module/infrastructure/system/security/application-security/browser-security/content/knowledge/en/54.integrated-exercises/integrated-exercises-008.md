@@ -1,47 +1,47 @@
-# Kiểm tra storage và service worker
+# Auditing Storage and Service Workers
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Kiểm kê cookie, localStorage, sessionStorage, IndexedDB, CacheStorage và Service Worker của một origin.
-- Phân biệt phạm vi lưu trữ theo origin, site, cookie domain/path và Service Worker scope.
-- Xác định dữ liệu nào JavaScript cùng origin có thể đọc, dữ liệu nào được gửi tự động theo request và dữ liệu nào chỉ quan sát được qua DevTools hoặc phía server.
-- Phát hiện token, thông tin phiên, dữ liệu cá nhân hoặc response nhạy cảm được lưu sai nơi.
-- Kiểm tra registration, scope, controller, trạng thái, script URL, cache và hành vi fetch của Service Worker.
-- Tái hiện các tình huống stale cache, worker cũ, cache dư thừa và dữ liệu còn tồn tại sau khi đăng xuất.
-- Dọn dữ liệu theo đúng phạm vi, xử lý registration và xác minh trạng thái sau khắc phục.
-- Lập biên bản kiểm thử có bằng chứng, kết luận và hành động khắc phục.
+- Inventory cookies, `localStorage`, `sessionStorage`, `IndexedDB`, `CacheStorage`, and Service Workers for an origin.
+- Distinguish storage scoping by origin, site, cookie domain/path, and Service Worker scope.
+- Identify which data same-origin JavaScript can read, which data is sent automatically with requests, and which data is observable only via DevTools or server-side.
+- Detect tokens, session details, personal data, or sensitive responses stored in the wrong place.
+- Inspect Service Worker registration, scope, controller, state, script URL, cache, and fetch behavior.
+- Reproduce scenarios of stale cache, outdated workers, leftover caches, and data persisting after logout.
+- Clean up data within the exact scope, handle registrations, and verify post-remediation state.
+- Produce an inspection report with evidence, conclusions, and remediation actions.
 
-## 1. Phạm vi và nguyên tắc kiểm tra
+## 1. Inspection Scope and Principles
 
-Storage và Service Worker là hai phần của cùng một bề mặt dữ liệu phía trình duyệt. Storage giữ dữ liệu giữa các lần điều hướng hoặc phiên làm việc; Service Worker có thể điều khiển request trong scope và dùng CacheStorage để giữ response. Nếu kiểm tra riêng lẻ, bạn có thể bỏ sót dữ liệu được lưu ở nơi khác hoặc một worker vẫn tiếp tục phục vụ nội dung cũ.
+Storage and Service Workers are two halves of the same client-side browser data surface. Storage persists data across navigations or sessions; Service Workers can intercept requests within their scope and use CacheStorage to hold responses. If inspected separately, you may miss data stored elsewhere or an active worker still serving stale content.
 
-Bài thực hành dùng một ứng dụng cục bộ với dữ liệu giả. Bạn sẽ tạo dữ liệu demo, kiểm kê các kho lưu trữ, đăng ký Service Worker, quan sát request và thực hiện cleanup có giới hạn.
+This exercise uses a local application with mock data. You will populate demo data, inventory storage stores, register a Service Worker, observe requests, and perform scoped cleanup.
 
-Không nhập mật khẩu, access token, refresh token, cookie phiên thật, dữ liệu khách hàng hoặc thông tin nội bộ vào lab. Trong môi trường thật, chỉ kiểm tra dữ liệu khi có quyền và tuân theo quy trình xử lý dữ liệu của tổ chức.
+Never enter real passwords, access tokens, refresh tokens, production session cookies, customer data, or internal information into the lab. In live environments, inspect data only with authorization and follow your organization's data handling procedures.
 
-### 1.1. Phân biệt các loại storage
+### 1.1. Distinguishing Storage Types
 
-| Cơ chế | Phạm vi chính | JavaScript trang cùng origin | Tự gửi theo HTTP request |
+| Mechanism | Primary Scope | Same-Origin Page JavaScript | Sent Automatically with HTTP Requests |
 |---|---|---|---|
-| Cookie | Domain/host, path và thuộc tính cookie | Có, trừ HttpOnly | Có, theo domain/path/Secure/SameSite |
-| localStorage | Origin | Có | Không |
-| sessionStorage | Origin và top-level browsing context/tab | Có | Không |
-| IndexedDB | Origin | Có | Không |
-| CacheStorage | Origin | Có qua Cache API | Chỉ khi Service Worker hoặc code chủ động dùng cache để trả request |
-| Service Worker registration | Origin và scope URL | Registration API trong phạm vi được phép | Worker có thể xử lý request trong scope |
+| Cookie | Domain/host, path, and cookie attributes | Yes, except HttpOnly | Yes, per domain/path/Secure/SameSite |
+| localStorage | Origin | Yes | No |
+| sessionStorage | Origin and top-level browsing context/tab | Yes | No |
+| IndexedDB | Origin | Yes | No |
+| CacheStorage | Origin | Yes via Cache API | Only when a Service Worker or code explicitly serves requests from cache |
+| Service Worker registration | Origin and scope URL | Registration API within permitted scope | Worker can handle requests within scope |
 
-Điểm quan trọng:
+Key points:
 
-- Origin gồm scheme, host và port. Hai port khác nhau là hai origin khác nhau đối với Web Storage, IndexedDB và CacheStorage.
-- Cookie không được phân vùng theo port. Cookie có thể được gửi đến các port khác nhau của cùng host nếu domain/path/secure và các thuộc tính khác phù hợp.
-- Service Worker scope giới hạn những client và URL worker có thể điều khiển; CacheStorage là kho theo origin và không tự bị giới hạn theo scope của một registration.
-- localStorage, sessionStorage, IndexedDB và CacheStorage không tự động được đính kèm vào request như cookie.
-- CORS kiểm soát việc JavaScript đọc response cross-origin; nó không cho phép một origin đọc storage của origin khác.
-- Các trình duyệt có thể partition một số storage trong ngữ cảnh third-party để tăng quyền riêng tư. Không thiết kế ứng dụng dựa vào việc storage third-party luôn chia sẻ xuyên site.
+- Origin consists of scheme, host, and port. Two different ports are two different origins for Web Storage, IndexedDB, and CacheStorage.
+- Cookies are not partitioned by port. Cookies can be sent to different ports on the same host if domain/path/secure and other attributes match.
+- Service Worker scope limits which clients and URLs a worker can control; CacheStorage is origin-wide and is not automatically scoped to a single registration.
+- `localStorage`, `sessionStorage`, `IndexedDB`, and `CacheStorage` are not automatically attached to requests like cookies.
+- CORS controls whether cross-origin JavaScript can read responses; it does not allow one origin to read another origin's storage.
+- Browsers may partition certain storage in third-party contexts for privacy. Do not design applications assuming third-party storage is always shared across sites.
 
-### 1.2. Trust boundary cần nhớ
+### 1.2. Trust Boundaries to Remember
 
 ~~~mermaid
 flowchart TD
@@ -49,35 +49,35 @@ flowchart TD
     B --> C["localStorage / sessionStorage"]
     B --> D["IndexedDB"]
     B --> E["CacheStorage"]
-    B --> F["Cookie API qua document.cookie"]
+    B --> F["Cookie API via document.cookie"]
     G["HTTP response"] --> H["Set-Cookie"]
-    H --> I["Cookie jar của browser"]
-    I --> J["Request phù hợp domain/path/policy"]
-    K["Service Worker registration"] --> L["Worker trong scope"]
+    H --> I["Browser cookie jar"]
+    I --> J["Requests matching domain/path/policy"]
+    K["Service Worker registration"] --> L["Worker within scope"]
     L --> E
     L --> M["Fetch event / network"]
-    C --> N["Dữ liệu có thể bị đọc nếu XSS chạy cùng origin"]
+    C --> N["Data readable if XSS runs in same origin"]
     D --> N
     E --> N
     F --> N
 ~~~
 
-Nếu attacker thực thi JavaScript cùng origin thông qua XSS, dữ liệu trong Web Storage, IndexedDB và CacheStorage có thể bị đọc hoặc thay đổi. HttpOnly ngăn JavaScript đọc trực tiếp cookie, nhưng XSS vẫn có thể thực hiện hành động bằng phiên đang đăng nhập hoặc đọc dữ liệu mà trang hiển thị.
+If an attacker executes same-origin JavaScript via XSS, data in Web Storage, IndexedDB, and CacheStorage can be read or modified. HttpOnly prevents JavaScript from directly reading cookies, yet XSS can still perform actions under the signed-in session or read data displayed on the page.
 
-## 2. Chuẩn bị môi trường lab
+## 2. Preparing the Lab Environment
 
-### 2.1. Công cụ
+### 2.1. Tools
 
-- Node.js phiên bản còn được hỗ trợ.
-- Chrome, Edge hoặc Firefox hiện đại.
-- DevTools với các tab Application/Storage, Network và Console.
-- Terminal để chạy máy chủ loopback.
+- A supported version of Node.js.
+- Modern Chrome, Edge, or Firefox.
+- DevTools with Application/Storage, Network, and Console tabs.
+- Terminal to run a loopback server.
 
-Service Worker yêu cầu secure context. HTTPS là lựa chọn cho môi trường thật; localhost và loopback được trình duyệt coi là secure context phục vụ phát triển. Lab chỉ lắng nghe trên 127.0.0.1.
+Service Workers require a secure context. HTTPS is the choice for production; localhost and loopback are treated by browsers as secure contexts for development. The lab listens only on 127.0.0.1.
 
-### 2.2. Cấu trúc thư mục
+### 2.2. Directory Structure
 
-Tạo một thư mục tạm với cấu trúc:
+Create a temporary directory with this layout:
 
 ~~~text
 storage-sw-lab/
@@ -89,9 +89,9 @@ storage-sw-lab/
     offline.html
 ~~~
 
-### 2.3. Máy chủ Node.js tối giản
+### 2.3. Minimal Node.js Server
 
-Tạo server.js:
+Create server.js:
 
 ~~~javascript
 const http = require("node:http");
@@ -181,32 +181,32 @@ server.listen(PORT, HOST, () => {
 });
 ~~~
 
-Máy chủ chỉ phục vụ các đường dẫn trong allowlist và chỉ lắng nghe loopback. Endpoint /set-cookie tạo cookie giả có HttpOnly để so sánh với cookie có thể đọc bằng JavaScript. Cookie lab không chứa danh tính hoặc quyền truy cập thật.
+The server serves only allowlisted paths and listens only on loopback. The `/set-cookie` endpoint sets a mock cookie with `HttpOnly` to compare against cookies readable by JavaScript. Lab cookies contain no real identities or access privileges.
 
-### 2.4. Trang HTML
+### 2.4. HTML Page
 
-Tạo public/index.html:
+Create public/index.html:
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Storage và Service Worker lab</title>
+  <title>Storage and Service Worker Lab</title>
 </head>
 <body>
-  <h1>Storage và Service Worker lab</h1>
+  <h1>Storage and Service Worker Lab</h1>
   <p>Origin: <strong id="origin"></strong></p>
-  <p>Controller: <strong id="controller">chưa có</strong></p>
+  <p>Controller: <strong id="controller">none yet</strong></p>
 
-  <button id="populate">Tạo dữ liệu demo</button>
-  <button id="inspect">Kiểm kê storage</button>
-  <button id="register">Đăng ký Service Worker</button>
-  <button id="unregister">Hủy registration</button>
-  <button id="cleanup">Dọn dữ liệu demo</button>
+  <button id="populate">Create demo data</button>
+  <button id="inspect">Inventory storage</button>
+  <button id="register">Register Service Worker</button>
+  <button id="unregister">Unregister</button>
+  <button id="cleanup">Clean up demo data</button>
 
-  <pre id="output">Chưa thực hiện kiểm tra.</pre>
+  <pre id="output">No audit run yet.</pre>
 
   <script src="/app.js" defer></script>
 </body>
@@ -215,7 +215,7 @@ Tạo public/index.html:
 
 ### 2.5. Service Worker
 
-Tạo public/sw.js:
+Create public/sw.js:
 
 ~~~javascript
 const CACHE_PREFIX = "storage-sw-lab-worker-";
@@ -268,11 +268,11 @@ self.addEventListener("fetch", (event) => {
 });
 ~~~
 
-Worker chỉ xử lý navigation GET cùng origin và trả offline fallback khi network lỗi. Worker không cache API hoặc response có dữ liệu người dùng.
+The worker handles only same-origin GET navigations and returns an offline fallback when the network fails. The worker does not cache APIs or responses containing user data.
 
-### 2.6. JavaScript tạo và kiểm kê dữ liệu
+### 2.6. JavaScript to Populate and Inventory Data
 
-Tạo public/app.js:
+Create public/app.js:
 
 ~~~javascript
 const DB_NAME = "storage-sw-lab";
@@ -313,8 +313,8 @@ async function putDemoRecord() {
       const transaction = db.transaction(STORE_NAME, "readwrite");
       transaction.objectStore(STORE_NAME).put({
         id: "demo-note-1",
-        title: "Ghi chú thử nghiệm",
-        text: "Dữ liệu giả để kiểm tra IndexedDB",
+        title: "Test note",
+        text: "Mock data for IndexedDB inspection",
         createdAt: new Date().toISOString()
       });
 
@@ -346,7 +346,7 @@ async function readDemoRecords() {
 async function populateDemoData() {
   localStorage.setItem("lab_theme", "dark");
   localStorage.setItem("lab_profile", JSON.stringify({
-    displayName: "Người dùng thử nghiệm",
+    displayName: "Test User",
     role: "demo"
   }));
 
@@ -360,7 +360,7 @@ async function populateDemoData() {
   });
 
   if (!cookieResponse.ok) {
-    throw new Error("Không tạo được HttpOnly cookie");
+    throw new Error("Failed to create HttpOnly cookie");
   }
 
   await putDemoRecord();
@@ -368,12 +368,12 @@ async function populateDemoData() {
   const cache = await caches.open(CACHE_NAME);
   await cache.put(
     new Request("/lab-cache-entry"),
-    new Response("Dữ liệu cache giả", {
+    new Response("Mock cache data", {
       headers: { "Content-Type": "text/plain; charset=utf-8" }
     })
   );
 
-  show({ result: "Đã tạo dữ liệu demo", origin: location.origin });
+  show({ result: "Demo data created", origin: location.origin });
 }
 
 async function inspectStorage() {
@@ -441,10 +441,10 @@ async function inspectStorage() {
     const exists = databases.some((database) => database.name === DB_NAME);
     databaseRecords = exists
       ? await readDemoRecords().catch((error) => ({ error: error.message }))
-      : "Database chưa tồn tại";
+      : "Database does not exist yet";
   } else {
     databaseRecords =
-      "Browser không hỗ trợ indexedDB.databases(); kiểm tra database trong DevTools";
+      "Browser does not support indexedDB.databases(); inspect database in DevTools";
   }
 
   const controller = navigator.serviceWorker &&
@@ -458,7 +458,7 @@ async function inspectStorage() {
   show({
     origin: location.origin,
     documentCookie: document.cookie,
-    note: "document.cookie không hiển thị cookie HttpOnly",
+    note: "document.cookie does not show HttpOnly cookies",
     localStorage: local,
     sessionStorage: session,
     indexedDB: databaseRecords,
@@ -473,7 +473,7 @@ async function inspectStorage() {
 
 async function registerWorker() {
   if (!("serviceWorker" in navigator)) {
-    throw new Error("Trình duyệt không hỗ trợ Service Worker");
+    throw new Error("Browser does not support Service Workers");
   }
 
   const registration = await navigator.serviceWorker.register("/sw.js", {
@@ -510,7 +510,7 @@ async function unregisterLabWorker() {
 
   show({
     unregisterResults: results,
-    note: "Tab hiện tại có thể vẫn được controller cũ điều khiển cho đến khi điều hướng hoặc đóng tab."
+    note: "Current tab may still be controlled by the old controller until navigation or tab close."
   });
 }
 
@@ -520,7 +520,7 @@ function deleteDemoDatabase() {
     request.onsuccess = () => resolve(true);
     request.onerror = () => reject(request.error);
     request.onblocked = () => reject(
-      new Error("Database đang được tab hoặc kết nối khác giữ mở")
+      new Error("Database is held open by another tab or connection")
     );
   });
 }
@@ -547,7 +547,7 @@ async function cleanupDemoData() {
     demoCookieExpired: cookieResponse.ok,
     demoCacheDeleted: cacheDeleted,
     demoDatabaseDeleted: databaseDeleted,
-    note: "Cache của Service Worker có tên riêng và được dọn độc lập sau khi unregister."
+    note: "Service Worker cache has its own name and is cleaned up independently after unregistering."
   });
 }
 
@@ -573,40 +573,40 @@ document.querySelector("#cleanup").addEventListener("click", () => {
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.addEventListener("controllerchange", () => {
-    controllerLabel.textContent = "controller đã thay đổi";
+    controllerLabel.textContent = "controller changed";
   });
 
   controllerLabel.textContent = navigator.serviceWorker.controller
     ? navigator.serviceWorker.controller.scriptURL
-    : "chưa có controller";
+    : "no controller yet";
 }
 ~~~
 
-Mã này chỉ tạo và xóa các key có prefix lab_ cùng database/cache mang tên dành riêng cho lab. Nó không xóa toàn bộ storage của origin.
+This code creates and deletes only keys prefixed with `lab_` as well as databases/caches named specifically for the lab. It does not wipe all storage for the origin.
 
-### 2.7. Chạy ứng dụng
+### 2.7. Running the Application
 
-Tại thư mục storage-sw-lab, chạy:
+Inside the `storage-sw-lab` directory, run:
 
 ~~~powershell
 node .\server.js
 ~~~
 
-Mở:
+Open:
 
 ~~~text
 http://127.0.0.1:8080/
 ~~~
 
-Mở DevTools trước khi bắt đầu. Chọn Application (Chrome/Edge) hoặc Storage (Firefox) tùy trình duyệt.
+Open DevTools before starting. Select Application (Chrome/Edge) or Storage (Firefox) depending on the browser.
 
-## 3. Kiểm kê Web Storage
+## 3. Auditing Web Storage
 
 ### 3.1. localStorage
 
-localStorage lưu các cặp key/value dạng chuỗi theo origin. Dữ liệu thường tồn tại qua reload và lần mở trình duyệt tiếp theo, trừ khi người dùng hoặc trình duyệt xóa dữ liệu.
+`localStorage` stores string key/value pairs scoped per origin. Data typically persists across reloads and subsequent browser sessions unless cleared by the user or browser.
 
-Trong lab, bấm Tạo dữ liệu demo rồi chạy trong Console:
+In the lab, click Create demo data and run in the Console:
 
 ~~~javascript
 Object.keys(localStorage)
@@ -617,21 +617,21 @@ Object.keys(localStorage)
   }));
 ~~~
 
-Kiểm tra:
+Check:
 
-- Key có tên rõ ràng và có namespace của ứng dụng không?
-- Giá trị có chứa token, mật khẩu, dữ liệu định danh hoặc thông tin nhạy cảm không?
-- Dữ liệu có được xóa khi logout hoặc khi hết hạn không?
-- Có key cũ của phiên bản trước còn tồn tại không?
-- Ứng dụng có parse JSON an toàn và xử lý dữ liệu hỏng không?
+- Do keys have clear names and an application namespace?
+- Do values contain tokens, passwords, identifying data, or sensitive information?
+- Is data cleared upon logout or expiration?
+- Are stale keys from prior versions still present?
+- Does the application parse JSON safely and handle corrupted data?
 
-localStorage là API đồng bộ. Truy cập nhiều hoặc lưu dữ liệu lớn trên main thread có thể làm giao diện chậm. Không lưu access token hoặc refresh token dài hạn trong localStorage nếu có thể tránh; JavaScript cùng origin, bao gồm mã XSS, có thể đọc chúng.
+`localStorage` is a synchronous API. Frequent access or storing large payloads on the main thread can cause UI jank. Never store long-lived access tokens or refresh tokens in `localStorage` when avoidable; same-origin JavaScript, including XSS payloads, can read them.
 
 ### 3.2. sessionStorage
 
-sessionStorage được phân vùng theo origin và top-level browsing context. Dữ liệu thường tồn tại khi reload tab nhưng bị xóa khi tab/window kết thúc. Một tab mới có thể nhận bản sao ban đầu từ opener trong một số cách mở tab, nhưng sau đó thay đổi không đồng bộ giữa hai tab.
+`sessionStorage` is partitioned by origin and top-level browsing context. Data generally persists across tab reloads but is cleared when the tab/window closes. A new tab may receive an initial copy from its opener in some tab-opening flows, after which changes do not synchronize between the two tabs.
 
-Trong lab, bấm Tạo dữ liệu demo rồi chạy:
+In the lab, click Create demo data and run:
 
 ~~~javascript
 Object.keys(sessionStorage)
@@ -642,20 +642,20 @@ Object.keys(sessionStorage)
   }));
 ~~~
 
-Thử:
+Try:
 
-1. Reload tab hiện tại và kiểm tra key lab_tab_state.
-2. Mở URL lab trong tab mới và kiểm tra sessionStorage.
-3. Mở tab mới bằng thao tác có opener nếu muốn quan sát hành vi khởi tạo bản sao; kết quả phụ thuộc cách mở tab và trình duyệt.
-4. Thay đổi key trong một tab và kiểm tra tab còn lại.
+1. Reload the current tab and inspect the `lab_tab_state` key.
+2. Open the lab URL in a new tab and inspect `sessionStorage`.
+3. Open a new tab via an opener action if you want to observe initial copy behavior; results depend on how the tab is opened and the browser.
+4. Change the key in one tab and inspect the other tab.
 
-Không dùng sessionStorage để lưu bí mật với giả định dữ liệu không thể bị XSS đọc. Nó chỉ giới hạn vòng đời và browsing context.
+Never use `sessionStorage` to store secrets under the assumption XSS cannot read them. It limits only lifetime and browsing context.
 
-### 3.3. Storage event
+### 3.3. Storage Events
 
-Sự kiện storage được phát ở các document khác cùng storage area khi một tab thay đổi localStorage. Nó không được phát trong chính tab thực hiện thay đổi. sessionStorage không đồng bộ giữa các tab thông thường, nên không dùng storage event như kênh đồng bộ sessionStorage xuyên tab.
+The `storage` event fires on other documents sharing the same storage area when one tab modifies `localStorage`. It does not fire in the tab making the change itself. `sessionStorage` is not shared across normal tabs, so do not use the `storage` event as a cross-tab sync channel for `sessionStorage`.
 
-Ví dụ kiểm tra localStorage event:
+Example testing the `localStorage` event:
 
 ~~~javascript
 window.addEventListener("storage", (event) => {
@@ -668,90 +668,90 @@ window.addEventListener("storage", (event) => {
 });
 ~~~
 
-Mở lab ở hai tab cùng origin. Trong một tab chạy:
+Open the lab in two tabs on the same origin. In one tab run:
 
 ~~~javascript
 localStorage.setItem("lab_sync_probe", "changed");
 ~~~
 
-Tab còn lại nhận storage event. Xóa key sau khi kiểm tra:
+The other tab receives the `storage` event. Remove the key after testing:
 
 ~~~javascript
 localStorage.removeItem("lab_sync_probe");
 ~~~
 
-Không ghi nội dung nhạy cảm vào log event hoặc console trong môi trường thật.
+Never log sensitive contents in event logs or the console in real environments.
 
-## 4. Kiểm tra cookie
+## 4. Auditing Cookies
 
-### 4.1. Cookie có thể đọc bằng JavaScript
+### 4.1. JavaScript-Readable Cookies
 
-Trong lab, cookie lab_preference được tạo bằng document.cookie. Kiểm tra:
+In the lab, the `lab_preference` cookie is created via `document.cookie`. Inspect:
 
 ~~~javascript
 document.cookie;
 ~~~
 
-Cookie này không có HttpOnly nên JavaScript có thể nhìn thấy trong document.cookie khi domain/path phù hợp. Hãy mở Application/Storage > Cookies để xem các thuộc tính.
+This cookie lacks `HttpOnly`, so JavaScript can see it in `document.cookie` when domain/path match. Open Application/Storage > Cookies to view its attributes.
 
-### 4.2. Cookie HttpOnly
+### 4.2. HttpOnly Cookies
 
-Bấm Tạo dữ liệu demo để server trả cookie lab_http_only có HttpOnly. Sau đó so sánh:
+Click Create demo data so the server returns the `lab_http_only` cookie with `HttpOnly`. Then compare:
 
-- document.cookie không hiển thị lab_http_only.
-- DevTools vẫn có thể hiển thị cookie và thuộc tính của nó.
-- Request đến cùng host/path phù hợp có thể tự gửi cookie theo quy tắc trình duyệt.
-- Server có thể đọc cookie trong request.
+- `document.cookie` does not show `lab_http_only`.
+- DevTools can still display the cookie and its attributes.
+- Requests to the same matching host/path automatically send the cookie per browser rules.
+- The server can read the cookie on incoming requests.
 
-HttpOnly ngăn JavaScript trang đọc cookie trực tiếp. Nó không ngăn XSS gửi request đã xác thực bằng cookie đó. Vì vậy, vẫn cần output encoding, CSP, Trusted Types phù hợp, CSRF protection và authorization phía server. Lab không đặt Secure vì server chạy HTTP trên loopback; cookie production cần Secure và HTTPS.
+`HttpOnly` prevents page JavaScript from reading the cookie directly. It does not prevent XSS from sending authenticated requests using that cookie. Therefore, output encoding, CSP, appropriate Trusted Types, CSRF protection, and server-side authorization are still required. The lab omits `Secure` because the server runs over HTTP on loopback; production cookies require `Secure` and HTTPS.
 
-### 4.3. Thuộc tính cần kiểm tra
+### 4.3. Attributes to Audit
 
-| Thuộc tính | Câu hỏi kiểm tra |
+| Attribute | Audit Question |
 |---|---|
-| Secure | Cookie có chỉ được gửi qua HTTPS không? |
-| HttpOnly | Cookie phiên có tránh bị JavaScript đọc trực tiếp không? |
-| SameSite | Cookie có được gửi trong ngữ cảnh cross-site nào? |
-| Domain | Cookie có bị mở rộng đến subdomain không cần thiết không? |
-| Path | Cookie có phạm vi path rộng hơn nhu cầu không? |
-| Expires/Max-Age | Thời hạn có phù hợp và có giới hạn không? |
-| Prefix __Host- | Có Secure, Path=/ và không có Domain không? |
-| Prefix __Secure- | Có được đặt qua secure origin theo yêu cầu prefix không? |
+| Secure | Is the cookie sent only over HTTPS? |
+| HttpOnly | Are session cookies protected from direct JavaScript reads? |
+| SameSite | In which cross-site contexts is the cookie sent? |
+| Domain | Is the cookie expanded to unneeded subdomains? |
+| Path | Is the cookie path scope broader than required? |
+| Expires/Max-Age | Is the lifetime appropriate and bounded? |
+| `__Host-` prefix | Does it have `Secure`, `Path=/`, and no `Domain`? |
+| `__Secure-` prefix | Is it set over a secure origin as required by the prefix? |
 
-Cookie không được phân vùng theo port. Nếu ứng dụng có nhiều service trên các port khác nhau của cùng host, cần hiểu rằng cookie phù hợp có thể được gửi đến nhiều port. Không dùng port để cô lập cookie giữa các ứng dụng.
+Cookies are not partitioned by port. If an application runs multiple services on different ports of the same host, understand that matching cookies can be sent across ports. Never use ports to isolate cookies between applications.
 
-SameSite và site không giống origin. Hai subdomain khác nhau có thể là cross-origin nhưng vẫn same-site. Cần kiểm tra cả schemeful site, domain và ngữ cảnh điều hướng thực tế.
+`SameSite` and site differ from origin. Two different subdomains can be cross-origin yet still same-site. Inspect schemeful site, domain, and actual navigation contexts.
 
-### 4.4. Cookie và CSRF
+### 4.4. Cookies and CSRF
 
-Cookie được browser tự động đính kèm khi request phù hợp domain/path và chính sách cookie. Một trang khác có thể kích hoạt một số request cross-site dù JavaScript của trang đó không đọc được response.
+Cookies are automatically attached by the browser when a request matches domain/path and cookie policies. Another page can trigger certain cross-site requests even though that page's JavaScript cannot read the response.
 
-Với endpoint thay đổi trạng thái:
+For state-changing endpoints:
 
-- Không dùng GET để thực hiện hành động thay đổi dữ liệu.
-- Dùng CSRF token hoặc cơ chế bảo vệ đã được đánh giá.
-- Kiểm tra Origin/Referer và Fetch Metadata khi phù hợp.
-- Cấu hình SameSite theo yêu cầu, nhưng không xem nó là lớp duy nhất.
-- Xác minh quyền của người dùng ở phía server.
+- Never use GET to perform data-modifying actions.
+- Use CSRF tokens or an evaluated defense mechanism.
+- Validate `Origin`/`Referer` and Fetch Metadata where appropriate.
+- Configure `SameSite` per requirements, without treating it as the sole layer.
+- Verify user permissions on the server.
 
-CORS kiểm soát việc đọc response từ JavaScript cross-origin; nó không ngăn mọi request cross-origin được gửi.
+CORS controls response reading by cross-origin JavaScript; it does not stop all cross-origin requests from being sent.
 
-## 5. Kiểm tra IndexedDB
+## 5. Auditing IndexedDB
 
-### 5.1. IndexedDB lưu dữ liệu gì?
+### 5.1. What Does IndexedDB Store?
 
-IndexedDB là kho dữ liệu bất đồng bộ theo origin, hỗ trợ object store, index và transaction. Ứng dụng có thể dùng nó cho dữ liệu offline, bản nháp, hàng đợi đồng bộ hoặc dữ liệu có cấu trúc.
+IndexedDB is an asynchronous origin-scoped database supporting object stores, indexes, and transactions. Applications may use it for offline data, drafts, sync queues, or structured data.
 
-Trong DevTools, mở Application/Storage > IndexedDB > storage-sw-lab > notes. Kiểm tra:
+In DevTools, open Application/Storage > IndexedDB > storage-sw-lab > notes. Check:
 
-- Database name và version.
-- Object store và keyPath.
-- Số record và loại dữ liệu.
-- Có dữ liệu nhạy cảm hoặc token không?
-- Có record cũ sau logout hoặc đổi tài khoản không?
-- Migration schema có được kiểm soát không?
+- Database name and version.
+- Object stores and keyPaths.
+- Record count and data types.
+- Are there sensitive data or tokens?
+- Do stale records persist after logout or account switching?
+- Are schema migrations controlled?
 
-Trong Console, đọc record demo:
+In the Console, read the demo record:
 
 ~~~javascript
 const request = indexedDB.open("storage-sw-lab", 1);
@@ -766,35 +766,35 @@ request.onsuccess = () => {
 };
 ~~~
 
-### 5.2. Xóa database có kiểm soát
+### 5.2. Controlled Database Deletion
 
-Chỉ xóa database dành riêng cho lab:
+Delete only the database dedicated to the lab:
 
 ~~~javascript
 const deleteRequest = indexedDB.deleteDatabase("storage-sw-lab");
 
-deleteRequest.onsuccess = () => console.log("Đã xóa database lab");
+deleteRequest.onsuccess = () => console.log("Lab database deleted");
 deleteRequest.onerror = () => console.error(deleteRequest.error);
 deleteRequest.onblocked = () => {
-  console.warn("Một tab hoặc connection khác đang giữ database mở");
+  console.warn("Another tab or connection is holding the database open");
 };
 ~~~
 
-Nếu onblocked xuất hiện, đóng các tab lab hoặc đóng kết nối database đang mở rồi thử lại. Trong ứng dụng thật, cần xử lý sự kiện versionchange để tab cũ đóng kết nối khi có migration.
+If `onblocked` fires, close other lab tabs or open database connections and retry. In real applications, handle the `versionchange` event so older tabs close connections during migrations.
 
-Không xóa database chỉ vì tên lạ. Trước khi xóa, ghi nhận tên, version, owner và dữ liệu bị ảnh hưởng.
+Never delete a database simply because its name looks unfamiliar. Before deleting, document the name, version, owner, and affected data.
 
-### 5.3. Dữ liệu nhạy cảm và XSS
+### 5.3. Sensitive Data and XSS
 
-IndexedDB không phải kho bí mật. JavaScript cùng origin có thể truy cập database mà ứng dụng được phép mở. XSS có thể đọc hoặc thay đổi record, kể cả khi dữ liệu được lưu dưới dạng object thay vì chuỗi.
+IndexedDB is not a secret vault. Same-origin JavaScript can access databases that the application is allowed to open. XSS can read or alter records, even when stored as structured objects rather than plain strings.
 
-Nếu cần lưu dữ liệu nhạy cảm offline, phải đánh giá threat model thiết bị, khóa mã hóa, vòng đời khóa, khả năng XSS, logout, đồng bộ và xóa dữ liệu. Mã hóa dữ liệu bằng khóa mà JavaScript cùng origin có thể lấy được không tự động bảo vệ trước XSS.
+If sensitive data must be stored offline, evaluate the device threat model, encryption keys, key lifecycle, XSS risk, logout, syncing, and data deletion. Encrypting data with a key obtainable by same-origin JavaScript does not automatically protect against XSS.
 
-## 6. Kiểm tra CacheStorage
+## 6. Auditing CacheStorage
 
-### 6.1. Liệt kê cache và request
+### 6.1. Listing Caches and Requests
 
-Sau khi đăng ký Service Worker, worker tạo cache storage-sw-lab-worker-v1 và app tạo cache storage-sw-lab-demo-data. Bấm Kiểm kê storage hoặc chạy:
+After registering the Service Worker, the worker creates cache `storage-sw-lab-worker-v1` and the app creates cache `storage-sw-lab-demo-data`. Click Inventory storage or run:
 
 ~~~javascript
 const names = await caches.keys();
@@ -816,49 +816,49 @@ for (const name of names) {
 console.table(inventory);
 ~~~
 
-Mở Application/Storage > Cache Storage và kiểm tra:
+Open Application/Storage > Cache Storage and check:
 
-- Tên cache có namespace và version không?
-- Cache chứa asset công khai hay response theo tài khoản?
-- Có URL API, URL có query nhạy cảm hoặc response chứa dữ liệu cá nhân không?
-- Có cache cũ không còn được dùng?
-- Cache có thể bị ghi đè bởi request hoặc nội dung không tin cậy không?
-- Có chính sách dọn cache khi logout, đổi tenant hoặc cập nhật không?
+- Do cache names have namespaces and versions?
+- Do caches hold public assets or account-specific responses?
+- Are there API URLs, URLs with sensitive query strings, or responses containing personal data?
+- Are unused legacy caches lingering?
+- Could caches be poisoned or overwritten by untrusted requests or content?
+- Is there a cache cleanup policy for logout, tenant switches, or updates?
 
-### 6.2. CacheStorage và HTTP cache khác nhau
+### 6.2. CacheStorage and HTTP Cache Differ
 
-CacheStorage là API lưu trữ do ứng dụng hoặc Service Worker quản lý. HTTP cache là cache của trình duyệt/proxy tuân theo header như Cache-Control, ETag và Last-Modified. Xóa một loại không đồng nghĩa loại kia được xóa.
+CacheStorage is a storage API managed by the application or Service Worker. HTTP cache is the browser/proxy cache obeying headers like `Cache-Control`, `ETag`, and `Last-Modified`. Clearing one does not mean the other is cleared.
 
-Một request có thể được phục vụ từ CacheStorage bởi Service Worker trước khi HTTP cache hoặc network được sử dụng. Khi điều tra response cũ, kiểm tra cả:
+A request may be served from CacheStorage by a Service Worker before the HTTP cache or network is consulted. When investigating stale responses, inspect all of:
 
 - CacheStorage.
-- Network tab và cột Size/Transferred.
-- Response header Cache-Control, ETag, Age và Vary.
-- Service Worker fetch handler.
-- CDN hoặc reverse proxy phía server.
+- The Network tab and its Size/Transferred column.
+- Response headers `Cache-Control`, `ETag`, `Age`, and `Vary`.
+- The Service Worker fetch handler.
+- Server-side CDNs or reverse proxies.
 
-### 6.3. Không cache response riêng tư tùy tiện
+### 6.3. Do Not Cache Private Responses Arbitrarily
 
-Không cache chung response phụ thuộc cookie, Authorization, user ID, tenant hoặc quyền truy cập. Nếu ứng dụng cần offline data, phải có thiết kế phân vùng theo người dùng, hết hạn, logout cleanup, xóa khi đổi tài khoản và xử lý thiết bị dùng chung.
+Never share cached responses that depend on cookies, `Authorization`, user ID, tenant, or access permissions. If an application needs offline data, design per-user partitioning, expiration, logout cleanup, deletion on account switches, and handling for shared devices.
 
-Không dựa vào việc cache URL giống nhau để giả định dữ liệu giống nhau. Response có thể phụ thuộc header, cookie, locale hoặc danh tính. Cần xác định cache key và policy rõ ràng.
+Do not assume identical URLs imply identical data. Responses may depend on headers, cookies, locale, or identity. Define explicit cache keys and policies.
 
-## 7. Kiểm tra Service Worker registration và controller
+## 7. Auditing Service Worker Registration and Controller
 
-### 7.1. Đăng ký và scope
+### 7.1. Registration and Scope
 
-Bấm Đăng ký Service Worker. Mở Application > Service Workers hoặc Storage > Service Workers tùy trình duyệt.
+Click Register Service Worker. Open Application > Service Workers or Storage > Service Workers depending on your browser.
 
-Kiểm tra:
+Inspect:
 
-- Script URL: /sw.js.
-- Scope: /.
-- State: installing, installed, activating, activated hoặc redundant.
-- Registration có active, waiting hoặc installing worker không?
-- Trang hiện tại có controller không?
-- Worker có đang xử lý navigation hoặc fetch không?
+- Script URL: `/sw.js`.
+- Scope: `/`.
+- State: `installing`, `installed`, `activating`, `activated`, or `redundant`.
+- Does the registration have an active, waiting, or installing worker?
+- Does the current page have a controller?
+- Is the worker handling navigations or fetches?
 
-Trong Console:
+In the Console:
 
 ~~~javascript
 const registrations = await navigator.serviceWorker.getRegistrations();
@@ -871,7 +871,7 @@ console.table(registrations.map((registration) => ({
 })));
 ~~~
 
-Kiểm tra controller của trang:
+Inspect the page's controller:
 
 ~~~javascript
 navigator.serviceWorker.controller
@@ -879,26 +879,26 @@ navigator.serviceWorker.controller
       scriptURL: navigator.serviceWorker.controller.scriptURL,
       state: navigator.serviceWorker.controller.state
     }
-  : "Trang hiện không có controller";
+  : "Page currently has no controller";
 ~~~
 
-Registration và controller là hai khái niệm khác nhau. Một registration có thể có active worker nhưng trang hiện tại chưa được worker đó điều khiển cho đến khi trang điều hướng hoặc worker claim client. Hãy kiểm tra cả hai.
+Registration and controller are distinct concepts. A registration may have an active worker while the current page is not yet controlled by that worker until the page navigates or the worker claims clients. Verify both.
 
-### 7.2. Scope không phải storage boundary
+### 7.2. Scope Is Not a Storage Boundary
 
-Scope xác định các URL/client worker có thể điều khiển. Nó không tạo một kho CacheStorage riêng. Các worker cùng origin có thể truy cập CacheStorage của origin theo API và quyền thực thi của chúng.
+Scope defines which URLs/clients a worker can control. It does not create an isolated CacheStorage partition. Workers on the same origin can access the origin's CacheStorage according to API rules and their execution privileges.
 
-Ví dụ, worker có scope /app/ chỉ điều khiển client trong phạm vi phù hợp với /app/, nhưng code worker vẫn có thể gọi caches.keys() để liệt kê các cache của origin. Vì vậy, namespace cache và quy tắc dọn cache cần tránh xung đột giữa các ứng dụng cùng origin.
+For example, a worker scoped to `/app/` controls only clients matching `/app/`, yet worker code can still call `caches.keys()` to list caches across the origin. Thus, cache namespaces and cleanup rules must prevent collisions between applications on the same origin.
 
-### 7.3. Worker và origin
+### 7.3. Workers and Origin
 
-Service Worker script phải cùng origin với trang đăng ký, trừ các quy tắc đặc biệt không nên dựa vào trong thiết kế thông thường. Service Worker cần secure context; HTTPS được dùng trong production, localhost/loopback dùng cho phát triển.
+A Service Worker script must be same-origin with the registering page, barring special rules not meant for standard designs. Service Workers require a secure context; HTTPS is used in production, while localhost/loopback is used for development.
 
-Một worker có thể can thiệp request trong scope, trả cache response, chuyển request ra network hoặc trả fallback. Vì vậy, kiểm tra nội dung script và fetch handler quan trọng không kém việc kiểm tra registration.
+A worker can intercept requests within scope, return cached responses, forward requests to the network, or return fallbacks. Consequently, auditing script contents and fetch handlers is just as critical as inspecting registrations.
 
-### 7.4. Theo dõi trạng thái và update
+### 7.4. Tracking State and Updates
 
-Trong Console:
+In the Console:
 
 ~~~javascript
 const registration = await navigator.serviceWorker.getRegistration();
@@ -923,550 +923,549 @@ if (registration) {
 }
 ~~~
 
-Một worker mới có thể ở waiting khi worker cũ vẫn điều khiển tab. Đừng gọi skipWaiting một cách tùy tiện trong lúc điều tra; việc đó thay đổi trạng thái hệ thống và có thể ảnh hưởng các tab đang mở.
+A new worker may stay in `waiting` while the old worker still controls open tabs. Never invoke `skipWaiting` haphazardly during an investigation; doing so alters system state and can disrupt open tabs.
 
-## 8. Kiểm tra hành vi fetch và Network
+## 8. Inspecting Fetch Behavior and Network
 
-### 8.1. Quan sát request được Service Worker xử lý
+### 8.1. Observing Requests Handled by a Service Worker
 
-Trong Network, bật cột hoặc bộ lọc cho Service Worker nếu trình duyệt hỗ trợ. Reload trang sau khi worker active.
+In Network, enable the Service Worker column or filter if supported by the browser. Reload the page after the worker becomes active.
 
-Kiểm tra:
+Verify:
 
-- Request navigation có đi qua Service Worker không?
-- Response đến từ ServiceWorker hay network?
-- Offline fallback có được trả khi tắt network không?
-- Worker có tạo request đến endpoint không cần thiết không?
-- API response có bị cache không?
-- Có request bị chuyển hướng hoặc sửa URL không?
+- Do navigation requests pass through the Service Worker?
+- Do responses come from ServiceWorker or the network?
+- Is the offline fallback returned when network connectivity is disabled?
+- Does the worker generate requests to unnecessary endpoints?
+- Are API responses being cached?
+- Are requests redirected or having their URLs altered?
 
-Thử offline:
+Test offline mode:
 
-1. Mở Network và bật Offline trong DevTools.
-2. Reload trang.
-3. Worker trả /offline.html nếu navigation được điều khiển và tài nguyên đã precache.
-4. Tắt Offline và reload lại.
+1. Open Network and enable Offline in DevTools.
+2. Reload the page.
+3. The worker returns `/offline.html` if navigation is controlled and the asset was precached.
+4. Disable Offline and reload again.
 
-Đừng dùng thao tác offline trên hồ sơ trình duyệt chứa phiên công việc đang hoạt động.
+Do not toggle offline mode on a browser profile holding active work sessions.
 
-### 8.2. Xem request và response từ worker
+### 8.2. Examining Requests and Responses from the Worker
 
-Trong DevTools, kiểm tra request URL, method, initiator, status, response headers và nội dung response. Nếu response khác dự kiến, kiểm tra fetch handler theo thứ tự:
+In DevTools, inspect request URL, method, initiator, status, response headers, and response body. If a response differs from expectations, trace the fetch handler in order:
 
-1. Điều kiện method.
-2. Origin và scope.
+1. Method condition.
+2. Origin and scope.
 3. URL/path matching.
-4. Cache name và cache match.
+4. Cache name and cache match.
 5. Network fallback.
 6. Response clone/put.
 7. Error handling.
 
-Không log body hoặc cookie nhạy cảm khi debug. Ghi request ID và loại lỗi thay cho dữ liệu bí mật.
+Never log sensitive bodies or cookies while debugging. Record request IDs and error types instead of secret data.
 
-### 8.3. Kiểm tra CSP và security headers
+### 8.3. Checking CSP and Security Headers
 
-Service Worker script và document chịu các chính sách bảo mật liên quan. Với ứng dụng web:
+Service Worker scripts and documents are subject to relevant security policies. For web applications:
 
-- CSP của document cần có worker-src phù hợp với nguồn Service Worker.
-- Script worker cần được phục vụ với MIME type JavaScript đúng.
-- X-Content-Type-Options: nosniff giúp tránh một số cách diễn giải MIME không mong muốn.
-- HTTPS phải được dùng trong production.
-- Không cho worker tải mã thực thi tùy ý từ nguồn không tin cậy.
-- Kiểm tra Cache-Control của sw.js để trình duyệt có thể kiểm tra update theo kế hoạch.
+- Document CSP should include `worker-src` matching the Service Worker source.
+- Worker scripts must be served with a proper JavaScript MIME type.
+- `X-Content-Type-Options: nosniff` helps prevent unintended MIME interpretation.
+- HTTPS must be used in production.
+- Never let workers load arbitrary executable code from untrusted sources.
+- Check `Cache-Control` on `sw.js` so browsers check for updates as planned.
 
-CSP không thay thế việc kiểm soát script URL, scope và nội dung worker. Nếu worker bị thay đổi độc hại trên server hoặc qua quy trình phát hành, CSP cùng origin không tự chứng minh nội dung worker là an toàn.
+CSP does not replace controlling the worker script URL, scope, and content. If a worker is maliciously modified on the server or through the release pipeline, same-origin CSP alone does not prove worker contents are safe.
 
-## 9. Kiểm tra ranh giới origin và site
+## 9. Verifying Origin and Site Boundaries
 
-### 9.1. Hai port là hai origin
+### 9.1. Two Ports Are Two Origins
 
-Chạy cùng một server trên một port khác hoặc dùng một server dev khác, ví dụ:
+Run the same server on another port or start a second dev server, e.g.:
 
-- http://127.0.0.1:8080
-- http://127.0.0.1:8081
+- `http://127.0.0.1:8080`
+- `http://127.0.0.1:8081`
 
-Dữ liệu localStorage, sessionStorage, IndexedDB và CacheStorage ở hai origin không chia sẻ theo cơ chế origin storage thông thường. Service Worker registration cũng tách theo origin.
+Data in `localStorage`, `sessionStorage`, `IndexedDB`, and `CacheStorage` on these two origins is not shared under standard origin storage rules. Service Worker registrations are also separated by origin.
 
-Cookie có thể được gửi tới cả hai port vì cookie không phân vùng theo port. Hãy kiểm tra cookie host/path/secure thay vì giả định port tạo vùng cookie riêng.
+Cookies may be sent to both ports because cookies are not partitioned by port. Inspect cookie host/path/secure attributes rather than assuming ports create isolated cookie jars.
 
-### 9.2. Path khác nhau vẫn cùng origin
+### 9.2. Different Paths Remain Same-Origin
 
-Hai URL:
+Two URLs:
 
-- http://127.0.0.1:8080/app/
-- http://127.0.0.1:8080/admin/
+- `http://127.0.0.1:8080/app/`
+- `http://127.0.0.1:8080/admin/`
 
-cùng origin. localStorage và IndexedDB không được cô lập theo path. Service Worker scope có thể giới hạn client được điều khiển, nhưng không làm cho Web Storage trở thành kho riêng của từng path.
+share the same origin. `localStorage` and `IndexedDB` are not isolated by path. A Service Worker scope can restrict controlled clients, but it does not turn Web Storage into per-path isolated stores.
 
-Nếu nhiều ứng dụng không tin cậy cùng host, cân nhắc tách origin bằng subdomain hoặc host riêng và cấu hình cookie Domain thật chặt. Không dựa vào path để cô lập dữ liệu có mức tin cậy khác nhau.
+If multiple untrusted applications share a host, consider separating origins via subdomains or distinct hosts and setting tight cookie `Domain` scopes. Never rely on paths to isolate data with different trust levels.
 
-### 9.3. Site và third-party storage
+### 9.3. Site and Third-Party Storage
 
-Một số chính sách cookie và storage dùng khái niệm site thay vì origin. Trình duyệt hiện đại có thể partition hoặc hạn chế third-party cookie/storage. Kết quả phụ thuộc trình duyệt, cấu hình quyền riêng tư và ngữ cảnh nhúng.
+Some cookie and storage policies use the site concept instead of origin. Modern browsers may partition or restrict third-party cookies/storage. Exact behavior depends on browser, privacy configuration, and embedding context.
 
-Khi kiểm thử:
+When testing:
 
-- Phân biệt top-level navigation với iframe third-party.
-- Ghi lại top-level site và embedded origin.
-- Kiểm tra cookie SameSite, Secure và third-party cookie policy.
-- Không kết luận hai origin chia sẻ dữ liệu chỉ vì chúng cùng registrable domain.
-- Không kết luận storage luôn có sẵn trong iframe cross-site.
+- Distinguish top-level navigation from third-party iframes.
+- Record both the top-level site and embedded origin.
+- Check cookie `SameSite`, `Secure`, and third-party cookie policies.
+- Never conclude two origins share data solely because they share a registrable domain.
+- Never assume storage is always available inside cross-site iframes.
 
-## 10. Dọn storage và Service Worker an toàn
+## 10. Safely Cleaning Up Storage and Service Workers
 
-### 10.1. Dọn từng loại dữ liệu
+### 10.1. Cleaning Each Data Type
 
-Dùng DevTools để xóa theo key hoặc store khi có thể. Với ứng dụng thật, xác định owner và mục đích dữ liệu trước khi xóa.
+Use DevTools to delete by key or store whenever possible. In real applications, identify the owner and data purpose before deleting.
 
-| Loại | Cleanup có mục tiêu | Kiểm tra sau cleanup |
+| Type | Targeted Cleanup | Post-Cleanup Verification |
 |---|---|---|
-| localStorage | removeItem cho key thuộc ứng dụng | Key không còn trong danh sách |
-| sessionStorage | removeItem cho key của tab | Tab hiện tại không còn key |
-| Cookie | Expire đúng cookie với Domain/Path tương ứng | Cookie biến mất khỏi cookie jar |
-| IndexedDB | Xóa database/store cụ thể sau khi đóng kết nối | Database/store không còn |
-| CacheStorage | Xóa cache có namespace của ứng dụng | Cache và request entry không còn |
-| Service Worker | unregister đúng registration/scope | Registration không còn sau kiểm tra |
-| HTTP cache | Clear cache theo DevTools hoặc policy trình duyệt | Network tải lại response phù hợp |
+| localStorage | `removeItem` for keys owned by the app | Keys no longer appear in list |
+| sessionStorage | `removeItem` for tab keys | Current tab no longer holds keys |
+| Cookie | Expire exact cookie with matching Domain/Path | Cookie disappears from cookie jar |
+| IndexedDB | Delete specific database/store after closing connections | Database/store is gone |
+| CacheStorage | Delete app-namespaced caches | Caches and request entries are gone |
+| Service Worker | Unregister exact registration/scope | Registration is gone after verification |
+| HTTP cache | Clear cache via DevTools or browser policy | Network fetches fresh responses as expected |
 
-Không xóa mọi cache hoặc mọi database trên origin nếu chưa biết ứng dụng nào sở hữu chúng.
+Never wipe all caches or all databases on an origin without knowing which applications own them.
 
-### 10.2. Logout và đổi tài khoản
+### 10.2. Logout and Account Switching
 
-Logout cần xử lý mọi vị trí lưu trạng thái xác thực:
+Logout must handle every location storing authentication state:
 
-- Server thu hồi hoặc kết thúc session.
-- Expire cookie đúng Domain và Path.
-- Xóa token hoặc state tạm nếu ứng dụng có lưu.
-- Xóa dữ liệu cá nhân được cache theo user.
-- Xóa bản nháp hoặc hàng đợi có chứa dữ liệu tài khoản nếu policy yêu cầu.
-- Ngăn tab cũ tiếp tục hiển thị dữ liệu của tài khoản trước.
-- Xác minh Service Worker không phục vụ response cá nhân từ cache.
+- Server revokes or terminates the session.
+- Expire cookies with matching Domain and Path.
+- Remove tokens or temporary state if stored by the app.
+- Clear cached personal data per user.
+- Clear drafts or queues containing account data if required by policy.
+- Prevent stale tabs from continuing to display the previous account's data.
+- Verify the Service Worker does not serve personal responses from cache.
 
-Nếu người dùng chuyển tài khoản trên cùng browser profile, cần phân vùng cache/data theo danh tính hoặc xóa dữ liệu của tài khoản cũ trước khi hiển thị dữ liệu mới. Chỉ xóa cookie không xóa localStorage, IndexedDB hoặc CacheStorage.
+If users switch accounts in the same browser profile, partition caches/data by identity or wipe the old account's data before displaying new data. Deleting cookies alone does not clear `localStorage`, `IndexedDB`, or `CacheStorage`.
 
-### 10.3. Unregister không đồng nghĩa xóa cache
+### 10.3. Unregistering Does Not Delete Caches
 
-ServiceWorkerRegistration.unregister() hủy registration, nhưng không tự xóa CacheStorage. Ngược lại, xóa cache không hủy registration. Worker đang điều khiển tab hiện tại có thể tiếp tục làm controller cho đến khi client điều hướng, đóng hoặc vòng đời được hoàn tất.
+`ServiceWorkerRegistration.unregister()` removes the registration, yet does not automatically delete `CacheStorage`. Conversely, deleting caches does not unregister the worker. A worker currently controlling a tab may remain its controller until the client navigates, closes, or finishes its lifecycle.
 
-Trong lab, bấm Hủy registration. Sau đó bấm Kiểm kê storage và kiểm tra:
+In the lab, click Unregister. Then click Inventory storage and check:
 
-- Registration có biến mất không?
-- Controller hiện tại còn không?
-- Cache storage-sw-lab-worker-v1 còn không?
-- Offline fallback còn được lưu không?
+- Did the registration disappear?
+- Is the current controller still active?
+- Does cache `storage-sw-lab-worker-v1` still exist?
+- Is the offline fallback still stored?
 
-Sau đó reload hoặc đóng tab và kiểm tra lại controller. Xóa cache riêng bằng DevTools hoặc lệnh có namespace; không giả định unregister đã dọn mọi dữ liệu.
+Next, reload or close the tab and re-check the controller. Delete caches explicitly via DevTools or namespaced commands; never assume unregistering cleaned up all data.
 
-Để xóa riêng cache của worker sau khi registration đã được hủy, chạy:
+To delete only the worker's cache after its registration is removed, run:
 
 ~~~javascript
 await caches.delete("storage-sw-lab-worker-v1");
 ~~~
 
-Lệnh trên chỉ xóa cache có tên chính xác của lab. Trong ứng dụng thật, hãy xác minh cache owner và version trước khi xóa.
+This command deletes only the exact named lab cache. In real applications, verify cache owner and version before deleting.
 
 ### 10.4. Clear-Site-Data
 
-Server có thể dùng response header Clear-Site-Data để yêu cầu browser xóa một số nhóm dữ liệu của origin, ví dụ cache, cookies hoặc storage. Đây là thao tác rộng, có thể ảnh hưởng nhiều ứng dụng cùng origin và các phiên người dùng.
+Servers can return the `Clear-Site-Data` response header to instruct browsers to clear certain data categories for the origin, such as `cache`, `cookies`, or `storage`. This is a broad operation that can impact multiple applications sharing the origin and active user sessions.
 
-Chỉ sử dụng khi:
+Use only when:
 
-- Origin được dành riêng cho ứng dụng hoặc tác động đã được đánh giá.
-- Các nhóm dữ liệu cần xóa được xác định chính xác.
-- Người dùng được xử lý phù hợp nếu cần đăng xuất.
-- Đã kiểm thử trên các browser mục tiêu.
-- Có kế hoạch cho Service Worker registration và dữ liệu cần giữ.
+- The origin is dedicated to the application or the impact has been evaluated.
+- The data categories to clear are precisely scoped.
+- Users are handled gracefully if logout occurs.
+- Tested across target browsers.
+- There is a plan for Service Worker registrations and data that should remain.
 
-Không phát Clear-Site-Data: "*" một cách tùy tiện trên shared origin. Header này không thay thế runbook xóa dữ liệu cụ thể.
+Never emit `Clear-Site-Data: "*"` casually on a shared origin. This header does not replace targeted data deletion runbooks.
 
-## 11. Điều tra dấu hiệu bất thường
+## 11. Investigating Anomalous Indicators
 
-### 11.1. Dấu hiệu trong storage
+### 11.1. Storage Indicators
 
-- localStorage hoặc IndexedDB chứa access token/refresh token dài hạn không có lý do rõ ràng.
-- Có key không thuộc namespace ứng dụng hoặc xuất hiện sau một bản cập nhật.
-- Dữ liệu người dùng cũ vẫn còn sau logout.
-- Nhiều bản sao dữ liệu nhạy cảm nằm trong Web Storage và CacheStorage.
-- Cache chứa response API cá nhân hoặc URL có token/query secret.
-- Dữ liệu được đồng bộ qua storage không có giải thích về mục đích và thời hạn.
-- Một database hoặc cache tăng dung lượng bất thường.
-- Ứng dụng ghi nội dung từ DOM hoặc URL vào storage mà không kiểm tra.
+- `localStorage` or `IndexedDB` contains long-lived access/refresh tokens without clear justification.
+- Keys outside the application's namespace or appearing unexpectedly after an update.
+- Previous user's data remains after logout.
+- Multiple copies of sensitive data duplicated across Web Storage and CacheStorage.
+- Caches contain private API responses or URLs with tokens/query secrets.
+- Data synchronized across storage without documented purpose or retention limits.
+- A database or cache growing unusually large.
+- The application writes DOM or URL contents into storage without validation.
 
-Một key lạ không tự động là mã độc. Hãy xác định thời điểm tạo, code path ghi dữ liệu, phiên bản ứng dụng và chức năng liên quan.
+An unfamiliar key is not automatically malicious. Determine when it was created, the code path writing it, the application version, and the associated feature.
 
-### 11.2. Dấu hiệu trong Service Worker
+### 11.2. Service Worker Indicators
 
-- Registration có script URL hoặc scope không thuộc ứng dụng.
-- Worker xuất hiện sau khi cài extension hoặc truy cập website không liên quan.
-- Script URL thay đổi bất ngờ.
-- Worker mới có quyền kiểm soát path rộng hơn chức năng cần thiết.
-- Fetch handler gửi request đến domain không được công bố.
-- Worker cache trang đăng nhập, response API cá nhân hoặc nội dung biểu mẫu.
-- Worker tự thay đổi điều hướng, chèn nội dung hoặc phục vụ asset cũ không giải thích được.
-- Worker được cập nhật liên tục hoặc có trạng thái redundant bất thường.
-- Registration còn tồn tại sau khi ứng dụng đã gỡ bỏ tính năng PWA.
+- Registration has a script URL or scope not belonging to the application.
+- A worker appears after installing an extension or visiting an unrelated site.
+- Script URL changes unexpectedly.
+- A new worker controls a broader path than required by features.
+- Fetch handler sends requests to undisclosed domains.
+- Worker caches login pages, private API responses, or form contents.
+- Worker alters navigations, injects content, or serves stale assets inexplicably.
+- Worker updates continuously or enters `redundant` state abnormally.
+- Registration persists after the application removed PWA features.
 
-Service Worker là tài nguyên theo origin. Một website có thể đăng ký worker để điều khiển URL trong scope; vì vậy, kiểm tra registration khi điều tra hành vi bất thường của một origin là cần thiết.
+Service Workers are origin-scoped resources. A site can register a worker to control URLs within scope; therefore, checking registrations is essential when investigating anomalous behavior on an origin.
 
-### 11.3. Dấu hiệu trong Network
+### 11.3. Network Indicators
 
-- Request đến endpoint không có trong tài liệu ứng dụng.
-- Worker tạo request nền khi người dùng không thực hiện chức năng tương ứng.
-- Response được phục vụ từ cache dù ứng dụng kỳ vọng network.
-- Cookie hoặc dữ liệu định danh xuất hiện trên request đến host không mong muốn.
-- Có redirect, script hoặc asset tải từ domain lạ.
-- Response header cache cho phép lưu dữ liệu cá nhân vào shared cache.
-- Có request lặp lại bất thường sau khi tab đóng/mở hoặc sau khi worker update.
+- Requests to endpoints absent from application documentation.
+- Worker issues background requests when the user performs no corresponding action.
+- Responses are served from cache when the application expects network responses.
+- Cookies or identifying data appear on requests to unexpected hosts.
+- Unexpected redirects, scripts, or assets loaded from unfamiliar domains.
+- Cache response headers permit storing personal data in shared caches.
+- Unusual repeated requests after closing/opening tabs or worker updates.
 
-Ghi lại URL đã che query nhạy cảm, initiator, thời điểm, status, response headers và release ID. Không gửi token hoặc cookie vào báo cáo sự cố.
+Record URLs with sensitive queries redacted, initiator, timestamp, status, response headers, and release ID. Never include tokens or cookies in incident reports.
 
-## 12. Quy trình kiểm tra tích hợp
+## 12. Integrated Inspection Workflow
 
-Thực hiện theo thứ tự để có thể đối chiếu cùng một trạng thái ứng dụng.
+Follow this sequence so observations align to a consistent application state.
 
-### Bước 1: Ghi nhận origin và trạng thái ban đầu
+### Step 1: Record Origin and Initial State
 
-- Ghi scheme, host, port và URL.
-- Ghi browser và version.
-- Ghi tab đang mở, trạng thái đăng nhập demo và Service Worker controller.
-- Chụp danh sách storage ban đầu.
+- Record scheme, host, port, and URL.
+- Record browser and version.
+- Record open tabs, demo login state, and Service Worker controller.
+- Capture initial storage inventory.
 
-### Bước 2: Tạo dữ liệu demo
+### Step 2: Populate Demo Data
 
-- Bấm Tạo dữ liệu demo.
-- Xác minh localStorage và sessionStorage.
-- Xác minh cookie có thể đọc bằng JavaScript.
-- Xác minh HttpOnly cookie qua DevTools.
-- Xác minh record trong IndexedDB.
-- Xác minh cache entry trong CacheStorage.
+- Click Create demo data.
+- Verify `localStorage` and `sessionStorage`.
+- Verify JavaScript-readable cookie.
+- Verify `HttpOnly` cookie via DevTools.
+- Verify record in IndexedDB.
+- Verify cache entry in CacheStorage.
 
-### Bước 3: Đăng ký Service Worker
+### Step 3: Register Service Worker
 
-- Bấm Đăng ký Service Worker.
-- Xác minh script URL và scope.
-- Theo dõi state transitions.
-- Xác minh active worker và controller.
-- Xác minh cache offline được tạo.
+- Click Register Service Worker.
+- Verify script URL and scope.
+- Observe state transitions.
+- Verify active worker and controller.
+- Verify offline cache creation.
 
-### Bước 4: Kiểm tra fetch và offline
+### Step 4: Test Fetch and Offline
 
-- Reload khi online và quan sát request.
-- Bật Offline trong DevTools.
-- Reload và xác minh offline fallback.
-- Tắt Offline và xác minh network trở lại.
-- Kiểm tra worker không cache dữ liệu nhạy cảm.
+- Reload while online and observe requests.
+- Enable Offline in DevTools.
+- Reload and verify offline fallback.
+- Disable Offline and verify network resumes.
+- Confirm the worker does not cache sensitive data.
 
-### Bước 5: Đánh giá rủi ro
+### Step 5: Assess Risks
 
-- Xác định dữ liệu nhạy cảm có ở storage nào không.
-- Đối chiếu cookie flags.
-- Kiểm tra cache namespace, scope và script URL.
-- Xem response có thể bị stale hoặc phục vụ sai user không.
-- Đánh giá XSS, CSRF, logout và multi-account behavior.
+- Identify whether sensitive data resides in any storage store.
+- Cross-check cookie flags.
+- Inspect cache namespaces, scope, and script URL.
+- Evaluate whether responses could become stale or be served to the wrong user.
+- Assess XSS, CSRF, logout, and multi-account behavior.
 
-### Bước 6: Cleanup có kiểm soát
+### Step 6: Controlled Cleanup
 
-- Xóa key demo.
-- Xóa database demo sau khi đóng kết nối.
-- Xóa cache demo theo tên.
-- Expire cookie demo.
-- Unregister worker nếu lab kết thúc.
-- Sau khi unregister, xóa cache storage-sw-lab-worker-v1 nếu cần cleanup hoàn toàn.
-- Reload và kiểm tra trạng thái cuối.
+- Delete demo keys.
+- Delete demo database after closing connections.
+- Delete demo cache by name.
+- Expire demo cookies.
+- Unregister the worker once the lab concludes.
+- After unregistering, delete `storage-sw-lab-worker-v1` if full cleanup is needed.
+- Reload and inspect final state.
 
-### Bước 7: Ghi kết quả
+### Step 7: Document Results
 
-- Ghi test ID, browser/version, origin và thời điểm.
-- Ghi storage key/cache/database đã kiểm tra.
-- Ghi worker script URL, scope, state và controller.
-- Ghi request/response liên quan đã che dữ liệu nhạy cảm.
-- Ghi kết luận, mức độ ảnh hưởng và hành động khắc phục.
+- Record test ID, browser/version, origin, and timestamp.
+- Record inspected storage keys/caches/databases.
+- Record worker script URL, scope, state, and controller.
+- Record relevant requests/responses with sensitive data redacted.
+- Document conclusion, impact severity, and remediation actions.
 
-## 13. Ma trận kiểm thử
+## 13. Test Matrix
 
-| ID | Thành phần | Tình huống | Kết quả mong đợi |
+| ID | Component | Scenario | Expected Result |
 |---|---|---|---|
-| ST-01 | Origin | Hai port khác nhau | Web Storage, IndexedDB và CacheStorage tách origin |
-| ST-02 | localStorage | Reload trang | Key demo còn tồn tại |
-| ST-03 | sessionStorage | Reload tab | Key demo còn trong tab |
-| ST-04 | sessionStorage | Mở tab độc lập | Không mặc định chia sẻ thay đổi giữa hai tab |
-| ST-05 | Cookie | Đọc document.cookie | Cookie HttpOnly không xuất hiện |
-| ST-06 | Cookie | Request cùng host/path | Cookie phù hợp được gửi theo policy |
-| ST-07 | Cookie | So sánh port | Cookie không được cô lập theo port |
-| ST-08 | IndexedDB | Đọc record | Record demo được trả về |
-| ST-09 | IndexedDB | Xóa database khi connection mở | Có thể bị blocked cho đến khi connection đóng |
-| ST-10 | CacheStorage | Liệt kê cache | Cache theo namespace được nhìn thấy |
-| ST-11 | CacheStorage | Xóa một cache | Cache khác của origin còn nguyên |
-| ST-12 | Service Worker | Đăng ký lần đầu | Worker install và activate |
-| ST-13 | Service Worker | Kiểm tra controller | Script URL và state đúng |
-| ST-14 | Service Worker | Offline navigation | Offline fallback được trả |
-| ST-15 | Service Worker | Unregister | Registration bị hủy; cache không tự xóa |
-| ST-16 | Service Worker | Reload sau unregister | Trang không còn controller khi client chuyển vòng đời phù hợp |
-| ST-17 | Logout | Xóa cookie nhưng giữ storage | Dữ liệu Web Storage/IDB/cache vẫn cần cleanup riêng |
-| ST-18 | Cache | Response cá nhân | Không được lưu vào cache dùng chung |
-| ST-19 | Network | Worker fetch event | Request chỉ được xử lý theo route/method đã định |
-| ST-20 | Cleanup | Dọn dữ liệu demo | Chỉ key/database/cache của lab bị xóa |
+| ST-01 | Origin | Two different ports | Web Storage, IndexedDB, and CacheStorage are separated by origin |
+| ST-02 | localStorage | Reload page | Demo keys persist |
+| ST-03 | sessionStorage | Reload tab | Demo keys persist in tab |
+| ST-04 | sessionStorage | Open independent tab | Changes are not shared across tabs by default |
+| ST-05 | Cookie | Read `document.cookie` | HttpOnly cookie does not appear |
+| ST-06 | Cookie | Request to matching host/path | Matching cookies are sent per policy |
+| ST-07 | Cookie | Compare ports | Cookies are not isolated by port |
+| ST-08 | IndexedDB | Read record | Demo record is returned |
+| ST-09 | IndexedDB | Delete database while connection is open | May be blocked until connection closes |
+| ST-10 | CacheStorage | List caches | Namespaced caches are visible |
+| ST-11 | CacheStorage | Delete one cache | Other caches on the origin remain intact |
+| ST-12 | Service Worker | Initial registration | Worker installs and activates |
+| ST-13 | Service Worker | Inspect controller | Script URL and state are accurate |
+| ST-14 | Service Worker | Offline navigation | Offline fallback is returned |
+| ST-15 | Service Worker | Unregister | Registration is removed; cache is not auto-deleted |
+| ST-16 | Service Worker | Reload after unregister | Page no longer has a controller once client transitions properly |
+| ST-17 | Logout | Clear cookies while keeping storage | Web Storage/IDB/cache data still requires separate cleanup |
+| ST-18 | Cache | Personal response | Not stored in shared caches |
+| ST-19 | Network | Worker fetch event | Requests are handled only per defined routes/methods |
+| ST-20 | Cleanup | Clean up demo data | Only lab keys/databases/caches are deleted |
 
-### 13.1. Tiêu chí PASS
+### 13.1. PASS Criteria
 
-Một test chỉ PASS khi:
+A test passes only when:
 
-- Origin và phạm vi storage được xác định đúng.
-- Không có secret hoặc dữ liệu cá nhân không cần thiết trong storage.
-- Cookie có thuộc tính phù hợp và được gửi theo đúng policy.
-- IndexedDB và CacheStorage có owner, namespace và cleanup rõ ràng.
-- Service Worker có script URL, scope và hành vi fetch mong đợi.
-- Unregister, cache deletion và data cleanup được kiểm tra riêng.
-- Network không cho thấy request hoặc response bất thường.
-- Kết quả có bằng chứng và không lộ dữ liệu nhạy cảm.
+- Origin and storage scopes are accurately identified.
+- No secrets or unnecessary personal data reside in storage.
+- Cookies have appropriate attributes and are sent strictly per policy.
+- IndexedDB and CacheStorage have clear owners, namespaces, and cleanup.
+- Service Worker has expected script URL, scope, and fetch behavior.
+- Unregister, cache deletion, and data cleanup are verified separately.
+- Network shows no anomalous requests or responses.
+- Results have evidence without exposing sensitive data.
 
-Không đánh dấu PASS chỉ vì trang tải thành công. Cần kiểm tra cả dữ liệu tồn dư sau logout, trạng thái offline và hành vi khi Service Worker không còn registration.
+Never mark PASS merely because the page loaded successfully. Verify leftover data after logout, offline behavior, and behavior when the Service Worker is no longer registered.
 
-## 14. Mẫu biên bản kiểm tra
+## 14. Inspection Report Template
 
-| Trường | Nội dung cần ghi |
+| Field | Information to Record |
 |---|---|
 | Test ID | ST-xx |
-| Ngày giờ | Thời điểm và múi giờ |
-| Browser | Tên, version, profile |
+| Date/Time | Timestamp and timezone |
+| Browser | Name, version, profile |
 | Origin | Scheme, host, port |
-| Application release | Release ID hoặc commit |
-| Storage inspected | Cookie, localStorage, sessionStorage, IndexedDB, CacheStorage |
-| Sensitive data | Loại dữ liệu, vị trí, có/không |
+| Application release | Release ID or commit |
+| Storage inspected | Cookies, localStorage, sessionStorage, IndexedDB, CacheStorage |
+| Sensitive data | Data type, location, present/absent |
 | Service Worker | Script URL, scope, state, controller |
-| Cache | Tên cache và URL entry |
+| Cache | Cache name and URL entries |
 | Network evidence | Request, initiator, status, response source |
-| Cleanup | Key/database/cache/registration đã xử lý |
-| Result | PASS/FAIL và lý do |
-| Remediation | Owner, hành động và thời hạn |
+| Cleanup | Keys/databases/caches/registrations handled |
+| Result | PASS/FAIL and justification |
+| Remediation | Owner, action, and due date |
 
-Bằng chứng cần che token, cookie value, email, user ID, query nhạy cảm và nội dung tài liệu. Chỉ giữ dữ liệu tối thiểu đủ để tái hiện vấn đề.
+Evidence must redact tokens, cookie values, emails, user IDs, sensitive queries, and document contents. Retain only the minimum data needed to reproduce the issue.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-**Cho rằng HttpOnly làm cookie biến mất khỏi DevTools.** HttpOnly ngăn JavaScript đọc cookie qua document.cookie; DevTools và server vẫn có thể quan sát cookie theo quyền phù hợp.
+**Assuming HttpOnly makes cookies disappear from DevTools.** HttpOnly prevents JavaScript from reading cookies via `document.cookie`; DevTools and the server can still inspect cookies with appropriate access.
 
-**Cho rằng localStorage an toàn vì không tự gửi lên server.** XSS chạy cùng origin có thể đọc và gửi dữ liệu localStorage. Việc không tự đính kèm vào request không làm dữ liệu trở thành bí mật.
+**Assuming localStorage is safe because it is not auto-sent to the server.** Same-origin XSS can read and exfiltrate `localStorage` data. Not being attached automatically to requests does not make data secret.
 
-**Cho rằng sessionStorage an toàn hơn trước XSS.** sessionStorage giới hạn browsing context và vòng đời, nhưng JavaScript cùng origin vẫn đọc được.
+**Assuming sessionStorage is safer against XSS.** `sessionStorage` limits browsing context and lifetime, yet same-origin JavaScript can still read it.
 
-**Cho rằng IndexedDB mã hóa dữ liệu.** IndexedDB lưu object theo origin; API không tự mã hóa dữ liệu để chống XSS.
+**Assuming IndexedDB encrypts data.** IndexedDB stores objects per origin; the API does not encrypt data to defend against XSS.
 
-**Cho rằng xóa cookie sẽ xóa toàn bộ phiên phía client.** localStorage, IndexedDB, CacheStorage và Service Worker registration có vòng đời riêng.
+**Assuming clearing cookies clears the entire client-side session.** `localStorage`, `IndexedDB`, `CacheStorage`, and Service Worker registrations have independent lifecycles.
 
-**Cho rằng unregister Service Worker sẽ xóa cache.** Registration và CacheStorage là hai cơ chế khác nhau. Cần cleanup cả hai nếu policy yêu cầu.
+**Assuming unregistering a Service Worker clears caches.** Registration and CacheStorage are two separate mechanisms. Clean up both if required by policy.
 
-**Cho rằng scope giới hạn CacheStorage.** Scope giới hạn client mà worker điều khiển; CacheStorage là kho theo origin.
+**Assuming scope restricts CacheStorage.** Scope restricts which clients a worker controls; CacheStorage is an origin-wide store.
 
-**Cho rằng hai port khác nhau có cookie jar riêng.** Cookie không phân vùng theo port, dù Web Storage và IndexedDB phân vùng theo origin.
+**Assuming two different ports have separate cookie jars.** Cookies are not partitioned by port, even though Web Storage and IndexedDB are partitioned by origin.
 
-**Cho rằng offline cache luôn an toàn.** Cache có thể giữ response cá nhân hoặc nội dung cũ. Cần namespace, policy, expiry và cleanup.
+**Assuming offline caches are always safe.** Caches can hold personal responses or stale content. Namespaces, policies, expiration, and cleanup are necessary.
 
-**Xóa toàn bộ site data ngay khi thấy key lạ.** Cần xác định owner và tác động trước khi xóa để không làm mất dữ liệu cần điều tra hoặc phá ứng dụng khác cùng origin.
+**Wiping all site data immediately upon seeing an unfamiliar key.** Identify the owner and impact before deleting so you do not destroy investigative evidence or break another app on the same origin.
 
-## 16. Checklist đánh giá cuối cùng
+## 16. Final Assessment Checklist
 
 ### Storage
 
-- [ ] Xác định origin và profile đang kiểm tra.
-- [ ] Liệt kê localStorage và sessionStorage.
-- [ ] Kiểm tra cookie flags và cookie domain/path.
-- [ ] Xác định cookie HttpOnly qua DevTools hoặc server.
-- [ ] Kiểm tra IndexedDB database, version, store và record.
-- [ ] Kiểm tra CacheStorage name và request entries.
-- [ ] Tìm token, dữ liệu cá nhân và dữ liệu tồn dư.
-- [ ] Kiểm tra cleanup khi logout và đổi tài khoản.
+- [ ] Identified the origin and profile being audited.
+- [ ] Inventoried `localStorage` and `sessionStorage`.
+- [ ] Checked cookie flags and cookie domain/path.
+- [ ] Verified `HttpOnly` cookies via DevTools or server.
+- [ ] Checked IndexedDB databases, versions, stores, and records.
+- [ ] Checked CacheStorage names and request entries.
+- [ ] Searched for tokens, personal data, and leftover data.
+- [ ] Verified cleanup on logout and account switching.
 
 ### Service Worker
 
-- [ ] Xác minh script URL và scope.
-- [ ] Kiểm tra installing, waiting, active và redundant.
-- [ ] Xác minh controller của tab.
-- [ ] Kiểm tra fetch handler và network initiator.
-- [ ] Kiểm tra offline fallback.
-- [ ] Kiểm tra update và asset cũ.
-- [ ] Kiểm tra cache namespace và dữ liệu được lưu.
-- [ ] Xác minh unregister và cache cleanup độc lập.
+- [ ] Verified script URL and scope.
+- [ ] Checked `installing`, `waiting`, `active`, and `redundant` states.
+- [ ] Verified the tab's controller.
+- [ ] Audited fetch handlers and network initiators.
+- [ ] Tested offline fallback.
+- [ ] Checked updates and stale assets.
+- [ ] Audited cache namespaces and stored data.
+- [ ] Verified unregistration and cache cleanup independently.
 
-### Khắc phục và bằng chứng
+### Remediation and Evidence
 
-- [ ] Chỉ xóa dữ liệu thuộc ứng dụng hoặc lab đã xác định.
-- [ ] Không ghi secret vào console, log hoặc ảnh chụp.
-- [ ] Giữ bằng chứng trước cleanup khi có sự cố.
-- [ ] Kiểm tra lại sau cleanup.
-- [ ] Ghi owner, mức độ ảnh hưởng và remediation.
-- [ ] Xác minh trên browser/version mục tiêu.
+- [ ] Deleted only data belonging to the identified application or lab.
+- [ ] Avoided printing secrets in console, logs, or screenshots.
+- [ ] Preserved pre-cleanup evidence during incidents.
+- [ ] Re-verified after cleanup.
+- [ ] Recorded owner, impact severity, and remediation.
+- [ ] Verified on target browsers/versions.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-### Câu 1
+### Question 1
 
-localStorage được phân vùng theo yếu tố nào?
+By what factor is `localStorage` partitioned?
 
-A. Chỉ theo path.  
-B. Theo origin gồm scheme, host và port.  
-C. Theo IP client.  
-D. Theo tên tab.
+A. By path only.  
+B. By origin consisting of scheme, host, and port.  
+C. By client IP.  
+D. By tab name.
 
-**Đáp án: B.** localStorage là storage theo origin; path không tạo vùng tách biệt.
+**Answer: B.** `localStorage` is origin-scoped storage; paths do not create separate partitions.
 
-### Câu 2
+### Question 2
 
-Hai ứng dụng ở cùng host nhưng khác port có chia sẻ localStorage không?
+Do two applications on the same host but different ports share `localStorage`?
 
-A. Có, vì host giống nhau.  
-B. Không, vì port là một phần của origin.  
-C. Chỉ khi dùng cookie HttpOnly.  
-D. Chỉ khi cùng path.
+A. Yes, because the host is the same.  
+B. No, because port is part of the origin.  
+C. Only when using HttpOnly cookies.  
+D. Only when sharing the same path.
 
-**Đáp án: B.** Hai port khác nhau tạo hai origin khác nhau cho Web Storage.
+**Answer: B.** Different ports create different origins for Web Storage.
 
-### Câu 3
+### Question 3
 
-Cookie có được cô lập theo port không?
+Are cookies isolated by port?
 
-A. Có, giống localStorage.  
-B. Không; cookie được xác định bởi domain/host, path và các thuộc tính khác, không theo port.  
-C. Chỉ cookie Secure mới theo port.  
-D. Chỉ cookie HttpOnly mới theo port.
+A. Yes, just like `localStorage`.  
+B. No; cookies are scoped by domain/host, path, and other attributes, not by port.  
+C. Only Secure cookies are scoped by port.  
+D. Only HttpOnly cookies are scoped by port.
 
-**Đáp án: B.** Không dùng port để cô lập cookie giữa các ứng dụng cùng host.
+**Answer: B.** Never use ports to isolate cookies between applications on the same host.
 
-### Câu 4
+### Question 4
 
-HttpOnly bảo vệ điều gì?
+What does `HttpOnly` protect against?
 
-A. Ngăn mọi request gửi cookie.  
-B. Ngăn JavaScript trang đọc cookie qua document.cookie.  
-C. Mã hóa cookie trong DevTools.  
-D. Ngăn XSS thực hiện request đã xác thực.
+A. Prevents all requests from sending cookies.  
+B. Prevents page JavaScript from reading cookies via `document.cookie`.  
+C. Encrypts cookies in DevTools.  
+D. Prevents XSS from making authenticated requests.
 
-**Đáp án: B.** HttpOnly giảm khả năng đánh cắp giá trị cookie trực tiếp, nhưng XSS vẫn có thể thực hiện hành động trong phiên.
+**Answer: B.** `HttpOnly` reduces direct cookie value theft, yet XSS can still perform actions within the session.
 
-### Câu 5
+### Question 5
 
-IndexedDB có tự mã hóa dữ liệu để chống XSS không?
+Does IndexedDB automatically encrypt data to protect against XSS?
 
-A. Có, mặc định.  
-B. Không; JavaScript cùng origin có thể truy cập database mà ứng dụng được phép mở.  
-C. Chỉ khi database lớn hơn 1 MB.  
-D. Chỉ trong chế độ private.
+A. Yes, by default.  
+B. No; same-origin JavaScript can access databases the application is allowed to open.  
+C. Only when the database exceeds 1 MB.  
+D. Only in private browsing mode.
 
-**Đáp án: B.** IndexedDB là storage API, không phải lớp bảo vệ bí mật trước mã chạy cùng origin.
+**Answer: B.** IndexedDB is a storage API, not a confidentiality boundary against same-origin code.
 
-### Câu 6
+### Question 6
 
-Unregister Service Worker có tự xóa CacheStorage không?
+Does unregistering a Service Worker automatically delete `CacheStorage`?
 
-A. Có, xóa mọi cache của origin.  
-B. Không; registration và CacheStorage phải được xử lý riêng.  
-C. Chỉ xóa cache HTTP.  
-D. Chỉ xóa localStorage.
+A. Yes, it deletes all caches on the origin.  
+B. No; registration and CacheStorage must be handled separately.  
+C. Deletes only HTTP cache.  
+D. Deletes only `localStorage`.
 
-**Đáp án: B.** Hủy registration không tự động xóa cache do ứng dụng quản lý.
+**Answer: B.** Removing a registration does not automatically remove application-managed caches.
 
-### Câu 7
+### Question 7
 
-Service Worker scope giới hạn điều gì?
+What does Service Worker scope restrict?
 
-A. Tất cả database của origin.  
-B. Những client/URL worker có thể điều khiển.  
+A. All databases on the origin.  
+B. Which clients/URLs the worker can control.  
 C. Cookie domain.  
-D. localStorage path.
+D. `localStorage` path.
 
-**Đáp án: B.** Scope điều khiển phạm vi client, không tạo storage namespace riêng.
+**Answer: B.** Scope controls client coverage, not separate storage namespaces.
 
-### Câu 8
+### Question 8
 
-Sau logout, cookie đã bị expire nhưng dữ liệu profile vẫn còn trong IndexedDB. Điều gì cần làm?
+After logout, the cookie has expired yet profile data remains in IndexedDB. What should be done?
 
-A. Không cần vì cookie đã mất.  
-B. Áp dụng cleanup dữ liệu theo user trong IndexedDB và các storage khác theo policy.  
-C. Chỉ reload trang.  
-D. Đổi port của API.
+A. Nothing needed since the cookie is gone.  
+B. Apply per-user data cleanup in IndexedDB and other storage stores per policy.  
+C. Just reload the page.  
+D. Change the API port.
 
-**Đáp án: B.** Mỗi loại storage có vòng đời riêng; logout phải xử lý dữ liệu còn tồn dư.
+**Answer: B.** Each storage type has its own lifecycle; logout must clean up leftover data.
 
-### Câu 9
+### Question 9
 
-Hai URL khác path nhưng cùng scheme, host và port có cùng origin không?
+Are two URLs with different paths but the same scheme, host, and port same-origin?
 
-A. Không, path là một phần origin.  
-B. Có, path không tham gia xác định origin.  
-C. Chỉ khi dùng HTTPS.  
-D. Chỉ khi cùng cookie.
+A. No, path is part of the origin.  
+B. Yes, path does not participate in determining origin.  
+C. Only over HTTPS.  
+D. Only with the same cookie.
 
-**Đáp án: B.** Origin gồm scheme, host và port.
+**Answer: B.** Origin consists of scheme, host, and port.
 
-### Câu 10
+### Question 10
 
-Một Service Worker cache response API có chứa thông tin tài khoản. Rủi ro chính là gì?
+A Service Worker caches API responses containing account details. What is the primary risk?
 
-A. CacheStorage tự động xóa response.  
-B. Dữ liệu riêng tư có thể tồn tại trên thiết bị hoặc bị phục vụ sai user nếu cache không được phân vùng và cleanup đúng.  
-C. Browser tự chuyển response thành public.  
-D. CORS tự mã hóa cache.
+A. CacheStorage automatically deletes the responses.  
+B. Private data may persist on the device or be served to the wrong user if the cache is not partitioned and cleaned properly.  
+C. The browser automatically turns responses public.  
+D. CORS automatically encrypts the cache.
 
-**Đáp án: B.** Cache cần được thiết kế theo danh tính, thời hạn, logout và quyền riêng tư.
+**Answer: B.** Caching must be designed around identity, expiration, logout, and privacy.
 
-### Câu 11
+### Question 11
 
-Khi xóa IndexedDB database, sự kiện onblocked thường gợi ý điều gì?
+When deleting an IndexedDB database, what does the `onblocked` event typically indicate?
 
-A. Browser đã xóa database thành công.  
-B. Một kết nối khác đang giữ database mở và cản trở thao tác xóa/nâng version.  
-C. Cookie HttpOnly bị lỗi.  
-D. Service Worker đã unregister.
+A. The browser successfully deleted the database.  
+B. Another connection is holding the database open and blocking deletion/version upgrade.  
+C. An HttpOnly cookie errored.  
+D. The Service Worker unregistered.
 
-**Đáp án: B.** Cần đóng kết nối ở các tab liên quan rồi thực hiện lại theo quy trình.
+**Answer: B.** Close connections in related tabs and retry per procedure.
 
-### Câu 12
+### Question 12
 
-Khi điều tra worker lạ, bằng chứng nào hữu ích nhất?
+When investigating an unfamiliar worker, which evidence is most useful?
 
-A. Chỉ tên hiển thị của website.  
-B. Script URL, scope, state, controller, fetch behavior, cache entries và thời điểm xuất hiện.  
-C. Màu favicon.  
-D. Số lượng tab đang mở.
+A. Only the website's display name.  
+B. Script URL, scope, state, controller, fetch behavior, cache entries, and time of appearance.  
+C. Favicon color.  
+D. Number of open tabs.
 
-**Đáp án: B.** Các dữ liệu này giúp xác định worker thuộc ứng dụng nào và có thể điều khiển request nào.
+**Answer: B.** This data helps identify which application owns the worker and which requests it can control.
 
-## 18. Thuật ngữ cần nhớ
+## 18. Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Origin | Bộ ba scheme, host và port |
-| Site | Khái niệm dùng trong một số chính sách cookie và privacy, khác origin |
-| Cookie jar | Kho cookie do trình duyệt quản lý |
-| HttpOnly | Thuộc tính ngăn JavaScript đọc cookie trực tiếp |
-| SameSite | Thuộc tính kiểm soát gửi cookie trong ngữ cảnh same-site/cross-site |
-| localStorage | Kho key/value đồng bộ theo origin |
-| sessionStorage | Kho key/value theo origin và browsing context |
-| IndexedDB | Cơ sở dữ liệu bất đồng bộ theo origin |
-| CacheStorage | API lưu các Cache object theo origin |
-| Service Worker | Worker do trình duyệt quản lý để xử lý sự kiện và request trong scope |
-| Registration | Đăng ký Service Worker gắn với script URL và scope |
-| Scope | Phạm vi URL/client worker có thể điều khiển |
-| Controller | Service Worker đang điều khiển một document |
-| Precache | Tài nguyên được tải và lưu trước, thường trong install event |
-| Storage estimate | Ước lượng dung lượng sử dụng và quota do browser cung cấp |
-| Cleanup | Xóa dữ liệu theo phạm vi và policy đã xác định |
-| Stale cache | Nội dung cache cũ không còn phù hợp với phiên bản hoặc trạng thái hiện tại |
+| Origin | Tuple of scheme, host, and port |
+| Site | Concept used in certain cookie and privacy policies, distinct from origin |
+| Cookie jar | Cookie store managed by the browser |
+| HttpOnly | Attribute preventing JavaScript from reading cookies directly |
+| SameSite | Attribute controlling cookie transmission in same-site/cross-site contexts |
+| localStorage | Synchronous origin-scoped key/value store |
+| sessionStorage | Origin- and browsing-context-scoped key/value store |
+| IndexedDB | Asynchronous origin-scoped database |
+| CacheStorage | API storing Cache objects per origin |
+| Service Worker | Browser-managed worker handling events and requests within scope |
+| Registration | Service Worker registration bound to a script URL and scope |
+| Scope | Range of URLs/clients a worker can control |
+| Controller | Service Worker currently controlling a document |
+| Precache | Resources fetched and stored in advance, typically during the install event |
+| Storage estimate | Usage and quota estimate provided by the browser |
+| Cleanup | Deleting data per defined scope and policy |
+| Stale cache | Outdated cached content no longer matching current version or state |
 
-## Tài liệu tham khảo
+## References
 
-- MDN Web Docs — [Storage API](https://developer.mozilla.org/en-US/docs/Web/API/Storage_API): tổng quan storage và quota của trình duyệt.
-- MDN Web Docs — [Web Storage API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Storage_API): localStorage, sessionStorage và storage event.
-- MDN Web Docs — [IndexedDB API](https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API): database và transaction phía client.
-- MDN Web Docs — [Cache](https://developer.mozilla.org/en-US/docs/Web/API/Cache): lưu và truy xuất response bằng Cache API.
-- MDN Web Docs — [CacheStorage](https://developer.mozilla.org/en-US/docs/Web/API/CacheStorage): quản lý tập cache theo origin.
-- MDN Web Docs — [Service Worker API](https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API): registration, scope, lifecycle và fetch event.
-- MDN Web Docs — [Using Service Workers](https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API/Using_Service_Workers): cách đăng ký và kiểm tra Service Worker.
-- MDN Web Docs — [HTTP cookies](https://developer.mozilla.org/en-US/docs/Web/HTTP/Cookies): thuộc tính cookie, HttpOnly, Secure và SameSite.
-- MDN Web Docs — [StorageManager.estimate()](https://developer.mozilla.org/en-US/docs/Web/API/StorageManager/estimate): ước lượng dung lượng storage.
-- WHATWG — [HTML Standard: Web Storage](https://html.spec.whatwg.org/multipage/webstorage.html): quy tắc localStorage và sessionStorage.
-- WHATWG — [Fetch Standard](https://fetch.spec.whatwg.org/): request, credentials, cache và các quy tắc fetch.
-- W3C — [Service Workers specification](https://w3c.github.io/ServiceWorker/): registration, scope, update và lifecycle.
+- MDN Web Docs — [Storage API](https://developer.mozilla.org/en-US/docs/Web/API/Storage_API): overview of browser storage and quotas.
+- MDN Web Docs — [Web Storage API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Storage_API): localStorage, sessionStorage, and storage events.
+- MDN Web Docs — [IndexedDB API](https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API): client-side databases and transactions.
+- MDN Web Docs — [Cache](https://developer.mozilla.org/en-US/docs/Web/API/Cache): storing and retrieving responses using the Cache API.
+- MDN Web Docs — [CacheStorage](https://developer.mozilla.org/en-US/docs/Web/API/CacheStorage): managing origin-scoped cache sets.
+- MDN Web Docs — [Service Worker API](https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API): registration, scope, lifecycle, and fetch events.
+- MDN Web Docs — [Using Service Workers](https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API/Using_Service_Workers): how to register and inspect Service Workers.
+- MDN Web Docs — [HTTP cookies](https://developer.mozilla.org/en-US/docs/Web/HTTP/Cookies): cookie attributes, HttpOnly, Secure, and SameSite.
+- MDN Web Docs — [StorageManager.estimate()](https://developer.mozilla.org/en-US/docs/Web/API/StorageManager/estimate): estimating storage usage.
+- WHATWG — [HTML Standard: Web Storage](https://html.spec.whatwg.org/multipage/webstorage.html): localStorage and sessionStorage rules.
+- WHATWG — [Fetch Standard](https://fetch.spec.whatwg.org/): requests, credentials, cache, and fetch rules.
+- W3C — [Service Workers specification](https://w3c.github.io/ServiceWorker/): registration, scope, updates, and lifecycle.
 
-Các giới hạn quota, partitioning, DevTools và chính sách cookie có thể khác giữa trình duyệt. Ghi rõ browser/version trong biên bản và xác minh bằng hành vi thực tế thay vì suy luận chỉ từ tên storage.
-
+Quota limits, partitioning, DevTools UI, and cookie policies can differ across browsers. Record the browser/version in your report and verify against actual behavior rather than inferring solely from storage names.

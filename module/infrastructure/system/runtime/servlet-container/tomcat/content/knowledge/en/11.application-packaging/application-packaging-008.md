@@ -1,58 +1,58 @@
-# Dependency scan, annotation scan và thời gian khởi động
+# Dependency Scan, Annotation Scan, and Startup Time
 
-## 1. Ba hoạt động khác nhau nhưng có liên hệ
+## 1. Three Distinct Yet Related Activities
 
-Khi đóng gói và triển khai ứng dụng Java lên Tomcat, có ba hoạt động thường bị gọi chung là “scan”:
+When packaging and deploying a Java application to Tomcat, three activities are commonly lumped together as "scanning":
 
-- **Dependency scan (SCA):** phân tích thư viện trực tiếp và bắc cầu mà ứng dụng sử dụng để phát hiện lỗ hổng đã biết, license không phù hợp, thư viện lỗi thời hoặc rủi ro chuỗi cung ứng phần mềm. Hoạt động này thường chạy trong CI/CD trước khi phát hành.
-- **Runtime JAR scanning:** Tomcat quét JAR và metadata trong ứng dụng hoặc classpath để tìm `ServletContainerInitializer`, `web-fragment.xml`, annotation, tag library descriptor (TLD) và các thành phần cần thiết cho triển khai web.
-- **Application startup:** Tomcat khởi tạo JVM và container, triển khai WAR, tạo classloader, xử lý descriptor/annotation, gọi listener và khởi tạo Servlet hoặc framework. Việc scan có thể chiếm một phần đáng kể thời gian này.
+- **Dependency scan (SCA):** analyzes direct and transitive libraries used by the application to detect known vulnerabilities, incompatible licenses, outdated libraries, or software supply-chain risks. This activity normally runs in CI/CD before release.
+- **Runtime JAR scanning:** Tomcat scans JARs and metadata in the application or classpath to find `ServletContainerInitializer`, `web-fragment.xml`, annotations, tag library descriptors (TLDs), and components needed for web deployment.
+- **Application startup:** Tomcat initializes the JVM and container, deploys WARs, creates classloaders, processes descriptors/annotations, invokes listeners, and initializes Servlets or frameworks. Scanning can account for a significant portion of this time.
 
-Ba hoạt động có thể cùng đọc artifact và danh sách thư viện, nhưng mục tiêu khác nhau. SCA tìm rủi ro bảo mật và license; runtime scanning tìm metadata để container biết cách triển khai ứng dụng; startup là toàn bộ quá trình đưa instance và ứng dụng vào trạng thái phục vụ.
+All three activities may inspect the artifact and library list, yet their goals differ. SCA finds security and license risks; runtime scanning finds metadata so the container knows how to deploy the application; startup is the entire process of bringing the instance and application into a serving state.
 
-Không nên tắt runtime scanning để thay thế dependency scan. Tắt scan có thể làm ứng dụng mất Servlet, Filter, Listener, taglib hoặc thư viện tích hợp; đồng thời không phát hiện hay xử lý CVE trong dependency. Ngược lại, SCA thành công không chứng minh ứng dụng sẽ deploy đúng trên Tomcat.
+Do not disable runtime scanning as a substitute for dependency scanning. Turning off scanning can deprive the application of Servlets, Filters, Listeners, taglibs, or integration libraries while neither detecting nor mitigating CVEs in dependencies. Conversely, passing SCA does not prove an application will deploy properly on Tomcat.
 
-## 2. Dependency scan (SCA) trước khi phát hành
+## 2. Dependency Scan (SCA) Before Release
 
-Ứng dụng WAR thường chứa thư viện riêng trong `WEB-INF/lib`, class trong `WEB-INF/classes` và metadata triển khai trong `WEB-INF`. Các thư viện có thể kéo theo dependency bắc cầu: thư viện A phụ thuộc B, B lại phụ thuộc C. Vì vậy, chỉ đọc danh sách dependency khai báo trực tiếp trong `pom.xml` hoặc `build.gradle` là chưa đủ.
+A WAR application typically holds its own libraries in `WEB-INF/lib`, classes in `WEB-INF/classes`, and deployment metadata in `WEB-INF`. Libraries can pull in transitive dependencies: library A depends on B, which depends on C. Thus, reading only the directly declared dependencies in `pom.xml` or `build.gradle` is insufficient.
 
-SCA (Software Composition Analysis) xây dựng hoặc đọc dependency graph rồi đối chiếu phiên bản thư viện với nguồn dữ liệu lỗ hổng và license. Một quy trình có thể kiểm tra:
+SCA (Software Composition Analysis) builds or reads the dependency graph and checks library versions against vulnerability and license databases. A workflow can inspect:
 
-- CVE và advisory bảo mật áp dụng cho phiên bản dependency.
-- Dependency bắc cầu, dependency bị kéo vào ngoài dự kiến và phiên bản trùng lặp.
-- License có đáp ứng chính sách phân phối của tổ chức không.
-- Thư viện đã ngừng bảo trì, có bản vá mới hoặc có nguồn phát hành đáng tin cậy không.
-- Artifact cuối cùng có chứa thư viện ngoài dependency graph đã khai báo không.
+- CVEs and security advisories applicable to dependency versions.
+- Transitive dependencies, unexpectedly pulled-in dependencies, and duplicate versions.
+- Whether licenses satisfy the organization's distribution policy.
+- Whether libraries are end-of-life, have newer patches, or originate from trusted publishers.
+- Whether the final artifact contains libraries outside the declared dependency graph.
 
-Ví dụ, ứng dụng khai báo một thư viện JSON ở phiên bản mới nhưng dependency bắc cầu lại kéo vào một phiên bản logging cũ có CVE. Nếu chỉ rà soát dependency trực tiếp, vấn đề này có thể bị bỏ sót.
+For example, an application may declare a recent JSON library version whose transitive dependency pulls in an old logging version carrying a CVE. Reviewing only direct dependencies misses this issue.
 
-SCA nên được chạy ở nhiều thời điểm: khi pull request thay đổi dependency, trong pipeline build, và trên artifact đã đóng gói trước khi phát hành. Quét cả dependency graph và WAR cuối cùng giúp phát hiện khác biệt giữa cấu hình build và nội dung thực tế được deploy.
+SCA should run at multiple points: when a pull request changes dependencies, in the build pipeline, and against the packaged artifact before release. Scanning both the dependency graph and final WAR catches discrepancies between build configuration and what is actually deployed.
 
-## 3. Kiểm tra dependency trong Maven và Gradle
+## 3. Inspecting Dependencies in Maven and Gradle
 
-Với Maven, `dependency:tree` giúp xem cấu trúc dependency và đường dẫn một thư viện được kéo vào. Ví dụ:
+With Maven, `dependency:tree` displays dependency structure and the path by which a library is pulled in. Example:
 
 ```bash
 mvn dependency:tree
 mvn dependency:tree -Dincludes=org.example:example-library
 ```
 
-Các lệnh này hiển thị dependency graph, không tự thực hiện vulnerability scan. Có thể tích hợp plugin SCA, chẳng hạn OWASP Dependency-Check, trong pipeline Maven:
+These commands display the dependency graph; they do not perform a vulnerability scan themselves. You can integrate an SCA plugin, such as OWASP Dependency-Check, into a Maven pipeline:
 
 ```bash
 mvn org.owasp:dependency-check-maven:check
 ```
 
-Với Gradle, xem dependency theo configuration:
+With Gradle, inspect dependencies by configuration:
 
 ```bash
 ./gradlew dependencies
 ./gradlew dependencyInsight --dependency example-library --configuration runtimeClasspath
 ```
 
-Các lệnh trên giúp điều tra phiên bản và nguồn dependency. Để quét CVE, dự án cần tích hợp một plugin hoặc scanner SCA phù hợp, ví dụ task `dependencyCheckAnalyze` khi đã khai báo và cấu hình plugin Dependency-Check.
+These commands help trace dependency versions and origins. To scan for CVEs, the project must integrate an appropriate SCA plugin or scanner, such as the `dependencyCheckAnalyze` task once the Dependency-Check plugin is declared and configured.
 
-Ví dụ khai báo một dependency trong Maven:
+Example dependency declaration in Maven:
 
 ```xml
 <dependency>
@@ -62,7 +62,7 @@ Ví dụ khai báo một dependency trong Maven:
 </dependency>
 ```
 
-Với Gradle:
+With Gradle:
 
 ```groovy
 dependencies {
@@ -70,60 +70,60 @@ dependencies {
 }
 ```
 
-Tên và phiên bản trong ví dụ chỉ minh họa. Hãy dùng phiên bản đã được kiểm tra tương thích với Java, framework và Tomcat mục tiêu. Không nâng cấp hàng loạt chỉ dựa vào số phiên bản mới nhất; cần chạy test và kiểm tra thay đổi API/behavior.
+Names and versions in examples are illustrative. Use versions tested for compatibility with your target Java, framework, and Tomcat releases. Do not blindly bulk-upgrade based only on highest version numbers; run tests and review API/behavior changes.
 
-## 4. Quét WAR cuối cùng và tạo SBOM
+## 4. Scanning the Final WAR and Generating an SBOM
 
-Artifact được phát hành có thể khác với dependency graph trong source do shading, plugin đóng gói, dependency scope, profile build hoặc bước copy file thủ công. Vì vậy, cần quét WAR cuối cùng bên cạnh việc quét source/build graph.
+The released artifact can diverge from the source dependency graph due to shading, packaging plugins, dependency scopes, build profiles, or manual file-copy steps. Therefore, scan the final WAR alongside scanning the source/build graph.
 
-Có thể kiểm tra cấu trúc WAR bằng:
+You can inspect WAR structure with:
 
 ```bash
 jar tf target/orders.war
 ```
 
-Các thư viện ứng dụng thường nằm trong `WEB-INF/lib/`. Hãy kiểm tra xem WAR có chứa nhầm Servlet API, JSP API hoặc thư viện container vốn phải do Tomcat cung cấp không. Với Maven, dependency API do container cung cấp thường được khai báo scope `provided`; với Gradle có thể dùng configuration `providedCompile`/`compileOnly` tùy plugin và cách build WAR.
+Application libraries usually reside in `WEB-INF/lib/`. Verify the WAR does not mistakenly contain the Servlet API, JSP API, or container libraries that Tomcat should supply. With Maven, container-provided API dependencies are typically declared with `provided` scope; with Gradle, configurations like `providedCompile`/`compileOnly` can be used depending on plugins and WAR build setup.
 
-SBOM (*Software Bill of Materials*) là danh mục thành phần phần mềm có trong artifact, thường chứa tên, phiên bản, định danh package và quan hệ dependency. SBOM ở định dạng CycloneDX hoặc SPDX giúp đội vận hành xác định ứng dụng nào bị ảnh hưởng khi một thư viện công bố CVE mới.
+An SBOM (*Software Bill of Materials*) is an inventory of software components inside an artifact, usually containing names, versions, package identifiers, and dependency relationships. An SBOM in CycloneDX or SPDX format helps operations teams identify which applications are impacted when a library discloses a new CVE.
 
-Pipeline phát hành nên lưu SBOM gắn với đúng digest của WAR/container image được deploy. Nếu build lại cùng source nhưng dependency repository thay đổi, artifact và SBOM có thể khác. Dùng dependency lock hoặc quy trình version pinning phù hợp để tăng khả năng tái lập.
+The release pipeline should store the SBOM tied to the exact digest of the deployed WAR/container image. Rebuilding from the same source when dependency repositories shift can yield a different artifact and SBOM. Use dependency locking or suitable version pinning workflows to improve reproducibility.
 
-SCA có thể đưa ra false positive hoặc thiếu thông tin về một package nội bộ. Khi xử lý phát hiện, cần ghi nhận package, phiên bản, đường dẫn dependency, advisory, mức độ ảnh hưởng và quyết định khắc phục. Chỉ suppress khi có lý do được xem xét và có thời hạn rà soát; không xóa cảnh báo chỉ để pipeline chuyển xanh.
+SCA tools may report false positives or lack details on internal packages. When triaging findings, record the package, version, dependency path, advisory, impact severity, and remediation decision. Suppress findings only with a reviewed justification and an expiration date; never dismiss alerts merely to turn the pipeline green.
 
-## 5. Dependency scope và thư viện do Tomcat cung cấp
+## 5. Dependency Scope and Container-Provided Libraries
 
-Không phải mọi thư viện cần khi compile đều nên đóng gói trong WAR. Servlet container đã cung cấp các API mà ứng dụng triển khai dựa trên, chẳng hạn Servlet API. Nếu đóng gói thêm một bản `servlet-api.jar` trong `WEB-INF/lib`, ứng dụng có thể gặp xung đột classloader hoặc lỗi kiểu dữ liệu giữa API do container cung cấp và API nằm trong ứng dụng.
+Not every library needed at compile time should be packaged into the WAR. The Servlet container already provides the APIs applications build against, such as the Servlet API. Packaging an extra `servlet-api.jar` inside `WEB-INF/lib` can trigger classloader conflicts or type mismatches between container-supplied and app-bundled APIs.
 
-Với ứng dụng dùng Tomcat 10 trở lên, namespace Servlet là `jakarta.servlet`; Tomcat 9 dùng namespace `javax.servlet`. Đây là thay đổi tương thích quan trọng. Không thể chỉ thay dependency version rồi mong ứng dụng `javax.*` chạy nguyên trạng trên container `jakarta.*`; cần chuyển đổi mã nguồn, thư viện và descriptor theo phiên bản đích.
+For applications on Tomcat 10 or later, the Servlet namespace is `jakarta.servlet`; Tomcat 9 uses the `javax.servlet` namespace. This is an important compatibility change. You cannot simply change a dependency version and expect a `javax.*` application to run unmodified on a `jakarta.*` container; source code, libraries, and descriptors must be migrated for the target version.
 
-Hãy phân biệt ba nơi đặt thư viện:
+Distinguish three library locations:
 
-| Vị trí | Phạm vi nhìn thấy | Cách sử dụng |
+| Location | Visibility Scope | Usage |
 |---|---|---|
-| `$CATALINA_HOME/lib` | Dùng chung cho Tomcat instance dùng bộ cài đó. | Thư viện container hoặc tích hợp cấp máy chủ; thay đổi có thể ảnh hưởng nhiều ứng dụng. |
-| `$CATALINA_BASE/lib` | Thư viện bổ sung của instance theo cách Tomcat nạp common class loader. | Driver hoặc thư viện dùng chung cho các ứng dụng trong instance khi có chủ đích. |
-| `WEB-INF/lib` | Thư viện của một web application. | Dependency riêng của WAR; thường được cô lập theo classloader ứng dụng. |
+| `$CATALINA_HOME/lib` | Shared by Tomcat instances using that installation. | Container or server-level integration libraries; changes can affect multiple apps. |
+| `$CATALINA_BASE/lib` | Additional instance libraries loaded per Tomcat's common class loader. | Drivers or libraries intentionally shared across apps in the instance. |
+| `WEB-INF/lib` | Libraries of a single web application. | WAR-specific dependencies; typically isolated by the application classloader. |
 
-Đặt một thư viện ở classpath chung có thể khiến nhiều ứng dụng dùng cùng phiên bản, nhưng cũng mở rộng phạm vi ảnh hưởng khi nâng cấp hoặc có CVE. Đặt trong `WEB-INF/lib` giúp ứng dụng quản lý phiên bản riêng nhưng có thể làm tăng dung lượng và số JAR cần scan. Cần quyết định dựa trên ranh giới sở hữu và tương thích, không chỉ dựa vào việc giảm số file.
+Putting a library on a shared classpath makes multiple applications share one version, but widens blast radius during upgrades or CVE responses. Placing libraries in `WEB-INF/lib` lets each application manage its own versions while increasing artifact size and JAR scan count. Decide based on ownership and compatibility boundaries rather than file count alone.
 
-## 6. Tomcat runtime JAR scanning làm gì?
+## 6. What Does Tomcat Runtime JAR Scanning Do?
 
-Tomcat cần kiểm tra JAR và metadata để xây dựng cấu hình web application. Một số mục tiêu scan quan trọng:
+Tomcat needs to inspect JARs and metadata to construct the web application configuration. Key scan targets:
 
-| Loại scan | Metadata hoặc thành phần | Mục đích |
+| Scan Type | Metadata or Component | Purpose |
 |---|---|---|
-| Pluggability scan | `ServletContainerInitializer`, `@HandlesTypes`, `web-fragment.xml` | Phát hiện thư viện tích hợp Servlet, fragment và thành phần cần đăng ký vào ứng dụng. |
-| Annotation scan | `@WebServlet`, `@WebFilter`, `@WebListener` và annotation liên quan | Tìm khai báo Servlet component trong class của ứng dụng. |
-| TLD scan | File `META-INF/*.tld` trong JAR hoặc vị trí web app | Tìm tag library descriptor dùng bởi JSP. |
-| Classpath/manifest scan | JAR được tham chiếu qua classpath hoặc manifest | Phát hiện các JAR liên quan theo chính sách scanner. |
+| Pluggability scan | `ServletContainerInitializer`, `@HandlesTypes`, `web-fragment.xml` | Discovers Servlet integration libraries, fragments, and components to register in the app. |
+| Annotation scan | `@WebServlet`, `@WebFilter`, `@WebListener`, and related annotations | Finds Servlet component declarations in application classes. |
+| TLD scan | `META-INF/*.tld` files in JARs or web app locations | Locates tag library descriptors used by JSPs. |
+| Classpath/manifest scan | JARs referenced via classpath or manifest | Discovers related JARs according to scanner policy. |
 
-Một JAR có thể cần scan cho pluggability nhưng không cần scan TLD, hoặc ngược lại. Vì vậy Tomcat phân biệt các loại scan và hỗ trợ filter theo mục đích. Không nên xem “skip một JAR” là thao tác vô hại: nếu JAR chứa `ServletContainerInitializer`, web fragment hoặc TLD cần thiết, việc bỏ qua có thể làm thay đổi hành vi ứng dụng.
+A JAR might need pluggability scanning without needing TLD scanning, or vice versa. Tomcat therefore distinguishes scan types and supports per-purpose filtering. Do not treat "skipping a JAR" as harmless: if the JAR holds a required `ServletContainerInitializer`, web fragment, or TLD, skipping it alters application behavior.
 
-Runtime scanning không phải trình phân tích CVE. Tomcat không dùng quá trình tìm annotation hoặc TLD để xác định dependency có lỗ hổng bảo mật hay không. Việc quét lỗ hổng cần được thực hiện bởi SCA và quy trình quản lý bản vá.
+Runtime scanning is not a CVE analyzer. Tomcat does not use annotation or TLD discovery to determine whether a dependency has security vulnerabilities. Vulnerability scanning must be handled by SCA and patch management processes.
 
-## 7. Annotation scan trong ứng dụng Servlet
+## 7. Annotation Scanning in Servlet Applications
 
-Servlet API hỗ trợ khai báo component bằng annotation. Ví dụ:
+The Servlet API supports declaring components with annotations. Example:
 
 ```java
 import jakarta.servlet.annotation.WebServlet;
@@ -131,55 +131,55 @@ import jakarta.servlet.http.HttpServlet;
 
 @WebServlet(urlPatterns = "/health", loadOnStartup = 1)
 public class HealthServlet extends HttpServlet {
-    // Xử lý health request
+    // Handle health request
 }
 ```
 
-Các annotation thường gặp gồm:
+Common annotations include:
 
-- `@WebServlet`: khai báo Servlet và URL mapping.
-- `@WebFilter`: khai báo Filter và URL mapping/dispatcher type.
-- `@WebListener`: khai báo listener của ServletContext, session hoặc request.
-- `@MultipartConfig`: cấu hình xử lý multipart cho Servlet.
-- `@ServletSecurity`: khai báo một số chính sách bảo mật cho Servlet.
+- `@WebServlet`: declares a Servlet and URL mappings.
+- `@WebFilter`: declares a Filter and URL mappings/dispatcher types.
+- `@WebListener`: declares listeners for ServletContext, session, or request.
+- `@MultipartConfig`: configures multipart handling for a Servlet.
+- `@ServletSecurity`: declares certain security constraints for a Servlet.
 
-Tomcat cần phát hiện những class này trong ứng dụng để xây dựng cấu hình triển khai. Nếu annotation scan bị bỏ qua hoặc metadata được đánh dấu là hoàn chỉnh, component chỉ được khai báo bằng annotation có thể không được đăng ký như mong đợi.
+Tomcat must discover these classes in the application to construct the deployment configuration. If annotation scanning is skipped or metadata is marked complete, components declared solely via annotations may not be registered as expected.
 
-Có thể khai báo cùng loại component trong `WEB-INF/web.xml`. Nếu một component xuất hiện ở nhiều nguồn, cần hiểu quy tắc hợp nhất và định danh, tránh mapping trùng hoặc cấu hình mâu thuẫn. Với ứng dụng lớn, descriptor tường minh có thể giúp kiểm soát cấu hình, còn annotation giúp component gần mã nguồn hơn. Dự án nên chọn quy ước rõ ràng.
+The same component types can be declared in `WEB-INF/web.xml`. When a component appears across multiple sources, understand merging and naming rules to avoid duplicate mappings or conflicting settings. In large applications, explicit descriptors aid centralized control, while annotations keep configuration close to source code. Teams should pick a clear convention.
 
-## 8. ServletContainerInitializer và web-fragment.xml
+## 8. ServletContainerInitializer and web-fragment.xml
 
-Thư viện tích hợp Servlet có thể cung cấp `ServletContainerInitializer` (SCI). Container phát hiện SCI qua cơ chế service provider, thường được khai báo trong:
+Servlet integration libraries can provide a `ServletContainerInitializer` (SCI). The container discovers SCIs via the service provider mechanism, typically declared in:
 
 ```text
 META-INF/services/jakarta.servlet.ServletContainerInitializer
 ```
 
-Đối với API cũ, tên service provider dùng namespace `javax.servlet.ServletContainerInitializer`. SCI có thể đăng ký Servlet, Filter, Listener hoặc xử lý các class được chỉ định qua `@HandlesTypes`.
+For older APIs, the service provider filename uses the `javax.servlet.ServletContainerInitializer` namespace. An SCI can register Servlets, Filters, Listeners, or process classes specified via `@HandlesTypes`.
 
-Ví dụ khai báo service provider chứa tên lớp triển khai:
+Example service provider declaration containing the implementation class name:
 
 ```text
 com.example.integration.ExampleInitializer
 ```
 
-Một thư viện cũng có thể đóng gói `META-INF/web-fragment.xml` để bổ sung cấu hình web như Servlet, Filter, Listener hoặc mapping. Tomcat cần tìm và xử lý fragment theo quy tắc Servlet và thứ tự được cấu hình.
+A library may also package `META-INF/web-fragment.xml` to add web configuration such as Servlets, Filters, Listeners, or mappings. Tomcat must locate and process fragments according to Servlet rules and configured ordering.
 
-Khi SCI hoặc web fragment không được phát hiện, framework tích hợp có thể không khởi tạo, filter bảo mật không được đăng ký hoặc servlet mapping bị thiếu. Nếu tối ưu startup bằng cách bỏ qua JAR, phải kiểm tra các thành phần tích hợp của thư viện đó trước.
+When an SCI or web fragment is not discovered, integration frameworks may fail to initialize, security filters may fail to register, or servlet mappings may go missing. Before skipping a JAR to optimize startup, inspect that library's integration components first.
 
-## 9. TLD scan và JSP
+## 9. TLD Scanning and JSP
 
-JSP tag library được mô tả bởi TLD (*Tag Library Descriptor*). Thư viện tag thường đặt descriptor tại `META-INF/*.tld` bên trong JAR. Tomcat tìm các descriptor để biết URI của taglib và các tag/validator tương ứng.
+JSP tag libraries are described by TLDs (*Tag Library Descriptors*). Tag libraries typically place descriptors at `META-INF/*.tld` inside the JAR. Tomcat scans descriptors to learn taglib URIs and matching tags/validators.
 
-Nếu ứng dụng dùng JSP và taglib từ thư viện, việc bỏ qua TLD scan đối với JAR đó có thể khiến JSP không tìm thấy tag library hoặc báo lỗi khi compile/render. Nếu ứng dụng hoàn toàn không dùng JSP/taglib, có thể xem xét giảm phạm vi TLD scan sau khi kiểm tra các dependency.
+If an application uses JSPs and taglibs from a library, skipping TLD scans on that JAR can prevent JSPs from finding the tag library or trigger compile/render errors. If the application uses no JSPs/taglibs at all, narrowing TLD scan scope can be evaluated after inspecting dependencies.
 
-Không đồng nhất TLD scan với annotation scan. Một JAR có thể không có TLD nhưng vẫn chứa SCI hoặc web fragment; ngược lại, một JAR chỉ cung cấp taglib có thể cần TLD scan nhưng không cần pluggability scan. Filter cần phản ánh đúng loại metadata mà thư viện cung cấp.
+Do not equate TLD scanning with annotation scanning. A JAR may contain no TLDs yet still hold an SCI or web fragment; conversely, a JAR supplying only a taglib may need TLD scanning without needing pluggability scanning. Filters should reflect the exact metadata each library supplies.
 
-## 10. metadata-complete và absolute-ordering
+## 10. metadata-complete and absolute-ordering
 
-`metadata-complete` trong `WEB-INF/web.xml` cho biết descriptor có được xem là đầy đủ đối với metadata triển khai của ứng dụng hay không. Khi đặt `metadata-complete="true"`, container không xử lý các khai báo annotation và web fragment theo cách thông thường của Servlet deployment. Điều này có thể giảm một phần công việc scan, nhưng cũng khiến component chỉ được khai báo bằng annotation/fragment không xuất hiện.
+`metadata-complete` in `WEB-INF/web.xml` indicates whether the descriptor is considered complete for the application's deployment metadata. When set to `metadata-complete="true"`, the container skips normal Servlet deployment processing of annotation declarations and web fragments. This can trim some scan work, but also prevents annotation-only or fragment-only components from appearing.
 
-Ví dụ descriptor:
+Example descriptor:
 
 ```xml
 <web-app xmlns="https://jakarta.ee/xml/ns/jakartaee"
@@ -188,21 +188,21 @@ Ví dụ descriptor:
                              https://jakarta.ee/xml/ns/jakartaee/web-app_6_0.xsd"
          version="6.0"
          metadata-complete="true">
-    <!-- Khai báo Servlet, Filter, Listener tường minh tại đây. -->
+    <!-- Explicitly declare Servlets, Filters, and Listeners here. -->
 </web-app>
 ```
 
-Ví dụ dùng Servlet 6.0/Jakarta namespace. Với Tomcat 9, cần dùng descriptor và schema tương ứng `javax`/Servlet phiên bản cũ.
+The example uses Servlet 6.0 / Jakarta namespace. For Tomcat 9, use descriptors and schemas matching `javax`/earlier Servlet versions.
 
-Không nên hiểu `metadata-complete` là công tắc tắt mọi hoạt động quét JAR của Tomcat. Các cơ chế như SCI hoặc TLD có mục tiêu và quy tắc riêng; hành vi cụ thể phụ thuộc loại scan, descriptor, phiên bản và cấu hình. Trước khi dùng thuộc tính này để tối ưu, cần kiểm tra framework, taglib, listener và các thư viện tích hợp.
+Do not treat `metadata-complete` as a master switch disabling all Tomcat JAR scanning. Mechanisms like SCIs or TLDs have their own purposes and rules; exact behavior depends on scan type, descriptors, version, and configuration. Before using this attribute for optimization, audit frameworks, taglibs, listeners, and integration libraries.
 
-`absolute-ordering` trong `web.xml` cho phép ứng dụng xác định thứ tự hoặc tập `web-fragment.xml` được xét. Nếu bỏ qua fragment mà thư viện cần, ứng dụng có thể mất cấu hình được thư viện đóng góp. Khi cần bao gồm các fragment không liệt kê tường minh, phần tử `<others/>` có vai trò trong quy tắc ordering. Hãy kiểm tra cấu trúc descriptor theo schema Servlet tương ứng.
+`absolute-ordering` in `web.xml` allows the application to define the order or subset of `web-fragment.xml` files considered. Omitting a fragment required by a library can drop configuration contributed by that library. When unlisted fragments must be included, the `<others/>` element plays a role in ordering rules. Verify descriptor structure against the corresponding Servlet schema.
 
-## 11. JarScanner và JarScanFilter của Tomcat
+## 11. Tomcat's JarScanner and JarScanFilter
 
-Tomcat sử dụng `JarScanner` để tìm các JAR cần kiểm tra và `JarScanFilter` để quyết định JAR nào được scan cho từng mục đích. Cấu hình filter có thể được đặt trong Context hoặc qua thuộc tính hệ thống/cấu hình Tomcat tùy phiên bản.
+Tomcat uses `JarScanner` to locate JARs to inspect and `JarScanFilter` to decide which JARs are scanned for each purpose. Filter settings can reside in Context or via system properties/Tomcat configuration depending on version.
 
-Ví dụ cấu hình ở Context descriptor:
+Example configuration in a Context descriptor:
 
 ```xml
 <Context>
@@ -216,170 +216,170 @@ Ví dụ cấu hình ở Context descriptor:
 </Context>
 ```
 
-Ví dụ trên minh họa cấu trúc và thuộc tính filter; hãy đối chiếu tên thuộc tính, khả năng wildcard và mặc định của đúng phiên bản Tomcat. Các danh sách skip/scan có thể cấu hình riêng cho TLD và pluggability. Chỉ thêm JAR vào skip list sau khi đã xác minh không chứa metadata mà ứng dụng cần.
+The example illustrates filter structure and attributes; verify exact attribute names, wildcard behavior, and defaults for your Tomcat version. Skip/scan lists can be configured separately for TLD and pluggability. Add a JAR to a skip list only after verifying it holds no metadata required by the application.
 
-Tomcat cũng có các thuộc tính trong `conf/catalina.properties` liên quan đến `StandardJarScanFilter`, ví dụ:
+Tomcat also provides properties in `conf/catalina.properties` related to `StandardJarScanFilter`, for example:
 
 ```properties
 tomcat.util.scan.StandardJarScanFilter.jarsToSkip=...
 tomcat.util.scan.StandardJarScanFilter.jarsToScan=...
 ```
 
-Các property này có phạm vi rộng hơn khi áp dụng cho instance, vì vậy thay đổi có thể ảnh hưởng nhiều ứng dụng. Trước khi chỉnh, đọc cấu hình hiện tại và tài liệu phiên bản; không ghi đè toàn bộ danh sách mặc định bằng một danh sách ngắn vô tình bỏ mất các ngoại lệ cần thiết.
+These properties carry instance-wide scope, so changes can affect multiple applications. Before modifying them, read the current configuration and version documentation; do not overwrite the entire default list with a short list that accidentally drops required exceptions.
 
-## 12. Những nguyên nhân làm startup chậm
+## 12. Causes of Slow Startup
 
-Startup time của một ứng dụng Tomcat thường gồm nhiều giai đoạn:
+Startup time of a Tomcat application typically spans multiple phases:
 
-1. JVM khởi động, nạp class lõi và xử lý tham số runtime.
-2. Tomcat bootstrap và tạo Server, Service, Connector, Engine, Host.
-3. HostConfig phát hiện và triển khai WAR/thư mục ứng dụng.
-4. Giải nén WAR nếu `unpackWARs` được bật.
-5. Tạo web application classloader và nạp thư viện.
-6. Scan JAR, annotation, SCI, web fragment và TLD.
-7. Đọc `web.xml`, Context descriptor, cấu hình bảo mật và tài nguyên.
-8. Gọi ServletContextListener, SCI, framework bootstrap và các bước khởi tạo ứng dụng.
-9. Khởi tạo Servlet có `load-on-startup`, connection pool, cache hoặc tác vụ warm-up.
+1. JVM boots, loads core classes, and processes runtime flags.
+2. Tomcat bootstraps and creates Server, Service, Connector, Engine, Host.
+3. HostConfig detects and deploys WARs/application directories.
+4. WARs are unpacked if `unpackWARs` is enabled.
+5. Web application classloaders are created and libraries loaded.
+6. JARs, annotations, SCIs, web fragments, and TLDs are scanned.
+7. `web.xml`, Context descriptors, security config, and resources are parsed.
+8. ServletContextListeners, SCIs, framework bootstrap, and application initialization run.
+9. Servlets with `load-on-startup`, connection pools, caches, or warm-up tasks initialize.
 
-Các nguyên nhân phổ biến làm startup kéo dài:
+Common reasons for prolonged startup:
 
-- WAR lớn, nhiều JAR hoặc nhiều class cần kiểm tra.
-- Nhiều dependency có SCI, `@HandlesTypes`, web fragment hoặc TLD.
-- Annotation scan phải duyệt nhiều class trong ứng dụng và thư viện.
-- Framework khởi tạo nhiều bean, quét package rộng hoặc tạo proxy.
-- Listener gọi database/API ngoài đồng bộ trong lúc Context startup.
-- Kết nối database chậm, DNS lookup, secret store hoặc remote configuration timeout.
-- Giải nén WAR trên ổ đĩa chậm, antivirus scan hoặc storage có I/O cao.
-- Nhiều ứng dụng được deploy đồng thời khi Tomcat khởi động.
-- JVM cold start, class verification, JIT warm-up hoặc thiếu CPU/memory.
+- Large WARs, many JARs, or many classes to inspect.
+- Many dependencies containing SCIs, `@HandlesTypes`, web fragments, or TLDs.
+- Annotation scanning traversing numerous classes in the application and libraries.
+- Frameworks initializing many beans, performing broad package scans, or generating proxies.
+- Listeners making synchronous database/external API calls during Context startup.
+- Slow database connections, DNS lookups, secret stores, or remote configuration timeouts.
+- Unpacking WARs onto slow disks, antivirus scanning, or storage experiencing high I/O.
+- Multiple applications deploying concurrently when Tomcat starts.
+- JVM cold start, class verification, JIT warm-up, or CPU/memory starvation.
 
-Không phải mọi startup chậm đều do JarScanner. Nếu phần lớn thời gian nằm trong kết nối database hoặc framework bootstrap, bỏ qua JAR không giải quyết được nút thắt.
+Not every slow startup is caused by JarScanner. If most of the duration lies in database connections or framework bootstrap, skipping JARs will not fix the bottleneck.
 
-## 13. Đo thời gian khởi động theo từng lớp
+## 13. Measuring Startup Time Layer by Layer
 
-Trước khi tối ưu, cần đo baseline trong điều kiện có thể lặp lại. Ghi nhận ít nhất:
+Before optimizing, establish a baseline under repeatable conditions. Record at least:
 
-- Thời gian từ khi service được gọi đến khi JVM process bắt đầu.
-- Thời gian Tomcat hoàn thành startup; log Catalina thường ghi thời gian startup server.
-- Thời gian từng Context deploy/khởi tạo, nếu log ứng dụng hoặc framework có timestamp.
-- Thời gian health endpoint chuyển từ `STARTING` sang `READY`.
-- Thời gian warm-up request đầu tiên và latency của các request tiếp theo.
+- Time from service invocation until the JVM process starts.
+- Time for Tomcat to finish startup; Catalina logs typically record server startup time.
+- Time for each Context to deploy/initialize, if application or framework logs include timestamps.
+- Time for the health endpoint to transition from `STARTING` to `READY`.
+- First-request warm-up latency and subsequent request latency.
 
-Các mốc này khác nhau. Tomcat báo server startup hoàn tất không nhất thiết đồng nghĩa mọi chức năng nghiệp vụ đã warm-up xong. Ứng dụng có thể hoàn thành Context startup nhưng còn tải cache bất đồng bộ; readiness nên chỉ chuyển sang thành công khi đã sẵn sàng theo hợp đồng dịch vụ.
+These milestones differ. Tomcat reporting server startup complete does not automatically mean every business feature is warmed up. An application may finish Context startup while still loading caches asynchronously; readiness should succeed only when ready per service contract.
 
-Để điều tra:
+To investigate:
 
-1. Thu thập log startup có timestamp và bật log chi tiết phù hợp cho HostConfig/JarScanner khi cần.
-2. So sánh thời gian deploy của từng Context và xác định giai đoạn chiếm nhiều thời gian.
-3. Dùng Java Flight Recorder (JFR) hoặc profiler trong môi trường kiểm thử để xem CPU, class loading, I/O, lock và GC.
-4. Kiểm tra DNS, database connection, secret manager và các API được gọi trong listener/bootstrap.
-5. So sánh cold start và warm start, đồng thời giữ nguyên artifact, JVM options và tải máy.
+1. Collect timestamped startup logs and enable appropriate detail logging for HostConfig/JarScanner when needed.
+2. Compare deploy durations across Contexts and identify the phase consuming the most time.
+3. Use Java Flight Recorder (JFR) or a profiler in a test environment to inspect CPU, class loading, I/O, locks, and GC.
+4. Inspect DNS, database connections, secret managers, and APIs called in listeners/bootstrap.
+5. Compare cold start and warm start while holding the artifact, JVM options, and machine load constant.
 
-Không bật log scan quá chi tiết liên tục trong production nếu gây nhiều I/O hoặc làm lộ đường dẫn nội bộ. Chỉ bật trong cửa sổ điều tra và tắt sau khi thu thập đủ dữ liệu.
+Do not leave overly verbose scan logging enabled continuously in production if it causes excessive I/O or exposes internal paths. Enable it only during an investigation window and turn it off after gathering sufficient data.
 
-## 14. Tối ưu dependency và số lượng JAR
+## 14. Optimizing Dependencies and JAR Count
 
-Giảm dependency không cần thiết có thể cải thiện bảo mật, kích thước WAR, class loading và thời gian scan. Trước khi loại bỏ một thư viện:
+Trimming unnecessary dependencies improves security, WAR size, class loading, and scan duration. Before removing a library:
 
-- Kiểm tra dependency graph để biết thư viện nào kéo nó vào.
-- Kiểm tra ứng dụng có gọi class/API của thư viện trực tiếp hoặc qua reflection không.
-- Kiểm tra framework có phát hiện thư viện bằng SCI, annotation, service loader hoặc resource file không.
-- Kiểm tra thư viện có TLD, web fragment hoặc cấu hình được nạp tự động không.
-- Chạy test tích hợp và deploy trên đúng phiên bản Tomcat mục tiêu.
+- Inspect the dependency graph to see which library pulls it in.
+- Verify whether the application invokes classes/APIs from the library directly or via reflection.
+- Check whether frameworks discover the library via SCI, annotations, service loaders, or resource files.
+- Check whether the library contains TLDs, web fragments, or auto-loaded configs.
+- Run integration tests and deploy on the exact target Tomcat version.
 
-Không xóa một JAR chỉ vì không thấy import trong source. Framework có thể nạp class bằng reflection, `ServiceLoader`, dependency injection hoặc resource trong `META-INF`. Một dependency không xuất hiện trong import vẫn có thể cần cho runtime.
+Do not delete a JAR simply because no imports appear in source code. Frameworks can load classes via reflection, `ServiceLoader`, dependency injection, or resources in `META-INF`. A dependency absent from imports can still be essential at runtime.
 
-Với Maven, dùng `dependency:tree` và `dependency:analyze` như tín hiệu hỗ trợ, nhưng kết quả không thay thế test runtime vì reflection và framework scanning có thể không được phân tích tĩnh nhận biết. Với Gradle, dùng `dependencyInsight` để truy nguồn dependency và dependency locking để ổn định phiên bản.
+With Maven, use `dependency:tree` and `dependency:analyze` as supporting signals, but their output does not replace runtime tests because static analysis may miss reflection and framework scanning. With Gradle, use `dependencyInsight` to trace dependency origins and dependency locking to stabilize versions.
 
-## 15. Tối ưu JarScanner một cách an toàn
+## 15. Safely Optimizing JarScanner
 
-Tomcat có thể bỏ qua một số JAR không cần scan cho một mục tiêu cụ thể. Việc tối ưu nên dựa trên bằng chứng:
+Tomcat can skip scanning certain JARs that do not require scanning for a specific target. Optimization should be evidence-driven:
 
-1. Ghi nhận baseline startup và danh sách JAR được scan.
-2. Xác định JAR nào thực sự chứa metadata cần cho ứng dụng: SCI, web fragment, annotation hoặc TLD.
-3. Xác định loại scan nào cần giữ; một JAR có thể chỉ cần TLD scan hoặc chỉ cần pluggability scan.
-4. Thêm từng JAR đã xác minh vào skip list thích hợp, không dùng wildcard rộng khi chưa hiểu tập file khớp.
-5. Restart và kiểm tra log deploy, Servlet/Filter/Listener mapping, JSP taglib, framework bootstrap và endpoint nghiệp vụ.
-6. Chạy test tích hợp, so sánh startup time và giữ khả năng rollback.
+1. Record the baseline startup time and list of scanned JARs.
+2. Identify which JARs actually contain metadata needed by the application: SCIs, web fragments, annotations, or TLDs.
+3. Determine which scan types need to be retained; a JAR might need only TLD scanning or only pluggability scanning.
+4. Add verified JARs individually to the proper skip list; avoid broad wildcards before understanding matched files.
+5. Restart and verify deploy logs, Servlet/Filter/Listener mappings, JSP taglibs, framework bootstrap, and business endpoints.
+6. Run integration tests, compare startup times, and retain rollback capability.
 
-Không đặt tất cả JAR vào `pluggabilitySkip` hoặc `tldSkip` chỉ để giảm vài giây startup. Cách đó có thể làm mất tích hợp bảo mật, listener, filter, taglib hoặc chức năng framework mà lỗi chỉ xuất hiện ở một luồng hiếm.
+Do not put all JARs into `pluggabilitySkip` or `tldSkip` just to shave a few seconds off startup. Doing so can break security integrations, listeners, filters, taglibs, or framework features in ways that surface only in rare flows.
 
-Nếu ứng dụng có thể dùng `metadata-complete="true"` vì mọi metadata đã được khai báo tường minh, hãy kiểm tra kỹ SCI và các thư viện tích hợp. Không bật thuộc tính này chỉ dựa trên giả định rằng ứng dụng không dùng annotation trong mã nguồn; thư viện bên thứ ba cũng có thể dùng annotation hoặc fragment.
+If the application can use `metadata-complete="true"` because all metadata is explicitly declared, check SCIs and integration libraries carefully. Do not enable this attribute solely on the assumption that application source avoids annotations; third-party libraries can also rely on annotations or fragments.
 
-## 16. Tối ưu quá trình deploy và khởi tạo ứng dụng
+## 16. Optimizing Deployment and Application Initialization
 
-Các biện pháp sau thường giúp rút ngắn startup mà ít ảnh hưởng đến semantics triển khai:
+The following measures typically shorten startup with minimal impact on deployment semantics:
 
-- Loại dependency không dùng và tránh đóng gói trùng thư viện container.
-- Thu hẹp package scan của framework theo package ứng dụng thay vì quét toàn classpath nếu framework hỗ trợ.
-- Tránh thực hiện remote call không cần thiết trong `ServletContextListener` hoặc SCI.
-- Đặt timeout hữu hạn cho database, DNS, secret store và API bootstrap.
-- Nạp cache theo chiến lược rõ ràng; phân biệt dữ liệu bắt buộc để READY với dữ liệu có thể warm-up sau.
-- Dùng `load-on-startup` chỉ cho Servlet cần khởi tạo trước request đầu tiên.
-- Hạn chế số ứng dụng không cần thiết trong cùng Tomcat instance.
-- Cân nhắc `unpackWARs` và tốc độ storage theo cách triển khai; kiểm tra I/O và quyền ghi.
-- Nếu có nhiều ứng dụng, đánh giá chính sách deploy/start song song theo phiên bản và khả năng tài nguyên.
+- Remove unused dependencies and avoid redundantly packaging container libraries.
+- Narrow framework package scanning to application packages instead of scanning the entire classpath if supported by the framework.
+- Avoid unnecessary remote calls inside `ServletContextListener` or SCIs.
+- Set finite timeouts for database, DNS, secret store, and bootstrap APIs.
+- Load caches with a clear strategy; separate data mandatory for READY from data that can warm up later.
+- Use `load-on-startup` only for Servlets that must initialize prior to the first request.
+- Limit unnecessary applications running in the same Tomcat instance.
+- Evaluate `unpackWARs` and storage speed for your deployment approach; check I/O and write permissions.
+- When running multiple applications, evaluate parallel deploy/start policies against version behavior and resource capacity.
 
-Khởi tạo song song có thể rút ngắn thời gian tổng nếu các tác vụ độc lập và máy còn CPU/I/O. Tuy nhiên, nếu tất cả ứng dụng đồng thời kết nối database hoặc tải cache, startup song song có thể tạo burst lên dependency và kéo dài thời gian hoàn tất. Đo tải và giới hạn concurrency trước khi thay đổi.
+Parallel initialization can shorten total duration if tasks are independent and CPU/I/O headroom exists. However, if all applications simultaneously connect to databases or load caches, parallel startup can create dependency bursts and prolong completion. Measure load and bound concurrency before making changes.
 
-Không trì hoãn mọi bước khởi tạo để làm log startup ngắn hơn. Nếu ứng dụng trả request lỗi trong khi dependency thiết yếu chưa sẵn sàng, startup time có vẻ tốt nhưng dịch vụ thực tế chưa phục vụ được. Hãy dùng readiness để biểu diễn trạng thái phục vụ và đo riêng thời điểm đó.
+Do not defer every initialization step solely to make startup logs look shorter. If the application serves failing requests while essential dependencies are unready, startup time looks good while the service is not actually operational. Use readiness to represent serving state and measure that timestamp separately.
 
-## 17. Tương thích phiên bản Tomcat và Jakarta EE
+## 17. Tomcat and Jakarta EE Version Compatibility
 
-Runtime scan và startup phụ thuộc phiên bản Tomcat, Servlet API và Java runtime. Khi nâng cấp:
+Runtime scanning and startup depend on Tomcat, Servlet API, and Java runtime versions. When upgrading:
 
-- Kiểm tra phiên bản Java tối thiểu mà Tomcat mới yêu cầu.
-- Kiểm tra namespace `javax.servlet` hay `jakarta.servlet`.
-- Kiểm tra phiên bản `web.xml`, `web-fragment.xml` và schema.
-- Kiểm tra SCI của thư viện có dùng đúng service provider namespace không.
-- Kiểm tra thư viện framework có hỗ trợ Servlet/Jakarta version của container không.
-- Kiểm tra thay đổi mặc định của JarScanner, CookieProcessor, classloader và bảo mật.
+- Check the minimum Java version required by the new Tomcat release.
+- Check whether the namespace is `javax.servlet` or `jakarta.servlet`.
+- Check `web.xml`, `web-fragment.xml`, and schema versions.
+- Check whether library SCIs use the right service provider namespace.
+- Check whether framework libraries support the container's Servlet/Jakarta version.
+- Check default changes in JarScanner, CookieProcessor, classloaders, and security.
 
-Tomcat 10 chuyển sang Jakarta namespace; Tomcat 9 thuộc thế hệ `javax`. Một WAR biên dịch với `jakarta.servlet` không thể chạy trực tiếp trên Tomcat 9 như một WAR `javax` thông thường. Cần dùng phiên bản dependency/framework phù hợp hoặc thực hiện chuyển đổi có kiểm thử.
+Tomcat 10 shifted to the Jakarta namespace; Tomcat 9 belongs to the `javax` generation. A WAR compiled against `jakarta.servlet` cannot run directly on Tomcat 9 as a regular `javax` WAR. Use compatible dependency/framework versions or perform a tested migration.
 
-Đừng lấy cấu hình `catalina.properties` hoặc skip list từ một phiên bản Tomcat cũ rồi áp dụng nguyên trạng cho phiên bản mới. Mặc định scan và thư viện tích hợp có thể thay đổi; cấu hình cũ có thể bỏ sót metadata mới hoặc không còn cần thiết.
+Do not take `catalina.properties` or skip lists from an older Tomcat version and apply them verbatim to a new version. Scan defaults and bundled libraries can change; old configs may miss new metadata or become obsolete.
 
-## 18. Xử lý sự cố dependency scan và runtime scan
+## 18. Troubleshooting Dependency Scanning and Runtime Scanning
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Investigation Approach |
 |---|---|---|
-| SCA báo CVE trong dependency bắc cầu | Một thư viện trực tiếp kéo phiên bản gián tiếp có lỗ hổng. | Xem dependency path, nâng dependency cha hoặc override phiên bản có kiểm thử. |
-| Scanner source không phát hiện thư viện có trong WAR | Artifact được copy/shade thủ công hoặc dependency không nằm trong build graph. | Quét WAR cuối cùng, tạo SBOM từ artifact và rà soát nội dung `WEB-INF/lib`. |
-| Servlet/Filter khai báo bằng annotation không hoạt động | Annotation scan bị tắt/ảnh hưởng bởi metadata-complete hoặc class không nằm trong phạm vi ứng dụng. | Kiểm tra `web.xml`, metadata-complete, class packaging và log deploy. |
-| Framework không khởi tạo khi deploy | SCI không được phát hiện, service provider thiếu hoặc JAR bị skip pluggability scan. | Kiểm tra `META-INF/services`, JAR filter và log JarScanner/Context. |
-| JSP báo không tìm thấy taglib | TLD nằm trong JAR bị skip TLD scan hoặc descriptor sai. | Kiểm tra `META-INF/*.tld`, TLD URI và `tldSkip`/`tldScan`. |
-| Context startup kéo dài do scan | WAR có nhiều JAR/class hoặc filter scan quá rộng. | Bật log scan có kiểm soát, đo thời gian và tối ưu từng JAR đã xác minh. |
-| Startup chậm nhưng scan hoàn tất nhanh | Framework bootstrap, database, DNS, I/O hoặc listener là nút thắt. | Dùng timestamp/JFR và đo từng bước khởi tạo. |
-| Ứng dụng chạy trên Tomcat 9 nhưng lỗi trên Tomcat 10 | Không tương thích `javax`/`jakarta` hoặc thư viện chưa hỗ trợ Jakarta. | Kiểm tra bytecode, dependency, descriptor và SCI namespace. |
-| Startup nhanh nhưng request đầu tiên rất chậm | Lazy initialization, JIT hoặc cache warm-up diễn ra khi nhận traffic. | Đo cold request, thiết kế warm-up có giới hạn và readiness phù hợp. |
+| SCA reports CVE in transitive dependency | A direct library pulls in a vulnerable indirect version. | Check dependency path, upgrade parent dependency, or override version with testing. |
+| Source scanner misses library present in WAR | Artifact copied/shaded manually or dependency absent from build graph. | Scan final WAR, generate SBOM from artifact, and audit `WEB-INF/lib`. |
+| Annotation-declared Servlet/Filter does not work | Annotation scan disabled/affected by metadata-complete or class outside app scope. | Check `web.xml`, metadata-complete, class packaging, and deploy logs. |
+| Framework fails to initialize on deploy | SCI not discovered, missing service provider, or JAR skipped by pluggability scan. | Check `META-INF/services`, JAR filters, and JarScanner/Context logs. |
+| JSP reports taglib not found | TLD sits in a JAR skipped from TLD scan or invalid descriptor. | Check `META-INF/*.tld`, TLD URI, and `tldSkip`/`tldScan`. |
+| Context startup takes long due to scanning | WAR has many JARs/classes or scan filters are too broad. | Enable controlled scan logging, measure durations, and tune verified JARs individually. |
+| Startup is slow though scan finishes fast | Framework bootstrap, database, DNS, I/O, or listener is the bottleneck. | Use timestamps/JFR and profile each initialization step. |
+| App runs on Tomcat 9 but fails on Tomcat 10 | `javax`/`jakarta` incompatibility or library lacks Jakarta support. | Inspect bytecode, dependencies, descriptors, and SCI namespaces. |
+| Startup is fast but first request is very slow | Lazy initialization, JIT, or cache warm-up happens upon receiving traffic. | Measure cold requests, design bounded warm-up, and align readiness. |
 
-Khi điều tra, không xóa skip list hoặc bật/tắt mọi scan cùng lúc. Thay đổi từng cấu hình, đọc log Context cụ thể và kiểm tra component nào không còn được đăng ký.
+When investigating, do not clear entire skip lists or toggle all scanning simultaneously. Change one setting at a time, read specific Context logs, and verify which components are no longer registered.
 
-## 19. Checklist CI/CD và production
+## 19. CI/CD and Production Checklist
 
-**Trước khi phát hành**
+**Before release**
 
-- Quét dependency trực tiếp và bắc cầu bằng SCA.
-- Quét artifact WAR/container image cuối cùng.
-- Rà soát CVE, license, dependency không dùng và phiên bản lỗi thời.
-- Tạo SBOM gắn với đúng digest artifact.
-- Xác nhận không đóng gói Servlet/JSP API mà Tomcat phải cung cấp.
-- Kiểm tra tương thích Java, Tomcat, Servlet namespace và framework.
+- Run SCA across direct and transitive dependencies.
+- Scan the final WAR/container image artifact.
+- Audit CVEs, licenses, unused dependencies, and outdated versions.
+- Generate an SBOM tied to the exact artifact digest.
+- Confirm Tomcat-provided Servlet/JSP APIs are not packaged.
+- Verify Java, Tomcat, Servlet namespace, and framework compatibility.
 
-**Trong quá trình triển khai**
+**During deployment**
 
-- Xác định JAR nào cần pluggability scan, annotation scan và TLD scan.
-- Giữ `JarScanner`/`JarScanFilter` theo mặc định cho đến khi có dữ liệu tối ưu.
-- Chỉ dùng `metadata-complete` hoặc skip list sau khi kiểm tra metadata của ứng dụng và dependency.
-- Đo thời gian JVM, Tomcat startup, Context deploy, readiness và request đầu tiên riêng biệt.
-- Đặt timeout hữu hạn cho các bước bootstrap phụ thuộc mạng.
+- Identify which JARs require pluggability scan, annotation scan, and TLD scan.
+- Keep `JarScanner`/`JarScanFilter` at defaults until measurement data justifies tuning.
+- Use `metadata-complete` or skip lists only after auditing application and dependency metadata.
+- Measure JVM, Tomcat startup, Context deploy, readiness, and first-request times separately.
+- Set finite timeouts for network-dependent bootstrap steps.
 
-**Sau triển khai**
+**After deployment**
 
-- Kiểm tra log deploy không có cảnh báo scan hoặc lỗi SCI/fragment/TLD ngoài dự kiến.
-- Xác nhận Servlet, Filter, Listener, JSP taglib và framework bootstrap hoạt động.
-- Kiểm tra readiness chỉ thành công khi dependency bắt buộc sẵn sàng.
-- Theo dõi startup time, deployment failure, class loading, CPU, I/O và GC.
-- Lưu lại cấu hình scan đã kiểm chứng và quy trình rollback.
+- Verify deploy logs show no unexpected scan warnings or SCI/fragment/TLD errors.
+- Confirm Servlets, Filters, Listeners, JSP taglibs, and framework bootstrap operate properly.
+- Verify readiness succeeds only when mandatory dependencies are ready.
+- Monitor startup time, deployment failures, class loading, CPU, I/O, and GC.
+- Retain verified scan configurations and rollback procedures.
 
-Dependency scan bảo vệ chuỗi cung ứng phần mềm; runtime JAR/annotation scan giúp Tomcat khám phá metadata để triển khai ứng dụng; startup time phản ánh toàn bộ quá trình đưa container và ứng dụng vào trạng thái phục vụ. Khi tách rõ ba hoạt động, quét đúng artifact, giữ các metadata cần thiết và đo từng giai đoạn, đội vận hành có thể cải thiện bảo mật và thời gian khởi động mà không làm mất chức năng của ứng dụng.
+Dependency scanning protects the software supply chain; runtime JAR/annotation scanning lets Tomcat discover metadata to deploy the application; startup time reflects the full process of bringing container and application into service. By separating the three activities, scanning the right artifacts, preserving required metadata, and measuring each stage, operations teams can improve security and startup times without breaking application functionality.

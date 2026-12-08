@@ -1,9 +1,9 @@
-# Biểu thức, toán tử, thứ tự tính và phép gán
+# Expressions, Operators, Evaluation Order, and Assignment
 
-> **Chương:** Nền tảng lập trình  
-> **Trọng tâm:** Cách chương trình tạo giá trị bằng biểu thức, kết hợp toán tử, quyết định thứ tự tính toán và cập nhật trạng thái bằng phép gán. Ví dụ chính sử dụng Python 3; khi chuyển sang ngôn ngữ khác phải đối chiếu quy tắc của ngôn ngữ đó.
+> **Chapter:** Programming Foundations  
+> **Focus:** How programs produce values using expressions, combine operators, determine evaluation order, and update state via assignment. Main examples use Python 3; when switching to another language, verify that language's rules.
 
-Giả sử thư viện có 3 quyển sách, mỗi quyển giá 120.000 đồng và được giảm 10% khi mua đủ số lượng. Một biểu thức có thể tính số tiền; một điều kiện có thể quyết định có giảm giá hay không; một phép gán có thể ghi giá trị mới vào biến `tong_tien`.
+Suppose a library has 3 books, each priced at 120,000 VND, with a 10% discount when buying enough copies. An expression can compute the amount; a condition can decide whether the discount applies; an assignment can store the new value in the variable `tong_tien`.
 
 ```python
 so_luong = 3
@@ -17,48 +17,48 @@ assert tam_tinh == 360_000
 assert tong_tien == 324_000.0
 ```
 
-Đoạn mã ngắn này chứa nhiều ý tưởng nền tảng:
+This short snippet contains several foundational ideas:
 
-- `so_luong * don_gia` là **biểu thức** tạo giá trị.
-- `*` và `>=` là **toán tử** thực hiện phép tính hoặc so sánh.
-- `so_luong >= 3` tạo giá trị logic được dùng để chọn nhánh.
-- `a if dieu_kien else b` là **biểu thức điều kiện**.
-- `tong_tien = ...` là **câu lệnh gán**, liên kết tên biến với kết quả biểu thức.
-- `0.9` là số dấu phẩy động: phù hợp để giải thích cú pháp, nhưng tính tiền chính xác thường nên dùng **đơn vị nguyên nhỏ nhất** hoặc kiểu thập phân có chính sách làm tròn rõ ràng.
+- `so_luong * don_gia` is an **expression** producing a value.
+- `*` and `>=` are **operators** performing arithmetic or comparison.
+- `so_luong >= 3` produces a logical value used to choose a branch.
+- `a if dieu_kien else b` is a **conditional expression**.
+- `tong_tien = ...` is an **assignment statement**, binding a variable name to an expression's result.
+- `0.9` is a floating-point number: suitable for explaining syntax, though exact monetary calculations should usually use **the smallest integer unit** or a decimal type with an explicit rounding policy.
 
-Một thay đổi nhỏ như bỏ dấu ngoặc, đổi `=` thành `==`, hoặc cập nhật biến không đúng thời điểm có thể khiến chương trình trả kết quả khác hẳn. Bài này xây dựng cách đọc, viết và kiểm chứng những thao tác ấy một cách có hệ thống.
+A small change such as dropping parentheses, changing `=` to `==`, or updating a variable at the wrong time can cause a program to produce an entirely different result. This lesson builds a systematic way to read, write, and verify those operations.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **giá trị**, **biến**, **biểu thức** (*expression*), **toán tử** (*operator*) và **câu lệnh** (*statement*).
-2. Xác định kiểu dữ liệu và ý nghĩa của các nhóm toán tử số học, so sánh, logic, bit, gán và kiểm tra tư cách thành viên.
-3. Đọc biểu thức bằng **độ ưu tiên** (*precedence*) và **tính kết hợp** (*associativity*), không suy đoán theo thứ tự xuất hiện.
-4. Phân biệt **cách nhóm toán tử** với **thứ tự thực tế các toán hạng được đánh giá**, đặc biệt khi hàm có tác dụng phụ.
-5. Giải thích phép gán làm thay đổi môi trường tên biến như thế nào, và phân biệt **đổi liên kết tên** với **sửa đối tượng có thể biến đổi**.
-6. Sử dụng phép gán tăng cường, gán nhiều biến, hoán đổi, và toán tử gán trong biểu thức một cách an toàn.
-7. Phân tích short-circuit, số thực, chia lấy phần nguyên, giá trị thiếu, điều kiện biên và các lỗi thường gặp.
-8. Áp dụng biểu thức và phép gán để đặc tả các bất biến trong vòng lặp, xử lý dữ liệu và ứng dụng thực tế.
+1. Distinguish **values**, **variables**, **expressions**, **operators**, and **statements**.
+2. Identify data types and semantics of arithmetic, comparison, logical, bitwise, assignment, and membership operators.
+3. Read expressions using **precedence** and **associativity** rather than guessing from left-to-right appearance.
+4. Distinguish **operator grouping** from **the actual evaluation order of operands**, especially when functions have side effects.
+5. Explain how assignment changes the variable-name environment, and distinguish **rebinding a name** from **mutating a mutable object**.
+6. Safely use augmented assignment, multiple-variable assignment, swapping, and assignment expressions.
+7. Analyze short-circuiting, floating-point numbers, floor division, missing values, boundary conditions, and common pitfalls.
+8. Apply expressions and assignments to specify invariants in loops, data processing, and real-world applications.
 
-## 2. Giá trị, tên biến, biểu thức và câu lệnh
+## 2. Values, Variable Names, Expressions, and Statements
 
-### 2.1. Giá trị và kiểu dữ liệu
+### 2.1. Values and Data Types
 
-**Giá trị** là dữ liệu mà chương trình có thể thao tác, chẳng hạn:
+A **value** is data that a program can manipulate, for example:
 
-| Giá trị Python | Kiểu | Ý nghĩa minh họa |
+| Python value | Type | Illustrative meaning |
 | --- | --- | --- |
-| `42` | `int` | Số nguyên. |
-| `3.5` | `float` | Số dấu phẩy động. |
-| `True`, `False` | `bool` | Giá trị logic. |
-| `"BK-127"` | `str` | Mã sách dạng chuỗi. |
-| `[1, 2, 3]` | `list` | Dãy phần tử có thể thay đổi. |
-| `(1, 2, 3)` | `tuple` | Bộ giá trị, cấu trúc bất biến. |
-| `{"BK-127": 3}` | `dict` | Ánh xạ từ khóa tới giá trị. |
-| `None` | `NoneType` | Không có giá trị theo quy ước của API. |
+| `42` | `int` | Integer. |
+| `3.5` | `float` | Floating-point number. |
+| `True`, `False` | `bool` | Logical value. |
+| `"BK-127"` | `str` | Book code as a string. |
+| `[1, 2, 3]` | `list` | Mutable sequence of elements. |
+| `(1, 2, 3)` | `tuple` | Tuple of values, an immutable structure. |
+| `{"BK-127": 3}` | `dict` | Mapping from keys to values. |
+| `None` | `NoneType` | Absence of a value by API convention. |
 
-Một biến trong Python là **tên tham chiếu tới đối tượng** theo ngữ nghĩa của ngôn ngữ, không nhất thiết là một ô nhớ chứa trực tiếp toàn bộ giá trị như trong mô hình máy đơn giản.
+A variable in Python is a **name referencing an object** under language semantics, not necessarily a memory cell directly holding the entire value as in a simple machine model.
 
 ```python
 so_ban = 3
@@ -70,43 +70,43 @@ assert isinstance(ma_sach, str)
 assert hop_le is True
 ```
 
-Tên `so_ban`, `ma_sach` và `hop_le` giúp chương trình sử dụng giá trị theo **ý nghĩa nghiệp vụ**. Tên tốt làm cho biểu thức dễ đọc hơn, nhưng **tên biến không tự kiểm tra dữ liệu đúng nghiệp vụ**.
+The names `so_ban`, `ma_sach`, and `hop_le` help the program use values according to **domain meaning**. Good names make expressions easier to read, but **variable names do not automatically validate business data**.
 
-### 2.2. Biểu thức là gì?
+### 2.2. What Is an Expression?
 
-**Biểu thức** là cấu trúc ngôn ngữ được đánh giá để tạo một giá trị (và đôi khi còn có tác dụng phụ). Ví dụ:
+An **expression** is a language construct evaluated to produce a value (and sometimes also side effects). For example:
 
 ```python
-2 + 3                       # Giá trị 5
-so_ban * 2                  # Giá trị 6 nếu so_ban = 3
+2 + 3                       # Value 5
+so_ban * 2                  # Value 6 if so_ban = 3
 so_ban > 0                  # True
-len(ma_sach)                # 6 đối với "BK-127"
+len(ma_sach)                # 6 for "BK-127"
 "BK" in ma_sach             # True
 [x * x for x in (1, 2, 3)]  # [1, 4, 9]
 ```
 
-Các thành phần của biểu thức có thể là **literal** (giá trị viết trực tiếp), tên biến, lời gọi hàm, phép toán hoặc các biểu thức con.
+Components of an expression can be **literals** (directly written values), variable names, function calls, operations, or subexpressions.
 
-### 2.3. Câu lệnh thực hiện một hành động
+### 2.3. Statements Perform Actions
 
-**Câu lệnh** quy định một hành động trong luồng chương trình. Ví dụ:
+A **statement** specifies an action in the program flow. For example:
 
 ```python
-so_ban = 3          # Câu lệnh gán.
-so_ban += 1         # Câu lệnh gán tăng cường.
-print(so_ban)       # Câu lệnh biểu thức: gọi hàm print.
+so_ban = 3          # Assignment statement.
+so_ban += 1         # Augmented assignment statement.
+print(so_ban)       # Expression statement: calls print.
 
-if so_ban > 0:      # Câu lệnh điều kiện.
+if so_ban > 0:      # Conditional statement.
     print("Còn sách")
 ```
 
-Trong Python, phép gán thường dùng `=` là **câu lệnh**, không phải một toán tử có giá trị có thể lồng tùy ý trong biểu thức. Python còn có **biểu thức gán** `:=` với cú pháp và phạm vi sử dụng riêng, sẽ học ở phần sau.
+In Python, standard assignment using `=` is a **statement**, not an operator yielding a value that can be arbitrarily nested inside expressions. Python also has the **assignment expression** `:=` with its own syntax and scope, covered later.
 
-Không được suy từ cú pháp Python rằng mọi ngôn ngữ đều phân biệt gán và biểu thức theo cách giống nhau: ví dụ một số ngôn ngữ cho phép gán trở thành giá trị của một biểu thức.
+Do not infer from Python syntax that every language separates assignment and expressions the same way: some languages allow assignments to serve as the value of an expression.
 
-### 2.4. Phép tính thuần túy và tác dụng phụ
+### 2.4. Pure Computations and Side Effects
 
-Hai biểu thức có cùng giá trị trả về có thể **khác hành vi** nếu một biểu thức thay đổi trạng thái:
+Two expressions with the same return value can **behave differently** if one mutates state:
 
 ```python
 def binh_phuong(x: int) -> int:
@@ -125,28 +125,28 @@ assert tinh_va_ghi_log(4) == 16
 assert lich_su == [4]
 ```
 
-Hàm `tinh_va_ghi_log` còn sửa `lich_su` ngoài giá trị trả về. Tác dụng phụ làm **thứ tự đánh giá** và **số lần gọi** trở nên quan trọng khi đọc biểu thức.
+`tinh_va_ghi_log` also modifies `lich_su` in addition to its return value. Side effects make **evaluation order** and **call count** important when reading expressions.
 
-## 3. Toán tử và toán hạng
+## 3. Operators and Operands
 
-**Toán tử** là ký hiệu hoặc từ khóa biểu thị một phép xử lý; **toán hạng** là giá trị hoặc biểu thức mà toán tử tác động lên.
+An **operator** is a symbol or keyword denoting a processing operation; an **operand** is a value or expression that an operator acts on.
 
-Trong `a + b`, toán tử `+` có hai toán hạng `a` và `b`. Trong `-a`, dấu `-` là toán tử **một ngôi** (*unary*). Trong `a if cond else b`, điều kiện điều khiển việc chọn một trong hai nhánh kết quả.
+In `a + b`, the operator `+` has two operands `a` and `b`. In `-a`, the `-` sign is a **unary** operator. In `a if cond else b`, the condition controls choosing one of two result branches.
 
-### 3.1. Phân nhóm theo công dụng
+### 3.1. Grouping by Purpose
 
-| Nhóm | Cú pháp Python tiêu biểu | Công dụng |
+| Group | Typical Python syntax | Purpose |
 | --- | --- | --- |
-| Số học | `+`, `-`, `*`, `/`, `//`, `%`, `**` | Tính toán số. |
-| So sánh | `==`, `!=`, `<`, `<=`, `>`, `>=` | Tạo điều kiện dựa trên quan hệ giá trị. |
-| Logic | `not`, `and`, `or` | Kết hợp/đảo điều kiện, có short-circuit. |
-| Bit | `&`, `|`, `^`, `~`, `<<`, `>>` | Xử lý bit của số nguyên hoặc các kiểu hỗ trợ. |
-| Tư cách thành viên | `in`, `not in` | Kiểm tra giá trị trong tập/dãy/ánh xạ. |
-| Đồng nhất đối tượng | `is`, `is not` | Kiểm tra hai tên/tham chiếu chỉ cùng đối tượng. |
-| Gán | `=`, `+=`, `-=`, v.v. | Cập nhật liên kết tên hoặc một vị trí dữ liệu. |
-| Biểu thức điều kiện | `a if cond else b` | Chọn giá trị theo điều kiện. |
+| Arithmetic | `+`, `-`, `*`, `/`, `//`, `%`, `**` | Numeric calculations. |
+| Comparison | `==`, `!=`, `<`, `<=`, `>`, `>=` | Create conditions based on value relations. |
+| Logical | `not`, `and`, `or` | Combine/negate conditions, with short-circuiting. |
+| Bitwise | `&`, `|`, `^`, `~`, `<<`, `>>` | Manipulate bits of integers or supported types. |
+| Membership | `in`, `not in` | Check if a value is in a set/sequence/mapping. |
+| Object identity | `is`, `is not` | Check whether two names/references point to the same object. |
+| Assignment | `=`, `+=`, `-=`, etc. | Update a name binding or data location. |
+| Conditional expression | `a if cond else b` | Choose a value based on a condition. |
 
-**Một ký hiệu có thể có ý nghĩa khác tùy kiểu toán hạng.** Ví dụ `+` cộng số, nhưng cũng có thể nối hai chuỗi hoặc ghép hai danh sách. Một toán tử có cùng ký hiệu không có nghĩa cùng loại kết quả hoặc cùng chi phí.
+**One symbol can have different meanings depending on operand types.** For example, `+` adds numbers, but can also concatenate two strings or join two lists. An operator having the same symbol does not mean the same result type or the same cost.
 
 ```python
 assert 2 + 3 == 5
@@ -154,11 +154,11 @@ assert "CS" + "101" == "CS101"
 assert [1, 2] + [3] == [1, 2, 3]
 ```
 
-Với chuỗi hoặc danh sách, phép `+` thường tạo cấu trúc kết quả mới; chi phí phụ thuộc chiều dài, không mặc nhiên là \(O(1)\) như mô hình cộng các số máy có độ rộng cố định.
+For strings or lists, `+` typically creates a new result structure; its cost depends on length, not \(O(1)\) by default as in fixed-width machine integer addition.
 
-## 4. Toán tử số học và các trường hợp dễ nhầm
+## 4. Arithmetic Operators and Easily Confused Cases
 
-### 4.1. Sáu phép toán cơ bản
+### 4.1. Six Basic Operations
 
 ```python
 a, b = 17, 5
@@ -172,27 +172,27 @@ assert a % b == 2
 assert 2 ** 5 == 32
 ```
 
-| Toán tử | Ví dụ | Ý nghĩa đối với số nguyên Python |
+| Operator | Example | Meaning for Python integers |
 | --- | --- | --- |
-| `+` | `17 + 5` | Tổng. |
-| `-` | `17 - 5` | Hiệu. |
-| `*` | `17 * 5` | Tích. |
-| `/` | `17 / 5` | Chia thực; trả `float` trong trường hợp số học nguyên thông thường. |
-| `//` | `17 // 5` | Chia lấy phần nguyên theo **floor**. |
-| `%` | `17 % 5` | Số dư tương thích với phép chia floor. |
-| `**` | `2 ** 5` | Lũy thừa. |
+| `+` | `17 + 5` | Sum. |
+| `-` | `17 - 5` | Difference. |
+| `*` | `17 * 5` | Product. |
+| `/` | `17 / 5` | True division; returns `float` in ordinary integer arithmetic. |
+| `//` | `17 // 5` | Integer division using **floor**. |
+| `%` | `17 % 5` | Remainder compatible with floor division. |
+| `**` | `2 ** 5` | Exponentiation. |
 
-Chia cho 0 bằng các toán tử chia thông thường gây `ZeroDivisionError`; đây là điều kiện cần xử lý trong đặc tả của những chương trình nhận dữ liệu đầu vào bên ngoài.
+Dividing by 0 with ordinary division operators raises `ZeroDivisionError`; this condition must be handled in specifications of programs that receive external input.
 
-### 4.2. Chia floor không đồng nghĩa cắt phần thập phân về 0
+### 4.2. Floor Division Does Not Mean Truncating Toward 0
 
-Trong Python, với số nguyên và \(b\neq0\):
+In Python, for integers and \(b\neq0\):
 
 \[
 a = (a//b)\cdot b + (a\bmod b).
 \]
 
-Phép `//` làm tròn thương theo **âm vô cùng**, không phải luôn bỏ phần lẻ theo hướng về 0.
+The `//` operator rounds the quotient toward **negative infinity**, not always dropping the fractional part toward 0.
 
 ```python
 assert  7 // 3 == 2
@@ -202,22 +202,22 @@ assert  7 % -3 == -2
 assert -7 == (-7 // 3) * 3 + (-7 % 3)
 ```
 
-Trong nhiều ngôn ngữ, phép chia số nguyên âm và dấu của số dư có quy tắc khác. Khi chuyển thuật toán giữa ngôn ngữ, **không được giả định `//` hoặc `%` luôn có cùng ngữ nghĩa**.
+In many languages, negative integer division and the sign of the remainder follow different rules. When porting algorithms between languages, **never assume `//` or `%` always have the same semantics**.
 
-### 4.3. Lũy thừa và dấu trừ một ngôi
+### 4.3. Exponentiation and Unary Minus
 
-Python có quy tắc đáng chú ý:
+Python has a notable rule:
 
 ```python
-assert -3 ** 2 == -9       # Tương đương -(3 ** 2)
+assert -3 ** 2 == -9       # Equivalent to -(3 ** 2)
 assert (-3) ** 2 == 9
-assert 2 ** -2 == 0.25     # Số mũ âm: 2 ** (-2)
+assert 2 ** -2 == 0.25     # Negative exponent: 2 ** (-2)
 assert 2 ** 3 ** 2 == 512  # 2 ** (3 ** 2)
 ```
 
-Toán tử `**` **kết hợp từ phải sang trái** trong chuỗi các phép lũy thừa. Dấu trừ một ngôi phía **trái** được áp dụng sau lũy thừa, nhưng biểu thức số mũ phía **phải** có thể chứa toán tử một ngôi. Vì vậy khi có dấu âm và lũy thừa, **dùng dấu ngoặc để nói rõ ý định**.
+The `**` operator **associates right-to-left** in chains of exponentiations. A unary minus on the **left** applies after exponentiation, whereas an exponent expression on the **right** may contain a unary operator. Therefore, when combining negative signs and exponentiation, **use parentheses to make intent explicit**.
 
-### 4.4. Phép toán và kiểu kết quả
+### 4.4. Operations and Result Types
 
 ```python
 assert 7 / 2 == 3.5
@@ -227,11 +227,11 @@ assert isinstance(7 // 2, int)
 assert 7 + 2.0 == 9.0
 ```
 
-Sự phối hợp kiểu toán hạng ảnh hưởng đến kiểu kết quả. Không nên coi mọi biểu thức số học như những phép toán trên số nguyên toán học vô hạn: số thực có sai số biểu diễn, số nguyên của một số ngôn ngữ có giới hạn độ rộng và một số kiểu miền nghiệp vụ cần quy tắc riêng.
+Mixing operand types affects the result type. Do not treat every arithmetic expression as operations over exact, unbounded mathematical integers: floating-point numbers have representation error, integers in some languages have fixed bit widths, and some domain types require custom rules.
 
-## 5. Toán tử so sánh: giá trị, đồng nhất và quan hệ
+## 5. Comparison Operators: Value, Identity, and Relations
 
-### 5.1. So sánh giá trị
+### 5.1. Comparing Values
 
 ```python
 so_luong = 5
@@ -242,38 +242,38 @@ assert (so_luong >= 3) is True
 assert (so_luong < 5) is False
 ```
 
-**`==` kiểm tra bằng nhau; `=` là phép gán.** Đây là khác biệt cú pháp rất quan trọng ở Python:
+**`==` checks equality; `=` is assignment.** This is a crucial syntactic distinction in Python:
 
 ```python
-so_luong = 5        # Gán tên với giá trị 5.
-la_nam = so_luong == 5  # Tạo giá trị bool.
+so_luong = 5        # Bind name to value 5.
+la_nam = so_luong == 5  # Produce bool value.
 assert la_nam is True
 ```
 
-Thử dùng `if so_luong = 5:` sẽ là lỗi cú pháp Python. Trong một số ngôn ngữ khác, phép gán bên trong điều kiện lại hợp lệ nhưng dễ gây lỗi logic; phải tuân theo quy tắc ngôn ngữ đang dùng.
+Trying `if so_luong = 5:` is a Python syntax error. In some other languages, assignment inside a condition is valid yet prone to logic bugs; follow the rules of the language in use.
 
-### 5.2. `==` khác với `is`
+### 5.2. `==` vs. `is`
 
-`==` thường kiểm tra **bằng nhau về giá trị** theo cách kiểu dữ liệu định nghĩa; `is` kiểm tra **đồng nhất đối tượng** (*identity*).
+`==` typically checks **value equality** as defined by the data type; `is` checks **object identity**.
 
 ```python
 a = [1, 2]
 b = [1, 2]
 c = a
 
-assert a == b       # Nội dung bằng nhau.
-assert a is not b   # Hai đối tượng list khác nhau.
-assert c is a       # Cùng một đối tượng.
+assert a == b       # Equal contents.
+assert a is not b   # Two distinct list objects.
+assert c is a       # Same object.
 
 x = None
-assert x is None    # Cách kiểm tra None được khuyến nghị.
+assert x is None    # Recommended way to check for None.
 ```
 
-Không nên dùng `is` để kiểm tra hai số hoặc hai chuỗi có **giá trị bằng nhau**, vì một số tối ưu hóa nội bộ có thể làm các đối tượng bất biến được dùng chung trong vài trường hợp. Dùng `==` cho so sánh giá trị và `is None` cho kiểm tra đối tượng duy nhất `None`.
+Do not use `is` to check whether two numbers or strings have **equal values**, because internal optimizations may cause immutable objects to be shared in certain cases. Use `==` for value comparison and `is None` to check the singleton object `None`.
 
-### 5.3. So sánh nối chuỗi
+### 5.3. Chained Comparisons
 
-Python cho phép:
+Python allows:
 
 ```python
 x = 5
@@ -281,11 +281,11 @@ assert 0 <= x < 10
 assert (0 <= x) and (x < 10)
 ```
 
-Biểu thức `0 <= x < 10` là **so sánh nối chuỗi**; nó tương đương về điều kiện logic với hai phép so sánh nối bằng `and`, và toán hạng giữa được **đánh giá một lần** trong phép so sánh nối chuỗi.
+The expression `0 <= x < 10` is a **chained comparison**; it is logically equivalent to two comparisons joined with `and`, and the middle operand is **evaluated once** in the chained comparison.
 
-Điểm này quan trọng nếu toán hạng giữa là lời gọi hàm có tác dụng phụ. Không nên thay chuỗi so sánh bằng biểu thức gọi hàm hai lần mà không xem tác dụng phụ.
+This matters if the middle operand is a function call with side effects. Do not replace a chained comparison with an expression calling a function twice without considering side effects.
 
-### 5.4. Tư cách thành viên
+### 5.4. Membership
 
 ```python
 ma_sach = "BK-127"
@@ -294,18 +294,18 @@ so_luong_theo_ma = {"BK-127": 3}
 
 assert ma_sach in danh_sach_ma
 assert "BK-129" not in danh_sach_ma
-assert ma_sach in so_luong_theo_ma  # Kiểm tra khóa dict.
+assert ma_sach in so_luong_theo_ma  # Checks dict keys.
 ```
 
-`x in dict` kiểm tra **khóa** của từ điển, không tìm giá trị. Nếu cần kiểm tra giá trị có xuất hiện, phải dùng một quy trình khác, ví dụ `x in dict.values()`, với chi phí có thể khác.
+`x in dict` checks the dictionary's **keys**, not values. If you need to check whether a value appears, you must use a different approach, such as `x in dict.values()`, which may have a different cost.
 
-Độ phức tạp của `in` phụ thuộc cấu trúc dữ liệu: tìm trong `list` có thể \(O(n)\), trong `set` hoặc `dict` thường \(O(1)\) kỳ vọng theo những giả định bảng băm thông thường.
+The complexity of `in` depends on the data structure: searching a `list` can be \(O(n)\), while in a `set` or `dict` it is typically expected \(O(1)\) under standard hash table assumptions.
 
-## 6. Toán tử logic và short-circuit
+## 6. Logical Operators and Short-Circuiting
 
-### 6.1. Logic phủ định, hội và tuyển
+### 6.1. Negation, Conjunction, and Disjunction
 
-Với \(P,Q\) là giá trị logic:
+For logical values \(P,Q\):
 
 | \(P\) | \(Q\) | `not P` | `P and Q` | `P or Q` |
 | --- | --- | --- | --- | --- |
@@ -314,7 +314,7 @@ Với \(P,Q\) là giá trị logic:
 | True | False | False | False | True |
 | True | True | False | True | True |
 
-Trong điều kiện nghiệp vụ:
+In business conditions:
 
 ```python
 da_dang_nhap = True
@@ -325,12 +325,12 @@ co_the_muon = da_dang_nhap and con_sach and not bi_khoa
 assert co_the_muon is True
 ```
 
-### 6.2. Đánh giá ngắn mạch
+### 6.2. Short-Circuit Evaluation
 
-Python dùng **short-circuit evaluation** cho `and` và `or`:
+Python uses **short-circuit evaluation** for `and` and `or`:
 
-- Với `A and B`, nếu `A` có giá trị logic sai, `B` **không được đánh giá**.
-- Với `A or B`, nếu `A` có giá trị logic đúng, `B` **không được đánh giá**.
+- For `A and B`, if `A` is logically false, `B` **is not evaluated**.
+- For `A or B`, if `A` is logically true, `B` **is not evaluated**.
 
 ```python
 def co_phan_tu_dau(a: list[int]) -> bool:
@@ -341,18 +341,18 @@ assert co_phan_tu_dau([]) is False
 assert co_phan_tu_dau([7]) is True
 ```
 
-Nếu `a` rỗng, toán hạng `a[0]` không bị truy cập, nên không gây `IndexError`. Đảo thứ tự hai vế sẽ không còn an toàn:
+If `a` is empty, the operand `a[0]` is never accessed, so no `IndexError` occurs. Reversing the two sides is no longer safe:
 
 ```python
-# Không an toàn cho danh sách rỗng:
+# Unsafe for empty lists:
 # return a[0] > 0 and len(a) > 0
 ```
 
-Hai biểu thức có thể tương đương khi chỉ xét các giá trị Boolean hợp lệ, nhưng **không tương đương về hành vi thực thi** khi một vế có thể lỗi hoặc có tác dụng phụ.
+Two expressions can be equivalent over valid Boolean values yet **not equivalent in runtime behavior** when one side can fail or has side effects.
 
-### 6.3. `and` và `or` không bắt buộc trả `bool`
+### 6.3. `and` and `or` Do Not Necessarily Return `bool`
 
-Trong Python, `and` và `or` trả về **một trong các toán hạng**, không luôn chuyển kết quả thành `True` hoặc `False`:
+In Python, `and` and `or` return **one of their operands**, not always converting the result to `True` or `False`:
 
 ```python
 assert ("" or "Mặc định") == "Mặc định"
@@ -361,15 +361,15 @@ assert (0 and 99) == 0
 assert (5 or 99) == 5
 ```
 
-Điều này hữu ích cho giá trị dự phòng, nhưng cũng dễ gây lỗi:
+This is handy for fallback values, but also error-prone:
 
 ```python
 so_luong = 0
 gia_tri = so_luong or 10
-assert gia_tri == 10  # Không giữ số lượng 0 hợp lệ.
+assert gia_tri == 10  # Fails to preserve the valid quantity 0.
 ```
 
-Nếu `0` là giá trị hợp lệ và chỉ `None` nghĩa là chưa có số lượng, hãy kiểm tra **tường minh**:
+If `0` is a valid value and only `None` means no quantity was provided, check **explicitly**:
 
 ```python
 def lay_so_luong(value: int | None) -> int:
@@ -382,7 +382,7 @@ assert lay_so_luong(None) == 10
 
 ### 6.4. Truthiness
 
-Trong ngữ cảnh điều kiện, một số giá trị được coi là **falsy**, ví dụ `False`, `None`, số 0, chuỗi rỗng và các container rỗng. Những giá trị khác thường là **truthy**, theo quy tắc của kiểu.
+In a conditional context, certain values are considered **falsy**, such as `False`, `None`, numeric 0, empty strings, and empty containers. Other values are typically **truthy**, according to the type's rules.
 
 ```python
 assert bool([]) is False
@@ -391,26 +391,26 @@ assert bool(0) is False
 assert bool([0]) is True
 ```
 
-Điều kiện `if items:` thường diễn đạt “container có phần tử” tốt hơn `if len(items) > 0:` trong Python. Nhưng không nên dùng truthiness khi nghiệp vụ cần phân biệt **0, rỗng, None và False**.
+The condition `if items:` often expresses "the container has elements" better than `if len(items) > 0:` in Python. However, do not rely on truthiness when business logic needs to distinguish **0, empty, None, and False**.
 
-## 7. Độ ưu tiên toán tử: cách nhóm biểu thức
+## 7. Operator Precedence: How Expressions Are Grouped
 
-Khi một biểu thức có nhiều toán tử, **độ ưu tiên** xác định những phép toán nào được **gắn kết về mặt cú pháp** với những toán hạng nào. Ví dụ:
+When an expression has multiple operators, **precedence** determines which operations are **syntactically bound** to which operands. For example:
 
 ```python
 assert 2 + 3 * 4 == 14
 assert (2 + 3) * 4 == 20
 ```
 
-`*` có độ ưu tiên cao hơn `+`, nên `2 + 3 * 4` được nhóm thành `2 + (3 * 4)`. Dấu ngoặc làm thay đổi nhóm khi muốn diễn đạt ý định khác.
+`*` has higher precedence than `+`, so `2 + 3 * 4` is grouped as `2 + (3 * 4)`. Parentheses change grouping when you want to express a different intent.
 
-### 7.1. Bảng độ ưu tiên Python ở mức nhập môn
+### 7.1. Introductory Python Precedence Table
 
-Bảng đi từ **ưu tiên cao xuống thấp**. Nó tóm tắt những nhóm thường gặp; tài liệu ngữ pháp của Python còn có các trường hợp cụ thể khác.
+The table runs from **highest to lowest precedence**. It summarizes common groups; Python's grammar documentation covers other specific cases.
 
-| Mức tương đối | Toán tử/cấu trúc | Ví dụ |
+| Relative level | Operators/constructs | Example |
 | --- | --- | --- |
-| Cao | Lời gọi, truy cập thuộc tính, chỉ số, lát cắt | `f(x)`, `a[i]`, `obj.name` |
+| High | Calls, attribute access, indexing, slicing | `f(x)`, `a[i]`, `obj.name` |
 | | `**` | `2 ** 3` |
 | | `+x`, `-x`, `~x` | `-n` |
 | | `*`, `@`, `/`, `//`, `%` | `a * b` |
@@ -419,18 +419,18 @@ Bảng đi từ **ưu tiên cao xuống thấp**. Nó tóm tắt những nhóm t
 | | `&` | `a & mask` |
 | | `^` | `a ^ b` |
 | | `\|` | `a \| b` |
-| | So sánh, `in`, `not in`, `is`, `is not` | `0 <= x < 10` |
+| | Comparisons, `in`, `not in`, `is`, `is not` | `0 <= x < 10` |
 | | `not` | `not ready` |
 | | `and` | `ready and valid` |
 | | `or` | `ready or fallback` |
 | | `a if cond else b` | `x if ok else y` |
-| Thấp | `lambda`, `:=` theo các quy tắc cú pháp riêng | `lambda x: x + 1`, `(n := len(a))` |
+| Low | `lambda`, `:=` under specific syntactic rules | `lambda x: x + 1`, `(n := len(a))` |
 
-**Lưu ý hai ngoại lệ dễ nhầm:** trong chuỗi lũy thừa, `**` kết hợp từ phải sang trái; và toán tử dấu âm phía trái số được xử lý khác với dấu âm trong phần **số mũ phía phải**, như ví dụ `-3 ** 2` và `2 ** -2` ở mục 4.
+**Note two easily confused exceptions:** in a chain of exponentiations, `**` associates right-to-left; and a unary minus on the left of a base behaves differently from a negative sign inside the **right-hand exponent**, as shown in `-3 ** 2` and `2 ** -2` in Section 4.
 
-### 7.2. Tính kết hợp khi có nhiều toán tử cùng mức
+### 7.2. Associativity When Multiple Operators Share the Same Level
 
-**Tính kết hợp** (*associativity*) quy định cách nhóm một chuỗi toán tử có cùng độ ưu tiên:
+**Associativity** specifies how a chain of operators with the same precedence is grouped:
 
 ```python
 assert 20 - 5 - 3 == 12       # (20 - 5) - 3
@@ -438,9 +438,9 @@ assert 20 / 5 / 2 == 2.0    # (20 / 5) / 2
 assert 2 ** 3 ** 2 == 512   # 2 ** (3 ** 2)
 ```
 
-Trừ và chia nhị phân thường kết hợp **từ trái sang phải**, lũy thừa `**` kết hợp **từ phải sang trái**. Không nên biến đổi `a - (b - c)` thành `a - b - c` nếu muốn giữ kết quả.
+Binary subtraction and division typically associate **left-to-right**, while exponentiation `**` associates **right-to-left**. Do not transform `a - (b - c)` into `a - b - c` if you want to preserve the result.
 
-### 7.3. Logic kết hợp với so sánh
+### 7.3. Combining Logic with Comparisons
 
 ```python
 n = 6
@@ -450,29 +450,29 @@ assert (n > 0 and n < 10) is True
 assert (n > 0 and n < 10 or co_quyen) is True
 ```
 
-Do `and` ưu tiên cao hơn `or`, biểu thức:
+Because `and` has higher precedence than `or`, the expression:
 
 ```python
 da_xac_thuc or la_quan_tri and con_quyen
 ```
 
-được nhóm thành:
+is grouped as:
 
 ```python
 da_xac_thuc or (la_quan_tri and con_quyen)
 ```
 
-Nếu ý định là “**đã xác thực hoặc là quản trị viên, đồng thời phải còn quyền**”, cần viết:
+If the intent is "**authenticated or an administrator, and must still have permission**", write:
 
 ```python
 (da_xac_thuc or la_quan_tri) and con_quyen
 ```
 
-Hai biểu thức khác nhau về bảo mật: với `da_xac_thuc=True`, `con_quyen=False`, biểu thức thứ nhất vẫn có thể trả True, còn biểu thức thứ hai trả False.
+The two expressions differ in security: with `da_xac_thuc=True`, `con_quyen=False`, the first expression can still return True, while the second returns False.
 
-### 7.4. Dấu ngoặc là công cụ diễn đạt ý định
+### 7.4. Parentheses Are a Tool to Express Intent
 
-Dù thuộc bảng ưu tiên, nên dùng dấu ngoặc ở những điều kiện dài hoặc dễ đọc nhầm:
+Even if you know the precedence table, use parentheses in long or easily misread conditions:
 
 ```python
 can_kiem_tra = (
@@ -482,19 +482,19 @@ can_kiem_tra = (
 )
 ```
 
-Dấu ngoặc không làm mọi đoạn mã “đúng tự động”. Chúng giúp người đọc kiểm chứng **cấu trúc ý định**; cần kết hợp đặc tả, kiểm thử và kiểm soát tác dụng phụ.
+Parentheses do not make every piece of code "automatically correct." They help readers verify **the intended structure**; they must be paired with specifications, tests, and side-effect control.
 
-## 8. Thứ tự ưu tiên khác với thứ tự đánh giá
+## 8. Precedence Differs from Evaluation Order
 
-Đây là phân biệt quan trọng bậc nhất của bài:
+This is one of the most important distinctions in the lesson:
 
-- **Độ ưu tiên và tính kết hợp** quy định một biểu thức được **nhóm về mặt cú pháp** như thế nào.
-- **Thứ tự đánh giá** (*evaluation order*) quy định những biểu thức con được **thực thi ở thời điểm nào**, bao gồm gọi hàm và tác dụng phụ.
-- **Phép gán và thay đổi đối tượng** quyết định trạng thái nào được cập nhật **sau khi đánh giá**.
+- **Precedence and associativity** specify how an expression is **syntactically grouped**.
+- **Evaluation order** specifies **when** subexpressions are **executed**, including function calls and side effects.
+- **Assignment and object mutation** determine which state is updated **after evaluation**.
 
-Ví dụ `f() + g() * h()` được nhóm thành `f() + (g() * h())` vì `*` ưu tiên hơn `+`. Điều này **không có nghĩa** máy phải chạy `g()` trước `f()`.
+For example, `f() + g() * h()` is grouped as `f() + (g() * h())` because `*` has higher precedence than `+`. That **does not mean** the machine must run `g()` before `f()`.
 
-### 8.1. Python thường đánh giá các toán hạng từ trái sang phải
+### 8.1. Python Generally Evaluates Operands Left-to-Right
 
 ```python
 thu_tu: list[str] = []
@@ -514,13 +514,13 @@ assert ket_qua == 14
 assert thu_tu == ["A", "B", "C"]
 ```
 
-Trong ví dụ Python, lời gọi A được đánh giá trước B và C theo quy tắc thứ tự toán hạng, dù phép nhân giữa B và C được nhóm **bên trong** phép cộng.
+In this Python example, call A is evaluated before B and C according to operand-order rules, even though the multiplication between B and C is grouped **inside** the addition.
 
-Các phép toán thuần túy có thể khiến thứ tự thực thi khó quan sát. Nhưng khi hàm ghi log, cập nhật danh sách hoặc truy cập tài nguyên ngoài, thứ tự này trở thành một phần của hành vi chương trình.
+Pure operations can make execution order hard to observe. But when functions write logs, update lists, or access external resources, this order becomes part of program behavior.
 
-**Không suy rộng quy tắc Python sang mọi ngôn ngữ.** Những ngôn ngữ khác có quy định thứ tự toán hạng và tác dụng phụ khác nhau; cần đọc đặc tả tương ứng trước khi dựa vào thứ tự.
+**Do not generalize Python's rules to every language.** Other languages specify operand order and side effects differently; read the corresponding specification before relying on order.
 
-### 8.2. Toán tử logic có thể bỏ qua một biểu thức con
+### 8.2. Logical Operators Can Skip a Subexpression
 
 ```python
 lan_goi: list[str] = []
@@ -541,9 +541,9 @@ assert ket_qua is True
 assert lan_goi == ["A"]
 ```
 
-Như vậy `and` và `or` vừa có quy tắc ưu tiên, vừa có quy tắc **đánh giá có điều kiện**. Việc một toán hạng không được đánh giá cũng có nghĩa tác dụng phụ của nó không xảy ra.
+Thus `and` and `or` have both precedence rules and **conditional evaluation** rules. Not evaluating an operand also means its side effects do not occur.
 
-### 8.3. So sánh nối chuỗi không đánh giá toán hạng giữa hai lần
+### 8.3. Chained Comparisons Do Not Evaluate the Middle Operand Twice
 
 ```python
 dem = 0
@@ -559,9 +559,9 @@ assert 0 < doc_so() < 10
 assert dem == 1
 ```
 
-Nếu chuyển thành `0 < doc_so() and doc_so() < 10`, trong trường hợp vế đầu True, `doc_so()` sẽ chạy **hai lần**. Với hàm lấy dữ liệu từ mạng hoặc trạng thái thay đổi, hai lần gọi có thể cho hai kết quả khác nhau.
+If rewritten as `0 < doc_so() and doc_so() < 10`, when the first half is True, `doc_so()` will run **twice**. For a function fetching data from the network or reading mutable state, two calls can return two different results.
 
-### 8.4. Biểu thức điều kiện đánh giá đúng một nhánh kết quả
+### 8.4. Conditional Expressions Evaluate Exactly One Result Branch
 
 ```python
 thu_tu: list[str] = []
@@ -577,24 +577,24 @@ assert ket_qua == "nhanh"
 assert thu_tu == ["nhanh"]
 ```
 
-Điều kiện được đánh giá trước; chỉ biểu thức kết quả của nhánh được chọn mới được đánh giá. Một câu lệnh `if/else` có thể rõ ràng hơn nếu mỗi nhánh chứa nhiều thao tác hoặc tác dụng phụ.
+The condition is evaluated first; only the result expression of the selected branch is evaluated. An `if/else` statement may be clearer if each branch contains multiple operations or side effects.
 
-### 8.5. Quy tắc thực hành
+### 8.5. Practical Rules
 
-Đối với biểu thức có tác dụng phụ:
+For expressions with side effects:
 
-1. Ghi rõ thứ tự gọi các hàm.
-2. Kiểm tra toán tử có short-circuit không.
-3. Tránh dựa vào biến đổi đại số nếu chúng làm **thay đổi số lần gọi hàm**.
-4. Nếu ý định khó đọc, tách thành **nhiều câu lệnh gán trung gian**.
+1. Make the order of function calls explicit.
+2. Check whether operators short-circuit.
+3. Avoid algebraic transformations if they **change the number of function calls**.
+4. If intent is hard to read, split into **multiple intermediate assignment statements**.
 
-Ví dụ thay:
+For example, replace:
 
 ```python
 ket_qua = lay_gia() * lay_so_luong() - tinh_giam_gia()
 ```
 
-bằng:
+with:
 
 ```python
 don_gia = lay_gia()
@@ -603,11 +603,11 @@ giam_gia = tinh_giam_gia()
 ket_qua = don_gia * so_luong - giam_gia
 ```
 
-Đây là mã minh họa giả định các hàm đã được định nghĩa. Cách tách giúp diễn đạt **thứ tự mong muốn**, dễ ghi log và kiểm tra các giá trị trung gian. Nó có thể thay đổi hành vi nếu những hàm trước đó dựa vào tác dụng phụ xảy ra theo thứ tự khác, nên việc tái cấu trúc cần giữ đúng yêu cầu.
+This is illustrative code assuming the functions are already defined. Splitting helps express the **desired order**, simplifies logging, and lets you inspect intermediate values. It can change behavior if the earlier functions relied on side effects occurring in a different order, so refactoring must preserve requirements.
 
-## 9. Phép gán: cập nhật liên kết tên với giá trị
+## 9. Assignment: Updating the Binding Between Name and Value
 
-Trong Python:
+In Python:
 
 ```python
 so_ban = 3
@@ -615,36 +615,36 @@ so_ban = so_ban + 2
 assert so_ban == 5
 ```
 
-Ở lần gán thứ hai, chương trình:
+In the second assignment, the program:
 
-1. **Đánh giá vế phải** `so_ban + 2` bằng giá trị hiện tại của `so_ban`, nhận 5.
-2. **Gán lại tên** `so_ban` để nó tham chiếu tới kết quả.
+1. **Evaluates the right-hand side** `so_ban + 2` using the current value of `so_ban`, obtaining 5.
+2. **Rebinds the name** `so_ban` so that it references the result.
 
-Đây không phải phương trình toán học \(x=x+2\) cần thỏa đồng thời. Trong toán học, phương trình đó không có nghiệm trên số nguyên; trong chương trình, nó diễn tả **chuyển trạng thái theo thời gian**.
+This is not a mathematical equation \(x=x+2\) to be satisfied simultaneously. In mathematics, that equation has no solution over integers; in a program, it describes a **state transition over time**.
 
-### 9.1. Mô hình trạng thái đơn giản
+### 9.1. A Simple State Model
 
-Ta có thể mô tả biến bằng một **môi trường** ánh xạ tên tới giá trị:
+We can describe variables using an **environment** mapping names to values:
 
 \[
 \sigma=\{\texttt{so\_ban}\mapsto3\}.
 \]
 
-Sau `so_ban = so_ban + 2`, trạng thái mới:
+After `so_ban = so_ban + 2`, the new state is:
 
 \[
 \sigma'=\{\texttt{so\_ban}\mapsto5\}.
 \]
 
-Phép gán thực hiện sự thay đổi trạng thái:
+Assignment performs the state change:
 
 \[
 \boxed{\sigma \xrightarrow{\texttt{so\_ban=so\_ban+2}}\sigma'.}
 \]
 
-Mô hình này hữu ích khi suy luận về chương trình. Với Python thực tế, cần thêm lớp tham chiếu tới **đối tượng** để giải thích những trường hợp hai biến cùng trỏ tới một danh sách có thể thay đổi.
+This model is helpful when reasoning about programs. For real Python, we must add a layer of references to **objects** to explain cases where two variables point to a mutable list.
 
-### 9.2. Gán không nhất thiết sao chép đối tượng
+### 9.2. Assignment Does Not Necessarily Copy the Object
 
 ```python
 danh_sach_a = [1, 2]
@@ -656,21 +656,21 @@ assert danh_sach_a == [1, 2, 3]
 assert danh_sach_b is danh_sach_a
 ```
 
-Hai tên `danh_sach_a` và `danh_sach_b` cùng tham chiếu tới **một đối tượng list**. Phép `append` **sửa đối tượng**, nên đọc qua cả hai tên đều thấy thay đổi.
+Both names `danh_sach_a` and `danh_sach_b` reference **the same list object**. `append` **mutates the object**, so reading through either name sees the change.
 
 ```text
-Trước:
+Before:
   danh_sach_a ─┐
                ├──> list [1, 2]
   danh_sach_b ─┘
 
-Sau danh_sach_b.append(3):
+After danh_sach_b.append(3):
   danh_sach_a ─┐
                ├──> list [1, 2, 3]
   danh_sach_b ─┘
 ```
 
-### 9.3. Gán lại tên khác với sửa đối tượng
+### 9.3. Rebinding a Name vs. Mutating an Object
 
 ```python
 a = [1, 2]
@@ -683,9 +683,9 @@ assert b == [1, 2, 3]
 assert b is not a
 ```
 
-Với `list`, `b + [3]` tạo **danh sách mới**, rồi tên `b` được gán lại. `a` vẫn tham chiếu danh sách cũ.
+For `list`, `b + [3]` creates a **new list**, and then the name `b` is rebound. `a` still references the old list.
 
-Ngược lại:
+Conversely:
 
 ```python
 a = [1, 2]
@@ -697,11 +697,11 @@ assert a == [1, 2, 3]
 assert b is a
 ```
 
-Với đối tượng `list` thông thường, `+=` thực hiện mở rộng **tại chỗ**, nên hai tên cùng thấy thay đổi. Sự khác biệt này sẽ được giải thích ở mục phép gán tăng cường.
+For ordinary `list` objects, `+=` performs an **in-place** extension, so both names see the change. This difference is explained in the augmented assignment section.
 
-### 9.4. Bản sao nông và phần tử lồng nhau
+### 9.4. Shallow Copies and Nested Elements
 
-Muốn danh sách mới **không bị chia sẻ ở lớp ngoài cùng**, có thể dùng:
+To obtain a new list **not shared at the outermost layer**, you can use:
 
 ```python
 a = [1, 2]
@@ -713,7 +713,7 @@ assert b == [1, 2, 3]
 assert b is not a
 ```
 
-Nhưng `copy()` của list tạo **bản sao nông** (*shallow copy*). Các đối tượng con vẫn có thể được chia sẻ:
+However, a list's `copy()` creates a **shallow copy**. Inner child objects may still be shared:
 
 ```python
 a = [[1], [2]]
@@ -727,11 +727,11 @@ assert b is not a
 assert b[0] is a[0]
 ```
 
-Nếu cần tách cả đối tượng con, có thể cân nhắc sao chép sâu với chính sách phù hợp. Nhưng **không phải mọi đối tượng đều nên hoặc có thể sao chép sâu**; kết nối mạng, tệp đang mở hoặc tài nguyên hệ điều hành cần quy tắc vòng đời riêng.
+If child objects also need to be separated, consider deep copying with an appropriate policy. Yet **not every object should or can be deep-copied**; network connections, open files, or OS resources require their own lifecycle rules.
 
-## 10. Phép gán tăng cường và cập nhật tại chỗ
+## 10. Augmented Assignment and In-Place Updates
 
-Các cú pháp:
+The syntax:
 
 ```python
 x += 1
@@ -741,9 +741,9 @@ x //= 2
 x %= 5
 ```
 
-được gọi là **phép gán tăng cường** (*augmented assignment*).
+is called **augmented assignment**.
 
-### 10.1. Với số nguyên bất biến
+### 10.1. With Immutable Integers
 
 ```python
 x = 10
@@ -756,9 +756,9 @@ assert x == 16
 assert y == 15
 ```
 
-Với `int`, phép cập nhật tạo hoặc nhận kết quả số nguyên rồi gán lại tên `x`. Giá trị mà `y` tham chiếu không bị sửa.
+With `int`, the update creates or obtains an integer result and rebinds the name `x`. The value referenced by `y` is not modified.
 
-### 10.2. Với danh sách có thể thay đổi
+### 10.2. With Mutable Lists
 
 ```python
 a = [1, 2]
@@ -771,23 +771,23 @@ assert b == [1, 2, 3, 4]
 assert a is b
 ```
 
-Với `list`, `+=` dùng hành vi mở rộng tại chỗ. Ngược lại, `a = a + [3, 4]` thường tạo danh sách mới rồi gán lại tên.
+For `list`, `+=` uses in-place extension behavior. Conversely, `a = a + [3, 4]` typically creates a new list and rebinds the name.
 
-**Không nên coi `x += y` hoàn toàn tương đương về mọi mặt với `x = x + y`.** Các kiểu tùy biến có thể định nghĩa `__iadd__` (*in-place addition*) khác với `__add__`; với vị trí gán phức tạp như thuộc tính hoặc phần tử container, số lần đánh giá vế đích cũng có thể khác.
+**Do not treat `x += y` as completely equivalent in all respects to `x = x + y`.** Custom types can define `__iadd__` (*in-place addition*) differently from `__add__`; with complex assignment targets like attributes or container elements, the number of times the target expression is evaluated can also differ.
 
-### 10.3. Thao tác có thể biến đổi và thao tác tạo mới
+### 10.3. Mutating Operations vs. Operations That Create New Objects
 
-| Cú pháp với Python `list` | Hành vi thường gặp | Tác động tới alias |
+| Syntax for Python `list` | Typical behavior | Impact on aliases |
 | --- | --- | --- |
-| `a.append(x)` | Sửa đối tượng list. | Mọi tên cùng trỏ tới list đều thấy thay đổi. |
-| `a.extend(xs)` | Sửa đối tượng list. | Alias thấy thay đổi. |
-| `a += xs` | Mở rộng list tại chỗ. | Alias thấy thay đổi. |
-| `a = a + xs` | Tạo list mới rồi gán lại tên. | Alias cũ không tự đổi. |
-| `a = a.copy()` | Tạo bản sao nông. | Không chia sẻ list ngoài, nhưng có thể chia sẻ phần tử con. |
+| `a.append(x)` | Mutates list object. | All names pointing to the list see the change. |
+| `a.extend(xs)` | Mutates list object. | Aliases see the change. |
+| `a += xs` | Extends list in place. | Aliases see the change. |
+| `a = a + xs` | Creates a new list and rebinds name. | Old aliases do not change automatically. |
+| `a = a.copy()` | Creates a shallow copy. | Outer list is not shared, though inner elements may still be shared. |
 
-Những quy tắc này là cụ thể cho **list của Python**. Không được suy rằng `+=` trên mọi kiểu dữ liệu luôn sửa tại chỗ, hay `+` trên mọi kiểu luôn tạo đối tượng mới.
+These rules are specific to **Python lists**. Do not generalize that `+=` on every data type always mutates in place, or that `+` on every type always creates a new object.
 
-### 10.4. Gán tăng cường trên phần tử hoặc thuộc tính
+### 10.4. Augmented Assignment on an Element or Attribute
 
 ```python
 diem = {"A": 7}
@@ -795,13 +795,13 @@ diem["A"] += 1
 assert diem["A"] == 8
 ```
 
-Với đối tượng đích là `diem["A"]`, có hai ý tưởng: lấy giá trị cũ, tính kết quả tăng cường rồi gán kết quả vào vị trí đó. Trong trường hợp đích phức tạp, quy tắc ngôn ngữ chi phối việc biểu thức vị trí được đánh giá bao nhiêu lần; hãy tránh viết mã dựa trên tác dụng phụ khó đọc ở biểu thức vị trí.
+With target `diem["A"]`, there are two conceptual parts: fetch the old value, compute the augmented result, and assign the result back into that slot. For complex targets, language rules govern how many times the target location expression is evaluated; avoid writing code that depends on hard-to-read side effects in target expressions.
 
-**Một phép `+=` không tự động là nguyên tử khi nhiều luồng cùng sửa dữ liệu.** Đồng thời cần cơ chế đồng bộ phù hợp, không thể dựa vào ký hiệu ngắn để kết luận tránh được mất cập nhật.
+**A `+=` operation is not automatically atomic when multiple threads modify data concurrently.** Appropriate synchronization mechanisms are still required; you cannot conclude from short notation that lost updates are prevented.
 
-## 11. Gán nhiều biến, gán dây chuyền và giải cấu trúc
+## 11. Multiple Assignment, Chained Assignment, and Destructuring
 
-### 11.1. Gán nhiều giá trị (*unpacking*)
+### 11.1. Assigning Multiple Values (*Unpacking*)
 
 ```python
 ma_sach, so_luong = "BK-127", 3
@@ -809,7 +809,7 @@ assert ma_sach == "BK-127"
 assert so_luong == 3
 ```
 
-Vế phải tạo hoặc cung cấp một dãy giá trị, rồi các tên ở vế trái nhận các phần tương ứng. Số lượng phần tử phải khớp với cấu trúc đích, trừ khi có cú pháp thu gom bằng dấu sao.
+The right-hand side produces or supplies a sequence of values, and the names on the left receive the corresponding parts. The number of elements must match the target structure unless a starred collection syntax is used.
 
 ```python
 dau, *giua, cuoi = [10, 20, 30, 40]
@@ -819,9 +819,9 @@ assert giua == [20, 30]
 assert cuoi == 40
 ```
 
-Nếu số lượng phần tử không phù hợp, Python thường phát sinh `ValueError` khi unpacking. Đây là một dạng kiểm tra cấu trúc dữ liệu ngay tại điểm gán.
+If the number of elements does not match, Python typically raises `ValueError` during unpacking. This acts as a form of data-structure check right at the assignment site.
 
-### 11.2. Hoán đổi hai biến không cần biến tạm hiển thị
+### 11.2. Swapping Two Variables Without an Explicit Temporary Variable
 
 ```python
 a = 7
@@ -832,19 +832,19 @@ assert a == 9
 assert b == 7
 ```
 
-Trước khi gán các đích, Python đánh giá các biểu thức vế phải `b, a` bằng giá trị **cũ** của chúng. Kết quả trung gian được dùng để gán sang `a` và `b` tương ứng.
+Before assigning to the targets, Python evaluates the right-hand expressions `b, a` using their **old** values. The intermediate result is used to assign to `a` and `b` respectively.
 
-Không viết:
+Do not write:
 
 ```python
-# SAI nếu muốn hoán đổi:
+# WRONG if you want to swap:
 # a = b
 # b = a
 ```
 
-vì sau lệnh đầu, `a` đã trỏ tới giá trị cũ của `b`; lệnh sau không còn lấy được giá trị cũ của `a`.
+because after the first statement, `a` already points to the old value of `b`; the second statement can no longer retrieve the old value of `a`.
 
-### 11.3. Gán dây chuyền và nguy cơ chia sẻ đối tượng
+### 11.3. Chained Assignment and the Risk of Object Sharing
 
 ```python
 x = y = 0
@@ -853,7 +853,7 @@ assert x == 1
 assert y == 0
 ```
 
-Với `int` bất biến, tăng `x` không sửa giá trị mà `y` tham chiếu. Nhưng:
+With immutable `int`, incrementing `x` does not alter the value referenced by `y`. However:
 
 ```python
 a = b = []
@@ -863,7 +863,7 @@ assert b == [7]
 assert a is b
 ```
 
-Biểu thức tạo danh sách `[]` chỉ được đánh giá **một lần**, sau đó **hai tên cùng nhận một đối tượng**. Nếu cần hai danh sách độc lập:
+The list-creation expression `[]` is evaluated **only once**, and then **both names receive the same object**. If you need two independent lists:
 
 ```python
 a = []
@@ -872,7 +872,7 @@ assert a == b
 assert a is not b
 ```
 
-Một lỗi tương tự xảy ra với cấu trúc lồng:
+A similar bug occurs with nested structures:
 
 ```python
 rows = [[0] * 3] * 2
@@ -880,7 +880,7 @@ rows[0][0] = 9
 assert rows == [[9, 0, 0], [9, 0, 0]]
 ```
 
-Cách tạo các hàng độc lập:
+How to create independent rows:
 
 ```python
 rows = [[0] * 3 for _ in range(2)]
@@ -888,17 +888,17 @@ rows[0][0] = 9
 assert rows == [[9, 0, 0], [0, 0, 0]]
 ```
 
-Lỗi không nằm ở phép nhân số học thông thường; đó là **nhân danh sách chứa tham chiếu tới cùng đối tượng con**.
+The bug is not in ordinary arithmetic multiplication; it is **multiplying a list containing a reference to the same child object**.
 
-### 11.4. Thứ tự gán của nhiều đích cũng quan trọng
+### 11.4. Assignment Order Across Multiple Targets Matters
 
-Với phép gán dạng `a, a[0] = ...` hoặc những đích có tác dụng phụ, thứ tự gán các đích từ trái sang phải có thể dẫn đến hành vi khó đọc. Hãy tránh gán lồng nhau phức tạp trong mã nghiệp vụ; tách thành nhiều câu lệnh và biến trung gian khi cần.
+With assignments like `a, a[0] = ...` or targets that have side effects, left-to-right target assignment order can produce hard-to-read behavior. Avoid complex nested assignments in business code; split into multiple statements and intermediate variables when needed.
 
-**Quy tắc an toàn:** cú pháp gán nhiều biến rất tốt khi gán các tên độc lập hoặc hoán đổi đơn giản, nhưng không nên dùng để che giấu những lần sửa một đối tượng từ nhiều hướng.
+**Safe rule:** multi-target assignment syntax works well for assigning independent names or simple swaps, but should not be used to obscure multiple updates to one object from different angles.
 
-## 12. Biểu thức gán `:=`: tính một lần và dùng ngay
+## 12. Assignment Expressions `:=`: Compute Once and Use Immediately
 
-Python còn có **biểu thức gán** (*assignment expression*, thường gọi là *walrus operator*) viết bằng `:=`. Nó liên kết tên với kết quả và đồng thời dùng kết quả ấy trong một biểu thức lớn hơn.
+Python also has **assignment expressions** (commonly called the *walrus operator*) written `:=`. It binds a name to a result while simultaneously using that result inside a larger expression.
 
 ```python
 ma_sach = ["BK-127", "BK-128", "BK-129"]
@@ -912,9 +912,9 @@ assert n == 3
 assert thong_bao == "Có 3 mã sách"
 ```
 
-Lợi ích là tránh tính một kết quả **hai lần** trong trường hợp hợp lý. Nhưng `:=` có quy tắc cú pháp riêng, không thay thế trực tiếp cho mọi phép `=`.
+The benefit is avoiding computing a result **twice** in reasonable cases. However, `:=` has its own syntactic rules and does not directly replace every `=`.
 
-### 12.1. Ví dụ đọc từng dòng từ một nguồn
+### 12.1. Example: Reading Line by Line from a Source
 
 ```python
 from io import StringIO
@@ -928,18 +928,18 @@ while (line := nguon.readline()) != "":
 assert ket_qua == ["A", "B"]
 ```
 
-Điều kiện đánh giá `nguon.readline()` **một lần mỗi vòng**, gán kết quả vào `line`, rồi kiểm tra kết thúc bằng chuỗi rỗng. Với tệp văn bản thật, cần sử dụng cơ chế quản lý tài nguyên như `with open(...)` và chính sách xử lý lỗi thích hợp.
+The condition evaluates `nguon.readline()` **once per iteration**, assigns the result to `line`, and checks for termination via the empty string. With real text files, use resource-management mechanisms such as `with open(...)` and an appropriate error-handling policy.
 
-### 12.2. Tránh lạm dụng
+### 12.2. Avoid Overuse
 
-So sánh:
+Compare:
 
 ```python
-# Ngắn nhưng có thể khó đọc nếu lồng nhiều tầng:
+# Short but can be hard to read if nested deeply:
 # result = process(x) if (x := transform(raw)) and check(x) else fallback()
 ```
 
-Nếu một biểu thức gán khiến luồng trạng thái khó theo dõi, tách thành các lệnh:
+If an assignment expression makes state flow hard to follow, split it into statements:
 
 ```python
 x = transform(raw)
@@ -949,13 +949,13 @@ else:
     result = fallback()
 ```
 
-Ví dụ là pseudocode theo cú pháp Python, giả định các hàm và `raw` đã tồn tại. Ý nghĩa chính: **dễ chứng minh và kiểm thử** quan trọng hơn dùng ít dòng mã.
+This example is pseudocode in Python syntax, assuming the functions and `raw` already exist. Key takeaway: **being easy to prove and test** matters more than using fewer lines of code.
 
-## 13. Toán tử bit: đừng nhầm với toán tử logic
+## 13. Bitwise Operators: Do Not Confuse Them with Logical Operators
 
-Các toán tử `&`, `|`, `^`, `~`, `<<`, `>>` tác động lên **biểu diễn bit** đối với số nguyên (hoặc dùng ngữ nghĩa do kiểu cụ thể định nghĩa).
+The operators `&`, `|`, `^`, `~`, `<<`, `>>` act on the **bit representation** of integers (or follow semantics defined by a specific type).
 
-### 13.1. Ví dụ mặt nạ quyền
+### 13.1. Permission Mask Example
 
 ```python
 READ = 1 << 0    # 001
@@ -975,30 +975,30 @@ permissions &= ~WRITE
 assert permissions == 0b101
 ```
 
-Với `int` Python, toán tử `~x` tương đương `-x-1` theo mô hình số nguyên có dấu không giới hạn độ rộng của Python. Đừng áp dụng quy tắc bù bit theo “một byte” mà không có mặt nạ độ rộng:
+For Python `int`, the operator `~x` is equivalent to `-x-1` under Python's arbitrary-width signed integer model. Do not apply a "single-byte" bitwise complement rule without masking the width:
 
 ```python
 assert ~5 == -6
 assert (~5 & 0xFF) == 250
 ```
 
-### 13.2. `&` không tương đương `and` về đánh giá
+### 13.2. `&` Is Not Equivalent to `and` in Evaluation
 
 ```python
 def fail_if_called() -> bool:
-    raise RuntimeError("Hàm đã được gọi")
+    raise RuntimeError("Function was called")
 
 
 assert (False and fail_if_called()) is False
 ```
 
-Nếu thay `and` bằng `&` khi cả hai toán hạng là `bool`, vế phải vẫn được đánh giá và ví dụ sẽ phát sinh ngoại lệ.
+If `and` is replaced by `&` when both operands are `bool`, the right-hand side is still evaluated and the example will raise an exception.
 
-`&` trên Boolean có thể trả giá trị logic phù hợp với phép hội bit, nhưng **không short-circuit**. Với các kiểu khác như mảng số, toán tử bit có thể được định nghĩa cho phép tính **từng phần tử**, hoàn toàn không giống `and` trong Python.
+`&` on Booleans may return a logical value consistent with bitwise conjunction, but **does not short-circuit**. On other types such as numeric arrays, bitwise operators may be defined for **element-wise** operations, completely unlike `and` in Python.
 
-### 13.3. Ưu tiên giữa toán tử bit và so sánh
+### 13.3. Precedence Between Bitwise and Comparison Operators
 
-Toán tử `&` có độ ưu tiên **cao hơn so sánh** trong Python. Để tránh đọc nhầm và phù hợp với những kiểu dữ liệu có luật riêng, nên viết:
+The `&` operator has **higher precedence than comparison** in Python. To avoid misreading and stay consistent with types that have custom rules, write:
 
 ```python
 if (permissions & READ) == READ:
@@ -1009,22 +1009,22 @@ else:
 assert duoc_doc is True
 ```
 
-Mặt nạ bit thích hợp khi tập quyền là các **cờ độc lập**, nhưng nó không thay thế kiểm tra điều kiện theo người dùng, đối tượng và thời điểm. Ví dụ quyền đọc tài liệu có thể còn phụ thuộc vào trạng thái chia sẻ hoặc quyền sở hữu.
+Bitmasks work well when a permission set consists of **independent flags**, though they do not replace checking conditions by user, object, and time. For instance, read permission on a document might also depend on sharing status or ownership.
 
-## 14. Kết quả toán học và kết quả trên máy có thể khác nhau
+## 14. Mathematical Results and Machine Results Can Differ
 
-Phân tích chương trình cần xét **kiểu dữ liệu và cách máy tính biểu diễn số**, không chỉ áp dụng đại số trên số thực vô hạn chính xác.
+Program analysis must consider **data types and how computers represent numbers**, not just apply algebra over exact infinite real numbers.
 
-### 14.1. Số dấu phẩy động và sai số biểu diễn
+### 14.1. Floating-Point Numbers and Representation Error
 
 ```python
 assert 0.1 + 0.2 != 0.3
-print(0.1 + 0.2)   # Thông thường hiển thị 0.30000000000000004.
+print(0.1 + 0.2)   # Typically displays 0.30000000000000004.
 ```
 
-Phần lớn kiểu `float` phổ biến của Python dựa trên dấu phẩy động nhị phân, không biểu diễn chính xác mọi phân số thập phân. Khi thực hiện phép cộng, kết quả được làm tròn theo khả năng biểu diễn.
+Most common Python `float` implementations are based on binary floating-point, which cannot represent every decimal fraction exactly. During addition, the result is rounded to fit representable values.
 
-Do đó, không nên so sánh hai kết quả tính toán dấu phẩy động theo `==` trong mọi bài toán đo đạc. Có thể dùng tiêu chí **gần bằng** theo sai số tương đối/tuyệt đối phù hợp:
+Therefore, do not compare two floating-point calculation results with `==` in all measurement problems. You can use **approximate equality** with suitable relative/absolute tolerances:
 
 ```python
 import math
@@ -1033,17 +1033,17 @@ assert math.isclose(0.1 + 0.2, 0.3, rel_tol=1e-9, abs_tol=0.0)
 assert math.isclose(1e-12, 0.0, rel_tol=0.0, abs_tol=1e-9)
 ```
 
-**Không chọn sai số một cách tùy tiện.** Ngưỡng phù hợp phụ thuộc đơn vị, phạm vi dữ liệu, độ chính xác thiết bị và hậu quả của sai lệch. Với kiểm toán tiền, nhiều hệ thống cần biểu diễn số thập phân có kiểm soát hoặc dùng đơn vị nguyên nhỏ nhất.
+**Do not choose tolerances arbitrarily.** An appropriate threshold depends on units, data range, instrument precision, and the consequences of deviation. For financial accounting, many systems require controlled decimal representation or the smallest integer currency unit.
 
-### 14.2. Phép cộng số thực không có tính kết hợp tuyệt đối
+### 14.2. Floating-Point Addition Is Not Strictly Associative
 
-Trên số thực toán học:
+Over mathematical real numbers:
 
 \[
 (a+b)+c=a+(b+c).
 \]
 
-Nhưng trong tính toán dấu phẩy động có làm tròn, hai thứ tự có thể cho kết quả khác nhau:
+But in floating-point arithmetic with rounding, the two groupings can yield different results:
 
 ```python
 a = 1e16
@@ -1054,13 +1054,13 @@ assert (a + b) + c == 1.0
 assert a + (b + c) == 0.0
 ```
 
-Ở `b + c`, phần cộng 1 quá nhỏ so với độ lớn của `b` để được giữ chính xác ở biểu diễn đã dùng. Khi cộng `a` vào sau, kết quả có thể bằng 0.
+In `b + c`, adding 1 is too small relative to the magnitude of `b` to be preserved accurately in the representation used. When `a` is added afterward, the result can equal 0.
 
-Điều này chứng minh rằng **đổi vị trí dấu ngoặc để “tối ưu”** có thể làm đổi kết quả máy tính, dù tương đương trong đại số số thực.
+This demonstrates that **reordering parentheses to "optimize"** can alter machine results, even when equivalent in real-number algebra.
 
-### 14.3. Phép chia, vô cực và NaN
+### 14.3. Division, Infinity, and NaN
 
-Một số hệ thống tính số thực có giá trị đặc biệt `inf` và `nan`:
+Some floating-point systems have special values `inf` and `nan`:
 
 ```python
 import math
@@ -1074,28 +1074,28 @@ assert math.isinf(inf)
 assert not math.isfinite(inf)
 ```
 
-**NaN không bằng chính nó**, vì vậy điều kiện `x == x` không nên dùng làm phép kiểm tra dữ liệu đầu vào hợp lệ. Dùng `math.isnan`, `math.isfinite` hoặc cơ chế xác thực tương ứng.
+**NaN is not equal to itself**, so the condition `x == x` should not be used to validate input data. Use `math.isnan`, `math.isfinite`, or an appropriate validation mechanism.
 
-Trong Python, `1.0 / 0.0` vẫn phát sinh `ZeroDivisionError`; không suy từ việc `float("inf")` tồn tại rằng mọi phép chia cho 0 đều tự trả vô cực.
+In Python, `1.0 / 0.0` still raises `ZeroDivisionError`; do not infer from the existence of `float("inf")` that dividing by 0 automatically returns infinity.
 
-### 14.4. Số nguyên và tràn số
+### 14.4. Integers and Overflow
 
-Python `int` có thể mở rộng số chữ số theo bộ nhớ khả dụng, nên không tràn theo quy tắc “32 bit” ở phép cộng số nguyên thông thường:
+Python `int` can grow its number of digits according to available memory, so it does not overflow by a "32-bit" rule in ordinary integer addition:
 
 ```python
 lon = 2 ** 100
 assert lon + 1 > lon
 ```
 
-Nhưng nhiều kiểu số nguyên trong ngôn ngữ khác, trong thư viện tính toán mảng hoặc trong trường dữ liệu cơ sở dữ liệu có **độ rộng cố định** và giới hạn rõ ràng. Khi chuyển thuật toán, phải xem:
+However, integer types in many other languages, array-computing libraries, or database fields have **fixed widths** and explicit limits. When porting algorithms, inspect:
 
-- Phạm vi số nguyên hợp lệ.
-- Hành vi khi vượt giới hạn: lỗi, cuộn vòng, bị cắt hoặc hành vi khác theo ngôn ngữ/kiểu.
-- Quy tắc chuyển kiểu và phép chia.
+- The valid integer range.
+- Behavior when exceeding limits: error, wraparound, truncation, or other language/type behavior.
+- Type conversion and division rules.
 
-Một thuật toán đúng với số nguyên toán học vẫn có thể sai trong triển khai nếu **kiểu dữ liệu không đủ miền**.
+An algorithm that is correct for mathematical integers can still fail in implementation if **the data type lacks sufficient range**.
 
-### 14.5. Dùng `Decimal` cho ví dụ tiền
+### 14.5. Using `Decimal` for the Money Example
 
 ```python
 from decimal import Decimal
@@ -1110,22 +1110,22 @@ tong = tam_tinh * (Decimal("1") - giam)
 assert tong == Decimal("324000.00")
 ```
 
-Chuỗi `"0.10"` được chuyển thành số thập phân đúng theo những chữ số đã khai báo, khác với đi qua biểu diễn nhị phân không chính xác của `float`. Khi tính tiền thật, vẫn cần **chính sách làm tròn, đơn vị tiền và thời điểm áp dụng ưu đãi**, không chỉ đổi kiểu dữ liệu là đủ.
+The string `"0.10"` is converted into an exact decimal according to the declared digits, rather than passing through the inexact binary representation of `float`. For real money calculations, you still need **rounding policies, currency units, and discount application timing**—simply switching data types is not enough.
 
-## 15. Biểu thức điều kiện và logic nghiệp vụ
+## 15. Conditional Expressions and Business Logic
 
-Biểu thức không chỉ tạo ra con số. Chúng còn thực thi các **quy tắc ra quyết định**. Lỗi trong việc nhóm điều kiện có thể làm thay đổi quyền truy cập, tồn kho hoặc cách tính phí.
+Expressions do more than compute numbers. They also enforce **decision rules**. Mistakes in grouping conditions can alter access control, inventory, or fee calculation.
 
-### 15.1. Điều kiện mượn sách
+### 15.1. Book-Borrowing Conditions
 
-Một thư viện quy định người dùng được mượn khi:
+A library specifies that a user may borrow a book when:
 
-1. Tài khoản **đang hoạt động**.
-2. Chưa bị khóa mượn.
-3. Chưa vượt hạn mức số lượt đang mượn.
-4. Còn ít nhất một bản sách đủ điều kiện cho mượn.
+1. The account is **active**.
+2. Borrowing is not blocked.
+3. The current borrow count has not reached the limit.
+4. At least one eligible copy is available.
 
-Viết tường minh:
+Written explicitly:
 
 ```python
 def co_du_quyen_muon(
@@ -1136,7 +1136,7 @@ def co_du_quyen_muon(
     so_ban_kha_dung: int,
 ) -> bool:
     if dang_muon < 0 or han_muc < 0 or so_ban_kha_dung < 0:
-        raise ValueError("Các bộ đếm không được âm")
+        raise ValueError("Counters cannot be negative")
 
     return (
         tai_khoan_hoat_dong
@@ -1152,15 +1152,15 @@ assert co_du_quyen_muon(True, False, 5, 5, 1) is False
 assert co_du_quyen_muon(True, False, 2, 5, 0) is False
 ```
 
-Việc viết **mỗi điều kiện thành một dòng** giúp người đọc so với yêu cầu bằng ngôn ngữ tự nhiên. Tuy nhiên, quy tắc trên chỉ kiểm tra các giá trị **đã nhận**; trong ứng dụng thật, chúng còn cần được lấy từ **nguồn có thẩm quyền** và kiểm soát trạng thái thay đổi đồng thời.
+Putting **each condition on its own line** helps readers compare against the natural-language requirement. However, this rule only checks the values **received**; in a real application, they must also come from an **authoritative source** and control concurrent state changes.
 
-### 15.2. Sai một dấu ngoặc có thể tạo lỗ hổng logic
+### 15.2. One Misplaced Parenthesis Can Create a Logic Vulnerability
 
-Giả sử quy tắc cho phép truy cập:
+Suppose an access rule allows access when:
 
-> “(Là nhân viên **hoặc** là quản trị viên) **và** tài khoản chưa bị vô hiệu hóa.”
+> "(Is staff **or** is administrator) **and** account is not disabled."
 
-Đúng:
+Correct:
 
 ```python
 def duoc_truy_cap(la_nhan_vien: bool,
@@ -1169,7 +1169,7 @@ def duoc_truy_cap(la_nhan_vien: bool,
     return (la_nhan_vien or la_quan_tri) and not bi_vo_hieu
 ```
 
-Sai:
+Incorrect:
 
 ```python
 def duoc_truy_cap_sai(la_nhan_vien: bool,
@@ -1178,20 +1178,20 @@ def duoc_truy_cap_sai(la_nhan_vien: bool,
     return la_nhan_vien or la_quan_tri and not bi_vo_hieu
 ```
 
-Phản ví dụ:
+Counterexample:
 
 ```python
 assert duoc_truy_cap(True, False, True) is False
 assert duoc_truy_cap_sai(True, False, True) is True
 ```
 
-Vì `and` ưu tiên hơn `or`, phiên bản sai cho phép **nhân viên đã bị vô hiệu hóa** vượt qua điều kiện khi `la_nhan_vien=True`.
+Because `and` has higher precedence than `or`, the incorrect version lets a **disabled staff member** pass the check whenever `la_nhan_vien=True`.
 
-**Phép kiểm tra quyền phải đặt tại tầng thực thi tin cậy**, không chỉ ở giao diện người dùng. Một biểu thức đúng cũng không hữu ích nếu chương trình nhận cờ “là quản trị viên” từ đầu vào không đáng tin cậy mà không xác thực.
+**Permission checks must be placed at a trusted execution layer**, not only in the user interface. A correct expression is useless if the program accepts an "is administrator" flag from untrusted input without verification.
 
-### 15.3. Quy tắc De Morgan khi phủ định điều kiện
+### 15.3. De Morgan's Laws When Negating Conditions
 
-Với hai điều kiện Boolean:
+For two Boolean conditions:
 
 \[
 \neg(P\land Q)\equiv(\neg P)\lor(\neg Q),
@@ -1201,7 +1201,7 @@ Với hai điều kiện Boolean:
 \neg(P\lor Q)\equiv(\neg P)\land(\neg Q).
 \]
 
-Ví dụ:
+Example:
 
 ```python
 duoc_muon = co_the_muon and con_sach
@@ -1210,20 +1210,20 @@ phai_tu_choi = not duoc_muon
 assert phai_tu_choi == ((not co_the_muon) or (not con_sach))
 ```
 
-Trong ngữ cảnh **giá trị Boolean thuần**, công thức đúng. Nhưng với các biểu thức có tác dụng phụ hoặc khác kiểu Boolean, việc biến đổi và đổi thứ tự toán hạng có thể thay đổi hành vi thực thi; vẫn cần chú ý short-circuit.
+In a **pure Boolean** context, the formulas hold. However, for expressions with side effects or non-Boolean types, transforming and reordering operands can change runtime behavior; short-circuiting must still be considered.
 
-### 15.4. Viết điều kiện bảo vệ sớm
+### 15.4. Writing Early Guard Conditions
 
-Một cách viết thực tế là kiểm tra các điều kiện loại trừ trước:
+A practical approach is to check exclusionary conditions first:
 
 ```python
 def tinh_phi_muon(so_ngay: int, muc_phi_moi_ngay: int | None) -> int:
     if so_ngay < 0:
-        raise ValueError("so_ngay không âm")
+        raise ValueError("so_ngay must be non-negative")
     if muc_phi_moi_ngay is None:
-        raise ValueError("Chưa có biểu phí")
+        raise ValueError("Fee schedule not set")
     if muc_phi_moi_ngay < 0:
-        raise ValueError("Phí không âm")
+        raise ValueError("Fee cannot be negative")
 
     return so_ngay * muc_phi_moi_ngay
 
@@ -1232,13 +1232,13 @@ assert tinh_phi_muon(4, 2000) == 8000
 assert tinh_phi_muon(0, 2000) == 0
 ```
 
-Cách này tách **kiểm tra dữ liệu** khỏi **phép tính**, tránh biểu thức dài chứa nhiều nhánh kiểm soát lỗi. Chú ý `None` nghĩa là “chưa có biểu phí”, còn 0 có thể là **biểu phí miễn phí hợp lệ**.
+This separates **data validation** from **calculation**, avoiding long expressions filled with error-handling branches. Note that `None` means "no fee schedule yet," whereas 0 can be a **valid free-tier fee**.
 
-## 16. Phép gán và bất biến vòng lặp
+## 16. Assignment and Loop Invariants
 
-Lặp và đệ quy thường được hiểu qua **trạng thái thay đổi theo bước**. Phép gán chính là thao tác quan trọng để mô tả chuyển trạng thái trong vòng lặp.
+Iteration and recursion are typically understood through **step-by-step state changes**. Assignment is the key operation for describing state transitions inside a loop.
 
-### 16.1. Ví dụ tính tổng bằng biến tích lũy
+### 16.1. Example: Summing with an Accumulator Variable
 
 ```python
 def tong_cac_so(a: list[int]) -> int:
@@ -1256,24 +1256,24 @@ assert tong_cac_so([]) == 0
 assert tong_cac_so([4, -1, 7]) == 10
 ```
 
-Trước mỗi vòng, ta có bất biến:
+Before each iteration, we have the invariant:
 
 \[
 \boxed{\texttt{tong}=\sum_{j=0}^{i-1}a_j,\qquad
 0\le i\le |a|.}
 \]
 
-**Khởi tạo:** với `i=0`, chưa có phần tử nào được cộng; tổng rỗng bằng 0, nên bất biến đúng.
+**Initialization:** with `i=0`, no elements have been added yet; the empty sum is 0, so the invariant holds.
 
-**Duy trì:** mỗi vòng cộng `a[i]` vào `tong` rồi tăng `i` lên 1. Do đó sau vòng, `tong` bằng tổng của chính xác `i` phần tử đầu, theo giá trị `i` mới.
+**Maintenance:** each iteration adds `a[i]` to `tong` and increments `i` by 1. Hence after the iteration, `tong` equals the sum of the first `i` elements under the new value of `i`.
 
-**Kết thúc:** vòng dừng khi `i==len(a)` (do bắt đầu từ 0 và tăng một đơn vị). Bất biến cho biết `tong` bằng tổng toàn bộ danh sách.
+**Termination:** the loop stops when `i==len(a)` (since it starts at 0 and increases by one). The invariant tells us `tong` equals the sum of the entire list.
 
-**Tính dừng:** đại lượng `len(a)-i` giảm 1 mỗi vòng và không thể giảm mãi khi `i < len(a)`, với giả định danh sách không bị tác nhân khác thay đổi kích thước trong lúc chạy.
+**Guaranteed termination:** `len(a)-i` decreases by 1 each iteration and cannot decrease forever while `i < len(a)`, assuming no other agent changes the list size during execution.
 
-### 16.2. Thứ tự gán trong vòng lặp có thể đổi thuật toán
+### 16.2. Assignment Order in a Loop Can Change the Algorithm
 
-Đúng:
+Correct:
 
 ```python
 tong = 0
@@ -1283,24 +1283,24 @@ while i < len(a):
     i += 1
 ```
 
-Nếu đổi thành:
+If changed to:
 
 ```python
-# SAI khi ý định là cộng từ a[0]:
+# WRONG when the intent is to sum from a[0]:
 # i += 1
 # tong += a[i]
 ```
 
-ta có thể bỏ sót phần tử đầu và truy cập ngoài biên ở cuối. Phép gán thay đổi trạng thái **ngay khi nó được thực hiện**, nên thứ tự các câu lệnh liên quan tới bất biến.
+we may skip the first element and access out of bounds at the end. Assignment changes state **the moment it executes**, so statement order is tied to the invariant.
 
-### 16.3. Khi nào phép gán nhiều biến giúp giữ trạng thái cũ?
+### 16.3. When Multiple-Variable Assignment Preserves Old State
 
-Xét dãy Fibonacci:
+Consider the Fibonacci sequence:
 
 ```python
 def fibonacci(n: int) -> int:
     if n < 0:
-        raise ValueError("n không được âm")
+        raise ValueError("n cannot be negative")
 
     a, b = 0, 1
     for _ in range(n):
@@ -1311,50 +1311,50 @@ def fibonacci(n: int) -> int:
 assert [fibonacci(i) for i in range(7)] == [0, 1, 1, 2, 3, 5, 8]
 ```
 
-Ở đầu vòng thứ \(k\):
+At the start of iteration \(k\):
 
 \[
 a=F(k),\qquad b=F(k+1).
 \]
 
-Phép gán `a, b = b, a + b` **đánh giá cả hai vế phải dựa trên giá trị cũ**; kết quả là \(a'=F(k+1)\), \(b'=F(k+2)\).
+The assignment `a, b = b, a + b` **evaluates both right-hand expressions using old values**; the result is \(a'=F(k+1)\), \(b'=F(k+2)\).
 
-Nếu viết:
+If written as:
 
 ```python
-# KHÔNG TƯƠNG ĐƯƠNG:
+# NOT EQUIVALENT:
 # a = b
 # b = a + b
 ```
 
-thì khi tính `b`, `a` đã bị đổi. Trạng thái mới sẽ không còn giống công thức Fibonacci.
+then when computing `b`, `a` has already changed. The new state will no longer match the Fibonacci recurrence.
 
-Đây là ví dụ cho thấy **gán đồng thời theo cấu trúc** có thể làm mã gần với phương trình chuyển trạng thái, tránh cần tạo biến tạm riêng.
+This shows how **structured simultaneous assignment** keeps code close to state-transition equations without needing separate temporary variables.
 
-## 17. Phép gán trong chương trình đồng thời và hệ thống lưu trữ
+## 17. Assignment in Concurrent Programs and Storage Systems
 
-Một câu lệnh gán trong một hàm không tự bảo đảm kết quả đúng khi nhiều luồng, tiến trình hoặc dịch vụ cùng cập nhật dữ liệu.
+An assignment statement inside a function does not by itself guarantee a correct result when multiple threads, processes, or services update data concurrently.
 
-### 17.1. “Đọc – tính – ghi” là một chuỗi bước
+### 17.1. "Read – Compute – Write" Is a Sequence of Steps
 
-Giả sử biến chung biểu diễn số lượng sách còn lại, ban đầu bằng 1. Hai luồng cùng muốn mượn một bản:
+Suppose a shared variable represents remaining book copies, initially 1. Two threads both want to borrow a copy:
 
 ```text
-Luồng A: đọc available = 1
-Luồng B: đọc available = 1
-Luồng A: kiểm tra available > 0 => True
-Luồng B: kiểm tra available > 0 => True
-Luồng A: ghi available = 0 và tạo phiếu A
-Luồng B: ghi available = 0 và tạo phiếu B
+Thread A: read available = 1
+Thread B: read available = 1
+Thread A: check available > 0 => True
+Thread B: check available > 0 => True
+Thread A: write available = 0 and create loan A
+Thread B: write available = 0 and create loan B
 ```
 
-Kết quả có thể là **hai phiếu thành công cho một bản sách**, dù giá trị tồn kho cuối cùng vẫn bằng 0.
+The result can be **two successful loans for one copy of a book**, even though the final inventory count is still 0.
 
-Biểu thức `available > 0` đúng tại **thời điểm đọc**, nhưng không bảo đảm điều kiện vẫn đúng lúc ghi. Phép `available -= 1` trong mã ứng dụng không tự biến toàn bộ chuỗi “kiểm tra + trừ + tạo phiếu” thành một giao dịch nguyên tử.
+The expression `available > 0` was true at **read time**, but does not guarantee the condition still holds at write time. `available -= 1` in application code does not turn the entire sequence "check + decrement + create loan" into an atomic transaction.
 
-### 17.2. Cập nhật có điều kiện trong cơ sở dữ liệu
+### 17.2. Conditional Updates in a Database
 
-Một hướng giải là thực hiện thao tác cập nhật số lượng có điều kiện trong cơ sở dữ liệu có khả năng phối hợp giao dịch:
+One solution is to perform a conditional quantity update in a database capable of coordinating transactions:
 
 ```sql
 UPDATE books
@@ -1363,38 +1363,38 @@ WHERE book_id = 'BK-127'
   AND available_copies > 0;
 ```
 
-Ứng dụng phải kiểm tra **số hàng thực sự được cập nhật**, đồng thời tạo phiếu mượn theo cơ chế giao dịch có mức cô lập phù hợp. Một câu SQL đơn lẻ không giải quyết mọi tình huống của hệ phân tán hoặc một mô hình có nhiều bản vật lý; tính đúng còn phụ thuộc vào **bất biến dữ liệu và quy trình nghiệp vụ**.
+The application must check **how many rows were actually updated**, and create the loan record inside a transaction with an appropriate isolation level. A single SQL statement does not solve every distributed-system issue or models with physical copy records; correctness also depends on **data invariants and business workflow**.
 
-### 17.3. Thay đổi trạng thái phải có nguồn sự thật
+### 17.3. State Changes Need a Source of Truth
 
-Nếu nhiều dịch vụ cùng giữ biến `available_copies` trong bộ nhớ, mỗi bản sao có thể bị lỗi thời. Một biến được gán `available_copies = 1` trong dịch vụ A không tự đồng bộ vào dịch vụ B.
+If multiple services each hold an `available_copies` variable in memory, each copy can become stale. Assigning `available_copies = 1` in service A does not automatically synchronize into service B.
 
-Đây là ranh giới giữa **phép gán trong một chương trình** và **cập nhật trạng thái hệ thống**:
+This is the boundary between **assignment within a program** and **system state updates**:
 
-| Phạm vi | Điều cần quan tâm |
+| Scope | What to consider |
 | --- | --- |
-| Biến cục bộ trong một hàm tuần tự | Thứ tự câu lệnh, kiểu dữ liệu, bất biến. |
-| Đối tượng dùng chung trong nhiều hàm | Alias, tác dụng phụ, quyền sở hữu dữ liệu. |
-| Đối tượng được nhiều luồng cập nhật | Đồng bộ, thao tác nguyên tử, thứ tự bộ nhớ. |
-| Cơ sở dữ liệu | Giao dịch, mức cô lập, ràng buộc và khóa. |
-| Nhiều dịch vụ qua mạng | Độ trễ, thử lại, tính nhất quán và idempotency. |
+| Local variable in a sequential function | Statement order, data types, invariants. |
+| Object shared across functions | Aliasing, side effects, data ownership. |
+| Object updated by multiple threads | Synchronization, atomic operations, memory ordering. |
+| Database | Transactions, isolation levels, constraints, and locks. |
+| Multiple services over a network | Latency, retries, consistency, and idempotency. |
 
-Không nên suy ra chính sách giao dịch chỉ từ một biểu thức ngắn gọn trong mã.
+Do not infer a transaction policy solely from a concise expression in code.
 
-## 18. Chi phí tính toán cũng phụ thuộc biểu thức và kiểu dữ liệu
+## 18. Computational Cost Also Depends on Expressions and Data Types
 
-Một phép toán thường được gán chi phí \(O(1)\) trong mô hình thuật toán **chỉ khi giả định kích thước toán hạng và thao tác tương ứng có chi phí cố định**.
+An operation is commonly assigned \(O(1)\) cost in an algorithmic model **only under the assumption that operand sizes and the corresponding operation have constant cost**.
 
-### 18.1. Cộng số và nối dãy
+### 18.1. Adding Numbers vs. Concatenating Sequences
 
 ```python
 assert 3 + 4 == 7
 assert "CS" + "101" == "CS101"
 ```
 
-Ở mô hình số nguyên máy cố định, phép cộng có thể xem \(O(1)\). Nhưng phép nối chuỗi thường phải tạo kết quả chứa các ký tự, có chi phí phụ thuộc độ dài.
+In a fixed-width machine integer model, addition can be treated as \(O(1)\). However, string concatenation usually must create a result containing all characters, with cost depending on length.
 
-Nếu ghép rất nhiều đoạn:
+When joining many segments:
 
 ```python
 parts = ["Cấu trúc", "dữ liệu", "và", "thuật toán"]
@@ -1402,9 +1402,9 @@ text = " ".join(parts)
 assert text == "Cấu trúc dữ liệu và thuật toán"
 ```
 
-`" ".join(parts)` diễn đạt rõ một lần kết hợp các đoạn. Với chuỗi lớn, cách tạo kết quả từ danh sách đoạn thường phù hợp hơn lặp lại thao tác nối chuỗi tạo trung gian không cần thiết; chi phí chính xác còn phụ thuộc trình chạy và chiến lược tối ưu.
+`" ".join(parts)` clearly expresses combining the segments in one pass. For large strings, building the result from a list of parts is generally preferable to repeated concatenation creating unnecessary intermediates; exact cost also depends on the runtime and optimization strategy.
 
-### 18.2. Truy cập theo chỉ số khác với tra theo khóa
+### 18.2. Indexing vs. Key Lookup
 
 ```python
 items = [10, 20, 30]
@@ -1414,94 +1414,94 @@ assert items[2] == 30
 assert counts["BK-127"] == 3
 ```
 
-Hai biểu thức đều trông giống `[...]` nhưng truy cập **mảng động theo chỉ số** và truy cập **bảng băm theo khóa** có cấu trúc và giả định độ phức tạp khác nhau. Với container tùy biến, toán tử lấy phần tử còn có thể gọi logic nghiệp vụ, truy vấn mạng hoặc tính toán tốn kém.
+Both expressions look like `[...]`, yet **dynamic array indexing** and **hash table key lookup** have different structures and complexity assumptions. For custom containers, element access can even invoke business logic, network queries, or expensive computations.
 
-Vì vậy khi phân tích thuật toán, cần biết **kiểu đối tượng và cách toán tử được cài đặt**, không chỉ nhìn ký hiệu.
+Therefore, when analyzing algorithms, you must know **the object type and how the operator is implemented**, not just look at the symbol.
 
-### 18.3. Biểu thức có thể gọi tác vụ I/O
+### 18.3. Expressions Can Trigger I/O Operations
 
 ```python
-# Minh họa ý tưởng, giả định api đã được tạo:
+# Illustrates the idea, assuming api is already created:
 # total = api.get_price(book_id) * count
 ```
 
-Một toán hạng `api.get_price(book_id)` có thể gọi dịch vụ ngoài và chờ mạng. Thứ tự đánh giá, timeout và việc gọi lặp lại hàm đó tác động trực tiếp tới hiệu năng và độ tin cậy.
+An operand `api.get_price(book_id)` can call an external service and wait on the network. Evaluation order, timeouts, and repeated calls to that function directly impact performance and reliability.
 
-Thực hành tốt là **tách I/O khỏi tính toán thuần túy** khi có thể:
+A good practice is to **separate I/O from pure computation** when possible:
 
 ```python
-# Giá trị được đọc một lần; sau đó tính thuần:
+# Value is read once; then computed purely:
 # price = api.get_price(book_id)
 # total = price * count
 ```
 
-Lời gọi I/O có thể thất bại hoặc trả kết quả đã lỗi thời; một phép gán lưu kết quả không tự bảo đảm dữ liệu luôn đúng sau đó.
+An I/O call can fail or return stale results; an assignment storing the result does not guarantee the data remains valid afterward.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Pitfalls
 
-| Sai lầm | Vì sao sai hoặc nguy hiểm | Cách xử lý |
+| Mistake | Why it is wrong or dangerous | How to handle |
 | --- | --- | --- |
-| Nhầm `=` với `==`. | Gán khác kiểm tra bằng nhau; cú pháp còn tùy ngôn ngữ. | Tách rõ câu lệnh cập nhật và biểu thức so sánh. |
-| Cho rằng toán tử mạnh hơn **phải thực thi trước** toán hạng bên trái. | Độ ưu tiên là **cách nhóm**, không phải toàn bộ thứ tự đánh giá. | Kiểm tra quy tắc của ngôn ngữ và tác dụng phụ. |
-| Bỏ dấu ngoặc ở điều kiện `and`/`or` dài. | Điều kiện có thể được nhóm khác với ý định. | Viết điều kiện theo từng hàng và nhóm tường minh. |
-| Dùng `x is y` để kiểm tra giá trị số/chuỗi bằng nhau. | `is` kiểm tra danh tính đối tượng. | Dùng `==` cho giá trị, `is None` cho `None`. |
-| Dùng `x or default` khi 0 là giá trị hợp lệ. | 0 là falsy và sẽ bị thay bằng mặc định. | Kiểm tra `x is None` hoặc trạng thái thiếu cụ thể. |
-| Quên short-circuit và gọi hàm hai lần. | Thứ tự tác dụng phụ và số lần gọi thay đổi. | Lưu kết quả trung gian hoặc giữ thứ tự rõ. |
-| Viết `a = b = []` rồi tưởng hai danh sách độc lập. | Hai tên cùng tham chiếu tới một list. | Tạo từng list riêng. |
-| Nhầm `a += xs` với `a = a + xs` trên list. | Một thao tác sửa tại chỗ, một thao tác tạo list mới. | Xem kiểu dữ liệu và alias. |
-| Dùng `[[0]*m]*n` cho ma trận cần hàng độc lập. | Mọi hàng có thể cùng trỏ tới một list con. | Dùng comprehension tạo từng hàng. |
-| Nghĩ `//` với số âm luôn cắt về 0. | Python dùng floor cho phép chia nguyên. | Kiểm tra định nghĩa phép chia và số dư. |
-| Nghĩ `-3 ** 2` là \((-3)^2\). | Python nhóm dấu âm và lũy thừa khác trực giác đó. | Dùng `(-3) ** 2` nếu muốn bình phương số âm. |
-| Dùng `==` để đòi số float khớp tuyệt đối. | Có sai số biểu diễn và làm tròn. | Chọn độ chính xác/kiểu hoặc so sánh theo dung sai. |
-| Cho rằng gán tăng cường là thao tác nguyên tử đa luồng. | Có thể có bước đọc, tính, ghi và tác dụng phụ. | Dùng đồng bộ/giao dịch theo phạm vi. |
-| Đổi vị trí phép cộng số thực vì cho rằng hoàn toàn kết hợp. | Làm tròn khiến kết quả có thể khác. | Giữ ý nghĩa yêu cầu, kiểm thử độ chính xác. |
-| Quên loại trừ dữ liệu đầu vào không hợp lệ. | Chia cho 0, chỉ số ngoài biên, kiểu sai. | Nêu tiền điều kiện và kiểm tra tại ranh giới dữ liệu. |
-| Cho rằng ký hiệu `+` hoặc `[]` luôn tốn \(O(1)\). | Chi phí phụ thuộc kiểu và kích thước toán hạng. | Phân tích theo cấu trúc dữ liệu thực tế. |
+| Confusing `=` with `==`. | Assignment differs from equality testing; syntax also varies by language. | Keep update statements and comparison expressions distinct. |
+| Assuming a higher-precedence operator **must execute before** the left operand. | Precedence is **grouping**, not full evaluation order. | Check language rules and side effects. |
+| Omitting parentheses in long `and`/`or` conditions. | Conditions may be grouped differently from intent. | Write conditions across lines and group explicitly. |
+| Using `x is y` to check numeric/string value equality. | `is` checks object identity. | Use `==` for values, `is None` for `None`. |
+| Using `x or default` when 0 is a valid value. | 0 is falsy and will be replaced by the default. | Check `x is None` or a specific missing state. |
+| Forgetting short-circuiting and calling a function twice. | Side-effect order and call counts change. | Store intermediate results or keep order explicit. |
+| Writing `a = b = []` thinking two lists are independent. | Both names reference the same list. | Create each list separately. |
+| Confusing `a += xs` with `a = a + xs` on lists. | One mutates in place, one creates a new list. | Check data type and aliases. |
+| Using `[[0]*m]*n` for a matrix needing independent rows. | Every row may point to the same inner list. | Use a comprehension to create each row. |
+| Thinking `//` on negative numbers always truncates toward 0. | Python uses floor for integer division. | Check the definition of division and remainder. |
+| Thinking `-3 ** 2` is \((-3)^2\). | Python groups unary minus and exponentiation differently from that intuition. | Use `(-3) ** 2` if you want to square a negative number. |
+| Using `==` to require exact float matches. | Representation and rounding errors occur. | Choose precision/types or compare within tolerance. |
+| Assuming augmented assignment is atomic across threads. | It may involve read, compute, write, and side effects. | Use synchronization/transactions appropriate to scope. |
+| Reordering float additions assuming strict associativity. | Rounding can change the result. | Preserve requirement semantics and test accuracy. |
+| Forgetting to reject invalid input data. | Division by zero, out-of-bounds index, wrong types. | State preconditions and validate at data boundaries. |
+| Assuming `+` or `[]` always costs \(O(1)\). | Cost depends on operand types and sizes. | Analyze according to actual data structures. |
 
-## 20. Kiểm thử biểu thức và phép gán theo đặc tả
+## 20. Testing Expressions and Assignments Against Specification
 
-Thay vì chỉ chạy chương trình rồi xem “có vẻ đúng”, hãy thiết kế kiểm thử theo ba câu hỏi:
+Instead of running a program and seeing if it "looks right," design tests around three questions:
 
-1. **Giá trị:** biểu thức cho đúng kết quả trên những đầu vào đại diện không?
-2. **Trạng thái:** những biến và đối tượng nào thay đổi sau khi thực hiện?
-3. **Thứ tự/tác dụng phụ:** các hàm được gọi bao nhiêu lần, điều kiện nào không được đánh giá, và có lỗi bất thường không?
+1. **Values:** does the expression yield the right result on representative inputs?
+2. **State:** which variables and objects change after execution?
+3. **Order/side effects:** how many times are functions called, which conditions are skipped, and do unexpected errors occur?
 
-### 20.1. Lập bảng dự đoán
+### 20.1. Building a Prediction Table
 
-Với:
+Given:
 
 ```python
 x = 6
 y = 4
 ```
 
-Hãy tính trước khi chạy:
+Compute before running:
 
-| Biểu thức | Cách nhóm | Giá trị |
+| Expression | Grouping | Value |
 | --- | --- | --- |
 | `x + y * 2` | `x + (y * 2)` | 14 |
 | `(x + y) * 2` | `(x + y) * 2` | 20 |
-| `x // y` | Chia floor | 1 |
-| `x % y` | Số dư | 2 |
+| `x // y` | Floor division | 1 |
+| `x % y` | Remainder | 2 |
 | `x > 3 and y < 2` | `(x > 3) and (y < 2)` | False |
 | `not x == y` | `not (x == y)` | True |
 | `x ** 2 + y` | `(x ** 2) + y` | 40 |
-| `x if x > y else y` | Chọn x vì điều kiện đúng | 6 |
+| `x if x > y else y` | Chooses x because condition is true | 6 |
 
-### 20.2. Kiểm thử trường hợp biên
+### 20.2. Boundary-Value Testing
 
-Với hàm xử lý số lượng, cần thử:
+For a function handling quantities, test:
 
-- `0`: hợp lệ hay bị xem như “chưa cung cấp”?
-- Số âm: có bị từ chối nếu miền không cho phép?
-- `None`: có bị xử lý riêng với `0` không?
-- Giá trị lớn: có gây tràn kiểu trong môi trường không?
-- Số thực không hữu hạn: có thể đi vào phép tính không?
-- Giá trị sai kiểu: chương trình có báo lỗi có kiểm soát không?
+- `0`: valid or treated as "not provided"?
+- Negative numbers: rejected if disallowed by the domain?
+- `None`: handled separately from `0`?
+- Large values: could they overflow types in the environment?
+- Non-finite floats: could they enter the calculation?
+- Wrong types: does the program report errors in a controlled manner?
 
-Với container, thử danh sách rỗng, một phần tử và dữ liệu lồng nhau. Với logic quyền, thử tất cả các tổ hợp Boolean nhỏ có thể có để tìm phản ví dụ cho cách nhóm điều kiện.
+For containers, test empty lists, single elements, and nested data. For permission logic, test all small Boolean combinations to find counterexamples to condition grouping.
 
-### 20.3. Kiểm thử tính độc lập của đối tượng
+### 20.3. Testing Object Independence
 
 ```python
 def tao_hai_gio_hang_doc_lap() -> tuple[list[str], list[str]]:
@@ -1516,9 +1516,9 @@ assert b == []
 assert a is not b
 ```
 
-Kiểm tra **giá trị** của `a` thôi chưa đủ để phát hiện chia sẻ không mong muốn. Ta còn phải kiểm tra `b` không bị đổi.
+Checking only the **value** of `a` is insufficient to catch unintended sharing. You must also verify `b` did not change.
 
-### 20.4. Kiểm thử tác dụng phụ theo thứ tự
+### 20.4. Testing Side Effects in Order
 
 ```python
 log: list[str] = []
@@ -1538,37 +1538,37 @@ assert ket_qua is False
 assert log == ["quyen"]
 ```
 
-Kiểm thử này xác nhận vế `ton_kho` không được gọi khi vế `quyen` đã False. Tuy vậy, không nên dựa vào short-circuit như cơ chế bảo mật duy nhất: dữ liệu quyền phải được xác thực từ nguồn tin cậy.
+This test confirms `ton_kho` is not called when `quyen` is already False. However, do not rely on short-circuiting as the sole security mechanism: permission data must be verified from a trusted source.
 
-### 20.5. Kiểm chứng bằng bất biến và phản ví dụ
+### 20.5. Verification with Invariants and Counterexamples
 
-Một test có thể chứng minh **một trường hợp sai** nếu đầu vào hợp lệ và kết quả trái đặc tả. Nhưng việc hàng nghìn test đều vượt qua không tự chứng minh chương trình đúng với **mọi** đầu vào.
+A test can prove **one case is wrong** if input is valid and output violates the specification. Yet passing thousands of tests does not by itself prove correctness for **all** inputs.
 
-Đối với vòng lặp, hãy viết bất biến; đối với biểu thức có số thực, nêu miền giá trị và độ chính xác; đối với cập nhật dữ liệu, xác định điều kiện trước/sau và bất biến hệ thống. Những lập luận này bổ sung cho kiểm thử, không thay thế kiểm thử hiện thực.
+For loops, write invariants; for floating-point expressions, state the domain and precision; for data updates, specify preconditions/postconditions and system invariants. Such reasoning complements testing rather than replacing implementation tests.
 
-## 21. Bài tập tự luyện và hướng giải
+## 21. Practice Exercises and Solutions
 
-### Bài 1 — Ưu tiên phép cộng và nhân
+### Exercise 1 — Precedence of Addition and Multiplication
 
-Cho biểu thức:
+Given the expression:
 
 ```python
 result = 8 + 4 * 3 - 2
 ```
 
-Hãy tính giá trị và viết lại bằng dấu ngoặc để làm rõ cách nhóm.
+Compute its value and rewrite it with parentheses to clarify grouping.
 
-**Đáp án:** phép nhân thực hiện trong nhóm trước:
+**Answer:** multiplication is evaluated inside its group first:
 
 \[
 8+(4\cdot3)-2=18.
 \]
 
-Viết `(8 + (4 * 3)) - 2`, kết quả 18. Nếu viết `(8+4)*(3-2)`, kết quả thành 12 — một biểu thức khác.
+Written `(8 + (4 * 3)) - 2`, the result is 18. If written `(8+4)*(3-2)`, the result becomes 12—a different expression.
 
-### Bài 2 — Dấu âm và lũy thừa
+### Exercise 2 — Negative Signs and Exponentiation
 
-Dự đoán kết quả:
+Predict the results:
 
 ```python
 a = -4 ** 2
@@ -1577,18 +1577,18 @@ c = 2 ** 3 ** 2
 d = 2 ** -3
 ```
 
-**Đáp án:**
+**Answer:**
 
-- `a = -16` vì `-(4 ** 2)`.
-- `b = 16` vì cơ số là `-4`.
-- `c = 512` vì `2 ** (3 ** 2) = 2 ** 9`.
-- `d = 0.125` vì số mũ là `-3`.
+- `a = -16` because `-(4 ** 2)`.
+- `b = 16` because the base is `-4`.
+- `c = 512` because `2 ** (3 ** 2) = 2 ** 9`.
+- `d = 0.125` because the exponent is `-3`.
 
-Dấu ngoặc nên được dùng khi ý định về cơ số/số mũ không hiển nhiên.
+Parentheses should be used whenever the intended base/exponent is not obvious.
 
-### Bài 3 — Phép chia số âm
+### Exercise 3 — Negative Integer Division
 
-Cho:
+Given:
 
 ```python
 a = -11 // 4
@@ -1596,50 +1596,50 @@ b = -11 % 4
 c = 11 % -4
 ```
 
-Hãy tính và kiểm tra đẳng thức thương–dư.
+Compute the values and verify the quotient–remainder identity.
 
-**Đáp án:**
+**Answer:**
 
-`a=-3`, `b=1`, vì \(-11=(-3)\cdot4+1\). Với `c`, ta có `11 // -4 == -3` và `11 % -4 == -1`, vì \(11=(-3)\cdot(-4)+(-1)\).
+`a=-3`, `b=1`, because \(-11=(-3)\cdot4+1\). For `c`, we have `11 // -4 == -3` and `11 % -4 == -1`, because \(11=(-3)\cdot(-4)+(-1)\).
 
-Nếu lấy thương bằng cách cắt phần thập phân về 0, bạn sẽ dự đoán sai ngữ nghĩa `//` của Python.
+If you compute quotients by truncating toward 0, you will mispredict Python's `//` semantics.
 
-### Bài 4 — Điều kiện với `and` và `or`
+### Exercise 4 — Conditions with `and` and `or`
 
-Quy tắc:
+Rule:
 
-> “Người dùng **đã xác thực**, và (**còn quyền đọc** hoặc **là người quản trị**).”
+> "The user **is authenticated**, and (**has read permission** or **is an administrator**)."
 
-Viết biểu thức đúng, sau đó tìm một phản ví dụ cho biểu thức sai:
+Write the correct expression, then find a counterexample for the incorrect expression:
 
 ```python
 da_xac_thuc and con_quyen_doc or la_quan_tri
 ```
 
-**Đáp án đúng:**
+**Correct answer:**
 
 ```python
 da_xac_thuc and (con_quyen_doc or la_quan_tri)
 ```
 
-**Phản ví dụ:** `da_xac_thuc=False`, `con_quyen_doc=False`, `la_quan_tri=True`. Biểu thức sai trả True vì `or la_quan_tri` nằm ngoài yêu cầu xác thực; biểu thức đúng trả False.
+**Counterexample:** `da_xac_thuc=False`, `con_quyen_doc=False`, `la_quan_tri=True`. The incorrect expression returns True because `or la_quan_tri` sits outside the authentication requirement; the correct expression returns False.
 
-### Bài 5 — Short-circuit và chia cho 0
+### Exercise 5 — Short-Circuiting and Division by Zero
 
-Chương trình:
+Program:
 
 ```python
 x = 0
 result = (x != 0) and (10 / x > 2)
 ```
 
-Hỏi có phát sinh lỗi chia cho 0 không?
+Does this raise a zero-division error?
 
-**Đáp án:** không. Vế `x != 0` là False nên Python không đánh giá `10 / x > 2`; kết quả `result=False`. Nếu đổi thứ tự hoặc dùng một toán tử không short-circuit, chương trình có thể lỗi.
+**Answer:** no. The left side `x != 0` is False so Python does not evaluate `10 / x > 2`; `result=False`. If the order is swapped or a non-short-circuiting operator is used, the program can fail.
 
-### Bài 6 — Toán tử logic trả toán hạng
+### Exercise 6 — Logical Operators Returning Operands
 
-Dự đoán:
+Predict:
 
 ```python
 x = 0 or 5
@@ -1647,11 +1647,11 @@ y = [] or [1, 2]
 z = "hello" and ""
 ```
 
-**Đáp án:** `x=5`, `y=[1,2]`, `z=""`. Toán tử `or` lấy toán hạng truthy đầu tiên hoặc toán hạng cuối; `and` lấy toán hạng falsy đầu tiên hoặc toán hạng cuối. Đây là hành vi cụ thể của Python, không phải phép biến đổi tất cả giá trị thành `bool`.
+**Answer:** `x=5`, `y=[1,2]`, `z=""`. `or` takes the first truthy operand or the last operand; `and` takes the first falsy operand or the last operand. This is Python-specific behavior, not converting all values to `bool`.
 
-### Bài 7 — Đối tượng dùng chung
+### Exercise 7 — Shared Objects
 
-Cho:
+Given:
 
 ```python
 a = [10, 20]
@@ -1660,9 +1660,9 @@ b.append(30)
 b = b + [40]
 ```
 
-Giá trị cuối của `a` và `b` là gì?
+What are the final values of `a` and `b`?
 
-**Đáp án:** sau `append`, đối tượng dùng chung thành `[10,20,30]`. Tiếp theo, `b + [40]` tạo danh sách mới và tên `b` được gán lại:
+**Answer:** after `append`, the shared object becomes `[10,20,30]`. Next, `b + [40]` creates a new list and the name `b` is rebound:
 
 ```python
 assert a == [10, 20, 30]
@@ -1670,51 +1670,51 @@ assert b == [10, 20, 30, 40]
 assert a is not b
 ```
 
-### Bài 8 — Gán tăng cường khác gán thông thường
+### Exercise 8 — Augmented Assignment vs. Ordinary Assignment
 
-Xét hai đoạn:
+Consider two snippets:
 
 ```python
-# Đoạn A
+# Snippet A
 a = [1]
 b = a
 a += [2]
 
-# Đoạn B
+# Snippet B
 x = [1]
 y = x
 x = x + [2]
 ```
 
-**Đáp án:** ở đoạn A, `a is b` vẫn True và cả hai thành `[1,2]`. Ở đoạn B, `x is y` thành False: `x=[1,2]`, `y=[1]`.
+**Answer:** in snippet A, `a is b` remains True and both become `[1,2]`. In snippet B, `x is y` becomes False: `x=[1,2]`, `y=[1]`.
 
-Giải thích dựa trên **thay đổi tại chỗ** của list đối với `+=` và tạo list mới đối với `+`.
+Explain based on **in-place mutation** of lists for `+=` and creating a new list for `+`.
 
-### Bài 9 — Hoán đổi và cập nhật Fibonacci
+### Exercise 9 — Swapping and Fibonacci Updates
 
-Cho:
+Given:
 
 ```python
 a, b = 2, 3
 a, b = b, a + b
 ```
 
-Hỏi giá trị sau lệnh thứ hai.
+What are the values after the second statement?
 
-**Đáp án:** `a=3` và `b=5`, vì hai biểu thức vế phải đều đọc trạng thái cũ `a=2`, `b=3`. Nếu viết hai câu gán tuần tự, kết quả có thể khác.
+**Answer:** `a=3` and `b=5`, because both right-hand expressions read the old state `a=2`, `b=3`. If written as two sequential assignments, the result can differ.
 
-### Bài 10 — Ma trận bị chia sẻ hàng
+### Exercise 10 — Matrix with Shared Rows
 
-Cho:
+Given:
 
 ```python
 m = [[0] * 2] * 3
 m[1][0] = 7
 ```
 
-Hãy dự đoán `m` và sửa cách khởi tạo.
+Predict `m` and fix the initialization.
 
-**Đáp án:** `m == [[7,0],[7,0],[7,0]]` vì ba hàng cùng tham chiếu một list con. Dùng:
+**Answer:** `m == [[7,0],[7,0],[7,0]]` because all three rows reference the same inner list. Use:
 
 ```python
 m = [[0] * 2 for _ in range(3)]
@@ -1722,19 +1722,19 @@ m[1][0] = 7
 assert m == [[0, 0], [7, 0], [0, 0]]
 ```
 
-### Bài 11 — Sai số số thực
+### Exercise 11 — Floating-Point Error
 
-Tại sao câu sau có thể sai?
+Why can the following fail?
 
 ```python
 assert 0.1 + 0.2 == 0.3
 ```
 
-**Đáp án:** các số thập phân này không được biểu diễn chính xác trong kiểu float nhị phân, nên kết quả phép cộng bị làm tròn và có thể khác biểu diễn của `0.3`. Với phép tính đo đạc, dùng dung sai phù hợp; với tiền chính xác, cân nhắc số thập phân hoặc đơn vị nguyên nhỏ nhất.
+**Answer:** these decimal fractions cannot be represented exactly in binary float, so the sum is rounded and may differ from the representation of `0.3`. For measurements, use an appropriate tolerance; for exact money, consider decimal numbers or the smallest integer unit.
 
-### Bài 12 — Đếm số lần gọi hàm
+### Exercise 12 — Counting Function Calls
 
-Cho:
+Given:
 
 ```python
 log = []
@@ -1748,26 +1748,26 @@ def f(name, result):
 value = f("A", True) or f("B", True) and f("C", False)
 ```
 
-Hỏi `value` là gì và `log` có những gì?
+What is `value` and what is in `log`?
 
-**Đáp án:** biểu thức được nhóm thành `f("A",True) or (f("B",True) and f("C",False))`. Vì A trả True, `or` short-circuit, nên B và C **không được gọi**; `value=True` và `log == ["A"]`.
+**Answer:** the expression is grouped as `f("A",True) or (f("B",True) and f("C",False))`. Because A returns True, `or` short-circuits, so B and C **are not called**; `value=True` and `log == ["A"]`.
 
-### Bài 13 — Biểu thức điều kiện và giá trị 0
+### Exercise 13 — Conditional Expressions and the Value 0
 
-Một API trả số bản còn trong kho, hoặc `None` nếu chưa kiểm kê. Đoạn mã:
+An API returns the number of copies remaining in stock, or `None` if inventory has not been counted yet. Code:
 
 ```python
 def gia_tri_mac_dinh(x: int | None) -> int:
     return x or 10
 ```
 
-Sai ở đâu và sửa như thế nào?
+Where is the bug and how should it be fixed?
 
-**Đáp án:** nếu `x=0` đã được kiểm kê, hàm trả 10, làm sai dữ liệu. Dùng `return 10 if x is None else x`. Giá trị 0 và giá trị chưa biết là hai khái niệm khác nhau.
+**Answer:** if `x=0` has been counted, the function returns 10, corrupting the data. Use `return 10 if x is None else x`. The value 0 and an unknown value are two different concepts.
 
-### Bài 14 — Tự chứng minh bất biến tổng tiền tố
+### Exercise 14 — Proving a Prefix-Sum Invariant
 
-Cho thuật toán:
+Given the algorithm:
 
 ```python
 p = [0]
@@ -1775,20 +1775,20 @@ for x in a:
     p.append(p[-1] + x)
 ```
 
-Hãy phát biểu bất biến.
+State the invariant.
 
-**Hướng giải:** sau khi xử lý \(k\) phần tử:
+**Solution outline:** after processing \(k\) elements:
 
 \[
 |p|=k+1,\qquad
 p_k=\sum_{i=0}^{k-1}a_i.
 \]
 
-Khởi tạo \(k=0\) có `p=[0]`. Mỗi bước thêm tổng cũ cộng phần tử tiếp theo. Từ đó có thể tính tổng đoạn nửa mở \([l,r)\) bằng \(p_r-p_l\), nếu \(0\le l\le r\le n\).
+Initialization \(k=0\) has `p=[0]`. Each step appends the previous sum plus the next element. From this, the sum of any half-open slice \([l,r)\) can be computed as \(p_r-p_l\), if \(0\le l\le r\le n\).
 
-### Bài 15 — Cập nhật tồn kho khi có đồng thời
+### Exercise 15 — Inventory Update Under Concurrency
 
-Một chương trình xử lý yêu cầu mượn như sau:
+A program processes borrow requests as follows:
 
 ```python
 # Pseudocode:
@@ -1797,55 +1797,55 @@ Một chương trình xử lý yêu cầu mượn như sau:
 #     create_loan()
 ```
 
-Hỏi vì sao đoạn mã có thể sai khi hai yêu cầu chạy đồng thời, dù mỗi điều kiện và toán tử đều đúng?
+Why can this snippet fail when two requests run concurrently, even though every condition and operator is correct?
 
-**Hướng giải:** việc đọc `available`, kiểm tra, giảm biến và tạo phiếu là nhiều bước có thể bị xen kẽ. Hai yêu cầu có thể cùng thấy một bản khả dụng trước khi cập nhật, rồi cùng tạo phiếu. Cần **cơ chế phối hợp đồng thời/giao dịch** phù hợp để bảo vệ bất biến “không cho mượn quá số bản”.
+**Solution outline:** reading `available`, checking, decrementing the variable, and creating the loan are multiple steps that can interleave. Two requests can both observe one available copy before updating, then both create loans. Appropriate **concurrency coordination / transactions** are needed to protect the invariant "never lend more copies than exist."
 
-### Bài 16 — Phân biệt ưu tiên và thứ tự đánh giá
+### Exercise 16 — Distinguishing Precedence and Evaluation Order
 
-Giả sử có các hàm `A()`, `B()`, `C()` không nhận tham số, mỗi hàm ghi tên vào log rồi trả số. Trong Python, với:
+Suppose functions `A()`, `B()`, `C()` take no arguments, each logs its name and returns a number. In Python, for:
 
 ```python
 result = A() + B() * C()
 ```
 
-hãy trả lời hai câu khác nhau:
+answer two separate questions:
 
-1. Cấu trúc toán tử được nhóm thế nào?
-2. Các lời gọi hàm có thứ tự nào?
+1. How is the operator structure grouped?
+2. In what order are the function calls evaluated?
 
-**Đáp án:** nhóm thành `A() + (B() * C())`; các lời gọi được đánh giá theo thứ tự **A, B, C** trong Python. Độ ưu tiên toán tử chỉ giải thích cách nhóm, không tự quy định “B phải chạy trước A”.
+**Answer:** grouped as `A() + (B() * C())`; the calls are evaluated in the order **A, B, C** in Python. Operator precedence only explains grouping; it does not automatically mandate "B must run before A."
 
-## 22. Bảng kiểm khi đọc hoặc viết biểu thức
+## 22. Checklist When Reading or Writing Expressions
 
-Trước khi xác nhận một đoạn mã dùng biểu thức/phép gán là đúng, hãy tự kiểm tra:
+Before confirming that code using expressions/assignments is correct, check:
 
-| Câu hỏi | Tiêu chí đạt |
+| Question | Passing criterion |
 | --- | --- |
-| Đầu vào và miền hợp lệ là gì? | Biết kiểu, giá trị biên, dữ liệu có thể thiếu. |
-| Biểu thức đang tính đại lượng gì? | Có ý nghĩa, đơn vị và kiểu kết quả rõ. |
-| Có nhầm gán với so sánh không? | Phân biệt `=`, `==` và `is`. |
-| Toán tử được nhóm đúng ý định chưa? | Dùng dấu ngoặc ở nơi dễ hiểu nhầm. |
-| Thứ tự đánh giá có quan trọng không? | Ghi rõ tác dụng phụ và số lần gọi hàm. |
-| Có short-circuit không? | Không vô tình bỏ qua thao tác bắt buộc hoặc truy cập trước khi kiểm tra. |
-| `and`/`or` trả kiểu gì? | Không tự giả định kết quả luôn là Boolean nếu toán hạng không phải bool. |
-| Phép gán có tạo đối tượng mới không? | Biết khi nào chỉ đổi tên tham chiếu và khi nào sửa đối tượng chung. |
-| Có alias hoặc bản sao nông không? | Đã kiểm tra đối tượng lồng nhau và chia sẻ ngoài ý muốn. |
-| Phép toán số có chính xác theo yêu cầu không? | Xem float, tràn số, phép chia và làm tròn. |
-| Điều kiện có dùng dữ liệu có thẩm quyền không? | Không tin đầu vào chưa xác thực cho quyền/hạn mức. |
-| Cập nhật có thể bị đồng thời không? | Có đồng bộ, bất biến hoặc giao dịch khi cần. |
-| Chi phí toán tử có phù hợp không? | Phân tích theo kiểu dữ liệu, không chỉ ký hiệu. |
-| Có phản ví dụ nhỏ không? | Thử dữ liệu rỗng, 0, âm, None, trùng, số lớn, giá trị biên. |
-| Kết quả có được kiểm chứng không? | Có test giá trị, trạng thái và bất biến sau mỗi bước cần thiết. |
+| What are the inputs and valid domain? | Know types, boundary values, potentially missing data. |
+| What quantity does the expression compute? | Clear meaning, units, and result type. |
+| Could assignment be confused with comparison? | Distinguish `=`, `==`, and `is`. |
+| Are operators grouped as intended? | Use parentheses wherever easily misread. |
+| Does evaluation order matter? | Note side effects and function call counts. |
+| Is there short-circuiting? | Do not accidentally skip required actions or access before checking. |
+| What type do `and`/`or` return? | Do not assume Boolean output if operands are non-bool. |
+| Does assignment create a new object? | Know when only a reference name changes vs. mutating a shared object. |
+| Are there aliases or shallow copies? | Check nested objects and unintended sharing. |
+| Is numeric arithmetic accurate enough for requirements? | Consider floats, overflow, division, and rounding. |
+| Do conditions use authoritative data? | Never trust unverified input for permissions/quotas. |
+| Can updates occur concurrently? | Use synchronization, invariants, or transactions when needed. |
+| Is the operator cost appropriate? | Analyze by data type, not just symbol. |
+| Are there small counterexamples? | Test empty data, 0, negatives, None, duplicates, large numbers, boundaries. |
+| Have results been verified? | Have tests for values, state, and invariants after necessary steps. |
 
-## 23. Tổng kết
+## 23. Summary
 
-**Biểu thức** tạo giá trị; **toán tử** kết hợp hoặc biến đổi những giá trị ấy; **phép gán** gắn kết quả với một tên hoặc vị trí dữ liệu, làm thay đổi trạng thái chương trình. Muốn đọc đúng một dòng mã, phải hiểu cả ba mặt:
+**Expressions** produce values; **operators** combine or transform those values; **assignments** bind results to names or data locations, changing program state. To read a line of code accurately, you must understand all three aspects:
 
-- **Cách nhóm biểu thức:** phụ thuộc độ ưu tiên, tính kết hợp và dấu ngoặc. Ví dụ `2 + 3 * 4` khác `(2+3)*4`.
-- **Cách đánh giá biểu thức:** trong Python, những toán hạng thông thường được đánh giá theo quy tắc của ngôn ngữ, còn `and`, `or` và biểu thức điều kiện có thể bỏ qua một nhánh. Độ ưu tiên **không đồng nghĩa** thứ tự gọi hàm.
-- **Cách thay đổi trạng thái:** `x = x + 1` là chuyển trạng thái, không phải phương trình đại số; hai biến có thể cùng tham chiếu một đối tượng có thể thay đổi; `+=` không phải lúc nào cũng tương đương với `x = x + y`.
+- **How expressions are grouped:** depends on precedence, associativity, and parentheses. For example, `2 + 3 * 4` differs from `(2+3)*4`.
+- **How expressions are evaluated:** in Python, ordinary operands are evaluated under language rules, while `and`, `or`, and conditional expressions can skip a branch. Precedence **does not mean** function-call order.
+- **How state changes:** `x = x + 1` is a state transition, not an algebraic equation; two variables can reference the same mutable object; `+=` is not always equivalent to `x = x + y`.
 
-Khi dùng số học, phải xét ngữ nghĩa thực thi của **chia lấy phần nguyên, số dư, lũy thừa, dấu âm, số thực và độ rộng kiểu**. Khi dùng điều kiện nghiệp vụ, cần tách quy tắc quyền, kiểm tra giá trị thiếu và bảo vệ bất biến dữ liệu. Khi cập nhật trạng thái được nhiều thành phần chia sẻ, phép gán ngắn gọn không thay thế **đồng bộ và giao dịch**.
+When using arithmetic, examine the runtime semantics of **floor division, remainder, exponentiation, negative signs, floats, and type widths**. When writing business conditions, separate permission rules, check for missing values, and protect data invariants. When updating state shared by multiple components, concise assignment syntax does not replace **synchronization and transactions**.
 
-Một thói quen giúp giảm lỗi là tự hỏi trước mỗi biểu thức: **“Những giá trị nào được đọc? Chúng được kết hợp theo thứ tự nào? Có thao tác nào bị bỏ qua? Và sau dòng này, chính xác tên hoặc đối tượng nào đã đổi?”**. Trả lời rõ các câu hỏi đó tạo nền tảng để học hàm, cấu trúc điều khiển, thuật toán, cấu trúc dữ liệu và tính đúng đắn của chương trình ở các mức phức tạp hơn.
+A bug-reducing habit is to ask before every expression: **"Which values are being read? In what order are they combined? Are any operations skipped? And after this line, which exact names or objects have changed?"** Answering these clearly builds the foundation for studying functions, control structures, algorithms, data structures, and program correctness at higher levels of complexity.

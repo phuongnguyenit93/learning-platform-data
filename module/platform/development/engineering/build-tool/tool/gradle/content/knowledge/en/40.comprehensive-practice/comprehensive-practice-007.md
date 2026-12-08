@@ -1,44 +1,44 @@
-# Thiết lập integration test, quality gate và báo cáo trên CI với Gradle
+# Setting Up Integration Tests, Quality Gates, and CI Reporting with Gradle
 
-Một build Java có thể biên dịch thành công và unit test chạy xanh, nhưng vẫn lỗi khi nhiều thành phần phối hợp: đọc/ghi dữ liệu, tương tác database, gọi HTTP, kết nối message queue, khởi động ứng dụng hoặc phân phối artifact. Trong CI/CD, điều cần đảm bảo không chỉ là `./gradlew test` thành công mà còn là **integration tests được thực thi đúng điều kiện, quality gates thật sự chặn lỗi, và kết quả kiểm thử có thể xem/tải được sau khi job kết thúc**.
+A Java build can compile cleanly and pass unit tests, yet still fail when multiple components work together: reading/writing data, interacting with a database, making HTTP calls, connecting to a message queue, starting the application, or distributing artifacts. In CI/CD, what must be ensured is not merely that `./gradlew test` passes, but also that **integration tests are executed under proper conditions, quality gates truly block defects, and test results can be viewed/downloaded after the job finishes**.
 
-Bài Knowledge **“Thiết lập integration test, quality gate và báo cáo trên CI”** thuộc nhóm **Thực hành tổng hợp** của **Build Tool Gradle**. Bài hướng dẫn cách xây dựng một chuỗi kiểm chứng có thể vận hành:
+This Knowledge lesson **“Setting up integration tests, quality gates, and CI reporting”** belongs to the **Comprehensive Practice** group of **Build Tool Gradle**. The lesson guides how to build an operable verification pipeline:
 
-- Tách `src/test` khỏi `src/integrationTest`, hiểu task `test` và `integrationTest`.
-- Khai báo `SourceSet`, dependency configurations, compile/runtime classpath và task type `Test`.
-- Gắn `integrationTest` vào lifecycle `check` để CI không bỏ sót.
-- Chạy JUnit Jupiter qua JUnit Platform với fixture tạm, không dựa vào tài nguyên/cổng/máy cố định.
-- Thu dữ liệu **JaCoCo của cả unit và integration tests**, tạo HTML/XML report và gate theo coverage tối thiểu.
-- Hiểu điều kiện gate và failure propagation: test fail, coverage fail, toolchain/dependency fail, report-upload fail.
-- Cấu hình **GitHub Actions** và **GitLab CI** để chạy Gradle Wrapper, giữ JUnit XML/HTML/JaCoCo reports và không làm “xanh giả” khi test fail.
-- Chạy lab **Java 17 + Gradle Wrapper 8.10.2**, có Groovy/Kotlin DSL đầy đủ, chương trình `javac`/`java` độc lập, lệnh xác minh và stdout đáng tin.
-- Mở rộng sang integration tests dùng database, containers và services thật; quản lý fixture isolation, secrets, timeout, performance và flaky tests.
+- Separate `src/test` from `src/integrationTest`, understanding the `test` and `integrationTest` tasks.
+- Declare a `SourceSet`, dependency configurations, compile/runtime classpaths, and a `Test` task type.
+- Attach `integrationTest` to the `check` lifecycle so CI does not miss it.
+- Run JUnit Jupiter via JUnit Platform using temporary fixtures, avoiding fixed resources/ports/machines.
+- Collect **JaCoCo data from both unit and integration tests**, generate HTML/XML reports, and gate on minimum coverage.
+- Understand gate conditions and failure propagation: test failures, coverage failures, toolchain/dependency failures, report-upload failures.
+- Configure **GitHub Actions** and **GitLab CI** to run the Gradle Wrapper, retain JUnit XML/HTML/JaCoCo reports, and avoid “false green” when tests fail.
+- Run the **Java 17 + Gradle Wrapper 8.10.2** lab, with complete Groovy/Kotlin DSL, standalone `javac`/`java` program, verification commands, and reliable stdout.
+- Extend to integration tests using real databases, containers, and services; manage fixture isolation, secrets, timeouts, performance, and flaky tests.
 
-**Nguyên tắc:** Một integration test chỉ có giá trị như quality gate khi nó **được task graph gọi thật**, fail bằng exit code khi sai, có input/môi trường tái lập được, và evidence từ CI có thể truy xuất. Đặt một thư mục tên `integrationTest` trong source tree **không tự làm Gradle chạy nó**.
+**Principle:** An integration test only has value as a quality gate when it is **actually invoked by the task graph**, fails with a non-zero exit code when wrong, has reproducible inputs/environments, and produces retrievable CI evidence. Putting a folder named `integrationTest` in the source tree **does not automatically make Gradle run it**.
 
-## 1. Phân biệt unit, integration và end-to-end tests
+## 1. Distinguishing Unit, Integration, and End-to-End Tests
 
-| Loại | Tập trung | Ví dụ | Mức cô lập |
+| Type | Focus | Example | Isolation level |
 | --- | --- | --- | --- |
-| **Unit test** | Logic một đơn vị nhỏ | `CsvTotals.sum("10,20,30")` trả 60 | Ít hoặc không cần I/O |
-| **Integration test** | Hai hay nhiều thành phần phối hợp | Java entry point → đọc CSV → parser → ghi báo cáo → kiểm file | File/database/HTTP/service fixture |
-| **Contract test** | Hợp đồng producer–consumer | API schema, status code, event format | Có thể dùng stub hoặc provider thật |
-| **System/E2E test** | Toàn bộ luồng người dùng/triển khai | Deploy ứng dụng và gọi API thật | Môi trường đầy đủ, thường chậm |
-| **Smoke test** | Kiểm tra tối thiểu hệ thống còn dùng được | Khởi động và trả một response | Ngắn, nhưng không thay bộ test sâu |
+| **Unit test** | Logic of a small unit | `CsvTotals.sum("10,20,30")` returns 60 | Little or no I/O |
+| **Integration test** | Two or more components collaborating | Java entry point → read CSV → parser → write report → check file | File/database/HTTP/service fixture |
+| **Contract test** | Producer–consumer contract | API schema, status code, event format | Can use stubs or real provider |
+| **System/E2E test** | Full user/deployment flow | Deploy application and call real APIs | Full environment, usually slow |
+| **Smoke test** | Minimal check that system still works | Start up and return one response | Short, but does not replace deep suites |
 
-Không có ranh giới tuyệt đối dựa vào tên thư mục. Một `integrationTest` chỉ mock một method có thể vẫn là unit test về bản chất; một test ở `src/test` mở database thực có thể là integration test. **Định nghĩa theo behavior, dependency và mục tiêu**, rồi dùng source set/task riêng để vận hành.
+There is no absolute boundary based on directory name alone. An `integrationTest` that only mocks one method may still be a unit test in essence; a test in `src/test` opening a real database may be an integration test. **Define by behavior, dependencies, and intent**, then use separate source sets/tasks to operate them.
 
-### Vì sao chia suite?
+### Why split suites?
 
-- Unit tests thường nhanh, chạy thường xuyên trong local IDE và pull requests.
-- Integration tests có thể chậm hơn hoặc yêu cầu fixture như filesystem, database, test container.
-- Có thể chạy `./gradlew test` nhanh khi đang phát triển, `./gradlew integrationTest` cho một suite riêng.
-- Lệnh `./gradlew check` nên gom các kiểm chứng bắt buộc của project, gồm integration test khi policy yêu cầu.
-- CI có reports riêng cho từng suite, giúp tìm nguồn lỗi thay vì trộn mọi thứ vào một log.
+- Unit tests are usually fast and run frequently in local IDEs and pull requests.
+- Integration tests can be slower or require fixtures such as filesystems, databases, or test containers.
+- You can run `./gradlew test` quickly during development and `./gradlew integrationTest` for that suite alone.
+- `./gradlew check` should aggregate mandatory project verifications, including integration tests when policy requires.
+- CI has separate reports for each suite, making it easier to pinpoint failure sources instead of mixing everything into one log.
 
-**`test` và `integrationTest` là hai task khác nhau**. Java plugin tự tạo `test`; custom `integrationTest` phải được khai báo và gắn lifecycle rõ ràng nếu không dùng JVM Test Suite DSL.
+**`test` and `integrationTest` are two distinct tasks**. The Java plugin creates `test` automatically; a custom `integrationTest` must be declared and wired to the lifecycle explicitly if not using the JVM Test Suite DSL.
 
-## 2. Kiến trúc pipeline chất lượng
+## 2. Quality Pipeline Architecture
 
 ```mermaid
 flowchart TD
@@ -65,51 +65,51 @@ flowchart TD
     R --> E
 ```
 
-Sơ đồ mô tả **quan hệ phụ thuộc**, không hứa một task coverage tổng hợp luôn chạy được sau khi test failed. Khi test task là dependency của report task và thất bại, Gradle có thể bỏ qua downstream report; **JUnit XML/HTML của test task đã chạy vẫn là bằng chứng chủ yếu**. CI upload phải được cấu hình chạy ngay cả sau failure và chấp nhận report chưa sinh.
+The diagram depicts **dependency relationships**, not a guarantee that the combined coverage task always runs after a test failure. When a test task is a dependency of the report task and fails, Gradle can skip downstream reports; **JUnit XML/HTML from the executed test task remains the primary evidence**. CI uploads must be configured to run even on failure and tolerate missing ungenerated reports.
 
-### Những điều quality gate phải chứng minh
+### What quality gates must prove
 
-- **Tests có thực thi**: số test cases > 0 trong suite bắt buộc.
-- **Tests có pass**: failures/errors = 0 với policy tương ứng.
-- **Coverage đủ**: JaCoCo threshold đạt yêu cầu đã thỏa thuận, không “ignore violations”.
-- **Kết quả có thể kiểm chứng**: JUnit XML, HTML, JaCoCo XML/HTML được upload khi có.
-- **CI status đáng tin**: run command fail thì job fail, không thêm `|| true` hay `continue-on-error` để che.
-- **Inputs được kiểm soát**: Wrapper/JDK/dependency versions, fixture isolation, secret boundaries.
-- **Artifact promotion** (nếu có) chỉ xảy ra sau tất cả gates và dùng đúng binary đã kiểm.
+- **Tests actually executed**: number of test cases > 0 in mandatory suites.
+- **Tests passed**: failures/errors = 0 per the corresponding policy.
+- **Sufficient coverage**: JaCoCo thresholds meet agreed requirements, without “ignoring violations”.
+- **Verifiable results**: JUnit XML, HTML, and JaCoCo XML/HTML are uploaded when produced.
+- **Reliable CI status**: failing run commands fail the job, with no `|| true` or `continue-on-error` hiding failures.
+- **Controlled inputs**: Wrapper/JDK/dependency versions, fixture isolation, secret boundaries.
+- **Artifact promotion** (if any) occurs only after all gates pass and uses the exact verified binary.
 
-## 3. Gradle Java plugin đã làm gì và chưa làm gì?
+## 3. What the Gradle Java Plugin Does and Does Not Do
 
-Khi áp `java`, `java-library` hoặc `application`, Gradle thường có:
+When applying `java`, `java-library`, or `application`, Gradle normally provides:
 
-- `sourceSets.main` cho production code/resources.
-- `sourceSets.test` cho tests.
-- Configurations như `testImplementation`, `testRuntimeOnly`.
-- Task `compileJava`, `compileTestJava`, `test`, `check`, `build`.
-- Convention JUnit XML/HTML reports dưới `build/test-results/test` và `build/reports/tests/test` khi `test` thực thi.
+- `sourceSets.main` for production code/resources.
+- `sourceSets.test` for tests.
+- Configurations such as `testImplementation`, `testRuntimeOnly`.
+- Tasks `compileJava`, `compileTestJava`, `test`, `check`, `build`.
+- Convention JUnit XML/HTML reports under `build/test-results/test` and `build/reports/tests/test` when `test` executes.
 
-Nhưng Gradle **không tự đọc mọi thư mục có tên `src/integrationTest/java` và chạy tests ở đó**. Cần:
+However, Gradle **does not automatically scan any directory named `src/integrationTest/java` and run tests inside it**. You need:
 
-1. Một source set có classpaths.
-2. Configurations để cung cấp JUnit, thư viện test và production dependencies.
-3. Một `Test` task dùng `testClassesDirs` và `classpath` của source set đó.
-4. `useJUnitPlatform()` nếu dùng JUnit Jupiter.
-5. `check.dependsOn(integrationTest)` nếu integration tests là gate bắt buộc.
+1. A source set with classpaths.
+2. Configurations supplying JUnit, test libraries, and production dependencies.
+3. A `Test` task using that source set's `testClassesDirs` and `classpath`.
+4. `useJUnitPlatform()` when using JUnit Jupiter.
+5. `check.dependsOn(integrationTest)` if integration tests are a mandatory gate.
 
-### Vì sao testClassesDirs và classpath không thể thiếu?
+### Why `testClassesDirs` and `classpath` are indispensable
 
-`testClassesDirs` cho Gradle biết **tìm class files được biên dịch từ source test ở đâu**. `classpath` chứa test classes, production classes, JUnit engine/launcher và dependencies khác để thực thi.
+`testClassesDirs` tells Gradle **where to find compiled test class files**. `classpath` holds test classes, production classes, the JUnit engine/launcher, and other dependencies needed for execution.
 
-Nếu chỉ đăng ký:
+If you only register:
 
 ```groovy
 tasks.register('integrationTest', Test)
 ```
 
-mà không cấu hình classes/classpath phù hợp, test task có thể `NO-SOURCE` hoặc chạy sai bộ test. Một job CI xanh khi `integrationTest NO-SOURCE` **không đồng nghĩa đã chạy integration tests**.
+without configuring matching classes/classpath, the test task may report `NO-SOURCE` or run the wrong test suite. A green CI job where `integrationTest NO-SOURCE` occurred **does not mean integration tests ran**.
 
-## 4. Source set và dependency scopes
+## 4. Source Set and Dependency Scopes
 
-Một `integrationTest` source set có thể có:
+An `integrationTest` source set typically gives:
 
 ```text
 src/main/java/                  production source
@@ -121,43 +121,43 @@ build/classes/java/test/        unit compiled classes
 build/classes/java/integrationTest/  integration compiled classes
 ```
 
-Gradle cũng tạo các configurations theo tên source set:
+Gradle also creates configurations named after the source set:
 
-- `integrationTestImplementation` — thư viện cần để biên dịch/chạy integration tests.
-- `integrationTestCompileOnly` — chỉ ở compile time.
-- `integrationTestRuntimeOnly` — chỉ ở runtime.
+- `integrationTestImplementation` — libraries needed to compile/run integration tests.
+- `integrationTestCompileOnly` — compile time only.
+- `integrationTestRuntimeOnly` — runtime only.
 - `integrationTestCompileClasspath`/`integrationTestRuntimeClasspath` — resolvable configurations.
 
-Một integration test hay dùng các production classes và dependencies, nên source set phải nhìn thấy `sourceSets.main.output`. Với thư viện kiểm thử như JUnit, có thể cho `integrationTestImplementation` kế thừa `testImplementation`, còn runtime-only kế thừa `testRuntimeOnly`.
+Integration tests commonly use production classes and dependencies, so the source set must see `sourceSets.main.output`. For testing libraries like JUnit, `integrationTestImplementation` can extend `testImplementation`, and runtime-only can extend `testRuntimeOnly`.
 
-Không mặc định cho mọi suite kế thừa tất cả test dependencies nếu requirements khác; riêng lab này **cùng JUnit Jupiter cho unit/integration**, nên inheritance được chọn để tránh khai báo trùng.
+Do not blindly have every suite inherit all test dependencies if requirements differ; specifically for this lab **both unit and integration use JUnit Jupiter**, so inheritance is chosen to avoid duplicate declarations.
 
-### `shouldRunAfter` khác `dependsOn`
+### `shouldRunAfter` vs `dependsOn`
 
-- `integrationTest.shouldRunAfter(test)`: nếu **cả hai task cùng nằm trong graph**, ưu tiên thực thi unit tests trước integration tests; **không tự đưa `test` vào graph**.
-- `check.dependsOn(integrationTest)`: khi chạy `check`, bắt buộc có `integrationTest` trong graph.
-- `integrationTest.dependsOn(test)`: sẽ ép chạy `test` cả khi gọi riêng integrationTest; không phải luôn cần.
-- `--continue`: sau một task fail, Gradle có thể thử những tasks độc lập còn lại, nhưng **tasks phụ thuộc task fail vẫn có thể bị skip**.
+- `integrationTest.shouldRunAfter(test)`: if **both tasks are in the graph**, prefer running unit tests before integration tests; **does not pull `test` into the graph automatically**.
+- `check.dependsOn(integrationTest)`: when running `check`, `integrationTest` is required in the graph.
+- `integrationTest.dependsOn(test)`: forces `test` to run even when invoking `integrationTest` alone; not always desired.
+- `--continue`: after one task fails, Gradle attempts remaining independent tasks, though **tasks depending on the failed task may still be skipped**.
 
-Dùng `shouldRunAfter` thường hợp lý để tránh integration suite chậm chạy trước unit suite. **Không dùng ordering rule thay cho gate dependency.**
+Using `shouldRunAfter` usually makes sense to prevent a slow integration suite from running before the unit suite. **Never use an ordering rule as a substitute for a gate dependency.**
 
-## 5. Lab thực hành: ứng dụng CSV nhỏ, integration test với filesystem thật
+## 5. Practical Lab: Small CSV App, Integration Test with Real Filesystem
 
-Ta dùng ứng dụng Java 17 không cần database/Docker/network ngoài, để mọi người có thể chạy trên laptop và CI giống nhau.
+We use a Java 17 app requiring no database, Docker, or external network so everyone can run it identically on laptops and CI.
 
-Chuỗi production:
+Production chain:
 
-1. `CsvTotals` parse chuỗi CSV số nguyên.
-2. `FileReport` đọc input CSV từ file, gọi `CsvTotals`, ghi output UTF-8.
-3. `Main` nhận hai đường dẫn và in `REPORT_OK` sau khi hoàn thành.
-4. Unit tests kiểm logic parser và lỗi đầu vào.
-5. Integration tests tạo directory tạm bằng JUnit `@TempDir`, gọi **entry point thật** và đọc file output, kiểm cả đường thành công và thất bại.
-6. JaCoCo gom coverage từ hai `Test` tasks và yêu cầu LINE COVEREDRATIO ít nhất **0.80**.
-7. CI upload JUnit XML/HTML và JaCoCo reports nếu có.
+1. `CsvTotals` parses a CSV string of integers.
+2. `FileReport` reads input CSV from a file, invokes `CsvTotals`, and writes UTF-8 output.
+3. `Main` accepts two paths and prints `REPORT_OK` upon completion.
+4. Unit tests verify parser logic and invalid inputs.
+5. Integration tests create a temporary directory with JUnit `@TempDir`, invoke the **real entry point**, and read the output file, verifying both success and failure paths.
+6. JaCoCo aggregates coverage from both `Test` tasks and requires LINE `COVEREDRATIO` of at least **0.80**.
+7. CI uploads JUnit XML/HTML and JaCoCo reports when available.
 
-Đây là integration test **thực sự chạm filesystem và nhiều class**, dù không khởi động subprocess/container. Với ứng dụng có HTTP/DB, có thể thay file fixture bằng service fixture được quản lý tương tự.
+This is a **real integration test touching the filesystem and multiple classes**, even without launching a subprocess or container. For apps with HTTP/DB, file fixtures can be swapped for similarly managed service fixtures.
 
-### 5.1. Cấu trúc file
+### 5.1. File structure
 
 ```text
 gradle-quality-lab/
@@ -183,7 +183,7 @@ gradle-quality-lab/
 └── .gitlab-ci.yml                           # GitLab CI variant
 ```
 
-Hai file CI là **hai phương án cho hai nền tảng**: không cần dùng cả GitHub và GitLab nếu dự án chỉ ở một nơi. `gradle-wrapper.jar` là binary chính thức được sinh bằng Gradle wrapper task, **không tự tạo file rỗng**.
+The two CI files are **two options for two platforms**: there is no need to keep both GitHub and GitLab configs if the project is hosted on only one. `gradle-wrapper.jar` is the official binary generated by Gradle's wrapper task — **do not create an empty file**.
 
 ### 5.2. `settings.gradle`
 
@@ -191,7 +191,7 @@ Hai file CI là **hai phương án cho hai nền tảng**: không cần dùng c�
 rootProject.name = 'gradle-quality-lab'
 ```
 
-Single-project build giúp tập trung vào source sets, gates và reports. Với multi-project, phần mở rộng ở mục sau trình bày cách tổng hợp.
+A single-project build keeps focus on source sets, gates, and reports. For multi-project builds, a later section shows how to aggregate.
 
 ### 5.3. `gradle.properties`
 
@@ -200,9 +200,9 @@ org.gradle.caching=true
 org.gradle.parallel=false
 ```
 
-Đây là policy **minh họa cho lab**, không phải yêu cầu mọi repo tắt parallel. `org.gradle.caching` tăng tốc cacheable task outputs; nó **không có quyền quyết định QA pass/fail** và không phải nơi lưu CI artifacts. Test task có thể UP-TO-DATE nếu input/output và history hợp lệ; để thử tình huống clean, dùng `clean` trong CI.
+This is an **illustrative policy for the lab**, not a requirement for every repo to disable parallel builds. `org.gradle.caching` speeds up cacheable task outputs; it **does not decide QA pass/fail** and is not where CI artifacts are stored. Test tasks can become `UP-TO-DATE` if inputs/outputs and history are valid; to test clean scenarios, run `clean` in CI.
 
-### 5.4. `build.gradle` — Groovy DSL đầy đủ
+### 5.4. `build.gradle` — Complete Groovy DSL
 
 ```groovy
 plugins {
@@ -233,7 +233,7 @@ jacoco {
     toolVersion = '0.8.12'
 }
 
-// Tách integration tests khỏi src/test.
+// Separate integration tests from src/test.
 sourceSets {
     integrationTest {
         java.srcDir file('src/integrationTest/java')
@@ -243,7 +243,7 @@ sourceSets {
     }
 }
 
-// Integration tests cần cả app deps và bộ JUnit dùng trong unit tests.
+// Integration tests need both app deps and the JUnit dependencies used in unit tests.
 configurations {
     integrationTestImplementation.extendsFrom implementation, testImplementation
     integrationTestRuntimeOnly.extendsFrom runtimeOnly, testRuntimeOnly
@@ -254,7 +254,7 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.11.4'
 }
 
-// Tất cả các task Test dùng JUnit Platform và tạo reports.
+// All Test tasks use JUnit Platform and generate reports.
 tasks.withType(Test).configureEach {
     useJUnitPlatform()
     reports {
@@ -274,9 +274,9 @@ tasks.register('integrationTest', Test) {
     shouldRunAfter tasks.named('test')
 }
 
-// Mỗi task Test có riêng file JaCoCo .exec.
-// Thu thập qua configureEach thay vì gọi
-// executionData(TaskCollection) ngay bên trong tasks.register.
+// Each Test task has its own JaCoCo .exec file.
+// Collect via configureEach instead of calling
+// executionData(TaskCollection) directly inside tasks.register.
 def testTasks = tasks.withType(Test)
 def coverageFiles = files()
 testTasks.configureEach {
@@ -320,22 +320,22 @@ tasks.named('check') {
 }
 ```
 
-**Điểm quan trọng của file:**
+**Key points of the file:**
 
-- `application` kéo theo Java plugin và task `run`; `jacoco` instrument các Gradle `Test` tasks.
-- `mavenCentral()` là nơi lấy JUnit Jupiter, JUnit Platform Launcher và JaCoCo; nếu CI offline cần repository mirror/cache đúng policy.
-- `java.toolchain` và `options.release` pin target Java 17.
-- `sourceSets.integrationTest` tạo compile task và các configurations riêng.
-- `integrationTestImplementation.extendsFrom implementation, testImplementation` cho suite thấy cả production và unit-test dependencies; chỉ hợp lý nếu các dependencies đó được chấp thuận.
-- `integrationTest` dùng **compiled classes và runtimeClasspath của integrationTest**, không vô tình lấy `sourceSets.test`.
-- `shouldRunAfter` định thứ tự tương đối khi cả hai suites được yêu cầu, không thêm dependency giả.
-- `check` bắt buộc integration tests **và** coverage report/verification. Gradle Java plugin đã gắn `test` với `check`.
-- `JacocoReport` chỉ sinh report; `JacocoCoverageVerification` **thất bại khi coverage không đạt**. Không thay task verify bằng việc đọc file HTML thủ công.
-- `sourceSets sourceSets.main` giới hạn coverage vào **production code**, không tính test classes.
-- `testTasks.configureEach` gom executionData cho cả `test` và `integrationTest` theo hướng dẫn Gradle; không hard-code duy nhất `test.exec`.
-- Ví dụ threshold 80% là **policy bài tập**, không phải Gradle default hay tiêu chuẩn bắt buộc cho mọi sản phẩm.
+- `application` brings in the Java plugin and `run` task; `jacoco` instruments Gradle `Test` tasks.
+- `mavenCentral()` provides JUnit Jupiter, JUnit Platform Launcher, and JaCoCo; offline CI needs a repository mirror/cache per policy.
+- `java.toolchain` and `options.release` pin Java 17 target.
+- `sourceSets.integrationTest` creates its own compilation task and configurations.
+- `integrationTestImplementation.extendsFrom implementation, testImplementation` exposes both production and unit-test dependencies to the suite; appropriate only if those dependencies are approved.
+- `integrationTest` uses **compiled classes and `runtimeClasspath` of `integrationTest`**, rather than accidentally pointing to `sourceSets.test`.
+- `shouldRunAfter` defines relative order when both suites are requested, without adding a false dependency.
+- `check` enforces integration tests **and** coverage report/verification. The Gradle Java plugin already attaches `test` to `check`.
+- `JacocoReport` only generates reports; `JacocoCoverageVerification` **fails when coverage falls short**. Do not replace the verification task with manually reading HTML files.
+- `sourceSets sourceSets.main` limits coverage measurement to **production code**, excluding test classes.
+- `testTasks.configureEach` collects executionData from both `test` and `integrationTest` per Gradle guidelines; do not hardcode only `test.exec`.
+- The 80% threshold example is an **exercise policy**, not a Gradle default or universal standard for every product.
 
-**Vì sao không chỉ dùng `jacocoTestReport`?** Task đó do JaCoCo plugin tạo cho built-in `test` suite; không tự hiểu rằng custom `integrationTest` phải được hợp nhất. Nếu chỉ nhìn report mặc định, bạn có thể thấy coverage từ unit tests mà không thấy những dòng chỉ được integration tests chạm tới.
+**Why not just use `jacocoTestReport`?** That task is created by the JaCoCo plugin for the built-in `test` suite; it does not automatically know custom `integrationTest` should be merged. Looking only at the default report shows coverage from unit tests while missing lines exercised solely by integration tests.
 
 ### 5.5. `src/main/java/demo/ci/CsvTotals.java`
 
@@ -357,7 +357,7 @@ public final class CsvTotals {
 }
 ```
 
-Class thuần Java, không I/O. `Math.addExact` ném `ArithmeticException` khi overflow; `Long.parseLong` ném `NumberFormatException` với giá trị không hợp lệ. Không âm thầm trả 0 khi đầu vào sai.
+Pure Java class, no I/O. `Math.addExact` throws `ArithmeticException` on overflow; `Long.parseLong` throws `NumberFormatException` on invalid values. Never silently return 0 on bad inputs.
 
 ### 5.6. `src/main/java/demo/ci/FileReport.java`
 
@@ -380,7 +380,7 @@ public final class FileReport {
 }
 ```
 
-Đây là lớp **tích hợp filesystem và business logic**: đọc UTF-8, gọi parser và ghi file output. Nó không tạo parent directory, nên caller/test cần cung cấp đường dẫn output có parent tồn tại. Điều này giúp behavior đơn giản và đoán được trong bài tập.
+This is the **filesystem and business logic integration** layer: reads UTF-8, invokes the parser, and writes the output file. It does not create parent directories, so callers/tests must provide an output path whose parent exists. That keeps behavior simple and predictable in the exercise.
 
 ### 5.7. `src/main/java/demo/ci/Main.java`
 
@@ -409,7 +409,7 @@ public final class Main {
 }
 ```
 
-`Main` là entry point dùng thật khi chạy `./gradlew run --args=...` hoặc `java`. Chỉ in `REPORT_OK` **sau khi** xử lý thành công. Với input lỗi, exception làm Java process exit non-zero; CI không được nuốt lỗi bằng `|| true`.
+`Main` is the real entry point invoked by `./gradlew run --args=...` or `java`. It prints `REPORT_OK` **only after** succeeding. On invalid input, the exception causes the Java process to exit non-zero; CI must not swallow the failure with `|| true`.
 
 ### 5.8. Unit tests: `src/test/java/demo/ci/CsvTotalsTest.java`
 
@@ -451,7 +451,7 @@ class CsvTotalsTest {
 }
 ```
 
-JUnit 5 Jupiter cung cấp `@Test`, `assertEquals` và `assertThrows`. Unit tests tập trung vào `CsvTotals`, không tạo file và không phụ thuộc môi trường CI. Các tests không cố tình hard-code một tỷ lệ JaCoCo: coverage thực tế được Gradle tính từ class files và execution data.
+JUnit 5 Jupiter provides `@Test`, `assertEquals`, and `assertThrows`. Unit tests focus on `CsvTotals`, create no files, and do not depend on CI environments. Tests do not hardcode a JaCoCo percentage: real coverage is computed by Gradle from class files and execution data.
 
 ### 5.9. Integration tests: `src/integrationTest/java/demo/ci/FileReportIntegrationTest.java`
 
@@ -526,39 +526,39 @@ class FileReportIntegrationTest {
 }
 ```
 
-**Đây là integration test có thật**, không chỉ unit test đặt lại tên: test gọi Java entry point, dùng thư mục tạm do JUnit cung cấp, xử lý file thật và kiểm artifact output. Test thất bại nếu không ghi đúng `TOTAL=60\n`. Các tình huống lỗi kiểm rằng thiếu file/sai CSV **không vô tình tạo report**.
+**This is a genuine integration test**, not a renamed unit test: it invokes the Java entry point, uses a temporary directory managed by JUnit, processes real files, and verifies the output artifact. The test fails if `TOTAL=60\n` is not written. Error cases verify that a missing file or bad CSV **does not accidentally create a report**.
 
-Các tests chạy trên temp directory **riêng** do JUnit cung cấp qua `@TempDir`; không viết vào repo hoặc `/tmp/shared-test-data` cố định. Cách này tránh xung đột khi CI có nhiều jobs. Trong ứng dụng thật, integration test có thể thay file fixture bằng database/container nhưng vẫn phải cấp phát tài nguyên độc lập.
+Tests run inside **separate** temp directories supplied by JUnit via `@TempDir`; they never write to the repo or a fixed `/tmp/shared-test-data`. This avoids collisions when multiple CI jobs run. In real apps, integration tests may swap file fixtures for databases/containers while still allocating independent resources.
 
-## 6. Tạo Wrapper và chạy lab
+## 6. Generating the Wrapper and Running the Lab
 
-Với project mới trên máy có **Gradle installation được kiểm chứng**, tạo Wrapper:
+For a new project on a machine with a **verified Gradle installation**, generate the Wrapper:
 
 ```bash
 gradle wrapper --gradle-version 8.10.2 --distribution-type bin
 ```
 
-Commit đủ `gradlew`, `gradlew.bat`, `gradle/wrapper/gradle-wrapper.jar` và `gradle/wrapper/gradle-wrapper.properties`. Không tự tạo empty Wrapper JAR; trong CI nên validate Wrapper và `distributionSha256Sum` theo checksum đúng bản được pin.
+Commit `gradlew`, `gradlew.bat`, `gradle/wrapper/gradle-wrapper.jar`, and `gradle/wrapper/gradle-wrapper.properties`. Never create an empty Wrapper JAR; in CI, validate the Wrapper and `distributionSha256Sum` against the official checksum for the pinned version.
 
 ### 6.1. Linux/macOS
 
 ```bash
 ./gradlew --version
 
-# Unit tests riêng.
+# Unit tests only.
 ./gradlew test --console=plain
 
-# Integration tests riêng.
+# Integration tests only.
 ./gradlew integrationTest --console=plain
 
-# Tất cả các gates đã nối với check.
+# All gates wired to check.
 ./gradlew clean check --console=plain
 
-# Xem lại report/gate sau khi tests chạy.
+# Inspect report/gate after tests have run.
 ./gradlew combinedCoverageReport combinedCoverageVerification --console=plain
 ```
 
-Expected **task names** thấy trong output tùy tình trạng cache:
+Expected **task names** seen in output depending on cache state:
 
 ```text
 > Task :compileJava
@@ -571,7 +571,7 @@ Expected **task names** thấy trong output tùy tình trạng cache:
 > Task :check
 ```
 
-Đây là **danh sách minh họa** của những tasks liên quan; Gradle có thể thêm `processResources`, `classes`, `compileIntegrationTestJava` với outcome `UP-TO-DATE`/`FROM-CACHE`/`NO-SOURCE`, và thứ tự report/verify có thể khác. Không hard-code đoạn này làm stdout tuyệt đối của `gradlew`.
+This is an **illustrative list** of relevant tasks; Gradle may include `processResources`, `classes`, `compileIntegrationTestJava` with `UP-TO-DATE`/`FROM-CACHE`/`NO-SOURCE`, and report/verify ordering may vary. Never hardcode this excerpt as verbatim stdout from `gradlew`.
 
 ### 6.2. Windows PowerShell
 
@@ -583,11 +583,11 @@ Expected **task names** thấy trong output tùy tình trạng cache:
 .\gradlew.bat combinedCoverageReport combinedCoverageVerification --console=plain
 ```
 
-Cùng source, same quality gates và reports. Windows dùng `gradlew.bat`, không giả định `./gradlew` trong PowerShell dùng được như Bash. JDK 17 phải có compiler phù hợp hoặc toolchain provisioning.
+Same source, same quality gates and reports. Windows uses `gradlew.bat`; do not assume `./gradlew` works in PowerShell the same as in Bash. JDK 17 must have a matching compiler or toolchain provisioning.
 
-### 6.3. Chạy ứng dụng bằng Gradle
+### 6.3. Running the application with Gradle
 
-Tạo file input nhỏ từ root:
+Create a small input file at root:
 
 Linux/macOS:
 
@@ -597,7 +597,7 @@ printf '10,20,30\n' > amounts.csv
 cat summary.txt
 ```
 
-Hai dòng **từ program stdout và lệnh cat theo thứ tự**:
+Two lines **from program stdout and `cat` in sequence**:
 
 ```text
 REPORT_OK
@@ -612,7 +612,7 @@ Set-Content -LiteralPath 'amounts.csv' -Value '10,20,30' -Encoding ASCII
 Get-Content -LiteralPath summary.txt
 ```
 
-Nội dung program/file giống nhau. `REPORT_OK` là stdout chương trình Java, `TOTAL=60` là nội dung `summary.txt` được in bởi `cat`/`Get-Content`. **Đừng nhầm log test task với stdout của app**: JUnit captures stdout của `Main.main` trong integration test theo cấu hình Gradle; thông thường nó không hiển thị nguyên trong output của `test` nếu chưa bật `showStandardStreams`.
+Program/file contents are identical. `REPORT_OK` is the Java program's stdout; `TOTAL=60` is the content of `summary.txt` printed by `cat`/`Get-Content`. **Do not confuse test task logs with app stdout**: JUnit captures `Main.main` stdout during integration tests under Gradle configuration; by default it does not print verbatim in `test` output unless `showStandardStreams` is enabled.
 
 ### 6.4. Expected output file
 
@@ -620,11 +620,11 @@ Nội dung program/file giống nhau. `REPORT_OK` là stdout chương trình Jav
 TOTAL=60
 ```
 
-File `summary.txt` là UTF-8, có newline `\n` sau số 60 do `FileReport` viết. `cat` không thêm nội dung đó mà chỉ in. Trên Windows, `Files.writeString` vẫn ghi byte LF vì string có `\n` rõ ràng; `Get-Content` đọc hiển thị giá trị dòng.
+`summary.txt` is UTF-8, with an `\n` newline after `60` written by `FileReport`. `cat` does not add that; it only prints it. Even on Windows, `Files.writeString` writes an LF byte because the string explicitly uses `\n`; `Get-Content` reads and displays the line value.
 
-### 6.5. Java 17 độc lập với Gradle/JUnit
+### 6.5. Java 17 independent of Gradle/JUnit
 
-Có thể compile **production Java** trực tiếp:
+You can compile **production Java** directly:
 
 Linux/macOS:
 
@@ -650,18 +650,18 @@ java -cp manual-classes demo.ci.Main manual-input.csv manual-report.txt
 Get-Content -LiteralPath manual-report.txt
 ```
 
-Stdout từ Java rồi file content:
+Stdout from Java followed by file content:
 
 ```text
 REPORT_OK
 TOTAL=60
 ```
 
-**Giới hạn:** `javac`/`java` không tải JUnit, không tạo Gradle `Test` task, không sinh JUnit XML/HTML hay JaCoCo coverage. Nó chỉ chứng minh production code chạy được; integration test/quality gate/CI reports là công việc thêm của Gradle pipeline.
+**Limitation:** `javac`/`java` does not download JUnit, does not create Gradle `Test` tasks, and does not generate JUnit XML/HTML or JaCoCo coverage. It only proves production code runs; integration tests/quality gates/CI reports are the additional work of the Gradle pipeline.
 
-## 7. Những files báo cáo Gradle tạo
+## 7. Report Files Generated by Gradle
 
-Sau khi `clean check` thành công, theo convention của Gradle Java/Test/JaCoCo plugin, có thể thấy:
+After `clean check` succeeds, by Gradle Java/Test/JaCoCo plugin conventions, you can expect:
 
 ```text
 build/
@@ -683,31 +683,31 @@ build/
     └── integrationTest.exec
 ```
 
-**Đường dẫn là convention có thể thay** nếu project cấu hình `layout.buildDirectory` hoặc tùy biến report destination. Tên XML file có thể phụ thuộc Gradle report style/Test class naming. CI pattern dùng wildcard thay vì giả định một filename duy nhất.
+**Paths are conventions that can change** if the project customizes `layout.buildDirectory` or report destinations. XML filenames can depend on Gradle report styling / test class naming. CI patterns should use wildcards rather than assuming one rigid filename.
 
-### JUnit XML và HTML khác nhau
+### JUnit XML vs HTML
 
-- **JUnit XML**: machine-readable, CI test report parser có thể hiển thị pass/fail/count/duration theo suite/case.
-- **Gradle HTML test report**: người đọc có thể mở `index.html` để xem class/test failures, stacktrace, stdout/stderr theo chính sách logging.
-- **JaCoCo HTML**: coverage theo package/class/source line/branch, hữu ích cho người review.
-- **JaCoCo XML**: machine-readable cho coverage dashboard/quality platform, **không phải JUnit XML**.
-- **JaCoCo .exec**: execution data binary dành cho JaCoCo, không mở trực tiếp như HTML; có thể giữ nội bộ CI để phân tích nếu policy cần.
+- **JUnit XML**: machine-readable; CI test report parsers display pass/fail/count/duration by suite/case.
+- **Gradle HTML test report**: human-readable `index.html` showing class/test failures, stacktraces, and stdout/stderr per logging policy.
+- **JaCoCo HTML**: coverage by package/class/source line/branch, useful for reviewers.
+- **JaCoCo XML**: machine-readable for coverage dashboards/quality platforms, **not JUnit XML**.
+- **JaCoCo `.exec`**: binary execution data for JaCoCo, not opened directly like HTML; can be retained internally in CI for analysis if policy needs it.
 
-Không upload nhầm `build/jacoco/*.exec` làm “JUnit report”. Và đừng nghĩ một HTML report có thể tự biến thành pass/fail gate: Gradle phải chạy `JacocoCoverageVerification`/test tasks để định status.
+Do not mistakenly upload `build/jacoco/*.exec` as a “JUnit report”. And never assume an HTML report by itself acts as a pass/fail gate: Gradle must run `JacocoCoverageVerification`/test tasks to set exit status.
 
-### Reports có thể chưa sinh nếu build fail rất sớm
+### Reports may not be generated if the build fails very early
 
-- Nếu Java source không compile, task `test` không chạy → không có test XML.
-- Nếu dependency resolution fail, report cũng có thể vắng.
-- Nếu test chạy rồi assert fail, Gradle thường vẫn tạo test XML/HTML ghi failures.
-- Nếu một `Test` task fail và `combinedCoverageReport` phụ thuộc nó, combined report có thể bị skip dù CI dùng `--continue`.
-- Nếu upload step có `if: always()`, nó vẫn cố upload những files đã hiện diện; **không tự tạo report bị thiếu**.
+- If Java source fails to compile, `test` does not run → no test XML.
+- If dependency resolution fails, reports may also be absent.
+- If tests run and assertions fail, Gradle usually still writes test XML/HTML recording the failures.
+- If a `Test` task fails and `combinedCoverageReport` depends on it, the combined report may be skipped even if CI passes `--continue`.
+- If the upload step uses `if: always()`, it still uploads whichever files exist; it **cannot conjure missing reports**.
 
-CI phải chịu được tình huống không có report, nhưng **không được làm job xanh** nếu verification task đã thất bại.
+CI must tolerate missing reports on early failures, yet **never mark the job green** when verification tasks failed.
 
-## 8. Kotlin DSL đầy đủ cho cùng project
+## 8. Complete Kotlin DSL for the Same Project
 
-Nếu dùng Kotlin DSL, **thay** `settings.gradle` bằng `settings.gradle.kts` và `build.gradle` bằng `build.gradle.kts`; giữ nguyên năm Java source files và `gradle.properties`. Không giữ cả hai DSL scripts mong Gradle tự ghép.
+If using Kotlin DSL, **replace** `settings.gradle` with `settings.gradle.kts` and `build.gradle` with `build.gradle.kts`; keep the five Java source files and `gradle.properties` unchanged. Do not keep both DSL scripts expecting Gradle to merge them.
 
 ### 8.1. `settings.gradle.kts`
 
@@ -835,21 +835,21 @@ tasks.named("check") {
 }
 ```
 
-**Kotlin DSL lưu ý:**
+**Kotlin DSL notes:**
 
-- `sourceSets.creating` tạo đúng tên `integrationTest`; tên configurations được lấy từ `implementationConfigurationName`/`runtimeOnlyConfigurationName` thay vì đoán string.
-- Gradle Kotlin DSL sử dụng accessor `configurations.implementation.get()` và `sourceSets.main.get()` do Java plugin cung cấp.
-- `JacocoTaskExtension` được import rõ ràng để lấy agent `destinationFile` của từng Test task.
-- `minimum = "0.80".toBigDecimal()` đúng kiểu decimal của Gradle DSL.
-- `by tasks.registering` giữ lazy task registration; không gọi `tasks.getByName()` để eager realize.
-- `sourceSets(sourceSets.main.get())` là API của JaCoCo report/verification, không phải gọi một method tự viết.
-- Giữ JUnit/Jacoco versions, Java17 source và expected stdout như Groovy build.
+- `sourceSets.creating` creates the `integrationTest` name accurately; configuration names are read from `implementationConfigurationName`/`runtimeOnlyConfigurationName` instead of guessing strings.
+- Gradle Kotlin DSL uses accessors `configurations.implementation.get()` and `sourceSets.main.get()` provided by the Java plugin.
+- `JacocoTaskExtension` is imported explicitly to fetch each Test task's agent `destinationFile`.
+- `minimum = "0.80".toBigDecimal()` matches the Gradle DSL decimal property type.
+- `by tasks.registering` preserves lazy task registration; do not call `tasks.getByName()` to realize eagerly.
+- `sourceSets(sourceSets.main.get())` is the JaCoCo report/verification API, not a custom helper method.
+- Keep the JUnit/JaCoCo versions, Java 17 source, and expected stdout identical to the Groovy build.
 
-### 8.3. Khi nào cân nhắc JVM Test Suite plugin?
+### 8.3. When to consider the JVM Test Suite plugin?
 
-Gradle Java plugin có sẵn cơ chế **JVM Test Suite**. DSL `testing { suites { ... } }` được dùng để mô hình nhiều suites và có thể quản lý configurations/targets rõ hơn, nhưng tài liệu Gradle mô tả nhiều API của JVM Test Suite là **incubating** theo phiên bản. Với migration lớn cần kiểm version compatibility.
+The Gradle Java plugin includes the **JVM Test Suite** mechanism. The `testing { suites { ... } }` DSL models multiple suites and can manage configurations/targets more cleanly, though Gradle documentation marks several JVM Test Suite APIs as **incubating** depending on version. For large migrations, verify version compatibility.
 
-Ví dụ **minh họa thay thế, không chạy đồng thời với custom sourceSet integrationTest trong lab**:
+Illustrative **alternative example — do not run concurrently alongside the custom `integrationTest` sourceSet in the lab**:
 
 ```kotlin
 testing {
@@ -874,84 +874,84 @@ tasks.named("check") {
 }
 ```
 
-Đoạn trên là **phương án API khác** có conventions theo Gradle version; nó không thay đủ cấu hình report/gate JaCoCo của lab. Nếu chọn suite plugin, phải điều chỉnh phần coverage aggregation tương ứng. Không để một source set và test suite trùng `integrationTest` từ hai cơ chế cùng tồn tại.
+The snippet above is an **alternative API approach** with version-dependent conventions; it does not fully replace the lab's JaCoCo report/gate setup. If adopting the suite plugin, adjust coverage aggregation accordingly. Never let a custom source set and a test suite share the name `integrationTest` from both mechanisms at once.
 
-## 9. Tại sao coverage phải gom cả unit + integration?
+## 9. Why Must Coverage Combine Both Unit + Integration?
 
-JaCoCo plugin tự gắn Java agent vào `Test` tasks khi áp dụng cùng Java plugin. Mỗi task tạo execution data riêng:
+The JaCoCo plugin automatically attaches a Java agent to `Test` tasks when applied alongside the Java plugin. Each task creates its own execution data:
 
 ```text
 build/jacoco/test.exec
 build/jacoco/integrationTest.exec
 ```
 
-Dữ liệu `test.exec` có thể chỉ phản ánh code được unit tests chạy; những lines chỉ đạt tới qua filesystem/file-report integration tests nằm ở `integrationTest.exec`. Nếu gate chỉ dựa `jacocoTestCoverageVerification` mặc định, tỷ lệ đo có thể khác policy **combined** mong muốn.
+`test.exec` may reflect only code executed by unit tests; lines reached exclusively through filesystem/file-report integration tests reside in `integrationTest.exec`. If the gate relies only on the default `jacocoTestCoverageVerification`, the measured ratio may miss the intended **combined** policy.
 
-Trong lab, ta thu qua `tasks.withType(Test).configureEach` và `coverageFiles` rồi:
+In the lab, we collect via `tasks.withType(Test).configureEach` and `coverageFiles`, then:
 
-- `combinedCoverageReport` nhận tất cả existing execution data, tạo XML/HTML.
-- `combinedCoverageVerification` nhận cùng dữ liệu, kiểm ngưỡng 80%.
-- Cả hai `dependsOn testTasks` để bảo đảm test suites chạy **trước khi** đọc execution files.
-- `check` phụ thuộc cả tests/gate/report.
+- `combinedCoverageReport` reads all existing execution data and creates XML/HTML.
+- `combinedCoverageVerification` reads the same data and checks the 80% threshold.
+- Both `dependsOn testTasks` ensure test suites run **before** reading execution files.
+- `check` depends on both tests, the gate, and the report.
 
-Đây là mô hình được Gradle documentation hướng dẫn cho việc kết hợp coverage của nhiều Test tasks. **Không gọi `executionData(tasks.withType(Test))` trực tiếp trong `tasks.register { ... }`** trên các Gradle versions hiện hành có mutation guard; thu FileCollection ở ngoài và thêm thông qua `configureEach` như code chính.
+This is the pattern recommended by Gradle documentation for combining coverage across multiple Test tasks. **Never call `executionData(tasks.withType(Test))` directly inside `tasks.register { ... }`** on current Gradle versions with mutation guards; collect into a `FileCollection` outside and add via `configureEach` as in the main code.
 
-### JaCoCo threshold có nghĩa chính xác gì?
+### What does the JaCoCo threshold mean precisely?
 
-`counter='LINE'` và `value='COVEREDRATIO'` với minimum 0.80 nghĩa là tối thiểu **80% lines có instrumentable bytecode** được execution data đánh dấu covered cho scope production classes. Nó:
+`counter='LINE'` and `value='COVEREDRATIO'` with minimum `0.80` mean at least **80% of lines with instrumentable bytecode** in the production classes scope are marked covered by execution data. It:
 
-- Không đòi hỏi 80% unit tests pass (test fail phải độc lập chặn).
-- Không có nghĩa 80% branches.
-- Không chứng minh code không có bug.
-- Không đo external services, SQL migrations hoặc contract semantics nếu code không instrumented.
-- Không tự kiểm security, CVEs, licensing hoặc API compatibility.
+- Does not mean 80% of unit tests pass (a failing test must block independently).
+- Does not mean 80% branch coverage.
+- Does not prove the code is bug-free.
+- Does not measure external services, SQL migrations, or contract semantics if code is uninstrumented.
+- Does not check security, CVEs, licensing, or API compatibility.
 
-Sản phẩm thật có thể đặt per-package/class limits, branch coverage, changed-lines coverage hoặc coverage trend policy. **Đừng nâng threshold bằng cách loại bỏ code khó test khỏi classDirectories mà không được phê duyệt**.
+Real products may set per-package/class limits, branch coverage, changed-lines coverage, or coverage trend policies. **Never inflate the ratio by excluding hard-to-test code from `classDirectories` without approval**.
 
-### Tại sao lab có thể đạt ngưỡng 80%?
+### Why can the lab reach the 80% threshold?
 
-Unit tests đi qua parser success/blank/null/malformed; integration tests chạy entry point, đường file thành công và nhiều failure paths. Những statements chính trong `CsvTotals`, `FileReport` và `Main` đều được thực thi. Con số coverage **phải được tính từ report thực** chứ không nên hard-code một % dự đoán vào README; nếu môi trường/instrumentation khác, gate là nguồn quyết định.
+Unit tests exercise parser success/blank/null/malformed cases; integration tests run the entry point, successful file path, and multiple failure paths. Key statements across `CsvTotals`, `FileReport`, and `Main` are executed. The actual coverage percentage **must be read from the real report** rather than hardcoding a predicted % in the README; if environments/instrumentation differ, the gate decides.
 
-## 10. Quality gate thật không được che lỗi
+## 10. A Real Quality Gate Must Not Mask Failures
 
-Một quality gate **đúng**:
+A **proper** quality gate:
 
 ```bash
 ./gradlew clean check --console=plain
 ```
 
-sẽ fail exit code khi:
+exits non-zero when:
 
-- `CsvTotalsTest` hoặc `FileReportIntegrationTest` có assertion fail.
-- Test process không khởi động được (JDK, engine, JVM args).
-- `combinedCoverageVerification` báo tỷ lệ dưới threshold.
-- Task compile hoặc resolve dependency fail.
-- Plugin/Gradle environment không cho phép chạy.
+- `CsvTotalsTest` or `FileReportIntegrationTest` has a failing assertion.
+- The test process fails to launch (JDK, engine, JVM args).
+- `combinedCoverageVerification` reports coverage below threshold.
+- Compilation or dependency resolution fails.
+- Plugin/Gradle environment cannot run.
 
-**Các anti-pattern:**
+**Anti-patterns:**
 
 ```bash
-# Không dùng các lệnh này làm CI quality gate.
+# Never use these commands as a CI quality gate.
 ./gradlew check || true
 ./gradlew check; exit 0
 ./gradlew test -x integrationTest
 ```
 
-`-x integrationTest` loại task khỏi invocation, làm gate không đúng ý định; test task khác có thể chạy, nhưng không chứng minh integration suite đã pass. Không dùng `ignoreFailures=true` trên Test task để CI xanh, trừ khi thiết kế một gate khác đáng tin để kiểm tra XML/failures và vẫn trả exit non-zero khi sai.
+`-x integrationTest` excludes the task from the invocation; the other test task may run, yet it proves nothing about the integration suite. Never set `ignoreFailures=true` on a Test task to keep CI green unless a separate reliable gate inspects XML/failures and still exits non-zero on failure.
 
-### `--continue` không phải “ignore failures”
+### `--continue` is not “ignore failures”
 
 ```bash
 ./gradlew clean check --continue --console=plain
 ```
 
-`--continue` cố gắng chạy những tasks **độc lập** còn có thể chạy khi một task fail, nhưng Gradle cuối cùng vẫn trả failure status. Những report tasks **phụ thuộc task đã fail** có thể bị skip. Đây là lý do CI upload reports phải được cấu hình chạy kể cả khi verification command thất bại, và có kế hoạch cho reports không tồn tại.
+`--continue` attempts remaining **independent** tasks when one task fails, yet Gradle still returns a failure exit code at the end. Report tasks **depending on the failed task** may be skipped. This is why CI report uploads must be configured to run even when the verification command fails, and handle missing reports gracefully.
 
-Nếu muốn **đảm bảo báo cáo coverage** ngay cả khi tests failed, phải thiết kế reporting stage và dependency/finalizer graph cẩn thận, có thể cần separate execution policy; không mặc định claim `--continue` bảo đảm mọi combined JaCoCo report luôn tạo ra.
+If you want to **guarantee coverage reports** even when tests fail, design the reporting stage and dependency/finalizer graph carefully, possibly using separate execution policies; do not blindly assume `--continue` guarantees every combined JaCoCo report is produced.
 
-## 11. GitHub Actions: chạy check và upload reports kể cả khi fail
+## 11. GitHub Actions: Running `check` and Uploading Reports Even on Failure
 
-Ví dụ workflow file `.github/workflows/gradle-quality.yml`. Tham khảo GitHub/Gradle current docs: `actions/checkout@v7`, `actions/setup-java@v6`, `gradle/actions/setup-gradle@v6` và `actions/upload-artifact@v7`. Trong production nên pin actions bằng **full commit SHA được review** và kiểm self-hosted runner compatibility/permissions khi nâng major.
+Example workflow `.github/workflows/gradle-quality.yml`. Refer to current GitHub/Gradle docs: `actions/checkout@v7`, `actions/setup-java@v6`, `gradle/actions/setup-gradle@v6`, and `actions/upload-artifact@v7`. In production, pin actions to **reviewed full commit SHAs** and verify self-hosted runner compatibility/permissions when upgrading majors.
 
 ```yaml
 name: Gradle quality gate
@@ -1000,32 +1000,32 @@ jobs:
           retention-days: 14
 ```
 
-**Giải thích từng phần:**
+**Line-by-line explanation:**
 
-1. `checkout` lấy source và Wrapper files đã commit.
-2. `setup-java` cài JDK 17; Gradle Java toolchain kiểm compiler version.
-3. `setup-gradle` tối ưu Gradle User Home cache và validate Wrapper; nó **không upload JUnit XML** thay cho `upload-artifact`.
-4. Verification command chạy cả unit/integration/coverage vì mọi dependencies được nối với `check`.
-5. Không có `continue-on-error: true`; khi build fail, job vẫn **red**.
-6. `--continue` giúp các tasks độc lập tiếp tục khi có failure; không che exit code.
-7. `if: always()` cho bước upload cơ hội chạy dù verification command thất bại.
-8. `if-no-files-found: warn` tránh khiến upload step thất bại chỉ vì compile fail trước khi có report; nó **không làm verification pass**.
-9. `retention-days: 14` là retention **CI artifact**, không phải Gradle cache retention hoặc release retention.
-10. Chỉ upload paths đã chọn, tránh đưa toàn `build/` chứa intermediates hoặc dữ liệu nhạy cảm.
-11. Tên `gradle-quality-reports` chỉ có **một uploader trong một job**; với matrix hoặc nhiều jobs cần tên artifact riêng để tránh conflict.
-12. Protected branch rules nên yêu cầu job `verify` pass trước khi merge/deploy.
+1. `checkout` fetches committed source and Wrapper files.
+2. `setup-java` installs JDK 17; Gradle Java toolchains enforce the compiler version.
+3. `setup-gradle` optimizes Gradle User Home caching and validates the Wrapper; it **does not upload JUnit XML** in place of `upload-artifact`.
+4. The verification command runs unit/integration/coverage gates because all dependencies are wired into `check`.
+5. No `continue-on-error: true`; when the build fails, the job stays **red**.
+6. `--continue` lets independent tasks run on failure; it never hides exit codes.
+7. `if: always()` gives the upload step a chance to run even when the verification command failed.
+8. `if-no-files-found: warn` prevents the upload step from failing just because compilation failed before any report existed; it **does not turn verification green**.
+9. `retention-days: 14` is **CI artifact** retention, not Gradle cache retention or release retention.
+10. Upload only selected paths, avoiding uploading all of `build/` with intermediates or sensitive data.
+11. Artifact name `gradle-quality-reports` works for a **single uploader in one job**; with a matrix or multiple jobs, use unique names to prevent conflicts.
+12. Protected branch rules should require the `verify` job to pass before merging/deploying.
 
-### CI status và report upload là hai chiều khác nhau
+### CI status and report upload are two independent dimensions
 
-Ngay cả khi `upload-artifact` thành công, **quality gate có thể thất bại** và CI vẫn phải chặn merge. Ngược lại, khi verification command pass nhưng upload report service fail, có thể cần cho job fail theo reporting SLA, nhất là nếu compliance bắt buộc evidence. `if-no-files-found: warn` chỉ là lựa chọn lab cho trường hợp build hỏng sớm; production policy có thể bắt upload tối thiểu một report hoặc fail riêng.
+Even when `upload-artifact` succeeds, **the quality gate may have failed**, and CI must still block merging. Conversely, if the verification command passed yet the report upload service failed, you may want the job to fail per reporting SLA, especially if compliance requires evidence. `if-no-files-found: warn` is a lab choice for early build failures; production policies may require at least one report or fail explicitly.
 
-### Không double-cache Gradle User Home
+### Do not double-cache Gradle User Home
 
-Khi đã dùng `gradle/actions/setup-gradle`, không đồng thời bật `actions/setup-java cache: gradle` và một `actions/cache` rộng cho cùng `~/.gradle`. Nhiều cơ chế restore/save cùng dữ liệu có thể gây cache miss, credentials leakage và debugging khó khăn. Cache **không thay thế** CI artifact storage.
+When using `gradle/actions/setup-gradle`, do not simultaneously enable `actions/setup-java cache: gradle` or a broad `actions/cache` for `~/.gradle`. Multiple mechanisms saving/restoring the same data cause cache misses, credential leakage, and hard-to-debug behavior. Caching **does not replace** CI artifact storage.
 
-## 12. GitLab CI: test JUnit XML là report, HTML/JaCoCo là artifact
+## 12. GitLab CI: JUnit XML as Report, HTML/JaCoCo as Artifacts
 
-Ví dụ file `.gitlab-ci.yml` **thay thế workflow GitHub**, dùng JDK 17 image rồi Gradle Wrapper từ repository:
+Example `.gitlab-ci.yml` **alternative to the GitHub workflow**, using a JDK 17 image and the repository's Gradle Wrapper:
 
 ```yaml
 image: eclipse-temurin:17-jdk
@@ -1054,32 +1054,32 @@ verify_gradle:
       - build/reports/jacoco/combinedCoverageReport/
 ```
 
-**Ý nghĩa:**
+**Significance:**
 
-- `artifacts:reports:junit` cho GitLab biết các JUnit XML để hiển thị test results trong pipeline/MR UI khi phù hợp.
-- `artifacts:paths` lưu HTML và JaCoCo XML/HTML như files có thể tải xuống.
-- `when: always` cố gắng lưu evidence ngay cả khi verification script fail.
-- `expire_in: 14 days` là policy minh họa của CI artifact, không phải thời hạn lưu Gradle cache.
-- Không có `allow_failure: true`: test/coverage failures làm job fail.
-- `sh ./gradlew` không đòi executable bit của wrapper script (nhưng Wrapper và Java/runtime phải đáng tin).
-- Không upload `~/.gradle`, credentials hay nguyên source tree vào test artifacts.
+- `artifacts:reports:junit` tells GitLab where JUnit XMLs reside to display test results in pipeline/MR UIs where supported.
+- `artifacts:paths` stores HTML and JaCoCo XML/HTML as downloadable files.
+- `when: always` preserves evidence even if the verification script fails.
+- `expire_in: 14 days` is an illustrative CI artifact policy, not a Gradle cache TTL.
+- No `allow_failure: true`: test/coverage failures fail the job.
+- `sh ./gradlew` does not require the executable bit on the wrapper script (though the Wrapper and Java/runtime must still be trusted).
+- Never upload `~/.gradle`, credentials, or the whole source tree as test artifacts.
 
-**Giới hạn đáng nêu:** GitLab `reports:junit` cần XML đúng format và paths thực sự có. Nếu build fail trước `test`, không có JUnit XML; upload step có thể cảnh báo missing files theo runner/version. Quality gate vẫn fail. Nếu CI instance có retention policy hoặc giới hạn artifacts riêng, kiểm cấu hình thực tế trước production use.
+**Important limitation:** GitLab `reports:junit` requires valid XML and existing paths. If the build fails before `test`, no JUnit XML exists; the upload step may warn about missing files depending on runner/version. The quality gate still fails. Check actual CI instance retention/artifact size limits before production use.
 
-### Cache trên GitLab là việc khác
+### Caching on GitLab is separate
 
-Có thể cache Gradle dependency artifacts theo runner policy, nhưng nếu set `GRADLE_USER_HOME` vào project workspace phải tránh restore cả `init.d`/`gradle.properties` chứa secrets. `cache:` chủ yếu phục vụ tăng tốc, `artifacts:reports`/`artifacts:paths` phục vụ results/evidence. Không coi cache hit là bằng chứng tests đã được chạy và báo cáo.
+You can cache Gradle dependency artifacts per runner policy, though if setting `GRADLE_USER_HOME` inside the workspace, avoid restoring `init.d`/`gradle.properties` containing secrets. `cache:` mainly speeds up builds, whereas `artifacts:reports`/`artifacts:paths` preserve run evidence. Never treat a cache hit as proof that tests ran and reported.
 
-## 13. Đọc báo cáo JUnit XML trong CI
+## 13. Reading JUnit XML Reports in CI
 
-JUnit XML thường có:
+JUnit XML usually includes:
 
-- `testsuite`/`testsuites`: tổng tests, failures, errors, skipped, time.
+- `testsuite`/`testsuites`: total tests, failures, errors, skipped, time.
 - `testcase`: class/name/duration.
-- `failure` hoặc `error` với message/stack trace khi test fail.
-- Có thể có `system-out`/`system-err` tùy cấu hình test logging/report.
+- `failure` or `error` with message/stack trace when a test fails.
+- Optional `system-out`/`system-err` depending on test logging/report configuration.
 
-Ví dụ **mảnh XML minh họa format**, không phải XML thật được Gradle tạo trong một run cụ thể:
+Example **XML fragment illustrating format**, not actual XML generated by Gradle in a specific run:
 
 ```xml
 <testsuite name="demo.ci.CsvTotalsTest"
@@ -1093,114 +1093,114 @@ Ví dụ **mảnh XML minh họa format**, không phải XML thật được Gra
 </testsuite>
 ```
 
-CI không nên parse JUnit XML bằng `grep "failure"` đơn giản vì XML có attributes/tags/escaping. Dùng report parser của platform hoặc XML parser đáng tin.
+CI must not parse JUnit XML with naive `grep "failure"` because XML has attributes, nested tags, and escaping. Use the platform's report parser or a proper XML parser.
 
-### Thông điệp cần xem
+### What details to inspect
 
-Khi integration suite fail, tìm:
+When the integration suite fails, check:
 
-- Tên test case chính xác.
-- Assertion `expected vs actual`.
-- Exception và stack trace.
-- Fixture path/source state đã redacted.
-- JDK/OS/Gradle versions và CI runner ID.
-- Dependencies/container logs (nếu có), chỉ những logs được phép lưu.
+- Exact test case name.
+- `expected vs actual` assertion.
+- Exception and stack trace.
+- Redacted fixture path/source state.
+- JDK/OS/Gradle versions and CI runner ID.
+- Dependency/container logs (if any), only logs permitted to store.
 - Test duration/flaky history.
 
-Đừng chỉ chụp dòng cuối “BUILD FAILED”; report chi tiết giúp phân biệt compile error, test assertion, timeout và coverage violation.
+Do not just screenshot the final line “BUILD FAILED”; detailed reports distinguish compile errors, test assertions, timeouts, and coverage violations.
 
-## 14. Một gate có thể fail ngay cả khi tất cả tests pass
+## 14. A Gate Can Fail Even When All Tests Pass
 
-Ví dụ:
+Example:
 
 - Unit tests: 3/3 PASS.
 - Integration tests: 4/4 PASS.
 - JaCoCo LINE coverage: 0.73.
 - Policy threshold: 0.80.
 
-`combinedCoverageVerification` sẽ fail, làm `check` fail, dù các assertions đều xanh. Đây là behavior **đúng** nếu policy đã quyết 80%.
+`combinedCoverageVerification` fails, causing `check` to fail even though all assertions are green. This is **correct** behavior if policy mandates 80%.
 
-Ngược lại, coverage 95% nhưng một integration test fail vẫn phải chặn. Đừng coi tỷ lệ coverage cao là quyền bỏ qua defect.
+Conversely, 95% coverage with one failing integration test must still block. Never treat high coverage as license to ship a known defect.
 
-### Nếu muốn thử gate fail trong lab
+### Trying a gate failure in the lab
 
-Trong `build.gradle` hoặc `build.gradle.kts` **chỉ của lab**, tăng threshold từ `0.80` lên `1.00` rồi chạy:
+In `build.gradle` or `build.gradle.kts` **of the lab only**, raise the threshold from `0.80` to `1.00` and run:
 
 ```bash
 ./gradlew clean check --console=plain
 ```
 
-Không thể bảo đảm nó fail nếu thật sự đạt 100% coverage, nhưng thường threshold 100% khó đạt trong project thật. Để có một **negative test chắc chắn**, tạm sửa assertion trong `FileReportIntegrationTest` từ `"TOTAL=60\n"` thành `"TOTAL=999\n"`, chạy `integrationTest` và quan sát task failed/report. Sau thí nghiệm phải **khôi phục source**; không commit deliberately failing assertion.
+It is not guaranteed to fail if coverage genuinely reaches 100%, though 100% is rarely reached in real projects. For a **guaranteed negative test**, temporarily change the assertion in `FileReportIntegrationTest` from `"TOTAL=60\n"` to `"TOTAL=999\n"`, run `integrationTest`, and observe the failed task/report. After the experiment, **restore the source**; never commit an intentionally failing assertion.
 
-### Gate không có tests chạy
+### A gate with zero tests executed
 
-CI xanh với `:integrationTest NO-SOURCE` có thể là false assurance. Kiểm:
+Green CI with `:integrationTest NO-SOURCE` can be false assurance. Inspect:
 
 ```bash
 ./gradlew integrationTest --info
 ./gradlew tasks --all
 ```
 
-Kiểm đúng `src/integrationTest/java`, package/classes, JUnit annotations, engine/launcher và `testClassesDirs`. Tối thiểu một integration test thực sự được phát hiện phải là acceptance criterion, không chỉ task tồn tại.
+Check `src/integrationTest/java`, packages/classes, JUnit annotations, engine/launcher, and `testClassesDirs`. Requiring at least one actually discovered integration test should be an acceptance criterion, not merely task existence.
 
-## 15. Test fixtures an toàn: cô lập và dọn tài nguyên
+## 15. Safe Test Fixtures: Isolation and Resource Cleanup
 
-Lab dùng `@TempDir`; JUnit quản lý thư mục tạm theo scope test. Đây là lựa chọn ít side effect và dễ tái lập hơn paths hard-coded.
+The lab uses `@TempDir`; JUnit manages the temporary folder per test scope. This has fewer side effects and is far more reproducible than hardcoded paths.
 
-Với database, HTTP, Redis hoặc Kafka, cần thêm:
+For databases, HTTP, Redis, or Kafka, also ensure:
 
-- **Resource isolation:** DB schema/container/topic/port riêng hoặc unique namespace per test run.
-- **Lifecycle:** `@BeforeAll`/`@AfterAll` hoặc reusable fixture quản lý start/stop đúng; không để process sống sau build.
-- **Readiness:** chờ health check hoặc event readiness, tránh `Thread.sleep(5000)` đoán thời gian.
-- **Timeout:** giới hạn connect/read/test execution, để CI không treo vô hạn.
-- **Deterministic seed:** dataset và transaction scope cố định.
-- **Cleanup:** rollback transaction, remove temp resources/volumes, đóng socket/pool.
-- **Network:** tránh gọi production endpoint từ PR test; dùng test environment phù hợp.
-- **Secrets:** chỉ inject credentials cho job tin cậy, không ghi vào JUnit XML/log/cache.
-- **Parallelism:** phân biệt maxParallelForks và JUnit parallel mode; tránh shared mutable state.
-- **Clock/timezone/locale:** cố định hoặc dùng injectable Clock, tránh tests chỉ pass tại một timezone.
-- **External rate limits:** không đẩy integration tests lên public SaaS endpoints không được phép.
+- **Resource isolation:** dedicated DB schema/container/topic/port or unique namespace per test run.
+- **Lifecycle:** `@BeforeAll`/`@AfterAll` or reusable fixtures managing start/stop cleanly; leave no orphan processes after the build.
+- **Readiness:** wait on health checks or readiness events; avoid guessing with `Thread.sleep(5000)`.
+- **Timeouts:** cap connect/read/test execution durations so CI never hangs indefinitely.
+- **Deterministic seeds:** fixed datasets and transaction scopes.
+- **Cleanup:** roll back transactions, remove temp resources/volumes, close sockets/pools.
+- **Network:** avoid calling production endpoints from PR tests; use proper test environments.
+- **Secrets:** inject credentials only into trusted jobs; never write them into JUnit XML/logs/caches.
+- **Parallelism:** distinguish `maxParallelForks` from JUnit parallel mode; avoid shared mutable state.
+- **Clock/timezone/locale:** pin them or use an injectable `Clock`, preventing tests from passing only in one timezone.
+- **External rate limits:** never hammer unapproved public SaaS endpoints from integration tests.
 
-### Testcontainers là tùy chọn, không phải yêu cầu của lab
+### Testcontainers is optional, not a lab requirement
 
-Một hệ thống thật có thể dùng **Testcontainers** để khởi động PostgreSQL/Kafka bằng Docker, nhưng nó cần runtime Docker/compatible container service, network/image provenance và timeout policy. **Không đưa Testcontainers vào lab cơ bản** vì mục tiêu là chạy được với Java 17 + Gradle trên CI không cần daemon Docker. Khi thêm, xem docs Testcontainers/JUnit, pin image tag/digest và kiểm runner security permissions.
+Real systems can use **Testcontainers** to launch PostgreSQL/Kafka via Docker, though it requires Docker/a compatible container runtime, network/image provenance, and timeout policies. **Testcontainers is excluded from this basic lab** so it runs with just Java 17 + Gradle on CI without a Docker daemon. When adding it, consult Testcontainers/JUnit docs, pin image tags/digests, and check runner security permissions.
 
-## 16. Flaky tests: không được chữa bằng retries vô hạn
+## 16. Flaky Tests: Never Cure with Infinite Retries
 
-Flaky test: cùng code và inputs mà lúc pass lúc fail do concurrency, timing, network, fixture race hoặc external system. Một chính sách đúng:
+Flaky test: identical code and inputs sometimes pass and sometimes fail due to concurrency, timing, network, fixture races, or external systems. Proper policy:
 
-1. Lưu **test case/stack trace/duration** trong CI.
-2. Tái hiện với seed và isolated fixture.
-3. Điều tra shared ports, files, timezones, parallelism và timeouts.
-4. Sửa race/teardown/readiness thực sự.
-5. Nếu cần retry giới hạn, ghi rõ số lần và flag flaky trong reports.
-6. Không tự chuyển test failed sang passed mà không có bằng chứng.
-7. Với flaky test nghiêm trọng, quarantine có deadline/owner và quality risk acceptance, không âm thầm skip mãi.
+1. Record **test case/stack trace/duration** in CI.
+2. Reproduce with the same seed and isolated fixture.
+3. Investigate shared ports, files, timezones, parallelism, and timeouts.
+4. Fix the actual race, teardown, or readiness bug.
+5. If bounded retries are needed, record retry counts and flag flakiness in reports.
+6. Never silently turn a failed test into passed without evidence.
+7. For severe flaky tests, quarantine with a deadline, owner, and explicit quality risk acceptance rather than skipping silently forever.
 
-**Không dùng `ignoreFailures` hoặc `|| true` để giấu flaky tests.** Có thể chạy tách `integrationTest` theo nightly nếu policy chấp nhận, nhưng PR branch protection phải phản ánh chính xác những gì đã kiểm tra.
+**Never use `ignoreFailures` or `|| true` to hide flaky tests.** A slow `integrationTest` suite may run nightly if policy allows, but PR branch protection must accurately reflect what was actually verified.
 
-## 17. Test caching, up-to-date và JaCoCo execution data
+## 17. Test Caching, Up-to-Date, and JaCoCo Execution Data
 
-Gradle có các trạng thái:
+Gradle task states:
 
-| Trạng thái | Ý nghĩa | Lưu ý QA |
+| Status | Meaning | QA note |
 | --- | --- | --- |
-| `EXECUTED` | Test task actions thực thi | Có runtime evidence cho invocation |
-| `UP-TO-DATE` | Inputs/outputs history hợp lệ; không cần thực thi lại | Không có nghĩa “tests chạy lại lần này” |
-| `FROM-CACHE` | Restored task outputs từ build cache nếu cacheable/được cấu hình | Không tự là chứng cứ test chạy trên runner hiện tại |
-| `NO-SOURCE` | Không có test classes hợp lệ | Với integration suite bắt buộc: cần điều tra |
-| `FAILED` | Execution/assertions/process lỗi | Phải chặn gate |
-| `SKIPPED` | Logic/framework bỏ qua task/test | Cần phân biệt skip hợp lệ và gate bị vô hiệu hóa |
+| `EXECUTED` | Test task actions executed | Runtime evidence exists for this invocation |
+| `UP-TO-DATE` | Inputs/outputs history valid; no need to re-run | Does not mean “tests ran again just now” |
+| `FROM-CACHE` | Task outputs restored from build cache if cacheable/configured | Not proof tests ran on this runner |
+| `NO-SOURCE` | No valid test classes found | For a mandatory integration suite: investigate |
+| `FAILED` | Execution/assertions/process failed | Must block the gate |
+| `SKIPPED` | Logic/flags skipped the task/test | Distinguish valid skips from disabled gates |
 
-`./gradlew clean check` thường xóa build outputs trước khi chạy; tuy nhiên nếu build cache bật, một số task vẫn có thể `FROM-CACHE`. Nếu chính sách cần **thực thi tests trên từng PR** thay vì reuse outputs, xem test caching/up-to-date settings và runner policy rõ; có thể dùng `--rerun-tasks --no-build-cache` khi cần điều tra. Không nhất thiết áp nó cho mọi build, vì sẽ giảm incremental performance.
+`./gradlew clean check` deletes build outputs before running; however, with build cache enabled, tasks can still be `FROM-CACHE`. If policy requires **running tests on every PR** rather than reusing outputs, configure test caching/up-to-date settings and runner policies explicitly; use `--rerun-tasks --no-build-cache` when investigating. Do not enable those flags on every build unnecessarily, as doing so hurts incremental performance.
 
-### Vì sao không đưa JaCoCo .exec vào Git?
+### Why not commit JaCoCo `.exec` to Git?
 
-`.exec` là binary execution data gắn với class files/instrumentation cụ thể. Nó nên được tạo lại từ build có cùng class bytecode; không commit vào source, không trộn .exec của các versions/classpaths khác rồi coi tỷ lệ coverage đúng. CI có thể lưu file này như diagnostic artifact nếu cần, nhưng report XML/HTML là hình thức tiêu thụ thông thường.
+`.exec` is binary execution data tied to specific class files/instrumentation. It should be regenerated during a build with matching class bytecode; never commit it to source or mix `.exec` files across versions/classpaths expecting valid coverage percentages. CI can store it as a diagnostic artifact if needed, while XML/HTML reports are the standard consumption format.
 
-## 18. CI có nhiều module: báo cáo và task paths
+## 18. Multi-Module CI: Reports and Task Paths
 
-Với multi-project:
+In a multi-project build:
 
 ```text
 :
@@ -1209,23 +1209,23 @@ Với multi-project:
 └── :web
 ```
 
-Mỗi module có thể có `test`/`integrationTest` riêng. Khi gọi `./gradlew check` từ root, bạn phải bảo đảm các modules áp dụng convention plugin phù hợp để `check` của chúng phụ thuộc integration tests/coverage gates.
+Each module may have its own `test`/`integrationTest`. When invoking `./gradlew check` from root, ensure modules apply the appropriate convention plugin so their `check` tasks depend on integration tests and coverage gates.
 
-Các câu hỏi bắt buộc:
+Required checks:
 
-- `:core:integrationTest` có tồn tại và chạy đúng source set?
-- `:service:integrationTest` có dùng database fixture riêng?
-- Các report paths có tên module để tránh upload collision?
-- Coverage aggregation tính tổng có bỏ sót module nào?
-- Test suite names/attributes có nhất quán giữa subprojects?
-- Gradle `--parallel` có làm DB/port fixtures đụng nhau?
-- CI upstream artifact/matrix đã được lưu với identity riêng?
+- Does `:core:integrationTest` exist and run the right source set?
+- Does `:service:integrationTest` use an isolated database fixture?
+- Do report paths include module names to avoid upload collisions?
+- Does coverage aggregation cover every module without omissions?
+- Are test suite names/attributes consistent across subprojects?
+- Does Gradle `--parallel` cause DB/port fixture collisions?
+- Are upstream CI/matrix artifacts stored with distinct identities?
 
-Gradle cung cấp **Test Report Aggregation plugin** và **JaCoCo Report Aggregation plugin** cho multi-project; chúng tương tác với JVM Test Suite variants, và coverage aggregation theo **suite name** không tự đồng nghĩa gom unit + integration suites thành một report chung. Phải đọc docs đúng Gradle version và model khi áp dụng.
+Gradle offers the **Test Report Aggregation plugin** and **JaCoCo Report Aggregation plugin** for multi-project builds; they interact with JVM Test Suite variants, and aggregating coverage by **suite name** does not automatically merge unit + integration suites into one combined report. Read the docs for your exact Gradle version and model before adopting them.
 
-### Paths trên multi-project
+### Paths on multi-project builds
 
-Không upload chỉ root `build/reports` nếu tests chạy dưới `service/build` và `core/build`. CI nên dùng patterns có scope rõ:
+Do not upload only root `build/reports` if tests execute under `service/build` and `core/build`. CI should use scoped patterns:
 
 ```text
 core/build/test-results/**/*
@@ -1234,73 +1234,73 @@ service/build/test-results/**/*
 service/build/reports/tests/**/*
 ```
 
-Không đưa những patterns vào lab single-project nếu directory không tồn tại; trong ứng dụng thực, cấu hình uploader theo module layout.
+Do not put those patterns into a single-project lab where those directories do not exist; in real apps, match uploader patterns to module layout.
 
-## 19. Quality gates ngoài tests và coverage
+## 19. Quality Gates Beyond Tests and Coverage
 
-“Quality gate” trong production thường là nhiều gates bổ sung:
+“Quality gate” in production usually encompasses several additional gates:
 
-| Gate | Ví dụ | Được chứng minh bởi |
+| Gate | Example | Proven by |
 | --- | --- | --- |
-| Compile | Java 17 target/build không lỗi | `compileJava`, toolchain |
-| Unit | Logic đúng với unit cases | `test`, JUnit XML |
-| Integration | Các components phối hợp đúng | `integrationTest`, JUnit XML/HTML |
-| Coverage | Minimum LINE/BRANCH theo policy | `JacocoCoverageVerification` |
-| Static analysis | Checkstyle, SpotBugs, PMD | Plugin tasks/rules/report |
-| Dependency supply chain | CVE/license/signature/lockfile | Security scanner và dependency verification |
+| Compile | Java 17 target/build error-free | `compileJava`, toolchain |
+| Unit | Logic matches unit cases | `test`, JUnit XML |
+| Integration | Components collaborate properly | `integrationTest`, JUnit XML/HTML |
+| Coverage | Minimum LINE/BRANCH per policy | `JacocoCoverageVerification` |
+| Static analysis | Checkstyle, SpotBugs, PMD | Plugin tasks/rules/reports |
+| Dependency supply chain | CVEs/licenses/signatures/lockfiles | Security scanner and dependency verification |
 | Formatting/lint | Style conventions | Formatter/linter CI task |
-| API compatibility | Public ABI của release không bị break ngoài ý muốn | ABI tools + consumer tests |
-| Performance | P95/budget được duyệt | Performance suite có môi trường ổn định |
-| Secret scanning | Không commit credentials | Secret scanner |
-| Artifact integrity | Build đúng file và digest | SHA-256/signature/attestation |
+| API compatibility | Release public ABI not broken unintentionally | ABI tools + consumer tests |
+| Performance | Approved P95/budget | Performance suite in stable environment |
+| Secret scanning | No committed credentials | Secret scanner |
+| Artifact integrity | Right binary and digest | SHA-256/signature/attestation |
 
-**Không thêm một plugin `checkstyle` chỉ để hiện tên gate**: nếu thêm vào build cần cả config, version, enforcement và report paths đúng. Lab cố ý chỉ dùng core Gradle/JUnit/JaCoCo để có thể chạy đầy đủ.
+**Do not add a `checkstyle` plugin just for show**: adding one requires proper rules config, version pinning, enforcement, and report paths. The lab deliberately uses only core Gradle/JUnit/JaCoCo so it runs end-to-end as-is.
 
-### Đừng dùng coverage làm security gate duy nhất
+### Do not use coverage as the sole security gate
 
-Coverage cao không chứng minh không có SQL injection, unsafe deserialization hoặc secrets leakage. Security checks và code review là các kiểm chứng độc lập. CI quality gate nên fail khi một gate bắt buộc không đạt, không lấy điểm số gate này bù gate khác trừ khi policy định rõ.
+High coverage does not prove the absence of SQL injection, unsafe deserialization, or secret leakage. Security checks and code review are independent verifications. CI quality gates should fail whenever any mandatory gate fails, without letting one metric compensate for another unless policy explicitly defines it.
 
-## 20. Quản trị reports: retention và thông tin nhạy cảm
+## 20. Report Governance: Retention and Sensitive Information
 
-- **JUnit XML** có thể chứa assertion messages, exception stacktraces, tên class và đôi khi stdout.
-- **HTML test reports** có thể lộ test input hoặc đường dẫn nội bộ.
-- **JaCoCo HTML** nêu source code lines/coverage, có thể là thông tin nội bộ.
-- **CI artifact retention** cần đủ cho debug/audit nhưng không quá dài cho dữ liệu nhạy cảm.
-- Hạn chế người có quyền download reports theo repository/project permissions.
-- Không upload `gradle.properties` user-level, keystore, tokens, credential dumps hoặc nguyên `~/.gradle`.
-- Khi dùng remote build scans, kiểm data collection/redaction/consent policy.
-- Build logs và report artifacts có thể ở hai stores khác nhau; policy phải bao phủ cả hai.
-- Với compliance cần lưu kết quả lâu dài, promote approved evidence vào storage phù hợp, không phụ thuộc hoàn toàn vào CI artifact đã hết hạn.
+- **JUnit XML** can contain assertion messages, exception stacktraces, class names, and sometimes stdout.
+- **HTML test reports** can expose test inputs or internal paths.
+- **JaCoCo HTML** reveals source lines/coverage, which may be proprietary information.
+- **CI artifact retention** should be long enough for debugging/auditing yet short enough to limit exposure of sensitive data.
+- Restrict who can download reports via repository/project permissions.
+- Never upload user-level `gradle.properties`, keystores, tokens, credential dumps, or all of `~/.gradle`.
+- When using remote build scans, enforce data collection/redaction/consent policies.
+- Build logs and report artifacts may live in different stores; policies must cover both.
+- For compliance needing long-term records, promote approved evidence into durable storage rather than relying on expiring CI artifacts.
 
-**Cache tăng tốc khác report artifact.** `gradle/actions/setup-gradle` hoặc GitLab `cache` có thể restore dependencies/build artifacts để nhanh hơn; `upload-artifact`/`artifacts:reports` giữ evidence của một run. Không dùng cache eviction như reporting retention policy.
+**Speed caches differ from report artifacts.** `gradle/actions/setup-gradle` or GitLab `cache` restores dependencies/build outputs for speed; `upload-artifact`/`artifacts:reports` preserves run evidence. Do not confuse cache eviction with report retention policies.
 
-## 21. Lỗi thường gặp và cách chẩn đoán
+## 21. Common Errors and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible cause | Check |
 | --- | --- | --- |
-| `integrationTest NO-SOURCE` | Thiếu `src/integrationTest/java` hoặc `testClassesDirs` sai | Xem sourceSets/task classpath |
-| Integration tests không chạy khi `check` | Quên `check.dependsOn` | `./gradlew check --dry-run` và task graph |
-| `ClassNotFoundException` JUnit engine | Runtime classpath thiếu launcher/Jupiter | Kiểm `integrationTestRuntimeClasspath` |
-| Compile integration tests không import được production class | Thiếu `main.output` trên compileClasspath | Xem sourceSet configuration |
-| JUnit annotations nhưng 0 tests | `useJUnitPlatform()`/engine/scanning sai | `--info`, compiled test classes |
-| `test` chạy integration tests nhầm suite | Đặt integration source dưới `src/test` | Tách directory/source set |
-| JUnit XML có nhưng JaCoCo report thiếu | Report task chưa chạy hoặc data files trống | `combinedCoverageReport` deps/.exec |
-| Coverage chỉ tính unit tests | Chỉ dùng default `jacocoTestReport` | Gom `test` + `integrationTest` executionData |
-| `executionData(TaskCollection)` mutation error | Gọi sai trong tasks.register | Dùng `configureEach` lấy .exec |
-| JaCoCo verify 0% | Test process không instrument hoặc class dirs sai | Check `build/jacoco/*.exec`, classDirs |
-| Test pass nhưng `check` fail | Coverage threshold không đạt | JaCoCo verification output |
-| Report upload không chạy khi test failed | Thiếu `if: always()`/`when: always` | Chỉnh CI step policy |
-| CI xanh giả | `|| true`/`ignoreFailures`/`allow_failure` | Loại lỗi che status |
-| Test fail ngẫu nhiên trên CI | Shared file/port, timing, timezone | `@TempDir`, readiness, isolation |
-| CI không có Java 17 | Toolchain/bootstrap sai | Setup Java and Wrapper |
-| Report path sai | Customized buildDirectory/reports output | Inspect task report destination |
-| Reports hết hạn trước review | Retention thấp | Set artifact retention theo policy |
-| Cache restore kéo secrets | User Home được cache quá rộng | Exclude global config/credentials |
-| CI report XML parser fail | Wrong format/paths | Dùng JUnit XML chứ không phải JaCoCo XML |
-| Test quá chậm | Database startup/download mỗi test | Lifecycle fixtures, reuse trong trust boundary |
-| Không kết nối Docker ở CI | Testcontainers runner thiếu daemon | Cấp approved container runtime hoặc chọn fixture khác |
+| `integrationTest NO-SOURCE` | Missing `src/integrationTest/java` or wrong `testClassesDirs` | Inspect sourceSets/task classpath |
+| Integration tests skipped on `check` | Forgot `check.dependsOn` | `./gradlew check --dry-run` and task graph |
+| `ClassNotFoundException` JUnit engine | Runtime classpath missing launcher/Jupiter | Check `integrationTestRuntimeClasspath` |
+| Integration tests fail to compile against production class | Missing `main.output` on compileClasspath | Check sourceSet configuration |
+| JUnit annotations present yet 0 tests | Wrong `useJUnitPlatform()`/engine/scanning | `--info`, compiled test classes |
+| `test` runs integration tests by mistake | Integration source placed under `src/test` | Separate directory/source set |
+| JUnit XML present yet JaCoCo report missing | Report task didn't run or empty execution data | `combinedCoverageReport` deps/`.exec` |
+| Coverage counts unit tests only | Using default `jacocoTestReport` only | Aggregate `test` + `integrationTest` executionData |
+| `executionData(TaskCollection)` mutation error | Called wrongly inside `tasks.register` | Use `configureEach` to collect `.exec` |
+| JaCoCo verify reports 0% | Test process not instrumented or wrong class dirs | Check `build/jacoco/*.exec`, `classDirs` |
+| Tests pass yet `check` fails | Coverage threshold not met | JaCoCo verification output |
+| Report upload skipped when tests fail | Missing `if: always()`/`when: always` | Fix CI step policy |
+| False-green CI | `|| true`/`ignoreFailures`/`allow_failure` | Remove status-hiding constructs |
+| Random test failures on CI | Shared files/ports, timing, timezone | `@TempDir`, readiness, isolation |
+| CI lacks Java 17 | Wrong toolchain/bootstrap | Setup Java and Wrapper |
+| Wrong report path | Customized `buildDirectory`/report output | Inspect task report destination |
+| Reports expire before review | Retention too short | Set artifact retention per policy |
+| Cache restore pulls secrets | User Home cached too broadly | Exclude global config/credentials |
+| CI XML report parser fails | Wrong format/paths | Pass JUnit XML, not JaCoCo XML |
+| Tests too slow | DB startup/download per test | Fixture lifecycle, reuse within trust boundary |
+| Cannot connect to Docker on CI | Testcontainers runner lacks daemon | Provision approved container runtime or pick another fixture |
 
-### Lệnh điều tra hữu ích
+### Useful investigation commands
 
 ```bash
 ./gradlew tasks --all
@@ -1311,22 +1311,22 @@ Coverage cao không chứng minh không có SQL injection, unsafe deserializatio
   --configuration integrationTestRuntimeClasspath
 ```
 
-`--dry-run` cho xem task execution plan, **không chứng minh tests đã được chạy và pass**. `dependencies`/`dependencyInsight` giải thích classpath/version, không thay JUnit reports.
+`--dry-run` prints the task execution plan; it **does not prove tests ran and passed**. `dependencies`/`dependencyInsight` explain classpaths/versions; they do not replace JUnit reports.
 
-## 22. Runbook xử lý quality gate thất bại
+## 22. Runbook for Handling a Failed Quality Gate
 
-1. **Xác định task fail**: `compileIntegrationTestJava`, `test`, `integrationTest`, `combinedCoverageVerification` hay report upload.
-2. **Bảo toàn evidence**: JUnit XML/HTML, CI logs đã redacted, JaCoCo reports nếu sinh được.
-3. **Tái hiện hẹp**: `./gradlew integrationTest --tests 'demo.ci.FileReportIntegrationTest'` hoặc tên test method phù hợp.
-4. **Kiểm fixture**: temp paths, state tồn dư, file permissions, locale/timezone, JDK.
-5. **Kiểm dependency/runtime classpath**: JUnit launcher và thư viện kết nối nếu có.
-6. **Kiểm coverage**: report có nhận cả test.exec và integrationTest.exec không; threshold/counter/value đúng?
-7. **Không hạ threshold để né bug** nếu chưa có change review; không thêm `ignoreFailures`.
-8. **Kiểm CI status**: failure của Gradle command phải làm job fail dù reports upload thành công.
-9. **Sửa đúng nguyên nhân**, rồi chạy lại `clean check` và so reports.
-10. **Ghi nhận gate change**: nếu policy phải sửa, giải thích rationale, owner và expected impact.
+1. **Identify the failing task**: `compileIntegrationTestJava`, `test`, `integrationTest`, `combinedCoverageVerification`, or report upload.
+2. **Preserve evidence**: JUnit XML/HTML, redacted CI logs, JaCoCo reports if generated.
+3. **Reproduce narrowly**: `./gradlew integrationTest --tests 'demo.ci.FileReportIntegrationTest'` or specific test method name.
+4. **Inspect fixture**: temp paths, leftover state, file permissions, locale/timezone, JDK.
+5. **Inspect dependency/runtime classpath**: JUnit launcher and connector libraries if any.
+6. **Inspect coverage**: did the report receive both `test.exec` and `integrationTest.exec`; are threshold/counter/value right?
+7. **Never lower thresholds to bypass a bug** without change review; never add `ignoreFailures`.
+8. **Verify CI status**: a failing Gradle command must fail the job even if report upload succeeds.
+9. **Fix the root cause**, then re-run `clean check` and compare reports.
+10. **Document gate changes**: if policy must change, document rationale, owner, and expected impact.
 
-### Debug test cụ thể
+### Debugging a specific test
 
 ```bash
 ./gradlew integrationTest \
@@ -1334,200 +1334,200 @@ Coverage cao không chứng minh không có SQL injection, unsafe deserializatio
   --console=plain --info
 ```
 
-Câu lệnh filter chỉ chạy một test; coverage từ lần chạy đó **không đại diện** toàn suite. Không chấp nhận threshold report từ subset như một release quality gate cho toàn project.
+A filtered command runs only one test; coverage from that run **is not representative** of the whole suite. Never accept a subset threshold report as a project-wide release quality gate.
 
-## 23. Quy trình vận hành cho team và CI
+## 23. Operational Workflow for Teams and CI
 
-Một policy có thể áp dụng:
+A practical policy can enforce:
 
-**Trên local:**
+**Locally:**
 
-- `./gradlew test` khi thay business logic nhỏ.
-- `./gradlew integrationTest` khi thay I/O, adapters, persistence, HTTP contracts.
-- `./gradlew check` trước push/PR review.
-- Không coi `UP-TO-DATE` hay `NO-SOURCE` là bằng chứng test mới đã chạy.
-- Khi nghi stale state, dùng `clean` hoặc targeted `--rerun-tasks` để xác minh.
+- `./gradlew test` when changing small business logic.
+- `./gradlew integrationTest` when changing I/O, adapters, persistence, or HTTP contracts.
+- `./gradlew check` before pushing or requesting PR review.
+- Never treat `UP-TO-DATE` or `NO-SOURCE` as proof that new tests executed.
+- When suspecting stale state, use `clean` or targeted `--rerun-tasks` to verify.
 
-**Trên pull request:**
+**On pull requests:**
 
-- Required CI job chạy `clean check` hoặc tập checks tương đương đã được review.
-- Lưu JUnit XML/HTML và coverage evidence.
-- Thực thi integration tests với fixture độc lập, không dùng production endpoints.
-- Không cung cấp publishing secrets cho untrusted fork PR.
-- Không cho phép merge khi required job failed.
-- Nếu suite cực chậm, quy định rõ suite nào là required PR gate và suite nào chạy nightly.
+- Required CI job runs `clean check` or an equivalent reviewed verification set.
+- Archive JUnit XML/HTML and coverage evidence.
+- Execute integration tests with isolated fixtures, never hitting production endpoints.
+- Never expose publishing secrets to untrusted fork PRs.
+- Block merging whenever required jobs fail.
+- If a suite is extremely slow, explicitly define which suites are required PR gates and which run nightly.
 
-**Trên main/release:**
+**On main/releases:**
 
-- Cân nhắc chạy bộ integration/security sâu hơn, nhiều JDK/OS/DB versions.
-- Lưu report/artifact/provenance theo retention phù hợp.
-- Chỉ promote đúng binary đã qua quality gates.
-- Có rollback và kiểm tra compatibility với consumers.
-- Theo dõi flaky tests, duration trend, coverage trend và CI artifact health.
+- Consider running deeper integration/security suites across supported JDK/OS/DB versions.
+- Retain reports/artifacts/provenance per retention policy.
+- Promote only the exact binary that passed quality gates.
+- Maintain rollback capability and consumer compatibility tests.
+- Monitor flaky tests, duration trends, coverage trends, and CI artifact health.
 
-## 24. Kiểm tra acceptance của bài thực hành
+## 24. Practice Acceptance Verification
 
-Trước khi đánh dấu bài lab đã đạt, xác nhận:
+Before marking the lab complete, confirm:
 
-- [ ] `./gradlew --version` báo Wrapper 8.10.2 và môi trường Java phù hợp.
-- [ ] `./gradlew test` chạy **3** methods của `CsvTotalsTest` qua JUnit Platform, không `NO-SOURCE`.
-- [ ] `./gradlew integrationTest` chạy **4** methods của `FileReportIntegrationTest`.
-- [ ] `./gradlew clean check` chạy cả hai suites và `combinedCoverageVerification`.
-- [ ] JaCoCo report có `CsvTotals`, `FileReport` và `Main`, không chỉ test classes.
-- [ ] JaCoCo XML/HTML thực sự có trên disk sau run thành công.
-- [ ] Threshold LINE COVEREDRATIO tối thiểu `0.80` được thực thi.
-- [ ] `build/test-results/test` và `build/test-results/integrationTest` có JUnit XML.
-- [ ] `build/reports/tests/test/index.html` và `integrationTest/index.html` mở được.
-- [ ] Java app độc lập in `REPORT_OK` và file kết quả chứa `TOTAL=60`.
-- [ ] Một intentional failing assertion làm `integrationTest` và `check` fail.
-- [ ] CI report upload được gọi sau failure, trong phạm vi artifacts có thật.
-- [ ] Không có `|| true`, `allow_failure: true` hoặc `ignoreFailures=true` che kết quả.
-- [ ] CI artifact paths/retention phù hợp và không lộ secrets.
-- [ ] Java 17/toolchain/Wrapper/dependency versions được pin theo policy.
+- [ ] `./gradlew --version` reports Wrapper 8.10.2 and a compatible Java environment.
+- [ ] `./gradlew test` runs **3** methods of `CsvTotalsTest` via JUnit Platform, not `NO-SOURCE`.
+- [ ] `./gradlew integrationTest` runs **4** methods of `FileReportIntegrationTest`.
+- [ ] `./gradlew clean check` runs both suites and `combinedCoverageVerification`.
+- [ ] JaCoCo report includes `CsvTotals`, `FileReport`, and `Main`, not only test classes.
+- [ ] JaCoCo XML/HTML exist on disk after a successful run.
+- [ ] Minimum LINE `COVEREDRATIO` threshold of `0.80` is enforced.
+- [ ] `build/test-results/test` and `build/test-results/integrationTest` contain JUnit XMLs.
+- [ ] `build/reports/tests/test/index.html` and `integrationTest/index.html` open properly.
+- [ ] Standalone Java app prints `REPORT_OK` and output file contains `TOTAL=60`.
+- [ ] An intentional failing assertion causes `integrationTest` and `check` to fail.
+- [ ] CI report upload is invoked on failure for existing artifacts.
+- [ ] No `|| true`, `allow_failure: true`, or `ignoreFailures=true` masks outcomes.
+- [ ] CI artifact paths/retention are appropriate and expose no secrets.
+- [ ] Java 17/toolchain/Wrapper/dependency versions are pinned per policy.
 
-## 25. Bài tập tự kiểm tra có đáp án
+## 25. Self-Check Exercises with Answers
 
-**Câu 1.** `test` và `integrationTest` khác nhau ở điểm gì?
+**Q1.** How do `test` and `integrationTest` differ?
 
-**Đáp án:** `test` có sẵn với Java plugin và dùng `src/test`; `integrationTest` trong lab là custom Test task đọc source set riêng `src/integrationTest`.
+**Answer:** `test` is provided out of the box by the Java plugin and uses `src/test`; `integrationTest` in the lab is a custom `Test` task reading its own `src/integrationTest` source set.
 
-**Câu 2.** Tạo `src/integrationTest/java` có khiến Gradle tự chạy tests không?
+**Q2.** Does creating `src/integrationTest/java` make Gradle run those tests automatically?
 
-**Đáp án:** Không. Cần SourceSet, classpaths, task Test và lifecycle wiring.
+**Answer:** No. You need a `SourceSet`, classpaths, a `Test` task, and lifecycle wiring.
 
-**Câu 3.** Hai thuộc tính tối thiểu của custom Test task để tìm/thi hành tests?
+**Q3.** What are the two minimum properties on a custom `Test` task to find and run tests?
 
-**Đáp án:** `testClassesDirs` và `classpath`.
+**Answer:** `testClassesDirs` and `classpath`.
 
-**Câu 4.** `shouldRunAfter(test)` có tự đưa `test` vào graph khi chỉ gọi `integrationTest` không?
+**Q4.** Does `shouldRunAfter(test)` pull `test` into the graph when only `integrationTest` is invoked?
 
-**Đáp án:** Không. Nó chỉ định ưu tiên thứ tự khi cả hai tasks được schedule.
+**Answer:** No. It only expresses ordering preference when both tasks are scheduled.
 
-**Câu 5.** `check.dependsOn(integrationTest)` có tác dụng gì?
+**Q5.** What does `check.dependsOn(integrationTest)` do?
 
-**Đáp án:** Bắt buộc integration tests tham gia `check` lifecycle khi được yêu cầu.
+**Answer:** It requires integration tests to participate in the `check` lifecycle whenever `check` is requested.
 
-**Câu 6.** Lab sử dụng Java version nào?
+**Q6.** Which Java version does the lab use?
 
-**Đáp án:** Java 17, Gradle Wrapper 8.10.2.
+**Answer:** Java 17, Gradle Wrapper 8.10.2.
 
-**Câu 7.** Lab có cần Docker hay external database không?
+**Q7.** Does the lab require Docker or an external database?
 
-**Đáp án:** Không. Dùng JUnit `@TempDir`, filesystem và các Java classes thật.
+**Answer:** No. It uses JUnit `@TempDir`, the filesystem, and real Java classes.
 
-**Câu 8.** `CsvTotals.sum("10,20,30")` bằng bao nhiêu?
+**Q8.** What does `CsvTotals.sum("10,20,30")` return?
 
-**Đáp án:** `60L`.
+**Answer:** `60L`.
 
-**Câu 9.** Program stdout sau khi file được xử lý thành công?
+**Q9.** What is the program stdout after a file is processed successfully?
 
-**Đáp án:**
+**Answer:**
 
 ```text
 REPORT_OK
 ```
 
-**Câu 10.** Nội dung `summary.txt` là gì?
+**Q10.** What is the content of `summary.txt`?
 
-**Đáp án:** `TOTAL=60` kèm một byte LF cuối dòng.
+**Answer:** `TOTAL=60` with a trailing LF byte.
 
-**Câu 11.** `@TempDir` giúp gì?
+**Q11.** What does `@TempDir` provide?
 
-**Đáp án:** JUnit quản lý directory tạm riêng cho fixture, giảm xung đột shared paths và hỗ trợ cleanup.
+**Answer:** JUnit manages an isolated temporary directory per fixture, reducing shared-path collisions and assisting cleanup.
 
-**Câu 12.** Unit tests trong lab có bao nhiêu `@Test` methods?
+**Q12.** How many `@Test` methods are in the lab's unit tests?
 
-**Đáp án:** 3 methods: success, blank/null và malformed number.
+**Answer:** 3 methods: success, blank/null, and malformed number.
 
-**Câu 13.** Integration tests có bao nhiêu `@Test` methods?
+**Q13.** How many `@Test` methods are in the integration tests?
 
-**Đáp án:** 4 methods: full entry point success, missing file, malformed content và invalid CLI args.
+**Answer:** 4 methods: full entry point success, missing file, malformed content, and invalid CLI args.
 
-**Câu 14.** JUnit `assertThrows` làm gì?
+**Q14.** What does JUnit `assertThrows` do?
 
-**Đáp án:** Pass nếu executable ném đúng loại exception; nếu không ném hoặc khác loại thì test fail.
+**Answer:** Passes if the executable throws the expected exception type; fails if nothing is thrown or a different type is thrown.
 
-**Câu 15.** Vì sao `jacocoTestReport` mặc định không đủ cho bài?
+**Q15.** Why is the default `jacocoTestReport` insufficient for this lesson?
 
-**Đáp án:** Nó gắn với built-in `test` suite, không tự gom execution data từ custom `integrationTest`.
+**Answer:** It is tied to the built-in `test` suite and does not collect execution data from custom `integrationTest`.
 
-**Câu 16.** Vì sao cần `coverageFiles` và `testTasks.configureEach`?
+**Q16.** Why are `coverageFiles` and `testTasks.configureEach` needed?
 
-**Đáp án:** Để thu JaCoCo destination files của mọi Test task mà không gọi `executionData(TaskCollection)` sai ngữ cảnh trong lazy task registration.
+**Answer:** To gather JaCoCo destination files across all `Test` tasks without invalidly calling `executionData(TaskCollection)` inside lazy task registration.
 
-**Câu 17.** Threshold `LINE COVEREDRATIO=0.80` có nghĩa gì?
+**Q17.** What does `LINE COVEREDRATIO=0.80` mean?
 
-**Đáp án:** Production code lines được JaCoCo đánh dấu covered phải đạt tối thiểu 80% theo phạm vi reporting.
+**Answer:** Production code lines marked covered by JaCoCo must reach at least 80% within the reporting scope.
 
-**Câu 18.** Coverage 100% có chứng minh không có bug?
+**Q18.** Does 100% coverage prove there are no bugs?
 
-**Đáp án:** Không. Coverage là tín hiệu thực thi code, không kiểm đầy đủ behavior/security.
+**Answer:** No. Coverage signals code execution, not complete behavior or security verification.
 
-**Câu 19.** Test fail nhưng coverage tốt thì quality gate pass không?
+**Q19.** If a test fails while coverage is good, does the quality gate pass?
 
-**Đáp án:** Không. Test failure là gate độc lập.
+**Answer:** No. Test failure is an independent blocking gate.
 
-**Câu 20.** Coverage fail nhưng tests pass thì `check` có pass không?
+**Q20.** If coverage fails while tests pass, does `check` pass?
 
-**Đáp án:** Không, nếu verification task là dependency của `check`.
+**Answer:** No, if the verification task is a dependency of `check`.
 
-**Câu 21.** `--continue` có làm Gradle trả exit 0 khi test fail không?
+**Q21.** Does `--continue` make Gradle exit 0 when a test fails?
 
-**Đáp án:** Không. Nó tiếp tục những tasks còn khả thi nhưng build cuối vẫn fail.
+**Answer:** No. It runs remaining viable tasks, yet the final build still fails.
 
-**Câu 22.** `--continue` có bảo đảm combinedCoverageReport sinh khi Test task đã fail không?
+**Q22.** Does `--continue` guarantee `combinedCoverageReport` is produced when a `Test` task fails?
 
-**Đáp án:** Không. Downstream task có failed dependency vẫn có thể skip.
+**Answer:** No. Downstream tasks depending on a failed task may still be skipped.
 
-**Câu 23.** File nào GitHub Actions upload để CI hiển thị test evidence?
+**Q23.** Which files does GitHub Actions upload so CI displays test evidence?
 
-**Đáp án:** JUnit XML dưới `build/test-results/test`, `build/test-results/integrationTest`, cùng HTML/JaCoCo reports tương ứng.
+**Answer:** JUnit XML under `build/test-results/test` and `build/test-results/integrationTest`, plus corresponding HTML/JaCoCo reports.
 
-**Câu 24.** `if: always()` trong GitHub Actions có biến failed job thành green không?
+**Q24.** Does `if: always()` in GitHub Actions turn a failed job green?
 
-**Đáp án:** Không. Nó chỉ cho upload step cố chạy sau failure, không xóa lỗi của verification.
+**Answer:** No. It only tells the upload step to attempt running after failure, without clearing verification errors.
 
-**Câu 25.** GitLab `artifacts:reports:junit` dùng cho file nào?
+**Q25.** Which file type does GitLab `artifacts:reports:junit` accept?
 
-**Đáp án:** JUnit XML, không phải JaCoCo HTML hoặc binary .exec.
+**Answer:** JUnit XML, not JaCoCo HTML or binary `.exec`.
 
-**Câu 26.** Vì sao không dùng `ignoreFailures=true` cho required test gate?
+**Q26.** Why shouldn't `ignoreFailures=true` be used on a required test gate?
 
-**Đáp án:** Nó có thể biến failed tests thành task success, gây CI green giả.
+**Answer:** It can mark failed tests as a successful task, creating a false-green CI pipeline.
 
-**Câu 27.** `integrationTest NO-SOURCE` có phải pass không?
+**Q27.** Is `integrationTest NO-SOURCE` a pass?
 
-**Đáp án:** Không đủ bằng chứng; suite bắt buộc cần có tests thực sự được discover/chạy.
+**Answer:** Not sufficient evidence; mandatory suites must actually discover and run tests.
 
-**Câu 28.** Khi test fail trước khi combined report chạy, CI còn có thể lưu gì?
+**Q28.** When tests fail before the combined report runs, what can CI still preserve?
 
-**Đáp án:** JUnit XML/HTML do Test task đã chạy tạo; JaCoCo report tổng hợp có thể chưa có.
+**Answer:** JUnit XML/HTML generated by the executed `Test` task; the combined JaCoCo report may be absent.
 
-**Câu 29.** JaCoCo XML và JUnit XML khác nhau thế nào?
+**Q29.** How do JaCoCo XML and JUnit XML differ?
 
-**Đáp án:** JaCoCo XML biểu diễn coverage metrics; JUnit XML biểu diễn suites/cases/pass/fail/time.
+**Answer:** JaCoCo XML represents coverage metrics; JUnit XML represents suites/cases/pass/fail/time.
 
-**Câu 30.** Quy tắc một câu của integration test gate trên CI?
+**Q30.** What is the one-sentence rule for an integration test gate on CI?
 
-**Đáp án:** **Tách đúng suite, nối vào check, fail thật khi sai và luôn giữ evidence có thể truy xuất từ pipeline.**
+**Answer:** **Separate the suite cleanly, wire it into `check`, fail genuinely on errors, and always retain retrievable pipeline evidence.**
 
-## 26. Nguồn tham khảo chính thức
+## 26. Official Reference Sources
 
 - [Gradle — Testing in Java & JVM projects](https://docs.gradle.org/current/userguide/java_testing.html): `Test` task, source sets, integration test classpaths, ordering, JUnit reports.
-- [Gradle — The JVM Test Suite Plugin](https://docs.gradle.org/current/userguide/jvm_test_suite_plugin.html): `testing.suites`, integration suite modeling và incubating APIs.
-- [Gradle — The JaCoCo Plugin](https://docs.gradle.org/current/userguide/jacoco_plugin.html): test.exec, report/verification, aggregation across test suites với `configureEach`.
-- [Gradle — The Test Report Aggregation Plugin](https://docs.gradle.org/current/userguide/test_report_aggregation_plugin.html): multi-project test aggregation và suites.
-- [Gradle — JaCoCo Report Aggregation Plugin](https://docs.gradle.org/current/userguide/jacoco_report_aggregation_plugin.html): multi-project coverage theo suite.
+- [Gradle — The JVM Test Suite Plugin](https://docs.gradle.org/current/userguide/jvm_test_suite_plugin.html): `testing.suites`, integration suite modeling, and incubating APIs.
+- [Gradle — The JaCoCo Plugin](https://docs.gradle.org/current/userguide/jacoco_plugin.html): `test.exec`, reporting/verification, aggregation across test suites with `configureEach`.
+- [Gradle — The Test Report Aggregation Plugin](https://docs.gradle.org/current/userguide/test_report_aggregation_plugin.html): multi-project test aggregation and suites.
+- [Gradle — JaCoCo Report Aggregation Plugin](https://docs.gradle.org/current/userguide/jacoco_report_aggregation_plugin.html): multi-project coverage by suite.
 - [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): `test`/`check`/`build` lifecycle tasks, configurations.
-- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): Java 17 compiler/launcher, Gradle JVM khác toolchain.
-- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): pin Gradle 8.10.2 và Wrapper integrity.
+- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): Java 17 compiler/launcher, Gradle JVM vs toolchain.
+- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): pinning Gradle 8.10.2 and Wrapper integrity.
 - [Gradle — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): `--continue`, `--tests`, `--info`, `--dry-run`, cache flags.
 - [JUnit 5 — User Guide](https://junit.org/junit5/docs/current/user-guide/): JUnit Jupiter, `@TempDir`, lifecycle, assertions.
 - [JaCoCo — Documentation](https://www.jacoco.org/jacoco/trunk/doc/): counters, coverage reports, agent behavior.
-- [GitHub — Gradle on GitHub Actions](https://docs.gradle.org/current/userguide/github-actions.html): Gradle setup action, Wrapper validation và cache.
-- [GitHub — setup-java](https://github.com/actions/setup-java): Java 17 provisioning và action caching.
-- [GitHub — upload-artifact](https://github.com/actions/upload-artifact): `if-no-files-found`, `retention-days` và immutable artifacts.
-- [GitLab — CI/CD Unit Test Reports](https://docs.gitlab.com/ci/testing/unit_test_reports/): `artifacts:reports:junit` và UI/report behavior.
-- [GitLab — Job Artifacts](https://docs.gitlab.com/ci/jobs/job_artifacts/): `artifacts:when`, `artifacts:paths` và `expire_in`.
+- [GitHub — Gradle on GitHub Actions](https://docs.gradle.org/current/userguide/github-actions.html): Gradle setup action, Wrapper validation, and cache.
+- [GitHub — setup-java](https://github.com/actions/setup-java): Java 17 provisioning and action caching.
+- [GitHub — upload-artifact](https://github.com/actions/upload-artifact): `if-no-files-found`, `retention-days`, and immutable artifacts.
+- [GitLab — CI/CD Unit Test Reports](https://docs.gitlab.com/ci/testing/unit_test_reports/): `artifacts:reports:junit` and UI/report behavior.
+- [GitLab — Job Artifacts](https://docs.gitlab.com/ci/jobs/job_artifacts/): `artifacts:when`, `artifacts:paths`, and `expire_in`.
 
-**Kết luận:** Thiết lập integration tests với Gradle cần **SourceSet + dependencies + Test task + check dependency**. JUnit `@TempDir` giúp fixture có thể tái tạo, JaCoCo combined report/verification phải thu dữ liệu từ cả unit và integration tasks, và **coverage gate phải fail thật khi dưới ngưỡng**. Trên CI, chạy `clean check` không che exit code, upload JUnit XML/HTML và coverage reports bằng cơ chế **always** khi có file, nhưng không hứa report chưa tạo sẽ tự xuất hiện. Với mỗi PR/release, giữ bằng chứng test count, pass/fail, coverage, toolchain và artifact identity theo policy thay vì chỉ nhìn “BUILD SUCCESSFUL”.
+**Conclusion:** Setting up integration tests with Gradle requires **`SourceSet` + dependencies + `Test` task + `check` dependency**. JUnit `@TempDir` keeps fixtures reproducible, JaCoCo combined reporting/verification must collect data from both unit and integration tasks, and **the coverage gate must genuinely fail below threshold**. On CI, run `clean check` without masking exit codes, upload JUnit XML/HTML and coverage reports using **`always`** when files exist, without promising ungenerated reports will magically appear. For every PR/release, retain evidence of test counts, pass/fail, coverage, toolchain, and artifact identity per policy rather than just looking at “BUILD SUCCESSFUL”.

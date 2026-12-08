@@ -1,72 +1,72 @@
-# Kiểm thử chạy qua mã nhưng không phát hiện lỗi
+# Tests That Execute Code Without Detecting Bugs
 
-Một bộ kiểm thử có thể chạy thành công, báo độ bao phủ mã cao và vẫn bỏ lọt lỗi nghiệp vụ nghiêm trọng. Lý do là **việc thực thi một dòng mã không đồng nghĩa với việc kiểm chứng dòng mã ấy cho kết quả đúng**. Kiểm thử chỉ phát hiện lỗi khi nó tạo ra tình huống làm lỗi bộc lộ, có cơ chế xác định kết quả mong đợi và khẳng định đủ mạnh để nhận ra sự sai khác.
+A test suite can pass, report high code coverage, and still let serious business defects escape. The reason is that **executing a line of code does not mean verifying that line produces the right result**. Testing only catches defects when it creates a situation that exposes the bug, has a mechanism for determining expected outcomes, and asserts strongly enough to detect discrepancies.
 
-Bài học thuộc chương **Bằng chứng kiểm thử** của **CODE_QUALITY_FUNDAMENTALS**. Mục tiêu của module là hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Trọng tâm ở đây là cách đọc bằng chứng kiểm thử một cách đúng đắn: phân biệt **mã được chạy qua** với **hành vi được kiểm chứng**, tìm những ca kiểm thử “xanh” nhưng yếu và cải thiện khả năng phát hiện hồi quy.
+This lesson belongs to the **Test Evidence** chapter of **CODE_QUALITY_FUNDAMENTALS**. The module's goal is to understand the properties that determine whether source code is **reliable, understandable, and easy to change**. The focus here is reading test evidence properly: distinguishing **executed code** from **verified behavior**, spotting weak “green” tests, and improving regression-detection capability.
 
-## 1. Một bài kiểm thử cần chứng minh điều gì?
+## 1. What does a test need to prove?
 
-Một bài kiểm thử hữu ích thường có ba phần:
+A useful test typically has three parts:
 
-1. **Arrange — Chuẩn bị:** tạo dữ liệu đầu vào, trạng thái hoặc phụ thuộc cần thiết.
-2. **Act — Thực hiện:** gọi hành vi đang kiểm chứng.
-3. **Assert — Đối chiếu:** so sánh kết quả quan sát được với điều kiện đúng đã xác định trước.
+1. **Arrange:** set up required input data, state, or dependencies.
+2. **Act:** invoke the behavior under verification.
+3. **Assert:** compare observed results against predetermined correctness criteria.
 
-Ví dụ, quy tắc nghiệp vụ là: **đơn hàng từ 500.000 VND trở lên được miễn phí vận chuyển**. Một bài test không chỉ cần gọi hàm với đơn 500.000 VND, mà còn cần xác nhận **phí trả về bằng 0 VND**.
+For example, the business rule is: **orders of 500,000 VND or more receive free shipping**. A test needs not only to call the function with a 500,000 VND order, but also to verify that the **returned fee equals 0 VND**.
 
-Nếu test chỉ gọi hàm mà không kiểm tra kết quả, nó có thể chứng minh “hàm không ném ngoại lệ trong lần chạy này”, nhưng không chứng minh hàm đã tính phí đúng.
+If the test merely calls the function without checking the outcome, it may prove “the function did not throw an exception during this run”, yet fail to prove the function calculated the fee correctly.
 
-### 1.1. Bốn câu hỏi quan trọng
+### 1.1. Four crucial questions
 
-| Câu hỏi | Nếu câu trả lời là “không” |
+| Question | If the answer is “no” |
 | --- | --- |
-| Test có **đưa mã vào tình huống liên quan đến lỗi** không? | Nhánh lỗi, điều kiện biên hoặc trạng thái cần kiểm tra có thể chưa xuất hiện |
-| Test có **quan sát được hệ quả của lỗi** không? | Lỗi có thể xảy ra nhưng không thể nhìn thấy từ điểm khẳng định |
-| Test có **biết kết quả mong đợi độc lập với mã đang thử** không? | Nó có thể so sánh hai giá trị sai giống nhau và vẫn qua |
-| Test có **thất bại khi kết quả sai** không? | Khẳng định quá yếu hoặc ngoại lệ bị nuốt có thể khiến test xanh giả |
+| Does the test **put the code into the defect-relevant situation**? | Error branches, boundary conditions, or target states may never appear |
+| Does the test **observe the consequence of the defect**? | The bug may occur yet remain invisible from the assertion point |
+| Does the test **know the expected outcome independently of the code under test**? | It may compare two identical wrong values and still pass |
+| Does the test **fail when the outcome is wrong**? | Overly weak assertions or swallowed exceptions can yield false green runs |
 
-Ba yếu tố đầu thường được gọi lần lượt là **khả năng kích hoạt**, **khả năng quan sát** và **test oracle** — cơ sở để quyết định điều gì là đúng. Việc khẳng định và báo lỗi đúng cách khiến sai lệch thực sự làm bài test thất bại.
+The first three factors are commonly referred to as **reachability/triggering**, **observability**, and **test oracle**—the basis for deciding what is right. Asserting and failing properly ensures real deviations fail the test.
 
-## 2. Coverage cho biết mã đã được thực thi, không cho biết đã được kiểm chứng
+## 2. Coverage shows code was executed, not verified
 
-**Code coverage** là nhóm chỉ số mô tả phần mã đã được thực thi khi chạy các bài kiểm thử. Coverage hỗ trợ phát hiện vùng chưa được chạm tới, nhưng không trực tiếp đo chất lượng các khẳng định.
+**Code coverage** is a family of metrics describing which parts of code executed during test runs. Coverage helps spot untouched areas, yet does not directly measure assertion quality.
 
-| Phép đo | Nó phản ánh điều gì? | Điều không thể kết luận |
+| Measure | What does it reflect? | What cannot be concluded |
 | --- | --- | --- |
-| **Line coverage** | Những dòng thực thi nào đã được chạy qua | Kết quả của các dòng đó có được kiểm chứng không |
-| **Statement coverage** | Những câu lệnh được công cụ tính đã được thực thi hay chưa | Các trường hợp dữ liệu và lỗi đã đủ chưa |
-| **Branch coverage** | Các nhánh điều khiển được mô hình hóa đã đi qua bao nhiêu hướng | Đã thử mọi giá trị biên hoặc điều kiện con chưa |
-| **Method coverage** | Phương thức nào được gọi ít nhất một lần | Mọi hành vi của phương thức đã được xác nhận chưa |
-| **Condition/decision coverage** | Một số giá trị logic của điều kiện/quyết định đã được xem xét | Các tổ hợp quan trọng hoặc ảnh hưởng độc lập của từng điều kiện đều đã chứng minh chưa |
-| **Path coverage** | Những đường đi thực thi đã được xét đến | Mọi đường đi đều khả thi hoặc có thể kiểm thử hết trong chương trình thực không |
+| **Line coverage** | Which executable lines were traversed | Whether outcomes of those lines were verified |
+| **Statement coverage** | Whether tool-counted statements executed | Whether data and error cases are sufficient |
+| **Branch coverage** | How many modeled control-flow directions were traversed | Whether all boundary values or sub-conditions were tried |
+| **Method coverage** | Which methods were called at least once | Whether all behaviors of the method were confirmed |
+| **Condition/decision coverage** | Certain truth values of conditions/decisions were exercised | Whether key combinations or independent effects of each condition were proven |
+| **Path coverage** | Which execution paths were considered | Whether all paths are feasible or exhaustively testable in real programs |
 
-Cách đếm branch, condition và path **khác nhau tùy công cụ, ngôn ngữ, compiler và cách biểu diễn bytecode**. Không nên giả định hai báo cáo từ hai công cụ có cùng quy tắc. Với Java, các trình đo coverage dựa trên bytecode có thể báo nhiều nhánh hơn số câu lệnh **if** người đọc nhìn thấy.
+Counting rules for branches, conditions, and paths **vary by tool, language, compiler, and bytecode representation**. Do not assume two reports from different tools share the same rules. In Java, bytecode-based coverage tools may report more branches than the number of `if` statements visible in source code.
 
-Một kết quả “100% line coverage” có nghĩa các dòng được tính trong phạm vi báo cáo đã được đi qua, **không phải** phần mềm không có lỗi.
+A “100% line coverage” result means the lines counted within the report scope were executed, **not** that the software has zero defects.
 
-### 2.1. Vì sao coverage cao và hiệu quả phát hiện lỗi là hai thứ khác nhau?
+### 2.1. Why are high coverage and defect-detection effectiveness different things?
 
-Một dòng như:
+A line such as:
 
 ~~~java
 return subtotalVnd > 500_000L ? 0L : 30_000L;
 ~~~
 
-có thể được chạy với cả đơn 400.000 VND và đơn 600.000 VND. Hai kết quả đều đúng nên test qua, nhưng trường hợp **đúng 500.000 VND** vẫn sai.
+can be executed with both a 400,000 VND order and a 600,000 VND order. Both outputs match expectations so tests pass, yet **exactly 500,000 VND** is still wrong.
 
-Lỗi không nằm ở nhánh hoàn toàn chưa được chạy. Nó nằm ở **ranh giới phân chia giữa hai nhánh**. Muốn bắt lỗi, phải chọn dữ liệu đầu vào ở ngưỡng và khẳng định phí được miễn.
+The defect is not inside an unexecuted branch. It sits right on the **boundary dividing the two branches**. To catch it, choose inputs at the threshold and assert the fee is waived.
 
-## 3. Ví dụ đầy đủ: độ bao phủ tốt nhưng vẫn bỏ sót lỗi điều kiện biên
+## 3. Complete example: good coverage yet still missing a boundary bug
 
-### 3.1. Đặc tả nghiệp vụ
+### 3.1. Business specification
 
-Giả sử phí vận chuyển:
+Suppose shipping fees are:
 
-- Tổng tiền đơn hàng không âm.
-- Nếu tổng tiền **từ 500.000 VND trở lên**, phí là **0 VND**.
-- Nếu tổng tiền dưới ngưỡng, phí là **30.000 VND**.
+- Order subtotal is non-negative.
+- If subtotal is **500,000 VND or more**, fee is **0 VND**.
+- If subtotal is below the threshold, fee is **30,000 VND**.
 
-Phiên bản Java sau chứa một lỗi cố ý:
+The Java version below contains an intentional bug:
 
 ~~~java
 final class ShippingPolicy {
@@ -79,7 +79,7 @@ final class ShippingPolicy {
                     "subtotalVnd must not be negative");
         }
 
-        // BUG: đáng lẽ phải là >= thay vì >.
+        // BUG: should be >= instead of >.
         if (subtotalVnd > FREE_THRESHOLD_VND) {
             return 0L;
         }
@@ -88,11 +88,11 @@ final class ShippingPolicy {
 }
 ~~~
 
-Lỗi: với **subtotalVnd = 500_000L**, hàm trả 30.000 VND, trái với quy tắc “từ ... trở lên”.
+Defect: for **subtotalVnd = 500_000L**, the function returns 30,000 VND, violating the “or more” rule.
 
-### 3.2. Bộ test chạy qua cả hai hướng nhưng bỏ qua đúng ngưỡng
+### 3.2. Suite traversing both directions yet skipping exact threshold
 
-Ví dụ JUnit 5:
+JUnit 5 example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -119,15 +119,15 @@ class ShippingPolicyIncompleteTest {
 }
 ~~~
 
-Bộ test này chạy qua:
+This test suite traverses:
 
-- Nhánh xác thực đầu vào âm và không âm.
-- Nhánh miễn phí khi giá trị lớn hơn ngưỡng.
-- Nhánh tính phí tiêu chuẩn khi giá trị dưới ngưỡng.
+- Negative and non-negative input validation branches.
+- Free-shipping branch when above threshold.
+- Standard-fee branch when below threshold.
 
-Theo phép đo nhánh cơ bản của đoạn mã này, các hướng chính đều được chạy. Một báo cáo coverage có thể vì thế rất cao, thậm chí bao phủ toàn bộ các nhánh được tính. **Tuy nhiên, không test nào gọi mức 500.000 VND**, nên cả ba test vẫn qua dù chính sách thực tế sai ở mức đó.
+Under basic branch counting for this snippet, all main directions ran. A coverage report can therefore look very high—even covering 100% of counted branches. **However, no test invokes 500,000 VND**, so all three tests pass despite the policy failing at that amount.
 
-### 3.3. Thêm khẳng định ở đúng điểm có rủi ro
+### 3.3. Adding assertions right at the risk point
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -152,25 +152,25 @@ class ShippingPolicyBoundaryTest {
 }
 ~~~
 
-Test **waivesFeeAtExactThreshold** thất bại với bản triển khai có lỗi. Để sửa, cần thay:
+The **waivesFeeAtExactThreshold** test fails against the buggy implementation. To fix it, replace:
 
 ~~~java
 if (subtotalVnd > FREE_THRESHOLD_VND) {
 ~~~
 
-bằng:
+with:
 
 ~~~java
 if (subtotalVnd >= FREE_THRESHOLD_VND) {
 ~~~
 
-Sau khi sửa, test biên cùng các test trước đó giúp chứng minh quy tắc đã được thực hiện đúng tại những đầu vào cụ thể. Chúng vẫn **không chứng minh mọi trường hợp của toàn hệ thống**: có thể còn quy tắc thuế, khuyến mãi, giá trị vượt giới hạn hoặc vấn đề tích hợp cần bằng chứng riêng.
+After the fix, the boundary tests along with earlier tests help prove the rule works properly at those specific inputs. They still **do not prove every case of the entire system**: taxes, promotions, overflow limits, or integration issues may still require separate evidence.
 
-**Bài học cốt lõi:** coverage nhắc rằng mã đã chạy; **lựa chọn dữ liệu ở ngưỡng và test oracle độc lập** giúp phát hiện lỗi.
+**Core lesson:** coverage reminds us code executed; **selecting data at thresholds and using independent test oracles** catches bugs.
 
-## 4. Những kiểu test “xanh” nhưng không đủ sức phát hiện lỗi
+## 4. Types of “green” tests that lack defect-detection power
 
-### 4.1. Test chỉ kiểm tra không có ngoại lệ
+### 4.1. Tests checking only for no exception
 
 ~~~java
 @Test
@@ -179,15 +179,15 @@ void smokeTest() {
 }
 ~~~
 
-Test này qua ngay cả khi phí vận chuyển trả về 30.000 VND. Nó chỉ chứng minh phép gọi không phát sinh ngoại lệ trong trường hợp đó. Nếu mục tiêu là **kiểm tra smoke test để biết chương trình khởi động**, điều này có thể phù hợp. Nếu mục tiêu là **kiểm chứng tính đúng của phí**, nó chưa đủ.
+This test passes even if the shipping fee returns 30,000 VND. It only proves the call threw no exception in that case. If the goal is a **smoke test checking startup**, that may be fine. If the goal is **verifying fee correctness**, it is insufficient.
 
-Nên thêm khẳng định giá trị nghiệp vụ:
+Add a business value assertion:
 
 ~~~java
 assertEquals(0L, ShippingPolicy.feeVnd(500_000L));
 ~~~
 
-### 4.2. Test chỉ assert kết quả không null hoặc có giá trị “trông hợp lý”
+### 4.2. Tests asserting only non-null or “reasonable-looking” values
 
 ~~~java
 @Test
@@ -197,22 +197,22 @@ void returnsFee() {
 }
 ~~~
 
-Phí 0 VND và 30.000 VND đều không âm, nên test không phát hiện sai khác. Dạng khẳng định rộng như “giá không âm” hữu ích cho **bất biến tổng quát**, nhưng không thể thay thế việc khẳng định quy tắc miễn phí tại ngưỡng.
+Both 0 VND and 30,000 VND are non-negative, so the test detects no discrepancy. Broad assertions like “non-negative price” are useful for **general invariants**, yet cannot replace asserting the free-shipping rule at the threshold.
 
-Một bộ kiểm thử tốt có thể có **cả hai loại**: khẳng định nghiệp vụ chính xác cho các trường hợp then chốt và kiểm tra bất biến cho không gian đầu vào rộng.
+A good test suite can include **both**: exact business assertions for key cases and invariant checks across broad input spaces.
 
-### 4.3. Test so sánh kết quả với chính nó
+### 4.3. Tests comparing a result with itself
 
 ~~~java
 long actual = ShippingPolicy.feeVnd(500_000L);
 assertEquals(actual, actual);
 ~~~
 
-Khẳng định này không mang thông tin độc lập về hành vi. Nó sẽ qua với mọi giá trị `long` trả về và không thể kiểm tra phí đúng. Lỗi tương tự xảy ra khi tính **expected** bằng cùng biểu thức sai đã sao chép nguyên từ mã đang thử.
+This assertion carries no independent information about behavior. It passes for any returned `long` value and cannot verify the right fee. A similar error occurs when computing **expected** with the same flawed expression copied directly from the code under test.
 
-**Expected phải bắt nguồn từ đặc tả, bảng quyết định, ví dụ đã được xác nhận hoặc một nguồn đáng tin độc lập**, không phải từ chính hàm cần kiểm tra.
+**Expected values must come from specifications, decision tables, confirmed examples, or an independent trustworthy source**, never from the function under test itself.
 
-### 4.4. Test có thao tác nhưng không có khẳng định quan sát được
+### 4.4. Tests performing actions without observable assertions
 
 ~~~java
 @Test
@@ -221,9 +221,9 @@ void executesCalculation() {
 }
 ~~~
 
-Trường hợp này có thể tăng coverage nhưng không kiểm tra giá trị trả về. Với một phương thức **void**, đôi khi cần kiểm tra thay đổi trạng thái, dữ liệu ghi, thông điệp gửi hoặc hành vi quan sát được ở ranh giới tương ứng. Không phải cứ thêm một khẳng định bất kỳ là đủ.
+This case can increase coverage without checking the return value. For a **void** method, you often need to inspect state changes, persisted records, emitted messages, or observable behavior at the corresponding boundary. Adding just any random assertion is not enough either.
 
-### 4.5. Ngoại lệ bị nuốt, bài test vẫn hoàn tất bình thường
+### 4.5. Swallowed exceptions letting the test complete normally
 
 ~~~java
 @Test
@@ -231,153 +231,153 @@ void dangerousExceptionHandling() {
     try {
         performOperation();
     } catch (Exception ignored) {
-        // Không fail test, nên lỗi bất ngờ có thể bị bỏ qua.
+        // Test does not fail, so unexpected errors can go unnoticed.
     }
 }
 ~~~
 
-Nếu lỗi của `performOperation()` phải được coi là thất bại, cách bắt và bỏ qua ngoại lệ sẽ cho phép test xanh dù thao tác không thành công. Nên để ngoại lệ lan ra, hoặc dùng `assertThrows` **chỉ khi ngoại lệ đó là kết quả mong đợi**, đồng thời kiểm tra loại lỗi và điều kiện thích hợp.
+If failures from `performOperation()` ought to fail the test, catching and ignoring exceptions lets tests stay green even when operations fail. Let exceptions propagate, or use `assertThrows` **only when that exception is the expected outcome**, while checking error type and relevant conditions.
 
-### 4.6. Mock xác nhận tương tác mà không xác nhận kết quả nghiệp vụ
+### 4.6. Mocks verifying interaction without verifying business outcomes
 
-Giả sử test xác nhận `repository.save(...)` được gọi một lần. Điều đó có thể quan trọng nếu hợp đồng yêu cầu lưu đúng một lần, nhưng nó không chứng minh dữ liệu được lưu có **số tiền, chủ sở hữu hoặc trạng thái chính xác**.
+Suppose a test verifies `repository.save(...)` was called once. That may matter if the contract requires saving exactly once, yet it does not prove the saved object has the **right amount, owner, or status**.
 
-Nếu đối tượng ghi chứa dữ liệu quan trọng, cần kiểm tra nội dung tham số, trạng thái sau thao tác hoặc kết quả ở ranh giới có ý nghĩa. Đồng thời không nên khóa chặt những lời gọi nội bộ không phải hợp đồng; test quá phụ thuộc triển khai sẽ dễ vỡ khi refactor an toàn.
+When persisted objects carry important data, inspect argument contents, post-operation state, or meaningful boundary results. At the same time, avoid locking down internal calls that are not part of the contract; tests coupled tightly to implementation break easily during safe refactors.
 
-### 4.7. Test chỉ kiểm tra kích thước tập kết quả
+### 4.7. Tests checking only result collection size
 
-Kiểm tra danh sách có ba phần tử không chứng minh đó là **ba phần tử đúng** hoặc chúng thuộc đúng người dùng. Với nghiệp vụ có phân quyền, chỉ kiểm tra **size** có thể bỏ sót lỗi trả dữ liệu của người khác.
+Checking that a list has three elements does not prove those are the **three right elements** or belong to the right user. In features with authorization, checking only **size** can miss bugs that return another user's records.
 
-Nên kiểm tra các thuộc tính có giá trị nghiệp vụ: mã bản ghi, chủ sở hữu, thứ tự nếu hợp đồng yêu cầu, trạng thái và giới hạn quyền truy cập.
+Check business-valuable attributes: record IDs, owners, ordering if required by contract, statuses, and access boundaries.
 
-### 4.8. Dữ liệu thử quá giống nhau
+### 4.8. Overly uniform test data
 
-Nếu mọi ca đều dùng một khách VIP, cùng một mức tiền cao hơn ngưỡng và cùng một loại sản phẩm, chúng có thể lặp lại một đường đi dù số lượng test lớn. Nên thiết kế **phân lớp tương đương** và **giá trị biên**, đồng thời bổ sung các tổ hợp trạng thái quan trọng.
+If every case uses one VIP customer, the same subtotal well above threshold, and the same item type, tests can repeat a single execution path despite high test counts. Design **equivalence partitions** and **boundary values**, plus critical state combinations.
 
-## 5. Test oracle: dựa vào đâu để biết kết quả đúng?
+## 5. Test oracle: how do we know the right result?
 
-**Test oracle** là quy tắc hoặc nguồn thông tin cho phép đánh giá kết quả thực tế. Đối với bài tính phí, oracle là đặc tả “từ 500.000 VND trở lên miễn phí”, không phải một phép tính trích từ chính hàm đang thử.
+A **test oracle** is the rule or information source used to judge actual results. For fee calculation, the oracle is the spec “500,000 VND or more is free”, not a formula lifted from the function under test.
 
-Có nhiều nguồn oracle:
+Multiple oracle sources exist:
 
-| Nguồn | Khi nào hữu ích | Nguy cơ cần tránh |
+| Source | When useful | Risk to avoid |
 | --- | --- | --- |
-| Đặc tả nghiệp vụ đã thống nhất | Phí, quyền, giới hạn, trạng thái | Đặc tả mơ hồ hoặc đã cũ |
-| Ví dụ đầu vào/đầu ra được xác nhận | Trường hợp thường, biên, hồi quy lỗi | Chỉ lấy ví dụ dễ và bỏ các tình huống khó |
-| Bất biến (invariant) | Tổng không âm, không tạo bản ghi trùng, không rò dữ liệu | Bất biến quá yếu không xác nhận giá trị chính xác |
-| Triển khai tham chiếu độc lập | Đối chiếu thuật toán mới với bản tin cậy | Hai bản sao cùng chứa lỗi hoặc cùng phụ thuộc quy tắc sai |
-| Quan hệ biến hình (metamorphic relation) | Kết quả khó biết chính xác nhưng có quan hệ phải giữ | Quan hệ được giả định mà không đúng với nghiệp vụ |
-| Kết quả hệ thống bên ngoài có hợp đồng | Đối soát tích hợp hoặc tính đúng ở ranh giới | Dữ liệu chưa nhất quán, chậm cập nhật hoặc sai phiên bản |
+| Agreed business specification | Fees, permissions, limits, states | Ambiguous or outdated specs |
+| Confirmed input/output examples | Normal, boundary, bug-regression cases | Picking only easy examples and skipping hard cases |
+| Invariants | Non-negative totals, no duplicate records, no data leaks | Overly weak invariants failing to verify exact values |
+| Independent reference implementation | Cross-checking a new algorithm against a trusted version | Both copies sharing a defect or outdated rule |
+| Metamorphic relations | Exact answers are hard, yet relations must hold | Assuming a relation that violates business rules |
+| Contracted external system results | Integration reconciliation or boundary correctness | Unsynced data, stale updates, or version mismatch |
 
-### 5.1. Tránh xây oracle từ cùng giả thiết sai
+### 5.1. Avoid deriving oracles from the same faulty assumption
 
-Một test có thể tạo `expectedFee` bằng cách sao chép nguyên điều kiện `subtotal > 500_000` từ mã sản xuất. Nếu cả mã sản xuất và test đều dùng dấu **>** sai, test vẫn xanh. Đó là lỗi **chia sẻ cùng nguồn sai**.
+A test might compute `expectedFee` by copying `subtotal > 500_000` verbatim from production code. If both production code and test use the wrong `>` operator, the test stays green. That is **sharing the same source of error**.
 
-Thay vì sao chép công thức, hãy dùng **bảng quyết định từ quy tắc nghiệp vụ**:
+Instead of copying formulas, use a **decision table from business rules**:
 
-| Tổng đơn (VND) | Phí mong đợi (VND) | Lý do |
+| Order total (VND) | Expected fee (VND) | Reason |
 | ---: | ---: | --- |
-| 0 | 30.000 | Dưới ngưỡng |
-| 499.999 | 30.000 | Sát dưới ngưỡng |
-| 500.000 | 0 | Đúng ngưỡng, được miễn |
-| 500.001 | 0 | Sát trên ngưỡng |
-| 800.000 | 0 | Trên ngưỡng |
-| -1 | Ngoại lệ | Dữ liệu không hợp lệ |
+| 0 | 30,000 | Below threshold |
+| 499,999 | 30,000 | Just below threshold |
+| 500,000 | 0 | At exact threshold, waived |
+| 500,001 | 0 | Just above threshold |
+| 800,000 | 0 | Above threshold |
+| -1 | Exception | Invalid data |
 
-Bảng này tạo ra kết quả mong đợi **trước khi nhìn vào cách triển khai**. Nó cũng làm rõ điểm cần xác nhận nếu yêu cầu chưa nói đến trường hợp tổng âm.
+This table establishes expected outcomes **before looking at implementation details**. It also flags points needing clarification if requirements did not address negative totals yet.
 
-### 5.2. Bất biến bổ sung nhưng không thay thế ví dụ chính xác
+### 5.2. Invariants supplement but do not replace exact examples
 
-Ví dụ, hệ thống báo giá có thể có bất biến:
+For instance, a quoting system may have invariants:
 
 - **amountDueVnd = subtotalVnd - discountVnd + shippingFeeVnd**
 - **discountVnd ≥ 0**
 - **shippingFeeVnd ≥ 0**
 
-Những bất biến này phát hiện nhiều loại lỗi tính toán, nhưng một báo giá có phí vận chuyển 30.000 VND sai ở ngưỡng vẫn có thể thỏa bất biến tổng. Vì vậy, cần test **ngưỡng chính sách** bên cạnh kiểm tra quan hệ tổng quát.
+These invariants catch many arithmetic mistakes, yet a quote wrongly charging 30,000 VND at the threshold still satisfies the sum invariant. Therefore, **policy threshold tests** are needed alongside general relation checks.
 
-### 5.3. Kiểm thử biến hình khi đáp án chính xác khó tính
+### 5.3. Metamorphic testing when exact answers are hard to compute
 
-Đối với hàm tính tổng các giá không âm, có thể dùng quan hệ: nếu thêm một dòng hàng có giá `x` không âm và không xảy ra tràn số, tổng mới phải bằng tổng cũ cộng `x`. Với chức năng tìm kiếm, một số phép biến đổi dữ liệu có thể giữ nguyên tập kết quả.
+For a function summing non-negative prices, a relation might be: adding a line item with non-negative price `x` without overflow must increase the total by `x`. For search, certain data transformations may preserve the result set.
 
-Cần chứng minh hoặc xác nhận **quan hệ đó thực sự đúng với hợp đồng**. Ví dụ, thêm một món hàng có thể làm thay đổi chiết khấu hoặc phí vận chuyển, nên quan hệ cộng tuyến tính **không nhất thiết đúng với số tiền cuối cùng**. Kiểm thử biến hình không cho phép bỏ qua các quy tắc nghiệp vụ làm thay đổi quan hệ.
+You must prove or verify **the relation truly holds under the contract**. For example, adding an item can change discounts or shipping fees, so linear addition **does not necessarily hold for final amounts**. Metamorphic testing does not permit ignoring business rules that alter the relation.
 
-## 6. Chọn dữ liệu để lỗi có cơ hội bộc lộ
+## 6. Choosing data so bugs have a chance to surface
 
-### 6.1. Phân lớp tương đương
+### 6.1. Equivalence partitioning
 
-Thay vì thử ngẫu nhiên nhiều số tiền gần nhau, hãy chia thành nhóm có hành vi kỳ vọng tương tự: **âm**, **dưới ngưỡng**, **đúng ngưỡng**, **trên ngưỡng**. Từ mỗi nhóm, chọn ca đại diện và quan tâm đặc biệt đến ranh giới chuyển hành vi.
+Instead of trying random nearby amounts, divide into groups with similar expected behavior: **negative**, **below threshold**, **at threshold**, **above threshold**. Pick representatives from each group and pay special attention to behavioral transitions.
 
-Nếu chính sách còn phụ thuộc loại khách, tình trạng đơn hoặc ngày áp dụng, phải xem các phân lớp mới và tương tác giữa điều kiện.
+If policy also depends on customer tier, order status, or effective date, consider the new partitions and interactions between conditions.
 
-### 6.2. Giá trị biên
+### 6.2. Boundary values
 
-Lỗi `>` so với `>=` xuất hiện đúng tại biên. Với số nguyên, bộ ba **ngưỡng - 1, ngưỡng, ngưỡng + 1** thường hữu ích.
+`>` vs. `>=` bugs appear right at boundaries. For integers, the triplet **threshold - 1, threshold, threshold + 1** is typically useful.
 
-Không phải mọi biên đều là con số. Còn có:
+Not all boundaries are numbers. Others include:
 
-- Danh sách rỗng, một phần tử, nhiều phần tử.
-- Trường bắt buộc thiếu hoặc có giá trị **null**.
-- Chuỗi rỗng, chỉ gồm khoảng trắng, Unicode.
-- Thời gian đúng lúc hết hạn hoặc chuyển ngày, múi giờ.
-- Số lớn nhất biểu diễn được, giá trị gây tràn số.
-- Kết quả đúng bằng giới hạn phân trang hoặc kích thước tối đa.
-- Trạng thái chuyển tiếp ngay trước/sau giao dịch hoặc timeout.
+- Empty list, one element, many elements.
+- Required field missing or **null**.
+- Empty string, whitespace-only string, Unicode.
+- Exact expiration timestamp, date rollovers, time zones.
+- Maximum representable number, overflow-inducing values.
+- Result matching pagination limit or max size.
+- State transitions right before/after a transaction or timeout.
 
-### 6.3. Tổ hợp điều kiện và thứ tự ưu tiên
+### 6.3. Condition combinations and precedence
 
-Với quy tắc `vip || total >= threshold`, các tình huống **VIP dưới ngưỡng**, **không VIP đúng ngưỡng**, **không VIP trên ngưỡng** và **không VIP dưới ngưỡng** đều có ý nghĩa. Chỉ dùng toàn khách VIP có thể che mất lỗi của phần kiểm tra tổng tiền vì toán tử **||** dừng sớm.
+For the rule `vip || total >= threshold`, **VIP below threshold**, **non-VIP at threshold**, **non-VIP above threshold**, and **non-VIP below threshold** are all meaningful. Using only VIP customers can mask bugs in the subtotal check because **`||`** short-circuits.
 
-Các mức bao phủ điều kiện hoặc phương pháp như MC/DC có thể hữu ích trong bối cảnh đòi hỏi đảm bảo nghiêm ngặt, nhưng không thay thế việc hiểu quy tắc nghiệp vụ, trạng thái đầu vào và hậu quả nếu sai.
+Condition coverage levels or methods like MC/DC help in high-assurance contexts, yet do not replace understanding business rules, input states, and failure consequences.
 
-### 6.4. Đường lỗi và sự cố
+### 6.4. Error and failure paths
 
-Bài test chỉ chạy đường thành công có thể bỏ sót nhiều vấn đề:
+Tests running only happy paths can miss major issues:
 
-- Dịch vụ ngoài timeout sau khi đã thực hiện tác dụng phụ.
-- DB trả lỗi giữa giao dịch.
-- File có dòng hỏng hoặc thiếu quyền truy cập.
-- Hàng đợi gửi lại cùng thông điệp.
-- Hai luồng cùng sửa trạng thái dùng chung.
-- Dữ liệu mới thêm một enum/status chưa được client cũ nhận biết.
+- External service times out after executing side effects.
+- DB returns an error mid-transaction.
+- File contains corrupted lines or lacks access permissions.
+- Queue redelivers the same message.
+- Two threads concurrently modify shared state.
+- Data adds a new enum/status unrecognized by legacy clients.
 
-Đối với đường lỗi, cần khẳng định **không chỉ có ngoại lệ**, mà còn trạng thái sau lỗi, tác dụng phụ đã xảy ra hay chưa, khả năng retry và việc giữ bất biến.
+For failure paths, assert **not only that an exception occurred**, but also post-error state, whether side effects happened, retryability, and invariant preservation.
 
-## 7. Mutation testing: phép thử đối với sức phát hiện của bộ test
+## 7. Mutation testing: probing the detection strength of a test suite
 
-**Mutation testing** cố ý tạo những thay đổi nhỏ trong mã sản xuất, gọi là **mutant**, rồi chạy test để xem bộ test có phát hiện hành vi thay đổi không. Đây là cách kiểm tra chất lượng khẳng định chứ không chỉ việc mã đã được đi qua.
+**Mutation testing** deliberately makes small edits to production code, called **mutants**, then runs tests to see whether the suite catches behavioral changes. This tests assertion quality, not merely code traversal.
 
-Ví dụ một mutant đổi:
+For example, a mutant changes:
 
 ~~~java
 if (subtotalVnd >= FREE_THRESHOLD_VND) {
 ~~~
 
-thành:
+into:
 
 ~~~java
 if (subtotalVnd > FREE_THRESHOLD_VND) {
 ~~~
 
-Nếu bộ test gồm ca **đúng ngưỡng 500.000 VND** và khẳng định phí bằng 0, mutant bị **killed**: test thất bại vì thay đổi sai. Nếu test chỉ có 400.000 và 600.000, mutant có thể **survive**: tất cả test vẫn qua.
+If the suite includes the **exact 500,000 VND threshold** case asserting fee 0, the mutant is **killed**: tests fail due to the faulty change. If tests only include 400,000 and 600,000, the mutant **survives**: all tests still pass.
 
-### 7.1. Hiểu các trạng thái mutant
+### 7.1. Understanding mutant states
 
-| Trạng thái | Ý nghĩa thường gặp | Cách đọc |
+| State | Common meaning | Interpretation |
 | --- | --- | --- |
-| **Killed** | Có test thất bại do mã bị biến đổi, theo quy tắc công cụ | Bằng chứng bộ test nhạy với thay đổi đó |
-| **Survived** | Các test được chạy vẫn qua dù mutant tồn tại | Có thể thiếu dữ liệu, thiếu oracle hoặc mutant không đổi hành vi |
-| **Not covered** | Không có test liên quan đi tới chỗ bị biến đổi theo cách công cụ đo | Vùng chưa có tác động thực thi cần chú ý |
-| **Timed out / error** | Test không hoàn tất hoặc công cụ không chạy được ca tương ứng | Cần phân tích riêng, không tự đồng nhất với phát hiện lỗi nghiệp vụ |
-| **Equivalent mutant** | Thay đổi cú pháp nhưng hành vi quan sát được không đổi trong phạm vi hợp đồng | Có thể không tồn tại test hợp lệ nào giết được mutant |
+| **Killed** | A test failed due to the mutated code, per tool rules | Evidence that the suite is sensitive to that change |
+| **Survived** | Executed tests still passed despite the mutant | Possible missing data, missing oracle, or behavior-preserving mutant |
+| **Not covered** | No relevant test reached the mutated code as measured by the tool | Unexercised area needing attention |
+| **Timed out / error** | Tests did not finish or tool could not run the case | Analyze separately; do not equate directly with business bug detection |
+| **Equivalent mutant** | Syntactic change whose observable behavior is unchanged under the contract | No valid test may exist that can kill the mutant |
 
-Ví dụ, đổi **x + 0** thành **x - 0** không làm thay đổi kết quả toán học đối với kiểu số và tình huống thông thường; một mutant tương đương như vậy có thể tồn tại mà không biểu thị test yếu. Trong thực tế, việc chứng minh tương đương cho mã tổng quát có thể khó.
+For example, changing **x + 0** to **x - 0** does not change mathematical results for ordinary numeric types; an equivalent mutant like this can exist without indicating weak tests. In practice, proving equivalence for arbitrary code can be hard.
 
-**Mutation score** thường tính tỷ lệ mutant bị giết trong tập mutant được công cụ tính là hợp lệ/đủ điều kiện. Mẫu số và cách xử lý mutant không được chạy, timeout hay bị loại **phụ thuộc công cụ**; muốn so sánh số liệu phải đọc định nghĩa của báo cáo. Điểm cao là một bằng chứng hữu ích, **không phải chứng chỉ phần mềm không có lỗi**.
+**Mutation score** usually calculates the ratio of killed mutants over eligible mutants counted by the tool. The denominator and handling of unrun, timed-out, or excluded mutants **depend on the tool**; read report definitions before comparing numbers. A high score is helpful evidence, **not a certificate of bug-free software**.
 
-### 7.2. Tại sao test thực thi dòng nhưng mutant vẫn sống?
+### 7.2. Why do tests execute a line yet let mutants survive?
 
-Giả sử hệ thống tính điểm thưởng:
+Suppose a loyalty points system:
 
 ~~~java
 final class RewardPolicy {
@@ -392,7 +392,7 @@ final class RewardPolicy {
 }
 ~~~
 
-Một test yếu:
+A weak test:
 
 ~~~java
 @Test
@@ -401,7 +401,7 @@ void returnsNonnegativePoints() {
 }
 ~~~
 
-Nếu mutant thay **nhân 2** thành **nhân 1**, test vẫn qua: 100 và 200 đều không âm. Có thể cải thiện:
+If a mutant changes **multiply by 2** to **multiply by 1**, the test still passes: both 100 and 200 are non-negative. Improve it:
 
 ~~~java
 @Test
@@ -415,79 +415,79 @@ void keepsNormalPoints() {
 }
 ~~~
 
-Các khẳng định mới nêu rõ **kết quả nghiệp vụ** và sẽ phát hiện thay đổi làm mất cơ chế nhân đôi. Chúng không đòi thêm nhiều dòng sản xuất được chạy; chúng **tăng độ nhạy với sai lệch** trên những dòng đã chạy.
+The new assertions state **business outcomes** and detect changes that remove doubling. They do not require running more production lines; they **increase sensitivity to deviations** on lines already executed.
 
-### 7.3. Khi nào dùng mutation testing?
+### 7.3. When to use mutation testing?
 
-- Trước khi refactor một khu vực quan trọng, muốn biết test có đủ nhạy với lỗi thường gặp không.
-- Khi coverage rất cao nhưng vẫn liên tục lọt bug hồi quy.
-- Để định hướng bổ sung test cho điều kiện biên, phép tính hoặc nhánh có khẳng định yếu.
-- Để kiểm tra test của các quy tắc tài chính, phân quyền hoặc dữ liệu có rủi ro cao.
+- Before refactoring a critical area, to see if tests catch common errors.
+- When coverage is very high yet regressions keep escaping.
+- To guide adding tests for boundaries, formulas, or branches with weak assertions.
+- To audit tests covering high-risk financial, authorization, or data rules.
 
-Mutation testing có chi phí chạy đáng kể và có thể sinh mutant tương đương hoặc nhiễu do test flaky. Nên bắt đầu ở **các module/quy tắc quan trọng**, đọc từng mutant sống sót có ý nghĩa và tránh biến mutation score thành mục tiêu số học tách khỏi nhu cầu nghiệp vụ.
+Mutation testing carries substantial runtime cost and can produce equivalent mutants or noise from flaky tests. Start with **critical modules/rules**, inspect meaningful surviving mutants, and avoid turning mutation score into a numerical chase detached from business needs.
 
-Trong dự án Java, công cụ như **PIT (Pitest)** có thể hỗ trợ tạo mutant và báo cáo, nhưng cần chọn phiên bản, plugin và cấu hình tương thích với dự án. Bài học này mô tả phương pháp, không yêu cầu chạy một lệnh hay công cụ cụ thể.
+In Java projects, tools like **PIT (Pitest)** can generate mutants and reports, requiring compatible versions, plugins, and project configs. This lesson describes the methodology without requiring running a specific command or tool.
 
-## 8. Từ độ bao phủ đến bằng chứng phát hiện lỗi
+## 8. From coverage to defect-detection evidence
 
-Có thể xem việc phát hiện lỗi qua chuỗi sau:
+Bug detection can be viewed as a chain:
 
 ~~~mermaid
 flowchart LR
-    A[Chọn tình huống phù hợp] --> B[Thực thi đường mã liên quan]
-    B --> C[Kích hoạt sai lệch]
-    C --> D[Quan sát kết quả/tác dụng phụ]
-    D --> E[Đối chiếu oracle độc lập]
-    E --> F[Test thất bại khi sai]
+    A[Select relevant scenario] --> B[Execute relevant code path]
+    B --> C[Trigger deviation]
+    C --> D[Observe result/side effect]
+    D --> E[Compare against independent oracle]
+    E --> F[Test fails on defect]
 ~~~
 
-Nếu thiếu một mắt xích, test có thể xanh nhưng không tạo đủ bằng chứng:
+If any link is missing, a test can pass without generating real evidence:
 
-- **Không chọn đúng dữ liệu:** điều kiện biên không bị kích hoạt.
-- **Không đi qua vùng liên quan:** mã có lỗi chưa được chạy.
-- **Không bộc lộ sai lệch:** đường thực thi chưa tạo ra kết quả khác.
-- **Không quan sát hệ quả:** tác dụng phụ nằm trong DB, hàng đợi hoặc output chưa được kiểm tra.
-- **Oracle sai hoặc yếu:** expected sai, quá rộng hoặc lấy từ chính mã thử.
-- **Sai lệch không làm test thất bại:** assert thiếu, bị bỏ qua, ngoại lệ bị nuốt.
+- **Wrong data chosen:** boundary condition never triggered.
+- **Relevant region not reached:** buggy code never ran.
+- **Deviation not exposed:** execution path produced no differing outcome.
+- **Consequences not observed:** side effects in DB, queue, or output went unchecked.
+- **Wrong or weak oracle:** expected value is wrong, too loose, or derived from the code under test.
+- **Deviation fails to fail the test:** missing assert, skipped check, or swallowed exception.
 
-Trong thực tế, những mắt xích này giúp đọc một báo cáo test thất bại hoặc survivor mutation một cách có hệ thống thay vì chỉ bổ sung ngẫu nhiên thêm test.
+In practice, this chain helps systematically diagnose test failures or surviving mutants instead of adding tests at random.
 
-## 9. Kiểm thử ở nhiều cấp độ: một test xanh không bao phủ mọi ranh giới
+## 9. Multi-level testing: a green test does not cover every boundary
 
-Ngay cả một unit test mạnh cũng thường chỉ kiểm chứng logic cục bộ. Với chức năng đặt hàng, test logic tính phí **không thể tự xác nhận** SQL, API vận chuyển, giao dịch hoặc quyền truy cập.
+Even a strong unit test usually verifies only local logic. For ordering, a shipping fee unit test **cannot verify** SQL, shipping APIs, transactions, or access permissions.
 
-| Cấp kiểm thử | Câu hỏi có thể trả lời tốt | Điều vẫn cần bằng chứng khác |
+| Test level | Question answered well | What still needs other evidence |
 | --- | --- | --- |
-| **Unit test** | Một quy tắc hoặc đối tượng trả kết quả đúng với đầu vào đã chọn không? | Wiring, query, I/O và trạng thái thật |
-| **Component/integration test** | Các thành phần tích hợp đúng hợp đồng trong môi trường kiểm soát không? | Mọi lỗi ngoài sản xuất và cấu hình khác biệt |
-| **Contract test** | Hai phía có thống nhất schema, trạng thái và ngữ nghĩa giao tiếp không? | Đối tác luôn sẵn sàng, dữ liệu nghiệp vụ luôn đúng |
-| **End-to-end test** | Luồng chính qua nhiều thành phần có hoạt động theo kịch bản đã chọn không? | Toàn bộ tổ hợp đầu vào, tốc độ và lỗi hiếm |
-| **Property/metamorphic test** | Bất biến hoặc quan hệ tổng quát có giữ qua nhiều dữ liệu không? | Mọi quy tắc chưa được diễn tả trong property |
-| **Mutation test** | Bộ test có nhạy với những biến đổi mã được đưa vào không? | Mọi bug thực tế hoặc mọi sai lệch yêu cầu |
+| **Unit test** | Does a rule or object return right outcomes for chosen inputs? | Wiring, queries, I/O, and real state |
+| **Component/integration test** | Do components integrate per contract in a controlled environment? | All production errors and differing configurations |
+| **Contract test** | Do both sides agree on schemas, statuses, and communication semantics? | Partner availability, business data accuracy |
+| **End-to-end test** | Does a major flow work across layers in chosen scenarios? | All input combinations, speed, and rare bugs |
+| **Property/metamorphic test** | Do invariants or general relations hold across many inputs? | Any rule not expressed in properties |
+| **Mutation test** | Is the suite sensitive to injected code mutations? | All real bugs or requirement mismatches |
 
-Không nên thay tất cả unit test bằng end-to-end test, cũng không nên chỉ mock mọi phụ thuộc rồi bỏ test tích hợp. Cần đặt khẳng định ở **ranh giới nơi hành vi có thể quan sát và được kiểm chứng**.
+Do not replace all unit tests with E2E tests, nor mock every dependency and skip integration tests. Place assertions at **boundaries where behavior is observable and verifiable**.
 
-### 9.1. Đừng đánh đồng việc mock trả giá trị với việc hệ thống thật hoạt động
+### 9.1. Do not equate a mock returning values with the real system working
 
-Một mock repository trả đủ dữ liệu có thể giúp kiểm chứng logic tính toán, nhưng nó không chứng minh câu SQL đúng hay transaction ghi thành công. Nếu lỗi thực tế là API trả trường thiếu, mock luôn trả object hoàn hảo sẽ không phát hiện.
+A mock repository returning sample data helps verify calculation logic, yet does not prove SQL is right or transactions commit. If a real bug is an API omitting a field, a mock always returning a complete object will never catch it.
 
-Cần thiết kế test adapter với dữ liệu sai cấu trúc, timeout hoặc lỗi giao tiếp, và kiểm tra cách phần ứng dụng diễn giải các trạng thái này. Một ranh giới tốt giúp test cô lập, song **không được làm mất bằng chứng tích hợp**.
+Design adapter tests with malformed payloads, timeouts, or communication errors, and verify how the application interprets those states. A clean boundary isolates tests, yet **must not eliminate integration evidence**.
 
-### 9.2. Kiểm tra tác dụng phụ và trạng thái sau lỗi
+### 9.2. Check post-error side effects and state
 
-Ví dụ khi thao tác thanh toán timeout, test chỉ xác nhận “phương thức ném ngoại lệ” chưa đủ. Hệ thống có thể đã tạo giao dịch trước khi mất kết nối. Cần kiểm tra trạng thái **chưa xác định**, chiến lược idempotency hoặc đối soát theo hợp đồng. Với yêu cầu ghi DB, kiểm tra đúng trạng thái sau transaction quan trọng hơn chỉ kiểm tra phương thức trả về bình thường.
+For example, when a payment call times out, asserting only “method throws exception” is not enough. The system may have created a transaction before losing connection. Verify **uncertain** status, idempotency strategy, or reconciliation per contract. For DB writes, verifying post-transaction state matters more than only verifying a normal return.
 
-## 10. Dữ liệu và môi trường test có thể khiến lỗi bị che khuất
+## 10. Test data and environments can hide bugs
 
-### 10.1. Fixture không đại diện cho đầu vào thực
+### 10.1. Fixtures not representing real inputs
 
-Một bộ dữ liệu test chỉ có tên ASCII, số dương nhỏ và danh sách ngắn sẽ bỏ qua lỗi Unicode, kích thước lớn, null và cấu trúc nested. Chọn dữ liệu từ **phân loại đầu vào thực**, lịch sử lỗi và rủi ro, không phải chỉ từ những fixture dễ viết.
+A test dataset using only ASCII names, small positive integers, and short lists misses Unicode, large size, null, and nested structure defects. Choose data from **real input classifications**, defect history, and risk, not merely convenient fixtures.
 
-Không nhất thiết đưa dữ liệu khách hàng thật vào test; dữ liệu giả được thiết kế đại diện thường an toàn và dễ kiểm soát hơn.
+Real customer data need not go into tests; well-designed synthetic data is typically safer and easier to control.
 
-### 10.2. Test chạy nhưng assertion không được thực thi
+### 10.2. Tests run yet assertions never execute
 
-Ví dụ đặt assertion trong một nhánh chỉ chạy khi có dữ liệu, nhưng fixture test tạo danh sách rỗng:
+For instance, placing assertions inside a loop that only runs when data exists, while the fixture yields an empty list:
 
 ~~~java
 for (Order order : orders) {
@@ -495,7 +495,7 @@ for (Order order : orders) {
 }
 ~~~
 
-Nếu `orders` rỗng, vòng lặp không thực thi và không có assertion nào kiểm tra trạng thái đơn hàng. Nên xác nhận điều kiện tiền đề hoặc kích thước mong đợi:
+If `orders` is empty, the loop never runs and no assertion checks order status. Verify preconditions or expected sizes:
 
 ~~~java
 assertFalse(orders.isEmpty(), "Expected at least one order");
@@ -504,143 +504,143 @@ for (Order order : orders) {
 }
 ~~~
 
-Ngược lại, nếu hợp đồng cho phép kết quả rỗng và đó chính là điều cần kiểm tra, hãy viết test riêng khẳng định **isEmpty()** với đầu vào tương ứng.
+Conversely, if the contract allows empty results and that is what you want to check, write a dedicated test asserting **isEmpty()** for that input.
 
-### 10.3. Một test có thể chạy nhưng bị bỏ qua phần quan trọng
+### 10.3. Tests run yet skip critical checks
 
-Các bài test bị đánh dấu **disabled**, lọc khỏi phạm vi CI, chạy trên môi trường khác hoặc có giả định khiến test được skip sẽ không tạo bằng chứng như test đã thực sự thực hiện khẳng định. Báo cáo chất lượng phải phân biệt **passed**, **failed**, **skipped/aborted** và các trường hợp không được chọn chạy.
+Tests marked **disabled**, filtered out of CI, run on another environment, or aborted via unmet assumptions do not provide the same evidence as tests whose assertions actually executed. Quality reports must separate **passed**, **failed**, **skipped/aborted**, and unselected cases.
 
-### 10.4. Test flaky làm yếu tín hiệu
+### 10.4. Flaky tests weaken signals
 
-Test phụ thuộc đồng hồ thực, thứ tự thực thi, thread scheduling hoặc dịch vụ mạng không ổn định có thể thất bại ngẫu nhiên khi mã đúng. Khi nhóm quen bỏ qua hoặc tự retry đến khi xanh, tín hiệu lỗi thực bị nhiễu. Cần cô lập phụ thuộc, kiểm soát thời gian và dữ liệu, quản lý trạng thái chung, đồng thời bảo đảm retry test không dùng để che lỗi sản phẩm.
+Tests relying on real-time clocks, execution order, thread scheduling, or unstable networks can fail randomly on valid code. When teams grow accustomed to ignoring or retrying until green, real defect signals drown in noise. Isolate dependencies, control time and data, manage shared state, and never use test retries to mask product bugs.
 
-**Test thất bại ngẫu nhiên** và **test qua dù sản phẩm sai** là hai vấn đề khác nhau; cả hai làm giảm độ tin cậy của bằng chứng kiểm thử.
+**Randomly failing tests** and **tests passing on buggy products** are distinct problems; both degrade test evidence trustworthiness.
 
-## 11. Phương pháp cải thiện một bộ test có coverage cao nhưng vẫn lọt bug
+## 11. Method for improving a high-coverage suite that still misses bugs
 
-### Bước 1 — Ghi lại lỗi thực theo điều kiện kích hoạt
+### Step 1 — Document the real bug by trigger conditions
 
-Mô tả đầu vào, trạng thái, hành vi đúng, hành vi sai và hậu quả. Ví dụ: “đơn đúng 500.000 VND vẫn bị thu 30.000 VND; chính sách quy định miễn phí từ ngưỡng”.
+Describe inputs, state, right behavior, wrong behavior, and impact. E.g., “orders of exactly 500,000 VND still charged 30,000 VND; policy specifies free shipping at threshold”.
 
-### Bước 2 — Viết test hồi quy phải thất bại trên bản lỗi
+### Step 2 — Write a regression test that fails on the buggy version
 
-Tạo test có **oracle độc lập** và dữ liệu tái hiện. Chạy test trên phiên bản đang lỗi sẽ cho bằng chứng rằng nó thật sự phân biệt đúng và sai. Nếu test vẫn xanh, phải xem lại điều kiện kích hoạt hoặc assert.
+Create a test with an **independent oracle** and reproducible data. Running it against the buggy code proves it truly distinguishes right from wrong. If the test passes, revisit trigger conditions or assertions.
 
-### Bước 3 — Sửa mã và xác nhận test chuyển xanh
+### Step 3 — Fix code and verify the test turns green
 
-Sửa nguyên nhân, chạy lại cả test mới lẫn bộ kiểm thử liên quan. Test hồi quy có giá trị khi nó từng **đỏ vì bug**, rồi **xanh vì sửa bug**; không nên làm test luôn xanh bằng cách đổi expected cho giống mã sai.
+Fix the root cause and re-run both the new test and related suites. A regression test has value when it was **red due to the bug** and turned **green due to the fix**; never keep tests green by altering expected to match buggy code.
 
-### Bước 4 — Tìm các trường hợp lân cận
+### Step 4 — Search for neighboring cases
 
-Kiểm tra biên dưới, đúng ngưỡng, biên trên; thêm loại khách, trạng thái đơn, dữ liệu không hợp lệ hoặc tác dụng phụ nếu có ảnh hưởng. Tránh thêm hàng chục test giống nhau nhưng không mở rộng khả năng phát hiện.
+Check below threshold, exact threshold, above threshold; add customer tiers, order statuses, invalid data, or side effects if affected. Avoid adding dozens of identical tests that expand detection capability not at all.
 
-### Bước 5 — Xem lại chất lượng khẳng định
+### Step 5 — Audit assertion quality
 
-Với mỗi test, tự hỏi:
+For each test, ask:
 
-- Nếu trả về sai một giá trị quan trọng, test có thất bại không?
-- Nếu không ghi dữ liệu hoặc ghi nhầm đối tượng, test có phát hiện không?
-- Nếu đổi toán tử, dấu so sánh, thứ tự hoặc bỏ một bước xử lý, test nào báo?
-- Nếu phụ thuộc trả lỗi, việc khẳng định có chứng minh trạng thái sau lỗi an toàn không?
+- If a key value returns wrongly, will the test fail?
+- If data is not persisted or the wrong object is written, will the test catch it?
+- If an operator, comparison sign, order, or processing step is changed/dropped, which test alerts?
+- If a dependency returns an error, do assertions prove post-error state is safe?
 
-### Bước 6 — Kết hợp coverage với mutation và review theo rủi ro
+### Step 6 — Combine coverage with mutation and risk-based review
 
-Dùng coverage để chỉ vùng chưa chạy; dùng test oracle và mutation để tìm vùng **đã chạy nhưng thiếu sức phát hiện**; dùng review nghiệp vụ để xem yêu cầu nào chưa được kiểm chứng. Với code quan trọng, có thể bổ sung property test hoặc test tích hợp.
+Use coverage to spot unexecuted areas; use test oracles and mutation to find areas **executed yet lacking detection power**; use business reviews to catch unverified requirements. For critical code, add property or integration tests.
 
-### Bước 7 — Giữ test dễ hiểu, đáng tin và dễ thay đổi
+### Step 7 — Keep tests understandable, reliable, and easy to change
 
-Tên test nên mô tả hành vi, dữ liệu fixture nhỏ nhưng có ý nghĩa, khẳng định nêu chính xác điều cần bảo vệ. Giảm phụ thuộc vào chi tiết nội bộ; test nên thất bại khi **hợp đồng bị vi phạm**, không phải vì refactor an toàn đổi thứ tự gọi hàm phụ trợ.
+Test names should describe behavior, fixtures should stay small yet meaningful, and assertions should state precisely what is protected. Reduce coupling to internal details; tests should fail when **contracts are violated**, not when safe refactors reorder helper calls.
 
-## 12. Ma trận kiểm thử minh họa cho chính sách vận chuyển
+## 12. Illustrative test matrix for the shipping policy
 
-Giả sử chính sách thêm một điều kiện: khách VIP luôn được miễn phí vận chuyển, bất kể tổng tiền; khách thường được miễn nếu đơn từ 500.000 VND.
+Suppose policy adds a condition: VIP customers always get free shipping regardless of subtotal; regular customers get free shipping from 500,000 VND.
 
-| Tình huống | VIP? | Tổng đơn (VND) | Phí mong đợi (VND) | Mục tiêu |
+| Scenario | VIP? | Order total (VND) | Expected fee (VND) | Goal |
 | --- | --- | ---: | ---: | --- |
-| Khách thường dưới ngưỡng | Không | 499.999 | 30.000 | Nhánh có tính phí |
-| Khách thường đúng ngưỡng | Không | 500.000 | 0 | Ranh giới **>=** |
-| Khách thường trên ngưỡng | Không | 500.001 | 0 | Nhánh miễn phí |
-| VIP dưới ngưỡng | Có | 100.000 | 0 | Đường miễn phí do VIP |
-| VIP đúng ngưỡng | Có | 500.000 | 0 | Hai lý do miễn phí trùng nhau |
-| Tổng tiền âm | Có/Không | -1 | Ngoại lệ | Bất biến đầu vào |
+| Regular below threshold | No | 499,999 | 30,000 | Fee-charging branch |
+| Regular at threshold | No | 500,000 | 0 | **>=** boundary |
+| Regular above threshold | No | 500,001 | 0 | Free-shipping branch |
+| VIP below threshold | Yes | 100,000 | 0 | VIP free-shipping path |
+| VIP at threshold | Yes | 500,000 | 0 | Two free-shipping reasons coinciding |
+| Negative subtotal | Yes/No | -1 | Exception | Input invariant |
 
-Bảng này không chỉ nhằm “đi qua các nhánh”; nó nối **quy tắc**, **đầu vào** và **kết quả mong đợi**. Khi thêm điều kiện khác, chẳng hạn trạng thái hủy đơn, cần cập nhật ma trận theo ngữ nghĩa nghiệp vụ. Có thể chuyển các hàng thành parameterized test, nhưng **dữ liệu và expected** mới là phần mang giá trị phát hiện.
+This table does not merely “traverse branches”; it links **rules**, **inputs**, and **expected outcomes**. When another condition is added, such as cancelled order status, update the matrix according to business semantics. Rows can become parameterized tests, while **data and expectations** remain the part carrying detection value.
 
-## 13. Những ngộ nhận phổ biến
+## 13. Common misconceptions
 
-**“100% coverage nghĩa là không có bug.”** Không đúng. Coverage chỉ mô tả phần mã được thực thi theo quy tắc đo. Lỗi dữ liệu biên, điều kiện nghiệp vụ, trạng thái dùng chung và phụ thuộc ngoài vẫn có thể tồn tại.
+**“100% coverage means no bugs.”** False. Coverage only describes executed code per measurement rules. Boundary data defects, business conditions, shared state, and external dependencies can still fail.
 
-**“Thêm nhiều test là tăng chất lượng.”** Chưa chắc. Nhiều test chạy cùng một đường và cùng một assertion yếu chỉ làm tăng thời gian chạy. Hãy bổ sung tình huống và oracle có ý nghĩa.
+**“Adding more tests increases quality.”** Not necessarily. Many tests hitting the same path with the same weak assertion only slow execution. Add meaningful scenarios and oracles.
 
-**“Có assert là đủ.”** Không đúng. Assertion phải kiểm tra thuộc tính cần bảo vệ. **assertNotNull** trên đối tượng báo giá không chứng minh số tiền đúng.
+**“Having an assert is enough.”** False. Assertions must check the property being protected. **assertNotNull** on a quote object does not prove the monetary amount is right.
 
-**“Đã thử cả true và false của if thì đủ.”** Không nhất thiết. Đường điều khiển đã qua nhưng biên đúng ngưỡng, tổ hợp điều kiện, trạng thái lỗi hoặc giá trị lớn vẫn có thể chưa được thử.
+**“Testing both true and false of an if is enough.”** Not necessarily. Control flow traversed both paths, yet exact threshold boundaries, condition combinations, error states, or large values may remain untested.
 
-**“Mutation score cao là bảo đảm tuyệt đối.”** Không. Nó phụ thuộc loại mutant, công cụ, phạm vi, test flaky và mutant tương đương; đây là bằng chứng bổ sung, không thay yêu cầu nghiệp vụ.
+**“A high mutation score is an absolute guarantee.”** No. It depends on mutant types, tools, scope, flaky tests, and equivalent mutants; it is supplementary evidence, not a substitute for business requirements.
 
-**“Mock mọi phụ thuộc giúp test chắc chắn tin cậy.”** Mock giúp cô lập một phần trách nhiệm nhưng có thể che sai hợp đồng thật, lỗi mapping, lỗi transaction và trạng thái lỗi khi giao tiếp.
+**“Mocking every dependency makes tests reliably trustworthy.”** Mocks isolate responsibilities yet can hide wrong real contracts, mapping bugs, transaction errors, and communication error states.
 
-**“Test qua trên máy cá nhân chứng minh release an toàn.”** Không. Môi trường, phiên bản cấu hình, dữ liệu thực và concurrency có thể khác. Cần lựa chọn kiểm thử tích hợp, quan sát và triển khai theo mức rủi ro.
+**“Passing locally proves a safe release.”** No. Environments, configuration versions, real data, and concurrency can differ. Choose integration tests, observability, and rollouts according to risk.
 
-**“Expected có thể lấy từ kết quả đang chạy vì nó hiện là đúng.”** Nếu không có nguồn xác nhận độc lập, làm vậy có thể biến bug thành “golden output”. Trước khi lưu kết quả làm chuẩn, cần review nghiệp vụ hoặc đối chiếu với bằng chứng đáng tin.
+**“Expected can be taken from current output because it currently works.”** Without an independent verification source, this can freeze a bug into a “golden output”. Before saving outputs as baselines, conduct business reviews or cross-check against reliable evidence.
 
-**“Độ bao phủ thấp thì mọi test đều kém.”** Không nhất thiết. Một số test có oracle rất tốt cho các khu vực quan trọng dù coverage tổng thể chưa cao. Tuy nhiên, vùng chưa được kiểm tra vẫn là rủi ro cần nhận diện.
+**“Low coverage means every test is bad.”** Not necessarily. A few tests with strong oracles for critical areas can be valuable despite modest overall coverage. Still, untested areas remain risks to recognize.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-check exercises
 
-### Tình huống A — Test xanh ở cả hai nhánh
+### Scenario A — Green tests on both branches
 
-Hàm tính phí dùng điều kiện `amount > 500_000`. Nhóm có test với 400.000 và 600.000, cả hai đều qua; báo cáo cho thấy đã thực thi đủ hướng của phép so sánh.
+A fee function uses `amount > 500_000`. The team has tests with 400,000 and 600,000; both pass, and reports show both comparison directions ran.
 
-**Câu hỏi:** bug còn sót là gì, test nào cần thêm?
+**Question:** what bug remains, and which test is needed?
 
-**Gợi ý:** yêu cầu là miễn phí từ **500.000**, nên `>` là sai. Cần test đúng **500.000** và mong đợi phí 0; sau đó sửa mã thành `>=`.
+**Hint:** the requirement is free shipping from **500,000**, so `>` is wrong. Add a test at exact **500,000** expecting fee 0; then fix the code to `>=`.
 
-### Tình huống B — Mock ghi dữ liệu nhưng không kiểm tra giá trị
+### Scenario B — Mock writes data without checking values
 
-Use case gọi **repository.save(invoice)**. Test chỉ xác nhận **save()** được gọi. Trong thực tế, invoice được lưu với tổng tiền sai vì áp dụng chiết khấu hai lần.
+A use case calls **repository.save(invoice)**. The test only asserts **save()** was called. In reality, the invoice is saved with the wrong total because a discount was applied twice.
 
-**Câu hỏi:** test còn thiếu điều gì?
+**Question:** what is missing from the test?
 
-**Gợi ý:** kiểm tra số tiền, mã khách và những bất biến quan trọng trong dữ liệu được gửi ghi hoặc trạng thái đã lưu. Test interaction có thể giữ lại, nhưng không thay thế kiểm tra kết quả nghiệp vụ.
+**Hint:** check the amount, customer ID, and critical invariants in the object passed to save or in persisted state. Interaction tests can stay, yet never replace checking business outcomes.
 
-### Tình huống C — Mutation sống sót dù hàm đã được gọi
+### Scenario C — Mutant survives even though function was called
 
-Một mutant đổi điều kiện `isVip && total >= threshold` thành `isVip || total >= threshold`. Test hiện chỉ có khách VIP với tổng trên ngưỡng.
+A mutant changes `isVip && total >= threshold` to `isVip || total >= threshold`. Existing tests only use VIP customers with subtotals above threshold.
 
-**Câu hỏi:** dữ liệu nào phân biệt hai biểu thức?
+**Question:** which data distinguishes the two expressions?
 
-**Gợi ý:** thử khách **không VIP** nhưng tổng trên ngưỡng, hoặc khách **VIP** dưới ngưỡng, tùy chính sách gốc. Phải chọn ca mà hai biểu thức cho kết quả khác và assert đúng theo đặc tả, không chỉ để gọi qua mã.
+**Hint:** test a **non-VIP** customer above threshold, or a **VIP** customer below threshold, per original policy. Pick cases where the two expressions differ and assert per specification, not merely to execute the code.
 
-### Tình huống D — Vòng lặp assert không chạy
+### Scenario D — Assertion loop never runs
 
-Test gọi repository tìm các bản ghi đã thanh toán rồi lặp từng bản ghi để assert **status == PAID**. Fixture tạo danh sách rỗng.
+A test queries the repository for paid records and loops through each record asserting **status == PAID**. The fixture produces an empty list.
 
-**Câu hỏi:** vì sao test vẫn qua, cần bổ sung gì?
+**Question:** why does the test pass, and what should be added?
 
-**Gợi ý:** vòng lặp không có phần tử nên không có assertion nào chạy. Nếu hợp đồng đòi ít nhất một bản ghi, assert tập kết quả không rỗng và kiểm tra danh tính/dữ liệu mong đợi. Nếu tập rỗng là hành vi đúng, viết riêng test cho trường hợp rỗng.
+**Hint:** the loop has zero items so no assertion runs. If the contract demands at least one record, assert the result is non-empty and verify expected IDs/data. If an empty set is valid behavior, write a separate test for the empty case.
 
-### Tình huống E — Dùng lại kết quả làm chuẩn
+### Scenario E — Reusing output as baseline
 
-Một nhóm ghi lại response JSON hiện tại làm golden file mà không xác nhận với nghiệp vụ. Sau đó mọi test snapshot đều qua, nhưng trường **taxAmount** đã sai từ trước.
+A team records current JSON responses as golden files without business sign-off. Thereafter all snapshot tests pass, yet **taxAmount** had been wrong from the start.
 
-**Câu hỏi:** snapshot test có vô ích không?
+**Question:** are snapshot tests useless?
 
-**Gợi ý:** snapshot có thể phát hiện thay đổi ngoài ý muốn của định dạng hoặc kết quả, nhưng không chứng minh snapshot gốc đúng. Cần thẩm định giá trị quan trọng và bổ sung oracle dựa trên quy tắc thuế; khi cập nhật snapshot cũng phải review ý nghĩa thay đổi.
+**Hint:** snapshots detect unintended format or output changes, yet do not prove the baseline snapshot was right. Validate key values and add oracles derived from tax rules; whenever updating snapshots, review the meaning of diffs as well.
 
-## 15. Checklist để biết test thật sự tạo bằng chứng
+## 15. Checklist to know whether tests really produce evidence
 
-Trước khi nói một chức năng “đã được kiểm thử”, hãy hỏi:
+Before saying a feature “has been tested”, ask:
 
-- **Yêu cầu:** test đang chứng minh quy tắc hoặc bất biến cụ thể nào?
-- **Tình huống:** dữ liệu có kích hoạt điều kiện liên quan, nhất là các ngưỡng và trạng thái lỗi?
-- **Quan sát:** kết quả và tác dụng phụ cần thiết có thực sự được đọc/kiểm tra?
-- **Oracle:** expected xuất phát từ đặc tả hoặc bằng chứng độc lập, hay được sao chép từ mã sản xuất?
-- **Khẳng định:** nếu phần mềm trả một kết quả sai quan trọng, assertion có làm test thất bại?
-- **Môi trường:** test có thực sự được chạy, không bị skip, và ổn định đủ để đáng tin?
-- **Tích hợp:** phần adapter, dữ liệu bền vững và giao tiếp ngoài có bằng chứng riêng?
-- **Hồi quy:** lỗi đã gặp có test tái hiện đỏ trước khi sửa và xanh sau khi sửa không?
-- **Mutation:** một số thay đổi sai hợp lý có bị test phát hiện, và survivor nào có ý nghĩa?
-- **Bảo trì:** test có mô tả hành vi rõ, tránh phụ thuộc chi tiết triển khai không cần thiết?
+- **Requirement:** which specific rule or invariant is the test proving?
+- **Scenario:** does data trigger relevant conditions, especially thresholds and error states?
+- **Observation:** are required outputs and side effects actually read/checked?
+- **Oracle:** does expected come from specifications or independent evidence, or was it copied from production code?
+- **Assertion:** if the software returns an important wrong answer, will assertions fail the test?
+- **Environment:** did the test actually run, unskipped, and reliably enough to trust?
+- **Integration:** do adapters, durable storage, and external communication have separate evidence?
+- **Regression:** do encountered bugs have tests failing before the fix and passing afterward?
+- **Mutation:** are plausible wrong changes caught by tests, and which survivors matter?
+- **Maintainability:** do tests describe behavior clearly without relying on unnecessary implementation details?
 
-Bằng chứng kiểm thử hữu ích nhất không phải là câu “mã này đã được chạy qua”, mà là **“với điều kiện xác định, nếu mã vi phạm quy tắc này thì bài kiểm thử sẽ thất bại”**. Trong **CODE_QUALITY_FUNDAMENTALS**, xây dựng những bài test có sức phát hiện lỗi là cách làm mã nguồn **đáng tin cậy hơn khi vận hành, dễ hiểu hơn qua các ví dụ thực thi được và dễ thay đổi hơn nhờ phát hiện hồi quy đúng lúc**.
+The most useful test evidence is not “this code ran”, but **“under defined conditions, if the code violates this rule, the test will fail”**. In **CODE_QUALITY_FUNDAMENTALS**, building tests with defect-detection power is how we make source code **more reliable in operation, clearer through executable examples, and safer to change thanks to timely regression detection**.

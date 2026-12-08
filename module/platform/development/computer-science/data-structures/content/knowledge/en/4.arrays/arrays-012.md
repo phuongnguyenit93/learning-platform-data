@@ -1,149 +1,149 @@
-# Lỗi vượt biên, lệch một đơn vị và nhầm độ dài với chỉ số cuối
+# Out-of-Bounds Errors, Off-by-One Bugs, and Confusing Length with the Last Index
 
-> **Học phần:** COMPUTER_SCIENCE_DATA_STRUCTURES  
-> **Phạm vi:** Xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Học bất biến, thao tác và độ phức tạp về thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp với từng bài toán.  
-> **Chương:** Mảng
+> **Course:** COMPUTER_SCIENCE_DATA_STRUCTURES  
+> **Scope:** Build data-structure foundations through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. Learn invariants, operations, and time/space complexity to choose the right structure for each problem.  
+> **Chapter:** Arrays
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện **lỗi truy cập vượt biên (out-of-bounds)**, **lỗi lệch một đơn vị (off-by-one)** và lỗi đồng nhất **độ dài n** với **chỉ số cuối n − 1**.
-2. Suy luận điều kiện hợp lệ cho đọc/ghi phần tử và cho khoảng chỉ số **[left, right)**.
-3. Sửa vòng lặp, thao tác với phần tử cuối, phân đoạn và tìm kiếm để không bỏ sót hoặc truy cập ngoài mảng.
-4. Phân biệt cách Python, C++ xử lý chỉ số sai, đặc biệt với **chỉ số âm**, **slicing**, **std::vector::operator[]** và **std::vector::at**.
-5. Dùng bất biến và bộ trường hợp biên để kiểm tra tính đúng, đồng thời hiểu chi phí thời gian, bộ nhớ của việc duyệt và kiểm tra ranh giới.
+1. Identify **out-of-bounds errors**, **off-by-one bugs**, and equating **length n** with the **last index n − 1**.
+2. Derive validity conditions for element reads/writes and for index intervals **[left, right)**.
+3. Fix loops, last-element accesses, slicing, and searches so they neither skip elements nor access outside the array.
+4. Distinguish how Python and C++ handle invalid indices, especially with **negative indices**, **slicing**, **std::vector::operator[]**, and **std::vector::at**.
+5. Use invariants and edge-case test suites to verify correctness while understanding time and space costs of traversal and bounds checks.
 
-## 1. Một phép truy cập sai có thể xuất hiện ngay trong vòng lặp đơn giản
+## 1. An Invalid Access Can Appear in the Simplest Loop
 
-Giả sử có các điểm số được lưu theo thứ tự:
+Suppose scores are stored in order:
 
 ~~~text
-Mảng scores:    [ 72 | 85 | 90 | 66 ]
-Chỉ số:            0    1    2    3
-Ranh giới:       0    1    2    3    4
+Array scores:   [ 72 | 85 | 90 | 66 ]
+Index:             0    1    2    3
+Boundary:        0    1    2    3    4
 
-Độ dài n = 4
-Chỉ số cuối = 3 = n - 1
-Ranh giới sau phần tử cuối = 4 = n
+Length n = 4
+Last index = 3 = n - 1
+Boundary after last element = 4 = n
 ~~~
 
-Một lỗi thường gặp:
+A common bug:
 
 ~~~python
 scores = [72, 85, 90, 66]
 n = len(scores)
 
-# Sai: range(n + 1) cho các chỉ số 0, 1, 2, 3, 4.
+# Wrong: range(n + 1) yields indices 0, 1, 2, 3, 4.
 for i in range(n + 1):
-    print(scores[i])  # i == 4 sẽ gây IndexError
+    print(scores[i])  # i == 4 raises IndexError
 ~~~
 
-Người viết muốn xử lý **n phần tử** nên vô tình cho vòng lặp chạy tới **chỉ số n**. Nhưng với mảng đánh chỉ số từ 0, phần tử hợp lệ chỉ có ở **0, 1, ..., n − 1**. Bản sửa:
+The author wanted to process **n elements** and accidentally ran the loop up to **index n**. Yet in a 0-indexed array, valid elements exist only at **0, 1, ..., n − 1**. The fix:
 
 ~~~python
 for i in range(n):
     print(scores[i])
 ~~~
 
-Lỗi này rất phổ biến vì có hai đại lượng liên quan nhưng không giống nhau: **số phần tử** và **chỉ số của phần tử cuối**.
+This bug is widespread because two related quantities are not identical: **element count** and **index of the last element**.
 
-## 2. Ba khái niệm phải phân biệt
+## 2. Three Concepts You Must Keep Separate
 
-### 2.1. Độ dài n là số phần tử
+### 2.1. Length n Is the Element Count
 
-Với mảng đánh chỉ số từ 0:
+For a 0-indexed array:
 
-| Số phần tử n | Chỉ số phần tử hợp lệ | Chỉ số cuối | Ranh giới ngay sau cuối |
+| Element Count n | Valid Element Indices | Last Index | Boundary Right After Last |
 | ---: | --- | --- | ---: |
-| 0 | Không có | Không tồn tại | 0 |
+| 0 | None | Does not exist | 0 |
 | 1 | 0 | 0 | 1 |
 | 2 | 0, 1 | 1 | 2 |
 | 4 | 0, 1, 2, 3 | 3 | 4 |
-| n > 0 | 0 đến n − 1 | n − 1 | n |
+| n > 0 | 0 through n − 1 | n − 1 | n |
 
-**Điều kiện đọc/ghi phần tử:** 
+**Element read/write condition:** 
 
 ~~~text
 0 <= i < n
 ~~~
 
-**Điều kiện tồn tại phần tử cuối:** 
+**Last-element existence condition:** 
 
 ~~~text
 n > 0
-Chỉ khi đó mới được đọc a[n - 1].
+Only then may a[n - 1] be read.
 ~~~
 
-Với mảng rỗng, n = 0 và biểu thức **n − 1 = −1** không tạo ra một “phần tử cuối” hợp lệ theo quy tắc chỉ số không âm. Ở Python, **a[-1]** trên list rỗng cũng gây **IndexError**.
+For an empty array, n = 0 and the expression **n − 1 = −1** does not produce a valid "last element" under non-negative indexing rules. In Python, **a[-1]** on an empty list also raises **IndexError**.
 
-### 2.2. Ranh giới n không phải là phần tử a[n]
+### 2.2. Boundary n Is Not Element a[n]
 
-Có **n phần tử** nhưng có **n + 1 ranh giới** từ 0 đến n. Ranh giới n dùng hợp lệ trong các trường hợp như:
+There are **n elements** yet **n + 1 boundaries** from 0 through n. Boundary n is validly used in cases like:
 
-- Mô tả đoạn chứa toàn bộ mảng **[0, n)**.
-- Chèn một phần tử vào cuối mảng động tại **vị trí chèn n**.
-- Làm điểm kết thúc của vùng tìm kiếm hoặc là giá trị “không tìm thấy” nếu hợp đồng hàm quy định như vậy.
-- Làm chỉ số của phần tử **prefix[n]** trong một **mảng tổng tiền tố riêng biệt dài n + 1**.
+- Describing the full-array segment **[0, n)**.
+- Inserting an element at the end of a dynamic array at **insertion position n**.
+- Serving as the end of a search range or a "not found" sentinel if specified by the function's contract.
+- Indexing **prefix[n]** in a **separate prefix sum array of length n + 1**.
 
-Không được từ đó suy ra rằng **a[n]** tồn tại trong mảng gốc. Mỗi biểu thức truy cập phải được kiểm tra theo **độ dài của đúng mảng mà nó truy cập**.
+Never infer from those uses that **a[n]** exists in the original array. Every access expression must be checked against **the length of the exact array it indexes**.
 
-### 2.3. Size khác capacity
+### 2.3. Size Differs from Capacity
 
-Trong mảng động, **size** là số phần tử đã tồn tại; **capacity** là dung lượng lưu trữ mà cấu trúc có thể dành sẵn trước khi phải mở rộng.
+In a dynamic array, **size** is the number of existing elements; **capacity** is the storage space the structure has reserved before needing expansion.
 
 ~~~text
 size = 3; capacity = 6
 
-Phần tử logic:      [A] [B] [C]
-Vùng dự trữ:                    [?] [?] [?]
-Chỉ số logic:       0   1   2
-Ranh giới cuối:                 3
+Logical elements:   [A] [B] [C]
+Reserved slots:                 [?] [?] [?]
+Logical indices:     0   1   2
+End boundary:                    3
 ~~~
 
-Vùng dự trữ không tự tạo phần tử ở chỉ số 3, 4, 5. Trong **std::vector** của C++, nếu **v.size() == 3** nhưng **v.capacity() == 6**, việc đọc **v[3]** vẫn ngoài miền phần tử hợp lệ.
+Reserved slots do not automatically create elements at indices 3, 4, 5. In C++ **std::vector**, if **v.size() == 3** while **v.capacity() == 6**, reading **v[3]** is still outside the valid element domain.
 
-## 3. Lỗi vượt biên (out-of-bounds) là gì?
+## 3. What Is an Out-of-Bounds Error?
 
-**Truy cập vượt biên** xảy ra khi cố đọc/ghi phần tử ở vị trí ngoài tập chỉ số hợp lệ của cấu trúc. Các nguyên nhân thường gặp:
+**Out-of-bounds access** occurs when attempting to read or write an element at a position outside the structure's valid index set. Common causes:
 
-- Dùng **i = n** để đọc phần tử cuối.
-- Dùng **i = −1** trong ngôn ngữ không hỗ trợ chỉ số âm, hoặc vô tình dùng chỉ số âm trong thuật toán quy định chỉ số không âm.
-- Tính sai **left**, **right**, **mid**, **offset + count** hoặc chỉ số sau khi thêm/xóa phần tử.
-- Dùng giá trị trả về **n** của thuật toán tìm kiếm như thể nó luôn là chỉ số phần tử.
-- Dùng **capacity** thay cho **size** để xác định miền phần tử hiện có.
+- Using **i = n** to read the last element.
+- Using **i = −1** in a language without negative indexing, or accidentally producing a negative index in an algorithm requiring non-negative indices.
+- Miscomputing **left**, **right**, **mid**, **offset + count**, or indices after adding/removing elements.
+- Treating a search algorithm's return value of **n** as if it were always an element index.
+- Using **capacity** instead of **size** as the domain of active elements.
 
-### Hậu quả phụ thuộc ngôn ngữ và API
+### Consequences Depend on Language and API
 
-| Ngữ cảnh | Điều thường xảy ra khi đọc ngoài phạm vi | Điều cần lưu ý |
+| Context | Typical Behavior on Out-of-Range Read | Watch Out For |
 | --- | --- | --- |
-| **Python list[i]** | Phát sinh **IndexError** nếu chỉ số không thuộc khoảng được Python chấp nhận | Chỉ số âm hợp lệ trong một phạm vi riêng, ví dụ −1 trỏ đến phần tử cuối nếu list không rỗng |
-| **Python list[left:right]** | Nhiều đầu mút ngoài giới hạn được **chặn/chuẩn hóa**, cho ra kết quả có thể ngắn hơn dự kiến | Slicing có thể **che giấu lỗi tính ranh giới** |
-| **C++ std::vector::at(i)** | Phát sinh ngoại lệ **std::out_of_range** khi i không hợp lệ | Có kiểm tra giới hạn tại lúc truy cập |
-| **C++ std::vector::operator[](i)** | Không tự bảo đảm kiểm tra giới hạn; nếu i không hợp lệ, chương trình có **hành vi không xác định** | Không thể dựa vào việc “chạy thử thấy vẫn ổn” để khẳng định đúng |
+| **Python list[i]** | Raises **IndexError** if index falls outside Python's accepted range | Negative indices are valid in a separate range, e.g., −1 points to the last element if non-empty |
+| **Python list[left:right]** | Many out-of-range endpoints are **clamped/normalized**, yielding a result shorter than expected | Slicing can **mask boundary calculation bugs** |
+| **C++ std::vector::at(i)** | Throws **std::out_of_range** when i is invalid | Performs bounds checking on access |
+| **C++ std::vector::operator[](i)** | No bounds-check guarantee; invalid i causes **undefined behavior** | You cannot rely on "it seemed to work in testing" to claim correctness |
 
-Với một số ngôn ngữ hoặc cách cài đặt cấp thấp, truy cập vượt biên có thể làm hỏng bộ nhớ, trả giá trị sai hoặc gây crash. Trong C++, **undefined behavior** còn có nghĩa là trình biên dịch không phải bảo đảm một kết quả cụ thể nào cho đoạn chương trình không hợp lệ.
+In some languages or low-level implementations, out-of-bounds access can corrupt memory, return garbage, or crash. In C++, **undefined behavior** further means the compiler owes no specific behavior for an invalid program.
 
-## 4. Lỗi lệch một đơn vị (off-by-one) khác gì vượt biên?
+## 4. How Do Off-by-One Bugs Differ from Out-of-Bounds?
 
-**Lệch một đơn vị** là lỗi đặt giới hạn **thừa hoặc thiếu đúng một vị trí**. Nó có thể gây truy cập vượt biên, nhưng **không phải lúc nào cũng vượt biên**.
+**Off-by-one** is a boundary error **off by exactly one position**. It can cause out-of-bounds access, yet **does not always go out of bounds**.
 
-Ví dụ cần tính tổng cả bốn phần tử:
+Suppose we want the sum of all four elements:
 
 ~~~python
 a = [10, 20, 30, 40]
 n = len(a)
 
 total = 0
-for i in range(n - 1):  # Sai logic: chỉ duyệt 0, 1, 2
+for i in range(n - 1):  # Logic bug: iterates only 0, 1, 2
     total += a[i]
 
-print(total)            # 60, trong khi đúng phải là 100
+print(total)            # 60, whereas the right answer is 100
 ~~~
 
-Ở đây không có IndexError; chương trình chỉ **bỏ sót phần tử cuối**. Đây là lỗi off-by-one **âm thầm** và đôi khi nguy hiểm hơn lỗi gây crash vì kết quả trông vẫn hợp lý.
+Here no `IndexError` occurs; the program simply **skips the last element**. This is a **silent** off-by-one bug and is often more dangerous than a crash because the output looks plausible.
 
-Bản đúng:
+Correct version:
 
 ~~~python
 total = 0
@@ -153,45 +153,45 @@ for i in range(n):
 assert total == 100
 ~~~
 
-| Biểu hiện | Nguyên nhân điển hình | Kết quả |
+| Symptom | Typical Cause | Outcome |
 | --- | --- | --- |
-| Duyệt **0..n** thay vì **0..n−1** | Dùng điều kiện i ≤ n | Chạm **a[n]**, có thể vượt biên |
-| Duyệt **0..n−2** thay vì **0..n−1** | Dùng i < n−1 | Bỏ sót phần tử cuối |
-| Lấy **[left, right)** nhưng lại đọc a[right] | Nhầm right là phần tử cuối | Lấy thêm một phần tử, hoặc vượt biên nếu right = n |
-| Chọn **[left, right]** nhưng đếm right−left | Quên cộng một cho đoạn đóng | Đếm thiếu một phần tử |
-| Cắt **a[0:k+1]** khi chỉ cần k phần tử đầu | Nhầm số lượng k với chỉ số cuối k | Lấy thừa một phần tử |
+| Iterating **0..n** instead of **0..n−1** | Using condition i ≤ n | Touches **a[n]**, can go out of bounds |
+| Iterating **0..n−2** instead of **0..n−1** | Using i < n−1 | Skips the last element |
+| Taking **[left, right)** yet reading a[right] | Mistaking right for the last element | Reads one extra element, or goes out of bounds when right = n |
+| Choosing **[left, right]** yet counting right−left | Forgetting +1 for a closed interval | Undercounts by one element |
+| Slicing **a[0:k+1]** when needing first k elements | Confusing count k with last index k | Takes one extra element |
 
-**Câu hỏi cốt lõi:** “Giới hạn này là chỉ số phần tử cuối đã lấy, hay là ranh giới đầu tiên **không** được lấy?”
+**Core question:** "Is this bound the index of the last included element, or the first boundary **not** included?"
 
-## 5. Khoảng nửa kín [left, right) giúp giảm lỗi
+## 5. Half-Open Intervals [left, right) Reduce Errors
 
-Đối với mảng dài n, ta dùng quy ước:
+For an array of length n, we use the convention:
 
 ~~~text
 0 <= left <= right <= n
-Các chỉ số được chọn: left, left+1, ..., right-1
-Số phần tử được chọn: right - left
+Selected indices: left, left+1, ..., right-1
+Selected element count: right - left
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 a = [ 4, 8, 12, 16, 20 ]
-      0  1   2   3   4     <- chỉ số phần tử
+      0  1   2   3   4     <- element indices
 
-[1, 4)  => chỉ số 1, 2, 3 => [8, 12, 16]
-[0, 5)  => toàn bộ mảng   => [4, 8, 12, 16, 20]
-[3, 3)  => đoạn rỗng     => []
-[5, 5)  => đoạn rỗng tại ranh giới cuối
+[1, 4)  => indices 1, 2, 3 => [8, 12, 16]
+[0, 5)  => entire array    => [4, 8, 12, 16, 20]
+[3, 3)  => empty segment   => []
+[5, 5)  => empty segment at end boundary
 ~~~
 
-**right có thể bằng n**, vì nó là **ranh giới**, còn nếu muốn đọc phần tử a[i] thì vẫn phải có **i < n**.
+**right may equal n** because it is a **boundary**, while reading an element `a[i]` still requires **i < n**.
 
-### Chuyển từ đoạn đóng sang nửa kín
+### Converting from Closed to Half-Open Intervals
 
-Một đặc tả nói “lấy các phần tử từ chỉ số l **đến hết chỉ số r**” nghĩa là đoạn đóng **[l, r]**, với **0 ≤ l ≤ r < n**. Để biểu diễn bằng đoạn nửa kín, chuyển thành **[l, r + 1)**.
+A specification saying "take elements from index l **through index r inclusive**" means the closed interval **[l, r]**, with **0 ≤ l ≤ r < n**. To express it as a half-open interval, convert to **[l, r + 1)**.
 
-Ví dụ, các phần tử từ chỉ số 2 đến hết chỉ số 4 là:
+For example, elements from index 2 through index 4 inclusive:
 
 ~~~python
 a = [10, 20, 30, 40, 50, 60]
@@ -200,11 +200,11 @@ segment = a[l:r_inclusive + 1]
 assert segment == [30, 40, 50]
 ~~~
 
-Ngược lại, nếu đầu vào đã là **right_exclusive = 5**, **không cộng thêm 1** lần nữa.
+Conversely, if the input is already **right_exclusive = 5**, **do not add 1** again.
 
-### Chia hai đoạn không bỏ sót, không trùng
+### Splitting into Two Segments Without Gaps or Overlaps
 
-Với **0 ≤ k ≤ n**, hai đoạn **[0, k)** và **[k, n)** ghép thành **[0, n)**:
+For **0 ≤ k ≤ n**, **[0, k)** and **[k, n)** combine into **[0, n)**:
 
 ~~~python
 a = [10, 20, 30, 40, 50]
@@ -214,11 +214,11 @@ second = a[k:]       # [30, 40, 50]
 assert first + second == a
 ~~~
 
-Nếu vô tình dùng **a[:k + 1]** và **a[k:]**, phần tử ở chỉ số k sẽ bị lặp. Nếu dùng **a[:k]** và **a[k + 1:]**, phần tử ấy sẽ bị bỏ sót.
+Accidentally writing **a[:k + 1]** and **a[k:]** duplicates the element at index k. Writing **a[:k]** and **a[k + 1:]** skips it.
 
-## 6. Ba mẫu vòng lặp thường gây sai
+## 6. Three Loop Patterns That Frequently Cause Bugs
 
-### Mẫu 1 — Duyệt từ đầu đến cuối
+### Pattern 1 — Forward Traversal
 
 ~~~python
 def print_all(a):
@@ -226,9 +226,9 @@ def print_all(a):
         print(a[i])
 ~~~
 
-Với mảng rỗng, **range(0)** không tạo chỉ số nào, vì thế không phát sinh truy cập sai. Với mảng một phần tử, vòng lặp chạy đúng một lần tại i = 0.
+For an empty array, **range(0)** produces no indices, so no invalid access occurs. For a single-element array, the loop runs once at i = 0.
 
-### Mẫu 2 — Duyệt từ cuối về đầu
+### Pattern 2 — Reverse Traversal
 
 ~~~python
 def print_reverse(a):
@@ -237,9 +237,9 @@ def print_reverse(a):
         print(a[i])
 ~~~
 
-Với n = 0, **range(-1, -1, -1)** là rỗng. Với n = 3, dãy chỉ số là **2, 1, 0**.
+With n = 0, **range(-1, -1, -1)** is empty. With n = 3, the index sequence is **2, 1, 0**.
 
-**Cảnh báo riêng cho C++:** Nếu dùng kiểu không dấu **std::size_t**, vòng lặp kiểu **i >= 0** luôn đúng vì i không bao giờ âm. Một cách tránh underflow dễ đọc là duyệt **i** từ n về 1 rồi truy cập **a[i − 1]**:
+**C++-specific warning:** With unsigned **std::size_t**, a loop condition like **i >= 0** is always true because i can never be negative. A readable way to avoid underflow is iterating **i** from n down to 1 and accessing **a[i − 1]**:
 
 ~~~cpp
 #include <cstddef>
@@ -248,15 +248,15 @@ Với n = 0, **range(-1, -1, -1)** là rỗng. Với n = 3, dãy chỉ số là 
 void visit_reverse(const std::vector<int>& a) {
     for (std::size_t i = a.size(); i > 0; --i) {
         int value = a[i - 1];
-        // Xử lý value ở đây.
+        // Process value here.
         (void)value;
     }
 }
 ~~~
 
-Vòng lặp này không truy cập khi mảng rỗng và không phụ thuộc việc biểu diễn **−1** bằng kiểu số nguyên không dấu.
+This loop performs zero accesses when the array is empty and does not rely on representing **−1** in an unsigned integer type.
 
-### Mẫu 3 — Duyệt một đoạn con
+### Pattern 3 — Traversing a Subarray
 
 ~~~python
 def sum_range(a, left, right):
@@ -274,11 +274,11 @@ assert sum_range([2, 4, 6, 8], 1, 3) == 10
 assert sum_range([2, 4, 6, 8], 4, 4) == 0
 ~~~
 
-Điều kiện **i < right**, kết hợp **right ≤ n**, bảo đảm **i < n**. Nếu đổi thành **i ≤ right** sẽ thêm một chỉ số không thuộc đoạn. Đặc biệt, khi **right = n**, truy cập ấy sẽ vượt biên.
+The condition **i < right**, combined with **right ≤ n**, guarantees **i < n**. Changing it to **i ≤ right** includes an index outside the segment—and when **right = n**, that access goes out of bounds.
 
-## 7. Trường hợp đặc biệt: mảng rỗng, một phần tử và chỉ số âm
+## 7. Edge Cases: Empty Arrays, Single-Element Arrays, and Negative Indices
 
-### Mảng rỗng
+### Empty Arrays
 
 ~~~python
 empty = []
@@ -289,7 +289,7 @@ assert len(empty) == 0
 assert empty[0:0] == []
 ~~~
 
-Đọc phần tử cuối chỉ hợp lệ nếu có ít nhất một phần tử:
+Reading the last element is valid only if at least one element exists:
 
 ~~~python
 def last_value(a):
@@ -298,9 +298,9 @@ def last_value(a):
     return a[len(a) - 1]
 ~~~
 
-Không nên cho rằng **n − 1** luôn là chỉ số hợp lệ; điều đó chỉ đúng khi **n > 0**.
+Do not assume **n − 1** is always a valid index; that holds only when **n > 0**.
 
-### Mảng một phần tử
+### Single-Element Arrays
 
 ~~~python
 a = ["only"]
@@ -310,11 +310,11 @@ assert a[n - 1] == "only"
 # a[1]                  # IndexError
 ~~~
 
-Trường hợp n = 1 thường phơi bày lỗi “bỏ phần tử cuối” vì vòng lặp sai **range(n − 1)** không chạy lần nào.
+The n = 1 case often exposes "missing the last element" bugs because a buggy loop **range(n − 1)** executes zero times.
 
-### Chỉ số âm trong Python
+### Negative Indices in Python
 
-Python hỗ trợ đánh chỉ số từ cuối:
+Python supports indexing from the end:
 
 ~~~python
 a = ["A", "B", "C"]
@@ -323,7 +323,7 @@ assert a[-3] == "A"
 # a[-4]                 # IndexError
 ~~~
 
-Trong Python, miền chỉ số truy cập bằng số nguyên còn bao gồm **−n ≤ i < 0**, nhưng khi thiết kế thuật toán dựa trên **chỉ số không âm**, nên kiểm tra **0 ≤ i < n**. Nếu một phép tính bị lỗi tạo **i = −1**, Python có thể âm thầm trả về phần tử cuối thay vì báo lỗi.
+In Python, integer access indices also include **−n ≤ i < 0**, yet when designing an algorithm around **non-negative indices**, check **0 ≤ i < n**. If a buggy calculation produces **i = −1**, Python can silently return the last element instead of raising an error.
 
 ~~~python
 def get_at_nonnegative_index(a, i):
@@ -332,24 +332,24 @@ def get_at_nonnegative_index(a, i):
     return a[i]
 ~~~
 
-Điều kiện này hữu ích khi giao diện của thuật toán **không cho phép chỉ số âm**, dù ngôn ngữ có hỗ trợ.
+This check is helpful when an algorithm's interface **disallows negative indices**, even if the language supports them.
 
-## 8. Python slicing có thể che giấu lỗi vượt ranh giới
+## 8. Python Slicing Can Mask Out-of-Bounds Bugs
 
-**a[left:right]** của Python dùng đầu phải không bao gồm, nhưng nhiều đầu mút ngoài phạm vi được tự điều chỉnh theo quy tắc slicing:
+Python's **a[left:right]** excludes the right endpoint, yet many out-of-range endpoints are automatically clamped under slice rules:
 
 ~~~python
 a = [10, 20, 30]
 
 assert a[0:3] == [10, 20, 30]
-assert a[0:100] == [10, 20, 30]  # Không báo lỗi
-assert a[100:100] == []          # Không báo lỗi
-# a[100]                         # IndexError nếu truy cập phần tử
+assert a[0:100] == [10, 20, 30]  # Raises no error
+assert a[100:100] == []          # Raises no error
+# a[100]                         # IndexError on element access
 ~~~
 
-Ví dụ muốn lấy **10 phần tử** từ một danh sách chỉ có 3 phần tử. Nếu viết **a[0:10]**, kết quả là 3 phần tử, không có ngoại lệ. Điều này **đúng theo API của Python**, nhưng có thể **sai theo yêu cầu nghiệp vụ** nếu hệ thống bắt buộc phải lấy đủ 10 phần tử.
+Suppose you want **10 elements** from a list that only has 3. Writing **a[0:10]** returns 3 elements with no exception. That is **valid per Python's API**, yet **wrong per business requirements** if the system requires a full 10 elements.
 
-Một hàm cắt đoạn có kiểm tra hợp đồng rõ ràng:
+A slicing helper with explicit contract validation:
 
 ~~~python
 def strict_slice(a, left, right):
@@ -363,11 +363,11 @@ assert strict_slice([10, 20, 30], 1, 3) == [20, 30]
 # strict_slice([10, 20, 30], 0, 10)  # ValueError
 ~~~
 
-Đối với **list**, slicing tạo **một list mới**, tốn thời gian và bộ nhớ tỷ lệ với số phần tử sao chép vào list mới, thường là **O(k)** với k là độ dài đoạn. Việc kiểm tra chỉ số bằng các phép so sánh là **O(1)**; nó không làm thay đổi bậc chi phí tạo lát cắt.
+For **list**, slicing creates **a new list**, taking time and space proportional to the copied elements, typically **O(k)** for segment length k. Checking index bounds via comparisons is **O(1)**; it does not change the asymptotic cost of slicing.
 
-## 9. C++: kiểm tra chỉ số và rủi ro với số nguyên không dấu
+## 9. C++: Bounds Checking and Unsigned Integer Risks
 
-Trong C++, cần đặc biệt cẩn trọng vì **std::vector::operator[]** không cung cấp bảo đảm kiểm tra biên:
+In C++, be especially careful because **std::vector::operator[]** provides no bounds-checking guarantee:
 
 ~~~cpp
 #include <stdexcept>
@@ -385,18 +385,18 @@ int main() {
     int x = safe_last(a);  // 30
     (void)x;
 
-    // a.at(a.size());    // Ném std::out_of_range.
-    // a[a.size()];       // Truy cập ngoài biên: undefined behavior.
+    // a.at(a.size());    // Throws std::out_of_range.
+    // a[a.size()];       // Out-of-bounds access: undefined behavior.
 }
 ~~~
 
-**a.at(i)** kiểm tra chỉ số khi truy cập. **a[i]** có thể nhanh và phổ biến trong vòng lặp mà lập luận chỉ số đã rõ, nhưng người viết phải bảo đảm **i < a.size()**.
+**a.at(i)** checks bounds on access. **a[i]** is fast and common inside loops where index invariants are already established, yet the author must guarantee **i < a.size()**.
 
-### Bẫy underflow với a.size() − 1
+### The Underflow Trap with a.size() − 1
 
-**a.size()** có kiểu không dấu. Nếu a rỗng thì **a.size() − 1** không trở thành số nguyên âm theo cách toán học; phép trừ không dấu sẽ cho giá trị lớn do quy tắc số học modulo của kiểu. Truy cập bằng kết quả đó là sai.
+**a.size()** has an unsigned type. When `a` is empty, **a.size() − 1** does not become negative mathematically; unsigned subtraction wraps around under modulo arithmetic to a huge value. Indexing with that result is invalid.
 
-Mẫu đúng luôn kiểm tra **empty()** trước khi lấy phần tử cuối hoặc chỉ số cuối:
+The safe pattern always checks **empty()** before reading the last element or last index:
 
 ~~~cpp
 if (!a.empty()) {
@@ -406,18 +406,18 @@ if (!a.empty()) {
 }
 ~~~
 
-Với mảng động, việc **reserve(capacity)** chỉ đặt trước khả năng cấp phát; cần **resize(size)** hoặc **push_back/emplace_back** để tạo phần tử trước khi truy cập chúng theo chỉ số hợp lệ.
+With dynamic arrays, **reserve(capacity)** only preallocates capacity; call **resize(size)** or **push_back/emplace_back** to create elements before accessing them at valid indices.
 
-## 10. Tìm kiếm có thể trả n: phải coi đó là ranh giới
+## 10. Searches Can Return n: Treat It as a Boundary
 
-Một số hàm tìm kiếm trả **n** khi không thấy phần tử. Đây là quy ước tiện lợi vì n nằm ngay sau vị trí cuối, nhưng **không phải chỉ số phần tử hợp lệ**.
+Some search functions return **n** when an element is not found. This is a convenient convention since n sits right after the last position, yet it is **not a valid element index**.
 
 ~~~python
 def find_index(a, target):
     for i in range(len(a)):
         if a[i] == target:
             return i
-    return len(a)  # sentinel: không tìm thấy
+    return len(a)  # sentinel: not found
 
 
 a = [7, 9, 11]
@@ -427,10 +427,10 @@ assert a[found] == 9
 
 missing = find_index(a, 20)
 assert missing == len(a)
-# a[missing]  # Sai: IndexError
+# a[missing]  # Wrong: IndexError
 ~~~
 
-Mã gọi phải kiểm tra trước khi truy cập:
+Callers must check before accessing:
 
 ~~~python
 position = find_index(a, 20)
@@ -440,11 +440,11 @@ else:
     print("Không tìm thấy")
 ~~~
 
-Trong C++, **std::lower_bound** trả về một **iterator**; nếu bằng **end()** thì đó là ranh giới sau phần tử cuối, **không được dereference**. Khi chuyển iterator thành chỉ số, quy ước tương tự là kết quả có thể bằng n.
+In C++, **std::lower_bound** returns an **iterator**; if it equals **end()**, that is the past-the-end boundary and **must not be dereferenced**. Converting that iterator to an index follows the same convention where the result may equal n.
 
-### Ví dụ lower bound với khoảng [lo, hi)
+### Lower Bound Example with [lo, hi)
 
-Trên mảng đã sắp xếp không giảm, tìm vị trí đầu tiên có giá trị **≥ target**:
+On a non-decreasing sorted array, find the first position with value **≥ target**:
 
 ~~~python
 def lower_bound(a, target):
@@ -465,13 +465,13 @@ assert lower_bound(a, 10) == len(a)
 assert lower_bound([], 10) == 0
 ~~~
 
-Khi vòng lặp đang chạy, **0 ≤ lo ≤ mid < hi ≤ n**, vì điều kiện **lo < hi**. Do đó **a[mid]** hợp lệ. Khi kết thúc, kết quả có thể là **n**, và mã gọi cần kiểm tra trước khi đọc **a[result]**.
+While the loop runs, **0 ≤ lo ≤ mid < hi ≤ n** because **lo < hi**. Thus **a[mid]** is valid. On termination, the result can be **n**, and callers must verify bounds before reading **a[result]**.
 
-## 11. Bất biến là công cụ kiểm soát lỗi
+## 11. Invariants Are a Tool for Controlling Bugs
 
-Không chỉ đọc mã và “nhìn xem có vẻ đúng”, ta có thể **phát biểu điều luôn đúng** trước mỗi lần truy cập.
+Rather than reading code and seeing if it "looks right", **state what is always true** before every access.
 
-Ví dụ tính tổng đoạn nửa kín:
+Example summing a half-open segment:
 
 ~~~python
 def checked_sum(a, left, right):
@@ -482,47 +482,47 @@ def checked_sum(a, left, right):
     result = 0
     i = left
     while i < right:
-        # Lúc đọc a[i]: 0 <= left <= i < right <= n
+        # When reading a[i]: 0 <= left <= i < right <= n
         result += a[i]
         i += 1
     return result
 ~~~
 
-Ta có thể chứng minh:
+We can prove:
 
-1. **Khởi tạo:** i = left. Với đầu vào hợp lệ, **0 ≤ left ≤ i ≤ right ≤ n**.
-2. **Duy trì:** Khi vào thân vòng lặp có **i < right**, suy ra **0 ≤ i < n**, nên được đọc a[i]; sau khi tăng i, ta có **i ≤ right**.
-3. **Kết thúc:** Khi **i = right**, không đọc thêm phần tử nào; đã xử lý đúng các chỉ số thuộc **[left, right)**.
+1. **Initialization:** i = left. With valid input, **0 ≤ left ≤ i ≤ right ≤ n**.
+2. **Maintenance:** Upon entering the loop body, **i < right** implies **0 ≤ i < n**, so reading `a[i]` is safe; after incrementing i, **i ≤ right** holds.
+3. **Termination:** When **i = right**, no more elements are read; exactly the indices in **[left, right)** have been processed.
 
-Bất biến này chứng minh cả hai điều: **không vượt biên** và **không bỏ sót/lặp phần tử** nếu mỗi bước tăng i đúng một đơn vị.
+This invariant proves both properties: **no out-of-bounds access** and **no skipped or repeated elements** when advancing i by one each step.
 
-### Kỹ thuật rà soát từng phép truy cập
+### Technique for Auditing Every Access
 
-Với biểu thức **a[index]**, hãy truy ngược:
+For any expression **a[index]**, trace backward:
 
-- **n** là độ dài của **đúng mảng a** tại thời điểm truy cập chứ?
-- Trước phép truy cập có chứng minh được **0 ≤ index < n** không?
-- Có trường hợp **n = 0** không?
-- **index** là chỉ số phần tử, hay ranh giới sau cuối?
-- Vòng lặp có thay đổi độ dài mảng khiến n hoặc index cũ không còn chính xác không?
-- Ngôn ngữ có quy tắc khác nhau về chỉ số âm, slicing hoặc kiểm tra giới hạn không?
+- Is **n** the length of **that exact array `a`** at the moment of access?
+- Before the access, can we prove **0 ≤ index < n**?
+- Could **n = 0** occur?
+- Is **index** an element index, or a past-the-end boundary?
+- Does the loop mutate array length, making an old n or index stale?
+- Does the language have different rules for negative indices, slicing, or bounds checks?
 
-## 12. Bộ trường hợp biên để phát hiện lỗi sớm
+## 12. Edge-Case Suite to Catch Bugs Early
 
-Một tập bài kiểm tra có ích cần bao gồm cả các trường hợp **không có phần tử** và **đúng một phần tử**, bên cạnh mảng thông thường:
+A useful test suite should include **zero-element** and **single-element** cases alongside typical arrays:
 
-| Tình huống | Dữ liệu gợi ý | Lỗi dễ phát hiện |
+| Case | Suggested Input | Bug Easily Exposed |
 | --- | --- | --- |
-| Mảng rỗng | **[]** | Đọc a[0], a[n−1], vòng lặp ngược với kiểu không dấu |
-| Một phần tử | **[42]** | Bỏ sót phần tử duy nhất do i < n−1 |
-| Hai phần tử | **[4, 8]** | Sai ranh giới giữa các đoạn |
-| Đoạn rỗng | **[2, 2)** trong mảng đủ dài | Vẫn chạy vòng lặp một lần |
-| Lấy cả mảng | **[0, n)** | Nhầm a[n] là phần tử cuối |
-| Đoạn kết thúc ở n | **[n−1, n)** khi n > 0 | Bỏ sót phần tử cuối |
-| Mục tiêu tìm kiếm vắng mặt | **target** không có trong mảng | Dùng sentinel n làm chỉ số |
-| Chèn/xóa làm thay đổi n | Thêm/xóa ngay trước khi duyệt | Giữ lại chỉ số hoặc độ dài cũ |
+| Empty array | **[]** | Reading a[0], a[n−1], reverse loops with unsigned types |
+| Single element | **[42]** | Skipping the sole element due to i < n−1 |
+| Two elements | **[4, 8]** | Off-by-one boundary between segments |
+| Empty segment | **[2, 2)** in non-empty array | Loop still runs once |
+| Full array | **[0, n)** | Treating a[n] as the last element |
+| Segment ending at n | **[n−1, n)** when n > 0 | Missing the last element |
+| Absent search target | **target** not in array | Using sentinel n as an element index |
+| Insert/delete changing n | Mutating right before traversal | Keeping a stale index or old length |
 
-Ví dụ kiểm tra một hàm tính tổng đoạn:
+Example tests for a range-sum function:
 
 ~~~python
 assert checked_sum([], 0, 0) == 0
@@ -534,30 +534,30 @@ assert checked_sum([4, 8], 1, 2) == 8
 try:
     checked_sum([4, 8], 0, 3)
 except ValueError:
-    pass  # Từ chối right > n như đặc tả.
+    pass  # Reject right > n as specified.
 else:
     raise AssertionError("Expected invalid interval to be rejected")
 ~~~
 
-Các trường hợp trên giúp phát hiện lỗi off-by-one cơ bản. Trong phần mềm thực tế, bài kiểm tra nên tiếp tục bao gồm quy mô lớn, nhiều chuỗi cập nhật và các bất biến phù hợp với cấu trúc dữ liệu cụ thể.
+These cases catch fundamental off-by-one errors. In real software, tests should also cover large scales, mutation sequences, and invariants specific to each data structure.
 
-## 13. Quy trình sửa một lỗi vượt biên hoặc lệch một đơn vị
+## 13. Workflow for Fixing an Out-of-Bounds or Off-by-One Bug
 
-**Bước 1 — Viết lại yêu cầu bằng lời.** Ví dụ “duyệt mọi phần tử đúng một lần” hay “lấy từ phần tử thứ 3 đến hết phần tử thứ 5”. Hãy xác định lời mô tả đang đếm **thứ tự từ 1** hay dùng **chỉ số từ 0**.
+**Step 1 — Restate the requirement in plain words.** E.g., "visit every element once" or "take from the 3rd element through the 5th element inclusive". Clarify whether the description counts **1-based ordinals** or **0-based indices**.
 
-**Bước 2 — Ghi n và liệt kê chỉ số thực sự tồn tại.** Với n = 4: các phần tử là 0, 1, 2, 3. Chỉ số 4 là ranh giới.
+**Step 2 — Write down n and list existing indices.** For n = 4: elements are 0, 1, 2, 3. Index 4 is a boundary.
 
-**Bước 3 — Chọn một quy ước đoạn.** Ưu tiên **[left, right)**, trong đó right không được lấy. Nếu đầu vào là đoạn đóng [l, r], chuyển thành [l, r + 1) đúng một lần.
+**Step 3 — Choose one interval convention.** Prefer **[left, right)**, excluding right. If the input is closed [l, r], convert once to [l, r + 1).
 
-**Bước 4 — Phát biểu bất biến.** Ví dụ trước khi đọc a[i], cần có **0 ≤ i < n**. Với đoạn con, đầu vào phải thỏa **0 ≤ left ≤ right ≤ n**.
+**Step 4 — State the invariant.** E.g., before reading `a[i]`, require **0 ≤ i < n**. For subarrays, inputs must satisfy **0 ≤ left ≤ right ≤ n**.
 
-**Bước 5 — Kiểm tra trường hợp biên.** n = 0, n = 1, left = right, right = n, kết quả tìm kiếm = n và chỉ số âm theo quy ước ngôn ngữ.
+**Step 5 — Check edge cases.** n = 0, n = 1, left = right, right = n, search result = n, and negative indices per language convention.
 
-**Bước 6 — Xác minh cả kết quả lẫn lỗi.** Một đoạn mã không gây crash chưa chắc đã duyệt đủ phần tử; cần so sánh giá trị mong đợi. Nếu API cần từ chối đầu vào sai, kiểm tra rằng nó **thực sự báo lỗi** thay vì âm thầm cắt ngắn.
+**Step 6 — Verify both outputs and errors.** Code that does not crash may still miss elements; check against expected values. If an API must reject invalid inputs, verify it **actually raises an error** rather than silently clamping.
 
-### Ví dụ thực tế: lấy chính xác k mẫu từ vị trí start
+### Practical Example: Taking Exactly k Samples from Position start
 
-Giả sử dữ liệu là các mẫu đo theo thời gian và người dùng cần **đúng k mẫu** bắt đầu tại chỉ số start. Hợp đồng yêu cầu **start, k không âm** và **start + k ≤ n**.
+Suppose data consists of time-series samples and the caller needs **exactly k samples** starting at index `start`. The contract requires **non-negative start and k** and **start + k ≤ n**.
 
 ~~~python
 def take_exact_samples(samples, start, count):
@@ -573,51 +573,51 @@ data = [3.5, 3.6, 3.7, 3.8, 3.9]
 assert take_exact_samples(data, 1, 3) == [3.6, 3.7, 3.8]
 assert take_exact_samples(data, 5, 0) == []
 
-# take_exact_samples(data, 3, 3)  # ValueError, vì 3 + 3 > 5
+# take_exact_samples(data, 3, 3)  # ValueError, since 3 + 3 > 5
 ~~~
 
-Điều kiện **count ≤ n − start** diễn đạt đúng giới hạn, tránh dựa vào việc slicing của Python tự chặn. Thời gian sao chép kết quả là **O(count)** và bộ nhớ danh sách kết quả là **O(count)**; kiểm tra đầu vào chỉ cần **O(1)** thao tác số học và so sánh.
+The condition **count ≤ n − start** expresses the exact limit, avoiding reliance on Python's slice clamping. Copying the result takes **O(count)** time and **O(count)** list memory; validating input takes only **O(1)** arithmetic and comparisons.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-**Câu 1.** Mảng a có n = 6 phần tử, đánh chỉ số từ 0. Chỉ số cuối là bao nhiêu? a[6] có hợp lệ không?
+**Question 1.** Array `a` has n = 6 elements, 0-indexed. What is the last index? Is `a[6]` valid?
 
-**Câu 2.** Vòng **for i in range(n + 1)** truy cập a[i] gây lỗi gì khi i đạt n? Sửa thế nào?
+**Question 2.** What error does **for i in range(n + 1)** accessing `a[i]` trigger when i reaches n? How do you fix it?
 
-**Câu 3.** Vòng **for i in range(n − 1)** có luôn vượt biên không? Nó sai thế nào nếu mục tiêu là duyệt toàn bộ?
+**Question 3.** Does **for i in range(n − 1)** always go out of bounds? How is it wrong if the goal is traversing the whole array?
 
-**Câu 4.** Với a = [10, 20, 30, 40, 50], muốn lấy đúng ba phần tử có chỉ số 1, 2, 3 thì dùng lát cắt nào?
+**Question 4.** For a = [10, 20, 30, 40, 50], which slice retrieves exactly the three elements at indices 1, 2, 3?
 
-**Câu 5.** Hai đoạn **[0, 3)** và **[3, 5)** có chồng lặp hoặc bỏ sót chỉ số nào của mảng dài 5 không?
+**Question 5.** Do **[0, 3)** and **[3, 5)** overlap or skip any index in an array of length 5?
 
-**Câu 6.** Một std::vector có **size = 3** và **capacity = 10**. Có thể đọc v[7] không? Vì sao?
+**Question 6.** A `std::vector` has **size = 3** and **capacity = 10**. Can you read `v[7]`? Why or why not?
 
-**Câu 7.** Vì sao **a[0:100]** của Python có thể không báo lỗi khi a chỉ có ba phần tử? Khi nào điều này nguy hiểm?
+**Question 7.** Why can Python's **a[0:100]** raise no error when `a` has only three elements? When is that dangerous?
 
-**Câu 8.** Hàm **find_index** trả n khi không tìm thấy. Điều kiện gì phải kiểm tra trước khi dùng kết quả p để đọc a[p]?
+**Question 8.** A function **find_index** returns n when not found. What condition must be checked before using the result p to read `a[p]`?
 
-**Câu 9.** Với mảng rỗng, tại sao viết **a[n − 1]** là sai? Trong C++ với size_t, có thêm rủi ro gì?
+**Question 9.** For an empty array, why is writing **a[n − 1]** wrong? In C++ with `size_t`, what additional risk occurs?
 
-**Câu 10.** Hãy phát biểu một bất biến bảo đảm vòng lặp duyệt **[left, right)** không đọc vượt biên.
+**Question 10.** State an invariant guaranteeing that a loop traversing **[left, right)** never reads out of bounds.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
-1. Chỉ số cuối là **5**; **a[6]** không hợp lệ vì 6 là ranh giới ngay sau phần tử cuối.
-2. Đó là **out-of-bounds** do lỗi **off-by-one**; dùng **range(n)** nếu duyệt tất cả chỉ số.
-3. Không nhất thiết vượt biên, nhưng bỏ sót **phần tử cuối** khi n > 0; với n = 1, không đọc phần tử duy nhất.
-4. **a[1:4]**, tương ứng **[1, 4)** và chứa 3 phần tử.
-5. Không. Hai đoạn ghép thành **[0, 5)**, mỗi chỉ số 0..4 xuất hiện đúng một lần.
-6. Không. Phần tử hợp lệ chỉ ở chỉ số **0, 1, 2**; capacity là vùng dự trữ, không phải số phần tử hiện có.
-7. Python slicing tự điều chỉnh đầu mút; nếu hợp đồng yêu cầu đủ số phần tử mà không kiểm tra, chương trình có thể trả dữ liệu thiếu mà không báo lỗi.
-8. Kiểm tra **0 ≤ p < n** (hoặc **p != n** nếu hợp đồng bảo đảm chỉ trả 0..n).
-9. Không tồn tại chỉ số cuối khi n = 0. Với **size_t** không dấu, **n − 1** bị underflow thành giá trị lớn, không phải −1.
-10. Trước mỗi lần đọc, bảo đảm **0 ≤ left ≤ i < right ≤ n**; suy ra **0 ≤ i < n**.
+1. The last index is **5**; **a[6]** is invalid because 6 is the boundary right after the last element.
+2. It is an **out-of-bounds** access caused by an **off-by-one** bug; use **range(n)** to traverse all indices.
+3. Not necessarily out of bounds, yet it skips the **last element** when n > 0; for n = 1, it skips the sole element.
+4. **a[1:4]**, corresponding to **[1, 4)** and containing 3 elements.
+5. No. Together they form **[0, 5)**, with each index 0..4 appearing exactly once.
+6. No. Valid elements exist only at indices **0, 1, 2**; capacity is reserved storage, not existing elements.
+7. Python slicing clamps endpoints; if a contract requires a full element count without checking, the program can return truncated data silently.
+8. Check **0 ≤ p < n** (or **p != n** if the contract guarantees returns only in 0..n).
+9. No last index exists when n = 0. With unsigned **size_t**, **n − 1** underflows to a huge value, not −1.
+10. Before each read, ensure **0 ≤ left ≤ i < right ≤ n**; this implies **0 ≤ i < n**.
 
 </details>
 
-## Ghi nhớ
+## Takeaways
 
-Với mảng có **n** phần tử đánh chỉ số từ 0, phần tử hợp lệ thỏa **0 ≤ i < n**. Khi **n > 0**, chỉ số cuối mới bằng **n − 1**; **n** chỉ là ranh giới sau phần tử cuối, không phải vị trí có thể đọc bằng a[n].
+For a 0-indexed array of **n** elements, valid elements satisfy **0 ≤ i < n**. Only when **n > 0** does the last index equal **n − 1**; **n** is merely the boundary past the last element, never a position readable via `a[n]`.
 
-**Off-by-one** có thể gây vượt biên hoặc âm thầm bỏ/thêm một phần tử. Để tránh lỗi, hãy phân biệt **độ dài, chỉ số, ranh giới**, dùng nhất quán **[left, right)**, kiểm tra trường hợp rỗng và phát biểu bất biến trước mọi truy cập. Việc hiểu đúng ranh giới giúp bảo đảm tính đúng và an toàn cho các thuật toán mảng, đồng thời là nền tảng khi phân tích thao tác và độ phức tạp của các cấu trúc dữ liệu khác.
+**Off-by-one** bugs can cause out-of-bounds accesses or silently drop/add an element. To prevent them, distinguish **length, index, and boundary**, use **[left, right)** consistently, check empty cases, and state invariants before every access. Mastering boundaries ensures correctness and safety for array algorithms and underpins complexity analysis across all other data structures.

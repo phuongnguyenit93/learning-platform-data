@@ -1,72 +1,72 @@
-# Đọc lại cấu trúc và kiểm tra hành vi sau mỗi phần được chuyển đổi
+# Re-Reading Structure and Verifying Behavior After Each Migrated Slice
 
-Khi tiếp nhận một hệ thống Java đã chạy nhiều năm, việc đầu tiên không phải là đổi tên lớp hoặc viết lại những phương thức trông phức tạp. Cần hiểu **cấu trúc đang tồn tại, các đường gọi thực tế, dữ liệu được sở hữu ở đâu và hành vi nào đang được người dùng hoặc hệ thống khác phụ thuộc**. Nếu chuyển đổi một phần mà không kiểm tra lại những mối quan hệ này, một thay đổi có vẻ nhỏ có thể làm hỏng một job theo lịch, một client cũ, một quy tắc dữ liệu hoặc một bước phục hồi sau lỗi.
+When taking over a Java system that has run for many years, the first step is not renaming classes or rewriting methods that look complex. You must understand **the existing structure, actual call paths, where data is owned, and which behaviors users or other systems rely on**. If you migrate one slice without re-checking those relationships, a seemingly small change can break a scheduled job, an old client, a data rule, or an error-recovery step.
 
-Trong chương **Mã hiện hữu** của module **CODE_QUALITY_FUNDAMENTALS**, mục tiêu là cải thiện mã nguồn để nó **đáng tin cậy, dễ hiểu và dễ thay đổi** mà vẫn giữ được những hành vi cần thiết. Bài này trình bày cách đọc cấu trúc trước khi sửa, chia chuyển đổi thành những phần có thể kiểm chứng, rồi **đọc lại cấu trúc và xác minh hành vi sau từng phần**, thay vì chỉ kiểm tra một lần ở cuối dự án.
+In the **Existing Code** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, the goal is improving source code so it is **reliable, understandable, and easy to change** while preserving required behaviors. This lesson explains how to read structure before editing, split transitions into verifiable slices, and **re-read structure and verify behavior after each slice**, rather than checking only once at the end of a project.
 
-> Mỗi lát cắt chuyển đổi phải để lại hai loại bằng chứng: cấu trúc sau thay đổi vẫn có chủ đích và hành vi cần giữ vẫn đúng theo hợp đồng.
+> Every migrated slice must leave behind two kinds of evidence: the post-change structure remains intentional, and behavior to preserve still matches the contract.
 
-## 1. Vì sao phải hiểu mã hiện hữu trước khi chuyển đổi?
+## 1. Why Understand Existing Code Before Migrating?
 
-Mã hiện hữu (*existing code* hoặc *legacy code*) không nhất thiết là mã cũ hoặc mã xấu. Đó là mã đã tồn tại trong một hệ thống có người dùng, dữ liệu, tích hợp, lịch sử phát hành và những giả định có thể chưa được ghi thành tài liệu.
+Existing code (*legacy code*) is not necessarily old or bad code. It is code already living inside a system with users, data, integrations, release history, and assumptions that may never have been documented.
 
-Một lớp có thể trông như chỉ tính tổng đơn hàng, nhưng các caller đang dựa vào những hành vi không dễ thấy:
+A class may look like it merely calculates an order total, yet callers rely on subtle behaviors:
 
-- Phương thức trả về tổng đã bao gồm phí hay chưa?
-- Khi không tìm thấy khách hàng, phương thức trả null, trả Optional.empty hay ném exception?
-- Phương thức có ghi log, cập nhật cache hoặc tạo bản ghi phụ không?
-- Có job chạy ban đêm gọi phương thức này với dữ liệu lịch sử không?
-- Có client bên ngoài phụ thuộc tên trường JSON hoặc mã lỗi cũ không?
-- Một thao tác có được gọi lại sau timeout hay không?
-- Trạng thái đơn được cập nhật trước hay sau khi gửi thông điệp?
+- Does the returned total already include shipping fees?
+- When a customer is missing, does the method return null, return `Optional.empty`, or throw an exception?
+- Does the method write logs, update a cache, or create secondary records?
+- Does a nightly job invoke this method on historical data?
+- Do external clients depend on old JSON field names or error codes?
+- Can an operation be retried after a timeout?
+- Is order status updated before or after publishing a message?
 
-Nếu chỉ nhìn một tệp, reviewer có thể không thấy những ràng buộc ấy. **Mã hiện hữu cần được đọc như một phần của hệ thống đang hoạt động**, không phải một ví dụ cô lập.
+Looking at only one file, reviewers may miss those constraints. **Existing code must be read as part of a running system**, not as an isolated example.
 
-### 1.1. Phân biệt ba mục tiêu của thay đổi
+### 1.1. Distinguish Three Change Objectives
 
-Trước khi sửa, cần xác định công việc thuộc loại nào:
+Before editing, identify what kind of work this is:
 
-| Loại thay đổi | Mục tiêu | Điều cần chứng minh |
+| Change Type | Goal | What Must Be Proven |
 | --- | --- | --- |
-| **Refactor** | Cải thiện cấu trúc bên trong | Hành vi quan sát được theo hợp đồng vẫn giữ |
-| **Bug fix** | Sửa hành vi hiện tại không đáp ứng yêu cầu | Hành vi mới khớp oracle đã xác nhận và tác động được kiểm soát |
-| **Feature/change request** | Bổ sung hoặc thay đổi khả năng sản phẩm | Hợp đồng mới được xác định, tương thích và kiểm thử |
+| **Refactor** | Improve internal structure | Observable behavior under the contract stays unchanged |
+| **Bug fix** | Fix current behavior failing requirements | New behavior matches confirmed oracle and impact is controlled |
+| **Feature/change request** | Add or alter product capability | New contract is defined, compatible, and tested |
 
-Một PR có thể kết hợp nhiều loại thay đổi, nhưng cần chỉ rõ ranh giới. Nếu vừa tách một chính sách tính phí vừa đổi ngưỡng nghiệp vụ, một test thất bại sẽ khó phân biệt lỗi do refactor hay do quy tắc mới.
+A single PR may combine multiple change types, yet boundaries must stay explicit. If you extract a fee policy and change a business threshold simultaneously, a failing test obscures whether the fault came from refactoring or the new rule.
 
-**Refactor không đồng nghĩa bảo tồn mọi hành vi đang quan sát được nếu hành vi đó đã được xác nhận là lỗi.** Khi phát hiện lỗi hiện trạng, hãy ghi lại sự khác nhau giữa hành vi cũ và hành vi mục tiêu, rồi xử lý như một thay đổi có chủ đích.
+**Refactoring does not mean preserving every observed behavior once that behavior is confirmed to be a bug.** When discovering a defect in current state, document the gap between old and target behavior and handle it as an intentional change.
 
-### 1.2. Không đánh giá chất lượng chỉ bằng tuổi đời hoặc vẻ ngoài
+### 1.2. Do Not Judge Quality Solely by Age or Appearance
 
-Một module mười năm tuổi nhưng có hợp đồng ổn định, test đáng tin cậy và ít thay đổi có thể không cần đại tu. Một module mới viết nhưng thường xuyên phát sinh lỗi do phụ thuộc vòng, trạng thái dùng chung hoặc thiếu kiểm tra đầu vào vẫn cần cải thiện.
+A ten-year-old module with stable contracts, reliable tests, and rare edits may not need an overhaul. A newly written module frequently producing defects due to circular dependencies, shared mutable state, or missing input validation still needs improvement.
 
-Ưu tiên dựa trên:
+Prioritize based on:
 
-- Tác động khi vùng mã hoạt động sai.
-- Tần suất vùng mã được sửa hoặc mở rộng.
-- Số caller và hệ thống phụ thuộc.
-- Mức độ thiếu bằng chứng kiểm thử.
-- Khả năng chia thay đổi thành lát cắt an toàn.
-- Chi phí duy trì và rủi ro vận hành quan sát được.
+- Impact when the code area malfunctions.
+- How often the code area is edited or extended.
+- Number of callers and dependent systems.
+- Extent of missing test evidence.
+- Ability to split the change into safe slices.
+- Observed maintenance cost and operational risk.
 
-Mục tiêu là giảm trở ngại thực tế, không phải thay mọi thứ chỉ vì muốn dùng một phong cách mới.
+The goal is reducing real friction, not rewriting everything just to adopt a newer style.
 
-## 2. Đọc cấu trúc trước khi thay đổi
+## 2. Read Structure Before Making Changes
 
-Đọc cấu trúc là quá trình dựng lại bức tranh đủ dùng về **thành phần, trách nhiệm, phụ thuộc, luồng dữ liệu và ranh giới tác dụng phụ**. Không nhất thiết phải hiểu mọi dòng code trong repository trước khi bắt đầu; cần hiểu đủ sâu ở khu vực sắp thay đổi và các ranh giới nối với nó.
+Reading structure is reconstructing a sufficient picture of **components, responsibilities, dependencies, data flows, and side-effect boundaries**. You do not have to understand every line in the repository before starting; understand deeply enough around the target area and the boundaries connected to it.
 
-### 2.1. Xác định entry point và đường đi của yêu cầu
+### 2.1. Identify Entry Points and Request Paths
 
-Một ứng dụng Java có thể nhận công việc từ nhiều entry point:
+A Java application can receive work from multiple entry points:
 
-- HTTP controller hoặc REST endpoint.
-- Consumer đọc message từ queue.
-- Job theo lịch hoặc batch import.
-- Command-line tool.
-- Listener của framework hoặc callback.
-- API công khai được module khác gọi.
+- HTTP controllers or REST endpoints.
+- Consumers reading messages from queues.
+- Scheduled jobs or batch imports.
+- Command-line tools.
+- Framework listeners or callbacks.
+- Public APIs called by other modules.
 
-Sơ đồ khái quát:
+Conceptual diagram:
 
 ~~~text
 HTTP request --------+
@@ -82,121 +82,121 @@ Scheduled job -------+          +--> Domain policy
                                 +--> Event / notification
 ~~~
 
-Nếu một chính sách được gọi từ cả HTTP và batch, chỉ đọc controller là chưa đủ. Cần xác định **tất cả đường vào có liên quan** và những caller có thể nằm ngoài module đang mở.
+If a policy is called from both HTTP and batch, reading only the controller is insufficient. Identify **all relevant entry points** and callers that may sit outside the currently open module.
 
-### 2.2. Lập bản đồ thành phần và trách nhiệm
+### 2.2. Map Components and Responsibilities
 
-Với vùng mã cần chuyển đổi, có thể lập bảng:
+For the area to migrate, you can make a table:
 
-| Thành phần | Trách nhiệm hiện tại | Phụ thuộc vào | Ai sử dụng? |
+| Component | Current Responsibility | Depends On | Who Uses It? |
 | --- | --- | --- | --- |
-| Controller | Nhận request, ánh xạ response | CheckoutService | HTTP clients |
-| CheckoutService | Điều phối tạo đơn | PricingPolicy, repository, gateway | Controller, batch |
-| PricingPolicy | Tính phí và chiết khấu | Dữ liệu đầu vào | CheckoutService, preview API |
-| OrderRepository | Đọc/ghi đơn | Database | Service, job |
-| PaymentGateway | Gửi yêu cầu thanh toán | Dịch vụ ngoài | CheckoutService |
+| Controller | Receives request, maps response | CheckoutService | HTTP clients |
+| CheckoutService | Coordinates order creation | PricingPolicy, repository, gateway | Controller, batch |
+| PricingPolicy | Calculates fees and discounts | Input data | CheckoutService, preview API |
+| OrderRepository | Reads/writes orders | Database | Service, job |
+| PaymentGateway | Sends payment requests | External service | CheckoutService |
 
-Đây là ví dụ minh họa, không phải kiến trúc bắt buộc. Một thành phần có thể đang đảm nhiệm nhiều trách nhiệm; bảng giúp nhìn ra nơi cần đọc sâu hơn.
+This is an illustrative example, not a mandatory architecture. A single component may hold multiple responsibilities; the table shows where to dig deeper.
 
-### 2.3. Theo dõi cả chiều gọi và chiều dữ liệu
+### 2.3. Follow Both Call Direction and Data Direction
 
-Đừng chỉ tìm “phương thức nào gọi phương thức này”. Hãy lần theo:
+Do not only ask "which method calls this method?" Trace:
 
-- **Ai tạo dữ liệu?** Giá tiền lấy từ client, DB, cache hay dịch vụ ngoài?
-- **Ai xác thực dữ liệu?** Có kiểm tra quyền và tính hợp lệ trước khi dùng không?
-- **Ai biến đổi dữ liệu?** Có đổi đơn vị, làm tròn hoặc chuẩn hóa?
-- **Ai sở hữu trạng thái?** Service, entity, transaction hay hệ thống ngoài?
-- **Ai đọc kết quả?** Có consumer phụ thuộc định dạng hoặc giá trị mặc định?
-- **Ai chịu trách nhiệm khi lỗi?** Caller retry, service phục hồi hay operator đối soát?
+- **Who creates the data?** Do amounts come from clients, DB, cache, or external services?
+- **Who validates the data?** Are permissions and validity checked before use?
+- **Who transforms the data?** Are units converted, rounded, or normalized?
+- **Who owns the state?** Service, entity, transaction, or external system?
+- **Who reads the outcome?** Do consumers rely on formatting or default values?
+- **Who handles failures?** Caller retries, service recovery, or operator reconciliation?
 
-Một phương thức có thể nhận **amountVnd** nhưng thực tế caller truyền số tiền chưa bao gồm thuế. Tên tham số không đủ để chứng minh ngữ nghĩa; cần đối chiếu nguồn dữ liệu và hợp đồng.
+A method may accept `amountVnd`, yet callers actually pass an amount excluding tax. Parameter names do not prove semantics; verify data sources and contracts.
 
-### 2.4. Tìm những mối quan hệ không thể thấy từ chữ ký
+### 2.4. Find Relationships Invisible in Signatures
 
-Các dấu hiệu nên điều tra:
+Signals worth investigating:
 
-- Phương thức phải được gọi sau một phương thức khởi tạo trạng thái.
-- Một helper đọc trường mutable đã được gán ở nơi khác.
-- Một repository vừa ghi DB vừa gửi event.
-- Một exception được bắt ở nhiều tầng và chuyển thành các mã lỗi khác nhau.
-- Một module truy cập trực tiếp bảng hoặc class nội bộ của module khác.
-- Một static registry, cache hoặc singleton chứa trạng thái thay đổi.
-- Một script hoặc job ngoài ứng dụng cũng cập nhật cùng dữ liệu.
+- A method must be called after a state-initialization method.
+- A helper reads a mutable field assigned elsewhere.
+- A repository both writes DB and publishes events.
+- An exception is caught at multiple layers and converted into different error codes.
+- One module directly accesses another module's internal tables or classes.
+- A static registry, cache, or singleton holds mutable state.
+- A script or job outside the app also updates the same data.
 
-Những mối quan hệ này thường tạo **temporal coupling**, **hidden dependency** hoặc **shared state**. Khi chuyển đổi, phải quyết định giữ, làm rõ hay loại bỏ từng quan hệ.
+These relationships often create **temporal coupling**, **hidden dependencies**, or **shared state**. During migration, decide whether to keep, clarify, or remove each one.
 
-### 2.5. Đọc cấu hình và cách chạy đúng phạm vi
+### 2.5. Read Configuration and Execution Context
 
-Hành vi runtime có thể phụ thuộc:
+Runtime behavior can depend on:
 
-- Spring profile và file cấu hình theo môi trường.
-- Biến môi trường, command-line arguments hoặc secret manager.
-- Feature flag và cấu hình routing.
-- Phiên bản JDK, dependency và plugin build.
-- Transaction manager, isolation level và connection pool.
-- Scheduler, concurrency setting và timeout.
+- Spring profiles and environment-specific config files.
+- Environment variables, command-line arguments, or secret managers.
+- Feature flags and routing configs.
+- JDK, dependency, and build plugin versions.
+- Transaction managers, isolation levels, and connection pools.
+- Schedulers, concurrency settings, and timeouts.
 
-Một unit test có thể tạo service với cấu hình mặc định nhưng production lại bật một nhánh khác. Không nên kết luận cấu trúc hoặc hành vi đã được hiểu nếu chưa biết **đường chạy thực tế nào đang sử dụng thành phần**.
+A unit test may instantiate a service with default settings while production enables another branch. Never conclude structure or behavior is understood without knowing **which real execution paths use the component**.
 
-## 3. Ghi nhận hành vi trước khi chuyển đổi
+## 3. Record Behavior Before Migrating
 
-Sau khi hiểu đường gọi, cần ghi nhận những gì hệ thống đang làm và điều gì hợp đồng yêu cầu. Đây là cơ sở để phát hiện thay đổi ngoài ý muốn.
+Once call paths are understood, record what the system currently does and what contracts require. This forms the basis for catching unintended changes.
 
-### 3.1. Lập bảng hành vi hiện tại và hành vi mục tiêu
+### 3.1. Tabulate Current Behavior vs Target Behavior
 
-Ví dụ chính sách phí vận chuyển:
+Example shipping-fee policy:
 
-| Trường hợp | Hành vi hiện tại quan sát được | Hành vi mục tiêu theo yêu cầu |
+| Case | Observed Current Behavior | Target Behavior per Requirements |
 | --- | --- | --- |
-| Khách thường, 499.999 VND | Phí 30.000 | Phí 30.000 |
-| Khách thường, 500.000 VND | Phí 30.000 | Phí 0 |
-| Khách thường, 500.001 VND | Phí 0 | Phí 0 |
-| VIP, 299.999 VND | Phí 30.000 | Phí 30.000 |
-| VIP, 300.000 VND | Phí 0 | Phí 0 |
+| Standard customer, 499,999 VND | Fee 30,000 | Fee 30,000 |
+| Standard customer, 500,000 VND | Fee 30,000 | Fee 0 |
+| Standard customer, 500,001 VND | Fee 0 | Fee 0 |
+| VIP, 299,999 VND | Fee 30,000 | Fee 30,000 |
+| VIP, 300,000 VND | Fee 0 | Fee 0 |
 
-Trong ví dụ, hệ thống cũ sai tại đúng **500.000 VND**. Một test ghi nhận hiện trạng có thể xác nhận lỗi này đang tồn tại, nhưng test theo hợp đồng mục tiêu phải yêu cầu phí 0.
+In this example, the legacy system is wrong at exactly **500,000 VND**. A current-state test confirms that defect exists, whereas tests for the target contract must require a fee of 0.
 
-Tách hai bảng hoặc hai loại test giúp tránh vô tình biến lỗi cũ thành chuẩn mới. Khi chuyển đổi, cần nói rõ **đang bảo tồn hành vi hay chủ động sửa sai khác**.
+Separating the two tables or test types prevents accidentally turning old bugs into new standards. During migration, state explicitly **whether you are preserving behavior or intentionally fixing a discrepancy**.
 
-### 3.2. Characterization test và contract test
+### 3.2. Characterization Tests and Contract Tests
 
-**Characterization test** mô tả hành vi quan sát được của hệ thống hiện tại. Nó hữu ích khi tài liệu thiếu và cần một mốc so sánh trước refactor.
+**Characterization tests** describe observed behavior of the current system. They help when documentation is sparse and you need a comparison anchor before refactoring.
 
-**Contract test** kiểm tra lời hứa mà caller hoặc hệ thống khác phụ thuộc, ví dụ:
+**Contract tests** verify promises that callers or other systems rely on, such as:
 
-- Request hợp lệ tạo kết quả có schema đúng.
-- Dữ liệu không hợp lệ bị từ chối theo loại lỗi đã công bố.
-- Caller cũ vẫn nhận đúng response trong giai đoạn tương thích.
-- Một idempotency key không tạo side effect trùng.
+- Valid requests produce outputs matching the schema.
+- Invalid inputs are rejected with the published error type.
+- Old callers still receive expected responses during compatibility windows.
+- An idempotency key does not produce duplicate side effects.
 
-Hai loại test có thể cùng tồn tại. Nếu characterization test phát hiện một hành vi sai đã được xác nhận, hãy đánh dấu rõ và thêm test theo hợp đồng mục tiêu để dẫn đường cho bug fix.
+Both types can coexist. If a characterization test uncovers a confirmed wrong behavior, flag it clearly and add a test for the target contract to guide the bug fix.
 
-### 3.3. Tạo baseline cho dữ liệu và side effect
+### 3.3. Establish a Baseline for Data and Side Effects
 
-Với luồng không thuần, ghi nhận:
+For non-pure flows, record:
 
-- Số bản ghi được tạo/cập nhật.
-- Trạng thái trước và sau thao tác.
-- Số lần gọi gateway hoặc phát message.
-- Các mã lỗi và loại exception.
-- Thứ tự các bước quan trọng.
-- Những tài nguyên cần đóng hoặc hoàn trả.
+- Number of records created/updated.
+- State before and after the operation.
+- Number of gateway calls or published messages.
+- Error codes and exception types.
+- Ordering of critical steps.
+- Resources that must be closed or returned.
 
-Không nhất thiết lưu payload thật chứa dữ liệu nhạy cảm. Có thể dùng fixture tổng hợp hoặc dữ liệu đã được loại thông tin định danh.
+You do not need real payloads containing sensitive data. Use synthetic fixtures or anonymized data.
 
-### 3.4. Đừng coi log production là oracle duy nhất
+### 3.4. Do Not Treat Production Logs as the Sole Oracle
 
-Log cho biết điều gì đã xảy ra trong một số lần chạy, không nhất thiết cho biết điều gì **đáng lẽ phải xảy ra**. Log có thể thiếu trường, bị sampling, ghi sai thời điểm hoặc phản ánh một lỗi đang tồn tại.
+Logs show what happened in certain runs, not necessarily what **ought to have happened**. Logs can miss fields, be sampled, log at wrong times, or reflect an active bug.
 
-Khi cần xác định hành vi đúng, ưu tiên hợp đồng đã xác nhận, yêu cầu nghiệp vụ và test oracle độc lập. Log, metrics và trace là bằng chứng bổ trợ để hiểu cách hệ thống đang vận hành.
+To determine right behavior, prioritize confirmed contracts, business requirements, and independent test oracles. Logs, metrics, and traces are supporting evidence for understanding how the system currently behaves.
 
-## 4. Chọn lát cắt chuyển đổi có thể hiểu và kiểm chứng
+## 4. Choose an Understandable, Verifiable Migration Slice
 
-Một lát cắt tốt là một phần thay đổi có ranh giới rõ, có thể xác minh mà không cần giả định toàn bộ dự án đã được viết lại.
+A good slice is a change with clear boundaries that can be verified without assuming the whole project has already been rewritten.
 
-### 4.1. Chia theo trách nhiệm hoặc đường sử dụng
+### 4.1. Split by Responsibility or Usage Path
 
-Ví dụ một checkout service đang làm nhiều việc:
+Suppose a checkout service does many things:
 
 ~~~text
 CheckoutService
@@ -208,180 +208,180 @@ CheckoutService
   - publish event
 ~~~
 
-Có thể chuyển theo các bước:
+You can migrate in steps:
 
-1. Tách phép tính thuần và thêm test cho chính sách.
-2. Chuyển một nhóm caller sang chính sách mới.
-3. Giữ service điều phối và xác minh side effect không đổi.
-4. Làm rõ ranh giới lưu đơn/thanh toán và test đường lỗi.
-5. Chuyển dần các consumer còn lại.
-6. Xóa logic cũ khi không còn caller và có bằng chứng tương thích.
+1. Extract pure calculations and add policy tests.
+2. Migrate one group of callers to the new policy.
+3. Keep the orchestrating service and verify side effects stay identical.
+4. Clarify order-save/payment boundaries and test failure paths.
+5. Migrate remaining consumers incrementally.
+6. Delete old logic once zero callers remain and compatibility evidence exists.
 
-Không phải mọi hệ thống đều cần đúng thứ tự này. Nếu rủi ro lớn nhất nằm ở quyền truy cập hoặc dữ liệu, có thể cần bảo vệ ranh giới đó trước.
+Not every system needs this exact sequence. If the highest risk lies in access control or data, secure that boundary first.
 
-### 4.2. Tránh lát cắt chỉ làm nửa cấu trúc nhưng không có hợp đồng
+### 4.2. Avoid Half-Structural Slices Without Contracts
 
-Ví dụ, tạo một class **NewPricingService** nhưng không chuyển bất kỳ caller nào và vẫn để công thức cũ tồn tại ở ba nơi. Điều đó chưa giảm được nguồn sự thật trùng lặp; nó chỉ thêm một khái niệm.
+For example, creating `NewPricingService` without migrating any callers while leaving old formulas in three places does not reduce duplicate sources of truth; it only adds another concept.
 
-Mỗi lát cắt nên trả lời:
+Each slice should answer:
 
-- Trách nhiệm nào được chuyển?
-- Caller nào thực sự sử dụng phần mới?
-- Hành vi nào được giữ?
-- Hành vi nào thay đổi có chủ ý?
-- Bằng chứng nào chứng minh bước này an toàn?
-- Điều gì còn lại và ai chịu trách nhiệm bước tiếp?
+- Which responsibility moved?
+- Which callers actually use the new part?
+- Which behaviors stayed unchanged?
+- Which behaviors changed intentionally?
+- Which evidence proves this step is safe?
+- What remains and who owns the next step?
 
-### 4.3. Giữ tính nguyên tử ở nơi cần thiết
+### 4.3. Preserve Atomicity Where Required
 
-Chia nhỏ không có nghĩa tách một bất biến nghiệp vụ thành những trạng thái không hợp lệ. Ví dụ, nếu ghi hai cột trong cùng một DB transaction là cần thiết để duy trì nhất quán, không được tách thành hai lần commit độc lập chỉ để PR nhỏ hơn.
+Splitting small does not mean breaking a business invariant into invalid intermediate states. For instance, if updating two columns in one DB transaction is required for consistency, never split into two independent commits just to make PRs smaller.
 
-Khi một thay đổi cần nhiều thành phần phối hợp, hãy dùng adapter, schema tương thích, transaction hoặc quy trình chuyển đổi có kiểm soát để tạo các bước triển khai an toàn.
+When a change requires multiple coordinating components, use adapters, compatible schemas, transactions, or controlled migration workflows to build safe deployment steps.
 
-### 4.4. Định nghĩa tiêu chí hoàn tất trước khi sửa
+### 4.4. Define Completion Criteria Before Editing
 
-Một mục tiêu cụ thể:
+A concrete goal:
 
-> “Tách phép tính phí khỏi CheckoutService, giữ nguyên API và thứ tự lưu đơn, thêm test cho hai ngưỡng và xác minh controller cùng batch đều dùng đúng chính sách.”
+> "Extract shipping fee calculation out of CheckoutService, keep API and order-save ordering unchanged, add tests for both thresholds, and verify controller and batch both use the same policy."
 
-Một mục tiêu khó đánh giá:
+A hard-to-evaluate goal:
 
-> “Làm sạch checkout.”
+> "Clean up checkout."
 
-Tiêu chí hoàn tất cần gắn với **hành vi, cấu trúc và phạm vi**. Nếu chỉ nói “code đẹp hơn”, reviewer không biết phải kiểm chứng điều gì.
+Completion criteria must tie to **behavior, structure, and scope**. Saying only "cleaner code" leaves reviewers unsure what to verify.
 
-## 5. Đọc lại cấu trúc sau mỗi lát cắt
+## 5. Re-Read Structure After Each Slice
 
-Sau một phần chuyển đổi, không nên chỉ xem test xanh rồi chuyển ngay sang phần kế tiếp. Cần đọc lại cấu trúc đã thay đổi để xác nhận ranh giới và trách nhiệm vẫn hợp lý.
+After migrating one slice, do not merely see green tests and rush to the next slice. Re-read the changed structure to confirm boundaries and responsibilities still make sense.
 
-### 5.1. So sánh cấu trúc trước và sau
+### 5.1. Compare Structure Before and After
 
 ~~~text
-TRƯỚC
+BEFORE
 Controller ----> CheckoutService
                     |  |  |
                     |  |  +--> PaymentGateway
                     |  +-----> OrderRepository
-                    +--------> Pricing logic nội bộ
+                    +--------> Inline pricing logic
 
-SAU MỘT LÁT CẮT
+AFTER ONE SLICE
 Controller ----> CheckoutService ----> PricingPolicy
                     |                       |
-                    +--> OrderRepository    +--> phép tính thuần
+                    +--> OrderRepository    +--> pure calculations
                     |
                     +--> PaymentGateway
 ~~~
 
-Đây là sơ đồ minh họa. Sau khi tách, hãy hỏi:
+This is an illustrative diagram. After extracting, ask:
 
-- **PricingPolicy** có thực sự sở hữu một quy tắc nghiệp vụ nhất quán không?
-- CheckoutService có còn giữ bản sao công thức cũ không?
-- Có caller nào tiếp tục dùng logic cũ?
-- Có tạo dependency vòng hoặc làm module mới phụ thuộc tầng sai không?
-- Dữ liệu và đơn vị có được truyền rõ qua tham số không?
-- Có đưa trạng thái request vào field của service dùng chung không?
-- Phần mới có thể được kiểm thử độc lập không?
+- Does **PricingPolicy** truly own a cohesive business rule?
+- Does `CheckoutService` still retain a copy of the old formula?
+- Do any callers continue using the old logic?
+- Were circular dependencies introduced or did the new module depend on the wrong layer?
+- Are data and units passed explicitly via parameters?
+- Was per-request state accidentally placed in a field of a shared service?
+- Can the new part be tested independently?
 
-### 5.2. Đọc lại đường gọi thật
+### 5.2. Re-Read Actual Call Paths
 
-Tìm lại các entry point đã lập ở bước khảo sát. Xác nhận mỗi caller:
+Revisit the entry points identified during investigation. Confirm each caller:
 
-1. Gọi đúng implementation mới hoặc adapter có chủ đích.
-2. Truyền cùng ngữ nghĩa dữ liệu và đơn vị.
-3. Giữ kiểm tra quyền, validation và transaction boundary.
-4. Xử lý lỗi theo hợp đồng.
-5. Không còn gọi một helper cũ bị bỏ quên.
+1. Invokes the intended new implementation or adapter.
+2. Passes identical data semantics and units.
+3. Preserves authorization checks, validation, and transaction boundaries.
+4. Handles errors per contract.
+5. No longer calls a forgotten legacy helper.
 
-Một refactor có thể làm unit test của chính sách xanh trong khi controller vẫn dùng công thức cũ. Vì vậy, **test lớp mới không thay thế việc kiểm tra caller đã được chuyển**.
+A refactor can leave the new policy's unit tests green while the controller still invokes the old formula. Hence, **testing the new class does not replace checking that callers migrated**.
 
-### 5.3. Kiểm tra dependency và quyền sở hữu
+### 5.3. Check Dependencies and Ownership
 
-Sau mỗi lát cắt, xem:
+After each slice, inspect:
 
-- Lớp nào sở hữu dữ liệu và trạng thái?
-- Có truyền một object mutable sang nơi khác mà không rõ ai được sửa?
-- Interface mới có đặt đúng ranh giới không?
-- Có dependency mới vào framework hoặc hạ tầng không cần thiết?
-- Có tạo một abstraction chỉ để bọc một lời gọi mà không làm rõ trách nhiệm?
-- Có còn đường truy cập trực tiếp vào cấu trúc cũ?
+- Which class owns data and state?
+- Is a mutable object passed elsewhere without clarity on who may mutate it?
+- Does the new interface sit at the right boundary?
+- Were unnecessary framework or infrastructure dependencies introduced?
+- Was an abstraction added merely to wrap one call without clarifying responsibility?
+- Are there lingering direct accesses into old structures?
 
-Mục tiêu không phải đạt một sơ đồ kiến trúc đẹp tuyệt đối. Cần bảo đảm cấu trúc mới **làm lộ phụ thuộc quan trọng và giảm những phụ thuộc gây khó thay đổi**.
+The goal is not an idealized architecture diagram. Ensure the new structure **exposes important dependencies and reduces those that hinder change**.
 
-### 5.4. Đọc lại các trạng thái và vòng đời
+### 5.4. Re-Read State and Lifecycles
 
-Nếu chuyển một trường tạm thành biến cục bộ hoặc tách một service, kiểm tra:
+If converting a temporary field into a local variable or extracting a service, check:
 
-- Trạng thái có còn tồn tại lâu hơn cần thiết?
-- Có reset thủ công hoặc phụ thuộc thứ tự gọi không?
-- Một exception giữa chừng để lại trạng thái không hợp lệ nào?
-- Hai request có thể dùng chung object mutable không?
-- Tài nguyên được tạo ở đâu và ai chịu trách nhiệm đóng?
-- Transaction bắt đầu/kết thúc ở đâu?
+- Does any state live longer than necessary?
+- Are there manual resets or hidden call-order dependencies?
+- Does an exception mid-way leave invalid state behind?
+- Could two requests share a mutable object?
+- Where are resources created and who closes them?
+- Where do transactions begin and end?
 
-Một phương thức ngắn hơn không nhất thiết là một cấu trúc an toàn hơn. Đọc lại phải xem **vòng đời dữ liệu và side effect**, không chỉ độ dài method.
+A shorter method is not automatically a safer structure. Re-reading must examine **data lifecycles and side effects**, not merely method length.
 
-## 6. Kiểm tra hành vi sau mỗi phần được chuyển đổi
+## 6. Verify Behavior After Each Migrated Slice
 
-Đây là bước phải lặp lại sau **từng lát cắt**, không phải một đợt kiểm thử tổng hợp chỉ chạy trước ngày phát hành. Mục tiêu là phát hiện sai khác ngay khi phạm vi thay đổi còn nhỏ và có thể truy nguyên.
+This step must repeat after **every slice**, not once in a big integration test right before release day. The goal is catching discrepancies while change scope is small and traceable.
 
-### 6.1. Chu trình xác minh lặp lại
+### 6.1. Iterative Verification Cycle
 
 ~~~text
-Chọn một lát cắt
+Choose a slice
       |
       v
-Ghi rõ hợp đồng và hành vi cần giữ
+Specify contract and behaviors to preserve
       |
       v
-Thực hiện thay đổi nhỏ
+Make a small change
       |
       v
-Đọc lại cấu trúc và đường gọi
+Re-read structure and call paths
       |
       v
-Chạy test phù hợp + kiểm tra side effect
+Run appropriate tests + check side effects
       |
       v
-So sánh với baseline / oracle
+Compare with baseline / oracle
       |
-      +---- Sai khác chưa giải thích ---> Dừng, điều tra, sửa
-      |
-      v
-Ghi nhận bằng chứng và trạng thái
+      +---- Unexplained discrepancy ---> Stop, investigate, fix
       |
       v
-Chọn lát cắt kế tiếp
+Record evidence and status
+      |
+      v
+Choose next slice
 ~~~
 
-Mỗi vòng cần có **điều kiện dừng**. Nếu một sai khác chưa được giải thích, không nên tiếp tục chuyển đổi chồng lên nó vì sẽ làm phạm vi điều tra lớn hơn.
+Every cycle needs a **stop condition**. When an unexplained discrepancy appears, do not stack more migrations on top of it, or investigation scope grows rapidly.
 
-### 6.2. Kiểm tra theo nhiều lớp
+### 6.2. Verify Across Layers
 
-| Lớp xác minh | Điều cần xác nhận | Ví dụ |
+| Verification Layer | What to Confirm | Example |
 | --- | --- | --- |
-| Unit | Quy tắc cục bộ vẫn đúng | Phí vận chuyển ở ngay dưới, đúng và trên ngưỡng |
-| Contract | Caller vẫn nhận đúng giao thức | JSON, kiểu lỗi, chữ ký API |
-| Integration | Các thành phần tương tác đúng | Repository lưu đúng tổng tiền |
-| Side-effect | Tác dụng phụ đúng số lần và đúng thứ tự | Gateway chỉ được gọi sau validation |
-| State | Trạng thái sau thành công/lỗi hợp lệ | Không để đơn ở trạng thái nửa hoàn tất |
-| Compatibility | Người dùng cũ còn hoạt động trong giai đoạn chuyển | Adapter API cũ gọi chính sách mới |
-| Operational | Có thể quan sát và phục hồi | Metrics, log an toàn, rollback/fix-forward |
+| Unit | Local rules remain accurate | Shipping fee just below, at, and above threshold |
+| Contract | Callers receive expected protocol | JSON, error types, API signatures |
+| Integration | Components interact properly | Repository persists right total |
+| Side-effect | Correct side-effect count and order | Gateway called only after validation |
+| State | Valid state after success/failure | Never leave orders half-completed |
+| Compatibility | Legacy users keep working during transition | Legacy API adapter calls new policy |
+| Operational | Observable and recoverable | Metrics, safe logs, rollback/fix-forward |
 
-Không phải lát cắt nào cũng cần mọi lớp. Một hàm thuần có thể chỉ cần unit test và review cấu trúc. Một thay đổi ở transaction hoặc payment cần thêm integration test, kiểm tra lỗi và kế hoạch vận hành.
+Not every slice needs all layers. A pure function may only need unit tests and structural review. A transaction or payment change needs integration tests, failure checks, and an operational plan.
 
-### 6.3. So sánh trước/sau bằng oracle độc lập
+### 6.3. Compare Before/After Using an Independent Oracle
 
-Khi có baseline, có thể chạy cùng dữ liệu trên implementation cũ và mới để tìm khác biệt. Nhưng phải phân loại:
+With a baseline, you can run the same inputs through old and new implementations to detect differences. Yet classify them:
 
-- **Khác biệt được phép:** bug fix đã xác nhận hoặc thay đổi yêu cầu.
-- **Khác biệt ngoài ý muốn:** kết quả sai, exception khác, thứ tự side effect đổi.
-- **Khác biệt chưa biết:** hợp đồng thiếu hoặc dữ liệu hiện trạng không đại diện.
+- **Allowed difference:** confirmed bug fix or requirement change.
+- **Unintended difference:** wrong result, different exception, altered side-effect ordering.
+- **Unknown difference:** missing contract or unrepresentative baseline data.
 
-Không nên tự động coi implementation cũ là oracle đúng. Nó chỉ là **mốc quan sát**, còn hợp đồng mục tiêu mới quyết định kết quả nào phải được giữ.
+Never treat the old implementation as an infallible oracle. It is merely an **observation anchor**; the target contract decides which outcomes must stay.
 
-### 6.4. Differential testing chỉ phù hợp với hành vi có thể so sánh an toàn
+### 6.4. Differential Testing Fits Only Safely Comparable Behavior
 
-Với hàm tính thuần, có thể so sánh kết quả:
+For pure calculations, you can compare outputs:
 
 ~~~java
 long oldResult = legacyPolicy.feeVnd(subtotalVnd, vip);
@@ -389,28 +389,28 @@ long newResult = newPolicy.feeVnd(subtotalVnd, vip);
 assertEquals(oldResult, newResult);
 ~~~
 
-Đây là một cách kiểm tra tương đương cho **những đầu vào mà hành vi cũ cần được giữ**. Nếu biết implementation cũ sai ở ngưỡng, cần có test riêng theo oracle mới thay vì yêu cầu hai phiên bản luôn bằng nhau.
+This checks equivalence for **inputs where old behavior must be preserved**. Where the old implementation is known wrong at a boundary, write a separate test against the new oracle rather than requiring both versions to match everywhere.
 
-Không chạy hai implementation có tác dụng phụ cùng lúc trên dữ liệu thật chỉ để so sánh. Hai lệnh thanh toán, hai lần gửi email hoặc hai lần ghi DB có thể gây hại. Với side effect, dùng fake, sandbox, read-only mode hoặc fixture riêng.
+Never run two side-effecting implementations simultaneously on real data just to compare. Two payment captures, two emails, or two DB writes cause real harm. For side effects, use fakes, sandboxes, read-only mode, or isolated fixtures.
 
-### 6.5. Kiểm tra cả điều không được xảy ra
+### 6.5. Verify What Must Not Happen
 
-Ngoài assert kết quả, hãy kiểm tra:
+Besides asserting positive results, verify:
 
-- Validation thất bại thì repository không được ghi.
-- Người không có quyền thì gateway không được gọi.
-- Timeout không được tự động đánh dấu giao dịch là chắc chắn thất bại nếu kết quả chưa rõ.
-- Retry cùng khóa không tạo side effect trùng theo hợp đồng.
-- Exception không làm tài nguyên bị bỏ mở.
-- Lần gọi sau không đọc trạng thái tạm của lần gọi trước.
+- When validation fails, the repository is not written.
+- Unauthorized users never trigger gateway calls.
+- Timeouts do not automatically mark a transaction definitively failed when outcome is unknown.
+- Retries with the same key do not create duplicate side effects per contract.
+- Exceptions do not leave resources unclosed.
+- Subsequent calls never read temporary state left by previous calls.
 
-Những assertion phủ định này thường phát hiện lỗi điều phối mà test “trả đúng một giá trị” không nhìn thấy.
+These negative assertions often catch orchestration bugs missed by tests checking only "returns the right value."
 
-## 7. Ví dụ Java: chuyển một chính sách khỏi mã hiện hữu
+## 7. Java Example: Extracting a Policy Out of Existing Code
 
-Giả sử controller và batch đều có công thức phí vận chuyển. Ta muốn đưa quy tắc về một nơi mà không thay đổi API tạo đơn trong cùng lát cắt.
+Suppose both controller and batch have shipping-fee formulas. We want to centralize the rule without changing the order-creation API in the same slice.
 
-### 7.1. Trước chuyển đổi
+### 7.1. Before Migration
 
 ~~~java
 public final class LegacyCheckoutService {
@@ -444,11 +444,11 @@ public final class LegacyCheckoutService {
 }
 ~~~
 
-Đây là ví dụ rút gọn. Giả định **OrderWriter.save** là một ranh giới ghi đã có hợp đồng rõ; nó không mô tả transaction hoặc ID của đơn hàng.
+This is a simplified example. Assume **OrderWriter.save** is a write boundary with an existing clear contract; it omits transaction details and order IDs.
 
-### 7.2. Lát cắt thứ nhất: thêm chính sách thuần
+### 7.2. First Slice: Add Pure Policy
 
-Tệp **ShippingPolicy.java**:
+File **ShippingPolicy.java**:
 
 ~~~java
 public final class ShippingPolicy {
@@ -471,14 +471,14 @@ public final class ShippingPolicy {
 }
 ~~~
 
-Sau khi thêm class, **chưa xóa công thức cũ**. Đọc lại cấu trúc:
+After adding the class, **do not delete the old formula yet**. Re-read the structure:
 
-- Chính sách chỉ chứa quy tắc tính phí, không phụ thuộc repository hoặc framework.
-- Các ngưỡng có tên và đơn vị VND.
-- Phương thức không giữ trạng thái giữa các lần gọi.
-- Validation và ngoại lệ được nêu rõ.
+- The policy holds only fee rules, depending on no repositories or frameworks.
+- Thresholds have names and VND units.
+- The method holds no state across calls.
+- Validation and exceptions are explicit.
 
-Kiểm tra hành vi:
+Verify behavior:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -513,11 +513,11 @@ class ShippingPolicyTest {
 }
 ~~~
 
-JUnit Jupiter là dependency kiểm thử cần khai báo trong build; không có sẵn trong JDK. Các ca test dùng expected value viết độc lập theo hợp đồng, không gọi chính implementation để tự tạo expected.
+JUnit Jupiter is a test dependency declared in the build; it is not bundled in the JDK. Test cases use independently written expected values derived from the contract rather than calling the implementation itself to compute expectations.
 
-### 7.3. Lát cắt thứ hai: chuyển một caller và giữ hợp đồng service
+### 7.3. Second Slice: Migrate One Caller While Keeping Service Contract
 
-Thay phần tính phí trong **createOrder**:
+Replace the fee logic inside **createOrder**:
 
 ~~~java
 public long createOrder(long subtotalVnd, boolean vip) {
@@ -528,15 +528,15 @@ public long createOrder(long subtotalVnd, boolean vip) {
 }
 ~~~
 
-Đọc lại cấu trúc:
+Re-read structure:
 
-- Service vẫn chịu trách nhiệm điều phối lưu đơn.
-- Chính sách tính phí có một nơi sở hữu.
-- Dữ liệu được truyền tường minh qua tham số.
-- Không có trường mutable mới.
-- Thứ tự tính toán trước khi gọi writer vẫn giữ.
+- The service still owns orchestrating order persistence.
+- The fee policy has one single owner.
+- Data passes explicitly via parameters.
+- No new mutable fields exist.
+- Calculation order before invoking the writer stays unchanged.
 
-Kiểm tra hành vi service bằng fake:
+Verify service behavior with a fake:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -577,45 +577,45 @@ class CheckoutServiceMigrationTest {
 }
 ~~~
 
-Các test trên kiểm tra tương tác service với writer fake. Chúng **không chứng minh** DB thật đã commit nguyên tử hoặc writer không thể timeout sau khi ghi. Những điều đó cần integration test ở đúng ranh giới lưu trữ.
+These tests verify service interaction with a fake writer. They **do not prove** the real DB commits atomically or that the writer cannot time out after writing. Those guarantees require integration tests at the storage boundary.
 
-### 7.4. Lát cắt thứ ba: chuyển batch sau khi xác minh chính sách
+### 7.4. Third Slice: Migrate Batch After Confirming Policy
 
-Trước khi thay công thức batch, kiểm tra nó có thực sự dùng **cùng chính sách** không. Nếu batch xử lý đơn lịch sử theo mức phí tại thời điểm tạo đơn, nó có thể cần đọc **policyVersion** đã lưu thay vì dùng chính sách hiện tại.
+Before replacing the batch formula, verify it truly uses **the same policy**. If the batch processes historical orders using the fee rate at creation time, it may need to read a stored **policyVersion** rather than applying the current policy.
 
-Chỉ khi hợp đồng xác nhận cùng một quy tắc, mới chuyển:
+Only when contracts confirm the same rule should you switch:
 
 ~~~java
 long feeVnd = ShippingPolicy.feeVnd(subtotalVnd, vip);
 ~~~
 
-Sau khi chuyển batch:
+After migrating the batch:
 
-- Chạy test batch cho đầu vào đại diện và biên.
-- Xác minh định dạng file xuất hoặc thông điệp không đổi.
-- Kiểm tra số lượng bản ghi và tổng tiền trong fixture.
-- Xác nhận không còn công thức cũ ở caller thuộc phạm vi.
-- Kiểm tra batch có retry hoặc chạy lại mà không tạo tác dụng phụ trùng không.
+- Run batch tests on representative and boundary inputs.
+- Confirm exported file formats or messages did not change.
+- Check record counts and monetary totals in fixtures.
+- Confirm no old formula remains in callers within scope.
+- Check whether batch retries or re-runs avoid duplicate side effects.
 
-### 7.5. Lát cắt cuối: xóa logic cũ khi không còn người dùng
+### 7.5. Final Slice: Remove Old Logic When No Users Remain
 
-Chỉ xóa implementation cũ khi:
+Delete the old implementation only when:
 
-- Các caller đã chuyển hoặc adapter cũ có kế hoạch riêng.
-- Contract tests xác nhận giao diện được giữ.
-- Test mới bao phủ các nhánh cần thiết.
-- Không còn job, module hoặc script phụ thuộc.
-- Có thể giải thích chính sách mới là nguồn sự thật.
+- Callers have migrated or old adapters have separate plans.
+- Contract tests confirm interfaces are preserved.
+- New tests cover required branches.
+- No jobs, modules, or scripts still depend on it.
+- You can clearly trace the new policy as the source of truth.
 
-Không nên xóa một phương thức chỉ vì tìm trong module hiện tại không thấy caller; nó có thể là API public được module hoặc client ngoài sử dụng.
+Do not delete a method merely because searching the current module finds no callers; it may be a public API used by external modules or clients.
 
-## 8. Chuyển đổi API, schema và dữ liệu có tương thích
+## 8. Compatible Migration of APIs, Schemas, and Data
 
-Đọc lại cấu trúc sau mỗi lát cắt đặc biệt quan trọng khi thay đổi ranh giới công khai hoặc dữ liệu bền vững.
+Re-reading structure after each slice is especially vital when modifying public boundaries or persistent data.
 
-### 8.1. API: giữ caller cũ trong giai đoạn chuyển
+### 8.1. APIs: Keep Old Callers Working During Transition
 
-Nếu đổi tên phương thức công khai, có thể thêm API mới và giữ adapter:
+When renaming a public method, add the new API and retain an adapter:
 
 ~~~java
 public final class ShippingFacade {
@@ -630,289 +630,289 @@ public final class ShippingFacade {
 }
 ~~~
 
-Ví dụ giả định hai phương thức có cùng ngữ nghĩa. Nếu API cũ có hành vi khác, không được chuyển tiếp một cách mù quáng. Cần kiểm thử caller cũ, tài liệu migration và thời hạn hỗ trợ.
+This example assumes both methods share identical semantics. If the old API behaved differently, never forward blindly. Test old callers, document migration, and define support timelines.
 
-Sau mỗi bước chuyển:
+After each migration step:
 
-- Xác nhận caller mới dùng API mới.
-- Xác nhận caller cũ vẫn nhận kết quả theo hợp đồng.
-- Theo dõi consumer chưa di trú nếu có khả năng quan sát.
-- Không xóa adapter khi còn client được hỗ trợ.
+- Confirm new callers use the new API.
+- Confirm old callers still receive results per contract.
+- Monitor unmigrated consumers if observability exists.
+- Never remove adapters while supported clients remain.
 
-### 8.2. Database: expand, migrate, contract
+### 8.2. Database: Expand, Migrate, Contract
 
-Đổi tên cột hoặc chuẩn hóa dữ liệu cần xem cả phiên bản ứng dụng đang chạy:
+Renaming columns or normalizing data must account for coexisting running application versions:
 
-1. **Expand:** thêm cột/cấu trúc mới nhưng giữ cấu trúc cũ.
-2. **Migrate:** backfill dữ liệu và giữ các writer tương thích.
-3. **Verify:** đối chiếu dữ liệu cũ/mới, số bản ghi và constraint.
-4. **Switch:** chuyển reader sang cấu trúc mới theo kế hoạch.
-5. **Contract:** chỉ bỏ cấu trúc cũ khi không còn consumer.
+1. **Expand:** add new columns/structures while retaining old ones.
+2. **Migrate:** backfill data and keep writers compatible.
+3. **Verify:** reconcile old/new data, record counts, and constraints.
+4. **Switch:** point readers to the new structure per plan.
+5. **Contract:** drop old structures only once zero consumers remain.
 
-Sau từng giai đoạn, xác minh:
+After each phase, confirm:
 
-- Schema đúng với migration đã chạy.
-- Không có bản ghi chưa backfill ngoài ngưỡng cho phép.
-- Các writer đang hoạt động giữ dữ liệu nhất quán.
-- Reader mới xử lý dữ liệu cũ và dữ liệu mới đúng.
-- Rollback hoặc fix-forward đã được đánh giá.
+- Schema matches executed migrations.
+- Unbackfilled records stay within allowed thresholds.
+- Active writers keep data consistent.
+- New readers handle both old and new data accurately.
+- Rollback or fix-forward options have been evaluated.
 
-Dual write không tự động an toàn. Nếu ghi hai hệ thống khác nhau, một bên có thể thành công còn bên kia thất bại. Cần transaction, outbox, idempotency hoặc đối soát theo kiến trúc thực tế.
+Dual-write is not automatically safe. When writing across two different systems, one can succeed while the other fails. Use transactions, outboxes, idempotency, or reconciliation per actual architecture.
 
-### 8.3. Đơn vị, null và giá trị mặc định
+### 8.3. Units, Nulls, and Default Values
 
-Một thay đổi từ **total** sang **totalVnd** không chỉ là đổi tên nếu dữ liệu trước đây có thể chứa nhiều loại tiền tệ hoặc đơn vị. Cần xác nhận:
+Changing **total** to **totalVnd** is not merely a rename if historical data could contain multiple currencies or units. Confirm:
 
-- Giá trị cũ thực sự là VND hay đã được chuẩn hóa?
-- Có bản ghi null, âm hoặc ngoài miền không?
-- Quy tắc làm tròn có giống trước không?
-- Giá trị mặc định có làm dữ liệu cũ bị diễn giải sai?
-- Các báo cáo, export và consumer có dùng cột cũ?
+- Were legacy values genuinely VND or already normalized?
+- Are there null, negative, or out-of-domain rows?
+- Did rounding rules match prior behavior?
+- Do default values cause legacy records to be misinterpreted?
+- Do reports, exports, and consumers read the old column?
 
-Không được backfill bằng một công thức phỏng đoán nếu không có bằng chứng về ngữ nghĩa dữ liệu.
+Never backfill with a guessed formula without evidence of data semantics.
 
-## 9. Quan sát hệ thống sau khi triển khai từng phần
+## 9. Observe the System After Each Partial Deployment
 
-Kiểm thử trước merge xác minh các tình huống được mô hình hóa. Khi thay đổi đã chạy trong môi trường tích hợp hoặc production, cần xác nhận hành vi thực tế vẫn phù hợp với giả định ban đầu.
+Pre-merge tests verify modeled scenarios. Once a change runs in staging or production, confirm actual behavior matches initial assumptions.
 
-### 9.1. Chọn tín hiệu theo mục tiêu chuyển đổi
+### 9.1. Choose Signals Matching Migration Goals
 
-| Mục tiêu | Tín hiệu nên theo dõi | Điều cần tránh |
+| Goal | Signals to Monitor | What to Avoid |
 | --- | --- | --- |
-| Tách chính sách tính giá | Phân bố phí, số sai khác được xác nhận, lỗi tính toán | Log toàn bộ dữ liệu khách hàng |
-| Chuyển caller | Tỷ lệ request qua đường mới/cũ, lỗi theo phiên bản | Không biết caller nào vẫn dùng adapter |
-| Đổi schema | Số bản ghi backfill, số mismatch, lỗi đọc/ghi | Chỉ nhìn migration job báo thành công |
-| Đổi luồng thanh toán | Trạng thái pending/unknown, timeout, retry, duplicate | Đánh dấu timeout là thất bại chắc chắn |
-| Giảm phụ thuộc | Số caller còn dùng API cũ, module còn import cũ | Xóa API trước khi xác minh consumer |
+| Extract pricing policy | Fee distribution, confirmed discrepancies, calculation errors | Logging full customer data |
+| Migrate callers | Request share across new/old paths, errors by version | Not knowing which callers still use the adapter |
+| Change schema | Backfilled rows, mismatch counts, read/write errors | Watching only whether the migration job exited success |
+| Change payment flow | `PENDING/UNKNOWN` states, timeouts, retries, duplicates | Marking timeouts as definitive failures |
+| Reduce dependencies | Callers still hitting old API, modules importing legacy code | Deleting API before verifying consumers |
 
-Metrics cần có tên, đơn vị và nhãn đủ để phân biệt phiên bản/đường xử lý, nhưng tránh tạo cardinality quá lớn hoặc chứa thông tin định danh nhạy cảm. Log và trace nên hỗ trợ điều tra mà không làm lộ token, thông tin thanh toán hoặc dữ liệu cá nhân.
+Metrics need clear names, units, and labels distinguishing versions/paths while avoiding high cardinality or sensitive identifiers. Logs and traces must aid investigation without leaking tokens, payment data, or personal details.
 
-### 9.2. So sánh trước/sau bằng cùng một định nghĩa
+### 9.2. Compare Before/After Using the Same Definition
 
-Nếu trước chuyển đổi đo **tỷ lệ lỗi tạo đơn** theo một định nghĩa, sau chuyển đổi phải dùng cùng định nghĩa và phạm vi so sánh. Nếu đổi cách tính metric cùng lúc, số liệu có thể trông tốt hơn chỉ vì cách đếm thay đổi.
+If pre-migration measured **order creation error rate** under one definition, post-migration must use the identical definition and scope. Changing metric formulas at the same time can make numbers look better merely because counting changed.
 
-Nên ghi:
+Record:
 
-- Khoảng thời gian và traffic được so sánh.
-- Phiên bản code và cấu hình.
-- Module/caller được chuyển.
-- Mức rollout và các feature flag đang bật.
-- Sự khác nhau về dữ liệu hoặc điều kiện môi trường.
+- Compared time windows and traffic levels.
+- Code and configuration versions.
+- Migrated modules/callers.
+- Rollout percentage and active feature flags.
+- Differences in data or environmental conditions.
 
-Không nên tuyên bố “giảm 30% lỗi” nếu chưa có baseline, mẫu đủ đại diện hoặc chưa loại trừ thay đổi traffic và môi trường.
+Never claim "30% fewer errors" without a baseline, representative sample, or controlling for traffic and environment shifts.
 
-### 9.3. Canary hoặc rollout theo nhóm
+### 9.3. Canary or Cohort Rollout
 
-Nếu hệ thống hỗ trợ, có thể chuyển một nhóm caller hoặc tỷ lệ traffic nhỏ trước. Theo dõi:
+If supported, shift a small group of callers or percentage of traffic first. Monitor:
 
-- Tỷ lệ lỗi và loại lỗi.
-- Độ trễ p50/p95/p99 khi phù hợp.
-- Số lần retry và timeout.
-- Sai khác kết quả nghiệp vụ.
-- Số bản ghi tạo/cập nhật và trạng thái cuối.
-- Tài nguyên như connection pool, CPU, memory.
+- Error rates and error types.
+- p50/p95/p99 latency where relevant.
+- Retry and timeout counts.
+- Business outcome discrepancies.
+- Created/updated record counts and final statuses.
+- Resources like connection pools, CPU, and memory.
 
-Mở rộng rollout khi các điều kiện đã định trước được đáp ứng. Nếu vượt ngưỡng, dừng chuyển đổi, điều tra và rollback/fix-forward theo kế hoạch.
+Expand rollout when predefined criteria are met. If thresholds are breached, halt migration, investigate, and roll back or fix-forward per plan.
 
-Canary không bảo đảm mọi nhóm dữ liệu được đại diện. Nhóm thử cần đủ đa dạng cho rủi ro cần kiểm tra; với dữ liệu tài chính hoặc tenant, cần đảm bảo cách chọn nhóm không gây phân biệt hoặc rò rỉ dữ liệu.
+Canaries do not guarantee all data cohorts are represented. Sample cohorts must be diverse enough for the risks under test; for financial or tenant data, ensure selection never introduces bias or data leakage.
 
-## 10. Lập kế hoạch rollback và fix-forward
+## 10. Plan Rollback and Fix-Forward
 
-Một phần chuyển đổi chỉ an toàn khi biết cách xử lý nếu kết quả không đạt. Tuy nhiên, rollback code không phải lúc nào cũng đảo ngược được dữ liệu hoặc side effect.
+A migrated slice is safe only when you know how to handle unsatisfactory outcomes. However, code rollback does not always revert data or side effects.
 
-### 10.1. Câu hỏi trước khi chuyển một lát cắt
+### 10.1. Questions Before Shipping a Slice
 
-- Có thể quay lại phiên bản code trước không?
-- Schema mới có còn tương thích với code cũ không?
-- Dữ liệu mới ghi có được code cũ đọc đúng không?
-- Có message, email hoặc thanh toán đã gửi ra ngoài không?
-- Nếu có side effect không thể hoàn tác, cách đối soát/bù trừ là gì?
-- Ai có quyền dừng rollout và quyết định phục hồi?
-- Có dữ liệu và log đủ để xác định trạng thái thực tế không?
+- Can we revert to the previous code version?
+- Is the new schema still compatible with old code?
+- Can old code read newly written data properly?
+- Were external messages, emails, or payments already sent?
+- If irreversible side effects occurred, what is the reconciliation/compensation procedure?
+- Who holds authority to halt rollout and trigger recovery?
+- Are logs and data sufficient to determine real state?
 
-### 10.2. Rollback code khác rollback nghiệp vụ
+### 10.2. Code Rollback Differs from Business Rollback
 
-Ví dụ, code mới đã thu tiền thành công rồi lưu trạng thái **PAID**. Nếu deployment sau đó rollback về code cũ, thao tác thu tiền không tự biến mất. Tương tự, một migration đã xóa cột cũ có thể khiến code cũ không chạy được.
+For example, new code successfully captured payment and saved status **PAID**. If a subsequent deployment rolls back to old code, the payment capture does not vanish. Similarly, a migration that dropped an old column can prevent old code from running.
 
-Do đó:
+Therefore:
 
-- Giữ schema tương thích trong giai đoạn rolling deploy.
-- Với side effect bên ngoài, dùng idempotency và quy trình đối soát.
-- Với dữ liệu đã chuyển, có kế hoạch restore hoặc migration ngược đã kiểm chứng nếu khả thi.
-- Khi không thể đảo chiều an toàn, xác định đường **fix-forward** và người ra quyết định.
+- Keep schemas compatible during rolling deploys.
+- For external side effects, use idempotency and reconciliation procedures.
+- For migrated data, prepare verified restore or reverse-migration plans where feasible.
+- When reversing safely is impossible, define a **fix-forward** path and decision-maker.
 
-### 10.3. Định nghĩa điều kiện dừng trước rollout
+### 10.3. Define Stop Conditions Before Rollout
 
-Ví dụ một kế hoạch có thể nêu:
+An example plan might state:
 
 ~~~text
-Lát cắt: Chuyển 10% request sang PricingPolicy mới
+Slice: Route 10% of requests to new PricingPolicy
 
-Tiếp tục khi:
-  - Không có sai khác kết quả chưa giải thích.
-  - Tỷ lệ lỗi không vượt ngưỡng vận hành đã thống nhất.
-  - Độ trễ không tăng vượt giới hạn.
-  - Không có bản ghi đơn hàng sai trạng thái.
+Continue when:
+  - Zero unexplained output discrepancies.
+  - Error rate stays within agreed operational threshold.
+  - Latency does not exceed limit.
+  - Zero order records in invalid status.
 
-Dừng và điều tra khi:
-  - Có sai khác tính phí đã xác nhận.
-  - Có duplicate side effect.
-  - Có mismatch dữ liệu vượt ngưỡng.
-  - Metrics không còn đủ để xác định đường chạy.
+Halt and investigate when:
+  - Confirmed fee-calculation discrepancy occurs.
+  - Duplicate side effects occur.
+  - Data mismatch exceeds threshold.
+  - Metrics can no longer identify execution paths.
 
-Phục hồi:
-  - Tắt route mới nếu dữ liệu tương thích.
-  - Nếu dữ liệu đã đổi không thể đảo ngược,
-    dùng quy trình fix-forward/đối soát đã chuẩn bị.
+Recovery:
+  - Disable new route if data remains compatible.
+  - If written data cannot be reversed,
+    execute prepared fix-forward/reconciliation procedure.
 ~~~
 
-Các ngưỡng cần được xác định từ SLO và mức rủi ro của sản phẩm, không lấy ví dụ này làm con số mặc định.
+Thresholds must be grounded in product SLOs and risk levels rather than copying these illustrative numbers as defaults.
 
-## 11. Những cách chuyển đổi dễ làm mất dấu hành vi
+## 11. Migration Habits That Easily Lose Track of Behavior
 
-### 11.1. Chuyển một lần rồi chỉ chạy toàn bộ test ở cuối
+### 11.1. Migrate All at Once and Run Tests Only at the End
 
-Khi nhiều lát cắt được gộp lại, một test đỏ có thể liên quan tới nhiều thay đổi. Phạm vi điều tra lớn hơn và có thể che khuất sai lệch đầu tiên.
+When slices pile up together, a single failing test may tie to multiple edits. Investigation scope widens and can mask the earliest discrepancy.
 
-**Cách tốt hơn:** sau mỗi lát cắt, đọc lại cấu trúc, chạy test phù hợp, ghi sai khác và chỉ đi tiếp khi kết quả được giải thích.
+**Better way:** after each slice, re-read structure, run targeted tests, document discrepancies, and proceed only once results are explained.
 
-### 11.2. Dùng implementation cũ làm chuẩn tuyệt đối
+### 11.2. Treat the Old Implementation as an Absolute Oracle
 
-Mã cũ có thể chứa bug đã biết, dữ liệu sai hoặc hành vi vô tình mà không ai muốn giữ. Nếu mọi test mới chỉ so sánh bằng với mã cũ, lỗi sẽ được bảo tồn.
+Old code may hold known bugs, corrupt data, or accidental behaviors nobody wants to keep. If all new tests merely assert equality with old code, defects get preserved.
 
-**Cách tốt hơn:** tách characterization test khỏi test theo hợp đồng mục tiêu. Ghi rõ những sai khác được chấp nhận và lý do.
+**Better way:** separate characterization tests from target-contract tests. Document accepted discrepancies and their reasons.
 
-### 11.3. Chỉ kiểm tra class mới mà quên caller
+### 11.3. Test Only the New Class and Forget Callers
 
-Một PricingPolicy mới có thể đúng, nhưng controller và batch vẫn gọi công thức cũ. Test của class mới xanh không chứng minh toàn hệ thống đã chuyển.
+A new `PricingPolicy` may be right while controller and batch still call old formulas. Green tests on the new class do not prove the system migrated.
 
-**Cách tốt hơn:** sau khi chuyển, kiểm tra từng entry point, contract test và đường gọi thật; tìm những caller còn phụ thuộc implementation cũ.
+**Better way:** after migrating, inspect every entry point, run contract tests, check real call paths, and search for callers still tied to legacy implementations.
 
-### 11.4. Xóa code cũ trước khi xác minh consumer
+### 11.4. Delete Old Code Before Verifying Consumers
 
-Không thấy caller trong module hiện tại không có nghĩa API không được dùng ở nơi khác. Job, script, client bên ngoài hoặc plugin có thể phụ thuộc vào nó.
+Seeing zero callers in the current module does not mean the API is unused elsewhere. Jobs, scripts, external clients, or plugins may still rely on it.
 
-**Cách tốt hơn:** kiểm tra phạm vi công khai, phiên bản hỗ trợ, log/telemetry nếu có và kế hoạch migration. Giữ adapter trong thời gian tương thích cần thiết.
+**Better way:** check public scope, supported versions, logs/telemetry if available, and migration plans. Keep adapters for the required compatibility window.
 
-### 11.5. Chạy hai nhánh có side effect để so sánh
+### 11.5. Run Two Side-Effecting Branches in Production to Compare
 
-Chạy cả code cũ và mới có thể hữu ích với phép tính thuần, nhưng nguy hiểm nếu cả hai cùng ghi DB, thu tiền hoặc gửi thông báo.
+Running both old and new code works for pure math, yet is dangerous if both write DBs, charge money, or send notifications.
 
-**Cách tốt hơn:** dùng dữ liệu fixture, sandbox, read-only shadow hoặc so sánh kết quả thuần; không nhân đôi tác dụng phụ trên dữ liệu thật.
+**Better way:** use fixtures, sandboxes, read-only shadow runs, or pure-result comparisons; never duplicate side effects on live data.
 
-### 11.6. Đổi schema và code mà không có giai đoạn tương thích
+### 11.6. Change Schema and Code Without a Compatibility Phase
 
-Rolling deployment có thể khiến phiên bản cũ và mới chạy đồng thời. Nếu code mới xóa cột cũ ngay, node cũ có thể lỗi; nếu code cũ ghi cột cũ sau khi backfill, dữ liệu mới có thể lệch.
+Rolling deployments run old and new versions side by side. Dropping an old column immediately breaks old nodes; old nodes writing old columns after backfill skew new data.
 
-**Cách tốt hơn:** expand–migrate–verify–switch–contract; kiểm tra reader và writer trong từng giai đoạn.
+**Better way:** expand–migrate–verify–switch–contract; check readers and writers at every phase.
 
-### 11.7. Chỉ kiểm tra happy path
+### 11.7. Test Only the Happy Path
 
-Một lần chạy thành công không xác minh timeout, retry, dữ liệu thiếu, lỗi giữa chừng, cleanup hoặc concurrency.
+One successful run does not verify timeouts, retries, missing data, mid-way failures, cleanup, or concurrency.
 
-**Cách tốt hơn:** xác định các điểm thất bại và kiểm tra trạng thái sau lỗi, bao gồm những side effect **không được phép xảy ra**.
+**Better way:** identify failure points and verify post-error states, including side effects that **must not occur**.
 
-### 11.8. Refactor đồng thời quá nhiều khái niệm
+### 11.8. Refactor Too Many Concepts Simultaneously
 
-Nếu cùng lúc đổi tên domain, framework, cấu trúc package, database và giao thức, reviewer khó đánh giá ranh giới nào tạo ra thay đổi hành vi.
+Changing domain names, frameworks, package layout, database, and protocols together leaves reviewers unable to see which boundary caused a behavior shift.
 
-**Cách tốt hơn:** ưu tiên một mục tiêu cấu trúc mỗi lát cắt, giữ phạm vi dễ đọc và tách bug fix hoặc feature change khi có thể.
+**Better way:** favor one structural goal per slice, keep diffs readable, and separate bug fixes or feature changes when possible.
 
-## 12. Hồ sơ chuyển đổi để giữ ngữ cảnh giữa các lát cắt
+## 12. Migration Log to Preserve Context Across Slices
 
-Khi công việc kéo dài qua nhiều PR hoặc nhiều người, cần một ghi nhận ngắn để không phải suy luận lại từ đầu.
+When work spans multiple PRs or contributors, keep a short record so no one has to re-infer context from scratch.
 
-Một mẫu:
+A template:
 
 ~~~text
-Vùng mã:
+Code area:
   CheckoutService / ShippingPolicy
 
-Vấn đề:
-  Công thức phí bị lặp ở controller và batch.
+Problem:
+  Fee formula duplicated in controller and batch.
 
-Hợp đồng đã xác nhận:
-  - VIP miễn phí từ 300.000 VND.
-  - Khách thường miễn phí từ 500.000 VND.
-  - Tổng âm bị từ chối.
+Confirmed contracts:
+  - VIP free from 300,000 VND.
+  - Standard free from 500,000 VND.
+  - Negative subtotals rejected.
 
-Lát cắt đã hoàn tất:
-  - Thêm ShippingPolicy.
-  - Controller đã chuyển.
+Completed slices:
+  - Added ShippingPolicy.
+  - Controller migrated.
 
-Bằng chứng:
-  - Unit test hai ngưỡng và ca âm.
-  - Contract test response controller.
-  - Không thay đổi số lần ghi đơn.
+Evidence:
+  - Unit tests for both thresholds and negative cases.
+  - Controller response contract tests.
+  - Order write count unchanged.
 
-Chưa chuyển:
-  - OrderBatch vẫn dùng công thức cũ.
+Not yet migrated:
+  - OrderBatch still uses old formula.
 
-Rủi ro còn lại:
-  - Batch xử lý đơn lịch sử; cần xác nhận policy version.
+Remaining risks:
+  - Batch processes historical orders; policy version needs confirmation.
 
-Lát cắt kế tiếp:
-  - Xác minh hợp đồng batch, chuyển caller nếu cùng chính sách.
+Next slice:
+  - Verify batch contract, migrate caller if same policy applies.
 
-Điều kiện dọn:
-  - Không còn consumer hợp lệ của công thức cũ.
+Cleanup conditions:
+  - Zero remaining valid consumers of old formula.
 ~~~
 
-Đây là ví dụ hồ sơ minh họa. Không ghi bí mật, token hoặc dữ liệu cá nhân vào tài liệu chuyển đổi.
+This is an illustrative log example. Never put secrets, tokens, or personal data into migration logs.
 
-### 12.1. Nội dung cần cập nhật sau mỗi bước
+### 12.1. What to Update After Each Step
 
-- Lát cắt nào đã hoàn tất và commit/phiên bản nào chứa nó?
-- Những caller nào đã chuyển?
-- Hành vi nào được giữ và sai khác nào được chấp thuận?
-- Test hoặc kiểm tra nào đã chạy, trên phạm vi nào?
-- Cấu trúc nào đã thay đổi sau khi đọc lại?
-- Rủi ro nào vẫn còn và ai chịu trách nhiệm?
-- Bước kế tiếp và điều kiện để xóa adapter/flag/schema cũ?
+- Which slice completed and which commit/version holds it?
+- Which callers have migrated?
+- Which behaviors stayed unchanged and which discrepancies were approved?
+- Which tests or checks ran, and across what scope?
+- Which structural aspects changed after re-reading?
+- Which risks remain and who owns them?
+- What is the next step and criteria to remove old adapters/flags/schemas?
 
-Hồ sơ này giúp reviewer, maintainer và người trực vận hành có cùng bối cảnh, đặc biệt khi người thực hiện thay đổi không phải người hiểu hệ thống ban đầu.
+This log aligns reviewers, maintainers, and on-call operators, especially when the person executing changes is not the original system author.
 
-## 13. Checklist sau mỗi lát cắt chuyển đổi
+## 13. Checklist After Each Migrated Slice
 
-Trước khi đánh dấu một phần đã hoàn tất, có thể dùng checklist sau.
+Before marking a slice complete, use the checklist below.
 
-### 13.1. Đọc lại cấu trúc
+### 13.1. Re-Read Structure
 
-- [ ] Trách nhiệm của lớp/phương thức sau thay đổi có rõ hơn không?
-- [ ] Tất cả caller thuộc phạm vi đã được xác định và kiểm tra?
-- [ ] Có dependency mới hoặc dependency vòng không cần thiết?
-- [ ] Dữ liệu được truyền rõ qua tham số/kết quả hay còn phụ thuộc trạng thái ngầm?
-- [ ] Ai sở hữu object mutable, transaction và tài nguyên?
-- [ ] Có trạng thái tạm, reset thủ công hoặc thứ tự gọi bí mật?
-- [ ] Có logic cũ còn sót hoặc abstraction mới chưa được caller sử dụng?
-- [ ] API, schema, cấu hình và tài liệu liên quan còn nhất quán?
+- [ ] Are class/method responsibilities clearer after the change?
+- [ ] Have all callers in scope been identified and checked?
+- [ ] Were unnecessary new or circular dependencies avoided?
+- [ ] Is data passed explicitly via parameters/results instead of hidden state?
+- [ ] Is ownership of mutable objects, transactions, and resources clear?
+- [ ] Are there temporary states, manual resets, or secret call orders?
+- [ ] Is there leftover legacy logic or an unused new abstraction?
+- [ ] Are APIs, schemas, configs, and related docs consistent?
 
-### 13.2. Kiểm tra hành vi
+### 13.2. Verify Behavior
 
-- [ ] Có oracle độc lập cho hành vi mục tiêu?
-- [ ] Đã kiểm tra happy path và các giá trị biên quan trọng?
-- [ ] Đã kiểm tra đầu vào lỗi và loại lỗi theo hợp đồng?
-- [ ] Các side effect có đúng số lần và thứ tự?
-- [ ] Trạng thái sau lỗi có hợp lệ?
-- [ ] Retry, timeout, idempotency và concurrency đã được xem xét khi liên quan?
-- [ ] Tài nguyên được đóng và transaction có ranh giới rõ?
-- [ ] Contract/API của caller cũ vẫn được giữ trong giai đoạn tương thích?
-- [ ] Test đã chạy trên đúng module, profile và artifact liên quan?
+- [ ] Is there an independent oracle for target behavior?
+- [ ] Have happy paths and key boundary values been tested?
+- [ ] Have invalid inputs and contracted error types been tested?
+- [ ] Do side effects happen the right number of times and in the right order?
+- [ ] Is state valid after errors?
+- [ ] Have retries, timeouts, idempotency, and concurrency been checked where relevant?
+- [ ] Are resources closed and transaction boundaries clear?
+- [ ] Are legacy caller contracts/APIs preserved during compatibility?
+- [ ] Did tests run against the right modules, profiles, and artifacts?
 
-### 13.3. Chuẩn bị bước kế tiếp
+### 13.3. Prepare the Next Step
 
-- [ ] Sai khác với baseline đã được giải thích?
-- [ ] Lỗi cũ được phân biệt với thay đổi hành vi có chủ đích?
-- [ ] Có metrics/log/trace phù hợp để quan sát sau triển khai?
-- [ ] Rollback hoặc fix-forward đã được đánh giá?
-- [ ] Rủi ro còn lại và người sở hữu được ghi nhận?
-- [ ] Có tiêu chí rõ để chuyển sang lát cắt kế tiếp hoặc xóa adapter cũ?
+- [ ] Are discrepancies from the baseline explained?
+- [ ] Are legacy bugs distinguished from intentional behavior changes?
+- [ ] Do appropriate metrics/logs/traces exist for post-deploy observation?
+- [ ] Have rollback or fix-forward paths been evaluated?
+- [ ] Are residual risks and owners documented?
+- [ ] Are clear criteria defined to advance to the next slice or delete old adapters?
 
-Nếu một mục không áp dụng, ghi lý do ngắn. Checklist là công cụ hỗ trợ suy nghĩ; không nên đánh dấu tất cả ô chỉ để hoàn thành hình thức.
+If an item does not apply, briefly record why. Checklists aid thinking; never check every box purely as a formality.
 
-## 14. Tình huống luyện tập
+## 14. Practice Scenario
 
-Một hệ thống Java quản lý đơn hàng đã chạy nhiều năm. Repository có:
+A Java order-management system has run for years. The repository contains:
 
 ~~~text
 orders-api
@@ -924,78 +924,78 @@ orders-batch
 
 orders-domain
   - Order
-  - PricingPolicy (chưa được mọi caller dùng)
+  - PricingPolicy (not yet used by all callers)
 
 database
   - orders.total
   - orders.shipping_fee
 ~~~
 
-Hiện trạng quan sát:
+Observed current state:
 
-- **OrderService** tự tính phí vận chuyển.
-- **RecalculateOrderJob** có công thức riêng, ngưỡng khác.
-- Một số đơn cũ không lưu phiên bản chính sách.
-- Controller trả trường JSON **total**.
-- Job chạy mỗi đêm và có thể được chạy lại sau khi timeout.
-- Unit test chỉ kiểm tra một trường hợp khách VIP có tổng lớn hơn ngưỡng.
+- **OrderService** calculates shipping fees itself.
+- **RecalculateOrderJob** has its own formula with a different threshold.
+- Some legacy orders do not store a policy version.
+- The controller returns JSON field **total**.
+- The job runs nightly and may be re-run after timeouts.
+- Unit tests cover only one VIP customer case with subtotal above the threshold.
 
-Nhóm muốn chuyển toàn bộ logic sang **PricingPolicy**, đổi trường JSON thành **payableVnd**, chuẩn hóa schema DB và viết lại job.
+The team wants to consolidate all logic into **PricingPolicy**, rename the JSON field to **payableVnd**, normalize the DB schema, and rewrite the job.
 
-### 14.1. Câu hỏi
+### 14.1. Questions
 
-1. Trước khi sửa, cần xác định những entry point, caller, reader và writer nào?
-2. Vì sao không thể mặc định hai ngưỡng phí khác nhau ở service và batch là cùng một lỗi trùng code?
-3. Hành vi nào cần characterization test và hành vi nào cần oracle nghiệp vụ?
-4. Hãy chia công việc thành ít nhất bốn lát cắt; với mỗi lát cắt, nêu cấu trúc cần đọc lại và test cần chạy.
-5. Nếu đơn cũ không lưu policy version, cần xác minh gì trước khi tính lại tổng?
-6. Có thể đổi JSON **total** thành **payableVnd** ngay không? Cần adapter hoặc versioning nào?
-7. Job timeout rồi chạy lại có thể tạo tác dụng phụ gì? Cần idempotency hoặc checkpoint ra sao?
-8. Làm sao biết mọi caller đã chuyển và có thể xóa công thức cũ?
-9. Sau khi triển khai một nhóm nhỏ, những metrics nào cần so sánh?
+1. Before editing, which entry points, callers, readers, and writers must be identified?
+2. Why cannot different fee thresholds in service and batch automatically be assumed to be the same code-duplication bug?
+3. Which behaviors need characterization tests and which need business oracles?
+4. Break the work into at least four slices; for each slice, state what structure to re-read and which tests to run.
+5. If legacy orders lack policy versions, what must be verified before recalculating totals?
+6. Can JSON **total** immediately be renamed to **payableVnd**? What adapters or versioning are needed?
+7. If the job times out and re-runs, what side effects can happen? What idempotency or checkpoints are needed?
+8. How do you know all callers have migrated and the old formula can be deleted?
+9. After deploying to a small cohort, which metrics should be compared?
 
-### 14.2. Gợi ý đối chiếu
+### 14.2. Reference Hints
 
-- Lập bản đồ controller, batch, service, domain policy, repository, API consumers, báo cáo và mọi writer khác của hai cột DB.
-- Hai ngưỡng khác nhau có thể là lỗi hoặc hai chính sách theo thời điểm/loại đơn. Cần xác nhận hợp đồng lịch sử trước khi hợp nhất.
-- Characterization test ghi lại hành vi hiện tại; oracle nghiệp vụ xác định chính sách phải áp dụng cho đơn mới và đơn cũ.
-- Có thể tách theo thứ tự: khảo sát và thêm test; xác minh/tách chính sách cho đơn mới; chuyển controller và kiểm tra JSON; chuyển batch với idempotency; migration schema tương thích; sau cùng mới xóa cấu trúc cũ.
-- Với đơn lịch sử, cần biết chính sách tại thời điểm tạo đơn, nguồn dữ liệu và cách xử lý khi thiếu thông tin. Không tự áp dụng ngưỡng hiện tại cho dữ liệu cũ nếu hợp đồng không cho phép.
-- JSON là hợp đồng bên ngoài; cần giữ trường cũ, versioning hoặc cơ chế tương thích trong thời gian client chuyển.
-- Job cần checkpoint/idempotency để chạy lại không tạo bản ghi hoặc side effect trùng; timeout không chứng minh lần chạy trước chưa ghi.
-- Chỉ xóa công thức cũ sau khi xác minh caller, job, script và client ngoài đã chuyển; có test/telemetry hỗ trợ.
-- Theo dõi sai khác tổng tiền, số đơn được tính lại, lỗi job, duplicate, latency, mismatch DB và số consumer còn dùng API cũ.
+- Map the controller, batch, service, domain policy, repository, API consumers, reports, and all other writers of the two DB columns.
+- Two different thresholds could be a bug or two policies separated by effective time/order type. Confirm historical contracts before merging.
+- Characterization tests record current behavior; business oracles define policies that must govern new and old orders.
+- Possible slice order: investigate and add tests; confirm/extract policy for new orders; migrate controller and verify JSON; migrate batch with idempotency; run compatible schema migration; finally delete old structures.
+- For historical orders, know the policy active at creation time, data sources, and how missing info is handled. Do not apply current thresholds to historical data unless contracts allow it.
+- JSON is an external contract; keep the old field, versioning, or compatibility mechanisms while clients migrate.
+- The job needs checkpoints/idempotency so re-runs do not create duplicate records or side effects; timeouts do not prove a prior run did not write.
+- Delete old formulas only after confirming callers, jobs, scripts, and external clients have migrated, supported by tests/telemetry.
+- Monitor total-amount discrepancies, recalculated order counts, job errors, duplicates, latency, DB mismatches, and consumers still calling the old API.
 
-## 15. Những hiểu nhầm thường gặp
+## 15. Common Misconceptions
 
-**“Mã cũ không có test thì phải viết lại trước.”** Có thể bắt đầu bằng việc lập bản đồ và thêm characterization tests cho một lát cắt quan trọng. Không cần viết lại toàn bộ để có bằng chứng đầu tiên.
+**"Legacy code without tests must be rewritten first."** You can start by mapping and adding characterization tests for one critical slice. You do not need a full rewrite to get initial evidence.
 
-**“Test cũ xanh nghĩa là hành vi đúng.”** Test có thể ghi nhận cả bug. Cần phân biệt hiện trạng và hợp đồng mục tiêu.
+**"Green old tests mean behavior is right."** Tests may record bugs too. Distinguish current state from target contracts.
 
-**“Chỉ cần test class mới.”** Caller cũ có thể vẫn dùng đường cũ hoặc truyền dữ liệu khác ngữ nghĩa. Phải kiểm tra đường gọi thật.
+**"Testing only the new class suffices."** Old callers may still take old paths or pass data with different semantics. Check real call paths.
 
-**“Chạy full test cuối cùng là đủ.”** Khi nhiều thay đổi chồng lên nhau, khó xác định sai khác bắt đầu ở đâu. Cần kiểm tra sau mỗi lát cắt.
+**"Running full tests at the end is enough."** When multiple changes stack up, finding where a discrepancy began is hard. Verify after each slice.
 
-**“Tách method làm cấu trúc tốt hơn tự động.”** Helper có thể tạo temporal coupling nếu đọc trạng thái ngầm hoặc phải gọi theo thứ tự bí mật.
+**"Extracting methods automatically improves structure."** Helpers can introduce temporal coupling if they read hidden state or require secret call orders.
 
-**“So sánh code cũ và mới luôn chứng minh tương đương.”** Code cũ có thể sai. So sánh chỉ có ý nghĩa khi biết phần hành vi nào cần giữ và phần nào được sửa.
+**"Comparing old and new code always proves equivalence."** Old code can be buggy. Comparison is meaningful only when you know which behaviors to preserve and which to fix.
 
-**“Có thể chạy hai phiên bản để so sánh trên production.”** Chỉ phù hợp với phép tính thuần hoặc đường đọc an toàn. Không nhân đôi thanh toán, ghi DB hay gửi thông báo.
+**"Two versions can run in production to compare."** Only suitable for pure math or safe reads. Never duplicate payments, DB writes, or notifications.
 
-**“Đổi schema và code trong một lần sẽ đơn giản hơn.”** Rolling deployment, job cũ và dữ liệu lịch sử có thể cần giai đoạn tương thích.
+**"Changing schema and code in one shot is simpler."** Rolling deployments, old jobs, and historical data often require compatibility phases.
 
-**“Không thấy caller trong module là có thể xóa API.”** Consumer bên ngoài, script hoặc job có thể không nằm trong phạm vi tìm kiếm.
+**"Seeing no callers in the module means an API can be deleted."** External consumers, scripts, or jobs may sit outside the search scope.
 
-**“Rollback code là quay lại trạng thái cũ.”** Side effect và dữ liệu đã ghi không tự biến mất. Có thể cần đối soát, bù trừ hoặc fix-forward.
+**"Code rollback restores the old state."** Side effects and written data do not vanish automatically. Reconciliation, compensation, or fix-forward may be needed.
 
-**“Checklist hoàn tất nghĩa là không còn rủi ro.”** Checklist giúp tránh quên; kết luận vẫn phải dựa trên bằng chứng và phạm vi đã xác minh.
+**"A completed checklist means zero risk."** Checklists prevent oversights; conclusions still rest on evidence and verified scope.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- Trước khi chuyển đổi, hãy **đọc cấu trúc và đường sử dụng thực tế**: entry point, caller, dependency, luồng dữ liệu, trạng thái và side effect.
-- Ghi nhận **hành vi hiện tại** và phân biệt với **hợp đồng mục tiêu**; characterization test không được vô tình biến bug cũ thành chuẩn.
-- Chia công việc thành các lát cắt có ranh giới và tiêu chí hoàn tất rõ; giữ tính nguyên tử ở nơi dữ liệu hoặc nghiệp vụ yêu cầu.
-- Sau **mỗi lát cắt**, đọc lại cấu trúc, xác minh caller và chạy test phù hợp cho kết quả, giá trị biên, lỗi và side effect.
-- Chỉ so sánh implementation cũ/mới trên đường chạy an toàn; không nhân đôi tác dụng phụ để tạo bằng chứng.
-- Với API, schema và job, cần bảo đảm tương thích, migration, idempotency và khả năng phục hồi trước khi xóa cấu trúc cũ.
-- Ghi nhận sai khác, bằng chứng, rủi ro còn lại và điều kiện chuyển bước tiếp theo. Chất lượng của chuyển đổi nằm ở **khả năng hiểu và kiểm chứng từng bước**, không phải tốc độ thay được nhiều dòng code.
+- Before migrating, **read actual structure and usage paths**: entry points, callers, dependencies, data flow, state, and side effects.
+- Record **current behavior** and distinguish it from **target contracts**; characterization tests must never inadvertently turn old bugs into standards.
+- Break work into slices with clear boundaries and completion criteria; preserve atomicity where data or business invariants require it.
+- After **each slice**, re-read structure, verify callers, and run appropriate tests for outputs, boundaries, errors, and side effects.
+- Compare old and new implementations only on safe paths; never duplicate side effects to gather evidence.
+- For APIs, schemas, and jobs, ensure compatibility, migrations, idempotency, and recoverability before deleting old structures.
+- Record discrepancies, evidence, residual risks, and advancement criteria. Migration quality lies in **step-by-step understandability and verifiability**, not how many lines of code you replace quickly.

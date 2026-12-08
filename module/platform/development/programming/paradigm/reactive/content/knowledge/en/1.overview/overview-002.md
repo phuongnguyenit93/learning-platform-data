@@ -1,20 +1,20 @@
-# Tổng quan
+# Overview
 
-## Từ cập nhật thủ công đến lan truyền thay đổi qua quan hệ phụ thuộc
+## From manual updates to change propagation through dependency relationships
 
-Trong một chương trình thông thường, khi dữ liệu thay đổi, lập trình viên thường phải tự tìm những giá trị liên quan và cập nhật chúng theo đúng thứ tự. Cách làm này phù hợp với quy trình nhỏ, nhưng trở nên khó duy trì khi một thay đổi ảnh hưởng đến nhiều phép tính, giao diện hoặc dịch vụ. Tư duy reactive chuyển trọng tâm sang việc mô tả quan hệ phụ thuộc: khi đầu vào thay đổi, các giá trị được tạo ra từ đầu vào đó được tính lại và tín hiệu mới tiếp tục lan đến những thành phần đang quan tâm.
+In a conventional program, when data changes, the developer often has to manually locate related values and update them in the right order. This approach works for small workflows, but becomes hard to maintain when a single change affects many calculations, UI views, or services. Reactive thinking shifts the focus toward describing dependency relationships: when an input changes, values derived from that input are recomputed and new signals continue propagating to interested components.
 
-Đây là một bước chuyển quan trọng trong lập trình phản ứng. Thay vì phải nhớ từng nơi cần cập nhật, ta xác định nguồn dữ liệu, các phép biến đổi phụ thuộc vào nguồn đó và nơi tiêu thụ kết quả. Trong hệ sinh thái Java, Project Reactor cung cấp các publisher và toán tử để biểu diễn những luồng thay đổi như vậy. Bản thân thư viện không tự dò tìm mọi biến trong chương trình; quan hệ cần thiết phải được mô hình hóa rõ ràng trong pipeline.
+This is an important shift in reactive programming. Instead of remembering every place that needs updating, we identify the data source, the transformations depending on that source, and the consumers of the result. In the Java ecosystem, Project Reactor provides publishers and operators to represent such streams of changes. The library itself does not automatically track every variable in a program; the required relationships must be modeled explicitly in the pipeline.
 
-### 1. Vấn đề của việc cập nhật thủ công
+### 1. The problem with manual updates
 
-Xét màn hình tóm tắt một đơn hàng. Tổng tiền phụ thuộc vào số lượng sản phẩm và đơn giá:
+Consider an order summary screen. The subtotal depends on item quantity and unit price:
 
 \[
 \text{subtotal} = \text{quantity} \times \text{unitPrice}
 \]
 
-Nếu số lượng hoặc đơn giá thay đổi, tổng tiền phải được tính lại. Trong cách viết mệnh lệnh (imperative), chương trình thường cập nhật từng trường rồi gọi hàm tính toán:
+If the quantity or unit price changes, the subtotal must be recalculated. In imperative code, the program typically updates each field and then calls a calculation method:
 
 ~~~java
 import java.math.BigDecimal;
@@ -40,63 +40,63 @@ final class OrderSummary {
 }
 ~~~
 
-Đoạn mã này có thể hoạt động tốt. Tuy nhiên, mỗi đường thay đổi dữ liệu phải nhớ gọi **recalculate()**. Khi thêm giảm giá, phí vận chuyển và thuế, hàm tính toán có thể dài hơn; khi thêm một đường cập nhật mới, lập trình viên phải nhớ gọi đúng các bước liên quan. Nếu một nhánh quên tính lại hoặc tính sai thứ tự, giao diện có thể hiển thị tổng tiền cũ trong khi số lượng đã thay đổi.
+This code can work fine. However, every data-modification path must remember to call **recalculate()**. When discounts, shipping fees, and taxes are added, the calculation function can grow longer; when a new update path is introduced, the developer must remember to invoke the relevant steps correctly. If one branch forgets to recalculate or calculates in the wrong order, the UI might display an outdated subtotal while the quantity has changed.
 
-Một cách sửa thường thấy là tập trung mọi phép tính vào một hàm duy nhất. Điều đó giảm việc lặp công thức, nhưng chương trình vẫn phải chủ động gọi hàm ở mọi điểm có thể làm thay đổi đầu vào. Khi nhiều thành phần cùng quan tâm đến một giá trị, việc gọi cập nhật thủ công đến từng thành phần cũng dễ tạo ra sự phụ thuộc chặt chẽ.
+A common fix is to centralize all calculations into a single function. That reduces formula duplication, but the program still has to actively call the function at every point that can alter an input. When multiple components are interested in a value, manually calling updates on each component also easily creates tight coupling.
 
-### 2. Nhìn dữ liệu như một mạng lưới phụ thuộc
+### 2. Viewing data as a dependency network
 
-Thay vì xem các trường dữ liệu là những ô độc lập, ta mô tả giá trị nào được suy ra từ giá trị nào. Với đơn hàng, quan hệ có thể là:
+Instead of treating data fields as independent cells, we describe which value is derived from which values. For an order, the relationships might be:
 
 ~~~text
-Số lượng ─────┐
-              ├──> Tạm tính ───> Giảm giá ───┐
-Đơn giá ──────┘                               ├──> Tổng thanh toán
-Phương thức giao hàng ──> Phí vận chuyển ─────┘
+Quantity ─────┐
+              ├──> Subtotal ───> Discount ────┐
+Unit price ───┘                               ├──> Total payment
+Shipping method ──────> Shipping fee ─────────┘
 ~~~
 
-Số lượng và đơn giá là dữ liệu đầu vào. Tạm tính được suy ra từ hai đầu vào; giảm giá phụ thuộc vào tạm tính và quy tắc khuyến mãi; tổng thanh toán phụ thuộc vào giảm giá và phí vận chuyển. Những đường nối biểu diễn quan hệ phụ thuộc (dependency).
+Quantity and unit price are input data. Subtotal is derived from those two inputs; discount depends on subtotal and promotion rules; total payment depends on discount and shipping fee. The connecting lines represent dependency relationships.
 
-Khi số lượng thay đổi, thay đổi có thể lan theo các cạnh đi ra từ nút số lượng: tạm tính được tính lại, quy tắc giảm giá được áp dụng lại, rồi tổng thanh toán được cập nhật. Khi phương thức giao hàng thay đổi, nhánh phí vận chuyển được tính lại và ảnh hưởng đến tổng thanh toán. Những nhánh không phụ thuộc vào dữ liệu vừa đổi không cần tính lại.
+When quantity changes, the change can propagate along the outgoing edges from the quantity node: subtotal is recalculated, discount rules are reapplied, and total payment is updated. When the shipping method changes, the shipping fee branch is recalculated and affects total payment. Branches that do not depend on the changed data do not need recalculation.
 
-Trong một mô hình đơn giản, đồ thị phụ thuộc nên không có chu trình. Nếu A phụ thuộc B, B lại phụ thuộc C và C phụ thuộc A, chương trình không có thứ tự tính toán rõ ràng; việc thay đổi một giá trị có thể kích hoạt cập nhật lặp vô hạn. Các hệ thống reactive cần phát hiện, ngăn chu trình hoặc định nghĩa rõ ngữ nghĩa đặc biệt cho trường hợp đó.
+In a simple model, the dependency graph should be acyclic. If A depends on B, B depends on C, and C depends on A, the program has no clear evaluation order; changing one value can trigger infinite update loops. Reactive systems need to detect and prevent cycles or clearly define special semantics for such cases.
 
-### 3. Từ yêu cầu cập nhật đến cơ chế lan truyền
+### 3. From update calls to propagation mechanisms
 
-Một mô hình reactive thường có ba loại thành phần:
+A reactive model typically has three types of components:
 
-| Thành phần | Vai trò | Ví dụ trong đơn hàng |
+| Component | Role | Example in an order |
 | --- | --- | --- |
-| Nguồn (source) | Phát ra thay đổi hoặc giá trị mới | Số lượng, đơn giá, phương thức giao hàng |
-| Giá trị dẫn xuất (derived value) | Tính từ một hay nhiều nguồn khác | Tạm tính, giảm giá, phí vận chuyển |
-| Thành phần quan sát (consumer) | Nhận kết quả để hiển thị hoặc thực hiện công việc | Màn hình thanh toán, dịch vụ tạo hóa đơn |
+| Source | Emits changes or new values | Quantity, unit price, shipping method |
+| Derived value | Computed from one or more other sources | Subtotal, discount, shipping fee |
+| Observer / consumer | Receives results to display or perform work | Checkout screen, invoice generation service |
 
-Khi một nguồn phát giá trị mới, thành phần phụ thuộc nhận được tín hiệu và thực hiện phép biến đổi đã khai báo. Kết quả mới lại trở thành đầu vào cho bước kế tiếp. Chuỗi đó tạo nên sự lan truyền thay đổi (change propagation).
+When a source emits a new value, dependent components receive the signal and execute the declared transformation. The new result then becomes the input for the next step. That chain creates change propagation.
 
-Có thể hình dung quá trình này qua các bước:
+This process can be visualized through the following steps:
 
-1. Một nguồn phát ra giá trị mới, ví dụ số lượng đổi từ 2 thành 3.
-2. Các phép tính trực tiếp phụ thuộc vào số lượng nhận biết thay đổi và tạo kết quả mới.
-3. Những phép tính phụ thuộc vào kết quả vừa tạo tiếp tục chạy.
-4. Các consumer nhận kết quả cuối để cập nhật giao diện, lưu dữ liệu hoặc gửi thông báo.
+1. A source emits a new value, for example quantity changes from 2 to 3.
+2. Calculations directly depending on quantity recognize the change and produce new results.
+3. Calculations depending on the newly produced results continue executing.
+4. Consumers receive the final results to update the UI, persist data, or send notifications.
 
-Điểm quan trọng là mỗi bước biết mình phụ thuộc vào dữ liệu nào. Nhờ vậy, logic tính toán có thể được ghép thành pipeline thay vì phải rải các lệnh cập nhật trên nhiều nhánh xử lý.
+The key point is that each step knows which data it depends on. As a result, calculation logic can be composed into a pipeline rather than scattering update commands across multiple processing branches.
 
-### 4. Observer và Publisher–Subscriber
+### 4. Observer and Publisher–Subscriber
 
-Một cách triển khai quen thuộc của việc lan truyền thay đổi là Observer pattern. Đối tượng quan sát đăng ký với đối tượng phát sự kiện; khi trạng thái thay đổi, đối tượng phát thông báo cho các observer. Mô hình này tách nơi phát thay đổi khỏi nơi phản ứng với thay đổi.
+A familiar implementation of change propagation is the Observer pattern. Observing objects register with an event-emitting subject; when state changes, the subject notifies the observers. This pattern separates the source of changes from the components reacting to them.
 
-Reactive Streams mở rộng tư tưởng truyền tín hiệu đó cho luồng dữ liệu bất đồng bộ. Publisher phát các tín hiệu theo hợp đồng; Subscriber nhận đăng ký, yêu cầu số phần tử muốn tiêu thụ và xử lý phần tử, lỗi hoặc hoàn tất. Subscription cho phép subscriber yêu cầu thêm dữ liệu hoặc hủy đăng ký. Cơ chế yêu cầu dữ liệu là nền tảng cho backpressure khi bên tiêu thụ xử lý chậm.
+Reactive Streams extends this signal-passing idea to asynchronous data streams. A Publisher emits signals according to a contract; a Subscriber receives the subscription, requests the number of elements it wants to consume, and handles elements, errors, or completion. The Subscription allows the subscriber to request more data or cancel the subscription. The data-request mechanism forms the basis for backpressure when the consumer processes slowly.
 
-Observer đơn giản thường thông báo rằng một đối tượng đã thay đổi; observer có thể phải đọc lại trạng thái để biết giá trị mới. Một publisher trong Reactive Streams phát trực tiếp các phần tử theo thời gian và tuân theo giao thức tín hiệu. Với Project Reactor, ta thường biểu diễn nguồn và các phép biến đổi bằng **Mono** hoặc **Flux**, sau đó kết nối chúng bằng các toán tử.
+A simple Observer typically notifies that an object has changed; the observer may have to read the state again to learn the new value. A publisher in Reactive Streams directly emits elements over time and adheres to a signal protocol. With Project Reactor, we usually represent sources and transformations using **Mono** or **Flux**, then connect them with operators.
 
-Không nên hiểu rằng cứ dùng Publisher–Subscriber là toàn bộ đối tượng Java tự động trở nên reactive. Một trường thông thường như **order.quantity** không tự phát sự kiện khi bị gán giá trị mới. Ta cần đưa thay đổi vào một nguồn có thể quan sát, hoặc dùng một cơ chế quản lý trạng thái có hỗ trợ thông báo thay đổi.
+One should not assume that merely using Publisher–Subscriber makes every Java object automatically reactive. A regular field like **order.quantity** does not automatically emit an event when assigned a new value. We need to feed changes into an observable source, or use a state management mechanism that supports change notifications.
 
-### 5. Mô hình hóa quan hệ phụ thuộc bằng Reactor
+### 5. Modeling dependency relationships with Reactor
 
-Giả sử hệ thống nhận được hai luồng cập nhật: số lượng và đơn giá. Khi cả hai nguồn đã phát ít nhất một giá trị, mỗi lần một nguồn phát giá trị mới, ta muốn tạo lại bản tóm tắt đơn hàng từ giá trị mới nhất của cả hai nguồn.
+Suppose a system receives two update streams: quantity and unit price. Once both sources have emitted at least one value, each time either source emits a new value, we want to regenerate the order summary from the latest values of both sources.
 
-**Flux.combineLatest** phù hợp với quan hệ này. Toán tử giữ giá trị gần nhất của mỗi nguồn và gọi hàm kết hợp khi có cập nhật mới:
+**Flux.combineLatest** fits this relationship. The operator retains the most recent value from each source and invokes the combiner function whenever a new update arrives:
 
 ~~~java
 import java.math.BigDecimal;
@@ -132,28 +132,28 @@ Flux<OrderAmounts> orderAmounts =
 orderAmounts.subscribe(System.out::println);
 ~~~
 
-Trong ví dụ, **getQuantityUpdates()** và **getUnitPriceUpdates()** đại diện cho các phương thức trả về publisher từ nguồn dữ liệu thực tế. Chúng cần phát giá trị ban đầu để **combineLatest** có đủ dữ liệu tính kết quả đầu tiên. Sau đó, khi số lượng hoặc đơn giá thay đổi, toán tử dùng giá trị mới nhất của nguồn vừa đổi cùng giá trị gần nhất của nguồn còn lại để tạo **OrderAmounts** mới.
+In the example, **getQuantityUpdates()** and **getUnitPriceUpdates()** represent methods returning publishers from actual data sources. They need to emit initial values so **combineLatest** has enough data to compute the first result. Afterward, when quantity or unit price changes, the operator uses the latest value from the changed source along with the most recent value from the other source to create a new **OrderAmounts**.
 
-Quan hệ phụ thuộc được thể hiện ngay trong pipeline: kết quả đơn hàng phụ thuộc đồng thời vào số lượng và đơn giá. Phí giao hàng và tổng tiền được tính từ tạm tính. Nếu thêm một quy tắc mới, ta có thể tách phép tính thành một bước **map** riêng hoặc kết hợp thêm một publisher, tùy cấu trúc nghiệp vụ.
+The dependency relationship is expressed directly in the pipeline: order amounts depend simultaneously on quantity and unit price. Shipping fee and total are computed from subtotal. If a new rule is added, we can extract the calculation into a separate **map** step or combine an additional publisher, depending on the business structure.
 
-Ví dụ trên minh họa cách mô hình hóa luồng. Trong ứng dụng thực tế, cần xác định cách nguồn cung cấp giá trị ban đầu, cách xử lý lỗi và thời điểm hoàn tất. Nếu chỉ có một nguồn phát dữ liệu mà không phát giá trị nào, **combineLatest** chưa thể tạo kết quả. Khi một nguồn hoàn tất sau khi đã phát giá trị, giá trị cuối của nguồn đó vẫn có thể được dùng để kết hợp với những cập nhật tiếp theo của nguồn còn lại.
+The example above illustrates how to model streams. In a real application, you must determine how sources provide initial values, how errors are handled, and when completion occurs. If only one source emits data while the other emits nothing, **combineLatest** cannot yet produce a result. When one source completes after having emitted a value, its last value can still be used to combine with subsequent updates from the remaining source.
 
-### 6. Push, pull và thời điểm tính lại
+### 6. Push, pull, and recomputation timing
 
-Có hai cách phổ biến để lấy giá trị dẫn xuất:
+There are two common ways to obtain derived values:
 
-- **Pull:** khi consumer cần kết quả, nó chủ động đọc đầu vào và tính giá trị tại thời điểm đó. Cách này phù hợp khi việc tính toán rẻ và không cần giữ kết quả cập nhật liên tục.
-- **Push:** khi đầu vào thay đổi, nguồn phát tín hiệu đến các bước phụ thuộc để chúng tính lại và chuyển kết quả mới. Cách này phù hợp khi nhiều consumer cần được thông báo ngay khi có thay đổi.
+- **Pull:** when a consumer needs a result, it actively reads inputs and computes the value at that moment. This approach suits cases where computation is cheap and results do not need to be kept continuously up to date.
+- **Push:** when an input changes, the source sends signals to dependent steps so they recompute and forward new results. This approach suits cases where multiple consumers need immediate notification when changes occur.
 
-Nhiều hệ thống kết hợp cả hai. Nguồn có thể đẩy thông báo thay đổi, còn consumer chỉ đọc hoặc truy vấn chi tiết khi cần. Chọn mô hình nào phụ thuộc vào tần suất thay đổi, chi phí tính toán, độ trễ mong muốn và số lượng consumer.
+Many systems combine both. A source may push change notifications, while consumers only read or query details when needed. Which model to choose depends on change frequency, computation cost, desired latency, and the number of consumers.
 
-Trong Reactor, các toán tử biến đổi luồng thường được thực thi khi có tín hiệu đi qua. Việc khai báo pipeline không nhất thiết đồng nghĩa công việc đã chạy; với các nguồn lạnh, subscription kích hoạt quá trình tiêu thụ. Các consumer cũng có thể đăng ký độc lập, vì vậy cần suy nghĩ về việc mỗi subscription có tạo lại tác vụ hoặc truy vấn nguồn hay không.
+In Reactor, stream transformation operators typically execute when signals flow through. Declaring a pipeline does not necessarily mean work is already running; with cold sources, subscription triggers consumption. Consumers can also subscribe independently, so you must consider whether each subscription re-triggers work or queries the source again.
 
-### 7. Giữ kết quả nhất quán khi nhiều đầu vào cùng thay đổi
+### 7. Keeping results consistent when multiple inputs change together
 
-Lan truyền thay đổi cần có quy tắc rõ ràng về tính nhất quán. Giả sử số lượng và đơn giá cùng được cập nhật trong một thao tác nghiệp vụ. Nếu chúng được phát thành hai sự kiện riêng, **combineLatest** có thể tạo một kết quả trung gian từ số lượng mới và đơn giá cũ, rồi tạo kết quả khác khi đơn giá mới đến. Kết quả trung gian đó có thể hợp lệ với luồng sự kiện, nhưng không phù hợp nếu nghiệp vụ yêu cầu hai trường phải thay đổi nguyên tử.
+Change propagation requires clear consistency rules. Suppose quantity and unit price are updated together in a single business operation. If they are emitted as two separate events, **combineLatest** may produce an intermediate result from the new quantity and old unit price, and then produce another result when the new unit price arrives. That intermediate result may be valid with respect to the event stream, but inappropriate if business rules require the two fields to change atomically.
 
-Khi nhiều trường tạo thành một đơn vị cập nhật, hãy cân nhắc phát một đối tượng tổng hợp thay vì phát từng trường độc lập:
+When multiple fields form a single update unit, consider emitting a composite object instead of emitting each field independently:
 
 ~~~java
 record OrderInput(int quantity, BigDecimal unitPrice) {}
@@ -176,20 +176,20 @@ Flux<OrderAmounts> orderAmounts =
     });
 ~~~
 
-Mỗi phần tử **OrderInput** chứa một bộ giá trị nhất quán. Khi một sự kiện đến, pipeline tính kết quả từ đúng bộ dữ liệu đó, tránh phát các trạng thái trung gian do cập nhật từng trường. Trong hệ thống có giao dịch hoặc phiên bản dữ liệu, có thể bổ sung mã phiên bản, thời điểm hiệu lực hoặc định danh giao dịch để consumer kiểm tra thứ tự và tính nhất quán.
+Each **OrderInput** element contains a consistent set of values. When an event arrives, the pipeline computes the result from that exact dataset, avoiding intermediate states caused by field-by-field updates. In systems with transactions or data versioning, a version number, effective timestamp, or transaction identifier can be added so consumers can verify ordering and consistency.
 
-Ngoài ra, cần chú ý đến:
+In addition, pay attention to:
 
-- **Chu trình phụ thuộc:** tránh để kết quả dẫn xuất quay lại làm thay đổi chính nguồn tạo ra nó mà không có quy tắc dừng rõ ràng.
-- **Cập nhật trùng:** nếu nguồn phát lại cùng một giá trị, cân nhắc toán tử như **distinctUntilChanged** khi việc bỏ giá trị lặp là đúng với nghiệp vụ.
-- **Tác dụng phụ:** nên giữ các bước tính toán thuần (pure transformation) khi có thể; đặt thao tác ghi dữ liệu hoặc gửi thông báo ở vị trí có chủ đích.
-- **Nhu cầu tiêu thụ:** nếu consumer chậm, cần chọn chiến lược backpressure phù hợp với ý nghĩa dữ liệu và giới hạn tài nguyên.
-- **Vòng đời:** hủy subscription khi consumer không còn cần dữ liệu để tránh tiếp tục xử lý hoặc giữ tài nguyên không cần thiết.
+- **Dependency cycles:** avoid letting derived results feed back to modify the very source that produced them without a clear stopping rule.
+- **Duplicate updates:** if a source re-emits the same value, consider an operator like **distinctUntilChanged** when ignoring repeated values aligns with business rules.
+- **Side effects:** keep computation steps as pure transformations whenever possible; place data writes or notifications in deliberate locations.
+- **Consumption demand:** if a consumer is slow, choose a backpressure strategy suited to the data's meaning and resource limits.
+- **Lifecycle:** cancel subscriptions when a consumer no longer needs data to avoid continuing processing or holding resources unnecessarily.
 
-### 8. Khi nào mô hình lan truyền thay đổi có ích?
+### 8. When is the change-propagation model useful?
 
-Mô hình này hữu ích khi nhiều kết quả phụ thuộc vào một tập đầu vào thường xuyên thay đổi: bảng điều khiển cập nhật theo sự kiện, giá đơn hàng được tính từ nhiều thành phần, trạng thái quy trình được tổng hợp từ các bước, hoặc dịch vụ cần phản ứng với dữ liệu đến từ nhiều nguồn.
+This model is useful when multiple results depend on a set of frequently changing inputs: event-driven dashboards, order pricing computed from multiple components, workflow states aggregated across steps, or services needing to react to data arriving from multiple sources.
 
-Trước khi thiết kế pipeline, hãy xác định nguồn dữ liệu nào là dữ liệu gốc, giá trị nào chỉ là kết quả dẫn xuất, consumer nào cần nhận thay đổi và những cập nhật nào phải được xem là một đơn vị nhất quán. Sau đó, chọn cách kết hợp luồng và chính sách tiêu thụ phù hợp. Nếu dữ liệu ít thay đổi và chỉ có một nơi sử dụng, cập nhật trực tiếp có thể đơn giản hơn; nếu nhiều thành phần cần phản ứng theo thời gian, quan hệ phụ thuộc tường minh giúp hệ thống dễ mở rộng và kiểm soát hơn.
+Before designing a pipeline, identify which data sources are primary data, which values are merely derived results, which consumers need to receive changes, and which updates must be treated as a single consistent unit. Then choose the appropriate stream combination and consumption policy. If data rarely changes and is only used in one place, direct updates may be simpler; if multiple components need to react over time, explicit dependency relationships make the system easier to extend and control.
 
-Đây là nền tảng để tiếp tục học cách kết hợp nhiều publisher bằng toán tử, điều phối việc thực thi trên scheduler, xử lý lỗi trong pipeline và kiểm thử sự lan truyền tín hiệu trong Project Reactor.
+This provides the foundation for continuing to learn how to combine multiple publishers with operators, coordinate execution on schedulers, handle errors in pipelines, and test signal propagation in Project Reactor.

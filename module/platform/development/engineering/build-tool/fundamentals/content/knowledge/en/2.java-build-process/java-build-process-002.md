@@ -1,50 +1,50 @@
-# Từ tệp `.java` đến bytecode `.class` và quá trình chạy trên JVM
+# From `.java` Files to `.class` Bytecode and Running on the JVM
 
-Khi viết một chương trình Java, ta thường bắt đầu bằng một hoặc nhiều tệp nguồn có phần mở rộng `.java`. CPU của máy tính không đọc trực tiếp cú pháp Java như `class`, `if`, `for` hay `System.out.println`. Trước khi chương trình có thể chạy, mã nguồn phải được biên dịch thành một định dạng mà Java Virtual Machine (JVM) hiểu được: **bytecode**, thường được lưu trong tệp `.class`.
+When writing a Java program, you typically start with one or more source files with the `.java` extension. A computer's CPU does not directly read Java syntax like `class`, `if`, `for`, or `System.out.println`. Before the program can run, the source code must be compiled into a format that the Java Virtual Machine (JVM) understands: **bytecode**, usually stored in `.class` files.
 
-Sau đó, JVM tải các lớp cần thiết, kiểm tra và liên kết chúng, khởi tạo lớp, rồi thực thi bytecode. Trong lúc chạy, JVM có thể diễn giải bytecode hoặc biên dịch những đoạn mã thường xuyên được thực thi thành mã máy phù hợp với bộ xử lý hiện tại.
+The JVM then loads the necessary classes, verifies and links them, initializes the classes, and executes the bytecode. At runtime, the JVM can interpret bytecode or compile frequently executed code sections into machine code suited to the current processor.
 
-Quy trình tổng quát:
+General workflow:
 
 ```text
-Tệp nguồn .java
+.java source file
       |
-      | javac (trình biên dịch Java)
+      | javac (Java compiler)
       v
-Tệp bytecode .class
+.class bytecode file
       |
-      | java (launcher khởi động JVM)
+      | java (launcher starts the JVM)
       v
-JVM: nạp lớp -> liên kết -> khởi tạo -> thực thi
+JVM: class loading -> linking -> initialization -> execution
       |
-      +--> Interpreter thực thi bytecode
+      +--> Interpreter executes bytecode
       |
-      +--> JIT biên dịch mã thường chạy thành mã máy
+      +--> JIT compiles hot code into machine code
       v
-CPU thực thi mã máy trên hệ điều hành hiện tại
+CPU executes machine code on the current OS
 ```
 
-Để hiểu đúng vai trò của build tool, cần phân biệt ba công việc: **biên dịch mã nguồn**, **tổ chức và đóng gói kết quả build**, và **khởi chạy chương trình**. `javac` đảm nhiệm việc biên dịch Java; Gradle hoặc Maven điều phối các bước build và quản lý classpath; JVM thực thi chương trình.
+To properly understand the role of a build tool, three tasks must be distinguished: **compiling source code**, **organizing and packaging build outputs**, and **launching the program**. `javac` handles Java compilation; Gradle or Maven orchestrates build steps and manages the classpath; the JVM executes the program.
 
-## 1. Các thành phần tham gia
+## 1. Participating Components
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Mã nguồn Java | Nội dung do lập trình viên viết | `HelloJvm.java` |
-| `javac` | Phân tích và biên dịch mã nguồn thành bytecode | `javac -d out HelloJvm.java` |
-| Bytecode | Tập lệnh trung gian theo đặc tả JVM | `HelloJvm.class` |
-| Class loader | Tìm và nạp định nghĩa lớp vào JVM | Nạp `com.example.HelloJvm` |
-| JVM | Quản lý môi trường chạy và thực thi bytecode | HotSpot JVM trên JDK phổ biến |
-| `java` launcher | Khởi động JVM với classpath, tùy chọn và lớp chính được chỉ định | `java -cp out com.example.HelloJvm` |
-| Build tool | Quản lý dependency, gọi compiler, kiểm tra và đóng gói ứng dụng | Gradle, Maven |
+| Java source code | Content written by the developer | `HelloJvm.java` |
+| `javac` | Parses and compiles source code into bytecode | `javac -d out HelloJvm.java` |
+| Bytecode | Intermediate instruction set according to the JVM specification | `HelloJvm.class` |
+| Class loader | Locates and loads class definitions into the JVM | Loads `com.example.HelloJvm` |
+| JVM | Manages the runtime environment and executes bytecode | HotSpot JVM in common JDKs |
+| `java` launcher | Starts the JVM with the specified classpath, options, and main class | `java -cp out com.example.HelloJvm` |
+| Build tool | Manages dependencies, invokes the compiler, runs checks, and packages the application | Gradle, Maven |
 
-**JDK (Java Development Kit)** là bộ công cụ phát triển, thường bao gồm compiler `javac`, launcher `java`, các công cụ chẩn đoán và một bản triển khai JVM. JVM là môi trường thực thi theo đặc tả; HotSpot là một triển khai JVM phổ biến. Vì vậy, `javac`, `java` và JVM có liên quan nhưng không phải là cùng một chương trình hay cùng một khái niệm.
+The **JDK (Java Development Kit)** is the development toolkit, typically containing the `javac` compiler, the `java` launcher, diagnostic tools, and a JVM implementation. The JVM is the runtime environment defined by a specification; HotSpot is a popular JVM implementation. Therefore, `javac`, `java`, and the JVM are related, but they are not the same program or the same concept.
 
-## 2. Biên dịch tệp `.java` thành `.class`
+## 2. Compiling `.java` Files into `.class`
 
-### 2.1. Mã nguồn đầu vào
+### 2.1. Input Source Code
 
-Ví dụ, tạo cấu trúc thư mục sau:
+For example, create the following directory structure:
 
 ```text
 java-demo/
@@ -54,7 +54,7 @@ java-demo/
             └── HelloJvm.java
 ```
 
-Nội dung `HelloJvm.java`:
+Contents of `HelloJvm.java`:
 
 ```java
 package com.example;
@@ -66,31 +66,31 @@ public class HelloJvm {
         int repeat = 2;
 
         for (int i = 0; i < repeat; i++) {
-            System.out.println(GREETING + " - lần " + (i + 1));
+            System.out.println(GREETING + " - run " + (i + 1));
         }
     }
 }
 ```
 
-Đây là mã nguồn ở mức ngôn ngữ Java. Nó có tên lớp, khai báo biến, vòng lặp, lời gọi phương thức và các biểu thức. Compiler phải xác định cấu trúc cú pháp, kiểu dữ liệu và ý nghĩa của những biểu thức này trước khi tạo bytecode.
+This is source code at the Java language level. It contains a class name, variable declarations, a loop, method calls, and expressions. The compiler must determine the syntactic structure, data types, and meaning of these expressions before generating bytecode.
 
-Tên package `com.example` thường được phản ánh qua đường dẫn thư mục `com/example`. Đây là quy ước tổ chức mã nguồn và lớp đã biên dịch; JVM định danh lớp bằng tên đầy đủ có package, chẳng hạn `com.example.HelloJvm`.
+The package name `com.example` is typically reflected by the directory path `com/example`. This is the convention for organizing source code and compiled classes; the JVM identifies a class by its fully qualified name including the package, such as `com.example.HelloJvm`.
 
-### 2.2. Gọi compiler bằng `javac`
+### 2.2. Invoking the Compiler with `javac`
 
-Đứng tại thư mục `java-demo`, chạy:
+From the `java-demo` directory, run:
 
 ```bash
 javac -d out src/com/example/HelloJvm.java
 ```
 
-Trong đó:
+Where:
 
-- `javac` là trình biên dịch Java thuộc JDK.
-- `-d out` chỉ định thư mục đích để ghi các tệp `.class`.
-- `src/com/example/HelloJvm.java` là tệp nguồn đầu vào.
+- `javac` is the Java compiler included in the JDK.
+- `-d out` specifies the destination directory for writing `.class` files.
+- `src/com/example/HelloJvm.java` is the input source file.
 
-Sau khi biên dịch thành công, cấu trúc kết quả là:
+After successful compilation, the resulting structure is:
 
 ```text
 java-demo/
@@ -100,33 +100,33 @@ java-demo/
     └── com/example/HelloJvm.class
 ```
 
-Compiler dùng package để tạo cấu trúc thư mục đầu ra bên dưới `out`. Tùy nội dung nguồn, compiler có thể tạo thêm nhiều tệp `.class`: ví dụ lớp lồng nhau, lớp ẩn danh hoặc một số cấu trúc khác có thể được biểu diễn bằng các class file riêng. Vì thế, không nên mặc định rằng mỗi tệp `.java` luôn tương ứng đúng một tệp `.class`.
+The compiler uses the package declaration to create the output directory structure under `out`. Depending on the source contents, the compiler may generate multiple `.class` files: for example, nested classes, anonymous classes, or certain other constructs can be represented by separate class files. Therefore, you should not assume that every `.java` file always corresponds to exactly one `.class` file.
 
-Nếu không chỉ định `-d`, `javac` thường ghi tệp `.class` cạnh tệp nguồn tương ứng. Trong dự án thực tế, chỉ định thư mục đầu ra giúp tách mã nguồn và sản phẩm biên dịch, đồng thời giúp build tool quản lý và xóa sản phẩm build dễ dàng hơn.
+If `-d` is not specified, `javac` typically writes the `.class` file next to the corresponding source file. In real projects, specifying an output directory separates source code from compilation outputs and makes it easier for build tools to manage and clean build artifacts.
 
-### 2.3. Compiler làm những gì?
+### 2.3. What Does the Compiler Do?
 
-Quá trình biên dịch có thể được hiểu qua các giai đoạn chính sau. Đây là mô hình khái niệm để đọc lỗi và hiểu luồng xử lý; chi tiết nội bộ có thể khác giữa các phiên bản compiler.
+The compilation process can be understood through the following main stages. This is a conceptual model for reading errors and understanding the processing flow; internal details may vary across compiler versions.
 
-1. **Đọc và phân tích từ vựng:** compiler đọc ký tự trong tệp nguồn, nhận diện token như từ khóa `class`, tên định danh, dấu ngoặc, toán tử, literal và dấu chấm phẩy.
-2. **Phân tích cú pháp:** compiler kiểm tra các token có tạo thành cấu trúc Java hợp lệ hay không, rồi xây dựng biểu diễn cú pháp của chương trình.
-3. **Phân tích ngữ nghĩa và kiểu:** compiler kiểm tra tên lớp, biến, phương thức, quyền truy cập, kiểu dữ liệu, khả năng chuyển kiểu, generic và việc gọi phương thức có hợp lệ hay không.
-4. **Xử lý annotation và các bước chuyển đổi cần thiết:** nếu dự án dùng annotation processor, compiler có thể gọi chúng để sinh thêm mã nguồn. Compiler cũng chuyển một số cấu trúc ngôn ngữ cấp cao thành dạng phù hợp hơn cho bytecode.
-5. **Sinh bytecode và class file:** compiler tạo các lệnh JVM, bảng hằng, thông tin kiểu và metadata cần thiết, sau đó ghi kết quả thành tệp `.class`.
+1. **Reading and lexical analysis:** the compiler reads characters in the source file and recognizes tokens such as the `class` keyword, identifiers, braces, operators, literals, and semicolons.
+2. **Syntax analysis (parsing):** the compiler checks whether the tokens form valid Java constructs, then builds a syntax representation of the program.
+3. **Semantic and type analysis:** the compiler checks class names, variables, methods, access modifiers, data types, type conversions, generics, and whether method calls are valid.
+4. **Annotation processing and desugaring/transformations:** if the project uses annotation processors, the compiler can invoke them to generate additional source code. The compiler also lowers certain high-level language constructs into forms more suitable for bytecode.
+5. **Bytecode and class file generation:** the compiler generates JVM instructions, the constant pool, type information, and necessary metadata, then writes the result as `.class` files.
 
-Ví dụ, nếu viết:
+For example, if you write:
 
 ```java
 int total = "42";
 ```
 
-compiler phát hiện lỗi không tương thích kiểu ngay khi biên dịch. JVM chưa được khởi chạy để thực thi dòng lệnh đó. Ngược lại, một lỗi chỉ xuất hiện khi chương trình chạy, chẳng hạn chia cho 0 với số nguyên, có thể vượt qua bước biên dịch và trở thành ngoại lệ lúc runtime.
+the compiler catches the type mismatch error at compile time. The JVM has not yet been launched to execute that statement. Conversely, an error that only surfaces when the program runs, such as integer division by zero, can pass compilation and become an exception at runtime.
 
-### 2.4. Biên dịch nhiều tệp và dependency
+### 2.4. Compiling Multiple Files and Dependencies
 
-Một lớp có thể tham chiếu lớp khác. Ví dụ `HelloJvm` gọi `GreetingService`; compiler cần nhìn thấy định nghĩa hoặc bytecode của lớp được tham chiếu để kiểm tra kiểu và chữ ký phương thức.
+One class can reference another class. For example, `HelloJvm` calls `GreetingService`; the compiler needs to see the definition or bytecode of the referenced class to verify types and method signatures.
 
-Với các lớp trong cùng một lần biên dịch, có thể truyền nhiều tệp nguồn:
+For classes compiled in the same pass, you can pass multiple source files:
 
 ```bash
 javac -d out \
@@ -134,7 +134,7 @@ javac -d out \
   src/com/example/HelloJvm.java
 ```
 
-Nếu lớp phụ thuộc đã được biên dịch trong thư mục `lib-classes` hoặc nằm trong JAR, dùng classpath cho compiler:
+If a dependent class is already compiled in a `lib-classes` directory or packaged in a JAR, specify the classpath for the compiler:
 
 ```bash
 javac -cp "lib/example-library.jar" \
@@ -142,113 +142,113 @@ javac -cp "lib/example-library.jar" \
   src/com/example/HelloJvm.java
 ```
 
-Classpath là danh sách vị trí để công cụ tìm lớp và tài nguyên. Trên Windows, các phần tử classpath được phân tách bằng dấu chấm phẩy (`;`); trên Linux và macOS, dùng dấu hai chấm (`:`). Ví dụ trên dùng dấu phân tách phù hợp với shell Unix.
+The classpath is a list of locations where tools look for classes and resources. On Windows, classpath entries are separated by a semicolon (`;`); on Linux and macOS, a colon (`:`) is used. The example above uses syntax suited to Unix shells.
 
-## 3. Bytecode và cấu trúc tệp `.class`
+## 3. Bytecode and `.class` File Structure
 
-### 3.1. Bytecode là gì?
+### 3.1. What Is Bytecode?
 
-Bytecode là tập lệnh trung gian được định nghĩa cho JVM. Mỗi lệnh có opcode và có thể có thêm toán hạng. Nhiều lệnh JVM thao tác trên **operand stack** của frame phương thức: lấy giá trị từ stack, tính toán rồi đẩy kết quả trở lại stack.
+Bytecode is the intermediate instruction set defined for the JVM. Each instruction has an opcode and may have additional operands. Many JVM instructions operate on the method frame's **operand stack**: popping values from the stack, performing calculations, and pushing results back onto the stack.
 
-Ví dụ, một phép cộng số nguyên có thể được biểu diễn bằng lệnh `iadd`. Một lời gọi phương thức có thể dùng các lệnh như `invokevirtual`, `invokestatic`, `invokeinterface` hoặc `invokespecial`, tùy loại lời gọi. Các lệnh cụ thể được sinh ra phụ thuộc mã nguồn, compiler và phiên bản JDK.
+For example, an integer addition can be represented by the `iadd` instruction. A method call may use instructions such as `invokevirtual`, `invokestatic`, `invokeinterface`, or `invokespecial`, depending on the call type. The exact instructions generated depend on the source code, compiler, and JDK version.
 
-Bytecode không phải mã máy dành riêng cho CPU x86-64 hay ARM64. Nó tuân theo tập lệnh và quy tắc của JVM, vì vậy cùng một class file có thể được các JVM tương thích trên nhiều hệ điều hành và kiến trúc xử lý, miễn là runtime đáp ứng phiên bản class file và các dependency cần thiết.
+Bytecode is not machine code specific to an x86-64 or ARM64 CPU. It conforms to the JVM instruction set and rules, so the same class file can run on compatible JVMs across different operating systems and processor architectures, provided the runtime supports the class file version and required dependencies.
 
-### 3.2. Các phần chính trong class file
+### 3.2. Main Sections in a Class File
 
-Một tệp `.class` có định dạng nhị phân được quy định bởi đặc tả JVM. Có thể hình dung các phần chính như sau:
+A `.class` file has a binary format defined by the JVM specification. Its main sections can be viewed as follows:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| Magic number | Bốn byte đầu có giá trị `0xCAFEBABE`, giúp nhận diện class file |
-| Minor/major version | Phiên bản định dạng class file mà runtime cần hỗ trợ |
-| Constant pool | Các hằng và tham chiếu biểu tượng như tên lớp, tên phương thức, kiểu dữ liệu, chuỗi và số |
-| Access flags | Cờ mô tả lớp, ví dụ `public`, `final`, `abstract` |
-| This class / super class | Lớp hiện tại và lớp cha |
-| Interfaces | Các interface mà lớp triển khai |
-| Fields | Mô tả các trường của lớp |
-| Methods | Mô tả phương thức, constructor và các thuộc tính liên quan |
-| Attributes | Metadata bổ sung như `Code`, `SourceFile`, `LineNumberTable`, `StackMapTable`, annotation và thông tin debug |
+| Magic number | First four bytes with value `0xCAFEBABE`, identifying a class file |
+| Minor/major version | Class file format version that the runtime must support |
+| Constant pool | Constants and symbolic references such as class names, method names, data types, strings, and numbers |
+| Access flags | Flags describing the class, e.g., `public`, `final`, `abstract` |
+| This class / super class | Current class and superclass |
+| Interfaces | Interfaces implemented by the class |
+| Fields | Descriptions of the class's fields |
+| Methods | Descriptions of methods, constructors, and related attributes |
+| Attributes | Additional metadata such as `Code`, `SourceFile`, `LineNumberTable`, `StackMapTable`, annotations, and debug info |
 
-Phần `Code` của một phương thức chứa bytecode, giới hạn stack và local variable cần thiết, bảng xử lý ngoại lệ cùng một số thuộc tính phụ trợ. Không phải mọi phương thức đều có `Code`: phương thức `abstract` và phương thức `native` không chứa phần thân bytecode thông thường.
+A method's `Code` attribute contains its bytecode, required stack and local variable limits, exception handler table, and auxiliary attributes. Not all methods have `Code`: `abstract` and `native` methods do not contain a normal bytecode body.
 
-Constant pool có vai trò quan trọng vì bytecode thường tham chiếu tới lớp, trường hoặc phương thức bằng thông tin biểu tượng. JVM có thể giải quyết các tham chiếu này trong giai đoạn liên kết, thường theo nhu cầu khi chương trình chạy.
+The constant pool plays a vital role because bytecode frequently references classes, fields, or methods symbolically. The JVM can resolve these references during the linking phase, often lazily on demand as the program runs.
 
-### 3.3. Quan sát bytecode bằng `javap`
+### 3.3. Inspecting Bytecode with `javap`
 
-Không cần mở class file bằng trình soạn thảo văn bản. JDK cung cấp `javap`, công cụ đọc và phân tích class file.
+You do not need to open a class file in a text editor. The JDK provides `javap`, a tool for reading and disassembling class files.
 
 ```bash
 javap -classpath out -c -v com.example.HelloJvm
 ```
 
-Ý nghĩa các tùy chọn:
+Meaning of the options:
 
-- `-classpath out`: tìm lớp trong thư mục `out`.
-- `-c`: hiển thị bytecode của từng phương thức.
-- `-v`: hiển thị thông tin chi tiết, bao gồm constant pool và thuộc tính class file.
+- `-classpath out`: looks for classes in the `out` directory.
+- `-c`: displays the disassembled bytecode for each method.
+- `-v`: displays verbose information, including the constant pool and class file attributes.
 
-Có thể dùng `-p` để hiển thị cả thành viên không public:
+You can use `-p` to also show non-public members:
 
 ```bash
 javap -classpath out -c -p com.example.HelloJvm
 ```
 
-Kết quả giúp liên hệ mã nguồn với các lệnh JVM. Khi xem kết quả, hãy tập trung vào luồng dữ liệu trên operand stack, các lệnh truy cập trường, lệnh gọi phương thức và các nhánh điều khiển. Không nên coi chuỗi bytecode in ra là một bản dịch một-một cố định của từng dòng Java: compiler có thể tối ưu hoặc chọn cách biểu diễn khác mà vẫn giữ nguyên ngữ nghĩa.
+The output helps correlate source code with JVM instructions. When reading the output, focus on data flow on the operand stack, field access instructions, method invocation instructions, and control-flow branches. You should not treat the printed bytecode sequence as a fixed one-to-one translation of each Java line: the compiler may optimize or choose alternative representations while preserving semantics.
 
-## 4. Khởi chạy chương trình bằng JVM
+## 4. Launching a Program with the JVM
 
-Sau khi biên dịch, chạy lớp chính bằng lệnh:
+After compiling, run the main class with:
 
 ```bash
 java -cp out com.example.HelloJvm
 ```
 
-`java` là launcher. Nó đọc tùy chọn dòng lệnh, thiết lập môi trường khởi chạy và tạo JVM để chạy lớp được chỉ định. `-cp out` cung cấp vị trí chứa class file; `com.example.HelloJvm` là tên lớp đầy đủ. Ta không ghi đuôi `.class` và cũng không truyền đường dẫn `out/com/example/HelloJvm.class` ở vị trí tên lớp chính.
+`java` is the launcher. It parses command-line options, sets up the launch environment, and creates a JVM to run the specified class. `-cp out` provides the location containing the class files; `com.example.HelloJvm` is the fully qualified class name. You do not include the `.class` extension, nor do you pass the path `out/com/example/HelloJvm.class` in the main class position.
 
-JVM tìm phương thức điểm vào phù hợp, thông thường là:
+The JVM searches for an appropriate entry point method, typically:
 
 ```java
 public static void main(String[] args)
 ```
 
-Đây là quy ước khởi chạy ứng dụng Java truyền thống. `main` là phương thức tĩnh để launcher có thể gọi mà không cần tạo đối tượng của lớp chính trước. Chữ ký được chấp nhận có các quy tắc cụ thể theo phiên bản Java và cách khởi chạy; ví dụ trong bài dùng dạng phổ biến, tương thích rộng.
+This is the traditional Java application launch convention. `main` is a static method so the launcher can invoke it without first instantiating the main class. Accepted signatures follow specific rules depending on the Java version and launch mode; examples in this article use the common, widely compatible form.
 
-Sau khi bắt đầu thực thi `main`, JVM tiếp tục nạp các lớp khác khi cần. Một chương trình nhỏ có thể dùng nhiều lớp thư viện, lớp JDK và lớp do ứng dụng định nghĩa. JVM phải tìm đúng phiên bản của tất cả lớp cần thiết trên runtime classpath hoặc module path.
+Once `main` begins executing, the JVM continues loading other classes as needed. Even a small program can use many library classes, JDK classes, and application-defined classes. The JVM must find the right version of every required class on the runtime classpath or module path.
 
-## 5. Các giai đoạn xử lý lớp trong JVM
+## 5. Class Processing Stages in the JVM
 
-Đối với một lớp, vòng đời khái quát gồm **loading**, **linking** và **initialization**. Sau đó, mã của các phương thức được thực thi khi chương trình gọi chúng. Các bước này có thể diễn ra vào những thời điểm khác nhau; JVM có thể trì hoãn một số thao tác cho đến khi thật sự cần.
+For a class, the high-level lifecycle consists of **loading**, **linking**, and **initialization**. Afterward, method code is executed when the program invokes it. These steps can happen at different times; the JVM may defer certain operations until they are actually needed.
 
-### 5.1. Loading — nạp lớp
+### 5.1. Loading
 
-Class loader tìm dữ liệu nhị phân của lớp và tạo biểu diễn lớp tương ứng trong JVM. Nguồn dữ liệu có thể là thư mục chứa `.class`, JAR, module, hoặc nguồn tùy chỉnh do class loader cung cấp.
+The class loader locates the class's binary data and creates the corresponding class representation in the JVM. The data source can be a directory containing `.class` files, a JAR, a module, or a custom source provided by a class loader.
 
-Các class loader nền tảng thường gặp trong JVM hiện đại gồm:
+Common built-in class loaders in modern JVMs include:
 
-- **Bootstrap class loader:** nạp các lớp nền tảng cốt lõi của Java.
-- **Platform class loader:** nạp các lớp nền tảng thuộc những module của JDK.
-- **Application class loader:** nạp lớp ứng dụng từ classpath thông thường.
+- **Bootstrap class loader:** loads Java's core platform classes.
+- **Platform class loader:** loads platform classes belonging to JDK modules.
+- **Application class loader:** loads application classes from the standard classpath.
 
-Mô hình delegation phổ biến yêu cầu class loader hỏi loader cha trước khi tự tìm lớp. Cách này giúp các lớp nền tảng được ưu tiên và giảm nguy cơ ứng dụng tự định nghĩa một lớp trùng tên để thay thế lớp cốt lõi. Ứng dụng máy chủ, plugin hoặc framework có thể dùng class loader tùy chỉnh với chính sách riêng.
+The common delegation model requires a class loader to ask its parent loader before attempting to locate a class itself. This ensures platform classes take precedence and reduces the risk of an application defining a class with the same name to replace a core class. Application servers, plugins, or frameworks may use custom class loaders with their own policies.
 
-Danh tính của một lớp trong JVM không chỉ dựa vào tên đầy đủ. Về thực tế, nó còn gắn với class loader đã định nghĩa lớp đó. Hai class loader khác nhau có thể định nghĩa hai lớp cùng tên nhưng JVM xem chúng là hai kiểu khác nhau. Đây là lý do một số lỗi ép kiểu hoặc lỗi tương thích xuất hiện trong môi trường plugin và application server dù tên lớp trông giống hệt nhau.
+A class's identity in the JVM does not depend solely on its fully qualified name. In practice, it is also tied to the class loader that defined that class. Two different class loaders can define two classes with the same name, and the JVM treats them as two distinct types. This is why certain cast errors or compatibility errors occur in plugin environments and application servers even though the class names look identical.
 
-### 5.2. Linking — liên kết lớp
+### 5.2. Linking
 
-Liên kết gồm ba hoạt động chính:
+Linking consists of three main activities:
 
-1. **Verification — xác minh:** kiểm tra class file có đúng định dạng và bytecode có tuân thủ các quy tắc an toàn của JVM hay không. Ví dụ, verifier kiểm tra kiểu giá trị trên operand stack và tính hợp lệ của luồng điều khiển. Mục đích là ngăn bytecode không hợp lệ làm JVM thực thi các thao tác trái với quy tắc kiểu.
-2. **Preparation — chuẩn bị:** tạo các cấu trúc lưu trữ cần thiết cho lớp và thiết lập giá trị mặc định cho các biến lớp (`static`). Các hằng số lớp có thuộc tính `ConstantValue` được xử lý theo quy tắc của đặc tả JVM trong giai đoạn này.
-3. **Resolution — phân giải:** chuyển các tham chiếu biểu tượng trong runtime constant pool thành tham chiếu trực tiếp có thể dùng khi thực thi. JVM có thể phân giải một số tham chiếu sớm hoặc trì hoãn đến lần đầu cần dùng.
+1. **Verification:** checks that the class file is properly formatted and that its bytecode conforms to JVM safety rules. For instance, the verifier checks value types on the operand stack and control-flow validity. The goal is to prevent invalid bytecode from causing the JVM to perform operations that violate type rules.
+2. **Preparation:** creates the storage structures needed for the class and sets default values for class (`static`) variables. Class constants with a `ConstantValue` attribute are handled according to JVM specification rules during this stage.
+3. **Resolution:** converts symbolic references in the runtime constant pool into direct references that can be used during execution. The JVM may resolve some references eagerly or defer them until first use.
 
-Phân biệt **giá trị mặc định khi chuẩn bị** với **mã khởi tạo lớp**. Ví dụ, một trường `static int count` ban đầu nhận giá trị mặc định `0`. Biểu thức gán giá trị tùy ý như `static int count = calculateInitialCount();` thuộc quá trình khởi tạo lớp, được thực hiện ở bước initialization.
+Distinguish between **default values during preparation** and **class initialization code**. For example, a `static int count` field initially receives the default value `0`. An arbitrary initialization expression such as `static int count = calculateInitialCount();` belongs to class initialization and runs during the initialization step.
 
-### 5.3. Initialization — khởi tạo lớp
+### 5.3. Initialization
 
-Khi lớp được khởi tạo, JVM thực hiện các bộ khởi tạo biến lớp và khối `static` theo thứ tự xuất hiện trong mã nguồn, đồng thời bảo đảm lớp cha được khởi tạo trước lớp con theo quy tắc của JVM.
+When a class is initialized, the JVM executes class variable initializers and `static` blocks in the order they appear in source code, while ensuring superclasses are initialized before subclasses according to JVM rules.
 
-Ví dụ:
+Example:
 
 ```java
 class Configuration {
@@ -264,110 +264,110 @@ class Configuration {
 }
 ```
 
-Compiler gom phần khởi tạo tĩnh thành phương thức khởi tạo lớp đặc biệt có tên nội bộ là `<clinit>` khi cần. JVM chạy logic này khi có một thao tác được quy định là chủ động sử dụng lớp, chẳng hạn tạo instance, gọi phương thức `static` được khai báo trong lớp hoặc đọc/ghi một trường `static` không phải hằng số được nội tuyến theo quy tắc của Java.
+The compiler combines static initialization into a special class initialization method internally named `<clinit>` when needed. The JVM runs this logic upon an operation specified as active use of the class, such as creating an instance, invoking a `static` method declared in the class, or reading/writing a `static` field that is not an inlined compile-time constant under Java rules.
 
-Một số thao tác chỉ đọc hằng số biên dịch được có thể không kích hoạt khởi tạo lớp khai báo hằng số, vì giá trị đã được compiler đưa trực tiếp vào class file của nơi sử dụng. Do đó, không nên dựa vào việc đọc một hằng số `static final` để bảo đảm khối `static` của lớp sẽ chạy.
+Certain operations that only read a compile-time constant may not trigger initialization of the declaring class, because the compiler inlines the constant value directly into the caller's class file. Consequently, you should not rely on reading a `static final` constant to guarantee that a class's `static` block will execute.
 
-Khởi tạo lớp thường chỉ diễn ra một lần cho mỗi định nghĩa lớp trong một class loader. Nếu logic khởi tạo thất bại, lỗi có thể được báo dưới dạng `ExceptionInInitializerError` trong lần khởi tạo đầu tiên; những lần sử dụng sau có thể gặp `NoClassDefFoundError` vì JVM đánh dấu lớp đó ở trạng thái không khởi tạo thành công.
+Class initialization normally happens only once per class definition within a class loader. If initialization logic fails, an error may be reported as `ExceptionInInitializerError` on the first initialization attempt; subsequent uses may encounter `NoClassDefFoundError` because the JVM marks the class as having failed initialization.
 
-## 6. JVM thực thi bytecode như thế nào?
+## 6. How Does the JVM Execute Bytecode?
 
 ### 6.1. Interpreter
 
-Interpreter đọc và thực thi các lệnh bytecode. Nó cho phép chương trình bắt đầu chạy mà không cần biên dịch toàn bộ phương thức thành mã máy trước. Cách này thuận tiện cho thời gian khởi động và những đoạn mã chỉ chạy ít lần, nhưng việc diễn giải từng lệnh có thể tốn chi phí khi một đoạn mã được thực hiện lặp đi lặp lại.
+The interpreter reads and executes bytecode instructions. It allows a program to start running without compiling every method to machine code upfront. This benefits startup time and code paths executed only a few times, but interpreting instructions one by one can be costly when code runs repeatedly.
 
-### 6.2. JIT compiler
+### 6.2. JIT Compiler
 
-JIT (Just-In-Time) compiler quan sát hành vi thực thi và biên dịch những đoạn mã nóng — thường là phương thức hoặc vòng lặp được gọi nhiều lần — thành mã máy cho CPU hiện tại. Mã máy đã biên dịch có thể được tái sử dụng trong những lần gọi tiếp theo.
+The JIT (Just-In-Time) compiler observes execution behavior and compiles hot code—typically frequently called methods or loops—into machine code for the current CPU. Compiled machine code can then be reused on subsequent calls.
 
-JIT có thể tối ưu dựa trên thông tin runtime, chẳng hạn kiểu đối tượng thường gặp hoặc nhánh thường được chọn. Nếu giả định tối ưu không còn đúng, JVM có thể hủy tối ưu hoặc quay lại thực thi ở mức phù hợp. Các triển khai JVM hiện đại thường dùng nhiều tầng biên dịch để cân bằng thời gian khởi động và hiệu năng dài hạn.
+The JIT can optimize based on runtime profiling information, such as commonly encountered object types or frequently taken branches. If optimization assumptions cease to hold, the JVM can deoptimize or fall back to executing at an appropriate tier. Modern JVM implementations often use tiered compilation to balance startup time and long-term performance.
 
-Vì vậy, câu nói “JVM thông dịch bytecode” chỉ mô tả một phần. Với JVM như HotSpot, thực thi thực tế thường kết hợp interpreter, JIT và các cơ chế quản lý mã đã biên dịch.
+Therefore, saying "the JVM interprets bytecode" only tells part of the story. In JVMs like HotSpot, actual execution typically combines an interpreter, a JIT compiler, and mechanisms for managing compiled code.
 
 ### 6.3. Garbage Collection
 
-Trong lúc chương trình chạy, đối tượng được tạo và lưu trong heap. Khi một đối tượng không còn có thể được truy cập từ các tham chiếu còn sống theo quy tắc của JVM, nó có thể trở thành đối tượng đủ điều kiện để garbage collector thu hồi bộ nhớ.
+While the program runs, objects are allocated and stored on the heap. When an object is no longer reachable from live references according to JVM rules, it becomes eligible for memory reclamation by the garbage collector.
 
-Garbage Collection (GC) giúp quản lý vòng đời bộ nhớ của đối tượng mà lập trình viên không phải tự giải phóng từng vùng nhớ như trong một số ngôn ngữ khác. GC không bảo đảm rằng một đối tượng sẽ bị thu hồi ngay khi không còn được dùng; thời điểm thu hồi phụ thuộc collector, áp lực bộ nhớ và trạng thái runtime.
+Garbage Collection (GC) manages object memory lifetimes without requiring developers to manually free each memory allocation as in some other languages. GC does not guarantee an object will be reclaimed immediately when it stops being used; reclamation timing depends on the collector, memory pressure, and runtime state.
 
-## 7. Các vùng dữ liệu runtime của JVM
+## 7. JVM Runtime Data Areas
 
-JVM định nghĩa các vùng dữ liệu runtime để hỗ trợ việc thực thi. Một số vùng được chia sẻ giữa các thread, một số vùng gắn riêng với từng thread.
+The JVM defines runtime data areas to support execution. Some areas are shared across threads, while others are private to each thread.
 
-| Vùng dữ liệu | Phạm vi | Chức năng chính |
+| Data Area | Scope | Primary Function |
 |---|---|---|
-| Heap | Chia sẻ giữa các thread | Lưu đối tượng và mảng; được quản lý bởi GC |
-| Java Virtual Machine Stack | Mỗi thread có stack riêng | Lưu frame của các lần gọi phương thức |
-| PC Register | Mỗi thread có một thanh ghi PC riêng | Theo dõi vị trí lệnh đang thực thi của thread |
-| Method Area | Vùng logic được chia sẻ | Lưu cấu trúc theo lớp, runtime constant pool, mã phương thức và dữ liệu liên quan |
-| Native Method Stack | Thường gắn với thread | Hỗ trợ phương thức native, tùy triển khai JVM |
+| Heap | Shared across threads | Stores objects and arrays; managed by GC |
+| Java Virtual Machine Stack | Private per thread | Stores frames for method invocations |
+| PC Register | Private per thread | Tracks the currently executing instruction position of the thread |
+| Method Area | Logically shared area | Stores per-class structures, runtime constant pool, method code, and related data |
+| Native Method Stack | Typically per thread | Supports native methods, depending on JVM implementation |
 
 ### 7.1. Heap
 
-Khi thực hiện `new`, đối tượng thường được cấp phát trên heap. Nhiều thread có thể cùng giữ tham chiếu tới một đối tượng. Vì heap được chia sẻ, việc truy cập dữ liệu dùng chung cần tuân thủ các quy tắc đồng bộ và Java Memory Model khi có nhiều thread.
+When executing `new`, objects are typically allocated on the heap. Multiple threads can hold references to the same object. Because the heap is shared, accessing shared data across multiple threads must follow synchronization rules and the Java Memory Model.
 
-Ví dụ:
+Example:
 
 ```java
 User user = new User("An");
 ```
 
-Biến cục bộ `user` giữ một tham chiếu trong frame của phương thức, còn đối tượng `User` được tạo trên heap theo mô hình thông thường. Khi phương thức kết thúc, frame có thể bị loại bỏ; đối tượng chỉ đủ điều kiện thu hồi nếu không còn đường tham chiếu sống nào tới nó.
+The local variable `user` holds a reference in the method's stack frame, while the `User` object is created on the heap under the standard model. When the method finishes, its frame is popped; the object becomes eligible for collection only when no live reference paths reach it.
 
-### 7.2. Java stack và frame
+### 7.2. Java Stack and Frames
 
-Mỗi lần gọi phương thức, JVM tạo một frame cho lần gọi đó. Frame chứa các thành phần như:
+On each method invocation, the JVM creates a frame for that call. A frame contains components such as:
 
-- **Local variables:** tham số và biến cục bộ được đánh chỉ số.
-- **Operand stack:** nơi bytecode đẩy, lấy và thao tác giá trị trung gian.
-- **Thông tin hỗ trợ liên kết và trả về:** phục vụ việc gọi phương thức, xử lý kết quả và tiếp tục luồng thực thi.
+- **Local variables:** indexed parameters and local variables.
+- **Operand stack:** where bytecode pushes, pops, and manipulates intermediate values.
+- **Dynamic linking and return information:** supports method calls, handling return values, and resuming execution flow.
 
-Khi phương thức gọi phương thức khác, frame mới được đặt lên stack. Khi phương thức kết thúc bình thường hoặc ném ngoại lệ ra ngoài, frame được loại bỏ theo quy tắc xử lý tương ứng.
+When a method calls another method, a new frame is pushed onto the stack. When a method returns normally or throws an uncaught exception outward, its frame is popped according to the corresponding handling rules.
 
-Đệ quy quá sâu hoặc chuỗi lời gọi phương thức quá lớn có thể làm cạn Java stack và gây `StackOverflowError`. Đây là lỗi liên quan đến giới hạn stack của thread, khác với `OutOfMemoryError` do không cấp phát được bộ nhớ cần thiết.
+Excessively deep recursion or overly long call chains can exhaust the Java stack and throw `StackOverflowError`. This is an error related to a thread's stack limit, distinct from `OutOfMemoryError` caused by being unable to allocate required memory.
 
-### 7.3. Method Area và Metaspace
+### 7.3. Method Area and Metaspace
 
-Method Area là khái niệm logic trong đặc tả JVM, dùng để mô tả nơi lưu dữ liệu theo lớp như cấu trúc lớp, runtime constant pool và mã phương thức. Với HotSpot hiện đại, metadata của lớp được quản lý trong vùng native memory gọi là **Metaspace**.
+The Method Area is a logical concept in the JVM specification describing where per-class data—such as class structures, the runtime constant pool, and method code—is stored. In modern HotSpot, class metadata is managed in a native memory region called **Metaspace**.
 
-Không nên đồng nhất Method Area với một vùng nhớ vật lý duy nhất có cùng cách triển khai trên mọi JVM. Đặc tả quy định hành vi quan sát được; từng JVM có thể tổ chức bộ nhớ nội bộ khác nhau. Khi Metaspace hoặc heap không đủ, chương trình có thể gặp các dạng `OutOfMemoryError` tương ứng.
+Do not equate the Method Area with a single physical memory region implemented identically across every JVM. The specification defines observable behavior; individual JVMs may organize internal memory differently. When Metaspace or the heap runs out of capacity, the program can encounter corresponding forms of `OutOfMemoryError`.
 
-## 8. Classpath: tìm lớp khi biên dịch và khi chạy
+## 8. Classpath: Finding Classes at Compile Time and Runtime
 
-Compiler và JVM đều cần biết nơi tìm các lớp phụ thuộc. Tuy nhiên, classpath lúc biên dịch và classpath lúc chạy phục vụ hai thời điểm khác nhau:
+Both the compiler and the JVM need to know where to look for dependent classes. However, the compile-time classpath and the runtime classpath serve two different moments:
 
-| Thời điểm | Công cụ | Mục đích |
+| Phase | Tool | Purpose |
 |---|---|---|
-| Compile time | `javac -cp ...` | Tìm lớp cần thiết để kiểm tra kiểu và biên dịch mã nguồn |
-| Runtime | `java -cp ...` | Tìm lớp và tài nguyên mà chương trình cần khi chạy |
+| Compile time | `javac -cp ...` | Locates classes needed for type checking and compiling source code |
+| Runtime | `java -cp ...` | Locates classes and resources needed by the program while running |
 
-Một chương trình có thể biên dịch thành công nhưng chạy thất bại nếu runtime classpath thiếu JAR. Ví dụ, compiler đã tìm thấy `example-library.jar`, nhưng lệnh `java` chỉ trỏ tới thư mục `out`; khi chương trình cần nạp lớp từ thư viện, JVM có thể báo `NoClassDefFoundError` hoặc lỗi nạp lớp liên quan.
+A program can compile successfully yet fail to run if the runtime classpath is missing a JAR. For instance, the compiler found `example-library.jar`, but the `java` command only pointed to the `out` directory; when the program tries to load a class from the library, the JVM may report `NoClassDefFoundError` or a related class-loading error.
 
-Có thể truyền nhiều vị trí trên classpath:
+Multiple locations can be passed on the classpath:
 
 ```bash
 # Linux/macOS
 java -cp "out:lib/*" com.example.HelloJvm
 
-# Windows PowerShell hoặc Command Prompt
+# Windows PowerShell or Command Prompt
 java -cp "out;lib/*" com.example.HelloJvm
 ```
 
-Ký tự đại diện `lib/*` cho phép launcher đưa các JAR phù hợp trong thư mục `lib` vào classpath theo quy tắc của Java launcher. Với dự án dùng Java Platform Module System, module path có quy tắc phân giải module riêng và không nên xem nó đơn giản là classpath đổi tên.
+The wildcard `lib/*` allows the launcher to include matching JARs in the `lib` directory on the classpath according to Java launcher rules. For projects using the Java Platform Module System, the module path has its own module resolution rules and should not be viewed simply as a renamed classpath.
 
-Một cách khởi chạy khác là đóng gói ứng dụng thành JAR có manifest khai báo lớp chính:
+Another way to launch is packaging the application into a JAR whose manifest declares the main class:
 
 ```bash
 java -jar application.jar
 ```
 
-Trong trường hợp này, launcher đọc thông tin manifest để xác định điểm vào. Cách đóng gói và khai báo dependency đi kèm phụ thuộc cấu hình build tool và định dạng JAR được tạo.
+In this case, the launcher reads manifest information to determine the entry point. How dependencies are packaged and declared depends on the build tool configuration and the generated JAR format.
 
-## 9. Build tool đứng ở đâu trong quy trình?
+## 9. Where Does the Build Tool Fit in the Workflow?
 
-Trong dự án nhỏ, ta có thể tự gọi `javac` rồi `java`. Trong dự án có nhiều module và thư viện, việc tự quản lý hàng trăm tệp nguồn, thứ tự biên dịch, classpath và đóng gói sẽ khó duy trì. Build tool tự động hóa những công việc đó.
+In a small project, you can manually invoke `javac` and then `java`. In a project with many modules and libraries, manually managing hundreds of source files, compilation order, classpaths, and packaging becomes hard to maintain. A build tool automates these jobs.
 
-Với một dự án Gradle Java thông thường, luồng khái quát là:
+In a typical Gradle Java project, the high-level flow is:
 
 ```text
 src/main/java/**/*.java
@@ -378,73 +378,73 @@ src/main/java/**/*.java
           v
 build/classes/java/main/**/*.class
           |
-          +--> kiểm tra / đóng gói JAR / tác vụ khác
+          +--> verification / JAR packaging / other tasks
           |
           v
       runtimeClasspath
           |
           v
-     JVM chạy ứng dụng
+     JVM runs the application
 ```
 
-Các đường dẫn phổ biến của Java plugin trong Gradle:
+Common paths for the Java plugin in Gradle:
 
-- `src/main/java`: mã nguồn chính.
-- `src/test/java`: mã nguồn kiểm thử.
-- `build/classes/java/main`: class file của mã nguồn chính sau khi biên dịch.
-- `build/classes/java/test`: class file của mã nguồn kiểm thử.
-- `build/libs`: các artifact như JAR được tạo bởi tác vụ đóng gói.
+- `src/main/java`: main source code.
+- `src/test/java`: test source code.
+- `build/classes/java/main`: compiled class files for main source code.
+- `build/classes/java/test`: compiled class files for test source code.
+- `build/libs`: artifacts such as JARs produced by packaging tasks.
 
-Ví dụ, từ thư mục gốc dự án Gradle:
+For example, from the root of a Gradle project:
 
 ```bash
 ./gradlew clean compileJava
 ```
 
-Trên Windows có thể dùng:
+On Windows, you can use:
 
 ```powershell
 .\gradlew.bat clean compileJava
 ```
 
-`clean` xóa sản phẩm build do Gradle quản lý; `compileJava` biên dịch mã nguồn chính. Nếu dự án khai báo Application plugin và cấu hình lớp chính, tác vụ `run` có thể khởi chạy ứng dụng với runtime classpath do Gradle xây dựng:
+`clean` deletes build outputs managed by Gradle; `compileJava` compiles main source code. If the project applies the Application plugin and configures a main class, the `run` task can launch the application using the runtime classpath constructed by Gradle:
 
 ```bash
 ./gradlew run
 ```
 
-Trong dự án Spring Boot dùng plugin tương ứng, tác vụ `bootRun` thường được dùng để chạy ứng dụng trong môi trường phát triển:
+In a Spring Boot project using the corresponding plugin, the `bootRun` task is commonly used to run the application in development:
 
 ```bash
 ./gradlew bootRun
 ```
 
-Tên tác vụ có sẵn phụ thuộc plugin và cấu hình của dự án. Không phải mọi dự án Gradle đều có `run` hoặc `bootRun`.
+Available task names depend on the project's plugins and configuration. Not every Gradle project has `run` or `bootRun`.
 
-Build tool không thay thế JVM. Nó xác định đầu vào, quản lý dependency, chọn JDK/toolchain, gọi compiler và chuẩn bị classpath hoặc artifact. Khi ứng dụng thực sự chạy, vẫn cần một JVM tương thích để nạp và thực thi các lớp.
+The build tool does not replace the JVM. It identifies inputs, manages dependencies, selects the JDK/toolchain, invokes the compiler, and prepares the classpath or artifacts. When the application actually runs, a compatible JVM is still needed to load and execute the classes.
 
-## 10. Những lỗi thường gặp theo từng giai đoạn
+## 10. Common Errors by Stage
 
-Xác định lỗi thuộc giai đoạn nào giúp chọn đúng công cụ điều tra.
+Identifying which stage an error belongs to helps pick the right investigation tool.
 
-| Lỗi | Thời điểm thường gặp | Nguyên nhân điển hình |
+| Error | Typical Stage | Typical Cause |
 |---|---|---|
-| `';' expected`, `cannot find symbol`, lỗi kiểu dữ liệu | Compile time | Cú pháp sai, thiếu import/dependency hoặc dùng API không phù hợp |
-| `Could not find or load main class` | Launcher | Tên lớp chính hoặc classpath không đúng |
-| `ClassNotFoundException` | Runtime, khi code chủ động nạp lớp | `Class.forName` hoặc class loader không tìm thấy lớp được yêu cầu |
-| `NoClassDefFoundError` | Runtime | Lớp cần thiết không có sẵn hoặc trước đó không khởi tạo thành công |
-| `UnsupportedClassVersionError` | Loading | JVM đang chạy không hỗ trợ phiên bản class file đã biên dịch |
-| `VerifyError` | Verification/linking | Bytecode không hợp lệ hoặc không tương thích với quy tắc verifier |
-| `NoSuchMethodError` | Runtime, linking/resolution | Mã đã biên dịch mong đợi phương thức không tồn tại trong phiên bản lớp đang được nạp |
-| `ExceptionInInitializerError` | Initialization | Mã khởi tạo tĩnh ném lỗi trong lần khởi tạo đầu tiên |
-| `StackOverflowError` | Runtime | Stack của thread không đủ cho chuỗi lời gọi hiện tại |
-| `OutOfMemoryError` | Runtime | JVM không thể cấp phát vùng nhớ cần thiết |
+| `';' expected`, `cannot find symbol`, type errors | Compile time | Syntax errors, missing imports/dependencies, or invalid API usage |
+| `Could not find or load main class` | Launcher | Incorrect main class name or classpath |
+| `ClassNotFoundException` | Runtime, when code actively loads a class | `Class.forName` or a class loader cannot find the requested class |
+| `NoClassDefFoundError` | Runtime | Required class is unavailable or previously failed initialization |
+| `UnsupportedClassVersionError` | Loading | Running JVM does not support the compiled class file version |
+| `VerifyError` | Verification/linking | Invalid bytecode or incompatibility with verifier rules |
+| `NoSuchMethodError` | Runtime, linking/resolution | Compiled code expects a method missing in the version of the class loaded at runtime |
+| `ExceptionInInitializerError` | Initialization | Static initialization code threw an exception during initial class setup |
+| `StackOverflowError` | Runtime | Thread stack exhausted by the current call chain |
+| `OutOfMemoryError` | Runtime | JVM cannot allocate the required memory region |
 
-Một số lỗi có tên gần nhau nhưng bản chất khác nhau. `ClassNotFoundException` thường là ngoại lệ được ném khi chương trình yêu cầu nạp lớp theo tên và không tìm thấy lớp. `NoClassDefFoundError` là một `LinkageError`, thường xuất hiện khi bytecode cần một định nghĩa lớp mà runtime không thể cung cấp. Cần đọc đầy đủ stack trace và kiểm tra classpath thực tế trước khi kết luận.
+Some errors have similar names but different natures. `ClassNotFoundException` is typically an exception thrown when the program requests loading a class by name and fails to find it. `NoClassDefFoundError` is a `LinkageError`, usually occurring when bytecode requires a class definition that the runtime cannot supply. Always read the full stack trace and check the actual classpath before drawing conclusions.
 
-## 11. Công cụ quan sát và chẩn đoán
+## 11. Observation and Diagnostic Tools
 
-Các lệnh sau giúp xác định công cụ Java đang được dùng và xem kết quả biên dịch:
+The following commands help identify which Java tools are being used and inspect compilation results:
 
 ```bash
 java -version
@@ -452,15 +452,15 @@ javac -version
 javap -classpath out -c -v com.example.HelloJvm
 ```
 
-Nếu `java -version` và `javac -version` trỏ tới các JDK khác nhau, có thể xảy ra tình trạng biên dịch bằng phiên bản này nhưng chạy bằng phiên bản khác. Hãy kiểm tra `PATH`, `JAVA_HOME` và cấu hình Java toolchain của build tool.
+If `java -version` and `javac -version` point to different JDKs, you may end up compiling with one version while running with another. Check `PATH`, `JAVA_HOME`, and the build tool's Java toolchain configuration.
 
-Trên HotSpot, có thể bật log nạp lớp để quan sát lớp được tải từ đâu:
+On HotSpot, you can enable class-loading logs to observe where classes are loaded from:
 
 ```bash
 java -Xlog:class+load=info -cp out com.example.HelloJvm
 ```
 
-Với một tiến trình Java đang chạy, các công cụ JDK như `jcmd` và `jstack` có thể hỗ trợ điều tra trạng thái VM và thread:
+For a running Java process, JDK tools such as `jcmd` and `jstack` can help inspect VM and thread state:
 
 ```bash
 jcmd <pid> VM.version
@@ -468,34 +468,34 @@ jcmd <pid> GC.heap_info
 jstack <pid>
 ```
 
-`<pid>` là mã tiến trình thực tế của ứng dụng. Một số lệnh chẩn đoán hoặc dữ liệu trả về phụ thuộc phiên bản JDK, quyền của người dùng và cấu hình runtime.
+`<pid>` is the actual process ID of the application. Available diagnostic commands and output details depend on the JDK version, user permissions, and runtime configuration.
 
-Khi debug một ứng dụng được build bằng Gradle, hãy kiểm tra đồng thời ba yếu tố: class file đã được tạo ở đâu, runtime classpath chứa những thư viện nào, và JVM nào đang thực thi ứng dụng. Chỉ nhìn thấy `.class` trong thư mục build chưa chứng minh rằng JVM có thể nạp được toàn bộ dependency.
+When debugging a Gradle-built application, check three things together: where the class files were generated, which libraries are on the runtime classpath, and which JVM is executing the application. Seeing `.class` files in the build directory alone does not prove the JVM can load every dependency.
 
-## 12. Những hiểu lầm cần tránh
+## 12. Misconceptions to Avoid
 
-| Hiểu lầm | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 |---|---|
-| Tệp `.class` là mã máy của CPU | `.class` chứa bytecode theo định dạng JVM; JVM mới diễn giải hoặc biên dịch nó thành mã máy phù hợp |
-| JVM chỉ là trình thông dịch | JVM hiện đại có thể kết hợp interpreter, JIT compiler, GC và nhiều cơ chế runtime khác |
-| Một tệp `.java` luôn tạo đúng một tệp `.class` | Lớp lồng nhau, lớp ẩn danh và cấu trúc khác có thể tạo thêm class file |
-| Cài JRE là có đủ mọi công cụ phát triển | `javac` và nhiều công cụ phát triển thuộc JDK; runtime tối thiểu không nhất thiết có compiler |
-| Biên dịch thành công nghĩa là chắc chắn chạy được | Runtime còn cần đúng JDK/JVM, dependency, classpath, cấu hình và tài nguyên cần thiết |
-| Java chạy trên mọi hệ điều hành mà không có điều kiện | Bytecode có tính di động, nhưng vẫn cần JVM tương thích và các dependency/native library phù hợp |
-| Gradle tự thực thi bytecode thay cho JVM | Gradle điều phối build và khởi chạy; ứng dụng Java vẫn được một JVM thực thi |
+| `.class` files are CPU machine code | `.class` files contain JVM bytecode; the JVM interprets or compiles it into appropriate machine code |
+| The JVM is only an interpreter | Modern JVMs combine an interpreter, JIT compiler, GC, and other runtime mechanisms |
+| One `.java` file always produces one `.class` file | Nested classes, anonymous classes, and other constructs can produce extra class files |
+| Installing a JRE provides all development tools | `javac` and many development tools belong to the JDK; a minimal runtime does not necessarily include a compiler |
+| Successful compilation guarantees it will run | Runtime still requires the right JDK/JVM, dependencies, classpath, configuration, and resources |
+| Java runs on every OS unconditionally | Bytecode is portable, but a compatible JVM and appropriate dependencies/native libraries are still required |
+| Gradle executes bytecode in place of the JVM | Gradle orchestrates the build and launch; the Java application is still executed by a JVM |
 
-## 13. Tự lần theo một chương trình từ nguồn đến runtime
+## 13. Tracing a Program Yourself from Source to Runtime
 
-Với ví dụ `HelloJvm`, có thể lần theo các câu hỏi sau để kiểm tra mình đã hiểu quy trình:
+Using the `HelloJvm` example, you can walk through these questions to verify you understand the workflow:
 
-1. **Nguồn ở đâu?** Xác định package và đường dẫn của `HelloJvm.java`.
-2. **Ai biên dịch?** Xem lệnh `javac` hoặc tác vụ `compileJava` mà build tool thực hiện.
-3. **Kết quả ở đâu?** Tìm `HelloJvm.class` trong thư mục đầu ra và dùng `javap -c -v` để đọc nội dung.
-4. **JVM tìm lớp bằng cách nào?** Kiểm tra tên lớp đầy đủ và classpath hoặc module path của lệnh chạy.
-5. **Lớp được xử lý ra sao?** Phân biệt loading, linking và initialization.
-6. **Lệnh được thực thi thế nào?** Theo dõi bytecode, interpreter, JIT và các vùng dữ liệu runtime.
-7. **Nếu thất bại thì lỗi xuất hiện ở đâu?** Phân loại lỗi compile time, loading/linking, initialization hay runtime.
+1. **Where is the source?** Identify the package and path of `HelloJvm.java`.
+2. **Who compiles it?** Check the `javac` command or the `compileJava` task run by the build tool.
+3. **Where is the output?** Find `HelloJvm.class` in the output directory and inspect it with `javap -c -v`.
+4. **How does the JVM find the class?** Check the fully qualified class name and the classpath or module path in the run command.
+5. **How is the class processed?** Distinguish loading, linking, and initialization.
+6. **How are instructions executed?** Trace bytecode, interpreter, JIT, and runtime data areas.
+7. **If it fails, where did the error occur?** Classify errors as compile-time, loading/linking, initialization, or runtime.
 
-Khi nắm được chuỗi này, ta có thể đọc log build và stack trace có hệ thống hơn. Một thông báo lỗi từ `javac` thường yêu cầu sửa mã nguồn hoặc dependency lúc biên dịch; lỗi nạp lớp thường yêu cầu kiểm tra classpath và phiên bản runtime; lỗi trong một phương thức đang chạy cần được điều tra qua luồng thực thi và trạng thái ứng dụng.
+Once you master this chain, you can read build logs and stack traces much more systematically. An error message from `javac` usually calls for fixing source code or compile-time dependencies; a class-loading error calls for checking the classpath and runtime version; an error inside a running method needs investigation through the execution flow and application state.
 
-Điểm cốt lõi là: **`.java` là đầu vào cho compiler, `.class` là bytecode dành cho JVM, còn JVM chịu trách nhiệm đưa chương trình vào runtime và thực thi nó trên máy hiện tại.** Build tool kết nối các bước đó thành một quy trình lặp lại được, có quản lý dependency và artifact rõ ràng.
+The core takeaway is: **`.java` is input for the compiler, `.class` is bytecode for the JVM, and the JVM is responsible for bringing the program into runtime and executing it on the current machine.** The build tool connects those steps into a repeatable workflow with clear dependency and artifact management.

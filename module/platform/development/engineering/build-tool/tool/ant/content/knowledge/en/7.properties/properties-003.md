@@ -1,14 +1,14 @@
-# User property và độ ưu tiên của giá trị truyền từ dòng lệnh
+# User Properties and Precedence of Command-Line Values
 
-Trong Apache Ant, **property** là một giá trị có tên được dùng để cấu hình build file, chẳng hạn thư mục mã nguồn, phiên bản Java, tên môi trường hoặc đường dẫn đến thư mục đóng gói. Bạn có thể khai báo property ngay trong build file, đọc từ tệp cấu hình hoặc truyền giá trị từ dòng lệnh.
+In Apache Ant, a **property** is a named value used to configure a buildfile, such as a source directory, Java version, environment name, or packaging directory path. You can declare properties directly in the buildfile, read them from configuration files, or pass values from the command line.
 
-Một loại property đặc biệt là **user property**. Đây là giá trị được người gọi build cung cấp từ bên ngoài, thường thông qua tùy chọn dòng lệnh `-Dname=value` hoặc tệp property được nạp khi khởi chạy Ant. User property có độ ưu tiên cao hơn các property thông thường trong build file. Nhờ đó, người dùng có thể thay đổi cấu hình cho một lần chạy mà không phải sửa mã build.
+A special kind of property is a **user property**. This is a value provided externally by the build caller, usually via the `-Dname=value` command-line option or a property file loaded at Ant startup. User properties have higher precedence than standard properties in the buildfile. As a result, users can change configuration for a single run without modifying the build code.
 
-Bài học này giải thích cách Ant xử lý property, vì sao giá trị truyền từ dòng lệnh được ưu tiên, cách kết hợp giá trị mặc định với cấu hình môi trường và cách kiểm tra khi một property không nhận giá trị như mong đợi.
+This lesson explains how Ant handles properties, why values passed from the command line take precedence, how to combine default values with environment configurations, and how to inspect when a property does not receive the expected value.
 
-## 1. Property trong Ant là gì?
+## 1. What is a property in Ant?
 
-Property là một cặp tên và giá trị. Ví dụ:
+A property is a name-and-value pair. Example:
 
 ```xml
 <project name="sample" default="show">
@@ -24,35 +24,35 @@ Property là một cặp tên và giá trị. Ví dụ:
 </project>
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 ant show
 ```
 
-Ant thay các biểu thức `${app.name}` và `${build.dir}` bằng giá trị tương ứng. Kết quả:
+Ant replaces the `${app.name}` and `${build.dir}` expressions with their corresponding values. Output:
 
 ```text
 Application: customer-service
 Build directory: build
 ```
 
-Property thường được dùng cho:
+Properties are commonly used for:
 
-- Tên ứng dụng và phiên bản.
-- Thư mục chứa mã nguồn, bytecode, test report và JAR.
-- Mức Java mục tiêu.
-- Địa chỉ máy chủ hoặc tên môi trường triển khai.
-- Cờ bật/tắt một phần công việc trong build.
-- Đường dẫn đến công cụ và thư viện bên ngoài.
+- Application names and versions.
+- Directories containing source code, bytecode, test reports, and JARs.
+- Target Java level.
+- Server addresses or deployment environment names.
+- Flags toggling part of the build work on or off.
+- Paths to external tools and libraries.
 
-Property của Ant chủ yếu là chuỗi. Giá trị như `true`, `false`, `17` hoặc `production` vẫn được lưu dưới dạng văn bản; task hoặc điều kiện sử dụng chúng sẽ diễn giải theo quy tắc riêng.
+Ant properties are primarily strings. Values such as `true`, `false`, `17`, or `production` are still stored as text; the task or condition using them interprets them according to its own rules.
 
-## 2. Quy tắc quan trọng: property thông thường không thể bị ghi đè
+## 2. Important rule: standard properties cannot be overwritten
 
-Ant thiết kế property theo hướng **immutable** (không thay đổi sau khi đã được thiết lập). Khi một property đã có giá trị, một lần khai báo thông thường tiếp theo với cùng tên sẽ không thay thế giá trị cũ.
+Ant designs properties to be **immutable** (unchangeable once set). When a property already has a value, a subsequent standard declaration with the same name will not replace the old value.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="property-demo" default="show">
@@ -67,40 +67,40 @@ Ví dụ:
 </project>
 ```
 
-Chạy:
+Run:
 
 ```bash
 ant show
 ```
 
-Kết quả vẫn là:
+The output is still:
 
 ```text
 Environment: dev
 ```
 
-Lệnh khai báo thứ hai không đổi `env` thành `test` vì property đã được đặt trước đó.
+The second declaration does not change `env` to `test` because the property was already set earlier.
 
-Quy tắc này cũng áp dụng khi giá trị đến từ nhiều nguồn. Ví dụ, nếu build file đã nạp `env` từ tệp cấu hình, một lần `<property name="env" value="..."/>` sau đó không tự động thay thế nó.
+This rule also applies when values come from multiple sources. For example, if the buildfile already loaded `env` from a configuration file, a later `<property name="env" value="..."/>` does not automatically replace it.
 
-Tính bất biến giúp build có hành vi dự đoán được: một giá trị cấu hình không bị thay đổi âm thầm ở một target khác. Khi cần chọn cấu hình khác, hãy cung cấp giá trị trước khi build bắt đầu hoặc dùng một tên property khác cho giá trị cần tính toán.
+Immutability gives builds predictable behavior: a configuration value is not silently changed in another target. When you need to choose a different configuration, provide the value before the build begins or use another property name for a computed value.
 
-## 3. User property là gì?
+## 3. What is a user property?
 
-User property là property do người gọi Ant cung cấp như một phần cấu hình của lần chạy. Cách thường dùng nhất là tùy chọn `-D` trên dòng lệnh:
+A user property is a property provided by the Ant caller as part of the configuration for a run. The most common way is the `-D` option on the command line:
 
 ```bash
 ant -Denv=prod package
 ```
 
-Trong đó:
+Where:
 
-- `-D` cho biết một property được truyền từ dòng lệnh.
-- `env` là tên property.
-- `prod` là giá trị của property.
-- `package` là target cần chạy.
+- `-D` indicates that a property is passed from the command line.
+- `env` is the property name.
+- `prod` is the property value.
+- `package` is the target to run.
 
-Giả sử build file có giá trị mặc định:
+Suppose the buildfile has a default value:
 
 ```xml
 <project name="property-demo" default="show">
@@ -114,44 +114,44 @@ Giả sử build file có giá trị mặc định:
 </project>
 ```
 
-Chạy không truyền property:
+Running without passing a property:
 
 ```bash
 ant show
 ```
 
-Kết quả:
+Output:
 
 ```text
 Environment: dev
 ```
 
-Chạy với user property:
+Running with a user property:
 
 ```bash
 ant -Denv=prod show
 ```
 
-Kết quả:
+Output:
 
 ```text
 Environment: prod
 ```
 
-Mặc dù build file khai báo `env=dev`, giá trị `prod` được truyền từ dòng lệnh đã có sẵn trước khi Ant xử lý build file. Lệnh `<property>` trong build file không thể thay thế user property đó.
+Even though the buildfile declares `env=dev`, the `prod` value passed from the command line was already available before Ant processed the buildfile. The `<property>` directive in the buildfile cannot replace that user property.
 
-Đây là cách phổ biến để giữ cấu hình mặc định trong build file nhưng vẫn cho phép người gọi chọn môi trường cho từng lần chạy.
+This is a common way to keep default configurations in the buildfile while still allowing the caller to select an environment for each run.
 
-## 4. Độ ưu tiên giữa user property và property trong build file
+## 4. Precedence between user properties and buildfile properties
 
-Khi cùng một tên property được cung cấp từ nhiều nơi, cần phân biệt hai tình huống:
+When the same property name is provided from multiple places, distinguish between two cases:
 
-1. **User property** được truyền từ bên ngoài, chẳng hạn bằng `-D`.
-2. **Property thông thường** được khai báo trong build file hoặc được nạp bằng task `<property>`.
+1. **User property** passed externally, such as with `-D`.
+2. **Standard property** declared in the buildfile or loaded via the `<property>` task.
 
-User property có ưu tiên cao hơn property thông thường. Quy tắc này không phụ thuộc vào việc lệnh `<property>` xuất hiện trước hay sau trong build file.
+User properties have higher precedence than standard properties. This rule does not depend on whether the `<property>` directive appears earlier or later in the buildfile.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="priority-demo" default="show">
@@ -166,64 +166,64 @@ Ví dụ:
 </project>
 ```
 
-Không truyền user property:
+Without passing a user property:
 
 ```bash
 ant show
 ```
 
-Giá trị đầu tiên được thiết lập là `dev`. Lệnh `<property>` bên trong target không thể thay thế nó, nên kết quả là:
+The first value set is `dev`. The `<property>` directive inside the target cannot replace it, so the output is:
 
 ```text
 Environment: dev
 ```
 
-Truyền từ dòng lệnh:
+Passing from the command line:
 
 ```bash
 ant -Denv=prod show
 ```
 
-Kết quả:
+Output:
 
 ```text
 Environment: prod
 ```
 
-Có thể hình dung thứ tự ưu tiên trong tình huống thông dụng như sau:
+The precedence order in common scenarios can be visualized as follows:
 
 ```text
-User property từ dòng lệnh (-D)
+User property from command line (-D)
             |
             v
-Giá trị env đã được người gọi cung cấp
+env value provided by the caller
             |
             v
-Property thông thường trong build file
+Standard property in the buildfile
             |
             v
-Giá trị mặc định do build file thiết lập
+Default value set by the buildfile
 ```
 
-Sơ đồ nhấn mạnh rằng user property được bảo vệ khỏi các lần khai báo property thông thường. Còn giữa các property thông thường, quy tắc “giá trị đầu tiên thắng” vẫn áp dụng.
+The diagram emphasizes that user properties are protected from standard property declarations. Among standard properties, the "first value wins" rule still applies.
 
-### Bảng so sánh
+### Comparison table
 
-| Nguồn giá trị | Ví dụ | Hành vi |
+| Value source | Example | Behavior |
 |---|---|---|
-| Dòng lệnh | `ant -Denv=prod package` | User property; ưu tiên hơn property thông thường |
-| Property file nạp bằng tùy chọn dòng lệnh | `ant -propertyfile release.properties package` | Cung cấp cấu hình cho lần chạy; giá trị `-D` tường minh có thể ghi đè giá trị từ file |
-| Build file | `<property name="env" value="dev"/>` | Chỉ thiết lập nếu property chưa có giá trị |
-| Property file nạp bằng task `<property file="..."/>` | `<property file="build.properties"/>` | Property thông thường; chỉ thiết lập tên chưa có giá trị |
-| Environment property được nạp bằng task | `<property environment="env"/>` | Tạo các property như `env.PATH`; tuân theo quy tắc property thông thường |
+| Command line | `ant -Denv=prod package` | User property; takes precedence over standard properties |
+| Property file loaded via command-line option | `ant -propertyfile release.properties package` | Provides configuration for the run; explicit `-D` values can override values from the file |
+| Buildfile | `<property name="env" value="dev"/>` | Only sets the property if it does not yet have a value |
+| Property file loaded via `<property file="..."/>` task | `<property file="build.properties"/>` | Standard property; only sets names that do not yet have a value |
+| Environment properties loaded via task | `<property environment="env"/>` | Creates properties such as `env.PATH`; follows standard property rules |
 
-Khi cần bảo đảm một giá trị có thể được người gọi ghi đè, hãy để nó là user property hoặc khai báo mặc định trong build file. Không nên đặt một giá trị cố định ở nhiều vị trí rồi kỳ vọng lần khai báo sau sẽ thay thế lần trước.
+When you need to ensure a value can be overridden by the caller, keep it as a user property or declare a default in the buildfile. Do not set a fixed value in multiple places expecting a later declaration to replace an earlier one.
 
-## 5. Dùng property file từ dòng lệnh
+## 5. Using a property file from the command line
 
-Khi có nhiều cấu hình cần truyền, viết từng tùy chọn `-D` có thể làm lệnh dài. Ant hỗ trợ tùy chọn `-propertyfile` để nạp một tệp thuộc tính khi khởi chạy.
+When many configuration values need to be passed, writing individual `-D` options can make the command long. Ant supports the `-propertyfile` option to load a properties file at startup.
 
-Ví dụ tệp `config/release.properties`:
+Example `config/release.properties` file:
 
 ```properties
 env=prod
@@ -232,47 +232,47 @@ java.version=17
 output.dir=dist
 ```
 
-Chạy:
+Run:
 
 ```bash
 ant -propertyfile config/release.properties package
 ```
 
-Ant nạp các giá trị trong tệp làm cấu hình cho lần chạy. Có thể kết hợp với `-D` để chỉ ghi đè một vài giá trị:
+Ant loads the values in the file as configuration for the run. You can combine it with `-D` to override just a few values:
 
 ```bash
 ant -propertyfile config/release.properties -Denv=staging package
 ```
 
-Trong ví dụ này, `env` được truyền rõ ràng bằng `-D` nên có giá trị `staging`; các property khác tiếp tục lấy từ tệp cấu hình nếu build file không có user property hoặc giá trị có độ ưu tiên cao hơn.
+In this example, `env` is explicitly passed with `-D` so it has the value `staging`; the other properties continue to be taken from the configuration file if the buildfile has no user property or higher-precedence value.
 
-Tùy chọn `-propertyfile` hữu ích khi nhóm muốn lưu một bộ cấu hình có thể tái sử dụng, còn `-D` phù hợp với các giá trị cần thay đổi riêng cho một lần chạy.
+The `-propertyfile` option is useful when a team wants to store a reusable set of configurations, while `-D` is suited for values that need to change specifically for a single run.
 
-### Phân biệt -propertyfile với task <property file="..."/>
+### Distinguishing `-propertyfile` from the `<property file="..."/>` task
 
-Hai cách này đều đọc nội dung dạng property file nhưng vai trò trong quá trình build khác nhau:
+Both approaches read content in property-file format, but their roles in the build process differ:
 
 ```bash
 ant -propertyfile config/release.properties package
 ```
 
-Đây là tùy chọn của Ant launcher. Các giá trị được nạp trước khi build file được xử lý và được cung cấp như cấu hình từ bên ngoài.
+This is an Ant launcher option. The values are loaded before the buildfile is processed and are supplied as external configuration.
 
-Trong khi đó:
+Meanwhile:
 
 ```xml
 <property file="config/release.properties"/>
 ```
 
-là task trong build file. Nó được thực hiện khi Ant xử lý cấu hình build và thiết lập các property thông thường nếu tên đó chưa được đặt.
+is a task inside the buildfile. It executes when Ant processes the build configuration and sets standard properties if those names have not yet been set.
 
-Do khác nhau về thời điểm và loại property, nếu cùng một tên xuất hiện ở cả hai nơi, user property từ tùy chọn dòng lệnh sẽ giữ quyền ưu tiên.
+Because they differ in timing and property type, if the same name appears in both places, the user property from the command-line option retains precedence.
 
-## 6. Kết hợp giá trị mặc định với cấu hình môi trường
+## 6. Combining default values with environment configuration
 
-Một build file tốt thường cung cấp giá trị mặc định để người mới có thể chạy mà không cần nhớ quá nhiều tham số. Người gọi vẫn có thể truyền user property để thay đổi giá trị khi cần.
+A good buildfile usually provides default values so newcomers can run it without memorizing too many parameters. The caller can still pass user properties to change values when needed.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="service-build" default="show-config">
@@ -292,30 +292,30 @@ Ví dụ:
 </project>
 ```
 
-Chạy mặc định:
+Default run:
 
 ```bash
 ant show-config
 ```
 
-Chạy với cấu hình phát hành:
+Running with release configuration:
 
 ```bash
 ant -Denv=prod -Doutput.dir=dist show-config
 ```
 
-Chỉ hai property được truyền thay đổi; các property còn lại giữ giá trị mặc định.
+Only the two passed properties change; the remaining properties keep their default values.
 
-Đây là cách tổ chức cấu hình dễ bảo trì:
+This is a maintainable way to organize configuration:
 
-- Giá trị dùng chung và an toàn để mặc định có thể đặt trong build file.
-- Giá trị theo môi trường có thể được cung cấp qua property file.
-- Giá trị cần thay đổi nhanh cho một lần chạy có thể truyền bằng `-D`.
-- Các giá trị bắt buộc nên được kiểm tra trước khi chạy target có sử dụng chúng.
+- Shared values that are safe to default can be placed in the buildfile.
+- Environment-specific values can be provided via property files.
+- Values that need quick per-run changes can be passed with `-D`.
+- Required values should be validated before running targets that use them.
 
-### Kiểm tra property bắt buộc
+### Validating required properties
 
-Không phải property nào cũng nên có giá trị mặc định. Ví dụ, build triển khai có thể yêu cầu tên máy chủ hoặc thư mục artifact cụ thể. Có thể kiểm tra trước khi thực hiện:
+Not every property should have a default value. For example, a deployment build might require a specific server hostname or artifact directory. You can validate beforehand:
 
 ```xml
 <project name="deployment" default="deploy">
@@ -323,7 +323,7 @@ Không phải property nào cũng nên có giá trị mặc định. Ví dụ, b
     <target name="validate-config">
         <fail
             unless="deploy.host"
-            message="Cần truyền property deploy.host, ví dụ -Ddeploy.host=server.example"/>
+            message="Must pass property deploy.host, e.g. -Ddeploy.host=server.example"/>
     </target>
 
     <target name="deploy" depends="validate-config">
@@ -333,55 +333,55 @@ Không phải property nào cũng nên có giá trị mặc định. Ví dụ, b
 </project>
 ```
 
-Nếu người gọi không truyền `deploy.host`, build dừng ở bước kiểm tra và hiển thị thông báo. Có thể chạy:
+If the caller does not pass `deploy.host`, the build stops at the validation step and displays the message. You can run:
 
 ```bash
 ant -Ddeploy.host=server.example deploy
 ```
 
-Việc kiểm tra sớm giúp lỗi cấu hình xuất hiện trước khi build thực hiện các thao tác tốn thời gian hoặc có tác động đến môi trường triển khai.
+Early validation surfaces configuration errors before the build performs time-consuming operations or affects a deployment environment.
 
-## 7. Property và điều kiện
+## 7. Properties and conditions
 
-Ant thường dùng property để quyết định một target hoặc một thao tác có được thực hiện hay không. Ví dụ, có thể bật chế độ kiểm thử bổ sung bằng user property:
+Ant often uses properties to decide whether a target or operation executes. For example, you can enable an extra test mode using a user property:
 
 ```xml
 <project name="conditional-build" default="build">
 
     <target name="build">
-        <echo message="Build ứng dụng"/>
+        <echo message="Build application"/>
     </target>
 
     <target name="integration-test" if="integration">
-        <echo message="Chạy integration test"/>
+        <echo message="Run integration test"/>
     </target>
 
     <target name="verify" depends="build,integration-test">
-        <echo message="Hoàn tất verify"/>
+        <echo message="Verify complete"/>
     </target>
 
 </project>
 ```
 
-Gọi:
+Invoke:
 
 ```bash
 ant verify
 ```
 
-Target `integration-test` được bỏ qua nếu property `integration` không được thiết lập.
+The `integration-test` target is skipped if the `integration` property is not set.
 
-Khi gọi:
+When invoking:
 
 ```bash
 ant -Dintegration=true verify
 ```
 
-property được truyền từ dòng lệnh, vì vậy target `integration-test` được thực hiện.
+the property is passed from the command line, so the `integration-test` target runs.
 
-Lưu ý: thuộc tính `if` và `unless` trên target kiểm tra sự tồn tại của property theo quy tắc của Ant; không nên mặc định rằng chuỗi `false` đồng nghĩa với “không có property”. Nếu bạn truyền `-Dintegration=false`, property vẫn tồn tại và điều kiện `if="integration"` vẫn có thể được xem là thỏa mãn. Nếu cần kiểm tra giá trị boolean, hãy dùng task `<condition>` hoặc các điều kiện phù hợp thay vì chỉ dựa vào sự tồn tại.
+Note: the `if` and `unless` attributes on a target check for the existence of a property according to Ant's rules; do not assume that the string `false` means "property is absent". If you pass `-Dintegration=false`, the property still exists and the `if="integration"` condition can still be considered satisfied. If you need to test a boolean value, use the `<condition>` task or appropriate conditions instead of relying solely on existence.
 
-Ví dụ tạo property chỉ khi cờ đầu vào có giá trị mong muốn:
+Example creating a property only when the input flag has the desired value:
 
 ```xml
 <condition property="run.integration">
@@ -389,17 +389,17 @@ Ví dụ tạo property chỉ khi cờ đầu vào có giá trị mong muốn:
 </condition>
 
 <target name="integration-test" if="run.integration">
-    <echo message="Chạy integration test"/>
+    <echo message="Run integration test"/>
 </target>
 ```
 
-Trong ví dụ, property `run.integration` chỉ được thiết lập khi giá trị `integration` bằng `true`. Vì property là bất biến, điều kiện nên được đánh giá sau khi đầu vào đã được cung cấp và trước khi target sử dụng kết quả.
+In this example, the `run.integration` property is only set when the value of `integration` equals `true`. Because properties are immutable, conditions should be evaluated after inputs have been supplied and before targets use the result.
 
-## 8. Các tình huống dễ nhầm về độ ưu tiên
+## 8. Common misconceptions about precedence
 
-### Property trong target không ghi đè property đã có
+### A property in a target does not overwrite an existing property
 
-Ví dụ:
+Example:
 
 ```xml
 <target name="prepare">
@@ -412,76 +412,76 @@ Ví dụ:
 </target>
 ```
 
-Target `package` vẫn nhìn thấy giá trị `build`. Lệnh khai báo trong target `package` không thay thế giá trị đã được thiết lập ở `prepare`.
+The `package` target still sees the value `build`. The declaration inside the `package` target does not replace the value set in `prepare`.
 
-Nếu cần hai giá trị khác nhau, hãy dùng hai tên riêng:
+If you need two different values, use two separate names:
 
 ```xml
 <property name="classes.dir" value="build/classes"/>
 <property name="archive.dir" value="dist"/>
 ```
 
-### Giá trị mặc định không phải là giá trị ép buộc
+### A default value is not an enforced value
 
-Khai báo:
+The declaration:
 
 ```xml
 <property name="env" value="dev"/>
 ```
 
-có nghĩa là “nếu chưa có `env`, dùng `dev`”. Nó không có nghĩa là “mọi lần build phải dùng `dev`”. Người gọi vẫn có thể truyền `-Denv=prod`.
+means "if `env` is not yet set, use `dev`". It does not mean "every build must use `dev`". The caller can still pass `-Denv=prod`.
 
-### Property file trong build file và property file trên dòng lệnh khác nhau
+### A property file in the buildfile and a property file on the command line are different
 
 ```xml
 <property file="config/dev.properties"/>
 ```
 
-được thực hiện như một phần của build file. Nếu trước đó Ant đã nhận `env` qua `-Denv=prod`, giá trị `prod` được giữ nguyên.
+executes as part of the buildfile. If Ant already received `env` via `-Denv=prod`, the value `prod` is preserved.
 
-Trong khi đó, `-propertyfile` là cách cung cấp property ngay từ lệnh khởi chạy Ant. Hãy chọn đúng cách theo ý định: cấu hình mặc định do build tự nạp hay cấu hình được người gọi cung cấp cho lần chạy.
+Meanwhile, `-propertyfile` is a way to provide properties right from the Ant launch command. Choose the appropriate method based on intent: default configuration loaded by the build itself, or configuration provided by the caller for the run.
 
-### Property là chuỗi, không phải biến có thể gán lại
+### Properties are strings, not reassignable variables
 
-Không nên dùng cùng một property như biến thay đổi qua nhiều giai đoạn:
+Do not use the same property as a variable that changes across multiple stages:
 
 ```xml
 <property name="status" value="compile"/>
-<!-- Một khai báo khác không thể đổi status thành package -->
+<!-- Another declaration cannot change status to package -->
 ```
 
-Nếu cần biểu diễn trạng thái ở các giai đoạn khác nhau, dùng tên riêng như `compile.status` và `package.status`, hoặc thiết kế lại target để truyền thông tin qua cơ chế phù hợp.
+If you need to represent state at different stages, use distinct names such as `compile.status` and `package.status`, or redesign targets to pass information through an appropriate mechanism.
 
-## 9. Giá trị có dấu cách và cách truyền trên shell
+## 9. Values with spaces and passing them in the shell
 
-Nếu giá trị property chứa dấu cách, hãy đặt toàn bộ cặp `name=value` trong dấu nháy để shell truyền thành một đối số:
+If a property value contains spaces, enclose the entire `name=value` pair in quotes so the shell passes it as a single argument:
 
 ```bash
 ant "-Drelease.label=Customer Service RC 1" package
 ```
 
-Trong PowerShell cũng có thể dùng dấu nháy kép:
+In PowerShell you can also use double quotes:
 
 ```powershell
 ant "-Drelease.label=Customer Service RC 1" package
 ```
 
-Không đặt dấu nháy thành một phần của giá trị nếu không có chủ ý. Dấu nháy ở ví dụ chỉ giúp shell giữ toàn bộ biểu thức thành một đối số.
+Do not include quotes as part of the value unless intentional. The quotes in the example merely help the shell keep the entire expression as a single argument.
 
-Với giá trị có ký tự đặc biệt như dấu bằng, dấu nháy hoặc ký tự mở rộng của shell, hãy xem quy tắc quoting của terminal đang sử dụng. Ant nhận chuỗi đối số sau khi shell đã xử lý; do đó, lỗi đôi khi nằm ở cách shell tách tham số chứ không phải ở task `<property>`.
+For values containing special characters such as equals signs, quotes, or shell expansion characters, check the quoting rules of the terminal you are using. Ant receives the argument strings after the shell has processed them; therefore, errors sometimes lie in how the shell splits arguments rather than in the `<property>` task.
 
-## 10. Chẩn đoán khi property không nhận giá trị mong muốn
+## 10. Diagnosing when a property does not receive the desired value
 
-Khi một property có giá trị khác dự kiến, hãy kiểm tra theo thứ tự:
+When a property has an unexpected value, check in this order:
 
-1. Xác nhận tên property có thống nhất về chính tả giữa dòng lệnh và build file.
-2. Xác nhận lệnh gọi Ant có truyền đúng cặp `-Dname=value` hay không.
-3. Kiểm tra property có được nạp từ `-propertyfile` hoặc task `<property file="..."/>` hay không.
-4. Tìm lần khai báo đầu tiên của property thông thường, vì các lần khai báo sau không thay thế giá trị đã có.
-5. Kiểm tra shell có tách giá trị thành nhiều đối số do dấu cách hoặc ký tự đặc biệt hay không.
-6. In giá trị ngay trước target sử dụng để xác định thời điểm và nơi property đã được thiết lập.
+1. Verify that the property name is spelled consistently between the command line and the buildfile.
+2. Verify that the Ant invocation passes the `-Dname=value` pair properly.
+3. Check whether the property is loaded from `-propertyfile` or a `<property file="..."/>` task.
+4. Locate the first declaration of a standard property, because subsequent declarations do not replace an existing value.
+5. Check whether the shell split the value into multiple arguments due to spaces or special characters.
+6. Print the value right before the target that uses it to determine when and where the property was set.
 
-Ví dụ thêm thông báo:
+Example adding debug output:
 
 ```xml
 <target name="show-config">
@@ -490,25 +490,25 @@ Ví dụ thêm thông báo:
 </target>
 ```
 
-Dấu ngoặc vuông trong thông báo giúp nhận ra dấu cách thừa ở đầu hoặc cuối giá trị.
+Square brackets in the message help spot leading or trailing whitespace in values.
 
-Có thể chạy Ant với log chi tiết:
+You can run Ant with verbose logging:
 
 ```bash
 ant -verbose -Denv=prod show-config
 ```
 
-Hoặc xem thông tin chẩn đoán môi trường:
+Or inspect environment diagnostic information:
 
 ```bash
 ant -diagnostics
 ```
 
-Khi cần kiểm tra property file, mở chính tệp đó và xác nhận tên key, dấu phân tách và encoding. Property file thường dùng cú pháp của Java Properties; ký tự đặc biệt và Unicode cần được lưu theo encoding mà phiên bản Ant/JDK đang sử dụng hỗ trợ.
+When inspecting a property file, open the file itself and verify key names, delimiters, and encoding. Property files typically use Java Properties syntax; special characters and Unicode need to be saved in an encoding supported by the Ant/JDK version in use.
 
-## 11. Thực hành: một build file có thể chạy ở nhiều môi trường
+## 11. Practice: a buildfile that can run across multiple environments
 
-Tạo tệp `build.xml`:
+Create `build.xml`:
 
 ```xml
 <project name="multi-env" default="show">
@@ -518,7 +518,7 @@ Tạo tệp `build.xml`:
     <property name="output.dir" value="build"/>
 
     <target name="validate">
-        <fail unless="env" message="Thiếu cấu hình env"/>
+        <fail unless="env" message="Missing env configuration"/>
     </target>
 
     <target name="show" depends="validate">
@@ -530,39 +530,39 @@ Tạo tệp `build.xml`:
 </project>
 ```
 
-Chạy mặc định:
+Default run:
 
 ```bash
 ant
 ```
 
-Kết quả sử dụng cấu hình `dev` và `build`.
+The output uses the `dev` and `build` configuration.
 
-Chạy cho môi trường kiểm thử:
+Run for the test environment:
 
 ```bash
 ant -Denv=test -Doutput.dir=build-test
 ```
 
-Chạy cho môi trường phát hành:
+Run for the production environment:
 
 ```bash
 ant -Denv=prod -Doutput.dir=dist
 ```
 
-Cùng một build file có thể phục vụ nhiều môi trường. Các target và task vẫn giữ nguyên, còn người gọi quyết định cấu hình đầu vào cho mỗi lần chạy.
+The same buildfile can serve multiple environments. The targets and tasks remain unchanged, while the caller determines the input configuration for each run.
 
-Trong dự án thật, hãy giới hạn các property có thể thay đổi và ghi rõ ý nghĩa của chúng. Không nên biến mọi chi tiết nội bộ thành tham số dòng lệnh, vì điều đó khiến build khó sử dụng và khó kiểm soát.
+In real projects, limit the properties that can be changed and document their meaning clearly. Do not turn every internal detail into a command-line parameter, as that makes the build hard to use and hard to control.
 
-## 12. Ghi nhớ
+## 12. Key takeaways
 
-- Property là cặp tên và giá trị dùng để cấu hình build.
-- Ant property có tính bất biến: khi đã thiết lập, lần khai báo thông thường tiếp theo không thay thế nó.
-- User property thường được truyền bằng `-Dname=value` và có ưu tiên cao hơn property thông thường trong build file.
-- `-propertyfile` nạp một bộ property cho lần chạy; các giá trị `-D` tường minh có thể ghi đè giá trị tương ứng trong tệp.
-- Task `<property file="..."/>` nạp property trong quá trình xử lý build file và tuân theo quy tắc property thông thường.
-- Giá trị mặc định trong build file giúp lệnh chạy ngắn gọn; user property cho phép tùy chỉnh mà không sửa build file.
-- Điều kiện `if`/`unless` trên target kiểm tra sự tồn tại của property; chuỗi `false` vẫn là một giá trị đã tồn tại.
-- Nếu cần nhiều giá trị khác nhau theo từng giai đoạn, hãy dùng tên property riêng thay vì cố gắng gán lại một property.
+- A property is a name-and-value pair used to configure a build.
+- Ant properties are immutable: once set, subsequent standard declarations do not replace them.
+- User properties are commonly passed with `-Dname=value` and have higher precedence than standard properties in the buildfile.
+- `-propertyfile` loads a set of properties for the run; explicit `-D` values can override corresponding values in the file.
+- The `<property file="..."/>` task loads properties during buildfile processing and follows standard property rules.
+- Default values in the buildfile keep commands short; user properties allow customization without editing the buildfile.
+- `if`/`unless` conditions on targets check for property existence; the string `false` is still an existing value.
+- If you need different values across stages, use separate property names instead of trying to reassign one property.
 
-Khi thiết kế build file, hãy xác định rõ property nào là mặc định, property nào do người gọi cung cấp và property nào bắt buộc phải có. Nắm được độ ưu tiên và tính bất biến của user property sẽ giúp cùng một build file hoạt động nhất quán trong môi trường phát triển, kiểm thử và phát hành.
+When designing a buildfile, clearly identify which properties are defaults, which are supplied by the caller, and which are mandatory. Understanding the precedence and immutability of user properties helps the same buildfile behave consistently across development, testing, and release environments.

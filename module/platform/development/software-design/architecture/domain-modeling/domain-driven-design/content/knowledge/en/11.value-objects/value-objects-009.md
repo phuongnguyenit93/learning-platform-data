@@ -1,66 +1,66 @@
-# Lựa chọn Java record hoặc lớp thông thường theo yêu cầu của mô hình
+# Choosing Java Records or Regular Classes Based on Model Requirements
 
-Trong Domain-Driven Design (DDD), lựa chọn giữa Java record và lớp thông thường cần bắt đầu từ ý nghĩa nghiệp vụ của khái niệm. Câu hỏi không chỉ là cú pháp nào ngắn hơn, mà là đối tượng cần được so sánh theo giá trị hay theo danh tính, có bất biến nào phải bảo vệ, trạng thái có được phép thay đổi trong vòng đời hay không và công nghệ lưu trữ có yêu cầu cấu trúc cụ thể nào.
+In Domain-Driven Design (DDD), choosing between a Java `record` and a regular class should start from the business meaning of the concept. The question is not merely which syntax is shorter, but whether the object must be compared by value or by identity, what invariants must be protected, whether state is allowed to change over its lifecycle, and what structural constraints persistence technology imposes.
 
-**Java record** phù hợp với những dữ liệu có ngữ nghĩa giá trị rõ ràng, thường bất biến và được xác định bởi các thành phần của nó. **Lớp thông thường (class)** linh hoạt hơn khi mô hình cần danh tính, vòng đời, trạng thái thay đổi có kiểm soát, kế thừa hoặc tương thích với một số framework.
+**Java records** fit data with clear value semantics, typically immutable and defined by its components. **Regular classes** offer greater flexibility when the model requires identity, a lifecycle, controlled mutable state, inheritance, or compatibility with certain frameworks.
 
-Không có quy tắc rằng mọi Value Object phải là record hoặc mọi Entity phải là class. Record là một công cụ ngôn ngữ hữu ích để biểu diễn dữ liệu theo giá trị; class cũng có thể biểu diễn Value Object tốt nếu được thiết kế bất biến và định nghĩa equality đúng. Hãy chọn dựa trên hợp đồng mà mô hình cần thể hiện.
+There is no rule stating that every Value Object must be a record or every Entity must be a class. A record is a useful language construct for representing data by value; a class can also represent a Value Object well if designed to be immutable with proper equality. Choose based on the contract the model needs to express.
 
-## 1. Bắt đầu từ ngữ nghĩa của mô hình
+## 1. Start from Model Semantics
 
-### 1.1. Value Object được nhận diện bằng giá trị
+### 1.1. Value Objects Are Identified by Value
 
-Value Object mô tả một khái niệm nghiệp vụ mà ý nghĩa được xác định bởi các thuộc tính của nó, không cần danh tính riêng xuyên suốt vòng đời.
+A Value Object describes a business concept whose meaning is defined by its attributes, without needing a separate identity across a lifecycle.
 
-Ví dụ:
+Examples:
 
-- **Money:** số tiền và loại tiền.
-- **DateRange:** ngày bắt đầu và ngày kết thúc.
-- **Percentage:** một tỷ lệ hợp lệ trong phạm vi nghiệp vụ.
-- **EmailAddress:** địa chỉ email đã được chuẩn hóa và kiểm tra.
-- **ShippingAddress:** địa chỉ giao hàng với các thành phần cần thiết cho một lần giao.
+- **Money:** monetary amount and currency.
+- **DateRange:** start date and end date.
+- **Percentage:** a valid rate within business bounds.
+- **EmailAddress:** a normalized and validated email address.
+- **ShippingAddress:** a delivery address containing the components required for a shipment.
 
-Hai Value Object được xem là bằng nhau khi chúng có cùng giá trị theo quy tắc nghiệp vụ. Một địa chỉ có cùng số nhà, đường, thành phố và mã bưu chính có thể được xem là cùng một giá trị, dù được tạo từ hai lần nhập khác nhau.
+Two Value Objects are considered equal when they share the same value according to business rules. An address with the same street number, street, city, and postal code can be treated as the same value, even if constructed from two separate inputs.
 
-Value Object thường có các đặc điểm:
+Value Objects typically have the following characteristics:
 
-- Không có identity độc lập cần theo dõi.
-- Equality dựa trên các thành phần có ý nghĩa.
-- Nên bất biến sau khi được tạo.
-- Có thể thay thế bằng một instance khác mang cùng giá trị.
-- Tự bảo vệ các quy tắc hợp lệ của giá trị.
+- No independent identity to track.
+- Equality based on meaningful components.
+- Should be immutable after creation.
+- Can be replaced by another instance carrying the same value.
+- Protect the validity rules of the value itself.
 
-### 1.2. Entity được nhận diện bằng danh tính
+### 1.2. Entities Are Identified by Identity
 
-Entity là đối tượng có danh tính liên tục trong vòng đời. Các thuộc tính có thể thay đổi nhưng đối tượng vẫn là cùng một Entity.
+An Entity is an object with continuous identity over its lifecycle. Attributes may change, yet the object remains the same Entity.
 
-Ví dụ:
+Examples:
 
-- **Order:** đơn hàng vẫn là cùng một đơn khi trạng thái thay đổi từ Submitted sang Confirmed.
-- **Customer Account:** tài khoản vẫn giữ danh tính khi tên hoặc số điện thoại thay đổi.
-- **Shipment:** lô giao hàng vẫn là cùng một lô khi trạng thái vận chuyển thay đổi.
+- **Order:** an order remains the same order when its status changes from Submitted to Confirmed.
+- **Customer Account:** an account retains its identity when a name or phone number changes.
+- **Shipment:** a shipment remains the same shipment as its transit status changes.
 
-Với Entity, hai đối tượng có cùng các thuộc tính hiện tại vẫn có thể là hai đối tượng khác nhau nếu identity khác nhau. Vì vậy, equality thường dựa trên định danh nghiệp vụ hoặc định danh được cấp trong vòng đời.
+For Entities, two objects with identical current attributes can still be two distinct objects if their identities differ. Therefore, equality is typically based on a business identifier or an identity assigned within its lifecycle.
 
-### 1.3. Quyết định mô hình trước, chọn cú pháp sau
+### 1.3. Decide the Model First, Choose Syntax Second
 
-Hãy trả lời những câu hỏi sau trước khi chọn record hay class:
+Answer these questions before choosing a record or a class:
 
-- Khái niệm này có identity riêng không?
-- Hai instance có cùng giá trị thì nghiệp vụ có xem chúng là một không?
-- Trạng thái có được thay đổi sau khi tạo không?
-- Có cần bảo vệ invariant qua các hành vi trong suốt vòng đời không?
-- Các thành phần có bất biến hoặc cần sao chép phòng vệ không?
-- Cần kiểm soát chặt cách khởi tạo hoặc cách thay đổi không?
-- Có yêu cầu tương thích với ORM, proxy, serializer hoặc framework cụ thể không?
+- Does this concept have its own identity?
+- If two instances have the same values, does the business treat them as the same?
+- Is state allowed to change after creation?
+- Must invariants be protected through behaviors throughout a lifecycle?
+- Are the components immutable or do they need defensive copying?
+- Is strict control over instantiation or mutation required?
+- Are there compatibility requirements with an ORM, proxy, serializer, or specific framework?
 
-Nếu câu trả lời cho thấy đây là một giá trị bất biến, được xác định bởi các thành phần của nó, record thường là lựa chọn tự nhiên. Nếu đối tượng có identity và vòng đời thay đổi, class thường thể hiện đúng ý nghĩa hơn.
+If the answers indicate an immutable value defined by its components, a record is usually the natural choice. If the object has an identity and a mutable lifecycle, a class usually expresses the intent better.
 
-## 2. Java record cung cấp điều gì?
+## 2. What Do Java Records Provide?
 
-Record được giới thiệu như một dạng lớp đặc biệt để khai báo các nhóm dữ liệu có thành phần xác định. Từ Java 16, record là tính năng chính thức của ngôn ngữ.
+Records were introduced as a special kind of class for declaring data groups with fixed components. Since Java 16, records have been a standard language feature.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record DateRange(
@@ -84,23 +84,23 @@ public record DateRange(
 }
 ~~~
 
-Khai báo trên tạo ra một lớp có hai component, constructor canonical, accessor, equals, hashCode và toString. Phần compact constructor cho phép kiểm tra hoặc chuẩn hóa dữ liệu trước khi các component được gán.
+This declaration creates a class with two components, a canonical constructor, accessors, `equals`, `hashCode`, and `toString`. The compact constructor allows validating or normalizing data before the components are assigned.
 
-### 2.1. Đặc điểm của record
+### 2.1. Characteristics of Records
 
-- Record là **final**, không thể được kế thừa bởi class khác.
-- Mỗi component tạo thành một field private final và một accessor cùng tên component.
-- Record có constructor canonical tương ứng với danh sách component.
-- Record tự sinh equals, hashCode và toString dựa trên các component, trừ khi lập trình viên tự định nghĩa lại.
-- Record có thể khai báo phương thức instance, static method, static field và implement interface.
-- Record không thể kế thừa một class tùy ý vì mọi record đều kế thừa java.lang.Record.
-- Không thể khai báo thêm instance field độc lập ngoài các component đã khai báo.
+- A record is **final** and cannot be subclassed by another class.
+- Each component generates a `private final` field and an accessor sharing the component name.
+- A record has a canonical constructor matching its component list.
+- A record automatically generates `equals`, `hashCode`, and `toString` based on its components, unless explicitly overridden.
+- A record can declare instance methods, static methods, static fields, and implement interfaces.
+- A record cannot extend an arbitrary class because every record extends `java.lang.Record`.
+- You cannot declare additional independent instance fields beyond the declared components.
 
-Các đặc điểm này giúp record diễn đạt rõ một nhóm dữ liệu có cấu trúc cố định. Người đọc nhìn vào header là biết thành phần nào định nghĩa giá trị của đối tượng.
+These characteristics help records clearly express a data group with a fixed structure. Readers looking at the header immediately see which components define the object's value.
 
-### 2.2. Constructor và validation
+### 2.2. Constructors and Validation
 
-Record hỗ trợ compact canonical constructor. Các tham số có cùng tên với component; sau khi phần thân constructor hoàn tất, Java tự gán giá trị tham số vào field tương ứng.
+Records support compact canonical constructors. Parameters share the same names as the components; once the constructor body finishes, Java assigns parameter values into their corresponding fields.
 
 ~~~java
 public record Percentage(BigDecimal value) {
@@ -117,15 +117,15 @@ public record Percentage(BigDecimal value) {
 }
 ~~~
 
-Nếu cần chuẩn hóa, có thể gán lại tham số trong compact constructor trước khi constructor kết thúc. Ví dụ, một EmailAddress có thể trim khoảng trắng và chuyển phần domain sang dạng chuẩn theo chính sách của ứng dụng.
+If normalization is needed, you can reassign parameters inside the compact constructor before it completes. For example, an `EmailAddress` can trim whitespace and convert the domain portion to canonical form according to application policy.
 
-Không nên đặt mọi quy tắc nghiệp vụ vào constructor một cách máy móc. Constructor nên bảo đảm giá trị được tạo ra là hợp lệ; các hành vi phức tạp có thể được thể hiện bằng phương thức hoặc dịch vụ miền phù hợp.
+Do not mechanically put every business rule into the constructor. The constructor should ensure the created value is valid; complex behaviors can be expressed with methods or an appropriate domain service.
 
-### 2.3. Record không chỉ là DTO
+### 2.3. Records Are Not Just DTOs
 
-Record thường được dùng cho DTO, request, response hoặc dữ liệu truyền giữa các lớp. Tuy nhiên, trong mô hình miền, record cũng có thể là Value Object thực thụ nếu nó có định nghĩa, validation và hành vi phù hợp với ngôn ngữ nghiệp vụ.
+Records are frequently used for DTOs, requests, responses, or data transferred between layers. However, inside the domain model, a record can also be a true Value Object if it has a definition, validation, and behavior aligned with the ubiquitous language.
 
-Ví dụ Money không chỉ là cặp số và tiền tệ để truyền dữ liệu. Nó có thể bảo vệ quy tắc cộng tiền cùng loại tiền, so sánh, nhân số lượng và làm tròn theo chính sách tiền tệ.
+For example, `Money` is not just a number-and-currency pair for data transfer. It can protect rules for adding matching currencies, comparing, multiplying by quantities, and rounding under currency policies.
 
 ~~~java
 public record Money(
@@ -158,20 +158,20 @@ public record Money(
 }
 ~~~
 
-Ví dụ này chỉ minh họa quy tắc cùng loại tiền. Hệ thống thực tế cần xác định thêm cách làm tròn, số chữ số thập phân, quy tắc chuyển đổi tiền tệ và việc có cho phép số tiền âm hay không. Những quyết định đó thuộc chính sách nghiệp vụ và tiền tệ của context.
+This example only illustrates the same-currency rule. Real systems must also specify rounding, decimal places, currency conversion rules, and whether negative amounts are permitted. Those decisions belong to the context's business and currency policies.
 
-## 3. Lớp thông thường cung cấp điều gì?
+## 3. What Do Regular Classes Provide?
 
-Class thông thường cho phép thiết kế linh hoạt hơn về trạng thái, identity, constructor, visibility, kế thừa và cách triển khai equality.
+Regular classes allow more flexible design around state, identity, constructors, visibility, inheritance, and how equality is implemented.
 
-Một class có thể biểu diễn:
+A class can represent:
 
-- Entity có identity và vòng đời.
-- Value Object có cấu trúc phức tạp hoặc cách khởi tạo cần kiểm soát.
-- Domain Service hoặc thành phần có hành vi.
-- Adapter, repository implementation và các thành phần kỹ thuật.
+- An Entity with identity and lifecycle.
+- A Value Object with complex structure or controlled instantiation.
+- A Domain Service or behavioral component.
+- Adapters, repository implementations, and technical components.
 
-### 3.1. Class cho Entity có trạng thái thay đổi
+### 3.1. Classes for Entities with Mutable State
 
 ~~~java
 public final class Order {
@@ -209,19 +209,19 @@ public final class Order {
 }
 ~~~
 
-Order có identity là OrderId. Trạng thái thay đổi thông qua hành vi submit, trong đó đối tượng tự bảo vệ điều kiện chuyển trạng thái. Đây là mô hình Entity điển hình nên class thường phù hợp hơn record.
+`Order` has `OrderId` as its identity. State changes via the `submit` behavior, where the object itself enforces state transition preconditions. This is a typical Entity model, so a class is usually more suitable than a record.
 
-### 3.2. Class cũng có thể là Value Object
+### 3.2. Classes Can Also Be Value Objects
 
-Không phải mọi Value Object đều nên là record. Một class bất biến có thể phù hợp khi:
+Not every Value Object should be a record. An immutable class can be suitable when:
 
-- Cần ẩn cấu trúc nội bộ và chỉ cho phép tạo qua factory.
-- Cần kiểm tra nhiều điều kiện hoặc chuẩn hóa phức tạp.
-- Cần kiểm soát chính xác equality.
-- Cần triển khai interface hoặc tương thích với một API/framework yêu cầu class cụ thể.
-- Có cấu trúc nội bộ không muốn công khai thành component.
+- You need to hide internal structure and allow creation only through a factory.
+- Multiple conditions or complex normalization are required.
+- Fine-grained control over equality is needed.
+- You need to implement an interface or conform to an API/framework requiring a concrete class.
+- There is internal structure you do not want exposed as public components.
 
-Ví dụ:
+Example:
 
 ~~~java
 public final class EmailAddress {
@@ -262,33 +262,33 @@ public final class EmailAddress {
 }
 ~~~
 
-Class trên có constructor private và factory để kiểm soát việc tạo giá trị. Nó không có identity độc lập; equality dựa trên email đã chuẩn hóa. Đây vẫn là Value Object dù được triển khai bằng class.
+This class has a private constructor and a factory to control value creation. It has no independent identity; equality is based on the normalized email. This is still a Value Object even though it is implemented as a class.
 
-Kiểm tra định dạng email trong ví dụ chỉ là minh họa tối giản. Nghiệp vụ thực tế cần xác định quy tắc chuẩn hóa, so sánh chữ hoa/chữ thường, xác minh quyền sở hữu và các giới hạn theo nhà cung cấp.
+The email format check in this example is purely a minimal illustration. Real domains must define normalization rules, case-sensitivity comparison, ownership verification, and provider-specific limits.
 
-## 4. So sánh record và class theo yêu cầu mô hình
+## 4. Comparing Records and Classes by Model Requirements
 
-| Tiêu chí | Java record | Class thông thường |
+| Criterion | Java record | Regular class |
 |---|---|---|
-| Mục đích tự nhiên | Nhóm dữ liệu có component cố định | Đối tượng có cấu trúc và hành vi linh hoạt |
-| Equality mặc định | Theo tất cả component | Theo identity tham chiếu nếu không override |
-| Identity nghiệp vụ | Không phải lựa chọn tự nhiên | Có thể biểu diễn rõ bằng ID |
-| Immutability | Field component là final, nhưng chỉ bất biến nông | Có thể bất biến hoặc thay đổi tùy thiết kế |
-| Trạng thái thay đổi | Không phù hợp với trạng thái instance có thể sửa | Hỗ trợ thay đổi có kiểm soát |
-| Constructor | Canonical hoặc compact canonical | Tùy biến nhiều constructor, factory và visibility |
-| Accessor | Sinh accessor theo tên component | Tự định nghĩa getter hoặc API đọc |
-| Kế thừa class | Không thể kế thừa class khác | Có thể kế thừa nếu không final |
-| Instance field bổ sung | Không thể có instance field ngoài component | Có thể có nhiều field |
-| Equality tùy chỉnh | Có thể override nhưng cần cân nhắc ngữ nghĩa component | Hoàn toàn do thiết kế quyết định |
-| Phù hợp Value Object | Rất tự nhiên với giá trị bất biến, cấu trúc rõ | Phù hợp khi cần kiểm soát cấu trúc hoặc khởi tạo |
-| Phù hợp Entity | Thường không phù hợp | Thường là lựa chọn tự nhiên |
-| Tương thích ORM | Cần kiểm tra giới hạn của ORM; không phù hợp với nhiều yêu cầu Entity chuẩn | Thường linh hoạt hơn với ORM |
+| Natural purpose | Data group with fixed components | Object with flexible structure and behavior |
+| Default equality | By all components | By reference identity unless overridden |
+| Business identity | Not a natural fit | Can be explicitly represented via an ID |
+| Immutability | Component fields are `final`, yet only shallowly immutable | Can be immutable or mutable depending on design |
+| Mutable state | Unsuited for mutable instance state | Supports controlled mutation |
+| Constructors | Canonical or compact canonical | Customizable multiple constructors, factories, and visibility |
+| Accessors | Generated matching component names | Custom getters or read APIs |
+| Class inheritance | Cannot extend another class | Can extend if not `final` |
+| Extra instance fields | Cannot have instance fields beyond components | Can have any number of fields |
+| Custom equality | Can override, though component semantics must be considered | Fully determined by design |
+| Fit for Value Objects | Very natural for immutable, clearly structured values | Suitable when structural or creation control is needed |
+| Fit for Entities | Usually unsuitable | Usually the natural choice |
+| ORM compatibility | Check ORM limitations; incompatible with many standard Entity requirements | Usually more flexible with ORMs |
 
-Không nên hiểu bảng này là luật cứng. Record có thể implement interface và chứa hành vi; class có thể bất biến và có equality theo giá trị. Điều quyết định vẫn là ngữ nghĩa mà mô hình phải bảo vệ.
+Do not treat this table as rigid law. A record can implement interfaces and contain behavior; a class can be immutable with value-based equality. The deciding factor remains the semantics the model must protect.
 
-## 5. Equality: điểm khác biệt quan trọng nhất
+## 5. Equality: The Most Important Difference
 
-### 5.1. Record mặc định so sánh theo component
+### 5.1. Records Compare by Component by Default
 
 ~~~java
 var first = new DateRange(
@@ -303,11 +303,11 @@ var second = new DateRange(
 System.out.println(first.equals(second)); // true
 ~~~
 
-Hai record khác nhau về tham chiếu nhưng có các component bằng nhau, nên equals trả về true theo equality được sinh tự động.
+The two records differ in reference yet have equal components, so `equals` returns `true` under the automatically generated equality.
 
-Đây là hành vi phù hợp với Value Object: hai giá trị ngày bắt đầu và ngày kết thúc giống nhau có thể được xem là cùng một khoảng thời gian.
+This behavior fits Value Objects: two values with identical start and end dates can be treated as the same time period.
 
-### 5.2. Class Entity thường so sánh theo identity
+### 5.2. Entity Classes Usually Compare by Identity
 
 ~~~java
 public final class CustomerAccount {
@@ -337,38 +337,38 @@ public final class CustomerAccount {
 }
 ~~~
 
-Hai tài khoản có cùng tên hiển thị nhưng ID khác nhau vẫn là hai Entity khác nhau. Khi tên thay đổi, identity vẫn giữ nguyên.
+Two accounts with the same display name but different IDs remain two distinct Entities. When the name changes, identity remains unchanged.
 
-Trong hệ thống có Entity chưa được cấp ID trước khi lưu, cần thiết kế equality cẩn thận. Không nên dùng các thuộc tính có thể thay đổi làm hashCode nếu đối tượng có thể nằm trong HashSet hoặc làm key của HashMap. Một thay đổi làm thay đổi hashCode có thể khiến đối tượng không còn được tìm thấy đúng trong collection.
+In systems where an Entity is not assigned an ID until persisted, design equality carefully. Do not use mutable attributes for `hashCode` if the object might live in a `HashSet` or serve as a `HashMap` key. A mutation changing `hashCode` can make the object unfindable in collections.
 
-### 5.3. Class Value Object phải tự định nghĩa equality
+### 5.3. Value Object Classes Must Define Equality Explicitly
 
-Class không tự động có equality theo giá trị. Nếu dùng class để biểu diễn Value Object, cần override equals và hashCode dựa trên tất cả thành phần có ý nghĩa nghiệp vụ.
+Classes do not get value-based equality automatically. If using a class to represent a Value Object, override `equals` and `hashCode` based on all business-meaningful components.
 
-Hai phương thức phải nhất quán: nếu hai object bằng nhau theo equals thì hashCode phải giống nhau. Không nên đưa vào equality các trường kỹ thuật như thời điểm tạo object hoặc bộ đếm nội bộ nếu chúng không ảnh hưởng đến ý nghĩa giá trị.
+Both methods must be consistent: if two objects are equal under `equals`, their `hashCode` must match. Do not include technical fields such as object creation timestamp or internal counters in equality if they do not affect value meaning.
 
-### 5.4. Cẩn thận với BigDecimal và các kiểu dữ liệu đặc biệt
+### 5.4. Watch Out for BigDecimal and Special Types
 
-BigDecimal có quy tắc equals phân biệt scale: 10.0 và 10.00 không bằng nhau theo equals, dù compareTo xem chúng có cùng giá trị số.
+`BigDecimal` has an `equals` rule that distinguishes scale: `10.0` and `10.00` are not equal under `equals`, even though `compareTo` considers them numerically equal.
 
-Nếu Money là Value Object, đội cần quyết định scale có ý nghĩa hay không. Có thể chuẩn hóa số thập phân theo quy tắc tiền tệ trước khi lưu vào component, hoặc định nghĩa cách so sánh phù hợp. Không nên vô tình để chi tiết biểu diễn quyết định equality nghiệp vụ.
+If `Money` is a Value Object, the team must decide whether scale is meaningful. You can normalize decimals according to currency rules before storing them in the component, or define comparison logic appropriately. Do not accidentally let representation details dictate business equality.
 
-Các component kiểu array cũng cần chú ý: equality mặc định của array dựa trên identity của array, không phải so sánh sâu từng phần tử. Nếu record chứa mảng, hãy cân nhắc chuyển sang List bất biến hoặc tự định nghĩa cách so sánh và sao chép.
+Array components also require attention: default array equality is based on array identity rather than deep element-by-element comparison. If a record contains an array, consider converting to an immutable `List` or defining comparison and copying explicitly.
 
-## 6. Immutability: record chỉ bất biến nông
+## 6. Immutability: Records Are Only Shallowly Immutable
 
-Record có các component final, nhưng điều đó không làm mọi object mà component tham chiếu đến trở nên bất biến.
+Records have `final` components, yet that does not make every object referenced by a component immutable.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 public record OrderSnapshot(List<String> itemNames) {
 }
 ~~~
 
-Người gọi vẫn có thể truyền một ArrayList rồi sửa danh sách sau khi record được tạo. Record giữ tham chiếu final đến danh sách, nhưng nội dung danh sách vẫn thay đổi.
+Callers can still pass an `ArrayList` and modify the list after the record is created. The record holds a `final` reference to the list, while the list's contents still change.
 
-Có thể tạo defensive copy:
+Make a defensive copy instead:
 
 ~~~java
 public record OrderSnapshot(List<String> itemNames) {
@@ -378,214 +378,214 @@ public record OrderSnapshot(List<String> itemNames) {
 }
 ~~~
 
-List.copyOf tạo danh sách không thể sửa thông qua tham chiếu được trả về. Tuy nhiên, nếu phần tử bên trong là object mutable thì chúng vẫn có thể thay đổi. Cần dùng các phần tử bất biến hoặc sao chép sâu theo yêu cầu.
+`List.copyOf` creates a list that cannot be modified via the returned reference. However, if elements inside are mutable objects, they can still be altered. Use immutable elements or deep-copy as required.
 
-Với class, nguyên tắc tương tự vẫn áp dụng:
+With classes, the same principles apply:
 
-- Dùng field private final cho dữ liệu không thay đổi.
-- Không trả trực tiếp collection mutable nội bộ.
-- Sao chép đầu vào khi cần.
-- Trả về view bất biến hoặc bản sao.
-- Không để object bên ngoài sửa trạng thái mà không đi qua hành vi có kiểm soát.
+- Use `private final` fields for unchanging data.
+- Never return internal mutable collections directly.
+- Copy inputs when needed.
+- Return immutable views or copies.
+- Never let external objects mutate state without going through controlled behavior.
 
-Immutability giúp Value Object an toàn khi chia sẻ, dễ kiểm thử và không phải lo trạng thái thay đổi sau khi đã được dùng trong phép tính. Nhưng một class Entity vẫn có thể thay đổi trạng thái vì vòng đời của nó yêu cầu điều đó.
+Immutability keeps Value Objects safe to share, easy to test, and free from worries about state changing after being used in calculations. Conversely, an Entity class can still mutate state because its lifecycle requires it.
 
-## 7. Chọn record cho Value Object khi nào?
+## 7. When to Choose a Record for a Value Object?
 
-Record thường là lựa chọn tốt khi các điều kiện sau đúng:
+A record is usually a good choice when the following hold:
 
-- Khái niệm có ngữ nghĩa giá trị, không cần identity riêng.
-- Tập hợp component tương đối ổn định và công khai là hợp lý.
-- Các component có thể được làm bất biến hoặc sao chép phòng vệ.
-- Equality theo component đúng với nghiệp vụ.
-- Việc tạo object có thể được kiểm tra trong canonical constructor hoặc factory.
-- Không cần kế thừa class khác hoặc lưu trạng thái instance có thể thay đổi.
-- Framework và cách lưu trữ hỗ trợ record theo phiên bản đang dùng.
+- The concept has value semantics and needs no separate identity.
+- The set of components is relatively stable and reasonable to expose publicly.
+- Components can be made immutable or defensively copied.
+- Component-based equality matches business semantics.
+- Object creation can be validated in a canonical constructor or factory.
+- There is no need to extend another class or hold mutable instance state.
+- Frameworks and persistence mechanisms support records in the version in use.
 
-Các ví dụ thường phù hợp:
+Commonly suitable examples:
 
 - Money.
 - DateRange.
 - Coordinates.
 - Percentage.
 - Quantity.
-- ProductCode nếu equality dựa trên mã đã chuẩn hóa.
-- AddressSnapshot nếu địa chỉ là giá trị được chốt cho một giao dịch.
+- ProductCode if equality is based on the normalized code.
+- AddressSnapshot if the address is a locked-in value for a transaction.
 
-Record có thể chứa phương thức nghiệp vụ. Đừng biến nó thành túi dữ liệu chỉ vì record thường được gọi là data carrier. Nếu một Value Object có phép cộng, kiểm tra khoảng thời gian hoặc quy tắc chuẩn hóa, hãy đặt hành vi đó gần dữ liệu mà nó bảo vệ.
+Records can contain business methods. Do not turn them into passive data bags just because records are often called data carriers. If a Value Object has addition, interval checks, or normalization rules, place that behavior close to the data it protects.
 
-## 8. Chọn class khi nào?
+## 8. When to Choose a Class?
 
-Class thông thường phù hợp khi có một hoặc nhiều nhu cầu sau:
+A regular class is suitable when one or more of the following needs exist:
 
-- Đối tượng có identity và vòng đời.
-- Trạng thái thay đổi qua các hành vi nghiệp vụ.
-- Cần bảo vệ transition hoặc invariant trong nhiều giai đoạn.
-- Cần constructor private/protected, factory hoặc quá trình khởi tạo nhiều bước.
-- Cần kiểm soát các API đọc/ghi thay vì công khai mọi component.
-- Cần kế thừa một class nền hoặc hỗ trợ proxy của framework.
-- Cần instance field nội bộ không phải thành phần equality.
-- Cần triển khai equality theo identity hoặc theo một quy tắc đặc biệt.
+- The object has identity and lifecycle.
+- State changes through business behaviors.
+- Transitions or invariants must be protected across multiple stages.
+- Private/protected constructors, factories, or multi-step initialization are needed.
+- Read/write APIs must be controlled rather than exposing every component.
+- Extending a base class or supporting framework proxies is needed.
+- Internal instance fields not participating in equality are required.
+- Equality must be implemented by identity or a special rule.
 
-Class cũng phù hợp cho Value Object khi cấu trúc phức tạp. Ví dụ, một ShippingAddress có thể được tạo qua factory theo quốc gia, cần chuẩn hóa mã vùng, phân biệt địa chỉ dân cư và địa chỉ doanh nghiệp, hoặc cần ẩn một số trường không nên được truy cập trực tiếp.
+Classes also fit Value Objects when the structure is complex. For example, a `ShippingAddress` may be constructed via country-specific factories, require region code normalization, distinguish residential from commercial addresses, or need to hide certain fields from direct access.
 
-Không nên chọn class chỉ vì quen dùng class. Nếu một record đơn giản biểu diễn đúng ngữ nghĩa và tương thích với hạ tầng, record có thể làm mô hình rõ hơn và giảm mã lặp.
+Do not choose a class merely out of habit. If a simple record expresses the exact semantics and works with infrastructure, a record can make the model clearer and reduce boilerplate.
 
-## 9. Tương thích với ORM, serialization và framework
+## 9. Compatibility with ORMs, Serialization, and Frameworks
 
-Mô hình miền có thể được lưu trữ hoặc trao đổi qua nhiều công nghệ. Những yêu cầu này cần được xem xét nhưng không nên tự động chi phối ngữ nghĩa nghiệp vụ.
+A domain model may be persisted or exchanged using various technologies. These requirements must be considered without letting them automatically dictate business semantics.
 
-### 9.1. JPA và Entity
+### 9.1. JPA and Entities
 
-Các yêu cầu của JPA đối với entity class truyền thống bao gồm class không final và có constructor không tham số với visibility phù hợp; provider cũng có thể cần khả năng tạo proxy hoặc truy cập field theo cách riêng. Record là final và không được thiết kế để làm JPA entity mutable theo vòng đời, vì vậy không phải lựa chọn portable cho Entity JPA thông thường.
+Traditional JPA entity requirements include a non-final class and a no-arg constructor with appropriate visibility; providers may also require proxy generation or specific field access. Records are `final` and not designed to act as mutable lifecycle JPA entities, so they are not a portable choice for standard JPA Entities.
 
-Với Value Object, khả năng ánh xạ record phụ thuộc phiên bản JPA provider, Hibernate hoặc framework đang sử dụng và loại mapping. Không nên giả định mọi phiên bản đều hỗ trợ record như embeddable hoặc component. Hãy kiểm tra tài liệu và thử mapping với phiên bản cụ thể.
+For Value Objects, mapping records depends on the version of the JPA provider, Hibernate, or framework in use and the mapping type. Do not assume every version supports records as embeddables or components. Check documentation and test mapping with your specific version.
 
-Một cách giữ mô hình rõ là tách domain model khỏi persistence model khi yêu cầu ORM xung đột với thiết kế miền. Adapter hoặc mapper chịu trách nhiệm chuyển đổi giữa hai biểu diễn.
+One way to keep the model clean is separating the domain model from the persistence model when ORM requirements conflict with domain design. Adapters or mappers translate between the two representations.
 
-### 9.2. JSON và serialization
+### 9.2. JSON and Serialization
 
-Nhiều thư viện JSON hiện đại hỗ trợ record, nhưng khả năng cụ thể phụ thuộc phiên bản thư viện, cách cấu hình và yêu cầu constructor. Hãy xác minh:
+Many modern JSON libraries support records, though exact capabilities depend on library version, configuration, and constructor requirements. Verify:
 
-- Tên property được serialize có đúng hợp đồng API không?
-- Constructor có thể tạo object khi deserialize không?
-- Validation có được chạy khi dữ liệu đi vào không?
-- Component mới hoặc thay đổi tên có ảnh hưởng client cũ không?
-- Có cần DTO riêng để không công khai cấu trúc nội bộ của domain không?
+- Do serialized property names match the API contract?
+- Can the constructor instantiate the object during deserialization?
+- Does validation execute when incoming data arrives?
+- Do new components or renames break older clients?
+- Is a separate DTO needed to avoid exposing internal domain structure?
 
-Record tiện cho request/response có cấu trúc cố định, nhưng không nên để hợp đồng API tự động trở thành mô hình miền chỉ vì cả hai có cùng field.
+Records are convenient for fixed-structure requests/responses, yet you should not let an API contract automatically become your domain model merely because both share the same fields.
 
-### 9.3. Framework proxy và dependency injection
+### 9.3. Framework Proxies and Dependency Injection
 
-Một số framework tạo subclass hoặc proxy để bổ sung lazy loading, transaction hoặc interception. Vì record là final, những cơ chế dựa vào subclass không thể áp dụng trực tiếp lên record. Khả năng hỗ trợ còn tùy framework và cơ chế proxy cụ thể.
+Some frameworks generate subclasses or proxies to add lazy loading, transactions, or interception. Because records are `final`, subclass-based mechanisms cannot be applied directly to records. Support depends on the specific framework and proxy mechanism.
 
-Nếu framework cần proxy cho một Entity, class không final thường phù hợp hơn. Nếu một Value Object không cần proxy, record có thể là lựa chọn tốt.
+If a framework requires proxies for an Entity, a non-final class is usually a better fit. If a Value Object does not need proxying, a record can be a good choice.
 
-### 9.4. Không để framework quyết định toàn bộ mô hình
+### 9.4. Do Not Let Frameworks Dictate the Entire Model
 
-Hãy ưu tiên ngữ nghĩa miền trước. Khi framework có giới hạn, có thể:
+Prioritize domain semantics first. When a framework has limitations, you can:
 
-- Dùng class domain và class persistence riêng.
-- Dùng mapper hoặc adapter chuyển đổi.
-- Cấu hình mapping phù hợp với provider.
-- Chọn cách lưu Value Object theo cấu trúc đơn giản hơn nếu không làm mất ý nghĩa.
+- Use separate domain classes and persistence classes.
+- Use mappers or adapters to convert.
+- Configure mappings suited to the provider.
+- Choose a simpler storage structure for Value Objects if it does not lose meaning.
 
-Chi phí chuyển đổi cần được cân nhắc. Không cần tách mọi class nếu framework hỗ trợ trực tiếp và không làm méo mô hình.
+Conversion overhead should be weighed. There is no need to split every class if the framework supports it directly without distorting the model.
 
-## 10. Ví dụ lựa chọn theo từng khái niệm
+## 10. Example Choices by Concept
 
-| Khái niệm | Ngữ nghĩa | Lựa chọn thường phù hợp | Lý do |
+| Concept | Semantics | Usually Suitable Choice | Reason |
 |---|---|---|---|
-| Money | Giá trị tiền được xác định bởi amount và currency | Record | Equality theo component, bất biến, có thể chứa phép tính |
-| DateRange | Khoảng ngày hợp lệ | Record | Hai component xác định toàn bộ giá trị |
-| Order | Đơn hàng có ID, trạng thái và vòng đời | Class | Identity ổn định, hành vi làm thay đổi trạng thái |
-| CustomerAccount | Tài khoản có ID và thông tin có thể thay đổi | Class | Equality theo identity, hành vi quản lý vòng đời |
-| EmailAddress | Giá trị email đã chuẩn hóa | Record hoặc class | Record nếu cấu trúc đơn giản; class nếu cần factory và ẩn biểu diễn |
-| ShippingAddress | Địa chỉ được chốt cho giao dịch | Record hoặc class | Chọn theo mức phức tạp của validation và mapping |
-| OrderSubmitted | Sự kiện gửi đơn đã xảy ra | Record thường phù hợp | Dữ liệu sự kiện cố định, equality theo nội dung nếu cần |
-| PaymentAttempt | Lần thử thanh toán có ID và trạng thái riêng | Class | Cần theo dõi identity và chuyển trạng thái |
+| Money | Monetary value defined by amount and currency | Record | Component equality, immutable, can hold arithmetic |
+| DateRange | Valid date range | Record | Two components define the entire value |
+| Order | Order with ID, status, and lifecycle | Class | Stable identity, behaviors that mutate state |
+| CustomerAccount | Account with ID and mutable details | Class | Identity equality, lifecycle-managing behaviors |
+| EmailAddress | Normalized email value | Record or class | Record if simple; class if factory and representation hiding needed |
+| ShippingAddress | Address locked in for a transaction | Record or class | Choose based on validation and mapping complexity |
+| OrderSubmitted | Event that an order was submitted | Record usually suitable | Fixed event data, content equality if needed |
+| PaymentAttempt | Payment attempt with its own ID and status | Class | Needs identity tracking and state transitions |
 
-Các lựa chọn trong bảng là điểm xuất phát. Ví dụ, PaymentAttempt có thể chỉ là dữ liệu bất biến trong một mô hình khác, nhưng nếu nghiệp vụ cần theo dõi vòng đời và các lần thử độc lập, class Entity sẽ diễn đạt tốt hơn.
+The choices in this table are starting points. For instance, `PaymentAttempt` might just be immutable data in another model, yet if the business must track lifecycle and independent attempts, an Entity class expresses it better.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-### Dùng record cho Entity chỉ vì có nhiều field
+### Using a Record for an Entity Just Because It Has Many Fields
 
-Một Entity có nhiều thuộc tính không vì thế trở thành Value Object. Nếu nó có ID và trạng thái thay đổi, record với equality theo tất cả component có thể làm hai Entity khác identity bị xem là bằng nhau hoặc khiến việc thay đổi trạng thái không tự nhiên.
+An Entity having many attributes does not make it a Value Object. If it has an ID and mutable state, a record with equality across all components can cause two Entities with different identities to be considered equal or make state transitions awkward.
 
-### Dùng class cho mọi Value Object nhưng quên equality
+### Using Classes for Every Value Object While Forgetting Equality
 
-Class mặc định so sánh theo tham chiếu. Nếu hai Money được tạo riêng nhưng có cùng giá trị, chúng vẫn không bằng nhau nếu chưa override equals và hashCode. Điều này có thể làm các phép so sánh và collection hoạt động sai với kỳ vọng nghiệp vụ.
+Classes default to reference comparison. If two `Money` instances are constructed separately with the same value, they will not be equal unless `equals` and `hashCode` are overridden. This can cause comparisons and collections to violate business expectations.
 
-### Cho rằng record tự động bất biến sâu
+### Assuming Records Are Automatically Deeply Immutable
 
-Field final chỉ cố định tham chiếu. List, Map, array hoặc object mutable bên trong vẫn có thể thay đổi. Cần defensive copy hoặc dùng thành phần bất biến.
+`final` fields only fix references. Internal `List`, `Map`, array, or mutable objects can still be altered. Make defensive copies or use immutable components.
 
-### Đưa component kỹ thuật vào equality
+### Including Technical Components in Equality
 
-Nếu một Value Object có field ghi nhận thời điểm tạo hoặc nguồn nhập nhưng những thông tin đó không làm thay đổi ý nghĩa giá trị, đưa chúng vào record component sẽ khiến equals xem hai giá trị nghiệp vụ giống nhau là khác nhau. Hãy phân biệt dữ liệu mô tả giá trị với metadata kỹ thuật.
+If a Value Object has a field recording creation timestamp or input source that does not alter value meaning, putting it into a record component causes `equals` to treat identical business values as different. Separate value-defining data from technical metadata.
 
-### Dùng mutable field trong equals/hashCode
+### Using Mutable Fields in equals/hashCode
 
-Nếu class dùng equality theo các field có thể thay đổi, object có thể bị mất khả năng tra cứu trong HashMap hoặc HashSet sau khi mutation. Value Object nên bất biến; Entity nên thường dùng identity ổn định.
+If a class bases equality on mutable fields, the object can become unfindable in a `HashMap` or `HashSet` after mutation. Value Objects should be immutable; Entities should normally use stable identity.
 
-### Dùng record như DTO rồi coi đó là mô hình miền
+### Using a Record as a DTO and Treating It as the Domain Model
 
-Một request API có thể có field do client gửi, field tùy chọn hoặc cách đặt tên theo giao thức. Mô hình miền có thể cần validation, chuẩn hóa và khái niệm khác. Hãy chuyển đổi request sang command hoặc Value Object phù hợp.
+An API request may contain client-supplied fields, optional fields, or protocol-oriented naming. The domain model may require validation, normalization, and different concepts. Translate requests into appropriate commands or Value Objects.
 
-### Ép ORM sử dụng record mà chưa kiểm tra hỗ trợ
+### Forcing an ORM to Use Records Without Checking Support
 
-Mapping có thể thất bại do constructor, proxy, lazy loading hoặc giới hạn của provider. Kiểm tra phiên bản cụ thể và chọn adapter/mapping phù hợp trước khi quyết định dùng record trong persistence model.
+Mapping can fail due to constructors, proxies, lazy loading, or provider limitations. Check the exact version and choose suitable adapters/mappings before committing to records in the persistence model.
 
-### Tạo class quá phức tạp cho một giá trị đơn giản
+### Over-Complicating a Simple Value with a Class
 
-Nếu một giá trị chỉ gồm vài component bất biến, có validation rõ và equality theo giá trị, class với nhiều getter, constructor và equals/hashCode lặp lại có thể tạo mã dư thừa. Record giúp diễn đạt ý định trực tiếp hơn.
+If a value consists of only a few immutable components, clear validation, and value equality, a class with repetitive getters, constructors, and `equals`/`hashCode` can create boilerplate. Records express the intent more directly.
 
-## 12. Quy trình lựa chọn record hay class
+## 12. Decision Workflow: Record or Class
 
-Có thể sử dụng trình tự sau cho từng khái niệm:
+You can follow this sequence for each concept:
 
-1. **Xác định loại khái niệm:** Entity, Value Object, event, command, DTO hay thành phần kỹ thuật?
-2. **Xác định equality:** bằng identity, bằng giá trị hay theo quy tắc đặc biệt?
-3. **Xác định vòng đời:** object có cần thay đổi trạng thái sau khi tạo không?
-4. **Xác định bất biến:** thành phần nào phải luôn hợp lệ và được bảo vệ ở đâu?
-5. **Xác định cách khởi tạo:** constructor công khai có phù hợp hay cần factory/constructor riêng?
-6. **Kiểm tra cấu trúc:** component có ổn định và công khai hợp lý không, có cần kế thừa hoặc field nội bộ không?
-7. **Kiểm tra hạ tầng:** ORM, serializer, proxy và framework có hỗ trợ cách biểu diễn đó không?
-8. **Thử với kịch bản:** so sánh, lưu, tải, thay đổi và truyền object qua các ranh giới.
-9. **Ghi lại lý do:** để người đọc hiểu vì sao mô hình dùng record hoặc class.
+1. **Identify the concept kind:** Entity, Value Object, event, command, DTO, or technical component?
+2. **Determine equality:** by identity, by value, or by special rules?
+3. **Determine lifecycle:** does the object need to change state after creation?
+4. **Determine invariants:** which parts must always be valid and where are they enforced?
+5. **Determine instantiation:** is a public constructor appropriate or are factories/private constructors needed?
+6. **Check structure:** are components stable and reasonable to expose publicly, or are inheritance or internal fields needed?
+7. **Check infrastructure:** do ORM, serializer, proxies, and frameworks support that representation?
+8. **Test with scenarios:** compare, persist, load, replace, and pass the object across boundaries.
+9. **Document the rationale:** so readers understand why the model uses a record or class.
 
 ~~~mermaid
 flowchart TD
-    A["Xác định khái niệm nghiệp vụ"] --> B{"Có identity và vòng đời riêng?"}
-    B -->|Có| C["Ưu tiên class Entity"]
-    B -->|Không| D{"Equality dựa trên giá trị?"}
-    D -->|Không / Quy tắc đặc biệt| E["Thiết kế class với equality phù hợp"]
-    D -->|Có| F{"Giá trị bất biến, component ổn định?"}
-    F -->|Có| G{"Framework hỗ trợ record?"}
-    G -->|Có| H["Ưu tiên record"]
-    G -->|Không| I["Dùng class hoặc persistence model riêng"]
-    F -->|Không| J["Dùng class và kiểm soát trạng thái"]
-    C --> K["Kiểm tra invariant, equality và mapping"]
+    A["Identify business concept"] --> B{"Has separate identity and lifecycle?"}
+    B -->|Yes| C["Prefer Entity class"]
+    B -->|No| D{"Value-based equality?"}
+    D -->|No / Special rules| E["Design class with appropriate equality"]
+    D -->|Yes| F{"Immutable value, stable components?"}
+    F -->|Yes| G{"Framework supports record?"}
+    G -->|Yes| H["Prefer record"]
+    G -->|No| I["Use class or separate persistence model"]
+    F -->|No| J["Use class and control state"]
+    C --> K["Verify invariants, equality, and mapping"]
     E --> K
     H --> K
     I --> K
     J --> K
 ~~~
 
-Sơ đồ là hướng dẫn suy nghĩ, không phải bộ luật tự động. Một class bất biến có thể là Value Object tốt; một record có thể implement interface và có hành vi miền. Hãy ưu tiên ngữ nghĩa và kiểm tra tương thích thực tế.
+The diagram is a thinking guide, not an automated rule engine. An immutable class can be a great Value Object; a record can implement interfaces and carry domain behavior. Prioritize semantics and verify practical compatibility.
 
-## 13. Checklist trước khi chốt kiểu Java
+## 13. Checklist Before Finalizing the Java Type
 
-Với một Value Object:
+For a Value Object:
 
-- Định nghĩa giá trị và các component đã rõ chưa?
-- Equality theo các component có đúng với nghiệp vụ không?
-- Giá trị có được chuẩn hóa trước khi so sánh không?
-- Có thành phần mutable cần defensive copy không?
-- Validation và invariant được kiểm tra tại thời điểm tạo chưa?
-- Có hành vi nghiệp vụ nào nên đặt ngay trên Value Object không?
-- Record có làm lộ cấu trúc mà context không muốn công khai không?
-- Framework và persistence provider có hỗ trợ record theo phiên bản đang dùng không?
+- Are the value definition and components clear?
+- Does component-based equality match the business?
+- Are values normalized before comparison?
+- Are there mutable components needing defensive copying?
+- Are validation and invariants checked at creation time?
+- Should any business behavior live directly on the Value Object?
+- Does a record expose internal structure that the context prefers to keep private?
+- Do the framework and persistence provider support records in the version used?
 
-Với một Entity:
+For an Entity:
 
-- Identity có ổn định và duy nhất trong phạm vi cần thiết không?
-- Equality có dựa trên identity đúng cách không?
-- Trạng thái thay đổi thông qua hành vi có kiểm soát không?
-- Invariant có được bảo vệ xuyên suốt vòng đời không?
-- Có yêu cầu ORM/proxy cần class không final không?
-- Có tránh dùng field mutable trong hashCode không?
+- Is identity stable and unique within the required scope?
+- Is equality properly based on identity?
+- Does state change through controlled behaviors?
+- Are invariants protected throughout the lifecycle?
+- Does ORM/proxy usage require a non-final class?
+- Are mutable fields avoided in `hashCode`?
 
-Với mọi lựa chọn:
+For every choice:
 
-- Kiểu Java đang thể hiện đúng ngôn ngữ nghiệp vụ không?
-- Người đọc có thể hiểu ý nghĩa object từ tên và API không?
-- Có tách biệt mô hình miền với DTO hoặc persistence model khi cần không?
-- Có ví dụ kiểm thử chứng minh equality, validation và mutation hoạt động đúng không?
+- Does the Java type express the ubiquitous language accurately?
+- Can readers understand the object's meaning from its name and API?
+- Are domain models separated from DTOs or persistence models when needed?
+- Are there tests proving equality, validation, and mutation behave properly?
 
-## 14. Kết luận
+## 14. Conclusion
 
-Java record là lựa chọn tự nhiên cho Value Object có cấu trúc rõ, bất biến và equality theo giá trị. Class thông thường phù hợp với Entity có identity và vòng đời, đồng thời vẫn là lựa chọn tốt cho Value Object cần factory, kiểm soát cấu trúc hoặc tương thích hạ tầng đặc biệt.
+Java records are a natural fit for Value Objects with clear structure, immutability, and value-based equality. Regular classes suit Entities with identity and lifecycle, while remaining a solid choice for Value Objects needing factories, structural control, or special infrastructure compatibility.
 
-Hãy quyết định từ ngữ nghĩa nghiệp vụ: đối tượng đại diện cho điều gì, được so sánh thế nào, có thể thay đổi ra sao và phải bảo vệ quy tắc nào. Sau đó mới chọn record hoặc class, kiểm tra equality, immutability và khả năng ánh xạ. Khi cú pháp Java phản ánh đúng hợp đồng của mô hình, mã nguồn sẽ dễ đọc, dễ kiểm thử và ít tạo ra những giả định sai về nghiệp vụ.
+Decide from business semantics first: what the object represents, how it is compared, how it can change, and which rules it must protect. Only then choose between a record or class, and verify equality, immutability, and mapping capabilities. When Java syntax reflects the model's contract accurately, code becomes easier to read, easier to test, and less prone to false assumptions about the business.

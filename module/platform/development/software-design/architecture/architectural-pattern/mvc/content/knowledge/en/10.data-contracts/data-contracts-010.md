@@ -1,14 +1,14 @@
-# Ngăn chi tiết nội bộ rò rỉ qua dữ liệu trả về
+# Preventing Internal Details from Leaking Through Responses
 
-Trong module **MODEL_VIEW_CONTROLLER**, Controller tiếp nhận request, gọi tầng ứng dụng hoặc Model rồi chọn response và dữ liệu cho client. Dữ liệu trả về là một hợp đồng công khai: nó cho biết client được phép nhìn thấy thông tin nào và có thể dựa vào cấu trúc nào. Nếu Controller trả thẳng entity hoặc đối tượng nội bộ, ứng dụng có thể vô tình tiết lộ dữ liệu nhạy cảm, cấu trúc lưu trữ hoặc thông tin kỹ thuật không dành cho người dùng.
+In the **MODEL_VIEW_CONTROLLER** module, the Controller receives requests, invokes the application layer or Model, and chooses the response and data for the client. Returned data is a public contract: it defines what information the client is authorized to see and what structure it can rely on. If the Controller returns entities or internal objects directly, the application can accidentally disclose sensitive data, storage structure, or technical details not meant for users.
 
-Để ngăn rò rỉ, hãy xác định rõ dữ liệu nào được phép xuất hiện trong response, chuyển dữ liệu đó thành DTO dành riêng cho đầu ra và kiểm thử nội dung thực tế được tuần tự hóa. Việc ẩn một trường trên giao diện không đủ bảo vệ dữ liệu nếu trường đó vẫn có trong JSON hoặc HTML được gửi đến trình duyệt.
+To prevent leakage, define clearly what data is permitted in responses, transform that data into dedicated output DTOs, and test the actual serialized content. Hiding a field in the UI does not protect data if that field is still included in the JSON or HTML sent to the browser.
 
-## 1. Rò rỉ chi tiết nội bộ là gì?
+## 1. What Is Internal Detail Leakage?
 
-Rò rỉ xảy ra khi response chứa thông tin vượt quá nhu cầu của client hoặc tiết lộ chi tiết mà ứng dụng cần giữ riêng. Dữ liệu có thể bị lộ qua HTML, JSON, XML, header, thông báo lỗi, URL hoặc metadata đi kèm.
+Leakage occurs when a response contains information beyond the client's needs or discloses details the application must keep private. Data can leak via HTML, JSON, XML, headers, error messages, URLs, or accompanying metadata.
 
-Một entity người dùng có thể chứa:
+A user entity might contain:
 
 ~~~java
 public class UserEntity {
@@ -21,42 +21,42 @@ public class UserEntity {
     private Instant lastLoginAt;
     private String internalNote;
     private Instant createdAt;
-    // getters và setters
+    // getters and setters
 }
 ~~~
 
-Trang hồ sơ có thể chỉ cần tên hiển thị và email. Nếu Controller trả toàn bộ **UserEntity**, response có nguy cơ chứa password hash, reset token, ghi chú nội bộ hoặc những trường không cần thiết. Ngay cả khi template hiện tại không hiển thị các trường đó, một API serializer có thể tự động đưa chúng vào JSON.
+A profile page might only need display name and email. If the Controller returns the entire **UserEntity**, the response risks exposing the password hash, reset token, internal notes, or unnecessary fields. Even if the current template does not display those fields, an API serializer may automatically include them in JSON.
 
-Rò rỉ không chỉ là mật khẩu hoặc token. Một số ví dụ khác:
+Leakage is not limited to passwords or tokens. Other examples include:
 
-- Giá mua nội bộ, biên lợi nhuận, ghi chú vận hành hoặc trạng thái kiểm duyệt.
-- ID của hệ thống bên ngoài, tên bảng, tên cột hoặc quan hệ giữa các entity.
-- Địa chỉ email, số điện thoại hoặc dữ liệu cá nhân không cần cho chức năng.
-- Stack trace, câu SQL, đường dẫn file, hostname hoặc thông tin cấu hình.
-- Số lượng bản ghi, mã lỗi nội bộ hoặc metadata giúp suy đoán cấu trúc hệ thống.
+- Internal cost prices, profit margins, operational notes, or moderation states.
+- External system IDs, table names, column names, or entity relationships.
+- Email addresses, phone numbers, or personal data not required by the feature.
+- Stack traces, SQL statements, file paths, hostnames, or configuration details.
+- Record counts, internal error codes, or metadata aiding system structure enumeration.
 
-Thông tin có thể không phải bí mật tuyệt đối nhưng vẫn không nên công khai nếu client không có lý do hợp lệ để nhận nó.
+Information does not have to be an absolute secret to warrant withholding if the client has no valid reason to receive it.
 
-## 2. Vì sao trả trực tiếp entity là rủi ro?
+## 2. Why Is Returning Entities Directly Risky?
 
-Entity thường được thiết kế để quản lý trạng thái và quan hệ trong miền nghiệp vụ hoặc ánh xạ cơ sở dữ liệu. Response cần một cấu trúc ổn định phục vụ client. Hai mục đích này khác nhau.
+Entities are typically designed to manage business domain state and relationships or mirror the database. Responses require a stable structure serving clients. Those two goals differ.
 
-Khi serialize entity trực tiếp, các rủi ro thường gặp gồm:
+When serializing entities directly, common risks include:
 
-1. **Lộ trường ngoài ý muốn:** một thuộc tính mới được thêm vào entity có thể tự động xuất hiện trong response.
-2. **Phụ thuộc vào cấu trúc lưu trữ:** đổi tên cột, quan hệ hoặc kiểu ORM có thể làm thay đổi API.
-3. **Lộ quan hệ nội bộ:** serializer có thể đi theo quan hệ lồng nhau và trả về nhiều dữ liệu hơn dự kiến.
-4. **Vòng tham chiếu khi serialize:** hai entity tham chiếu qua lại có thể gây lỗi hoặc cấu trúc JSON quá sâu.
-5. **Truy vấn ngoài dự kiến:** truy cập quan hệ lazy trong lúc render hoặc serialize có thể tạo nhiều truy vấn và làm response chậm.
-6. **Khó kiểm soát quyền:** cùng một entity có thể được nhiều vai trò sử dụng nhưng mỗi vai trò chỉ được xem một tập trường khác nhau.
+1. **Unintended field exposure:** adding a new attribute to an entity may automatically surface it in responses.
+2. **Coupling to storage structure:** renaming columns, relations, or ORM types can alter the API.
+3. **Internal relation leakage:** serializers may traverse nested relations and return far more data than expected.
+4. **Serialization cycles:** two entities referencing each other can trigger errors or overly deep JSON trees.
+5. **Unintended queries:** accessing lazy relations during rendering or serialization can trigger extra queries and slow down responses.
+6. **Weak permission control:** the same entity may serve multiple roles while each role is only permitted to see a distinct subset of fields.
 
-Ví dụ, nếu **OrderEntity** chứa khách hàng, địa chỉ giao hàng, giao dịch thanh toán và ghi chú vận hành, serialize toàn bộ entity có thể làm lộ các quan hệ và trường mà trang danh sách đơn hàng không cần.
+For instance, if **OrderEntity** holds customer, shipping address, payment transactions, and operational notes, serializing the whole entity can expose relations and fields unneeded by an order list page.
 
-## 3. Dùng response DTO theo nguyên tắc allowlist
+## 3. Use Response DTOs Following the Allowlist Principle
 
-Một response DTO định nghĩa rõ những trường được phép gửi ra ngoài. Đây là cách tiếp cận **allowlist**: chỉ khai báo dữ liệu cần công khai, thay vì lấy toàn bộ entity rồi cố gắng loại bỏ từng trường nhạy cảm.
+A response DTO explicitly defines the fields permitted for outbound delivery. This is an **allowlist** approach: declare only data meant to be exposed rather than taking an entire entity and attempting to strip out sensitive fields one by one.
 
-Ví dụ, DTO hồ sơ công khai:
+Example public profile DTO:
 
 ~~~java
 public record UserProfileResponse(
@@ -65,7 +65,7 @@ public record UserProfileResponse(
 ) {}
 ~~~
 
-Controller hoặc mapper chuyển entity thành DTO:
+The Controller or mapper converts the entity to a DTO:
 
 ~~~java
 public UserProfileResponse toProfileResponse(UserEntity user) {
@@ -76,7 +76,7 @@ public UserProfileResponse toProfileResponse(UserEntity user) {
 }
 ~~~
 
-Endpoint trả DTO:
+The endpoint returns the DTO:
 
 ~~~java
 @RestController
@@ -98,27 +98,27 @@ public class UserController {
 }
 ~~~
 
-Serializer chỉ nhìn thấy hai trường trong **UserProfileResponse**. Khi entity được bổ sung **resetToken** hoặc **internalNote**, response không tự thay đổi. Hợp đồng đầu ra trở nên rõ ràng và ít bị ảnh hưởng bởi cấu trúc nội bộ.
+The serializer sees only the two fields on **UserProfileResponse**. If **resetToken** or **internalNote** is later added to the entity, the response does not automatically change. The output contract becomes explicit and resilient to internal structural edits.
 
-Với server-side MVC, cùng nguyên tắc áp dụng cho view model. Controller truyền một đối tượng chỉ có trường mà template cần; template không nhận entity đầy đủ rồi tự quyết định trường nào nên ẩn.
+In server-side MVC, the same principle applies to view models. The Controller passes an object containing only fields needed by the template; the template never receives the full entity and decides for itself which fields to hide.
 
-## 4. Tách hợp đồng đầu vào và đầu ra
+## 4. Separate Input and Output Contracts
 
-DTO nhận request và DTO trả response phục vụ hai mục đích khác nhau. Dùng chung một lớp cho cả hai hướng có thể khiến client gửi được những trường mà họ không nên điều khiển hoặc khiến response vô tình công khai trường nội bộ.
+DTOs receiving requests and DTOs returning responses serve distinct purposes. Sharing one class for both directions can let clients submit fields they must not control or cause responses to accidentally expose internal fields.
 
-Ví dụ, không nên nhận một **UserEntity** trực tiếp để cập nhật hồ sơ:
+For example, do not accept a **UserEntity** directly for profile updates:
 
 ~~~java
 @PutMapping("/{id}")
 public UserEntity update(
         @PathVariable long id,
         @RequestBody UserEntity user) {
-    // Rủi ro: client có thể gửi thêm trường không được phép thay đổi
+    // Risk: client can send extra fields they are not allowed to modify
     return userService.update(id, user);
 }
 ~~~
 
-Thay vào đó, định nghĩa request DTO chỉ có trường được phép sửa và response DTO chỉ có trường được phép xem:
+Instead, define a request DTO with only editable fields and a response DTO with only viewable fields:
 
 ~~~java
 public record UpdateProfileRequest(
@@ -131,7 +131,7 @@ public record UserProfileResponse(
 ) {}
 ~~~
 
-Controller chuyển request thành lệnh nghiệp vụ và chuyển kết quả thành response:
+The Controller translates the request into a business command and converts the result into a response:
 
 ~~~java
 @PutMapping("/{id}/profile")
@@ -146,30 +146,30 @@ public UserProfileResponse updateProfile(
 }
 ~~~
 
-Việc tách hai DTO giúp ngăn **mass assignment**: client không thể tự gửi thêm trường như **role**, **enabled**, **passwordHash** hoặc **accountBalance** rồi mong framework binding chúng vào entity. Use case vẫn phải kiểm tra quyền và quy tắc nghiệp vụ; DTO chỉ giới hạn hình dạng dữ liệu đầu vào.
+Separating the two DTOs prevents **mass assignment**: clients cannot inject extra fields such as **role**, **enabled**, **passwordHash**, or **accountBalance** hoping the framework binds them to the entity. The use case must still enforce permissions and business rules; DTOs simply constrain the input shape.
 
-## 5. Trả dữ liệu khác nhau theo mục đích và quyền truy cập
+## 5. Return Different Data by Purpose and Access Permission
 
-Không phải mọi người dùng đều được xem cùng một tập dữ liệu. Một nhân viên hỗ trợ có thể cần trạng thái xử lý và mã đơn; chủ đơn hàng có thể xem địa chỉ giao hàng; bộ phận tài chính có thể cần thông tin thanh toán theo quyền được cấp.
+Not every user is permitted to see the same dataset. A support agent may need processing status and order number; an order owner can view the shipping address; finance staff may need authorized payment details.
 
-Có thể thiết kế response theo use case hoặc vai trò:
+Responses can be designed by use case or role:
 
-| Response | Người nhận | Trường ví dụ |
+| Response | Recipient | Example Fields |
 | --- | --- | --- |
-| **OrderSummaryResponse** | Danh sách đơn hàng | Mã đơn, ngày tạo, trạng thái, tổng tiền |
-| **OrderDetailResponse** | Chủ đơn hàng | Dòng hàng, địa chỉ giao hàng được phép xem, tổng tiền |
-| **OrderSupportResponse** | Nhân viên hỗ trợ có quyền | Mã đơn, trạng thái xử lý, thông tin liên hệ cần thiết |
-| **OrderFinanceResponse** | Nhân viên tài chính có quyền | Tổng tiền, trạng thái thanh toán, mã giao dịch phù hợp |
+| **OrderSummaryResponse** | Order list | Order number, creation date, status, total amount |
+| **OrderDetailResponse** | Order owner | Line items, authorized shipping address, total amount |
+| **OrderSupportResponse** | Authorized support staff | Order number, processing status, necessary contact info |
+| **OrderFinanceResponse** | Authorized finance staff | Total amount, payment status, appropriate transaction IDs |
 
-Không nên dùng một DTO khổng lồ chứa mọi trường rồi chỉ dựa vào View để ẩn phần không cần. Nếu một trường không được phép gửi cho client, nó không nên xuất hiện trong response body của client đó.
+Do not use one giant DTO holding every field and rely on the View to hide unneeded parts. If a field is not permitted for a client, it must not appear in that client's response body.
 
-Quyền truy cập cần được kiểm tra trước khi tạo response. Ví dụ, chỉ kiểm tra người dùng đã đăng nhập là chưa đủ; ứng dụng còn phải xác nhận người đó có quyền xem đúng đơn hàng đang yêu cầu. Đây là kiểm tra quyền trên tài nguyên, giúp tránh lỗi truy cập đối tượng trực tiếp (IDOR).
+Access permissions must be verified before building the response. For example, checking only that a user is logged in is insufficient; the application must also verify the user is allowed to view the exact requested order. This is resource-level authorization, preventing insecure direct object reference (IDOR) vulnerabilities.
 
-## 6. Kiểm soát dữ liệu lồng nhau và quan hệ
+## 6. Controlling Nested Data and Relationships
 
-Response DTO có thể chứa DTO con, nhưng mỗi cấp cần được thiết kế có chủ đích. Không nên đặt entity làm trường con trong response DTO rồi kỳ vọng serializer tự biết giới hạn dữ liệu.
+A Response DTO can contain child DTOs, yet each level must be intentionally designed. Never place an entity as a child field inside a response DTO expecting the serializer to figure out data boundaries on its own.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record OrderSummaryResponse(
@@ -190,23 +190,23 @@ public record MoneyResponse(
 ) {}
 ~~~
 
-Ở đây, **OrderSummaryResponse** chứa các kiểu response đã kiểm soát. Nó không tham chiếu trực tiếp đến **OrderEntity**, **ProductEntity** hoặc đối tượng thanh toán nội bộ.
+Here, **OrderSummaryResponse** contains controlled response types. It does not directly reference **OrderEntity**, **ProductEntity**, or internal payment objects.
 
-Khi thiết kế dữ liệu lồng nhau, hãy xem xét:
+When designing nested data, evaluate:
 
-- Độ sâu của cấu trúc và số lượng phần tử có thể trả về.
-- Trường nào cần thiết ở mỗi cấp.
-- Có cần phân trang cho danh sách con hay không.
-- Có thể tạo vòng tham chiếu hoặc payload quá lớn hay không.
-- Người dùng có quyền xem từng tài nguyên liên quan hay không.
+- Structural depth and maximum number of elements returned.
+- Which fields are necessary at each level.
+- Whether sub-lists require pagination.
+- Whether serialization cycles or oversized payloads could occur.
+- Whether the user has permission to view each related resource.
 
-Một response gọn thường dễ bảo trì và tiết kiệm băng thông hơn. Nếu client cần dữ liệu chi tiết của một tài nguyên liên quan, có thể cung cấp endpoint riêng hoặc một projection được thiết kế rõ.
+Compact responses are easier to maintain and save bandwidth. If clients need detailed data for a related resource, provide a separate endpoint or a well-designed projection.
 
-## 7. Không tiết lộ chi tiết qua lỗi và metadata
+## 7. Do Not Leak Details Through Errors and Metadata
 
-Dữ liệu trả về bao gồm cả lỗi. Một exception có thể chứa tên bảng, đường dẫn file, câu truy vấn, giá trị đầu vào hoặc thông tin môi trường. Trả trực tiếp nội dung exception cho client có thể tiết lộ cách hệ thống hoạt động.
+Responses include error payloads. An exception can contain table names, file paths, query strings, input values, or environment info. Returning raw exception text to clients exposes how the system works internally.
 
-Thay vì:
+Instead of:
 
 ~~~java
 @ExceptionHandler(Exception.class)
@@ -216,7 +216,7 @@ public ResponseEntity<String> handle(Exception exception) {
 }
 ~~~
 
-Hãy trả một cấu trúc lỗi công khai, có mã ổn định và thông báo an toàn:
+Return a public error structure with a stable code and safe message:
 
 ~~~java
 public record ApiError(
@@ -228,10 +228,10 @@ public record ApiError(
 @ExceptionHandler(Exception.class)
 public ResponseEntity<ApiError> handleUnexpected(
         Exception exception) {
-    // Ghi exception đầy đủ vào log phía server với traceId phù hợp
+    // Log the full exception server-side with the matching traceId
     ApiError error = new ApiError(
             "INTERNAL_ERROR",
-            "Đã xảy ra lỗi. Vui lòng thử lại sau.",
+            "An error occurred. Please try again later.",
             currentTraceId()
     );
     return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
@@ -239,63 +239,63 @@ public ResponseEntity<ApiError> handleUnexpected(
 }
 ~~~
 
-Ví dụ trên chỉ minh họa cấu trúc; cách lấy trace ID và ghi log phụ thuộc vào hệ thống logging. Client nhận mã lỗi và thông báo đủ để xử lý. Nhóm vận hành dùng trace ID để tìm log có kiểm soát quyền truy cập.
+The example above illustrates only the structure; how trace IDs are obtained and logged depends on the logging setup. Clients receive an error code and message sufficient for handling. Operations teams use the trace ID to inspect access-controlled logs.
 
-Tránh trả các thông tin sau nếu không có lý do công khai rõ ràng:
+Avoid returning the following unless there is an explicit public justification:
 
-- Stack trace, tên package, tên class hoặc phiên bản thư viện.
-- SQL, cấu trúc bảng, tên máy chủ, địa chỉ mạng nội bộ.
-- Token, cookie, header xác thực hoặc dữ liệu phiên.
-- Nội dung exception thô hoặc dữ liệu đầu vào nhạy cảm.
-- Đường dẫn file tuyệt đối và cấu hình môi trường.
+- Stack traces, package names, class names, or library versions.
+- SQL, table schemas, hostnames, internal network addresses.
+- Tokens, cookies, authentication headers, or session data.
+- Raw exception details or sensitive input values.
+- Absolute file paths and environment configurations.
 
-Metadata cũng cần được xem xét. Ví dụ, số lượng bản ghi tổng, thông tin phân trang, mã nội bộ hoặc header debug có thể tiết lộ quy mô và cấu trúc hệ thống. Chỉ công khai những metadata mà hợp đồng yêu cầu.
+Metadata also requires scrutiny. For example, total record counts, pagination info, internal IDs, or debug headers can reveal system scale and structure. Expose only metadata required by the contract.
 
-## 8. Các annotation ẩn trường có đủ không?
+## 8. Are Field-Hiding Annotations Sufficient?
 
-Một số thư viện serialize hỗ trợ annotation như **@JsonIgnore** hoặc cấu hình view để loại trường khỏi JSON. Chúng có ích trong một số trường hợp, nhưng không nên là lớp bảo vệ duy nhất cho dữ liệu nhạy cảm.
+Some serialization libraries support annotations like **@JsonIgnore** or view configurations to exclude fields from JSON. They help in certain scenarios, but should not be the sole protection for sensitive data.
 
-| Cách làm | Lợi ích | Hạn chế cần lưu ý |
+| Approach | Benefit | Caveats to Watch |
 | --- | --- | --- |
-| Response DTO riêng | Allowlist rõ ràng, hợp đồng độc lập với entity | Cần mapper hoặc projection |
-| **@JsonIgnore** | Nhanh để loại một trường khỏi JSON | Có thể bị quên khi thêm endpoint hoặc dùng serializer khác |
-| Serialization view | Có thể chọn nhóm trường theo view | Cấu hình phức tạp hơn, dễ khó theo dõi khi nhiều vai trò |
-| Trả entity rồi xóa trường trước khi gửi | Có thể tái sử dụng trong mã ngắn hạn | Dễ bỏ sót trường mới và khó chứng minh dữ liệu nào được phép |
+| Dedicated Response DTO | Explicit allowlist, contract independent of entity | Requires mappers or projections |
+| **@JsonIgnore** | Quick way to omit a field from JSON | Easy to forget when adding endpoints or using another serializer |
+| Serialization views | Can select field groups per view | More complex setup, hard to track across many roles |
+| Return entity and strip fields before sending | Reusable in short-term code | Easy to miss new fields and hard to prove what is permitted |
 
-Với response công khai hoặc có dữ liệu nhạy cảm, DTO riêng thường dễ kiểm soát nhất. Nếu dùng annotation trên entity, cần kiểm thử response ở cấp endpoint và rà soát mọi đường serialize. Không xem việc một trường không xuất hiện trong một template là bằng chứng nó không bị gửi đi.
+For public responses or responses near sensitive data, dedicated DTOs are usually easiest to govern. If using annotations on entities, test responses at the endpoint level and audit every serialization path. Never treat a field's absence from one template as proof it is not being transmitted.
 
-## 9. Hợp đồng response ổn định khi Model thay đổi
+## 9. Stable Response Contracts When the Model Changes
 
-Hợp đồng dữ liệu là một phần của giao diện mà client phụ thuộc. Nếu response phản chiếu trực tiếp entity, thay đổi nội bộ có thể trở thành thay đổi API ngoài ý muốn.
+A data contract is part of the interface clients depend on. If responses mirror entities directly, internal edits turn into accidental API changes.
 
-Ví dụ, entity ban đầu có trường **name**. Sau này nhóm phát triển đổi thành **displayName** hoặc tách thành **firstName** và **lastName**. Nếu response dùng DTO, mapper có thể tiếp tục cung cấp trường **displayName** cho client. Nếu serialize entity trực tiếp, cấu trúc JSON có thể thay đổi theo refactor nội bộ.
+For instance, an entity initially has a **name** field. Later the team renames it to **displayName** or splits it into **firstName** and **lastName**. If the response uses a DTO, the mapper can keep supplying **displayName** to clients. If the entity is serialized directly, JSON structure shifts with internal refactoring.
 
-Một số nguyên tắc để giữ hợp đồng ổn định:
+Guidelines for keeping contracts stable:
 
-- Đặt tên trường theo ngôn ngữ của client và mục đích sử dụng, không theo tên cột cơ sở dữ liệu.
-- Chỉ thêm trường mới khi nó có ý nghĩa và không phá vỡ client hiện tại.
-- Không đổi kiểu dữ liệu hoặc ý nghĩa của trường một cách âm thầm.
-- Khi cần thay đổi không tương thích, dùng versioning hoặc kế hoạch chuyển đổi có thời hạn.
-- Quy định rõ giá trị có thể null, trường tùy chọn, định dạng ngày giờ và đơn vị đo.
-- Tránh đưa enum nội bộ chưa ổn định ra ngoài nếu tên hoặc ý nghĩa của enum có thể thay đổi.
+- Name fields in client and domain-purpose terms rather than database column names.
+- Add new fields only when meaningful and non-breaking for existing clients.
+- Never silently change field types or meanings.
+- When breaking changes are necessary, use versioning or a time-boxed transition plan.
+- Explicitly document nullability, optional fields, date-time formats, and measurement units.
+- Avoid exposing unstable internal enums if their names or meanings may change.
 
-Ví dụ, response nên ghi rõ tiền tệ thay vì chỉ gửi một số tiền không có đơn vị. Ngày giờ nên có định dạng và múi giờ xác định. Những chi tiết này giúp client hiểu dữ liệu mà không phải suy đoán.
+For example, responses should explicitly carry currency rather than sending a unitless number. Dates and times should have defined formats and time zones. Such details let clients interpret data without guessing.
 
-## 10. Kiểm thử để phát hiện rò rỉ
+## 10. Testing to Catch Leakage
 
-Kiểm thử response nên xác minh cả những trường bắt buộc phải có và những trường tuyệt đối không được xuất hiện. Chỉ kiểm tra status 200 hoặc kiểm tra template render thành công là chưa đủ.
+Response tests should assert both required fields that must be present and sensitive fields that must never appear. Checking only status 200 or successful template rendering is not enough.
 
-Một số tình huống nên có:
+Scenarios to cover:
 
-- Hồ sơ công khai chỉ chứa tên hiển thị và email được phép công khai.
-- Response không chứa password hash, reset token, internal note hoặc role nội bộ nếu client không được phép xem.
-- Người dùng không thể lấy response của tài nguyên thuộc người khác bằng cách thay ID.
-- DTO lồng nhau không kéo theo entity hoặc quan hệ ngoài dự kiến.
-- Lỗi 500 không chứa stack trace, SQL hoặc thông tin môi trường.
-- Thêm trường mới vào entity không tự động làm response công khai thay đổi.
-- Response của từng vai trò chỉ chứa dữ liệu mà vai trò đó được phép nhận.
+- Public profiles include only display name and authorized public email.
+- Responses exclude password hash, reset token, internal notes, or internal roles if the client lacks permission to view them.
+- Users cannot retrieve another user's resource response by swapping IDs.
+- Nested DTOs do not pull in entities or unintended relationships.
+- 500 errors contain no stack traces, SQL, or environment info.
+- Adding a new field to an entity does not automatically alter public responses.
+- Role-specific responses contain only data authorized for that role.
 
-Ví dụ kiểm thử JSON với Spring MockMvc:
+JSON testing example with Spring MockMvc:
 
 ~~~java
 @WebMvcTest(UserController.class)
@@ -325,24 +325,24 @@ class UserControllerTest {
 }
 ~~~
 
-Đây là ví dụ minh họa; cần điều chỉnh kiểu trả về, route và cấu hình mock theo ứng dụng. Có thể bổ sung kiểm thử contract để xác nhận nhiều endpoint hoặc phiên bản API vẫn tuân thủ cấu trúc response đã công bố.
+This is an illustrative example; adjust return types, routes, and mock setup to match your application. Add contract tests to confirm multiple endpoints or API versions adhere to published response schemas.
 
-## 11. Quy trình thiết kế response an toàn
+## 11. Safe Response Design Process
 
-Khi xây dựng endpoint hoặc View mới, hãy thực hiện theo trình tự:
+When building a new endpoint or View, follow this sequence:
 
-1. Xác định ai sẽ nhận response và mục đích sử dụng dữ liệu.
-2. Liệt kê trường cần thiết để hoàn thành chức năng.
-3. Phân loại trường công khai, trường chỉ dành cho vai trò cụ thể và trường nội bộ không được gửi ra.
-4. Tạo response DTO hoặc view model theo allowlist.
-5. Chuyển dữ liệu từ Model sang DTO qua mapper hoặc projection có kiểm soát.
-6. Kiểm tra quyền truy cập trên tài nguyên trước khi lấy và trả dữ liệu.
-7. Dùng cấu trúc lỗi công khai, giữ chi tiết kỹ thuật trong log phía server.
-8. Kiểm thử payload thực tế, bao gồm trường bị cấm và dữ liệu lồng nhau.
-9. Xem xét tác động tương thích khi hợp đồng thay đổi.
+1. Identify who will receive the response and how the data will be used.
+2. List the fields required to fulfill the feature.
+3. Classify public fields, role-restricted fields, and internal fields that must never be sent out.
+4. Create an allowlisted response DTO or view model.
+5. Transform Model data into the DTO via a controlled mapper or projection.
+6. Verify resource access permissions before fetching and returning data.
+7. Use a public error structure, keeping technical details in server-side logs.
+8. Test actual payloads, including forbidden fields and nested data.
+9. Assess compatibility impact whenever contracts change.
 
-Với một trang chi tiết đơn hàng, có thể bắt đầu từ câu hỏi: người mua cần thấy gì để theo dõi đơn? Từ đó tạo **OrderDetailResponse** gồm mã đơn, trạng thái, dòng hàng và tổng tiền. Ghi chú vận hành, cờ chống gian lận và mã tích hợp nội bộ không thuộc hợp đồng của người mua. Một màn hình hỗ trợ nội bộ có thể cần thêm một số trường, nhưng phải dùng response riêng và kiểm tra quyền tương ứng.
+For an order detail page, start by asking: what does a buyer need to see to track their order? From there, build **OrderDetailResponse** containing order number, status, line items, and total amount. Operational notes, fraud flags, and internal integration IDs do not belong in the buyer's contract. An internal support screen may need additional fields, yet must use a dedicated response and enforce matching permissions.
 
-## Kết luận
+## Conclusion
 
-Response là hợp đồng công khai giữa ứng dụng và client. Để ngăn rò rỉ chi tiết nội bộ, hãy dùng response DTO hoặc view model theo allowlist, tách DTO đầu vào khỏi đầu ra, kiểm soát dữ liệu lồng nhau, xác minh quyền truy cập và ánh xạ lỗi thành thông báo an toàn. Kiểm thử payload thực tế giúp phát hiện trường ngoài ý muốn và giữ cho thay đổi ở Model không âm thầm làm lộ dữ liệu hoặc phá vỡ hợp đồng của ứng dụng MVC.
+Responses are a public contract between the application and its clients. To prevent internal detail leakage, use allowlisted response DTOs or view models, separate input DTOs from output DTOs, control nested data, verify access permissions, and map errors into safe messages. Testing actual payloads catches unintended fields and keeps Model changes from silently exposing data or breaking MVC application contracts.

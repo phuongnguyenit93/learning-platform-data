@@ -1,55 +1,55 @@
-# Search After kết hợp Point In Time để phân trang nhất quán
+# Search After combined with Point In Time for consistent pagination
 
-## 1. Vì sao phân trang tìm kiếm cần một góc nhìn nhất quán?
+## 1. Why does search pagination need a consistent view?
 
-Trong chương **Kết quả và phân trang** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`, chúng ta cần lấy kết quả theo từng trang để hiển thị trên giao diện, xuất dữ liệu hoặc xử lý theo lô. Elasticsearch hỗ trợ nhiều cách phân trang, nhưng dữ liệu có thể thay đổi trong lúc người dùng đi từ trang đầu đến trang sau.
+In the **Search Results and Pagination** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module, we need to fetch results page by page to display in a UI, export data, or process in batches. Elasticsearch supports multiple pagination approaches, yet data can change while a user navigates from the first page to subsequent pages.
 
-Hãy hình dung một trang danh sách sản phẩm được sắp xếp theo ngày cập nhật:
+Imagine a product listing page sorted by update date:
 
-1. Người dùng mở trang đầu và nhận 20 sản phẩm.
-2. Một sản phẩm mới được index, hoặc một sản phẩm hiện có được cập nhật ngày.
-3. Người dùng bấm sang trang tiếp theo.
-4. Nếu mỗi request nhìn vào trạng thái index mới nhất, vị trí các document có thể dịch chuyển.
+1. A user opens the first page and receives 20 products.
+2. A new product is indexed, or an existing product's date is updated.
+3. The user clicks to the next page.
+4. If each request looks at the latest index state, document positions can shift.
 
-Kết quả có thể xuất hiện trùng ở hai trang hoặc bị bỏ qua. Vấn đề này đặc biệt rõ khi phân trang sâu, sắp xếp theo field thường xuyên thay đổi hoặc dữ liệu được ingest liên tục.
+Results can appear duplicated across two pages or get skipped. This issue is especially noticeable during deep pagination, when sorting by frequently changing fields, or while data is continuously ingested.
 
-Hai tính năng phối hợp để giải quyết vấn đề:
+Two features work together to solve this problem:
 
-- **Search After:** dùng các giá trị sort của hit cuối trang trước làm con trỏ để lấy trang tiếp theo.
-- **Point In Time (PIT):** giữ một góc nhìn ổn định của index tại thời điểm mở PIT trong suốt quá trình phân trang.
+- **Search After:** uses the sort values of the previous page's last hit as a cursor to fetch the next page.
+- **Point In Time (PIT):** holds a stable view of the index at the moment PIT was opened throughout the pagination process.
 
-Kết hợp **PIT + Search After** cho phép đi qua một tập kết quả lớn theo thứ tự ổn định, ngay cả khi index tiếp tục nhận cập nhật trong lúc người dùng đang xem các trang.
+Combining **PIT + Search After** allows traversing a large result set in a stable order, even while the index continues receiving updates as the user browses pages.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích hạn chế của phân trang sâu bằng `from/size`.
-2. Phân biệt vai trò của Search After và Point In Time.
-3. Mở PIT, gửi search request đầu tiên và lấy sort values.
-4. Dùng `search_after` để tiếp tục từ hit cuối trang trước.
-5. Dùng PIT ID mới nhất và quản lý `keep_alive` đúng cách.
-6. Hiểu tie-breaker `_shard_doc` và thứ tự sort ổn định.
-7. Xử lý refresh, cập nhật dữ liệu, timeout, shard failure và PIT hết hạn.
-8. Đóng PIT để giải phóng tài nguyên.
-9. Thiết kế cursor token an toàn cho API phân trang.
-10. Tích hợp luồng PIT/Search After trong Java hoặc Spring Data Elasticsearch.
+1. Explain the limitations of deep pagination with `from/size`.
+2. Distinguish the roles of Search After and Point In Time.
+3. Open a PIT, send the first search request, and extract sort values.
+4. Use `search_after` to resume from the last hit of the previous page.
+5. Use the latest PIT ID and manage `keep_alive` properly.
+6. Understand the `_shard_doc` tie-breaker and stable sort ordering.
+7. Handle refreshes, data updates, timeouts, shard failures, and PIT expiration.
+8. Close PIT to release resources.
+9. Design secure cursor tokens for paginated APIs.
+10. Integrate the PIT/Search After flow in Java or Spring Data Elasticsearch.
 
-## 2. Ba cách phân trang thường gặp
+## 2. Three common pagination approaches
 
-Elasticsearch có ba cơ chế thường được nhắc tới:
+Elasticsearch has three commonly mentioned mechanisms:
 
-| Cơ chế | Cách hoạt động | Trường hợp phù hợp |
+| Mechanism | How it works | Suitable cases |
 | --- | --- | --- |
-| `from/size` | Bỏ qua `from` hit đầu và trả `size` hit tiếp theo | Trang đầu và phân trang nông |
-| `search_after` | Tiếp tục sau giá trị sort của hit cuối trang trước | Phân trang sâu theo cursor |
-| `scroll` | Giữ scroll context và trả từng batch theo scroll ID | Quét/xuất dữ liệu khối lượng lớn theo luồng |
+| `from/size` | Skips the first `from` hits and returns the next `size` hits | First pages and shallow pagination |
+| `search_after` | Continues after the sort values of the previous page's last hit | Cursor-based deep pagination |
+| `scroll` | Holds a scroll context and returns batches via scroll ID | High-volume sequential data scanning/exporting |
 
-Search After có thể dùng độc lập, nhưng nếu index thay đổi giữa các request thì kết quả có thể dịch chuyển. PIT bổ sung snapshot view để giữ dữ liệu ổn định.
+Search After can be used standalone, but if the index changes between requests, results can shift. PIT adds a snapshot view to keep data stable.
 
-### 2.1. from/size: đơn giản nhưng không phù hợp cho trang rất sâu
+### 2.1. from/size: simple but unsuitable for very deep pages
 
-Ví dụ lấy trang thứ 101, mỗi trang 20 document:
+Example fetching page 101, 20 documents per page:
 
 ```http
 POST /products/_search
@@ -67,13 +67,13 @@ POST /products/_search
 }
 ```
 
-Để trả 20 hit bắt đầu từ vị trí 2000, các shard và coordinator phải xử lý nhiều hit trước vị trí đó. Chi phí tăng theo độ sâu trang.
+To return 20 hits starting at position 2000, shards and the coordinator must process many hits before that position. Cost scales with page depth.
 
-Elasticsearch thường giới hạn tổng `from + size` bằng `index.max_result_window` (mặc định phổ biến là 10.000). Không nên tăng giới hạn vô hạn chỉ để cho phép người dùng nhảy tới trang rất sâu.
+Elasticsearch usually caps `from + size` via `index.max_result_window` (commonly defaulting to 10,000). Do not raise this limit arbitrarily just to let users jump to very deep pages.
 
-### 2.2. Search After: đi tiếp từ một vị trí sort
+### 2.2. Search After: continuing from a sort position
 
-Search After không yêu cầu bỏ qua hàng nghìn hit. Client gửi các giá trị sort của hit cuối trang trước:
+Search After does not require skipping thousands of hits. The client sends the sort values of the previous page's last hit:
 
 ```json
 {
@@ -96,81 +96,81 @@ Search After không yêu cầu bỏ qua hàng nghìn hit. Client gửi các giá
 }
 ```
 
-Giá trị `search_after` phải lấy từ mảng `sort` của hit cuối trang trước, theo đúng thứ tự sort. Không tự dựng lại từ `_source` vì định dạng, độ chính xác hoặc kiểu dữ liệu có thể khác.
+`search_after` values must come from the `sort` array of the previous page's last hit, in the exact sort order. Do not reconstruct them from `_source` because formatting, precision, or data types may differ.
 
-### 2.3. PIT: giữ góc nhìn index ổn định
+### 2.3. PIT: holding a stable index view
 
-PIT giữ một view của các shard tại thời điểm mở PIT. Các request tiếp theo dùng PIT ID để tiếp tục tìm trên view đó.
+PIT holds a view of the shards at the moment the PIT is opened. Subsequent requests use the PIT ID to continue searching against that view.
 
-PIT không sao chép toàn bộ dữ liệu thành một bản index mới. Nó giữ các segment cần thiết để view cũ còn đọc được trong thời gian PIT tồn tại.
+PIT does not copy all data into a new index. It retains the segments needed so the old view remains readable while the PIT exists.
 
-### 2.4. Kết hợp hai cơ chế
+### 2.4. Combining the two mechanisms
 
-`search_after` lưu vị trí tiếp tục; PIT giữ tập dữ liệu mà vị trí đó đang tham chiếu.
+`search_after` tracks the continuation position; PIT preserves the dataset that position references.
 
 ```mermaid
 flowchart TD
-    A["Mở PIT trên index/alias"] --> B["Search trang đầu"]
-    B --> C["Nhận hits và sort values"]
-    C --> D{"Còn hit tiếp theo?"}
-    D -- "Có" --> E["Gửi search_after của hit cuối"]
-    E --> F["Dùng PIT ID mới nhất"]
-    F --> G["Nhận trang tiếp theo"]
+    A["Open PIT on index/alias"] --> B["Search first page"]
+    B --> C["Receive hits and sort values"]
+    C --> D{"More hits?"}
+    D -- "Yes" --> E["Send last hit's search_after"]
+    E --> F["Use latest PIT ID"]
+    F --> G["Receive next page"]
     G --> C
-    D -- "Không" --> H["Đóng PIT"]
+    D -- "No" --> H["Close PIT"]
 ```
 
-Đây là mô hình cursor pagination. Client không yêu cầu trang số 50 trực tiếp; nó đi tuần tự từ cursor của trang trước.
+This is the cursor pagination model. The client does not request page 50 directly; it advances sequentially from the previous page's cursor.
 
-## 3. Point In Time giữ dữ liệu như thế nào?
+## 3. How does Point In Time preserve data?
 
-Khi mở PIT, Elasticsearch tạo một góc nhìn nhất quán trên các shard thuộc index, alias hoặc target được chỉ định. Các thao tác ghi sau đó vẫn có thể diễn ra bình thường, nhưng search request dùng PIT tiếp tục nhìn vào trạng thái dữ liệu tại thời điểm PIT được mở.
+When opening a PIT, Elasticsearch creates a consistent view across the shards of the specified index, alias, or target. Subsequent write operations can proceed normally, while search requests using the PIT keep seeing the data state at the time the PIT was opened.
 
-Ví dụ:
+For example:
 
-- 10:00:00 mở PIT.
-- 10:00:05 thêm sản phẩm mới.
-- 10:00:10 cập nhật giá một sản phẩm.
-- 10:00:15 người dùng tải trang tiếp theo bằng PIT đã mở lúc 10:00:00.
+- 10:00:00 open PIT.
+- 10:00:05 add a new product.
+- 10:00:10 update a product's price.
+- 10:00:15 user loads the next page using the PIT opened at 10:00:00.
 
-Các request dùng PIT vẫn nhìn vào view lúc 10:00:00. Sản phẩm thêm sau thời điểm đó không xuất hiện trong phiên phân trang; giá mới cũng chưa thay thế giá nhìn thấy qua PIT cũ.
+Requests using the PIT still see the 10:00:00 view. Products added after that time do not appear in the pagination session; new prices do not overwrite prices seen through the old PIT.
 
-### 3.1. PIT không khóa index
+### 3.1. PIT does not lock the index
 
-PIT không chặn ingest, update hay delete. Nó cho phép các thao tác đó tiếp tục trong khi giữ các segment cũ cần thiết cho view đã mở.
+PIT does not block ingests, updates, or deletes. It allows those operations to continue while retaining the older segments needed for the opened view.
 
-Điều này có nghĩa:
+This means:
 
-- Ứng dụng khác vẫn có thể ghi document.
-- Các request search không dùng PIT vẫn nhìn theo trạng thái refresh hiện tại.
-- Request dùng PIT tiếp tục nhìn theo view đã mở.
-- Khi PIT được đóng hoặc hết hạn, Elasticsearch có thể giải phóng các tài nguyên liên quan khi không còn tham chiếu khác.
+- Other applications can still write documents.
+- Search requests not using PIT continue seeing the current refreshed state.
+- Requests using PIT continue seeing the opened view.
+- When PIT is closed or expires, Elasticsearch can release the related resources once no other references remain.
 
-### 3.2. PIT không phải snapshot backup
+### 3.2. PIT is not a backup snapshot
 
-PIT phục vụ search consistency trong thời gian ngắn. Nó không phải snapshot lưu trữ, không thay thế snapshot repository, backup hoặc quy trình disaster recovery.
+PIT serves short-lived search consistency. It is not a storage snapshot and does not replace snapshot repositories, backups, or disaster recovery workflows.
 
-PIT có vòng đời giới hạn và phụ thuộc trạng thái cluster, shard và segment. Không dùng PIT để giữ dữ liệu qua nhiều giờ/ngày như một bản sao lưu.
+PIT has a bounded lifecycle and depends on cluster, shard, and segment state. Do not use PIT to retain data across hours or days as a backup copy.
 
-### 3.3. PIT chỉ ổn định dữ liệu Elasticsearch trong view đó
+### 3.3. PIT stabilizes only Elasticsearch data within that view
 
-Nếu ứng dụng kết hợp kết quả Elasticsearch với dữ liệu từ database hoặc service khác, PIT không tạo transaction nhất quán xuyên các hệ thống. Muốn dữ liệu kết hợp đồng bộ, cần cơ chế versioning hoặc snapshot ở tầng ứng dụng.
+If an application combines Elasticsearch results with data from a database or another service, PIT does not create a consistent transaction across systems. Synchronized combined data requires versioning or snapshots at the application layer.
 
-## 4. Mở PIT
+## 4. Opening a PIT
 
-Mở PIT trên một index:
+Open a PIT on an index:
 
 ```http
 POST /products/_pit?keep_alive=2m
 ```
 
-Hoặc mở trên alias tìm kiếm:
+Or open on a search alias:
 
 ```http
 POST /products-read/_pit?keep_alive=2m
 ```
 
-Response có dạng:
+The response has the form:
 
 ```json
 {
@@ -178,46 +178,46 @@ Response có dạng:
 }
 ```
 
-Trường `id` là PIT ID. Client cần lưu nó để đưa vào các search request tiếp theo.
+The `id` field is the PIT ID. The client must store it to pass into subsequent search requests.
 
-### 4.1. keep_alive có nghĩa gì?
+### 4.1. What does keep_alive mean?
 
-`keep_alive` là khoảng thời gian PIT được giữ sống kể từ khi tạo hoặc gia hạn. Mỗi search request có thể gửi một `keep_alive` mới để gia hạn PIT.
+`keep_alive` is how long the PIT stays alive from creation or extension. Each search request can send a new `keep_alive` to extend the PIT.
 
-Ví dụ:
+For example:
 
-- Mở PIT với `keep_alive=2m`.
-- Người dùng tải trang đầu.
-- Trong vòng hai phút, request trang tiếp theo gửi `keep_alive=2m`.
-- PIT được gia hạn cho khoảng chờ tiếp theo.
+- Open PIT with `keep_alive=2m`.
+- User loads the first page.
+- Within two minutes, the next page request sends `keep_alive=2m`.
+- PIT is extended for the next waiting interval.
 
-Không cần đặt keep_alive bằng tổng thời gian dự kiến của toàn bộ phiên phân trang. Hãy đặt đủ dài để người dùng xử lý trang hiện tại và gửi request kế tiếp.
+You do not need to set `keep_alive` to the expected total duration of the entire pagination session. Set it long enough for the user to process the current page and send the next request.
 
-### 4.2. Chọn thời gian hợp lý
+### 4.2. Choosing a reasonable duration
 
-- Quá ngắn: PIT có thể hết hạn khi người dùng đọc trang hoặc ứng dụng xử lý kết quả.
-- Quá dài: segment cũ và tài nguyên liên quan bị giữ lâu hơn cần thiết.
-- Có nhiều người dùng mở PIT cùng lúc: tổng tài nguyên bị giữ có thể tăng đáng kể.
+- Too short: PIT may expire while the user reads the page or the app processes results.
+- Too long: old segments and associated resources are retained longer than needed.
+- Many users opening PITs concurrently: total retained resources can grow substantially.
 
-Cluster có giới hạn keep-alive tối đa qua setting `search.max_keep_alive`. Nếu giá trị yêu cầu vượt giới hạn, request có thể bị từ chối.
+The cluster enforces a maximum keep-alive via `search.max_keep_alive`. If the requested value exceeds the limit, the request can be rejected.
 
-### 4.3. Mở PIT trên nhiều index
+### 4.3. Opening a PIT across multiple indices
 
-Có thể mở PIT trên alias hoặc nhiều index tương thích. Ví dụ:
+You can open a PIT on an alias or multiple compatible indices. Example:
 
 ```http
 POST /products-2025,products-2026/_pit?keep_alive=2m
 ```
 
-Các index được chọn tại thời điểm mở PIT. Nếu tìm qua nhiều index, hãy bảo đảm field sort có mapping tương thích giữa chúng; ví dụ `created_at` đều là date và `product_id` đều là keyword.
+The target indices are resolved at the time PIT is opened. When searching across multiple indices, ensure sort fields have compatible mappings across them; for example, `created_at` is `date` everywhere and `product_id` is `keyword` everywhere.
 
-PIT không tự giải quyết khác biệt mapping hoặc analyzer giữa các index.
+PIT does not automatically resolve mapping or analyzer differences across indices.
 
-## 5. Search request đầu tiên với PIT
+## 5. First search request with PIT
 
-Sau khi mở PIT, gửi Search API request tới `/_search`. Không đặt index trong path của request này vì phạm vi index đã được xác định khi mở PIT.
+After opening PIT, send Search API requests to `/_search`. Do not include an index in this request's path because the index scope was fixed when opening the PIT.
 
-Ví dụ:
+Example:
 
 ```http
 POST /_search
@@ -256,21 +256,21 @@ POST /_search
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `size: 2` yêu cầu tối đa hai hit.
-- `pit.id` là ID nhận từ Open PIT API.
-- `pit.keep_alive` gia hạn PIT trong thời gian chờ trang tiếp theo.
-- `query` là điều kiện tìm kiếm.
-- `sort` xác định thứ tự kết quả.
-- `_source` giới hạn field cần trả về.
-- `track_total_hits: false` tránh yêu cầu đếm chính xác toàn bộ hit khi giao diện không cần tổng số.
+- `size: 2` requests up to two hits.
+- `pit.id` is the ID received from the Open PIT API.
+- `pit.keep_alive` extends the PIT while waiting for the next page.
+- `query` is the search condition.
+- `sort` defines result ordering.
+- `_source` restricts the returned fields.
+- `track_total_hits: false` avoids counting every hit accurately when the UI does not need a total count.
 
-### 5.1. Không gửi index, routing hoặc preference trong search request dùng PIT
+### 5.1. Do not send index, routing, or preference in PIT search requests
 
-Khi PIT đã được mở, Search API request sử dụng PIT không được chỉ định lại index trong path. Các tùy chọn như routing và preference cần được quyết định khi mở PIT nếu use case cần chúng.
+Once PIT is opened, Search API requests using PIT must not re-specify indices in the path. Options such as `routing` and `preference` should be decided when opening the PIT if the use case requires them.
 
-Ví dụ đúng:
+Correct example:
 
 ```http
 POST /_search
@@ -285,21 +285,21 @@ POST /_search
 }
 ```
 
-Tránh gửi `POST /products/_search` kèm PIT hoặc thay routing tùy ý giữa các trang. Phạm vi search phải giữ nhất quán với PIT đã mở.
+Avoid sending `POST /products/_search` with a PIT or arbitrarily changing routing between pages. The search scope must stay consistent with the opened PIT.
 
-### 5.2. Giữ query và sort giống nhau giữa các trang
+### 5.2. Keep query and sort identical across pages
 
-Mỗi request tiếp theo phải dùng cùng query, filter, sort và các tùy chọn ảnh hưởng tập kết quả. Chỉ thay:
+Every subsequent request must use the same query, filters, sort, and options affecting the result set. Change only:
 
-- PIT ID bằng ID mới nhất nếu response trả về ID mới.
-- `search_after` bằng sort values của hit cuối trang hiện tại.
-- `keep_alive` nếu muốn gia hạn.
+- PIT ID to the latest ID if the response returned a new ID.
+- `search_after` to the sort values of the current page's last hit.
+- `keep_alive` if extending.
 
-Nếu thay query hoặc sort giữa chừng, cursor cũ không còn đại diện cho cùng một thứ tự kết quả.
+If you alter the query or sort midway, the old cursor no longer represents the same result ordering.
 
-## 6. Đọc sort values từ response
+## 6. Reading sort values from the response
 
-Một response search có thể có dạng rút gọn:
+A search response may have the abbreviated form:
 
 ```json
 {
@@ -350,22 +350,22 @@ Một response search có thể có dạng rút gọn:
 }
 ```
 
-Các giá trị ngày, mã và số trong ví dụ chỉ minh họa cấu trúc response. Khi triển khai, hãy dùng giá trị thực do cluster trả về.
+Dates, codes, and numbers in the example illustrate response structure only. In implementation, use the actual values returned by your cluster.
 
-Có hai phần quan trọng:
+There are two important parts:
 
-- `pit_id`: PIT ID mới nhất được trả về trong response.
-- `hits.hits[last].sort`: mảng sort values của hit cuối trang, dùng làm cursor cho trang tiếp theo.
+- `pit_id`: the latest PIT ID returned in the response.
+- `hits.hits[last].sort`: the `sort` values array of the page's last hit, used as the cursor for the next page.
 
-Không lấy `_id` hoặc field trong `_source` rồi tự thay cho mảng `sort`. Mảng sort có thể chứa giá trị tie-breaker nội bộ mà source không có.
+Do not take `_id` or fields from `_source` and substitute them for the `sort` array. The `sort` array may contain internal tie-breaker values absent from `_source`.
 
-## 7. _shard_doc và tie-breaker ổn định
+## 7. _shard_doc and stable tie-breakers
 
-Nếu nhiều document có cùng `created_at` và `product_id`, chỉ sort theo hai field đó có thể chưa xác định được thứ tự duy nhất. Một thứ tự không duy nhất có thể khiến cursor khó tiếp tục chính xác.
+If multiple documents share the same `created_at` and `product_id`, sorting solely by those two fields may not determine a unique order. A non-unique order makes it difficult for a cursor to resume accurately.
 
-Khi dùng PIT, Elasticsearch tự thêm `_shard_doc` làm tie-breaker cho sort. Giá trị này kết hợp thông tin shard trong PIT với Lucene document ID để tạo thứ tự duy nhất trong phạm vi PIT.
+When using PIT, Elasticsearch automatically appends `_shard_doc` as a sort tie-breaker. This value combines shard information within the PIT with the Lucene document ID to establish a unique order within the PIT scope.
 
-Trong response, sort array có thể chứa thêm giá trị `_shard_doc` ở cuối:
+In the response, the `sort` array can contain an extra `_shard_doc` value at the end:
 
 ```json
 "sort": [
@@ -375,25 +375,25 @@ Trong response, sort array có thể chứa thêm giá trị `_shard_doc` ở cu
 ]
 ```
 
-Vì vậy, khi xây `search_after`, hãy sao chép **toàn bộ mảng sort** từ hit cuối trang trước, kể cả giá trị cuối cùng.
+Therefore, when constructing `search_after`, copy the **entire `sort` array** from the previous page's last hit, including the final value.
 
-### 7.1. Có cần tự thêm _shard_doc vào sort không?
+### 7.1. Do you need to add _shard_doc to sort manually?
 
-Với PIT, Elasticsearch tự thêm tie-breaker `_shard_doc`. Bạn không cần tự thêm nó chỉ để tạo thứ tự duy nhất.
+With PIT, Elasticsearch automatically adds the `_shard_doc` tie-breaker. You do not need to add it yourself just to obtain a unique ordering.
 
-Nếu muốn quét toàn bộ document mà không quan tâm thứ tự nghiệp vụ, có thể sort trực tiếp theo `_shard_doc`. Đây là cách phù hợp cho một số tác vụ scan vì nó tránh phải tính relevance score và có thể tối ưu việc đi qua document.
+If you want to scan all documents without caring about business ordering, you can sort directly by `_shard_doc`. This is suitable for certain scan jobs because it avoids computing relevance scores and optimizes document traversal.
 
-### 7.2. Search After không có PIT cần tie-breaker riêng
+### 7.2. Search After without PIT needs an explicit tie-breaker
 
-Nếu dùng `search_after` mà không có PIT, hãy khai báo sort có một field cuối cùng duy nhất và ổn định trên toàn bộ tập index được tìm kiếm, ví dụ `product_uid` kiểu keyword.
+If using `search_after` without PIT, declare a sort ending with a unique, stable field across all searched indices, such as a keyword `product_uid`.
 
-Không nên mặc định sort trực tiếp theo `_id`; field này không được thiết kế như một field doc values thông thường để sort. Nếu cần dùng ID nghiệp vụ làm tie-breaker, hãy index nó vào một field keyword có doc values.
+Do not sort directly by `_id` by default; it is not designed as a standard doc-values field for sorting. If you need a business ID as a tie-breaker, index it into a keyword field with doc values.
 
-PIT giải quyết tie-breaker bằng `_shard_doc` nội bộ trong view của nó.
+PIT solves tie-breaking internally via `_shard_doc` within its view.
 
-## 8. Gửi trang tiếp theo bằng search_after
+## 8. Sending the next page with search_after
 
-Giả sử hit cuối trang đầu có sort array:
+Suppose the last hit on page 1 had the `sort` array:
 
 ```json
 [
@@ -403,7 +403,7 @@ Giả sử hit cuối trang đầu có sort array:
 ]
 ```
 
-Request trang tiếp theo:
+Next page request:
 
 ```http
 POST /_search
@@ -447,29 +447,29 @@ POST /_search
 }
 ```
 
-Điểm cần giữ nguyên:
+Things to keep identical:
 
-1. Dùng PIT ID mới nhất từ response trước.
-2. Giữ nguyên query.
-3. Giữ nguyên sort.
-4. Đặt `search_after` bằng toàn bộ sort array của hit cuối trang trước.
-5. Giữ nguyên các tùy chọn cần thiết như source filtering và page size.
+1. Use the latest PIT ID from the previous response.
+2. Keep the query identical.
+3. Keep the sort identical.
+4. Set `search_after` to the entire `sort` array of the previous page's last hit.
+5. Keep necessary options such as source filtering and page size identical.
 
-### 8.1. Không tự sửa kiểu dữ liệu sort value
+### 8.1. Do not alter sort value data types
 
-Nếu sort value là số nguyên, giữ nguyên kiểu number. Nếu là chuỗi ngày, giữ nguyên đúng chuỗi response. Không đổi số lớn thành floating-point có thể mất độ chính xác, không format lại ngày theo timezone khác và không bỏ giá trị cuối của `_shard_doc`.
+If a sort value is an integer, keep it as a number type. If it is a date string, keep the exact response string. Do not convert large integers to floating-point numbers that can lose precision, do not reformat dates to a different timezone, and do not strip the trailing `_shard_doc` value.
 
-### 8.2. Không dùng from cùng search_after
+### 8.2. Do not use from together with search_after
 
-`search_after` là vị trí tiếp tục theo sort. Không kết hợp nó với `from` để cố nhảy tới trang sâu. Với cursor pagination, bỏ `from` và gửi cursor đúng từ trang trước.
+`search_after` is a continuation position along the sort order. Do not combine it with `from` to try jumping to deep pages. For cursor pagination, omit `from` and send the cursor from the previous page.
 
-### 8.3. Dừng khi không còn hit
+### 8.3. Stop when no hits remain
 
-Nếu response trả `hits.hits` là mảng rỗng, không còn trang tiếp theo. Ứng dụng nên đóng PIT và kết thúc phiên phân trang.
+If the response returns an empty `hits.hits` array, there is no next page. The application should close the PIT and end the pagination session.
 
-## 9. Chu trình hoàn chỉnh từ mở PIT đến đóng PIT
+## 9. Complete lifecycle from opening PIT to closing PIT
 
-Luồng REST đầy đủ:
+Full REST flow:
 
 ```mermaid
 sequenceDiagram
@@ -487,7 +487,7 @@ sequenceDiagram
     ES-->>App: PIT closed
 ```
 
-Pseudocode phía ứng dụng:
+Application-side pseudocode:
 
 ```text
 1. pit = openPointInTime(index, keepAlive)
@@ -517,61 +517,61 @@ Pseudocode phía ứng dụng:
 4. closePointInTime(latestPitId)
 ```
 
-Đây là pseudocode, không phải cú pháp của một ngôn ngữ cụ thể. Điểm quan trọng là cập nhật PIT ID và cursor sau mỗi trang thành công.
+This is pseudocode, not syntax for a specific language. The important point is updating the PIT ID and cursor after each successful page.
 
-## 10. Quản lý PIT ID qua nhiều request
+## 10. Managing PIT IDs across multiple requests
 
-PIT ID có thể thay đổi giữa các search request. Elasticsearch có thể trả PIT ID mới trong response; ứng dụng phải lưu và dùng **ID mới nhất đã nhận** cho request tiếp theo.
+PIT IDs can change between search requests. Elasticsearch may return a new PIT ID in the response; the application must store and use the **latest ID received** for the next request.
 
-### 10.1. Không tiếp tục dùng PIT ID cũ mãi mãi
+### 10.1. Do not reuse the initial PIT ID forever
 
-Một lỗi thường gặp là mở PIT một lần rồi dùng ID đó cho mọi trang. Điều này không đúng với hợp đồng API: hãy lấy PIT ID mới nhất từ mỗi response khi có.
+A common mistake is opening a PIT once and reusing that initial ID for every page. That violates the API contract: always extract the latest PIT ID from each response when present.
 
-### 10.2. Lưu cursor cùng PIT ID
+### 10.2. Storing the cursor alongside the PIT ID
 
-Một cursor ứng dụng có thể chứa:
+An application cursor can contain:
 
-- PIT ID mới nhất.
-- Mảng sort values của hit cuối trang.
-- Dấu vân tay query/filter.
-- Phiên bản sort schema.
-- Thời điểm hết hạn.
-- Thông tin ràng buộc user/tenant ở phía server.
+- The latest PIT ID.
+- The `sort` values array of the page's last hit.
+- A query/filter fingerprint.
+- Sort schema version.
+- Expiration timestamp.
+- Server-side user/tenant binding info.
 
-Không nhất thiết gửi từng trường này dưới dạng JSON rõ cho browser. Có thể mã hóa hoặc ký cursor token để client chỉ giữ một chuỗi opaque.
+You do not need to expose every field as plain JSON to the browser. You can encrypt or sign the cursor token so the client only holds an opaque string.
 
-### 10.3. Cursor không phải page number
+### 10.3. A cursor is not a page number
 
-Search After không cho phép nhảy ngẫu nhiên tới trang 30 nếu chưa có sort values của trang 29. Client cần đi theo chuỗi cursor hoặc lưu bookmark cursor do server quản lý.
+Search After does not allow jumping randomly to page 30 without having page 29's sort values. Clients must follow the cursor chain or store server-managed cursor bookmarks.
 
-Đây là trade-off tự nhiên của phân trang sâu ổn định.
+This is the natural trade-off of stable deep pagination.
 
-## 11. Refresh và dữ liệu mới trong lúc phân trang
+## 11. Refreshes and new data during pagination
 
-PIT nhìn vào dữ liệu đã được refresh và khả dụng khi PIT được mở. Document được index nhưng chưa refresh trước thời điểm mở PIT có thể chưa xuất hiện trong view đó.
+PIT sees data that has been refreshed and made available by the time the PIT is opened. Documents indexed but not refreshed prior to opening the PIT may not yet appear in that view.
 
-Quy trình nếu cần bao gồm các ghi vừa hoàn tất:
+Workflow if recent writes must be included:
 
-1. Hoàn thành các thao tác ghi.
-2. Chờ refresh theo chính sách ứng dụng, ví dụ dùng refresh policy phù hợp hoặc chờ refresh định kỳ.
-3. Mở PIT sau khi dữ liệu cần thiết đã searchable.
-4. Dùng cùng PIT cho các trang tiếp theo.
+1. Finish write operations.
+2. Wait for refresh per application policy, e.g., using an appropriate refresh policy or waiting for periodic refresh.
+3. Open PIT once the needed data is searchable.
+4. Use the same PIT for subsequent pages.
 
-### 11.1. PIT không tự nhận document mới
+### 11.1. PIT does not automatically pick up new documents
 
-Sau khi PIT được mở, document mới được index/refresh sẽ không xuất hiện trong PIT cũ. Muốn người dùng thấy dữ liệu mới, hãy bắt đầu một phiên phân trang mới bằng PIT mới.
+After PIT is opened, newly indexed/refreshed documents do not appear in the old PIT. To show users newer data, start a new pagination session with a fresh PIT.
 
-### 11.2. Update và delete sau khi mở PIT
+### 11.2. Updates and deletes after opening PIT
 
-Nếu một document được cập nhật hoặc xóa sau khi PIT được mở, view PIT cũ vẫn có thể nhìn thấy phiên bản tại thời điểm mở. Đây là hành vi cần thiết để kết quả các trang không bị dịch chuyển theo trạng thái mới.
+If a document is updated or deleted after PIT is opened, the old PIT view can still see the version as of opening time. This behavior is essential so paginated results do not shift under a newer state.
 
-PIT không ngăn các thay đổi đó; nó chỉ giữ view cũ trong thời gian tồn tại.
+PIT does not prevent those changes; it merely holds the older view for its lifetime.
 
-## 12. Gia hạn và đóng PIT
+## 12. Extending and closing PIT
 
-### 12.1. Gia hạn khi tải trang tiếp theo
+### 12.1. Extending on the next page load
 
-Mỗi search request có thể gửi:
+Each search request can pass:
 
 ```json
 {
@@ -582,11 +582,11 @@ Mỗi search request có thể gửi:
 }
 ```
 
-Giá trị keep_alive mới tính khoảng thời gian PIT được giữ sau request hiện tại. Hãy chọn khoảng đủ cho thao tác của người dùng tiếp theo.
+The new `keep_alive` value determines how long the PIT is retained after the current request. Pick an interval sufficient for the user's next action.
 
-### 12.2. Đóng PIT khi hoàn tất
+### 12.2. Closing PIT when finished
 
-Khi đã đọc hết dữ liệu hoặc người dùng rời trang, đóng PIT:
+Once all data is read or the user leaves the page, close the PIT:
 
 ```http
 DELETE /_pit
@@ -595,7 +595,7 @@ DELETE /_pit
 }
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```json
 {
@@ -604,40 +604,40 @@ Response minh họa:
 }
 ```
 
-Dùng PIT ID mới nhất mà ứng dụng đang lưu. Đóng PIT giúp Elasticsearch giải phóng tài nguyên không cần giữ thêm.
+Use the latest PIT ID stored by the application. Closing PIT lets Elasticsearch release resources that no longer need retention.
 
-### 12.3. Luôn đóng trong finally
+### 12.3. Always close in finally
 
-Trong backend, nên đặt thao tác đóng PIT trong nhánh cleanup/finally nếu luồng xử lý kết thúc. Nếu người dùng bỏ phiên giữa chừng, PIT vẫn có thể tự hết hạn theo keep_alive, nhưng cleanup chủ động giúp giảm thời gian giữ tài nguyên.
+In the backend, place the PIT close call in a cleanup/`finally` branch when the workflow concludes. If a user abandons a session midway, PIT still expires per `keep_alive`, but active cleanup shortens resource retention.
 
-Không đóng PIT sau từng trang; phải giữ PIT cho đến khi phiên phân trang hoàn tất.
+Do not close PIT after each page; keep PIT alive until the pagination session completes.
 
-## 13. PIT hết hạn và lỗi trong quá trình phân trang
+## 13. PIT expiration and errors during pagination
 
-PIT có thể hết hạn nếu không được gia hạn trước thời gian keep_alive hoặc cluster không còn giữ được view cần thiết.
+PIT can expire if not extended before `keep_alive` elapses or if the cluster can no longer retain the required view.
 
-### 13.1. PIT hết hạn
+### 13.1. PIT expiration
 
-Nếu PIT hết hạn, request tiếp theo có thể nhận lỗi không tìm thấy PIT hoặc search context.
+If PIT expires, the next request may fail with an error stating the PIT or search context was not found.
 
-Cách xử lý:
+Handling:
 
-1. Thông báo phiên phân trang cũ đã hết hạn.
-2. Mở PIT mới.
-3. Khởi động lại từ trang đầu nếu yêu cầu consistency phải giữ nguyên.
-4. Không dùng cursor cũ với PIT mới rồi tuyên bố kết quả vẫn thuộc cùng snapshot.
+1. Inform the caller that the old pagination session expired.
+2. Open a new PIT.
+3. Restart from page 1 if consistency must be preserved.
+4. Do not pair an old cursor with a new PIT and claim results still belong to the same snapshot.
 
-PIT mới đại diện cho trạng thái dữ liệu mới hơn; nó là một phiên phân trang khác.
+A new PIT represents a newer data state; it is a separate pagination session.
 
-### 13.2. Timeout
+### 13.2. Timeouts
 
-Nếu response có `timed_out: true`, không nên xem trang đó là đầy đủ. Giữ cursor trước đó và xử lý timeout/retry theo chính sách ứng dụng.
+If a response has `timed_out: true`, do not treat that page as complete. Keep the previous cursor and handle timeout/retry per application policy.
 
-Không cập nhật cursor bằng hit cuối của response chưa đầy đủ, vì một phần kết quả có thể chưa được thu thập.
+Do not update the cursor with the last hit of an incomplete response, as part of the results may not have been collected.
 
-### 13.3. Shard failure và partial results
+### 13.3. Shard failures and partial results
 
-Với pagination cần tính đầy đủ, có thể gửi `allow_partial_search_results=false`:
+For pagination requiring completeness, you can pass `allow_partial_search_results=false`:
 
 ```http
 POST /_search?allow_partial_search_results=false
@@ -652,36 +652,36 @@ POST /_search?allow_partial_search_results=false
 }
 ```
 
-Nếu shard không thể phục vụ request, Elasticsearch có thể trả lỗi thay vì một trang thiếu kết quả. Ứng dụng không advance cursor khi request thất bại.
+If a shard cannot serve the request, Elasticsearch can return an error instead of an incomplete page. The application must not advance the cursor when the request fails.
 
-Ngay cả khi cho phép partial results, vẫn phải kiểm tra `_shards.failed` và `timed_out` trước khi coi trang là hoàn chỉnh.
+Even when partial results are allowed, still inspect `_shards.failed` and `timed_out` before treating a page as complete.
 
-### 13.4. Client timeout sau khi server đã xử lý
+### 13.4. Client timeout after server processing
 
-Nếu client timeout và không biết server đã trả response hay chưa, không có cursor mới đáng tin cậy để tiến tiếp. Hãy giữ cursor cuối cùng đã xác nhận ở phía client/server.
+If the client times out and does not know whether the server sent a response, there is no reliable new cursor to advance with. Retain the last confirmed cursor on the client/server.
 
-Có thể thử lại request bằng PIT ID và search_after cuối cùng đã lưu. Nếu PIT ID đã thay đổi nhưng response chứa ID mới bị thất lạc và ID cũ không còn dùng được, khởi động lại phiên phân trang là cách an toàn để bảo đảm snapshot consistency.
+You can retry the request using the last saved PIT ID and `search_after`. If the PIT ID rotated but the response carrying the new ID was lost and the old ID is no longer usable, restarting the pagination session is the safe way to guarantee snapshot consistency.
 
-### 13.5. Không advance cursor khi lỗi
+### 13.5. Do not advance cursor on error
 
-Quy tắc thực hành:
+Practical rule:
 
-| Trạng thái response | Cập nhật cursor? | Hành động |
+| Response status | Update cursor? | Action |
 | --- | --- | --- |
-| Thành công, có hits và không timeout/shard failure | Có | Lấy sort values hit cuối |
-| Thành công, hits rỗng | Không cần | Đóng PIT, kết thúc |
-| Timeout | Không | Retry hoặc báo lỗi |
-| Shard failure/partial result | Không | Khôi phục shard hoặc retry |
-| PIT expired | Không thể tiếp tục snapshot cũ | Mở PIT mới và bắt đầu lại |
-| Lỗi query/mapping | Không | Sửa request hoặc dữ liệu |
+| Success, has hits, no timeout/shard failure | Yes | Take sort values of last hit |
+| Success, empty hits | Not needed | Close PIT, finish |
+| Timeout | No | Retry or return error |
+| Shard failure / partial result | No | Recover shard or retry |
+| PIT expired | Cannot continue old snapshot | Open a new PIT and restart |
+| Query/mapping error | No | Fix request or data |
 
-## 14. Chọn sort phù hợp cho Search After
+## 14. Choosing a suitable sort for Search After
 
-Sort quyết định thứ tự kết quả và cấu trúc cursor.
+The sort defines result order and cursor structure.
 
-### 14.1. Ưu tiên field có giá trị ổn định
+### 14.1. Prefer fields with stable values
 
-Ví dụ:
+Example:
 
 ```json
 "sort": [
@@ -698,22 +698,22 @@ Ví dụ:
 ]
 ```
 
-`created_at` là ngày tạo, `product_id` là mã ổn định. PIT thêm `_shard_doc` để phân biệt các hit còn trùng cả hai giá trị.
+`created_at` is the creation date, `product_id` is a stable code. PIT adds `_shard_doc` to distinguish hits tied on both values.
 
-### 14.2. Field sort phải có mapping phù hợp
+### 14.2. Sort fields must have suitable mappings
 
-- Keyword: phù hợp sort theo chuỗi nguyên giá trị.
-- Number: phù hợp sort theo số.
-- Date: phù hợp sort theo thời gian.
-- Text: thường không sort trực tiếp; dùng keyword subfield nếu cần.
-- Field có thể thiếu: xác định semantics của `missing`.
-- Nhiều index: kiểm tra mapping cùng kiểu hoặc dùng `unmapped_type` khi phù hợp.
+- `keyword`: suited for sorting by exact string value.
+- Number: suited for numeric sorting.
+- Date: suited for chronological sorting.
+- `text`: generally not sorted directly; use a `keyword` subfield if needed.
+- Potentially missing fields: define `missing` semantics.
+- Multiple indices: verify matching mapping types or use `unmapped_type` where appropriate.
 
-Không sort theo chuỗi giá hiển thị như `"1.200.000đ"` rồi kỳ vọng thứ tự số học. Hãy lưu giá ở field number riêng.
+Do not sort by a formatted display price string like `"1.200.000đ"` expecting numeric order. Store prices in a separate numeric field.
 
-### 14.3. Sort theo _score
+### 14.3. Sorting by _score
 
-Có thể sort theo relevance score:
+You can sort by relevance score:
 
 ```json
 "sort": [
@@ -723,11 +723,11 @@ Có thể sort theo relevance score:
 ]
 ```
 
-Khi dùng PIT, `_shard_doc` vẫn được thêm làm tie-breaker. Tuy nhiên, nếu query hoặc scoring thay đổi giữa các request, cursor không còn tương ứng với cùng một thứ tự. Hãy giữ nguyên query và sort trong toàn bộ phiên.
+When using PIT, `_shard_doc` is still appended as a tie-breaker. However, if the query or scoring changes between requests, the cursor no longer corresponds to the same ordering. Keep query and sort fixed across the entire session.
 
-### 14.4. Sort theo _shard_doc để scan
+### 14.4. Sorting by _shard_doc to scan
 
-Nếu mục tiêu là duyệt mọi document, không cần thứ tự nghiệp vụ và muốn giảm chi phí scoring:
+If the goal is scanning every document without business ordering and minimizing scoring overhead:
 
 ```http
 POST /_search
@@ -747,30 +747,30 @@ POST /_search
 }
 ```
 
-`_shard_doc` là lựa chọn hiệu quả cho một số tác vụ scan kết hợp PIT. Thứ tự này không mang ý nghĩa ngày, giá hay relevance; chỉ dùng khi thứ tự nghiệp vụ không quan trọng.
+`_shard_doc` is an efficient choice for scan tasks combined with PIT. This ordering carries no date, price, or relevance meaning; use it only when business ordering does not matter.
 
-## 15. Tối ưu hiệu năng và tài nguyên
+## 15. Performance and resource optimization
 
-PIT + Search After giúp phân trang sâu hiệu quả hơn from/size, nhưng vẫn cần kiểm soát page size và tài nguyên.
+PIT + Search After makes deep pagination more efficient than `from/size`, but you still must control page size and resources.
 
-### 15.1. Chọn page size
+### 15.1. Choosing page size
 
-Page size quá nhỏ tạo nhiều round trip; quá lớn làm response nặng, tăng heap, network và thời gian xử lý ở client.
+A page size that is too small creates many round trips; too large bloats responses and increases heap, network, and client processing time.
 
-Chọn page size dựa trên:
+Choose page size based on:
 
-- Kích thước trung bình của document/source.
-- Số field cần trả.
-- Latency mục tiêu.
-- Khả năng xử lý của client.
-- Số người dùng phân trang đồng thời.
-- Tần suất request tiếp theo.
+- Average document/`_source` size.
+- Number of fields returned.
+- Target latency.
+- Client processing capacity.
+- Number of concurrently paginating users.
+- Frequency of next-page requests.
 
-Không có một page size tối ưu cho mọi workload. Hãy benchmark.
+No single page size is optimal for every workload. Benchmark it.
 
-### 15.2. Dùng _source filtering
+### 15.2. Using _source filtering
 
-Chỉ trả field cần thiết:
+Return only necessary fields:
 
 ```json
 "_source": [
@@ -781,51 +781,51 @@ Chỉ trả field cần thiết:
 ]
 ```
 
-Điều này giảm payload và công việc serialize. Nếu chỉ cần ID hoặc sort values, cân nhắc giảm source hơn nữa theo API và nhu cầu ứng dụng.
+This reduces payload size and serialization work. If only IDs or sort values are needed, consider trimming source further according to API and application needs.
 
-### 15.3. Không đếm total hits nếu không cần
+### 15.3. Skip counting total hits if unnecessary
 
-Với cursor pagination, giao diện có thể chỉ cần nút “Tiếp theo”. Khi đó:
+For cursor pagination, the UI might only need a "Next" button. In that case:
 
 ```json
 "track_total_hits": false
 ```
 
-giúp tránh công việc đếm chính xác toàn bộ kết quả. Nếu cần tổng số chính xác, hãy yêu cầu có chủ đích và đánh giá chi phí.
+avoids the work of accurately counting all matches. If an exact total is required, request it deliberately and evaluate the cost.
 
-### 15.4. Giữ keep_alive ngắn nhưng đủ dùng
+### 15.4. Keep keep_alive short but sufficient
 
-PIT giữ các segment cũ còn cần thiết. Nhiều PIT sống lâu có thể làm tăng disk usage, file handles và áp lực merge. Chọn keep_alive phù hợp với thời gian giữa hai trang và đóng PIT ngay khi hoàn tất.
+PIT retains older segments that are still needed. Many long-lived PITs can increase disk usage, file handles, and merge pressure. Choose a `keep_alive` tailored to the gap between pages and close PITs immediately upon completion.
 
-### 15.5. Giới hạn phiên đồng thời
+### 15.5. Limit concurrent sessions
 
-Một API công khai có thể bị lạm dụng bằng cách mở nhiều PIT và không đóng. Backend nên giới hạn số phiên trên user/tenant, thời gian tồn tại, page size và tốc độ request.
+A public API can be abused by opening many PITs without closing them. The backend should limit sessions per user/tenant, session lifetimes, page sizes, and request rates.
 
-### 15.6. Backpressure và timeout
+### 15.6. Backpressure and timeouts
 
-Đặt timeout phù hợp, giới hạn số request đồng thời và không để client tạo hàng loạt cursor vô hạn. Nếu Elasticsearch quá tải, trả lỗi có thể retry thay vì giữ nhiều PIT và request đang chờ.
+Set appropriate timeouts, cap concurrent requests, and prevent clients from spawning unbounded cursors. If Elasticsearch is overloaded, return retryable errors instead of holding many PITs and queued requests open.
 
-## 16. PIT + Search After so với Scroll
+## 16. PIT + Search After vs. Scroll
 
-| Tiêu chí | PIT + Search After | Scroll |
+| Criterion | PIT + Search After | Scroll |
 | --- | --- | --- |
-| Mục đích | Phân trang sâu, cursor pagination trên view ổn định | Đọc/duyệt tập dữ liệu theo batch |
-| Vị trí tiếp tục | Sort values của hit cuối | Scroll ID/context |
-| Snapshot view | PIT giữ view nhất quán | Scroll giữ search context |
-| Điều khiển thứ tự | Query sort và search_after | Thứ tự kết quả theo scroll request |
-| Dùng cho giao diện | Phù hợp khi cần next/previous theo cursor | Thường không phải lựa chọn ưu tiên cho UI phân trang |
-| Dùng cho export lớn | Có thể dùng | Vẫn có thể phù hợp cho luồng batch tùy phiên bản/workload |
-| Kết thúc | Đóng PIT | Clear scroll context |
+| Purpose | Deep pagination, cursor pagination on a stable view | Batch reading/scanning of a dataset |
+| Continuation position | Sort values of the last hit | Scroll ID/context |
+| Snapshot view | PIT holds a consistent view | Scroll holds a search context |
+| Ordering control | Query `sort` and `search_after` | Result order per scroll request |
+| UI usage | Suitable when cursor-based next/previous is needed | Generally not the preferred choice for UI pagination |
+| Large exports | Can be used | Still suitable for batch streams depending on version/workload |
+| Completion | Close PIT | Clear scroll context |
 
-PIT + Search After thường là lựa chọn phù hợp cho phân trang sâu trên Search API hiện đại. Scroll vẫn có use case cho batch extraction, nhưng cần quản lý scroll context và clear khi hoàn tất.
+PIT + Search After is usually the recommended choice for deep pagination on the modern Search API. Scroll still has use cases for batch extraction, provided scroll contexts are managed and cleared upon completion.
 
-Không chọn chỉ theo thói quen; hãy dựa trên yêu cầu cursor, consistency, khả năng retry và workload.
+Do not choose out of habit; decide based on cursor requirements, consistency, retryability, and workload.
 
-## 17. Thiết kế cursor token ở tầng ứng dụng
+## 17. Designing cursor tokens at the application layer
 
-Trong API web, không nên yêu cầu frontend tự giữ nhiều tham số tùy ý. Backend có thể đóng gói trạng thái phân trang thành một cursor token.
+In web APIs, do not ask the frontend to maintain many arbitrary parameters manually. The backend can encapsulate pagination state into a single cursor token.
 
-Ví dụ cấu trúc nội bộ:
+Example internal structure:
 
 ```json
 {
@@ -841,36 +841,36 @@ Ví dụ cấu trúc nội bộ:
 }
 ```
 
-Backend có thể serialize rồi ký HMAC hoặc mã hóa token trước khi gửi client. Khi nhận cursor:
+The backend can serialize and HMAC-sign or encrypt the token before sending it to the client. When receiving a cursor:
 
-1. Xác minh chữ ký và thời hạn.
-2. Xác minh cursor thuộc user/tenant hiện tại.
-3. Kiểm tra query/sort version còn được hỗ trợ.
-4. Lấy PIT ID và sort values từ token.
-5. Xây query bằng cấu hình server-side.
-6. Gửi request và cập nhật token bằng PIT ID/sort values mới nhất.
+1. Verify signature and expiration.
+2. Verify the cursor belongs to the current user/tenant.
+3. Verify the query/sort version is still supported.
+4. Extract PIT ID and sort values from the token.
+5. Build the query using server-side configuration.
+6. Send the request and update the token with the latest PIT ID/sort values.
 
-### 17.1. Không tin query trong cursor do client sửa
+### 17.1. Do not trust queries inside client-editable cursors
 
-Nếu client có thể thay query, index, routing hoặc tenant filter trong cursor, họ có thể mở rộng phạm vi dữ liệu. Cursor cần được ký và gắn với ngữ cảnh authorization.
+If clients can modify queries, indices, routing, or tenant filters inside a cursor, they could expand data access scope. Cursors must be signed and bound to authorization context.
 
-Không xem PIT ID là cơ chế phân quyền. Mỗi request vẫn phải được xác thực và authorization theo user/tenant.
+Do not treat a PIT ID as an authorization mechanism. Every request must still be authenticated and authorized per user/tenant.
 
-### 17.2. Không ghi PIT ID vào log công khai
+### 17.2. Do not write PIT IDs to public logs
 
-PIT ID là handle tạm thời của search context. Tránh ghi nguyên token vào log có quyền truy cập rộng. Nếu cần debug, ghi correlation ID và metadata không nhạy cảm.
+A PIT ID is a temporary search context handle. Avoid writing raw tokens into broadly accessible logs. For debugging, log a correlation ID and non-sensitive metadata.
 
-### 17.3. Hỗ trợ Previous page
+### 17.3. Supporting Previous page
 
-Search After tự nhiên hỗ trợ đi tới trang kế tiếp. Muốn quay lại trang trước, ứng dụng có thể lưu cursor của các trang đã đi qua ở session/history phía server hoặc client đã ký.
+Search After naturally supports advancing to the next page. To navigate back to a previous page, the application can store cursors of previously visited pages in server-side session/history or signed client history.
 
-Không thể tính cursor trang trước chỉ bằng cách trừ page size khỏi sort value. Cursor là vị trí theo thứ tự sort, không phải số thứ tự trang.
+You cannot compute a previous page's cursor simply by subtracting page size from a sort value. A cursor is a position in sort order, not a page index.
 
-## 18. Lab thực hành hoàn chỉnh
+## 18. Complete hands-on lab
 
-Lab tạo index sản phẩm, mở PIT, lấy trang đầu, tiếp tục bằng Search After và đóng PIT. Các lệnh chạy trong Elasticsearch Dev Tools hoặc HTTP client.
+The lab creates a product index, opens a PIT, fetches the first page, continues with Search After, and closes the PIT. Run commands in Elasticsearch Dev Tools or an HTTP client.
 
-### Bước 1 — Tạo index
+### Step 1 — Create index
 
 ```http
 PUT /products-pagination-lab
@@ -897,7 +897,7 @@ PUT /products-pagination-lab
 }
 ```
 
-### Bước 2 — Nạp dữ liệu
+### Step 2 — Index data
 
 ```http
 POST /products-pagination-lab/_bulk?refresh=wait_for
@@ -913,17 +913,17 @@ POST /products-pagination-lab/_bulk?refresh=wait_for
 {"product_id":"P-105","name":"Tai nghe gaming","category":"audio","price":2190000,"created_at":"2026-11-05T08:00:00Z"}
 ```
 
-Bulk request dùng NDJSON, mỗi action/source là một dòng. Xác minh response không có item lỗi trước khi tiếp tục.
+The bulk request uses NDJSON, with each action/source on one line. Verify the response contains no item errors before continuing.
 
-### Bước 3 — Mở PIT
+### Step 3 — Open PIT
 
 ```http
 POST /products-pagination-lab/_pit?keep_alive=2m
 ```
 
-Lưu trường `id` từ response.
+Save the `id` field from the response.
 
-### Bước 4 — Lấy trang đầu
+### Step 4 — Fetch the first page
 
 ```http
 POST /_search
@@ -961,9 +961,9 @@ POST /_search
 }
 ```
 
-Kỳ vọng trang đầu có `P-101` và `P-102` nếu dữ liệu lab đúng như đã nạp. Lưu `pit_id` mới nhất và toàn bộ `sort` array của hit cuối.
+Expect the first page to contain `P-101` and `P-102` if the lab data matches what was loaded. Save the latest `pit_id` and the entire `sort` array of the last hit.
 
-### Bước 5 — Thử ghi document mới sau khi PIT đã mở
+### Step 5 — Try writing a new document after PIT is opened
 
 ```http
 PUT /products-pagination-lab/_doc/p-106?refresh=wait_for
@@ -976,11 +976,11 @@ PUT /products-pagination-lab/_doc/p-106?refresh=wait_for
 }
 ```
 
-Document mới không thuộc view PIT đã mở. Khi tiếp tục dùng PIT cũ, document `P-106` không xuất hiện trong phiên phân trang đó.
+The new document does not belong to the opened PIT view. While continuing to use the old PIT, document `P-106` does not appear in that pagination session.
 
-### Bước 6 — Lấy trang tiếp theo
+### Step 6 — Fetch the next page
 
-Dùng PIT ID mới nhất từ response trang đầu và mảng sort của hit cuối:
+Use the latest PIT ID from the first page response and the `sort` array of the last hit:
 
 ```http
 POST /_search
@@ -1023,20 +1023,20 @@ POST /_search
 }
 ```
 
-Các chuỗi placeholder phải được thay bằng giá trị thực trong mảng `sort` của hit cuối trang trước; số `_shard_doc` cũng phải lấy từ response, không dùng số minh họa nếu khác.
+Placeholders must be replaced with the real values from the previous page's last hit `sort` array; the `_shard_doc` number must also come from the response rather than using the illustrative number if different.
 
-Kỳ vọng trang tiếp theo tiếp tục theo thứ tự dữ liệu thuộc PIT cũ. Document mới `P-106` không xuất hiện.
+Expect the next page to continue in the order of data under the old PIT. The new document `P-106` does not appear.
 
-### Bước 7 — Đi tiếp đến khi hết kết quả
+### Step 7 — Continue until no results remain
 
-Lặp lại quy trình:
+Repeat the process:
 
-1. Dùng PIT ID mới nhất.
-2. Dùng cùng query và sort.
-3. Dùng sort array của hit cuối trang vừa nhận.
-4. Dừng khi `hits.hits` rỗng.
+1. Use the latest PIT ID.
+2. Use the same query and sort.
+3. Use the `sort` array of the last hit just received.
+4. Stop when `hits.hits` is empty.
 
-### Bước 8 — Đóng PIT
+### Step 8 — Close PIT
 
 ```http
 DELETE /_pit
@@ -1045,34 +1045,34 @@ DELETE /_pit
 }
 ```
 
-Kiểm tra response xác nhận PIT đã được đóng.
+Check the response confirming the PIT was closed.
 
-### Bước 9 — Mở PIT mới để thấy document mới
+### Step 9 — Open a new PIT to see the new document
 
-Mở PIT mới và chạy lại truy vấn. Nếu `P-106` đã searchable trước thời điểm mở PIT mới, nó sẽ thuộc view mới và có thể xuất hiện theo thứ tự sort.
+Open a new PIT and re-run the query. If `P-106` became searchable before the new PIT was opened, it belongs to the new view and can appear in sort order.
 
-### Bước 10 — Ghi nhận kết quả
+### Step 10 — Record results
 
-| Nội dung | Kết quả thực nghiệm |
+| Item | Experimental result |
 | --- | --- |
-| PIT ID ban đầu | … |
-| Sort values hit cuối trang 1 | … |
-| PIT ID sau trang 1 | … |
-| Document thêm sau khi mở PIT | … |
-| Document có xuất hiện trong PIT cũ? | … |
-| Document có xuất hiện trong PIT mới? | … |
-| PIT đã đóng thành công? | … |
+| Initial PIT ID | … |
+| Sort values of page 1 last hit | … |
+| PIT ID after page 1 | … |
+| Document added after opening PIT | … |
+| Did document appear in old PIT? | … |
+| Did document appear in new PIT? | … |
+| Was PIT closed successfully? | … |
 
-Ghi đúng response thực tế từ cluster, không điền dữ liệu giả định.
+Record the exact actual responses from your cluster; do not fill in assumed data.
 
-## 19. Tích hợp Java và Spring Data Elasticsearch
+## 19. Java and Spring Data Elasticsearch integration
 
-Trong Java, có thể dùng Elasticsearch Java API Client để gọi Open PIT, Search và Close PIT. Spring Data Elasticsearch có thể cung cấp abstraction cho query/entity, nhưng khả năng cấu hình PIT và Search After phụ thuộc phiên bản.
+In Java, you can use the Elasticsearch Java API Client to call Open PIT, Search, and Close PIT. Spring Data Elasticsearch provides abstractions for queries/entities, though PIT and Search After configuration support varies by version.
 
-Luồng tổng quát:
+General flow:
 
 ```java
-// Pseudocode: tên builder và kiểu response phụ thuộc phiên bản client.
+// Pseudocode: builder names and response types depend on client version.
 String pitId = openPointInTime(
     "products-pagination-lab",
     "2m"
@@ -1115,85 +1115,85 @@ try {
 }
 ```
 
-Đây là pseudocode để thể hiện vòng đời, không phải mã đảm bảo biên dịch nguyên trạng. API builder, kiểu sort value và tên getter có thể khác theo phiên bản client.
+This is pseudocode illustrating the lifecycle, not code guaranteed to compile verbatim. Builder APIs, sort value types, and getter names can differ by client version.
 
-### 19.1. Những điều cần giữ ở tầng service
+### 19.1. What the service layer must enforce
 
-- Lưu PIT ID mới nhất sau mỗi response.
-- Lưu toàn bộ sort values của hit cuối trang.
-- Không thay query hoặc sort trong cùng phiên.
-- Không advance cursor nếu response timeout hoặc shard failure.
-- Đóng PIT khi hoàn tất hoặc hủy.
-- Đặt giới hạn page size và keep_alive.
-- Xác minh user/tenant cho từng request.
-- Không log source hoặc cursor chứa dữ liệu nhạy cảm.
+- Save the latest PIT ID after every response.
+- Save all sort values of the page's last hit.
+- Never change query or sort within the same session.
+- Never advance the cursor on response timeouts or shard failures.
+- Close PIT on completion or cancellation.
+- Cap page size and `keep_alive`.
+- Verify user/tenant on every request.
+- Never log sources or cursors containing sensitive data.
 
 ### 19.2. Spring Data Elasticsearch
 
-Nếu dùng Spring Data Elasticsearch, có thể xây query bằng NativeQuery hoặc abstraction phù hợp và gửi qua operations/client tương ứng. Không phải mọi phiên bản Spring Data đều có cùng API tiện ích cho PIT.
+When using Spring Data Elasticsearch, queries can be built with `NativeQuery` or an appropriate abstraction and executed through the corresponding operations/client. Not every Spring Data version exposes identical convenience APIs for PIT.
 
-Nếu abstraction hiện tại không phơi bày PIT ID, Search After hoặc sort values đầy đủ, có thể dùng Elasticsearch Java API Client trực tiếp cho phần pagination chuyên biệt, đồng thời giữ mapping/entity ở Spring Data.
+If your current abstraction does not fully expose PIT ID, Search After, or sort values, you can use the Elasticsearch Java API Client directly for specialized pagination while keeping mappings/entities in Spring Data.
 
-Trước khi triển khai, đối chiếu phiên bản Spring Data, Elasticsearch server và Java API Client để tránh dùng API của phiên bản khác.
+Before implementing, check your Spring Data, Elasticsearch server, and Java API Client versions to avoid relying on APIs from another version.
 
-## 20. Những lỗi thường gặp
+## 20. Common mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Resolution |
 | --- | --- | --- |
-| Hit bị trùng hoặc bỏ qua giữa các trang | Sort không duy nhất hoặc không dùng cùng PIT | Dùng PIT và giữ toàn bộ sort values |
-| Trang tiếp theo trả lỗi PIT | PIT ID hết hạn hoặc dùng ID cũ | Dùng ID mới nhất; nếu hết hạn, mở phiên mới |
-| Search After không tiếp tục đúng | Tự dựng sort values từ source | Sao chép chính xác mảng `sort` |
-| Mất kết quả khi nhiều hit có cùng timestamp | Thiếu tie-breaker | PIT tự thêm `_shard_doc`; không PIT thì dùng khóa duy nhất |
-| Query thay đổi giữa các trang | Cursor không còn tương ứng cùng tập kết quả | Giữ query/filter/sort cố định |
-| Document mới không xuất hiện | PIT giữ view tại thời điểm mở | Mở PIT mới sau khi dữ liệu searchable |
-| PIT tiêu thụ tài nguyên lâu | Keep_alive quá dài hoặc không đóng | Gia hạn vừa đủ, đóng chủ động |
-| Deep pagination bị giới hạn | Dùng from/size vượt result window | Dùng Search After |
-| Sort theo text không hoạt động như mong muốn | Field không có doc values phù hợp | Dùng keyword subfield |
-| Trang thiếu dữ liệu nhưng client vẫn advance | Không kiểm tra timeout/shard failure | Chỉ advance sau trang hoàn chỉnh |
-| Cursor bị sửa để đổi tenant/filter | Tin dữ liệu client gửi | Ký cursor, xác thực user và xây filter server-side |
-| Đóng PIT bằng ID cũ | Không cập nhật ID mới nhất | Lưu và đóng ID mới nhất |
+| Hits duplicated or skipped between pages | Sort not unique or not using the same PIT | Use PIT and preserve the entire sort values array |
+| Next page returns PIT error | PIT ID expired or stale ID reused | Use latest ID; if expired, open a new session |
+| Search After does not continue properly | Reconstructing sort values from source | Copy the exact `sort` array |
+| Missing results when many hits share a timestamp | Missing tie-breaker | PIT auto-adds `_shard_doc`; without PIT use a unique key |
+| Query changes between pages | Cursor no longer matches the same result set | Keep query/filter/sort fixed |
+| New document does not appear | PIT holds view at opening time | Open a new PIT after data is searchable |
+| PIT consumes resources too long | `keep_alive` too long or never closed | Extend modestly, close proactively |
+| Deep pagination hits limit | Using `from/size` past result window | Use Search After |
+| Sorting by `text` fails to work as expected | Field lacks appropriate doc values | Use a `keyword` subfield |
+| Page missing data yet client advances | Not checking timeout/shard failures | Advance only after a complete page |
+| Cursor tampered to alter tenant/filter | Trusting client-supplied data | Sign cursor, authenticate user, build filters server-side |
+| Closing PIT with old ID | Failing to update to latest ID | Track and close the latest ID |
 
-## 21. Checklist triển khai production
+## 21. Production deployment checklist
 
-Trước khi đưa PIT + Search After vào API:
+Before shipping PIT + Search After in an API:
 
-- [ ] Xác định target index/alias tại lúc mở PIT.
-- [ ] Chọn sort field có mapping và doc values phù hợp.
-- [ ] Dùng PIT để giữ view ổn định.
-- [ ] Sao chép đầy đủ sort values từ hit cuối.
-- [ ] Cập nhật PIT ID mới nhất sau mỗi response.
-- [ ] Giữ query, sort và filter cố định trong phiên.
-- [ ] Không advance cursor khi timeout hoặc shard failure.
-- [ ] Chọn keep_alive đủ dùng và giới hạn phiên đồng thời.
-- [ ] Đóng PIT khi kết thúc hoặc hủy.
-- [ ] Ký/kiểm tra cursor token và ràng buộc user/tenant.
-- [ ] Giới hạn page size và tổng thời gian phiên.
-- [ ] Theo dõi PIT count, search latency, heap, disk và segment merge.
-- [ ] Kiểm thử khi có ingest/update/delete đồng thời.
-- [ ] Kiểm thử PIT hết hạn và retry.
-- [ ] Đảm bảo dữ liệu cần thiết đã refresh trước khi mở PIT.
+- [ ] Identify target index/alias when opening PIT.
+- [ ] Choose sort fields with suitable mappings and doc values.
+- [ ] Use PIT to maintain a stable view.
+- [ ] Copy all sort values from the last hit.
+- [ ] Update to the latest PIT ID after every response.
+- [ ] Keep query, sort, and filters fixed throughout the session.
+- [ ] Do not advance the cursor on timeouts or shard failures.
+- [ ] Choose sufficient `keep_alive` and limit concurrent sessions.
+- [ ] Close PIT on completion or cancellation.
+- [ ] Sign/verify cursor tokens and bind user/tenant.
+- [ ] Cap page size and total session duration.
+- [ ] Monitor PIT count, search latency, heap, disk, and segment merges.
+- [ ] Test under concurrent ingests, updates, and deletes.
+- [ ] Test PIT expiration and retries.
+- [ ] Ensure required data is refreshed before opening PIT.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-1. Vì sao from/size trở nên tốn kém ở trang sâu?
-2. Search After sử dụng dữ liệu nào để tiếp tục trang?
-3. PIT giữ lại điều gì trong quá trình phân trang?
-4. PIT có chặn thao tác ghi hay không?
-5. Vì sao Search API request dùng PIT được gửi tới `/_search` thay vì index path?
-6. Vì sao cần dùng PIT ID mới nhất từ response?
-7. `keep_alive` được gia hạn ở request nào?
-8. Vì sao phải sao chép toàn bộ mảng sort của hit cuối?
-9. `_shard_doc` có vai trò gì khi dùng PIT?
-10. Khi không dùng PIT, vì sao cần unique tie-breaker?
-11. Vì sao không nên tự sort trực tiếp theo `_id`?
-12. Document được index sau khi mở PIT có xuất hiện trong PIT cũ không?
-13. Điều gì xảy ra nếu PIT hết hạn?
-14. Khi timeout hoặc shard failure, có nên advance cursor không?
-15. Vì sao nên đặt `track_total_hits: false` khi không cần tổng chính xác?
-16. Khi nào dùng `_shard_doc` làm sort?
-17. PIT + Search After khác Scroll ở mục tiêu và cách tiếp tục thế nào?
-18. Vì sao cursor token cần được ký và gắn với user/tenant?
-19. Tại sao phải đóng PIT sau khi hoàn tất?
-20. Cần benchmark những yếu tố nào trước khi chọn page size?
+1. Why does `from/size` become expensive at deep pages?
+2. Which data does Search After use to continue to the next page?
+3. What does PIT preserve during pagination?
+4. Does PIT block write operations?
+5. Why are Search API requests using PIT sent to `/_search` instead of an index path?
+6. Why must you use the latest PIT ID from the response?
+7. In which request is `keep_alive` extended?
+8. Why must the entire `sort` array of the last hit be copied?
+9. What role does `_shard_doc` play when using PIT?
+10. Without PIT, why is a unique tie-breaker needed?
+11. Why should you avoid sorting directly by `_id`?
+12. Do documents indexed after opening PIT appear in the old PIT?
+13. What happens if PIT expires?
+14. On timeout or shard failure, should you advance the cursor?
+15. Why set `track_total_hits: false` when exact totals are not needed?
+16. When is `_shard_doc` used as the sort?
+17. How do PIT + Search After and Scroll differ in goal and continuation mechanism?
+18. Why should cursor tokens be signed and bound to user/tenant?
+19. Why must PIT be closed upon completion?
+20. Which factors should be benchmarked before choosing page size?
 
-**Ghi nhớ:** Search After dùng sort values của hit cuối trang trước để tiếp tục; PIT giữ một view ổn định của dữ liệu trong suốt phiên phân trang. Mỗi request cần giữ nguyên query và sort, dùng PIT ID mới nhất và sao chép toàn bộ sort array, gồm cả tie-breaker `_shard_doc`. Chỉ advance cursor sau response đầy đủ, gia hạn PIT vừa đủ và đóng PIT khi hoàn tất. Thiết kế cursor token ở backend phải gắn với quyền user/tenant để phân trang sâu vừa nhất quán vừa an toàn.
+**Takeaway:** Search After uses the previous page's last hit sort values to continue; PIT keeps a stable view of data throughout the pagination session. Each request must keep query and sort unchanged, use the latest PIT ID, and copy the entire `sort` array including the `_shard_doc` tie-breaker. Advance the cursor only after complete responses, extend PIT only as needed, and close PIT when finished. Backend cursor tokens must bind to user/tenant permissions so deep pagination is both consistent and secure.

@@ -1,83 +1,83 @@
-# Ứng dụng top-k, ghép nhiều dãy và lập lịch tác vụ
+# Top-K, K-Way Merge, and Task Scheduling Applications
 
-Heap và **hàng đợi ưu tiên** (*priority queue*) rất hữu ích khi chương trình cần liên tục chọn một phần tử tốt nhất theo một tiêu chí: điểm cao nhất, thời điểm sớm nhất, chi phí thấp nhất hoặc mức khẩn cấp cao nhất. Ba ứng dụng tiêu biểu là **top-k** (giữ k phần tử tốt nhất), **ghép nhiều dãy đã sắp xếp** (luôn lấy phần tử nhỏ nhất kế tiếp) và **lập lịch tác vụ** (chọn công việc tiếp theo từ hàng đợi sẵn sàng).
+Heaps and **priority queues** are very useful whenever a program must repeatedly select a best element by some criterion: highest score, earliest timestamp, lowest cost, or highest urgency. Three classic applications are **top-k** (retaining the k best elements), **merging multiple sorted sequences** (always picking the next smallest element), and **task scheduling** (choosing the next job from a ready queue).
 
-Bài thuộc chương **Heap và hàng đợi ưu tiên** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Ta sẽ xây dựng từng ứng dụng từ bất biến heap, cài đặt bằng Python, phân tích thời gian/bộ nhớ, xử lý phần tử đồng hạng và thay đổi ưu tiên. Điểm chung là heap giữ phần tử ưu tiên nhất ở gốc, nên mỗi lần chọn tốn O(1) để xem và O(log k) hoặc O(log n) để lấy rồi khôi phục heap.
+This lesson belongs to the **Heaps and Priority Queues** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. We will build each application from heap invariants, implement it in Python, analyze time/space complexity, and handle ties and priority updates. The common thread is that a heap keeps the highest-priority element at the root, so each selection takes O(1) to inspect and O(log k) or O(log n) to extract and restore the heap.
 
-## 1. Vì sao heap phù hợp với các bài toán chọn phần tử tốt nhất?
+## 1. Why Are Heaps Well Suited for Best-Element Selection Problems?
 
-Một min-heap giữ phần tử nhỏ nhất ở root; một max-heap giữ phần tử lớn nhất ở root. Ta không cần sắp xếp toàn bộ dữ liệu nếu mục tiêu chỉ là lấy một vài phần tử đứng đầu hoặc lặp lại thao tác chọn phần tử tiếp theo.
+A min-heap keeps the smallest element at the root; a max-heap keeps the largest element at the root. We do not need to sort the entire dataset when the goal is merely extracting a few top elements or repeatedly picking the next element.
 
-| Bài toán | Phần tử cần lấy | Heap phù hợp |
+| Problem | Element to Extract | Suitable Heap |
 | --- | --- | --- |
-| Top-k điểm cao nhất | Điểm lớn nhất | Min-heap có tối đa k phần tử |
-| Top-k chi phí thấp nhất | Chi phí nhỏ nhất | Max-heap có tối đa k phần tử |
-| Ghép k dãy tăng dần | Phần tử nhỏ nhất tiếp theo | Min-heap chứa đầu mỗi dãy |
-| Lập lịch theo deadline | Deadline gần nhất | Min-heap theo deadline |
-| Lập lịch theo mức ưu tiên | Mức ưu tiên cao nhất | Heap theo khóa ưu tiên |
-| Mô phỏng sự kiện | Thời điểm xảy ra sớm nhất | Min-heap theo timestamp |
+| Top-k highest scores | Largest score | Min-heap of at most k elements |
+| Top-k lowest costs | Smallest cost | Max-heap of at most k elements |
+| Merge k ascending sequences | Next smallest element | Min-heap holding head of each sequence |
+| Schedule by deadline | Earliest deadline | Min-heap keyed by deadline |
+| Schedule by priority level | Highest priority level | Heap keyed by priority key |
+| Event simulation | Earliest timestamp | Min-heap keyed by timestamp |
 
-Các ứng dụng có thể dùng cùng cấu trúc nhưng khác **khóa ưu tiên (priority key)**. Heap chỉ đảm bảo phần tử có khóa ưu tiên tốt nhất ở root; ý nghĩa nghiệp vụ của khóa, cách xử lý đồng hạng và chính sách công bằng do ứng dụng quyết định.
+Different applications can use the same structure with different **priority keys**. A heap only guarantees that the element with the best priority key sits at the root; the business meaning of keys, tie-handling rules, and fairness policies are decided by the application.
 
-## 2. Top-k là bài toán gì?
+## 2. What Is the Top-K Problem?
 
-Cho n phần tử và một số nguyên k, ta muốn tìm **k phần tử tốt nhất** theo một tiêu chí xếp hạng mà không nhất thiết sắp xếp toàn bộ n phần tử.
+Given n elements and an integer k, we want the **k best elements** under a ranking criterion without necessarily sorting all n elements.
 
-Ví dụ:
+Examples:
 
-- 10 sản phẩm có doanh thu cao nhất.
-- 5 lỗi xuất hiện nhiều nhất trong log.
-- 20 kết quả tìm kiếm có điểm liên quan cao nhất.
-- 100 giao dịch có giá trị lớn nhất trong một luồng dữ liệu.
+- Top 10 highest-revenue products.
+- Top 5 most frequent errors in logs.
+- Top 20 highest-relevance search results.
+- Top 100 largest transactions in a data stream.
 
-Trước khi chọn thuật toán, cần làm rõ:
+Before choosing an algorithm, clarify:
 
-1. Muốn lấy **k phần tử lớn nhất** hay nhỏ nhất?
-2. Nếu có nhiều phần tử đồng hạng tại vị trí k, có lấy tất cả hay chỉ đúng k phần tử?
-3. Có cần kết quả cuối cùng được sắp xếp không?
-4. Dữ liệu đã có sẵn hay đến liên tục theo luồng?
-5. Có cần giữ bản gốc hoặc chỉ giữ các tham chiếu tới phần tử?
+1. Do we want the **k largest** or k smallest elements?
+2. If multiple elements tie at the k-th boundary, should all tied elements be returned or strictly k elements?
+3. Does the final output need to be sorted?
+4. Is all data already in memory or arriving continuously as a stream?
+5. Do we need original objects or only references to elements?
 
-Những câu hỏi này quyết định cấu trúc heap, quy tắc tie-break và lượng bộ nhớ.
+These questions determine heap choice, tie-breaking rules, and memory usage.
 
-## 3. Top-k phần tử lớn nhất bằng min-heap kích thước k
+## 3. Top-K Largest Elements Using a Size-k Min-Heap
 
-Để giữ k phần tử lớn nhất, ta dùng **min-heap có tối đa k phần tử**. Root là phần tử nhỏ nhất trong nhóm top-k hiện tại, tức ngưỡng yếu nhất đang được giữ.
+To retain the k largest elements, use a **min-heap of at most k elements**. The root is the smallest element in the current top-k group—the weakest threshold currently retained.
 
-Quy trình:
+Procedure:
 
-1. Đọc từng giá trị x.
-2. Nếu heap có ít hơn k phần tử, đưa x vào.
-3. Nếu heap đã đủ k phần tử và x không lớn hơn root, bỏ qua x.
-4. Nếu x lớn hơn root, thay root bằng x rồi sift-down.
+1. Read each value x.
+2. If the heap has fewer than k elements, push x.
+3. If the heap already has k elements and x is not greater than the root, skip x.
+4. If x is greater than the root, replace the root with x and sift down.
 
 ~~~text
-Tìm top-3 lớn nhất từ:
+Find top-3 largest from:
 [8, 2, 10, 4, 12, 7]
 
-Đọc 8, 2, 10:
-min-heap giữ [2, 8, 10]
-root = 2 (ngưỡng nhỏ nhất trong top-3)
+Read 8, 2, 10:
+min-heap holds [2, 8, 10]
+root = 2 (smallest threshold in top-3)
 
-Đọc 4:
-4 > 2 -> thay root
-heap giữ [4, 8, 10]
+Read 4:
+4 > 2 -> replace root
+heap holds [4, 8, 10]
 
-Đọc 12:
-12 > 4 -> thay root
-heap giữ [8, 12, 10]
+Read 12:
+12 > 4 -> replace root
+heap holds [8, 12, 10]
 
-Đọc 7:
-7 không > 8 -> bỏ qua
+Read 7:
+7 not > 8 -> skip
 
 Top-3: 8, 10, 12
 ~~~
 
-Heap có tối đa k phần tử nên bộ nhớ phụ là O(k), kể cả khi n rất lớn.
+The heap holds at most k elements, so auxiliary space is O(k) even when n is huge.
 
-## 4. Cài đặt top-k lớn nhất bằng Python
+## 4. Implementing Top-K Largest in Python
 
-Python có module `heapq` cung cấp min-heap. Ta dùng `heappush` để thêm và `heapreplace` để thay root:
+Python's `heapq` module provides a min-heap. We use `heappush` to insert and `heapreplace` to replace the root:
 
 ~~~python
 import heapq
@@ -102,17 +102,17 @@ assert top_k_largest([5, 1, 9], 5) == [9, 5, 1]
 assert top_k_largest([5, 1, 9], 0) == []
 ~~~
 
-**Vì sao so sánh với `heap[0]`?** Root là phần tử nhỏ nhất trong k ứng viên đang giữ. Nếu x không lớn hơn root thì có k phần tử hiện tại lớn hơn hoặc bằng x; x không thể lọt vào top-k. Nếu x lớn hơn root, x phải thay phần tử yếu nhất đang giữ.
+**Why compare against `heap[0]`?** The root is the smallest among the k retained candidates. If x does not exceed the root, there are already k elements greater than or equal to x; x cannot enter the top-k. If x exceeds the root, x must replace the weakest retained element.
 
-`heapreplace` luôn thay root rồi khôi phục heap. Ta chỉ gọi khi đã chứng minh phần tử mới tốt hơn root. Nếu gọi vô điều kiện, một phần tử kém hơn có thể đẩy mất ứng viên tốt.
+`heapreplace` always replaces the root and restores the heap. Call it only after verifying the new element beats the root. Calling it unconditionally could let an inferior element evict a strong candidate.
 
-Hàm trả kết quả đã sắp xếp giảm dần, vì vậy có thêm O(k log k) thời gian ở bước cuối. Nếu chỉ cần một tập k ứng viên không cần thứ tự, có thể trả heap trực tiếp; lưu ý mảng heap không phải một dãy đã sắp xếp.
+The function returns the result sorted descending, adding O(k log k) time at the final step. If an unordered set of k candidates suffices, return the heap directly; note that a heap array is not a sorted sequence.
 
-## 5. Top-k nhỏ nhất bằng max-heap kích thước k
+## 5. Top-K Smallest Elements Using a Size-k Max-Heap
 
-Muốn giữ k phần tử nhỏ nhất, ta cần biết phần tử **lớn nhất trong nhóm đang giữ** để quyết định có thay nó hay không. Do đó dùng max-heap kích thước k.
+To retain the k smallest elements, we need the **largest element among those currently kept** to decide whether to replace it. Hence use a max-heap of size k.
 
-Python `heapq` là min-heap; với số nguyên hoặc số thực có thể đảo dấu:
+Python `heapq` is a min-heap; for integers or floats we can negate values:
 
 ~~~python
 import heapq
@@ -128,8 +128,8 @@ def top_k_smallest(values, k):
         if len(heap) < k:
             heapq.heappush(heap, item)
         elif item > heap[0]:
-            # -value lớn hơn root nghĩa là value nhỏ hơn
-            # phần tử lớn nhất đang được giữ.
+            # -value > root means value is smaller than
+            # the largest retained element.
             heapq.heapreplace(heap, item)
 
     return sorted((-item for item in heap))
@@ -138,19 +138,19 @@ def top_k_smallest(values, k):
 assert top_k_smallest([8, 2, 10, 4, 12, 7], 3) == [2, 4, 7]
 ~~~
 
-Ở đây root của heap các số âm tương ứng với giá trị gốc lớn nhất. Nếu phần tử mới nhỏ hơn ngưỡng đó, số âm của nó lớn hơn root và có thể thay thế root.
+Here the root of the negated-number heap corresponds to the largest original value. If a new element is smaller than that threshold, its negated value exceeds the root and replaces it.
 
-Với đối tượng tùy ý, không nên mặc định có thể dùng phép đổi dấu. Hãy dùng một lớp đảo thứ tự, một comparator phù hợp hoặc thư viện có hỗ trợ `key` như `heapq.nsmallest`.
+For arbitrary objects, do not assume negation is valid. Use a reverse-ordering wrapper class, an appropriate comparator, or a library function accepting `key` such as `heapq.nsmallest`.
 
-## 6. Top-k theo điểm xếp hạng và xử lý đồng hạng
+## 6. Top-K by Ranking Score and Handling Ties
 
-Trong ứng dụng thực tế, phần tử có thể là một đối tượng, còn tiêu chí xếp hạng là một trường như score, revenue hoặc frequency. Ta có thể giữ cặp **(score, sequence, item)**:
+In real applications, elements may be objects while the ranking criterion is a field such as `score`, `revenue`, or `frequency`. We can store tuples **(score, sequence, item)**:
 
-- `score` là điểm xếp hạng; điểm cao hơn tốt hơn.
-- `sequence` ghi thứ tự xuất hiện; phần tử đến trước được ưu tiên khi score bằng nhau.
-- `item` là dữ liệu gốc.
+- `score` is the ranking score; higher score is better.
+- `sequence` records appearance order; earlier items win when scores tie.
+- `item` is the original data.
 
-Với min-heap, phần tử ở root là ứng viên yếu nhất: score thấp nhất; nếu bằng điểm, phần tử đến sau có sequence lớn hơn sẽ được coi là yếu hơn nếu dùng `-sequence` trong khóa.
+In a min-heap, the root is the weakest candidate: lowest score; on tied scores, a later item with a larger sequence is treated as weaker if `-sequence` is placed in the key.
 
 ~~~python
 import heapq
@@ -170,7 +170,7 @@ def top_k_by_score(items, k, score_of):
         elif entry[:2] > heap[0][:2]:
             heapq.heapreplace(heap, entry)
 
-    # Điểm giảm dần; nếu bằng điểm, sequence đến trước đứng trước.
+    # Descending score; on equal scores, earlier sequence comes first.
     best_first = sorted(heap, key=lambda e: (e[0], e[1]), reverse=True)
     return [item for _, _, item in best_first]
 
@@ -186,63 +186,63 @@ result = top_k_by_score(products, 2, lambda item: item["score"])
 assert [item["name"] for item in result] == ["B", "C"]
 ~~~
 
-Trong ví dụ, sequence duy nhất giúp Python không phải so sánh hai dictionary khi score trùng. `-sequence` khiến phần tử đến sau có khóa phụ nhỏ hơn, do đó nằm gần root hơn và bị thay trước khi một phần tử đồng điểm đến sớm.
+In this example, the unique `sequence` prevents Python from comparing two dictionaries when scores tie. `-sequence` gives later arrivals a smaller secondary key, placing them closer to the root so they get evicted before earlier tied arrivals.
 
-Nếu yêu cầu lấy **mọi phần tử đồng hạng với vị trí k**, số kết quả có thể lớn hơn k. Khi đó cần xác định ngưỡng score thứ k rồi quét/đọc lại dữ liệu để lấy toàn bộ phần tử đạt ngưỡng; một heap giới hạn k phần tử không thể tự giữ tất cả phần tử đồng hạng đã bị loại.
+If the requirement is to return **every element tied at the k-th rank**, output length can exceed k. Then determine the k-th threshold score and re-scan the data to collect all items meeting that threshold; a heap capped at k elements cannot retain evicted tied items on its own.
 
-## 7. Top-k trên dữ liệu đến liên tục
+## 7. Top-K on Continuous Data Streams
 
-Giả sử dữ liệu được đọc từ file lớn, log hoặc stream mà ta không muốn giữ toàn bộ trong RAM. Bounded heap chỉ cần O(k) bộ nhớ:
+Suppose data arrives from a large file, log, or stream that we do not want to hold entirely in RAM. A bounded heap needs only O(k) memory:
 
 ~~~text
 Stream:
 x1 -> x2 -> x3 -> ... -> xn
        |
        v
-  min-heap có tối đa k phần tử
+  min-heap of at most k elements
        |
        v
-  top-k hiện tại
+  current top-k
 ~~~
 
-Sau mỗi phần tử:
+After each element:
 
-- Nếu heap chưa đủ k, thêm phần tử.
-- Nếu heap đầy, so sánh với root.
-- Thay root khi phần tử mới tốt hơn.
+- If the heap has fewer than k items, push it.
+- If the heap is full, compare against the root.
+- Replace the root when the new element is better.
 
-Tại mọi thời điểm, heap giữ k phần tử lớn nhất đã gặp (hoặc tất cả nếu đã gặp ít hơn k phần tử). Đây là một bất biến mạnh: sau khi đọc i phần tử, heap chứa top `min(i,k)` phần tử trong prefix đã đọc.
+At all times, the heap holds the k largest elements seen so far (or all elements if fewer than k have been seen). This is a strong invariant: after reading i elements, the heap holds the top `min(i,k)` elements of the read prefix.
 
-### Chứng minh bất biến
+### Invariant Proof
 
-**Cơ sở:** trước khi đọc phần tử nào, heap rỗng; đó là top-0 của prefix rỗng.
+**Base case:** before reading any elements, the heap is empty; that is the top-0 of an empty prefix.
 
-**Bước quy nạp:** giả sử heap giữ đúng top-k của i phần tử đầu. Khi đọc x:
+**Inductive step:** assume the heap holds the exact top-k of the first i elements. When reading x:
 
-- Nếu heap chưa đủ k, mọi phần tử đã đọc đều được giữ.
-- Nếu heap đã đủ k và x không lớn hơn root, có k phần tử đang giữ lớn hơn hoặc bằng x; bỏ x không làm thay đổi top-k.
-- Nếu x lớn hơn root, root là phần tử yếu nhất trong top-k cũ. Thay root bằng x tạo đúng top-k mới.
+- If the heap has fewer than k elements, every read element is retained.
+- If the heap already has k elements and x does not exceed the root, k retained elements are greater than or equal to x; discarding x preserves the top-k.
+- If x exceeds the root, the root was the weakest element in the old top-k. Replacing the root with x yields the exact new top-k.
 
-Vì vậy bất biến được duy trì sau mỗi phần tử.
+Thus the invariant holds after every element.
 
-## 8. Độ phức tạp của top-k
+## 8. Top-K Complexity
 
-Với n phần tử và k > 0:
+For n elements and k > 0:
 
-| Cách làm | Thời gian | Bộ nhớ phụ | Khi phù hợp |
+| Approach | Time | Auxiliary Space | When Appropriate |
 | --- | --- | --- | --- |
-| Sắp xếp toàn bộ | O(n log n) | O(n) nếu tạo bản sao | Cần toàn bộ dãy đã sắp xếp |
-| Bounded heap | O(n log k + k log k) nếu xuất có thứ tự | O(k) | k nhỏ so với n, dữ liệu dạng stream |
-| Bounded heap, không sắp kết quả | O(n log k) | O(k) | Chỉ cần tập top-k |
-| Quickselect rồi sắp k phần tử | Kỳ vọng O(n + k log k), worst-case tùy triển khai | Có thể O(1) phụ nếu làm tại chỗ | Dữ liệu nằm sẵn trong RAM, cần hiệu năng trung bình tốt |
+| Full sort | O(n log n) | O(n) if copying | Need the entire sequence sorted |
+| Bounded heap | O(n log k + k log k) if sorted output needed | O(k) | k small relative to n, streaming data |
+| Bounded heap, unsorted output | O(n log k) | O(k) | Only need the top-k set |
+| Quickselect then sort k items | Expected O(n + k log k), worst-case implementation-dependent | Can be O(1) extra if in-place | Data already in RAM, need strong average speed |
 
-Nếu k gần n, lợi thế của heap giảm; sắp xếp toàn bộ có thể đơn giản hơn. Nếu k rất nhỏ và n rất lớn, heap thường tiết kiệm bộ nhớ và tránh sắp xếp những phần tử chắc chắn bị loại.
+As k approaches n, the heap's advantage shrinks; full sorting can be simpler. When k is tiny and n is huge, a bounded heap saves memory and avoids sorting elements certain to be discarded.
 
-Với k = 1, top-k chỉ cần theo dõi một giá trị tốt nhất, có thể làm trong O(n) thời gian và O(1) bộ nhớ. Với k = 0 hoặc k âm, API ở ví dụ trả list rỗng.
+For k = 1, top-k simply tracks a single best value in O(n) time and O(1) space. For k = 0 or negative k, the sample API returns an empty list.
 
-## 9. Ghép nhiều dãy đã sắp xếp là gì?
+## 9. What Is Merging Multiple Sorted Sequences?
 
-Cho k dãy tăng dần:
+Given k ascending sequences:
 
 ~~~text
 A = [1, 4, 9]
@@ -250,32 +250,32 @@ B = [2, 3, 10]
 C = [0, 5, 8, 11]
 ~~~
 
-Ta muốn tạo một dãy tăng dần chứa mọi phần tử:
+We want to produce one ascending sequence containing all elements:
 
 ~~~text
 [0, 1, 2, 3, 4, 5, 8, 9, 10, 11]
 ~~~
 
-Gọi thao tác này là **k-way merge**. Cách ngây thơ là nối tất cả dãy rồi sort, tốn O(N log N) với N là tổng số phần tử. Nhưng từng dãy đã có thứ tự; ta chỉ cần biết **phần tử kế tiếp nhỏ nhất trong k đầu dãy**.
+This operation is called **k-way merge**. The naive approach concatenates all sequences and sorts, taking O(N log N) where N is total elements. However, each sequence is already sorted; we only need **the next smallest element among the k sequence heads**.
 
-Min-heap giải quyết đúng câu hỏi này: mỗi dãy đóng góp tối đa một phần tử đang chờ. Root heap là phần tử nhỏ nhất trong các đầu dãy.
+A min-heap answers that directly: each sequence contributes at most one pending element. The heap root is the smallest element across the current heads.
 
-## 10. Thuật toán k-way merge bằng min-heap
+## 10. K-Way Merge Algorithm with a Min-Heap
 
-Quy trình:
+Procedure:
 
-1. Đưa phần tử đầu tiên của mỗi dãy không rỗng vào min-heap.
-2. Lấy root nhỏ nhất và đưa vào kết quả.
-3. Lấy phần tử kế tiếp từ chính dãy vừa cung cấp root.
-4. Nếu dãy đó còn phần tử, đưa phần tử mới vào heap.
-5. Lặp lại đến khi heap rỗng.
+1. Push the first element of each non-empty sequence into a min-heap.
+2. Pop the smallest root and append it to the output.
+3. Fetch the next element from the same sequence that supplied that root.
+4. If that sequence still has elements, push the new element into the heap.
+5. Repeat until the heap is empty.
 
 ~~~text
 A = [1, 4, 9]
 B = [2, 3, 10]
 C = [0, 5, 8, 11]
 
-Heap khởi đầu: [0(C), 1(A), 2(B)]
+Initial heap: [0(C), 1(A), 2(B)]
 
 Pop 0(C), push 5(C)
 Pop 1(A), push 4(A)
@@ -285,17 +285,17 @@ Pop 4(A), push 9(A)
 ...
 ~~~
 
-Heap không chứa mọi phần tử, chỉ chứa **đầu hiện tại của từng dãy còn dữ liệu**. Sau mỗi lần pop, ta chỉ bổ sung tối đa một phần tử từ nguồn vừa được chọn.
+The heap does not hold every element—only **the current head of each non-exhausted sequence**. After each pop, we push at most one replacement element from the chosen source.
 
-## 11. Cài đặt k-way merge cho các mảng tăng dần
+## 11. Implementing K-Way Merge for Ascending Arrays
 
-Mỗi entry heap gồm:
+Each heap entry holds:
 
-- Giá trị phần tử.
-- Chỉ số nguồn (dãy).
-- Chỉ số vị trí trong dãy.
+- Element value.
+- Source (sequence) index.
+- Position index within that sequence.
 
-Chỉ số nguồn là tie-break ổn định khi các giá trị bằng nhau; chỉ số vị trí cho biết phần tử tiếp theo cần lấy.
+The source index serves as a stable tie-breaker when values match; the position index indicates which element to read next.
 
 ~~~python
 import heapq
@@ -304,7 +304,7 @@ import heapq
 def merge_sorted_arrays(arrays):
     heap = []
 
-    # Đưa đầu mỗi dãy không rỗng vào heap.
+    # Push the head of each non-empty sequence into the heap.
     for source, values in enumerate(arrays):
         if values:
             heap.append((values[0], source, 0))
@@ -338,11 +338,11 @@ assert merge_sorted_arrays(arrays) == [
 ]
 ~~~
 
-Với mỗi nguồn chỉ có một entry trong heap tại một thời điểm, tuple (value, source, index) có thứ tự so sánh xác định ngay cả khi giá trị bằng nhau. Dãy rỗng được bỏ qua. Nếu các phần tử không tự so sánh được, cần đưa một khóa thứ tự có thể so sánh vào tuple thay vì dùng trực tiếp object.
+With at most one entry per source in the heap at a time, the tuple `(value, source, index)` has deterministic comparison even when values tie. Empty sequences are skipped. If elements are not directly comparable, place a comparable sort key in the tuple instead of using raw objects.
 
-## 12. Ghép nhiều iterator hoặc luồng dữ liệu
+## 12. Merging Multiple Iterators or Streams
 
-Không nhất thiết các dãy phải nằm trong list. Có thể ghép các iterator, file hoặc nguồn dữ liệu chỉ đọc tuần tự:
+Sequences need not reside in lists. We can merge iterators, files, or sequential-read streams:
 
 ~~~python
 import heapq
@@ -384,68 +384,68 @@ assert list(merge_sorted_iterables(sources)) == [
 ]
 ~~~
 
-Mỗi iterator chỉ có tối đa một phần tử đang nằm trong heap. Vì source_id khác nhau giữa các nguồn, tuple không cần so sánh iterator khi các giá trị bằng nhau. Generator phát kết quả từng phần tử, không phải giữ toàn bộ N kết quả trong bộ nhớ.
+Each iterator has at most one element in the heap. Because `source_id` differs across sources, tuples never compare iterators when values tie. The generator yields one element at a time without materializing all N outputs in memory.
 
-**Điều kiện đầu vào:** mỗi nguồn phải được sắp xếp tăng dần theo cùng một quy tắc so sánh. Nếu một nguồn trả về phần tử giảm, kết quả ghép không còn bảo đảm có thứ tự.
+**Input precondition:** each source must be sorted ascending under the same comparison rule. If any source yields decreasing values, the merged output is no longer guaranteed to be sorted.
 
-## 13. Chứng minh k-way merge trả kết quả đúng
+## 13. Proof That K-Way Merge Produces Correct Output
 
-Trước mỗi lần pop:
+Before every pop:
 
-1. Heap chứa phần tử nhỏ nhất **chưa được xuất** của mỗi nguồn còn phần tử.
-2. Mọi phần tử chưa xuất của một nguồn đều lớn hơn hoặc bằng đầu hiện tại của nguồn đó vì nguồn đã tăng dần.
-3. Root heap là nhỏ nhất trong tất cả các đầu nguồn.
+1. The heap holds the smallest **not-yet-emitted** element of each non-exhausted source.
+2. All unemitted elements of a source are greater than or equal to that source's current head because the source is ascending.
+3. The heap root is the smallest among all source heads.
 
-Do đó root không lớn hơn bất kỳ phần tử chưa xuất nào ở bất kỳ nguồn nào. Nó chính là phần tử nhỏ nhất tiếp theo của hợp các dãy.
+Therefore the root is no greater than any unemitted element from any source. It is the global next smallest element across the union of sequences.
 
-Sau khi xuất root, ta lấy phần tử tiếp theo từ đúng nguồn đó. Các đầu nguồn còn lại không đổi; bất biến heap được khôi phục bằng push. Vì vậy điều kiện đúng lại được giữ cho vòng tiếp theo.
+After emitting the root, we advance to the next element from that exact source. All other source heads stay unchanged; the heap invariant is restored via push. Thus the correctness invariant holds for the next iteration.
 
-Lặp đến khi không còn nguồn nào có phần tử, mọi phần tử đã được xuất đúng một lần và theo thứ tự không giảm.
+Repeating until no source has elements remaining emits every element exactly once in non-decreasing order.
 
-## 14. Độ phức tạp của k-way merge
+## 14. Complexity of K-Way Merge
 
-Đặt:
+Let:
 
-- k là số nguồn (số dãy).
-- N là tổng số phần tử của tất cả nguồn.
+- `k` be the number of sources (sequences).
+- `N` be the total number of elements across all sources.
 
-| Công việc | Chi phí |
+| Step | Cost |
 | --- | --- |
-| Đọc đầu các nguồn và tạo heap ban đầu | O(k) đọc đầu + O(k) heapify |
-| Một lần lấy phần tử nhỏ nhất | O(log k) |
-| Đưa phần tử tiếp theo của nguồn vừa lấy vào | O(log k) |
-| Ghép N phần tử | O(N log k) |
-| Bộ nhớ heap | O(k) |
-| Bộ nhớ kết quả dạng list | Thêm O(N) |
+| Read source heads and build initial heap | O(k) head reads + O(k) heapify |
+| Extract one smallest element | O(log k) |
+| Push next element from chosen source | O(log k) |
+| Merge N elements | O(N log k) |
+| Heap memory | O(k) |
+| Output list memory | Additional O(N) |
 
-Nếu dùng generator, bộ nhớ phụ của thuật toán là O(k), chưa tính buffer bên trong mỗi nguồn. Nếu tạo list kết quả, tổng bộ nhớ là O(N + k).
+When using a generator, the algorithm's auxiliary space is O(k), excluding internal buffers per source. If materializing an output list, total space is O(N + k).
 
-Khi k = 1, không cần heap: có thể phát trực tiếp nguồn duy nhất trong O(N). Công thức O(N log k) thường được dùng cho k ≥ 2; cách viết tổng quát an toàn là O(N log(k + 1)).
+When `k = 1`, no heap is needed: stream the single source directly in O(N). The `O(N log k)` formula is standard for `k ≥ 2`; a generally safe notation is `O(N log(k + 1))`.
 
-**So sánh với nối rồi sort:** nối tất cả phần tử và sort tốn O(N log N), trong khi k-way merge tận dụng thứ tự sẵn có và tốn O(N log k). Khi k nhỏ hơn nhiều so với N, mức tiết kiệm đáng kể.
+**Compared with concatenate-and-sort:** concatenating everything and sorting costs O(N log N), whereas k-way merge exploits existing order to run in O(N log k). When `k` is much smaller than `N`, savings are substantial.
 
-## 15. Lập lịch tác vụ bằng hàng đợi ưu tiên
+## 15. Task Scheduling with a Priority Queue
 
-Một **scheduler** phải chọn tác vụ tiếp theo trong số những tác vụ đã sẵn sàng. Mỗi tác vụ có thể mang:
+A **scheduler** must choose the next task among those ready to execute. Each task may carry:
 
-- Thời điểm đến (arrival time).
-- Mức ưu tiên (priority).
-- Thời lượng chạy (duration).
-- Hạn hoàn thành (deadline).
-- ID hoặc dữ liệu cần xử lý.
+- Arrival time.
+- Priority.
+- Duration.
+- Deadline.
+- ID or payload data.
 
-Heap không tự quyết định chính sách lập lịch. Nó chỉ giúp lấy nhanh tác vụ có **khóa ưu tiên nhỏ nhất/lớn nhất**. Ứng dụng phải định nghĩa rõ:
+A heap does not decide scheduling policy itself. It only retrieves the task with the **smallest or largest priority key** quickly. The application must define clearly:
 
-- Số nhỏ hơn hay số lớn hơn có ưu tiên cao?
-- Khi hai tác vụ cùng ưu tiên, ai được chạy trước?
-- Tác vụ đang chạy có bị ngắt khi tác vụ mới ưu tiên cao hơn đến không?
-- Tác vụ bị hủy hoặc đổi ưu tiên được xử lý ra sao?
+- Does a smaller or larger number mean higher priority?
+- When two tasks share priority, which runs first?
+- Can a running task be preempted when a higher-priority task arrives?
+- How are canceled or re-prioritized tasks handled?
 
-Ví dụ sau dùng quy ước **priority nhỏ hơn được chọn trước**, rồi đến tác vụ đến trước nếu priority bằng nhau.
+The example below uses **smaller priority selected first**, breaking ties by earlier arrival.
 
-## 16. Lập lịch không ngắt (non-preemptive)
+## 16. Non-Preemptive Scheduling
 
-Trong chính sách **không ngắt**, một khi tác vụ bắt đầu chạy, nó chạy đến hết thời lượng. Tác vụ mới đến trong lúc CPU bận phải chờ lần chọn kế tiếp.
+Under a **non-preemptive** policy, once a task begins running, it runs for its full duration. Tasks arriving while the CPU is busy wait until the next selection point.
 
 ~~~python
 import heapq
@@ -453,9 +453,9 @@ import heapq
 
 def schedule_non_preemptive(tasks):
     """
-    tasks: iterable các tuple (arrival, priority, duration, task_id)
-    priority nhỏ hơn được chọn trước.
-    Khi bằng priority, tác vụ đến trước được chọn trước.
+    tasks: iterable of (arrival, priority, duration, task_id) tuples
+    smaller priority is selected first.
+    on equal priority, earlier-arriving task is selected first.
     """
     arrivals = sorted(tasks, key=lambda task: task[0])
     ready = []
@@ -469,7 +469,7 @@ def schedule_non_preemptive(tasks):
         if not ready and i < len(arrivals) and now < arrivals[i][0]:
             now = arrivals[i][0]
 
-        # Đưa mọi tác vụ đã đến vào hàng đợi sẵn sàng.
+        # Move all arrived tasks into the ready queue.
         while i < len(arrivals) and arrivals[i][0] <= now:
             arrival, priority, duration, task_id = arrivals[i]
             heapq.heappush(
@@ -502,51 +502,51 @@ result = schedule_non_preemptive(tasks)
 assert [item["task_id"] for item in result] == ["A", "B", "C"]
 ~~~
 
-Giải thích kết quả:
+Result explanation:
 
-- Tại thời điểm 0, chỉ A đã đến nên A bắt đầu chạy từ 0 đến 4.
-- B và C đến trong lúc A chạy; khi A hoàn thành, cả hai đã nằm trong ready queue.
-- B và C cùng priority 1; B đến trước nên sequence của B nhỏ hơn, được chọn trước.
+- At time 0, only A has arrived so A runs from 0 to 4.
+- B and C arrive while A runs; when A finishes, both are in the ready queue.
+- B and C share priority 1; B arrived first so B's sequence is smaller and B is picked first.
 
-Đây là mô phỏng một CPU và tác vụ có duration dương. Scheduler thực tế còn cần xử lý CPU đa lõi, I/O wait, ngắt, deadline miss, tác vụ lỗi và các trạng thái khác.
+This models a single CPU and positive-duration tasks. Real schedulers must also handle multi-core CPUs, I/O waits, preemption, missed deadlines, failed tasks, and other states.
 
-## 17. Hai hàng đợi: sự kiện tương lai và tác vụ sẵn sàng
+## 17. Two Queues: Future Events and Ready Tasks
 
-Nếu tác vụ đến trong tương lai, không nên đưa tất cả vào ready queue ngay từ đầu. Có thể dùng hai cấu trúc:
+When tasks arrive in the future, do not put all of them into the ready queue upfront. Two structures can be used:
 
-- **Future events:** min-heap theo arrival time, để biết sự kiện nào đến tiếp theo.
-- **Ready queue:** heap theo priority, để chọn tác vụ sẵn sàng tốt nhất.
+- **Future events:** min-heap keyed by arrival time, telling which event arrives next.
+- **Ready queue:** heap keyed by priority, selecting the best ready task.
 
 ~~~text
-Future events (min-heap theo thời điểm)
+Future events (min-heap by timestamp)
              |
        arrival <= now
              v
-Ready queue (heap theo priority)
+Ready queue (heap by priority)
              |
-       pop tác vụ ưu tiên nhất
+       pop highest-priority task
              v
           CPU / worker
              |
-          hoàn tất
+          complete
 ~~~
 
-Khi ready queue rỗng, scheduler tiến đồng hồ tới arrival time tiếp theo rồi chuyển các tác vụ đã đến sang ready queue. Khi CPU hoàn tất tác vụ, scheduler chọn tác vụ tốt nhất đang sẵn sàng.
+When the ready queue is empty, the scheduler advances its clock to the next arrival time and moves arrived tasks into the ready queue. When the CPU finishes a task, the scheduler selects the best currently ready task.
 
-Hai heap có khóa ưu tiên khác nhau vì chúng giải quyết hai câu hỏi khác nhau: **khi nào tác vụ đến** và **tác vụ nào được chạy trước**.
+The two heaps use different priority keys because they answer two different questions: **when does a task arrive** and **which ready task runs next**.
 
-## 18. Thay đổi ưu tiên, hủy tác vụ và tránh starvation
+## 18. Priority Updates, Cancellation, and Preventing Starvation
 
-### Ưu tiên thay đổi theo thời gian
+### Priority Changing Over Time
 
-Một tác vụ có thể được tăng ưu tiên khi chờ lâu. Chính sách này gọi là **aging** và giúp giảm nguy cơ tác vụ ưu tiên thấp bị bỏ đói (*starvation*).
+A task's priority may increase after waiting long. This policy is called **aging** and reduces the risk of low-priority tasks suffering *starvation*.
 
-Không nên chỉ thay đổi trường priority bên trong một entry đang nằm trong heap. Heap không tự biết khóa đã đổi, nên bất biến có thể bị phá. Cần:
+Never mutate a priority field directly inside a queued heap entry. The heap does not automatically detect key changes, so invariants can break. Instead:
 
-- Xóa entry cũ bằng một cấu trúc hỗ trợ cập nhật vị trí, rồi chèn lại; hoặc
-- Dùng **lazy invalidation**: tăng version của tác vụ và thêm entry mới; khi pop, bỏ qua entry có version cũ.
+- Remove the old entry using a structure supporting position updates and re-insert; or
+- Use **lazy invalidation**: increment the task's version and push a new entry; on pop, discard entries with outdated versions.
 
-Ví dụ lazy invalidation:
+Lazy invalidation example:
 
 ~~~python
 import heapq
@@ -568,7 +568,7 @@ class MutablePriorityQueue:
         self.sequence += 1
 
     def cancel(self, task_id):
-        # Làm mọi entry đang chờ của task_id trở thành cũ.
+        # Invalidate all pending entries for task_id.
         self.version[task_id] = self.version.get(task_id, 0) + 1
 
     def pop(self):
@@ -576,89 +576,89 @@ class MutablePriorityQueue:
             priority, order, task_id, version = heapq.heappop(self.heap)
             if self.version.get(task_id) == version:
                 return task_id, priority
-        raise IndexError("priority queue rỗng")
+        raise IndexError("priority queue is empty")
 
 
 queue = MutablePriorityQueue()
 queue.put("job-A", 5)
 queue.put("job-B", 3)
-queue.put("job-A", 1)  # Cập nhật A; entry priority 5 đã cũ.
+queue.put("job-A", 1)  # Update A; priority-5 entry is stale.
 assert queue.pop() == ("job-A", 1)
 assert queue.pop() == ("job-B", 3)
 ~~~
 
-`put` vừa thêm mới vừa cập nhật ưu tiên. `cancel` vô hiệu hóa các entry đang tồn tại; nếu task được thêm lại, `put` cấp version mới. Cách này đơn giản nhưng heap có thể chứa entry cũ cho tới khi chúng được pop; hệ thống chạy lâu cần **compaction/rebuild** định kỳ nếu số entry cũ tăng nhiều.
+`put` handles both insertion and priority updates. `cancel` invalidates existing entries; if the task is re-added later, `put` issues a newer version. This is simple, yet the heap retains stale entries until popped; long-running systems need periodic **compaction/rebuild** if stale entries accumulate heavily.
 
-### Aging không tự xảy ra chỉ vì dùng heap
+### Aging Does Not Happen Automatically Just Because a Heap Is Used
 
-Nếu priority được tính từ thời gian chờ, chẳng hạn `effective_priority = base_priority - aging_rate * waiting_time`, thứ tự của hai tác vụ có thể đổi dù không có thao tác chèn mới. Heap không tự cập nhật vị trí khi thời gian trôi qua.
+If priority is defined from waiting time, e.g. `effective_priority = base_priority - aging_rate * waiting_time`, two tasks' relative order can change even without new insertions. A heap does not update positions automatically as time passes.
 
-Một scheduler có aging cần một chính sách cập nhật rõ ràng, ví dụ:
+A scheduler with aging needs an explicit update policy, such as:
 
-- Tính lại priority theo từng chu kỳ và xây dựng lại heap.
-- Cập nhật entry theo mốc thời gian định trước.
-- Dùng các hàng đợi theo mức ưu tiên và chuyển tác vụ giữa hàng đợi theo quantum.
+- Recompute priorities periodically and rebuild the heap.
+- Update entries at scheduled checkpoints.
+- Use per-priority queues and promote tasks across queues per time quantum.
 
-**Không sửa trực tiếp khóa so sánh của entry đang nằm trong heap.**
+**Never mutate comparison keys directly inside a heap entry.**
 
-## 19. So sánh ba ứng dụng và các lỗi thường gặp
+## 19. Comparing the Three Applications and Common Mistakes
 
-| Ứng dụng | Heap giữ gì? | Mỗi lần pop có ý nghĩa gì? | Độ phức tạp chính |
+| Application | What Does the Heap Hold? | Meaning of Each Pop | Primary Complexity |
 | --- | --- | --- | --- |
-| Top-k | Tối đa k ứng viên tốt nhất | Lấy/thay ứng viên yếu nhất để xét phần tử mới | O(n log k), O(k) bộ nhớ |
-| K-way merge | Một đầu hiện tại từ mỗi nguồn | Xuất phần tử nhỏ nhất kế tiếp | O(N log k), O(k) bộ nhớ |
-| Scheduler | Các tác vụ đang sẵn sàng | Chọn tác vụ có priority tốt nhất | O(log r) mỗi enqueue/dequeue với r tác vụ ready |
+| Top-k | At most k best candidates | Inspect/replace weakest candidate to evaluate new element | O(n log k), O(k) space |
+| K-way merge | One current head from each source | Emit next global smallest element | O(N log k), O(k) space |
+| Scheduler | Ready tasks | Pick ready task with best priority | O(log r) per enqueue/dequeue with r ready tasks |
 
-### Các lỗi thường gặp
+### Common Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| Dùng max-heap để giữ top-k lớn nhất mà không xét root | Có thể loại nhầm ứng viên tốt | Giữ min-heap để root là ứng viên yếu nhất trong top-k |
-| Thay root top-k vô điều kiện | Phần tử kém có thể đẩy mất phần tử tốt | Chỉ thay khi candidate tốt hơn root |
-| Nghĩ mảng heap đã có thứ tự | Trả top-k sai thứ tự | Sort riêng k kết quả nếu cần |
-| Không định nghĩa tie-break | Kết quả đồng hạng không ổn định | Thêm sequence hoặc khóa phụ |
-| Ghép k dãy bằng cách sort lại tất cả | Bỏ phí thứ tự đã có | Dùng heap chứa một đầu mỗi nguồn |
-| Đưa mọi phần tử của mọi dãy vào heap | Tốn O(N) bộ nhớ | Chỉ giữ tối đa một đầu mỗi nguồn |
-| Quên đưa phần tử kế tiếp từ nguồn vừa pop | Bỏ sót phần tử | Pop một đầu thì push đầu tiếp theo cùng nguồn |
-| Nguồn đầu vào không tăng dần | K-way merge có thể phát sai thứ tự | Kiểm tra hợp đồng mỗi nguồn đã sắp xếp |
-| Tuple heap có thể so sánh payload | TypeError khi khóa phụ trùng | Thêm source_id/sequence duy nhất trước payload |
-| Đưa tác vụ chưa đến vào ready queue | Scheduler có thể chạy quá sớm | Tách future events khỏi ready queue |
-| Đổi priority tại chỗ trong heap | Heap mất bất biến | Xóa/chèn lại hoặc lazy invalidation |
-| Không có chính sách aging/fairness | Tác vụ ưu tiên thấp có thể starvation | Chọn chính sách công bằng và cập nhật priority có kiểm soát |
-| Nhầm priority scheduling với deadline scheduling | Chọn sai tác vụ theo yêu cầu nghiệp vụ | Định nghĩa khóa ưu tiên rõ ràng |
-| Dùng heap để tự xử lý phụ thuộc tác vụ | Chạy tác vụ trước khi prerequisite hoàn tất | Chỉ đưa task vào ready queue khi dependency đã thỏa |
+| Using a max-heap for top-k largest without checking root | Can evict strong candidates by mistake | Keep a min-heap so root is the weakest item in top-k |
+| Replacing top-k root unconditionally | Inferior element can displace a strong one | Replace only when candidate beats root |
+| Assuming the heap array is sorted | Returns top-k in wrong order | Sort the k results separately if ordered output is required |
+| Not defining a tie-break | Unstable results on equal priorities | Add sequence or secondary key |
+| Merging k sequences by sorting all items together | Wastes pre-existing sorted order | Keep a heap of one head per source |
+| Pushing every item from all sequences into the heap | Costs O(N) space | Keep at most one head per source |
+| Forgetting to push next item from popped source | Drops elements | After popping a head, push the next item from that same source |
+| Unsorted input source | K-way merge may emit out-of-order items | Enforce precondition that every source is sorted |
+| Heap tuple falls through to payload comparison | `TypeError` when secondary keys match | Put unique `source_id`/`sequence` before payload |
+| Putting unarrived tasks in ready queue | Scheduler may run tasks too early | Separate future events from ready queue |
+| Mutating priority in place inside heap | Heap loses invariant | Remove/re-insert or use lazy invalidation |
+| Lacking aging/fairness policy | Low-priority tasks can starve | Choose fairness policy and update priorities safely |
+| Confusing priority scheduling with deadline scheduling | Picks wrong task per business rules | Define priority key explicitly |
+| Expecting a heap to enforce task dependencies | Runs task before prerequisites finish | Admit tasks to ready queue only once dependencies clear |
 
-**Phụ thuộc giữa tác vụ:** nếu B chỉ được chạy sau A, heap không tự bảo đảm thứ tự đó. Hệ thống cần đồ thị phụ thuộc, đếm số prerequisite chưa hoàn thành (indegree) và chỉ đưa tác vụ vào ready queue khi bộ đếm về 0. Heap chỉ chọn trong tập tác vụ đã đủ điều kiện.
+**Task dependencies:** if B may run only after A, a heap does not enforce that dependency on its own. The system needs a dependency graph tracking unfinished prerequisites (indegree) and should push tasks into the ready queue only when their prerequisite count drops to 0. The heap selects only among eligible tasks.
 
-## 20. Quy trình chọn heap và câu hỏi tự kiểm tra
+## 20. Heap Selection Workflow and Self-Check Questions
 
-Khi áp dụng heap cho một bài toán:
+When applying a heap to a problem:
 
-1. **Xác định câu hỏi cần trả lời:** phần tử lớn nhất/nhỏ nhất, đầu dãy kế tiếp hay tác vụ sẵn sàng tốt nhất?
-2. **Chọn chiều heap:** min-heap nếu phần tử nhỏ nhất cần đứng đầu; max-heap nếu phần tử lớn nhất cần đứng đầu.
-3. **Định nghĩa khóa ưu tiên:** score, value, timestamp, deadline hay priority.
-4. **Định nghĩa tie-break:** FIFO, source order, ID hoặc một quy tắc ổn định khác.
-5. **Giới hạn kích thước nếu có thể:** top-k chỉ giữ k ứng viên; merge k dãy chỉ giữ tối đa k đầu nguồn.
-6. **Xử lý cập nhật/hủy:** không sửa khóa so sánh trực tiếp khi phần tử đang nằm trong heap.
-7. **Xác định điều kiện sẵn sàng:** scheduler chỉ đưa tác vụ đã đến và đã thỏa phụ thuộc vào ready queue.
-8. **Đo đúng chi phí:** n tổng phần tử, k số ứng viên/nguồn, r số tác vụ sẵn sàng và lượng dữ liệu đầu ra.
+1. **Identify the question to answer:** largest/smallest elements, next sequence head, or best ready task?
+2. **Choose heap direction:** min-heap if smallest goes first; max-heap if largest goes first.
+3. **Define the priority key:** score, value, timestamp, deadline, or priority.
+4. **Define tie-breaking:** FIFO, source order, ID, or another stable rule.
+5. **Bound heap size when possible:** top-k holds only k candidates; k-way merge holds at most k heads.
+6. **Handle updates/cancellations:** never mutate comparison keys directly inside the heap.
+7. **Define readiness conditions:** schedulers admit only arrived, dependency-satisfied tasks into the ready queue.
+8. **Measure costs accurately:** total items `n`, candidates/sources `k`, ready tasks `r`, and output volume.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao top-k lớn nhất dùng min-heap kích thước k?
-2. Root của heap top-k biểu diễn ngưỡng nào?
-3. Khi nào một phần tử mới được phép thay root?
-4. Vì sao bounded heap chỉ cần O(k) bộ nhớ khi đọc stream n phần tử?
-5. Nếu cần tất cả phần tử đồng hạng với vị trí k, tại sao heap kích thước k có thể chưa đủ?
-6. K-way merge giữ bao nhiêu phần tử trong heap từ mỗi nguồn?
-7. Vì sao root của heap trong k-way merge luôn là phần tử tiếp theo nhỏ nhất toàn cục?
-8. K-way merge có thời gian O(N log k) và bộ nhớ O(k) trong điều kiện nào?
-9. Vì sao cần source_id trong tuple heap khi giá trị có thể trùng?
-10. Phân biệt future events queue và ready queue trong scheduler.
-11. Non-preemptive khác preemptive ở điều gì?
-12. Vì sao thay đổi priority tại chỗ có thể phá bất biến heap?
-13. Lazy invalidation dùng version để bỏ entry cũ như thế nào?
-14. Aging giúp giảm starvation ra sao, và tại sao phải cập nhật heap khi priority thay đổi?
-15. Vì sao heap không thể tự bảo đảm prerequisite giữa các tác vụ?
+1. Why does top-k largest use a min-heap of size k?
+2. What threshold does the root of a top-k heap represent?
+3. When is a new element allowed to replace the root?
+4. Why does a bounded heap need only O(k) memory when streaming n elements?
+5. If all elements tied at the k-th boundary are needed, why may a size-k heap fall short?
+6. How many elements from each source does k-way merge keep in the heap?
+7. Why is the heap root in k-way merge always the global next smallest element?
+8. Under what conditions does k-way merge take O(N log k) time and O(k) space?
+9. Why is `source_id` needed in the heap tuple when values can collide?
+10. Distinguish the future events queue from the ready queue in a scheduler.
+11. How does non-preemptive differ from preemptive scheduling?
+12. Why can mutating priority in place break the heap invariant?
+13. How does lazy invalidation use versions to discard stale entries?
+14. How does aging mitigate starvation, and why must the heap be updated when priorities change?
+15. Why can't a heap automatically enforce prerequisites between tasks?
 
-**Ghi nhớ:** top-k lớn nhất dùng **min-heap tối đa k phần tử**, để root là ứng viên yếu nhất và chỉ thay root khi gặp phần tử tốt hơn; k-way merge dùng **min-heap tối đa một đầu mỗi nguồn**, pop phần tử nhỏ nhất rồi nạp phần tử tiếp theo từ cùng nguồn; scheduler dùng **ready queue theo priority**, chỉ chứa tác vụ đã sẵn sàng. Ba ứng dụng đều khai thác thao tác peek O(1), push/pop O(log kích thước heap), nhưng cần quy định tie-break, cập nhật/hủy và công bằng riêng. Heap chọn phần tử tốt nhất trong tập hợp hiện tại; chính sách ứng dụng quyết định tập nào được phép tham gia và thế nào là “tốt nhất”.
+**Key Takeaways:** top-k largest uses a **min-heap of at most k elements** so the root is the weakest candidate and is replaced only when a better element arrives; k-way merge uses a **min-heap of at most one head per source**, popping the smallest item and pushing the next item from that same source; a scheduler uses a **priority-ordered ready queue** holding only ready tasks. All three exploit O(1) peek and O(log heap-size) push/pop, while requiring explicit rules for tie-breaking, updates/cancellations, and fairness. A heap picks the best element in the current set; application policy decides which elements belong in that set and what "best" means.

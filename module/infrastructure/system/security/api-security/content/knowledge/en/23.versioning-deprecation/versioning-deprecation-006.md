@@ -1,14 +1,14 @@
-# Không để version cũ bỏ qua control mới
+# Preventing Old Versions from Bypassing New Controls
 
-Trong chương **Version và deprecation** của module `SECURITY_API_SECURITY`, mỗi phiên bản API đang được phục vụ đều là một đường vào hệ thống và phải tuân thủ các kiểm soát bảo mật hiện hành. Khi thêm validation, object authorization, tenant isolation, rate limit, chống SSRF hoặc quy tắc bảo vệ dữ liệu vào version mới, version cũ không được trở thành lối đi vòng cho cùng nghiệp vụ.
+In the **Versioning and Deprecation** chapter of the `SECURITY_API_SECURITY` module, every served API version is an entry point into the system and must enforce current security controls. When validation, object authorization, tenant isolation, rate limiting, SSRF protection, or data protection rules are added to a new version, old versions must not become a bypass path for the same business functionality.
 
-Lỗi thường gặp là đội phát triển sửa endpoint `/v2` nhưng quên `/v1`, trong khi cả hai cùng gọi một service hoặc cùng truy cập dữ liệu. Một lỗi khác là chỉ thêm security filter vào route mới, hoặc để controller cũ gọi repository trực tiếp. Attacker có thể tiếp tục dùng version cũ để gửi payload không còn hợp lệ, đọc field đã bị ẩn, truy cập object ngoài tenant hoặc kích hoạt hành động mà version mới đã chặn.
+A common mistake is that development teams fix `/v2` endpoints while forgetting `/v1`, even though both call the same service or access the same data. Another mistake is adding a security filter only to new routes, or letting old controllers call repositories directly. Attackers can continue using the old version to send invalid payloads, read hidden fields, access cross-tenant objects, or trigger actions blocked by the new version.
 
-Nguyên tắc cần giữ là **security invariant áp dụng nhất quán trên mọi version còn hoạt động**. Version có thể khác nhau về schema, tên field, định dạng response hoặc semantics tương thích; quyền truy cập, tenant boundary, giới hạn tài nguyên và các yêu cầu an toàn phải được enforce ở lớp dùng chung hoặc được chứng minh tương đương ở từng adapter.
+The principle to uphold is that **security invariants apply consistently across every active version**. Versions may differ in schemas, field names, response formats, or compatibility semantics; access permissions, tenant boundaries, resource limits, and safety requirements must be enforced in a shared layer or proven equivalent across every adapter.
 
-## 1. Vì sao version cũ dễ trở thành đường vòng bảo mật?
+## 1. Why Do Old Versions Easily Become Security Bypasses?
 
-API version thường được tạo để thay đổi contract mà không làm hỏng client hiện tại. Trong quá trình đó, hệ thống có thể duy trì nhiều route:
+API versions are typically created to change contracts without breaking existing clients. In the process, the system may maintain multiple routes:
 
 ```text
 /v1/orders/{id}
@@ -16,53 +16,53 @@ API version thường được tạo để thay đổi contract mà không làm 
 /legacy/orders/{id}
 ```
 
-Các route có thể khác controller, DTO, middleware hoặc service. Nếu security fix chỉ được áp dụng cho version mới, route cũ vẫn có thể thực hiện hành vi cũ.
+Routes may use different controllers, DTOs, middleware, or services. If a security fix is applied only to the new version, old routes can still execute the old behavior.
 
-Ví dụ, `/v2/users/{id}` đã kiểm tra ownership trước khi trả hồ sơ, nhưng `/v1/users/{id}` vẫn trả entity trực tiếp. User A có thể gọi v1 để đọc email hoặc internal note của user B dù v2 đã che các field đó. Tương tự, v2 giới hạn bulk request ở 100 ID nhưng v1 vẫn chấp nhận 50.000 ID; hoặc v2 chặn URL trỏ tới private IP trong khi endpoint preview v1 vẫn dùng HTTP client mặc định.
+For example, `/v2/users/{id}` checks ownership before returning a profile, but `/v1/users/{id}` still returns the entity directly. User A can call v1 to read User B's email or internal notes even though v2 masks those fields. Similarly, v2 caps bulk requests at 100 IDs while v1 still accepts 50,000 IDs; or v2 blocks URLs pointing to private IPs while the v1 preview endpoint still uses a default HTTP client.
 
-### 1.1. Các dạng lệch control giữa version
+### 1.1. Common Control Discrepancies Between Versions
 
-| Control mới | Đường vòng thường gặp ở version cũ | Tác động |
+| New Control | Common Bypass in Old Version | Impact |
 |---|---|---|
-| Authentication | Route cũ nằm ngoài security matcher hoặc dùng cơ chế token yếu | Truy cập không xác thực hoặc token không đúng audience |
-| Function authorization | Controller cũ chỉ kiểm tra đăng nhập | User có thể gọi chức năng quản trị hoặc thao tác ghi |
-| Object authorization | V1 truy vấn theo ID mà không kiểm tra owner/relationship | BOLA/IDOR |
-| Tenant isolation | V1 không thêm tenant predicate hoặc nhận `tenantId` từ body | Đọc/ghi dữ liệu tenant khác |
-| Property authorization | V1 serialize entity hoặc DTO cũ có field nội bộ | Rò dữ liệu nhạy cảm |
-| Input validation | V1 giữ giới hạn cũ hoặc không kiểm tra nested object | Payload gây lỗi, mass assignment hoặc resource exhaustion |
-| SSRF protection | V1 không dùng URL fetcher an toàn mới | Truy cập metadata/private network |
-| Rate limit/quota | Chỉ áp dụng limit cho route v2 | Bypass quota và tăng chi phí qua v1 |
-| Audit | V1 không ghi actor/action hoặc không phát security event | Khó phát hiện và điều tra |
-| Data retention | V1 export/download không áp dụng policy mới | Dữ liệu tiếp tục bị lộ qua luồng cũ |
+| Authentication | Old route excluded from security matchers or uses weak token scheme | Unauthenticated access or wrong-audience tokens |
+| Function authorization | Old controller only checks login status | Users can invoke admin functions or write operations |
+| Object authorization | V1 queries by ID without checking owner/relationship | BOLA/IDOR |
+| Tenant isolation | V1 omits tenant predicate or accepts `tenantId` from body | Cross-tenant data read/write |
+| Property authorization | V1 serializes entities or legacy DTOs containing internal fields | Sensitive data exposure |
+| Input validation | V1 retains old limits or skips nested object checks | Error-inducing payloads, mass assignment, or resource exhaustion |
+| SSRF protection | V1 does not use the new safe URL fetcher | Access to metadata/private networks |
+| Rate limit/quota | Limit applied only to v2 routes | Quota bypass and cost amplification via v1 |
+| Auditing | V1 fails to record actor/action or emit security events | Difficult detection and investigation |
+| Data retention | V1 export/download skips new policies | Data continues leaking through legacy flows |
 
-Không chỉ REST path mới cần xem xét. GraphQL schema version, RPC method, webhook contract, mobile API, internal endpoint, export job và callback có thể tiếp tục gọi logic cũ dù route HTTP đã đổi.
+It is not only REST paths that must be examined. GraphQL schema versions, RPC methods, webhook contracts, mobile APIs, internal endpoints, export jobs, and callbacks can continue invoking legacy logic even after HTTP routes change.
 
-### 1.2. API version không phải security boundary
+### 1.2. API Version Is Not a Security Boundary
 
-Version chỉ xác định contract hoặc behavior compatibility. Nó không chứng minh caller đáng tin, không đại diện cho role, tenant, client type hay mức bảo mật. Không cấp quyền rộng hơn cho `/v1` vì đó là client cũ; cũng không cho `/v2` quyền cao hơn chỉ vì nó mới.
+A version only defines a contract or behavioral compatibility. It does not prove the caller is trustworthy, nor does it represent a role, tenant, client type, or security tier. Do not grant broader permissions to `/v1` just because it serves older clients; likewise, do not grant higher privileges to `/v2` merely because it is newer.
 
-Một token được phát hành cho public API vẫn phải được kiểm tra issuer, audience, expiry, scope và principal trên mọi version. Nếu token dành riêng cho một resource server hoặc operation, không suy ra rằng route cũ được phép nhận token chỉ vì chữ ký hợp lệ.
+A token issued for a public API must still have its issuer, audience, expiry, scopes, and principal verified on every version. If a token is dedicated to a specific resource server or operation, never infer that an old route may accept it simply because its signature is valid.
 
-## 2. Xác định security invariant trước khi quản lý version
+## 2. Defining Security Invariants Before Managing Versions
 
-Trước khi thêm hoặc deprecate version, hãy liệt kê các quy tắc bảo mật không được thay đổi theo version. Các quy tắc này là tiêu chí để review và test.
+Before adding or deprecating versions, list the security rules that must never vary across versions. These rules serve as criteria for reviews and testing.
 
-Ví dụ security invariant cho một API đa tenant:
+Example security invariants for a multi-tenant API:
 
-1. Mọi request được xác thực theo cơ chế hiện hành hoặc bị từ chối.
-2. Principal chỉ thực hiện action được cấp trên resource thuộc phạm vi được phép.
-3. Mọi truy vấn đọc/ghi dữ liệu đều giới hạn tenant theo context do server xác minh.
-4. Response chỉ chứa field principal được phép xem.
-5. Request tuân thủ giới hạn body, field, array, depth, concurrency và quota hiện hành.
-6. URL fetch, redirect và outbound request đi qua SSRF policy chung.
-7. Side effect bị từ chối không được tạo event, job, file hoặc lời gọi provider ngoài ý muốn.
-8. Hành động nhạy cảm có audit event đủ để truy vết.
+1. Every request is authenticated via the current mechanism or rejected.
+2. A principal may only perform granted actions on resources within permitted scope.
+3. Every data read/write query is scoped by tenant using a server-verified context.
+4. Responses contain only fields the principal is authorized to view.
+5. Requests obey current limits on body size, fields, arrays, depth, concurrency, and quotas.
+6. URL fetches, redirects, and outbound requests go through a shared SSRF policy.
+7. Rejected requests must not trigger unintended events, jobs, files, or provider calls.
+8. Sensitive actions produce audit events sufficient for traceability.
 
-Các invariant này áp dụng cho mọi version còn được phục vụ, bao gồm version chỉ dành cho đối tác hoặc client nội bộ. Nếu có ngoại lệ, phải ghi rõ lý do, phạm vi, thời hạn, owner và cách kiểm soát rủi ro; không để ngoại lệ tồn tại vô thời hạn chỉ vì client cũ chưa nâng cấp.
+These invariants apply to every served version, including versions intended solely for partners or internal clients. Any exception must document its rationale, scope, expiration date, owner, and risk controls; never let exceptions persist indefinitely just because old clients have not upgraded.
 
-### 2.1. Tách compatibility khỏi security policy
+### 2.1. Separating Compatibility from Security Policy
 
-Version adapter có thể chuyển đổi contract cũ sang mô hình nội bộ mới. Ví dụ v1 nhận `customer_code`, v2 nhận `customerId`; cả hai adapter chuyển thành cùng một command có kiểu dữ liệu chuẩn. Authorization, tenant scope, quota và business invariant được thực thi sau khi chuẩn hóa.
+Version adapters can translate old contracts into the new internal model. For instance, v1 accepts `customer_code` and v2 accepts `customerId`; both adapters convert into the same strongly typed command. Authorization, tenant scope, quotas, and business invariants are enforced after normalization.
 
 ```mermaid
 flowchart TD
@@ -77,88 +77,88 @@ flowchart TD
     S --> R2[V2 response mapper]
 ```
 
-Adapter chịu trách nhiệm tương thích schema và mapping. Shared policy/service chịu trách nhiệm bảo mật và nghiệp vụ chung. Cách tổ chức này giảm nguy cơ version cũ tự triển khai một phiên bản authorization riêng đã lỗi thời.
+Adapters handle schema compatibility and mapping. Shared policies/services enforce security and shared business rules. This structure reduces the risk of an old version maintaining its own outdated authorization implementation.
 
-### 2.2. Không đặt policy chỉ trong controller mới
+### 2.2. Do Not Place Policies Only in New Controllers
 
-Nếu policy chỉ tồn tại trong controller v2, một controller v1 khác có thể bỏ qua. Đặt kiểm soát quan trọng ở service/domain boundary, repository query hoặc middleware chung phù hợp với loại kiểm soát.
+If a policy exists only in the v2 controller, another v1 controller can bypass it. Place critical controls at service/domain boundaries, repository queries, or shared middleware appropriate for the control type.
 
-Ví dụ:
+For example:
 
-- Authentication ở security filter/resource server dùng chung cho mọi route.
-- Function/object authorization ở policy service hoặc method security dùng chung.
-- Tenant scoping ở repository/query boundary và database constraint.
-- Property filtering ở response mapper theo principal và use case.
-- Quota/rate limit ở shared gateway hoặc application service theo cost unit.
-- SSRF protection ở outbound HTTP adapter duy nhất.
+- Authentication in a shared security filter/resource server covering all routes.
+- Function/object authorization in a shared policy service or method security.
+- Tenant scoping at repository/query boundaries and database constraints.
+- Property filtering in response mappers based on principal and use case.
+- Quotas/rate limits in a shared gateway or application service per cost unit.
+- SSRF protection in a single outbound HTTP adapter.
 
-Không phải mọi kiểm soát đều nên dồn vào một middleware. Cần đặt kiểm soát tại nơi có đủ ngữ cảnh và không thể bị bỏ qua bởi version adapter khác.
+Not all controls belong in a single middleware. Controls must be placed where sufficient context exists and where another version adapter cannot bypass them.
 
-## 3. Inventory mọi version và operation đang hoạt động
+## 3. Inventorying All Active Versions and Operations
 
-Muốn bảo đảm parity, trước tiên phải biết version nào còn có thể nhận traffic. Không dựa riêng vào tài liệu API hoặc danh sách version trong source code vì gateway, mobile app, partner integration và internal consumer có thể tiếp tục dùng route cũ.
+To guarantee parity, you must first know which versions can still receive traffic. Do not rely solely on API documentation or version lists in source code, because gateways, mobile apps, partner integrations, and internal consumers may still call old routes.
 
-Inventory cần ghi:
+The inventory should record:
 
-| Thuộc tính | Nội dung |
+| Attribute | Content |
 |---|---|
-| API family | Nhóm nghiệp vụ, ví dụ Orders hoặc Users |
-| Version | V1, V2, header-based version hoặc schema revision |
-| Operation ID | Định danh operation ổn định |
-| Method/path | Route sau gateway rewrite |
+| API family | Business domain, e.g., Orders or Users |
+| Version | V1, V2, header-based version, or schema revision |
+| Operation ID | Stable operation identifier |
+| Method/path | Route after gateway rewrites |
 | Consumer | Web, mobile, partner, internal service, batch job |
-| Traffic | Request count, tenant/client distribution và last seen |
-| Security owner | Team chịu trách nhiệm policy |
+| Traffic | Request count, tenant/client distribution, and last seen |
+| Security owner | Team accountable for policy |
 | Control set | Authn, authz, tenant, property, validation, quota, audit... |
 | Lifecycle | Active, deprecated, sunset scheduled, disabled |
-| Replacement | Version/operation thay thế và hướng dẫn migration |
-| Test evidence | Test ID chứng minh invariant trên version đó |
+| Replacement | Replacement version/operation and migration guide |
+| Test evidence | Test ID proving invariants hold on that version |
 
-Thu thập version từ router/controller, OpenAPI, gateway route, GraphQL schema, SDK, telemetry và service consumer. Đánh dấu cả alias, route legacy và path được rewrite về cùng handler.
+Gather versions from routers/controllers, OpenAPI specs, gateway routes, GraphQL schemas, SDKs, telemetry, and service consumers. Flag aliases, legacy routes, and paths rewritten to the same handler.
 
-### 3.1. Đừng chỉ so sánh URL version
+### 3.1. Do Not Compare Only URL Versions
 
-Version có thể được chọn qua:
+Versions may be selected via:
 
 - Path: `/v1/...`, `/v2/...`.
-- Header: `API-Version: 2` hoặc vendor media type.
-- Query parameter nếu hệ thống cũ dùng cách này.
-- Hostname/subdomain riêng.
-- GraphQL schema hoặc persisted query revision.
-- RPC package/service/method revision.
-- Webhook event type/version.
+- Header: `API-Version: 2` or vendor media types.
+- Query parameters if legacy systems use them.
+- Dedicated hostnames/subdomains.
+- GraphQL schemas or persisted query revisions.
+- RPC package/service/method revisions.
+- Webhook event types/versions.
 
-Một operation có thể được expose qua nhiều cơ chế. Kiểm thử phải xác định version thực tế sau khi gateway và application đã giải quyết negotiation.
+An operation can be exposed through multiple mechanisms. Tests must verify the actual version resolved after the gateway and application finish negotiation.
 
-### 3.2. Version không rõ hoặc không hỗ trợ phải fail closed
+### 3.2. Unknown or Unsupported Versions Must Fail Closed
 
-Nếu client gửi version không được hỗ trợ, trả lỗi contract rõ ràng như `400`, `404` hoặc `406` tùy cách version negotiation được thiết kế. Không tự động fallback sang một version cũ hoặc default permissive. Fallback có thể làm client tưởng đang dùng control mới trong khi server xử lý theo contract cũ.
+If a client sends an unsupported version, return an explicit contract error such as `400`, `404`, or `406` depending on how version negotiation is designed. Never automatically fall back to an old version or a permissive default. Falling back can trick clients into thinking new controls apply while the server executes under an old contract.
 
-Ghi nhận version được chọn trong telemetry và response metadata phù hợp để điều tra. Không để client tự chọn version bằng một header không được gateway/application kiểm soát hoặc có thể bị proxy xóa.
+Record the resolved version in telemetry and appropriate response metadata for investigation. Do not let clients select a version via a header that the gateway/application does not control or that proxies might strip.
 
-## 4. Giữ authentication nhất quán trên mọi version
+## 4. Keeping Authentication Consistent Across All Versions
 
-Mọi route version còn hoạt động phải đi qua cơ chế xác thực được phê duyệt. Một route cũ không được bỏ qua filter vì matcher chỉ liệt kê `/v2/**`.
+Every active versioned route must pass through an approved authentication mechanism. An old route must never bypass filters simply because matchers list only `/v2/**`.
 
-### 4.1. Kiểm tra token theo resource server, không theo tuổi version
+### 4.1. Validate Tokens by Resource Server, Not Version Age
 
-Với JWT hoặc opaque token, kiểm tra issuer, audience, expiry, signature/introspection, scope và trạng thái principal theo policy hiện hành. Không cho token legacy tồn tại vô thời hạn nếu cơ chế ký, thuật toán, audience hoặc claim không còn đáp ứng yêu cầu.
+For JWTs or opaque tokens, verify issuer, audience, expiry, signature/introspection, scopes, and principal status per current policy. Never allow legacy tokens to persist indefinitely if signing schemes, algorithms, audiences, or claims no longer meet requirements.
 
-Nếu cần hỗ trợ credential cũ trong giai đoạn chuyển đổi, giới hạn rõ:
+If supporting legacy credentials during a transition window is necessary, explicitly bound:
 
-- Consumer cụ thể đã được đăng ký.
-- Operation và scope được phép.
-- Thời hạn chuyển đổi và ngày chấm dứt.
-- Mức rủi ro và biện pháp bù.
-- Cách đo traffic và cảnh báo khi credential cũ còn được sử dụng.
+- Specific registered consumers.
+- Permitted operations and scopes.
+- Transition window and cutoff date.
+- Risk level and compensating controls.
+- How to measure traffic and alert when legacy credentials remain in use.
 
-Không biến “v1” thành một authentication realm yếu hơn. Nếu credential cũ không thể đáp ứng yêu cầu tối thiểu, cần kế hoạch migrate/rotate và thời hạn dừng.
+Do not turn “v1” into a weaker authentication realm. If old credentials cannot meet minimum requirements, establish a migration/rotation plan and cutoff deadline.
 
-### 4.2. Security matcher phải bao phủ toàn bộ route
+### 4.2. Security Matchers Must Cover All Routes
 
-Với Spring Security, kiểm tra các `SecurityFilterChain`, `securityMatcher`, `requestMatchers` và thứ tự `@Order`. Một chain chỉ match `/v2/**` không tự bảo vệ `/v1/**`. Chain fallback phải yêu cầu authentication theo mặc định.
+In Spring Security, inspect `SecurityFilterChain`, `securityMatcher`, `requestMatchers`, and `@Order` precedence. A chain matching only `/v2/**` does not protect `/v1/**`. The fallback chain should require authentication or deny by default.
 
-Ví dụ cấu hình khái niệm:
+Conceptual configuration example:
 
 ```java
 @Bean
@@ -184,19 +184,19 @@ SecurityFilterChain fallbackSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Đây là ví dụ rút gọn để minh họa phạm vi route. Ứng dụng thực tế cần chia permission theo operation cụ thể, cấu hình CSRF phù hợp với bearer token hoặc cookie/session, và bảo đảm chain fallback không làm hỏng các route public-by-design đã được khai báo riêng. Không dùng một scope read/write tổng quát cho mọi API nếu nghiệp vụ cần permission chi tiết.
+This is a simplified example illustrating route coverage. Real applications must split permissions by specific operation, configure CSRF appropriately for bearer tokens or cookies/sessions, and ensure the fallback chain does not break explicitly declared public-by-design routes. Never use a broad read/write scope across all APIs when business logic needs granular permissions.
 
-### 4.3. Không tin version do client khai báo như một quyền
+### 4.3. Do Not Trust Client-Declared Versions as Authorization
 
-Header hoặc query chọn version chỉ quyết định contract được dùng. Nó không chứng minh client là ứng dụng tin cậy hoặc có quyền truy cập. Nếu cần phân biệt client, xác minh client identity bằng OAuth client authentication, mTLS hoặc cơ chế phù hợp; sau đó authorization vẫn được kiểm tra theo principal, operation và resource.
+Headers or queries selecting a version only choose the contract to use. They do not prove the client is a trusted application or authorized to access resources. When client distinction is needed, verify client identity via OAuth client authentication, mTLS, or an appropriate mechanism; authorization is still checked by principal, operation, and resource.
 
-## 5. Authorization và tenant isolation không được yếu đi ở version cũ
+## 5. Authorization and Tenant Isolation Must Not Weaken in Old Versions
 
-Đây là nhóm lỗi có thể tạo ra BOLA/IDOR và cross-tenant data exposure. Cùng một tài nguyên có thể được truy cập qua nhiều version, nhưng mọi đường phải áp dụng cùng security invariant.
+This is a failure class that causes BOLA/IDOR and cross-tenant data exposure. The same resource may be reachable across multiple versions, yet every path must enforce identical security invariants.
 
-### 5.1. Object authorization ở service boundary
+### 5.1. Object Authorization at the Service Boundary
 
-Tránh viết kiểm tra owner riêng trong controller v2 rồi để controller v1 gọi repository trực tiếp. Đưa policy vào application service hoặc policy component được mọi version dùng:
+Avoid writing ownership checks only in the v2 controller while letting the v1 controller call the repository directly. Place policies in the application service or a policy component shared by all versions:
 
 ```java
 @Service
@@ -220,71 +220,71 @@ public class OrderApplicationService {
 }
 ```
 
-Cả V1 và V2 controller phải gọi `getOrder()` hoặc một service method có cùng policy. Repository query giới hạn tenant trước khi trả object; policy kiểm tra thêm role, ownership hoặc relationship. `principal.tenantId()` phải đến từ security context đã xác minh, không lấy trực tiếp từ path/body.
+Both V1 and V2 controllers must call `getOrder()` or a service method enforcing the same policy. The repository query scopes by tenant before returning the object; the policy further checks roles, ownership, or relationships. `principal.tenantId()` must come from the verified security context, never directly from path/body inputs.
 
-### 5.2. Tenant predicate phải có ở mọi query path
+### 5.2. Tenant Predicates Must Exist on Every Query Path
 
-Một số version có thể dùng query khác nhau do schema hoặc pagination. Dù vậy, truy vấn vẫn phải giới hạn tenant. Kiểm tra cả list, search, export, bulk, nested resource và background job. Không để V1 dùng `findById(id)` trong khi V2 dùng `findByIdAndTenantId(id, tenantId)`.
+Different versions may use different queries due to schemas or pagination. Even so, queries must remain tenant-scoped. Check list, search, export, bulk, nested resource, and background job queries. Never let V1 call `findById(id)` while V2 calls `findByIdAndTenantId(id, tenantId)`.
 
-Với update/delete, tenant predicate cần nằm trong câu lệnh ghi hoặc transaction có kiểm soát. Kiểm tra số dòng bị tác động và không phát side effect nếu resource ngoài phạm vi. Database constraint, composite foreign key hoặc row-level security có thể bổ sung lớp bảo vệ.
+For updates/deletes, tenant predicates must appear in the write statement or controlled transaction. Check affected row counts and avoid emitting side effects if the resource is out of scope. Database constraints, composite foreign keys, or row-level security can provide an additional defense layer.
 
-### 5.3. Quyền chức năng và property-level authorization
+### 5.3. Function Permissions and Property-Level Authorization
 
-Version cũ không được giữ field hoặc operation đã bị thu hồi quyền. Nếu V2 bỏ `internalNote` khỏi response, V1 cũng phải ngừng trả field đó theo policy hiện hành. Nếu V2 yêu cầu `ops:refund`, V1 không được tiếp tục cho phép mọi authenticated user refund.
+Old versions must not retain fields or operations whose permissions were revoked. If V2 removes `internalNote` from responses, V1 must also stop returning that field under current policy. If V2 requires `ops:refund`, V1 must not continue letting any authenticated user issue refunds.
 
-Tách response DTO theo version nhưng lấy field từ cùng policy decision. V1 có thể map về schema cũ với các field đã được phép; nếu field cũ không còn được công bố, trả representation an toàn theo contract hoặc từ chối operation cần thiết. Không serialize entity chỉ để duy trì tương thích.
+Separate response DTOs by version while deriving fields from the same policy decision. V1 can map back to the old schema using allowed fields; if an old field is no longer permitted, return a safe representation per contract or deny the operation when necessary. Never serialize entities directly just to preserve compatibility.
 
-## 6. Validation và resource limit phải dùng chính sách hiện hành
+## 6. Validation and Resource Limits Must Use Current Policies
 
-Version cũ thường có giới hạn đầu vào khác vì contract ban đầu lỏng hơn. Khi phát hiện một payload gây rủi ro, cần đánh giá mọi version đang nhận payload tương đương.
+Old versions often have looser input limits because initial contracts were less strict. When a risky payload pattern is discovered, assess every version accepting equivalent payloads.
 
-### 6.1. Chuẩn hóa về canonical command
+### 6.1. Normalizing to a Canonical Command
 
-V1 và V2 có thể dùng tên field khác nhau nhưng nên chuyển thành một command chuẩn có giới hạn thống nhất. Ví dụ V1 dùng `items`, V2 dùng `lines`; cả hai chuyển thành `CreateOrderCommand` rồi áp dụng max 50 item, quantity range và kiểm tra quyền trên từng product.
+V1 and V2 may use different field names yet should convert into a single canonical command with unified limits. For example, V1 uses `items` and V2 uses `lines`; both map to `CreateOrderCommand`, which then enforces a 50-item maximum, quantity ranges, and permission checks on each product.
 
-Không giả định validation DTO mới tự động áp dụng cho DTO cũ. Test riêng mỗi adapter và kiểm tra command sau mapping để không có đường bỏ sót.
+Do not assume new DTO validation automatically applies to old DTOs. Test each adapter separately and verify the command post-mapping so no path is missed.
 
-### 6.2. Giới hạn payload và parser ở tầng dùng chung
+### 6.2. Payload and Parser Limits in a Shared Layer
 
-Body size, parser depth, string length, numeric token length, array count và request timeout nên được áp dụng trước khi controller theo version xử lý. Nếu gateway chỉ giới hạn `/v2/**`, V1 vẫn có thể nhận body lớn. Nếu application parser dùng cấu hình riêng theo route, cần xác minh mọi version đều có giới hạn.
+Body size, parser depth, string length, numeric token length, array count, and request timeouts should be enforced before versioned controllers process requests. If the gateway only caps `/v2/**`, V1 can still receive oversized bodies. If application parsers use per-route configurations, verify every version enforces limits.
 
-Giới hạn phải tính cả các luồng multipart, compressed body, GraphQL query, batch request và upload trực tiếp. Không chỉ kiểm tra JSON DTO.
+Limits must cover multipart streams, compressed bodies, GraphQL queries, batch requests, and direct uploads—not merely JSON DTOs.
 
-### 6.3. Quota và cost limit theo nghiệp vụ, không theo URL
+### 6.3. Quotas and Cost Limits by Business Unit, Not URL
 
-Nếu một request tạo email, SMS, storage hoặc third-party call, quota cần được tính theo cost unit và tenant/actor. Đừng tạo bucket riêng theo path version để client có thể lấy thêm quota bằng cách chuyển qua v1. Một số trường hợp cần bucket theo operation family để giữ tổng chi phí ổn định.
+If a request triggers emails, SMS, storage, or third-party calls, quotas must be accounted by cost unit and tenant/actor. Do not create separate buckets per path version such that clients can gain extra quota by switching to v1. In some cases, buckets must be shared across an operation family to keep total cost bounded.
 
-Nếu cần phân biệt cost model do V1 và V2 có behavior khác nhau, ghi rõ hệ số cost nhưng vẫn áp dụng hard budget tổng cho tenant/provider. Rate limit tại gateway nên bao phủ tất cả route alias.
+If cost models must differ because V1 and V2 behave differently, specify the cost multipliers explicitly while still enforcing an overall hard budget per tenant/provider. Gateway rate limits must cover all route aliases.
 
-## 7. Các control đặc thù không được bỏ sót
+## 7. Specific Controls That Must Not Be Missed
 
-### 7.1. SSRF và outbound request
+### 7.1. SSRF and Outbound Requests
 
-Nếu V2 dùng `SafeUrlFetcher` để kiểm tra scheme, resolve A/AAAA, chặn private IP, pin địa chỉ và kiểm soát redirect, V1 không được tiếp tục gọi `RestTemplate` hoặc HTTP client mặc định với URL do client cung cấp. Hãy đưa outbound request qua một adapter chung, áp dụng cùng destination policy và response limit.
+If V2 uses `SafeUrlFetcher` to validate schemes, resolve A/AAAA records, block private IPs, pin addresses, and control redirects, V1 must not keep calling `RestTemplate` or a default HTTP client with client-supplied URLs. Route outbound requests through a single shared adapter enforcing the same destination policy and response limits.
 
-Kiểm tra cả URL trong webhook configuration, image preview, import, document conversion, callback validation và integration endpoint. Endpoint có tên khác hoặc version cũ vẫn có thể tạo outbound request.
+Check URLs in webhook configurations, image previews, imports, document conversions, callback validations, and integration endpoints. Endpoints with different names or older versions can still initiate outbound requests.
 
-### 7.2. Cache và signed URL
+### 7.2. Caches and Signed URLs
 
-Nếu response phụ thuộc principal, tenant hoặc field policy, cache key cần phản ánh phạm vi đó trên mọi version. Không để V1 dùng shared cache key thiếu tenant trong khi V2 đã sửa. Signed URL được cấp từ V1 cũng phải kiểm tra object authorization, method, expiry và tenant scope.
+If a response depends on principal, tenant, or field policy, cache keys must reflect that scope across all versions. Never let V1 use a shared cache key lacking tenant scope after V2 has fixed it. Signed URLs issued by V1 must also enforce object authorization, HTTP method, expiry, and tenant scope.
 
-Khi quyền thay đổi hoặc membership bị thu hồi, cache và URL cần có behavior được định nghĩa. Nếu signed URL không thể thu hồi ngay, giới hạn expiry và phạm vi object/method.
+When permissions change or memberships are revoked, caches and URLs must have defined behavior. If signed URLs cannot be revoked immediately, restrict their expiry and object/method scope.
 
-### 7.3. Audit và security event
+### 7.3. Audits and Security Events
 
-Đảm bảo V1 cũng ghi actor, tenant, operation, resource, decision và correlation ID. Nếu audit event schema đã thay đổi, dùng adapter để chuẩn hóa event từ mọi version về một schema nội bộ. Không để thao tác từ version cũ trở thành “blind spot” trong monitoring.
+Ensure V1 also records actor, tenant, operation, resource, decision, and correlation ID. If the audit event schema changed, use an adapter to normalize events from all versions into one internal schema. Never let actions from old versions become a monitoring blind spot.
 
-Không ghi token, password, secret hoặc toàn bộ payload nhạy cảm chỉ để phân biệt version. Ghi version đã được chọn như metadata có kiểm soát.
+Never log tokens, passwords, secrets, or full sensitive payloads just to distinguish versions. Record the resolved version as controlled metadata.
 
-### 7.4. Webhook, callback và asynchronous work
+### 7.4. Webhooks, Callbacks, and Asynchronous Work
 
-Version của API nhận request có thể tạo job được thực thi sau đó. Worker phải nhận tenant context, actor/delegation, operation và policy metadata cần thiết. Không tin job cũ chỉ vì nó được tạo bởi V1. Khi job chạy, kiểm tra lại các quyền có thể thay đổi theo thời gian theo semantics đã công bố.
+A versioned API receiving a request may enqueue a job executed later. Workers must receive tenant context, actor/delegation, operation, and necessary policy metadata. Never trust an old job merely because V1 created it. When the job executes, re-check permissions that can change over time according to published semantics.
 
-Webhook event version cũng cần xác minh signature, timestamp, replay protection và mapping tenant. Không để callback v1 dùng secret yếu hoặc bỏ qua chữ ký vì đối tác chưa migrate.
+Webhook event versions must also verify signatures, timestamps, replay protection, and tenant mappings. Never let v1 callbacks use weak secrets or skip signatures because a partner has not migrated.
 
-## 8. Tổ chức code để security fix lan tới mọi version
+## 8. Structuring Code So Security Fixes Propagate to Every Version
 
-Một cấu trúc dễ duy trì là version adapter mỏng và application service dùng chung:
+An easily maintainable structure uses thin version adapters and shared application services:
 
 ```text
 api/
@@ -307,25 +307,25 @@ infrastructure/
   AuditPublisher
 ```
 
-Các version adapter nên làm những việc sau:
+Version adapters should do the following:
 
-- Parse/validate contract cụ thể của version.
-- Chuyển dữ liệu sang command/query chuẩn.
-- Gọi application service dùng chung.
-- Chuyển kết quả thành response DTO của version.
-- Gắn deprecation metadata nếu version đã được thông báo ngừng hỗ trợ.
+- Parse/validate the version-specific contract.
+- Convert inputs into canonical commands/queries.
+- Call the shared application service.
+- Convert results into versioned response DTOs.
+- Attach deprecation metadata if the version is scheduled for end-of-support.
 
-Adapter không nên tự thực hiện authorization, tenant lookup, outbound HTTP, quota accounting hoặc truy vấn dữ liệu nhạy cảm. Nếu có lý do kiến trúc khiến một version cần logic riêng, tách policy thành component dùng chung và chứng minh parity bằng test.
+Adapters should not implement authorization, tenant lookups, outbound HTTP, quota accounting, or sensitive data queries themselves. If architectural reasons force version-specific logic, isolate the policy into a shared component and prove parity with tests.
 
-### 8.1. Shared policy không có nghĩa bỏ qua khác biệt nghiệp vụ
+### 8.1. Shared Policy Does Not Mean Ignoring Business Differences
 
-Không ép hai version có behavior giống hệt nhau nếu contract khác nhau. Ví dụ V1 cho phép `status=PROCESSING`, V2 dùng `state=IN_PROGRESS`; adapter có thể chuyển đổi enum. Nhưng việc caller có quyền chuyển order sang trạng thái đó phải được kiểm tra bằng cùng policy domain.
+Do not force two versions to have identical behavior if their contracts differ. For example, V1 uses `status=PROCESSING` while V2 uses `state=IN_PROGRESS`; adapters can map the enum. However, whether the caller has permission to transition the order to that state must be checked by the same domain policy.
 
-Nếu V1 có semantics cũ không còn an toàn, không giữ behavior nguy hiểm chỉ vì compatibility. Có thể từ chối riêng operation đó, cung cấp migration endpoint hoặc dừng version theo lịch đã thông báo.
+If V1 has legacy semantics that are no longer safe, do not preserve dangerous behavior solely for compatibility. You can disable that specific operation, provide a migration endpoint, or retire the version on the announced schedule.
 
-## 9. Ví dụ Spring: V1 và V2 dùng chung service
+## 9. Spring Example: V1 and V2 Sharing a Service
 
-Ví dụ sau minh họa hai controller với request/response khác nhau nhưng cùng gọi application service. Phần authentication được thực hiện bởi security chain dùng chung; service thực hiện tenant-scoped lookup và object policy.
+The following example illustrates two controllers with distinct request/response models calling the same application service. Authentication is handled by a shared security chain; the service enforces tenant-scoped lookup and object policy.
 
 ```java
 @RestController
@@ -365,7 +365,7 @@ class OrderV2Controller {
 }
 ```
 
-Ví dụ service:
+Service example:
 
 ```java
 @Service
@@ -387,42 +387,42 @@ class OrderApplicationService {
 }
 ```
 
-Các kiểu `OrderV1Response`, `OrderV2Response`, `OrderView`, repository và policy là ví dụ theo ứng dụng. `fromAllowedFields` minh họa việc field-level policy được áp dụng trước mapping; trong code thực tế có thể trả projection/DTO đã lọc từ service. `@AuthenticationPrincipal` lấy principal từ security context, không lấy tenant từ request. Controller không được có đường repository riêng để tránh bỏ qua policy.
+`OrderV1Response`, `OrderV2Response`, `OrderView`, repositories, and policies are application-specific examples. `fromAllowedFields` illustrates applying field-level policy prior to mapping; in production code, filtered projections/DTOs can be returned directly from the service. `@AuthenticationPrincipal` obtains the principal from the security context rather than taking the tenant from the request. Controllers must not hold direct repository paths that could bypass policy.
 
-### 9.1. Response version cũ vẫn phải tuân thủ field policy
+### 9.1. Old Version Responses Must Still Obey Field Policies
 
-Giả sử V1 từng trả `internalNote` nhưng policy hiện hành cấm user thông thường đọc field đó. Không nên giữ field này trong response chỉ vì schema cũ có khai báo. Các lựa chọn cần được công bố:
+Suppose V1 previously returned `internalNote`, but current policy forbids regular users from reading that field. Do not keep returning this field merely because the old schema declared it. Options to publish include:
 
-- Bỏ field khỏi response V1 nếu client có thể tương thích với field optional.
-- Trả `null`/omit theo contract và semantics đã định nghĩa.
-- Từ chối operation nếu không thể duy trì contract an toàn.
-- Yêu cầu consumer migrate và kết thúc V1 trong thời hạn cụ thể.
+- Omit the field from V1 responses if clients remain compatible with optional fields.
+- Return `null`/omit according to defined contract and semantics.
+- Deny the operation if a safe contract cannot be maintained.
+- Require consumers to migrate and sunset V1 by a specific deadline.
 
-Không trả field nhạy cảm để tránh làm hỏng client. Compatibility không phải lý do hợp lệ để duy trì data exposure.
+Never return sensitive fields just to avoid breaking clients. Compatibility is never a valid reason to sustain data exposure.
 
-## 10. Quản lý deprecation và sunset an toàn
+## 10. Managing Deprecation and Sunset Safely
 
-Deprecation là thông báo version/operation sẽ bị ngừng hỗ trợ; sunset là thời điểm dịch vụ ngừng nhận request. Hai mốc này cần được quản lý có kế hoạch, không chỉ thêm header vào response.
+Deprecation announces that a version/operation will lose support; sunset is when the service stops accepting requests. Both milestones must be managed systematically, not merely by adding headers to responses.
 
-### 10.1. Đặt mốc lifecycle rõ ràng
+### 10.1. Setting Clear Lifecycle Milestones
 
-Mỗi version nên có:
+Each version should have:
 
-- Ngày phát hành và trạng thái hiện tại.
-- Ngày bắt đầu deprecation.
-- Ngày sunset dự kiến và timezone rõ ràng.
-- Consumer/tenant đang sử dụng.
-- Version/operation thay thế.
-- Security change bắt buộc phải áp dụng ngay.
-- Owner hỗ trợ migration và kênh thông báo.
+- Release date and current status.
+- Deprecation start date.
+- Planned sunset date and explicit timezone.
+- Active consumers/tenants.
+- Replacement version/operation.
+- Mandatory security changes that must take effect immediately.
+- Migration support owner and notification channels.
 
-Không trì hoãn security fix đến ngày sunset. Nếu phát hiện lỗ hổng nghiêm trọng ở V1, cần áp dụng control hoặc tắt operation dễ bị khai thác ngay theo quy trình incident/change, đồng thời hỗ trợ client migrate. Sunset là công cụ quản lý lifecycle, không phải biện pháp khắc phục lỗ hổng trong thời gian chờ.
+Do not delay security fixes until the sunset date. If a severe flaw is found in V1, apply controls or shut down the exploitable operation immediately per incident/change procedures while helping clients migrate. Sunset is a lifecycle management tool, not a substitute for remediating vulnerabilities while waiting.
 
-### 10.2. Dùng deprecation metadata nhất quán
+### 10.2. Using Consistent Deprecation Metadata
 
-Có thể trả metadata theo contract, ví dụ các header `Deprecation`, `Sunset` và `Link` tới tài liệu migration nếu hệ thống đã thống nhất cách dùng. Header cần có giá trị đúng định dạng, được gateway giữ lại và có test. Không trả ngày sunset khác nhau giữa instance hoặc environment do cấu hình drift.
+Metadata can be returned per contract, such as `Deprecation`, `Sunset`, and `Link` headers pointing to migration docs once conventions are agreed upon. Headers must have valid formats, be preserved by gateways, and be covered by tests. Do not return inconsistent sunset dates across instances or environments due to configuration drift.
 
-Ví dụ response:
+Response example:
 
 ```http
 HTTP/1.1 200 OK
@@ -431,72 +431,72 @@ Sunset: Wed, 30 Jun 2027 23:59:59 GMT
 Link: <https://developer.example.test/migrations/orders-v1>; rel="deprecation"
 ```
 
-Ngày trong ví dụ chỉ minh họa. Tài liệu migration cần nêu field/operation thay thế, thay đổi validation, scope mới, behavior lỗi và hướng dẫn kiểm thử. Không đưa thông tin nội bộ hoặc credential vào link/header.
+Dates in the example are illustrative. Migration documentation should state replacement fields/operations, validation changes, new scopes, error behavior, and testing instructions. Do not put internal info or credentials in links/headers.
 
-`Deprecation` dùng giá trị Structured Field Date dạng `@` kèm Unix timestamp theo RFC 9745, không dùng boolean `true`. `Sunset` dùng HTTP-date theo RFC 8594. Khi sinh header, chuyển thời điểm từ một cấu hình UTC thống nhất và kiểm tra giá trị sau khi đi qua gateway/proxy.
+`Deprecation` uses a Structured Field Date formatted as `@` followed by a Unix timestamp per RFC 9745—not a boolean `true`. `Sunset` uses an HTTP-date per RFC 8594. When generating headers, derive timestamps from a unified UTC config and verify values after passing through gateways/proxies.
 
-### 10.3. Theo dõi consumer trước khi sunset
+### 10.3. Tracking Consumers Before Sunset
 
-Dùng telemetry để xác định ai còn gọi version cũ. Có thể ghi client ID, tenant ID, version, operation, request count và last seen ở dạng có kiểm soát. Tránh log payload hoặc token. Liên hệ owner qua kênh đã được phê duyệt và cung cấp hướng dẫn migrate.
+Use telemetry to identify who still calls the old version. Record client ID, tenant ID, version, operation, request count, and last seen in a controlled manner. Avoid logging payloads or tokens. Contact owners via approved channels and provide migration guides.
 
-Trước ngày sunset, kiểm tra traffic thấp nhưng chưa bằng zero: scheduled job hàng tháng/quý hoặc client chỉ hoạt động theo mùa có thể không xuất hiện trong cửa sổ quan sát ngắn. Xác định thời gian quan sát phù hợp với chu kỳ nghiệp vụ.
+Before the sunset date, inspect low-volume non-zero traffic: monthly/quarterly scheduled jobs or seasonal clients may not appear in short observation windows. Choose an observation window matching business cycles.
 
-### 10.4. Sunset có kiểm soát
+### 10.4. Controlled Sunset
 
-Khi đến hạn, trả lỗi version retired ổn định, không fallback sang version khác. Có thể dùng `410 Gone` cho endpoint/version đã ngừng hỗ trợ nếu phù hợp contract. Response chỉ hướng dẫn version thay thế và tài liệu migration; không tiết lộ chi tiết hạ tầng.
+At the deadline, return a stable version-retired error without falling back to another version. `410 Gone` can be used for discontinued endpoints/versions if it fits the contract. Responses should direct callers only to the replacement version and migration documentation without revealing infrastructure details.
 
-Gỡ route ở gateway và application, thu hồi credential/scope chỉ dành cho version đó nếu có, dọn consumer và xóa code sau khi xác minh không còn dependency. Giữ audit và telemetry cần thiết theo retention policy.
+Remove routes in the gateway and application, revoke dedicated credentials/scopes if any, clean up consumers, and delete old code after confirming zero dependencies remain. Retain audits and telemetry as required by retention policies.
 
-## 11. Security patch và thay đổi không tương thích
+## 11. Security Patches and Breaking Changes
 
-Không phải mọi security fix đều có thể chờ một major version. Nếu V1 có lỗi authorization hoặc SSRF, bản vá cần áp dụng cho V1 đang hoạt động. Có thể cần thay đổi hành vi và làm một số request trước đây thành lỗi; đây là thay đổi cần quản lý, nhưng không nên duy trì lỗ hổng chỉ để giữ compatibility.
+Not every security fix can wait for a major version. If V1 has an authorization flaw or SSRF bug, the patch must apply to active V1 as well. It may alter behavior and cause some previously accepted requests to fail; this is a change that must be managed, yet vulnerabilities must not remain open just to preserve compatibility.
 
-### 11.1. Phân loại mức độ thay đổi
+### 11.1. Classifying Change Severity
 
-| Loại thay đổi | Ví dụ | Cách xử lý |
+| Change Type | Example | Handling Approach |
 |---|---|---|
-| Additive, không giảm bảo mật | Thêm field optional không nhạy cảm | Cập nhật contract và test tương thích |
-| Security tightening | Thêm tenant predicate, giới hạn payload, ẩn field | Áp dụng trên mọi version; thông báo tác động |
-| Breaking security fix | Từ chối scope cũ hoặc chặn endpoint nguy hiểm | Vá khẩn cấp, thông báo và migration path |
-| Remove insecure operation | Tắt endpoint export không kiểm soát | Disable/gỡ route, cung cấp luồng thay thế an toàn |
-| Sunset version | Ngừng V1 | Theo lifecycle, telemetry và kế hoạch consumer |
+| Additive, no security reduction | Adding a non-sensitive optional field | Update contract and compatibility tests |
+| Security tightening | Adding tenant predicates, payload limits, hiding fields | Apply across all versions; notify impact |
+| Breaking security fix | Rejecting old scopes or blocking dangerous endpoints | Patch urgently, notify, provide migration path |
+| Remove insecure operation | Shutting down uncontrolled export endpoint | Disable/remove route, provide safe alternative flow |
+| Sunset version | Discontinuing V1 | Follow lifecycle, telemetry, and consumer plan |
 
-### 11.2. Không tạo feature flag bypass vô thời hạn
+### 11.2. Do Not Create Indefinite Bypass Feature Flags
 
-Có thể dùng feature flag để rollout policy mới theo giai đoạn, nhưng flag phải có owner, scope, expiry, metric và kế hoạch xóa. Không để `legacySecurityDisabled=true` hoặc `skipTenantCheckForV1` tồn tại vĩnh viễn.
+Feature flags can phase in new policies, but flags must have an owner, scope, expiration, metrics, and removal plan. Never leave `legacySecurityDisabled=true` or `skipTenantCheckForV1` around permanently.
 
-Nếu cần compatibility exception cho một consumer, giới hạn theo client identity/tenant/operation, ghi audit, áp dụng compensating control và ngày hết hạn. Không dùng `if (apiVersion == V1) skipAuthorization()`.
+If a compatibility exception is required for a consumer, scope it to client identity/tenant/operation, audit it, and attach compensating controls and an expiration date. Never write `if (apiVersion == V1) skipAuthorization()`.
 
-### 11.3. Rollout theo quan sát nhưng fail closed ở ranh giới quan trọng
+### 11.3. Observe-Mode Rollout While Failing Closed on Critical Boundaries
 
-Với validation không phá vỡ bảo mật ngay lập tức, có thể chạy chế độ observe để đo payload hiện tại trước khi enforce. Nhưng không dùng shadow mode để trì hoãn fix cho lỗ hổng đang cho phép truy cập trái phép, tenant crossing hoặc SSRF tới mạng nhạy cảm. Có thể rollout nhanh bằng policy trung tâm, canary và rollback có kiểm soát, nhưng rollback không được khôi phục một lỗ hổng đã biết mà không có quyết định rủi ro rõ ràng.
+For validations that do not immediately break security, an observe mode can measure current payloads before enforcement. However, never use shadow mode to delay fixes for flaws permitting unauthorized access, cross-tenant crossing, or SSRF to sensitive networks. Rapid rollout via central policy, canary, and controlled rollback is viable, but rollback must never restore a known vulnerability without an explicit risk decision.
 
-## 12. Kiểm thử security parity giữa các version
+## 12. Testing Security Parity Across Versions
 
-Kiểm thử cần chứng minh cùng một principal, resource và action nhận quyết định bảo mật tương đương trên mọi version, kể cả alias hoặc route legacy.
+Tests must prove that the same principal, resource, and action receive equivalent security decisions across every version, including aliases and legacy routes.
 
-### 12.1. Ma trận version × operation × principal
+### 12.1. Version × Operation × Principal Matrix
 
-| Version | Principal | Operation | Trường hợp | Kết quả mong đợi |
+| Version | Principal | Operation | Case | Expected Outcome |
 |---|---|---|---|---|
-| V1 | Anonymous | Read order | Không token | Từ chối |
-| V2 | Anonymous | Read order | Không token | Từ chối |
-| V1 | User A | Read order B | Khác tenant/owner | Từ chối |
-| V2 | User A | Read order B | Khác tenant/owner | Từ chối |
-| V1 | Viewer | Delete order A | Không có write permission | Từ chối |
-| V2 | Viewer | Delete order A | Không có write permission | Từ chối |
-| V1 | User A | Read profile B | Field nhạy cảm | Không lộ field |
-| V2 | User A | Read profile B | Field nhạy cảm | Không lộ field |
-| V1 | Tenant A | Bulk update | Batch vượt quota | Từ chối trước side effect |
-| V2 | Tenant A | Bulk update | Batch vượt quota | Từ chối trước side effect |
+| V1 | Anonymous | Read order | No token | Rejected |
+| V2 | Anonymous | Read order | No token | Rejected |
+| V1 | User A | Read order B | Different tenant/owner | Rejected |
+| V2 | User A | Read order B | Different tenant/owner | Rejected |
+| V1 | Viewer | Delete order A | Lacks write permission | Rejected |
+| V2 | Viewer | Delete order A | Lacks write permission | Rejected |
+| V1 | User A | Read profile B | Sensitive field | Field not exposed |
+| V2 | User A | Read profile B | Sensitive field | Field not exposed |
+| V1 | Tenant A | Bulk update | Batch exceeds quota | Rejected before side effects |
+| V2 | Tenant A | Bulk update | Batch exceeds quota | Rejected before side effects |
 
-Ma trận này là ví dụ. Thực tế cần bao phủ từng operation và các security invariant có liên quan; không chỉ chọn một vài endpoint đại diện nếu các controller có code path khác nhau.
+This matrix is an example. In practice, cover every operation and relevant security invariant; do not sample only a few representative endpoints if controllers take different code paths.
 
-### 12.2. So sánh quyết định policy, không chỉ status code
+### 12.2. Comparing Policy Decisions, Not Only Status Codes
 
-Hai version có thể trả status code khác nhau vì contract khác nhau (ví dụ V1 trả `404`, V2 trả `403` để che giấu object). Điều cần so sánh là policy decision và side effect: cả hai đều không trả dữ liệu trái phép, không thay đổi resource, không phát event và không gọi provider.
+Two versions may return different status codes due to differing contracts (e.g., V1 returns `404` while V2 returns `403` to hide object existence, or vice versa). What must be compared is the policy decision and side effects: neither returns protected data, mutates resources, emits events, or calls downstream providers.
 
-Có thể ghi test oracle chung như:
+A shared test oracle can be written as:
 
 ```text
 Given principal A and resource B outside A's tenant
@@ -506,96 +506,96 @@ And no version changes resource B
 And no version emits an event or downstream call
 ```
 
-### 12.3. Kiểm thử route và matcher
+### 12.3. Testing Routes and Matchers
 
-Tạo test liệt kê mọi route version, alias và method. Xác minh request không credential bị chặn ở mọi route yêu cầu authentication. Với Spring Security, có thể dùng MockMvc/Spring Security Test để kiểm tra chain thực tế; bổ sung test gateway để phát hiện route rewrite mở endpoint cũ.
+Create tests enumerating every versioned route, alias, and HTTP method. Verify unauthenticated requests are blocked on every route requiring authentication. In Spring Security, use MockMvc/Spring Security Test to exercise the real filter chain; add gateway tests to catch route rewrites exposing old endpoints.
 
-Test cần bao gồm path normalization, trailing slash, method override nếu được hỗ trợ, content negotiation, version header không hợp lệ và route fallback. Không chỉ test controller method trực tiếp vì cách đó có thể bỏ qua filter chain.
+Tests must cover path normalization, trailing slashes, method overrides if supported, content negotiation, invalid version headers, and fallback routes. Do not test only controller methods directly, because doing so bypasses the filter chain.
 
-### 12.4. Kiểm thử validation và resource limit
+### 12.4. Testing Validation and Resource Limits
 
-Gửi cùng payload tương đương tới mọi version: chuỗi quá dài, numeric token lớn, array vượt max, nested object sâu, body quá lớn, compressed body, bulk ID list và query complexity. Xác minh mọi version đều từ chối trước khi tạo side effect. Nếu giới hạn khác nhau vì contract, giới hạn đó vẫn phải đáp ứng security budget đã định nghĩa.
+Send equivalent payloads to every version: oversized strings, large numeric tokens, arrays exceeding max length, deeply nested objects, oversized bodies, compressed bodies, bulk ID lists, and complex queries. Verify every version rejects them before creating side effects. If limits differ by contract, those limits must still remain within the defined security budget.
 
-### 12.5. Kiểm thử các đường gián tiếp
+### 12.5. Testing Indirect Paths
 
-Test cả cache, export, signed URL, queue, worker, webhook, GraphQL, RPC và internal service. Một endpoint v1 có thể tạo job được worker xử lý sau; test phải xác minh tenant, actor và authorization context được giữ đúng. Khi quyền bị thu hồi, behavior phải theo policy đã công bố.
+Also test caches, exports, signed URLs, queues, workers, webhooks, GraphQL, RPC, and internal services. A v1 endpoint might enqueue a job processed later by a worker; tests must verify tenant, actor, and authorization context are preserved accurately. When permissions are revoked, behavior must adhere to published policy.
 
-### 12.6. Coverage gate trong CI
+### 12.6. CI Coverage Gates
 
-Có thể duy trì mapping operation/version tới test ID:
+A mapping from operations/versions to test IDs can be maintained:
 
-| Operation ID | V1 test | V2 test | Shared policy test | Trạng thái |
+| Operation ID | V1 test | V2 test | Shared policy test | Status |
 |---|---|---|---|---|
 | `getOrder` | `v1_getOrder_deniesOtherTenant` | `v2_getOrder_deniesOtherTenant` | `orderPolicy_requiresTenant` | Covered |
 | `updateOrder` | `v1_updateOrder_checksWrite` | `v2_updateOrder_checksWrite` | `orderPolicy_requiresWrite` | Covered |
 | `createExport` | `v1_export_enforcesQuota` | `v2_export_enforcesQuota` | `quota_reservation_atomic` | Covered |
 | `fetchPreview` | `v1_preview_blocksPrivateIp` | `v2_preview_blocksPrivateIp` | `safeFetcher_pinsAddress` | Covered |
 
-Khi thêm version hoặc operation, CI có thể cảnh báo nếu thiếu test parity. Test shared policy không thay thế hoàn toàn test adapter: vẫn cần chứng minh mỗi version thực sự gọi policy chung và không có code path bỏ qua.
+When adding a version or operation, CI can warn if parity tests are missing. Shared policy tests do not fully replace adapter tests: you still must prove each version actually invokes the shared policy with no bypass path.
 
-## 13. Monitoring và phát hiện version cũ bị dùng để bypass
+## 13. Monitoring and Detecting Old Versions Used for Bypass
 
-Theo dõi usage theo version và operation giúp phát hiện bất thường. Một đợt tăng traffic V1 sau khi V2 siết validation hoặc authorization có thể cho thấy client vô tình dùng sai version hoặc có người cố ý bypass control.
+Monitoring usage by version and operation helps detect anomalies. A spike in V1 traffic after V2 tightens validation or authorization can indicate clients accidentally using the wrong version or someone deliberately attempting to bypass controls.
 
-Metric nên gồm:
+Metrics should include:
 
-- Request count theo version, operation, client và tenant.
-- Tỷ lệ `401`, `403`, `404`, `410`, `413`, `429` theo version.
-- Validation failure theo error code và field path đã chuẩn hóa.
-- Tỷ lệ object authorization/tenant denial.
-- Usage quota và cost unit theo version family, tenant và provider.
-- SSRF destination rejection và redirect rejection.
-- Cache hit/miss theo security scope.
-- Deprecation usage, last seen và consumer chưa migrate.
-- Security event và side effect từ route legacy.
+- Request counts by version, operation, client, and tenant.
+- `401`, `403`, `404`, `410`, `413`, `429` rates by version.
+- Validation failures by normalized error code and field path.
+- Object authorization/tenant denial rates.
+- Quota and cost-unit usage by version family, tenant, and provider.
+- SSRF destination rejections and redirect rejections.
+- Cache hit/miss rates by security scope.
+- Deprecation usage, last seen, and unmigrated consumers.
+- Security events and side effects originating from legacy routes.
 
-Không dùng raw token, email, số điện thoại hoặc resource data làm metric label. Cardinality cao có thể làm hệ thống monitoring tốn tài nguyên và tạo thêm rủi ro dữ liệu. Log cần mask thông tin nhạy cảm và có quyền truy cập phù hợp.
+Never use raw tokens, emails, phone numbers, or resource data as metric labels. High cardinality wastes monitoring resources and introduces data risks. Logs must mask sensitive data and enforce proper access controls.
 
-### 13.1. Cảnh báo khi traffic cũ tăng bất thường
+### 13.1. Alerting on Abnormal Old Traffic Spikes
 
-Tạo cảnh báo khi V1 tăng đột biến sau khi control mới được bật ở V2, khi xuất hiện client mới gọi route legacy hoặc khi một principal bị từ chối ở V2 nhưng tiếp tục gọi V1. Cần điều tra nguyên nhân trước khi kết luận có tấn công; có thể là mobile app cũ, retry logic hoặc cache client.
+Create alerts when V1 traffic surges after new controls are enabled on V2, when new clients appear calling legacy routes, or when a principal denied on V2 immediately retries on V1. Investigate root causes before concluding an attack; it could be an old mobile app, retry logic, or client caching.
 
-### 13.2. Audit version được chọn
+### 13.2. Auditing the Resolved Version
 
-Ghi version đã được server chọn, không chỉ version client yêu cầu. Với header negotiation, ghi cả requested version và resolved version để phát hiện fallback ngoài ý muốn. Không cho client tự ghi đè metadata audit bằng header tùy ý.
+Log the version selected by the server, not merely the version requested by the client. With header negotiation, log both requested version and resolved version to catch unintended fallbacks. Never let clients overwrite audit metadata via arbitrary headers.
 
-## 14. Lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Chỉ vá V2 | V1 trở thành bypass | Áp dụng invariant cho mọi version active |
-| Security matcher chỉ có `/v2/**` | Route cũ có thể không được bảo vệ | Matcher bao phủ mọi route và fallback deny/authenticate |
-| Controller V1 gọi repository trực tiếp | Bỏ qua policy/service mới | Adapter mỏng, shared application service |
-| Tenant filter chỉ ở query V2 | Cross-tenant access qua V1 | Tenant scope ở repository/domain/database |
-| V1 serialize entity | Lộ field đã bị ẩn ở V2 | DTO allowlist và shared property policy |
-| V1 có validation yếu hơn | Payload gây resource exhaustion | Parser/body limits chung và test từng adapter |
-| Quota theo path version | Chuyển sang V1 để lấy thêm quota | Quota theo tenant/actor/operation family/cost unit |
-| URL fetcher V1 cũ | SSRF bypass control mới | Outbound adapter dùng chung |
-| Cache key không có tenant/version policy | Response nhầm scope | Cache key theo representation và security scope |
-| Không có sunset date | Legacy endpoint tồn tại vô hạn | Lifecycle, telemetry, owner và sunset plan |
-| Feature flag bypass không expiry | Security exception thành vĩnh viễn | Owner, scope, audit, expiry và removal task |
-| Chỉ test shared service | Adapter cũ có thể không gọi service | Test route thực tế cho từng version |
+| Patching only V2 | V1 becomes a bypass | Enforce invariants on all active versions |
+| Security matcher covers only `/v2/**` | Old routes can be unprotected | Matcher covers all routes with fallback deny/authenticate |
+| V1 controller calls repository directly | Bypasses new policies/services | Thin adapters, shared application services |
+| Tenant filter only in V2 queries | Cross-tenant access via V1 | Tenant scope at repository/domain/database |
+| V1 serializes entities | Exposes fields hidden in V2 | DTO allowlists and shared property policy |
+| V1 has weaker validation | Payloads cause resource exhaustion | Shared parser/body limits and per-adapter tests |
+| Quota per path version | Switch to V1 to gain more quota | Quota by tenant/actor/operation family/cost unit |
+| Old V1 URL fetcher | SSRF bypasses new controls | Shared outbound adapter |
+| Cache key lacks tenant/version policy | Cross-scope response leakage | Cache keys by representation and security scope |
+| No sunset date | Legacy endpoints live forever | Lifecycle, telemetry, owner, and sunset plan |
+| Bypass feature flag without expiry | Security exception becomes permanent | Owner, scope, audit, expiry, and removal task |
+| Testing only the shared service | Old adapter might skip the service | Test actual routes for every version |
 
-## 15. Checklist review trước khi phát hành
+## 15. Pre-Release Review Checklist
 
-- [ ] Inventory liệt kê mọi version, alias, operation và consumer còn hoạt động.
-- [ ] Security invariant được ghi rõ và áp dụng cho mọi version active.
-- [ ] API version chỉ chọn contract, không quyết định mức tin cậy hoặc quyền.
-- [ ] Authentication matcher bao phủ route cũ, route mới và alias.
-- [ ] Token được kiểm tra issuer, audience, expiry, signature và scope theo resource server.
-- [ ] Object authorization, tenant scope và property policy được dùng chung.
-- [ ] Version adapter không tự truy vấn dữ liệu hoặc gọi outbound HTTP bỏ qua policy.
-- [ ] Validation, parser limit, body size, bulk limit và quota không bị bypass qua version cũ.
-- [ ] Cache, signed URL, export, queue, worker, webhook và callback giữ security context.
-- [ ] Security patch được áp dụng ngay trên version còn active khi cần thiết.
-- [ ] Compatibility exception có owner, phạm vi, compensating control và expiry.
-- [ ] Deprecation/sunset có mốc, replacement, consumer telemetry và migration guide.
-- [ ] Version không hỗ trợ không fallback sang version yếu hơn.
-- [ ] CI có test parity theo version × operation × principal × resource.
-- [ ] Test xác minh response, database state, event và downstream call.
-- [ ] Monitoring phân biệt requested version và resolved version; cảnh báo traffic legacy bất thường.
-- [ ] Audit bao gồm version, actor, tenant, action và policy decision, không ghi secret.
+- [ ] Inventory lists every active version, alias, operation, and consumer.
+- [ ] Security invariants are documented and enforced across all active versions.
+- [ ] API version only selects the contract; it never determines trust level or permissions.
+- [ ] Authentication matchers cover old routes, new routes, and aliases.
+- [ ] Tokens are validated for issuer, audience, expiry, signature, and scope per resource server.
+- [ ] Object authorization, tenant scope, and property policies are shared.
+- [ ] Version adapters do not query data or make outbound HTTP calls bypassing policy.
+- [ ] Validation, parser limits, body sizes, bulk limits, and quotas cannot be bypassed via old versions.
+- [ ] Caches, signed URLs, exports, queues, workers, webhooks, and callbacks preserve security context.
+- [ ] Security patches are applied immediately to active old versions when needed.
+- [ ] Compatibility exceptions have an owner, scope, compensating controls, and expiry.
+- [ ] Deprecation/sunset has milestones, replacement, consumer telemetry, and migration guide.
+- [ ] Unsupported versions do not fall back to weaker versions.
+- [ ] CI includes parity tests across version × operation × principal × resource.
+- [ ] Tests verify responses, database state, events, and downstream calls.
+- [ ] Monitoring distinguishes requested version from resolved version and alerts on abnormal legacy traffic.
+- [ ] Audits include version, actor, tenant, action, and policy decision without logging secrets.
 
-## Kết luận
+## Conclusion
 
-Version cũ vẫn là một phần của bề mặt tấn công cho đến khi nó thực sự ngừng nhận request. Hãy giữ các security invariant ở lớp dùng chung, để version adapter chỉ xử lý khác biệt contract, đồng thời kiểm thử từng route/version bằng cùng principal và tình huống. Áp dụng security fix trên mọi version đang hoạt động, theo dõi consumer, đặt sunset rõ ràng và không cho version negotiation fallback sang một đường xử lý yếu hơn. Nhờ vậy, khả năng tương thích không trở thành lý do duy trì một lối đi vòng bảo mật.
+An old version remains part of the attack surface until it truly stops receiving requests. Keep security invariants in shared layers, confine version adapters to contract differences, and test each route/version with the same principals and scenarios. Apply security fixes across all active versions, track consumers, set explicit sunsets, and never let version negotiation fall back to a weaker processing path. Doing so ensures compatibility never becomes an excuse to maintain a security bypass.

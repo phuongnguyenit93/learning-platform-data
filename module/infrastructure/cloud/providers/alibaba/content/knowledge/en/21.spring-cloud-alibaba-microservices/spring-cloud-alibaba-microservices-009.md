@@ -1,63 +1,63 @@
-# Seata và cân nhắc giao dịch phân tán trong Spring Cloud Alibaba
+# Seata and Distributed Transaction Considerations in Spring Cloud Alibaba
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học thiết kế và vận hành ứng dụng trên Alibaba Cloud: quản trị tài khoản/RAM, VPC, ECS, OSS, RDS, container, serverless, tích hợp sự kiện, quan sát hệ thống, bảo mật và kiểm soát chi phí. Bài thuộc chương **Microservices với Spring Cloud Alibaba** này giải thích **Apache Seata**, các chế độ xử lý giao dịch phân tán và **khi nào không nên dùng một giao dịch phân tán đồng bộ**.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners design and operate applications on Alibaba Cloud: account/RAM governance, VPC, ECS, OSS, RDS, containers, serverless, event integration, observability, security, and cost control. This lesson in the **Microservices with Spring Cloud Alibaba** chapter explains **Apache Seata**, distributed transaction modes, and **when not to use a synchronous distributed transaction**.
 
-Một nền tảng đào tạo trên Alibaba Cloud có ba dịch vụ Spring Boot: `order-service` tạo đơn hàng trong **ApsaraDB RDS for MySQL**, `inventory-service` giữ chỗ lớp học trong một RDS khác, `account-service` cập nhật ví học viên. Các service giao tiếp qua Spring Cloud OpenFeign hoặc HTTP; Nacos/MSE có thể cung cấp khám phá dịch vụ và cấu hình. Nếu giữ chỗ thành công nhưng tạo đơn hàng thất bại, hệ thống phải hoàn tác một cách **đúng nghiệp vụ**. Nếu bên thứ ba đã thu tiền, không thể giả định `ROLLBACK` SQL tại một database sẽ “hoàn tác” charge ở cổng thanh toán.
+A training platform on Alibaba Cloud runs three Spring Boot services: `order-service` creates orders in **ApsaraDB RDS for MySQL**, `inventory-service` reserves class seats in another RDS instance, and `account-service` updates learner wallets. Services communicate over Spring Cloud OpenFeign or HTTP, with Nacos/MSE optionally providing discovery and configuration. If seat reservation succeeds while order creation fails, the system must revert in a **business-correct** manner. If a third-party gateway already charged the card, you cannot assume an SQL `ROLLBACK` on one database "undoes" that external charge.
 
-**Điểm mấu chốt:** Seata điều phối **nhiều nhánh giao dịch** qua các service/nguồn dữ liệu hỗ trợ, nhưng **không biến mọi API, message queue, webhook hay thanh toán bên ngoài thành một ACID transaction**. Giữa AT, TCC, Saga và XA có sự khác biệt lớn về **thời gian giữ khóa, khả năng cô lập, cách rollback, tính xâm nhập vào mã và chi phí vận hành**. Lựa chọn bắt đầu từ **bất biến nghiệp vụ và fault model**, không bắt đầu bằng một annotation.
+**Key takeaway:** Seata coordinates **multiple transaction branches** across supported services and data sources, yet **it does not turn every API, message queue, webhook, or external payment into an ACID transaction**. AT, TCC, Saga, and XA differ sharply in **lock duration, isolation guarantees, rollback mechanics, code intrusiveness, and operational overhead**. Selection starts from **business invariants and fault models**, not from dropping in an annotation.
 
-> **Phạm vi và phiên bản:** các ví dụ dùng Java/Spring Boot, Alibaba Cloud RDS MySQL, ACK/ECS, Nacos và Seata. Tài liệu Spring Cloud Alibaba 2025.x liệt kê bản Seata tương thích **2.5.0** cho các release `2025.0.0.0` và `2025.1.0.0`; Apache Seata có hướng dẫn triển khai **v2.6** riêng. **Không tự nâng Seata runtime/client từ 2.5.0 lên 2.6.0** trên một Spring Cloud Alibaba BOM mà chưa kiểm tra dependency/behavior compatibility. SQL, YAML và endpoint bên dưới là **lab tham chiếu** hoặc pseudocode được ghi rõ, không phải lệnh cần chạy trên production.
+> **Scope and versions:** Examples use Java/Spring Boot, Alibaba Cloud RDS MySQL, ACK/ECS, Nacos, and Seata. Spring Cloud Alibaba 2025.x documentation lists compatible Seata version **2.5.0** for releases `2025.0.0.0` and `2025.1.0.0`; Apache Seata provides a separate **v2.6** deployment guide. **Do not upgrade Seata runtime/client from 2.5.0 to 2.6.0** inside a Spring Cloud Alibaba BOM without verifying dependency and behavior compatibility. SQL, YAML, and endpoints below are **lab references** or explicitly labeled pseudocode, not commands to execute in production.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **giao dịch cục bộ**, **giao dịch phân tán**, **eventual consistency**, **compensation** và **idempotency**.
-2. Chỉ ra vì sao `@Transactional` của Spring **không** tự giao dịch giữa hai database độc lập hoặc nhiều HTTP services.
-3. Giải thích đúng vai trò của Seata **TC (Transaction Coordinator)**, **TM (Transaction Manager)** và **RM (Resource Manager)**.
-4. Vẽ quá trình tạo **XID**, truyền ngữ cảnh giao dịch, đăng ký branch và toàn bộ vòng đời global transaction.
-5. Diễn giải **AT phase 1/phase 2**: before/after images, `undo_log`, global lock, local commit và rollback bằng compensation.
-6. Nắm giới hạn **AT write isolation/read isolation**, các trường hợp SQL/data source chưa hỗ trợ và nguy cơ ghi ngoài proxy.
-7. So sánh **AT, TCC, Saga, XA** theo atomicity, isolation, latency, compensating code, lock duration và phù hợp business.
-8. Thiết kế TCC với **Try/Confirm/Cancel**, xử lý **idempotent retry**, empty rollback và hanging.
-9. Thiết kế Saga với các hành động tiến/đền bù, hiểu rằng **đền bù không phải đảo ngược lịch sử** và Saga thiếu isolation tự động.
-10. Cấu hình dependency Seata phù hợp **Spring Cloud Alibaba BOM**, đăng ký TC qua Nacos và chuẩn bị `undo_log` đúng phiên bản.
-11. Dùng `@GlobalTransactional` tại orchestration boundary, phân biệt nó với `@Transactional` của từng nhánh.
-12. Kiểm tra **XID propagation** qua OpenFeign/HTTP và nguy cơ mất XID trong async threads hoặc message queue.
-13. Thực hiện lab thành công/thất bại cho RDS MySQL AT, đối soát dữ liệu và rollback bằng SQL an toàn.
-14. Thiết kế phương án thay thế **transactional outbox + idempotent consumer**, hoặc Saga/event-driven workflow với reconciliation.
-15. Lập SLO/metrics và runbook: global timeout, lock conflict, rollback retry, `undo_log` growth, TC HA, database failover.
-16. Phân tích bảo mật, blast radius, chi phí, điều kiện GO/NO-GO trước khi đưa giao dịch phân tán vào production.
+1. Distinguish **local transactions**, **distributed transactions**, **eventual consistency**, **compensation**, and **idempotency**.
+2. Explain why Spring's `@Transactional` **does not** span two independent databases or multiple HTTP services automatically.
+3. Describe the exact roles of Seata **TC (Transaction Coordinator)**, **TM (Transaction Manager)**, and **RM (Resource Manager)**.
+4. Trace **XID** creation, transaction context propagation, branch registration, and the full global transaction lifecycle.
+5. Explain **AT phase 1 / phase 2**: before/after images, `undo_log`, global locks, local commit, and rollback via compensation.
+6. Recognize **AT write/read isolation limits**, unsupported SQL/datasource cases, and risks of unproxied writes.
+7. Compare **AT, TCC, Saga, and XA** across atomicity, isolation, latency, compensating code, lock duration, and business fit.
+8. Design TCC with **Try/Confirm/Cancel**, handling **idempotent retries**, empty rollbacks, and hanging calls.
+9. Design Saga with forward/compensating actions, recognizing that **compensation does not erase history** and Saga lacks automatic isolation.
+10. Configure Seata dependencies matching the **Spring Cloud Alibaba BOM**, register TC via Nacos, and create version-accurate `undo_log` tables.
+11. Apply `@GlobalTransactional` at orchestration boundaries and distinguish it from branch-level `@Transactional`.
+12. Verify **XID propagation** over OpenFeign/HTTP and catch XID loss across async threads or message queues.
+13. Run success/failure labs for RDS MySQL AT, reconcile records, and roll back safely without mutating `undo_log` manually.
+14. Design alternatives using **transactional outbox + idempotent consumers**, or Saga/event-driven workflows with reconciliation.
+15. Define SLOs, metrics, and runbooks covering global timeouts, lock conflicts, rollback retries, `undo_log` growth, TC HA, and database failovers.
+16. Evaluate security, blast radius, cost, and GO/NO-GO gates before introducing distributed transactions to production.
 
-## 2. Vì sao cần giao dịch phân tán?
+## 2. Why Distributed Transactions?
 
-### 2.1. `@Transactional` không bao trùm các microservices
+### 2.1. `@Transactional` Does Not Span Microservices
 
-Spring `@Transactional` điều phối một transaction manager/resource scope, thông thường **một database/datasource**. Nếu một service gọi thêm HTTP endpoint:
+Spring `@Transactional` coordinates a single transaction manager/resource scope—typically **one database/datasource**. If a service also makes HTTP calls:
 
 ~~~java
-// PSEUDOCODE: @Transactional chỉ bảo đảm phần DB thuộc transaction manager này.
+// PSEUDOCODE: @Transactional only guards DB work owned by this transaction manager.
 @Transactional
 public void enroll(String orderId) {
-    orderRepository.create(orderId);           // RDS của order-service
-    inventoryClient.reserveSeat(orderId);      // RDS khác, chạy trong service khác
-    billingClient.charge(orderId);             // Cổng thanh toán ngoài hệ thống
+    orderRepository.create(orderId);           // order-service RDS
+    inventoryClient.reserveSeat(orderId);      // Separate RDS in another service
+    billingClient.charge(orderId);             // External payment gateway
 }
 ~~~
 
-Khi `billingClient.charge` ném exception, database đơn hàng có thể rollback, **nhưng reservation ở inventory-service có thể đã commit**; bên thứ ba có thể đã thu tiền. Cùng một call stack Java không tạo ra transaction scope phân tán. **Spring Cloud Alibaba hỗ trợ tích hợp Seata** để phối hợp những nhánh có hỗ trợ, nhưng RPC khác engine/SDK vẫn phải tham gia đúng ngữ cảnh.
+When `billingClient.charge` throws an exception, the order database rolls back, **yet the seat reservation in inventory-service may already be committed** and the third party may already have captured funds. Sharing a Java call stack does not form a distributed transaction scope. **Spring Cloud Alibaba integrates Seata** to coordinate supported branches, though distinct engines/SDKs must still participate explicitly in context.
 
-### 2.2. Ba lớp nhất quán cần phân biệt
+### 2.2. Three Consistency Levels to Separate
 
-| Mức | Bảo đảm mong muốn | Ví dụ |
+| Level | Desired guarantee | Example |
 | --- | --- | --- |
-| **Local ACID** | Atomicity, consistency, isolation, durability trong một RDS transaction | Insert `orders` + `order_items` cùng DB |
-| **Globally coordinated branches** | Nhiều nhánh tham gia điều phối commit/rollback theo chế độ Seata | Trừ số chỗ và tạo đơn trên hai RDS MySQL |
-| **Eventual consistency workflow** | Các hành động local hoàn tất theo thời gian, có retry/compensation | Tạo đơn, giữ chỗ, gửi email, kích hoạt quyền qua MQ |
+| **Local ACID** | Atomicity, consistency, isolation, durability in one RDS transaction | Insert `orders` + `order_items` in same DB |
+| **Globally coordinated branches** | Multiple branches coordinate commit/rollback via a Seata mode | Deduct seats and create order across two RDS MySQL DBs |
+| **Eventual consistency workflow** | Local steps complete over time with retries and compensation | Create order, reserve seat, send email, grant access via MQ |
 
-**Không nên mở distributed transaction** nếu hai bảng có thể được ghi an toàn trong **một local transaction**, hoặc nếu chỉ cần thông báo bất đồng bộ bằng **outbox**. Phân tán làm tăng số failure states, kết nối TC và thời gian phản hồi.
+**Do not open a distributed transaction** when two tables can be updated safely inside **one local transaction**, or when asynchronous notification via an **outbox** suffices. Distribution adds failure states, TC hops, and response latency.
 
-### 2.3. Mô hình vấn đề
+### 2.3. Problem Model
 
 ~~~mermaid
 flowchart LR
@@ -72,25 +72,25 @@ flowchart LR
   Q --> OUT["Outbox and idempotent event workflow"]
 ~~~
 
-**Seata không bao phủ tự động** cổng thanh toán/webhook/email/OSS/ApsaraMQ, vì những hệ thống này không trở thành XA/AT resource chỉ nhờ `@GlobalTransactional` ở phía Java.
+**Seata does not automatically cover** payment gateways, webhooks, email, OSS, or ApsaraMQ, because those systems do not become XA/AT resources merely by placing `@GlobalTransactional` in Java.
 
-## 3. Kiến trúc Seata: TC, TM, RM, XID
+## 3. Seata Architecture: TC, TM, RM, XID
 
-### 3.1. Các vai trò chính
+### 3.1. Core Components
 
-| Thành phần | Chạy ở đâu? | Vai trò |
+| Component | Where does it run? | Role |
 | --- | --- | --- |
-| **TC — Transaction Coordinator** | `seata-server`, có thể nhiều replicas trong ACK/ECS | Duy trì trạng thái global/branch transactions và điều phối commit/rollback |
-| **TM — Transaction Manager** | SDK trong service **khởi tạo** global transaction | Begin, commit, rollback transaction toàn cục và quyết định theo business exception |
-| **RM — Resource Manager** | SDK trong service **tham gia nhánh** | Đăng ký branch, báo trạng thái, thực thi commit/rollback và quản lý tài nguyên |
-| **XID** | Từ TC, truyền trong call context | Định danh global transaction; liên kết tất cả participating branches |
-| **Branch ID** | TC cấp cho từng nhánh | Định danh branch transaction nằm dưới một XID |
-| **undo_log** | **Mỗi business database** tham gia AT | Before/after data images để tự động rollback nhánh AT |
-| **Global lock** | Điều phối qua TC, thường được TC lưu trong lock store | Bảo vệ isolation write giữa các AT global transactions |
+| **TC — Transaction Coordinator** | `seata-server`, optionally multiple replicas on ACK/ECS | Tracks global/branch states and drives global commit/rollback |
+| **TM — Transaction Manager** | SDK inside the service **initiating** the global transaction | Begins, commits, or rolls back global transactions based on business exceptions |
+| **RM — Resource Manager** | SDK inside each **participating branch** service | Registers branches, reports status, executes commit/rollback, manages resources |
+| **XID** | Issued by TC, passed in call context | Global transaction identifier linking all participating branches |
+| **Branch ID** | Assigned by TC per branch | Identifies a specific branch under a global XID |
+| **undo_log** | **Each business database** in AT mode | Stores before/after data images for automatic AT branch rollback |
+| **Global lock** | Coordinated via TC, usually stored in TC lock store | Enforces write isolation across concurrent AT global transactions |
 
-Một service có thể đóng vai **TM** ở request đầu và **RM** cho branch DB của chính nó. Seata TC **không phải** một transaction log bí mật thay RDS; trạng thái điều phối phải được **lưu bền** với availability/backup phù hợp.
+One service can act as **TM** at the ingress call while also acting as **RM** for its own DB branch. Seata TC **is not** a hidden transaction log replacing RDS; its coordinator state must be **persisted durably** with proper availability and backups.
 
-### 3.2. Đường đi giao dịch
+### 3.2. Transaction Execution Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -124,48 +124,48 @@ sequenceDiagram
   end
 ~~~
 
-**Sơ đồ là logic tổng quan**, không mô tả chính xác thứ tự mọi network packet. Trong AT, **branch registration, global-lock check và ghi undo log** gắn với quá trình commit của **local transaction** thông qua proxy, còn phase-2 commit chủ yếu dọn log/lock. **Lệnh HTTP XID được truyền** chỉ khi framework integration/instrumentation thực sự hoạt động.
+**This sequence illustrates high-level logic**, not exact wire packet ordering. In AT mode, **branch registration, global-lock checks, and `undo_log` writes** attach to the **local transaction** commit through the proxy, while phase-2 commit mainly cleans up logs and locks. **HTTP XID propagation** works only when framework integration/instrumentation is actually active.
 
-### 3.3. Phân biệt service registry và transaction coordinator
+### 3.3. Separating Service Registry from Transaction Coordinator
 
-**Nacos** có thể làm **service registry/config center**, còn **Seata TC** làm **transaction coordinator**. MSE/Nacos không tự đảm nhiệm chức năng TC chỉ vì các services đăng ký cùng registry. Trong Alibaba Cloud, có thể triển khai Seata TC **trên ACK hoặc ECS** và dùng **Nacos/MSE registry endpoint** được phép; cần xây dựng HA, state store, DNS/network/security và backup riêng.
+**Nacos** acts as a **service registry/config center**, whereas **Seata TC** serves as the **transaction coordinator**. Registering services in the same MSE/Nacos namespace does not turn Nacos into a TC. On Alibaba Cloud, Seata TC runs **on ACK or ECS**, registering with an authorized **Nacos/MSE endpoint**, and requires its own HA, state store, DNS/network security, and backup plan.
 
-Seata cung cấp nhiều kiểu registry/config (file, Nacos và các hệ được hỗ trợ), storage TC như file/db/redis/raft tùy phiên bản. **File mode** phù hợp lab; **db/raft mode** có thể phù hợp production sau khi đọc đúng tài liệu vận hành và kiểm sự tương thích với version.
+Seata supports multiple registry/config backends (file, Nacos, etc.) and TC stores (file, db, redis, raft depending on version). **File mode** fits labs; **db/raft mode** suits production after checking operational docs and version compatibility.
 
-### 3.4. XID propagation là điều kiện tham gia nhánh
+### 3.4. XID Propagation Is Mandatory for Branch Participation
 
-Khi `@GlobalTransactional` tạo XID, request sang inventory-service phải mang XID và phía nhận phải gắn XID vào đúng transaction context. Nếu SDK interceptor không có hoặc HTTP client khác cơ chế đã hỗ trợ, nhánh bên kia có thể **commit như một giao dịch cục bộ bình thường**, không rollback cùng global XID.
+Once `@GlobalTransactional` creates an XID, outbound requests to inventory-service must carry that XID and the callee must bind it into its transaction context. Without a working SDK interceptor or supported HTTP client, the downstream branch may **commit as an ordinary local transaction**, immune to global rollback.
 
-Kiểm chứng XID **bằng quan sát phía nhận và branch registration**, không chỉ dựa vào header tồn tại trong request. **Không nhận XID từ client Internet và coi nó đáng tin**: Seata transaction context chỉ nên lưu chuyển nội bộ qua authenticated services.
+Verify XID propagation **by logging on the callee and inspecting TC branch registrations**, not merely seeing an HTTP header present. **Never trust an XID supplied by public Internet clients**: Seata context should flow only internally between authenticated services.
 
-## 4. AT mode: cơ chế tự động rollback cho RDS quan hệ
+## 4. AT Mode: Automatic Rollback for Relational RDS
 
-### 4.1. Điều kiện của AT
+### 4.1. Prerequisites for AT Mode
 
-Seata **AT (Automatic Transaction)** phù hợp khi:
+Seata **AT (Automatic Transaction)** fits when:
 
-- Dữ liệu ở **RDBMS có local ACID** và JDBC/Seata hỗ trợ.
-- Business SQL có thể được Seata proxy, hỗ trợ undo before/after images.
-- **Business tables có primary key** phù hợp và cấu trúc SQL tương thích.
-- **Mỗi business database** được tạo `undo_log` đúng schema của phiên bản Seata đang triển khai.
-- Seata **DataSourceProxy** được sử dụng **một lần**, không bị nested double-proxy/không bypass cho critical writes.
-- Global XID được truyền và branches đăng ký được với TC.
+- Data resides in a **local-ACID RDBMS** supported by JDBC and Seata.
+- Business SQL can be proxied by Seata to generate before/after undo images.
+- **Business tables have primary keys** and compatible SQL patterns.
+- **Every participating business database** has an `undo_log` table matching the Seata version deployed.
+- Seata **`DataSourceProxy`** wraps the datasource **exactly once**, avoiding double-proxying or unproxied bypasses for critical writes.
+- Global XIDs propagate cleanly and branches register with TC.
 
-**Không phải mọi engine/driver/SQL feature đều tương thích AT**. Một số thao tác DDL, trigger, stored procedure, bulk/multi-table SQL hoặc database-specific syntax có thể không được proxy/undo như kỳ vọng; phải đối chiếu support matrix và thử rollback thật.
+**Not every engine, driver, or SQL feature supports AT.** Certain DDL, triggers, stored procedures, bulk/multi-table updates, or dialect-specific syntax may fail to proxy or undo properly; check the support matrix and test rollbacks directly.
 
-### 4.2. Hai pha của AT khác 2PC XA truyền thống
+### 4.2. How AT's Two Phases Differ from Traditional XA 2PC
 
-| Pha | AT thực hiện | Hệ quả |
+| Phase | What AT does | Consequence |
 | --- | --- | --- |
-| **Phase 1** | Proxy đọc before image → thực thi DML → ghi after image + `undo_log` trong **cùng local transaction** → đăng ký branch/global lock → **local COMMIT** | Local DB locks/connections được nhả; dữ liệu business đã có thể nhìn thấy |
-| **Phase 2 commit** | TC thông báo kết thúc, RM chủ yếu **cleanup undo log** và giải phóng global lock | Nhanh/bất đồng bộ ở nhiều implementations |
-| **Phase 2 rollback** | RM lấy undo log, kiểm dữ liệu hiện tại phù hợp after image, thực hiện compensating DML theo before image rồi cleanup | Phải xử lý conflicts, retry, dirty writes nếu có writer ngoài coordination |
+| **Phase 1** | Proxy reads before image → runs DML → writes after image + `undo_log` in **same local TX** → registers branch/global lock → **local COMMIT** | Local DB locks/connections release early; committed changes become visible |
+| **Phase 2 commit** | TC signals completion; RM mainly **cleans up `undo_log`** and releases global lock | Fast and asynchronous in many implementations |
+| **Phase 2 rollback** | RM reads `undo_log`, verifies current data matches after image, writes compensating DML from before image, then cleans up | Must handle conflicts, retries, and dirty writes from unproxied writers |
 
-**AT không phải XA prepare giữ DB transaction mở cho đến global decision.** Vì phase 1 đã local commit, **đọc thường có thể nhìn thấy dữ liệu trung gian trước final global decision**. Đây là đánh đổi quan trọng nhất của AT: ít giữ local locks nhưng không có isolation tương đương một serializable global ACID transaction mặc định.
+**AT does not hold XA prepare DB locks open until global decision.** Because phase 1 commits locally, **normal reads can see intermediate data prior to global completion**. This is AT's core trade-off: short local locks in exchange for weaker default global read isolation than a serializable ACID transaction.
 
-### 4.3. Ví dụ nguyên lý undo
+### 4.3. Example Undo Logic
 
-Giả sử `seat_capacity.available=10`:
+Suppose `seat_capacity.available=10`:
 
 ~~~text
 Before image:  available = 10
@@ -177,26 +177,26 @@ Global result:
   ROLLBACK  -> verify current image; write available = 10
 ~~~
 
-Nếu writer ngoài Seata cùng sửa `available=7` giữa hai pha, rollback không được “cứ thế viết 10” vì sẽ làm mất cập nhật hợp lệ. Seata AT có **after-image validation**/dirty-data detection và **global lock** cho những writers phối hợp. Một writer ngoài proxy có thể phá bất biến; **quản trị đường ghi DB** là một phần của thiết kế.
+If an external writer bypassed Seata and updated `available=7` between phases, rollback cannot blindly overwrite `10` without clobbering valid updates. Seata AT enforces **after-image validation** (dirty-data detection) and **global locks** across coordinated writers. Any writer bypassing the proxy breaks invariants; **governing DB write paths** is part of the design.
 
-### 4.4. Global write lock so với database row lock
+### 4.4. Global Write Lock vs. Database Row Lock
 
-Seata **global lock** là trạng thái do TC điều phối để đồng bộ **những AT branches biết Seata**, không phải thay cho MySQL row lock:
+A Seata **global lock** is TC-managed state synchronizing **Seata-aware AT branches**, not a replacement for MySQL row locks:
 
-- Local SQL update vẫn lấy row/transaction locks của InnoDB.
-- Trước khi local commit, AT phải **lấy/kiểm global lock** cho rows affected.
-- Nếu không lấy được global lock, nhánh có thể retry rồi rollback local transaction khi hết timeout.
-- Global rollback cần local row lock để undo; nhánh khác có thể đang giữ local lock và đợi global lock gây tranh chấp, nên Seata có retry policy để tránh deadlock vô hạn.
-- Global lock **không ngăn tất cả clients khác đọc thường** một row đã local commit.
-- Writer từ cron/DB console/ETL **không đi qua Seata proxy** có thể bỏ qua cơ chế global lock.
+- Local SQL updates still acquire InnoDB row/transaction locks.
+- Before local commit, AT must **acquire/check the global lock** on affected rows.
+- On global lock contention, the branch retries and locally rolls back if timeout expires.
+- Global rollback needs local row locks to apply undo; another branch holding a local lock while waiting on a global lock can contend, so Seata uses lock retry policies to prevent deadlocks.
+- Global locks **do not block ordinary reads** of already locally committed rows.
+- Writes from cron scripts, DB consoles, or ETL **bypassing Seata proxies** ignore global locks altogether.
 
-### 4.5. Read isolation: không hứa read-committed toàn cục mặc định
+### 4.5. Read Isolation: No Default Global Read-Committed Guarantee
 
-Tài liệu Seata AT mô tả local isolation từ `READ COMMITTED` trở lên, nhưng **AT global read isolation mặc định có thể tương đương read-uncommitted theo ngữ nghĩa phân tán**: một transaction khác có thể đọc dữ liệu branch đã local commit trong khi global XID còn pending.
+Seata AT docs note local isolation of `READ COMMITTED` or higher, yet **default AT global read isolation behaves effectively like read-uncommitted across distributed branches**: another transaction can read locally committed branch state while the global XID is still undecided.
 
-Nếu một luồng thực sự cần **global lock-aware read**, Seata proxy `SELECT ... FOR UPDATE` trong ngữ cảnh thích hợp và kiểm global lock. Điều này **thêm lock wait/latency**, không có nghĩa mọi `SELECT` tự trở thành globally serialized. **Đừng lấy số dư/available seats đang ở pha AT trung gian làm trạng thái nghiệp vụ cuối nếu reader không có consistency contract.**
+When a flow truly needs **global lock-aware reads**, Seata can proxy `SELECT ... FOR UPDATE` in the proper context to check the global lock. That **adds lock wait and latency**, and normal `SELECT` queries do not become globally serialized. **Never treat mid-AT balances or available seat counts as final business state unless readers honor a consistency contract.**
 
-### 4.6. Failure window của AT
+### 4.6. AT Failure Window
 
 ~~~mermaid
 flowchart TD
@@ -212,48 +212,48 @@ flowchart TD
   UNDO --> DONE
 ~~~
 
-**Global timeout không tự đảm bảo mọi branch đã rollback ngay tức thì.** TC có thể ghi trạng thái rollback-retrying khi RM/network/DB thất bại; cần monitoring, reconciliation và operator runbook, không chỉ catch exception tại controller.
+**A global timeout does not instantly guarantee every branch has rolled back.** TC may hold `rollback-retrying` status across RM/network/DB outages; implement monitoring, reconciliation, and operator runbooks rather than merely catching controller exceptions.
 
-## 5. So sánh AT, TCC, Saga và XA
+## 5. Comparing AT, TCC, Saga, and XA
 
-| Tiêu chí | **AT** | **TCC** | **Saga** | **XA** |
+| Criterion | **AT** | **TCC** | **Saga** | **XA** |
 | --- | --- | --- | --- | --- |
-| Cơ chế | Auto undo qua JDBC proxy | Business-level Try/Confirm/Cancel | Local commit và forward/compensation | XA prepare/commit/rollback |
-| Local DB transaction ở phase 1 | **Commit sớm** cùng undo | Try/reserve commit | Mỗi step commit độc lập | **Prepare**, giữ resource |
-| Isolation mặc định | Không hoàn toàn global read isolation | Do business implement | Không có isolation tự động | XA resources chịu giữ locks |
-| Code xâm nhập | Thường ít nếu SQL hỗ trợ | Cao, 3 methods mỗi action | Trung bình–cao, state/compensation | Ít business code, nhiều DB/driver constraints |
-| Phù hợp | Nhiều RDS/JDBC nghiệp vụ ngắn | Đặt chỗ/đóng băng tài nguyên có thể reserve | Workflow dài, external/legacy APIs | DB hỗ trợ XA, cần strict coordination |
-| Có thể gọi external payment/email tự động rollback? | Không | Chỉ khi service có business Cancel đáng tin | Có compensation nếu định nghĩa được | Không nếu resource không XA |
-| Độ dài workflow nên có | Ngắn | Ngắn/trung bình, reserve có TTL | Trung bình/dài | Ngắn, tránh giữ lock lâu |
-| Rủi ro nổi bật | Dirty reads/writes ngoài proxy, global-lock conflict | Empty rollback, hanging, duplicate Confirm/Cancel | Compensation thất bại, không isolation | Lock retention, coordinator/network failures |
-| Vận hành | TC/undo logs/lock store | TC + reservation/fence tables | State engine/step logs/compensations | XA in-doubt XIDs/resources |
+| Mechanism | Auto undo via JDBC proxy | Business-level Try/Confirm/Cancel | Local commits + forward/compensation | XA prepare/commit/rollback |
+| Phase-1 local DB TX | **Commits early** with undo | Try/reserve commits | Each step commits independently | **Prepared**, holds resources |
+| Default isolation | Incomplete global read isolation | Implemented by business logic | No automatic isolation | XA resources hold locks |
+| Code intrusiveness | Usually low if SQL supported | High: 3 methods per action | Medium–high: states & compensations | Low business code, strict DB/driver limits |
+| Best fit | Short multi-RDS/JDBC business ops | Reservable/freezable resources | Long workflows, external/legacy APIs | XA-capable DBs needing strict coordination |
+| Auto-rolls back external payment/email? | No | Only if API supports reliable Cancel | Via defined business compensation | No if resource is non-XA |
+| Recommended duration | Short | Short/medium, reservations with TTL | Medium/long | Short, to avoid holding locks |
+| Major risks | Unproxied dirty reads/writes, global lock contention | Empty rollback, hanging, duplicate Confirm/Cancel | Compensation failure, no isolation | Lock retention, coordinator/network outages |
+| Operations | TC, undo logs, lock store | TC + reservation/fence tables | State engine, step logs, compensations | XA in-doubt XIDs/resources |
 
-**Không có mode tốt nhất trong mọi trường hợp.** Seata AT thường là cách **đơn giản** cho 2–3 MySQL services **được kiểm soát** và transaction ngắn; TCC phù hợp khi cần **reservation semantics**; Saga thích hợp workflow dài và không thể giữ global lock; XA phù hợp khi có DB/XA support và chi phí giữ locks được chấp nhận.
+**No single mode wins everywhere.** Seata AT is often the **simplest** choice for 2–3 **controlled** MySQL services on short transactions; TCC fits explicit **reservation semantics**; Saga handles long workflows without holding global locks; XA suits DBs with solid XA support where lock duration trade-offs are acceptable.
 
-### 5.1. Ma trận quyết định nhanh
+### 5.1. Quick Decision Matrix
 
-| Câu hỏi | Nếu “Có” | Hướng phù hợp |
+| Question | If "Yes" | Recommended approach |
 | --- | --- | --- |
-| Các bảng ở **cùng một RDS transaction**? | Có | **Local `@Transactional`**, không cần Seata |
-| Nhiều RDS MySQL, JDBC SQL AT hỗ trợ, flow ngắn? | Có | Đánh giá **AT** và test concurrency/rollback |
-| Cần reserve seats/wallet trước final decision? | Có | Đánh giá **TCC** với freeze/reservation |
-| Có người dùng chờ phê duyệt, bên thanh toán/email bên ngoài? | Có | **Saga/outbox + reconciliation** |
-| DB/driver hỗ trợ XA và cần strong atomic coordination? | Có | Đánh giá **XA**, kiểm lock timeout và recovery |
-| Chỉ cần phát event sau RDS commit? | Có | **Transactional outbox**, không dùng global TX chỉ để gửi MQ |
-| Đòi hỏi strict global serializable reads toàn bộ workflow? | Có | Không coi AT/Saga mặc định đáp ứng; cân nhắc localize state, database design, locks |
-| Không có team vận hành TC/Saga/recovery? | Có | Đơn giản hóa boundary trước, giảm số distributed writes |
+| Are all tables in **one RDS transaction**? | Yes | **Local `@Transactional`**, skip Seata |
+| Multiple RDS MySQL DBs, AT-supported JDBC SQL, short flow? | Yes | Evaluate **AT** and load-test locks/rollback |
+| Need to freeze seats/wallet prior to final commit? | Yes | Evaluate **TCC** with reservation state |
+| Waiting on user approval, external payments, or emails? | Yes | **Saga/outbox + reconciliation** |
+| DB/driver supports XA and strong atomic coordination is vital? | Yes | Evaluate **XA**, verify lock timeouts and recovery |
+| Only need to publish an event after RDS commit? | Yes | **Transactional outbox**, skip global TX just for MQ |
+| Require strict global serializable reads across the entire flow? | Yes | Do not rely on AT/Saga defaults; rethink state locality, DB design, and locks |
+| No team ready to operate TC/Saga/recovery? | Yes | Simplify boundaries first, reduce distributed writes |
 
-## 6. TCC: Try, Confirm, Cancel và những lỗi phải thiết kế trước
+## 6. TCC: Try, Confirm, Cancel and Failure Patterns to Design Upfront
 
-### 6.1. Tại sao TCC hợp với giữ chỗ lớp học?
+### 6.1. Why TCC Fits Course Seat Reservation
 
-Giả sử khóa học Java có 10 ghế trống. Khi người học bấm đăng ký, hệ thống **giữ 1 ghế** nhưng chỉ chính thức trừ ghế sau khi đơn hàng hợp lệ. Đó là một **reservation** rõ ràng:
+Suppose a Java course has 10 open seats. When a learner clicks enroll, the system **holds 1 seat** and only permanently deducts it once the order clears. That maps directly to a **reservation**:
 
-1. **Try**: kiểm tra điều kiện, **reserve** ghế hoặc số tiền, ghi reservation có unique business key; chưa tạo side effect không đảo ngược.
-2. **Confirm**: chuyển reservation sang trạng thái `CONFIRMED`, tiêu thụ tài nguyên đã reserve.
-3. **Cancel**: giải phóng reservation, chuyển về `CANCELLED` nếu Try từng chạy.
+1. **Try**: validate prerequisites, **reserve** the seat or funds with a unique business key; create no irreversible side effect yet.
+2. **Confirm**: promote the reservation to `CONFIRMED`, consuming the reserved quota.
+3. **Cancel**: release the reservation back to `CANCELLED` if Try executed.
 
-TCC đưa điều phối qua TC/TM/RM nhưng **phần giữ chỗ/hủy/khẳng định là code của ứng dụng**, không phải Seata tự đọc before image rồi rollback SQL như AT.
+TCC delegates coordination to TC/TM/RM, while **reservation/confirmation/cancellation logic is application-written**, rather than Seata auto-generating SQL rollbacks from before images as in AT.
 
 ~~~mermaid
 sequenceDiagram
@@ -277,29 +277,29 @@ sequenceDiagram
   end
 ~~~
 
-### 6.2. Trạng thái reservation và invariant
+### 6.2. Reservation States and Invariants
 
-| Trạng thái | Đã giữ tài nguyên? | Có được Confirm? | Có được Cancel? |
+| State | Resource held? | Allow Confirm? | Allow Cancel? |
 | --- | --- | --- | --- |
-| `NONE` | Chưa | Không, thiếu Try | Có thể nhận empty rollback, ghi fence |
-| `TRIED` | Có, chưa hoàn tất | Có, chuyển `CONFIRMED` | Có, giải phóng thành `CANCELLED` |
-| `CONFIRMED` | Tài nguyên đã được tiêu thụ | Retry Confirm idempotent | Không “hủy” tùy tiện; phải có nghiệp vụ hoàn tiền/hoàn chỗ riêng |
-| `CANCELLED` | Đã giải phóng | Không được late Confirm | Retry Cancel idempotent |
-| `SUSPENDED` | Late Try bị cấm | Không | Empty rollback đã được ghi nhận |
+| `NONE` | No | No, missing Try | May receive empty rollback; write fence |
+| `TRIED` | Yes, pending | Yes, move to `CONFIRMED` | Yes, release to `CANCELLED` |
+| `CONFIRMED` | Resource consumed | Idempotent Confirm retry | Never casually "cancel"; use dedicated refund/return flow |
+| `CANCELLED` | Released | Reject late Confirm | Idempotent Cancel retry |
+| `SUSPENDED` | Late Try blocked | No | Empty rollback already recorded |
 
-Một thiết kế tốt có **PK/unique order_id** cho reservation và **conditional updates** theo trạng thái. Ví dụ, available và reserved counters phải không âm, tổng tickets phải theo bất biến:
+Strong designs enforce **PK/unique `order_id`** on reservations and **conditional state updates**. Available and reserved counters must remain non-negative, maintaining the invariant:
 
 \[
 \text{total seats}=\text{available}+\text{reserved}+\text{confirmed}
 \]
 
-(trong mô hình không có refund/expired seats; hệ thật cần xác định business states đầy đủ).
+(assuming no refunds or expired seats in this simplified model; production must account for full lifecycle states).
 
-### 6.3. Pseudocode business action cho TCC
+### 6.3. TCC Business Action Pseudocode
 
 ~~~java
-// PSEUDOCODE API (các tên annotation tương ứng với Seata TCC).
-// Triển khai thật cần Spring bean/resource registration và client version đúng.
+// PSEUDOCODE API (annotation names match Seata TCC).
+// Production implementation needs Spring bean/resource registration and exact client version.
 public interface SeatReservationTcc {
     @TwoPhaseBusinessAction(
         name = "seatReservationTcc",
@@ -318,15 +318,15 @@ public interface SeatReservationTcc {
 }
 ~~~
 
-`useTCCFence=true` minh họa **fence mechanism** của Seata trong các phiên bản hỗ trợ; không bật nếu chưa tạo đúng `tcc_fence_log` và kiểm semantics/version. **Code thật** phải đảm bảo Try/Confirm/Cancel dùng cùng `XID/branchId/business key` và trạng thái DB có thể phục hồi qua retries. Đừng viết Confirm/Cancel bằng một `UPDATE count=count-1` không guard vì retry có thể trừ hai lần.
+`useTCCFence=true` illustrates Seata's built-in **fence mechanism** in supported versions; do not enable it without creating the `tcc_fence_log` table and checking version semantics. **Real code** must ensure Try/Confirm/Cancel share the same `XID/branchId/business key` and recover DB states across retries. Never write Confirm/Cancel as an unguarded `UPDATE count=count-1` where a retry double-deducts.
 
-### 6.4. Ba vấn đề kinh điển của TCC
+### 6.4. Three Classic TCC Hazards
 
-| Lỗi | Tình huống | Cơ chế |
+| Hazard | Scenario | Countermeasure |
 | --- | --- | --- |
-| **Idempotence** | TC gửi `Confirm` hoặc `Cancel` nhiều lần do timeout | Key riêng cho action/XID/branch và idempotent state transition |
-| **Empty rollback** | Cancel đến nhưng Try chưa tạo reservation | Ghi tombstone/fence **đã Cancel**, trả thành công an toàn |
-| **Hanging** | Cancel đến trước Try; sau đó Try tới muộn | Fence `SUSPENDED/CANCELLED` chặn Try muộn |
+| **Idempotence** | TC sends `Confirm` or `Cancel` repeatedly due to timeouts | Unique action/XID/branch key + idempotent state transitions |
+| **Empty rollback** | Cancel arrives though Try never persisted a reservation | Persist a **Cancelled** tombstone/fence and return success safely |
+| **Hanging** | Cancel arrives before Try; delayed Try arrives afterward | Fence (`SUSPENDED`/`CANCELLED`) rejects late Try |
 
 ~~~mermaid
 sequenceDiagram
@@ -343,30 +343,30 @@ sequenceDiagram
   R-->>TC: Reject late Try
 ~~~
 
-Không chỉ trả success cho empty rollback rồi **không ghi marker**: Try đến sau có thể giữ chỗ vĩnh viễn. Seata TCC fence (`tcc_fence_log`) giúp giải quyết ba vấn đề, nhưng business code vẫn phải xử lý **unique keys, capacity checks, compensation behavior và external failures**.
+Never return success on an empty rollback **without recording a marker**: a delayed Try arriving later could freeze capacity permanently. Seata's TCC fence (`tcc_fence_log`) addresses these three hazards, though business code must still handle **unique keys, capacity checks, compensations, and external faults**.
 
-### 6.5. TCC không phù hợp mọi bên thứ ba
+### 6.5. TCC Does Not Fit Every Third Party
 
-Nếu payment provider hỗ trợ **authorize / capture / void** với idempotency keys, có thể thiết kế một TCC-like workflow (Try=authorize, Confirm=capture, Cancel=void). Nhưng provider có thể không cam kết cùng timeout/transaction rollback semantics; bản thân Seata **không tự biến những API này thành TCC resources** nếu chúng không được bọc và vận hành đúng. Nếu provider không hỗ trợ void/capture hoặc charge đã settle, cancellation có thể phải **refund** — đây là transaction mới, không phải rollback byte-exact.
+If a payment provider supports **authorize / capture / void** with idempotency keys, you can model a TCC-like flow (Try=authorize, Confirm=capture, Cancel=void). Even then, providers may not share identical timeout or rollback semantics; Seata **does not turn external APIs into TCC resources automatically** without careful wrapping and operations. Once captured/settled or if void is unsupported, reversing requires a **refund**—a brand-new transaction rather than a byte-exact rollback.
 
-### 6.6. Kiểm thử bắt buộc cho TCC
+### 6.6. Mandatory TCC Test Cases
 
-1. Hai lần Try cùng `orderId`: chỉ giữ một reservation.
-2. Hai lần Confirm: không trừ ghế hai lần.
-3. Hai lần Cancel: không cộng ghế hai lần.
-4. Cancel trước Try: empty rollback marker, late Try bị cấm.
-5. Confirm đến sau Cancel: không chuyển sang CONFIRMED.
-6. Cả hai service timeout/restart giữa Try/Confirm: recovery idempotent.
-7. Hết hạn reservation: release có kiểm soát, không xung đột Confirm đang chạy.
-8. Hành vi qua DB unique conflict, network timeout và TC restart.
+1. Duplicate Try with same `orderId`: reserves at most one seat.
+2. Duplicate Confirm: never deducts twice.
+3. Duplicate Cancel: never restores twice.
+4. Cancel before Try: persists empty rollback fence and blocks delayed Try.
+5. Confirm arriving after Cancel: refuses transition to CONFIRMED.
+6. Either service times out/restarts between Try and Confirm: idempotent recovery.
+7. Reservation expiration: controlled release without racing an active Confirm.
+8. Behavior under DB unique conflicts, network timeouts, and TC restarts.
 
-## 7. Saga: giao dịch dài cần bước tiến và đền bù
+## 7. Saga: Long-Running Transactions with Forward Steps and Compensations
 
-### 7.1. Ví dụ workflow 10 phút trên Alibaba Cloud
+### 7.1. A 10-Minute Workflow Example on Alibaba Cloud
 
-Một enrollment gồm: tạo đơn, giữ ghế, gọi payment provider, kích hoạt quyền, phát event, gửi email. Đường đi có thể kéo dài hàng phút hoặc cần người dùng xác thực 3-D Secure. **Không nên giữ một global transaction/DB lock xuyên toàn bộ thời gian đó**.
+An enrollment flow covers creating an order, reserving a seat, calling a payment provider, granting course access, publishing an event, and sending an email. Execution can span minutes or wait for user 3-D Secure confirmation. **Never hold a global DB transaction or lock open across that span.**
 
-Saga lưu **orchestration state** bền vững, mỗi bước có **local commit**, nếu bước sau lỗi thì thực hiện compensation phù hợp:
+Saga persists **orchestration state** durably, running each step as a **local commit** with matching compensation on downstream failures:
 
 ~~~mermaid
 flowchart TD
@@ -384,18 +384,18 @@ flowchart TD
   CP --> FAIL
 ~~~
 
-**Compensation là hành động nghiệp vụ mới**, ví dụ `RefundPayment`/`ReleaseSeat`, không nhất thiết khôi phục hoàn toàn tác động bên ngoài: email đã gửi không thể “unsend”; học viên có thể đã xem nội dung; phí gateway có thể không hoàn lại. Cần **business compensation policy** và audit event.
+**Compensation is a brand-new business action**, such as `RefundPayment` or `ReleaseSeat`, and may not erase every external effect: sent emails cannot be unsent, learners may have viewed material, and gateway fees may be non-refundable. Design a **business compensation policy** and audit log.
 
-### 7.2. Orchestration vs choreography
+### 7.2. Orchestration vs. Choreography
 
-| Mô hình | Ai biết trạng thái chuỗi? | Ưu điểm | Rủi ro |
+| Model | Who tracks overall progress? | Advantages | Risks |
 | --- | --- | --- | --- |
-| **Orchestrated Saga** | State-machine coordinator điều khiển các steps/compensations | Dễ thấy tiến trình, timeout, manual repair | Coordinator/workflow store là dependency |
-| **Choreographed Saga** | Mỗi service phản ứng event, trạng thái phân tán | Decoupling tốt, mở rộng theo event | Khó quan sát logic tổng, vòng event/compensation, contract drift |
+| **Orchestrated Saga** | State-machine coordinator drives steps/compensations | Clear visibility, timeouts, manual repair | Coordinator/workflow store becomes a dependency |
+| **Choreographed Saga** | Services react to events; state is decentralized | Loose coupling, event scalability | Harder to trace end-to-end flow, cyclic events/compensations, contract drift |
 
-**Seata Saga** hỗ trợ state machine/annotation mode theo version, có thể định nghĩa steps và compensations. Khi chỉ có 2–3 local DB actions và không cần workflow engine, **outbox + idempotent consumers** cũng có thể đủ; không cần thêm Seata TC chỉ để “làm microservices đúng chuẩn”.
+**Seata Saga** supports state-machine / annotation modes depending on version to define steps and compensations. When only 2–3 local DB steps exist without needing a workflow engine, **outbox + idempotent consumers** often suffice—do not deploy Seata TC solely to "check a microservices box."
 
-### 7.3. Mỗi bước phải có idempotency key và state guard
+### 7.3. Every Step Needs Idempotency Keys and State Guards
 
 ~~~text
 Saga instance: enroll-2026-lab-001
@@ -411,24 +411,24 @@ On failure after C:
   Record step outcomes and unresolved compensation tasks
 ~~~
 
-Trong implementation, **thứ tự đền bù** phải dựa trên dependencies và partial side effects; đôi khi nên **tiếp tục tiến tới hoàn tất (forward recovery)** thay vì rollback, nếu compensation không khả thi. Đừng mặc định Saga compensation luôn đảo toàn bộ steps theo một thứ tự duy nhất.
+In implementation, **compensation order** must respect dependencies and partial side effects; sometimes **forward recovery** is preferable if compensating is unviable. Never blindly assume Saga compensation reverses every step in one fixed order.
 
-### 7.4. Saga không có isolation tự động
+### 7.4. Saga Provides No Automatic Isolation
 
-Trong Saga, mỗi step commit riêng và các transactions khác có thể thấy trạng thái trung gian. Nếu tạo credit trước rồi thu debit, người nhận có thể chi tiêu credit trước khi transaction bị compensation. **Không thể hoàn tác hành vi đã xảy ra** chỉ bằng đảo số dư.
+In a Saga, each step commits locally and concurrent transactions can observe intermediate states. If funds credit before debiting, a recipient might spend them before compensation executes. **Behavior already taken cannot be undone** merely by flipping a balance back.
 
-Kỹ thuật giảm rủi ro:
+Mitigation techniques:
 
-- **Semantic locks**: trạng thái `PENDING` không được tiêu thụ như `CONFIRMED`.
-- **Reservations** với expiry và confirmed status.
-- **Versioned state transitions**/optimistic locking, không ghi đè event cũ.
-- **Escrow/restricted funds** với accounting invariant.
-- **Compensation action** được thiết kế từ đầu, có approval/manual fallback.
-- **Audit trail** cho “đã ghi rồi hủy”, không xóa dấu vết.
+- **Semantic locks**: `PENDING` records cannot be consumed as `CONFIRMED`.
+- **Reservations** with TTLs and confirmed states.
+- **Versioned state transitions** / optimistic locking to ignore stale events.
+- **Escrow/restricted balances** with accounting invariants.
+- **Pre-designed compensations** with escalation/manual fallback.
+- **Audit trails** logging "written then cancelled" rather than hard deletes.
 
-### 7.5. Seata Saga state-machine definition cần phù hợp engine version
+### 7.5. Seata Saga State-Machine Definitions Must Match Engine Version
 
-Seata Saga có thể định nghĩa process graph bằng **JSON state machine**, mỗi service task có compensation. Dưới đây là **mô hình logic**, không phải JSON schema import được đảm bảo cho mọi release:
+Seata Saga models process graphs via **JSON state machines**, pairing service tasks with compensations. The JSON below is a **conceptual model**, not a schema guaranteed across every release:
 
 ~~~json
 {
@@ -445,21 +445,21 @@ Seata Saga có thể định nghĩa process graph bằng **JSON state machine**,
 }
 ~~~
 
-**Đây là JSON kiến trúc mang tính diễn giải**, không phải cấu hình Seata engine chính thức. Với Seata Saga, phải dùng StateMachine JSON syntax/v2.x samples phù hợp với `StateMachineEngine` và chỉ publish sau khi verify state/compensation mapping.
+**This JSON is explanatory architecture pseudocode**, not official Seata engine config. For Seata Saga, use StateMachine JSON syntax and v2.x samples compatible with `StateMachineEngine`, validating step/compensation mappings before publishing.
 
-### 7.6. Compensation phải xử lý ba tình huống
+### 7.6. Three Edge Cases Compensations Must Handle
 
-- **At-least-once retry:** cùng `RefundPayment(orderId)` nhận nhiều lần → chỉ hoàn một lần.
-- **Empty compensation:** rollback event đến nhưng step gốc chưa commit → không hủy nhầm tài nguyên của người khác.
-- **Hanging:** retry step gốc đến **sau** compensation → không tạo trạng thái sai.
-- **Partial compensation failure:** refund provider tạm lỗi → giữ `COMPENSATION_PENDING`, retry/DLQ/escalation, không tuyên bố COMPLETED.
-- **Action irreversible:** email đã gửi, third-party fee/coupon đã sử dụng → cần business resolution, thông báo đúng người.
+- **At-least-once retry:** receiving `RefundPayment(orderId)` twice refunds only once.
+- **Empty compensation:** rollback arrives when the original step never committed → do not release someone else's resource.
+- **Hanging:** a delayed original step retry arrives **after** compensation → block creating inconsistent state.
+- **Partial compensation failure:** refund API temporarily fails → enter `COMPENSATION_PENDING`, retry/DLQ/escalate rather than marking COMPLETED.
+- **Irreversible actions:** sent emails or consumed third-party fees/coupons require business resolution and operator alerts.
 
-## 8. XA: 2PC với transaction resources và long locks
+## 8. XA: 2PC with Transaction Resources and Long Locks
 
-### 8.1. Khác AT ở thời điểm resource release
+### 8.1. Differing from AT on When Resources Release
 
-Trong **Seata XA mode**, RDBMS phải hỗ trợ **XA protocol**. Nhánh thực hiện SQL rồi đi tới **XA prepare**, và có thể **giữ resources/locks** trong khi chờ global commit/rollback.
+In **Seata XA mode**, the RDBMS must support the **XA protocol**. Branches run SQL up to **XA prepare**, typically **holding resources and locks** while awaiting the global decision.
 
 ~~~mermaid
 sequenceDiagram
@@ -481,75 +481,75 @@ sequenceDiagram
   end
 ~~~
 
-Ưu điểm: dựa trên transaction protocol của database để giữ trạng thái prepared; hạn chế lộ trạng thái local commit sớm như AT. Nhược điểm: **prepared/in-doubt branches giữ khóa/tài nguyên lâu**, DB logs và coordinator recovery phức tạp; khi timeout/crash có thể khiến service khác bị block. **Không triển khai XA qua một payment API/SMQ/email không hỗ trợ XA.**
+Advantages: uses database transaction protocols to maintain prepared states, avoiding AT's early exposure of local commits. Drawbacks: **prepared/in-doubt branches hold locks and connections longer**, complicating DB logs and coordinator recovery; timeouts or crashes can block other services. **Never stretch XA across non-XA payment APIs, SMQ, or email.**
 
-### 8.2. Khi nào XA có lý?
+### 8.2. When Does XA Make Sense?
 
-- Chỉ gồm **các database/resources hỗ trợ XA** đã được xác minh.
-- Flow **ngắn**, ít DB writes, không phải chờ người dùng/remote provider lâu.
-- Business cần atomic coordination mạnh hơn một mô hình compensation có thể cung cấp.
-- Team có **monitoring prepared transactions/recovery runbook** và chấp nhận throughput penalty.
+- All participants are verified **XA-compatible databases/resources**.
+- Flows are **brief**, write-light, and involve no slow human or remote provider waits.
+- Business invariants demand stronger atomic coordination than compensation provides.
+- The team runs **prepared-transaction monitoring and recovery runbooks** and accepts throughput costs.
 
-**Không đánh đồng XA với “luôn an toàn hơn”**: timeout, network partitions, prepared transactions kẹt và lock starvation có thể tệ hơn eventual consistency nếu workload dài hoặc có nhiều external dependencies.
+**Do not equate XA with "always safer"**: timeouts, network partitions, stuck prepared transactions, and lock starvation can behave worse than eventual consistency on long flows or external APIs.
 
-### 8.3. Seata XA vs AT: DataSource proxy phải khác
+### 8.3. Seata XA vs. AT: DataSource Proxies Must Differ
 
-Tài liệu Seata XA mô tả dùng `DataSourceProxyXA`, trong khi AT dùng `DataSourceProxy` hoặc auto-proxy AT phù hợp. Từ Seata 2.x, có cấu hình auto-proxy chọn mode theo phiên bản. **Không double proxy** bằng cả starter auto-proxy lẫn manual wrapper, không đổi mode `AT→XA` chỉ bằng việc sửa annotation `@GlobalTransactional`.
+Seata XA documentation specifies `DataSourceProxyXA`, whereas AT uses `DataSourceProxy` or matching AT auto-proxy config. Starting in Seata 2.x, auto-proxy supports selecting mode by version settings. **Never double-proxy** with both starter auto-proxy and manual wrappers, and never switch `AT→XA` solely by editing `@GlobalTransactional`.
 
-## 9. Quyết định kiến trúc: phân tán có thật sự cần đồng bộ commit?
+## 9. Architectural Decision: Do You Truly Need a Synchronous Distributed Commit?
 
-### 9.1. Ba lựa chọn cho hệ học trực tuyến
+### 9.1. Options for an Online Learning Platform
 
-| Yêu cầu | Phương án ưu tiên cân nhắc | Vì sao |
+| Requirement | Preferred candidate | Rationale |
 | --- | --- | --- |
-| Tạo order + order items cùng RDS | Local `@Transactional` | ACID đơn giản, ít failure boundaries |
-| Đơn hàng và số ghế ở hai RDS nội bộ, flow < vài giây, JDBC hỗ trợ | Seata AT hoặc business reservation | Giữ nhất quán cập nhật nhiều DB nhưng phải test lock/rollback |
-| Giữ ghế và giữ tiền có reserve/cancel semantics | TCC | Business control được reservation state |
-| Thanh toán online, 3-D Secure, email/OSS, external APIs | Saga + outbox | Không giữ global DB locks trong thời gian dài; compensation business |
-| Event sau khi RDS commit | Transactional outbox | Gắn durable event intent vào local commit |
-| Cần strict DB XA coordination, XA resources hỗ trợ, flow ngắn | XA | Explicit prepare/recover nhưng lock-heavy |
-| Long-running course video rendering/transcoding | Queue + idempotent job/Saga | Retry nhiều phút/giờ, không phải DB global TX |
+| Order + order items in one RDS | Local `@Transactional` | Simple ACID, minimal failure boundaries |
+| Order + seats in two internal RDS DBs, < few sec, JDBC supported | Seata AT or business reservation | Keeps multi-DB writes aligned; test lock/rollback behavior |
+| Hold seats and funds with reserve/cancel semantics | TCC | Explicit application control over reservation states |
+| Online payments, 3-D Secure, email/OSS, external APIs | Saga + outbox | Avoids long global DB locks; business compensations |
+| Emit event after RDS commit | Transactional outbox | Ties durable event intent to local commit |
+| Strict DB XA coordination, short flow, XA resources | XA | Explicit prepare/recover at higher locking cost |
+| Long-running course video rendering/transcoding | Queue + idempotent job/Saga | Minutes/hours retries, unsuitable for DB global TX |
 
-### 9.2. Bắt đầu từ bounded context và sở hữu dữ liệu
+### 9.2. Start from Bounded Contexts and Data Ownership
 
-Một anti-pattern là chia ba microservices nhưng **tất cả cùng ghi một bảng** ở RDS: Seata không chữa rối ownership. Trước khi dùng Seata, cần xác định:
+Splitting three microservices that **all write directly to the same RDS table** is an anti-pattern—Seata cannot fix muddled ownership. Before adopting Seata, answer:
 
-- Service nào là **owner** của dữ liệu order/payment/seat?
-- Có thể đưa các thay đổi atomic về **một service/database** không?
-- Trạng thái `PENDING` có được business chấp nhận? Nếu có, eventual consistency có thể đơn giản hơn.
-- Có cần real-time strongly consistent read hay chỉ cần **convergent state** sau vài giây?
-- Khi service bên ngoài thất bại, compensation khả thi đến đâu?
-- Có reconciliation ledger nào phát hiện eventual workflow bị kẹt không?
-- Có đội vận hành TC/lock/undo/recovery không?
+- Which service **owns** order, payment, and seat data?
+- Can atomic state changes live inside **one service/database**?
+- Is a `PENDING` state acceptable to the business? If so, eventual consistency is often simpler.
+- Are real-time strongly consistent reads required, or is **convergent state** within seconds sufficient?
+- If an external service fails, how far can compensation reach?
+- Is there a reconciliation ledger to catch stuck eventual workflows?
+- Is an ops team prepared to run TC, locks, undo logs, and recovery?
 
-**Không nên ép HTTP, database, ApsaraMQ và bên thứ ba chung một XID** nếu các thành phần đó không có participant protocol tương thích.
+**Do not force HTTP, databases, ApsaraMQ, and external providers under one XID** when they lack a shared participant protocol.
 
-### 9.3. Quyết định bằng failure budget, không bằng khẩu hiệu
+### 9.3. Decide Using Failure Budgets, Not Slogans
 
-Giả sử hệ thống yêu cầu không “bán quá số ghế”, nhưng chấp nhận pending 5 giây. Có thể đáp ứng bằng **atomic conditional reservation trong một RDS inventory owner**, outbox event và eventual order reconciliation. Không nhất thiết cần một distributed transaction giữa inventory và order. Nếu latency yêu cầu <200 ms và phải đồng bộ qua 4 RDS + 2 RPC, global XA/AT có nguy cơ rất khó đạt SLO.
+If the platform must never oversell seats yet tolerates a 5-second pending confirmation, an **atomic conditional reservation inside the seat-owning RDS**, combined with an outbox event and eventual order reconciliation, meets the requirement without needing a distributed transaction across inventory and order. Conversely, expecting <200 ms latency across 4 RDS instances and 2 RPCs under global XA/AT will struggle against SLOs.
 
-Một thiết kế tốt thường **tối thiểu hóa số participants và thời lượng transaction**, kể cả khi đã chọn Seata.
+Good architecture **minimizes participants and transaction duration**, even when Seata is used.
 
-## 10. Tích hợp Spring Cloud Alibaba, Nacos và Seata trên Alibaba Cloud
+## 10. Integrating Spring Cloud Alibaba, Nacos, and Seata on Alibaba Cloud
 
-### 10.1. Chọn đúng bộ phiên bản trước khi thêm dependency
+### 10.1. Align Versions Before Adding Dependencies
 
-Tài liệu chính thức **Spring Cloud Alibaba 2025.x Release Notes** ghi:
+Official **Spring Cloud Alibaba 2025.x Release Notes** specify:
 
-| Spring Cloud Alibaba | Spring Cloud | Spring Boot | Seata tương ứng theo BOM |
+| Spring Cloud Alibaba | Spring Cloud | Spring Boot | BOM-managed Seata |
 | --- | --- | --- | --- |
 | `2025.0.0.0` | `2025.0.0` | `3.5.0` | `2.5.0` |
 | `2025.1.0.0` | `2025.1.0` | `4.0.0` | `2.5.0` |
 
-Apache Seata có **v2.6 deployment guide** ở tài liệu hiện hành. Seata Server/SDK 2.6 có các yêu cầu và tính năng (như console tách NamingServer từ 2.4) khác ví dụ Seata 1.5.x. **Tách rõ SCA dependency baseline và standalone Seata release**; nếu nâng dependency Seata thủ công, phải chạy compatibility tests, xem BOM/dependency tree và hướng dẫn loại bỏ starter transitive đúng của Seata.
+Apache Seata publishes a current **v2.6 deployment guide**. Seata Server/SDK 2.6 introduces differences (such as separating NamingServer and Console since 2.4) compared with 1.5.x guides. **Separate the SCA dependency baseline from standalone Seata releases**; manually bumping Seata requires compatibility tests, dependency-tree inspection, and excluding SCA's transitive starter properly.
 
-**Không copy nguyên file Spring Cloud Alibaba 2.2.x** (Spring Boot 2.3/Seata 1.x) vào dự án 2025.x; package names, configuration, serialization, SQL scripts và API may khác.
+**Do not copy Spring Cloud Alibaba 2.2.x snippets** (Spring Boot 2.3/Seata 1.x) into 2025.x projects; package names, properties, serialization, SQL scripts, and APIs differ.
 
-### 10.2. Maven BOM và dependency minh họa
+### 10.2. Illustrative Maven BOM and Dependencies
 
 ~~~xml
-<!-- Maven snippet cho Spring Boot 3.5 / Spring Cloud 2025.0 / SCA 2025.0.0.0.
-     Project đã có Spring Boot parent hoặc BOM tương ứng. -->
+<!-- Maven snippet for Spring Boot 3.5 / Spring Cloud 2025.0 / SCA 2025.0.0.0.
+     Assumes a matching Spring Boot parent or BOM is imported. -->
 <dependencyManagement>
   <dependencies>
     <dependency>
@@ -583,20 +583,20 @@ Apache Seata có **v2.6 deployment guide** ở tài liệu hiện hành. Seata S
     <artifactId>mysql-connector-j</artifactId>
     <scope>runtime</scope>
   </dependency>
-  <!-- Với RPC dùng Spring Cloud OpenFeign tương thích BOM,
-       thêm starter OpenFeign và test XID propagation. -->
+  <!-- For RPC via BOM-compatible Spring Cloud OpenFeign,
+       add the OpenFeign starter and verify XID propagation. -->
 </dependencies>
 ~~~
 
-Đây là **trích đoạn POM, không phải `pom.xml` đầy đủ**. Parent/version property và Java target phải đúng Spring Boot đang dùng; cần kiểm **Maven effective POM/dependency tree** trong quy trình build riêng. **Không khai báo cùng lúc** `spring-cloud-starter-alibaba-seata` và một `seata-spring-boot-starter` khác version mà không exclude theo hướng dẫn 2.6, vì có nguy cơ trùng auto-configuration/SDK.
+This is a **POM excerpt, not a complete `pom.xml`**. Parent/Java settings must match your Spring Boot target; verify **effective POM / dependency tree** in builds. **Never declare both** `spring-cloud-starter-alibaba-seata` and a mismatched `seata-spring-boot-starter` without following 2.6 exclusion instructions, or duplicate autoconfigurations will collide.
 
-### 10.3. Cấu hình lab qua Nacos Registry/Config
+### 10.3. Lab Config via Nacos Registry/Config
 
-Seata sử dụng **transaction group → TC cluster** để tìm coordinator phù hợp. Một deployment có thể dùng Nacos làm registry/config:
+Seata maps **transaction group → TC cluster** to locate its coordinator. Using Nacos for registry and config:
 
 ~~~yaml
-# application.yml — tham khảo cho các business services.
-# KHÔNG PHẢI config production đã được kiểm toàn bộ.
+# application.yml — reference config for business services.
+# NOT a fully vetted production configuration.
 spring:
   application:
     name: order-service
@@ -627,19 +627,19 @@ seata:
       data-id: seataServer.properties
 ~~~
 
-**Các key có thể thay đổi theo bản Seata/SCA**; mẫu nhấn mạnh **registry application, Nacos namespace/group, transaction group, auto-proxy**. Đừng hardcode user/password thật như `app_user_from_secret`; dùng Secret Manager/Kubernetes Secret injection được quản trị và **không đưa Secret object vào Git**. Nếu dùng Seata release có thay đổi naming như `data-id` hoặc `dataId`, **đối chiếu chính xác generated configuration metadata** của version được chọn.
+**Property keys can vary by Seata/SCA version**; this highlights **registry application, Nacos namespace/group, transaction group, and auto-proxy**. Never hardcode real credentials like `app_user_from_secret`; inject via managed Secrets Manager or Kubernetes Secrets and **never commit Secret manifests to Git**. Check the exact generated configuration metadata of your chosen Seata release for naming variants such as `data-id` vs. `dataId`.
 
-Trong **Nacos Config Center** (DataId `seataServer.properties`, group `SEATA_GROUP` trong lab, theo config guide phù hợp), ví dụ mapping:
+In **Nacos Config Center** (DataId `seataServer.properties`, group `SEATA_GROUP` in this lab, per the relevant config guide), add the mapping:
 
 ~~~properties
 service.vgroupMapping.enroll-lab-tx-group=default
 ~~~
 
-Ý nghĩa: transaction group `enroll-lab-tx-group` của business service tìm TC cluster tên `default`. **Đây không phải group của Nacos service registry**; hai khái niệm dễ nhầm. TC phía server cũng phải đăng ký đúng application/group/namespace/cluster. Trên production, nên có **registry/TC cluster HA** và test failover.
+Meaning: business service transaction group `enroll-lab-tx-group` routes to the TC cluster named `default`. **This is distinct from Nacos service discovery groups**; the two are frequently confused. The TC server must register with matching application/group/namespace/cluster. In production, deploy **HA registry and TC clusters** and test failover.
 
-### 10.4. Khi dùng Seata client 2.6 độc lập
+### 10.4. Using Standalone Seata Client 2.6
 
-Tài liệu **Seata v2.6 Beginner Deployment Guide** cho phép dùng trực tiếp:
+The **Seata v2.6 Beginner Deployment Guide** documents using directly:
 
 ~~~xml
 <dependency>
@@ -649,9 +649,9 @@ Tài liệu **Seata v2.6 Beginner Deployment Guide** cho phép dùng trực ti�
 </dependency>
 ~~~
 
-Nếu dự án đã dùng `spring-cloud-starter-alibaba-seata` từ BOM SCA quản lý Seata 2.5.0, **không thêm đoạn 2.6.0 trên một cách vô điều kiện**. Hướng dẫn Apache Seata về nâng bản nêu **loại bỏ transitive starter** của SCA rồi khai báo starter mới và kiểm compatibility. Trong bài lab khởi đầu với **một cặp version đã được BOM công bố**, tránh tự nâng runtime.
+If your project uses `spring-cloud-starter-alibaba-seata` from an SCA BOM managing Seata 2.5.0, **do not blindly add the 2.6.0 dependency alongside it**. Apache Seata upgrade guidance instructs **excluding SCA's transitive starter** before declaring the new starter and running compatibility tests. Start labs with **one BOM-published version matrix** before upgrading runtimes manually.
 
-### 10.5. Triển khai TC và store
+### 10.5. Deploying TC and State Store
 
 ~~~mermaid
 flowchart LR
@@ -666,69 +666,68 @@ flowchart LR
   STORE --> BK["Backup + monitoring"]
 ~~~
 
-Trên Alibaba Cloud:
+On Alibaba Cloud:
 
-1. **Seata TC** chạy trên ACK/ECS với **private VPC networking**, chỉ được business services/ops truy cập.
-2. **Nacos/MSE registry** nằm trong mạng/phạm vi cho phép, có auth/namespace isolation.
-3. **TC state** ở database store hoặc mode HA được hỗ trợ, có backup và kiểm failover.
-4. **Business databases RDS** là nơi lưu dữ liệu nghiệp vụ và `undo_log` AT; không đồng nhất TC store với business databases.
-5. **Service-to-service RPC** cần truyền XID/trace context qua gateway/service discovery theo framework.
-6. **Multi-AZ** cho TC pods không đủ nếu TC store/Nacos chỉ nằm một AZ hoặc quyền mạng lỗi.
-7. **Disaster recovery cross-Region** không tự động do Seata; RDS/Nacos/TC state cần chiến lược restore/checkpoint và reconciliation.
-8. Mỗi lớp có quota/latency/cost; đừng triển khai TC public internet.
+1. Run **Seata TC** on ACK/ECS over **private VPC networking**, reachable only by business services and ops.
+2. Keep **Nacos/MSE registry** within authorized private networks with auth and namespace isolation.
+3. Persist **TC state** in a supported DB or HA mode with backups and tested failover.
+4. Store application rows and AT `undo_log` in **business RDS databases**; do not conflate the TC store with business schemas.
+5. Propagate XID and trace context across **service-to-service RPCs** via gateway/discovery frameworks.
+6. **Multi-AZ** TC Pods alone are insufficient if the TC store or Nacos runs single-AZ or lacks cross-AZ security group rules.
+7. **Cross-Region DR** is not automatic in Seata; RDS, Nacos, and TC state require restore checkpoints and reconciliation.
+8. Each layer incurs quotas, latency, and costs; never expose TC to the public Internet.
 
-Trong Seata **v2.6**: TC mặc định RPC port **8091**; NamingServer/Console khi dùng loại này có thành phần riêng (Console **8081**), khác các tài liệu cũ dùng `7091`. Không dùng một port mặc định từ Seata 1.x để chẩn đoán Seata 2.x mà không xem runtime.
+In Seata **v2.6**, TC's default RPC port is **8091**, while NamingServer/Console components run separately (Console **8081**), differing from older docs citing `7091`. Never diagnose Seata 2.x using default ports from 1.x guides without verifying runtime configs.
 
-### 10.6. AT business DB khác TC store DB
+### 10.6. AT Business DBs vs. the TC Store DB
 
-| Database | Bảng | Chức năng |
+| Database | Tables | Purpose |
 | --- | --- | --- |
-| **RDS Order** | `orders`, `undo_log` | Dữ liệu order và rollback images của order branch |
-| **RDS Inventory** | `seats`, `undo_log` | Dữ liệu inventory và rollback images của inventory branch |
-| **Seata TC store** | `global_table`, `branch_table`, `lock_table`, `distributed_lock`, `vgroup_table` trong schema/version tương ứng | Trạng thái global/branch/locks/coordinator mapping |
+| **RDS Order** | `orders`, `undo_log` | Order records and rollback images for the order branch |
+| **RDS Inventory** | `seats`, `undo_log` | Seat counts and rollback images for the inventory branch |
+| **Seata TC store** | `global_table`, `branch_table`, `lock_table`, `distributed_lock`, `vgroup_table` per schema/version | Global/branch states, global locks, and coordinator mappings |
 
-**Không tạo các bảng TC vào mọi business schema** hoặc chỉ tạo `undo_log` ở coordinator rồi tưởng các RMs sẽ dùng chung. Lấy SQL scripts ở **đúng tag Seata**: `script/client/at/db/` cho business `undo_log`; `script/server/db/` cho TC store. **Không tự sinh schema TC 2.6 từ bài blog 1.x**.
+**Do not place TC tables inside every business schema**, nor place `undo_log` only in the coordinator DB expecting RMs to share it. Pull SQL DDL from the **exact Seata tag**: `script/client/at/db/` for business `undo_log`; `script/server/db/` for TC store. **Never copy 1.x blog schemas for TC 2.6.**
 
-### 10.7. Seata datasource proxy và ORM compatibility
+### 10.7. Seata DataSource Proxy and ORM Compatibility
 
-Seata AT cần proxied **DataSource** thực sự được DAO/MyBatis/JPA dùng. Với `seata-spring-boot-starter`, auto proxy thường được bật theo guide 2.6. Nếu custom multiple data sources, MyBatis-Plus dynamic datasource hoặc manual DataSourceProxy:
+Seata AT requires the **proxied `DataSource`** used by your DAOs, MyBatis, or JPA layer. With `seata-spring-boot-starter`, auto-proxy is typically enabled per the 2.6 guide. When managing multiple custom datasources, MyBatis-Plus dynamic datasources, or manual `DataSourceProxy`:
 
-- Phải chọn **một** cơ chế proxy (auto **hoặc** manual).
-- Kiểm datasource nào đang được transaction manager dùng, có double wrapping không.
-- Mỗi RM connection phải biết XID/branch đúng; transactions không đi qua proxy có thể bỏ qua undo/global lock.
-- Với XA, chọn proxy XA và DB driver hỗ trợ, không giữ AT proxy.
-- Cấu hình **transaction manager propagation** và Spring AOP đúng; self-invocation of annotated method có thể bypass interceptor.
-- Kiểm SQL/ORM support của bản Seata đang dùng; không tự coi mọi native query/procedure/trigger đều được rollback.
+- Choose **one** proxying approach (auto **or** manual).
+- Verify which datasource backs your transaction manager and check for double wrapping.
+- Ensure every RM connection sees the proper XID/branch; unproxied transactions skip `undo_log` and global locks.
+- For XA, switch to the XA proxy and supported DB drivers instead of retaining the AT proxy.
+- Configure **transaction manager propagation** and Spring AOP properly; self-invocation on annotated methods bypasses interceptors.
+- Verify SQL/ORM compatibility for your Seata version; do not assume all native queries, stored procedures, or triggers roll back cleanly.
 
-## 11. Lab AT với Spring Boot, Seata và hai RDS schemas
+## 11. AT Lab with Spring Boot, Seata, and Two RDS Schemas
 
-### 11.1. Mục tiêu, môi trường và an toàn
+### 11.1. Goal, Environment, and Safety
 
-**Mục tiêu:** nhìn thấy một XID xuyên service, commit hai local branches khi thành công, và khi lỗi ở inventory branch, Seata hoàn tác `orders` đã local commit. Dùng **MySQL lab và Nacos/Seata TC lab**, không dùng RDS production hoặc tài khoản RAM admin.
+**Goal:** Watch one XID span services, commit two local branches on success, and automatically undo an already locally committed `orders` row when the inventory branch fails. Use **a lab MySQL and lab Nacos/Seata TC**, never production RDS or admin RAM credentials.
 
-| Thành phần | Giá trị mẫu |
+| Component | Sample value |
 | --- | --- |
 | Orchestrator | `enroll-coordinator`, Spring Boot lab |
 | RM 1 | `order-service`, datasource `seata_order_lab` |
 | RM 2 | `inventory-service`, datasource `seata_inventory_lab` |
-| Database | 1 MySQL lab instance có **2 schemas** (đủ cho học tập), hoặc 2 RDS lab instances |
-| TC | Seata Server phiên bản **tương thích với SCA BOM** |
-| Registry | Nacos lab private, namespace/group riêng |
-| RPC | OpenFeign/RestTemplate tương thích + XID propagation integration |
-| Data | Đơn hàng, khóa học và chỗ giả, không PII |
-| AT schema | `undo_log` ở **cả hai schemas** |
-| Expected failure | Inventory refuse/exception làm global rollback |
-| Monitoring | XID, branch state, undo_log count, SQL row values |
-| Cleanup | Chỉ tài nguyên lab có approval |
+| Database | 1 MySQL lab instance with **2 schemas** (sufficient for learning), or 2 lab RDS instances |
+| TC | Seata Server matching the **SCA BOM version** |
+| Registry | Private lab Nacos with dedicated namespace/group |
+| RPC | Compatible OpenFeign/RestTemplate + XID propagation integration |
+| Data | Synthetic orders, courses, and seats; zero PII |
+| AT schema | `undo_log` in **both schemas** |
+| Expected failure | Inventory rejection/exception triggers global rollback |
+| Monitoring | XID, branch state, `undo_log` counts, SQL row states |
+| Cleanup | Only approved lab resources |
 
-Lab dùng hai schemas trên cùng instance để tiết kiệm chi phí; trong production, hai microservices có thể có RDS riêng. **Lab không chứng minh toàn bộ kết quả failover của hai RDS instances/AZ khác nhau**. Không bật public DB endpoint, dùng private access và secrets.
+Using two schemas on one lab instance lowers cost; production microservices typically own separate RDS instances. **This lab does not validate failover across separate RDS instances or AZs.** Keep DB endpoints private and secrets injected securely.
 
-### 11.2. Bước 1 — Khởi tạo hai business schemas lab
+### 11.2. Step 1 — Initialize Two Lab Business Schemas
 
 ~~~sql
--- CHỈ TRÊN MYSQL LAB ĐÃ ĐƯỢC ỦY QUYỀN.
--- CREATE DATABASE được cố ý để lỗi nếu tên đã tồn tại,
--- không tự DROP dữ liệu người khác cho dễ chạy lại.
+-- ONLY ON AUTHORIZED LAB MYSQL.
+-- CREATE DATABASE intentionally fails if already present rather than dropping someone else's data.
 CREATE DATABASE seata_order_lab CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
 CREATE DATABASE seata_inventory_lab CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
 
@@ -753,11 +752,11 @@ INSERT INTO seata_inventory_lab.seats
 VALUES ('course-java-lab', 3, 0);
 ~~~
 
-Đây là **demo schema**. Production cần tenant scope/unique constraints, versioning, audit, payment ledger và tránh tin `learner_id` do caller tự khai. Một lệnh insert phải có DB permission được ủy quyền và transaction owner rõ.
+This is a **demo schema**. Production needs tenant scoping, unique constraints, versioning, audit trails, payment ledgers, and never trusting caller-supplied `learner_id`. Any insert requires authorized DB permissions and an identified transaction owner.
 
-### 11.3. Bước 2 — Tạo `undo_log` cho mỗi schema
+### 11.3. Step 2 — Create `undo_log` in Both Schemas
 
-**Bảng `undo_log` là thành phần bắt buộc cho AT**; DDL thay đổi theo phiên bản/engine. Ví dụ MySQL tham khảo schema tài liệu Seata v2.x:
+**The `undo_log` table is mandatory for AT**; exact DDL varies by version/engine. Reference MySQL DDL from Seata v2.x docs:
 
 ~~~sql
 CREATE TABLE seata_order_lab.undo_log (
@@ -778,23 +777,23 @@ CREATE TABLE seata_inventory_lab.undo_log
 LIKE seata_order_lab.undo_log;
 ~~~
 
-**Để chạy lab đúng version**, ưu tiên áp SQL từ Seata tag đã chọn thay vì lấy đoạn minh họa làm nguồn DDL cuối. Không thay/xóa bảng `undo_log` trên production để reset một rollback kẹt; mất rollback info có thể khiến **không thể khôi phục dữ liệu như dự kiến**.
+**When running the lab**, apply SQL directly from your chosen Seata release tag rather than treating this sample as canonical DDL. Never drop or truncate `undo_log` in production to clear a stuck rollback; losing rollback info can leave data **unrecoverable as intended**.
 
-### 11.4. Bước 3 — Chọn và cấu hình TC store/registry
+### 11.4. Step 3 — Configure TC Store and Registry
 
-- Tạo Seata TC **lab**, dùng store file chỉ khi một node lab chấp nhận mất state khi crash, hoặc DB/HA store theo guide.
-- Dùng **schema TC riêng** (script/server/db) nếu store mode=db, không phải schema `seata_order_lab`.
-- Đăng ký TC vào Nacos với tên `seata-server`, group/namespace/cluster đúng.
-- Tạo transaction group mapping `enroll-lab-tx-group=default`, trỏ services đến Nacos.
-- Đảm bảo TC port 8091/registry có thể truy cập từ tất cả các lab pods qua private network; không mở toàn Internet.
-- Khởi động TC trước các business services, sau đó kiểm logs cho biết TC registration thành công.
+- Deploy a **lab** Seata TC using file store only if single-node state loss on crash is acceptable, or DB/HA store per docs.
+- Use a **dedicated TC schema** (`script/server/db`) for DB mode rather than `seata_order_lab`.
+- Register TC in Nacos as `seata-server` with matching group, namespace, and cluster.
+- Add transaction group mapping `enroll-lab-tx-group=default` pointing services to Nacos.
+- Ensure TC port 8091 and registry access are reachable privately across lab Pods without opening to the Internet.
+- Start TC before business services and inspect logs for successful Nacos registration.
 
-**Không gọi `seata-server` chỉ bằng Docker local host nếu các services chạy trong ACK khác host**. Dùng DNS/Service discovery theo topology và đảm bảo Nacos registries phản ánh địa chỉ pod/service có thể kết nối.
+**Do not reference `seata-server` via Docker localhost if services run across separate ACK hosts.** Use topology-appropriate DNS/discovery and confirm Nacos registers reachable Pod/service IPs.
 
-### 11.5. Bước 4 — Giữ XID trong coordinator và branches
+### 11.5. Step 4 — Bind XID in Coordinator and Branches
 
 ~~~java
-// Java / Spring Boot pseudocode cho transaction boundary.
+// Java / Spring Boot pseudocode for transaction boundary.
 // import org.apache.seata.spring.annotation.GlobalTransactional;
 // import org.apache.seata.core.context.RootContext;
 
@@ -817,14 +816,14 @@ public class EnrollmentCoordinator {
 
         orderClient.createPending(orderId, learnerId, courseId);
         inventoryClient.reserve(courseId, orderId);
-        // Nếu reserve ném exception và propagation đúng, global rollback.
+        // Throwing from reserve with proper propagation triggers global rollback.
     }
 }
 ~~~
 
-**Quan trọng:** method `enroll` phải được gọi **qua Spring proxy bean**, không chỉ `this.enroll(...)` self-invocation. Đừng bắt exception từ `inventoryClient.reserve` rồi chỉ trả JSON `success:false` nhưng không throw: TM có thể đi theo nhánh **global commit** nếu không nhận được failure signal.
+**Important:** invoke `enroll` **through a Spring proxy bean**, not via `this.enroll(...)` self-invocation. Never catch an exception from `inventoryClient.reserve` only to return JSON `success:false` without rethrowing: TM may trigger a **global commit** if it sees normal return flow.
 
-### 11.6. Bước 5 — Branch order và inventory
+### 11.6. Step 5 — Order and Inventory Branches
 
 ~~~java
 // PSEUDOCODE RM order-service; HTTP Controller/Feign definitions omitted.
@@ -882,20 +881,20 @@ public class InventoryBranchService {
 }
 ~~~
 
-**Đây là mẫu khung không phải code compile-ready**: classes/imports/Feign controllers đã lược bỏ. `orderId` ở `reserve` chưa được dùng để tạo idempotency record: **production phải có business reservation key** để tránh hai lần reserve cùng order hoặc nhiều người cùng dùng một ghế, dù có Seata. Bản lab cố ý dùng SQL đơn giản để quan sát AT rollback; không dùng cho ledger hay payment thật.
+**This skeleton is not compile-ready**: classes, imports, and Feign controllers are omitted. Note that `orderId` in `reserve` does not yet record an idempotency row: **production requires a business reservation key** to prevent double-reserving an order or oversharing seats, even with Seata. The lab uses minimal SQL solely to demonstrate AT rollback—never use this verbatim for real ledgers or payments.
 
-### 11.7. Bước 6 — Truyền XID qua Feign/HTTP
+### 11.7. Step 6 — Propagate XID Across Feign/HTTP
 
-- Với **Spring Cloud Alibaba Seata integration** đúng phiên bản, OpenFeign/RestTemplate có thể tự truyền transaction context (theo SCA quick start).
-- Phía order/inventory service: log `RootContext.getXID()` trong phạm vi lab và so nó với XID trong coordinator.
-- Xác nhận **global and branch registrations** tại Seata TC, không chỉ XID có giá trị.
-- Nếu dùng custom OkHttp/WebClient/gRPC, queue/ApsaraMQ hoặc thread pool, **không coi XID tự động propagation**; test instrumentation tương ứng, có khi phải tự thiết kế propagation/transaction boundary.
-- **Không truyền XID từ untrusted public headers**; ở edge/API gateway nên loại bỏ headers nội bộ nhạy cảm.
-- **Không giữ một XID sống qua một sự kiện MQ được consumer xử lý vài phút sau** rồi coi đó là branch đồng bộ của AT. Với async workflow, dùng Saga/outbox.
+- With the compatible **Spring Cloud Alibaba Seata integration**, OpenFeign/RestTemplate automatically propagates transaction context (per SCA Quick Start).
+- On both order-service and inventory-service, log `RootContext.getXID()` in the lab and compare it to the coordinator's XID.
+- Confirm **global and branch registrations** inside Seata TC rather than checking only the header string.
+- If using custom OkHttp/WebClient/gRPC, queues/ApsaraMQ, or thread pools, **do not assume XID propagates automatically**; test instrumentation and redesign async boundaries where needed.
+- **Strip untrusted public XID headers** at edge/API gateways so external callers cannot spoof transaction contexts.
+- **Never stretch one XID across an MQ event consumed minutes later** expecting synchronous AT semantics. Use Saga/outbox for async work.
 
-### 11.8. Bước 7 — Test thành công
+### 11.8. Step 7 — Happy-Path Test
 
-Gọi coordinator qua test client được ủy quyền:
+Invoke the coordinator using an authorized test client:
 
 ~~~http
 POST /lab/enrollments
@@ -905,9 +904,9 @@ X-Lab-Token: REPLACE_WITH_AUTHORIZED_TEST_TOKEN
 {"orderId":"order-lab-1001","learnerId":"learner-lab-7","courseId":"course-java-lab"}
 ~~~
 
-**Bắt buộc:** endpoint trên chỉ là HTTP request **minh họa**; controller/security chưa được đưa vào skeleton. Cần tạo lab endpoint và xác thực thích hợp trước khi chạy. Không dùng body có PII thật.
+**Note:** the endpoint above is **illustrative**; controller and auth code are omitted from the skeleton. Implement the lab endpoint and proper authentication before running, and avoid real PII in payloads.
 
-Trước test, expected seats `available=3, confirmed=0`; sau thành công:
+Before the test, seats should read `available=3, confirmed=0`; afterward:
 
 ~~~sql
 SELECT order_id, state FROM seata_order_lab.orders
@@ -918,11 +917,11 @@ FROM seata_inventory_lab.seats
 WHERE course_id='course-java-lab';
 ~~~
 
-**Kỳ vọng giả định:** một row order, seats `available=2, confirmed=1`, global transaction được đánh dấu completed/committed. Sau phase-2 cleanup, `undo_log` có thể đã rỗng; **không lấy undo_log=0 tại một thời điểm bất kỳ làm bằng chứng XID chưa từng chạy**.
+**Expected hypothesis:** one order row created, seats read `available=2, confirmed=1`, and the global transaction marks completed/committed. After phase-2 cleanup, `undo_log` may be empty; **do not assume `undo_log=0` at an arbitrary instant proves no XID ran**.
 
-### 11.9. Bước 8 — Test rollback có chủ đích
+### 11.9. Step 8 — Intentional Rollback Test
 
-Trong **lab**, cấu hình inventory branch nhận test flag `X-Lab-Fail-After-Order=true` từ một endpoint được xác thực chỉ cho test, hoặc dùng test double đã được phê duyệt để ném exception **sau order branch local commit** nhưng **trước inventory branch thành công**.
+In the **lab**, allow the inventory branch to read an authorized test-only flag `X-Lab-Fail-After-Order=true`, or use an approved test double that throws an exception **after the order branch commits locally** and **before the inventory branch succeeds**.
 
 ~~~text
 Global XID started
@@ -935,10 +934,10 @@ Global XID started
   global state reaches rollback-completed after retries, if necessary
 ~~~
 
-**Không cố tình làm đầy RDS hoặc xóa TC production** để tạo lỗi. Chờ TC rollback hoàn tất hoặc timeout và xem failed/retrying status trước khi nghiệm thu.
+**Never intentionally fill RDS disks or kill production TC instances** to trigger errors. Wait for TC rollback completion or timeout and inspect failed/retrying status before concluding verification.
 
 ~~~sql
--- Sau khi xác nhận global rollback đã hoàn thành:
+-- After confirming global rollback has finished:
 SELECT COUNT(*) AS order_should_be_absent
 FROM seata_order_lab.orders
 WHERE order_id='order-lab-fail-1002';
@@ -947,143 +946,143 @@ SELECT available, confirmed FROM seata_inventory_lab.seats
 WHERE course_id='course-java-lab';
 ~~~
 
-**Expected:** order count **0**, inventory không thay đổi so với trước failed test. Nếu rollback kẹt và `undo_log` vẫn còn, báo FAIL và điều tra thay vì tự delete undo rows.
+**Expected:** order count **0**, inventory unchanged from before the failed test. If rollback stalls with rows lingering in `undo_log`, record FAIL and investigate instead of deleting undo rows.
 
-### 11.10. Bước 9 — Thử mất XID bằng integration test, không can thiệp production
+### 11.10. Step 9 — Test Lost XID via Staging Integration Test
 
-Tạo một **HTTP client mock/stub** không propagates XID trong staging. Kết quả dự kiến:
+Build a staging **HTTP mock/stub** that omits XID propagation. Expected results:
 
-- Order/inventory service kiểm `RootContext.getXID()` và **fail closed** khi thiếu XID trong branch bắt buộc tham gia global TX.
-- Coordinator nhận exception và rollback thay vì âm thầm để một nhánh commit độc lập.
-- Một integration test khác dùng đúng Feign instrumentation chứng minh **cả hai branches có cùng XID**.
+- Order/inventory services check `RootContext.getXID()` and **fail closed** when a required branch lacks an XID.
+- The coordinator receives the exception and rolls back instead of silently leaving an orphan local commit.
+- A companion integration test using proper Feign instrumentation proves **both branches share one XID**.
 
-**Không cố tạo rollback “pass” khi branch chưa đăng ký TC**. Trước khi tuyên bố framework làm việc, cần kiểm TC transaction/branch status và DB state.
+**Never claim a rollback test "passed" when a branch failed to register with TC.** Inspect TC transaction/branch status alongside DB state before validating framework wiring.
 
-### 11.11. Bước 10 — Kết quả lab và cleanup
+### 11.11. Step 10 — Lab Verification and Cleanup
 
-| Phép kiểm | Bằng chứng |
+| Check | Evidence |
 | --- | --- |
-| Build/dependency compatibility | Spring Boot/Cloud/SCA/Seata versions đúng BOM |
-| TC reachable | Registry mapping/port 8091 đúng |
-| XID propagation | Cùng XID trong coordinator và mỗi RM |
-| Commit case | Orders row có, inventory giảm một |
-| Rollback case | Orders row không còn, inventory không giảm |
-| undo cleanup | Phase-2 completion sau thời gian phù hợp |
-| Concurrent enrollment | Không có available<0 hoặc oversell |
-| Failure injection | Mock/test feature được giới hạn ở staging |
-| Log/security | Không lộ credentials, student data, XID từ public request |
-| Cost/cleanup | Không còn resources lab tính phí ngoài kế hoạch |
+| Build/dependency compatibility | Spring Boot/Cloud/SCA/Seata versions match BOM |
+| TC reachable | Valid registry mapping and port 8091 |
+| XID propagation | Matching XID in coordinator and every RM |
+| Commit case | Order row exists, inventory decrements by one |
+| Rollback case | Order row removed, inventory unchanged |
+| Undo cleanup | Phase-2 finishes promptly |
+| Concurrent enrollment | No `available<0` or overselling |
+| Failure injection | Mock/test toggles restricted to staging |
+| Logs/security | No leaked credentials, learner PII, or public XID trust |
+| Cost/cleanup | No unintended billable lab resources left active |
 
-Sau lab, dọn **chỉ** các business tables/schemas lab, TC lab, Nacos namespace/test service, pod/secret riêng và metrics/logs theo approval. **Không xóa bảng `undo_log`/`global_table`/`lock_table` trên instance TC đang phục vụ nhiều ứng dụng**, không xóa shared Nacos/RDS/VPC/RAM resources.
+Afterward, clean up **only** lab business schemas/tables, lab TC, private Nacos namespace/test services, lab pods/secrets, and approved logs. **Never drop `undo_log`, `global_table`, or `lock_table` on a shared multi-app TC instance**, and never delete shared Nacos, RDS, VPC, or RAM resources.
 
-## 12. Fault model: timeout, commit chưa rõ và bẫy rollback
+## 12. Fault Model: Timeouts, Ambiguous Commits, and Rollback Traps
 
-### 12.1. Global outcome khác phản hồi HTTP
+### 12.1. Global Outcomes Differ from HTTP Responses
 
-Một client nhận `504 Gateway Timeout` khi `POST /enrollments` có thể rơi vào hai thực tế:
+A client receiving `504 Gateway Timeout` on `POST /enrollments` faces multiple possibilities:
 
-- **Case A:** TM/TC chưa commit, global rollback rồi, đơn hàng không tồn tại.
-- **Case B:** các branches đã commit/global commit thành công, nhưng HTTP response mất.
-- **Case C:** global transaction đang ở `Committing/CommitRetrying/RollbackRetrying`; TC cần thêm thời gian phục hồi.
-- **Case D:** một RM không nhận XID hoặc write đi ngoài proxy nên **local commit xảy ra nhưng không được điều phối**.
+- **Case A:** TM/TC never committed, global rollback finished, no order exists.
+- **Case B:** branches committed and global commit succeeded, but the HTTP response dropped.
+- **Case C:** global transaction sits in `Committing/CommitRetrying/RollbackRetrying`; TC needs recovery time.
+- **Case D:** an RM lost the XID or wrote unproxied, resulting in an **uncoordinated local commit**.
 
-Với cùng một client timeout, không thể đoán chính xác outcome. Bảo vệ bằng **stable idempotency key (order/enrollment attempt)** và endpoint tra trạng thái theo **authoritative business database**, không retry tạo order ID mới.
+With an identical client timeout, the outcome cannot be guessed. Guard with a **stable business idempotency key (order/enrollment attempt)** and status queries backed by the **authoritative business database**, never retrying with a newly minted order ID.
 
-### 12.2. Ma trận lỗi và hành vi kỳ vọng
+### 12.2. Failure Matrix and Expected Behavior
 
-| Thời điểm/sự cố | AT | TCC/Saga/XA | Bằng chứng và xử lý |
+| Timing / fault | AT | TCC/Saga/XA | Evidence & response |
 | --- | --- | --- | --- |
-| TM crash trước Begin XID | Chưa có global TX | Chưa có global TX | Local business request chưa được cam kết, retry key ổn định |
-| TC inaccessible trước Begin | Không bắt đầu XID | Không bắt đầu | Fail fast/return 503; không lặng lẽ chạy không global TX |
-| Branch mất XID | Có thể commit local ngoài AT | TCC resource có thể không đăng ký | Fail closed bằng assertion; contract tests |
-| Network timeout sau branch local commit | TC có thể quyết định rollback | TCC/Saga step có thể đã xảy ra | Tra global/branch status, không tự gọi business reverse tùy tiện |
-| AT `undo_log` thiếu | Không có before-image rollback | TCC/Saga không dùng `undo_log` AT | No-go, sửa DDL/proxy và kiểm trước khi enable |
-| AT phase-2 undo gặp row bị writer khác đổi | Dirty-data/rollback conflict | N/A trong cùng semantics | Alert, điều tra dữ liệu, không tắt validation tùy tiện |
-| AT global lock conflict | Branch có thể retry/timeout | TCC reserve xung đột theo app | Rút ngắn TX, sửa hot row, chọn chiến lược khác |
-| TCC Cancel trước Try | Không phải TCC | Empty rollback/hanging | Fence/tombstone, không late Try |
-| TCC Confirm retry | Không phải TCC | Có thể double charge/resource | Idempotent state machine/unique keys |
-| Saga compensation không khả thi | Không phải AT undo | Workflow ở COMPENSATION_PENDING | Manual escalation/forward recovery |
-| XA prepared branch và TC crash | Không phải XA | Locks có thể giữ đến recovery | HA TC/store, prepared XID investigation |
-| RDS failover khi rollback | Rollback retry có thể bị kẹt | Retry branch/compensation tùy mode | Restore connectivity, TC retries, reconciliation |
-| Payment provider đã charge | AT rollback DB **không undo charge** | Saga refund/void nếu API hỗ trợ | Business ledger/outbox và idempotency |
-| ApsaraMQ publish ACK lost | Không thể tự rollback event | Saga event step cần dedupe | Outbox publisher retries cùng event ID |
-| Caller retry POST sau 504 | Có thể lặp global TX mới | Có thể lặp TCC/Saga | Business request dedupe trước Begin |
-| TC store mất trạng thái | Không biết global locks/branch | Có thể mất recovery context | Backup/HA store, disaster recovery drill |
+| TM crash before Begin XID | No global TX started | No global TX started | No local commit yet; retry with stable key |
+| TC unreachable before Begin | Cannot begin XID | Cannot begin | Fail fast / return 503; never run uncoordinated |
+| Branch drops XID | Can locally commit outside AT | TCC resource unregistered | Fail closed via assertion; contract tests |
+| Network timeout after local branch commit | TC may trigger rollback | TCC/Saga step may have run | Query global/branch state; never blindly reverse |
+| Missing AT `undo_log` | No before-image rollback | TCC/Saga do not use AT `undo_log` | No-go; fix DDL/proxy and verify before enabling |
+| AT phase-2 undo hits modified row | Dirty-data / rollback conflict | N/A under same semantics | Alert, inspect data; never blindly disable validation |
+| AT global lock conflict | Branch retries/times out | TCC reserves contend in app logic | Shorten TX, eliminate hot row, redesign strategy |
+| TCC Cancel arrives before Try | Not TCC | Empty rollback / hanging | Fence/tombstone blocking delayed Try |
+| TCC Confirm retried | Not TCC | Risk of double charge/deduction | Idempotent state machine / unique keys |
+| Saga compensation blocked | Not AT undo | Stuck in COMPENSATION_PENDING | Manual escalation / forward recovery |
+| XA prepared branch + TC crash | Not XA (unless XA mode) | Locks held until recovery | HA TC/store, inspect prepared XIDs |
+| RDS failover mid-rollback | Rollback retries may stall | Retries branch/compensation per mode | Restore connectivity, let TC retry, reconcile |
+| Payment provider charged | AT DB rollback **does not undo charge** | Saga refunds/voids if API allows | Business ledger/outbox and idempotency |
+| ApsaraMQ publish ACK lost | Cannot auto-roll back event | Saga event step needs dedupe | Outbox publisher retries with stable `event_id` |
+| Caller retries POST after 504 | Risks spinning new global TX | Risks duplicate TCC/Saga | Dedupe business request prior to Begin |
+| TC store loses state | Global locks/branch state lost | Recovery context lost | Backups / HA store, tested DR drills |
 
-### 12.3. Không swallow exception tại TM boundary
+### 12.3. Never Swallow Exceptions at the TM Boundary
 
 ~~~java
-// Anti-pattern: hệ thống đánh dấu giao dịch thành công dù branch lỗi.
+// Anti-pattern: system treats transaction as committed despite branch failure.
 @GlobalTransactional
 public Result badEnroll(String orderId) {
     orderClient.create(orderId);
     try {
         inventoryClient.reserve(orderId);
     } catch (Exception ex) {
-        return Result.failed("Inventory rejected"); // Có nguy cơ TM thấy normal return.
+        return Result.failed("Inventory rejected"); // TM sees normal method return!
     }
     return Result.success();
 }
 
-// Pseudocode tốt hơn: exception đi ra global TX interceptor.
+// Better pseudocode: exception exits through global TX interceptor.
 @GlobalTransactional(rollbackFor = Exception.class)
 public Result enrollOrThrow(String orderId) {
     orderClient.create(orderId);
-    inventoryClient.reserve(orderId); // throw on business failure
+    inventoryClient.reserve(orderId); // throws on business failure
     return Result.success();
 }
 ~~~
 
-**Lưu ý:** Seata global rollback được quyết định bởi **transaction interceptor/result** của framework; kiểu code bắt exception, log rồi return success có thể làm mất tín hiệu rollback. Nếu hệ thống dùng business error codes, chuyển những error codes bắt buộc rollback thành exception ở TM boundary. Đồng thời, không dùng global TX cho flow đã trả 202 và xử lý async ngoài transaction lifetime.
+**Note:** Seata global rollback is driven by the framework's **transaction interceptor/return path**; catching exceptions, logging, and returning a failure wrapper object hides the rollback signal from TM. If APIs return business error codes, translate rollback-worthy codes into exceptions at the TM boundary. Also never span global TX over endpoints returning 202 for async background work.
 
-### 12.4. Rollback conflict khác backend exception
+### 12.4. Rollback Conflicts Differ from Backend Exceptions
 
-- **Business exception** ở phase 1: TM yêu cầu rollback.
-- **Global lock conflict**: nhánh không lấy global lock theo policy; có thể rollback/retry local.
-- **Undo validation conflict**: current data khác recorded after image, có nguy cơ dirty write ngoài proxy. Không “force restore before image” nếu chưa biết ai là owner của cập nhật sau.
-- **Rollback retry**: TC đang tiếp tục cố khôi phục. Một HTTP 500 từ client không có nghĩa rollback cuối cùng đã fail hoặc đã xong.
-- **Unretryable failure**: cần DB/TC/operator can thiệp theo runbook, có bằng chứng.
-- **TCC/Saga compensation failure**: business action/third-party API cần retry/corrective action, không chỉ giải quyết bằng một câu SQL update undo.
+- **Phase-1 business exception**: TM requests rollback.
+- **Global lock conflict**: branch cannot acquire global lock per policy; locally rolls back or retries.
+- **Undo validation conflict**: current row differs from recorded after image, indicating an unproxied dirty write. Never "force restore before image" without knowing who owns the subsequent write.
+- **Rollback retrying**: TC is still recovering. A client HTTP 500 does not prove rollback failed permanently or finished.
+- **Unretryable failure**: requires DB/TC/operator intervention per runbook with captured evidence.
+- **TCC/Saga compensation failure**: requires retrying or fixing the business action / third-party API, not an undo SQL script.
 
-### 12.5. Timeout budget và số participants
+### 12.5. Timeout Budgets and Participant Counts
 
-Giả sử Seata global timeout được cấu hình 60 giây, nhưng mỗi service HTTP timeout 30 giây và một client retry 3 lần ở 2 tầng. Trên cùng flow có thể hết timeout toàn cục trong lúc client còn cố retry, tạo **các nhánh với trạng thái không mong muốn**. Phải tính:
+If Seata global timeout is 60 seconds while each service sets a 30-second HTTP timeout and clients retry 3 times across 2 layers, the global transaction can expire mid-retry, leaving **branches in mixed states**. Ensure:
 
 \[
 T_{\text{global}} > T_{\text{critical path expected}} + T_{\text{bounded retries}} + \text{margin},
 \]
 
-đồng thời **không đặt global timeout quá dài** vì AT global lock hoặc XA prepared locks kéo dài.
+while **keeping global timeouts compact** so AT global locks or XA prepared locks are not held excessively.
 
-Một ví dụ ngân sách cho flow 3 nhánh **đồng bộ, ngắn**:
+Sample budget for a **short, synchronous 3-branch flow**:
 
-| Thành phần | Thời gian budget (ví dụ) |
+| Step | Budgeted time (example) |
 | --- | ---: |
 | Order DB write | 150 ms |
 | Inventory RPC + DB write | 250 ms |
 | Account RPC + DB write | 300 ms |
 | TC overhead/network | 100 ms |
-| Dự phòng biến động | 200 ms |
-| **Tổng target** | **1.000 ms** |
+| Variance headroom | 200 ms |
+| **Total target** | **1,000 ms** |
 
-Số trên là **mục tiêu lab giả định**, không phải latency chuẩn Seata/Aliyun. Nếu cổng thanh toán hoặc user interaction phải mất **vài phút**, đừng kéo AT/XA timeout lên hàng phút chỉ để bao trùm workflow; dùng Saga/outbox.
+These are **hypothetical lab targets**, not standard Seata/Alibaba Cloud latencies. If a payment gateway or user confirmation needs **minutes**, never stretch AT/XA timeouts to cover the flow; switch to Saga/outbox.
 
-### 12.6. Idempotency ngoài phạm vi Seata
+### 12.6. Idempotency Beyond Seata's Scope
 
-Ngay cả khi một XID commit đúng một lần, **client có thể tạo XID thứ hai** khi retry POST với business key mới. Do đó:
+Even if one XID commits strictly once, **the client can trigger a second XID** by retrying POST with a fresh request unless guarded:
 
-- `(tenant_id, enrollment_attempt_id)` unique ở RDS.
-- Request hash kiểm cùng key/cùng payload.
-- Business order ID và TCC reservation ID không thay đổi qua retries.
-- Consumer of events từ committed transaction cần inbox dedupe.
-- External provider idempotency key bắt buộc theo contract của provider.
-- Không lấy `XID` làm business idempotency key duy nhất, vì XID mới sinh cho lần gọi mới.
+- Unique `(tenant_id, enrollment_attempt_id)` in RDS.
+- Request hash verification matching key and payload.
+- Stable business `orderId` and TCC reservation ID across retries.
+- Inbox deduplication on downstream event consumers.
+- External provider idempotency keys per provider contract.
+- Never use `XID` as the sole business idempotency key, since every retry mints a new XID.
 
-## 13. Lựa chọn thay thế: transactional outbox, idempotent consumers và reconciliation
+## 13. Alternatives: Transactional Outbox, Idempotent Consumers, and Reconciliation
 
-### 13.1. RDS transaction + event intent có thể giải quyết bài toán nhỏ hơn
+### 13.1. RDS Transaction + Event Intent Handles Smaller Scope
 
-Nếu mục tiêu chỉ là **sau khi order commit thì phải phát event**, Seata distributed TX **không cần thiết**. Một local transaction ghi `orders` và `event_outbox` cùng lúc:
+When the sole goal is **emitting an event if and only if an order commits**, Seata distributed transactions **are unnecessary**. One local transaction writes `orders` and `event_outbox` atomically:
 
 ~~~mermaid
 sequenceDiagram
@@ -1104,12 +1103,12 @@ sequenceDiagram
   INV-->>MQ: Consumer ACK after commit
 ~~~
 
-**Commit thành công của RDS đảm bảo event intent tồn tại**; publisher chạy sau commit và retry khi MQ unavailable. Broker ACK mất có thể tạo duplicate send, vì vậy consumer phải **idempotent**. Đây không phải global atomic commit giữa RDS và MQ: nó đảm bảo **eventual reliable delivery** trong giới hạn RDS/outbox retention, retry và operations.
+**Successful RDS commit guarantees event intent durability**; a publisher dispatches asynchronously afterward and retries across MQ outages. Lost broker ACKs can produce duplicate publishes, so consumers must be **idempotent**. While not an atomic commit between RDS and MQ, this delivers **eventual reliable delivery** subject to outbox retention, retries, and operations.
 
-### 13.2. Schema outbox tối giản
+### 13.2. Minimal Outbox Schema
 
 ~~~sql
--- Chỉ dành cho database lab; không chạy trên RDS production.
+-- Lab database only; do not run on production RDS verbatim.
 CREATE TABLE event_outbox (
   event_id VARCHAR(128) NOT NULL PRIMARY KEY,
   aggregate_id VARCHAR(64) NOT NULL,
@@ -1125,12 +1124,12 @@ CREATE TABLE event_outbox (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 ~~~
 
-Việc gửi event cần có trạng thái `PENDING / SENDING / SENT / ERROR_REVIEW`, claim lease/CAS và retention. Không đánh dấu SENT trước broker ACK; nếu crash sau ACK nhưng trước SENT, re-drive có thể phát hai broker messages cùng event ID — downstream dedupe theo business key.
+Publishing should track states (`PENDING / SENDING / SENT / ERROR_REVIEW`), claim leases/CAS, and retention policies. Never mark SENT before broker ACK; crashing after ACK but before marking SENT re-drives a duplicate with the same `event_id`, which downstream deduplicates by business key.
 
-### 13.3. Consumer idempotent và giới hạn external side effect
+### 13.3. Idempotent Consumers and External Side-Effect Boundaries
 
 ~~~sql
--- DB của consumer trong lab.
+-- Lab consumer DB.
 CREATE TABLE processed_events (
   consumer_name VARCHAR(64) NOT NULL,
   event_id VARCHAR(128) NOT NULL,
@@ -1139,27 +1138,27 @@ CREATE TABLE processed_events (
 ) ENGINE=InnoDB;
 ~~~
 
-Trong **cùng transaction consumer DB**, insert marker nếu chưa có và thực hiện side effect local; commit rồi mới ACK message/commit offset. Nếu cả marker và business state không cùng transaction, crash có thể làm mất effect hoặc tạo duplicate. Với email/payment API ngoài DB, cần provider idempotency hoặc **outbox tiếp theo**, không coi transaction RDS có thể rollback email đã gửi.
+Inside the **same consumer DB transaction**, insert the marker if absent, apply the local business mutation, commit, and only then ACK the message / commit the offset. Without atomicity between the marker and business state, crashes risk dropped or duplicated effects. For external email or payment APIs, enforce provider idempotency or use a **subsequent outbox**, never expecting an RDS rollback to unsend an email.
 
-### 13.4. So sánh outbox và Seata AT
+### 13.4. Comparing Outbox and Seata AT
 
-| Tiêu chí | **Seata AT** | **Outbox + event-driven** |
+| Criterion | **Seata AT** | **Outbox + event-driven** |
 | --- | --- | --- |
-| Business flow | Đồng bộ nhiều branches tham gia global XID | Bất đồng bộ, nhiều local commits |
-| Latency API | Chờ các RPC/transaction outcome | Có thể trả 202 sau local durable commit |
-| Atomicity giữa DBs | Điều phối global rollback theo AT mode | Eventual consistency và compensation |
-| Failure model | Global locks/undo/TC availability | Retries, duplicate events, backlogs, reconciliation |
-| Thích hợp | Flow ngắn, vài RDS JDBC đã kiểm soát | Notification, workflow dài, mixed resources |
-| Độ phức tạp | DataSource proxy, TC state và locks | Outbox dispatcher, inbox/dedupe và state machine |
-| Bảo mật | TC/XID/undo logs/private RPC | MQ identities/outbox payload protection |
-| Observability | XID/branch/global status | Event ID, outbox age, consumer lag |
-| SLO | Short-lived global transaction | Time-to-convergence và backlog freshness |
+| Business flow | Synchronous multi-branch global XID | Asynchronous chained local commits |
+| API latency | Waits for RPCs/global outcome | Can return 202 right after local durable commit |
+| Cross-DB atomicity | Global rollback per AT mode | Eventual consistency + compensation |
+| Failure model | Global locks, undo logs, TC uptime | Retries, duplicate deliveries, backlogs, reconciliation |
+| Best fit | Short flows across controlled JDBC RDSs | Notifications, long flows, heterogeneous resources |
+| Complexity | DataSource proxy, TC store, locks | Outbox dispatcher, inbox dedupe, state machines |
+| Security | TC/XID/`undo_log`/private RPC | MQ identities and outbox payload protection |
+| Observability | XID/branch/global states | `event_id`, outbox age, consumer lag |
+| SLO | Short-lived global transactions | Time-to-convergence and backlog freshness |
 
-**Không xem outbox là “kém đúng” hoặc Seata là “luôn đúng hơn”**: chúng phục vụ **consistency contracts khác nhau**. Nếu yêu cầu có thể chấp nhận trạng thái PENDING, outbox/Saga thường hợp với cloud-native messaging và external dependencies hơn.
+**Never view outbox as "less correct" or Seata as "inherently more accurate"**: they uphold **different consistency contracts**. Whenever `PENDING` is acceptable, outbox/Saga usually pairs much better with cloud-native messaging and external APIs.
 
-### 13.5. Reconciliation là hàng rào cuối
+### 13.5. Reconciliation Is the Final Guardrail
 
-Ví dụ scheduler theo khoảng thời gian:
+Scheduled periodic checker:
 
 ~~~text
 For all PAID orders older than allowed convergence threshold:
@@ -1175,96 +1174,96 @@ For all PAID orders older than allowed convergence threshold:
 Never blindly UPDATE balances or DELETE orders to hide mismatches.
 ~~~
 
-Đối soát phải có **scope/time window/business key**, metrics count và output action được audit. Không chỉ nhìn Seata TC hiển thị “global completed” để kết luận cổng thanh toán hoặc enrollment email cũng thành công.
+Reconciliation requires **scope, time windows, business keys**, count metrics, and audited remediation actions. Seeing "global completed" in Seata TC never proves the payment gateway or enrollment email also succeeded.
 
-## 14. Vận hành Seata TC trên Alibaba Cloud: HA, metrics, logs và DR
+## 14. Operating Seata TC on Alibaba Cloud: HA, Metrics, Logs, and DR
 
-### 14.1. Các dependency trong production
+### 14.1. Production Dependencies
 
-| Phụ thuộc | Rủi ro | Yêu cầu |
+| Dependency | Risks | Requirements |
 | --- | --- | --- |
-| **Seata TC pods** | Crash, mất kết nối, rolling upgrade | Nhiều replicas/health probes/graceful shutdown |
-| **TC state store** | DB failover, disk/Redis persistence mất state | HA backup, recovery test, không dùng file mode một node làm production HA |
-| **Nacos/MSE registry** | Sai namespace/group, discovery fail | Redundant registry endpoints, private VPC, auth/monitor |
-| **Business RDS** | Transaction stalls, undo_log growth, lock waits | RDS HA, slow query, schema/undo retention |
-| **RPC between services** | Timeout/partition, XID lost | Retries có budget, XID propagation tests, tracing |
-| **ACK pods / ECS** | Pod churn, service restarts | Connection draining, readiness, HPA có quota |
-| **ApsaraMQ** | Event retries/lag | Outbox/inbox, DLQ và tách transaction boundary |
-| **Secrets/RAM** | Lộ TC credentials, DB password | KMS/Secrets Manager, least privilege, rotation |
-| **CloudMonitor/SLS** | Thiếu bằng chứng incident | Alert on global retries/timeouts/locks/undo |
-| **Billing** | TC nodes, DB/network/storage/logs tăng | Budget/headroom và deprovisioning |
+| **Seata TC Pods** | Crashes, disconnects, rolling upgrades | Multiple replicas, health probes, graceful shutdown |
+| **TC state store** | DB failover, ephemeral/Redis state loss | HA backups, tested recovery; never use single-node file mode in prod HA |
+| **Nacos/MSE registry** | Wrong namespace/group, discovery failure | Redundant endpoints, private VPC, auth and monitoring |
+| **Business RDS** | TX stalls, `undo_log` growth, lock waits | RDS HA, slow-query tuning, schema/undo retention |
+| **Inter-service RPC** | Timeouts, partitions, dropped XID | Budgeted retries, XID propagation tests, tracing |
+| **ACK Pods / ECS** | Pod churn, restarts | Connection draining, readiness probes, bounded HPA |
+| **ApsaraMQ** | Event retries/lag | Outbox/inbox, DLQ, isolated TX boundaries |
+| **Secrets/RAM** | Leaked TC credentials or DB passwords | KMS/Secrets Manager, least privilege, rotation |
+| **CloudMonitor/SLS** | Missing incident forensics | Alerts on global retries/timeouts/locks/undo |
+| **Billing** | Growing TC nodes, DB/network/logs spend | Budgets, headroom, and deprovisioning |
 
-### 14.2. File, DB, Redis và Raft store của TC
+### 14.2. TC File, DB, Redis, and Raft Stores
 
-Tài liệu Seata v2.6 mô tả:
+Per Seata v2.6 documentation:
 
-- **File mode**: phù hợp standalone/simple lab, lưu sessions ra local files. Không có cluster durability tự động nếu pod disk ephemeral.
-- **DB mode**: có thể dùng chung state/global locks trên database, phù hợp HA khi DB cũng HA; thêm latency và maintenance burden.
-- **Redis mode**: phù hợp high-throughput, nhưng phải cấu hình Redis persistence/HA để tránh mất transaction state khi restart.
-- **Raft mode**: cơ chế đồng thuận tích hợp state/storage giữa TC nodes; triển khai phải theo topology/number of voters/persistent volumes đúng tài liệu.
+- **File mode**: suited for standalone/simple labs, persisting sessions to local files. Lacks automatic cluster durability on ephemeral Pod disks.
+- **DB mode**: shares state and global locks in a database; inherits HA when backed by an HA DB, at the cost of extra DB latency and maintenance.
+- **Redis mode**: offers high throughput, requiring proper Redis persistence/HA config to survive restarts without state loss.
+- **Raft mode**: built-in consensus replicating state across TC nodes; must follow documented voter counts, topology, and persistent volume rules.
 
-**Không có “tốt nhất mặc định”**. Cân nhắc **RPO/RTO cho transaction state**, vị trí AZ, private networking, backup, consistency và cách khôi phục sau quorum loss. Seata TC state mất có thể nghiêm trọng hơn việc thiếu monitoring: RM còn undo nhưng không biết phải commit hay rollback.
+**There is no universal default.** Weigh **state RPO/RTO**, AZ placement, private networking, backups, consistency, and quorum-loss recovery. Losing Seata TC state can be worse than losing metrics: RMs still hold `undo_log` records with no coordinator telling them whether to commit or roll back.
 
-### 14.3. Metrics/alerts tối thiểu
+### 14.3. Minimum Metrics and Alerts
 
-| Metric / signal | Nguồn | Vì sao cần |
+| Metric / signal | Source | Purpose |
 | --- | --- | --- |
-| Active global transactions | TC/Seata console/metrics | Có nhiều XIDs kéo dài không |
-| Commit/rollback count và rate | TC logs/metrics | Nhịp và failure rate |
-| Global timeout count | TC/TM | Flow vượt deadline |
-| `Committing/CommitRetrying/RollbackRetrying` kéo dài | TC status table/console | Branch đang kẹt phục hồi |
-| Global lock conflicts/retries | TC/RM | Hot-row contention, throughput giảm |
-| Branch registration failures | RM/TC | XID/registry/proxy misconfiguration |
-| `undo_log` row count/age/bytes | Business RDS | Rollback state chưa cleanup, retention issue |
-| RDS lock waits/deadlocks | RDS metrics/slow logs | AT/XA contention |
-| XA prepared/in-doubt transaction count | DB engine/ops API | Có resources đang bị giữ |
-| TCC fence / Saga state backlog | Business DB/state engine | Retry/compensation kẹt |
-| CPU/memory/network/p99 RPC latency | TC pod/ACK/CloudMonitor | Saturation/failover |
-| XID + trace correlation | SLS/OpenTelemetry logs | Truy vết nguyên nhân xuyên service |
-| Outbox pending age/DLQ | DB/MQ | E2E reliability ngoài Seata |
-| RDS failover, TC store errors | CloudMonitor/DB audit | Khôi phục sau sự cố |
-| Cost by resource group | Billing/Cost Center | Chi phí môi trường lab/production |
+| Active global transactions | TC/Seata console/metrics | Detect lingering XIDs |
+| Commit/rollback counts & rates | TC logs/metrics | Track baseline pace and failure rates |
+| Global timeout count | TC/TM | Spot deadline overruns |
+| Prolonged `Committing/CommitRetrying/RollbackRetrying` | TC status table/console | Catch stuck recovery branches |
+| Global lock conflicts/retries | TC/RM | Identify hot-row contention and throughput drag |
+| Branch registration failures | RM/TC | Catch XID, registry, or proxy misconfigurations |
+| `undo_log` row count/age/bytes | Business RDS | Catch stalled cleanup or retention leaks |
+| RDS lock waits/deadlocks | RDS metrics/slow logs | Spot AT/XA contention |
+| XA prepared/in-doubt TX count | DB engine/ops API | Detect held resources |
+| TCC fence / Saga backlog | Business DB / state engine | Catch stalled retries/compensations |
+| CPU/memory/network/RPC p99 | TC Pod/ACK/CloudMonitor | Catch saturation or failovers |
+| XID + trace correlation | SLS/OpenTelemetry logs | Trace failures across services |
+| Outbox pending age/DLQ | DB/MQ | Monitor E2E reliability outside Seata |
+| RDS failovers, TC store errors | CloudMonitor/DB audit | Guide post-incident recovery |
+| Cost by resource group | Billing/Cost Center | Track lab vs. production spend |
 
-### 14.4. Global timeout và lock contention
+### 14.4. Global Timeouts and Lock Contention
 
-Nếu workload có `hot row` như một record thống kê ghế cho tất cả học viên, mỗi global TX đều update record đó, tạo **global-lock hotspot**. Tăng số ACK pods có thể **tăng lock conflicts**, không tăng throughput. Cách xử lý:
+When workloads share a `hot row` such as one aggregate seat counter updated by every learner, every global TX contends on a **global-lock hotspot**. Scaling ACK Pods up can **increase lock conflicts** instead of throughput. Mitigations:
 
-1. Thu nhỏ transaction critical section, giảm số branches/RPC.
-2. Tránh thao tác đọc lâu, external HTTP blocking ở trong global TX.
-3. Phân bổ dữ liệu/partition theo business key nếu hợp invariant.
-4. Dùng **reservation owner** với local atomic conditional update và outbox thay vì global TX cho every request.
-5. Tune lock retry/timeout **sau khi đo**, không tăng vô hạn.
-6. Kiểm SQL indexes và RDS row lock spans; transaction slow gây kéo dài global lock.
-7. Với TCC, reserve capacity theo business key thay vì global DB row hotspot nếu hỗ trợ.
+1. Shrink critical sections and minimize branches/RPCs inside global TX.
+2. Keep slow reads and blocking external HTTP calls outside global TX.
+3. Shard or partition records by business key where invariants permit.
+4. Use an **inventory reservation owner** with local atomic conditional updates + outbox instead of global TX per request.
+5. Tune lock retry/timeout **from measurements**, never raising limits blindly.
+6. Verify SQL indexes and InnoDB lock spans; slow local queries stretch global lock holds.
+7. In TCC, reserve capacity per business key rather than a single global hotspot row where possible.
 
-### 14.5. Recovery và thao tác console nguy hiểm
+### 14.5. Recovery and Dangerous Console Operations
 
-Seata 2.6 Console có khả năng **stop/retry global transaction, sửa trạng thái, delete transaction/branch/global lock**. **Không dùng Force Delete Global Transaction/Global Lock để “dọn đỏ dashboard”**: tài liệu cảnh báo có thể gây **dirty writes**, vì xóa state/lock trước khi rollback hoàn tất làm mất hàng rào consistency.
+Seata 2.6 Console provides actions to **stop/retry global transactions, alter statuses, or delete transactions/branches/global locks**. **Never invoke Force Delete Global Transaction/Global Lock simply to "turn the dashboard green"**: docs warn this can cause **dirty writes** by removing lock/state guards before rollback finishes.
 
-Runbook tối thiểu khi rollback kẹt:
+Minimal runbook for a stuck rollback:
 
-1. Định danh XID, branch ID, service/RDS, global status và thời điểm timeout.
-2. Chụp evidence/tracing, kiểm **business key** và phía nào authoritative.
-3. Kiểm TC/RDS connectivity, error logs, schema and `undo_log` availability.
-4. Kiểm row hiện tại, after-image validation, writer ngoài proxy và lock waits.
-5. Khôi phục dependency/permission/network trước, cho TC retry theo chính sách nếu lỗi tạm.
-6. Nếu trạng thái không tự phục hồi, DBA/SRE và business owner cùng duyệt action có thể làm.
-7. Không force rollback/delete khi chưa biết external side effects (charge/refund/notification).
-8. Sau recovery, đối soát order–seat–payment–enrollment theo stable IDs.
-9. Ghi root cause/preventive actions và kéo các testcase thành regression tests.
+1. Record XID, branch IDs, services/RDS instances, global status, and timeout timestamp.
+2. Capture logs/traces, identify the **business key**, and determine which side is authoritative.
+3. Check TC/RDS connectivity, error logs, schemas, and `undo_log` presence.
+4. Inspect current row values, after-image validation failures, unproxied writers, and lock waits.
+5. Repair broken dependencies/permissions/networking first so TC's automatic retries can recover transient faults.
+6. If recovery stays blocked, DBA/SRE and business owner jointly approve remediation per Seata Console docs.
+7. Never force rollback/delete without checking external side effects (charges, refunds, notifications).
+8. Post-recovery, reconcile order–seat–payment–enrollment using stable business IDs.
+9. Document root cause/prevention and codify the scenario into regression tests.
 
-### 14.6. Security, privacy và multi-tenant isolation
+### 14.6. Security, Privacy, and Multi-Tenant Isolation
 
-- **Seata RPC/Console không phơi trực tiếp ra Internet**; dùng private networking, service credentials/mTLS nếu deployment hỗ trợ.
-- Nacos/MSE registry và TC store được đặt trong **VPC và namespace/config scopes** có IAM/RAM least privilege.
-- TC Console và DB cần auth, audit người có thể **force delete global lock**.
-- XID là internal transaction context; đừng tin XID từ user-supplied header hoặc cho client Internet chọn global transaction.
-- `undo_log` có thể chứa **before/after images của dữ liệu nhạy cảm**, kể cả PII/payment fields. Bảo vệ backup, disk encryption, log access và retention; không export rollback_info ra ticket công khai.
-- Traces cần `trace_id, xid, branch_id, service, status` nhưng **không cần raw learner name/email/payment data**.
-- Mỗi tenant có business auth/data ownership riêng; Seata **không thực thi tenant authorization** chỉ vì các branches cùng XID.
-- Security group/whitelist của RDS, Nacos và TC phải tối thiểu; giữ Secrets Manager/KMS cho credentials thay vì Git/Java source.
+- **Never expose Seata RPC or Console directly to the Internet**; use private networking and service auth/mTLS where supported.
+- Isolate Nacos/MSE registry and TC stores inside **VPCs and namespace/config scopes** with least-privilege IAM/RAM.
+- Protect TC Console and DB with strict auth and audit logs over anyone permitted to **force delete global locks**.
+- Treat XID as internal context; reject user-supplied XID headers from Internet clients.
+- `undo_log` stores **before/after images of sensitive data**, potentially including PII or payment fields. Apply disk encryption, secure backups, tight log access, and retention limits; never paste raw `rollback_info` into public tickets.
+- Logs/traces need `trace_id, xid, branch_id, service, status`, **not raw learner names, emails, or card numbers**.
+- Enforce per-tenant authorization and data ownership in business logic; Seata **does not check tenant permissions** merely because branches share an XID.
+- Minimize RDS, Nacos, and TC security groups/whitelists; load credentials via Secrets Manager/KMS instead of Git or Java source.
 
-### 14.7. Chi phí và hiệu năng
+### 14.7. Cost and Performance
 
 \[
 C_{\text{Seata architecture}} \approx
@@ -1276,75 +1275,75 @@ C_{\text{TC compute+HA}}
 +C_{\text{operations/DR}}.
 \]
 
-AT thêm **before/after image queries, `undo_log` writes, global lock coordination** và phase-2 cleanup; XA có thể tăng **DB lock duration/blocked queries**; Saga/TCC thêm **business-state tables/compensations** và code/operations. Không dùng chi phí tính theo số lines Java thay cho đo **accepted throughput, P95 latency, RDS IOPS, lock wait, restart recovery duration và cost per successful enrollment**.
+AT adds **before/after image queries, `undo_log` writes, global lock RPCs**, and phase-2 cleanup; XA increases **DB lock holds and blocked queries**; Saga/TCC add **state tables, compensations**, and operational logic. Measure **accepted throughput, P95 latency, RDS IOPS, lock wait, restart recovery time, and cost per successful enrollment** rather than counting lines of Java.
 
-Trong Alibaba Cloud, tài nguyên tính phí riêng tùy sản phẩm/Region/instance (ACK nodes, RDS, Tair, Nacos/MSE, SLS, CloudMonitor). **Seata OSS là phần mềm**, nhưng **hạ tầng và vận hành nó không miễn phí**.
+On Alibaba Cloud, resources are billed independently by product, Region, and instance tier (ACK nodes, RDS, Tair, Nacos/MSE, SLS, CloudMonitor). **Seata OSS is free software**, while **its infrastructure and operations are not**.
 
-## 15. Troubleshooting: Seata không rollback hoặc giao dịch bị kẹt
+## 15. Troubleshooting: Seata Fails to Roll Back or Transactions Stall
 
-### 15.1. Tra cứu theo triệu chứng
+### 15.1. Symptom Lookup Table
 
-| Triệu chứng | Nguyên nhân thường gặp | Bước kiểm chứng và xử lý |
+| Symptom | Common causes | Verification & fix |
 | --- | --- | --- |
-| `@GlobalTransactional` chạy nhưng XID null | Annotation không qua Spring proxy, starter/auto-config thiếu, disabled | Kiểm bean proxy, dependencies, transaction interceptor, starter logs |
-| Coordinator có XID nhưng inventory branch không có | HTTP/Feign interceptor không truyền/rebind XID | Log phía nhận, kiểm transport/framework integration, fail closed |
-| Branch local commit nhưng không rollback | RM không đăng ký global transaction, DataSource bypass | Kiểm TC branch table, actual proxied datasource, rollback test |
-| `undo_log` table not found | Thiếu AT DDL trong **business schema** | Tạo từ đúng Seata version script sau approval |
-| `undo_log` quá nhiều rows | Phase-2 cleanup/TC communication lỗi, transactions kẹt | Kiểm XID statuses, cleanup worker, RM connectivity; không delete thủ công |
-| Rollback báo dirty data | Writer ngoài proxy thay current image sau phase 1 | Điều tra business key/after image/SQL writers, manual reconciliation |
-| Global lock timeout | Hot row, local lock + global lock contention, retry budget | Rút ngắn TX, giảm participants, tránh hotspot, tune từ metrics |
-| XA prepared locks giữ quá lâu | TC unavailable hoặc branch in-doubt | Kiểm XA state/TC recovery; DBA điều phối, tránh force commit riêng lẻ |
-| TCC Cancel không chạy đúng | Không đăng ký resource, wrong action name, exception | Kiểm TCC registration, Try/Confirm/Cancel interface, branch logs |
-| TCC Confirm chạy hai lần | Callback/retry không idempotent | Unique/fence + state transition guards |
-| TCC late Try giữ tài nguyên sau Cancel | Thiếu empty rollback/hanging fence | `tcc_fence_log` và tombstones, integration tests |
-| Saga rollback xong email vẫn gửi | Email là side effect irreversible | Business compensation/notification workflow, audit |
-| Saga state machine kẹt | Compensation API lỗi/timeout, state logs không ghi bền | State engine logs, retry/recovery/manual intervention |
-| `@Transactional` trong branch không hoạt động | Self-invocation, sai transaction manager, method visibility | Test transaction boundaries and Spring AOP |
-| Gọi internal service trả error code nhưng TM commit | Exception bị catch/normalize thành success | Re-throw mapped business exception tại TM boundary |
-| Dùng Nacos nhưng không tìm được TC | Namespace/group/application/cluster/vgroup mapping sai | So registry entries, service.vgroupMapping, network port |
-| TC connection timeout 8091 | VPC/security group/DNS/service name/network policy | Private connectivity, health, cluster routing |
-| Seata Console 7091 không tồn tại | Copy ví dụ Seata 1.5.x sang 2.4+ | Kiểm NamingServer/Console version/port đúng |
-| Upgrade Seata mất startup | BOM version mismatch, duplicate starters/classes | Xem dependency tree và theo upgrade guide/compatibility tests |
-| TC pod restart mất trạng thái | Store=file trên ephemeral filesystem, store không HA | DB/raft/HA storage, backup + restore drill |
-| Redis TC store restart mất data | Persistence/replication setup yếu | Xem Redis durability config, recovery runbook |
-| RDS failover làm rollback retry | RM datasource reconnect chưa kịp | Phục hồi connections, theo dõi TC status và undo logs |
-| Global transaction đã COMMITTED nhưng order có duplicate | Caller retry tạo XID mới không có idempotency | Stable business key, RDS uniqueness |
-| MQ event bị gửi hai lần | Publish timeout/ACK loss, producer retry | Transactional outbox + consumer idempotent marker |
-| Payment đã charge nhưng AT rollback order | External API không tham gia DB transaction | Reconciliation, refund/void theo provider policy |
-| Source code sử dụng Seata nhưng service không cần global TX | Dùng tool để thay business ownership boundary | Gộp local TX hoặc chọn Saga/outbox đơn giản hơn |
-| Log hiển thị success nhưng business state sai | Chỉ kiểm TC status, thiếu invariants | Query order-seat-account-payment/ledger bằng business IDs |
-| Ứng dụng p95 tăng sau bật Seata | Undo images, DB locks, TC RPC, nhiều branches | Load test, traces, RDS locks, hotspot analysis |
-| Chi phí RDS/CloudMonitor tăng | Undo_logs, TC DB load, logs/traces high cardinality | Retention/budget/observability sampling đúng |
+| `@GlobalTransactional` runs yet XID is null | Bypassed Spring proxy, missing starter/auto-config, disabled | Check bean proxy, dependencies, TX interceptor, starter logs |
+| Coordinator has XID, inventory branch shows null | HTTP/Feign interceptor didn't send/bind XID | Log callee XID, inspect transport integration, fail closed |
+| Branch commits locally and ignores global rollback | RM never registered branch, unproxied DataSource | Inspect TC branch table, actual proxied DataSource, rollback test |
+| `undo_log` table not found | Missing AT DDL in **business schema** | Create using exact Seata version script after approval |
+| `undo_log` rows piling up | Phase-2 cleanup or TC comms failing, stuck TXs | Check XID states, cleanup worker, RM connectivity; do not delete manually |
+| Rollback reports dirty data | Unproxied writer changed row after phase 1 | Audit business key, after images, and writers; reconcile manually |
+| Global lock timeout | Hot row, local+global lock contention, retry budget | Shrink TX, trim participants, remove hotspot, tune from metrics |
+| XA prepared locks held long | TC down or in-doubt branch | Inspect XA state/TC recovery; DBA coordination, avoid solo force commits |
+| TCC Cancel skipped/fails | Unregistered resource, mismatched action name, exception | Check TCC registration, interface bindings, branch logs |
+| TCC Confirm runs twice | Non-idempotent callback/retry | Unique/fence table + state-transition guards |
+| Late TCC Try grabs resources after Cancel | Missing empty rollback/hanging fence | Add `tcc_fence_log` + tombstones and integration tests |
+| Saga rolls back yet email was sent | Email is an irreversible side effect | Design business compensation/notice workflow and audit |
+| Saga state machine stuck | Compensation API failing/timing out, non-durable logs | Inspect state engine logs, retry/recover/escalate manually |
+| Branch `@Transactional` doesn't wrap | Self-invocation, wrong TX manager, visibility | Test transaction boundaries and Spring AOP |
+| Downstream returns error code yet TM commits | Exception swallowed and turned into normal return | Re-throw mapped business exception at TM boundary |
+| Cannot locate TC via Nacos | Mismatched namespace/group/app/cluster/vgroup mapping | Compare registry entries, `service.vgroupMapping`, network ports |
+| TC connection timeout on 8091 | VPC/SG/DNS/service name/network policy block | Verify private connectivity, health, cluster routing |
+| Seata Console missing on 7091 | Copied Seata 1.5.x config onto 2.4+ | Use current version's NamingServer/Console port |
+| Startup fails after Seata upgrade | BOM mismatch, duplicate starters/classes | Inspect dependency tree, follow upgrade guide & tests |
+| TC Pod restart wipes state | Ephemeral file store, non-HA store | Move to DB/Raft HA storage, test backup/restore |
+| Redis TC store drops state on restart | Weak persistence/replication config | Check Redis durability and recovery runbook |
+| RDS failover causes rollback retries | RM datasource slow to reconnect | Restore connections, monitor TC status and `undo_log` |
+| Global TX COMMITTED yet duplicate orders appear | Caller retried creating new XID without idempotency | Enforce stable business key + RDS uniqueness |
+| Duplicate MQ events delivered | Publish timeout/ACK loss, producer retry | Use transactional outbox + consumer dedupe |
+| Payment charged yet AT rolled back order | External API excluded from DB transaction | Reconcile ledger, refund/void per provider policy |
+| Seata used where service needs no global TX | Tool misused to mask broken ownership | Consolidate local TX or switch to Saga/outbox |
+| Logs say success yet business state is wrong | Checked TC status only, ignored invariants | Query order/seat/wallet/payment ledger by business IDs |
+| P95 spikes after enabling Seata | Undo images, DB locks, TC RPCs, excessive branches | Run load tests, trace slow spans, check RDS locks/hotspots |
+| RDS/CloudMonitor bill jumps | Large `undo_log`, TC DB load, high-cardinality logs | Set retention, budgets, and sampling |
 
-### 15.2. Runbook điều tra rollback thất bại
+### 15.2. Failed Rollback Investigation Runbook
 
-1. Xác nhận **Region, Seata/SC Alibaba versions, TC node, transaction group, RDS instance IDs**.
-2. Lấy **XID/branchIds và traceId** của operation (không tiết lộ dữ liệu cá nhân).
-3. Kiểm XID status: `Begin, Committing, CommitRetrying, Rollbacking, RollbackRetrying, TimeoutRollbacking` hoặc trạng thái version cụ thể.
-4. Kiểm **các branches đã đăng ký**; nếu thiếu một branch, kiểm XID propagation/auto-proxy.
-5. Kiểm `undo_log` ở từng RM business DB (không nhầm TC DB), global lock và current row status.
-6. Đối chiếu **request/response timeout** và mọi ngoại lệ bị swallow ở TM.
-7. Kiểm RDS connectivity/row locks/deadlocks và TC state store/registry health.
-8. Nếu rollback báo dirty write, khoanh vùng **writers không qua Seata proxy** và thao tác batch/admin.
-9. Không tự **force delete XID/lock** hoặc sửa `undo_log.rollback_info`; bảo toàn chứng cứ cho DBA/SRE.
-10. Khôi phục dependencies, quan sát retry automatic theo policy; khi cần, thực hiện retry/manual control **có phê duyệt** theo Seata Console guide.
-11. Đối soát **business invariant** (còn bao nhiêu ghế, order status, wallet ledger, payment provider charge).
-12. Nếu compensation không thể hoàn tất, tạo incident/corrective action thay vì chỉ trả 200 cho client.
-13. Sau phục hồi, ghi số transactions bị ảnh hưởng, RPO/RTO và thiếu sót tests/configuration.
-14. Bổ sung regression test cho failure window vừa gặp; không xem “TC status green” là đủ.
+1. Confirm **Region, Seata/SCA versions, TC node, transaction group, and RDS instance IDs**.
+2. Extract **XID, branchIds, and traceId** for the operation (excluding PII).
+3. Inspect XID status: `Begin, Committing, CommitRetrying, Rollbacking, RollbackRetrying, TimeoutRollbacking`, or version-specific states.
+4. List **registered branches**; if one is missing, inspect XID propagation and auto-proxy wiring.
+5. Check `undo_log` inside each RM business DB (not TC DB), global locks, and current row contents.
+6. Review **request/response timeouts** and any swallowed exceptions at TM.
+7. Verify RDS connectivity, row locks/deadlocks, TC state store, and registry health.
+8. On dirty-write errors, identify **unproxied writers** and batch/admin jobs.
+9. Never **force delete XIDs/locks** or edit `undo_log.rollback_info` manually; preserve evidence for DBA/SRE.
+10. Restore failing dependencies and watch automatic TC retries; if needed, execute **approved** Console retries per Seata guides.
+11. Reconcile **business invariants** (remaining seats, order status, wallet ledger, payment provider captures).
+12. If compensation cannot complete, file an incident/corrective task rather than returning 200.
+13. Post-recovery, document impacted transactions, RPO/RTO, and test/config gaps.
+14. Add a regression test covering the exact failure window; never treat "TC green" as complete proof.
 
-### 15.3. SQL kiểm tra chỉ đọc trong database lab
+### 15.3. Read-Only Diagnostic SQL in the Lab Database
 
 ~~~sql
--- CHỈ query lab, không sửa hoặc xóa undo_log.
+-- LAB read-only checks; do not modify or delete undo_log.
 SELECT COUNT(*) AS orders_count FROM seata_order_lab.orders;
 
 SELECT course_id, available, confirmed
 FROM seata_inventory_lab.seats
 WHERE course_id='course-java-lab';
 
--- Nếu undo cleanup kẹt, chỉ xem metadata; không đọc raw rollback_info
--- vì nội dung có thể chứa before/after images nhạy cảm.
+-- If undo cleanup stalls, inspect metadata only; avoid reading raw rollback_info
+-- as it may contain sensitive before/after images.
 SELECT xid, branch_id, log_status, log_created
 FROM seata_order_lab.undo_log
 ORDER BY log_created DESC
@@ -1356,158 +1355,158 @@ ORDER BY log_created DESC
 LIMIT 20;
 ~~~
 
-Các câu trên **chỉ phù hợp demo schema** đã tạo trong Mục 11. Cấu trúc/permissions của TC store khác và có thể thay theo version; không truy vấn `global_table` production với account không được cấp quyền.
+These queries match **only the demo schema** built in Section 11. TC store tables and permissions differ by version; never query production `global_table` without proper authorization.
 
-## 16. Bài tập tình huống: kiến trúc phân tán trên Alibaba Cloud
+## 16. Case Studies: Distributed Architecture on Alibaba Cloud
 
-### 16.1. Tình huống A — Hai RDS và một thanh toán ngoài hệ thống
+### 16.1. Scenario A — Two RDS Databases Plus External Payment
 
-Một nền tảng đào tạo có:
+A learning platform operates:
 
-- `order-service` trên ACK dùng **RDS MySQL A**.
-- `seat-service` trên ACK dùng **RDS MySQL B**.
-- `payment-service` gọi **third-party PSP** có `authorize/capture/refund`, mức độ idempotency cần xác minh.
-- `notification-service` gửi email qua service bên ngoài.
-- Các services gọi qua OpenFeign, service discovery ở Nacos/MSE.
-- Mục tiêu: không oversell, không double charge, API p95 dưới 400ms khi hệ khỏe, có thể chấp nhận `PENDING` tối đa 30 giây cho enrollment.
-- Peak 800 enrollments/phút, hotspot vài courses; rollback MTTR cần dưới 15 phút, nhưng refunds có thể kéo dài.
+- `order-service` on ACK using **RDS MySQL A**.
+- `seat-service` on ACK using **RDS MySQL B**.
+- `payment-service` calling a **third-party PSP** with `authorize/capture/refund` (idempotency contract to verify).
+- `notification-service` dispatching emails via an external provider.
+- OpenFeign for RPCs, Nacos/MSE for discovery.
+- Goals: zero overselling, zero double-charging, healthy API p95 < 400 ms, and tolerance for `PENDING` enrollment states up to 30 seconds.
+- Peak load 800 enrollments/min with hot courses; rollback MTTR < 15 min, though refunds may settle slowly.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Phân loại consistency requirement cho `orders`, `seats`, `payments`, `notifications`.
-2. Chỉ ra bước nào có thể nằm trong **local ACID** và bước nào không thể rollback qua Seata AT.
-3. Vẽ một kiến trúc **Seata AT chỉ cho Order+Seat**, sau đó đánh giá transaction duration/hot row.
-4. Vẽ một kiến trúc **seat reservation owner + outbox/Saga**; chọn phương án có RPO/business SLO hợp hơn.
-5. Nếu dùng **TCC**, định nghĩa chính xác Try/Confirm/Cancel cho seat và PSP.
-6. Tạo sequence cho failure: charge succeeded nhưng HTTP timeout, hệ thống không biết outcome.
-7. Định nghĩa stable `payment_attempt_id` và unique constraints chống double charge.
-8. Phân tích nếu TM rollback nhưng PSP đã capture — compensation nào được phép, ai phê duyệt?
-9. Thiết kế **business status**: PENDING, SEAT_RESERVED, PAYMENT_AUTHORIZED, COMPLETED, COMPENSATION_PENDING, FAILED.
-10. Nêu **XID propagation**, internal auth và không nhận XID do mobile client gửi.
-11. Đề xuất metrics: TC retries, lock waits, outbox oldest age, payment reconciliation lag và oversell count.
-12. Lập kế hoạch DR khi RDS failover giữa phase 1 và phase 2.
-13. Đo backpressure/concurrency khi 10.000 học viên cùng đăng ký một khóa.
-14. Lập cost analysis: thêm TC HA/store/undo logs so với Saga/outbox/queue.
-15. Đưa ra quyết định và ghi **điều kiện bác bỏ** nếu load test cho thấy ngưỡng latency/lock conflicts vượt SLO.
+1. Classify consistency requirements for `orders`, `seats`, `payments`, and `notifications`.
+2. Identify which steps fit inside **local ACID** and which cannot roll back via Seata AT.
+3. Sketch a **Seata AT design covering Order+Seat only**, then evaluate TX duration and hot rows.
+4. Sketch a **seat reservation owner + outbox/Saga** design and pick the option better matching RPO/business SLOs.
+5. If choosing **TCC**, specify exact Try/Confirm/Cancel actions for seats and PSP.
+6. Sequence a failure where PSP charges successfully but HTTP times out, leaving outcome unknown.
+7. Specify stable `payment_attempt_id` and unique constraints preventing double charges.
+8. Analyze what happens if TM rolls back after PSP captures—which compensations are valid and who approves them?
+9. Design **business states**: PENDING, SEAT_RESERVED, PAYMENT_AUTHORIZED, COMPLETED, COMPENSATION_PENDING, FAILED.
+10. Specify **XID propagation**, internal auth, and rejecting client-supplied XIDs.
+11. Propose metrics: TC retries, lock waits, oldest outbox age, payment reconciliation lag, and oversell count.
+12. Plan DR if RDS fails over between phase 1 and phase 2.
+13. Size backpressure/concurrency when 10,000 learners rush one course simultaneously.
+14. Compare costs: adding TC HA/store/`undo_log` vs. Saga/outbox/queues.
+15. Document your choice and define **rejection criteria** if load tests breach latency or lock-conflict SLOs.
 
-**Hướng giải phù hợp thường là:** quyền sở hữu capacity đặt ở seat-service và thực hiện **atomic conditional reserve** ngay tại RDS của nó; dùng **idempotency/outbox/Saga** cho payment/enrollment dài và external side effects. Seata AT có thể phù hợp một **đoạn ngắn giữa các RDS** nếu scope được kiểm và hot row chưa là bottleneck. Không có duy nhất một kiến trúc đúng; quyết định phải dựa trên **nghiệp vụ và phép thử**.
+**Typical sound direction:** place capacity ownership in `seat-service` using **atomic conditional reservations** directly in its RDS, and pair **idempotency + outbox/Saga** for slower payments and external side effects. Seata AT can still work for a **brief RDS-only segment** where scope is bounded and hot rows aren't bottlenecks. Neither choice is universally mandated; justify with **business rules and load tests**.
 
-### 16.2. Tình huống B — TC crash giữa giao dịch
+### 16.2. Scenario B — TC Crash Mid-Transaction
 
-Giả sử order-service đã local commit business row + undo; inventory-service đang chờ global lock. TC pod chính restart và Nacos registry cập nhật trễ. Người học phải:
+Suppose `order-service` locally commits its business row + undo while `inventory-service` awaits a global lock, and the primary TC Pod restarts with delayed Nacos updates. Learners should:
 
-- Phân biệt TC **file store** với **DB/raft HA** và điều gì xảy ra khi mất local files.
-- Chỉ ra global/branch status và undo logs cần bảo toàn.
-- Xác định client retry có tạo XID mới không, và cách business idempotency ngăn duplicate order.
-- Giải thích vì sao **force delete global lock** có thể tạo dirty write.
-- Lập recovery drill trên **staging**, kiểm failover không làm data diverge.
-- Kiểm **global timeout** và local HTTP timeouts.
-- Ghi RTO/RPO cho coordinator state và business transaction.
-- Đưa ra evidence hậu recovery: order/inventory invariants, failed branches, user impact.
+- Contrast TC **file store** vs. **DB/Raft HA** and trace consequences if local files disappear.
+- Identify global/branch statuses and undo logs requiring durability.
+- Explain whether client retries mint a new XID and how business idempotency prevents duplicate orders.
+- Explain why **force deleting a global lock** risks dirty writes.
+- Design a **staging** recovery drill proving failover does not diverge state.
+- Check **global timeout** alongside local HTTP timeouts.
+- State RTO/RPO targets for coordinator state and business transactions.
+- List post-recovery verification evidence: order/seat invariants, failed branches, user impact.
 
-### 16.3. Rubric đánh giá bài tập/lab
+### 16.3. Assignment / Lab Grading Rubric
 
-| Tiêu chí | Bằng chứng đạt |
+| Criterion | Evidence of mastery |
 | --- | --- |
-| Giải thích giao dịch | `@Transactional` local vs Seata global XID rõ ràng |
-| TC/TM/RM | Đúng vai trò, branch registration, global decision |
-| AT | Phase 1 local commit/undo/global lock và phase 2 cleanup/rollback |
-| Isolation | Phân biệt global dirty read/write và DB row lock |
-| TCC | Try/Confirm/Cancel + fence/idempotent/empty rollback/hanging |
+| Transaction concepts | Clear distinction between local `@Transactional` and Seata global XID |
+| TC/TM/RM | Accurate roles, branch registration, global decision |
+| AT mechanics | Phase-1 local commit/undo/global lock and phase-2 cleanup/rollback |
+| Isolation | Separates global dirty reads/writes from DB row locks |
+| TCC | Try/Confirm/Cancel + fence, idempotency, empty rollback, hanging |
 | Saga | Forward/compensations, lack of isolation, manual recovery |
-| XA | Prepare/lock duration và in-doubt recovery |
-| Versioning | Spring Boot/Cloud/SCA/Seata theo BOM/upgrade checks |
-| Cloud deployment | ACK/ECS, Nacos, RDS business/TC stores và HA/security |
-| Integration | Seata proxy, XID through Feign, exceptions propagation |
-| Data correctness | Commit/rollback lab, business invariants và idempotency |
-| Recovery | Không force delete state, có DB/TC/Seata status evidence |
-| Alternative | Outbox/reconciliation đúng lúc, không lạm dụng Seata |
-| Observability | XID/branch, undo, lock retry, RDS p95, MQ lag |
-| Safety/cost | Lab riêng, secret protection, cleanup và budget |
+| XA | Prepare/lock duration and in-doubt recovery |
+| Versioning | Spring Boot/Cloud/SCA/Seata aligned to BOM/upgrade guides |
+| Cloud deployment | ACK/ECS, Nacos, business/TC RDS stores, HA and security |
+| Integration | Seata proxy, XID via Feign, exception propagation |
+| Data correctness | Working commit/rollback lab, business invariants, idempotency |
+| Recovery | Avoids force-deleting state; provides DB/TC/Seata evidence |
+| Alternatives | Uses outbox/reconciliation appropriately without forcing Seata |
+| Observability | Tracks XID/branch, undo, lock retries, RDS p95, MQ lag |
+| Safety/cost | Isolated lab, protected secrets, cleanup, budget awareness |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao `@Transactional` không rollback một HTTP request ở service khác?
-2. TC, TM, RM và XID khác nhau ở đâu?
-3. Nếu API coordinator tự đóng vai RM cho DB, có được phép đồng thời là TM không?
-4. Seata TC khác Nacos/MSE registry về nhiệm vụ gì?
-5. Trong AT phase 1, local RDS transaction có commit chưa?
-6. `undo_log` dùng ở DB nào, có phải chỉ ở TC store không?
-7. Trước và sau image giúp rollback AT ra sao?
-8. Global lock khác InnoDB row lock ở điểm nào?
-9. Mọi `SELECT` trong AT đều được globally isolated theo `READ COMMITTED` không?
-10. Vì sao writer ngoài Seata proxy có thể làm AT rollback xung đột?
-11. AT rollback có khôi phục được email đã gửi hoặc charge PSP không?
-12. Tại sao `undo_log` phải được ghi **cùng local transaction** với business data?
-13. Seata AT có cần SQL/primary key hỗ trợ không?
-14. Điều gì xảy ra nếu DataSource bị double-proxy?
-15. `@GlobalTransactional` tự truyền XID qua một custom queue consumer sau 10 phút không?
-16. Vì sao exception bị catch rồi return có thể dẫn tới global commit?
-17. TCC Try/Confirm/Cancel tương ứng với hành động giữ chỗ nào?
-18. TCC empty rollback có nghĩa là gì?
-19. Nếu Cancel tới trước Try, cần làm gì để ngăn late Try?
-20. `tcc_fence_log` giúp giải quyết những lỗi nào?
-21. Khi Saga compensation gửi refund, refund có phải rollback nguyên tử DB ban đầu không?
-22. Saga có isolation tự động giữa các bước local commits không?
-23. Vì sao Saga nên dùng versioned states/semantic locks?
-24. XA giữ resource ở giai đoạn nào và vì sao throughput có thể giảm?
-25. Khi nào local `@Transactional` tốt hơn mọi mode Seata?
-26. Với order + outbox cùng RDS, Seata có bắt buộc chỉ để gửi message không?
-27. Outbox publisher có thể gửi duplicate khi broker ACK mất không?
-28. Vì sao consumer phải dùng durable event ID/inbox dedupe?
-29. Có thể dùng XID làm idempotency key cho một user retry POST mới không?
-30. Spring Cloud Alibaba `2025.0.0.0` dùng Spring Boot/Seata version nào trong release matrix?
-31. Seata v2.6 Console/NamingServer khác hướng dẫn v1.5 như thế nào?
-32. Vì sao không cài trực tiếp seata-spring-boot-starter v2.6 bên cạnh SCA starter quản lý v2.5?
-33. Seata TC file storage có phù hợp HA trên ACK với ephemeral disks không?
-34. TC DB mode cần nhóm bảng nào và khác `undo_log` như thế nào?
-35. XID ở coordinator có nhưng branch service không thấy thì kiểm tra gì?
-36. RDS failover giữa global rollback có thể dẫn tới trạng thái gì?
-37. Có thể xóa global lock bằng Console để hết cảnh báo rồi coi là khôi phục thành công không?
-38. Chỉ số nào giúp phát hiện global transactions kẹt hoặc undo cleanup chậm?
-39. Payment external API đã thành công nhưng HTTP 504: hành động an toàn kế tiếp là gì?
-40. Nếu enrollment PENDING 30 giây được chấp nhận, kiến trúc nào thường hợp với async workflows?
-41. Hot row inventory khiến global lock conflict, tăng pods có thể cải thiện không?
-42. Tại sao Seata không thay thế phân quyền tenant trên RDS?
-43. Khi phase 2 AT rollback báo dirty-data conflict, có nên tắt data validation để cưỡng ép rollback không?
-44. Vì sao metrics “global transaction committed” chưa đủ chứng minh học viên được cấp quyền?
-45. Lab nào chứng minh khác nhau giữa lỗi RM không nhận XID và lỗi branch thất bại nhưng có XID?
+1. Why doesn't `@Transactional` roll back an HTTP call to another service?
+2. How do TC, TM, RM, and XID differ?
+3. If an API coordinator acts as RM for its own DB, can it simultaneously act as TM?
+4. How does Seata TC differ in responsibility from Nacos/MSE registry?
+5. During AT phase 1, has the local RDS transaction already committed?
+6. Which databases store `undo_log`—only the TC store?
+7. How do before and after images enable AT rollback?
+8. How does a global lock differ from an InnoDB row lock?
+9. Are all `SELECT` statements in AT globally isolated at `READ COMMITTED` by default?
+10. Why can a writer bypassing Seata proxy trigger an AT rollback conflict?
+11. Can AT rollback undo a sent email or a PSP card charge?
+12. Why must `undo_log` be written in the **same local transaction** as business data?
+13. Does Seata AT require SQL and primary key support?
+14. What happens if a `DataSource` is double-proxied?
+15. Does `@GlobalTransactional` automatically carry XID across a custom queue consumer 10 minutes later?
+16. Why can catching and returning after an exception trigger a global commit?
+17. What reservation actions correspond to TCC Try, Confirm, and Cancel?
+18. What is a TCC empty rollback?
+19. If Cancel arrives before Try, what prevents a delayed Try from running?
+20. Which failure modes does `tcc_fence_log` help address?
+21. When a Saga compensation issues a refund, is that an atomic rollback of the original DB write?
+22. Does Saga provide automatic isolation across locally committed steps?
+23. Why should Sagas use versioned states or semantic locks?
+24. At which stage does XA hold locks, and why can throughput drop?
+25. When is local `@Transactional` better than every Seata mode?
+26. When order + outbox live in the same RDS, is Seata required just to publish messages?
+27. Can an outbox publisher emit duplicates if a broker ACK is lost?
+28. Why must consumers implement durable event ID / inbox deduplication?
+29. Can XID act as the idempotency key for a new user POST retry?
+30. Which Spring Boot and Seata versions pair with Spring Cloud Alibaba `2025.0.0.0` in the release matrix?
+31. How do Seata v2.6 Console and NamingServer differ from v1.5 guides?
+32. Why shouldn't you add `seata-spring-boot-starter` v2.6 directly alongside SCA's BOM-managed v2.5 starter?
+33. Is Seata TC file storage suitable for production HA on ACK with ephemeral disks?
+34. Which tables belong in the TC DB store, and how do they differ from `undo_log`?
+35. If the coordinator has an XID yet a branch service sees null, what should you inspect?
+36. What state can result from an RDS failover mid-rollback?
+37. Can you delete a global lock in the Console to clear alerts and call recovery complete?
+38. Which metrics reveal stalled global transactions or lagging undo cleanup?
+39. An external payment succeeded yet HTTP 504 returned: what is the safe next step?
+40. If a 30-second `PENDING` enrollment state is acceptable, which architecture fits async workflows best?
+41. If an inventory hot row causes global lock contention, does scaling Pods help?
+42. Why doesn't Seata replace tenant authorization on RDS?
+43. When phase-2 AT rollback hits a dirty-data conflict, should you disable data validation to force rollback?
+44. Why is "global transaction committed" insufficient proof that a learner received course access?
+45. Which lab distinguishes an RM missing its XID from a branch failing while holding an XID?
 
-**Gợi ý đáp án:** (1) chỉ local resource; (2) coordinator/originator/participant/transaction ID; (3) có; (4) discovery/config vs transaction coordination; (5) đã commit; (6) mỗi business DB AT; (7) lưu snapshot để undo; (8) TC coordination vs DB lock; (9) không; (10) bypass global lock/ảnh dữ liệu bị đổi; (11) không; (12) atomic rollback information; (13) có; (14) interceptor/undo không ổn định; (15) không; (16) interceptor không thấy failure; (17) reserve/confirm/release; (18) Cancel đến khi Try chưa ghi; (19) fence/tombstone; (20) idempotent, hanging, empty rollback; (21) không, nghiệp vụ bù trừ; (22) không; (23) trạng thái trung gian có thể bị nhìn thấy; (24) sau XA prepare; (25) tất cả changes trong cùng DB; (26) không, outbox; (27) có; (28) chống duplicate business effect; (29) không, mỗi global request có XID khác; (30) Boot 3.5.0/Seata 2.5.0; (31) từ 2.4 console tách NamingServer 8081; (32) incompatibility/double starter; (33) không; (34) global/branch/lock/distributed_lock/vgroup vs business undo; (35) Feign/interceptor/config; (36) rollback retry; (37) không, dirty writes; (38) XID/branch retries/undo count+age; (39) tra authoritative payment status và dedupe; (40) Saga/outbox; (41) không, có thể tệ hơn; (42) Seata chỉ phối hợp transaction; (43) không, điều tra; (44) cần business ledger/consumer state; (45) assertion XID branch vs rollback integration test.
+**Answer hints:** (1) local resource only; (2) coordinator/originator/participant/transaction ID; (3) yes; (4) discovery/config vs. TX coordination; (5) yes, committed locally; (6) each AT business DB; (7) snapshot to compute undo; (8) TC lock vs. DB row lock; (9) no; (10) bypassed global lock/mutated row image; (11) no; (12) atomic undo capture; (13) yes; (14) broken interceptor/undo behavior; (15) no; (16) interceptor sees normal return; (17) reserve/confirm/release; (18) Cancel arriving before Try persisted; (19) fence/tombstone; (20) idempotency, hanging, empty rollback; (21) no, compensating action; (22) no; (23) intermediate states are visible; (24) after XA prepare; (25) all mutations live in one DB; (26) no, outbox suffices; (27) yes; (28) prevent duplicate business effects; (29) no, every new global request gets a fresh XID; (30) Boot 3.5.0 / Seata 2.5.0; (31) separated Console/NamingServer 8081 since 2.4; (32) version conflict / duplicate starters; (33) no; (34) global/branch/lock/distributed_lock/vgroup vs. business `undo_log`; (35) Feign/interceptor/config; (36) rollback retry states; (37) no, risks dirty writes; (38) XID/branch retries and `undo_log` count/age; (39) query authoritative payment status and dedupe; (40) Saga/outbox; (41) no, often worsens; (42) Seata only coordinates TX; (43) no, investigate; (44) verify business ledger/consumer state; (45) XID assertion test vs. post-branch rollback integration test.
 
-## 18. Tổng kết và tài liệu chính thức
+## 18. Summary and Official References
 
-### 18.1. Những điều cần ghi nhớ
+### 18.1. Key Takeaways
 
-**Seata hữu ích khi bài toán thật sự cần phối hợp nhiều nhánh giao dịch, nhưng không thay thế thiết kế data ownership, idempotency hay recovery plan.**
+**Seata is valuable when a problem genuinely demands multi-branch coordination, yet it never replaces data ownership design, idempotency, or recovery planning.**
 
-- `@Transactional` chỉ xử lý một transaction scope local thông thường; `@GlobalTransactional` dùng Seata TM/TC/RM để phối hợp các branches được hỗ trợ.
-- **AT** có **phase 1 local commit + undo_log + global lock** và phase 2 commit cleanup hoặc rollback từ before image. **AT không bảo đảm strict global read isolation mặc định**.
-- **TCC** dùng Try/Confirm/Cancel do business định nghĩa; cần xử lý idempotent retry, empty rollback, hanging và reservation ledger.
-- **Saga** là chuỗi local commits và compensations; phù hợp các bước dài, các external APIs, nhưng **không có isolation tự động**.
-- **XA** dùng XA prepare và có thể giữ locks/resources chờ global decision; phù hợp use cases ngắn với XA-capable DB, cần recovery cho in-doubt transactions.
-- Trên Alibaba Cloud, Seata TC chạy trên ACK/ECS; Nacos/MSE làm registry/config, RDS lưu business data/undo và TC HA store riêng; RAM/Secrets/VPC/SLS/CloudMonitor giúp vận hành an toàn.
-- **Spring Cloud Alibaba/Seata phải đúng BOM/SDK matrix**; phiên bản server/console/SQL scripts thay đổi. Không ghép tùy ý các snippets từ Seata 1.x và 2.x.
-- Với payment, email, MQ và tác vụ lâu, cân nhắc **outbox + idempotent consumer + Saga/reconciliation** thay vì kéo XID qua workflow async.
-- XID/transaction commit status **không thay** business invariants; sau sự cố phải đối soát order, seats, wallet và provider ledger.
-- Đánh giá latency, RDS lock contention, global timeout, TC recovery, HA/DR và chi phí trước khi rollout production.
+- `@Transactional` governs one typical local transaction scope; `@GlobalTransactional` invokes Seata TM/TC/RM to coordinate supported branches.
+- **AT** performs **phase-1 local commit + `undo_log` + global lock** and phase-2 commit cleanup or before-image rollback. **AT does not promise strict global read isolation by default.**
+- **TCC** uses application-defined Try/Confirm/Cancel methods; implement idempotent retries, empty rollbacks, hanging fences, and reservation ledgers.
+- **Saga** chains local commits with business compensations; well-suited to long flows and external APIs, though **lacking automatic isolation**.
+- **XA** relies on XA prepare, holding locks/resources until global resolution; suited to brief flows on XA-capable DBs with in-doubt recovery plans.
+- On Alibaba Cloud, run Seata TC on ACK/ECS; pair Nacos/MSE for registry/config, RDS for business data/`undo_log`, and a dedicated HA TC store; apply RAM, Secrets, VPC, SLS, and CloudMonitor for safe operations.
+- **Align Spring Cloud Alibaba and Seata strictly to the BOM/SDK matrix**; server, console, and DDL scripts change across releases. Never mix snippets casually between Seata 1.x and 2.x.
+- For payments, email, MQ, and long tasks, favor **outbox + idempotent consumers + Saga/reconciliation** instead of dragging XIDs across async workflows.
+- XID or transaction commit statuses **never replace business invariants**; reconcile orders, seats, wallets, and PSP ledgers after incidents.
+- Evaluate latency, RDS lock contention, global timeouts, TC recovery, HA/DR, and total cost ahead of production rollout.
 
-### 18.2. Spring Cloud Alibaba chính thức
+### 18.2. Official Spring Cloud Alibaba References
 
-- [Spring Cloud Alibaba 2025.x — Release Notes và bảng Spring Boot/Cloud/Seata compatibility](https://sca.aliyun.com/en/docs/2025.x/overview/version-explain/)
+- [Spring Cloud Alibaba 2025.x — Release Notes and Spring Boot/Cloud/Seata compatibility matrix](https://sca.aliyun.com/en/docs/2025.x/overview/version-explain/)
 - [Spring Cloud Alibaba 2025.x — Seata Quick Start, starter, Nacos, Feign/XID propagation](https://sca.aliyun.com/en/docs/2025.x/user-guide/seata/quick-start/)
 - [Spring Cloud Alibaba — Seata Advanced Guide](https://sca.aliyun.com/en/docs/2025.x/user-guide/seata/advanced-guide/)
-- [Spring Cloud Alibaba GitHub — releases và examples](https://github.com/alibaba/spring-cloud-alibaba/releases)
+- [Spring Cloud Alibaba GitHub — releases and examples](https://github.com/alibaba/spring-cloud-alibaba/releases)
 
-### 18.3. Apache Seata: cơ chế và triển khai
+### 18.3. Apache Seata: Mechanics and Deployment
 
 - [Apache Seata — What Is Seata? AT, TCC, Saga, XA](https://seata.apache.org/docs/overview/what-is-seata/)
 - [Apache Seata — AT Mode, before/after images, write isolation](https://seata.apache.org/docs/dev/mode/at-mode/)
-- [Apache Seata — Transaction Isolation trong AT](https://seata.apache.org/docs/user/appendix/isolation/)
-- [Apache Seata — TCC Mode và Try/Confirm/Cancel](https://seata.apache.org/docs/user/mode/tcc/)
+- [Apache Seata — Transaction Isolation in AT](https://seata.apache.org/docs/user/appendix/isolation/)
+- [Apache Seata — TCC Mode and Try/Confirm/Cancel](https://seata.apache.org/docs/user/mode/tcc/)
 - [Apache Seata — TCC Fence, idempotence/empty rollback/hanging](https://seata.apache.org/blog/seata-tcc-fence/)
-- [Apache Seata — Saga Mode và compensation](https://seata.apache.org/docs/user/mode/saga/)
-- [Apache Seata — XA Mode và database locking trade-off](https://seata.apache.org/docs/v2.0/user/mode/xa/)
+- [Apache Seata — Saga Mode and compensation](https://seata.apache.org/docs/user/mode/saga/)
+- [Apache Seata — XA Mode and database locking trade-off](https://seata.apache.org/docs/v2.0/user/mode/xa/)
 - [Apache Seata v2.6 — Beginner Deployment Guide, TC storage, datasource auto-proxy](https://seata.apache.org/docs/ops/deploy-guide-beginner/)
 - [Apache Seata — High Availability deployment](https://seata.apache.org/docs/ops/deploy-ha/)
 - [Apache Seata — Nacos configuration center](https://seata.apache.org/docs/user/configuration/nacos/)
@@ -1515,7 +1514,7 @@ Giả sử order-service đã local commit business row + undo; inventory-servic
 - [Apache Seata — Transaction Control and Global Lock Console (dangerous operations)](https://seata.apache.org/docs/user/console/transaction-control/)
 - [Apache Seata — FAQ on datasource proxy and XID propagation](https://seata.apache.org/docs/overview/faq/)
 
-### 18.4. Alibaba Cloud cho hạ tầng tham chiếu
+### 18.4. Alibaba Cloud Reference Infrastructure
 
 - [Container Service for Kubernetes (ACK) documentation](https://www.alibabacloud.com/help/en/ack/)
 - [ApsaraDB RDS for MySQL documentation](https://www.alibabacloud.com/help/en/rds/)
@@ -1525,4 +1524,4 @@ Giả sử order-service đã local commit business row + undo; inventory-servic
 - [Resource Access Management (RAM) documentation](https://www.alibabacloud.com/help/en/ram/)
 - [ApsaraMQ for RocketMQ documentation](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/)
 
-**Khi triển khai thật**, kiểm tra **Seata release + SCA BOM, data source/driver, TC store HA, network/private access, RDS engine support matrix, SQL scripts, SDK/XID propagation, load-test outcome và giá theo Region**. Bài học mô tả kiến trúc và thao tác **trên lab đã được ủy quyền**; không chạy DDL, fault injection, force delete global transactions hoặc rollback thử trên production.
+**For real deployments**, validate the **Seata release + SCA BOM, datasource/driver, TC store HA, private networking, RDS engine support matrix, SQL DDL scripts, SDK/XID propagation, load-test results, and Regional pricing**. This lesson describes architecture and operations **for authorized labs**; never execute experimental DDL, fault injection, force deletes of global transactions, or rollback drills in production.

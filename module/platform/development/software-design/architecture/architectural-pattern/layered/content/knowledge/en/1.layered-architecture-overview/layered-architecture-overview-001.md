@@ -1,67 +1,67 @@
-# Kiến trúc phân tầng là gì, giải quyết vấn đề nào và khác gì cách chia thư mục?
+# What Is Layered Architecture, What Problem Does It Solve, and How Does It Differ from Folder Organization?
 
-> Chương: **Tổng quan kiến trúc phân tầng**
+> Chapter: **Layered Architecture Overview**
 
-Trong module học cách tổ chức phần mềm theo kiến trúc phân tầng, bài này giới thiệu ý nghĩa của việc chia hệ thống thành các tầng trách nhiệm. Mục tiêu không phải là ghi nhớ một sơ đồ cố định, mà là hiểu vì sao cần ranh giới giữa giao tiếp với người dùng, điều phối ca sử dụng, quy tắc nghiệp vụ và truy cập dữ liệu; đồng thời biết cách nhận ra một kiến trúc phân tầng thực sự trong mã nguồn.
+In the module on organizing software with a layered architecture, this lesson introduces the purpose of dividing a system into layers of responsibility. The goal is not to memorize a fixed diagram, but to understand why boundaries are needed between user interaction, use case orchestration, business rules, and data access, while also knowing how to recognize a genuine layered architecture in source code.
 
-## 1. Vấn đề xuất hiện khi mọi trách nhiệm nằm chung một chỗ
+## 1. The Problem When All Responsibilities Live in One Place
 
-Hãy hình dung một API tạo đơn hàng. Một phương thức xử lý HTTP có thể đồng thời:
+Imagine an API for creating orders. A single HTTP handler method might simultaneously:
 
-- Đọc và kiểm tra dữ liệu JSON gửi lên.
-- Kiểm tra quyền của người gọi.
-- Tìm sản phẩm trong cơ sở dữ liệu.
-- Tính tiền, kiểm tra số lượng và áp dụng quy tắc đặt hàng.
-- Ghi đơn hàng xuống cơ sở dữ liệu.
-- Chuyển kết quả thành JSON và chọn mã trạng thái HTTP.
+- Read and validate the incoming JSON payload.
+- Check the caller's permissions.
+- Look up products in the database.
+- Calculate the total price, validate quantities, and apply ordering rules.
+- Persist the order to the database.
+- Serialize the result into JSON and choose an HTTP status code.
 
-Ban đầu, cách viết này có vẻ nhanh vì mọi thứ đều ở gần nhau. Khi ứng dụng lớn lên, một thay đổi nhỏ lại có thể chạm vào nhiều trách nhiệm. Chẳng hạn, đổi từ REST API sang giao diện dòng lệnh vẫn phải đi qua đoạn mã đang phụ thuộc vào HTTP; thay cơ sở dữ liệu có thể buộc phải sửa cả phần xử lý nghiệp vụ; muốn kiểm tra quy tắc tính tiền lại phải khởi động web server hoặc kết nối cơ sở dữ liệu.
+At first, writing everything this way seems fast because everything sits close together. As the application grows, a small change can touch multiple responsibilities. For example, switching from a REST API to a command-line interface still forces you through code tied to HTTP; changing the database may force edits in business logic; testing pricing rules may require starting a web server or connecting to a database.
 
-Vấn đề cốt lõi là các lý do thay đổi khác nhau đang bị trộn lẫn. Giao thức giao tiếp, quy trình của một ca sử dụng, quy tắc kinh doanh và cách lưu trữ dữ liệu có vòng đời thay đổi riêng. Kiến trúc phân tầng tạo ra các ranh giới để mỗi phần tập trung vào một nhóm trách nhiệm và giao tiếp với phần khác qua hợp đồng rõ ràng.
+The core issue is that different reasons for change are mixed together. Communication protocols, use case workflows, business rules, and data storage mechanisms each have their own lifecycle of change. Layered architecture establishes boundaries so each part focuses on one group of responsibilities and communicates with others through clear contracts.
 
-## 2. Kiến trúc phân tầng là gì?
+## 2. What Is Layered Architecture?
 
-**Kiến trúc phân tầng (Layered Architecture)** là cách tổ chức một hệ thống thành các tầng logic, trong đó mỗi tầng đảm nhận một nhóm trách nhiệm và cung cấp khả năng cho tầng khác sử dụng. Tầng thường được phân biệt theo mức độ trừu tượng hoặc loại công việc, chẳng hạn giao tiếp, điều phối ứng dụng, nghiệp vụ và truy cập hạ tầng.
+**Layered Architecture** is a way of organizing a system into logical layers, where each layer takes on a group of responsibilities and provides capabilities for other layers to use. Layers are typically distinguished by level of abstraction or type of work, such as communication, application orchestration, business logic, and infrastructure access.
 
-Tầng là ranh giới về trách nhiệm và phụ thuộc trong thiết kế. Một tầng có thể gồm nhiều package, class hoặc module; nó không nhất thiết tương ứng với một tiến trình, máy chủ hay dịch vụ riêng. Một ứng dụng Java chạy trong một Spring Boot process vẫn có thể có nhiều tầng logic.
+A layer is a boundary of responsibility and dependency in design. A single layer may consist of many packages, classes, or modules; it does not necessarily correspond to a separate process, server, or service. A Java application running inside a single Spring Boot process can still have multiple logical layers.
 
-Một cách chia thường gặp là bốn nhóm sau. Đây là mô hình minh họa để giải thích trách nhiệm, không phải quy định rằng mọi ứng dụng đều phải có đúng bốn tầng.
+A common division consists of the following four groups. This is an illustrative model for explaining responsibilities, not a rule that every application must have exactly four layers.
 
-| Tầng | Trách nhiệm chính | Ví dụ trong ứng dụng đặt hàng |
+| Layer | Main Responsibility | Example in an Ordering Application |
 |---|---|---|
-| Presentation (trình bày) | Nhận yêu cầu từ bên ngoài, chuyển dữ liệu vào/ra và biểu diễn kết quả theo giao thức | Spring MVC controller, request DTO, response DTO |
-| Application (ứng dụng) | Thực hiện một ca sử dụng bằng cách điều phối các bước, quản lý ranh giới giao dịch và phối hợp các thành phần | `CreateOrderService`, `CreateOrderUseCase` |
-| Domain/Business (nghiệp vụ) | Mô hình hóa khái niệm, quy tắc và bất biến của lĩnh vực | `Order`, `Product`, quy tắc số lượng đặt hàng và trạng thái đơn |
-| Data Access/Infrastructure (truy cập dữ liệu/hạ tầng) | Giao tiếp với cơ sở dữ liệu và hệ thống bên ngoài; chuyển đổi giữa mô hình ứng dụng và cơ chế lưu trữ | JPA adapter, Spring Data repository, HTTP client |
+| Presentation | Receives external requests, transforms input/output data, and represents results according to the protocol | Spring MVC controller, request DTO, response DTO |
+| Application | Executes a use case by orchestrating steps, managing transaction boundaries, and coordinating components | `CreateOrderService`, `CreateOrderUseCase` |
+| Domain/Business | Models domain concepts, rules, and invariants | `Order`, `Product`, order quantity and order status rules |
+| Data Access/Infrastructure | Communicates with databases and external systems; translates between application models and storage mechanisms | JPA adapter, Spring Data repository, HTTP client |
 
-Ở một ứng dụng CRUD đơn giản, tầng Application và Domain có thể chưa cần tách rõ; một kiến trúc ba tầng thường gộp chúng thành tầng Business. Ở hệ thống khác, Infrastructure có thể được tách thành nhiều phần như persistence, messaging và tích hợp dịch vụ ngoài. Số tầng nên phản ánh độ phức tạp và ranh giới cần quản lý, không phải một con số bắt buộc.
+In a simple CRUD application, the Application and Domain layers may not need to be clearly separated; a three-layer architecture often combines them into a Business layer. In another system, Infrastructure may be split into multiple parts such as persistence, messaging, and external service integration. The number of layers should reflect the complexity and the boundaries that need to be managed, not a mandatory count.
 
-Điều quan trọng là mỗi tầng có mục đích rõ ràng. Controller không nên tự quyết định quy tắc giá bán; domain model không nên biết request HTTP được gửi bằng JSON; quy tắc nghiệp vụ không nên phụ thuộc trực tiếp vào câu lệnh SQL hay API cụ thể của một nhà cung cấp cơ sở dữ liệu.
+What matters is that each layer has a clear purpose. A controller should not decide pricing rules itself; a domain model should not know that an HTTP request arrived as JSON; business rules should not depend directly on SQL statements or a specific database vendor's API.
 
-## 3. Một yêu cầu đi qua các tầng như thế nào?
+## 3. How Does a Request Flow Through the Layers?
 
-Xét yêu cầu `POST /orders` để tạo đơn hàng. Luồng xử lý điển hình trong một ứng dụng Spring có thể được mô tả như sau:
+Consider a `POST /orders` request to create an order. A typical processing flow in a Spring application can be described as follows:
 
 ```mermaid
 flowchart TD
-    A[Client gửi HTTP request] --> B[OrderController<br/>Presentation]
+    A[Client sends HTTP request] --> B[OrderController<br/>Presentation]
     B --> C[CreateOrderService<br/>Application]
-    C --> D[Order và Product<br/>Domain]
+    C --> D[Order and Product<br/>Domain]
     C --> E[OrderRepository<br/>Repository port]
     E --> F[JpaOrderRepositoryAdapter<br/>Infrastructure]
     F --> G[(Database)]
     G --> F --> C --> B --> H[HTTP response]
 ```
 
-Các bước có thể diễn ra như sau:
+The steps may proceed as follows:
 
-1. **Presentation nhận và chuyển đổi yêu cầu.** `OrderController` nhận JSON, kiểm tra định dạng đầu vào bằng cơ chế như Bean Validation, chuyển các trường cần thiết thành command rồi gọi ca sử dụng. Controller xử lý chi tiết HTTP như đường dẫn, mã trạng thái và định dạng response.
-2. **Application điều phối ca sử dụng.** `CreateOrderService` tải dữ liệu cần thiết, gọi các hành vi nghiệp vụ, lưu kết quả và trả về dữ liệu kết quả. Đây cũng thường là nơi đặt ranh giới giao dịch, ví dụ dùng `@Transactional` trong Spring.
-3. **Domain thực thi quy tắc.** Đối tượng hoặc dịch vụ nghiệp vụ kiểm tra các điều kiện như số lượng phải lớn hơn không, sản phẩm có thể được đặt hay tổng tiền được tính thế nào. Quy tắc này có thể được gọi từ REST API, tác vụ nền hoặc một giao diện khác.
-4. **Infrastructure thực hiện thao tác kỹ thuật.** Adapter dùng JPA, JDBC hoặc một cơ chế khác để đọc và ghi dữ liệu. Application làm việc với một hợp đồng lưu trữ; adapter chịu trách nhiệm hiện thực hợp đồng đó bằng công nghệ cụ thể.
-5. **Kết quả quay lại Presentation.** Controller chuyển kết quả của ca sử dụng thành response phù hợp với API.
+1. **Presentation receives and transforms the request.** `OrderController` receives JSON, validates the input format using a mechanism like Bean Validation, maps the required fields into a command, and invokes the use case. The controller handles HTTP details such as routes, status codes, and response formatting.
+2. **Application orchestrates the use case.** `CreateOrderService` loads the required data, invokes business behaviors, persists the outcome, and returns the result data. This is also commonly where transaction boundaries are placed, such as using `@Transactional` in Spring.
+3. **Domain enforces the rules.** Domain objects or services check conditions such as ensuring quantity is greater than zero, whether the product can be ordered, or how the total amount is calculated. These rules can be invoked from a REST API, a background job, or another interface.
+4. **Infrastructure performs technical operations.** An adapter uses JPA, JDBC, or another mechanism to read and write data. Application works with a persistence contract; the adapter is responsible for implementing that contract using a concrete technology.
+5. **The result returns to Presentation.** The controller transforms the use case result into an API-appropriate response.
 
-Ví dụ rút gọn về ranh giới giữa controller và application service:
+A simplified example of the boundary between the controller and the application service:
 
 ```java
 @RestController
@@ -96,32 +96,32 @@ class CreateOrderService implements CreateOrderUseCase {
 }
 ```
 
-Đây là ví dụ về cách phân công trách nhiệm, không phải bộ mã hoàn chỉnh cho mọi dự án. `Order.create(...)` đại diện cho nơi kiểm tra các bất biến của đơn hàng; `OrderRepository` là hợp đồng mà ca sử dụng cần để lưu đơn. Tùy quy ước của dự án, interface repository có thể nằm trong package application hoặc domain, còn lớp triển khai JPA nằm ở infrastructure. Điểm cần giữ là quy tắc nghiệp vụ không phải tự biết cách JPA ghi dữ liệu.
+This is an example of assigning responsibilities, not a complete codebase for every project. `Order.create(...)` represents the place where order invariants are checked; `OrderRepository` is the contract the use case needs to save the order. Depending on project conventions, the repository interface may live in the application or domain package, while the JPA implementation class lives in infrastructure. The key point to preserve is that business rules do not need to know how JPA persists data.
 
-## 4. Tầng logic khác với tầng triển khai và chiều phụ thuộc
+## 4. Logical Layers vs. Deployment Tiers and Dependency Direction
 
-Khi đọc kiến trúc, cần phân biệt **luồng gọi lúc chạy** với **phụ thuộc trong mã nguồn**.
+When reading an architecture, it is necessary to distinguish **runtime call flow** from **source-code dependencies**.
 
-Trong ví dụ trên, một request đi từ controller qua application service, gọi logic domain và cuối cùng kích hoạt adapter để truy cập cơ sở dữ liệu. Đó là luồng thực thi. Nhưng hướng phụ thuộc giữa các class có thể được thiết kế theo nhiều cách.
+In the example above, a request flows from the controller through the application service, invokes domain logic, and finally triggers the adapter to access the database. That is the execution flow. However, the dependency direction between classes can be designed in several ways.
 
-Ở cách phân tầng truyền thống, tầng phía trên thường gọi tầng phía dưới thông qua API của tầng dưới. Cách này dễ hiểu và có thể phù hợp với ứng dụng nhỏ. Tuy nhiên, nếu application phụ thuộc trực tiếp vào API cụ thể của thư viện persistence, việc thay công nghệ lưu trữ có thể lan lên phần điều phối.
+In traditional layering, an upper layer typically calls the layer below it through that lower layer's API. This approach is easy to understand and can fit small applications. However, if application depends directly on a specific persistence library's API, changing the storage technology can ripple up into the orchestration layer.
 
-Một cách tổ chức khác dùng **Dependency Inversion**: application hoặc domain định nghĩa interface mà nó cần, còn adapter ở Infrastructure triển khai interface đó. Khi ấy, lớp triển khai JPA phụ thuộc vào hợp đồng ở phía trong; phần nghiệp vụ không import lớp triển khai JPA. Cơ chế này thường được dùng cùng kiến trúc phân tầng, nhưng không có nghĩa mọi dự án phân tầng đều phải áp dụng đầy đủ mô hình ports and adapters.
+Another way to organize this uses **Dependency Inversion**: application or domain defines the interface it needs, and an adapter in Infrastructure implements that interface. Then, the JPA implementation class depends on the inner contract; the business logic does not import the JPA implementation class. This mechanism is often used alongside layered architecture, though that does not mean every layered project must apply the full ports and adapters model.
 
-Một nguyên tắc hữu ích là tránh để tầng có mức nghiệp vụ ổn định phụ thuộc vào chi tiết giao tiếp hoặc lưu trữ dễ thay đổi. Đồng thời, cần tránh phụ thuộc vòng: ví dụ package domain import controller, trong khi controller lại import domain. Ranh giới chỉ có ý nghĩa khi các phụ thuộc được giữ nhất quán.
+A useful principle is to avoid letting a layer with stable business logic depend on volatile communication or storage details. At the same time, circular dependencies must be avoided: for example, the domain package importing the controller while the controller imports domain. Boundaries only have meaning when dependencies are kept consistent.
 
-Một số tài liệu còn phân biệt **closed layering** và **open layering**:
+Some literature also distinguishes **closed layering** and **open layering**:
 
-- Với tầng đóng (closed), một tầng chỉ được đi qua tầng liền kề bên dưới theo quy tắc đã chọn. Ví dụ Presentation gọi Application, Application gọi Domain hoặc hợp đồng mà nó cần; Presentation không tự ý truy cập thẳng persistence.
-- Với tầng mở (open), một số tầng được phép đi xuyên qua tầng trung gian khi có lý do thiết kế rõ ràng. Ví dụ một truy vấn chỉ đọc có thể đi tới read model chuyên biệt thay vì buộc đi qua toàn bộ luồng ghi.
+- With closed layering, a layer may only go through the layer immediately below it according to the chosen rules. For example, Presentation calls Application, and Application calls Domain or the contracts it needs; Presentation does not arbitrarily access persistence directly.
+- With open layering, certain layers are permitted to bypass intermediate layers when there is a clear design reason. For example, a read-only query might go directly to a dedicated read model instead of being forced through the entire write flow.
 
-Tầng mở không có nghĩa là mọi class được phép gọi tùy ý mọi nơi. Dự án cần ghi rõ trường hợp nào được đi tắt và vì sao; nếu không, ranh giới sẽ dần mất tác dụng. Cũng không nên nhầm khái niệm open layering với nguyên tắc Open/Closed trong SOLID: đây là hai khái niệm khác nhau.
+Open layering does not mean any class may call anywhere arbitrarily. The project should explicitly document which cases are allowed to take shortcuts and why; otherwise, the boundaries will gradually lose their effectiveness. Nor should the concept of open layering be confused with the Open/Closed Principle in SOLID: these are two different concepts.
 
-## 5. Kiến trúc phân tầng khác gì cách chia thư mục?
+## 5. How Does Layered Architecture Differ from Folder Organization?
 
-Thư mục và package là cách **sắp xếp vật lý** mã nguồn. Tầng là cách **phân chia trách nhiệm và kiểm soát phụ thuộc**. Hai cách tổ chức có thể hỗ trợ nhau, nhưng không đồng nhất.
+Folders and packages are a way of **physically arranging** source code. Layers are a way of **separating responsibilities and controlling dependencies**. The two can support each other, but they are not identical.
 
-Ví dụ, một dự án có thể đặt class theo loại kỹ thuật:
+For example, a project might place classes by technical kind:
 
 ```text
 src/main/java/com/example/shop/
@@ -131,9 +131,9 @@ src/main/java/com/example/shop/
     entity/
 ```
 
-Tên thư mục gợi ý một số tầng, nhưng tự nó chưa chứng minh kiến trúc được phân tầng đúng. Nếu một controller tự tính giá, cập nhật nhiều bảng và gửi email; hoặc một entity phụ thuộc vào `HttpServletRequest`, thì trách nhiệm vẫn đang bị trộn dù tên thư mục trông có vẻ hợp lý. Một class tên `Service` cũng không tự động trở thành Application layer: cần xem nó làm gì và phụ thuộc vào đâu.
+Folder names suggest certain layers, but by themselves they do not prove the architecture is properly layered. If a controller calculates prices itself, updates multiple tables, and sends emails—or if an entity depends on `HttpServletRequest`—responsibilities are still mixed even though the folder names look reasonable. A class named `Service` does not automatically become an Application layer either: you need to inspect what it does and what it depends on.
 
-Một cấu trúc khác có thể thể hiện ranh giới theo vai trò rõ hơn:
+Another structure might express role-based boundaries more clearly:
 
 ```text
 src/main/java/com/example/shop/
@@ -155,60 +155,60 @@ src/main/java/com/example/shop/
             SpringDataOrderJpaRepository.java
 ```
 
-Đây cũng chỉ là một cách biểu diễn. Dự án có thể tổ chức theo tính năng trước rồi chia tầng bên trong từng tính năng, ví dụ `orders/presentation`, `orders/application`, `orders/domain` và `orders/infrastructure`. Cách nào dễ điều hướng hơn phụ thuộc quy mô nhóm, số lượng tính năng và cách các phần thay đổi. Dù chọn bố cục nào, nhóm vẫn cần quy tắc về trách nhiệm, API được phép gọi và hướng phụ thuộc.
+This too is only one representation. A project can organize by feature first and then divide into layers inside each feature, such as `orders/presentation`, `orders/application`, `orders/domain`, and `orders/infrastructure`. Which layout is easier to navigate depends on team size, number of features, and how parts change. Whichever layout is chosen, the team still needs rules on responsibilities, allowed APIs, and dependency direction.
 
-Có thể kiểm tra kiến trúc bằng cách đọc luồng xử lý và các import giữa package, xem interface nào được gọi, adapter nào triển khai chúng, và liệu quy tắc nghiệp vụ có phụ thuộc vào framework hay cơ sở dữ liệu không. Với dự án Java, các bài kiểm tra kiến trúc tự động (chẳng hạn quy tắc ArchUnit) có thể giúp phát hiện một package vi phạm hướng phụ thuộc đã thống nhất.
+You can check an architecture by tracing the processing flow and the imports between packages, seeing which interfaces are called, which adapters implement them, and whether business rules depend on frameworks or databases. For Java projects, automated architecture tests (such as ArchUnit rules) can help detect when a package violates the agreed dependency direction.
 
-## 6. Tầng logic khác với tầng triển khai (tier)
+## 6. Logical Layers vs. Deployment Tiers
 
-Từ “layer” và “tier” đôi khi được dùng lẫn nhau trong hội thoại, nhưng chúng mô tả hai khía cạnh khác nhau:
+The words "layer" and "tier" are sometimes used interchangeably in conversation, but they describe two different aspects:
 
-| Khái niệm | Mô tả | Ví dụ |
+| Concept | Description | Example |
 |---|---|---|
-| Layer (tầng logic) | Ranh giới trách nhiệm trong thiết kế và mã nguồn | Presentation, Application, Domain, Infrastructure |
-| Tier (tầng triển khai) | Ranh giới triển khai hoặc thực thi, thường là tiến trình, máy chủ hay môi trường riêng | Web server, application server, database server |
+| Layer (logical layer) | A boundary of responsibility in design and source code | Presentation, Application, Domain, Infrastructure |
+| Tier (deployment tier) | A deployment or execution boundary, usually a separate process, server, or environment | Web server, application server, database server |
 
-Một ứng dụng Spring Boot dạng monolith có thể chứa cả Presentation, Application, Domain và Infrastructure trong cùng một tiến trình, kết nối tới một database server riêng. Khi đó có nhiều layer logic nhưng không nhất thiết có bốn tier triển khai. Ngược lại, một hệ thống triển khai nhiều service trên các máy chủ khác nhau vẫn cần tổ chức trách nhiệm bên trong từng service; việc tách máy chủ không tự động tạo ra thiết kế phân tầng tốt.
+A monolithic Spring Boot application can contain Presentation, Application, Domain, and Infrastructure inside a single process, connecting to a separate database server. In that case, there are multiple logical layers without necessarily having four deployment tiers. Conversely, a system deploying multiple services across different servers still needs responsibilities organized inside each service; splitting servers does not automatically produce a good layered design.
 
-Vì vậy, không nên suy ra số tầng logic từ sơ đồ hạ tầng, hoặc nghĩ rằng muốn có kiến trúc phân tầng thì phải tách thành nhiều microservice. Phân tầng thường là cách tổ chức bên trong một ứng dụng; phân tán thành nhiều tiến trình là quyết định triển khai khác và kéo theo các vấn đề giao tiếp mạng, độ trễ, độ tin cậy và vận hành.
+Therefore, you should not infer the number of logical layers from an infrastructure diagram, nor assume that having a layered architecture requires splitting into multiple microservices. Layering is typically an internal way of organizing an application; distributing across multiple processes is a separate deployment decision that brings network communication, latency, reliability, and operational concerns.
 
-## 7. Kiến trúc phân tầng giúp kiểm thử và thay đổi ra sao?
+## 7. How Does Layered Architecture Help Testing and Change?
 
-Ranh giới rõ giúp chọn loại kiểm thử phù hợp với trách nhiệm:
+Clear boundaries help you choose the right type of test for each responsibility:
 
-- **Domain:** kiểm thử đơn vị các quy tắc như số lượng hợp lệ, trạng thái đơn hàng và cách tính tổng tiền. Những kiểm thử này thường không cần Spring context hay database.
-- **Application:** dùng fake hoặc mock cho repository và các cổng tích hợp để kiểm tra trình tự điều phối, nhánh xử lý và kết quả của ca sử dụng.
-- **Infrastructure:** kiểm thử tích hợp adapter với cơ sở dữ liệu thật hoặc cơ sở dữ liệu kiểm thử để xác minh mapping, truy vấn và giao dịch.
-- **Presentation:** kiểm thử controller để xác minh request, validation, mã HTTP và response được ánh xạ đúng.
+- **Domain:** unit test rules such as valid quantities, order status, and total calculation. These tests usually do not need a Spring context or a database.
+- **Application:** use fakes or mocks for repositories and integration ports to test orchestration sequence, branching logic, and use case outcomes.
+- **Infrastructure:** integration test adapters against a real or test database to verify mappings, queries, and transactions.
+- **Presentation:** test controllers to verify request handling, validation, HTTP status codes, and response mapping.
 
-Sự phân chia này không có nghĩa mỗi tầng chỉ được kiểm thử riêng. Một số luồng quan trọng vẫn cần kiểm thử tích hợp từ HTTP tới database để xác nhận các phần phối hợp đúng với nhau. Mục đích là có thể kiểm tra quy tắc cốt lõi nhanh và độc lập, đồng thời vẫn xác minh được hành vi toàn hệ thống.
+This separation does not mean each layer should only be tested in isolation. Some critical flows still require integration tests from HTTP to the database to confirm the parts work together properly. The purpose is to allow core rules to be tested quickly and independently while still verifying end-to-end system behavior.
 
-Ranh giới cũng giảm phạm vi thay đổi. Nếu đổi định dạng API, phần Presentation thường là nơi thay đổi chính; nếu đổi JPA sang JDBC, adapter persistence có thể thay đổi trong khi ca sử dụng vẫn làm việc với cùng hợp đồng; nếu quy tắc đặt hàng thay đổi, phần Domain là nơi thích hợp để cập nhật và kiểm thử.
+Boundaries also reduce the scope of change. If the API format changes, Presentation is usually the main place that changes; if switching from JPA to JDBC, the persistence adapter can change while the use case continues working against the same contract; if ordering rules change, Domain is the appropriate place to update and test.
 
-## 8. Chi phí và giới hạn của kiến trúc phân tầng
+## 8. Costs and Limitations of Layered Architecture
 
-Phân tầng mang lại sự rõ ràng, khả năng kiểm thử và khả năng cô lập thay đổi, nhưng cũng tạo thêm cấu trúc. Một request DTO có thể được chuyển thành command, rồi thành đối tượng domain và cuối cùng thành entity persistence. Nếu mỗi lớp chỉ chuyển tiếp dữ liệu mà không bảo vệ một ranh giới có ý nghĩa, dự án sẽ có nhiều boilerplate và phải điều hướng qua nhiều file để hiểu một thao tác đơn giản.
+Layering brings clarity, testability, and change isolation, but it also introduces additional structure. A request DTO may be converted into a command, then into a domain object, and finally into a persistence entity. If each class merely forwards data without protecting a meaningful boundary, the project ends up with excessive boilerplate and requires navigating through many files to understand a simple operation.
 
-Với ứng dụng nhỏ, ít quy tắc và chỉ có một kiểu lưu trữ, một cấu trúc gọn hơn có thể hợp lý. Khi nghiệp vụ phức tạp hơn, có nhiều cách đưa yêu cầu vào hệ thống, hoặc cần thay đổi giao diện và hạ tầng độc lập, việc tách tầng rõ ràng thường đem lại lợi ích lớn hơn chi phí.
+For small applications with few rules and a single storage mechanism, a leaner structure may make more sense. When business logic grows more complex, when there are multiple ways requests enter the system, or when interfaces and infrastructure need to evolve independently, clearly separating layers generally delivers benefits that outweigh the cost.
 
-Không phải mọi ứng dụng đều cần domain model phong phú, cũng không phải cứ dùng kiến trúc phân tầng là phải áp dụng Domain-Driven Design. DDD là một nhóm phương pháp mô hình hóa và tổ chức miền nghiệp vụ có thể kết hợp với nhiều kiến trúc. Quyết định tách bao nhiêu tầng nên dựa trên độ phức tạp thực tế, ranh giới thay đổi và nhu cầu kiểm thử của hệ thống.
+Not every application needs a rich domain model, nor does using layered architecture require adopting Domain-Driven Design. DDD is a set of practices for modeling and organizing a business domain that can be combined with many architectures. The decision of how many layers to separate should be based on actual complexity, boundaries of change, and the system's testing needs.
 
-## 9. Cách tự đánh giá một thiết kế có phân tầng hay chỉ có thư mục
+## 9. How to Self-Assess Whether a Design Is Layered or Just Has Folders
 
-Khi xem một tính năng trong codebase, hãy lần theo một yêu cầu cụ thể và tự hỏi:
+When examining a feature in a codebase, trace a concrete request and ask yourself:
 
-1. Thành phần nào nhận giao tiếp từ bên ngoài, và thành phần nào điều phối ca sử dụng?
-2. Quy tắc nghiệp vụ nằm ở đâu? Có thể gọi và kiểm thử chúng mà không cần dựng HTTP server hay database không?
-3. Phần nghiệp vụ cần hợp đồng nào để lưu hoặc lấy dữ liệu? Chi tiết JPA, SQL hay HTTP client được đặt ở đâu?
-4. Các tầng có phụ thuộc theo hướng đã thống nhất không? Có import ngược hoặc phụ thuộc vòng không?
-5. Nếu thay giao diện, quy tắc nghiệp vụ hoặc công nghệ lưu trữ, phần mã nào thực sự phải thay đổi?
+1. Which component receives external communication, and which component orchestrates the use case?
+2. Where do business rules live? Can they be invoked and tested without starting an HTTP server or a database?
+3. What contracts does the business logic need to store or retrieve data? Where are JPA, SQL, or HTTP client details placed?
+4. Do the layers depend in the agreed direction? Are there reverse imports or circular dependencies?
+5. If the interface, business rules, or storage technology changes, which parts of the code actually have to change?
 
-Nếu câu trả lời chỉ là “class nằm trong folder `service`” hoặc “dự án có folder `controller` và `repository`”, bạn mới biết cách sắp xếp file. Để kết luận có kiến trúc phân tầng, cần thấy được trách nhiệm được tách ra, hợp đồng giữa các phần và quy tắc phụ thuộc được duy trì trong luồng xử lý thực tế.
+If the only answers are "the class sits in the `service` folder" or "the project has `controller` and `repository` folders," you only know how files are arranged. To conclude there is a layered architecture, you need to see separated responsibilities, contracts between parts, and dependency rules maintained in the actual processing flow.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Kiến trúc phân tầng chia hệ thống thành các tầng **logic** theo trách nhiệm và quy tắc phụ thuộc.
-- Presentation xử lý giao tiếp; Application điều phối ca sử dụng; Domain giữ quy tắc nghiệp vụ; Data Access/Infrastructure thực hiện tích hợp và lưu trữ. Đây là các vai trò phổ biến, không phải số tầng bắt buộc.
-- Tên package hoặc thư mục chỉ là cách bố trí mã nguồn. Chúng không tự đảm bảo trách nhiệm được tách đúng.
-- Layer mô tả cấu trúc logic; tier mô tả cách triển khai hoặc thực thi.
-- Phân tầng giúp giới hạn ảnh hưởng của thay đổi và hỗ trợ kiểm thử, nhưng cần cân bằng với chi phí gián tiếp và độ phức tạp của ứng dụng.
+- Layered architecture divides a system into **logical** layers according to responsibilities and dependency rules.
+- Presentation handles communication; Application orchestrates use cases; Domain holds business rules; Data Access/Infrastructure handles integration and storage. These are common roles, not a mandatory layer count.
+- Package or folder names are only a way of laying out source code. They do not guarantee that responsibilities are properly separated.
+- Layer describes logical structure; tier describes deployment or runtime execution.
+- Layering helps limit the impact of changes and supports testing, but it must be balanced against indirection cost and application complexity.

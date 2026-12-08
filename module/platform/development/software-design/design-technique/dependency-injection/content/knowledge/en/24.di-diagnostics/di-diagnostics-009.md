@@ -1,117 +1,117 @@
-# Rò rỉ tài nguyên hoặc trạng thái do quản lý vòng đời sai
+# Resource or State Leaks Caused by Incorrect Lifecycle Management
 
-Trong chương **Chẩn đoán DI** của module **Dependency Injection**, một ứng dụng có thể được lắp ghép đúng kiểu, mọi constructor đều nhận đủ tham số, nhưng sau một thời gian chạy lại xuất hiện các triệu chứng: hết connection database, số thread tăng, bộ nhớ không giảm, thông tin của request trước xuất hiện trong request sau, hoặc một background task báo rằng session đã đóng.
+In the **DI Diagnostics** chapter of the **Dependency Injection** module, an application can be wired with completely valid types, every constructor receiving all parameters, yet after running for a while exhibit symptoms such as: database connection exhaustion, growing thread counts, uncollected memory, previous request data appearing in later requests, or background tasks reporting a closed session.
 
-Đây không nhất thiết là lỗi ở thuật toán nghiệp vụ. Nhiều trường hợp là **lỗi vòng đời của phụ thuộc** (*dependency lifetime*) và **quyền sở hữu tài nguyên** (*resource ownership*). **Dependency Injection (DI)** và **Inversion of Control (IoC)** tách nơi sử dụng dependency khỏi nơi tạo và lắp ghép nó; nhưng ta vẫn phải trả lời: **ai tạo, ai mượn, ai giữ tham chiếu, ai đóng và khi nào đối tượng không còn hợp lệ?**
+This is not necessarily a bug in business algorithms. Many cases stem from **dependency lifetime errors** and **resource ownership errors**. **Dependency Injection (DI)** and **Inversion of Control (IoC)** separate where a dependency is used from where it is created and wired; yet you still must answer: **who creates, who borrows, who retains references, who closes, and when does the object become invalid?**
 
-**Constructor injection** làm các dependency bắt buộc hiện rõ. **Composition root** hoặc runtime do nó tạo điều phối những tài nguyên dài hạn như connection pool, network client và executor. Mỗi request/transaction/task quản lý các tài nguyên ngắn hạn tương ứng. Một **DI container** có thể hỗ trợ scope và lifecycle callback, nhưng không tự bảo đảm ứng dụng không giữ sai tham chiếu, đóng nhầm pool hoặc bỏ sót việc giải phóng lease.
+**Constructor injection** makes mandatory dependencies explicit. The **composition root** or runtime it creates orchestrates long-lived resources like connection pools, network clients, and executors. Each request/transaction/task manages its corresponding short-lived resources. A **DI container** can assist with scopes and lifecycle callbacks, yet cannot automatically guarantee the app does not retain references too long, close shared pools by mistake, or forget to release leases.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **rò rỉ tài nguyên**, **giữ bộ nhớ ngoài ý muốn**, **rò rỉ trạng thái giữa request** và **sử dụng đối tượng sau khi scope kết thúc**.
-- Chẩn đoán nguyên nhân qua đồ thị tham chiếu, scope, owner/borrower, connection pool, thread pool, task queue và `ThreadLocal`.
-- Tìm hiểu tại sao một field `final`, singleton, proxy, annotation hay garbage collector không tự sửa lỗi vòng đời.
-- Viết Java 11 thuần có **connection lease giả lập**, đồng hồ đếm open/close và test chạy task sau khi request đóng.
-- Đưa quyền đóng tài nguyên về composition root/runtime và dùng `try-with-resources` cho session/lease ngắn hạn.
-- Thiết kế quy trình điều tra từ dấu hiệu, tái hiện, đo, xác định đường giữ reference đến sửa và kiểm thử hồi quy.
+- Distinguish **resource leaks**, **unintended memory retention**, **cross-request state leaks**, and **use-after-scope / use-after-close**.
+- Diagnose causes via reference graphs, scopes, owner/borrower roles, connection pools, thread pools, task queues, and `ThreadLocal`.
+- Understand why a `final` field, singleton, proxy, annotation, or garbage collector does not automatically fix lifecycle bugs.
+- Write plain Java 11 with a **simulated connection lease**, open/close counters, and tests running tasks after request close.
+- Return resource-closing authority to the composition root/runtime and use `try-with-resources` for short-lived sessions/leases.
+- Design an investigation workflow from symptoms, reproduction, measurement, and reference-path identification to fixing and regression testing.
 
-## 1. Bốn dạng sự cố thường bị gọi chung là “leak”
+## 1. Four Failure Modes Commonly Grouped Under "Leak"
 
-Khi chẩn đoán DI, bước đầu tiên là xác định **đang rò rỉ cái gì**. Những triệu chứng có thể giống nhau nhưng cơ chế và cách sửa rất khác nhau.
+When diagnosing DI, the first step is identifying **what is actually leaking**. Symptoms can look alike while mechanisms and fixes differ drastically.
 
-| Dạng sự cố | Dấu hiệu | Nguyên nhân thường gặp | Điều cần xác minh |
+| Failure Mode | Signs | Common Causes | What to Verify |
 | --- | --- | --- | --- |
-| **Resource leak** | Pool cạn connection, socket/file chưa đóng, thread còn chạy sau shutdown | Mở resource nhưng không `close()`/trả lease; không shutdown executor | Active/borrowed/returned, owner thực sự, đường cleanup kể cả khi exception |
-| **Memory retention / heap leak** | Live heap tăng, GC không thu hồi các object không còn cần | Singleton/static collection/cache/listener/task queue giữ tham chiếu dài hạn | GC roots, dominator/retained size, lifetime dự kiến của object |
-| **State leak giữa request** | Tenant, trace ID hoặc dữ liệu request cũ xuất hiện ở request sau | Singleton giữ mutable state; `ThreadLocal`/MDC không được dọn | Phạm vi ghi/đọc state, thread reuse, isolation giữa request |
-| **Use-after-scope / use-after-close** | Session closed, context not active, stream closed, lỗi xảy ra trong task chạy muộn | Task giữ dependency chỉ sống trong request/transaction | Thời điểm đóng scope so với thời điểm callback thực thi |
+| **Resource leak** | Pool runs out of connections, unclosed sockets/files, threads alive post-shutdown | Opening resource without `close()`/returning lease; not shutting down executor | Active/borrowed/returned counts, actual owner, cleanup paths on exceptions |
+| **Memory retention / heap leak** | Live heap grows, GC fails to reclaim unneeded objects | Singletons/static collections/caches/listeners/task queues retaining long-lived refs | GC roots, dominator/retained size, expected object lifetime |
+| **Cross-request state leak** | Tenant, trace ID, or previous request data appears in next request | Singleton holding mutable state; uncleaned `ThreadLocal`/MDC | State read/write scope, thread reuse, cross-request isolation |
+| **Use-after-scope / use-after-close** | Session closed, context inactive, stream closed, errors in delayed tasks | Task captures dependency valid only within request/transaction | Time of scope close vs. time of callback execution |
 
-Một sự cố có thể thuộc nhiều loại. Ví dụ, task xếp hàng lâu giữ nguyên đối tượng `HttpServletRequest`: đây vừa là **giữ tham chiếu** khiến bộ nhớ chưa được thu hồi, vừa có nguy cơ **dùng request sau khi scope đã kết thúc**. Ngược lại, một connection bị mượn rồi quên trả có thể làm pool cạn dù số object Java sống trong heap không quá lớn.
+An incident can belong to multiple categories. For instance, a long-queued task capturing an entire `HttpServletRequest` is both **retaining references** blocking GC and risking **using the request after its scope ended**. Conversely, a borrowed connection never returned can exhaust a pool even when live Java heap objects are small.
 
-**Thuật ngữ chính xác giúp tìm đúng nơi sửa.** “Có nhiều object” chưa đủ chứng minh memory leak; “có vòng tham chiếu” chưa đủ chứng minh Java GC không thu hồi được; “bean đã có trong container” chưa đủ chứng minh tài nguyên của bean còn hợp lệ.
+**Precise terminology locates the exact fix.** "Many objects exist" does not prove a memory leak; "reference cycle exists" does not prove Java GC cannot collect it; "bean is in the container" does not prove the bean's resource is still valid.
 
-### 1.1. Tham chiếu còn tồn tại khác với tài nguyên còn mở
+### 1.1. Existing References Differ from Open Resources
 
-Java garbage collector thu hồi những object không còn **reachable** từ GC roots, kể cả một nhóm object tham chiếu vòng với nhau. Nhưng GC **không bảo đảm** gọi `close()` kịp thời để trả JDBC connection, đóng socket, hủy task hoặc dừng thread. Những tài nguyên này thường cần cleanup tường minh theo API.
+The Java garbage collector reclaims objects no longer **reachable** from GC roots, including groups of objects referencing one another in cycles. However, GC **does not guarantee** calling `close()` promptly to return JDBC connections, close sockets, cancel tasks, or stop threads. Those resources typically require explicit API cleanup.
 
-Ví dụ, gọi `Connection.close()` trên một **logical connection mượn từ pool** thường nghĩa là **trả connection về pool**, không nhất thiết đóng physical connection. Chính **pool** được đóng khi owner của nó kết thúc vòng đời. Mọi chi tiết phải được xác nhận theo implementation của `DataSource` và thư viện pool.
+For example, calling `Connection.close()` on a **logical connection borrowed from a pool** usually means **returning the connection to the pool**, not necessarily closing the physical connection. The **pool** itself closes when its owner reaches end-of-life. All details must be confirmed against the specific `DataSource` and pool library implementation.
 
-### 1.2. “Rò rỉ trạng thái” không nhất thiết tăng bộ nhớ
+### 1.2. "State Leaks" Do Not Necessarily Increase Memory
 
-Giả sử service singleton dùng một field mutable:
+Suppose a singleton service uses a mutable field:
 
 ```java
-// Anti-pattern minh họa: state của từng request bị giữ trong singleton.
+// Illustrative anti-pattern: per-request state held inside a singleton.
 final class BadTenantService {
     private String currentTenant;
 
     void handle(String tenantId) {
         currentTenant = tenantId;
-        // Một request khác có thể ghi đè trước khi thao tác hoàn tất.
+        // Another request may overwrite before the operation finishes.
     }
 }
 ```
 
-Ngay cả khi heap ổn định, việc hai request cùng chia sẻ `currentTenant` có thể làm thao tác sai tenant. Đây là **lỗi cô lập trạng thái và thread-safety**, không phải nhất thiết là leak về số byte. Lời giải thường là để `tenantId` ở **tham số phương thức hoặc command bất biến**, không cố biến singleton thành một “request store”.
+Even with stable heap usage, two requests sharing `currentTenant` can run operations on the wrong tenant. This is a **state-isolation and thread-safety bug**, not necessarily a byte-count leak. The fix is usually moving `tenantId` to a **method parameter or immutable command**, rather than trying to turn a singleton into a "request store."
 
-## 2. Đọc hai đồ thị: phụ thuộc và quyền sở hữu
+## 2. Reading Two Graphs: Dependencies and Ownership
 
-Một sơ đồ DI chỉ mô tả `BookingService → BookingRepository` chưa đủ để chẩn đoán leak. Cần thêm quan hệ **sở hữu** và **mượn tài nguyên**.
+A DI diagram showing only `BookingService → BookingRepository` is insufficient to diagnose leaks. You must add **ownership** and **resource borrowing** relationships.
 
 ```mermaid
 flowchart TB
     Root["Composition root / AppRuntime"]
-    Executor["ExecutorService<br/>lifetime ứng dụng"]
-    Pool["Connection pool<br/>lifetime ứng dụng"]
-    Service["BookingSubmissionService<br/>consumer dùng chung"]
-    Worker["BookingWorker<br/>consumer dùng chung"]
+    Executor["ExecutorService<br/>application lifetime"]
+    Pool["Connection pool<br/>application lifetime"]
+    Service["BookingSubmissionService<br/>shared consumer"]
+    Worker["BookingWorker<br/>shared consumer"]
     Repo["BookingRepository<br/>adapter"]
-    Task["BookingJob<br/>theo một task"]
-    Lease["Connection lease<br/>theo một thao tác"]
-    Req["RequestContext<br/>theo một request"]
+    Task["BookingJob<br/>per task"]
+    Lease["Connection lease<br/>per operation"]
+    Req["RequestContext<br/>per request"]
 
     Root -->|"owner: shutdown"| Executor
     Root -->|"owner: close"| Pool
     Root -->|"inject"| Service
     Root -->|"inject"| Worker
     Worker -->|"inject"| Repo
-    Repo -->|"mượn"| Pool
-    Pool -->|"cấp tạm"| Lease
-    Service -->|"submit"| Executor
-    Service -->|"snapshot"| Task
-    Req -.->|"không truyền nguyên object"| Task
-    Executor -->|"chạy task"| Worker
-    Worker -->|"xử lý"| Task
-    Repo -->|"try-with-resources: trả lease"| Lease
+    Repo -->|"borrows"| Pool
+    Pool -->|"temporarily lends"| Lease
+    Service -->|"submits"| Executor
+    Service -->|"snapshots"| Task
+    Req -.->|"do not pass raw object"| Task
+    Executor -->|"runs task"| Worker
+    Worker -->|"processes"| Task
+    Repo -->|"try-with-resources: returns lease"| Lease
 ```
 
-Trong sơ đồ, **owner** chịu trách nhiệm quyết định thời điểm đóng, còn **consumer/borrower** chỉ được sử dụng theo hợp đồng. `BookingRepository` có thể dùng pool do root cấp nhưng **không được đóng pool sau mỗi thao tác**. `BookingWorker` có thể dùng `Executor` nhưng **không tự shutdown executor chia sẻ**. `RequestContext` có thể cung cấp dữ liệu đầu vào cho command, nhưng **không được chuyển nguyên một đối tượng gắn với request** sang task có thể chạy muộn.
+In the diagram, the **owner** decides when to close, while a **consumer/borrower** may only use the resource per contract. `BookingRepository` can use the root-supplied pool yet **must not close the pool after each operation**. `BookingWorker` can use `Executor` yet **must not shut down the shared executor itself**. `RequestContext` can supply input data for a command, yet **must not pass an entire request-bound object** into a task that may run later.
 
-### 2.1. Ba câu hỏi trước khi sửa code
+### 2.1. Three Questions Before Editing Code
 
-1. **Đối tượng nào sống lâu hơn dự kiến?** Một connection lease, listener, request context, task hay cache entry?
-2. **Ai giữ nó?** Một field singleton, `ThreadLocal` trên thread pool, registry static, callback, queue, transaction manager hay pool?
-3. **Ai có trách nhiệm dọn và ở ranh giới nào?** Phương thức mượn resource, transaction, background task, module runtime hay toàn ứng dụng?
+1. **Which object lives longer than expected?** A connection lease, listener, request context, task, or cache entry?
+2. **Who retains it?** A singleton field, `ThreadLocal` on a thread pool, static registry, callback, queue, transaction manager, or pool?
+3. **Who is responsible for cleanup and at what boundary?** Resource-borrowing method, transaction, background task, runtime module, or entire application?
 
-Không thể suy ownership chỉ từ việc một class có field `private final DatabaseClient client`. `final` cố định tham chiếu, **không trả lời ai được gọi `client.close()`**. Hợp đồng nên nói rõ “được cấp để dùng”, “mượn rồi trả” hay “chuyển ownership cho caller”.
+You cannot deduce ownership merely from a class having `private final DatabaseClient client`. `final` locks the reference, **not who is permitted to call `client.close()`**. Contracts should state clearly whether something is "lent for use," "borrowed and returned," or "ownership transferred to caller."
 
-## 3. Chẩn đoán rò rỉ connection hoặc session
+## 3. Diagnosing Connection or Session Leaks
 
-### 3.1. Mùi thiết kế: mượn nhưng không trả
+### 3.1. Design Smell: Borrowed Without Returning
 
 ```java
-// Anti-pattern: không có try-with-resources.
+// Anti-pattern: missing try-with-resources.
 void store(Booking booking) throws java.sql.SQLException {
     java.sql.Connection connection = dataSource.getConnection();
     java.sql.PreparedStatement statement =
             connection.prepareStatement("INSERT INTO bookings(id) VALUES (?)");
     statement.setString(1, booking.id());
     statement.executeUpdate();
-    // Nếu bỏ close hoặc có exception, logical connection có thể không trả về pool.
+    // If close is omitted or an exception throws, logical connection may not return to pool.
 }
 ```
 
-Ở đây, việc tiêm `DataSource` bằng constructor là đúng hướng DI, nhưng **resource ownership của connection mượn** vẫn sai. Sửa bằng cách giới hạn vòng đời trong thao tác hoặc transaction:
+Here, constructor-injecting `DataSource` follows DI nicely, yet **resource ownership of the borrowed connection** is broken. Fix by bounding lifetime within the operation or transaction:
 
 ```java
 void store(Booking booking) throws java.sql.SQLException {
@@ -125,41 +125,41 @@ void store(Booking booking) throws java.sql.SQLException {
 }
 ```
 
-Hai đoạn trên là **minh họa JDBC riêng** với các kiểu `Booking`, `dataSource` từ ứng dụng thực tế, không thuộc file Java tự chạy ở phần 6. Trong transaction có nhiều thao tác qua các repository, không được mở/đóng connection theo từng method nếu điều đó phá **transaction boundary**. Khi ấy transaction owner cần giữ connection trong cả unit of work, rồi trả về pool đúng một lần khi commit/rollback.
+These two snippets are **standalone JDBC illustrations** using `Booking` and `dataSource` from real applications, not part of the self-contained Java file in section 6. In a multi-step transaction spanning repositories, do not open/close connections per method if that breaks the **transaction boundary**. In that case, the transaction owner holds the connection across the unit of work and returns it to the pool once on commit/rollback.
 
-### 3.2. Dữ liệu cần quan sát ở pool
+### 3.2. Pool Metrics to Observe
 
-| Chỉ số | Diễn giải khi chẩn đoán |
+| Metric | Interpretation During Diagnosis |
 | --- | --- |
-| `active/borrowed connections` | Connection hiện đang được các tác vụ mượn; tăng lâu có thể do tải thật, truy vấn chậm hoặc không trả |
-| `idle connections` | Connection sẵn có trong pool; cần đối chiếu với min/max pool size |
-| `pending/waiting borrowers` | Nhiều yêu cầu đang chờ connection; có thể là dấu hiệu pool cạn hoặc SQL chậm |
-| `acquisition timeout` | Không lấy được connection trong thời hạn; đây là triệu chứng, chưa chứng minh leak |
-| `borrow duration / transaction duration` | Transaction giữ connection quá lâu, kể cả khi code cuối cùng vẫn `close()` |
-| `leak detection / allocation trace` | Công cụ pool có thể chỉ ra nơi borrow chưa trả quá ngưỡng; cần phân biệt thao tác chậm hợp lệ |
+| `active/borrowed connections` | Connections currently borrowed by tasks; sustained growth may indicate load, slow SQL, or unreturned leases |
+| `idle connections` | Available connections in pool; compare against min/max pool size |
+| `pending/waiting borrowers` | Many callers waiting for connections; can indicate pool exhaustion or slow SQL |
+| `acquisition timeout` | Failed to acquire connection within deadline; this is a symptom, not proof of a leak |
+| `borrow duration / transaction duration` | Transactions hold connections too long, even if code eventually calls `close()` |
+| `leak detection / allocation trace` | Pool tools can pinpoint unreturned borrows past a threshold; distinguish legitimately slow operations |
 
-Ví dụ **active connection không giảm** sau khi test đã hoàn tất mọi thao tác là bằng chứng cần điều tra. Nhưng nếu request thực vẫn đang chạy hoặc transaction đang chờ I/O, đó có thể là **giữ lâu** chứ chưa phải **quên trả**. Đừng chỉ tăng `maximumPoolSize` để che nguyên nhân: làm vậy có thể chuyển áp lực sang database.
+For example, **active connections not dropping** after a test finishes all operations is evidence worth investigating. However, if real requests are still running or transactions are awaiting I/O, that may be **long retention** rather than **forgetting to return**. Do not simply raise `maximumPoolSize` to mask the cause: doing so can push pressure onto the database.
 
-## 4. Rò trạng thái do singleton, `ThreadLocal` và task queue
+## 4. State Leaks via Singletons, `ThreadLocal`, and Task Queues
 
-### 4.1. Singleton giữ dữ liệu request
+### 4.1. Singletons Holding Request Data
 
-Một bean singleton tồn tại xuyên suốt nhiều request. Nếu nó giữ `requestId`, `tenantId`, `SecurityContext` hoặc DTO mutable của request trong field, các request có thể thấy thông tin không thuộc về mình. Chuyển field sang `private final` không thể sửa khi bản thân dependency là một object request-scoped được giữ quá lâu.
+A singleton bean lives across many requests. If it stores `requestId`, `tenantId`, `SecurityContext`, or mutable request DTOs in fields, requests can see information belonging to others. Making the field `private final` fixes nothing when the dependency itself is a request-scoped object retained too long.
 
-Nên chuyển dữ liệu ngắn hạn vào **tham số phương thức** hoặc một **command bất biến**. Nếu worker cần một session/transaction riêng, hãy tiêm **factory tạo session** cho worker và mở theo task; đừng inject sẵn một request session vào singleton.
+Move short-lived data to **method parameters** or an **immutable command**. If a worker needs its own session/transaction, inject a **session factory** for the worker and open per task; never pre-inject a request session into a singleton.
 
-### 4.2. `ThreadLocal` và thread pool reuse
+### 4.2. `ThreadLocal` and Thread Pool Reuse
 
-`ThreadLocal` liên kết giá trị với **thread hiện hành**, không tự động với một HTTP request. Thread pool thường **tái sử dụng worker thread**, nên giá trị tenant/trace được set trong task trước mà không được remove có thể xuất hiện ở task sau:
+`ThreadLocal` binds a value to the **current thread**, not automatically to an HTTP request. Thread pools normally **reuse worker threads**, so a tenant/trace value set in an earlier task without removal can appear in the next task:
 
 ```java
-// Anti-pattern: thiếu cleanup trong pool worker.
+// Anti-pattern: missing cleanup in pool worker.
 tenantContext.set("TENANT-A");
 doWork();
-// Không remove(): thread xử lý job tiếp theo có thể còn thấy TENANT-A.
+// Missing remove(): the thread handling the next job may still see TENANT-A.
 ```
 
-Cách tốt hơn là thiết lập ngữ cảnh trong scope thực thi và dọn trong `finally`:
+A better pattern sets context within the execution scope and cleans up inside `finally`:
 
 ```java
 String previous = tenantContext.get();
@@ -175,62 +175,62 @@ try {
 }
 ```
 
-Nếu đã có các giá trị rò từ task trước, việc **restore previous** sẽ khôi phục cả giá trị cũ đó: trước hết phải khắc phục nơi đã không cleanup. Với một executor được thiết kế chỉ chạy các task độc lập và **không yêu cầu nested context**, có thể dùng chính sách set rồi remove nhất quán ở mọi task.
+If stale values already leaked from an earlier task, **restoring previous** restores that stale value too: first fix the site that omitted cleanup. For an executor designed solely for independent tasks **not needing nested contexts**, a consistent set-then-remove policy across every task can be used.
 
-Đặc biệt, **không copy nguyên security context hay access token sang job dài hạn** chỉ để giải quyết `ThreadLocal`. Worker cần mô hình xác thực/ủy quyền phù hợp với thời gian xử lý, có thể kiểm tra lại quyền, và chỉ chuyển những định danh/metadata tối thiểu đã được xác thực.
+In particular, **never copy raw security contexts or access tokens into long-lived jobs** just to bypass `ThreadLocal`. Workers need authentication/authorization models suited to their execution lifetime, capable of re-checking permissions, carrying only validated minimal identifiers/metadata.
 
-### 4.3. Queue giữ tham chiếu lâu hơn request
+### 4.3. Queues Retaining References Longer Than Requests
 
-Một lambda như `() -> send(request)` khiến task giữ tham chiếu tới `request` khi đang xếp hàng. Nếu request chứa body lớn, stream, entity hoặc context, một hàng đợi executor tăng liên tục có thể giữ cả một đồ thị object. Đây là **memory retention do queue backlog**, ngay cả khi không có static cache.
+A lambda like `() -> send(request)` makes the task retain a reference to `request` while queued. If the request holds large bodies, streams, entities, or contexts, a growing executor queue can retain an entire object graph. This is **queue-backlog memory retention**, even with no static cache.
 
-`Executors.newFixedThreadPool(n)` giới hạn worker threads nhưng sử dụng **queue không giới hạn theo cấu hình mặc định**; nó không tự tạo backpressure đủ để tránh backlog chiếm heap. Trong production, cần giới hạn công việc đang chờ, chính sách từ chối và xử lý lỗi khi submit. Với công việc bắt buộc xử lý sau restart, nên dùng durable queue/outbox phù hợp thay vì dựa vào queue trong RAM.
+`Executors.newFixedThreadPool(n)` bounds worker threads yet uses an **unbounded queue by default**; it provides no backpressure to stop backlogs from consuming heap. In production, bound pending work, define rejection policies, and handle submission failures. For work that must survive restarts, use a durable queue/outbox rather than relying on an in-RAM queue.
 
-## 5. Quy trình điều tra: từ triệu chứng đến đúng cạnh trong đồ thị
+## 5. Investigation Workflow: From Symptom to the Exact Graph Edge
 
-Chẩn đoán leak không nên bắt đầu bằng “thêm `@Scope`”, “bật lazy”, “dùng weak reference” hay “tăng heap”. Một quy trình có kiểm chứng:
+Diagnosing leaks should not begin with "add `@Scope`", "turn on lazy", "use weak references", or "increase heap." A verifiable workflow:
 
-### Bước 1 — Khoanh vùng triệu chứng
+### Step 1 — Isolate the Symptom
 
-Xác định rõ **nguồn tài nguyên** đang tăng: heap, native memory, thread count, connection pool active, file descriptors, số task chờ hay dữ liệu context sai. So sánh khi **idle** với khi **tải tăng ổn định**; theo dõi error rate, thời lượng transaction và thời điểm deploy.
+Identify which **resource** is climbing: heap, native memory, thread count, active pool connections, file descriptors, queued tasks, or leaked context data. Compare **idle** vs. **steady load**; monitor error rates, transaction durations, and deployment timestamps.
 
-### Bước 2 — Tái hiện với một luồng kiểm soát được
+### Step 2 — Reproduce Deterministically
 
-Viết một test hoặc script thực hiện cùng một thao tác nhiều lần và chờ mọi Future/transaction đã được báo hoàn tất. Khi không còn công việc, những lease theo request phải trở về mức nền. Nếu cần tái hiện use-after-close, hãy **đóng scope trước khi chạy callback** bằng một executor điều khiển được, không dùng `Thread.sleep` may rủi.
+Write a test or script repeating the same operation multiple times and awaiting all completed Futures/transactions. Once no work remains, per-request leases must return to baseline. To reproduce use-after-close, **close the scope before running the callback** using a controllable executor, not unreliable `Thread.sleep`.
 
-### Bước 3 — Ghi lại đường phụ thuộc và ownership
+### Step 3 — Map Dependencies and Ownership
 
-Vẽ từ composition root/container đến service, repository, pool và task. Bổ sung **owner**, **borrower**, **scope** và **điểm cleanup**. Đặc biệt kiểm tra những thứ có thể bị giữ ngoài constructor: static field, listener registration, callback, `ThreadLocal`, queue, timer, cache, session, stream.
+Trace from composition root/container to service, repository, pool, and task. Annotate **owner**, **borrower**, **scope**, and **cleanup points**. Inspect things easily retained outside constructors: static fields, listener registrations, callbacks, `ThreadLocal`, queues, timers, caches, sessions, and streams.
 
-### Bước 4 — Đặt phép đo tại boundary
+### Step 4 — Instrument Boundaries
 
-Đếm `borrow`/`return`, `open`/`close`, số task accepted/completed/failed, queue length và thời gian giữ lease. Với adapter thật, dùng metrics/tracing của thư viện thay vì tự thêm log vào từng câu SQL. Tập trung đo **cân bằng sau khi thao tác hoàn tất**, không chỉ một snapshot giữa lúc hệ thống đang bận.
+Count `borrow`/`return`, `open`/`close`, accepted/completed/failed tasks, queue length, and lease hold duration. For real adapters, use library metrics/tracing rather than inserting logs around every SQL statement. Focus on **post-operation balance**, not just a single snapshot during peak traffic.
 
-### Bước 5 — Xác nhận đường giữ tham chiếu
+### Step 5 — Confirm the Reference Retention Path
 
-Khi nghi heap retention, sử dụng heap dump và **path to GC roots**, **dominator tree** hoặc retained-size analysis. Khi nghi resource ngoài heap, xem metrics pool, số thread, socket/file descriptor và lịch sử acquisition. Với Java, **Java Flight Recorder (JFR)**, công cụ profiling và telemetry ứng dụng có thể hỗ trợ quan sát allocation, thread và I/O theo khả năng của phiên bản/runtime.
+When suspecting heap retention, use heap dumps and **paths to GC roots**, **dominator trees**, or retained-size analysis. When suspecting off-heap/external resources, inspect pool metrics, thread counts, socket/file descriptors, and acquisition histories. In Java, **Java Flight Recorder (JFR)**, profilers, and application telemetry can help observe allocations, threads, and I/O depending on runtime capabilities.
 
-Không đính kèm heap dump hay log chứa token, request body, PII vào issue công khai. Khi thu thập dữ liệu production, cần tuân thủ quyền truy cập và chính sách bảo mật.
+Never attach heap dumps or logs containing tokens, request bodies, or PII to public issues. Comply with access permissions and security policies when collecting production data.
 
-### Bước 6 — Sửa ở đúng ranh giới
+### Step 6 — Fix at the Right Boundary
 
-Nếu bỏ sót trả lease, sửa bằng `try-with-resources`/`finally` ở đúng owner. Nếu singleton giữ request state, chuyển dữ liệu sang parameter/immutable command và tạo scope mới ở worker. Nếu task queue giữ quá nhiều object, giới hạn backlog, giảm payload bị capture và áp dụng backpressure. Nếu thread pool không shutdown, chuyển trách nhiệm đóng về runtime.
+If returning a lease was missed, fix with `try-with-resources`/`finally` at the right owner. If a singleton holds request state, move data into parameters/immutable commands and open fresh scopes in workers. If task queues retain too many objects, bound backlogs, shrink captured payloads, and apply backpressure. If thread pools are not shut down, move closing responsibility to the runtime.
 
-### Bước 7 — Kiểm thử hồi quy và quan sát sau triển khai
+### Step 7 — Regression Testing and Post-Deploy Verification
 
-Kiểm tra cả đường **thành công**, **exception**, **timeout**, **cancellation** và **shutdown**. Xác minh không còn active lease sau khi job xong, context đã dọn và tài nguyên dài hạn chỉ đóng khi owner kết thúc. Sau triển khai, theo dõi cùng các chỉ số đã dùng lúc chẩn đoán để tránh kết luận chỉ dựa trên unit test.
+Test **success**, **exception**, **timeout**, **cancellation**, and **shutdown** paths. Confirm zero active leases remain after jobs finish, contexts are cleared, and long-lived resources close only when their owner shuts down. After deploy, monitor the same metrics used in diagnosis rather than relying solely on unit tests.
 
-## 6. Ví dụ Java 11 thuần: rò lease, dùng scope đã đóng và rò tenant
+## 6. Plain Java 11 Example: Lease Leak, Closed-Scope Use, and Tenant Leak
 
-Ví dụ đầy đủ sau cố ý tạo **ba lỗi** rồi minh họa đường xử lý hợp lệ:
+The full example below intentionally produces **three bugs** and then demonstrates the valid path:
 
-1. Một repository **mượn connection lease nhưng không trả**, khiến pool giả báo còn lease.
-2. Một callback **bắt giữ `RequestScope`** rồi chạy sau khi scope đóng, làm Future lỗi.
-3. Một task **quên dọn `ThreadLocal`**, khiến task kế tiếp nhìn thấy tenant cũ.
-4. Cách đúng **chụp `BookingJob` bất biến**, chạy sau khi request đóng, mở/trả lease trong repository, dọn tenant context bằng `finally` và để `AppRuntime` sở hữu executor/pool.
+1. A repository **borrows a connection lease without returning it**, making the simulated pool report an active lease.
+2. A callback **captures `RequestScope`** and runs after scope close, causing the Future to fail.
+3. A task **forgets to clean up `ThreadLocal`**, causing the next task to see the old tenant.
+4. The proper approach **snapshots an immutable `BookingJob`**, runs after request close, borrows/returns leases inside the repository, cleans tenant context via `finally`, and lets `AppRuntime` own the executor/pool.
 
-`MeteredPool` chỉ **mô phỏng** một connection pool bằng bộ đếm; nó không mở JDBC, socket hay file. `ManualExecutor` chạy các task theo yêu cầu của test trên cùng thread, nên trường hợp thread-local là **mô phỏng việc tái sử dụng một worker** chứ không phải bài đo concurrency. Cách này giúp test xác định mà không cần database, server, dependency ngoài hoặc `Thread.sleep`.
+`MeteredPool` merely **simulates** a connection pool using counters; it opens no JDBC, sockets, or files. `ManualExecutor` executes tasks on command on the same thread, so the thread-local case **simulates reusing one worker** rather than testing concurrency. This makes tests deterministic with no database, server, external dependencies, or `Thread.sleep`.
 
-Lưu file `DiLifecycleLeakDemo.java` và dùng **Java 11 trở lên**:
+Save as `DiLifecycleLeakDemo.java` and use **Java 11 or later**:
 
 ```bash
 javac DiLifecycleLeakDemo.java
@@ -707,7 +707,7 @@ public final class DiLifecycleLeakDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Roi ri connection lease: detected
@@ -718,185 +718,185 @@ Runtime shutdown: executor/pool da dong
 Kiem thu Java thuan: PASS
 ```
 
-### 6.1. Giải thích phép kiểm tra
+### 6.1. Explaining the Checks
 
-| Test | Đường sai được quan sát | Đường sửa được khẳng định |
+| Test | Broken Path Observed | Fixed Path Confirmed |
 | --- | --- | --- |
-| `testLeakedLease()` | Mượn 1, trả 0, active 1; pool từ chối đóng | Test dọn lease để tránh để lại trạng thái lỗi; code đúng dùng `try-with-resources` |
-| `testCapturedClosedRequest()` | Task chạy sau khi request đóng và Future hoàn tất lỗi | Không chuyển đối tượng request vào lambda sống dài |
-| `testThreadLocalLeak()` | Task thứ hai thấy tenant từ task trước | `TenantContext.runWith(...)` cleanup trong `finally` |
-| `testSafeHandoffAndFailure()` | Không có lỗi khi job chạy sau request; fake save có thể ném lỗi | Lease và tenant context được dọn ở cả đường thành công và lỗi |
-| `testRuntimeOwnership()` | Service sử dụng pool và executor đã được inject | Runtime shutdown executor, chờ task rồi đóng pool |
+| `testLeakedLease()` | Borrowed 1, returned 0, active 1; pool refuses to close | Test releases lease to avoid leaving dirty state; good code uses `try-with-resources` |
+| `testCapturedClosedRequest()` | Task runs after request closes and Future completes exceptionally | Do not pass request objects into long-lived lambdas |
+| `testThreadLocalLeak()` | Second task sees tenant from previous task | `TenantContext.runWith(...)` cleans up in `finally` |
+| `testSafeHandoffAndFailure()` | No error when job runs after request; fake save can throw | Lease and tenant context are cleaned on both success and failure paths |
+| `testRuntimeOwnership()` | Service uses injected pool and executor | Runtime shuts down executor, awaits tasks, then closes pool |
 
-`ManualExecutor` cho phép test quyết định rõ **request đóng trước, task chạy sau**. Nó tránh `Thread.sleep` và không phụ thuộc thứ tự lập lịch OS. Trong khi đó, `AppRuntime` dùng một `ExecutorService` thật, cho thấy owner dài hạn phải chờ task kết thúc trước khi đóng pool. **Đây không phải stress test về tính an toàn đa luồng**; cần bổ sung kiểm thử với adapter và pool thực theo yêu cầu production.
+`ManualExecutor` lets the test deterministically enforce **request closes first, task runs later**. It avoids `Thread.sleep` and does not depend on OS scheduling order. Meanwhile, `AppRuntime` uses a real `ExecutorService`, showing the long-lived owner must wait for tasks to finish before closing the pool. **This is not a multithreaded safety stress test**; tests with real adapters and real pools are still needed per production requirements.
 
-### 6.2. Những điều ví dụ không mô phỏng
+### 6.2. What the Example Does Not Simulate
 
-- `MeteredPool` chỉ đếm lease, không thực sự giữ physical connection, timeout mượn connection hay transaction.
-- `PoolBackedRepository` ghi vào `ConcurrentHashMap`, không cung cấp ACID hoặc khả năng khôi phục khi tiến trình crash.
-- `RequestScope` là giả lập do bài học tự quản lý, không thay thế ngữ nghĩa request scope của Spring/CDI/Servlet.
-- `TenantContext` chỉ chứa metadata đơn giản, **không** là cơ chế xác thực/ủy quyền bảo mật.
-- `AppRuntime.close()` có giới hạn chờ minh họa. Nếu task không kết thúc sau các lần chờ, nó báo lỗi và **không đóng pool mà task có thể vẫn đang dùng**. Production cần chính sách quản trị lỗi shutdown, logging, cảnh báo và khả năng bảo toàn job phù hợp.
-- Bộ đếm borrow/return xác định **hành vi của demo**, không thể thay thế metrics/leak detection của JDBC pool thật.
+- `MeteredPool` only counts leases, without holding real physical connections, borrow timeouts, or transactions.
+- `PoolBackedRepository` writes to a `ConcurrentHashMap`, providing no ACID properties or crash recovery.
+- `RequestScope` is a lesson-managed simulation, not a substitute for Spring/CDI/Servlet request scope semantics.
+- `TenantContext` holds simple metadata only and **is not** a security authentication/authorization mechanism.
+- `AppRuntime.close()` uses an illustrative timeout. If tasks fail to terminate after waiting, it throws and **does not close the pool that tasks might still be using**. Production needs proper shutdown failure governance, logging, alerting, and job preservation policies.
+- Borrow/return counters verify **the demo's behavior**, not replacing metrics/leak detection of real JDBC pools.
 
-## 7. Đồ thị DI hợp lệ vẫn có thể sai lifetime
+## 7. Valid DI Graphs Can Still Have Wrong Lifetimes
 
-DI container có thể phân giải đúng mọi bean theo kiểu. Nhưng các quan hệ **scope** dưới đây vẫn cần kiểm tra:
+A DI container can resolve every bean properly by type. Yet the **scope** relationships below still require scrutiny:
 
-| Consumer | Dependency | Vì sao nguy hiểm? | Cách thiết kế phù hợp |
+| Consumer | Dependency | Why Is It Dangerous? | Appropriate Design |
 | --- | --- | --- | --- |
-| Singleton service | Mutable `RequestContext` được giữ trực tiếp | State request cũ có thể bị dùng lại | Truyền dữ liệu theo method; dùng scoped provider đúng nghĩa khi cần |
-| Background worker | Transaction/session từ HTTP request | Task chạy sau request làm session hết hạn | Worker mở transaction riêng bằng factory/port |
-| Repository singleton | Một JDBC `Connection` được lưu ở field | Sai transaction, đóng sớm và tranh chấp đồng thời | Inject pool/`DataSource`; mượn theo thao tác |
-| Thread pool worker | `ThreadLocal` chứa tenant/trace | Giá trị rò qua task sau | Set và remove/restore trong `finally` |
-| Application runtime | HTTP client / executor không đóng | Thread/socket còn tồn tại sau khi ngừng phục vụ | Root sở hữu và shutdown theo thứ tự |
-| Singleton cache | Danh sách listener/request không giới hạn | Retained heap tăng theo lượng request | Unsubscribe, bounded cache/eviction và xử lý vòng đời rõ |
+| Singleton service | Mutable `RequestContext` retained directly | Stale request state may be reused | Pass data via methods; use a proper scoped provider when needed |
+| Background worker | Transaction/session from HTTP request | Task running after request expires the session | Worker opens its own transaction via factory/port |
+| Singleton repository | A JDBC `Connection` stored in a field | Wrong transactions, premature close, concurrency contention | Inject pool/`DataSource`; borrow per operation |
+| Thread pool worker | `ThreadLocal` holding tenant/trace | Values leak into later tasks | Set and remove/restore in `finally` |
+| Application runtime | Unclosed HTTP client / executor | Threads/sockets survive past end of serving | Root owns and shuts down in order |
+| Singleton cache | Unbounded listener/request list | Retained heap grows with request volume | Unsubscribe, bounded cache/eviction, explicit lifecycle |
 
-### 7.1. Một proxy hoặc provider không tự giải quyết vấn đề
+### 7.1. A Proxy or Provider Does Not Automatically Solve the Problem
 
-Container có thể cung cấp **scoped proxy**: singleton giữ proxy, và proxy định tuyến lời gọi đến đối tượng của request hiện tại. Nhưng nếu background task chạy **ngoài request scope**, proxy có thể không tìm được instance hợp lệ. Chỉ đổi sang `Provider<RequestContext>` mà không có request active cũng không giúp task lấy được context đúng.
+A container can provide a **scoped proxy**: the singleton holds the proxy, and the proxy routes calls to the current request's object. However, if a background task runs **outside request scope**, the proxy cannot find a valid instance. Merely switching to `Provider<RequestContext>` without an active request will not help the task obtain the right context either.
 
-Ngược lại, nếu worker cần một session mới cho chính task, một factory `JobSessionFactory.open()` là hợp lý vì nó **tạo scope mới** và trả quyền đóng session cho worker. Nên kiểm tra contract của provider/factory thật, không giả định `get()` luôn tạo mới hoặc giữ singleton.
+Conversely, if the worker needs a fresh session for the task itself, a `JobSessionFactory.open()` factory makes sense because it **creates a new scope** and hands session-closing responsibility to the worker. Always check the real provider/factory contract; never assume `get()` always creates new instances or keeps singletons.
 
-### 7.2. Không dùng `WeakReference` như giải pháp mặc định
+### 7.2. Do Not Use `WeakReference` as a Default Solution
 
-Weak reference chỉ có ích khi **ngữ nghĩa sử dụng cho phép object biến mất khi GC quyết định**, ví dụ một số dạng cache phụ trợ. Nó không thay thế việc đóng socket/connection, không thay thế hủy listener đúng hạn và không bảo vệ transaction. Nếu một cache phải giữ dữ liệu trong khoảng thời gian có cam kết, weak reference còn có thể làm hành vi khó dự đoán.
+Weak references help only when **usage semantics allow objects to disappear whenever GC decides**, such as certain auxiliary caches. They do not replace closing sockets/connections, do not replace timely listener unsubscription, and do not protect transactions. If a cache must retain data for a guaranteed duration, weak references can make behavior unpredictable.
 
-Đối với memory retention, trước hết tìm **strong reference nào đang giữ object**. Đối với resource leak, tìm **ai có nghĩa vụ close/release**. Chọn công cụ theo đúng loại leak.
+For memory retention, first find **which strong references are holding the object**. For resource leaks, find **who has the duty to close/release**. Match the tool to the exact leak type.
 
-## 8. Khi nào pool hết connection mà không phải do leak?
+## 8. When Does a Pool Exhaust Connections Without a Leak?
 
-Không phải mọi triệu chứng “pool active cao” đều là quên `close()`:
+Not every "high active pool count" symptom is a forgotten `close()`:
 
-- **SQL chậm, lock hoặc deadlock** giữ transaction lâu, khiến connection chưa được trả dù có cleanup đúng.
-- **Pool quá nhỏ** so với concurrency thực tế, làm request chờ nhiều.
-- **Task queue lớn** tạo hàng loạt transaction đồng thời hoặc giữ connection trong khi chờ I/O khác.
-- **Transaction boundary quá rộng** giữ connection xuyên các lời gọi mạng chậm không cần thiết.
-- **Connection không còn hoạt động** do timeout/mạng, cần chính sách validation và loại bỏ theo thư viện pool.
+- **Slow SQL, locks, or deadlocks** hold transactions long, keeping connections unreturned despite proper cleanup.
+- **Pool too small** relative to real concurrency causes many requests to wait.
+- **Large task queues** spawn bursts of concurrent transactions or hold connections while waiting on other I/O.
+- **Overly broad transaction boundaries** hold connections across slow unnecessary network calls.
+- **Dead connections** from timeouts/network require pool-library validation and eviction policies.
 
-Hãy xem **borrow duration**, active/idle/pending, SQL latency, lock wait và số request đồng thời trước khi kết luận. Leak detection của pool thường đặt ngưỡng thời gian; một transaction hợp lệ nhưng chạy lâu có thể bị cảnh báo nhầm là nghi rò.
+Inspect **borrow duration**, active/idle/pending counts, SQL latency, lock waits, and concurrent request volume before concluding. Pool leak detection usually sets a time threshold; a legitimate long-running transaction may trigger false-positive leak warnings.
 
-### 8.1. Đừng trả connection trước khi transaction thật sự hoàn tất
+### 8.1. Do Not Return Connections Before the Transaction Actually Finishes
 
-Ngược lại với việc quên close là **đóng quá sớm**. Ví dụ một use case nhiều bước cần cùng transaction; nếu repository tự mở và đóng connection cho từng thao tác mà transaction manager không quản lý được, các bước có thể không cùng transaction. Owner nên là **unit of work/transaction boundary**, không nhất thiết là một phương thức `save` đơn lẻ.
+The opposite of forgetting to close is **closing too early**. For example, a multi-step use case needs the same transaction; if a repository opens and closes a connection per method outside transaction manager control, the steps may not share the same transaction. The owner should be the **unit of work/transaction boundary**, not necessarily a lone `save` method.
 
-Đây là đánh đổi giữa **resource lifetime ngắn** và **tính nhất quán giao dịch**. Thời gian giữ connection phải vừa đủ theo contract, nhưng không thể thu hẹp tùy tiện rồi phá nghiệp vụ.
+This is a trade-off between **short resource lifetime** and **transactional consistency**. Connection hold time must match the contract, and cannot be arbitrarily shrunk in ways that break business invariants.
 
-## 9. Listener, cache và callback cũng có lifecycle
+## 9. Listeners, Caches, and Callbacks Have Lifecycles Too
 
-DI thường khiến service dài hạn có thể truy cập nhiều thành phần. Nếu một request đăng ký callback vào singleton event bus mà không unsubscribe, bus sẽ giữ listener và những object mà listener capture:
+DI often makes long-lived services accessible to many components. If a request registers a callback onto a singleton event bus without unsubscribing, the bus retains the listener and everything the listener captures:
 
 ```java
-// Anti-pattern ý tưởng:
+// Conceptual anti-pattern:
 eventBus.subscribe(event -> handleWith(requestContext, event));
-// Không unsubscribe khi request kết thúc.
+// Never unsubscribed when request ends.
 ```
 
-Các điểm chẩn đoán:
+Diagnostic checkpoints:
 
-1. **Owner của subscription là ai?** Request, session, màn hình UI hay module sống cùng ứng dụng?
-2. **API có trả một registration/handle đóng được không?** Nếu có, owner đóng trong `finally`, `close()` hoặc lifecycle callback tương ứng.
-3. **Callback capture những gì?** `this`, request body lớn, security context hay một entity graph?
-4. **Subscription có chủ đích sống toàn ứng dụng không?** Nếu có, callback nên là stateless hoặc quản lý state rõ ràng.
+1. **Who owns the subscription?** Request, session, UI screen, or an application-lived module?
+2. **Does the API return a closeable registration/handle?** If so, the owner closes it in `finally`, `close()`, or matching lifecycle callbacks.
+3. **What does the callback capture?** `this`, large request bodies, security contexts, or an entity graph?
+4. **Is the subscription intentionally application-wide?** If so, callbacks should be stateless or manage state explicitly.
 
-Cache cũng cần giới hạn kích thước, chính sách eviction, TTL và quản lý invalidation. Một cache singleton không giới hạn giữ mọi request result không nhất thiết rò do mất `close()`, nhưng có thể gây **unbounded retention**. Kết quả chẩn đoán cần diễn đạt đúng cơ chế thay vì gọi mọi trường hợp là GC bug.
+Caches also require size bounds, eviction policies, TTLs, and invalidation management. An unbounded singleton cache holding every request result does not necessarily leak via missing `close()`, yet causes **unbounded retention**. Diagnostic findings should describe the exact mechanism rather than blaming every case on a GC bug.
 
-## 10. Từ Java thuần sang DI container: điều gì vẫn phải kiểm tra?
+## 10. From Plain Java to a DI Container: What Must Still Be Checked?
 
-Khi chuyển ứng dụng sang Spring, CDI hoặc một container khác, những nguyên tắc ownership vẫn giữ nguyên:
+When moving an application to Spring, CDI, or another container, ownership principles remain identical:
 
-- **Registration/resolution** trả lời bean nào được cấp cho constructor. Nó không tự chứng minh bean có scope đúng so với consumer.
-- **Singleton** là phạm vi chia sẻ instance; không phải cam kết object thread-safe hay không giữ request state.
-- **Request scope / transaction scope** có thời điểm bắt đầu/kết thúc; callback chạy muộn có thể không còn scope active.
-- **Destroy callback** chỉ được gọi theo quy tắc của container cho những đối tượng nó thật sự quản lý; không nên mặc định resource tạo bên ngoài và inject vào sẽ được đóng đúng.
-- **Provider/lazy/proxy** có thể thay đổi thời điểm phân giải và hành vi scope nhưng không sửa sai ranh giới trách nhiệm hoặc leak của task queue.
-- **Wiring test** giúp phát hiện bean thiếu/mơ hồ; **lifecycle/integration test** mới quan sát được connection trả về, executor shutdown, request context cleanup và listener unsubscribe.
+- **Registration/resolution** answers which bean is supplied to a constructor. It does not automatically prove the bean's scope fits the consumer.
+- **Singleton** is an instance-sharing scope; it is not a guarantee of thread safety or lack of request state.
+- **Request scope / transaction scope** has start/end timestamps; delayed callbacks may no longer have an active scope.
+- **Destroy callbacks** are invoked per container rules only on objects it truly manages; never assume externally created and injected resources are closed properly automatically.
+- **Provider/lazy/proxy** can change resolution timing and scope behavior yet cannot fix bad responsibility boundaries or task queue leaks.
+- **Wiring tests** catch missing/ambiguous beans; **lifecycle/integration tests** observe connection returns, executor shutdown, request context cleanup, and listener unsubscription.
 
-Không nhất thiết ép mọi adapter triển khai `AutoCloseable` nếu nó chỉ **mượn** một tài nguyên do runtime sở hữu. Ví dụ `BookingRepository` dùng `DataSource` không cần đóng cả pool khi kết thúc một method. Ngược lại, một adapter tự tạo file/socket có quyền sở hữu riêng cần một hợp đồng cleanup rõ.
+You do not need to force every adapter to implement `AutoCloseable` if it merely **borrows** a runtime-owned resource. For example, `BookingRepository` using `DataSource` should not close the whole pool at the end of a method. Conversely, an adapter creating its own files/sockets holds independent ownership and needs a clear cleanup contract.
 
-### 10.1. Đặt test tại đúng ranh giới
+### 10.1. Placing Tests at the Right Boundaries
 
-| Kiểu kiểm thử | Điều cần chứng minh | Ví dụ |
+| Test Type | What Must Be Proven | Example |
 | --- | --- | --- |
-| Unit test ownership | Mỗi lần borrow có return, kể cả khi exception | Fake pool đếm `borrowed == returned` |
-| Unit test state isolation | Task khác không thấy tenant cũ | Gửi hai task liên tiếp trên cùng executor giả |
-| Unit test use-after-close | Task chạy sau response không truy cập request object | Manual executor đóng scope trước `drain()` |
-| Wiring test | Container lắp ghép đúng scope và implementation | Tạo context với cấu hình thực |
-| Integration test JDBC | Logical connection được trả về pool, transaction kết thúc | Metrics pool + database thử nghiệm |
-| Load/soak test | Không tăng active leases/retained heap vô hạn trong tải ổn định | Chạy nhiều lượt, quan sát baseline sau khi drain |
-| Shutdown test | Executor/client/pool được đóng đúng thứ tự | Chờ in-flight jobs, xác nhận pool đóng |
+| Ownership unit test | Every borrow has a return, even on exceptions | Fake pool asserting `borrowed == returned` |
+| State isolation unit test | Next task never sees old tenant | Submit two sequential tasks on fake executor |
+| Use-after-close unit test | Post-response task cannot access request object | Manual executor closing scope before `drain()` |
+| Wiring test | Container wires right scopes and implementations | Boot context with real configuration |
+| JDBC integration test | Logical connection returns to pool, transaction finishes | Pool metrics + test database |
+| Load/soak test | No unbounded growth in active leases/retained heap under steady load | Run many iterations, observe post-drain baseline |
+| Shutdown test | Executor/client/pool close in right order | Await in-flight jobs, verify pool closes |
 
-Không nên coi một unit test với `HashMap` là bằng chứng rằng real driver không leak. Nó chỉ xác minh **quy tắc sở hữu ở tầng code** mà test mô phỏng. Ngược lại, không cần khởi động Spring và database chỉ để kiểm tra một callback có dọn `ThreadLocal` bằng `finally` hay không.
+Do not treat a unit test using `HashMap` as proof that the real driver does not leak. It verifies only the **code-level ownership rules** simulated by the test. Conversely, you do not need to boot Spring and a database merely to check whether a callback cleans `ThreadLocal` in `finally`.
 
-## 11. Những cách sửa sai thường gặp
+## 11. Common Wrong Fixes
 
-| Cách làm | Vì sao không đủ hoặc có thể nguy hiểm | Hướng xử lý |
+| Approach | Why Insufficient or Dangerous | Proper Handling |
 | --- | --- | --- |
-| Tăng `maxPoolSize` khi pool cạn | Chuyển áp lực sang database, che leak/SQL chậm | Đo borrow duration, trả lease đúng và giới hạn concurrency |
-| Tăng heap khi live memory tăng | Trì hoãn OOM nhưng không xóa nguồn giữ reference | Tìm GC roots/retained size và xử lý cache/listener/queue |
-| Gọi `System.gc()` theo lịch để “sửa leak” | Không đóng tài nguyên theo contract, không loại bỏ strong refs | Sửa owner và cleanup tường minh |
-| Dùng `WeakReference` cho mọi reference | Không giải quyết socket, transaction hoặc listener semantics | Xác định retention path và nhu cầu weak cache thật |
-| Chuyển singleton thành prototype mà không phân tích | Có thể tăng allocation và mở nhiều client/pool | Xác định state nào cần riêng và resource nào cần dùng chung |
-| Bật lazy/proxy để bỏ lỗi scope | Task sau request vẫn có thể không có context hợp lệ | Snapshot dữ liệu, tạo scope riêng cho task |
-| Chuyển connection thành field `final` của repository | Không làm session thread-safe và có thể giữ sai lifetime | Inject pool/factory, borrow/return theo transaction |
-| Bỏ theo dõi `CompletableFuture` vì response đã gửi | Task lỗi muộn không được xử lý; queue giữ dữ liệu | Theo dõi trạng thái/exception, retry và cleanup |
-| Dùng `ThreadLocal.remove()` chỉ trong nhánh thành công | Exception khiến tenant cũ lưu trên worker thread | `finally` luôn cleanup |
-| Đóng pool ngay khi gọi `executor.shutdown()` | Task đang chạy vẫn dùng pool | Chờ/drain task rồi đóng các dependency |
-| Tạo HTTP client hoặc executor mới mỗi request | Rò thread/socket, startup/cleanup lặp lại | Root sở hữu tài nguyên chia sẻ theo nhu cầu |
-| Chỉ sửa annotation trong khi field static giữ request | Runtime vẫn giữ strong reference | Tìm toàn bộ đường giữ tham chiếu, kể cả static/cache/listener |
+| Raise `maxPoolSize` when pool exhausts | Shifts pressure to DB, hides leaks/slow SQL | Measure borrow duration, return leases properly, bound concurrency |
+| Raise heap when live memory grows | Delays OOM without removing reference retention sources | Find GC roots/retained size and fix caches/listeners/queues |
+| Schedule `System.gc()` to "fix leaks" | Does not close resources per contract, does not remove strong refs | Fix owners and explicit cleanup |
+| Use `WeakReference` for all references | Does not fix sockets, transactions, or listener semantics | Identify retention paths and true weak-cache needs |
+| Switch singleton to prototype without analysis | Increases allocations and opens extra clients/pools | Identify which state must be separate vs. shared resources |
+| Enable lazy/proxy to dodge scope errors | Post-request tasks may still lack valid contexts | Snapshot data, create per-task scopes |
+| Store connection in repository `final` field | Does not make sessions thread-safe and can retain wrong lifetimes | Inject pool/factory, borrow/return per transaction |
+| Ignore `CompletableFuture` because response sent | Late task failures go unhandled; queues retain data | Track status/exceptions, retries, and cleanup |
+| Call `ThreadLocal.remove()` only on happy path | Exceptions leave stale tenant on worker thread | Always clean up in `finally` |
+| Close pool right after `executor.shutdown()` | Running tasks still use the pool | Await/drain tasks before closing dependencies |
+| Create new HTTP client or executor per request | Leaks threads/sockets, repeats startup/cleanup | Root owns shared resources per demand |
+| Tweak annotations while static field holds request | Runtime still retains strong references | Find all reference paths including statics/caches/listeners |
 
-## 12. Bài tập tự đánh giá
+## 12. Self-Assessment Exercises
 
-**Bài 1 — Connection hay pool?** `BookingRepository` được tiêm `DataSource`; mỗi lần `save` nó gọi `getConnection()` nhưng không đóng connection. Sau vài trăm request, active connection tăng. Ai có trách nhiệm sửa?
+**Exercise 1 — Connection or pool?** `BookingRepository` is injected with `DataSource`; on each `save`, it calls `getConnection()` without closing the connection. After a few hundred requests, active connections rise. Who is responsible for fixing this?
 
-*Gợi ý:* Đường mượn connection/transaction owner phải trả logical connection theo hợp đồng, thường bằng `try-with-resources` hoặc transaction manager. Runtime/container đóng pool khi ứng dụng kết thúc; không đóng pool sau từng `save`.
+*Hint:* The connection-borrowing path/transaction owner must return the logical connection per contract, typically via `try-with-resources` or the transaction manager. The runtime/container closes the pool on app shutdown; do not close the pool after each `save`.
 
-**Bài 2 — Có vòng reference là leak?** Một `Parent` giữ `Child`, `Child` trỏ lại `Parent`. Khi không còn GC root nào tham chiếu đến cả hai, Java có bắt buộc giữ mãi chúng không?
+**Exercise 2 — Are reference cycles leaks?** A `Parent` holds `Child`, and `Child` points back to `Parent`. When no GC root references either of them, must Java keep them forever?
 
-*Gợi ý:* Không. Java GC có thể thu hồi cả nhóm object không còn reachable, dù chúng tham chiếu vòng. Leak do strong reference từ GC root giữ nhóm hoặc tài nguyên ngoài heap chưa đóng là vấn đề khác.
+*Hint:* No. Java GC can collect entire unreachable object graphs even with circular references. Leaks caused by strong references from GC roots or unclosed off-heap resources are separate issues.
 
-**Bài 3 — Singleton có field `final`.** `BookingService` singleton giữ `private final RequestContext context` tạo từ request đầu tiên. Có an toàn cho request sau không?
+**Exercise 3 — Singleton with `final` field.** Singleton `BookingService` holds `private final RequestContext context` created from the first request. Is this safe for later requests?
 
-*Gợi ý:* Không. `final` không kéo dài scope hợp lệ, không cô lập tenant; nên truyền dữ liệu theo request hoặc dùng scoped dependency đúng hợp đồng.
+*Hint:* No. `final` neither extends valid scope nor isolates tenants; pass request data or use a properly contracted scoped dependency.
 
-**Bài 4 — Task chạy muộn.** Lambda giữ `HttpServletRequest` và chạy trên executor sau response. Làm sao viết test xác định để phát hiện lỗi?
+**Exercise 4 — Delayed tasks.** A lambda captures `HttpServletRequest` and runs on an executor after the response. How do you write a deterministic test reproducing this failure?
 
-*Gợi ý:* Dùng manual executor, tạo request/scope giả, submit, đóng scope, sau đó `drain()`. Handoff đúng bằng immutable command; worker mở tài nguyên riêng.
+*Hint:* Use a manual executor, create a simulated request/scope, submit, close scope, and then `drain()`. Hand off safely with an immutable command; let the worker open its own resources.
 
-**Bài 5 — Thread-local bẩn.** Worker pool xử lý tenant A rồi tenant B. Vì sao tenant B có thể thấy trace/tenant cũ dù service không có field mutable?
+**Exercise 5 — Dirty thread-local.** A worker pool processes tenant A and then tenant B. Why can tenant B see the old trace/tenant even when the service has no mutable fields?
 
-*Gợi ý:* `ThreadLocal` tồn tại theo thread được tái sử dụng, không theo request. Thiết lập giá trị quanh task và remove/restore trong `finally`; kiểm tra cả đường lỗi.
+*Hint:* `ThreadLocal` lives per reused thread, not per request. Set values around the task and remove/restore in `finally`; test failure paths as well.
 
-**Bài 6 — Leak hay transaction chậm?** Metrics cho thấy active connection cao và nhiều request chờ, nhưng các transaction cuối cùng đều trả connection. Nên kết luận leak ngay không?
+**Exercise 6 — Leak or slow transaction?** Metrics show high active connections and waiting requests, yet transactions eventually return connections. Should you immediately conclude a leak?
 
-*Gợi ý:* Chưa. Cần đo thời gian borrow, SQL latency, lock wait, concurrency và pool capacity. Việc giữ lâu có thể là vấn đề hiệu năng/transaction boundary dù không quên close.
+*Hint:* Not yet. Measure borrow duration, SQL latency, lock waits, concurrency, and pool capacity. Long retention can be a performance/transaction-boundary issue even without missing closes.
 
-**Bài 7 — Listener.** Một service request-scoped đăng ký callback vào singleton event bus rồi kết thúc, không unsubscribe. Điều gì có thể bị giữ?
+**Exercise 7 — Listeners.** A request-scoped service registers a callback on a singleton event bus and finishes without unsubscribing. What can be retained?
 
-*Gợi ý:* Event bus có thể giữ callback và các object mà callback capture, kể cả request context hoặc payload lớn. Cần registration handle và lifecycle cleanup hoặc thay đổi kiến trúc subscription.
+*Hint:* The event bus can retain the callback and any objects captured by it, including request contexts or large payloads. Registration handles and lifecycle cleanup, or subscription redesign, are needed.
 
-**Bài 8 — Shutdown.** Runtime gọi `executor.shutdown()` rồi đóng pool ngay, trong khi task đang ghi database. Điều gì sai?
+**Exercise 8 — Shutdown.** The runtime calls `executor.shutdown()` and immediately closes the pool while tasks are still writing to the database. What is wrong?
 
-*Gợi ý:* `shutdown()` ngừng nhận task mới nhưng không chờ task đang chạy. Phải phối hợp ngừng ingress, chờ/drain task và sau đó mới đóng pool.
+*Hint:* `shutdown()` stops new submissions without awaiting running tasks. Coordinate stopping ingress, awaiting/draining tasks, and only then closing the pool.
 
-**Bài 9 — Kiểm thử hồi quy.** Sau khi sửa code, số active lease bằng 0 trong một unit test đơn luồng. Đã đủ khẳng định production không leak?
+**Exercise 9 — Regression testing.** After fixing the code, active leases equal 0 in a single-threaded unit test. Is that enough to guarantee production won't leak?
 
-*Gợi ý:* Chưa. Cần integration test với pool thật và theo dõi metrics dưới tải/exception/shutdown; unit test mới xác minh một kịch bản logic.
+*Hint:* No. Integration tests with real pools and monitoring metrics under load/exceptions/shutdown are needed; the unit test only verifies one logical scenario.
 
-## 13. Checklist khi gặp rò rỉ tài nguyên hoặc trạng thái
+## 13. Checklist When Facing Resource or State Leaks
 
-- Đã xác định **loại leak**: tài nguyên không trả, heap retention, state sai request hay use-after-close?
-- Đã ghi rõ **owner, borrower và thời điểm hết scope** của connection, session, executor, client, listener và task chưa?
-- Các thao tác borrow/open có **cleanup ở mọi đường**, kể cả exception, timeout và cancellation không?
-- Có singleton/static/cache/listener/queue nào giữ object theo request hoặc payload lớn quá lâu không?
-- `ThreadLocal`/MDC có được set và remove/restore trong `finally` cho mỗi task không?
-- Worker bất đồng bộ có nhận **immutable command** thay vì request/session/stream sống ngắn không?
-- Background task có tạo **session/transaction riêng** và đóng đúng owner không?
-- Connection pool và executor có được chia sẻ theo scope hợp lý, với giới hạn/backpressure thích hợp không?
-- Có chẩn đoán bằng **active/idle/pending, borrow duration, thread count, queue length, live heap và retained path** thay vì chỉ đo tổng heap không?
-- Có phân biệt **connection giữ lâu do SQL chậm** với **quên trả connection** không?
-- Có kiểm thử khi request kết thúc trước task, khi adapter ném lỗi và khi ứng dụng shutdown không?
-- Đã xác định cách container quản lý scope/destroy callback cho tài nguyên **thực sự thuộc ownership của nó** chưa?
-- Có quan sát sau triển khai để xác nhận active lease, memory và thread baseline trở về mức mong đợi không?
+- Identified the **leak category**: unreturned resources, heap retention, cross-request state, or use-after-close?
+- Documented **owner, borrower, and scope expiration** for connections, sessions, executors, clients, listeners, and tasks?
+- Do borrow/open operations have **cleanup on all paths**, including exceptions, timeouts, and cancellations?
+- Do any singletons/statics/caches/listeners/queues hold per-request objects or large payloads too long?
+- Are `ThreadLocal`/MDC values set and removed/restored inside `finally` for every task?
+- Do asynchronous workers receive **immutable commands** instead of short-lived requests/sessions/streams?
+- Do background tasks open **their own sessions/transactions** and close them under the right owner?
+- Are connection pools and executors shared at reasonable scopes, with appropriate bounds/backpressure?
+- Diagnosing with **active/idle/pending counts, borrow duration, thread count, queue length, live heap, and retained paths** instead of total heap alone?
+- Distinguished **connections held long by slow SQL** from **forgotten connection returns**?
+- Tested when requests finish before tasks, when adapters throw, and when the app shuts down?
+- Verified how the container manages scopes/destroy callbacks for resources **truly under its ownership**?
+- Monitored post-deploy to confirm active leases, memory, and thread baselines return to expected levels?
 
-**Chẩn đoán DI không dừng ở việc xem container đã tiêm đủ bean hay chưa.** Khi một dependency sống quá lâu, bị giữ quá chặt hoặc bị đóng quá sớm, ứng dụng vẫn có thể rò tài nguyên, lẫn trạng thái và lỗi khi chạy bất đồng bộ. **Constructor injection** cho thấy service cần gì, **composition root/runtime** quản lý tài nguyên dài hạn, còn request/transaction/worker sở hữu những lease và trạng thái ngắn hạn. Dùng Java thuần để tái hiện và đếm open/close, rồi đo đúng tài nguyên trong runtime thực tế, giúp phát hiện và sửa lỗi vòng đời trước khi mở rộng sang DI container.
+**DI diagnostics do not stop at checking whether the container injected all beans.** When a dependency lives too long, is retained too tightly, or closes too early, the application can still leak resources, mix state, and fail asynchronously. **Constructor injection** shows what the service needs, the **composition root/runtime** manages long-lived resources, while requests/transactions/workers own short-lived leases and states. Using plain Java to reproduce and count open/close events, then measuring actual resources in the real runtime, catches and fixes lifecycle bugs before scaling out with a DI container.

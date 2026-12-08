@@ -1,25 +1,25 @@
-# Build Service dùng chung, vòng đời tài nguyên và giới hạn đồng thời
+# Shared Build Services, Resource Lifecycles, and Concurrency Limits
 
-## 1. Mục tiêu và hoàn cảnh sử dụng
+## 1. Objectives and use cases
 
-Trong một Gradle build có nhiều project và task, một số công việc cần dùng **cùng một tài nguyên đắt đỏ hoặc có giới hạn**: server kiểm thử, kết nối tới dịch vụ ngoài, HTTP client, bộ đệm kết quả tính toán, bộ cấp phát cổng, hoặc license chỉ cho phép một số phiên chạy đồng thời. Nếu mỗi task tạo và đóng tài nguyên riêng, build bị lãng phí thời gian khởi động và dễ xảy ra xung đột. Nếu lưu connection vào biến static hoặc biến của build script, Gradle khó quản lý vòng đời, task graph, configuration cache và việc thực thi song song.
+In a Gradle build with many projects and tasks, certain jobs need **the same expensive or limited resource**: a test server, an external service connection, an HTTP client, a computation cache, a port allocator, or a license permitting only a bounded number of concurrent sessions. If every task creates and closes its own resource, the build wastes startup time and risks conflicts. Storing connections in static variables or build script globals makes it difficult for Gradle to manage lifecycles, the task graph, the configuration cache, and parallel execution.
 
-**Shared Build Service** là đối tượng Gradle quản lý để nhiều task trong **cùng một build** chia sẻ trạng thái hoặc tài nguyên. Nó có ba năng lực chính:
+A **Shared Build Service** is a Gradle-managed object allowing multiple tasks within **the same build** to share state or resources. It provides three primary capabilities:
 
-1. **Đăng ký lười:** ghi nhận service nhưng chưa nhất thiết tạo instance khi cấu hình.
-2. **Vòng đời có quản lý:** tạo instance khi cần; nếu service triển khai **AutoCloseable**, Gradle gọi **close()** khi không còn cần instance đó.
-3. **Điều phối đồng thời:** property **maxParallelUsages** giới hạn số task được Gradle cho phép sử dụng service cùng lúc, nếu các task khai báo usage đúng cách.
+1. **Lazy registration:** registers the service without necessarily instantiating it during configuration.
+2. **Managed lifecycle:** instantiates on demand; if the service implements **AutoCloseable**, Gradle calls **close()** when the instance is no longer needed.
+3. **Concurrency coordination:** the **maxParallelUsages** property caps how many tasks Gradle allows to use the service concurrently, provided tasks declare usage properly.
 
-Kết thúc bài học, bạn có thể viết service có hoặc không có parameters, dùng **gradle.sharedServices.registerIfAbsent**, nối service vào task qua **usesService** hoặc **@ServiceReference**, lựa chọn giới hạn phù hợp, xử lý thread-safety, kiểm chứng bằng ví dụ Java 17 và chẩn đoán lỗi ở CI.
+By the end of this lesson, you will be able to write services with or without parameters, use **gradle.sharedServices.registerIfAbsent**, connect services to tasks via **usesService** or **@ServiceReference**, pick suitable limits, handle thread safety, verify with a Java 17 example, and diagnose CI issues.
 
-## 2. Định nghĩa và phạm vi của Build Service
+## 2. Definition and scope of a Build Service
 
 ~~~text
-                         MỘT GRADLE BUILD
+                         ONE GRADLE BUILD
 +---------------------------------------------------------+
-| gradle.sharedServices (BuildServiceRegistry)           |
+| gradle.sharedServices (BuildServiceRegistry)            |
 |                                                         |
-|   registerIfAbsent("gate", GateService, spec)            |
+|   registerIfAbsent("gate", GateService, spec)           |
 |                      |                                  |
 |                      v                                  |
 |               Provider<GateService>                     |
@@ -27,50 +27,50 @@ Kết thúc bài học, bạn có thể viết service có hoặc không có par
 |            +---------+----------+                       |
 |            |                    |                       |
 |            v                    v                       |
-|      :app:useGate           :lib:useGate                 |
-|       usesService             usesService                |
+|      :app:useGate           :lib:useGate                |
+|       usesService             usesService               |
 |            |                    |                       |
 |            +---------+----------+                       |
 |                      v                                  |
 |               GateService instance                      |
-|                   tạo khi cần                           |
+|                  created on demand                      |
 |                      |                                  |
 |                AutoCloseable.close()                    |
-|                   khi hết nhu cầu                       |
+|                  when no longer needed                  |
 +---------------------------------------------------------+
 ~~~
 
-Phạm vi service là **một Gradle build**, không phải từng Project riêng. Các task thuộc subproject khác nhau có thể dùng một instance do registry của build cung cấp. Tuy nhiên, đừng mở rộng khái niệm thành singleton toàn hệ thống:
+A service's scope is **one Gradle build**, not individual Projects. Tasks from different subprojects can share one instance supplied by the build's registry. However, never stretch this concept into a system-wide singleton:
 
-- Hai lần gọi **./gradlew** độc lập không chắc dùng chung service instance.
-- Hai Gradle daemon hay hai CI runner không cùng một khóa tài nguyên chỉ vì có service trùng tên.
-- Một composite build có những build độc lập; đừng coi registry của tất cả included build luôn là một registry.
-- Khi dùng configuration cache, service instance sống không được lưu lại để tái sử dụng như một socket/connection xuyên lần build.
+- Two separate **./gradlew** invocations do not necessarily share a service instance.
+- Two Gradle daemons or two CI runners do not share a resource lock just because their services have the same name.
+- A composite build contains independent builds; never assume all included builds share one single registry.
+- With the configuration cache, live service instances are not persisted for reuse like an open socket/connection across separate builds.
 
-**BuildService<T extends BuildServiceParameters>** là giao diện service. Lớp triển khai thường là **abstract** để Gradle tạo managed instance. Nếu không có parameters thì dùng **BuildServiceParameters.None**. Nếu có parameters, định nghĩa một type implements **BuildServiceParameters** với các property có kiểu.
+**BuildService<T extends BuildServiceParameters>** is the service interface. Implementation classes are typically **abstract** so Gradle generates managed instances. If no parameters are needed, use **BuildServiceParameters.None**. With parameters, define a type implementing **BuildServiceParameters** with typed properties.
 
-Build Service không tự đóng vai trò **task input**, **task dependency**, hệ thống chia sẻ file hay bộ điều khiển toàn bộ build. Những trách nhiệm đó vẫn cần khai báo qua task graph và input/output APIs.
+A Build Service does not automatically act as a **task input**, **task dependency**, file-sharing layer, or whole-build controller. Those responsibilities still belong to the task graph and input/output APIs.
 
-## 3. Chọn trường hợp dùng phù hợp
+## 3. Choosing appropriate use cases
 
-| Nhu cầu | Có nên dùng Build Service? | Lưu ý |
+| Need | Should use Build Service? | Notes |
 | --- | --- | --- |
-| Nhiều task cùng gọi một HTTP client | Có | Client phải thread-safe hoặc access được điều phối |
-| Nhiều integration test cần một server tạm | Có | Start/stop trong lifecycle, timeout và cleanup |
-| License chỉ cho một task trong build dùng | Có | maxParallelUsages=1 và mọi task phải khai báo usage |
-| Cache kết quả tính toán trong memory | Có thể | Cache thread-safe; không được khiến task output sai |
-| Task A tạo file, task B đọc file | Không thay Provider input/output | Dùng RegularFileProperty, @OutputFile, @InputFile |
-| Task B phải chạy sau task A | Không thay dependsOn | Dùng dependency hoặc task output provider |
-| Giới hạn số request trên toàn công ty | Không đủ | Cần quota/lock tại server, database hoặc hệ thống chung |
-| Ghi kết quả triển khai production | Không làm việc đó trong close() | Sử dụng task riêng có trạng thái, output, lỗi rõ ràng |
+| Many tasks sharing one HTTP client | Yes | Client must be thread-safe or access coordinated |
+| Many integration tests needing one temporary server | Yes | Start/stop within lifecycle, timeouts, and cleanup |
+| License allowing only one task at a time in a build | Yes | `maxParallelUsages=1` and every task must declare usage |
+| In-memory cache of computed results | Possibly | Cache must be thread-safe; must never cause wrong task outputs |
+| Task A creates a file, Task B reads it | Do not replace input/output Providers | Use `RegularFileProperty`, `@OutputFile`, `@InputFile` |
+| Task B must run after Task A | Do not replace `dependsOn` | Use dependencies or task output providers |
+| Rate-limiting requests across an entire company | Insufficient alone | Needs server/database/shared quota or distributed locks |
+| Writing production deployment results | Never do that in `close()` | Use a dedicated task with explicit status, outputs, and errors |
 
-Điểm mấu chốt: **Service giải quyết chia sẻ tài nguyên và phối hợp sử dụng**, còn **Task** giải quyết công việc và kết quả có thể kiểm chứng. Không nên làm Gradle bỏ qua input/output tracking chỉ vì hai task đã chia sẻ cùng một đối tượng.
+Key takeaway: **Services solve resource sharing and usage coordination**, whereas **Tasks** perform verifiable work and produce outputs. Never cause Gradle to bypass input/output tracking simply because two tasks share an object.
 
-## 4. Định nghĩa một Build Service
+## 4. Defining a Build Service
 
-### 4.1. Trường hợp không cần tham số
+### 4.1. Parameterless case
 
-Ví dụ class Java minh họa:
+Illustrative Java class:
 
 ~~~java
 import org.gradle.api.services.BuildService;
@@ -90,13 +90,13 @@ public abstract class LabelService
 }
 ~~~
 
-Đây là **một lớp minh họa**, chưa phải file project chạy độc lập. Để dùng trong build, đặt nó trong một plugin hoặc **buildSrc**; nếu có package thì thư mục và import phải khớp. Không tự triển khai **getParameters()**: Gradle sẽ cung cấp implementation thích hợp.
+This is an **illustrative class**, not a standalone runnable project file. To use it in a build, place it inside a plugin or **buildSrc**; if packaged, directory paths and imports must match. Never implement **getParameters()** yourself: Gradle supplies the proper implementation.
 
-**AutoCloseable** là tùy chọn. Nếu không giữ tài nguyên cần giải phóng, không bắt buộc triển khai close. Với client/server/file handle, nên triển khai close để gọi API đóng của tài nguyên. Tránh đặt nhiệm vụ tạo artifact hoặc publish trong **close()** vì nó không phải một task có output/lỗi được tracking bình thường.
+**AutoCloseable** is optional. If holding no resources needing cleanup, implementing `close` is not mandatory. For clients/servers/file handles, implement `close` to invoke the resource's shutdown API. Avoid generating artifacts or publishing inside **close()** because it is not a normal task with tracked outputs or failures.
 
-### 4.2. Service có parameters
+### 4.2. Service with parameters
 
-Thường cần host, port, tên môi trường hoặc timeout. Dùng một type có getter theo JavaBeans convention:
+Often a host, port, environment name, or timeout is needed. Define a type with getters following JavaBeans conventions:
 
 ~~~java
 package example.build;
@@ -118,7 +118,7 @@ public abstract class PrefixService
 }
 ~~~
 
-Trong một build script có class **PrefixService** trên classpath:
+In a build script with **PrefixService** on its classpath:
 
 ~~~groovy
 import example.build.PrefixService
@@ -131,17 +131,17 @@ def serviceProvider = gradle.sharedServices.registerIfAbsent(
 }
 ~~~
 
-Các điểm quan trọng:
+Key points:
 
-- **getPrefix()** là getter mà Gradle quản lý, tương ứng **parameters.prefix** trong Groovy DSL. Không định nghĩa method tùy ý **prefix()** thay thế rồi chờ Gradle tự nhận dạng.
-- Giá trị nên ổn định và có kiểu. Nếu chứa URL, port hoặc đường dẫn, hãy cấu hình qua Provider/Property thích hợp.
-- **getParameters()** do Gradle tạo; không tự thực hiện ở service.
-- **maxParallelUsages** không phải tham số nghiệp vụ của **Params**. Nó là property trên **BuildServiceSpec**.
-- Secret không nên nhúng vào script được commit hoặc in trong log; dùng cơ chế cung cấp bí mật thích hợp và bảo vệ quyền truy cập.
+- **getPrefix()** is a Gradle-managed getter, corresponding to **parameters.prefix** in Groovy DSL. Do not invent custom methods like **prefix()** expecting Gradle to recognize them automatically.
+- Values should be stable and typed. For URLs, ports, or paths, configure via appropriate Providers/Properties.
+- **getParameters()** is implemented by Gradle; never implement it in the service.
+- **maxParallelUsages** is not a business parameter on **Params**. It is a property on **BuildServiceSpec**.
+- Secrets should not be hardcoded into committed scripts or printed to logs; use secure secret-provisioning mechanisms and restrict access.
 
-## 5. registerIfAbsent và Provider
+## 5. registerIfAbsent and Providers
 
-Đăng ký service có cú pháp Groovy DSL:
+Groovy DSL syntax for registering a service:
 
 ~~~groovy
 def gateProvider = gradle.sharedServices.registerIfAbsent(
@@ -152,24 +152,24 @@ def gateProvider = gradle.sharedServices.registerIfAbsent(
 }
 ~~~
 
-**GateService** trong đoạn này là class đã có trong build logic, không phải built-in class. **registerIfAbsent** dùng tên registration để trả **Provider** tương ứng nếu đã đăng ký, hoặc đăng ký mới nếu chưa có. Nó không đồng nghĩa tạo object GateService ngay tại thời điểm đọc **build.gradle**.
+**GateService** in this snippet is a class from your build logic, not a built-in class. **registerIfAbsent** uses the registration name to return the existing **Provider** if already registered, or registers a new one if absent. It does not instantiate the `GateService` object immediately when **build.gradle** is evaluated.
 
-Với một service đã tồn tại, registration có thể **không chạy lại configuration action** của lần gọi tiếp theo. Vì thế mọi nơi gọi cùng tên phải thống nhất kiểu, parameters và giới hạn; tốt hơn nữa là đưa logic đăng ký vào plugin/convention thống nhất.
+If a service already exists, subsequent registration calls may **not rerun their configuration actions**. Therefore, all callers sharing a name must agree on type, parameters, and limits; even better, centralize registration inside a shared plugin/convention.
 
-**Không chủ động gọi gateProvider.get() ở top-level build.gradle** chỉ để xem service có được tạo không. Điều này có thể khởi tạo tài nguyên sớm, gây side effect ở configuration và làm phức tạp configuration cache. Nên giữ Provider và chỉ lấy instance khi task thực sự sử dụng.
+**Do not eagerly call `gateProvider.get()` at the top level of `build.gradle`** just to check whether the service builds. Doing so initializes resources early, causes configuration-time side effects, and complicates the configuration cache. Keep the Provider and retrieve the instance only when a task actually uses it.
 
-## 6. Hai cách nối task với service và giới hạn đồng thời
+## 6. Two ways to connect tasks to services and concurrency limits
 
-### 6.1. @Internal + set(provider) + usesService
+### 6.1. `@Internal` + `set(provider)` + `usesService`
 
-Với custom task khai báo property:
+On a custom task declaring the property:
 
 ~~~java
 @Internal
 public abstract Property<GateService> getGate();
 ~~~
 
-Khi cấu hình task:
+When configuring the task:
 
 ~~~groovy
 tasks.register('workWithGate', UseGateTask) {
@@ -178,14 +178,14 @@ tasks.register('workWithGate', UseGateTask) {
 }
 ~~~
 
-Hai đoạn trên là **minh họa API**, yêu cầu đã định nghĩa **GateService**, **UseGateTask**, **gateProvider** và import annotation. Cách này có **hai bước bắt buộc**:
+Both snippets above are **API illustrations**, assuming **GateService**, **UseGateTask**, **gateProvider**, and annotation imports exist. This pattern has **two mandatory steps**:
 
-1. **gate.set(gateProvider)** nối provider vào property của task để task lấy được service.
-2. **usesService(gateProvider)** khai báo cho scheduler biết task chiếm slot của service. Nhờ đó **maxParallelUsages** được áp dụng.
+1. **gate.set(gateProvider)** wires the provider into the task's property so the task can access the service.
+2. **usesService(gateProvider)** notifies the scheduler that the task occupies a slot on the service. Only then is **maxParallelUsages** enforced.
 
-Đánh dấu **@Internal** vì instance service không phải input nghiệp vụ mà Gradle nên hash như một giá trị input. Những input thực cần được khai báo riêng bằng **@Input**, **@InputFile**, **@InputFiles**.
+Mark with **@Internal** because the service instance is not a business input Gradle should hash as an input value. Real inputs must be declared separately via **@Input**, **@InputFile**, **@InputFiles**.
 
-Với task kiểu mặc định và doLast closure, có thể dùng trực tiếp:
+For default task types using `doLast` closures, you can use it directly:
 
 ~~~groovy
 def shared = gradle.sharedServices.registerIfAbsent('gate', GateService) {
@@ -200,99 +200,99 @@ tasks.register('myWork') {
 }
 ~~~
 
-Cũng là **đoạn minh họa**, trong đó **GateService** cần có method **runWork(String)**. Quy tắc là **khai báo usesService**, không chỉ giữ một biến provider.
+Also an **illustrative snippet**, assuming **GateService** defines **runWork(String)**. The rule is **declaring `usesService`**, not merely holding a provider variable.
 
-### 6.2. @ServiceReference
+### 6.2. `@ServiceReference`
 
-Một custom task hiện đại có thể khai báo:
+A modern custom task can declare:
 
 ~~~java
 @ServiceReference("sharedGate")
 public abstract Property<GateService> getGate();
 ~~~
 
-Với registration **sharedGate** cùng type, Gradle có thể tự inject provider và tự nhận diện task usage. Ở trường hợp này, không cần gọi riêng **usesService** chỉ để Gradle biết task đó sử dụng service. Nếu cùng type tồn tại dưới nhiều tên, hãy chỉ rõ tên hoặc cung cấp provider tường minh tránh ambiguity.
+When a registration named **sharedGate** of matching type exists, Gradle can automatically inject the provider and recognize task usage. In this case, there is no need to separately call **usesService** just to inform Gradle the task uses the service. If multiple services of the same type exist under different names, specify the name or pass the provider explicitly to avoid ambiguity.
 
-Không kết hợp **@Internal** và **@ServiceReference** trên một property. Không đánh dấu service bằng một annotation input khác rồi chờ Gradle hiểu: service property được hỗ trợ qua **@ServiceReference** hoặc **@Internal**.
+Do not combine **@Internal** and **@ServiceReference** on the same property. Do not annotate a service with another input annotation expecting Gradle to handle it: service properties are supported via **@ServiceReference** or **@Internal**.
 
-### 6.3. Sử dụng gián tiếp không được Gradle tự phát hiện hoàn toàn
+### 6.3. Indirect usage is not automatically detected completely by Gradle
 
-Nếu task chỉ khai báo service A, nhưng service A gọi service B, scheduler có thể không biết task cũng đang chiếm service B. Khi B cần limit, hãy khai báo usage của B **trực tiếp** trên task bằng **usesService(B)** hoặc **@ServiceReference** phù hợp.
+If a task declares only service A, yet service A calls service B internally, the scheduler may not know the task is also consuming service B. Whenever B has a concurrency limit, declare usage of B **directly** on the task via **usesService(B)** or an appropriate **@ServiceReference**.
 
-Điều này lý giải tình huống **maxParallelUsages=1 nhưng các task vẫn tranh chấp tài nguyên**: không phải cứ có property trong registration là mọi tác vụ gọi tài nguyên sẽ được điều phối.
+This explains situations where **maxParallelUsages=1 yet tasks still contend over a resource**: merely having a property in registration does not ensure every downstream resource call is throttled.
 
-## 7. Vòng đời: đăng ký, khởi tạo, sử dụng và đóng
+## 7. Lifecycle: registration, instantiation, usage, and closing
 
 ~~~text
 CONFIGURATION
   registerIfAbsent("gate", GateService)
        |
        v
-  Provider<GateService> được nối vào tasks
+  Provider<GateService> wired into tasks
        |
        v
 EXECUTION
-  Một task thực sự yêu cầu service
+  A task actually requests the service
        |
        v
-  Gradle tạo instance khi cần
+  Gradle instantiates on demand
        |
        v
-  Task sử dụng instance; task khác có thể dùng cùng instance
+  Task uses instance; other tasks can share same instance
        |
        v
-  Tất cả task sử dụng đã kết thúc
+  All tasks using the service have finished
        |
        v
-  Gradle giải phóng instance khi không cần
+  Gradle releases instance when no longer needed
        |
        v
-  AutoCloseable.close() nếu service triển khai
+  AutoCloseable.close() if implemented by service
 ~~~
 
-**Không có task nào cần service thì registration có thể không bao giờ tạo instance**, nên constructor và close không chạy. Một task có trong graph nhưng không thực sự truy cập instance cũng không nhất thiết kích hoạt việc khởi tạo tài nguyên.
+**If no task needs the service, registration may never create an instance**, so neither constructor nor `close` runs. A task included in the graph that never actually accesses the instance also does not necessarily trigger resource initialization.
 
-Gradle gọi **close()** trong khoảng thời gian từ sau task cuối cùng sử dụng service đến khi build kết thúc; đừng dựa vào một vị trí log tuyệt đối của close. Sử dụng **try/finally** để trả tài nguyên sau từng lần dùng và **close()** để đóng tài nguyên thuộc cả service.
+Gradle calls **close()** sometime between the last task using the service finishing and the build ending; never rely on an exact log position for `close`. Use **try/finally** to release resources per invocation and **close()** to shut down resources belonging to the service as a whole.
 
-### 7.1. Cleanup khi có lỗi
+### 7.1. Cleanup on failure
 
-Nếu action của một task ném exception, service vẫn phải được thiết kế để không giữ một lock hoặc session bị treo. Với build kết thúc bình thường ở cấp Gradle dù task thất bại, Gradle có thể dọn service mà nó đã tạo. Tuy nhiên, khi JVM crash, process bị kill cứng hoặc máy mất điện, không thể bảo đảm close chạy. Tài nguyên bên ngoài như license/DB lock nên có **lease/timeout/cleanup dự phòng**.
+If a task action throws an exception, the service must still be designed so locks or sessions are not left dangling. For builds ending normally at the Gradle level despite task failure, Gradle cleans up services it created. However, on JVM crashes, hard process kills, or power loss, `close` cannot be guaranteed to run. External resources like licenses or DB locks should have **leases, timeouts, and fallback cleanup**.
 
 ### 7.2. Configuration cache
 
-Với configuration cache, Gradle lưu cấu hình/parameters cần thiết, **không đóng băng một socket, HTTP client hay service instance sống** qua lần build sau. Service được tạo lại khi cần. Nếu gọi provider.get() ngay ở configuration, instance có thể được tạo và dọn sau phase cấu hình, rồi tạo lại ở execution; tránh giả định constructor chỉ chạy đúng một lần trong mọi trường hợp.
+With the configuration cache, Gradle stores required configuration/parameters, **without freezing a live socket, HTTP client, or service instance** across subsequent builds. Services are recreated on demand. If you call `provider.get()` during configuration, an instance might be created and disposed after configuration, then recreated at execution; avoid assuming constructors run only once in every scenario.
 
-Hãy **đăng ký trong configuration, sử dụng trong task action**, và kiểm tra tài liệu configuration cache trước khi đưa state/callback phức tạp vào service.
+**Register during configuration, use inside task actions**, and check configuration cache documentation before putting complex state or callbacks into services.
 
-## 8. maxParallelUsages điều phối task, không điều phối từng thread
+## 8. `maxParallelUsages` coordinates tasks, not individual threads
 
-Khi đăng ký:
+When registering:
 
 ~~~groovy
 maxParallelUsages.set(1)
 ~~~
 
-Gradle cho phép **tối đa một task có khai báo sử dụng service** dùng nó tại một thời điểm. Với giá trị **2**, tối đa hai task. Nếu property không có giá trị, Gradle không đặt giới hạn task-use riêng cho service. Giá trị khi đặt phải là số nguyên dương.
+Gradle allows **at most one task declaring service usage** to access it at a time. With **2**, at most two tasks. If unset, Gradle imposes no service-specific task concurrency cap. When set, the value must be a positive integer.
 
-| Cấu hình | Ý nghĩa |
+| Setting | Meaning |
 | --- | --- |
-| **maxParallelUsages=1** | Không hơn một task sử dụng cùng service đồng thời |
-| **maxParallelUsages=2** | Không hơn hai task sử dụng cùng service đồng thời |
-| Không thiết lập | Không áp trần riêng theo service |
-| **--max-workers=4** | Giới hạn worker tổng quát của Gradle, khác giới hạn từng service |
-| **--parallel** | Cho phép Gradle lập lịch những task đủ điều kiện song song, không bỏ qua service limit |
+| **maxParallelUsages=1** | No more than one task using the same service concurrently |
+| **maxParallelUsages=2** | No more than two tasks using the same service concurrently |
+| Unset | No per-service cap applied |
+| **--max-workers=4** | Global Gradle worker limit, distinct from per-service limits |
+| **--parallel** | Lets Gradle schedule eligible tasks in parallel without bypassing service limits |
 
-Giới hạn **không** nói rằng tất cả task trong build phải chạy tuần tự. Các task không dùng service vẫn có thể chạy song song theo scheduler. Nó cũng không nói một task dùng service chỉ tạo một thread hoặc một request: nếu task tự tạo 20 thread, cần cơ chế đồng bộ nội bộ để giới hạn số kết nối thực.
+This limit **does not** serialize all tasks in the build. Tasks not using the service can still run in parallel per the scheduler. Nor does it mean a task using the service spawns only one thread or one request: if a task launches 20 threads internally, you need internal synchronization to cap actual connections.
 
-**Một Build Service phải thread-safe** vì có thể được dùng từ nhiều task, Worker API hoặc thread bên trong task, hay limit có thể được tăng về sau. Thread-safety không nên dựa hoàn toàn vào cấu hình maxParallelUsages.
+**A Build Service must be thread-safe** because it can be accessed by multiple tasks, the Worker API, threads inside a task, or its limit may be raised later. Thread safety should never rely solely on `maxParallelUsages`.
 
-Giới hạn này không có hiệu lực toàn tổ chức: hai build độc lập cùng limit 1 vẫn có thể đồng thời đánh vào một server. Với giới hạn toàn hệ thống, dùng khóa/distributed semaphore/quota ở dịch vụ chung.
+This limit is not organization-wide: two separate builds each configured with limit 1 can still hit a shared server concurrently. For system-wide limits, enforce locks/distributed semaphores/quotas on the shared service itself.
 
-## 9. Ví dụ chạy được: Java 17 và hai subproject dùng cùng Build Service
+## 9. Runnable example: Java 17 and two subprojects sharing a Build Service
 
-Ví dụ dưới đây chạy với Gradle tương thích JDK 17+, gồm hai module **:app** và **:lib**, cùng đăng ký service tên **sharedGate** trong một build. Class service nằm trong **buildSrc**, dùng một **AtomicInteger** theo dõi số lần sử dụng hiện tại. Hai task đặt **usesService(gate)** và limit 1. Ta dùng Thread.sleep(250) chỉ để quan sát overlap; không dùng sleep như kỹ thuật đồng bộ trong sản phẩm.
+The example below runs with a JDK 17+-compatible Gradle version, featuring two modules **:app** and **:lib**, both registering a service named **sharedGate** within one build. The service class lives in **buildSrc** and uses an **AtomicInteger** to track active concurrent usages. Both tasks set **usesService(gate)** with limit 1. `Thread.sleep(250)` is used solely to observe overlap; never use sleep as synchronization in production.
 
-### 9.1. Cấu trúc
+### 9.1. Structure
 
 ~~~text
 shared-service-lab/
@@ -311,7 +311,7 @@ shared-service-lab/
     └── build.gradle
 ~~~
 
-Các file Wrapper được sinh bằng **gradle wrapper** ở máy có Gradle CLI đáng tin, sau đó dùng **./gradlew** hoặc **.\gradlew.bat** trong repo. **buildSrc** là build logic của Gradle, không phải module ứng dụng trong include.
+Wrapper files are generated via **gradle wrapper** on a machine with a trusted Gradle CLI, then executed using **./gradlew** or **.\gradlew.bat** in the repo. **buildSrc** is Gradle build logic, not an included application module.
 
 ### 9.2. settings.gradle
 
@@ -332,7 +332,7 @@ dependencies {
 }
 ~~~
 
-**gradleApi()** cung cấp Gradle API để biên dịch class service. **buildSrc** được biên dịch trước khi các build script chính cần đến **SharedGate**. JDK chạy Gradle phải tương thích; app Java dùng toolchain 17.
+**gradleApi()** supplies Gradle APIs to compile the service class. **buildSrc** is compiled before main build scripts reference **SharedGate**. The JDK running Gradle must be compatible; the Java app uses toolchain 17.
 
 ### 9.4. buildSrc/src/main/java/demo/build/SharedGate.java
 
@@ -369,9 +369,9 @@ public abstract class SharedGate
 }
 ~~~
 
-**AtomicInteger** đảm bảo thao tác tăng/giảm **active** không có data race. **finally** giảm biến ngay cả khi task bị interrupt. **close()** được Gradle gọi khi instance không còn cần; ở dự án thật nó đóng resource (database connection, server, client), không chỉ println. **Thread.sleep** mô phỏng công việc chứ không quyết định chính sách song song.
+**AtomicInteger** ensures increments/decrements on **active** are free of data races. **finally** decrements the counter even if the task is interrupted. **close()** is called by Gradle when the instance is no longer needed; in real projects it closes resources (database connections, servers, clients) rather than just printing. **Thread.sleep** simulates work rather than enforcing concurrency policy.
 
-### 9.5. build.gradle ở root
+### 9.5. Root build.gradle
 
 ~~~groovy
 plugins {
@@ -380,12 +380,12 @@ plugins {
 
 tasks.register('runAll') {
     group = 'verification'
-    description = 'Chạy hai task dùng service chung'
+    description = 'Run two tasks using the shared service'
     dependsOn ':app:useGate', ':lib:useGate'
 }
 ~~~
 
-**runAll** chỉ khai báo hai dependency. Nó không tự dùng service và không cần chiếm slot.
+**runAll** only declares two dependencies. It does not use the service itself and needs no slot.
 
 ### 9.6. app/build.gradle
 
@@ -420,7 +420,7 @@ tasks.register('useGate') {
 }
 ~~~
 
-Application plugin tạo task **run**. Task **useGate** là task riêng, có provider, khai báo **usesService(gate)** và lấy instance trong doLast chứ không ở configuration.
+The Application plugin creates the **run** task. **useGate** is a separate task holding the provider, declaring **usesService(gate)**, and retrieving the instance inside `doLast` rather than configuration.
 
 ### 9.7. lib/build.gradle
 
@@ -445,7 +445,7 @@ tasks.register('useGate') {
 }
 ~~~
 
-Cả hai script dùng **cùng tên registration và implementation class** thuộc cùng Gradle build. **registerIfAbsent** không tạo một service riêng cho từng project. Để không phụ thuộc thứ tự đăng ký, cả hai chỗ đặt cùng limit 1. Trong sản phẩm, nên đăng ký thống nhất qua convention plugin thay vì nhân bản đoạn script này.
+Both scripts use **the exact same registration name and implementation class** within the same Gradle build. **registerIfAbsent** does not create separate services per project. To remain independent of evaluation order, both specify the same limit of 1. In production, register centrally in a convention plugin rather than duplicating this snippet.
 
 ### 9.8. app/src/main/java/demo/App.java
 
@@ -465,9 +465,9 @@ public final class App {
 }
 ~~~
 
-**record** được Java 17 hỗ trợ. Đường dẫn, package và tên class phải khớp đúng như trên. Chương trình chỉ dùng Java standard library.
+**record** is supported by Java 17. Directory path, package, and class name must match above. The program uses only the Java standard library.
 
-### 9.9. Các lệnh chạy
+### 9.9. Run commands
 
 Linux/macOS:
 
@@ -485,7 +485,7 @@ Windows PowerShell:
 .\gradlew.bat :app:run
 ~~~
 
-Các dòng do service in khi chạy **runAll** có thể xuất hiện theo thứ tự dưới đây:
+Lines printed by the service when running **runAll** may appear in order like:
 
 ~~~text
 START app active=1
@@ -495,17 +495,17 @@ END lib
 CLOSE sharedGate
 ~~~
 
-Thứ tự **app/lib không cố định**: scheduler có thể chạy lib trước app. Điều cần kiểm tra là không có khoảng **START–END** chồng nhau khi maxParallelUsages=1, và **active=1** cho từng lần dùng. Vị trí dòng **CLOSE** phụ thuộc lúc Gradle giải phóng service sau khi task cuối kết thúc.
+The **app/lib ordering is not fixed**: the scheduler may run `lib` before `app`. What to verify is that **START–END** windows never overlap when `maxParallelUsages=1`, and **active=1** for each usage. Where **CLOSE** appears depends on when Gradle releases the service after the last task finishes.
 
-Dòng stdout **chính xác của chương trình Java** khi gọi **:app:run**:
+**Exact stdout of the Java program** when calling **:app:run**:
 
 ~~~text
 Java 17 OK: Gradle
 ~~~
 
-Gradle có thể in thêm task log và trạng thái build. Chỉ gọi **:app:run** không cần kích hoạt service, vì task Java không được cấu hình dùng gate.
+Gradle may also print task logs and build status. Calling **:app:run** alone does not trigger the service, because the Java task is not configured to use `gate`.
 
-### 9.10. Chạy Java bằng javac để kiểm tra riêng source
+### 9.10. Running Java with javac to verify sources independently
 
 Linux/macOS:
 
@@ -523,31 +523,31 @@ javac --release 17 -d out app\src\main\java\demo\App.java
 java -cp out demo.App
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 Java 17 OK: Gradle
 ~~~
 
-Lệnh javac xác minh Java source; chỉ các lệnh Gradle **runAll** mới kiểm tra Build Service, task scheduling và giới hạn đồng thời.
+`javac` verifies the Java source; only the Gradle **runAll** commands test the Build Service, task scheduling, and concurrency limits.
 
-## 10. Thử thay đổi giới hạn và quan sát
+## 10. Experimenting with changing limits and observing
 
-**Trường hợp A — giữ limit=1:** Chạy **runAll --parallel --max-workers=4**. Kỳ vọng các task đã khai báo usage không được scheduler cho dùng đồng thời quá một task.
+**Case A — keep limit=1:** Run **runAll --parallel --max-workers=4**. Expect tasks declaring usage not to be scheduled concurrently beyond one task at a time.
 
-**Trường hợp B — đổi limit=2:** Thay **maxParallelUsages.set(1)** bằng **maxParallelUsages.set(2)** ở **cả hai module** rồi chạy lại. Có thể thấy **START app active=1** và **START lib active=2** trước một dòng END, nếu scheduler cho hai task chạy đồng thời. Tuy nhiên không thấy overlap trong một lượt chạy cũng không chứng minh Gradle sai: concurrency là cơ hội, không phải yêu cầu bắt buộc.
+**Case B — change limit=2:** Replace **maxParallelUsages.set(1)** with **maxParallelUsages.set(2)** in **both modules** and rerun. You may see **START app active=1** and **START lib active=2** before an END line if the scheduler runs both tasks concurrently. Still, seeing no overlap in one run does not prove Gradle broken: concurrency is an opportunity, not a guarantee.
 
-**Trường hợp C — cố ý bỏ usesService:** Tạm xóa dòng **usesService(gate)** ở một module, nhưng để lời gọi **gate.get()**. Giới hạn service không còn được khai báo đầy đủ với scheduler. Có thể gặp overlap dù limit=1, tùy scheduling. Cần khôi phục dòng usage ngay sau thử nghiệm. Đừng biến bài test này thành config production.
+**Case C — intentionally omit usesService:** Temporarily remove **usesService(gate)** in one module while keeping **gate.get()**. Service limits are no longer fully declared to the scheduler. Overlap may occur despite limit=1 depending on scheduling. Restore the usage declaration immediately after testing. Never ship that test setup to production.
 
-**Trường hợp D — không kích hoạt service:** Chỉ chạy **:app:run**. Vì task này không lấy service, provider có thể không cần tạo instance, nên dòng **CLOSE sharedGate** không xuất hiện. Đó không phải lỗi.
+**Case D — never trigger the service:** Run only **:app:run**. Since this task never fetches the service, the provider need not instantiate it, so **CLOSE sharedGate** never prints. That is not an error.
 
-**Trường hợp E — task ném lỗi:** Trong method use, thử ném IllegalStateException có chủ đích trước khi kết thúc, vẫn giữ finally. Task phải FAILED; bộ đếm vẫn được trả về trạng thái đúng, và Gradle cố gắng dọn service nếu tiến trình còn hoạt động bình thường. Đừng đưa lỗi thử nghiệm vào CI phát hành.
+**Case E — task throws an error:** Inside `use`, intentionally throw `IllegalStateException` before returning, keeping `finally`. The task must become `FAILED`; the counter still returns cleanly to its previous state, and Gradle attempts to close the service if the process stays alive normally. Never push test failures to release CI.
 
-## 11. Vấn đề thread-safety và mô hình tài nguyên
+## 11. Thread safety and resource modeling issues
 
-### 11.1. Mutable state không được bảo vệ
+### 11.1. Unprotected mutable state
 
-Ví dụ sai trong một service dùng chung:
+Bad example in a shared service:
 
 ~~~java
 private int count;
@@ -557,7 +557,7 @@ public void increment() {
 }
 ~~~
 
-Hai thread cùng tăng biến có thể mất cập nhật. Thay bằng:
+Two threads incrementing concurrently can lose updates. Replace with:
 
 ~~~java
 private final java.util.concurrent.atomic.AtomicInteger count =
@@ -568,87 +568,87 @@ public int increment() {
 }
 ~~~
 
-AtomicInteger chỉ bảo vệ phép cập nhật trên biến đó. Khi một bất biến gồm nhiều field, một map, connection pool hoặc transaction, cần synchronized lock, concurrent collection, immutable state hoặc giao thức phù hợp. **maxParallelUsages không tự bảo vệ mọi thread của một task**.
+`AtomicInteger` only protects operations on that single variable. When an invariant spans multiple fields, a map, a connection pool, or a transaction, use synchronized locks, concurrent collections, immutable state, or an appropriate protocol. **`maxParallelUsages` does not automatically protect multiple threads inside one task**.
 
-### 11.2. Chỉ giới hạn task chưa chắc giới hạn tài nguyên thực
+### 11.2. Task limits alone may not cap real resources
 
-Nếu một task dùng service rồi tạo 10 work action đồng thời, scheduler xem đó là **một task sử dụng service**, không phải 10 slot tự động. Vì vậy cần thiết kế **Semaphore**, connection pool hoặc rate limiter bên trong service khi tài nguyên thực có giới hạn theo thread/request.
+If a task uses a service and spawns 10 concurrent work actions, the scheduler counts that as **one task using the service**, not 10 slots automatically. Therefore design a **Semaphore**, connection pool, or rate limiter inside the service whenever real resources are bounded per thread/request.
 
-Với tài nguyên chịu giám sát toàn hệ thống, đặt hạn mức tại server/client chung. Hai Gradle build khác nhau có thể cùng maxParallelUsages=1 và vẫn truy cập một DB cùng lúc.
+For globally monitored resources, enforce limits at the shared server/client. Two separate Gradle builds can each have `maxParallelUsages=1` and still hit the same DB simultaneously.
 
-### 11.3. Producer–consumer không thể thay bằng Shared Build Service
+### 11.3. Producer–consumer cannot be replaced by Shared Build Services
 
-Ví dụ task A sinh **build/generated/data.json**, task B cần file đó. Dùng file output Provider và input của task để Gradle biết B phụ thuộc A. Đừng đặt dữ liệu file vào field service rồi hy vọng Gradle suy ra dependency.
+Suppose task A generates **build/generated/data.json** and task B needs that file. Use file output Providers and task inputs so Gradle knows B depends on A. Never stash file data in a service field hoping Gradle infers dependencies.
 
 ~~~text
-Task producer
+Producer task
   |
   +-- @OutputFile / Provider<RegularFile>
                    |
                    v
-Task consumer -- @InputFile
+Consumer task -- @InputFile
 ~~~
 
-**dependsOn(taskProvider)** hoặc wiring output Provider biểu diễn thứ tự nghiệp vụ, còn **maxParallelUsages** chỉ điều phối mức sử dụng chung. Hai khái niệm độc lập; có thể cần cả hai.
+**dependsOn(taskProvider)** or wiring output Providers expresses business ordering, whereas **maxParallelUsages** only coordinates shared resource usage. These are independent concepts; you may need both.
 
-### 11.4. Không coi state của service là task input tự động
+### 11.4. Never treat service state as automatic task input
 
-Nếu output của task thay đổi theo một field mutable của service mà Gradle không biết, up-to-date checks và build cache có thể trả kết quả cũ sai. Khai báo input/output thực qua **@Input**, **@InputFile**, **@OutputFile** và Property/Provider phù hợp. Nếu task thực sự không thể cache đúng, cấu hình chính sách caching có chủ đích thay vì để Gradle đoán từ service.
+If a task's output varies with a mutable service field unknown to Gradle, up-to-date checks and the build cache can return stale results. Declare real inputs/outputs via **@Input**, **@InputFile**, **@OutputFile**, and suitable Properties/Providers. If a task cannot safely be cached, configure caching policy intentionally rather than letting Gradle guess from the service.
 
-## 12. Lỗi, cleanup và configuration cache
+## 12. Errors, cleanup, and configuration cache
 
-Một task có thể ném GradleException khi API ngoài bị lỗi. Không catch rồi in “SUCCESS” một cách giả tạo. Dùng try/finally để giải phóng session ở mức từng lần gọi và **AutoCloseable.close()** để đóng tài nguyên sống theo vòng đời service.
+A task can throw `GradleException` when an external API fails. Never catch it and print a fake "SUCCESS". Use `try/finally` to release per-call sessions and **AutoCloseable.close()** to close long-lived resources tied to the service lifecycle.
 
-**Không bảo đảm close() khi process bị kill cứng.** Với database transaction hoặc server ngoài, thiết kế timeout, lease, idempotency và cleanup dự phòng.
+**`close()` is not guaranteed on hard process kills.** For external database transactions or servers, design timeouts, leases, idempotency, and fallback cleanup.
 
-Khi bật configuration cache:
+When enabling the configuration cache:
 
 ~~~bash
 ./gradlew --configuration-cache runAll
 ./gradlew --configuration-cache runAll
 ~~~
 
-Gradle có thể lưu lại thông tin configuration khi tương thích, nhưng **service instance không tồn tại xuyên các lần build**; mỗi lần thực sự cần service sẽ tạo instance mới. Không lưu Project/Task object hoặc mutable script state vào service như cách né yêu cầu của configuration cache.
+Gradle can persist configuration metadata when compatible, yet **service instances do not survive across builds**; a fresh instance is created whenever genuinely needed. Never store `Project`/`Task` objects or mutable script state inside a service to bypass configuration cache checks.
 
-Đối với Worker API, Build Service có thể được truyền qua Provider đến work action ở những isolation mode được hỗ trợ. Tài liệu Gradle hiện hành có giới hạn đối với classloader/process isolation trong các ví dụ sử dụng service; cần kiểm tra tài liệu của phiên bản thực tế. Không mặc định một task launch nhiều worker sẽ được scheduler tính thành nhiều service usage slot.
+With the Worker API, Build Services can be passed via Providers to work actions in supported isolation modes. Current Gradle docs note limitations for classloader/process isolation in certain service-usage scenarios; check the documentation for your actual Gradle version. Never assume a task launching multiple workers counts as multiple service usage slots to the scheduler.
 
-Đối với giám sát task events, có thể dùng Build Service triển khai **OperationCompletionListener** kết hợp **BuildEventsListenerRegistry.onTaskCompletion(provider)**. Đây là vai trò khác với service điều phối license/client; không trộn các trách nhiệm không liên quan vào cùng một service khi logic và giới hạn khác nhau.
+For monitoring task events, a Build Service can implement **OperationCompletionListener** paired with **BuildEventsListenerRegistry.onTaskCompletion(provider)**. This serves a different role from license/client coordination services; avoid mixing unrelated responsibilities into one service when logic and limits differ.
 
-## 13. Bảng chẩn đoán nhanh
+## 13. Quick diagnostic table
 
-| Dấu hiệu | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Có registration nhưng không thấy instance/close | Không task nào thực sự lấy service | Kiểm tra task graph, provider.get, @ServiceReference |
-| Service khởi tạo ngay khi chạy help | Đọc provider ở top-level configuration | Giữ Provider lazy, dùng ở task action |
-| Limit=1 nhưng task vẫn tranh chấp | Thiếu usesService, @ServiceReference hoặc usage gián tiếp | Khai báo usage trực tiếp với Gradle |
-| Limit=2 nhưng task chạy tuần tự | Scheduler/worker count/graph không có parallelism | Thử task hai subproject, dùng --parallel --max-workers |
-| Nhiều project tạo instance khác nhau | Tên registration, type hoặc build registry khác | Chuẩn hóa tên/type, xác định đúng build scope |
-| registerIfAbsent ở hai module có settings khác nhau | Registration đầu tiên quyết định cấu hình ban đầu | Tập trung policy ở plugin, không cấu hình mâu thuẫn |
-| close không chạy khi hard kill | JVM bị chấm dứt bất thường | Timeout/lease/cleanup ngoài Gradle |
-| Service tạo lại khi dùng configuration cache | Instance không được cache; có thể eager-get ở configuration | Không giữ kỳ vọng instance xuyên build |
-| @ServiceReference không được inject | Tên/type không khớp, registration thiếu | Kiểm tra annotation, registry và provider |
-| Task B đọc file chưa tạo từ task A | Thiếu input/output wiring hoặc task dependency | Dùng Provider<RegularFile>, dependsOn khi cần |
-| Task UP-TO-DATE nhưng dữ liệu service đã đổi | State service chưa được khai báo như task input | Khai báo input nghiệp vụ tường minh |
-| Có race trong map hoặc counter | Mutable state không thread-safe | Atomic/concurrent collection/lock |
-| CI mất license dù limit=1 | Có nhiều build/runner độc lập | Dùng điều phối ở server/license system |
-| Build treo | Connection/lock không nhả hoặc request thiếu timeout | try/finally, timeout, log chẩn đoán |
+| Registered yet no instance/close observed | No task actually fetched the service | Check task graph, `provider.get`, `@ServiceReference` |
+| Service initializes even when running `help` | Provider read during top-level configuration | Keep Provider lazy, read in task action |
+| Limit=1 yet tasks still contend | Missing `usesService`, `@ServiceReference`, or indirect usage | Declare usage directly to Gradle |
+| Limit=2 yet tasks run sequentially | Scheduler/worker count/graph lacks parallelism | Test tasks in two subprojects with `--parallel --max-workers` |
+| Different projects create separate instances | Registration name, type, or build registry differs | Standardize name/type, verify build scope |
+| `registerIfAbsent` across modules has differing settings | First registration wins initial configuration | Centralize policy in a plugin, avoid conflicting configs |
+| `close` did not run on hard kill | JVM terminated abnormally | External timeouts/leases/cleanup |
+| Service recreated under configuration cache | Instances are not cached; or eager-get in configuration | Do not expect instances to persist across builds |
+| `@ServiceReference` not injected | Name/type mismatch, missing registration | Check annotation, registry, and provider |
+| Task B reads uncreated file from Task A | Missing input/output wiring or task dependency | Use `Provider<RegularFile>`, `dependsOn` if needed |
+| Task `UP-TO-DATE` even though service data changed | Service state not declared as task input | Declare explicit business inputs |
+| Race condition in map or counter | Non-thread-safe mutable state | Atomics/concurrent collections/locks |
+| CI exhausts licenses despite limit=1 | Multiple independent builds/runners | Enforce coordination at server/license system |
+| Build hangs | Connection/lock unreleased or missing request timeout | `try/finally`, timeouts, diagnostic logging |
 
-## 14. Quy trình tự kiểm tra và thực hành
+## 14. Self-check and practice workflow
 
-Khi nghi Build Service hoạt động sai, hỏi theo thứ tự:
+When suspecting a Build Service misbehaves, ask in order:
 
-1. Đã dùng đúng Gradle Wrapper và đúng build root chưa?
-2. **registerIfAbsent** có cùng name/type ở các project không?
-3. Task cần kiểm tra có nằm trong graph không?
-4. Task có gọi service lúc execution, hay service đã bị tạo sớm ở configuration?
-5. Task dùng **@ServiceReference**, hay dùng **@Internal + set(provider) + usesService(provider)**?
-6. **maxParallelUsages** là số nguyên dương và được thiết lập nhất quán chưa?
-7. Có đủ task song song thực sự để kiểm tra limit không?
-8. Logic bên trong service có thread-safe và try/finally không?
-9. Vòng đời close được quan sát trong điều kiện nào, có configuration cache/hard kill không?
-10. Input/output của task đã rõ, có đang lạm dụng service để chia sẻ file không?
+1. Are you using the right Gradle Wrapper and build root?
+2. Does **registerIfAbsent** share the same name/type across projects?
+3. Is the task under test actually in the task graph?
+4. Does the task access the service during execution, or was it eagerly created during configuration?
+5. Does the task use **@ServiceReference**, or **@Internal + set(provider) + usesService(provider)**?
+6. Is **maxParallelUsages** a positive integer configured consistently?
+7. Are there enough genuinely parallel tasks to test the limit?
+8. Is internal service logic thread-safe with `try/finally`?
+9. Under which conditions was `close` observed — configuration cache or hard kills?
+10. Are task inputs/outputs explicit, without abusing the service to share files?
 
-Các lệnh hữu ích:
+Useful commands:
 
 ~~~bash
 ./gradlew --version
@@ -658,40 +658,40 @@ Các lệnh hữu ích:
 ./gradlew --configuration-cache runAll
 ~~~
 
-**runAll** là tên task ví dụ ở mục 9, không tự có trong mọi Gradle build. Log dưới **--info** có thể giúp phân biệt cấu hình, task execution và lỗi khởi tạo service; không nhất thiết có đúng thứ tự in log giữa các module.
+**runAll** is the example task name from section 9, not built into every Gradle build. `--info` logs help distinguish configuration, task execution, and service initialization errors; exact log order across modules is not fixed.
 
-## 15. Câu hỏi củng cố
+## 15. Review questions
 
-1. Build Service được chia sẻ trong phạm vi nào, và vì sao không dùng nó để khóa giữa hai CI runner?
-2. Vì sao registerIfAbsent trả Provider chứ không nhất thiết khởi tạo service ngay?
-3. Khi custom task đánh dấu property service bằng **@Internal**, cần đủ những bước nào?
-4. Khi dùng **@ServiceReference("sharedGate")**, Gradle tự làm gì?
-5. maxParallelUsages=1 có khiến mọi task trong build tuần tự không?
-6. Tại sao một task tạo 20 thread vẫn có thể gây quá tải server khi limit=1?
-7. Vì sao AutoCloseable.close() không phải một task publish hoặc callback cuối build luôn chạy?
-8. Nếu service không bao giờ được dùng, có bắt buộc xuất hiện log close không?
-9. Build Service có được giữ sống giữa hai lần configuration cache hit không?
-10. Vì sao cần AtomicInteger hoặc đồng bộ dù đã dùng maxParallelUsages?
-11. Nếu task A tạo file cho task B, nên dùng Provider input/output hay Build Service state?
-12. Nếu hai module gọi registerIfAbsent cùng name nhưng khác limit, điều gì đáng lo?
+1. Within what scope is a Build Service shared, and why can't it lock across two CI runners?
+2. Why does `registerIfAbsent` return a Provider instead of immediately instantiating the service?
+3. When a custom task marks a service property with **@Internal**, what complete steps are required?
+4. When using **@ServiceReference("sharedGate")**, what does Gradle do automatically?
+5. Does `maxParallelUsages=1` serialize every task in the build?
+6. Why can one task spawning 20 threads still overload a server even with limit=1?
+7. Why is `AutoCloseable.close()` not a publishing task or guaranteed end-of-build callback?
+8. If a service is never used, must a close log appear?
+9. Does a Build Service stay alive across two configuration cache hits?
+10. Why are `AtomicInteger` or synchronization still needed despite `maxParallelUsages`?
+11. If Task A produces a file for Task B, should you use input/output Providers or Build Service state?
+12. If two modules call `registerIfAbsent` with the same name yet different limits, what is concerning?
 
-**Đáp án:** (1) một Gradle build, không khóa liên tiến trình/máy; (2) registration lazy; (3) nối provider vào property và usesService; (4) inject đúng service theo tên/type và nhận diện usage; (5) không, chỉ task dùng service; (6) cap đếm task không đếm thread/request; (7) phụ thuộc service được tạo và lifecycle Gradle, không thay task có input/output; (8) không; (9) không, instance được tạo mới; (10) service có thể được dùng từ nhiều thread và giới hạn có thể thay đổi; (11) input/output Provider và dependency; (12) registration đầu tiên quyết định cấu hình, nên nhất quán hoặc tập trung policy.
+**Answers:** (1) one Gradle build, cannot lock across processes/machines; (2) lazy registration; (3) wire provider to property and call `usesService`; (4) injects matching service by name/type and registers usage; (5) no, only tasks using the service; (6) cap counts tasks, not threads/requests; (7) depends on service instantiation and Gradle lifecycle, does not replace tasks with inputs/outputs; (8) no; (9) no, instances are created anew; (10) services can be used from multiple threads and limits may change; (11) input/output Providers and dependencies; (12) first registration dictates config, so keep consistent or centralize policy.
 
-## 16. Checklist áp dụng và tài liệu chính thức
+## 16. Adoption checklist and official documentation
 
-Trước khi merge code dùng Build Service:
+Before merging code using Build Services:
 
-- Xác định tài nguyên chia sẻ thật sự, giới hạn thực và phạm vi **một build**.
-- Đặt tên service ổn định, class/parameters nhất quán giữa các module.
-- Đăng ký lazily qua **gradle.sharedServices.registerIfAbsent**.
-- Khai báo usage chính xác bằng **usesService** hoặc **@ServiceReference**.
-- Chọn **maxParallelUsages** theo task-level capacity, không nhầm với số connection nội bộ.
-- Đảm bảo service thread-safe, có cleanup và timeout khi quản lý tài nguyên ngoài.
-- Khai báo đầy đủ task input/output, không dùng service thay dependency graph.
-- Thử khi bật **--parallel** và **configuration cache**, kiểm tra cả trường hợp lỗi.
-- Không đưa credential vào mã nguồn hoặc log; giữ quality gate của CI chính xác.
+- Identify the actual shared resource, real capacity limits, and **single-build** scope.
+- Pick a stable service name with consistent class/parameters across modules.
+- Register lazily via **gradle.sharedServices.registerIfAbsent**.
+- Declare usage properly via **usesService** or **@ServiceReference**.
+- Choose **maxParallelUsages** for task-level capacity, not confusing it with internal connection counts.
+- Ensure thread safety, cleanup, and timeouts when managing external resources.
+- Declare complete task inputs/outputs without replacing the dependency graph with services.
+- Test with **--parallel** and **configuration cache**, including failure cases.
+- Never put credentials into source code or logs; keep CI quality gates accurate.
 
-Tài liệu tham khảo:
+References:
 
 - [Gradle — Using Shared Build Services](https://docs.gradle.org/current/userguide/build_services.html)
 - [Gradle — BuildService API](https://docs.gradle.org/current/javadoc/org/gradle/api/services/BuildService.html)
@@ -701,4 +701,4 @@ Tài liệu tham khảo:
 - [Gradle — Sharing Build Logic with buildSrc](https://docs.gradle.org/current/userguide/sharing_build_logic_between_subprojects.html)
 - [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html)
 
-**Kết luận:** Build Service giúp Gradle chia sẻ một tài nguyên có vòng đời quản lý và điều phối số task sử dụng đồng thời. Ba điều quyết định tính đúng đắn là **khai báo usage cho scheduler**, **thiết kế service thread-safe/cleanup được** và **giữ input/output của task rõ ràng**. Khi áp dụng đúng, build đa module có thể sử dụng chung server, client hoặc license một cách kiểm soát mà không hy sinh tính đúng đắn của task graph, caching hay CI.
+**Conclusion:** Build Services let Gradle share a resource with a managed lifecycle and coordinate concurrent task usage. Three keys determine correctness: **declaring usage to the scheduler**, **designing thread-safe/cleanable services**, and **keeping task inputs/outputs explicit**. Applied properly, multi-module builds can share servers, clients, or licenses in a controlled manner without sacrificing task graph correctness, caching, or CI reliability.

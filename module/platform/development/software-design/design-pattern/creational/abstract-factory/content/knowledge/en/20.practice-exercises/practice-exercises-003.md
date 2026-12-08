@@ -1,55 +1,55 @@
-# Thêm họ HighContrast và ghi lại số điểm cần sửa trong chương trình
+# Adding the HighContrast Family and Recording Change Points in the Program
 
-## 1. Mục tiêu bài thực hành
+## 1. Practice Objective
 
-Bài tập này thuộc chương **Bài tập thực hành** của chủ đề **Abstract Factory** trong nhóm *Creational Design Patterns*. Bạn sẽ bắt đầu từ một chương trình có hai **họ sản phẩm** giao diện là **Light** và **Dark**, rồi bổ sung họ thứ ba **HighContrast**.
+This exercise belongs to the **Practice Exercises** chapter of the **Abstract Factory** topic in *Creational Design Patterns*. You will start from a program with two UI **product families**, **Light** and **Dark**, and then add a third family, **HighContrast**.
 
-Mục tiêu không chỉ là làm cho chương trình hiển thị thêm một chủ đề. Bạn phải **ghi nhận chính xác những nơi cần tạo mới hoặc sửa mã** khi mở rộng theo chiều *họ sản phẩm*, đồng thời kiểm tra xem client có còn độc lập với concrete product hay không.
+The goal is not merely to make the program display one more theme. You must **accurately record which places require new code versus modifications** when extending along the *product family* axis, while checking whether the client remains independent of concrete products.
 
-Kết thúc bài, bạn cần có:
+By the end of the exercise, you should have:
 
-- Một `HighContrastUiFactory` tạo ra cả `HighContrastButton` và `HighContrastCheckbox`.
-- Một lệnh chọn chủ đề `high-contrast` chạy được mà không thay đổi logic của `PreferencesScreen`.
-- Bảng **trước/sau** về số interface, concrete product và concrete factory.
-- Nhật ký **số điểm thay đổi**, tách rõ *thêm mới* với *chỉnh sửa mã có sẵn*.
-- Kết quả kiểm tra cho ba họ Light, Dark và HighContrast.
+- A `HighContrastUiFactory` that creates both `HighContrastButton` and `HighContrastCheckbox`.
+- A `high-contrast` theme selection command that runs without changing `PreferencesScreen` logic.
+- A **before/after** table of the number of interfaces, concrete products, and concrete factories.
+- A log of **change points**, clearly separating *new additions* from *edits to existing code*.
+- Verification results for all three families: Light, Dark, and HighContrast.
 
-**Phạm vi:** Bài dùng Java 17+ và in chuỗi mô phỏng giao diện để bạn tập trung vào kiến trúc. Tên “HighContrast” trong ví dụ chỉ thể hiện một họ sản phẩm mới; **nó không chứng minh giao diện thực tế đã đạt tiêu chuẩn tương phản hoặc khả năng tiếp cận**.
+**Scope:** The exercise uses Java 17+ and prints simulated UI strings so you can focus on architecture. The name “HighContrast” in this example only represents a new product family; **it does not prove that a real UI meets contrast or accessibility standards**.
 
-## 2. Phân tích bài toán trước khi viết mã
+## 2. Analyzing the Problem Before Writing Code
 
-Hệ thống ban đầu có **hai loại sản phẩm**:
+The initial system has **two product types**:
 
-1. `Button`: một nút với nhãn, có thể kết xuất thành chuỗi.
-2. `Checkbox`: một ô chọn với trạng thái, có thể kết xuất thành chuỗi.
+1. `Button`: a button with a label that can render to a string.
+2. `Checkbox`: a checkbox with a state that can render to a string.
 
-Và có **hai họ sản phẩm**:
+And it has **two product families**:
 
-- **Light**: `LightButton` + `LightCheckbox`, được tạo bởi `LightUiFactory`.
-- **Dark**: `DarkButton` + `DarkCheckbox`, được tạo bởi `DarkUiFactory`.
+- **Light**: `LightButton` + `LightCheckbox`, created by `LightUiFactory`.
+- **Dark**: `DarkButton` + `DarkCheckbox`, created by `DarkUiFactory`.
 
-Ma trận hiện tại:
+Current matrix:
 
-| Loại sản phẩm ↓ / Họ → | Light | Dark |
+| Product Type ↓ / Family → | Light | Dark |
 |---|---|---|
 | Button | `LightButton` | `DarkButton` |
 | Checkbox | `LightCheckbox` | `DarkCheckbox` |
 
-Sau khi mở rộng, ma trận mong muốn là:
+After extension, the desired matrix is:
 
-| Loại sản phẩm ↓ / Họ → | Light | Dark | HighContrast |
+| Product Type ↓ / Family → | Light | Dark | HighContrast |
 |---|---|---|---|
 | Button | `LightButton` | `DarkButton` | **`HighContrastButton`** |
 | Checkbox | `LightCheckbox` | `DarkCheckbox` | **`HighContrastCheckbox`** |
 
-Điểm cốt lõi là **thêm một cột** trong ma trận, tức một họ sản phẩm mới, **không thêm một loại sản phẩm mới**. Vì vậy `Button`, `Checkbox` và `UiFactory` vẫn có thể giữ nguyên hợp đồng nếu chúng đã được thiết kế đúng.
+The key point is **adding one column** in the matrix—a new product family—**without adding a new product type**. Therefore, `Button`, `Checkbox`, and `UiFactory` can keep their contracts unchanged if they were designed properly.
 
-### Sơ đồ hợp tác mong muốn
+### Desired Collaboration Diagram
 
 ```mermaid
 flowchart TD
-    U["Người dùng chọn chủ đề"]
-    R["Điểm cấu hình / Composition root"]
+    U["User selects theme"]
+    R["Configuration point / Composition root"]
     C["PreferencesScreen (Client)"]
     AF["UiFactory"]
     L["LightUiFactory"]
@@ -59,8 +59,8 @@ flowchart TD
     CP["Checkbox"]
 
     U --> R
-    R -->|"chọn một factory"| C
-    C -->|"phụ thuộc"| AF
+    R -->|"selects one factory"| C
+    C -->|"depends on"| AF
     L -. "implements" .-> AF
     D -. "implements" .-> AF
     H -. "implements" .-> AF
@@ -68,16 +68,16 @@ flowchart TD
     AF -->|"createCheckbox()"| CP
 ```
 
-`HighContrastUiFactory` phải trả hai concrete product của **cùng họ HighContrast**. Việc chọn họ nằm ở `Demo.main`; `PreferencesScreen` chỉ biết `UiFactory`, `Button` và `Checkbox`.
+`HighContrastUiFactory` must return two concrete products of the **same HighContrast family**. Family selection lives in `Demo.main`; `PreferencesScreen` only knows `UiFactory`, `Button`, and `Checkbox`.
 
-## 3. Mã nguồn ban đầu: chỉ hỗ trợ Light và Dark
+## 3. Initial Source Code: Supporting Only Light and Dark
 
-Để bài tập có thể chạy độc lập, toàn bộ ví dụ ban đầu được đặt vào một file **`Demo.java`**. Trong một dự án thực, bạn có thể đặt mỗi kiểu vào một file riêng; cách đếm **điểm thay đổi logic** và **số file vật lý** sẽ được phân biệt ở phần sau.
+So that the exercise can run standalone, the entire initial example is placed in a single file **`Demo.java`**. In a real project, you may place each type in its own file; counting **logical change points** versus **physical file counts** will be distinguished later.
 
-Tạo `Demo.java` với mã sau:
+Create `Demo.java` with the following code:
 
 ```java
-// Demo.java — phiên bản ban đầu, Java 17+
+// Demo.java — initial version, Java 17+
 
 // Abstract products
 interface Button {
@@ -94,7 +94,7 @@ interface UiFactory {
     Checkbox createCheckbox(boolean checked);
 }
 
-// Concrete products: họ Light
+// Concrete products: Light family
 record LightButton(String label) implements Button {
     @Override
     public String render() {
@@ -109,7 +109,7 @@ record LightCheckbox(boolean checked) implements Checkbox {
     }
 }
 
-// Concrete products: họ Dark
+// Concrete products: Dark family
 record DarkButton(String label) implements Button {
     @Override
     public String render() {
@@ -149,7 +149,7 @@ final class DarkUiFactory implements UiFactory {
     }
 }
 
-// Client chỉ biết các interface, không biết Light/Dark.
+// Client knows only interfaces, not Light/Dark.
 final class PreferencesScreen {
     private final UiFactory factory;
 
@@ -158,14 +158,14 @@ final class PreferencesScreen {
     }
 
     void show() {
-        Button save = factory.createButton("Lưu");
+        Button save = factory.createButton("Save");
         Checkbox notifications = factory.createCheckbox(true);
         System.out.println(save.render());
         System.out.println(notifications.render());
     }
 }
 
-// Composition root: nơi quyết định họ sản phẩm.
+// Composition root: decides the product family.
 public class Demo {
     public static void main(String[] args) {
         String theme = args.length == 0 ? "light" : args[0];
@@ -182,7 +182,7 @@ public class Demo {
 }
 ```
 
-Biên dịch và chạy trong thư mục chứa `Demo.java`:
+Compile and run in the folder containing `Demo.java`:
 
 ```powershell
 javac -encoding UTF-8 Demo.java
@@ -190,106 +190,106 @@ java Demo light
 java Demo dark
 ```
 
-Kết quả lần lượt:
+Outputs respectively:
 
 ```text
-Light button: Lưu
+Light button: Save
 Light checkbox: checked
 ```
 
 ```text
-Dark button: Lưu
+Dark button: Save
 Dark checkbox: checked
 ```
 
-Trước khi sửa, hãy xác nhận rằng `java Demo high-contrast` bị từ chối với thông báo chủ đề không xác định. Đây là kết quả **đúng của phiên bản ban đầu** và là mốc so sánh sau khi thực hành.
+Before editing, confirm that `java Demo high-contrast` is rejected with an unknown theme message. This is the **expected behavior of the initial version** and serves as the baseline for comparison after completing the exercise.
 
-### Vì sao thiết kế ban đầu phù hợp để mở rộng?
+### Why Is the Initial Design Suitable for Extension?
 
-- `UiFactory` trả về **product interfaces** `Button` và `Checkbox`.
-- Mỗi concrete factory chọn cả hai concrete product thuộc một họ.
-- `PreferencesScreen` gọi `render()` trên sản phẩm nhận được mà không kiểm tra `instanceof` hay tên lớp cụ thể.
-- `Demo.main` là nơi duy nhất quyết định họ sẽ dùng.
+- `UiFactory` returns the **product interfaces** `Button` and `Checkbox`.
+- Each concrete factory chooses both concrete products from one family.
+- `PreferencesScreen` calls `render()` on received products without checking `instanceof` or concrete class names.
+- `Demo.main` is the single place deciding which family to use.
 
-Nhờ đó, khi thêm HighContrast, ta dự kiến chỉ cần viết implementation mới và cập nhật **điểm chọn factory**.
+Thanks to this, when adding HighContrast, we expect only to write new implementations and update the **factory selection point**.
 
-## 4. Nhiệm vụ thực hành
+## 4. Practice Tasks
 
-Thực hiện bốn bước dưới đây **trước khi xem lời giải tham khảo**. Với mỗi bước, ghi lại đó là **thêm kiểu mới** hay **chỉnh sửa vị trí đã có**.
+Perform the four steps below **before looking at the reference solution**. For each step, note whether it is **adding a new type** or **editing an existing location**.
 
-### Bước 1 — Thêm concrete product `HighContrastButton`
+### Step 1 — Add Concrete Product `HighContrastButton`
 
-Tạo một `record` hoặc `class` triển khai `Button`. Nó cần:
+Create a `record` or `class` implementing `Button`. It needs to:
 
-- Nhận tham số `label` và giữ nguyên ý nghĩa nhãn của nút.
-- Triển khai `render()` theo định dạng `HighContrast button: <label>`.
-- Không yêu cầu thay chữ ký của `Button`.
+- Accept a `label` parameter and preserve the button's label meaning.
+- Implement `render()` in the format `HighContrast button: <label>`.
+- Require no signature changes to `Button`.
 
-Ví dụ, với nhãn `"Lưu"`, kết quả cần là:
+For example, with label `"Save"`, the output should be:
 
 ```text
-HighContrast button: Lưu
+HighContrast button: Save
 ```
 
-### Bước 2 — Thêm concrete product `HighContrastCheckbox`
+### Step 2 — Add Concrete Product `HighContrastCheckbox`
 
-Tạo `record` hoặc `class` triển khai `Checkbox`. Nó cần:
+Create a `record` or `class` implementing `Checkbox`. It needs to:
 
-- Nhận một giá trị `boolean checked`.
-- Trả `HighContrast checkbox: checked` nếu `true`.
-- Trả `HighContrast checkbox: unchecked` nếu `false`.
-- Không thay đổi `Checkbox`.
+- Accept a `boolean checked` value.
+- Return `HighContrast checkbox: checked` if `true`.
+- Return `HighContrast checkbox: unchecked` if `false`.
+- Make no changes to `Checkbox`.
 
-Điểm kiểm tra: hai concrete product mới cùng mô tả một họ HighContrast; không trộn `DarkCheckbox` vào factory HighContrast chỉ để chương trình biên dịch được.
+Checkpoint: the two new concrete products both represent one HighContrast family; do not mix `DarkCheckbox` into the HighContrast factory just to make the program compile.
 
-### Bước 3 — Thêm `HighContrastUiFactory`
+### Step 3 — Add `HighContrastUiFactory`
 
-Tạo một lớp `final class HighContrastUiFactory implements UiFactory`, triển khai đầy đủ:
+Create a class `final class HighContrastUiFactory implements UiFactory`, fully implementing:
 
 ```java
 Button createButton(String label);
 Checkbox createCheckbox(boolean checked);
 ```
 
-Phương thức thứ nhất trả sản phẩm từ `HighContrastButton`, phương thức thứ hai trả sản phẩm từ `HighContrastCheckbox`. Không sửa chữ ký hay thêm tham số `theme` vào `UiFactory`.
+The first method returns a `HighContrastButton`, and the second returns a `HighContrastCheckbox`. Do not modify method signatures or add a `theme` parameter to `UiFactory`.
 
-### Bước 4 — Thêm tùy chọn ở điểm chọn factory
+### Step 4 — Add an Option at the Factory Selection Point
 
-Mở `Demo.main`, thêm nhánh cho `"high-contrast"` vào `switch` đã có. Nhánh đó phải chọn `HighContrastUiFactory`, rồi truyền factory vào `PreferencesScreen` như hai nhánh còn lại.
+Open `Demo.main` and add a branch for `"high-contrast"` to the existing `switch`. That branch must select `HighContrastUiFactory`, then pass the factory into `PreferencesScreen` just like the other two branches.
 
-**Không sửa `PreferencesScreen`** để thêm `if (theme.equals("high-contrast"))` hoặc `new HighContrastButton(...)`. Nếu buộc phải làm thế, hãy xem lại thiết kế: client đang phụ thuộc vào concrete product hoặc cách lựa chọn họ.
+**Do not modify `PreferencesScreen`** to add `if (theme.equals("high-contrast"))` or `new HighContrastButton(...)`. If you feel forced to do so, review the design: the client is depending on concrete products or family selection logic.
 
-## 5. Bảng tự ghi điểm thay đổi
+## 5. Change-Point Self-Tracking Table
 
-Sao chép và điền bảng dưới đây trong lúc thực hành. Một **điểm thay đổi logic** là một vị trí có trách nhiệm riêng cần thêm hoặc chỉnh sửa; không đồng nghĩa một dòng code, một lần commit hoặc một file.
+Copy and fill in the table below as you practice. A **logical change point** is a location with a distinct responsibility that must be added or modified; it is not synonymous with one line of code, one commit, or one file.
 
-| Vị trí/kiểu | Thêm mới hay sửa? | Việc thực hiện | Đã hoàn thành? |
+| Location/Type | New or Edited? | Action Taken | Done? |
 |---|---|---|---|
-| `HighContrastButton` | Thêm mới | Triển khai `Button` và `render()` | ☐ |
-| `HighContrastCheckbox` | Thêm mới | Triển khai `Checkbox` và `render()` | ☐ |
-| `HighContrastUiFactory` | Thêm mới | Cung cấp đủ hai sản phẩm HighContrast | ☐ |
-| `Demo.main` — nhánh `switch` | Sửa vị trí có sẵn | Thêm lựa chọn `"high-contrast"` | ☐ |
-| `Button` | Dự kiến giữ nguyên | Hợp đồng đã đủ để sử dụng sản phẩm mới | ☐ |
-| `Checkbox` | Dự kiến giữ nguyên | Hợp đồng đã đủ để sử dụng sản phẩm mới | ☐ |
-| `UiFactory` | Dự kiến giữ nguyên | Hai phương thức tạo sản phẩm đã đủ | ☐ |
-| `PreferencesScreen` | Dự kiến giữ nguyên | Client chỉ dùng abstraction | ☐ |
-| `LightUiFactory` / `DarkUiFactory` | Dự kiến giữ nguyên | Không cần sửa họ đang hoạt động | ☐ |
+| `HighContrastButton` | New | Implement `Button` and `render()` | ☐ |
+| `HighContrastCheckbox` | New | Implement `Checkbox` and `render()` | ☐ |
+| `HighContrastUiFactory` | New | Supply both HighContrast products | ☐ |
+| `Demo.main` — `switch` branch | Edit existing location | Add `"high-contrast"` option | ☐ |
+| `Button` | Expected unchanged | Contract already suffices for the new product | ☐ |
+| `Checkbox` | Expected unchanged | Contract already suffices for the new product | ☐ |
+| `UiFactory` | Expected unchanged | Both creation methods already suffice | ☐ |
+| `PreferencesScreen` | Expected unchanged | Client depends only on abstractions | ☐ |
+| `LightUiFactory` / `DarkUiFactory` | Expected unchanged | No need to edit working families | ☐ |
 
-Ghi thêm ba con số của chính bạn:
+Record your own three numbers as well:
 
-- **Số kiểu thêm mới**: ______
-- **Số vị trí code hiện có phải sửa**: ______
-- **Tổng số điểm thay đổi logic**: ______
+- **Number of new types added**: ______
+- **Number of existing code locations modified**: ______
+- **Total logical change points**: ______
 
-Nếu bạn chọn mỗi class một file riêng, ghi thêm **số file mới** và **số file cũ bị sửa** để tránh nhầm với đếm ở mức kiểu/vị trí logic.
+If you place each class in its own separate file, also record **number of new files** and **number of existing files modified** to avoid confusing file counts with type/logical-location counts.
 
-## 6. Lời giải tham khảo
+## 6. Reference Solution
 
-Phần này cho lời giải **tối thiểu, đủ để chạy được**. Bạn có thể dùng tên lớp khác nếu vẫn đáp ứng contract và giữ đúng họ sản phẩm.
+This section provides a **minimal, runnable** solution. You may use different class names as long as the contract is satisfied and the product family stays consistent.
 
-### 6.1. Thêm ba kiểu HighContrast
+### 6.1. Adding the Three HighContrast Types
 
-Chèn các định nghĩa dưới đây vào `Demo.java` bên ngoài những lớp đã có (ví dụ sau `DarkUiFactory`):
+Insert the definitions below into `Demo.java` outside the existing classes (for example, after `DarkUiFactory`):
 
 ```java
 record HighContrastButton(String label) implements Button {
@@ -320,11 +320,11 @@ final class HighContrastUiFactory implements UiFactory {
 }
 ```
 
-Đây là **ba kiểu mới**: hai concrete product và một concrete factory. Trong ví dụ một file, chúng là ba khối mã mới trong cùng `Demo.java`.
+These are **three new types**: two concrete products and one concrete factory. In the single-file example, they are three new code blocks within the same `Demo.java`.
 
-### 6.2. Sửa đúng một vị trí có sẵn
+### 6.2. Editing Exactly One Existing Location
 
-Thay **đoạn `switch`** trong `Demo.main` bằng:
+Replace the **`switch` expression** in `Demo.main` with:
 
 ```java
 UiFactory factory = switch (theme) {
@@ -336,9 +336,9 @@ UiFactory factory = switch (theme) {
 };
 ```
 
-So với phiên bản đầu, thay đổi có ý nghĩa là **thêm một nhánh `case`**. Đây là **một vị trí có sẵn phải sửa**: composition root. Các lớp `PreferencesScreen`, `UiFactory`, `Button`, `Checkbox`, `LightUiFactory` và `DarkUiFactory` vẫn không phải đổi.
+Compared to the initial version, the meaningful change is **adding one `case` branch**. That is **one existing location modified**: the composition root. `PreferencesScreen`, `UiFactory`, `Button`, `Checkbox`, `LightUiFactory`, and `DarkUiFactory` remain untouched.
 
-### 6.3. Chạy lại và đối chiếu kết quả
+### 6.3. Recompiling and Comparing Results
 
 ```powershell
 javac -encoding UTF-8 Demo.java
@@ -347,18 +347,18 @@ java Demo light
 java Demo dark
 ```
 
-Kết quả mong đợi của lệnh `java Demo high-contrast`:
+Expected output for `java Demo high-contrast`:
 
 ```text
-HighContrast button: Lưu
+HighContrast button: Save
 HighContrast checkbox: checked
 ```
 
-Hai lệnh cũ vẫn phải xuất đúng kết quả Light và Dark như trước. Nếu HighContrast button hiển thị đúng nhưng checkbox vẫn có tiền tố `Dark`, code có thể vẫn hợp lệ về **kiểu trả về**, nhưng factory đã tạo sản phẩm **khác họ**.
+Both existing commands must still produce the exact Light and Dark outputs as before. If the HighContrast button displays properly while the checkbox still has the `Dark` prefix, the code may still be valid in terms of **return type**, yet the factory created a product from a **different family**.
 
-### 6.4. Kiểm tra trạng thái chưa được chọn
+### 6.4. Verifying the Unchecked State
 
-Ứng dụng mẫu trong `PreferencesScreen` luôn tạo checkbox với `true`. Để kiểm tra cả nhánh `false` mà không phải sửa client, có thể thêm một đoạn kiểm thử tạm thời riêng tại điểm kiểm tra hoặc trong một test:
+The sample application in `PreferencesScreen` always creates the checkbox with `true`. To test the `false` branch without modifying the client, you can add a small temporary verification snippet at a check point or inside a test:
 
 ```java
 UiFactory factory = new HighContrastUiFactory();
@@ -368,82 +368,82 @@ if (!"HighContrast checkbox: unchecked".equals(unchecked)) {
 }
 ```
 
-Đoạn trên là **mã kiểm tra bổ sung** và không bắt buộc để chương trình chính hoạt động. Nếu thêm thành test chính thức, hãy ghi nó vào cột **chi phí kiểm thử**, tránh nhập nhằng với **bốn điểm thay đổi code chính**.
+The snippet above is **additional verification code** and is not required for the main program to run. If you promote it to a formal test, record it under the **testing cost** column rather than mixing it up with the **four main code change points**.
 
-## 7. Đáp án bảng đếm thay đổi
+## 7. Change-Count Answer Key
 
-Với baseline và lời giải tham khảo ở trên:
+Given the baseline and reference solution above:
 
-| Hạng mục | Trước | Sau | Chênh lệch |
+| Item | Before | After | Delta |
 |---|---:|---:|---:|
-| Số họ sản phẩm \(F\) | 2 | 3 | +1 |
-| Số loại sản phẩm \(P\) | 2 | 2 | 0 |
-| Product interface | 2 | 2 | 0 |
-| Abstract factory interface | 1 | 1 | 0 |
-| Concrete product class | 4 | 6 | **+2** |
-| Concrete factory class | 2 | 3 | **+1** |
-| **Tổng kiểu trực tiếp của pattern** | **9** | **12** | **+3** |
-| Số vị trí code hiện có phải chỉnh sửa | — | `Demo.main` | **1** |
+| Number of product families \(F\) | 2 | 3 | +1 |
+| Number of product types \(P\) | 2 | 2 | 0 |
+| Product interfaces | 2 | 2 | 0 |
+| Abstract factory interfaces | 1 | 1 | 0 |
+| Concrete product classes | 4 | 6 | **+2** |
+| Concrete factory classes | 2 | 3 | **+1** |
+| **Total direct pattern types** | **9** | **12** | **+3** |
+| Existing code locations requiring edits | — | `Demo.main` | **1** |
 
-**Đáp án nhật ký điểm thay đổi:**
+**Change-point log answer key:**
 
-- **3 kiểu thêm mới:** `HighContrastButton`, `HighContrastCheckbox` và `HighContrastUiFactory`.
-- **1 vị trí code có sẵn cần chỉnh sửa:** nhánh chọn factory trong `Demo.main`.
-- **Tổng 4 điểm thay đổi logic chính:** 3 điểm bổ sung kiểu + 1 điểm chỉnh sửa.
+- **3 new types added:** `HighContrastButton`, `HighContrastCheckbox`, and `HighContrastUiFactory`.
+- **1 existing code location edited:** the factory selection branch in `Demo.main`.
+- **4 main logical change points total:** 3 type additions + 1 edit.
 
-Cần tách rõ **“+3 kiểu”** khỏi **“4 điểm thay đổi”**. Ba kiểu mới là ba phần cấu trúc được thêm vào. Nhánh `switch` không tạo ra một kiểu mới, nhưng vẫn là một điểm tích hợp phải sửa.
+Keep **“+3 types”** clearly separate from **“4 change points”**. The three new types are three structural elements added. The `switch` branch does not introduce a new type, yet it is still an integration point that must be edited.
 
-### Vì sao công thức ra đúng ba kiểu mới?
+### Why Does the Formula Yield Exactly Three New Types?
 
-Với \(F\) là số họ và \(P\) là số loại, mô hình chuẩn (một class cho mỗi ô ma trận) có:
+With \(F\) families and \(P\) product types, the standard model (one class per matrix cell) has:
 
 \[
 T(F,P)=(F+1)(P+1)
 \]
 
-Bài này đi từ \(F=2,P=2\) sang \(F=3,P=2\):
+This exercise goes from \(F=2,P=2\) to \(F=3,P=2\):
 
 \[
 T(2,2)=3\times3=9,\qquad T(3,2)=4\times3=12
 \]
 
-Do đó:
+Therefore:
 
 \[
 \Delta T=12-9=P+1=2+1=\boxed{3}
 \]
 
-Đây là số **kiểu mới cần thêm**, không phải số nơi phải sửa trong toàn bộ ứng dụng. Nơi chọn factory, cấu hình dependency injection, test và tài liệu có thể làm chi phí thay đổi cao hơn.
+This is the number of **new types to add**, not the total number of edits across the entire application. Factory selection, dependency injection configuration, tests, and documentation can raise the overall change cost.
 
-### Đếm file vật lý khác đếm điểm logic
+### Physical File Count Differs from Logical Point Count
 
-Vì ví dụ để mọi kiểu trong **một `Demo.java`**, về mặt file:
+Because the example places all types in **one `Demo.java`**, in terms of files:
 
-- **File Java mới:** 0.
-- **File Java đã sửa:** 1 (`Demo.java`).
-- **Kiểu Java được khai báo thêm:** 3.
-- **Vị trí tích hợp đã sửa:** 1.
+- **New Java files:** 0.
+- **Modified Java files:** 1 (`Demo.java`).
+- **Additional Java types declared:** 3.
+- **Integration locations edited:** 1.
 
-Nếu tổ chức **mỗi public/top-level class ở file riêng** theo cách thông dụng, có thể có **3 file Java mới** (`HighContrastButton.java`, `HighContrastCheckbox.java`, `HighContrastUiFactory.java`) và **1 file có sẵn phải sửa** (`Demo.java` hoặc nơi cấu hình factory). Hai cách tổ chức có **cùng thay đổi kiến trúc**, nhưng số file khác nhau.
+If you follow the common convention of **one public/top-level class per file**, there may be **3 new Java files** (`HighContrastButton.java`, `HighContrastCheckbox.java`, `HighContrastUiFactory.java`) and **1 existing file edited** (`Demo.java` or the factory configuration location). Both layouts represent the **same architectural change**, even though the file counts differ.
 
-Trong hệ thống dùng DI container, thay đổi tại composition root có thể là sửa cấu hình đăng ký factory, map lựa chọn theme hay registry, thay vì nhánh `switch`. Hãy ghi số vị trí tích hợp **thực tế**, không mặc định mọi hệ thống đều đúng bốn điểm.
+In a system using a DI container, the edit at the composition root might be updating factory registration, a theme selection map, or a registry instead of a `switch` branch. Record the **actual** integration points rather than assuming every system has exactly four points.
 
-## 8. Kiểm tra tính đúng đắn, không chỉ số lớp
+## 8. Checking Correctness, Not Just Class Counts
 
-Bài thực hành được coi là hoàn thành về hành vi khi thỏa những điều sau:
+The exercise is behaviorally complete when the following hold:
 
-| Tiêu chí | Cách quan sát |
+| Criterion | How to Observe |
 |---|---|
-| Chạy được với HighContrast | `java Demo high-contrast` trả hai dòng HighContrast tương ứng |
-| Không làm hỏng Light/Dark | `java Demo light` và `java Demo dark` vẫn cho kết quả ban đầu |
-| Đúng loại sản phẩm | `HighContrastButton implements Button` và `HighContrastCheckbox implements Checkbox` |
-| Đúng họ sản phẩm | `HighContrastUiFactory` không tạo `LightButton` hoặc `DarkCheckbox` |
-| Client không phụ thuộc implementation | `PreferencesScreen` không có nhánh theme, `instanceof` hay ép kiểu |
-| Factory interface ổn định | `UiFactory` vẫn chỉ có `createButton` và `createCheckbox` |
-| Kiểm thử trạng thái | Checkbox `true` và `false` đều render đúng |
-| Nhật ký thay đổi rõ ràng | Phân biệt **3 kiểu mới**, **1 vị trí sửa** và thay đổi test bổ sung nếu có |
+| Runs with HighContrast | `java Demo high-contrast` outputs the two corresponding HighContrast lines |
+| Does not break Light/Dark | `java Demo light` and `java Demo dark` still produce the original outputs |
+| Correct product types | `HighContrastButton implements Button` and `HighContrastCheckbox implements Checkbox` |
+| Correct product family | `HighContrastUiFactory` does not create `LightButton` or `DarkCheckbox` |
+| Client independent of implementations | `PreferencesScreen` has no theme branches, `instanceof`, or casts |
+| Stable factory interface | `UiFactory` still has only `createButton` and `createCheckbox` |
+| State testing | Both `true` and `false` checkboxes render properly |
+| Clear change log | Distinguishes **3 new types**, **1 edited location**, and any extra test changes |
 
-Bạn có thể dùng bộ kiểm tra hợp đồng đơn giản sau trong một lớp test hoặc phương thức chạy thử riêng:
+You can use the following simple contract check in a test class or standalone runner method:
 
 ```java
 static void verify(UiFactory factory, String family) {
@@ -462,72 +462,71 @@ static void verify(UiFactory factory, String family) {
     }
 }
 
-// Chạy các trường hợp:
+// Run cases:
 // verify(new LightUiFactory(), "Light");
 // verify(new DarkUiFactory(), "Dark");
 // verify(new HighContrastUiFactory(), "HighContrast");
 ```
 
-Đây là kiểm tra với **chuỗi đầu ra của bài thực hành**. Trong sản phẩm UI thật, kiểm tra chủ đề thường dựa trên thiết lập style, token màu, hành vi và yêu cầu accessibility, không chỉ kiểm tra tiền tố chuỗi.
+This checks **the practice exercise's output strings**. In real UI products, theme verification typically relies on style configuration, color tokens, behavior, and accessibility requirements—not just string prefix checks.
 
-## 9. Bẫy thường gặp khi thêm HighContrast
+## 9. Common Pitfalls When Adding HighContrast
 
-### Bẫy 1 — Thêm nhiều điều kiện vào client
+### Pitfall 1 — Adding More Conditionals into the Client
 
 ```java
-// Cách làm không phù hợp khi muốn thực hành Abstract Factory:
+// Improper approach when practicing Abstract Factory:
 if ("high-contrast".equals(theme)) {
-    System.out.println(new HighContrastButton("Lưu").render());
+    System.out.println(new HighContrastButton("Save").render());
 }
 ```
 
-Client giờ phải biết tên lớp và cách tạo sản phẩm thuộc từng họ. Khi thêm một chủ đề khác, số nhánh trong client tiếp tục tăng. Hãy giữ logic lựa chọn ở composition root, còn client nhận `UiFactory`.
+Now the client must know class names and how to instantiate products for each family. When another theme is added, branches in the client keep growing. Keep selection logic at the composition root and pass `UiFactory` to the client.
 
-### Bẫy 2 — Sửa interface factory để trả concrete class
+### Pitfall 2 — Changing the Factory Interface to Return Concrete Classes
 
 ```java
-// Không nên đổi hợp đồng chung thành kiểu sản phẩm của riêng HighContrast:
+// Do not narrow the shared contract to HighContrast's specific product type:
 interface BadUiFactory {
     HighContrastButton createButton(String label);
 }
 ```
 
-Như vậy các factory Light và Dark không còn có thể thay thế cùng một abstraction theo dự định. Factory interface phải trả về `Button` và `Checkbox`.
+Then the Light and Dark factories can no longer be substituted under the same intended abstraction. The factory interface must return `Button` and `Checkbox`.
 
-### Bẫy 3 — Chỉ thêm một sản phẩm của họ mới
+### Pitfall 3 — Adding Only One Product of the New Family
 
-`HighContrastUiFactory` tạo `HighContrastButton` nhưng dùng lại `DarkCheckbox` có thể biên dịch nếu cả hai cùng implements đúng product interface. Tuy nhiên, nó vi phạm mục tiêu tạo ra **họ sản phẩm tương thích**. Bài tập yêu cầu cả hai sản phẩm cùng thuộc HighContrast.
+`HighContrastUiFactory` creating `HighContrastButton` while reusing `DarkCheckbox` might compile if both implement the right product interfaces. However, it violates the goal of producing a **compatible product family**. The exercise requires both products to belong to HighContrast.
 
-### Bẫy 4 — Đếm mọi dòng sửa là một “điểm”
+### Pitfall 4 — Counting Every Edited Line as a “Point”
 
-Thêm 20 dòng khai báo `HighContrastUiFactory` không có nghĩa “20 điểm thiết kế”. Nếu đang đánh giá **tác động cấu trúc**, hãy đếm từng kiểu mới và từng vị trí logic hiện hữu phải thay đổi. Nếu muốn đo **khối lượng mã**, dùng thêm các số liệu như số dòng thêm/xóa, số file, độ phức tạp test; không đánh đồng chúng.
+Adding 20 lines to declare `HighContrastUiFactory` does not mean “20 design points.” When evaluating **structural impact**, count each new type and each existing logical location that had to change. If you want to measure **code volume**, also use metrics like lines added/removed, file count, or test complexity; do not conflate them.
 
-### Bẫy 5 — Kết luận Abstract Factory không có chi phí
+### Pitfall 5 — Concluding Abstract Factory Has Zero Cost
 
-Việc thêm một họ nhìn có vẻ gọn vì client không sửa, nhưng vẫn đòi hỏi:
+Adding a family looks clean because the client stays untouched, yet it still requires:
 
-- Triển khai đủ sản phẩm mới trong họ.
-- Đăng ký và cung cấp cách chọn factory mới.
-- Kiểm tra cả các phương thức factory và tính tương thích giữa sản phẩm.
-- Bổ sung tài liệu hoặc giao diện lựa chọn chủ đề nếu sản phẩm thực tế yêu cầu.
+- Implementing all new products in the family.
+- Registering and providing selection for the new factory.
+- Testing both factory methods and cross-product compatibility.
+- Updating documentation or theme-selection UI if a real product requires it.
 
-Mẫu thiết kế giúp **khoanh vùng tác động**, nhưng không làm biến mất công việc triển khai và kiểm thử.
+The pattern **localizes impact**, rather than eliminating implementation and testing work.
 
-## 10. Nâng cao: dự đoán tác động của lần mở rộng tiếp theo
+## 10. Advanced: Predicting the Impact of the Next Extension
 
-Sau khi có ba họ Light, Dark, HighContrast và hai loại Button, Checkbox, hãy thử trả lời:
+Once you have three families (Light, Dark, HighContrast) and two types (Button, Checkbox), try answering:
 
-**Câu A.** Nếu thêm họ `Solarized` thì mô hình chuẩn có thêm bao nhiêu kiểu?
+**Question A.** If you add a `Solarized` family, how many new types does the standard model add?
 
-**Câu B.** Nếu thay vì thêm họ, bạn thêm **loại sản phẩm `TextField`** thì cần thêm bao nhiêu kiểu, và những factory nào phải chỉnh sửa?
+**Question B.** If instead of adding a family, you add a **`TextField` product type**, how many new types are needed, and which factories must be modified?
 
-**Câu C.** Tại sao `PreferencesScreen` không cần sửa khi thêm họ HighContrast, nhưng có thể cần sửa nếu trang này muốn dùng `TextField`?
+**Question C.** Why does `PreferencesScreen` stay untouched when adding the HighContrast family, yet may need changes if the screen wants to use `TextField`?
 
-**Đáp án gợi ý:**
+**Suggested answers:**
 
-- **A:** \(P+1=2+1=3\) kiểu mới: một `SolarizedUiFactory` và hai concrete product; nơi đăng ký/chọn họ có thể cần sửa.
-- **B:** \(F+1=3+1=4\) kiểu mới: một `TextField` interface và ba concrete product, đồng thời phải bổ sung phương thức `createTextField()` vào `UiFactory` và cập nhật **cả ba concrete factory**. Số kiểu tăng bốn nhưng số điểm chỉnh sửa hiện hữu lớn hơn.
-- **C:** Khi thêm họ, contract các sản phẩm client đang sử dụng không đổi. Khi client cần một **loại sản phẩm mới**, logic sử dụng của trang sẽ có thêm thao tác với `TextField`; đó là **yêu cầu chức năng mới**, không phải lỗi của Abstract Factory.
+- **A:** \(P+1=2+1=3\) new types: one `SolarizedUiFactory` and two concrete products; the family registration/selection point may also need editing.
+- **B:** \(F+1=3+1=4\) new types: one `TextField` interface and three concrete products, plus adding `createTextField()` to `UiFactory` and updating **all three concrete factories**. The type count grows by four, and the number of edits to existing code is larger.
+- **C:** When adding a family, the contracts of the products the client already uses remain unchanged. When the client needs a **new product type**, the screen's usage logic adds interactions with `TextField`; that is a **new functional requirement**, not a flaw in Abstract Factory.
 
-**Ghi nhớ:** Với bài thực hành cụ thể này, việc bổ sung họ HighContrast dẫn đến **2 concrete product mới, 1 concrete factory mới và 1 vị trí chọn factory phải sửa**. Ba kiểu mới là kết quả của công thức mở rộng theo một họ; bốn điểm thay đổi là kết quả kiểm đếm trực tiếp trên chương trình mẫu. Điểm đáng giá của Abstract Factory là `PreferencesScreen`, các product interface và các concrete factory hiện có vẫn tiếp tục làm việc qua hợp đồng cũ.
-
+**Remember:** In this specific exercise, adding the HighContrast family results in **2 new concrete products, 1 new concrete factory, and 1 factory-selection edit**. Three new types come from the single-family extension formula; four change points come from directly counting edits in the sample program. The value of Abstract Factory is that `PreferencesScreen`, the product interfaces, and the existing concrete factories continue working through the established contract.

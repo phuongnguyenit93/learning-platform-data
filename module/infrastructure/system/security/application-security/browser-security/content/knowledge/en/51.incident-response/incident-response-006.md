@@ -1,283 +1,283 @@
-# Sự cố extension độc hại
+# Malicious browser extension incident
 
-Sự cố extension độc hại xảy ra khi một tiện ích trình duyệt thực hiện hành vi vượt quá mục đích được người dùng hoặc tổ chức chấp thuận, chẳng hạn thu thập nội dung trang, lấy thông tin đăng nhập, đọc cookie, theo dõi hoạt động duyệt web, chèn mã vào website hoặc gửi dữ liệu đến máy chủ không được phép. Extension có thể độc hại ngay từ đầu, bị chiếm quyền phát hành hoặc nhận một bản cập nhật đã bị cài mã độc.
+A malicious extension incident occurs when a browser extension performs actions beyond the purpose approved by the user or organization, such as scraping page content, stealing login credentials, reading cookies, tracking browsing activity, injecting code into websites, or exfiltrating data to unauthorized servers. An extension may be malicious from the outset, have its publishing pipeline hijacked, or receive an update containing injected malware.
 
-Extension chạy trong môi trường trình duyệt nhưng có thể được cấp quyền rộng hơn JavaScript của một trang web thông thường. Tùy permission, host access và API được browser hỗ trợ, extension có thể đọc hoặc thay đổi DOM trên nhiều website, quan sát tab, gửi request, truy cập storage hoặc tương tác với các thành phần đặc quyền của browser. Nếu extension độc hại hoạt động trong một profile đã đăng nhập, dữ liệu bị ảnh hưởng có thể gồm nội dung ứng dụng, phiên đăng nhập, token, thông tin tài khoản và dữ liệu doanh nghiệp.
+Extensions execute inside the browser environment yet can be granted broader privileges than ordinary web page JavaScript. Depending on permissions, host access, and browser-supported APIs, an extension can read or modify the DOM across multiple websites, observe tabs, send requests, access storage, or interact with privileged browser components. If a malicious extension operates inside a signed-in profile, affected data can include application content, login sessions, tokens, account details, and enterprise data.
 
-Ứng phó cần xác định extension và phạm vi ảnh hưởng, chặn hoạt động tiếp diễn, bảo toàn bằng chứng, xử lý các phiên và thông tin xác thực có thể đã bị lộ, sau đó khôi phục browser trong trạng thái tin cậy. Việc gỡ extension không tự thu hồi cookie, token hoặc quyền OAuth mà extension có thể đã lấy trước đó.
+Response must identify the extension and its impact scope, halt ongoing activity, preserve evidence, handle potentially exposed sessions and credentials, and restore the browser to a trusted state. Uninstalling an extension does not automatically revoke cookies, tokens, or OAuth grants the extension may have previously captured.
 
-## Phạm vi và dấu hiệu nhận biết
+## Scope and indicators
 
-Một extension có thể xuất hiện dưới nhiều hình thức:
+An extension can appear in several forms:
 
-- Extension được cài từ cửa hàng chính thức nhưng có hành vi không đúng với mô tả.
-- Extension hợp lệ bị chiếm tài khoản nhà phát triển hoặc quy trình phát hành, sau đó phát hành bản cập nhật độc hại.
-- Extension bị thay đổi sau khi cài do máy tính hoặc thư mục extension bị xâm nhập.
-- Extension được cài ngoài cửa hàng, ở chế độ developer/unpacked hoặc qua chính sách quản trị doanh nghiệp.
-- Extension hợp lệ có dependency, thư viện hoặc dịch vụ máy chủ bị xâm phạm và bắt đầu gửi dữ liệu đến nơi khác.
+- Installed from an official store yet behaving inconsistently with its description.
+- A legitimate extension whose developer account or release pipeline was compromised, subsequently pushing a malicious update.
+- Modified post-installation due to compromise of the endpoint or extension directory.
+- Installed outside official stores, in developer/unpacked mode, or via enterprise management policies.
+- A legitimate extension whose dependency, library, or backend service was compromised and began exfiltrating data elsewhere.
 
-Không thể kết luận an toàn chỉ dựa trên tên, biểu tượng, số lượt cài đặt hoặc việc extension xuất hiện trong cửa hàng chính thức. Cần đối chiếu ID, phiên bản, nguồn cài, quyền, nội dung gói và hành vi mạng.
+Safety cannot be inferred from name, icon, install count, or presence in an official store alone. Cross-reference ID, version, installation source, permissions, package contents, and network behavior.
 
-Các dấu hiệu đáng chú ý gồm:
+Notable indicators include:
 
-| Nhóm tín hiệu | Ví dụ | Cần xác minh |
+| Signal group | Example | What to verify |
 |---|---|---|
-| Cài đặt bất thường | Extension mới xuất hiện, người dùng không nhớ đã cài hoặc extension bị cài lại sau khi gỡ | ID, nguồn cài, thời điểm, browser policy và trạng thái đồng bộ profile |
-| Quyền thay đổi | Bản cập nhật yêu cầu thêm quyền đọc mọi website, cookies, history hoặc tabs | So sánh manifest và quyền giữa phiên bản trước/sau |
-| Hành vi trang | Nội dung bị thay đổi, form bị chèn, redirect hoặc popup lạ | Content script, script injection, DOM mutation và route bị ảnh hưởng |
-| Hành vi mạng | Request đến domain mới, gửi dữ liệu trang hoặc tạo lưu lượng nền bất thường | Endpoint, thời điểm, payload đã được làm sạch và tiến trình khởi tạo |
-| Tài khoản | Đăng nhập lạ, session mới, token hoặc OAuth grant không rõ nguồn | Audit log của identity provider và dịch vụ liên quan |
-| Vận hành browser | Browser chậm, tab mở bất thường, extension bật lại sau khi disable | Policy force-install, browser sync, native messaging host và phần mềm đi kèm |
+| Unusual installation | A new extension appears, the user does not recall installing it, or it reinstalls after removal | ID, install source, timestamp, browser policy, and profile sync status |
+| Permission changes | An update requests new permissions to read all websites, cookies, history, or tabs | Compare manifest and permissions between prior/current versions |
+| Page behavior | Altered content, injected forms, unexpected redirects, or strange popups | Content scripts, script injection, DOM mutations, and affected routes |
+| Network behavior | Requests to new domains, exfiltrating page data, or unusual background traffic | Endpoints, timestamps, sanitized payloads, and initiating process |
+| Account activity | Unfamiliar logins, new sessions, unexplained tokens, or OAuth grants | Audit logs of identity providers and connected services |
+| Browser operation | Browser slowdown, unexpected tabs opening, extension re-enabling after disable | Force-install policies, browser sync, native messaging hosts, and bundled software |
 
-Một tín hiệu riêng lẻ có thể có nguyên nhân hợp lệ. Ví dụ, một extension quản lý mật khẩu cần quyền tương tác với form đăng nhập; một công cụ hỗ trợ nội bộ có thể cần host access cho một cổng doanh nghiệp. Điều tra phải đối chiếu quyền với chức năng đã được phê duyệt và bằng chứng runtime.
+An isolated signal may have a legitimate cause. For example, a password manager extension needs permissions to interact with login forms; an internal support tool may require host access for a corporate portal. Investigation must verify permissions against approved functionality and runtime evidence.
 
-## Đánh giá mức độ nghiêm trọng
+## Severity assessment
 
-Phân loại ban đầu dựa trên khả năng truy cập, dữ liệu có thể bị lấy, số người dùng và bằng chứng hoạt động độc hại.
+Initial classification relies on access capabilities, potentially exfiltrated data, user count, and evidence of malicious activity.
 
-| Mức | Tình huống tham khảo | Hướng xử lý |
+| Level | Reference scenario | Response direction |
 |---|---|---|
-| Thấp | Extension không rõ nguồn nhưng chưa có quyền nhạy cảm hoặc hành vi bất thường được xác nhận | Xác minh nguồn, quyền và chủ sở hữu; hạn chế cài đặt mới trong lúc đánh giá |
-| Trung bình | Extension có host access rộng, thay đổi quyền không được giải thích hoặc gửi telemetry đến endpoint chưa được duyệt | Cô lập extension trên thiết bị liên quan, thu thập bằng chứng và rà soát người dùng có cùng extension |
-| Cao | Có bằng chứng đọc dữ liệu trang nhạy cảm, lấy cookie/token, chèn script hoặc gửi dữ liệu ra ngoài | Vô hiệu hóa trên diện rộng, thu hồi session/token, điều tra endpoint và tài khoản bị ảnh hưởng |
-| Nghiêm trọng | Extension có thể kiểm soát nhiều profile/tổ chức, đánh cắp thông tin quản trị hoặc có dấu hiệu xâm nhập thêm vào endpoint | Kích hoạt quy trình incident cấp tổ chức, cô lập thiết bị và phối hợp đội identity, endpoint, network, legal/privacy theo quy định |
+| Low | Unfamiliar extension with no sensitive permissions or confirmed anomalous behavior | Verify source, permissions, and owner; restrict new installs while evaluating |
+| Medium | Extension with broad host access, unexplained permission changes, or telemetry sent to unapproved endpoints | Isolate extension on affected devices, collect evidence, and audit users sharing the extension |
+| High | Evidence of reading sensitive page data, stealing cookies/tokens, injecting scripts, or exfiltrating data | Disable widely, revoke sessions/tokens, investigate affected endpoints and accounts |
+| Critical | Extension capable of controlling multiple profiles/orgs, stealing admin credentials, or showing signs of deeper endpoint intrusion | Trigger org-level incident response, isolate devices, and coordinate identity, endpoint, network, and legal/privacy teams per policy |
 
-Mức độ có thể thay đổi khi có bằng chứng mới. Một extension chỉ được cài trên một máy vẫn có thể gây tác động lớn nếu người dùng đó có quyền quản trị, truy cập hệ thống tài chính hoặc điều khiển môi trường sản xuất.
+Severity may shift as new evidence emerges. An extension installed on only one machine can still cause severe impact if that user holds administrative privileges, accesses financial systems, or controls production environments.
 
-## Quy trình ứng phó tổng thể
+## Overall response workflow
 
 ~~~mermaid
 flowchart TD
-    A[Phát hiện tín hiệu] --> B[Phân loại và xác định extension]
-    B --> C[Bảo toàn bằng chứng tối thiểu cần thiết]
-    C --> D[Cô lập extension và thiết bị]
-    D --> E[Đánh giá dữ liệu, session và tài khoản bị ảnh hưởng]
-    E --> F[Thu hồi quyền và loại bỏ persistence]
-    F --> G[Khôi phục browser/profile sạch]
-    G --> H[Theo dõi và đóng incident]
-    H --> I[Rút kinh nghiệm và cập nhật kiểm soát]
+    A[Detect signal] --> B[Triage and identify extension]
+    B --> C[Preserve minimal required evidence]
+    C --> D[Isolate extension and device]
+    D --> E[Assess affected data, sessions, and accounts]
+    E --> F[Revoke permissions and remove persistence]
+    F --> G[Restore clean browser/profile]
+    G --> H[Monitor and close incident]
+    H --> I[Extract lessons and update controls]
 ~~~
 
-Thứ tự có thể điều chỉnh theo mức độ nguy hiểm. Nếu extension đang đánh cắp dữ liệu theo thời gian thực, ưu tiên chặn hoạt động và thu hồi session có nguy cơ ngay. Nếu tình huống cho phép, thu thập nhanh thông tin nhận diện và bằng chứng dễ mất trước khi disable hoặc gỡ extension. Không trì hoãn containment chỉ để hoàn tất một bộ hồ sơ pháp chứng đầy đủ.
+Ordering can be adjusted based on threat severity. If an extension is actively stealing data in real time, prioritize halting activity and revoking at-risk sessions immediately. When circumstances allow, rapidly capture identifying details and volatile evidence before disabling or removing the extension. Do not delay containment solely to assemble a complete forensic dossier.
 
-## Bước 1: Xác định extension và thiết bị bị ảnh hưởng
+## Step 1: Identify affected extensions and devices
 
-Ghi lại thông tin sau cho từng browser profile:
+Record the following for each browser profile:
 
-- Người dùng, thiết bị, hệ điều hành và tên browser.
-- Browser version, profile đang dùng và thời điểm phát hiện.
-- Tên extension, extension ID, phiên bản và trạng thái enabled/disabled.
-- Nguồn cài đặt: cửa hàng, developer/unpacked, chính sách quản trị hoặc nguồn khác.
-- Quyền API, host permissions, optional permissions đã được cấp và danh sách website được phép truy cập.
-- Thời điểm cài đặt, cập nhật gần nhất và thay đổi quyền được người dùng nhìn thấy.
-- Đường dẫn extension hoặc gói cài nếu cần bảo toàn bằng chứng.
-- Các domain, IP, request hoặc hành vi đáng ngờ đã quan sát được.
+- User, device, operating system, and browser name.
+- Browser version, active profile, and detection timestamp.
+- Extension name, extension ID, version, and enabled/disabled status.
+- Installation source: web store, developer/unpacked, management policy, or other source.
+- Granted API permissions, host permissions, optional permissions, and list of accessible websites.
+- Installation time, latest update time, and permission changes shown to the user.
+- Extension path or installation package if evidence preservation is needed.
+- Observed suspicious domains, IPs, requests, or behaviors.
 
-Trên Chromium-based browser, trang quản lý extension thường hiển thị ID và quyền của tiện ích. Có thể mở trang quản lý tương ứng, ví dụ `chrome://extensions` trên Chrome hoặc `edge://extensions` trên Edge. Với Safari, dùng phần quản lý Extensions trong cài đặt Safari hoặc hệ điều hành. Tên menu và mức chi tiết có thể khác theo phiên bản.
+On Chromium-based browsers, the extension management page typically shows the extension ID and permissions. Open the corresponding management page, such as `chrome://extensions` on Chrome or `edge://extensions` on Edge. For Safari, use the Extensions section in Safari or OS settings. Menu names and detail levels vary by version.
 
-Không chỉ tìm extension theo tên hiển thị. ID ổn định hơn để đối chiếu giữa thiết bị, policy và audit log. Tuy nhiên, ID cũng không chứng minh gói hiện tại là chính hãng: cần kiểm tra phiên bản, nguồn phân phối, chữ ký hoặc hash của gói nếu quy trình tổ chức hỗ trợ.
+Do not search for extensions solely by display name. IDs are more stable for correlation across devices, policies, and audit logs. However, IDs alone do not prove the current package is genuine: verify version, distribution source, signature, or package hash if supported by organizational tooling.
 
-## Bước 2: Bảo toàn bằng chứng
+## Step 2: Preserve evidence
 
-Trước khi xóa dữ liệu hoặc profile, bảo toàn những thông tin có thể mất khi extension bị disable, cập nhật hoặc gỡ bỏ. Chỉ thu thập dữ liệu cần thiết cho điều tra và lưu ở kho bằng chứng có phân quyền.
+Before deleting data or profiles, preserve details that may vanish when the extension is disabled, updated, or removed. Collect only data necessary for investigation and store it in an access-controlled evidence vault.
 
-Danh mục bằng chứng có thể gồm:
+Evidence items may include:
 
-1. Ảnh chụp trang quản lý extension thể hiện tên, ID, phiên bản, trạng thái và quyền.
-2. Manifest của extension, đặc biệt `permissions`, `host_permissions`, `optional_host_permissions`, `content_scripts`, `background`, `web_accessible_resources`, `externally_connectable` và `update_url` nếu có.
-3. Bản sao gói hoặc thư mục extension theo quy trình pháp chứng của tổ chức; tính hash để xác định tính toàn vẹn.
-4. Browser version, profile path, thời gian cài đặt/cập nhật và chính sách quản trị đang áp dụng.
-5. Browser/extension logs, console, network trace, DNS/proxy/firewall logs và endpoint telemetry có liên quan.
-6. Audit log của tài khoản, SSO, OAuth provider và các dịch vụ mà người dùng truy cập trong thời gian nghi ngờ.
-7. Thông tin thời gian, múi giờ, người thu thập, công cụ và mọi thao tác đã thực hiện.
+1. Screenshots of the extension management page showing name, ID, version, status, and permissions.
+2. Extension manifest, especially `permissions`, `host_permissions`, `optional_host_permissions`, `content_scripts`, `background`, `web_accessible_resources`, `externally_connectable`, and `update_url` if present.
+3. Copies of the extension package or directory per organizational forensics procedures; compute hashes to verify integrity.
+4. Browser version, profile path, install/update timestamps, and applied management policies.
+5. Relevant browser/extension logs, console output, network traces, DNS/proxy/firewall logs, and endpoint telemetry.
+6. Audit logs from user accounts, SSO, OAuth providers, and services accessed during the suspected window.
+7. Timestamps, timezone, collector identity, tools used, and all actions performed.
 
-Không mở hoặc chạy lại extension nghi ngờ trên profile đang dùng. Nếu cần phân tích mã, thực hiện trong môi trường cách ly, không có thông tin đăng nhập thật và không có quyền truy cập mạng ngoài phạm vi đã kiểm soát. Không gửi nguyên thư mục profile, cookie database hoặc dữ liệu người dùng lên ticket hay kênh chat rộng quyền truy cập.
+Never open or re-run a suspected extension in an active user profile. If code analysis is required, conduct it in an isolated sandbox without real credentials and without network access outside controlled bounds. Never upload full profile directories, cookie databases, or user data to broadly accessible tickets or chat channels.
 
-Nếu việc tiếp tục thu thập làm kéo dài thời gian extension hoạt động, hãy ghi nhận thông tin tối thiểu có thể thu nhanh rồi tiến hành containment. Ghi rõ bằng chứng nào chưa thu được và lý do.
+If prolonged collection extends how long the extension remains active, capture minimal quick-grab details and proceed immediately with containment. Document what evidence could not be captured and why.
 
-## Bước 3: Cô lập extension và chặn hoạt động
+## Step 3: Isolate the extension and halt activity
 
-Containment phải ngăn extension tiếp tục đọc dữ liệu hoặc liên lạc với hạ tầng bên ngoài.
+Containment must stop the extension from reading further data or communicating with external infrastructure.
 
-### Với một thiết bị cá nhân hoặc thiết bị thử nghiệm
+### For a personal or test device
 
-- Nếu có thể làm an toàn, ghi nhận ID, phiên bản, quyền và trạng thái trước khi disable.
-- Disable extension qua trang quản lý browser. Nếu extension đang có hành vi đánh cắp dữ liệu, thực hiện ngay sau khi thu thập bằng chứng tối thiểu.
-- Ngắt kết nối mạng hoặc cô lập thiết bị theo quy trình endpoint nếu có dấu hiệu extension tải thêm mã, giao tiếp với máy chủ điều khiển hoặc đi kèm malware.
-- Không tiếp tục đăng nhập vào hệ thống nhạy cảm bằng profile bị ảnh hưởng.
-- Kiểm tra extension có được cài lại bởi browser sync, tài khoản đồng bộ hoặc chính sách quản trị hay không.
+- If safe to do so, record the ID, version, permissions, and status before disabling.
+- Disable the extension via the browser management page. If the extension is actively stealing data, do so immediately after gathering minimal evidence.
+- Disconnect the network or isolate the device per endpoint procedures if signs indicate the extension downloads additional code, communicates with C2 servers, or accompanies malware.
+- Do not continue logging into sensitive systems using the affected profile.
+- Check whether the extension is reinstalled by browser sync, synced accounts, or management policies.
 
-### Với môi trường doanh nghiệp
+### For enterprise environments
 
-- Dùng công cụ quản trị browser hoặc endpoint management để chặn extension ID và ngăn cài đặt lại.
-- Kiểm tra policy cho phép/cấm extension, danh sách force-install, nguồn cài đặt và các extension được phép theo allowlist.
-- Xác định tất cả thiết bị và profile có cùng extension ID/version; ưu tiên những người dùng có quyền truy cập dữ liệu nhạy cảm.
-- Chặn endpoint mạng độc hại ở DNS, proxy hoặc firewall khi đã xác minh, đồng thời đánh giá nguy cơ ảnh hưởng đến dịch vụ hợp lệ.
-- Nếu có native messaging host hoặc ứng dụng companion liên quan, phối hợp đội endpoint để cô lập và kiểm tra thành phần đó.
+- Use browser management or endpoint management tools to block the extension ID and prevent reinstallation.
+- Audit extension allow/block policies, force-install lists, installation sources, and allowlisted extensions.
+- Identify all devices and profiles sharing the same extension ID/version; prioritize users accessing sensitive data.
+- Block verified malicious network endpoints at DNS, proxy, or firewall while assessing potential disruption to legitimate services.
+- If a native messaging host or companion application is involved, coordinate with the endpoint team to isolate and inspect that component.
 
-Tên policy và cách triển khai khác nhau giữa Chrome, Edge, Firefox, Safari và công cụ quản trị. Không áp dụng một cấu hình cho mọi browser khi chưa xác minh tài liệu của nền tảng. Với extension bị force-install bởi policy, disable thủ công ở một profile có thể không đủ; cần xử lý nguồn policy ở cấp quản trị.
+Policy names and deployment methods differ across Chrome, Edge, Firefox, Safari, and management tools. Never apply one configuration across all browsers without checking platform documentation. When an extension is force-installed by policy, manually disabling it in a single profile may fail; remediate the policy source at the administrative level.
 
-Không chỉ chặn domain điều khiển mà bỏ qua extension. Extension có thể đổi endpoint, dùng dịch vụ hợp pháp làm trung gian hoặc lưu dữ liệu để gửi sau. Cần vô hiệu hóa nguồn thực thi và kiểm tra các dữ liệu đã có thể bị thu thập.
+Do not merely block the C2 domain while leaving the extension running. Extensions can rotate endpoints, abuse legitimate services as relays, or buffer data locally for later exfiltration. Disable the execution source and investigate what data may have already been collected.
 
-## Bước 4: Đánh giá phạm vi dữ liệu và tài khoản bị ảnh hưởng
+## Step 4: Assess the scope of affected data and accounts
 
-Extension độc hại có thể truy cập dữ liệu tùy theo quyền được cấp và thiết kế của browser. Hãy đánh giá theo từng khả năng thay vì giả định mọi extension đều có toàn quyền.
+Malicious extensions access data according to granted permissions and browser design. Evaluate capability by capability rather than assuming every extension has universal access.
 
-| Khả năng hoặc quyền | Dữ liệu/rủi ro cần đánh giá |
+| Capability or permission | Data/risk to evaluate |
 |---|---|
-| Host access và content script | Nội dung trang, dữ liệu biểu mẫu, thông tin người dùng, mã trang và thao tác trên website trong phạm vi được cấp |
-| `cookies` cùng host access phù hợp | Cookie của website trong phạm vi quyền; xem xét nguy cơ session hijacking |
-| `tabs` hoặc quyền quan sát tab | URL, tiêu đề và trạng thái tab theo khả năng API và quyền được cấp |
-| `history` | Lịch sử duyệt web và suy luận hoạt động người dùng |
-| `storage` | Dữ liệu extension lưu cục bộ hoặc đồng bộ, có thể chứa token hay cấu hình |
-| `webRequest` hoặc API mạng liên quan | Quan sát hoặc tác động đến request theo API và phiên bản browser hỗ trợ |
-| `downloads` | Tệp tải xuống, tên tệp và hành vi tải tệp theo quyền được cấp |
-| Native messaging | Khả năng trao đổi với chương trình native chạy ngoài browser |
-| `debugger` hoặc quyền điều khiển đặc biệt | Khả năng quan sát hoặc điều khiển sâu hơn trên target được cấp quyền |
+| Host access and content scripts | Page content, form inputs, user info, page code, and actions on websites within granted scope |
+| `cookies` with matching host access | Website cookies within permission scope; evaluate session hijacking risk |
+| `tabs` or tab observation permissions | URLs, titles, and tab states per API capabilities and granted permissions |
+| `history` | Browsing history and inferred user activity |
+| `storage` | Locally stored or synced extension data, potentially holding tokens or configurations |
+| `webRequest` or related network APIs | Request observation or modification depending on API and supported browser version |
+| `downloads` | Downloaded files, filenames, and download behavior per granted permissions |
+| Native messaging | Ability to communicate with native programs running outside the browser |
+| `debugger` or special control permissions | Deeper observation or control capabilities over permitted targets |
 
-Quyền thực tế còn phụ thuộc browser, manifest version, host permission, user gesture và API cụ thể. Reviewer cần đọc manifest và kiểm tra mã/hành vi để xác định extension đã sử dụng quyền nào.
+Actual access depends on the browser, manifest version, host permissions, user gestures, and specific APIs. Reviewers must read the manifest and inspect code/behavior to determine which permissions the extension exercised.
 
-### Đánh giá session, token và quyền bên thứ ba
+### Evaluating sessions, tokens, and third-party grants
 
-Nếu extension có thể đọc cookie, nội dung trang hoặc token, hãy giả định các session liên quan có thể đã bị lộ cho đến khi điều tra loại trừ được:
+If the extension could read cookies, page contents, or tokens, assume related sessions are exposed until investigation rules it out:
 
-- Thu hồi session đăng nhập và refresh token trên các dịch vụ có khả năng bị truy cập.
-- Xoay vòng mật khẩu hoặc secret nếu có bằng chứng extension đã lấy hoặc người dùng nhập thông tin vào form bị chèn.
-- Thu hồi OAuth consent, API key, personal access token và ứng dụng bên thứ ba không rõ nguồn.
-- Kiểm tra đăng nhập mới, thiết bị lạ, thay đổi MFA, thay đổi recovery method và thao tác nhạy cảm trong audit log.
-- Ưu tiên thực hiện thay đổi thông tin xác thực từ một thiết bị và browser profile đã được xác minh sạch.
+- Revoke login sessions and refresh tokens across potentially accessed services.
+- Rotate passwords or secrets if evidence shows the extension captured them or users entered credentials into injected forms.
+- Revoke unrecognized OAuth consents, API keys, personal access tokens, and third-party apps.
+- Audit recent logins, unfamiliar devices, MFA changes, recovery method updates, and sensitive actions in audit logs.
+- Prioritize performing credential changes from a verified clean device and browser profile.
 
-Cookie `HttpOnly` không thể được đọc bằng `document.cookie`, nhưng không nên xem nó là bảo vệ đầy đủ trước extension có quyền đặc biệt hoặc trước một thiết bị đã bị xâm nhập. Một extension có thể truy cập cookie qua API được cấp quyền; ngoài ra, session có thể bị sử dụng thông qua thao tác trong browser mà không cần trích xuất cookie theo cách thông thường.
+`HttpOnly` cookies cannot be read via `document.cookie`, yet they should not be treated as complete protection against privileged extensions or compromised endpoints. Extensions can access cookies via permitted APIs; additionally, sessions can be abused through in-browser actions without extracting cookies directly.
 
-Không chỉ đổi mật khẩu rồi đóng incident. Refresh token, session cookie, OAuth grant và API key có vòng đời riêng; cần thu hồi đúng loại credential và xác minh token cũ không còn dùng được.
+Do not merely change the password and close the incident. Refresh tokens, session cookies, OAuth grants, and API keys have independent lifecycles; revoke the exact credential types and verify old tokens no longer work.
 
-## Bước 5: Xác định nguyên nhân và đường xâm nhập
+## Step 5: Determine root cause and entry vector
 
-Điều tra cần trả lời extension được cài như thế nào, thay đổi gì trước khi phát hiện và thành phần nào đã thực hiện hành vi độc hại.
+Investigation must answer how the extension was installed, what changed prior to detection, and which component executed the malicious behavior.
 
-Các hướng kiểm tra:
+Investigation paths:
 
-- **Cài đặt ban đầu:** người dùng tự cài, được hướng dẫn cài qua trang giả mạo, được cài bởi policy hay đi kèm phần mềm khác?
-- **Chiếm quyền cập nhật:** extension có bản cập nhật mới ngay trước khi xuất hiện hành vi bất thường không? Quyền hoặc mã nguồn có thay đổi so với phiên bản đã duyệt không?
-- **Tài khoản nhà phát triển:** có dấu hiệu đăng nhập bất thường, thay đổi email, MFA hoặc quy trình phát hành của nhà phát triển không?
-- **Dependency và build:** thư viện bên thứ ba, script build, package registry hoặc pipeline phát hành có bị thay đổi không?
-- **Native component:** extension có đăng ký native messaging host, cài companion app hoặc gọi một tiến trình ngoài browser không?
-- **Đồng bộ profile:** extension có được đồng bộ sang thiết bị khác hoặc tự cài lại sau khi người dùng xóa không?
-- **Hạ tầng mạng:** endpoint, DNS, certificate, redirect và thời điểm gửi dữ liệu có liên quan đến một chiến dịch khác không?
+- **Initial installation:** did the user install it voluntarily, get lured via a spoofed page, receive it via policy, or get it bundled with other software?
+- **Update hijacking:** did the extension receive a new update right before anomalous behavior began? Did permissions or source code change compared to the approved version?
+- **Developer account:** are there signs of suspicious logins, email changes, MFA changes, or release pipeline tampering on the developer side?
+- **Dependencies and build:** were third-party libraries, build scripts, package registries, or release pipelines altered?
+- **Native components:** did the extension register a native messaging host, install a companion app, or invoke an external process outside the browser?
+- **Profile sync:** was the extension synced to other devices or automatically reinstalled after user removal?
+- **Network infrastructure:** do endpoints, DNS, certificates, redirects, and exfiltration timings link to a broader campaign?
 
-So sánh manifest và mã giữa phiên bản hiện tại với bản đã được phê duyệt nếu có. Chú ý thay đổi bất ngờ trong `permissions`, `host_permissions`, content script match pattern, background service worker, `externally_connectable`, `web_accessible_resources`, `update_url` và các endpoint mạng.
+Compare the manifest and code between the current version and an approved version if available. Watch for unexpected changes in `permissions`, `host_permissions`, content script match patterns, background service workers, `externally_connectable`, `web_accessible_resources`, `update_url`, and network endpoints.
 
-Không suy luận rằng extension vô hại chỉ vì mã đã bị làm rối hoặc không thể đọc ngay. Bảo toàn hash và nguồn gói, sau đó chuyển phân tích sâu cho người có chuyên môn malware/reverse engineering trong môi trường cách ly.
+Never assume an extension is benign just because its code is obfuscated or immediately unreadable. Preserve package hashes and sources, then escalate deep analysis to malware/reverse-engineering specialists in an isolated sandbox.
 
-## Bước 6: Loại bỏ extension và persistence
+## Step 6: Remove the extension and persistence
 
-Sau khi đã ghi nhận bằng chứng cần thiết và xác định cách cài đặt, loại bỏ extension cùng các thành phần liên quan.
+Once required evidence is recorded and the installation vector is understood, remove the extension and related components.
 
-1. Gỡ hoặc chặn extension qua cơ chế quản trị được hỗ trợ.
-2. Xác minh extension không còn trong các profile và browser khác thuộc phạm vi sự cố.
-3. Kiểm tra browser policy, force-install list, extension sync và nguồn cài ngoài cửa hàng để ngăn tái xuất hiện.
-4. Kiểm tra native messaging host, companion app, helper process và thành phần cài kèm nếu extension sử dụng.
-5. Kiểm tra scheduled task, startup item hoặc persistence ở hệ điều hành nếu có bằng chứng extension đã cài thêm phần mềm native; chuyển đội endpoint xử lý theo quy trình malware.
-6. Xác minh các domain và endpoint độc hại đã được chặn hoặc gỡ khỏi cấu hình hợp lệ.
-7. Giữ bản sao bằng chứng và hash theo quy trình lưu trữ; không giữ bản extension độc hại trong thư mục cài đặt đang hoạt động.
+1. Uninstall or block the extension via supported management mechanisms.
+2. Verify the extension is gone from all other profiles and browsers within incident scope.
+3. Audit browser policies, force-install lists, extension sync, and sideloading sources to prevent reappearance.
+4. Inspect native messaging hosts, companion apps, helper processes, and bundled components if used by the extension.
+5. Check scheduled tasks, startup items, or OS-level persistence if evidence indicates the extension installed native software; hand off to the endpoint team per malware procedures.
+6. Verify malicious domains and endpoints are blocked or removed from valid configurations.
+7. Retain evidence copies and hashes per archival policies; never leave malicious extension packages inside active installation directories.
 
-Gỡ extension không nhất thiết xóa Cache Storage, IndexedDB, local storage hoặc dữ liệu extension đã đồng bộ. Kiểm tra từng kho dữ liệu theo phạm vi browser và ứng dụng. Không xóa toàn bộ profile trước khi xác định bằng chứng cần bảo toàn; nếu profile bị nghi xâm nhập sâu, có thể tạo profile mới sau khi đã bảo toàn dữ liệu cần thiết.
+Uninstalling an extension does not necessarily wipe Cache Storage, IndexedDB, local storage, or synced extension data. Inspect each data store within browser and application scope. Do not wipe the entire profile before identifying evidence requiring preservation; if deep profile compromise is suspected, create a fresh profile after preserving necessary data.
 
-## Bước 7: Khôi phục hoạt động an toàn
+## Step 7: Recover safe operations
 
-Khôi phục nên bắt đầu từ một browser/profile sạch và credential đã được xử lý:
+Recovery should start from a clean browser/profile with remediated credentials:
 
-- Cập nhật browser lên phiên bản được tổ chức hỗ trợ và áp dụng security updates.
-- Tạo profile mới nếu profile cũ có khả năng bị sửa đổi hoặc chứa dữ liệu extension không tin cậy.
-- Chỉ cài lại extension từ nguồn đã xác minh và danh sách được phê duyệt; kiểm tra ID, publisher, version và quyền trước khi cài.
-- Khôi phục bookmark hoặc dữ liệu cần thiết sau khi quét và kiểm tra; tránh phục hồi toàn bộ extension state từ bản sync có nguy cơ mang extension trở lại.
-- Đăng nhập lại sau khi session/token cũ đã bị thu hồi; xác minh MFA và recovery options.
-- Kiểm tra các luồng ứng dụng quan trọng: đăng nhập, thanh toán, biểu mẫu, SSO, tải tệp và truy cập dashboard.
-- Theo dõi request mạng, extension inventory và audit log trong thời gian tăng cường sau phục hồi.
+- Update browsers to organization-supported versions and apply security patches.
+- Create a fresh profile if the old profile may have been altered or contain untrusted extension data.
+- Reinstall extensions only from verified sources and approved allowlists; verify ID, publisher, version, and permissions prior to installation.
+- Restore bookmarks or needed data after scanning and verification; avoid restoring full extension state from sync backups that risk reintroducing the extension.
+- Sign back in after old sessions/tokens are revoked; verify MFA and recovery options.
+- Test critical application flows: login, payments, forms, SSO, file uploads/downloads, and dashboard access.
+- Monitor network requests, extension inventory, and audit logs under heightened scrutiny post-recovery.
 
-Nếu browser profile được đồng bộ trên nhiều thiết bị, cần xác minh trạng thái extension và cấu hình đồng bộ ở từng thiết bị. Việc xóa extension trên một máy không đảm bảo extension đã biến mất khỏi các profile khác.
+If browser profiles sync across multiple devices, verify extension status and sync settings on every device. Removing an extension on one machine does not guarantee it has vanished from other profiles.
 
-## Ví dụ tình huống: extension tiện ích bị cập nhật độc hại
+## Illustrative scenario: utility extension receives malicious update
 
-Một nhóm nhân viên sử dụng extension giúp định dạng nội dung trong hệ thống CRM. Extension ban đầu chỉ cần quyền trên CRM. Sau một bản cập nhật, nó yêu cầu quyền truy cập mọi website và bắt đầu gửi URL cùng nội dung một số trang đến một endpoint mới.
+A group of employees used an extension to format content inside a CRM system. Initially, the extension required permissions only on the CRM. Following an update, it requested access to all websites and began sending URLs and contents of several pages to a new endpoint.
 
-Đội vận hành phát hiện thay đổi qua inventory extension và proxy log. Quy trình xử lý có thể diễn ra như sau:
+Operations detected the change through extension inventory and proxy logs. The response unfolded as follows:
 
-1. Ghi nhận extension ID, phiên bản cũ/mới, manifest, quyền mới, thời điểm cập nhật và danh sách thiết bị có extension.
-2. Bảo toàn gói extension và hash; thu proxy/DNS log và audit log của tài khoản nhà phát triển nếu có quyền truy cập.
-3. Chặn extension ID qua browser management policy, disable trên các profile cá nhân và ngăn cài lại.
-4. Xác định nhân viên đã mở CRM, email, hệ thống tài chính hoặc dashboard quản trị trong khoảng thời gian extension có quyền rộng.
-5. Thu hồi session và token của các dịch vụ có khả năng bị đọc; kiểm tra OAuth grant và hoạt động tài khoản bất thường.
-6. Phân tích thay đổi giữa hai phiên bản trong môi trường cách ly, xác định endpoint và dữ liệu đã gửi.
-7. Tạo profile sạch, cài lại phiên bản đã xác minh hoặc thay thế bằng tiện ích được phê duyệt.
-8. Theo dõi extension inventory, endpoint mạng và audit log để phát hiện tái xuất hiện hoặc hoạt động tiếp diễn.
+1. Recorded extension ID, old/new versions, manifest, new permissions, update timestamp, and list of devices holding the extension.
+2. Preserved the extension package and hash; collected proxy/DNS logs and developer account audit logs where accessible.
+3. Blocked the extension ID via browser management policy, disabled it on personal profiles, and prevented reinstallation.
+4. Identified employees who opened CRM, email, finance systems, or admin dashboards while the extension held broad permissions.
+5. Revoked sessions and tokens for potentially readable services; audited OAuth grants and anomalous account activity.
+6. Analyzed diffs between the two versions in an isolated sandbox, identifying target endpoints and exfiltrated data.
+7. Provisioned clean profiles, reinstalled verified versions or replaced with an approved utility.
+8. Monitored extension inventory, network endpoints, and audit logs for reappearance or ongoing activity.
 
-Trong tình huống này, việc extension được cài từ cửa hàng chính thức không loại trừ nguy cơ supply-chain compromise. Thay đổi quyền và hành vi mạng sau update là bằng chứng cần điều tra độc lập.
+In this scenario, installation from an official web store did not rule out supply-chain compromise. Permission changes and post-update network behavior served as independent investigative evidence.
 
-## Giao tiếp và phối hợp trong incident
+## Incident communication and coordination
 
-Sự cố extension có thể liên quan nhiều nhóm. Người điều phối cần chỉ định một incident owner, ghi mốc thời gian và thống nhất nguồn dữ liệu sự thật.
+Extension incidents frequently span multiple teams. The coordinator must appoint an incident owner, maintain timelines, and establish a single source of truth.
 
-Các nhóm có thể cần phối hợp:
+Teams needing coordination may include:
 
-- **Browser/endpoint management:** inventory, policy, disable/block và kiểm tra thiết bị.
-- **Identity và ứng dụng:** thu hồi session/token, xem audit log, kiểm tra OAuth grants và hoạt động tài khoản.
-- **Network/SOC:** phân tích DNS, proxy, firewall, endpoint và correlation với các chiến dịch khác.
-- **Security engineering:** phân tích manifest, permission, mã extension và nguyên nhân gốc.
-- **Privacy/legal/compliance:** đánh giá dữ liệu cá nhân hoặc dữ liệu khách hàng có thể đã bị truy cập và nghĩa vụ thông báo theo chính sách/quy định áp dụng.
-- **Helpdesk/communications:** hướng dẫn người dùng không cài lại extension, nhận diện dấu hiệu và báo cáo thiết bị liên quan.
+- **Browser/endpoint management:** inventory, policies, disable/block actions, and device checks.
+- **Identity and applications:** session/token revocation, audit log reviews, OAuth grant checks, and account activity.
+- **Network/SOC:** DNS, proxy, firewall, endpoint analysis, and correlation with broader campaigns.
+- **Security engineering:** manifest, permission, extension code, and root cause analysis.
+- **Privacy/legal/compliance:** assessing potentially accessed personal or customer data and notification obligations per applicable policies/regulations.
+- **Helpdesk/communications:** guiding users not to reinstall the extension, recognize symptoms, and report affected devices.
 
-Thông báo nội bộ nên nêu ID extension, hành động cần thực hiện, phạm vi browser/profile và kênh báo cáo. Tránh gửi payload, cookie, token hoặc dữ liệu khách hàng trong thông báo rộng. Không yêu cầu người dùng tự tải và chạy công cụ không được phê duyệt để “làm sạch” máy.
+Internal advisories should specify the extension ID, required actions, browser/profile scope, and reporting channels. Avoid sending payloads, cookies, tokens, or customer data in broad announcements. Never ask users to download and run unapproved tools to "clean" their machines.
 
-## Chỉ số và tiêu chí đóng sự cố
+## Metrics and incident closure criteria
 
-Theo dõi các chỉ số để xác nhận containment và recovery:
+Track metrics to confirm containment and recovery:
 
-- Số thiết bị/profile phát hiện extension, số đã disable/gỡ và số còn chờ xử lý.
-- Tỷ lệ extension ID bị chặn thành công ở cấp quản trị.
-- Số lần extension tái xuất hiện sau khi disable hoặc gỡ.
-- Số session/token/OAuth grant đã thu hồi và số dịch vụ đã xác minh.
-- Số tài khoản có đăng nhập hoặc hành vi bất thường trong khoảng thời gian ảnh hưởng.
-- Endpoint mạng độc hại còn được truy cập hay không.
-- Số thiết bị cần tạo profile mới hoặc xử lý endpoint bổ sung.
-- Thời gian từ phát hiện đến containment, thu hồi credential và phục hồi.
+- Number of devices/profiles with the extension detected, disabled/removed, and pending remediation.
+- Percentage of extension IDs successfully blocked at the management level.
+- Number of times the extension reappeared after disabling or removal.
+- Number of sessions/tokens/OAuth grants revoked and services verified.
+- Number of accounts showing anomalous logins or behavior during the impact window.
+- Whether malicious network endpoints are still being contacted.
+- Number of devices requiring fresh profiles or additional endpoint remediation.
+- Time from detection to containment, credential revocation, and recovery.
 
-Chỉ đóng incident khi:
+Close the incident only when:
 
-1. Extension và các thành phần liên quan đã bị vô hiệu hóa hoặc loại bỏ trên mọi thiết bị/profile đã xác định.
-2. Chính sách cài đặt ngăn extension quay lại; nguồn cài và browser sync đã được kiểm tra.
-3. Session, token, OAuth grant và secret có khả năng bị lộ đã được xử lý.
-4. Các tài khoản và dịch vụ liên quan đã được rà soát audit log, hoạt động bất thường và tác động dữ liệu.
-5. Thiết bị/profile đã được xác minh sạch hoặc chuyển sang quy trình xử lý malware riêng.
-6. Bằng chứng, quyết định, phạm vi ảnh hưởng và hành động khắc phục đã được ghi nhận.
-7. Có biện pháp phòng ngừa tái diễn và người chịu trách nhiệm theo dõi.
+1. The extension and related components are disabled or removed across all identified devices/profiles.
+2. Installation policies block reinstallation; install sources and browser sync have been verified.
+3. Potentially exposed sessions, tokens, OAuth grants, and secrets have been handled.
+4. Relevant accounts and services have had audit logs, anomalous activity, and data impact reviewed.
+5. Devices/profiles are verified clean or handed off to dedicated malware remediation workflows.
+6. Evidence, decisions, impact scope, and remediation actions are documented.
+7. Recurrence prevention controls and monitoring owners are in place.
 
-Nếu còn thiết bị chưa xác minh hoặc credential chưa thể thu hồi, giữ incident ở trạng thái đang xử lý hoặc ghi rõ rủi ro tồn đọng và người chấp nhận rủi ro theo quy trình tổ chức.
+If unverified devices or unrevoked credentials remain, keep the incident open or formally document residual risk and risk acceptance per organizational governance.
 
-## Checklist ứng phó sự cố extension độc hại
+## Malicious extension incident response checklist
 
-- [ ] Xác định extension ID, phiên bản, publisher, nguồn cài và browser profile.
-- [ ] Ghi lại permissions, host permissions, content scripts và background behavior.
-- [ ] Xác định thời điểm cài/update và danh sách thiết bị/profile bị ảnh hưởng.
-- [ ] Bảo toàn manifest, gói extension, hash, browser logs và network evidence cần thiết.
-- [ ] Disable/block extension và ngăn cài lại qua browser policy hoặc endpoint management.
-- [ ] Cô lập thiết bị nếu có dấu hiệu malware hoặc exfiltration đang tiếp diễn.
-- [ ] Đánh giá dữ liệu trang, cookie, session, token và OAuth grant có thể bị truy cập.
-- [ ] Thu hồi session/token/secret từ thiết bị sạch và kiểm tra audit log tài khoản.
-- [ ] Kiểm tra extension sync, force-install policy, native messaging host và companion app.
-- [ ] Loại bỏ extension và persistence sau khi bảo toàn bằng chứng.
-- [ ] Khôi phục bằng browser/profile sạch và extension đã được xác minh.
-- [ ] Theo dõi tái xuất hiện, endpoint mạng, tài khoản và hành vi sau phục hồi.
-- [ ] Ghi nhận tác động, quyết định thông báo, nguyên nhân gốc và biện pháp phòng ngừa.
+- [ ] Identify extension ID, version, publisher, install source, and browser profiles.
+- [ ] Record permissions, host permissions, content scripts, and background behavior.
+- [ ] Determine install/update timestamps and list of affected devices/profiles.
+- [ ] Preserve manifest, extension package, hashes, browser logs, and necessary network evidence.
+- [ ] Disable/block the extension and prevent reinstallation via browser policy or endpoint management.
+- [ ] Isolate devices if signs indicate malware or ongoing exfiltration.
+- [ ] Assess potentially accessed page data, cookies, sessions, tokens, and OAuth grants.
+- [ ] Revoke sessions/tokens/secrets from a clean device and inspect account audit logs.
+- [ ] Audit extension sync, force-install policies, native messaging hosts, and companion apps.
+- [ ] Remove the extension and persistence after preserving evidence.
+- [ ] Recover using clean browsers/profiles and verified extensions.
+- [ ] Monitor for reappearance, network endpoints, accounts, and post-recovery behavior.
+- [ ] Document impact, notification decisions, root cause, and preventive controls.
 
-## Câu hỏi tự kiểm tra
+## Self-check questions
 
-1. Vì sao extension từ cửa hàng chính thức vẫn có thể trở thành độc hại?
-2. Những trường nào trong manifest giúp xác định phạm vi truy cập của extension?
-3. Vì sao cần bảo toàn extension ID, version, manifest và hash trước khi gỡ khi tình huống cho phép?
-4. Tại sao disable hoặc uninstall extension không đủ để xử lý nguy cơ session/token đã bị lộ?
-5. Khi extension bị force-install bởi policy, cần xử lý ở những lớp nào để ngăn cài lại?
-6. Vì sao cần kiểm tra native messaging host và companion app trong một số sự cố?
-7. Những điều kiện nào phải được xác minh trước khi đóng incident?
+1. Why can an extension from an official web store still become malicious?
+2. Which manifest fields help determine an extension's access scope?
+3. Why should extension ID, version, manifest, and hash be preserved before removal when circumstances permit?
+4. Why is disabling or uninstalling an extension insufficient to address exposed session/token risks?
+5. When an extension is force-installed by policy, which layers must be addressed to prevent reinstallation?
+6. Why must native messaging hosts and companion apps be checked during some incidents?
+7. What conditions must be verified before closing the incident?
 
-Sự cố extension độc hại cần được xử lý như một sự cố có khả năng ảnh hưởng đến phiên trình duyệt và danh tính người dùng. Xác định đúng extension, chặn hoạt động, bảo toàn bằng chứng, thu hồi thông tin xác thực có nguy cơ và khôi phục từ profile sạch là các bước cốt lõi. Sau incident, cập nhật allowlist, chính sách quyền, quy trình review extension và giám sát thay đổi phiên bản để giảm khả năng tái diễn.
+A malicious extension incident must be treated as an incident capable of impacting browser sessions and user identities. Accurately identifying the extension, halting activity, preserving evidence, revoking at-risk credentials, and recovering from clean profiles are the core steps. Afterward, update allowlists, permission policies, extension review workflows, and version-change monitoring to reduce recurrence risk.

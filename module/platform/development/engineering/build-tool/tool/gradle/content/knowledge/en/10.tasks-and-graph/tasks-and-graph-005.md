@@ -1,56 +1,56 @@
-# `dependsOn`, `mustRunAfter`, `shouldRunAfter` và `finalizedBy` trong Gradle
+# `dependsOn`, `mustRunAfter`, `shouldRunAfter`, and `finalizedBy` in Gradle
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Objectives and Real-World Scenarios
 
-Trong Gradle, **task graph (đồ thị công việc)** xác định những task nào phải được đưa vào một lần chạy, task nào cần hoàn thành trước task nào và task nào sẽ dọn dẹp sau công việc chính. Bốn API rất dễ bị nhầm lẫn:
+In Gradle, the **task graph** determines which tasks must be included in a run, which tasks must finish before others, and which tasks clean up after the main work. Four APIs are very easy to confuse:
 
-- `dependsOn` — **task A cần task B**: chọn A thì Gradle đưa B vào đồ thị và chạy B trước A.
-- `mustRunAfter` — **nếu cả A lẫn B cùng được chọn, A nhất định chạy sau B**; nhưng chọn A **không tự chọn B**.
-- `shouldRunAfter` — **nếu cả hai cùng được chọn, ưu tiên A sau B**; là thứ tự mềm, Gradle có thể bỏ qua trong những điều kiện xác định.
-- `finalizedBy` — **khi task A được lên lịch, thêm task F để kết thúc/dọn dẹp sau A**; F vẫn được thực thi trong những trường hợp A thất bại hoặc `UP-TO-DATE`.
+- `dependsOn` — **task A needs task B**: selecting A causes Gradle to include B in the graph and run B before A.
+- `mustRunAfter` — **if both A and B are selected, A must run after B**; however, selecting A **does not automatically select B**.
+- `shouldRunAfter` — **if both are selected, prefers A after B**; a soft ordering that Gradle may ignore under defined conditions.
+- `finalizedBy` — **when task A is scheduled, adds task F to finalize/clean up after A**; F still executes in cases where A fails or is `UP-TO-DATE`.
 
-Bốn API này không tương đương với viết bốn dòng lệnh theo thứ tự trong một shell. Gradle xây **đồ thị có hướng**, phân giải dependency, tránh vòng lặp không hợp lệ, lập lịch song song khi có thể, rồi thực thi task hoặc bỏ qua task đã `UP-TO-DATE`.
+These four APIs are not equivalent to writing four sequential commands in a shell script. Gradle builds a **directed graph**, resolves dependencies, rejects invalid cycles, schedules tasks in parallel when possible, and then executes tasks or skips tasks that are already `UP-TO-DATE`.
 
-Sau bài này bạn sẽ biết cách khai báo quan hệ đúng mục đích, dự đoán tập task được chọn và thứ tự kết quả, nhận diện lỗi graph cycle, đồng thời dùng `tasks.register` / `TaskProvider` để không ép cấu hình task sớm.
+After this lesson, you will know how to declare relationships for the right purpose, predict the selected task set and resulting order, recognize graph cycle errors, and use `tasks.register` / `TaskProvider` to avoid eager task configuration.
 
-## 2. Phân biệt hai loại cạnh trong task graph
+## 2. Distinguishing Two Kinds of Edges in the Task Graph
 
-Hãy tưởng tượng hai task `prepare` và `packageDemo`. Nếu việc đóng gói **thực sự cần** kết quả chuẩn bị, đồ thị cần cạnh dependency:
+Imagine two tasks, `prepare` and `packageDemo`. If packaging **actually needs** the preparation result, the graph needs a dependency edge:
 
 ```text
-Chạy packageDemo
+Run packageDemo
       |
       v
   prepare  --->  packageDemo
- (bắt buộc)       (được yêu cầu)
+ (required)      (requested)
 ```
 
-Còn hai task `audit` và `publishDemo` có thể được chạy độc lập nhưng nếu người dùng chọn cả hai, `audit` phải đi trước:
+Whereas two tasks `audit` and `publishDemo` can be run independently, yet if the user selects both, `audit` must go first:
 
 ```text
-Khi CHỈ chọn publishDemo:    publishDemo
+When ONLY publishDemo is selected:    publishDemo
 
-Khi chọn CẢ HAI:
+When BOTH are selected:
     audit  - - - ->  publishDemo
           ordering only
 ```
 
-Cạnh thứ hai không tạo dependency. Đó là khác biệt quan trọng nhất giữa `dependsOn` và `mustRunAfter`/`shouldRunAfter`.
+The second edge does not create a dependency. That is the most important difference between `dependsOn` and `mustRunAfter`/`shouldRunAfter`.
 
-| API trên task A | Có thêm task B vào lần chạy khi chỉ chọn A? | Ràng buộc thứ tự | Trường hợp dùng |
+| API on Task A | Adds Task B to Run When Only A Is Selected? | Ordering Constraint | When to Use |
 | --- | --- | --- | --- |
-| `A.dependsOn(B)` | **Có** | B trước A, nếu B đã hoàn tất hợp lệ | A cần output/công việc của B |
-| `A.mustRunAfter(B)` | **Không** | B trước A nếu cả hai đã được chọn | Hai task độc lập nhưng yêu cầu thứ tự nghiêm ngặt |
-| `A.shouldRunAfter(B)` | **Không** | Ưu tiên B trước A; được phép bỏ qua khi cần | Thứ tự mong muốn nhưng không thiết yếu |
-| `A.finalizedBy(F)` | **Có**, F được thêm khi A được lên lịch | F chạy sau A để hoàn tất/dọn dẹp | Giải phóng resource, đóng service, cleanup |
+| `A.dependsOn(B)` | **Yes** | B before A, once B has completed validly | A needs B's output/work |
+| `A.mustRunAfter(B)` | **No** | B before A if both are selected | Two independent tasks requiring strict ordering |
+| `A.shouldRunAfter(B)` | **No** | Prefers B before A; may be ignored when needed | Desired ordering that is not essential |
+| `A.finalizedBy(F)` | **Yes**, F is added when A is scheduled | F runs after A to finalize/clean up | Releasing resources, shutting down services, cleanup |
 
-**Độ mạnh của quan hệ:** Gradle gọi `dependsOn` và `finalizedBy` là **strong relationships** vì có thể đưa task liên quan vào graph. `mustRunAfter` và `shouldRunAfter` là **soft relationships** theo nghĩa không buộc task còn lại được chọn/cấu hình chỉ bởi quan hệ thứ tự; tuy nhiên hai ordering rule khác nhau về độ nghiêm ngặt. “Soft relationship” không đồng nghĩa `mustRunAfter` là tùy chọn.
+**Relationship strength:** Gradle calls `dependsOn` and `finalizedBy` **strong relationships** because they can bring the related task into the graph. `mustRunAfter` and `shouldRunAfter` are **soft relationships** in the sense that they do not force the other task to be selected/configured solely for ordering; however, the two ordering rules differ in strictness. "Soft relationship" does not mean `mustRunAfter` is optional.
 
-**Không nhầm dependency giữa tasks với dependency thư viện:** `dependsOn(tasks.named("prepare"))` chỉ điều khiển **Gradle task graph**. `dependencies { implementation("...") }` hoặc `implementation(project(":lib"))` điều khiển **phụ thuộc mã/artifact**; chúng có thể dẫn đến task dependencies gián tiếp, nhưng là API và mô hình khác.
+**Do not confuse task dependencies with library dependencies:** `dependsOn(tasks.named("prepare"))` only controls the **Gradle task graph**. `dependencies { implementation("...") }` or `implementation(project(":lib"))` controls **code/artifact dependencies**; they may lead to indirect task dependencies, yet they are different APIs and models.
 
-## 3. Demo hoàn chỉnh: một `build.gradle.kts`, bốn loại quan hệ
+## 3. Complete Demo: One `build.gradle.kts`, Four Relationship Types
 
-Dự án tối giản dùng **Gradle Kotlin DSL**, không cần Java source hoặc plugin bên ngoài. Tạo thư mục với các file:
+A minimal project using **Gradle Kotlin DSL**, requiring no Java sources or external plugins. Create a directory with these files:
 
 ```text
 task-graph-demo/
@@ -64,7 +64,7 @@ task-graph-demo/
         └── gradle-wrapper.properties
 ```
 
-Nếu đã có repository với Wrapper, dùng Wrapper hiện có và tạo hai script trong một project demo riêng. Nếu chưa có, cần Gradle cài tạm để khởi tạo Wrapper (`gradle wrapper`), rồi commit đủ bốn file Wrapper khi đưa vào Git.
+If you already have a repository with a Wrapper, reuse the existing Wrapper and create the two scripts in a separate demo project. If not, you need a temporary Gradle installation to initialize the Wrapper (`gradle wrapper`), then commit all four Wrapper files when pushing to Git.
 
 `settings.gradle.kts`:
 
@@ -72,10 +72,10 @@ Nếu đã có repository với Wrapper, dùng Wrapper hiện có và tạo hai 
 rootProject.name = "task-graph-demo"
 ```
 
-`build.gradle.kts` — **đầy đủ, thay cho mọi đoạn code rời sau nếu muốn chạy nguyên bài demo**:
+`build.gradle.kts` — **complete, replacing all separate snippets below if you want to run the entire demo**:
 
 ```kotlin
-// 1. Hai task có dependency thực sự:
+// 1. Two tasks with a real dependency:
 val prepare = tasks.register("prepare") {
     group = "learning"
     doLast { println("prepare") }
@@ -87,7 +87,7 @@ tasks.register("packageDemo") {
     doLast { println("packageDemo") }
 }
 
-// 2. Hai task có thể chạy độc lập nhưng yêu cầu thứ tự:
+// 2. Two tasks that can run independently yet require ordering:
 val audit = tasks.register("audit") {
     group = "learning"
     doLast { println("audit") }
@@ -99,7 +99,7 @@ tasks.register("publishDemo") {
     doLast { println("publishDemo") }
 }
 
-// 3. Hai task kiểm thử độc lập, chỉ ưu tiên thứ tự:
+// 3. Two independent test tasks with only an ordering preference:
 val quickTest = tasks.register("quickTest") {
     group = "learning"
     doLast { println("quickTest") }
@@ -117,7 +117,7 @@ tasks.register("checkAll") {
     doLast { println("checkAll") }
 }
 
-// 4. Một task có bước cấp phát và bước dọn dẹp:
+// 4. A task with an allocation step and a cleanup step:
 val acquireResource = tasks.register("acquireResource") {
     group = "learning"
     doLast { println("acquireResource") }
@@ -136,52 +136,52 @@ tasks.register("runScenario") {
 }
 ```
 
-**Các dòng quan trọng:**
+**Important lines:**
 
-- `tasks.register("name")` trả về một `TaskProvider` để **đăng ký task lazy**; đoạn code không cần `tasks.getByName` hay `tasks.create`.
-- `dependsOn(prepare)` và `mustRunAfter(audit)` có thể nhận provider, không cần gọi `prepare.get()` để force-realize task.
-- `checkAll` chủ động chọn **hai task kiểm thử**, còn `shouldRunAfter` chỉ cung cấp lời khuyên thứ tự giữa chúng.
-- `runScenario` vừa **phụ thuộc** vào việc cấp phát, vừa có **finalizer** để giải phóng tài nguyên sau khi chính nó chạy.
-- Chỉ có task actions `doLast` in stdout; đăng ký quan hệ trong configuration **không tự chạy những action này**.
+- `tasks.register("name")` returns a `TaskProvider` for **lazy task registration**; the code avoids `tasks.getByName` or `tasks.create`.
+- `dependsOn(prepare)` and `mustRunAfter(audit)` accept providers, avoiding `prepare.get()` which would force-realize the task.
+- `checkAll` actively selects **both test tasks**, while `shouldRunAfter` only provides ordering advice between them.
+- `runScenario` both **depends** on resource acquisition and has a **finalizer** to release resources after itself runs.
+- Only `doLast` task actions print to stdout; registering relationships during configuration **does not run these actions**.
 
-Các task `packageDemo`, `publishDemo` và `runScenario` là ví dụ in chuỗi, không thực sự đóng gói, phát hành hay mở service. Điều này cố ý giúp phân biệt **task scheduling** mà không cần network, credentials hoặc resource bên ngoài.
+The tasks `packageDemo`, `publishDemo`, and `runScenario` are string-printing examples; they do not actually package, publish, or open services. This intentionally helps isolate **task scheduling** without needing network, credentials, or external resources.
 
-**Quy ước lệnh:** Linux/macOS dùng `./gradlew`; Windows PowerShell dùng `.\gradlew.bat`; Command Prompt dùng `gradlew.bat`. Lệnh chạy từ root của demo. `-q` giảm log Gradle; các dòng stdout được mô tả bên dưới là những dòng do task `println` tạo ra, không nhất thiết là toàn bộ console output nếu môi trường có cảnh báo.
+**Command convention:** Linux/macOS use `./gradlew`; Windows PowerShell uses `.\gradlew.bat`; Command Prompt uses `gradlew.bat`. Commands run from the demo root. `-q` reduces Gradle logs; stdout lines described below are those produced by task `println` calls, not necessarily the entire console output if the environment emits warnings.
 
-## 4. `dependsOn` — ràng buộc công việc bắt buộc
+## 4. `dependsOn` — Mandatory Work Constraint
 
-### 4.1. Khi chọn A, Gradle chọn cả B
+### 4.1. When Selecting A, Gradle Also Selects B
 
-Lệnh:
+Command:
 
 ```bash
 ./gradlew -q packageDemo
 ```
 
-Với `build.gradle.kts` phần 3, stdout do tasks in ra **chính xác theo thứ tự**:
+With section 3's `build.gradle.kts`, stdout printed by the tasks **in exact order**:
 
 ```text
 prepare
 packageDemo
 ```
 
-Vì `packageDemo.dependsOn(prepare)`, Gradle phải đưa `prepare` vào graph và hoàn thành `prepare` trước `packageDemo`. Nếu chỉ chạy:
+Because `packageDemo.dependsOn(prepare)`, Gradle must put `prepare` into the graph and finish `prepare` before `packageDemo`. If you run only:
 
 ```bash
 ./gradlew -q prepare
 ```
 
-Thì chỉ thấy:
+Then you only see:
 
 ```text
 prepare
 ```
 
-Dependency có hướng: A phụ thuộc B không có nghĩa B phụ thuộc A.
+Dependencies are directional: A depending on B does not mean B depends on A.
 
-### 4.2. Dependency bắc cầu (transitive)
+### 4.2. Transitive Dependencies
 
-Khi:
+When:
 
 ```kotlin
 val cleanInput = tasks.register("cleanInput") {
@@ -199,7 +199,7 @@ tasks.register("consumeData") {
 }
 ```
 
-Đây là **một đoạn Kotlin DSL riêng** để thêm vào demo. Nếu gọi `./gradlew -q consumeData`, Gradle đưa cả ba task vào graph và stdout liên quan theo thứ tự:
+This is a **separate Kotlin DSL snippet** to add to the demo. If you invoke `./gradlew -q consumeData`, Gradle includes all three tasks in the graph and relevant stdout in order is:
 
 ```text
 cleanInput
@@ -207,11 +207,11 @@ generateData
 consumeData
 ```
 
-Không cần viết thêm `consumeData.dependsOn(cleanInput)` vì cạnh phụ thuộc qua `generateData` đã ràng buộc thứ tự.
+You do not need to write `consumeData.dependsOn(cleanInput)` because the dependency edge through `generateData` already constrains the order.
 
-### 4.3. Nhiều dependency không có thứ tự anh em mặc định
+### 4.3. Multiple Dependencies Have No Default Sibling Order
 
-Nếu viết:
+If you write:
 
 ```kotlin
 tasks.register("assembleDocs") {
@@ -219,19 +219,19 @@ tasks.register("assembleDocs") {
 }
 ```
 
-Thì cả `generateHtml` và `generatePdf` phải xong trước `assembleDocs`. **Thứ tự giữa `generateHtml` và `generatePdf` không tự được bảo đảm** chỉ vì tên của chúng xuất hiện trước/sau trong `dependsOn(...)`. Nếu hai task độc lập, Gradle có thể chạy chúng theo thứ tự khác hoặc song song. Nếu thật sự cần `generateHtml` trước `generatePdf`, quan hệ đó phải được mô tả riêng bằng dependency hoặc `mustRunAfter`, tùy chúng có **cần dữ liệu** của nhau hay chỉ cần thứ tự.
+Then both `generateHtml` and `generatePdf` must finish before `assembleDocs`. **The order between `generateHtml` and `generatePdf` is not automatically guaranteed** merely because their names appear first/second inside `dependsOn(...)`. If the two tasks are independent, Gradle may run them in a different order or in parallel. If you genuinely need `generateHtml` before `generatePdf`, express that relationship separately via a dependency or `mustRunAfter`, depending on whether one **needs data** from the other or only ordering.
 
-`dependsOn` là nơi đặt **mối quan hệ cần thiết để có kết quả đúng**. Không dùng `mustRunAfter` thay thế nó khi output của B là đầu vào bắt buộc của A.
+`dependsOn` is where you place **relationships necessary for a correct result**. Do not substitute `mustRunAfter` when B's output is a mandatory input of A.
 
-### 4.4. Không nhầm `dependsOn` với luồng dữ liệu
+### 4.4. Do Not Confuse `dependsOn` with Data Flow
 
-`dependsOn(B)` chỉ nói B phải hoàn thành trước A. Nó **không khai báo A đọc file nào** do B tạo, file phải được fingerprint ra sao hoặc task nào có thể `UP-TO-DATE`. Khi làm task tạo/tiêu thụ file, nên kết nối **`RegularFileProperty`/`DirectoryProperty`/`Provider`** của producer và consumer, kèm `@OutputFile` và `@InputFile` thích hợp.
+`dependsOn(B)` only says B must complete before A. It **does not declare which file A reads** from B's outputs, how files should be fingerprinted, or which task can be `UP-TO-DATE`. When writing tasks that produce/consume files, wire the producer's and consumer's **`RegularFileProperty`/`DirectoryProperty`/`Provider`**, along with appropriate `@OutputFile` and `@InputFile` annotations.
 
-Một Provider của output task thường tạo **dependency suy luận (inferred task dependency)** khi đưa vào input của task khác, giúp Gradle hiểu cả luồng dữ liệu và thứ tự. Tránh truyền chuỗi path có cùng tên rồi mong Gradle tự đoán producer. Nếu cần chỉ định một task chạy trước vì side effect không được biểu diễn bằng file/provider, `dependsOn` tường minh phù hợp hơn một ordering rule.
+A `Provider` of a task output typically creates an **inferred task dependency** when passed to another task's input, letting Gradle understand both data flow and ordering. Avoid passing matching string paths hoping Gradle will guess the producer. If a task must run earlier because of a side effect not represented by a file/provider, an explicit `dependsOn` is more appropriate than an ordering rule.
 
-## 5. `mustRunAfter` — thứ tự cứng, nhưng không kéo task vào graph
+## 5. `mustRunAfter` — Hard Ordering Without Pulling Tasks into the Graph
 
-Trong demo:
+In the demo:
 
 ```kotlin
 val audit = tasks.register("audit") {
@@ -244,9 +244,9 @@ tasks.register("publishDemo") {
 }
 ```
 
-Đây là **trích đoạn của cấu hình chính**, không cần dán lại nếu đã dùng file phần 3.
+This is an **excerpt from the main configuration**; do not paste it again if you are already using section 3's file.
 
-### 5.1. Chỉ chạy task phía sau
+### 5.1. Running Only the Downstream Task
 
 ```bash
 ./gradlew -q publishDemo
@@ -258,9 +258,9 @@ Stdout:
 publishDemo
 ```
 
-**Không có** `audit`, vì `mustRunAfter` không yêu cầu Gradle tự thêm `audit`.
+**No** `audit` appears, because `mustRunAfter` does not instruct Gradle to add `audit` automatically.
 
-### 5.2. Chọn cả hai, bất kể thứ tự gõ lệnh
+### 5.2. Selecting Both, Regardless of Command-Line Order
 
 ```bash
 ./gradlew -q publishDemo audit
@@ -273,27 +273,27 @@ audit
 publishDemo
 ```
 
-Dù gõ `publishDemo` trước, task `audit` phải hoàn thành trước `publishDemo`. Nếu gõ ngược:
+Even though `publishDemo` was typed first, `audit` must complete before `publishDemo`. If typed in reverse:
 
 ```bash
 ./gradlew -q audit publishDemo
 ```
 
-Kết quả do task in vẫn như trên.
+Task output remains the same.
 
-**Sử dụng phù hợp:** muốn đảm bảo tác vụ xác minh `audit` chạy trước tác vụ `publishDemo` **khi cả hai đều được yêu cầu**, nhưng vẫn cho phép gọi riêng từng task. Nếu phát hành **tuyệt đối không được xảy ra thiếu xác minh**, chỉ `mustRunAfter(audit)` là không đủ: phải khai báo `dependsOn(audit)` hoặc thiết kế workflow/policy chặn release khi thiếu kết quả.
+**Appropriate usage:** ensuring verification task `audit` runs before `publishDemo` **when both are requested**, while still allowing each task to be invoked standalone. If a release **must never occur without verification**, `mustRunAfter(audit)` alone is insufficient: declare `dependsOn(audit)` or design a workflow/policy that blocks release when results are missing.
 
-### 5.3. Khác biệt khi task trước thất bại
+### 5.3. Difference When the Preceding Task Fails
 
-Thứ tự không tạo dependency thành công/thất bại. Với `--continue`, Gradle có thể tiếp tục các task **không phụ thuộc vào task lỗi** sau khi task đứng trước theo `mustRunAfter` thất bại.
+Ordering does not create a success/failure dependency. With `--continue`, Gradle can proceed with tasks **that do not depend on the failed task** after a task ordered earlier via `mustRunAfter` fails.
 
-Giả sử thêm hai task riêng:
+Suppose you add two separate tasks:
 
 ```kotlin
 val deliberateFailure = tasks.register("deliberateFailure") {
     doLast {
         println("deliberateFailure")
-        throw GradleException("Lỗi demo")
+        throw GradleException("Demo error")
     }
 }
 
@@ -303,17 +303,17 @@ tasks.register("afterFailure") {
 }
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 ./gradlew -q --continue afterFailure deliberateFailure
 ```
 
-Task `deliberateFailure` sẽ in `deliberateFailure` rồi ném lỗi. Với `--continue`, task `afterFailure` có thể vẫn chạy và in `afterFailure` vì hai task **không có quan hệ dependsOn**. Toàn bộ build **vẫn FAILED**; `--continue` không chuyển lỗi thành thành công. Không nên dùng `mustRunAfter` để che một điều kiện bắt buộc cho việc phát hành.
+`deliberateFailure` prints `deliberateFailure` and throws an error. With `--continue`, `afterFailure` may still run and print `afterFailure` because the two tasks **have no `dependsOn` relationship**. The overall build **still FAILS**; `--continue` does not turn failure into success. Never use `mustRunAfter` to mask a mandatory release condition.
 
-## 6. `shouldRunAfter` — thứ tự mềm, có ngoại lệ
+## 6. `shouldRunAfter` — Soft Ordering with Exceptions
 
-Ví dụ demo:
+Demo example:
 
 ```kotlin
 val quickTest = tasks.register("quickTest") {
@@ -326,7 +326,7 @@ val slowTest = tasks.register("slowTest") {
 }
 ```
 
-Gọi riêng `slowTest`:
+Invoking `slowTest` alone:
 
 ```bash
 ./gradlew -q slowTest
@@ -338,33 +338,33 @@ Stdout:
 slowTest
 ```
 
-Gọi cả hai:
+Invoking both:
 
 ```bash
 ./gradlew -q slowTest quickTest
 ```
 
-Trong build đơn giản, không chạy song song và không có cycle, Gradle ưu tiên `quickTest` trước `slowTest`:
+In a simple build with no parallel execution and no cycles, Gradle prefers `quickTest` before `slowTest`:
 
 ```text
 quickTest
 slowTest
 ```
 
-**Hai ngoại lệ quan trọng theo Gradle:**
+**Two important exceptions according to Gradle:**
 
-1. Nếu tuân theo `shouldRunAfter` sẽ tạo **vòng thứ tự**, Gradle có thể bỏ qua quan hệ mềm để giải được graph.
-2. Khi **parallel execution**, nếu các dependency bắt buộc khác đã được thỏa mãn và chờ quan hệ mềm làm mất cơ hội chạy, Gradle có thể cho task chạy mà **không đợi** task `shouldRunAfter`.
+1. If obeying `shouldRunAfter` would create an **ordering cycle**, Gradle may ignore the soft relationship in order to resolve the graph.
+2. During **parallel execution**, if all mandatory dependencies are satisfied and waiting on a soft relationship would waste an execution opportunity, Gradle may run the task **without waiting** for the `shouldRunAfter` task.
 
-Vì vậy `shouldRunAfter` chỉ phù hợp cho **ưu tiên có tính gợi ý**, ví dụ muốn các kiểm thử nhanh chạy trước kiểm thử lâu để có feedback sớm. Nó không phải cách đồng bộ hóa truy cập tài nguyên chung hoặc bảo đảm một bước phải hoàn thành trước bước tiếp theo.
+Hence `shouldRunAfter` is only suitable for **advisory preferences**, such as wanting fast tests to run before slow tests for quicker feedback. It is not a mechanism for synchronizing access to shared resources or guaranteeing one step finishes before the next.
 
-Nếu `slowTest` cần artifact do `quickTest` tạo ra, dùng `dependsOn` hoặc input/output provider; không dùng `shouldRunAfter`.
+If `slowTest` needs an artifact produced by `quickTest`, use `dependsOn` or input/output providers; do not use `shouldRunAfter`.
 
-## 7. `finalizedBy` — task dọn dẹp đi theo task chính
+## 7. `finalizedBy` — Cleanup Task Accompanying the Main Task
 
-`finalizedBy` tạo liên kết **task chính → finalizer**. Khi task chính được lên lịch, Gradle cũng thêm finalizer vào graph và chạy nó **sau task chính**.
+`finalizedBy` creates a **main task -> finalizer** link. When the main task is scheduled, Gradle also adds the finalizer to the graph and runs it **after the main task**.
 
-Trong demo:
+In the demo:
 
 ```kotlin
 val acquireResource = tasks.register("acquireResource") {
@@ -382,13 +382,13 @@ tasks.register("runScenario") {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew -q runScenario
 ```
 
-Stdout do task in:
+Stdout printed by tasks:
 
 ```text
 acquireResource
@@ -396,83 +396,83 @@ runScenario
 releaseResource
 ```
 
-Giải nghĩa:
+Meaning:
 
-- `acquireResource` được kéo vào do `dependsOn` và chạy trước `runScenario`.
-- `releaseResource` được kéo vào do `finalizedBy` và chạy sau `runScenario`.
-- Nếu chỉ gọi `./gradlew -q acquireResource`, Gradle **không tự gọi** `runScenario` hay `releaseResource`, vì finalizer gắn với `runScenario` chứ không gắn với `acquireResource`.
-- Có thể chạy `releaseResource` độc lập nếu yêu cầu; quan hệ finalizer không cấm điều đó.
+- `acquireResource` is pulled in by `dependsOn` and runs before `runScenario`.
+- `releaseResource` is pulled in by `finalizedBy` and runs after `runScenario`.
+- If you only run `./gradlew -q acquireResource`, Gradle **does not automatically invoke** `runScenario` or `releaseResource`, because the finalizer is attached to `runScenario`, not `acquireResource`.
+- `releaseResource` can still be run standalone if requested; the finalizer relationship does not forbid that.
 
-### 7.1. Khi task chính thất bại
+### 7.1. When the Main Task Fails
 
-Theo Gradle, finalizer vẫn chạy khi **chính task được finalize thực thi rồi thất bại**. Bạn có thể thêm đoạn sau vào `build.gradle.kts` của demo:
+According to Gradle, the finalizer still runs when **the finalized task itself executes and then fails**. You can add the following snippet to the demo's `build.gradle.kts`:
 
 ```kotlin
 tasks.register("runScenarioFails") {
     finalizedBy(tasks.named("releaseResource"))
     doLast {
         println("runScenarioFails")
-        throw GradleException("Lỗi có chủ đích để kiểm tra cleanup")
+        throw GradleException("Intentional error to test cleanup")
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew -q runScenarioFails
 ```
 
-Phần dòng do task in theo thứ tự:
+Lines printed by the tasks in order:
 
 ```text
 runScenarioFails
 releaseResource
 ```
 
-Gradle còn in lỗi, báo `BUILD FAILED` và trả **exit code khác 0**. Finalizer chạy **không làm lỗi của task chính biến mất**.
+Gradle also prints the error, reports `BUILD FAILED`, and returns a **non-zero exit code**. Running the finalizer **does not make the main task's failure disappear**.
 
-### 7.2. Khi task chính `UP-TO-DATE`
+### 7.2. When the Main Task Is `UP-TO-DATE`
 
-Nếu task chính có inputs/outputs hợp lệ và được đánh dấu `UP-TO-DATE`, Gradle vẫn có thể thực thi finalizer đã gắn. Lý do: tác vụ cleanup không bị loại chỉ vì artifact của task chính đã có sẵn. Trong ví dụ chỉ có `println`, các task không khai báo outputs nên không thể dùng ví dụ này để kiểm thử trạng thái `UP-TO-DATE`; để kiểm tra hành vi đó hãy dùng task thực sự khai báo output và không thay đổi input giữa hai lần gọi.
+If the main task has valid inputs/outputs and is marked `UP-TO-DATE`, Gradle can still execute the attached finalizer. Reason: cleanup work is not skipped just because the main task's artifact was already present. In the `println`-only example, the tasks declare no outputs, so this example cannot be used to test `UP-TO-DATE`; to test that behavior, use tasks that actually declare outputs and leave inputs unchanged between two runs.
 
-**Cảnh báo giới hạn:** `finalizedBy` **không phải** bảo đảm kiểu hệ điều hành/transaction. Nó không chạy trong mọi tình huống: nếu task chính chưa bắt đầu do dependency thất bại và Gradle dừng trước đó, hoặc tiến trình/host bị kill, hoặc runner mất điện, không nên coi cleanup đã chắc chắn xảy ra. Với resource bên ngoài, bổ sung timeout, logic cleanup độc lập, idempotency và `finally`/resource-management ở **bên trong task action** nếu cần.
+**Limitation warning:** `finalizedBy` is **not** an OS/transactional guarantee. It does not run in every situation: if the main task never started because a dependency failed and Gradle stopped earlier, or the process/host is killed, or the runner loses power, you must not assume cleanup ran. For external resources, add timeouts, standalone cleanup logic, idempotency, and `finally`/resource-management **inside the task action** when needed.
 
-### 7.3. Đừng dùng `finalizedBy` cho mọi bước hậu xử lý
+### 7.3. Do Not Use `finalizedBy` for Every Post-Processing Step
 
-- Nếu `publish` bắt buộc cần file package trước, dùng `dependsOn(package)`.
-- Nếu muốn dọn resource của `integrationTest` ngay cả khi bài test lỗi, `integrationTest.finalizedBy(stopServer)` là một thiết kế có cơ sở.
-- Nếu `report` chỉ nên tạo khi test **thành công**, không mặc định `test.finalizedBy(report)` vì finalizer còn chạy khi test fail. Thường báo cáo kiểm thử được chính test task/plugin tạo ra, hoặc xây task orchestration phù hợp.
-- Nếu có **nhiều finalizer**, đừng giả định thứ tự giữa các finalizer trừ khi được khai báo riêng.
+- If `publish` strictly needs the package file first, use `dependsOn(package)`.
+- If you want to clean up `integrationTest` resources even when tests fail, `integrationTest.finalizedBy(stopServer)` is a sound design.
+- If `report` should only be generated when tests **succeed**, do not blindly use `test.finalizedBy(report)` because the finalizer also runs when tests fail. Typically test reports are generated by the test task/plugin itself, or through appropriate task orchestration.
+- If there are **multiple finalizers**, do not assume an order among the finalizers unless explicitly declared.
 
-## 8. Đồ thị trực quan: bốn trường hợp đặt cạnh nhau
+## 8. Visual Graph: Four Cases Side by Side
 
 ```text
 (A) Dependency
     prepare ----> packageDemo
-    Chọn packageDemo: chạy prepare, rồi packageDemo.
+    Select packageDemo: runs prepare, then packageDemo.
 
 (B) Hard ordering
     audit - - -> publishDemo
-    Chọn publishDemo: CHỈ publishDemo.
-    Chọn cả audit, publishDemo: audit trước.
+    Select publishDemo: ONLY publishDemo.
+    Select both audit, publishDemo: audit first.
 
 (C) Soft ordering
     quickTest - ~ -> slowTest
-    Chọn slowTest: CHỈ slowTest.
-    Chọn cả hai: ưu tiên quickTest trước; có ngoại lệ.
+    Select slowTest: ONLY slowTest.
+    Select both: prefers quickTest first; exceptions apply.
 
 (D) Finalizer
     acquireResource ----> runScenario =====> releaseResource
             dependsOn         finalizedBy
-    Chọn runScenario: cả ba có mặt, cleanup sau runScenario.
+    Select runScenario: all three present, cleanup after runScenario.
 ```
 
-Ký hiệu `---->` ở (A) là thứ tự do dependency tạo ra, `- - ->` chỉ thứ tự không kéo task, `- ~ ->` là thứ tự mềm và `=====>` tượng trưng finalizer. Đây là sơ đồ khái niệm; không phải định dạng graph chính thức của Gradle.
+The `---->` notation in (A) represents dependency-driven order, `- - ->` indicates non-pulling ordering, `- ~ ->` is soft ordering, and `=====>` symbolizes a finalizer. This is a conceptual diagram, not an official Gradle graph format.
 
-## 9. Mối quan hệ mạnh/yếu và chi phí cấu hình
+## 9. Strong/Soft Relationships and Configuration Cost
 
-Trong một build lớn, task có thể được đăng ký **lazily**:
+In large builds, tasks can be registered **lazily**:
 
 ```kotlin
 val compile = tasks.register("compileDemo") {
@@ -485,26 +485,26 @@ tasks.register("packageArchive") {
 }
 ```
 
-Hãy tránh:
+Avoid:
 
 ```kotlin
-// Ví dụ anti-pattern khi chỉ cần tham chiếu:
+// Anti-pattern example when only a reference is needed:
 val compile = tasks.getByName("compileDemo")
 ```
 
-`getByName` lấy task object trực tiếp, có thể ép task bị realize sớm. `tasks.register`, `tasks.named`, `TaskProvider` và `configureEach` giúp cấu hình tránh công việc không cần thiết.
+`getByName` fetches the task object directly and can force early task realization. `tasks.register`, `tasks.named`, `TaskProvider`, and `configureEach` help configuration avoid unnecessary work.
 
-**Cách Gradle phân biệt quan hệ khi lập graph:**
+**How Gradle distinguishes relationships during graph construction:**
 
-- `dependsOn` và `finalizedBy` là **strong**: nếu task chính được chọn, task liên quan phải được resolve/realize để xây graph (trừ các điều kiện khác của build).
-- `mustRunAfter` và `shouldRunAfter` là **soft** theo nghĩa không làm Gradle kéo task còn lại vào graph chỉ để tạo thứ tự.
-- Các quan hệ không cần `TaskProvider.get()` để khai báo; truyền provider trực tiếp giúp giữ cấu hình lazy.
+- `dependsOn` and `finalizedBy` are **strong**: if the main task is selected, the related task must be resolved/realized to build the graph (subject to other build conditions).
+- `mustRunAfter` and `shouldRunAfter` are **soft** in the sense that they do not make Gradle pull the other task into the graph solely to enforce ordering.
+- Relationships do not require `TaskProvider.get()` to declare; passing the provider directly keeps configuration lazy.
 
-**Điều quan trọng:** `mustRunAfter` mạnh về **thứ tự thực thi**, nhưng mềm về **việc chọn thêm task**. Từ “strong/soft relationship” trong task configuration avoidance nói về khả năng buộc task liên quan được tạo/chọn; khác với chữ “cứng/mềm” dùng để phân biệt `mustRunAfter` và `shouldRunAfter`.
+**Important point:** `mustRunAfter` is strict about **execution ordering**, yet soft about **pulling additional tasks**. The terms "strong/soft relationship" in task configuration avoidance refer to forcing the related task to be created/selected; that differs from "hard/soft" used to distinguish `mustRunAfter` and `shouldRunAfter`.
 
-## 10. Vòng lặp trong task graph và cách xử lý
+## 10. Cycles in the Task Graph and How to Handle Them
 
-### 10.1. Vòng dependency là lỗi thực sự
+### 10.1. Dependency Cycles Are Real Errors
 
 ```kotlin
 val alpha = tasks.register("alpha")
@@ -518,11 +518,11 @@ beta.configure {
 }
 ```
 
-Đoạn này **minh họa lỗi, không thêm vào demo chính**. Khi Gradle cố tạo graph để chạy `alpha` hoặc `beta`, các cạnh tạo vòng: `alpha → beta → alpha`. Gradle sẽ báo lỗi circular dependency, chứ không tự chọn một thứ tự tùy ý.
+This snippet **illustrates an error; do not add it to the main demo**. When Gradle tries to build the graph to run `alpha` or `beta`, the edges form a cycle: `alpha -> beta -> alpha`. Gradle reports a circular dependency error rather than picking an arbitrary order.
 
-Cần sửa **mô hình nghiệp vụ**: tách dữ liệu chung, chia task thành bước nhỏ, loại dependency sai hoặc chuyển một cạnh sang ordering rule **chỉ nếu** task không thật sự cần output của nhau. Không dùng `shouldRunAfter` để che dependency vòng vốn cần một chu trình dữ liệu rõ ràng.
+You must fix the **business model**: extract shared data, split tasks into smaller steps, remove the erroneous dependency, or convert one edge into an ordering rule **only if** the tasks do not truly need each other's outputs. Never use `shouldRunAfter` to paper over a circular dependency that actually has a cyclic data need.
 
-### 10.2. Vòng thứ tự mềm có thể bị bỏ qua
+### 10.2. Soft Ordering Cycles Can Be Ignored
 
 ```kotlin
 val one = tasks.register("one")
@@ -534,44 +534,44 @@ two.configure { dependsOn(three) }
 three.configure { shouldRunAfter(one) }
 ```
 
-Trong chuỗi bắt buộc `three → two → one`, việc `three.shouldRunAfter(one)` sẽ tạo vòng ngược. Gradle có thể **bỏ qua `shouldRunAfter`** để tuân thủ các dependency, thay vì làm build thất bại. Kết quả hành động vẫn cần ba task theo thứ tự dependency, nếu chúng được chọn đúng. Nếu thay bằng `mustRunAfter`, bạn đã đặt ràng buộc cứng xung đột, Gradle có thể báo không lập được graph.
+In the mandatory chain `three -> two -> one`, `three.shouldRunAfter(one)` creates a reverse cycle. Gradle can **ignore `shouldRunAfter`** to satisfy the dependencies instead of failing the build. Actions still require the three tasks in dependency order when properly selected. If replaced with `mustRunAfter`, you have placed conflicting hard constraints, and Gradle may report an unresolvable graph.
 
-**Bài học:** dùng `shouldRunAfter` khi phá bỏ ưu tiên thứ tự vẫn **đúng về dữ liệu**. Không dùng nó cho task cần file được tạo từ task khác.
+**Lesson:** use `shouldRunAfter` when breaking the ordering preference remains **data-correct**. Do not use it for a task that needs a file produced by another task.
 
-## 11. `--parallel`, `--continue` và `UP-TO-DATE` ảnh hưởng thế nào?
+## 11. How Do `--parallel`, `--continue`, and `UP-TO-DATE` Affect Behavior?
 
-### 11.1. Chạy song song
+### 11.1. Parallel Execution
 
 ```bash
 ./gradlew checkAll --parallel
 ```
 
-Trong một **single-project build** như demo, `--parallel` không nhất thiết tạo song song cho các task tùy chỉnh: Gradle thường dùng khả năng parallel scheduling qua nhiều project, còn các task trong một project không nên mặc định coi là chạy song song. Tùy phiên bản, tính năng và build, mức độ song song khác nhau. Dù vậy:
+In a **single-project build** like the demo, `--parallel` does not necessarily parallelize custom tasks: Gradle primarily leverages parallel scheduling across multiple projects, and tasks within a single project should not be assumed to run in parallel by default. Parallelism varies by version, features, and build setup. Even so:
 
-- `dependsOn` phải bảo đảm prerequisite hoàn thành trước dependent.
-- `mustRunAfter` yêu cầu thứ tự nếu cả hai task cùng xuất hiện.
-- `shouldRunAfter` có thể bị bỏ qua để không làm mất parallelism.
-- `finalizedBy` bảo đảm finalizer được xếp sau task nó kết thúc, theo quy tắc của Gradle.
+- `dependsOn` must ensure prerequisites finish before dependents.
+- `mustRunAfter` enforces ordering if both tasks appear.
+- `shouldRunAfter` may be ignored to avoid losing parallelism.
+- `finalizedBy` ensures the finalizer is scheduled after the task it finalizes, according to Gradle rules.
 
-Không dùng `shouldRunAfter` hoặc hy vọng thứ tự command-line để khóa shared file/port; nếu có resource chung, dùng dependency chính xác, Gradle Build Service với `maxParallelUsages` hoặc thiết kế task inputs/outputs/locking phù hợp.
+Do not rely on `shouldRunAfter` or command-line ordering to lock a shared file/port; if a shared resource exists, use proper dependencies, a Gradle Build Service with `maxParallelUsages`, or proper task inputs/outputs/locking.
 
 ### 11.2. `--continue`
 
-Khi một task lỗi, Gradle thường dừng các công việc chưa bắt đầu và báo thất bại. `--continue` cho phép thử các task **không bị chặn bởi dependency thất bại**, để gom nhiều lỗi trong một lần chạy:
+When a task fails, Gradle normally stops unstarted work along affected paths and reports failure. `--continue` lets Gradle attempt tasks **not blocked by a failed dependency**, to collect multiple failures in one run:
 
 ```bash
 ./gradlew test integrationTest --continue
 ```
 
-Lệnh trên chỉ hợp lệ khi build thực sự có `test` và `integrationTest` (không phải core tasks tự có ở mọi build). Nếu `integrationTest.dependsOn(test)` và `test` fail, `integrationTest` không thể coi prerequisite đã thành công. Nếu chỉ có `integrationTest.mustRunAfter(test)`, `integrationTest` có thể vẫn chạy dưới `--continue`. Đây là lý do phải chọn **dependency** cho điều kiện bắt buộc.
+The command above is only valid when the build actually has `test` and `integrationTest` (not core tasks present in every build). If `integrationTest.dependsOn(test)` and `test` fails, `integrationTest` cannot treat its prerequisite as succeeded. If only `integrationTest.mustRunAfter(test)` is set, `integrationTest` may still run under `--continue`. This is why you must choose a **dependency** for mandatory preconditions.
 
-### 11.3. Up-to-date, skip và cache
+### 11.3. Up-to-Date, Skip, and Cache
 
-`dependsOn` làm prerequisite xuất hiện trong graph, **không bảo đảm mọi `doLast` thực thi lại**. Task có output hợp lệ có thể `UP-TO-DATE` hoặc nhận kết quả từ build cache. Điều cần bảo đảm là **điều kiện kết quả/đầu vào đã thỏa mãn**, không phải số lần in log.
+`dependsOn` places the prerequisite in the graph; it **does not guarantee every `doLast` re-executes**. A task with valid outputs can be `UP-TO-DATE` or restored from the build cache. What is guaranteed is that **result/input conditions are satisfied**, not how many times a log prints.
 
-`finalizedBy` được Gradle thiết kế để vẫn thực thi finalizer ngay cả khi task chính `UP-TO-DATE`, nhưng finalizer cũng có logic riêng về skip/up-to-date nếu được cấu hình. Các task demo không khai báo file output nên hành vi thực thi lại/skip của chúng khác task biên dịch Java.
+`finalizedBy` is designed by Gradle to still execute the finalizer even when the main task is `UP-TO-DATE`, though the finalizer itself can have its own skip/up-to-date logic if configured. The demo tasks declare no output files, so their re-execution/skip behavior differs from Java compilation tasks.
 
-`--dry-run` (hoặc `-m`) cho phép **xem những task dự định có mặt trong graph và thứ tự dự kiến** mà không chạy actions:
+`--dry-run` (or `-m`) lets you **preview which tasks are planned in the graph and their expected order** without running actions:
 
 ```bash
 ./gradlew packageDemo --dry-run
@@ -579,21 +579,21 @@ Lệnh trên chỉ hợp lệ khi build thực sự có `test` và `integrationT
 ./gradlew runScenario --dry-run
 ```
 
-Khi dry-run, Gradle vẫn có thể **configure build**, tải plugin hoặc kiểm tra một số đầu vào cấu hình; nó không chứng minh task action sẽ thành công. Đừng dùng `--dry-run` để kiểm thử cleanup thật, bởi vì cleanup action không chạy.
+During dry-run, Gradle still **configures the build**, loads plugins, and checks some configuration inputs; it does not prove task actions will succeed. Do not use `--dry-run` to test actual cleanup, because cleanup actions do not run.
 
-## 12. Tác động trên multi-project build
+## 12. Impact on Multi-Project Builds
 
-Task path đầy đủ có dạng `:project:task`, chẳng hạn `:app:test` hoặc `:lib:jar`. Tên task ngắn như `test` có thể chọn task cùng tên trong nhiều project; khi muốn quan hệ giữa hai module, cần hiểu project nào sở hữu task đó.
+Full task paths take the form `:project:task`, such as `:app:test` or `:lib:jar`. A short task name like `test` can select identically named tasks across multiple projects; when relating two modules, you must know which project owns which task.
 
-Ví dụ **mô hình**:
+Example **pattern**:
 
 ```text
 :lib:generateSchema -> :app:verifySchema -> :app:publish
 ```
 
-Nếu `:app:verifySchema` cần file mà `:lib:generateSchema` tạo ra, cách tốt là **xuất artifact/Provider qua mô hình Gradle** hoặc khai báo project dependency phù hợp. Tham chiếu trực tiếp task khác project bằng path có thể giải quyết tình huống nhỏ, nhưng lạm dụng cross-project configuration làm khó Isolated Projects và configuration cache.
+If `:app:verifySchema` needs a file produced by `:lib:generateSchema`, the right approach is **exposing the artifact/`Provider` via Gradle's model** or declaring an appropriate project dependency. Referencing another project's task directly by path can solve small cases, yet overusing cross-project configuration hinders Isolated Projects and the configuration cache.
 
-Trong script Groovy DSL của project `:app`, khi cần một task path cụ thể, có thể gặp:
+In `:app`'s Groovy DSL script, when a specific task path is needed, you may see:
 
 ```groovy
 tasks.named('verifySchema') {
@@ -601,13 +601,13 @@ tasks.named('verifySchema') {
 }
 ```
 
-Đây là **đoạn minh họa trong build có đủ các project/task tương ứng**, không phải demo độc lập. Dùng path tuyệt đối từ root để tránh nhầm task của `:app` với project `:lib`. Tuy nhiên nếu nhiệm vụ là **tiêu thụ output có kiểu**, nên dùng quan hệ producer/consumer và mô hình artifacts thay vì path string hardcode giữa các module.
+This is an **illustrative snippet in a build that has all corresponding projects/tasks**, not a standalone demo. Use an absolute path from root to avoid confusing `:app`'s tasks with `:lib`'s. However, if the goal is **consuming typed outputs**, prefer producer/consumer relationships and artifact modeling rather than hardcoded path strings across modules.
 
-Khi nhiều task không cùng tên nhưng chia sẻ đầu ra, không chỉ thêm `mustRunAfter` để “chữa” file race. Cần sửa thiết kế để outputs không trùng và task inputs/outputs được khai báo; thứ tự có thể che lỗi trong một số lần chạy nhưng vẫn tạo build khó cache/tái lập.
+When multiple differently named tasks share an output, do not merely add `mustRunAfter` to "patch" a file race. Fix the design so outputs do not overlap and task inputs/outputs are declared; ordering might hide bugs on some runs yet still produce an uncacheable, non-reproducible build.
 
-## 13. Kotlin DSL và Groovy DSL: cùng ý nghĩa, khác cú pháp
+## 13. Kotlin DSL and Groovy DSL: Same Meaning, Different Syntax
 
-Kotlin DSL trong `build.gradle.kts`:
+Kotlin DSL in `build.gradle.kts`:
 
 ```kotlin
 val scan = tasks.register("scan") {
@@ -619,7 +619,7 @@ val report = tasks.register("report") {
 }
 ```
 
-Groovy DSL trong `build.gradle`, **là file thay thế**, không dán chung vào `build.gradle.kts`:
+Groovy DSL in `build.gradle`, **as a replacement file**, not pasted together with `build.gradle.kts`:
 
 ```groovy
 def scan = tasks.register('scan') {
@@ -631,7 +631,7 @@ def report = tasks.register('report') {
 }
 ```
 
-Cả hai cùng biểu đạt `report` cần `scan`. Với các phương thức còn lại:
+Both express that `report` needs `scan`. For the remaining methods:
 
 | Kotlin DSL | Groovy DSL |
 | --- | --- |
@@ -641,64 +641,64 @@ Cả hai cùng biểu đạt `report` cần `scan`. Với các phương thức c
 | `finalizedBy(cleanupTask)` | `finalizedBy(cleanupTask)` |
 | `tasks.named("test") { ... }` | `tasks.named('test') { ... }` |
 
-Trong Groovy có các dạng không ngoặc được DSL cho phép, nhưng thống nhất dùng **có ngoặc** giúp đọc và chuyển đổi giữa hai DSL dễ hơn. Các ví dụ của bài không yêu cầu áp dụng Java plugin, vì task tự tạo bằng `tasks.register`; `test`, `jar`, `build` trong dự án thật phụ thuộc plugin đã apply.
+Groovy permits parentheseless syntax in the DSL, yet consistently using **parentheses** makes reading and converting between the two DSLs easier. The lesson's examples do not require applying the Java plugin since tasks are created via `tasks.register`; `test`, `jar`, and `build` in real projects depend on applied plugins.
 
-## 14. Tình huống quyết định: chọn API nào?
+## 14. Decision Scenarios: Which API Should You Choose?
 
-### Tình huống A — Sinh source trước khi compile
+### Scenario A — Generating Sources Before Compiling
 
-Task `compileGeneratedSources` **cần** source do `generateSources` tạo ra. Dùng `dependsOn` (tốt hơn nữa là wire output Provider vào source inputs để Gradle suy luận dependency). `mustRunAfter` không đủ vì khi chỉ gọi compile, task generate sẽ không tự được chọn.
+Task `compileGeneratedSources` **needs** sources produced by `generateSources`. Use `dependsOn` (even better, wire the output `Provider` into source inputs so Gradle infers the dependency). `mustRunAfter` is insufficient because invoking compile alone will not automatically select generate.
 
-### Tình huống B — Unit test nên chạy trước integration test để phát hiện lỗi sớm
+### Scenario B — Unit Tests Should Run Before Integration Tests for Fast Feedback
 
-Hai test độc lập, CI muốn phản hồi sớm mà không bắt buộc làm theo thứ tự. Dùng `integrationTest.shouldRunAfter(test)`. Nếu integration test **bắt buộc** cần database snapshot từ một setup task thì snapshot setup phải nằm trong `dependsOn` riêng.
+Two independent test suites; CI wants early feedback without forcing one to pull in the other. Use `integrationTest.shouldRunAfter(test)`. If integration tests **strictly** need a database snapshot from a setup task, that setup must be in a separate `dependsOn`.
 
-### Tình huống C — Migration không được chạy đồng thời với import, nhưng mỗi task có thể chạy riêng
+### Scenario C — Migration Must Not Run Concurrently with Import, Yet Each Can Run Standalone
 
-Nếu cả hai task được chọn trong một build và có yêu cầu thứ tự nghiêm ngặt, dùng `importTask.mustRunAfter(migrationTask)`. **Không đủ** nếu hệ thống cần khóa giữa hai **build khác nhau** chạy đồng thời trên hai CI runners: dùng database lock/transaction hoặc orchestration bên ngoài, không chỉ Gradle task ordering.
+If both tasks are selected in one build and have a strict ordering requirement, use `importTask.mustRunAfter(migrationTask)`. **Insufficient** if locking is needed between two **separate builds** running concurrently on two CI runners: use a database lock/transaction or external orchestration, not just Gradle task ordering.
 
-### Tình huống D — Server phải dừng sau integration test
+### Scenario D — Server Must Stop After Integration Tests
 
-`integrationTest.dependsOn(startServer)` và `integrationTest.finalizedBy(stopServer)`. Thiết kế finalizer giúp cleanup ngay cả khi test task báo lỗi. Khi có khả năng server startup thất bại trước khi test bắt đầu, cần cơ chế cleanup trong server launcher hoặc CI `always()` tương ứng; finalizer gắn vào test chưa chắc được chạy nếu test chưa tới lượt.
+`integrationTest.dependsOn(startServer)` and `integrationTest.finalizedBy(stopServer)`. The finalizer design ensures cleanup even when the test task fails. When server startup might fail before tests start, add cleanup in the server launcher or CI's `always()` equivalent; a finalizer attached to `test` may not run if `test` is never reached.
 
-### Tình huống E — Release phải trải qua security scan
+### Scenario E — Release Must Pass Through a Security Scan
 
-Nếu release chỉ hợp lệ sau security scan, dùng `release.dependsOn(securityScan)`, không dùng `release.mustRunAfter(securityScan)`. Cái thứ hai cho phép gọi release riêng và bỏ hẳn scan.
+If a release is only valid after a security scan, use `release.dependsOn(securityScan)`, not `release.mustRunAfter(securityScan)`. The latter lets someone invoke `release` alone and skip the scan entirely.
 
-### Tình huống F — Tạo báo cáo cuối một task thất bại
+### Scenario F — Generating a Final Report After a Failing Task
 
-Nếu task `summarizeFailures` cần chạy **bất kể** task test bị fail để đọc kết quả đã có, có thể dùng `test.finalizedBy(summarizeFailures)`. Nhưng nếu report logic **không xử lý được khi test fail** thì không nên dùng finalizer như một “catch all”; kiểm tra report task đúng input/output và có xử lý file thiếu. Khả năng ra báo cáo cuối pipeline trên CI cũng có thể cần `if: always()` hoặc giải pháp tương đương.
+If `summarizeFailures` must run **regardless** of whether the test task fails in order to read existing results, you can use `test.finalizedBy(summarizeFailures)`. However, if the report logic **cannot handle test failures**, do not use a finalizer as a "catch all"; ensure the report task has proper inputs/outputs and handles missing files. End-of-pipeline reporting in CI may also require `if: always()` or an equivalent mechanism.
 
-### Tình huống G — Hai task dùng chung một thư mục output
+### Scenario G — Two Tasks Share One Output Directory
 
-Không nên chọn bừa `mustRunAfter` để biến shared output thành an toàn. Gradle có thể không hiểu task input/output, build cache và incremental build sẽ không tin cậy. Chỉnh tasks để ghi output riêng, khai báo file property và dependency luồng dữ liệu; chỉ thêm ordering nếu vẫn có tài nguyên chung không thể tránh.
+Do not arbitrarily pick `mustRunAfter` to make shared outputs "safe". Gradle may misunderstand task inputs/outputs, making build cache and incremental builds unreliable. Refactor tasks to write separate outputs, declare file properties and data-flow dependencies; only add ordering if an unavoidable shared resource remains.
 
-## 15. Các lỗi phổ biến và hướng điều tra
+## 15. Common Errors and Investigation Guide
 
-| Hiện tượng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Chạy `publishDemo` nhưng `audit` không chạy | Chỉ khai báo `mustRunAfter` | Nếu audit bắt buộc, đổi sang `dependsOn`; nếu độc lập thì đây là hành vi đúng |
-| Chạy `slowTest` nhưng `quickTest` không chạy | `shouldRunAfter` không kéo task vào graph | Chọn cả hai qua CLI/aggregate task, hoặc đổi sang dependency nếu bắt buộc |
-| Chạy một aggregate task nhưng các prerequisite đảo thứ tự | `dependsOn(A, B)` không định thứ tự A/B | Nếu cần thứ tự cứng, khai báo dependency hoặc `mustRunAfter` phù hợp |
-| Thứ tự `shouldRunAfter` bị đảo khi `--parallel` | Ordering mềm có thể bị bỏ qua vì parallel scheduling | Nếu không thể đảo, dùng `mustRunAfter` (thứ tự) hoặc `dependsOn` (yêu cầu chạy) |
-| Gradle báo circular dependency | `dependsOn` có vòng hoặc ordering rule cứng xung đột | Vẽ graph nhỏ, bỏ cạnh sai, tách task, dùng provider output đúng hướng |
-| Task cleanup không chạy khi task setup fail | Task được finalize chưa thực thi vì prerequisite fail | Đặt cleanup tại đúng owner resource; thiết kế cleanup ở launcher/CI |
-| Cleanup chạy khi test `UP-TO-DATE` | `finalizedBy` còn gọi finalizer | Đây có thể là đúng; kiểm tra finalizer có side effect cần giới hạn không |
-| Task `UP-TO-DATE`, không in log như lần đầu | Task action được skip vì output/input đã hợp lệ | Đọc Gradle task outcome; đừng dùng log action làm bằng chứng graph mất dependency |
-| Task A và B cùng chạy nhưng B thấy file thiếu | Chỉ đặt ordering, chưa có dependency/typed input | Wire output của producer vào input consumer; khai báo annotations |
-| Task trở nên chậm lúc configuration | Sử dụng `getByName`, `create`, gọi `TaskProvider.get()` | `register`, `named`, `configureEach`; không realize task sớm |
-| CLI gọi `:test` sai | Root không sở hữu task `test` | `./gradlew projects` và `:app:tasks --all` để tìm path thật |
-| Thay đổi quan hệ task trong `taskGraph.whenReady` không ổn định | Chỉnh graph sau khi Gradle đã lập kế hoạch | Khai báo `dependsOn`/ordering/`finalizedBy` trong configuration |
-| Chạy `--dry-run` rồi tin cleanup thành công | Dry run chỉ hiển thị graph dự kiến | Thử action thực tế trong sandbox; tránh resource production |
-| Build dùng `--continue` vẫn FAIL | `--continue` chỉ cố chạy thêm tác vụ độc lập | Xem các task fail, giải quyết lỗi; không coi `--continue` là bỏ qua lỗi |
+| Running `publishDemo` does not run `audit` | Only `mustRunAfter` was declared | If `audit` is mandatory, change to `dependsOn`; if independent, this is expected behavior |
+| Running `slowTest` does not run `quickTest` | `shouldRunAfter` does not pull tasks into the graph | Select both via CLI/aggregator task, or switch to a dependency if mandatory |
+| Running an aggregate task reverses prerequisite order | `dependsOn(A, B)` does not define an A/B order | If strict order is needed, declare a dependency or `mustRunAfter` appropriately |
+| `shouldRunAfter` order flips under `--parallel` | Soft ordering may be ignored for parallel scheduling | If flipping is unacceptable, use `mustRunAfter` (order) or `dependsOn` (required run) |
+| Gradle reports a circular dependency | Cyclic `dependsOn` or conflicting hard ordering rules | Draw a small graph, remove the wrong edge, split tasks, wire output providers cleanly |
+| Cleanup task does not run when setup task fails | Finalized task never executed because prerequisite failed | Place cleanup on the actual resource owner; design launcher/CI cleanup |
+| Cleanup runs when tests are `UP-TO-DATE` | `finalizedBy` still invokes the finalizer | This can be valid; check if the finalizer has side effects that need guarding |
+| Task is `UP-TO-DATE`, not printing logs like the first run | Task action skipped because outputs/inputs are valid | Check Gradle task outcomes; do not use action logs as proof of graph dependencies |
+| Tasks A and B both run yet B sees missing files | Only ordering was set, lacking dependency/typed input | Wire producer's output into consumer's input; declare annotations |
+| Tasks become slow during configuration | Using `getByName`, `create`, calling `TaskProvider.get()` | Use `register`, `named`, `configureEach`; avoid early realization |
+| CLI invocation `:test` fails | Root does not own a `test` task | Run `./gradlew projects` and `:app:tasks --all` to find the real path |
+| Mutating task relationships inside `taskGraph.whenReady` is unstable | Modifying graph after Gradle planned execution | Declare `dependsOn`/ordering/`finalizedBy` during configuration |
+| Running `--dry-run` and assuming cleanup succeeds | Dry-run only shows planned graph | Test real actions in a sandbox; avoid production resources |
+| Build with `--continue` still FAILS | `--continue` only attempts additional independent work | Inspect failed tasks and fix errors; do not treat `--continue` as ignoring errors |
 
-## 16. Quy trình kiểm chứng task graph trước khi đưa vào CI
+## 16. Verification Process for the Task Graph Before Merging into CI
 
-**Bước 1 — xác định cần chạy ai.** Viết rõ mỗi task: input/output, side effect, prerequisite, có được chọn độc lập hay không. Phân biệt yêu cầu dữ liệu bắt buộc với thứ tự mong muốn.
+**Step 1 — Identify who needs to run.** Write down each task clearly: inputs/outputs, side effects, prerequisites, and whether it can be selected standalone. Distinguish mandatory data requirements from desired ordering.
 
-**Bước 2 — chọn quan hệ mạnh/yếu.** Với input bắt buộc, dùng `dependsOn` hoặc inferred dependency. Với thứ tự nhưng không bắt buộc chạy, chọn `mustRunAfter` hoặc `shouldRunAfter` tùy độ nghiêm ngặt. Với cleanup sau chính task, chọn `finalizedBy`.
+**Step 2 — Choose strong vs. soft relationships.** For mandatory inputs, use `dependsOn` or inferred dependencies. For ordering without forcing execution, choose `mustRunAfter` or `shouldRunAfter` depending on strictness. For post-task cleanup, choose `finalizedBy`.
 
-**Bước 3 — chạy dry-run:**
+**Step 3 — Run dry-run:**
 
 ```bash
 ./gradlew packageDemo --dry-run
@@ -706,9 +706,9 @@ Không nên chọn bừa `mustRunAfter` để biến shared output thành an to�
 ./gradlew runScenario --dry-run
 ```
 
-Kiểm tra các task có mặt trong graph và thứ tự dự kiến. Đừng nhầm `SKIPPED` do dry-run với `UP-TO-DATE` trong một lần chạy thật.
+Check which tasks appear in the graph and their planned order. Do not confuse `SKIPPED` from dry-run with `UP-TO-DATE` in a real run.
 
-**Bước 4 — chạy thật trong môi trường an toàn:**
+**Step 4 — Run for real in a safe environment:**
 
 ```bash
 ./gradlew -q packageDemo
@@ -717,42 +717,42 @@ Kiểm tra các task có mặt trong graph và thứ tự dự kiến. Đừng n
 ./gradlew -q runScenario
 ```
 
-Đối chiếu stdout với phần 4, 5, 7. Tập trung vào **tập task được chọn** và quan hệ thứ tự, không đoán số lần Gradle đánh giá build script.
+Cross-check stdout against sections 4, 5, and 7. Focus on the **selected task set** and ordering relationships, not on guessing how many times Gradle evaluates build scripts.
 
-**Bước 5 — thử failure path.** Với demo `runScenarioFails` hoặc `deliberateFailure`, xác nhận task finalizer có chạy trong trường hợp failure và `--continue` không bỏ qua lỗi. Không dùng tài khoản/repository production cho thử nghiệm lỗi.
+**Step 5 — Test failure paths.** With demos like `runScenarioFails` or `deliberateFailure`, confirm the finalizer runs on failure and `--continue` does not suppress errors. Never use production accounts or repositories for failure testing.
 
-**Bước 6 — kiểm tra môi trường CI.** Task paths phải chính xác, không phụ thuộc thứ tự gõ tên, không dựa vào task tự tạo tại máy người viết. Với parallel/đa module, rà soát shared resource, task outputs và API lazy configuration.
+**Step 6 — Verify CI environment constraints.** Task paths must be accurate, independent of CLI typing order, and free of tasks created only on the author's machine. For parallel/multi-module builds, audit shared resources, task outputs, and lazy configuration APIs.
 
-**Bước 7 — kiểm tra hiệu năng và khả năng cache.** Với task tạo artifact, khai báo `@Input`/`@OutputFile`/`@InputFile`; thử một lần chạy thứ hai để xem `UP-TO-DATE` hoặc build cache khi đủ điều kiện. `dependsOn` không thay thế phần này.
+**Step 7 — Verify performance and cacheability.** For artifact-producing tasks, declare `@Input`/`@OutputFile`/`@InputFile`; try a second run to observe `UP-TO-DATE` or build cache hits when eligible. `dependsOn` does not replace this step.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-1. Với `A.dependsOn(B)`, gọi A có gọi B không? **Có**; B là prerequisite. Gọi B có gọi A không? **Không**, dependency chỉ một chiều.
-2. Với `A.mustRunAfter(B)`, gọi riêng A có gọi B không? **Không**. Gọi cả A và B thì sao? **B phải đi trước A**.
-3. Với `A.shouldRunAfter(B)`, thứ tự B → A có luôn tuyệt đối không? **Không**; có thể bị bỏ qua do cycle hoặc parallel scheduling.
-4. Với `A.finalizedBy(F)`, gọi A khi A thất bại ở chính task action thì F có chạy không? **Theo quy tắc finalizer của Gradle, có**, dù toàn build vẫn failed.
-5. Nếu task B đã `UP-TO-DATE` nhưng A phụ thuộc B, A có bắt buộc phải chạy action của B một lần nữa không? **Không**; B được xét trong graph, action có thể skip hợp lệ.
-6. Muốn test `checkAll` kéo cả `quickTest` và `slowTest` vào graph thì dùng gì? **`checkAll.dependsOn(quickTest, slowTest)`**. Còn `slowTest.shouldRunAfter(quickTest)` chỉ ưu tiên thứ tự.
-7. Có thể dùng `mustRunAfter` để buộc security scan chạy trong release không? **Không**; dùng dependency thực sự.
-8. `finalizedBy` có bảo đảm cleanup khi CI runner bị kill đột ngột không? **Không**; cần thêm hạ tầng cleanup độc lập.
-9. Khi nào nên dùng `TaskProvider`? **Ngay khi đăng ký/tham chiếu task** để không ép realize; `dependsOn(provider)` là hợp lệ.
-10. Nếu hai task cùng ghi một file nhưng luôn chạy đúng thứ tự, build đã portable/cacheable chưa? **Chưa chắc**; cần mô hình producer/consumer và inputs/outputs rõ ràng.
+1. Given `A.dependsOn(B)`, does invoking A invoke B? **Yes**; B is a prerequisite. Does invoking B invoke A? **No**, dependencies are one-way.
+2. Given `A.mustRunAfter(B)`, does invoking A alone invoke B? **No**. What if both A and B are invoked? **B must precede A**.
+3. Given `A.shouldRunAfter(B)`, is the order B -> A always absolute? **No**; it can be ignored due to cycles or parallel scheduling.
+4. Given `A.finalizedBy(F)`, if A is invoked and fails in its own task action, does F run? **By Gradle's finalizer rules, yes**, even though the overall build still fails.
+5. If task B is already `UP-TO-DATE` and A depends on B, must A force B's action to run again? **No**; B is evaluated in the graph and its action can be validly skipped.
+6. To make `checkAll` pull both `quickTest` and `slowTest` into the graph, what do you use? **`checkAll.dependsOn(quickTest, slowTest)`**. `slowTest.shouldRunAfter(quickTest)` only prefers ordering.
+7. Can `mustRunAfter` be used to force a security scan to run during release? **No**; use a real dependency.
+8. Does `finalizedBy` guarantee cleanup when a CI runner is killed abruptly? **No**; independent cleanup infrastructure is also required.
+9. When should you use `TaskProvider`? **Immediately when registering/referencing tasks** to avoid forcing realization; `dependsOn(provider)` is valid.
+10. If two tasks write to the same file yet always run in the right order, is the build already portable/cacheable? **Not necessarily**; a proper producer/consumer model and explicit inputs/outputs are needed.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- **`dependsOn` = cần B để làm A**: B được chọn và phải hoàn tất trước A.
-- **`mustRunAfter` = nếu cùng chọn thì B trước A**: không kéo B vào graph.
-- **`shouldRunAfter` = mong B trước A**: không kéo B vào graph, có ngoại lệ do cycle/parallel.
-- **`finalizedBy` = chạy F sau A để dọn dẹp/hoàn tất**: finalizer có thể chạy dù A fail hoặc `UP-TO-DATE`, nhưng không thay thế cleanup cấp hệ thống.
-- **Chọn đúng quan hệ từ dữ liệu và yêu cầu nghiệp vụ**, không dùng thứ tự mềm để che dependency thật.
-- Dùng **`tasks.register` và `TaskProvider`** để liên kết task lazy; dùng **Provider inputs/outputs** khi task tạo và tiêu thụ dữ liệu.
-- Kiểm chứng bằng `--dry-run`, chạy thực tế, thử failure path, `--continue` và trường hợp `UP-TO-DATE` trước khi chuyển workflow sang CI.
+- **`dependsOn` = need B to do A**: B is selected and must finish before A.
+- **`mustRunAfter` = if both selected, B before A**: does not pull B into the graph.
+- **`shouldRunAfter` = prefer B before A**: does not pull B into the graph; exceptions exist for cycles/parallelism.
+- **`finalizedBy` = run F after A to clean up/finalize**: the finalizer can run even if A fails or is `UP-TO-DATE`, yet does not replace system-level cleanup.
+- **Choose the right relationship from data and business requirements**; never use soft ordering to mask real dependencies.
+- Use **`tasks.register` and `TaskProvider`** to wire tasks lazily; use **input/output Providers** when tasks produce and consume data.
+- Verify with `--dry-run`, real runs, failure paths, `--continue`, and `UP-TO-DATE` scenarios before moving workflows to CI.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Gradle — Controlling Task Execution](https://docs.gradle.org/current/userguide/controlling_task_execution.html): dependency, `mustRunAfter`, `shouldRunAfter`, finalizer, task skip.
-- [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): strong/soft task relationships và cách dùng `TaskProvider`.
-- [Gradle — Task API (Javadoc)](https://docs.gradle.org/current/javadoc/org/gradle/api/Task.html): chữ ký và ngữ nghĩa của bốn phương thức.
-- [Gradle — Task Basics](https://docs.gradle.org/current/userguide/task_basics.html): task graph và thứ tự thực thi.
-- [Gradle — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html): inputs/outputs, up-to-date và dependency suy luận.
-- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): ranh giới configuration/execution và khả năng tái sử dụng graph.
+- [Gradle — Controlling Task Execution](https://docs.gradle.org/current/userguide/controlling_task_execution.html): dependencies, `mustRunAfter`, `shouldRunAfter`, finalizers, task skipping.
+- [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): strong/soft task relationships and using `TaskProvider`.
+- [Gradle — Task API (Javadoc)](https://docs.gradle.org/current/javadoc/org/gradle/api/Task.html): signatures and semantics of the four methods.
+- [Gradle — Task Basics](https://docs.gradle.org/current/userguide/task_basics.html): task graph and execution order.
+- [Gradle — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html): inputs/outputs, up-to-date, and inferred dependencies.
+- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configuration/execution boundary and graph reuse.

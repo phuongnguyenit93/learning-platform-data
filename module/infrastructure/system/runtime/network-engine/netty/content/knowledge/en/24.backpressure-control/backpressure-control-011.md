@@ -1,44 +1,44 @@
-# Giới hạn tốc độ với thành phần traffic shaping
+# Rate Limiting with Traffic Shaping Components
 
-Trong Netty, `writeAndFlush()` không đồng nghĩa dữ liệu đã đến thiết bị nhận, và `Channel.isWritable()` không phải bộ giới hạn băng thông. Nếu ứng dụng tạo response nhanh hơn mạng hoặc client tiêu thụ, bộ nhớ outbound có thể tăng; nếu client gửi nhanh hơn application xử lý, decoder và hàng đợi công việc có thể quá tải. **Traffic shaping** chủ động điều tiết *tốc độ byte đọc/ghi* trong `ChannelPipeline`. Tuy nhiên nó phải đi cùng **backpressure, quota, admission control, giới hạn hàng đợi và timeout**, không thay thế những cơ chế đó.
+In Netty, `writeAndFlush()` does not mean data has reached the receiving device, and `Channel.isWritable()` is not a bandwidth limiter. If an application produces responses faster than the network or client consumes, outbound memory can grow; if a client sends faster than the application processes, decoders and work queues can overload. **Traffic shaping** proactively throttles *byte read/write rates* inside `ChannelPipeline`. However, it must accompany **backpressure, quotas, admission control, queue bounds, and timeouts**, rather than replacing them.
 
-Bài thuộc chương **Kiểm soát tải**, dịch vụ **RUNTIME_NETWORK_ENGINE_NETTY**. Mục tiêu dịch vụ là xây dựng client/server Netty bất đồng bộ, hiểu `EventLoop`, `Channel`, pipeline/codec, TCP/UDP, quản lý `ByteBuf` và reference counting, backpressure, TLS, `EmbeddedChannel`, và không block EventLoop. Chủ đề bài này là **“Giới hạn tốc độ với thành phần traffic shaping”**. Không có `SPECIAL_NOTE` bổ sung. Ví dụ dựa trên Netty 4.1.x và Java 11+; giới hạn nêu trong bài là **giá trị lab**, không phải SLA production.
+This lesson belongs to the **Load Control** chapter of service **RUNTIME_NETWORK_ENGINE_NETTY**. The service targets building asynchronous Netty clients/servers, understanding `EventLoop`, `Channel`, pipelines/codecs, TCP/UDP, managing `ByteBuf` and reference counting, backpressure, TLS, `EmbeddedChannel`, and never blocking the EventLoop. This lesson's topic is **“Rate Limiting with Traffic Shaping Components.”** There are no extra `SPECIAL_NOTE` rules. Examples use Netty 4.1.x and Java 11+; numeric limits shown are **lab values**, not production SLAs.
 
-> **Cốt lõi:** Traffic shaping trì hoãn write hoặc điều tiết read để đưa throughput gần mục tiêu bytes/s. Nó **không** tạo giới hạn cứng cho mọi sliding window, không làm chậm mọi message theo cùng một khoảng thời gian, không giới hạn số request/s, không cho phép producer ghi vô hạn an toàn, và không thay thế ownership của `ByteBuf`.
+> **Core takeaway:** Traffic shaping delays writes or pauses reads to steer throughput near a target bytes/s. It does **not** enforce strict caps across every sliding window, does not delay every message by the exact same interval, does not limit requests/s, does not make unbounded producer writes safe, and does not replace `ByteBuf` ownership.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **bandwidth shaping**, **backpressure**, request-rate limiting, concurrency limiting và admission control.
-2. Chọn đúng `ChannelTrafficShapingHandler`, `GlobalTrafficShapingHandler` hoặc `GlobalChannelTrafficShapingHandler`.
-3. Hiểu đơn vị `writeLimit`/`readLimit` là bytes/s, `checkInterval` là milliseconds và tác dụng của `maxTime`, `maxWriteDelay`, `maxWriteSize`.
-4. Đặt traffic handler đúng vị trí pipeline, bao gồm trước/sau frame encoder, TLS và content compression.
-5. Mô tả delayed outbound writes, inbound read suspension và tác động đến `Channel.isWritable()`.
-6. Xây TCP server có length-field framing, global/per-channel shaping và bounded application pending bytes.
-7. Quản lý scheduler, shared handler `release()` và shutdown.
-8. Thay đổi limit động mà không giả định scheduled writes cũ lập tức đổi thời điểm.
-9. Đọc `TrafficCounter` và phân biệt throughput ở vị trí handler với throughput đo trên NIC.
-10. Kiểm thử `EmbeddedChannel`, integration bandwidth, queue growth, fairness, slow readers và cleanup.
-11. Áp thêm quota theo user/tenant, timeout, rate limiting request/message và memory hard cap khi cần.
-12. Tránh chặn EventLoop bằng `Thread.sleep` hay giữ `ByteBuf` sau auto-release.
+1. Distinguish **bandwidth shaping**, **backpressure**, request-rate limiting, concurrency limiting, and admission control.
+2. Choose properly between `ChannelTrafficShapingHandler`, `GlobalTrafficShapingHandler`, and `GlobalChannelTrafficShapingHandler`.
+3. Understand `writeLimit`/`readLimit` units in bytes/s, `checkInterval` in milliseconds, and the effects of `maxTime`, `maxWriteDelay`, and `maxWriteSize`.
+4. Place traffic handlers at the right pipeline position, including before/after frame encoders, TLS, and content compression.
+5. Describe delayed outbound writes, inbound read suspension, and their impact on `Channel.isWritable()`.
+6. Build a TCP server with length-field framing, global/per-channel shaping, and bounded application pending bytes.
+7. Manage schedulers, shared handler `release()`, and shutdown order.
+8. Update limits dynamically without assuming previously scheduled writes immediately shift execution time.
+9. Read `TrafficCounter` and distinguish throughput at the handler position from NIC-level throughput.
+10. Test with `EmbeddedChannel`, bandwidth integration tests, queue growth, fairness, slow readers, and cleanup.
+11. Layer per-user/tenant quotas, timeouts, request/message rate limiting, and memory hard caps when needed.
+12. Avoid blocking the EventLoop with `Thread.sleep` or retaining `ByteBuf` past auto-release.
 
-## 2. Traffic shaping nằm ở đâu trong kiểm soát tải?
+## 2. Where Does Traffic Shaping Fit in Load Control?
 
-Các vấn đề có bề ngoài giống nhau nhưng cách khắc phục khác nhau.
+Problems that look similar on the surface require different fixes.
 
-| Vấn đề | Giải pháp chủ yếu | Điều không được suy diễn |
+| Problem | Primary Solution | What Not to Infer |
 | --- | --- | --- |
-| Một client gửi quá nhiều bytes/s | Inbound traffic shaping | Không phải cap message/s |
-| Server gửi quá nhiều bytes/s | Outbound traffic shaping | Không phải hard pending-byte cap |
-| Producer tiếp tục ghi dù socket chậm | Backpressure + producer pause | Writability flag không chặn lệnh write |
-| Quá nhiều requests/giây | Token bucket theo principal | Shaping byte/s không đủ |
-| Quá nhiều request xử lý song song | Semaphore/bounded queue | Bandwidth cap không giới hạn concurrency |
-| Payload quá lớn | Frame/body max size | Chờ lâu không làm oversized message an toàn |
-| OOM do hàng đợi | Hard reservation bytes + reject/pause | `setMaxWriteSize` chỉ best effort |
-| Request quá deadline | Admission / timeout / cancellation | `maxTime` của shaper không phải application deadline |
+| A client sends too many bytes/s | Inbound traffic shaping | Not a messages/s cap |
+| Server sends too many bytes/s | Outbound traffic shaping | Not a hard pending-byte cap |
+| Producer keeps writing despite slow socket | Backpressure + producer pause | Writability flag does not reject writes |
+| Too many requests/second | Per-principal token bucket | Bytes/s shaping is insufficient |
+| Too many concurrent requests | Semaphore/bounded queue | Bandwidth cap does not bound concurrency |
+| Oversized payload | Frame/body max size | Waiting longer does not make oversized messages safe |
+| OOM due to queues | Hard byte reservations + reject/pause | `setMaxWriteSize` is only best effort |
+| Requests exceeding deadlines | Admission / timeouts / cancellation | Shaper `maxTime` is not an application deadline |
 
-### 2.1. Hai chiều của một pipeline
+### 2.1. Both Directions of a Pipeline
 
 ```mermaid
 flowchart LR
@@ -54,27 +54,27 @@ flowchart LR
     H --> I["TCP / peer"]
 ```
 
-Trong Netty, **một** handler traffic shaping là `ChannelDuplexHandler` có thể can thiệp cả chiều inbound và outbound; sơ đồ tách hai hướng để dễ hiểu.
+In Netty, **one** traffic shaping handler is a `ChannelDuplexHandler` capable of intercepting both inbound and outbound; the diagram separates the two directions for clarity.
 
-### 2.2. Shaping không phải TCP congestion control
+### 2.2. Shaping Is Not TCP Congestion Control
 
-TCP có receive window, congestion control và retransmission ở transport. Netty shaping hoạt động tại pipeline, tính size của message đi qua handler và lên lịch write/read. Nó không điều khiển chính xác mỗi packet/NIC burst, không thay thuật toán TCP congestion control và không tạo QoS reservation bên ngoài process.
+TCP runs receive windows, congestion control, and retransmissions at the transport layer. Netty shaping operates in the pipeline, accounting message sizes traversing the handler and scheduling writes/reads. It does not control exact packet/NIC bursts, replace TCP congestion algorithms, or reserve QoS outside the process.
 
-### 2.3. Shaping không phải application rate limiter
+### 2.3. Shaping Is Not an Application Rate Limiter
 
-Một triệu message rỗng có thể có rất ít bytes nhưng vẫn gây một triệu lần callback, parse/header overhead và allocation. Cần message/request rate limit riêng. Ngược lại, vài request upload file lớn có thể quá tải băng thông dù requests/s rất thấp.
+One million empty messages carry very few bytes yet trigger one million callbacks, parsing/header overhead, and allocations. You need a separate message/request rate limiter. Conversely, a few huge file uploads can saturate bandwidth even at a tiny requests/s rate.
 
-## 3. Ba loại traffic shaping handler chính
+## 3. Three Main Traffic Shaping Handler Types
 
-Các class nằm trong `io.netty.handler.traffic`. Chúng có phạm vi kế toán khác nhau.
+These classes live in `io.netty.handler.traffic` and differ in accounting scope.
 
-| Handler | Phạm vi giới hạn | Cách cấp phát |
+| Handler | Limit Scope | Allocation Pattern |
 | --- | --- | --- |
-| `ChannelTrafficShapingHandler` | Từng `Channel` | **Tạo một instance cho mỗi Channel** |
-| `GlobalTrafficShapingHandler` | Tổng byte của các Channel cùng chia sẻ handler | **Tạo một instance shared** |
-| `GlobalChannelTrafficShapingHandler` | Global **và** per-Channel cùng lúc | **Tạo một instance shared** |
-| `AbstractTrafficShapingHandler` | Base API | Không tạo trực tiếp |
-| `TrafficCounter` | Byte accounting và throughput | Gắn với handler, không phải limiter độc lập |
+| `ChannelTrafficShapingHandler` | Individual `Channel` | **Create one instance per Channel** |
+| `GlobalTrafficShapingHandler` | Total bytes across Channels sharing the handler | **Create one shared instance** |
+| `GlobalChannelTrafficShapingHandler` | Both global **and** per-Channel simultaneously | **Create one shared instance** |
+| `AbstractTrafficShapingHandler` | Base API | Not instantiated directly |
+| `TrafficCounter` | Byte accounting and throughput | Attached to a handler, not a standalone limiter |
 
 ### 3.1. ChannelTrafficShapingHandler
 
@@ -88,7 +88,7 @@ ChannelTrafficShapingHandler perChannel =
 ch.pipeline().addLast("traffic", perChannel);
 ```
 
-Tạo trong `ChannelInitializer.initChannel(...)`. **Không** thêm cùng một instance `ChannelTrafficShapingHandler` vào nhiều ChannelPipeline. 100 connections mỗi kết nối 64 KiB/s có thể cùng tiêu thụ nhiều MiB/s; handler này không cap tổng server.
+Instantiate inside `ChannelInitializer.initChannel(...)`. **Never** add the same `ChannelTrafficShapingHandler` instance to multiple `ChannelPipeline`s. 100 connections at 64 KiB/s each can jointly consume many MiB/s; this handler does not cap server totals.
 
 ### 3.2. GlobalTrafficShapingHandler
 
@@ -99,15 +99,15 @@ ScheduledExecutorService scheduler =
 GlobalTrafficShapingHandler global =
     new GlobalTrafficShapingHandler(
         scheduler,
-        512 * 1024L, // tổng write bytes/s
-        256 * 1024L, // tổng read bytes/s
+        512 * 1024L, // total write bytes/s
+        256 * 1024L, // total read bytes/s
         1000L);
 
-// Cùng instance global được add trong mỗi child pipeline.
+// Add the same global instance to every child pipeline.
 ch.pipeline().addLast("traffic", global);
 ```
 
-Một instance shared mới tổng hợp được traffic của các Channel trong cùng server instance. “Global” **không** có nghĩa giới hạn chung trên nhiều pods/JVM trong cluster. Đối với cluster cap cần coordinator/quota phân tán hoặc ingress/egress layer phù hợp.
+One shared instance aggregates traffic across Channels in the same server instance. “Global” does **not** mean shared limits across multiple pods/JVMs in a cluster. Cluster-wide caps require a distributed coordinator/quota or an appropriate ingress/egress layer.
 
 ### 3.3. GlobalChannelTrafficShapingHandler
 
@@ -121,87 +121,87 @@ GlobalChannelTrafficShapingHandler shared =
         32 * 1024L,  // readChannelLimit
         1000L);      // accounting interval
 
-// Cùng instance shared cho mọi Channel.
+// Same shared instance for all Channels.
 ch.pipeline().addLast("traffic", shared);
 ```
 
-Dùng khi muốn cả tổng server và mỗi client đều có giới hạn. Theo tài liệu Netty 4.1, **không đặt `GlobalChannelTrafficShapingHandler` cùng pipeline với các traffic shaping handler khác**. Các queues/counters và chế độ tạm ngừng đọc/ghi có thể tương tác khó đoán. Một pipeline nên có một chiến lược shaping được thiết kế rõ.
+Use this when both server totals and individual clients need caps. Per Netty 4.1 documentation, **do not put `GlobalChannelTrafficShapingHandler` in the same pipeline with other traffic shaping handlers**. Their queues/counters and read/write suspension modes can interact unpredictably. Each pipeline should have a single clear shaping strategy.
 
-### 3.4. Bảng quyết định
+### 3.4. Decision Table
 
 ```text
-Mỗi client tối đa X bytes/s?
+Each client at most X bytes/s?
     → ChannelTrafficShapingHandler
 
-Cả server tối đa Y bytes/s?
+Whole server at most Y bytes/s?
     → GlobalTrafficShapingHandler
 
-Mỗi Channel ≤ X, toàn server ≤ Y?
+Each Channel ≤ X, whole server ≤ Y?
     → GlobalChannelTrafficShapingHandler
 
-20 requests/s cho một user?
+20 requests/s per user?
     → Application token bucket / rate limiter
 
-Trần 100 MiB in-flight application memory?
-    → Hard byte reservation + bounded queues
+100 MiB ceiling on in-flight app memory?
+    → Hard byte reservations + bounded queues
 
-Giới hạn cho toàn cluster?
-    → Gateway/distributed quota, không chỉ one-JVM handler
+Cluster-wide limit?
+    → Gateway/distributed quota, not just a single-JVM handler
 ```
 
-## 4. Tham số và đơn vị đo
+## 4. Parameters and Units
 
-| Tên | Đơn vị | Ý nghĩa |
+| Name | Unit | Meaning |
 | --- | --- | --- |
-| `writeLimit` | bytes/second | Tốc độ outbound mục tiêu; **0 = không áp limit** |
-| `readLimit` | bytes/second | Tốc độ inbound mục tiêu; **0 = không áp limit** |
-| `checkInterval` | milliseconds | Chu kỳ cập nhật throughput/accounting, thường 1000 ms |
-| `maxTime`, `maxTimeToWait` | milliseconds | Giới hạn khoảng chờ shaping, mặc định thường 15 s |
-| `maxWriteDelay` | milliseconds | Ngưỡng queued-write delay để kích hoạt writability pressure |
-| `maxWriteSize` | bytes | Ngưỡng queue write khiến handler báo pressure; **best effort** |
-| `maxGlobalWriteSize` | bytes | Ngưỡng tổng write queues của global handler; **best effort** |
-| `queueSize()` | bytes | Kích thước pending write queue của per-channel handler |
-| `queuesSize()` | bytes | Tổng queued bytes ở global handler |
-| `TrafficCounter` | bytes, bytes/s | Counter và thống kê ở vị trí pipeline |
+| `writeLimit` | bytes/second | Target outbound rate; **0 = unlimited** |
+| `readLimit` | bytes/second | Target inbound rate; **0 = unlimited** |
+| `checkInterval` | milliseconds | Throughput/accounting update interval, commonly 1000 ms |
+| `maxTime`, `maxTimeToWait` | milliseconds | Cap on shaping wait duration, default typically 15 s |
+| `maxWriteDelay` | milliseconds | Queued-write delay threshold triggering writability pressure |
+| `maxWriteSize` | bytes | Queued write size threshold signaling handler pressure; **best effort** |
+| `maxGlobalWriteSize` | bytes | Global handler queued write threshold; **best effort** |
+| `queueSize()` | bytes | Pending write queue size on a per-channel handler |
+| `queuesSize()` | bytes | Total queued bytes on a global handler |
+| `TrafficCounter` | bytes, bytes/s | Counters and statistics at the pipeline position |
 
-### 4.1. KiB/s không phải kilobits/s
+### 4.1. KiB/s Is Not Kilobits/s
 
 ```text
 64 KiB/s = 64 × 1024 = 65_536 bytes/s
          = 524_288 bits/s ≈ 0.524 Mbit/s
 ```
 
-Nếu thiết bị có capacity 10 Mbit/s, không truyền số 10 triệu vào tham số `writeLimit` rồi cho rằng đã đặt 10 Mbit/s: Netty nhận **bytes/s**. Cần quy đổi và dự trù TCP/IP/TLS/frame overhead.
+If a link has 10 Mbit/s capacity, do not pass 10 million to `writeLimit` thinking you set 10 Mbit/s: Netty takes **bytes/s**. Convert units and leave headroom for TCP/IP/TLS/framing overhead.
 
-### 4.2. Hướng read/write phụ thuộc Channel
+### 4.2. Read/Write Direction Depends on Channel Perspective
 
-Với Netty server, read là dữ liệu **nhận** từ client, write là dữ liệu **gửi** tới client. Với Netty client, read là nhận response, write là gửi request. Đừng dùng những tên “upload/download” nếu code được chia sẻ cho cả server lẫn client mà không nêu perspective.
+On a Netty server, `read` is data **received** from clients and `write` is data **sent** to clients. On a Netty client, `read` receives responses and `write` sends requests. Avoid ambiguous names like “upload/download” in shared client/server code without stating perspective.
 
-### 4.3. checkInterval không bảo đảm cửa sổ strict
+### 4.3. checkInterval Does Not Guarantee Strict Windows
 
-`checkInterval=1000` không có nghĩa mọi sliding window dài đúng một giây đều bị khóa không vượt limit. Scheduler granularity, event-loop load, message size và TCP batching có thể sinh burst. Muốn strict sliding-window/token bucket SLA phải có thuật toán quota theo contract và test riêng.
+`checkInterval=1000` does not lock every arbitrary one-second sliding window below the limit. Scheduler granularity, event-loop load, message sizes, and TCP batching can still cause bursts. If you need a strict sliding-window or token-bucket SLA, implement a contracted quota algorithm and dedicated tests.
 
-### 4.4. checkInterval=0 và khoảng chờ
+### 4.4. checkInterval=0 and Wait Intervals
 
-Trong API Netty, `checkInterval=0` vô hiệu periodic accounting. Không xem đó là lựa chọn chuẩn cho việc quan sát throughput đều; độ chính xác/độ mượt phụ thuộc scheduling và check interval. `maxTime` giới hạn thời gian chờ shaping **không phải** timeout end-to-end của request, TLS handshake hay job nghiệp vụ.
+In Netty's API, `checkInterval=0` disables periodic accounting. Do not treat it as standard for smooth throughput monitoring; accuracy/smoothness depends on scheduling and check intervals. `maxTime` bounds shaping wait delays and is **not** an end-to-end request, TLS handshake, or business job timeout.
 
-### 4.5. Cấu hình có thể thay đổi khi chạy
+### 4.5. Limits Can Change at Runtime
 
 ```java
 perChannel.configure(
-    128 * 1024L, // write bytes/s mới
-    64 * 1024L,  // read bytes/s mới
-    1000L);      // check interval mới
+    128 * 1024L, // new write bytes/s
+    64 * 1024L,  // new read bytes/s
+    1000L);      // new check interval
 
 perChannel.setMaxWriteDelay(2_000L);
 perChannel.setMaxWriteSize(256 * 1024L);
 ```
 
-Những thay đổi này được áp dụng **best effort**; các writes/read delays đã lên lịch trước đó không tự động được viết lại theo policy mới. Không đổi limit hàng mili-giây để cố lập kế hoạch chính xác từng packet.
+These changes apply **best effort**; previously scheduled writes/read delays are not automatically rewritten to match the new policy. Never change limits every millisecond trying to schedule individual packets precisely.
 
-## 5. Thuật toán nhìn từ application
+## 5. How the Algorithm Looks from the Application
 
-Handler tính size của message, cập nhật counters rồi xác định wait time dựa trên limit. Phần lớn work điều tiết diễn ra qua **trì hoãn**, không chặn thread.
+The handler computes message sizes, updates counters, and determines wait times from the limits. Most throttling happens via **delayed scheduling**, without blocking threads.
 
 ```mermaid
 sequenceDiagram
@@ -211,33 +211,33 @@ sequenceDiagram
     participant Sock as TCP socket pipeline
     App->>Shape: write(ByteBuf, promise)
     Shape->>Shape: calculate size + delay
-    alt Có thể đi ngay
+    alt Can proceed immediately
         Shape->>Sock: Forward write
-    else Cần đợi
-        Shape->>Queue: giữ ByteBuf + promise
-        Note over Queue: Bộ nhớ vẫn được chiếm
-        Queue-->>Shape: Đến lịch
+    else Must wait
+        Shape->>Queue: hold ByteBuf + promise
+        Note over Queue: Memory remains occupied
+        Queue-->>Shape: Scheduled time arrives
         Shape->>Sock: Forward write
     end
     Sock-->>App: Write future success/failure
 ```
 
-### 5.1. Outbound delayed writes
+### 5.1. Outbound Delayed Writes
 
-Khi write phải chờ, Netty giữ message và promise trong queue; write future có thể chưa complete. `ctx.writeAndFlush(...)` trả về một future **ngay**, không có nghĩa dữ liệu đã gửi, càng không có nghĩa client đã xử lý. Không tạo vô hạn writes chỉ vì API bất đồng bộ.
+When a write must wait, Netty holds the message and promise in a queue; the write future remains incomplete. `ctx.writeAndFlush(...)` returns a future **immediately**, which does not mean data was sent, let alone processed by the client. Never issue unbounded writes just because the API is asynchronous.
 
-### 5.2. Inbound read suspension
+### 5.2. Inbound Read Suspension
 
-Handler có thể tạm dừng/điều tiết việc đọc của Channel khi read bytes quá mức. Đây là cách điều tiết ở cấp read/Channel, **không** phải giữ mỗi application message trong một “read queue” riêng biệt theo thuật toán cứng. Bytes đã có trong kernel, TLS/decoder hoặc user buffers vẫn có thể tồn tại.
+The handler can pause/throttle Channel reads when read bytes exceed the rate. This operates at the read/Channel level, **not** by holding each application message inside a separate strict “read queue.” Bytes already in the kernel, TLS/decoders, or user buffers can still exist.
 
-### 5.3. Chunk size ảnh hưởng burst
+### 5.3. Chunk Size Affects Bursts
 
-Một buffer 4 MiB trên đường 32 KiB/s có thể tạo delay lớn rồi được chuyển tiếp thành một đợt write theo buffer granularity; đừng kỳ vọng bytes ra đều đặn mỗi ms. Dùng chunk nhỏ hợp lý và streaming khi muốn tốc độ mượt, tránh tạo một `ByteBuf` rất lớn chỉ để traffic shaper giữ chờ.
+A 4 MiB buffer on a 32 KiB/s path can incur a huge delay and then forward as a large burst at buffer granularity; do not expect smooth millisecond-by-millisecond byte pacing. Use reasonably sized chunks and streaming for smooth rates, avoiding allocating a giant `ByteBuf` just for the traffic shaper to hold.
 
-### 5.4. Không Thread.sleep trên EventLoop
+### 5.4. No Thread.sleep on the EventLoop
 
 ```java
-// SAI: chặn mọi Channel chia sẻ EventLoop.
+// WRONG: blocks every Channel sharing the EventLoop.
 @Override
 public void channelRead(ChannelHandlerContext ctx, Object msg)
         throws Exception {
@@ -246,16 +246,16 @@ public void channelRead(ChannelHandlerContext ctx, Object msg)
 }
 ```
 
-Traffic shaping handlers sử dụng scheduler/Netty event mechanisms; không block I/O loop theo kiểu sleep. Bất kỳ database/file/network API blocking nào trong callback vẫn phải offload có giới hạn.
+Traffic shaping handlers rely on schedulers/Netty event loops; never sleep-block the I/O loop. Any blocking database/file/network API in callbacks must still be offloaded with bounds.
 
-## 6. Handler đo kích thước message thế nào?
+## 6. How Does the Handler Measure Message Size?
 
-`AbstractTrafficShapingHandler.calculateSize(Object)` hỗ trợ `ByteBuf`, `ByteBufHolder` và `FileRegion`. Với một POJO hoặc DTO không được hỗ trợ, size có thể bằng `-1`, làm byte shaping không đúng nếu đặt handler **trước** encoder.
+`AbstractTrafficShapingHandler.calculateSize(Object)` handles `ByteBuf`, `ByteBufHolder`, and `FileRegion`. For an unsupported POJO or DTO, size may return `-1`, breaking byte shaping if the handler sits **before** the encoder.
 
-### 6.1. Đặt shaping ở vị trí thấy ByteBuf
+### 6.1. Place Shaping Where ByteBuf Is Visible
 
 ```text
-Pipeline theo chiều inbound:
+Pipeline in inbound order:
   TrafficShapingHandler
     → LengthFieldBasedFrameDecoder
     → LengthFieldPrepender
@@ -271,39 +271,39 @@ Outbound:
               → socket
 ```
 
-Outbound handler chạy **ngược** thứ tự addLast. Nếu thêm shaper phía sau length prepender theo thứ tự inbound, outbound có thể đến shaper **trước khi** encoder tạo byte representation; khi đó accounting không có overhead length prefix hoặc không biết size của custom object.
+Outbound handlers execute in **reverse** `addLast` order. Placing the shaper after `lengthPrepender` in inbound order causes outbound messages to reach the shaper **before** the encoder builds bytes; accounting misses framing overhead or fails to size custom objects.
 
-### 6.2. TLS thay đổi nơi đo
+### 6.2. TLS Shifts Where Measurements Happen
 
 ```text
-Pipeline TLS server:
+TLS server pipeline:
   SslHandler
     → TrafficShapingHandler
     → HttpServerCodec / frame decoder
     → Application
 
-Inbound: encrypted bytes → SslHandler decrypt
-  → shaper thấy plaintext protocol bytes → codec
+Inbound: encrypted bytes → SslHandler decrypts
+  → shaper sees plaintext protocol bytes → codec
 
 Outbound: app → HTTP/Frame encoder
-  → shaper thấy plaintext bytes → SslHandler encrypt
+  → shaper sees plaintext bytes → SslHandler encrypts
 ```
 
-Với cấu hình này, shaping đo bytes trước TLS encryption, **không** tính TLS record overhead. Nếu đặt shaper trước `SslHandler`, nó có thể ảnh hưởng TLS handshake, encrypted record scheduling và timeout; chỉ làm khi đã đánh giá đúng layer và thiết kế riêng. Với gzip/HTTP2, vị trí pipeline còn quyết định counter thấy compressed representation, decoded bytes hay connection bytes.
+With this layout, shaping measures pre-encryption plaintext bytes, **excluding** TLS record overhead. Putting the shaper ahead of `SslHandler` can delay TLS handshakes, encrypted record scheduling, and timeouts; do so only with explicit layer evaluation and tailored design. With gzip/HTTP2, pipeline position also dictates whether counters see compressed bytes, decoded bytes, or connection bytes.
 
-### 6.3. Message size trước/sau codec khác nhau
+### 6.3. Message Size Differs Before and After Codecs
 
-Khi một JSON string dài 1 MiB được gzip xuống 80 KiB, đặt shaping **sau compressor** có thể tính 80 KiB + framing; đặt sau decoder ở chiều read có thể tính 1 MiB decoded data. Không dùng cùng một số đo để gọi là “wire bytes” nếu chưa xác minh đó là vị trí thực sự quan sát NIC.
+If a 1 MiB JSON string gzips down to 80 KiB, shaping **after the compressor** counts ~80 KiB + framing; placing it after decoding on read counts 1 MiB of decoded data. Never label a number “wire bytes” unless you verified the counter truly observes wire-level output.
 
-### 6.4. Không shape custom POJO một cách mù quáng
+### 6.4. Do Not Blindly Shape Custom POJOs
 
-Nếu đặt `TrafficShapingHandler` ngay giữa business handler và một custom encoder ở vị trí outbound, nó có thể nhận `MyMessage` thay vì `ByteBuf`. Hoặc triển khai custom size policy có test, hoặc chuyển shaper tới vị trí sau byte encoder trên đường outbound. Không đếm message bằng `toString().length()`: UTF-8/mã hóa/framing bytes khác character count.
+Putting `TrafficShapingHandler` between a business handler and an outbound custom encoder makes it see `MyMessage` instead of `ByteBuf`. Either implement a tested custom size policy or move the shaper ahead of the byte encoder on the outbound path. Never size messages via `toString().length()`: UTF-8, encodings, and framing bytes differ from character counts.
 
-## 7. Quan hệ với Channel writability và backpressure
+## 7. Relationship with Channel Writability and Backpressure
 
-`Channel.isWritable()` phản ánh cả Netty outbound watermark và **user-defined writability** do handlers (bao gồm traffic shaping) đặt. Shaping có thể làm Channel unwritable khi queue/delay vượt ngưỡng; producer phải tôn trọng flag này.
+`Channel.isWritable()` reflects both Netty outbound watermarks and **user-defined writability** flags set by handlers (including traffic shaping). Shaping can mark a Channel unwritable when queues/delays exceed thresholds; producers must obey this flag.
 
-### 7.1. setMaxWriteSize/setMaxWriteDelay chỉ là tín hiệu
+### 7.1. setMaxWriteSize/setMaxWriteDelay Are Only Signals
 
 ```java
 ChannelTrafficShapingHandler shape =
@@ -313,132 +313,132 @@ shape.setMaxWriteSize(256 * 1024L);
 shape.setMaxWriteDelay(2_000L);
 ```
 
-API giải thích `setMaxWriteSize` là biện pháp **best effort** báo writability, không phải hard memory cap. Nếu application vẫn cứ gọi `writeAndFlush`, queue có thể tăng không kiểm soát.
+The API notes `setMaxWriteSize` is a **best-effort** writability signal, not a hard memory cap. If the application keeps calling `writeAndFlush`, queues can still grow unchecked.
 
-### 7.2. Producer phải pause và resume
+### 7.2. Producers Must Pause and Resume
 
 ```java
 @Override
 public void channelWritabilityChanged(
         ChannelHandlerContext ctx) throws Exception {
     if (ctx.channel().isWritable()) {
-        resumeBoundedProducer(ctx); // App API cần triển khai.
+        resumeBoundedProducer(ctx); // App API to implement.
     } else {
-        pauseProducer(ctx);         // App API cần triển khai.
+        pauseProducer(ctx);         // App API to implement.
     }
     ctx.fireChannelWritabilityChanged();
 }
 ```
 
-Chỉ pause mà không resume thì stream bị kẹt; chỉ resume mà không cap pending bytes vẫn có thể OOM. Lưu ý `WriteBufferWaterMark` không tự chặn lệnh write, nó chỉ thay tín hiệu.
+Pausing without resuming leaves streams stuck; resuming without capping pending bytes can still OOM. Remember `WriteBufferWaterMark` does not block `write` calls—it only toggles the signal.
 
-### 7.3. `AUTO_READ` có thể có nhiều “người sở hữu”
+### 7.3. `AUTO_READ` Can Have Multiple “Owners”
 
-Traffic shaping có thể tạm ngừng Channel reads; application cũng có thể tắt `AUTO_READ` vì business queue đầy. Không bật `AUTO_READ=true` vô điều kiện từ callback của một controller trong khi controller khác còn yêu cầu dừng. Dùng một state coordinator/owned reasons hoặc cách tích hợp với shaper đã được test, để tránh bypass read suspension hoặc ngắt đọc mãi mãi.
+Traffic shaping can suspend Channel reads; the application can also disable `AUTO_READ` when business queues fill. Never unconditionally set `AUTO_READ=true` from one controller's callback while another still wants reads paused. Use a state coordinator of owned reasons or tested shaper integration to prevent bypassing read suspension or permanently stalling reads.
 
-### 7.4. Rate limit nhỏ có thể khiến timeout
+### 7.4. Small Rate Limits Can Trigger Timeouts
 
-Ví dụ response 8 MiB ở 64 KiB/s lý tưởng cần khoảng hai phút trước overhead/queue. Nếu client deadline chỉ 5 giây, hệ thống nên **reject/đổi class dịch vụ/chunk thành job khác**, không tự tăng timeout vô hạn và để request giữ memory mãi.
+For example, an 8 MiB response at 64 KiB/s takes roughly two minutes ideally before overhead/queueing. If the client deadline is 5 seconds, the system should **reject, switch service tiers, or offload to an async job** rather than raising timeouts endlessly and pinning memory forever.
 
-### 7.5. Cancellation, closing và reference counts
+### 7.5. Cancellation, Closing, and Reference Counts
 
-Nếu Channel close khi còn queued writes, handler/pipeline phải giải phóng messages và hoàn tất promises theo contract. Ứng dụng phải xử lý failed future, trả reservations/cleanup và không giữ `ByteBuf` đã transfer ownership trong một danh sách riêng vô hạn. `SimpleChannelInboundHandler` thường auto-release inbound; muốn forward outbound cần `retain()`/copy đúng cách.
+If a Channel closes with queued writes, handlers/pipelines must release messages and complete promises per contract. Applications must handle failed futures, release reservations/cleanup, and never keep ownership-transferred `ByteBuf` instances in an unbounded side list. `SimpleChannelInboundHandler` normally auto-releases inbound; forwarding outbound requires proper `retain()`/copying.
 
 
-## 8. Thiết kế budget global và per-Channel
+## 8. Designing Global and Per-Channel Budgets
 
-Giả sử server demo phục vụ nhiều client TCP và muốn giữ tổng lưu lượng nằm trong giới hạn học tập:
+Suppose a demo server handles multiple TCP clients while keeping total traffic within learning bounds:
 
-| Tham số | Giá trị lab | Mục đích |
+| Parameter | Lab Value | Purpose |
 | --- | --- | --- |
-| Global write | 512 KiB/s | Tổng response bandwidth mục tiêu |
-| Global read | 256 KiB/s | Tổng inbound bandwidth mục tiêu |
-| Channel write | 64 KiB/s | Không một client chiếm hết egress |
-| Channel read | 32 KiB/s | Hạn chế một client gửi quá nhanh |
-| checkInterval | 1000 ms | Có throughput samples |
-| Framed payload tối đa | 64 KiB | Chặn frame quá lớn |
+| Global write | 512 KiB/s | Target total response bandwidth |
+| Global read | 256 KiB/s | Target total inbound bandwidth |
+| Channel write | 64 KiB/s | Prevent one client from hogging egress |
+| Channel read | 32 KiB/s | Curb a single fast-sending client |
+| checkInterval | 1000 ms | Obtain throughput samples |
+| Max framed payload | 64 KiB | Reject oversized frames |
 | Application pending writes | 128 KiB/Channel | **Hard** app-side reservation |
-| Shaper max write size | 256 KiB | Writability pressure, không hard cap |
-| Shaper max global queued | 2 MiB | Global pressure signal, không hard cap |
-| Watermark outbound | Low 64 KiB / high 256 KiB | Netty socket write buffer signal |
-| Concurrent business jobs | Bounded | Giảm nguy cơ queue không giới hạn |
+| Shaper max write size | 256 KiB | Writability pressure, not hard cap |
+| Shaper max global queued | 2 MiB | Global pressure signal, not hard cap |
+| Outbound watermark | Low 64 KiB / high 256 KiB | Netty socket write buffer signal |
+| Concurrent business jobs | Bounded | Reduce unbounded queue risk |
 
-### 8.1. Per-channel và global không tương đương
+### 8.1. Per-Channel and Global Are Not Equivalent
 
 ```text
-Chỉ per-channel:
-  100 clients × 64 KiB/s = đến khoảng 6.25 MiB/s tổng
+Per-channel only:
+  100 clients × 64 KiB/s = up to ~6.25 MiB/s total
 
 Global + per-channel:
-  100 clients, mỗi client tối đa ~64 KiB/s
-  Toàn JVM/server instance mục tiêu ~512 KiB/s
+  100 clients, each capped at ~64 KiB/s
+  Whole JVM/server instance targets ~512 KiB/s
 
-Không có khẳng định 512/100 KiB/s đều đặn
-cho từng client hoặc mọi cửa sổ 1 giây.
+Does not guarantee an even 512/100 KiB/s share
+for every client or every 1-second window.
 ```
 
-Không coi traffic shaping là bandwidth scheduler có cơ chế guaranteed minimum share. Nếu một user mở nhiều Channels, per-Channel limit **không** giới hạn tổng lưu lượng theo user. Với tenant/user quota, cần grouping/limiter ở application hoặc gateway theo identity.
+Do not treat traffic shaping as a guaranteed-minimum-share bandwidth scheduler. If one user opens many Channels, per-Channel limits **do not** cap total traffic per user. For tenant/user quotas, add identity-based grouping/limiters at the application or gateway layer.
 
-### 8.2. Tác động tới deadline
+### 8.2. Impact on Deadlines
 
-Một response 128 KiB ở write limit 64 KiB/s mất khoảng 2 giây trong điều kiện lý tưởng, trước khi tính scheduling, queue, TCP/TLS và mạng. Một response 8 MiB cùng tốc độ cần khoảng 128 giây. Phải xem đây là một phần của SLO và timeout budget, không đơn thuần tăng timeout để bỏ qua latency.
+A 128 KiB response at a 64 KiB/s write limit takes ~2 seconds ideally before scheduling, queues, TCP/TLS, and network latency. An 8 MiB response at the same rate needs ~128 seconds. Treat this as part of your SLO and timeout budget instead of blindly inflating timeouts to hide latency.
 
-### 8.3. Ngân sách bytes thực, không chỉ writability
+### 8.3. Real Byte Budgets, Not Just Writability
 
-Ứng dụng nên reserve bytes **trước khi** tạo hoặc chuyển ownership của outbound message:
+Applications should reserve bytes **before** allocating or transferring ownership of outbound messages:
 
 ```text
 if size > (MAX_PENDING - pending):
-    reject, pause hoặc close
+    reject, pause, or close
 else:
     pending += size
     write(message)
     onFutureDone:
-        pending -= size  (kể cả error/cancellation)
+        pending -= size  (including error/cancellation)
 ```
 
-Các pending reservations này bao gồm data mà application **đã chấp nhận phát**. Nếu còn queue ngoài Netty như reactive subscription/worker results, phải tính riêng. `GlobalChannelTrafficShapingHandler.queuesSize()` chỉ nhìn vào queued bytes **trong handler**, không cộng mọi Java object, TLS record, allocator cache hay kernel buffers.
+These pending reservations cover data the application **already agreed to emit**. Any queues outside Netty—like reactive subscriptions or worker results—must be accounted separately. `GlobalChannelTrafficShapingHandler.queuesSize()` sees only bytes queued **inside the handler**, excluding Java objects, TLS records, allocator caches, or kernel buffers.
 
-## 9. Scheduler, counter và vòng đời shared handler
+## 9. Schedulers, Counters, and Shared Handler Lifecycle
 
-`GlobalTrafficShapingHandler` và `GlobalChannelTrafficShapingHandler` cần một executor/scheduler cho `TrafficCounter`. Có thể truyền `ScheduledExecutorService` mà application sở hữu. Theo tài liệu Netty, khi shared handler không còn dùng phải gọi `release()`, và **release không shutdown executor đã cung cấp**.
+`GlobalTrafficShapingHandler` and `GlobalChannelTrafficShapingHandler` need an executor/scheduler for `TrafficCounter`. You can pass an application-owned `ScheduledExecutorService`. Per Netty docs, when a shared handler is no longer needed, call `release()`, and **`release` does not shut down the supplied executor**.
 
-### 9.1. Thứ tự shutdown an toàn
+### 9.1. Safe Shutdown Sequence
 
 ```text
-1. Dừng accept connections mới.
-2. Ngừng producers, cancel jobs và drain connections trong deadline.
-3. Đóng child Channels, để queued writes fail/cleanup nếu cần.
-4. Sau khi không còn Channel sử dụng shared shaper:
+1. Stop accepting new connections.
+2. Stop producers, cancel jobs, and drain connections within deadline.
+3. Close child Channels so queued writes fail/clean up cleanly.
+4. Once no Channel uses the shared shaper anymore:
       shaper.release()
-5. Shutdown scheduler do ứng dụng tạo.
-6. Shutdown EventLoopGroups, giải phóng tài nguyên còn lại.
+5. Shut down application-created scheduler.
+6. Shut down EventLoopGroups, freeing remaining resources.
 ```
 
-Không gọi `release()` trong `channelInactive()` của **một** client khi shaper còn dùng chung cho nhiều client khác. Không tạo `ScheduledExecutorService` riêng cho mỗi connection khi chỉ cần một global shaper: có thể tạo quá nhiều threads.
+Never call `release()` inside `channelInactive()` of **one** client while other clients still share the shaper. Never create a separate `ScheduledExecutorService` per connection when one global shaper suffices: that spawns excessive threads.
 
-### 9.2. Chia sẻ state đúng phạm vi
+### 9.2. Sharing State at the Right Scope
 
-- `ChannelTrafficShapingHandler`: tạo mới per Channel.
-- `GlobalTrafficShapingHandler`: một instance dùng cho toàn tập Channels cần global limit.
-- `GlobalChannelTrafficShapingHandler`: một instance dùng cho toàn tập Channels cần cả global/per-Channel limit.
-- `EchoHandler` có field `pendingBytes`: tạo mới per Channel; không đánh dấu sharable.
-- Nếu server có nhiều workers, shared shaper hỗ trợ đồng thời; app không tự chia sẻ mutable per-client variables thiếu synchronization.
+- `ChannelTrafficShapingHandler`: instantiate per Channel.
+- `GlobalTrafficShapingHandler`: one instance across all Channels sharing the global limit.
+- `GlobalChannelTrafficShapingHandler`: one instance across all Channels sharing global + per-Channel limits.
+- `EchoHandler` with a `pendingBytes` field: instantiate per Channel; never mark `@Sharable`.
+- With multiple worker threads, shared shapers support concurrency; applications must not share unsynchronized mutable per-client fields.
 
-## 10. Ví dụ server TCP: giới hạn tổng và từng connection
+## 10. TCP Server Example: Bounding Total and Per-Connection Traffic
 
-Ví dụ đầy đủ xây một **TCP length-prefixed echo server** chạy trên `127.0.0.1:9111`. Mỗi frame bắt đầu bằng 4 byte độ dài unsigned-ish do `LengthFieldBasedFrameDecoder` diễn giải; length frame tối đa được cap. Application trả nguyên payload và transfer ownership của `ByteBuf` outbound đúng cách.
+This complete example builds a **length-prefixed TCP echo server** listening on `127.0.0.1:9111`. Each frame starts with a 4-byte length header interpreted by `LengthFieldBasedFrameDecoder` with a capped maximum frame length. The application echoes the payload back and transfers outbound `ByteBuf` ownership cleanly.
 
-Các điểm chủ ý:
+Key design points:
 
-- Sử dụng **một** `GlobalChannelTrafficShapingHandler` shared qua mọi child Channel.
-- Đặt traffic handler gần head để thấy raw `ByteBuf` inbound và framed `ByteBuf` outbound.
-- Có `LengthFieldBasedFrameDecoder`/`LengthFieldPrepender`, giới hạn payload và decoder length.
-- Mỗi connection tạo `EchoHandler` riêng, có hard pending outbound bytes budget.
-- Khi Channel unwritable hoặc hard pending cap vượt, demo **đóng connection** thay vì nhận vô hạn data (production có thể pause upstream theo policy).
-- Dùng `retainedDuplicate()` để response tham chiếu inbound buffer mà vẫn an toàn trước auto-release.
-- Cleanup group, shared shaper, scheduler và EventLoopGroups trong `finally`.
-- Không gọi blocking `sync()` bên trong EventLoop; việc chờ ở `main` được phép.
+- Uses **one** `GlobalChannelTrafficShapingHandler` shared across all child Channels.
+- Places the traffic handler near head to observe raw inbound `ByteBuf` and framed outbound `ByteBuf`.
+- Configures `LengthFieldBasedFrameDecoder`/`LengthFieldPrepender` with payload and decoder length bounds.
+- Creates a dedicated `EchoHandler` per connection with a hard pending outbound bytes budget.
+- When the Channel is unwritable or the hard pending cap is breached, the demo **closes the connection** instead of accepting unbounded data (production can pause upstream per policy).
+- Uses `retainedDuplicate()` so the response shares inbound backing memory safely despite auto-release.
+- Cleans up ChannelGroups, shared shaper, scheduler, and EventLoopGroups in `finally`.
+- Never blocks the EventLoop with `sync()`; waiting in `main` is permitted.
 
 ### 10.1. Pipeline
 
@@ -458,11 +458,11 @@ Inbound:
 Outbound:
   EchoHandler(ByteBuf payload)
     → length-field prepender
-    → traffic shaping (ByteBuf có 4-byte header)
+    → traffic shaping (ByteBuf with 4-byte header)
     → raw socket
 ```
 
-### 10.2. Mã ShapedFramedTcpServer.java
+### 10.2. ShapedFramedTcpServer.java Code
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -504,7 +504,7 @@ public final class ShapedFramedTcpServer {
                 return t;
             });
 
-        // Một instance chung, không tạo trong initChannel.
+        // One shared instance; never instantiate inside initChannel.
         GlobalChannelTrafficShapingHandler traffic =
             new GlobalChannelTrafficShapingHandler(
                 accounting,
@@ -514,7 +514,7 @@ public final class ShapedFramedTcpServer {
                 32 * 1024L,  // channel read bytes/s
                 1000L);      // check interval ms
 
-        // Chỉ là ngưỡng writability, không phải hard caps.
+        // Only writability thresholds, not hard caps.
         traffic.setMaxWriteSize(256 * 1024L);
         traffic.setMaxGlobalWriteSize(2 * 1024 * 1024L);
         traffic.setMaxWriteDelay(2_000L);
@@ -546,7 +546,7 @@ public final class ShapedFramedTcpServer {
                     }
                 })
                 .bind("127.0.0.1", PORT)
-                .sync() // Main thread được chờ.
+                .sync() // Main thread may block.
                 .channel();
 
             System.out.println("Shaped TCP listening: 127.0.0.1:"
@@ -557,12 +557,12 @@ public final class ShapedFramedTcpServer {
                 listening.close().syncUninterruptibly();
             }
 
-            // Đóng toàn bộ child Channels trước khi release
-            // handler shared có queued writes/counters.
+            // Close all child Channels before releasing
+            // shared handler holding queued writes/counters.
             clients.close().awaitUninterruptibly();
             traffic.release();
 
-            // Handler.release() không tự shutdown executor.
+            // Handler.release() does not shut down executor.
             accounting.shutdown();
 
             workers.shutdownGracefully().syncUninterruptibly();
@@ -580,23 +580,23 @@ public final class ShapedFramedTcpServer {
                 ByteBuf msg) {
             int size = msg.readableBytes();
 
-            // Hard reservation của ứng dụng; đóng thay
-            // vì cho kết nối vượt budget hoặc unwritable.
+            // Hard application reservation; close instead of
+            // letting connection breach budget or write while unwritable.
             if (size > MAX_PAYLOAD
                     || size > MAX_PENDING - pendingBytes
                     || !ctx.channel().isWritable()) {
                 ctx.close();
-                return; // Inbound msg auto-release.
+                return; // Inbound msg auto-releases.
             }
 
             pendingBytes += size;
-            // retainedDuplicate có một reference riêng
-            // cho outbound; msg inbound sẽ auto-release.
+            // retainedDuplicate creates a separate reference
+            // for outbound; inbound msg will auto-release.
             ByteBuf response = msg.retainedDuplicate();
 
             ChannelFuture future = ctx.writeAndFlush(response);
             future.addListener(done -> {
-                // Cùng Channel EventLoop sẽ xử lý callbacks.
+                // Same Channel EventLoop runs callbacks.
                 pendingBytes -= size;
                 if (!done.isSuccess()) {
                     done.channel().close();
@@ -613,35 +613,35 @@ public final class ShapedFramedTcpServer {
 }
 ```
 
-### 10.3. Tại sao không dùng cùng GlobalChannel + Channel handler?
+### 10.3. Why Not Combine GlobalChannel + Channel Handler?
 
-`GlobalChannelTrafficShapingHandler` đã có hai tập limit và tracking per Channel. Đặt thêm `ChannelTrafficShapingHandler` trong cùng pipeline sẽ làm hai tầng quyết định delay/writability, khó kiểm soát thứ tự và tăng queues. Tài liệu Netty khuyến nghị không xếp chồng những handler traffic shaping kiểu này trong cùng pipeline.
+`GlobalChannelTrafficShapingHandler` already maintains both sets of limits and per-Channel tracking. Adding `ChannelTrafficShapingHandler` to the same pipeline makes two layers independently delay writes and toggle writability, complicating ordering and inflating queues. Netty documentation advises against stacking traffic shaping handlers like this in one pipeline.
 
-### 10.4. Hard budget được áp **trước** write
+### 10.4. Hard Budget Applied **Before** Write
 
-`pendingBytes` là số bytes response mà application đã accepted nhưng write future chưa hoàn tất. Nó được tăng trước khi gọi `writeAndFlush`, giảm trong listener khi future **success hoặc failure**. Chức năng này không cần dựa vào việc shaper có báo `Channel.isWritable()` hay chưa. Khi input bị từ chối, `SimpleChannelInboundHandler` tự giải phóng inbound `ByteBuf`.
+`pendingBytes` counts response bytes accepted by the application whose write futures have not yet completed. It increments before `writeAndFlush`, and decrements in the listener on **both success and failure**. This works independently of whether the shaper has flipped `Channel.isWritable()`. When input is rejected, `SimpleChannelInboundHandler` releases the inbound `ByteBuf`.
 
-Ví dụ dùng chính sách đóng kết nối khi không thể nhận thêm. Một streaming server thực tế có thể tạm dừng producer, trả status phù hợp hoặc đẩy job về bounded queue; điều quan trọng là **không nhận công việc/bytes vô hạn trước khi cấp quota**.
+The example closes the connection when unable to accept more. A production streaming server may pause the producer, return an overload status, or enqueue onto a bounded queue; the critical invariant is **never accepting unbounded work/bytes before securing quota**.
 
-### 10.5. ByteBuf ownership trong echo
+### 10.5. ByteBuf Ownership in Echo
 
-Ở `channelRead0`, inbound `msg` sẽ bị auto-release sau callback. `msg.retainedDuplicate()` tạo một view outbound có reference count được tăng; nó dùng chung underlying memory nhưng có reader/writer indexes riêng. Ownership chuyển cho Netty khi write. Không gọi `response.release()` lại sau `ctx.writeAndFlush(response)`.
+In `channelRead0`, inbound `msg` auto-releases after the callback. `msg.retainedDuplicate()` creates an outbound view with an incremented reference count; it shares underlying memory while maintaining independent reader/writer indexes. Ownership transfers to Netty on write. Never call `response.release()` after `ctx.writeAndFlush(response)`.
 
-Một retained view nhỏ có thể giữ backing allocation lớn sống lâu; trong ứng dụng nhiều pending writes/pooled direct buffers, áp quota và cân nhắc copy khi cần lifetime isolation. `queueSize()` không đo mọi backing allocation hay pooled allocator cache.
+A tiny retained view can pin a large backing allocation alive; in apps with heavy pending writes and pooled direct buffers, enforce quotas and consider copying when lifetime isolation matters. `queueSize()` does not count backing allocations or pooled allocator caches.
 
-### 10.6. Shutdown đúng và không block EventLoop
+### 10.6. Proper Shutdown and Non-Blocking EventLoop
 
-`sync()` trong `main` dùng để giữ server sống đến khi listening Channel đóng. Trong handler, mọi write dùng future listener, không `sync()`, `get()` hoặc `sleep()`. Khi shutdown, server đóng child Channels trước khi gọi `traffic.release()`, và tự shutdown `ScheduledExecutorService`.
+`sync()` in `main` keeps the server alive until the listening Channel closes. Inside handlers, writes use future listeners—never `sync()`, `get()`, or `sleep()`. On shutdown, the server closes child Channels before calling `traffic.release()`, then shuts down the `ScheduledExecutorService`.
 
-### 10.7. Giới hạn ví dụ
+### 10.7. Example Limitations
 
-Đây là lab: chưa có authentication, tenant quota, handshake TLS, idle timeout, parser schema hoặc application protocol version. Length framing chỉ cho thấy ByteBuf throttling rõ ràng. Trước production, cần global admission cap across connections, failure response policy, timeouts, resource monitoring và transport/TLS policy.
+This is a lab: it omits authentication, tenant quotas, TLS handshakes, idle timeouts, schema parsing, and protocol versioning. Length framing merely makes `ByteBuf` throttling easy to see. Production requires a global connection admission cap, failure response policies, timeouts, resource monitoring, and transport/TLS security.
 
-## 11. Ví dụ Netty client gửi từng frame để quan sát tốc độ
+## 11. Netty Client Sending One Frame at a Time to Observe Speed
 
-Một client đơn giản có thể gửi một frame mới **sau khi** nhận echo của frame cũ. Điều này tránh tự tạo hàng nghìn in-flight writes khi muốn đo bandwidth, và giúp thấy shaping làm thời gian round trip tăng.
+A simple client can send a new frame **only after** receiving the echo of the prior frame. This avoids generating thousands of in-flight writes while measuring bandwidth and highlights how shaping increases round-trip time.
 
-### 11.1. Mã ShapingLoadClient.java
+### 11.1. ShapingLoadClient.java Code
 
 ```java
 import io.netty.bootstrap.Bootstrap;
@@ -770,21 +770,21 @@ public final class ShapingLoadClient {
 }
 ```
 
-### 11.2. Cách thử
+### 11.2. How to Experiment
 
-1. Chạy `ShapedFramedTcpServer` trên loopback.
-2. Chạy `ShapingLoadClient` một lần, quan sát thời gian và không có lỗi.
-3. Chạy nhiều process client hoặc tạo nhiều Channel client để xem global cap bắt đầu chi phối.
-4. Thay giới hạn **trong môi trường thử nghiệm** rồi đo throughput sau warm-up.
-5. Dùng payload dài/ngắn khác nhau và ghi p95/p99 latency.
-6. Test client dừng đọc hoặc đóng giữa quá trình để quan sát write future errors/cleanup.
-7. Test 100–1.000 connections **chỉ trên môi trường có kiểm soát**, không đưa flood vào dịch vụ production.
+1. Run `ShapedFramedTcpServer` on loopback.
+2. Run `ShapingLoadClient` once; observe elapsed time and zero errors.
+3. Run multiple client processes or Channels to watch the global cap kick in.
+4. Vary limits **in the test environment** and measure throughput after warm-up.
+5. Try larger/smaller payloads and record p95/p99 latency.
+6. Test clients stopping reads or disconnecting mid-stream to observe write future failures/cleanup.
+7. Test 100–1,000 connections **strictly in controlled environments**; never flood production services.
 
-Do client gửi một frame sau khi nhận response trước, throughput không phải phép đo trực tiếp tối đa egress do cả readLimit, writeLimit và round-trip latency ảnh hưởng. Để đo throughput thuần, thiết kế benchmark streaming với số bytes in flight có giới hạn và kiểm soát fairness, nhưng vẫn không chặn EventLoop.
+Because this client waits for each prior echo before sending the next frame, throughput reflects `readLimit`, `writeLimit`, and round-trip latency combined. To measure raw egress throughput, build a streaming benchmark with bounded in-flight bytes and fairness control while keeping the EventLoop non-blocking.
 
-## 12. TrafficCounter: đo throughput và trạng thái queue
+## 12. TrafficCounter: Measuring Throughput and Queue State
 
-`TrafficCounter` giúp quan sát tốc độ bytes mà handler accounting, ví dụ:
+`TrafficCounter` lets you inspect byte rates accounted by the handler:
 
 ```java
 TrafficCounter counter = traffic.trafficCounter();
@@ -795,133 +795,133 @@ if (counter != null) {
     long readTotal = counter.cumulativeReadBytes();
     long writeTotal = counter.cumulativeWrittenBytes();
 
-    // Chỉ xuất metrics được aggregate; đừng log liên tục
-    // trên mọi channelRead/write trong EventLoop.
+    // Export aggregated metrics only; never log continuously
+    // on every channelRead/write inside the EventLoop.
 }
 long queued = traffic.queuesSize(); // GlobalChannel handler.
 ```
 
-Imports trong một class Java sử dụng counter:
+Imports in a Java class reading the counter:
 
 ```java
 import io.netty.handler.traffic.TrafficCounter;
 import io.netty.handler.traffic.GlobalChannelTrafficShapingHandler;
 ```
 
-### 12.1. Throughput được tính ở interval, không phải đo trực tiếp NIC
+### 12.1. Throughput Is Computed per Interval, Not Measured on the NIC
 
-`lastReadThroughput()` và `lastWriteThroughput()` là bytes/second ước lượng từ counter theo `checkInterval`. Chúng có thể khác TCP packet counters, TLS on-wire bytes, retransmission và NIC throughput. Trong bài server trên, shaper nằm **trước framing decoder** inbound và **sau length prepend** outbound, nên các counters gần framed TCP payload bytes, chưa tính TCP/IP overhead.
+`lastReadThroughput()` and `lastWriteThroughput()` are bytes/second estimated over `checkInterval`. They can differ from TCP packet counters, TLS on-wire bytes, retransmissions, and NIC throughput. In the server above, the shaper sits **before the framing decoder** inbound and **after length prepending** outbound, so counters reflect framed TCP payload bytes excluding TCP/IP overhead.
 
-### 12.2. Written bytes có thể tính theo logic, không hoàn toàn trùng real write
+### 12.2. Written Bytes May Reflect Logical Accounting Rather Than Physical Socket Writes
 
-`TrafficCounter` còn có các phép đo như `getRealWriteThroughput()` ở những bản Netty hỗ trợ. Cần hiểu sự khác biệt giữa byte được accounting/đã submit và byte thực tế được write theo thuật toán/position, đồng thời đối chiếu với OS/network metrics khi kiểm thử. Không đặt tên metrics là `wire_nic_bps` nếu thực sự lấy từ application shaper counter.
+`TrafficCounter` also provides measurements like `getRealWriteThroughput()` in supporting Netty versions. Understand the distinction between accounted/submitted bytes and actual written bytes per algorithm/position, and cross-check with OS/network metrics during testing. Never name a metric `wire_nic_bps` if it comes from the application shaper counter.
 
-### 12.3. Trạng thái queue lớn mới là dấu hiệu quan trọng
+### 12.3. Large Queues Are the Crucial Signal
 
-Một service có `lastWriteThroughput` bằng limit nhưng `queuesSize()` tăng liên tục đang **tạo dữ liệu quá nhanh**. Traffic shaping đang làm đúng vai trò kìm tốc độ, nhưng application chưa có backpressure đủ mạnh. Đây là tình huống cần throttle producer, admission limit hoặc giảm lượng dữ liệu được chấp nhận.
+A service whose `lastWriteThroughput` equals its limit while `queuesSize()` climbs steadily is **generating data too fast**. Traffic shaping is doing its job throttling egress, yet the application lacks strong enough backpressure. That calls for producer throttling, admission limits, or cutting accepted data volume.
 
-## 13. Thay đổi limit runtime
+## 13. Changing Limits at Runtime
 
-Netty cung cấp các setter và `configure(...)` để thay đổi limit, interval. Với global+channel:
+Netty offers setters and `configure(...)` to update limits and intervals. For global+channel:
 
 ```java
-// Đây là hai trục limit riêng:
+// These are two separate limit axes:
 traffic.configure(
-    256 * 1024L, // global write mới, bytes/s
-    128 * 1024L, // global read mới, bytes/s
-    1000L);      // interval mới
+    256 * 1024L, // new global write, bytes/s
+    128 * 1024L, // new global read, bytes/s
+    1000L);      // new interval
 
 traffic.configureChannel(
-    48 * 1024L, // write cap từng Channel
-    24 * 1024L  // read cap từng Channel
+    48 * 1024L, // per-Channel write cap
+    24 * 1024L  // per-Channel read cap
 );
 ```
 
-### 13.1. Không đổi config quá thường xuyên
+### 13.1. Do Not Reconfigure Too Frequently
 
-Các writes đã schedule trước khi đổi vẫn có thể giữ lịch cũ. Vì vậy giới hạn mới **không có hiệu lực tức thời tuyệt đối** trên toàn queue. Đừng dùng `configure` mỗi 10 ms để tạo per-packet QoS, vì sẽ tăng overhead và khó test.
+Writes scheduled prior to a config change can keep their old schedules. Thus new limits **do not apply instantaneously** across the entire queue. Never call `configure` every 10 ms to chase per-packet QoS—that adds overhead and hurts testability.
 
-### 13.2. Config theo hạng người dùng khác nhau
+### 13.2. Different Limits for Different User Tiers
 
-`GlobalChannelTrafficShapingHandler` áp cùng channel limit cho nhiều Channels theo config chung. Nếu gói free/premium khác nhau, không đơn giản đổi `configureChannel(...)` sau khi user premium đăng nhập: điều này có thể làm **mọi Channel** dùng chung handler đổi hạn mức. Cần một policy/limiter theo principal riêng hoặc partition handlers/ports rõ ràng, có release/concurrency/cross-tenant isolation.
+`GlobalChannelTrafficShapingHandler` applies the same channel limit across all Channels sharing that handler. If free and premium tiers differ, never simply call `configureChannel(...)` after a premium user logs in: that mutates the limit for **every Channel** sharing the handler. Use separate per-principal limiters/policies or cleanly partitioned handlers/ports with proper release, concurrency, and cross-tenant isolation.
 
-### 13.3. Operational control plane
+### 13.3. Operational Control Plane
 
-Áp config mới từ admin/control-plane nên:
+When pushing new configs from an admin/control plane:
 
-- Validate limit không âm, hợp lý về units và lớn hơn minimum cần cho heartbeat.
-- Có config version, audit và feature flag.
-- Thực hiện trên thread/context thích hợp; tránh race với shutdown.
-- Chờ và quan sát độ trễ hiệu lực cùng queued writes trước đó.
-- Rollback khi timeout/queue pressure/latency vượt SLO.
-- Không để unauthenticated user tự quyết định global limit qua một message tùy ý.
+- Validate limits are non-negative, use proper units, and exceed minimums required for heartbeats.
+- Maintain config versioning, audit trails, and feature flags.
+- Apply on an appropriate thread/context; avoid racing with shutdown.
+- Monitor effective delay and pre-existing queued writes.
+- Roll back if timeouts, queue pressure, or latencies breach SLOs.
+- Never allow unauthenticated users to alter global limits via arbitrary messages.
 
-## 14. Những loại traffic không nên shape mù quáng
+## 14. Traffic Types That Should Not Be Shaped Blindly
 
-### 14.1. HTTP/1.1 và WebSocket
+### 14.1. HTTP/1.1 and WebSocket
 
-Nếu đặt traffic handler gần TCP head, nó đo raw HTTP/WebSocket bytes (hoặc TLS plaintext frames khi sau `SslHandler`), không tự hiểu một request/user hay frame message boundary. Với HTTP keep-alive, một Channel có thể chứa nhiều requests cùng identity hoặc khác session tùy thiết kế. Với WebSocket, một Channel có thể tồn tại hàng giờ. Application vẫn phải kiểm soát message rate, size, authorization và queue per user.
+Placed near TCP head, a traffic handler sees raw HTTP/WebSocket bytes (or decrypted TLS plaintext when placed after `SslHandler`) without understanding individual requests, users, or message boundaries. Under HTTP keep-alive, one Channel may carry multiple requests from the same or different sessions depending on design. WebSockets stay open for hours. The application must still bound message rates, sizes, authorization, and per-user queues.
 
-Đối với WebSocket PING/PONG và Close handshake, bandwidth quá thấp hoặc queue quá dài có thể làm heartbeat timeout. Cần control-message priority hoặc separate policy nếu protocol yêu cầu, không để mọi control frames bị starvation vì một upload lớn.
+For WebSocket PING/PONG and Close handshakes, overly low bandwidth or long queues can trigger heartbeat timeouts. Prioritize control messages or isolate policies if the protocol demands it so large uploads never starve control frames.
 
-### 14.2. HTTP/2 multiplexing
+### 14.2. HTTP/2 Multiplexing
 
-HTTP/2 có nhiều streams trên một TCP connection. Channel-level shaping ở parent connection giới hạn **tổng bytes** của mọi streams nhưng không phân biệt từng HTTP/2 stream, tenant hay request. Bắt buộc kết hợp HTTP/2 flow-control windows, `MAX_CONCURRENT_STREAMS`, per-stream quotas và application demand.
+HTTP/2 carries many streams over one TCP connection. Parent-connection-level shaping caps **aggregate bytes** across all streams without distinguishing individual HTTP/2 streams, tenants, or requests. You must combine HTTP/2 flow-control windows, `MAX_CONCURRENT_STREAMS`, per-stream quotas, and application demand.
 
 ```text
-Một TLS/TCP HTTP/2 connection:
-  Stream 1: file download lớn
-  Stream 3: request latency-sensitive
+One TLS/TCP HTTP/2 connection:
+  Stream 1: large file download
+  Stream 3: latency-sensitive request
   Stream 5: gRPC messages
-TrafficShapingHandler parent Channel:
-  nhìn tổng bytes, không biết SLA riêng từng stream.
+Parent Channel TrafficShapingHandler:
+  sees aggregate bytes, unaware of per-stream SLAs.
 ```
 
-Không ép một tầng traffic shaping phụ trách thay toàn bộ per-stream fairness.
+Never force a single traffic-shaping layer to handle all per-stream fairness.
 
-### 14.3. TLS handshake
+### 14.3. TLS Handshake
 
-Đặt shaper **trước** `SslHandler` có thể trì hoãn ClientHello/handshake messages/records và tương tác timeout. Đặt **sau** `SslHandler` thường thích hợp hơn khi mục tiêu là giới hạn application protocol bytes đã giải TLS. Dù thế TCP-level bandwidth vẫn có overhead mã hóa; giới hạn egress vật lý phải đo ở layer/network phù hợp.
+Placing a shaper **before** `SslHandler` can delay ClientHello/handshake records and trigger handshake timeouts. Placing it **after** `SslHandler` is usually preferable when throttling decrypted application protocol bytes. Still, physical TCP egress carries encryption overhead; measure physical egress limits at the appropriate network/OS layer.
 
-### 14.4. UDP không phải streaming TCP
+### 14.4. UDP Is Not Streaming TCP
 
-Netty có datagram transports, nhưng generic read suspension/write scheduling có semantics khác: giữ packet lâu, packet có thể drop ở network/OS, không có TCP receive window. Nếu mục tiêu là giới hạn packets/s hoặc bytes/s UDP, hãy thiết kế queue/drop policies theo datagram boundaries và real-time requirements, không tự giả định TCP shaper giải quyết công bằng loss/retransmission.
+Netty supports datagram transports, yet generic read suspension and write scheduling behave differently: delaying packets too long risks network/OS drops, and there is no TCP receive window. To cap UDP packets/s or bytes/s, design queues/drop policies around datagram boundaries and real-time needs rather than assuming a TCP shaper handles loss and retransmission fairly.
 
-### 14.5. FileRegion và zero-copy
+### 14.5. FileRegion and Zero-Copy
 
-`FileRegion` có thể được size-accounted, nhưng một vùng file rất lớn có thể gây delay/burst; hơn nữa `SslHandler` và `FileRegion` có trade-off vì dữ liệu cần được mã hóa. Chunk/`ChunkedWriteHandler`, buffer ownership, streaming limits và write completion vẫn cần được quản lý.
+`FileRegion` can be size-accounted, yet a huge file region can cause delays/bursts; furthermore, `SslHandler` and `FileRegion` involve trade-offs because data must be encrypted. Chunking/`ChunkedWriteHandler`, buffer ownership, streaming caps, and write completion still require management.
 
-## 15. Kết hợp với rate limiting ở tầng ứng dụng
+## 15. Combining with Application-Layer Rate Limiting
 
-Một tổ chức cần ba ngân sách đồng thời:
+An organization often needs multiple concurrent budgets:
 
-| Loại | Ví dụ | Enforce ở đâu |
+| Type | Example | Where Enforced |
 | --- | --- | --- |
-| Connection-level | Tối đa 10 Channels/user | Admission/auth layer |
-| Message-level | Tối đa 30 messages/s/user | Application token bucket |
-| Byte bandwidth | Tối đa 64 KiB/s/Channel | Traffic shaping |
-| Global bandwidth | Tổng 512 KiB/s/server | Shared global+channel shaper |
-| In-flight bytes | Tối đa 128 KiB pending write/Channel | Hard reservation |
-| Concurrent jobs | Tối đa 4 in-flight operations/user | Semaphore/bounded executor |
+| Connection-level | Max 10 Channels/user | Admission/auth layer |
+| Message-level | Max 30 messages/s/user | Application token bucket |
+| Byte bandwidth | Max 64 KiB/s/Channel | Traffic shaping |
+| Global bandwidth | Total 512 KiB/s/server | Shared global+channel shaper |
+| In-flight bytes | Max 128 KiB pending write/Channel | Hard reservation |
+| Concurrent jobs | Max 4 in-flight operations/user | Semaphore/bounded executor |
 
-Khi user mở mười Channels, mỗi Channel được 64 KiB/s có thể tạo tổng 640 KiB/s nếu không có per-user bandwidth limit. Khi nhiều pods cùng phục vụ user, chỉ dùng shared handler trong từng pod chưa tạo quota cluster-wide. Nên xác định scope chính xác trong hợp đồng sản phẩm.
+When a user opens ten Channels, 64 KiB/s per Channel allows 640 KiB/s total unless capped per user. Across multiple pods serving a user, a shared handler per pod does not enforce a cluster-wide quota. Define exact scope in product contracts.
 
-### 15.1. Policy khi quota bị vượt
+### 15.1. Policy When Quotas Are Exceeded
 
-- **Pause/backpressure:** phù hợp producer streaming có thể tạm dừng.
-- **Reject/HTTP 429 hoặc 503:** phù hợp khi chặn request trước khi làm việc; đừng ghi response status sau khi HTTP stream đã đóng.
-- **Close connection:** phù hợp abuse và demo đơn giản, nhưng cần cân nhắc ảnh hưởng các streams khác trong HTTP/2.
-- **Drop thấp ưu tiên:** chỉ khi application protocol cho phép, ví dụ telemetry best effort; không drop tùy tiện dữ liệu tài chính hoặc command semantics.
-- **Bounded retry:** client retry với backoff/jitter, nhưng tránh retry storm khi nhiều clients bị throttle.
+- **Pause/backpressure:** suited to pausable streaming producers.
+- **Reject/HTTP 429 or 503:** suited to rejecting requests before doing work; never write status codes after an HTTP stream closed.
+- **Close connection:** suited to abuse and simple demos, mindful of other streams in HTTP/2.
+- **Drop low priority:** only when allowed by application semantics (e.g., best-effort telemetry); never arbitrarily drop financial or command data.
+- **Bounded retries:** clients retry with backoff/jitter while avoiding retry storms across throttled clients.
 
 
-## 16. Kiểm thử shaping bằng EmbeddedChannel
+## 16. Testing Shaping with EmbeddedChannel
 
-`EmbeddedChannel` giúp tạo pipeline và chạy scheduled tasks mà không mở socket TCP. Nó phù hợp để kiểm tra **handler wiring, ownership, queue và futures**, nhưng **không phải** benchmark throughput NIC/TCP thực. Không nên so sánh chính xác từng ms của traffic shaping giữa các JVM/Netty releases.
+`EmbeddedChannel` builds a pipeline and runs scheduled tasks without opening TCP sockets. It works well for verifying **handler wiring, ownership, queues, and futures**, yet is **not** a benchmark for real NIC/TCP throughput. Never assert exact millisecond shaping precision across JVM/Netty versions.
 
-### 16.1. Time-controlled test thay vì Thread.sleep
+### 16.1. Time-Controlled Tests Instead of Thread.sleep
 
-Netty `EmbeddedChannel` có `freezeTime()`, `advanceTimeBy(...)` và `runScheduledPendingTasks()` để điều khiển thời gian của embedded event loop. Khi dùng handler per-Channel, ta có thể thử một buffer lớn bị trì hoãn và kiểm tra nó đến outbound queue sau khi cho scheduled tasks chạy.
+Netty `EmbeddedChannel` provides `freezeTime()`, `advanceTimeBy(...)`, and `runScheduledPendingTasks()` to drive the embedded event loop's clock. For a per-Channel handler, you can verify a large buffered write gets delayed and arrives in the outbound queue after advancing time and running scheduled tasks.
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -947,11 +947,11 @@ public final class TrafficShapingEmbeddedTest {
             ByteBuf input = Unpooled.buffer(8 * 1024);
             input.writeZero(8 * 1024);
 
-            // Future có thể đang pending do shaper delay.
+            // Future may stay pending due to shaper delay.
             ChannelFuture future = ch.writeAndFlush(input);
 
-            // Không sleep trên EventLoop. Điều khiển
-            // đồng hồ của EmbeddedChannel cho test.
+            // Never sleep on the EventLoop. Drive EmbeddedChannel's
+            // clock directly for testing.
             ch.advanceTimeBy(20, TimeUnit.SECONDS);
             ch.runScheduledPendingTasks();
             ch.runPendingTasks();
@@ -966,7 +966,7 @@ public final class TrafficShapingEmbeddedTest {
                     throw new AssertionError("Payload corrupted");
                 }
             } finally {
-                // readOutbound chuyển ownership cho test.
+                // readOutbound transfers ownership to the test.
                 delivered.release();
             }
 
@@ -980,28 +980,28 @@ public final class TrafficShapingEmbeddedTest {
 }
 ```
 
-**Giới hạn:** Đây là ví dụ điều khiển clock của `EmbeddedChannel`; thuật toán scheduling cụ thể có thể thay đổi giữa các phiên bản Netty, và các task có thể cần được chạy qua `runScheduledPendingTasks`/`runPendingTasks` theo nhiều chu kỳ tùy kịch bản. Không khẳng định delay chính xác 8.000 ms; thời gian truyền đi thực tế còn phụ thuộc maxTime, burst handling và event-loop scheduling.
+**Limitation:** This illustrates controlling `EmbeddedChannel`'s clock; exact scheduling algorithms can change across Netty versions, and tasks may require multiple cycles of `runScheduledPendingTasks`/`runPendingTasks` depending on the scenario. Do not assert an exact 8,000 ms delay; actual emission timing depends on `maxTime`, burst handling, and event-loop scheduling.
 
-### 16.2. Kiểm tra release khi Channel đóng sớm
+### 16.2. Testing Release When Channel Closes Early
 
-Thêm một ca test: gửi một `ByteBuf` lớn làm shaper queue, đóng `EmbeddedChannel` **trước khi** scheduled write chạy, sau đó gọi `finishAndReleaseAll`; kiểm tra future failure/completion và không còn retained buffers. Không release input `ByteBuf` hai lần sau `ch.writeAndFlush(input)`: ownership đã chuyển cho pipeline.
+Add a test case: send a large `ByteBuf` so the shaper queues it, close `EmbeddedChannel` **before** the scheduled write runs, then call `finishAndReleaseAll`; assert future failure/completion and zero lingering retained buffers. Never double-release `input` after `ch.writeAndFlush(input)`: ownership transferred to the pipeline.
 
-### 16.3. Không dùng một instance ChannelTrafficShapingHandler cho hai EmbeddedChannels
+### 16.3. Never Share One ChannelTrafficShapingHandler Across Two EmbeddedChannels
 
-Đây là misuse:
+This is a misuse:
 
 ```java
 ChannelTrafficShapingHandler perChannel =
     new ChannelTrafficShapingHandler(1024L, 1024L, 1000L);
 
-// SAI: perChannel giữ state theo một Channel.
+// WRONG: perChannel keeps per-Channel state.
 EmbeddedChannel a = new EmbeddedChannel(perChannel);
 EmbeddedChannel b = new EmbeddedChannel(perChannel);
 ```
 
-Đúng là tạo **hai handler instances** hoặc dùng loại global đã thiết kế sharable. Dùng test để bảo vệ convention này trong factory/initializer, không chờ production mới phát hiện state/counter bất thường.
+Properly create **two handler instances** or use a sharable global handler. Protect this convention with factory/initializer tests instead of discovering corrupted state/counters in production.
 
-### 16.4. Kiểm tra zero limit
+### 16.4. Testing Zero Limits
 
 ```java
 EmbeddedChannel channel = new EmbeddedChannel(
@@ -1009,28 +1009,28 @@ EmbeddedChannel channel = new EmbeddedChannel(
         0L, 0L, 1000L));
 ```
 
-Kiểm tra read/write vẫn được chuyển tiếp với dữ liệu nguyên vẹn. Giá trị 0 ở read/write limit có nghĩa **không giới hạn**, không phải “cho phép 0 bytes”. Đây là test cấu hình quan trọng để tránh vô tình khóa traffic khi disable feature.
+Verify reads/writes still forward intact. Zero read/write limit means **unlimited**, not “allow 0 bytes.” This is a vital configuration test to ensure disabling shaping never accidentally blocks all traffic.
 
-### 16.5. Test tổng server: dùng nhiều Channels chia sẻ một handler
+### 16.5. Server-Total Test: Multiple Channels Sharing One Handler
 
-Với `GlobalChannelTrafficShapingHandler`, khởi tạo đúng **một shared instance** rồi gắn vào nhiều `EmbeddedChannel`; scheduler của global counter cần được tạo/cleanup riêng. Kiểm tra counters/queues và lifecycle khi Channels close, nhưng **không** suy từ thời gian ảo của từng EmbeddedChannel thành bandwidth tổng trên network thực. Integration test vẫn cần socket, tải đồng thời và đồng hồ thực.
+With `GlobalChannelTrafficShapingHandler`, create **one shared instance** and attach it to multiple `EmbeddedChannel`s; create/clean up the global counter scheduler separately. Verify counters/queues and close lifecycles, yet **never** extrapolate virtual `EmbeddedChannel` clocks into real-network aggregate bandwidth. Integration tests still require real sockets, concurrent loads, and wall clocks.
 
-## 17. Kiểm thử tốc độ qua socket thật
+## 17. Testing Speed Over Real Sockets
 
-Để đánh giá bytes/s, cần đo trên **TCP loopback hoặc môi trường mạng thực**. `EmbeddedChannel` không mô phỏng congestion window, kernel buffers, TLS records hay slow reader.
+To evaluate bytes/s, measure over **TCP loopback or a real network environment**. `EmbeddedChannel` does not simulate congestion windows, kernel buffers, TLS records, or slow readers.
 
-### 17.1. Chuẩn bị phép đo
+### 17.1. Measurement Setup
 
-1. Xác định rõ tầng muốn đo: application payload, Netty shaper bytes, TCP payload hay NIC bytes.
-2. Sử dụng kích thước payload nhất quán và có giới hạn, ví dụ 16 KiB, 64 KiB, 256 KiB.
-3. Dùng một client, sau đó nhiều clients đồng thời; ghi conn count, memory, CPU và latency.
-4. Warm up JVM/allocator và thống kê đủ lâu; một giây đầu có thể có burst.
-5. Thử cả readLimit, writeLimit, global cap, channel cap và disabled mode.
-6. Đặt timeout có quan hệ hợp lý với bandwidth limit; tránh measurement kết thúc vì timeout quá sớm.
-7. Đo byte thực ở phía **nhận**, không chỉ số lần `writeAndFlush` được gọi.
-8. Chạy test ở môi trường được phép và có quota, không flood production.
+1. Clarify the layer measured: app payload, Netty shaper bytes, TCP payload, or NIC bytes.
+2. Use consistent, bounded payload sizes like 16 KiB, 64 KiB, 256 KiB.
+3. Run one client first, then many concurrent clients; record connection count, memory, CPU, and latency.
+4. Warm up JVM/allocators and measure long enough; the initial second can exhibit bursts.
+5. Test `readLimit`, `writeLimit`, global caps, channel caps, and disabled mode.
+6. Scale timeouts reasonably against bandwidth limits so measurements do not abort prematurely.
+7. Measure actual bytes received by the **peer**, not just `writeAndFlush` calls.
+8. Run tests in authorized, quota-bounded environments—never flood production.
 
-### 17.2. Công thức đo
+### 17.2. Measurement Formulas
 
 ```text
 throughputBytesPerSec =
@@ -1043,64 +1043,64 @@ shaperQueueGrowth =
     queuedBytesAtEnd - queuedBytesAtStart
 ```
 
-Nếu 64 KiB/s per-Channel được cấu hình mà peer nhìn thấy burst ngắn cao hơn, chưa chắc handler sai: xem kỳ đo, kích thước buffer, maxTime, scheduling và lượng dữ liệu đã nằm trong queue/OS. Đánh giá trung bình theo nhiều giây cùng giới hạn memory, không chỉ một thời điểm.
+If 64 KiB/s per-Channel is configured yet the peer sees brief higher bursts, the handler is not necessarily broken: check measurement window, buffer size, `maxTime`, scheduling, and bytes already queued in Netty/OS. Average over multiple seconds alongside memory caps rather than a single instant.
 
-### 17.3. Ma trận tải
+### 17.3. Load Matrix
 
-| Kịch bản | Điều muốn kiểm tra |
+| Scenario | What to Verify |
 | --- | --- |
-| 1 Channel, payload nhỏ | Không overhead/latency quá mức |
-| 1 Channel, payload 64 KiB | Per-channel write cap tác động |
-| 10 Channels, nhỏ đều | Global cap xuất hiện |
-| 100 Channels, client nhanh/chậm lẫn nhau | Fairness, memory, queue growth |
-| Bật read-only limit | Inbound slowdown, business vẫn đúng |
-| Bật write-only limit | Outbound slowdown, pending bytes được cap |
-| Limit = 0 | Không shape chiều tương ứng |
-| Thay config runtime | Lịch cũ best effort, traffic mới gần limit mới |
-| Producer không tôn trọng isWritable | Queue có thể tăng, phải có hard cap |
-| Client đóng giữa delayed write | Futures fail/cleanup, không leak |
-| TLS và gzip | Counter đo tầng đã chọn, không nhầm wire bytes |
-| Max frame và tiny packets | Decoder/CPU/rate limiting không bị bỏ qua |
+| 1 Channel, tiny payloads | No excessive overhead/latency |
+| 1 Channel, 64 KiB payloads | Per-channel write cap engages |
+| 10 Channels, steady small payloads | Global cap engages |
+| 100 Channels, mix of fast/slow clients | Fairness, memory, queue growth |
+| Read-only limit enabled | Inbound slows down; business logic remains correct |
+| Write-only limit enabled | Outbound slows down; pending bytes stay capped |
+| Limit = 0 | Corresponding direction is unshaped |
+| Runtime config change | Old schedules best effort; new traffic tracks new limit |
+| Producer ignores `isWritable` | Queue can climb; hard cap must hold |
+| Client closes mid-delayed write | Futures fail/clean up; zero leaks |
+| TLS and gzip | Counter measures chosen layer, not confused with wire bytes |
+| Max frame and tiny packets | Decoder/CPU/rate limiting are not bypassed |
 
-### 17.4. Số đo phụ thuộc môi trường
+### 17.4. Measurements Depend on the Environment
 
-Linux native Epoll, Java NIO, TLS provider, OS TCP buffers, JVM GC, allocator và MTU có thể làm throughput/latency khác nhau. Không chọn một giá trị limit bằng mắt rồi coi “pass” chỉ từ một lần thử loopback. Nên có baseline trước/sau shaping và mục tiêu SLO rõ.
+Linux native Epoll, Java NIO, TLS providers, OS TCP buffers, JVM GC, allocators, and MTU all shift throughput and latency. Never eyeball a limit and call it “passing” from one loopback run. Establish before/after baselines and explicit SLO targets.
 
-## 18. Các tình huống bất thường phải xử lý
+## 18. Abnormal Scenarios to Handle
 
-### 18.1. Slow receiver
+### 18.1. Slow Receiver
 
-Client ngừng đọc trong khi server vẫn ghi. Traffic shaping có thể trì hoãn writes, còn kernel/TCP buffers cũng đầy. Nếu producer cứ tạo `ByteBuf` và `writeAndFlush`, memory áp lực tăng. Phải dừng ở **hard pending-byte cap**, kết hợp `isWritable`/channelWritabilityChanged và deadline. Khi vượt policy, đóng/dừng stream phù hợp, release data và không retry vô hạn.
+A client stops reading while the server keeps writing. Traffic shaping delays writes while kernel/TCP buffers also fill. If the producer keeps allocating `ByteBuf` and calling `writeAndFlush`, memory pressure climbs. Stop at a **hard pending-byte cap**, combining `isWritable()`/`channelWritabilityChanged` and deadlines. When exceeding policy, close/halt the stream, release data, and avoid infinite retries.
 
-### 18.2. Slow sender
+### 18.2. Slow Sender
 
-Client gửi byte đầu của length field rồi dừng lâu. Read shaping không ngăn slowloris/slow sender giữ connection; cần read timeout, max frame size, header/body deadline và connection cap. Nếu rate limit quá thấp, server có thể tạo ra slow-client behavior **do chính nó**; phải điều chỉnh timeout theo bandwidth tier.
+A client sends the first byte of a length field and stalls. Read shaping does not stop slowloris/slow senders from pinning connections; add read timeouts, max frame sizes, header/body deadlines, and connection caps. If rate limits are set too low, the server can create slow-client timeouts **on itself**; align timeouts with bandwidth tiers.
 
-### 18.3. Burst sau một khoảng idle
+### 18.3. Bursts After Idle Periods
 
-Sau khi nhàn rỗi, counter/độ chênh thời gian có thể khiến write đầu tiên dễ đi nhanh hơn các writes tiếp theo. Không tuyên bố traffic shaping có strict smoothing theo từng millisecond. Nếu hệ thống yêu cầu pace đều, chia chunk và quản lý production demand theo lịch/hard budgets.
+After idling, counter/time-delta math can let an initial write pass faster than subsequent writes. Never claim traffic shaping enforces strict per-millisecond smoothing. If steady pacing is mandatory, split chunks and drive production demand via schedules and hard budgets.
 
-### 18.4. Hàng đợi có hàng nghìn promises
+### 18.4. Queues Holding Thousands of Promises
 
-Mỗi pending write thường giữ message và future/listener metadata. Dù tổng payload bytes chưa quá lớn, hàng nghìn đối tượng nhỏ có thể tạo GC pressure. Giới hạn cả **pending message count** và **pending bytes**. Request-rate limiter vẫn cần thiết khi payload rất nhỏ.
+Each pending write typically holds a message plus future/listener metadata. Even when total payload bytes look modest, thousands of tiny objects create GC pressure. Cap both **pending message count** and **pending bytes**. Request-rate limiters remain essential when payloads are tiny.
 
-### 18.5. Executor bị shutdown trước handler
+### 18.5. Executor Shut Down Before the Handler
 
-Nếu scheduler bị shutdown trong khi shared global shaper còn hoạt động, periodic counters có thể không chạy; scheduled tasks hoặc cleanup behavior có thể không như dự kiến. Đóng Channels, release handler rồi shutdown scheduler mà ứng dụng sở hữu, và kiểm tra shutdown/timeout paths.
+If the scheduler shuts down while a shared global shaper is active, periodic counters stop updating and scheduled tasks/cleanup may behave unexpectedly. Close Channels, release the handler, then shut down your application-owned scheduler, and test shutdown/timeout paths.
 
-### 18.6. Hai Controllers cùng pause reads
+### 18.6. Two Controllers Pausing Reads Together
 
-Một traffic shaper có thể suspend reads trong khi business queue cũng yêu cầu `AUTO_READ=false`. Nếu business code bật `AUTO_READ=true` khi queue rỗng nhưng shaper vẫn cần dừng, có thể bypass quota hoặc tạo đọc không đúng nhịp. Thiết kế coordinator cho read reasons và test concurrency/ordering.
+A traffic shaper may suspend reads while a business queue also requests `AUTO_READ=false`. If business code flips `AUTO_READ=true` when its queue empties while the shaper still needs to pause, it can bypass quotas or cause erratic reads. Design a coordinator for pause reasons and test concurrency/ordering.
 
-### 18.7. HTTP/2 hoặc WebSocket multiplexing/streams
+### 18.7. HTTP/2 or WebSocket Multiplexing/Streams
 
-Một TLS/TCP connection có thể mang nhiều logical requests/streams. Per-Channel shaping giới hạn tổng bytes của parent Channel chứ không tạo fairness cho từng HTTP/2 stream. Với WebSocket, một user có thể mở nhiều Channels để cộng dồn per-channel limits. Cần per-principal/stream traffic policy riêng và hạn chế connection count.
+A single TLS/TCP connection can carry many logical requests/streams. Per-Channel shaping limits total parent Channel bytes rather than guaranteeing per-HTTP/2-stream fairness. With WebSockets, one user can open many Channels to multiply per-channel limits. Add per-principal/stream traffic policies and cap connection counts.
 
-## 19. Security và chống resource abuse
+## 19. Security and Resource Abuse Prevention
 
-Traffic shaping có thể trở thành nguồn DoS **nếu được bật mà thiếu giới hạn memory/deadline**: attacker gửi data không quan trọng, server xếp write lớn và giữ ByteBuf lâu hơn bình thường.
+Traffic shaping can become a DoS vector **if enabled without memory/deadline limits**: attackers trigger low-value writes, causing the server to queue large writes and retain `ByteBuf`s far longer than usual.
 
-### 19.1. Defense in depth
+### 19.1. Defense in Depth
 
 ```text
 Admission controls:
@@ -1123,166 +1123,166 @@ Deadlines and cancellation:
   close/release/hard timeout
 ```
 
-### 19.2. Read shaping không thay max decoded size
+### 19.2. Read Shaping Does Not Replace Max Decoded Size
 
-Dữ liệu nén trên wire có thể nhỏ nhưng giải nén ra rất lớn. Nếu shaper đếm compressed bytes, nó không ngăn JSON gzip bomb hoặc HTTP content decompression CPU pressure. Cần decoded body size cap, compression ratio/time budget và parser limits theo application.
+Compressed wire data may be tiny yet decompress hugely. If the shaper measures compressed bytes, it cannot stop JSON gzip bombs or HTTP decompression CPU exhaustion. Enforce decoded body size caps, compression ratio/time budgets, and parser limits at the application layer.
 
-### 19.3. Không dùng raw Channel ID/user input làm metrics label
+### 19.3. Never Use Raw Channel IDs or User Input as Metric Labels
 
-Một attacker có thể mở rất nhiều connections, khiến metric per-Channel label cardinality tăng vô hạn. Thu thập histograms/aggregates theo service, protocol, traffic tier/tenant class (low cardinality); tránh labels từng connection ID, IP, request ID hoặc raw URL. Đo message-size distribution và queue pressure nhưng không log payload hay credential nhạy cảm.
+An attacker opening many connections can explode per-Channel metric label cardinality indefinitely. Collect histograms/aggregates by service, protocol, and traffic tier/tenant class (low cardinality); avoid per-connection ID, IP, request ID, or raw URL labels. Measure message-size distributions and queue pressure without logging sensitive payloads or credentials.
 
-### 19.4. Fairness giữa user khác nhau
+### 19.4. Fairness Across Different Users
 
-Nếu user A mở 20 Channels còn user B có 1, mỗi Channel 64 KiB/s không đảm bảo fairness theo user. Có thể giới hạn connection count/user, quota theo user/tenant và policy priority. Không đưa lệnh đổi shared global cap trực tiếp cho client như một config message không được xác thực.
+If user A opens 20 Channels while user B has 1, 64 KiB/s per Channel does not enforce per-user fairness. Cap connection counts per user, set user/tenant quotas, and use priority policies. Never expose unauthenticated config messages letting clients adjust shared global caps.
 
-## 20. Metrics và observability
+## 20. Metrics and Observability
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `traffic_shaping_read_bytes_total` | Bytes được accounting inbound tại shaper |
-| `traffic_shaping_write_bytes_total` | Bytes được accounting outbound tại shaper |
-| `traffic_shaping_read_throughput_bytes_per_second` | Tốc độ đọc tại counter |
-| `traffic_shaping_write_throughput_bytes_per_second` | Tốc độ ghi tại counter |
-| `traffic_shaping_queued_bytes` | Bytes đang chờ trong shaper |
-| `traffic_shaping_writable_channels` | Số Channel writable |
-| `traffic_shaping_unwritable_duration_seconds` | Độ dài trạng thái pressure |
-| `app_pending_write_bytes` | Hard pending bytes do application quản lý |
-| `app_pending_messages` | Số queued business messages |
-| `netty_write_future_latency_seconds` | Thời gian write future pending |
+| `traffic_shaping_read_bytes_total` | Inbound bytes accounted at shaper |
+| `traffic_shaping_write_bytes_total` | Outbound bytes accounted at shaper |
+| `traffic_shaping_read_throughput_bytes_per_second` | Read rate from counter |
+| `traffic_shaping_write_throughput_bytes_per_second` | Write rate from counter |
+| `traffic_shaping_queued_bytes` | Bytes waiting inside shaper |
+| `traffic_shaping_writable_channels` | Writable Channel count |
+| `traffic_shaping_unwritable_duration_seconds` | Duration spent in pressure state |
+| `app_pending_write_bytes` | Application-managed hard pending bytes |
+| `app_pending_messages` | Queued business message count |
+| `netty_write_future_latency_seconds` | Pending duration of write futures |
 | `netty_direct_memory_bytes` | Direct memory/allocator pressure |
 | `eventloop_task_delay_seconds` | EventLoop lag |
-| `server_connections_active` | Số active Channels |
-| `requests_rejected_total{reason=...}` | Admission/limit rejects |
+| `server_connections_active` | Active Channel count |
+| `requests_rejected_total{reason=...}` | Admission/limit rejections |
 | `response_latency_seconds` | p95/p99 response latency |
-| `traffic_config_version` | Phiên bản policy được áp |
+| `traffic_config_version` | Applied policy version |
 
-Những tên metrics này là **đề xuất telemetry**, không phải API Netty tự tạo. `TrafficCounter` hỗ trợ `lastReadThroughput()`, `lastWriteThroughput()`, `cumulativeReadBytes()` và `cumulativeWrittenBytes()`; muốn có Prometheus/Micrometer metrics phải tự thu thập/publish.
+These metric names are **suggested telemetry**, not auto-exported by Netty. `TrafficCounter` exposes `lastReadThroughput()`, `lastWriteThroughput()`, `cumulativeReadBytes()`, and `cumulativeWrittenBytes()`; export to Prometheus/Micrometer yourself.
 
-### 20.1. Chỉ đạt bytes/s limit chưa chắc là khỏe
+### 20.1. Hitting the bytes/s Limit Does Not Mean Healthy
 
 ```text
 lastWriteThroughput ≈ configuredLimit
-queuesSize() tăng liên tục
-appPendingBytes tăng liên tục
-responseLatency p99 tăng
-→ traffic shaping đang phát huy hiệu lực,
-  nhưng producer/admission đang đẩy nhanh quá khả năng.
+queuesSize() climbing steadily
+appPendingBytes climbing steadily
+responseLatency p99 climbing
+→ traffic shaping is working,
+  but producer/admission is pushing faster than capacity.
 ```
 
-Một hệ thống tốt phải ổn định ở **cả** throughput, queue size, memory, latency, error rate và resource cleanup. Tự giảm bandwidth khi CPU/network overload không giải quyết tất cả các dạng quá tải.
+A healthy system stays stable across **all** of throughput, queue size, memory, latency, error rate, and resource cleanup. Lowering bandwidth limits during CPU/network overload does not solve every kind of overload.
 
-### 20.2. Thêm alert theo queue growth và unwritable time
+### 20.2. Alert on Queue Growth and Unwritable Duration
 
-Nếu queue grows trong nhiều intervals liên tiếp, nên cảnh báo hoặc kích hoạt admission control trước khi chạm hard cap. Một Channel unwritable lâu bất thường có thể là slow client/blocked network. Không đợi OOM mới biết producer thiếu backpressure.
+If queues grow over consecutive intervals, alert or trigger admission controls before breaching hard caps. An abnormally long unwritable Channel indicates a slow client or blocked network. Never wait for OOM to discover a producer lacks backpressure.
 
-### 20.3. Đo chênh lệch giữa counter và NIC
+### 20.3. Measuring the Gap Between Counter and NIC
 
-TrafficCounter tại một vị trí pipeline có thể không bao gồm TLS record overhead, retransmissions, TCP ACKs, Ethernet framing. Để quyết định giới hạn link thật, đối chiếu với kernel/socket metrics hoặc network monitoring. Không dùng `lastWriteThroughput()` như throughput card mạng tuyệt đối.
+A `TrafficCounter` at a pipeline position may exclude TLS record overhead, retransmissions, TCP ACKs, and Ethernet framing. To size physical link limits, compare against kernel/socket metrics or network monitoring. Never treat `lastWriteThroughput()` as exact NIC throughput.
 
-## 21. Tối ưu và cân bằng fairness
+## 21. Optimization and Fairness Balancing
 
-### 21.1. Độ lớn chunk
+### 21.1. Chunk Size
 
-- Quá nhỏ: callback/object/scheduler overhead và TCP overhead tăng.
-- Quá lớn: delay lớn, burst sau chờ, memory retention, latency tail tăng.
-- Hợp lý: chọn chunk phù hợp latency target và bytes/s; benchmark 4 KiB, 16 KiB, 64 KiB, 256 KiB trên workload đại diện.
+- Too small: callback/object/scheduler overhead and TCP overhead rise.
+- Too large: big delays, post-wait bursts, memory retention, higher tail latency.
+- Balanced: pick chunks suited to latency targets and bytes/s; benchmark 4 KiB, 16 KiB, 64 KiB, 256 KiB under representative workloads.
 
 ### 21.2. checkInterval
 
-Interval quá ngắn làm nhiều accounting updates; quá dài khiến samples thưa và traffic pacing kém mượt trong một số workload. Dùng một khoảng dương và đo hiệu quả trên release/transport thật; 1000 ms chỉ là baseline dễ quan sát.
+Intervals too short create frequent accounting updates; too long yields coarse samples and choppy pacing in some workloads. Pick a positive interval and measure on real releases/transports; 1000 ms is simply an easy-to-read baseline.
 
-### 21.3. Global cap và channel cap
+### 21.3. Global Cap vs. Channel Cap
 
-Nếu global cap quá thấp so với số active channels, nhiều client phải chờ lâu dù mỗi Channel chưa tới trần. Nếu per-channel cap quá cao, một client có thể chiếm phần lớn global budget. Chọn cả hai dựa trên concurrency/workload, không giả định thuật toán mang tính fairness tuyệt đối.
+If the global cap is too low relative to active channels, clients wait long even below individual ceilings. If per-channel caps are too high, one client can hog most of the global budget. Tune both from concurrency/workload measurements without assuming strict fairness.
 
-### 21.4. Không tối ưu chỉ theo tổng Mbps
+### 21.4. Do Not Optimize Solely for Aggregate Mbps
 
-Một dịch vụ RPC nhỏ/latency-sensitive thường không phù hợp nếu mọi frame bị xếp sau file download lớn. Cần traffic classes/priority hoặc tách Channels/endpoints, nhưng phải tránh stack nhiều shaping handlers trong cùng pipeline mà không hiểu ngữ nghĩa. Đo p95/p99 của các loại request khác nhau.
+Latency-sensitive small RPCs suffer if queued behind huge file downloads. Use traffic classes/priorities or separate Channels/endpoints, avoiding stacking multiple shaping handlers in one pipeline without clear semantics. Measure p95/p99 per request class.
 
-### 21.5. Tác động đến CPU và GC
+### 21.5. CPU and GC Impact
 
-Per-Channel shaping tạo counters/tasks/queue state cho mỗi Channel, global shaping tạo shared accounting. Khi số connections lớn, theo dõi scheduling overhead, heap/direct memory, GC pause, EventLoop lag. Đừng tăng concurrent connections vô hạn chỉ vì byte throughput đã được cap.
+Per-Channel shaping allocates counters/tasks/queue state per Channel; global shaping maintains shared accounting. At high connection counts, track scheduling overhead, heap/direct memory, GC pauses, and EventLoop lag. Never let concurrent connections grow unboundedly just because byte throughput is capped.
 
 
-## 22. Chẩn đoán lỗi thường gặp
+## 22. Troubleshooting Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| Limit đặt 64 KiB/s mà thấy 64 MiB/s | Nhầm đơn vị/handler không đo đúng ByteBuf | bytes/s, pipeline order, size accounting |
-| Giới hạn từng Channel có tác dụng nhưng tổng vượt rất cao | Chỉ dùng ChannelTrafficShapingHandler | Dùng Global/GlobalChannel shared |
-| “Global” không có tác dụng chung | Mỗi Channel tạo Global handler riêng | Một instance sharable cho mọi Channels |
-| Lỗi share handler hoặc state lẫn giữa clients | Reuse ChannelTrafficShapingHandler | New handler per Channel |
-| GlobalChannel xếp cùng ChannelTraffic | Nhiều lớp shaping tương tác | Một chiến lược mỗi pipeline |
-| Shaping không tác dụng với DTO | Handler thấy type chưa encode, size=-1 | Đặt sau outbound byte encoder |
-| TrafficCounter thấp hơn NIC | TLS/TCP overhead/retransmission | Xác định layer đo và OS metrics |
-| Counter cao nhưng client nhận ít | Write queue, kernel/socket hoặc disconnect | Peer throughput, queue, failed writes |
-| Tốc độ đo có burst ngắn | Chunk lớn/check interval/maxTime | Benchmark khoảng dài, chia chunk |
-| Latency p99 tăng sau bật shaping | Queueing/delay có chủ ý hoặc overload | Queue wait, response SLA, bandwidth tier |
-| OOM dù đã bật writeLimit | Producer vẫn write vô hạn | Hard quota + isWritable/resume |
-| Channel luôn unwritable | Queue lớn, shaper delay hoặc watermark | Outstanding writes, queueSize, futures |
-| Channel không đọc nữa | AUTO_READ pause bị giữ | Điều phối pause reasons/resume |
-| Client timeout dù server không lỗi | Bandwidth quá thấp so với deadline | Tính transfer time, điều chỉnh SLA |
-| ByteBuf leak sau client disconnect | Retain chưa release/cancel fail | Future cleanup, leak detector |
-| FileRegion rất lớn làm bursts | Granularity quá thô | Chunk streaming và size budget |
-| Traffic shaping bị bỏ qua bởi gzip/HTTP2 | Shape ở sai tầng | Pipeline order/codec composition |
-| 429/503 vẫn không ngăn flood | Chỉ cap bytes, không cap request rate | Per-principal request limiter |
-| Một user chiếm cả global cap bằng nhiều Channels | Per-Channel không phải per-user | Admission/identity quota |
-| Executor không dừng sau shutdown | Quên scheduler.shutdown() | Shared handler lifecycle |
-| Runtime đổi limit mà queue cũ vẫn chậm | Existing scheduled tasks best effort | Quan sát drain/độ trễ hiệu lực |
-| CPU tăng mạnh vì accounting | Interval quá thấp, quá nhiều channels | Profile scheduler/task overhead |
-| HTTP/2 stream khác bị chậm theo | Parent connection shaping, shared queue | Per-stream flow control/priority |
-| Slow client vẫn giữ connection mãi | Thiếu idle/deadline timeout | End-to-end timeout |
-| Test EmbeddedChannel PASS nhưng mạng thật FAIL | Không có TCP/TLS/kernel/peer | Integration tests, real timing |
+| Set 64 KiB/s limit yet observe 64 MiB/s | Unit mistake / handler not sizing `ByteBuf` | bytes/s, pipeline order, size accounting |
+| Per-Channel limit works yet server total soars | Used `ChannelTrafficShapingHandler` only | Switch to shared Global/GlobalChannel |
+| “Global” has no cross-channel effect | Created a new Global handler per Channel | Single sharable instance across Channels |
+| Handler share errors or cross-client state leaks | Reused `ChannelTrafficShapingHandler` | New handler per Channel |
+| Stacked GlobalChannel with ChannelTraffic | Multiple shaping layers interfering | One strategy per pipeline |
+| Shaping ignores DTOs | Handler sees unencoded type, size=-1 | Place after outbound byte encoder |
+| TrafficCounter lower than NIC | TLS/TCP overhead/retransmissions | Identify measurement layer and OS metrics |
+| High counter yet client receives little | Write queue, kernel/socket, or disconnect | Peer throughput, queues, failed writes |
+| Measured rate shows brief bursts | Large chunks/check interval/maxTime | Benchmark longer windows, chunk smaller |
+| P99 latency spikes after enabling shaping | Intentional queueing/delay or overload | Queue wait, response SLA, bandwidth tier |
+| OOM despite low writeLimit | Producer keeps writing unboundedly | Hard quota + `isWritable`/resume |
+| Channel permanently unwritable | Huge queue, shaper delay, or watermarks | Outstanding writes, `queueSize`, futures |
+| Channel stops reading | `AUTO_READ` pause stuck | Coordinate pause reasons/resume |
+| Client times out despite zero server errors | Bandwidth too low for deadline | Compute transfer time, adjust SLA |
+| ByteBuf leaks after client disconnects | Retained buffer unreleased / cancel failure | Future cleanup, leak detector |
+| Huge `FileRegion` causes bursts | Coarse granularity | Chunked streaming and size budget |
+| Shaping bypassed by gzip/HTTP2 | Shaped at wrong layer | Pipeline order / codec composition |
+| 429/503 fails to stop flood | Capped bytes only, not request rate | Per-principal request limiter |
+| One user eats global cap via many Channels | Per-Channel != per-user | Admission/identity quotas |
+| Executor keeps running after shutdown | Forgot `scheduler.shutdown()` | Shared handler lifecycle |
+| Changed limit at runtime yet old queue still slow | Existing scheduled tasks are best effort | Observe drain/effective delay |
+| CPU spikes due to accounting | Interval too short, too many channels | Profile scheduler/task overhead |
+| Other HTTP/2 streams lag together | Parent connection shaping, shared queue | Per-stream flow control/priority |
+| Slow clients hold connections forever | Missing idle/deadline timeout | End-to-end timeouts |
+| `EmbeddedChannel` tests PASS yet real network FAILS | Missing TCP/TLS/kernel/peer | Integration tests, real timing |
 
-### 22.1. Phân biệt ba nhóm nguyên nhân
+### 22.1. Grouping Root Causes into Three Buckets
 
 ```text
-Không shape được:
+Fails to shape:
   wrong handler scope, wrong pipeline position,
   msg size unknown, zero limit, wrong units
 
-Shape được nhưng hệ thống quá tải:
+Shapes yet system overloads:
   unbounded producer, queues, pending writes,
   missing admission/timeout, too many connections
 
-Shape được nhưng latency quá cao:
-  bandwidth quá thấp, chunk quá lớn,
+Shapes yet latency too high:
+  bandwidth too low, chunks too large,
   checkInterval/maxTime, fairness/queueing
 ```
 
-Đừng “sửa” throughput quá thấp bằng cách vô hiệu traffic shaping ngay lập tức nếu nguyên nhân là user quota bị cấu hình quá chặt. Ngược lại, đừng chỉ tăng `setMaxWriteSize` khi queue đã tràn vì producer không tôn trọng backpressure; đó là cách làm OOM đến muộn hơn.
+Do not “fix” low throughput by ripping out traffic shaping immediately if the real cause was an overly tight user quota. Conversely, never just bump `setMaxWriteSize` when queues overflow because producers ignore backpressure; that merely postpones OOM.
 
-## 23. Checklist trước khi triển khai production
+## 23. Pre-Production Checklist
 
-Bảng sau là mẫu review cần được điền bằng cấu hình thực và kết quả test.
+Use the table below as a review template filled with concrete config and test evidence.
 
-| Kiểm tra | PASS khi | Bằng chứng |
+| Check | PASS Criteria | Evidence |
 | --- | --- | --- |
-| Traffic scope | Biết rõ per Channel/global/per user | ADR/config |
-| Units | bytes/s và milliseconds được quy đổi đúng | Unit tests/config validation |
-| Handler instance | Per-channel tạo riêng, global shared | Pipeline inspection |
-| Pipeline order | Shaper nhìn thấy bytes ở layer mong muốn | ByteBuf tests |
-| TLS/compression | Counter layer được mô tả đúng | Integration metrics |
-| Memory hard cap | Có admission/reservation trước enqueue | Load/overload test |
-| Writability | Producers pause/resume đúng | channelWritabilityChanged test |
-| AUTO_READ | Không có controller bật đọc trái policy | Pause reason tests |
-| Read/Write limits | Hai chiều độc lập và có thể disable | Functional tests |
-| Chunk sizes | Không gây bursts/latency quá mức | Benchmark |
-| Global fairness | Nhiều connections không phá SLO | Multi-client test |
-| User fairness | Một user nhiều Channels không bypass | Per-user quota test |
-| Frame/body limit | Reject oversized input | Negative tests |
-| CPU | Không chặn EventLoop, accounting bounded | Profiling |
-| Scheduler lifecycle | release rồi shutdown executor đúng | Shutdown test |
-| ByteBuf ownership | Không leak/double-release | Leak detector/EmbeddedChannel |
-| Timeout | SLA phù hợp thời gian shaping | Latency tests |
-| Retries/cancellation | Không tạo retry storm/queue leak | Fault injection |
-| Observability | Đo queue, bytes/s, p99, memory, errors | Dashboard/alerts |
-| Rollback | Có feature flag và rollback plan | Canary drill |
+| Traffic scope | Clear per-Channel / global / per-user scope | ADR/config |
+| Units | bytes/s and milliseconds converted accurately | Unit tests / config validation |
+| Handler instances | Per-channel created fresh; global shared | Pipeline inspection |
+| Pipeline order | Shaper sees bytes at intended layer | ByteBuf tests |
+| TLS/compression | Counter layer accurately documented | Integration metrics |
+| Memory hard cap | Admission/reservation enforced before enqueue | Load/overload tests |
+| Writability | Producers pause/resume properly | `channelWritabilityChanged` test |
+| AUTO_READ | No controller re-enables reads against policy | Pause reason tests |
+| Read/Write limits | Both directions independent and disable-able | Functional tests |
+| Chunk sizes | Do not cause excessive bursts/latency | Benchmark |
+| Global fairness | Many connections do not break SLO | Multi-client test |
+| User fairness | One user with many Channels cannot bypass | Per-user quota test |
+| Frame/body limits | Reject oversized input | Negative tests |
+| CPU | Non-blocking EventLoop; bounded accounting | Profiling |
+| Scheduler lifecycle | `release` then `shutdown` executor properly | Shutdown test |
+| ByteBuf ownership | No leaks/double-releases | Leak detector / `EmbeddedChannel` |
+| Timeouts | SLA compatible with shaping duration | Latency tests |
+| Retries/cancellation | No retry storms/queue leaks | Fault injection |
+| Observability | Measure queues, bytes/s, p99, memory, errors | Dashboards/alerts |
+| Rollback | Feature flag and rollback plan ready | Canary drill |
 
-### 23.1. Mẫu cấu hình có thể review
+### 23.1. Reviewable Configuration Example
 
 ```yaml
-# VÍ DỤ TÀI LIỆU: không phải file cấu hình sẵn của Netty.
+# DOCUMENTATION EXAMPLE: not a built-in Netty config file.
 trafficShaping:
   mode: GLOBAL_CHANNEL
   writeGlobalBytesPerSecond: 524288
@@ -1302,106 +1302,106 @@ applicationLimits:
   requestDeadlineMillis: 30000
 ```
 
-Những tên YAML này là tên **ứng dụng tự định nghĩa**, không phải config key của Netty. Phải viết code đọc/validate và áp vào handler; không được giả định chỉ tạo file này là Netty đã bật shaping.
+These YAML keys are **application-defined names**, not Netty config keys. Write code to parse, validate, and apply them to handlers; never assume creating this file automatically enables Netty shaping.
 
-### 23.2. Rollout và rollback
+### 23.2. Rollout and Rollback
 
-1. Đo baseline trước khi bật: throughput, latency, queues, direct memory.
-2. Bật chỉ trên staging và một canary nhỏ.
-3. Kiểm tra một client, nhiều client, slow reader, disconnect giữa delayed write.
-4. Chú ý p99 latency và request deadline, không chỉ aggregate bytes/s.
-5. Đặt alert khi queue growth, writability pressure và write future delays kéo dài.
-6. Tăng dần traffic nếu không có regression về memory/CPU.
-7. Nếu cần rollback, đổi config theo policy; nhớ các scheduled writes cũ có thể còn delay, không xóa queue/buffers vô điều kiện.
-8. Khi tắt service, drain/close Channels rồi release shared handler và shutdown executor.
+1. Measure baseline before enabling: throughput, latency, queues, direct memory.
+2. Enable first in staging and a small canary.
+3. Verify single-client, multi-client, slow reader, and mid-delayed-write disconnect.
+4. Watch p99 latency and request deadlines, not just aggregate bytes/s.
+5. Alert on sustained queue growth, writability pressure, and write future delays.
+6. Ramp traffic gradually if memory/CPU show no regression.
+7. To roll back, update config per policy; remember previously scheduled writes still carry delays—never drop queues/buffers unconditionally.
+8. On service shutdown, drain/close Channels, then release shared handlers and shut down executors.
 
-## 24. Bài tập thực hành
+## 24. Hands-On Exercises
 
-**Bài 1 — Phân biệt cơ chế.** Cho bốn yêu cầu: 20 requests/s/user, 64 KiB/s/connection, 10 connections/user và 128 KiB pending output. Chọn đúng rate limiter, traffic shaping, admission và byte reservation cho từng yêu cầu.
+**Exercise 1 — Distinguishing Mechanisms.** Given four requirements: 20 requests/s/user, 64 KiB/s/connection, 10 connections/user, and 128 KiB pending output. Match each to rate limiter, traffic shaping, admission, or byte reservation.
 
-**Bài 2 — Chọn handler.** Một TCP server có 100 clients, mong tổng ≤ 1 MiB/s và từng client ≤ 128 KiB/s. Chọn một Netty traffic shaping handler thích hợp và giải thích tại sao không dùng một trăm global handlers.
+**Exercise 2 — Choosing a Handler.** A TCP server has 100 clients wanting total ≤ 1 MiB/s and each client ≤ 128 KiB/s. Choose the appropriate Netty traffic shaping handler and explain why you must not instantiate a hundred global handlers.
 
-**Bài 3 — Units.** Chuyển 10 Mbit/s sang bytes/s và MiB/s, làm rõ overhead TCP/TLS khiến NIC throughput không trùng Netty payload counter.
+**Exercise 3 — Units.** Convert 10 Mbit/s to bytes/s and MiB/s, explaining how TCP/TLS overhead makes NIC throughput differ from Netty payload counters.
 
-**Bài 4 — Zero limit.** Dùng `ChannelTrafficShapingHandler(writeLimit=0,readLimit=0)` và xác minh không có giới hạn tốc độ nhưng framing/echo vẫn đúng.
+**Exercise 4 — Zero Limit.** Use `ChannelTrafficShapingHandler(writeLimit=0, readLimit=0)` and verify there is no throttling while framing/echo still works.
 
-**Bài 5 — Pipeline order.** Vẽ inbound/outbound paths của `LengthFieldBasedFrameDecoder`, `LengthFieldPrepender` và shaper để đếm framed ByteBuf bytes. Giải thích vì sao outbound handler order ngược với inbound.
+**Exercise 5 — Pipeline Order.** Diagram inbound/outbound paths of `LengthFieldBasedFrameDecoder`, `LengthFieldPrepender`, and the shaper to count framed ByteBuf bytes. Explain why outbound handler order is the reverse of inbound.
 
-**Bài 6 — Netty server.** Chạy `ShapedFramedTcpServer`, thêm metrics `traffic.queuesSize()` và `lastWriteThroughput()`, quan sát khi client gửi tuần tự.
+**Exercise 6 — Netty Server.** Run `ShapedFramedTcpServer`, add `traffic.queuesSize()` and `lastWriteThroughput()` metrics, and observe while clients send sequentially.
 
-**Bài 7 — Multi-client.** Tạo 2, 10, 100 clients vào cùng server; so sánh per-channel throughput, total throughput, queue và latency.
+**Exercise 7 — Multi-Client.** Run 2, 10, and 100 clients against the server; compare per-channel throughput, total throughput, queues, and latency.
 
-**Bài 8 — Slow receiver.** Cho client đọc chậm hoặc tạm dừng đọc; xác nhận producer không vượt hard pending byte cap, write futures fail/cleanup khi Channel đóng.
+**Exercise 8 — Slow Receiver.** Have a client read slowly or pause reading; confirm the producer never breaches the hard pending byte cap and write futures fail/clean up on Channel close.
 
-**Bài 9 — TrafficCounter.** So sánh `lastWriteThroughput()` với byte thật peer nhận được; lý giải sai khác do TCP/TLS/framing và checkInterval.
+**Exercise 9 — TrafficCounter.** Compare `lastWriteThroughput()` against actual bytes received by the peer; explain discrepancies due to TCP/TLS/framing and `checkInterval`.
 
-**Bài 10 — Best effort config.** Trong khi có queued writes, thay `configure(...)` và `configureChannel(...)`. Quan sát thời gian hiệu lực và chứng minh scheduled writes cũ có thể giữ delay trước đó.
+**Exercise 10 — Best-Effort Config.** While writes are queued, call `configure(...)` and `configureChannel(...)`. Observe effective timing and prove previously scheduled writes can retain earlier delays.
 
-**Bài 11 — Buffer size.** So sánh shaping cho 1 KiB, 16 KiB, 256 KiB, 4 MiB message ở cùng byte/s. Đo burst, queue delay và p99.
+**Exercise 11 — Buffer Size.** Compare shaping for 1 KiB, 16 KiB, 256 KiB, and 4 MiB messages at the same bytes/s. Measure bursts, queue delays, and p99.
 
-**Bài 12 — ByteBuf ownership.** Thay `msg.retainedDuplicate()` bằng `msg` không retain trong `SimpleChannelInboundHandler`, dùng test/leak detector tìm lỗi, sau đó sửa đúng.
+**Exercise 12 — ByteBuf Ownership.** Replace `msg.retainedDuplicate()` with unretained `msg` inside `SimpleChannelInboundHandler`, catch the bug using tests/leak detector, then fix it.
 
-**Bài 13 — Overload policy.** Khi Channel unwritable, so sánh ba giải pháp: pause producer, trả lỗi/close, drop best-effort telemetry. Chỉ dùng giải pháp phù hợp semantics.
+**Exercise 13 — Overload Policy.** When Channel is unwritable, compare three responses: pause producer, return error/close, drop best-effort telemetry. Use only semantics-preserving approaches.
 
-**Bài 14 — AUTO_READ.** Viết một coordinator cho hai reasons: traffic shaping read suspension và application queue full. Bảo đảm không bật đọc khi một reason còn active.
+**Exercise 14 — AUTO_READ.** Write a coordinator for two reasons: traffic shaping read suspension and full application queue. Ensure reading never resumes while either reason remains active.
 
-**Bài 15 — HTTP/2.** Một connection có ba HTTP/2 streams với deadline khác nhau; mô tả vì sao parent channel bandwidth cap không bảo đảm fairness và cách thêm stream-level policy.
+**Exercise 15 — HTTP/2.** One connection carries three HTTP/2 streams with different deadlines; explain why parent-channel bandwidth caps cannot ensure fairness and how to add stream-level policies.
 
-**Bài 16 — WebSocket.** Một user mở nhiều connections và gửi message nhỏ liên tục. Chứng minh per-Channel bytes/s không đủ để chống message-rate flood.
+**Exercise 16 — WebSocket.** One user opens many connections sending tiny messages rapidly. Prove per-Channel bytes/s is insufficient against a message-rate flood.
 
-**Bài 17 — TLS và compression.** Đặt shaper trước/sau `SslHandler` trong lab; phân tích counter thấy dữ liệu nào và risk khi delay handshake. Thử response gzip và so sánh bytes sau nén.
+**Exercise 17 — TLS and Compression.** Place the shaper before/after `SslHandler` in a lab; analyze what data the counter sees and handshake-delay risks. Test gzip responses and compare compressed byte counts.
 
-**Bài 18 — Global across pods.** Có ba server instances mỗi instance 1 MiB/s global cap. Thiết kế quota server- hoặc gateway-wide khi yêu cầu tổng cluster chỉ 1 MiB/s.
+**Exercise 18 — Global Across Pods.** Three server instances each have a 1 MiB/s global cap. Design a server- or gateway-wide quota when the entire cluster total must stay at 1 MiB/s.
 
-**Bài 19 — Cleanup.** Đóng Channel giữa delayed write; xác nhận future completion, ByteBuf release, không còn task leak. Shutdown global handler và scheduler đúng thứ tự.
+**Exercise 19 — Cleanup.** Close a Channel mid-delayed-write; verify future completion, ByteBuf release, and zero task leaks. Shut down the global handler and scheduler in proper order.
 
-**Bài 20 — Dịch vụ có SLA.** Với response 2 MiB, per-Channel limit 64 KiB/s và deadline 10 giây, giải thích vì sao không thể đáp ứng SLA và đề xuất policy khác.
+**Exercise 20 — SLA Service.** With a 2 MiB response, 64 KiB/s per-Channel limit, and 10-second deadline, explain why the SLA is mathematically unreachable and propose an alternative policy.
 
-**Bài 21 — Security.** Thiết kế limits cho tiny-message flood, compressed body expansion, many-connections attack và slow client; chỉ ra shaping giải quyết được phần nào.
+**Exercise 21 — Security.** Design limits for tiny-message floods, compressed body expansion, many-connections attacks, and slow clients; identify which parts shaping solves.
 
-**Bài 22 — Dashboard.** Thu thập throughput, queues, pending bytes, active channels, unwritable duration, memory, p99 latency và rejects; định nghĩa cảnh báo queue growth trước OOM.
+**Exercise 22 — Dashboard.** Collect throughput, queues, pending bytes, active channels, unwritable duration, memory, p99 latency, and rejects; define queue-growth alerts before OOM.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-1. Traffic shaping khác backpressure ở điểm gì?
-2. `Channel.isWritable()` có phải hard bandwidth limiter không?
-3. `writeLimit` và `readLimit` đo theo bytes/s hay bits/s?
-4. `checkInterval` là chu kỳ thống kê hay sliding-window hard limit?
-5. `maxTime` có giống application request timeout không?
-6. `writeLimit=0` có nghĩa dừng hoàn toàn write không?
-7. Khi nào chọn `ChannelTrafficShapingHandler`?
-8. Vì sao một `ChannelTrafficShapingHandler` không được chia sẻ cho nhiều Channels?
-9. `GlobalTrafficShapingHandler` giới hạn một JVM hay toàn cluster?
-10. Khi nào nên dùng `GlobalChannelTrafficShapingHandler`?
-11. Vì sao không nên stack thêm per-Channel handler trong pipeline GlobalChannel?
-12. Vì sao shaper phải nhìn thấy `ByteBuf` thay vì POJO chưa encode?
-13. `ByteBufHolder` và `FileRegion` có được tính size không?
-14. LengthFieldPrepender đi trước hay sau shaper trên outbound để tính frame header bytes?
-15. Vì sao TCP payload bytes khác TLS on-wire bytes?
-16. `setMaxWriteSize` có ngăn application write thêm một cách cứng không?
-17. Vì sao một server vẫn OOM dù đã có writeLimit nhỏ?
-18. `channelWritabilityChanged` cần làm gì với streaming producer?
-19. Điều gì xảy ra nếu producer không resume khi Channel writable trở lại?
-20. Vì sao tắt/bật `AUTO_READ` cần phối hợp giữa nhiều controllers?
-21. Tại sao read shaping không thay frame/body size limit?
-22. Write future thành công có chứng minh peer xử lý message không?
-23. Vì sao phải retain inbound ByteBuf trước khi chuyển outbound qua async pipeline?
-24. Khi nào gọi `release()` trên global shaping handler?
-25. Handler `release()` có tự shutdown scheduler không?
-26. `TrafficCounter.lastWriteThroughput()` đo chính xác byte nào?
-27. Vì sao nên đo queued bytes, pending messages và memory cùng throughput?
-28. Tại sao hai client có cùng per-channel cap vẫn không chắc được công bằng?
-29. Một user có 20 Channels có thể vượt per-user quota như thế nào?
-30. EmbeddedChannel có thể chứng minh bandwidth đạt chính xác 64 KiB/s trên NIC không?
-31. Khi nào cần giữ error/reject thay vì tiếp tục delay dữ liệu?
-32. HTTP/2 stream flow control khác parent Channel shaping như thế nào?
-33. Đặt shaper trước TLS handshake có rủi ro gì?
-34. Với response 8 MiB và limit 64 KiB/s, timeout 5 giây có khả thi không?
-35. Những phép thử cleanup nào phải PASS trước khi production enable?
+1. How does traffic shaping differ from backpressure?
+2. Is `Channel.isWritable()` a hard bandwidth limiter?
+3. Are `writeLimit` and `readLimit` measured in bytes/s or bits/s?
+4. Is `checkInterval` an accounting period or a hard sliding-window limit?
+5. Is `maxTime` the same as an application request timeout?
+6. Does `writeLimit=0` stop all writes completely?
+7. When do you choose `ChannelTrafficShapingHandler`?
+8. Why must a single `ChannelTrafficShapingHandler` never be shared across Channels?
+9. Does `GlobalTrafficShapingHandler` cap one JVM or the whole cluster?
+10. When should you use `GlobalChannelTrafficShapingHandler`?
+11. Why avoid stacking another per-Channel handler in a GlobalChannel pipeline?
+12. Why must the shaper see `ByteBuf` instead of an unencoded POJO?
+13. Are `ByteBufHolder` and `FileRegion` size-accounted?
+14. Does `LengthFieldPrepender` sit before or after the shaper on outbound to count frame header bytes?
+15. Why do TCP payload bytes differ from TLS on-wire bytes?
+16. Does `setMaxWriteSize` strictly prevent the application from writing more?
+17. Why can a server still OOM despite a small `writeLimit`?
+18. What should `channelWritabilityChanged` do for a streaming producer?
+19. What happens if a producer forgets to resume when the Channel turns writable again?
+20. Why must toggling `AUTO_READ` be coordinated across controllers?
+21. Why doesn't read shaping replace frame/body size limits?
+22. Does a successful write future prove the peer processed the message?
+23. Why retain an inbound `ByteBuf` before forwarding outbound via an async pipeline?
+24. When do you call `release()` on a global shaping handler?
+25. Does handler `release()` shut down the scheduler automatically?
+26. Which exact bytes does `TrafficCounter.lastWriteThroughput()` measure?
+27. Why measure queued bytes, pending messages, and memory alongside throughput?
+28. Why might two clients with identical per-channel caps still not experience equal fairness?
+29. How can a user with 20 Channels bypass a per-user quota?
+30. Can `EmbeddedChannel` prove bandwidth hits exactly 64 KiB/s on the NIC?
+31. When should you return errors/reject instead of delaying data further?
+32. How does HTTP/2 stream flow control differ from parent Channel shaping?
+33. What risks arise from placing a shaper before the TLS handshake?
+34. With an 8 MiB response and 64 KiB/s limit, is a 5-second timeout feasible?
+35. Which cleanup tests must PASS before enabling in production?
 
-**Kết luận:** Các thành phần `ChannelTrafficShapingHandler`, `GlobalTrafficShapingHandler` và `GlobalChannelTrafficShapingHandler` cho phép Netty điều tiết **tốc độ byte đọc/ghi** ở scope connection hoặc global. Chọn handler và pipeline đúng, dùng đơn vị bytes/s, dự trù delay/burst và kiểm tra `TrafficCounter`. Quan trọng hơn, hãy phối hợp **hard application pending-byte budget**, `isWritable()`, read pause/resume, request/message rate limiting, concurrency caps, timeout và ByteBuf ownership. Một hệ thống chỉ đạt throughput limit nhưng queue/memory/latency tăng vô hạn vẫn là một hệ thống quá tải. Kiểm thử bằng `EmbeddedChannel` để xác minh wiring/timers/ownership, rồi dùng TCP/TLS integration tests và benchmark thực tế để đánh giá hiệu quả cuối cùng.
+**Conclusion:** `ChannelTrafficShapingHandler`, `GlobalTrafficShapingHandler`, and `GlobalChannelTrafficShapingHandler` enable Netty to throttle **byte read/write rates** at connection or global scope. Pick the right handler and pipeline placement, use bytes/s units, budget for delays/bursts, and monitor `TrafficCounter`. More importantly, combine **hard application pending-byte budgets**, `isWritable()`, read pause/resume, request/message rate limiting, concurrency caps, timeouts, and `ByteBuf` ownership. A system that obeys its throughput limit while queues, memory, and latency grow unboundedly is still overloaded. Test wiring, timers, and ownership with `EmbeddedChannel`, then validate with real TCP/TLS integration tests and benchmarks.
 
-## Tài liệu tham khảo
+## References
 
 - [Netty 4.x — User Guide](https://netty.io/wiki/user-guide-for-4.x.html)
 - [Netty 4.1 API — Traffic shaping package](https://netty.io/4.1/api/io/netty/handler/traffic/package-summary.html)

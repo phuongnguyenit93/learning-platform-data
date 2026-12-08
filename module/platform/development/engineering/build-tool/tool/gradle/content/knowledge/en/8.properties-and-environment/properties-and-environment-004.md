@@ -1,10 +1,10 @@
-# Đọc giá trị bằng providers.gradleProperty và providers.environmentVariable
+# Reading Values with `providers.gradleProperty` and `providers.environmentVariable`
 
-## 1. Bài toán: cùng một build, nhiều môi trường
+## 1. Problem: One Build, Multiple Environments
 
-Một dự án Gradle thường cần cấu hình khác nhau giữa máy lập trình viên và CI: tên môi trường, tên artifact, mức log, đường dẫn SDK, địa chỉ dịch vụ kiểm thử hoặc thông tin xác thực. Những giá trị này không nên bị viết cố định trong `build.gradle(.kts)`.
+A Gradle project often needs different configuration between a developer's machine and CI: environment names, artifact names, log levels, SDK paths, test service endpoints, or authentication credentials. These values should not be hardcoded inside `build.gradle(.kts)`.
 
-Ví dụ, máy cá nhân muốn chạy task với `audience=developers` và `APP_CHANNEL=local`, còn CI truyền `audience=ci-team` và `APP_CHANNEL=ci`. Gradle cung cấp **Provider API** để mô tả nguồn giá trị, trì hoãn việc đọc và nối giá trị đó với cấu hình task:
+For example, a local machine might run a task with `audience=developers` and `APP_CHANNEL=local`, while CI passes `audience=ci-team` and `APP_CHANNEL=ci`. Gradle provides the **Provider API** to describe value sources, defer reading, and wire those values into task configuration:
 
 ~~~kotlin
 // build.gradle.kts
@@ -12,33 +12,33 @@ val audience = providers.gradleProperty("audience").orElse("developers")
 val channel = providers.environmentVariable("APP_CHANNEL").orElse("local")
 ~~~
 
-Hai biến trên có kiểu `Provider<String>`. Chúng **không phải** hai chuỗi `String` đọc sẵn ngay khi khai báo.
+Both variables above have type `Provider<String>`. They are **not** two `String` values eagerly read at declaration time.
 
-Hãy ghi nhớ sự khác biệt nền tảng:
+Keep this fundamental difference in mind:
 
-- `providers.gradleProperty("audience")` tìm **Gradle project property** tên `audience` từ các nguồn build-level mà Gradle hỗ trợ, ví dụ tham số `-Paudience=...` hoặc `gradle.properties`.
-- `providers.environmentVariable("APP_CHANNEL")` tìm **biến môi trường của tiến trình Gradle** tên `APP_CHANNEL`. Nó không tự đọc file `.env`.
-- Cả hai trả về một `Provider<String>`, giúp nối dữ liệu với task/property khác. Khi chưa có nguồn, provider **không có giá trị**; đối tượng Provider vẫn tồn tại.
-- `orElse("...")` tạo provider có giá trị dự phòng khi nguồn không tồn tại; còn chuỗi rỗng thường vẫn là một giá trị **đang tồn tại**.
+- `providers.gradleProperty("audience")` looks up the **Gradle project property** named `audience` from build-level sources supported by Gradle, such as `-Paudience=...` or `gradle.properties`.
+- `providers.environmentVariable("APP_CHANNEL")` looks up an **environment variable of the Gradle process** named `APP_CHANNEL`. It does not automatically read `.env` files.
+- Both return a `Provider<String>`, enabling data wiring to other tasks/properties. When no source exists, the provider **has no value**; the Provider object itself still exists.
+- `orElse("...")` creates a provider with a fallback value when the source is absent; by contrast, an empty string is still treated as a **present** value.
 
-Bài học tập trung vào cách đọc hai nguồn trên, biến đổi và chuyển giá trị vào task đúng cách, cùng những lỗi thường xảy ra với configuration cache, CI và thông tin nhạy cảm.
+This lesson focuses on reading those two sources, transforming and passing values into tasks properly, and avoiding common pitfalls with the configuration cache, CI, and sensitive information.
 
-## 2. Phân biệt bốn khái niệm dễ nhầm
+## 2. Distinguishing Four Easily Confused Concepts
 
-| Khái niệm | Ví dụ | Dùng cách nào? |
+| Concept | Example | Which Approach to Use? |
 | --- | --- | --- |
-| Gradle project property | `-Paudience=team`, dòng `audience=team` trong `gradle.properties` | `providers.gradleProperty("audience")` |
-| OS environment variable | `APP_CHANNEL=ci` được truyền từ shell/CI | `providers.environmentVariable("APP_CHANNEL")` |
+| Gradle project property | `-Paudience=team`, `audience=team` line in `gradle.properties` | `providers.gradleProperty("audience")` |
+| OS environment variable | `APP_CHANNEL=ci` passed from shell/CI | `providers.environmentVariable("APP_CHANNEL")` |
 | JVM system property | `-Ddemo.mode=preview` | `providers.systemProperty("demo.mode")` |
-| Extra property gắn vào Project | `extra["customLabel"] = "x"` | API `extra`/`findProperty` khi thực sự cần, **không** coi là nguồn của `providers.gradleProperty` |
+| Extra property attached to Project | `extra["customLabel"] = "x"` | `extra`/`findProperty` APIs when genuinely needed; **do not** treat as a `providers.gradleProperty` source |
 
-**Quan hệ đặt tên không tạo phép chuyển đổi tự động.** Nếu đặt `APP_CHANNEL=ci` trong shell, `providers.gradleProperty("APP_CHANNEL")` không đọc được biến đó chỉ vì trùng tên. Nếu đặt `audience=team` trong `gradle.properties`, `providers.environmentVariable("audience")` không đọc được dòng đó.
+**Naming similarity creates no automatic conversion.** If you set `APP_CHANNEL=ci` in the shell, `providers.gradleProperty("APP_CHANNEL")` cannot read it simply because the names match. If you put `audience=team` in `gradle.properties`, `providers.environmentVariable("audience")` cannot read that line.
 
-Có một **quy ước chuyển riêng**: biến môi trường có tiền tố `ORG_GRADLE_PROJECT_` có thể cung cấp **Gradle project property** tương ứng. Ví dụ `ORG_GRADLE_PROJECT_audience=team` giúp `providers.gradleProperty("audience")` tìm được `team`. Đây là tính năng dành riêng cho project properties; không có nghĩa mọi biến môi trường đều tự động trở thành project property.
+There is one **dedicated conversion convention**: an environment variable prefixed with `ORG_GRADLE_PROJECT_` can supply the corresponding **Gradle project property**. For example, `ORG_GRADLE_PROJECT_audience=team` lets `providers.gradleProperty("audience")` resolve `team`. This feature is specific to project properties; it does not mean every environment variable automatically becomes a project property.
 
-Ngoài hai hàm chính của bài, `providers.systemProperty("demo.mode")` hữu ích khi muốn đọc một JVM system property. Đừng dùng `System.getenv(...)` để đọc JVM system property hoặc `System.getProperty(...)` để đọc OS environment variable: chúng là hai namespace khác nhau.
+Besides this lesson's two primary functions, `providers.systemProperty("demo.mode")` is useful when reading a JVM system property. Do not use `System.getenv(...)` to read a JVM system property or `System.getProperty(...)` to read an OS environment variable: they are two distinct namespaces.
 
-## 3. Cú pháp căn bản trong Groovy DSL và Kotlin DSL
+## 3. Basic Syntax in Groovy DSL and Kotlin DSL
 
 ### 3.1. Kotlin DSL (`build.gradle.kts`)
 
@@ -50,22 +50,22 @@ val targetWithFallback = targetProvider.orElse("dev")
 val regionWithFallback = regionProvider.orElse("local")
 ~~~
 
-`val` khai báo tham chiếu Kotlin; không nhất thiết lấy giá trị thật. `providers` là `ProviderFactory` của Gradle trong ngữ cảnh build script.
+`val` declares a Kotlin reference; it does not necessarily fetch the actual value. `providers` is Gradle's `ProviderFactory` in the build script context.
 
-Bảng kiểu:
+Type reference table:
 
-| Biểu thức | Kiểu và ý nghĩa |
+| Expression | Type and Meaning |
 | --- | --- |
-| `providers.gradleProperty("target")` | `Provider<String>`; có thể không có giá trị |
-| `providers.environmentVariable("APP_REGION")` | `Provider<String>`; có thể không có giá trị |
-| `provider.orElse("dev")` | `Provider<String>` mới, có giá trị dự phòng |
-| `provider.get()` | `String` nếu có giá trị; ném lỗi nếu không có |
-| `provider.orNull` | `String?`; bằng `null` nếu không có giá trị |
-| `provider.isPresent` | `Boolean` cho biết provider có giá trị khi được truy vấn |
-| `provider.getOrElse("dev")` | `String` đã được giải quyết tại thời điểm gọi |
-| `provider.map { ... }` | Provider mới chứa giá trị được biến đổi lười khi nguồn tồn tại |
+| `providers.gradleProperty("target")` | `Provider<String>`; may have no value |
+| `providers.environmentVariable("APP_REGION")` | `Provider<String>`; may have no value |
+| `provider.orElse("dev")` | New `Provider<String>` with a fallback value |
+| `provider.get()` | `String` if present; throws an error if absent |
+| `provider.orNull` | `String?`; evaluates to `null` if absent |
+| `provider.isPresent` | `Boolean` indicating whether the provider has a value when queried |
+| `provider.getOrElse("dev")` | `String` resolved at the moment of invocation |
+| `provider.map { ... }` | New Provider holding a lazily transformed value when the source exists |
 
-Ở Kotlin DSL, muốn giữ tính lười thì **giữ đối tượng Provider** hoặc nối nó tới `Property<T>` của Gradle. Gọi `get()`/`orNull`/`getOrElse(...)` là đọc giá trị ngay tại vị trí gọi; đặt các lời gọi ấy ở top-level của script sẽ yêu cầu dữ liệu trong configuration.
+In Kotlin DSL, to preserve laziness, **hold onto the Provider object** or wire it to a Gradle `Property<T>`. Calling `get()`/`orNull`/`getOrElse(...)` reads the value immediately at the call site; placing such calls at the script's top level demands the data during configuration.
 
 ### 3.2. Groovy DSL (`build.gradle`)
 
@@ -77,11 +77,11 @@ def targetWithFallback = targetProvider.orElse('dev')
 def regionWithFallback = regionProvider.orElse('local')
 ~~~
 
-Hai DSL dùng cùng Provider API. Groovy dùng `def`, cho phép chuỗi nháy đơn; Kotlin dùng `val` và chuỗi nháy đôi. Tên `gradleProperty`, `environmentVariable`, `orElse` và ý nghĩa đều nhất quán.
+Both DSLs share the same Provider API. Groovy uses `def` and allows single-quoted strings; Kotlin uses `val` and double-quoted strings. The names `gradleProperty`, `environmentVariable`, `orElse`, and their semantics are consistent.
 
-### 3.3. Ví dụ hiển thị thông tin có sẵn
+### 3.3. Example Displaying Available Information
 
-**Đoạn minh họa** sau có thể đặt vào một `build.gradle.kts` hợp lệ:
+The following **illustrative snippet** can be placed into a valid `build.gradle.kts`:
 
 ~~~kotlin
 val mode = providers.gradleProperty("buildMode").orElse("development")
@@ -93,14 +93,14 @@ tasks.register("printBuildMode") {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 gradle --quiet printBuildMode
 gradle -PbuildMode=production --quiet printBuildMode
 ~~~
 
-Giả sử không có `buildMode` từ nguồn nào khác, stdout hai lần chạy lần lượt là:
+Assuming no `buildMode` exists from any other source, the stdout of the two runs is, respectively:
 
 ~~~text
 mode=development
@@ -110,30 +110,30 @@ mode=development
 mode=production
 ~~~
 
-Ví dụ dùng `get()` trong action để người học thấy thời điểm dữ liệu được yêu cầu; với task dùng lâu dài và Configuration Cache, **cách chặt chẽ hơn là nối Provider vào thuộc tính `@Input Property<String>` của task**, như ví dụ hoàn chỉnh ở mục 8. Không sử dụng `println` tương tự để lộ token hoặc mật khẩu.
+The example calls `get()` inside the task action so learners can see when the data is requested; for long-lived tasks and Configuration Cache compatibility, **the stricter pattern is wiring the Provider into an `@Input Property<String>` on the task**, as shown in the full example in Section 8. Never use `println` like this to expose tokens or passwords.
 
-## 4. `providers.gradleProperty` đọc giá trị từ đâu?
+## 4. Where Does `providers.gradleProperty` Read Values From?
 
-### 4.1. Các nguồn được Gradle tìm kiếm
+### 4.1. Sources Searched by Gradle
 
-Theo Gradle ProviderFactory API, `providers.gradleProperty("key")` giải quyết một **build-level Gradle project property** từ các nguồn theo mức ưu tiên:
+According to the Gradle `ProviderFactory` API, `providers.gradleProperty("key")` resolves a **build-level Gradle project property** from sources in precedence order:
 
-| Ưu tiên | Nguồn | Ví dụ |
+| Precedence | Source | Example |
 | --- | --- | --- |
-| 1 — cao nhất | CLI project property | `gradle -Ptarget=cli build` |
-| 2 | JVM system property với tiền tố `org.gradle.project.` | `gradle -Dorg.gradle.project.target=jvm build` |
-| 3 | Environment variable với tiền tố `ORG_GRADLE_PROJECT_` | `ORG_GRADLE_PROJECT_target=env` |
-| 4 | `gradle.properties` trong Gradle User Home | `~/.gradle/gradle.properties` |
-| 5 | `gradle.properties` ở build root | `<root>/gradle.properties` |
-| 6 | `gradle.properties` trong Gradle installation | Tệp cấu hình phân phối Gradle |
+| 1 — highest | CLI project property | `gradle -Ptarget=cli build` |
+| 2 | JVM system property with prefix `org.gradle.project.` | `gradle -Dorg.gradle.project.target=jvm build` |
+| 3 | Environment variable with prefix `ORG_GRADLE_PROJECT_` | `ORG_GRADLE_PROJECT_target=env` |
+| 4 | `gradle.properties` in Gradle User Home | `~/.gradle/gradle.properties` |
+| 5 | `gradle.properties` at the build root | `<root>/gradle.properties` |
+| 6 | `gradle.properties` in the Gradle installation | Gradle distribution configuration file |
 
-**Dòng có ưu tiên cao hơn thắng** khi cùng một key tồn tại từ nhiều nguồn. Ví dụ file root chứa `target=root`, nhưng CLI truyền `-Ptarget=cli`, thì provider trả về `cli`.
+**A higher-precedence row wins** when the same key exists from multiple sources. For example, if the root file contains `target=root`, while the CLI passes `-Ptarget=cli`, the provider returns `cli`.
 
-Lưu ý: `GRADLE_USER_HOME` có thể được cấu hình sang thư mục khác; `~/.gradle` chỉ là vị trí mặc định thường gặp. Nguồn và thứ tự là quy tắc của **`providers.gradleProperty`**; không suy luận rằng mọi API truy cập Project property đều tra cứu cùng bộ nguồn.
+Note: `GRADLE_USER_HOME` can be configured to another directory; `~/.gradle` is simply the common default location. These sources and ordering are the rules of **`providers.gradleProperty`**; do not assume every Project property access API searches the exact same set of sources.
 
-### 4.2. Khai báo trong gradle.properties
+### 4.2. Declaring in `gradle.properties`
 
-Ví dụ tại build root:
+Example at build root:
 
 ~~~properties
 # gradle.properties
@@ -142,7 +142,7 @@ releaseChannel=preview
 maxWorkersForDemo=4
 ~~~
 
-Đọc trong `build.gradle.kts`:
+Reading in `build.gradle.kts`:
 
 ~~~kotlin
 val target = providers.gradleProperty("target")
@@ -152,19 +152,19 @@ val workerCount = providers.gradleProperty("maxWorkersForDemo")
     .orElse(2)
 ~~~
 
-Tệp `gradle.properties` lưu **chuỗi văn bản**. Vì vậy `providers.gradleProperty("maxWorkersForDemo")` trả về `Provider<String>`; muốn dùng như số nguyên thì phải chuyển kiểu bằng `map { it.toInt() }`, có kiểm tra lỗi nếu người dùng nhập sai.
+`gradle.properties` stores **text strings**. Thus `providers.gradleProperty("maxWorkersForDemo")` returns `Provider<String>`; to use it as an integer you must convert types via `map { it.toInt() }`, adding error checking if users may enter invalid input.
 
-Giá trị trong ví dụ `gradle.properties` là dữ liệu minh họa, không phải các cài đặt mặc định toàn hệ thống. Chỉ những key Gradle nhận diện làm thuộc tính đặc biệt (ví dụ `org.gradle.jvmargs`) mới có tác động đặc thù; một key tùy ý như `target` không tự đổi tính năng build trừ khi build logic sử dụng.
+The values in the `gradle.properties` example are illustrative data, not global system defaults. Only keys recognized by Gradle as special properties (such as `org.gradle.jvmargs`) have built-in effects; an arbitrary key like `target` does not alter build behavior unless build logic uses it.
 
-### 4.3. Truyền từ CLI với -P
+### 4.3. Passing from the CLI with `-P`
 
 ~~~bash
 gradle -Ptarget=backend printBuildMode
 ~~~
 
-`-Pkey=value` là cú pháp truyền **project property**. Với ví dụ trên, nếu task đọc key `buildMode` thì tham số `-Ptarget` sẽ **không** ảnh hưởng; tên key phải khớp.
+`-Pkey=value` is the syntax to pass a **project property**. In the command above, if the task reads the key `buildMode`, then `-Ptarget` will **not** affect it; key names must match.
 
-Lệnh đúng cho task ở mục 3.3 là:
+The right command for the task in Section 3.3 is:
 
 ~~~bash
 gradle -PbuildMode=backend --quiet printBuildMode
@@ -176,57 +176,57 @@ Stdout:
 mode=backend
 ~~~
 
-Nhiều project properties có thể được truyền bằng nhiều tham số `-P`:
+Multiple project properties can be passed using multiple `-P` flags:
 
 ~~~bash
 gradle -PbuildMode=release -Ptarget=backend tasks
 ~~~
 
-CLI `-P` được dùng nhiều trong CI để đưa vào các giá trị thông thường có mức ưu tiên rõ. Với bí mật, cân nhắc môi trường bí mật của CI hoặc Gradle credentials API để tránh lộ giá trị trong lịch sử shell, command-line/process listings và log.
+CLI `-P` is widely used in CI to pass ordinary values with clear precedence. For secrets, consider CI secret environments or Gradle's credentials API to avoid exposing values in shell history, command-line/process listings, and logs.
 
-### 4.4. Gradle property qua biến môi trường có tiền tố
+### 4.4. Gradle Properties via Prefixed Environment Variables
 
-Trên bash:
+In bash:
 
 ~~~bash
 export ORG_GRADLE_PROJECT_target=ci
 gradle --quiet printTarget
 ~~~
 
-Lệnh `printTarget` ở trên chỉ là **một task giả định** đọc `providers.gradleProperty("target")`; nó không tự tồn tại trong Gradle. Bạn có thể chạy task `showConfig` hoàn chỉnh ở mục 8 để thử cơ chế này.
+`printTarget` above is just **a hypothetical task** reading `providers.gradleProperty("target")`; it does not exist by default in Gradle. You can run the complete `showConfig` task in Section 8 to test this mechanism.
 
-Nếu có cả `ORG_GRADLE_PROJECT_target=ci` và `-Ptarget=cli`, `gradleProperty("target")` sẽ dùng `cli` vì tham số `-P` có ưu tiên cao hơn.
+If both `ORG_GRADLE_PROJECT_target=ci` and `-Ptarget=cli` are present, `gradleProperty("target")` uses `cli` because the `-P` flag has higher precedence.
 
-**Cẩn thận với tên và chữ hoa:** `ORG_GRADLE_PROJECT_target` có hậu tố `target`; không tùy tiện viết thành `ORG_GRADLE_PROJECT_TARGET` nếu build đọc tên `target` và môi trường/Gradle phân biệt key. Tên biến môi trường có thể bị hệ điều hành xử lý khác nhau về chữ hoa/chữ thường, nên giữ đúng tên được ghi trong cấu hình.
+**Watch out for names and casing:** `ORG_GRADLE_PROJECT_target` has the suffix `target`; do not casually change it to `ORG_GRADLE_PROJECT_TARGET` if the build reads `target` and the OS/Gradle treats keys as case-sensitive. Environment variable names may be handled differently with respect to case by different operating systems, so preserve the exact name documented in the configuration.
 
-### 4.5. Không phải mọi Project property đều là Gradle build-level property
+### 4.5. Not Every Project Property Is a Build-Level Gradle Property
 
-`providers.gradleProperty("key")` **không** bao gồm các extra properties tự gán bằng `extra["key"] = ...` và các giá trị động gắn vào từng đối tượng `Project`. API này cũng không tìm `gradle.properties` nằm tùy ý bên trong các thư mục subproject. Nó đọc các nguồn **cấp build** được Gradle định nghĩa.
+`providers.gradleProperty("key")` **does not** include extra properties manually assigned with `extra["key"] = ...` or dynamic values attached to individual `Project` objects. This API also does not search arbitrary `gradle.properties` files inside subproject directories. It reads the **build-level** sources defined by Gradle.
 
-Nếu một build cũ dùng `project.findProperty("key")` hoặc `project.property("key")`, đừng mặc định rằng thay máy móc bằng `providers.gradleProperty("key")` vẫn bao phủ mọi nguồn. Đối chiếu xem key hiện đến từ CLI/file Gradle hay từ plugin/extra property bên trong một project.
+If an older build uses `project.findProperty("key")` or `project.property("key")`, do not assume mechanically replacing it with `providers.gradleProperty("key")` covers every source. Verify whether the key currently comes from CLI/Gradle files or from a plugin/extra property inside a project.
 
-## 5. `providers.environmentVariable` đọc môi trường nào?
+## 5. Which Environment Does `providers.environmentVariable` Read?
 
-### 5.1. Biến môi trường của tiến trình Gradle
+### 5.1. Environment Variables of the Gradle Process
 
 ~~~kotlin
 val channel = providers.environmentVariable("APP_CHANNEL").orElse("local")
 ~~~
 
-Hàm tìm biến tên **APP_CHANNEL** trong môi trường của tiến trình đang thực thi Gradle, ví dụ các biến được terminal hoặc CI runner truyền vào khi khởi chạy build.
+This function looks up the variable named **APP_CHANNEL** in the environment of the process executing Gradle, such as variables passed by a terminal or CI runner when launching the build.
 
-Nó **không** tìm một dòng `APP_CHANNEL=...` trong `gradle.properties`, và Gradle **không mặc định** tải file `.env` của ứng dụng. Muốn dùng `.env`, phải có cơ chế nạp cụ thể bên ngoài Gradle hoặc plugin được cấu hình rõ, nhưng thường không cần làm vậy khi CI đã cung cấp biến môi trường trực tiếp.
+It **does not** look for an `APP_CHANNEL=...` line in `gradle.properties`, and Gradle **does not load** application `.env` files by default. To use `.env`, there must be an explicit external loader or a specifically configured plugin, though this is usually unnecessary when CI already provides environment variables directly.
 
-### 5.2. Truyền giá trị từ các shell
+### 5.2. Passing Values from Shells
 
-**macOS/Linux (bash hoặc shell tương tự):**
+**macOS/Linux (bash or similar shells):**
 
 ~~~bash
 export APP_CHANNEL=ci
 ./gradlew --quiet showConfig
 ~~~
 
-Hoặc truyền trong đúng một lệnh:
+Or pass it for a single command only:
 
 ~~~bash
 APP_CHANNEL=ci ./gradlew --quiet showConfig
@@ -246,82 +246,82 @@ set APP_CHANNEL=ci
 gradlew.bat --quiet showConfig
 ~~~
 
-Các lệnh giả định project có Gradle Wrapper và task `showConfig` từ ví dụ hoàn chỉnh ở mục 8. Nếu chưa tạo Wrapper, dùng `gradle` đã cài tương thích. Lệnh đặt biến môi trường trong shell có thể ảnh hưởng tới các lệnh chạy sau trong cùng phiên làm việc; hãy xóa hoặc thay đổi khi chuyển môi trường.
+These commands assume the project has a Gradle Wrapper and the `showConfig` task from the complete example in Section 8. If you have not generated a Wrapper yet, use a compatible installed `gradle` command. Commands that set environment variables in a shell can affect subsequent commands in the same session; unset or update them when switching environments.
 
-### 5.3. Điều gì xảy ra khi biến chưa tồn tại?
+### 5.3. What Happens When the Variable Does Not Exist?
 
 ~~~kotlin
 val raw = providers.environmentVariable("APP_CHANNEL")
 val safe = raw.orElse("local")
 ~~~
 
-Nếu không có `APP_CHANNEL`:
+If `APP_CHANNEL` is absent:
 
-- `raw.isPresent` là `false` khi truy vấn;
-- `raw.orNull` là `null`;
-- `raw.get()` phát sinh lỗi thiếu giá trị;
-- `safe.get()` trả về `local`.
+- `raw.isPresent` is `false` when queried;
+- `raw.orNull` is `null`;
+- `raw.get()` throws a missing-value error;
+- `safe.get()` returns `local`.
 
-Nếu `APP_CHANNEL` **được định nghĩa nhưng rỗng**, provider thường trả về chuỗi rỗng `""`; `orElse("local")` không thay thế chuỗi rỗng vì đó vẫn là một giá trị được cung cấp. Để coi giá trị trắng/rỗng là không hợp lệ hoặc cần dự phòng, hãy chuẩn hóa ở bước `map` (mục 7).
+If `APP_CHANNEL` **is defined but empty**, the provider normally returns the empty string `""`; `orElse("local")` does not replace an empty string because a value was still provided. To treat blank/empty values as invalid or fall back on them, normalize in a `map` step (Section 7).
 
-### 5.4. Giá trị môi trường trong Gradle và ứng dụng Java
+### 5.4. Environment Values in Gradle vs. the Java Application
 
-Environment variable mà tiến trình Gradle nhận được thường cũng nằm trong môi trường được truyền cho process con nếu không bị thay đổi, nhưng không nên nhầm việc **đọc biến trong build script** với **cấu hình đầu vào riêng cho ứng dụng đang chạy**.
+Environment variables received by the Gradle process are typically also present in the environment passed to child processes unless altered, yet you should not confuse **reading a variable in a build script** with **dedicated runtime input configuration for the running application**.
 
-Đặc biệt, `-PappMode=demo` chỉ đặt Gradle project property; nó **không tự tạo** biến môi trường `APP_MODE` hoặc JVM system property `appMode` bên trong ứng dụng Java. Muốn truyền một giá trị có chủ ý sang JavaExec/test process, hãy cấu hình task của process đó với API thích hợp như `environment(...)`/`systemProperty(...)` và cân nhắc thời điểm đọc provider.
+In particular, `-PappMode=demo` only sets a Gradle project property; it **does not automatically create** an `APP_MODE` environment variable or an `appMode` JVM system property inside the Java application. To intentionally pass a value into a `JavaExec`/test process, configure that process's task with appropriate APIs such as `environment(...)`/`systemProperty(...)` and consider when the provider is read.
 
-## 6. Provider là một mô tả giá trị, không chỉ là một String
+## 6. A Provider Is a Value Description, Not Just a String
 
-Provider API hỗ trợ lập trình khai báo, cấu hình lười và việc Gradle theo dõi nguồn đầu vào.
+The Provider API supports declarative programming, lazy configuration, and Gradle's input tracking.
 
-### 6.1. Không có giá trị, giá trị rỗng và giá trị mặc định
+### 6.1. Missing Values, Empty Values, and Default Values
 
 ~~~kotlin
 val optionalLabel = providers.gradleProperty("artifactLabel")
 
-// Chỉ đọc khi thật sự cần một chuỗi:
+// Read only when a concrete string is genuinely needed:
 val fallbackNow: String = optionalLabel.getOrElse("sample")
 
-// Giữ dạng provider cho task:
+// Keep as a Provider for a task:
 val fallbackLater: Provider<String> = optionalLabel.orElse("sample")
 ~~~
 
-Trong `build.gradle.kts`, Gradle có thể cung cấp kiểu `Provider` qua implicit imports; nếu muốn tường minh:
+In `build.gradle.kts`, Gradle makes the `Provider` type available via implicit imports; if you want it explicit:
 
 ~~~kotlin
 import org.gradle.api.provider.Provider
 ~~~
 
-Phân biệt:
+Distinctions:
 
-- `get()`: yêu cầu giá trị hiện tại; lỗi nếu không có.
-- `orNull`: trả về nullable value khi được gọi.
-- `isPresent`: cho biết trạng thái hiện tại khi được gọi, không thay thế việc kiểm tra hợp lệ nghiệp vụ.
-- `getOrElse(default)`: trả về **giá trị cụ thể ngay tại chỗ**.
-- `orElse(default)`: trả về **Provider mới**, thường phù hợp hơn để nối vào task property.
+- `get()`: demands the current value; fails if missing.
+- `orNull`: returns a nullable value when called.
+- `isPresent`: reports current presence when called; does not replace business validation.
+- `getOrElse(default)`: returns a **concrete value on the spot**.
+- `orElse(default)`: returns a **new Provider**, usually better suited for wiring into task properties.
 
-Đọc `get()` trong phần top-level của script có thể khiến một giá trị môi trường trở thành **configuration input**. Đây không phải lỗi cú pháp nhưng có thể khiến configuration cache phải đánh giá lại cấu hình khi giá trị đổi. Nếu task mới là nơi dùng giá trị, truyền Provider vào task property và để Gradle đọc khi task chạy thường tốt hơn.
+Calling `get()` at the script's top level can make an environment value a **configuration input**. That is not a syntax error, yet it can force the configuration cache to re-evaluate configuration whenever the value changes. If a task is the consumer, wiring the Provider into a task property and letting Gradle read it when the task executes is usually better.
 
-### 6.2. Thực hành: so sánh missing và empty
+### 6.2. Practice: Comparing Missing and Empty
 
-Giả sử:
+Suppose:
 
 ~~~kotlin
 val label = providers.gradleProperty("label").orElse("default-label")
 ~~~
 
-| Cách gọi | `label.get()` | Tại sao |
+| Invocation | `label.get()` | Why |
 | --- | --- | --- |
-| Không có thuộc tính `label` ở bất cứ nguồn nào | `default-label` | Giá trị dự phòng được dùng khi missing |
-| `-Plabel=blue` | `blue` | Giá trị được cung cấp |
-| `-Plabel=` | Chuỗi rỗng | Thuộc tính có mặt nhưng rỗng |
-| `gradle.properties` chứa `label=green`, CLI `-Plabel=blue` | `blue` | CLI ưu tiên cao hơn file |
+| No `label` property in any source | `default-label` | Fallback value is used when missing |
+| `-Plabel=blue` | `blue` | Provided value |
+| `-Plabel=` | Empty string | Property is present, though empty |
+| `gradle.properties` has `label=green`, CLI `-Plabel=blue` | `blue` | CLI has higher precedence than the file |
 
-Nếu cần từ chối giá trị trống hoặc có ký tự không hợp lệ, đừng chỉ dựa vào `orElse`.
+If you need to reject empty values or invalid characters, do not rely on `orElse` alone.
 
-### 6.3. Chuyển đổi kiểu dữ liệu
+### 6.3. Type Conversion
 
-Gradle property và environment variable đều cung cấp **chuỗi**. Ví dụ đọc cờ boolean:
+Gradle properties and environment variables both supply **strings**. Example reading a boolean flag:
 
 ~~~kotlin
 val enabled = providers.gradleProperty("featureEnabled")
@@ -329,26 +329,26 @@ val enabled = providers.gradleProperty("featureEnabled")
     .orElse(false)
 ~~~
 
-`enabled` là một `Provider<Boolean>`. Nếu chuỗi là `"true"` hoặc `"TRUE"` thì kết quả là `true`; `"false"` hoặc giá trị bất kỳ khác thành `false`. Nếu cần từ chối typo như `"tru"`, hãy viết validation chặt chẽ thay vì âm thầm biến nó thành false.
+`enabled` is a `Provider<Boolean>`. If the string is `"true"` or `"TRUE"`, the result is `true`; `"false"` or any other value becomes `false`. If you want to reject typos like `"tru"`, write strict validation instead of silently turning them into `false`.
 
-Một cách kiểm tra số nguyên:
+An integer validation approach:
 
 ~~~kotlin
 val retryCount = providers.gradleProperty("retryCount")
     .map { raw ->
         val parsed = raw.toIntOrNull()
-            ?: error("retryCount phải là số nguyên: '$raw'")
+            ?: error("retryCount must be an integer: '$raw'")
         require(parsed in 0..10) {
-            "retryCount phải nằm trong khoảng 0..10"
+            "retryCount must be in 0..10"
         }
         parsed
     }
     .orElse(3)
 ~~~
 
-Provider này chỉ ném lỗi khi giá trị được yêu cầu và đầu vào không hợp lệ. Ví dụ trên là **đoạn khai báo** đặt trong `build.gradle.kts`, không phải chương trình độc lập. Khi nối provider vào typed task input, việc kiểm tra chỉ phát sinh khi Gradle cần giá trị.
+This Provider throws an error only when the value is requested and the input is invalid. The snippet above is a **declarative fragment** for `build.gradle.kts`, not a standalone program. When wired into a typed task input, validation runs only when Gradle needs the value.
 
-### 6.4. Tách trách nhiệm: biến đổi dữ liệu ở Provider, công việc ở task
+### 6.4. Separating Responsibilities: Transform Data in Providers, Do Work in Tasks
 
 ~~~kotlin
 val audience = providers.gradleProperty("audience")
@@ -360,13 +360,13 @@ val channel = providers.environmentVariable("APP_CHANNEL")
     .orElse("local")
 ~~~
 
-`map { ... }` tạo **derived provider**. Nếu source không có giá trị, mapper không được gọi; `orElse` cung cấp dự phòng. Nếu source là chuỗi rỗng hoặc toàn dấu cách, cách viết ở trên chuẩn hóa `audience` thành `developers`. Với `channel`, nếu bạn muốn chuỗi trống cũng thành `local`, cần thêm `ifEmpty { "local" }` sau `trim()`.
+`map { ... }` creates a **derived provider**. If the source has no value, the mapper is not invoked; `orElse` provides the fallback. If the source is empty or whitespace-only, the snippet above normalizes `audience` to `developers`. For `channel`, if you want an empty string to also become `local`, add `.ifEmpty { "local" }` after `trim()`.
 
-Không gọi `.get()` ở giữa một chuỗi biến đổi chỉ để nhận `String` rồi tạo Provider khác. Cách đó dễ làm mất lợi ích của cấu hình lười.
+Do not call `.get()` in the middle of a transformation chain just to get a `String` and construct another Provider. Doing so easily defeats the benefits of lazy configuration.
 
-## 7. Biến đổi Provider: map, flatMap, orElse và chọn nguồn
+## 7. Transforming Providers: `map`, `flatMap`, `orElse`, and Source Selection
 
-### 7.1. `map`: đổi giá trị mà chưa cần đọc ngay
+### 7.1. `map`: Transform Without Reading Immediately
 
 ~~~kotlin
 val releaseName = providers.gradleProperty("releaseName")
@@ -374,11 +374,11 @@ val releaseName = providers.gradleProperty("releaseName")
     .orElse("SNAPSHOT")
 ~~~
 
-Nếu truyền `-PreleaseName=beta`, provider cho `BETA`; nếu thiếu key thì dùng `SNAPSHOT`.
+If `-PreleaseName=beta` is passed, the provider yields `BETA`; if the key is missing, it uses `SNAPSHOT`.
 
-### 7.2. `flatMap`: đầu ra là một Provider khác
+### 7.2. `flatMap`: Output Is Another Provider
 
-`map` phù hợp khi lambda trả về giá trị thông thường. `flatMap` phù hợp khi lambda trả về **một Provider**, tránh tạo `Provider<Provider<T>>`:
+`map` fits when the lambda returns an ordinary value. `flatMap` fits when the lambda returns **another Provider**, avoiding a nested `Provider<Provider<T>>`:
 
 ~~~kotlin
 val source = providers.gradleProperty("channelSource")
@@ -389,19 +389,19 @@ val selectedChannel = source.flatMap { envName ->
 }.orElse("local")
 ~~~
 
-Ví dụ:
+Example:
 
-- Không có `channelSource`: Gradle tìm biến `APP_CHANNEL`.
-- `-PchannelSource=ALT_CHANNEL`: Gradle tìm biến `ALT_CHANNEL`.
-- Nếu biến môi trường được chọn không tồn tại: dùng `local`.
+- Without `channelSource`: Gradle looks up `APP_CHANNEL`.
+- With `-PchannelSource=ALT_CHANNEL`: Gradle looks up `ALT_CHANNEL`.
+- If the chosen environment variable does not exist: `local` is used.
 
-Cú pháp này là **một đoạn minh họa** sử dụng trong project build script; nó không tự tạo task. API `ProviderFactory.environmentVariable` còn có overload nhận một `Provider<String>` làm tên biến, nên cũng có thể dùng `providers.environmentVariable(source)` khi phù hợp.
+This syntax is an **illustrative snippet** for a project build script; it does not create a task on its own. `ProviderFactory.environmentVariable` also has an overload accepting a `Provider<String>` as the variable name, so `providers.environmentVariable(source)` can also be used when appropriate.
 
-Nên giữ logic chọn nguồn dễ hiểu. Đừng dùng việc dò toàn bộ biến môi trường khi chỉ cần một hoặc vài tên cụ thể.
+Keep source-selection logic easy to follow. Do not scan all environment variables when only one or a few specific names are needed.
 
-### 7.3. `orElse` lấy nguồn dự phòng, không thay thế chuỗi rỗng
+### 7.3. `orElse` Picks a Fallback Source, Not Empty-String Replacement
 
-Ví dụ chọn từ hai nguồn theo thứ tự bạn tự định nghĩa:
+Example picking between two sources in an order you define:
 
 ~~~kotlin
 val publishChannel = providers.gradleProperty("publishChannel")
@@ -409,33 +409,33 @@ val publishChannel = providers.gradleProperty("publishChannel")
     .orElse("local")
 ~~~
 
-Cách hiểu: nếu có Gradle property `publishChannel` thì lấy nó; nếu không, xem biến môi trường `PUBLISH_CHANNEL`; nếu cả hai đều thiếu, lấy `local`. Đây là **thứ tự do chính script định nghĩa**, độc lập với thứ tự nguồn nội bộ của `gradleProperty`.
+Reading this: if the Gradle property `publishChannel` exists, take it; otherwise, check the `PUBLISH_CHANNEL` environment variable; if both are missing, take `local`. This is an **order defined by your script**, independent of `gradleProperty`'s internal source precedence.
 
-Nếu `-PpublishChannel=` (rỗng), provider có giá trị rỗng và các nguồn dự phòng phía sau sẽ không được chọn. Hãy chuẩn hóa hoặc validate nếu yêu cầu input không rỗng.
+If `-PpublishChannel=` (empty) is passed, the provider has an empty value and subsequent fallback sources will not be chosen. Normalize or validate if non-empty input is required.
 
-### 7.4. Tham chiếu vào Property<T> của task
+### 7.4. Wiring into a Task's `Property<T>`
 
-Các kiểu Gradle phổ biến gồm:
+Common Gradle types include:
 
-- `Property<String>`: giá trị String có thể được cung cấp trực tiếp hoặc từ `Provider<String>`.
-- `Property<Int>` / `Property<Boolean>`: giá trị đã chuyển kiểu.
-- `RegularFileProperty` và `DirectoryProperty`: vị trí file/thư mục theo Provider API.
-- `ListProperty<T>`, `MapProperty<K,V>`: collections do Gradle quản lý.
+- `Property<String>`: a String value supplied directly or from a `Provider<String>`.
+- `Property<Int>` / `Property<Boolean>`: typed values.
+- `RegularFileProperty` and `DirectoryProperty`: file/directory locations managed by the Provider API.
+- `ListProperty<T>`, `MapProperty<K,V>`: Gradle-managed collections.
 
-Ví dụ hình thức:
+Formal example:
 
 ~~~kotlin
-// Trong block cấu hình một task có thuộc tính "channel":
+// Inside the configuration block of a task that has a "channel" property:
 channel.set(providers.environmentVariable("APP_CHANNEL").orElse("local"))
 ~~~
 
-Dòng `channel.set(...)` chỉ hợp lệ nếu `channel` thực sự là `Property<String>` trong receiver tương ứng. Không thể đặt tự do một dòng này ở top-level rồi mong Gradle tự hiểu đó là thuộc tính của task nào.
+The line `channel.set(...)` is valid only if `channel` is actually a `Property<String>` on the corresponding receiver. You cannot place this line freely at the top level and expect Gradle to guess which task's property it belongs to.
 
-## 8. Dự án hoàn chỉnh chạy được: Gradle Kotlin DSL + Java 17
+## 8. Complete Runnable Project: Gradle Kotlin DSL + Java 17
 
-Thí nghiệm này là bài tập chính. Nó dùng **JDK 17** và Gradle tương thích; không cần plugin ngoài hay dependency repository để in giá trị. Trong dự án thực tế, ưu tiên Gradle Wrapper đã được lưu trong repository.
+This experiment is the main exercise. It uses **JDK 17** and a compatible Gradle version; no external plugins or dependency repositories are required to print the values. In real projects, prefer the Gradle Wrapper committed to the repository.
 
-### 8.1. Cấu trúc thư mục
+### 8.1. Directory Structure
 
 ~~~text
 provider-lab/
@@ -448,13 +448,13 @@ provider-lab/
                 └── Main.java
 ~~~
 
-### 8.2. Tệp settings.gradle.kts
+### 8.2. `settings.gradle.kts`
 
 ~~~kotlin
 rootProject.name = "provider-lab"
 ~~~
 
-### 8.3. Tệp build.gradle.kts
+### 8.3. `build.gradle.kts`
 
 ~~~kotlin
 import org.gradle.api.DefaultTask
@@ -476,7 +476,7 @@ application {
     mainClass.set("demo.Main")
 }
 
-// Lớp task có input rõ ràng. Không truy cập Project trong @TaskAction.
+// Task class with explicit inputs. Does not access Project inside @TaskAction.
 abstract class ShowConfigTask : DefaultTask() {
     @get:Input
     abstract val audience: Property<String>
@@ -491,7 +491,7 @@ abstract class ShowConfigTask : DefaultTask() {
     }
 }
 
-// Hai Provider giữ giá trị ở dạng lười.
+// Two Providers holding values lazily.
 val audienceSource = providers.gradleProperty("audience")
     .map { it.trim().ifEmpty { "developers" } }
     .orElse("developers")
@@ -502,22 +502,22 @@ val channelSource = providers.environmentVariable("APP_CHANNEL")
 
 tasks.register<ShowConfigTask>("showConfig") {
     group = "learning"
-    description = "Đọc Gradle property và environment variable"
+    description = "Read Gradle property and environment variable"
     audience.set(audienceSource)
     channel.set(channelSource)
 }
 ~~~
 
-**Giải thích quan trọng:**
+**Important explanations:**
 
-1. `providers.gradleProperty("audience")` giữ nguồn build-level property dạng `Provider<String>`. Mặc định `developers`.
-2. `providers.environmentVariable("APP_CHANNEL")` giữ nguồn từ OS environment. Mặc định `local`.
-3. `map { ... }` xử lý trường hợp chuỗi trống/toàn dấu cách để bài học không lẫn missing với empty.
-4. `ShowConfigTask` khai báo hai input bằng `@get:Input` và `Property<String>`. Gradle biết giá trị nào ảnh hưởng đến task.
-5. Trong block `tasks.register<ShowConfigTask>`, `set(provider)` nối nguồn đầu vào, **không lấy chuỗi tại thời điểm cấu hình**.
-6. Trong `@TaskAction`, gọi `get()` để dùng giá trị mà Gradle đã chuẩn bị. Đây là cách giữ giá trị gắn với task execution và phù hợp hơn với Configuration Cache so với việc gọi `System.getenv(...)` ở top-level rồi nhét chuỗi đã đọc sẵn vào task.
+1. `providers.gradleProperty("audience")` holds the build-level property source as a `Provider<String>`. Defaults to `developers`.
+2. `providers.environmentVariable("APP_CHANNEL")` holds the OS environment source. Defaults to `local`.
+3. `map { ... }` handles empty/whitespace-only strings so the lesson does not confuse missing with empty.
+4. `ShowConfigTask` declares two inputs via `@get:Input` and `Property<String>`. Gradle knows which values affect the task.
+5. In the `tasks.register<ShowConfigTask>` block, `set(provider)` wires the input source **without fetching the string at configuration time**.
+6. Inside `@TaskAction`, `get()` is called to use the values Gradle prepared. This keeps value resolution tied to task execution and works better with the Configuration Cache than calling `System.getenv(...)` at the top level and embedding the pre-read string into the task.
 
-### 8.4. Tệp Java 17
+### 8.4. Java 17 File
 
 `src/main/java/demo/Main.java`:
 
@@ -534,47 +534,47 @@ public final class Main {
 }
 ~~~
 
-Java class này độc lập, có thể biên dịch và chạy bằng JDK 17. Nó không phụ thuộc vào Gradle property; mục đích là minh họa cùng một build sử dụng Kotlin DSL để điều khiển task và ứng dụng Java bình thường.
+This Java class is standalone and can be compiled and run with JDK 17. It does not depend on Gradle properties; its purpose is to show the same build using Kotlin DSL to control both custom tasks and a normal Java application.
 
-### 8.5. Trường hợp A: không truyền property và biến môi trường
+### 8.5. Case A: No Property or Environment Variable Passed
 
-Đứng trong thư mục `provider-lab`, **giả sử không có** `audience` trong các nguồn Gradle project property và không có `APP_CHANNEL` trong môi trường:
+From inside `provider-lab`, **assuming** `audience` is not present in any Gradle project property source and `APP_CHANNEL` is not in the environment:
 
 ~~~bash
 gradle --quiet showConfig
 ~~~
 
-Stdout do task tạo ra chính xác:
+Exact stdout produced by the task:
 
 ~~~text
 Audience=developers
 Channel=local
 ~~~
 
-Vì hai source đều thiếu, Gradle dùng giá trị `orElse`.
+Because both sources are absent, Gradle uses the `orElse` values.
 
-### 8.6. Trường hợp B: truyền cả hai nguồn trên macOS/Linux
+### 8.6. Case B: Passing Both Sources on macOS/Linux
 
 ~~~bash
 APP_CHANNEL=ci gradle -Paudience=backend --quiet showConfig
 ~~~
 
-Stdout do task tạo ra:
+Stdout produced by the task:
 
 ~~~text
 Audience=backend
 Channel=ci
 ~~~
 
-Nếu dùng Gradle Wrapper, thay `gradle` bằng `./gradlew`:
+If using Gradle Wrapper, replace `gradle` with `./gradlew`:
 
 ~~~bash
 APP_CHANNEL=ci ./gradlew -Paudience=backend --quiet showConfig
 ~~~
 
-Khi dùng bash, cách gán biến trước lệnh chỉ tác động đến **lần chạy đó**, không phải sửa nội dung tệp `gradle.properties`.
+In bash, assigning a variable before the command affects **only that invocation**, without modifying `gradle.properties`.
 
-### 8.7. Trường hợp C: chạy trên Windows
+### 8.7. Case C: Running on Windows
 
 PowerShell:
 
@@ -590,24 +590,24 @@ set APP_CHANNEL=ci
 gradlew.bat -Paudience=backend --quiet showConfig
 ~~~
 
-Stdout task trong cả hai trường hợp là:
+Task stdout in both cases is:
 
 ~~~text
 Audience=backend
 Channel=ci
 ~~~
 
-Nếu không có Wrapper, thay `gradlew.bat` bằng lệnh `gradle` đã được cài. Nếu môi trường có sẵn `audience` từ nguồn ưu tiên cao hơn hoặc `APP_CHANNEL` khác, hãy kiểm tra và xác định nguồn giá trị trước khi suy luận stdout.
+If there is no Wrapper, replace `gradlew.bat` with the installed `gradle` command. If the environment already has `audience` from a higher-precedence source or another `APP_CHANNEL`, inspect and identify the value's source before predicting stdout.
 
-### 8.8. Trường hợp D: cung cấp property qua gradle.properties
+### 8.8. Case D: Providing a Property via `gradle.properties`
 
-Tạo thêm file `provider-lab/gradle.properties` với nội dung:
+Create `provider-lab/gradle.properties` with the contents:
 
 ~~~properties
 audience=course
 ~~~
 
-Khi không có nguồn `audience` ưu tiên cao hơn và biến `APP_CHANNEL` không tồn tại:
+When there is no higher-precedence `audience` source and `APP_CHANNEL` does not exist:
 
 ~~~bash
 gradle --quiet showConfig
@@ -620,23 +620,23 @@ Audience=course
 Channel=local
 ~~~
 
-Nếu tiếp tục chạy `gradle -Paudience=backend --quiet showConfig` thì `Audience=backend` vì CLI override file.
+If you then run `gradle -Paudience=backend --quiet showConfig`, `Audience=backend` appears because the CLI overrides the file.
 
-### 8.9. Trường hợp E: Java app chạy độc lập với cấu hình task
+### 8.9. Case E: Java App Runs Independently of Task Configuration
 
 ~~~bash
 gradle --quiet run
 ~~~
 
-Stdout của **chương trình Java**:
+Stdout of the **Java program**:
 
 ~~~text
 Java 17 application is ready
 ~~~
 
-Lệnh `run` do Application plugin cung cấp. Nó không tự thực thi `showConfig`, vì ví dụ **không** khai báo dependency giữa hai task. Dòng `-Paudience` không tự biến thành Java `System.getProperty("audience")` hoặc giá trị `APP_CHANNEL` trong chương trình.
+The `run` command is provided by the `application` plugin. It does not execute `showConfig`, because the example **does not** declare a dependency between the two tasks. Passing `-Paudience` does not automatically become Java's `System.getProperty("audience")` or an `APP_CHANNEL` value inside the program.
 
-Nếu muốn kiểm tra riêng mã Java mà không dùng Gradle:
+To test the Java code alone without Gradle:
 
 ~~~bash
 javac -d out src/main/java/demo/Main.java
@@ -649,11 +649,11 @@ Stdout:
 Java 17 application is ready
 ~~~
 
-Hai lệnh `javac`/`java` chỉ kiểm tra phần Java, không kiểm tra cú pháp Gradle Kotlin DSL.
+The `javac`/`java` commands only verify the Java part, not the Gradle Kotlin DSL syntax.
 
-### 8.10. Vì sao ví dụ dùng custom task type?
+### 8.10. Why Does the Example Use a Custom Task Type?
 
-Task giản lược sau có thể minh họa cách đọc, nhưng không phải mẫu tốt nhất cho công việc lâu dài:
+The simplified task below illustrates how to read a value, though it is not the best pattern for long-term maintenance:
 
 ~~~kotlin
 val source = providers.environmentVariable("APP_CHANNEL").orElse("local")
@@ -665,108 +665,108 @@ tasks.register("quickPrint") {
 }
 ~~~
 
-Đây chỉ là **đoạn thay thế để giải thích**, không cần thêm vào dự án hoàn chỉnh. Nó không khai báo giá trị môi trường như một task input rõ ràng. Với task cần tái sử dụng, cache và Configuration Cache, nên thiết kế custom task type có `@Input Property<String>` như `ShowConfigTask`, rồi nối Provider ở bước cấu hình.
+This is only an **alternative explanatory snippet**, not needed in the complete project. It does not declare the environment value as an explicit task input. For reusable tasks, caching, and the Configuration Cache, design a custom task type with `@Input Property<String>` like `ShowConfigTask`, and wire the Provider during configuration.
 
-## 9. Khi nào giá trị thật được đọc? Vai trò của configuration cache
+## 9. When Is the Real Value Read? Role of the Configuration Cache
 
-### 9.1. Trì hoãn đọc thay vì ép lấy ở configuration
+### 9.1. Deferring Reads Instead of Forcing Them During Configuration
 
-So sánh:
+Compare:
 
 ~~~kotlin
-// Eager: yêu cầu giá trị ngay khi script được đánh giá.
+// Eager: demands the value immediately when the script is evaluated.
 val channelNow = providers.environmentVariable("APP_CHANNEL").orElse("local").get()
 
-// Lazy: giữ Provider để cấu hình task.
+// Lazy: keeps the Provider to configure a task.
 val channelLater = providers.environmentVariable("APP_CHANNEL").orElse("local")
 ~~~
 
-Nếu `channelNow` được đánh giá ở configuration, biến môi trường trở thành **đầu vào cấu hình**. Khi thay đổi, Gradle có thể phải đánh giá lại cấu hình cached. Với `channelLater`, nếu nối vào task `Property<String>` và chỉ yêu cầu giá trị ở execution, môi trường có thể trở thành **task input**; task cần dùng nó sẽ đánh giá lại công việc, mà không cần mất lợi ích tái sử dụng toàn bộ task graph chỉ vì biến đó thay đổi.
+If `channelNow` is evaluated during configuration, the environment variable becomes a **configuration input**. When it changes, Gradle may have to re-evaluate the cached configuration. With `channelLater`, if wired to a task's `Property<String>` and only requested at execution time, the environment variable can become a **task input**; only the task using it re-evaluates its work, without losing reuse of the rest of the task graph simply because that variable changed.
 
-Cơ chế tương tự áp dụng cho project property: điều quan trọng là **đọc ở thời điểm nào** và **kết nối giá trị vào đâu**.
+The same principle applies to project properties: what matters is **when it is read** and **where the value is wired**.
 
-### 9.2. `System.getenv("NAME")` có luôn sai không?
+### 9.2. Is `System.getenv("NAME")` Always Wrong?
 
-**Không.** Gradle có thể theo dõi việc đọc một biến môi trường cụ thể bằng API tiêu chuẩn như `System.getenv("APP_CHANNEL")` ở configuration và ghi nhận nó làm configuration input. Tuy nhiên, đọc trực tiếp ngay ở configuration làm giá trị được giải quyết sớm, giảm khả năng truyền lazy provider vào task. Mẫu `providers.environmentVariable("APP_CHANNEL")` thường rõ ràng hơn khi dữ liệu được sử dụng bởi task.
+**No.** Gradle can track reads of a specific environment variable via standard APIs like `System.getenv("APP_CHANNEL")` during configuration and record it as a configuration input. However, reading directly during configuration resolves the value early, reducing the ability to pass a lazy provider to tasks. The `providers.environmentVariable("APP_CHANNEL")` pattern is usually clearer when data is consumed by a task.
 
-Không nên viết:
+Do not write:
 
 ~~~kotlin
-// Dễ gây phụ thuộc cấu hình vào môi trường và ghi log ngoài ý muốn.
+// Easily creates configuration-time env dependencies and unintended logging.
 val channel = System.getenv("APP_CHANNEL") ?: "local"
 println("Channel: $channel")
 ~~~
 
-như một thói quen ở đầu mọi script. Đặc biệt, **không in giá trị nhạy cảm**.
+as a habit at the top of every script. Especially, **never print sensitive values**.
 
-Ngoài ra, việc duyệt toàn bộ `System.getenv()` hoặc lọc tùy ý mọi biến có thể khiến Gradle xem **rất nhiều** environment variables là configuration inputs. Nếu chỉ cần một key, hãy đọc theo tên cụ thể. Khi cần một nhóm có tiền tố, Gradle còn có `providers.environmentVariablesPrefixedBy("PREFIX_")`.
+Moreover, iterating over all of `System.getenv()` or arbitrarily filtering all variables can cause Gradle to treat **many** environment variables as configuration inputs. If you only need one key, read it by exact name. When you need a group with a common prefix, Gradle also offers `providers.environmentVariablesPrefixedBy("PREFIX_")`.
 
-### 9.3. Configuration Cache khác Build Cache
+### 9.3. Configuration Cache vs. Build Cache
 
-| Cơ chế | Cache cái gì? | Giá trị môi trường thay đổi có thể dẫn đến gì? |
+| Mechanism | What Is Cached? | What Happens When an Env Value Changes? |
 | --- | --- | --- |
-| Configuration Cache | Trạng thái cấu hình/task graph có thể tái sử dụng | Nếu biến được đọc khi cấu hình, cache cấu hình có thể bị invalidated |
-| Up-to-date checks | Trạng thái input/output của task đã chạy | Đổi input của task khiến task cần kiểm tra/chạy lại |
-| Build Cache | Output của task cacheable theo fingerprint hợp lệ | Task có thể chạy, bị bỏ qua hoặc tái sử dụng output từ cache tùy điều kiện |
+| Configuration Cache | Reusable configuration state / task graph | If the variable was read during configuration, the configuration cache may be invalidated |
+| Up-to-date checks | Input/output state of executed tasks | Changing a task's input requires the task to check/rerun |
+| Build Cache | Cacheable task outputs keyed by valid fingerprints | A task may run, be skipped, or reuse cached output depending on conditions |
 
-Task `ShowConfigTask` của ví dụ chỉ in stdout, không khai báo output, nên bạn **không nên kỳ vọng** nó trở thành `UP-TO-DATE` chỉ vì hai input giống nhau. Mục đích ở đây là làm rõ cách Gradle theo dõi input, không khẳng định task in log sẽ được cache.
+The example's `ShowConfigTask` only prints to stdout and declares no outputs, so you **should not expect** it to become `UP-TO-DATE` simply because two runs share identical inputs. The goal here is clarifying how Gradle tracks inputs, not claiming that a logging task will be cached.
 
-### 9.4. Đừng capture Project trong task action
+### 9.4. Do Not Capture `Project` in a Task Action
 
-Tránh kiểu:
+Avoid patterns like:
 
 ~~~kotlin
 tasks.register("badPattern") {
     doLast {
-        // Không nên trong task action: truy cập Project API tại execution.
+        // Discouraged in a task action: accessing Project API at execution time.
         println(project.findProperty("audience"))
     }
 }
 ~~~
 
-Trong Configuration Cache, truy cập `Project`/plugin extensions từ task action có thể không được hỗ trợ. Hãy chuyển giá trị thành task property trong configuration rồi đọc chính property đó ở action. Đây là lý do custom task có `@get:Input abstract val audience: Property<String>` là một mẫu có ích để học.
+Under the Configuration Cache, accessing `Project`/plugin extensions from a task action may be unsupported. Move the value into a task property during configuration and read that property inside the action. This is why a custom task with `@get:Input abstract val audience: Property<String>` is a valuable pattern to learn.
 
-## 10. An toàn thông tin: credential không giống cấu hình hiển thị
+## 10. Information Security: Credentials Are Not Display Configuration
 
-Những ví dụ `audience` và `APP_CHANNEL` không chứa bí mật; có thể in ra để xác minh. **Không áp dụng cách in đó cho token, password, API key hoặc khóa ký.**
+The `audience` and `APP_CHANNEL` examples hold no secrets; printing them to verify behavior is safe. **Do not apply that printing approach to tokens, passwords, API keys, or signing keys.**
 
-Quy tắc:
+Rules:
 
-1. **Không hardcode bí mật** trong `build.gradle(.kts)`, code Java hoặc `gradle.properties` được commit vào Git.
-2. **Không in token** bằng `println(provider.get())`, `logger.lifecycle(...)` hoặc `--info`.
-3. Có thể truyền bí mật bằng CI secret environment variables hoặc `GRADLE_USER_HOME/gradle.properties` được bảo vệ; chọn nguồn theo mục đích và quy định tổ chức.
-4. Với repository authentication, ưu tiên **Gradle Credentials API** và cơ chế credentials dựa trên property được Gradle hỗ trợ, để tránh tự xử lý lộ secret trong log.
-5. Với task dùng secret ở runtime, nên giữ giá trị lười qua `providers.environmentVariable(...)` và nối vào task property. Không tính sẵn secret ở configuration rồi capture nó trong action.
-6. Giới hạn quyền truy cập cache và log. Configuration Cache có thể chứa trạng thái được tuần tự hóa; Gradle có cơ chế mã hóa cache nhưng không biến việc in/nhúng secret thành an toàn.
+1. **Never hardcode secrets** in `build.gradle(.kts)`, Java code, or `gradle.properties` committed to Git.
+2. **Never print tokens** using `println(provider.get())`, `logger.lifecycle(...)`, or `--info`.
+3. Secrets can be supplied via CI secret environment variables or a protected `GRADLE_USER_HOME/gradle.properties`; choose the source based on purpose and organizational policy.
+4. For repository authentication, prefer the **Gradle Credentials API** and Gradle-supported property-based credentials mechanisms to avoid accidentally handling and logging secrets.
+5. For tasks needing a secret at runtime, keep the value lazy with `providers.environmentVariable(...)` and wire it into a task property. Do not resolve the secret eagerly during configuration and capture it in an action.
+6. Restrict access to caches and logs. The Configuration Cache may hold serialized state; Gradle provides cache encryption, yet that does not make printing or embedding secrets safe.
 
-Ví dụ chỉ minh họa cách giữ nguồn bí mật lười (không in, không tự thực hiện publish):
+Example illustrating only keeping a secret source lazy (no printing, no actual publishing):
 
 ~~~kotlin
 val publishingToken = providers.environmentVariable("PUBLISH_TOKEN")
 ~~~
 
-Nếu một task publish thật sự cần token, hãy cấu hình task/plugin có API credential phù hợp. Nếu token thiếu, build có thể cần từ chối **chỉ khi chạy tác vụ yêu cầu nó**, thay vì chặn mọi lệnh `help` hoặc `test`.
+If a publish task genuinely needs a token, configure the task/plugin with the proper credential API. If the token is missing, the build should fail **only when running the task that requires it**, rather than blocking every `help` or `test` command.
 
-Mặc dù `ORG_GRADLE_PROJECT_secretName` có thể được Gradle nhận như project property, điều đó không tự đảm bảo bí mật an toàn hơn một env var thông thường. Tránh đặt secret dưới dạng `-Psecret=value` trên dòng lệnh nếu môi trường có khả năng ghi/hiển thị command line.
+Although `ORG_GRADLE_PROJECT_secretName` is accepted by Gradle as a project property, that does not automatically make a secret safer than an ordinary env var. Avoid passing secrets as `-Psecret=value` on the command line if the environment may record/display command lines.
 
-## 11. Nơi dùng Provider: build script, task, CI và plugin
+## 11. Where to Use Providers: Build Scripts, Tasks, CI, and Plugins
 
-### 11.1. Chọn đúng phạm vi
+### 11.1. Choosing the Right Scope
 
-- **Build script:** dùng `providers.gradleProperty` để quyết định metadata, cấu hình dependency/plugin hoặc đầu vào task, khi cần giá trị do người dùng/CI cấp.
-- **Task có input rõ ràng:** nối Provider vào `Property<T>`; để Gradle xác định ảnh hưởng của giá trị tới execution.
-- **CI:** ưu tiên cấp tham số từ cấu hình job; không tạo file chứa bí mật chỉ để script có thể đọc.
-- **Plugin/convention plugin:** dùng `ProviderFactory` được inject hoặc API được Gradle cung cấp trong ngữ cảnh plugin, tránh phụ thuộc vào một project cụ thể khi reusable logic cần hoạt động ở nhiều nơi.
+- **Build script:** use `providers.gradleProperty` to determine metadata, dependency/plugin configuration, or task inputs when values come from users/CI.
+- **Tasks with explicit inputs:** wire Providers into `Property<T>`; let Gradle determine how values affect execution.
+- **CI:** prefer passing parameters from job configuration; do not generate secret files just so scripts can read them.
+- **Plugins / convention plugins:** use an injected `ProviderFactory` or Gradle-provided APIs in the plugin context, avoiding coupling to a specific project when reusable logic must work across multiple projects.
 
-### 11.2. Không đọc giá trị chỉ để quyết định mọi thứ ở configuration
+### 11.2. Do Not Read Everything During Configuration Just for Convenience
 
-Có những quyết định buộc phải giải quyết giá trị ở configuration, ví dụ chọn một plugin hoặc dependency condition dựa trên input. Trong trường hợp đó đọc giá trị là hợp lệ, nhưng cần nhận ra nó là **configuration input**.
+Some decisions must be resolved at configuration time, such as selecting a plugin or conditional dependency based on an input. In those cases, reading the value is valid, though you must recognize it as a **configuration input**.
 
-Ngược lại, các giá trị dùng để tạo file, chạy test, đóng gói hoặc gọi dịch vụ trong task nên được nối lazy vào inputs khi có thể. Mục tiêu không phải cấm gọi `get()` ở mọi nơi; mục tiêu là gọi đúng thời điểm và khai báo các input mà kết quả phụ thuộc.
+Conversely, values used to generate files, run tests, package artifacts, or call services inside a task should be lazily wired into inputs whenever possible. The goal is not to ban calling `get()` everywhere; the goal is to call it at the right time and declare the inputs on which results depend.
 
-### 11.3. Khi dùng biến môi trường trong JavaExec/test
+### 11.3. Using Environment Variables in `JavaExec`/Test
 
-Ví dụ minh họa cấu hình cố định (không phải dùng Provider), nếu cần đặt một env var khi chạy ứng dụng:
+Illustrative example of static configuration (not using a Provider), when setting an env var for running an application:
 
 ~~~kotlin
 tasks.named<JavaExec>("run") {
@@ -774,151 +774,151 @@ tasks.named<JavaExec>("run") {
 }
 ~~~
 
-Đây là **đoạn bổ sung**, chỉ hợp lệ khi project đã áp dụng `application` plugin để có task `run`; kiểu `JavaExec` thuộc API Gradle. Một cấu hình cố định như vậy phù hợp để minh họa ranh giới giữa **môi trường Gradle** và **môi trường process JavaExec**.
+This is an **additional snippet**, valid only when the project applies the `application` plugin so the `run` task exists; `JavaExec` belongs to Gradle's API. Such static configuration is suitable for illustrating the boundary between the **Gradle environment** and the **`JavaExec` process environment**.
 
-Khi giá trị đến từ Provider và cần giữ lazy trong cấu hình phức tạp, hãy dùng API của task/plugin hoặc thiết kế task type hỗ trợ Provider; đừng gọi `.get()` ở top-level chỉ để lấp một tham số chuỗi. Với plugin của bên thứ ba, kiểm tra API tương ứng trước khi kết luận có overload nhận Provider.
+When a value comes from a Provider and needs to stay lazy in complex setups, use task/plugin APIs or design a task type that supports Providers; do not call `.get()` at the top level merely to fill a string parameter. With third-party plugins, check their API before assuming an overload accepts a Provider.
 
-## 12. Lỗi thường gặp và cách sửa
+## 12. Common Errors and Fixes
 
-### Lỗi 1. Nhầm project property với environment variable
+### Error 1. Confusing a Project Property with an Environment Variable
 
-Sai về mặt ý định:
+Wrong intent:
 
 ~~~kotlin
-// CI chỉ cấp APP_CHANNEL=ci, nhưng lại tìm Gradle property.
+// CI only supplies APP_CHANNEL=ci, yet the script looks up a Gradle property.
 val channel = providers.gradleProperty("APP_CHANNEL")
 ~~~
 
-Đúng nếu nguồn là OS env:
+Correct when the source is an OS env var:
 
 ~~~kotlin
 val channel = providers.environmentVariable("APP_CHANNEL").orElse("local")
 ~~~
 
-Nếu muốn dùng `gradleProperty("channel")`, hãy truyền `-Pchannel=ci` hoặc `ORG_GRADLE_PROJECT_channel=ci`, hoặc khai báo key trong `gradle.properties`.
+If you want to use `gradleProperty("channel")`, pass `-Pchannel=ci` or `ORG_GRADLE_PROJECT_channel=ci`, or declare the key in `gradle.properties`.
 
-### Lỗi 2. Gọi `get()` trên provider không có giá trị
+### Error 2. Calling `get()` on a Missing Provider
 
 ~~~kotlin
 val value = providers.gradleProperty("unconfiguredKey").get()
 ~~~
 
-Lệnh trên có thể fail nếu key chưa được cung cấp. Nếu optional, dùng `orElse(...)` hoặc `getOrElse(...)`; nếu bắt buộc, hãy để task cần nó báo lỗi rõ ràng khi truy vấn, và tài liệu hóa cách cung cấp giá trị.
+This fails if the key has not been provided. If optional, use `orElse(...)` or `getOrElse(...)`; if required, let the task needing it report a clear error when queried, and document how to provide the value.
 
-### Lỗi 3. Nghĩ rằng chuỗi rỗng là “missing”
+### Error 3. Thinking an Empty String Means "Missing"
 
 ~~~kotlin
 val label = providers.gradleProperty("label").orElse("default")
 ~~~
 
-`-Plabel=` trả về chuỗi rỗng, không dùng `default`. Cần `map { it.trim().ifEmpty { "default" } }` nếu business rule xem rỗng là mặc định.
+`-Plabel=` returns an empty string, not `default`. Use `map { it.trim().ifEmpty { "default" } }` if your business rule treats empty as default.
 
-### Lỗi 4. Quên chuyển kiểu
+### Error 4. Forgetting Type Conversion
 
 ~~~kotlin
 val port = providers.gradleProperty("serverPort")
-// port là Provider<String>, không phải Provider<Int>.
+// port is Provider<String>, not Provider<Int>.
 ~~~
 
-Nếu cần số:
+If you need a number:
 
 ~~~kotlin
 val portNumber = port.map { it.toInt() }.orElse(8080)
 ~~~
 
-Khi dùng input không đáng tin, nên sử dụng `toIntOrNull()` và `require(...)` với thông báo lỗi rõ ràng để tránh NumberFormatException khó hiểu.
+When handling untrusted input, use `toIntOrNull()` and `require(...)` with a clear error message to avoid cryptic `NumberFormatException` failures.
 
-### Lỗi 5. Hiểu sai thứ tự ưu tiên
+### Error 5. Misunderstanding Precedence Order
 
-File root ghi `audience=local` nhưng CLI `-Paudience=ci`: kết quả là `ci`. Không kết luận Gradle “không đọc file” khi thực ra file bị một nguồn ưu tiên cao hơn ghi đè.
+Root file sets `audience=local`, while CLI passes `-Paudience=ci`: the result is `ci`. Do not conclude Gradle "didn't read the file" when the file was simply overridden by a higher-precedence source.
 
-### Lỗi 6. Tưởng `System.getenv("APP_CHANNEL")` và `providers.environmentVariable(...)` khác nội dung
+### Error 6. Assuming `System.getenv("APP_CHANNEL")` and `providers.environmentVariable(...)` Read Different Contents
 
-Cả hai có thể đọc cùng OS env var, nhưng khác cách API biểu diễn thời điểm tiêu thụ và khả năng nối giá trị vào mô hình Gradle. Đọc trực tiếp ở configuration có thể được Gradle theo dõi; Provider phù hợp hơn khi muốn chuyển đầu vào sang task một cách khai báo/lười.
+Both can read the same OS env var, yet they differ in how the API represents consumption timing and ability to wire values into the Gradle model. Direct reads during configuration can be tracked by Gradle; Providers are better suited for declaratively/lazily passing inputs into tasks.
 
-### Lỗi 7. Đặt file `.env` nhưng provider vẫn missing
+### Error 7. Creating a `.env` File While the Provider Remains Missing
 
-Gradle không mặc định parse `.env`. Hãy cấu hình shell/CI xuất biến hoặc dùng plugin/cơ chế nạp cụ thể khi dự án thực sự yêu cầu. Không nói rằng `providers.environmentVariable` sẽ tự tìm mọi file chứa tên biến.
+Gradle does not parse `.env` by default. Configure your shell/CI to export variables or use a dedicated plugin/loader when the project genuinely requires it. Never claim `providers.environmentVariable` automatically searches arbitrary files for variable names.
 
-### Lỗi 8. Lạm dụng `Project.findProperty` trong `doLast`
+### Error 8. Misusing `Project.findProperty` Inside `doLast`
 
-Truy cập Project từ task action có thể gây vấn đề với Configuration Cache. Dùng typed task property, khai báo `@Input`/`@OutputFile` và nối Provider ở configuration.
+Accessing `Project` from a task action can cause problems with the Configuration Cache. Use typed task properties, declare `@Input`/`@OutputFile`, and wire Providers during configuration.
 
-### Lỗi 9. Đánh giá toàn bộ môi trường bằng `System.getenv()`
+### Error 9. Evaluating the Entire Environment with `System.getenv()`
 
-Duyệt mọi env var hoặc lọc tên tùy ý trong configuration có thể khiến cache phụ thuộc vào nhiều biến không cần thiết. Dùng `providers.environmentVariable("KEY")` cho key cố định hoặc API prefix khi cần nhóm.
+Iterating over all env vars or arbitrarily filtering names during configuration can make the cache depend on many unrelated variables. Use `providers.environmentVariable("KEY")` for a fixed key or the prefix API when a group is needed.
 
-### Lỗi 10. Đưa bí mật vào output/log
+### Error 10. Putting Secrets in Outputs/Logs
 
-Không in credentials để “debug nhanh”. Kiểm tra **có/không có nguồn** hoặc tên biến không nhạy cảm, và dùng credentials API thích hợp. Tránh hiển thị token ngay cả trong failure message hoặc stacktrace do custom task tạo.
+Do not print credentials for "quick debugging". Check **source presence/absence** or non-sensitive key names, and use appropriate credentials APIs. Avoid exposing tokens even in failure messages or stacktraces produced by custom tasks.
 
-## 13. Kịch bản quyết định chọn API
+## 13. Decision Table for Choosing an API
 
-| Nhu cầu | API/cách làm phù hợp | Ví dụ |
+| Need | Appropriate API / Practice | Example |
 | --- | --- | --- |
-| Người dùng truyền tên artifact qua CLI `-P` | `providers.gradleProperty` | `providers.gradleProperty("artifactName")` |
-| Đọc cấu hình từ root/user Gradle properties | `providers.gradleProperty` | `providers.gradleProperty("releaseChannel")` |
-| CI truyền môi trường triển khai | `providers.environmentVariable` | `providers.environmentVariable("DEPLOY_ENV")` |
-| Gradle plugin cần JVM system property | `providers.systemProperty` | `providers.systemProperty("demo.mode")` |
-| Muốn giá trị mặc định nếu không có nguồn | `orElse(...)` | `provider.orElse("local")` |
-| Muốn chuẩn hóa/thẩm định input | `map { ... }` | `provider.map { it.trim() }` |
-| Nguồn kế tiếp là một Provider | `orElse(provider)`/`flatMap` | `gradleProperty(...).orElse(environmentVariable(...))` |
-| Task cần giá trị môi trường thường xuyên thay đổi | `Property<T>` + `@Input` nối từ Provider | `channel.set(channelProvider)` |
-| Muốn dùng credential để tải artifact | Credentials API / nguồn secret phù hợp | Không hardcode trong build script |
-| Cần đọc nhiều env var có cùng tiền tố | `environmentVariablesPrefixedBy(...)` | `providers.environmentVariablesPrefixedBy("JDK_")` |
+| User passes artifact name via CLI `-P` | `providers.gradleProperty` | `providers.gradleProperty("artifactName")` |
+| Read configuration from root/user Gradle properties | `providers.gradleProperty` | `providers.gradleProperty("releaseChannel")` |
+| CI passes deployment environment | `providers.environmentVariable` | `providers.environmentVariable("DEPLOY_ENV")` |
+| Gradle plugin needs a JVM system property | `providers.systemProperty` | `providers.systemProperty("demo.mode")` |
+| Want a default value if no source is present | `orElse(...)` | `provider.orElse("local")` |
+| Want to normalize/validate input | `map { ... }` | `provider.map { it.trim() }` |
+| Fallback source is another Provider | `orElse(provider)` / `flatMap` | `gradleProperty(...).orElse(environmentVariable(...))` |
+| Task needs a frequently changing environment value | `Property<T>` + `@Input` wired from Provider | `channel.set(channelProvider)` |
+| Need credentials to download artifacts | Credentials API / appropriate secret source | Never hardcode in build script |
+| Need to read multiple env vars with the same prefix | `environmentVariablesPrefixedBy(...)` | `providers.environmentVariablesPrefixedBy("JDK_")` |
 
-## 14. Các bài tập tự kiểm tra có đáp án
+## 14. Self-Check Exercises with Answers
 
-### Bài tập 1. Dự đoán giá trị theo nguồn
+### Exercise 1. Predicting Value by Source
 
-Root `gradle.properties` có `audience=root`. Shell có `ORG_GRADLE_PROJECT_audience=env`. Chạy:
+Root `gradle.properties` has `audience=root`. Shell has `ORG_GRADLE_PROJECT_audience=env`. Run:
 
 ~~~bash
 gradle -Paudience=cli --quiet showConfig
 ~~~
 
-`providers.gradleProperty("audience")` trả về gì?
+What does `providers.gradleProperty("audience")` return?
 
-**Đáp án:** `cli`, vì `-P` ưu tiên cao hơn biến môi trường đặc biệt và root `gradle.properties`. Các nguồn này đều có thể cung cấp project property; chúng không phải biến môi trường tùy ý đọc bởi `environmentVariable("audience")`.
+**Answer:** `cli`, because `-P` has higher precedence than the specially prefixed environment variable and root `gradle.properties`. All of these sources can supply project properties; they are not arbitrary environment variables read by `environmentVariable("audience")`.
 
-### Bài tập 2. Phân biệt hai namespace
+### Exercise 2. Distinguishing Two Namespaces
 
-Shell chứa `APP_CHANNEL=ci`; không có Gradle property tên `APP_CHANNEL`. Kết quả hai provider?
+The shell contains `APP_CHANNEL=ci`; there is no Gradle property named `APP_CHANNEL`. Result of both providers?
 
 ~~~kotlin
 val a = providers.gradleProperty("APP_CHANNEL")
 val b = providers.environmentVariable("APP_CHANNEL")
 ~~~
 
-**Đáp án:** `a` không có giá trị từ biến môi trường thông thường; `b` có giá trị `ci`. Để biến môi trường trở thành project property, phải dùng tiền tố đặc biệt `ORG_GRADLE_PROJECT_` đúng tên key.
+**Answer:** `a` has no value from the ordinary environment variable; `b` has value `ci`. For an environment variable to become a project property, it must use the special `ORG_GRADLE_PROJECT_` prefix with the exact key name.
 
-### Bài tập 3. Sửa lỗi missing
+### Exercise 3. Fixing a Missing-Value Failure
 
-Đoạn này fail khi không có `audience`:
+This snippet fails when `audience` is absent:
 
 ~~~kotlin
 val value = providers.gradleProperty("audience").get()
 ~~~
 
-Hãy sửa để mặc định `developers` mà vẫn giữ Provider.
+Fix it so it defaults to `developers` while remaining a Provider.
 
-**Đáp án:**
+**Answer:**
 
 ~~~kotlin
 val value = providers.gradleProperty("audience").orElse("developers")
 ~~~
 
-Biến `value` là `Provider<String>`; để đọc trong task action, có thể gọi `value.get()` hoặc tốt hơn nối vào task property và đọc ở `@TaskAction`.
+`value` has type `Provider<String>`; to read it in a task action, you can call `value.get()` or better yet wire it into a task property and read it inside `@TaskAction`.
 
-### Bài tập 4. Nhận diện chuỗi rỗng
+### Exercise 4. Recognizing Empty Strings
 
 ~~~kotlin
 val label = providers.gradleProperty("label").orElse("default")
 ~~~
 
-Người dùng chạy `-Plabel=`. `label.get()` có phải `default` không?
+A user runs `-Plabel=`. Does `label.get()` equal `default`?
 
-**Đáp án:** Không. Nó là chuỗi rỗng. Có thể dùng:
+**Answer:** No. It is an empty string. You can use:
 
 ~~~kotlin
 val label = providers.gradleProperty("label")
@@ -926,80 +926,80 @@ val label = providers.gradleProperty("label")
     .orElse("default")
 ~~~
 
-### Bài tập 5. Chuyển từ Provider<String> sang Provider<Int>
+### Exercise 5. Converting `Provider<String>` to `Provider<Int>`
 
-Muốn đọc `-PretryCount=5`, mặc định 2 và từ chối số âm:
+To read `-PretryCount=5`, defaulting to 2 and rejecting negative numbers:
 
 ~~~kotlin
 val retries = providers.gradleProperty("retryCount")
     .map { raw ->
         val n = raw.toIntOrNull()
-            ?: error("retryCount phải là số nguyên")
-        require(n >= 0) { "retryCount phải >= 0" }
+            ?: error("retryCount must be an integer")
+        require(n >= 0) { "retryCount must be >= 0" }
         n
     }
     .orElse(2)
 ~~~
 
-**Đáp án:** `retries` có kiểu `Provider<Int>`, khi được yêu cầu sẽ trả về `5`. Nếu thiếu key thì trả về `2`, nếu giá trị là `-1` hoặc `abc` thì báo lỗi khi Gradle giải quyết provider.
+**Answer:** `retries` has type `Provider<Int>`, returning `5` when requested. If the key is missing, it returns `2`; if the value is `-1` or `abc`, it throws an error when Gradle resolves the provider.
 
-### Bài tập 6. Tại sao Configuration Cache bị đánh giá lại?
+### Exercise 6. Why Is the Configuration Cache Re-evaluated?
 
-Script gọi `System.getenv("APP_CHANNEL")` ở top-level để tính một chuỗi. CI đổi `APP_CHANNEL` ở build tiếp theo. Vì sao cache cấu hình có thể invalidated?
+A script calls `System.getenv("APP_CHANNEL")` at the top level to compute a string. CI changes `APP_CHANNEL` on the next build. Why might the configuration cache be invalidated?
 
-**Đáp án:** Gradle theo dõi giá trị biến môi trường được đọc trong configuration như một configuration input. Khi giá trị thay đổi, trạng thái cấu hình không còn giống trước. Nếu task mới là nơi sử dụng, nối `providers.environmentVariable("APP_CHANNEL")` vào task `Property<String>` để giá trị có thể được đọc khi execution, giúp tránh đánh giá lại toàn bộ cấu hình chỉ bởi một input task thay đổi.
+**Answer:** Gradle tracks environment variable values read during configuration as configuration inputs. When the value changes, the configuration state no longer matches the previous one. If a task is the consumer, wire `providers.environmentVariable("APP_CHANNEL")` into a task `Property<String>` so the value can be read at execution time, avoiding re-evaluating the whole configuration merely because one task input changed.
 
-### Bài tập 7. Không in secret
+### Exercise 7. Not Printing Secrets
 
-Bạn cần token để task publish hoạt động, nhưng cũng muốn `gradle help` chạy được khi máy lập trình viên chưa có token. Nên làm gì?
+You need a token for the `publish` task to work, yet you also want `gradle help` to succeed when a developer's machine does not have the token. What should you do?
 
-**Đáp án:** Giữ token ở nguồn bên ngoài như CI secret environment variable hoặc Gradle user home cấu hình quyền phù hợp; nối provider vào API credential/task phù hợp; chỉ yêu cầu giá trị khi chạy publish; không in token và không bắt mọi task phải có token ngay trong phần cấu hình chung.
+**Answer:** Keep the token in an external source such as a CI secret environment variable or a properly permissioned Gradle user home; wire the provider into the appropriate credential API/task; require the value only when running `publish`; never print the token and never require every task to have the token during general configuration.
 
-## 15. Quy trình chẩn đoán thực tế
+## 15. Practical Diagnostic Workflow
 
-Khi provider trả về giá trị bất ngờ, kiểm tra theo thứ tự:
+When a provider returns an unexpected value, check in order:
 
-1. **Xác nhận key chính xác:** `audience` khác `Audience`; `APP_CHANNEL` khác `ORG_GRADLE_PROJECT_APP_CHANNEL`.
-2. **Xác nhận loại nguồn:** Gradle property, OS env hay JVM system property? Chọn đúng factory method.
-3. **Xác nhận thứ tự ưu tiên:** `-P` có thể override `gradle.properties`; `ORG_GRADLE_PROJECT_...` có thể override file.
-4. **Kiểm tra môi trường tiến trình Gradle:** biến có được xuất ra từ đúng shell, terminal, IDE hoặc CI job đang chạy Gradle không?
-5. **Phân biệt missing và empty:** `isPresent` và `orNull` giúp debug trạng thái, nhưng đừng in giá trị nhạy cảm.
-6. **Kiểm tra thời điểm đọc:** `.get()` ở configuration hay nối provider tới task input? Điều này ảnh hưởng caching.
-7. **Chạy Gradle với log phù hợp:** `--info` hoặc `--stacktrace` giúp xem lỗi task/plugin; đừng bật log gây lộ credentials.
-8. **Sử dụng Wrapper** khi dự án đã có, nhằm thống nhất bản Gradle trên máy cá nhân và CI.
+1. **Verify the exact key:** `audience` differs from `Audience`; `APP_CHANNEL` differs from `ORG_GRADLE_PROJECT_APP_CHANNEL`.
+2. **Verify the source type:** Gradle property, OS env var, or JVM system property? Choose the matching factory method.
+3. **Verify precedence order:** `-P` can override `gradle.properties`; `ORG_GRADLE_PROJECT_...` can override files.
+4. **Check the Gradle process environment:** was the variable exported in the exact shell, terminal, IDE, or CI job running Gradle?
+5. **Distinguish missing from empty:** `isPresent` and `orNull` help debug status, though never print sensitive values.
+6. **Check read timing:** `.get()` during configuration vs. wiring the provider to a task input? This affects caching.
+7. **Run Gradle with appropriate logs:** `--info` or `--stacktrace` help inspect task/plugin failures; do not enable logging that leaks credentials.
+8. **Use the Wrapper** when the project provides one, keeping Gradle versions consistent across personal machines and CI.
 
-Lệnh hỗ trợ:
+Helpful commands:
 
 ~~~bash
-# Xác minh script và task không cần chạy app.
+# Verify script and tasks without running the app.
 gradle --console=plain tasks
 
-# Chạy ví dụ với property từ CLI.
+# Run example with a property from CLI.
 gradle -Paudience=backend --quiet showConfig
 
-# Kiểm tra nếu có lỗi, không log secret.
+# Check if errors occur, without logging secrets.
 gradle --stacktrace showConfig
 
-# Quan sát Configuration Cache khi build hỗ trợ.
+# Observe Configuration Cache when the build supports it.
 gradle --configuration-cache showConfig
 ~~~
 
-Lệnh `--configuration-cache` chỉ cho biết Gradle có thể lưu/tái sử dụng cấu hình khi build logic và task phù hợp; nó không tự xác nhận mọi biến được dùng là an toàn hoặc mọi task có output cacheable.
+`--configuration-cache` only tells you whether Gradle can store/reuse configuration when build logic and tasks are compatible; it does not automatically certify that every variable used is safe or that every task has cacheable outputs.
 
-## 16. Tóm tắt cần nhớ
+## 16. Key Takeaways to Remember
 
-- `providers.gradleProperty("key")` lấy Gradle project property cấp build từ những nguồn như `-P`, `org.gradle.project.*`, `ORG_GRADLE_PROJECT_*` và `gradle.properties` theo thứ tự ưu tiên.
-- `providers.environmentVariable("NAME")` lấy OS environment variable của tiến trình Gradle. Nó không tự đọc Gradle property hoặc file `.env`.
-- Hai hàm trả về `Provider<String>`; missing khác rỗng. `orElse(...)` là fallback cho **missing**.
-- Dùng `map` để chuyển kiểu và validate, `flatMap` khi cần lồng nguồn provider, `orElse(provider)` khi cần dự phòng theo thứ tự tùy chọn.
-- Giữ giá trị dạng Provider và nối vào `Property<T>` có `@Input` khi một task sử dụng nó. Đọc bằng `get()` khi cần thực sự xử lý.
-- Cách đọc giá trị **ở configuration hay execution** ảnh hưởng đến Configuration Cache. Đọc trực tiếp bằng `System.getenv("NAME")` ở configuration có thể được Gradle theo dõi, nhưng thường không tối ưu bằng lazy wiring nếu giá trị chỉ phục vụ task.
-- Không đưa secret vào script, console log, command line hoặc cache một cách không kiểm soát. Với repository, ưu tiên Credentials API.
+- `providers.gradleProperty("key")` retrieves a build-level Gradle project property from sources such as `-P`, `org.gradle.project.*`, `ORG_GRADLE_PROJECT_*`, and `gradle.properties` in precedence order.
+- `providers.environmentVariable("NAME")` retrieves an OS environment variable of the Gradle process. It does not automatically read Gradle properties or `.env` files.
+- Both functions return `Provider<String>`; missing differs from empty. `orElse(...)` is a fallback for **missing**.
+- Use `map` to convert types and validate, `flatMap` when nesting provider sources, and `orElse(provider)` for custom fallback ordering.
+- Keep values as Providers and wire them into `@Input` `Property<T>` when a task consumes them. Read with `get()` when actually processing.
+- Whether a value is read **at configuration or execution** affects the Configuration Cache. Direct reads via `System.getenv("NAME")` during configuration can be tracked by Gradle, though lazy wiring is usually preferable when the value serves a task.
+- Never place secrets in scripts, console logs, command lines, or caches without proper controls. For repositories, prefer the Credentials API.
 
-**Tài liệu chính thức của Gradle**:
+**Official Gradle Documentation**:
 
-- [Build Environment Configuration](https://docs.gradle.org/current/userguide/build_environment.html) — nguồn và thứ tự Gradle project properties.
-- [ProviderFactory API](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/ProviderFactory.html) — `gradleProperty`, `environmentVariable` và các overload.
-- [Understanding Providers and Properties](https://docs.gradle.org/current/userguide/properties_providers.html) — mô hình Provider/Property.
-- [Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html) — đọc môi trường và system properties.
-- [Configuration Cache Security Considerations](https://docs.gradle.org/current/userguide/configuration_cache.html) — xử lý credentials và cache.
+- [Build Environment Configuration](https://docs.gradle.org/current/userguide/build_environment.html) — sources and ordering of Gradle project properties.
+- [ProviderFactory API](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/ProviderFactory.html) — `gradleProperty`, `environmentVariable`, and overloads.
+- [Understanding Providers and Properties](https://docs.gradle.org/current/userguide/properties_providers.html) — Provider/Property model.
+- [Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html) — reading environment and system properties.
+- [Configuration Cache Security Considerations](https://docs.gradle.org/current/userguide/configuration_cache.html) — handling credentials and cache.

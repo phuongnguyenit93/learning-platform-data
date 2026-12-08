@@ -1,184 +1,184 @@
-# Phân biệt DDD với microservices, kiến trúc phân lớp và việc dùng framework
+# Distinguishing DDD from Microservices, Layered Architecture, and Frameworks
 
-Domain-Driven Design (DDD) thường được nhắc cùng microservices, kiến trúc phân lớp, Spring hay Hibernate. Vì chúng thường xuất hiện trong cùng một dự án, người mới dễ nghĩ rằng DDD là một kiểu kiến trúc, một cách chia service hoặc một bộ công cụ lập trình. Thực tế, chúng giải quyết những câu hỏi khác nhau.
+Domain-Driven Design (DDD) is often mentioned alongside microservices, layered architecture, Spring, or Hibernate. Because they frequently appear in the same project, newcomers easily assume DDD is an architecture style, a way to split services, or a programming toolkit. In reality, they answer different questions.
 
-DDD giúp đội phát triển hiểu nghiệp vụ và xây dựng mô hình phần mềm phản ánh đúng những khái niệm, quy tắc và mối quan hệ quan trọng của nghiệp vụ. Microservices tổ chức hệ thống thành các dịch vụ có thể phát triển và triển khai độc lập. Kiến trúc phân lớp tổ chức mã nguồn theo trách nhiệm và hướng phụ thuộc. Framework cung cấp cơ chế kỹ thuật để xây dựng ứng dụng.
+DDD helps the development team understand the business and build a software model that accurately reflects key business concepts, rules, and relationships. Microservices organize a system into services that can be developed and deployed independently. Layered architecture organizes source code by responsibility and dependency direction. Frameworks provide technical mechanisms for building applications.
 
-Bài viết dùng ví dụ một doanh nghiệp xử lý đơn hàng để phân biệt bốn khái niệm này, đồng thời chỉ ra cách chúng có thể phối hợp trong cùng một hệ thống.
+This article uses an order-processing business example to distinguish these four concepts while showing how they can work together in the same system.
 
-## Sau bài học này
+## After This Lesson
 
-Bạn có thể:
+You will be able to:
 
-- Giải thích DDD là phương pháp thiết kế lấy miền nghiệp vụ làm trọng tâm, không phải một kiểu triển khai hay framework.
-- Phân biệt subdomain, bounded context và context map trong strategic design.
-- Nhận diện vai trò của entity, value object, aggregate, repository và domain event trong tactical design.
-- Giải thích vì sao một bounded context có thể được triển khai thành module trong monolith hoặc thành một service độc lập.
-- Kết hợp mô hình miền với kiến trúc phân lớp và framework mà không để chi tiết kỹ thuật quyết định mô hình nghiệp vụ.
+- Explain DDD as a domain-centered design approach rather than a deployment style or framework.
+- Distinguish subdomain, bounded context, and context map in strategic design.
+- Identify the roles of entity, value object, aggregate, repository, and domain event in tactical design.
+- Explain why a bounded context can be deployed as a module inside a monolith or as an independent service.
+- Combine a domain model with layered architecture and frameworks without letting technical details dictate the business model.
 
-## 1. DDD trả lời câu hỏi nào?
+## 1. Which Question Does DDD Answer?
 
-Hãy hình dung một hệ thống bán hàng có chức năng tạo đơn, thanh toán, kiểm tra tồn kho và giao hàng. Nếu chỉ nhìn từ góc độ kỹ thuật, ta có thể bắt đầu bằng các bảng `customer`, `order`, `product`, `payment` và các API tương ứng. Cách tiếp cận đó cho biết dữ liệu được lưu thế nào, nhưng chưa trả lời được những câu hỏi nghiệp vụ quan trọng:
+Imagine a sales system supporting order creation, payment, inventory checks, and shipping. Looking purely from a technical angle, you might start with tables `customer`, `order`, `product`, `payment` and their corresponding APIs. That approach shows how data is stored, yet fails to answer vital business questions:
 
-- Khi nào một đơn hàng được xem là đã xác nhận?
-- Đơn hàng có thể bị hủy sau khi đã thanh toán hay sau khi kho đã đóng gói không?
-- Giữ hàng, xuất kho và giao hàng là những trạng thái khác nhau như thế nào?
-- Bộ phận bán hàng và bộ phận kế toán có cùng ý nghĩa khi nói về một khách hàng không?
+- When is an order considered confirmed?
+- Can an order be canceled after payment or after the warehouse has packed it?
+- How do stock reservation, stock issue, and shipment differ as states?
+- Do the sales department and accounting department mean the same thing when referring to a customer?
 
-DDD bắt đầu bằng việc hợp tác với chuyên gia nghiệp vụ để tìm câu trả lời. Đội phát triển làm rõ thuật ngữ, quy tắc, quy trình, ngoại lệ và những quyết định có ảnh hưởng đến kết quả kinh doanh. Sau đó, đội chuyển hiểu biết ấy thành mô hình phần mềm và duy trì sự nhất quán giữa cách mọi người nói về nghiệp vụ với cách mã nguồn thể hiện nghiệp vụ.
+DDD begins by collaborating with domain experts to find the answers. The development team clarifies terminology, rules, workflows, exceptions, and decisions affecting business outcomes. Next, the team translates that understanding into a software model and maintains alignment between how people talk about the business and how source code expresses it.
 
-**Mô hình miền (domain model)** là cách biểu diễn có chọn lọc những khái niệm và quy tắc cần thiết để giải quyết một vấn đề nghiệp vụ. Nó không đơn thuần là sơ đồ lớp, cấu trúc bảng dữ liệu hay bản sao của biểu mẫu đang dùng trong doanh nghiệp. Một mô hình tốt làm rõ điều gì được phép xảy ra, điều gì bị cấm và trạng thái của đối tượng thay đổi theo quy tắc nào.
+A **domain model** is a selective representation of the concepts and rules necessary to solve a business problem. It is not merely a class diagram, database table structure, or copy of paper forms used in the company. A good model clarifies what is allowed, what is forbidden, and the rules governing how an object's state changes.
 
-### Ngôn ngữ chung (Ubiquitous Language)
+### Ubiquitous Language
 
-DDD khuyến khích chuyên gia nghiệp vụ và đội phát triển sử dụng một ngôn ngữ chung trong trao đổi, tài liệu, kiểm thử và mã nguồn. Nếu nghiệp vụ phân biệt “đơn nháp”, “đơn đã xác nhận” và “đơn đã bàn giao cho vận chuyển”, mã nguồn nên thể hiện được những khái niệm đó thay vì gom tất cả vào một cột trạng thái khó hiểu hoặc những tên gọi kỹ thuật chung chung.
+DDD encourages domain experts and the development team to use a shared language across conversations, documentation, tests, and source code. If the business distinguishes “draft order,” “confirmed order,” and “handed over to carrier,” the code should express those concepts directly instead of collapsing everything into an obscure status column or generic technical labels.
 
-Ngôn ngữ chung không phải danh sách thuật ngữ được viết một lần rồi đóng lại. Nó được điều chỉnh khi đội hiểu sâu hơn về nghiệp vụ. Khi một thuật ngữ có nhiều nghĩa, đội cần làm rõ nghĩa đó trong từng ngữ cảnh thay vì ép mọi bộ phận dùng chung một định nghĩa.
+Ubiquitous Language is not a glossary written once and closed. It adapts as the team deepens its understanding of the business. When a term has multiple meanings, the team must clarify each meaning within its context rather than forcing every department onto a single definition.
 
-DDD có hai nhóm hoạt động bổ trợ nhau:
+DDD comprises two complementary tracks of activity:
 
-- **Strategic design (thiết kế chiến lược):** xác định phạm vi mô hình, ranh giới và quan hệ giữa các phần của miền nghiệp vụ.
-- **Tactical design (thiết kế chiến thuật):** biểu diễn quy tắc nghiệp vụ trong mô hình bằng các cấu trúc như entity, value object, aggregate, repository và domain event.
+- **Strategic design:** defines model scope, boundaries, and relationships across parts of the business domain.
+- **Tactical design:** expresses business rules inside the model using constructs such as entity, value object, aggregate, repository, and domain event.
 
-## 2. Strategic design: hiểu miền nghiệp vụ và xác định ranh giới
+## 2. Strategic Design: Understanding the Business Domain and Defining Boundaries
 
-Strategic design giúp đội quyết định nên mô hình hóa vấn đề ở đâu, mỗi mô hình có phạm vi nào và các nhóm mô hình trao đổi với nhau ra sao. Ba khái niệm nền tảng là subdomain, bounded context và context map.
+Strategic design helps the team decide where to model problems, what scope each model holds, and how model groups exchange information. Three foundational concepts are subdomain, bounded context, and context map.
 
-### Subdomain: chia miền nghiệp vụ theo vấn đề kinh doanh
+### Subdomain: Dividing the Business Domain by Business Problem
 
-**Domain** là toàn bộ lĩnh vực nghiệp vụ mà hệ thống cần hỗ trợ. Một doanh nghiệp thương mại có thể có miền nghiệp vụ gồm bán hàng, quản lý sản phẩm, thanh toán, tồn kho, vận chuyển và chăm sóc khách hàng.
+The **domain** is the entire business area the system must support. A retail enterprise's domain may include sales, product management, payments, inventory, shipping, and customer care.
 
-**Subdomain** là một phần của miền nghiệp vụ, được nhận diện theo năng lực hoặc vấn đề kinh doanh mà doanh nghiệp cần giải quyết. Subdomain thuộc không gian vấn đề của doanh nghiệp: nó mô tả doanh nghiệp cần làm gì, chưa quyết định mã nguồn phải chia thành module hay service nào.
+A **subdomain** is a part of the business domain identified by a business capability or problem the company needs to solve. Subdomains belong to the business problem space: they describe what the business needs to do, without yet deciding which modules or services the codebase should be split into.
 
-DDD thường phân loại subdomain thành ba nhóm:
+DDD commonly categorizes subdomains into three groups:
 
-| Loại subdomain | Ý nghĩa | Ví dụ trong doanh nghiệp bán hàng |
+| Subdomain Type | Meaning | Example in a Sales Business |
 | --- | --- | --- |
-| Core subdomain | Năng lực tạo lợi thế cạnh tranh hoặc khác biệt quan trọng của doanh nghiệp. Đây thường là nơi cần đầu tư mô hình và chuyên môn sâu. | Thuật toán định giá và tối ưu khuyến mại riêng của doanh nghiệp. |
-| Supporting subdomain | Năng lực cần thiết để vận hành mô hình kinh doanh nhưng không tạo khác biệt chiến lược lớn. | Quy trình xử lý yêu cầu đổi trả đặc thù của doanh nghiệp. |
-| Generic subdomain | Năng lực phổ biến, nhiều tổ chức có nhu cầu tương tự và thường có thể mua hoặc dùng giải pháp có sẵn. | Xác thực người dùng hoặc gửi email thông báo. |
+| Core subdomain | A capability creating competitive advantage or key differentiation for the business. Usually where deep modeling and expertise investment belong. | Proprietary pricing algorithms and promotion optimization. |
+| Supporting subdomain | A capability required to operate the business model without creating major strategic differentiation. | Company-specific workflow for handling return/exchange requests. |
+| Generic subdomain | A common capability where many organizations share similar needs and can typically buy or adopt off-the-shelf solutions. | User authentication or sending notification emails. |
 
-Việc phân loại phụ thuộc vào chiến lược thực tế của doanh nghiệp. Chức năng thanh toán có thể là năng lực cốt lõi ở một công ty công nghệ tài chính, nhưng chỉ là năng lực hỗ trợ ở một nhà bán lẻ sử dụng cổng thanh toán bên ngoài.
+Classification depends on the company's actual strategy. Payment processing might be a core capability at a fintech company, yet merely a supporting capability at a retailer using an external payment gateway.
 
-Phân loại subdomain giúp phân bổ nguồn lực hợp lý. Đội nên hiểu sâu và kiểm soát tốt phần cốt lõi; cân nhắc tái sử dụng, mua hoặc thuê giải pháp cho phần phổ biến; và xây dựng vừa đủ cho phần hỗ trợ.
+Categorizing subdomains guides sensible resource allocation. The team should deeply understand and control the core; consider reusing, buying, or leasing solutions for generic areas; and build just enough for supporting areas.
 
-### Bounded context: ranh giới của một mô hình
+### Bounded Context: The Boundary of a Model
 
-**Bounded context (ngữ cảnh giới hạn)** là ranh giới trong đó một mô hình và ngôn ngữ có ý nghĩa nhất quán. Bên trong ranh giới ấy, một thuật ngữ có định nghĩa đủ rõ để mọi người cùng hiểu và mã nguồn có thể thể hiện nó một cách nhất quán.
+A **bounded context** is a boundary within which a model and language have consistent meaning. Inside that boundary, a term has a clear enough definition for everyone to share, and source code can represent it consistently.
 
-Ví dụ, từ “khách hàng” có thể mang nghĩa khác nhau ở các bộ phận:
+For example, the word “customer” can mean different things across departments:
 
-- Trong ngữ cảnh bán hàng, khách hàng có thể là người đặt hàng, có địa chỉ giao hàng, lịch sử mua và hạng thành viên.
-- Trong ngữ cảnh kế toán, khách hàng có thể là pháp nhân hoặc cá nhân chịu trách nhiệm thanh toán, có mã số thuế, hạn mức công nợ và thông tin hóa đơn.
-- Trong ngữ cảnh vận chuyển, điều cần quan tâm có thể là người nhận, số điện thoại liên hệ và địa chỉ giao hàng.
+- In the sales context, a customer may be the person placing orders, with delivery addresses, purchase history, and loyalty tier.
+- In the accounting context, a customer may be a legal entity or individual responsible for payment, with tax ID, credit limit, and billing details.
+- In the shipping context, what matters may be the recipient, contact phone number, and delivery address.
 
-Nếu dùng một mô hình `Customer` duy nhất cho tất cả các bộ phận, lớp này dễ phình to với nhiều trường và quy tắc không liên quan. Mỗi thay đổi ở một bộ phận cũng có thể ảnh hưởng đến những bộ phận khác. Bounded context cho phép mỗi ngữ cảnh giữ mô hình phù hợp với trách nhiệm của mình, đồng thời định nghĩa rõ cách trao đổi với ngữ cảnh khác.
+If a single `Customer` model is shared across all departments, that class easily bloats with unrelated fields and rules. Any change in one department can also impact others. Bounded contexts allow each context to keep a model suited to its responsibilities while clearly defining how it communicates with other contexts.
 
-Bounded context là ranh giới của mô hình và ngôn ngữ. Nó có thể được triển khai thành một module trong cùng ứng dụng, một ứng dụng riêng hoặc một microservice. Bản thân khái niệm này không bắt buộc phải có một tiến trình, máy chủ hay cơ sở dữ liệu riêng.
+A bounded context is a boundary of model and language. It can be deployed as a module inside the same application, a separate application, or a microservice. The concept itself does not mandate a dedicated process, server, or database.
 
-### Subdomain khác bounded context như thế nào?
+### How Does a Subdomain Differ from a Bounded Context?
 
-Hai khái niệm liên quan nhưng không đồng nghĩa:
+These two concepts are related yet not synonymous:
 
-| Tiêu chí | Subdomain | Bounded context |
+| Criterion | Subdomain | Bounded Context |
 | --- | --- | --- |
-| Thuộc về | Không gian vấn đề nghiệp vụ | Không gian giải pháp và mô hình phần mềm |
-| Câu hỏi chính | Doanh nghiệp cần năng lực nào? | Mô hình và ngôn ngữ nào có hiệu lực trong ranh giới này? |
-| Cách nhận diện | Theo hoạt động, mục tiêu và năng lực kinh doanh | Theo tính nhất quán của mô hình, thuật ngữ và trách nhiệm |
-| Quan hệ | Có thể được hỗ trợ bởi một hoặc nhiều mô hình | Có thể bao phủ một phần hoặc nhiều phần của các nhu cầu nghiệp vụ liên quan |
+| Belongs to | The business problem space | The solution and software modeling space |
+| Primary question | What capabilities does the business need? | Which model and language apply within this boundary? |
+| How identified | By business activities, goals, and capabilities | By consistency of model, terminology, and responsibility |
+| Relationship | Can be supported by one or more models | Can cover one part or multiple related parts of business needs |
 
-Không nên mặc định một subdomain luôn tương ứng chính xác với một bounded context. Một subdomain lớn có thể cần nhiều bounded context; ngược lại, một bounded context có thể hỗ trợ các phần nghiệp vụ liên quan nhau. Đội cần xác định ranh giới dựa trên cách nghiệp vụ vận hành và mức độ nhất quán của mô hình.
+Do not assume a subdomain always maps one-to-one to a bounded context. One large subdomain may require multiple bounded contexts; conversely, one bounded context may support closely related business needs. The team must determine boundaries based on how the business operates and where model consistency holds.
 
-### Context map: mô tả quan hệ giữa các bounded context
+### Context Map: Describing Relationships Between Bounded Contexts
 
-Khi có nhiều bounded context, chúng không tồn tại độc lập hoàn toàn. Chúng có thể cần chia sẻ thông tin, đồng bộ quy trình hoặc phụ thuộc vào mô hình do ngữ cảnh khác cung cấp. **Context map (bản đồ ngữ cảnh)** mô tả các ranh giới đó và quan hệ giữa chúng.
+When multiple bounded contexts exist, they do not live in total isolation. They may need to share information, synchronize workflows, or rely on a model supplied by another context. A **context map** depicts those boundaries and the relationships between them.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```mermaid
 flowchart LR
-    Sales[Ngữ cảnh bán hàng]
-    Billing[Ngữ cảnh kế toán]
-    Inventory[Ngữ cảnh tồn kho]
-    Shipping[Ngữ cảnh vận chuyển]
-    Sales -->|Yêu cầu thanh toán| Billing
-    Sales -->|Yêu cầu giữ hàng| Inventory
-    Inventory -->|Thông tin sẵn sàng giao| Shipping
-    Billing -->|Kết quả thanh toán| Sales
+    Sales[Sales Context]
+    Billing[Billing Context]
+    Inventory[Inventory Context]
+    Shipping[Shipping Context]
+    Sales -->|Payment request| Billing
+    Sales -->|Stock reservation request| Inventory
+    Inventory -->|Ready-to-ship info| Shipping
+    Billing -->|Payment result| Sales
 ```
 
-Các mũi tên thể hiện quan hệ trao đổi ở mức khái niệm; cách tích hợp cụ thể có thể là gọi API, gửi thông điệp, trao đổi sự kiện hoặc một cơ chế khác. Khi thiết kế context map, đội cần làm rõ bên nào sở hữu mô hình, bên nào phụ thuộc, dữ liệu nào được trao đổi và ai chịu trách nhiệm khi hợp đồng tích hợp thay đổi.
+The arrows show conceptual exchange relationships; actual integration may use API calls, messaging, event exchange, or another mechanism. When designing a context map, the team clarifies which side owns the model, which side depends on it, what data is exchanged, and who handles changes to integration contracts.
 
-Một số kiểu quan hệ thường gặp:
+Common relationship types include:
 
-- **Shared Kernel:** hai ngữ cảnh chia sẻ một phần nhỏ mô hình hoặc mã nguồn. Phần dùng chung cần được quản trị chặt vì thay đổi có thể tác động đến cả hai bên.
-- **Customer-Supplier:** ngữ cảnh cung cấp (upstream) cung cấp khả năng hoặc dữ liệu cho ngữ cảnh tiêu thụ (downstream). Bên tiêu thụ có thể nêu nhu cầu; hai bên cần thống nhất cách phối hợp.
-- **Conformist:** bên downstream chấp nhận mô hình và hợp đồng của upstream, thường vì không có đủ quyền hoặc lợi ích để yêu cầu thay đổi.
-- **Anti-Corruption Layer (ACL):** một lớp chuyển đổi bảo vệ mô hình nội bộ khỏi cách biểu diễn hoặc quy tắc không phù hợp từ hệ thống bên ngoài. ACL dịch dữ liệu và ý nghĩa sang ngôn ngữ của bounded context hiện tại.
-- **Open Host Service và Published Language:** bên cung cấp công bố một giao diện hoặc ngôn ngữ trao đổi ổn định để nhiều bên tiêu thụ có thể tích hợp.
-- **Partnership:** hai đội phụ thuộc lẫn nhau và cần phối hợp trực tiếp để cùng đạt mục tiêu.
-- **Separate Ways:** hai phần nghiệp vụ ít cần tích hợp; đôi khi giữ độc lập đơn giản và hiệu quả hơn xây dựng một kết nối tốn kém.
+- **Shared Kernel:** two contexts share a small piece of a model or codebase. The shared part needs strict governance because changes can affect both sides.
+- **Customer-Supplier:** the supplying context (upstream) provides capabilities or data to the consuming context (downstream). The consumer can voice requirements; both sides agree on coordination.
+- **Conformist:** the downstream side accepts the upstream model and contract, typically because it lacks authority or incentive to request changes.
+- **Anti-Corruption Layer (ACL):** a translation layer shielding the internal model from unsuitable representations or rules in an external system. The ACL translates data and meaning into the current bounded context's language.
+- **Open Host Service and Published Language:** the provider publishes a stable interface or exchange language so multiple consumers can integrate.
+- **Partnership:** two teams depend on each other and must coordinate directly to reach shared goals.
+- **Separate Ways:** two business areas rarely need integration; sometimes staying independent is simpler and more effective than building a costly connection.
 
-Không cần áp dụng mọi kiểu quan hệ vào mọi hệ thống. Giá trị của context map nằm ở việc làm lộ ra phụ thuộc, quyền sở hữu và chi phí phối hợp để đội có quyết định kiến trúc phù hợp.
+Not every relationship type needs to appear in every system. A context map's value lies in exposing dependencies, ownership, and coordination costs so the team can make sound architectural decisions.
 
-## 3. Tactical design: biểu diễn quy tắc nghiệp vụ trong mô hình
+## 3. Tactical Design: Expressing Business Rules in the Model
 
-Sau khi xác định được phạm vi và ranh giới, đội thiết kế các đối tượng và hành vi bên trong từng bounded context. Những building block sau giúp mô hình diễn đạt quy tắc nghiệp vụ một cách rõ ràng.
+Once scope and boundaries are established, the team designs objects and behaviors inside each bounded context. The following building blocks help the model express business rules clearly.
 
-### Entity: đối tượng có định danh và vòng đời
+### Entity: An Object with Identity and Lifecycle
 
-**Entity (thực thể)** là đối tượng được phân biệt chủ yếu bằng định danh ổn định, không chỉ bằng các thuộc tính hiện tại. Hai entity có thể có cùng tên hoặc cùng giá trị thuộc tính nhưng vẫn là hai đối tượng khác nhau nếu định danh khác nhau.
+An **entity** is an object distinguished primarily by a stable identity rather than merely its current attributes. Two entities can share the same name or attribute values yet remain two distinct objects if their identities differ.
 
-Ví dụ, hai đơn hàng có cùng khách hàng, cùng sản phẩm và cùng tổng tiền vẫn là hai đơn hàng riêng vì có mã đơn khác nhau. Một đơn hàng giữ định danh trong suốt vòng đời dù trạng thái, địa chỉ giao hoặc danh sách dòng hàng có thể thay đổi theo quy tắc.
+For example, two orders with the same customer, products, and total amount are still two separate orders because they have different order IDs. An order retains its identity across its lifecycle even as its status, delivery address, or line items change according to rules.
 
-Entity thường có:
+An entity typically has:
 
-- Định danh riêng và ổn định.
-- Trạng thái thay đổi theo thời gian.
-- Hành vi kiểm soát những thay đổi hợp lệ của trạng thái.
+- A distinct, stable identity.
+- State that evolves over time.
+- Behavior controlling valid state transitions.
 
-Không phải mọi danh từ trong nghiệp vụ đều cần trở thành entity. Chỉ dùng entity khi định danh và vòng đời của đối tượng thực sự có ý nghĩa.
+Not every noun in the business needs to become an entity. Use an entity only when an object's identity and lifecycle truly carry business significance.
 
-### Value object: mô tả giá trị, không có định danh riêng
+### Value Object: Describing Value Without Separate Identity
 
-**Value object (đối tượng giá trị)** được xác định bởi giá trị của các thuộc tính. Hai value object có cùng giá trị được xem là tương đương; chúng không cần định danh riêng để phân biệt.
+A **value object** is defined by the values of its attributes. Two value objects with identical values are considered equivalent; they need no separate identity to tell them apart.
 
-Ví dụ:
+Examples:
 
-- `Money` gồm số tiền và loại tiền tệ.
-- `Address` gồm đường, phường, thành phố và mã bưu chính.
-- `DateRange` gồm ngày bắt đầu và ngày kết thúc.
-- `Quantity` biểu diễn số lượng cùng đơn vị đo.
+- `Money` consisting of an amount and currency.
+- `Address` consisting of street, ward, city, and postal code.
+- `DateRange` consisting of start date and end date.
+- `Quantity` representing an amount alongside a unit of measure.
 
-Value object thường nên bất biến (immutable): khi cần thay đổi, tạo giá trị mới thay vì sửa một phần trạng thái bên trong. Cách này giúp giảm tác dụng phụ và làm các quy tắc kiểm tra giá trị dễ kiểm soát. Chẳng hạn, `Money` nên ngăn việc cộng trực tiếp hai khoản tiền khác loại tiền tệ nếu chưa có quy tắc quy đổi rõ ràng.
+Value objects should usually be immutable: when a change is needed, construct a new value rather than mutating internal state in place. This reduces side effects and makes value validation rules easier to control. For instance, `Money` should disallow directly adding two amounts in different currencies unless an explicit conversion rule applies.
 
-### Aggregate: ranh giới nhất quán của một nhóm đối tượng
+### Aggregate: Consistency Boundary of a Group of Objects
 
-**Aggregate (cụm tổng hợp)** là một nhóm entity và value object được xem như một đơn vị nhất quán khi áp dụng các quy tắc nghiệp vụ. Mỗi aggregate có một **aggregate root (gốc aggregate)** làm điểm truy cập từ bên ngoài. Đối tượng khác không nên tự ý thay đổi các thành phần nội bộ mà bỏ qua root.
+An **aggregate** is a group of entities and value objects treated as a consistency unit when applying business rules. Each aggregate has an **aggregate root** serving as the external entry point. External objects should not arbitrarily alter internal components while bypassing the root.
 
-Ví dụ, `Order` có thể là aggregate root, quản lý các `OrderLine` bên trong. Đơn hàng chịu trách nhiệm bảo đảm những quy tắc như:
+For example, `Order` can act as an aggregate root managing internal `OrderLine` items. The order enforces rules such as:
 
-- Không thể xác nhận một đơn hàng không có dòng hàng.
-- Số lượng trong mỗi dòng hàng phải lớn hơn 0.
-- Chỉ đơn hàng ở trạng thái cho phép mới có thể được xác nhận hoặc hủy.
-- Tổng tiền phải được tính theo quy tắc giá và giảm giá đã thống nhất.
+- An order without line items cannot be confirmed.
+- The quantity in each line item must be greater than 0.
+- Only an order in an eligible status can be confirmed or canceled.
+- The total amount must be computed according to agreed pricing and discount rules.
 
-Một thao tác thay đổi trạng thái nên đi qua hành vi của aggregate root, chẳng hạn `order.confirm()`, để các bất biến (invariant) được kiểm tra tại nơi sở hữu chúng.
+Any state-changing operation should pass through the aggregate root's behavior, such as `order.confirm()`, so invariants are verified at the place that owns them.
 
-Một số nguyên tắc thiết kế hữu ích:
+Helpful design guidelines:
 
-- Giữ aggregate đủ nhỏ để bảo vệ những quy tắc thực sự cần nhất quán cùng nhau.
-- Bên ngoài aggregate chỉ tham chiếu aggregate khác bằng định danh khi có thể, thay vì giữ cả một đồ thị đối tượng lớn.
-- Không tạo aggregate chỉ để gom các bảng dữ liệu có quan hệ khóa ngoại.
-- Bắt đầu với ranh giới giao dịch của một aggregate; phối hợp nhiều aggregate bằng quy trình hoặc sự kiện khi nghiệp vụ cho phép nhất quán cuối cùng.
+- Keep aggregates small enough to protect only the rules that genuinely must stay consistent together.
+- Outside an aggregate, reference other aggregates by ID whenever possible rather than holding a large object graph.
+- Do not form aggregates merely to group database tables connected by foreign keys.
+- Start with a single-aggregate transaction boundary; coordinate multiple aggregates via workflows or events when the business permits eventual consistency.
 
-Aggregate không phải cách đặt tên khác cho một entity lớn. Nó xác định nơi các bất biến phải luôn đúng sau một thao tác nghiệp vụ.
+An aggregate is not just another name for a large entity. It defines where invariants must hold true after a business operation.
 
-### Repository: truy cập và lưu aggregate
+### Repository: Retrieving and Storing Aggregates
 
-**Repository (kho lưu trữ)** cung cấp cách lấy và lưu aggregate mà không buộc mô hình miền phụ thuộc vào chi tiết truy vấn hoặc công nghệ lưu trữ. Trong mô hình hướng đối tượng, repository thường được sử dụng như một tập hợp các aggregate root: tìm một đơn hàng theo mã, thêm đơn mới hoặc lưu thay đổi của đơn hàng.
+A **repository** provides a way to retrieve and store aggregates without forcing the domain model to depend on query details or storage technology. In an object-oriented model, a repository is typically used like a collection of aggregate roots: finding an order by ID, adding a new order, or saving changes to an order.
 
-Ví dụ về hợp đồng ở mức miền:
+Example of a domain-level contract:
 
 ```java
 public interface OrderRepository {
@@ -187,113 +187,113 @@ public interface OrderRepository {
 }
 ```
 
-Phần triển khai có thể dùng JPA, JDBC, một cơ sở dữ liệu tài liệu hoặc một hệ thống lưu trữ khác. Domain/application layer làm việc với hợp đồng; infrastructure layer cung cấp cách thực hiện hợp đồng đó.
+The implementation might use JPA, JDBC, a document database, or another persistence mechanism. The domain/application layer works against the contract; the infrastructure layer supplies how that contract is fulfilled.
 
-Không nhất thiết tạo một repository cho từng bảng hoặc từng entity con. Repository thường tập trung vào aggregate root vì root là ranh giới truy cập và nhất quán của aggregate.
+You do not need a repository for every table or child entity. Repositories typically center on aggregate roots because the root defines the aggregate's access and consistency boundary.
 
-### Domain event: ghi nhận điều đã xảy ra trong miền
+### Domain Event: Recording What Happened in the Domain
 
-**Domain event (sự kiện miền)** biểu diễn một sự việc nghiệp vụ đã xảy ra và có ý nghĩa đối với miền. Tên sự kiện thường ở thì quá khứ, ví dụ `OrderConfirmed`, `PaymentReceived` hoặc `StockReserved`.
+A **domain event** represents a meaningful business occurrence that has happened in the domain. Event names are typically past tense, such as `OrderConfirmed`, `PaymentReceived`, or `StockReserved`.
 
-Domain event hữu ích khi một thay đổi trong một phần mô hình cần được phần khác phản ứng. Ví dụ, sau khi đơn hàng được xác nhận, quy trình tồn kho có thể bắt đầu giữ hàng. Sự kiện giúp mô tả sự thật đã xảy ra mà không buộc aggregate phát lệnh gọi trực tiếp đến mọi thành phần quan tâm.
+Domain events are useful when a change in one part of the model needs other parts to react. For example, after an order is confirmed, the inventory workflow can start reserving stock. Events describe a fact that happened without forcing the aggregate to make direct calls to every interested component.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Command (lệnh):** yêu cầu thực hiện một hành động, ví dụ `ConfirmOrder`.
-- **Domain event:** thông báo một sự việc đã xảy ra trong mô hình, ví dụ `OrderConfirmed`.
-- **Integration event:** hợp đồng sự kiện được công bố qua ranh giới bounded context hoặc hệ thống để bên khác có thể tiêu thụ. Nó thường được ánh xạ từ sự kiện nội bộ và cần được quản trị như một hợp đồng tích hợp.
+- **Command:** a request to perform an action, such as `ConfirmOrder`.
+- **Domain event:** a notification that something happened in the model, such as `OrderConfirmed`.
+- **Integration event:** an event contract published across bounded context or system boundaries for external consumption. It is usually mapped from internal events and must be governed as an integration contract.
 
-Trong hệ thống có giao dịch cơ sở dữ liệu và message broker, đội cần bảo đảm sự kiện được phát ra nhất quán với dữ liệu đã lưu. Một cách thường dùng là transactional outbox: ghi thay đổi miền và thông điệp cần phát vào cùng giao dịch, sau đó tiến trình riêng gửi thông điệp. Đây là kỹ thuật triển khai hỗ trợ độ tin cậy, không phải điều kiện để một mô hình được xem là DDD.
+In systems combining database transactions and message brokers, the team must ensure events are published consistently with saved data. A common approach is the transactional outbox: writing domain changes and outgoing messages in the same transaction, then having a separate process dispatch messages. This is an implementation technique supporting reliability, not a prerequisite for a model to count as DDD.
 
-### Domain service và application service
+### Domain Service and Application Service
 
-Hai loại service này thường xuất hiện cùng các building block trên:
+These two types of services frequently appear alongside the building blocks above:
 
-- **Domain service** chứa một quy tắc nghiệp vụ có ý nghĩa trong miền nhưng không tự nhiên thuộc về một entity hay value object cụ thể. Nó nên diễn đạt bằng ngôn ngữ miền và không trở thành nơi chứa mọi nghiệp vụ.
-- **Application service** điều phối một use case: nhận yêu cầu, tải aggregate qua repository, gọi hành vi miền, quản lý ranh giới giao dịch và phối hợp với các cổng tích hợp. Nó tổ chức luồng công việc, còn quy tắc cốt lõi vẫn thuộc mô hình miền.
+- **Domain service:** holds a meaningful business rule in the domain that does not naturally belong to a specific entity or value object. It should be expressed in domain language without becoming a dumping ground for all business logic.
+- **Application service:** orchestrates a use case: receiving a request, loading aggregates via repositories, invoking domain behavior, managing transaction boundaries, and coordinating integration ports. It organizes workflow execution while core rules remain in the domain model.
 
-Nếu application service chứa hàng loạt điều kiện nghiệp vụ và entity chỉ có getter/setter, mô hình dễ trở thành **anemic domain model** (mô hình miền nghèo hành vi). Khi đó, quy tắc nằm rải rác trong các service và khó bảo đảm nhất quán. Tuy vậy, với nghiệp vụ đơn giản, mô hình dữ liệu và service thủ tục có thể là lựa chọn hợp lý; không nên ép mọi ứng dụng dùng đầy đủ tactical pattern.
+If application services contain numerous business conditionals while entities only expose getters and setters, the model easily degrades into an **anemic domain model**. Rules then scatter across services and consistency becomes hard to guarantee. Still, for simple business logic, a data model with procedural services can be a reasonable choice; do not force every application to use every tactical pattern.
 
-## 4. DDD và microservices: phương pháp thiết kế so với cách tổ chức dịch vụ
+## 4. DDD and Microservices: Design Method vs. Service Organization
 
-DDD và microservices thường đi cùng nhau vì bounded context có thể là cơ sở tốt để xác định ranh giới service. Nhưng hai khái niệm này không cùng loại.
+DDD and microservices often go together because bounded contexts can provide a solid basis for defining service boundaries. Yet the two concepts are not of the same category.
 
-| Tiêu chí | DDD | Microservices |
+| Criterion | DDD | Microservices |
 | --- | --- | --- |
-| Bản chất | Cách tiếp cận phân tích và thiết kế phần mềm lấy miền nghiệp vụ làm trọng tâm | Phong cách kiến trúc chia hệ thống thành các dịch vụ nhỏ, có trách nhiệm rõ và có thể triển khai độc lập |
-| Câu hỏi chính | Mô hình nghiệp vụ nào đúng, thuật ngữ nào có nghĩa gì, ranh giới nào hợp lý? | Dịch vụ nào sở hữu chức năng và dữ liệu nào, được triển khai và vận hành độc lập ra sao? |
-| Trọng tâm | Mô hình miền, ngôn ngữ chung, bounded context và quy tắc nghiệp vụ | Ranh giới dịch vụ, giao tiếp mạng, triển khai, khả năng mở rộng và vận hành |
-| Phạm vi áp dụng | Có thể dùng trong monolith, modular monolith hoặc hệ thống phân tán | Là một lựa chọn tổ chức kiến trúc và triển khai hệ thống |
+| Nature | A domain-centered software analysis and design approach | An architectural style splitting a system into small, clearly scoped, independently deployable services |
+| Primary question | Which business model is right, what do terms mean, and what boundaries make sense? | Which service owns which functions and data, and how is it deployed and operated independently? |
+| Focus | Domain model, Ubiquitous Language, bounded contexts, and business rules | Service boundaries, network communication, deployment, scalability, and operations |
+| Applicability | Can be used in a monolith, modular monolith, or distributed system | An architectural and deployment choice for organizing a system |
 
-### Bounded context có thể gợi ý ranh giới microservice
+### Bounded Contexts Can Suggest Microservice Boundaries
 
-Giả sử hệ thống có các bounded context Bán hàng, Tồn kho, Thanh toán và Vận chuyển. Khi các ngữ cảnh có mô hình, đội sở hữu, vòng đời triển khai và nhu cầu mở rộng riêng, chúng có thể trở thành những microservice độc lập.
+Suppose a system has Sales, Inventory, Payment, and Shipping bounded contexts. When contexts have distinct models, owning teams, deployment lifecycles, and scaling needs, they can become independent microservices.
 
-Tuy nhiên, không nên tự động tạo một microservice cho mỗi bounded context. Một số ngữ cảnh có thể còn nhỏ, thay đổi cùng nhau hoặc chưa cần triển khai độc lập. Chúng có thể ở chung trong một ứng dụng nhưng vẫn giữ ranh giới module, mô hình và quyền sở hữu rõ ràng. Ngược lại, một bounded context lớn có thể cần được chia nhỏ hơn sau khi hiểu rõ các năng lực và ranh giới bên trong.
+However, do not automatically turn every bounded context into a microservice. Some contexts may be small, change together, or not yet require independent deployment. They can live inside one application while preserving clear module, model, and ownership boundaries. Conversely, a large bounded context may need splitting further once internal capabilities and boundaries become clearer.
 
-DDD cũng không yêu cầu mỗi entity, aggregate hay bảng dữ liệu trở thành một service. Chia service theo bảng hoặc danh từ thường tạo ra nhiều lời gọi mạng nhỏ, phụ thuộc dữ liệu chặt chẽ và khó thực hiện một quy trình nghiệp vụ trọn vẹn. Ranh giới service nên phản ánh trách nhiệm nghiệp vụ và quyền sở hữu dữ liệu, đồng thời cân nhắc khả năng triển khai, vận hành và phối hợp giữa các đội.
+Nor does DDD require every entity, aggregate, or database table to become a service. Splitting services by table or noun typically causes chatty network calls, tight data coupling, and difficulty completing an end-to-end business process. Service boundaries should reflect business responsibilities and data ownership while accounting for deployment, operations, and team coordination.
 
-### Có thể áp dụng DDD trong monolith
+### DDD Can Be Applied Inside a Monolith
 
-Một **modular monolith** có thể tổ chức mã nguồn thành các module tương ứng với bounded context. Mỗi module sở hữu mô hình và quy tắc của mình; giao tiếp qua giao diện được xác định rõ. Các module có thể chạy trong cùng một tiến trình và dùng chung hạ tầng triển khai, nhưng vẫn duy trì ranh giới logic.
+A **modular monolith** can organize source code into modules corresponding to bounded contexts. Each module owns its model and rules and communicates through well-defined interfaces. Modules run in the same process and share deployment infrastructure while preserving logical boundaries.
 
-Đây thường là điểm khởi đầu thực tế khi đội muốn xây dựng mô hình nghiệp vụ rõ ràng mà chưa cần gánh chi phí của hệ thống phân tán. Nếu sau này một module có nhu cầu triển khai độc lập, ranh giới đã rõ sẽ giúp việc tách service dễ đánh giá hơn.
+This is often a practical starting point when the team wants an explicit business model without taking on the operational cost of a distributed system. If a module later needs independent deployment, already-clear boundaries make service extraction much easier to evaluate.
 
-### Microservices không tự động tạo ra DDD
+### Microservices Do Not Automatically Produce DDD
 
-Một hệ thống có nhiều service vẫn có thể có mô hình nghiệp vụ yếu. Nếu các service cùng sửa một cơ sở dữ liệu, dùng chung một mô hình `Customer` khổng lồ và phải phối hợp qua nhiều lời gọi đồng bộ để hoàn tất một thao tác, hệ thống có thể trở thành distributed monolith (monolith phân tán): phức tạp vận hành nhưng vẫn phụ thuộc chặt.
+A system with many services can still have a weak business model. If services share and mutate the same database, rely on a massive shared `Customer` model, and require chains of synchronous calls to finish one operation, the system risks becoming a distributed monolith: operationally complex yet tightly coupled.
 
-Microservices giải quyết nhu cầu độc lập triển khai, mở rộng và sở hữu dịch vụ. DDD hỗ trợ tìm ranh giới nghiệp vụ và mô hình phù hợp. Dùng microservices mà không hiểu miền nghiệp vụ có thể chỉ phân tán sự mơ hồ sang nhiều tiến trình.
+Microservices address needs for independent deployment, scaling, and service ownership. DDD helps find suitable business boundaries and models. Using microservices without understanding the domain may simply distribute ambiguity across multiple processes.
 
-## 5. DDD và kiến trúc phân lớp: mô hình nghiệp vụ so với cách tổ chức mã nguồn
+## 5. DDD and Layered Architecture: Business Model vs. Code Organization
 
-**Kiến trúc phân lớp (layered architecture)** chia ứng dụng thành các lớp theo trách nhiệm. Một cách tổ chức phổ biến gồm:
+**Layered architecture** splits an application into layers by responsibility. A common organization consists of:
 
-| Lớp | Trách nhiệm | Ví dụ trong xử lý đơn hàng |
+| Layer | Responsibility | Example in Order Processing |
 | --- | --- | --- |
-| Presentation / Interface | Nhận yêu cầu và trả kết quả qua giao diện, API hoặc giao thức khác | REST controller nhận yêu cầu xác nhận đơn hàng |
-| Application | Điều phối use case, quản lý giao dịch và gọi các thành phần cần thiết | `ConfirmOrderService` tải đơn, gọi `order.confirm()` và lưu lại |
-| Domain | Chứa mô hình, hành vi và quy tắc nghiệp vụ | `Order`, `OrderLine`, `Money`, quy tắc xác nhận đơn |
-| Infrastructure | Hiện thực lưu trữ, nhắn tin, truy cập dịch vụ ngoài và các chi tiết kỹ thuật | JPA repository adapter, message broker adapter |
+| Presentation / Interface | Receives requests and returns responses over UI, APIs, or other protocols | REST controller receiving an order confirmation request |
+| Application | Orchestrates use cases, manages transactions, and calls required components | `ConfirmOrderService` loads the order, calls `order.confirm()`, and saves it |
+| Domain | Contains the model, behavior, and business rules | `Order`, `OrderLine`, `Money`, order confirmation rules |
+| Infrastructure | Implements persistence, messaging, external service calls, and technical details | JPA repository adapter, message broker adapter |
 
-Kiến trúc phân lớp trả lời câu hỏi **mã nguồn được chia theo trách nhiệm nào và phụ thuộc theo hướng nào**. DDD trả lời câu hỏi **mô hình nghiệp vụ cần thể hiện điều gì và được chia ranh giới ra sao**. Vì vậy, hai cách tiếp cận bổ trợ nhau.
+Layered architecture answers **how source code is organized by responsibility and which direction dependencies point**. DDD answers **what the business model must express and how its boundaries are drawn**. Therefore, the two approaches complement each other.
 
-Trong cách tổ chức thường gặp, presentation gọi application; application sử dụng domain và các hợp đồng cần thiết; infrastructure triển khai những hợp đồng đó. Chi tiết hạ tầng nên phụ thuộc vào chính sách nghiệp vụ thông qua abstraction, để thay cơ sở dữ liệu hoặc message broker không buộc đội viết lại quy tắc miền.
+In a typical arrangement, presentation calls application; application uses domain and necessary contracts; infrastructure implements those contracts. Infrastructure details should depend on business policies via abstractions so swapping a database or message broker does not force rewriting domain rules.
 
-Ví dụ, `OrderRepository` có thể được khai báo như một interface mà application hoặc domain cần. Một adapter trong infrastructure hiện thực interface đó bằng JPA. `Order` không cần biết dữ liệu được lưu bằng PostgreSQL, MongoDB hay một cơ chế khác để thực thi quy tắc xác nhận đơn.
+For example, `OrderRepository` can be declared as an interface required by application or domain. An adapter in infrastructure implements that interface using JPA. `Order` does not need to know whether data is stored in PostgreSQL, MongoDB, or another mechanism to enforce order confirmation rules.
 
-DDD không bắt buộc dùng đúng bốn lớp trên. Mô hình miền cũng có thể được tổ chức với kiến trúc hexagonal (ports and adapters), onion hoặc clean architecture. Những kiến trúc này nhấn mạnh việc bảo vệ phần lõi và hướng phụ thuộc vào trong; chúng có thể kết hợp với DDD để giữ mô hình miền ít bị chi phối bởi hạ tầng.
+DDD does not require exactly those four layers. A domain model can also be structured using hexagonal (ports and adapters), onion, or clean architecture. Those architectures emphasize protecting the core and pointing dependencies inward; they pair well with DDD to keep the domain model insulated from infrastructure concerns.
 
-## 6. DDD và framework: tư duy thiết kế so với công cụ kỹ thuật
+## 6. DDD and Frameworks: Design Thinking vs. Technical Tooling
 
-**Framework** là bộ khung phần mềm cung cấp quy ước, thư viện và cơ chế để xây dựng ứng dụng. Ví dụ, Spring hỗ trợ dependency injection, quản lý bean, web và giao dịch; Hibernate hỗ trợ ánh xạ đối tượng với cơ sở dữ liệu quan hệ; các framework messaging hỗ trợ gửi và nhận thông điệp.
+A **framework** is a software toolkit providing conventions, libraries, and mechanisms for building applications. For example, Spring supports dependency injection, bean management, web handling, and transactions; Hibernate supports object-relational mapping; messaging frameworks handle sending and receiving messages.
 
-Framework giúp triển khai nhanh và nhất quán, nhưng không tự xác định:
+Frameworks speed up consistent implementation, yet they cannot determine on their own:
 
-- Đâu là core subdomain của doanh nghiệp.
-- Thuật ngữ “đơn đã xác nhận” có ý nghĩa gì.
-- `Order` và `Payment` thuộc cùng hay khác bounded context.
-- Aggregate nào chịu trách nhiệm bảo vệ một bất biến.
-- Khi nào một domain event cần được công bố cho ngữ cảnh khác.
+- Which area is the company's core subdomain.
+- What the term “confirmed order” means.
+- Whether `Order` and `Payment` belong in the same or separate bounded contexts.
+- Which aggregate is responsible for protecting an invariant.
+- When a domain event should be published to another context.
 
-Đó là các quyết định thiết kế cần hiểu biết nghiệp vụ. Framework có thể cung cấp cơ chế để hiện thực quyết định, nhưng không thay thế quá trình khám phá và mô hình hóa miền.
+Those are design decisions requiring business understanding. Frameworks provide mechanisms to implement decisions, but they cannot replace domain discovery and modeling.
 
-Ví dụ, Hibernate có thể khiến đội thuận tiện tạo entity từ bảng dữ liệu. Nhưng entity trong ORM và entity trong DDD không nhất thiết là cùng một khái niệm. Một lớp có annotation `@Entity` chỉ cho biết lớp được ánh xạ theo cơ chế ORM; điều đó không chứng minh nó có định danh nghiệp vụ phù hợp, hành vi miền hay thuộc về một aggregate được thiết kế tốt.
+For example, Hibernate can make it convenient to generate entities from database tables. Yet an ORM entity and a DDD entity are not necessarily the same concept. A class annotated with `@Entity` only indicates ORM mapping; it does not prove the class has an appropriate business identity, domain behavior, or belongs to a well-designed aggregate.
 
-Có thể dùng annotation và framework trong domain model nếu lợi ích thực tế lớn hơn chi phí phụ thuộc. Với miền phức tạp, đội thường cố giữ quy tắc nghiệp vụ ít phụ thuộc vào framework, đặt chi tiết ánh xạ và truy cập dữ liệu ở adapter hoặc infrastructure. Với ứng dụng CRUD đơn giản, cách tiếp cận trực tiếp hơn có thể tiết kiệm công sức. Mức độ tách biệt nên tương xứng với độ phức tạp và tốc độ thay đổi của miền.
+Annotations and framework features can be used inside a domain model if practical benefits outweigh dependency costs. For complex domains, teams often keep business rules lightly coupled to frameworks, placing mapping and data-access details in adapters or infrastructure. For simple CRUD apps, a more direct approach can save effort. The degree of separation should match the domain's complexity and rate of change.
 
-## 7. Ghép các khái niệm vào một luồng xử lý đơn hàng
+## 7. Putting the Concepts Together in an Order-Processing Flow
 
-Xét use case khách hàng xác nhận đơn hàng:
+Consider the use case where a customer confirms an order:
 
-1. API nhận lệnh `ConfirmOrder` và chuyển yêu cầu vào application service của bounded context Bán hàng.
-2. Application service dùng `OrderRepository` để tải aggregate `Order` theo mã đơn.
-3. Application service gọi hành vi `order.confirm()`. Aggregate kiểm tra các invariant, chẳng hạn đơn phải có ít nhất một dòng hàng và đang ở trạng thái cho phép xác nhận.
-4. Nếu hợp lệ, aggregate cập nhật trạng thái và ghi nhận domain event `OrderConfirmed`.
-5. Application service lưu aggregate trong giao dịch. Cơ chế phát sự kiện bảo đảm thông điệp chỉ được công bố phù hợp với kết quả lưu dữ liệu; transactional outbox là một lựa chọn triển khai.
-6. Ngữ cảnh Tồn kho tiếp nhận integration event tương ứng và thực hiện quy tắc giữ hàng của chính nó. Kết quả giữ hàng có thể được phản hồi bằng một sự kiện khác để ngữ cảnh Bán hàng tiếp tục quy trình.
+1. An API receives the `ConfirmOrder` command and passes the request to an application service in the Sales bounded context.
+2. The application service uses `OrderRepository` to load the `Order` aggregate by order ID.
+3. The application service invokes `order.confirm()`. The aggregate checks invariants, such as ensuring the order has at least one line item and is in a state that allows confirmation.
+4. If valid, the aggregate updates its state and records the `OrderConfirmed` domain event.
+5. The application service saves the aggregate within a transaction. Event publishing ensures the message is emitted consistently with the persistence outcome; a transactional outbox is one implementation option.
+6. The Inventory context receives the corresponding integration event and executes its own stock reservation rules. The reservation result can be communicated back via another event so Sales can continue the workflow.
 
-Đoạn mã rút gọn dưới đây minh họa nơi đặt hành vi nghiệp vụ. Các kiểu `OrderId`, `OrderLine` và cơ chế ghi nhận sự kiện được lược giản để tập trung vào ý tưởng:
+The simplified snippet below illustrates where business behavior lives. Types such as `OrderId`, `OrderLine`, and event recording are simplified to highlight the core idea:
 
 ```java
 public final class Order {
@@ -315,52 +315,52 @@ public final class Order {
 }
 ```
 
-Điều đáng chú ý không phải cú pháp Java mà là trách nhiệm: application service điều phối use case; aggregate `Order` bảo vệ quy tắc của đơn; repository lưu aggregate; domain event ghi nhận sự việc đã xảy ra; bounded context Tồn kho dùng hợp đồng tích hợp để phản ứng theo mô hình riêng.
+What matters is not the Java syntax, but responsibility placement: the application service orchestrates the use case; the `Order` aggregate protects order rules; the repository persists the aggregate; the domain event records what occurred; and the Inventory bounded context uses an integration contract to react according to its own model.
 
-Cùng một luồng có thể chạy trong một modular monolith hoặc qua nhiều microservice. Nếu chạy trong monolith, các module có thể gọi nhau qua interface nội bộ hoặc cơ chế sự kiện trong tiến trình. Nếu tách thành microservices, giao tiếp có thể đi qua API hoặc message broker và cần xử lý độ trễ, lỗi mạng, retry, idempotency và nhất quán cuối cùng. Mô hình DDD giúp làm rõ ý nghĩa nghiệp vụ trong cả hai cách triển khai.
+The exact same flow can run inside a modular monolith or across multiple microservices. Inside a monolith, modules can communicate via internal interfaces or in-process events. Across microservices, communication may go over APIs or message brokers and must account for latency, network failures, retries, idempotency, and eventual consistency. The DDD model clarifies business meaning under both deployment styles.
 
-## 8. Bảng phân biệt nhanh
+## 8. Quick Comparison Table
 
-| Khái niệm | Trả lời câu hỏi | Vai trò trong hệ thống |
+| Concept | Question Answered | Role in the System |
 | --- | --- | --- |
-| DDD | Làm sao hiểu và mô hình hóa nghiệp vụ phức tạp? | Định hướng cách khám phá miền, tạo ngôn ngữ chung, xác định bounded context và xây dựng domain model. |
-| Subdomain | Doanh nghiệp có những năng lực hoặc vấn đề nghiệp vụ nào? | Phân tích và ưu tiên các phần của miền nghiệp vụ. |
-| Bounded context | Mô hình và ngôn ngữ nào có hiệu lực trong ranh giới này? | Giữ mô hình nhất quán và xác định quyền sở hữu. |
-| Context map | Các bounded context phụ thuộc và trao đổi với nhau thế nào? | Làm rõ quan hệ, hợp đồng và chiến lược tích hợp. |
-| Microservices | Dịch vụ được chia, triển khai và vận hành độc lập ra sao? | Tổ chức hệ thống phân tán theo các dịch vụ có trách nhiệm rõ. |
-| Kiến trúc phân lớp | Mã nguồn được tổ chức theo trách nhiệm và hướng phụ thuộc nào? | Tách giao diện, điều phối use case, miền nghiệp vụ và hạ tầng. |
-| Framework | Có cơ chế kỹ thuật nào giúp triển khai ứng dụng? | Cung cấp thư viện, quy ước và runtime để hiện thực hệ thống. |
+| DDD | How do we understand and model complex business domains? | Guides domain discovery, building a Ubiquitous Language, defining bounded contexts, and crafting a domain model. |
+| Subdomain | What business capabilities or problems does the enterprise have? | Analyzes and prioritizes parts of the business domain. |
+| Bounded context | Which model and language apply inside this boundary? | Keeps models consistent and clarifies ownership. |
+| Context map | How do bounded contexts depend on and interact with each other? | Clarifies relationships, contracts, and integration strategies. |
+| Microservices | How are services split, deployed, and operated independently? | Organizes a distributed system into clearly scoped services. |
+| Layered architecture | How is code organized by responsibility and dependency direction? | Separates interface, use-case orchestration, domain, and infrastructure. |
+| Framework | What technical mechanisms help build the application? | Supplies libraries, conventions, and runtime support to implement the system. |
 
-## 9. Khi nào nên áp dụng?
+## 9. When to Apply Each?
 
-DDD đặc biệt hữu ích khi nghiệp vụ có nhiều quy tắc, ngoại lệ, trạng thái và thuật ngữ dễ gây hiểu nhầm; khi nhiều nhóm cần phối hợp; hoặc khi phần mềm phải thay đổi theo cách doanh nghiệp vận hành. DDD giúp đội tập trung công sức mô hình hóa vào phần có độ phức tạp và giá trị nghiệp vụ cao.
+DDD is particularly valuable when the domain involves many rules, exceptions, states, and easily misunderstood terminology; when multiple teams must coordinate; or when software must evolve alongside how the company operates. DDD helps focus modeling effort on areas with high complexity and business value.
 
-Nếu ứng dụng chủ yếu là CRUD đơn giản, quy tắc ít và ổn định, một mô hình dữ liệu gọn cùng các service thủ tục có thể phù hợp hơn. Áp dụng mọi tactical pattern cho mọi màn hình sẽ tạo thêm lớp và khái niệm mà không đem lại giá trị tương xứng.
+If the application is mostly simple CRUD with few, stable rules, a lean data model paired with procedural services may fit better. Applying every tactical pattern to every screen adds extra classes and concepts without proportional payoff.
 
-Microservices phù hợp khi có nhu cầu thực tế về triển khai độc lập, mở rộng khác nhau, quyền sở hữu theo đội hoặc cô lập lỗi, đồng thời tổ chức có năng lực vận hành hệ thống phân tán. Nếu mục tiêu trước mắt là làm rõ nghiệp vụ và giảm phụ thuộc trong mã nguồn, modular monolith có thể đáp ứng tốt.
+Microservices fit when there is a real need for independent deployment, differing scaling profiles, team ownership, or fault isolation—and when the organization has the operational maturity to run distributed systems. If the immediate goal is clarifying business logic and reducing code coupling, a modular monolith can serve well.
 
-Kiến trúc phân lớp là một cách tổ chức trách nhiệm phổ biến và có thể dùng cùng DDD. Framework nên được chọn theo yêu cầu kỹ thuật, hệ sinh thái và năng lực của đội; lựa chọn framework không thay thế quyết định về mô hình miền.
+Layered architecture is a common way to organize responsibilities and pairs well with DDD. Frameworks should be chosen based on technical needs, ecosystem, and team proficiency; framework choices do not replace domain modeling decisions.
 
-Một trình tự thực hành có thể là:
+A practical sequence can look like this:
 
-1. Trao đổi với chuyên gia nghiệp vụ để hiểu quy trình, quy tắc, ngoại lệ và ngôn ngữ thực tế.
-2. Xác định các subdomain, đánh giá phần cốt lõi, hỗ trợ và phổ biến.
-3. Nhận diện bounded context dựa trên ranh giới của mô hình và ngôn ngữ.
-4. Vẽ context map để làm rõ quan hệ, phụ thuộc và hợp đồng giữa các ngữ cảnh.
-5. Trong từng bounded context, thiết kế entity, value object, aggregate, repository và domain event ở nơi chúng thực sự cần thiết.
-6. Chọn cách tổ chức mã nguồn và triển khai phù hợp: layered architecture, modular monolith, microservices hoặc kết hợp.
-7. Dùng framework để hiện thực các quyết định kỹ thuật, sau đó kiểm tra mô hình qua tình huống nghiệp vụ và phản hồi từ chuyên gia.
+1. Collaborate with domain experts to understand real workflows, rules, exceptions, and language.
+2. Identify subdomains, assessing core, supporting, and generic areas.
+3. Recognize bounded contexts based on model and language boundaries.
+4. Draw a context map to clarify relationships, dependencies, and contracts between contexts.
+5. Inside each bounded context, design entities, value objects, aggregates, repositories, and domain events where genuinely needed.
+6. Choose code organization and deployment styles: layered architecture, modular monolith, microservices, or a combination.
+7. Use frameworks to implement technical decisions, then validate the model against business scenarios and expert feedback.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Confusions
 
-- **“DDD nghĩa là phải dùng microservices.”** Không đúng. DDD có thể được áp dụng trong một monolith; bounded context chỉ gợi ý ranh giới service khi các điều kiện tổ chức và vận hành phù hợp.
-- **“Mỗi subdomain là một microservice.”** Không có ánh xạ một-một bắt buộc. Subdomain mô tả vấn đề nghiệp vụ; bounded context mô tả ranh giới mô hình; service là lựa chọn triển khai.
-- **“Có entity và repository là đã làm DDD.”** Chưa đủ. Các pattern chiến thuật chỉ hữu ích khi mô hình phản ánh đúng quy tắc và ngôn ngữ nghiệp vụ, trong một ranh giới được hiểu rõ.
-- **“DDD yêu cầu một kiến trúc phân lớp cố định.”** Không. DDD có thể kết hợp với layered, hexagonal, onion hoặc clean architecture.
-- **“Dùng Spring/Hibernate là dùng DDD.”** Không. Framework cung cấp cơ chế kỹ thuật; mô hình miền cần được khám phá và thiết kế từ nghiệp vụ.
-- **“Mọi đối tượng đều phải là entity hoặc aggregate.”** Không. Có khái niệm chỉ cần value object, kiểu dữ liệu đơn giản hoặc cấu trúc biểu diễn khác. Chỉ dùng pattern khi nó làm rõ quy tắc.
-- **“Aggregate là nhóm các bảng có quan hệ với nhau.”** Không. Aggregate là ranh giới nhất quán nghiệp vụ, được thiết kế quanh các invariant cần bảo vệ.
+- **“DDD means you must use microservices.”** Incorrect. DDD can be applied inside a monolith; bounded contexts only suggest service boundaries when organizational and operational conditions warrant them.
+- **“Every subdomain is one microservice.”** There is no mandatory one-to-one mapping. Subdomains describe business problems; bounded contexts define model boundaries; services are deployment choices.
+- **“Having entities and repositories means we are doing DDD.”** Insufficient. Tactical patterns are only useful when the model accurately reflects business rules and language inside a well-understood boundary.
+- **“DDD requires a fixed layered architecture.”** No. DDD pairs with layered, hexagonal, onion, or clean architecture.
+- **“Using Spring/Hibernate means using DDD.”** No. Frameworks supply technical mechanisms; domain models must be discovered and designed from the business.
+- **“Every object must be an entity or aggregate.”** No. Some concepts only need value objects, simple data types, or other representations. Use patterns only when they clarify rules.
+- **“An aggregate is a group of related database tables.”** No. An aggregate is a business consistency boundary designed around invariants that need protection.
 
-## Kết luận
+## Conclusion
 
-DDD giúp đội phát triển hiểu và mô hình hóa miền nghiệp vụ bằng ngôn ngữ chung, ranh giới rõ và các quy tắc được đặt đúng chỗ. Microservices quyết định cách chia và vận hành dịch vụ; kiến trúc phân lớp quyết định cách tổ chức trách nhiệm trong mã nguồn; framework cung cấp công cụ kỹ thuật để triển khai. Khi phân biệt được các câu hỏi này, đội có thể kết hợp chúng một cách có chủ đích: dùng DDD để tìm mô hình và ranh giới phù hợp, rồi chọn kiến trúc và công cụ dựa trên nhu cầu thực tế của hệ thống.
+DDD helps the development team understand and model the business domain with a Ubiquitous Language, clear boundaries, and well-placed rules. Microservices govern how services are partitioned and operated; layered architecture governs how responsibilities are structured in source code; frameworks provide technical tools for implementation. Once you distinguish these questions, the team can combine them intentionally: use DDD to find the right model and boundaries, then pick architectures and tools based on the actual needs of the system.

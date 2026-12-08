@@ -1,24 +1,24 @@
-# FFT bằng chia để trị chẵn–lẻ
+# FFT via Even–Odd Divide and Conquer
 
-**Chủ đề:** Computer Science Algorithms · Đa thức và biến đổi
+**Topic:** Computer Science Algorithms · Polynomials and Transforms
 
-## 1. Vì sao FFT xuất hiện trong bài toán đa thức?
+## 1. Why Does FFT Appear in Polynomial Problems?
 
-Một đa thức có thể được biểu diễn bằng **mảng hệ số**:
+A polynomial can be represented by a **coefficient array**:
 
 \[
 A(x)=a_0+a_1x+a_2x^2+\cdots+a_{n-1}x^{n-1}.
 \]
 
-Mảng A=[1,2,3] nghĩa là A(x)=1+2x+3x². Với B=[4,5], ta có B(x)=4+5x.
+The array `A=[1,2,3]` means `A(x)=1+2x+3x²`. With `B=[4,5]`, we have `B(x)=4+5x`.
 
-Nhân trực tiếp:
+Direct multiplication:
 
 \[
 A(x)B(x)=4+13x+22x^2+15x^3.
 \]
 
-Vì vậy mảng hệ số tích là:
+Thus the product coefficient array is:
 
 ~~~text
 A = [1, 2, 3]
@@ -26,30 +26,30 @@ B = [4, 5]
 A * B = [4, 13, 22, 15]
 ~~~
 
-**Nhân đa thức thông thường** duyệt mọi cặp hệ số a_i,b_j rồi cộng a_i×b_j vào hệ số ở bậc i+j, mất O(nm) cho hai mảng dài n,m.
+**Ordinary polynomial multiplication** loops over every coefficient pair `a_i,b_j` and adds `a_i×b_j` to the degree-`i+j` term, costing O(nm) for arrays of lengths n and m.
 
-**FFT (Fast Fourier Transform, biến đổi Fourier nhanh)** cho phép tính **biến đổi Fourier rời rạc (DFT)** trên N giá trị với O(N log N) phép toán, thay vì O(N²) của công thức DFT trực tiếp. Kết hợp FFT với định lý tích chập, ta có thể nhân hai đa thức trong khoảng **O(N log N)** khi N được chọn ít nhất bằng n+m−1 và thường làm tròn lên lũy thừa của 2.
+**FFT (Fast Fourier Transform)** computes the **Discrete Fourier Transform (DFT)** on N values in O(N log N) operations, rather than the O(N²) of the direct DFT summation. Combining FFT with the convolution theorem lets us multiply two polynomials in **O(N log N)** time when N is chosen at least `n+m−1` and rounded up to a power of 2.
 
-Bài này tập trung vào **Cooley–Tukey radix-2 FFT bằng chia để trị chẵn–lẻ**: phân dãy theo vị trí chẵn/lẻ, tính hai DFT nhỏ rồi ghép qua **butterfly** và **căn bậc N của đơn vị (roots of unity)**. Sau đó triển khai Java 17 có FFT thuận/nghịch, nhân đa thức, kiểm thử với DFT chậm và phép nhân trực tiếp. Phần sai số số thực và giới hạn không thể bỏ qua.
+This lesson focuses on **Cooley–Tukey radix-2 FFT via even–odd divide and conquer**: splitting sequences by even/odd indices, recursively computing two smaller DFTs, and combining them with **butterflies** and **N-th roots of unity**. We then build a Java 17 implementation supporting forward/inverse FFT, polynomial multiplication, and testing against slow DFT and direct multiplication, while carefully addressing floating-point error and limitations.
 
-## 2. DFT: từ dãy hệ số sang các giá trị ở căn đơn vị
+## 2. DFT: From Coefficients to Values at Roots of Unity
 
-Cho dãy phức a[0..N−1]. Đặt:
+Let `a[0..N−1]` be a complex sequence. Define:
 
 \[
 \omega_N=e^{-2\pi i/N},
 \]
 
-với \(i^2=-1\). Đây là căn đơn vị nguyên thủy bậc N:
+where \(i^2=-1\). This is a primitive N-th root of unity:
 
 \[
 \omega_N^N=1,\qquad
 \omega_N^{N/2}=-1
 \]
 
-(khi N chẵn), và các giá trị \(\omega_N^0,\omega_N^1,\ldots,\omega_N^{N-1}\) khác nhau.
+(when N is even), and the N values \(\omega_N^0,\omega_N^1,\ldots,\omega_N^{N-1}\) are all distinct.
 
-**DFT thuận** (quy ước dấu âm trong số mũ):
+**Forward DFT** (negative sign convention in the exponent):
 
 \[
 \boxed{
@@ -58,11 +58,11 @@ X[k]=\sum_{j=0}^{N-1}a[j]\omega_N^{jk},
 }
 \]
 
-Nếu xem A(x)=∑ a[j]x^j, thì X[k] chính là A được **đánh giá tại x=ω_N^k**. FFT không thay đổi ý nghĩa toán học của DFT; nó chỉ tính cùng các giá trị này **nhanh hơn**.
+Viewing `A(x)=∑ a[j]x^j`, `X[k]` is simply A **evaluated at `x=ω_N^k`**. FFT does not change the mathematical meaning of the DFT; it merely computes the exact same values **faster**.
 
-### 2.1. Ví dụ dãy bốn điểm
+### 2.1. Four-Point Sequence Example
 
-Lấy:
+Take:
 
 ~~~text
 a = [1, 2, 3, 0]
@@ -70,7 +70,7 @@ N = 4
 omega_4 = -i
 ~~~
 
-Tính theo định nghĩa:
+Compute from the definition:
 
 \[
 X[0]=1+2+3+0=6.
@@ -88,27 +88,27 @@ X[2]=1+2(-1)+3(1)+0(-1)=2.
 X[3]=1+2(i)+3(-1)+0(-i)=-2+2i.
 \]
 
-Vậy:
+Hence:
 
 ~~~text
 DFT([1,2,3,0]) = [6, -2-2i, 2, -2+2i]
 ~~~
 
-Các số phức không phải lỗi: dù hệ số đầu vào là số thực, giá trị tại các điểm phức thường có phần ảo.
+Complex values are not a bug: even when input coefficients are real, evaluations at complex roots generally have imaginary parts.
 
-### 2.2. Độ phức tạp DFT theo định nghĩa
+### 2.2. Direct DFT Complexity
 
-Có N giá trị X[k]. Mỗi giá trị là tổng N số hạng; tính trực tiếp cần **O(N²)** phép toán phức. FFT radix-2 sẽ khai thác cấu trúc của các lũy thừa ω_N để tránh tính lại phần chung.
+There are N outputs `X[k]`, each a sum of N terms; direct computation takes **O(N²)** complex operations. Radix-2 FFT exploits the algebraic structure of powers of `ω_N` to avoid redundant work.
 
-## 3. Chia để trị chẵn–lẻ
+## 3. Even–Odd Divide and Conquer
 
-Giả sử **N là lũy thừa của 2**, N≥2. Tách các hệ số theo **chỉ số chẵn và lẻ**:
+Assume **N is a power of 2**, `N≥2`. Split the coefficients into **even and odd indices**:
 
 \[
 A(x)=A_{\mathrm{even}}(x^2)+xA_{\mathrm{odd}}(x^2),
 \]
 
-trong đó:
+where:
 
 \[
 A_{\mathrm{even}}(y)=a_0+a_2y+a_4y^2+\cdots,
@@ -118,30 +118,30 @@ A_{\mathrm{even}}(y)=a_0+a_2y+a_4y^2+\cdots,
 A_{\mathrm{odd}}(y)=a_1+a_3y+a_5y^2+\cdots.
 \]
 
-Tức với a=[a0,a1,a2,a3,a4,a5,a6,a7]:
+Specifically, for `a=[a0,a1,a2,a3,a4,a5,a6,a7]`:
 
 ~~~text
 even = [a0, a2, a4, a6]
 odd  = [a1, a3, a5, a7]
 ~~~
 
-Ta có \(\omega_N^{2k}=\omega_{N/2}^k\). Do đó, đặt:
-- E[k] là DFT kích thước N/2 của dãy hệ số chẵn.
-- O[k] là DFT kích thước N/2 của dãy hệ số lẻ.
+Notice that \(\omega_N^{2k}=\omega_{N/2}^k\). Let:
+- `E[k]` be the size-`N/2` DFT of the even-indexed coefficients.
+- `O[k]` be the size-`N/2` DFT of the odd-indexed coefficients.
 
-Khi đánh giá đa thức ban đầu tại \(\omega_N^k\):
+Evaluating the original polynomial at \(\omega_N^k\):
 
 \[
 X[k]=E[k]+\omega_N^kO[k].
 \]
 
-Vì \(\omega_N^{k+N/2}=-\omega_N^k\), cùng E[k],O[k] còn cho điểm đối xứng:
+Because \(\omega_N^{k+N/2}=-\omega_N^k\), the same `E[k]` and `O[k]` also determine the opposite point:
 
 \[
 X[k+N/2]=E[k]-\omega_N^kO[k].
 \]
 
-Hai phương trình tạo thành **butterfly**:
+These two equations form the **butterfly**:
 
 \[
 \boxed{
@@ -154,27 +154,27 @@ X[k+N/2]&=E[k]-t,
 }
 \]
 
-Thay vì tính hai tổng N phần tử độc lập, mỗi butterfly chỉ dùng **một phép nhân phức và hai phép cộng/trừ phức** sau khi đã có hai nửa.
+Rather than computing two N-term sums independently, each butterfly needs only **one complex multiplication and two complex additions/subtractions** once the two halves are ready.
 
-### 3.1. Vì sao không phải chỉ tách đôi liên tiếp?
+### 3.1. Why Not Split Contiguously in Half?
 
-Chia ở đây là **theo tính chẵn/lẻ của chỉ số**, không phải lấy nửa đầu a[0..N/2) và nửa cuối a[N/2..N). Đẳng thức A(x)=A_even(x²)+xA_odd(x²) là chìa khóa của radix-2 FFT.
+The split here is by **index parity (even/odd)**, not the first half `a[0..N/2)` and second half `a[N/2..N)`. The identity `A(x)=A_even(x²)+xA_odd(x²)` is the foundation of decimation-in-time radix-2 FFT.
 
-Nếu tách hai nửa liên tiếp mà vẫn áp dụng công thức butterfly chẵn/lẻ, thuật toán không còn tương ứng với phân rã đại số trên và có thể cho DFT sai.
+If you split into contiguous halves and still apply the even/odd butterfly equations, the algorithm no longer matches that algebraic decomposition and yields wrong DFT values.
 
-### 3.2. Base case
+### 3.2. Base Case
 
-Khi N=1, dãy chỉ có một giá trị a0 và DFT bằng chính a0:
+When `N=1`, the sequence has a single element `a0`, and its DFT is `a0` itself:
 
 \[
 DFT_1([a_0])=[a_0].
 \]
 
-Đây là điểm dừng đệ quy. Một FFT radix-2 thông thường yêu cầu N≥1 và là lũy thừa của 2; dãy rỗng không phải biến đổi kích thước hợp lệ của phiên bản này.
+This stops the recursion. Standard radix-2 FFT requires `N≥1` to be a power of 2; an empty sequence is not a valid transform size in this version.
 
-## 4. Truy vết butterfly với [1,2,3,0]
+## 4. Butterfly Trace on `[1,2,3,0]`
 
-Tách:
+Split:
 
 ~~~text
 a = [1, 2, 3, 0]
@@ -182,11 +182,11 @@ even = [1, 3]
 odd  = [2, 0]
 ~~~
 
-Hai DFT kích thước 2:
-- DFT2([1,3]) = [1+3,1−3] = **[4,−2]**.
-- DFT2([2,0]) = [2+0,2−0] = **[2,2]**.
+Two size-2 DFTs:
+- `DFT2([1,3]) = [1+3, 1−3]` = **[4,−2]**.
+- `DFT2([2,0]) = [2+0, 2−0]` = **[2,2]**.
 
-Gọi E=[4,−2], O=[2,2].
+Set `E=[4,−2]`, `O=[2,2]`.
 
 ### Butterfly k=0
 
@@ -194,7 +194,7 @@ Gọi E=[4,−2], O=[2,2].
 \omega_4^0=1,\quad t=1\times O[0]=2.
 \]
 
-Vậy:
+Thus:
 
 \[
 X[0]=4+2=6,\qquad X[2]=4-2=2.
@@ -206,13 +206,13 @@ X[0]=4+2=6,\qquad X[2]=4-2=2.
 \omega_4^1=-i,\quad t=(-i)\times O[1]=-2i.
 \]
 
-Vậy:
+Thus:
 
 \[
 X[1]=-2-2i,\qquad X[3]=-2+2i.
 \]
 
-Ghép đúng thứ tự k=0,1,2,3:
+Combining in order `k=0,1,2,3`:
 
 ~~~text
 E = [ 4, -2 ]
@@ -220,40 +220,40 @@ O = [ 2,  2 ]
 X = [ 6, -2-2i, 2, -2+2i ]
 ~~~
 
-Kết quả trùng hoàn toàn với phép tính DFT trực tiếp ở phần 2. Đây là kiểm tra cụ thể cho cả **dấu mũ**, **thứ tự chỉ số** và **công thức butterfly**.
+This matches the direct DFT calculation from Section 2 identically, confirming our **exponent sign**, **index ordering**, and **butterfly formulas**.
 
-## 5. Độ phức tạp của FFT chẵn–lẻ
+## 5. Complexity of Even–Odd FFT
 
-Với N≥2 và N là lũy thừa của 2, mỗi lời gọi:
-1. Tách thành hai dãy độ dài N/2: O(N).
-2. Gọi đệ quy hai FFT kích thước N/2.
-3. Ghép N/2 butterfly: O(N).
+For `N≥2` a power of 2, each call:
+1. Splits into two sequences of length `N/2`: O(N).
+2. Recursively runs two FFTs of size `N/2`.
+3. Combines `N/2` butterflies: O(N).
 
-Do đó:
+Hence:
 
 \[
 T(N)=2T(N/2)+O(N),\qquad T(1)=O(1).
 \]
 
-Theo định lý Master, hoặc theo cây đệ quy có log₂N mức và mỗi mức O(N):
+By the Master Theorem, or across `log₂N` recursion levels of O(N) work each:
 
 \[
 \boxed{T(N)=O(N\log N)}.
 \]
 
-So với DFT trực tiếp O(N²), số phép toán giảm đáng kể khi N lớn. Ví dụ N=2²⁰, số cặp tính toán theo FFT có bậc N log₂N thay vì N².
+Compared to O(N²) direct DFT, the operation count drops dramatically for large N. For instance, at `N=2²⁰`, FFT scales like `N log₂N` rather than `N²`.
 
-**Bộ nhớ:** bản đệ quy minh họa tạo các mảng even, odd và kết quả ở mỗi lời gọi, dùng **O(N)** bộ nhớ sống bổ sung ở đỉnh trong quá trình duyệt đệ quy sâu và O(log N) mức stack; **tổng lượng phần tử mảng đã cấp phát qua cả quá trình** có thể đạt O(N log N). Cách FFT iterative in-place với **bit-reversal permutation** có thể giảm số đối tượng/mảng cấp phát, nhưng bài này cố ý chọn bản đệ quy chẵn–lẻ vì thể hiện trực tiếp chứng minh toán học.
+**Memory:** this illustrative recursive version allocates `even`, `odd`, and `answer` arrays at each call, using **O(N)** peak live auxiliary array space down a deep recursion path plus O(log N) stack frames; **total elements allocated over the entire execution** can reach O(N log N). An iterative in-place FFT using a **bit-reversal permutation** reduces allocations, but this lesson intentionally uses even–odd recursion because it mirrors the mathematical proof directly.
 
-## 6. FFT nghịch (IFFT) và quy tắc chuẩn hóa
+## 6. Inverse FFT (IFFT) and Normalization Rules
 
-DFT có phép biến đổi ngược. Với quy ước DFT thuận dùng dấu âm:
+The DFT is invertible. With the negative sign in forward DFT:
 
 \[
 X[k]=\sum_{j=0}^{N-1}a[j]e^{-2\pi ijk/N},
 \]
 
-**DFT nghịch (IDFT)** dùng dấu dương và chia N:
+the **Inverse DFT (IDFT)** uses a positive sign and divides by N:
 
 \[
 \boxed{
@@ -261,15 +261,15 @@ a[j]=\frac1N\sum_{k=0}^{N-1}X[k]e^{+2\pi ijk/N}.
 }
 \]
 
-Vì vậy để biến FFT thuận thành FFT nghịch:
-- Đổi dấu của góc quay: dùng **+2π/N** thay cho **−2π/N**.
-- **Chia mọi hệ số đầu ra cho N đúng một lần.**
+Therefore, to turn forward FFT into inverse FFT:
+- Negate the rotation angle: use **+2π/N** instead of **−2π/N**.
+- **Divide every output element by N once.**
 
-Một lựa chọn khác là chia 2 ở mỗi tầng butterfly của FFT nghịch; do có log₂N tầng, tổng hệ số chia là N. Hai cách tương đương nếu cài nhất quán. Chương trình trong bài **chỉ chuẩn hóa ở lời gọi ngoài cùng**, không chia tại mỗi bước đệ quy.
+An alternative is dividing by 2 at every butterfly level during IFFT; across `log₂N` levels, the total divisor is N. Both are equivalent if applied consistently. The program in this lesson **normalizes only in the outermost wrapper**, never inside recursive calls.
 
-### 6.1. Vì sao phải chia N?
+### 6.1. Why Divide by N?
 
-Tính chất trực giao của các căn đơn vị cho:
+Root-of-unity orthogonality gives:
 
 \[
 \sum_{k=0}^{N-1}\omega_N^{k(j-\ell)}
@@ -279,94 +279,94 @@ N & j=\ell,\\
 \end{cases}
 \]
 
-Khi thay công thức DFT vào IDFT, mọi thành phần không trùng chỉ số bị triệt tiêu; thành phần trùng xuất hiện N lần, nên cần hệ số 1/N để phục hồi a[j].
+Substituting the DFT formula into the IDFT cancels every mismatched index and counts the matching index N times, requiring `1/N` to recover `a[j]`.
 
-**Nếu quên chia N**, FFT nghịch trả N×a[j], không phải a[j].
+**Forgetting to divide by N** causes IFFT to return `N×a[j]` instead of `a[j]`.
 
-## 7. Nhân đa thức qua tích chập
+## 7. Polynomial Multiplication via Convolution
 
-Với A=[a0,...,a_{n−1}] và B=[b0,...,b_{m−1}], hệ số thứ t của tích là:
+For `A=[a0,...,a_{n−1}]` and `B=[b0,...,b_{m−1}]`, the t-th coefficient of their product is:
 
 \[
 \boxed{c_t=\sum_{i+j=t}a_ib_j}.
 \]
 
-Đó là **tích chập tuyến tính (linear convolution)**. Số hệ số theo biểu diễn mảng thông thường là **n+m−1**, nếu cả hai mảng không rỗng.
+This is **linear convolution**. In standard array form, the length is **n+m−1** when both arrays are non-empty.
 
-Định lý tích chập cho DFT cùng độ dài N:
+The convolution theorem for length-N DFT states:
 
 \[
 DFT_N(c)=DFT_N(a)\odot DFT_N(b),
 \]
 
-trong đó \(\odot\) là **nhân từng thành phần**. Tuy nhiên DFT độ dài N tự nhiên mô tả **tích chập vòng (circular convolution)**. Để kết quả vòng bằng tích chập tuyến tính, cần thêm đủ số 0 để **không bị quấn chỉ số (wrap-around)**.
+where \(\odot\) is **element-wise multiplication**. However, a length-N DFT naturally computes **circular convolution**. To make circular convolution agree with linear convolution, we must zero-pad enough so **indices never wrap around**.
 
-### 7.1. Chọn độ dài đệm zero-padding
+### 7.1. Choosing the Zero-Padding Length
 
-Nếu A dài n và B dài m, cần:
+If A has length n and B has length m, we require:
 
 \[
 \boxed{N\ge n+m-1}.
 \]
 
-Với FFT radix-2, chọn:
+For radix-2 FFT, pick:
 
 \[
 N=2^{\lceil \log_2(n+m-1)\rceil}
 \]
 
-cho n,m>0, tức **lũy thừa 2 nhỏ nhất không nhỏ hơn n+m−1**.
+for `n,m>0`, i.e., **the smallest power of 2 at least `n+m−1`**.
 
-Sau đó:
-1. Tạo hai dãy độ dài N, sao chép hệ số rồi điền 0 vào phần dư.
-2. Tính FA=FFT(A), FB=FFT(B).
-3. Nhân từng vị trí FC[k]=FA[k]×FB[k].
-4. Tính C=IFFT(FC).
-5. Chỉ lấy **n+m−1 hệ số đầu** làm kết quả tuyến tính.
+Then:
+1. Allocate two length-N arrays, copy coefficients, and fill remaining entries with 0.
+2. Compute `FA=FFT(A)` and `FB=FFT(B)`.
+3. Multiply pointwise: `FC[k]=FA[k]×FB[k]`.
+4. Compute `C=IFFT(FC)`.
+5. Keep only the **first `n+m−1` elements** as the linear product.
 
-Nếu một mảng đầu vào rỗng, bài này quy định kết quả là mảng rỗng, không gọi FFT với độ dài 0.
+If either input array is empty, this API specifies returning an empty array without calling FFT of length 0.
 
-### 7.2. Ví dụ kiểm tra ở cả miền hệ số và miền tần số
+### 7.2. Verification Example in Both Coefficient and Frequency Domains
 
-A=[1,2,3] và B=[4,5]. Chiều dài tích tuyến tính là 3+2−1=4, vậy N=4 (đã là lũy thừa của 2).
+`A=[1,2,3]` and `B=[4,5]`. Linear product length is `3+2−1=4`, so `N=4` (already a power of 2).
 
-Các hệ số sau padding:
+After padding:
 
 ~~~text
 A4 = [1, 2, 3, 0]
 B4 = [4, 5, 0, 0]
 ~~~
 
-FFT thuận:
+Forward FFT:
 
 ~~~text
 FA = [6, -2-2i, 2, -2+2i]
 FB = [9, 4-5i, -1, 4+5i]
 ~~~
 
-Nhân điểm:
+Pointwise product:
 
 ~~~text
 FC = [54, -18+2i, -2, -18-2i]
 ~~~
 
-IFFT của FC (chia 4) cho:
+IFFT of FC (dividing by 4) gives:
 
 ~~~text
 [4, 13, 22, 15]
 ~~~
 
-Đối chiếu nhân trực tiếp:
-- c0=1×4=4.
-- c1=1×5+2×4=5+8=13.
-- c2=2×5+3×4=10+12=22.
-- c3=3×5=15.
+Check against direct multiplication:
+- `c0=1×4=4`.
+- `c1=1×5+2×4=5+8=13`.
+- `c2=2×5+3×4=10+12=22`.
+- `c3=3×5=15`.
 
-**Kết quả khớp chính xác trên toán học**; khi tính bằng double, có thể gặp các sai số nhỏ gần 0 hoặc gần số nguyên.
+**Mathematically, the results match identically**; using `double`, tiny numerical noise near 0 or integers may appear.
 
-### 7.3. Nếu đệm thiếu sẽ xảy ra gì?
+### 7.3. What Happens If Padding Is Too Short?
 
-Tích tuyến tính có bốn hệ số [4,13,22,15]. Nếu cố biểu diễn tích chập vòng trên độ dài N=3 (về mặt toán học), hệ số ở chỉ số 3 bị **gập** về chỉ số 0:
+The linear product has four coefficients `[4,13,22,15]`. If you compute circular convolution of length `N=3` (mathematically), index 3 **folds** onto index 0:
 
 ~~~text
 Linear:   [ 4, 13, 22, 15 ]
@@ -377,46 +377,46 @@ Cyclic N=3:
 Result:   [19, 13, 22]
 ~~~
 
-Đây là **aliasing/wrap-around**, không phải tích đa thức tuyến tính mong muốn. Bản radix-2 trong bài không chấp nhận N=3; ví dụ chỉ minh họa sự khác nhau của phép tích chập vòng so với tuyến tính.
+This is **aliasing / wrap-around**, not the desired linear polynomial product. Our radix-2 code rejects `N=3`; the example merely illustrates how circular convolution differs from linear convolution.
 
-### 7.4. Đa thức hệ số âm, số thực và trailing zeros
+### 7.4. Negative, Fractional, and Trailing-Zero Coefficients
 
-FFT phức làm việc với các hệ số double âm và thập phân:
-- A=[−1,2], B=[3,−1] → [−3,7,−2].
-- A=[0.5,−1], B=[2,0.25] → [1,−1.875,−0.25].
-- A=[0,0], B=[3,4] → mảng [0,0,0] theo **độ dài biểu diễn 2+2−1**, dù đa thức toán học bằng 0.
-- A=[] hoặc B=[] → [] theo quy ước của API này.
-- Hai đa thức chỉ có một hệ số dùng N=1; FFT trả phần tử đó, nhân hai hệ số trực tiếp.
+Complex FFT handles negative and decimal `double` coefficients:
+- `A=[−1,2]`, `B=[3,−1]` → `[−3,7,−2]`.
+- `A=[0.5,−1]`, `B=[2,0.25]` → `[1,−1.875,−0.25]`.
+- `A=[0,0]`, `B=[3,4]` → `[0,0,0]`, keeping **array length `2+2−1`**, even though the polynomial is mathematically zero.
+- `A=[]` or `B=[]` → `[]` per API contract.
+- Two single-coefficient polynomials use `N=1`; FFT returns the single entry and multiplies the two scalars directly.
 
-Không nên tự cắt bỏ các số 0 cuối mảng nếu hợp đồng cần bảo toàn chiều dài n+m−1.
+Do not strip trailing zeros automatically if the API contract guarantees output length `n+m−1`.
 
-## 8. Sai số số thực: FFT không phải phép nhân số nguyên chính xác
+## 8. Floating-Point Error: FFT Is Not Exact Integer Multiplication
 
-FFT phức được tính qua **Math.cos, Math.sin và phép toán double**. Các căn đơn vị và giá trị trung gian thường không thể biểu diễn chính xác theo nhị phân.
+Complex FFT relies on **`Math.cos`, `Math.sin`, and `double` arithmetic**. Roots of unity and intermediate values generally have no exact binary floating-point representation.
 
-Vì thế sau IFFT một hệ số toán học bằng 13 có thể thu được 12.999999999999998 hoặc 13.000000000000002. Phần ảo đáng ra bằng 0 có thể chỉ nhỏ gần 0, chứ không đúng 0 tuyệt đối.
+Consequently, an exact coefficient of 13 might return from IFFT as `12.999999999999998` or `13.000000000000002`. An imaginary part that should be 0 may be tiny instead of strictly 0.
 
-Các nguyên tắc:
-- Nếu đầu ra là **hệ số thực**, lấy phần thực sau IFFT và kiểm soát độ lớn phần ảo (nếu cần đảm bảo dữ liệu thực).
-- Khi hệ số toán học là **số nguyên đủ nhỏ** và đã chứng minh sai số thấp hơn 0.5, có thể dùng Math.round để làm tròn về số nguyên gần nhất.
-- **Không được khẳng định Math.round luôn khôi phục chính xác mọi tích đa thức số nguyên.** Với hệ số lớn, chiều dài lớn hoặc sai số tích lũy, kết quả làm tròn có thể sai hẳn số nguyên.
-- double chỉ biểu diễn nguyên chính xác tới một số giới hạn về độ lớn (mọi số nguyên tới 2^53 về trị tuyệt đối); nhiều số nguyên lớn hơn không có biểu diễn chính xác.
-- Nếu cần kết quả **chính xác theo modulo**, xem xét **NTT (Number Theoretic Transform)** với môđun nguyên tố thích hợp có căn đơn vị nguyên thủy độ dài N. Một NTT độ dài 2^t thường đòi N chia hết p−1; có thể dùng nhiều môđun NTT và CRT nếu cần miền giá trị lớn hơn.
-- Với dữ liệu rất nhỏ, nhân đa thức O(nm) bằng long/BigInteger có thể đơn giản và đáng tin cậy hơn.
+Guidelines:
+- For **real-valued** outputs, extract the real part after IFFT and check that imaginary parts remain negligible (when validating real data).
+- When mathematical coefficients are **sufficiently small integers** and error is provably under 0.5, `Math.round` recovers the nearest integer.
+- **Never claim `Math.round` always recovers every integer polynomial product accurately.** With large coefficients, long inputs, or accumulated error, rounded values can miss the true integer completely.
+- `double` represents integers exactly only within a bounded magnitude (all integers up to `2^53` in magnitude); larger integers lose low-order precision.
+- When **exact modular** outputs are required, consider **NTT (Number Theoretic Transform)** over a prime modulus with a primitive N-th root of unity. A length-`2^t` NTT typically requires N to divide `p−1`; multiple NTT moduli plus CRT can reconstruct larger integer ranges.
+- For very small inputs, O(nm) multiplication with `long`/`BigInteger` is simpler and more reliable.
 
-Chương trình sau chỉ dùng phép làm tròn **để trình bày các ví dụ nhỏ với hệ số nguyên đã kiểm soát**. Hàm convolve trả **double[] không làm tròn**, để caller quyết định chính sách sai số.
+The program below uses rounding **solely to display small examples with controlled integer inputs**. `convolve` returns an **unrounded `double[]`**, letting the caller decide error-handling policy.
 
-## 9. Chương trình Java 17: đệ quy chẵn–lẻ và convolution
+## 9. Java 17 Program: Even–Odd Recursion and Convolution
 
-Lưu file **FftEvenOddDemo.java**. Phiên bản này có:
-- Kiểu Complex bất biến bằng Java record.
-- FFT đệ quy chia theo chỉ số chẵn/lẻ.
-- DFT nghịch dùng dấu góc dương và **chia N ở ngoài**.
-- Kiểm tra N là lũy thừa 2, đầu vào không null và số thực hữu hạn.
-- Nhân đa thức bằng zero-padding đủ độ dài tuyến tính.
-- DFT chậm O(N²) làm oracle cho ví dụ bốn điểm.
-- Nhân đa thức O(nm) dùng đối chiếu kết quả.
-- Hàm trình bày làm tròn **chỉ cho demo**, tách khỏi thuật toán FFT thật.
+Save as **`FftEvenOddDemo.java`**. This version includes:
+- An immutable `Complex` Java record.
+- Recursive FFT splitting by even and odd indices.
+- Inverse DFT using positive rotation angles and **external division by N**.
+- Validation for power-of-2 N, non-null inputs, and finite values.
+- Polynomial multiplication with sufficient zero-padding for linear length.
+- O(N²) slow DFT oracle for the four-point example.
+- O(nm) polynomial multiplication oracle for cross-checking.
+- Rounding display helpers **only for demonstration**, separate from the core FFT algorithm.
 
 ~~~java
 import java.util.Arrays;
@@ -470,7 +470,7 @@ public final class FftEvenOddDemo {
         }
     }
 
-    // Cooley-Tukey radix-2: chia theo chỉ số chẵn/lẻ.
+    // Cooley-Tukey radix-2: split by even/odd indices.
     private static Complex[] recursiveFft(
             Complex[] data, boolean inverse) {
         int n = data.length;
@@ -507,7 +507,7 @@ public final class FftEvenOddDemo {
         return answer;
     }
 
-    // Chỉ hàm ngoài cùng chuẩn hóa IDFT bằng 1/n.
+    // Only the outermost call normalizes IDFT by 1/n.
     public static Complex[] transform(
             Complex[] input, boolean inverse) {
         checkTransformInput(input);
@@ -536,7 +536,7 @@ public final class FftEvenOddDemo {
         return result;
     }
 
-    // Lũy thừa hai nhỏ nhất >= required.
+    // Smallest power of two >= required.
     private static int nextPowerOfTwo(long required) {
         if (required <= 0) {
             throw new IllegalArgumentException(
@@ -554,7 +554,7 @@ public final class FftEvenOddDemo {
         return n;
     }
 
-    // Tích chập TUYẾN TÍNH, không phải circular convolution.
+    // LINEAR convolution, not circular convolution.
     public static double[] convolve(double[] a, double[] b) {
         Objects.requireNonNull(a, "a");
         Objects.requireNonNull(b, "b");
@@ -587,7 +587,7 @@ public final class FftEvenOddDemo {
         return result;
     }
 
-    // Oracle O(n*m), dùng cho kiểm tra dữ liệu nhỏ.
+    // O(n*m) oracle, used to verify small inputs.
     public static double[] naiveConvolve(
             double[] a, double[] b) {
         if (a.length == 0 || b.length == 0) {
@@ -604,7 +604,7 @@ public final class FftEvenOddDemo {
         return result;
     }
 
-    // DFT theo định nghĩa: O(n^2), oracle độc lập.
+    // Direct DFT by definition: O(n^2), independent oracle.
     public static Complex[] slowDft(Complex[] data) {
         Objects.requireNonNull(data, "data");
         int n = data.length;
@@ -654,7 +654,7 @@ public final class FftEvenOddDemo {
         return true;
     }
 
-    // Chỉ dùng để HIỂN THỊ các ví dụ có hệ số nguyên nhỏ.
+    // Only for DISPLAYING small integer-coefficient examples.
     private static long[] roundSmallExample(double[] a) {
         long[] result = new long[a.length];
 
@@ -751,7 +751,7 @@ public final class FftEvenOddDemo {
                         new double[]{1, -1.875, -0.25},
                         1e-9));
 
-        // Chỉ minh họa phép gập của linear convolution:
+        // Only illustrates folding of linear convolution:
         long[] circular = new long[3];
         long[] integerProduct = roundSmallExample(product);
         for (int i = 0; i < integerProduct.length; i++) {
@@ -771,16 +771,16 @@ public final class FftEvenOddDemo {
 }
 ~~~
 
-### 9.1. Biên dịch và chạy
+### 9.1. Compiling and Running
 
-Với **JDK 17 trở lên**, lưu đúng tên public class và chạy:
+With **JDK 17 or later**, save under the exact public class name and run:
 
 ~~~bash
 javac -encoding UTF-8 FftEvenOddDemo.java
 java FftEvenOddDemo
 ~~~
 
-**Stdout dự kiến:**
+**Expected stdout:**
 
 ~~~text
 DFT4: [(6,0i), (-2,-2i), (2,0i), (-2,2i)]
@@ -798,214 +798,214 @@ Cyclic fold N=3: [19, 13, 22]
 Reject non-power-of-two: true
 ~~~
 
-### 9.2. Những điều quan trọng khi đọc code
+### 9.2. Key Notes When Reading the Code
 
-**Complex record:** biểu diễn số z=re+i×im. Phép nhân (a+bi)(c+di)=(ac−bd)+(ad+bc)i. Kiểu bất biến giúp các nhánh đệ quy không vô tình sửa số phức dùng chung.
+**`Complex` record:** represents `z=re+i×im`. Multiplication is `(a+bi)(c+di)=(ac−bd)+(ad+bc)i`. Immutability ensures recursive branches never mutate shared complex instances accidentally.
 
-**recursiveFft:** tách data[2i] và data[2i+1] vào even/odd, gọi lại cùng thuật toán với N/2, rồi dùng root=e^{±2πi/N} và biến w cập nhật lũy thừa root ở mỗi butterfly.
+**`recursiveFft`:** separates `data[2i]` and `data[2i+1]` into `even` and `odd`, recurses at `N/2`, then uses `root=e^{±2πi/N}` and a running `w` updated across each butterfly.
 
-**transform:** kiểm tra chiều dài lũy thừa 2 và giá trị hữu hạn trước khi chạy. Với inverse=true, nó chia N đúng một lần sau khi recursiveFft hoàn tất.
+**`transform`:** checks power-of-2 length and finite values before running. When `inverse=true`, it divides by N once after `recursiveFft` completes.
 
-**asComplex:** zero-padding các hệ số số thực bằng số phức có phần ảo 0. ZERO là record bất biến nên dùng chung được trong các phần tử chưa có hệ số.
+**`asComplex`:** zero-pads real coefficients into complex values with zero imaginary part. Since `ZERO` is an immutable record, it can safely fill all padded slots.
 
-**nextPowerOfTwo:** chọn N đủ lớn để tích chập vòng không quấn vào hệ số tuyến tính. Dùng long cho chiều dài cần thiết; kiểm tra trước khi nhân đôi int để không overflow. Khi N rất lớn, dù chỉ số vẫn hợp lệ, ứng dụng vẫn có thể thiếu bộ nhớ; code không hứa hỗ trợ mọi kích thước lý thuyết.
+**`nextPowerOfTwo`:** picks N large enough so circular convolution does not wrap into linear terms. Uses `long` for the required length and checks before doubling `int` to avoid overflow. When N is huge, even if the index is valid, the JVM can still run out of memory; the code does not promise to support arbitrary theoretical sizes.
 
-**convolve:** thực hiện FFT(A), FFT(B), nhân từng tần số, IFFT; trả n+m−1 phần thực, không tự làm tròn kết quả. Phần ảo đáng ra nhỏ với dữ liệu thực, nhưng nếu cần chế độ kiểm chứng nghiêm ngặt nên kiểm tra sai số phần ảo và một ngưỡng lỗi tương ứng miền dữ liệu.
+**`convolve`:** computes `FFT(A)`, `FFT(B)`, multiplies pointwise, and takes `IFFT`; returns `n+m−1` real parts without auto-rounding. Imaginary components should be tiny for real inputs, though strict validation modes should check imaginary residuals against a domain-appropriate tolerance.
 
-**slowDft:** O(N²), cài đúng định nghĩa DFT với dấu âm, độc lập về cơ chế chẵn/lẻ. Nó được dùng làm oracle so sánh ở ví dụ nhỏ, không phải lựa chọn cho dữ liệu lớn.
+**`slowDft`:** O(N²), directly implements the negative-exponent DFT definition, independent of even–odd splitting. Used as a small-input oracle, not for large data.
 
-**naiveConvolve:** duyệt mọi cặp hệ số, dùng oracle cho tích chập. Phương pháp này có cùng định nghĩa đầu ra nhưng khác cơ chế với FFT nên tốt cho regression tests.
+**`naiveConvolve`:** iterates over all coefficient pairs as a convolution oracle. It computes the same output via a completely different mechanism from FFT, making it great for regression tests.
 
-**displaySpectrum, roundSmallExample:** hai hàm **chỉ làm tròn số để in ví dụ nhỏ**. Dùng chúng để tính sản phẩm đa thức tổng quát hoặc để bảo đảm đúng tuyệt đối cho hệ số rất lớn là sai. Ngưỡng 1e−6 chỉ là kiểm tra minh họa, không phải chứng minh sai số toàn cục.
+**`displaySpectrum`, `roundSmallExample`:** these two helpers **round solely to print small examples**. Using them for general polynomial products or claiming exact results on large integers is invalid. The `1e−6` threshold is a demo guard, not a global error bound.
 
-**Cyclic fold N=3:** mảng [19,13,22] được tính bằng cách gập hệ số thứ 3 vào thứ 0, nhằm minh họa aliasing. Nó không gọi FFT kích thước 3 vì bản radix-2 này chỉ chấp nhận N là lũy thừa 2.
+**Cyclic fold `N=3`:** `[19,13,22]` is computed by folding index 3 into index 0 to demonstrate aliasing. It does not call a size-3 FFT because this radix-2 implementation accepts only powers of 2.
 
-## 10. Độ phức tạp toàn pipeline và trường hợp biên
+## 10. Full-Pipeline Complexity and Edge Cases
 
-Cho hai đa thức có n,m hệ số, không rỗng. Đặt L=n+m−1 và N là lũy thừa 2 nhỏ nhất thỏa N≥L.
+Given two non-empty polynomials of lengths n and m, let `L=n+m−1` and N be the smallest power of 2 with `N≥L`.
 
-Vì N<2L với L>1, ta có N=Θ(L). Pipeline:
-- Sao chép và zero-padding: O(N).
-- Hai FFT thuận: mỗi cái O(N log N).
-- N phép nhân phức điểm: O(N).
-- Một FFT nghịch: O(N log N).
-- Cắt kết quả về L hệ số: O(L).
+Since `N<2L` for `L>1`, we have `N=Θ(L)`. Pipeline:
+- Copying and zero-padding: O(N).
+- Two forward FFTs: O(N log N) each.
+- N pointwise complex multiplications: O(N).
+- One inverse FFT: O(N log N).
+- Extracting L coefficients: O(L).
 
-Tổng:
+Total:
 
 \[
 \boxed{O((n+m)\log(n+m))}
 \]
 
-với n,m≥1 và n+m≥3; khi rất nhỏ thì xử lý O(1). Có O(N) bộ nhớ phụ sống cho các dãy phức/tầng đệ quy, cộng nhiều đối tượng và lượng cấp phát tổng cộng có thể đạt O(N log N) trong bản đệ quy minh họa.
+for `n,m≥1` and `n+m≥3` (constant time when tiny). Peak live auxiliary memory is O(N) for complex sequences across recursion levels, while cumulative object/array allocations can reach O(N log N) in this illustrative recursive version.
 
-### 10.1. Bảng test biên
+### 10.1. Edge-Case Table
 
-| Trường hợp | Kết quả / điều kiện |
+| Case | Result / Behavior |
 |---|---|
-| FFT N=1 | Trả chính phần tử đầu vào |
-| FFT N=0 | Từ chối |
-| FFT N=3 | Từ chối vì không là lũy thừa 2 |
-| FFT N=4 của [1,2,3,0] | [6,−2−2i,2,−2+2i] |
-| IFFT của phổ trên | [1,2,3,0], sau chuẩn hóa 1/4 |
-| [1,2,3] × [4,5] | [4,13,22,15] |
-| [−1,2] × [3,−1] | [−3,7,−2] |
-| [5] × [7] | [35] |
-| Một đa thức rỗng | [] theo hợp đồng |
-| [0,0] × [3,4] | [0,0,0] giữ chiều dài |
-| [0.5,−1] × [2,0.25] | [1,−1.875,−0.25] gần đúng |
-| Không đủ padding | Xuất hiện circular aliasing |
-| Hệ số rất lớn | Có nguy cơ sai số/rounding |
-| NaN/Infinity | Từ chối ở API FFT/convolve có dữ liệu cần biến đổi |
+| FFT N=1 | Returns the single input element |
+| FFT N=0 | Rejected |
+| FFT N=3 | Rejected (not a power of 2) |
+| FFT N=4 of `[1,2,3,0]` | `[6,−2−2i,2,−2+2i]` |
+| IFFT of the spectrum above | `[1,2,3,0]`, after `1/4` scaling |
+| `[1,2,3] × [4,5]` | `[4,13,22,15]` |
+| `[−1,2] × [3,−1]` | `[−3,7,−2]` |
+| `[5] × [7]` | `[35]` |
+| One empty polynomial | `[]` per contract |
+| `[0,0] × [3,4]` | `[0,0,0]` preserving length |
+| `[0.5,−1] × [2,0.25]` | `[1,−1.875,−0.25]` approximately |
+| Insufficient padding | Circular aliasing occurs |
+| Huge coefficients | Risk of rounding/precision error |
+| NaN / Infinity | Rejected by FFT/`convolve` validation |
 
-## 11. Kiểm thử độc lập và bất biến
+## 11. Independent Testing and Invariants
 
-### 11.1. So FFT với DFT trực tiếp
+### 11.1. Comparing FFT Against Direct DFT
 
-Với N=1,2,4,8,16,... nhỏ:
-1. Sinh mảng các số phức có phần thực/ảo ngẫu nhiên vừa phải.
-2. Tính FFT bằng chia chẵn/lẻ.
-3. Tính DFT trực tiếp bằng hai vòng lặp theo công thức tổng.
-4. So từng phần tử bằng một sai số có giới hạn, ví dụ \( |x-y|\le\epsilon \) cho dữ liệu và N nhỏ.
-5. Chạy IFFT(FFT(a)), so với a.
+For small `N=1,2,4,8,16,...`:
+1. Generate an array of complex numbers with moderate random real/imaginary parts.
+2. Compute FFT via even/odd splitting.
+3. Compute direct DFT via nested loops from the summation definition.
+4. Compare each element within tolerance, e.g., \(|x-y|\le\epsilon\) for small inputs and N.
+5. Run `IFFT(FFT(a))` and compare against `a`.
 
-Vì double không tính chính xác tuyệt đối, không nên kiểm thử bằng toán tử == trên các giá trị thực có qua sin/cos.
+Because `double` arithmetic is approximate, never assert equality with `==` after trig operations.
 
-### 11.2. So convolution với nhân trực tiếp
+### 11.2. Comparing Convolution Against Direct Multiplication
 
-Với các đa thức ngắn được sinh ngẫu nhiên:
-1. Nhân trực tiếp c[k]+=a[i]×b[j].
-2. Nhân qua FFT, chọn N≥n+m−1.
-3. So các hệ số bằng sai số phù hợp độ lớn hệ số và chiều dài.
-4. Thử cả âm, 0, số thập phân và những mảng có trailing zeros.
+For short random polynomials:
+1. Multiply directly via `c[k]+=a[i]×b[j]`.
+2. Multiply via FFT with `N≥n+m−1`.
+3. Compare coefficients within a tolerance suited to coefficient magnitude and length.
+4. Include negatives, zeros, decimals, and trailing zeros.
 
-Cách kiểm thử này không dùng chính hàm FFT làm oracle và dễ phát hiện lỗi padding hoặc thứ tự butterfly.
+This test avoids relying on FFT itself as an oracle and readily exposes padding or butterfly indexing errors.
 
-### 11.3. Bất biến toán học
+### 11.3. Mathematical Invariants
 
-- FFT thuận dùng \(e^{-2\pi ijk/N}\); FFT nghịch dùng dấu ngược và chia N.
-- FFT của dãy chỉ có a[0] khác 0 phải cho mọi X[k]=a[0].
-- FFT của mảng toàn 0 phải có mọi thành phần bằng 0 (trong giới hạn sai số).
-- Với dãy thực, phổ có **đối xứng liên hợp** X[N−k]=conjugate(X[k]) cho k=1..N−1; riêng X[0] và X[N/2] (N chẵn) có phần ảo gần 0.
-- IFFT(FFT(a)) gần a.
-- Độ dài tích chập tuyến tính của hai mảng không rỗng là n+m−1.
-- Tích chập đơn vị [1] với B trả B (gần đúng trong float).
-- Đổi thứ tự hai đa thức không đổi tích: A×B=B×A.
-- Tính phân phối A×(B+C)=A×B+A×C khi các mảng được diễn giải cùng kích thước, trong phạm vi sai số.
+- Forward FFT uses \(e^{-2\pi ijk/N}\); inverse FFT uses the opposite sign and divides by N.
+- FFT of a sequence with only `a[0]` non-zero must give `X[k]=a[0]` for all k.
+- FFT of an all-zero array must have all components zero (within tolerance).
+- For real sequences, the spectrum exhibits **conjugate symmetry** `X[N−k]=conjugate(X[k])` for `k=1..N−1`; `X[0]` and `X[N/2]` (even N) have near-zero imaginary parts.
+- `IFFT(FFT(a))` approximates `a`.
+- Linear convolution length of two non-empty arrays is `n+m−1`.
+- Convolving the identity `[1]` with B returns B (within floating-point tolerance).
+- Swapping operand order preserves the product: `A×B=B×A`.
+- Distributivity `A×(B+C)=A×B+A×C` holds when lengths are aligned, within error tolerance.
 
-## 12. So sánh với NTT và phương pháp khác
+## 12. Comparison with NTT and Other Methods
 
-**FFT số phức:** làm việc trên double/Complex, linh hoạt với hệ số thực; nhanh nhưng có sai số làm tròn.
+**Complex FFT:** works over `double`/`Complex`, naturally handles real/decimal coefficients; fast, but introduces rounding error.
 
-**NTT (Number Theoretic Transform):** làm việc trong một trường hữu hạn với môđun nguyên tố thích hợp, căn đơn vị nguyên thủy và phép nghịch đảo modulo đúng điều kiện. Tính toán được thực hiện **chính xác theo modulo** nếu mọi phép nhân/modulo không overflow và lựa chọn N hợp lệ.
+**NTT (Number Theoretic Transform):** works in a finite field modulo a suitable prime, with a primitive root of unity and modular inverse. Computations are **exact modulo p** provided no multiplication/modulo overflows and N is valid.
 
-Không phải cứ thay i bằng một số nguyên hay đổi phép cộng phức thành cộng modulo là NTT sẽ đúng. Cần kiểm tra các giả thiết:
-- p là số nguyên tố.
-- N có căn đơn vị nguyên thủy modulo p, thường N chia hết p−1.
-- N khả nghịch modulo p để chuẩn hóa biến đổi nghịch.
-- Mọi phép toán modulo p được thực hiện an toàn trên kiểu số.
+Replacing `i` with an integer or complex addition with modular addition is not enough for NTT to work. You must verify:
+- p is prime.
+- A primitive N-th root of unity exists modulo p (typically N divides `p−1`).
+- N is invertible modulo p for inverse scaling.
+- All modulo p arithmetic avoids overflow in the chosen integer type.
 
-Với đầu ra cần số nguyên chính xác không modulo, có thể dùng nhiều môđun NTT rồi CRT, nếu tích các môđun đủ bao phủ miền giá trị và xử lý đúng hệ số âm.
+When exact unreduced integer outputs are required, multiple NTT moduli combined with CRT can reconstruct them if the modulus product covers the output range and negative coefficients are handled properly.
 
-**Nhân trực tiếp O(nm):** vẫn hữu ích khi đa thức ngắn, khi cần oracle kiểm thử, hoặc khi phải dùng BigInteger và không muốn đối mặt với sai số FFT.
+**Direct O(nm) multiplication:** remains useful for short polynomials, test oracles, or when `BigInteger` exactness is needed without FFT error issues.
 
-**FFT iterative in-place:** thường giảm cấp phát và cache miss nhưng cần xử lý hoán vị **bit reversal** hoặc biến thể decimation-in-frequency cẩn thận. Bản đệ quy chẵn–lẻ phù hợp để hiểu công thức trước khi tối ưu.
+**Iterative in-place FFT:** reduces heap allocations and cache misses, though **bit-reversal permutation** or decimation-in-frequency indexing requires extra care. Even–odd recursion is ideal for grasping the math before optimizing.
 
-## 13. Những lỗi phổ biến
+## 13. Common Mistakes
 
-1. **Tách nửa đầu/nửa sau thay vì chỉ số chẵn/lẻ** nhưng vẫn áp dụng butterfly Cooley–Tukey radix-2.
-2. **Dùng N không phải lũy thừa 2** với cài đặt chỉ hỗ trợ radix-2.
-3. **Không có base case N=1**, đệ quy không kết thúc.
-4. **Gán nhầm thứ tự X[k] và X[k+N/2]** khi ghép hai nửa.
-5. **Quên dấu trừ ở nhánh thứ hai** của butterfly.
-6. **Dùng \(\omega_N^{k+N/2}\) như \(\omega_N^k\)**, quên tính chất dấu âm.
-7. **Dùng dấu góc nghịch cho FFT thuận** hoặc dấu góc thuận cho IFFT.
-8. **Không chia N trong IFFT**, nhận N lần hệ số thật.
-9. **Chia N ở nhiều chỗ không nhất quán**, gây co hệ số quá mức.
-10. **Nhân phổ bằng phép cộng hoặc nhân chéo chỉ số**, thay vì nhân điểm cùng k.
-11. **Đệm N<n+m−1**, biến tích chập tuyến tính thành tích chập vòng bị aliasing.
-12. **Quên cắt kết quả IFFT về n+m−1**, trả nhiều hệ số 0 đệm dư.
-13. **Cắt luôn những trailing zeros quan trọng theo hợp đồng mảng đầu vào**.
-14. **Dùng vòng nhân trực tiếp nhưng khẳng định O(N log N)**; thuật toán phải thật sự dùng butterfly và đệ quy nửa kích thước.
-15. **Đặt root góc −2π/N nhưng tăng w sai**, làm các twiddle factors lệch.
-16. **Dùng Math.round cho mọi đầu ra FFT và tuyên bố chính xác tuyệt đối**, sai khi hệ số lớn.
-17. **So double bằng == khi kiểm thử**, tạo false failure vì sai số dấu phẩy động.
-18. **Không kiểm tra phần ảo nhỏ sau IFFT của đầu vào thực**, có thể che dữ liệu/hành vi bất thường.
-19. **Không xử lý mảng rỗng**, vô tình gọi FFT N=0.
-20. **Không xử lý N=1**, bỏ trường hợp nhân hai đa thức hằng.
-21. **Không tính overflow khi chọn N tiếp theo**, khiến chiều dài âm hoặc cấp phát sai.
-22. **Dùng số lớn trong long rồi ép double** mà không nhận ra mất độ chính xác.
-23. **Nhầm DFT là cùng một biểu thức với FFT nhưng có tính chất exact khác**, dù FFT chỉ là thuật toán tính DFT.
-24. **Đánh đồng FFT phức với NTT**, không kiểm tra điều kiện trường hữu hạn/căn nguyên thủy.
-25. **Bỏ chi phí cấp phát và cache** của recursive FFT khi đánh giá ứng dụng thực tế.
-26. **Chỉ kiểm thử một đa thức đối xứng**, bỏ sót lỗi dấu pha, thứ tự hoặc butterfly khi input bất đối xứng.
-27. **Gọi kết quả vòng của N=3 là FFT radix-2 N=3**, trong khi mã không hỗ trợ độ dài này.
-28. **Dùng stdout làm tròn để chứng minh độ chính xác nguyên lớn**, dù đó chỉ là minh họa đẹp cho dữ liệu nhỏ.
+1. **Splitting first half / second half instead of even / odd indices** while still applying Cooley–Tukey radix-2 butterflies.
+2. **Passing non-power-of-2 N** to a radix-2-only implementation.
+3. **Omitting the `N=1` base case**, causing infinite recursion.
+4. **Swapping `X[k]` and `X[k+N/2]`** when combining halves.
+5. **Forgetting the minus sign in the second butterfly branch**.
+6. **Treating \(\omega_N^{k+N/2}\) as \(\omega_N^k\)**, missing the negation.
+7. **Using the inverse angle sign for forward FFT** or forward angle sign for IFFT.
+8. **Forgetting to divide by N in IFFT**, scaling true coefficients by N.
+9. **Dividing by N in multiple places inconsistently**, over-scaling coefficients.
+10. **Combining spectra by addition or cross-index multiplication** instead of pointwise at matching k.
+11. **Padding to `N<n+m−1`**, turning linear convolution into aliased circular convolution.
+12. **Forgetting to truncate IFFT output to `n+m−1`**, returning excess padded zeros.
+13. **Stripping meaningful trailing zeros required by an input/output contract**.
+14. **Using direct multiplication loops while claiming O(N log N)**; genuine O(N log N) requires half-size recursion and butterflies.
+15. **Setting `root` angle to `−2π/N` but advancing `w` wrongly**, skewing twiddle factors.
+16. **Applying `Math.round` to any FFT output and claiming exactness**, which fails for large coefficients.
+17. **Testing `double` outputs with `==`**, causing spurious failures from rounding.
+18. **Ignoring non-trivial imaginary residuals after IFFT of real inputs**, masking bugs or invalid data.
+19. **Failing to handle empty arrays**, accidentally invoking FFT with `N=0`.
+20. **Failing to handle `N=1`**, breaking constant-polynomial multiplication.
+21. **Not guarding against overflow when computing the next power of 2**, yielding negative lengths or bad allocations.
+22. **Casting large `long` values to `double`** without realizing 53-bit precision loss.
+23. **Thinking DFT and FFT represent different transforms with different exactness**, when FFT is merely an algorithm for DFT.
+24. **Conflating complex FFT with NTT**, skipping finite-field / primitive-root checks.
+25. **Ignoring allocation and cache costs** of recursive FFT in production sizing.
+26. **Testing only symmetric polynomials**, hiding phase-sign, ordering, or butterfly bugs that appear on asymmetric inputs.
+27. **Calling cyclic fold for `N=3` a "radix-2 FFT of size 3"**, when the code rejects `N=3`.
+28. **Using rounded demo stdout as proof of arbitrary-precision exactness**, when it only formats small examples nicely.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** DFT thuận của dãy N phần tử là gì?
+**Question 1.** What is the forward DFT of an N-element sequence?
 
-**Đáp án:** X[k]=∑a[j]e^(−2πijk/N), với j=0..N−1.
+**Answer:** `X[k]=∑a[j]e^(−2πijk/N)`, for `j=0..N−1`.
 
-**Câu 2.** FFT có tính một phép biến đổi khác DFT không?
+**Question 2.** Does FFT compute a different transform from DFT?
 
-**Đáp án:** Không. FFT là cách tính chính DFT nhanh hơn, dựa trên cấu trúc căn đơn vị.
+**Answer:** No. FFT computes the exact same DFT faster by exploiting root-of-unity structure.
 
-**Câu 3.** Vì sao chia chẵn–lẻ đúng?
+**Question 3.** Why does even–odd splitting work?
 
-**Đáp án:** A(x)=A_even(x²)+xA_odd(x²); ω_N^(2k)=ω_(N/2)^k.
+**Answer:** `A(x)=A_even(x²)+xA_odd(x²)`, and `ω_N^(2k)=ω_(N/2)^k`.
 
-**Câu 4.** Hai công thức butterfly là gì?
+**Question 4.** What are the two butterfly formulas?
 
-**Đáp án:** t=ω_N^kO[k], X[k]=E[k]+t và X[k+N/2]=E[k]−t.
+**Answer:** `t=ω_N^k O[k]`, `X[k]=E[k]+t`, and `X[k+N/2]=E[k]−t`.
 
-**Câu 5.** FFT bốn điểm của [1,2,3,0] là gì?
+**Question 5.** What is the 4-point FFT of `[1,2,3,0]`?
 
-**Đáp án:** [6,−2−2i,2,−2+2i] với dấu âm ở DFT thuận.
+**Answer:** `[6,−2−2i,2,−2+2i]` using the negative exponent in forward DFT.
 
-**Câu 6.** Base case của radix-2 FFT là gì?
+**Question 6.** What is the base case of radix-2 FFT?
 
-**Đáp án:** N=1, trả đúng phần tử đó.
+**Answer:** `N=1`, returning the single element unchanged.
 
-**Câu 7.** Recurrence và độ phức tạp FFT?
+**Question 7.** What are the recurrence and time complexity of FFT?
 
-**Đáp án:** T(N)=2T(N/2)+O(N), suy ra O(N log N).
+**Answer:** `T(N)=2T(N/2)+O(N)`, giving `O(N log N)`.
 
-**Câu 8.** IFFT khác FFT thuận thế nào?
+**Question 8.** How does IFFT differ from forward FFT?
 
-**Đáp án:** Đổi dấu góc sang dương và chia mọi đầu ra cho N đúng một lần.
+**Answer:** Flip the rotation angle sign to positive and divide every output by N once.
 
-**Câu 9.** Vì sao cần zero-padding khi nhân đa thức?
+**Question 9.** Why is zero-padding needed for polynomial multiplication?
 
-**Đáp án:** DFT nhân điểm tạo tích chập vòng; cần N≥n+m−1 để không quấn các hệ số tuyến tính.
+**Answer:** Pointwise DFT multiplication performs circular convolution; `N≥n+m−1` is needed to prevent linear coefficients from wrapping around.
 
-**Câu 10.** Hệ số tích của [1,2,3] và [4,5]?
+**Question 10.** What are the product coefficients of `[1,2,3]` and `[4,5]`?
 
-**Đáp án:** [4,13,22,15].
+**Answer:** `[4,13,22,15]`.
 
-**Câu 11.** Nếu fold kết quả trên vào chu kỳ N=3?
+**Question 11.** What happens if you fold that result into period `N=3`?
 
-**Đáp án:** [19,13,22] vì hệ số 15 ở bậc 3 gập về bậc 0.
+**Answer:** `[19,13,22]` because coefficient 15 at degree 3 folds back onto degree 0.
 
-**Câu 12.** Có thể dùng FFT N=3 với code đệ quy radix-2 này không?
+**Question 12.** Can this recursive radix-2 code run FFT with `N=3`?
 
-**Đáp án:** Không. Cần một FFT thuật toán khác cho N=3 hoặc zero-pad lên N=4 khi xử lý convolution tuyến tính.
+**Answer:** No. Either use a non-radix-2 FFT algorithm for `N=3` or zero-pad to `N=4` for linear convolution.
 
-**Câu 13.** Có thể làm tròn mọi tích FFT để nhận đáp án số nguyên chính xác không?
+**Question 13.** Can you round any FFT product to obtain exact `long` integer coefficients?
 
-**Đáp án:** Không. Chỉ an toàn khi có kiểm soát sai số và miền giá trị; dữ liệu lớn có thể làm tròn sai.
+**Answer:** No. Rounding is safe only with proven error bounds and bounded magnitudes; large inputs can round incorrectly.
 
-**Câu 14.** NTT khác FFT phức ở điểm nào?
+**Question 14.** How does NTT differ from complex FFT?
 
-**Đáp án:** NTT tính toán trong modulo nguyên tố phù hợp, có căn đơn vị và nghịch đảo hợp lệ, cho kết quả chính xác theo modulo thay vì sai số double.
+**Answer:** NTT operates modulo an appropriate prime with modular roots of unity and modular inverses, yielding exact modular arithmetic instead of `double` rounding error.
 
-**Câu 15.** Khi nào nhân trực tiếp O(nm) vẫn nên dùng?
+**Question 15.** When should direct O(nm) multiplication still be used?
 
-**Đáp án:** Khi đa thức rất ngắn, cần tính nguyên chính xác, hoặc cần oracle độc lập để kiểm thử FFT.
+**Answer:** When polynomials are very short, exact arbitrary-precision integers are needed, or as an independent test oracle for FFT.
 
-**Câu 16.** Vì sao trong FFT phức cần đối chiếu cả DFT trực tiếp và IFFT(FFT(a))?
+**Question 16.** Why test complex FFT against both direct DFT and `IFFT(FFT(a))`?
 
-**Đáp án:** DFT trực tiếp kiểm tra quy ước dấu/chỉ số/butterfly; biến đổi vòng về kiểm tra chuẩn hóa và tính nghịch đảo, hai hướng phát hiện những loại lỗi khác nhau.
+**Answer:** Direct DFT checks exponent signs, indexing, and butterflies; round-trip checks normalization and invertibility—each catches different bug classes.
 
-**Ghi nhớ:** FFT chẵn–lẻ dựa trên \(A(x)=A_\mathrm{even}(x^2)+xA_\mathrm{odd}(x^2)\), ghép kết quả bằng hai nhánh butterfly với căn đơn vị ω_N. FFT thuận dùng dấu âm; IFFT dùng dấu dương và chia N. Khi nhân đa thức, **padding ít nhất n+m−1** để nhận tích chập tuyến tính, đồng thời nhớ **double chỉ cho kết quả gần đúng**, không phải số nguyên chính xác vô điều kiện.
+**Key Takeaway:** Even–odd FFT relies on \(A(x)=A_\mathrm{even}(x^2)+xA_\mathrm{odd}(x^2)\), combining halves via butterflies with N-th roots of unity `ω_N`. Forward FFT uses a negative exponent; IFFT uses a positive exponent and divides by N. For polynomial multiplication, **zero-pad to at least `n+m−1`** to obtain linear convolution, and remember **`double` yields approximations**, never unconditional exact integers.

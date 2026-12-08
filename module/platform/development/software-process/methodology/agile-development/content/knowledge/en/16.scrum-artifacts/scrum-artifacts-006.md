@@ -1,232 +1,232 @@
-# Xây dựng nhiều Increment cùng khả năng tích hợp trong một Sprint
+# Building Multiple Increments With Integration Capability in a Single Sprint
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **Increment** trong Scrum là gì, vì sao **một Sprint có thể tạo nhiều Increment** và điều kiện để mỗi Increment được xem là hoàn thành.
-2. Phân biệt **Product Backlog Item, task, commit, build, Increment, triển khai (deployment) và phát hành (release)**; không nhầm số lần đẩy code với số Increment có giá trị.
-3. Chia một mục tiêu sản phẩm thành các **lát cắt chức năng xuyên suốt** có thể tích hợp, sử dụng và kiểm chứng tăng dần.
-4. Vận dụng **Definition of Done, kiểm thử tự động, tích hợp liên tục, quản lý phụ thuộc, kiểm thử hợp đồng và chiến lược triển khai an toàn** để bảo đảm các Increment mới hoạt động cùng các Increment trước.
-5. Thiết kế một Sprint có nhiều cơ hội nhận phản hồi nhưng vẫn giữ **Sprint Goal**, minh bạch trạng thái chất lượng, và không biến Sprint Review thành cổng bắt buộc của việc phát hành.
+1. Explain what an **Increment** is in Scrum, why **a single Sprint can create multiple Increments**, and the conditions for each Increment to be considered complete.
+2. Distinguish **Product Backlog Item, task, commit, build, Increment, deployment, and release**; avoid confusing code pushes with valuable Increments.
+3. Break down a product objective into **end-to-end functional slices** that can be integrated, used, and verified incrementally.
+4. Apply **Definition of Done, automated testing, continuous integration, dependency management, contract testing, and safe deployment strategies** to ensure new Increments work alongside prior Increments.
+5. Design a Sprint with multiple feedback opportunities while preserving the **Sprint Goal**, keeping quality status transparent, and avoiding turning Sprint Review into a mandatory release gate.
 
-## 1. Tư duy nền tảng: Increment là bước tiến có thể sử dụng
+## 1. Foundational Mindset: An Increment Is a Usable Step Forward
 
-Trong Scrum, **Increment** là một bước tiến cụ thể hướng tới **Product Goal**. Mỗi Increment bổ sung vào những Increment trước đó; các phần phải được **xác minh kỹ lưỡng để hoạt động cùng nhau**. Để mang lại giá trị, Increment phải **sử dụng được** (*usable*).
+In Scrum, an **Increment** is a concrete stepping stone toward the **Product Goal**. Each Increment is additive to all prior Increments; parts must be **thoroughly verified to ensure all Increments work together**. In order to provide value, the Increment must be **usable**.
 
-Một Sprint không bị giới hạn ở **đúng một Increment**. Nhóm có thể tạo **nhiều Increment trong một Sprint**, miễn từng phần được tích hợp, đáp ứng tiêu chuẩn chất lượng và không làm mất khả năng sử dụng của sản phẩm hiện có.
+A Sprint is not limited to **exactly one Increment**. A team can create **multiple Increments within a Sprint**, provided each part is integrated, meets quality standards, and does not degrade the usability of the existing product.
 
-> **Điểm then chốt:** Tạo nhiều Increment không có nghĩa tăng số lần chia task hoặc báo cáo “xong”. Nó có nghĩa tạo ra nhiều bước tiến **đã hoàn thành thật sự**, có thể kiểm tra trong hệ thống tích hợp và góp vào mục tiêu sản phẩm.
+> **Key point:** Creating multiple Increments does not mean increasing task splits or "done" reports. It means producing multiple **genuinely completed** stepping stones that can be verified in an integrated system and contribute toward the product goal.
 
-### Ví dụ mở đầu
+### Opening Example
 
-Một Scrum Team phát triển nền tảng học trực tuyến với mục tiêu giúp học viên **tiếp tục bài học đã dừng**:
+A Scrum Team develops an online learning platform with the goal of helping learners **resume a paused lesson**:
 
-- **Increment A:** Học viên đã đăng nhập nhìn thấy và mở được bài gần nhất từ trang chủ, trong phạm vi thiết bị và dữ liệu hiện tại.
-- **Increment B:** Khả năng này được mở rộng để học viên truy cập tiến độ đã xác nhận khi đăng nhập trên thiết bị khác.
-- **Increment C:** Học viên nhận thông tin rõ ràng khi việc lưu tiến độ chưa được xác nhận và có thể thử lại theo quy tắc đã thống nhất.
+- **Increment A:** Logged-in learners see and open their most recent lesson from the home page, within the current device and data scope.
+- **Increment B:** This capability expands so learners can access confirmed progress when logging in on another device.
+- **Increment C:** Learners receive clear status information when progress saving has not been confirmed and can retry under agreed rules.
 
-Đây là ba **lát cắt giá trị tăng dần** có thể được tạo trong cùng một Sprint. Nhưng có một điều kiện bắt buộc: **A phải được bảo vệ phân quyền, dữ liệu và xử lý lỗi an toàn ngay khi hoàn thành**; đội không được để đến C mới khắc phục một nguy cơ làm lộ dữ liệu hoặc thông báo thành công giả. B và C phải hoạt động cùng A, chứ không chỉ demo riêng trong nhánh code khác nhau.
+These are three **incremental value slices** that can be built within the same Sprint. Yet there is a mandatory condition: **A must have access control, data integrity, and safe error handling secured right upon completion**; the team must not wait until C to fix a risk of exposing data or showing false success. B and C must work alongside A, rather than only demoing separately on isolated code branches.
 
-### Vì sao cách làm này phù hợp Agile?
+### Why Does This Approach Fit Agile?
 
-Phát triển sản phẩm thích ứng dựa trên **phản hồi sớm, giao tăng dần và cải tiến liên tục**. Nếu có một phần chức năng dùng được sớm, đội có thể kiểm chứng hành vi, phát hiện rủi ro tích hợp và thay đổi thứ tự Product Backlog dựa trên thông tin mới.
+Adaptive product development relies on **early feedback, incremental delivery, and continuous improvement**. Having a usable piece of functionality early lets the team verify behavior, uncover integration risks, and reorder the Product Backlog based on fresh insights.
 
-Tuy nhiên, không phải **càng nhiều Increment càng tốt**. Số lượng chỉ có ý nghĩa khi từng Increment đem lại một bước tiến rõ ràng và không tạo chi phí phối hợp hoặc kiểm thử không cần thiết.
+However, **more Increments is not automatically better**. Volume only matters when each Increment delivers a clear step forward without adding unnecessary coordination or testing overhead.
 
-## 2. Phân biệt Increment với những thứ dễ bị nhầm
+## 2. Distinguishing an Increment From Things Easily Confused With It
 
-| Thuật ngữ | Là gì? | Có tự động là Increment không? |
+| Term | What Is It? | Is It Automatically an Increment? |
 | --- | --- | --- |
-| **Product Backlog Item (PBI)** | Hạng mục được sắp thứ tự trong Product Backlog, mô tả công việc cần để cải tiến sản phẩm. | **Không.** Một PBI chỉ trở thành một phần của Increment khi hoàn thành theo DoD. |
-| **Task kỹ thuật** | Bước thực hiện như tạo bảng dữ liệu, chỉnh API, thiết kế UI, viết test. | **Không.** Xong riêng một lớp kỹ thuật thường chưa tạo ra một bước tiến sản phẩm dùng được. |
-| **Commit hoặc pull request** | Thay đổi mã nguồn được lưu hoặc đề nghị nhập vào nhánh chung. | **Không.** Code có thể chưa tích hợp, chưa kiểm thử hoặc chưa thể sử dụng. |
-| **Build xanh** | Bản build vượt các kiểm tra đang cấu hình. | **Chưa chắc.** Pipeline có thể thiếu test quan trọng, hoặc build không có giá trị người dùng mới. |
-| **Increment** | Bước tiến cụ thể, bổ sung vào sản phẩm, hoạt động cùng những phần trước, sử dụng được và đáp ứng DoD. | **Có**, khi đủ các điều kiện trên. |
-| **Deployment** | Đưa một phiên bản phần mềm tới môi trường, ví dụ staging hoặc production. | **Không đồng nhất.** Deploy có thể chỉ là thao tác kỹ thuật, không thêm Increment mới. |
-| **Release** | Cho người dùng/bên liên quan sử dụng một khả năng hoặc phiên bản theo chính sách phát hành. | **Không đồng nhất.** Một Increment có thể được phát hành trước Sprint Review; có thể tích lũy nhiều Increment trước một lần release. |
+| **Product Backlog Item (PBI)** | An ordered item in the Product Backlog describing work needed to improve the product. | **No.** A PBI only becomes part of an Increment when completed per the DoD. |
+| **Technical task** | An implementation step such as creating a database table, editing an API, designing UI, or writing tests. | **No.** Finishing one technical layer alone rarely creates a usable product step forward. |
+| **Commit or pull request** | A source-code change saved or proposed for merging into a shared branch. | **No.** Code may be unintegrated, untested, or unusable. |
+| **Green build** | A build passing configured checks. | **Not necessarily.** The pipeline may lack critical tests, or the build adds no new user value. |
+| **Increment** | A concrete stepping stone added to the product, working with prior parts, usable, and meeting the DoD. | **Yes**, when all those conditions hold. |
+| **Deployment** | Placing a software version onto an environment such as staging or production. | **Not identical.** Deployment may just be a technical operation without adding a new Increment. |
+| **Release** | Making a capability or version available to users/stakeholders per release policy. | **Not identical.** An Increment can be released before Sprint Review; multiple Increments can accumulate before one release. |
 
-### Ba câu hỏi kiểm tra
+### Three Inspection Questions
 
-Khi nghe “đã có Increment mới”, hãy hỏi:
+When hearing "we have a new Increment," ask:
 
-1. **Sản phẩm hiện làm được điều gì có ích hoặc đáng tin cậy hơn?**
-2. **Phần mới có chạy cùng phần sản phẩm đang có và thỏa Definition of Done không?**
-3. **Có bằng chứng kiểm chứng trên môi trường tích hợp phù hợp không, hay mới chỉ chạy trên máy cá nhân?**
+1. **What useful or more reliable thing can the product do now?**
+2. **Does the new part work alongside existing product parts and satisfy the Definition of Done?**
+3. **Is there verification evidence in a suitable integrated environment, or does it only run on a local machine?**
 
-Việc tạo một API nhưng chưa có luồng sử dụng, chưa tích hợp và chưa được xác minh theo DoD không mặc nhiên được gọi là Increment. Ngược lại, một thay đổi giảm lỗi nghiêm trọng hoặc nâng khả năng vận hành có thể là bước tiến có giá trị dù không thêm nút giao diện, miễn thật sự hoàn tất và phù hợp với mục tiêu sản phẩm.
+Creating an API with no user flow, no integration, and no verification against the DoD is not automatically an Increment. Conversely, a change fixing a critical defect or improving operability can be a valuable step forward even without adding a UI button, provided it is truly complete and aligned with product goals.
 
-## 3. Quan hệ giữa Product Goal, Sprint Goal, Increment và DoD
+## 3. Relationship Between Product Goal, Sprint Goal, Increment, and DoD
 
-Scrum có ba tạo tác, mỗi tạo tác có một cam kết:
+Scrum defines three artifacts, each with one commitment:
 
-| Tạo tác | Cam kết | Vai trò đối với nhiều Increment |
+| Artifact | Commitment | Role for Multiple Increments |
 | --- | --- | --- |
-| **Product Backlog** | **Product Goal** | Chỉ ra hướng đi dài hơn mà các bước tiến cần đóng góp. |
-| **Sprint Backlog** | **Sprint Goal** | Cho đội một mục tiêu chung để lựa chọn và điều chỉnh công việc trong Sprint. |
-| **Increment** | **Definition of Done** | Tạo chuẩn thống nhất để biết phần sản phẩm nào đã thực sự hoàn thành. |
+| **Product Backlog** | **Product Goal** | Shows the longer-term direction to which stepping stones must contribute. |
+| **Sprint Backlog** | **Sprint Goal** | Gives the team one shared objective for selecting and adapting Sprint work. |
+| **Increment** | **Definition of Done** | Creates a unified standard to know which product parts are genuinely complete. |
 
-Một Sprint có thể tạo nhiều Increment nhưng **vẫn có một Sprint Goal**. Những Increment đó không nhất thiết phải là các tính năng giống nhau; chúng nên đóng góp cho mục tiêu Sprint hoặc nghĩa vụ cần xử lý một cách minh bạch.
+A Sprint can produce multiple Increments yet **still has one Sprint Goal**. Those Increments do not need to be identical features; they should transparently contribute toward the Sprint objective or required obligations.
 
 ~~~mermaid
 flowchart TD
-    PG["Product Goal: học viên tiếp tục học đáng tin cậy"] --> PB["Product Backlog: các cơ hội, lỗi, cải tiến"]
-    PB --> SP["Sprint Planning: xác định một Sprint Goal"]
-    SP --> SB["Sprint Backlog: Goal + item được chọn + kế hoạch"]
-    SB --> A["Increment A: mở bài gần nhất"]
-    A --> B["Increment B: tiếp tục trên thiết bị khác"]
-    B --> C["Increment C: hỗ trợ trạng thái lưu/khôi phục"]
+    PG["Product Goal: learners resume learning reliably"] --> PB["Product Backlog: opportunities, defects, improvements"]
+    PB --> SP["Sprint Planning: establish one Sprint Goal"]
+    SP --> SB["Sprint Backlog: Goal + selected items + plan"]
+    SB --> A["Increment A: open most recent lesson"]
+    A --> B["Increment B: resume on another device"]
+    B --> C["Increment C: save/restore status support"]
     DOD["Definition of Done"] --> A
     DOD --> B
     DOD --> C
-    A --> QA["Tích hợp và xác minh toàn hệ thống"]
+    A --> QA["System-wide integration and verification"]
     B --> QA
     C --> QA
-    QA --> FB["Phản hồi và kiểm tra kết quả"]
+    QA --> FB["Feedback and outcome inspection"]
     FB --> PB
 ~~~
 
-Sơ đồ minh họa một cách xây dựng, **không phải quy định A, B, C phải phát triển hoàn toàn tuần tự** hoặc mỗi Increment phải trải qua một Sprint Planning riêng. Các nhóm có thể hợp tác và tích hợp nhiều thay đổi thường xuyên, miễn trạng thái hoàn thành và quan hệ với sản phẩm hiện tại luôn được kiểm chứng.
+The diagram illustrates one way of building, **not a rule that A, B, and C must develop strictly sequentially** or that each Increment needs its own Sprint Planning. Teams can collaborate and integrate multiple changes frequently, as long as completion status and compatibility with the existing product remain verified.
 
-### Cam kết chất lượng không thể hoãn đến cuối Sprint
+### Quality Commitments Cannot Be Deferred to Sprint End
 
-Nếu Increment A chỉ chạy được khi tắt kiểm tra phân quyền, A chưa đạt chất lượng cần thiết và **không được gọi là Increment Done**. Không có “DoD tạm” cho phần đầu Sprint và “DoD thật” cho cuối Sprint để che các sai sót.
+If Increment A only runs when authorization checks are turned off, A does not meet required quality and **cannot be called a Done Increment**. There is no "temporary DoD" for early Sprint work and a "real DoD" for Sprint end to hide flaws.
 
-DoD mô tả trạng thái của Increment khi đáp ứng những tiêu chuẩn chất lượng cần có. Nếu tổ chức đã có chuẩn DoD, Scrum Team phải tuân theo mức tối thiểu đó; nếu chưa có, Scrum Team định nghĩa DoD phù hợp. Nếu nhiều Scrum Team cùng làm một sản phẩm, họ cần **cùng định nghĩa và tuân thủ một DoD**.
+The DoD describes the state of the Increment when it meets required quality measures. If the organization has a DoD standard, the Scrum Team must adhere to it as a minimum; otherwise, the Scrum Team defines an appropriate DoD. If multiple Scrum Teams work on one product, they must **mutually define and comply with one DoD**.
 
-## 4. Nhiều Increment không đồng nghĩa nhiều release
+## 4. Multiple Increments Do Not Mean Multiple Releases
 
-Trong Scrum, **nhiều Increment có thể được tạo trong một Sprint**. Tổng các Increment là cơ sở để kiểm tra kết quả tại **Sprint Review**. Một Increment cũng **có thể được giao cho các bên liên quan trước khi Sprint kết thúc**. Sprint Review **không phải cổng bắt buộc** để được release giá trị.
+In Scrum, **multiple Increments may be created within a Sprint**. The sum of Increments is the basis for inspecting outcomes at the **Sprint Review**. An Increment may also **be delivered to stakeholders before the Sprint ends**. The Sprint Review **is not a mandatory gate** for releasing value.
 
-### Các tình huống hợp lệ
+### Valid Scenarios
 
-| Tình huống | Có thể xảy ra không? | Điều kiện |
+| Situation | Can This Happen? | Conditions |
 | --- | --- | --- |
-| Tạo ba Increment trong Sprint, release cả ba ở cuối Sprint | Có | Mỗi Increment đáp ứng DoD, hoạt động cùng các phần trước; release tuân thủ chính sách sản phẩm. |
-| Tạo Increment A và giao cho nhóm người dùng thử trước Sprint Review | Có | Đã đạt DoD, có quyền và điều kiện phát hành phù hợp; các yêu cầu pháp lý/vận hành được đáp ứng. |
-| Deploy hai lần nhưng không thêm khả năng sản phẩm hoặc bước tiến đạt DoD | Có | Đó có thể chỉ là hoạt động triển khai, không nhất thiết có hai Increment. |
-| Hoàn thành năm task nhưng không có luồng tích hợp dùng được | Có thể có nhiều task Done | Chưa đủ bằng chứng để gọi là Increment nếu DoD hoặc tính sử dụng chưa đạt. |
-| Merge nhánh mới dù làm hỏng chức năng cũ | Không đáp ứng tiêu chuẩn Increment | Phải sửa lỗi và xác minh hệ thống hoạt động với phần trước. |
-| Có Increment đạt DoD nhưng hoãn release vì lịch kinh doanh | Có | Cần minh bạch sự khác biệt giữa “usable increment” và “đã phát hành”; xem xét rủi ro tồn đọng. |
+| Create three Increments in a Sprint, release all three at Sprint end | Yes | Each Increment meets DoD and works with prior parts; release follows product policy. |
+| Create Increment A and deliver to pilot users before Sprint Review | Yes | Meets DoD, proper authorization and release conditions exist; legal/operational requirements met. |
+| Deploy twice without adding product capability or a DoD-compliant step | Yes | Those may simply be deployment activities, not necessarily two Increments. |
+| Complete five tasks without a usable integrated flow | Possible to have Done tasks | Insufficient evidence to call it an Increment if DoD or usability is unmet. |
+| Merge a new branch even though it breaks existing functionality | Does not meet Increment standard | Must fix defects and verify the system works with prior parts. |
+| Have an Increment meeting DoD yet hold release for business timing | Yes | Keep difference between "usable increment" and "released" transparent; watch backlog inventory risk. |
 
-**Increment không có nghĩa mọi thay đổi phải tự động đưa lên production.** Scrum nói về trạng thái sản phẩm và khả năng kiểm tra giá trị; quyết định release còn có thể chịu những nghĩa vụ vận hành, kiểm định, hợp đồng hoặc thời điểm kinh doanh.
+**Increment does not mean every change must automatically go to production.** Scrum addresses product state and value inspection; release decisions may also face operational, compliance, contractual, or business-timing obligations.
 
-### Feature flag có ích nhưng không thay thế DoD
+### Feature Flags Help Yet Do Not Replace DoD
 
-Một đội có thể tích hợp code của khả năng mới dưới **feature flag** để giảm rủi ro triển khai dần. Tuy nhiên:
+A team can integrate code for a new capability behind a **feature flag** to lower gradual-rollout risk. However:
 
-- Cấu hình đang bật và tắt cần được kiểm thử phù hợp.
-- Nếu người dùng được phép sử dụng phần mới, phần đó phải đáp ứng tiêu chuẩn chất lượng áp dụng.
-- Không thể gọi một đoạn code chưa dùng được là Increment hoàn thành **chỉ vì đã nằm trong nhánh chính sau feature flag**.
-- Cần có người quản lý vòng đời flag, tránh tích lũy điều kiện và nợ cấu hình kéo dài.
+- Both enabled and disabled configurations need appropriate testing.
+- If users are permitted to use the new part, it must meet applicable quality standards.
+- Unusable code cannot be called a completed Increment **merely because it sits on the main branch behind a feature flag**.
+- Someone must manage flag lifecycles to avoid accumulating conditional branches and long-term configuration debt.
 
-## 5. Chia công việc theo lát cắt giá trị xuyên suốt
+## 5. Splitting Work Into End-to-End Value Slices
 
-Muốn có nhiều Increment trong một Sprint, nhóm cần chọn phạm vi có thể **hoàn thiện từ đầu đến cuối** thay vì đợi từng bộ phận giao xong tầng kỹ thuật.
+To achieve multiple Increments in one Sprint, the team must choose scopes that can be **completed end-to-end** instead of waiting for each specialty to finish a technical layer.
 
-### Chia theo tầng kỹ thuật và theo giá trị
+### Splitting by Technical Layer vs. by Value
 
-| Chia theo tầng | Vấn đề thường gặp | Chia theo lát cắt xuyên suốt |
+| Layer-Based Split | Common Problems | End-to-End Value Slice |
 | --- | --- | --- |
-| Tuần đầu hoàn thành cơ sở dữ liệu; tuần sau API; cuối Sprint mới xây UI | Chưa thể xác minh hành vi người dùng đến rất muộn; lỗi hợp đồng tích hợp bị phát hiện sát hạn | Đầu tiên tạo luồng đọc và mở **một bài hợp lệ** từ UI qua API đến dữ liệu, với kiểm thử cần thiết |
-| Tất cả phần backend đều được coi là “Done” dù UI và quyền truy cập chưa hoạt động | Không minh bạch trạng thái Increment | Hạng mục Done khi người dùng/đối tượng nghiệp vụ có khả năng sử dụng đã xác nhận |
-| Các đội con tối ưu chỉ tiêu riêng từng tầng | Handover, chờ đợi và sửa lại tăng | Developers phối hợp đa kỹ năng để hoàn thành một lát cắt trước khi khởi động quá nhiều lát cắt khác |
+| Week 1 finishes database; next week API; Sprint end builds UI | User behavior cannot be verified until very late; integration contract bugs appear right at the deadline | First build reading and opening **one valid lesson** from UI through API to data, with needed tests |
+| All backend pieces marked "Done" while UI and access control do not work | Increment status lacks transparency | Item is Done when target users/business flows have verified usable capability |
+| Sub-teams optimize separate layer metrics | Handovers, waiting, and rework increase | Cross-functional Developers collaborate to finish one slice before starting too many others |
 
-**Lát cắt giá trị** có thể nhỏ nhưng phải thật:
+A **value slice** can be small yet must be real:
 
-- Một nhóm người dùng được xác định có thể thực hiện một thao tác có ý nghĩa.
-- Phần giao diện, dữ liệu, nghiệp vụ, bảo mật và kiểm thử liên quan đã tích hợp.
-- Không làm hỏng luồng sản phẩm đang dùng.
-- Có thể cho thấy kết quả và nhận phản hồi, kể cả chỉ từ một nhóm người dùng phù hợp.
+- A defined user group can perform a meaningful action.
+- Relevant UI, data, business logic, security, and tests are integrated.
+- Existing working product flows do not break.
+- Outcomes can be demonstrated and feedback gathered, even from a suitable pilot user group.
 
-Một task “tạo endpoint” hoàn toàn có thể cần thiết, nhưng nó là **công việc bên trong lát cắt**, không phải lúc nào cũng là Increment riêng.
+A task to "create an endpoint" can certainly be necessary, yet it is **work inside a slice**, not automatically an Increment by itself.
 
-### Chiến lược chia nhỏ khả thi
+### Practical Slicing Strategies
 
-1. **Theo trường hợp sử dụng:** Người dùng mở bài đã lưu; sau đó mở bài từ thiết bị khác.
-2. **Theo nhóm người dùng:** Học viên cá nhân trước; sau đó quản trị viên xem báo cáo liên quan, nếu hai luồng có giá trị độc lập và được phân quyền.
-3. **Theo biến thể nghiệp vụ:** Một loại khóa học hoặc bài học hợp lệ trước; sau đó mở rộng các loại dữ liệu khác.
-4. **Theo mức rủi ro:** Xây khả năng xử lý gửi yêu cầu lặp an toàn trước khi mở rộng đồng bộ offline.
-5. **Theo khả năng vận hành:** Thêm cảnh báo hữu ích và kiểm soát lỗi cho luồng đang có như một bước tiến chất lượng được kiểm chứng.
+1. **By use case:** User opens a saved lesson; later opens a lesson from another device.
+2. **By user role:** Individual learners first; later administrators view related reports, if the two flows carry independent value and authorization.
+3. **By business variant:** One valid course or lesson type first; later expand to additional data types.
+4. **By risk level:** Build safe duplicate-request handling before expanding into offline sync.
+5. **By operability:** Add useful alerting and error controls to an existing flow as a verified quality step forward.
 
-Không chia theo cách **đưa phần nguy hiểm sang Increment sau**. Ví dụ, nếu increment đầu đọc tiến độ thì phải kiểm tra đúng danh tính và quyền truy cập ngay từ đầu.
+Never slice by **pushing dangerous parts into a later Increment**. For example, if the first Increment reads progress, identity and access checks must be verified right from the start.
 
-## 6. Definition of Done: chuẩn chung cho từng Increment
+## 6. Definition of Done: Shared Standard for Every Increment
 
-**Definition of Done** làm rõ điều kiện mà một Increment phải đáp ứng để có thể gọi là hoàn thành. Tiêu chí có thể thay đổi theo sản phẩm, nhưng không nên dựa trên việc team có đủ thời gian hay không để “nới chuẩn”.
+The **Definition of Done** clarifies the conditions an Increment must satisfy to be considered complete. Criteria vary by product, yet must never "flex downward" based on whether the team feels pressed for time.
 
-### Ví dụ DoD cho nền tảng học trực tuyến
+### Example DoD for an Online Learning Platform
 
-| Nhóm điều kiện | Bằng chứng phù hợp | Lưu ý |
+| Condition Group | Suitable Evidence | Notes |
 | --- | --- | --- |
-| **Hành vi nghiệp vụ** | Tiêu chí chấp nhận của PBI được kiểm chứng qua những ví dụ quan trọng | Acceptance criteria là nội dung riêng từng story, không thay DoD chung. |
-| **Tích hợp** | Thay đổi đã kết hợp với mã nguồn và các thành phần liên quan, build và test tích hợp đạt | Không chỉ chạy trên máy cá nhân hoặc nhánh tách biệt. |
-| **Kiểm thử hồi quy** | Các kiểm thử phù hợp xác nhận hành vi trước vẫn đúng | Lựa chọn lớp test theo rủi ro, không mặc định mọi thứ phải chạy UI E2E. |
-| **Dữ liệu và bảo mật** | Quyền truy cập, tính toàn vẹn, xử lý dữ liệu nhạy cảm được kiểm tra trong phạm vi tác động | Không bỏ điều kiện bắt buộc để giữ nhịp giao. |
-| **Khả năng vận hành** | Cấu hình, log/metric, giám sát, triển khai và khôi phục được chuẩn bị khi cần | Mức độ phụ thuộc tác động và môi trường. |
-| **Tiêu chuẩn kỹ thuật** | Review cần thiết, pipeline đạt, chất lượng mã và yêu cầu tổ chức được đáp ứng | Các kiểm tra phải mang ý nghĩa, không là hộp đánh dấu hình thức. |
-| **Tài liệu và nghĩa vụ** | Thông tin hỗ trợ, thay đổi API, migration, hồ sơ bắt buộc được cập nhật nếu liên quan | Tính đúng đắn và nghĩa vụ phải đi kèm từng bước phát hành. |
+| **Business behavior** | PBI acceptance criteria verified through key examples | Acceptance criteria are story-specific and do not replace the shared DoD. |
+| **Integration** | Changes merged with source code and related components; build and integration tests pass | Not merely running on a local machine or isolated branch. |
+| **Regression testing** | Appropriate tests confirm prior behavior still works | Choose test layers by risk rather than forcing everything through UI E2E. |
+| **Data and security** | Access permissions, integrity, and sensitive data handling checked within impact scope | Never skip mandatory conditions to maintain pace. |
+| **Operability** | Configuration, logs/metrics, monitoring, deployment, and recovery prepared as needed | Depth depends on impact and environment. |
+| **Engineering standards** | Required reviews, pipeline checks, code quality, and organizational rules met | Checks must be meaningful, not rubber-stamp checkboxes. |
+| **Docs and obligations** | Support info, API changes, migrations, or required records updated where relevant | Correctness and compliance must accompany every release step. |
 
-Đây là **DoD minh họa**, không phải danh sách bắt buộc Scrum Guide quy định cho mọi đội.
+This is an **illustrative DoD**, not a mandatory Scrum Guide list for every team.
 
-### Acceptance Criteria khác DoD
+### Acceptance Criteria Differ From DoD
 
 User story:
 
-> **Là** học viên đã đăng nhập, **tôi muốn** mở bài gần nhất từ trang chủ **để** tiếp tục học mà không phải tìm kiếm.
+> **As** a logged-in learner, **I want** to open my most recent lesson from the home page **so that** I can resume learning without searching.
 
-**Tiêu chí chấp nhận riêng:**
+**Story-specific acceptance criteria:**
 
-- Khi có tiến độ hợp lệ, nút mở đúng bài gần nhất.
-- Khi không có tiến độ, không hiển thị bài giả.
-- Tài khoản B không nhìn thấy dữ liệu tiến độ riêng của A.
+- When valid progress exists, the button opens the exact most recent lesson.
+- When no progress exists, no fake lesson is shown.
+- Account B never sees Account A's private progress data.
 
-**DoD chung:** Phần thay đổi được tích hợp, có kiểm thử phù hợp, không làm hỏng chức năng cũ, đáp ứng tiêu chuẩn bảo mật và chất lượng sản phẩm.
+**Shared DoD:** Changes are integrated, appropriately tested, do not break existing functionality, and satisfy product security and quality standards.
 
-Một story chỉ được xem hoàn thành khi cả **hành vi riêng** lẫn **chất lượng chung** được đáp ứng.
+A story is considered complete only when both **specific behavior** and **shared quality** are met.
 
-## 7. Khả năng tích hợp: điều kiện giúp nhiều Increment tồn tại cùng nhau
+## 7. Integration Capability: What Lets Multiple Increments Coexist
 
-Nếu Increment A và B chạy riêng nhưng không hoạt động cùng nhau, team chưa có hai bước tiến sản phẩm đúng nghĩa. Vấn đề cốt lõi là **khả năng tích hợp liên tục** (*integration capability*).
+If Increments A and B run separately yet fail to work together, the team does not yet have two true product stepping stones. The core requirement is **continuous integration capability**.
 
-### Bảy năng lực thực hành
+### Seven Practical Capabilities
 
-1. **Mã nguồn chung có kiểm soát:** Tránh để các nhánh sống tách biệt quá lâu, khiến lúc nhập mới thấy xung đột hoặc sai API.
-2. **Build có thể tái lập:** Thay đổi được build trong môi trường nhất quán, không phụ thuộc cấu hình riêng không công khai của một máy.
-3. **Continuous Integration (CI):** Tích hợp thay đổi thường xuyên, chạy kiểm tra tự động để phát hiện lỗi sớm.
-4. **Kiểm thử liên lớp:** Kiểm tra hợp đồng, logic nghiệp vụ, tích hợp dữ liệu và một số luồng sử dụng quan trọng.
-5. **Thay đổi dữ liệu tương thích:** Thiết kế migration/schema để các phần cũ và mới hoạt động an toàn trong khoảng chuyển đổi.
-6. **Quan sát và xử lý sự cố:** Có tín hiệu giúp biết thay đổi làm lỗi luồng nào, ảnh hưởng ai và khôi phục thế nào.
-7. **Phối hợp liên chức năng:** Developers trao đổi về giao diện, API, test, vận hành và quyền truy cập trước khi mỗi phần trở thành điểm chặn.
+1. **Controlled shared codebase:** Avoid keeping branches separate for too long, which delays discovering conflicts or API mismatches.
+2. **Reproducible builds:** Changes build in a consistent environment without relying on hidden machine-specific configurations.
+3. **Continuous Integration (CI):** Integrate changes frequently and run automated checks to catch defects early.
+4. **Multi-layer testing:** Verify contracts, business logic, data integration, and critical user journeys.
+5. **Backward-compatible data changes:** Design migrations/schemas so old and new components operate safely during transitions.
+6. **Observability and incident handling:** Provide signals showing which flow broke, who is impacted, and how to recover.
+7. **Cross-functional collaboration:** Developers align on UI, APIs, tests, operations, and permissions before any piece becomes a bottleneck.
 
-**CI không bằng CD**, và pipeline xanh không tự chứng minh không có lỗi. CI giúp phát hiện một tập rủi ro đã được thể hiện qua kiểm tra; đội vẫn cần thử nghiệm người dùng, đánh giá bảo mật và những kiểm tra đặc thù.
+**CI does not equal CD**, and a green pipeline does not guarantee zero bugs. CI catches risks encoded in checks; teams still need user testing, security reviews, and domain-specific checks.
 
-### Vòng lặp tích hợp ngắn
+### Short Integration Loop
 
 ~~~mermaid
 flowchart LR
-    A["Lát cắt nhỏ + tiêu chí chấp nhận"] --> B["Thay đổi mã và test"]
-    B --> C["Merge vào nhánh tích hợp chung"]
-    C --> D["Build + kiểm thử tự động"]
-    D --> E{"Kết quả đạt?"}
-    E -- "Không" --> F["Sửa hoặc quay lại trạng thái an toàn"]
+    A["Small slice + acceptance criteria"] --> B["Code and test changes"]
+    B --> C["Merge to shared integration branch"]
+    C --> D["Build + automated tests"]
+    D --> E{"Checks pass?"}
+    E -- "No" --> F["Fix or revert to safe state"]
     F --> B
-    E -- "Có" --> G["Kiểm tra hành vi, quyền truy cập, dữ liệu và DoD"]
-    G --> H{"Đáp ứng DoD, dùng được?"}
-    H -- "Chưa" --> B
-    H -- "Rồi" --> I["Increment tích hợp; có thể nhận phản hồi"]
+    E -- "Yes" --> G["Verify behavior, permissions, data, and DoD"]
+    G --> H{"Meets DoD, usable?"}
+    H -- "Not yet" --> B
+    H -- "Yes" --> I["Integrated Increment; ready for feedback"]
     I --> A
 ~~~
 
-**Tích hợp thường xuyên** không có nghĩa “bất cứ merge nào cũng được gọi là Increment”. Đôi khi team merge các bước kỹ thuật nhỏ để giữ nhánh chung khỏe mạnh; **chỉ khi một bước tiến sản phẩm dùng được và đạt DoD** mới được xem là Increment hoàn thành.
+**Frequent integration** does not mean "every merge counts as an Increment." Sometimes teams merge small technical steps to keep the main branch healthy; **only a usable product step forward meeting the DoD** counts as a completed Increment.
 
-## 8. Thiết kế API, dữ liệu và migration cho phát triển tăng dần
+## 8. Designing APIs, Data, and Migrations for Incremental Development
 
-Nhiều Increment thường đi qua những thành phần có người dùng hoặc dịch vụ khác đang phụ thuộc. Thay đổi thiếu tương thích có thể khiến Increment mới làm hỏng phần trước.
+Multiple Increments often touch components relied upon by existing users or other services. Incompatible changes can cause a new Increment to break prior ones.
 
-### 8.1. Hợp đồng giao tiếp giữa thành phần
+### 8.1. Inter-Component Communication Contracts
 
-Ví dụ một API:
+Example API:
 
 ~~~http
 GET /api/me/learning-progress/latest
@@ -240,398 +240,398 @@ Authorization: Bearer <token>
 }
 ~~~
 
-Đây chỉ là **minh họa**: endpoint, token, định dạng lỗi và cách xác định “mới nhất” phải được thiết kế theo sản phẩm thật. Các trường hợp cần thảo luận:
+This is **illustrative only**: endpoints, tokens, error formats, and how "latest" is defined must fit the real product. Cases to discuss:
 
-- Học viên chưa có bài học gần nhất: API trả trạng thái nào, giao diện hiển thị gì?
-- Học viên đã hết quyền truy cập vào bài: bộ lọc được thực hiện tại đâu?
-- API cũ và mới cùng tồn tại trong giai đoạn triển khai: hai phía có tương thích không?
-- Trường thông tin bị bỏ hoặc đổi tên có làm hỏng client cũ không?
-- Nhiều thiết bị cập nhật cùng lúc: quy tắc thứ tự hoặc versioning là gì?
+- Learner has no latest lesson yet: what status does the API return, and what does the UI show?
+- Learner's access to the lesson expired: where is filtering enforced?
+- Old and new APIs coexist during rollout: are both sides compatible?
+- Will dropping or renaming fields break legacy clients?
+- Multiple devices update simultaneously: what is the ordering or versioning rule?
 
-**Contract test** có thể giúp phát hiện việc nhà cung cấp API và bên sử dụng hiểu khác nhau về dữ liệu, trạng thái hoặc hành vi. Cần kiểm tra cả các trường hợp thất bại và không tin tưởng vào HTTP 200 như bằng chứng duy nhất của tính đúng đắn.
+**Contract tests** help detect when API providers and consumers hold conflicting assumptions about data, status codes, or behavior. Failure cases must also be tested rather than trusting HTTP 200 as sole proof of correctness.
 
-### 8.2. Mở rộng – chuyển đổi – thu hẹp (expand/contract)
+### 8.2. Expand – Transition – Contract (Expand/Contract)
 
-Khi cần thay đổi schema đang được phần mềm cũ sử dụng, nhóm có thể cân nhắc chiến lược:
+When altering a schema already used by existing software, teams can consider this strategy:
 
-1. **Expand:** Thêm cấu trúc mới mà luồng cũ vẫn hoạt động.
-2. **Migrate/transition:** Chuyển dần dữ liệu hoặc luồng đọc/ghi, kiểm tra tính nhất quán và khả năng quay lại.
-3. **Contract:** Chỉ xóa cấu trúc cũ khi mọi bên liên quan đã chuyển, có bằng chứng phù hợp và đáp ứng nghĩa vụ dữ liệu.
+1. **Expand:** Add new structures while legacy flows keep working.
+2. **Migrate/transition:** Gradually switch data or read/write paths, checking consistency and rollback safety.
+3. **Contract:** Remove old structures only after all consumers have migrated with verified evidence and data obligations satisfied.
 
-Ví dụ thay bảng lưu một cột “lessonId” bằng bảng lưu tiến độ phiên bản:
+Example replacing a single-column `lessonId` table with a versioned progress table:
 
-| Bước | Hành động | Kiểm chứng |
+| Step | Action | Verification |
 | --- | --- | --- |
-| Expand | Thêm trường/version mới, chưa gỡ khả năng đọc dữ liệu cũ | Luồng đọc bài gần nhất vẫn đúng trên dữ liệu cũ. |
-| Transition | Chuyển một phần luồng cập nhật sang dạng mới | Test gửi lặp, rollback, dữ liệu không mất hoặc bị lệch. |
-| Contract | Dọn phần cũ sau khi chứng minh không còn phụ thuộc | Kiểm tra API/client liên quan, bảo toàn dữ liệu và phê duyệt cần thiết. |
+| Expand | Add new fields/version without removing legacy read support | Reading latest lesson still works on legacy data. |
+| Transition | Shift part of update paths to the new format | Test retries, rollbacks, zero data loss or drift. |
+| Contract | Clean up legacy parts after confirming zero remaining dependents | Verify related APIs/clients, data retention, and needed sign-offs. |
 
-Nếu migration chưa an toàn hoặc rollback không khả thi, hãy xem đó là **rủi ro cần xử lý trước khi gọi Increment hoàn thành**, không chỉ là task để lại sau Sprint.
+If migration is unsafe or rollback is unviable, treat that as a **risk to resolve before calling the Increment complete**, not a task left behind after the Sprint.
 
-## 9. Chiến lược nhánh, tích hợp và feature flag
+## 9. Branching, Integration, and Feature Flag Strategies
 
-Một Sprint có nhiều Increment dễ gặp vấn đề khi mọi thành viên phát triển lâu trên nhánh riêng. **Không có quy tắc Scrum bắt buộc một mô hình Git**, nhưng các chiến lược nên hướng tới phát hiện sai lệch và tích hợp sớm.
+A Sprint with multiple Increments suffers when everyone works long-term on isolated branches. **Scrum mandates no specific Git model**, yet strategies should favor early drift detection and integration.
 
-### Một số lựa chọn
+### Common Options
 
-| Thực hành | Lợi ích có thể có | Rủi ro cần quản lý |
+| Practice | Potential Benefits | Risks to Manage |
 | --- | --- | --- |
-| **Nhánh ngắn và merge thường xuyên** | Giảm xung đột tích hợp về cuối Sprint, nhận phản hồi từ CI sớm | Cần test và review phù hợp để tránh làm hỏng nhánh chung. |
-| **Trunk-based development** | Duy trì một dòng tích hợp chung, tạo điều kiện phát hành nhỏ thường xuyên | Cần kỷ luật giữ main ổn định và kiểm soát thay đổi dở dang. |
-| **Feature flag** | Tách việc tích hợp code khỏi quyết định bật chức năng cho người dùng | Cần test các cấu hình quan trọng, kiểm soát quyền và dọn flag cũ. |
-| **Branch dài theo từng tính năng** | Có thể cô lập công việc rủi ro trong một số bối cảnh | Dễ tăng merge conflict, chậm phát hiện lỗi hợp đồng và kiểm thử hồi quy. |
+| **Short-lived branches and frequent merges** | Cuts end-of-Sprint merge conflicts, gets CI feedback early | Needs solid tests and reviews to keep the shared branch healthy. |
+| **Trunk-based development** | Maintains one shared integration line, enables small frequent releases | Requires discipline to keep main stable and guard incomplete work. |
+| **Feature flags** | Decouples code integration from enabling features for users | Requires testing key configurations, access control, and flag cleanup. |
+| **Long-lived feature branches** | Can isolate risky experiments in specific contexts | Raises merge conflicts, delays contract bugs and regression checks. |
 
-Một thay đổi có thể **được merge nhưng chưa đủ điều kiện sử dụng**; đội phải minh bạch trạng thái và không đếm nhánh đã merge là Increment nếu chưa đáp ứng DoD. Khi sử dụng feature flag để phát hành dần, cần xem **cả trạng thái bật/tắt và những thành phần cùng sử dụng dữ liệu**.
+A change may **be merged yet not ready for use**; the team must keep status transparent and never count merged branches as Increments if they miss the DoD. When using feature flags for staged rollout, inspect **both on/off states and shared data components**.
 
-### Khi cần rollback
+### When Rollback Is Needed
 
-- Có thể hoàn tác code không, hay thay đổi đã ghi dữ liệu không tương thích?
-- Có cần tắt flag, giảm lưu lượng hoặc khôi phục dữ liệu?
-- Những Increment trước vẫn hoạt động bình thường sau rollback chứ?
-- Ai quyết định rollback và dựa trên tín hiệu nào?
+- Can code be reverted cleanly, or did changes write incompatible data?
+- Should flags be turned off, traffic shifted, or data restored?
+- Do prior Increments keep running normally after rollback?
+- Who decides to roll back and based on which signals?
 
-Rollback không phải giải pháp cho mọi loại lỗi dữ liệu. Với giao dịch tài chính hoặc tiến độ học quan trọng, đội có thể cần biện pháp phục hồi/đối soát thay vì chỉ cài lại phiên bản cũ.
+Rollback is not a cure-all for data corruption. For financial transactions or critical learning progress, teams may need recovery/reconciliation procedures rather than simply redeploying an older binary.
 
-## 10. Kiểm thử theo lớp để bảo vệ mọi Increment
+## 10. Layered Testing to Protect Every Increment
 
-Khi số Increment tăng, nguy cơ hồi quy cũng tăng nếu mỗi thay đổi chỉ được kiểm tra riêng. Đội cần **kiểm thử ở cấp phù hợp**, không mặc định chạy toàn bộ trường hợp qua UI.
+As Increment count rises, regression risk grows if each change is tested in isolation. Teams must **test at appropriate layers**, rather than pushing every test case through the UI.
 
-| Lớp kiểm tra | Nên xác minh điều gì? | Ví dụ |
+| Test Layer | What Should It Verify? | Example |
 | --- | --- | --- |
-| **Unit test** | Quy tắc nhỏ, nhanh, ít phụ thuộc | Bộ chọn bài gần nhất hợp lệ loại những bài hết quyền. |
-| **Contract test** | Hai thành phần thống nhất cấu trúc và hành vi API | Trường lessonId và trạng thái lỗi đúng hợp đồng. |
-| **Integration test** | Thành phần, dữ liệu và phân quyền hoạt động cùng nhau | Tài khoản A không đọc được tiến độ của B dù gọi trực tiếp API. |
-| **End-to-end (E2E) quan trọng** | Một số luồng xuyên hệ thống thật sự dùng được | Học viên đăng nhập, chọn “Tiếp tục học”, mở đúng bài. |
-| **Exploratory / usability test** | Khả năng dùng, trường hợp bất ngờ và mục tiêu người dùng | Học viên trên điện thoại có tìm thấy nút và hiểu trạng thái lưu? |
-| **Performance / security / resilience test** | Ràng buộc chất lượng không thể chứng minh bằng luồng happy path | Độ trễ khi tải cao; xử lý lỗi mạng; kiểm tra quyền truy cập và dữ liệu. |
+| **Unit test** | Small, fast, low-dependency rules | Latest-lesson selector filters out expired-access lessons. |
+| **Contract test** | Two components agree on API schema and behavior | `lessonId` field and error statuses match contract. |
+| **Integration test** | Components, data, and authorization work together | Account A cannot read Account B's progress even via direct API calls. |
+| **Key End-to-End (E2E)** | Selected cross-system journeys truly work | Learner logs in, clicks "Resume learning," opens the right lesson. |
+| **Exploratory / usability test** | Usability, unexpected edge cases, user goals | Can mobile learners locate the button and understand save status? |
+| **Performance / security / resilience** | Quality bounds unprovable via happy paths | Latency under load; network loss handling; authorization and data checks. |
 
-Không cần mọi Increment đều chạy **toàn bộ** bộ kiểm thử thủ công nếu rủi ro và pipeline được thiết kế hợp lý. Cần đảm bảo **bằng chứng đủ để đáp ứng DoD**, có thể dùng test tự động và chọn lọc kiểm tra thủ công theo tác động.
+Not every Increment needs **every** manual test suite rerun if risks and pipelines are well designed. Ensure **sufficient evidence to meet the DoD**, combining automated tests and targeted manual checks by impact.
 
-### Ví dụ kịch bản chấp nhận
+### Example Acceptance Scenarios
 
 ~~~gherkin
-Feature: Mở lại bài học gần nhất
+Feature: Reopen most recent lesson
 
-  Scenario: Học viên mở lại bài còn quyền truy cập
-    Given học viên A đã đăng nhập và có quyền học khóa X
-    And bài học gần nhất hợp lệ của A là bài 4 thuộc khóa X
-    When A chọn "Tiếp tục học"
-    Then ứng dụng mở bài 4 thuộc khóa X
+  Scenario: Learner reopens an accessible lesson
+    Given learner A is logged in and has access to course X
+    And A's valid most recent lesson is lesson 4 in course X
+    When A selects "Resume learning"
+    Then the app opens lesson 4 in course X
 
-  Scenario: Không lộ tiến độ giữa hai tài khoản
-    Given học viên A đã lưu tiến độ vào khóa X
-    And học viên B đăng nhập trên thiết bị từng được A sử dụng
-    When B mở trang chủ
-    Then B không nhìn thấy tiến độ riêng của A
-    And B không thể mở nội dung của A nếu B không có quyền truy cập
+  Scenario: No progress leakage between two accounts
+    Given learner A saved progress in course X
+    And learner B logs in on a device previously used by A
+    When B opens the home page
+    Then B does not see A's private progress
+    And B cannot open A's content if B lacks access rights
 ~~~
 
-Các kịch bản trên giúp kiểm chứng hành vi, nhưng hệ thống vẫn cần kiểm thử thực thi **phân quyền phía dịch vụ**; chỉ ẩn nút ở giao diện không đủ để ngăn truy cập trái quyền.
+These scenarios help verify behavior, yet the system still needs tests enforcing **server-side authorization**; hiding a UI button alone never stops unauthorized access.
 
-### Định nghĩa “xanh” theo đúng phạm vi
+### Defining "Green" Within the Right Scope
 
-Đội nên biết pipeline nào chạy ở mỗi pull request, pipeline nào kiểm tra thêm trước release, và những kiểm tra thủ công hoặc phê duyệt nào còn bắt buộc. “CI xanh” chỉ có ý nghĩa nếu **bộ kiểm tra đủ liên quan và đủ tin cậy** với thay đổi đang thực hiện.
+The team should know which pipeline runs per pull request, which checks run before release, and which manual checks or approvals remain mandatory. "Green CI" is meaningful only if the **test suite is relevant and trustworthy** for the change being made.
 
-## 11. Tình huống hoàn chỉnh: ba Increment trong một Sprint
+## 11. Complete Scenario: Three Increments in One Sprint
 
-### 11.1. Bối cảnh và Sprint Goal
+### 11.1. Context and Sprint Goal
 
-Một Scrum Team chọn **Sprint dài hai tuần**. Product Goal là giúp học viên học liên tục trên nhiều thiết bị. Sprint Goal:
+A Scrum Team chooses a **two-week Sprint**. The Product Goal is helping learners study continuously across multiple devices. Sprint Goal:
 
-> **“Học viên có thể tìm và mở lại bài học hợp lệ gần nhất, kể cả sau khi đăng nhập trên thiết bị khác, với tiến độ được lưu và thông báo đáng tin cậy.”**
+> **"Learners can find and reopen their most recent eligible lesson, even after logging in on another device, with saved progress and reliable status feedback."**
 
-Năng lực đội và trạng thái API đã được trao đổi ở Sprint Planning. Ví dụ sau **không phải lịch chuẩn** áp dụng cho mọi đội; nó chỉ minh họa cách tạo nhiều Increment có giá trị và kiểm tra tích hợp.
+Team capacity and API readiness were discussed in Sprint Planning. The following example is **not a universal schedule** for every team; it only illustrates building multiple valuable Increments and verifying integration.
 
-### 11.2. Kế hoạch tăng dần
+### 11.2. Incremental Plan
 
-| Giai đoạn minh họa | Phạm vi sản phẩm | Điều kiện Done | Lợi ích và phản hồi |
+| Illustrative Phase | Product Scope | Done Conditions | Benefits & Feedback |
 | --- | --- | --- | --- |
-| **Increment A — những ngày đầu** | Học viên đăng nhập thấy và mở lại đúng bài gần nhất từ dữ liệu đã lưu, trên luồng hiện tại. | Hoạt động qua UI–API–dữ liệu, kiểm tra quyền, trường hợp trống/lỗi an toàn, test và DoD đạt. | Có thể quan sát học viên có tìm lại đúng bài không. |
-| **Increment B — giai đoạn giữa** | Lưu/đọc tiến độ đã xác nhận qua tài khoản để mở bài từ thiết bị khác; xử lý gửi lại request theo phạm vi đã chốt. | A vẫn chạy, dữ liệu không bị trộn giữa tài khoản, test liên thiết bị và hồi quy đạt, DoD đạt. | Kiểm chứng khả năng liên tục giữa thiết bị. |
-| **Increment C — giai đoạn sau** | Bổ sung trạng thái lưu rõ ràng, thao tác thử lại có kiểm soát và tín hiệu hỗ trợ khi lỗi mạng; không hứa đã lưu khi chưa xác nhận. | A và B không hỏng, xử lý lỗi an toàn, quan sát hệ thống/khôi phục và DoD đạt. | Học viên hiểu tình trạng tiến độ; đội vận hành có dữ liệu để hỗ trợ. |
+| **Increment A — early days** | Logged-in learners see and reopen their exact latest lesson from saved data on the current flow. | Works across UI–API–data, permission checks, safe empty/error states, tests and DoD pass. | Can observe whether learners find the right lesson. |
+| **Increment B — mid-Sprint** | Save/read confirmed progress per account to open lessons from another device; handle request retries within agreed scope. | A still works, zero cross-account data mixing, cross-device and regression tests pass, DoD met. | Validates cross-device continuity. |
+| **Increment C — later phase** | Add clear save status, controlled retry action, and support telemetry on network loss; never promise saved when unconfirmed. | A and B stay unbroken, safe error handling, observability/recovery and DoD met. | Learners understand progress state; operations gets diagnostic data. |
 
-**Lưu ý:** Ở Increment A và B, hệ thống vẫn phải xử lý lỗi theo một **mức tối thiểu an toàn**; C cải thiện khả năng giao tiếp trạng thái và phục hồi, không phải “bây giờ mới bổ sung an toàn”.
+**Note:** Even in Increments A and B, the system must handle errors at a **safe minimum level**; C enhances status communication and recovery rather than "adding safety only now."
 
-### 11.3. Cách tổ chức tích hợp
+### 11.3. Organizing Integration
 
-Đội có thể tạo một chuỗi kiểm tra:
+The team can structure a verification chain:
 
 ~~~text
-Product Goal: Học liên tục, tiến độ đáng tin cậy
+Product Goal: Continuous learning, reliable progress
   |
-Sprint Goal: Mở lại đúng bài qua thiết bị, trạng thái lưu rõ
+Sprint Goal: Reopen exact lesson across devices, clear save status
   |
-  +-- Increment A: Mở bài gần nhất hợp lệ
-  |     - UI + API + dữ liệu + phân quyền + test hồi quy
-  |     - Đạt DoD; chạy được cùng sản phẩm hiện tại
+  +-- Increment A: Open valid latest lesson
+  |     - UI + API + data + authorization + regression tests
+  |     - Meets DoD; runs alongside existing product
   |
-  +-- Increment B: Đọc/lưu tiến độ qua thiết bị
-  |     - Kiểm tra hợp đồng API + gửi lại request + phân quyền
-  |     - A vẫn chạy; B đạt DoD
+  +-- Increment B: Read/save progress across devices
+  |     - API contract tests + retry handling + authorization
+  |     - A keeps working; B meets DoD
   |
-  +-- Increment C: Trạng thái lưu và thử lại
-        - Lỗi mạng, thông báo, hỗ trợ quan sát
-        - A/B vẫn chạy; C đạt DoD
+  +-- Increment C: Save status and retry
+        - Network failures, messaging, observability
+        - A/B keep working; C meets DoD
 ~~~
 
-Đây là **một hướng phát triển khả thi**. Nếu kiểm thử B cho thấy kiến trúc đồng bộ không an toàn trong phạm vi Sprint, nhóm không được báo B Done hoặc để B làm hỏng A. Developers cần minh bạch, tìm phương án hợp lý và trao đổi với Product Owner khi cần thương lượng phạm vi để bảo vệ Sprint Goal và DoD.
+This is **one viable progression**. If testing B reveals synchronization is unsafe within the Sprint, the team must not report B Done or let B break A. Developers stay transparent, seek sensible options, and consult the Product Owner when scope negotiation is needed to protect the Sprint Goal and DoD.
 
-### 11.4. Ví dụ kiểm tra sau Increment B
+### 11.4. Verification Matrix Example After Increment B
 
-Một ma trận kiểm chứng có thể gồm:
+A verification matrix might cover:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Outcome |
 | --- | --- |
-| A lưu bài 4 trên laptop, đăng nhập điện thoại | A có thể xem và mở bài 4 theo tiến độ đã được xác nhận. |
-| B dùng điện thoại trước đó có tài khoản A | B không nhìn thấy hoặc đọc được dữ liệu riêng của A. |
-| Khóa học hết quyền sau khi lưu | Không mở nội dung trái quyền; hiển thị hướng xử lý phù hợp. |
-| Hai request lưu đến gần đồng thời | Xử lý theo quy tắc xung đột/phiên bản đã thống nhất, không mất dữ liệu sai quy tắc. |
-| Mạng mất khi ghi tiến độ | Ứng dụng không báo thành công giả; trạng thái được xử lý an toàn. |
-| Người dùng chưa có tiến độ | Không hiển thị bài giả, có hướng bắt đầu phù hợp. |
-| Cập nhật API mới | Luồng Increment A và phần sản phẩm cũ vẫn qua kiểm thử liên quan. |
+| A saves lesson 4 on laptop, logs in on phone | A views and opens lesson 4 per confirmed progress. |
+| B uses phone previously used by Account A | B cannot see or read A's private data. |
+| Course access expires after saving | Blocks unauthorized content; shows suitable guidance. |
+| Two save requests arrive nearly simultaneously | Resolves per agreed conflict/version rule without illegal data loss. |
+| Network drops while saving progress | App never shows false success; handles state safely. |
+| User has no progress yet | Shows no fake lesson; provides suitable starting guidance. |
+| New API update | Increment A flow and legacy product parts still pass relevant checks. |
 
-Nếu một quy tắc như **xung đột tiến độ** chưa được xác nhận, đó là câu hỏi cần giải quyết trước khi tuyên bố tính năng đồng bộ hoàn thành.
+If a rule such as **progress conflict resolution** is unconfirmed, it must be settled before declaring synchronization complete.
 
-### 11.5. Điều gì được xem ở Sprint Review?
+### 11.5. What Is Inspected at Sprint Review?
 
-Scrum Team có thể cho các bên liên quan xem:
+The Scrum Team can show stakeholders:
 
-- Increment A/B/C nào đã đạt DoD và đang hoạt động cùng nhau.
-- Phần nào đã được phát hành hoặc chỉ sẵn sàng phát hành; lý do nếu khác nhau.
-- Kết quả thử nghiệm người dùng, lỗi phát hiện, chỉ số vận hành và bất định còn lại.
-- Tác động đến Product Goal và những cơ hội nên ưu tiên trong Product Backlog.
+- Which of Increments A/B/C met the DoD and work together.
+- What was already released versus only ready for release; reasons if they differ.
+- Pilot user results, discovered bugs, operational metrics, and remaining uncertainties.
+- Impact on the Product Goal and opportunities to prioritize in the Product Backlog.
 
-Nếu Increment A đã được giao cho người dùng từ giữa Sprint, đó vẫn là dữ kiện hữu ích cho Sprint Review. **Review không phải cổng bắt buộc cho release**, cũng không cho phép gọi PBI chưa đạt DoD là Done để demo.
+If Increment A reached users mid-Sprint, that remains valuable input for the Sprint Review. **Review is not a mandatory release gate**, nor does it allow calling undone PBIs Done just to demo them.
 
-## 12. Các sự kiện Scrum hỗ trợ nhịp tạo nhiều Increment
+## 12. Scrum Events Support a Multi-Increment Cadence
 
-| Sự kiện | Câu hỏi cần kiểm tra | Liên hệ với Increment |
+| Event | Inspection Question | Link to Increments |
 | --- | --- | --- |
-| **Sprint Planning** | Sprint này có giá trị vì đâu, chọn những lát cắt nào, kế hoạch tích hợp ra sao? | Xác định một Sprint Goal; Developers lập Sprint Backlog có thể điều chỉnh. |
-| **Daily Scrum** | Phần nào đang thực sự tiến gần Sprint Goal? Việc gì chặn tích hợp hoặc DoD? | Developers ưu tiên kết thúc và tích hợp việc có giá trị, điều chỉnh kế hoạch. |
-| **Sprint Review** | Những Increment dùng được cho thấy điều gì? Người dùng cần gì tiếp? | Kiểm tra sản phẩm thật và cập nhật hướng Product Backlog. |
-| **Sprint Retrospective** | Điều gì cản việc tạo Increment đáng tin thường xuyên? | Cải thiện phối hợp, test, CI, DoD, luồng review và năng lực kỹ thuật. |
+| **Sprint Planning** | Why is this Sprint valuable, which slices do we pick, and how do we integrate? | Define one Sprint Goal; Developers create an adaptable Sprint Backlog. |
+| **Daily Scrum** | What genuinely moves closer to the Sprint Goal? What blocks integration or DoD? | Developers prioritize finishing and integrating valuable work, adapting the plan. |
+| **Sprint Review** | What do usable Increments reveal? What do users need next? | Inspect the real product and adapt Product Backlog direction. |
+| **Sprint Retrospective** | What hinders regularly creating reliable Increments? | Improve coordination, tests, CI, DoD, review flow, and technical skills. |
 
-Sprint bao chứa các sự kiện trên và dài **tối đa một tháng**. Việc một Sprint có nhiều Increment không bắt buộc tổ chức thêm “mini Sprint Review” chính thức sau mỗi phần; đội có thể lấy phản hồi khi cần và giữ các sự kiện Scrum đúng mục đích.
+The Sprint contains all these events and lasts **one month or less**. Having multiple Increments in a Sprint does not require adding formal "mini Sprint Reviews" after every piece; the team gathers feedback as needed while keeping Scrum events purposeful.
 
-### Daily Scrum tập trung vào việc hoàn tất
+### Daily Scrum Focused on Finishing
 
-Ví dụ:
+Example:
 
-> “Increment A đã đạt DoD. Increment B đang bị chặn ở quy tắc cập nhật cạnh tranh; test tích hợp vừa phát hiện dữ liệu bị ghi đè. Hôm nay hai Developers phối hợp giải quyết và chạy lại hồi quy; nhóm chưa bắt đầu hạng mục giao diện C để không tăng WIP. Nếu rủi ro vượt phạm vi, sẽ trao đổi với Product Owner.”
+> "Increment A met the DoD. Increment B is blocked on concurrent update rules; integration tests just caught data overwriting. Today two Developers will pair to resolve it and rerun regressions; the team holds off starting UI item C to avoid raising WIP. If risk exceeds scope, we'll talk with the Product Owner."
 
-Thông điệp này tốt hơn “Tôi làm xong 80% API” vì cho thấy **giá trị tích hợp, trở ngại và hành động hướng Sprint Goal**.
+This message beats "I finished 80% of the API" because it shows **integrated value, impediments, and action toward the Sprint Goal**.
 
-### Retrospective cải thiện dòng giao hàng
+### Retrospective Improves Delivery Flow
 
-Nếu Sprint nào cũng chỉ tích hợp vào ngày cuối, có thể thử:
+If every Sprint integrates only on the last day, the team can try:
 
-- Giảm kích thước nhánh và tần suất tích hợp.
-- Thêm contract test trước khi kết nối API mới.
-- Thống nhất một lát cắt xuyên suốt làm ưu tiên hoàn tất.
-- Giảm số việc đang làm đồng thời.
-- Đầu tư cho pipeline đủ nhanh và tin cậy.
+- Shrinking branch sizes and increasing integration cadence.
+- Adding contract tests before wiring new APIs.
+- Agreeing on one end-to-end slice as top finishing priority.
+- Limiting concurrent work in progress.
+- Investing in a faster, more reliable pipeline.
 
-Mỗi cải tiến nên có giả thuyết, cách quan sát và thời điểm xem lại; không cần áp dụng đồng loạt mọi kỹ thuật.
+Each improvement should carry a hypothesis, observation method, and review checkpoint; no need to adopt every technique at once.
 
-## 13. Khi có nhiều Scrum Team cùng làm trên một sản phẩm
+## 13. When Multiple Scrum Teams Work on One Product
 
-Một sản phẩm lớn có thể do nhiều Scrum Team đóng góp. Nếu mỗi đội có DoD khác nhau hoặc các Increment không tích hợp, việc mỗi đội báo “Done” sẽ không phản ánh **một sản phẩm dùng được**.
+A large product may involve multiple Scrum Teams. If each team uses a different DoD or Increments do not integrate, individual teams reporting "Done" will fail to reflect **one usable product**.
 
-### Những điểm cần thống nhất
+### Points requiring alignment
 
-1. **Một Product Goal và Product Backlog của sản phẩm**, do một Product Owner chịu trách nhiệm theo Scrum.
-2. **Definition of Done chung** cho sản phẩm, đáp ứng tiêu chuẩn tổ chức.
-3. Giao diện, dữ liệu, contract test, quy ước phiên bản và đường tích hợp phù hợp.
-4. Cơ chế thấy rõ phụ thuộc, lỗi xuyên đội, chất lượng và khả năng triển khai.
-5. Trách nhiệm phối hợp và gỡ trở ngại trước khi chúng làm hỏng khả năng giao giá trị.
+1. **One Product Goal and Product Backlog for the product**, with one accountable Product Owner per Scrum.
+2. **A shared Definition of Done** for the product, meeting organizational standards.
+3. Compatible interfaces, data, contract tests, versioning conventions, and integration paths.
+4. Clear visibility into dependencies, cross-team defects, quality, and deployability.
+5. Shared responsibility for coordinating and clearing impediments before they block value delivery.
 
-### Ví dụ hai đội
+### Two-Team Example
 
-Đội A xây API tiến độ; đội B xây trang học. Nếu A đổi tên trường **lessonId** thành **itemId** mà B chưa biết, hai phần có thể đều “xanh” trong môi trường riêng nhưng **tính năng tích hợp bị lỗi**.
+Team A builds the progress API; Team B builds the lesson page. If A renames `lessonId` to `itemId` without telling B, both parts may stay "green" locally while the **integrated feature breaks**.
 
-Cách giảm rủi ro:
+Ways to reduce risk:
 
-- Thỏa thuận hợp đồng và cách quản lý thay đổi.
-- Chạy contract test trước khi nhập code.
-- Có môi trường tích hợp hoặc kiểm tra phù hợp để xem A và B cùng hoạt động.
-- Chỉ gọi Increment hoàn thành khi đáp ứng **DoD chung** và tương thích với phần đã có.
+- Agree on contracts and change management.
+- Run contract tests before merging code.
+- Maintain an integration environment or checks verifying A and B work together.
+- Declare an Increment complete only when it meets the **shared DoD** and works with prior parts.
 
-Việc có nhiều đội không đồng nghĩa hình thành “Scrum of Scrums” bắt buộc hoặc tăng số thủ tục cố định. Mục tiêu là một sản phẩm minh bạch và các Increment có thể sử dụng.
+Having multiple teams does not mandate a "Scrum of Scrums" or extra fixed ceremonies. The goal is a transparent product and usable Increments.
 
-## 14. Dùng dữ liệu để đánh giá khả năng tích hợp
+## 14. Using Data to Evaluate Integration Capability
 
-Đếm số Increment trong Sprint **không đủ** để đánh giá hiệu quả. Hai đội có số Increment khác nhau có thể phục vụ sản phẩm và mức rủi ro rất khác nhau. Hãy kết hợp các tín hiệu:
+Counting Increments per Sprint **is not enough** to judge effectiveness. Two teams with different Increment counts may face very different products and risk levels. Combine signals:
 
-| Tín hiệu | Ý nghĩa có thể rút ra | Điều cần tránh |
+| Signal | Potential Insight | Pitfall to Avoid |
 | --- | --- | --- |
-| **Tần suất tích hợp/CI** | Nhóm có giảm độ trễ phản hồi kỹ thuật không? | Đếm mọi commit như một Increment. |
-| **Lead time từ thay đổi đến môi trường kiểm chứng** | Bao lâu sau khi thay đổi, đội biết nó hoạt động với hệ thống? | Chỉ xem build xanh khi không có test tích hợp liên quan. |
-| **Tỷ lệ build/test thất bại và thời gian khôi phục** | Pipeline và cách xử lý lỗi có ổn định không? | Dùng chỉ số để đổ lỗi cá nhân khiến mọi người che lỗi. |
-| **Work in Progress (WIP)** | Có quá nhiều lát cắt bắt đầu nhưng chưa tích hợp? | Cắt WIP máy móc mà không xem phụ thuộc. |
-| **Cycle time của PBI** | Thời gian từ bắt đầu đến đạt DoD đang tăng hay giảm? | So sánh những hạng mục khác hẳn nhau như thể đồng nhất. |
-| **Lỗi thoát ra môi trường sử dụng** | Các bước tích hợp và kiểm thử có bỏ sót rủi ro quan trọng? | Chỉ đếm lỗi mà bỏ qua mức nghiêm trọng và tác động người dùng. |
-| **Phản hồi người dùng và outcome** | Increment có giúp người dùng hoàn thành mục tiêu tốt hơn không? | Đánh đồng số lần release với giá trị sản phẩm. |
+| **Integration/CI frequency** | Is the team cutting technical feedback delay? | Counting every commit as an Increment. |
+| **Lead time from change to verification environment** | How quickly after changing code does the team know it works with the system? | Watching green builds lacking relevant integration tests. |
+| **Build/test failure rate and recovery time** | Are the pipeline and defect response stable? | Using metrics to blame individuals, causing people to hide failures. |
+| **Work in Progress (WIP)** | Are too many slices started yet unintegrated? | Cutting WIP mechanically while ignoring dependencies. |
+| **PBI cycle time** | Is time from start to DoD shrinking or growing? | Comparing wildly different items as if identical. |
+| **Escaped defects in production** | Did integration and testing miss major risks? | Counting defects while ignoring severity and user impact. |
+| **User feedback and outcomes** | Do Increments help users reach goals better? | Equating release count with product value. |
 
-### Ví dụ nhận diện điểm nghẽn
+### Bottleneck Identification Example
 
-Một đội có 15 pull request được merge trong Sprint nhưng **không tạo được luồng tích hợp qua UI–API** cho người dùng. Dữ liệu “15 merge” không chứng minh đội có 15 Increment. Câu hỏi hữu ích hơn là:
+A team merges 15 pull requests in a Sprint yet **creates no integrated UI–API flow** for users. "15 merges" does not prove 15 Increments. A better question is:
 
-> “Những thay đổi đã merge còn thiếu điều gì để tạo ra một bước tiến đạt DoD? Phụ thuộc, kiểm thử tích hợp hay cách chia lát cắt đang cản trở?”
+> "What are those merged changes still missing to form a step meeting the DoD? Dependencies, integration tests, or how slices were cut?"
 
-Nếu các item nằm ở trạng thái “Chờ kiểm thử” nhiều ngày, giới hạn WIP và hoàn thành một lát cắt trước khi bắt đầu thêm có thể là hướng thử nghiệm. Nếu lỗi API xuất hiện trễ, contract test và tích hợp sớm có thể có tác động lớn hơn.
+If items sit in "Waiting for Testing" for days, limiting WIP and finishing one slice before starting another may be worth trying. If API bugs surface late, contract tests and earlier integration may have greater impact.
 
-## 15. Những phản ví dụ và cách khắc phục
+## 15. Anti-Examples and Remedies
 
-| Sai lầm | Tác hại | Điều chỉnh |
+| Mistake | Harm | Correction |
 | --- | --- | --- |
-| **Đếm số commit hoặc pull request là số Increment** | Số liệu tăng nhưng sản phẩm chưa có thêm bước tiến dùng được | Chỉ ghi nhận khi phần sản phẩm tích hợp, usable và đạt DoD. |
-| **Chia nhỏ chỉ theo backend/database/frontend** | Mỗi phần riêng chưa thể kiểm tra kết quả người dùng | Tổ chức lát cắt xuyên suốt từ UI/API/dữ liệu đến kiểm thử. |
-| **“Increment A sẽ thiếu phân quyền, B bổ sung sau”** | Cố tình chuyển rủi ro cho người dùng | Giữ chuẩn chất lượng ngay ở A; hoãn sử dụng nếu chưa an toàn. |
-| **Mỗi hạng mục chỉ chạy trên nhánh cá nhân** | Lỗi tích hợp phát hiện muộn, merge khó | Tích hợp sớm vào dòng code chung theo chính sách kiểm tra. |
-| **Pipeline xanh nghĩa là luôn an toàn** | Bộ test có thể thiếu phạm vi hoặc môi trường không giống thực tế | Kết hợp kiểm thử hợp đồng, tích hợp, bảo mật và thử nghiệm phù hợp. |
-| **Feature flag đồng nghĩa tính năng đã Done** | Code có thể bị che vì chưa hoàn chỉnh hoặc không thể sử dụng | Phân biệt tích hợp dở dang, Increment đạt DoD và trạng thái bật cho người dùng. |
-| **Đợi Sprint Review mới được giao giá trị** | Phản hồi bị trì hoãn không cần thiết | Release Increment sớm khi đáp ứng DoD và điều kiện phát hành. |
-| **Cố tạo ba Increment dù không có lát cắt có ích** | Tăng chi phí phối hợp và test mà không tạo giá trị | Chọn nhịp giao theo nhu cầu và rủi ro, không tối ưu số đếm. |
-| **Increment mới làm hỏng luồng cũ** | Phá tính cộng dồn của sản phẩm | Kiểm thử hồi quy và tương thích với mọi phần trước. |
-| **Dùng DoD tùy tiện theo từng đội** | Không có chuẩn chung để đánh giá một sản phẩm | Cùng định nghĩa và tuân thủ DoD khi nhiều đội làm cùng sản phẩm. |
-| **Báo phần trăm hoàn thành task thay vì tình trạng tích hợp** | Che nợ kỹ thuật và rủi ro cuối Sprint | Minh bạch Increment thực tế, DoD, trở ngại và bước kế tiếp. |
-| **Đổi phạm vi giữa Sprint nhưng bỏ Sprint Goal** | Đội mất tập trung và khó hoàn thành giá trị | Thương lượng phạm vi theo mục tiêu; xử lý yêu cầu mới theo quyền quyết định. |
+| **Counting commits or PRs as Increments** | Numbers rise while the product gains no usable steps | Record only when integrated, usable, and meeting DoD. |
+| **Splitting solely by backend/database/frontend** | Isolated parts cannot verify user outcomes | Organize end-to-end slices spanning UI/API/data and tests. |
+| **"Increment A skips permissions; B adds them later"** | Deliberately ships risk to users | Uphold quality starting at A; hold release if unsafe. |
+| **Each item runs only on private branches** | Integration bugs appear late; merges hurt | Integrate early into shared code per verification policy. |
+| **Green pipeline means always safe** | Test suite may miss scope or differ from production | Combine contract, integration, security, and suitable testing. |
+| **Feature flag means feature is Done** | Code may be hidden because incomplete or unusable | Separate partial integration, DoD-compliant Increment, and user toggle state. |
+| **Waiting for Sprint Review to deliver value** | Feedback delayed unnecessarily | Release Increments early when meeting DoD and release conditions. |
+| **Forcing three Increments without useful slices** | Raises coordination and test overhead without value | Pick delivery cadence by need and risk, not counts. |
+| **New Increment breaks old flows** | Destroys product's additive nature | Run regression and compatibility tests against prior parts. |
+| **Teams apply arbitrary DoDs per team** | No shared bar to judge one product | Mutually define and comply with one DoD across teams on one product. |
+| **Reporting task completion % instead of integration state** | Hides technical debt and Sprint-end risk | Keep real Increments, DoD, blockers, and next steps transparent. |
+| **Changing scope mid-Sprint while dropping Sprint Goal** | Team loses focus and fails to deliver value | Negotiate scope around the goal; handle new requests per proper authority. |
 
-## 16. Quy trình thực hành tạo nhiều Increment an toàn
+## 16. Practical Process for Safely Creating Multiple Increments
 
-Nhóm có thể áp dụng một chu trình gọn với mỗi lát cắt:
+Teams can follow a lightweight loop for each slice:
 
-### Bước 1 — Chọn kết quả người dùng nhỏ nhưng có ý nghĩa
+### Step 1 — Pick a Small Yet Meaningful User Outcome
 
-Làm rõ ai dùng, thay đổi mong đợi và giá trị liên quan Product Goal/Sprint Goal. Nếu hạng mục có quá nhiều loại hành vi, hãy chia nhỏ.
+Clarify who uses it, the expected change, and value linked to the Product Goal / Sprint Goal. If an item covers too many behavior variants, split it.
 
-### Bước 2 — Chốt ví dụ và ranh giới chất lượng
+### Step 2 — Lock Examples and Quality Boundaries
 
-Thống nhất tiêu chí chấp nhận, các tình huống lỗi/phân quyền quan trọng, điều kiện vận hành và DoD. Không hoãn những điều kiện làm cho bước tiến đầu tiên không an toàn.
+Agree on acceptance criteria, critical failure/authorization cases, operational conditions, and the DoD. Never defer conditions that leave the first step unsafe.
 
-### Bước 3 — Kiểm tra hợp đồng và phụ thuộc trước khi code nhiều
+### Step 3 — Check Contracts and Dependencies Before Heavy Coding
 
-Xác định thành phần phải thay đổi, môi trường tích hợp, quyền truy cập dữ liệu, API của đội khác và rủi ro migration. Làm một technical spike có giới hạn nếu bất định cản trở quyết định.
+Identify affected components, integration environments, data access rights, other teams' APIs, and migration risks. Run a timeboxed technical spike if uncertainty blocks decisions.
 
-### Bước 4 — Thay đổi nhỏ và tích hợp thường xuyên
+### Step 4 — Make Small Changes and Integrate Frequently
 
-Developers phối hợp để code, review và chạy CI. Tránh giữ nhánh tách biệt quá lâu. Khi lỗi tích hợp xuất hiện, ưu tiên khôi phục dòng code chung hoạt động ổn định.
+Developers collaborate to code, review, and run CI. Avoid long-lived isolated branches. When integration breaks, prioritize restoring a healthy shared codebase.
 
-### Bước 5 — Xác minh tính dùng được cùng các Increment trước
+### Step 5 — Verify Usability Alongside Prior Increments
 
-Không chỉ chạy test của tính năng mới. Kiểm tra luồng cũ, dữ liệu và tương tác giữa các phần; đánh giá tiêu chí chấp nhận và DoD.
+Do not run tests only for the new feature. Verify existing flows, data, and component interactions; check acceptance criteria and the DoD.
 
-### Bước 6 — Ghi nhận Increment và nhận phản hồi phù hợp
+### Step 6 — Recognize the Increment and Gather Appropriate Feedback
 
-Khi đạt DoD, nhóm có một Increment có thể sử dụng. Tùy chính sách, có thể giao cho người dùng hoặc trình diễn trên môi trường phù hợp trước Sprint Review. Công khai rõ **đã hoàn thành**, **đã phát hành** và **chưa có bằng chứng về outcome dài hạn** là ba điều khác nhau.
+Once the DoD is met, the team has a usable Increment. Depending on policy, it may go to users or a suitable environment before Sprint Review. Be explicit that **completed**, **released**, and **proven long-term outcome** are three distinct states.
 
-### Bước 7 — Điều chỉnh Sprint Backlog và Product Backlog có trách nhiệm
+### Step 7 — Responsibly Adapt Sprint Backlog and Product Backlog
 
-Developers kiểm tra tiến triển hướng Sprint Goal qua Daily Scrum và các trao đổi cần thiết; Product Owner điều chỉnh Product Backlog khi có bằng chứng mới; Scrum Team cải tiến cách làm tại Retrospective.
+Developers inspect progress toward the Sprint Goal via Daily Scrum and ongoing conversations; the Product Owner adapts the Product Backlog as new evidence arrives; the Scrum Team improves ways of working at Retrospective.
 
-**Lặp lại với lát cắt kế tiếp** mà không đánh đổi DoD. Nếu không có phương án an toàn và khả thi trong Sprint, minh bạch điều chưa hoàn thành tốt hơn cố gắn nhãn Done.
+**Repeat with the next slice** without trading off the DoD. If no safe, feasible path exists within the Sprint, making unfinished work transparent beats forcing a Done label.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài tập 1 — Có phải Increment không?
+### Exercise 1 — Is It an Increment?
 
-Một Scrum Team mô tả năm kết quả cuối tuần:
+A Scrum Team describes five end-of-week results:
 
-1. Code endpoint đọc bài gần nhất đã merge; chưa tích hợp UI và chưa có kiểm thử quyền truy cập.
-2. Luồng mở bài hợp lệ từ trang chủ đã chạy qua UI–API–dữ liệu, đáp ứng DoD và tương thích phần trước.
-3. Pipeline build xanh nhưng không có thay đổi sản phẩm hoặc khả năng vận hành mới.
-4. Một thay đổi sửa lỗi mất dữ liệu đã qua test tích hợp, đáp ứng DoD, hoạt động với sản phẩm hiện có.
-5. Một tính năng demo được trên nhánh riêng, nhưng fail test tích hợp khi nhập với main.
+1. Endpoint code for reading the latest lesson is merged; no UI integration and no access-control tests yet.
+2. Valid lesson-opening flow from home page works across UI–API–data, meets DoD, and stays compatible with prior parts.
+3. CI build is green with no product change or new operational capability.
+4. A data-loss bug fix passes integration tests, meets DoD, and works with the existing product.
+5. A feature demos well on a private branch yet fails integration tests when merged into main.
 
-**Yêu cầu:** Phân loại trường hợp nào có cơ sở coi là Increment; giải thích điều còn thiếu của các trường hợp khác.
+**Prompt:** Classify which cases qualify as Increments; explain what is missing in the others.
 
-**Gợi ý:** (2) và (4) có cơ sở nếu thật sự là bước tiến usable và đáp ứng DoD; các trường hợp còn lại chưa đủ bằng chứng. Không tự đồng nhất merge, build hoặc demo với Increment.
+**Hint:** (2) and (4) qualify if genuinely usable steps forward meeting the DoD; the others lack sufficient evidence. Never equate merge, build, or demo with an Increment.
 
-### Bài tập 2 — Chia một yêu cầu thành ba lát cắt giá trị
+### Exercise 2 — Splitting a Request Into Three Value Slices
 
-Yêu cầu: “Học viên học tiếp trên mọi thiết bị, cả khi mất mạng và có khả năng đồng bộ vị trí video.”
+Request: "Learners resume on any device, including offline mode, with video-position synchronization."
 
-**Yêu cầu:** Đề xuất ít nhất ba lát cắt có thể tích hợp và dùng được, mỗi lát cắt viết:
+**Prompt:** Propose at least three integrable, usable slices; for each slice write:
 
-- Người dùng và kết quả nhận được.
-- Tiêu chí chấp nhận quan trọng.
-- Điều kiện chất lượng phải có ngay từ lát cắt đó.
-- Những phần có thể để sang lát cắt tiếp theo.
+- Target user and received outcome.
+- Key acceptance criteria.
+- Quality conditions required right in that slice.
+- Parts deferred to later slices.
 
-**Gợi ý:** Không để phân quyền sang phần sau; có thể hoãn việc hỗ trợ mọi loại nội dung offline trong khi xác minh nhu cầu và bản quyền.
+**Hint:** Never defer access control to a later part; supporting every content type offline can wait while verifying demand and licensing.
 
-### Bài tập 3 — Lập ma trận kiểm thử tích hợp
+### Exercise 3 — Designing an Integration Test Matrix
 
-Increment A cho phép mở bài gần nhất; Increment B thêm đồng bộ qua thiết bị.
+Increment A enables opening the latest lesson; Increment B adds cross-device syncing.
 
-**Yêu cầu:** Viết ít nhất sáu kịch bản test xác minh **B hoạt động cùng A**. Bắt buộc có: cùng tài khoản, khác tài khoản, hết quyền, không có tiến độ, mạng lỗi và hai cập nhật gần đồng thời.
+**Prompt:** Write at least six test scenarios verifying **B works with A**. Must include: same account, different accounts, expired access, no progress yet, network failure, and two nearly simultaneous updates.
 
-**Gợi ý:** Mỗi kịch bản phải nêu dữ liệu, hành động và kết quả có thể xác minh. Nếu quy tắc xung đột chưa có, ghi câu hỏi để Product Owner và Developers cùng làm rõ trước khi hoàn thành B.
+**Hint:** Each scenario must state data, action, and verifiable result. If conflict rules are undecided, log questions for the Product Owner and Developers to clarify before completing B.
 
-### Bài tập 4 — Release sớm hay đợi Sprint Review?
+### Exercise 4 — Release Early or Wait for Sprint Review?
 
-Ngày thứ sáu của Sprint hai tuần, Increment A đã đạt DoD. Đội vận hành xác nhận có thể triển khai an toàn. Product Owner muốn nhận phản hồi sớm từ một nhóm học viên thử, nhưng một thành viên cho rằng “Scrum chỉ cho release trong Sprint Review”.
+On day six of a two-week Sprint, Increment A meets the DoD. Operations confirms it can deploy safely. The Product Owner wants early feedback from a pilot learner group, yet one member argues "Scrum only allows releasing at Sprint Review."
 
-**Yêu cầu:** Giải thích cách Scrum nhìn nhận thời điểm release, điều kiện phải xét và cách phản hồi từ A có thể ảnh hưởng B/C mà vẫn bảo vệ Sprint Goal.
+**Prompt:** Explain how Scrum views release timing, conditions to check, and how feedback from A can influence B/C while still protecting the Sprint Goal.
 
-**Gợi ý:** Review không phải cổng phát hành. Cần phân biệt trạng thái Increment, quyền quyết định release, nghĩa vụ sản phẩm, kế hoạch rollback và phạm vi phản hồi.
+**Hint:** Review is not a release gate. Distinguish Increment status, release decision authority, product obligations, rollback plans, and feedback scope.
 
-### Bài tập 5 — Xử lý lỗi tích hợp giữa Sprint
+### Exercise 5 — Handling Mid-Sprint Integration Breakage
 
-Increment A đã Done. Developers đang làm B thì phát hiện thay đổi schema khiến A không thể mở bài. Product Owner muốn báo B là “90% xong” để giữ tiến độ báo cáo.
+Increment A is Done. While working on B, Developers discover a schema change prevents A from opening lessons. The Product Owner wants to report B as "90% done" to keep progress reports steady.
 
-**Yêu cầu:** Nêu trạng thái thực tế của B, rủi ro đối với sản phẩm, các hành động kỹ thuật và cách báo cáo ở Daily Scrum. Hãy trình bày phương án sửa hoặc rollback và cách xác minh không làm hỏng A.
+**Prompt:** State B's true status, product risks, technical actions, and how to report at Daily Scrum. Outline a fix or rollback plan and how to verify A stays unbroken.
 
-**Gợi ý:** B chưa được coi là Increment. Phải bảo vệ sản phẩm tích hợp và chất lượng; không dùng phần trăm task để hợp thức hóa một thay đổi phá chức năng cũ.
+**Hint:** B is not an Increment. Protect the integrated product and quality; never use task percentages to excuse breaking existing capabilities.
 
-### Bài tập 6 — Hai Scrum Team cùng một sản phẩm
+### Exercise 6 — Two Scrum Teams on One Product
 
-Team API và Team UI cùng đóng góp cho luồng “Tiếp tục học”. Team API có DoD chỉ yêu cầu unit test; Team UI yêu cầu E2E test trên môi trường tích hợp. Mỗi team đều báo Done nhưng kết hợp thì trả sai bài học.
+The API Team and UI Team both contribute to the "Resume Learning" flow. The API Team's DoD requires only unit tests; the UI Team requires E2E tests in an integration environment. Both teams report Done, yet combined they open the wrong lesson.
 
-**Yêu cầu:** Đề xuất một DoD chung, chính sách hợp đồng API và cách kiểm chứng Increment tích hợp. Nêu ai cần trao đổi để tránh tiếp tục chuyển lỗi qua lại.
+**Prompt:** Propose a shared DoD, an API contract policy, and how to verify the integrated Increment. State who needs to align to stop tossing bugs back and forth.
 
-**Gợi ý:** Một sản phẩm cần DoD thống nhất. Contract test, integration test và kiểm tra quyền truy cập là các cơ chế có thể phù hợp; cần người có trách nhiệm về chất lượng sản phẩm và Developers của các team phối hợp.
+**Hint:** One product needs a unified DoD. Contract tests, integration tests, and access-control checks may fit; those accountable for product quality and Developers from both teams must collaborate.
 
-### Bài tập 7 — Chọn tín hiệu cải tiến phù hợp
+### Exercise 7 — Choosing Meaningful Improvement Signals
 
-Trong ba Sprint gần đây, đội tăng số pull request từ 12 lên 26, nhưng số lỗi tích hợp và thời gian chờ kiểm thử cũng tăng. Không có thay đổi rõ về khả năng người dùng nhận được.
+Over three recent Sprints, a team raised pull requests from 12 to 26, yet integration bugs and testing wait times also rose. There was no clear change in user-received capability.
 
-**Yêu cầu:** Nêu vì sao số pull request không chứng minh có nhiều Increment giá trị hơn; đề xuất hai tín hiệu dòng công việc, hai tín hiệu chất lượng và một outcome người dùng để theo dõi thử nghiệm cải tiến.
+**Prompt:** Explain why pull request counts do not prove more valuable Increments; propose two workflow signals, two quality signals, and one user outcome to track an improvement experiment.
 
-**Gợi ý:** Có thể quan sát cycle time, WIP, thời gian pipeline phục hồi, lỗi lọt ra môi trường sử dụng và tỷ lệ học viên mở lại đúng bài. Không dùng kết quả để đổ lỗi cá nhân.
+**Hint:** Track cycle time, WIP, pipeline recovery time, production-escaped defects, and rate of learners reopening the right lesson. Never use metrics to blame individuals.
 
-## 18. Checklist kiểm tra một Sprint có nhiều Increment
+## 18. Checklist for Inspecting a Multi-Increment Sprint
 
-Trước khi gọi một lát cắt là Increment hoàn thành, Scrum Team có thể hỏi:
+Before calling a slice a completed Increment, the Scrum Team can ask:
 
-- [ ] Lát cắt tạo ra **khả năng hoặc bước tiến cụ thể** hướng Product Goal?
-- [ ] Công việc có liên quan đến Sprint Goal và được đưa vào kế hoạch minh bạch?
-- [ ] Phần mới có **sử dụng được**, chứ không chỉ là task, commit hoặc build?
-- [ ] Increment mới **hoạt động cùng mọi Increment trước** trong phạm vi sản phẩm liên quan?
-- [ ] Các tiêu chí chấp nhận quan trọng của lát cắt đã được kiểm chứng?
-- [ ] Phần thay đổi đã đáp ứng **Definition of Done chung** của sản phẩm?
-- [ ] Quyền truy cập, dữ liệu, bảo mật và các điều kiện an toàn liên quan đã được bảo vệ?
-- [ ] CI và những kiểm thử tích hợp/hồi quy thích hợp đã đạt?
-- [ ] Nếu có migration hay API change, các phiên bản và dữ liệu tương thích trong quá trình chuyển đổi?
-- [ ] Những trạng thái feature flag cần thiết đã được kiểm tra; phần chưa dùng được không bị gọi là Done?
-- [ ] Có cách quan sát lỗi, xử lý sự cố và khôi phục/rollback phù hợp?
-- [ ] Đã phân biệt rõ **Increment đạt DoD**, **đã triển khai** và **đã phát hành**?
-- [ ] Có thể nhận phản hồi sớm mà không chờ Sprint Review nếu điều kiện phù hợp?
-- [ ] Product Owner và Developers đã trao đổi minh bạch khi phạm vi hoặc rủi ro thay đổi?
-- [ ] Các vấn đề tích hợp được ưu tiên hoàn thành hơn là khởi động thêm nhiều việc dang dở?
-- [ ] Đội đang đo **giá trị và chất lượng**, không chỉ đếm số Increment hoặc pull request?
+- [ ] Does the slice deliver a **concrete capability or step forward** toward the Product Goal?
+- [ ] Does the work align with the Sprint Goal and appear transparently in the plan?
+- [ ] Is the new part **usable**, rather than merely a task, commit, or build?
+- [ ] Does the new Increment **work alongside all prior Increments** within relevant product scope?
+- [ ] Have key acceptance criteria of the slice been verified?
+- [ ] Does the change meet the product's **shared Definition of Done**?
+- [ ] Are access permissions, data, security, and safety constraints protected?
+- [ ] Have CI and appropriate integration/regression checks passed?
+- [ ] If migrations or API changes exist, do versions and data stay compatible during transition?
+- [ ] Have necessary feature-flag states been checked, without calling unusable code Done?
+- [ ] Are suitable error monitoring, incident handling, and recovery/rollback paths ready?
+- [ ] Have **Increment meeting DoD**, **deployed**, and **released** been clearly distinguished?
+- [ ] Can early feedback be gathered without waiting for Sprint Review if conditions allow?
+- [ ] Have the Product Owner and Developers communicated transparently when scope or risks shift?
+- [ ] Is resolving integration issues prioritized over starting more unfinished work?
+- [ ] Is the team measuring **value and quality**, not merely Increment or pull-request counts?
 
-Đây là checklist hỗ trợ thảo luận, không phải yêu cầu Scrum phải tạo biểu mẫu cho mọi thay đổi. Những điều bắt buộc đến từ DoD và các tiêu chuẩn sản phẩm/tổ chức đã thống nhất.
+This checklist supports conversation rather than imposing a Scrum paperwork gate for every change. Mandatory checks come from the DoD and agreed product/organizational standards.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-- **Increment là một bước tiến cụ thể, có thể sử dụng, bổ sung vào phần sản phẩm hiện có và đáp ứng Definition of Done.** Commit, merge, build hoặc demo không tự động là Increment.
-- **Một Sprint có thể tạo nhiều Increment.** Chúng phải hoạt động cùng nhau; có thể được giao trước Sprint Review khi điều kiện phát hành phù hợp, và Sprint Review không phải cổng bắt buộc để release.
-- **Một Sprint vẫn có một Sprint Goal.** Nhiều Increment là những bước tiến hướng mục tiêu chung, không phải lý do để gom các công việc không liên quan hoặc hạ chất lượng.
-- **Chia theo lát cắt giá trị xuyên suốt** giúp tạo bằng chứng sớm. Tránh chỉ chia theo tầng dữ liệu, backend và frontend rồi chờ tích hợp vào ngày cuối.
-- **CI, kiểm thử hợp đồng, kiểm thử tích hợp, migration tương thích, feature flag và thực hành XP** có thể tăng khả năng thay đổi an toàn, nhưng không thay thế đánh giá giá trị và DoD.
-- **Không chuyển rủi ro cốt lõi sang Increment sau**: bảo mật, quyền truy cập, tính toàn vẹn dữ liệu và chất lượng bắt buộc phải được giữ ở mọi Increment được gọi là Done.
-- **Đánh giá bằng kết quả và khả năng tích hợp thực**: dùng được, đạt DoD, thời gian phản hồi, lỗi, năng lực vận hành và outcome người dùng; không chỉ đếm task/PR/release.
+- **An Increment is a concrete, usable stepping stone added to the existing product that meets the Definition of Done.** Commits, merges, builds, or demos are not automatically Increments.
+- **One Sprint can create multiple Increments.** They must work together; they can be delivered before Sprint Review when release conditions fit, and Sprint Review is not a mandatory release gate.
+- **One Sprint still has one Sprint Goal.** Multiple Increments are steps toward a shared objective, not an excuse to bundle unrelated chores or lower quality.
+- **Splitting into end-to-end value slices** creates early evidence. Avoid splitting strictly into database, backend, and frontend layers and waiting until the final day to integrate.
+- **CI, contract testing, integration testing, compatible migrations, feature flags, and XP practices** increase safe change capability, yet do not replace value judgment and the DoD.
+- **Never defer core risks to a later Increment**: security, access control, data integrity, and mandatory quality must hold in every Increment called Done.
+- **Evaluate by real results and integration capability**: usability, DoD compliance, feedback lead time, defects, operability, and user outcomes—not just task/PR/release counts.
 
-Khi một Scrum Team nói “Sprint này chúng ta đã tạo ba Increment”, hãy hỏi: **“Ba bước tiến ấy có thực sự dùng được, đáp ứng cùng một tiêu chuẩn chất lượng và cùng vận hành tốt trong sản phẩm hiện tại không?”**
+When a Scrum Team says "This Sprint we built three Increments," ask: **"Are those three stepping stones genuinely usable, meeting the exact same quality standard, and working smoothly together inside the current product?"**

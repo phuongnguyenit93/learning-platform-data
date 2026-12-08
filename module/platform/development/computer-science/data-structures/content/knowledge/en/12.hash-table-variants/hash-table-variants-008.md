@@ -1,91 +1,91 @@
-# Băm tuyến tính và tăng số nhóm khóa từng bước
+# Linear Hashing and Incremental Bucket Growth
 
-Giả sử một hệ thống lưu hàng triệu khóa trong bảng băm. Khi dữ liệu tăng, bảng bắt đầu có quá nhiều mục trong một số bucket. Một cách mở rộng quen thuộc là **cấp phát bảng lớn hơn và phân phối lại toàn bộ khóa trong một lượt**. Nhưng nếu mỗi lần mở rộng phải xử lý một lượng dữ liệu lớn, độ trễ của thao tác chèn vừa kích hoạt mở rộng có thể tăng đột biến.
+Suppose a system stores millions of keys in a hash table. As data grows, some buckets begin holding too many entries. A familiar expansion strategy is **allocating a larger table and redistributing all keys in one pass**. However, if each expansion must process a huge amount of data, the latency of whichever insertion triggers that expansion can spike sharply.
 
-**Băm tuyến tính** (*linear hashing*) là một phương pháp **băm động** (*dynamic hashing*) giải quyết vấn đề theo hướng khác: **mỗi bước chỉ tách một nhóm khóa/bucket**, làm số bucket tăng dần. Bộ định tuyến khóa sử dụng một **mức băm** (*level*) và một **con trỏ tách** (*split pointer*) để biết bucket nào đã được phân tách, bucket nào chưa.
+**Linear hashing** is a **dynamic hashing** method that tackles this differently: **each step splits only one key group/bucket**, growing the bucket count incrementally. Key routing uses a **hash level** and a **split pointer** to track which buckets have already been split and which have not.
 
-Điều quan trọng: *linear hashing* **không phải** *linear probing*. Hai tên có chữ “linear” nhưng chỉ hai ý tưởng khác nhau. *Linear probing* là cách dò ô khi va chạm trong open addressing; *linear hashing* là cơ chế thay đổi số bucket và phân bố khóa từng bước.
+Important: *linear hashing* is **not** *linear probing*. Both names contain the word "linear" yet refer to completely different ideas. *Linear probing* is a slot-probing scheme on collision in open addressing; *linear hashing* is a mechanism for growing bucket counts and redistributing keys one bucket at a time.
 
-Bài học thuộc chương **Biến thể bảng băm** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, đồng thời nhấn mạnh bất biến, phép toán và độ phức tạp thời gian/bộ nhớ để chọn cấu trúc phù hợp. Ở đây, mục tiêu là hiểu **cơ chế tăng trưởng từng bucket**, kiểm tra tính đúng của đường tìm kiếm và đánh giá đánh đổi giữa độ trễ, bộ nhớ, va chạm và số lần phân tách.
+This lesson belongs to the **Hash Table Variants** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations over arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, emphasizing invariants, operations, and time/space complexity for structure selection. Here, our goal is to understand **bucket-by-bucket growth**, verify lookup path correctness, and evaluate trade-offs among latency, memory, collisions, and split frequency.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả cấu trúc bảng băm tuyến tính bằng **số bucket gốc `M`**, **mức `level`** và **con trỏ `split`**.
-- Tính bucket của khóa khi có cả bucket đã tách và chưa tách.
-- Giải thích quy tắc tách bucket `split`, sinh bucket mới và hoàn thành một **vòng tách**.
-- Mô phỏng chèn, tìm, cập nhật, xóa mà không cần bảng chỉ mục toàn cục cho từng khóa.
-- Viết phiên bản học tập bằng Python có *separate chaining* và tăng một bucket mỗi lần.
-- Phân tích chi phí kỳ vọng, trường hợp xấu, vai trò của bucket tràn và sự khác nhau với **extendible hashing**.
-- Nhận diện các trường hợp biên, sai lầm thường gặp và cách kiểm tra bất biến.
+- Describe a linear hash table's state via **initial bucket count `M`**, **level `level`**, and **pointer `split`**.
+- Compute a key's bucket when both split and unsplit buckets coexist.
+- Explain the rule for splitting bucket `split`, allocating a new bucket, and completing a **split round**.
+- Trace inserts, lookups, updates, and deletes without needing a global directory mapping every key.
+- Write an educational Python implementation using *separate chaining* that grows one bucket at a time.
+- Analyze expected cost, worst case, the role of overflow buckets, and differences from **extendible hashing**.
+- Recognize edge cases, common bugs, and how to test invariants.
 
-## 1. Vì sao muốn tăng số bucket từng bước?
+## 1. Why Grow the Number of Buckets Incrementally?
 
-Bảng băm biến khóa `k` thành mã băm `H(k)`, rồi dùng một quy tắc để chọn bucket. Trong mô hình đơn giản với `N` bucket:
+A hash table converts key `k` into hash code `H(k)`, then applies a rule to pick a bucket. In a simple model with `N` buckets:
 
 \[
 \operatorname{bucket}(k)=H(k)\bmod N.
 \]
 
-Nếu giữ nguyên `N` nhưng tiếp tục thêm khóa, **số mục trung bình trên một bucket** thường tăng. Với *separate chaining*, điều đó làm chuỗi/mảng con trong bucket dài hơn; với cách tổ chức dựa trên trang đĩa, có thể phải truy cập thêm các trang tràn.
+If `N` stays fixed while keys keep arriving, the **average number of entries per bucket** rises. With *separate chaining*, chains or sub-arrays inside buckets grow longer; with disk-page organization, queries may access extra overflow pages.
 
-### 1.1. Cách mở rộng đồng loạt
+### 1.1. Bulk Expansion
 
-Một hash table thường tăng từ `N` lên khoảng `2N` bucket, cấp vùng mới và chuyển mọi mục theo quy tắc mới:
+An ordinary hash table often grows from `N` to roughly `2N` buckets, allocating a new array and migrating every entry under the new rule:
 
 ```text
-Trước:  [bucket 0] [bucket 1] [bucket 2] [bucket 3]
+Before: [bucket 0] [bucket 1] [bucket 2] [bucket 3]
 
-Một lần rehash toàn bảng:
-Sau:    [0] [1] [2] [3] [4] [5] [6] [7]
+Single full-table rehash:
+After:  [0] [1] [2] [3] [4] [5] [6] [7]
          \________________________________/
-                phân phối lại mọi mục
+               redistribute every entry
 ```
 
-Điều này hợp lý khi xử lý trong bộ nhớ và chấp nhận được một lần rehash đắt. Nhưng trong hệ thống cần hạn chế **độ trễ của từng thao tác**, ta có thể thích chia công việc mở rộng ra nhiều lần cập nhật.
+This works well in memory when an occasional expensive rehash is acceptable. Yet in systems needing bounded **per-operation latency**, we may prefer spreading expansion work across many updates.
 
-### 1.2. Cách tăng của linear hashing
+### 1.2. How Linear Hashing Grows
 
-Linear hashing làm:
+Linear hashing proceeds as:
 
 ```text
-2 bucket -> 3 bucket -> 4 bucket -> 5 bucket -> ...
-                  mỗi bước chỉ thêm 1 bucket
+2 buckets -> 3 buckets -> 4 buckets -> 5 buckets -> ...
+                 each step adds 1 bucket
 ```
 
-Mỗi khi cần mở rộng, hệ thống:
+Whenever expansion triggers, the system:
 
-1. Chọn **một bucket theo con trỏ `split`**, không nhất thiết là bucket vừa bị tràn.
-2. Cấp **một bucket mới** ở cuối dải chỉ số bucket đang dùng.
-3. Phân phối lại **chỉ những mục của bucket được tách** giữa bucket cũ và bucket mới.
-4. Tăng con trỏ `split`; khi đi hết một vòng thì chuyển sang mức băm cao hơn.
+1. Selects **one bucket indicated by the `split` pointer**, not necessarily whichever bucket just overflowed.
+2. Allocates **one new bucket** at the end of the active bucket index range.
+3. Redistributes **only the entries from the split bucket** between the old bucket and the new bucket.
+4. Advances the `split` pointer; upon completing a full round, increments the hash level.
 
-Nhờ vậy không cần di chuyển mọi khóa chỉ vì bảng tăng thêm một bucket. Tuy nhiên, **một lần tách không nhất thiết bảo đảm hết tràn ở mọi bucket**; hệ thống vẫn phải có cách chứa các mục va chạm trong thời gian chờ đến lượt bucket của chúng.
+Thus we avoid migrating every key merely to add one bucket. However, **a single split does not guarantee eliminating overflow in every bucket**; the system must still accommodate colliding entries while waiting for their bucket's turn to split.
 
-## 2. Mô hình trạng thái: `M`, `level`, `split`
+## 2. State Model: `M`, `level`, `split`
 
-Để diễn giải chính xác, ta xét mô hình phổ biến sau:
+To state the mechanics precisely, consider this standard model:
 
-- `M`: số bucket **gốc**, là số nguyên dương cố định. Ví dụ `M=2` hoặc `M=4`.
-- `level = ℓ`: số vòng tách **đã hoàn tất**.
-- `B = M×2^level`: số bucket ở đầu vòng tách hiện tại.
-- `split = p`: chỉ số bucket **sắp được tách**, với `0 <= p < B`.
-- `N = B+p`: tổng số bucket **đang hoạt động**.
+- `M`: **base** number of buckets, a fixed positive integer (e.g., `M = 2` or `M = 4`).
+- `level = ℓ`: number of **completed** split rounds.
+- `B = M×2^level`: number of buckets at the start of the current split round.
+- `split = p`: index of the **next bucket to split**, with `0 <= p < B`.
+- `N = B + p`: total **active** buckets.
 
-**Bất biến cấu trúc trung tâm**:
+**Core structural invariant:**
 
 \[
 N=M\cdot 2^\ell+p,\qquad 0\le p<M\cdot 2^\ell.
 \]
 
-Đây là điểm khác biệt so với việc chỉ dùng một phép `H(k) mod N`. Trong thời gian đang ở giữa vòng tách, các bucket có **hai mức định vị**:
+This is what sets it apart from merely taking `H(k) mod N`. Mid-round, buckets span **two addressing levels**:
 
-- Các bucket có chỉ số **nhỏ hơn `p`** đã được tách theo mức băm cao hơn.
-- Các bucket từ `p` đến `B-1` vẫn được định vị theo mức hiện tại.
-- Các bucket mới nằm trong khoảng `B` đến `B+p-1`.
+- Buckets with index **less than `p`** have already been split to the next hash level.
+- Buckets from `p` to `B - 1` remain addressed by the current hash level.
+- Newly created buckets sit from `B` to `B + p - 1`.
 
-### 2.1. Hai hàm định vị liên tiếp
+### 2.1. Two Consecutive Hash Functions
 
-Đặt hai hàm:
+Define two functions:
 
 \[
 h_\ell(k)=H(k)\bmod B,
@@ -95,11 +95,11 @@ h_\ell(k)=H(k)\bmod B,
 h_{\ell+1}(k)=H(k)\bmod (2B).
 \]
 
-Khi tìm bucket của khóa `k`:
+To find the bucket for key `k`:
 
-1. Tính `j=h_level(k)`.
-2. **Nếu `j<p`:** bucket gốc của `k` đã tách, nên tính lại `j=h_next(k)`.
-3. Nếu không, dùng `j` ban đầu.
+1. Compute `j = h_level(k)`.
+2. **If `j < p`:** `k`'s original bucket has already split, so recompute `j = h_next(k)`.
+3. Otherwise, keep the initial `j`.
 
 Pseudocode:
 
@@ -112,68 +112,68 @@ LOCATE(k):
     return j
 ```
 
-Với khóa có `h_level(k)=j`, phép lấy dư ở mức kế tiếp chỉ có thể cho **`j` hoặc `j+B`**. Vì thế, sau khi tách bucket `j`, các mục của nó chỉ cần phân tán giữa:
+For any key with `h_level(k) = j`, taking the remainder at the next level can yield **only `j` or `j + B`**. Consequently, after splitting bucket `j`, its entries distribute strictly between:
 
 ```text
-bucket cũ: j
-bucket mới: B + j
+old bucket: j
+new bucket: B + j
 ```
 
-Không phải tính lại vị trí của toàn bộ các bucket khác.
+No other buckets need their entries recalculated.
 
-### 2.2. Vì sao kết quả định vị luôn hợp lệ?
+### 2.2. Why Are Located Indices Always Valid?
 
-Nếu `j >= p`, `LOCATE` trả `j` với `j < B <= N`, nên bucket tồn tại.
+If `j >= p`, `LOCATE` returns `j` with `j < B <= N`, so the bucket exists.
 
-Nếu `j<p`, kết quả ở mức cao hơn là `j` hoặc `j+B`. Vì `j <= p-1`, chỉ số lớn nhất là `B+p-1=N-1`. Vậy mọi kết quả đều thuộc `[0,N-1]`.
+If `j < p`, the higher-level output is either `j` or `j + B`. Since `j <= p - 1`, the largest possible index is `B + p - 1 = N - 1`. Hence every result lies in `[0, N - 1]`.
 
-Chứng minh ngắn này quan trọng khi cài đặt: nếu code trả ra bucket `>= N` trong trạng thái trung gian, công thức định vị hoặc cách cập nhật `level/split` đã sai.
+This short proof is critical when implementing: if code ever yields a bucket `>= N` mid-round, either the location formula or the `level/split` update logic has a bug.
 
-## 3. Một vòng tách bucket diễn ra như thế nào?
+## 3. How Does One Split Round Unfold?
 
-Giả sử `M=2`. Ban đầu:
+Suppose `M = 2`. Initially:
 
 ```text
 level = 0
 B     = 2
 split = 0
 N     = B + split = 2
-bucket hiện có: [0] [1]
+existing buckets: [0] [1]
 ```
 
-Mức băm hiện tại là `H(k) mod 2`, còn mức kế tiếp là `H(k) mod 4`.
+Current hash level is `H(k) mod 2`, and the next level is `H(k) mod 4`.
 
-### 3.1. Lần tách thứ nhất: bucket 0
+### 3.1. First Split: Bucket 0
 
-Con trỏ `split=0` nên ta tách **bucket 0**:
+Pointer `split = 0`, so we split **bucket 0**:
 
 ```text
-Trước: [bucket 0] [bucket 1]
+Before: [bucket 0] [bucket 1]
 
-Tách bucket 0:
-  - cấp bucket mới có chỉ số B + split = 2
-  - chuyển các mục của bucket 0 về bucket 0 hoặc bucket 2
-    bằng H(k) mod 4
+Split bucket 0:
+  - allocate new bucket at index B + split = 2
+  - redistribute bucket 0's entries between bucket 0 and bucket 2
+    using H(k) mod 4
 
-Sau:   [bucket 0] [bucket 1] [bucket 2]
+After:  [bucket 0] [bucket 1] [bucket 2]
 level = 0, split = 1, N = 3
 ```
 
-Giờ `h_0(k)` trả 0 hoặc 1:
+Now `h_0(k)` yields 0 or 1:
 
-- Nếu trả **0**, vì `0<split=1`, phải kiểm tra tiếp `h_1(k)`; kết quả có thể là 0 hoặc 2.
-- Nếu trả **1**, vì `1 >= 1`, vẫn dùng bucket 1.
+- If it yields **0**, since `0 < split = 1`, we check `h_1(k)`; the target can be 0 or 2.
+- If it yields **1**, since `1 >= 1`, bucket 1 is still used directly.
 
-### 3.2. Lần tách thứ hai: bucket 1
+### 3.2. Second Split: Bucket 1
 
-Lượt tiếp theo tách bucket `1` và cấp bucket mới `B+1=3`. Sau khi phân bố mục của bucket 1 bằng `H(k) mod 4`:
+Next we split bucket `1` and allocate new bucket `B + 1 = 3`. After redistributing bucket 1's entries with `H(k) mod 4`:
 
 ```text
-bucket hiện có: [0] [1] [2] [3]
-split được tăng từ 1 lên 2
+existing buckets: [0] [1] [2] [3]
+split increments from 1 to 2
 ```
 
-Vì `split=B=2`, vòng tách hiện tại **hoàn tất**. Ta chuyển:
+Since `split = B = 2`, the current round is **complete**. Advance state:
 
 ```text
 level = 1
@@ -182,59 +182,59 @@ B     = M * 2^1 = 4
 N     = 4
 ```
 
-Từ đây mọi bucket 0..3 đều dùng mức băm `H(k) mod 4`. Vòng kế tiếp sẽ lần lượt tách bucket 0, 1, 2, 3 để tăng từ 4 lên 8 bucket.
+From here on, all buckets `0..3` use `H(k) mod 4`. The next round will split buckets `0, 1, 2, 3` sequentially to grow from 4 to 8 buckets.
 
-### 3.3. Quy tắc tổng quát khi tách
+### 3.3. General Split Rule
 
-Ở mức `level` có `B=M×2^level`:
+At level `level` with `B = M × 2^level`:
 
-1. Tách bucket `p`, tạo bucket mới `B+p`.
-2. Chia các mục cũ giữa bucket `p` và `B+p` theo `h_next(k)`.
-3. Đặt `p=p+1`.
-4. Nếu `p=B`, đặt `level=level+1` và `p=0`.
+1. Split bucket `p`, creating new bucket `B + p`.
+2. Partition old entries between bucket `p` and `B + p` using `h_next(k)`.
+3. Set `p = p + 1`.
+4. If `p == B`, set `level = level + 1` and `p = 0`.
 
-Mỗi lần tách làm **`N` tăng đúng 1**, dù thời điểm chuyển vòng có cập nhật cả `level` và `split`.
+Each split increases **`N` by exactly 1**, even at round wrap-around when both `level` and `split` update.
 
-## 4. Ví dụ số học: tăng 2 → 3 → 4 bucket
+## 4. Numerical Example: Growing 2 → 3 → 4 Buckets
 
-Ta dùng các điều kiện **minh họa**, không phải quy tắc bắt buộc của mọi hiện thực:
+Use **illustrative** parameters (not mandatory rules for all implementations):
 
-- `M=2` bucket gốc, `H(k)=k` cho khóa nguyên không âm.
-- Mỗi bucket có sức chứa mục tiêu `C=2`.
-- Khi thêm khóa mới khiến `n/(C N)>0,80`, **tách một bucket** theo `split`.
-- Bucket có thể tạm chứa hơn `C` mục (hoặc dùng trang tràn), bởi việc tách không nhất thiết xảy ra ngay tại bucket quá tải.
+- `M = 2` base buckets, `H(k) = k` for non-negative integer keys.
+- Target bucket capacity `C = 2`.
+- Whenever inserting a new key pushes `n / (C N) > 0.80`, **split one bucket** at `split`.
+- Buckets may temporarily hold more than `C` entries (or use overflow pages), since splitting does not necessarily target whichever bucket overflowed.
 
-Ta chèn lần lượt các khóa `0,2,4,1,3`.
+Insert keys `0, 2, 4, 1, 3` in order.
 
-### 4.1. Chèn ba khóa đầu
+### 4.1. Inserting the First Three Keys
 
-Ban đầu `N=2`, mọi khóa chẵn có `k mod 2=0`:
+Initially `N = 2`; all even keys satisfy `k mod 2 = 0`:
 
 ```text
 bucket 0: [0, 2, 4]
 bucket 1: []
 
 n = 3
-C * N = 2 * 2 = 4 chỗ mục tiêu
-load = n/(C*N) = 3/4 = 0,75
+C * N = 2 * 2 = 4 target slots
+load = n / (C * N) = 3 / 4 = 0.75
 level = 0, split = 0
 ```
 
-Bucket 0 hiện có **3 mục**, vượt sức chứa mục tiêu `C=2`, dù tải chung mới là `0,75` và chưa vượt ngưỡng `0,80`. Đây là trường hợp **va chạm/tràn cục bộ**, cần cơ chế chaining hoặc trang tràn để lưu đủ mục. Một chính sách dựa vào tải toàn bảng không tự bảo đảm mọi bucket đều vừa trong một trang.
+Bucket 0 now holds **3 entries**, exceeding target capacity `C = 2`, even though global load is `0.75` and still below `0.80`. This is a **local collision/overflow**, requiring chaining or overflow pages to store entries. A global load trigger does not by itself keep every bucket within one page.
 
-### 4.2. Thêm khóa 1, kích hoạt split bucket 0
+### 4.2. Adding Key 1 Triggers Splitting Bucket 0
 
-Khóa `1` đi vào bucket 1 theo `h_0(1)=1`. Khi đó `n=4` và tải tạm là `4/(2×2)=1,00`, vượt `0,80`, nên tách bucket `split=0`.
+Key `1` enters bucket 1 via `h_0(1) = 1`. Now `n = 4` and temporary load is `4 / (2 × 2) = 1.00`, exceeding `0.80`, so split bucket `split = 0`.
 
-Tính `k mod 4` cho **các khóa cũ trong bucket 0**:
+Compute `k mod 4` for **old keys in bucket 0**:
 
-| Khóa trong bucket 0 | `k mod 4` | Sau tách |
+| Key in Bucket 0 | `k mod 4` | After Split |
 | ---: | ---: | --- |
 | 0 | 0 | bucket 0 |
-| 2 | 2 | bucket 2 (mới) |
+| 2 | 2 | bucket 2 (new) |
 | 4 | 0 | bucket 0 |
 
-Kết quả:
+Result:
 
 ```text
 bucket 0: [0, 4]
@@ -245,23 +245,23 @@ level = 0
 split = 1
 N     = 3
 n     = 4
-load  = 4/(2*3) ≈ 0,667
+load  = 4 / (2 * 3) ≈ 0.667
 ```
 
-Lúc này tra `k=2` không được chỉ dùng `2 mod 2=0`. Vì `0<split=1`, phải dùng mức cao hơn: `2 mod 4=2`, tức tìm ở **bucket 2**.
+Now looking up `k = 2` must not stop at `2 mod 2 = 0`. Because `0 < split = 1`, use the next level: `2 mod 4 = 2`, searching **bucket 2**.
 
-Tra `k=4` cũng bắt đầu ở bucket gốc 0 đã tách, nhưng `4 mod 4=0`, nên nó **vẫn nằm ở bucket 0**.
+Looking up `k = 4` also starts at split bucket 0, yet `4 mod 4 = 0`, so it **stays in bucket 0**.
 
-### 4.3. Thêm khóa 3, hoàn tất vòng
+### 4.3. Adding Key 3 Completes the Round
 
-Trước khi tách, `h_0(3)=1`; vì `1 >= split=1` nên khóa 3 được thêm vào bucket 1. Tải tạm `n/(CN)=5/(2×3)≈0,833` lại vượt ngưỡng, kích hoạt **split bucket 1**:
+Before splitting, `h_0(3) = 1`; since `1 >= split = 1`, key 3 lands in bucket 1. Temporary load `n / (CN) = 5 / (2 × 3) ≈ 0.833` again exceeds threshold, triggering **split of bucket 1**:
 
-| Khóa trong bucket 1 | `k mod 4` | Sau tách |
+| Key in Bucket 1 | `k mod 4` | After Split |
 | ---: | ---: | --- |
 | 1 | 1 | bucket 1 |
-| 3 | 3 | bucket 3 (mới) |
+| 3 | 3 | bucket 3 (new) |
 
-Kết quả:
+Result:
 
 ```text
 bucket 0: [0, 4]
@@ -273,27 +273,27 @@ level = 1
 split = 0
 N     = 4
 n     = 5
-load  = 5/(2*4) = 0,625
+load  = 5 / (2 * 4) = 0.625
 ```
 
-**Bảng trạng thái tóm tắt:**
+**Summary State Table:**
 
-| Sự kiện | `n` | Bucket `N` sau bước | `level` | `split` | Có tách? |
+| Event | `n` | Buckets `N` After Step | `level` | `split` | Split? |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Bắt đầu | 0 | 2 | 0 | 0 | Không |
-| Chèn 0 | 1 | 2 | 0 | 0 | Không |
-| Chèn 2 | 2 | 2 | 0 | 0 | Không |
-| Chèn 4 | 3 | 2 | 0 | 0 | Không |
-| Chèn 1 | 4 | 3 | 0 | 1 | Tách bucket 0 |
-| Chèn 3 | 5 | 4 | 1 | 0 | Tách bucket 1 |
+| Start | 0 | 2 | 0 | 0 | No |
+| Insert 0 | 1 | 2 | 0 | 0 | No |
+| Insert 2 | 2 | 2 | 0 | 0 | No |
+| Insert 4 | 3 | 2 | 0 | 0 | No |
+| Insert 1 | 4 | 3 | 0 | 1 | Split bucket 0 |
+| Insert 3 | 5 | 4 | 1 | 0 | Split bucket 1 |
 
-Lưu ý: **con trỏ tách đi theo thứ tự bucket 0,1,...**, không theo thứ tự khóa và không nhất thiết chỉ vào bucket đang chứa nhiều nhất.
+Note: **the split pointer advances along buckets `0, 1, ...`**, not in key order and not necessarily targeting the fullest bucket.
 
-## 5. Pseudocode của ba thao tác quan trọng
+## 5. Pseudocode for the Three Key Operations
 
-Mô hình ở đây là **separate chaining**: mỗi bucket có thể chứa nhiều mục `(key,value)`. Để tra cứu đúng, chương trình không chỉ so hash mà còn **so sánh khóa thực sự**.
+The model here is **separate chaining**: each bucket can store multiple `(key, value)` entries. For accurate lookups, the program checks not just hashes, but **compares actual keys**.
 
-### 5.1. Tìm một khóa
+### 5.1. Looking Up a Key
 
 ```text
 FIND(key):
@@ -304,9 +304,9 @@ FIND(key):
     return NOT_FOUND
 ```
 
-Không cần tra cả hai bucket `j` và `j+B` một cách mù quáng: **quy tắc `LOCATE` đã chọn đúng một bucket** theo trạng thái hiện tại, miễn bất biến phân phối vẫn đúng.
+There is no need to blindly search both `j` and `j + B`: **`LOCATE` selects the exact single bucket** for the current state, provided the distribution invariant holds.
 
-### 5.2. Chèn hoặc cập nhật
+### 5.2. Insert or Update
 
 ```text
 PUT(key, value):
@@ -324,11 +324,11 @@ PUT(key, value):
     return INSERTED
 ```
 
-Hàm `SHOULD_SPLIT` là **chính sách**: có thể dựa trên tải toàn bảng, số trang tràn, hoặc kết hợp cả hai. Nó không phải một phần duy nhất, bắt buộc của công thức `LOCATE`.
+`SHOULD_SPLIT` is a **policy**: it can be driven by global load, overflow page count, or a combination. It is not a single rigid part of the `LOCATE` formula.
 
-Với chính sách “một split mỗi lần cập nhật”, có thể xảy ra tình huống tải vẫn còn cao sau split. Tính đúng không bị phá, nhưng độ dài bucket/trang tràn và hiệu năng phải được quản lý bằng chính sách phù hợp.
+Under a "at most one split per update" policy, load may still remain high right after one split. Correctness is unaffected, yet chain/overflow lengths and performance must be managed via an appropriate trigger policy.
 
-### 5.3. Tách bucket `split`
+### 5.3. Splitting Bucket `split`
 
 ```text
 SPLIT_ONE_BUCKET():
@@ -342,8 +342,8 @@ SPLIT_ONE_BUCKET():
 
     for each (key, value) in old_entries:
         j = H(key) mod (2 * B)
-        // Vì các mục đều thuộc bucket p trước đó,
-        // j chỉ có thể là p hoặc p+B.
+        // Since entries previously belonged to bucket p,
+        // j can only be p or p+B.
         insert entry into bucket(j)
 
     split = split + 1
@@ -352,68 +352,68 @@ SPLIT_ONE_BUCKET():
         split = 0
 ```
 
-Tại bước này:
+At this step:
 
-- **Không tăng `n`** khi phân phối lại các mục; số bản ghi logic không đổi.
-- **Không cần quét toàn bảng** để xác định khóa nào phải chuyển; chỉ xét những mục thuộc bucket `p`.
-- Nếu bucket có chuỗi tràn, phải xử lý **toàn bộ mục thuộc bucket logic đó**, không chỉ một trang đầu.
-- Trạng thái mới phải thỏa `N=M×2^level+p` và mọi mục phải tra được qua `LOCATE`.
+- **Do not increment `n`** when redistributing entries; logical record count has not changed.
+- **No need to scan the whole table** to find keys to move; inspect only entries in bucket `p`.
+- If a bucket has an overflow chain, process **every entry belonging to that logical bucket**, not just the primary page.
+- New state must satisfy `N = M × 2^level + p`, and all entries must remain reachable via `LOCATE`.
 
-## 6. Tại sao được tách một bucket mà vẫn tìm đúng mọi khóa?
+## 6. Why Can We Split One Bucket While Still Finding Every Key?
 
-Bất biến định vị cần giữ:
+Location invariant to uphold:
 
-> Mọi cặp khóa–giá trị đang sống `(k,v)` phải nằm trong đúng bucket `LOCATE(k)` của trạng thái `(level,split)` hiện hành.
+> Every live key–value pair `(k, v)` must reside in the exact bucket `LOCATE(k)` under the current `(level, split)` state.
 
-### 6.1. Trước khi tách
+### 6.1. Before Splitting
 
-Giả sử bất biến đúng cho tất cả khóa trước khi tách bucket `p` ở mức `level`. Các bucket đã tách là `0..p-1`; bucket `p` chưa tách.
+Assume the invariant holds for all keys before splitting bucket `p` at `level`. Split buckets are `0..p - 1`; bucket `p` is unsplit.
 
-### 6.2. Khi tách bucket `p`
+### 6.2. During the Split of Bucket `p`
 
-Với mọi khóa `k` đang ở bucket `p`:
+For every key `k` currently in bucket `p`:
 
 \[
 H(k)\bmod B=p.
 \]
 
-Vì `2B` là bội của `B`:
+Because `2B` is a multiple of `B`:
 
 \[
 H(k)\bmod (2B)\in\{p,p+B\}.
 \]
 
-Ta chuyển từng khóa về đúng một trong **hai bucket `p` và `p+B`**. Các bucket khác không đổi.
+We move each key to the exact matching bucket among **`p` and `p + B`**. All other buckets stay unchanged.
 
-Sau khi tăng `split` từ `p` lên `p+1`, các khóa có bucket gốc `p` mới đi qua nhánh hàm `h_next`. Do đó đường tìm của mọi khóa trong bucket vừa tách sẽ trùng với nơi chúng vừa được bố trí.
+After incrementing `split` from `p` to `p + 1`, keys whose original bucket was `p` now route through `h_next`. Thus the lookup path of every key in the split bucket matches where it was just placed.
 
-### 6.3. Tại điểm chuyển vòng
+### 6.3. At Round Wrap-Around
 
-Khi tách xong bucket `B-1`, ta có `split=B`. Lúc này **toàn bộ `B` bucket gốc đã tách**, nên tất cả khóa được định vị theo `H(k) mod 2B`.
+Once bucket `B - 1` finishes splitting, `split = B`. At this instant, **all `B` base buckets have been split**, so every key routes by `H(k) mod 2B`.
 
-Ta có thể đổi `level=level+1` và `split=0` mà không chuyển thêm mục nào: hàm băm nền mới đã là `H(k) mod 2B`. Đó là lý do con trỏ quay về 0 nhưng bảng **không mất** những bucket mới tạo.
+We can set `level = level + 1` and `split = 0` without moving any entries: the new base hash is already `H(k) mod 2B`. That is why resetting the pointer to 0 **never loses** the newly created buckets.
 
-### 6.4. Những gì tính đúng không tự bảo đảm
+### 6.4. What Correctness Alone Does Not Guarantee
 
-Đúng định vị **không có nghĩa** mọi bucket nhỏ, không tràn hoặc tra cứu luôn `O(1)`. Nếu phân bố hash xấu, một bucket có thể giữ nhiều mục ngay cả sau tách; thuật toán vẫn trả đúng `value` nhưng phải so sánh nhiều khóa.
+Correct routing **does not mean** every bucket is small, free of overflow, or always `O(1)` lookup. Under poor hash distribution, one bucket may hold many entries even after splitting; the algorithm still returns accurate values, yet compares many keys.
 
-Đây là sự phân biệt giữa **bất biến cấu trúc** và **mục tiêu hiệu năng**: tính đúng cần đúng công thức và các liên kết; hiệu năng còn cần hash tốt, tải hợp lý và cách quản lý tràn.
+This distinguishes **structural invariants** from **performance goals**: correctness needs accurate formulas and links; performance also needs good hashing, reasonable load, and overflow management.
 
-## 7. Cài đặt Python: tăng từng bucket bằng linear hashing
+## 7. Python Implementation: Growing One Bucket at a Time
 
-Ta tự cài một `Map` nhỏ dùng:
+Let us implement a small `Map` using:
 
-- Khóa số nguyên, giá trị chuỗi.
-- `M=2` bucket ban đầu và `C=2` mục/bucket **mục tiêu**, không phải giới hạn cứng.
-- Mỗi bucket là một Python `list` chứa các cặp `(key,value)`; một bucket có thể nhiều hơn `C` mục để mô phỏng chaining/tràn.
-- Khi tải `n/(C N)>0,80` sau khi thêm một **khóa mới**, chỉ thực hiện **một** lần split.
-- Không tự thu nhỏ khi xóa, để tập trung vào quá trình tăng số nhóm khóa.
+- Integer keys and string values.
+- `M = 2` initial buckets and a **soft target** `C = 2` entries/bucket, not a hard limit.
+- Each bucket is a Python `list` of `(key, value)` pairs; a bucket may hold more than `C` items to model chaining/overflow.
+- When load `n / (C N) > 0.80` after inserting a **new key**, perform **one** split.
+- No shrinking on delete, keeping focus on incremental growth.
 
 ```python
 class LinearHashMap:
     def __init__(self, base: int = 2, bucket_capacity: int = 2) -> None:
         if base < 1 or bucket_capacity < 1:
-            raise ValueError("base và bucket_capacity phải dương")
+            raise ValueError("base and bucket_capacity must be positive")
         self.base = base
         self.bucket_capacity = bucket_capacity
         self.level = 0
@@ -429,7 +429,7 @@ class LinearHashMap:
 
     @property
     def load_ratio(self) -> float:
-        # Tỷ lệ số mục trên tổng sức chứa mục tiêu C * N.
+        # Ratio of entries to total target capacity C * N.
         return self.size / (self.bucket_capacity * self.bucket_count)
 
     def _locate(self, key: int) -> int:
@@ -440,14 +440,14 @@ class LinearHashMap:
         return j
 
     def _split_one(self) -> None:
-        """Thêm đúng một bucket và tái phân phối bucket split."""
+        """Add exactly one bucket and redistribute the split bucket."""
         b = self.base * (1 << self.level)
         p = self.split
         assert len(self.buckets) == b + p
 
         old_entries = self.buckets[p]
         self.buckets[p] = []
-        self.buckets.append([])  # Bucket mới có chỉ số b+p.
+        self.buckets.append([])  # New bucket has index b+p.
 
         for key, value in old_entries:
             target = key % (2 * b)
@@ -464,7 +464,7 @@ class LinearHashMap:
         )
 
     def put(self, key: int, value: str) -> bool:
-        """Trả True nếu thêm khóa mới, False nếu cập nhật khóa cũ."""
+        """Return True if new key added, False if existing key updated."""
         j = self._locate(key)
         bucket = self.buckets[j]
         for i, (stored_key, _) in enumerate(bucket):
@@ -503,13 +503,13 @@ for key in [0, 2, 4]:
 assert (h.level, h.split, h.bucket_count) == (0, 0, 2)
 assert [key for key, _ in h.buckets[0]] == [0, 2, 4]
 
-h.put(1, "value-1")  # Tải 4/4 > 0,80 -> tách bucket 0.
+h.put(1, "value-1")  # Load 4/4 > 0.80 -> split bucket 0.
 assert (h.level, h.split, h.bucket_count) == (0, 1, 3)
 assert h._locate(2) == 2
 assert h.get(2) == "value-2"
 assert h.get(4) == "value-4"
 
-h.put(3, "value-3")  # Tải 5/6 > 0,80 -> tách bucket 1.
+h.put(3, "value-3")  # Load 5/6 > 0.80 -> split bucket 1.
 assert (h.level, h.split, h.bucket_count) == (1, 0, 4)
 assert h._locate(3) == 3
 assert h.size == 5
@@ -525,139 +525,139 @@ assert h.erase(3) is False
 assert h.size == 4
 ```
 
-### 7.1. Vì sao dùng `key % b` trong ví dụ?
+### 7.1. Why Use `key % b` in the Example?
 
-Để thấy rõ công thức `h_level` và `h_next`. Với khóa `int` không âm, `key % b` là ví dụ dễ tính; Python cũng trả số dư không âm khi `b>0` với khóa âm.
+To make the `h_level` and `h_next` formulas transparent. For non-negative `int` keys, `key % b` is easy to compute by hand; Python also returns non-negative remainders when `b > 0` for negative keys.
 
-**Đây không phải hàm băm chống phân bố xấu.** Nếu nhiều khóa có cùng số dư ở mọi mức đã dùng, chúng vẫn dồn vào một số bucket. Một hiện thực thực tế cần hàm băm thích hợp cho loại khóa và tập dữ liệu, cùng chính sách quản lý tràn.
+**This is not a hash resilient to skewed distributions.** If many keys share the same remainder across levels, they still pile into a single bucket. Production implementations need an appropriate hash function for the key type and dataset, alongside overflow management.
 
-### 7.2. Vì sao mã `erase` không thu nhỏ bảng?
+### 7.2. Why Does `erase` Not Shrink the Table?
 
-Vì **tăng** là trọng tâm của ví dụ. Xóa `k` giảm `size` nhưng giữ nguyên `level`, `split` và bucket count. Điều này hoàn toàn có thể là một chính sách hợp lệ: bảng có nhiều bucket trống sau khi xóa nhưng vẫn tìm đúng các khóa còn lại.
+Because **growth** is the focus of the example. Deleting `k` decrements `size` while keeping `level`, `split`, and bucket count intact. That is a completely valid policy: the table may retain empty buckets after deletions while still locating all remaining keys accurately.
 
-Muốn **thu nhỏ** cần định nghĩa thao tác **ghép ngược** với thứ tự tách, không thể chỉ xóa một bucket trống bất kỳ hoặc đổi trực tiếp `level`. Phần 10 sẽ phác thảo quy tắc ghép ngược.
+Supporting **shrinking** requires defining a **reverse merge** aligned with split order, rather than arbitrarily dropping empty buckets or mutating `level` directly. Section 10 outlines reverse-merge rules.
 
-### 7.3. Chi phí và giới hạn của mô hình Python
+### 7.3. Costs and Limits of the Python Model
 
-Một lần `_split_one` cấp thêm một list bucket và duyệt chỉ **`k` mục trong bucket `split`**, không duyệt toàn bộ `n` mục. Với bucket chứa nhiều phần tử, `k` có thể lớn. Ngoài ra, `put` và `get` phải duyệt list trong bucket đã chọn; ở tình huống va chạm cực đoan, chi phí vẫn `O(n)`.
+A single `_split_one` allocates one bucket list and iterates over **only the `k` entries in bucket `split`**, not all `n` entries. When a bucket holds many items, `k` can still be large. Additionally, `put` and `get` linearly scan the selected bucket's list; under extreme collisions, lookup remains `O(n)`.
 
-Trong thực tế, linear hashing thường được thảo luận với **bucket trên trang đĩa** và các **trang tràn**; phiên bản list-of-lists trên chỉ tập trung thể hiện đúng hàm định vị và con trỏ tách.
+In practice, linear hashing is commonly discussed with **disk-page buckets** and **overflow pages**; this list-of-lists version focuses purely on demonstrating the two-level location function and split pointer.
 
-## 8. Tải, bucket tràn và điều kiện kích hoạt split
+## 8. Load, Overflow Buckets, and Split Triggers
 
-Ký hiệu:
+Notation:
 
-- `n`: số cặp khóa–giá trị đang tồn tại.
-- `N`: số bucket hiện có, với `N=M×2^level+p`.
-- `C`: sức chứa mục tiêu của một bucket, ví dụ số mục có thể chứa trong một trang.
-- `α=n/N`: số mục trung bình trên một bucket.
-- `ρ=n/(CN)`: tỷ lệ so với **tổng sức chứa mục tiêu**.
+- `n`: number of live key–value pairs.
+- `N`: active buckets, with `N = M × 2^level + p`.
+- `C`: target capacity of one bucket (e.g., entries fitting on one page).
+- `α = n / N`: average entries per bucket.
+- `ρ = n / (CN)`: ratio relative to **total target capacity**.
 
-Hai đại lượng cuối khác nhau:
+The last two quantities differ:
 
 ```text
 N=3, C=2, n=4
-alpha = n/N   = 4/3 ≈ 1,333 mục/bucket
-rho   = n/CN  = 4/6 ≈ 0,667
+alpha = n/N   = 4/3 ≈ 1.333 entries/bucket
+rho   = n/CN  = 4/6 ≈ 0.667
 ```
 
-Một bucket vẫn có thể tràn trong khi `ρ` còn nhỏ. Ví dụ, nếu cả bốn khóa cùng về bucket 0, bucket đó có bốn mục, nhiều hơn `C=2`; các bucket khác rỗng.
+One bucket can still overflow while `ρ` is low. For example, if all four keys land in bucket 0, that bucket holds four entries—more than `C = 2`—while other buckets stay empty.
 
-### 8.1. Chính sách theo tải toàn bảng
+### 8.1. Global Load Trigger Policy
 
-Khi `ρ` vượt ngưỡng, thực hiện một split ở `p`. Đây là cách đơn giản, dễ duy trì nhịp tăng trưởng. Tuy nhiên, **bucket bị tràn không nhất thiết được tách ngay**.
+Trigger a split at `p` whenever `ρ` exceeds a threshold. This is simple and maintains steady growth. However, **an overflowing bucket is not necessarily split immediately**.
 
-Giả sử `split=0` nhưng bucket 1 chứa nhiều khóa. Lần split tiếp theo vẫn xử lý bucket 0; bucket 1 có thể phải dùng trang tràn trong lúc chờ. Chỉ khi `p` đến 1 mới tách bucket 1 theo mức băm cao hơn.
+Suppose `split = 0` while bucket 1 holds many keys. The next split still processes bucket 0; bucket 1 may need overflow pages while waiting. Only when `p` reaches 1 does bucket 1 split to the higher level.
 
-### 8.2. Chính sách theo tràn cục bộ
+### 8.2. Local Overflow Trigger Policy
 
-Một hệ thống khác có thể yêu cầu split khi xuất hiện trang tràn, nhưng vẫn tách **bucket tại `split`**, không phải tùy ý đổi sang bucket vừa tràn. Cũng có thể kết hợp điều kiện tải, độ dài chuỗi tràn và giới hạn độ trễ.
+Another system may trigger a split whenever an overflow page is created, yet still split **the bucket at `split`**, rather than jumping arbitrarily to whichever bucket overflowed. One can also combine load, overflow chain length, and latency limits.
 
-Chiến lược xử lý tràn và điều kiện split là những lựa chọn thiết kế; **ngữ nghĩa định vị hai mức và thứ tự con trỏ `split`** mới là phần cốt lõi chung của mô hình linear hashing này.
+Overflow strategies and split triggers are design choices; **two-level addressing semantics and sequential `split` pointer movement** form the shared core of this linear hashing model.
 
-### 8.3. Một split có thể không giải quyết ngay va chạm
+### 8.3. A Single Split May Not Resolve Collisions Right Away
 
-Nếu các khóa `0,8,16` cùng trong bucket 0 ở mức `B=2`, khi tách bucket 0 theo `mod 4`, cả ba vẫn về bucket 0. Bucket mới `2` có thể rỗng.
+If keys `0, 8, 16` share bucket 0 at `B = 2`, splitting bucket 0 via `mod 4` sends all three right back to bucket 0. New bucket `2` stays empty.
 
-Điều này không chứng minh thuật toán sai; nó cho thấy **chất lượng phân bố hash** ảnh hưởng hiệu năng. Với khóa được chọn có chủ đích để cùng số dư qua nhiều mức, chuỗi tràn có thể tồn tại lâu. Tăng số bucket không tự bảo đảm mọi khóa được phân tán đều.
+This does not indicate a bug; it shows **hash distribution quality** drives performance. For keys crafted to share remainders across multiple levels, overflow chains can persist across splits. Simply adding buckets does not guarantee uniform distribution.
 
-## 9. Độ phức tạp thời gian và bộ nhớ
+## 9. Time and Space Complexity
 
-Gọi `n` là số mục trong bảng, `N` là số bucket hiện có, `k_p` là số mục trong bucket tại `split` trước khi tách.
+Let `n` be entries in the table, `N` be active buckets, and `k_p` be entries in bucket `split` before splitting.
 
-| Thao tác | Chi phí điển hình theo mô hình | Trường hợp xấu / ghi chú |
+| Operation | Typical Cost in Model | Worst Case / Notes |
 | --- | --- | --- |
-| Tính bucket bằng `LOCATE` | `O(1)` phép tính trên từ máy khi hash có chi phí phù hợp | Hash chuỗi dài phải tính thêm chi phí khóa |
-| Tìm một khóa | Kỳ vọng `O(1)` khi tải/va chạm được kiểm soát | `O(n)` nếu một bucket chứa quá nhiều mục |
-| Thêm/cập nhật một khóa không split | Kỳ vọng `O(1)` dưới giả định tương tự | Có thể phải duyệt bucket dài |
-| Một lần split | `O(k_p)` để phân phối mục của bucket `p` | Nếu bucket dài `Θ(n)`, split có thể tốn `Θ(n)` |
-| Xóa một khóa (không ghép) | Kỳ vọng `O(1)` nếu bucket ngắn | `O(n)` xấu nhất trong bucket lớn |
-| Một vòng tách `B` bucket | Tổng công chuyển các mục được gặp trong từng bucket | Phụ thuộc phân bố và số mục tại từng thời điểm |
-| Bộ nhớ lưu bảng | `O(N+n)` cấu trúc bucket và mục | Thêm trang tràn và overhead metadata nếu cần |
+| Compute bucket via `LOCATE` | `O(1)` word operations when hashing is constant | Long strings add key-hashing cost |
+| Look up a key | Expected `O(1)` with controlled load/collisions | `O(n)` if one bucket holds too many entries |
+| Insert/update without split | Expected `O(1)` under similar assumptions | May scan a long bucket |
+| One split | `O(k_p)` to redistribute bucket `p`'s entries | If bucket length is `Θ(n)`, split takes `Θ(n)` |
+| Delete a key (no merge) | Expected `O(1)` if buckets are short | `O(n)` worst case in a huge bucket |
+| Full round of `B` splits | Total work moving entries encountered in each bucket | Depends on distribution and entry counts over time |
+| Table memory | `O(N + n)` for bucket structures and entries | Plus overflow pages and metadata overhead as needed |
 
-Không nên viết “linear hashing bảo đảm mỗi thao tác `O(1)` xấu nhất”. **Một lần split chỉ xử lý một bucket**, nhưng bucket đó có thể chứa nhiều mục. Điều này khác với tuyên bố “một lần split chỉ tốn hằng số bước”.
+Never write "linear hashing guarantees every operation is `O(1)` worst-case." **A single split processes only one bucket**, yet that bucket can hold many entries. That is very different from claiming "a split always takes constant steps."
 
-### 9.1. Vì sao kỳ vọng có thể tốt?
+### 9.1. Why Can Expected Performance Be Good?
 
-Dưới giả định:
+Under assumptions that:
 
-1. Hash phân bố các khóa tương đối đều giữa các bucket đang hoạt động.
-2. Số mục kỳ vọng trong một bucket được giữ ở mức `O(1)` nhờ tăng trưởng theo tải.
-3. Tính hash và so sánh khóa có chi phí phù hợp.
+1. The hash distributes keys fairly uniformly across active buckets.
+2. Expected entries per bucket stay `O(1)` through load-driven growth.
+3. Hashing and key comparisons have appropriate costs.
 
-thì `k_p` có kỳ vọng bị chặn bởi một hằng số, và **chi phí kỳ vọng của một split** cũng nhỏ. Nếu kích hoạt split không quá dày hoặc mỗi lần chèn chỉ làm một split, chi phí cập nhật có thể đạt **`O(1)` kỳ vọng** trong mô hình ấy.
+then `k_p` has a constant-bounded expectation, making the **expected cost of one split** small as well. If splits trigger infrequently enough or at most once per insert, updates can achieve **`O(1)` expected** cost in that model.
 
-Không nên đánh đồng hai nhận định:
+Do not conflate two distinct claims:
 
-- **Thời gian kỳ vọng trên phân bố khóa/hàm băm:** phụ thuộc giả định thống kê.
-- **Thời gian khấu hao trên một chuỗi thao tác:** phụ thuộc chính sách tăng trưởng và tổng công đã phân bổ.
+- **Expected time over key/hash distribution:** depends on statistical assumptions.
+- **Amortized time over an operation sequence:** depends on growth policy and allocated total work.
 
-Một phát biểu có cả hai đặc tính phải nêu rõ cả hai loại giả định. Khóa đối kháng hoặc phân bố rất lệch có thể phá kỳ vọng thông thường.
+Any claim combining both properties must state both sets of assumptions clearly. Adversarial keys or heavily skewed distributions can break typical expectations.
 
-### 9.2. Chi phí truy cập đĩa và độ trễ
+### 9.2. Disk Access Cost and Latency
 
-Linear hashing thường được dùng để lý giải băm động cho dữ liệu ngoài bộ nhớ: một bucket có thể tương ứng trang đĩa và có thêm trang tràn.
+Linear hashing is often used to explain dynamic hashing for external storage: a bucket corresponds to a disk page with optional overflow pages.
 
-Khi tìm một khóa:
+When looking up a key:
 
-- Tính địa chỉ bucket là bước số học rất rẻ.
-- Đọc trang bucket chính có chi phí I/O.
-- Nếu mục nằm trong trang tràn, cần đọc thêm trang liên kết hoặc vùng bổ sung.
+- Computing the bucket address is very cheap arithmetic.
+- Reading the primary bucket page incurs disk I/O.
+- If the entry sits in an overflow page, extra linked pages or auxiliary blocks must be read.
 
-Khi split:
+When splitting:
 
-- Đọc toàn bộ mục của bucket logic `p`, kể cả chuỗi tràn nếu có.
-- Ghi lại nhóm mục thuộc bucket `p` và bucket mới `B+p`.
-- Cập nhật metadata `level/split` theo quy trình nhất quán.
+- Read all entries of logical bucket `p`, including any overflow chain.
+- Write updated groups for bucket `p` and new bucket `B + p`.
+- Update `level/split` metadata consistently.
 
-Thời gian I/O có thể chiếm ưu thế, nên mục tiêu không chỉ là cận Big-O cho các phép toán trên RAM, mà còn là **tránh đợt phân phối lại toàn bộ chỉ mục** trong một lần.
+I/O time can dominate, so the goal is not merely Big-O bounds on RAM operations, but **avoiding bulk index-wide redistribution** in a single pause.
 
-### 9.3. Vì sao số bucket tăng tuyến tính theo số bước split?
+### 9.3. Why Does Bucket Count Grow Linearly with Split Steps?
 
-Theo bất biến `N=M×2^level+p` và mỗi lần split làm `N` tăng đúng 1, sau `t` lần split thành công (không ghép ngược), ta có:
+By invariant `N = M × 2^level + p` and each split increasing `N` by exactly 1, after `t` successful splits (with no reverse merges):
 
 \[
 N=M+t.
 \]
 
-Từ “tuyến tính” trong tên gọi ở đây liên quan đến cách **tăng số bucket tuần tự và con trỏ tách đi lần lượt**, chứ không phải thời gian tìm kiếm bị giới hạn bởi `O(n)`.
+The word "linear" in the name refers to **growing bucket counts sequentially and advancing the split pointer step by step**, not `O(n)` search time.
 
-## 10. Có thể giảm số bucket bằng cách ghép ngược?
+## 10. Can Bucket Count Shrink via Reverse Merging?
 
-Một số biến thể linear hashing có chính sách **thu nhỏ** bằng thao tác ngược với split. Đây là **lựa chọn thiết kế bổ sung**, không phải mọi hiện thực đều tự động thu nhỏ sau `erase`.
+Some linear hashing variants implement **shrinking** as the exact inverse of splitting. This is an **optional design choice**; not every implementation shrinks automatically upon `erase`.
 
-Với mô hình `N=B+p`:
+Under `N = B + p`:
 
-- Nếu `p>0`, bucket mới tạo gần nhất là `B+p-1`; có thể ghép nó trở lại bucket `p-1`, rồi giảm `p` một đơn vị.
-- Nếu `p=0` và `level>0`, đang ở đầu một vòng mới. Để ghép ngược một bước, chuyển về vòng trước: giảm `level` một đơn vị, chọn `p=B_new-1`, và ghép bucket cuối vào bucket `p`.
+- If `p > 0`, the most recently created bucket is `B + p - 1`; it can merge back into bucket `p - 1`, decrementing `p` by one.
+- If `p == 0` and `level > 0`, we are at the start of a new round. To step backward one split, drop back to the previous round: decrement `level` by one, set `p = B_new - 1`, and merge the last bucket into bucket `p`.
 
-Pseudocode ý tưởng:
+Conceptual pseudocode:
 
 ```text
 MERGE_ONE_BUCKET():
-    require N > M                 // Không thấp hơn số bucket gốc.
+    require N > M                 // Never go below base bucket count.
 
-    old_last = N - 1              // Bucket được tạo sau cùng.
+    old_last = N - 1              // Most recently allocated bucket.
 
     if split == 0:
         level = level - 1
@@ -666,170 +666,170 @@ MERGE_ONE_BUCKET():
     else:
         split = split - 1
 
-    // Bây giờ split là bucket "anh em" nhận lại dữ liệu.
+    // Now split is the "sibling" bucket receiving the entries.
     move every live entry of buckets[old_last] to buckets[split]
     remove bucket old_last
     assert N == M * 2^level + split
 ```
 
-Ví dụ từ trạng thái `M=2`, `level=1`, `split=0`, `N=4`:
+Example starting from `M = 2`, `level = 1`, `split = 0`, `N = 4`:
 
 ```text
-Ghép 1 bước:  4 bucket (level=1, split=0)
-          ->  3 bucket (level=0, split=1)
-Ghép tiếp:    3 bucket (level=0, split=1)
-          ->  2 bucket (level=0, split=0)
+Merge 1 step:  4 buckets (level=1, split=0)
+           ->  3 buckets (level=0, split=1)
+Merge next:    3 buckets (level=0, split=1)
+           ->  2 buckets (level=0, split=0)
 ```
 
-Khi ghép, các khóa của bucket bị bỏ phải được lưu trong bucket còn lại sao cho **`LOCATE` ở trạng thái mới** vẫn tìm được chúng; những mục khác vẫn giữ nguyên. Phải chọn ngưỡng tải và khoảng trễ giữa tăng/giảm để tránh thao tác thêm rồi xóa một khóa làm bảng co giãn liên tục.
+When merging, entries from the retired bucket must reside in the surviving bucket so **`LOCATE` under the new state** still finds them; all other entries remain untouched. Choose hysteresis between growth and shrink thresholds so repeated insert–delete cycles do not thrash table size.
 
-**Không được tùy ý xóa bucket cuối vì thấy nó rỗng**, nếu trạng thái `level/split` và công thức `LOCATE` chưa được cập nhật phù hợp. Bất biến định vị luôn là điều kiện phải giữ trước khi tối ưu bộ nhớ.
+**Never delete the last bucket simply because it looks empty** unless `level/split` and `LOCATE` have been updated to match. Location invariants must always hold before reclaiming memory.
 
-## 11. Phân biệt linear hashing, linear probing và extendible hashing
+## 11. Distinguishing Linear Hashing, Linear Probing, and Extendible Hashing
 
-Ba khái niệm này đều liên quan bảng băm, nhưng giải quyết những vấn đề khác nhau.
+All three relate to hash tables, yet solve different problems.
 
-| Đặc điểm | **Linear hashing** | **Linear probing** | **Extendible hashing** |
+| Feature | **Linear Hashing** | **Linear Probing** | **Extendible Hashing** |
 | --- | --- | --- | --- |
-| Ý tưởng chính | **Tăng bucket từng bước** qua `level` và `split` | Xử lý **va chạm** bằng cách dò các ô liên tiếp | Băm động bằng **directory** và độ sâu bit |
-| Cơ chế định vị | Hai mức hash, chọn theo `split` | Bắt đầu từ hash, dò ô tiếp theo nếu bị chiếm | Dùng các bit của hash để tra directory |
-| Khi mở rộng | Thường thêm một bucket và tách bucket đang đến lượt | Thường cần tăng mảng ô rồi rehash nhiều mục | Tách bucket; directory có thể phải nhân đôi |
-| Metadata nổi bật | `level`, `split`, số bucket | Trạng thái ô, dãy probe, tombstone nếu xóa | Global depth, local depth, directory entries |
-| Cần directory có kích thước lũy thừa hai? | Không theo mô hình cơ bản | Không có khái niệm directory kiểu extendible | Có directory, kích thước gắn với global depth |
-| Bucket tràn có thể cần? | Có, nếu bucket chưa đến lượt hoặc hash lệch | Dùng chuỗi probe/ô trống, không phải chaining theo mô hình cơ bản | Có thể có tùy thiết kế, nhưng split thường nhắm bucket cụ thể |
+| Core idea | **Grow buckets one at a time** via `level` and `split` | Resolve **collisions** by scanning consecutive slots | Dynamic hashing with **directory** and bit depths |
+| Addressing mechanism | Two hash levels chosen via `split` | Start at hash, scan next slot if occupied | Use hash bits to index a directory |
+| On expansion | Typically adds one bucket and splits next bucket in turn | Usually resizes slot array and rehashes many entries | Splits overflowing bucket; directory may double |
+| Key metadata | `level`, `split`, bucket count | Slot states, probe sequence, tombstones on delete | Global depth, local depth, directory entries |
+| Requires power-of-two directory? | No in basic model | No directory concept | Yes, directory size tied to global depth |
+| Overflow buckets possible? | Yes, if a bucket awaits its split turn or hash skews | Uses probe chains/empty slots, not chaining in basic model | Optional by design, though splits target the overflowing bucket |
 
-### 11.1. Linear hashing khác linear probing ra sao?
+### 11.1. How Does Linear Hashing Differ from Linear Probing?
 
-*Linear probing* có thể dùng:
+*Linear probing* may compute:
 
 ```text
 slot(k, t) = (H(k) + t) mod capacity
 ```
 
-Nó thử ô tiếp theo khi ô trước đã bị chiếm. **Không có split pointer** và không có yêu cầu “tách bucket 0, rồi 1, rồi 2...”. Khi mở rộng toàn mảng ô, nhiều hiện thực linear probing phải tái bố trí nhiều khóa.
+It probes the next slot whenever a slot is occupied. There is **no split pointer** and no rule to "split bucket 0, then 1, then 2...". When expanding the whole slot array, linear probing implementations typically relocate many keys.
 
-Ngược lại, *linear hashing* có thể dùng **chaining hoặc trang tràn trong mỗi bucket**; chữ “linear” mô tả nhịp tăng bucket và thứ tự tách, **không phải bước cộng 1 trong dãy probe**.
+Conversely, *linear hashing* can use **chaining or overflow pages inside each bucket**; the word "linear" describes the steady bucket-by-bucket growth schedule and split order, **not a `+1` step in a probe sequence**.
 
-### 11.2. So với extendible hashing
+### 11.2. Comparison with Extendible Hashing
 
-Trong *extendible hashing*, khi bucket tràn, cấu trúc có thể tách **bucket liên quan đến khóa gây tràn**, cập nhật các mục directory và đôi khi nhân đôi directory khi cần thêm bit định vị.
+In *extendible hashing*, when a bucket overflows, the structure splits **the specific bucket involved**, updates directory aliases, and occasionally doubles the directory when extra bits are needed.
 
-Trong linear hashing theo mô hình cơ bản, thứ tự tách là **`p=0,1,2,...` trong mỗi vòng**, không nhất thiết là bucket vừa tràn. Bù lại, nó không cần directory toàn cục kiểu extendible hashing; đường tìm được tính từ `level/split`.
+In basic linear hashing, the split order is strictly **`p = 0, 1, 2, ...` per round**, not necessarily the overflowing bucket. In exchange, it needs no global directory like extendible hashing; target locations are computed directly from `level/split`.
 
-Không cấu trúc nào tốt hơn trong mọi tình huống. Đánh giá nên xét kiểu truy cập đĩa/RAM, phân bố khóa, tốc độ tăng dữ liệu, mức tải, chi phí directory, số trang tràn và yêu cầu độ trễ riêng từng thao tác.
+Neither structure dominates every scenario. Evaluate disk vs. RAM access, key distribution, growth rate, load levels, directory overhead, overflow page counts, and per-operation latency requirements.
 
-## 12. Ứng dụng và quyết định thiết kế
+## 12. Applications and Design Decisions
 
-### 12.1. Chỉ mục tăng trưởng theo thời gian
+### 12.1. Indexes Growing Over Time
 
-Một dịch vụ lưu thông tin theo mã giao dịch và thường xuyên thêm bản ghi có thể cần một chỉ mục băm động. Nếu không muốn mỗi lần tăng dung lượng đều phải chuyển toàn bộ khóa, linear hashing là một lựa chọn về **cơ chế quản lý bucket** đáng xem xét.
+A service storing records by transaction ID with continuous insertions may need a dynamic hash index. To avoid migrating every key on each capacity increase, linear hashing is a strong **bucket-management** option to evaluate.
 
-Đường xử lý thường là:
+Typical execution flow:
 
 ```text
-Nhận (key, value)
-  -> định vị bằng level + split
-  -> kiểm tra và chèn/cập nhật
-  -> nếu chính sách kích hoạt:
-        split đúng một bucket được chỉ định
-        cập nhật level + split
+Receive (key, value)
+  -> locate bucket via level + split
+  -> inspect and insert/update
+  -> if policy triggers:
+        split the single designated bucket
+        update level + split
 ```
 
-Ở môi trường thực tế, cần thêm cơ chế cấp phát trang, đồng bộ metadata, ghi log/giao dịch khi cần và xử lý lỗi giữa chừng. Bài học này giải thích **thuật toán cấu trúc dữ liệu**, không tự định nghĩa một giao thức lưu trữ bền vững hay giao dịch an toàn.
+In production environments, add page allocation, metadata synchronization, logging/transactions as needed, and crash recovery. This lesson explains the **data structure algorithm**, not a full durable storage or transaction protocol.
 
-### 12.2. Khi không nên ưu tiên linear hashing
+### 12.2. When Not to Prioritize Linear Hashing
 
-- Nếu chỉ có vài trăm khóa và không cần quản lý trang đĩa hay độ trễ rehash, bảng băm thư viện thông dụng thường đơn giản hơn.
-- Nếu cần **duyệt khóa theo thứ tự** hoặc truy vấn phạm vi, cây tìm kiếm cân bằng hay chỉ mục có thứ tự có thể phù hợp hơn.
-- Nếu khóa nằm trong miền nhỏ, dày và đã đánh số, mảng truy cập trực tiếp hoặc bitset có thể tránh chi phí hash/bucket.
-- Nếu phân bố hash rất lệch hoặc phải chịu khóa đối kháng, split tuần tự không tự bảo đảm chuỗi tràn ngắn; cần hàm băm và biện pháp kiểm soát phù hợp.
+- If there are only a few hundred keys with no disk-page or rehash-latency constraints, standard library hash tables are simpler.
+- If **sorted key iteration** or range queries are needed, balanced search trees or ordered indexes fit better.
+- If keys form a small, dense, numbered domain, direct-access arrays or bitsets avoid hashing and bucket overhead altogether.
+- If hash distribution is heavily skewed or keys are adversarial, sequential splitting alone will not keep overflow chains short; proper hashes and safeguards are needed.
 
-### 12.3. Câu hỏi trước khi triển khai
+### 12.3. Questions Before Implementing
 
-1. **Khóa và equality** được định nghĩa như thế nào? Hash có nhất quán với equality không?
-2. Mỗi bucket chứa được bao nhiêu mục/trang? Khi tràn thì dùng danh sách hay trang tràn nào?
-3. Split do **tải tổng**, **tràn cục bộ** hay một chính sách kết hợp kích hoạt?
-4. Độ trễ một lần split có được phép lớn khi bucket đang rất dài không?
-5. Dữ liệu có cần tồn tại bền vững, đồng thời nhiều luồng, hay crash-recovery không?
-6. Có cần thu nhỏ bảng, và nếu có thì dùng chính sách ghép ngược nào?
+1. How are **keys and equality** defined? Is hashing consistent with equality?
+2. How many entries/pages fit per bucket? On overflow, what list or overflow-page format is used?
+3. Are splits triggered by **global load**, **local overflow**, or a hybrid policy?
+4. Is a single split's latency tolerable if the target bucket has grown very long?
+5. Does data require persistence, multithreaded concurrency, or crash recovery?
+6. Is table shrinking required, and under what reverse-merge policy?
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Vì sao sai? | Cách phòng tránh |
+| Mistake | Why Is It Wrong? | Prevention |
 | --- | --- | --- |
-| Dùng `H(k) mod N` với mọi khóa khi đang giữa vòng tách | Trong linear hashing, bucket chưa tách và đã tách dùng hai mức khác nhau | Tính `h_level`, chỉ dùng `h_next` nếu bucket gốc `< split` |
-| Nhầm `split` với chỉ số bucket vừa bị tràn | Linear hashing tách theo thứ tự vòng | Tách bucket `split` rồi tăng con trỏ |
-| Nghĩ split là thêm bucket rỗng, không chuyển mục | Những khóa cần sang bucket mới không được bố trí đúng | Phân phối lại toàn bộ mục của bucket được tách theo `h_next` |
-| Tách mọi bucket trong một bước | Mất lợi ích mở rộng từng bước | Một split tạo đúng một bucket mới |
-| Tăng `level` sau mỗi split | Đường định vị sai khi chưa hoàn tất vòng | Chỉ tăng `level` khi `split==B`, rồi đặt `split=0` |
-| Quên giữ `N=B+split` | Có thể truy cập bucket chưa cấp hoặc mất bucket hiện có | Kiểm tra bất biến sau mọi split/merge |
-| Tăng `size` khi phân phối lại mục | Đếm đúp số khóa logic, kéo sai tải | Chỉ tăng `size` khi thêm khóa **mới** |
-| Tưởng một bucket không thể quá `C` mục | Thao tác thiếu chỗ trong khi chờ đến lượt tách | Dùng chaining/trang tràn hoặc chính sách kiểm soát phù hợp |
-| Cho rằng split luôn chữa được collision | Các khóa có thể trùng hash ở mức tiếp theo | Đánh giá phân bố hash và xử lý tràn |
-| Nhầm linear hashing với linear probing | Dùng sai công thức và cơ chế mở rộng | Phân biệt split pointer với dãy probe |
-| Gọi mọi thao tác là `O(1)` chắc chắn | Bucket có thể rất dài, split mất `O(k_p)` | Nêu giả định kỳ vọng và trường hợp xấu |
-| Xóa một bucket bất kỳ khi thu nhỏ | Phá công thức định vị hai mức | Ghép ngược đúng thứ tự split |
-| Không kiểm tra equality trong bucket | Khóa va chạm bị coi như cùng khóa | So khóa thực tế trước khi trả giá trị |
-| Thay khóa làm thay đổi hash khi đã lưu | Tra cứu có thể đi bucket khác | Dùng khóa bất biến, đổi khóa qua xóa/thêm |
-| Chuyển metadata `level/split` giữa cập nhật chưa hoàn chỉnh | Các truy vấn đồng thời có thể thấy trạng thái sai | Thiết kế đồng bộ/transaction/crash recovery phù hợp |
+| Using `H(k) mod N` for all keys mid-round | Split and unsplit buckets use two different levels in linear hashing | Compute `h_level`, use `h_next` only when initial bucket `< split` |
+| Confusing `split` with whichever bucket overflowed | Linear hashing splits in round order | Split bucket `split` and advance pointer |
+| Thinking split merely appends an empty bucket without moving entries | Keys belonging in the new bucket would stay misrouted | Redistribute all entries of the split bucket via `h_next` |
+| Splitting every bucket in one step | Loses incremental growth benefit | One split creates exactly one new bucket |
+| Incrementing `level` after every split | Breaks routing before the round finishes | Increment `level` only when `split == B`, then set `split = 0` |
+| Forgetting to maintain `N = B + split` | Can access unallocated buckets or lose active ones | Assert the invariant after every split/merge |
+| Incrementing `size` during redistribution | Double-counts logical keys, skewing load | Increment `size` only on **new** key insertions |
+| Assuming a bucket can never exceed `C` items | Entries need space while awaiting their bucket's split turn | Use chaining/overflow pages or proper overflow control |
+| Believing splitting always fixes collisions | Keys can collide at the next level too | Evaluate hash distribution and overflow handling |
+| Confusing linear hashing with linear probing | Uses wrong formulas and growth mechanics | Distinguish split pointers from probe sequences |
+| Calling every operation strictly `O(1)` | A bucket can grow long, making a split `O(k_p)` | State expected assumptions and worst cases |
+| Dropping an arbitrary empty bucket to shrink | Breaks the two-level location formula | Reverse-merge strictly in reverse split order |
+| Skipping equality checks inside a bucket | Colliding keys get treated as equal | Compare actual keys before returning values |
+| Mutating keys in ways that change hash while stored | Lookups can route to the wrong bucket | Keep keys immutable, or delete/re-insert on change |
+| Updating `level/split` metadata mid-migration | Concurrent queries observe broken state | Design proper locking, transactions, or crash recovery |
 
-### 13.1. Checklist kiểm tra bất biến
+### 13.1. Invariant Verification Checklist
 
-Sau mỗi lần `put`, `erase` hoặc `split`, có thể kiểm tra:
+After each `put`, `erase`, or `split`, you can assert:
 
 - `len(buckets) == M * 2**level + split`.
 - `0 <= split < M * 2**level`.
-- Từ mọi cặp `(k,v)` đang lưu, `LOCATE(k)` trỏ đến bucket thật sự chứa cặp ấy.
-- Mỗi khóa logic chỉ tồn tại một lần; mọi `get(k)` trả đúng value.
-- `size` bằng đúng tổng số cặp đang sống trong các bucket.
-- Một lần split tăng số bucket đúng 1 nhưng không làm thay đổi `size`.
-- Sau một vòng tách, `level` tăng 1 và `split` trở về 0; không mất mục nào.
+- For every stored `(k, v)`, `LOCATE(k)` points to the bucket actually holding that pair.
+- Every logical key appears only once; every `get(k)` returns the right value.
+- `size` equals the exact sum of live pairs across all buckets.
+- Each split increases bucket count by 1 without changing `size`.
+- After a full split round, `level` increments by 1 and `split` resets to 0 with zero lost entries.
 
-Trong bài học lập trình, có thể đối chiếu trạng thái `Map` với một `dict` chuẩn và tạo các ca khóa va chạm. Ở bước viết Knowledge này, các đoạn mã là **ví dụ để học và phân tích**, không thay thế vòng Content QA/kiểm thử chuyên môn ở giai đoạn tiếp theo.
+In programming exercises, compare `Map` behavior against a standard `dict` and include colliding key cases. In this knowledge lesson, code snippets serve as **examples for learning and analysis**, not a substitute for dedicated QA/testing stages.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercises
 
-**Bài 1 — Công thức trạng thái.** Cho `M=4`, `level=1` và `split=3`. Hỏi hiện có bao nhiêu bucket? Các bucket gốc nào đã được tách trong vòng hiện tại? Bucket mới có chỉ số từ bao nhiêu đến bao nhiêu?
+**Exercise 1 — State Formula.** Given `M = 4`, `level = 1`, and `split = 3`, how many buckets currently exist? Which base buckets have already split in the current round? What index range do the newly added buckets occupy?
 
-**Bài 2 — Định vị hai mức.** Giả sử `M=2`, `level=0`, `split=1`, `H(k)=k`. Hãy tính `LOCATE(k)` cho các khóa `0,1,2,3,4,5`.
+**Exercise 2 — Two-Level Addressing.** Suppose `M = 2`, `level = 0`, `split = 1`, `H(k) = k`. Compute `LOCATE(k)` for keys `0, 1, 2, 3, 4, 5`.
 
-**Bài 3 — Mô phỏng.** Với `M=2`, `C=2`, ngưỡng `ρ>0,80` và khóa chèn `0,2,4,1,3`, ghi trạng thái `(level,split,N)` sau mỗi lần thêm. Những khóa nào chuyển bucket trong các lần split?
+**Exercise 3 — Simulation.** With `M = 2`, `C = 2`, threshold `ρ > 0.80`, and inserted keys `0, 2, 4, 1, 3`, record `(level, split, N)` after each insertion. Which keys switch buckets during splits?
 
-**Bài 4 — Chỉ bucket nào được tách?** Ở mức `level=1`, `M=2`, `split=1`, bucket 3 đang rất đông, bucket 1 ít mục. Nếu chính sách kích hoạt một split, bucket nào được xử lý? Vì sao?
+**Exercise 4 — Which Bucket Splits?** At `level = 1`, `M = 2`, `split = 1`, bucket 3 is very crowded while bucket 1 has few entries. If policy triggers one split, which bucket gets split? Why?
 
-**Bài 5 — Chứng minh bất biến.** Trước split bucket `p`, một khóa `k` đang ở đó thỏa `H(k) mod B=p`. Chứng minh `H(k) mod 2B` chỉ có hai khả năng `p` hoặc `p+B`.
+**Exercise 5 — Proving the Invariant.** Before splitting bucket `p`, a key `k` sitting there satisfies `H(k) mod B = p`. Prove `H(k) mod 2B` can take only two values: `p` or `p + B`.
 
-**Bài 6 — Sửa code.** Một hiện thực tìm bucket bằng `H(k) % len(buckets)` cho mọi khóa. Hãy chỉ ra tại sao công thức này sai khi `M=2`, `level=0`, `split=1`, với `k=4`.
+**Exercise 6 — Fixing a Bug.** An implementation locates buckets using `H(k) % len(buckets)` for all keys. Show why this formula fails when `M = 2`, `level = 0`, `split = 1`, and `k = 4`.
 
-**Bài 7 — Chi phí.** Một split xử lý bucket có `k_p=200` mục, toàn bảng có 1.000.000 mục. Chi phí chính của split phụ thuộc `k_p` hay tổng `n`? Điều gì thay đổi nếu tất cả 1.000.000 mục đều nằm ở bucket được tách?
+**Exercise 7 — Cost.** A split processes a bucket with `k_p = 200` entries while the whole table holds 1,000,000 entries. Does the split's main cost depend on `k_p` or total `n`? What changes if all 1,000,000 entries sit inside the split bucket?
 
-**Bài 8 — Linear hashing hay linear probing?** Phân biệt hai phương pháp về mục tiêu, công thức định vị và cách mở rộng. Phương pháp nào cần split pointer?
+**Exercise 8 — Linear Hashing or Linear Probing?** Distinguish the two methods by goal, addressing formula, and growth mechanism. Which one uses a split pointer?
 
-**Bài 9 — Ghép ngược.** Với `M=2`, `level=1`, `split=0`, `N=4`, hãy tìm trạng thái sau một lần merge ngược và cho biết bucket cuối nào được nhập lại vào bucket nào.
+**Exercise 9 — Reverse Merge.** Given `M = 2`, `level = 1`, `split = 0`, `N = 4`, find the state after one reverse merge and identify which trailing bucket merges into which bucket.
 
-**Bài 10 — Lựa chọn cấu trúc.** Một hệ thống index trên đĩa tăng dần, cần tránh rehash toàn bảng trong một thao tác. Một hệ thống khác cần duyệt tất cả khóa theo thứ tự tăng. Với từng hệ thống, hãy giải thích vì sao linear hashing phù hợp hoặc không phù hợp.
+**Exercise 10 — Structure Selection.** One disk-backed index grows incrementally and must avoid bulk full-table rehashes in a single operation. Another system needs to scan all keys in ascending order. For each system, explain why linear hashing fits or does not fit.
 
-**Bài 11 — Thiết kế kiểm thử.** Nêu ít nhất sáu ca kiểm thử cho `LOCATE`, `SPLIT_ONE_BUCKET` và `PUT`, đặc biệt là kết thúc vòng, khóa trùng và bucket tràn.
+**Exercise 11 — Test Design.** List at least six test cases for `LOCATE`, `SPLIT_ONE_BUCKET`, and `PUT`, specifically covering round completion, duplicate keys, and overflowing buckets.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
-1. `B=M×2^level=4×2=8`, `N=B+p=8+3=11` bucket. Các bucket gốc `0,1,2` đã tách; các bucket mới là `8,9,10`.
-2. `h_0(k)=k mod 2`. Nếu được 0 thì dùng `k mod 4`. Kết quả tương ứng `[0,1,2,1,0,1]` cho `k=[0,1,2,3,4,5]`.
-3. Các trạng thái sau chèn lần lượt: `(0,0,2)`, `(0,0,2)`, `(0,0,2)`, `(0,1,3)`, `(1,0,4)`. Ở split bucket 0, khóa 2 sang bucket 2; ở split bucket 1, khóa 3 sang bucket 3.
-4. Tách bucket `split=1`, không phải bucket 3. Con trỏ đi tuần tự trong vòng; bucket 3 có thể cần chaining/trang tràn trong lúc chờ hoặc chính sách khác để quản lý tràn.
-5. Theo phép chia Euclid, `H(k)=qB+p`. Lấy dư cho `2B`: nếu `q` chẵn, kết quả là `p`; nếu `q` lẻ, kết quả là `B+p`.
-6. `len(buckets)=3` nên `4 mod 3=1`, nhưng bucket gốc `4 mod 2=0` đã được tách; phải dùng `4 mod 4=0`. Trả bucket 1 bằng `mod 3` là sai.
-7. Split trực tiếp xét các mục của bucket `p`, nên việc phân phối `200` mục có chi phí `O(200)` trong mô hình này, không cần quét một triệu mục. Nếu bucket `p` chứa một triệu mục thì lần split có thể tốn `Θ(n)`.
-8. Linear hashing tăng bucket tuần tự theo `level/split` và dùng hai mức hash để định vị; linear probing dùng `(H(k)+t) mod capacity` để tìm ô trống/khoá trong open addressing. Chỉ linear hashing ở mô hình này có split pointer.
-9. Sau một merge: `level=0`, `split=1`, `N=3`. Bucket cuối số `3` được nhập lại vào bucket `1`.
-10. Chỉ mục tăng trưởng trên đĩa có thể hưởng lợi từ split từng bucket, giảm đợt công việc lớn so với rehash toàn bảng. Nhu cầu duyệt theo thứ tự khóa không được linear hashing hỗ trợ trực tiếp; cây tìm kiếm có thứ tự hoặc chỉ mục phụ phù hợp hơn.
-11. Ví dụ: bảng rỗng; khóa có hash về bucket chưa tách; khóa có hash về bucket đã tách; chèn nhiều khóa trùng bucket; chèn trùng khóa để cập nhật value mà không tăng `size`; tách bucket rỗng; tách bucket có trang tràn; tách bucket cuối vòng để tăng `level`/đặt `split=0`; tìm lại mọi khóa sau mỗi split; xóa khóa và kiểm tra các khóa còn lại.
+1. `B = M × 2^level = 4 × 2 = 8`, `N = B + p = 8 + 3 = 11` buckets. Base buckets `0, 1, 2` have already split; new buckets are `8, 9, 10`.
+2. `h_0(k) = k mod 2`. If 0, use `k mod 4`. Results are `[0, 1, 2, 1, 0, 1]` for `k = [0, 1, 2, 3, 4, 5]`.
+3. States after each insert: `(0,0,2)`, `(0,0,2)`, `(0,0,2)`, `(0,1,3)`, `(1,0,4)`. Splitting bucket 0 moves key 2 to bucket 2; splitting bucket 1 moves key 3 to bucket 3.
+4. Split bucket `split = 1`, not bucket 3. The pointer advances sequentially through the round; bucket 3 may need chaining/overflow pages while waiting or another overflow policy.
+5. By Euclidean division, `H(k) = qB + p`. Taking remainder mod `2B`: if `q` is even, result is `p`; if `q` is odd, result is `B + p`.
+6. `len(buckets) = 3` so `4 mod 3 = 1`, yet original bucket `4 mod 2 = 0` already split; it must use `4 mod 4 = 0`. Returning bucket 1 via `mod 3` is wrong.
+7. Splitting inspects only entries in bucket `p`, so redistributing `200` entries costs `O(200)` in this model without scanning one million entries. If bucket `p` itself held one million entries, that split could cost `Θ(n)`.
+8. Linear hashing grows buckets sequentially via `level/split` and routes using two hash levels; linear probing uses `(H(k) + t) mod capacity` to find open slots/keys in open addressing. Only linear hashing in this model uses a split pointer.
+9. After one merge: `level = 0`, `split = 1`, `N = 3`. Trailing bucket `3` merges back into bucket `1`.
+10. A growing disk index benefits from splitting one bucket at a time, avoiding huge bulk rehash pauses. Ascending key traversal is not directly supported by linear hashing; an ordered search tree or auxiliary index is better suited.
+11. Examples: empty table; key routing to unsplit bucket; key routing to split bucket; inserting many keys into same bucket; inserting duplicate key to update value without increasing `size`; splitting an empty bucket; splitting a bucket with overflow pages; splitting the final bucket of a round to increment `level`/reset `split = 0`; looking up all keys after every split; deleting keys and checking remaining keys.
 
 </details>
 
-## 15. Ghi nhớ
+## 15. Summary
 
-**Linear hashing tăng số nhóm khóa từng bước bằng cách tách một bucket theo con trỏ `split`.** Với `B=M×2^level` và `N=B+p`, khóa được định vị bằng `H(k) mod B`; nếu bucket gốc đã tách (`j<p`), dùng `H(k) mod 2B`. Mỗi split tạo đúng **một bucket mới `B+p`**, phân phối lại **chỉ bucket `p`**, rồi tăng `p`. Khi hết vòng, tăng `level` và đặt `split=0`.
+**Linear hashing grows the number of key groups incrementally by splitting one bucket at a time via the `split` pointer.** With `B = M × 2^level` and `N = B + p`, keys are routed via `H(k) mod B`; if the base bucket has already split (`j < p`), use `H(k) mod 2B`. Each split creates **one new bucket `B + p`**, redistributes **only bucket `p`**, and increments `p`. At round end, increment `level` and reset `split = 0`.
 
-Điểm mạnh là **không bắt buộc rehash toàn bộ bảng trong một lần tăng dung lượng**. Đổi lại, cần duy trì đúng bất biến hai mức băm, kiểm soát bucket tràn và nhớ rằng split có thể tốn `O(k_p)` nếu bucket được tách chứa nhiều mục. Đây là một dạng **băm động**, khác hẳn *linear probing* và khác với cách dùng directory của *extendible hashing*. Việc lựa chọn phụ thuộc vào phân bố khóa, tải, độ trễ, bộ nhớ và nhu cầu xử lý dữ liệu trên RAM hay đĩa.
+Its main strength is **avoiding full-table rehashing in a single growth pause**. In return, you must maintain the two-level hash invariant, manage overflow buckets, and remember that a split can still cost `O(k_p)` if the split bucket holds many items. It is a form of **dynamic hashing**, fundamentally distinct from *linear probing* and from *extendible hashing*'s directory structure. Choosing it depends on key distribution, load, latency bounds, memory, and whether data lives in RAM or on disk.

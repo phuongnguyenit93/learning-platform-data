@@ -1,72 +1,72 @@
-# Ma trận thưa bằng bộ ba tọa độ, CSR và CSC
+# Sparse Matrices Using Coordinate Triplets, CSR, and CSC
 
-**Ma trận thưa** (sparse matrix) là ma trận mà phần lớn phần tử bằng 0. Nếu lưu cả ma trận bằng mảng hai chiều, ta phải dành chỗ cho mọi ô dù phần lớn không mang thông tin. Các biểu diễn gọn chỉ lưu những phần tử khác 0 cùng vị trí của chúng. Ba cách thường gặp là **bộ ba tọa độ (COO/triplet)**, **Compressed Sparse Row (CSR)** và **Compressed Sparse Column (CSC)**. COO thuận tiện để nhập và xây dựng dữ liệu; CSR nén theo hàng nên đọc hàng và nhân ma trận với vector hiệu quả; CSC nén theo cột nên truy cập và xử lý từng cột thuận tiện.
+A **sparse matrix** is a matrix in which most elements are zero. Storing the entire matrix as a two-dimensional array reserves space for every entry even though most carry no information. Compact representations store only the non-zero elements together with their positions. Three common formats are **Coordinate list (COO/triplet)**, **Compressed Sparse Row (CSR)**, and **Compressed Sparse Column (CSC)**. COO is convenient for data ingestion and construction; CSR compresses by row for efficient row reads and matrix-vector multiplication; CSC compresses by column for convenient column access and column-wise processing.
 
-Bài thuộc chương **Biểu diễn gọn** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Module xây nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, đồng thời phân tích bất biến cùng chi phí thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Ta sẽ biểu diễn cùng một ma trận bằng COO, CSR và CSC, kiểm tra các bất biến của mảng chỉ số, chuyển đổi giữa các định dạng, cài đặt phép nhân ma trận-vector và phân tích khi nào nên chọn từng định dạng.
+This lesson belongs to the **Compact Representations** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds a foundation in data structures through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while analyzing invariants and time/space costs to choose appropriate structures. We will represent the same matrix in COO, CSR, and CSC, verify index-array invariants, convert between formats, implement matrix-vector multiplication, and analyze when to choose each format.
 
-## 1. Vì sao cần biểu diễn ma trận thưa?
+## 1. Why Are Sparse Matrix Representations Needed?
 
-Xét ma trận A có m hàng và n cột. Ma trận có tổng cộng m × n vị trí, nhưng chỉ có z phần tử khác 0, với z thường nhỏ hơn rất nhiều so với m × n.
+Consider a matrix A with m rows and n columns. The matrix has m × n total positions, yet only z non-zero elements, where z is typically much smaller than m × n.
 
-Ví dụ, ma trận 10.000 × 10.000 có 100 triệu vị trí. Nếu chỉ có 200.000 phần tử khác 0, lưu toàn bộ ma trận sẽ dành phần lớn bộ nhớ cho số 0. Biểu diễn thưa chỉ cần lưu giá trị khác 0 và thông tin vị trí.
+For example, a 10,000 × 10,000 matrix has 100 million entries. If only 200,000 elements are non-zero, storing the full matrix dedicates most of memory to zeros. A sparse representation stores only the non-zero values and position metadata.
 
-Các lĩnh vực thường gặp ma trận thưa:
-- Đồ thị: ma trận kề của đồ thị lớn nhưng ít cạnh.
-- Học máy: ma trận đặc trưng mà mỗi mẫu chỉ có một số thuộc tính khác 0.
-- Hệ phương trình tuyến tính: ma trận hệ số thưa.
-- Xử lý ảnh và khoa học: dữ liệu lưới hoặc mô phỏng có nhiều vùng bằng 0.
-- Hệ gợi ý: ma trận người dùng–sản phẩm có ít đánh giá so với tổng số cặp.
+Domains where sparse matrices commonly arise:
+- Graphs: adjacency matrices of large graphs with few edges.
+- Machine learning: feature matrices where each sample has only a few non-zero attributes.
+- Systems of linear equations: sparse coefficient matrices.
+- Image processing and scientific computing: grid or simulation data with large zero regions.
+- Recommender systems: user–item matrices with few ratings relative to total pairs.
 
-## 2. Dense matrix và sparse matrix
+## 2. Dense Matrix vs. Sparse Matrix
 
-**Dense representation** lưu mọi phần tử theo thứ tự hàng/cột, kể cả số 0. Nếu mỗi giá trị dùng b byte, bộ nhớ dữ liệu là:
+A **dense representation** stores every element in row/column order, including zeros. If each value uses b bytes, the data memory is:
 
 \[
 M_{\text{dense}}=mnb.
 \]
 
-**Sparse representation** chỉ lưu z phần tử khác 0 và metadata để xác định vị trí. Bộ nhớ phụ thuộc z, số hàng/cột và độ rộng kiểu chỉ số.
+A **sparse representation** stores only the z non-zero elements and metadata to locate them. Memory depends on z, the number of rows/columns, and the width of index types.
 
-| Đặc điểm | Dense | Sparse |
+| Characteristic | Dense | Sparse |
 | --- | --- | --- |
-| Số giá trị lưu | m × n | z phần tử khác 0 |
-| Truy cập một ô | O(1) | Tùy định dạng và chỉ mục |
-| Duyệt mọi ô | O(mn) | Không cần duyệt các số 0 |
-| Duyệt phần tử khác 0 | O(mn) | O(z) |
-| Phù hợp | Ma trận dày | Ma trận có nhiều số 0 |
+| Values stored | m × n | z non-zero elements |
+| Single-cell access | O(1) | Depends on format and indices |
+| Traverse all entries | O(mn) | No need to visit zeros |
+| Traverse non-zeros | O(mn) | O(z) |
+| Best suited for | Dense matrices | Matrices with many zeros |
 
-Sparse không phải lúc nào cũng nhỏ hơn. Nếu z gần m × n, metadata chỉ số làm sparse representation tốn hơn dense. Quyết định phải dựa trên mật độ, kiểu chỉ số, kiểu giá trị và các phép toán thường dùng.
+Sparse is not always smaller. If z is close to m × n, index metadata makes sparse representations larger than dense ones. The decision must weigh density, index types, value types, and common operations.
 
-## 3. Ký hiệu và quy ước
+## 3. Notation and Conventions
 
-Trong bài này:
+In this lesson:
 
-- m: số hàng.
-- n: số cột.
-- z: số phần tử khác 0 được lưu.
-- A[i,j]: phần tử ở hàng i, cột j.
-- Chỉ số hàng và cột dùng **0-based indexing** trong ví dụ.
-- Một ma trận canonical không lưu phần tử có giá trị bằng 0 và không có hai bản ghi trùng cùng tọa độ.
+- m: number of rows.
+- n: number of columns.
+- z: number of stored non-zero elements.
+- A[i,j]: element at row i, column j.
+- Row and column indices use **0-based indexing** in examples.
+- A canonical matrix stores no explicit zeros and no duplicate entries at the same coordinates.
 
-Một số thư viện cho phép lưu explicit zero hoặc duplicate coordinates. Tuy nhiên, chuẩn hóa ma trận trước khi tính toán giúp cấu trúc dễ kiểm tra hơn: gộp các bản ghi cùng tọa độ theo phép cộng, sau đó bỏ kết quả bằng 0.
+Some libraries allow explicit zeros or duplicate coordinates. However, normalizing the matrix before computation makes structures easier to verify: sum duplicate entries at the same coordinates, then drop any zero sums.
 
-## 4. Bộ ba tọa độ (COO hoặc triplet)
+## 4. Coordinate List (COO or Triplet)
 
-COO lưu mỗi phần tử khác 0 thành một bộ ba:
+COO stores each non-zero element as a triplet:
 
 \[
 (row,\ col,\ value).
 \]
 
-Ví dụ bản ghi (2, 4, 7) nghĩa là A[2,4] = 7.
+For example, the record (2, 4, 7) means A[2,4] = 7.
 
-Một ma trận có z phần tử khác 0 được lưu bằng ba mảng có cùng độ dài:
-- **rows[k]**: chỉ số hàng của phần tử thứ k.
-- **cols[k]**: chỉ số cột của phần tử thứ k.
-- **values[k]**: giá trị của phần tử thứ k.
+A matrix with z non-zero elements is stored in three arrays of equal length:
+- **rows[k]**: row index of the k-th element.
+- **cols[k]**: column index of the k-th element.
+- **values[k]**: value of the k-th element.
 
 ~~~text
-Ma trận A:
+Matrix A:
 0  4  0  0
 0  0  7  0
 3  0  0  0
@@ -77,29 +77,29 @@ cols   = [1, 2, 0]
 values = [4, 7, 3]
 ~~~
 
-Mỗi vị trí k trong ba mảng cùng mô tả một phần tử. Không bắt buộc COO phải được sắp xếp, nhưng sắp xếp theo (row, col) sẽ giúp chuyển sang CSR và xử lý duplicate thuận tiện hơn.
+Each position k across the three arrays jointly describes one element. COO is not required to be sorted, though sorting by (row, col) makes converting to CSR and deduplicating easier.
 
-## 5. Ưu và nhược điểm của COO
+## 5. Pros and Cons of COO
 
-COO đơn giản vì mỗi phần tử lưu trực tiếp cả hàng, cột và giá trị.
+COO is simple because each element stores its row, column, and value directly.
 
-Ưu điểm:
-- Dễ xây dựng khi dữ liệu đầu vào đến dưới dạng các tọa độ.
-- Thêm bản ghi thuận tiện bằng cách append vào ba mảng.
-- Dễ đọc, debug và trao đổi dữ liệu giữa các bước.
-- Dễ sắp xếp hoặc gộp các tọa độ trùng.
+Pros:
+- Easy to construct when input data arrives as coordinate tuples.
+- Convenient to add entries by appending to the three arrays.
+- Easy to read, debug, and exchange between pipeline stages.
+- Easy to sort or merge duplicate coordinates.
 
-Nhược điểm:
-- Mỗi phần tử phải lưu cả row index và column index.
-- Muốn lấy nhanh một hàng hoặc cột thường phải quét nhiều hoặc toàn bộ z bản ghi nếu không có chỉ mục phụ.
-- Duplicate coordinates và explicit zeros cần được chuẩn hóa trước một số phép toán.
-- Không tối ưu cho các vòng lặp lặp đi lặp lại theo từng hàng hoặc cột.
+Cons:
+- Every element must store both a row index and a column index.
+- Quickly retrieving a single row or column typically requires scanning many or all z records unless an auxiliary index exists.
+- Duplicate coordinates and explicit zeros must be normalized before certain operations.
+- Not optimal for repeated row-by-row or column-by-column loops.
 
-COO thường là định dạng nhập liệu hoặc định dạng trung gian để xây CSR/CSC.
+COO is commonly used as an ingestion format or an intermediate format for building CSR/CSC.
 
-## 6. Ví dụ một ma trận ở dạng COO
+## 6. Example Matrix in COO Form
 
-Xét ma trận 5 × 6:
+Consider a 5 × 6 matrix:
 
 ~~~text
 A =
@@ -110,7 +110,7 @@ A =
 [ 0  0  5  0  0  0 ]
 ~~~
 
-Năm tọa độ khác 0:
+Five non-zero coordinates:
 
 | k | row | col | value |
 | ---: | ---: | ---: | ---: |
@@ -120,7 +120,7 @@ Năm tọa độ khác 0:
 | 3 | 3 | 5 | 2 |
 | 4 | 4 | 2 | 5 |
 
-Do đó:
+Therefore:
 
 ~~~python
 rows   = [0, 1, 2, 3, 4]
@@ -128,33 +128,33 @@ cols   = [1, 3, 0, 5, 2]
 values = [4, 7, 3, 2, 5]
 ~~~
 
-Ta có m = 5, n = 6 và z = 5. Dense representation phải lưu 30 giá trị; COO lưu 5 giá trị cùng 10 chỉ số.
+We have m = 5, n = 6, and z = 5. A dense representation must store 30 values; COO stores 5 values along with 10 indices.
 
 ## 7. CSR: Compressed Sparse Row
 
-**CSR** nén các tọa độ theo hàng. Nó dùng ba mảng:
+**CSR** compresses coordinates by row. It uses three arrays:
 
-- **values**: các giá trị khác 0, xếp liên tiếp theo từng hàng.
-- **col_idx**: cột tương ứng với từng giá trị.
-- **row_ptr**: vị trí bắt đầu của mỗi hàng trong values và col_idx.
+- **values**: non-zero values, laid out contiguously row by row.
+- **col_idx**: column index corresponding to each value.
+- **row_ptr**: starting position of each row in `values` and `col_idx`.
 
-Hàng i chiếm đoạn:
+Row i occupies the slice:
 
 \[
 row\_ptr[i]\le k<row\_ptr[i+1].
 \]
 
-Độ dài hàng i là:
+The length of row i is:
 
 \[
 row\_ptr[i+1]-row\_ptr[i].
 \]
 
-row_ptr có m+1 phần tử. Phần tử cuối row_ptr[m] bằng z.
+`row_ptr` has m+1 elements. The final element `row_ptr[m]` equals z.
 
-## 8. CSR của ví dụ 5 × 6
+## 8. CSR of the 5 × 6 Example
 
-Với ma trận ở mục trước, các giá trị đã được nhóm theo hàng:
+For the matrix in the previous section, values are already grouped by row:
 
 ~~~text
 values  = [4, 7, 3, 2, 5]
@@ -162,9 +162,9 @@ col_idx = [1, 3, 0, 5, 2]
 row_ptr = [0, 1, 2, 3, 4, 5]
 ~~~
 
-Diễn giải:
+Interpretation:
 
-| Hàng i | Bắt đầu | Kết thúc (không gồm) | Các cột | Giá trị |
+| Row i | Start | End (exclusive) | Columns | Values |
 | ---: | ---: | ---: | --- | --- |
 | 0 | 0 | 1 | [1] | [4] |
 | 1 | 1 | 2 | [3] | [7] |
@@ -172,63 +172,63 @@ Diễn giải:
 | 3 | 3 | 4 | [5] | [2] |
 | 4 | 4 | 5 | [2] | [5] |
 
-Ví dụ hàng 3 dùng đoạn values[3:4], nên có một phần tử: cột 5, giá trị 2. Hàng rỗng được biểu diễn bằng hai con trỏ liên tiếp bằng nhau.
+For example, row 3 uses `values[3:4]`, so it has one element: column 5, value 2. An empty row is represented by two consecutive equal pointers.
 
-## 9. Bất biến của CSR
+## 9. Invariants of CSR
 
-CSR canonical phải thỏa các điều kiện:
+Canonical CSR must satisfy these conditions:
 
 1. len(values) = len(col_idx) = z.
 2. len(row_ptr) = m + 1.
 3. row_ptr[0] = 0.
-4. row_ptr không giảm: row_ptr[i] <= row_ptr[i+1].
+4. row_ptr is non-decreasing: row_ptr[i] <= row_ptr[i+1].
 5. row_ptr[m] = z.
-6. Mọi col_idx[k] nằm trong [0,n).
-7. Trong từng hàng, col_idx thường được sắp xếp tăng dần để có dạng canonical.
-8. Mỗi tọa độ (row, col) xuất hiện tối đa một lần.
-9. Không lưu explicit zero nếu dùng quy ước canonical.
+6. Every col_idx[k] lies in [0,n).
+7. Within each row, col_idx is typically sorted in ascending order for canonical form.
+8. Each coordinate (row, col) appears at most once.
+9. No explicit zeros are stored under the canonical convention.
 
-Điều kiện 4 cho phép hàng rỗng. Ví dụ row_ptr = [0, 2, 2, 4] nghĩa là hàng 1 không có phần tử khác 0.
+Condition 4 allows empty rows. For example, `row_ptr = [0, 2, 2, 4]` means row 1 has no non-zero elements.
 
-Các bất biến này giúp phát hiện lỗi lệch mảng, sai con trỏ và truy cập ngoài miền.
+These invariants help catch array mismatch errors, bad pointers, and out-of-bounds accesses.
 
-## 10. Vì sao CSR hiệu quả cho thao tác theo hàng?
+## 10. Why Is CSR Efficient for Row Operations?
 
-CSR lưu toàn bộ phần tử của một hàng thành một đoạn liên tiếp. Vì vậy:
-- Duyệt các phần tử khác 0 của một hàng chỉ cần đọc đoạn tương ứng.
-- Tính tổng hàng hoặc nhân hàng với vector có thể thực hiện tuần tự.
-- Tính A × x không cần kiểm tra các ô bằng 0.
+CSR stores all elements of a row as one contiguous slice. Therefore:
+- Traversing the non-zero elements of a row only reads the corresponding slice.
+- Computing row sums or row-vector products can execute sequentially.
+- Computing A × x skips all zero entries.
 
-Với vector x có n phần tử, kết quả y có m phần tử:
+For a vector x of n elements, the result y has m elements:
 
 \[
 y_i=\sum_{k=row\_ptr[i]}^{row\_ptr[i+1]-1}
 values[k]\cdot x[col\_idx[k]].
 \]
 
-Toàn bộ phép nhân ma trận-vector duyệt mỗi phần tử khác 0 một lần, nên tốn O(m+z) thời gian nếu tính cả khởi tạo kết quả, hoặc O(z) sau khi mảng kết quả đã sẵn sàng.
+The full matrix-vector multiplication visits each non-zero element once, taking O(m+z) time including output initialization, or O(z) once the output array is ready.
 
 ## 11. CSC: Compressed Sparse Column
 
-**CSC** tương tự CSR nhưng nén theo cột. Nó cũng dùng ba mảng:
+**CSC** is analogous to CSR but compresses by column. It also uses three arrays:
 
-- **values**: các giá trị khác 0, xếp liên tiếp theo từng cột.
-- **row_idx**: chỉ số hàng của mỗi giá trị.
-- **col_ptr**: vị trí bắt đầu của mỗi cột.
+- **values**: non-zero values, laid out contiguously column by column.
+- **row_idx**: row index of each value.
+- **col_ptr**: starting position of each column.
 
-Cột j chiếm đoạn:
+Column j occupies the slice:
 
 \[
 col\_ptr[j]\le k<col\_ptr[j+1].
 \]
 
-Độ dài cột j là col_ptr[j+1] - col_ptr[j]. col_ptr có n+1 phần tử và col_ptr[n] = z.
+The length of column j is `col_ptr[j+1] - col_ptr[j]`. `col_ptr` has n+1 elements and `col_ptr[n] = z`.
 
-CSC là biểu diễn theo cột, vì vậy thao tác duyệt một cột hiệu quả tương tự cách CSR duyệt một hàng.
+CSC is a column-oriented representation, so traversing a column is as efficient as traversing a row in CSR.
 
-## 12. CSC của ví dụ 5 × 6
+## 12. CSC of the 5 × 6 Example
 
-Nhóm các phần tử khác 0 theo cột:
+Grouping non-zero elements by column:
 
 ~~~text
 values  = [3, 4, 5, 7, 2]
@@ -236,9 +236,9 @@ row_idx = [2, 0, 4, 1, 3]
 col_ptr = [0, 1, 2, 3, 4, 4, 5]
 ~~~
 
-Diễn giải:
+Interpretation:
 
-| Cột j | Bắt đầu | Kết thúc (không gồm) | Các hàng | Giá trị |
+| Column j | Start | End (exclusive) | Rows | Values |
 | ---: | ---: | ---: | --- | --- |
 | 0 | 0 | 1 | [2] | [3] |
 | 1 | 1 | 2 | [0] | [4] |
@@ -247,96 +247,96 @@ Diễn giải:
 | 4 | 4 | 4 | [] | [] |
 | 5 | 4 | 5 | [3] | [2] |
 
-Cột 4 không có phần tử khác 0, nên col_ptr[4] == col_ptr[5] == 4. Các hàng trong từng cột thường được sắp xếp tăng dần.
+Column 4 has no non-zero elements, so `col_ptr[4] == col_ptr[5] == 4`. Row indices within each column are typically sorted in ascending order.
 
-## 13. Bất biến của CSC và phép nhân vector
+## 13. Invariants of CSC and Vector Multiplication
 
-CSC có các bất biến đối xứng với CSR:
+CSC has invariants symmetric to CSR:
 
 1. len(values) = len(row_idx) = z.
 2. len(col_ptr) = n + 1.
 3. col_ptr[0] = 0.
-4. col_ptr không giảm.
+4. col_ptr is non-decreasing.
 5. col_ptr[n] = z.
-6. Mọi row_idx[k] nằm trong [0,m).
-7. Chỉ số hàng trong mỗi cột thường tăng dần.
-8. Không có tọa độ trùng hoặc explicit zero trong dạng canonical.
+6. Every row_idx[k] lies in [0,m).
+7. Row indices within each column are typically ascending.
+8. No duplicate coordinates or explicit zeros in canonical form.
 
-Với vector x có m phần tử, phép nhân y = xᵀA tạo vector kết quả có n phần tử:
+For a vector x of m elements, the multiplication y = xᵀA produces a result vector of n elements:
 
 \[
 y_j=\sum_{k=col\_ptr[j]}^{col\_ptr[j+1]-1}
 values[k]\cdot x[row\_idx[k]].
 \]
 
-Mỗi phần tử khác 0 được duyệt một lần, nên chi phí O(n+z), hoặc O(z) nếu output đã được khởi tạo.
+Each non-zero element is visited once, costing O(n+z), or O(z) if the output is already initialized.
 
-## 14. So sánh COO, CSR và CSC
+## 14. Comparing COO, CSR, and CSC
 
-| Tiêu chí | COO/triplet | CSR | CSC |
+| Criterion | COO/Triplet | CSR | CSC |
 | --- | --- | --- | --- |
-| Nhóm theo | Không bắt buộc; thường lưu từng tọa độ | Hàng | Cột |
-| Mảng chỉ số | rows, cols | col_idx, row_ptr | row_idx, col_ptr |
-| Số mảng chính | 3 | 3 | 3 |
-| Kích thước pointer | Không có | m+1 | n+1 |
-| Duyệt hàng | Cần quét hoặc chỉ mục phụ | Rất thuận tiện | Không thuận tiện bằng |
-| Duyệt cột | Cần quét hoặc chỉ mục phụ | Không thuận tiện bằng | Rất thuận tiện |
-| Xây dựng từ triplet | Trực tiếp | Cần nhóm/sắp xếp theo hàng | Cần nhóm/sắp xếp theo cột |
-| Ứng dụng điển hình | Nhập và xây dữ liệu | Row operations, A×x | Column operations, xᵀA |
+| Grouped by | Optional; typically stores individual coordinates | Row | Column |
+| Index arrays | rows, cols | col_idx, row_ptr | row_idx, col_ptr |
+| Main arrays | 3 | 3 | 3 |
+| Pointer array size | None | m+1 | n+1 |
+| Row traversal | Needs scan or auxiliary index | Very convenient | Less convenient |
+| Column traversal | Needs scan or auxiliary index | Less convenient | Very convenient |
+| Build from triplets | Direct | Needs grouping/sorting by row | Needs grouping/sorting by column |
+| Typical use | Data ingestion and construction | Row operations, A×x | Column operations, xᵀA |
 
-CSR và CSC lưu cùng số giá trị z và cùng số chỉ số phụ cho mỗi phần tử. Khác biệt chủ yếu là chiều nén và kích thước mảng pointer: CSR có m+1 phần tử, CSC có n+1 phần tử.
+CSR and CSC store the same number of values z and the same number of per-element auxiliary indices. The main difference is compression axis and pointer array size: CSR has m+1 elements, CSC has n+1 elements.
 
-## 15. Chuyển COO sang CSR
+## 15. Converting COO to CSR
 
-Để chuyển triplet sang CSR canonical:
+To convert triplets to canonical CSR:
 
-1. Kiểm tra tọa độ nằm trong miền ma trận.
-2. Gộp các bản ghi trùng tọa độ bằng cách cộng giá trị.
-3. Loại tọa độ có tổng bằng 0 nếu dùng canonical format.
-4. Sắp xếp theo (row, col).
-5. Đếm số phần tử khác 0 của mỗi hàng vào row_ptr[row+1].
-6. Tính prefix sum để tạo vị trí bắt đầu của từng hàng.
-7. Ghi col_idx và values theo thứ tự đã sắp xếp.
+1. Validate that coordinates lie within matrix bounds.
+2. Merge duplicate coordinates by summing values.
+3. Drop coordinates whose sum is 0 if using canonical format.
+4. Sort by (row, col).
+5. Count non-zero elements in each row into `row_ptr[row+1]`.
+6. Compute a prefix sum to produce the starting position of each row.
+7. Write `col_idx` and `values` in the sorted order.
 
-Sau bước prefix sum, row_ptr[i] là tổng số phần tử thuộc các hàng trước i. Vì triplet đã được sắp theo row rồi col, các chỉ số cột trong mỗi hàng cũng có thứ tự tăng dần.
+After the prefix sum step, `row_ptr[i]` is the total number of elements in rows before i. Because triplets were sorted by row then col, column indices within each row are also in ascending order.
 
-## 16. Chuyển CSR sang CSC
+## 16. Converting CSR to CSC
 
-Có thể tạo CSC trực tiếp từ COO, hoặc chuyển từ CSR bằng counting theo cột:
+CSC can be built directly from COO, or converted from CSR by counting per column:
 
-1. Tạo col_ptr có n+1 phần tử, ban đầu bằng 0.
-2. Với mỗi col_idx[k], tăng bộ đếm ở col_ptr[col_idx[k]+1].
-3. Tính prefix sum của col_ptr.
-4. Tạo mảng row_idx và values_csc có z phần tử.
-5. Duyệt từng hàng CSR. Với mỗi phần tử ở cột c, lấy vị trí ghi kế tiếp của cột từ con trỏ tạm.
-6. Ghi hàng r vào row_idx, giá trị vào values_csc, rồi tăng con trỏ tạm.
+1. Create `col_ptr` of n+1 elements, initially 0.
+2. For each `col_idx[k]`, increment the counter at `col_ptr[col_idx[k]+1]`.
+3. Compute the prefix sum of `col_ptr`.
+4. Create `row_idx` and `values_csc` arrays of size z.
+5. Iterate through CSR rows in order. For each element at column c, take the next write position for column c from a temporary cursor array.
+6. Write row r to `row_idx`, value to `values_csc`, and increment the temporary cursor.
 
-Nếu duyệt hàng theo thứ tự tăng dần, các row_idx trong từng cột CSC sẽ được ghi theo thứ tự tăng dần. Chuyển đổi này tốn O(m+n+z) thời gian và O(m+n+z) bộ nhớ cho các mảng đầu ra/con trỏ tạm.
+If rows are traversed in ascending order, `row_idx` values within each CSC column are written in ascending order. This conversion takes O(m+n+z) time and O(m+n+z) space for the output arrays and temporary cursors.
 
-## 17. Độ phức tạp của các thao tác thường gặp
+## 17. Complexity of Common Operations
 
-Gọi z là số phần tử khác 0:
+Let z be the number of non-zero elements:
 
-| Thao tác | COO | CSR | CSC |
+| Operation | COO | CSR | CSC |
 | --- | --- | --- | --- |
-| Thêm triplet ở cuối | O(1) khấu hao | Không thuận tiện; có thể phải dịch/đóng gói lại | Không thuận tiện; có thể phải dịch/đóng gói lại |
-| Duyệt mọi phần tử khác 0 | O(z) | O(m+z) | O(n+z) |
-| Duyệt một hàng | O(z) nếu quét | O(1 + số phần tử hàng) để định vị và duyệt | Thường cần quét |
-| Duyệt một cột | O(z) nếu quét | Thường cần quét | O(1 + số phần tử cột) để định vị và duyệt |
-| Nhân A×x | O(z+m) sau khi cộng theo hàng | O(z+m) | Có thể O(z+m) nhưng truy cập theo cột; cách tích lũy khác |
-| Nhân xᵀA | O(z+n) sau khi cộng theo cột | Có thể O(z+n) nhưng truy cập theo hàng | O(z+n) |
-| Chuyển sang định dạng khác | Cần nhóm/sắp xếp | O(m+n+z) sang CSC | O(m+n+z) sang CSR |
+| Append triplet at end | O(1) amortized | Inconvenient; may require shifting/repacking | Inconvenient; may require shifting/repacking |
+| Traverse all non-zeros | O(z) | O(m+z) | O(n+z) |
+| Traverse one row | O(z) by scanning | O(1 + row non-zeros) to locate and traverse | Typically requires scanning |
+| Traverse one column | O(z) by scanning | Typically requires scanning | O(1 + column non-zeros) to locate and traverse |
+| Multiply A×x | O(z+m) after accumulating by row | O(z+m) | Possible in O(z+m) with column access; different accumulation pattern |
+| Multiply xᵀA | O(z+n) after accumulating by column | Possible in O(z+n) with row access | O(z+n) |
+| Convert to another format | Needs grouping/sorting | O(m+n+z) to CSC | O(m+n+z) to CSR |
 
-Các cận duyệt một hàng/cột giả định đã biết chỉ số và pointer hợp lệ. Tìm tọa độ tùy ý trong CSR/CSC không tự động là O(1); nếu chỉ số trong đoạn được sắp xếp, có thể binary search trong O(log d), với d là số phần tử khác 0 của hàng/cột đó.
+The single-row/column traversal bounds assume valid indices and pointers are given. Looking up an arbitrary coordinate in CSR/CSC is not automatically O(1); if indices within a slice are sorted, binary search takes O(log d), where d is the number of non-zeros in that row/column.
 
-## 18. Chi phí bộ nhớ và điểm hòa vốn
+## 18. Memory Cost and Break-Even Point
 
-Giả sử:
-- Mỗi giá trị dùng b_v byte.
-- Mỗi chỉ số dùng b_i byte.
-- z là số phần tử khác 0.
+Assume:
+- Each value uses b_v bytes.
+- Each index uses b_i bytes.
+- z is the number of non-zero elements.
 
-Bộ nhớ dữ liệu gần đúng:
+Approximate data memory:
 
 \[
 M_{\text{COO}}=z(b_v+2b_i).
@@ -350,38 +350,38 @@ M_{\text{CSR}}=z(b_v+b_i)+(m+1)b_i.
 M_{\text{CSC}}=z(b_v+b_i)+(n+1)b_i.
 \]
 
-Dense cần:
+Dense requires:
 
 \[
 M_{\text{dense}}=mn b_v.
 \]
 
-Ví dụ giá trị 8 byte và chỉ số 4 byte:
-- COO dùng khoảng 16z byte.
-- CSR dùng khoảng 12z + 4(m+1) byte.
-- CSC dùng khoảng 12z + 4(n+1) byte.
-- Dense dùng 8mn byte.
+For example, with 8-byte values and 4-byte indices:
+- COO uses about 16z bytes.
+- CSR uses about 12z + 4(m+1) bytes.
+- CSC uses about 12z + 4(n+1) bytes.
+- Dense uses 8mn bytes.
 
-Đây là ước lượng phần payload; chưa tính object overhead, alignment, allocator hoặc metadata của thư viện. Nếu dùng index 64-bit, b_i tăng từ 4 lên 8 byte. Với ma trận rất nhỏ hoặc gần dense, sparse có thể không tiết kiệm hơn.
+These are payload estimates; they exclude object overhead, alignment, allocator, or library metadata. With 64-bit indices, b_i doubles from 4 to 8 bytes. For very small or nearly dense matrices, sparse formats may not save memory.
 
-## 19. Cài đặt Python: chuẩn hóa COO, tạo CSR/CSC và nhân vector
+## 19. Python Implementation: Normalizing COO, Building CSR/CSC, and Matrix-Vector Multiplication
 
-Ví dụ dưới đây dùng tuple (rows, cols, values) cho COO và tuple (values, indices, pointer) cho CSR/CSC. Hàm chuẩn hóa gộp duplicate coordinates bằng phép cộng và bỏ các tổng bằng 0.
+The example below uses tuple (rows, cols, values) for COO and tuple (values, indices, pointer) for CSR/CSC. The normalization function merges duplicate coordinates by addition and drops zero sums.
 
 ~~~python
 def coo_to_csr(n_rows, n_cols, triplets):
     if n_rows < 0 or n_cols < 0:
-        raise ValueError("Kích thước ma trận không hợp lệ")
+        raise ValueError("Invalid matrix dimensions")
 
     accumulated = {}
     for row, col, value in triplets:
         if type(row) is not int or type(col) is not int:
-            raise TypeError("Chỉ số hàng/cột phải là số nguyên")
+            raise TypeError("Row/column indices must be integers")
         if not 0 <= row < n_rows or not 0 <= col < n_cols:
-            raise IndexError("Tọa độ nằm ngoài ma trận")
+            raise IndexError("Coordinates out of matrix bounds")
         accumulated[(row, col)] = accumulated.get((row, col), 0) + value
 
-    # Canonical: mỗi tọa độ một lần, không lưu explicit zero.
+    # Canonical: each coordinate once, no explicit zeros stored.
     entries = [
         (row, col, value)
         for (row, col), value in accumulated.items()
@@ -406,9 +406,9 @@ def coo_to_csr(n_rows, n_cols, triplets):
 
 def csr_matvec(n_rows, n_cols, values, col_idx, row_ptr, vector):
     if len(vector) != n_cols:
-        raise ValueError("Vector phải có n_cols phần tử")
+        raise ValueError("Vector must have n_cols elements")
     if len(values) != len(col_idx) or len(row_ptr) != n_rows + 1:
-        raise ValueError("Các mảng CSR không nhất quán")
+        raise ValueError("Inconsistent CSR arrays")
 
     result = [0] * n_rows
     for row in range(n_rows):
@@ -422,12 +422,12 @@ def csr_matvec(n_rows, n_cols, values, col_idx, row_ptr, vector):
 def csr_to_csc(n_rows, n_cols, values, col_idx, row_ptr):
     z = len(values)
     if len(col_idx) != z or len(row_ptr) != n_rows + 1:
-        raise ValueError("Các mảng CSR không nhất quán")
+        raise ValueError("Inconsistent CSR arrays")
 
     col_ptr = [0] * (n_cols + 1)
     for col in col_idx:
         if not 0 <= col < n_cols:
-            raise IndexError("col_idx nằm ngoài miền")
+            raise IndexError("col_idx out of bounds")
         col_ptr[col + 1] += 1
 
     for col in range(n_cols):
@@ -454,7 +454,7 @@ triplets = [
     (2, 0, 3),
     (3, 5, 2),
     (4, 2, 5),
-    (0, 1, 0),  # Explicit zero bị bỏ.
+    (0, 1, 0),  # Explicit zero dropped.
 ]
 
 values, col_idx, row_ptr = coo_to_csr(5, 6, triplets)
@@ -477,49 +477,48 @@ assert row_idx == [2, 0, 4, 1, 3]
 assert col_ptr == [0, 1, 2, 3, 4, 4, 5]
 ~~~
 
-Trong hàm chuyển CSR sang CSC, duyệt hàng tăng dần nên chỉ số hàng trong mỗi cột cũng tăng dần. Nếu đầu vào CSR chưa canonical, cần chuẩn hóa hoặc sắp xếp trước khi dựa vào invariant thứ tự này.
+In `csr_to_csc`, iterating rows in ascending order also keeps row indices within each column in ascending order. If the input CSR is not canonical, normalize or sort it before relying on this ordering invariant.
 
-## 20. Lỗi thường gặp, lựa chọn định dạng và câu hỏi tự kiểm tra
+## 20. Common Mistakes, Format Selection, and Self-Check Questions
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| Nhầm số hàng m với số cột n | Cấp phát pointer sai kích thước | CSR có m+1 pointer; CSC có n+1 |
-| Quên pointer cuối bằng z | Đọc thiếu hoặc vượt mảng | Kiểm tra row_ptr[m] == z, col_ptr[n] == z |
-| Cho rằng pointer luôn tăng nghiêm ngặt | Không xử lý được hàng/cột rỗng | Pointer chỉ cần không giảm |
-| Không gộp tọa độ trùng | Một ô có nhiều bản ghi, phép toán dễ đếm sai | Cộng duplicate theo quy ước |
-| Giữ explicit zero ngoài ý muốn | Tăng z và chi phí không cần thiết | Loại zero sau khi gộp nếu semantics cho phép |
-| Dùng CSR cho thao tác cột dày đặc | Phải quét nhiều hàng | Chọn CSC hoặc thêm chỉ mục cột |
-| Dùng CSC cho thao tác hàng dày đặc | Truy cập hàng kém thuận tiện | Chọn CSR |
-| Nghĩ thêm phần tử vào CSR luôn O(1) | Có thể phải dịch và xây lại mảng | Dùng COO để nhập rồi chuyển |
-| Bỏ qua kiểu chỉ số | Tràn index khi ma trận lớn | Chọn 32-bit/64-bit theo z, m, n |
-| Nghĩ sparse luôn nhỏ hơn dense | Metadata có thể vượt phần tiết kiệm | Tính bộ nhớ thực tế và mật độ |
+| Confusing row count m with column count n | Allocating wrong pointer array size | CSR has m+1 pointers; CSC has n+1 |
+| Forgetting last pointer equals z | Missing reads or out-of-bounds access | Verify row_ptr[m] == z, col_ptr[n] == z |
+| Assuming pointers always strictly increase | Fails on empty rows/columns | Pointers only need to be non-decreasing |
+| Not merging duplicate coordinates | One cell has multiple records, operations miscount | Sum duplicates by convention |
+| Keeping unintended explicit zeros | Increases z and unnecessary cost | Drop zeros after merging if semantics allow |
+| Using CSR for heavy column operations | Must scan many rows | Choose CSC or add a column index |
+| Using CSC for heavy row operations | Inconvenient row access | Choose CSR |
+| Thinking insertion into CSR is always O(1) | May require shifting and rebuilding arrays | Use COO for ingestion then convert |
+| Ignoring index type | Index overflow on large matrices | Choose 32-bit/64-bit based on z, m, n |
+| Thinking sparse is always smaller than dense | Metadata may exceed savings | Compute actual memory and density |
 
-**Quy trình chọn:**
-1. Đếm m, n và z; tính mật độ z/(m*n) nếu tích m×n không tràn.
-2. Xác định thao tác chính: nhập dữ liệu, duyệt hàng, duyệt cột, nhân vector hay cập nhật.
-3. Dùng COO khi dữ liệu đến dưới dạng tọa độ hoặc còn đang xây dựng.
-4. Chuyển sang CSR nếu phần lớn phép toán duyệt hàng hoặc tính A×x.
-5. Chuyển sang CSC nếu phần lớn phép toán duyệt cột hoặc tính xᵀA.
-6. Chọn độ rộng chỉ số đủ biểu diễn chỉ số hàng, cột và tổng z.
-7. Chuẩn hóa duplicate và explicit zero theo semantics của bài toán.
-8. Đo bộ nhớ và thời gian trên workload thật; nếu ma trận dày, cân nhắc dense.
+**Selection process:**
+1. Count m, n, and z; compute density z/(m*n) if m×n does not overflow.
+2. Identify primary operations: ingestion, row traversal, column traversal, vector multiplication, or updates.
+3. Use COO when data arrives as coordinates or is still under construction.
+4. Convert to CSR if most operations traverse rows or compute A×x.
+5. Convert to CSC if most operations traverse columns or compute xᵀA.
+6. Choose index bit widths large enough to represent row indices, column indices, and total z.
+7. Normalize duplicates and explicit zeros according to problem semantics.
+8. Measure memory and time on real workloads; if the matrix is dense, consider a dense format.
 
-**Câu hỏi tự kiểm tra:**
-1. Khi nào ma trận được gọi là thưa?
-2. COO lưu thông tin của một phần tử khác 0 bằng những trường nào?
-3. CSR dùng ba mảng nào và một hàng được xác định ra sao?
-4. Vì sao row_ptr có m+1 phần tử?
-5. CSC khác CSR ở chiều nén và mảng pointer như thế nào?
-6. Vì sao pointer có thể chứa hai giá trị liên tiếp bằng nhau?
-7. Tại sao CSR thuận tiện cho A×x?
-8. Tại sao CSC thuận tiện cho xᵀA?
-9. Chuyển COO sang CSR cần những bước nào?
-10. Chuyển CSR sang CSC có thể thực hiện trong O(m+n+z) như thế nào?
-11. Vì sao cần gộp duplicate coordinates?
-12. Khi nào explicit zero có thể được loại bỏ?
-13. Bộ nhớ COO, CSR, CSC phụ thuộc m, n, z và độ rộng chỉ số ra sao?
-14. Vì sao sparse representation có thể tốn hơn dense với ma trận ít thưa?
-15. Nếu workload vừa duyệt hàng vừa duyệt cột nhiều, nên cân nhắc lựa chọn nào?
+**Self-check questions:**
+1. When is a matrix called sparse?
+2. Which fields does COO store for a non-zero element?
+3. Which three arrays does CSR use and how is a row identified?
+4. Why does `row_ptr` have m+1 elements?
+5. How does CSC differ from CSR in compression direction and pointer array?
+6. Why can a pointer array contain two consecutive equal values?
+7. Why is CSR convenient for A×x?
+8. Why is CSC convenient for xᵀA?
+9. What steps are needed to convert COO to CSR?
+10. How can CSR be converted to CSC in O(m+n+z)?
+11. Why must duplicate coordinates be merged?
+12. When can explicit zeros be removed?
+13. How does memory for COO, CSR, and CSC depend on m, n, z, and index width?
+14. Why can a sparse representation be larger than dense for a lightly sparse matrix?
+15. If a workload performs heavy row and column traversals equally, what options should be considered?
 
-**Ghi nhớ:** COO lưu trực tiếp (row, col, value) và thuận tiện để xây dựng; CSR nhóm phần tử theo hàng với row_ptr, col_idx, values; CSC nhóm theo cột với col_ptr, row_idx, values. CSR phù hợp cho row traversal và A×x, CSC phù hợp cho column traversal và xᵀA. Cả hai dùng O(z+m) hoặc O(z+n) bộ nhớ chỉ số/giá trị, trong khi COO dùng O(z) bộ ba. Hãy kiểm tra pointer, miền chỉ số, duplicate coordinates và explicit zeros trước khi tính toán, đồng thời so sánh chi phí thực tế với dense matrix.
-
+**Key takeaways:** COO stores (row, col, value) directly and is convenient for building; CSR groups elements by row with `row_ptr`, `col_idx`, `values`; CSC groups by column with `col_ptr`, `row_idx`, `values`. CSR suits row traversal and A×x, while CSC suits column traversal and xᵀA. Both use O(z+m) or O(z+n) index/value memory, whereas COO uses O(z) triplets. Validate pointers, index bounds, duplicate coordinates, and explicit zeros before computation, and compare actual cost against a dense matrix.

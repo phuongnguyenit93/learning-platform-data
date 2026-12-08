@@ -1,53 +1,53 @@
-# Administrator actor — Chủ thể quản trị trong mô hình bảo mật nghiệp vụ
+# Administrator actor — Administrative subjects in business logic security
 
-## 1. Quyền quản trị phải có phạm vi và ý nghĩa
+## 1. Administrative privileges must have scope and meaning
 
-Trong chương **Actor Model** của module **Business Logic Security** (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`), **administrator actor** là chủ thể được giao một số năng lực quản trị: quản lý thành viên, cấp quyền, cấu hình chính sách, hỗ trợ khách hàng hoặc xử lý ngoại lệ.
+In the **Actor Model** chapter of the **Business Logic Security** module (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`), an **administrator actor** is a subject assigned administrative capabilities: managing members, granting permissions, configuring policies, supporting customers, or handling exceptions.
 
-“Administrator” không nên được hiểu là một danh tính đứng ngoài mọi quy tắc nghiệp vụ.
+"Administrator" should not be understood as an identity standing outside all business rules.
 
-Một nhân viên có thể cần quyền khóa tài khoản, nhưng không cần quyền sửa giá đơn đã duyệt. Người quản trị tenant có thể quản lý thành viên của tổ chức mình, nhưng không được xem đơn của tenant khác. Nhân viên hỗ trợ có thể cần xem tiến trình thanh toán, nhưng không được tự tạo bằng chứng thanh toán thành công.
+A staff member may need permission to lock accounts, yet not need permission to edit prices on approved orders. A tenant administrator may manage members of their own organization, yet must not view orders of another tenant. A support agent may need to view payment progress, yet must not self-create evidence of successful payment.
 
-Các thao tác quản trị thường có tác động lớn vì chúng có thể thay đổi:
+Administrative operations often have high impact because they can change:
 
-- Ai được phép hành động.
-- Chính sách nào được áp dụng.
-- Dữ liệu nào được coi là đúng.
-- Trạng thái nào được dùng để tạo tác động tiếp theo.
-- Bằng chứng nào còn tồn tại để điều tra.
+- Who is permitted to act.
+- Which policy is applied.
+- Which data is considered correct.
+- Which state is used to generate downstream effects.
+- Which evidence survives for investigation.
 
-Vì vậy, mô hình hóa quản trị viên là một phần trực tiếp của bảo vệ business invariants. Nếu API thông thường giữ đúng quy tắc nhưng API quản trị cho phép gán tùy ý `status`, `approvedBy` hoặc `price`, bảo đảm của toàn hệ thống vẫn bị phá vỡ.
+Therefore, modeling administrators is a direct part of protecting business invariants. If regular APIs uphold the rules while administrative APIs allow arbitrarily setting `status`, `approvedBy`, or `price`, the entire system's guarantees still break.
 
-Mục tiêu của bài là xác định administrator có thể làm gì, trên đối tượng nào, dưới điều kiện nào và bằng chứng nào giải thích quyết định đó.
+The goal of this lesson is to determine what an administrator can do, on which objects, under what conditions, and what evidence explains that decision.
 
-## 2. Nhận diện các loại quản trị theo trách nhiệm thực tế
+## 2. Identifying administrator types by actual responsibilities
 
-Không nên gom mọi công việc vào một vai trò `ADMIN` duy nhất. Có thể bắt đầu bằng việc phân loại trách nhiệm như sau:
+All work should not be lumped into a single `ADMIN` role. One can start by classifying responsibilities as follows:
 
-| Loại chủ thể minh họa | Năng lực có thể cần | Ranh giới cần giữ |
+| Illustrative subject type | Capabilities that may be needed | Boundaries to preserve |
 | --- | --- | --- |
-| Quản trị tenant | Quản lý thành viên, nhóm và cấu hình trong tổ chức | Không tự có quyền trên tenant khác hoặc mọi nghiệp vụ tài chính |
-| Quản trị nền tảng | Quản lý vòng đời tenant, cấu hình nền tảng | Quyền điều khiển nền tảng không mặc nhiên là quyền thao tác mọi đơn hàng |
-| Nhân viên hỗ trợ | Tra cứu sự cố, hỗ trợ một trường hợp cụ thể | Quyền xem khác quyền sửa; cần scope hỗ trợ |
-| Người duyệt ngoại lệ | Duyệt hoàn tiền hoặc điều chỉnh theo hạn mức | Không tự duyệt yêu cầu mình tạo; duyệt đúng nội dung |
-| Nhân sự vận hành | Chạy tác vụ phục hồi hoặc sửa lỗi dữ liệu được kiểm soát | Không sửa trực tiếp để bỏ qua invariant hoặc mất dấu vết |
-| Chủ thể dịch vụ quản trị | Thực hiện command đã được hệ thống chấp nhận | Dùng danh tính dịch vụ riêng, không giả thành người dùng chung |
+| Tenant administrator | Manage members, groups, and configurations within the organization | Does not automatically have permissions across other tenants or all financial operations |
+| Platform administrator | Manage tenant lifecycle, platform configurations | Platform control permissions do not implicitly grant operating on every order |
+| Support staff | Look up incidents, support a specific case | Read permissions differ from write permissions; requires support scope |
+| Exception approver | Approve refunds or adjustments within limits | Cannot self-approve own requests; approves exact content |
+| Operations personnel | Run controlled recovery tasks or data fixes | Cannot edit directly to bypass invariants or erase trails |
+| Administrative service subject | Execute commands already accepted by the system | Uses dedicated service identity, does not impersonate general users |
 
-Đây là các vai trò nghiệp vụ minh họa, không phải một hệ phân cấp bắt buộc. Trong một tổ chức, cùng người có thể được giao nhiều trách nhiệm, nhưng hệ thống vẫn cần kiểm tra các điều kiện tách vai trò của từng thao tác.
+These are illustrative business roles, not a mandatory hierarchy. Within an organization, the same person may be assigned multiple responsibilities, yet the system must still enforce role-separation conditions for each operation.
 
-Đặc biệt, **actor model trong bài là mô hình các chủ thể và năng lực bảo mật**, không phải mô hình lập trình đồng thời dùng actor và mailbox.
+Specifically, the **actor model in this lesson is a model of security subjects and capabilities**, not the concurrency programming model using actors and mailboxes.
 
-### 2.1. Chức danh không quyết định quyền
+### 2.1. Job titles do not determine permissions
 
-Các nhãn “trưởng nhóm”, “super admin” hoặc “nhân viên vận hành” chỉ hữu ích khi được ánh xạ tới các năng lực cụ thể.
+Labels such as "team lead," "super admin," or "operations staff" are useful only when mapped to concrete capabilities.
 
-Thay vì:
+Instead of:
 
 ```text
-isAdmin(actor) → cho phép mọi thao tác
+isAdmin(actor) -> allow all operations
 ```
 
-hãy mô tả:
+describe:
 
 ```text
 can(
@@ -60,130 +60,130 @@ can(
 )
 ```
 
-Ví dụ, khả năng `member.invite` không hàm ý `refund.approve`; khả năng `refund.request` không hàm ý `refund.execute`.
+For example, the `member.invite` capability does not imply `refund.approve`; the `refund.request` capability does not imply `refund.execute`.
 
-### 2.2. Quyền kỹ thuật và quyền nghiệp vụ là hai phạm vi khác nhau
+### 2.2. Technical privileges and business authority are two distinct scopes
 
-Một tài khoản cơ sở dữ liệu có thể chạy `UPDATE` không có nghĩa nhân sự sử dụng nó được phép đổi trạng thái nghiệp vụ theo mọi cách.
+A database account able to run `UPDATE` does not mean personnel using it are permitted to alter business state in arbitrary ways.
 
-Tương tự, một tài khoản quản lý hạ tầng không tự có thẩm quyền phê duyệt một giao dịch thay khách hàng.
+Similarly, an infrastructure management account does not automatically have authority to approve a transaction on behalf of a customer.
 
-Khi có đường ghi kỹ thuật vượt qua ứng dụng, cần đưa nó vào mô hình đe dọa và kiểm soát vận hành. Nếu không, các ràng buộc trong domain chỉ bảo vệ một phần đường đi.
+When technical write paths exist that bypass the application, they must be brought into the threat model and operational controls. Otherwise, constraints in the domain only protect part of the paths.
 
-## 3. Administrator có thể ảnh hưởng đến những tài sản nào?
+## 3. Which assets can an administrator affect?
 
-| Tài sản | Thao tác quản trị hợp lệ có thể có | Cách lạm dụng logic tương ứng |
+| Asset | Valid administrative operations that may exist | Corresponding logic abuse methods |
 | --- | --- | --- |
-| Danh tính và thành viên | Mời người dùng, khóa phiên, thay nhóm | Thêm tài khoản kiểm soát được vào nhóm có quyền cao |
-| Phân quyền | Cấp hoặc thu hồi một permission trong phạm vi | Tự cấp quyền rồi dùng nó để tự phê duyệt |
-| Chính sách giá và giảm giá | Cấu hình chương trình theo quy trình | Tạo mức giá ngoại lệ cho đối tượng không đủ điều kiện |
-| Phê duyệt | Duyệt yêu cầu cụ thể | Sửa số tiền hoặc người nhận sau duyệt |
-| Hoàn tiền | Yêu cầu hoặc duyệt phần được hoàn | Bỏ qua hạn mức hoặc hoàn nhiều lần |
-| Trạng thái đối tượng | Khóa, hủy hoặc phục hồi theo command | Gán trạng thái cuối để bỏ các bước bắt buộc |
-| Dữ liệu phục hồi | Chạy một sửa chữa có kế hoạch | Xóa hoặc sửa bằng chứng làm che mất tác động |
-| Log và lịch sử quyết định | Tra cứu điều tra | Xóa dấu vết hoặc ghi một actor giả |
-| Tích hợp | Quản lý cấu hình kết nối | Đổi tài khoản đích hoặc ánh xạ sai tenant |
+| Identity and membership | Invite users, lock sessions, change groups | Add a controlled account to a high-privilege group |
+| Authorization | Grant or revoke a permission within scope | Self-grant a permission and use it for self-approval |
+| Pricing and discount policies | Configure campaigns per workflow | Create exception pricing for ineligible objects |
+| Approvals | Approve specific requests | Edit amount or recipient after approval |
+| Refunds | Request or approve refundable portions | Bypass limits or refund multiple times |
+| Object state | Lock, cancel, or recover via command | Force a terminal state to skip mandatory steps |
+| Recovery data | Run a planned remediation | Delete or alter evidence to hide effects |
+| Logs and decision history | Investigative lookups | Delete trails or record a fake actor |
+| Integrations | Manage connection configurations | Change destination account or map wrong tenant |
 
-Mỗi khả năng cần được phân tích bằng một câu hỏi:
+Each capability should be analyzed with one question:
 
-> Nếu người có năng lực này hành động sai, bị chiếm tài khoản hoặc dùng nhầm đối tượng, invariant nào có thể bị phá?
+> If someone holding this capability acts mistakenly, has their account compromised, or targets the wrong object, which invariant can be broken?
 
-Cách đặt câu hỏi này giúp đánh giá quyền theo tác động thực tế, thay vì chỉ theo số endpoint được truy cập.
+Asking this way evaluates privileges by actual impact rather than merely by the number of accessible endpoints.
 
-## 4. Bốn ranh giới phải tách rõ
+## 4. Four boundaries that must be kept separate
 
-### 4.1. Xác thực danh tính
+### 4.1. Identity authentication
 
-Hệ thống cần biết principal nào đang gọi. Danh tính phải đến từ cơ chế xác thực tin cậy, không phải một trường `adminId` hoặc header tùy ý do client tự khai.
+The system must know which principal is calling. Identity must come from a trusted authentication mechanism, not an `adminId` field or arbitrary header self-declared by the client.
 
-Xác thực mạnh hơn có thể là điều kiện bổ sung cho một thao tác nhạy cảm, nhưng không tự mở rộng quyền trên đối tượng.
+Stronger authentication can be an additional condition for a sensitive operation, yet does not automatically widen object permissions.
 
-### 4.2. Quyền thực hiện hành động
+### 4.2. Permission to perform the action
 
-Hệ thống kiểm tra actor có năng lực tương ứng hay không, ví dụ `refund.approve`, trong phạm vi tenant, tài nguyên và thời gian được cấp.
+The system checks whether the actor holds the corresponding capability, such as `refund.approve`, within the granted tenant, resource, and time scope.
 
-Một phiên đã xác thực tốt nhưng không có permission phù hợp vẫn phải bị từ chối.
+A well-authenticated session lacking the appropriate permission must still be rejected.
 
-### 4.3. Điều kiện nghiệp vụ
+### 4.3. Business conditions
 
-Ngay cả khi actor có permission, command vẫn phải giữ đúng quy tắc:
+Even when the actor has the permission, the command must still uphold rules:
 
 ```text
-Không tự duyệt.
-Không duyệt nội dung đã thay đổi.
-Không hoàn vượt mức còn được phép.
-Không dùng lại quyết định hết hiệu lực.
-Không tạo tác động trùng.
+No self-approval.
+Do not approve changed content.
+Do not refund beyond remaining allowed limit.
+Do not reuse expired decisions.
+Do not create duplicate effects.
 ```
 
-Một câu `if (isAdmin) return true` ở đầu policy dễ làm biến mất toàn bộ lớp này.
+A line `if (isAdmin) return true` at the top of a policy easily makes this entire layer disappear.
 
-### 4.4. Khả năng tác động lên hạ tầng và dữ liệu
+### 4.4. Ability to impact infrastructure and data
 
-Công cụ hỗ trợ, script sửa dữ liệu, job nền và tài khoản database đều có thể tạo kết quả tương tự API quản trị.
+Support tools, data-fix scripts, background jobs, and database accounts can all produce outcomes equivalent to administrative APIs.
 
-Mọi đường tác động cần được biết đến. Đường sửa chữa đặc biệt có thể cần một kế hoạch và cơ chế kiểm tra riêng, nhưng không được mặc nhiên bỏ qua tính đúng của dữ liệu chỉ vì người chạy có quyền kỹ thuật.
+Every impact path must be known. Special remediation paths may require a separate plan and verification mechanism, yet must not implicitly ignore data correctness merely because the runner holds technical privileges.
 
-## 5. Ví dụ xuyên suốt: quản trị viên xử lý hoàn tiền thủ công
+## 5. Running example: administrator handling manual refunds
 
-### 5.1. Chính sách minh họa
+### 5.1. Illustrative policy
 
-Giả sử một hệ thống có luồng hoàn tiền ngoại lệ:
+Suppose a system has an exception refund flow:
 
-1. Người có quyền tạo yêu cầu hoàn cho một đơn cụ thể.
-2. Một người đủ quyền khác xét duyệt đúng số tiền, tiền tệ, đơn và lý do.
-3. Hệ thống kiểm tra hạn mức còn lại và giữ chỗ trước khi thực hiện.
-4. Worker dùng danh tính dịch vụ để gửi lệnh hoàn.
-5. Kết quả được xác nhận hoặc được giữ ở trạng thái chưa xác định để đối soát.
+1. An authorized person creates a refund request for a specific order.
+2. Another sufficiently authorized person reviews and approves the exact amount, currency, order, and reason.
+3. The system checks remaining limits and reserves capacity before executing.
+4. A worker uses a service identity to dispatch the refund instruction.
+5. The outcome is confirmed or kept in an undetermined state for reconciliation.
 
-Các trạng thái có thể được mô hình hóa như sau:
+States can be modeled as follows:
 
 ```mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> APPROVED: Người có quyền khác phê duyệt
-    REQUESTED --> REJECTED: Từ chối
-    APPROVED --> DISPATCH_PENDING: Kiểm tra và giữ chỗ hợp lệ
-    DISPATCH_PENDING --> SUCCEEDED: Có bằng chứng thành công
-    DISPATCH_PENDING --> FAILED: Có bằng chứng thất bại cuối
-    DISPATCH_PENDING --> UNKNOWN: Chưa xác định kết quả
-    UNKNOWN --> SUCCEEDED: Xác minh thành công
-    UNKNOWN --> FAILED: Xác minh thất bại cuối
+    REQUESTED --> APPROVED: Another authorized person approves
+    REQUESTED --> REJECTED: Reject
+    APPROVED --> DISPATCH_PENDING: Valid checks and reservation
+    DISPATCH_PENDING --> SUCCEEDED: Success evidence present
+    DISPATCH_PENDING --> FAILED: Final failure evidence present
+    DISPATCH_PENDING --> UNKNOWN: Outcome undetermined
+    UNKNOWN --> SUCCEEDED: Verification succeeds
+    UNKNOWN --> FAILED: Verified final failure
 ```
 
-Sơ đồ không phải toàn bộ bảo đảm. Mỗi cạnh cần quyền, guard và cơ chế cạnh tranh phù hợp.
+The diagram is not the entire guarantee. Each edge needs appropriate permissions, guards, and concurrency mechanisms.
 
-### 5.2. Bất biến cần giữ
+### 5.2. Invariants to preserve
 
 ```text
 I1 — Scope:
-Mọi quyết định áp dụng cho đúng tenant, đơn và yêu cầu hoàn.
+Every decision applies to the right tenant, order, and refund request.
 
-I2 — Tách người tạo và người duyệt:
-Người chịu trách nhiệm cho yêu cầu không đồng thời tự phê duyệt yêu cầu đó,
-theo mô hình danh tính đáng tin cậy mà hệ thống quản lý.
+I2 — Separate creator and approver:
+The accountable person for the request does not simultaneously self-approve that request,
+under the trusted identity model managed by the system.
 
-I3 — Đúng nội dung:
-Phê duyệt gắn với đúng requestRevision, amount, currency và đối tượng.
+I3 — Exact content:
+Approval binds to the exact requestRevision, amount, currency, and object.
 
-I4 — Không vượt hạn mức:
+I4 — Within limit:
 refundConfirmed + refundReserved <= refundableLimit.
 
-I5 — Không tác động trùng:
-Retry của cùng command không tạo thêm một lần hoàn.
+I5 — No duplicate effects:
+Retries of the same command do not create an additional refund.
 
-I6 — Có bằng chứng:
-SUCCEEDED chỉ được thiết lập từ bằng chứng thích hợp,
-không từ một cờ thành công tùy ý do quản trị viên nhập.
+I6 — Evidenced:
+SUCCEEDED is established only from appropriate evidence,
+not from an arbitrary success flag entered by an administrator.
 ```
 
-I2 cần định nghĩa rõ “cùng người”. Chỉ so sánh hai accountId không phát hiện được một người dùng hai tài khoản nếu nền tảng không có liên kết danh tính đáng tin cậy. Với nhân sự nội bộ, có thể sử dụng định danh nhân sự hoặc chủ thể chịu trách nhiệm do hệ thống quản lý.
+I2 requires defining "same person" clearly. Comparing two `accountId` values alone fails to detect one person using two accounts if the platform lacks trusted identity linking. For internal staff, a system-managed personnel identifier or accountable subject can be used.
 
-Một quy tắc trên các danh tính đã biết cũng không tự ngăn được hai người thông đồng. Đó là giới hạn cần được xử lý thêm bằng kiểm soát quyền, xem xét và dữ liệu điều tra.
+A rule over known identities also does not automatically prevent two people from colluding. That is a limit that must be addressed further via permission controls, reviews, and investigative data.
 
-### 5.3. Tránh API sửa trực tiếp kết quả
+### 5.3. Avoid APIs that directly edit outcomes
 
-Một API như:
+An API like:
 
 ```text
 PATCH /admin/refunds/{id}
@@ -194,9 +194,9 @@ PATCH /admin/refunds/{id}
 }
 ```
 
-trộn lẫn yêu cầu, quyết định và kết quả thực tế.
+mixes request, decision, and actual outcome.
 
-Nên biểu diễn các ý định riêng:
+Express distinct intents instead:
 
 ```text
 POST /admin/tenants/{tenantId}/refund-requests
@@ -204,100 +204,100 @@ POST /admin/tenants/{tenantId}/refund-requests/{id}/approve
 POST /admin/tenants/{tenantId}/refund-requests/{id}/reject
 ```
 
-Máy chủ xác định actor từ phiên, tải đối tượng trong scope, kiểm tra quyền và ghi quyết định. Thành công của lệnh approve không đồng nghĩa tiền đã được hoàn.
+The server determines the actor from the session, loads the object in scope, checks permissions, and records the decision. Success of the `approve` command does not mean money has been refunded.
 
-## 6. Thiết kế quyền quản trị theo năng lực và phạm vi
+## 6. Designing administrative permissions by capability and scope
 
-### 6.1. Mô tả một quyền đủ cụ thể
+### 6.1. Describing a sufficiently specific permission
 
-Một quyền có thể cần các thành phần:
+A permission may require the following components:
 
 ```text
 principal
 action
 tenantScope
 resourceScope
-điều kiện hoặc hạn mức
-thời điểm có hiệu lực và hết hiệu lực
-nguồn cấp quyền hoặc chuỗi ủy quyền
+conditions or limits
+effective and expiration timestamps
+grant source or delegation chain
 ```
 
-Ví dụ:
+Example:
 
 ```text
-Nhân sự A:
+Staff A:
     action = refund.approve
     tenant = T1
-    resourceScope = các đơn thuộc chi nhánh B
-    hạn mức = mức được phép trong tiền tệ xác định
-    hiệu lực = khoảng thời gian được cấp
+    resourceScope = orders belonging to branch B
+    limit = permitted cap in specified currency
+    validity = granted time window
 ```
 
-Một chuỗi permission đúng tên nhưng không có scope có thể tạo quyền rộng ngoài dự kiến.
+A well-named permission string without scope can create unexpectedly broad privileges.
 
-Scope phải được kiểm tra trên dữ liệu có thẩm quyền của đối tượng. Tham số tenant trong URL hoặc một `branchId` do client gửi không tự chứng minh đối tượng thuộc phạm vi đó.
+Scope must be checked against authoritative data of the object. A tenant parameter in the URL or a `branchId` sent by the client does not prove the object belongs to that scope.
 
-### 6.2. Tách quyền yêu cầu, duyệt và thực hiện
+### 6.2. Separating request, approval, and execution permissions
 
-Các hành động liên quan cùng một nghiệp vụ không nhất thiết thuộc cùng người:
+Actions related to the same business flow do not necessarily belong to the same person:
 
-| Năng lực | Ý nghĩa | Không tự kéo theo |
+| Capability | Meaning | Does not automatically entail |
 | --- | --- | --- |
-| `refund.request` | Tạo đề nghị hoàn | Duyệt hoặc thực hiện đề nghị |
-| `refund.approve` | Chấp thuận nội dung đủ điều kiện | Thay nội dung sau duyệt hoặc báo thành công thay hệ thống ngoài |
-| `refund.dispatch` | Gửi command đã đủ điều kiện | Tự chọn số tiền mới |
-| `refund.reconcile` | Xác minh và áp dụng kết quả theo bằng chứng | Chỉnh số dư tùy ý để bỏ chênh lệch |
-| `role.assign` | Cấp một tập quyền được phép ủy quyền | Cấp mọi permission hiện có trong nền tảng |
+| `refund.request` | Create refund proposal | Approving or executing the proposal |
+| `refund.approve` | Accept eligible content | Altering content after approval or reporting success on behalf of external systems |
+| `refund.dispatch` | Send already-eligible command | Choosing a new amount |
+| `refund.reconcile` | Verify and apply outcome per evidence | Arbitrarily adjusting balances to erase discrepancies |
+| `role.assign` | Grant a permitted delegable permission set | Granting every permission existing in the platform |
 
-Tách năng lực giúp giảm tác động của một tài khoản bị lạm dụng. Nó vẫn cần guard trên từng đối tượng và tính nhất quán khi thực thi.
+Separating capabilities reduces the impact of an abused account. It still requires per-object guards and execution consistency.
 
-### 6.3. Kiểm soát việc cấp quyền để tránh leo thang gián tiếp
+### 6.3. Controlling permission grants to prevent indirect escalation
 
-Một người có quyền gán role không nên được phép gán mọi role mà hệ thống biết.
+Someone with permission to assign roles should not be allowed to assign every role the system knows.
 
-Quy tắc có thể là:
-
-```text
-quyền định cấp nằm trong tập được phép ủy quyền
-∧ scope định cấp không vượt scope được phép
-∧ thời hạn không vượt giới hạn được phép
-∧ các điều kiện tách vai trò vẫn được giữ
-```
-
-Không nhất thiết người có một quyền được quyền cấp nó cho người khác. **Quyền sử dụng** và **quyền ủy quyền** là hai năng lực riêng.
-
-Cũng không nên chỉ so sánh một số `roleLevel`. Hai role có thể có những năng lực khác nhau mà không xếp thành một thứ tự cao thấp đơn giản.
-
-Một đường leo thang cần thử là:
+The rule can be:
 
 ```text
-Quản trị viên tạo yêu cầu hoàn.
-→ tự cấp role approver cho tài khoản khác mình kiểm soát.
-→ dùng tài khoản đó duyệt yêu cầu.
+permission to grant is within the delegable set
+AND granted scope does not exceed allowed scope
+AND duration does not exceed allowed limit
+AND role-separation conditions remain upheld
 ```
 
-Ngăn đường này đòi hỏi kiểm soát cấp quyền, liên kết danh tính chịu trách nhiệm và quy tắc không tự duyệt. Một cờ role tại thời điểm gọi API chưa giải quyết được toàn bộ chuỗi.
+Someone holding a permission is not necessarily permitted to grant it to others. **Usage permission** and **delegation permission** are two distinct capabilities.
 
-### 6.4. Thu hồi quyền và quyền đã được sử dụng
+Nor should one merely compare a numeric `roleLevel`. Two roles can have different capabilities that do not form a simple high-low ordering.
 
-Cần định nghĩa điều gì xảy ra khi một quyền bị thu hồi:
+An escalation path to test is:
 
-- Các command chưa thực thi có phải kiểm tra lại không?
-- Quyết định đã phê duyệt có tiếp tục được dùng không?
-- Phiên hoặc token đã phát hành còn được chấp nhận trong bao lâu?
-- Có những hành động nào cần trạng thái quyền hiện hành thay vì snapshot cũ?
+```text
+Administrator creates refund request.
+-> self-grants approver role to another account they control.
+-> uses that account to approve the request.
+```
 
-Không có một câu trả lời phù hợp mọi nghiệp vụ. Với command qua queue, việc kiểm tra ở API rồi không xét lại có thể vô tình làm quyền cũ sống lâu hơn chính sách cho phép.
+Preventing this path requires grant controls, accountable identity linking, and no-self-approval rules. A role flag at API call time does not solve the entire chain.
 
-Nếu yêu cầu thu hồi có hiệu lực ngay tại điểm quyết định, cơ chế cache, version quyền hoặc phối hợp với nguồn quyền phải đáp ứng điều đó.
+### 6.4. Revoking permissions and already-used permissions
 
-## 7. Đưa ngữ cảnh quản trị đáng tin cậy vào code
+Define what happens when a permission is revoked:
 
-### 7.1. Request không được tự xác định danh tính quản trị
+- Must unexecuted commands be re-checked?
+- Can already-approved decisions continue to be used?
+- How long are issued sessions or tokens still accepted?
+- Which actions require current permission status instead of an old snapshot?
 
-Body có thể chứa `expectedRequestRevision` và lý do duyệt. Actor, permission, tenant được phép và thời hạn quyền phải được xác định ở máy chủ.
+There is no single answer fitting every business flow. For queued commands, checking at the API and not re-evaluating can accidentally let stale permissions outlive policy.
 
-Đoạn Java sau minh họa một phần kiểm tra nền cho lệnh duyệt: permission có scope tenant, thời hạn nâng mức xác thực, trạng thái, revision và tách người yêu cầu với người duyệt.
+If revocation must take effect immediately at the decision point, caching, permission versioning, or coordination with the permission source must satisfy that requirement.
+
+## 7. Bringing trusted administrative context into code
+
+### 7.1. Requests must not self-determine administrative identity
+
+The body may contain `expectedRequestRevision` and an approval reason. Actor, permissions, allowed tenants, and authority expiration must be determined on the server.
+
+The following Java snippet illustrates part of the baseline checks for an approval command: tenant-scoped permission, authentication-elevation expiration, state, revision, and separating requester from approver.
 
 ```java
 import java.time.Instant;
@@ -321,7 +321,7 @@ final class AdministratorApprovalChecks {
         }
     }
 
-    // Được tạo từ xác thực và nguồn phân quyền ở máy chủ.
+    // Constructed from server-side authentication and authorization sources.
     record AuthenticatedAdmin(
             String principalId,
             String accountableSubjectId,
@@ -387,381 +387,381 @@ final class AdministratorApprovalChecks {
 }
 ```
 
-Trong chính sách minh họa, tại đúng thời điểm hết hiệu lực thì điều kiện không còn đạt. `decisionTime` phải do máy chủ tin cậy cung cấp theo ranh giới thời gian đã định, không lấy tùy ý từ client.
+In the illustrative policy, at the exact moment of expiration the condition is no longer satisfied. `decisionTime` must be supplied by a trusted server within defined time boundaries, not taken arbitrarily from the client.
 
-### 7.2. Những bảo đảm đoạn code chưa cung cấp
+### 7.2. Guarantees the snippet does not yet provide
 
-Đoạn code là một phần của luồng, không phải policy hoàn chỉnh:
+The snippet is part of a flow, not a complete policy:
 
-- Scope chi nhánh hoặc từng đối tượng và hạn mức theo tiền tệ chưa được biểu diễn.
-- Nội dung yêu cầu phải được tải từ nguồn có thẩm quyền, không tạo `ApprovalTarget` trực tiếp từ body.
-- `accountableSubjectId` phải đến từ liên kết danh tính đáng tin cậy; client không được tự chọn.
-- Permission trong context là một snapshot. Chính sách thu hồi quyết định snapshot đó có còn được sử dụng hay phải đánh giá lại.
-- Trạng thái quyền và yêu cầu có thể đổi đồng thời. Cần cơ chế bảo vệ tại điểm quyết định.
-- Các phép tính và giới hạn hoàn tiền vẫn cần domain và transaction tương ứng.
+- Branch or per-object scope and currency-based limits are not yet represented.
+- Request contents must be loaded from an authoritative source; do not construct `ApprovalTarget` directly from the body.
+- `accountableSubjectId` must come from a trusted identity link; the client must not select it.
+- Permissions in the context are a snapshot. Revocation policy determines whether that snapshot can still be used or must be re-evaluated.
+- Permission status and request state can change concurrently. Protection at the decision point is required.
+- Refund calculations and limits still require corresponding domain and transaction logic.
 
-Tên kiểu `AuthenticatedAdmin` không tự tạo ranh giới bảo mật. Chỉ thành phần tin cậy được tạo ngữ cảnh này từ bằng chứng đã xác thực; việc bind nó từ request sẽ phá giả định của ví dụ.
+The type name `AuthenticatedAdmin` does not create a security boundary by itself. Only trusted components may construct this context from verified evidence; binding it from the request breaks the example's assumptions.
 
-### 7.3. Nâng mức xác thực không thay thế authorization
+### 7.3. Step-up authentication does not replace authorization
 
-Một thao tác có thể yêu cầu xác thực mới hoặc một phiên được nâng mức trong thời gian giới hạn. Điều đó hỗ trợ xác nhận người đang thao tác, nhưng không chứng minh:
+An operation may require fresh authentication or a time-limited elevated session. That helps confirm who is operating, yet does not prove:
 
 ```text
-đúng tenant
-đúng đối tượng
-đủ hạn mức
-không tự duyệt
-nội dung chưa đổi
+correct tenant
+correct object
+within limit
+no self-approval
+unchanged content
 ```
 
-Các điều kiện trên vẫn phải được kiểm tra riêng.
+The conditions above must still be checked separately.
 
-## 8. Thực thi command quản trị trong ranh giới nhất quán
+## 8. Executing administrative commands within consistency boundaries
 
-### 8.1. Luồng phê duyệt minh họa
+### 8.1. Illustrative approval flow
 
 ```text
-1. Xác thực principal và xây dựng ngữ cảnh tin cậy.
+1. Authenticate principal and construct trusted context.
 
-2. Bắt đầu transaction.
+2. Begin transaction.
 
-3. Tải yêu cầu theo tenant và requestId.
-   Khóa hoặc sử dụng version theo cơ chế đã chọn.
+3. Load request by tenant and requestId.
+   Lock or use version per chosen mechanism.
 
-4. Đánh giá quyền trên yêu cầu hiện hành:
-   scope, hạn mức, hiệu lực và các điều kiện quản trị.
+4. Evaluate permissions on the current request:
+   scope, limits, validity, and administrative conditions.
 
-5. Kiểm tra:
-   trạng thái nguồn,
-   người yêu cầu khác người duyệt,
-   expectedRevision khớp revision hiện hành.
+5. Check:
+   source state,
+   requester differs from approver,
+   expectedRevision matches current revision.
 
-6. Ghi quyết định gắn với nội dung được duyệt.
-   Lưu bằng chứng và audit/outbox cục bộ cần thiết.
+6. Write decision bound to approved content.
+   Store required evidence and local audit/outbox.
 
 7. Commit.
 ```
 
-Không được đọc nội dung, kiểm tra tất cả rồi mới mở transaction chỉ để gán `APPROVED`. Một người khác có thể sửa yêu cầu giữa hai bước.
+Do not read content, run all checks, and only then open a transaction just to assign `APPROVED`. Another person could modify the request between the two steps.
 
-Khóa bản ghi yêu cầu chỉ đủ cho dữ liệu thuộc giao thức phối hợp đó. Nếu hạn mức, quyền hoặc thông tin liên quan có thể đổi độc lập, cần mở rộng lập luận nhất quán cho chúng.
+Locking the request record suffices only for data governed by that coordination protocol. If limits, permissions, or related info can change independently, consistency reasoning must extend to them as well.
 
-### 8.2. Duyệt không đồng nghĩa giữ chỗ hoặc thực hiện
+### 8.2. Approval does not mean reservation or execution
 
-Bước approve có thể cho biết người có thẩm quyền chấp thuận. Nếu hạn mức tài chính chỉ được giữ chỗ sau đó, bước thực hiện vẫn phải kiểm tra khả năng giữ chỗ theo chính sách.
+The approve step may indicate acceptance by an authorized party. If financial limits are reserved only afterward, the execution step must still check reservation capacity per policy.
 
-Không được dùng quyết định phê duyệt để bỏ qua điều kiện `refundConfirmed + refundReserved <= refundableLimit`.
+Do not use an approval decision to bypass `refundConfirmed + refundReserved <= refundableLimit`.
 
-Nếu quy trình yêu cầu giữ chỗ ngay khi duyệt, hãy đặt việc giữ chỗ và quyết định vào cùng ranh giới nhất quán phù hợp. Hai cách có ý nghĩa khác nhau và cần được mô tả rõ.
+If the workflow requires reserving immediately upon approval, place reservation and decision inside the same appropriate consistency boundary. The two approaches carry different meanings and must be clearly described.
 
-### 8.3. Idempotency cho thao tác quản trị
+### 8.3. Idempotency for administrative operations
 
-Quản trị viên cũng có thể nhấn hai lần hoặc retry sau khi mất phản hồi. Cần nhận diện cùng command và trả kết quả theo hợp đồng mà không tạo thêm tác động.
+Administrators can also click twice or retry after losing a response. It is necessary to recognize the same command and return the result per contract without creating extra effects.
 
-Khóa idempotency cần được ràng buộc với scope và nội dung command. Cùng khóa nhưng khác yêu cầu hoặc revision không phải replay hợp lệ.
+Idempotency keys must be bound to scope and command content. Same key with a different request or revision is not a valid replay.
 
-Nếu dùng khóa khác, state machine và tính duy nhất nghiệp vụ vẫn phải chặn duyệt hoặc thực hiện lặp ngoài chính sách. Quyền quản trị không làm mất nhu cầu bảo vệ trước retry.
+If using a different key, the state machine and business uniqueness must still block duplicate approvals or executions outside policy. Administrative privileges do not remove the need for retry protection.
 
-Khi xung đột revision, không tự thay expected revision sang nội dung mới để lệnh thành công. Một quyết định của con người không tự chuyển sang một số tiền hoặc đối tượng khác.
+On revision conflict, do not silently replace expected revision with the new content so the command succeeds. A human decision does not automatically transfer to a different amount or object.
 
-## 9. Thao tác thay người dùng phải giữ được danh tính gốc
+## 9. Acting on behalf of users must preserve the original identity
 
-### 9.1. Phân biệt người thực hiện và chủ thể được đại diện
+### 9.1. Separating the actor from the represented subject
 
-Một nhân viên hỗ trợ có thể cần thao tác trong ngữ cảnh khách hàng. Khi đó, chỉ lưu `userId = customer` sẽ làm mất sự thật rằng người thực hiện là nhân viên.
+A support agent may need to operate in a customer's context. In that case, storing only `userId = customer` loses the fact that the performer was staff.
 
-Nên phân biệt:
+Distinguish:
 
 ```text
-initiatingPrincipal: danh tính khởi tạo
-effectiveSubject: chủ thể nghiệp vụ đang được đại diện
-accountableSubject: chủ thể chịu trách nhiệm cho thao tác
-delegation: phạm vi và bằng chứng ủy quyền hoặc phiên hỗ trợ
-executingService: dịch vụ thực thi, nếu có
+initiatingPrincipal: initiating identity
+effectiveSubject: business subject being represented
+accountableSubject: subject accountable for the operation
+delegation: scope and evidence of delegation or support session
+executingService: executing service, if any
 ```
 
-Ví dụ:
+Example:
 
 ```text
 initiatingPrincipal = support-agent-17
 effectiveSubject = customer-42
 accountableSubject = employee-17
-delegation = phiên hỗ trợ cho tenant T1, case C9
+delegation = support session for tenant T1, case C9
 ```
 
-Đơn hàng vẫn thuộc khách hàng. Audit phải cho biết nhân viên nào đã thao tác. Không được đổi actor gốc thành khách hàng chỉ để các API cũ hoạt động.
+The order still belongs to the customer. Audit must show which staff member acted. Do not overwrite the original actor with the customer merely to make legacy APIs work.
 
-### 9.2. Tránh hợp nhất quyền thành một tập rộng hơn
+### 9.2. Avoid merging permissions into a broader union
 
-Trong chế độ thao tác như người dùng, cần giới hạn theo những hành động được phép của phiên hỗ trợ và phạm vi nghiệp vụ tương ứng.
+In act-as-user mode, restrict to actions permitted by the support session and corresponding business scope.
 
-Nếu lấy hợp của mọi quyền nhân viên và mọi quyền khách hàng, hệ thống có thể tạo một chủ thể có năng lực mà không bên nào được phép sử dụng trong ngữ cảnh đó.
+Taking the union of all staff permissions and all customer permissions can create a subject with capabilities neither party is permitted to use in that context.
 
-Một chính sách hỗ trợ có thể:
+A support policy may:
 
-- Chỉ cho phép xem hoặc một tập command được định nghĩa.
-- Ràng buộc tenant, đối tượng và thời hạn.
-- Yêu cầu case hoặc lý do hỗ trợ.
-- Không cho dùng chế độ này để tự phê duyệt hoặc thay đổi thông tin xác thực ngoài quy trình riêng.
-- Giữ actor gốc trong mọi command và sự kiện liên quan.
+- Allow only viewing or a defined set of commands.
+- Constrain tenant, object, and expiration.
+- Require a support case or reason.
+- Disallow using this mode for self-approval or altering authentication credentials outside dedicated workflows.
+- Preserve the original actor across all related commands and events.
 
-Case ID và lý do hỗ trợ là ngữ cảnh để kiểm tra và điều tra, không tự tạo quyền truy cập.
+Case ID and support reason are context for checking and investigation, not automatic generators of access rights.
 
-### 9.3. Tách vai trò phải dùng đúng danh tính chịu trách nhiệm
+### 9.3. Role separation must use the right accountable identity
 
-Nếu nhân viên A tạo refund thay khách hàng rồi chuyển sang chế độ quản trị để duyệt, việc so sánh approverId với customerId có thể bỏ lọt tự duyệt.
+If staff A creates a refund on behalf of a customer and then switches to admin mode to approve, comparing `approverId` with `customerId` can let self-approval slip through.
 
-Yêu cầu hoàn cần lưu ai thực sự tạo và chịu trách nhiệm, bên cạnh khách hàng hưởng hoặc liên quan tới nghiệp vụ. Guard phải áp dụng chính sách tách vai trò trên danh tính thích hợp.
+Refund requests must record who actually created and is accountable, alongside the benefiting or related customer. Guards must apply role-separation policy on the appropriate identity.
 
-Không được cho client thay `initiatingPrincipal`, `accountableSubject` hoặc chuỗi ủy quyền để đổi kết quả kiểm tra.
+Clients must not be allowed to modify `initiatingPrincipal`, `accountableSubject`, or the delegation chain to alter check outcomes.
 
-## 10. Quyền khẩn cấp và ngoại lệ phải được mô hình hóa
+## 10. Emergency privileges and exceptions must be modeled
 
-### 10.1. Quyền khẩn cấp là một cấp quyền có vòng đời
+### 10.1. Emergency privilege is a lifecycle-managed grant
 
-Một cơ chế khẩn cấp, thường gọi là **break-glass**, có thể cho phép năng lực rộng hơn trong một sự cố. Nó vẫn cần xác định:
+An emergency mechanism, often called **break-glass**, may allow broader capabilities during an incident. It still needs to define:
 
-| Thành phần | Nội dung cần biết |
+| Component | Information needed |
 | --- | --- |
-| Chủ thể | Ai được kích hoạt và ai chịu trách nhiệm? |
-| Lý do | Sự cố hoặc nhu cầu nào được phép sử dụng? |
-| Scope | Tenant, tài nguyên và hành động nào được mở? |
-| Thời hạn | Khi nào bắt đầu, hết hiệu lực và bị thu hồi? |
-| Điều kiện kích hoạt | Có cần xác thực mới hoặc phê duyệt theo quy trình không? |
-| Bằng chứng | Ghi nhận gì để theo dõi và xem xét sau thao tác? |
-| Giới hạn | Những điều kiện nào vẫn bắt buộc? |
+| Subject | Who can activate and who is accountable? |
+| Reason | Which incident or need permits usage? |
+| Scope | Which tenants, resources, and actions are unlocked? |
+| Duration | When does it start, expire, and get revoked? |
+| Activation conditions | Is fresh authentication or workflow approval required? |
+| Evidence | What is recorded for monitoring and post-action review? |
+| Limits | Which conditions remain mandatory? |
 
-Một cờ `emergency = true` trong request không phải cơ chế khẩn cấp. Máy chủ phải xác minh một cấp quyền hoặc phiên đặc biệt có thẩm quyền, đúng scope và còn hiệu lực.
+An `emergency = true` flag in a request is not an emergency mechanism. The server must verify an authoritative special grant or session, within scope and still active.
 
-Hết phiên khẩn cấp phải làm mất các năng lực tạm thời theo chính sách. Không nên để một token hoặc bản sao permission cũ tiếp tục có quyền vô thời hạn.
+Ending an emergency session must strip temporary capabilities per policy. An old token or stale permission copy should not keep privileges indefinitely.
 
-### 10.2. Ngoại lệ hợp lệ khác với dữ liệu sai
+### 10.2. Valid exceptions differ from invalid data
 
-Nghiệp vụ có thể cho phép hoàn sau thời hạn thông thường nếu người có thẩm quyền chấp thuận ngoại lệ. Khi đó có thể có command và bằng chứng riêng cho ngoại lệ thời hạn.
+Business rules may permit refunding past the normal deadline if an authorized person approves an exception. There can then be a dedicated command and evidence for the deadline exception.
 
-Điều này không đồng nghĩa được:
+This does not mean permission to:
 
-- Hoàn vượt số tiền có thể hoàn trong mô hình đó.
-- Tự tạo bằng chứng giao dịch thành công.
-- Ghi một người duyệt không thực sự đưa ra quyết định.
-- Xóa lịch sử để làm ngoại lệ trông giống quy trình bình thường.
+- Refund beyond the refundable amount in that model.
+- Fabricate evidence of a successful transaction.
+- Record an approver who did not actually make the decision.
+- Delete history to make an exception look like the normal workflow.
 
-Nếu doanh nghiệp muốn chi thêm một khoản hỗ trợ ngoài số tiền gốc, cần mô hình hóa đúng loại nghiệp vụ thay vì ghi nó thành một khoản refund khiến các bất biến hoàn tiền không còn đúng.
+If the business wants to disburse an additional goodwill amount beyond the original payment, model the exact business type rather than recording it as a refund that breaks refund invariants.
 
-Một mô hình tốt nói rõ quy tắc nào được phép có ngoại lệ, ai quyết định, dữ liệu nào bị ảnh hưởng và quy tắc nào vẫn phải giữ.
+A good model states which rules allow exceptions, who decides, which data is affected, and which rules must still hold.
 
-### 10.3. Khẩn cấp không loại bỏ ranh giới lỗi
+### 10.3. Emergencies do not eliminate failure boundaries
 
-Quyền rộng hơn không khiến một lần gọi dịch vụ ngoài trở nên nguyên tử với database.
+Broader privileges do not make an external service call atomic with the database.
 
-Nếu lệnh hoàn bị timeout, quản trị viên không nên được phép đánh dấu “chưa thực hiện” chỉ để thử một lệnh mới. Cần trạng thái chưa xác định, định danh ổn định và quy trình xác minh phù hợp.
+If a refund command times out, administrators should not be allowed to mark it "not executed" just to try a new command. An unknown state, stable identifier, and appropriate verification flow are required.
 
-Tương tự, bấm “thử lại ngay” vẫn phải giữ idempotency và kiểm tra tác động đã xảy ra. Quyền khẩn cấp không thay đổi sự thật rằng kết quả liên lạc có thể không phản ánh đầy đủ kết quả nghiệp vụ.
+Similarly, clicking "retry now" must still preserve idempotency and check effects that already occurred. Emergency privileges do not change the fact that communication results may not fully reflect business outcomes.
 
-## 11. Cấu hình và sửa chữa dữ liệu cũng là hành động nghiệp vụ
+## 11. Configuration and data remediation are also business actions
 
-### 11.1. Thay cấu hình có thể thay kết quả của hàng nghìn command
+### 11.1. Changing configuration can change the outcome of thousands of commands
 
-Một người không có quyền duyệt trực tiếp vẫn có thể gây tác động lớn nếu được sửa:
-
-```text
-hạn mức phê duyệt
-ngưỡng được tự động chấp thuận
-danh sách người có quyền duyệt
-quy tắc giảm giá
-tenant mapping của tích hợp
-tài khoản hoặc định danh người nhận
-chính sách bỏ qua một bước kiểm tra
-```
-
-Do đó, cần phân tích cả chuỗi:
+Someone without direct approval rights can still cause major impact if allowed to edit:
 
 ```text
-Sửa policy
-→ thay tập command được phép
-→ tạo tác động nghiệp vụ
+approval limits
+auto-approval thresholds
+list of authorized approvers
+discount rules
+integration tenant mappings
+recipient accounts or identifiers
+policy flags to skip a verification step
 ```
 
-Việc cấp quyền sửa policy có thể cần scope, review hoặc tách người thay đổi và người chấp thuận theo mức tác động. Không nên chỉ kiểm tra “có quyền sửa bảng cấu hình”.
-
-### 11.2. Phiên bản chính sách và thời điểm áp dụng
-
-Khi policy thay đổi, cần xác định:
-
-- Yêu cầu đã tạo nhưng chưa duyệt dùng policy nào?
-- Phê duyệt đã có còn hiệu lực không?
-- Command đang ở queue phải được đánh giá lại theo quy tắc nào?
-- Việc thu hồi một quyền có ảnh hưởng tới các quyết định chưa thực thi không?
-
-Có thể lưu phiên bản policy trong quyết định để tái dựng. Tuy nhiên, một phiên bản cũ được lưu không tự cho phép bỏ qua quy tắc thu hồi hiện hành nếu chính sách yêu cầu xét lại.
-
-Thời điểm áp dụng là một phần của hợp đồng, không nên phụ thuộc ngẫu nhiên vào cache nào vừa được đọc.
-
-### 11.3. Sửa chữa dữ liệu không phải sửa cột tùy ý
-
-Trong sự cố, có thể cần sửa một trạng thái sai hoặc tái dựng một projection. Tác vụ sửa chữa nên có:
+Therefore, analyze the whole chain:
 
 ```text
-tập đối tượng mục tiêu được xác định
-trạng thái trước mong đợi
-thay đổi dự kiến
-bất biến cần giữ
-định danh lần sửa chữa
-người yêu cầu và người thực hiện
-bằng chứng hoặc lý do
-cách xác minh sau áp dụng
-cách xử lý chạy lại và lỗi một phần
+Edit policy
+-> changes permitted command set
+-> produces business effects
 ```
 
-Một câu lệnh cập nhật có điều kiện hoặc command phục hồi theo nghiệp vụ thường giúp phát hiện dữ liệu đã đổi so với kế hoạch.
+Granting permission to edit policy may require scope, review, or separating modifier and acceptor according to impact level. Do not check merely "has permission to edit configuration table."
 
-Nếu trực tiếp cập nhật database là một phần của quy trình được phép, phải tính cả constraint, transaction, dữ liệu liên quan và dấu vết. Chỉ sửa một cột status có thể làm số dư, outbox hoặc quyết định phê duyệt không còn nhất quán.
+### 11.2. Policy versions and effective timing
 
-Với sổ cái hoặc dữ liệu cần giữ lịch sử, có thể cần tác động đảo hoặc điều chỉnh có liên kết thay vì ghi đè sự kiện gốc. Không nên xóa chênh lệch để che mất vấn đề cần đối soát.
+When policy changes, determine:
 
-## 12. Danh tính dịch vụ và audit phải giữ được chuỗi trách nhiệm
+- Which policy applies to requests already created but unapproved?
+- Are existing approvals still valid?
+- Under which rules must queued commands be re-evaluated?
+- Does revoking a permission affect unexecuted decisions?
 
-### 12.1. Worker không nên dùng tài khoản người quản trị chung
+The policy version can be stored in the decision for reconstruction. However, a stored old version does not automatically allow bypassing current revocation rules if policy requires re-evaluation.
 
-Khi một command đã được chấp nhận được thực thi bất đồng bộ:
+Effective timing is part of the contract and should not depend randomly on whichever cache happened to be read.
+
+### 11.3. Data remediation is not arbitrary column editing
+
+During an incident, fixing an invalid state or rebuilding a projection may be needed. A remediation task should have:
 
 ```text
-Người yêu cầu
-→ người phê duyệt
-→ application service
-→ worker
-→ hệ thống bên ngoài
+identified target object set
+expected prior state
+intended change
+invariants to preserve
+remediation run identifier
+requester and executor
+evidence or reason
+post-application verification method
+handling for re-runs and partial failures
 ```
 
-Worker cần danh tính dịch vụ riêng và permission tối thiểu cho phần thực thi. Message cần liên kết tới command, đối tượng, revision và quyết định có thẩm quyền.
+A conditional update statement or business-level recovery command typically helps detect data that changed relative to plan.
 
-Không gửi token người dùng dài hạn vào queue chỉ để worker giả làm người đó. Cơ chế ủy quyền hoặc ngữ cảnh cần thiết phải được thiết kế có scope, thời hạn và điều kiện thực thi rõ ràng.
+If direct database updates are part of an allowed workflow, constraints, transactions, related data, and audit trails must all be accounted for. Editing a single status column alone can leave balances, outbox, or approval decisions inconsistent.
 
-Nếu quyền phải còn hiệu lực khi thực thi, worker cần kiểm tra lại theo chính sách. Nếu việc chấp nhận tạo ra một ủy quyền có hiệu lực riêng, ủy quyền đó phải là đối tượng được kiểm soát, không phải một boolean trong message.
+For ledgers or history-preserving data, linked reversing or adjusting entries may be needed rather than overwriting the original event. Discrepancies should not be erased to hide issues requiring reconciliation.
 
-### 12.2. Audit cần ghi điều gì?
+## 12. Service identities and audit must preserve the accountability chain
 
-Theo nhu cầu tái dựng quyết định và phạm vi dữ liệu được phép lưu, có thể ghi:
+### 12.1. Workers should not use a shared administrator account
 
-| Nhóm | Dữ liệu hữu ích |
+When an accepted command runs asynchronously:
+
+```text
+Requester
+-> approver
+-> application service
+-> worker
+-> external system
+```
+
+The worker needs its own service identity and least-privilege permissions for the execution step. Messages must link to the command, object, revision, and authoritative decision.
+
+Do not send long-lived user tokens into queues just so workers can impersonate that user. Necessary delegation or context mechanisms must be designed with clear scope, expiration, and execution conditions.
+
+If permissions must remain valid at execution time, the worker must re-check per policy. If acceptance creates a separate valid delegation, that delegation must be a controlled object, not a boolean in the message.
+
+### 12.2. What must audit record?
+
+According to decision-reconstruction needs and permitted data storage scope, one can log:
+
+| Group | Useful data |
 | --- | --- |
-| Danh tính | Principal gốc, chủ thể chịu trách nhiệm, chủ thể được đại diện |
-| Hành động | Command, loại quyết định, đối tượng và tenant |
-| Nội dung | Revision, các tham chiếu hoặc snapshot cần thiết cho quyết định |
-| Quyền | Scope, grant hoặc phiên hỗ trợ/khẩn cấp được dùng; policy version nếu cần |
-| Lý do | Mã lý do, case hoặc thông tin chấp thuận tương ứng |
-| Kết quả | Được chấp nhận, bị từ chối, đã commit hoặc còn chưa xác định |
-| Liên kết | Command ID, correlation ID, idempotency reference và sự kiện liên quan |
-| Thời gian | Các mốc máy chủ cần thiết để hiểu diễn biến |
+| Identity | Original principal, accountable subject, represented subject |
+| Action | Command, decision type, object, and tenant |
+| Content | Revision, references or snapshots needed for decision |
+| Authority | Scope, grant, or support/emergency session used; policy version if needed |
+| Reason | Reason code, case, or corresponding approval info |
+| Outcome | Accepted, rejected, committed, or still undetermined |
+| Linkage | Command ID, correlation ID, idempotency reference, and related events |
+| Timing | Server timestamps needed to understand sequence |
 
-Không ghi token, mật khẩu, khóa bí mật hoặc toàn bộ thông tin nhạy cảm chỉ vì thao tác do admin thực hiện.
+Do not log tokens, passwords, secret keys, or full sensitive data simply because the operation was performed by an admin.
 
-Lý do trong một ô nhập là lời khai của người thao tác, không phải bằng chứng rằng thao tác đã được phép.
+A reason in an input box is a claim by the operator, not proof that the operation was authorized.
 
-### 12.3. Audit thành công và lần thử bị từ chối có ranh giới khác nhau
+### 12.3. Auditing successes and rejected attempts have different boundaries
 
-Đối với thay đổi thành công, có thể lưu bản ghi audit cục bộ hoặc outbox trong cùng transaction để không có kết quả commit thiếu bằng chứng mà thiết kế yêu cầu.
+For successful changes, local audit records or outbox entries can be saved in the same transaction so no committed result lacks evidence required by design.
 
-Đối với lần thử bị từ chối hoặc transaction rollback, log nằm trong chính transaction bị rollback sẽ không còn tồn tại. Nếu cần giữ lần thử đó, phải dùng đường ghi phù hợp với ranh giới này.
+For rejected attempts or rolled-back transactions, logs inside the rolled-back transaction will no longer exist. If retaining those attempts is required, a write path matching that boundary must be used.
 
-Cần phân biệt:
-
-```text
-attempted: có lần thử
-accepted: command được chấp nhận
-committed: thay đổi cục bộ đã commit
-externalSucceeded: có bằng chứng tác động bên ngoài thành công
-```
-
-Không ghi `SUCCEEDED` trước commit hoặc trước bằng chứng chỉ để mọi bước có cùng một nhãn log.
-
-Nếu bằng chứng bền vững là điều kiện bắt buộc để chấp nhận hành động rủi ro cao, hệ thống phải thực thi yêu cầu đó khi đường audit bị lỗi, thay vì âm thầm bỏ qua.
-
-### 12.4. Người có quyền tác động không nên tùy ý xóa dấu vết của mình
-
-Kiểm soát quyền đọc, ghi và lưu giữ audit giúp giảm khả năng xóa hoặc sửa lịch sử để che hành động.
-
-Một tài khoản có quyền chỉnh dữ liệu nghiệp vụ không nhất thiết cần quyền xóa audit. Việc tra cứu dữ liệu nhạy cảm trong audit cũng cần scope riêng.
-
-Những cơ chế này hỗ trợ phát hiện và điều tra. Chúng không thay thế guard trước khi commit một hành động sai.
-
-## 13. Kiểm thử chủ thể quản trị theo chuỗi hành động
-
-### 13.1. Ma trận tình huống cần thử
-
-| Tình huống | Bảo đảm cần quan sát |
-| --- | --- |
-| Quản trị tenant A gửi ID của tenant B | Không đọc hoặc sửa đối tượng ngoài scope |
-| Có role admin nhưng thiếu refund.approve | Không duyệt chỉ vì nhãn role |
-| Có quyền xem nhưng gọi endpoint sửa | Quyền xem không bị mở rộng ngầm |
-| Client gửi adminId, approvedBy hoặc isAdmin | Máy chủ không lấy chúng làm danh tính hoặc thẩm quyền |
-| Người tạo tự duyệt cùng tài khoản | Bị chặn bởi tách vai trò |
-| Người tạo dùng tài khoản khác có cùng danh tính chịu trách nhiệm đã liên kết | Chính sách tách vai trò vẫn được áp dụng |
-| Nhân viên tạo thay khách hàng rồi tự duyệt trong chế độ khác | Không mất actor chịu trách nhiệm ban đầu |
-| Người có role.assign tự cấp quyền ngoài tập được ủy quyền | Không leo thang permission hoặc scope |
-| Tăng hạn mức policy rồi dùng để tạo tác động ngoài thẩm quyền | Đường thay policy cũng được kiểm soát |
-| Duyệt revision cũ sau khi số tiền hoặc người nhận đổi | Không áp dụng quyết định cũ cho nội dung mới |
-| Hai lần duyệt hoặc thực hiện chạy đồng thời | Không tạo hai quyết định hoặc hai tác động ngoài chính sách |
-| Mất phản hồi rồi retry cùng command | Trả kết quả theo hợp đồng, không hoàn thêm |
-| Đổi idempotency key để chạy lại | State machine và tính duy nhất nghiệp vụ vẫn giữ |
-| Quyền hết hạn hoặc bị thu hồi khi command đang chờ | Hành vi đúng chính sách hiệu lực đã định |
-| Phiên nâng mức xác thực hết hạn | Không dùng quyền thao tác nhạy cảm dựa trên ngữ cảnh đã hết hiệu lực |
-| Phiên hỗ trợ sai tenant, tài nguyên hoặc quá hạn | Không mở rộng phạm vi bằng impersonation |
-| Gửi emergency=true mà không có cấp quyền hợp lệ | Không kích hoạt quyền khẩn cấp từ một cờ request |
-| Dùng break-glass để báo thành công khi kết quả ngoài chưa biết | Không tạo bằng chứng giả hoặc bỏ quản lý trạng thái unknown |
-| Gây lỗi sau một phần ghi nhưng trước commit | Không để lại quyết định, giữ chỗ hoặc outbox dở dang |
-| Rollback một lần thử bị từ chối | Dữ liệu lần thử cần lưu vẫn tồn tại ở đúng đường audit đã thiết kế |
-| Chạy lại tác vụ sửa chữa | Không áp dụng trùng hoặc ghi đè dữ liệu ngoài tập dự kiến |
-
-Kiểm thử tách vai trò cần xác định rõ phạm vi danh tính mà hệ thống thực sự biết. Không nên báo rằng đã ngăn mọi trường hợp “một người dùng nhiều tài khoản” nếu chỉ kiểm tra accountId.
-
-### 13.2. Kiểm thử ở các lớp khác nhau
-
-**Unit test policy và domain** kiểm tra scope, trạng thái nguồn, revision, tách vai trò và hiệu lực thời gian.
-
-**Integration test** kiểm tra constraint, transaction, khóa, kiểm soát phiên bản, idempotency và đường ghi audit/outbox.
-
-**Kiểm thử API** kiểm tra rằng ngữ cảnh danh tính đến từ nguồn tin cậy, các trường nhạy cảm không bị mass assignment và tenant được kiểm tra đúng.
-
-**Kiểm thử luồng quản trị** kiểm tra chuỗi cấp quyền, thay policy, thao tác hỗ trợ, khẩn cấp và thực thi qua queue. Một endpoint riêng lẻ đúng chưa chứng minh cả chuỗi không thể bị lạm dụng.
-
-Với cạnh tranh, cần điều khiển lịch thực thi bằng cơ chế đồng bộ và đọc lại dữ liệu đã commit. Không chỉ dựa vào mã phản hồi hoặc việc nút bấm bị ẩn.
-
-### 13.3. Đọc lại những gì để kết luận?
-
-Tùy tình huống, cần quan sát:
+Distinguish:
 
 ```text
-trạng thái và revision yêu cầu
-người thực sự yêu cầu và phê duyệt
-scope và hiệu lực quyền
-bằng chứng quyết định
-số tiền giữ chỗ và đã hoàn
-số tác động hoặc lệnh gửi ra ngoài
-bản ghi idempotency
-audit, outbox và liên kết dịch vụ thực thi
+attempted: an attempt occurred
+accepted: command was accepted
+committed: local changes committed
+externalSucceeded: evidence of external effect succeeding exists
 ```
 
-Một API trả lỗi có thể đã commit trước khi phản hồi bị mất. Một log ghi “admin approved” cũng chưa chứng minh đúng người, đúng nội dung hoặc đúng tenant.
+Do not log `SUCCEEDED` before commit or before evidence merely so every step shares one log label.
 
-## 14. Hồ sơ actor cho một trách nhiệm quản trị
+If durable evidence is a mandatory condition for accepting a high-risk action, the system must enforce that requirement when the audit path fails, rather than silently ignoring it.
 
-Khi thêm một vai trò hoặc màn hình quản trị, hãy mô tả actor bằng một hồ sơ có thể kiểm chứng:
+### 12.4. People with mutation rights should not arbitrarily delete their own trails
 
-| Thành phần | Câu hỏi cần trả lời |
+Controlling read, write, and retention permissions on audit reduces the ability to delete or alter history to hide actions.
+
+An account with permission to edit business data does not necessarily need permission to delete audit. Querying sensitive data in audit also requires a separate scope.
+
+These mechanisms aid detection and investigation. They do not replace guards before committing a bad action.
+
+## 13. Testing administrative subjects across action sequences
+
+### 13.1. Matrix of scenarios to test
+
+| Scenario | Guarantee to observe |
 | --- | --- |
-| Danh tính | Principal nào được dùng và ai chịu trách nhiệm thực tế? |
-| Trách nhiệm | Actor cần thực hiện nghiệp vụ gì? |
-| Năng lực | Những action cụ thể nào được phép? |
-| Scope | Tenant, chi nhánh, đối tượng và hạn mức nào? |
-| Nguồn quyền | Ai cấp, có được ủy quyền tiếp không và trong thời gian nào? |
-| Điều kiện bổ sung | Có cần xác thực mới, phê duyệt hoặc phiên hỗ trợ không? |
-| Bất biến | Những quy tắc nào vẫn bắt buộc với actor này? |
-| Tách vai trò | Ai không được tạo, duyệt và thực hiện cùng một yêu cầu? |
-| Ngữ cảnh thay mặt | Actor gốc và effective subject được giữ thế nào? |
-| Cạnh tranh và retry | Cơ chế nào bảo vệ quyết định khi dữ liệu đổi hoặc request lặp? |
-| Ngoại lệ | Ngoại lệ nào hợp lệ, do ai cấp và không vượt qua những giới hạn nào? |
-| Bằng chứng | Cần giữ gì để tái dựng quyết định và tác động? |
-| Thu hồi và phục hồi | Quyền hết hiệu lực ra sao, command đang chờ và dữ liệu sai được xử lý thế nào? |
+| Tenant A admin sends ID from tenant B | Cannot read or modify out-of-scope objects |
+| Holds admin role but lacks `refund.approve` | Cannot approve solely because of role label |
+| Has view permission but calls edit endpoint | View permission is not implicitly widened |
+| Client sends `adminId`, `approvedBy`, or `isAdmin` | Server does not take them as identity or authority |
+| Creator self-approves with same account | Blocked by role separation |
+| Creator uses another account with same linked accountable identity | Role-separation policy still applies |
+| Staff creates on behalf of customer then self-approves in another mode | Original accountable actor is not lost |
+| Holder of `role.assign` self-grants permission outside delegable set | Cannot escalate permission or scope |
+| Raise policy limit then use it to create out-of-authority effects | Policy-change paths are also controlled |
+| Approve stale revision after amount or recipient changed | Old decision is not applied to new content |
+| Two approvals or executions run concurrently | Does not create two decisions or two out-of-policy effects |
+| Response lost then same command retried | Returns result per contract, no extra refund |
+| Change idempotency key to re-run | State machine and business uniqueness still hold |
+| Permission expired or revoked while command pending | Behavior follows defined validity policy |
+| Elevated authentication session expired | Cannot exercise sensitive permissions based on expired context |
+| Support session wrong tenant, wrong resource, or expired | Cannot expand scope via impersonation |
+| Send `emergency=true` without valid grant | Does not activate emergency privileges from a request flag |
+| Use break-glass to report success when external outcome unknown | Does not fabricate evidence or skip unknown-state management |
+| Fail after partial writes before commit | Does not leave dangling decisions, holds, or outbox |
+| Rollback of a rejected attempt | Attempt data needing retention still exists in designed audit path |
+| Re-run remediation task | Does not double-apply or overwrite data outside intended set |
 
-Administrator actor được mô hình hóa tốt là một chủ thể có năng lực rõ ràng và trách nhiệm truy vết được. Khi các ranh giới này có trong policy, domain và transaction, các đường quản trị mới giữ được cùng những bảo đảm nghiệp vụ mà hệ thống cung cấp cho các đường sử dụng thông thường.
+Role-separation tests must state clearly the identity scope the system actually knows. Do not claim to have prevented every case of "one person using multiple accounts" if only checking `accountId`.
+
+### 13.2. Testing at different layers
+
+**Policy and domain unit tests** verify scope, source state, revision, role separation, and time validity.
+
+**Integration tests** verify constraints, transactions, locks, version control, idempotency, and audit/outbox write paths.
+
+**API tests** verify that identity context comes from trusted sources, sensitive fields are not subject to mass assignment, and tenants are checked properly.
+
+**Administrative flow tests** verify chains of granting permissions, changing policies, support actions, emergencies, and queue execution. A single correct endpoint does not prove the entire chain cannot be abused.
+
+For concurrency, control execution scheduling with synchronization primitives and re-read committed data. Do not rely solely on response codes or hidden UI buttons.
+
+### 13.3. What to re-read to draw conclusions?
+
+Depending on the scenario, observe:
+
+```text
+request state and revision
+who actually requested and approved
+permission scope and validity
+decision evidence
+reserved and refunded amounts
+count of external effects or dispatched instructions
+idempotency records
+audit, outbox, and executing service linkage
+```
+
+An API returning an error may have already committed before the response was lost. A log entry reading "admin approved" also fails to prove the right person, right content, or right tenant.
+
+## 14. Actor profile for an administrative responsibility
+
+When adding an administrative role or screen, describe the actor with a verifiable profile:
+
+| Component | Questions to answer |
+| --- | --- |
+| Identity | Which principal is used and who holds actual accountability? |
+| Responsibility | Which business work must the actor perform? |
+| Capabilities | Which specific actions are permitted? |
+| Scope | Which tenants, branches, objects, and limits? |
+| Authority source | Who grants it, can it be re-delegated, and for what duration? |
+| Additional conditions | Is fresh authentication, approval, or a support session needed? |
+| Invariants | Which rules remain mandatory for this actor? |
+| Role separation | Who may not create, approve, and execute the same request? |
+| On-behalf context | How are original actor and effective subject preserved? |
+| Concurrency and retries | Which mechanism protects decisions when data changes or requests repeat? |
+| Exceptions | Which exceptions are valid, granted by whom, and which limits cannot be bypassed? |
+| Evidence | What must be retained to reconstruct decisions and effects? |
+| Revocation and recovery | How do permissions expire, and how are pending commands and bad data handled? |
+
+A well-modeled administrator actor is a subject with clear capabilities and traceable accountability. When these boundaries exist in policy, domain, and transactions, new administrative paths maintain the same business guarantees the system provides to ordinary usage paths.

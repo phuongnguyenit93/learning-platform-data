@@ -1,12 +1,12 @@
-# Triển khai cấu hình
+# Configuration Implementation
 
-## 1. Triển khai cấu hình trong DSL là gì?
+## 1. What Is Configuration Implementation in a DSL?
 
-Một ngôn ngữ chuyên biệt miền (Domain-Specific Language — DSL) thường cần các giá trị điều khiển cách parser, validator, generator hoặc runtime hoạt động. Những giá trị đó có thể là tên môi trường, giới hạn tài nguyên, quy tắc kiểm tra, endpoint dịch vụ, đường dẫn schema, chính sách retry hoặc lựa chọn backend.
+A Domain-Specific Language (DSL) typically needs values controlling how its parser, validator, generator, or runtime operates. Those values may include environment names, resource limits, validation rules, service endpoints, schema paths, retry policies, or backend choices.
 
-**Triển khai cấu hình (configuration implementation)** là quá trình thiết kế và hiện thực cách hệ thống nhận, phân tích, kiểm tra, hợp nhất, lưu trữ và áp dụng các giá trị cấu hình trong suốt vòng đời của ứng dụng DSL.
+**Configuration implementation** is the process of designing and implementing how a system receives, parses, validates, merges, stores, and applies configuration values across the lifecycle of a DSL application.
 
-Ví dụ, một công cụ DSL có thể được cấu hình:
+For example, a DSL tool might be configured as:
 
 ~~~yaml
 language:
@@ -22,40 +22,40 @@ generation:
   packagePrefix: com.example.generated
 ~~~
 
-Đây là cấu hình điều khiển công cụ. Nó khác với nội dung chương trình DSL mà người dùng viết để mô tả nghiệp vụ. Hai loại có thể dùng chung một định dạng văn bản nhưng cần được phân biệt về mục đích, schema, quyền chỉnh sửa và thời điểm áp dụng.
+This is configuration controlling the tool. It differs from the DSL program content users write to model business logic. Both may share a text format, yet they must be separated by purpose, schema, edit permissions, and evaluation timing.
 
-Một triển khai cấu hình tốt cần:
+A solid configuration implementation needs:
 
-- Có mô hình dữ liệu và kiểu rõ ràng.
-- Xác định các nguồn cấu hình được hỗ trợ.
-- Có quy tắc ưu tiên khi nhiều nguồn cùng đặt một giá trị.
-- Phân biệt giá trị mặc định, giá trị thiếu và giá trị null.
-- Kiểm tra cú pháp, kiểu và ràng buộc nghiệp vụ.
-- Xử lý secret và dữ liệu nhạy cảm an toàn.
-- Áp dụng cấu hình theo đúng lifecycle.
-- Hỗ trợ thay đổi cấu hình và reload có kiểm soát.
-- Có khả năng quan sát, kiểm thử và tái lập.
+- A clear data model and type system.
+- Explicitly defined supported configuration sources.
+- Precedence rules when multiple sources set the same value.
+- Clear distinction among default, missing, and `null` values.
+- Validation of syntax, types, and business constraints.
+- Safe handling of secrets and sensitive data.
+- Application aligned with lifecycle phases.
+- Controlled configuration updates and reloading.
+- Observability, testability, and reproducibility.
 
-## 2. Cấu hình và dữ liệu DSL
+## 2. Configuration vs. DSL Data
 
-Trong một nền tảng DSL, có thể có nhiều lớp dữ liệu khác nhau:
+Within a DSL platform, several distinct layers of data exist:
 
-| Loại dữ liệu | Ví dụ | Mục đích |
+| Data Category | Examples | Purpose |
 |---|---|---|
-| Source DSL | workflow, policy, entity | Mô tả chương trình hoặc mô hình miền |
-| Tool configuration | target, strict mode, cache | Điều khiển compiler và workbench |
-| Project configuration | source folders, schema paths | Cấu hình riêng của project |
-| Runtime configuration | endpoint, retry, timeout | Điều khiển ứng dụng khi chạy |
-| User preferences | theme, editor font | Cá nhân hóa workbench |
-| Secret configuration | API token, password | Cung cấp credential cho dịch vụ |
+| DSL source | workflows, policies, entities | Describes domain models or programs |
+| Tool configuration | target, strict mode, caching | Controls compiler and workbench |
+| Project configuration | source folders, schema paths | Project-specific settings |
+| Runtime configuration | endpoints, retries, timeouts | Controls running applications |
+| User preferences | theme, editor font | Personalizes the workbench |
+| Secret configuration | API tokens, passwords | Supplies credentials to services |
 
-Không nên gom tất cả vào một object hoặc một file nếu chúng có vòng đời, quyền truy cập và chủ sở hữu khác nhau.
+Do not lump everything into one object or file when their lifecycles, access rights, and owners differ.
 
-### 2.1 Configuration không phải source code
+### 2.1 Configuration Is Not Source Code
 
-Source DSL thường có semantics riêng, có thể được parse thành AST và biên dịch. Configuration chủ yếu điều khiển cách hệ thống xử lý hoặc thực thi.
+DSL source has its own domain semantics, gets parsed into an AST, and is compiled. Configuration primarily controls how the system processes or executes it.
 
-Ví dụ:
+For example:
 
 ~~~text
 policy "Discount"
@@ -63,7 +63,7 @@ policy "Discount"
   then discount 10 percent
 ~~~
 
-đây là nội dung DSL. Trong khi:
+is DSL content, whereas:
 
 ~~~yaml
 compiler:
@@ -71,25 +71,25 @@ compiler:
   target: java
 ~~~
 
-là cấu hình compiler.
+is compiler configuration.
 
-### 2.2 Cấu hình có thể ảnh hưởng semantics
+### 2.2 Configuration Can Affect Semantics
 
-Dù configuration không phải source DSL, nó có thể làm thay đổi cách chương trình được hiểu hoặc chạy. Ví dụ:
+Although configuration is not DSL source, it can alter how programs are interpreted or executed. For example:
 
-- Language version quyết định cú pháp được chấp nhận.
-- Decimal precision ảnh hưởng kết quả tính tiền.
-- Timezone ảnh hưởng cách diễn giải ngày giờ.
-- Feature flag có thể bật hoặc tắt một tính năng ngôn ngữ.
-- Runtime policy có thể thay đổi retry hoặc authorization.
+- Language version dictates accepted syntax.
+- Decimal precision affects monetary calculations.
+- Timezone affects date/time interpretation.
+- Feature flags can toggle language features on or off.
+- Runtime policies can alter retries or authorization.
 
-Vì vậy, cấu hình có ảnh hưởng semantics cần được lưu cùng metadata build hoặc execution để có thể tái lập kết quả.
+Therefore, configuration affecting semantics must be recorded alongside build or execution metadata so results remain reproducible.
 
-## 3. Thiết kế configuration model
+## 3. Designing the Configuration Model
 
-Trước khi chọn YAML, JSON hay TOML, cần xác định cấu trúc và kiểu dữ liệu của cấu hình.
+Before picking YAML, JSON, or TOML, define the structure and data types of your configuration.
 
-Ví dụ model:
+Example model:
 
 ~~~java
 public record CompilerConfiguration(
@@ -114,15 +114,15 @@ public record GenerationConfiguration(
 ) {}
 ~~~
 
-Các record trên minh họa một cấu hình có kiểu. Framework thực tế có thể dùng class, immutable data object hoặc schema-generated model.
+These records illustrate a typed configuration. Real frameworks may use classes, immutable data objects, or schema-generated models.
 
-### 3.1 Typed configuration
+### 3.1 Typed Configuration
 
-Typed configuration chuyển dữ liệu văn bản thành các trường có kiểu như Boolean, Integer, Duration, Path hoặc enum. Điều này giúp phát hiện lỗi sớm và tránh việc mọi thành phần phải tự chuyển chuỗi.
+Typed configuration converts plain text into strongly typed fields such as Boolean, Integer, Duration, Path, or enum. This catches errors early and spares every component from parsing strings individually.
 
-### 3.2 Immutable configuration snapshot
+### 3.2 Immutable Configuration Snapshots
 
-Sau khi parse và validate, có thể tạo một snapshot bất biến:
+After parsing and validation, construct an immutable snapshot:
 
 ~~~text
 Raw configuration sources
@@ -140,24 +140,24 @@ Immutable configuration snapshot
 Compiler / Workbench / Runtime
 ~~~
 
-Các thành phần trong cùng một lượt xử lý dùng cùng snapshot để không đọc những giá trị khác nhau giữa chừng.
+Components within a single run share the same snapshot so values never shift halfway through.
 
-### 3.3 Phân nhóm cấu hình
+### 3.3 Grouping Configuration
 
-Nhóm theo trách nhiệm giúp tìm kiếm và quản lý dễ hơn:
+Grouping by responsibility simplifies discovery and maintenance:
 
-- language: version, grammar feature, type policy.
-- validation: rule enablement, severity, limits.
-- generation: target, package, output directory.
-- runtime: timeout, retry, connection pool.
-- workspace: source root, include/exclude.
-- editor: completion behavior, formatting.
+- `language`: version, grammar features, type policies.
+- `validation`: rule enablement, severities, error caps.
+- `generation`: target, package, output directory.
+- `runtime`: timeouts, retries, connection pools.
+- `workspace`: source roots, include/exclude patterns.
+- `editor`: completion behavior, formatting.
 
-Tránh tạo một nhóm quá rộng như misc hoặc options chứa nhiều key không liên quan.
+Avoid catch-all groups like `misc` or `options` containing unrelated keys.
 
-### 3.4 Cấu hình mở rộng
+### 3.4 Extensible Configuration
 
-Plugin có thể có namespace riêng:
+Plugins can define their own namespaces:
 
 ~~~yaml
 extensions:
@@ -167,43 +167,43 @@ extensions:
     requireAuditReason: true
 ~~~
 
-Host nên xác thực namespace và schema của plugin. Không nên chấp nhận mọi key tùy ý nếu chúng có thể bị bỏ qua âm thầm.
+The host should validate plugin namespaces and schemas. Never accept arbitrary keys if they might be silently ignored.
 
-## 4. Nguồn cấu hình
+## 4. Configuration Sources
 
-Một ứng dụng thường nhận cấu hình từ nhiều nguồn:
+An application often draws configuration from multiple sources:
 
-- Giá trị mặc định trong code hoặc schema.
-- File cấu hình hệ thống.
-- File cấu hình người dùng.
-- File cấu hình workspace hoặc project.
-- Biến môi trường.
-- Tham số dòng lệnh.
-- Secret manager.
-- API quản trị hoặc remote configuration service.
-- Cấu hình tạm thời trong UI.
+- Code or schema defaults.
+- System configuration files.
+- User configuration files.
+- Workspace or project configuration files.
+- Environment variables.
+- Command-line arguments.
+- Secret managers.
+- Administrative APIs or remote configuration services.
+- Transient UI settings.
 
-Mỗi nguồn có mục đích khác nhau. Ví dụ, tham số dòng lệnh phù hợp để override một lần chạy, còn file project phù hợp để chia sẻ trong version control.
+Each source serves a distinct purpose. Command-line flags suit one-off overrides, whereas project files suit sharing via version control.
 
-### 4.1 Default configuration
+### 4.1 Default Configuration
 
-Default là giá trị được dùng khi không có nguồn nào đặt key. Default nên được mô tả trong schema hoặc configuration model, không rải rác trong nhiều service.
+Defaults apply when no other source specifies a key. Define defaults in the schema or configuration model rather than scattering them across services.
 
-### 4.2 System configuration
+### 4.2 System Configuration
 
-System configuration có thể do quản trị viên thiết lập cho toàn máy hoặc môi trường triển khai. Nó có thể đặt giới hạn bảo mật mà người dùng project không được phép nới lỏng.
+System configuration can be set by administrators per machine or deployment environment. It may enforce security bounds that project users cannot relax.
 
-### 4.3 User configuration
+### 4.3 User Configuration
 
-User configuration lưu lựa chọn cá nhân như editor theme hoặc đường dẫn công cụ. Không nên trộn các preference cá nhân vào file project nếu chúng không cần chia sẻ.
+User configuration stores personal choices like editor themes or local tool paths. Avoid mixing personal preferences into shared project files.
 
-### 4.4 Project configuration
+### 4.4 Project Configuration
 
-Project configuration thường được lưu trong repository để mọi thành viên có cùng thiết lập build, schema và target. Cần tránh lưu credential hoặc thông tin máy cá nhân.
+Project configuration is typically committed to the repository so all team members share consistent build, schema, and target settings. Never store credentials or machine-specific paths there.
 
-### 4.5 Environment variables
+### 4.5 Environment Variables
 
-Environment variables hữu ích trong CI/CD và container:
+Environment variables integrate smoothly with CI/CD and containers:
 
 ~~~text
 DSL_TARGET=java
@@ -211,31 +211,31 @@ DSL_STRICT_TYPES=true
 DSL_OUTPUT_DIR=build/generated
 ~~~
 
-Chúng dễ tích hợp với hệ thống triển khai nhưng thường chỉ chứa chuỗi. Parser phải chuyển đổi và báo lỗi nếu giá trị không hợp lệ.
+They integrate easily with deployment platforms, yet carry only strings. Parsers must convert and error on invalid inputs.
 
-### 4.6 Command-line arguments
+### 4.6 Command-Line Arguments
 
-Ví dụ:
+For example:
 
 ~~~text
 dslc build --target java --strict-types --output build/generated
 ~~~
 
-CLI override có thể hữu ích cho một lần chạy mà không cần sửa file project.
+CLI overrides are convenient for single runs without modifying project files.
 
-### 4.7 Remote configuration
+### 4.7 Remote Configuration
 
-Ứng dụng có thể tải cấu hình từ service quản trị. Cần xác thực nguồn, kiểm tra version, cache, timeout và hành vi khi không kết nối được.
+Applications can fetch configuration from an administrative service. Verify source authenticity, check versions, handle caching and timeouts, and define offline fallback behavior.
 
-### 4.8 Secret store
+### 4.8 Secret Stores
 
-Credential nên được lấy từ secret manager hoặc hệ thống quản lý danh tính phù hợp. File cấu hình có thể chứa reference đến secret thay vì giá trị bí mật trực tiếp.
+Credentials should come from secret managers or proper identity systems. Configuration files may hold references to secrets rather than literal secret values.
 
-## 5. Thứ tự ưu tiên và hợp nhất cấu hình
+## 5. Precedence and Configuration Merging
 
-Khi nhiều nguồn cùng đặt một key, hệ thống cần quy định nguồn nào thắng.
+When multiple sources define the same key, the system must decide which source wins.
 
-Một thứ tự minh họa:
+An illustrative order:
 
 ~~~text
 Built-in defaults
@@ -259,53 +259,53 @@ Command-line arguments
 Effective configuration
 ~~~
 
-Trong ví dụ này, nguồn ở dưới có ưu tiên cao hơn. Hệ thống khác có thể chọn thứ tự khác, nhưng cần công bố rõ.
+In this example, lower entries have higher priority. Other systems may pick a different order, provided it is clearly documented.
 
-### 5.1 Override theo key
+### 5.1 Key-Level Overrides
 
-Thông thường, các nguồn được hợp nhất theo từng key. Nếu file project đặt target=java và CLI đặt target=typescript, giá trị hiệu lực là typescript theo thứ tự trên.
+Sources normally merge key by key. If the project file sets `target=java` and the CLI sets `target=typescript`, the effective value is `typescript` under the order above.
 
-### 5.2 Merge object và replace list
+### 5.2 Object Merging and List Replacement
 
-Không phải mọi kiểu dữ liệu đều nên merge giống nhau:
+Not every data type should merge identically:
 
-- Object có thể merge theo từng key.
-- Scalar thường được thay thế toàn bộ.
-- List có thể replace, append hoặc merge theo identity.
-- Map có thể merge theo key.
+- Objects can merge key by key.
+- Scalars are typically replaced wholesale.
+- Lists can replace, append, or merge by identity.
+- Maps can merge by key.
 
-Chính sách phải được định nghĩa. Nếu list includePaths bị append từ nhiều nguồn, kết quả khác với việc nguồn ưu tiên cao thay thế toàn bộ list.
+Policies must be explicit. Appending `includePaths` across sources yields a very different outcome than having the highest-priority source replace the entire list.
 
-### 5.3 Null và xóa giá trị
+### 5.3 Null and Deleting Values
 
-Một nguồn có thể đặt null để xóa giá trị hoặc biểu thị giá trị rỗng. Cần phân biệt:
+A source may specify `null` to clear a value or indicate emptiness. Distinguish:
 
-- Key không xuất hiện.
-- Key xuất hiện với null.
-- Key xuất hiện với empty string.
-- Key bị xóa tường minh.
+- Key omitted.
+- Key set to `null`.
+- Key set to an empty string.
+- Key explicitly deleted.
 
-Có thể dùng sentinel hoặc cú pháp delete riêng khi cần loại bỏ một giá trị được kế thừa.
+Sentinels or dedicated delete syntax can be used when inherited values need to be removed.
 
-### 5.4 Nguồn bị khóa
+### 5.4 Locked Keys
 
-Một số setting như trust policy, giới hạn bảo mật hoặc endpoint quản trị có thể không cho project override. Configuration merger cần hỗ trợ locked key hoặc policy constraint.
+Settings such as trust policies, security limits, or administrative endpoints may disallow project overrides. Configuration mergers must support locked keys or policy constraints.
 
-### 5.5 Giải thích nguồn của giá trị hiệu lực
+### 5.5 Explaining Effective Value Origins
 
-Để debug, nên có khả năng trả lời:
+For debugging, tools should be able to answer:
 
-- Giá trị hiện tại là gì?
-- Nó đến từ nguồn nào?
-- Có bị override không?
-- Default ban đầu là gì?
-- Key có bị khóa không?
+- What is the current value?
+- Which source supplied it?
+- Was it overridden?
+- What was the initial default?
+- Is the key locked?
 
-Thông tin provenance giúp người dùng hiểu vì sao một giá trị có hiệu lực.
+Provenance helps users understand why a given value took effect.
 
-## 6. Parsing configuration
+## 6. Parsing Configuration
 
-Sau khi chọn nguồn và đọc byte, hệ thống cần parse nội dung theo format.
+After selecting sources and reading bytes, parse content according to format.
 
 ~~~text
 Configuration file
@@ -326,38 +326,38 @@ Generic syntax tree
 Bind to typed model
 ~~~
 
-### 6.1 Chọn parser
+### 6.1 Choosing a Parser
 
-Mỗi format cần parser tương ứng. Không nên parse YAML bằng cách tự tách dòng hoặc parse CSV bằng split dấu phẩy vì các format có quy tắc quote, escape và nesting riêng.
+Every format requires a dedicated parser. Never parse YAML by splitting lines or CSV by splitting commas, as formats have specific quoting, escaping, and nesting rules.
 
-### 6.2 Parser error
+### 6.2 Parser Errors
 
-Diagnostic nên chỉ ra:
+Diagnostics should indicate:
 
-- File hoặc nguồn cấu hình.
-- Dòng và cột.
-- Key hoặc node liên quan.
-- Loại lỗi cú pháp.
-- Gợi ý sửa nếu có thể.
+- Configuration file or source.
+- Line and column.
+- Key or node involved.
+- Syntax error category.
+- Fix suggestions if possible.
 
-### 6.3 Unknown keys
+### 6.3 Unknown Keys
 
-Nếu file có key mà schema không biết, hệ thống có thể:
+If a file contains keys unknown to the schema, the system can:
 
-- Từ chối.
-- Cảnh báo.
-- Bỏ qua theo chế độ tương thích.
-- Chuyển key cho plugin sở hữu namespace tương ứng.
+- Reject them.
+- Warn.
+- Ignore them in compatibility mode.
+- Forward them to the plugin owning the namespace.
 
-Chính sách cần rõ. Bỏ qua mọi key không biết có thể che giấu lỗi đánh máy.
+The policy must be explicit. Ignoring all unknown keys hides typos.
 
-### 6.4 Duplicate keys
+### 6.4 Duplicate Keys
 
-Một số parser hoặc format cho phép key trùng theo cách khác nhau. Với cấu hình, duplicate key thường gây mơ hồ. Nên từ chối hoặc áp dụng chính sách được tài liệu hóa, thay vì phụ thuộc parser implementation.
+Parsers and formats differ in how they treat duplicate keys. For configuration, duplicate keys introduce ambiguity. Reject them or enforce a documented policy rather than relying on parser implementation quirks.
 
-### 6.5 Include file
+### 6.5 File Includes
 
-Một file cấu hình có thể include file khác:
+A configuration file may include other files:
 
 ~~~yaml
 include:
@@ -365,23 +365,23 @@ include:
   - config/development.yml
 ~~~
 
-Include cần quy tắc về:
+Includes require rules covering:
 
-- Đường dẫn tương đối tính từ đâu.
-- Thứ tự áp dụng.
-- Vòng lặp include.
-- Giới hạn độ sâu.
-- File không tồn tại.
-- Quyền đọc file.
-- Có cho phép URL hoặc remote include không.
+- Base directory for relative paths.
+- Application order.
+- Include cycles.
+- Depth limits.
+- Missing files.
+- File read permissions.
+- Whether URLs or remote includes are permitted.
 
-Không nên tải URL hoặc đọc path tùy ý từ cấu hình không tin cậy.
+Never fetch arbitrary URLs or read unconstrained paths from untrusted configuration.
 
-## 7. Binding vào kiểu dữ liệu
+## 7. Binding to Data Types
 
-Sau khi parse thành generic tree, binder chuyển dữ liệu thành model có kiểu.
+After parsing into a generic tree, the binder maps data into a typed model.
 
-Ví dụ YAML:
+YAML example:
 
 ~~~yaml
 retry:
@@ -398,89 +398,89 @@ public record RetryConfiguration(
 ) {}
 ~~~
 
-### 7.1 Type conversion
+### 7.1 Type Conversion
 
-Binder có thể chuyển:
+The binder can convert:
 
-- Chuỗi số thành integer hoặc decimal.
-- Chuỗi duration thành Duration.
-- Chuỗi path thành Path.
-- Tên enum thành enum constant.
-- Mapping thành record hoặc class.
+- Numeric strings into integers or decimals.
+- Duration strings into `Duration`.
+- Path strings into `Path`.
+- Enum names into enum constants.
+- Mappings into records or classes.
 
-Chuyển đổi cần tường minh. Không nên ép kiểu tự động theo cách mất dữ liệu.
+Conversions must be explicit. Never coerce values implicitly in ways that drop precision or meaning.
 
-### 7.2 Numeric precision
+### 7.2 Numeric Precision
 
-Nếu cấu hình có giá trị tiền tệ hoặc precision, tránh parse thành double khi cần decimal chính xác. Xác định rõ kiểu số và giới hạn.
+When configuration carries monetary or high-precision values, avoid parsing into `double` when exact decimal arithmetic is needed. Specify exact numeric types and limits.
 
-### 7.3 Enum
+### 7.3 Enums
 
-Ví dụ:
+For example:
 
 ~~~yaml
 generation:
   target: java
 ~~~
 
-Binder chuyển java thành TargetLanguage.JAVA. Nếu giá trị là target không được hỗ trợ, diagnostic nên liệt kê các lựa chọn hợp lệ.
+The binder maps `java` to `TargetLanguage.JAVA`. If an unsupported target appears, diagnostics should list valid options.
 
-### 7.4 Path
+### 7.4 Paths
 
-Path tương đối cần có base directory rõ ràng. Một path trong project config thường được resolve tương đối với thư mục project, còn path trong user config có thể dùng một base khác.
+Relative paths need a clear base directory. A path in project config typically resolves relative to the project directory, while a path in user config may use a different base.
 
-### 7.5 Duration
+### 7.5 Durations
 
-Định dạng như 5s, 200ms hoặc PT5S cần một grammar xác định. Không nên tự đoán đơn vị nếu thiếu suffix.
+Formats such as `5s`, `200ms`, or `PT5S` require an unambiguous grammar. Never guess units when a suffix is missing.
 
-### 7.6 Không ép kiểu im lặng
+### 7.6 No Silent Coercion
 
-Nếu retryCount là chuỗi "many", không nên tự đổi thành 0. Hãy báo lỗi cấu hình và chỉ áp dụng default nếu chính sách cho phép fallback rõ ràng.
+If `retryCount` is `"many"`, never silently coerce it to `0`. Report a configuration error, falling back to defaults only under an explicitly permitted policy.
 
-## 8. Default value và giá trị thiếu
+## 8. Default Values and Missing Values
 
-Default giúp cấu hình ngắn gọn, nhưng cần được thiết kế cẩn thận.
+Defaults keep configuration concise, yet must be designed carefully.
 
-Ví dụ:
+For example:
 
 ~~~yaml
 validation:
   maximumErrors: 100
 ~~~
 
-Nếu failOnWarning không xuất hiện, hệ thống có thể dùng default false.
+If `failOnWarning` is omitted, the system can apply a default of `false`.
 
-### 8.1 Default ở một nơi
+### 8.1 Single Source of Truth for Defaults
 
-Nên định nghĩa default trong schema hoặc configuration model. Nếu mỗi service tự đặt default, cùng một key có thể có giá trị khác nhau.
+Define defaults in the schema or configuration model. If every service invents its own defaults, the same key can end up with conflicting values.
 
-### 8.2 Missing và null
+### 8.2 Missing vs. Null
 
-Missing có thể có nghĩa dùng default. Null có thể có nghĩa không có giá trị, xóa giá trị kế thừa hoặc dữ liệu không hợp lệ. Không nên gộp chúng nếu semantics khác nhau.
+Missing can trigger defaults. `Null` can mean no value, clearing an inherited value, or invalid input. Never conflate them if their semantics differ.
 
-### 8.3 Default phụ thuộc môi trường
+### 8.3 Environment-Dependent Defaults
 
-Một số default có thể phụ thuộc môi trường:
+Some defaults vary by environment:
 
-- Development bật debug.
-- Production tắt verbose logging.
-- CI dùng deterministic build.
+- Development enables debug mode.
+- Production disables verbose logging.
+- CI enables deterministic builds.
 
-Nếu dùng environment-dependent defaults, cần ghi nhận môi trường hoặc effective configuration để tái lập.
+When using environment-dependent defaults, record the environment or effective configuration for reproducibility.
 
-### 8.4 Default phụ thuộc field khác
+### 8.4 Field-Dependent Defaults
 
-Ví dụ outputDirectory có thể mặc định là build/generated khi target là Java và dist/generated khi target là TypeScript. Default phụ thuộc cần được tính sau khi các giá trị liên quan đã được resolve.
+For instance, `outputDirectory` might default to `build/generated` when target is Java and `dist/generated` when target is TypeScript. Compute dependent defaults after related keys are resolved.
 
-### 8.5 Deprecation của default
+### 8.5 Deprecating Defaults
 
-Khi đổi default, hành vi ứng dụng có thể thay đổi dù file cấu hình không đổi. Cần ghi nhận thay đổi trong release notes và cân nhắc migration hoặc pin version.
+Changing a default can alter application behavior without touching configuration files. Document changes in release notes and consider migrations or version pinning.
 
-## 9. Validation cấu hình
+## 9. Configuration Validation
 
-Một file parse thành công chưa chắc là cấu hình hợp lệ.
+A file that parses cleanly is not automatically a valid configuration.
 
-Nên chia validation thành nhiều tầng:
+Layer validation into stages:
 
 1. Syntax validation.
 2. Type validation.
@@ -489,9 +489,9 @@ Nên chia validation thành nhiều tầng:
 5. Environment validation.
 6. Security/policy validation.
 
-### 9.1 Schema validation
+### 9.1 Schema Validation
 
-Ví dụ:
+For example:
 
 ~~~yaml
 generation:
@@ -499,20 +499,20 @@ generation:
   packagePrefix: com.example.generated
 ~~~
 
-Schema có thể yêu cầu target là một trong java, typescript hoặc python; packagePrefix là chuỗi hợp lệ.
+The schema can require `target` to be one of `java`, `typescript`, or `python`, and `packagePrefix` to be a valid package string.
 
-### 9.2 Range validation
+### 9.2 Range Validation
 
 ~~~yaml
 validation:
   maximumErrors: 100
 ~~~
 
-maximumErrors có thể phải nằm trong khoảng 1 đến 10000.
+`maximumErrors` may be constrained between `1` and `10000`.
 
-### 9.3 Cross-field validation
+### 9.3 Cross-Field Validation
 
-Một số key chỉ hợp lệ khi đi cùng nhau:
+Certain keys are valid only together:
 
 ~~~yaml
 remoteCache:
@@ -520,33 +520,33 @@ remoteCache:
   endpoint: https://cache.example.test
 ~~~
 
-Nếu enabled là true thì endpoint phải tồn tại. Nếu enabled là false, endpoint có thể được bỏ qua.
+If `enabled` is `true`, `endpoint` must exist. If `enabled` is `false`, `endpoint` may be omitted.
 
-### 9.4 Environment validation
+### 9.4 Environment Validation
 
-Một đường dẫn có thể hợp lệ về cú pháp nhưng file không tồn tại hoặc process không có quyền đọc. Đây là lỗi môi trường, khác với lỗi schema.
+A path may be syntactically valid yet point to a missing file or lack read permissions. That is an environment error, distinct from a schema error.
 
-### 9.5 Semantic validation
+### 9.5 Semantic Validation
 
-Một cấu hình có thể đúng kiểu nhưng vi phạm quy tắc nghiệp vụ. Ví dụ timeout của một bước workflow không được lớn hơn deadline của toàn workflow.
+A configuration can be well-typed yet violate domain rules. For instance, a single workflow step's timeout must not exceed the entire workflow's deadline.
 
 ### 9.6 Diagnostics
 
-Diagnostic nên chứa:
+Diagnostics should include:
 
 - Configuration key.
-- Nguồn file hoặc environment variable.
-- Source range nếu parser cung cấp.
+- Source file or environment variable.
+- Source range when provided by the parser.
 - Severity.
-- Giá trị hiện tại (đã che secret nếu cần).
-- Giá trị mong đợi hoặc tập giá trị hợp lệ.
-- Gợi ý khắc phục.
+- Current value (with secrets redacted as needed).
+- Expected value or valid set.
+- Fix suggestions.
 
-Không đưa giá trị secret nguyên văn vào message hoặc log.
+Never place raw secret values into messages or logs.
 
-## 10. Hợp nhất cấu hình và tạo effective configuration
+## 10. Merging Configuration and Producing Effective Configuration
 
-Sau khi từng nguồn được parse và validate sơ bộ, hệ thống hợp nhất chúng.
+After each source is parsed and pre-validated, the system merges them.
 
 ~~~text
 Defaults ----\
@@ -560,15 +560,15 @@ CLI -----------/                Final validation
                                 Apply configuration
 ~~~
 
-### 10.1 Hai giai đoạn validation
+### 10.1 Two-Stage Validation
 
-Validation từng nguồn có thể kiểm tra cú pháp và kiểu. Validation sau merge kiểm tra những ràng buộc chỉ biết được khi có effective values.
+Per-source validation checks syntax and types. Post-merge validation checks constraints that can only be evaluated once effective values exist.
 
-Ví dụ, file project không có endpoint nhưng environment variable cung cấp endpoint. Chỉ sau merge mới biết cấu hình cuối có đủ thông tin.
+For example, a project file may omit `endpoint` while an environment variable supplies it. Only after merging do we know the final configuration is complete.
 
-### 10.2 Merge có provenance
+### 10.2 Provenance-Preserving Merges
 
-Mỗi giá trị hiệu lực có thể lưu nguồn tạo ra nó:
+Each effective value can store the source that produced it:
 
 ~~~text
 target:
@@ -579,40 +579,40 @@ target:
     - default
 ~~~
 
-Provenance không nhất thiết được lưu trong object runtime chính, nhưng hữu ích cho diagnostics và lệnh giải thích cấu hình.
+Provenance does not need to live inside the core runtime config object, yet is invaluable for diagnostics and `explain` commands.
 
-### 10.3 Không thay đổi global state trong lúc merge
+### 10.3 Avoid Mutating Global State During Merge
 
-Hãy xây effective configuration mới như một snapshot. Chỉ công bố snapshot sau khi parse, merge và validation hoàn tất.
+Construct the new effective configuration as an isolated snapshot. Publish it only after parsing, merging, and validation all pass.
 
-### 10.4 Configuration fingerprint
+### 10.4 Configuration Fingerprints
 
-Có thể tính fingerprint từ effective configuration đã canonicalize để:
+Compute a fingerprint from the canonicalized effective configuration to:
 
-- Xác định build có cùng cấu hình không.
-- Làm cache key.
-- Ghi metadata artifact.
-- So sánh giữa môi trường.
+- Check whether two builds share identical settings.
+- Serve as a cache key.
+- Attach build artifact metadata.
+- Compare across environments.
 
-Không đưa secret thô vào fingerprint hoặc log. Nếu secret ảnh hưởng kết quả, dùng identifier/version của secret hoặc một cơ chế fingerprint an toàn phù hợp.
+Never include raw secrets in fingerprints or logs. If a secret affects outputs, use its identifier/version or a dedicated safe fingerprinting scheme.
 
-## 11. Áp dụng cấu hình vào framework
+## 11. Applying Configuration to the Framework
 
-Sau khi tạo effective configuration hợp lệ, framework cần áp dụng nó vào các service.
+Once a valid effective configuration is built, the framework supplies it to services.
 
-### 11.1 Constructor injection
+### 11.1 Constructor Injection
 
-Một cách an toàn là truyền configuration khi tạo service:
+A clean approach injects configuration at service construction:
 
 ~~~java
 Compiler compiler = new Compiler(configuration);
 ~~~
 
-Service nhận snapshot bất biến và không cần tự đọc file cấu hình.
+The service receives an immutable snapshot and never reads config files directly.
 
-### 11.2 Configuration provider
+### 11.2 Configuration Providers
 
-Một provider có thể cung cấp snapshot hiện tại:
+A provider can expose the active snapshot:
 
 ~~~java
 interface ConfigurationProvider {
@@ -620,53 +620,53 @@ interface ConfigurationProvider {
 }
 ~~~
 
-Với request cần tính nhất quán, nên lấy snapshot một lần rồi truyền xuống các tầng thay vì gọi current() nhiều lần giữa chừng.
+For requests requiring internal consistency, capture `current()` once and pass it through layers rather than calling `current()` repeatedly mid-request.
 
-### 11.3 Tách configuration khỏi business logic
+### 11.3 Separate Configuration from Business Logic
 
-Không nên để mọi hàm tự đọc environment variable hoặc parse YAML. Hãy tập trung việc đọc và hợp nhất ở một lớp, rồi truyền giá trị đã được kiểm tra vào thành phần cần dùng.
+Avoid scattering environment-variable reads or YAML parsing across functions. Centralize loading and merging in one layer, passing validated values into components.
 
-### 11.4 Startup configuration
+### 11.4 Startup Configuration
 
-Một số key phải được biết trước khi khởi tạo service, ví dụ port, storage provider hoặc database connection. Chúng cần được load trước startup phase tương ứng.
+Keys like ports, storage providers, or database connections must be known before initializing services. Load them before the corresponding startup phase.
 
-### 11.5 Runtime configuration
+### 11.5 Runtime Configuration
 
-Một số key có thể thay đổi khi ứng dụng đang chạy, ví dụ log level hoặc feature flag. Chỉ các thành phần được thiết kế hỗ trợ dynamic update mới nên nhận thay đổi đó.
+Keys like log levels or feature flags can change while running. Only components designed for dynamic updates should consume live updates.
 
-## 12. Static configuration và dynamic configuration
+## 12. Static vs. Dynamic Configuration
 
-Không phải mọi setting đều có thể reload an toàn.
+Not every setting can be reloaded safely.
 
-| Loại | Ví dụ | Cách áp dụng |
+| Category | Examples | Application Mechanism |
 |---|---|---|
-| Startup-only | Port, plugin classpath | Cần restart |
+| Startup-only | Ports, plugin classpath | Requires restart |
 | Workspace-scoped | Source roots, schema paths | Reload project/index |
-| Request-scoped | Timeout override cho một request | Gắn vào request context |
-| Dynamic | Log level, một số feature flag | Cập nhật snapshot hoặc service |
-| Immutable build input | Language version, target | Tạo build mới |
+| Request-scoped | Per-request timeout override | Attached to request context |
+| Dynamic | Log level, selected feature flags | Update snapshot or service |
+| Immutable build input | Language version, target | Start a new build |
 
-### 12.1 Startup-only
+### 12.1 Startup-Only
 
-Thay đổi port sau khi server đã bind thường không thể chỉ cập nhật một field. Cần lifecycle restart hoặc cơ chế rebind riêng.
+Changing a port after a server has bound typically cannot just mutate a field. A lifecycle restart or dedicated rebind mechanism is needed.
 
-### 12.2 Dynamic setting
+### 12.2 Dynamic Settings
 
-Log level có thể thay đổi runtime nếu logger hỗ trợ. Tuy nhiên, thay đổi cần được công bố nhất quán đến các component.
+Log levels can change at runtime if supported by the logger. However, changes must propagate consistently across components.
 
-### 12.3 Immutable build input
+### 12.3 Immutable Build Inputs
 
-Language version hoặc target code generation thường cần tạo compilation context mới. Không nên đổi giữa chừng khi một build đang chạy.
+Language version or generation targets usually require a fresh compilation context. Never change them mid-build.
 
-### 12.4 Ghi rõ khả năng reload
+### 12.4 Document Reloadability
 
-Schema hoặc documentation nên nêu setting nào reloadable, setting nào cần restart và phạm vi ảnh hưởng.
+Schemas or documentation should indicate which settings are reloadable, which require restarts, and their impact scope.
 
-## 13. Reload cấu hình
+## 13. Reloading Configuration
 
-Reload là quá trình đọc lại nguồn cấu hình và áp dụng một snapshot mới.
+Reloading is the process of re-reading configuration sources and applying a fresh snapshot.
 
-Một quy trình:
+Workflow:
 
 ~~~text
 File change / admin update
@@ -693,13 +693,13 @@ Publish snapshot atomically
 Notify interested services
 ~~~
 
-### 13.1 Validate trước khi publish
+### 13.1 Validate Before Publishing
 
-Nếu cấu hình mới không hợp lệ, giữ snapshot cũ và báo lỗi. Không nên thay thế cấu hình đang hoạt động bằng object chưa được validate.
+If the new configuration is invalid, retain the old snapshot and report errors. Never replace active configuration with an unvalidated object.
 
-### 13.2 Atomic swap
+### 13.2 Atomic Swap
 
-Một cách là lưu snapshot trong AtomicReference:
+One approach stores snapshots in an `AtomicReference`:
 
 ~~~java
 AtomicReference<ConfigurationSnapshot> current =
@@ -710,45 +710,45 @@ void publish(ConfigurationSnapshot next) {
 }
 ~~~
 
-Các request mới lấy snapshot mới. Request đang chạy có thể tiếp tục dùng snapshot cũ đến khi kết thúc.
+New requests pick up the new snapshot, while in-flight requests continue using the old snapshot until finished.
 
-### 13.3 Listener
+### 13.3 Listeners
 
-Service có thể đăng ký listener để nhận thông báo cấu hình thay đổi. Listener cần được quản lý lifecycle và không nên làm chậm quá trình publish.
+Services can register listeners for configuration changes. Manage listener lifecycles carefully and prevent slow listeners from blocking publication.
 
-### 13.4 Debounce file watcher
+### 13.4 Debouncing File Watchers
 
-Một lần lưu file có thể tạo nhiều filesystem event. Watcher nên debounce hoặc chờ file ổn định trước khi parse, nhưng không được bỏ lỡ thay đổi thực sự.
+A single file save can emit multiple filesystem events. Debounce events or wait for files to settle before parsing, without dropping real updates.
 
-### 13.5 Reload thất bại
+### 13.5 Failed Reloads
 
-Nếu parse hoặc validation thất bại:
+If parsing or validation fails:
 
-- Giữ snapshot cũ.
-- Báo lỗi gắn với nguồn cấu hình.
-- Ghi nhận thời điểm reload thất bại.
-- Không để một phần service dùng cấu hình mới và phần khác dùng cấu hình cũ ngoài chủ ý.
+- Keep the old snapshot.
+- Report errors tied to the configuration source.
+- Record the failed reload timestamp.
+- Never accidentally leave some services on the new config and others on the old config.
 
-### 13.6 Reload nhiều file
+### 13.6 Reloading Multiple Files
 
-Nếu configuration gồm nhiều file, cần xác định snapshot được tạo từ một phiên bản nhất quán của tất cả file. Nếu file thay đổi trong lúc đọc, có thể cần đọc lại hoặc dùng version/hash để phát hiện.
+If configuration spans multiple files, ensure the snapshot comes from a consistent version of all files. If files change mid-read, retry or detect mismatches via versions/hashes.
 
-## 14. Secret và dữ liệu nhạy cảm
+## 14. Secrets and Sensitive Data
 
-Configuration thường chứa hoặc tham chiếu đến:
+Configuration often contains or references:
 
-- Password.
-- API token.
-- Private key.
-- Database credential.
-- Certificate.
-- Signing secret.
+- Passwords.
+- API tokens.
+- Private keys.
+- Database credentials.
+- Certificates.
+- Signing secrets.
 
-Các giá trị này cần xử lý riêng.
+Handle these separately.
 
-### 14.1 Không commit secret vào repository
+### 14.1 Never Commit Secrets to Repositories
 
-File project nên chứa tên biến hoặc reference:
+Project files should hold variable names or references:
 
 ~~~yaml
 database:
@@ -757,164 +757,164 @@ database:
     fromSecret: billing/database-password
 ~~~
 
-Runtime lấy secret từ secret provider theo identity được cấp.
+The runtime fetches secrets from the secret provider using its granted identity.
 
-### 14.2 Environment variable
+### 14.2 Environment Variables
 
-Environment variable có thể dùng cho môi trường đơn giản hoặc container, nhưng cần nhớ chúng có thể xuất hiện trong process inspection, dump hoặc diagnostic nếu ứng dụng xử lý sai.
+Environment variables work for simple setups or containers, though they can appear in process inspection, dumps, or diagnostics if mishandled.
 
-### 14.3 Secret manager
+### 14.3 Secret Managers
 
-Secret manager có thể cung cấp:
+A secret manager offers:
 
 - Access control.
 - Rotation.
-- Audit.
+- Auditing.
 - Versioning.
 - Expiration.
 
-Ứng dụng cần xử lý secret hết hạn hoặc rotation mà không ghi credential vào log.
+Applications must handle expiring or rotated secrets without logging credentials.
 
 ### 14.4 Redaction
 
-Khi hiển thị effective configuration, các trường secret phải được che:
+When displaying effective configuration, mask secret fields:
 
 ~~~text
 database.password = ********
 api.token = [REDACTED]
 ~~~
 
-Redaction cần dựa trên metadata/schema của key, không chỉ dựa vào tên có chứa password. Secret có thể nằm trong field tên khác.
+Drive redaction from key schema/metadata rather than just checking if a field name contains `password`. Secrets can reside in differently named fields.
 
-### 14.5 Không đưa secret vào error message
+### 14.5 Never Include Secrets in Error Messages
 
-Nếu kết nối thất bại, message nên nói nguồn và loại lỗi, không in URL chứa password hoặc nguyên văn credential.
+When connections fail, report source and failure category without printing URLs containing passwords or raw credentials.
 
-## 15. Bảo mật của configuration
+## 15. Configuration Security
 
-Configuration có thể điều khiển file path, plugin, network endpoint, command hoặc quyền runtime. Vì vậy, nó là một bề mặt tấn công.
+Configuration can control file paths, plugins, network endpoints, commands, and runtime permissions—making it an attack surface.
 
-### 15.1 Path traversal
+### 15.1 Path Traversal
 
-Nếu cấu hình cho phép output path, không nên chấp nhận đường dẫn tùy ý vượt ra ngoài vùng được phép. Chuẩn hóa path và kiểm tra root policy.
+If configuration specifies output paths, never accept arbitrary paths escaping permitted boundaries. Canonicalize paths and verify against root policies.
 
-### 15.2 Remote include
+### 15.2 Remote Includes
 
-Một file cấu hình không tin cậy có thể yêu cầu tải remote include. Điều này có thể tạo SSRF hoặc tải nội dung ngoài dự kiến. Chỉ cho phép nếu có policy, allowlist và kiểm tra nguồn.
+Untrusted configuration files might request remote includes, risking SSRF or unexpected code/data loading. Permit them only with strict policies, allowlists, and source verification.
 
-### 15.3 Plugin activation
+### 15.3 Plugin Activation
 
-Không tự động nạp mã plugin chỉ vì một file cấu hình có tên plugin. Cần xác thực nguồn, dependency và quyền.
+Never automatically load plugin code solely because a configuration names a plugin. Verify origin, dependencies, and permissions.
 
-### 15.4 Unsafe deserialization
+### 15.4 Unsafe Deserialization
 
-Dùng safe parser cho YAML hoặc format có khả năng gắn tag/constructor. Không deserialize object tùy ý từ dữ liệu không tin cậy.
+Use safe parsers for YAML or formats supporting type tags/constructors. Never deserialize arbitrary objects from untrusted data.
 
-### 15.5 Resource exhaustion
+### 15.5 Resource Exhaustion
 
-Giới hạn:
+Bound:
 
-- Kích thước file.
-- Độ sâu cấu trúc.
-- Số include.
-- Số key.
-- Kích thước string.
-- Thời gian parse.
+- File size.
+- Nesting depth.
+- Include count.
+- Key count.
+- String lengths.
+- Parse duration.
 
-### 15.6 Configuration injection
+### 15.6 Configuration Injection
 
-Nếu giá trị cấu hình được nhúng vào SQL, shell hoặc HTML, phải dùng API tham số hóa hoặc serializer đúng ngữ cảnh. Không nối chuỗi tùy tiện.
+If configuration values are embedded into SQL, shell commands, or HTML, use parameterized APIs or context-aware serializers. Never concatenate strings carelessly.
 
-### 15.7 Quyền override
+### 15.7 Override Permissions
 
-Project config không nên có quyền tắt policy bảo mật do quản trị viên bắt buộc. Cần tách setting có thể override và setting được khóa.
+Project configs must not disable mandatory administrator security policies. Separate overridable settings from locked settings.
 
-## 16. Persistence và lưu cấu hình
+## 16. Persistence and Storing Configuration
 
-Hệ thống cần quyết định cấu hình được lưu ở đâu và theo vòng đời nào.
+The system must decide where configuration lives and under what lifecycle.
 
-### 16.1 File trong repository
+### 16.1 Repository Files
 
-Project config được commit để nhóm dùng chung. Nên chứa giá trị có thể tái lập và tránh thông tin phụ thuộc máy cá nhân.
+Project configs committed to VCS are shared by the team. Keep values reproducible and free of personal-machine specifics.
 
-### 16.2 User home
+### 16.2 User Home Directory
 
-User preferences có thể nằm trong thư mục cấu hình người dùng. Chúng không nên làm thay đổi build của project nếu không được yêu cầu.
+User preferences can live in the user's config directory. They must not alter project build outputs unless explicitly requested.
 
-### 16.3 Database
+### 16.3 Databases
 
-Ứng dụng quản trị có thể lưu cấu hình trong database để hỗ trợ nhiều workspace hoặc người dùng. Cần version, transaction và audit.
+Management applications can store configurations in a database to support multiple workspaces or users. Require versioning, transactions, and auditing.
 
-### 16.4 Remote configuration service
+### 16.4 Remote Configuration Services
 
-Service trung tâm giúp quản lý nhiều instance nhưng cần xác thực, cache, fallback và consistency policy.
+Centralized services ease managing many instances while requiring authentication, caching, fallbacks, and consistency policies.
 
-### 16.5 Atomic file write
+### 16.5 Atomic File Writes
 
-Khi ghi file cấu hình:
+When writing configuration files:
 
-1. Serialize vào file tạm.
-2. Flush và đóng file.
-3. Validate file vừa ghi nếu cần.
-4. Replace file đích theo cơ chế atomic được filesystem hỗ trợ.
+1. Serialize to a temporary file.
+2. Flush and close the file.
+3. Validate the written file if needed.
+4. Atomically replace the target file via filesystem-supported primitives.
 
-Điều này giảm nguy cơ file bị cắt cụt nếu tiến trình dừng giữa lúc ghi. Atomic rename và durability phụ thuộc filesystem và nền tảng.
+This prevents truncated files if a process crashes mid-write. Atomic rename and durability depend on the filesystem and platform.
 
-### 16.6 Concurrent update
+### 16.6 Concurrent Updates
 
-Hai tiến trình cùng sửa cấu hình có thể ghi đè lẫn nhau. Có thể dùng lock, revision number, compare-and-swap hoặc service quản lý cấu hình có version.
+Two processes editing configuration concurrently can overwrite each other. Use locks, revision numbers, compare-and-swap, or a versioned config management service.
 
-## 17. Configuration schema và documentation
+## 17. Configuration Schemas and Documentation
 
-Một configuration schema là hợp đồng giữa người viết file và ứng dụng.
+A configuration schema is the contract between file authors and the application.
 
-Schema nên mô tả:
+Schemas should specify:
 
 - Key path.
-- Kiểu dữ liệu.
+- Data type.
 - Required/optional.
 - Default.
 - Nullable.
-- Min/max hoặc pattern.
+- Min/max or pattern.
 - Enum choices.
 - Reloadability.
 - Override policy.
 - Secret classification.
-- Deprecated/removed version.
+- Deprecated/removed versions.
 
-Ví dụ bảng tài liệu:
+Example documentation table:
 
-| Key | Type | Default | Reloadable | Mô tả |
+| Key | Type | Default | Reloadable | Description |
 |---|---|---|---|---|
-| language.version | integer | 1 | No | Phiên bản DSL |
-| language.strictTypes | boolean | true | Theo project reload | Bật kiểm tra kiểu nghiêm ngặt |
-| validation.maximumErrors | integer | 100 | Có | Số lỗi tối đa tích lũy |
-| generation.target | enum | java | No trong build đang chạy | Backend sinh mã |
-| runtime.requestTimeout | duration | 5s | Có nếu service hỗ trợ | Timeout request |
+| language.version | integer | 1 | No | DSL version |
+| language.strictTypes | boolean | true | On project reload | Enables strict type checking |
+| validation.maximumErrors | integer | 100 | Yes | Maximum accumulated errors |
+| generation.target | enum | java | No during active build | Code generation backend |
+| runtime.requestTimeout | duration | 5s | Yes if service supports | Request timeout |
 
-### 17.1 Machine-readable schema
+### 17.1 Machine-Readable Schemas
 
-Schema có thể được dùng bởi editor để cung cấp completion, hover, validation và documentation. Một schema tốt giúp người dùng biết key nào hợp lệ trước khi chạy ứng dụng.
+Editors can consume schemas to provide completion, hover, validation, and documentation. A good schema tells users which keys are valid before running the application.
 
 ### 17.2 Deprecation
 
-Key cũ nên được đánh dấu deprecated với thông tin thay thế và phiên bản loại bỏ dự kiến.
+Legacy keys should be marked deprecated with replacement guidance and planned removal versions.
 
-### 17.3 Unknown key policy
+### 17.3 Unknown Key Policies
 
-Trong development, có thể báo warning cho key lạ. Trong production hoặc CI, có thể từ chối để tránh cấu hình sai âm thầm.
+In development, unknown keys can trigger warnings. In production or CI, reject them to avoid silent misconfiguration.
 
 ### 17.4 Examples
 
-Mỗi nhóm cấu hình nên có ví dụ nhỏ và ví dụ đầy đủ. Ví dụ cần phản ánh đúng default và version của schema.
+Provide both minimal and complete examples for every configuration group, accurately reflecting current schema defaults and versions.
 
-## 18. Versioning và migration cấu hình
+## 18. Configuration Versioning and Migration
 
-Cấu hình tồn tại lâu dài và có thể được đọc bởi phiên bản ứng dụng khác.
+Configurations live long-term and may be read by newer or older application versions.
 
-### 18.1 Schema version
+### 18.1 Schema Versions
 
-Ví dụ:
+For example:
 
 ~~~yaml
 schemaVersion: 2
@@ -922,55 +922,55 @@ generation:
   target: java
 ~~~
 
-Schema version giúp ứng dụng chọn parser, validator hoặc migration tương ứng.
+Schema versions let the application pick the matching parser, validator, or migration.
 
-### 18.2 Backward compatibility
+### 18.2 Backward Compatibility
 
-Ứng dụng mới có thể đọc cấu hình cũ và chuyển đổi sang model mới.
+Newer applications can read older configurations and transform them into the new model.
 
-### 18.3 Forward compatibility
+### 18.3 Forward Compatibility
 
-Ứng dụng cũ có thể gặp key mới. Nó có thể bỏ qua unknown key nếu hợp đồng cho phép, nhưng cần cẩn thận vì bỏ qua key bảo mật hoặc key bắt buộc có thể gây hành vi sai.
+Older applications may encounter newer keys. They may ignore unknown keys if permitted by contract, though caution is warranted since ignoring security or mandatory keys can produce wrong behavior.
 
 ### 18.4 Migration
 
-Ví dụ đổi:
+For instance, migrating:
 
 ~~~yaml
 compiler:
   strict: true
 ~~~
 
-thành:
+to:
 
 ~~~yaml
 language:
   strictTypes: true
 ~~~
 
-Migration cần:
+Migration steps:
 
-1. Đọc schema version cũ.
-2. Parse bằng model tương ứng.
-3. Chuyển key và giá trị.
-4. Kiểm tra collision nếu cả key cũ và mới cùng tồn tại.
-5. Validate model mới.
-6. Hiển thị diff hoặc backup.
-7. Ghi file mới nếu người dùng hoặc workflow cho phép.
+1. Read the old schema version.
+2. Parse using its corresponding model.
+3. Transform keys and values.
+4. Detect collisions if both old and new keys appear.
+5. Validate against the new model.
+6. Display diff or create backups.
+7. Write the new file if approved by user or workflow.
 
-### 18.5 Không tự ghi đè cấu hình cũ khi đọc
+### 18.5 Never Overwrite Legacy Files Silently on Read
 
-Parsing không nên âm thầm sửa file nguồn. Tách migration thành thao tác riêng để người dùng có thể xem và kiểm soát thay đổi.
+Parsing should never quietly modify source files. Keep migration an explicit step so users can review and control changes.
 
-### 18.6 Deprecation window
+### 18.6 Deprecation Windows
 
-Thông báo key deprecated trước khi loại bỏ. Nêu rõ phiên bản cuối cùng hỗ trợ và cách thay thế.
+Announce deprecated keys before removing them. State the last supported version and migration path clearly.
 
-## 19. Cấu hình cho môi trường và deployment
+## 19. Environment and Deployment Configuration
 
-Một project DSL có thể chạy trong development, test, staging và production.
+A DSL project may run across `development`, `test`, `staging`, and `production`.
 
-Ví dụ:
+For example:
 
 ~~~text
 config/
@@ -980,96 +980,96 @@ config/
   production.yml
 ~~~
 
-### 19.1 Base configuration
+### 19.1 Base Configuration
 
-Base chứa giá trị chung cho mọi môi trường.
+`base` holds values shared across all environments.
 
-### 19.2 Environment override
+### 19.2 Environment Overrides
 
-File môi trường chỉ chứa các khác biệt cần thiết. Tránh sao chép toàn bộ cấu hình base vì hai file dễ lệch nhau.
+Environment files contain only necessary differences. Avoid duplicating the full base config, as files quickly drift.
 
-### 19.3 Environment identity
+### 19.3 Environment Identity
 
-Tên môi trường nên được xác định rõ bằng biến hoặc tham số triển khai. Không nên suy ra production chỉ từ tên hostname không ổn định.
+Identify the environment explicitly via deployment variables or flags. Never infer `production` solely from unstable hostnames.
 
-### 19.4 Twelve-factor style
+### 19.4 Twelve-Factor Style
 
-Một nguyên tắc triển khai phổ biến là tách cấu hình thay đổi theo môi trường khỏi artifact build. Cùng một artifact có thể được triển khai ở nhiều môi trường với cấu hình khác nhau.
+A common deployment principle separates environment-varying configuration from build artifacts. The same artifact can be deployed across environments with different settings.
 
-### 19.5 Không để cấu hình làm thay đổi artifact ngoài ý muốn
+### 19.5 Do Not Let Configuration Silently Alter Build Artifacts
 
-Nếu target hoặc language version ảnh hưởng nội dung generated code, chúng là build inputs và cần được ghi nhận. Runtime endpoint thường có thể thay đổi mà không cần build lại, tùy kiến trúc.
+If `target` or `language.version` changes generated code, they are build inputs and must be recorded. Runtime endpoints can usually change without rebuilding, depending on architecture.
 
 ### 19.6 CI/CD
 
-Pipeline CI nên:
+CI pipelines should:
 
-- Kiểm tra schema cấu hình.
-- Kiểm tra secret reference.
-- Dùng cấu hình test tách biệt.
-- Ghi nhận effective non-secret configuration.
-- Không in secret trong log.
-- Phát hiện cấu hình thiếu hoặc khác môi trường.
+- Validate configuration schemas.
+- Validate secret references.
+- Use isolated test configs.
+- Record effective non-secret configuration.
+- Never print secrets in logs.
+- Detect missing or environment-divergent settings.
 
-## 20. Configuration trong DSL workbench
+## 20. Configuration in the DSL Workbench
 
-Workbench có thể cung cấp UI để chỉnh cấu hình thay vì yêu cầu người dùng sửa YAML thủ công.
+A workbench can offer UI forms for editing configuration instead of requiring users to hand-edit YAML.
 
-### 20.1 Property page
+### 20.1 Property Pages
 
-Một property page có thể hiển thị:
+A property page can show:
 
-- Nhóm setting.
-- Giá trị hiện tại.
-- Default.
-- Nguồn của giá trị.
-- Validation message.
-- Trạng thái reload.
+- Setting groups.
+- Current values.
+- Defaults.
+- Value origins.
+- Validation messages.
+- Reload status.
 
-### 20.2 Completion và hover
+### 20.2 Completion and Hover
 
-Schema cho phép editor gợi ý key, kiểu và mô tả:
+Schemas enable editors to suggest keys, types, and descriptions:
 
 ~~~yaml
 generation:
   target: |
 ~~~
 
-Completion có thể đề xuất java, typescript và python.
+Completion can suggest `java`, `typescript`, and `python`.
 
-### 20.3 Validation trực tiếp
+### 20.3 Live Validation
 
-Khi người dùng nhập maximumErrors: -1, editor có thể báo lỗi ngay tại giá trị.
+When a user enters `maximumErrors: -1`, the editor can flag the error inline right away.
 
-### 20.4 Preview effective configuration
+### 20.4 Previewing Effective Configuration
 
-Workbench có thể hiển thị cấu hình sau merge và nguồn của từng giá trị. Secret phải được che.
+The workbench can show merged configuration and per-value provenance, with secrets masked.
 
-### 20.5 Apply và reload
+### 20.5 Apply and Reload
 
-UI cần phân biệt Save file với Apply runtime configuration. Một số thay đổi cần restart hoặc reindex, không thể có hiệu lực ngay.
+The UI must distinguish saving a file from applying runtime configuration. Certain changes require restarts or reindexing rather than taking effect immediately.
 
 ### 20.6 Undo
 
-Chỉnh sửa cấu hình trong workbench nên hỗ trợ undo và hiển thị diff trước khi lưu hoặc apply nếu thay đổi có phạm vi lớn.
+Workbench config editing should support undo and display diffs before saving or applying sweeping changes.
 
-## 21. Cấu hình và khả năng tái lập
+## 21. Configuration and Reproducibility
 
-Hai lần chạy cùng source nhưng dùng cấu hình khác có thể tạo kết quả khác nhau.
+Two runs on identical source with different configurations can produce different results.
 
-Để tái lập:
+To ensure reproducibility, record:
 
-- Ghi nhận language version.
-- Ghi nhận target và generator version.
-- Ghi nhận effective configuration không chứa secret.
-- Ghi nhận plugin và extension version.
-- Ghi nhận schema version.
-- Ghi nhận dependency lock hoặc artifact identity.
-- Giữ configuration fingerprint.
+- Language version.
+- Target and generator versions.
+- Non-secret effective configuration.
+- Plugin and extension versions.
+- Schema version.
+- Dependency lock or artifact identity.
+- Configuration fingerprint.
 
-### 21.1 Build metadata
+### 21.1 Build Metadata
 
-Artifact sinh ra có thể kèm metadata:
+Generated artifacts can embed metadata:
 
 ~~~text
 source revision: 4a8c...
@@ -1078,171 +1078,171 @@ generator: java-generator 3.1
 configuration fingerprint: 91bd...
 ~~~
 
-Không ghi secret hoặc giá trị nhạy cảm vào metadata công khai.
+Never record secrets or sensitive values in public metadata.
 
-### 21.2 Deterministic configuration
+### 21.2 Deterministic Configuration
 
-Nếu list hoặc map có thứ tự không ổn định, output có thể thay đổi giữa các lần chạy. Cần canonicalize hoặc định nghĩa thứ tự nếu output cần reproducible.
+If lists or maps have unstable ordering, outputs may vary across runs. Canonicalize or enforce deterministic ordering when reproducible outputs matter.
 
-### 21.3 Drift detection
+### 21.3 Drift Detection
 
-Trong production, effective configuration thực tế có thể lệch với cấu hình mong muốn. Có thể so sánh fingerprint hoặc policy snapshot để phát hiện drift.
+In production, actual effective configuration can diverge from intended settings. Compare fingerprints or policy snapshots to detect drift.
 
-### 21.4 Audit
+### 21.4 Auditing
 
-Với setting nhạy cảm, lưu ai thay đổi, lúc nào, từ nguồn nào và giá trị nào đã thay đổi. Tránh ghi secret nguyên văn; dùng metadata hoặc version reference.
+For sensitive settings, log who changed what, when, from which source, and what changed. Avoid logging raw secrets; use metadata or version references.
 
-## 22. Kiểm thử configuration implementation
+## 22. Testing Configuration Implementations
 
-Configuration cần được kiểm thử độc lập và qua toàn bộ lifecycle.
+Configuration subsystems must be tested standalone and across their full lifecycle.
 
-### 22.1 Parser tests
+### 22.1 Parser Tests
 
-- File hợp lệ.
-- Syntax error.
-- Encoding lỗi.
-- Duplicate key.
-- Unknown key.
-- File rỗng.
-- File quá lớn.
-- Include lồng nhau.
+- Valid files.
+- Syntax errors.
+- Encoding errors.
+- Duplicate keys.
+- Unknown keys.
+- Empty files.
+- Oversized files.
+- Nested includes.
 
-### 22.2 Binding tests
+### 22.2 Binding Tests
 
-- Kiểu đúng.
-- Kiểu sai.
-- Enum không tồn tại.
-- Duration không hợp lệ.
-- Path tương đối.
-- Numeric boundary.
-- Null và missing.
+- Valid types.
+- Invalid types.
+- Unknown enum values.
+- Invalid durations.
+- Relative paths.
+- Numeric boundaries.
+- Null and missing values.
 
-### 22.3 Merge tests
+### 22.3 Merge Tests
 
-- Thứ tự ưu tiên.
-- Object merge.
-- List replace/append theo policy.
+- Precedence ordering.
+- Object merges.
+- List replace/append per policy.
 - Null/delete semantics.
-- Locked setting.
+- Locked settings.
 - Provenance.
 
-### 22.4 Validation tests
+### 22.4 Validation Tests
 
-- Required field.
-- Min/max.
-- Cross-field dependency.
-- Environment resource missing.
-- Security policy violation.
-- Plugin configuration schema.
+- Required fields.
+- Min/max bounds.
+- Cross-field dependencies.
+- Missing environment resources.
+- Security policy violations.
+- Plugin configuration schemas.
 
-### 22.5 Reload tests
+### 22.5 Reload Tests
 
-- Reload hợp lệ.
-- Reload không hợp lệ giữ snapshot cũ.
-- Nhiều file đổi cùng lúc.
-- File watcher phát duplicate event.
-- Request đang chạy giữ snapshot cũ.
-- Request mới nhận snapshot mới.
-- Listener lỗi không làm hỏng toàn bộ publish.
+- Valid reloads.
+- Invalid reloads preserving old snapshots.
+- Multiple files changing together.
+- File watchers emitting duplicate events.
+- In-flight requests retaining old snapshots.
+- New requests receiving new snapshots.
+- Faulty listeners not breaking publication.
 
-### 22.6 Secret tests
+### 22.6 Secret Tests
 
-- Secret không xuất hiện trong log.
-- Secret bị che trong UI.
-- Missing secret được báo rõ.
-- Rotation được xử lý.
-- Quyền truy cập bị từ chối an toàn.
+- Secrets absent from logs.
+- Secrets masked in UI.
+- Missing secrets clearly reported.
+- Rotation handled cleanly.
+- Denied access handled safely.
 
-### 22.7 Integration tests
+### 22.7 Integration Tests
 
-Chạy compiler hoặc runtime với cấu hình thực tế và xác nhận target, validation rules, paths và behavior đúng theo effective configuration.
+Run the compiler or runtime with realistic configurations and confirm targets, validation rules, paths, and runtime behavior match the effective configuration.
 
-## 23. Những sai lầm thường gặp
+## 23. Common Mistakes
 
-### Đọc cấu hình ở mọi nơi
+### Reading Configuration Everywhere
 
-Mỗi service tự đọc file hoặc environment variable tạo kết quả không nhất quán.
+Having each service read files or environment variables independently yields inconsistent outcomes.
 
-**Cách khắc phục:** tập trung load, merge và validate; truyền snapshot có kiểu qua dependency injection.
+**Fix:** centralize loading, merging, and validation; pass typed snapshots via dependency injection.
 
-### Không định nghĩa precedence
+### Leaving Precedence Undefined
 
-Người dùng không biết vì sao một giá trị bị override.
+Users cannot tell why a value was overridden.
 
-**Cách khắc phục:** công bố thứ tự nguồn và cung cấp provenance.
+**Fix:** publish source priority order and provide provenance.
 
-### Gộp missing với null
+### Conflating Missing with Null
 
-Default hoặc kế thừa có thể hoạt động sai.
+Defaults or inheritance can behave unexpectedly.
 
-**Cách khắc phục:** định nghĩa semantics riêng cho missing, null, empty và delete.
+**Fix:** define distinct semantics for missing, `null`, empty, and delete.
 
-### Chỉ parse mà không validate
+### Parsing Without Validating
 
-Một giá trị có thể đúng cú pháp nhưng sai kiểu, ngoài range hoặc không phù hợp môi trường.
+Values may be syntactically valid yet wrongly typed, out of bounds, or unfit for the environment.
 
-**Cách khắc phục:** validation nhiều tầng trước khi apply.
+**Fix:** perform multi-layered validation before applying.
 
-### Thay cấu hình đang chạy từng phần
+### Updating Live Configuration Piecewise
 
-Service A dùng snapshot mới trong khi service B vẫn dùng snapshot cũ ngoài chủ ý.
+Service A sees the new snapshot while Service B still uses the old one unintentionally.
 
-**Cách khắc phục:** publish snapshot nguyên tử và xác định consistency boundary.
+**Fix:** publish snapshots atomically and define consistency boundaries.
 
-### Reload cấu hình không hợp lệ
+### Reloading Invalid Configuration
 
-Ứng dụng có thể rơi vào trạng thái một phần mới, một phần cũ.
+Applications can enter a half-new, half-old broken state.
 
-**Cách khắc phục:** parse và validate trước; nếu lỗi, giữ snapshot cũ.
+**Fix:** parse and validate first; on error, keep the old snapshot.
 
-### Lưu secret trong repository
+### Storing Secrets in Repositories
 
-Credential có thể bị lộ qua Git hoặc log.
+Credentials leak via Git or logs.
 
-**Cách khắc phục:** dùng secret manager hoặc environment injection có kiểm soát, redaction và rotation.
+**Fix:** use secret managers or controlled environment injection, redaction, and rotation.
 
-### Cho project override mọi setting
+### Letting Projects Override Every Setting
 
-Project có thể vô hiệu hóa policy do quản trị viên bắt buộc.
+Projects might disable mandatory administrator security policies.
 
-**Cách khắc phục:** phân loại setting được override và setting bị khóa.
+**Fix:** distinguish overridable settings from locked settings.
 
-### Không version hóa schema
+### Failing to Version Schemas
 
-Ứng dụng mới có thể diễn giải file cũ theo semantics khác.
+Newer apps might misinterpret legacy files under changed semantics.
 
-**Cách khắc phục:** schema version, migration và deprecation policy.
+**Fix:** version schemas, provide migrations, and enforce deprecation policies.
 
-### Không ghi nhận effective configuration
+### Failing to Record Effective Configuration
 
-Khó tái lập bug hoặc so sánh môi trường.
+Hard to reproduce bugs or compare environments.
 
-**Cách khắc phục:** lưu fingerprint và metadata không nhạy cảm.
+**Fix:** record fingerprints and non-sensitive metadata.
 
-## 24. Quy trình triển khai configuration
+## 24. Process for Implementing Configuration
 
-Khi xây dựng configuration subsystem cho DSL, có thể thực hiện:
+When building a configuration subsystem for a DSL, follow these steps:
 
-1. **Phân loại setting:** tool, project, user, runtime, secret và preference.
-2. **Thiết kế typed model:** nhóm key theo trách nhiệm và dùng kiểu cụ thể.
-3. **Định nghĩa schema:** required, default, nullable, range, enum và reloadability.
-4. **Chọn nguồn:** file, environment, CLI, secret store hoặc remote service.
-5. **Quy định precedence:** merge, replace, append, null và locked key.
-6. **Parse an toàn:** encoding, parser limits, duplicate key và include policy.
-7. **Bind kiểu:** Duration, Path, enum, decimal và domain type.
-8. **Validate:** syntax, schema, cross-field, environment và security.
-9. **Tạo snapshot:** immutable effective configuration kèm provenance.
-10. **Inject vào service:** không để business logic tự đọc nguồn thô.
-11. **Áp dụng theo lifecycle:** startup-only, dynamic, request-scoped hoặc build-scoped.
-12. **Thiết kế reload:** validate trước, atomic publish, listener và fallback.
-13. **Bảo vệ secret:** secret provider, redaction và audit.
-14. **Version và migrate:** schema version, compatibility và deprecation.
-15. **Kiểm thử:** parser, binder, merge, validation, reload, security và integration.
-16. **Quan sát:** log nguồn, fingerprint, trạng thái reload và drift mà không lộ dữ liệu nhạy cảm.
+1. **Classify settings:** tool, project, user, runtime, secret, and preferences.
+2. **Design typed models:** group keys by responsibility using concrete types.
+3. **Define schemas:** requiredness, defaults, nullability, ranges, enums, and reloadability.
+4. **Select sources:** files, environment, CLI, secret stores, or remote services.
+5. **Define precedence:** merge, replace, append, `null`, and locked keys.
+6. **Parse safely:** encoding, parser limits, duplicate keys, and include policies.
+7. **Bind types:** `Duration`, `Path`, enums, decimals, and domain types.
+8. **Validate:** syntax, schema, cross-field, environment, and security checks.
+9. **Build snapshots:** immutable effective configuration with provenance.
+10. **Inject into services:** keep business logic from reading raw sources.
+11. **Apply by lifecycle:** startup-only, dynamic, request-scoped, or build-scoped.
+12. **Design reload:** validate first, atomic publish, listeners, and fallbacks.
+13. **Protect secrets:** secret providers, redaction, and auditing.
+14. **Version and migrate:** schema versions, compatibility, and deprecation.
+15. **Test:** parser, binder, merges, validation, reloads, security, and integration.
+16. **Observe:** log sources, fingerprints, reload status, and drift without leaking sensitive data.
 
-## 25. Ví dụ tổng hợp: cấu hình một DSL compiler
+## 25. Comprehensive Example: Configuring a DSL Compiler
 
-Một project dùng file:
+A project uses the configuration file:
 
 ~~~yaml
 schemaVersion: 2
@@ -1269,18 +1269,18 @@ extensions:
     maximumDiscountPercent: 30
 ~~~
 
-### 25.1 Typed model
+### 25.1 Typed Model
 
-Binder tạo một CompilerConfiguration với LanguageConfiguration, ValidationConfiguration, GenerationConfiguration, RuntimeConfiguration và extension settings.
+The binder produces a `CompilerConfiguration` containing `LanguageConfiguration`, `ValidationConfiguration`, `GenerationConfiguration`, `RuntimeConfiguration`, and extension settings.
 
-### 25.2 Hợp nhất nguồn
+### 25.2 Merging Sources
 
-Giả sử:
+Suppose:
 
-- Default đặt target là java.
-- Project file đặt target là java.
-- CLI đặt target là typescript.
-- System policy khóa strictTypes=true.
+- Default sets `target` to `java`.
+- Project file sets `target` to `java`.
+- CLI sets `target` to `typescript`.
+- System policy locks `strictTypes = true`.
 
 Effective configuration:
 
@@ -1289,50 +1289,50 @@ generation.target = typescript
 language.strictTypes = true
 ~~~
 
-CLI override target. Project không thể tắt strictTypes vì setting đó bị khóa bởi system policy.
+The CLI overrides `target`. The project cannot disable `strictTypes` because that setting is locked by system policy.
 
 ### 25.3 Validation
 
-Hệ thống kiểm tra:
+The system verifies:
 
-- Language version 2 được hỗ trợ.
-- maximumErrors nằm trong range.
-- target typescript có generator.
-- packagePrefix phù hợp target.
-- outputDirectory nằm trong vùng được phép.
-- finance extension đã được cài và hỗ trợ API version cần thiết.
+- Language version `2` is supported.
+- `maximumErrors` is within range.
+- Target `typescript` has an available generator.
+- `packagePrefix` matches target conventions.
+- `outputDirectory` stays within allowed boundaries.
+- The `finance` extension is installed and supports the required API version.
 
 ### 25.4 Apply
 
-Compiler nhận snapshot bất biến. Generator được chọn theo target. Validator nhận cùng snapshot và cấu hình finance.
+The compiler receives an immutable snapshot. The generator is selected based on `target`. The validator receives the same snapshot along with the `finance` configuration.
 
 ### 25.5 Reload
 
-Nếu người dùng đổi maximumErrors, workbench có thể reload validation settings. Nếu đổi language.version hoặc target trong một build đang chạy, build hiện tại tiếp tục dùng snapshot cũ; build tiếp theo dùng snapshot mới.
+If the user changes `maximumErrors`, the workbench can reload validation settings. If `language.version` or `target` changes during an active build, the current build keeps using the old snapshot while the next build uses the new snapshot.
 
-### 25.6 Tái lập
+### 25.6 Reproducibility
 
-Build metadata ghi schemaVersion, language version, target, generator version, extension version và configuration fingerprint. Secret không được ghi vào artifact.
+Build metadata records `schemaVersion`, language version, target, generator version, extension versions, and the configuration fingerprint. Secrets are never written to artifacts.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-1. Triển khai cấu hình trong DSL bao gồm những giai đoạn nào?
-2. Phân biệt source DSL, tool configuration, project configuration và runtime configuration.
-3. Vì sao nên dùng typed configuration model?
-4. Những nguồn cấu hình phổ biến là gì?
-5. Precedence và merge policy khác nhau như thế nào?
-6. Object, list, null và delete được hợp nhất theo những cách nào?
-7. Vì sao cần lưu provenance của effective value?
-8. Parsing, binding và validation khác nhau ra sao?
-9. Missing, null, empty và default cần được phân biệt như thế nào?
-10. Cross-field validation dùng trong trường hợp nào?
-11. Vì sao nên tạo immutable configuration snapshot?
-12. Static và dynamic configuration khác nhau như thế nào?
-13. Reload thất bại nên ảnh hưởng snapshot đang chạy ra sao?
-14. Secret manager và redaction giúp bảo vệ credential như thế nào?
-15. Configuration có thể tạo ra những rủi ro path traversal hoặc SSRF nào?
-16. Schema version và migration giúp tương thích như thế nào?
-17. Effective configuration fingerprint hỗ trợ tái lập build ra sao?
-18. Cần những nhóm test nào cho configuration subsystem?
+1. What stages make up configuration implementation in a DSL?
+2. Distinguish DSL source, tool configuration, project configuration, and runtime configuration.
+3. Why should a typed configuration model be used?
+4. What are common configuration sources?
+5. How do precedence and merge policy differ?
+6. How are objects, lists, `null`, and delete merged?
+7. Why should provenance of effective values be retained?
+8. How do parsing, binding, and validation differ?
+9. How should missing, `null`, empty, and default values be distinguished?
+10. When is cross-field validation used?
+11. Why construct immutable configuration snapshots?
+12. How do static and dynamic configurations differ?
+13. How should failed reloads affect the currently running snapshot?
+14. How do secret managers and redaction protect credentials?
+15. What path traversal or SSRF risks can configuration introduce?
+16. How do schema versioning and migrations support compatibility?
+17. How do effective configuration fingerprints aid build reproducibility?
+18. What test categories are needed for a configuration subsystem?
 
-Triển khai cấu hình là xây dựng một hợp đồng rõ ràng giữa người vận hành, project và các thành phần của framework. Khi nguồn, kiểu, precedence, validation, secret, lifecycle và reload được quản lý nhất quán, DSL compiler, workbench và runtime có thể hoạt động dự đoán được, an toàn và dễ tái lập.
+Configuration implementation is about establishing a clear contract among operators, projects, and framework components. When sources, types, precedence, validation, secrets, lifecycles, and reloading are managed consistently, DSL compilers, workbenches, and runtimes operate predictably, safely, and reproducibly.

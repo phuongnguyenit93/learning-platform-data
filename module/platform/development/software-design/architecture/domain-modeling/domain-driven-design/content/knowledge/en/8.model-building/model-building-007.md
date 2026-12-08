@@ -1,188 +1,188 @@
-# Chọn mức độ chi tiết phù hợp với từng ngữ cảnh
+# Choosing the Right Level of Detail for Each Context
 
-Khi xây dựng mô hình domain, đội phát triển thường đứng trước hai câu hỏi: cần mô tả một khái niệm đến mức nào, và những thông tin nào nên xuất hiện trong mô hình đó? Một sản phẩm trong hệ thống thương mại điện tử có thể cần tên, hình ảnh, mô tả, giá bán, mã SKU, số lượng tồn, vị trí trong kho, kích thước đóng gói và nhiều thuộc tính khác. Nhưng không phải Bounded Context nào cũng cần tất cả những thông tin này.
+When building a domain model, development teams often face two questions: how deeply should a concept be described, and which information should appear in that model? A product in an e-commerce system might need a name, images, description, selling price, SKU code, stock count, warehouse location, packaging dimensions, and many other attributes. Yet not every Bounded Context needs all of that information.
 
-Product Catalog cần mô tả sản phẩm để khách tìm kiếm và lựa chọn. Sales cần ghi nhận khách đã mua mặt hàng nào, với số lượng và mức giá nào tại thời điểm đặt hàng. Inventory cần quản lý mã hàng và số lượng có thể bán trong từng kho. Fulfillment cần biết mặt hàng nào phải được lấy, đóng gói và bàn giao. Nếu ép các context dùng chung một mô hình Product thật lớn, mô hình sẽ chứa nhiều dữ liệu và quy tắc không liên quan đến trách nhiệm của từng nơi. Nếu mô hình quá sơ sài, nó lại không thể bảo vệ những quyết định nghiệp vụ quan trọng.
+Product Catalog needs to describe products so customers can search and choose. Sales needs to record which item a customer bought, in what quantity, and at what price when placing the order. Inventory needs to manage stock codes and sellable quantities per warehouse. Fulfillment needs to know which items must be picked, packed, and handed over. Forcing all contexts to share one giant Product model fills the model with data and rules unrelated to each context's responsibility. Making the model too thin, on the other hand, leaves it unable to protect critical business decisions.
 
-Trong Domain-Driven Design (DDD), mức độ chi tiết của mô hình cần phù hợp với **ngữ cảnh, mục tiêu sử dụng và các quyết định nghiệp vụ mà ngữ cảnh chịu trách nhiệm**. Một mô hình tốt không phải mô hình có nhiều thuộc tính nhất. Đó là mô hình diễn đạt đủ chính xác những khái niệm, hành vi và bất biến cần thiết trong phạm vi của nó.
+In Domain-Driven Design (DDD), a model's level of detail should match the **context, intended purpose, and business decisions that context owns**. A good model is not the one with the most attributes. It is the one that expresses with sufficient precision the concepts, behaviors, and invariants needed within its scope.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao mỗi Bounded Context có thể cần mức độ chi tiết khác nhau cho cùng một khái niệm.
-- Chọn thông tin và quy tắc cần có dựa trên use case, quyết định và invariant.
-- Nhận diện mô hình quá chi tiết hoặc quá sơ sài.
-- Phân biệt domain model với read model và dữ liệu snapshot.
-- Thiết kế cách trao đổi dữ liệu giữa các context mà không làm rò mô hình nội bộ.
+- Explain why different Bounded Contexts may need different levels of detail for the same concept.
+- Choose required information and rules based on use cases, decisions, and invariants.
+- Recognize over-modeled and under-modeled designs.
+- Distinguish domain models from read models and snapshot data.
+- Design data exchange across contexts without leaking internal models.
 
-## 1. Mức độ chi tiết của mô hình có nghĩa là gì?
+## 1. What Does Level of Detail in a Model Mean?
 
-Mức độ chi tiết (*level of detail* hoặc *granularity*) thể hiện mô hình mô tả một khái niệm sâu đến đâu, phân biệt những trường hợp nào và bảo vệ những quy tắc nào. Nó không chỉ là số lượng field trong một class.
+Level of detail (*granularity*) expresses how deeply a model describes a concept, which cases it distinguishes, and which rules it protects. It is not simply the number of fields in a class.
 
-Ví dụ, một mô hình `Customer` có thể chỉ cần `CustomerId` và tên hiển thị trong một màn hình tra cứu. Nhưng trong một ngữ cảnh quản lý tín dụng, Customer có thể cần hồ sơ định danh, lịch sử đánh giá, quan hệ bảo lãnh, hạn mức, trạng thái tuân thủ và các mốc hiệu lực. Hai mô hình có mức độ chi tiết khác nhau vì chúng phục vụ những quyết định khác nhau.
+For example, a `Customer` model may need only `CustomerId` and a display name on a lookup screen. Yet in a credit management context, `Customer` may require an identity profile, assessment history, guarantor relationships, credit limits, compliance status, and effective dates. The two models carry different levels of detail because they serve different decisions.
 
-Có thể nhìn mức độ chi tiết qua ba câu hỏi:
+You can examine level of detail through three questions:
 
-1. **Mô hình cần biết những gì?** Các thuộc tính, khái niệm liên quan và dữ liệu lịch sử nào cần thiết?
-2. **Mô hình cần phân biệt điều gì?** Những trạng thái, loại đối tượng hoặc trường hợp nào có ý nghĩa riêng?
-3. **Mô hình cần bảo vệ quy tắc nào?** Những điều kiện nào phải luôn đúng khi thực hiện hành vi nghiệp vụ?
+1. **What does the model need to know?** Which attributes, related concepts, and historical data are necessary?
+2. **What does the model need to distinguish?** Which statuses, object types, or cases carry distinct meaning?
+3. **Which rules does the model need to protect?** Which conditions must always hold true when performing business behaviors?
 
-Ví dụ, nếu hệ thống chỉ hiển thị tên sản phẩm, một cấu trúc dữ liệu gồm mã và tên có thể đủ cho màn hình đó. Nhưng nếu hệ thống quyết định có được đặt mua hay không, nó cần biết giá đã chốt, điều kiện bán, số lượng, trạng thái đơn và các quy tắc liên quan. Nếu quyết định giữ hàng, nó cần mô hình tồn kho và reservation có khả năng bảo vệ invariant về số lượng.
+For example, if the system only displays product names, a data structure containing ID and name may suffice for that screen. However, if the system decides whether a purchase is allowed, it needs the finalized price, sale conditions, quantity, order status, and related rules. If it decides inventory holds, it needs an inventory and reservation model capable of protecting quantity invariants.
 
-Vì vậy, không thể kết luận một mô hình tốt chỉ bằng cách đếm field, class hoặc bảng. Cần xem mô hình có hỗ trợ đúng quyết định trong ngữ cảnh hay không.
+Therefore, you cannot judge a model merely by counting fields, classes, or tables. You must check whether the model supports the right decisions within its context.
 
-## 2. Bounded Context quyết định phạm vi của mô hình
+## 2. Bounded Contexts Define Model Scope
 
-Một Bounded Context là phạm vi mà một mô hình domain và ngôn ngữ chung có ý nghĩa nhất quán. Mỗi context chịu trách nhiệm cho một phần nghiệp vụ và có thể cần một cách biểu diễn riêng cho những khái niệm xuất hiện ở nhiều nơi.
+A Bounded Context is a boundary within which a domain model and Ubiquitous Language have consistent meaning. Each context owns part of the business and may need its own representation for concepts that appear in multiple places.
 
-Hãy xét khái niệm `Product` trong bốn context:
+Consider the `Product` concept across four contexts:
 
-| Context | Câu hỏi nghiệp vụ chính | Chi tiết Product cần quan tâm |
+| Context | Primary Business Question | Product Details of Interest |
 |---|---|---|
-| Product Catalog | Khách có thể tìm hiểu và lựa chọn mặt hàng nào? | Tên, mô tả, hình ảnh, danh mục, thuộc tính công bố, biến thể và trạng thái xuất bản |
-| Sales | Khách đã đồng ý mua mặt hàng nào và với điều kiện nào? | Mã tham chiếu sản phẩm, SKU, tên và giá đã chốt, số lượng, chiết khấu hoặc thông tin thuế cần lưu theo giao dịch |
-| Inventory | Có bao nhiêu đơn vị hàng có thể bán hoặc giữ? | SKU, kho, số lượng vật lý, số lượng đã giữ, số lượng khả dụng và quy tắc reservation |
-| Fulfillment | Nhân viên cần lấy và đóng gói mặt hàng nào? | SKU hoặc mã vạch, số lượng cần lấy, kích thước, trọng lượng, yêu cầu bảo quản và hướng dẫn xử lý |
+| Product Catalog | Which items can customers explore and select? | Name, description, images, categories, published attributes, variants, and publication status |
+| Sales | Which item did the customer agree to buy and under what terms? | Product reference ID, SKU, finalized name and price, quantity, discount, or tax details saved per transaction |
+| Inventory | How many units are available to sell or reserve? | SKU, warehouse, on-hand quantity, reserved quantity, available quantity, and reservation rules |
+| Fulfillment | Which items must staff pick and pack? | SKU or barcode, quantity to pick, dimensions, weight, storage requirements, and handling instructions |
 
-Các context có thể cùng tham chiếu đến một mặt hàng ngoài đời thực, nhưng chúng không cần cùng một class `Product`. Product Catalog quan tâm đến nội dung công bố; Sales cần bằng chứng về điều kiện mua đã chốt; Inventory cần quản lý lượng hàng; Fulfillment cần nhận diện và thao tác với hàng vật lý.
+These contexts may refer to the same real-world item, yet they do not need the same `Product` class. Product Catalog cares about published content; Sales needs proof of agreed purchase terms; Inventory manages stock quantities; Fulfillment identifies and handles physical goods.
 
-Một mô hình Catalog có thể chứa hàng chục thuộc tính mô tả mà Inventory không cần biết. Ngược lại, Inventory cần chi tiết về reservation và vị trí kho mà Catalog không nên sở hữu. Nếu gộp tất cả vào một model, các thay đổi ở một context dễ tác động không cần thiết đến context khác.
+A Catalog model may contain dozens of descriptive attributes that Inventory never needs to know. Conversely, Inventory needs reservation and warehouse-location details that Catalog should not own. Merging everything into one model causes changes in one context to impact others unnecessarily.
 
-### Cùng một từ không có nghĩa phải cùng một cấu trúc
+### The Same Word Does Not Require the Same Structure
 
-Ngôn ngữ chung (*Ubiquitous Language*) cần nhất quán bên trong từng Bounded Context. Điều đó không có nghĩa toàn doanh nghiệp phải dùng một mô hình duy nhất cho mọi từ.
+The Ubiquitous Language must remain consistent inside each Bounded Context. That does not mean the entire enterprise must use a single model for every word.
 
-Trong Catalog, `Product` có thể là sản phẩm được công bố. Trong Sales, `OrderLine` có thể giữ một snapshot của thông tin sản phẩm tại thời điểm mua. Trong Inventory, `StockItem` đại diện cho đơn vị được theo dõi tồn kho. Những tên gọi và cấu trúc này khác nhau vì chúng thể hiện những khía cạnh khác nhau của domain.
+In Catalog, `Product` may be a published product. In Sales, `OrderLine` may hold a snapshot of product details at purchase time. In Inventory, `StockItem` represents the unit tracked for stock. These names and structures differ because they represent different facets of the domain.
 
-Khi trao đổi qua ranh giới, context gửi và context nhận cần có hợp đồng cùng cách chuyển đổi rõ ràng. Context nhận chỉ nên lấy dữ liệu cần cho quyết định của mình, không phụ thuộc toàn bộ mô hình nội bộ của context gửi.
+When exchanging data across boundaries, sending and receiving contexts need clear contracts and explicit translation. The receiving context should take only the data needed for its own decisions rather than depending on the sender's entire internal model.
 
-## 3. Chọn chi tiết dựa trên mục tiêu và use case
+## 3. Selecting Detail Based on Purpose and Use Cases
 
-Trước khi thêm một thuộc tính hoặc khái niệm vào mô hình, hãy xác định use case nào cần nó. Một mô hình thường tồn tại để hỗ trợ các hành vi và quyết định cụ thể, chẳng hạn:
+Before adding an attribute or concept to the model, identify which use case needs it. A model typically exists to support concrete behaviors and decisions, such as:
 
-- Tìm kiếm và hiển thị sản phẩm.
-- Chấp nhận hoặc từ chối một đơn hàng.
-- Tính số tiền cần thanh toán.
-- Giữ số lượng tồn kho.
-- Xác định hàng cần lấy và cách đóng gói.
-- Giải thích một quyết định đã xảy ra trong quá khứ.
+- Searching and displaying products.
+- Accepting or rejecting an order.
+- Calculating the amount due.
+- Reserving inventory quantities.
+- Determining items to pick and how to pack them.
+- Explaining a past decision.
 
-Với mỗi use case, hãy hỏi:
+For each use case, ask:
 
-- Actor muốn đạt được kết quả gì?
-- Mô hình phải đưa ra quyết định nào?
-- Dữ liệu nào là đầu vào của quyết định?
-- Quy tắc nào phải luôn được bảo vệ?
-- Những ngoại lệ nào làm thay đổi kết quả?
-- Có cần lưu lại giá trị tại thời điểm xảy ra giao dịch không?
+- What outcome does the actor want to achieve?
+- Which decision must the model make?
+- Which data serves as input to that decision?
+- Which rule must always be protected?
+- Which exceptions alter the outcome?
+- Must the value at the time of the transaction be preserved?
 
-Ví dụ, use case “đặt hai chiếc túi” trong Sales không cần toàn bộ mô tả marketing hoặc ảnh sản phẩm. Nó cần biết khách đang mua SKU nào, số lượng bao nhiêu, mức giá và điều kiện thương mại nào đã được chấp nhận. Nếu giá có thể thay đổi sau đó, Order Line cần lưu giá đã chốt để lịch sử giao dịch không bị thay đổi theo Catalog.
+For instance, the “order two backpacks” use case in Sales does not need full marketing descriptions or product photos. It needs to know which SKU the customer is buying, in what quantity, and which price and commercial terms were accepted. If prices can change afterward, `OrderLine` must store the finalized price so transaction history does not shift when Catalog updates.
 
-Ngược lại, use case “khách tìm túi màu đen” trong Catalog cần thuộc tính màu sắc, mô tả và thông tin tìm kiếm. Nó không cần số lượng đã reserve trong từng kho để xác định nội dung sản phẩm. Nếu cần hiển thị khả năng có hàng, Catalog có thể sử dụng thông tin khả dụng được cung cấp từ Inventory qua một hợp đồng phù hợp.
+Conversely, the “customer searches for a black backpack” use case in Catalog requires color attributes, descriptions, and search metadata. It does not need reserved counts per warehouse to define product content. If availability needs to be displayed, Catalog can use availability data supplied by Inventory through a suitable contract.
 
-## 4. Dùng quyết định nghiệp vụ và invariant để xác định độ sâu
+## 4. Using Business Decisions and Invariants to Determine Depth
 
-Một mô hình domain cần đủ chi tiết để đưa ra quyết định đúng và bảo vệ invariant của nó. Invariant là điều kiện phải luôn đúng trong phạm vi consistency boundary của mô hình, thường được bảo vệ bởi Aggregate.
+A domain model needs enough detail to make correct decisions and protect its invariants. An invariant is a condition that must always hold true within the model's consistency boundary, usually protected by an Aggregate.
 
-Ví dụ trong Sales:
+Examples in Sales:
 
-- Order phải có ít nhất một dòng hàng khi được đặt.
-- Số lượng của một Order Line phải lớn hơn 0.
-- Giá đã chốt không được thay đổi âm thầm sau khi Order được xác nhận.
-- Order chỉ được chuyển sang trạng thái nhất định khi đáp ứng điều kiện của chính sách bán hàng.
+- An `Order` must have at least one line when placed.
+- An `OrderLine`'s quantity must be greater than 0.
+- Finalized prices must not silently change after an `Order` is confirmed.
+- An `Order` may transition to certain statuses only when sales-policy conditions are met.
 
-Ví dụ trong Inventory:
+Examples in Inventory:
 
-- Không thể reserve nhiều hơn số lượng khả dụng theo quy tắc tồn kho.
-- Một reservation phải tham chiếu đến SKU và kho hợp lệ.
-- Không được giải phóng cùng một reservation nhiều lần theo cách làm tăng tồn khả dụng sai lệch.
+- Cannot reserve more than available quantity according to inventory rules.
+- A reservation must reference a valid SKU and warehouse.
+- The same reservation must not be released multiple times in a way that corrupts available stock.
 
-Những invariant này đòi hỏi mức chi tiết khác nhau. Sales cần `Order`, `OrderLine`, `Money`, `Quantity` và các chính sách liên quan. Inventory cần `StockItem`, `Warehouse`, `Reservation` và các phép tính tồn kho. Việc đưa tất cả các khái niệm này vào một Aggregate Product sẽ tạo ra một consistency boundary quá rộng và gắn những quyết định không cùng trách nhiệm.
+These invariants demand different details. Sales needs `Order`, `OrderLine`, `Money`, `Quantity`, and related policies. Inventory needs `StockItem`, `Warehouse`, `Reservation`, and stock calculations. Putting all of these concepts into one `Product` Aggregate would create an overly broad consistency boundary and tie together unrelated decisions.
 
-### Mô hình càng chi tiết khi quyết định càng cần phân biệt
+### Models Become More Detailed When Decisions Require Finer Distinctions
 
-Hãy xem xét một quyết định hoàn tiền. Nếu chính sách chỉ cần biết giao dịch đã thu bao nhiêu và số tiền được phép hoàn, mô hình có thể cần `Money`, `PaymentReference` và `RefundPolicy`. Nếu chính sách phân biệt phí vận chuyển, thuế, giảm giá, hàng khuyến mại và hoàn một phần, mô hình phải diễn đạt các thành phần đó riêng biệt.
+Consider a refund decision. If policy only needs to know how much the transaction collected and how much may be refunded, the model might need `Money`, `PaymentReference`, and `RefundPolicy`. If policy distinguishes shipping fees, taxes, discounts, promotional items, and partial refunds, the model must represent those components separately.
 
-Không nên thêm chi tiết chỉ vì dữ liệu có sẵn. Hãy thêm khi nó làm thay đổi một quyết định, bảo vệ một quy tắc, giải thích lịch sử hoặc hỗ trợ một use case đã xác định.
+Do not add detail merely because the data is available. Add it when it alters a decision, protects a rule, explains history, or supports a defined use case.
 
-## 5. Ba mức nhìn để xây dựng mô hình
+## 5. Three Perspectives for Building a Model
 
-Trong quá trình thiết kế, có thể đi từ mô tả khái niệm đến mô hình có quy tắc và cuối cùng là cấu trúc triển khai. Đây là các mức nhìn bổ trợ, không phải ba loại Bounded Context.
+During design, you can move from conceptual descriptions to a rule-bearing model and finally to implementation structure. These are complementary views, not three types of Bounded Contexts.
 
-### Mức khái niệm: xác định điều gì tồn tại trong domain
+### Conceptual Level: Identifying What Exists in the Domain
 
-Ở mức này, nhóm thống nhất các thuật ngữ và quan hệ quan trọng. Ví dụ trong Sales: Order, Order Line, Customer, Payment Reference, Cancellation. Chưa cần quyết định mỗi khái niệm là class, bảng hay service.
+At this level, the team aligns on key terms and relationships. For example, in Sales: Order, Order Line, Customer, Payment Reference, Cancellation. There is no need yet to decide whether each concept is a class, table, or service.
 
-Mục tiêu là làm rõ ý nghĩa: Order được hình thành khi nào? Order Line khác Product thế nào? Ai có thể hủy Order? Một Order có thể được thực hiện qua nhiều Shipment không?
+The goal is to clarify meaning: when is an Order formed? How does Order Line differ from Product? Who can cancel an Order? Can an Order be fulfilled via multiple Shipments?
 
-### Mức quy tắc: xác định hành vi và giới hạn
+### Rule Level: Defining Behavior and Boundaries
 
-Ở mức này, mô hình diễn đạt trạng thái, hành vi, điều kiện và invariant. Ví dụ, Order chỉ có thể được đặt khi có ít nhất một dòng hàng; sau khi xác nhận, giá của các dòng hàng được giữ theo điều kiện đã chấp thuận.
+At this level, the model expresses states, behaviors, preconditions, and invariants. For instance, an Order can be placed only with at least one line; once confirmed, line prices are locked according to approved terms.
 
-Nhóm có thể xác định Entity, Value Object, Aggregate, Domain Service và Domain Event nếu chúng giúp biểu đạt domain rõ hơn.
+The team may identify Entities, Value Objects, Aggregates, Domain Services, and Domain Events if they help express the domain more clearly.
 
-### Mức triển khai: chọn cấu trúc kỹ thuật phù hợp
+### Implementation Level: Choosing Appropriate Technical Structure
 
-Ở mức này, đội phát triển quyết định class, module, repository, database mapping, API contract và cách lưu trữ. Cấu trúc code nên hỗ trợ mô hình và ranh giới đã hiểu, không thay thế việc khám phá domain.
+At this level, developers decide classes, modules, repositories, database mappings, API contracts, and persistence approaches. Code structure should support the understood model and boundaries, not replace domain discovery.
 
-Ví dụ, `Money` có thể là Value Object trong domain model, được lưu thành hai cột `amount` và `currency`. Cấu trúc lưu trữ đó không làm thay đổi ý nghĩa nghiệp vụ của Money. Tương tự, một Aggregate có thể được lưu qua nhiều bảng nhưng vẫn là một consistency boundary của domain.
+For example, `Money` can be a Value Object in the domain model stored as two columns `amount` and `currency`. That storage layout does not alter the business meaning of Money. Likewise, one Aggregate may be stored across several tables while remaining a single domain consistency boundary.
 
-## 6. Tránh mô hình quá chi tiết
+## 6. Avoiding Over-Modeling
 
-Mô hình quá chi tiết (*over-modeling*) đưa vào nhiều khái niệm, thuộc tính hoặc abstraction không giúp ích cho quyết định nghiệp vụ hiện tại. Nó làm tăng số lượng quy tắc phải duy trì và khiến thành viên khó nhận ra phần nào thực sự quan trọng.
+Over-modeling introduces concepts, attributes, or abstractions that do not help current business decisions. It increases the number of rules to maintain and makes it harder for team members to see what actually matters.
 
-Một số dấu hiệu:
+Warning signs:
 
-- Mỗi field của một hệ thống bên ngoài đều được đưa vào domain model dù không có use case sử dụng.
-- Một class chứa nhiều thuộc tính chỉ phục vụ màn hình hoặc báo cáo riêng lẻ.
-- Mô hình có nhiều trạng thái nhưng chuyên gia nghiệp vụ không phân biệt được ý nghĩa của chúng.
-- Một thao tác CRUD đơn giản bị bao quanh bởi nhiều lớp và abstraction không bảo vệ quy tắc nào.
-- Một context phải hiểu các chi tiết của context khác dù không đưa ra quyết định liên quan.
-- Mỗi thay đổi nhỏ đều đòi hỏi cập nhật nhiều object chỉ vì chúng dùng chung một model quá lớn.
+- Every field from an external system is imported into the domain model despite no use case using it.
+- One class holds numerous attributes solely for individual screens or reports.
+- The model has many statuses whose meanings domain experts cannot tell apart.
+- Simple CRUD operations are wrapped in multiple layers and abstractions that protect no rules.
+- One context must understand internal details of another context even though it makes no related decisions.
+- Every minor change requires updating many objects because they share an overly large model.
 
-Ví dụ, Inventory cần biết SKU, kho và số lượng có thể reserve. Nếu nó phải nạp toàn bộ Product gồm mô tả marketing, hình ảnh, SEO metadata, video và nội dung chiến dịch chỉ để giữ hàng, mô hình đang mang quá nhiều chi tiết không thuộc trách nhiệm của Inventory.
+For example, Inventory needs SKU, warehouse, and reservable quantity. If it has to load the full `Product`—including marketing copy, images, SEO metadata, videos, and campaign content—just to reserve stock, the model carries far too much detail outside Inventory's responsibility.
 
-### Cách giảm độ chi tiết không cần thiết
+### How to Trim Unnecessary Detail
 
-1. Liệt kê use case thực sự dùng mô hình.
-2. Đánh dấu field nào tham gia quyết định hoặc invariant.
-3. Chuyển dữ liệu chỉ dùng để hiển thị sang read model nếu phù hợp.
-4. Giữ dữ liệu của context khác ở dạng reference hoặc contract tối thiểu.
-5. Xóa abstraction không có trách nhiệm domain rõ ràng sau khi xác nhận không còn consumer.
+1. List the use cases that genuinely use the model.
+2. Mark which fields participate in decisions or invariants.
+3. Move display-only data to a read model where appropriate.
+4. Keep data belonging to other contexts as references or minimal contracts.
+5. Remove abstractions lacking clear domain responsibility after confirming no consumers remain.
 
-Không nên hiểu “đơn giản” là loại bỏ mọi chi tiết. Một quy tắc phức tạp nhưng quan trọng vẫn cần được mô hình hóa đầy đủ. Mục tiêu là bỏ phần không phục vụ trách nhiệm, không phải bỏ phần làm nên ý nghĩa domain.
+“Simplicity” should not be mistaken for stripping out every detail. A complex yet critical rule still needs full modeling. The goal is removing parts that do not serve the context's responsibility, not removing what gives the domain meaning.
 
-## 7. Tránh mô hình quá sơ sài
+## 7. Avoiding Under-Modeling
 
-Mô hình quá sơ sài (*under-modeling*) không thể diễn đạt các quyết định và invariant quan trọng. Khi đó, logic nghiệp vụ thường bị đẩy vào controller, câu truy vấn, script hoặc các điều kiện rời rạc.
+Under-modeling fails to express critical decisions and invariants. Business logic then leaks into controllers, queries, scripts, or scattered conditionals.
 
-Một số dấu hiệu:
+Warning signs:
 
-- Một Entity chỉ có getter/setter trong khi nghiệp vụ có nhiều hành vi và điều kiện chuyển trạng thái.
-- Các giá trị quan trọng như tiền, số lượng, tỷ lệ hoặc khoảng thời gian chỉ được lưu bằng kiểu dữ liệu nguyên thủy và không có quy tắc hợp lệ.
-- Nhiều đoạn code lặp lại cùng một chính sách.
-- Không phân biệt được những trạng thái có ý nghĩa khác nhau.
-- Không thể giải thích vì sao một giao dịch cũ được chấp nhận hoặc từ chối.
-- Một cập nhật dữ liệu có thể phá vỡ invariant vì không có consistency boundary rõ.
+- An Entity has only getters/setters while the business involves rich behaviors and transition preconditions.
+- Important values such as money, quantity, rates, or time intervals are stored only as primitives with no validity rules.
+- Multiple blocks of code duplicate the same policy.
+- Meaningful distinctions between states are lost.
+- It is impossible to explain why an old transaction was accepted or rejected.
+- A data update can violate an invariant because no clear consistency boundary exists.
 
-Ví dụ, nếu `Order` chỉ có `status = "DONE"`, đội phát triển không thể biết “DONE” nghĩa là đã được chấp nhận, đã thanh toán, đã giao hay đã đóng hồ sơ. Mô hình cần những trạng thái và sự kiện phân biệt các mốc mà domain thực sự quan tâm.
+For example, if `Order` only has `status = "DONE"`, developers cannot tell whether “DONE” means accepted, paid, delivered, or archived. The model needs states and events distinguishing the milestones the domain actually cares about.
 
-Một ví dụ khác là dùng `double` để tính tiền mà không có quy tắc về currency, độ chính xác và làm tròn. Nếu số tiền có ý nghĩa tài chính, `Money` nên là một Value Object có quy tắc rõ ràng.
+Another example is using `double` for money without rules for currency, precision, and rounding. When monetary amounts carry financial meaning, `Money` should be a Value Object with explicit rules.
 
-### Bổ sung chi tiết khi domain cần
+### Adding Detail When the Domain Demands It
 
-- Tách trạng thái khi mỗi trạng thái có hành vi hoặc quyền chuyển đổi khác nhau.
-- Tạo Value Object khi một giá trị có ý nghĩa và quy tắc hợp lệ riêng.
-- Đưa hành vi vào Entity/Aggregate khi nó bảo vệ invariant.
-- Ghi nhận Domain Event khi một sự việc có ý nghĩa và cần được diễn đạt rõ.
-- Lưu snapshot khi cần bảo toàn sự thật tại thời điểm giao dịch.
+- Split states when each state has distinct behaviors or transition permissions.
+- Create Value Objects when a value carries its own semantics and validity rules.
+- Move behavior into Entities/Aggregates when it protects invariants.
+- Record Domain Events when an occurrence is meaningful and needs explicit expression.
+- Store snapshots when facts at transaction time must be preserved.
 
-## 8. Ví dụ xuyên ngữ cảnh: Product trong Catalog, Sales, Inventory và Fulfillment
+## 8. Cross-Context Example: Product in Catalog, Sales, Inventory, and Fulfillment
 
-Giả sử một doanh nghiệp bán một chiếc balo. Bốn context cùng quan tâm đến mặt hàng này nhưng phục vụ những mục tiêu khác nhau.
+Suppose a company sells a backpack. Four contexts care about this item while serving different goals.
 
-### Product Catalog: mô tả thứ khách có thể lựa chọn
+### Product Catalog: Describing What Customers Can Choose
 
-Catalog có thể mô hình hóa:
+Catalog might model:
 
 ```text
 Product
@@ -196,11 +196,11 @@ Product
   publicationStatus
 ```
 
-Catalog cần chi tiết về cách sản phẩm được giới thiệu, tìm kiếm và công bố. Nó có thể quản lý mô tả, hình ảnh, danh mục, màu sắc, kích thước và biến thể. Một Product có thể chưa được bán, đã ngừng công bố hoặc chỉ được hiển thị trong một số kênh.
+Catalog needs detail on how products are presented, searched, and published. It may manage descriptions, photos, categories, colors, sizes, and variants. A Product may be unpublished, discontinued, or visible only on certain channels.
 
-### Sales: ghi nhận điều kiện mua đã chấp nhận
+### Sales: Recording Accepted Purchase Terms
 
-Sales có thể mô hình hóa Order Line như sau:
+Sales might model an Order Line as follows:
 
 ```text
 OrderLine
@@ -213,13 +213,13 @@ OrderLine
   taxTreatmentSnapshot
 ```
 
-Sales cần nhận diện mặt hàng và bảo toàn điều kiện giao dịch. Tên và giá được snapshot giúp hóa đơn hoặc lịch sử đơn hàng vẫn phản ánh đúng những gì khách đã mua ngay cả khi Catalog đổi tên hoặc giá sau đó.
+Sales needs to identify the item and preserve transaction terms. Snapshotted names and prices ensure invoices or order histories still reflect what the customer bought even if Catalog later renames the item or changes prices.
 
-Sales không cần sao chép toàn bộ ảnh, nội dung SEO hay lịch sử chỉnh sửa mô tả của Catalog. Nếu khách thay đổi giỏ hàng trước khi đặt, Sales có thể truy vấn thông tin thương mại mới qua hợp đồng phù hợp, nhưng khi Order được chấp nhận thì các giá trị cần bảo toàn phải được ghi nhận theo policy.
+Sales does not need to duplicate Catalog's entire photo gallery, SEO text, or description revision history. While a customer edits a cart before ordering, Sales can fetch current commercial info via an appropriate contract, yet once the Order is accepted, terms that must be preserved are recorded per policy.
 
-### Inventory: quản lý số lượng theo SKU và kho
+### Inventory: Managing Quantities by SKU and Warehouse
 
-Inventory quan tâm đến:
+Inventory cares about:
 
 ```text
 StockItem
@@ -231,11 +231,11 @@ StockItem
   reservations
 ```
 
-`availableQuantity` có thể được tính theo policy từ lượng vật lý, lượng đã giữ, lượng không thể bán hoặc các điều chỉnh khác. Inventory bảo vệ invariant về reservation. Nó không cần biết Product có mô tả marketing dài bao nhiêu hay ảnh bìa nào đang được hiển thị.
+`availableQuantity` can be derived by policy from physical stock, reserved quantities, unsellable quantities, or other adjustments. Inventory protects reservation invariants. It does not need to know how long the marketing description is or which cover photo is displayed.
 
-### Fulfillment: chuẩn bị mặt hàng vật lý
+### Fulfillment: Preparing Physical Items
 
-Fulfillment có thể cần:
+Fulfillment may need:
 
 ```text
 PickItem
@@ -248,139 +248,139 @@ PickItem
   handlingInstructions
 ```
 
-Fulfillment cần nhận diện chính xác hàng cần lấy, vị trí và cách xử lý. Với một số loại hàng, hướng dẫn bảo quản hoặc đóng gói là chi tiết quan trọng. Các trường này có thể được lấy từ dữ liệu do context sở hữu hoặc được snapshot theo yêu cầu của quy trình.
+Fulfillment needs to identify the exact physical item to pick, its bin location, and handling rules. For certain goods, storage or packaging instructions are vital details. These fields can come from context-owned data or be snapshotted as the workflow requires.
 
-### So sánh bốn mô hình
+### Comparing the Four Models
 
-| Khía cạnh | Catalog | Sales | Inventory | Fulfillment |
+| Aspect | Catalog | Sales | Inventory | Fulfillment |
 |---|---|---|---|---|
-| Danh tính chính | Product/Variant | Order Line và SKU tham chiếu | Stock Item theo kho | Pick Item hoặc Shipment Line |
-| Mục tiêu | Giúp khách chọn hàng | Bảo toàn giao dịch mua | Quản lý lượng hàng | Lấy, đóng gói và giao |
-| Giá bán | Có thể hiển thị giá hiện tại | Cần giá đã chốt | Thường không phải trách nhiệm chính | Thường không cần |
-| Mô tả và hình ảnh | Quan trọng | Có thể lưu snapshot tối thiểu | Thường không cần | Có thể cần ảnh nhận diện hoặc hướng dẫn |
-| Số lượng tồn | Có thể hiển thị thông tin tổng hợp | Cần biết khả năng mua theo policy | Là dữ liệu và quyết định cốt lõi | Cần số lượng phải lấy và trạng thái picking |
-| Quy tắc chính | Công bố và phân loại sản phẩm | Chấp nhận giao dịch và giá | Reservation và khả dụng | Picking, packing và dispatch |
+| Primary identity | Product/Variant | Order Line and referenced SKU | Stock Item per warehouse | Pick Item or Shipment Line |
+| Goal | Help customers select goods | Preserve purchase transactions | Manage stock quantities | Pick, pack, and ship |
+| Price | May display current price | Needs finalized price | Usually not a core concern | Usually not needed |
+| Description & images | Crucial | May store minimal snapshot | Usually not needed | May need reference photo or instructions |
+| Stock quantity | May show summary info | Needs purchasability per policy | Core data and decision | Needs quantity to pick and picking status |
+| Core rules | Publishing and categorization | Transaction & price acceptance | Reservations and availability | Picking, packing, and dispatch |
 
-Các mô hình có thể chia sẻ mã tham chiếu như `productId` hoặc `sku`, nhưng không vì thế mà phải chia sẻ cùng một object. Mỗi context diễn giải dữ liệu theo ngôn ngữ và trách nhiệm của nó.
+These models can share reference IDs like `productId` or `sku`, without sharing a single object. Each context interprets data in its own language and responsibility.
 
-## 9. Chọn giữa reference, snapshot và dữ liệu được truy vấn
+## 9. Choosing Between References, Snapshots, and Queried Data
 
-Một quyết định quan trọng khi chọn mức độ chi tiết là nên lưu dữ liệu của context khác theo cách nào.
+An important decision when picking granularity is how to hold data originating from another context.
 
-### Reference: chỉ giữ định danh
+### Reference: Keeping Only an Identifier
 
-Reference phù hợp khi context chỉ cần biết đối tượng liên quan để gọi một hợp đồng hoặc tra cứu thông tin khi cần.
+References fit when a context only needs to know the related object to call a contract or look up details when needed.
 
-Ví dụ, Payment có thể giữ `orderId` để biết khoản thanh toán phục vụ đơn nào. Nó không cần lưu toàn bộ Order của Sales. Reference giúp giảm trùng lặp nhưng khi truy vấn cần tính đến khả năng dữ liệu nguồn đã thay đổi hoặc không sẵn sàng.
+For example, Payment can hold `orderId` to know which order a payment serves. It does not need to store Sales's entire `Order`. References reduce duplication, though queries must account for the possibility that source data has changed or is unavailable.
 
-### Snapshot: giữ giá trị tại thời điểm xảy ra
+### Snapshot: Preserving Values at the Moment of Occurrence
 
-Snapshot phù hợp khi domain cần bảo toàn điều kiện hoặc bằng chứng lịch sử.
+Snapshots fit when the domain must preserve terms or historical evidence.
 
-Ví dụ, Order Line lưu tên sản phẩm và giá đã chốt. Nếu Catalog đổi giá vào ngày hôm sau, lịch sử Order vẫn phải phản ánh giá lúc mua. Tương tự, địa chỉ giao hàng đã xác nhận có thể được snapshot để việc giao hàng không tự đổi theo hồ sơ địa chỉ mới của khách.
+For example, `OrderLine` stores the product name and finalized price. If Catalog changes the price the next day, order history must still reflect the price at purchase time. Similarly, a confirmed delivery address can be snapshotted so fulfillment does not silently shift when the customer updates their profile address.
 
-Snapshot không phải bản sao tùy tiện. Cần xác định chính xác giá trị nào phải bất biến, tại thời điểm nào được chụp và ai có quyền điều chỉnh sau đó.
+Snapshots are not arbitrary copies. Define precisely which values must remain immutable, when the snapshot is taken, and who is permitted to amend them later.
 
-### Query hoặc projection: lấy dữ liệu phục vụ đọc
+### Query or Projection: Fetching Data for Display
 
-Một context có thể cần hiển thị dữ liệu tổng hợp từ nhiều nguồn. Thay vì đưa toàn bộ dữ liệu đó vào domain model, hệ thống có thể dùng query hoặc read model phù hợp.
+A context may need to display aggregated data from several sources. Rather than cramming all that data into the domain model, the system can use an appropriate query or read model.
 
-Ví dụ, màn hình chi tiết đơn hàng có thể hiển thị trạng thái thanh toán mới nhất, tiến độ giao hàng và tên sản phẩm. Đây có thể là một projection được cập nhật từ event hoặc truy vấn các context qua API. Projection phục vụ đọc; nó không tự động trở thành nguồn quyết định cho invariant của Payment, Fulfillment hay Sales.
+For instance, an order details screen can display the latest payment status, shipping progress, and product names. This can be a projection updated from events or queried across contexts via APIs. Projections serve reads; they do not automatically become decision sources for Payment, Fulfillment, or Sales invariants.
 
-| Cách giữ dữ liệu | Dùng khi | Rủi ro cần quản lý |
+| Data Strategy | Use When | Risk to Manage |
 |---|---|---|
-| Reference | Chỉ cần nhận diện đối tượng khác | Nguồn có thể không khả dụng hoặc thông tin đã thay đổi |
-| Snapshot | Cần bảo toàn sự thật tại một thời điểm | Phải xác định thời điểm chụp và cách xử lý sửa đổi hợp lệ |
-| Query/projection | Cần tổng hợp hoặc hiển thị thông tin | Dữ liệu có thể trễ và không nên dùng thay nguồn quyết định |
+| Reference | Only need to identify the other object | Source may be unavailable or data may have changed |
+| Snapshot | Must preserve facts at a point in time | Must define capture timing and valid amendment rules |
+| Query/projection | Need aggregation or display views | Data may lag and must not replace decision sources |
 
-## 10. Phân biệt Domain Model và Read Model
+## 10. Distinguishing Domain Models from Read Models
 
-Domain Model hỗ trợ hành vi và quyết định nghiệp vụ. Read Model hỗ trợ truy vấn, tìm kiếm và hiển thị. Hai mô hình có thể có cấu trúc khác nhau dù cùng lấy thông tin từ một domain.
+A Domain Model supports business behaviors and decisions. A Read Model supports querying, searching, and display. The two models can have different structures even when drawing from the same domain.
 
-Ví dụ, `Order` trong Sales có thể là Aggregate với các hành vi `place()`, `cancel()` và `changeShippingAddress()`. Màn hình danh sách đơn hàng lại cần một projection gồm `orderId`, `customerName`, `totalAmount`, `paymentStatus`, `shipmentStatus` và `placedAt`.
+For example, `Order` in Sales may be an Aggregate with `place()`, `cancel()`, and `changeShippingAddress()`. Meanwhile, an order-list screen needs a projection containing `orderId`, `customerName`, `totalAmount`, `paymentStatus`, `shipmentStatus`, and `placedAt`.
 
-Projection có thể gộp dữ liệu từ Sales, Payment và Fulfillment để truy vấn nhanh. Nhưng nếu người dùng nhấn “Hoàn tiền”, ứng dụng cần gửi yêu cầu đến Payment Context theo hợp đồng của Payment. Không nên cập nhật trực tiếp field `paymentStatus` trong read model rồi xem đó là quyết định hoàn tiền.
+The projection can combine data from Sales, Payment, and Fulfillment for fast queries. Yet if a user clicks “Refund,” the application sends a request to the Payment Context per Payment's contract. Never update `paymentStatus` directly in a read model and treat that as a refund decision.
 
-Trong kiến trúc CQRS, mô hình ghi và mô hình đọc có thể được tách rõ. Tuy nhiên, không cần áp dụng CQRS phức tạp cho mọi use case. Chỉ tách khi có nhu cầu về truy vấn, hiệu năng hoặc mô hình đọc khác biệt đủ lớn.
+In CQRS architectures, write and read models can be explicitly separated. However, do not apply complex CQRS to every use case. Separate them only when query, performance, or read-shape needs differ enough to justify it.
 
-## 11. Mức độ chi tiết thay đổi theo vòng đời và thời gian
+## 11. Granularity Evolves Across Lifecycles and Time
 
-Một số khái niệm cần mô hình hóa chi tiết hơn khi thời gian làm thay đổi ý nghĩa của dữ liệu.
+Some concepts require finer modeling when time alters the meaning of data.
 
-Ví dụ:
+Examples:
 
-- Giá sản phẩm hiện tại khác giá đã chốt trong Order.
-- Địa chỉ hiện tại của khách khác địa chỉ được dùng cho một Shipment cũ.
-- Hạn mức tín dụng hiện tại khác hạn mức có hiệu lực tại thời điểm khoản vay được phê duyệt.
-- Chính sách hoàn tiền mới có thể khác chính sách áp dụng cho giao dịch cũ.
+- A product's current price differs from the finalized price in an Order.
+- A customer's current address differs from the address used for an older Shipment.
+- A current credit limit differs from the limit in effect when a loan was approved.
+- A new refund policy may differ from the policy applicable to past transactions.
 
-Khi cần giải thích lịch sử, mô hình có thể phải lưu giá trị snapshot, phiên bản chính sách hoặc thời điểm hiệu lực. Nếu chỉ giữ giá trị hiện tại, hệ thống có thể không tái dựng được vì sao quyết định trong quá khứ được đưa ra.
+When history must be explainable, the model may need snapshots, policy versions, or effective timestamps. Keeping only current values can prevent the system from reconstructing why past decisions were made.
 
-Hãy hỏi:
+Ask:
 
-- Dữ liệu có thể thay đổi sau khi giao dịch được xác nhận không?
-- Khi thay đổi, giao dịch cũ có cần giữ nguyên cách hiểu ban đầu không?
-- Có cần biết chính sách nào có hiệu lực tại thời điểm ra quyết định không?
-- Có cần lưu lịch sử thay đổi để kiểm toán hoặc giải thích không?
+- Can data change after a transaction is confirmed?
+- When it changes, must past transactions keep their original interpretation?
+- Do we need to know which policy was active when a decision occurred?
+- Must change history be kept for audit or explanation?
 
-Không phải field nào cũng cần versioning hoặc lịch sử đầy đủ. Chỉ bổ sung khi có yêu cầu nghiệp vụ, pháp lý hoặc vận hành cụ thể.
+Not every field needs full versioning or history. Add them only for concrete business, legal, or operational requirements.
 
-## 12. Cách chọn mức độ chi tiết theo từng context
+## 12. How to Choose Level of Detail per Context
 
-Có thể áp dụng quy trình sau khi bắt đầu mô hình hóa một context.
+Apply this workflow when starting to model a context:
 
-### Bước 1: Xác định trách nhiệm của context
+### Step 1: Define the Context's Responsibility
 
-Viết một câu mô tả context chịu trách nhiệm cho năng lực nào và những quyết định nào thuộc về nó. Ví dụ: Inventory chịu trách nhiệm về số lượng hàng có thể bán và việc giữ hàng theo kho.
+Write one sentence describing which capability the context owns and which decisions belong to it. For example: Inventory is responsible for sellable stock quantities and warehouse reservations.
 
-### Bước 2: Liệt kê use case quan trọng
+### Step 2: List Key Use Cases
 
-Chọn những hành vi cần được hỗ trợ. Với Inventory, có thể là nhập hàng, điều chỉnh tồn, reserve, release reservation và kiểm kê.
+Select the behaviors that must be supported. For Inventory, these might be stock intake, stock adjustments, reserving, releasing reservations, and stocktaking.
 
-### Bước 3: Xác định invariant và các trường hợp ngoại lệ
+### Step 3: Identify Invariants and Exceptions
 
-Với mỗi use case, hỏi điều gì phải luôn đúng và tình huống nào làm thay đổi kết quả. Ví dụ, reserve có thể bị từ chối khi số lượng khả dụng không đủ hoặc SKU không được phép bán tại kho đó.
+For each use case, ask what must always remain true and which scenarios alter the outcome. For example, a reservation may be rejected if available quantity is insufficient or the SKU is not permitted for sale at that warehouse.
 
-### Bước 4: Chọn thông tin cần thiết
+### Step 4: Select Required Information
 
-Liệt kê dữ liệu trực tiếp tham gia vào quyết định. Phân biệt dữ liệu domain sở hữu, reference từ context khác, snapshot cần bảo toàn và dữ liệu chỉ phục vụ hiển thị.
+List data directly involved in decisions. Distinguish context-owned domain data, cross-context references, snapshots to preserve, and display-only data.
 
-### Bước 5: Chọn mức độ phân biệt
+### Step 5: Choose the Level of Distinction
 
-Nếu hai trường hợp có hành vi, quyền hoặc vòng đời khác nhau, mô hình có thể cần phân biệt chúng. Nếu khác biệt không ảnh hưởng đến quyết định nào trong context, chưa chắc cần tạo kiểu hoặc trạng thái riêng.
+If two cases carry different behaviors, permissions, or lifecycles, the model may need to distinguish them. If a difference affects no decisions in the context, creating separate types or states may be unnecessary.
 
-### Bước 6: Kiểm tra bằng ví dụ thực tế
+### Step 6: Test with Real Examples
 
-Đưa mô hình vào một số tình huống bình thường và ngoại lệ. Nhờ chuyên gia nghiệp vụ xác nhận rằng mô hình diễn đạt đúng sự việc và kết quả.
+Run the model through normal and exception scenarios. Ask domain experts to verify that the model expresses facts and outcomes accurately.
 
-### Bước 7: Kiểm tra ranh giới với context khác
+### Step 7: Check Boundaries with Other Contexts
 
-Xác định dữ liệu nào được trao đổi, cách chuyển đổi và ai sở hữu quyết định. Nếu mô hình phải biết quá nhiều chi tiết nội bộ của context khác, hãy xem lại contract hoặc boundary.
+Identify which data is exchanged, how it is translated, and who owns each decision. If the model must know too many internal details of another context, revisit the contract or boundary.
 
-### Bước 8: Điều chỉnh theo bằng chứng
+### Step 8: Adjust Based on Evidence
 
-Khi có use case mới hoặc quy tắc thay đổi, xem xét mô hình có cần thêm chi tiết hay có phần nào đã trở nên dư thừa. Không nên giữ mô hình cũ chỉ vì nó đã được triển khai.
+When new use cases arrive or rules change, review whether the model needs more detail or whether parts have become redundant. Never keep an outdated model merely because it has already been implemented.
 
-## 13. Một bảng quyết định thực dụng
+## 13. A Pragmatic Decision Table
 
-Khi cân nhắc thêm một field, Entity, Value Object hoặc trạng thái, hãy dùng bảng câu hỏi sau:
+When considering adding a field, Entity, Value Object, or state, use this question table:
 
-| Câu hỏi | Nếu câu trả lời là Có | Nếu câu trả lời là Không |
+| Question | If Yes | If No |
 |---|---|---|
-| Có tham gia vào quyết định nghiệp vụ của context không? | Đưa vào mô hình hoặc hợp đồng cần thiết | Cân nhắc để ở read model hoặc context sở hữu |
-| Có giúp bảo vệ invariant không? | Mô hình hóa rõ và kiểm tra trong hành vi | Không cần đưa vào Aggregate chỉ vì dữ liệu tồn tại |
-| Có cần bảo toàn giá trị lịch sử không? | Cân nhắc snapshot hoặc version | Có thể dùng reference/query nếu phù hợp |
-| Có vòng đời hoặc quy tắc riêng không? | Cân nhắc khái niệm hoặc kiểu riêng | Có thể giữ như thuộc tính nếu không có ý nghĩa độc lập |
-| Context khác có cần dữ liệu này không? | Thiết kế contract tối thiểu và rõ nghĩa | Giữ nội bộ context |
-| Có use case thực tế sử dụng không? | Ghi nhận use case và kiểm chứng | Trì hoãn đến khi có bằng chứng |
+| Does it participate in a business decision of this context? | Include in the model or required contract | Consider placing in a read model or owning context |
+| Does it help protect an invariant? | Model explicitly and enforce in behavior | Do not put in an Aggregate merely because data exists |
+| Does historical value need preservation? | Consider a snapshot or version | Reference/query may suffice if appropriate |
+| Does it have an independent lifecycle or rules? | Consider a distinct concept or type | Keep as an attribute if it lacks independent meaning |
+| Do other contexts need this data? | Design a minimal, clear contract | Keep internal to the context |
+| Does a real use case use it? | Record the use case and verify | Defer until evidence arrives |
 
-Bảng này là công cụ đặt câu hỏi, không phải thuật toán tự động. Một field có thể không tham gia quyết định hiện tại nhưng cần thiết cho audit hoặc yêu cầu pháp lý; khi đó phải ghi rõ lý do và owner.
+This table is a questioning tool, not an automatic algorithm. A field may not participate in current decisions yet be required for audit or compliance; in that case, document the reason and owner clearly.
 
-## 14. Ví dụ Java: giữ Money có ý nghĩa trong Sales
+## 14. Java Example: Keeping Money Meaningful in Sales
 
-Giả sử Sales cần lưu giá đã chốt trên Order Line. Dùng một kiểu số nguyên thủy cho amount và một chuỗi currency có thể đủ về mặt lưu trữ, nhưng dễ để logic tính tiền rải rác trong nhiều nơi.
+Suppose Sales needs to store finalized prices on an Order Line. Using a primitive number for amount and a string for currency might suffice for storage, yet calculation logic easily scatters everywhere.
 
-Một Value Object `Money` có thể gom ý nghĩa và quy tắc:
+A `Money` Value Object consolidates meaning and rules:
 
 ```java
 import java.math.BigDecimal;
@@ -408,73 +408,73 @@ public record Money(BigDecimal amount, Currency currency) {
 }
 ```
 
-Đây chỉ là ví dụ đơn giản. Quy tắc scale, rounding, đơn vị tiền tệ và cách cộng trừ phải phù hợp với domain và loại tiền được hỗ trợ. Điểm quan trọng là Sales biểu diễn tiền như một khái niệm có ý nghĩa, thay vì để mỗi nơi tự quyết định cách xử lý.
+This is a simple example. Scale, rounding, currency units, and arithmetic rules must suit the domain and supported currencies. The key point is that Sales represents money as a meaningful concept rather than letting every caller handle it ad hoc.
 
-Trong Inventory, `Money` có thể không cần xuất hiện trong Aggregate quản lý reservation nếu việc giữ hàng không phụ thuộc giá. Một báo cáo tồn kho có thể hiển thị giá trị hàng tồn qua projection khác. Cùng một sản phẩm không có nghĩa mọi context phải chứa cùng một Value Object.
+In Inventory, `Money` may not need to appear inside the reservation-managing Aggregate if reserving stock does not depend on price. An inventory report can display stock valuation through a separate projection. The same product does not mean every context must carry the same Value Object.
 
-## 15. Những yếu tố ảnh hưởng đến mức độ chi tiết
+## 15. Factors Influencing Level of Detail
 
-Không có một mức chi tiết cố định cho mọi context. Một số yếu tố cần cân nhắc:
+There is no fixed level of detail for every context. Consider these factors:
 
-**Độ phức tạp nghiệp vụ.** Nhiều quy tắc, ngoại lệ và trạng thái có thể cần mô hình chi tiết hơn.
+**Business complexity.** Many rules, exceptions, and states may warrant a richer model.
 
-**Tần suất thay đổi.** Phần nghiệp vụ thay đổi thường xuyên cần mô hình dễ hiểu và dễ điều chỉnh. Đừng đóng cứng các chính sách biến động vào cấu trúc dữ liệu khó sửa.
+**Rate of change.** Volatile business areas need understandable, adaptable models. Avoid hardcoding fast-changing policies into rigid data structures.
 
-**Rủi ro của quyết định.** Quyết định ảnh hưởng đến tiền, quyền lợi khách hàng hoặc tuân thủ thường cần dữ liệu, lịch sử và lý do rõ hơn.
+**Decision risk.** Decisions affecting money, customer entitlements, or compliance generally require clearer data, history, and rationale.
 
-**Consistency boundary.** Các invariant cần được bảo vệ cùng nhau có thể yêu cầu Aggregate hoặc mô hình có trách nhiệm rõ. Không nên mở rộng Aggregate chỉ để gom nhiều field.
+**Consistency boundaries.** Invariants that must be protected together may require clear Aggregates or responsible models. Avoid expanding an Aggregate simply to pack in more fields.
 
-**Nhu cầu đọc.** Màn hình, báo cáo và tìm kiếm có thể cần projection giàu thông tin hơn domain model ghi.
+**Read requirements.** Screens, reports, and search often need richer projections than the write domain model.
 
-**Quyền sở hữu giữa các nhóm.** Context do các nhóm khác nhau sở hữu thường cần contract rõ và dữ liệu trao đổi có giới hạn.
+**Team ownership.** Contexts owned by different teams usually require explicit contracts and bounded data exchange.
 
-**Thời gian và audit.** Nếu cần giải thích quyết định cũ, có thể phải giữ snapshot, version hoặc event history.
+**Time and audit.** When past decisions must be explained, snapshots, versions, or event histories may be necessary.
 
-**Chi phí vận hành.** Mỗi kiểu dữ liệu, abstraction và quy tắc mới đều có chi phí triển khai, kiểm thử và bảo trì. Chi tiết phải mang lại giá trị tương xứng.
+**Operational cost.** Every new type, abstraction, and rule incurs implementation, testing, and maintenance overhead. Detail must deliver commensurate value.
 
-## 16. Các sai lầm thường gặp
+## 16. Common Mistakes
 
-**Dùng một model chung cho mọi context.** Điều này thường làm mô hình phình to và khiến các nhóm phụ thuộc vào chi tiết không liên quan. Hãy để mỗi context biểu diễn khái niệm theo trách nhiệm riêng.
+**Using one shared model for all contexts.** This bloats the model and forces teams to depend on unrelated details. Let each context represent concepts according to its own responsibility.
 
-**Đồng nhất mức chi tiết với số lượng field.** Nhiều field không có nghĩa mô hình sâu. Một Value Object nhỏ như `Money` có thể chứa quy tắc quan trọng hơn một DTO với hàng chục thuộc tính.
+**Equating level of detail with field count.** Many fields do not mean a deep model. A small Value Object like `Money` can carry more critical rules than a DTO with dozens of properties.
 
-**Đưa dữ liệu hiển thị vào Aggregate.** Mô tả dài, ảnh hoặc thông tin SEO có thể phù hợp với read model của Catalog, nhưng không nhất thiết thuộc Aggregate bảo vệ quy tắc bán hàng.
+**Putting display data into Aggregates.** Long descriptions, photos, or SEO tags may belong in a Catalog read model, not inside an Aggregate protecting sales rules.
 
-**Đưa quy tắc ra ngoài domain model.** Nếu một invariant quan trọng chỉ tồn tại trong controller hoặc script, các use case khác có thể bỏ qua nó.
+**Pushing rules outside the domain model.** If a critical invariant lives only in controllers or scripts, other use cases can bypass it.
 
-**Dùng dữ liệu hiện tại để giải thích giao dịch cũ.** Giá, địa chỉ hoặc chính sách có thể thay đổi. Khi domain cần lịch sử, hãy lưu snapshot hoặc phiên bản có chủ đích.
+**Using current data to explain past transactions.** Prices, addresses, or policies change. When the domain needs history, store purposeful snapshots or versions.
 
-**Dùng projection để ra quyết định ghi.** Read model có thể trễ hoặc tổng hợp. Các quyết định cần bảo vệ invariant phải được thực hiện bởi context sở hữu dữ liệu và quy tắc đó.
+**Using projections to make write decisions.** Read models can lag or be aggregated. Decisions protecting invariants must be made by the context owning that data and those rules.
 
-**Tạo kiểu riêng cho mọi field.** Value Object hữu ích khi giá trị có ngữ nghĩa hoặc quy tắc hợp lệ riêng. Không cần biến mọi chuỗi thành một class nếu điều đó không giúp mô hình rõ hơn.
+**Creating a custom type for every field.** Value Objects help when values carry distinct semantics or validity rules. There is no need to wrap every string in a class if it adds no clarity.
 
-**Tối ưu mô hình cho một màn hình duy nhất.** Màn hình có thể thay đổi nhanh. Hãy cân nhắc read model riêng thay vì làm domain model phụ thuộc vào cấu trúc giao diện.
+**Optimizing the model for a single screen.** Screens change rapidly. Consider a separate read model instead of coupling the domain model to UI layout.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercise
 
-Một doanh nghiệp cho thuê xe có ba Bounded Context: Fleet Management, Booking và Maintenance. Cả ba cùng quan tâm đến một chiếc xe.
+A car rental business has three Bounded Contexts: Fleet Management, Booking, and Maintenance. All three care about a vehicle.
 
-Hãy đề xuất mức độ chi tiết của mô hình `Vehicle` cho từng context và giải thích:
+Propose the level of detail for the `Vehicle` model in each context and explain:
 
-1. Fleet Management cần quản lý biển số, dòng xe, năm sản xuất, tình trạng sở hữu và trạng thái khai thác như thế nào?
-2. Booking cần biết xe có thể được đặt trong khoảng thời gian nào, loại xe, giá thuê đã chốt và điều kiện bàn giao nào?
-3. Maintenance cần theo dõi số km, lịch bảo dưỡng, hạng mục sửa chữa, phụ tùng và lịch sử hỏng hóc nào?
-4. Khi xe được đưa vào bảo dưỡng, context nào quyết định xe không còn khả dụng để đặt?
-5. Booking nên giữ tham chiếu đến Vehicle hay snapshot những thông tin nào tại thời điểm xác nhận đặt xe?
-6. Màn hình tra cứu xe có thể cần một read model tổng hợp từ cả ba context không?
+1. How does Fleet Management manage license plates, vehicle models, manufacturing year, ownership status, and operational status?
+2. What does Booking need to know about when a vehicle can be booked, vehicle class, finalized rental rate, and handover conditions?
+3. Which mileage, maintenance schedules, repair items, parts, and breakdown history does Maintenance track?
+4. When a vehicle enters maintenance, which context decides it is no longer available to book?
+5. Should Booking keep a reference to `Vehicle` or snapshot specific details when confirming a booking?
+6. Might a vehicle lookup screen need a read model aggregating data from all three contexts?
 
-Gợi ý:
+Hints:
 
-| Context | Mô hình nên tập trung vào | Ví dụ chi tiết |
+| Context | Model Focus | Example Details |
 |---|---|---|
-| Fleet Management | Danh tính và trạng thái khai thác của xe | `VehicleId`, biển số, loại xe, trạng thái đội xe, chi nhánh |
-| Booking | Điều kiện thuê và cam kết với khách | `VehicleReference`, loại xe đã đặt, giá thuê snapshot, thời gian thuê, điều kiện bàn giao |
-| Maintenance | Tình trạng kỹ thuật và lịch sử bảo dưỡng | số km, lịch bảo dưỡng, Work Order, phụ tùng, kết quả kiểm tra |
+| Fleet Management | Vehicle identity and operational status | `VehicleId`, license plate, vehicle class, fleet status, branch |
+| Booking | Rental terms and customer commitments | `VehicleReference`, booked class, snapshotted rate, rental period, handover terms |
+| Maintenance | Technical condition and service history | Odometer mileage, service schedule, Work Order, parts, inspection results |
 
-Fleet Management có thể sở hữu trạng thái xe có được đưa vào khai thác hay không; Maintenance sở hữu quyết định kỹ thuật về công việc bảo dưỡng. Booking cần nhận thông tin khả dụng qua hợp đồng rõ ràng và giữ lại các điều kiện thuê đã chốt. Cách phân chia cuối cùng phải được xác nhận với quy trình thật của doanh nghiệp.
+Fleet Management may own whether a vehicle is cleared for fleet operation; Maintenance owns technical decisions about maintenance work. Booking receives availability information through clear contracts and retains finalized rental terms. Final boundaries must be confirmed against the enterprise's actual workflows.
 
-## Kết luận
+## Conclusion
 
-Mức độ chi tiết của mô hình phải phù hợp với trách nhiệm của Bounded Context, use case, quyết định và invariant mà context bảo vệ. Cùng một khái niệm trong thế giới thực có thể được biểu diễn khác nhau trong Catalog, Sales, Inventory hoặc Fulfillment vì mỗi nơi cần trả lời những câu hỏi khác nhau.
+A model's level of detail must match the responsibilities of its Bounded Context, its use cases, and the decisions and invariants it protects. The same real-world concept can be represented differently in Catalog, Sales, Inventory, or Fulfillment because each answers different questions.
 
-Hãy tránh cả hai cực: mô hình quá chi tiết làm tăng phụ thuộc và chi phí duy trì; mô hình quá sơ sài khiến quy tắc bị phân tán và khó bảo vệ. Phân biệt domain model với read model, chọn reference hay snapshot theo nhu cầu lịch sử, và chỉ đưa vào mô hình những chi tiết có lý do rõ ràng. Khi domain hoặc use case thay đổi, hãy kiểm chứng lại mức chi tiết thay vì mặc định mô hình hiện tại luôn phù hợp.
+Avoid both extremes: over-modeling increases coupling and maintenance cost; under-modeling scatters rules and leaves them unprotected. Distinguish domain models from read models, choose references versus snapshots according to historical needs, and include only details with a clear justification. As the domain or use cases evolve, re-verify the level of detail rather than assuming the current model always remains right.

@@ -1,16 +1,16 @@
-# Sinh target
+# Target Generation
 
-Trong quá trình xây dựng một ngôn ngữ chuyên biệt theo miền (Domain-Specific Language — DSL), người dùng thường viết các khai báo, biểu thức và quy tắc bằng cú pháp gần với nghiệp vụ. Để chương trình đó chạy được trên một nền tảng cụ thể, hệ thống có thể chuyển cấu trúc DSL sang mã của một ngôn ngữ khác, một dạng lệnh trung gian hoặc một định dạng mà runtime đích hiểu được. Quá trình tạo ra biểu diễn đích này được gọi là **sinh target (target code generation)**.
+When building a Domain-Specific Language (DSL), users typically write declarations, expressions, and rules in syntax close to their business domain. To run that program on a specific platform, the system can translate DSL constructs into code of another language, an intermediate instruction form, or a format understood by the target runtime. The process of producing this target representation is called **target code generation**.
 
-Sinh target là một bước quan trọng trong compiler DSL. Nó biến mô hình đã được phân tích và kiểm tra thành đầu ra có thể thực thi hoặc được công cụ khác xử lý. Target có thể là Java, Kotlin, JavaScript, SQL, bytecode, cấu hình triển khai, biểu diễn workflow hoặc một IR chuyên biệt. Lựa chọn target phụ thuộc mục tiêu của DSL, môi trường chạy, yêu cầu hiệu năng, khả năng tích hợp và mức độ kiểm soát mà compiler cần.
+Target generation is a critical step in a DSL compiler. It turns an analyzed and validated model into output that can be executed or processed by another tool. The target can be Java, Kotlin, JavaScript, SQL, bytecode, deployment configuration, a workflow representation, or a specialized IR. Choosing a target depends on the DSL's goals, runtime environment, performance requirements, integration capabilities, and the level of control the compiler needs.
 
-Một bộ sinh target tốt cần bảo toàn ngữ nghĩa của DSL, ánh xạ kiểu và thao tác chính xác, tạo mã an toàn, hỗ trợ chẩn đoán có thể truy ngược về nguồn và cho kết quả ổn định. Nó không chỉ ghép các chuỗi văn bản; nó chuyển một mô hình có cấu trúc thành một mô hình đích theo các quy tắc đã xác định.
+A good target generator must preserve DSL semantics, map types and operations accurately, emit safe code, support diagnostics traceable back to source, and produce deterministic output. It does not merely concatenate text strings; it transforms a structured model into a target model according to well-defined rules.
 
-## 1. Sinh target là gì?
+## 1. What Is Target Generation?
 
-Sinh target là quá trình chuyển AST hoặc biểu diễn trung gian của DSL thành một dạng đầu ra đích. Đầu ra có thể được biên dịch tiếp, thông dịch, nạp vào một engine hoặc triển khai trên hệ thống khác.
+Target generation is the process of translating a DSL's AST or intermediate representation into a target output format. The output can be compiled further, interpreted, loaded into an engine, or deployed on another system.
 
-Ví dụ, DSL mô tả quy tắc miễn phí vận chuyển:
+For example, a DSL describing a free-shipping rule:
 
 ```text
 rule freeShipping {
@@ -19,128 +19,128 @@ rule freeShipping {
 }
 ```
 
-Compiler có thể chuyển rule này thành mã Java, biểu thức SQL, cấu hình cho rule engine hoặc bytecode. Mỗi target có mô hình thực thi riêng, nhưng phải giữ cùng ý nghĩa đã định nghĩa cho rule.
+The compiler can translate this rule into Java code, a SQL expression, rule-engine configuration, or bytecode. Each target has its own execution model, yet must preserve the exact meaning defined for the rule.
 
-### 1.1. Target không nhất thiết là ngôn ngữ lập trình
+### 1.1. A Target Need Not Be a Programming Language
 
-Từ “target” chỉ dạng đầu ra mà compiler hướng tới. Một số ví dụ:
+The word "target" refers to the output form the compiler aims to produce. Some examples:
 
-| Target | Mục đích |
+| Target | Purpose |
 |---|---|
-| Java/Kotlin/C# | Tích hợp vào ứng dụng JVM hoặc .NET |
-| JavaScript/TypeScript | Chạy trong trình duyệt hoặc Node.js |
-| SQL | Chuyển DSL truy vấn thành truy vấn cơ sở dữ liệu |
-| Bytecode | Chạy trên VM hoặc runtime riêng |
-| JSON/YAML | Sinh cấu hình cho hệ thống khác |
-| Workflow definition | Chuyển mô hình quy trình thành định dạng của workflow engine |
-| IR riêng | Chuẩn hóa chương trình trước khi tối ưu hoặc chạy trên nhiều backend |
+| Java/Kotlin/C# | Integrating into JVM or .NET applications |
+| JavaScript/TypeScript | Running in browsers or Node.js |
+| SQL | Translating a query DSL into database queries |
+| Bytecode | Running on a custom VM or runtime |
+| JSON/YAML | Generating configuration for other systems |
+| Workflow definition | Converting a process model into a workflow engine format |
+| Custom IR | Normalizing programs before optimizing or running across multiple backends |
 
-Target cần có đặc tả cú pháp, kiểu, semantics và giới hạn rõ ràng. Ví dụ, sinh SQL phải xử lý null, thứ tự, kiểu số, collation và transaction theo cách tương thích với DSL.
+A target must have clear specifications for syntax, types, semantics, and limitations. For example, generating SQL must handle `null`, ordering, numeric types, collation, and transactions compatibly with the DSL.
 
-### 1.2. Sinh mã và thực thi trực tiếp
+### 1.2. Code Generation vs. Direct Execution
 
-Có hai hướng phổ biến:
+Two common approaches exist:
 
-- **Biên dịch:** DSL được chuyển thành target trước khi chạy. Target có thể được compiler khác biên dịch hoặc được nạp trực tiếp.
-- **Thông dịch:** runtime đọc AST hoặc IR và thực hiện các node mà không nhất thiết sinh mã nguồn đích.
+- **Compilation:** the DSL is translated into the target before execution. The target may be compiled further by another compiler or loaded directly.
+- **Interpretation:** the runtime reads the AST or IR and executes nodes without necessarily generating target source code.
 
-Một hệ thống có thể kết hợp cả hai: thông dịch trong chế độ phát triển để có lỗi nhanh, sinh target trong môi trường production để tối ưu hiệu năng hoặc tích hợp.
+A system can combine both: interpreting in development mode for fast feedback, and generating target output in production to optimize performance or integration.
 
-## 2. Vị trí của target generation trong pipeline
+## 2. Position of Target Generation in the Pipeline
 
-Một pipeline compiler DSL điển hình:
+A typical DSL compiler pipeline:
 
 ```text
-Tệp nguồn DSL
+DSL Source Files
       |
       v
-Lexer và Parser
+Lexer and Parser
       |
       v
 AST
       |
       v
-Phân giải tên và kiểm tra ngữ nghĩa
+Name Resolution and Semantic Checking
       |
       v
-Kiểm tra kiểu và ràng buộc miền
+Type Checking and Domain Constraints
       |
       v
-Chuẩn hóa / Lowering sang IR
+Normalization / Lowering to IR
       |
       v
-Tối ưu hóa IR
+IR Optimization
       |
       v
 Target Code Generator
       |
       v
-Mã nguồn / bytecode / SQL / cấu hình
+Source code / bytecode / SQL / configuration
       |
       v
-Compiler hoặc Runtime đích
+Target Compiler or Runtime
 ```
 
-Không phải compiler nào cũng cần tất cả các bước. DSL nhỏ có thể sinh target trực tiếp từ AST. Hệ thống lớn hoặc có nhiều target thường dùng IR trung gian để tách frontend khỏi backend.
+Not every compiler needs all of these steps. A small DSL can generate target output directly from the AST. Larger systems or multi-target compilers typically use an intermediate IR to decouple the frontend from the backend.
 
-### 2.1. Vì sao cần semantic analysis trước khi sinh target?
+### 2.1. Why Is Semantic Analysis Needed Before Target Generation?
 
-Parser chỉ biết cấu trúc cú pháp. Trước khi sinh mã, compiler cần biết tên tham chiếu đến symbol nào, biểu thức có kiểu gì và các phép toán có hợp lệ không.
+The parser knows only syntactic structure. Before generating code, the compiler needs to know which symbol each name references, what type each expression has, and whether operations are valid.
 
-Ví dụ `order.total + adjustment` có thể đúng cú pháp nhưng chưa đủ thông tin để sinh mã nếu chưa biết `total` là `Money`, `adjustment` là `Percentage` hay `Decimal`. Nếu compiler sinh mã trước khi phân giải kiểu, nó có thể chọn phép toán sai hoặc tạo target không biên dịch được.
+For example, `order.total + adjustment` may be syntactically valid yet lack enough information for code generation until we know whether `total` is `Money` and `adjustment` is `Percentage` or `Decimal`. If the compiler generates code before resolving types, it may pick the wrong operation or produce a target that fails to compile.
 
-### 2.2. AST và IR
+### 2.2. AST and IR
 
-AST thường phản ánh cấu trúc cú pháp và khái niệm của DSL. IR (Intermediate Representation) là biểu diễn trung gian được thiết kế để thuận tiện cho tối ưu hoặc sinh mã.
+An AST usually reflects the syntactic structure and concepts of the DSL. An IR (Intermediate Representation) is an intermediate form designed to facilitate optimization or code generation.
 
-| Đặc điểm | AST | IR |
+| Characteristic | AST | IR |
 |---|---|---|
-| Mục đích | Giữ cấu trúc chương trình theo ngôn ngữ nguồn | Biểu diễn thao tác theo dạng thuận tiện cho compiler/backend |
-| Mức trừu tượng | Gần với cú pháp và khái niệm DSL | Có thể thấp hơn, rõ luồng điều khiển và kiểu hơn |
-| Thông tin nguồn | Thường gắn source span và tên nguồn | Có thể giữ source mapping hoặc origin |
-| Phụ thuộc target | Thường ít phụ thuộc target | Có thể độc lập target hoặc được thiết kế riêng cho backend |
-| Ví dụ node | `Rule`, `When`, `Assignment` | `LoadField`, `Compare`, `Branch`, `Store` |
+| Purpose | Preserves program structure per source language | Represents operations in a form convenient for compiler/backend |
+| Abstraction level | Close to DSL syntax and concepts | Can be lower-level, with clearer control flow and types |
+| Source info | Usually carries source spans and source names | Can retain source mappings or origins |
+| Target dependence | Usually minimally target-dependent | Can be target-independent or tailored to backends |
+| Example nodes | `Rule`, `When`, `Assignment` | `LoadField`, `Compare`, `Branch`, `Store` |
 
-IR giúp nhiều backend dùng chung frontend. Compiler chỉ cần chuyển AST sang IR một lần; mỗi backend sau đó chuyển IR sang Java, SQL hoặc bytecode.
+An IR allows multiple backends to share a common frontend. The compiler converts AST to IR once; each backend then lowers IR to Java, SQL, or bytecode.
 
-## 3. Xác định target và hợp đồng đầu ra
+## 3. Defining the Target and Output Contract
 
-Trước khi viết code generator, cần xác định chính xác target là gì và đầu ra được tiêu thụ như thế nào.
+Before writing a code generator, define precisely what the target is and how its output will be consumed.
 
-Các câu hỏi quan trọng:
+Important questions:
 
-- Target là ngôn ngữ nguồn, bytecode, query hay định dạng cấu hình?
-- Phiên bản target nào được hỗ trợ?
-- Đầu ra có cần biên dịch tiếp không?
-- Target runtime cung cấp những thư viện hoặc API nào?
-- Có giới hạn nào về kiểu, precision, null, concurrency hoặc transaction?
-- Mã được sinh thành một tệp, nhiều tệp hay package?
-- Cần tạo metadata, manifest, source map hoặc schema đi kèm không?
-- Người dùng có cần đọc và chỉnh sửa mã được sinh không?
+- Is the target a source language, bytecode, query, or configuration format?
+- Which target version is supported?
+- Does the output require further compilation?
+- Which libraries or APIs does the target runtime provide?
+- What limits exist on types, precision, `null`, concurrency, or transactions?
+- Is code emitted as a single file, multiple files, or a package?
+- Must accompanying metadata, manifests, source maps, or schemas be generated?
+- Do users need to read and edit the generated code?
 
-Ví dụ, nếu target là Java 21, compiler có thể sử dụng record, sealed class hoặc pattern matching theo phiên bản được hỗ trợ. Nếu target là Java 8, các cấu trúc đó phải được hạ xuống dạng tương thích.
+For example, if the target is Java 21, the compiler can use records, sealed classes, or pattern matching supported by that version. If the target is Java 8, those constructs must be lowered into compatible forms.
 
-### 3.1. Target profile
+### 3.1. Target Profile
 
-Một compiler có thể định nghĩa target profile gồm:
+A compiler can define a target profile containing:
 
-| Thuộc tính | Ví dụ |
+| Property | Example |
 |---|---|
-| Ngôn ngữ đích | Java |
-| Phiên bản | Java 21 |
-| Runtime library | `dsl-runtime` phiên bản tương thích |
-| Encoding đầu ra | UTF-8 |
-| Quy ước package | Theo module DSL |
-| Null model | Optional hoặc kiểm tra null tường minh |
-| Numeric model | Decimal có precision xác định |
-| Error model | Exception hoặc Result type |
-| Build integration | Gradle/Maven hoặc build system khác |
+| Target language | Java |
+| Version | Java 21 |
+| Runtime library | Compatible `dsl-runtime` version |
+| Output encoding | UTF-8 |
+| Package convention | Derived from DSL module |
+| Null model | `Optional` or explicit null checks |
+| Numeric model | `Decimal` with defined precision |
+| Error model | Exceptions or `Result` type |
+| Build integration | Gradle/Maven or another build system |
 
-Việc xác định profile tránh tình trạng code generator vô tình dùng tính năng không được runtime đích hỗ trợ.
+Defining a profile prevents the code generator from accidentally emitting features unsupported by the target runtime.
 
-## 4. Kiến trúc của bộ sinh target
+## 4. Architecture of a Target Generator
 
-Một bộ sinh mã có thể được chia thành các thành phần:
+A code generator can be structured into the following components:
 
 ```text
 Compiler Frontend
@@ -165,77 +165,77 @@ Target Backend
 Output files + metadata
 ```
 
-### 4.1. Target-independent lowering
+### 4.1. Target-Independent Lowering
 
-Bước lowering chuyển những khái niệm cấp cao của DSL thành thao tác cơ bản hơn mà nhiều backend có thể hiểu.
+Lowering translates high-level DSL concepts into more basic operations that multiple backends can understand.
 
-Ví dụ, `unless condition { action }` có thể được hạ thành `if not condition { action }`. Một `Rule` có thể được chuyển thành một hàm nhận context và trả về kết quả đánh giá.
+For example, `unless condition { action }` can be lowered to `if not condition { action }`. A `Rule` can be lowered into a function accepting a context and returning an evaluation result.
 
-### 4.2. Backend riêng cho từng target
+### 4.2. Target-Specific Backends
 
-Backend chịu trách nhiệm chuyển IR sang cú pháp và runtime cụ thể. Có thể có `JavaBackend`, `SqlBackend` và `BytecodeBackend` cùng nhận một IR.
+The backend is responsible for lowering IR into target-specific syntax and runtime calls. `JavaBackend`, `SqlBackend`, and `BytecodeBackend` can all consume the same IR.
 
-Backend nên tập trung vào khác biệt của target như cách biểu diễn kiểu, lời gọi hàm, luồng điều khiển và API runtime. Quy tắc nghiệp vụ của DSL nên được giải quyết ở frontend hoặc IR khi có thể.
+The backend should focus on target differences such as type representation, function calls, control flow, and runtime APIs. DSL business rules should be resolved in the frontend or IR whenever possible.
 
-### 4.3. Runtime support library
+### 4.3. Runtime Support Library
 
-Một số semantics của DSL khó hoặc không nên sinh thành mã thuần. Compiler có thể gọi thư viện runtime để xử lý:
+Some DSL semantics are difficult or unwise to emit as raw inline code. The compiler can emit calls to a runtime library to handle:
 
-- So sánh `Money` và quy đổi đơn vị.
-- Logic ba giá trị với `true`, `false`, `unknown`.
-- Kiểm tra quyền và context.
-- Truy cập dữ liệu hoặc schema.
-- Retry, transaction và workflow state.
-- Diagnostic runtime và telemetry.
+- `Money` comparisons and unit conversions.
+- Three-valued logic with `true`, `false`, and `unknown`.
+- Permission and context checks.
+- Data or schema access.
+- Retries, transactions, and workflow state.
+- Runtime diagnostics and telemetry.
 
-Runtime library là một phần của hợp đồng target. Phiên bản compiler và runtime phải tương thích.
+The runtime library is part of the target contract. Compiler and runtime versions must be compatible.
 
-## 5. Ánh xạ kiểu nguồn sang kiểu đích
+## 5. Mapping Source Types to Target Types
 
-Type mapping chuyển kiểu của DSL sang kiểu hoặc cấu trúc tương ứng ở target. Ánh xạ không phải lúc nào cũng một-một.
+Type mapping translates DSL types into corresponding target types or structures. Mappings are not always one-to-one.
 
-Ví dụ một bảng ánh xạ đơn giản sang Java:
+Example of a simple mapping table to Java:
 
-| Kiểu DSL | Kiểu Java có thể dùng | Lưu ý |
+| DSL Type | Possible Java Type | Notes |
 |---|---|---|
-| `Boolean` | `boolean` hoặc `Boolean` | Primitive không chứa null |
-| `Integer` | `long` hoặc `BigInteger` | Chọn theo miền giá trị và overflow |
-| `Decimal` | `BigDecimal` | Xác định precision và rounding |
-| `String` | `String` | Quy định encoding ở I/O |
-| `Date` | `LocalDate` | Ngày lịch, không chứa múi giờ |
-| `Instant` | `Instant` | Thời điểm tuyệt đối |
-| `Money` | Class runtime `Money` | Cần currency và phép toán miền |
-| `List<T>` | `List<Target(T)>` | Kiểm soát mutability nếu cần |
-| `Optional<T>` | `Optional<Target(T)>` hoặc nullable wrapper | Chọn null semantics thống nhất |
-| Enum | `enum` hoặc value object | Giữ mapping tên và giá trị |
+| `Boolean` | `boolean` or `Boolean` | Primitives cannot hold `null` |
+| `Integer` | `long` or `BigInteger` | Choose based on value range and overflow |
+| `Decimal` | `BigDecimal` | Specify precision and rounding |
+| `String` | `String` | Specify encoding at I/O boundaries |
+| `Date` | `LocalDate` | Calendar date without timezone |
+| `Instant` | `Instant` | Absolute point in time |
+| `Money` | Runtime `Money` class | Requires currency and domain operations |
+| `List<T>` | `List<Target(T)>` | Control mutability if needed |
+| `Optional<T>` | `Optional<Target(T)>` or nullable wrapper | Choose consistent null semantics |
+| Enum | `enum` or value object | Preserve name and value mapping |
 
-### 5.1. Kiểu số và overflow
+### 5.1. Numeric Types and Overflow
 
-Không nên ánh xạ mọi kiểu số DSL sang `double`. Nếu DSL cần số nguyên chính xác hoặc tiền tệ, `double` có thể gây sai số. Compiler cần chọn kiểu đích phù hợp và bảo toàn quy tắc overflow, chia, làm tròn.
+Do not map every DSL numeric type to `double`. If the DSL requires exact integers or currency, `double` introduces precision errors. The compiler must choose appropriate target types and preserve overflow, division, and rounding rules.
 
-Ví dụ, nếu DSL định nghĩa `Decimal` với precision cố định, target có thể dùng `BigDecimal` cùng helper runtime để áp dụng rounding mode thống nhất.
+For example, if the DSL defines `Decimal` with fixed precision, the target can use `BigDecimal` paired with a runtime helper to apply a consistent rounding mode.
 
 ### 5.2. Nullability
 
-Kiểu nullable trong DSL cần được ánh xạ có chủ đích. Nếu `Customer?` được ánh xạ sang một tham chiếu Java có thể null, backend cần sinh kiểm tra hoặc gọi helper tương ứng. Nếu dùng `Optional<Customer>`, mọi thao tác truy cập và gán cần được chuyển đổi phù hợp.
+Nullable types in a DSL must be mapped intentionally. If `Customer?` maps to a nullable Java reference, the backend must emit null checks or helper calls. If `Optional<Customer>` is used, all accesses and assignments must be translated accordingly.
 
-Không được xóa thông tin nullable trong quá trình lowering nếu semantics của DSL yêu cầu phân biệt giá trị thiếu với giá trị bình thường.
+Do not erase nullability information during lowering if DSL semantics require distinguishing absent values from normal values.
 
-### 5.3. Kiểu miền
+### 5.3. Domain Types
 
-Các kiểu như `CustomerId`, `OrderId`, `Money` và `Percentage` có thể cùng được biểu diễn bằng chuỗi hoặc số, nhưng không nên bị gộp nếu DSL dựa vào chúng để ngăn nhầm lẫn nghiệp vụ.
+Types such as `CustomerId`, `OrderId`, `Money`, and `Percentage` might all be represented underneath as strings or numbers, yet they should not be conflated if the DSL relies on them to prevent business mistakes.
 
-Backend có thể sinh wrapper type riêng hoặc dùng class runtime. Chọn cách nào cần cân nhắc khả năng tương thích, chi phí, serialization và mức bảo đảm kiểu.
+The backend can generate dedicated wrapper types or use runtime classes. The choice should weigh compatibility, overhead, serialization, and type safety guarantees.
 
-### 5.4. Generic và variance
+### 5.4. Generics and Variance
 
-Nếu DSL hỗ trợ generic, backend cần ánh xạ tham số kiểu và các ràng buộc của chúng. Một số target có type erasure hoặc mô hình generic khác DSL, nên compiler có thể cần sinh runtime checks hoặc metadata để giữ semantics.
+If the DSL supports generics, the backend must map type parameters and their constraints. Some targets have type erasure or a different generic model than the DSL, so the compiler may need to emit runtime checks or metadata to preserve semantics.
 
-## 6. Sinh biểu thức
+## 6. Generating Expressions
 
-Expression emitter chuyển các node biểu thức thành biểu thức target. Cần bảo đảm precedence và associativity của target không làm thay đổi cách nhóm của DSL.
+The expression emitter translates expression nodes into target expressions. It must ensure target precedence and associativity do not alter the grouping of the DSL.
 
-Ví dụ AST:
+Example AST:
 
 ```text
 Add(
@@ -244,55 +244,55 @@ Add(
 )
 ```
 
-Target Java có thể là:
+Target Java can be:
 
 ```java
 2 + (3 * 4)
 ```
 
-Target khác có thể yêu cầu dấu ngoặc hoặc helper function khác. Code generator nên dựa vào cấu trúc AST/IR để sinh dấu ngoặc cần thiết, không dựa vào nối chuỗi ngẫu nhiên.
+Other targets may require different parentheses or helper functions. The code generator should rely on AST/IR structure to emit necessary parentheses rather than ad-hoc string concatenation.
 
-### 6.1. Precedence và associativity
+### 6.1. Precedence and Associativity
 
-Ví dụ DSL:
+DSL example:
 
 ```text
 a - (b - c)
 ```
 
-Nếu backend bỏ ngoặc và sinh `a - b - c`, semantics đổi thành `(a - b) - c`. Vì vậy, emitter cần biết precedence của node cha và node con, hoặc luôn thêm ngoặc theo cách an toàn.
+If the backend drops parentheses and emits `a - b - c`, semantics change to `(a - b) - c`. Therefore, the emitter must know parent and child precedences, or always parenthesize safely.
 
-Một cách đơn giản là sinh ngoặc quanh mọi biểu thức con. Cách này thường đúng nhưng có thể tạo mã nhiều ngoặc. Cách tối ưu hơn là dùng bảng precedence của target và chỉ thêm ngoặc khi cần.
+A simple approach is parenthesizing every subexpression. This is usually correct though verbose. A cleaner approach uses a target precedence table and adds parentheses only when needed.
 
-### 6.2. Literal
+### 6.2. Literals
 
-Literal cần được escape và biểu diễn đúng kiểu target:
+Literals must be escaped and represented accurately for the target type:
 
-- String cần escape dấu nháy, dấu gạch chéo và ký tự điều khiển.
-- Number cần giữ độ chính xác và định dạng hợp lệ.
-- Date/time cần chuyển theo API target đã chọn.
-- Enum cần tham chiếu đúng constant hoặc constructor.
-- Null/None cần được biểu diễn theo mô hình nullability.
+- Strings must escape quotes, backslashes, and control characters.
+- Numbers must preserve precision and valid syntax.
+- Dates/times must convert to the chosen target API.
+- Enums must reference the right constant or constructor.
+- Null/None must be represented according to the nullability model.
 
-Không nên chèn raw text của literal vào target mà không qua encoder phù hợp. Ví dụ, chuỗi người dùng chứa `"` hoặc newline có thể làm hỏng mã nguồn nếu không được escape.
+Never insert raw literal text into the target without passing through an appropriate encoder. For instance, a user string containing `"` or a newline can break generated source code if unescaped.
 
-### 6.3. Truy cập thuộc tính
+### 6.3. Property Access
 
-Node `MemberAccess(order, total)` có thể thành `order.getTotal()`, `order.total` hoặc `readField(order, TOTAL_ID)` tùy target và runtime. Mapping phải dựa trên symbol đã phân giải, không chỉ tên văn bản.
+A `MemberAccess(order, total)` node might become `order.getTotal()`, `order.total`, or `readField(order, TOTAL_ID)` depending on target and runtime. Mapping must rely on the resolved symbol, not just textual names.
 
-### 6.4. Gọi hàm
+### 6.4. Function Calls
 
-Node lời gọi hàm cần chuyển callee và đối số theo đúng chữ ký đã resolve. Nếu DSL hỗ trợ named arguments, default arguments hoặc overload, backend phải chuyển chúng thành lời gọi positional hoặc helper tương ứng mà vẫn giữ semantics.
+A function-call node must translate the callee and arguments according to the resolved signature. If the DSL supports named arguments, default arguments, or overloading, the backend must lower them into positional calls or matching helpers while preserving semantics.
 
-### 6.5. Toán tử có overload hoặc semantics đặc biệt
+### 6.5. Overloaded or Special-Semantics Operators
 
-Một phép `+` của DSL có thể có nghĩa cộng `Money`, nối chuỗi hoặc cộng số. Backend không nên luôn sinh ký hiệu `+`; nó cần dựa trên kiểu đã phân giải để chọn helper hoặc method đúng.
+A DSL `+` operator might mean adding `Money`, concatenating strings, or adding numbers. The backend should not always emit the `+` symbol; it must inspect resolved types to pick the right helper or method.
 
-## 7. Sinh câu lệnh và luồng điều khiển
+## 7. Generating Statements and Control Flow
 
-Statement emitter chuyển các node khai báo, gán, điều kiện, vòng lặp và khối thành cấu trúc tương ứng ở target.
+The statement emitter translates declaration, assignment, conditional, loop, and block nodes into corresponding target structures.
 
-### 7.1. Gán
+### 7.1. Assignments
 
 DSL:
 
@@ -300,15 +300,15 @@ DSL:
 shipping.fee = 0
 ```
 
-Target có thể là:
+Target might be:
 
 ```java
 shipping.setFee(Money.zero(shipping.currency()));
 ```
 
-Mapping cần xét property có setter hay không, kiểu của giá trị và semantics của phép gán. Nếu gán trong DSL tạo event hoặc command chứ không cập nhật trực tiếp, backend phải sinh API tương ứng.
+Mapping must consider whether the property has a setter, the value's type, and assignment semantics. If an assignment in the DSL emits an event or command rather than mutating directly, the backend must emit the corresponding API call.
 
-### 7.2. Điều kiện
+### 7.2. Conditionals
 
 DSL:
 
@@ -330,25 +330,25 @@ if (order.isPaid()) {
 }
 ```
 
-Nếu DSL có logic ba giá trị, `if` không thể luôn ánh xạ trực tiếp sang `if` của Java. Compiler cần gọi helper hoặc sinh nhánh xử lý `UNKNOWN` theo semantics.
+If the DSL uses three-valued logic, `if` cannot always map directly to Java's `if`. The compiler must call a helper or emit a branch handling `UNKNOWN` per semantics.
 
-### 7.3. Vòng lặp
+### 7.3. Loops
 
-DSL có thể có `for each item in items`. Target có thể dùng enhanced for, iterator hoặc helper runtime. Cần giữ semantics về thứ tự, mutation, collection lazy và xử lý lỗi.
+A DSL may have `for each item in items`. The target can use an enhanced `for`, an iterator, or a runtime helper. Preserve semantics for ordering, mutation, lazy collections, and error handling.
 
-### 7.4. Return và break
+### 7.4. Return and Break
 
-Các cấu trúc thoát luồng phải được ánh xạ đúng phạm vi. Nếu DSL cho phép `break` trong nested workflow hoặc lambda, target cần xác định chính xác loop/block đích.
+Control-exit constructs must map to the right scope. If the DSL permits `break` inside nested workflows or lambdas, the target must accurately identify the target loop or block.
 
-### 7.5. Khối và scope
+### 7.5. Blocks and Scope
 
-Block trong DSL có thể tạo scope biến cục bộ. Backend cần sinh block target hoặc cách quản lý môi trường tương đương. Nếu hai biến DSL cùng tên ở hai scope khác nhau, name mangler phải tạo tên target không xung đột.
+Blocks in a DSL can introduce local variable scopes. The backend must emit target blocks or equivalent environment management. If two DSL variables share a name across different scopes, the name mangler must produce non-conflicting target names.
 
-## 8. Lowering từ khái niệm DSL sang primitive target
+## 8. Lowering DSL Concepts to Target Primitives
 
-DSL thường cung cấp cấu trúc cấp cao để người dùng diễn đạt ý định miền. Target có thể không có khái niệm tương ứng trực tiếp. Khi đó compiler thực hiện lowering.
+DSLs often provide high-level constructs so users can express domain intent. Targets may lack direct equivalents, in which case the compiler performs lowering.
 
-Ví dụ `rule` có thể được chuyển thành một hàm đánh giá:
+For example, a `rule` can be lowered to an evaluation function:
 
 ```text
 RuleDeclaration
@@ -364,19 +364,19 @@ Generated function:
 
 ### 8.1. Desugaring
 
-Desugaring chuyển cú pháp tiện dụng thành cấu trúc cốt lõi trước khi sinh target. Ví dụ `unless C { A }` có thể được hạ thành `if not C { A }` nếu hai cấu trúc có semantics tương đương.
+Desugaring converts syntactic conveniences into core constructs before target generation. For example, `unless C { A }` can be lowered into `if not C { A }` if both constructs share equivalent semantics.
 
-### 8.2. Lowering cấu trúc nghiệp vụ
+### 8.2. Lowering Business Constructs
 
-Một khai báo `entity` có thể được hạ thành class, record, schema hoặc descriptor. Một `workflow` có thể được hạ thành state machine. Một `query` có thể được hạ thành relational algebra rồi thành SQL.
+An `entity` declaration can be lowered to a class, record, schema, or descriptor. A `workflow` can be lowered to a state machine. A `query` can be lowered to relational algebra and then to SQL.
 
-### 8.3. Tách semantics khỏi cách biểu diễn target
+### 8.3. Separating Semantics from Target Representation
 
-Nếu một backend tự quyết định semantics của `Money`, `null` hoặc `and`, các backend có thể cho kết quả khác nhau. Nên xác định semantics trong frontend/IR hoặc runtime chung, sau đó backend chỉ biểu diễn chúng bằng cơ chế target tương ứng.
+If each backend decides the semantics of `Money`, `null`, or `and` independently, different backends can produce divergent results. Define semantics in the shared frontend/IR or runtime, and let backends merely express them using target mechanisms.
 
-## 9. Sinh SQL từ DSL truy vấn
+## 9. Generating SQL from a Query DSL
 
-Sinh SQL là ví dụ rõ về việc target không chỉ là ngôn ngữ lập trình tổng quát. Giả sử DSL:
+SQL generation is a clear example of a target that is not a general-purpose programming language. Suppose the DSL is:
 
 ```text
 query activeCustomers {
@@ -387,7 +387,7 @@ query activeCustomers {
 }
 ```
 
-Compiler có thể tạo SQL:
+The compiler can generate SQL:
 
 ```sql
 SELECT id, name
@@ -396,66 +396,66 @@ WHERE status = ? AND age >= ?
 ORDER BY name ASC
 ```
 
-Các giá trị `ACTIVE` và `18` được truyền dưới dạng bind parameters, không nối trực tiếp vào chuỗi SQL.
+The values `ACTIVE` and `18` are passed as bind parameters rather than concatenated directly into the SQL string.
 
-### 9.1. SQL dialect
+### 9.1. SQL Dialects
 
-Các hệ quản trị cơ sở dữ liệu có khác biệt về cú pháp, kiểu, hàm, pagination, JSON và thời gian. Backend cần biết dialect đích như PostgreSQL, SQLite hoặc SQL Server.
+Database management systems differ in syntax, types, functions, pagination, JSON, and date/time handling. The backend must know the target dialect such as PostgreSQL, SQLite, or SQL Server.
 
-### 9.2. Null semantics
+### 9.2. Null Semantics
 
-SQL dùng logic ba giá trị trong điều kiện với `NULL`. Nếu DSL dùng Boolean hai giá trị hoặc có quy tắc null khác, backend cần chuyển đổi để giữ semantics hoặc từ chối biểu thức không thể ánh xạ an toàn.
+SQL uses three-valued logic in conditions involving `NULL`. If the DSL uses two-valued Boolean logic or different null rules, the backend must translate accordingly to preserve semantics or reject expressions that cannot be mapped safely.
 
-### 9.3. Identifier và parameterization
+### 9.3. Identifiers and Parameterization
 
-Giá trị dữ liệu nên được bind parameter. Tên bảng, cột và identifier không thể thay bằng bind parameter theo cách tương tự; chúng cần được lấy từ symbol/schema đã xác thực và quote theo dialect.
+Data values should be bind parameters. Table names, columns, and identifiers cannot be passed via bind parameters in the same way; they must come from validated symbols/schemas and be quoted according to the dialect.
 
-Không được đưa raw identifier hoặc nội dung người dùng tùy ý vào SQL. Code generator phải dùng metadata đã phân giải và quy tắc quoting an toàn.
+Never insert raw identifiers or arbitrary user input into SQL. The code generator must use resolved metadata and safe quoting rules.
 
-### 9.4. Biểu thức không thể đẩy xuống database
+### 9.4. Expressions That Cannot Be Pushed to the Database
 
-Không phải mọi hàm DSL đều có phép tương ứng trong SQL. Compiler có thể:
+Not every DSL function has a SQL counterpart. The compiler can:
 
-- Dịch sang SQL nếu semantics tương thích.
-- Dùng user-defined function đã được đăng ký.
-- Thực hiện một phần lọc ở runtime sau khi lấy dữ liệu.
-- Báo lỗi compile nếu không thể biểu diễn đúng.
+- Translate to SQL if semantics match.
+- Use a registered user-defined function.
+- Perform partial filtering at runtime after fetching data.
+- Report a compile error if it cannot be represented accurately.
 
-Không nên âm thầm thay hàm không hỗ trợ bằng biểu thức gần giống nhưng khác semantics.
+Do not silently replace an unsupported function with a roughly similar expression that alters semantics.
 
-## 10. Sinh target an toàn
+## 10. Safe Target Generation
 
-Code generation là một ranh giới bảo mật quan trọng. Nếu compiler nối văn bản đầu vào trực tiếp vào mã đích, người dùng có thể tạo code injection hoặc phá cấu trúc target.
+Code generation is a critical security boundary. If the compiler concatenates raw input text directly into target code, users can perform code injection or break target syntax.
 
-### 10.1. Escape literal
+### 10.1. Escaping Literals
 
-String literal cần được encode theo quy tắc target. Escape cho Java string khác escape cho SQL string, JSON hoặc JavaScript. Không nên dùng một hàm escape chung cho mọi target.
+String literals must be encoded according to target rules. Escaping for Java strings differs from SQL strings, JSON, or JavaScript. Do not share a single generic escape function across all targets.
 
-### 10.2. Không nối raw code từ dữ liệu
+### 10.2. Never Concatenate Raw Code from Data
 
-Giá trị người dùng nhập phải được biểu diễn như literal hoặc parameter. Chỉ những node đã được xác thực và có semantics rõ mới được phép sinh thành cấu trúc mã.
+User-provided values must be represented as literals or parameters. Only validated nodes with clear semantics may be emitted as code structures.
 
-### 10.3. Identifier mangling
+### 10.3. Identifier Mangling
 
-Tên trong DSL có thể là từ khóa của target, chứa ký tự không được phép hoặc trùng với tên compiler sinh. Name mangler cần chuyển tên thành định danh target hợp lệ và duy nhất.
+Names in a DSL might be reserved keywords in the target, contain disallowed characters, or collide with compiler-generated names. A name mangler must turn names into valid, unique target identifiers.
 
-Ví dụ DSL có biến `class`, nhưng `class` là từ khóa Java. Backend có thể sinh `class_` hoặc tên nội bộ được ánh xạ qua symbol table. Cần giữ mapping để diagnostic và debug vẫn hiển thị tên nguồn.
+For example, a DSL has a variable `class`, but `class` is a Java keyword. The backend can emit `class_` or an internal name mapped via the symbol table. Preserve the mapping so diagnostics and debugging still show original source names.
 
-### 10.4. Không sinh mã từ biểu thức không được kiểm tra
+### 10.4. Do Not Generate Code from Unchecked Expressions
 
-Backend nên nhận typed AST hoặc IR đã được xác thực. Nếu nhận node lỗi hoặc symbol chưa phân giải, cần dừng với diagnostic nội bộ rõ ràng thay vì sinh target không xác định.
+The backend should accept only validated typed AST or IR. If it encounters an error node or unresolved symbol, it must fail with a clear internal diagnostic rather than emitting undefined target code.
 
-### 10.5. SQL injection và command injection
+### 10.5. SQL Injection and Command Injection
 
-Với target là SQL, shell command hoặc template triển khai, parameterization và allowlist là bắt buộc. Không được xem chuỗi được quote đơn giản là đủ an toàn trong mọi context.
+When targeting SQL, shell commands, or deployment templates, parameterization and allowlists are mandatory. Never assume simple string quoting is sufficient across all contexts.
 
-## 11. Source mapping và debug mã được sinh
+## 11. Source Mapping and Debugging Generated Code
 
-Mã target thường khác nhiều so với mã DSL gốc. Khi runtime báo lỗi ở dòng target, người dùng cần biết lỗi bắt nguồn từ cấu trúc nào trong DSL.
+Target code often differs significantly from the original DSL. When runtime reports an error on a target line, users need to know which DSL construct caused it.
 
-Source mapping liên kết đoạn mã target với source span của node AST/IR.
+Source mapping links target code segments back to source spans of AST/IR nodes.
 
-Ví dụ:
+For example:
 
 ```text
 DSL source:
@@ -467,52 +467,52 @@ ShippingRules.java:48
     context.shipping().setFee(Money.zero());
 ```
 
-Mapping có thể cho phép IDE hoặc runtime hiển thị lỗi ở `shipping.dsl:12` thay vì chỉ hiện dòng 48 của Java.
+Mapping allows IDEs or the runtime to display the error at `shipping.dsl:12` instead of only showing line 48 of the Java file.
 
-### 11.1. Metadata nguồn
+### 11.1. Source Metadata
 
-Mỗi node IR có thể giữ source span và origin. Khi emitter sinh đoạn target, nó ghi nhận output range tương ứng với source range.
+Each IR node can store a source span and origin. When the emitter writes a target segment, it records the output range corresponding to the source range.
 
-### 11.2. Source map theo định dạng chuẩn
+### 11.2. Standard-Format Source Maps
 
-Một số target có định dạng source map sẵn, ví dụ JavaScript source maps. Với target khác, compiler có thể tạo sidecar file chứa mapping hoặc comment metadata.
+Some targets have established source map formats, such as JavaScript source maps. For other targets, the compiler can emit a sidecar mapping file or comment metadata.
 
-### 11.3. Node tổng hợp
+### 11.3. Synthetic Nodes
 
-Compiler có thể sinh nhiều dòng target từ một node DSL hoặc tạo node target không có dòng nguồn trực tiếp. Những đoạn này cần được đánh dấu synthetic hoặc liên kết với node gốc gần nhất để diagnostics có ý nghĩa.
+The compiler may generate multiple target lines from one DSL node or emit target nodes with no direct source line. These segments should be marked synthetic or linked to the closest enclosing origin node so diagnostics remain meaningful.
 
-### 11.4. Debug symbol và tên biến
+### 11.4. Debug Symbols and Variable Names
 
-Để debug dễ hơn, compiler có thể giữ tên biến DSL trong metadata, sinh debug symbols hoặc tạo mapping từ symbol DSL sang biến target. Điều này đặc biệt hữu ích khi tên đã bị mangling.
+For easier debugging, the compiler can preserve DSL variable names in metadata, emit debug symbols, or map DSL symbols to target variables. This is especially useful when names have been mangled.
 
-## 12. Tính xác định và khả năng tái lập
+## 12. Determinism and Reproducibility
 
-Cùng một chương trình DSL, cùng phiên bản compiler và cùng target profile nên tạo đầu ra giống nhau về mặt nội dung hoặc ít nhất tương đương theo một quy tắc xác định.
+The same DSL program, compiler version, and target profile should produce identical output content, or at least equivalent output under deterministic rules.
 
-Những yếu tố có thể làm đầu ra không ổn định:
+Factors that can make output unstable:
 
-- Thứ tự duyệt map hoặc collection không xác định.
-- Timestamp hoặc đường dẫn máy cục bộ được chèn vào mã.
-- Random identifier không có seed cố định.
-- Thứ tự module phụ thuộc cách liệt kê tệp.
-- Phiên bản runtime hoặc thư viện target thay đổi.
-- Locale ảnh hưởng định dạng số, ngày hoặc tên.
+- Non-deterministic map or collection iteration order.
+- Timestamps or local machine paths embedded into generated code.
+- Random identifiers without a fixed seed.
+- Module ordering depending on filesystem listing order.
+- Changing target runtime or library versions.
+- Locales affecting number, date, or name formatting.
 
-Để có reproducible output, compiler nên dùng thứ tự ổn định, định dạng locale độc lập, phiên bản target profile rõ ràng và tránh metadata không cần thiết.
+To produce reproducible output, the compiler should use deterministic ordering, locale-independent formatting, explicit target profile versions, and avoid unnecessary metadata.
 
-### 12.1. Output ổn định và cache
+### 12.1. Stable Output and Caching
 
-Hash của đầu vào cùng dependency và cấu hình có thể dùng làm cache key. Nếu code generator có tính xác định, compiler có thể tái sử dụng output khi không có thành phần phụ thuộc nào thay đổi.
+A hash of inputs along with dependencies and configuration can serve as a cache key. If the code generator is deterministic, the compiler can reuse output whenever no dependent input has changed.
 
-### 12.2. Tên tạm ổn định
+### 12.2. Stable Temporary Names
 
-Compiler có thể cần sinh biến tạm như `tmp1`, `tmp2`. Nên tạo chúng theo traversal ổn định hoặc symbol ID ổn định, để thay đổi không liên quan không làm toàn bộ output đổi tên.
+The compiler may need to generate temporary variables such as `tmp1`, `tmp2`. Generate them using deterministic traversal or stable symbol IDs so unrelated edits do not rename the entire output.
 
-## 13. Định dạng và tổ chức file đầu ra
+## 13. Output File Format and Organization
 
-Compiler cần quyết định đầu ra gồm những file nào và cấu trúc thư mục ra sao.
+The compiler must decide which files make up the output and how directories are structured.
 
-Ví dụ:
+For example:
 
 ```text
 generated/
@@ -528,27 +528,27 @@ generated/
     └── ShippingRules.map
 ```
 
-### 13.1. Một file hay nhiều file
+### 13.1. Single File vs. Multiple Files
 
-Có thể sinh một file cho mỗi module, mỗi entity hoặc gom nhiều rule vào một class. Quyết định phụ thuộc kích thước chương trình, khả năng incremental build, quy ước target và nhu cầu debug.
+You can generate one file per module, per entity, or group multiple rules into one class. The choice depends on program size, incremental build support, target conventions, and debugging needs.
 
-### 13.2. Package và namespace
+### 13.2. Packages and Namespaces
 
-Namespace DSL có thể được ánh xạ sang package target. Cần chuẩn hóa tên package, tránh xung đột và bảo đảm đường dẫn file phù hợp với target.
+DSL namespaces can map to target packages. Normalize package names, avoid collisions, and ensure file paths conform to target expectations.
 
-### 13.3. Encoding và newline
+### 13.3. Encoding and Newlines
 
-Đầu ra cần encoding và newline xác định. UTF-8 là lựa chọn phổ biến cho mã nguồn hiện đại. Formatter có thể chuẩn hóa indentation và newline để diff ổn định.
+Output needs deterministic encoding and newline conventions. UTF-8 is standard for modern source code. A formatter can normalize indentation and newlines for stable diffs.
 
-### 13.4. Atomic output
+### 13.4. Atomic Output
 
-Khi sinh nhiều file, nên tránh để dự án ở trạng thái nửa cũ nửa mới nếu quá trình sinh thất bại giữa chừng. Có thể ghi vào thư mục tạm rồi thay thế output sau khi hoàn tất, hoặc dùng manifest để xác định tập file thuộc một lần build.
+When emitting multiple files, avoid leaving the project in a half-old, half-new state if generation fails partway through. Write to a temporary directory and swap into output upon completion, or use a manifest to identify the set of files belonging to a build.
 
-## 14. Sinh target cho nhiều backend
+## 14. Generating Targets for Multiple Backends
 
-Một DSL có thể cần chạy trên nhiều nền tảng. Ví dụ, cùng một query DSL có thể sinh SQL cho PostgreSQL và code lọc trong memory cho môi trường test.
+A DSL may need to run across multiple platforms. For example, the same query DSL might generate SQL for PostgreSQL and in-memory filtering code for test environments.
 
-Kiến trúc có thể là:
+An architecture might look like:
 
 ```text
                 DSL Source
@@ -563,25 +563,25 @@ Kiến trúc có thể là:
           JVM App  Database  Custom VM
 ```
 
-### 14.1. Semantics dùng chung
+### 14.1. Shared Semantics
 
-Các backend phải tuân thủ cùng semantics. Ví dụ, nếu DSL định nghĩa `and` short-circuit, backend SQL và Java phải xử lý theo quy tắc tương đương trong phạm vi target cho phép.
+All backends must adhere to the same semantics. For example, if the DSL defines short-circuiting `and`, both SQL and Java backends must behave equivalently within target capabilities.
 
-### 14.2. Khả năng biểu diễn của target
+### 14.2. Expressiveness of Targets
 
-Không phải target nào cũng biểu diễn được mọi tính năng DSL. Compiler cần có capability model hoặc kiểm tra trước để biết backend hỗ trợ những node nào.
+Not every target can express every DSL feature. The compiler needs a capability model or pre-check to know which nodes a backend supports.
 
-Ví dụ, backend SQL có thể không hỗ trợ gọi hàm tùy ý có tác dụng phụ. Thay vì sinh mã sai, compiler nên báo tính năng không được hỗ trợ hoặc yêu cầu một UDF đã đăng ký.
+For example, a SQL backend may not support arbitrary side-effecting function calls. Rather than generating wrong code, the compiler should report an unsupported feature or require a registered UDF.
 
-### 14.3. Backend-specific lowering
+### 14.3. Backend-Specific Lowering
 
-Một số phép biến đổi chỉ phù hợp với target cụ thể. Có thể giữ IR chung ở mức cao, sau đó chạy lowering riêng cho từng backend. Nhưng không nên để backend tự định nghĩa lại semantics của DSL.
+Some transformations apply only to a particular target. Keep a shared high-level IR, then run backend-specific lowering passes. However, do not let backends redefine DSL semantics independently.
 
-## 15. Sinh target cho workflow và state machine
+## 15. Target Generation for Workflows and State Machines
 
-Với DSL workflow, target có thể là một định nghĩa state machine hoặc cấu hình cho orchestration engine.
+For a workflow DSL, the target may be a state machine definition or configuration for an orchestration engine.
 
-Ví dụ DSL:
+DSL example:
 
 ```text
 workflow fulfillOrder {
@@ -592,7 +592,7 @@ workflow fulfillOrder {
 }
 ```
 
-Compiler có thể sinh graph:
+The compiler can generate a graph:
 
 ```text
 START
@@ -613,80 +613,80 @@ dispatchShipment
 END
 ```
 
-Backend cần ánh xạ retry, timeout, transition, compensation và persistence theo khả năng của workflow engine. Nếu DSL có transaction semantics mà target không hỗ trợ trực tiếp, compiler cần runtime adapter hoặc báo giới hạn.
+The backend must map retries, timeouts, transitions, compensation, and persistence to the workflow engine's capabilities. If the DSL specifies transaction semantics not directly supported by the target, the compiler needs a runtime adapter or must report the limitation.
 
-## 16. Sinh target và tối ưu hóa
+## 16. Target Generation and Optimization
 
-Code generator thường nhận IR đã tối ưu, nhưng một số tối ưu có thể được thực hiện trong backend vì phụ thuộc đặc tính target.
+The code generator typically receives optimized IR, though some optimizations occur inside the backend because they depend on target characteristics.
 
-Các kỹ thuật có thể gặp:
+Techniques you may encounter:
 
-- Constant folding: tính trước biểu thức hằng.
-- Dead code elimination: loại bỏ nhánh không thể chạy.
-- Common subexpression elimination: tái sử dụng phép tính lặp nếu an toàn.
-- Inlining: thay lời gọi hàm bằng thân hàm khi phù hợp.
-- Query optimization: chọn cách biểu diễn hoặc thứ tự phép toán phù hợp backend.
-- Register allocation hoặc instruction selection nếu sinh bytecode/mã máy.
+- Constant folding: precomputing constant expressions.
+- Dead code elimination: removing unreachable branches.
+- Common subexpression elimination: reusing repeated calculations safely.
+- Inlining: replacing calls with function bodies when appropriate.
+- Query optimization: choosing representations or operation ordering suited to the backend.
+- Register allocation or instruction selection when emitting bytecode/machine code.
 
-### 16.1. Bảo toàn semantics
+### 16.1. Preserving Semantics
 
-Mọi tối ưu phải giữ hành vi quan sát được theo semantics DSL. Không được đổi thứ tự biểu thức có tác dụng phụ hoặc loại bỏ kiểm tra có thể phát sinh lỗi chỉ vì biểu thức trông dư thừa.
+Every optimization must preserve observable behavior under DSL semantics. Never reorder side-effecting expressions or remove checks that could throw errors merely because an expression looks redundant.
 
-### 16.2. Tối ưu target-specific
+### 16.2. Target-Specific Optimization
 
-Backend SQL có thể đẩy filter xuống database; backend JVM có thể tận dụng method call hoặc primitive; backend bytecode có thể chọn instruction cụ thể. Những tối ưu này nên được kiểm tra riêng cho từng target.
+A SQL backend can push filters to the database; a JVM backend can leverage direct method calls or primitives; a bytecode backend can choose specialized instructions. These optimizations should be tested separately for each target.
 
-## 17. Quản lý lỗi trong quá trình sinh target
+## 17. Error Management During Target Generation
 
-Code generation có thể thất bại nếu IR chưa hợp lệ, target không hỗ trợ một cấu trúc hoặc cấu hình backend thiếu thông tin.
+Code generation can fail if IR is invalid, the target does not support a construct, or backend configuration lacks required details.
 
-Các loại lỗi thường gặp:
+Common error types:
 
-- Node AST/IR chưa được hạ xuống dạng backend hỗ trợ.
-- Symbol chưa phân giải hoặc kiểu chưa xác định.
-- Không có mapping cho kiểu miền.
-- Target version không hỗ trợ tính năng cần sinh.
-- Hàm DSL không có implementation hoặc runtime binding.
-- Tên target xung đột hoặc không hợp lệ.
-- Biểu thức không thể dịch sang target mà vẫn giữ semantics.
-- Đường dẫn hoặc quyền ghi output không hợp lệ.
+- AST/IR node not lowered to a form supported by the backend.
+- Unresolved symbol or undetermined type.
+- Missing mapping for a domain type.
+- Target version does not support a required feature.
+- DSL function lacks an implementation or runtime binding.
+- Conflicting or invalid target names.
+- Expression cannot be translated to the target while preserving semantics.
+- Invalid output path or write permissions.
 
-### 17.1. Phân biệt lỗi compiler và lỗi người dùng
+### 17.1. Distinguishing Compiler Bugs from User Errors
 
-Nếu người dùng viết một cấu trúc không được backend hỗ trợ, đó là diagnostic về khả năng target. Nếu compiler gặp một node nội bộ không thể xảy ra sau semantic analysis, đó có thể là lỗi nội bộ của compiler.
+If a user writes a construct unsupported by the backend, that is a target-capability diagnostic. If the compiler encounters an internal node that should be impossible after semantic analysis, that indicates an internal compiler bug.
 
-Thông báo nên phân biệt hai trường hợp để người dùng biết cần sửa DSL, đổi target profile hay báo lỗi compiler.
+Messages should distinguish the two cases so users know whether to revise the DSL, change the target profile, or report a compiler bug.
 
-### 17.2. Không sinh output một phần như thể build thành công
+### 17.2. Do Not Leave Partial Output Looking Like a Successful Build
 
-Nếu backend thất bại giữa quá trình sinh nhiều file, output cần được đánh dấu không hoàn chỉnh hoặc giữ trong thư mục tạm. Không nên để công cụ build tiếp tục sử dụng một tập file trộn giữa phiên bản cũ và mới mà không cảnh báo.
+If the backend fails midway through emitting multiple files, mark the output incomplete or keep it in a temporary directory. Build tools must not silently reuse a mix of old and new files without warning.
 
-## 18. Kiểm thử code generator
+## 18. Testing a Code Generator
 
-Kiểm thử sinh target không chỉ so sánh chuỗi đầu ra. Cần xác nhận mã sinh ra đúng cú pháp target và bảo toàn semantics DSL.
+Testing target generation is more than string comparison. Verify that generated code is syntactically valid for the target and preserves DSL semantics.
 
-Các lớp kiểm thử hữu ích:
+Useful test layers:
 
-1. **Golden tests:** với một đầu vào DSL, so sánh output target với file chuẩn đã lưu.
-2. **Compile tests:** biên dịch mã sinh ra bằng compiler target thật.
-3. **Execution tests:** chạy output và so sánh kết quả với semantics mong đợi.
-4. **Differential tests:** so sánh interpreter DSL với target được sinh từ cùng chương trình.
-5. **Source map tests:** lỗi trong target phải trỏ được về nguồn DSL.
-6. **Security tests:** chuỗi, identifier và dữ liệu độc hại không được phá cấu trúc target.
-7. **Determinism tests:** cùng đầu vào và cấu hình phải sinh output ổn định.
-8. **Backend conformance tests:** nhiều backend phải cho hành vi tương đương trong phạm vi tính năng chung.
+1. **Golden tests:** for a DSL input, compare target output against a saved reference file.
+2. **Compile tests:** compile generated code with the real target compiler.
+3. **Execution tests:** execute the output and compare results against expected semantics.
+4. **Differential tests:** compare the DSL interpreter against target code generated from the same program.
+5. **Source map tests:** errors in the target must map back to the DSL source.
+6. **Security tests:** malicious strings, identifiers, and data must not break target structure.
+7. **Determinism tests:** identical inputs and configuration must yield stable output.
+8. **Backend conformance tests:** multiple backends must behave equivalently across shared features.
 
-### 18.1. Golden tests
+### 18.1. Golden Tests
 
-Golden test hữu ích để phát hiện thay đổi định dạng hoặc mapping ngoài ý muốn. Tuy nhiên, thay đổi output không nhất thiết là thay đổi semantics; cần kết hợp compile và execution tests để đánh giá ý nghĩa.
+Golden tests are useful for catching unintended formatting or mapping changes. However, an output change does not always mean a semantic change; combine with compile and execution tests to assess meaning.
 
-### 18.2. Differential testing
+### 18.2. Differential Testing
 
-Nếu có interpreter tham chiếu, chạy cùng input qua interpreter và target đã sinh. Kết quả phải tương đương theo mô hình quan sát của DSL. Cách này đặc biệt hữu ích khi có nhiều quy tắc kiểu, null, số học hoặc thứ tự đánh giá.
+If a reference interpreter exists, run the same inputs through both the interpreter and the generated target. Results must match under the DSL's observation model. This is especially valuable when many rules govern types, `null`, arithmetic, or evaluation order.
 
-## 19. Ví dụ tổng hợp: sinh Java từ DSL rule
+## 19. End-to-End Example: Generating Java from a DSL Rule
 
-DSL nguồn:
+Source DSL:
 
 ```text
 module shipping
@@ -698,16 +698,16 @@ rule freeShipping {
 }
 ```
 
-Giả sử semantic analysis đã xác nhận:
+Suppose semantic analysis has confirmed:
 
-- `order` có kiểu `Order`.
-- `total` và `shippingFee` có kiểu `Money`.
-- `status` có kiểu `OrderStatus`.
-- `VND` là currency hợp lệ.
-- Điều kiện có kiểu Boolean.
-- Rule được phép cập nhật `shippingFee`.
+- `order` has type `Order`.
+- `total` and `shippingFee` have type `Money`.
+- `status` has type `OrderStatus`.
+- `VND` is a valid currency.
+- The condition has type `Boolean`.
+- The rule is permitted to update `shippingFee`.
 
-Target Java minh họa:
+Illustrative Java target:
 
 ```java
 package generated.shipping;
@@ -727,40 +727,40 @@ public final class ShippingRules {
 }
 ```
 
-Đây là dạng minh họa; API thực tế phụ thuộc runtime target. Một code generator cần xác định:
+This is illustrative; actual APIs depend on the target runtime. A code generator needs to establish:
 
-1. Package được ánh xạ từ module `shipping`.
-2. Rule name được chuyển thành tên method hợp lệ.
-3. `Money` được ánh xạ sang class runtime.
-4. Phép so sánh tiền dùng `compareTo` thay vì so sánh object bằng `>=`.
-5. `and` được ánh xạ sang `&&` nếu semantics hai giá trị tương thích.
-6. `PAID` được ánh xạ đến enum constant.
-7. Assignment được chuyển thành setter hoặc API cập nhật phù hợp.
-8. Source map liên kết method và các dòng sinh ra với vị trí DSL.
+1. Package mapped from module `shipping`.
+2. Rule name converted into a valid method name.
+3. `Money` mapped to a runtime class.
+4. Money comparison using `compareTo` rather than comparing objects with `>=`.
+5. `and` mapped to `&&` if two-valued semantics match.
+6. `PAID` mapped to an enum constant.
+7. Assignment translated into a setter or appropriate update API.
+8. Source map linking the method and generated lines to DSL locations.
 
-Nếu DSL dùng logic ba giá trị, biểu thức điều kiện có thể không ánh xạ trực tiếp sang `boolean`; backend cần helper hoặc nhánh xử lý `UNKNOWN`.
+If the DSL uses three-valued logic, the conditional expression cannot map directly to `boolean`; the backend needs a helper or a branch handling `UNKNOWN`.
 
-## 20. Nguyên tắc thiết kế bộ sinh target
+## 20. Design Principles for a Target Generator
 
-Khi xây dựng backend cho DSL, có thể áp dụng các nguyên tắc sau:
+When building a backend for a DSL, apply these principles:
 
-1. **Sinh từ AST/IR đã được xác thực.** Không dùng raw text làm nguồn duy nhất để tạo mã.
-2. **Định nghĩa target profile.** Ghi rõ phiên bản, runtime, kiểu và giới hạn target.
-3. **Tách frontend và backend.** Giữ semantics DSL ở một nơi, đưa khác biệt target vào backend.
-4. **Ánh xạ kiểu có chủ đích.** Bảo toàn precision, nullability, đơn vị và kiểu miền.
-5. **Giữ precedence và thứ tự đánh giá.** Sinh ngoặc, nhánh và lời gọi đúng semantics.
-6. **Dùng encoder theo target.** Escape string, identifier và parameter đúng context.
-7. **Không sinh cấu trúc không hỗ trợ.** Báo diagnostic khi target không thể biểu diễn semantics.
-8. **Giữ source mapping.** Cho phép truy ngược lỗi target về DSL.
-9. **Tạo output xác định.** Duy trì thứ tự và tên sinh ổn định để hỗ trợ cache và review.
-10. **Quản lý runtime compatibility.** Compiler và runtime library cần có hợp đồng phiên bản.
-11. **Kiểm soát output nhiều file.** Tránh để build thất bại tạo ra tập mã nửa cũ nửa mới.
-12. **Kiểm thử hành vi.** Biên dịch và chạy output, không chỉ kiểm tra chuỗi được sinh.
+1. **Generate from validated AST/IR.** Do not use raw text as the sole source for code generation.
+2. **Define a target profile.** Document target version, runtime, types, and limits.
+3. **Decouple frontend and backend.** Keep DSL semantics in one place; isolate target differences in the backend.
+4. **Map types intentionally.** Preserve precision, nullability, units, and domain types.
+5. **Preserve precedence and evaluation order.** Emit parentheses, branches, and calls accurately per semantics.
+6. **Use target-appropriate encoders.** Escape strings, identifiers, and parameters by context.
+7. **Never emit unsupported constructs.** Report a diagnostic when the target cannot represent the semantics.
+8. **Preserve source mappings.** Enable tracing target errors back to the DSL.
+9. **Produce deterministic output.** Maintain stable ordering and generated names to support caching and review.
+10. **Manage runtime compatibility.** Compiler and runtime library need a versioning contract.
+11. **Control multi-file output.** Prevent failed builds from leaving half-old, half-new code.
+12. **Test behavior.** Compile and run the output, not just string-check generated text.
 
-## 21. Kết luận
+## 21. Conclusion
 
-Sinh target là quá trình chuyển AST hoặc IR của DSL thành mã nguồn, bytecode, SQL, cấu hình hoặc một dạng đầu ra khác mà hệ thống đích có thể xử lý. Nó là cầu nối giữa ngôn ngữ nguồn gần với miền nghiệp vụ và môi trường thực thi cụ thể.
+Target generation is the process of transforming a DSL's AST or IR into source code, bytecode, SQL, configuration, or another output format that a target system can handle. It bridges a domain-close source language and a concrete execution environment.
 
-Một bộ sinh target đáng tin cậy cần ánh xạ kiểu, biểu thức, câu lệnh và luồng điều khiển theo đúng semantics; xử lý null, số học và kiểu miền có chủ đích; dùng encoding an toàn; giữ source mapping; và tạo output ổn định. Khi hỗ trợ nhiều target, IR và runtime support chung giúp giảm lặp lại và giữ hành vi nhất quán.
+A reliable target generator must map types, expressions, statements, and control flow according to semantics; handle `null`, arithmetic, and domain types intentionally; use safe encoding; preserve source mappings; and produce deterministic output. When supporting multiple targets, a shared IR and runtime support library reduce duplication and keep behavior consistent.
 
-Thiết kế tốt bắt đầu bằng việc xác định hợp đồng của target, sau đó xây dựng lowering và backend theo từng trách nhiệm rõ ràng. Mã được sinh chỉ có giá trị khi nó không chỉ hợp cú pháp target mà còn thực hiện đúng ý nghĩa mà người viết DSL đã biểu đạt.
+Good design starts by specifying the target's contract, then building lowering and backends with clear responsibilities. Generated code has value only when it is not merely syntactically valid for the target, but faithfully executes the meaning expressed by the DSL author.

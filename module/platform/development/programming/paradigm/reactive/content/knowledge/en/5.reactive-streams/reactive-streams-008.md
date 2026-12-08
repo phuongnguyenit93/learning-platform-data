@@ -1,20 +1,20 @@
-# Hợp đồng bộ nhớ, thứ tự tín hiệu và lời gọi lồng nhau
+# Memory Contract, Signal Ordering, and Reentrant Calls
 
-Trong Reactive Streams, một luồng dữ liệu đúng không chỉ cần phát đúng giá trị và tôn trọng nhu cầu (`request`). Nó còn phải bảo đảm các tín hiệu được quan sát theo thứ tự xác định và dữ liệu đã phát có thể được thread nhận nhìn thấy an toàn. Nếu nhiều thread cùng phát tín hiệu, hoặc một lời gọi `request` kích hoạt ngay một callback khác, Publisher vẫn phải giữ đúng hợp đồng.
+In Reactive Streams, a correct data stream does not only need to emit the right values and respect demand (`request`). It must also guarantee that signals are observed in a deterministic order and that emitted data can be safely seen by the receiving thread. If multiple threads emit signals concurrently, or a `request` call immediately triggers another callback, the Publisher must still uphold the contract.
 
-Bài học này thuộc chương **Reactive Streams** của module `REACTIVE_PROGRAMMING`. Module giúp người học nắm tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams; đồng thời thực hành `Mono`, `Flux`, kết hợp toán tử, điều khiển scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Ở đây, trọng tâm là mối liên hệ giữa Java Memory Model, thứ tự tín hiệu và các lời gọi lồng nhau trong một subscription.
+This lesson belongs to the **Reactive Streams** chapter of the `REACTIVE_PROGRAMMING` module. The module helps learners build reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and the backpressure mechanism of Reactive Streams; while practicing `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. Here, the focus is the connection between the Java Memory Model, signal ordering, and nested (reentrant) calls within a subscription.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao thứ tự tín hiệu phải đi kèm quan hệ *happens-before*.
-- Phân biệt tuần tự tín hiệu với việc mọi callback chạy trên cùng một thread.
-- Nhận diện các tình huống `request` hoặc `cancel` gây lời gọi đồng bộ, lồng nhau.
-- Chọn cơ chế đồng bộ phù hợp khi xây dựng Publisher hoặc Subscriber có trạng thái dùng chung.
-- Kiểm thử thứ tự, backpressure và tính an toàn khi nhiều nguồn cùng phát dữ liệu.
+- Explain why signal ordering must be accompanied by a *happens-before* relationship.
+- Distinguish signal serialization from running every callback on the same thread.
+- Identify scenarios where `request` or `cancel` causes synchronous, nested calls.
+- Choose appropriate synchronization mechanisms when building a Publisher or Subscriber with shared state.
+- Test ordering, backpressure, and safety when multiple sources emit data concurrently.
 
-## 1. Hợp đồng reactive còn bao gồm khả năng quan sát bộ nhớ
+## 1. The Reactive Contract Also Includes Memory Visibility
 
-Reactive Streams định nghĩa giao thức giữa `Publisher`, `Subscriber` và `Subscription`. Một subscription thông thường có vòng đời như sau:
+Reactive Streams defines the protocol between `Publisher`, `Subscriber`, and `Subscription`. A typical subscription has the following lifecycle:
 
 ```text
 Publisher.subscribe(subscriber)
@@ -27,59 +27,59 @@ Subscriber.onSubscribe(subscription)
        onNext(item)  ...  onNext(item)
           |
           v
-   onComplete() hoặc onError(error)
+   onComplete() or onError(error)
 ```
 
-`request(n)` biểu thị nhu cầu của Subscriber; nó không phải một tín hiệu dữ liệu. Publisher chỉ được phát số lượng `onNext` nằm trong nhu cầu đã nhận, và subscription kết thúc bằng tối đa một tín hiệu đầu cuối (`onComplete` hoặc `onError`). Sau tín hiệu đầu cuối, Publisher không được phát thêm tín hiệu nào cho subscription đó.
+`request(n)` expresses Subscriber demand; it is not a data signal. The Publisher may only emit a number of `onNext` signals within the received demand, and the subscription terminates with at most one terminal signal (`onComplete` or `onError`). After a terminal signal, the Publisher must not emit any further signals for that subscription.
 
-Ngoài vòng đời và backpressure, Reactive Streams còn yêu cầu các phương thức tín hiệu `onSubscribe`, `onNext`, `onError` và `onComplete` được phát tuần tự. Quy tắc 1.3 của đặc tả yêu cầu thiết lập quan hệ *happens-before* giữa các tín hiệu. Điều này có hai ý nghĩa gắn với nhau:
+Beyond lifecycle and backpressure, Reactive Streams requires the signal methods `onSubscribe`, `onNext`, `onError`, and `onComplete` to be emitted sequentially. Rule 1.3 of the specification requires establishing a *happens-before* relationship between signals. This carries two closely linked implications:
 
-1. Subscriber phải quan sát các tín hiệu theo thứ tự giao thức, không bị hai luồng callback cạnh tranh làm đảo lộn trạng thái.
-2. Những thay đổi bộ nhớ được thực hiện trước khi phát tín hiệu phải được công bố an toàn để thread xử lý tín hiệu có thể nhìn thấy chúng.
+1. The Subscriber must observe signals in protocol order, without two competing callback threads corrupting state.
+2. Memory modifications made before emitting a signal must be safely published so the thread handling the signal can observe them.
 
-Vì vậy, “đã gọi `onNext` trước” chưa đủ nếu việc truyền dữ liệu giữa các thread không có cơ chế đồng bộ thích hợp. Một pipeline có thể phát đúng số lượng phần tử nhưng vẫn gặp data race nếu Publisher chia sẻ trạng thái bằng các biến thường không được bảo vệ.
+Therefore, "having called `onNext` first" is insufficient if passing data between threads lacks proper synchronization. A pipeline might emit the right count of elements yet still suffer a data race if the Publisher shares state via unprotected ordinary variables.
 
-## 2. Hiểu quan hệ happens-before trong Java
+## 2. Understanding the happens-before Relationship in Java
 
-Trong Java Memory Model, *happens-before* là quan hệ thứ tự bộ nhớ. Nếu hành động A happens-before hành động B, các ghi bộ nhớ trước A được công bố để B có thể quan sát theo quy tắc của mô hình bộ nhớ. Đây là nền tảng để chuyển dữ liệu và trạng thái giữa các thread một cách an toàn.
+In the Java Memory Model, *happens-before* is a memory ordering relation. If action A happens-before action B, memory writes prior to A are published so B can observe them according to memory model rules. This is the foundation for safely transferring data and state between threads.
 
-Ví dụ, một thread tạo sự kiện và đưa nó vào hàng đợi đồng thời; thread khác lấy sự kiện ra để xử lý:
+For example, one thread creates an event and puts it into a concurrent queue; another thread takes the event out to process it:
 
 ```java
 record OrderCreated(String orderId, long total) {}
 
 BlockingQueue<OrderCreated> queue = new LinkedBlockingQueue<>();
 
-// Thread phát sự kiện
+// Event-emitting thread
 void publishOrder() throws InterruptedException {
     OrderCreated event = new OrderCreated("ORD-42", 250_000L);
     queue.put(event);
 }
 
-// Thread xử lý sự kiện
+// Event-processing thread
 void consumeOrder() throws InterruptedException {
     OrderCreated event = queue.take();
     System.out.println(event.orderId() + ": " + event.total());
 }
 ```
 
-Các thao tác trên hàng đợi đồng thời cung cấp cơ chế công bố dữ liệu giữa thread đưa phần tử vào và thread lấy phần tử ra. Thread nhận có thể đọc các trường đã được thiết lập trước khi phần tử được đưa vào hàng đợi.
+Operations on a concurrent queue provide safe data publication between the enqueuing thread and the dequeuing thread. The receiving thread can read fields initialized before the element was placed into the queue.
 
-Một số cơ chế Java thường dùng để thiết lập quan hệ bộ nhớ phù hợp:
+Several Java mechanisms commonly used to establish appropriate memory relationships:
 
-| Cơ chế | Cách sử dụng trong pipeline |
+| Mechanism | Usage in Pipeline |
 |---|---|
-| `synchronized` | Bảo vệ vùng trạng thái dùng chung; thao tác mở khóa được công bố cho lần khóa tiếp theo trên cùng monitor. |
-| `volatile` | Công bố thay đổi của một biến giữa các lần ghi và đọc volatile; phù hợp với cờ hoặc tham chiếu trạng thái đơn giản. |
-| `Atomic*` | Cập nhật nguyên tử và công bố trạng thái qua các phép toán atomic như `get`, `set`, `compareAndSet`. |
-| Hàng đợi đồng thời | Chuyển phần tử giữa thread phát và thread nhận, đồng thời cung cấp bảo đảm bộ nhớ của cấu trúc đó. |
-| Executor hoặc scheduler | Đưa công việc qua cơ chế chuyển giao tác vụ có đồng bộ, thay vì tự chia sẻ dữ liệu bằng biến thường. |
+| `synchronized` | Protects shared state regions; an unlock action is published to the next lock acquisition on the same monitor. |
+| `volatile` | Publishes changes to a variable between volatile writes and reads; suitable for simple flags or state references. |
+| `Atomic*` | Performs atomic updates and publishes state via atomic operations such as `get`, `set`, and `compareAndSet`. |
+| Concurrent queues | Transfers elements between emitting and receiving threads while providing that structure's memory guarantees. |
+| Executor or scheduler | Submits work via synchronized task-handoff mechanisms instead of sharing data via ordinary variables manually. |
 
-Không nên dùng `Thread.sleep`, `yield` hoặc giả định về tốc độ thread để thay thế đồng bộ. Việc một thread thường chạy sau thread khác trong thử nghiệm không tạo ra bảo đảm happens-before.
+Do not use `Thread.sleep`, `yield`, or assumptions about thread speed as a substitute for synchronization. One thread routinely running after another in tests does not establish a happens-before guarantee.
 
-### Một ví dụ về data race
+### An Example of a Data Race
 
-Đoạn mã sau dùng hai biến thường để chia sẻ một sự kiện:
+The following code uses two ordinary variables to share an event:
 
 ```java
 final class UnsafeSlot {
@@ -97,9 +97,9 @@ final class UnsafeSlot {
 }
 ```
 
-Nếu `publish` và `read` chạy trên các thread khác nhau, không có quan hệ đồng bộ nào bảo đảm thread đọc nhìn thấy cập nhật mới nhất. Thread đọc có thể chưa thấy `ready = true`, hoặc không quan sát trạng thái theo cách mà người viết mã mong đợi. Đây là data race.
+If `publish` and `read` run on different threads, no synchronization relation guarantees the reading thread sees the latest updates. The reading thread may not yet see `ready = true`, or may not observe the state in the way the author intended. This is a data race.
 
-Nếu chỉ cần một ô lưu giá trị mới nhất, có thể dùng một tham chiếu `volatile`:
+If you only need a slot holding the latest value, you can use a `volatile` reference:
 
 ```java
 final class LatestOrderSlot {
@@ -115,13 +115,13 @@ final class LatestOrderSlot {
 }
 ```
 
-Phép ghi volatile công bố đối tượng đã được khởi tạo trước phép ghi; phép đọc volatile tiếp theo có thể quan sát tham chiếu được công bố. Cách này chỉ biểu diễn một giá trị mới nhất, không phải hàng đợi sự kiện và không thay thế backpressure. Với nhiều sự kiện, hãy dùng cấu trúc truyền dữ liệu đồng thời phù hợp và xác định rõ chính sách lưu, bỏ hoặc chặn phần tử.
+The volatile write publishes the object initialized prior to the write; a subsequent volatile read can observe the published reference. This approach only represents a single latest value, not an event queue, and does not replace backpressure. For multiple events, use an appropriate concurrent data transfer structure and explicitly define storage, drop, or blocking policies.
 
-## 3. Tuần tự tín hiệu không đồng nghĩa với cố định thread
+## 3. Signal Serialization Does Not Mean Pinning a Thread
 
-Một Publisher có thể chuyển việc phát tín hiệu giữa các thread, miễn là vẫn giữ thứ tự và quan hệ happens-before theo hợp đồng. Subscriber không nên mặc định mọi callback luôn chạy trên thread gọi `subscribe` hoặc thread gọi `request`.
+A Publisher may move signal emission across threads, provided it preserves protocol ordering and the happens-before relationship. A Subscriber should not assume every callback always runs on the thread that called `subscribe` or the thread that called `request`.
 
-Ví dụ, trong Reactor:
+For example, in Reactor:
 
 ```java
 Flux.range(1, 3)
@@ -132,21 +132,21 @@ Flux.range(1, 3)
     .subscribe();
 ```
 
-`publishOn` tạo ranh giới scheduler cho các tín hiệu downstream. Reactor chuyển phần tử qua cơ chế hàng đợi nội bộ và xử lý chúng trên scheduler được chọn. Việc chuyển thread không cho phép các callback downstream chạy chồng lấn hoặc làm mất thứ tự tín hiệu của subscription.
+`publishOn` creates a scheduler boundary for downstream signals. Reactor transfers elements through an internal queue mechanism and processes them on the chosen scheduler. Switching threads does not permit downstream callbacks to overlap or lose subscription signal order.
 
-Hãy phân biệt ba khái niệm:
+Distinguish three concepts:
 
-- **Tuần tự tín hiệu:** các tín hiệu của một subscription được quan sát theo thứ tự giao thức và có quan hệ happens-before.
-- **Thread thực thi:** thread xử lý một callback cụ thể; thread có thể thay đổi qua ranh giới scheduler.
-- **Thứ tự nghiệp vụ:** thứ tự mà ứng dụng mong muốn giữa các sự kiện, chẳng hạn thứ tự tạo đơn hàng hoặc cập nhật tài khoản. Thứ tự này còn phụ thuộc vào cách nguồn phát và toán tử kết hợp các luồng.
+- **Signal serialization:** signals of a single subscription are observed in protocol order with a happens-before relationship.
+- **Execution thread:** the thread running a specific callback; the thread may change across scheduler boundaries.
+- **Business ordering:** the order the application expects among events, such as order creation or account updates. This order also depends on how sources emit and operators combine streams.
 
-Khi kết hợp nhiều nguồn, chẳng hạn bằng `merge`, các phần tử từ từng nguồn có thể xen kẽ theo thời điểm chúng đến. Điều đó không tự tạo ra một thứ tự nghiệp vụ toàn cục giữa các nguồn. Nếu nghiệp vụ yêu cầu thứ tự cụ thể, hãy mã hóa thứ tự bằng sequence number, khóa phân vùng, timestamp có quy tắc xử lý rõ ràng hoặc một toán tử sắp xếp phù hợp với giới hạn bộ nhớ và độ trễ.
+When combining multiple sources, such as with `merge`, elements from each source may interleave depending on arrival times. That does not automatically establish a global business order across sources. If business logic requires a specific ordering, encode it via sequence numbers, partition keys, timestamps with explicit handling rules, or a sorting operator appropriate for memory and latency limits.
 
-## 4. Lời gọi lồng nhau khi request phát tín hiệu đồng bộ
+## 4. Nested Calls When request Emits Signals Synchronously
 
-Reactive Streams không bắt buộc Publisher phải bất đồng bộ. Một Publisher đồng bộ có thể gọi `onSubscribe` ngay trong `subscribe`, và một lời gọi `request(n)` có thể kích hoạt `onNext` trước khi `request` trả về.
+Reactive Streams does not require a Publisher to be asynchronous. A synchronous Publisher may call `onSubscribe` right inside `subscribe`, and a `request(n)` call may trigger `onNext` before `request` returns.
 
-Ví dụ Subscriber yêu cầu từng phần tử:
+Example of a Subscriber requesting one element at a time:
 
 ```java
 final class OneByOneSubscriber<T> implements Subscriber<T> {
@@ -180,24 +180,24 @@ final class OneByOneSubscriber<T> implements Subscriber<T> {
 }
 ```
 
-Khi Subscriber gọi `request(1)` trong `onSubscribe`, Publisher đồng bộ có thể phát `onNext` ngay trong quá trình xử lý yêu cầu đó. Tương tự, `request(1)` bên trong `onNext` có thể làm Publisher phát thêm phần tử trước khi lời gọi `request` hiện tại trả về. Đây là tình huống lời gọi lồng nhau (*reentrant call*).
+When the Subscriber calls `request(1)` inside `onSubscribe`, a synchronous Publisher can emit `onNext` right while handling that request. Likewise, `request(1)` inside `onNext` can cause the Publisher to emit another element before the current `request` call returns. This is a nested call (*reentrant call*) situation.
 
-Từ đó rút ra các nguyên tắc thực hành:
+From this, derive practical principles:
 
-- Không giả định `request` luôn trả về trước khi callback kế tiếp bắt đầu.
-- Không giữ khóa ứng dụng trong lúc gọi `request` nếu callback được kích hoạt có thể cần chính khóa đó.
-- Không dựa vào một độ sâu stack cố định để xử lý luồng dài.
-- Giữ thao tác trong callback ngắn gọn; đưa công việc tốn thời gian sang scheduler phù hợp.
-- Publisher phải giới hạn số lần đệ quy đồng bộ của `request` theo quy tắc 3.3 của Reactive Streams.
+- Do not assume `request` always returns before the next callback begins.
+- Do not hold an application lock while calling `request` if the triggered callback might require that same lock.
+- Do not rely on a fixed stack depth to process long streams.
+- Keep operations inside callbacks brief; offload expensive work to an appropriate scheduler.
+- A Publisher must limit synchronous recursion depth of `request` per Reactive Streams Rule 3.3.
 
-Lời gọi lồng nhau và phát tín hiệu đồng thời là hai vấn đề khác nhau. Lời gọi lồng nhau có thể xảy ra trên cùng một call stack do `request` phát tín hiệu đồng bộ. Phát tín hiệu đồng thời xảy ra khi nhiều thread cùng cố gọi phương thức tín hiệu. Publisher phải giữ hợp đồng tuần tự trong cả hai tình huống và không để hai nguồn cạnh tranh làm hỏng trạng thái subscription.
+Reentrant calls and concurrent signal emission are two distinct problems. Reentrant calls can happen on the same call stack due to `request` emitting signals synchronously. Concurrent signal emission happens when multiple threads simultaneously attempt to invoke signal methods. A Publisher must uphold the serialization contract in both scenarios and prevent competing sources from corrupting subscription state.
 
-## 5. Cách Publisher tuần tự hóa tín hiệu
+## 5. How Publishers Serialize Signals
 
-Một Publisher có nhiều nguồn phát thường cần một điểm điều phối duy nhất trước khi gọi callback downstream. Một mẫu triển khai phổ biến là kết hợp hàng đợi với bộ đếm `work-in-progress` (WIP):
+A Publisher with multiple emission sources typically needs a single coordination point before invoking downstream callbacks. A common implementation pattern combines a queue with a `work-in-progress` (WIP) counter:
 
 ```java
-// Phác thảo thuật toán, không phải một Publisher hoàn chỉnh.
+// Algorithmic sketch, not a complete Publisher.
 final Queue<T> queue = new ConcurrentLinkedQueue<>();
 final AtomicInteger wip = new AtomicInteger();
 
@@ -213,7 +213,7 @@ void request(long n) {
 
 void drain() {
     if (wip.getAndIncrement() != 0) {
-        return; // Một vòng drain khác đang sở hữu quyền phát tín hiệu.
+        return; // Another drain loop currently holds emission ownership.
     }
 
     int missed = 1;
@@ -224,37 +224,37 @@ void drain() {
 }
 ```
 
-Đây là phác thảo để giải thích cơ chế, không đủ để dùng trực tiếp trong production. Một Publisher hoàn chỉnh còn phải xử lý nhu cầu bão hòa, `request(n <= 0)`, hủy subscription, lỗi, tín hiệu đầu cuối, race giữa `cancel` và `onNext`, cũng như việc chỉ phát khi còn demand.
+This is a sketch to explain the mechanism, not sufficient for direct production use. A complete Publisher must also handle saturating demand, `request(n <= 0)`, subscription cancellation, errors, terminal signals, races between `cancel` and `onNext`, and emitting only while demand remains.
 
-Ý tưởng của vòng `drain` là:
+The idea of the `drain` loop is:
 
-1. Mọi nguồn đưa sự kiện vào hàng đợi an toàn.
-2. `wip` dùng phép toán atomic để chỉ cho một vòng drain phát callback tại một thời điểm.
-3. Nếu `request` hoặc nguồn khác gọi `drain` khi vòng hiện tại đang chạy, bộ đếm ghi nhận công việc mới thay vì tạo thêm một vòng callback lồng nhau.
-4. Vòng hiện tại tiếp tục lấy phần tử khi còn demand, rồi kiểm tra xem có công việc mới đến trong lúc drain hay không.
+1. Every source puts events into a thread-safe queue.
+2. `wip` uses atomic operations so only one drain loop emits callbacks at a time.
+3. If `request` or another source calls `drain` while the current loop is running, the counter records new work instead of starting another nested callback loop.
+4. The current loop keeps draining items while demand is positive, then checks whether new work arrived during the drain.
 
-Nhờ vậy, lời gọi đến `request` trong callback có thể cập nhật demand mà không cần mở một vòng phát tín hiệu lồng sâu trên cùng stack. Cơ chế WIP cũng giúp gom nhiều yêu cầu drain đồng thời thành một vòng điều phối tuần tự.
+As a result, a `request` call inside a callback can update demand without opening a deeply nested emission loop on the same stack. The WIP mechanism also coalesces multiple concurrent drain requests into one sequential dispatch loop.
 
-Khi gọi code của Subscriber, Publisher cần cẩn thận với khóa nội bộ. Giữ monitor trong lúc gọi `onNext` có thể khiến callback gọi ngược `request` hoặc `cancel`, dẫn đến deadlock hoặc kéo dài thời gian giữ khóa. Một thiết kế thường an toàn hơn là cập nhật trạng thái và lấy phần tử dưới cơ chế đồng bộ, sau đó gọi callback ngoài vùng khóa; vòng drain vẫn chịu trách nhiệm bảo đảm chỉ có một luồng phát tín hiệu.
+When invoking Subscriber code, the Publisher must be careful with internal locks. Holding a monitor while calling `onNext` can allow the callback to call back into `request` or `cancel`, leading to deadlocks or prolonged lock holding. A generally safer design is to update state and fetch items under synchronization, then invoke callbacks outside the lock; the drain loop remains responsible for ensuring only one thread emits signals.
 
-## 6. Subscriber cần quản lý trạng thái thế nào?
+## 6. How Should a Subscriber Manage State?
 
-Subscriber nên quyết định rõ trạng thái nào chỉ được truy cập trong callback tuần tự và trạng thái nào có thể bị truy cập từ nhiều thread. Nếu một trạng thái chỉ được đọc, ghi trong các callback đã được tuần tự hóa, có thể quản lý nó theo luồng callback. Nếu một thread bên ngoài cũng đọc hoặc thay đổi trạng thái đó, cần thêm cơ chế đồng bộ.
+A Subscriber should clearly decide which state is only accessed inside serialized callbacks and which state may be accessed from multiple threads. If state is only read and written inside serialized callbacks, it can be managed along the callback flow. If an external thread also reads or mutates that state, additional synchronization is needed.
 
-Một số nguyên tắc hữu ích:
+Some helpful principles:
 
-- **Công bố an toàn:** hoàn tất khởi tạo đối tượng trước khi phát nó qua `onNext`; dùng cơ chế chuyển giao thread có bảo đảm bộ nhớ.
-- **Quyền sở hữu dữ liệu:** sau khi phát một đối tượng mutable, tránh tiếp tục sửa nó trong khi Subscriber có thể đang đọc. Ưu tiên object bất biến hoặc chuyển giao quyền sở hữu rõ ràng.
-- **Trạng thái subscription:** chỉ thiết lập subscription trong `onSubscribe`; không giả định callback sẽ chạy bất đồng bộ sau đó.
-- **Demand:** chỉ yêu cầu số lượng dương. Theo quy tắc 3.9, `request` với giá trị không dương phải dẫn đến `onError` với `IllegalArgumentException` theo hợp đồng, trừ trường hợp subscription đã kết thúc hoặc bị hủy theo các quy tắc liên quan.
-- **Hủy:** `cancel` có thể cạnh tranh với một tín hiệu đang được xử lý. Theo quy tắc 1.8, Publisher phải dừng phát tín hiệu sau khi việc hủy có hiệu lực; Subscriber không nên dựa vào giả định rằng mọi công việc đang chạy biến mất tức thời tại đúng thời điểm gọi `cancel`.
-- **Kết thúc:** sau `onError` hoặc `onComplete`, không xử lý thêm tín hiệu của subscription đó.
+- **Safe publication:** finish object initialization before emitting it via `onNext`; use thread handoff mechanisms with memory guarantees.
+- **Data ownership:** after emitting a mutable object, avoid continuing to mutate it while the Subscriber might be reading it. Prefer immutable objects or explicit ownership transfer.
+- **Subscription state:** only set the subscription in `onSubscribe`; do not assume callbacks will run asynchronously afterward.
+- **Demand:** only request positive amounts. Per Rule 3.9, `request` with a non-positive value must lead to `onError` with `IllegalArgumentException` per contract, unless the subscription has already terminated or been canceled under the relevant rules.
+- **Cancellation:** `cancel` may race with a signal currently being processed. Per Rule 1.8, the Publisher must stop emitting signals once cancellation takes effect; the Subscriber should not rely on an assumption that all running work disappears instantaneously at the exact moment `cancel` is called.
+- **Termination:** after `onError` or `onComplete`, do not process further signals for that subscription.
 
-Nếu ứng dụng cần cập nhật một cấu trúc dùng chung từ nhiều callback hoặc thread, hãy chọn `ConcurrentHashMap`, atomic, khóa hoặc một actor/event loop tùy theo mô hình truy cập. Không thêm `volatile` một cách máy móc: `volatile` công bố giá trị của biến, nhưng không làm cho một chuỗi thao tác đọc-sửa-ghi trở thành nguyên tử.
+If the application needs to update a shared structure from multiple callbacks or threads, choose `ConcurrentHashMap`, atomics, locks, or an actor/event loop depending on the access pattern. Do not blindly slap `volatile` on fields: `volatile` publishes a variable's value, yet does not make a read-modify-write sequence atomic.
 
-## 7. Kiểm thử thứ tự, backpressure và ranh giới scheduler
+## 7. Testing Ordering, Backpressure, and Scheduler Boundaries
 
-Kiểm thử reactive nên xác minh hành vi giao thức thay vì dựa vào thời gian chạy thực tế. Với Reactor Test, `StepVerifier` có thể kiểm tra thứ tự phần tử và demand:
+Reactive tests should verify protocol behavior rather than relying on wall-clock execution time. With Reactor Test, `StepVerifier` can verify element ordering and demand:
 
 ```java
 StepVerifier.create(
@@ -268,43 +268,43 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Ví dụ bắt đầu với demand downstream bằng `0`, sau đó yêu cầu một phần tử rồi hai phần tử. Bài kiểm thử xác nhận downstream không nhận phần tử trước khi có demand và nhận các giá trị theo đúng thứ tự. `publishOn` vẫn có thể prefetch từ upstream vào hàng đợi theo cấu hình của operator, vì vậy demand trong ví dụ kiểm soát tín hiệu downstream chứ không có nghĩa upstream hoàn toàn chưa làm việc. Riêng kết quả `StepVerifier` cũng không chứng minh mọi trường hợp truy cập bộ nhớ dùng chung đều an toàn.
+The example starts with downstream demand of `0`, then requests one element and then two elements. The test confirms downstream does not receive elements before demand exists and receives values in the exact order. `publishOn` may still prefetch from upstream into a queue according to operator configuration, so demand in this example controls downstream signals rather than meaning upstream has done no work at all. `StepVerifier` results alone also do not prove all shared-memory accesses are thread-safe.
 
-Khi xây dựng Publisher tùy chỉnh, nên bổ sung các nhóm kiểm thử sau:
+When building a custom Publisher, add the following test groups:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Nhiều thread cùng đưa phần tử vào | Không có callback downstream bị phát đồng thời; các phần tử không bị mất ngoài chính sách đã định. |
-| `request` được gọi trong `onSubscribe` | Publisher xử lý được yêu cầu đồng bộ ngay khi subscription được thiết lập. |
-| `request` được gọi trong `onNext` | Không tạo đệ quy đồng bộ không giới hạn; demand được cập nhật chính xác. |
-| `cancel` cạnh tranh với nguồn phát | Publisher dừng phát theo hợp đồng và không tiếp tục xử lý vô hạn công việc đã hủy. |
-| `onError` hoặc `onComplete` | Chỉ có một tín hiệu đầu cuối và không có tín hiệu tiếp theo. |
-| Chuyển thread qua scheduler | Dữ liệu đã công bố được nhìn thấy đầy đủ và thứ tự tín hiệu vẫn được giữ. |
+| Multiple threads offering items concurrently | No downstream callbacks are invoked concurrently; elements are not lost outside defined policy. |
+| `request` called inside `onSubscribe` | Publisher handles synchronous requests properly right when subscription is established. |
+| `request` called inside `onNext` | No unbounded synchronous recursion is created; demand is updated accurately. |
+| `cancel` racing with emission source | Publisher stops emitting per contract and does not keep processing canceled work indefinitely. |
+| `onError` or `onComplete` | Only one terminal signal occurs and no subsequent signals follow. |
+| Thread handoff via scheduler | Published data is fully visible and signal order is preserved. |
 
-Với Publisher tự triển khai, hãy dùng Reactive Streams TCK để kiểm tra các quy tắc giao thức. Với code ứng dụng, dùng `StepVerifier`, latch hoặc barrier để điều khiển đồng bộ trong kiểm thử cạnh tranh. Tránh dùng `sleep` để hy vọng một race condition xuất hiện; cách đó vừa không ổn định vừa không chứng minh được quan hệ bộ nhớ.
+For custom Publishers, use the Reactive Streams TCK to check protocol rules. For application code, use `StepVerifier`, latches, or barriers to synchronize concurrency tests deterministically. Avoid using `sleep` hoping a race condition shows up; that approach is both flaky and proves nothing about memory visibility.
 
-## 8. Những lỗi thường gặp
+## 8. Common Mistakes
 
-| Cách làm sai | Hậu quả | Cách xử lý |
+| Wrong Practice | Consequence | Fix |
 |---|---|---|
-| Cho nhiều thread gọi trực tiếp `onNext` | Callback có thể chạy đồng thời, gây race trong Subscriber. | Đưa phần tử qua hàng đợi và một vòng drain tuần tự. |
-| Chia sẻ biến thường giữa thread phát và thread nhận | Thread nhận có thể không thấy cập nhật mới nhất. | Dùng queue đồng thời, atomic, volatile hoặc khóa đúng phạm vi. |
-| Nghĩ rằng `request` luôn bất đồng bộ | Callback có thể chạy ngay trong lời gọi `request`, gây reentrancy. | Thiết kế callback an toàn với phát đồng bộ; giới hạn đệ quy ở Publisher. |
-| Giữ khóa khi gọi `onNext` | Callback gọi ngược Publisher có thể gây deadlock hoặc tranh chấp khóa. | Tránh gọi code bên ngoài khi đang giữ khóa nội bộ. |
-| Cho rằng đổi scheduler sẽ tự sửa mọi data race | Trạng thái mutable ngoài pipeline vẫn có thể bị nhiều thread truy cập sai cách. | Đồng bộ rõ ràng mọi trạng thái chia sẻ ngoài cơ chế truyền tín hiệu. |
-| Dùng `volatile` thay cho mọi phép cập nhật nguyên tử | Chuỗi đọc-sửa-ghi vẫn có thể mất cập nhật. | Dùng atomic operation hoặc khóa khi cần tính nguyên tử. |
+| Letting multiple threads call `onNext` directly | Callbacks may run concurrently, causing races in Subscriber. | Funnel elements through a queue and a sequential drain loop. |
+| Sharing ordinary variables between emitter and receiver threads | Receiver thread may fail to see the latest updates. | Use concurrent queues, atomics, volatile, or properly scoped locks. |
+| Assuming `request` is always asynchronous | Callbacks may run right inside `request`, causing reentrancy. | Design callbacks to be safe under synchronous emission; bound recursion in Publisher. |
+| Holding locks when calling `onNext` | Callback calling back into Publisher can cause deadlocks or lock contention. | Avoid calling external code while holding internal locks. |
+| Assuming changing scheduler fixes every data race | Mutable state outside the pipeline can still be accessed unsafely by multiple threads. | Explicitly synchronize any shared state outside signal delivery. |
+| Using `volatile` instead of atomic updates | Read-modify-write sequences can still lose updates. | Use atomic operations or locks when atomicity is required. |
 
-## 9. Checklist khi thiết kế pipeline
+## 9. Checklist When Designing a Pipeline
 
-Trước khi hoàn thiện một Publisher, Subscriber hoặc operator tùy chỉnh, hãy tự kiểm tra:
+Before finalizing a custom Publisher, Subscriber, or operator, verify:
 
-- `onSubscribe` được phát đúng một lần và trước các tín hiệu còn lại.
-- `onNext` tôn trọng demand; tín hiệu đầu cuối chỉ phát tối đa một lần.
-- Các tín hiệu được tuần tự hóa và có quan hệ happens-before.
-- Mọi dữ liệu đi qua ranh giới thread được công bố bằng cơ chế an toàn.
-- `request` có thể kích hoạt callback đồng bộ mà không làm hỏng trạng thái hoặc tạo đệ quy không giới hạn.
-- `cancel` và tín hiệu đầu cuối được phối hợp an toàn với nguồn phát đang chạy.
-- Callback không giữ khóa nội bộ trong lúc gọi code của Subscriber.
-- Kiểm thử bao gồm demand, thứ tự, kết thúc, hủy và các tình huống nhiều thread.
+- `onSubscribe` is emitted exactly once and before all remaining signals.
+- `onNext` honors demand; terminal signals are emitted at most once.
+- Signals are serialized and have a happens-before relationship.
+- All data crossing thread boundaries is published using safe mechanisms.
+- `request` can trigger synchronous callbacks without corrupting state or causing unbounded recursion.
+- `cancel` and terminal signals are safely coordinated with running emission sources.
+- Callbacks do not hold internal locks while invoking Subscriber code.
+- Tests cover demand, ordering, termination, cancellation, and multithreaded scenarios.
 
-Khi nắm được các nguyên tắc này, bạn có thể đọc và xây dựng pipeline `Mono`/`Flux` với hiểu biết rõ hơn về điều gì được bảo đảm tại ranh giới thread, cách backpressure tương tác với lời gọi đồng bộ, và vì sao một luồng tín hiệu đúng phải đồng thời giữ thứ tự giao thức lẫn tính an toàn của bộ nhớ.
+Once you grasp these principles, you can read and build `Mono`/`Flux` pipelines with a clearer understanding of what is guaranteed at thread boundaries, how backpressure interacts with synchronous calls, and why a correct signal stream must preserve both protocol ordering and memory safety.

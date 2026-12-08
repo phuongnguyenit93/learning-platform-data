@@ -1,110 +1,110 @@
-# Đọc thông báo điểm đã được dệt và điểm không phù hợp trong AOP
+# Reading Woven Join Point and Mismatch Messages in AOP
 
-## 1. Mục tiêu: đọc thông báo chẩn đoán thay vì đoán pointcut
+## 1. Goal: Read Diagnostic Messages Instead of Guessing Pointcuts
 
-Trong Aspect-Oriented Programming (AOP), một **pointcut** lựa chọn tập các *join point*, **advice** diễn tả hành vi muốn thực thi tại những điểm đó, còn **weaving** hoặc cơ chế chặn lời gọi khác biến ý định trên thành hành vi lúc chương trình chạy. Một vấn đề phổ biến khi gỡ lỗi là: source code đã chứa aspect, chương trình vẫn chạy, nhưng log/audit/metrics hay kiểm soát truy cập không xuất hiện tại phương thức mong muốn.
+In Aspect-Oriented Programming (AOP), a **pointcut** selects a set of *join points*, **advice** describes the behavior to execute at those points, and **weaving** or another interception mechanism turns that intent into runtime behavior. A common debugging issue is: the source code contains the aspect, the program still runs, yet logs, audits, metrics, or access controls never appear on the expected method.
 
-Muốn chẩn đoán chính xác, cần phân biệt **bốn lớp bằng chứng**:
+To diagnose accurately, distinguish **four layers of evidence**:
 
-1. **Aspect được nhận diện/đăng ký:** trình biên dịch hoặc weaver đã biết sự tồn tại của aspect.
-2. **Một class được đưa qua weaver:** class ấy có được xem xét để biến đổi bytecode, nhưng chưa chắc có join point khớp.
-3. **Một join point được dệt:** weaver đã áp một advice hoặc thay đổi liên quan vào vị trí bytecode cụ thể.
-4. **Advice chạy thật tại runtime:** chương trình thực sự đi qua join point, các điều kiện động được thỏa, và cơ chế xử lý advice hoạt động.
+1. **Aspect recognized/registered:** the compiler or weaver knows the aspect exists.
+2. **A class passed through the weaver:** the class was examined for bytecode transformation, though not necessarily with any matching join point.
+3. **A join point was woven:** the weaver applied an advice or related transformation at a specific bytecode location.
+4. **Advice actually runs at runtime:** the program executes through the join point, dynamic conditions hold, and the advice execution mechanism works.
 
-Bốn trạng thái **không đồng nghĩa**. Một dòng `weaving 'MyClass'` có thể chỉ báo rằng weaver đang xử lý class, trong khi một dòng `weaveinfo Join point ...` cho thông tin cụ thể hơn về điểm cắt đã được dệt. Nhưng ngay cả thông báo có dệt ở build time cũng chưa chứng minh lần chạy hiện tại đã vào join point hoặc điều kiện động đã thỏa.
+These four states are **not synonymous**. A `weaving 'MyClass'` line may only report that the weaver is processing the class, whereas a `weaveinfo Join point ...` line gives more specific information about a woven pointcut match. Yet even a build-time weave message does not prove the current run entered that join point or satisfied dynamic conditions.
 
-Bài này giải thích cách đọc thông báo **điểm đã dệt**, **điểm/advice không phù hợp**, cùng kỹ thuật chia nhỏ pointcut để tìm nguyên nhân. Ví dụ sử dụng công cụ AspectJ (`ajc`, `-showWeaveInfo`, `-Xlint`) để quan sát, nhưng các bước suy luận—kiểm tra phạm vi, join point, điều kiện, bytecode và hành vi—áp dụng cho AOP nói chung.
+This lesson explains how to read **woven point** messages, **mismatch/unmatched advice** messages, and pointcut-splitting techniques to find the root cause. Examples use AspectJ tooling (`ajc`, `-showWeaveInfo`, `-Xlint`) for observation, while the reasoning steps—checking scope, join points, conditions, bytecode, and behavior—apply to AOP in general.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt thông báo compiler/weaver với kết quả thực thi advice.
-- Đọc các tín hiệu `info`, `debug`, `weaveinfo`, `warning` và `error` trong đúng ngữ cảnh.
-- Giải thích `adviceDidNotMatch` mà không suy diễn quá mức.
-- Chẩn đoán pointcut sai loại join point, sai chữ ký, phạm vi weaving thiếu class hoặc đường gọi không qua điểm chặn.
-- Phân biệt `call` và `execution` để biết classfile nào phải được dệt.
-- Tái hiện có đối chứng bằng chương trình Java 17/AspectJ, log build, stdout và test âm tính.
-- Thiết kế quy trình CI đánh giá *bằng chứng dệt* và *bằng chứng runtime* riêng biệt.
+- Distinguish compiler/weaver messages from runtime advice execution results.
+- Read `info`, `debug`, `weaveinfo`, `warning`, and `error` signals in proper context.
+- Interpret `adviceDidNotMatch` without over-extrapolating.
+- Diagnose pointcuts with wrong join point kinds, wrong signatures, missing classes in weaving scope, or call paths bypassing interception.
+- Distinguish `call` and `execution` to know which classfile must be woven.
+- Reproduce with controls using a Java 17/AspectJ program, build logs, stdout, and negative tests.
+- Design a CI workflow evaluating *weaving evidence* and *runtime evidence* separately.
 
-## 2. Từ source code tới advice chạy: sơ đồ nguyên nhân
+## 2. From Source Code to Advice Execution: Causal Diagram
 
 ~~~text
-Khai báo aspect/pointcut
+Aspect/pointcut declaration
           |
           v
-Compiler/weaver có nhận aspect không?
+Does the compiler/weaver recognize the aspect?
           |
           v
-Classfile chứa join point có trong phạm vi weaving không?
+Is the classfile containing the join point in weaving scope?
           |
           v
-Pointcut có khớp join point ở giai đoạn dệt không?
+Does the pointcut match the join point at weave time?
           |
           v
-Advice có được dệt tại join point đó không?
+Is advice woven at that join point?
           |
           v
-Runtime có thực sự chạy qua join point đó không?
+Does runtime actually pass through that join point?
           |
           v
-Các điều kiện động có đúng không?
+Do dynamic conditions hold?
           |
           v
-Advice thực thi với kết quả/số lần/thứ tự mong đợi
+Advice executes with expected result/count/order
 ~~~
 
-Một bài gỡ lỗi hiệu quả không bắt đầu bằng việc thay bừa biểu thức pointcut. Hãy xác định **bước đầu tiên có bằng chứng thiếu**.
+Effective debugging does not start by blindly rewriting pointcut expressions. Identify the **first step with missing evidence**.
 
-Ví dụ:
+For example:
 
-- Nếu không thấy aspect được đăng ký: xem cấu hình aspect, đường dẫn artifact và cách nạp.
-- Nếu aspect có đăng ký nhưng class không được xem xét: xem include/exclude, classloader, build module, `inpath` hoặc agent.
-- Nếu class được xem xét nhưng không có thông báo dệt mong đợi: xem loại join point, chữ ký và điều kiện pointcut.
-- Nếu thấy dòng dệt nhưng runtime không có event: xem có đi qua đường gọi đó chưa, điều kiện động, thứ tự advice, exception và artifact đang chạy.
-- Nếu advice chạy nhưng kết quả sai: xem hợp đồng của around/before/after advice, số lần `proceed`, retry, cleanup và biến đổi lỗi.
+- If the aspect is not shown as registered: check aspect configuration, artifact paths, and loading mechanism.
+- If the aspect is registered but the class is not examined: check include/exclude, classloaders, build modules, `inpath`, or agent setup.
+- If the class is examined without expected weave messages: check join point kind, signature, and pointcut conditions.
+- If weave lines appear yet runtime emits no events: check whether the path was called, dynamic conditions, advice ordering, exceptions, and the artifact actually running.
+- If advice runs with wrong results: check around/before/after contracts, `proceed` count, retries, cleanup, and error transformation.
 
-Cần luôn tách **bằng chứng compiler** ra khỏi **bằng chứng runtime**. Một pointcut có thể có điều kiện chỉ quyết định tại runtime; chỉ nhìn thông báo build chưa đủ.
+Always separate **compiler evidence** from **runtime evidence**. A pointcut can have conditions decided only at runtime; build messages alone are insufficient.
 
-## 3. Các nhóm thông báo và độ tin cậy của từng nhóm
+## 3. Message Groups and What Each Group Can Prove
 
-| Tín hiệu | Nó chứng minh điều gì? | Nó **không** chứng minh điều gì? |
+| Signal | What It Proves | What It Does **Not** Prove |
 | --- | --- | --- |
-| `info register aspect X` | Weaver nhận/đăng ký aspect X | X đã áp advice vào target cụ thể |
-| `debug weaving 'Target'` | Weaver đang xử lý Target | Trong Target có advice match |
-| `weaveinfo Join point '...' ...` | Một join point cụ thể nhận thao tác weaving/advice theo thông tin báo | Runtime đã đi qua điểm đó trong một request cụ thể |
-| `warning adviceDidNotMatch` | Advice không match join point nào trong thế giới code mà đợt dệt biết/kiểm soát | Advice đó mãi mãi không thể match ở mọi deployment |
-| `warning invalidAbsoluteTypeName` | Tên kiểu tuyệt đối trong pointcut không tìm thấy trong thế giới đã phân giải | Chắc chắn là bug nếu kiểu thuộc module chưa đưa vào build |
-| `warning typeNotExposedToWeaver` | Có loại code cần cho weaving nhưng chưa được cung cấp cho weaver | Chỉ sửa pointcut sẽ chắc chắn giải quyết |
-| `error` | Build hoặc weaving không thành công theo lỗi cụ thể | Artifact cũ trên classpath đã biến mất |
+| `info register aspect X` | Weaver recognized/registered aspect X | X applied advice to a specific target |
+| `debug weaving 'Target'` | Weaver is processing Target | Target contains any advice match |
+| `weaveinfo Join point '...' ...` | A specific join point received weaving/advice per the message | Runtime entered that point in a specific request |
+| `warning adviceDidNotMatch` | Advice matched no join points in the code world known/controlled by this weave pass | Advice can never match in any deployment |
+| `warning invalidAbsoluteTypeName` | An absolute type name in the pointcut was not found in the resolved world | Definitely a bug if the type belongs to a module not yet in this build |
+| `warning typeNotExposedToWeaver` | Code needed for weaving was not provided to the weaver | Editing the pointcut alone will definitely fix it |
+| `error` | Build or weaving failed due to a specific error | Stale artifacts on the classpath disappeared |
 
-Các dòng ví dụ dùng **mẫu hình rút gọn**. Văn bản, mức log, số dòng, path, classloader và thông tin join point có thể khác giữa các phiên bản AspectJ hoặc phương thức compile/load-time weaving. **Không sao chép một log minh họa như log thực sự vừa chạy.**
+Example lines use **abbreviated templates**. Exact wording, log levels, line numbers, paths, classloaders, and join point details can vary across AspectJ versions or compile/load-time weaving modes. **Do not copy an illustrative log as if it were live tool output.**
 
-### Ba nhầm lẫn cần tránh ngay
+### Three Mistakes to Avoid Immediately
 
-**Thấy “register aspect” rồi nghĩ advice đã hoạt động:** sai. Đây mới là bằng chứng đăng ký.
+**Seeing "register aspect" and assuming advice works:** false. That is only registration evidence.
 
-**Thấy “weaving class” rồi nghĩ tất cả method trong class được instrument:** sai. Weaver có thể xem xét class và không dệt advice nào.
+**Seeing "weaving class" and assuming every method in the class is instrumented:** false. The weaver can inspect a class without weaving any advice.
 
-**Thấy “weaveinfo” rồi nghĩ mọi lời gọi tới method đều đã được quan sát:** chưa đúng. Runtime phải đi qua bytecode đã weave, pointcut có thể có kiểm tra động, chương trình có thể chạy bản classfile khác và advice ngoài có thể short-circuit.
+**Seeing "weaveinfo" and assuming every call to the method is observed:** not necessarily. Runtime must execute the woven bytecode, pointcuts may have dynamic checks, the program might load a different classfile version, and an outer advice could short-circuit.
 
-## 4. Bật thông tin chẩn đoán với công cụ minh họa AspectJ
+## 4. Enabling Diagnostic Output with AspectJ Tooling
 
-### 4.1 Những tùy chọn chính
+### 4.1 Main Options
 
-Đối với AspectJ compiler/weaver `ajc`, những tùy chọn hữu ích gồm:
+For the AspectJ compiler/weaver `ajc`, useful options include:
 
-- `-showWeaveInfo`: in thông báo về những join point nhận weaving. Đây là tín hiệu cụ thể nhất để kiểm tra một điểm đã được weave hay chưa.
-- `-verbose`: phát thông tin xử lý/đăng ký ở mức rộng hơn.
-- `-debug`: hữu ích trong bối cảnh thông báo debug của weaver, đặc biệt khi chẩn đoán load-time weaving; việc một class “được xem xét” không chứng minh advice đã dệt.
-- `-Xlint` hoặc `-Xlint:warning`: phát các chẩn đoán về lỗi tiềm ẩn của crosscutting code.
-- `-Xlint:error`: nâng mức mặc định của các nhóm lint lên error nếu phù hợp chính sách build.
-- `-Xlintfile path/to/policy.properties`: định mức báo cho từng loại cảnh báo khi cần một policy chi tiết.
-- `-log path/to/file`: lưu thông báo compiler vào file khi cần lưu bằng chứng build.
+- `-showWeaveInfo`: prints messages about join points receiving weaving. This is the most concrete signal for checking whether a point was woven.
+- `-verbose`: emits broader processing/registration information.
+- `-debug`: helpful for weaver debug messages, especially when diagnosing load-time weaving; a class being "processed" does not prove advice was woven.
+- `-Xlint` or `-Xlint:warning`: emits diagnostics for potential crosscutting issues.
+- `-Xlint:error`: elevates default lint categories to errors when build policy calls for it.
+- `-Xlintfile path/to/policy.properties`: sets severity per warning type when fine-grained policy is needed.
+- `-log path/to/file`: saves compiler messages to a file for retaining build evidence.
 
-Tùy chọn nào hoạt động và cách cung cấp nó phụ thuộc compiler/weaver đang chạy; hãy kiểm tra phiên bản toolchain thực tế. Không dùng `-nowarn` hoặc tắt tất cả lint để “làm xanh build” khi điểm cắt bắt buộc đang mất match.
+Which options work and how to supply them depend on the compiler/weaver in use; check your actual toolchain version. Do not use `-nowarn` or silence all lint warnings just to "make the build green" while mandatory pointcuts are losing matches.
 
-Một lệnh ví dụ ở môi trường đã cài `ajc`:
+Example command in an environment with `ajc` installed:
 
 ~~~bash
 ajc -17 -showWeaveInfo -Xlint:warning \
@@ -112,30 +112,30 @@ ajc -17 -showWeaveInfo -Xlint:warning \
     -d out WeaveMessagesDemo.java DiagnosticAspects.aj
 ~~~
 
-Đây là **cú pháp bash nhiều dòng** bằng dấu `\`. Ở shell không hỗ trợ nối lệnh này, viết các tùy chọn trên một dòng. `-17` chỉ ra mức nguồn/bytecode Java 17 khi bản `ajc` hỗ trợ. `aspectjrt.jar` phải là đường dẫn tới runtime tương thích; nếu thư viện đã có trên classpath hệ thống, không cần lặp lại.
+This uses **multi-line bash syntax** with `\`. In shells without line continuation, place options on one line. `-17` specifies Java 17 source/bytecode level when supported by that `ajc` release. `aspectjrt.jar` must point to a compatible runtime; if already on the system classpath, it need not be repeated.
 
-### 4.2 Khác biệt khi load-time weaving
+### 4.2 Differences Under Load-Time Weaving
 
-Khi dùng **load-time weaving (LTW)**, log chẩn đoán liên quan **classloader cụ thể** và thời điểm class được định nghĩa. Tùy cấu hình, có thể bật các tùy chọn tương ứng trong cấu hình weaver hoặc system property như:
+When using **load-time weaving (LTW)**, diagnostic logs relate to a **specific classloader** and when classes are defined. Depending on configuration, corresponding options can be enabled in weaver config or system properties such as:
 
 ~~~text
 aj.weaving.verbose=true
 org.aspectj.weaver.showWeaveInfo=true
 ~~~
 
-Đây là ví dụ **system properties** của AspectJ, không phải Java source hay cấu hình chung của mọi runtime. Trong môi trường thực tế, cần xác nhận weaver/agent đã hoạt động **trước khi** class đích được nạp. Nếu class đã load rồi, việc bật log sau đó không tự dệt lại class ấy theo mọi mô hình.
+These are example **AspectJ system properties**, not Java source or universal settings for every runtime. In real environments, confirm the weaver/agent is active **before** target classes are loaded. If a class is already loaded, enabling logging afterward does not automatically re-weave that class in all models.
 
-Một log hiển thị classloader không có nghĩa tất cả classloader trong ứng dụng cũng chịu cùng cấu hình. Mỗi loader có thể có danh sách include/exclude hoặc thời điểm khởi tạo khác nhau.
+Logs showing one classloader do not mean all classloaders in the application share the same config. Each loader can have distinct include/exclude lists or initialization timing.
 
-## 5. Ví dụ AspectJ hoàn chỉnh: một pointcut match, một pointcut không match
+## 5. Complete AspectJ Example: One Matching Pointcut, One Non-Matching Pointcut
 
-Chương trình nhỏ sau tạo ra ba loại bằng chứng:
+The following small program produces three pieces of evidence:
 
-1. Advice đầu khớp `execution(void Work.process(String))` và được dệt.
-2. Advice thứ hai chọn `execution(void Work.ping(int))`, nhưng chương trình chỉ có `Work.ping()` không tham số; **không có join point tương ứng** trong đợt biên dịch.
-3. Runtime thật gọi `process("A")` và `ping()`, nên chỉ advice thứ nhất in dòng “advice”.
+1. The first advice matches `execution(void Work.process(String))` and is woven.
+2. The second advice selects `execution(void Work.ping(int))`, while the program only defines zero-arg `Work.ping()`; **there is no corresponding join point** in this compilation.
+3. At runtime, calling `process("A")` and `ping()` causes only the first advice to print its "advice" line.
 
-**Tệp `WeaveMessagesDemo.java`:**
+**File `WeaveMessagesDemo.java`:**
 
 ~~~java
 public class WeaveMessagesDemo {
@@ -157,7 +157,7 @@ class Work {
 }
 ~~~
 
-**Tệp `DiagnosticAspects.aj`:**
+**File `DiagnosticAspects.aj`:**
 
 ~~~java
 public aspect DiagnosticAspects {
@@ -171,7 +171,7 @@ public aspect DiagnosticAspects {
 }
 ~~~
 
-**Lệnh biên dịch và chạy (Unix-like shell):**
+**Compile and run commands (Unix-like shell):**
 
 ~~~bash
 mkdir -p out
@@ -181,9 +181,9 @@ ajc -17 -showWeaveInfo -Xlint:warning \
 java -cp "out:aspectjrt.jar" WeaveMessagesDemo
 ~~~
 
-Với Windows, ký tự phân cách classpath thường là dấu `;`, ví dụ `out;aspectjrt.jar`. Hai tệp cần nằm trong cùng thư mục làm việc hoặc truyền đường dẫn tương ứng.
+On Windows, the classpath separator is typically `;`, e.g., `out;aspectjrt.jar`. Both files should be in the working directory or passed with appropriate paths.
 
-**Stdout của chương trình khi build/weave thành công:**
+**Program stdout when build/weave succeeds:**
 
 ~~~text
 advice:process
@@ -191,13 +191,13 @@ work=A
 ping
 ~~~
 
-**Đọc log biên dịch:** `-showWeaveInfo` dự kiến đưa ra một thông báo dạng `weaveinfo Join point 'method-execution(void Work.process(java.lang.String))' ...` cho advice thứ nhất. Do advice thứ hai không có điểm khớp trong tập source này, lint `adviceDidNotMatch` có thể được phát ra. Cấu trúc đầy đủ của dòng, đường dẫn, thứ tự và mức cảnh báo còn phụ thuộc bản compiler và các tùy chọn lint, vì vậy **không tuyên bố nguyên văn stderr cố định**.
+**Reading the compile log:** `-showWeaveInfo` is expected to emit a message of the form `weaveinfo Join point 'method-execution(void Work.process(java.lang.String))' ...` for the first advice. Because the second advice has no matching point in these sources, an `adviceDidNotMatch` lint may be emitted. Exact line formatting, paths, order, and warning levels depend on compiler version and lint flags, so **do not assert verbatim fixed stderr**.
 
-Dòng `advice:ping-int` **không thể xuất hiện** trong lần chạy bình thường được minh họa, vì không có method `Work.ping(int)`. Đây là lỗi chọn chữ ký, không phải bằng chứng mọi class đã bị bỏ ngoài phạm vi weaving.
+The line `advice:ping-int` **cannot appear** in the normal run shown, because no `Work.ping(int)` method exists. This is a signature selection bug, not evidence that all classes were excluded from weaving scope.
 
-### 5.1 Đối chứng khi build bằng javac thuần
+### 5.1 Control Run with Plain javac
 
-Để xác minh sự khác nhau giữa bản có weaving và bản không weaving, biên dịch **chỉ Java** vào thư mục độc lập:
+To verify the difference between woven and unwoven builds, compile **Java only** into an independent directory:
 
 ~~~bash
 mkdir -p plain
@@ -205,18 +205,18 @@ javac -d plain WeaveMessagesDemo.java
 java -cp plain WeaveMessagesDemo
 ~~~
 
-**Stdout của bản plain:**
+**Plain build stdout:**
 
 ~~~text
 work=A
 ping
 ~~~
 
-Không thể dùng `javac` để biên dịch cú pháp `aspect` trong tệp `.aj`. Khi chỉ build Java, classfile `Work` không được dệt bằng AspectJ; sự khác biệt stdout phản ánh chính điều này. Tuy nhiên, nếu chạy trên môi trường còn bật load-time weaving khác, cần tắt cơ chế đó khi thực hiện đối chứng plain.
+`javac` cannot compile `aspect` syntax in `.aj` files. In a Java-only build, `Work`'s classfile is not woven by AspectJ; the stdout difference reflects exactly that. However, if running in an environment with another load-time weaver enabled, disable that mechanism when performing the plain control run.
 
-### 5.2 Phép kiểm thử có mục đích sau khi sửa pointcut
+### 5.2 Targeted Test After Fixing the Pointcut
 
-Để khớp method `ping()` thật, sửa dòng chọn từ `Work.ping(int)` thành `Work.ping()`, sau đó build lại bản woven sạch. Lúc ấy advice tương ứng có thể được dệt, và stdout kỳ vọng thêm một dòng trước “ping”:
+To match the real `ping()` method, change the selector from `Work.ping(int)` to `Work.ping()`, then rebuild cleanly into a woven output. That advice can then be woven, and stdout is expected to include an additional line before "ping":
 
 ~~~text
 advice:process
@@ -225,148 +225,148 @@ advice:ping-int
 ping
 ~~~
 
-Đây là **dự đoán nếu chỉ sửa pointcut** mà chưa đổi tên chuỗi in; chuỗi `advice:ping-int` vẫn giữ nguyên do literal trong thân advice. Trong code có ý nghĩa hơn, nên đổi nhãn thành `advice:ping` để tránh gây hiểu nhầm. Kết quả trên chỉ dùng để chứng minh **việc khớp chữ ký thay đổi khả năng dệt**, không liên quan giá trị của tên thông báo.
+This is **the expected outcome if you only fix the pointcut** without changing the printed string literal; `advice:ping-int` remains because of the literal in the advice body. In clearer code, rename the label to `advice:ping` to avoid confusion. This result serves only to prove **matching the signature changes weaveability**, unrelated to the label text.
 
-## 6. Đọc `adviceDidNotMatch` đúng nghĩa
+## 6. Interpreting `adviceDidNotMatch` Correctly
 
-`adviceDidNotMatch` là một loại lint điển hình được phát ra khi một advice **không có join point nào mà compiler/weaver xác định được là có thể bị ảnh hưởng** trong phạm vi đang được xử lý.
+`adviceDidNotMatch` is a typical lint emitted when an advice **has no join points that the compiler/weaver determines could be affected** within the scope being processed.
 
-Nó thường gợi ý:
+It commonly suggests:
 
-- Sai tên phương thức hoặc tên kiểu trong pointcut.
-- Sai số lượng/kiểu tham số, sai modifier hoặc định dạng pattern.
-- Pointcut chọn `call` trong khi phần code có `execution` khác kỳ vọng.
-- Phạm vi `within`, `withincode`, annotation hoặc điều kiện ghép bị hạn chế quá mức.
-- Class/JAR chứa vị trí cần dệt không nằm trong tập source/inpath được cung cấp.
-- Tính năng aspect nằm trong thư viện dùng lại, còn target sẽ được weave **ở một bước hoặc ứng dụng khác**.
+- Wrong method name or type name in the pointcut.
+- Wrong parameter count/types, modifiers, or pattern syntax.
+- Pointcut selects `call` while the code's `execution` differs from expectations.
+- `within`, `withincode`, annotations, or combined conditions are overly restrictive.
+- Classes/JARs containing the target site are missing from the supplied sources/inpath.
+- The aspect belongs to a reusable library, while targets will be woven **in a later step or consuming application**.
 
-Điểm cuối đặc biệt quan trọng: nếu biên dịch một **thư viện aspect** mà chưa cung cấp mã ứng dụng sử dụng thư viện, thông báo “không match” có thể là **hợp lệ trong build thư viện**. Đừng coi một warning duy nhất là bằng chứng chính sách của hệ thống production đang sai, và cũng đừng mặc định bỏ qua mọi warning.
+The last point is especially important: when compiling an **aspect library** without supplying the consuming application code, a "did not match" message can be **valid during the library build**. Neither treat a single warning as proof that production policy is broken, nor ignore all warnings by default.
 
-### 6.1 Ba cách hiểu sai cần tránh
+### 6.1 Three Misconceptions to Avoid
 
-**Sai:** “`adviceDidNotMatch` nghĩa là method đích không tồn tại trong mọi chương trình.”  
-**Đúng:** Trong phạm vi mà đợt compile/weave hiện có thể thấy, advice không tìm thấy điểm phù hợp; method có thể tồn tại ở module/classloader khác hoặc trong build sau.
+**Wrong:** "`adviceDidNotMatch` means the target method does not exist in any program."  
+**Right:** Within the scope visible to the current compile/weave pass, the advice found no matching points; the method may exist in another module/classloader or a later build.
 
-**Sai:** “Không có warning `adviceDidNotMatch` nghĩa là mọi lời gọi đều được instrument.”  
-**Đúng:** Một advice khớp **ít nhất một** điểm không chứng minh nó khớp **tất cả** operation bắt buộc.
+**Wrong:** "No `adviceDidNotMatch` warning means every call is instrumented."  
+**Right:** An advice matching **at least one** point does not prove it matches **all** required operations.
 
-**Sai:** “Không có `weaveinfo` nghĩa là không có advice.”  
-**Đúng:** Trước hết xác nhận đã bật `-showWeaveInfo` và đang đọc đúng output/log. Một số cơ chế chỉ xuất thông báo trong phạm vi build/loader của chúng; test runtime mới xác nhận hành vi thực.
+**Wrong:** "No `weaveinfo` means there is no advice."  
+**Right:** First verify `-showWeaveInfo` was enabled and you are reading the right output/log. Some mechanisms only emit messages within their own build/loader scope; runtime tests verify actual behavior.
 
-### 6.2 Khi nào biến cảnh báo thành lỗi build?
+### 6.2 When Should Warnings Fail the Build?
 
-Có thể cân nhắc **fail build** khi advice bắt buộc của một ứng dụng khép kín mất toàn bộ match, hoặc khi `typeNotExposedToWeaver` chỉ ra operation nhạy cảm nằm ngoài phạm vi weaving.
+Consider **failing the build** when mandatory advice in a self-contained application loses all matches, or when `typeNotExposedToWeaver` indicates a sensitive operation lies outside weaving scope.
 
-Không nên áp quy tắc “mọi lời cảnh báo adviceDidNotMatch đều fail” cho toàn bộ thư viện aspect dùng lại mà không có ngoại lệ có lý do. Chính sách CI nên có **allowlist có chủ sở hữu**, ghi rõ advice nào cố ý chưa match tại giai đoạn build và ở đâu sẽ được kiểm thử sau.
+Do not apply a blanket "every `adviceDidNotMatch` warning fails the build" rule to reusable aspect libraries without justified exceptions. CI policies should maintain an **owned allowlist**, documenting which advices intentionally do not match at library build time and where they are tested downstream.
 
-Nếu dùng `-Xlintfile` để điều chỉnh mức từng warning, không tắt nguyên một lớp cảnh báo một cách im lặng. Với authorization, audit bắt buộc hoặc transaction, cần một **coverage test** xác nhận toàn bộ operation thuộc diện bảo vệ; warning đơn lẻ không đủ thay thế test đó.
+If using `-Xlintfile` to tune individual warning levels, never silently disable an entire warning category. For authorization, mandatory auditing, or transactions, a **coverage test** verifying all protected operations is required; a single warning check cannot replace that test.
 
-## 7. Những cảnh báo hữu ích khác
+## 7. Other Useful Warnings
 
-| Tên lint | Diễn giải thực hành | Hướng kiểm tra |
+| Lint Name | Practical Interpretation | Investigation Direction |
 | --- | --- | --- |
-| `invalidAbsoluteTypeName` | Tên kiểu tuyệt đối không tìm thấy hoặc không phân giải được | Kiểm tra package, classpath, import, relocation/rename, binary compat |
-| `typeNotExposedToWeaver` | Kiểu có thể cần được dệt nhưng không được đưa vào phạm vi kiểm soát | Kiểm tra `inpath`, input JAR, module và classloader |
-| `unmatchedSuperTypeInCall` | Kiểu khai báo trong `call` khác kiểu tĩnh của receiver ở vị trí gọi | Phân biệt compile-time receiver type với runtime target |
-| `aspectExcludedByConfiguration` | Aspect bị loại khỏi cấu hình weaving, có thể do include/exclude | Kiểm tra bộ lọc cấu hình và phiên bản artifact |
-| `adviceDidNotMatch` | Advice không tìm được join point tiềm năng | Thu nhỏ pointcut, kiểm tra đầu vào build, xác định ý đồ thư viện |
+| `invalidAbsoluteTypeName` | Absolute type name not found or unresolvable | Check package, classpath, imports, relocation/renaming, binary compat |
+| `typeNotExposedToWeaver` | Type that may need weaving was not provided within weaver control | Check `inpath`, input JARs, modules, and classloaders |
+| `unmatchedSuperTypeInCall` | Declared type in `call` differs from static receiver type at call site | Distinguish compile-time receiver type from runtime target |
+| `aspectExcludedByConfiguration` | Aspect excluded from weaving config, e.g., via include/exclude | Check config filters and artifact version |
+| `adviceDidNotMatch` | Advice found no potential join points | Narrow pointcut, check build inputs, confirm library intent |
 
-**Mức cảnh báo và tên bản ghi cần được xác thực theo phiên bản weaver.** Chúng là các tín hiệu chẩn đoán, không phải phép chứng minh đầy đủ của bảo mật hoặc tính đúng đắn.
+**Warning levels and message names should be verified against your weaver version.** They are diagnostic signals, not complete proofs of security or correctness.
 
-Một lỗi `invalidAbsoluteTypeName` có thể xuất hiện vì package đã đổi sau refactor. Không nên “sửa” bằng cách thay mọi kiểu bằng `*` nếu điều đó làm pointcut trở nên quá rộng, chạm cả code hạ tầng hoặc dữ liệu nhạy cảm.
+An `invalidAbsoluteTypeName` error can appear because a package moved during refactoring. Do not "fix" it by replacing every type with `*` if that makes the pointcut overly broad, touching infrastructure code or sensitive data.
 
-`unmatchedSuperTypeInCall` là gợi ý đặc biệt có giá trị: trong AspectJ, `call` thường bị ràng buộc bởi **kiểu tĩnh của biểu thức receiver tại call site**, không đơn giản bằng implementation class được gọi tại runtime. Nếu muốn match theo đối tượng runtime, hãy xem xét ràng buộc `target(Type)` theo semantics phù hợp, rồi kiểm chứng trên tập join point thực tế.
+`unmatchedSuperTypeInCall` is an especially valuable clue: in AspectJ, `call` is often constrained by the **static type of the receiver expression at the call site**, not simply the runtime implementation class being invoked. To match based on runtime object type, consider `target(Type)` with appropriate semantics, then verify on actual join points.
 
-## 8. Gỡ lỗi pointcut theo phương pháp tách điều kiện
+## 8. Debugging Pointcuts by Splitting Conditions
 
-Một biểu thức pointcut lớn thường có dạng:
+A large pointcut expression typically has the form:
 
 ~~~text
 P = kind && signature && lexicalScope && runtimeContext && exclusions
 ~~~
 
-Nếu P không match, viết lại toàn bộ biểu thức theo cảm tính sẽ khó biết vấn đề ở đâu. Thay vào đó:
+If `P` fails to match, rewriting the whole expression by guesswork makes it hard to tell where the issue lies. Instead:
 
-1. **Chọn đúng loại join point:** ví dụ `execution` thay vì `call` khi muốn dệt vào body method.
-2. **Giới hạn phạm vi đơn giản:** lấy một lớp/phương thức chắc chắn nằm trong artifact đang weave.
-3. **Thêm điều kiện chữ ký:** tên, return type, modifier và tham số; xác nhận method thật qua source/bytecode.
-4. **Thêm điều kiện phạm vi lexical:** `within`/`withincode` theo vị trí code.
-5. **Thêm điều kiện động:** `this`, `target`, `args`, `cflow` hoặc `if` khi có lý do.
-6. **Thêm exclusions:** loại trừ các phương thức hoặc package không cần advice.
-7. **Sau mỗi bước:** build sạch, đọc `weaveinfo`, so sánh danh sách join point, rồi test hành vi runtime.
+1. **Pick the right join point kind:** e.g., `execution` instead of `call` when weaving a method body.
+2. **Restrict to a simple scope:** pick a class/method definitely inside the artifact being woven.
+3. **Add signature constraints:** name, return type, modifiers, and parameters; verify the real method via source/bytecode.
+4. **Add lexical scope conditions:** `within`/`withincode` matching code placement.
+5. **Add dynamic conditions:** `this`, `target`, `args`, `cflow`, or `if` when justified.
+6. **Add exclusions:** exclude methods or packages that should not receive advice.
+7. **After each step:** perform a clean build, read `weaveinfo`, compare the join point list, then test runtime behavior.
 
-Việc tách này giúp phân biệt **điều kiện tĩnh không match** với **điều kiện động chỉ được quyết định lúc thực thi**.
+This separation distinguishes **static conditions failing to match** from **dynamic conditions evaluated only at runtime**.
 
-### 8.1 Ví dụ pointcut sai logic boolean
+### 8.1 Example of Faulty Boolean Logic in a Pointcut
 
-Không thể đồng thời là *method-call join point* và *method-execution join point* tại cùng một join point riêng lẻ:
+A single join point cannot simultaneously be both a *method-call join point* and a *method-execution join point*:
 
 ~~~java
-// Sai về ý nghĩa: không thể đồng thời là call và execution
+// Semantically invalid: cannot be both call and execution simultaneously
 call(* Work.*(..)) && execution(* Work.*(..))
 ~~~
 
-Đây là **biểu thức AspectJ minh họa**, không phải chương trình độc lập. Nếu muốn chọn cả hai loại join point, hãy dùng:
+This is an **illustrative AspectJ expression**, not a standalone program. To select both join point kinds, use:
 
 ~~~java
-// Union của hai loại join point
+// Union of both join point kinds
 call(* Work.*(..)) || execution(* Work.*(..))
 ~~~
 
-Cẩn thận: chọn cả call và execution có thể làm **một thao tác nghiệp vụ** kích hoạt advice ở cả vị trí gọi lẫn thân method, dẫn đến đếm đôi nếu metric của bạn là request logic. Hãy xác định đơn vị quan sát trước khi đổi `&&` thành `||`.
+Be careful: selecting both `call` and `execution` can cause **one business operation** to trigger advice at both the call site and the method body, leading to double counting if your metric tracks logical requests. Define your unit of observation before changing `&&` to `||`.
 
-### 8.2 `this`/`target` không có trong mọi ngữ cảnh
+### 8.2 `this`/`target` Do Not Exist in Every Context
 
-Ví dụ chọn `this(Work)` tại một điểm gọi từ method static có thể không match vì không tồn tại receiver “đang thực thi” tương ứng. Tương tự, `target(Work)` không phù hợp cho nhiều constructor-call join point trước khi đối tượng được tạo. Khi warning không match, cần xem loại join point và cách ràng buộc context, không chỉ kiểu tên class.
+For example, selecting `this(Work)` at a call site inside a `static` method may not match because there is no "currently executing" `this` receiver. Similarly, `target(Work)` does not apply to many constructor-call join points before the object exists. When an unmatched warning occurs, examine the join point kind and context bindings, not only class names.
 
-### 8.3 `args` là điều kiện theo vị trí
+### 8.3 `args` Is Positional
 
-`args(String)` yêu cầu một danh sách tham số tương ứng với pattern của nó; nếu method có nhiều tham số, cần viết pattern phù hợp, ví dụ `args(String, ..)` khi muốn tham số đầu là String và cho phép các tham số sau. `args` kiểm tra điều kiện tại join point theo runtime semantics, không thay thế được kiểm tra số lượng và thứ tự tham số.
+`args(String)` requires a parameter list matching its pattern; if a method takes more parameters, write an appropriate pattern such as `args(String, ..)` when the first parameter must be `String` followed by others. `args` checks conditions at the join point under runtime semantics and does not replace checking parameter count and order.
 
-### 8.4 `within` khác `withincode`
+### 8.4 `within` Differs from `withincode`
 
-- `within(TypePattern)` giới hạn theo vị trí lexical bên trong một kiểu.
-- `withincode(SignaturePattern)` giới hạn theo vị trí lexical bên trong code của một member cụ thể.
+- `within(TypePattern)` restricts by lexical location inside a type.
+- `withincode(SignaturePattern)` restricts by lexical location inside the code of a specific member.
 
-Với `call` join point, vị trí lexical thuộc **caller**; với `execution`, vị trí lexical thuộc **body method được thực thi**. Vì vậy một pointcut `within(Work) && call(...)` có thể chỉ match các call site viết bên trong Work, chứ không match mọi lời gọi từ class bất kỳ vào Work.
+For `call` join points, the lexical location belongs to the **caller**; for `execution`, the lexical location belongs to the **executed method body**. Hence `within(Work) && call(...)` can only match call sites written inside `Work`, not calls to `Work` from arbitrary classes.
 
-Nếu muốn kiểm soát *execution* các method của Work, điểm bắt đầu nên là một `execution` pointcut có chữ ký rõ, không dùng `within` đơn độc rồi suy ra nó bắt mọi lời gọi.
+To intercept *execution* of `Work`'s methods, start with an explicit `execution` pointcut signature rather than writing `within` alone and assuming it catches every call.
 
-## 9. Phân biệt `call` và `execution` khi đọc weaveinfo
+## 9. Distinguishing `call` and `execution` When Reading weaveinfo
 
-### 9.1 `execution`: mã chứa thân method
+### 9.1 `execution`: Code Containing the Method Body
 
-`execution(void Work.process(String))` chọn thời điểm thực thi phần thân `process`. Để chèn execution advice, weaver phải có quyền xử lý **bytecode chứa method body** đó.
+`execution(void Work.process(String))` selects the execution of `process`'s body. To insert execution advice, the weaver must process the **bytecode containing that method body**.
 
-Một caller hoàn toàn không weave vẫn có thể gọi body của Work đã weave và kích hoạt execution advice. Đây là lý do thông báo `method-execution(...)` gắn với vị trí method body, không đòi hỏi mọi caller đều weave.
+An entirely unwoven caller can invoke `Work`'s woven body and trigger execution advice. That is why `method-execution(...)` messages correspond to the method body's location and do not require weaving every caller.
 
-### 9.2 `call`: mã chứa vị trí gọi
+### 9.2 `call`: Code Containing the Call Site
 
-`call(void Work.process(String))` chọn vị trí gọi, như dòng:
+`call(void Work.process(String))` selects the call site, such as:
 
 ~~~java
 work.process("A");
 ~~~
 
-Nếu class chứa lời gọi đã weave, `call` advice có thể hiện diện tại đó, **dù class chứa body Work chưa weave**. Ngược lại, caller không weave thì `call` advice tại call site ấy không xuất hiện, kể cả body Work đã weave.
+If the class containing the call site is woven, `call` advice can appear there **even if the class containing `Work`'s body is unwoven**. Conversely, if the caller is unwoven, `call` advice at that call site will not appear even if `Work`'s body is woven.
 
-Vì vậy, trước một warning không match, cần trả lời:
+Therefore, before investigating an unmatched warning, answer:
 
-- Pointcut chọn method **call** hay method **execution**?
-- Code được đưa cho weaver gồm **caller** hay **target**?
-- `-showWeaveInfo` đang hiển thị điểm ở phía nào?
-- Tên kiểu/chữ ký tại call site là kiểu tĩnh nào? Có overload/generic bridge không?
-- Có áp cùng advice ở call và execution gây đếm đôi hay không?
+- Does the pointcut select method **call** or method **execution**?
+- Does the code passed to the weaver include the **caller** or the **target**?
+- Which side is `-showWeaveInfo` reporting?
+- What is the static receiver type/signature at the call site? Are there overloads/generic bridges?
+- Is the same advice applied to both `call` and `execution`, causing double counting?
 
-### 9.3 Direct call, self-invocation và proxy
+### 9.3 Direct Calls, Self-Invocation, and Proxies
 
-Nếu hệ thống dùng JDK dynamic proxy, lời gọi `target.inner()` trực tiếp không đi qua proxy handler; lời gọi `target.outer()` rồi `this.inner()` trên target thường không tự vòng lại proxy. Nhưng với execution bytecode weaving tại `inner`, lời gọi nội bộ **vẫn có thể** nhận advice.
+If the system uses JDK dynamic proxies, direct `target.inner()` calls do not go through the proxy handler; calling `proxy.outer()` followed by `this.inner()` on the target normally does not route back through the proxy. However, with `execution` bytecode weaving on `inner`, internal calls **can still** receive advice.
 
-Do đó, không dùng log `weaveinfo` của bytecode weaving để kết luận một proxy đang chặn method, và cũng không dùng test self-invocation của proxy để kết luận bytecode weaving thất bại. Phải ghi rõ cơ chế và nơi điểm cắt thực sự được gắn.
+Consequently, do not use bytecode-weaving `weaveinfo` logs to conclude a proxy is intercepting a method, and do not use a proxy self-invocation test to conclude bytecode weaving failed. Record the exact mechanism and where the pointcut is actually attached.
 
-## 10. Đọc một log chẩn đoán theo từng câu hỏi
+## 10. Reading a Diagnostic Log Question by Question
 
-Giả sử công cụ cho các nhóm thông báo sau (đây là **mô phỏng cấu trúc**, không phải bản chép log thực):
+Suppose the tool emits the following message groups (this is a **structural simulation**, not a copy of live log output):
 
 ~~~text
 INFO: aspect registered: AuditAspect
@@ -375,51 +375,51 @@ WEAVEINFO: method-execution(void Work.process(java.lang.String)) received advice
 WARNING: adviceDidNotMatch for execution(void Work.ping(int))
 ~~~
 
-Diễn giải chính xác:
+Accurate interpretation:
 
-1. Aspect được đăng ký, nên không cần bắt đầu bằng câu hỏi “có nhận aspect không?”.
-2. Work đã được đưa qua weaver. Dòng này vẫn chưa chứng minh mọi method của Work nhận advice.
-3. `process(String)` có một join point được dệt. Cần so sánh với danh mục điểm **phải** được dệt, không chỉ chấp nhận một match bất kỳ.
-4. `ping(int)` là một điểm không phù hợp trong chương trình mẫu; cần kiểm tra chữ ký phương thức thật là `ping()`.
-5. Cuối cùng chạy chương trình và xác nhận side effect advice, vì runtime có thể chạy bản artifact khác hoặc không đi qua điểm đã dệt.
+1. The aspect is registered, so no need to start by asking "was the aspect picked up?".
+2. `Work` was presented to the weaver. That line still does not prove every method of `Work` received advice.
+3. `process(String)` has a woven join point. Compare against the catalog of points that **must** be woven rather than accepting any random match.
+4. `ping(int)` is an unmatched point in the sample program; check the actual method signature, which is `ping()`.
+5. Finally, run the program and verify advice side effects, because runtime might run another artifact or never hit the woven point.
 
-Một dòng thông báo có thể chứa thêm **tên advice**, **aspect sở hữu advice**, **nguồn/vị trí dòng code** và **join point kind**. Khi điều tra, hãy lưu ít nhất những trường ấy để so sánh build.
+A message line may also contain the **advice name**, **owning aspect**, **source/line location**, and **join point kind**. When investigating, capture at least those fields to compare across builds.
 
-## 11. Quy trình đọc log để khoanh vùng advice không khớp
+## 11. Log-Reading Workflow to Isolate Unmatched Advice
 
-Mục đích của bài này là biến **weave diagnostics** thành kết luận có kiểm chứng, thay vì lặp lại toàn bộ checklist cấu hình AOP. Lưu compiler/weaver version, tập class được xử lý, full pointcut và log gốc cùng phiên bản artifact.
+This lesson's purpose is turning **weave diagnostics** into verifiable conclusions rather than repeating the full AOP setup checklist. Record the compiler/weaver version, processed class set, full pointcut, original logs, and artifact version.
 
-1. **Aspect có xuất hiện trong log registration không?** Nếu không, chưa thể kết luận pointcut sai; xác minh aspect path/cấu hình trước.
-2. **Có chứng cứ weaver xem xét đúng class hoặc call site không?** Với `execution` kiểm tra class chứa thân method; với `call` kiểm tra class chứa lệnh gọi. Thiếu input/weaving scope khác với không khớp chữ ký.
-3. **Có `weaveinfo` cho đúng kind và chữ ký không?** So đủ declaring type, return type, tham số/overload, vị trí và advice ID; “weaving class” không bảo đảm method cần tìm nhận advice.
-4. **Có `adviceDidNotMatch` hoặc lint type lookup không?** Xem phạm vi compiler đang xử lý và điều kiện động; cảnh báo không match trong một library build không tự chứng minh advice sẽ không match khi weave ứng dụng tiêu thụ.
-5. **Tách từng điều kiện pointcut để kiểm tra giả thuyết.** Chọn join point kind và signature cụ thể trước, sau đó thêm `within`, `args`, `target`, `cflow` hoặc exclusions; so diff tập join point dự kiến với actual, không sửa bằng wildcard quá rộng.
-6. **Kiểm tra runtime đối chứng.** Run artifact vừa weave, khẳng định một positive case được advice đúng số lần và một negative case không nhận advice; một dynamic predicate false có thể làm advice không chạy dù class đã được instrument.
-7. **Chốt nguyên nhân hẹp nhất.** Ghi rõ “aspect chưa đăng ký”, “target ngoài scope”, “signature/kind sai”, “runtime condition false” hay “artifact chưa được chạy”; sửa đúng tầng rồi giữ log + regression test để so ở build sau.
+1. **Does the aspect appear in registration logs?** If not, you cannot yet conclude the pointcut is wrong; verify aspect path/config first.
+2. **Is there evidence the weaver examined the right class or call site?** For `execution`, check the class containing the method body; for `call`, check the class containing the call instruction. Missing input/weaving scope differs from signature mismatch.
+3. **Is there a `weaveinfo` for the expected kind and signature?** Check declaring type, return type, parameters/overloads, location, and advice ID; "weaving class" does not guarantee the target method received advice.
+4. **Is there an `adviceDidNotMatch` or type-lookup lint?** Check the scope processed by the compiler and dynamic conditions; an unmatched warning in a library build does not itself prove advice will fail to match when weaving the consuming application.
+5. **Split each pointcut condition to test hypotheses.** Start with concrete join point kind and signature, then add `within`, `args`, `target`, `cflow`, or exclusions; diff expected vs. actual join points without fixing via overly broad wildcards.
+6. **Run a controlled runtime check.** Execute the freshly woven artifact, verifying a positive case triggers advice the expected number of times and a negative case does not; a false dynamic predicate can stop advice from running even when the class is instrumented.
+7. **Pinpoint the narrowest root cause.** Explicitly label it as "aspect unregistered," "target out of scope," "wrong signature/kind," "dynamic condition false," or "wrong artifact executed"; fix the right layer and keep logs + regression tests to compare in future builds.
 
-**Mẫu báo cáo cần lưu:** `kind / expected signature / actual signature / aspect registration / class processing / weaveinfo or lint / runtime result / root cause`. Một warning đơn lẻ không đủ để chứng minh coverage; một weaveinfo đơn lẻ cũng không đảm bảo caller đã đi vào join point.
+**Report template to retain:** `kind / expected signature / actual signature / aspect registration / class processing / weaveinfo or lint / runtime result / root cause`. A single warning is insufficient to prove coverage; a single `weaveinfo` also does not guarantee callers hit the join point.
 
-## 12. Đọc thông báo khi có điều kiện động
+## 12. Reading Messages When Dynamic Conditions Exist
 
-Không phải mọi điều kiện đều quyết định được tại build time. Pointcut chứa `this`, `target`, `args`, `cflow` hoặc `if` có thể cần kiểm tra dữ liệu runtime.
+Not every condition can be resolved at build time. Pointcuts containing `this`, `target`, `args`, `cflow`, or `if` may require inspecting runtime data.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 execution(* Work.process(..)) && target(Work) && runtimeCondition
 ~~~
 
-Đây là **biểu thức mô tả**, `runtimeCondition` không phải pointcut designator độc lập có thể sao chép vào AspectJ. Ý nghĩa là: body Work.process được instrument tại nơi có thể match, nhưng điều kiện động có thể không đúng ở một lượt gọi cụ thể.
+This is a **descriptive expression**; `runtimeCondition` is not a standalone pointcut designator you can copy into AspectJ. It means: `Work.process`'s body is instrumented where it might match, yet the dynamic condition may evaluate to false on a given invocation.
 
-Một dòng weaveinfo có thể được phát ra vì weaver cài logic kiểm tra tại join point; **không đồng nghĩa mọi lượt chạy đều đi vào thân advice**. Khi test, phải chạy cả trường hợp điều kiện true và false, ghi event trước/sau tại runtime, và đảm bảo khi false không có side effect từ advice.
+A `weaveinfo` line may be emitted because the weaver installs check logic at the join point; **it does not mean every run enters the advice body**. When testing, exercise both true and false cases, record before/after runtime events, and ensure no advice side effects occur when false.
 
-Trường hợp `cflow` đặc biệt dễ nhầm: compile-time weaving có thể chuẩn bị logic kiểm tra control flow, nhưng chỉ những lần thực thi nằm trong flow phù hợp mới nhận hành vi. Một test gọi target trực tiếp ngoài flow có thể không ghi event dù cùng method body đã được weave.
+`cflow` is especially easy to misinterpret: compile-time weaving may set up control-flow check logic, yet only executions inside the matching flow trigger behavior. A test calling the target directly outside that flow will emit no event even though the same method body is woven.
 
-## 13. Một warning có thể hợp lệ, nhưng lỗ hổng coverage vẫn không được chấp nhận
+## 13. A Warning May Be Valid, Yet Coverage Gaps Remain Unacceptable
 
-Đối với **library aspect** dùng lại, một advice chưa match trong module library có thể là điều bình thường. Khi thư viện được áp cho ứng dụng thật, join point mới có thể xuất hiện. Cần một bài test tích hợp ở ứng dụng sử dụng thư viện để xác nhận số lượng và vị trí match.
+For reusable **library aspects**, an unmatched advice inside the library module can be normal. When the library is applied to a real application, new join points appear. An integration test in the consuming application is needed to confirm match counts and locations.
 
-Đối với **aspect bảo mật/audit bắt buộc**, “advice đã match ít nhất một điểm” lại không đủ. Giả sử các operation cần bảo vệ là:
+For **mandatory security/audit aspects**, "advice matched at least one point" is insufficient. Suppose protected operations are:
 
 ~~~text
 Required = {order.place, order.cancel, order.refund}
@@ -427,33 +427,33 @@ Matched  = {order.place, order.cancel}
 Missing  = {order.refund}
 ~~~
 
-Khi đó sẽ không nhất thiết có cảnh báo `adviceDidNotMatch`: advice đã match hai điểm. Nhưng operation `order.refund` bị bỏ sót, vi phạm chính sách. Vì vậy:
+Here no `adviceDidNotMatch` warning necessarily appears: the advice matched two points. Yet `order.refund` was missed, violating policy. Therefore:
 
-- Định nghĩa một **operation catalog** hoặc danh sách điểm bắt buộc.
-- So sánh **Required** với **Matched**.
-- Kiểm tra các đường thực thi gọi trực tiếp, job nền, callbacks và self-invocation.
-- Áp dụng *default deny* hoặc bảo vệ bổ sung ở tầng tài nguyên khi chính sách yêu cầu.
-- Xem cảnh báo lint như tín hiệu chẩn đoán, không thay thế phép chứng minh coverage.
+- Define an **operation catalog** or mandatory point list.
+- Compare **Required** against **Matched**.
+- Inspect direct call paths, background jobs, callbacks, and self-invocation.
+- Apply *default deny* or complementary resource-layer protection when policy requires.
+- Treat lint warnings as diagnostic signals rather than replacements for coverage verification.
 
-Trong trường hợp chỉ dùng metrics tùy chọn, thiếu một điểm có thể làm mất quan sát chứ không thay đổi kết quả nghiệp vụ; vẫn cần tài liệu scope để dashboard không sai lệch âm thầm.
+Where only optional metrics are concerned, missing one point loses visibility without altering business outcomes; still document scope so dashboards do not silently skew.
 
-## 14. Dấu hiệu đáng ngờ khi sửa pointcut quá rộng
+## 14. Red Flags When Over-Widening Pointcuts
 
-Một số cách “sửa nhanh” có thể che giấu bug:
+Certain "quick fixes" can mask bugs:
 
-- Thay `execution(void Work.process(String))` bằng `execution(* *(..))` để thấy nhiều weaveinfo: có thể instrument cả code hạ tầng, dẫn tới recursion và overhead.
-- Thay `&&` bằng `||` tùy tiện: mở rộng tập join point ngoài dự kiến, thậm chí đếm cả call và execution.
-- Bỏ mọi điều kiện `within`: advice có thể áp lên library hoặc method nhạy cảm mà không được kiểm soát.
-- Tắt toàn bộ `-Xlint`: làm biến mất tín hiệu thiếu match mà không làm advice xuất hiện.
-- Bỏ qua `typeNotExposedToWeaver`: khi target thực sự nằm ngoài build scope, pointcut đúng tên cũng không chèn được execution advice.
-- Thêm ghi log trong advice và xem “thấy log” là đủ: advice có thể chạy hai lần, biến đổi exception hoặc bỏ qua original method.
-- Chỉ đọc stdout của một demo đã weave rồi suy ra toàn bộ ứng dụng: module khác/classloader khác có thể không được xử lý.
+- Replacing `execution(void Work.process(String))` with `execution(* *(..))` to get more weaveinfo: can instrument infrastructure code, causing recursion and overhead.
+- Arbitrarily changing `&&` to `||`: expands the join point set unexpectedly, even double-counting both call and execution.
+- Removing all `within` conditions: advice can hit libraries or sensitive methods uncontrollably.
+- Disabling all `-Xlint`: hides missing-match signals without making advice appear.
+- Ignoring `typeNotExposedToWeaver`: when targets lie outside build scope, even a well-named pointcut cannot insert execution advice.
+- Adding logs inside advice and treating "saw log" as enough: advice might run twice, alter exceptions, or skip the original method.
+- Reading stdout of a single woven demo and generalizing to the whole app: other modules/classloaders may remain unhandled.
 
-Quy tắc sửa an toàn là: **dùng một điểm khớp hẹp, có thể chứng minh, rồi mở rộng có kiểm soát**. Ghi lại số join point trước/sau và test các vị trí không được chọn.
+The safe rule for fixing is: **use a narrow, provable match point, then expand under control**. Record join point counts before/after and test excluded locations.
 
-## 15. CI và tài liệu chẩn đoán có thể tái hiện
+## 15. Reproducible CI and Diagnostic Documentation
 
-Một báo cáo điều tra nên có ít nhất:
+An investigation report should include at least:
 
 ~~~text
 Aspect identifier: ...
@@ -474,62 +474,62 @@ Required but not matched: ...
 Fix and verification: ...
 ~~~
 
-Đây là **mẫu báo cáo**, không phải kết quả đo của một ứng dụng cụ thể.
+This is a **report template**, not measured output from a specific app.
 
-Ở CI, lưu compiler output và kiểm tra:
+In CI, retain compiler output and check:
 
-1. Có advice bắt buộc nào không được dệt?
-2. Tập join point match có tăng/giảm bất thường sau refactor không?
-3. Cảnh báo `adviceDidNotMatch` hoặc kiểu không được expose có ngoại lệ được duyệt không?
-4. Tất cả operations quan trọng có test runtime qua entrypoint thật không?
-5. Có kiểm thử negative/exclusion và bản build plain/woven đối chứng khi cần không?
-6. Khi đổi toolchain hoặc classloader, danh mục join point đã được cập nhật/đối chiếu chưa?
+1. Did any mandatory advice fail to weave?
+2. Did the matched join point set grow/shrink unexpectedly after refactoring?
+3. Are `adviceDidNotMatch` or unexposed-type warnings backed by approved exceptions?
+4. Do all critical operations have runtime tests via real entrypoints?
+5. Are there negative/exclusion tests and plain/woven control builds where needed?
+6. When changing toolchains or classloaders, was the join point catalog updated/re-verified?
 
-Log weaving có thể lớn. Giữ đủ chi tiết cho điều tra nhưng tránh đẩy dữ liệu nhạy cảm từ advice vào log. Không đưa request body, access token, password hay ID định danh không cần thiết vào tên metric hay thông báo debug.
+Weaving logs can be large. Keep enough detail for investigation while avoiding leaking sensitive data from advice into logs. Do not place request bodies, access tokens, passwords, or unnecessary identifying IDs into metric names or debug messages.
 
-## 16. Những lỗi suy luận thường gặp
+## 16. Common Reasoning Errors
 
-**“Có dòng weaving class thì advice chắc chắn đã dệt.”** Sai. Một class được weaver xử lý có thể không có join point match; cần xem `weaveinfo` cụ thể.
+**"Seeing a `weaving class` line means advice was definitely woven."** False. A class processed by the weaver may have zero matching join points; inspect specific `weaveinfo` lines.
 
-**“Có một dòng weaveinfo thì mọi phương thức trong class đều có advice.”** Sai. Weaveinfo nói về join point cụ thể, phải so với danh mục điểm cần bảo vệ.
+**"One `weaveinfo` line means every method in the class has advice."** False. `weaveinfo` refers to a specific join point and must be checked against the protected operations list.
 
-**“Có warning adviceDidNotMatch nghĩa là chương trình chắc chắn bị lỗi.”** Không nhất thiết với aspect library hoặc thế giới code chưa hoàn chỉnh. Nhưng nếu đó là advice bắt buộc trong build application đầy đủ, cần điều tra.
+**"An `adviceDidNotMatch` warning means the program is definitely broken."** Not necessarily for aspect libraries or incomplete code worlds. For mandatory advice in a full application build, however, investigate immediately.
 
-**“Không có warning thì không thể bỏ sót join point.”** Sai. Advice có thể match một điểm nhưng bỏ sót nhiều operation khác.
+**"No warning means no join point was missed."** False. Advice can match one point while missing many other operations.
 
-**“Call và execution là cùng một vị trí.”** Sai. Call gắn với call site; execution gắn với method body. Phạm vi weaving có thể bao phủ một bên nhưng không bao phủ bên còn lại.
+**"`call` and `execution` are the same location."** False. `call` attaches to the call site; `execution` attaches to the method body. Weaving scope may cover one without covering the other.
 
-**“Runtime không thấy log nên compiler không weave.”** Chưa chắc. Có thể code không tới đó, điều kiện động false, chạy nhầm artifact, log collector chưa flush hoặc advice ngoài short-circuit.
+**"No log at runtime means the compiler did not weave."** Not necessarily. Execution might not reach that code, dynamic conditions may be false, the wrong artifact might be running, the log collector might not have flushed, or outer advice short-circuited.
 
-**“Self-invocation luôn bỏ qua advice.”** Sai trong trường hợp body method đã được bytecode-weave cho execution advice. Kết luận bypass của một loại proxy không áp dụng cho mọi AOP.
+**"Self-invocation always skips advice."** False when the method body is bytecode-woven for execution advice. Bypass behavior of one proxy type does not apply to all AOP.
 
-**“Xóa một điều kiện pointcut khiến warning biến mất nghĩa là fix an toàn.”** Chưa chắc. Nó có thể tạo false positives, tăng overhead hoặc biến đổi hành vi của nhiều method không mong đợi.
+**"Deleting a pointcut condition so the warning disappears is a safe fix."** Not necessarily. It can introduce false positives, overhead, or alter unintended methods.
 
-## 17. Checklist thực hành
+## 17. Practical Checklist
 
-- [ ] Đã xác định cơ chế AOP: proxy, compile-time, post-compile hay load-time weaving.
-- [ ] Đã biết loại join point: `call`, `execution` hay loại khác.
-- [ ] Aspect thực sự được compiler/weaver nhận và không bị cấu hình loại trừ.
-- [ ] Bytecode chứa join point thực sự nằm trong phạm vi weaving.
-- [ ] Đã bật và đọc `-showWeaveInfo` cho build cần kiểm tra.
-- [ ] Đã xem xét `-Xlint` và nguyên nhân của `adviceDidNotMatch` khi có.
-- [ ] Đã kiểm tra `invalidAbsoluteTypeName`, `typeNotExposedToWeaver` và loại warning liên quan.
-- [ ] Pointcut được tách thành loại điểm, chữ ký, lexical scope, dynamic context và exclusions.
-- [ ] Có phân biệt điều kiện tĩnh với điều kiện chỉ đánh giá tại runtime.
-- [ ] Có test advice chạy đúng số lần và original method đúng số lần.
-- [ ] Có positive test, negative test và regression khi đổi tên/package/chữ ký.
-- [ ] Có kiểm tra đường proxy/direct/self-invocation/job/callback khi áp dụng.
-- [ ] Có bản woven/plain đối chứng hoặc bằng chứng artifact tương đương.
-- [ ] Đã so sánh tập **bắt buộc** với tập **thực tế match**, không chỉ tìm một weaveinfo bất kỳ.
-- [ ] Không tắt cảnh báo hoặc mở rộng wildcard chỉ để làm build xanh.
-- [ ] Báo cáo cuối ghi rõ nguồn log, version toolchain, classpath và cách tái hiện.
+- [ ] Identified the AOP mechanism: proxy, compile-time, post-compile, or load-time weaving.
+- [ ] Identified the join point kind: `call`, `execution`, or another kind.
+- [ ] Aspect is actually picked up by the compiler/weaver and not excluded by config.
+- [ ] Bytecode containing the join point is actually inside weaving scope.
+- [ ] Enabled and read `-showWeaveInfo` for the build under inspection.
+- [ ] Reviewed `-Xlint` and the cause of `adviceDidNotMatch` when present.
+- [ ] Checked `invalidAbsoluteTypeName`, `typeNotExposedToWeaver`, and related warnings.
+- [ ] Decomposed the pointcut into kind, signature, lexical scope, dynamic context, and exclusions.
+- [ ] Distinguished static conditions from conditions evaluated only at runtime.
+- [ ] Tested that advice runs the right number of times and the original method runs the right number of times.
+- [ ] Added positive tests, negative tests, and regressions for renames/package/signature changes.
+- [ ] Checked proxy/direct/self-invocation/job/callback paths where applicable.
+- [ ] Maintained woven/plain control builds or equivalent artifact evidence.
+- [ ] Compared the **required** set against the **actually matched** set rather than looking for any single `weaveinfo`.
+- [ ] Did not silence warnings or widen wildcards just to make the build pass.
+- [ ] Final report records log source, toolchain versions, classpath, and reproduction steps.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [AspectJ Problem Diagnosis Guide](https://eclipse.dev/aspectj/doc/latest/pdguide/pdguide.html) — thông báo compiler/weaver, `-showWeaveInfo`, lint và kỹ thuật phân rã pointcut.
-- [AspectJ ajc Compiler/Weaver Guide](https://eclipse.dev/aspectj/doc/latest/devguide/ajc.html) — các tùy chọn `-showWeaveInfo`, `-Xlint`, `-Xlintfile`, build và classpath.
-- [AspectJ Programming Guide](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html) — mô hình join point, ý nghĩa pointcut và advice, giới hạn weaving.
+- [AspectJ Problem Diagnosis Guide](https://eclipse.dev/aspectj/doc/latest/pdguide/pdguide.html) — compiler/weaver messages, `-showWeaveInfo`, lint, and pointcut decomposition techniques.
+- [AspectJ ajc Compiler/Weaver Guide](https://eclipse.dev/aspectj/doc/latest/devguide/ajc.html) — `-showWeaveInfo`, `-Xlint`, `-Xlintfile`, build, and classpath options.
+- [AspectJ Programming Guide](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html) — join point model, pointcut and advice semantics, weaving limits.
 
-## 19. Kết luận
+## 19. Conclusion
 
-**Đọc đúng thông báo weaving là đọc đúng mức bằng chứng.** Aspect đăng ký, class được đưa qua weaver, join point được dệt và advice chạy thật là bốn trạng thái cần kiểm tra riêng. `-showWeaveInfo` giúp xác nhận những điểm đã được dệt; `-Xlint` giúp phát hiện các trường hợp không match, sai kiểu hoặc không đủ phạm vi weaving; test runtime chứng minh chương trình thật đã đi qua advice và giữ đúng hợp đồng. Với AOP có tác động tới bảo mật hoặc tính toàn vẹn dữ liệu, cần thêm **so sánh tập operation bắt buộc với tập join point thực tế** để phát hiện cả những điểm bị bỏ sót mà không tạo một warning rõ ràng.
+**Reading weaving messages accurately means reading the right level of evidence.** Registered aspect, class passed to weaver, woven join point, and live advice execution are four separate states to verify independently. `-showWeaveInfo` confirms which points were woven; `-Xlint` reveals mismatches, type errors, or insufficient weaving scope; runtime tests prove the real program passes through advice and preserves its contract. For AOP affecting security or data integrity, also **compare the required operation set against the actual join point set** to catch missed points that emit no explicit warning.

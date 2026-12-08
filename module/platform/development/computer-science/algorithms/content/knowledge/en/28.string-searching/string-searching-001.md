@@ -1,76 +1,76 @@
-# Chuỗi, mẫu, bảng chữ cái và đơn vị so khớp
+# Strings, Patterns, Alphabets, and Matching Units
 
-## 1. Bài toán tìm kiếm chuỗi bắt đầu từ đặc tả
+## 1. String Matching Begins with the Specification
 
-**Tìm kiếm chuỗi (string matching)** thường được mô tả ngắn gọn là: tìm tất cả nơi mà **mẫu P** xuất hiện trong **văn bản T**. Tuy nhiên, để một lời giải thật sự đúng, cần thống nhất:
+**String matching** is often briefly described as: finding all occurrences of a **pattern P** in a **text T**. However, for a solution to be truly correct, we must agree on:
 
-- **T là dãy phần tử gì?** Dữ liệu byte, Java char, Unicode code point, grapheme cluster hay token?
-- **P là dãy phần tử gì?** Có dùng cùng biểu diễn và phép bằng nhau với T không?
-- **Bảng chữ cái Σ** là tập những phần tử được phép.
-- **Độ dài và chỉ số** đang tính theo đơn vị nào?
-- **Một kết quả** có được nằm trong nửa ký tự UTF-16 hay bên trong một grapheme không?
-- Có trả các lần khớp **chồng lấn** không?
-- Mẫu rỗng khớp tại những vị trí nào?
-- So khớp có **phân biệt hoa–thường**, có **chuẩn hóa Unicode**, hay coi ký tự giống nhau về mặt hình thức là bằng nhau không?
+- **What sequence of elements is T?** Byte data, Java chars, Unicode code points, grapheme clusters, or tokens?
+- **What sequence of elements is P?** Does it use the same representation and equality relation as T?
+- **The alphabet Σ** is the set of allowed elements.
+- **In what unit are lengths and indices** measured?
+- **Can a match** start or end in the middle of a UTF-16 character or inside a grapheme?
+- Should **overlapping** matches be returned?
+- At which positions does an empty pattern match?
+- Is matching **case-sensitive**, **Unicode-normalized**, or does it treat visually similar characters as equal?
 
-Đây không phải chỉ là vấn đề tên biến. Một kết quả đúng theo **UTF-16 offset** có thể là kết quả sai theo **code-point offset**. Khi text có emoji, việc đưa nhầm một chỉ số code point vào String.substring có thể cắt giữa một cặp surrogate. Khi chuẩn hóa Unicode, offset trên text sau chuẩn hóa không nhất thiết trỏ đúng cùng vị trí của text gốc.
+This is not merely a variable-naming issue. A result that is correct under **UTF-16 offsets** can be wrong under **code-point offsets**. When text contains emoji, passing a code-point index into String.substring by mistake can split a surrogate pair in half. Under Unicode normalization, offsets on the normalized text do not necessarily point to the same positions in the original text.
 
-Bài học này xây dựng định nghĩa chính xác cho chuỗi, mẫu và đơn vị so khớp; phân biệt byte/UTF-16/code point/grapheme/token; sau đó triển khai thuật toán naive và KMP độc lập bằng Java 17, với toàn bộ ví dụ kết quả có chỉ số nhất quán.
+This lesson builds precise definitions for strings, patterns, and matching units; distinguishes bytes / UTF-16 / code points / graphemes / tokens; and then implements naive and KMP algorithms independently in Java 17, with all example outputs having consistent indices.
 
-## 2. Chuỗi là một dãy ký hiệu trên bảng chữ cái
+## 2. A String Is a Sequence of Symbols over an Alphabet
 
-Trong mô hình hình thức, **bảng chữ cái (alphabet)** là tập các ký hiệu được phép, ký hiệu Σ. Một chuỗi là **dãy hữu hạn** ký hiệu thuộc Σ; tập tất cả các chuỗi hữu hạn ký hiệu là \(\Sigma^\ast\).
+In the formal model, an **alphabet** is the set of allowed symbols, denoted Σ. A string is a **finite sequence** of symbols from Σ; the set of all finite strings of symbols is \(\Sigma^\ast\).
 
-Đặt văn bản:
+Let the text be:
 
 \[
 T=(t_0,t_1,\ldots,t_{n-1})
 \]
 
-và mẫu:
+and the pattern be:
 
 \[
 P=(p_0,p_1,\ldots,p_{m-1}).
 \]
 
-Một lần xuất hiện chính xác của P ở vị trí i có nghĩa:
+An exact occurrence of P at position i means:
 
 \[
 0\le i\le n-m,
 \qquad t_{i+j}=p_j \quad \forall\,0\le j<m.
 \]
 
-Ở đây **n, m, i, j đều tính bằng cùng một loại ký hiệu**. Nếu các phần tử là byte thì m là số byte của mẫu; nếu phần tử là Unicode code point thì m là số code point; nếu phần tử là token thì m là số token.
+Here **n, m, i, j are all measured in the same type of symbol**. If the elements are bytes, m is the number of bytes in the pattern; if the elements are Unicode code points, m is the number of code points; if the elements are tokens, m is the number of tokens.
 
-**Σ không bắt buộc là A–Z hoặc chữ tự nhiên.** Những ví dụ hợp lệ:
+**Σ does not have to be A–Z or natural-language letters.** Valid examples include:
 
-| Lựa chọn Σ | Một ký hiệu được hiểu là | Ứng dụng |
+| Choice of Σ | A symbol represents | Application |
 |---|---|---|
-| {0,1} | Một bit | Tìm mẫu bit |
-| 0..255 | Một byte | Tìm kiếm trong file nhị phân |
-| Các UTF-16 code unit | Một char 16 bit của Java | API dựa trên String/charAt |
-| Unicode scalar value | Một code point hợp lệ ngoài vùng surrogate | Tìm kiếm trên mã Unicode |
-| Grapheme cluster | Một cụm ký tự hiển thị | So khớp theo ký tự người dùng cảm nhận |
-| Token từ tokenizer | Một từ/ID từ vựng | Tìm chuỗi token trong NLP |
+| {0,1} | A bit | Bit-pattern searching |
+| 0..255 | A byte | Searching in binary files |
+| UTF-16 code units | A 16-bit Java char | APIs based on String/charAt |
+| Unicode scalar values | A valid code point outside the surrogate range | Searching over Unicode codes |
+| Grapheme clusters | A displayable character cluster | Matching by user-perceived characters |
+| Tokens from a tokenizer | A word / vocabulary ID | Token-sequence search in NLP |
 
-Một số thuật toán (ví dụ bảng chuyển trạng thái hoặc bảng ký tự cuối) dùng bộ nhớ phụ thuộc kích thước Σ. Nếu Σ lớn, cần cân nhắc HashMap hoặc nén ID ký hiệu. **KMP không phải cấp phát bảng theo \(|\Sigma|\)**: nó chỉ dùng phép so sánh bằng nhau và một mảng dài m.
+Some algorithms (such as state-transition tables or last-character tables) use memory proportional to the size of Σ. If Σ is large, consider a HashMap or symbol-ID compression. **KMP does not allocate a table indexed by \(|\Sigma|\)**: it only uses equality comparison and an array of length m.
 
-### Chuỗi, mẫu và phép bằng nhau
+### Strings, Patterns, and Equality
 
-“Bằng nhau” có thể là:
-- **Exact**: cùng mã ký hiệu từng vị trí.
-- **Case-insensitive**: có một chính sách hoa/thường cụ thể.
-- **Canonical equivalence**: chuẩn hóa Unicode NFC/NFD trước khi so.
-- **Grapheme equality**: so các cụm hiển thị sau khi phân đoạn theo cùng một quy tắc.
-- **Token equality**: so ID token theo tokenizer.
+“Equality” can mean:
+- **Exact**: identical symbol codes at every position.
+- **Case-insensitive**: under a specific case-folding policy.
+- **Canonical equivalence**: Unicode NFC/NFD normalization before comparison.
+- **Grapheme equality**: comparing display clusters after segmentation under the same rules.
+- **Token equality**: comparing token IDs produced by a tokenizer.
 
-Thuật toán naive/KMP trong bài dùng **exact equality** sau khi chuyển hai String sang **cùng loại đơn vị**. Không tự chuẩn hóa hoặc đổi hoa/thường bên trong bộ tìm kiếm, vì các phép biến đổi ấy có thể làm thay đổi chiều dài và tọa độ.
+The naive/KMP algorithms in this lesson use **exact equality** after converting both Strings to the **same unit type**. We do not automatically normalize or change case inside the matcher, because those transformations can alter lengths and coordinates.
 
-## 3. Quy ước vị trí, chồng lấn và mẫu rỗng
+## 3. Position Conventions, Overlaps, and Empty Patterns
 
-### 3.1. Vị trí bắt đầu là số nguyên 0-based
+### 3.1. Start Positions Are 0-Based Integers
 
-Kết quả là **danh sách mọi chỉ số bắt đầu** của mẫu, sắp tăng dần. Ví dụ:
+The result is the **list of all starting indices** of the pattern, sorted in ascending order. For example:
 
 ~~~text
 Text:       b a n a n a
@@ -80,53 +80,53 @@ Pattern:          a n a
 Starts:     [1, 3]
 ~~~
 
-Trong "banana", mẫu "ana" có hai lần xuất hiện ở **1 và 3**, dùng chung ký tự ở vị trí 3. Đó là các **match chồng lấn (overlapping matches)**, hoàn toàn hợp lệ với bài toán tìm tất cả vị trí.
+In "banana", the pattern "ana" has two occurrences at **1 and 3**, sharing the character at position 3. These are **overlapping matches**, which are completely valid for the find-all-positions problem.
 
-Với T="aaaa" và P="aa", đáp án **[0,1,2]**, không phải [0,2]. Nếu ứng dụng chỉ muốn các match không chồng lấn, phải công bố chính sách chọn; đó là một bài toán đầu ra khác.
+For T="aaaa" and P="aa", the answer is **[0,1,2]**, not [0,2]. If an application only wants non-overlapping matches, it must declare a selection policy; that is a different output problem.
 
-### 3.2. Pattern dài hơn text
+### 3.2. Pattern Longer Than Text
 
-Nếu m>n, không có chỉ số bắt đầu nào hợp lệ, trả **[]**. T="ab", P="abc" là ví dụ.
+If m>n, no starting index is valid, so return **[]**. T="ab", P="abc" is an example.
 
-### 3.3. Pattern rỗng
+### 3.3. Empty Pattern
 
-Bài này chọn quy ước **mẫu rỗng xuất hiện ở tất cả ranh giới ký hiệu**. Nếu T có n đơn vị, trả:
+This lesson adopts the convention that **an empty pattern occurs at every symbol boundary**. If T has n units, return:
 
 \[
 [0,1,\ldots,n],
 \]
 
-gồm **n+1** vị trí. Vì thế:
+containing **n+1** positions. Therefore:
 - T="abc", P="" → [0,1,2,3].
 - T="", P="" → [0].
 - T="", P="a" → [].
 
-Một API có thể chọn cấm pattern rỗng hoặc chỉ trả vị trí đầu tiên, nhưng đó phải là quyết định có tài liệu. Không được để các hàm khác nhau trong cùng hệ thống có ngữ nghĩa mẫu rỗng mâu thuẫn mà không ghi rõ.
+An API may choose to disallow empty patterns or return only the first position, but that must be a documented decision. Never let different functions in the same system have conflicting empty-pattern semantics without explicitly stating so.
 
-Điều đặc biệt quan trọng: cùng text Unicode có thể có **n UTF-16 khác n code point**; danh sách ranh giới khi pattern rỗng cũng khác nhau.
+Crucially: the same Unicode text may have **n in UTF-16 different from n in code points**; the list of boundaries for an empty pattern differs accordingly.
 
-### 3.4. So khớp phân biệt hoa/thường
+### 3.4. Case-Sensitive Matching
 
-Với T="Javajava", P="java", exact matching trả [4]; chữ hoa J ở đầu không bằng chữ thường j. Không được tự dùng toLowerCase nếu đề chỉ yêu cầu exact matching.
+For T="Javajava", P="java", exact matching returns [4]; the uppercase J at the start does not equal lowercase j. Do not call toLowerCase automatically when the problem specifies exact matching.
 
-## 4. Một String có mấy “ký tự”?
+## 4. How Many “Characters” Does a String Have?
 
-Trong văn bản Unicode cần phân biệt **byte UTF-8**, **UTF-16 code unit**, **Unicode code point** và **extended grapheme cluster**.
+In Unicode text, we must distinguish **UTF-8 bytes**, **UTF-16 code units**, **Unicode code points**, and **extended grapheme clusters**.
 
-### 4.1. UTF-8 byte
+### 4.1. UTF-8 Bytes
 
-UTF-8 mã hóa Unicode thành một dãy byte có độ dài biến thiên:
-- ASCII thông thường: một byte.
-- Nhiều ký tự có dấu: nhiều byte.
-- Emoji ngoài BMP như 😀: bốn byte.
+UTF-8 encodes Unicode into a variable-length sequence of bytes:
+- Standard ASCII: one byte.
+- Many accented characters: multiple bytes.
+- Non-BMP emoji such as 😀: four bytes.
 
-Byte thích hợp khi ta muốn vị trí trong **file hoặc luồng byte**. Byte offset không phải chỉ số của một Java String. Một pattern byte tùy ý có thể trùng vào một phần bên trong dãy byte mã hóa ký tự; nếu cần highlight văn bản Unicode, phải bảo đảm kết quả nằm ở ranh giới mã hóa hợp lệ.
+Bytes are appropriate when we want positions in a **file or byte stream**. A byte offset is not an index into a Java String. An arbitrary byte pattern might match a slice inside a character's byte encoding; if you need to highlight Unicode text, you must ensure results align with valid encoding boundaries.
 
-### 4.2. Java UTF-16 code unit
+### 4.2. Java UTF-16 Code Units
 
-Java String.length() đếm số **đơn vị UTF-16**, không phải số code point hay số grapheme. Java char đại diện một đơn vị 16 bit. Các code point ngoài BMP thường cần **hai code unit**, gồm high surrogate và low surrogate.
+Java String.length() counts **UTF-16 code units**, not code points or graphemes. A Java char represents a 16-bit code unit. Code points outside the BMP usually require **two code units**, consisting of a high surrogate and a low surrogate.
 
-Ví dụ T="A😀B😀":
+Example T="A😀B😀":
 
 ~~~text
 UTF-16 index:       0     1           2       3     4           5
@@ -134,84 +134,84 @@ Code unit:          A   high(😀)    low(😀)    B    high(😀)    low(😀)
 Code-point index:   0     1                    2     3
 ~~~
 
-Kết quả:
+Result:
 - String.length() = **6**.
-- Text có **4 code point**.
-- Mẫu 😀 bắt đầu tại **[1,4] theo UTF-16**.
+- The text has **4 code points**.
+- Pattern 😀 starts at **[1,4] in UTF-16**.
 
-String.indexOf và String.substring trong Java dùng **tọa độ UTF-16**; vị trí Matcher.start() của Java regex cũng là offset trong Java String. Không được dùng code-point index như thể nó là UTF-16 offset.
+String.indexOf and String.substring in Java use **UTF-16 coordinates**; Java regex Matcher.start() is also an offset in a Java String. Never treat a code-point index as if it were a UTF-16 offset.
 
-### 4.3. Unicode code point
+### 4.3. Unicode Code Points
 
-Một **Unicode code point** là một vị trí số trong không gian mã Unicode. Unicode scalar value **loại vùng surrogate U+D800..U+DFFF**.
+A **Unicode code point** is a numeric position in the Unicode codespace. A Unicode scalar value **excludes the surrogate range U+D800..U+DFFF**.
 
-Trong Java, String.codePoints().toArray() trả dãy int: cặp surrogate hợp lệ được gộp thành một code point. Với "A😀B😀", dãy có **4** phần tử; mẫu 😀 bắt đầu tại **[1,3] theo code point**.
+In Java, String.codePoints().toArray() returns an int sequence: valid surrogate pairs are combined into a single code point. For "A😀B😀", the array has **4** elements; pattern 😀 starts at **[1,3] in code points**.
 
-Lưu ý: Java String có thể chứa **surrogate đứng lẻ**. Khi đó codePoints() vẫn có thể trả giá trị surrogate ấy dưới dạng int riêng, mặc dù nó **không phải Unicode scalar value hợp lệ**. Nếu hệ thống yêu cầu văn bản Unicode hợp lệ, phải kiểm tra well-formed UTF-16 hoặc có chính sách thay thế/loại bỏ lỗi mã hóa.
+Note: a Java String can contain **unpaired surrogates**. In that case codePoints() can still return that surrogate value as a separate int, even though it is **not a valid Unicode scalar value**. If a system requires valid Unicode text, it must check for well-formed UTF-16 or apply a replacement/rejection policy for encoding errors.
 
-### 4.4. Grapheme cluster
+### 4.4. Grapheme Clusters
 
-Một **grapheme cluster** là cụm code point được xem như một đơn vị ký tự hiển thị theo quy tắc phân đoạn. Một cụm có thể gồm nhiều code point:
-- "é" có thể là U+00E9 (một code point) hoặc U+0065 + U+0301 (chữ e và dấu kết hợp).
-- Emoji kèm màu da gồm các code point khác nhau nhưng có thể là một cụm.
-- Emoji gia đình có thể dùng nhiều ký tự liên kết bằng **ZWJ**.
-- Một cờ có thể được tạo bằng hai **regional indicator**.
+A **grapheme cluster** is a sequence of code points treated as one displayable character unit according to segmentation rules. A cluster can consist of multiple code points:
+- "é" can be U+00E9 (one code point) or U+0065 + U+0301 (letter e plus combining mark).
+- Emoji with skin tone modifiers consist of distinct code points yet form one cluster.
+- Family emoji can use multiple characters joined by **ZWJ**.
+- A flag can be formed by two **regional indicators**.
 
-Vì vậy **code point không đồng nghĩa grapheme**, và grapheme không nhất thiết bằng số char.
+Therefore **code points are not synonymous with graphemes**, and graphemes do not necessarily equal the number of chars.
 
-Nếu bài yêu cầu tìm theo **extended grapheme cluster**, phải phân đoạn cả text và pattern theo cùng một quy tắc Unicode Standard Annex #29 (và phiên bản dữ liệu đã chọn), sau đó tìm trên dãy cụm. Java 17 có BreakIterator.getCharacterInstance nhưng không được mặc nhiên xem mọi bản JDK 17 đáp ứng mọi quy tắc grapheme hiện hành, đặc biệt các chuỗi emoji ZWJ. Với yêu cầu nghiêm ngặt/cross-platform, cần xác minh rule set hoặc dùng thư viện Unicode phù hợp như ICU4J.
+If a task requires matching by **extended grapheme clusters**, both text and pattern must be segmented using the same Unicode Standard Annex #29 rules (and chosen data version), and then searched over the cluster sequence. Java 17 provides BreakIterator.getCharacterInstance, but you should not assume every JDK 17 build satisfies all current grapheme rules, especially for ZWJ emoji sequences. For strict or cross-platform requirements, verify the rule set or use a suitable Unicode library such as ICU4J.
 
-### 4.5. Token
+### 4.5. Tokens
 
-Một bài tìm kiếm NLP có thể xem **token** là đơn vị: từ, ID từ vựng, dấu câu hoặc một mảnh từ. Cần tokenizer có quy tắc rõ ràng; việc tách chỉ bằng dấu cách không luôn phù hợp với mọi ngôn ngữ. Nếu đầu ra phải trỏ về văn bản gốc, mỗi token cần mang **span gốc** (byte hoặc UTF-16).
+An NLP search task may treat a **token** as the unit: a word, vocabulary ID, punctuation mark, or subword piece. A tokenizer with explicit rules is required; splitting only on spaces is not suitable for every language. If output must point back to the original text, each token needs to carry its **original span** (byte or UTF-16).
 
-## 5. Cùng một mẫu, ba hệ tọa độ
+## 5. One Pattern, Three Coordinate Systems
 
-Với T="A😀B😀" và P="😀":
+For T="A😀B😀" and P="😀":
 
-| Hệ tọa độ | Độ dài T | Độ dài P | Vị trí bắt đầu P |
+| Coordinate System | Length of T | Length of P | Start Positions of P |
 |---|---:|---:|---|
-| UTF-8 byte | 10 | 4 | [1,6] |
-| Java UTF-16 code unit | 6 | 2 | [1,4] |
-| Unicode code point | 4 | 1 | [1,3] |
-| Grapheme cluster trong ví dụ này | 4 | 1 | [1,3] |
+| UTF-8 bytes | 10 | 4 | [1,6] |
+| Java UTF-16 code units | 6 | 2 | [1,4] |
+| Unicode code points | 4 | 1 | [1,3] |
+| Grapheme clusters in this example | 4 | 1 | [1,3] |
 
-Hai emoji đơn ở đây mỗi cái là một grapheme; **đó không phải kết luận tổng quát cho mọi emoji kết hợp**.
+The two standalone emoji here are each one grapheme; **that is not a general conclusion for all combined emoji**.
 
-Để giải thích vị trí byte:
-- 'A' có 1 byte.
-- Emoji đầu có 4 byte, bắt đầu tại offset 1.
-- 'B' có 1 byte, nằm sau 1+4=5 byte.
-- Emoji thứ hai bắt đầu tại offset 6.
-- Tổng 10 byte.
+To explain the byte positions:
+- 'A' takes 1 byte.
+- The first emoji takes 4 bytes, starting at offset 1.
+- 'B' takes 1 byte, located after 1+4=5 bytes.
+- The second emoji starts at offset 6.
+- Total 10 bytes.
 
-Để giải thích vị trí UTF-16:
-- 'A' dùng một code unit index 0.
-- Emoji đầu dùng indices 1,2.
-- 'B' ở index 3.
-- Emoji thứ hai dùng indices 4,5.
+To explain the UTF-16 positions:
+- 'A' uses one code unit at index 0.
+- The first emoji uses indices 1,2.
+- 'B' is at index 3.
+- The second emoji uses indices 4,5.
 
-Để giải thích code point:
-- 'A' ở 0, emoji đầu ở 1, 'B' ở 2, emoji sau ở 3.
+To explain code points:
+- 'A' is at 0, first emoji at 1, 'B' at 2, second emoji at 3.
 
-### Khớp nửa emoji ở UTF-16
+### Matching Half an Emoji in UTF-16
 
-Nếu pattern chỉ chứa **low surrogate** của emoji 😀, so khớp theo char UTF-16 sẽ tìm thấy ở code-unit index **[2,5]** của text. Nhưng pattern low surrogate đứng lẻ **không phải Unicode scalar value hợp lệ**; so khớp theo dãy code point trên text có emoji hợp lệ sẽ trả **[]**.
+If the pattern contains only the **low surrogate** of emoji 😀, matching by UTF-16 char finds occurrences at code-unit indices **[2,5]** of the text. However, an isolated low-surrogate pattern is **not a valid Unicode scalar value**; matching over the code-point sequence of text containing valid emoji returns **[]**.
 
-Đây là một ví dụ cố ý cho thấy sự khác biệt giữa **matching trên các đơn vị char** và **matching trên ký tự Unicode hợp lệ**. Không nên lấy kết quả UTF-16 nằm giữa surrogate pair rồi đưa cho UI như ranh giới ký tự.
+This is an intentional example showing the difference between **matching over char units** and **matching over valid Unicode characters**. You should not take a UTF-16 match lying inside a surrogate pair and pass it to a UI as a character boundary.
 
-## 6. Chuẩn hóa Unicode và phép bằng nhau
+## 6. Unicode Normalization and Equality
 
-### 6.1. Canonical equivalence: NFC/NFD
+### 6.1. Canonical Equivalence: NFC/NFD
 
-Có hai cách mã hóa thường gặp của dấu é:
+There are two common ways to encode the accented letter é:
 
 ~~~text
 Composed:   U+00E9       (é)
-Decomposed: U+0065 U+0301 (e + dấu kết hợp)
+Decomposed: U+0065 U+0301 (e + combining mark)
 ~~~
 
-Hai dãy **không bằng nhau khi so code point từng phần tử**. Nếu ứng dụng yêu cầu coi chúng là tương đương chuẩn tắc, có thể dùng Normalizer.normalize trên **cả text và pattern** trước khi tìm:
+These two sequences **are not equal when comparing code points element-by-element**. If an application requires treating them as canonically equivalent, you can apply Normalizer.normalize to **both text and pattern** before searching:
 
 ~~~java
 String normalizedText =
@@ -220,33 +220,33 @@ String normalizedPattern =
         Normalizer.normalize(pattern, Normalizer.Form.NFC);
 ~~~
 
-Với text "café" dùng é dựng sẵn và pattern "e" + dấu kết hợp:
-- Tìm trực tiếp theo code point: **[]**.
-- Chuẩn hóa cả hai về NFC: **[3]**.
+With text "café" using precomposed é and pattern "e" + combining mark:
+- Direct code-point search: **[]**.
+- After normalizing both to NFC: **[3]**.
 
-NFC và NFD là các dạng chuẩn hóa **canonical**. NFKC/NFKD còn chuẩn hóa **compatibility**, có thể gộp những phân biệt quan trọng đối với ứng dụng; không tự chọn NFKC khi bài toán chỉ yêu cầu canonical equivalence.
+NFC and NFD are **canonical** normalization forms. NFKC/NFKD also apply **compatibility** normalization, which can merge distinctions that matter to an application; do not choose NFKC automatically when the problem only calls for canonical equivalence.
 
-### 6.2. Offset sau normalize thuộc về text mới
+### 6.2. Post-Normalization Offsets Belong to the New Text
 
-Chuẩn hóa có thể thay đổi số code point hoặc UTF-16 code unit. Ví dụ hai nhóm "e"+"dấu" có thể biến thành hai "é" dựng sẵn; nhóm thứ hai bắt đầu ở code-point index **2** trong bản phân rã nhưng ở index **1** trong bản NFC.
+Normalization can change the number of code points or UTF-16 code units. For example, two "e"+"mark" groups can turn into two precomposed "é" characters; the second group starts at code-point index **2** in the decomposed version but at index **1** in the NFC version.
 
-Vì vậy, **offset của kết quả sau normalize không tự động trỏ đúng text gốc**. Nếu cần tô sáng vùng khớp trong tài liệu gốc, phải tạo và giữ bản đồ ánh xạ vị trí hoặc provenance qua bước biến đổi.
+Therefore, **match offsets after normalization do not automatically point to the original text**. If you need to highlight matches in the original document, you must construct and preserve a position mapping or provenance through the transformation step.
 
-### 6.3. Case-insensitive không đơn giản là lowercase tất cả
+### 6.3. Case-Insensitive Is Not Simply Lowercasing Everything
 
-Yêu cầu tìm không phân biệt chữ hoa/thường cần một chính sách rõ:
-- ASCII-only case-insensitive khác full Unicode case folding.
-- Quy tắc hoa/thường có thể phụ thuộc **locale**.
-- Một phép đổi hoa/thường có thể thay đổi **số code point**.
-- Chỉ lowercase text mà không xử lý pattern tương ứng là sai.
+Case-insensitive search requires a clear policy:
+- ASCII-only case-insensitive differs from full Unicode case folding.
+- Case rules can be **locale**-dependent.
+- A case conversion can change the **number of code points**.
+- Lowercasing only the text without transforming the pattern accordingly is wrong.
 
-toLowerCase(Locale.ROOT) hữu ích cho một số trường hợp nhưng **không được tuyên bố nó là full Unicode case folding**, và cũng không tự bảo toàn offset của văn bản gốc.
+toLowerCase(Locale.ROOT) is useful in some situations, but **do not claim it is full Unicode case folding**, nor does it preserve original text offsets automatically.
 
-Các ký tự trông giống nhau nhưng thuộc hệ chữ khác nhau (homoglyph) không tự động bằng nhau theo Unicode exact matching; đó là bài toán bảo mật/chuẩn hóa khác.
+Characters that look alike but belong to different scripts (homoglyphs) are not automatically equal under Unicode exact matching; that is a separate security/normalization problem.
 
-## 7. Thuật toán naive trên dãy đơn vị đã chọn
+## 7. Naive Algorithm over the Chosen Unit Sequence
 
-Thuật toán trực tiếp thử mọi điểm bắt đầu i và so từng phần tử:
+The direct algorithm tries every starting position i and compares elements one by one:
 
 ~~~text
 naiveAll(T, P):
@@ -269,26 +269,26 @@ naiveAll(T, P):
     return positions
 ~~~
 
-Nếu m>n, vòng ngoài không chạy và trả [].
+If m>n, the outer loop does not run and returns [].
 
-**Thời gian xấu nhất:** O(nm) phép so sánh ký hiệu, với n,m tính trong **cùng đơn vị**. **Bộ nhớ phụ:** O(1) ngoài danh sách kết quả nếu T,P đã ở dạng mảng; thêm O(n+m) nếu cần chuyển từ String sang mảng code point.
+**Worst-case time:** O(nm) symbol comparisons, with n,m measured in the **same unit**. **Auxiliary space:** O(1) excluding the result list if T,P are already arrays; plus O(n+m) if converting Strings to code-point arrays is needed.
 
-Naive rất hữu ích như **oracle độc lập** để kiểm thử một thuật toán nhanh hơn. Với text ngắn và pattern ngắn, dễ kiểm chứng tất cả match chồng lấn cùng các trường hợp biên.
+Naive is very useful as an **independent oracle** for testing a faster algorithm. For short texts and short patterns, it is easy to verify all overlapping matches and edge cases.
 
-## 8. KMP: tiền tố, hậu tố và xử lý overlap
+## 8. KMP: Prefixes, Suffixes, and Handling Overlaps
 
-**KMP (Knuth–Morris–Pratt)** giải exact string matching bằng cách lưu mảng **LPS (longest proper prefix also suffix)** của mẫu.
+**KMP (Knuth–Morris–Pratt)** solves exact string matching by storing the pattern's **LPS (longest proper prefix also suffix)** array.
 
-Với P và index k, lps[k] là độ dài tiền tố thực sự dài nhất của P[0..k] đồng thời là hậu tố của đoạn ấy.
+For P and index k, lps[k] is the length of the longest proper prefix of P[0..k] that is also a suffix of that segment.
 
-Ví dụ:
+Example:
 
 ~~~text
 P:    a b a b a c a
 LPS:  0 0 1 2 3 0 1
 ~~~
 
-### 8.1. Xây LPS
+### 8.1. Building LPS
 
 ~~~text
 buildLps(P):
@@ -305,9 +305,9 @@ buildLps(P):
     return lps
 ~~~
 
-Sau mismatch, fallback len=lps[len−1] giữ lại ứng viên dài nhất còn có thể là tiền tố khớp. Nó tránh so lại từ đầu những ký hiệu mà ta đã biết là giống nhau.
+After a mismatch, the fallback len=lps[len−1] retains the longest candidate that can still be a matching prefix. It avoids re-comparing from scratch symbols we already know are equal.
 
-### 8.2. Quét text
+### 8.2. Scanning the Text
 
 ~~~text
 kmpAll(T, P):
@@ -332,71 +332,71 @@ kmpAll(T, P):
     return matches
 ~~~
 
-Điểm quan trọng là **sau khi khớp hết mẫu, j=lps[m−1]**, không tự đặt j=0. Nhờ đó KMP tìm đủ các lần chồng lấn: "aa" trong "aaaa" có [0,1,2].
+The crucial point is that **after matching the whole pattern, j=lps[m−1]**, rather than resetting j=0. Because of this, KMP finds all overlapping occurrences: "aa" in "aaaa" yields [0,1,2].
 
-### 8.3. Vì sao KMP đúng?
+### 8.3. Why Is KMP Correct?
 
-Bất biến: j là độ dài tiền tố mẫu dài nhất đang khớp với hậu tố của đoạn text đã duyệt, với j<m sau khi đã báo match đầy đủ.
+Invariant: j is the length of the longest pattern prefix currently matching a suffix of the scanned text, with j<m after any full match has been reported.
 
-- Nếu ký hiệu mới bằng P[j], tăng j một.
-- Nếu mismatch, mọi lựa chọn tiền tố dài hơn lps[j−1] đều không thể khớp vì một đoạn đã đối chiếu trước đó cố định. Fallback giữ ứng viên có thể đúng mà không bỏ match nào.
-- Khi j=m, m ký hiệu vừa duyệt liên tiếp bằng P; chỉ số bắt đầu đúng là i−m+1.
-- Sau khi báo, fallback về lps[m−1] giữ thông tin cần thiết cho những match chồng lấn.
+- If the new symbol equals P[j], increment j by one.
+- On a mismatch, any prefix choice longer than lps[j−1] cannot match because the previously matched segment is fixed. The fallback preserves the viable candidate without missing any match.
+- When j=m, the m consecutive symbols just scanned equal P; the exact starting index is i−m+1.
+- After reporting, falling back to lps[m−1] preserves the information needed for overlapping matches.
 
-KMP sử dụng **phép bằng nhau trên ký hiệu**, không phụ thuộc ký hiệu là ASCII, UTF-16 char, code point hay token.
+KMP uses **symbol equality**, regardless of whether symbols are ASCII, UTF-16 chars, code points, or tokens.
 
-### 8.4. Chi phí và giới hạn khái niệm
+### 8.4. Cost and Conceptual Boundaries
 
-Tạo LPS **O(m)**; duyệt text **O(n)**; tổng **O(n+m)** phép so sánh ký hiệu và **O(m)** bộ nhớ LPS, cộng bộ nhớ lưu kết quả.
+Building LPS takes **O(m)**; scanning the text takes **O(n)**; total **O(n+m)** symbol comparisons and **O(m)** LPS memory, plus result storage.
 
-Các số n,m phải đo **cùng đơn vị mà KMP nhận vào**. Nếu chuyển text và pattern từ Java String thành int[] ký hiệu, cần thêm thời gian/bộ nhớ chuyển đổi. Nếu sau đó chuyển offset code point về byte/UTF-16, đó là công đoạn khác, không nằm trong chứng minh cốt lõi của KMP.
+The counts n,m must be measured in the **same unit that KMP receives**. Converting text and pattern from Java Strings to int[] symbols requires additional conversion time/memory. Converting code-point offsets back to bytes/UTF-16 afterward is a separate step, outside KMP's core proof.
 
-## 9. Java String: chuyển giữa các hệ tọa độ
+## 9. Java String: Converting Between Coordinate Systems
 
-### 9.1. Khi caller cần UTF-16 offset
+### 9.1. When the Caller Needs UTF-16 Offsets
 
-Tách text, pattern thành các int đại diện từng charAt(i). KMP trên các mảng này trả chỉ số UTF-16 giống kiểu tọa độ mà String.substring sử dụng.
+Extract text and pattern into ints representing each charAt(i). KMP on these arrays returns UTF-16 indices in the same coordinate system used by String.substring.
 
-Lưu ý char-level matching có thể khớp giữa surrogate pair nếu mẫu bị malformed. Trong ứng dụng yêu cầu ký tự Unicode hợp lệ, nên xác thực hoặc dùng code point matching.
+Note that char-level matching can match in the middle of a surrogate pair if the pattern is malformed. In applications requiring valid Unicode characters, validate or use code-point matching.
 
-### 9.2. Khi caller cần code-point offset
+### 9.2. When the Caller Needs Code-Point Offsets
 
-Tách String bằng codePoints().toArray(); KMP trên hai mảng int trả chỉ số code point. Một emoji ngoài BMP có đúng một phần tử.
+Split the String with codePoints().toArray(); KMP on the two int arrays returns code-point indices. A non-BMP emoji occupies exactly one element.
 
-**Code point không phải grapheme**, nên điều này chưa giải yêu cầu so khớp theo ký tự người dùng cảm nhận khi có dấu kết hợp/emoji modifier/ZWJ.
+**Code points are not graphemes**, so this does not solve matching by user-perceived characters when combining marks / emoji modifiers / ZWJ are present.
 
-### 9.3. Từ code point tới UTF-16 offset
+### 9.3. From Code Points to UTF-16 Offsets
 
-Với một code-point index k, có thể gọi:
+For a code-point index k, you can call:
 
 ~~~java
 int utf16Offset = text.offsetByCodePoints(0, k);
 ~~~
 
-Nếu cần quy đổi rất nhiều kết quả, lặp thao tác từ đầu text nhiều lần có thể tốn thời gian. Cách tốt hơn là tiền xử lý một mảng **mapCpToUtf16**: mỗi phần tử map[k] là offset UTF-16 của ranh giới trước code point k. Tạo map trong một lượt O(n), sau đó tra O(1) cho mỗi kết quả.
+If many results must be converted, repeating the scan from the start of the text many times can be costly. A better approach is to precompute a **mapCpToUtf16** array: each entry map[k] is the UTF-16 offset of the boundary before code point k. Build the map in one O(n) pass, then look up each result in O(1).
 
-Với "A😀B😀", mapCpToUtf16=[0,1,3,4,6], nên code-point starts [1,3] chuyển thành UTF-16 starts [1,4].
+For "A😀B😀", mapCpToUtf16=[0,1,3,4,6], so code-point starts [1,3] convert to UTF-16 starts [1,4].
 
-### 9.4. Từ code point tới byte UTF-8
+### 9.4. From Code Points to UTF-8 Bytes
 
-Tương tự, có thể tiền xử lý mapCpToUtf8 từ độ dài byte của từng code point khi mã hóa UTF-8.
+Similarly, you can precompute mapCpToUtf8 from the byte length of each code point under UTF-8 encoding.
 
-Với "A😀B😀", mapCpToUtf8=[0,1,5,6,10], nên code-point starts [1,3] thành byte starts [1,6].
+For "A😀B😀", mapCpToUtf8=[0,1,5,6,10], so code-point starts [1,3] become byte starts [1,6].
 
-**Không có công thức chung** “UTF-16 index ×2 = byte offset” hoặc “code-point index ×4 = byte offset”. Cả UTF-16 và UTF-8 dùng số đơn vị biến thiên theo ký hiệu.
+**There is no general formula** like “UTF-16 index ×2 = byte offset” or “code-point index ×4 = byte offset”. Both UTF-16 and UTF-8 use a variable number of units per symbol.
 
-Nếu text chứa surrogate đứng lẻ, bộ mã hóa có thể thay ký tự lỗi theo một chính sách riêng. Để trả byte offset có ý nghĩa nhất quán của **Unicode hợp lệ**, code mẫu dưới đây kiểm tra well-formed UTF-16 trước khi tính byte map.
+If the text contains unpaired surrogates, an encoder may replace invalid characters according to its own policy. To return consistent byte offsets for **valid Unicode**, the sample code below checks well-formed UTF-16 before computing the byte map.
 
-## 10. Chương trình Java 17: cùng KMP, UTF-16 và code point
+## 10. Java 17 Program: Same KMP, UTF-16 and Code Points
 
-Lưu thành **StringMatchingUnitsDemo.java**. Code dùng:
-- MatchUnit.UTF16 và MatchUnit.CODE_POINT.
-- KMP chung trên mảng int[].
-- Pattern rỗng tại mọi ranh giới.
-- Mọi kết quả chồng lấn.
-- Hai bản đồ code point→UTF-16 và code point→UTF-8.
-- Kiểm tra surrogate đứng lẻ trước phép đổi sang UTF-8.
-- Ví dụ Unicode normalization chỉ thực hiện khi caller chủ động yêu cầu.
+Save as **StringMatchingUnitsDemo.java**. The code uses:
+- MatchUnit.UTF16 and MatchUnit.CODE_POINT.
+- A shared KMP over int[] arrays.
+- Empty patterns matching at every boundary.
+- All overlapping matches.
+- Two maps: code point→UTF-16 and code point→UTF-8.
+- Unpaired-surrogate checks before converting to UTF-8.
+- Unicode normalization example applied only when the caller explicitly requests it.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -468,7 +468,7 @@ public final class StringMatchingUnitsDemo {
 
             if (j == m) {
                 found.add(i - m + 1);
-                j = lps[m - 1]; // giữ các match chồng lấn
+                j = lps[m - 1]; // preserve overlapping matches
             }
         }
         return List.copyOf(found);
@@ -622,16 +622,16 @@ public final class StringMatchingUnitsDemo {
 }
 ~~~
 
-### 10.1. Biên dịch và chạy
+### 10.1. Compiling and Running
 
-Với **JDK 17 trở lên**:
+With **JDK 17 or later**:
 
 ~~~bash
 javac -encoding UTF-8 StringMatchingUnitsDemo.java
 java StringMatchingUnitsDemo
 ~~~
 
-**Stdout dự kiến:**
+**Expected stdout:**
 
 ~~~text
 Banana UTF16: [1, 3]
@@ -654,198 +654,198 @@ Both empty: [0]
 Longer pattern: []
 ~~~
 
-### 10.2. Ý nghĩa của các phương thức
+### 10.2. Meaning of the Methods
 
-**symbols:** hai cách chuyển Java String thành dãy int[] ký hiệu. UTF16 lưu từng charAt; CODE_POINT sử dụng codePoints(). Mọi độ dài n,m trong KMP lấy từ hai mảng này, không trộn với độ dài của biểu diễn khác.
+**symbols:** two ways to convert a Java String into an int[] symbol sequence. UTF16 stores each charAt; CODE_POINT uses codePoints(). All lengths n,m in KMP come from these two arrays, without mixing lengths from other representations.
 
-**buildLps:** mỗi giá trị lps[i] là độ dài tiền tố thực sự đồng thời là hậu tố của prefix kết thúc tại i. Nó chỉ so số nguyên bằng nhau và hoạt động không phụ thuộc bảng chữ cái lớn hay nhỏ.
+**buildLps:** each lps[i] is the length of the longest proper prefix that is also a suffix of the prefix ending at i. It only compares integer equality and works independently of alphabet size.
 
-**kmp:** mẫu rỗng trả mọi ranh giới; mẫu không rỗng giữ trạng thái tiền tố sau mỗi match để tìm overlap. Kết quả luôn theo **đơn vị của mảng đầu vào**.
+**kmp:** an empty pattern returns all boundaries; a non-empty pattern keeps the prefix state after each match to find overlaps. Results are always in the **units of the input arrays**.
 
-**codePointBoundariesUtf16:** xây bảng từ code-point boundary sang UTF-16 boundary. Với "A😀B😀" map là [0,1,3,4,6]; matches [1,3] được chuyển thành [1,4].
+**codePointBoundariesUtf16:** builds a table mapping code-point boundaries to UTF-16 boundaries. For "A😀B😀" the map is [0,1,3,4,6]; matches [1,3] convert to [1,4].
 
-**codePointBoundariesUtf8:** kiểm tra đầu vào hợp lệ, lấy từng code point và cộng số byte thực khi mã hóa UTF-8. Với "A😀B😀", map byte là [0,1,5,6,10], nên hai vị trí emoji là [1,6]. Dùng String đoạn nhỏ cho dễ hiểu; nếu phải xử lý file khổng lồ, có thể dùng decoder/encoder streaming và giữ offset gốc ngay trong pipeline.
+**codePointBoundariesUtf8:** validates input, extracts each code point, and sums its actual UTF-8 encoded byte length. For "A😀B😀", the byte map is [0,1,5,6,10], so the two emoji positions are [1,6]. Using short String slices keeps the code clear; for huge files, a streaming decoder/encoder can track original offsets directly inside the pipeline.
 
-**requireWellFormedUtf16:** high surrogate bắt buộc phải được theo ngay bởi low surrogate; low surrogate không được đứng lẻ. Các phương thức tìm theo raw UTF16 vẫn cho phép chuỗi malformed theo ngữ nghĩa code unit, nhưng phương thức xuất offset UTF-8 nghiêm ngặt sẽ từ chối.
+**requireWellFormedUtf16:** a high surrogate must be immediately followed by a low surrogate; a low surrogate cannot stand alone. Raw UTF16 search methods still allow malformed sequences under code-unit semantics, whereas the strict UTF-8 offset methods reject them.
 
-**Low surrogate example:** mẫu là riêng low surrogate, không phải emoji Unicode hoàn chỉnh. Nó khớp hai code unit [2,5], nhưng không khớp một code point nào của text hợp lệ. Điều này có chủ ý để làm rõ hợp đồng.
+**Low surrogate example:** the pattern is an isolated low surrogate, not a complete Unicode emoji. It matches two code units [2,5], but matches no code point of valid text. This is intentional to make the contract clear.
 
-**Normalizer:** không nằm trong KMP. Caller chỉ chuẩn hóa khi yêu cầu equivalence rõ ràng; offset sau NFC thuộc về normalizedText, **không mặc định thuộc text gốc**.
+**Normalizer:** lives outside KMP. The caller normalizes only when equivalence is explicitly required; post-NFC offsets belong to normalizedText, **not by default to the original text**.
 
-### 10.3. Tên kiểu kết quả nên nói rõ đơn vị
+### 10.3. Result Type Names Should State the Unit
 
-API chỉ trả List<Integer> dễ bị gọi nhầm. Trong chương trình:
+An API returning plain List<Integer> is easy to misinterpret. In this program:
 - findAll(..., UTF16) → **UTF-16 offsets**.
 - findAll(..., CODE_POINT) → **code-point offsets**.
-- codePointMatchesAsUtf16 → match trên code point nhưng trả **UTF-16 offsets**.
-- codePointMatchesAsUtf8Bytes → match trên code point nhưng trả **UTF-8 byte offsets**.
+- codePointMatchesAsUtf16 → matches on code points but returns **UTF-16 offsets**.
+- codePointMatchesAsUtf8Bytes → matches on code points but returns **UTF-8 byte offsets**.
 
-Khi thiết kế thư viện lớn, có thể định nghĩa các record riêng như Utf16Offset, CodePointOffset, ByteOffset, để hệ thống kiểu ngăn sử dụng nhầm một số nguyên ở hai hệ tọa độ.
+When designing a larger library, you can define distinct records such as Utf16Offset, CodePointOffset, ByteOffset, so the type system prevents using an integer in the wrong coordinate system.
 
-## 11. Độ phức tạp thực tế
+## 11. Practical Complexity
 
-Với n,m là số phần tử **trong dãy đã chọn**:
-- Dựng LPS O(m).
-- KMP quét O(n).
-- Tổng O(n+m) phép so sánh.
-- Bộ nhớ riêng LPS O(m), danh sách k kết quả O(k).
+With n,m as the number of elements **in the chosen sequence**:
+- Build LPS: O(m).
+- KMP scan: O(n).
+- Total: O(n+m) comparisons.
+- LPS auxiliary space: O(m), plus O(k) for k results.
 
-**Chương trình Java ở đây** chuyển cả text và pattern sang int[], tốn thêm O(n+m) thời gian/bộ nhớ. Đó là khác biệt giữa độ phức tạp cốt lõi KMP và một pipeline triển khai cụ thể.
+**The Java program here** converts both text and pattern to int[], spending an extra O(n+m) time/memory. That is the difference between KMP's core complexity and a concrete implementation pipeline.
 
-Bảng cp→UTF-16 có O(n) ranh giới, xây qua từng code point. Bảng cp→UTF-8 có thêm chi phí mã hóa các đoạn một code point và bộ nhớ O(n). Với dữ liệu malformed, code báo lỗi thay vì âm thầm trả offset dựa trên ký tự thay thế.
+The cp→UTF-16 table has O(n) boundaries, built across each code point. The cp→UTF-8 table adds the cost of encoding single-code-point slices and O(n) space. On malformed data, the code throws an error instead of silently returning offsets based on replacement characters.
 
-Một giải pháp streaming có thể tránh giữ toàn bộ text trong mảng; nhưng nếu cần trả tất cả match, bản thân kết quả có thể cần O(k) bộ nhớ, với k≤n+1.
+A streaming solution can avoid holding the entire text in an array; however, if all matches must be returned, the result list itself can require O(k) space, with k≤n+1.
 
-**Không nói KMP O(n+m) theo byte** nếu n,m trong chứng minh là code point; phải gọi tên đơn vị mỗi khi diễn giải hiệu năng.
+**Do not call KMP O(n+m) in bytes** if n,m in the proof are code points; always name the unit whenever stating performance.
 
-## 12. Matching theo grapheme hoặc token cần tiền xử lý riêng
+## 12. Matching by Graphemes or Tokens Requires Separate Preprocessing
 
-KMP chung có thể chạy trên dãy **bất kỳ ký hiệu**. Nếu mục tiêu là grapheme:
-1. Chọn rule set và phiên bản Unicode rõ ràng.
-2. Phân đoạn cả text và pattern thành các extended grapheme cluster.
-3. Xác định phép bằng nhau giữa các cụm: exact hay sau chuẩn hóa.
-4. Chuyển mỗi cụm sang một ID hoặc dùng so sánh token.
-5. Chạy naive/KMP trên dãy cụm.
-6. Lưu span gốc của từng cụm để chuyển kết quả về vị trí trong String hoặc byte stream.
+Generic KMP can run on sequences of **any symbol**. If the target is graphemes:
+1. Choose a specific rule set and Unicode version.
+2. Segment both text and pattern into extended grapheme clusters.
+3. Define equality between clusters: exact or post-normalization.
+4. Map each cluster to an ID or use token comparison.
+5. Run naive/KMP on the cluster sequence.
+6. Store the original span of each cluster to map results back to String or byte-stream positions.
 
-Nếu mục tiêu là token:
-1. Chạy cùng tokenizer/chính sách tiền xử lý trên text và pattern.
-2. Giữ offset gốc cho từng token.
-3. KMP trên token ID.
-4. Kết quả trả về **token index** hoặc span nguồn được ánh xạ.
+If the target is tokens:
+1. Run the same tokenizer/preprocessing policy on text and pattern.
+2. Keep the original offset for each token.
+3. Run KMP over token IDs.
+4. Return **token indices** or mapped source spans.
 
-Tuyệt đối không nhầm “code point” với “grapheme” hoặc “token”. Một chuỗi rất dài theo code point có thể ngắn hơn nhiều theo grapheme; một câu dài theo char có thể ngắn hơn theo token.
+Never confuse a “code point” with a “grapheme” or a “token”. A sequence that is very long in code points may be much shorter in graphemes; a sentence that is long in chars may be shorter in tokens.
 
-## 13. Kiểm thử đúng ngữ nghĩa và offset
+## 13. Testing Both Semantics and Offsets
 
-Có hai loại kiểm thử bổ sung:
+There are two complementary test categories:
 
-**Kiểm thử thuật toán:** so KMP với naive chạy trên **cùng dãy ký hiệu**. Cả hai phải trả cùng danh sách match, kể cả overlap, empty pattern và pattern dài hơn text. Không cần ép danh sách UTF16 và code point giống nhau vì chúng có đơn vị khác.
+**Algorithm testing:** compare KMP against naive running on the **same symbol sequence**. Both must return the exact same match list, including overlaps, empty patterns, and patterns longer than text. Do not expect UTF16 and code-point lists to be identical, as they use different units.
 
-**Kiểm thử chuyển đổi offset:** với một code-point index k hợp lệ:
+**Offset-conversion testing:** for any valid code-point index k:
 - mapUtf16[0]=0, mapUtf16[codePointCount]=String.length().
-- mapUtf16[k] nằm trên ranh giới code point, không giữa surrogate pair.
-- mapUtf8[0]=0, mapUtf8[codePointCount]=tổng byte UTF-8.
-- Hai map tăng đơn điệu khi có ký hiệu thật.
-- Nếu pattern dài m code point khớp tại k, đoạn gốc UTF16 là [mapUtf16[k],mapUtf16[k+m]) đối với **chính text đang match**.
+- mapUtf16[k] lies on a code-point boundary, never inside a surrogate pair.
+- mapUtf8[0]=0, mapUtf8[codePointCount]=total UTF-8 bytes.
+- Both maps are strictly increasing across real symbols.
+- If a pattern of length m code points matches at k, the original UTF-16 slice is [mapUtf16[k],mapUtf16[k+m]) with respect to **the exact text being matched**.
 
-### Các trường hợp cần có trong test
+### Essential Test Cases
 
-| Test | Kết quả / điều kiện |
+| Test | Expected Result / Condition |
 |---|---|
 | T="banana", P="ana" | [1,3] |
 | T="aaaa", P="aa" | [0,1,2] |
 | T="", P="" | [0] |
 | T="ab", P="abc" | [] |
-| Text "A😀B😀", mẫu 😀 | UTF16 [1,4], code point [1,3] |
-| Cùng match emoji theo byte | UTF-8 [1,6] |
-| Mẫu low surrogate đứng lẻ | UTF16 [2,5], code point [] |
-| Text "café", P=e+dấu | Direct [], sau NFC [3] |
-| T="Javajava", P="java" | [4] nếu phân biệt hoa/thường |
-| Pattern có tiền tố/hậu tố lặp | LPS fallback vẫn tìm đủ |
-| Kết quả sau normalize | Được diễn giải trên text đã biến đổi |
+| Text "A😀B😀", pattern 😀 | UTF16 [1,4], code point [1,3] |
+| Same emoji match in bytes | UTF-8 [1,6] |
+| Isolated low surrogate pattern | UTF16 [2,5], code point [] |
+| Text "café", P=e+mark | Direct [], after NFC [3] |
+| T="Javajava", P="java" | [4] if case-sensitive |
+| Pattern with repeating prefix/suffix | LPS fallback still finds all |
+| Result after normalize | Interpreted on the transformed text |
 
-Có thể sinh các String ngẫu nhiên từ dãy ký hiệu thử gồm 'a','b','c','é', dấu kết hợp U+0301, emoji U+1F600 và ZWJ U+200D, rồi so **KMP với brute-force naive** trên cả dãy UTF-16 và dãy code point. Đây là cách phát hiện bug unit mismatch mà chỉ test ASCII không thấy.
+You can generate random Strings from a test symbol pool containing 'a','b','c','é', combining mark U+0301, emoji U+1F600, and ZWJ U+200D, and then compare **KMP against brute-force naive** on both UTF-16 sequences and code-point sequences. This catches unit-mismatch bugs that ASCII-only tests miss.
 
-Khi làm so khớp với Unicode phức tạp hơn, cần thêm các bộ kiểm thử chính thức từ phiên bản Unicode/rule set đã chọn, đặc biệt cho grapheme segmentation và locale/case folding.
+When dealing with more complex Unicode matching, add official test suites from the chosen Unicode version/rule set, especially for grapheme segmentation and locale/case folding.
 
-## 14. Những lỗi phổ biến
+## 14. Common Mistakes
 
-1. **Không định nghĩa text T, mẫu P và bảng chữ cái Σ**, khiến đơn vị ký hiệu mơ hồ.
-2. **Dùng độ dài byte làm số phần tử code point** hoặc ngược lại.
-3. **Gọi String.length() là số Unicode code point**, sai khi có emoji ngoài BMP.
-4. **Cho rằng Java char luôn là một ký tự hiển thị**, sai với surrogate và dấu kết hợp.
-5. **Cho rằng một code point luôn là một grapheme**, sai với emoji ZWJ hoặc dấu kết hợp.
-6. **Đưa code-point index vào String.substring**, cắt nhầm offset UTF-16.
-7. **Nhân code-point index với 2 hoặc 4 để đổi hệ**, không đúng với mã hóa biến độ dài.
-8. **Không kiểm tra surrogate đứng lẻ**, để bộ mã hóa UTF-8 thay dữ liệu lỗi mà không báo.
-9. **Cho phép char-level match trúng low surrogate rồi xem đó là match Unicode hoàn chỉnh**.
-10. **Bỏ qua mẫu rỗng**, gây lỗi vòng lặp hoặc trả sai số ranh giới.
-11. **Không trả overlap**, bỏ mất match "ana" tại 3 hoặc "aa" tại 1.
-12. **Trong KMP đặt j=0 sau khi khớp hết**, làm mất overlap.
-13. **Trong KMP thiếu lps fallback khi mismatch**, làm sai hoặc tăng chi phí.
-14. **Tính LPS như tiền tố bằng toàn bộ đoạn**, phá định nghĩa proper prefix.
-15. **Normalize chỉ một phía** hoặc normalize với hai dạng khác nhau.
-16. **Normalize xong trả offset như offset nguồn gốc**, không giữ ánh xạ vị trí.
-17. **Dùng lower-case không xét locale rồi cho rằng là Unicode case folding đầy đủ**.
-18. **Coi ký tự giống hình đồng nghĩa cùng mã**, bỏ qua vấn đề homoglyph.
-19. **Dùng regex cho pattern literal nhưng không quote ký tự đặc biệt**, khiến dấu '.' hoặc '*' đổi nghĩa.
-20. **Dùng BreakIterator mà không kiểm tra rule set/phiên bản Unicode**, rồi khẳng định mọi emoji được tách theo extended grapheme mới nhất.
-21. **Tách theo dấu cách như tokenizer chung cho mọi ngôn ngữ**, làm sai ranh giới từ.
-22. **So KMP trên code point với oracle trên UTF-16 và yêu cầu index bằng nhau**, tạo false failure.
-23. **Cấp phát bảng theo toàn không gian Unicode không cần thiết** khi KMP chỉ cần LPS.
-24. **Bỏ chi phí bản đồ offset** khi chuyển rất nhiều match sang tọa độ khác.
-25. **Không kiểm tra text rỗng, pattern dài hơn text và pattern toàn ký hiệu lặp**.
-26. **Nhầm first occurrence với all occurrences**, làm hợp đồng API thay đổi.
-27. **Không nêu offset đầu ra cho caller**, khiến một số nguyên đúng bị dùng ở hệ sai.
-28. **Cho rằng không phân biệt hoa/thường chỉ là ASCII lower-case**, dù dữ liệu Unicode có quy tắc phức tạp.
-29. **Nhầm UTF-8 byte offset với UTF-16 offset vì cả hai là int**, trong khi ý nghĩa hoàn toàn khác.
-30. **Không lưu provenance sau tokenize/normalize**, không thể tô sáng chính xác văn bản gốc.
+1. **Failing to define text T, pattern P, and alphabet Σ**, leaving the symbol unit ambiguous.
+2. **Using byte length as code-point count** or vice versa.
+3. **Calling String.length() the Unicode code-point count**, which is wrong when non-BMP emoji are present.
+4. **Assuming a Java char is always a displayable character**, which fails with surrogates and combining marks.
+5. **Assuming one code point is always one grapheme**, which fails with ZWJ emoji or combining marks.
+6. **Passing a code-point index into String.substring**, slicing at the wrong UTF-16 offset.
+7. **Multiplying a code-point index by 2 or 4 to convert units**, invalid for variable-length encodings.
+8. **Failing to check for unpaired surrogates**, letting a UTF-8 encoder silently substitute invalid data.
+9. **Allowing a char-level match on a low surrogate and treating it as a complete Unicode match**.
+10. **Ignoring empty patterns**, causing loop errors or wrong boundary counts.
+11. **Not returning overlaps**, missing "ana" at 3 or "aa" at 1.
+12. **Setting j=0 after a full match in KMP**, losing overlaps.
+13. **Missing the lps fallback on mismatch in KMP**, causing wrong answers or higher cost.
+14. **Computing LPS as a prefix equal to the whole slice**, violating the proper-prefix definition.
+15. **Normalizing only one side** or normalizing with two different forms.
+16. **Returning post-normalization offsets as original source offsets**, without preserving a position map.
+17. **Using locale-independent lower-case and claiming it is full Unicode case folding**.
+18. **Treating visually similar characters as identical code points**, ignoring homoglyphs.
+19. **Using regex for literal patterns without quoting special characters**, letting '.' or '*' change meaning.
+20. **Using BreakIterator without checking the rule set/Unicode version**, then claiming all emoji are split per the latest extended grapheme rules.
+21. **Splitting on spaces as a universal tokenizer for all languages**, producing wrong word boundaries.
+22. **Comparing code-point KMP against a UTF-16 oracle and requiring equal indices**, creating false failures.
+23. **Unnecessarily allocating tables for the entire Unicode space** when KMP only needs LPS.
+24. **Ignoring offset-map cost** when converting large numbers of matches to another coordinate system.
+25. **Failing to test empty text, pattern longer than text, and all-repeated-symbol patterns**.
+26. **Confusing first occurrence with all occurrences**, altering the API contract.
+27. **Not documenting output offset units for callers**, causing a valid integer to be used in the wrong coordinate system.
+28. **Assuming case-insensitive means ASCII lower-case only**, despite complex Unicode casing rules.
+29. **Confusing UTF-8 byte offsets with UTF-16 offsets because both are ints**, even though their meanings differ completely.
+30. **Failing to preserve provenance after tokenizing/normalizing**, making accurate highlighting in the original text impossible.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** T và P trong bài tìm kiếm chuỗi là gì?
+**Question 1.** What are T and P in the string-searching problem?
 
-**Đáp án:** Hai dãy ký hiệu thuộc bảng chữ cái Σ đã chọn; P xuất hiện tại i nếu các ký hiệu liên tiếp T[i..i+m) đúng bằng P.
+**Answer:** Two sequences of symbols over the chosen alphabet Σ; P occurs at i if consecutive symbols T[i..i+m) exactly equal P.
 
-**Câu 2.** Alphabet có bắt buộc là A–Z không?
+**Question 2.** Must the alphabet be A–Z?
 
-**Đáp án:** Không. Có thể dùng byte, bit, UTF-16, code point, grapheme cluster hoặc token.
+**Answer:** No. Bytes, bits, UTF-16, code points, grapheme clusters, or tokens can all be used.
 
-**Câu 3.** Vì sao "ana" trong "banana" có hai kết quả?
+**Question 3.** Why does "ana" in "banana" have two results?
 
-**Đáp án:** Vì hai match tại 1 và 3 chồng lấn, và đặc tả cho phép báo tất cả match.
+**Answer:** Because the two matches at 1 and 3 overlap, and the specification reports all matches.
 
-**Câu 4.** Pattern rỗng có bao nhiêu match?
+**Question 4.** How many matches does an empty pattern have?
 
-**Đáp án:** Theo quy ước bài, n+1 tại mọi ranh giới của n ký hiệu.
+**Answer:** By this lesson's convention, n+1 at every boundary of n symbols.
 
-**Câu 5.** Java String.length() đếm gì?
+**Question 5.** What does Java String.length() count?
 
-**Đáp án:** Số UTF-16 code unit, không phải số code point hay grapheme.
+**Answer:** The number of UTF-16 code units, not code points or graphemes.
 
-**Câu 6.** Text "A😀B😀" có bao nhiêu đơn vị?
+**Question 6.** How many units are in the text "A😀B😀"?
 
-**Đáp án:** 6 UTF-16 code unit, 4 code point, 10 byte UTF-8.
+**Answer:** 6 UTF-16 code units, 4 code points, 10 UTF-8 bytes.
 
-**Câu 7.** Vì sao hai emoji ở vị trí UTF16 [1,4] nhưng code point [1,3]?
+**Question 7.** Why are the two emoji at UTF-16 positions [1,4] but code-point positions [1,3]?
 
-**Đáp án:** Mỗi emoji ngoài BMP dùng hai code unit nhưng chỉ một code point.
+**Answer:** Each non-BMP emoji uses two code units but only one code point.
 
-**Câu 8.** Low surrogate đứng lẻ có là một Unicode scalar value không?
+**Question 8.** Is an isolated low surrogate a Unicode scalar value?
 
-**Đáp án:** Không. Raw UTF-16 matching có thể tìm nó như char đơn lẻ, nhưng đó không phải ký tự Unicode hợp lệ.
+**Answer:** No. Raw UTF-16 matching can find it as an individual char, but it is not a valid Unicode character.
 
-**Câu 9.** Grapheme khác code point?
+**Question 9.** How does a grapheme differ from a code point?
 
-**Đáp án:** Một grapheme có thể gồm nhiều code point, ví dụ e+dấu kết hợp hoặc emoji ghép bằng ZWJ.
+**Answer:** One grapheme can consist of multiple code points, such as e+combining mark or ZWJ-joined emoji.
 
-**Câu 10.** Vì sao hai dạng mã hóa của é không exact-match?
+**Question 10.** Why don't the two encodings of é exact-match?
 
-**Đáp án:** Dãy code point khác nhau. Có thể chuẩn hóa cả T và P về NFC/NFD nếu bài muốn canonical equivalence.
+**Answer:** Their code-point sequences differ. Both T and P can be normalized to NFC/NFD if canonical equivalence is desired.
 
-**Câu 11.** Offset sau NFC có chắc trỏ đúng text gốc không?
+**Question 11.** Do post-NFC offsets necessarily point accurately into the original text?
 
-**Đáp án:** Không. Chuẩn hóa có thể thay độ dài; phải giữ map hoặc trả offset thuộc text đã chuẩn hóa.
+**Answer:** No. Normalization can change length; you must maintain a mapping or return offsets belonging to the normalized text.
 
-**Câu 12.** KMP dùng LPS để làm gì?
+**Question 12.** What does KMP use LPS for?
 
-**Đáp án:** Tái sử dụng tiền tố mẫu vẫn có thể trùng hậu tố text đã duyệt, không cần so lại từ đầu sau mismatch.
+**Answer:** Reusing a pattern prefix that can still match a suffix of the scanned text, avoiding restarting comparisons from scratch after a mismatch.
 
-**Câu 13.** Vì sao sau match KMP đặt j=lps[m−1]?
+**Question 13.** Why does KMP set j=lps[m−1] after a match?
 
-**Đáp án:** Để tiếp tục tìm các match chồng lấn.
+**Answer:** To continue finding overlapping matches.
 
-**Câu 14.** Độ phức tạp KMP là gì?
+**Question 14.** What is KMP's complexity?
 
-**Đáp án:** O(n+m) phép so sánh ký hiệu, O(m) bộ nhớ LPS; n,m phải đo theo cùng đơn vị ký hiệu.
+**Answer:** O(n+m) symbol comparisons, O(m) LPS memory; n,m must be measured in the same symbol unit.
 
-**Câu 15.** Từ code-point index k sang UTF-16 offset làm thế nào?
+**Question 15.** How do you convert from code-point index k to a UTF-16 offset?
 
-**Đáp án:** Dùng offsetByCodePoints(0,k) hoặc map cp boundary→UTF16 boundary tạo trước.
+**Answer:** Use offsetByCodePoints(0,k) or a prebuilt map from code-point boundaries to UTF-16 boundaries.
 
-**Câu 16.** Regex và literal pattern khác nhau thế nào?
+**Question 16.** How do regex and literal patterns differ?
 
-**Đáp án:** Regex có meta-character; KMP coi pattern là dãy ký hiệu literal. Muốn tìm literal bằng regex, dùng Pattern.quote.
+**Answer:** Regex has metacharacters; KMP treats the pattern as a sequence of literal symbols. To match a literal using regex, use Pattern.quote.
 
-**Ghi nhớ:** **Text, pattern và alphabet phải dùng cùng đơn vị so khớp**. Không đánh đồng UTF-8 byte, Java UTF-16 char, Unicode code point, grapheme cluster và token. KMP tìm exact match trong O(n+m) trên dãy ký hiệu đã chọn; **normalize, case folding, grapheme segmentation và quy đổi offset** là những bước riêng phải được quy định rõ theo yêu cầu ứng dụng.
+**Takeaway:** **Text, pattern, and alphabet must use the same matching unit**. Never conflate UTF-8 bytes, Java UTF-16 chars, Unicode code points, grapheme clusters, and tokens. KMP finds exact matches in O(n+m) over the chosen symbol sequence; **normalization, case folding, grapheme segmentation, and offset conversion** are separate steps that must be explicitly specified per application requirements.

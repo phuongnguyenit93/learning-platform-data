@@ -1,94 +1,94 @@
-# Xác minh môi trường bằng ant -version và ant -diagnostics
+# Verifying the Environment with ant -version and ant -diagnostics
 
-Sau khi cài Apache Ant, bước tiếp theo là xác nhận terminal đang gọi đúng chương trình Ant và Ant đang chạy bằng môi trường Java dự kiến. Một máy có thể đã cài Ant nhưng lệnh `ant` vẫn không chạy vì thư mục thực thi chưa nằm trong `PATH`. Một máy khác có thể chạy được Ant nhưng lại sử dụng phiên bản Java hoặc bộ thư viện khác với cấu hình mà dự án yêu cầu.
+After installing Apache Ant, the next step is to confirm that the terminal is invoking the right Ant program and that Ant is running on the expected Java environment. A machine might have Ant installed yet the `ant` command still fails to run because the executable directory is not in `PATH`. Another machine might run Ant successfully but use a different Java version or library set than what the project requires.
 
-Hai lệnh thường dùng để kiểm tra là `ant -version` và `ant -diagnostics`. Lệnh thứ nhất xác nhận Ant có thể khởi động và cho biết phiên bản đang được gọi. Lệnh thứ hai cung cấp báo cáo kỹ thuật chi tiết hơn về môi trường mà tiến trình Ant nhìn thấy. Hiểu đúng hai kết quả này giúp phân biệt lỗi cài đặt Ant, lỗi cấu hình Java và lỗi riêng của dự án.
+Two commands commonly used for checking are `ant -version` and `ant -diagnostics`. The first confirms that Ant can start and tells you which version is being invoked. The second provides a more detailed technical report about the environment seen by the Ant process. Understanding both outputs correctly helps distinguish Ant installation errors, Java configuration errors, and project-specific errors.
 
-## 1. Vì sao cần xác minh môi trường sau khi cài đặt?
+## 1. Why Verify the Environment After Installation?
 
-Ant là chương trình chạy trên Java. Để sử dụng Ant từ terminal, máy cần tìm được launcher của Ant và có một môi trường Java tương thích để khởi động nó. Với một dự án Java, môi trường này còn ảnh hưởng đến các bước build như biên dịch mã nguồn, chạy chương trình và gọi những công cụ phụ trợ.
+Ant is a program that runs on Java. To use Ant from a terminal, the machine must locate Ant's launcher and have a compatible Java environment to start it. For a Java project, this environment also affects build steps such as compiling source code, running programs, and invoking auxiliary tools.
 
-Một cấu hình thường có các thành phần sau:
+A typical configuration has the following components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Apache Ant | Chương trình đọc file build và thực thi target, task được khai báo |
-| `ANT_HOME` | Đường dẫn đến thư mục cài đặt Ant, thường chứa `bin/` và `lib/` |
-| `PATH` | Danh sách thư mục mà hệ điều hành tìm kiếm khi người dùng gõ lệnh như `ant` hoặc `java` |
-| Java runtime | JVM dùng để khởi động chính tiến trình Ant |
-| `JAVA_HOME` | Thường trỏ đến thư mục gốc của bộ cài JDK được chọn cho các công cụ Java |
-| Ant libraries | Các thư viện Ant và thư viện bổ sung mà tiến trình Ant nạp khi chạy |
-| Build configuration | File `build.xml`, classpath, phiên bản mã nguồn và các thiết lập riêng của dự án |
+| Apache Ant | Program that reads the build file and executes declared targets and tasks |
+| `ANT_HOME` | Path to the Ant installation directory, usually containing `bin/` and `lib/` |
+| `PATH` | List of directories searched by the OS when the user types commands like `ant` or `java` |
+| Java runtime | JVM used to launch the Ant process itself |
+| `JAVA_HOME` | Typically points to the root directory of the JDK installation chosen for Java tools |
+| Ant libraries | Ant libraries and additional libraries loaded by the Ant process at runtime |
+| Build configuration | `build.xml`, classpath, source version, and project-specific settings |
 
-Các thành phần trên liên quan với nhau nhưng không đồng nghĩa. Ví dụ, `ANT_HOME` xác định nơi cài Ant; nó không phải là thư mục cài Java. `JAVA_HOME` thường trỏ đến thư mục gốc của JDK; nó không phải thư mục `bin` bên trong JDK. `PATH` giúp shell tìm launcher, còn launcher sẽ khởi động Ant bằng Java mà nó xác định được.
+These components are related but not synonymous. For instance, `ANT_HOME` identifies where Ant is installed; it is not the Java installation directory. `JAVA_HOME` typically points to the JDK root directory; it is not the `bin` directory inside the JDK. `PATH` helps the shell find the launcher, while the launcher starts Ant using the Java it resolves.
 
-Nếu chưa kiểm tra, ta có thể gặp những tình huống như:
+Without verifying, you may encounter situations such as:
 
-- Ant đã cài nhưng shell báo không tìm thấy lệnh `ant`.
-- Máy có nhiều bản Ant và terminal đang gọi một bản cũ hơn dự kiến.
-- Ant khởi động bằng một JDK khác với JDK mà IDE đang sử dụng.
-- Java chạy được nhưng không có compiler cần thiết cho target biên dịch.
-- Ant nạp một bộ thư viện hoặc task bổ sung khác với cấu hình của dự án.
-- Lệnh kiểm tra môi trường thành công nhưng build vẫn thất bại do lỗi trong `build.xml`, mã nguồn hoặc dependency.
+- Ant is installed, yet the shell reports that the `ant` command is not found.
+- The machine has multiple Ant installations and the terminal is invoking an older one than expected.
+- Ant launches with a different JDK than the one used by the IDE.
+- Java runs, but lacks the compiler required for the compilation target.
+- Ant loads a different set of libraries or optional tasks than configured for the project.
+- Environment check commands succeed, yet the build still fails due to errors in `build.xml`, source code, or dependencies.
 
-Vì vậy, xác minh môi trường là bước kiểm tra khả năng khởi động và thông tin runtime trước khi phân tích sâu một lỗi build.
+Therefore, verifying the environment is a step to check startup capability and runtime information before deeply analyzing a build failure.
 
-## 2. Kiểm tra nhanh bằng ant -version
+## 2. Quick Check with ant -version
 
-### 2.1. Mục đích của lệnh
+### 2.1. Purpose of the Command
 
-Chạy lệnh sau trong terminal:
+Run the following command in a terminal:
 
 ```bash
 ant -version
 ```
 
-Tùy phiên bản Ant, kết quả có dạng tương tự:
+Depending on the Ant version, the output looks similar to:
 
 ```text
 Apache Ant(TM) version 1.10.x compiled on ...
 ```
 
-Đây là thông tin minh họa; số phiên bản và phần ngày biên dịch phụ thuộc bản Ant được cài. Nếu terminal in ra thông tin phiên bản, điều đó cho biết shell đã tìm thấy launcher và launcher đã khởi động đủ để Ant in thông tin phiên bản.
+This is illustrative information; the version number and compilation date depend on the installed Ant release. If the terminal prints version information, it indicates that the shell found the launcher and the launcher started far enough for Ant to print its version.
 
-`-version` là tùy chọn dòng lệnh của Ant. Nó yêu cầu Ant in thông tin phiên bản rồi kết thúc. Lệnh này không yêu cầu Ant chạy target `compile`, `test`, `jar` hay target mặc định của dự án. Do đó, có thể dùng nó để kiểm tra cài đặt mà không cần đặt mình trong một dự án có `build.xml`.
+`-version` is an Ant command-line option. It instructs Ant to print version information and then exit. This command does not tell Ant to run targets such as `compile`, `test`, `jar`, or the project's default target. Thus, you can use it to verify the installation without being inside a project with a `build.xml`.
 
-### 2.2. Cách đọc kết quả
+### 2.2. How to Read the Output
 
-Khi đọc kết quả, hãy chú ý:
+When reading the output, pay attention to:
 
-1. **Có nhận diện được Ant hay không:** nếu lệnh in thông tin phiên bản, launcher đã được tìm thấy và chạy được.
-2. **Phiên bản nào đang được sử dụng:** đối chiếu số phiên bản với yêu cầu của dự án hoặc môi trường nhóm đã thống nhất.
-3. **Bản cài có đúng dự kiến không:** nếu máy có nhiều bản Ant, phiên bản in ra giúp phát hiện terminal có thể đang gọi nhầm bản.
+1. **Whether Ant is recognized:** if the command prints version information, the launcher was found and executed.
+2. **Which version is being used:** cross-check the version number against the project's requirements or the team's agreed-upon environment.
+3. **Whether the expected installation is used:** if the machine has multiple Ant installations, the printed version helps detect when the terminal may be invoking the wrong one.
 
-Lệnh thành công chỉ xác nhận Ant khởi động được. Nó chưa chứng minh rằng JDK có compiler phù hợp, dependency của dự án đã đầy đủ, file `build.xml` hợp lệ hay toàn bộ quy trình build chạy thành công.
+The command succeeding only confirms that Ant can start. It does not prove that the JDK has the right compiler, that project dependencies are complete, that `build.xml` is valid, or that the entire build process succeeds.
 
-### 2.3. Nếu lệnh không chạy được
+### 2.3. If the Command Fails to Run
 
-Thông báo lỗi khác nhau theo hệ điều hành và shell, nhưng thường thuộc một trong các trường hợp sau:
+Error messages vary by operating system and shell, but generally fall into one of the following cases:
 
-| Hiện tượng | Ý nghĩa có thể có | Hướng kiểm tra |
+| Symptom | Possible meaning | What to check |
 |---|---|---|
-| `ant` không được nhận diện hoặc không tìm thấy lệnh | Shell không tìm thấy launcher Ant | Kiểm tra Ant đã được cài chưa và thư mục `bin` của Ant đã nằm trong `PATH` chưa |
-| Báo không thể tìm thấy Java hoặc không khởi động được JVM | Launcher không tìm được Java phù hợp hoặc cấu hình Java sai | Kiểm tra `JAVA_HOME`, `PATH` và lệnh `java -version` |
-| Ant chạy nhưng in ra phiên bản khác dự kiến | Có thể có nhiều bản Ant trên máy hoặc thứ tự `PATH` chưa đúng | Xác định đường dẫn launcher đang được gọi |
-| Lỗi liên quan đến thư viện hoặc class loading khi khởi động | Cấu hình thư viện Ant hoặc môi trường Java có thể không phù hợp | Thu thập báo cáo bằng `ant -diagnostics` nếu lệnh đã khởi động đủ để thực hiện tùy chọn này |
+| `ant` is not recognized or command not found | The shell cannot find the Ant launcher | Check whether Ant is installed and whether Ant's `bin` directory is in `PATH` |
+| Reports inability to find Java or start JVM | The launcher cannot find a suitable Java or Java configuration is wrong | Check `JAVA_HOME`, `PATH`, and the `java -version` command |
+| Ant runs but prints an unexpected version | There may be multiple Ant installations on the machine or `PATH` order is incorrect | Identify the path of the launcher being invoked |
+| Library or class loading error on startup | Ant library configuration or Java environment may be unsuitable | Collect a report with `ant -diagnostics` if the command starts far enough to execute this option |
 
-Nếu shell không tìm thấy lệnh `ant`, `ant -diagnostics` cũng không thể giải quyết vấn đề vì chính launcher Ant chưa được gọi. Trước hết cần xác định vị trí cài đặt và cấu hình đường dẫn thực thi.
+If the shell cannot find the `ant` command, `ant -diagnostics` cannot solve the issue either because the Ant launcher itself is not invoked. First, locate the installation and configure the executable path.
 
-## 3. Xác định shell đang gọi chương trình nào
+## 3. Identifying Which Program the Shell Is Invoking
 
-Khi một máy cài nhiều phiên bản Ant, chỉ nhìn vào việc lệnh `ant` chạy được là chưa đủ. Cần biết chính xác file thực thi nào được shell chọn.
+When a machine has multiple Ant versions installed, seeing that the `ant` command runs is not enough. You need to know the exact executable file selected by the shell.
 
 ### 3.1. Windows PowerShell
 
-Trong PowerShell, dùng:
+In PowerShell, use:
 
 ```powershell
 Get-Command ant -All
 ```
 
-Lệnh này liệt kê các lệnh có tên `ant` mà PowerShell có thể phân giải, bao gồm những kết quả phù hợp trong môi trường hiện tại. Có thể kiểm tra riêng các biến môi trường:
+This command lists the commands named `ant` that PowerShell can resolve, including matching entries in the current environment. You can inspect individual environment variables:
 
 ```powershell
 $env:ANT_HOME
@@ -96,11 +96,11 @@ $env:JAVA_HOME
 $env:Path -split ';'
 ```
 
-`ANT_HOME` và `JAVA_HOME` có thể không được thiết lập; khi đó launcher có thể được tìm thấy thông qua `PATH` và Java cũng có thể được tìm thấy qua `PATH`. Điều quan trọng là xác định cách launcher thực tế đang được gọi.
+`ANT_HOME` and `JAVA_HOME` may not be set; in that case, the launcher may be found via `PATH` and Java may also be found via `PATH`. What matters is determining how the actual launcher is being invoked.
 
 ### 3.2. Windows Command Prompt
 
-Trong Command Prompt (`cmd.exe`), dùng:
+In Command Prompt (`cmd.exe`), use:
 
 ```bat
 where ant
@@ -109,11 +109,11 @@ echo %JAVA_HOME%
 echo %PATH%
 ```
 
-`where ant` liệt kê các file có tên phù hợp được tìm thấy theo cơ chế tìm kiếm lệnh của Windows. Nếu có nhiều kết quả, hãy chú ý thứ tự và đường dẫn của từng kết quả. Kết quả đầu tiên thường là ứng viên được gọi khi nhập `ant` trong cửa sổ đó.
+`where ant` lists matching files found according to Windows command search rules. If there are multiple results, pay attention to the order and path of each result. The first result is usually the candidate invoked when typing `ant` in that window.
 
-### 3.3. Linux và macOS
+### 3.3. Linux and macOS
 
-Trong shell như Bash hoặc Zsh, dùng:
+In shells such as Bash or Zsh, use:
 
 ```bash
 command -v ant
@@ -123,42 +123,42 @@ printf '%s\n' "$JAVA_HOME"
 printf '%s\n' "$PATH" | tr ':' '\n'
 ```
 
-`command -v` cho biết cách shell phân giải lệnh `ant`; `type -a` có thể cho thấy nhiều định nghĩa hoặc vị trí cùng tên. Nếu kết quả là alias, function hoặc script bọc lệnh, cần kiểm tra nó trước khi kết luận launcher nào đang chạy.
+`command -v` shows how the shell resolves the `ant` command; `type -a` can reveal multiple definitions or locations with the same name. If the result is an alias, function, or wrapper script, inspect it before concluding which launcher is running.
 
-### 3.4. Vì sao cần kiểm tra đường dẫn?
+### 3.4. Why Check the Path?
 
-Giả sử máy có hai bản cài:
+Suppose a machine has two installations:
 
 ```text
 C:\tools\apache-ant-1.10.14\bin\ant.bat
 C:\tools\apache-ant-1.10.16\bin\ant.bat
 ```
 
-Nếu thư mục của bản `1.10.14` đứng trước thư mục của bản `1.10.16` trong `PATH`, shell có thể tiếp tục gọi bản cũ dù bản mới đã được cài. Cập nhật `ANT_HOME` nhưng quên cập nhật `PATH` cũng có thể tạo ra trạng thái không nhất quán.
+If the `1.10.14` directory precedes the `1.10.16` directory in `PATH`, the shell may keep invoking the older version even after the newer one is installed. Updating `ANT_HOME` while forgetting to update `PATH` can also create an inconsistent state.
 
-Trên Linux hoặc macOS, tình huống tương tự có thể xảy ra khi Ant được cài từ package manager và đồng thời có một bản cài thủ công trong thư mục riêng. Lệnh `command -v ant` và `type -a ant` giúp xác định thứ tự phân giải hiện tại.
+On Linux or macOS, a similar situation can occur when Ant is installed via a package manager alongside a manual installation in a separate directory. The `command -v ant` and `type -a ant` commands help determine the current resolution order.
 
-Sau khi biết launcher đang được gọi, chạy lại `ant -version` để xác nhận phiên bản của chính launcher đó.
+Once you know which launcher is being invoked, run `ant -version` again to confirm that specific launcher's version.
 
-## 4. Kiểm tra Java mà Ant có thể sử dụng
+## 4. Checking Which Java Ant Can Use
 
-### 4.1. Kiểm tra Java từ terminal
+### 4.1. Checking Java from the Terminal
 
-Chạy:
+Run:
 
 ```bash
 java -version
 ```
 
-Lệnh này hiển thị phiên bản Java mà shell tìm được khi gọi `java`. Đây là bước kiểm tra độc lập hữu ích, nhưng cần nhớ rằng launcher Ant có thể sử dụng Java theo `JAVA_HOME` hoặc một cấu hình riêng. Vì vậy, `java -version` là thông tin đối chiếu; báo cáo của chính tiến trình Ant sẽ cho biết rõ hơn môi trường Ant đang nhìn thấy.
+This command displays the Java version the shell finds when invoking `java`. It is a useful independent check, but keep in mind that the Ant launcher might use Java according to `JAVA_HOME` or a separate configuration. Therefore, `java -version` serves as a reference; the report from the Ant process itself gives a clearer picture of the environment Ant sees.
 
-Kiểm tra `JAVA_HOME`:
+Check `JAVA_HOME`:
 
 ```text
-JAVA_HOME = thư mục gốc của JDK
+JAVA_HOME = JDK root directory
 ```
 
-Ví dụ về hình dạng đường dẫn:
+Examples of path formats:
 
 ```text
 Windows: C:\Program Files\Java\jdk-21
@@ -166,60 +166,60 @@ Linux:   /usr/lib/jvm/jdk-21
 macOS:   /Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home
 ```
 
-Đây chỉ là ví dụ về hình dạng đường dẫn. Đường dẫn thật phụ thuộc cách cài JDK trên máy. `JAVA_HOME` thường trỏ đến thư mục chứa các thư mục con như `bin`, `conf` và `lib`; không đặt nó trỏ thẳng vào `bin`.
+These are just examples of path formats. The actual path depends on how the JDK is installed on the machine. `JAVA_HOME` usually points to the directory containing subdirectories such as `bin`, `conf`, and `lib`; do not point it directly to `bin`.
 
-Nếu muốn shell tìm thấy lệnh Java qua `PATH`, thư mục `bin` bên trong JDK thường cần được thêm vào `PATH`:
+If you want the shell to find Java commands via `PATH`, the `bin` directory inside the JDK usually needs to be added to `PATH`:
 
 ```text
 %JAVA_HOME%\bin       (Windows)
 $JAVA_HOME/bin        (Linux/macOS)
 ```
 
-### 4.2. Phân biệt Java chạy Ant và Java của dự án
+### 4.2. Distinguishing Java Running Ant from Project Java
 
-Một điểm dễ nhầm là phiên bản Java được dùng để chạy Ant không nhất thiết là phiên bản bytecode mà dự án muốn tạo ra.
+A common point of confusion is that the Java version used to run Ant is not necessarily the bytecode version the project intends to produce.
 
-- **Java chạy Ant:** JVM khởi động tiến trình Ant. Đây là môi trường cần xem khi đọc `ant -diagnostics`.
-- **Java dùng để biên dịch:** compiler và các tùy chọn mà target `javac` sử dụng. Dự án có thể cấu hình source, target, release hoặc chọn executable/compiler riêng.
-- **Java chạy ứng dụng:** JVM được dùng khi thực thi sản phẩm sau build. Nó có thể là một môi trường khác với máy build.
+- **Java running Ant:** the JVM that starts the Ant process. This is the environment to inspect when reading `ant -diagnostics`.
+- **Java used for compilation:** the compiler and options used by the `javac` target. A project can configure source, target, release, or select a separate executable/compiler.
+- **Java running the application:** the JVM used when executing the post-build product. It may be a different environment from the build machine.
 
-Ví dụ, Ant có thể chạy trên JDK mới hơn nhưng dự án được cấu hình biên dịch theo mức tương thích Java thấp hơn. Ngược lại, Ant có thể khởi động được trên một runtime nhưng target biên dịch thất bại vì không có compiler hoặc vì cấu hình compiler không phù hợp.
+For example, Ant might run on a newer JDK while the project is configured to compile at a lower Java compatibility level. Conversely, Ant might start on a runtime yet the compile target fails because there is no compiler or because compiler settings are incompatible.
 
-Do đó, đừng kết luận dự án hỗ trợ một phiên bản Java chỉ dựa trên dòng `java.version` trong báo cáo Ant. Hãy đối chiếu với cấu hình biên dịch của dự án và yêu cầu runtime thực tế.
+Therefore, do not conclude that a project supports a given Java version based solely on the `java.version` line in Ant's report. Cross-check against the project's compilation configuration and actual runtime requirements.
 
-## 5. Kiểm tra chi tiết bằng ant -diagnostics
+## 5. Detailed Inspection with ant -diagnostics
 
-### 5.1. Mục đích của lệnh
+### 5.1. Purpose of the Command
 
-Sau khi `ant -version` xác nhận Ant khởi động được, chạy:
+After `ant -version` confirms Ant can start, run:
 
 ```bash
 ant -diagnostics
 ```
 
-Tùy chọn `-diagnostics` yêu cầu Ant in báo cáo chứa thông tin kỹ thuật có ích khi chẩn đoán hoặc báo cáo sự cố. Báo cáo có thể dài hơn nhiều so với kết quả `-version`, bởi Ant cần cung cấp thêm thông tin về phiên bản, Java runtime, hệ điều hành, đường dẫn, classpath, thư viện và các thành phần mà môi trường hiện tại nhận diện được.
+The `-diagnostics` option tells Ant to print a report containing technical information useful for diagnosing or reporting issues. The report can be much longer than `-version` output because Ant needs to provide additional details about versions, Java runtime, operating system, paths, classpath, libraries, and components recognized in the current environment.
 
-Đây là tùy chọn chẩn đoán của chương trình Ant. Nó không phải tên target trong `build.xml`, cũng không phải một task mà dự án phải tự khai báo. Khi gọi tùy chọn này, mục tiêu là thu thập thông tin môi trường; Ant không thực hiện target build mặc định chỉ vì ta chạy `ant -diagnostics`.
+This is a diagnostic option of the Ant program. It is not a target name in `build.xml`, nor a task the project has to declare. When invoking this option, the goal is to collect environment information; Ant does not execute the default build target simply because you ran `ant -diagnostics`.
 
-### 5.2. Những nhóm thông tin thường gặp
+### 5.2. Common Information Groups
 
-Nội dung cụ thể và cách trình bày thay đổi theo phiên bản Ant, phiên bản Java và hệ điều hành. Báo cáo thường cung cấp một số nhóm thông tin sau:
+Exact contents and formatting vary by Ant version, Java version, and operating system. The report typically provides several of the following groups of information:
 
-| Nhóm | Thông tin cần quan tâm | Ý nghĩa khi chẩn đoán |
+| Group | Information of interest | Diagnostic meaning |
 |---|---|---|
-| Ant version | Phiên bản và thông tin build của Ant | Xác nhận tiến trình đang dùng bản Ant nào |
-| Ant installation/library | Vị trí cài đặt hoặc các thư viện Ant được nạp | Phát hiện nhiều bản cài, thư viện bổ sung hoặc classpath bất thường |
-| Java runtime | Phiên bản Java, Java home và thông tin JVM | Xác định Java thực sự đang chạy tiến trình Ant |
-| Operating system | Tên, phiên bản hoặc kiến trúc hệ điều hành | Phát hiện khác biệt giữa máy phát triển và máy CI |
-| System properties | Một số thuộc tính hệ thống mà JVM cung cấp | Kiểm tra các giá trị như thư mục làm việc, Java home và classpath |
-| XML/parser support | Thông tin parser hoặc khả năng xử lý XML | Hữu ích khi điều tra lỗi đọc file build hoặc thành phần XML |
-| Optional tasks/libraries | Các task hoặc thư viện bổ sung mà Ant nhận diện được | Hỗ trợ tìm nguyên nhân thiếu task hoặc thiếu thư viện tích hợp |
+| Ant version | Ant version and build information | Confirms which Ant version the process is using |
+| Ant installation/library | Installation location or loaded Ant libraries | Detects multiple installations, extra libraries, or unusual classpaths |
+| Java runtime | Java version, Java home, and JVM information | Identifies the Java actually running the Ant process |
+| Operating system | Operating system name, version, or architecture | Detects differences between development machines and CI machines |
+| System properties | Certain system properties provided by the JVM | Checks values such as working directory, Java home, and classpath |
+| XML/parser support | Parser details or XML processing capability | Useful when investigating build file parsing errors or XML components |
+| Optional tasks/libraries | Additional tasks or libraries recognized by Ant | Helps identify missing tasks or missing integration libraries |
 
-Không phải mọi phiên bản đều in cùng một tập trường hoặc cùng nhãn. Hãy đọc theo nhóm thông tin và đối chiếu với phiên bản đang dùng, thay vì phụ thuộc vào một dòng cố định trong báo cáo.
+Not every version prints the same set of fields or the exact same labels. Read by information group and cross-check with the version in use, rather than relying on a fixed line in the report.
 
-### 5.3. Ví dụ rút gọn về cách đọc báo cáo
+### 5.3. Condensed Example of Reading the Report
 
-Một báo cáo minh họa có thể chứa các thông tin tương tự:
+An illustrative report might contain information similar to:
 
 ```text
 ------- Ant diagnostics report -------
@@ -237,151 +237,151 @@ System properties:  ...
 --------------------------------------
 ```
 
-Đây là ví dụ rút gọn để minh họa các loại thông tin có thể xuất hiện, không phải định dạng đầu ra cố định. Khi đọc báo cáo thực tế, hãy lần lượt xác định:
+This is a condensed example illustrating the types of information that can appear, not a fixed output format. When reading an actual report, check sequentially:
 
-1. Ant version có đúng bản mong đợi không?
-2. Java version và Java home có trỏ đến JDK dự kiến không?
-3. OS name và architecture có phù hợp với môi trường chạy không?
-4. Ant installation và các thư viện được nạp có thuộc đúng bản cài không?
-5. Có thông tin nào cho thấy classpath, parser hoặc task bổ sung bị thiếu hay trùng lặp không?
+1. Is Ant version the expected release?
+2. Do Java version and Java home point to the expected JDK?
+3. Do OS name and architecture match the execution environment?
+4. Do Ant installation and loaded libraries belong to the right installation?
+5. Is there any indication that classpath, parser, or optional tasks are missing or duplicated?
 
-Nếu Ant được gọi từ terminal nhưng IDE có cấu hình Ant riêng, hãy so sánh thông tin tương ứng giữa hai môi trường. Chúng có thể khác nhau dù cùng mở một thư mục dự án.
+If Ant is invoked from the terminal while an IDE has its own Ant configuration, compare the corresponding information between the two environments. They can differ even when opening the exact same project directory.
 
-### 5.4. Lưu báo cáo để chia sẻ khi cần
+### 5.4. Saving the Report for Sharing When Needed
 
-Khi cần gửi thông tin cho người hỗ trợ hoặc đính kèm vào báo cáo lỗi, có thể chuyển đầu ra vào file:
+When you need to send details to someone helping you or attach them to a bug report, you can redirect the output to a file:
 
 ```bash
 ant -diagnostics > ant-diagnostics.txt 2>&1
 ```
 
-Lệnh này lưu cả đầu ra thông thường và thông báo lỗi vào `ant-diagnostics.txt` trong thư mục làm việc hiện tại trên các shell phổ biến như Bash, PowerShell và Command Prompt. Nếu muốn lưu ở vị trí khác, thay tên file bằng đường dẫn phù hợp với shell đang dùng.
+This command saves both standard output and error messages to `ant-diagnostics.txt` in the current working directory across common shells such as Bash, PowerShell, and Command Prompt. If you want to save it elsewhere, replace the filename with a path suitable for your shell.
 
-Trước khi chia sẻ báo cáo, hãy đọc nội dung và che thông tin nhạy cảm nếu xuất hiện. Báo cáo chẩn đoán có thể chứa tên người dùng hệ điều hành, đường dẫn thư mục cá nhân, classpath, tham số JVM hoặc các thuộc tính hệ thống. Những thông tin này có thể tiết lộ cấu trúc máy hoặc cấu hình nội bộ. Không gửi nguyên văn một báo cáo công khai nếu chưa kiểm tra nội dung.
+Before sharing the report, read its contents and mask sensitive information if present. A diagnostic report may include the OS username, personal directory paths, classpath, JVM arguments, or system properties. This information can reveal machine layout or internal configurations. Do not post a report publicly verbatim without checking its contents first.
 
-## 6. Đọc hai lệnh cùng nhau
+## 6. Reading Both Commands Together
 
-`ant -version` và `ant -diagnostics` phục vụ hai mức kiểm tra khác nhau:
+`ant -version` and `ant -diagnostics` serve two different levels of verification:
 
-| Lệnh | Câu hỏi chính | Kết quả mong đợi |
+| Command | Primary question | Expected result |
 |---|---|---|
-| `ant -version` | Launcher Ant có chạy được và đang là phiên bản nào? | In thông tin phiên bản rồi kết thúc |
-| `ant -diagnostics` | Tiến trình Ant đang chạy trong môi trường kỹ thuật nào? | In báo cáo chẩn đoán chi tiết |
+| `ant -version` | Can the Ant launcher run, and what version is it? | Prints version information and exits |
+| `ant -diagnostics` | What technical environment is the Ant process running in? | Prints a detailed diagnostic report |
 
-Một quy trình kiểm tra thực tế có thể đi theo thứ tự:
+A practical verification workflow can follow this sequence:
 
 ```mermaid
 flowchart TD
-    A["Mở terminal mới"] --> B["Tìm launcher: Get-Command / where / command -v"]
-    B --> C{"Shell tìm thấy ant?"}
-    C -->|"Không"| D["Kiểm tra cài đặt và PATH"]
+    A["Open a new terminal"] --> B["Find launcher: Get-Command / where / command -v"]
+    B --> C{"Did the shell find ant?"}
+    C -->|"No"| D["Check installation and PATH"]
     D --> B
-    C -->|"Có"| E["Chạy ant -version"]
-    E --> F{"Ant in phiên bản?"}
-    F -->|"Không"| G["Kiểm tra Java và launcher"]
+    C -->|"Yes"| E["Run ant -version"]
+    E --> F{"Did Ant print its version?"}
+    F -->|"No"| G["Check Java and launcher"]
     G --> E
-    F -->|"Có"| H["Chạy ant -diagnostics"]
-    H --> I["Đối chiếu Java, Ant, OS và thư viện"]
-    I --> J["Nếu cần, mới chạy target build của dự án"]
+    F -->|"Yes"| H["Run ant -diagnostics"]
+    H --> I["Compare Java, Ant, OS, and libraries"]
+    I --> J["Only then, run project build targets if needed"]
 ```
 
-Thứ tự này giúp thu hẹp phạm vi sự cố. Nếu shell chưa tìm thấy Ant, chưa cần phân tích `build.xml`. Nếu Ant đã in phiên bản nhưng Java home sai, hãy giải quyết môi trường Java trước khi kết luận lỗi nằm trong dự án. Nếu báo cáo môi trường phù hợp, bước tiếp theo mới là chạy target thực tế để thu thập lỗi build.
+This sequence helps narrow down the scope of an issue. If the shell has not yet found Ant, there is no need to analyze `build.xml`. If Ant prints its version but Java home is wrong, resolve the Java environment before concluding the bug is in the project. If the environment report looks appropriate, the next step is running actual targets to collect build errors.
 
-## 7. Xử lý các tình huống thường gặp
+## 7. Handling Common Scenarios
 
-### 7.1. Ant đã cài nhưng terminal báo không tìm thấy lệnh
+### 7.1. Ant Is Installed, but the Terminal Reports Command Not Found
 
-Nguyên nhân thường là thư mục `bin` của Ant chưa nằm trong `PATH`, hoặc terminal đang dùng một môi trường chưa được cập nhật sau khi thay đổi biến môi trường.
+The cause is usually that Ant's `bin` directory is not in `PATH`, or the terminal is using an environment that was not updated after changing environment variables.
 
-Các bước xử lý:
+Resolution steps:
 
-1. Xác định thư mục gốc cài đặt Ant, nơi có các thư mục con như `bin` và `lib`.
-2. Nếu dùng `ANT_HOME`, đặt nó trỏ đến thư mục gốc đó.
-3. Thêm thư mục `bin` của Ant vào `PATH`.
-4. Mở terminal mới để nhận biến môi trường mới.
-5. Chạy `Get-Command ant -All`, `where ant` hoặc `command -v ant` tùy shell.
-6. Chạy lại `ant -version`.
+1. Locate the Ant installation root directory, where subdirectories such as `bin` and `lib` reside.
+2. If using `ANT_HOME`, set it to point to that root directory.
+3. Add Ant's `bin` directory to `PATH`.
+4. Open a new terminal to pick up the updated environment variables.
+5. Run `Get-Command ant -All`, `where ant`, or `command -v ant` depending on your shell.
+6. Run `ant -version` again.
 
-Không đặt `ANT_HOME` trỏ thẳng đến thư mục `bin`. Cũng không thêm đường dẫn đến file `ant.bat` hoặc `ant` như thể đó là một thư mục trong `PATH`; hãy thêm thư mục chứa launcher.
+Do not set `ANT_HOME` directly to the `bin` directory. Also do not add the path to the `ant.bat` or `ant` file as if it were a directory in `PATH`; add the directory containing the launcher.
 
-### 7.2. Ant chạy nhưng dùng sai phiên bản
+### 7.2. Ant Runs, but Uses the Wrong Version
 
-Kiểm tra tất cả vị trí có lệnh `ant` bằng công cụ tra cứu tương ứng với shell. Nếu có nhiều kết quả, xem thứ tự tìm kiếm và xác định bản nào đứng trước.
+Check all locations containing the `ant` command using your shell's lookup tool. If there are multiple results, inspect the search order and determine which one comes first.
 
-Sau đó:
+Then:
 
-- Sắp xếp lại `PATH` để thư mục `bin` của bản mong muốn được ưu tiên.
-- Cập nhật `ANT_HOME` nếu dự án hoặc script cài đặt dựa vào biến này.
-- Kiểm tra script, alias hoặc function có tên `ant` nếu shell phân giải lệnh qua một lớp bọc.
-- Mở terminal mới và xác nhận lại bằng `ant -version`.
+- Reorder `PATH` so the desired version's `bin` directory takes precedence.
+- Update `ANT_HOME` if the project or startup script relies on this variable.
+- Check for any script, alias, or function named `ant` if the shell resolves the command through a wrapper layer.
+- Open a new terminal and confirm again with `ant -version`.
 
-Chỉ sửa một trong hai biến `ANT_HOME` hoặc `PATH` có thể chưa đủ nếu chúng vẫn trỏ đến hai bản cài khác nhau.
+Changing only one of `ANT_HOME` or `PATH` may not be enough if they still point to two different installations.
 
-### 7.3. Ant chạy bằng JDK không đúng
+### 7.3. Ant Runs with the Wrong JDK
 
-Nếu `ant -diagnostics` cho thấy Java version hoặc Java home khác với mong đợi, hãy kiểm tra:
+If `ant -diagnostics` shows a different Java version or Java home than expected, check:
 
-- `JAVA_HOME` có trỏ đến đúng thư mục gốc JDK không?
-- `PATH` có chứa `JAVA_HOME/bin` theo đúng thứ tự ưu tiên không?
-- Có nhiều bản Java cùng được cài và một bản khác đang đứng trước không?
-- IDE có cấu hình JDK hoặc Ant runtime riêng không?
-- Có script khởi động hoặc biến cấu hình nào chọn một executable Java khác không?
+- Does `JAVA_HOME` point to the right JDK root directory?
+- Does `PATH` contain `JAVA_HOME/bin` in the right priority order?
+- Are multiple Java versions installed with another taking precedence?
+- Does the IDE have a separate JDK or Ant runtime setting?
+- Is a startup script or configuration variable selecting a different Java executable?
 
-Sau khi chỉnh sửa, mở terminal mới và chạy lại cả `java -version`, `ant -version` và `ant -diagnostics`. Dòng `Java home` trong báo cáo Ant là thông tin quan trọng để xác nhận JVM thực tế của tiến trình Ant.
+After making adjustments, open a new terminal and re-run `java -version`, `ant -version`, and `ant -diagnostics`. The `Java home` line in Ant's report is key information for confirming the actual JVM of the Ant process.
 
-### 7.4. Diagnostics thành công nhưng target javac thất bại
+### 7.4. Diagnostics Succeed, but the javac Target Fails
 
-Điều này không mâu thuẫn. `ant -diagnostics` xác nhận Ant có thể khởi động và thu thập thông tin môi trường. Nó không biên dịch mã nguồn của dự án.
+This is not a contradiction. `ant -diagnostics` confirms Ant can start and collect environment information. It does not compile the project's source code.
 
-Khi task `javac` thất bại, hãy xem thông báo lỗi và cấu hình target liên quan:
+When the `javac` task fails, inspect the error message and the related target configuration:
 
-- JDK đang dùng có cung cấp compiler cần thiết không?
-- `srcdir` và `destdir` có đúng không?
-- Classpath có chứa các thư viện mà mã nguồn cần không?
-- Các tùy chọn `source`, `target` hoặc `release` có phù hợp với compiler không?
-- Nếu task được cấu hình chạy compiler ngoài bằng `fork`, executable được chỉ định có tồn tại và thuộc JDK dự kiến không?
-- Mã nguồn có lỗi biên dịch thực sự không?
+- Does the JDK in use provide the necessary compiler?
+- Are `srcdir` and `destdir` correct?
+- Does the classpath contain the libraries required by the source code?
+- Are `source`, `target`, or `release` options compatible with the compiler?
+- If the task is configured to run an external compiler with `fork`, does the specified executable exist and belong to the expected JDK?
+- Does the source code have an actual compilation error?
 
-Không nên thay đổi `PATH` hoặc cài lại Ant chỉ vì một lỗi cú pháp Java hay lỗi dependency trong target. Hãy dùng thông tin diagnostics để xác nhận môi trường rồi điều tra cấu hình build và thông báo lỗi cụ thể.
+Do not modify `PATH` or reinstall Ant simply because of a Java syntax error or a dependency error in a target. Use the diagnostic information to verify the environment, then investigate the build configuration and specific error messages.
 
-### 7.5. Thiếu task hoặc thư viện bổ sung
+### 7.5. Missing Optional Tasks or Extension Libraries
 
-Ant cung cấp nhiều task tích hợp, nhưng một số chức năng mở rộng cần thư viện bổ sung hoặc task do dự án tự định nghĩa. Nếu build báo không nhận diện được một task, hãy xác định task đó đến từ Ant core, thư viện optional hay một phần cấu hình riêng của dự án.
+Ant provides many built-in tasks, but some extended features require additional libraries or project-defined custom tasks. If the build reports an unrecognized task, determine whether that task comes from core Ant, an optional library, or part of the project's own configuration.
 
-Trong báo cáo diagnostics, kiểm tra thông tin thư viện và classpath mà Ant nhận diện được. Tiếp đó đối chiếu với cách dự án nạp thư viện, chẳng hạn `lib`, `taskdef`, `typedef` hoặc cấu hình classpath trong `build.xml`. Một thư viện tồn tại trên máy nhưng không được nạp vào classloader phù hợp vẫn có thể dẫn đến lỗi không tìm thấy task.
+In the diagnostic report, check the library and classpath information recognized by Ant. Next, cross-check against how the project loads libraries, such as `lib`, `taskdef`, `typedef`, or classpath configuration in `build.xml`. A library existing on disk that is not loaded into the appropriate classloader can still lead to a task-not-found error.
 
-## 8. Checklist xác minh trước khi chạy build
+## 8. Pre-Build Verification Checklist
 
-Trước khi chạy target của một dự án Ant, có thể ghi nhận các thông tin sau:
+Before running targets of an Ant project, you can record the following details:
 
-| Nội dung | Cách xác nhận | Kết quả cần ghi nhận |
+| Item | How to verify | Details to record |
 |---|---|---|
-| Launcher được shell chọn | `Get-Command ant -All`, `where ant` hoặc `command -v ant` | Đường dẫn và thứ tự launcher |
-| Phiên bản Ant | `ant -version` | Phiên bản thực tế |
-| Java được shell chọn | `java -version` | Phiên bản Java theo PATH hiện tại |
-| Java chạy tiến trình Ant | `ant -diagnostics` | Java version và Java home trong báo cáo |
-| Thư mục cài Ant và thư viện | `ant -diagnostics` | Vị trí Ant, các thư viện được nhận diện |
-| Hệ điều hành và kiến trúc | `ant -diagnostics` | OS name, version hoặc architecture được báo cáo |
-| Cấu hình dự án | Đọc `build.xml` và các file cấu hình được tham chiếu | Target, classpath, compiler và đầu vào liên quan |
+| Launcher selected by shell | `Get-Command ant -All`, `where ant`, or `command -v ant` | Launcher path and order |
+| Ant version | `ant -version` | Actual version |
+| Java selected by shell | `java -version` | Java version according to current PATH |
+| Java running Ant process | `ant -diagnostics` | Java version and Java home in the report |
+| Ant installation directory and libraries | `ant -diagnostics` | Ant location, recognized libraries |
+| Operating system and architecture | `ant -diagnostics` | Reported OS name, version, or architecture |
+| Project configuration | Read `build.xml` and referenced config files | Targets, classpath, compiler, and relevant inputs |
 
-Checklist này giúp ghi lại môi trường khi so sánh máy cá nhân, máy của thành viên khác và máy CI. Nó không thay thế việc chạy build; nó tạo dữ liệu nền để khi build thất bại, nhóm biết nên bắt đầu điều tra từ đâu.
+This checklist helps document the environment when comparing a personal machine, teammates' machines, and CI machines. It does not replace running the build; it establishes baseline data so that when a build fails, the team knows where to begin investigating.
 
-## 9. Giới hạn của hai lệnh kiểm tra
+## 9. Limitations of These Two Verification Commands
 
-Hai lệnh này cung cấp bằng chứng về môi trường khởi động Ant, nhưng không xác nhận toàn bộ sản phẩm build.
+These two commands provide evidence about the Ant startup environment, but they do not verify the entire build output.
 
-| Điều đã được xác nhận | Điều chưa được xác nhận |
+| What is confirmed | What is not yet confirmed |
 |---|---|
-| Shell có thể gọi launcher Ant | Tất cả thành viên trong nhóm đều có cùng cấu hình |
-| Ant in được thông tin phiên bản | File `build.xml` của dự án hợp lệ |
-| Tiến trình Ant cung cấp được báo cáo runtime | Mọi dependency của dự án đều có sẵn |
-| Có thể xem Java home và thông tin hệ thống mà Ant nhận diện | Compiler chắc chắn biên dịch được mã nguồn của dự án |
-| Có thể xem một số thư viện và thành phần Ant | Tất cả task tùy chỉnh đều được nạp đúng cách |
+| Shell can invoke the Ant launcher | All team members have the same configuration |
+| Ant can print version information | The project's `build.xml` file is valid |
+| Ant process can produce a runtime report | All project dependencies are available |
+| Java home and system info seen by Ant can be inspected | The compiler can definitely compile the project's source code |
+| Some Ant libraries and components can be inspected | All custom tasks are loaded properly |
 
-Để xác nhận build của dự án, vẫn cần chạy target phù hợp, ví dụ `ant compile`, `ant test` hoặc target mặc định đã được dự án định nghĩa. Khi target thất bại, cần đọc thông báo lỗi, xem cấu hình liên quan và xác định bước cụ thể gây lỗi.
+To verify the project's build, you still need to run the appropriate target, such as `ant compile`, `ant test`, or the default target defined by the project. When a target fails, read the error message, examine the relevant configuration, and pinpoint the specific step causing the failure.
 
-## 10. Kết luận
+## 10. Conclusion
 
-`ant -version` là phép kiểm tra nhanh để biết launcher Ant có chạy được và phiên bản nào đang được sử dụng. `ant -diagnostics` cung cấp bức tranh chi tiết hơn về môi trường của tiến trình Ant, bao gồm thông tin Java runtime, hệ điều hành, vị trí cài đặt, thư viện và các thành phần hỗ trợ.
+`ant -version` is a quick check to confirm whether the Ant launcher runs and which version is being used. `ant -diagnostics` provides a more detailed picture of the Ant process's environment, including Java runtime details, operating system, installation location, libraries, and supported components.
 
-Khi sử dụng hai lệnh theo đúng thứ tự, người phát triển có thể xác định shell đang gọi bản Ant nào, Ant đang chạy bằng Java nào và môi trường có điểm nào khác với cấu hình dự kiến. Sau khi xác minh xong, hãy tiếp tục chạy target của dự án để kiểm tra quy trình build thực tế. Phân biệt rõ kiểm tra môi trường và kiểm tra build giúp việc tìm nguyên nhân lỗi nhanh và chính xác hơn.
+When using these two commands in the right order, developers can determine which Ant version the shell is invoking, which Java Ant is running on, and where the environment differs from the expected configuration. After verifying, proceed to run project targets to test the actual build process. Clearly separating environment checks from build checks makes finding root causes faster and more accurate.

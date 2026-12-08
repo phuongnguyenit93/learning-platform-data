@@ -1,97 +1,97 @@
 # Punycode
 
-**Punycode** là cách mã hóa các nhãn tên miền có ký tự Unicode thành dạng ASCII tương thích với DNS, để tên miền quốc tế hóa (**Internationalized Domain Name – IDN**) có thể được biểu diễn và phân giải trong hệ thống tên miền truyền thống. Ví dụ, tên miền Unicode `bücher.de` có dạng ASCII-compatible là `xn--bcher-kva.de`.
+**Punycode** is an encoding scheme that translates domain name labels containing Unicode characters into a DNS-compatible ASCII form, allowing Internationalized Domain Names (**IDNs**) to be represented and resolved within the traditional Domain Name System. For example, the Unicode domain `bücher.de` has the ASCII-compatible form `xn--bcher-kva.de`.
 
-Punycode giúp biểu diễn tên miền, nhưng **không mã hóa bí mật, không xác minh chủ sở hữu và không chứng minh website đáng tin cậy**. Kẻ tấn công có thể đăng ký tên miền chứa ký tự Unicode nhìn giống thương hiệu thật (*homograph attack*). Vì vậy ứng dụng phải phân tích và chuẩn hóa hostname bằng thư viện URL/IDNA đáng tin cậy, so sánh tên miền theo dạng canonical và kiểm tra chính sách truy cập ở phía server.
+Punycode helps represent domain names, but it **does not encrypt secrets, does not verify ownership, and does not prove a website is trustworthy**. Attackers can register domains containing Unicode characters that look like real brands (*homograph attacks*). Therefore, applications must parse and normalize hostnames using trusted URL/IDNA libraries, compare domain names in their canonical form, and enforce access policies on the server side.
 
-Bài học thuộc chương **URL và encoding** trong module **Browser Security** (`SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`). Nội dung kết nối cách xử lý URL với ranh giới origin, cookie và ứng dụng web; đồng thời chỉ ra những rủi ro giả mạo tên miền có thể dẫn tới phishing, XSS, CSRF hoặc điều hướng người dùng sang website độc hại.
+This lesson belongs to the **URLs and Encoding** chapter in the **Browser Security** module (`SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`). The content connects URL handling with origin boundaries, cookies, and web applications, while highlighting domain spoofing risks that can lead to phishing, XSS, CSRF, or redirecting users to malicious websites.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao DNS cần biểu diễn tên miền quốc tế hóa bằng ASCII-compatible encoding.
-2. Phân biệt **Unicode domain (U-label)**, **ASCII-compatible domain (A-label)**, Punycode và percent-encoding của URL.
-3. Đọc dạng `xn--...` và giải thích ý nghĩa của tiền tố `xn--`.
-4. Hiểu quan hệ giữa Punycode, IDNA, Unicode normalization, URL parser, DNS và origin của browser.
-5. Nhận diện homograph, mixed-script, ký tự vô hình và lỗi so sánh hostname.
-6. Viết kiểm tra hostname theo allowlist bằng API URL/IDNA chuẩn; không dựa vào hình thức hiển thị của tên miền.
-7. Dùng Node.js để chuyển đổi U-label/A-label, xem hostname và origin mà URL parser thực sự sử dụng.
+1. Explain why DNS requires representing internationalized domain names using ASCII-compatible encoding.
+2. Distinguish **Unicode domain (U-label)**, **ASCII-compatible domain (A-label)**, Punycode, and URL percent-encoding.
+3. Read the `xn--...` form and explain the meaning of the `xn--` prefix.
+4. Understand the relationship between Punycode, IDNA, Unicode normalization, URL parsers, DNS, and browser origins.
+5. Identify homographs, mixed-script labels, invisible characters, and hostname comparison bugs.
+6. Write allowlist hostname checks using standard URL/IDNA APIs rather than relying on the visual appearance of a domain name.
+7. Use Node.js to convert between U-labels and A-labels, and inspect the hostname and origin that a URL parser actually uses.
 
-## 2. Vì sao tên miền cần Punycode?
+## 2. Why do domain names need Punycode?
 
-DNS truyền thống được thiết kế quanh các nhãn tên miền dùng tập ký tự ASCII giới hạn. Trong khi đó, tên miền người dùng muốn nhớ có thể chứa ký tự từ nhiều hệ chữ: tiếng Đức có `ü`, tiếng Pháp có dấu, tiếng Việt có dấu, tiếng Nhật có Kanji/Kana, tiếng Ả Rập có chữ viết từ phải sang trái.
+Traditional DNS was designed around domain labels using a limited ASCII character set. Meanwhile, domain names users want to remember can contain characters from many writing systems: German has `ü`, French has accented letters, Vietnamese has diacritics, Japanese has Kanji/Kana, and Arabic has right-to-left script.
 
-Ví dụ người dùng có thể nhập:
+For example, a user might enter:
 
 ```text
 bücher.de
 ```
 
-Để tương thích với hạ tầng DNS, nhãn `bücher` được chuyển thành:
+To be compatible with DNS infrastructure, the label `bücher` is converted into:
 
 ```text
 xn--bcher-kva.de
 ```
 
-Hai cách viết biểu diễn cùng một tên miền IDN hợp lệ sau khi xử lý theo quy tắc IDNA. Browser có thể hiển thị dạng Unicode hoặc dạng ASCII tùy chính sách an toàn, ngôn ngữ và phiên bản trình duyệt. DNS sử dụng biểu diễn ASCII-compatible tương ứng khi truy vấn.
+The two forms represent the same valid IDN after processing according to IDNA rules. Browsers may display the Unicode form or the ASCII form depending on security policies, language, and browser version. DNS uses the corresponding ASCII-compatible representation when querying.
 
-### Sơ đồ chuyển đổi
+### Conversion flow
 
 ```mermaid
 flowchart TD
-    A["Người dùng nhập URL Unicode<br/>https://bücher.de/"] --> B["URL parser tách thành phần"]
-    B --> C["Xử lý hostname theo IDNA"]
-    C --> D["Chuyển nhãn Unicode sang A-label<br/>xn--bcher-kva.de"]
-    D --> E["Tạo hostname canonical cho URL/origin"]
-    E --> F["DNS phân giải tên miền"]
-    F --> G["Kết nối tới server và kiểm tra TLS"]
-    G --> H["Browser áp dụng SOP/CSP/cookie policy"]
+    A["User enters Unicode URL<br/>https://bücher.de/"] --> B["URL parser splits components"]
+    B --> C["Process hostname per IDNA"]
+    C --> D["Convert Unicode label to A-label<br/>xn--bcher-kva.de"]
+    D --> E["Create canonical hostname for URL/origin"]
+    E --> F["DNS resolves domain name"]
+    F --> G["Connect to server and verify TLS"]
+    G --> H["Browser applies SOP/CSP/cookie policy"]
 ```
 
-Punycode chỉ là một phần trong quá trình. Việc quyết định một nhãn Unicode có hợp lệ làm tên miền hay không thuộc quy tắc **IDNA** và quy trình xử lý tên miền của URL parser. Không phải chuỗi Unicode bất kỳ nào cũng chuyển thành một hostname hợp lệ.
+Punycode is only one part of the process. Determining whether a Unicode label is valid as a domain name belongs to **IDNA** rules and the URL parser's domain processing pipeline. Not every arbitrary Unicode string converts into a valid hostname.
 
-## 3. Phân biệt U-label, A-label, IDN và Punycode
+## 3. Distinguishing U-label, A-label, IDN, and Punycode
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| **IDN** | Tên miền quốc tế hóa, có thể chứa nhãn không phải ASCII | `bücher.de` |
-| **U-label** | Nhãn tên miền ở dạng Unicode đáp ứng quy tắc IDNA | `bücher` |
-| **A-label** | Biểu diễn ASCII-compatible của một U-label hợp lệ | `xn--bcher-kva` |
-| **Punycode** | Thuật toán mã hóa Bootstring dùng để biểu diễn code point Unicode trong chuỗi ASCII | Phần dữ liệu sau tiền tố `xn--` |
-| **IDNA** | Bộ tiêu chuẩn/quy tắc xử lý nhãn tên miền Unicode, gồm kiểm tra tính hợp lệ và chuyển đổi dạng | Xử lý `bücher.de` thành hostname ASCII-compatible |
+| **IDN** | Internationalized Domain Name, which may contain non-ASCII labels | `bücher.de` |
+| **U-label** | Domain label in Unicode form meeting IDNA rules | `bücher` |
+| **A-label** | ASCII-compatible representation of a valid U-label | `xn--bcher-kva` |
+| **Punycode** | Bootstring encoding algorithm used to represent Unicode code points in an ASCII string | Data portion after the `xn--` prefix |
+| **IDNA** | Standard/rule set for processing Unicode domain labels, including validity checks and form conversion | Processing `bücher.de` into an ASCII-compatible hostname |
 
-### 3.1. Tiền tố `xn--` có ý nghĩa gì?
+### 3.1. What does the `xn--` prefix mean?
 
-`xn--` là tiền tố **ACE (ASCII Compatible Encoding)** được dùng trong A-label của IDN. Nó báo hiệu nhãn tiếp theo là biểu diễn Punycode theo quy tắc IDNA, không phải một chuỗi tùy ý chỉ vì có tiền tố đó.
+`xn--` is the **ACE (ASCII Compatible Encoding)** prefix used in IDN A-labels. It signals that the following label is a Punycode representation under IDNA rules, not an arbitrary string merely starting with those characters.
 
-Ví dụ:
+Example:
 
 ```text
 U-label: bücher
 A-label: xn--bcher-kva
 
 
-U-label đầy đủ: bücher.de
-A-label đầy đủ: xn--bcher-kva.de
+Full U-label: bücher.de
+Full A-label: xn--bcher-kva.de
 ```
 
-Một nhãn bắt đầu bằng `xn--` vẫn phải qua kiểm tra IDNA hợp lệ. Không tự cắt tiền tố rồi xem phần còn lại là dữ liệu an toàn; cũng không giả định mọi chuỗi `xn--...` đều round-trip được thành U-label hợp lệ.
+A label starting with `xn--` must still pass IDNA validity checks. Do not manually strip the prefix and treat the remainder as safe data; nor should you assume every `xn--...` string round-trips into a valid U-label.
 
-### 3.2. Punycode không phải encryption
+### 3.2. Punycode is not encryption
 
-Punycode là một phép mã hóa biểu diễn có thể đảo ngược trong phạm vi nhãn hợp lệ. Nó không dùng khóa bí mật, không chống sửa đổi và không che giấu thông tin. Bất kỳ ai cũng có thể chuyển đổi một A-label hợp lệ trở lại U-label.
+Punycode is a reversible representation encoding within the scope of valid labels. It uses no secret key, provides no tamper protection, and conceals no information. Anyone can convert a valid A-label back into a U-label.
 
-Vì vậy:
+Therefore:
 
-- Không dùng Punycode để mã hóa password, token hay dữ liệu nhạy cảm.
-- Không dùng tiền tố `xn--` để kết luận website nguy hiểm hoặc an toàn.
-- Không coi tên miền A-label là bằng chứng chủ sở hữu có liên quan đến thương hiệu mà nó trông giống.
-- Không tự viết thuật toán Punycode hoặc IDNA cho kiểm tra quyền truy cập trong ứng dụng thông thường.
+- Do not use Punycode to encode passwords, tokens, or sensitive data.
+- Do not use the `xn--` prefix to conclude a website is dangerous or safe.
+- Do not treat an A-label domain as proof that the owner is affiliated with the brand it resembles.
+- Do not implement Punycode or IDNA algorithms yourself for access control checks in typical applications.
 
-## 4. Punycode khác percent-encoding như thế nào?
+## 4. How Punycode differs from percent-encoding
 
-Một URL có nhiều thành phần:
+A URL has multiple components:
 
 ```text
 https://user:pass@bücher.de:443/search?q=cà+phê#results
@@ -99,76 +99,76 @@ https://user:pass@bücher.de:443/search?q=cà+phê#results
   scheme      userinfo    host    port     path/query   fragment
 ```
 
-**IDNA/Punycode áp dụng cho hostname** (các nhãn tên miền). **Percent-encoding** biểu diễn byte trong path, query hoặc thành phần URL khác theo quy tắc URL tương ứng. Hai cơ chế giải quyết hai bài toán khác nhau.
+**IDNA/Punycode applies to hostnames** (domain labels). **Percent-encoding** represents bytes in the path, query, or other URL components according to the corresponding URL rules. The two mechanisms solve two different problems.
 
-| Dữ liệu | Cơ chế liên quan | Ví dụ |
+| Data | Relevant mechanism | Example |
 | --- | --- | --- |
-| Tên miền Unicode | IDNA và A-label/Punycode | `bücher.de` → `xn--bcher-kva.de` |
-| Dấu cách trong path | Percent-encoding | `/my files` → `/my%20files` |
-| Ký tự Unicode trong query | URL encoding theo UTF-8 và percent-encoding | `?q=cà phê` có thể được serialize với các byte UTF-8 percent-encoded |
-| Fragment | Quy tắc serialize fragment của URL | `#mục-lục` được URL parser serialize phù hợp |
+| Unicode domain name | IDNA and A-label/Punycode | `bücher.de` → `xn--bcher-kva.de` |
+| Spaces in path | Percent-encoding | `/my files` → `/my%20files` |
+| Unicode characters in query | URL encoding via UTF-8 and percent-encoding | `?q=cà phê` can be serialized with percent-encoded UTF-8 bytes |
+| Fragment | URL fragment serialization rules | `#mục-lục` is serialized appropriately by the URL parser |
 
-Không tự chạy `encodeURIComponent()` trên toàn bộ URL. Nếu encode cả chuỗi, các dấu phân cách như `:`, `/`, `?`, `#` có thể bị biến thành dữ liệu và cấu trúc URL bị phá vỡ. Hãy parse URL bằng API chuẩn, sau đó thao tác đúng thành phần.
+Do not run `encodeURIComponent()` on an entire URL. If you encode the whole string, delimiters like `:`, `/`, `?`, and `#` turn into data and break the URL structure. Parse the URL with standard APIs, then manipulate the appropriate component.
 
-Ví dụ:
+Example:
 
 ```js
 const url = new URL('https://bücher.de/search?q=cà phê');
 
 console.log(url.hostname); // xn--bcher-kva.de
 console.log(url.pathname); // /search
-console.log(url.search);   // query đã được URL parser serialize
+console.log(url.search);   // query serialized by the URL parser
 console.log(url.origin);   // https://xn--bcher-kva.de
 ```
 
-Điểm quan trọng là **hostname được chuyển đổi theo IDNA**, còn path/query được serialize theo quy tắc URL. Không được áp dụng bộ giải mã Punycode cho path hoặc query.
+The key point is that **the hostname is converted per IDNA**, while the path/query is serialized per URL rules. Never apply a Punycode decoder to the path or query.
 
-## 5. IDNA: quy tắc đứng sau Punycode
+## 5. IDNA: the rules behind Punycode
 
-**Internationalized Domain Names in Applications (IDNA)** là bộ quy tắc cho phép ứng dụng xử lý tên miền quốc tế hóa. Punycode là thuật toán biểu diễn; IDNA quy định nhãn Unicode nào được chấp nhận, cách chuyển đổi, cách xác thực và cách xử lý dạng Unicode/ASCII.
+**Internationalized Domain Names in Applications (IDNA)** is the rule set enabling applications to handle internationalized domain names. Punycode is the representation algorithm; IDNA specifies which Unicode labels are accepted, how they are converted, how they are validated, and how Unicode/ASCII forms are handled.
 
-### 5.1. IDNA2008 và UTS #46
+### 5.1. IDNA2008 and UTS #46
 
-Hai khái niệm thường gặp:
+Two common terms:
 
-- **IDNA2008** (RFC 5890–5895): định nghĩa thuật ngữ, quy tắc xử lý, kiểm tra và chuyển đổi tên miền quốc tế hóa.
-- **Unicode IDNA Compatibility Processing (UTS #46)**: cung cấp quy trình tương thích để các ứng dụng xử lý đầu vào Unicode theo cách thân thiện với người dùng hơn, gồm mapping một số ký tự trước khi áp dụng kiểm tra IDNA.
+- **IDNA2008** (RFC 5890–5895): defines terminology, processing rules, validation, and conversion for internationalized domain names.
+- **Unicode IDNA Compatibility Processing (UTS #46)**: provides a compatibility process so applications handle Unicode input in a more user-friendly way, including mapping certain characters before applying IDNA checks.
 
-Các thư viện và nền tảng có thể khác nhau về phiên bản Unicode, mapping và chế độ strict/non-transitional. Browser theo URL Standard sử dụng quy trình domain-to-ASCII dựa trên UTS #46. Node.js cung cấp `domainToASCII()` và `domainToUnicode()` trong module `node:url`; kết quả phụ thuộc phiên bản runtime/ICU được triển khai.
+Libraries and platforms can differ in Unicode version, mappings, and strict/non-transitional modes. Browsers following the URL Standard use a domain-to-ASCII process based on UTS #46. Node.js provides `domainToASCII()` and `domainToUnicode()` in the `node:url` module; results depend on the deployed runtime/ICU version.
 
-**Hệ quả:** không tự giả định rằng hai chuỗi Unicode nhìn giống nhau sẽ luôn được mọi hệ thống xử lý giống nhau. Với luồng bảo mật, cần dùng cùng một quy trình canonicalization ở nơi parse URL, kiểm tra allowlist, lưu dữ liệu và thực hiện kết nối.
+**Consequence:** do not assume that two visually similar Unicode strings will always be processed identically by every system. For security workflows, use the exact same canonicalization pipeline wherever URLs are parsed, allowlists checked, data stored, and connections made.
 
-### 5.2. Normalization và mapping
+### 5.2. Normalization and mapping
 
-Unicode có thể biểu diễn ký tự nhìn giống nhau theo nhiều chuỗi code point. Ví dụ chữ `ü` có thể biểu diễn:
+Unicode can represent visually similar characters using multiple code point sequences. For example, the letter `ü` can be represented as:
 
-- Dạng dựng sẵn (composed): `ü` – U+00FC.
-- Dạng tổ hợp (decomposed): `u` + dấu diaeresis kết hợp – U+0075 U+0308.
+- Composed form: `ü` – U+00FC.
+- Decomposed form: `u` + combining diaeresis – U+0075 U+0308.
 
-Một quy trình IDNA có xử lý normalization/mapping phù hợp để xác định nhãn hợp lệ. Tuy nhiên, ứng dụng không nên tự chuẩn hóa hostname theo một quy tắc riêng rồi so sánh với giá trị đã được browser xử lý bằng quy tắc khác.
+An IDNA pipeline performs appropriate normalization/mapping to determine valid labels. However, applications should not normalize hostnames using custom rules and then compare them against values already processed by the browser under different rules.
 
-Một số dấu chấm Unicode có thể được xử lý như dấu phân cách nhãn trong quy trình tương thích. Do đó, đừng tự chia hostname theo dấu `.` trên chuỗi Unicode thô trước khi canonicalize bằng URL/IDNA parser.
+Certain Unicode dots can also be treated as label separators during compatibility processing. Therefore, do not manually split hostnames on `.` in raw Unicode strings before canonicalizing with a URL/IDNA parser.
 
-### 5.3. Kiểm tra nhãn hợp lệ
+### 5.3. Valid label checks
 
-IDNA có quy tắc cho các nhóm ký tự, dấu kết hợp, ký tự bị cấm, dấu nối, ngữ cảnh đặc biệt và thuật toán xử lý chữ viết từ phải sang trái (Bidi). Một nhãn chứa ký tự không được phép hoặc vi phạm quy tắc có thể bị từ chối trong quá trình chuyển đổi.
+IDNA includes rules for character classes, combining marks, disallowed characters, hyphens, special contexts, and the right-to-left script algorithm (Bidi). A label containing disallowed characters or violating rules may be rejected during conversion.
 
-Giới hạn DNS cũng áp dụng: một nhãn DNS được giới hạn độ dài theo octet (tối đa 63 octet); toàn bộ tên miền có giới hạn độ dài theo định dạng DNS. Punycode có thể làm nhãn ASCII dài hơn nhãn Unicode hiển thị. Vì vậy việc “chuyển đổi được” không đồng nghĩa tên miền đã đáp ứng mọi điều kiện triển khai hoặc đã được đăng ký.
+DNS limits also apply: a DNS label is limited in length by octets (maximum 63 octets); the entire domain name has DNS-format length limits. Punycode can make the ASCII label longer than the displayed Unicode label. Therefore, being "convertible" does not mean the domain meets all deployment conditions or is registered.
 
-## 6. Browser, DNS, TLS và origin sử dụng tên miền như thế nào?
+## 6. How browsers, DNS, TLS, and origins use domain names
 
-Khi người dùng nhập `https://bücher.de/account`, các bước quan trọng có thể mô tả như sau:
+When a user enters `https://bücher.de/account`, the key steps can be described as follows:
 
-1. **URL parser** tách scheme, hostname, port, path, query và fragment.
-2. **Domain-to-ASCII / IDNA processing** chuẩn hóa hostname Unicode thành dạng ASCII-compatible hợp lệ.
-3. Browser tạo URL canonical và xác định origin dựa trên scheme, hostname đã chuẩn hóa và port.
-4. **DNS** phân giải tên miền, thường sử dụng biểu diễn A-label cho nhãn IDN.
-5. **TLS** xác minh chứng thư phù hợp với hostname được truy cập; với tên miền IDN, DNS name trong chứng thư thường dùng A-label theo quy tắc liên quan.
-6. Khi response về, browser tiếp tục áp dụng SOP, CORS, cookie policy, CSP và các chính sách bảo mật khác.
+1. **URL parser** splits scheme, hostname, port, path, query, and fragment.
+2. **Domain-to-ASCII / IDNA processing** normalizes the Unicode hostname into a valid ASCII-compatible form.
+3. The browser constructs the canonical URL and determines the origin based on scheme, normalized hostname, and port.
+4. **DNS** resolves the domain name, normally using the A-label representation for IDN labels.
+5. **TLS** verifies that the certificate matches the accessed hostname; for IDNs, the DNS name in the certificate typically uses the A-label under relevant rules.
+6. When the response arrives, the browser continues enforcing SOP, CORS, cookie policy, CSP, and other security policies.
 
-### 6.1. Punycode có ảnh hưởng tới origin không?
+### 6.1. Does Punycode affect the origin?
 
-Có. Hostname là một phần của origin. URL Unicode và URL A-label tương ứng sau xử lý IDNA biểu diễn cùng hostname:
+Yes. Hostname is part of the origin. A Unicode URL and its corresponding A-label URL after IDNA processing represent the same hostname:
 
 ```js
 const a = new URL('https://bücher.de/profile');
@@ -179,80 +179,80 @@ console.log(b.hostname); // xn--bcher-kva.de
 console.log(a.origin === b.origin); // true
 ```
 
-Ngược lại, một hostname Unicode **trông giống** tên miền khác nhưng có code point khác sẽ có A-label khác và là origin khác. Ví dụ chuỗi Cyrillic `раураl.com` có thể khiến người đọc liên tưởng đến `paypal.com`, nhưng không phải hostname `paypal.com`. Hãy xem mã ký tự và giá trị hostname canonical, không dựa vào hình thức mắt thường.
+Conversely, a Unicode hostname that **looks like** another domain but has different code points will have a different A-label and be a different origin. For example, the Cyrillic string `раураl.com` might remind a reader of `paypal.com`, but it is not the `paypal.com` hostname. Inspect character codes and canonical hostname values rather than relying on naked-eye appearance.
 
-### 6.2. TLS bảo vệ kết nối, không bảo đảm thương hiệu
+### 6.2. TLS protects the connection, not the brand
 
-Một website phishing có thể sở hữu chứng thư TLS hợp lệ cho chính tên miền Unicode của nó. Khi đó browser có thể xác minh kết nối được mã hóa tới đúng hostname đã nhập, nhưng điều này **không chứng minh** hostname thuộc về ngân hàng, nhà cung cấp hay thương hiệu mà người dùng tưởng tượng.
+A phishing website can hold a valid TLS certificate for its own Unicode domain name. In that case, the browser verifies an encrypted connection to the exact hostname entered, but this **does not prove** the hostname belongs to the bank, vendor, or brand the user imagines.
 
-TLS xác minh danh tính hostname theo chứng thư và chuỗi tin cậy; người dùng và ứng dụng vẫn cần xác định hostname có đúng với dịch vụ mong muốn hay không.
+TLS verifies hostname identity against a certificate and trust chain; users and applications still need to verify whether the hostname matches the intended service.
 
-## 7. Rủi ro bảo mật: Homograph và Unicode confusables
+## 7. Security risks: Homographs and Unicode confusables
 
-**Homograph attack** lợi dụng các ký tự có hình dạng tương tự nhau để tạo hostname nhìn giống một tên miền hợp pháp. Ký tự có thể đến từ Latin, Cyrillic, Greek hoặc các hệ chữ khác.
+A **homograph attack** exploits characters with similar shapes to create a hostname that looks like a legitimate domain. Characters can come from Latin, Cyrillic, Greek, or other scripts.
 
-Ví dụ:
+Example:
 
 ```text
-Tên miền thật:       paypal.com
-Chuỗi gây nhầm lẫn:  раураl.com
-                    ^^^^^
-                    Các chữ đầu có thể là Cyrillic,
-                    ký tự cuối là Latin.
+Real domain:         paypal.com
+Confusing string:    раураl.com
+                     ^^^^^
+                     Leading letters can be Cyrillic,
+                     trailing letter is Latin.
 ```
 
-Hai chuỗi có thể trông gần giống nhau ở một số font. Tuy nhiên, code point và A-label khác nhau. Attacker có thể dùng tên miền như vậy trong email, quảng cáo, QR code, liên kết rút gọn hoặc trang giả đăng nhập.
+The two strings can look nearly identical in some fonts. However, the code points and A-labels differ. Attackers can use such domains in emails, ads, QR codes, shortened links, or fake login pages.
 
-### 7.1. Những dạng ký tự cần chú ý
+### 7.1. Character patterns to watch for
 
-| Dạng | Rủi ro | Cách kiểm tra |
+| Pattern | Risk | How to check |
 | --- | --- | --- |
-| **Mixed-script** | Trộn ký tự từ nhiều hệ chữ trong cùng nhãn để tạo hình thức gần giống thương hiệu | Kiểm tra script của từng code point, chính sách đăng ký IDN |
-| **Confusables** | Ký tự khác code point nhưng gần giống về hình dạng, ví dụ Latin `a` và Cyrillic `а` | Dùng Unicode confusables data/UTS #39 để phát hiện dấu hiệu, không coi mapping là định danh |
-| **Combining marks** | Dấu kết hợp có thể tạo hình thức khó nhận ra hoặc thứ tự bất thường | Xem code point, kiểm tra normalization và quy tắc IDNA |
-| **Bidi controls / RTL** | Hướng hiển thị chữ có thể làm người đọc hiểu nhầm thứ tự hostname | Áp dụng quy tắc Bidi của IDNA; kiểm tra code point và hiển thị có kiểm soát |
-| **Ký tự vô hình / format characters** | Có thể khiến hai chuỗi nhìn giống nhưng khác dữ liệu | Hiển thị dạng escaped/code point trong công cụ kiểm tra |
-| **Dot equivalents** | Dấu phân cách Unicode có thể được mapping trong quy trình IDNA | Canonicalize toàn hostname trước khi tách nhãn hoặc so sánh |
+| **Mixed-script** | Mixing characters from multiple scripts in the same label to mimic a brand's appearance | Check the script of each code point; IDN registration policies |
+| **Confusables** | Different code points with similar shapes, e.g., Latin `a` and Cyrillic `а` | Use Unicode confusables data/UTS #39 to flag signals; do not treat mapping as identity |
+| **Combining marks** | Combining marks can create hard-to-spot appearances or unusual sequences | Inspect code points, check normalization and IDNA rules |
+| **Bidi controls / RTL** | Text display direction can mislead readers about hostname ordering | Enforce IDNA Bidi rules; inspect code points and control display |
+| **Invisible / format characters** | Can make two strings look alike while holding different data | Display escaped/code-point forms in inspection tools |
+| **Dot equivalents** | Unicode separators can be mapped during IDNA processing | Canonicalize the full hostname before splitting labels or comparing |
 
-### 7.2. Browser có thể hiển thị Unicode hoặc Punycode
+### 7.2. Browsers may display Unicode or Punycode
 
-Browser thường có chính sách hiển thị tên miền IDN để giảm phishing. Tùy trình duyệt, phiên bản, ngôn ngữ và tập script, thanh địa chỉ có thể:
+Browsers typically have IDN display policies to reduce phishing. Depending on browser, version, language, and script set, the address bar may:
 
-- Hiển thị U-label Unicode nếu nhãn đáp ứng chính sách hiển thị.
-- Hiển thị A-label dạng `xn--...` khi phát hiện tổ hợp script hoặc ký tự có nguy cơ gây nhầm lẫn.
-- Áp dụng thêm quy tắc theo ngôn ngữ giao diện hoặc nhóm ký tự.
+- Display the Unicode U-label if the label satisfies display policy.
+- Display the `xn--...` A-label when suspicious script combinations or confusable characters are detected.
+- Apply additional rules based on UI language or character sets.
 
-**Không được dựa vào cách thanh địa chỉ hiển thị như một cơ chế bảo mật của ứng dụng.** Quy tắc khác nhau giữa các browser và có thể thay đổi. Ứng dụng cần xác minh hostname canonical của URL và hiển thị domain có kiểm soát trong các luồng nhạy cảm.
+**Do not rely on address bar rendering as an application security mechanism.** Rules differ across browsers and can change. Applications must verify the canonical URL hostname and display domains in a controlled manner during sensitive flows.
 
-### 7.3. IDN không tự động đồng nghĩa độc hại
+### 7.3. IDNs are not automatically malicious
 
-Tên miền quốc tế hóa có ích và được sử dụng hợp pháp trên toàn thế giới. Một domain có A-label `xn--` không phải dấu hiệu đủ để kết luận phishing. Tương tự, hostname chỉ chứa ASCII vẫn có thể là domain giả mạo kiểu `paypa1.com`.
+Internationalized domain names are useful and used legitimately worldwide. A domain with an `xn--` A-label is not sufficient evidence of phishing. Likewise, an ASCII-only hostname can still be a spoofed domain like `paypa1.com`.
 
-Đánh giá cần dựa trên hostname thực, chủ sở hữu, ngữ cảnh liên kết, chứng thư, lịch sử và chính sách ứng dụng. Unicode confusables là **tín hiệu rủi ro**, không phải bằng chứng tuyệt đối.
+Assessment must be based on the actual hostname, owner, link context, certificate, history, and application policy. Unicode confusables are a **risk signal**, not absolute proof.
 
-## 8. Lỗi triển khai thường gặp khi kiểm tra hostname
+## 8. Common implementation mistakes when checking hostnames
 
-### 8.1. So sánh chuỗi Unicode thô
+### 8.1. Comparing raw Unicode strings
 
 ```js
-// Không nên: so sánh trực tiếp dữ liệu URL chưa parse.
+// Avoid: directly comparing unparsed URL data.
 if (inputHost === 'bücher.de') {
   allowAccess();
 }
 ```
 
-Chuỗi có thể ở dạng composed/decomposed, có ký tự phân cách Unicode, hoa/thường hoặc cách biểu diễn khác. Browser/HTTP client có thể canonicalize khác với phép so sánh thủ công.
+The string could be in composed/decomposed form, contain Unicode separators, mixed casing, or other representations. Browsers/HTTP clients may canonicalize differently from a manual comparison.
 
-### 8.2. Kiểm tra suffix không có ranh giới nhãn
+### 8.2. Suffix checks without label boundaries
 
 ```js
-// Không an toàn: attacker-example.com cũng kết thúc bằng example.com.
+// Unsafe: attacker-example.com also ends with example.com.
 if (hostname.endsWith('example.com')) {
   allowAccess();
 }
 ```
 
-Nếu chính sách cho phép domain gốc và subdomain, phải so sánh **ranh giới nhãn**:
+If the policy permits the root domain and subdomains, compare **label boundaries**:
 
 ```js
 function isDomainOrSubdomain(hostname, allowedDomain) {
@@ -261,21 +261,21 @@ function isDomainOrSubdomain(hostname, allowedDomain) {
 }
 ```
 
-Hàm này chỉ là phép so sánh hostname đã canonicalize, không tự xử lý URL, IDNA, port, protocol hoặc SSRF. Cần thực hiện các bước đó trước khi dùng.
+This function only compares already-canonicalized hostnames; it does not handle URLs, IDNA, ports, protocols, or SSRF on its own. Perform those steps before calling it.
 
-### 8.3. Dùng `decodeURIComponent()` hoặc Punycode decoder trên toàn URL
+### 8.3. Calling `decodeURIComponent()` or a Punycode decoder on the whole URL
 
-Percent-encoding và IDNA giải quyết thành phần khác nhau. Giải mã toàn URL trước khi parse có thể biến dữ liệu thành ký tự phân cách cấu trúc, tạo ra cách hiểu URL khác với browser. Không tự giải mã lặp nhiều lần; một giá trị `%252F` có thể trở thành `%2F` rồi `/` nếu giải mã nhiều lượt, gây sai lệch giữa lớp proxy và ứng dụng.
+Percent-encoding and IDNA address different components. Decoding an entire URL before parsing can turn data into structural delimiters, producing a URL interpretation different from the browser's. Do not decode repeatedly in loops; a value `%252F` can become `%2F` and then `/` if decoded multiple times, creating discrepancies between proxy and application layers.
 
-### 8.4. Dùng hostname hiển thị thay cho hostname canonical
+### 8.4. Using the display hostname instead of the canonical hostname
 
-Không dùng chuỗi hiển thị sau `domainToUnicode()` làm khóa định danh hoặc để xác minh allowlist. U-label được tạo để người dùng dễ đọc; ký tự confusable vẫn có thể khiến mắt người nhầm. Dùng dạng ASCII canonical cho so sánh chính sách, đồng thời có thể hiển thị dạng Unicode có kiểm soát cho giao diện.
+Do not use the display string returned by `domainToUnicode()` as an identifier key or for allowlist verification. U-labels are built for human readability; confusable characters can still trick human eyes. Use the canonical ASCII form for policy comparisons, while optionally showing a controlled Unicode form in the UI.
 
-## 9. Thực hành: chuyển đổi IDN và kiểm tra hostname bằng Node.js
+## 9. Hands-on: converting IDNs and checking hostnames with Node.js
 
-Bài thực hành dùng **Node.js 18 trở lên**, không cần cài package ngoài. Mục tiêu là nhìn thấy URL parser chuyển hostname Unicode sang A-label và kiểm tra một hostname theo allowlist sau canonicalization.
+This exercise uses **Node.js 18 or later**, with no external packages required. The goal is to observe the URL parser converting Unicode hostnames to A-labels and checking a hostname against an allowlist after canonicalization.
 
-### 9.1. Tạo file `idn-demo.mjs`
+### 9.1. Create `idn-demo.mjs`
 
 ```js
 import { domainToASCII, domainToUnicode } from 'node:url';
@@ -284,7 +284,7 @@ const names = [
   'bücher.de',
   'xn--bcher-kva.de',
   'bu\u0308cher.de', // u + combining diaeresis
-  'раураl.com',      // ký tự Cyrillic và Latin dễ gây nhầm lẫn
+  'раураl.com',      // confusable Cyrillic and Latin characters
 ];
 
 for (const name of names) {
@@ -300,25 +300,25 @@ console.log('path:', parsed.pathname);
 console.log('query:', parsed.search);
 ```
 
-Chạy:
+Run:
 
 ```bash
 node idn-demo.mjs
 ```
 
-Quan sát:
+Observe:
 
-- `bücher.de` được chuyển thành `xn--bcher-kva.de`.
-- Dạng A-label có thể chuyển lại dạng Unicode bằng `domainToUnicode()`.
-- Chuỗi composed/decomposed được xử lý theo mapping/normalization của implementation.
-- `раураl.com` được chuyển thành A-label khác với `paypal.com`; không dựa vào hình thức nhìn bằng mắt.
-- `URL.hostname` và `URL.origin` cho thấy browser-compatible parser sử dụng hostname ASCII canonical.
+- `bücher.de` converts to `xn--bcher-kva.de`.
+- The A-label converts back to Unicode via `domainToUnicode()`.
+- Composed/decomposed strings are handled according to the implementation's mapping/normalization.
+- `раураl.com` converts to a different A-label from `paypal.com`; do not rely on visual appearance.
+- `URL.hostname` and `URL.origin` show that the browser-compatible parser uses the canonical ASCII hostname.
 
-Nếu một hostname không hợp lệ theo quy tắc xử lý của runtime, `domainToASCII()` có thể trả chuỗi rỗng. Phiên bản Node.js/ICU và quy trình IDNA có thể ảnh hưởng kết quả của một số ký tự biên; ghi nhận phiên bản runtime khi kiểm thử.
+If a hostname is invalid under the runtime's processing rules, `domainToASCII()` can return an empty string. Node.js/ICU versions and IDNA pipelines can affect edge-case characters; record the runtime version when testing.
 
-### 9.2. Kiểm tra allowlist domain
+### 9.2. Domain allowlist check
 
-Tạo tiếp `allowlist-demo.mjs`:
+Next, create `allowlist-demo.mjs`:
 
 ```js
 import { domainToASCII } from 'node:url';
@@ -329,16 +329,16 @@ function isAllowedUrl(input) {
   try {
     const url = new URL(input);
 
-    // Chỉ nhận HTTPS và không cho userinfo gây nhầm hostname.
+    // Accept only HTTPS and disallow userinfo that can spoof hostnames.
     if (url.protocol !== 'https:' || url.username || url.password) {
       return false;
     }
 
-    // URL đã parse; chuẩn hóa hostname theo IDNA trước khi so sánh.
+    // URL is parsed; normalize hostname per IDNA before comparing.
     const hostname = domainToASCII(url.hostname);
     if (!hostname) return false;
 
-    // Cho phép đúng domain hoặc subdomain có ranh giới dấu chấm.
+    // Allow exact domain or dot-bounded subdomain.
     return hostname === allowedDomain ||
       hostname.endsWith('.' + allowedDomain);
   } catch {
@@ -360,19 +360,19 @@ for (const value of samples) {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 node allowlist-demo.mjs
 ```
 
-Kết quả mong đợi: domain gốc và subdomain hợp lệ được chấp nhận; `attacker-example.com`, `example.com.attacker.net`, HTTP và URL có userinfo bị từ chối.
+Expected output: the root domain and valid subdomains are accepted; `attacker-example.com`, `example.com.attacker.net`, HTTP, and URLs with userinfo are rejected.
 
-**Giới hạn của ví dụ:** đây là minh họa allowlist hostname cho một ứng dụng, không phải bộ kiểm tra SSRF hoàn chỉnh. Nếu server sẽ kết nối tới URL do người dùng cung cấp, cần thêm allowlist scheme/port, cấm IP/private/link-local/reserved theo chính sách, resolve DNS và kiểm tra địa chỉ IP thực tế, kiểm tra lại sau redirect, xử lý DNS rebinding và kiểm soát proxy/mạng. Không chỉ kiểm tra hostname rồi cho phép server fetch mọi URL.
+**Limitations of this example:** this demonstrates an application hostname allowlist, not a complete SSRF check. If the server connects to user-supplied URLs, add scheme/port allowlists, forbid private/link-local/reserved IPs per policy, resolve DNS and inspect actual IP addresses, re-validate after redirects, handle DNS rebinding, and enforce proxy/network controls. Never simply check the hostname and then allow the server to fetch arbitrary URLs.
 
-### 9.3. Xem code point của chuỗi đáng ngờ
+### 9.3. Inspect code points of suspicious strings
 
-Khi hai hostname nhìn giống nhau, in code point để tìm ký tự khác biệt:
+When two hostnames look alike, print code points to find differing characters:
 
 ```js
 function inspectCodePoints(value) {
@@ -389,77 +389,77 @@ console.table(inspectCodePoints('раураl.com'));
 console.table(inspectCodePoints('paypal.com'));
 ```
 
-So sánh cột `codePoint`: ký tự có hình dạng giống nhau vẫn có thể thuộc các Unicode block khác nhau. Đây là kỹ thuật hữu ích khi điều tra URL phishing, kiểm tra dữ liệu domain trong log hoặc xây dựng cảnh báo nhập liệu.
+Compare the `codePoint` column: visually similar characters can belong to completely different Unicode blocks. This is a useful technique when investigating phishing URLs, inspecting domain data in logs, or building input warnings.
 
-## 10. Nguyên tắc phòng vệ khi xử lý IDN trong ứng dụng web
+## 10. Defense principles when handling IDNs in web applications
 
-1. **Dùng URL parser chuẩn:** parse toàn bộ URL bằng API phù hợp runtime (ví dụ `new URL()`), không tách hostname bằng regex đơn giản.
-2. **Canonicalize nhất quán:** dùng cùng quy trình IDNA/URL parser ở nơi validate, lưu trữ, tạo request và so sánh allowlist.
-3. **So sánh dạng ASCII canonical:** sử dụng A-label/hostname canonical để quyết định quyền truy cập; không so sánh hình thức Unicode mà người dùng nhìn thấy.
-4. **Ràng buộc chính sách rõ ràng:** kiểm tra scheme, hostname, port, userinfo và redirect; domain gốc/subdomain phải được so sánh theo ranh giới nhãn.
-5. **Phát hiện dấu hiệu homograph:** cân nhắc Unicode script, mixed-script và confusables theo UTS #39; không tự cấm toàn bộ IDN hợp pháp.
-6. **Hiển thị có kiểm soát:** trong luồng xác nhận thanh toán/đăng nhập, cho người dùng thấy domain canonical hoặc hiển thị Unicode đã qua chính sách an toàn; không phụ thuộc riêng vào thanh địa chỉ browser.
-7. **Bảo vệ xác thực và session:** TLS, cookie host-only khi phù hợp, `Secure`, `HttpOnly`, `SameSite`, CSRF token và authorization ở server.
-8. **Không tin URL từ client:** backend gọi URL người dùng cung cấp phải có biện pháp chống SSRF, DNS rebinding, redirect abuse và truy cập mạng nội bộ.
-9. **Log cả hai biểu diễn khi cần:** lưu hostname canonical phục vụ đối chiếu và có thể lưu đầu vào gốc để điều tra; bảo đảm log escape ký tự điều khiển và không tạo log injection.
-10. **Kiểm thử đa nền tảng:** xác minh hành vi với browser, runtime, proxy, CDN, DNS và thư viện IDNA thực tế mà hệ thống sử dụng.
+1. **Use a standard URL parser:** parse the full URL with the runtime's standard API (such as `new URL()`), not simple regex hostname extraction.
+2. **Canonicalize consistently:** use the same IDNA/URL parser pipeline across validation, storage, request generation, and allowlist matching.
+3. **Compare canonical ASCII forms:** use the canonical A-label/hostname for access decisions; never compare the Unicode form seen by users.
+4. **Enforce clear policy constraints:** validate scheme, hostname, port, userinfo, and redirects; root domain/subdomains must be matched on label boundaries.
+5. **Detect homograph signals:** evaluate Unicode scripts, mixed-scripts, and confusables per UTS #39; do not blindly ban all legitimate IDNs.
+6. **Display in a controlled manner:** in payment/login confirmation flows, show users the canonical domain or a safely vetted Unicode display; do not rely solely on the browser address bar.
+7. **Protect authentication and sessions:** TLS, host-only cookies where suitable, `Secure`, `HttpOnly`, `SameSite`, CSRF tokens, and server-side authorization.
+8. **Do not trust client URLs:** backends calling user-supplied URLs must implement SSRF defenses, DNS rebinding protection, redirect abuse prevention, and internal network blocks.
+9. **Log both forms when needed:** store the canonical hostname for matching and optionally store the raw input for investigation; ensure logs escape control characters and prevent log injection.
+10. **Test cross-platform:** verify behavior against the actual browsers, runtimes, proxies, CDNs, DNS resolvers, and IDNA libraries used by the system.
 
-### Punycode liên quan thế nào tới các biện pháp browser security?
+### How does Punycode relate to browser security controls?
 
-| Cơ chế | Quan hệ với IDN/Punycode |
+| Mechanism | Relationship with IDN/Punycode |
 | --- | --- |
-| **SOP / origin** | Hostname canonical là một phần của origin; IDN tương đương A-label có thể tạo cùng origin sau parse, còn homograph là origin khác |
-| **CORS** | Giá trị `Origin` chứa scheme/host/port đã serialize; server cần so sánh với allowlist origin canonical, không dùng chuỗi Unicode tùy tiện |
-| **Cookie** | Cookie domain được browser xử lý theo host/domain và quy tắc cookie; không tự dùng chuỗi hiển thị để quyết định phạm vi cookie |
-| **CSRF** | Domain giả mạo có thể dẫn người dùng tạo request tới website thật hoặc website giả; SameSite không xác minh thương hiệu của hostname |
-| **XSS** | URL và dữ liệu điều hướng không được đưa vào HTML/DOM sink nguy hiểm; tên miền Unicode hợp lệ không làm input trở nên đáng tin |
-| **CSP / Trusted Types** | Hạn chế nguồn script và DOM sink; không phát hiện mọi tên miền homograph hoặc xác minh chủ sở hữu domain |
-| **TLS / HSTS** | Bảo vệ kết nối tới hostname cụ thể; không chứng minh domain có liên quan đến thương hiệu người dùng mong muốn |
+| **SOP / origin** | Canonical hostname is part of the origin; equivalent IDN and A-label can yield the same origin after parsing, whereas a homograph is a different origin |
+| **CORS** | The `Origin` header holds the serialized scheme/host/port; the server must compare against a canonical origin allowlist rather than arbitrary Unicode strings |
+| **Cookie** | Cookie domains are handled by the browser according to host/domain and cookie rules; do not use display strings to determine cookie scope |
+| **CSRF** | Spoofed domains can lead users to send requests to real or fake sites; SameSite does not verify a hostname's brand |
+| **XSS** | URLs and navigation data must not enter dangerous HTML/DOM sinks; a valid Unicode domain does not make input trustworthy |
+| **CSP / Trusted Types** | Restrict script sources and DOM sinks; do not detect all homograph domains or verify domain ownership |
+| **TLS / HSTS** | Protect the connection to a specific hostname; do not prove the domain is affiliated with the user's expected brand |
 
-## 11. Những nhầm lẫn cần tránh
+## 11. Misconceptions to avoid
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Punycode là mã hóa để bảo mật domain.” | Punycode chỉ là biểu diễn ASCII-compatible có thể đảo ngược, không bí mật và không xác thực. |
-| “Tên miền có `xn--` chắc chắn độc hại.” | IDN hợp pháp cũng dùng A-label `xn--`; cần kiểm tra hostname và ngữ cảnh. |
-| “Tên miền Unicode nhìn giống thương hiệu là cùng domain.” | Hình dạng glyph không quyết định hostname; code point và A-label có thể khác. |
-| “TLS hợp lệ chứng minh website thuộc thương hiệu.” | TLS xác minh hostname theo chứng thư; domain phishing cũng có thể có chứng thư hợp lệ. |
-| “Percent-encoding và Punycode giống nhau.” | Percent-encoding áp dụng cho các thành phần URL theo quy tắc URL; Punycode dùng cho nhãn tên miền IDN. |
-| “Chỉ cần lowercase hostname là đủ.” | Cần URL parsing và IDNA canonicalization, kiểm tra nhãn, scheme/port và chính sách domain. |
-| “Chuyển Unicode thành ASCII là đã xác minh an toàn.” | A-label chỉ là biểu diễn; vẫn cần kiểm tra allowlist, quyền và dấu hiệu homograph. |
-| “Browser luôn hiển thị Punycode khi có ký tự giả mạo.” | Chính sách hiển thị khác nhau theo browser, phiên bản, ngôn ngữ và script. |
+| “Punycode is encryption to protect domains.” | Punycode is merely a reversible ASCII-compatible representation—neither secret nor authenticating. |
+| “Domains with `xn--` are definitely malicious.” | Legitimate IDNs also use `xn--` A-labels; evaluate the hostname and context. |
+| “A Unicode domain looking like a brand is the same domain.” | Glyph shape does not determine hostname; code points and A-labels can differ. |
+| “Valid TLS proves the website belongs to the brand.” | TLS verifies the hostname per certificate; phishing domains can also obtain valid certificates. |
+| “Percent-encoding and Punycode are the same.” | Percent-encoding applies to URL components per URL rules; Punycode applies to IDN domain labels. |
+| “Lowercasing the hostname is enough.” | Requires URL parsing and IDNA canonicalization, label checks, scheme/port checks, and domain policy. |
+| “Converting Unicode to ASCII proves it is safe.” | The A-label is only a representation; allowlists, permissions, and homograph signals still need checking. |
+| “Browsers always show Punycode when spoofed characters exist.” | Display policies vary by browser, version, language, and script. |
 
-## 12. Câu hỏi tự đánh giá
+## 12. Self-assessment questions
 
-**Câu 1.** `bücher.de` và `xn--bcher-kva.de` có phải hai website khác nhau không?
+**Question 1.** Are `bücher.de` and `xn--bcher-kva.de` two different websites?
 
-**Gợi ý trả lời:** Đây là U-label và A-label tương ứng của cùng tên miền IDN hợp lệ. Sau khi URL parser xử lý IDNA, hostname canonical giống nhau.
+**Suggested answer:** They are the corresponding U-label and A-label of the same valid IDN. After the URL parser applies IDNA processing, the canonical hostname is identical.
 
-**Câu 2.** Punycode có phải thuật toán mã hóa bí mật hoặc chữ ký số không?
+**Question 2.** Is Punycode a secret encryption algorithm or digital signature?
 
-**Gợi ý trả lời:** Không. Punycode là thuật toán biểu diễn Unicode trong ASCII, không có khóa bí mật, không bảo đảm toàn vẹn và không xác thực chủ sở hữu.
+**Suggested answer:** No. Punycode is an algorithm for representing Unicode in ASCII; it has no secret key, guarantees no integrity, and does not authenticate ownership.
 
-**Câu 3.** Vì sao `раураl.com` có thể gây phishing dù browser dùng HTTPS?
+**Question 3.** Why can `раураl.com` enable phishing even when the browser uses HTTPS?
 
-**Gợi ý trả lời:** Chuỗi có ký tự Cyrillic nhìn gần giống Latin. TLS có thể bảo vệ kết nối tới chính hostname đó, nhưng không chứng minh hostname thuộc PayPal hay thương hiệu mà người dùng tưởng.
+**Suggested answer:** The string contains Cyrillic characters that look nearly identical to Latin letters. TLS can protect the connection to that exact hostname, but does not prove the hostname belongs to PayPal or the brand the user assumes.
 
-**Câu 4.** Vì sao không dùng `hostname.endsWith('example.com')` để xác minh domain?
+**Question 4.** Why should you not use `hostname.endsWith('example.com')` to verify a domain?
 
-**Gợi ý trả lời:** `attacker-example.com` cũng có suffix là `example.com`. Cần so sánh chính xác hoặc suffix có ranh giới nhãn `.example.com` sau canonicalization.
+**Suggested answer:** `attacker-example.com` also has the suffix `example.com`. You must compare exact matches or suffixes with a `.example.com` label boundary after canonicalization.
 
-**Câu 5.** Punycode có áp dụng cho query `?q=cà phê` không?
+**Question 5.** Does Punycode apply to the query `?q=cà phê`?
 
-**Gợi ý trả lời:** Không. Punycode áp dụng cho nhãn hostname; query được URL parser serialize theo quy tắc percent-encoding phù hợp.
+**Suggested answer:** No. Punycode applies to hostname labels; queries are serialized by the URL parser using appropriate percent-encoding rules.
 
-**Câu 6.** Một domain IDN đã chuyển thành A-label hợp lệ. Có thể bỏ qua kiểm tra allowlist không?
+**Question 6.** An IDN domain has been converted to a valid A-label. Can allowlist checks be skipped?
 
-**Gợi ý trả lời:** Không. IDNA chỉ chuẩn hóa/kiểm tra cách biểu diễn tên miền; quyền truy cập vẫn cần chính sách hostname, scheme, port, xác thực và phân quyền.
+**Suggested answer:** No. IDNA only normalizes/validates the domain representation; access control still requires hostname, scheme, and port policies, authentication, and authorization.
 
-## Tài liệu tham khảo
+## References
 
 - RFC 3492 — [Punycode: A Bootstring encoding of Unicode for Internationalized Domain Names in Applications (IDNA)](https://www.rfc-editor.org/rfc/rfc3492).
 - RFC 5890 — [IDNA: Definitions and Document Framework](https://www.rfc-editor.org/rfc/rfc5890); RFC 5891 — [IDNA: Protocol](https://www.rfc-editor.org/rfc/rfc5891).
-- Unicode — [UTS #46: Unicode IDNA Compatibility Processing](https://unicode.org/reports/tr46/) và [UTS #39: Unicode Security Mechanisms](https://unicode.org/reports/tr39/).
+- Unicode — [UTS #46: Unicode IDNA Compatibility Processing](https://unicode.org/reports/tr46/) and [UTS #39: Unicode Security Mechanisms](https://unicode.org/reports/tr39/).
 - WHATWG — [URL Standard: Host parsing / domain to ASCII](https://url.spec.whatwg.org/).
 - Node.js — [URL API: domainToASCII() and domainToUnicode()](https://nodejs.org/api/url.html).
-- OWASP — [Phishing](https://owasp.org/www-community/attacks/Phishing) và [Server Side Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html).
+- OWASP — [Phishing](https://owasp.org/www-community/attacks/Phishing) and [Server Side Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html).

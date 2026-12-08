@@ -1,108 +1,108 @@
-# Khuôn mẫu, bố cục và thành phần giao diện tái sử dụng
+# Templates, Layouts, and Reusable UI Components
 
-Một ứng dụng web thường có nhiều trang cùng dùng phần đầu trang, thanh điều hướng, chân trang, kiểu hiển thị thông báo và các thành phần như nút, nhãn trạng thái hoặc thẻ thông tin. Nếu mỗi trang tự viết lại toàn bộ cấu trúc HTML, giao diện sẽ nhanh chóng không đồng nhất và mỗi lần đổi thiết kế đều phải sửa ở nhiều nơi.
+A web application often has multiple pages sharing the same header, navigation bar, footer, notification styling, and elements such as buttons, status badges, or info cards. If every page rewrites the entire HTML structure on its own, the UI quickly becomes inconsistent and every design change requires editing many places.
 
-Trong mô hình Model–View–Controller (MVC), **View** chịu trách nhiệm trình bày dữ liệu và cung cấp cách tương tác cho người dùng. Ta có thể tổ chức View bằng **template**, **layout**, **partial** và **component** để dùng lại cấu trúc giao diện. Các mẫu này giúp trang có chung ngôn ngữ hình ảnh, giảm mã lặp và làm cho thay đổi giao diện dễ kiểm soát hơn.
+In the Model–View–Controller (MVC) pattern, the **View** is responsible for presenting data and providing ways for users to interact. You can organize the View using **templates**, **layouts**, **partials**, and **components** to reuse UI structure. These patterns give pages a shared visual language, reduce duplicate markup, and make UI changes easier to manage.
 
-Bài học sử dụng ví dụ ứng dụng quản lý công việc và Thymeleaf với Spring MVC để minh họa. Các khái niệm template, layout và component cũng áp dụng cho những công nghệ kết xuất giao diện khác.
+This lesson uses a task management application and Thymeleaf with Spring MVC for illustration. The concepts of templates, layouts, and components also apply to other UI rendering technologies.
 
-## 1. View và trách nhiệm trình bày
+## 1. View and Presentation Responsibility
 
-View là phần giao diện mà người dùng quan sát và tương tác. Trong ứng dụng MVC kết xuất phía máy chủ, View thường là template được máy chủ kết xuất thành HTML. Với ứng dụng có frontend riêng, View có thể là các component phía trình duyệt nhận dữ liệu từ API.
+The View is the interface users observe and interact with. In a server-rendered MVC application, the View is usually a template rendered into HTML on the server. In applications with a separate frontend, the View can be browser-side components receiving data from an API.
 
-View thường đảm nhiệm:
+The View typically handles:
 
-- Trình bày dữ liệu do Controller hoặc lớp ứng dụng cung cấp.
-- Tổ chức cấu trúc trang, khu vực nội dung, điều hướng và các thành phần giao diện.
-- Hiển thị trạng thái như đang tải, không có dữ liệu, thành công hoặc lỗi.
-- Cung cấp điều khiển tương tác như liên kết, nút và biểu mẫu.
-- Hỗ trợ khả năng truy cập, hiển thị trên nhiều kích thước màn hình và nhiều ngôn ngữ.
+- Presenting data supplied by the Controller or application layer.
+- Organizing page structure, content areas, navigation, and UI elements.
+- Displaying states such as loading, empty data, success, or errors.
+- Providing interactive controls such as links, buttons, and forms.
+- Supporting accessibility, multiple screen sizes, and multiple languages.
 
-View không nên tự quyết định quy tắc nghiệp vụ. Ví dụ, giao diện có thể hiển thị nút **Hoàn thành** khi công việc đang thực hiện, nhưng máy chủ vẫn phải xác minh quyền và trạng thái trước khi chấp nhận request. Việc ẩn nút chỉ giúp giao diện phù hợp với trạng thái hiện tại; nó không phải cơ chế bảo vệ nghiệp vụ.
+The View should not decide business rules on its own. For example, the UI may display a **Complete** button while a task is in progress, yet the server must still verify permissions and state before accepting the request. Hiding a button merely aligns the UI with current state; it is not a business protection mechanism.
 
-Trong ứng dụng MVC nhiều lớp, Controller lấy dữ liệu từ ca sử dụng, chuẩn bị một ViewModel rồi chuyển cho View. ViewModel là dữ liệu được chọn và định dạng phù hợp với nhu cầu trình bày, không nhất thiết là Domain Model hay thực thể ORM.
+In a layered MVC application, the Controller fetches data from use cases, prepares a ViewModel, and passes it to the View. A ViewModel is data selected and formatted for presentation needs, not necessarily a Domain Model or ORM entity.
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> C[Controller]
+    U[User] --> C[Controller]
     C --> A[Application Service]
-    A --> M[Model nghiệp vụ]
+    A --> M[Business Model]
     M --> A
     A --> C
     C -->|ViewModel| V[View / Template]
     V -->|HTML| U
 ```
 
-Sơ đồ minh họa một luồng kết xuất HTML phía máy chủ. Với frontend độc lập, Controller có thể trả Response DTO dạng JSON và frontend dùng dữ liệu đó để kết xuất View.
+The diagram illustrates a server-side HTML rendering flow. With a standalone frontend, the Controller can return a JSON Response DTO and the frontend uses that data to render the View.
 
-## 2. Bốn khái niệm: template, layout, partial và component
+## 2. Four Concepts: Template, Layout, Partial, and Component
 
-Các thuật ngữ này thường được dùng gần nhau, nhưng chúng mô tả những mức tái sử dụng khác nhau.
+These terms are often used close together, yet they describe different levels of reuse.
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| **Template** | Khuôn mẫu trang hoặc một phần giao diện, có vị trí để gắn dữ liệu động | Template trang chi tiết công việc |
-| **Layout** | Khung bố cục chung bao quanh nhiều trang | Header, navigation, vùng nội dung và footer |
-| **Partial** | Đoạn giao diện nhỏ được tách ra để chèn vào nhiều template | Breadcrumb, thông báo, thanh phân trang |
-| **Component** | Đơn vị giao diện có trách nhiệm và hợp đồng sử dụng tương đối rõ | Nút, badge trạng thái, thẻ công việc, hộp thoại xác nhận |
+| **Template** | Page or UI section blueprint with slots for dynamic data | Task detail page template |
+| **Layout** | Shared structural frame wrapping multiple pages | Header, navigation, content region, and footer |
+| **Partial** | Small UI snippet extracted for inclusion in multiple templates | Breadcrumb, notice banner, pagination bar |
+| **Component** | UI unit with a relatively clear responsibility and usage contract | Button, status badge, task card, confirmation dialog |
 
-Một trang có thể kết hợp cả bốn mức. Layout cung cấp khung tổng thể; template định nghĩa nội dung riêng của trang; partial và component lấp đầy các khu vực hoặc hành vi cụ thể.
+One page can combine all four levels. The layout provides the outer frame; the template defines page-specific content; partials and components fill specific areas or behaviors.
 
 ```mermaid
 flowchart TB
-    L[Layout chung]
-    L --> H[Header và điều hướng]
-    L --> N[Thông báo]
-    L --> C[Vùng nội dung]
+    L[Shared Layout]
+    L --> H[Header and navigation]
+    L --> N[Notifications]
+    L --> C[Content area]
     L --> F[Footer]
-    C --> T[Template trang]
-    T --> P[Partial bộ lọc]
-    T --> K[Component thẻ công việc]
-    K --> B[Component nhãn trạng thái]
+    C --> T[Page Template]
+    T --> P[Filter Partial]
+    T --> K[Task Card Component]
+    K --> B[Status Badge Component]
 ```
 
-Đây là cấu trúc khái niệm, không phải quy định bắt buộc về số lượng file hoặc thư mục. Tùy framework, một component có thể là template fragment, custom tag, class hoặc một đơn vị giao diện có cả markup, style và logic hiển thị.
+This is a conceptual structure, not a mandatory rule on file or directory counts. Depending on the framework, a component can be a template fragment, custom tag, class, or UI unit combining markup, styles, and display logic.
 
-## 3. Layout: giữ khung trang nhất quán
+## 3. Layout: Keeping the Page Frame Consistent
 
-Layout định nghĩa cấu trúc bao quanh nội dung của nhiều trang. Ví dụ, các trang danh sách, chi tiết và chỉnh sửa công việc đều có cùng header, thanh điều hướng, vùng thông báo và footer.
+A layout defines the structure surrounding the content of multiple pages. For example, task list, detail, and edit pages share the same header, navigation bar, notification area, and footer.
 
 ```text
 +--------------------------------------------------+
-| Logo                 Thanh điều hướng     Tài khoản|
+| Logo                 Navigation Bar       Account|
 +--------------------------------------------------+
 | Breadcrumb                                        |
 +--------------------------------------------------+
-| Thông báo                                         |
+| Notifications                                     |
 +--------------------------------------------------+
 |                                                  |
-|            Nội dung riêng của trang              |
+|            Page-specific content                 |
 |                                                  |
 +--------------------------------------------------+
 | Footer                                           |
 +--------------------------------------------------+
 ```
 
-Layout giúp:
+Layouts help:
 
-- Đặt cấu trúc điều hướng và vùng nội dung ở một nơi.
-- Giữ khoảng cách, chiều rộng, typography và các vùng dùng chung nhất quán.
-- Cập nhật header hoặc footer một lần cho nhiều trang.
-- Tách cấu trúc tổng thể khỏi nội dung nghiệp vụ của từng trang.
+- Keep navigation structure and content regions in one place.
+- Maintain consistent spacing, widths, typography, and shared regions.
+- Update headers or footers once across many pages.
+- Separate overall structure from page-specific business content.
 
-Không nên đưa mọi nội dung vào layout. Layout nên cung cấp các vùng có chủ đích, chẳng hạn `pageTitle`, `breadcrumbs`, `content` và `scripts`. Trang cụ thể quyết định nội dung của vùng đó.
+Do not cram everything into the layout. The layout should expose intentional regions such as `pageTitle`, `breadcrumbs`, `content`, and `scripts`. Each specific page decides the content of those regions.
 
-### Ví dụ layout với Thymeleaf
+### Layout Example with Thymeleaf
 
-Một cách đơn giản là dùng fragment cho header và footer, rồi chèn chúng vào các template trang. Ví dụ dưới đây giả định dự án đặt fragment trong `templates/fragments/`.
+A straightforward approach is using fragments for header and footer, then including them in page templates. The example below assumes fragments are stored under `templates/fragments/`.
 
 ```html
 <!-- templates/fragments/header.html -->
 <header th:fragment="siteHeader">
-    <a th:href="@{/tasks}" class="brand">Quản lý công việc</a>
-    <nav aria-label="Điều hướng chính">
-        <a th:href="@{/tasks}">Công việc</a>
-        <a th:href="@{/reports}">Báo cáo</a>
+    <a th:href="@{/tasks}" class="brand">Task Management</a>
+    <nav aria-label="Primary navigation">
+        <a th:href="@{/tasks}">Tasks</a>
+        <a th:href="@{/reports}">Reports</a>
     </nav>
 </header>
 ```
@@ -110,26 +110,26 @@ Một cách đơn giản là dùng fragment cho header và footer, rồi chèn c
 ```html
 <!-- templates/fragments/footer.html -->
 <footer th:fragment="siteFooter">
-    <p>&copy; 2026 - Ứng dụng quản lý công việc</p>
+    <p>&copy; 2026 - Task Management Application</p>
 </footer>
 ```
 
-Template trang sử dụng các fragment này:
+Page templates include these fragments:
 
 ```html
 <!doctype html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title th:text="${page.pageTitle}">Công việc</title>
+    <title th:text="${page.pageTitle}">Tasks</title>
 </head>
 <body>
     <div th:replace="~{fragments/header :: siteHeader}"></div>
 
     <main id="main-content">
-        <h1 th:text="${page.pageTitle}">Danh sách công việc</h1>
-        <section aria-label="Danh sách công việc">
+        <h1 th:text="${page.pageTitle}">Task List</h1>
+        <section aria-label="Task list">
             <th:block th:each="task : ${page.tasks}">
                 <div th:replace="~{fragments/task-card :: taskCard(task=${task})}"></div>
             </th:block>
@@ -141,22 +141,22 @@ Template trang sử dụng các fragment này:
 </html>
 ```
 
-Đoạn mã minh họa việc ghép fragment. Khi ứng dụng có nhiều layout hoặc cần vùng nội dung có thể thay thế theo trang, có thể dùng cơ chế layout của framework hoặc layout dialect phù hợp. Không nên tự tạo một hệ thống kế thừa template phức tạp nếu vài fragment đã đáp ứng được nhu cầu.
+This snippet demonstrates fragment composition. When an application has multiple layouts or needs replaceable content slots per page, use the framework's layout mechanism or an appropriate layout dialect. Avoid building a complex template inheritance system if a few fragments already meet your needs.
 
-## 4. Partial: tách những vùng giao diện nhỏ
+## 4. Partial: Extracting Small UI Regions
 
-Partial là một phần template được dùng lại ở nhiều vị trí. Nó thường tập trung vào một vùng hiển thị và không cần sở hữu toàn bộ trang.
+A partial is a template slice reused across multiple locations. It usually focuses on a single display region and does not own an entire page.
 
-Các partial thường gặp:
+Common partials include:
 
-- Thanh breadcrumb thể hiện vị trí hiện tại.
-- Khối thông báo thành công hoặc lỗi.
-- Bộ lọc và thanh tìm kiếm.
-- Bảng dữ liệu hoặc phần phân trang.
-- Trạng thái rỗng khi chưa có bản ghi.
-- Khối xác nhận hoặc hướng dẫn ngắn.
+- Breadcrumb trail indicating current location.
+- Success or error notification block.
+- Filter panel and search bar.
+- Data table or pagination controls.
+- Empty state when no records exist.
+- Confirmation block or brief instructions.
 
-Ví dụ fragment thông báo:
+Example notification fragment:
 
 ```html
 <!-- templates/fragments/feedback.html -->
@@ -164,30 +164,30 @@ Ví dụ fragment thông báo:
      class="notice"
      th:classappend="${kind}"
      role="status">
-    <p th:text="${message}">Thông báo</p>
+    <p th:text="${message}">Notification</p>
 </div>
 ```
 
-Template có thể chèn fragment với tham số:
+Templates can include the fragment with parameters:
 
 ```html
 <div th:replace="~{fragments/feedback :: notice(
         message=${noticeMessage}, kind='success')}"></div>
 ```
 
-Fragment nhận dữ liệu hiển thị và kết xuất nội dung. Nó không nên tự truy vấn cơ sở dữ liệu hoặc gọi nghiệp vụ. Nếu cần thêm dữ liệu, Controller hoặc lớp ứng dụng nên chuẩn bị dữ liệu đó và đưa vào hợp đồng của View.
+Fragments receive display data and render content. They should not query the database or call business logic themselves. If extra data is needed, the Controller or application layer should prepare it and place it in the View's contract.
 
-## 5. Component: đơn vị giao diện có hợp đồng rõ ràng
+## 5. Component: UI Unit with a Clear Contract
 
-Component là một phần giao diện có trách nhiệm cụ thể và có thể được dùng lại. Một component tốt thường có:
+A component is a UI piece with a specific responsibility that can be reused. A good component typically defines:
 
-- **Mục đích:** giải quyết một nhu cầu trình bày hoặc tương tác rõ ràng.
-- **Đầu vào:** dữ liệu hoặc thuộc tính cần thiết để hiển thị.
-- **Đầu ra hoặc sự kiện:** liên kết, hành động hoặc callback mà component cung cấp, nếu có.
-- **Trạng thái:** các trạng thái hiển thị như mặc định, đang tải, bị vô hiệu hóa hoặc có lỗi.
-- **Quy tắc trình bày:** cấu trúc HTML, nhãn, khả năng truy cập và kiểu hiển thị nhất quán.
+- **Purpose:** solves a clear presentation or interaction need.
+- **Inputs:** data or attributes required for display.
+- **Outputs or events:** links, actions, or callbacks the component provides, if any.
+- **States:** display states such as default, loading, disabled, or error.
+- **Presentation rules:** consistent HTML structure, labels, accessibility, and styling.
 
-Ví dụ, badge trạng thái công việc có thể nhận một giá trị trạng thái đã được Controller chuẩn bị:
+For instance, a task status badge can accept status values prepared by the Controller:
 
 ```html
 <!-- templates/fragments/task-status.html -->
@@ -195,44 +195,44 @@ Ví dụ, badge trạng thái công việc có thể nhận một giá trị tr�
       class="status-badge"
       th:classappend="${style}"
       th:text="${label}">
-    Đang thực hiện
+    In progress
 </span>
 ```
 
-Template chi tiết gọi component:
+A detail template invokes the component:
 
 ```html
 <div th:replace="~{fragments/task-status :: taskStatus(
         label=${task.statusLabel}, style=${task.statusStyle})}"></div>
 ```
 
-Ở đây, `statusLabel` và `statusStyle` là dữ liệu trình bày. Controller hoặc mapper ViewModel chịu trách nhiệm chuyển trạng thái miền thành nhãn và kiểu hiển thị; `statusStyle` nên được chọn từ một tập giá trị CSS đã cho phép, không lấy tùy ý từ request. Component không tự quyết định trạng thái nào được phép chuyển sang trạng thái nào.
+Here, `statusLabel` and `statusStyle` are presentation data. The Controller or ViewModel mapper converts domain status into a label and display style; `statusStyle` should come from an allowed set of CSS values, never arbitrarily from request input. The component does not decide which status transitions are allowed.
 
-### Hợp đồng đầu vào nên nhỏ và dễ hiểu
+### Input Contracts Should Be Small and Clear
 
-Một component hiển thị thẻ công việc có thể cần `title`, `assigneeName`, `dueDateLabel`, `statusLabel` và `detailUrl`. Không nên truyền toàn bộ entity ORM nếu component chỉ cần vài giá trị. Hợp đồng nhỏ giúp component ít phụ thuộc và dễ tái sử dụng ở nhiều trang.
+A task card component might need `title`, `assigneeName`, `dueDateLabel`, `statusLabel`, and `detailUrl`. Avoid passing an entire ORM entity if the component only needs a few values. Small contracts keep components loosely coupled and easy to reuse across pages.
 
-Khi component có quá nhiều tham số, hãy xem lại liệu nó có đang gánh nhiều trách nhiệm hay không. Có thể chia thành component nhỏ hơn hoặc truyền một đối tượng ViewModel dành riêng cho component.
+When a component accumulates too many parameters, check whether it is taking on multiple responsibilities. Split it into smaller components or pass a dedicated ViewModel object tailored to the component.
 
-## 6. Ví dụ: tái sử dụng thẻ công việc
+## 6. Example: Reusing a Task Card
 
-Giả sử trang danh sách công việc và trang tổng quan đều cần hiển thị một thẻ gồm tiêu đề, người phụ trách, hạn hoàn thành và trạng thái. Thay vì viết hai đoạn HTML gần giống nhau, ta định nghĩa một fragment.
+Suppose both the task list page and dashboard need to display a card showing title, assignee, due date, and status. Instead of writing two nearly identical HTML blocks, define one fragment.
 
 ```html
 <!-- templates/fragments/task-card.html -->
 <article th:fragment="taskCard(task)" class="task-card">
     <h2>
         <a th:href="${task.detailUrl}"
-           th:text="${task.title}">Chuẩn bị báo cáo</a>
+           th:text="${task.title}">Prepare report</a>
     </h2>
 
     <p>
-        Người phụ trách:
+        Assignee:
         <span th:text="${task.assigneeName}">An</span>
     </p>
 
     <p>
-        Hạn hoàn thành:
+        Due date:
         <time th:datetime="${task.dueAtIso}"
               th:text="${task.dueDateLabel}">20/11/2026</time>
     </p>
@@ -242,19 +242,19 @@ Giả sử trang danh sách công việc và trang tổng quan đều cần hi�
 </article>
 ```
 
-Trang danh sách lặp qua dữ liệu ViewModel:
+The list page iterates over ViewModel data:
 
 ```html
-<section aria-label="Danh sách công việc">
+<section aria-label="Task list">
     <th:block th:each="task : ${tasks}">
         <div th:replace="~{fragments/task-card :: taskCard(task=${task})}"></div>
     </th:block>
 </section>
 ```
 
-Trang tổng quan có thể gọi cùng fragment với một tập dữ liệu đã được chuẩn bị khác. Cả hai trang dùng chung cách trình bày thẻ, trong khi mỗi trang vẫn kiểm soát tiêu đề khu vực, bộ lọc và bố cục riêng.
+The dashboard can call the same fragment with another prepared dataset. Both pages share card presentation while each retains control over its section heading, filters, and layout.
 
-ViewModel cho thẻ có thể là một record đơn giản:
+The card's ViewModel can be a simple record:
 
 ```java
 public record TaskCardView(
@@ -268,11 +268,11 @@ public record TaskCardView(
 }
 ```
 
-Lớp chuyển đổi dữ liệu có thể tạo `TaskCardView` từ Domain Model và thông tin liên quan. Nhờ vậy, template không phải biết cấu trúc entity, cách truy vấn người phụ trách hoặc cách diễn giải quy tắc nghiệp vụ.
+A data mapper can build `TaskCardView` from the Domain Model and related info. Thus, the template does not need to know entity structure, how assignees are queried, or how business rules are interpreted.
 
-## 7. Tổ chức file View dễ tìm và dễ mở rộng
+## 7. Organizing View Files for Discoverability and Scalability
 
-Tên thư mục và cách chia file nên phản ánh cách đội ngũ tìm kiếm, sở hữu và thay đổi giao diện. Một cấu trúc ví dụ:
+Folder names and file layout should reflect how the team searches, owns, and updates the UI. An example structure:
 
 ```text
 templates/
@@ -290,21 +290,21 @@ templates/
     └── form.html
 ```
 
-Trong đó:
+Where:
 
-- `layouts/` chứa khung trang chung nếu dự án dùng layout riêng.
-- `fragments/` chứa các vùng giao diện dùng lại ở nhiều trang.
-- `tasks/` nhóm template theo chức năng hoặc miền giao diện.
+- `layouts/` holds shared page frames if the project uses dedicated layouts.
+- `fragments/` holds UI regions reused across multiple pages.
+- `tasks/` groups templates by feature or UI domain.
 
-Đây chỉ là một cách tổ chức. Dự án lớn có thể nhóm component theo feature để phần giao diện của một chức năng nằm gần nhau. Dự án nhỏ có thể giữ cấu trúc phẳng hơn. Điều cần đạt là người đọc dễ tìm template trang, thành phần dùng chung và nơi sở hữu style tương ứng.
+This is just one way to organize files. Large projects may group components by feature so UI pieces for a capability sit together. Small projects may keep a flatter structure. The goal is making it easy for readers to locate page templates, shared components, and corresponding styles.
 
-Không nên tạo một partial chỉ để bọc một thẻ HTML đơn giản nếu nó chỉ xuất hiện một lần và không có ý nghĩa riêng. Tái sử dụng quá mức có thể làm luồng kết xuất khó theo dõi vì người đọc phải nhảy qua nhiều file cho một đoạn giao diện rất nhỏ.
+Do not create a partial just to wrap a single simple HTML tag if it appears only once and carries no distinct meaning. Over-abstraction makes rendering flows hard to follow because readers must jump through many files for a tiny UI snippet.
 
-## 8. Hợp đồng dữ liệu giữa Controller và View
+## 8. Data Contract Between Controller and View
 
-View cần biết dữ liệu nào được cung cấp, tên thuộc tính là gì và trạng thái nào có thể xuất hiện. Một ViewModel tốt chỉ chứa thông tin cần để trình bày.
+The View needs to know which data is provided, what attribute names are used, and which states can appear. A good ViewModel contains only the information needed for presentation.
 
-Ví dụ ViewModel cho trang danh sách:
+Example ViewModel for a list page:
 
 ```java
 public record TaskListView(
@@ -317,7 +317,7 @@ public record TaskListView(
 }
 ```
 
-Controller hoặc Application Service chuẩn bị ViewModel rồi trả tên template:
+The Controller or Application Service prepares the ViewModel and returns the template name:
 
 ```java
 @GetMapping
@@ -328,11 +328,11 @@ public String list(Model model) {
 }
 ```
 
-Template đọc dữ liệu từ hợp đồng đó:
+The template reads data from that contract:
 
 ```html
 <main>
-    <h1 th:text="${page.pageTitle}">Công việc</h1>
+    <h1 th:text="${page.pageTitle}">Tasks</h1>
 
     <section th:if="${page.hasTasks}">
         <th:block th:each="task : ${page.tasks}">
@@ -342,107 +342,107 @@ Template đọc dữ liệu từ hợp đồng đó:
 
     <p th:unless="${page.hasTasks}"
        th:text="${page.emptyMessage}">
-        Chưa có công việc.
+        No tasks yet.
     </p>
 </main>
 ```
 
-Trong Spring MVC, `org.springframework.ui.Model` là vùng chứa thuộc tính để Controller chuyển dữ liệu sang View. Nó không phải Domain Model. Đối tượng `TaskListView` trong ví dụ là ViewModel cụ thể mà template sử dụng.
+In Spring MVC, `org.springframework.ui.Model` is the attribute container used by the Controller to transfer data to the View. It is not the Domain Model. The `TaskListView` object in the example is the specific ViewModel used by the template.
 
-Hợp đồng dữ liệu nên ổn định và có tên rõ ràng. Khi đổi tên một thuộc tính, cần cập nhật nơi tạo ViewModel và template đang sử dụng nó. Với component dùng lại nhiều nơi, nên ghi rõ đầu vào bắt buộc, đầu vào tùy chọn và giá trị mặc định.
+Data contracts should be stable and clearly named. When renaming an attribute, update both the ViewModel producer and the templates consuming it. For widely reused components, document required inputs, optional inputs, and default values.
 
-## 9. Nguyên tắc thiết kế component dễ bảo trì
+## 9. Principles for Maintainable Component Design
 
-### Một trách nhiệm trình bày rõ ràng
+### One Clear Presentation Responsibility
 
-Component nên giải quyết một nhu cầu cụ thể. Một badge chỉ hiển thị trạng thái; một thẻ hiển thị tóm tắt công việc; một thanh phân trang điều hướng giữa các trang dữ liệu. Component càng đảm nhiệm nhiều việc không liên quan, càng khó dùng lại.
+A component should solve one specific need. A badge displays status; a card displays a task summary; a pagination bar navigates data pages. The more unrelated jobs a component takes on, the harder it becomes to reuse.
 
-### Dữ liệu đi vào qua hợp đồng tường minh
+### Data Flows In Through Explicit Contracts
 
-Ưu tiên truyền dữ liệu component cần dùng thay vì để component tự tìm dữ liệu từ session, request hoặc repository. Cách này giúp component có thể được dùng ở nhiều trang và kiểm thử với dữ liệu mẫu.
+Prefer passing the data a component needs rather than letting the component look up data from session, request, or repositories. This makes the component usable across pages and testable with sample data.
 
-### Không để template chứa quy tắc nghiệp vụ
+### Keep Business Rules Out of Templates
 
-Điều kiện như `task.status == 'COMPLETED'` có thể dùng để chọn nhãn hiển thị, nhưng quy tắc cho phép chuyển trạng thái phải được bảo vệ ở Model hoặc lớp nghiệp vụ. Tránh đặt các biểu thức nghiệp vụ dài và phức tạp vào template.
+Conditions like `task.status == 'COMPLETED'` can be used to choose a display label, but rules permitting state transitions must be enforced in the Model or business layer. Avoid putting long, complex business expressions into templates.
 
-### Tránh phụ thuộc ngược giữa component
+### Avoid Reverse Dependencies Between Components
 
-Component nhỏ không nên phụ thuộc vào một trang cụ thể hoặc đọc biến toàn cục của template cha. Truyền dữ liệu và callback cần thiết qua hợp đồng rõ ràng. Với Thymeleaf, tham số fragment giúp thể hiện phụ thuộc này.
+Small components should not depend on a specific parent page or read global variables from an outer template. Pass required data and callbacks through explicit contracts. In Thymeleaf, fragment parameters express these dependencies.
 
-### Có thể tùy biến mà không phá cấu trúc
+### Customizable Without Breaking Structure
 
-Nếu component cần hỗ trợ nội dung bên trong thay đổi, hãy xác định vùng nội dung hoặc slot theo khả năng của framework. Không nên thêm hàng loạt tham số Boolean như `showIcon`, `showBorder`, `compact`, `large`, `specialMode` nếu chúng làm hợp đồng khó hiểu. Có thể dùng biến thể có tên rõ ràng như `size="compact"` hoặc tách component khi hai trường hợp có cấu trúc khác nhau đáng kể.
+If a component needs variable inner content, define content regions or slots as supported by the framework. Avoid piling on Boolean flags such as `showIcon`, `showBorder`, `compact`, `large`, `specialMode` if they obscure the contract. Use named variants such as `size="compact"` or split components when two cases differ structurally.
 
-### Dùng lại đúng mức
+### Reuse at the Right Level
 
-Tạo component khi có mẫu lặp ổn định, có ý nghĩa riêng hoặc cần được chuẩn hóa. Nếu hai đoạn giao diện chỉ giống nhau ở vài thẻ nhưng sẽ phát triển theo nhu cầu khác nhau, giữ chúng độc lập có thể dễ bảo trì hơn.
+Create a component when there is a stable recurring pattern, distinct meaning, or need for standardization. If two UI blocks look alike across a few tags but will evolve for different requirements, keeping them separate can be easier to maintain.
 
-## 10. Khả năng truy cập và an toàn khi kết xuất
+## 10. Accessibility and Rendering Safety
 
-Một component dùng lại tốt phải giữ được chất lượng trải nghiệm ở mọi nơi nó xuất hiện.
+A good reusable component must preserve experience quality everywhere it appears.
 
-**HTML ngữ nghĩa:** Dùng đúng phần tử như `nav`, `main`, `header`, `footer`, `button`, `form` và `label`. Không dùng `div` cho mọi mục đích khi HTML đã có phần tử thể hiện đúng ý nghĩa.
+**Semantic HTML:** Use proper elements such as `nav`, `main`, `header`, `footer`, `button`, `form`, and `label`. Avoid using `div` for everything when HTML already offers an element expressing the exact meaning.
 
-**Điều khiển bằng bàn phím:** Nút và liên kết cần có thể nhận focus và kích hoạt bằng bàn phím. Không loại bỏ đường viền focus nếu không cung cấp dấu hiệu focus thay thế dễ nhận biết.
+**Keyboard operability:** Buttons and links must be focusable and activatable via keyboard. Do not remove focus outlines without providing an equally clear visual alternative.
 
-**Nhãn và mô tả:** Mỗi trường nhập liệu cần có label gắn đúng với nó. Lỗi cần được liên kết với trường tương ứng và có thông báo đủ rõ để người dùng sửa.
+**Labels and descriptions:** Every input field must have a properly linked label. Errors must be tied to their fields with messages clear enough for users to fix them.
 
-**Tương phản và trạng thái:** Màu sắc không nên là tín hiệu duy nhất. Badge trạng thái cần có nhãn chữ; thông báo cập nhật động cần được công nghệ hỗ trợ đọc màn hình nhận biết khi phù hợp.
+**Contrast and state:** Color must not be the sole signal. Status badges need text labels; dynamic updates should be detectable by assistive technologies when appropriate.
 
-**Escape dữ liệu:** Dữ liệu do người dùng nhập phải được escape theo ngữ cảnh HTML. Trong Thymeleaf, `th:text` escape nội dung văn bản; chỉ dùng cơ chế chèn HTML thô khi nội dung đã được làm sạch và thực sự cần thiết. Không đưa chuỗi không tin cậy vào thuộc tính, JavaScript hoặc URL mà không xử lý theo đúng ngữ cảnh.
+**Escaping data:** User-entered data must be escaped for HTML context. In Thymeleaf, `th:text` escapes text content; use raw HTML insertion only when content is sanitized and genuinely required. Never insert untrusted strings into attributes, JavaScript, or URLs without context-appropriate handling.
 
-**Không dựa vào giao diện để bảo mật:** Ẩn liên kết hoặc nút không thay thế kiểm tra quyền ở máy chủ. Không đưa token bí mật hoặc dữ liệu nhạy cảm vào ViewModel nếu giao diện không cần chúng.
+**Do not rely on UI for security:** Hiding links or buttons does not replace server-side permission checks. Do not put secret tokens or sensitive data into the ViewModel if the UI does not need them.
 
-## 11. Responsive, đa ngôn ngữ và định dạng dữ liệu
+## 11. Responsive Design, Localization, and Data Formatting
 
-Layout và component được dùng ở nhiều trang và thiết bị, vì vậy nên thiết kế để thích ứng với không gian hiển thị.
+Layouts and components appear across many pages and devices, so design them to adapt to available display space.
 
-- Dùng bố cục linh hoạt như Flexbox hoặc CSS Grid thay vì cố định mọi chiều rộng bằng pixel.
-- Kiểm tra nội dung khi tiêu đề dài, tên người dùng dài, màn hình hẹp hoặc phóng to văn bản.
-- Đảm bảo menu, biểu mẫu và bảng vẫn dùng được trên màn hình cảm ứng và bằng bàn phím.
-- Đưa chuỗi giao diện vào cơ chế message/resource bundle để hỗ trợ nhiều ngôn ngữ.
-- Định dạng ngày, giờ và số theo locale ở lớp trình bày; giữ dữ liệu miền ở kiểu có ý nghĩa như `Instant`, `LocalDate` hoặc `BigDecimal`.
+- Use flexible layouts such as Flexbox or CSS Grid rather than hardcoding every width in pixels.
+- Test content with long titles, long user names, narrow viewports, or zoomed text.
+- Ensure menus, forms, and tables remain usable on touchscreens and via keyboard.
+- Place UI strings into message/resource bundles to support multiple languages.
+- Format dates, times, and numbers by locale in the presentation layer; keep domain data in meaningful types like `Instant`, `LocalDate`, or `BigDecimal`.
 
-Ví dụ, ViewModel có thể cung cấp `dueDateLabel` đã được định dạng theo locale hiện tại, trong khi vẫn giữ `dueAtIso` để tạo thuộc tính `datetime` chuẩn. Tránh lưu ngày đã định dạng thành chuỗi trong Model nghiệp vụ vì cách hiển thị có thể khác theo ngôn ngữ và múi giờ.
+For example, the ViewModel can supply `dueDateLabel` formatted for the current locale while keeping `dueAtIso` for standard `datetime` attributes. Avoid storing formatted date strings in the business Model, since display conventions vary by language and time zone.
 
-## 12. Kiểm thử View và component
+## 12. Testing Views and Components
 
-Kiểm thử giao diện nên xác nhận cả nội dung và hợp đồng. Có thể chia thành các mức:
+UI testing should verify both content and contracts. Tests can be divided into levels:
 
-1. **Kiểm thử template hoặc fragment:** xác nhận dữ liệu đầu vào được kết xuất đúng, nhánh có dữ liệu và trạng thái rỗng đều hoạt động.
-2. **Kiểm thử component:** xác nhận nhãn, liên kết, thuộc tính và trạng thái hiển thị đúng với các bộ dữ liệu khác nhau.
-3. **Kiểm thử tích hợp MVC:** gọi endpoint, xác nhận template được chọn, ViewModel có dữ liệu mong đợi và HTML phản hồi có cấu trúc chính.
-4. **Kiểm thử trình duyệt:** kiểm tra điều hướng, biểu mẫu, tương tác bàn phím, responsive và thông báo lỗi trong môi trường gần với người dùng thật.
+1. **Template or fragment tests:** verify input data renders properly and both populated and empty branches work.
+2. **Component tests:** verify labels, links, attributes, and states render accurately across datasets.
+3. **MVC integration tests:** invoke endpoints, verify the selected template, confirm expected ViewModel data, and check key HTML structure in the response.
+4. **Browser tests:** verify navigation, forms, keyboard interaction, responsiveness, and error messages in a realistic user environment.
 
-Ví dụ, component thẻ công việc nên được kiểm tra với tiêu đề bình thường, tiêu đề dài, thiếu người phụ trách, ngày đến hạn và trạng thái khác nhau. Trang danh sách cần kiểm tra cả trường hợp có nhiều công việc lẫn trường hợp chưa có dữ liệu.
+For instance, a task card component should be tested with normal titles, long titles, missing assignees, and varying due dates and statuses. A list page needs tests for both multiple tasks and empty data.
 
-Không cần kiểm thử lại toàn bộ HTML tĩnh ở mọi trang nếu component dùng chung đã được kiểm tra ở mức phù hợp. Tuy vậy, cần có kiểm thử tích hợp để xác nhận trang thực sự gắn đúng component và truyền đúng dữ liệu.
+You do not need to re-test every piece of static HTML on every page if shared components are already tested at an appropriate level. Still, include integration tests to verify that pages wire the right components and pass the right data.
 
-## 13. Những lỗi thường gặp khi tái sử dụng giao diện
+## 13. Common Mistakes When Reusing UI
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Sao chép toàn bộ header, footer vào từng trang | Giao diện nhanh chóng không đồng nhất | Đưa cấu trúc chung vào layout hoặc fragment |
-| Component tự truy vấn dữ liệu | Khó kiểm thử, khó biết dữ liệu đến từ đâu | Chuẩn bị dữ liệu ở Controller hoặc lớp ứng dụng rồi truyền vào |
-| Truyền cả entity ORM vào mọi component | Component phụ thuộc sâu vào cấu trúc lưu trữ | Tạo ViewModel nhỏ theo nhu cầu trình bày |
-| Template chứa nhiều điều kiện nghiệp vụ | Quy tắc bị phân tán và khó bảo vệ | Chuyển quyết định nghiệp vụ về Model hoặc Service |
-| Một component có quá nhiều tham số và chế độ | Hợp đồng khó hiểu, khó thay đổi | Chia trách nhiệm hoặc đặt tên biến thể rõ ràng |
-| Tạo partial cho mọi thẻ HTML nhỏ | Luồng template bị chia vụn | Chỉ tách khi có ý nghĩa, lặp lại hoặc cần kiểm thử riêng |
-| Chỉ dùng màu để thể hiện trạng thái | Người dùng khó nhận biết và công nghệ hỗ trợ không đọc được ý nghĩa | Kết hợp màu với nhãn chữ và ngữ nghĩa phù hợp |
-| Dùng HTML thô với dữ liệu không tin cậy | Có thể dẫn đến XSS | Escape dữ liệu theo ngữ cảnh và làm sạch nội dung HTML nếu cần |
+| Copying full header and footer into every page | UI quickly becomes inconsistent | Move shared structure into layouts or fragments |
+| Component queries data itself | Hard to test, unclear where data comes from | Prepare data in Controller or application layer and pass it in |
+| Passing full ORM entities to every component | Components tightly coupled to storage structure | Create small ViewModels tailored to presentation needs |
+| Templates containing extensive business conditions | Rules scattered and hard to protect | Move business decisions back to Model or Service |
+| One component with too many parameters and modes | Hard-to-understand contract, difficult to change | Split responsibilities or name variants clearly |
+| Creating partials for every minor HTML tag | Template flow becomes fragmented | Extract only when meaningful, repeated, or independently testable |
+| Using color alone to indicate state | Hard for users to distinguish and inaccessible to screen readers | Combine color with text labels and proper semantics |
+| Using raw HTML with untrusted data | Can lead to XSS | Escape data by context and sanitize HTML if required |
 
-## 14. Quy trình thiết kế một View có thể tái sử dụng
+## 14. Workflow for Designing a Reusable View
 
-Khi xây dựng một trang mới, có thể đi theo trình tự sau:
+When building a new page, you can follow this sequence:
 
-1. Xác định thông tin người dùng cần xem và hành động họ cần thực hiện trên trang.
-2. Xác định ViewModel với các trường cần thiết, trạng thái rỗng và trạng thái lỗi.
-3. Tìm layout, partial hoặc component hiện có có thể đáp ứng nhu cầu.
-4. Nếu mẫu giao diện được dùng lại ổn định, định nghĩa component với đầu vào và trách nhiệm rõ ràng.
-5. Xây dựng template trang để kết hợp layout và component.
-6. Kiểm tra HTML ngữ nghĩa, khả năng truy cập, escape dữ liệu, responsive và bản dịch.
-7. Kiểm thử fragment, component và luồng MVC để xác nhận dữ liệu được truyền đúng.
+1. Identify what information users need to see and what actions they need to take on the page.
+2. Define the ViewModel with required fields, empty state, and error state.
+3. Check existing layouts, partials, or components that can fulfill the needs.
+4. If a UI pattern will be reused reliably, define a component with clear inputs and responsibility.
+5. Build the page template combining layout and components.
+6. Check semantic HTML, accessibility, data escaping, responsiveness, and translations.
+7. Test fragments, components, and MVC flow to verify data is passed correctly.
 
-Khi sửa một component dùng chung, hãy xem những trang đang sử dụng nó và xác nhận thay đổi không làm hỏng hợp đồng đầu vào hoặc cách trình bày đã ổn định.
+When modifying a shared component, check the pages using it and verify the change does not break its input contract or established presentation.
 
-Template, layout, partial và component là các công cụ tổ chức View ở những mức khác nhau. Layout giữ khung trang nhất quán; template kết hợp nội dung của một trang; partial và component đóng gói những vùng giao diện có thể dùng lại. Khi View nhận một hợp đồng dữ liệu rõ ràng, tập trung vào trình bày và giữ được khả năng truy cập cũng như an toàn, giao diện MVC sẽ dễ phát triển mà vẫn nhất quán giữa các chức năng.
+Templates, layouts, partials, and components organize the View at different levels. Layouts keep the page frame consistent; templates assemble a page's content; partials and components encapsulate reusable UI areas. When the View receives a clear data contract, stays focused on presentation, and maintains accessibility and safety, an MVC UI stays easy to evolve while remaining consistent across features.

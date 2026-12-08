@@ -1,40 +1,40 @@
-# `licenses`, `developers`, `scm` và thông tin phục vụ xuất bản trong Maven POM
+# `licenses`, `developers`, `scm`, and Publishing Information in Maven POM
 
-## 1. Vì sao POM cần thông tin xuất bản?
+## 1. Why Does a POM Need Publishing Information?
 
-Một tệp `pom.xml` không chỉ mô tả cách biên dịch Java. Nó còn cho người dùng và hệ thống quản lý repository biết **artifact là gì, ai duy trì, được phân phối theo giấy phép nào, mã nguồn nằm ở đâu và cần báo lỗi ở đâu**. Khi dự án được xuất bản dưới một tọa độ Maven, các thông tin đó có thể đi cùng POM để công cụ và con người hiểu nguồn gốc của thư viện.
+A `pom.xml` file does more than describe how to compile Java. It also tells users and repository management systems **what the artifact is, who maintains it, under what license it is distributed, where the source code lives, and where to report issues**. When a project is published under Maven coordinates, this information travels alongside the POM so tools and humans understand the library's provenance.
 
-Bài này tập trung vào metadata cấp dự án: `<name>`, `<description>`, `<url>`, `<organization>`, `<licenses>`, `<developers>`, `<scm>` và các trường phụ trợ cho phát hành. Bạn sẽ:
+This lesson focuses on project-level metadata: `<name>`, `<description>`, `<url>`, `<organization>`, `<licenses>`, `<developers>`, `<scm>`, and supporting fields for publishing. You will:
 
-1. Viết POM hợp lệ cho một dự án Java 17.
-2. Phân biệt **metadata mô tả dự án** với **cấu hình upload artifact**.
-3. Hiểu ý nghĩa từng trường của giấy phép, người phát triển và quản lý mã nguồn.
-4. Xác minh cấu hình bằng Maven, phân biệt `package`, `install` và `deploy`.
-5. Nhận biết những bước bổ sung trước khi công bố thư viện lên kho công cộng hoặc kho nội bộ.
+1. Write a valid POM for a Java 17 project.
+2. Distinguish **project descriptive metadata** from **artifact upload configuration**.
+3. Understand the meaning of each field for licenses, developers, and source control.
+4. Verify configuration with Maven and distinguish `package`, `install`, and `deploy`.
+5. Recognize additional steps needed before publishing a library to public or internal repositories.
 
-Phạm vi ví dụ là một artifact Java JAR thông thường; các URL như `git.example.org` và `maven.example.org` bên dưới chỉ mang tính minh họa và **không phải điểm xuất bản hoạt động**.
+The scope of examples is a typical Java JAR artifact; URLs like `git.example.org` and `maven.example.org` below are illustrative only and **are not live publishing endpoints**.
 
-## 2. Nhìn tổng thể: metadata, tọa độ và phân phối
+## 2. Big Picture: Metadata, Coordinates, and Distribution
 
-Các trường POM giải quyết những câu hỏi khác nhau:
+POM fields address different questions:
 
-| Thành phần POM | Trả lời câu hỏi | Tác động chính |
+| POM Component | Answers Question | Primary Impact |
 | --- | --- | --- |
-| `groupId`, `artifactId`, `version`, `packaging` | Artifact nào, phiên bản nào, định dạng gì? | Định danh và đường dẫn artifact trong Maven repository. |
-| `name`, `description`, `url` | Dự án tên gì, làm gì, xem thông tin ở đâu? | Hiển thị trong catalog, site, trang repository và tài liệu. |
-| `licenses` | Dự án này được phân phối theo giấy phép nào? | Metadata pháp lý cho người sử dụng và dịch vụ kiểm tra artifact. |
-| `developers`, `contributors`, `organization` | Ai phát triển, đóng góp, chịu trách nhiệm hoặc đại diện dự án? | Metadata liên hệ, trách nhiệm và truy vết. |
-| `scm` | Mã nguồn được quản lý ở đâu và dùng kết nối nào? | Liên kết mã nguồn, tích hợp công cụ SCM/release khi được cấu hình. |
-| `issueManagement`, `ciManagement`, `mailingLists` | Theo dõi vấn đề, CI, trao đổi ở đâu? | Liên kết kênh vận hành và hỗ trợ. |
-| `distributionManagement` | Với cơ chế Maven Deploy truyền thống, upload artifact đến repository nào? | Cấu hình đích xuất bản ở bước `deploy`. |
+| `groupId`, `artifactId`, `version`, `packaging` | Which artifact, which version, which format? | Artifact identity and path in a Maven repository. |
+| `name`, `description`, `url` | What is the project called, what does it do, where to view info? | Displayed in catalogs, sites, repository pages, and docs. |
+| `licenses` | Under which license is this project distributed? | Legal metadata for users and artifact verification services. |
+| `developers`, `contributors`, `organization` | Who develops, contributes, owns, or represents the project? | Contact, accountability, and traceability metadata. |
+| `scm` | Where is source code managed and via which connection? | Source links, integration with SCM/release tools when configured. |
+| `issueManagement`, `ciManagement`, `mailingLists` | Where are issues, CI, and discussions tracked? | Links to operational and support channels. |
+| `distributionManagement` | For traditional Maven Deploy workflows, which repository receives uploads? | Publishing target configured for the `deploy` step. |
 
-Không nhầm `<licenses><license><distribution>repo</distribution>` với `<distributionManagement>`. Từ `distribution` trong giấy phép mang ý nghĩa về **phương thức phân phối theo giấy phép**, còn `distributionManagement` chứa **thông tin repository đích** phục vụ triển khai.
+Do not confuse `<licenses><license><distribution>repo</distribution>` with `<distributionManagement>`. The word `distribution` inside a license refers to the **distribution method under the license**, whereas `distributionManagement` holds **target repository info** for deployment.
 
-Metadata không có tác dụng tự tạo quyền sở hữu tên miền, cấp phép sử dụng mã nguồn, cấu hình Git remote hay gửi artifact lên Internet. Đó là những công việc riêng cần có xác nhận và công cụ tương ứng.
+Metadata does not grant domain ownership, legally license source code, configure Git remotes, or upload artifacts onto the Internet. Those are separate tasks requiring proper verification and tools.
 
-## 3. Ví dụ `pom.xml` đầy đủ
+## 3. Complete `pom.xml` Example
 
-Giả sử nhóm sở hữu một thư viện minh họa `pom-metadata-demo` và **thực sự có quyền phát hành mã của mình dưới Apache License 2.0**. Dự án có cây thư mục:
+Assume a team owns an illustrative library `pom-metadata-demo` and **genuinely has the rights to release its code under the Apache License 2.0**. The project has the directory tree:
 
 ~~~text
 pom-metadata-demo/
@@ -47,7 +47,7 @@ pom-metadata-demo/
                     └── Demo.java
 ~~~
 
-Tệp `pom.xml` sau đây hợp lệ với mô hình POM 4.0.0 và có thể dùng để build Java 17; trước khi xuất bản thật phải thay toàn bộ thông tin định danh/liên hệ giả định bằng thông tin chính xác:
+The following `pom.xml` is valid under POM model 4.0.0 and can build Java 17; before real publishing, all placeholder identities/contacts must be replaced with accurate information:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -62,7 +62,7 @@ Tệp `pom.xml` sau đây hợp lệ với mô hình POM 4.0.0 và có thể dù
     <packaging>jar</packaging>
 
     <name>POM Metadata Demo</name>
-    <description>Ví dụ Java về metadata phục vụ xuất bản Maven.</description>
+    <description>Java example for Maven publishing metadata.</description>
     <url>https://git.example.org/team/pom-metadata-demo</url>
     <inceptionYear>2026</inceptionYear>
 
@@ -117,12 +117,12 @@ Tệp `pom.xml` sau đây hợp lệ với mô hình POM 4.0.0 và có thể dù
 </project>
 ~~~
 
-Hai lưu ý về ví dụ:
+Two notes about the example:
 
-- `com.example`, các địa chỉ thuộc `example.org` và tên `Example Maintainer` chỉ phục vụ học cú pháp. Chúng **không** chứng minh bạn sở hữu namespace `com.example` hoặc có repository Git tương ứng. Khi phát hành thật, sử dụng tọa độ/URL/liên hệ có quyền quản lý và tồn tại thực tế.
-- Không nên khai báo một giấy phép chỉ để đủ metadata. Phải kiểm tra quyền với mã nguồn, nội dung LICENSE thực tế và các thành phần bên thứ ba. Bản POM ví dụ giả định dự án có quyền dùng Apache-2.0; không tự cấp giấy phép cho nội dung bạn không sở hữu.
+- `com.example`, `example.org` addresses, and the name `Example Maintainer` are only for learning syntax. They **do not** prove you own the `com.example` namespace or have a corresponding Git repository. For real releases, use coordinates/URLs/contacts you manage and that actually exist.
+- Do not declare a license merely to fill in metadata. Check rights over source code, actual LICENSE contents, and third-party components. The sample POM assumes the project is entitled to use Apache-2.0; never assign a license to content you do not own.
 
-Tệp Java **`src/main/java/com/example/Demo.java`** giúp xác minh POM còn build được như dự án Java bình thường:
+Java file **`src/main/java/com/example/Demo.java`** verifies the POM still builds as a normal Java project:
 
 ~~~java
 package com.example;
@@ -137,24 +137,24 @@ public final class Demo {
 }
 ~~~
 
-Sau khi có JDK 17+ và Maven, mở terminal tại thư mục chứa POM:
+With JDK 17+ and Maven installed, open a terminal in the directory containing the POM:
 
 ~~~bash
 mvn clean package
 java -cp target/pom-metadata-demo-0.1.0-SNAPSHOT.jar com.example.Demo
 ~~~
 
-**Stdout của lệnh Java thứ hai:**
+**Stdout of the second Java command:**
 
 ~~~text
 POM metadata demo
 ~~~
 
-Lệnh build thường kết thúc với `BUILD SUCCESS` nếu Maven tải được các plugin cần thiết và môi trường tương thích. `java -cp` được dùng vì POM này không khai báo `Main-Class` cho manifest JAR; metadata `licenses`, `developers`, `scm` không biến JAR thành executable JAR.
+The build usually finishes with `BUILD SUCCESS` if Maven downloads the required plugins and the environment is compatible. `java -cp` is used because this POM does not declare `Main-Class` for the JAR manifest; metadata like `licenses`, `developers`, and `scm` do not turn a JAR into an executable JAR.
 
-## 4. Trường `<licenses>`: giấy phép áp dụng trực tiếp cho dự án
+## 4. The `<licenses>` Field: License Applied Directly to the Project
 
-Trong ví dụ:
+In the example:
 
 ~~~xml
 <licenses>
@@ -166,28 +166,28 @@ Trong ví dụ:
 </licenses>
 ~~~
 
-`<licenses>` chứa một hoặc nhiều phần tử `<license>`. Các trường thường dùng:
+`<licenses>` contains one or more `<license>` elements. Common fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `name` | Tên giấy phép. Dùng **SPDX identifier** khi phù hợp, ví dụ `Apache-2.0` hoặc `MIT`, giúp công cụ nhận diện thống nhất. |
-| `url` | Liên kết đến văn bản hoặc trang mô tả giấy phép chính thức. |
-| `distribution` | Cách phân phối theo metadata giấy phép: `repo` (có thể phân phối qua Maven repository) hoặc `manual` (cài đặt/phân phối thủ công theo điều kiện giấy phép). |
-| `comments` | Ghi chú bổ sung nếu cần; không thay thế nội dung pháp lý của giấy phép. |
+| `name` | License name. Use an **SPDX identifier** when applicable, such as `Apache-2.0` or `MIT`, so tools recognize it consistently. |
+| `url` | Link to the official license text or description page. |
+| `distribution` | Distribution method per license metadata: `repo` (can be distributed via Maven repositories) or `manual` (installed/distributed manually per license terms). |
+| `comments` | Additional notes if needed; does not replace the legal text of the license. |
 
-**Đặc biệt cần nhớ:** `licenses` nói về **giấy phép của chính artifact đang xuất bản**, không phải danh sách mọi giấy phép của những dependency mà artifact sử dụng. Các dependency có metadata giấy phép riêng; khi phân phối sản phẩm, vẫn cần kiểm tra nghĩa vụ pháp lý của chúng độc lập.
+**Especially important to remember:** `licenses` refers to **the license of the artifact being published itself**, not a list of every license of the dependencies that the artifact uses. Dependencies carry their own license metadata; when distributing a product, their legal obligations must still be checked independently.
 
-POM metadata cũng **không thay thế** tệp giấy phép thực tế. Với dự án sử dụng Apache-2.0, chủ dự án cần cung cấp văn bản LICENSE phù hợp và đáp ứng các điều kiện về thông báo, bản quyền, NOTICE nếu áp dụng. Có thể đặt `LICENSE` ở gốc repository và cân nhắc đóng gói giấy phép vào vị trí thích hợp như `META-INF/LICENSE`. Việc sử dụng license phải được người có quyền đối với mã nguồn quyết định.
+POM metadata also **does not replace** the actual license file. For a project using Apache-2.0, project owners must provide an appropriate LICENSE text and meet requirements regarding notices, copyright, and NOTICE if applicable. You can place `LICENSE` at the repository root and consider packaging the license in a suitable location such as `META-INF/LICENSE`. License choice must be decided by those who hold rights to the source code.
 
-Đừng gán `<distribution>repo</distribution>` rồi kết luận Maven đã được cho phép upload lên Maven Central. Đây chỉ là mô tả loại phân phối trong thông tin giấy phép. Việc upload còn phụ thuộc tài khoản, repository, quy trình phát hành và yêu cầu của nhà cung cấp.
+Do not set `<distribution>repo</distribution>` and assume Maven is now authorized to upload to Maven Central. This only describes the distribution mode in license metadata. Uploading still depends on accounts, repositories, release workflows, and provider requirements.
 
-### Khi có nhiều giấy phép
+### When Multiple Licenses Exist
 
-POM cho phép nhiều phần tử `license`, nhưng điều đó **không tự làm rõ** dự án là dual-licensed, có thể lựa chọn một trong hai, hay có các phần mã theo điều kiện khác nhau. Nếu dự án có nhiều giấy phép, tài liệu LICENSE và chính sách phát hành phải mô tả rõ phạm vi và quyền chọn; chỉ thêm nhiều thẻ XML là chưa đủ.
+A POM permits multiple `license` elements, yet that **does not itself clarify** whether the project is dual-licensed, allows choosing either license, or has code sections under differing terms. If a project has multiple licenses, the LICENSE documentation and release policy must explicitly describe scope and choice; merely adding multiple XML tags is insufficient.
 
-## 5. Trường `<developers>` và `<contributors>`: ai duy trì dự án?
+## 5. `<developers>` and `<contributors>` Fields: Who Maintains the Project?
 
-`<developers>` mô tả những người có vai trò phát triển và duy trì dự án. Một người có thể có các thông tin sau:
+`<developers>` describes people who develop and maintain the project. An entry can contain the following details:
 
 ~~~xml
 <developers>
@@ -206,30 +206,30 @@ POM cho phép nhiều phần tử `license`, nhưng điều đó **không tự l
 </developers>
 ~~~
 
-Đoạn trên là **mảnh XML minh họa**, có thể dùng thay phần `<developers>` tương ứng trong POM đầy đủ. Ý nghĩa:
+The snippet above is an **illustrative XML fragment** that can replace the corresponding `<developers>` block in the full POM. Meaning:
 
-- `id`: định danh người phát triển trong metadata dự án; không phải token đăng nhập hay tài khoản Maven Central.
-- `name` và `email`: tên và địa chỉ liên hệ có thể công khai trong POM được phân phối. Nên dùng thông tin đã được chấp thuận công bố.
-- `organization` / `organizationUrl`: đơn vị mà người phát triển gắn với; không nhất thiết trùng mọi trường hợp với `<organization>` ở cấp dự án.
-- `roles`: danh sách vai trò mô tả trách nhiệm, ví dụ `maintainer`, `developer`. Maven không cấp quyền Git, quyền deploy hoặc phân quyền CI dựa trên chuỗi `role` này.
-- `timezone`: thông tin múi giờ của người phát triển; dạng `+7` là ví dụ offset. Không bắt buộc phải khai báo nếu không hữu ích.
-- `properties`: metadata mở rộng theo key/value khi công cụ cụ thể sử dụng, tránh lạm dụng lưu dữ liệu riêng tư.
+- `id`: developer identifier within project metadata; not a login token or Maven Central account.
+- `name` and `email`: name and contact address that may be publicly visible in the distributed POM. Use details approved for public release.
+- `organization` / `organizationUrl`: the entity the developer is affiliated with; does not necessarily match project-level `<organization>` in every case.
+- `roles`: list of roles describing responsibilities, such as `maintainer`, `developer`. Maven does not grant Git access, deploy permissions, or CI authorization based on these `role` strings.
+- `timezone`: developer's timezone info; forms like `+7` are offset examples. Optional if not useful.
+- `properties`: extensible key/value metadata used by specific tools; avoid misusing it to store private data.
 
-Một nhóm có nhiều maintainer thì thêm nhiều `<developer>` trong cùng `<developers>`. Hãy dùng thông tin thực tế, không tự động thêm toàn bộ danh sách người commit nếu họ chưa muốn công khai dữ liệu liên hệ.
+If a team has multiple maintainers, add multiple `<developer>` entries inside `<developers>`. Use real info, and do not automatically list all committers if they have not consented to publishing their contact details.
 
-`<contributors>` cũng có thể mô tả những người đóng góp nhưng không giữ vai trò developer chính. Các mục `contributor` có trường như `name`, `email`, `url`, `organization`, `roles`; cấu trúc gần giống nhưng không cần đồng nhất với danh sách maintainer. Metadata `developers` và `contributors` không thay thế lịch sử Git, chính sách bảo trì hay CODEOWNERS.
+`<contributors>` can also describe people who contributed without holding primary developer roles. `contributor` entries have fields like `name`, `email`, `url`, `organization`, `roles`; the structure is similar though it need not mirror the maintainer list. `developers` and `contributors` metadata do not replace Git history, maintenance policies, or CODEOWNERS.
 
-### Phân biệt người phát triển, tổ chức và tài khoản xuất bản
+### Distinguishing Developers, Organization, and Publishing Accounts
 
-- **`<developers>`:** ai phát triển/duy trì dự án.
-- **`<organization>`:** tổ chức/nhóm đứng sau dự án.
-- **Tài khoản đăng repository:** người hoặc máy có quyền phát hành theo hệ thống repository thực tế; quyền này được xác thực ở dịch vụ lưu trữ và CI, **không suy ra từ `developers`**.
+- **`<developers>`:** who develops/maintains the project.
+- **`<organization>`:** the organization/team behind the project.
+- **Repository publishing account:** the person or machine authorized to publish in the actual repository system; this permission is authenticated at the repository service and CI, **not inferred from `developers`**.
 
-Ví dụ, một thư viện có thể do ba người bảo trì, thuộc một tổ chức, nhưng việc upload do pipeline CI được cấp token riêng. Không đưa token, khóa ký số hoặc mật khẩu vào metadata POM.
+For example, a library may have three maintainers belonging to one organization, while uploads are performed by a CI pipeline granted a dedicated token. Never place tokens, signing keys, or passwords into POM metadata.
 
-## 6. Trường `<scm>`: liên kết và kết nối đến mã nguồn
+## 6. `<scm>` Field: Links and Connections to Source Code
 
-`SCM` là Software Configuration Management, thường là hệ thống quản lý mã nguồn như Git. Trong POM:
+`SCM` stands for Software Configuration Management, typically a source control system like Git. In a POM:
 
 ~~~xml
 <scm>
@@ -240,54 +240,54 @@ Ví dụ, một thư viện có thể do ba người bảo trì, thuộc một t
 </scm>
 ~~~
 
-| Trường | Dùng để làm gì? |
+| Field | What Is It Used For? |
 | --- | --- |
-| `connection` | Cách kết nối SCM dành cho truy cập nguồn, về mặt ngữ nghĩa là kết nối đọc. |
-| `developerConnection` | Cách kết nối SCM dành cho thao tác phát triển/có thể ghi nếu người dùng được cấp quyền. |
-| `tag` | Nhánh/tag/điểm tham chiếu SCM của bản dự án; giá trị `HEAD` thường được dùng khi đang phát triển. Với release, nên gắn đúng tag của commit phát hành theo quy trình của nhóm. |
-| `url` | Trang xem mã nguồn bằng trình duyệt để người dùng truy cập repository. |
+| `connection` | SCM connection method for source access, semantically a read connection. |
+| `developerConnection` | SCM connection method for development/writable operations if the user has permissions. |
+| `tag` | SCM branch/tag/reference of this project version; `HEAD` is commonly used during development. For releases, set the exact release commit tag per team workflow. |
+| `url` | Browser-viewable source code page for users visiting the repository. |
 
-Dạng kết nối SCM dùng quy ước:
+SCM connections use the convention:
 
 ~~~text
 scm:<provider>:<provider-specific-connection>
 ~~~
 
-Với Git, `provider` là `git` và phần còn lại có thể là một URL HTTPS/SSH phù hợp với trình quản lý mã nguồn. Dòng `connection` ở ví dụ chỉ mô tả địa chỉ fetch qua HTTPS; `developerConnection` mô tả SSH. **Chính hệ thống Git/SSH/token quyết định ai được phép ghi**, chứ tên thẻ XML không tự cấp quyền.
+With Git, `provider` is `git` and the remainder can be an HTTPS/SSH URL suited to the source control host. The `connection` line in the example only describes the HTTPS fetch address; `developerConnection` describes SSH. **The Git/SSH/token system itself determines who can write**, not the XML tag names.
 
-Không nhầm `scm.url` với `project.url`. Chúng có thể trỏ cùng trang khi trang chủ dự án là repository, nhưng về ý nghĩa:
+Do not confuse `scm.url` with `project.url`. They can point to the same page when the project homepage is its repository, yet semantically:
 
-- `project.url` là trang giới thiệu/trang chủ của **dự án**.
-- `scm.url` là trang xem **mã nguồn**.
-- `scm.connection` và `scm.developerConnection` là **chuỗi SCM connection** mà plugin có thể sử dụng, không đơn thuần là link mở web.
+- `project.url` is the overview/homepage of **the project**.
+- `scm.url` is the page to browse **the source code**.
+- `scm.connection` and `scm.developerConnection` are **SCM connection strings** plugins can use, not simply web links.
 
-Định dạng `scm:git:...` không phải địa chỉ để dán nguyên xi vào trình duyệt. Nếu một plugin Maven SCM/release cần thao tác checkout, tag hay commit, plugin có thể đọc các trường này; bạn vẫn phải cấu hình đúng công cụ, thông tin xác thực và quyền truy cập.
+The `scm:git:...` format is not a URL to paste directly into a browser. If a Maven SCM/release plugin needs to checkout, tag, or commit, it can read these fields; you still must properly configure tools, credentials, and access rights.
 
-### Giá trị `<tag>` qua chu kỳ phát hành
+### `<tag>` Value Across the Release Cycle
 
-Khi đang phát triển `0.1.0-SNAPSHOT`, `HEAD` là ví dụ phổ biến. Sau khi phát hành bản `0.1.0` tại commit tương ứng với tag `v0.1.0`, metadata cho **bản phát hành** nên có liên kết đến tag đúng để người sử dụng truy lại source của artifact. Tên tag có thể theo quy ước khác, nhưng phải khớp tag thực tế.
+While developing `0.1.0-SNAPSHOT`, `HEAD` is a common example. After releasing `0.1.0` at the commit corresponding to tag `v0.1.0`, metadata for the **release build** should link to the exact tag so consumers can trace the artifact's source. Tag names can follow other conventions, but must match the actual tag.
 
-Đổi `<tag>HEAD</tag>` thành `<tag>v0.1.0</tag>` trong POM **không tạo Git tag**. Ngược lại, tạo Git tag trong repository cũng không tự sửa mọi POM đã công bố. Nếu dùng Maven Release Plugin hoặc pipeline release riêng, hãy xem chính xác quy trình ấy đồng bộ phiên bản và tag như thế nào.
+Changing `<tag>HEAD</tag>` to `<tag>v0.1.0</tag>` in the POM **does not create a Git tag**. Conversely, creating a Git tag in the repository does not automatically update every published POM. If using the Maven Release Plugin or a custom release pipeline, inspect exactly how that workflow synchronizes versions and tags.
 
-## 7. Các trường thông tin dự án bổ sung
+## 7. Additional Project Information Fields
 
-Trong POM đầy đủ, bạn có thể thêm các trường để người dùng dễ tìm thông tin hơn.
+In a full POM, you can add fields so users can find information more easily.
 
-### `name`, `description`, `url` và `inceptionYear`
+### `name`, `description`, `url`, and `inceptionYear`
 
 ~~~xml
 <name>POM Metadata Demo</name>
-<description>Ví dụ Java về metadata phục vụ xuất bản Maven.</description>
+<description>Java example for Maven publishing metadata.</description>
 <url>https://git.example.org/team/pom-metadata-demo</url>
 <inceptionYear>2026</inceptionYear>
 ~~~
 
-- `name` là tên dễ đọc; khác `artifactId` là một phần tọa độ.
-- `description` là mô tả ngắn, nên nói rõ artifact phục vụ mục đích gì thay vì chỉ nhắc lại tên.
-- `url` là trang chủ/tài liệu chính thức, có thể là trang Git nếu dự án không có website riêng.
-- `inceptionYear` là năm dự án bắt đầu, không phải phiên bản release.
+- `name` is the human-readable name; distinct from `artifactId` which is part of coordinates.
+- `description` is a brief summary that should clarify what purpose the artifact serves rather than merely repeating its name.
+- `url` is the official homepage/docs, which can be the Git page if the project has no separate website.
+- `inceptionYear` is the year the project started, not the release version.
 
-Đây là metadata; không làm Java compile nhanh hơn hoặc tự công bố artifact. Nếu mô tả chứa ký tự đặc biệt của XML, ví dụ dấu `&`, cần ghi `&amp;`; các ký tự Unicode được phép khi tệp XML được lưu UTF-8 đúng khai báo.
+These are metadata; they do not speed up Java compilation or automatically publish artifacts. If a description contains XML special characters such as `&`, write `&amp;`; Unicode characters are allowed when the XML file is saved in UTF-8 as declared.
 
 ### `organization`
 
@@ -298,11 +298,11 @@ Trong POM đầy đủ, bạn có thể thêm các trường để người dùn
 </organization>
 ~~~
 
-Thông tin tổ chức giúp người dùng biết đơn vị đứng sau dự án. Nó không phải bằng chứng pháp lý về quyền sở hữu namespace hay quyền kiểm soát server repository.
+Organization info tells users which entity stands behind the project. It is not legal proof of namespace ownership or control over a repository server.
 
-### `issueManagement` và `ciManagement`
+### `issueManagement` and `ciManagement`
 
-Ví dụ **mảnh cấu hình thêm ở cấp `project`** (ngang hàng với `scm`, không đặt bên trong `scm`):
+Example of **additional configuration fragments at the `project` level** (siblings of `scm`, not placed inside `scm`):
 
 ~~~xml
 <issueManagement>
@@ -316,15 +316,15 @@ Ví dụ **mảnh cấu hình thêm ở cấp `project`** (ngang hàng với `sc
 </ciManagement>
 ~~~
 
-`issueManagement` mô tả nơi theo dõi lỗi, đề xuất hoặc yêu cầu thay đổi. `ciManagement` mô tả hệ thống tích hợp liên tục. Đây là liên kết/metadata; không tự tạo ticket, kích hoạt job CI hay cấu hình webhook.
+`issueManagement` describes where bugs, proposals, or change requests are tracked. `ciManagement` describes the continuous integration system. These are links/metadata; they do not automatically create tickets, trigger CI jobs, or configure webhooks.
 
-POM còn có `<mailingLists>` để công bố kênh trao đổi và `<contributors>` để ghi nhận người đóng góp. Chỉ thêm trường nếu dự án có kênh/thông tin thật và có người duy trì. POM mô tả sai còn gây khó tìm hỗ trợ hơn việc không khai báo trường tùy chọn.
+A POM also has `<mailingLists>` to publish discussion channels and `<contributors>` to credit contributors. Only add fields if the project has real, maintained channels/details. A POM with inaccurate metadata makes finding support harder than omitting optional fields.
 
-## 8. `distributionManagement` dùng để chỉ đích upload khi triển khai
+## 8. `distributionManagement` Specifies the Upload Target on Deploy
 
-Các trường `licenses`, `developers` và `scm` có thể giúp đáp ứng yêu cầu metadata, nhưng **chúng không chỉ ra repository nhận bản build**. Với một workflow sử dụng pha `deploy` của Maven truyền thống, cấu hình đích thường đặt ở `<distributionManagement>`.
+Fields like `licenses`, `developers`, and `scm` help satisfy metadata requirements, yet **they do not tell Maven which repository receives builds**. For a workflow using Maven's traditional `deploy` phase, the target configuration is usually placed in `<distributionManagement>`.
 
-Ví dụ **mảnh cấu hình tùy chọn** đặt trực tiếp dưới `<project>`, không nằm trong `<build>`; các URL `maven.example.org` chỉ để giải thích:
+Example of an **optional configuration fragment** placed directly under `<project>`, not inside `<build>`; `maven.example.org` URLs are solely for explanation:
 
 ~~~xml
 <distributionManagement>
@@ -341,132 +341,132 @@ Ví dụ **mảnh cấu hình tùy chọn** đặt trực tiếp dưới `<proje
 </distributionManagement>
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `repository`: đích dành cho **phiên bản phát hành** theo cơ chế Maven deploy thông thường.
-- `snapshotRepository`: đích dành cho **phiên bản `-SNAPSHOT`** khi cấu hình repository hỗ trợ. Nếu không khai báo snapshot repository riêng, hành vi lựa chọn đích phụ thuộc cấu hình deploy/repository hiện có.
-- `id`: định danh repository; quan trọng khi Maven tìm thông tin xác thực tương ứng trong phần `<servers>` của `settings.xml`.
-- `url`: endpoint upload thực tế, do người vận hành repository cung cấp. Địa chỉ truy cập để tải artifact có thể khác endpoint upload.
-- `name`: nhãn mô tả giúp đọc cấu hình, không có chức năng phân quyền.
+- `repository`: target for **release versions** under the normal Maven deploy mechanism.
+- `snapshotRepository`: target for **`-SNAPSHOT` versions** when supported by repository configuration. If no separate snapshot repository is declared, target selection behavior depends on existing deploy/repository settings.
+- `id`: repository identifier; important when Maven looks up matching credentials in the `<servers>` section of `settings.xml`.
+- `url`: actual upload endpoint provided by the repository operator. The download URL for consumers can differ from the upload endpoint.
+- `name`: descriptive label aiding readability; has no authorization function.
 
-Một thiết lập thực tế thường dùng `~/.m2/settings.xml` của người chạy Maven hoặc file settings được cung cấp riêng cho CI để khai báo server credentials. **`server.id` phải khớp `repository.id` hoặc `snapshotRepository.id` được sử dụng**; trong nhiều trường hợp còn cần token, chứng chỉ, quyền namespace, transport và cấu hình repository manager. Không commit mật khẩu/token vào `pom.xml` hoặc `settings.xml` nằm trong Git. Dùng kho secret và cơ chế cấp quyền phù hợp của CI.
+A practical setup typically uses `~/.m2/settings.xml` for the user running Maven or a dedicated CI settings file to declare server credentials. **`server.id` must match the `repository.id` or `snapshotRepository.id` being used**; in many cases tokens, certificates, namespace permissions, transport, and repository manager settings are also needed. Do not commit passwords/tokens into `pom.xml` or a `settings.xml` checked into Git. Use a secret store and proper CI authorization mechanisms.
 
-### Phân biệt `repositories` với `distributionManagement`
+### Distinguishing `repositories` from `distributionManagement`
 
-Hai mục đều chứa URL repository nhưng mục đích khác:
+Both sections contain repository URLs, yet their purposes differ:
 
-| Cấu hình | Hướng trao đổi dữ liệu | Khi nào có tác dụng? |
+| Configuration | Data Flow Direction | When Does It Take Effect? |
 | --- | --- | --- |
-| `<repositories>` | Maven **tải** dependency của dự án về để build. | Trong quá trình giải quyết dependency. |
-| `<pluginRepositories>` | Maven **tải** plugin và dependency của plugin. | Khi giải quyết plugin build. |
-| `<distributionManagement><repository>` | Maven **upload** artifact do dự án tạo ra. | Khi thực hiện deploy theo cơ chế tương ứng. |
-| `<distributionManagement><snapshotRepository>` | Maven **upload** snapshot. | Khi deploy phiên bản snapshot với cấu hình đó. |
+| `<repositories>` | Maven **downloads** project dependencies for building. | During dependency resolution. |
+| `<pluginRepositories>` | Maven **downloads** plugins and plugin dependencies. | When resolving build plugins. |
+| `<distributionManagement><repository>` | Maven **uploads** artifacts built by the project. | When running deploy via the corresponding mechanism. |
+| `<distributionManagement><snapshotRepository>` | Maven **uploads** snapshots. | When deploying snapshot versions with that config. |
 
-Thêm `<repository>` vào `<repositories>` không có nghĩa Maven sẽ upload sản phẩm build lên đó. Để upload, phải có workflow publish/deploy rõ ràng.
+Adding a `<repository>` into `<repositories>` does not mean Maven will upload build outputs there. To upload, an explicit publish/deploy workflow is required.
 
-## 9. Các lệnh Maven liên quan: kiểm tra và xuất bản
+## 9. Related Maven Commands: Validation and Publishing
 
-Đầu tiên, kiểm tra POM mà không xuất bản:
+First, validate the POM without publishing:
 
 ~~~bash
 mvn validate
 mvn clean package
 ~~~
 
-- `validate` xác nhận những điều kiện cơ bản của model/build, ví dụ POM đọc được và các thông tin yêu cầu để khởi tạo dự án. Nó **không xác nhận** giấy phép có hiệu lực pháp lý, URL SCM tồn tại, bạn sở hữu namespace hay đã đủ điều kiện công bố lên Maven Central.
-- `package` tạo artifact theo loại packaging, ví dụ `target/pom-metadata-demo-0.1.0-SNAPSHOT.jar`. Cả hai lệnh đều chưa gửi artifact đến remote repository.
+- `validate` checks basic model/build conditions, such as whether the POM can be read and required project initialization info is present. It **does not verify** whether the license is legally valid, whether SCM URLs exist, whether you own the namespace, or whether Maven Central criteria are met.
+- `package` produces the artifact per packaging type, e.g., `target/pom-metadata-demo-0.1.0-SNAPSHOT.jar`. Neither command sends artifacts to a remote repository.
 
-Để xem cấu hình POM hiệu lực sau khi tính kế thừa từ parent, profile và mặc định của Maven Help Plugin:
+To inspect the effective POM configuration after parent inheritance, profiles, and Maven Help Plugin defaults:
 
 ~~~bash
 mvn help:effective-pom -Doutput=target/effective-pom.xml
 ~~~
 
-Mở `target/effective-pom.xml` và tìm `licenses`, `developers`, `scm`, `distributionManagement`. Kết quả có thể chứa thông tin kế thừa từ parent POM hoặc khai báo trong profile. **Đừng coi việc xuất hiện trường trong effective POM là bằng chứng URL và quyền truy cập thực tế đã hợp lệ.** Maven Help Plugin có thể cần tải xuống trong lần chạy đầu nếu chưa lưu cache.
+Open `target/effective-pom.xml` and look for `licenses`, `developers`, `scm`, `distributionManagement`. The output may include values inherited from a parent POM or declared in profiles. **Do not treat a field appearing in the effective POM as proof that actual URLs and access rights are valid.** Maven Help Plugin may need to be downloaded on the first run if not cached.
 
-Nếu muốn truy vấn một giá trị cụ thể qua Help Plugin:
+To query a specific value via Help Plugin:
 
 ~~~bash
 mvn help:evaluate -Dexpression=project.version -q -DforceStdout
 ~~~
 
-Với POM mẫu, giá trị cấu hình kỳ vọng là `0.1.0-SNAPSHOT`. Tùy phiên bản plugin và tình trạng tải dependency, terminal có thể hiển thị thêm thông báo khác; kết quả này nhằm kiểm tra model dự án, không phải quyền phát hành.
+With the sample POM, the expected configured value is `0.1.0-SNAPSHOT`. Depending on plugin versions and dependency download state, the terminal may print additional messages; this result inspects the project model, not publishing permissions.
 
-### Phân biệt ba mức lưu artifact
+### Distinguishing Three Artifact Storage Levels
 
-| Lệnh | Phạm vi thao tác | Kết quả mong đợi |
+| Command | Operation Scope | Expected Outcome |
 | --- | --- | --- |
-| `mvn package` | Build và đóng gói trong workspace. | Tạo JAR ở `target/`. |
-| `mvn install` | Đi qua các pha cần thiết và cài artifact vào **repository cục bộ** của Maven. | Dự án Maven khác trên cùng môi trường có thể tham chiếu tọa độ artifact từ cache cục bộ. |
-| `mvn deploy` | Đi qua các pha trước đó và thử đưa artifact/POM tới **repository từ xa** theo plugin/quy trình được cấu hình. | Có thao tác mạng và yêu cầu endpoint, xác thực, quyền, định dạng và chính sách repository phù hợp. |
+| `mvn package` | Builds and packages inside the workspace. | Creates JAR in `target/`. |
+| `mvn install` | Runs preceding phases and installs artifact into Maven's **local repository**. | Other Maven projects in the same environment can reference the coordinates from the local cache. |
+| `mvn deploy` | Runs preceding phases and attempts to send artifact/POM to a **remote repository** per configured plugins/workflows. | Performs network operations and requires valid endpoints, auth, permissions, format, and repository policies. |
 
-**Không chạy `mvn deploy` trên POM học tập có URL giả.** Khi đã có môi trường xuất bản thực và được phép, nhóm phát hành mới cấu hình đúng đích, credential, chính sách phiên bản rồi thực hiện thao tác đó.
+**Do not run `mvn deploy` on a learning POM containing fake URLs.** Only when a real publishing environment and authorization are in place should the release team configure real targets, credentials, and version policies and execute that operation.
 
-Một số hệ thống công bố, đặc biệt Maven Central qua **Sonatype Central Portal**, dùng plugin/quy trình publisher chuyên biệt thay vì chỉ cấu hình một `distributionManagement` thông thường. Do vậy, đừng giả định thêm một URL là đủ xuất bản lên Maven Central: cần làm theo hướng dẫn hiện hành của chính dịch vụ sử dụng.
+Some publishing systems, notably Maven Central via **Sonatype Central Portal**, use dedicated publisher plugins/workflows rather than solely a standard `distributionManagement` block. Thus, do not assume adding a URL suffices to publish to Maven Central: follow the current instructions of the specific service used.
 
-## 10. Metadata khi chuẩn bị công bố lên Maven Central
+## 10. Metadata When Preparing to Publish to Maven Central
 
-Các kho Maven công cộng thường cần metadata đủ để người sử dụng biết cách tìm mã nguồn, giấy phép, bên duy trì và trang dự án. Với Maven Central, hãy đối chiếu yêu cầu hiện hành từ Sonatype Central Portal trước thời điểm phát hành. Những hạng mục thường cần chuẩn bị gồm:
+Public Maven repositories generally require sufficient metadata so users can locate source code, licenses, maintainers, and the project page. For Maven Central, check the current requirements from Sonatype Central Portal prior to release. Commonly required items include:
 
-1. **Tọa độ hợp lệ:** `groupId`, `artifactId`, `version` có tính duy nhất theo namespace được kiểm soát; không dùng `com.example` của bài minh họa để phát hành.
-2. **Thông tin người dùng đọc được:** `name`, `description` và `url` có thật.
-3. **Giấy phép:** `licenses` mô tả đúng quyền cấp phép của chính artifact, kèm văn bản/thông báo giấy phép liên quan.
-4. **Người duy trì:** `developers` có thông tin liên hệ phù hợp để công bố.
-5. **Truy vết source:** `scm` chỉ tới mã nguồn hoặc cung cấp thông tin quản lý mã nguồn hợp lệ theo chính sách repository.
-6. **Artifact bổ sung:** theo yêu cầu của dịch vụ, có thể cần source JAR, Javadoc JAR, chữ ký số và metadata/checksum tương ứng.
-7. **Quyền xuất bản và quy trình:** xác minh namespace, thiết lập credential/token, cấu hình plugin publisher và thực hiện bước kiểm duyệt/release của dịch vụ.
+1. **Valid coordinates:** unique `groupId`, `artifactId`, `version` under a controlled namespace; do not use `com.example` from tutorials for publishing.
+2. **Human-readable info:** real `name`, `description`, and `url`.
+3. **License:** `licenses` accurately describing the licensing rights of the artifact itself, along with relevant license texts/notices.
+4. **Maintainers:** `developers` with contact details suitable for public disclosure.
+5. **Source traceability:** `scm` pointing to source code or providing valid source management info per repository policy.
+6. **Supplementary artifacts:** depending on service requirements, source JAR, Javadoc JAR, digital signatures, and corresponding metadata/checksums may be required.
+7. **Publishing permissions and workflow:** verifying namespace, setting up credentials/tokens, configuring publisher plugins, and executing the service's validation/release steps.
 
-Tính sẵn có của từng plugin, chính sách signature và yêu cầu bundle thay đổi theo nhà cung cấp. Vì vậy, các mục trên là **checklist nhận thức**, không phải một file POM được đảm bảo tự xuất bản. Tài liệu chính thức để đối chiếu:
+Plugin availability, signature policies, and bundle requirements change per provider. Therefore, the items above form an **awareness checklist**, not a POM guaranteed to self-publish. Official docs to consult:
 
 - Maven POM Reference: https://maven.apache.org/pom.html
 - Sonatype Central Portal — Requirements: https://central.sonatype.org/publish/requirements/
 - Sonatype Central Portal — Publishing By Using Maven: https://central.sonatype.org/publish/publish-portal-maven/
 
-Đặc biệt, bản `-SNAPSHOT` thể hiện nhánh phát triển; nhiều kho phát hành công cộng chỉ tiếp nhận **release ổn định** và không cho thay thế nội dung phiên bản đã công bố. Quy trình xuất bản thật cần chốt version và tag source trước khi công khai, thay vì xem `mvn deploy` như một bước thử nghiệm vô hại.
+In particular, `-SNAPSHOT` indicates a development branch; many public release repositories only accept **stable releases** and forbid overwriting already-published version contents. A real release workflow must finalize versions and tag sources before publishing, rather than treating `mvn deploy` as a harmless experiment.
 
-## 11. Parent POM, đa module và nguồn sự thật của metadata
+## 11. Parent POM, Multi-Module, and Source of Truth for Metadata
 
-Trong dự án Maven có parent POM, các trường như `name`/`description`, `url`, `licenses`, `developers` hoặc `scm` có thể có giá trị kế thừa hoặc được Maven điều chỉnh theo quan hệ parent–child. Vì thế:
+In a Maven project with a parent POM, fields like `name`/`description`, `url`, `licenses`, `developers`, or `scm` may have inherited values or be adjusted by Maven based on parent–child relationships. Therefore:
 
-- Với giấy phép/tổ chức chung, **parent POM** thường là nơi hợp lý để đặt metadata dùng chung nếu mọi module cùng tuân thủ.
-- Với module có website, giấy phép hoặc nhà duy trì khác, hãy khai báo đúng phạm vi ở POM con và xác minh effective POM.
-- Với `scm`, đường dẫn hoặc liên kết tới module con có thể được xử lý theo cơ chế kế thừa; không tự suy ra link trên repository browser đã trỏ đúng commit của module.
-- Khi phát hành nhiều artifact, cần kiểm tra **POM cuối cùng đi kèm từng artifact**, không chỉ kiểm tra parent POM trong repository.
+- For a shared license/organization, the **parent POM** is often a sensible place for shared metadata if every module adheres to it.
+- For modules with a different website, license, or maintainer, declare appropriately scoped metadata in the child POM and verify the effective POM.
+- For `scm`, paths or links to child modules may be transformed by inheritance rules; do not assume the repository browser link automatically points to the module's exact commit.
+- When publishing multiple artifacts, inspect the **final POM accompanying each artifact**, not just the parent POM in the repository.
 
-Ví dụ một `parent` có metadata Apache-2.0 nhưng một module chứa tài nguyên bên thứ ba theo giấy phép khác: việc kế thừa thẻ `licenses` không tự giải quyết điều kiện pháp lý của những tài nguyên đó. Phải rà soát phạm vi phân phối thực tế.
+For example, suppose a `parent` has Apache-2.0 metadata while one module includes third-party resources under a different license: inheriting the `licenses` tag does not automatically resolve the legal requirements of those resources. You must review the actual distribution scope.
 
-## 12. Những lỗi và hiểu nhầm phổ biến
+## 12. Common Errors and Misconceptions
 
-| Hiện tượng hoặc suy luận sai | Nguyên nhân/cách hiểu đúng | Cách kiểm tra |
+| Symptom or Wrong Inference | Cause / Correct Understanding | How to Check |
 | --- | --- | --- |
-| `mvn validate` thành công, nên chắc chắn công bố được | `validate` không kiểm tra mọi yêu cầu của kho đích hoặc tính pháp lý của metadata. | Đối chiếu điều kiện repository, namespace và giấy phép; chạy kiểm tra publisher riêng. |
-| `<modelVersion>4.0.0</modelVersion>` nghĩa là Maven 4 | Đây là phiên bản **mô hình POM**, không phải bản phát hành Maven CLI. | `mvn --version` để biết Maven đang chạy. |
-| Thêm `<licenses>` là đã gắn giấy phép hợp pháp cho mọi file | Metadata là khai báo; quyền tác giả, văn bản LICENSE và các phụ thuộc vẫn phải được xem xét. | Đối chiếu với LICENSE, NOTICE và quyền sở hữu mã nguồn. |
-| License của dependency được liệt kê trong `<licenses>` của dự án | `licenses` mô tả giấy phép áp dụng trực tiếp với artifact này. | Rà soát báo cáo dependency license riêng. |
-| `<developer><id>...` cấp quyền deploy | `developer.id` là định danh metadata, không phải tài khoản xác thực. | Kiểm tra quyền trên repository, IAM và cấu hình token ngoài POM. |
-| `scm.url` là Git remote đã được thiết lập | URL trong POM chỉ mô tả repository; Git remote là cấu hình Git riêng. | `git remote -v` trong đúng local repository nếu cần; không sửa Git chỉ vì metadata. |
-| `scm.tag=HEAD` có nghĩa release đã được tag | `HEAD` không tự tạo tag và không chứng minh commit nguồn của bản phát hành. | Xác nhận Git tag/commit thực tế, POM phiên bản phát hành và pipeline. |
-| `distributionManagement` là nơi Maven tải dependency | Đó là cấu hình deploy; dependency resolution dùng `repositories`/các nguồn khác. | Kiểm tra hai nhánh cấu hình và log tải/upload. |
-| `mvn package` xong nhưng không thấy artifact ở Maven Central | `package` chỉ tạo artifact cục bộ. | Kiểm tra `target/` và workflow publish được cấp quyền. |
-| Có URL deploy nhưng `mvn deploy` thất bại 401/403 | Server cần credential hoặc người dùng không có quyền. | Khớp `repository.id` với `settings.xml` và quyền thực tế; không đưa secret vào log/tệp chia sẻ. |
-| Lỗi “repository not found”/404 khi deploy | Đích URL, loại release/snapshot hoặc cấu hình plugin/publisher không phù hợp. | Đối chiếu endpoint upload chính thức và version trước khi thử lại. |
-| POM có XML `&` không escape | Dấu `&` là ký tự đặc biệt XML; gây lỗi parse. | Dùng `&amp;` khi muốn hiển thị dấu ampersand trong text XML. |
-| Dự án đã có `developers` nhưng người dùng không tìm được hỗ trợ | Email hoặc URL không được duy trì, hoặc là dữ liệu giả. | Kiểm tra và cập nhật thông tin công bố trước release. |
+| `mvn validate` passes, so publishing will definitely succeed | `validate` does not verify all target repository rules or legal validity of metadata. | Check repository requirements, namespace, and license; run publisher-specific checks. |
+| `<modelVersion>4.0.0</modelVersion>` means Maven 4 | This is the **POM model** version, not the Maven CLI release. | `mvn --version` to see the active Maven runtime. |
+| Adding `<licenses>` legally licenses every file | Metadata is a declaration; authorship, LICENSE files, and dependencies must still be reviewed. | Cross-check LICENSE, NOTICE, and source ownership. |
+| Dependency licenses are listed inside the project's `<licenses>` | `licenses` describes the license applying directly to this artifact. | Audit dependency license reports separately. |
+| `<developer><id>...` grants deploy permissions | `developer.id` is a metadata identifier, not an auth account. | Check repository permissions, IAM, and token configs outside the POM. |
+| `scm.url` means a Git remote is configured | The URL in the POM only describes the repository; Git remote is a separate Git setting. | `git remote -v` in the local repository if needed; do not alter Git just for metadata. |
+| `scm.tag=HEAD` means the release was tagged | `HEAD` does not create a tag and does not prove the release's source commit. | Verify actual Git tag/commit, release POM version, and pipeline. |
+| `distributionManagement` is where Maven downloads dependencies | That is deploy configuration; dependency resolution uses `repositories`/other sources. | Check both config branches and download/upload logs. |
+| `mvn package` finished, yet artifact is missing on Maven Central | `package` only builds artifacts locally. | Check `target/` and an authorized publish workflow. |
+| Deploy URL exists, yet `mvn deploy` fails with 401/403 | Server requires credentials or user lacks permission. | Match `repository.id` with `settings.xml` and actual permissions; do not expose secrets in logs/shared files. |
+| "repository not found"/404 error on deploy | Wrong target URL, release/snapshot mismatch, or wrong plugin/publisher config. | Verify official upload endpoint and version before retrying. |
+| POM contains unescaped XML `&` | `&` is an XML special character; causes parse error. | Use `&amp;` when displaying an ampersand in XML text. |
+| Project lists `developers`, yet users cannot find support | Email or URL is unmaintained or placeholder data. | Verify and update public contact details prior to release. |
 
-Đối với lỗi metadata, một trình tự chẩn đoán hữu ích là: **kiểm tra XML/POM → xem effective POM → xác nhận URL/licensing thực tế → kiểm tra định dạng và chính sách repository → mới đánh giá log của bước publish**. Đừng vội thay JDK hoặc dependency Java khi nguyên nhân là thông tin xuất bản.
+For metadata issues, a helpful diagnostic sequence is: **check XML/POM → inspect effective POM → verify actual URLs/licensing → check repository format and policies → then evaluate publish step logs**. Do not rush to change JDK or Java dependencies when the cause is publishing info.
 
-## 13. Bài thực hành và tiêu chí tự đánh giá
+## 13. Practice Exercise and Self-Assessment Criteria
 
-Trên dự án `pom-metadata-demo`:
+On the `pom-metadata-demo` project:
 
-1. Tạo POM và `Demo.java` theo mẫu; xác nhận `mvn clean package` thành công và chương trình in đúng `POM metadata demo`.
-2. Chạy `mvn help:effective-pom -Doutput=target/effective-pom.xml`. Tìm từng nhóm `licenses`, `developers` và `scm` trong file kết quả.
-3. Đổi `<name>` từ `POM Metadata Demo` thành `Metadata Learning Project`, chạy `mvn validate`. Xác nhận tọa độ `com.example:pom-metadata-demo:0.1.0-SNAPSHOT` **không tự đổi** theo tên dễ đọc.
-4. Thêm metadata `issueManagement` và `ciManagement` theo mảnh XML ở mục 7; bảo đảm chúng là con trực tiếp của `project`.
-5. Thử viết `<description>Build &amp; Publish Demo</description>` đúng cú pháp XML, rồi giải thích vì sao phải escape ký tự `&`.
-6. Viết bảng mô tả đích đến của `mvn package`, `mvn install` và `mvn deploy`; chỉ thực hành hai lệnh đầu trên môi trường học, không dùng repository giả để deploy.
-7. Giả định nhóm chuẩn bị phát hành bản `0.1.0`: nêu những dữ liệu cần thay (version không còn `SNAPSHOT`, SCM tag đúng, URL/liên hệ thật, xác minh license, quyền namespace, chính sách publisher).
+1. Create the POM and `Demo.java` per the template; confirm `mvn clean package` succeeds and the program prints `POM metadata demo`.
+2. Run `mvn help:effective-pom -Doutput=target/effective-pom.xml`. Locate each group `licenses`, `developers`, and `scm` in the output file.
+3. Change `<name>` from `POM Metadata Demo` to `Metadata Learning Project`, and run `mvn validate`. Confirm the coordinates `com.example:pom-metadata-demo:0.1.0-SNAPSHOT` **do not change** with the human-readable name.
+4. Add `issueManagement` and `ciManagement` metadata using the XML fragments in section 7; ensure they are direct children of `project`.
+5. Try writing `<description>Build &amp; Publish Demo</description>` with valid XML syntax, then explain why `&` must be escaped.
+6. Write a table describing the destination of `mvn package`, `mvn install`, and `mvn deploy`; practice only the first two commands in a learning environment, never deploying to a fake repository.
+7. Assume the team prepares to release `0.1.0`: list which data must be updated (version no longer `SNAPSHOT`, exact SCM tag, real URLs/contacts, license verification, namespace rights, publisher policies).
 
-**Câu hỏi tự kiểm tra:** Vì sao `<licenses>` khác `<distributionManagement>`? Trường `developerConnection` có cấp quyền ghi Git không? `project.url` có nhất thiết trùng `scm.url` không? `mvn validate` có bảo đảm được nhận vào Maven Central không? Khi nào cần xem `effective-pom.xml` thay vì chỉ đọc POM hiện tại?
+**Self-check questions:** Why does `<licenses>` differ from `<distributionManagement>`? Does `developerConnection` grant Git write permission? Must `project.url` match `scm.url`? Does `mvn validate` guarantee acceptance into Maven Central? When do you need to inspect `effective-pom.xml` instead of reading only the current POM?
 
-Khi giải thích được các câu hỏi này và đối chiếu với POM đã tạo, bạn đã nắm được ranh giới quan trọng: **tọa độ xác định artifact; metadata giúp nhận diện và truy vết; cấu hình/phân quyền publishing quyết định liệu artifact có thể được công bố hay không**.
+Once you can answer these questions and cross-check against the created POM, you grasp a crucial boundary: **coordinates identify the artifact; metadata aids identification and traceability; publishing configuration and authorization determine whether the artifact can actually be published**.

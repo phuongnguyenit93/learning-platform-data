@@ -1,36 +1,36 @@
-# Ràng buộc mô hình
+# Model Constraints
 
-## 1. Khái niệm và vai trò trong mô hình trừu tượng DSL
+## 1. Concept and Role in DSL Abstract Models
 
-Trong thiết kế một ngôn ngữ chuyên biệt miền (*Domain-Specific Language — DSL*), **mô hình trừu tượng (*abstract model*)** mô tả những khái niệm mà ngôn ngữ biểu đạt và quan hệ giữa chúng. Mô hình có thể gồm các loại phần tử, thuộc tính, quan hệ, kiểu dữ liệu, cấu trúc lồng nhau và những quy tắc nghiệp vụ.
+In designing a Domain-Specific Language (*DSL*), an **abstract model** describes the concepts the language expresses and the relationships among them. A model can include element types, attributes, relationships, data types, nested structures, and business rules.
 
-**Ràng buộc mô hình (*model constraint*)** là điều kiện quy định một mô hình hoặc một phần của mô hình phải thỏa mãn để được xem là hợp lệ. Ràng buộc bổ sung những yêu cầu mà cấu trúc đơn thuần chưa thể diễn đạt đầy đủ.
+A **model constraint** is a condition specifying what a model or part of a model must satisfy to be considered valid. Constraints supplement requirements that structure alone cannot adequately express.
 
-Ví dụ, mô hình đơn hàng có thể quy định:
+For example, an order model may specify:
 
-- Mỗi đơn hàng phải có một mã định danh.
-- Một đơn hàng phải có ít nhất một dòng hàng trước khi được xác nhận.
-- Số lượng trong mỗi dòng hàng phải lớn hơn 0.
-- Tổng tiền phải bằng tổng thành tiền của các dòng hàng.
-- Một sản phẩm không được xuất hiện hai lần trong cùng một đơn hàng nếu miền yêu cầu gộp các dòng cùng sản phẩm.
+- Every order must have an identifier.
+- An order must have at least one line item before being confirmed.
+- The quantity in each line item must be greater than 0.
+- The total amount must equal the sum of the line-item amounts.
+- A product must not appear twice in the same order if the domain requires merging lines for the same product.
 
-Một meta-model có thể khai báo rằng Order chứa một tập OrderLine. Tuy nhiên, quan hệ chứa đó chưa tự nói lên rằng đơn hàng đã xác nhận phải có ít nhất một dòng hàng hoặc số lượng của mỗi dòng phải dương. Các điều kiện này cần được biểu diễn bằng ràng buộc.
+A meta-model can declare that `Order` contains a set of `OrderLine`s. However, that containment relationship alone does not state that a confirmed order must have at least one line item or that each line's quantity must be positive. Those conditions must be expressed via constraints.
 
-Ràng buộc mô hình có ba vai trò chính:
+Model constraints serve three main roles:
 
-1. **Bảo vệ tính đúng đắn:** ngăn các mô hình vi phạm quy tắc cấu trúc hoặc nghiệp vụ.
-2. **Làm rõ ngữ nghĩa:** ghi lại những điều kiện mà người thiết kế ngôn ngữ mong đợi, thay vì để chúng ẩn trong mã xử lý.
-3. **Hỗ trợ công cụ:** cho phép editor, validator, compiler hoặc runtime phát hiện và giải thích lỗi một cách nhất quán.
+1. **Protect correctness:** prevent models from violating structural or business rules.
+2. **Clarify semantics:** document the conditions expected by language designers instead of hiding them in processing code.
+3. **Support tooling:** enable editors, validators, compilers, or runtimes to detect and explain errors consistently.
 
-Một DSL có thể có cú pháp hợp lệ nhưng mô hình vẫn không hợp lệ. Ví dụ, parser có thể chấp nhận một quy tắc tham chiếu đến trường không tồn tại; việc kiểm tra mô hình và ngữ nghĩa phải phát hiện lỗi đó ở giai đoạn tiếp theo.
+A DSL program can be syntactically valid while its model is still invalid. For instance, a parser may accept a rule referencing a nonexistent field; model and semantic checking must catch that error in the next phase.
 
-## 2. Phân biệt cú pháp, meta-model và ràng buộc
+## 2. Distinguishing Syntax, Meta-Model, and Constraints
 
-Khi xây dựng DSL, cần phân biệt ba lớp thường phối hợp với nhau.
+When building a DSL, distinguish three layers that work together.
 
-### 2.1. Cú pháp cụ thể
+### 2.1. Concrete Syntax
 
-Cú pháp cụ thể (*concrete syntax*) quy định cách người dùng viết chương trình hoặc tài liệu DSL. Ví dụ:
+Concrete syntax defines how users write DSL programs or documents. Example:
 
 ~~~text
 order "ORD-100" {
@@ -39,13 +39,13 @@ order "ORD-100" {
 }
 ~~~
 
-Grammar xác định các từ khóa, dấu ngoặc, thuộc tính và thứ tự thành phần được phép xuất hiện. Parser kiểm tra chuỗi nguồn có khớp grammar hay không.
+The grammar specifies allowed keywords, braces, attributes, and component ordering. The parser checks whether source text matches the grammar.
 
-### 2.2. Mô hình trừu tượng và meta-model
+### 2.2. Abstract Model and Meta-Model
 
-Mô hình trừu tượng biểu diễn cấu trúc có ý nghĩa của tài liệu sau khi phân tích. Meta-model mô tả những loại phần tử có thể tồn tại trong mô hình và cách chúng liên kết.
+The abstract model represents the meaningful structure of a document after parsing. The meta-model describes what kinds of elements can exist in the model and how they link together.
 
-Ví dụ một meta-model đơn giản:
+Example of a simple meta-model:
 
 ~~~text
 Order
@@ -60,210 +60,210 @@ OrderLine
 - unitPrice: Money
 ~~~
 
-Trong đó:
+Where:
 
-- Order và OrderLine là các loại phần tử.
-- id, status, total, quantity và unitPrice là thuộc tính.
-- lines là quan hệ từ một đơn hàng đến các dòng hàng.
-- [0..*] biểu thị một đơn hàng có thể chứa từ 0 đến nhiều dòng hàng theo cấu trúc hiện tại.
+- `Order` and `OrderLine` are element types.
+- `id`, `status`, `total`, `quantity`, and `unitPrice` are attributes.
+- `lines` is a relationship from an order to line items.
+- `[0..*]` indicates that an order can currently contain from 0 to many line items structurally.
 
-Meta-model mô tả hình dạng của mô hình. Nó chưa nhất thiết thể hiện tất cả điều kiện về trạng thái hoặc giá trị.
+The meta-model describes the shape of the model. It does not necessarily express all conditions on states or values.
 
-### 2.3. Ràng buộc mô hình
+### 2.3. Model Constraints
 
-Ràng buộc bổ sung điều kiện trên phần tử và quan hệ. Ví dụ:
+Constraints add conditions on elements and relationships. Examples:
 
-- Order.id không được rỗng.
-- Order.lines phải không rỗng khi status = CONFIRMED.
-- Mọi OrderLine.quantity phải lớn hơn 0.
-- Order.total phải bằng tổng các dòng hàng.
-- Các dòng hàng trong cùng đơn phải có sản phẩm khác nhau.
+- `Order.id` must not be empty.
+- `Order.lines` must be non-empty when `status = CONFIRMED`.
+- Every `OrderLine.quantity` must be greater than 0.
+- `Order.total` must equal the sum of the line items.
+- Line items in the same order must have distinct products.
 
-Có thể hình dung quan hệ giữa các lớp như sau:
+The relationship between layers can be visualized as follows:
 
 ~~~text
-Nguồn DSL
+DSL Source
     |
     v
-Cú pháp cụ thể / Grammar
+Concrete Syntax / Grammar
     |
     v
 Parser
     |
     v
-Mô hình trừu tượng (instance của meta-model)
+Abstract Model (instance of meta-model)
     |
     v
-Kiểm tra ràng buộc
+Constraint Validation
     |
-    +----> Hợp lệ
+    +----> Valid
     |
-    +----> Diagnostics / lỗi mô hình
+    +----> Diagnostics / model errors
 ~~~
 
-Parser trả lời câu hỏi "văn bản có đúng cú pháp không?". Model validator trả lời câu hỏi "cấu trúc và dữ liệu được biểu diễn có thỏa các quy tắc của mô hình không?". Semantic analyzer có thể thực hiện thêm các kiểm tra về kiểu, tham chiếu, phạm vi và ý nghĩa miền.
+The parser answers "is the text syntactically well-formed?". The model validator answers "do the represented structure and data satisfy the model's rules?". The semantic analyzer can perform additional checks on types, references, scopes, and domain meaning.
 
-## 3. Các loại ràng buộc mô hình
+## 3. Types of Model Constraints
 
-Ràng buộc có thể được phân loại theo mục đích. Trong thực tế, một quy tắc có thể thuộc nhiều nhóm.
+Constraints can be classified by purpose. In practice, a rule can belong to multiple categories.
 
-### 3.1. Ràng buộc cấu trúc
+### 3.1. Structural Constraints
 
-Ràng buộc cấu trúc quy định phần tử nào được phép tồn tại và cách chúng liên kết với nhau.
+Structural constraints govern which elements may exist and how they connect.
 
-Ví dụ:
+Examples:
 
-- Một Workflow phải có ít nhất một Step.
-- Một StateMachine phải có một trạng thái bắt đầu.
-- Một Class không được chứa hai thuộc tính cùng tên trong cùng phạm vi.
-- Một Rule phải có một điều kiện và một hành động.
+- A `Workflow` must have at least one `Step`.
+- A `StateMachine` must have a start state.
+- A `Class` must not contain two attributes with the same name in the same scope.
+- A `Rule` must have a condition and an action.
 
-Một phần ràng buộc cấu trúc có thể được biểu diễn trực tiếp trong meta-model bằng kiểu, quan hệ và bội số. Các quy tắc phức tạp hơn cần biểu thức constraint riêng.
+Part of structural constraints can be expressed directly in the meta-model using types, relationships, and multiplicities. More complex rules require separate constraint expressions.
 
-### 3.2. Ràng buộc bội số và số lượng
+### 3.2. Multiplicity and Cardinality Constraints
 
-Bội số (*multiplicity/cardinality*) quy định số lượng phần tử được phép liên kết.
+Multiplicity/cardinality specifies the number of elements permitted in an association.
 
-| Quan hệ | Bội số | Ý nghĩa |
+| Relationship | Multiplicity | Meaning |
 |---|---:|---|
-| Project → Module | 1..* | Một project có ít nhất một module |
-| Module → Rule | 0..* | Một module có thể không có rule hoặc có nhiều rule |
-| Order → Customer | 1 | Mỗi đơn hàng gắn với đúng một khách hàng |
-| Order → OrderLine | 1..* | Một đơn hàng hợp lệ phải có ít nhất một dòng hàng |
-| User → EmailAddress | 0..2 | Một người dùng có thể có tối đa hai địa chỉ email |
+| Project → Module | 1..* | A project has at least one module |
+| Module → Rule | 0..* | A module may have zero or many rules |
+| Order → Customer | 1 | Each order belongs to exactly one customer |
+| Order → OrderLine | 1..* | A valid order must have at least one line item |
+| User → EmailAddress | 0..2 | A user may have at most two email addresses |
 
-Cần phân biệt bội số của cấu trúc với điều kiện phụ thuộc trạng thái. Nếu Order.lines có bội số 0..* vì đơn hàng nháp được phép chưa có dòng hàng, ta có thể thêm constraint yêu cầu danh sách không rỗng khi đơn được xác nhận.
+Distinguish structural multiplicity from state-dependent conditions. If `Order.lines` has multiplicity `0..*` because draft orders may lack line items, we can add a constraint requiring the list to be non-empty when the order is confirmed.
 
-### 3.3. Ràng buộc kiểu dữ liệu
+### 3.3. Data Type Constraints
 
-Ràng buộc kiểu bảo đảm giá trị hoặc biểu thức phù hợp với kiểu đã khai báo.
+Type constraints ensure values or expressions conform to declared types.
 
-Ví dụ:
+Examples:
 
-- quantity phải là số nguyên.
-- createdAt phải là ngày giờ.
-- status chỉ nhận một giá trị thuộc enum OrderStatus.
-- Không được cộng trực tiếp một chuỗi với một số.
-- Điều kiện của when phải trả về kiểu Boolean.
+- `quantity` must be an integer.
+- `createdAt` must be a date-time.
+- `status` accepts only values from the `OrderStatus` enum.
+- A string cannot be added directly to a number.
+- The condition of `when` must evaluate to `Boolean`.
 
-Một số kiểm tra kiểu có thể thực hiện tĩnh trước khi chạy. Một số DSL động chỉ xác định được kiểu ở runtime.
+Some type checks can be done statically before running. Some dynamic DSLs determine types only at runtime.
 
-### 3.4. Ràng buộc giá trị
+### 3.4. Value Constraints
 
-Ràng buộc giá trị quy định miền giá trị được phép:
+Value constraints define permitted value domains:
 
-- Số lượng phải lớn hơn 0.
-- Phần trăm giảm giá nằm trong khoảng 0 đến 100.
-- Tên không được rỗng.
-- Ngày kết thúc không được trước ngày bắt đầu.
-- Timeout phải là số dương.
-- Mã tiền tệ phải thuộc tập mã được hỗ trợ.
+- Quantity must be greater than 0.
+- Discount percentage lies between 0 and 100.
+- Name must not be empty.
+- End date must not precede start date.
+- Timeout must be positive.
+- Currency code must belong to the supported set of codes.
 
-Các điều kiện này thường được gọi là *value constraints* hoặc *range constraints*.
+These conditions are often called *value constraints* or *range constraints*.
 
-### 3.5. Ràng buộc duy nhất
+### 3.5. Uniqueness Constraints
 
-Ràng buộc duy nhất (*uniqueness constraint*) yêu cầu một giá trị hoặc tổ hợp giá trị không được lặp trong phạm vi xác định.
+Uniqueness constraints require a value or combination of values not to repeat within a defined scope.
 
-Ví dụ:
+Examples:
 
-- Mã đơn hàng phải duy nhất trong hệ thống.
-- Tên biến không được trùng trong cùng scope.
-- Một workflow không được có hai bước cùng ID.
-- Một đơn hàng không có hai dòng hàng riêng cho cùng một sản phẩm nếu miền yêu cầu gộp.
+- Order ID must be unique across the system.
+- Variable names must not collide within the same scope.
+- A workflow must not have two steps with the same ID.
+- An order must not have two separate line items for the same product if the domain requires merging them.
 
-Phạm vi duy nhất phải được xác định rõ: toàn cục, trong module, trong một container, hay trong một aggregate.
+The uniqueness scope must be explicitly defined: global, within a module, within a container, or within an aggregate.
 
-### 3.6. Ràng buộc tham chiếu và toàn vẹn liên kết
+### 3.6. Reference and Integrity Constraints
 
-Ràng buộc tham chiếu (*reference/integrity constraint*) bảo đảm các liên kết trỏ đến phần tử hợp lệ.
+Reference/integrity constraints ensure links point to valid elements.
 
-Ví dụ:
+Examples:
 
-- Một rule chỉ được tham chiếu đến biến đã khai báo.
-- Một transition phải trỏ đến trạng thái tồn tại trong state machine.
-- Một workflow task phải tham chiếu đến một service đã đăng ký.
-- Một dòng hàng phải trỏ đến sản phẩm có thể bán.
+- A rule may only reference declared variables.
+- A transition must point to an existing state in the state machine.
+- A workflow task must reference a registered service.
+- A line item must point to a sellable product.
 
-Các kiểm tra này thường cần symbol table, registry hoặc mô hình đã được nạp đầy đủ.
+These checks often require a symbol table, registry, or fully loaded model.
 
-### 3.7. Ràng buộc bất biến nghiệp vụ
+### 3.7. Business Invariant Constraints
 
-Bất biến (*invariant*) là điều kiện phải luôn đúng tại những thời điểm được quy định trong vòng đời mô hình.
+An *invariant* is a condition that must always hold at specified points in the model's lifecycle.
 
-Ví dụ:
+Examples:
 
-- Đơn đã xác nhận không được rỗng.
-- Tổng tiền không được âm.
-- Trạng thái đã giao không thể quay về trạng thái nháp.
-- Một tài khoản không được vượt giới hạn số dư âm.
-- Một node trong cây cú pháp chỉ được có những loại con được meta-model cho phép.
+- Confirmed orders must not be empty.
+- Total amount must not be negative.
+- A delivered status cannot revert to draft.
+- An account must not exceed its negative balance limit.
+- A node in a syntax tree may only have child kinds permitted by the meta-model.
 
-Invariant có thể liên quan đến nhiều thuộc tính hoặc nhiều phần tử. Vì vậy, chúng thường cần ngôn ngữ biểu thức hoặc mã validator thay vì chỉ dùng kiểu và bội số.
+Invariants can involve multiple attributes or multiple elements. Therefore, they usually require an expression language or validator code rather than types and multiplicities alone.
 
-### 3.8. Ràng buộc phụ thuộc trạng thái hoặc ngữ cảnh
+### 3.8. State- or Context-Dependent Constraints
 
-Một số điều kiện chỉ có ý nghĩa trong một trạng thái hoặc ngữ cảnh cụ thể.
+Some conditions are meaningful only in a specific state or context.
 
-Ví dụ:
+Examples:
 
-- Khi đơn hàng là DRAFT, có thể thay đổi dòng hàng.
-- Khi đơn hàng là CONFIRMED, phải có khách hàng và ít nhất một dòng hàng.
-- Khi workflow ở trạng thái RUNNING, mọi task bắt buộc phải có cấu hình thực thi.
-- Khi một rule có hành động gửi email, phải khai báo người nhận.
+- When an order is `DRAFT`, line items can be modified.
+- When an order is `CONFIRMED`, it must have a customer and at least one line item.
+- When a workflow is `RUNNING`, every required task must have an execution configuration.
+- When a rule has an email-sending action, a recipient must be declared.
 
-Những điều kiện này không thể diễn đạt đầy đủ bằng một kiểm tra thuộc tính đơn lẻ; validator cần xem xét trạng thái và quan hệ liên quan.
+These conditions cannot be expressed completely by a single-attribute check; the validator must inspect related state and relationships.
 
-## 4. Ràng buộc trong meta-model và ràng buộc trên model instance
+## 4. Constraints in the Meta-Model vs. Constraints on Model Instances
 
-Hai loại đối tượng cần được phân biệt:
+Two subjects must be distinguished:
 
-- **Meta-model:** mô tả các lớp phần tử, thuộc tính, quan hệ và quy tắc mà mọi mô hình của DSL phải tuân theo.
-- **Model instance:** một tài liệu hoặc mô hình cụ thể do người dùng tạo theo meta-model.
+- **Meta-model:** describes the element classes, attributes, relationships, and rules that every DSL model must obey.
+- **Model instance:** a specific document or model created by a user conforming to the meta-model.
 
-Ràng buộc có thể áp dụng ở một trong hai cấp.
+Constraints can apply at either level.
 
-### 4.1. Ràng buộc meta-model
+### 4.1. Meta-Model Constraints
 
-Ràng buộc meta-model quy định bản thân định nghĩa ngôn ngữ phải nhất quán.
+Meta-model constraints require the language definition itself to be consistent.
 
-Ví dụ:
+Examples:
 
-- Mỗi class trong meta-model phải có tên duy nhất.
-- Một reference phải có kiểu đích tồn tại.
-- Không được có vòng lặp kế thừa bị cấm.
-- Thuộc tính bắt buộc phải có kiểu dữ liệu.
-- Quan hệ containment phải tuân theo quy tắc sở hữu đã định nghĩa.
+- Every class in the meta-model must have a unique name.
+- A reference must have an existing target type.
+- Forbidden inheritance cycles must not exist.
+- Required attributes must have a data type.
+- Containment relationships must obey defined ownership rules.
 
-Nếu meta-model sai, mọi tài liệu được tạo theo nó có thể gặp vấn đề.
+If the meta-model is flawed, every document created under it may suffer issues.
 
-### 4.2. Ràng buộc trên model instance
+### 4.2. Model Instance Constraints
 
-Ràng buộc instance áp dụng lên một mô hình cụ thể.
+Instance constraints apply to a concrete model.
 
-Ví dụ meta-model cho phép một workflow có nhiều step. Một instance cụ thể phải bảo đảm:
+For example, the meta-model allows a workflow to have multiple steps. A concrete instance must ensure:
 
-- ID của từng step là duy nhất.
-- Có đúng một step bắt đầu.
-- Mọi cạnh chuyển tiếp trỏ đến step tồn tại.
-- Không có step bắt buộc nào thiếu cấu hình.
+- Each step's ID is unique.
+- There is exactly one start step.
+- Every transition edge points to an existing step.
+- No required step lacks configuration.
 
-### 4.3. Ví dụ phân biệt
+### 4.3. Illustrative Distinction
 
-| Cấp | Câu hỏi | Ví dụ ràng buộc |
+| Level | Question | Constraint example |
 |---|---|---|
-| Meta-model | Định nghĩa DSL có hợp lệ không? | Mọi reference đều có kiểu đích hợp lệ |
-| Model instance | Tài liệu DSL cụ thể có hợp lệ không? | Mọi reference trong workflow đều trỏ đến step tồn tại |
-| Runtime state | Trạng thái hiện tại có được phép không? | Workflow đã chạy không được thiếu execution context |
-| Cross-model | Các mô hình liên quan có nhất quán không? | Một rule import module đã được khai báo trong project |
+| Meta-model | Is the DSL definition valid? | Every reference has a valid target type |
+| Model instance | Is a specific DSL document valid? | Every reference in the workflow points to an existing step |
+| Runtime state | Is the current state allowed? | A running workflow must not lack an execution context |
+| Cross-model | Are related models consistent? | A rule imports a module declared in the project |
 
-Ràng buộc ở các cấp khác nhau có thể dùng chung ngôn ngữ biểu thức, nhưng thường có context và thời điểm đánh giá khác nhau.
+Constraints at different levels may share an expression language, but usually have different contexts and evaluation timings.
 
-## 5. Ràng buộc hình thức và ngôn ngữ biểu đạt constraint
+## 5. Formal Constraints and Constraint Languages
 
-### 5.1. Constraint khai báo
+### 5.1. Declarative Constraints
 
-Ràng buộc khai báo mô tả điều kiện phải đúng, không chỉ cách kiểm tra điều kiện đó bằng các bước lệnh. Ví dụ:
+Declarative constraints state the condition that must hold rather than imperative checking steps. Examples:
 
 ~~~text
 Order.total >= 0
@@ -271,11 +271,11 @@ Order.lines->notEmpty()
 OrderLine.quantity > 0
 ~~~
 
-Một engine có thể đánh giá các biểu thức này trên model instance. Cách khai báo giúp quy tắc độc lập hơn với ngôn ngữ triển khai.
+An engine can evaluate these expressions on a model instance. The declarative approach keeps rules more independent of the implementation language.
 
-### 5.2. Constraint mệnh lệnh
+### 5.2. Imperative Constraints
 
-Ràng buộc cũng có thể được viết dưới dạng mã kiểm tra:
+Constraints can also be written as checking code:
 
 ~~~java
 if (order.getTotal().isNegative()) {
@@ -283,13 +283,13 @@ if (order.getTotal().isNegative()) {
 }
 ~~~
 
-Cách mệnh lệnh dễ tích hợp với mã ứng dụng, nhưng quy tắc có thể bị phân tán trong nhiều validator. Nếu DSL cần công cụ kiểm tra, tài liệu hóa hoặc sinh code, một biểu diễn khai báo có thể thuận tiện hơn.
+The imperative style integrates easily with application code, though rules can end up scattered across many validators. If the DSL needs automated checking tools, documentation, or code generation, a declarative representation can be more convenient.
 
 ### 5.3. Object Constraint Language (OCL)
 
-**Object Constraint Language (OCL)** là ngôn ngữ biểu thức khai báo được dùng cùng các mô hình hướng đối tượng, đặc biệt trong hệ sinh thái UML và mô hình hóa. OCL cho phép diễn đạt invariant, precondition, postcondition và các biểu thức truy vấn trên đối tượng.
+**Object Constraint Language (OCL)** is a declarative expression language used alongside object-oriented models, particularly in UML and modeling ecosystems. OCL allows expressing invariants, preconditions, postconditions, and query expressions on objects.
 
-Ví dụ OCL minh họa:
+Illustrative OCL example:
 
 ~~~ocl
 context Order
@@ -297,9 +297,9 @@ inv NonNegativeTotal:
     self.total >= 0
 ~~~
 
-Ràng buộc này yêu cầu tổng tiền của một Order không âm.
+This constraint requires the total of an `Order` to be non-negative.
 
-Một ví dụ khác:
+Another example:
 
 ~~~ocl
 context OrderLine
@@ -307,7 +307,7 @@ inv PositiveQuantity:
     self.quantity > 0
 ~~~
 
-Một invariant trên tập dòng hàng:
+An invariant on a collection of line items:
 
 ~~~ocl
 context Order
@@ -316,7 +316,7 @@ inv HasLinesWhenConfirmed:
     implies self.lines->notEmpty()
 ~~~
 
-Một ràng buộc duy nhất:
+A uniqueness constraint:
 
 ~~~ocl
 context Order
@@ -324,17 +324,17 @@ inv NoDuplicateProducts:
     self.lines->isUnique(line | line.product)
 ~~~
 
-Cú pháp enum, tên thuộc tính và kiểu dữ liệu phải khớp meta-model cụ thể. Các biểu thức trên minh họa phong cách OCL; khi triển khai cần dùng đúng phiên bản OCL và công cụ tương ứng.
+Enum syntax, attribute names, and data types must match the concrete meta-model. The expressions above illustrate OCL style; in actual implementation, use the exact OCL version and corresponding tooling.
 
-### 5.4. Invariant, precondition và postcondition
+### 5.4. Invariants, Preconditions, and Postconditions
 
-Trong mô hình hóa, có thể phân biệt ba loại điều kiện:
+In modeling, three kinds of conditions can be distinguished:
 
-- **Invariant:** phải đúng đối với đối tượng ở trạng thái hợp lệ.
-- **Precondition:** điều kiện phải đúng trước khi thực hiện một operation.
-- **Postcondition:** điều kiện phải đúng sau khi operation hoàn tất.
+- **Invariant:** must hold for an object in a valid state.
+- **Precondition:** condition that must hold before executing an operation.
+- **Postcondition:** condition that must hold after an operation completes.
 
-Ví dụ operation xác nhận đơn hàng:
+Example for confirming an order:
 
 ~~~ocl
 context Order::confirm()
@@ -346,13 +346,13 @@ post IsConfirmed:
     self.status = OrderStatus::CONFIRMED
 ~~~
 
-Precondition giới hạn trạng thái được phép gọi thao tác. Postcondition mô tả kết quả mong đợi sau khi gọi. Invariant có thể tiếp tục áp dụng trước và sau operation.
+Preconditions restrict the states in which an operation may be invoked. Postconditions describe the expected outcome after invocation. Invariants continue to apply before and after the operation.
 
-Không nên dùng invariant thay cho mọi điều kiện thao tác. Một điều kiện chỉ cần đúng trước một hành động có thể phù hợp hơn với precondition.
+Do not use invariants in place of every operation condition. A condition that only needs to hold before an action is often better suited to a precondition.
 
-## 6. Thiết kế ràng buộc cho mô hình đơn hàng
+## 6. Designing Constraints for an Order Model
 
-Xét meta-model đơn giản:
+Consider a simple meta-model:
 
 ~~~text
 Customer
@@ -376,19 +376,19 @@ OrderLine
 - unitPrice: Money
 ~~~
 
-Ta có thể mô tả một số quy tắc:
+We can describe several rules:
 
-| Tên constraint | Context | Điều kiện |
+| Constraint name | Context | Condition |
 |---|---|---|
-| OrderIdRequired | Order | ID không rỗng |
-| CustomerRequired | Order | Có đúng một khách hàng |
-| ConfirmedOrderHasLines | Order | Đã xác nhận thì có ít nhất một dòng |
-| PositiveQuantity | OrderLine | Số lượng lớn hơn 0 |
-| NonNegativePrice | OrderLine | Đơn giá không âm |
-| UniqueProductPerOrder | Order | Mỗi sản phẩm chỉ có một dòng |
-| TotalMatchesLines | Order | Tổng bằng tổng thành tiền các dòng |
+| OrderIdRequired | Order | ID is non-empty |
+| CustomerRequired | Order | Has exactly one customer |
+| ConfirmedOrderHasLines | Order | When confirmed, has at least one line |
+| PositiveQuantity | OrderLine | Quantity greater than 0 |
+| NonNegativePrice | OrderLine | Unit price is non-negative |
+| UniqueProductPerOrder | Order | At most one line per product |
+| TotalMatchesLines | Order | Total equals sum of line totals |
 
-### 6.1. Diễn đạt bằng OCL
+### 6.1. Expressing in OCL
 
 ~~~ocl
 context Order
@@ -429,13 +429,13 @@ inv TotalMatchesLines:
     )->sum()
 ~~~
 
-Ví dụ tính tổng giản lược giả định mọi dòng dùng cùng đơn vị tiền tệ và quy tắc làm tròn. Một mô hình thực tế cần xét tiền tệ, thuế, chiết khấu, phí vận chuyển, độ chính xác thập phân và cách làm tròn. Không nên tính toán tiền bằng số thực nhị phân nếu yêu cầu nghiệp vụ cần độ chính xác tiền tệ; dùng kiểu decimal hoặc Money phù hợp.
+This simplified sum example assumes all lines use the same currency unit and rounding rule. A real-world model must account for currencies, taxes, discounts, shipping fees, decimal precision, and rounding. Avoid computing money with binary floating-point numbers when business requirements demand monetary precision; use a `decimal` or `Money` type appropriately.
 
-### 6.2. Điều kiện theo trạng thái
+### 6.2. State-Based Conditions
 
-Đơn nháp có thể chưa có dòng hàng, nhưng đơn đã xác nhận phải có ít nhất một dòng. Đây là lý do không nhất thiết đặt bội số của lines thành 1..* ngay trong meta-model nếu điều đó cấm cả trạng thái nháp hợp lệ.
+A draft order may not yet have line items, whereas a confirmed order must have at least one line item. This is why `lines` multiplicity does not necessarily have to be `1..*` in the meta-model if doing so would forbid valid draft states.
 
-Có thể biểu diễn:
+This can be expressed as:
 
 ~~~ocl
 context Order
@@ -444,20 +444,20 @@ inv LinesRequiredForConfirmed:
     implies self.lines->notEmpty()
 ~~~
 
-Cách này giữ được hai trạng thái:
+This preserves both states:
 
-- DRAFT: có thể chưa có dòng hàng.
-- CONFIRMED: bắt buộc có ít nhất một dòng hàng.
+- `DRAFT`: may have zero line items.
+- `CONFIRMED`: must have at least one line item.
 
-Mô hình biểu đạt được vòng đời nghiệp vụ thay vì chỉ giới hạn cấu trúc tĩnh.
+The model captures the business lifecycle rather than only imposing static structural limits.
 
-## 7. Ràng buộc liên quan đến nhiều phần tử
+## 7. Constraints Involving Multiple Elements
 
-Một số constraint không chỉ kiểm tra một thuộc tính mà phải duyệt tập phần tử hoặc so sánh nhiều đối tượng.
+Some constraints do not merely check one attribute, but must traverse a set of elements or compare multiple objects.
 
-### 7.1. Quan hệ tồn tại
+### 7.1. Existence Relationships
 
-Ví dụ, mọi transition trong state machine phải trỏ đến một trạng thái được khai báo:
+For example, every transition in a state machine must point to a declared state:
 
 ~~~ocl
 context StateMachine
@@ -467,11 +467,11 @@ inv TransitionTargetsExist:
     )
 ~~~
 
-Nếu reference được mô hình hóa bằng liên kết đối tượng thực sự, parser hoặc loader có thể đã kiểm tra được một phần. Nếu DSL dùng tên văn bản để tham chiếu, semantic resolution cần tìm đối tượng đích và báo lỗi khi không tồn tại.
+If references are modeled as direct object links, the parser or loader may already check part of this. If the DSL uses textual names for references, semantic resolution must locate the target object and report an error when it does not exist.
 
-### 7.2. Tính duy nhất trong một phạm vi
+### 7.2. Uniqueness Within a Scope
 
-Ví dụ, tên biến phải duy nhất trong cùng block:
+For example, variable names must be unique within the same block:
 
 ~~~ocl
 context Block
@@ -479,11 +479,11 @@ inv UniqueVariableNames:
     self.variables->isUnique(v | v.name)
 ~~~
 
-Điều kiện này không cấm hai block khác nhau có biến cùng tên. Phạm vi kiểm tra là tập variables của từng block.
+This condition does not forbid two different blocks from having variables with the same name. The checking scope is each block's `variables` set.
 
-### 7.3. Ràng buộc giữa hai thuộc tính
+### 7.3. Cross-Attribute Constraints
 
-Ví dụ ngày bắt đầu phải không sau ngày kết thúc:
+For example, start date must not be after end date:
 
 ~~~ocl
 context Schedule
@@ -491,7 +491,7 @@ inv ValidDateRange:
     self.startDate <= self.endDate
 ~~~
 
-Hoặc một workflow phải có ít nhất một bước kết thúc:
+Or a workflow must have at least one final step:
 
 ~~~ocl
 context Workflow
@@ -499,17 +499,17 @@ inv HasFinalStep:
     self.steps->exists(step | step.kind = StepKind::FINAL)
 ~~~
 
-### 7.4. Ràng buộc toàn cục
+### 7.4. Global Constraints
 
-Một số điều kiện liên quan toàn bộ model instance, ví dụ tất cả ID phải duy nhất trong project hoặc một project chỉ có một module chính. Những quy tắc này có thể đặt ở context gốc như Project hoặc dùng validator cấp model.
+Some conditions span the entire model instance, such as all IDs being unique within a project or a project having only one main module. Such rules can be placed on a root context like `Project` or handled by a model-level validator.
 
-Cần tránh viết một invariant toàn cục quá rộng trong từng đối tượng nếu việc đánh giá lặp lại gây tốn kém. Có thể xây một bước kiểm tra model-level chuyên biệt.
+Avoid writing an overly broad global invariant on every individual object if repeated evaluation becomes expensive. A dedicated model-level checking pass can be used.
 
-## 8. Ràng buộc và ngữ nghĩa kiểu
+## 8. Constraints and Type Semantics
 
-Một mô hình có thể có cấu trúc đúng nhưng biểu thức trong đó sai kiểu. Vì vậy, model validation thường phối hợp với type checking.
+A model may be structurally valid yet contain ill-typed expressions. Hence, model validation often works in tandem with type checking.
 
-Ví dụ:
+Example:
 
 ~~~text
 rule "age-check" {
@@ -518,86 +518,86 @@ rule "age-check" {
 }
 ~~~
 
-Nếu customer.age là số nguyên còn literal "eighteen" là chuỗi, biểu thức so sánh có thể không hợp lệ theo hệ kiểu của DSL.
+If `customer.age` is an integer while the literal `"eighteen"` is a string, the comparison expression may be invalid under the DSL's type system.
 
-Một số loại kiểm tra:
+Typical checks include:
 
-- Thuộc tính được truy cập phải tồn tại trên kiểu đối tượng.
-- Toán tử chỉ áp dụng cho những kiểu được hỗ trợ.
-- Điều kiện của when phải trả về Boolean.
-- Biểu thức gán phải có kiểu tương thích với thuộc tính đích.
-- Tham số hàm phải khớp kiểu và số lượng.
-- Giá trị literal phải nằm trong miền kiểu hoặc miền nghiệp vụ.
+- Accessed attributes must exist on the object type.
+- Operators apply only to supported types.
+- `when` conditions must return `Boolean`.
+- Assigned expressions must have a type compatible with the target attribute.
+- Function arguments must match parameter types and count.
+- Literal values must lie within type or business bounds.
 
-Type constraint và business constraint có liên hệ nhưng không giống nhau. Ví dụ quantity là Integer là ràng buộc kiểu; quantity > 0 là ràng buộc giá trị/nghiệp vụ.
+Type constraints and business constraints are related, but not identical. For example, `quantity` being an `Integer` is a type constraint; `quantity > 0` is a value/business constraint.
 
-## 9. Thời điểm và chiến lược đánh giá ràng buộc
+## 9. Constraint Evaluation Timing and Strategies
 
-Không phải constraint nào cũng có thể kiểm tra ở cùng một thời điểm. Một hệ thống DSL thường có nhiều giai đoạn validation.
+Not every constraint can be checked at the same time. A DSL system typically has multiple validation stages.
 
-### 9.1. Validation lúc phân tích cú pháp
+### 9.1. Parse-Time Validation
 
-Ở giai đoạn parser, hệ thống kiểm tra cấu trúc theo grammar:
+In the parser stage, the system checks grammar structure:
 
-- Thiếu dấu ngoặc hoặc từ khóa.
-- Sai thứ tự thành phần.
-- Biểu thức không hoàn chỉnh.
-- Token không hợp lệ.
+- Missing braces or keywords.
+- Wrong element ordering.
+- Incomplete expressions.
+- Invalid tokens.
 
-Đây là syntax validation, chưa phải toàn bộ model validation.
+This is syntax validation, not full model validation.
 
-### 9.2. Validation ngay sau khi tạo mô hình
+### 9.2. Post-Construction Model Validation
 
-Khi đã có model instance, validator có thể kiểm tra:
+Once a model instance exists, the validator can check:
 
-- Thuộc tính bắt buộc.
-- Bội số.
-- Kiểu dữ liệu.
-- Giá trị nằm trong giới hạn.
-- Quan hệ containment.
-- Tên duy nhất trong phạm vi.
+- Required attributes.
+- Multiplicities.
+- Data types.
+- Values within bounds.
+- Containment relationships.
+- Uniqueness within scope.
 
-Các điều kiện này thường có thể đánh giá trước khi thực thi.
+These conditions can usually be evaluated before execution.
 
-### 9.3. Semantic validation
+### 9.3. Semantic Validation
 
-Semantic analyzer kiểm tra những điều cần hiểu ngữ cảnh:
+The semantic analyzer checks things requiring contextual understanding:
 
-- Identifier có được khai báo không.
-- Reference có trỏ đến phần tử tồn tại không.
-- Kiểu của biểu thức có tương thích không.
-- Operation có được phép trong context không.
-- Các quy tắc có mâu thuẫn hoặc không thể thực hiện không.
+- Are identifiers declared?
+- Do references point to existing elements?
+- Are expression types compatible?
+- Are operations permitted in the context?
+- Do rules contradict each other or become unreachable?
 
-### 9.4. Validation lúc chạy
+### 9.4. Runtime Validation
 
-Một số điều kiện phụ thuộc dữ liệu hoặc trạng thái chỉ có khi chạy:
+Some conditions depend on live data or state available only when running:
 
-- Tồn kho hiện tại có đủ không.
-- Người dùng hiện tại có quyền thực hiện không.
-- Một dịch vụ bên ngoài có sẵn không.
-- Hạn mức còn lại có đáp ứng yêu cầu không.
-- Dữ liệu thực tế có thỏa điều kiện của quy trình không.
+- Is current inventory sufficient?
+- Does the current user have permission to execute?
+- Is an external service available?
+- Does the remaining quota meet the requirement?
+- Does live data satisfy the workflow's conditions?
 
-Những điều kiện này thường thuộc runtime validation hoặc business rule execution. Không nên giả định một model đã hợp lệ tĩnh thì mọi lần thực thi đều chắc chắn thành công.
+These conditions belong to runtime validation or business rule execution. Never assume a statically valid model is guaranteed to succeed on every execution.
 
-### 9.5. Bảng phân chia giai đoạn
+### 9.5. Stage Breakdown Table
 
-| Giai đoạn | Ví dụ kiểm tra | Kết quả |
+| Stage | Example checks | Output |
 |---|---|---|
-| Lexing/parsing | Token, grammar, dấu ngoặc | Syntax diagnostics |
-| Model validation | Bội số, thuộc tính bắt buộc, cấu trúc | Model diagnostics |
-| Semantic analysis | Tên, reference, kiểu, phạm vi | Semantic diagnostics |
-| Pre-execution validation | Quyền, cấu hình runtime, dependency | Validation result |
-| Runtime | Tồn kho, trạng thái bên ngoài, giới hạn động | Kết quả hoặc lỗi thực thi |
+| Lexing/parsing | Tokens, grammar, braces | Syntax diagnostics |
+| Model validation | Multiplicity, required attributes, structure | Model diagnostics |
+| Semantic analysis | Names, references, types, scopes | Semantic diagnostics |
+| Pre-execution validation | Permissions, runtime config, dependencies | Validation result |
+| Runtime | Inventory, external state, dynamic limits | Execution result or error |
 
-Một constraint có thể được kiểm tra ở nhiều thời điểm nếu cần. Ví dụ, quyền có thể được kiểm tra khi validate để cảnh báo sớm và kiểm tra lại khi thực thi để tránh dùng quyền đã thay đổi.
+A constraint can be checked at multiple points if needed. For example, permissions can be checked during validation for early warning and re-checked at execution time to guard against changed permissions.
 
-## 10. Tổ chức bộ kiểm tra ràng buộc
+## 10. Organizing Constraint Checkers
 
-### 10.1. Constraint registry
+### 10.1. Constraint Registry
 
-Với DSL có nhiều loại model element, có thể đăng ký các constraint theo context:
+For DSLs with many model element kinds, constraints can be registered by context:
 
 ~~~java
 interface ModelConstraint<T> {
@@ -607,9 +607,9 @@ interface ModelConstraint<T> {
 }
 ~~~
 
-Một registry có thể ánh xạ kiểu phần tử sang danh sách validator tương ứng. Khi model được tạo, engine duyệt các phần tử và chạy các constraint phù hợp.
+A registry can map element types to their corresponding validator lists. When a model is constructed, the engine traverses elements and runs the appropriate constraints.
 
-Ví dụ khung:
+Illustrative skeleton:
 
 ~~~java
 final class OrderConstraints implements ModelConstraint<Order> {
@@ -642,13 +642,13 @@ final class OrderConstraints implements ModelConstraint<Order> {
 }
 ~~~
 
-Đây là ví dụ kiến trúc bằng Java, không phải API của framework cụ thể. ValidationContext có thể cung cấp symbol table, registry, model root và chính sách kiểm tra. Diagnostic nên có mã lỗi ổn định, thông điệp, mức độ và vị trí nguồn.
+This is an architectural example in Java, not an API from a specific framework. `ValidationContext` can supply symbol tables, registries, model root, and checking policies. `Diagnostic` should include a stable error code, message, severity, and source location.
 
-### 10.2. Tách constraint khỏi phần thực thi
+### 10.2. Separating Constraints from Execution
 
-Không nên để logic validation chỉ nằm trong parser hoặc rải rác trong UI. Khi có một lớp constraint dùng chung, CLI, editor, CI và runtime có thể áp dụng cùng quy tắc.
+Do not leave validation logic solely inside the parser or scattered across the UI. With a shared constraint layer, CLI, editor, CI, and runtime can apply the same rules.
 
-Một cấu trúc dự án minh họa:
+Illustrative project structure:
 
 ~~~text
 dsl/
@@ -665,20 +665,20 @@ dsl/
 └── editor/
 ~~~
 
-Dự án nhỏ có thể gộp module, nhưng nên giữ ranh giới trách nhiệm rõ ràng.
+Small projects can combine modules, but should still maintain clear responsibility boundaries.
 
-### 10.3. Diagnostic có cấu trúc
+### 10.3. Structured Diagnostics
 
-Một diagnostic hữu ích nên chứa:
+A useful diagnostic should contain:
 
-- Mã lỗi ổn định, ví dụ MODEL-ORDER-001.
-- Severity: error, warning hoặc info.
-- Thông điệp giải thích điều kiện bị vi phạm.
-- Vị trí nguồn hoặc phần tử liên quan.
-- Constraint ID đã phát hiện lỗi.
-- Gợi ý sửa nếu có thể xác định chắc chắn.
+- A stable error code, e.g., `MODEL-ORDER-001`.
+- Severity: `error`, `warning`, or `info`.
+- A message explaining the violated condition.
+- Source location or related element.
+- The constraint ID that detected the error.
+- Suggested fix if determinable with certainty.
 
-Ví dụ:
+Example:
 
 ~~~text
 orders.dsl:18:5: error MODEL-ORDER-001
@@ -686,19 +686,19 @@ A confirmed order must contain at least one line.
 Add a line item or keep the order in DRAFT state.
 ~~~
 
-Thông điệp nên dùng thuật ngữ của miền. Người viết DSL cần hiểu phải sửa mô hình ở đâu và vì sao.
+Messages should use domain terminology. DSL authors need to understand where to fix the model and why.
 
-## 11. Ràng buộc, sửa mô hình và tính nhất quán
+## 11. Constraints, Model Modification, and Consistency
 
-### 11.1. Validation không tự sửa mô hình
+### 11.1. Validation Does Not Auto-Modify Models
 
-Validator thường có nhiệm vụ phát hiện và báo lỗi. Việc tự động sửa (*auto-fix*) là một hành động riêng, chỉ nên thực hiện khi cách sửa có ý nghĩa rõ ràng và không làm thay đổi nghiệp vụ ngoài ý muốn.
+Validators are normally responsible for detecting and reporting errors. Auto-fixing is a separate action that should only run when the fix is unambiguous and does not alter business intent unexpectedly.
 
-Ví dụ, formatter có thể tự sửa khoảng trắng; nhưng nếu đơn đã xác nhận mà thiếu dòng hàng, hệ thống không thể tự đoán sản phẩm và số lượng cần thêm.
+For example, a formatter can fix whitespace automatically; however, if a confirmed order lacks line items, the system cannot guess which product and quantity to add.
 
-### 11.2. Precondition trước khi thay đổi
+### 11.2. Preconditions Before Mutation
 
-Một thao tác trên mô hình có thể yêu cầu precondition:
+An operation on a model may require preconditions:
 
 ~~~text
 operation confirmOrder(order):
@@ -707,46 +707,46 @@ operation confirmOrder(order):
     set order.status = CONFIRMED
 ~~~
 
-Precondition bảo đảm thao tác chỉ được thực hiện khi mô hình ở trạng thái thích hợp. Sau khi thao tác, postcondition và invariant cần tiếp tục được bảo đảm.
+Preconditions ensure an operation executes only when the model is in an appropriate state. Afterward, postconditions and invariants must continue to hold.
 
-### 11.3. Atomicity khi cập nhật
+### 11.3. Atomicity During Updates
 
-Nếu một thao tác thay đổi nhiều phần tử để giữ invariant, các thay đổi cần được áp dụng theo cách tránh để model ở trạng thái dở dang. Tùy kiến trúc, có thể dùng transaction, tạo bản sao rồi commit, hoặc validate trên một thay đổi dự kiến trước khi ghi.
+If an operation modifies multiple elements to preserve an invariant, changes must be applied in a way that avoids leaving the model in a half-updated state. Depending on the architecture, use transactions, copy-and-commit, or validate proposed changes before persisting.
 
-Ví dụ, khi chuyển đơn sang CONFIRMED, hệ thống cần kiểm tra dòng hàng và tổng tiền trước khi lưu trạng thái mới. Nếu cập nhật trạng thái thành công nhưng ghi dòng hàng thất bại, mô hình có thể rơi vào trạng thái không hợp lệ.
+For instance, when transitioning an order to `CONFIRMED`, the system must validate line items and totals before saving the new status. If updating the status succeeds while writing line items fails, the model can fall into an invalid state.
 
-### 11.4. Incremental validation
+### 11.4. Incremental Validation
 
-Với model lớn, kiểm tra lại toàn bộ mô hình sau mỗi thay đổi có thể tốn thời gian. Incremental validation chỉ đánh giá lại những constraint bị ảnh hưởng bởi phần tử vừa thay đổi và các phần tử phụ thuộc.
+For large models, re-validating the entire model after every edit can be slow. Incremental validation re-evaluates only constraints affected by the modified element and its dependents.
 
-Muốn làm điều này, hệ thống cần biết:
+To do this, the system must know:
 
-- Constraint nào đọc thuộc tính nào.
-- Phần tử nào phụ thuộc vào phần tử nào.
-- Thay đổi nào làm mất hiệu lực kết quả validation cũ.
-- Khi nào phải chạy lại kiểm tra toàn cục.
+- Which constraints read which properties.
+- Which elements depend on which elements.
+- Which edits invalidate prior validation results.
+- When global checks must be re-run.
 
-Incremental validation cải thiện phản hồi của editor nhưng làm tăng độ phức tạp quản lý dependency. Với DSL nhỏ, chạy lại validator toàn bộ có thể đơn giản và đủ nhanh.
+Incremental validation improves editor responsiveness, though it increases dependency-management complexity. For small DSLs, re-running the full validator is often simple and fast enough.
 
-## 12. Ràng buộc mô hình trong các công cụ và framework
+## 12. Model Constraints in Tools and Frameworks
 
-### 12.1. UML và OCL
+### 12.1. UML and OCL
 
-Trong UML, meta-model hoặc class model có thể mô tả class, thuộc tính, association và multiplicity. OCL bổ sung các điều kiện như invariant, precondition và postcondition.
+In UML, a meta-model or class model can describe classes, attributes, associations, and multiplicities. OCL adds conditions such as invariants, preconditions, and postconditions.
 
-Ví dụ, một class Account có thể có thuộc tính balance và invariant yêu cầu số dư không âm. Một operation withdraw(amount) có precondition rằng số tiền rút dương và không vượt số dư.
+For example, an `Account` class can have a `balance` attribute and an invariant requiring a non-negative balance. A `withdraw(amount)` operation has preconditions that the withdrawal amount is positive and does not exceed the balance.
 
 ### 12.2. Eclipse Modeling Framework (EMF)
 
-EMF dùng Ecore để mô tả meta-model. Các mô hình được tạo theo Ecore có thể được kiểm tra các ràng buộc cấu trúc và constraint được khai báo hoặc cài đặt. Trong hệ sinh thái EMF, OCL có thể được dùng để bổ sung các biểu thức ràng buộc cho model.
+EMF uses Ecore to describe meta-models. Models created under Ecore can be checked for structural constraints and declared or implemented constraints. Within the EMF ecosystem, OCL can be used to add constraint expressions to models.
 
-Các khái niệm như EClass, EAttribute, EReference, multiplicity và containment hỗ trợ định nghĩa cấu trúc. Ràng buộc nghiệp vụ phức tạp hơn có thể được đặt trong validator hoặc biểu thức OCL tùy kiến trúc.
+Concepts like `EClass`, `EAttribute`, `EReference`, multiplicity, and containment support structural definitions. More complex business constraints can be placed in validators or OCL expressions depending on architecture.
 
-### 12.3. JSON Schema và cấu hình khai báo
+### 12.3. JSON Schema and Declarative Configurations
 
-Nếu DSL có dạng JSON hoặc YAML, JSON Schema có thể kiểm tra cấu trúc dữ liệu như trường bắt buộc, kiểu, enum, giới hạn số và cấu trúc object/array.
+If a DSL uses JSON or YAML, JSON Schema can check data structures such as required fields, types, enums, numeric bounds, and object/array layouts.
 
-Ví dụ JSON Schema rút gọn:
+Abbreviated JSON Schema example:
 
 ~~~json
 {
@@ -759,106 +759,105 @@ Ví dụ JSON Schema rút gọn:
 }
 ~~~
 
-Schema phù hợp với các ràng buộc cấu trúc và giá trị có thể mô tả bằng schema. Những quy tắc phụ thuộc nhiều đối tượng, symbol resolution, trạng thái hoặc dữ liệu bên ngoài thường cần validator riêng.
+Schemas suit structural and value constraints expressible by schema rules. Rules depending on multiple objects, symbol resolution, state, or external data usually require a dedicated validator.
 
-### 12.4. Constraint solver
+### 12.4. Constraint Solvers
 
-Với những bài toán cần tìm cấu hình thỏa nhiều điều kiện hoặc chứng minh khả năng thỏa mãn, có thể biểu diễn ràng buộc thành SAT/SMT hoặc dùng constraint solver.
+For problems requiring finding a configuration that satisfies many conditions or proving satisfiability, constraints can be encoded as SAT/SMT or passed to a constraint solver.
 
-Ví dụ, hệ thống lập lịch có thể cần tìm thời điểm cho các task sao cho:
+For example, a scheduling system may need to assign times to tasks such that:
 
-- Không có hai task độc quyền tài nguyên chạy đồng thời.
-- Mỗi task nằm trong khung thời gian cho phép.
-- Các phụ thuộc được thực hiện đúng thứ tự.
-- Tổng thời lượng không vượt deadline.
+- No two tasks sharing an exclusive resource run concurrently.
+- Each task falls within its allowed time window.
+- Dependencies execute in proper order.
+- Total duration does not exceed the deadline.
 
-Constraint solver có thể tìm một nghiệm hoặc chứng minh không có nghiệm trong mô hình đã biểu diễn. Đây là nhu cầu khác với validator thông thường, vốn chủ yếu kiểm tra một model instance đã có.
+A constraint solver can find a solution or prove no solution exists in the represented model. This differs from a typical validator, which mainly checks an existing model instance.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-1. **Chỉ dựa vào grammar:** cú pháp hợp lệ không bảo đảm mô hình có ý nghĩa hoặc thỏa quy tắc nghiệp vụ.
-2. **Nhồi mọi điều kiện vào meta-model:** một số quy tắc phụ thuộc trạng thái hoặc nhiều phần tử cần constraint riêng.
-3. **Đặt bội số quá chặt:** có thể vô tình cấm các trạng thái trung gian hợp lệ như đơn nháp chưa có dòng hàng.
-4. **Không xác định context:** constraint duy nhất phải nói rõ duy nhất trong module, project hay toàn hệ thống.
-5. **Lặp lại cùng quy tắc ở nhiều nơi:** parser, UI và runtime có thể cho kết quả khác nhau nếu mỗi nơi tự kiểm tra.
-6. **Không phân biệt lỗi và cảnh báo:** một mô hình có thể hợp lệ nhưng có cấu hình đáng ngờ; severity cần thể hiện đúng mức độ.
-7. **Báo lỗi không có vị trí:** người dùng khó tìm phần tử gây vi phạm.
-8. **Tự động sửa không an toàn:** validator không nên tự suy đoán dữ liệu nghiệp vụ còn thiếu.
-9. **Bỏ qua trạng thái runtime:** model hợp lệ tĩnh vẫn có thể không thực thi được do dữ liệu hoặc quyền hiện tại.
-10. **Không kiểm thử constraint:** quy tắc mới có thể làm hỏng model instance cũ hoặc tạo false positive.
+1. **Relying solely on grammar:** valid syntax does not guarantee the model is meaningful or satisfies business rules.
+2. **Stuffing every condition into the meta-model:** rules depending on state or multiple elements need separate constraints.
+3. **Setting multiplicities too tightly:** can accidentally forbid valid intermediate states such as a draft order with no line items.
+4. **Failing to define context:** uniqueness constraints must state whether uniqueness holds per module, per project, or system-wide.
+5. **Duplicating rules across multiple places:** parser, UI, and runtime may produce conflicting results if each validates independently.
+6. **Failing to distinguish errors from warnings:** a model may be valid yet have a suspicious configuration; severity must reflect the actual level.
+7. **Reporting errors without locations:** users struggle to locate the offending element.
+8. **Unsafe auto-fixes:** validators should not guess missing business data.
+9. **Ignoring runtime state:** a statically valid model may still fail to execute due to live data or permissions.
+10. **Not testing constraints:** new rules can break old model instances or produce false positives.
 
-## 14. Kiểm thử ràng buộc mô hình
+## 14. Testing Model Constraints
 
-Một constraint cần có các ca kiểm thử cả khi điều kiện đúng và khi điều kiện sai.
+A constraint needs test cases for both when the condition holds and when it fails.
 
-### 14.1. Positive và negative cases
+### 14.1. Positive and Negative Cases
 
-Với PositiveQuantity:
+For `PositiveQuantity`:
 
-| Input | Kết quả kỳ vọng |
+| Input | Expected result |
 |---:|---|
-| 1 | Hợp lệ |
-| 2 | Hợp lệ |
-| 0 | Không hợp lệ |
-| -1 | Không hợp lệ |
+| 1 | Valid |
+| 2 | Valid |
+| 0 | Invalid |
+| -1 | Invalid |
 
-Với ConfirmedOrderHasLines:
+For `ConfirmedOrderHasLines`:
 
-| Trạng thái | Số dòng | Kết quả kỳ vọng |
+| Status | Line count | Expected result |
 |---|---:|---|
-| DRAFT | 0 | Hợp lệ |
-| DRAFT | 1 | Hợp lệ |
-| CONFIRMED | 0 | Không hợp lệ |
-| CONFIRMED | 1 | Hợp lệ |
+| DRAFT | 0 | Valid |
+| DRAFT | 1 | Valid |
+| CONFIRMED | 0 | Invalid |
+| CONFIRMED | 1 | Valid |
 
-### 14.2. Boundary tests
+### 14.2. Boundary Tests
 
-Kiểm thử giá trị biên rất quan trọng với ràng buộc số:
+Boundary-value testing is especially important for numeric constraints:
 
-- Giá trị nhỏ hơn giới hạn một đơn vị.
-- Đúng bằng giới hạn.
-- Lớn hơn giới hạn một đơn vị.
-- Giá trị âm.
-- Giá trị null hoặc undefined nếu kiểu cho phép.
-- Giá trị rất lớn hoặc vượt khả năng biểu diễn.
+- One unit below the limit.
+- Exactly at the limit.
+- One unit above the limit.
+- Negative values.
+- `null` or `undefined` if permitted by the type.
+- Very large values or values exceeding representational limits.
 
-### 14.3. Cross-reference tests
+### 14.3. Cross-Reference Tests
 
-Kiểm thử tham chiếu:
+Testing references:
 
-- Đích tồn tại.
-- Đích không tồn tại.
-- Đích bị xóa sau khi tham chiếu được tạo.
-- Tham chiếu trỏ đến sai loại phần tử.
-- Hai tên trùng nhau trong các namespace khác nhau.
-- Import bị thiếu hoặc alias xung đột.
+- Existing target.
+- Nonexistent target.
+- Target deleted after the reference was created.
+- Reference pointing to the wrong element kind.
+- Duplicate names in different namespaces.
+- Missing imports or alias conflicts.
 
-### 14.4. Regression tests
+### 14.4. Regression Tests
 
-Lưu các model instance đại diện làm fixture. Khi meta-model hoặc constraint thay đổi, chạy lại validator trên các fixture này để phát hiện quy tắc mới có làm tài liệu cũ không còn hợp lệ hay không.
+Save representative model instances as fixtures. When the meta-model or constraints change, re-run the validator on these fixtures to catch whether new rules invalidate legacy documents.
 
-Nếu thay đổi constraint là thay đổi nghiệp vụ có chủ ý, cần ghi rõ migration hoặc version của mô hình.
+If a constraint change is an intentional business change, document the migration or model version.
 
-## 15. Quy trình thiết kế và triển khai ràng buộc
+## 15. Process for Designing and Implementing Constraints
 
-Có thể áp dụng quy trình sau:
+The following process can be applied:
 
-1. **Xác định khái niệm mô hình:** liệt kê element, attribute, relationship và trạng thái.
-2. **Mô tả điều kiện hợp lệ:** viết các quy tắc bằng ngôn ngữ miền, mỗi quy tắc nên có một ý nghĩa rõ.
-3. **Phân loại constraint:** cấu trúc, bội số, kiểu, giá trị, duy nhất, tham chiếu, invariant hay điều kiện operation.
-4. **Chọn cấp áp dụng:** meta-model, model instance, cross-model hay runtime state.
-5. **Chọn cách biểu diễn:** multiplicity, type system, OCL, schema, declarative expression hoặc validator code.
-6. **Xác định thời điểm đánh giá:** parse, model validation, semantic analysis, pre-execution hay runtime.
-7. **Thiết kế diagnostics:** mã lỗi, severity, vị trí, thông điệp và gợi ý sửa.
-8. **Tích hợp vào toolchain:** dùng cùng bộ quy tắc cho CLI, editor, CI và runtime khi phù hợp.
-9. **Viết kiểm thử:** positive, negative, boundary, cross-reference và regression cases.
-10. **Quản lý thay đổi:** version constraint, đánh giá ảnh hưởng lên model cũ và cung cấp migration nếu cần.
+1. **Identify model concepts:** list elements, attributes, relationships, and states.
+2. **Describe validity conditions:** write rules in domain terms; each rule should have a clear meaning.
+3. **Classify constraints:** structural, multiplicity, type, value, uniqueness, reference, invariant, or operation condition.
+4. **Choose application level:** meta-model, model instance, cross-model, or runtime state.
+5. **Choose representation:** multiplicity, type system, OCL, schema, declarative expressions, or validator code.
+6. **Determine evaluation timing:** parse, model validation, semantic analysis, pre-execution, or runtime.
+7. **Design diagnostics:** error code, severity, location, message, and fix suggestions.
+8. **Integrate into toolchain:** share the same rule set across CLI, editor, CI, and runtime where appropriate.
+9. **Write tests:** positive, negative, boundary, cross-reference, and regression cases.
+10. **Manage changes:** version constraints, assess impact on legacy models, and provide migrations if needed.
 
-Một constraint tốt nên có tên rõ ràng, context cụ thể, biểu thức dễ hiểu, thời điểm kiểm tra xác định và thông báo lỗi có ích. Nếu một điều kiện quá phức tạp để diễn đạt hoặc kiểm thử, đó có thể là dấu hiệu mô hình hoặc ranh giới trách nhiệm cần được xem xét lại.
+A good constraint has a clear name, concrete context, readable expression, defined checking time, and helpful error message. If a condition is too complex to express or test, it may signal that the model or responsibility boundaries need reconsideration.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Ràng buộc mô hình xác định những điều kiện mà một mô hình DSL phải thỏa mãn ngoài cấu trúc cú pháp cơ bản. Chúng có thể mô tả bội số, kiểu, miền giá trị, tính duy nhất, tính toàn vẹn tham chiếu, invariant và điều kiện trước/sau operation. Ràng buộc có thể áp dụng lên meta-model, model instance hoặc trạng thái runtime, tùy nội dung quy tắc.
+Model constraints define the conditions that a DSL model must satisfy beyond basic syntactic structure. They can express multiplicities, types, value ranges, uniqueness, referential integrity, invariants, and operation pre/postconditions. Constraints can apply to the meta-model, model instances, or runtime state, depending on the rule's content.
 
-Trong kiến trúc DSL, grammar xác định cách viết, meta-model xác định cấu trúc trừu tượng, còn constraint xác định cấu trúc và dữ liệu nào được chấp nhận. Việc biểu diễn quy tắc một cách rõ ràng, đánh giá đúng giai đoạn và cung cấp diagnostics nhất quán giúp phát hiện lỗi sớm, bảo vệ ngữ nghĩa miền và làm cho DSL dễ sử dụng, kiểm thử và bảo trì.
-
+In a DSL architecture, the grammar defines how to write, the meta-model defines the abstract structure, and constraints determine which structures and data are accepted. Expressing rules clearly, evaluating them at the right stages, and supplying consistent diagnostics catch errors early, safeguard domain semantics, and keep the DSL easy to use, test, and maintain.

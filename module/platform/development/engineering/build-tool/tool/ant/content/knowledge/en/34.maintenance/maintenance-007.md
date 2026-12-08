@@ -1,68 +1,68 @@
-# Giữ sản phẩm sinh tự động ngoài vùng mã nguồn được quản lý trong Apache Ant
+# Keeping Generated Artifacts Outside Managed Source Trees in Apache Ant
 
-## 1. Vì sao đây là một nguyên tắc bảo trì quan trọng?
+## 1. Why Is This an Important Maintenance Principle?
 
-Một dự án Java dùng Apache Ant thường có hai nhóm file với cách quản lý hoàn toàn khác nhau. **Mã nguồn được quản lý** là những file do con người hoặc quy trình biên soạn có chủ đích duy trì trong hệ thống quản lý phiên bản (thường là Git): Java source, cấu hình, tài nguyên, file `build.xml`, template và dữ liệu đầu vào của bộ sinh mã. **Sản phẩm sinh tự động** là những file mà Ant hoặc công cụ Ant gọi có thể tạo lại: `.class`, JAR, báo cáo kiểm thử, tài liệu Javadoc, file tạm, tài nguyên đã xử lý và source do generator tạo ra.
+A Java project using Apache Ant has two groups of files with completely different management models. **Managed source files** are files intentionally authored and maintained in version control (typically Git): Java sources, configuration, resources, `build.xml`, templates, and generator input data. **Generated artifacts** are files that Ant or tools invoked by Ant can recreate: `.class` files, JARs, test reports, Javadocs, temporary files, processed resources, and generated source code.
 
-Nếu để cả hai nhóm chung một vùng, mỗi lần chạy build có nguy cơ làm thay đổi file đang được quản lý. Lúc đó `git status` tràn ngập thay đổi không liên quan, việc review khó hơn, công cụ dọn dẹp có thể xóa nhầm nội dung cần giữ, và build có thể vô tình sử dụng file còn sót từ lần chạy trước.
+When both groups share the same directory tree, every build run risks altering tracked files. Then `git status` fills with unrelated changes, code reviews become noisy, cleanup tools can accidentally delete kept content, and builds can inadvertently pick up leftover files from prior runs.
 
-Trong Ant, cách tổ chức dễ bảo trì là **giữ đầu vào được quản lý trong `src/`, `config/`, `templates/`; đưa đầu ra sinh tự động vào một cây riêng như `.ant-out/` hoặc `build/`; chỉ khai báo đúng thư mục đầu ra ấy cho các task**.
+In Ant, the maintainable layout is to **keep managed inputs in `src/`, `config/`, and `templates/`; route generated outputs into a separate tree such as `.ant-out/` or `build/`; and configure tasks to write strictly within that output tree**.
 
-Ví dụ về ranh giới:
+Boundary examples:
 
-| Loại file | Ví dụ | Nguồn sở hữu và cách quản lý |
+| File category | Example | Ownership and management |
 |---|---|---|
-| Java do lập trình viên viết | `src/main/java/demo/App.java` | Được quản lý bằng Git; Ant chỉ **đọc**. |
-| Tài nguyên cấu hình được biên soạn | `src/main/resources/application.properties` | Được quản lý bằng Git; có thể copy sang đầu ra. |
-| Template cho generator | `templates/client.mustache` | Được quản lý bằng Git; generator đọc để sinh file mới. |
-| Bộ sinh mã và cấu hình của nó | `build.xml`, script generator | Được quản lý bằng Git; quyết định tạo file ở đâu và tạo như thế nào. |
-| Java source được sinh | `.ant-out/generated-sources/java/...` | Ant/generator sở hữu; có thể xóa và tạo lại. |
-| Class biên dịch | `.ant-out/classes/...` | Ant/`javac` sở hữu; không commit. |
-| File phân phối | `.ant-out/dist/app.jar` | Ant/`jar` sở hữu; CI có thể giữ như artifact. |
-| Báo cáo và log | `.ant-out/reports/...`, `.ant-out/logs/...` | Công cụ test/build sở hữu; không trộn với source. |
+| Hand-written Java | `src/main/java/demo/App.java` | Managed in Git; Ant only **reads** it. |
+| Authored configuration resources | `src/main/resources/application.properties` | Managed in Git; may be copied to output. |
+| Generator templates | `templates/client.mustache` | Managed in Git; generator reads them to emit new files. |
+| Generator and build config | `build.xml`, generator scripts | Managed in Git; controls where and how outputs are written. |
+| Generated Java sources | `.ant-out/generated-sources/java/...` | Owned by Ant/generator; safe to delete and recreate. |
+| Compiled classes | `.ant-out/classes/...` | Owned by Ant/`javac`; never commit. |
+| Distributable packages | `.ant-out/dist/app.jar` | Owned by Ant/`jar`; CI can retain as artifacts. |
+| Reports and logs | `.ant-out/reports/...`, `.ant-out/logs/...` | Owned by test/build tools; keep separate from sources. |
 
-**Không phải mọi file “tạo bằng công cụ” đều bắt buộc bị bỏ khỏi Git.** Một dự án có thể chủ đích version-control API client được sinh để phân phối cho người khác, tài liệu snapshot cần review, hoặc mã nguồn bootstrap. Khi đó phải có hợp đồng rõ: ai là chủ sở hữu, file có được sửa bằng tay không, cách tái sinh và quy trình review thay đổi. Bài này áp dụng cho **đầu ra thuần tự động, có thể tạo lại từ đầu vào được quản lý**.
+**Not every tool-generated file must be excluded from Git.** A project may intentionally version-control a generated API client distributed to consumers, snapshot docs requiring review, or bootstrap code. In those cases, establish a clear contract: who owns the file, whether manual edits are allowed, how to regenerate it, and how changes are reviewed. This lesson applies to **purely automated outputs reproducible from managed inputs**.
 
-## 2. Những vấn đề xuất hiện khi ghi trực tiếp vào `src/`
+## 2. Problems That Appear When Writing Directly Into `src/`
 
-Giả sử một generator ghi lớp `GeneratedVersion.java` vào `src/main/java/demo/generated/`, còn Ant biên dịch file `.class` ngay bên cạnh source:
+Suppose a generator writes `GeneratedVersion.java` into `src/main/java/demo/generated/`, and Ant compiles `.class` files right next to the sources:
 
 ```text
 project/
 ├── src/main/java/demo/
 │   ├── App.java
-│   ├── App.class                     # phát sinh sau compile: không phù hợp
+│   ├── App.class                     # emitted by compile: improper placement
 │   └── generated/
-│       ├── GeneratedVersion.java    # generator ghi thẳng vào source
+│       ├── GeneratedVersion.java    # generator writes directly into source
 │       └── GeneratedVersion.class
 └── build.xml
 ```
 
-Thiết kế này tạo ra các rủi ro:
+This layout introduces several risks:
 
-1. **Nhiễu khi review:** mỗi lần build thay timestamp hoặc thứ tự sinh mã có thể khiến hàng loạt file trong `src/` bị báo thay đổi.
-2. **Lẫn nguồn sự thật:** không rõ nên sửa source đã sinh hay template/generator; lần sinh tiếp theo có thể ghi đè chỉnh sửa thủ công.
-3. **File cũ không tự biến mất:** generator đổi tên hoặc xóa một lớp, nhưng lớp sinh cũ vẫn nằm trong source và có thể tiếp tục được biên dịch.
-4. **Dọn dẹp khó an toàn:** `clean` phải chọn lọc những file sinh nằm xen giữa mã người viết; xóa rộng có thể mất dữ liệu.
-5. **Khác biệt máy phát triển:** một người đã sinh file còn người khác thì chưa, khiến IDE và build đọc các tập source khác nhau.
-6. **Rủi ro với CI:** build chạy ở workspace không sạch có thể mang theo file cũ, làm kết quả khác với clean checkout.
+1. **Review noise:** every build that alters timestamps or generation order can mark dozens of files in `src/` as modified.
+2. **Blurred source of truth:** it becomes unclear whether to edit the generated file or the template/generator; the next run may overwrite manual edits.
+3. **Deleted items linger:** when the generator renames or removes a class, the old generated file remains in `src/` and continues to compile.
+4. **Unsafe cleanup:** `clean` must selectively delete generated files mixed among hand-written code; broad deletion risks data loss.
+5. **Developer machine drift:** one developer has run code generation while another has not, causing IDEs and builds to see different source sets.
+6. **CI risks:** builds in dirty workspaces can carry over stale files, behaving differently from a clean checkout.
 
-Việc thêm `*.class` vào `.gitignore` chỉ làm Git bớt hiển thị file mới; **nó không giải quyết việc file thực sự nằm trong cây nguồn**. Trọng tâm là cấu hình lại nơi Ant và generator **ghi file**, sau đó dùng Git ignore như biện pháp bổ sung.
+Adding `*.class` to `.gitignore` only hides untracked files from Git; **it does not fix files physically polluting the source tree**. The real fix is reconfiguring where Ant and generators **write files**, then using Git ignore as a secondary safeguard.
 
-## 3. Bố cục thư mục đề xuất
+## 3. Recommended Directory Layout
 
-Với ứng dụng Java đơn giản, có thể dùng một gốc đầu ra `.ant-out/` tại cấp project:
+For a simple Java application, use a single output root `.ant-out/` at the project level:
 
 ```text
 portable-ant-project/
 ├── .gitignore
 ├── build.xml
-├── src/                                # nguồn được quản lý
+├── src/                                # managed sources
 │   └── main/
 │       ├── java/demo/App.java
-│       └── resources/                  # tài nguyên do người viết (tùy chọn)
-├── templates/                          # template generator (nếu có)
-└── .ant-out/                           # sinh tự động, Git bỏ qua
+│       └── resources/                  # hand-authored resources (optional)
+├── templates/                          # generator templates (if any)
+└── .ant-out/                           # auto-generated, ignored by Git
     ├── generated-sources/
     │   └── java/demo/generated/GeneratedMessage.java
     ├── generated-resources/
@@ -78,21 +78,21 @@ portable-ant-project/
         └── demo.jar
 ```
 
-Các nguyên tắc trong cấu trúc này:
+Principles of this layout:
 
-- **`src/` chỉ chứa source/tài nguyên đầu vào được quản lý**. Ant không biên dịch `.class` vào đây.
-- **`generated-sources/` chỉ chứa source do công cụ tạo**. Trình biên dịch có thể đọc chúng sau khi bước generate hoàn thành.
-- **`generated-resources/` chứa file tài nguyên do build tạo**. Chúng được copy vào `classes/` nếu cần đóng gói.
-- **`classes/` và `dist/` là kết quả xử lý**; có thể xóa rồi tạo lại.
-- **`reports/`, `logs/`, `temp/`** giúp các công cụ có chỗ ghi riêng thay vì tạo file bên cạnh mã nguồn.
+- **`src/` holds only managed input sources/resources**. Ant never compiles `.class` files here.
+- **`generated-sources/` holds only tool-generated sources**. The compiler reads them after generation finishes.
+- **`generated-resources/` holds build-generated resource files**. They are copied into `classes/` when needed for packaging.
+- **`classes/` and `dist/` hold processed outputs**; safe to delete and rebuild.
+- **`reports/`, `logs/`, `temp/`** give tools dedicated write areas instead of writing alongside source code.
 
-Đặt đầu ra trong repository nhưng ngoài `src/` là một giải pháp đơn giản và thông dụng. “Ngoài vùng mã nguồn được quản lý” **không bắt buộc** phải là thư mục nằm ngoài toàn bộ checkout; điều quan trọng là đầu ra không trở thành file nguồn do Git quản lý và có một phạm vi rõ ràng để dọn. Với dự án nhiều module hoặc nhiều job CI dùng chung workspace, mở rộng thành `.ant-out/<module>/<run-id>/...` để tách quyền sở hữu đầu ra.
+Placing outputs inside the repository folder yet outside `src/` is simple and idiomatic. "Outside managed source trees" **does not require** placing outputs outside the checkout directory altogether; what matters is that outputs never become Git-managed sources and stay within a clear cleanup boundary. For multi-module repos or concurrent CI jobs sharing a workspace, expand this to `.ant-out/<module>/<run-id>/...` to isolate output ownership.
 
-## 4. Ví dụ hoàn chỉnh: Ant sinh source rồi biên dịch ở thư mục riêng
+## 4. Complete Example: Ant Generating Sources and Compiling in Separate Directories
 
-Ví dụ dưới đây tự tạo một lớp Java đơn giản từ Ant để minh họa đường đi của file do generator tạo ra. Generator thực tế có thể là JAXB, ANTLR, OpenAPI Generator hoặc công cụ nội bộ; nguyên tắc chỉ định **thư mục đầu ra riêng** vẫn giống nhau.
+The example below generates a simple Java class from Ant to illustrate how generated files flow. Real generators might be JAXB, ANTLR, OpenAPI Generator, or internal tools; the principle of pointing them to a **dedicated output directory** remains identical.
 
-Chuẩn bị mã người viết trong `src/main/java/demo/App.java`:
+Prepare hand-written code in `src/main/java/demo/App.java`:
 
 ```java
 package demo;
@@ -112,12 +112,12 @@ File `build.xml`:
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="clean-source-tree" default="dist" basedir=".">
 
-    <!-- Thư mục chỉ đọc từ góc nhìn build. -->
+    <!-- Read-only directories from the build's perspective. -->
     <property name="src.dir" location="src/main/java"/>
     <property name="authored.resources.dir"
               location="src/main/resources"/>
 
-    <!-- Mọi đầu ra thuộc một gốc riêng. -->
+    <!-- All outputs reside under a single dedicated root. -->
     <property name="output.dir" location=".ant-out"/>
     <property name="generated.src.dir"
               location="${output.dir}/generated-sources/java"/>
@@ -135,7 +135,7 @@ File `build.xml`:
                    type="dir"
                    property="source.exists"/>
         <fail unless="source.exists"
-              message="Không tìm thấy source: ${src.dir}"/>
+              message="Source directory not found: ${src.dir}"/>
     </target>
 
     <target name="prepare" depends="validate">
@@ -148,7 +148,7 @@ File `build.xml`:
         <mkdir dir="${dist.dir}"/>
     </target>
 
-    <!-- Ví dụ công cụ sinh mã: chỉ ghi vào generated-sources. -->
+    <!-- Example code generator: writes strictly into generated-sources. -->
     <target name="generate" depends="prepare">
         <echo file="${generated.src.dir}/demo/generated/GeneratedMessage.java"
               encoding="UTF-8"><![CDATA[
@@ -163,13 +163,13 @@ public final class GeneratedMessage {
 }
 ]]></echo>
 
-        <!-- Sinh một resource để minh họa bước đóng gói. -->
+        <!-- Generate a resource to illustrate the packaging step. -->
         <echo file="${generated.resources.dir}/build-info.properties"
               encoding="UTF-8">application.name=clean-source-tree</echo>
     </target>
 
-    <!-- javac đọc cả source do người viết và source đã sinh.
-         .class chỉ được ghi vào classes.dir. -->
+    <!-- javac reads both hand-authored and generated sources.
+         .class files are written only to classes.dir. -->
     <target name="compile" depends="generate">
         <javac destdir="${classes.dir}"
                release="17"
@@ -180,7 +180,7 @@ public final class GeneratedMessage {
         </javac>
     </target>
 
-    <!-- Đưa resource vào classpath, không sửa thư mục src. -->
+    <!-- Copy resources onto classpath without modifying src. -->
     <target name="copy-resources" depends="generate">
         <copy todir="${classes.dir}">
             <fileset dir="${authored.resources.dir}"
@@ -195,41 +195,41 @@ public final class GeneratedMessage {
                 <attribute name="Main-Class" value="demo.App"/>
             </manifest>
         </jar>
-        <echo message="Sản phẩm: ${jar.file}"/>
+        <echo message="Artifact: ${jar.file}"/>
     </target>
 
-    <!-- Clean chỉ tác động vào vùng Ant sở hữu. -->
+    <!-- Clean touches only the Ant-owned area. -->
     <target name="clean">
         <delete dir="${output.dir}"/>
     </target>
 </project>
 ```
 
-Yêu cầu môi trường: **Apache Ant có hỗ trợ thuộc tính `release` của `<javac>` và JDK 17 trở lên**. Ví dụ sử dụng API task chuẩn của Ant; không yêu cầu thư viện bên ngoài để sinh lớp mẫu. `src/main/resources` là thư mục tùy chọn, được xử lý bằng `erroronmissingdir="false"`.
+Environment requirements: **Apache Ant supporting `<javac>`'s `release` attribute and JDK 17 or newer**. The example uses standard Ant tasks; no external libraries are needed to generate the sample class. `src/main/resources` is optional, handled via `erroronmissingdir="false"`.
 
-Chạy từ gốc dự án:
+Run from the project root:
 
 ```bash
-# Tạo đầu ra sạch rồi sinh mã, biên dịch và đóng gói:
+# Clean outputs, then generate, compile, and package:
 ant -f build.xml clean dist
 
-# Chạy JAR đã đóng gói:
+# Run the packaged JAR:
 java -jar .ant-out/dist/demo.jar
 ```
 
-Thông báo mong đợi từ ứng dụng:
+Expected application output:
 
 ```text
 Hello from generated Java source
 ```
 
-Trong quá trình chạy, Ant đọc `App.java` trong `src/main/java`, tạo `GeneratedMessage.java` dưới `.ant-out/generated-sources/java`, biên dịch cả hai tập source vào `.ant-out/classes` rồi đóng gói thành `.ant-out/dist/demo.jar`. Không có tác vụ nào ghi lại `src/main/java/demo/App.java` hoặc tạo `.class` dưới `src/`.
+During execution, Ant reads `App.java` in `src/main/java`, generates `GeneratedMessage.java` under `.ant-out/generated-sources/java`, compiles both source trees into `.ant-out/classes`, and packages `.ant-out/dist/demo.jar`. No task writes back to `src/main/java/demo/App.java` or creates `.class` files under `src/`.
 
-### 4.1. Cách luồng dữ liệu bảo vệ source
+### 4.1. How Data Flow Protects Sources
 
 ```text
   src/main/java/               templates / generator config
-   (do người viết)                       |
+   (hand-authored)                       |
           |                              v
           |                   .ant-out/generated-sources/
           |                              |
@@ -253,11 +253,11 @@ Trong quá trình chạy, Ant đọc `App.java` trong `src/main/java`, tạo `Ge
                  .ant-out/dist/demo.jar
 ```
 
-Mọi mũi tên từ `src/` hướng **ra ngoài**. Các bước generate, compile, copy và package có thể thay đổi nội dung trong `.ant-out/`, nhưng không thay đổi đầu vào do lập trình viên quản lý. Khi có lỗi, có thể xóa cả `.ant-out/` rồi tạo lại mà không cần khôi phục source.
+Every arrow from `src/` points **outward**. The generate, compile, copy, and package steps alter contents inside `.ant-out/`, never inputs managed by developers. When errors occur, `.ant-out/` can be wiped and rebuilt without restoring any sources.
 
-### 4.2. Vì sao `<src>` được khai báo thành hai phần?
+### 4.2. Why Declare `<src>` in Two Parts?
 
-`<javac>` cần biết cả source viết tay và source do generator tạo. Cấu hình:
+`<javac>` must know about both hand-written and generated sources. Configuring:
 
 ```xml
 <javac destdir="${classes.dir}"
@@ -268,81 +268,81 @@ Mọi mũi tên từ `src/` hướng **ra ngoài**. Các bước generate, compi
 </javac>
 ```
 
-cho phép Ant biên dịch hai cây source vào **một cây class**. Không cần chuyển source đã sinh vào `src/main/java` để compiler nhìn thấy. Việc khai báo từng đường dẫn qua `<src>` cũng tránh tự nối danh sách đường dẫn bằng dấu `:` hoặc `;` khác nhau giữa hệ điều hành.
+lets Ant compile two source trees into **one class tree**. There is no need to move generated sources into `src/main/java` for the compiler to see them. Declaring each path via `<src>` also avoids manually concatenating paths with OS-dependent `:` or `;` separators.
 
-Một số generator tự tạo JAR hoặc tài nguyên khác mà không sinh file `.java`; khi đó chỉ cần trỏ điểm ghi của công cụ về nhánh thích hợp dưới `.ant-out/`. Không cần tạo cây `generated-sources` nếu loại build đó không có generated source.
+Some generators emit JARs or other resources without generating `.java` files; simply point their output paths to the appropriate subdirectory under `.ant-out/`. Do not create a `generated-sources` tree if a build has no generated sources.
 
-### 4.3. Làm sạch đầu ra và build lại
+### 4.3. Cleaning Outputs and Rebuilding
 
-Target `clean` chỉ xóa `${output.dir}`, tức `.ant-out/` với cấu hình mặc định. Target `dist` tạo lại thư mục và file đầu ra. Điều này có hai lợi ích:
+`clean` deletes only `${output.dir}`, i.e., `.ant-out/` under the default configuration. `dist` recreates output directories and files. This yields two benefits:
 
-1. Một source đã bị xóa sẽ không để lại `.class` cũ trong JAR của lượt build sạch.
-2. Generator đổi tên/loại bỏ output sẽ không làm file sinh cũ tiếp tục xuất hiện trong biên dịch.
+1. A deleted source file leaves no stale `.class` behind in the JAR on a clean build.
+2. When a generator renames or removes an output, old generated files do not keep participating in compilation.
 
-Tuy nhiên, **`clean` không nên trở thành lệnh xóa tùy ý**. Ví dụ đặt `<delete dir="src"/>` hoặc `<delete dir="${basedir}"/>` là sai ranh giới sở hữu. Ant cho phép override property qua `-D`, nên trong CI chỉ chấp nhận giá trị đường dẫn đầu ra từ cấu hình đáng tin cậy; không truyền trực tiếp một đường dẫn xóa có thể do người dùng chưa kiểm soát cung cấp.
+However, **`clean` must never become an arbitrary delete command**. Setting `<delete dir="src"/>` or `<delete dir="${basedir}"/>` violates ownership boundaries. Since Ant permits overriding properties with `-D`, CI should only accept output paths from trusted configuration; never pass an unchecked user-supplied path straight to deletion.
 
-## 5. Dùng `.gitignore` đúng vai trò
+## 5. Using `.gitignore` in Its Proper Role
 
-File `.gitignore` ở gốc repository:
+`.gitignore` at the repository root:
 
 ```gitignore
-# Đầu ra của Apache Ant
+# Apache Ant outputs
 /.ant-out/
 
-# Nếu dự án còn sử dụng các thư mục output cũ, xem xét thêm:
+# If the project still uses legacy output directories, consider adding:
 # /build/
 # /dist/
 ```
 
-Với mẫu `/.ant-out/`, dấu `/` đầu tiên giới hạn quy tắc ở thư mục gốc repository. Git bỏ qua file **chưa được theo dõi** xuất hiện dưới nhánh này; các file nguồn như `src/main/java/demo/App.java` vẫn là dữ liệu quản lý bình thường.
+With `/.ant-out/`, the leading `/` anchors the rule to the repository root. Git ignores **untracked** files under that subtree; managed sources like `src/main/java/demo/App.java` remain tracked normally.
 
-Có thể dùng:
+Useful checks:
 
 ```bash
-# Xem trạng thái working tree (file được ignore thường không hiện):
+# View working tree status (ignored files normally stay hidden):
 git status --short
 
-# Kiểm tra Git có quy tắc ignore áp dụng cho file sinh không:
+# Check if Git ignore rules match a generated file:
 git check-ignore -v .ant-out/dist/demo.jar
 
-# Kiểm tra có file nào trong output đang được Git theo dõi:
+# Check if any files inside output are currently tracked by Git:
 git ls-files .ant-out
 ```
 
-**`.gitignore` không tự bỏ theo dõi file đã được commit từ trước.** Nếu output cũ đã bị đưa vào Git, nhóm phát triển phải quyết định chính xác file nào là đầu ra có thể tái tạo và thực hiện thao tác bỏ chúng khỏi Git index trong một thay đổi riêng. Với một file chắc chắn chỉ là đầu ra sinh:
+**`.gitignore` does not automatically untrack files that were already committed.** If old outputs were previously committed to Git, the team must carefully determine which files are reproducible outputs and remove them from the Git index in a dedicated change. For a file confirmed to be purely generated output:
 
 ```bash
-# Ví dụ: bỏ theo dõi đúng một file, giữ bản sao trong workspace:
+# Example: untrack one exact file while keeping the workspace copy:
 git rm --cached -- .ant-out/dist/demo.jar
 ```
 
-Lệnh `git rm --cached` tạo thay đổi xóa file khỏi **index** để đưa vào commit sau, nhưng giữ file trong workspace; hãy review danh sách file định bỏ theo dõi trước khi commit. Không thực hiện lệnh rộng trên `src/` vì có thể loại nhầm mã nguồn thực sự cần quản lý.
+`git rm --cached` stages removal of the file from the **index** for the next commit while keeping it in the working tree; review the list of untracked files carefully before committing. Never run broad commands across `src/` where actual managed sources could be removed by mistake.
 
-`.gitignore` chỉ là một lớp bảo vệ về quản lý phiên bản. Nó **không ngăn** Ant ghi vào vị trí sai, **không xóa** file đầu ra cũ, và **không đảm bảo** một công cụ khác không lấy nhầm file đã bỏ qua. Giải pháp gốc vẫn là định nghĩa đường dẫn đầu ra đúng ngay trong task.
+`.gitignore` is only a version-control safeguard. It **does not stop** Ant from writing to the wrong directory, **does not delete** stale outputs, and **does not guarantee** another tool will not accidentally pick up ignored files. The root fix is configuring the right output paths directly in tasks.
 
-## 6. Di chuyển một build Ant cũ đang sinh file vào source
+## 6. Migrating a Legacy Ant Build That Generates Into Source Trees
 
-Giả sử `build.xml` ban đầu có:
+Suppose `build.xml` originally has:
 
 ```xml
-<!-- Trạng thái cũ: generated Java nằm lẫn trong source viết tay. -->
+<!-- Old state: generated Java mixed into hand-written sources. -->
 <property name="generated.dir" location="src/main/java/demo/generated"/>
 
 <target name="generate">
-    <!-- Generator giả định dùng generated.dir làm thư mục xuất mã. -->
+    <!-- Generator assumed generated.dir is the code output folder. -->
     <!-- ... -->
 </target>
 ```
 
-Không nên chỉ thêm `src/main/java/demo/generated/` vào `.gitignore`. Cần thay nơi generator ghi:
+Do not just add `src/main/java/demo/generated/` to `.gitignore`. Change where the generator writes:
 
 ```xml
-<!-- Trạng thái mới: generated source ở ngoài vùng source quản lý. -->
+<!-- New state: generated sources sit outside managed source tree. -->
 <property name="generated.dir"
           location=".ant-out/generated-sources/java"/>
 ```
 
-Đồng thời, sửa các target tiêu thụ kết quả:
+At the same time, update downstream consuming targets:
 
 ```xml
 <javac destdir="${classes.dir}"
@@ -353,47 +353,47 @@ Không nên chỉ thêm `src/main/java/demo/generated/` vào `.gitignore`. Cần
 </javac>
 ```
 
-Quy trình di chuyển thường cần xem xét từng khâu:
+Migration usually requires checking each step:
 
-1. **Xác định nguồn tạo file:** generator, template và cấu hình là nguồn sự thật; không sửa generated Java như source chính.
-2. **Thay đầu ra generator:** sử dụng thư mục riêng như `.ant-out/generated-sources/java` hoặc `build/generated-sources`.
-3. **Thay các đường dẫn đầu vào của bước sau:** `javac`, Javadoc, test, copy, jar và IDE phải trỏ tới vị trí mới khi cần.
-4. **Xử lý generated file cũ:** phân loại chính xác file nào thật sự sinh tự động và file nào đã được chỉnh sửa thủ công; giải quyết thay đổi có giá trị trước khi bỏ theo dõi hay dọn.
-5. **Giới hạn lệnh `clean`:** chỉ xóa vùng mới mà generator sở hữu, tránh xóa thư mục nguồn.
-6. **Thiết lập `.gitignore`:** loại đầu ra mới khỏi Git; chính sách cho file đã được commit trước đó cần thay đổi index có review.
-7. **Cho IDE biết thư mục source sinh:** nếu IDE cần nhận diện, đăng ký `.ant-out/generated-sources/java` là generated source root theo tính năng IDE, thay vì chuyển file ngược về `src/`.
+1. **Identify the source of truth:** generators, templates, and config are the truth; do not edit generated Java like primary source.
+2. **Redirect generator output:** use a separate folder like `.ant-out/generated-sources/java` or `build/generated-sources`.
+3. **Update downstream input paths:** `javac`, Javadoc, tests, `copy`, `jar`, and IDEs must point to the new location where needed.
+4. **Handle legacy generated files:** accurately classify which files were auto-generated and which had manual edits; reconcile valuable edits before untracking or removing.
+5. **Scope `clean` safely:** delete only the new generator-owned area, never source directories.
+6. **Configure `.gitignore`:** exclude the new output path from Git; handle previously committed files via a reviewed index change.
+7. **Inform the IDE of generated source roots:** if the IDE needs symbol resolution, register `.ant-out/generated-sources/java` as a generated source root in IDE settings rather than copying files back into `src/`.
 
-Đường dẫn đến generated source phải được thiết lập **sau khi generator chạy** nếu nó chưa tồn tại ở clean checkout. Tránh giả định developer đã chạy Ant trước khi IDE hoặc CI khởi động. Có thể thêm một target `generate` rõ ràng cho bước chuẩn bị.
+The generated-source directory may not exist right after a fresh checkout until the generator runs. Avoid assuming developers ran Ant before opening the IDE or starting CI. Provide an explicit `generate` preparation target.
 
-## 7. Tách đúng từng loại sản phẩm sinh ra
+## 7. Separating Different Categories of Generated Outputs
 
-Không phải mọi output đều đi vào một thư mục con chung. Nếu trộn generated source, JAR, XML báo cáo và file tạm, các bước dọn dẹp và kiểm tra sẽ khó phân biệt file nào còn cần thiết. Một số quy ước thực tế:
+Not all outputs belong in one shared subfolder. Mixing generated sources, JARs, XML reports, and temporary files makes cleanup and verification hard to distinguish. Practical conventions:
 
-| Công việc | Ví dụ cấu hình Ant | Nơi đầu ra |
+| Task | Ant configuration example | Output destination |
 |---|---|---|
-| Sinh source Java | Tham số `destdir`/`outputDirectory` của generator | `.ant-out/generated-sources/java/` |
-| Biên dịch Java | `<javac destdir="${classes.dir}"/>` | `.ant-out/classes/` |
-| Copy tài nguyên hoặc sinh cấu hình runtime | `<copy todir="${classes.dir}">...` | `.ant-out/classes/`, từ nguồn trong `generated-resources/` |
-| Đóng gói ứng dụng | `<jar destfile="${dist.dir}/demo.jar" .../>` | `.ant-out/dist/` |
-| Tạo Javadoc | `<javadoc destdir="${output.dir}/docs" .../>` | `.ant-out/docs/` |
-| Lưu XML JUnit | `<batchtest todir="${reports.dir}/junit">...` | `.ant-out/reports/junit/` |
-| Chuyển đổi file, sinh tài liệu, xử lý template | Thuộc tính output của tác vụ tương ứng | `.ant-out/generated-resources/` hoặc `.ant-out/docs/` |
-| Log và file tạm của công cụ ngoài | Tham số output/log/temp của chính chương trình đó | `.ant-out/logs/`, `.ant-out/temp/` |
+| Generate Java sources | Generator's `destdir`/`outputDirectory` parameter | `.ant-out/generated-sources/java/` |
+| Compile Java | `<javac destdir="${classes.dir}"/>` | `.ant-out/classes/` |
+| Copy resources or emit runtime config | `<copy todir="${classes.dir}">...` | `.ant-out/classes/`, sourced from `generated-resources/` |
+| Package application | `<jar destfile="${dist.dir}/demo.jar" .../>` | `.ant-out/dist/` |
+| Generate Javadoc | `<javadoc destdir="${output.dir}/docs" .../>` | `.ant-out/docs/` |
+| Save JUnit XML | `<batchtest todir="${reports.dir}/junit">...` | `.ant-out/reports/junit/` |
+| Transform files, generate docs, process templates | Output attribute of the corresponding task | `.ant-out/generated-resources/` or `.ant-out/docs/` |
+| External tool logs and temp files | Tool's own output/log/temp arguments | `.ant-out/logs/`, `.ant-out/temp/` |
 
-Với các task `<exec>` gọi script hoặc tool ngoài, phải kiểm tra **thư mục làm việc** và các đường dẫn mặc định của tool. Không có bảo đảm rằng mọi chương trình con tự sử dụng `.ant-out/` chỉ vì Ant có property `output.dir`; hãy truyền đường dẫn đầu ra tường minh cho từng công cụ.
+For `<exec>` tasks invoking external scripts or tools, inspect their **working directory** and default output paths. Nothing guarantees a subprocess automatically writes to `.ant-out/` merely because Ant defines `output.dir`; pass explicit output paths to each tool.
 
-### 7.1. Compiler, annotation processor và source do công cụ tạo
+### 7.1. Compiler, Annotation Processors, and Tool-Generated Sources
 
-`<javac destdir="...">` xác định nơi compiler ghi `.class`. Nhưng một annotation processor Java có thể sinh thêm `.java` hoặc resource. Các trình biên dịch/toolchain có cách chỉ định nơi sinh source riêng (chẳng hạn tùy chọn `-s` của `javac` cho generated sources). Nếu dự án dùng annotation processing, cần cấu hình **cả** nơi sinh `.java` và nơi ghi `.class`, để chúng không vô tình nằm trong `src/main/java`.
+`<javac destdir="...">` specifies where the compiler writes `.class` files. However, Java annotation processors can also emit `.java` files or resources. Compilers/toolchains provide ways to set generated-source output (such as `javac`'s `-s` option). If the project uses annotation processing, configure **both** where `.java` files and `.class` files are written so neither ends up inside `src/main/java`.
 
-Tránh vừa cho annotation processor sinh source tự động trong một lượt `javac` vừa đưa toàn bộ thư mục generated source cũ vào source path mà không có quy tắc rõ, vì có thể dẫn tới biên dịch trùng hoặc nạp file lỗi thời. Với build có generator phức tạp, tách thành target `generate` và target `compile`, khai báo dependencies, đầu ra, logic làm sạch và điều kiện incremental một cách minh bạch.
+Avoid simultaneously letting an annotation processor emit sources during a `javac` pass while also feeding an entire old generated-source directory back onto the source path without clear rules, as that can cause duplicate compilation or stale files. For builds with complex generators, split `generate` and `compile` targets, declaring dependencies, outputs, cleanup logic, and incremental behavior transparently.
 
-### 7.2. Tài nguyên do build xử lý
+### 7.2. Build-Processed Resources
 
-Một file cấu hình nguồn có thể nằm ở `src/main/resources/application.properties`, còn bản thay placeholder hoặc ghép dữ liệu từ build nên được ghi vào `.ant-out/generated-resources/` trước khi copy sang `classes/`. Không xử lý thay thế trực tiếp trên bản nguồn:
+A source configuration template may live in `src/main/resources/application.properties`, while the version with placeholders substituted or build metadata injected should be written into `.ant-out/generated-resources/` before copying to `classes/`. Never run in-place substitution over the managed source file:
 
 ```xml
-<!-- Có thể đọc file nguồn và ghi bản đã xử lý vào output riêng. -->
+<!-- Read source file and write processed version into separate output. -->
 <copy file="src/main/resources/app-template.properties"
       tofile="${generated.resources.dir}/app.properties">
     <filterset>
@@ -402,55 +402,55 @@ Một file cấu hình nguồn có thể nằm ở `src/main/resources/applicati
 </copy>
 ```
 
-Khi dùng filter, chọn chính xác tài nguyên cần biến đổi; không chạy filter thay thế trên file nhị phân. Với build tái lập, các giá trị được thế vào nên đến từ cấu hình rõ ràng, không phụ thuộc âm thầm vào máy phát triển.
+When filtering, target only the resources that need transformation; never apply text filtering to binary files. For reproducible builds, substituted values should come from explicit configuration rather than implicitly reading developer machine state.
 
-### 7.3. Tài liệu, báo cáo và sản phẩm phân phối
+### 7.3. Documentation, Reports, and Distribution Artifacts
 
-Generated Javadoc, JUnit XML, báo cáo coverage, checksum và JAR đều có thể được lưu lại dưới dạng **CI artifact** khi cần; việc đó không đòi hỏi commit vào Git. Pipeline có thể upload những nhánh như `.ant-out/reports/` và `.ant-out/dist/` sau build. Artifact CI là bản chụp của một lần chạy và có thời hạn/quyền truy cập riêng; **không phải nguồn mã được quản lý**.
+Generated Javadoc, JUnit XML, coverage reports, checksums, and JARs can all be stored as **CI artifacts** when needed; this does not require committing them to Git. Pipelines can upload subtrees such as `.ant-out/reports/` and `.ant-out/dist/` after builds. CI artifacts are snapshots of a run with their own retention and access controls; **they are not managed source code**.
 
-## 8. Clean build, incremental build và file cũ
+## 8. Clean Builds, Incremental Builds, and Stale Files
 
-Việc có một vùng output riêng giúp xử lý hai cách build:
+Having a dedicated output area supports both build modes:
 
-**Build sạch:**
+**Clean build:**
 
 ```bash
 ant -f build.xml clean dist
 ```
 
-Toàn bộ output cũ bị xóa, generator tạo lại source và resource, compiler biên dịch rồi đóng gói. Cách này thích hợp để đối chiếu kết quả từ clean checkout hoặc xử lý lỗi class/file cũ.
+All prior outputs are deleted, generators recreate sources and resources, and the compiler rebuilds and packages. This works well for comparing against clean checkouts or resolving stale-class/file issues.
 
-**Build tăng dần:**
+**Incremental build:**
 
 ```bash
 ant -f build.xml dist
 ```
 
-Ant và các công cụ liên quan có thể tái sử dụng file đã có nếu mục tiêu/tác vụ hỗ trợ. Nhưng công cụ tạo source cần xử lý trường hợp input đã bị xóa hoặc đổi tên; chỉ dựa vào thời gian sửa file có thể để lại sản phẩm không còn hợp lệ. Một generator ghi đè file dù nội dung không đổi cũng làm timestamp mới khiến compiler biên dịch lại không cần thiết.
+Ant and related tools can reuse existing files when targets/tasks support it. However, code generators must handle deleted or renamed inputs; relying purely on modification timestamps can leave stale outputs behind. A generator that overwrites files even when contents did not change updates timestamps and causes unnecessary recompilation.
 
-Ở ví dụ nhỏ trong mục 4, task `<echo>` ghi lại generated Java mỗi khi gọi `generate`. Đây là cách minh họa luồng đường dẫn, không phải cơ chế incremental tối ưu. Với generator thực tế, nên cân nhắc so sánh input/output, dùng checksum hoặc cơ chế up-to-date do tool hỗ trợ, và dọn các file cũ thuộc phạm vi generator khi đầu vào thay đổi.
+In the small example in section 4, `<echo>` rewrites the generated Java file on every `generate` call. That illustrates path flow, not optimal incremental generation. Real generators should consider comparing inputs/outputs, using checksums or tool-supported up-to-date checks, and pruning obsolete generator outputs when inputs change.
 
-Việc generated output nằm ngoài `src/` khiến thao tác dọn sạch dễ hơn nhưng **không tự động bảo đảm build tái lập**. Hai lần build cùng source vẫn có thể khác nhau nếu toolchain, dependency, locale, timestamp trong JAR hoặc môi trường thay đổi. Đầu ra phải nằm ở nơi rõ ràng để kiểm tra sự khác biệt, và các đầu vào quan trọng phải được cố định theo yêu cầu dự án.
+Keeping generated outputs outside `src/` makes cleanup easier, yet **does not automatically guarantee reproducible builds**. Two builds from identical sources can still differ if toolchains, dependencies, locales, JAR timestamps, or environment settings change. Outputs must reside in clear locations to inspect diffs, and critical inputs must be pinned per project requirements.
 
-## 9. Cân nhắc với Git, IDE, CI và nhiều module
+## 9. Considerations for Git, IDEs, CI, and Multi-Module Builds
 
-### Git: giảm nhiễu nhưng không che thay đổi thật
+### Git: Reduce Noise Without Hiding Real Changes
 
-Giữ nguồn được quản lý trong cây riêng giúp `git diff` chỉ tập trung vào chỉnh sửa cần review. Tuy nhiên, không nên bỏ qua bừa bãi các file cấu hình, test fixture hay template chỉ vì chúng nằm trong thư mục có chữ “generated”. Một thư mục có thể chứa cả file đầu vào đã được duyệt và file đầu ra; cần đổi cấu trúc trước, rồi viết quy tắc ignore đúng phạm vi.
+Keeping managed sources in their own tree keeps `git diff` focused on reviewable edits. However, never blindly ignore config files, test fixtures, or templates merely because they reside in a folder with "generated" in its name. A folder might mix approved inputs and outputs; fix the directory layout first, then write scoped ignore rules.
 
-### IDE: dùng generated source root có chủ đích
+### IDE: Use Generated Source Roots Intentionally
 
-Nếu IDE cần gợi ý mã trong source do generator tạo, hãy cấu hình IDE hoặc integration build để nhận diện `.ant-out/generated-sources/java` sau khi generate. Đừng copy trở lại `src/main/java` chỉ để IDE hiển thị import; điều đó khiến cơ chế build và công cụ phát triển có hai nguồn sự thật.
+If the IDE needs code completion for generator-created sources, configure the IDE or build integration to recognize `.ant-out/generated-sources/java` after generation. Never copy files back into `src/main/java` just to satisfy IDE imports; doing so creates two competing sources of truth between build and IDE.
 
-### CI: giữ workspace sạch, artifact ở ngoài source
+### CI: Keep Workspaces Clean, Artifacts Outside Sources
 
-Trên CI, một clean checkout có thể chưa có `.ant-out/`. Target `prepare` và `generate` phải đủ khả năng tạo toàn bộ cây đầu ra từ đầu vào được version-control. Job upload JAR hoặc báo cáo có thể trỏ vào `.ant-out/dist/` và `.ant-out/reports/`. Nếu CI dùng cache cho dependency, tách cache khỏi artifact và không sử dụng cache như nguồn source bắt buộc.
+In CI, a fresh checkout will not have `.ant-out/` yet. `prepare` and `generate` targets must reconstruct the entire output tree solely from version-controlled inputs. Upload jobs for JARs or reports can point directly to `.ant-out/dist/` and `.ant-out/reports/`. If CI caches dependencies, separate caches from build outputs and never treat caches as mandatory source inputs.
 
-### Multi-module: tách quyền sở hữu
+### Multi-Module: Separate Ownership
 
-Repository nhiều module có thể có `.ant-out/module-a/` và `.ant-out/module-b/`; CI nhiều lần chạy song song còn cần một nhánh `run-id` hoặc workspace riêng. Khi đó target `clean` của module A chỉ được dọn vùng module A sở hữu. Tránh lệnh `<delete dir="${basedir}/.ant-out"/>` trong một build con nếu nó có thể xóa output của các module khác đang chạy.
+A multi-module repository can use `.ant-out/module-a/` and `.ant-out/module-b/`; parallel CI runs may also need a `run-id` subtree or separate workspaces. Then module A's `clean` target cleans only module A's area. Avoid `<delete dir="${basedir}/.ant-out"/>` inside a sub-build if it could wipe outputs of other concurrently running modules.
 
-Ví dụ công thức đường dẫn:
+Example path formula:
 
 ```text
 <repository>/.ant-out/<module-id>/<run-id>/
@@ -461,32 +461,32 @@ Ví dụ công thức đường dẫn:
     dist/
 ```
 
-Cần kiểm soát định dạng `module-id`/`run-id` để không chứa các đoạn như `../`, và không cho một giá trị chưa được tin cậy ghi đè property dùng trong `<delete>`. Hai job chạy đồng thời phải có đường dẫn sở hữu khác nhau.
+Validate `module-id`/`run-id` formats so they cannot contain segments like `../`, and never let untrusted inputs override properties passed to `<delete>`. Concurrent jobs must own distinct output paths.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-| Vấn đề | Hậu quả | Cách tổ chức tốt hơn |
+| Issue | Consequence | Better organization |
 |---|---|---|
-| `javac` ghi `.class` vào `src/main/java` | Source tree có file nhị phân, dễ lẫn mã nguồn | Khai báo `destdir` trong `.ant-out/classes`. |
-| Generator ghi thẳng `.java` vào `src/main/java` | Chỉnh sửa thủ công dễ bị ghi đè; Git diff nhiễu | Sinh vào `.ant-out/generated-sources/java` rồi thêm vào `<javac>` source path. |
-| Copy resource đã biến đổi đè lên file nguồn | Mất bản cấu hình gốc hoặc khó review | Ghi bản đã xử lý vào `generated-resources` và copy sang `classes`. |
-| Chỉ cấu hình `.gitignore` mà không đổi điểm ghi | File đầu ra vẫn làm bẩn cây source, dễ bị công cụ khác dùng nhầm | Sửa đường dẫn output tại từng task/generator. |
-| Dùng `clean` xóa cả `src/` hoặc gốc repository | Có nguy cơ mất dữ liệu nguồn | Chỉ xóa thư mục output do build sở hữu. |
-| Xóa generated code đã được người khác chỉnh tay mà không phân loại | Mất thay đổi có giá trị | Phân định ownership và xử lý việc chuyển đổi qua review. |
-| Sinh file nhưng quên khai báo với `javac` hoặc IDE | Compiler không tìm thấy lớp; IDE báo lỗi import | Thêm generated source root làm đầu vào sau bước generate. |
-| Reuse output giữa các module hoặc job | File bị đè, một job clean làm lỗi job khác | Tách output theo module/job/run hoặc workspace. |
-| Artifact CI được commit như source | Git phình to, khó truy vết, binary stale | Đưa JAR/report vào vùng output bỏ qua bởi Git; xuất bản qua CI. |
-| Coi mọi generated file đều được phép xóa | Có thể mất snapshot/tài liệu được quản lý có chủ đích | Xác định file nào thực sự có thể tái tạo và thuộc phạm vi clean. |
+| `javac` writes `.class` files into `src/main/java` | Binaries pollute source tree, easily confused with sources | Set `destdir` to `.ant-out/classes`. |
+| Generator writes `.java` straight into `src/main/java` | Manual edits get overwritten; noisy Git diffs | Generate into `.ant-out/generated-sources/java` and add it to `<javac>` source path. |
+| Copying filtered resources back over source files | Destroys original config template or complicates review | Write processed files into `generated-resources` and copy to `classes`. |
+| Only adding `.gitignore` without changing write paths | Outputs still dirty source tree and can be picked up accidentally | Fix output paths directly in tasks/generators. |
+| Running `clean` against `src/` or repository root | Risks deleting managed source data | Delete only build-owned output folders. |
+| Deleting manually edited generated code without auditing | Loses intentional edits | Clarify ownership and migrate via code review. |
+| Generating files without registering them with `javac` or IDE | Compiler misses classes; IDE reports missing imports | Add generated source root as input after generation. |
+| Reusing output dirs across modules or jobs | Files overwrite each other; one job's clean breaks another | Isolate outputs by module/job/run or workspace. |
+| Committing CI artifacts as sources | Bloats Git history, hard to trace, stale binaries | Route JARs/reports to Git-ignored outputs; publish via CI. |
+| Treating every generated file as unconditionally deletable | Can wipe intentionally tracked snapshots/docs | Clearly define what is reproducible and inside clean scope. |
 
-## 11. Bài thực hành quan sát
+## 11. Observation Lab
 
-Với ví dụ mục 4, có thể thực hiện lần lượt:
+Using the example from section 4, walk through step by step:
 
-1. Tạo `src/main/java/demo/App.java` và `build.xml`, thêm `/.ant-out/` vào `.gitignore`.
-2. Chạy `ant -f build.xml clean dist`. Quan sát `GeneratedMessage.java` chỉ xuất hiện dưới `.ant-out/generated-sources/java`, còn `App.java` vẫn ở `src/main/java`.
-3. Mở `.ant-out/classes` để thấy hai lớp Java đã biên dịch; mở `.ant-out/dist/demo.jar` bằng công cụ đọc ZIP/JAR và xác định tài nguyên `build-info.properties` đã được copy vào sản phẩm.
-4. Chạy `git status --short`, `git check-ignore -v .ant-out/dist/demo.jar` và `git ls-files .ant-out` để phân biệt file chưa được theo dõi, file bị ignore và file thực sự có trong Git index.
-5. Chạy `ant -f build.xml clean` rồi quan sát `src/main/java/demo/App.java` vẫn còn, trong khi cây `.ant-out/` đã bị xóa.
-6. Chạy lại `ant -f build.xml dist` từ đầu ra trống để thấy source và resource được tạo lại không cần copy file sinh từ máy khác.
+1. Create `src/main/java/demo/App.java` and `build.xml`, and add `/.ant-out/` to `.gitignore`.
+2. Run `ant -f build.xml clean dist`. Observe that `GeneratedMessage.java` appears only under `.ant-out/generated-sources/java`, while `App.java` remains in `src/main/java`.
+3. Open `.ant-out/classes` to see both compiled Java classes; inspect `.ant-out/dist/demo.jar` with a ZIP/JAR reader and confirm `build-info.properties` was packaged.
+4. Run `git status --short`, `git check-ignore -v .ant-out/dist/demo.jar`, and `git ls-files .ant-out` to distinguish untracked, ignored, and Git-indexed files.
+5. Run `ant -f build.xml clean` and verify `src/main/java/demo/App.java` remains intact while `.ant-out/` is gone.
+6. Re-run `ant -f build.xml dist` from empty outputs to confirm generated sources and resources rebuild cleanly without copying generated files from another machine.
 
-Bài thực hành này nhấn mạnh **ranh giới sở hữu đường dẫn**: nguồn được quản lý là đầu vào; source sinh tự động, class, báo cáo và JAR là đầu ra có thể tái tạo. Một script Ant dễ bảo trì làm ranh giới đó thể hiện ngay trong property, dependencies giữa target, cấu hình từng task và phạm vi `clean`. Khi ranh giới rõ ràng, việc review, reset workspace, chạy CI và mở rộng generator đều ít rủi ro hơn.
+This lab highlights **path ownership boundaries**: managed sources are inputs; generated sources, classes, reports, and JARs are reproducible outputs. A maintainable Ant script expresses that boundary directly in its properties, target dependencies, task settings, and `clean` scope. When boundaries are explicit, code reviews, workspace resets, CI runs, and generator expansions all carry far less risk.

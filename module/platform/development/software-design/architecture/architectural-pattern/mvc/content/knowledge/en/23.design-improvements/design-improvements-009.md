@@ -1,98 +1,98 @@
-# Đánh giá số lớp, mức phụ thuộc và khả năng đọc sau cải tiến
+# Evaluating Class Count, Coupling, and Readability After Improvement
 
-## 1. Vì sao cần đánh giá sau khi cải tiến?
+## 1. Why Evaluate After Improvement?
 
-Refactor một ứng dụng Model–View–Controller thường làm thay đổi số lượng lớp, cách các lớp gọi nhau và vị trí của logic. Một Controller lớn có thể được tách thành Controller, Application Service, Form/DTO Mapper và Repository adapter. Số lớp tăng lên, nhưng điều đó chưa tự chứng minh thiết kế tốt hơn.
+Refactoring a Model–View–Controller application typically changes the number of classes, how classes call one another, and where logic resides. A large Controller might be split into a Controller, Application Service, Form/DTO Mapper, and Repository adapter. Class count increases, yet that alone does not prove the design is better.
 
-Mục tiêu của cải tiến thiết kế là làm cho trách nhiệm dễ nhận biết, phụ thuộc dễ lần theo, thay đổi ít lan rộng và hành vi dễ kiểm thử. Vì vậy, cần đánh giá đồng thời ba khía cạnh:
+The goal of design improvement is to make responsibilities easy to recognize, dependencies easy to trace, changes less likely to ripple, and behavior easy to test. Therefore, three aspects should be evaluated together:
 
-- **Số lớp:** có bao nhiêu thành phần mới, mỗi thành phần có lý do tồn tại rõ ràng không, có tạo thêm lớp trung gian không cần thiết không?
-- **Mức phụ thuộc:** lớp nào biết lớp nào, phụ thuộc có đi theo hướng kiến trúc dự kiến không, có vòng phụ thuộc hoặc coupling không cần thiết không?
-- **Khả năng đọc:** người mới có hiểu luồng request và tìm được nơi sửa hành vi mà không phải nhảy qua quá nhiều file không?
+- **Class count:** how many new components exist, does each have a clear reason to exist, and were unnecessary intermediary classes introduced?
+- **Coupling level:** which class knows which, do dependencies follow intended architectural directions, and are there circular dependencies or unnecessary coupling?
+- **Readability:** can a newcomer trace the request flow and find where to change behavior without jumping through too many files?
 
-Không có một con số lớp lý tưởng cho mọi ứng dụng. Một module nhỏ có thể chỉ cần vài lớp; một module lớn cần nhiều thành phần để tách use case, persistence, integration và presentation. Đánh giá phải dựa trên phạm vi thay đổi, trách nhiệm và chi phí bảo trì, không dựa vào việc làm số lớp ít nhất.
+There is no single ideal class count for every application. A small module may need only a few classes; a large module needs multiple components to separate use cases, persistence, integration, and presentation. Evaluation must be based on change scope, responsibilities, and maintenance cost—not on minimizing class count.
 
-## 2. Xác định baseline trước khi refactor
+## 2. Establishing a Baseline Before Refactoring
 
-Muốn biết cải tiến có hiệu quả hay không, hãy ghi nhận trạng thái ban đầu trước khi thay đổi. Baseline không cần là một báo cáo phức tạp; chỉ cần đủ dữ liệu để so sánh cùng một use case sau refactor.
+To know whether an improvement worked, record the initial state before making changes. The baseline does not need to be a complex report; it just needs enough data to compare the same use case after refactoring.
 
-Với chức năng tạo sách trong MVC, có thể ghi nhận:
+For a book-creation feature in MVC, you can record:
 
-| Khía cạnh | Baseline cần ghi |
+| Aspect | Baseline to Record |
 |---|---|
-| Số lớp | Controller, Service, Repository, DTO và adapter hiện có |
-| Trách nhiệm | Logic binding, validation, nghiệp vụ, SQL, mapping nằm ở đâu |
-| Phụ thuộc | Controller gọi trực tiếp những thành phần nào; package nào phụ thuộc package nào |
-| Độ phức tạp | Số nhánh điều kiện, mức lồng nhau, độ dài các phương thức quan trọng |
-| Khả năng kiểm thử | Có thể test Controller không cần database không; use case có test độc lập không |
-| Khả năng đọc | Người review cần mở bao nhiêu file để lần theo một request; tên lớp/phương thức có diễn đạt đúng ý định không |
-| Hành vi | Test hiện có, response HTTP, validation, lỗi và kết quả nghiệp vụ |
+| Class count | Existing Controllers, Services, Repositories, DTOs, and adapters |
+| Responsibilities | Where binding, validation, business rules, SQL, and mapping live |
+| Dependencies | Which components the Controller calls directly; which packages depend on which |
+| Complexity | Branch counts, nesting depth, length of critical methods |
+| Testability | Whether the Controller can be tested without a database; whether use cases are independently testable |
+| Readability | How many files a reviewer must open to trace one request; whether class/method names convey intent |
+| Behavior | Existing tests, HTTP responses, validation, errors, and business outcomes |
 
-Chọn một vài thay đổi đại diện để đánh giá, chẳng hạn “thêm quy tắc ISBN duy nhất”, “đổi cách lưu sách” hoặc “thêm một trường vào form”. Câu hỏi hữu ích là sau refactor, thay đổi đó cần chạm vào những lớp nào và có phải sửa các phần không liên quan không.
+Pick a few representative changes to evaluate, such as "add unique ISBN rule," "change how books are stored," or "add a form field." A useful question is which classes that change touches after refactoring, and whether unrelated parts must be edited.
 
-## 3. Đếm lớp có ý nghĩa, không chỉ đếm file
+## 3. Counting Meaningful Classes, Not Just Files
 
-Số lớp là một tín hiệu về cấu trúc, nhưng bản thân nó không phải mục tiêu tối ưu. Tách một Controller 400 dòng thành năm lớp có thể là cải tiến nếu mỗi lớp giữ một trách nhiệm riêng. Tạo thêm mười lớp chỉ để chuyển tiếp một lời gọi lại có thể làm code khó đọc hơn.
+Class count is a structural signal, not an optimization target by itself. Splitting a 400-line Controller into five classes can be an improvement if each class holds a distinct responsibility. Adding ten classes solely to forward a single call can make code harder to read.
 
-Khi đếm, nên phân biệt:
+When counting, distinguish:
 
-- **Lớp có trách nhiệm:** chứa hành vi hoặc chính sách có ý nghĩa như `BookController`, `CreateBookService`, `BookPolicy`.
-- **Kiểu dữ liệu:** command, query, form DTO, View Model, record dùng để truyền dữ liệu.
-- **Adapter:** lớp nối ứng dụng với database, HTTP client, message broker hoặc framework.
-- **Lớp điều phối thuần túy:** chỉ nhận tham số rồi gọi một phương thức khác mà không thêm quy tắc, chuyển đổi hoặc ranh giới hữu ích.
+- **Responsibility-bearing classes:** hold meaningful behavior or policy, such as `BookController`, `CreateBookService`, `BookPolicy`.
+- **Data types:** commands, queries, form DTOs, View Models, records used to carry data.
+- **Adapters:** classes connecting the application to databases, HTTP clients, message brokers, or frameworks.
+- **Pure forwarding classes:** simply accept arguments and call another method without adding rules, conversions, or useful boundaries.
 
-Không nhất thiết phải tách mọi record thành file riêng nếu ngôn ngữ, quy ước dự án và phạm vi sử dụng cho phép nhóm chúng hợp lý. Ngược lại, không nên nhồi nhiều trách nhiệm vào một lớp chỉ để giảm số file.
+It is not mandatory to split every record into its own file if the language, project conventions, and usage scope allow grouping them sensibly. Conversely, do not cram multiple responsibilities into one class just to reduce file count.
 
-### Khi nào một lớp mới đáng được tạo?
+### When Is a New Class Worth Creating?
 
-Một lớp mới thường có lý do khi nó:
+A new class is usually justified when it:
 
-1. Có một trách nhiệm hoặc chính sách có thể mô tả bằng một câu rõ ràng.
-2. Có lý do thay đổi khác với lớp đang chứa logic đó.
-3. Có thể được kiểm thử hoặc thay thế độc lập.
-4. Làm giảm phụ thuộc không phù hợp hoặc giảm độ phức tạp của caller.
-5. Được dùng lại bởi nhiều use case mà không làm mất ngữ cảnh.
+1. Has a responsibility or policy describable in one clear sentence.
+2. Has a different reason to change than the class currently holding that logic.
+3. Can be tested or substituted independently.
+4. Reduces inappropriate dependencies or caller complexity.
+5. Is reused across multiple use cases without losing context.
 
-Ví dụ, `BookFormMapper` đáng tách nếu việc chuyển đổi form phức tạp, có nhiều quy tắc chuẩn hóa hoặc được nhiều Controller dùng. Nếu chỉ chuyển hai trường bằng một constructor, một phương thức riêng trong Controller hoặc một static factory có thể dễ đọc hơn.
+For example, `BookFormMapper` is worth extracting if form conversion is complex, has multiple normalization rules, or is shared by multiple Controllers. If it merely maps two fields via one constructor, a private method in the Controller or a static factory can be easier to read.
 
-### Dấu hiệu tách lớp quá mức
+### Signs of Over-Splitting
 
-- Lớp có một phương thức duy nhất chỉ gọi tiếp một lớp khác mà không thêm ý nghĩa.
-- Tên lớp quá chung như `Helper`, `Manager`, `Processor` nhưng không thể giải thích chính xác trách nhiệm.
-- Muốn hiểu một hành động đơn giản phải mở quá nhiều file chỉ để lần theo các lớp chuyển tiếp.
-- Nhiều interface có đúng một implementation, không có ranh giới thay thế, kiểm thử hoặc module nào cần đến abstraction đó.
-- Dữ liệu chỉ được chuyển qua nhiều DTO giống hệt nhau mà không có chuyển đổi hoặc hợp đồng khác biệt.
+- A class has a single method that only calls another class without adding meaning.
+- Class names are overly generic like `Helper`, `Manager`, or `Processor` without being able to explain their exact responsibility.
+- Understanding a simple action requires opening too many files just to trace pass-through classes.
+- Multiple interfaces have a single implementation, with no substitution boundary, testing need, or module requiring that abstraction.
+- Data is merely passed across multiple identical DTOs with no transformation or distinct contract.
 
-Những dấu hiệu này không có nghĩa phải gộp lớp ngay. Hãy xem lớp có tạo ranh giới hữu ích cho kiến trúc hoặc kiểm thử hay không trước khi quyết định.
+These signs do not mean classes must be merged immediately. Check whether the class creates a useful architectural or testing boundary before deciding.
 
-## 4. Đánh giá mức độ tập trung trách nhiệm (cohesion)
+## 4. Evaluating Cohesion (Focus of Responsibility)
 
-Cohesion mô tả mức độ các thuộc tính và hành vi trong một lớp cùng phục vụ một mục đích. Lớp có cohesion tốt thường có một lý do thay đổi tương đối rõ.
+Cohesion describes how closely the attributes and behaviors inside a class serve a single purpose. A class with good cohesion usually has a relatively clear single reason to change.
 
-Ví dụ, `BookController` có thể:
+For example, `BookController` might:
 
-- Nhận request và path/query parameter.
-- Binding form và phối hợp validation đầu vào.
-- Gọi use case.
-- Chọn View, redirect hoặc response.
+- Receive requests and path/query parameters.
+- Bind forms and coordinate input validation.
+- Call the use case.
+- Choose View, redirect, or response.
 
-Đây là các trách nhiệm cùng thuộc ranh giới HTTP. Nhưng nếu Controller còn chứa SQL, tính giá, gửi email, kiểm tra quyền theo tenant và dựng file export, nó đang ôm nhiều chính sách có lý do thay đổi khác nhau.
+These responsibilities all belong to the HTTP boundary. However, if the Controller also holds SQL, pricing calculations, email sending, tenant permission checks, and export file generation, it carries multiple policies with different reasons to change.
 
-Không nên diễn giải Single Responsibility Principle thành “mỗi lớp chỉ có một phương thức” hoặc “mỗi lớp chỉ làm một dòng việc”. Một lớp có thể có nhiều phương thức nếu chúng cùng phục vụ một trách nhiệm nhất quán.
+Do not interpret the Single Responsibility Principle as "every class has only one method" or "every class does one line of work." A class can have multiple methods if they jointly serve one cohesive responsibility.
 
-### Câu hỏi review cohesion
+### Cohesion Review Questions
 
-- Có thể mô tả mục đích của lớp bằng một câu cụ thể không?
-- Các phương thức có cùng một nhóm lý do thay đổi không?
-- Có field nào chỉ được một phần nhỏ phương thức sử dụng và thuộc một trách nhiệm khác không?
-- Khi thay đổi database, có phải sửa lớp trình bày không?
-- Khi thay đổi quy tắc nghiệp vụ, có phải sửa template hoặc Controller ngoài phần hợp đồng cần thiết không?
+- Can the class's purpose be stated in one concrete sentence?
+- Do its methods share the same set of reasons to change?
+- Are any fields used by only a small subset of methods and belonging to a different responsibility?
+- When the database changes, must presentation classes be modified?
+- When business rules change, must templates or Controllers be modified beyond necessary contract updates?
 
-## 5. Đánh giá coupling và hướng phụ thuộc
+## 5. Evaluating Coupling and Dependency Direction
 
-Coupling là mức độ một thành phần biết hoặc phụ thuộc vào thành phần khác. Phụ thuộc không thể bị loại bỏ hoàn toàn; ứng dụng cần kết nối các thành phần để thực hiện công việc. Mục tiêu là làm cho phụ thuộc rõ ràng, ổn định và hướng về đúng ranh giới.
+Coupling is the degree to which one component knows about or depends on another. Dependencies cannot be eliminated completely; an application must connect components to do work. The goal is to make dependencies explicit, stable, and pointed toward the right boundaries.
 
-Trong một cấu trúc MVC có application layer, hướng phụ thuộc thường được tổ chức như sau:
+In an MVC structure with an application layer, dependency direction is typically organized as follows:
 
 ~~~mermaid
 flowchart TD
@@ -106,52 +106,52 @@ flowchart TD
     R --> T[Template]
 ~~~
 
-Browser gửi request đến Controller; Controller gọi hợp đồng use case và trả tên View cùng dữ liệu trình bày để View Resolver render template. Service phối hợp Domain Model và port cần thiết; adapter persistence triển khai port và giao tiếp với database. Template dùng View Model để trình bày, còn Domain Model không cần biết Spring MVC, template engine hoặc chi tiết SQL.
+The browser sends requests to the Controller; the Controller calls the use case contract and returns a View name plus presentation data so the View Resolver renders the template. The Service coordinates the Domain Model and needed ports; the persistence adapter implements the port and talks to the database. The template uses the View Model to present data, while the Domain Model needs no knowledge of Spring MVC, template engines, or SQL details.
 
-Đây là hướng phụ thuộc tham khảo, không phải yêu cầu phải có đủ mọi lớp trong mọi ứng dụng. Với một ứng dụng CRUD nhỏ, Service có thể phụ thuộc trực tiếp Spring Data Repository nếu đó là lựa chọn kiến trúc có chủ đích. Điều quan trọng là không để chi tiết hạ tầng rò vào nơi chứa quy tắc miền khi điều đó làm thay đổi nghiệp vụ trở nên khó kiểm soát.
+This is a reference dependency direction, not a requirement that every app must have every layer. In a small CRUD app, the Service may depend directly on a Spring Data Repository if that is an intentional architectural choice. What matters is preventing infrastructure details from leaking into domain rules when doing so makes business changes hard to control.
 
-### Những dạng coupling cần nhận diện
+### Types of Coupling to Spot
 
-| Dạng phụ thuộc | Ví dụ | Điều cần đánh giá |
+| Coupling Form | Example | What to Evaluate |
 |---|---|---|
-| Compile-time | Controller import class Service | Có phụ thuộc đúng abstraction và đúng package không? |
-| Data coupling | Phương thức nhận `CreateBookCommand` | Có truyền đúng dữ liệu cần thiết, tránh object quá rộng không? |
-| Framework coupling | Domain Model import `HttpServletRequest` | Framework có lan vào nơi cần độc lập không? |
-| Persistence coupling | Controller dùng `JdbcTemplate` | Thay đổi SQL hoặc database có làm sửa giao diện không? |
-| Temporal coupling | Phải gọi `init()` trước `save()` | Thứ tự gọi có được thể hiện rõ hoặc đóng gói không? |
-| Shared-state coupling | Nhiều lớp sửa cùng một mutable object | Ai sở hữu state và có nguy cơ race condition không? |
-| Package coupling | Package A và B tham chiếu vòng nhau | Có thể tách interface hoặc đảo hướng phụ thuộc không? |
+| Compile-time | Controller imports Service class | Does it depend on the right abstraction and package? |
+| Data coupling | Method takes `CreateBookCommand` | Is only needed data passed, avoiding overly broad objects? |
+| Framework coupling | Domain Model imports `HttpServletRequest` | Is the framework leaking where independence is needed? |
+| Persistence coupling | Controller uses `JdbcTemplate` | Would SQL or database changes force UI edits? |
+| Temporal coupling | Must call `init()` before `save()` | Is call ordering explicit or encapsulated? |
+| Shared-state coupling | Multiple classes mutate the same mutable object | Who owns state and is there a race condition risk? |
+| Package coupling | Packages A and B reference each other circularly | Can interfaces be extracted or dependency direction inverted? |
 
-## 6. Dùng fan-in, fan-out và dependency graph
+## 6. Using Fan-In, Fan-Out, and Dependency Graphs
 
-Để đánh giá coupling, có thể quan sát số lượng phụ thuộc vào và phụ thuộc ra của một lớp hoặc package.
+To evaluate coupling, inspect incoming and outgoing dependencies of a class or package.
 
-- **Fan-in:** số thành phần phụ thuộc vào một thành phần. Fan-in cao thường cho thấy thành phần được dùng rộng; thay đổi nó cần xem xét nhiều caller.
-- **Fan-out:** số thành phần mà một thành phần phụ thuộc trực tiếp. Fan-out cao có thể làm lớp khó hiểu, khó test và dễ bị ảnh hưởng bởi thay đổi ở nhiều nơi.
-- **Dependency cycle:** hai hoặc nhiều package phụ thuộc vòng nhau, khiến khó xác định ranh giới và thứ tự thay đổi.
+- **Fan-in:** number of components depending on a given component. High fan-in usually indicates wide reuse; changing it requires reviewing many callers.
+- **Fan-out:** number of components a given component directly depends on. High fan-out can make a class hard to understand, hard to test, and fragile to changes elsewhere.
+- **Dependency cycle:** two or more packages depending on each other in a loop, obscuring boundaries and change order.
 
-Ví dụ, nếu `BookController` phụ thuộc `BookService`, `BookRepository`, `JdbcTemplate`, `MailClient`, `Clock` và `PdfRenderer`, fan-out của Controller đã cao và các trách nhiệm có thể bị trộn. Nếu Controller chỉ phụ thuộc `BookApplicationService` và một mapper cần thiết, cấu trúc thường dễ theo dõi hơn.
+For example, if `BookController` depends on `BookService`, `BookRepository`, `JdbcTemplate`, `MailClient`, `Clock`, and `PdfRenderer`, the Controller's fan-out is high and responsibilities may be mixed. If the Controller depends only on `BookApplicationService` and a needed mapper, the structure is usually easier to follow.
 
-Fan-in cao không tự động xấu. Một interface ổn định hoặc một thành phần dùng chung có thể có nhiều caller. Tuy nhiên, thay đổi hợp đồng của nó cần được kiểm tra kỹ vì phạm vi ảnh hưởng lớn.
+High fan-in is not automatically bad. A stable interface or shared component can have many callers. However, changing its contract requires careful inspection because the impact radius is large.
 
-### Chỉ số Instability ở mức package
+### Package-Level Instability Metric
 
-Một chỉ số kiến trúc thường dùng là Instability:
+A commonly used architectural metric is Instability:
 
 \[ I = \frac{C_e}{C_a + C_e} \]
 
-Trong đó:
+Where:
 
-- `C_e` là số phụ thuộc đi ra khỏi package (efferent coupling).
-- `C_a` là số phụ thuộc đi vào package từ package khác (afferent coupling).
+- `C_e` is the number of outgoing dependencies leaving the package (efferent coupling).
+- `C_a` is the number of incoming dependencies entering the package from other packages (afferent coupling).
 
-Giá trị gần 0 biểu thị package được nhiều thành phần khác phụ thuộc và có ít phụ thuộc đi ra; package tương đối ổn định. Giá trị gần 1 biểu thị package phụ thuộc nhiều thành phần khác và ít package phụ thuộc vào nó; package tương đối dễ thay đổi từ bên ngoài.
+Values near 0 indicate the package is depended upon by many others and has few outgoing dependencies; the package is relatively stable. Values near 1 indicate the package depends on many others and few packages depend on it; the package is relatively easy to change from the outside.
 
-Chỉ số này giúp mở đầu cuộc trao đổi, không phải điểm chất lượng. Package ở tầng UI có thể có instability cao vì nó phụ thuộc application layer; đó có thể là hướng phụ thuộc hợp lý. Nếu `C_a + C_e = 0`, chỉ số không xác định và không nên tự gán một giá trị có ý nghĩa.
+This metric starts conversations, not quality scores. A UI-layer package can have high instability because it depends on the application layer; that can be an entirely proper dependency direction. If `C_a + C_e = 0`, the metric is undefined and should not be assigned an arbitrary value.
 
-## 7. Nhận diện vòng phụ thuộc giữa package
+## 7. Detecting Dependency Cycles Between Packages
 
-Vòng phụ thuộc làm cho việc thay đổi một package có thể kéo theo package khác theo chuỗi khó đoán.
+Dependency cycles make changing one package ripple unpredictably into others.
 
 ~~~mermaid
 flowchart LR
@@ -161,13 +161,13 @@ flowchart LR
     INFRA --> APP
 ~~~
 
-Ví dụ trên có vòng `application → domain → infrastructure → application`. Một cách xử lý là xác định hợp đồng cần thiết ở phía application/domain, để infrastructure triển khai hợp đồng đó; domain không import implementation cụ thể.
+The example above has the cycle `application → domain → infrastructure → application`. One remedy is to define needed contracts on the application/domain side so infrastructure implements them; domain does not import concrete implementations.
 
-Không phải mọi vòng phụ thuộc class-level đều có cùng mức rủi ro, nhưng package cycle thường là tín hiệu cần xem lại module boundary. Có thể dùng công cụ phân tích dependency hoặc rule test để phát hiện package không được phép phụ thuộc vào nhau.
+Not every class-level cycle carries the same risk, yet package cycles usually signal a need to revisit module boundaries. Dependency analysis tools or rule tests can detect forbidden package dependencies.
 
-## 8. Ví dụ trước cải tiến: Controller ôm nhiều trách nhiệm
+## 8. Before Improvement: Controller Holding Multiple Responsibilities
 
-Ví dụ rút gọn dưới đây cho thấy một Controller vừa xử lý HTTP, validation, SQL và thông báo:
+The abbreviated example below shows a Controller handling HTTP, validation, SQL, and notifications together:
 
 ~~~java
 @Controller
@@ -207,17 +207,17 @@ public class BookController {
 }
 ~~~
 
-Controller này có nhiều lý do thay đổi: URL và response, quy tắc đầu vào, schema SQL, chính sách ISBN duy nhất và tích hợp email. Nó cũng khó kiểm thử độc lập vì cần mock nhiều chi tiết hạ tầng hoặc khởi động database.
+This Controller has multiple reasons to change: URL and response, input rules, SQL schema, unique ISBN policy, and email integration. It is also hard to test independently because it requires mocking many infrastructure details or spinning up a database.
 
-## 9. Ví dụ sau cải tiến: lớp tăng nhưng trách nhiệm rõ hơn
+## 9. After Improvement: More Classes, Clearer Responsibilities
 
-Một cách tách có thể là:
+One possible separation is:
 
-- `BookController`: binding request, gọi use case và chọn response.
-- `CreateBookService`: điều phối use case và transaction.
-- `BookRepository`: hợp đồng lưu trữ mà use case cần.
-- `JdbcBookRepository`: triển khai truy vấn SQL.
-- `BookForm`: dữ liệu đầu vào cho giao diện.
+- `BookController`: bind requests, invoke the use case, and choose responses.
+- `CreateBookService`: orchestrate the use case and transaction.
+- `BookRepository`: storage contract needed by the use case.
+- `JdbcBookRepository`: implement SQL queries.
+- `BookForm`: input data for the UI.
 
 Controller:
 
@@ -275,7 +275,7 @@ public class CreateBookService {
 }
 ~~~
 
-Repository port và adapter:
+Repository port and adapter:
 
 ~~~java
 public interface BookRepository {
@@ -308,143 +308,143 @@ public class JdbcBookRepository implements BookRepository {
 }
 ~~~
 
-Ví dụ giả định `BookForm`, `CreateBookCommand`, `Isbn`, `Book`, `DuplicateIsbnException` và các import cần thiết đã được định nghĩa. Trong triển khai thực tế, constraint unique ở database vẫn cần thiết vì hai request đồng thời có thể cùng vượt qua bước `existsByIsbn`; adapter cần chuyển lỗi unique constraint thành lỗi nghiệp vụ phù hợp.
+The example assumes `BookForm`, `CreateBookCommand`, `Isbn`, `Book`, `DuplicateIsbnException`, and needed imports are defined. In real implementations, a unique database constraint is still required because two concurrent requests can pass `existsByIsbn` together; the adapter must translate unique constraint errors into an appropriate business error.
 
-Service này chưa thể hiện tích hợp email. Nếu gửi email là một phần của use case, hãy xác định chính sách nhất quán và có thể dùng event/outbox; đừng giữ `MailClient` trong Controller chỉ để giảm số lớp. Cũng không cần tạo riêng `BookFormMapper` nếu chuyển đổi command chỉ gồm hai trường và không có logic đáng kể.
+This service does not yet show email integration. If sending an email is part of the use case, define a consistency policy and consider events/outbox; do not keep `MailClient` in the Controller just to reduce class count. Similarly, there is no need for a separate `BookFormMapper` if command conversion has only two fields and no meaningful logic.
 
-### So sánh trước và sau
+### Before and After Comparison
 
-| Tiêu chí | Trước | Sau |
+| Criterion | Before | After |
 |---|---|---|
-| Số lớp chính | 1 Controller | Controller, Service, Repository port, JDBC adapter (và các kiểu dữ liệu) |
-| Trách nhiệm Controller | HTTP, validation, SQL, email, nghiệp vụ | HTTP binding, gọi use case, chọn View/redirect |
-| Phụ thuộc Controller | JDBC và Mail client | Application Service |
-| Phụ thuộc nghiệp vụ vào SQL | Trực tiếp trong Controller | Qua Repository port/adapter |
-| Kiểm thử Controller | Dễ kéo theo hạ tầng | Có thể mock Service và dùng MockMvc |
-| Kiểm thử use case | Trộn với HTTP và JDBC | Có thể test Service với fake Repository |
-| Chi phí lần theo luồng | Ít file nhưng một lớp nhiều nhánh | Nhiều file hơn nhưng mỗi ranh giới rõ hơn |
+| Core class count | 1 Controller | Controller, Service, Repository port, JDBC adapter (plus data types) |
+| Controller responsibilities | HTTP, validation, SQL, email, business logic | HTTP binding, invoke use case, select View/redirect |
+| Controller dependencies | JDBC and Mail client | Application Service |
+| Business dependency on SQL | Directly in Controller | Via Repository port/adapter |
+| Controller testing | Easily drags in infrastructure | Can mock Service and use MockMvc |
+| Use case testing | Mixed with HTTP and JDBC | Can test Service with fake Repository |
+| Cost to trace flow | Fewer files, yet one class with many branches | More files, yet clearer boundaries |
 
-Số lớp tăng là chấp nhận được vì mỗi lớp có một trách nhiệm và một ranh giới kiểm thử. Nếu dự án rất nhỏ, có thể chưa cần port riêng cho Repository; lựa chọn đó nên dựa vào mức cần tách persistence khỏi use case.
+The increase in class count is acceptable because each class has a single responsibility and testing boundary. For a very small project, a separate Repository port may not be needed yet; that choice should reflect how strongly persistence needs decoupling from the use case.
 
-## 10. Đánh giá khả năng đọc sau refactor
+## 10. Evaluating Readability After Refactoring
 
-Khả năng đọc không chỉ là số dòng hoặc độ dài file. Một lớp 40 dòng vẫn khó đọc nếu tên không rõ, trạng thái ẩn hoặc phụ thuộc bị truyền vòng qua nhiều tầng.
+Readability is not merely line count or file length. A 40-line class can still be hard to read if names are unclear, state is hidden, or dependencies are threaded through many layers.
 
-Các dấu hiệu tích cực:
+Positive indicators:
 
-- Tên class, method và biến diễn đạt mục đích nghiệp vụ hoặc vai trò kỹ thuật cụ thể.
-- Một phương thức có luồng chính dễ nhận ra; nhánh lỗi và điều kiện biên được đặt ở vị trí hợp lý.
-- Constructor thể hiện dependency cần thiết, không có service locator hoặc `new` hạ tầng ẩn bên trong.
-- DTO/command có hợp đồng rõ, không truyền cả `HttpServletRequest` vào Service.
-- Logic nghiệp vụ không bị giấu trong template hoặc callback.
-- Có thể đọc từ Controller đến use case rồi đến port mà không cần hiểu toàn bộ ứng dụng.
-- Comment giải thích lý do hoặc ràng buộc khó thấy, không lặp lại câu lệnh.
+- Class, method, and variable names express business intent or concrete technical roles.
+- A method has an easily recognizable main flow; error branches and boundary conditions sit in sensible places.
+- Constructors reveal required dependencies, without service locators or hidden `new` infrastructure instantiations inside.
+- DTOs/commands have clear contracts, without passing entire `HttpServletRequest` objects into Services.
+- Business logic is not buried in templates or callbacks.
+- A reader can follow from Controller to use case to port without understanding the entire application.
+- Comments explain non-obvious rationale or constraints rather than repeating statements.
 
-### Đọc theo một thay đổi cụ thể
+### Reading Along a Specific Change
 
-Hãy yêu cầu reviewer thực hiện một nhiệm vụ nhỏ mà không sửa code, ví dụ “tìm nơi quy định ISBN trùng được xử lý như thế nào”. Quan sát:
+Ask a reviewer to perform a small investigation without editing code, such as "find where duplicate ISBN handling is defined." Observe:
 
-1. Reviewer bắt đầu từ endpoint hay từ tên use case?
-2. Có thể tìm nơi chứa quy tắc mà không đọc toàn bộ Controller không?
-3. Có phải lần theo nhiều lớp chỉ chuyển tiếp dữ liệu không?
-4. Có phân biệt được validation giao diện với invariant nghiệp vụ không?
-5. Có biết test nào chứng minh hành vi đó không?
+1. Does the reviewer start from the endpoint or from the use case name?
+2. Can they locate the rule without reading the entire Controller?
+3. Do they have to trace through multiple classes that merely forward data?
+4. Can they distinguish UI validation from business invariants?
+5. Can they tell which test proves that behavior?
 
-Đây là cách đánh giá đọc hiểu thực tế tốt hơn việc chỉ đếm số file hoặc dùng một giới hạn LOC cố định.
+This is a much better practical comprehension test than simply counting files or enforcing a fixed LOC cap.
 
-## 11. Các chỉ số định lượng nên theo dõi
+## 11. Quantitative Metrics to Monitor
 
-Không có chỉ số đơn lẻ nào đo được chất lượng thiết kế. Có thể kết hợp các số liệu sau để nhận diện khu vực cần review:
+No single metric measures design quality. Combine the following numbers to identify areas needing review:
 
-| Chỉ số | Điều nó gợi ý | Giới hạn |
+| Metric | What It Suggests | Limitation |
 |---|---|---|
-| Số lớp và số package | Quy mô cấu trúc | Không nói lớp có trách nhiệm rõ hay không |
-| LOC theo lớp/phương thức | Nơi có thể quá lớn | Code ngắn vẫn có thể coupling cao hoặc khó hiểu |
-| Cyclomatic complexity | Số đường đi điều khiển độc lập tương đối | Không đo được chất lượng tên, abstraction hoặc domain model |
-| Fan-in/fan-out | Mức sử dụng và số phụ thuộc | Không phản ánh đầy đủ chất lượng hợp đồng |
-| Package cycles | Ranh giới module có thể bị rối | Cần xem cycle có ảnh hưởng thực tế nào |
-| Số dependency framework ở domain | Mức rò rỉ framework | Một số tích hợp có chủ đích vẫn hợp lý |
-| Thời gian chạy test và phạm vi test | Khả năng kiểm thử, chi phí feedback | Coverage cao không đồng nghĩa test có assertion hữu ích |
-| Số file phải sửa cho một thay đổi | Mức lan truyền thay đổi | Thay đổi lớn tự nhiên có thể cần nhiều file |
+| Class and package counts | Structural scale | Does not say whether classes have clear responsibilities |
+| LOC per class/method | Potentially oversized areas | Short code can still be tightly coupled or obscure |
+| Cyclomatic complexity | Approximate number of independent control paths | Does not measure quality of names, abstractions, or domain model |
+| Fan-in/fan-out | Reuse level and dependency count | Does not fully reflect contract quality |
+| Package cycles | Module boundaries may be tangled | Must check what practical impact the cycle has |
+| Framework dependencies in domain | Framework leakage | Some intentional integrations remain valid |
+| Test runtime and test scope | Testability, feedback cost | High coverage does not mean tests have useful assertions |
+| Files touched per change | Change propagation scope | Large changes naturally touch multiple files |
 
-Chỉ số nên được dùng để đặt câu hỏi, không làm ngưỡng tự động buộc refactor. Ví dụ, một lớp 250 dòng có thể vẫn dễ đọc nếu nó là một bộ quy tắc cohesive; một lớp 30 dòng có thể khó bảo trì nếu phụ thuộc mười service và có state ẩn.
+Metrics should trigger questions, not act as automated thresholds forcing refactors. For instance, a 250-line class can still be readable if it is a cohesive set of rules; a 30-line class can be hard to maintain if it depends on ten services and holds hidden state.
 
-## 12. Đánh giá dependency direction bằng package rule
+## 12. Evaluating Dependency Direction with Package Rules
 
-Trong MVC, có thể đặt quy ước rõ về package:
+In MVC, explicit package conventions can be established:
 
-| Package | Có thể phụ thuộc | Nên tránh phụ thuộc |
+| Package | Can Depend On | Should Avoid Depending On |
 |---|---|---|
-| `web` / `controller` | Application API, presentation DTO, validation framework | JDBC, SQL, implementation persistence |
-| `application` | Domain, application ports, transaction boundary | Servlet API, template engine, chi tiết database |
-| `domain` | Các kiểu miền và thư viện nền tảng tối thiểu | Spring MVC, JPA nếu muốn domain độc lập, HTTP client |
-| `infrastructure` | Application/domain ports, driver và framework tích hợp | Controller và View implementation |
-| `templates` | View Model và message keys được cung cấp | Truy cập trực tiếp Repository hoặc thực thi nghiệp vụ |
+| `web` / `controller` | Application API, presentation DTOs, validation framework | JDBC, SQL, persistence implementations |
+| `application` | Domain, application ports, transaction boundaries | Servlet API, template engines, database details |
+| `domain` | Domain types and minimal foundational libraries | Spring MVC, JPA if domain independence is desired, HTTP clients |
+| `infrastructure` | Application/domain ports, drivers, integration frameworks | Controllers and View implementations |
+| `templates` | Provided View Models and message keys | Direct Repository access or executing business logic |
 
-Đây là một quy ước tham khảo. Một dự án dùng JPA annotation trong Entity có thể chấp nhận mức phụ thuộc framework persistence ở domain model; điều quan trọng là quyết định đó có chủ đích và được áp dụng nhất quán.
+This is a reference convention. A project using JPA annotations on Entities may deliberately accept persistence-framework dependencies in the domain model; what matters is that the decision is intentional and applied consistently.
 
-Có thể kiểm tra dependency rule bằng ArchUnit hoặc công cụ phân tích bytecode. Ví dụ rule khái niệm: package `domain` không được phụ thuộc `web` hoặc `infrastructure`; package `web` không được import package implementation persistence. Rule tự động giúp refactor không vô tình đảo hướng phụ thuộc về sau.
+Dependency rules can be checked with ArchUnit or bytecode analysis tools. Conceptual example: the `domain` package must not depend on `web` or `infrastructure`; the `web` package must not import persistence implementation packages. Automated rules prevent refactoring from accidentally inverting dependency directions later.
 
-## 13. Đánh giá thay đổi bằng test và phạm vi ảnh hưởng
+## 13. Evaluating Changes with Tests and Impact Scope
 
-Refactor chỉ có ích nếu hành vi bên ngoài được giữ nguyên hoặc thay đổi đúng theo yêu cầu. Trước khi đánh giá cấu trúc, cần xác minh test bảo vệ các hành vi quan trọng:
+A refactor is only beneficial if external behavior is preserved or intentionally changed per requirements. Before evaluating structure, verify tests protect critical behaviors:
 
-- Request hợp lệ tạo dữ liệu và redirect/response đúng.
-- Binding và validation lỗi không gọi use case.
-- Lỗi nghiệp vụ được ánh xạ thành thông báo hoặc status phù hợp.
-- Quyền truy cập vẫn được kiểm tra ở mọi đường gọi.
-- Transaction và constraint dữ liệu vẫn giữ tính nhất quán.
-- Controller test không cần database nếu chỉ kiểm tra HTTP contract.
-- Service test có thể chạy với fake/mock port mà không khởi động web layer.
+- Valid requests create data and redirect/respond properly.
+- Binding and validation errors do not invoke use cases.
+- Business errors map to appropriate notices or statuses.
+- Access permissions remain enforced across all entry points.
+- Transactions and data constraints maintain consistency.
+- Controller tests do not require a database if only checking the HTTP contract.
+- Service tests can run with fake/mock ports without starting the web layer.
 
-Đánh giá số file phải sửa cho một thay đổi đại diện. Nếu thêm một trường hiển thị buộc phải sửa Domain Entity, SQL, Controller, template, email client và nhiều test không liên quan, hãy xem lại ranh giới dữ liệu. Nếu thêm một quy tắc nghiệp vụ chỉ cần sửa use case/domain policy và test tương ứng, phạm vi thay đổi đã tập trung hơn.
+Assess how many files must be edited for a representative change. If adding a display field requires modifying Domain Entities, SQL, Controllers, templates, email clients, and unrelated tests, revisit data boundaries. If adding a business rule only requires editing a use case/domain policy and its tests, change scope has become more focused.
 
-## 14. Quy trình review before/after
+## 14. Before/After Review Workflow
 
-Một quy trình review ngắn có thể thực hiện theo thứ tự:
+A short review process can proceed in order:
 
-1. **Chọn use case:** xác định endpoint và thay đổi đại diện.
-2. **Ghi baseline:** số lớp, trách nhiệm, phụ thuộc, độ phức tạp và test hiện có.
-3. **Vẽ luồng phụ thuộc:** từ View/Controller đến Service, Model và adapter.
-4. **Review cohesion:** mỗi lớp mới có trách nhiệm và lý do thay đổi rõ không?
-5. **Review coupling:** fan-out có giảm ở lớp điều phối không; dependency direction có đúng không; có package cycle mới không?
-6. **Đọc lại luồng:** người khác có thể tìm logic và hiểu request mà không cần quá nhiều context không?
-7. **Chạy test phù hợp:** unit, MVC slice và integration test cho các ranh giới bị ảnh hưởng.
-8. **So sánh phạm vi thay đổi:** một yêu cầu tiếp theo có ít lan rộng hơn không?
+1. **Select a use case:** identify the endpoint and a representative change.
+2. **Record baseline:** class count, responsibilities, dependencies, complexity, and existing tests.
+3. **Trace dependency flow:** from View/Controller to Service, Model, and adapters.
+4. **Review cohesion:** does each new class have a clear responsibility and reason to change?
+5. **Review coupling:** has fan-out dropped in orchestrators; is dependency direction right; are there new package cycles?
+6. **Re-read the flow:** can someone else locate logic and understand the request without excessive context?
+7. **Run appropriate tests:** unit, MVC slice, and integration tests for affected boundaries.
+8. **Compare change scope:** does a follow-up requirement spread less widely?
 
-Không cần thu thập mọi metric cho mọi pull request. Chọn chỉ số tương xứng với kích thước refactor và rủi ro của module.
+You do not need to collect every metric for every pull request. Pick metrics proportional to the refactor's size and the module's risk.
 
-## 15. Phiếu đánh giá thiết kế
+## 15. Design Evaluation Scorecard
 
-Có thể dùng bảng sau trong review. Điểm 0–2 chỉ là cách tổ chức thảo luận, không phải điểm chuẩn chất lượng tuyệt đối.
+The following table can structure review discussions. Scores of 0–2 are simply a way to organize discussion, not absolute quality grades.
 
-| Tiêu chí | 0 – Cần cải thiện | 1 – Chấp nhận được | 2 – Rõ ràng |
+| Criterion | 0 – Needs Improvement | 1 – Acceptable | 2 – Clear |
 |---|---|---|---|
-| Trách nhiệm lớp | Nhiều lý do thay đổi trộn lẫn | Có tách nhưng một số lớp còn ôm nhiều việc | Mỗi lớp có mục đích và ranh giới rõ |
-| Số lớp mới | Nhiều lớp chuyển tiếp không có giá trị | Một vài lớp có ích, vài lớp còn dư | Mỗi lớp mới hỗ trợ trách nhiệm hoặc ranh giới cụ thể |
-| Phụ thuộc | Fan-out cao, phụ thuộc ngược hoặc vòng | Phần lớn đúng hướng, còn ngoại lệ | Hợp đồng rõ, hướng phụ thuộc nhất quán |
-| Cohesion | Field/method không liên quan cùng lớp | Có nhóm trách nhiệm nhưng còn trộn | Dữ liệu và hành vi cùng phục vụ một mục đích |
-| Khả năng đọc | Khó lần theo luồng và tên mơ hồ | Luồng chính hiểu được nhưng cần nhiều context | Luồng use case rõ, tên và cấu trúc dễ tìm |
-| Khả năng kiểm thử | Cần khởi động nhiều hạ tầng cho logic nhỏ | Một số ranh giới đã test độc lập | Controller, use case và adapter có test đúng phạm vi |
-| Khả năng thay đổi | Thay đổi nhỏ lan ra nhiều lớp không liên quan | Phạm vi thay đổi đã giảm một phần | Thay đổi tập trung vào nơi sở hữu chính sách |
+| Class responsibility | Multiple reasons to change mixed together | Split, yet some classes still hold too much | Each class has a clear purpose and boundary |
+| New class count | Many pass-through classes with no value | Some useful classes, some redundant ones | Every new class supports a concrete responsibility or boundary |
+| Dependencies | High fan-out, reverse dependencies, or cycles | Mostly right direction, some exceptions | Clear contracts, consistent dependency direction |
+| Cohesion | Unrelated fields/methods in the same class | Grouped responsibilities, yet some mixing | Data and behavior serve a single purpose |
+| Readability | Hard to trace flow and vague names | Main flow understandable, needs broad context | Clear use case flow, easy-to-find names and structure |
+| Testability | Needs heavy infrastructure for small logic | Some boundaries tested independently | Controllers, use cases, and adapters have scoped tests |
+| Changeability | Small changes ripple to unrelated classes | Change scope partially reduced | Changes localize to the policy owner |
 
-Không cộng điểm rồi dùng một ngưỡng cứng để kết luận. Nếu tiêu chí “phụ thuộc” được đánh giá 0 vì domain import Controller, đó là vấn đề cần xử lý ngay cả khi tổng điểm cao. Ghi rõ bằng chứng và tác động thay vì chỉ ghi điểm.
+Do not sum scores and use a hard cutoff to conclude. If "dependencies" scores 0 because domain imports Controller, that is an issue needing immediate resolution even if the total score is high. Document concrete evidence and impact rather than just scores.
 
-## 16. Những sai lầm thường gặp khi đánh giá
+## 16. Common Evaluation Mistakes
 
-- **Coi ít lớp là tốt hơn:** có thể che giấu Controller hoặc Service ôm quá nhiều trách nhiệm.
-- **Coi nhiều lớp là kiến trúc tốt:** lớp chuyển tiếp và abstraction không có mục đích làm tăng chi phí đọc.
-- **Đặt ngưỡng LOC cứng cho mọi lớp:** kích thước không phản ánh đầy đủ cohesion hoặc độ phức tạp.
-- **Đếm dependency nhưng bỏ qua hướng phụ thuộc:** số lượng ít vẫn có thể phụ thuộc sai tầng.
-- **Tạo interface cho mọi class:** abstraction không có ranh giới thay thế hoặc giá trị kiểm thử sẽ làm cấu trúc nặng hơn.
-- **Tách Mapper quá sớm:** chuyển đổi vài trường đơn giản có thể không cần thêm lớp.
-- **Đo coverage thay cho khả năng kiểm thử:** test có thể chạy nhiều dòng nhưng không kiểm tra hợp đồng quan trọng.
-- **Đánh giá chỉ bằng cảm giác:** không có use case, baseline hoặc ví dụ thay đổi để đối chiếu.
-- **Refactor nhiều thứ cùng lúc:** khó xác định thay đổi nào làm thiết kế tốt hơn hoặc gây regression.
-- **Chỉ xem sơ đồ package:** dependency graph không cho biết tên phương thức, hợp đồng và luồng nghiệp vụ có dễ hiểu không.
+- **Assuming fewer classes is better:** can hide Controllers or Services holding too many responsibilities.
+- **Assuming more classes means good architecture:** pointless pass-through classes and abstractions raise reading cost.
+- **Setting rigid LOC limits for every class:** size does not fully reflect cohesion or complexity.
+- **Counting dependencies while ignoring direction:** few dependencies can still point to the wrong layer.
+- **Creating interfaces for every class:** abstractions without substitution boundaries or testing value bloat structure.
+- **Extracting Mappers too early:** converting a couple of simple fields may not warrant an extra class.
+- **Measuring coverage instead of testability:** tests can execute many lines without asserting important contracts.
+- **Evaluating purely by gut feeling:** lacking a use case, baseline, or sample change to compare against.
+- **Refactoring multiple things at once:** makes it hard to tell which change improved design or caused regressions.
+- **Looking only at package diagrams:** dependency graphs do not show whether method names, contracts, and business flows are easy to understand.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Đánh giá sau cải tiến MVC cần xem đồng thời số lớp, cohesion, coupling, hướng phụ thuộc, khả năng đọc và khả năng kiểm thử. Số lớp có thể tăng khi Controller được tách khỏi nghiệp vụ và persistence; điều đó là hợp lý nếu mỗi lớp tạo ra một ranh giới có ý nghĩa và giúp thay đổi tập trung hơn.
+Evaluating an MVC design after improvement requires looking simultaneously at class count, cohesion, coupling, dependency direction, readability, and testability. Class count can increase when Controllers are separated from business logic and persistence; that is justified when each class creates a meaningful boundary and keeps changes localized.
 
-Hãy bắt đầu bằng baseline và một use case cụ thể, lần theo dependency graph, xem lớp nào có nhiều lý do thay đổi, rồi đọc lại luồng request như một reviewer mới. Kết hợp số liệu như fan-in/fan-out, package cycle, complexity và phạm vi file phải sửa với đánh giá định tính. Một refactor tốt giúp người đọc hiểu nhanh hơn, test đúng tầng hơn và thay đổi một chính sách mà ít làm ảnh hưởng các phần không liên quan.
+Start with a baseline and a concrete use case, trace the dependency graph, inspect which classes have multiple reasons to change, and re-read the request flow like a new reviewer. Combine metrics like fan-in/fan-out, package cycles, complexity, and touched-file counts with qualitative assessment. A good refactor lets readers understand faster, test at the right layer, and change a policy with minimal impact on unrelated parts.

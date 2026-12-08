@@ -1,266 +1,266 @@
-# Tách dữ liệu tĩnh khỏi dữ liệu thay đổi
+# Separating Static Data from Mutable Data
 
-**Tách dữ liệu tĩnh khỏi dữ liệu thay đổi** là kỹ thuật thiết kế thuật toán nhằm nhận diện phần dữ liệu giữ nguyên trong một giai đoạn, tiền xử lý nó một lần và quản lý các thay đổi bằng trạng thái riêng. Khi truy vấn, ta có thể dùng kết quả tiền xử lý của phần tĩnh rồi kết hợp ảnh hưởng của phần động, **nếu phép toán cho phép**. Tư tưởng này đặc biệt quan trọng trong bài toán biến đổi, tiền xử lý và xử lý nhiều truy vấn xen kẽ cập nhật.
+**Separating static data from mutable data** is an algorithm design technique that identifies the portion of data remaining constant over a phase, preprocesses it once, and manages changes in separate state. When queried, we use the preprocessed result of the static part and combine the effect of the dynamic part, **provided the operation permits it**. This idea is especially important in transformation, preprocessing, and problems interleaving many queries with updates.
 
-Một hệ thống có thể gồm **snapshot cơ sở** (ảnh chụp dữ liệu tại một thời điểm), **delta** (những thay đổi kể từ snapshot), và **chỉ mục dẫn xuất** (tổng tiền tố, tần suất, cấu trúc tìm kiếm...). Điều cần đảm bảo không phải chỉ là lưu các phần đó ở các biến khác nhau: phải có **bất biến liên kết** giữa dữ liệu hiện tại với snapshot, delta và kết quả truy vấn.
+A system may consist of a **base snapshot** (a point-in-time snapshot of data), **deltas** (changes since that snapshot), and **derived indices** (prefix sums, frequencies, search structures, etc.). What must be ensured is not merely storing those parts in separate variables: there must be a **linking invariant** connecting current data, the snapshot, deltas, and query outputs.
 
-**Mục tiêu:** phân biệt phần nào thực sự bất biến, phần nào có thể cập nhật; xây mô hình base + delta; tính chi phí tiền xử lý, cập nhật và truy vấn; chọn tái xây hay cấu trúc động; tránh stale cache và đếm trùng cập nhật; triển khai Java 17+ với tổng tiền tố tĩnh kết hợp Fenwick tree lưu delta; biết khi nào không thể áp dụng phép hiệu chỉnh đơn giản.
+**Objectives:** distinguish what is truly invariant from what can mutate; construct a `base + delta` model; evaluate preprocessing, update, and query costs; choose between rebuilding and dynamic structures; avoid stale caches and double-counted updates; implement Java 17+ combining static prefix sums with a Fenwick tree for deltas; and recognize when simple additive adjustments do not apply.
 
-## 1. Động cơ: khi tiền xử lý gặp cập nhật
+## 1. Motivation: When Preprocessing Meets Updates
 
-Cho mảng `a=[5,-2,7,1,-3,4]` có n=6 phần tử. Nếu mảng **không thay đổi**, ta có thể xây tổng tiền tố:
+Given an array `a=[5,-2,7,1,-3,4]` of `n=6` elements. If the array **never changes**, we can build prefix sums:
 
 `prefix=[0,5,3,10,11,8,12]`.
 
-Tổng đoạn nửa mở `[1,5)` là:
+The sum of the half-open range `[1,5)` is:
 
 `prefix[5]-prefix[1] = 8-5 = 3`,
 
-tương ứng `(-2)+7+1+(-3)=3`.
+corresponding to `(-2)+7+1+(-3)=3`.
 
-Sau khi cập nhật `a[2]` từ 7 thành 10, tổng đoạn đó trở thành **6**, nhưng mảng tiền tố cũ **vẫn cho kết quả 3**. Đây không phải lỗi trong công thức tổng tiền tố; lỗi là **dùng dữ liệu dẫn xuất của phiên bản cũ cho phiên bản mới**.
+After updating `a[2]` from `7` to `10`, that range sum becomes **6**, yet the old prefix array **still returns 3**. This is not a bug in the prefix sum formula; the bug is **using derived data from an old version for a new version**.
 
-Có nhiều hướng giải quyết:
+Several approaches exist:
 
-1. **Không tiền xử lý:** giữ mảng hiện tại, cập nhật O(1), mỗi truy vấn cộng từng phần tử O(n) trong trường hợp xấu.
-2. **Xây lại sau cập nhật:** cập nhật mảng, tái tính tiền tố O(n), truy vấn O(1) cho đến lần thay đổi tiếp theo.
-3. **Dùng cấu trúc động:** Fenwick tree hoặc segment tree hỗ trợ cập nhật điểm và tổng đoạn với O(log n) mỗi thao tác.
-4. **Tách cơ sở khỏi thay đổi:** giữ `basePrefix` đúng với snapshot ban đầu, biểu diễn thay đổi bằng `delta`; trả lời bằng tổng cơ sở cộng tổng hiệu chỉnh. Delta có thể lưu trong Fenwick hoặc nhật ký sự kiện.
+1. **No preprocessing:** keep the current array, `O(1)` updates, `O(n)` worst-case per query by summing elements directly.
+2. **Rebuild after updates:** update the array, recompute prefixes in `O(n)`, `O(1)` queries until the next change.
+3. **Use a dynamic structure:** Fenwick tree or segment tree supporting point updates and range sums in `O(log n)` per operation.
+4. **Separate base from changes:** keep `basePrefix` valid for the initial snapshot, represent changes as `delta`, and answer as base sum plus adjustment sum. Deltas can reside in a Fenwick tree or an event log.
 
-Không hướng nào luôn tốt nhất; **n, số cập nhật u, số truy vấn q, bộ nhớ và loại phép toán** quyết định lựa chọn.
+No single approach is always best; **`n`, update count `u`, query count `q`, memory, and operation type** determine the choice.
 
-## 2. Hiểu đúng dữ liệu tĩnh, động và dẫn xuất
+## 2. Properly Understanding Static, Dynamic, and Derived Data
 
-“Tĩnh” và “động” mô tả hợp đồng thao tác trong một giai đoạn, không phải đặc tính vĩnh viễn của biến.
+"Static" and "dynamic" describe an operational contract over a phase, not permanent properties of a variable.
 
-- **Tĩnh:** dữ liệu được đảm bảo không đổi trong giai đoạn sử dụng. Ví dụ tập chỉ số mảng, snapshot bản ghi, từ điển khóa đã biết trước.
-- **Động:** dữ liệu được phép thay đổi bởi các thao tác hợp lệ, như thay một giá trị, tăng bộ đếm, thêm một sự kiện.
-- **Dẫn xuất:** dữ liệu tính từ nguồn, như prefix sum, thứ tự đã sắp xếp, bảng đếm, chỉ số tìm kiếm hoặc một kết quả cache. Dữ liệu dẫn xuất có thể lỗi thời khi đầu vào liên quan thay đổi.
-- **Bất biến:** mệnh đề vẫn đúng sau mọi cập nhật được phép, làm cơ sở chứng minh truy vấn chính xác.
+- **Static:** data guaranteed not to change during the usage phase. Examples: array index set, record snapshot, pre-known key dictionary.
+- **Dynamic:** data allowed to mutate via valid operations, such as changing a value, incrementing a counter, or appending an event.
+- **Derived:** data computed from a source, such as prefix sums, sorted order, count tables, search indices, or cached results. Derived data can go stale whenever relevant inputs change.
+- **Invariant:** a proposition remaining true across all allowed updates, serving as the basis for proving query correctness.
 
-Ví dụ danh mục sản phẩm có **mã danh mục** cố định nhưng **số lượng hàng** biến động. Mã là phần tĩnh, số lượng là phần động. Nếu thêm mã danh mục mới, từ điển mã **không còn tĩnh** theo hợp đồng cũ, và hệ thống cần một cách mở rộng hoặc tái tiền xử lý.
+For example, a product catalog has fixed **category codes** while **stock quantities** fluctuate. Codes are the static part, quantities are dynamic. If a new category code is added, the code dictionary is **no longer static** under the old contract, and the system needs an expansion or re-preprocessing mechanism.
 
-Một đồ thị cũng có thể giữ **đỉnh và cạnh** không đổi, nhưng **trọng số** thay đổi. Danh sách kề có thể dùng lại, song kết quả đường đi ngắn nhất tính theo trọng số cũ có thể không còn đúng. **Tách dữ liệu đầu vào không đồng nghĩa mọi kết quả dẫn xuất đều tái sử dụng được.**
+A graph can also keep **vertices and edges** constant while **weights** change. Adjacency lists remain reusable, yet shortest-path results computed under old weights may become invalid. **Separating input data does not automatically mean all derived results stay reusable.**
 
-### Phân loại theo thao tác
+### Classification by Operation Pattern
 
-| Hợp đồng thao tác | Cách làm thường phù hợp | Điều kiện quan trọng |
+| Operation contract | Typically suitable approach | Key condition |
 |---|---|---|
-| Nhiều truy vấn, không thay đổi dữ liệu | Prefix sum, bảng tần suất tĩnh, tìm kiếm trên dãy đã sắp | Bảng tiền xử lý đúng cho tất cả truy vấn |
-| Thay một phần tử và hỏi tổng đoạn xen kẽ | Fenwick / segment tree | Cấu trúc được cập nhật sau mỗi lần thay đổi |
-| Vài đợt cập nhật, nhiều truy vấn giữa các đợt | Tái xây bảng tiền xử lý theo đợt | Không đọc bảng cũ khi đã có thay đổi chưa gộp |
-| Thêm giá trị lên nhiều đoạn, cuối cùng mới cần mảng | Mảng hiệu, quét cộng dồn cuối cùng | Truy vấn không cần xen kẽ với cập nhật |
-| Nền ít đổi, số bản ghi cập nhật nhỏ | Snapshot + delta | Tính đúng phép gộp và tránh đếm trùng |
-| Thay đổi tập khóa hoặc thứ tự liên tục | Chỉ mục hoặc cấu trúc tìm kiếm động | Không dựa vào ánh xạ/sắp xếp đã lỗi thời |
+| Many queries, no data changes | Prefix sums, static frequency tables, search on sorted arrays | Preprocessed table valid for all queries |
+| Point updates interleaved with range sums | Fenwick / segment tree | Structure updated on every change |
+| Few update batches, many queries between batches | Batch rebuild of preprocessed tables | Never read old tables with unmerged changes |
+| Range additions, final array needed only at the end | Difference array, final cumulative scan | Queries need not interleave with updates |
+| Rarely changing base, few mutated records | Snapshot + delta | Correct merge operation and no double counting |
+| Continuous key-set or order mutations | Dynamic index or search structure | Never rely on stale mappings/sort orders |
 
-Trước khi chọn cách tách, phải trả lời: **truy vấn hỏi tổng, min/max, tìm kiếm, đếm hay một phép toán khác?** Cùng một mô hình snapshot + delta có thể rất thuận tiện cho **tổng**, nhưng không đủ cho **min** hoặc **vị trí theo thứ tự**.
+Before choosing a split, answer: **do queries ask for sum, min/max, search, count, or another operation?** The exact same snapshot + delta model can work seamlessly for **sum**, yet fail for **min** or **order position**.
 
-## 3. Mô hình toán học base + delta
+## 3. Mathematical Model: `base + delta`
 
-Giả sử mảng `base[0..n-1]` là snapshot không đổi. Mảng `current` chứa trạng thái hiện tại. Định nghĩa:
+Suppose `base[0..n-1]` is an immutable snapshot. Array `current` holds the current state. Define:
 
 **`delta[i] = current[i] - base[i]`.**
 
-Bất biến phải giữ sau mọi thao tác:
+The invariant preserved after every operation is:
 
-**`current[i] = base[i] + delta[i]`**, với mọi vị trí hợp lệ i.
+**`current[i] = base[i] + delta[i]`**, for all valid positions `i`.
 
-Ban đầu `current=base` và tất cả `delta[i]=0`. Khi một vị trí i thay từ `old` sang `new`, hãy cộng vào delta một lượng:
+Initially `current=base` and all `delta[i]=0`. When position `i` changes from `old` to `new`, add to `delta` the increment:
 
 **`change = new - old`**.
 
-Sau đó `current[i]=new`. Vì:
+Then set `current[i]=new`. Since:
 
 `old = base[i]+delta[i]`,
 
-nên:
+we get:
 
 `new = base[i]+delta[i]+change`.
 
-Do đó bất biến vẫn đúng. Cần tính change từ **giá trị hiện tại ngay trước cập nhật**, chứ không phải luôn từ snapshot.
+Hence the invariant holds. Note that `change` must be computed from the **current value right before the update**, not always from the snapshot.
 
-### Cập nhật lặp một vị trí
+### Repeated Updates to One Position
 
-Giả sử `base[2]=7`.
+Suppose `base[2]=7`.
 
-| Thao tác | Giá trị current[2] | change của thao tác | delta ròng |
+| Operation | Value of `current[2]` | Operation `change` | Net `delta` |
 |---|---:|---:|---:|
-| Ban đầu | 7 | — | 0 |
+| Initial | 7 | — | 0 |
 | `set(2,10)` | 10 | +3 | +3 |
 | `set(2,6)` | 6 | -4 | -1 |
 | `set(2,7)` | 7 | +1 | 0 |
 
-Nếu thay vì lưu các gia số, ta dùng mảng delta cho từng chỉ số và **gán lại toàn bộ** `delta[i]`, thì có thể đặt `delta[i]=new-base[i]`. Hai cách biểu diễn đều hợp lệ **nếu không trộn lẫn quy tắc**. Đặt `delta[i]+=new-base[i]` sau mỗi sự kiện sẽ sai khi cùng chỉ số bị sửa nhiều lần.
+If instead of accumulating increments, we keep a per-index `delta` array and **overwrite** `delta[i]`, we can set `delta[i]=new-base[i]`. Both representations are valid **as long as the rules are never mixed**. Doing `delta[i]+=new-base[i]` on every event breaks whenever the same index is edited multiple times.
 
-### Tách tổng một đoạn
+### Splitting a Range Sum
 
-Với đoạn nửa mở `[l,r)`, `0≤l≤r≤n`:
+For a half-open range `[l,r)`, `0≤l≤r≤n`:
 
 `sumCurrent(l,r) = Σ(current[i]) = Σ(base[i]+delta[i])`,
 
-nên:
+so:
 
 **`sumCurrent(l,r) = sumBase(l,r) + sumDelta(l,r)`.**
 
-Xây `basePrefix[0]=0`, `basePrefix[k+1]=basePrefix[k]+base[k]`. Khi đó:
+Build `basePrefix[0]=0`, `basePrefix[k+1]=basePrefix[k]+base[k]`. Then:
 
 **`sumCurrent(l,r) = (basePrefix[r]-basePrefix[l]) + sumDelta(l,r)`.**
 
-Phần tĩnh được tính trong **O(1)** sau tiền xử lý. Phần `sumDelta` có thể tính từ nhật ký thay đổi ngắn hoặc một cấu trúc hỗ trợ tổng động.
+The static part is computed in **`O(1)`** after preprocessing. `sumDelta` can be computed from a short change log or a structure supporting dynamic sums.
 
-Đây là sự tách hợp lệ vì **phép cộng có tính kết hợp** và tổng các hiệu chỉnh tương ứng chính xác với hiệu của hai dãy. Không thể tùy tiện thay tổng bằng mọi hàm truy vấn khác.
+This split is valid because **addition is associative** and the sum of adjustments matches the difference of the two sequences. You cannot arbitrarily replace `sum` with every other query function.
 
-## 4. Chỉ số và kiểu dữ liệu phải thống nhất
+## 4. Indices and Data Types Must Be Consistent
 
-Trong bài này dùng chỉ số Java 0-based và đoạn **nửa mở `[l,r)`**:
+This lesson uses 0-based Java indices and **half-open `[l,r)`** ranges:
 
-- Độ dài đoạn là `r-l`.
-- Đoạn rỗng `[i,i)` có tổng 0.
-- Toàn bộ mảng là `[0,n)`.
-- Đoạn đóng 0-based `[l,r]` tương đương `[l,r+1)`.
-- Đoạn đóng 1-based `[L,R]` tương đương `[L-1,R)`.
+- Range length is `r-l`.
+- Empty range `[i,i)` has sum `0`.
+- Full array is `[0,n)`.
+- 0-based closed range `[l,r]` corresponds to `[l,r+1)`.
+- 1-based closed range `[L,R]` corresponds to `[L-1,R)`.
 
-Với prefix kích thước `n+1`, `prefix[r]-prefix[l]` cho đúng tổng đoạn `[l,r)`, kể cả khi l=0 hoặc l=r. Một lỗi thường gặp là trừ `prefix[l+1]` hoặc quên cộng 1 vào biên phải của đoạn đóng.
+With a prefix array of size `n+1`, `prefix[r]-prefix[l]` yields the exact sum of `[l,r)`, including when `l=0` or `l=r`. Common mistakes include subtracting `prefix[l+1]` or forgetting to add 1 to the right endpoint of a closed range.
 
-Về kiểu số, một phần tử có thể vừa `int` nhưng tổng nhiều phần tử có thể vượt `Integer.MAX_VALUE`. Dùng `long` cho tổng. Đặc biệt, nếu đổi từ `Integer.MIN_VALUE` sang `Integer.MAX_VALUE`, mức chênh là **4.294.967.295**, vượt int; phép trừ phải thực hiện trên kiểu long:
+Regarding numeric types, individual elements may fit in `int` while sums of many elements exceed `Integer.MAX_VALUE`. Use `long` for sums. In particular, changing from `Integer.MIN_VALUE` to `Integer.MAX_VALUE` gives a difference of **4,294,967,295**, exceeding `int`; subtraction must happen in `long`:
 
 ~~~java
-// Mã minh họa: newValue và oldValue là int.
+// Illustrative snippet: newValue and oldValue are ints.
 long change = (long) newValue - oldValue;
 ~~~
 
-Ép kiểu **sau** phép trừ sẽ không sửa được kết quả đã tràn int.
+Casting **after** subtracting fails to fix an `int` overflow.
 
-## 5. Fenwick tree để lưu phần thay đổi
+## 5. Fenwick Tree for Storing Changes
 
-**Fenwick tree (Binary Indexed Tree)** hỗ trợ cộng một giá trị vào một vị trí và tính tổng tiền tố trong O(log(n+1)), dùng O(n) bộ nhớ. Với mô hình này, Fenwick không lưu trực tiếp các giá trị current mà lưu **tổng của các delta**.
+A **Fenwick tree (Binary Indexed Tree)** supports adding a value at an index and computing prefix sums in `O(log(n+1))` time using `O(n)` space. In this model, the Fenwick tree stores **the sum of deltas** rather than `current` values directly.
 
-Trên chỉ số 1-based của Fenwick, `bit[p]` chứa tổng một nhóm phần tử có độ dài `lowbit(p)=p & (-p)`, kết thúc tại p.
+Using 1-based Fenwick indexing, `bit[p]` stores the sum of a block of elements of length `lowbit(p)=p & (-p)`, ending at `p`.
 
-### Cập nhật một vị trí
+### Updating a position
 
-Để cộng `change` vào `delta[index]` (với index 0-based):
+To add `change` to `delta[index]` (0-based `index`):
 
 ~~~java
-// Mảnh mã minh họa trong một lớp có long[] bit.
+// Illustrative snippet inside a class holding long[] bit.
 for (long p = index + 1L; p < bit.length; p += p & -p) {
     bit[(int) p] += change;
 }
 ~~~
 
-Từ vị trí index+1, các bước `p += lowbit(p)` lần lượt ghé qua những nhóm chứa vị trí đã sửa. Mỗi nhóm nhận đúng một lần hiệu chỉnh. Dùng biến p là long để phép tăng chỉ số không tràn int khi kích thước lớn. Số bước O(log(n+1)).
+Starting at `index+1`, `p += lowbit(p)` steps through the blocks covering the modified position. Each block receives the adjustment once. Using `long` for `p` prevents `int` overflow when advancing indices on huge sizes. Step count is `O(log(n+1))`.
 
-### Truy vấn tổng tiền tố delta
+### Querying a delta prefix sum
 
 ~~~java
-// Mảnh mã minh họa, endExclusive nằm trong [0,n].
+// Illustrative snippet, endExclusive in [0,n].
 long total = 0;
 for (int p = endExclusive; p > 0; p -= p & -p) {
     total += bit[p];
 }
 ~~~
 
-Mỗi nhóm Fenwick được cộng đúng một lần, các nhóm không chồng nhau và ghép thành tiền tố `[0,endExclusive)`. Do đó:
+Each Fenwick block is added once, blocks do not overlap, and together they partition `[0,endExclusive)`. Thus:
 
 `sumDelta(l,r)=deltaPrefix(r)-deltaPrefix(l)`.
 
-Hai đoạn mã trên là **các mảnh minh họa**, chưa phải lớp Java độc lập. Chương trình runnable ở phần 9.
+The two snippets above are **illustrative fragments**, not a standalone Java class. A runnable program appears in Section 9.
 
-### Vì sao không dùng Fenwick trực tiếp trên current?
+### Why not use a Fenwick tree directly on `current`?
 
-Hoàn toàn có thể. Nếu chỉ cần **cập nhật điểm + truy vấn tổng đoạn**, Fenwick trên giá trị hiện tại đã đủ, thường gọn hơn mô hình lai. Lưu `basePrefix + Fenwick(delta)` **không cải thiện độ phức tạp tiệm cận**: cập nhật và truy vấn vẫn O(log n), bộ nhớ vẫn O(n), thậm chí có thêm mảng snapshot.
+You certainly can. If only **point updates + range sums** are needed, a Fenwick tree over `current` suffices and is usually simpler than a hybrid model. Keeping `basePrefix + Fenwick(delta)` **does not improve asymptotic complexity**: updates and queries remain `O(log n)`, space remains `O(n)`, and it even adds a snapshot array.
 
-Giá trị của mô hình lai là **tách vai trò**: có kết quả tĩnh được chia sẻ, nhìn thấy ảnh hưởng riêng của cập nhật, quản lý các phiên bản và tái xây snapshot tại mốc thích hợp. Không được tuyên bố mô hình lai luôn nhanh hơn Fenwick thường.
+The hybrid model's value lies in **separation of concerns**: sharing static preprocessed results, isolating the impact of updates, managing versions, and rebasing snapshots at chosen checkpoints. Never claim the hybrid model is always faster than a plain Fenwick tree.
 
-## 6. Tái xây (rebase) và tính nhất quán
+## 6. Rebuilding (`rebase`) and Consistency
 
-Sau nhiều cập nhật, snapshot cũ vẫn đúng đối với **phiên bản gốc**, không đúng đối với current nếu dùng một mình. Có thể chọn một thời điểm để **tái xây**:
+After many updates, the old snapshot remains valid for the **original version**, not for `current` if used alone. You can choose a point to **rebase**:
 
-1. Lấy `newBase=current.clone()`.
-2. Xây lại `newBasePrefix` từ newBase.
-3. Đặt Fenwick delta về toàn số 0.
-4. Tiếp tục nhận cập nhật mới so với snapshot mới.
+1. Set `newBase=current.clone()`.
+2. Rebuild `newBasePrefix` from `newBase`.
+3. Reset the Fenwick delta tree to all zeros.
+4. Continue accepting new updates relative to the new snapshot.
 
-Trước khi rebase, `current=oldBase+oldDelta`. Sau rebase, `newBase=current` và `newDelta=0`. Mọi tổng đoạn của current **không được đổi** chỉ vì thao tác tái xây.
+Before rebasing, `current=oldBase+oldDelta`. After rebasing, `newBase=current` and `newDelta=0`. No range sum of `current` **may change** solely due to a rebase.
 
-**Bẫy đếm trùng:** nếu snapshot mới đã chứa các cập nhật cũ mà vẫn cộng lại delta cũ, kết quả lớn hơn thực tế. **Bẫy bỏ sót:** nếu xóa delta trước nhưng truy vấn vẫn sử dụng snapshot cũ, kết quả mất phần thay đổi. Vì thế bộ snapshot và delta phải thuộc **cùng một phiên bản logic**.
+**Double-counting trap:** if the new snapshot already incorporates old updates and old deltas are still added on top, results exceed reality. **Dropped-update trap:** if deltas are cleared first while queries still read the old snapshot, changes vanish. Hence snapshot and delta must belong to the **same logical version**.
 
-Trong chương trình **một luồng**, có thể thay lần lượt các trường rồi chỉ phục vụ truy vấn khi thao tác rebase hoàn tất. Trong ứng dụng đa luồng, thay nhiều trường độc lập **không tự động là một giao dịch nguyên tử**. Cần khóa, xuất bản một snapshot bất biến kèm delta phù hợp hoặc cơ chế đồng bộ/versioning. Mã Java bên dưới được định nghĩa cho **một luồng**, không tuyên bố thread-safe.
+In a **single-threaded** program, you can swap fields sequentially and serve queries once rebase finishes. In a multithreaded application, updating multiple independent fields **is not automatically atomic**. You need locking, publishing an immutable snapshot-plus-delta pair, or versioning/synchronization mechanisms. The Java code below is designed for **single-threaded** use and makes no thread-safety claim.
 
-**Rebase không bắt buộc theo số lần cập nhật khi dùng Fenwick:** cây Fenwick vẫn cho truy vấn O(log n) bất kể đã xử lý bao nhiêu sự kiện. Tái xây có thể phục vụ yêu cầu snapshot mới hoặc nghiệp vụ. Với **nhật ký thay đổi chưa gộp**, ngược lại, số bản ghi log chưa xử lý có thể làm mỗi truy vấn ngày càng chậm, nên cần gộp hoặc tái xây định kỳ.
+**Rebasing is not required based on update count when using a Fenwick tree:** the Fenwick tree continues answering in `O(log n)` regardless of how many events were processed. Rebasing may serve fresh snapshot requirements or business logic. Conversely, with an **unmerged change log**, accumulating unmerged log entries slows every query down, necessitating periodic merging or rebasing.
 
-## 7. Tính chi phí của các phương án
+## 7. Cost Analysis Across Approaches
 
-Gọi n là độ dài mảng, u là số cập nhật điểm, q là số truy vấn tổng đoạn. Giả sử mỗi phép số học trên long có chi phí O(1).
+Let `n` be array length, `u` be point updates, and `q` be range-sum queries. Assume each `long` arithmetic operation takes `O(1)`.
 
-| Phương án | Khởi tạo/tiền xử lý | Cập nhật | Truy vấn tổng đoạn | Bộ nhớ phụ |
+| Approach | Init / preprocessing | Update | Range sum query | Auxiliary space |
 |---|---:|---:|---:|---:|
-| Quét current trực tiếp | O(1) ngoài lưu mảng | O(1) | O(n) xấu nhất | O(1) |
-| Prefix, xây lại sau **mỗi** cập nhật | O(n) | O(n) | O(1) | O(n) |
-| Fenwick trên current | O(n) nếu xây tuyến tính | O(log(n+1)) | O(log(n+1)) | O(n) |
-| Segment tree tổng | O(n) | O(log(n+1)) | O(log(n+1)) | O(n) |
-| Prefix tĩnh + Fenwick(delta) | O(n) | O(log(n+1)) | O(log(n+1)) | O(n) |
-| Prefix tĩnh + danh sách ≤B sự kiện chưa gộp | O(n) | O(1) ghi log, cộng chi phí tái xây | O(B) | O(n+B) |
+| Scan `current` directly | `O(1)` besides array | `O(1)` | `O(n)` worst-case | `O(1)` |
+| Prefix, rebuild after **every** update | `O(n)` | `O(n)` | `O(1)` | `O(n)` |
+| Fenwick on `current` | `O(n)` with linear build | `O(log(n+1))` | `O(log(n+1))` | `O(n)` |
+| Sum segment tree | `O(n)` | `O(log(n+1))` | `O(log(n+1))` | `O(n)` |
+| Static prefix + Fenwick(delta) | `O(n)` | `O(log(n+1))` | `O(log(n+1))` | `O(n)` |
+| Static prefix + list of `≤B` unmerged events | `O(n)` | `O(1)` log append, plus rebuild cost | `O(B)` | `O(n+B)` |
 
-Nếu mỗi B sự kiện ta tái xây prefix trong O(n), và chỉ tái xây sau những nhóm B cập nhật **đầy đủ**, tổng độ phức tạp của hướng cuối là:
+If we rebuild the prefix array in `O(n)` every `B` events, rebuilding only after full batches of `B` updates, total complexity of the last approach is:
 
 **`O(n + u + ⌊u/B⌋·n + qB)`**.
 
-Mỗi truy vấn tính `sumBase` trong O(1), rồi duyệt nhiều nhất B sự kiện chưa gộp, cộng những `change` có chỉ số thuộc đoạn. Khi một chỉ số được cập nhật lặp lại, log cần lưu **gia số giữa hai trạng thái liên tiếp**, không được cộng những giá trị `new-base` nhiều lần. Đây là mô hình chi phí; để triển khai thực tế còn cần cách lưu log, kiểm tra chỉ số và xử lý phiên bản.
+Each query computes `sumBase` in `O(1)`, scans at most `B` unmerged events, and sums `change` values whose indices fall in the range. When an index is updated repeatedly, the log must store **increments between consecutive states**, never adding `new-base` multiple times. This is a cost model; real implementations must also manage log storage, bounds checks, and versioning.
 
-### Khi nào tái xây thường hợp lý?
+### When does rebuilding usually make sense?
 
-- Nếu u=0 và q lớn, **prefix thuần** cho O(n+q), không cần cơ chế cập nhật.
-- Nếu u rất ít và q rất nhiều giữa các lần sửa, **tái xây theo đợt** có thể đơn giản và hiệu quả.
-- Nếu u và q xen kẽ liên tục, **Fenwick hoặc segment tree** giúp tránh O(n) sau mỗi cập nhật.
-- Nếu q rất nhỏ còn u lớn, cập nhật trực tiếp rồi quét lúc cần có thể rẻ hơn việc duy trì nhiều cấu trúc.
-- Nếu cần xử lý min/max, gán đoạn hoặc phép gộp phức tạp, nên xét **segment tree** hay cấu trúc khác theo đúng loại thao tác.
+- If `u=0` and `q` is large, **plain prefix sums** give `O(n+q)` with no update machinery.
+- If `u` is tiny and `q` is huge between edits, **batch rebuilding** can be simple and effective.
+- If `u` and `q` interleave continuously, **Fenwick or segment trees** avoid `O(n)` per update.
+- If `q` is tiny while `u` is large, updating directly and scanning on demand can be cheaper than maintaining extra structures.
+- If min/max, range assignments, or complex merges are needed, consider **segment trees** or structures tailored to those operations.
 
-Không nên chọn chỉ vì thấy O(log n) nhỏ hơn O(n): phải cộng cả tiền xử lý, bộ nhớ, tần suất cập nhật, truy vấn và hệ số thực tế.
+Never pick an approach solely because `O(log n)` looks smaller than `O(n)`: include preprocessing, memory, update frequency, query count, and real constant factors.
 
-## 8. Hai cách lưu delta: giá trị ròng và sự kiện
+## 8. Two Ways to Store Deltas: Net Values vs. Events
 
-### 8.1. Delta ròng theo vị trí
+### 8.1. Net per-position delta
 
-Có thể lưu `delta[i]` cho từng vị trí, hoặc dùng `Map<index,delta>` nếu rất ít vị trí khác base. Khi thay một giá trị bằng new, **gán**:
+You can store `delta[i]` per position, or use `Map<index,delta>` if very few positions differ from `base`. When replacing a value with `new`, **assign**:
 
 `delta[i]=new-base[i]`.
 
-Nếu dùng Fenwick vốn hỗ trợ **cộng gia số**, hãy gọi cập nhật với `change=new-current[i]`. Khi dùng một map thưa, các chỉ số đã trở lại giá trị base có delta bằng 0 có thể được xóa khỏi map.
+When using a Fenwick tree that supports **additive increments**, call update with `change=new-current[i]`. In a sparse map, indices returning to their `base` value have net `delta` 0 and can be removed from the map.
 
-Sự khác biệt giữa **số vị trí có delta khác 0** và **số sự kiện cập nhật** rất quan trọng. Có thể có một nghìn sự kiện sửa cùng một chỉ số nhưng cuối cùng delta ròng bằng 0.
+The distinction between **number of positions with nonzero delta** and **number of update events** is crucial. A thousand events might modify the same index yet leave net `delta` equal to 0.
 
-### 8.2. Nhật ký thay đổi
+### 8.2. Change log
 
-Nếu cần kiểm toán, có thể lưu các sự kiện `(index,change,time)`. Các sự kiện thay giá trị 7→10→6→7 lần lượt có change `+3,-4,+1`, tổng bằng 0. Khi truy vấn ảnh chụp theo phiên bản, chỉ áp dụng những sự kiện **sau phiên bản snapshot đang dùng** và **trước hoặc tại phiên bản được hỏi**.
+If auditing is needed, store events `(index,change,time)`. Changes `7→10→6→7` produce `change` values `+3,-4,+1`, summing to `0`. When querying a snapshot at a version, apply only events **after the active snapshot's version** and **at or before the queried version**.
 
-Không được lấy snapshot đã chứa U1 rồi áp dụng U1 lần nữa. Nếu một nhật ký vừa dùng cho kiểm toán vừa dùng làm delta hoạt động, cần đánh dấu ranh giới giữa phần **đã gộp** và phần **chưa gộp**.
+Never take a snapshot already incorporating `U1` and apply `U1` a second time. If a log serves both auditing and live deltas, clearly mark the boundary between the **merged** portion and the **unmerged** portion.
 
-### 8.3. Khi nào phép cộng hiệu chỉnh không hợp lệ?
+### 8.3. When is additive adjustment invalid?
 
-Đối với tổng, `sum(base+delta)=sum(base)+sum(delta)`. Nhưng không phải mọi phép truy vấn đều phân tách tương tự.
+For sums, `sum(base+delta)=sum(base)+sum(delta)`. Not all queries decompose this way.
 
-Phản ví dụ:
+Counterexample:
 
-`base=[1,100]`, `delta=[100,-100]`, do đó `current=[101,0]`.
+`base=[1,100]`, `delta=[100,-100]`, so `current=[101,0]`.
 
-`min(current)=0`, còn `min(base)+min(delta)=1-100=-99`. Vì vậy **min hiện tại không bằng min cơ sở cộng min delta**.
+`min(current)=0`, whereas `min(base)+min(delta)=1-100=-99`. Hence **current `min` does not equal base `min` plus delta `min`**.
 
-Tương tự, thay một giá trị trong mảng đã sắp xếp có thể phá thứ tự; không thể dùng binary search trên snapshot rồi tự suy ra kết quả hiện tại nếu không có cơ chế bổ sung. Cần kiểm tra phép toán, không chỉ hình thức dữ liệu.
+Similarly, changing one value in a sorted array can break sortedness; binary search on a snapshot cannot be patched with simple arithmetic to deduce current results without additional mechanisms. Check the mathematical properties of the operation, not merely the data layout.
 
-## 9. Java 17+ hoàn chỉnh: prefix tĩnh + Fenwick delta
+## 9. Complete Java 17+: Static Prefix + Fenwick Delta
 
-Chương trình bên dưới dùng **đoạn nửa mở `[l,r)`**, cập nhật bằng phép gán **`update(index,newValue)`** và cung cấp `rebase()`. Nó dùng `clone()` để tách đầu vào của người gọi khỏi trạng thái bên trong.
+The program below uses **half-open ranges `[l,r)`**, assigns via **`update(index,newValue)`**, and provides `rebase()`. It uses `.clone()` to isolate caller inputs from internal state.
 
-- `baseSnapshot`: snapshot hiện tại, không thay đổi bởi `update`.
-- `current`: dữ liệu logic sau mọi cập nhật.
-- `basePrefix`: tổng tiền tố của snapshot, không đổi giữa hai lần rebase.
-- `deltaTree`: Fenwick lưu tổng những thay đổi **so với snapshot**.
-- `staticPart` và `deltaPart`: hai thành phần của tổng đoạn.
-- `sum`: tổng thật của current trên một đoạn.
-- Với mảng rỗng, `sum(0,0)=0` và mọi `update` đều không hợp lệ.
+- `baseSnapshot`: current snapshot, untouched by `update`.
+- `current`: logical data after all updates.
+- `basePrefix`: prefix sums of the snapshot, constant between rebases.
+- `deltaTree`: Fenwick tree storing the sum of changes **relative to the snapshot**.
+- `staticPart` and `deltaPart`: the two components of a range sum.
+- `sum`: true sum of `current` over a range.
+- For an empty array, `sum(0,0)=0` and any `update` is invalid.
 
-Lưu tệp **`StaticDeltaRangeSumDemo.java`**:
+Save as **`StaticDeltaRangeSumDemo.java`**:
 
 ~~~java
 import java.util.Arrays;
@@ -280,7 +280,7 @@ public final class StaticDeltaRangeSumDemo {
             rebase();
         }
 
-        // Lấy current làm snapshot mới; không thay giá trị logic.
+        // Snapshot current as the new base; logical values stay unchanged.
         void rebase() {
             baseSnapshot = current.clone();
             basePrefix = new long[baseSnapshot.length + 1];
@@ -290,7 +290,7 @@ public final class StaticDeltaRangeSumDemo {
             deltaTree = new long[baseSnapshot.length + 1];
         }
 
-        // Gán giá trị mới ở một vị trí.
+        // Assign a new value at one position.
         void update(int index, int newValue) {
             if (index < 0 || index >= current.length) {
                 throw new IndexOutOfBoundsException("Invalid index");
@@ -301,7 +301,7 @@ public final class StaticDeltaRangeSumDemo {
             }
             current[index] = newValue;
 
-            // Fenwick tree 1-based, lưu phần delta.
+            // 1-based Fenwick tree storing delta values.
             for (long p = index + 1L;
                     p <= current.length; p += p & -p) {
                 deltaTree[(int) p] += change;
@@ -375,14 +375,14 @@ public final class StaticDeltaRangeSumDemo {
 }
 ~~~
 
-Biên dịch/chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ~~~bash
 javac StaticDeltaRangeSumDemo.java
 java StaticDeltaRangeSumDemo
 ~~~
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ~~~text
 Initial [1,5): 3
@@ -397,130 +397,130 @@ All [0,6): 14
 Input unchanged: [5, -2, 7, 1, -3, 4]
 ~~~
 
-### Kiểm tra phép tính
+### Verifying the Calculations
 
-Ban đầu đoạn `[1,5)` gồm `[-2,7,1,-3]`, tổng 3. Hai cập nhật làm giá trị tại index 2 tăng 3 và tại index 4 tăng 5, nên tổng đoạn lên **3+3+5=11**. Phần tĩnh vẫn 3, phần delta là 8; tổng toàn mảng ban đầu 12, sau cập nhật là **20**.
+Initially `[1,5)` holds `[-2,7,1,-3]`, summing to `3`. Two updates increase index 2 by `3` and index 4 by `5`, raising the range sum to **`3+3+5=11`**. The static part stays `3`, the delta part is `8`; the total array sum starts at `12` and rises to **`20`**.
 
-Rebase lấy `[5,-2,10,1,2,4]` làm snapshot mới, nên tổng `[1,5)` vẫn 11 nhưng delta của đoạn ấy trở về 0. Sau đó thay index 0 từ 5 thành -1, tổng toàn mảng giảm 6 xuống **14**; đoạn `[0,3)` gồm `[-1,-2,10]` có tổng **7**. Mảng đầu vào `initial` của người gọi vẫn giữ nguyên.
+Rebasing snapshots `[5,-2,10,1,2,4]`, so the sum of `[1,5)` remains `11` while its delta resets to `0`. Next, changing index 0 from `5` to `-1` reduces the total array sum by `6` down to **`14`**; range `[0,3)` holds `[-1,-2,10]`, summing to **`7`**. The caller's `initial` array remains unchanged.
 
-### Chứng minh bất biến của mã
+### Proving the Code Invariant
 
-**Khởi tạo:** current được sao chép từ initial; baseSnapshot sao chép từ current, basePrefix phản ánh đúng snapshot, Fenwick delta bằng 0. Do đó mọi truy vấn trả đúng tổng current.
+**Initialization:** `current` is cloned from `initial`; `baseSnapshot` is cloned from `current`, `basePrefix` matches the snapshot, and the Fenwick delta tree is all zeros. Every query returns the exact sum of `current`.
 
-**Cập nhật:** `change=new-old` được cộng vào Fenwick ở một chỉ số logic. Mọi tổng đoạn chứa chỉ số ấy tăng change, các đoạn khác giữ nguyên; current cũng được gán thành new. Quan hệ current=base+delta tiếp tục đúng.
+**Update:** `change=new-old` is added to the Fenwick tree at one logical index. Every range sum containing that index increases by `change`, while others stay unchanged; `current` is assigned `new`. The relation `current=base+delta` continues to hold.
 
-**Rebase:** baseSnapshot sao chép current, prefix tính lại từ baseSnapshot và cây delta được đặt lại 0. Current không đổi; vì thế mọi truy vấn sau rebase trả cùng kết quả như ngay trước đó, nếu không có cập nhật mới xen vào.
+**Rebase:** `baseSnapshot` clones `current`, prefixes are recomputed from `baseSnapshot`, and the delta tree is zeroed. `current` does not change; thus every query immediately after rebase returns the exact same value as immediately before, provided no new updates intervene.
 
-**Truy vấn:** tổng cơ sở được tính từ hai giá trị basePrefix; tổng hiệu chỉnh từ hiệu hai tiền tố Fenwick. Theo đẳng thức tổng của base+delta, tổng trả về bằng tổng current của đúng đoạn yêu cầu.
+**Query:** the base sum comes from two `basePrefix` lookups; the adjustment sum comes from the difference of two Fenwick prefixes. By the additive identity `base+delta`, the returned sum equals the sum of `current` over the requested range.
 
-### Phân tích độ phức tạp Java
+### Java Complexity Analysis
 
-- Khởi tạo và `rebase()`: **Θ(n)** thời gian, cấp phát O(n) bộ nhớ cho snapshot, prefix và Fenwick.
-- `update`: **O(log(n+1))** thời gian; trường hợp gán giá trị bằng cũ là O(1).
-- `sum` hoặc `deltaPart`: **O(log(n+1))** do hai truy vấn Fenwick, O(1) trạng thái tạm.
-- `staticPart`: O(1) sau tiền xử lý.
-- Tổng bộ nhớ lưu giữ: **Θ(n)** cho các mảng `baseSnapshot`, `current`, `basePrefix`, `deltaTree`.
+- Initialization and `rebase()`: **`Θ(n)`** time, allocating `O(n)` memory for snapshot, prefix, and Fenwick tree.
+- `update`: **`O(log(n+1))`** time; assigning the same value again takes `O(1)`.
+- `sum` or `deltaPart`: **`O(log(n+1))`** from two Fenwick queries, `O(1)` temporary state.
+- `staticPart`: `O(1)` after preprocessing.
+- Total retained space: **`Θ(n)`** across `baseSnapshot`, `current`, `basePrefix`, and `deltaTree`.
 
-Các phép tổng sử dụng kiểu long. Với phần tử int và chiều dài mảng Java thực tế, tổng của các phần tử current nằm trong miền long; nếu mở rộng sang các phần tử long không có cận tổng, phải phân tích tràn số hoặc sử dụng kiểu số phù hợp. Mã **không hỗ trợ sử dụng đồng thời từ nhiều luồng**.
+Sums use `long`. With `int` elements and practical Java array lengths, sums of `current` fit in `long`; extending to unbounded `long` elements requires overflow analysis or a wider numeric type. This code **does not support concurrent access from multiple threads**.
 
-## 10. Những ví dụ khác của tách tĩnh và động
+## 10. Other Examples of Separating Static and Dynamic Data
 
-### 10.1. Nén tọa độ
+### 10.1. Coordinate compression
 
-Nếu tập khóa có thể xuất hiện được **biết trước**, hãy sắp các khóa phân biệt rồi ánh xạ mỗi khóa sang chỉ số 0..k−1. Bảng ánh xạ là phần tĩnh; bộ đếm hoặc Fenwick theo các chỉ số nén là phần động.
+If the set of possible keys is **known upfront**, sort distinct keys and map each to index `0..k−1`. The mapping table is static; counters or a Fenwick tree indexed by compressed ranks are dynamic.
 
-**Offline:** biết trước toàn bộ khóa của cập nhật/truy vấn nên có thể nén một lần, kể cả khóa xuất hiện trong sự kiện tương lai.
+**Offline:** all keys in updates/queries are known beforehand, allowing one-time compression including keys appearing in future events.
 
-**Online:** nếu một khóa chưa có trong bảng xuất hiện bất ngờ, chỉ mục nén tĩnh có thể không đủ. Thêm khóa giữa dãy đã sắp có thể làm dịch chỉ số và khiến các bảng dẫn xuất cũ sai. Cần cấu trúc động, bộ chỉ mục bổ sung hoặc tái nén có kiểm soát.
+**Online:** if a key absent from the table arrives unexpectedly, a static compressed index may fail. Inserting a key into the middle of a sorted sequence shifts indices and invalidates old derived tables. You need a dynamic structure, auxiliary indices, or controlled re-compression.
 
-### 10.2. Dãy đã sắp xếp và tìm kiếm
+### 10.2. Sorted sequences and searching
 
-Mảng `[1,3,5,7]` cho phép tìm nhị phân. Nếu thay phần tử thứ hai thành 9, mảng thành `[1,9,5,7]`, không còn sắp xếp. Sự thay đổi chỉ ở một vị trí, nhưng **bất biến dùng cho binary search đã bị phá**. Việc giữ một bản đã sắp của snapshot không tự đảm bảo truy vấn tìm kiếm trên current đúng.
+Array `[1,3,5,7]` supports binary search. Changing the second element to `9` produces `[1,9,5,7]`, which is no longer sorted. Only one position changed, yet **the invariant required for binary search broke**. Keeping a sorted snapshot does not automatically guarantee search queries over `current` remain right.
 
-Phải duy trì thứ tự lúc cập nhật, tái sắp xếp hoặc dùng cấu trúc tìm kiếm động. Đây là ví dụ cho thấy không thể áp dụng cùng phép hiệu chỉnh tổng đoạn cho mọi loại truy vấn.
+You must maintain order on updates, re-sort, or use a dynamic search structure. This shows that the same range-sum adjustment trick cannot be applied blindly to every query type.
 
-### 10.3. Đồ thị có cấu trúc tĩnh
+### 10.3. Graphs with static topology
 
-Tập đỉnh/cạnh không đổi có thể được lưu trong danh sách kề cố định, còn trọng số cạnh có thể được lưu riêng. Nhưng khi trọng số thay đổi, khoảng cách ngắn nhất tính trước đó có thể không còn đúng. Ta tái sử dụng **cấu trúc kết nối**, không mặc nhiên tái sử dụng **mọi kết quả thuật toán phụ thuộc trọng số**.
+Fixed vertices and edges can be stored in static adjacency lists, while edge weights reside separately. Yet when weights change, previously computed shortest paths may become invalid. We reuse **connectivity topology**, not automatically **all weight-dependent algorithmic results**.
 
-### 10.4. Xử lý cập nhật theo đợt
+### 10.4. Batch update processing
 
-Nếu nhận hàng nghìn phép **cộng thêm giá trị vào đoạn** rồi chỉ xuất mảng sau tất cả cập nhật, dùng mảng hiệu có thể thực hiện mỗi cập nhật trong O(1) và kết quả cuối cùng bằng một lần cộng dồn O(n). Nhưng nếu phải trả tổng đoạn **giữa các cập nhật**, chỉ ghi mảng hiệu rồi chờ đến cuối không đủ. Phải phân biệt rõ **offline** và **online**, đặc biệt là phiên bản dữ liệu cần trả lời cho mỗi truy vấn.
+Given thousands of **range-add** operations where only the final array is output afterward, a difference array performs each update in `O(1)` and produces the final array in a single `O(n)` cumulative pass. However, if range sums must be answered **between updates**, merely recording a difference array until the end is insufficient. Distinguish **offline** from **online**, especially which data version each query must observe.
 
-## 11. Kiểm soát phiên bản và dữ liệu dẫn xuất
+## 11. Versioning and Derived Data
 
-Một snapshot thường có mốc phiên bản, ví dụ V0, V1. Một delta cần được hiểu là **các thay đổi phát sinh sau snapshot nào**. Truy vấn phải kết hợp các phần **cùng mốc logic**.
+A snapshot typically carries a version tag, e.g. `V0`, `V1`. A delta must be understood as **changes occurring after a specific snapshot**. Queries must combine parts belonging to the **same logical point**.
 
 ~~~text
 V0: snapshot=[5,-2,7], delta=[]
-U1: set(2,10)  -> delta +3 ở index 2
+U1: set(2,10)  -> delta +3 at index 2
 Q1: sum[0,3)   -> 13
 Rebase: snapshot=[5,-2,10], delta=[]
-Q1 nếu hỏi lại -> vẫn 13
-U2: set(0,-1)  -> delta -6 ở index 0
+Q1 if queried again -> still 13
+U2: set(0,-1)  -> delta -6 at index 0
 Q2: sum[0,3)   -> 7
 ~~~
 
-Nếu snapshot đã gộp U1 thì không được cộng U1 thêm lần nữa. Nếu log sự kiện giữ nguyên để audit, phải tách **log lịch sử** khỏi **delta đang hoạt động**. Trường hợp cần hỏi dữ liệu ở một thời điểm cũ, phải giữ snapshot hoặc đủ lịch sử để khôi phục phiên bản đó; mô hình chỉ giữ trạng thái hiện tại không tự hỗ trợ truy vấn lịch sử.
+If a snapshot has already folded in `U1`, never add `U1` again. If an event log is kept for auditing, separate the **historical audit log** from **active deltas**. To query data as of an older point in time, keep snapshots or sufficient history to reconstruct that version; a model holding only current state does not automatically support historical queries.
 
-Một hệ thống có nhiều người cập nhật đồng thời cần bảo đảm truy vấn không đọc một nửa trạng thái mới và một nửa trạng thái cũ. Đây là vấn đề nhất quán dữ liệu, không được giải quyết chỉ bằng việc phân chia biến base và delta.
+A system with concurrent writers must ensure queries never read half new state and half old state. That is a data consistency problem not solved merely by splitting variables into `base` and `delta`.
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-1. **Dùng prefix cũ như kết quả hiện tại:** đã sửa current nhưng chưa cộng delta/tái xây.
-2. **Cộng lại sự kiện đã nằm trong snapshot mới:** đếm trùng cập nhật sau rebase.
-3. **Xóa delta trước khi snapshot được cập nhật:** làm mất thay đổi từ truy vấn.
-4. **Dùng `new-base` làm gia số mỗi lần sửa:** sai nếu cập nhật lặp một chỉ số. Dùng `new-current` để cộng gia số hoặc **gán** delta bằng `new-base`.
-5. **Dùng int cho `new-old`:** có thể tràn trước khi gán long; ép kiểu trước phép trừ.
-6. **Nhầm đoạn đóng và nửa mở:** `prefix[r]-prefix[l]` là tổng `[l,r)`, không phải đoạn đóng `[l,r]`.
-7. **Quên n=0:** không có chỉ số hợp lệ để cập nhật; `sum(0,0)` có thể trả 0 theo hợp đồng.
-8. **Làm lộ tham chiếu mutable tới snapshot:** mã bên ngoài sửa base khiến prefix không còn đúng.
-9. **Nhầm số sự kiện với số vị trí còn thay đổi:** cập nhật có thể triệt tiêu nhau.
-10. **Coi kết quả min/max là tuyến tính theo delta:** `min(base+delta)` nói chung không bằng `min(base)+min(delta)`.
-11. **Không cập nhật chỉ số đã sắp/nén:** thứ tự hoặc ánh xạ có thể sai khi có khóa mới.
-12. **Tái xây sau mọi cập nhật mà không tính chi phí:** có thể thành O(un) với u lần sửa.
-13. **Cho rằng Fenwick trên delta nhanh hơn Fenwick trực tiếp:** cùng cận O(log n); ưu thế chủ yếu là kiến trúc và tái sử dụng snapshot.
-14. **Không bảo đảm tính nhất quán khi nhiều luồng:** một truy vấn có thể đọc prefix và delta khác phiên bản.
+1. **Serving stale prefixes as current results:** mutating `current` without adding deltas or rebuilding.
+2. **Re-applying events already merged into a new snapshot:** double-counting updates after rebasing.
+3. **Clearing deltas before the snapshot is updated:** losing changes from queries.
+4. **Using `new-base` as an additive increment on every edit:** fails when the same index is updated repeatedly. Use `new-current` for additive increments, or **assign** `delta` as `new-base`.
+5. **Using `int` for `new-old`:** can overflow before assigning to `long`; cast before subtracting.
+6. **Confusing closed and half-open ranges:** `prefix[r]-prefix[l]` is the sum of `[l,r)`, not closed `[l,r]`.
+7. **Forgetting `n=0`:** no valid indices exist to update; `sum(0,0)` can return `0` per contract.
+8. **Exposing mutable references to the snapshot:** external code mutating `base` invalidates `prefix`.
+9. **Confusing event count with changed-position count:** updates can cancel each other out.
+10. **Assuming min/max behaves linearly with deltas:** `min(base+delta)` generally does not equal `min(base)+min(delta)`.
+11. **Failing to update sorted/compressed indices:** order or mappings break when new keys arrive.
+12. **Rebuilding after every update without counting cost:** can degrade to `O(un)` across `u` edits.
+13. **Assuming Fenwick-on-deltas is faster than direct Fenwick:** same `O(log n)` bound; its main benefits are architecture and snapshot reuse.
+14. **Neglecting multi-threaded consistency:** a query could read mismatched versions of `prefix` and `delta`.
 
-## 13. Kiểm thử theo bất biến
+## 13. Invariant-Based Testing
 
-Nên giữ một mảng tham chiếu cập nhật trực tiếp rồi so sánh kết quả mọi truy vấn của cấu trúc với tổng được tính bằng vòng lặp. Trên mảng ngắn, có thể xét tất cả cặp biên `0≤l≤r≤n`.
+Maintain a directly updated reference array and compare every query result of the structure against a loop sum. On short arrays, test all endpoint pairs `0≤l≤r≤n`.
 
-| Trường hợp | Thao tác | Kết quả cần kiểm chứng |
+| Case | Operations | Outcome to verify |
 |---|---|---|
-| Mảng rỗng | `sum(0,0)` | 0 |
-| Một phần tử | `[7]` rồi `update(0,-2)` | Tổng -2 |
-| Nhiều lần sửa cùng index | `7→10→6→7` | Delta ròng = 0 |
-| Cập nhật ngoài đoạn | Sửa index 0, hỏi `[2,5)` | Tổng không đổi |
-| Cập nhật trong đoạn | Sửa index 2 từ 7 thành 10 | Tổng đoạn chứa 2 tăng 3 |
-| Đoạn rỗng | `sum(3,3)` | 0 |
-| Rebase | Hỏi lại mọi đoạn ngay sau rebase | Tổng không đổi; delta đoạn = 0 |
-| Giá trị cực trị | `MIN_VALUE→MAX_VALUE` | Gia số phải tính bằng long |
-| Chỉ số sai | `update(-1,x)` hay `sum(3,2)` | Lỗi theo hợp đồng |
-| Sao chép dữ liệu đầu vào | Sửa mảng ngoài sau khi tạo Index | Nội bộ không bị thay đổi |
+| Empty array | `sum(0,0)` | `0` |
+| Single element | `[7]` then `update(0,-2)` | Sum `-2` |
+| Repeated edits to same index | `7→10→6→7` | Net delta `= 0` |
+| Update outside range | Edit index 0, query `[2,5)` | Sum unchanged |
+| Update inside range | Edit index 2 from 7 to 10 | Sums of ranges containing 2 increase by 3 |
+| Empty range | `sum(3,3)` | `0` |
+| Rebase | Re-query all ranges right after rebase | Sums unchanged; delta part `= 0` |
+| Extreme values | `MIN_VALUE→MAX_VALUE` | Increment must be computed in `long` |
+| Invalid indices | `update(-1,x)` or `sum(3,2)` | Error per contract |
+| Defensive input copy | Mutate caller array after constructing `Index` | Internal state unaffected |
 
-**Gợi ý kiểm thử ngẫu nhiên:**
+**Randomized testing suggestion:**
 
-1. Sinh mảng ngắn với số âm, số 0 và số dương.
-2. Thực hiện chuỗi cập nhật, truy vấn đoạn và rebase xen kẽ.
-3. Sau mỗi thao tác, chọn nhiều đoạn và so `sum(l,r)` với tổng quét từ mảng tham chiếu.
-4. Kiểm tra luôn `sum(l,r)=staticPart(l,r)+deltaPart(l,r)`.
-5. Ngay sau rebase, mọi `deltaPart(l,r)` phải bằng 0.
-6. Thử cập nhật lặp, hoàn tác, mảng rỗng, một phần tử và biên số int.
+1. Generate short arrays containing negative numbers, zeros, and positive numbers.
+2. Execute interleaved sequences of updates, range queries, and rebases.
+3. After each step, check multiple ranges by comparing `sum(l,r)` against a direct scan of the reference array.
+4. Always assert `sum(l,r)=staticPart(l,r)+deltaPart(l,r)`.
+5. Immediately after rebase, every `deltaPart(l,r)` must equal `0`.
+6. Include repeated updates, rollbacks, empty arrays, single elements, and `int` boundary values.
 
-Bài kiểm thử này có khả năng phát hiện lỗi cập nhật sai dấu, cộng lặp, sai biên Fenwick và lỗi sau tái xây. Kiểm thử không thay cho chứng minh, nhưng giúp xác nhận cài đặt có giữ bất biến trên nhiều trạng thái trung gian.
+This test suite catches wrong-sign updates, double additions, Fenwick boundary bugs, and post-rebase bugs. Testing does not replace proofs, yet confirms the implementation preserves invariants across many intermediate states.
 
-## 14. Checklist trước khi thiết kế
+## 14. Pre-Design Checklist
 
-- Phần nào của dữ liệu thật sự **bất biến** trong giai đoạn truy vấn?
-- Cập nhật được phép là thay **điểm**, cộng **đoạn**, thêm/xóa phần tử, đổi tập khóa hay đổi quan hệ thứ tự?
-- Kết quả tiền xử lý có phụ thuộc vào phần động không? Nếu có, cần cập nhật hay xây lại gì?
-- Phép truy vấn có cho phép tách **kết quả cơ sở + hiệu chỉnh** một cách toán học không?
-- Các cập nhật lặp một chỉ số được biểu diễn bằng **gia số** hay **delta ròng**?
-- Một truy vấn cần thấy **phiên bản dữ liệu nào**? Log có chứa những sự kiện đã gộp vào snapshot không?
-- Số phần tử n, số cập nhật u, số truy vấn q và ngân sách RAM có ủng hộ tiền xử lý không?
-- Có cần tái xây định kỳ không, và chi phí tái xây đã được tính vào tổng thời gian chưa?
-- Đã thử mảng rỗng, đoạn rỗng, cập nhật lặp, hoàn tác và tràn `int` chưa?
-- Có truy cập đồng thời không? Nếu có, các phần base/prefix/delta/current được đồng bộ ra sao?
+- Which part of the data is genuinely **immutable** during the query phase?
+- Are allowed updates **point** edits, **range** additions, insertions/deletions, key-set changes, or order changes?
+- Does preprocessed data depend on the dynamic part? If so, what must be updated or rebuilt?
+- Does the query operation mathematically allow splitting into **base result + adjustment**?
+- Are repeated updates to one index represented as **increments** or **net deltas**?
+- Which **data version** must a query observe? Does the log contain events already merged into the snapshot?
+- Do element count `n`, update count `u`, query count `q`, and RAM budget favor preprocessing?
+- Is periodic rebasing needed, and is rebuild cost included in total runtime?
+- Have empty arrays, empty ranges, repeated updates, rollbacks, and `int` overflow been tested?
+- Is there concurrent access? If so, how are `base`/`prefix`/`delta`/`current` synchronized?
 
-**Kết luận:** tách dữ liệu tĩnh khỏi dữ liệu thay đổi chỉ có ý nghĩa khi **snapshot, delta và kết quả dẫn xuất được định nghĩa bằng bất biến nhất quán**. Với tổng đoạn, ta có thể dùng tiền tố tĩnh cộng tổng các hiệu chỉnh động; với những phép toán không có cách tách tương ứng, cần một cấu trúc động khác hoặc tái tiền xử lý. Lựa chọn đúng luôn dựa trên **hợp đồng cập nhật, truy vấn và tổng chi phí thực tế**.
+**Conclusion:** separating static data from mutable data only works when **snapshot, delta, and derived results are governed by a consistent invariant**. For range sums, static prefixes plus dynamic adjustments work cleanly; for operations lacking a matching decomposition, choose another dynamic structure or re-preprocess. The right choice always rests on **the update contract, query semantics, and total actual cost**.

@@ -1,115 +1,115 @@
-# Dọn môi trường thử nghiệm theo tag và kiểm tra phụ thuộc
+# Cleaning Up Sandbox Environments by Tag and Checking Dependencies
 
-## 1. Vì sao dọn môi trường thử nghiệm là một bài toán hạ tầng?
+## 1. Why Is Sandbox Cleanup an Infrastructure Problem?
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học sử dụng tài khoản, RAM, VPC, ECS, OSS, RDS, container, serverless và các dịch vụ sự kiện của Alibaba Cloud để xây dựng ứng dụng. Các bài thực hành và pipeline CI/CD có thể tạo ra hàng chục tài nguyên chỉ dùng trong vài giờ hoặc vài ngày: ECS, disk, EIP, NAT Gateway, load balancer, ACK, RDS, bucket OSS, log, snapshot và thành phần mạng. Nếu những tài nguyên này bị bỏ quên, chi phí vẫn phát sinh dù ứng dụng đã ngừng chạy.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners use Alibaba Cloud accounts, RAM, VPC, ECS, OSS, RDS, containers, serverless, and event services to build applications. Hands-on labs and CI/CD pipelines can spin up dozens of ephemeral resources for just hours or days: ECS instances, disks, EIPs, NAT Gateways, load balancers, ACK clusters, RDS instances, OSS buckets, logs, snapshots, and networking. Left forgotten, those resources keep generating charges long after the app stops running.
 
-**Dọn môi trường thử nghiệm theo tag** là quy trình tìm những tài nguyên được xác nhận thuộc một phiên thử nghiệm, phân tích các phụ thuộc, xác định phạm vi dữ liệu cần giữ, rồi xóa hoặc giải phóng theo một kế hoạch có thể kiểm tra. Tag giúp tìm và phân loại tài nguyên, nhưng **tag không đủ để chứng minh một tài nguyên có thể xóa an toàn**. VPC dùng chung, backup có giá trị, bucket có dữ liệu cần lưu hoặc một tài nguyên chưa được gắn tag có thể khiến thao tác xóa sai phạm vi.
+**Tag-based sandbox cleanup** is the process of finding resources verified to belong to a test batch, analyzing dependencies, identifying data that must be retained, and deleting or releasing assets via an auditable plan. Tags help locate and classify resources, yet **tags alone never prove a resource is safe to delete**. Shared VPCs, valuable backups, buckets holding retained data, or untagged child resources can easily cause an unsafe cleanup scope.
 
-Bài thuộc chương **IaC và tự động hóa**, với các mục tiêu:
+This lesson belongs to the **IaC and Automation** chapter, with the following objectives:
 
-- Thiết kế **hợp đồng tag** cho môi trường tạm, phân biệt tài nguyên thuộc riêng phiên thử nghiệm và tài nguyên được chia sẻ.
-- Kiểm kê theo **account, region, loại tài nguyên, resource ID**, kết hợp Resource Center, Tag API và API của từng dịch vụ.
-- Xây dựng **đồ thị phụ thuộc** để biết thành phần nào cần gỡ trước, thành phần nào phải giữ lại.
-- Thiết kế cơ chế **dry-run, bản kê đóng băng, duyệt kế hoạch và kiểm tra lại trước khi xóa**.
-- Thực hiện cleanup có kiểm soát đối với ECS, ACK, OSS, RDS, VPC/vSwitch, NAT, EIP, load balancer và tài nguyên còn lại.
-- Theo dõi tài nguyên và chi phí sau khi xóa, xử lý trường hợp xóa dở hoặc còn phát sinh phí.
+- Design a **tag contract** for temporary environments, distinguishing batch-owned resources from shared infrastructure.
+- Inventory resources across **account, region, resource type, and resource ID** using Resource Center, the Tag API, and per-service APIs.
+- Build a **dependency graph** to determine teardown order and identify resources that must stay intact.
+- Implement **dry-run planning, frozen manifests, plan approval, and pre-delete revalidation**.
+- Execute controlled teardown across ECS, ACK, OSS, RDS, VPC/vSwitch, NAT, EIP, load balancers, and lingering assets.
+- Verify post-cleanup resources and billing, handling partial deletions or residual charges.
 
-Trong suốt bài, những tên account, region, tag và tài nguyên đều là **ví dụ giả định**. Không dùng trực tiếp danh sách ví dụ để xóa tài nguyên trong tài khoản thật.
+Throughout this lesson, all account names, regions, tags, and resource IDs are **hypothetical examples**. Never run deletions using example lists against real accounts.
 
-## 2. Định nghĩa phạm vi: tài nguyên nào thực sự thuộc phiên thử nghiệm?
+## 2. Defining Scope: Which Resources Truly Belong to the Test Batch?
 
-### 2.1. Tag phải mô tả mục đích và vòng đời
+### 2.1. Tags Must Express Purpose and Lifecycle
 
-Giả sử đội phát triển tạo môi trường kiểm thử tạm cho nhánh Java/Spring Boot. Mỗi lần dựng môi trường có một **environment ID** không trùng nhau, chẳng hạn `pr-248-20261129`. Bộ tag có thể được quy ước như sau:
+Suppose a development team creates an ephemeral test environment for a Java/Spring Boot branch. Each spin-up carries a unique **environment ID**, such as `pr-248-20261129`. A clear tag contract might look like:
 
-| Tag | Giá trị ví dụ | Ý nghĩa khi cleanup |
+| Tag | Example value | Cleanup meaning |
 | --- | --- | --- |
-| `environment` | `sandbox` | Chỉ rõ môi trường tạm, phân biệt `production` |
-| `cleanup-batch` | `pr-248-20261129` | Định danh **duy nhất** của đợt tạo môi trường |
-| `owner` | `team-platform` | Nhóm xác nhận tài nguyên còn cần thiết hay không |
-| `managed-by` | `terraform`, `ros`, `manual` | Chỉ ra hệ thống gốc có quyền quản lý vòng đời |
-| `expires-at` | `2026-12-01T12:00:00Z` | Thời điểm sớm nhất được xem xét cleanup; phải xác minh thời gian UTC |
-| `data-class` | `synthetic` | Phân biệt dữ liệu giả lập với dữ liệu có yêu cầu lưu giữ |
-| `cleanup-policy` | `review-required` | Ghi cách xử lý đã thống nhất, không tự biến thành quyền xóa |
-| `protect` | `true` | Chặn thao tác xóa tự động dù các tag khác khớp |
+| `environment` | `sandbox` | Marks ephemeral environment, distinct from `production` |
+| `cleanup-batch` | `pr-248-20261129` | **Unique** identifier for that provisioning batch |
+| `owner` | `team-platform` | Team responsible for confirming whether assets remain needed |
+| `managed-by` | `terraform`, `ros`, `manual` | Identifies which system owns lifecycle management |
+| `expires-at` | `2026-12-01T12:00:00Z` | Earliest timestamp eligible for cleanup; parse strictly in UTC |
+| `data-class` | `synthetic` | Distinguishes synthetic test data from data subject to retention |
+| `cleanup-policy` | `review-required` | Documents agreed handling; never grants deletion authority by itself |
+| `protect` | `true` | Blocks automated deletion even if every other tag matches |
 
-Quy ước trên do **đội triển khai định nghĩa**, không phải tag hệ thống mặc định Alibaba Cloud. Tên tag và giá trị là chuỗi **phân biệt chữ hoa/thường**; ví dụ `Sandbox` khác `sandbox`. Tag cũng có thể bị sửa hoặc xóa, vì vậy cần kết hợp quyền RAM, tag policy, audit và kiểm tra chủ sở hữu.
+This convention is **team-defined**, not a default Alibaba Cloud system tag set. Tag keys and values are **case-sensitive** strings (e.g., `Sandbox` differs from `sandbox`). Because tags can be altered or removed, combine them with RAM controls, tag policies, auditing, and owner verification.
 
-Không chọn tài nguyên bằng điều kiện quá rộng như **chỉ có `environment=sandbox`** hoặc “tên có chứa test”. Điều kiện chọn phải đồng thời ràng buộc **account cho phép, region cho phép, cleanup-batch chính xác, owner, thời điểm hết hạn và trạng thái bảo vệ**.
+Never select cleanup targets using overly broad filters like **`environment=sandbox` alone** or “name contains test.” Selection must simultaneously enforce **allowed account, allowed region, exact `cleanup-batch`, owner, expiration timestamp, and protection status**.
 
-### 2.2. Phân biệt phạm vi sở hữu và phụ thuộc
+### 2.2. Distinguishing Ownership Scope from Dependencies
 
-Một môi trường tạm thường sử dụng tài nguyên chung:
+Ephemeral environments frequently attach to shared infrastructure:
 
-| Tài nguyên | Thuộc môi trường thử? | Hướng xử lý |
+| Resource | Owned by test batch? | Handling |
 | --- | --- | --- |
-| ECS tạo riêng cho phiên `pr-248` | Có, nếu ID/account/tag được xác minh | Ứng viên xóa sau khi kiểm tra disk, snapshot, EIP và dependency |
-| RDS dữ liệu giả lập tạo riêng | Có, nhưng có dữ liệu | Kiểm tra backup, replica, retention và xác nhận dữ liệu không cần giữ |
-| OSS bucket chứa file thử nghiệm | Có thể | Kiểm tra versioning, multipart uploads, WORM và dữ liệu ngoài scope |
-| VPC chung của phòng lab | Không | **Giữ lại** dù ECS bên trong có tag của phiên thử |
-| vSwitch riêng nằm trong VPC chung | Có thể | Chỉ xóa sau khi chắc chắn không còn ENI, ECS, RDS, NAT hoặc tài nguyên khác tham chiếu |
-| EIP do phiên thử mua riêng | Có thể | Kiểm tra đang gắn với NAT/ALB/ECS nào, gỡ liên kết trước khi release |
-| RAM role dùng cho nhiều pipeline | Không | Không xóa chỉ vì một pipeline có tag trùng |
-| Logstore, snapshot, backup giữ để điều tra | Có thể được sinh từ phiên thử, nhưng cần lưu | Gắn `protect=true` hoặc đưa vào kế hoạch giữ có owner/retention |
+| ECS created specifically for `pr-248` | Yes, once ID/account/tags are verified | Deletion candidate after checking disks, snapshots, EIPs, and dependencies |
+| RDS with synthetic data created for batch | Yes, yet holds data | Check backups, replicas, retention, and confirm data is disposable |
+| OSS bucket holding test files | Possibly | Check versioning, multipart uploads, WORM, and out-of-scope data |
+| Shared lab VPC | No | **Retain**, even if ECS instances inside carry batch tags |
+| Dedicated vSwitch inside shared VPC | Possibly | Delete only after proving zero ENIs, ECS, RDS, NAT, or external refs remain |
+| EIP purchased solely for batch | Possibly | Check NAT/ALB/ECS bindings and disassociate before releasing |
+| RAM role shared across pipelines | No | Never delete merely because one pipeline tagged it |
+| Logstores, snapshots, backups kept for triage | Possibly created by batch, yet needed | Mark `protect=true` or move under retained plan with owner/retention |
 
-**Nguyên tắc sở hữu:** một tài nguyên sử dụng **phụ thuộc của môi trường thử** không đương nhiên được phép xóa phụ thuộc đó. Ví dụ, xóa ECS dùng chung VPC không cho phép xóa luôn VPC. Ngược lại, một phụ thuộc do môi trường thử sở hữu có thể bị sử dụng bởi hệ thống ngoài phạm vi; lúc đó phải dừng và điều tra.
+**Ownership principle:** a batch resource **depending on** shared infrastructure never grants permission to delete that shared dependency—deleting an ECS inside a shared VPC never authorizes deleting the VPC. Conversely, a batch-owned resource referenced by an out-of-scope consumer must halt cleanup for investigation.
 
-### 2.3. Điều kiện đủ để một tài nguyên là ứng viên
+### 2.3. Minimum Criteria for a Cleanup Candidate
 
-Một tài nguyên chỉ được đưa vào **bản kê ứng viên**, chưa phải lệnh xóa, khi đáp ứng:
+A resource enters the **candidate manifest**—not a deletion command—only when all of these hold:
 
-1. `accountId` khớp allowlist và `regionId` thuộc danh sách được duyệt.
-2. `cleanup-batch` trùng chính xác phiên thử và `environment` thuộc tập môi trường được phép.
-3. `owner` đã xác nhận không còn nhu cầu sử dụng; `expires-at` đã qua và được phân tích theo UTC.
-4. Không có `protect=true`, legal hold, chính sách lưu giữ, cảnh báo sản xuất hoặc yếu tố tương đương.
-5. Đã biết **ai tạo, ai đang dùng, ai đang tham chiếu**, và cách trả lại trạng thái trong trường hợp cần phục hồi.
-6. Những thao tác có thể tác động dây chuyền đã được xem xét riêng ở cấp dịch vụ.
+1. `accountId` matches the allowlist and `regionId` falls within approved regions.
+2. `cleanup-batch` matches the exact test batch and `environment` belongs to eligible sandbox tiers.
+3. `owner` confirms the resource is no longer needed, and `expires-at` has passed when parsed in UTC.
+4. No `protect=true`, legal hold, retention lock, production alert, or equivalent block exists.
+5. **Who created it, who uses it, who references it**, and how to recover if needed are all known.
+6. Potential cascading service effects have been reviewed per service.
 
-Thiếu tag, thiếu thông tin hoặc có kết quả mâu thuẫn phải được đánh dấu **REVIEW/BLOCKED**, không mặc định là có thể xóa.
+Missing tags, incomplete metadata, or conflicting signals must mark the item **`REVIEW`/`BLOCKED`**, never eligible for deletion by default.
 
-## 3. Kiểm kê tài nguyên trên Alibaba Cloud
+## 3. Inventorying Resources on Alibaba Cloud
 
-### 3.1. Kiểm tra danh tính và vùng tìm kiếm
+### 3.1. Verifying Identity and Target Region
 
-Trước khi thu thập hay thay đổi tài nguyên, xác nhận profile CLI đúng với account được phép:
+Before querying or modifying resources, confirm your CLI profile targets an authorized account:
 
 ~~~bash
-# Các lệnh minh họa chỉ đọc. Thay profile bằng profile thực được cấp.
+# Read-only illustrative commands. Replace profile with your assigned profile.
 aliyun configure list
 aliyun configure get --profile lab-readonly profile mode region
 aliyun sts get-caller-identity --profile lab-readonly
 ~~~
 
-Từ kết quả STS, đối chiếu **AccountId và Arn/role** với bản kê tài khoản của đội vận hành. Không dựa vào tên profile `lab-readonly` để kết luận quyền thực tế. Nếu môi trường dùng nhiều region hoặc nhiều account, lặp lại bước xác minh theo từng **đường credential** tương ứng.
+Cross-check **AccountId and Arn/role** from STS against your team's account inventory. Never trust a profile name like `lab-readonly` alone as proof of permissions. Repeat identity checks for every **credential path** when operating across multiple regions or accounts.
 
-### 3.2. Resource Center và Tag API dùng để làm gì?
+### 3.2. What Resource Center and the Tag API Provide
 
-**Resource Center** cung cấp giao diện tra cứu tài nguyên trên nhiều sản phẩm và region; có thể lọc theo **tag, region, loại tài nguyên, resource group và resource ID**, rồi xuất CSV để xem xét. Theo tài liệu hiện hành, Resource Center **không trực tiếp release hoặc delete tài nguyên**. Công việc xóa phải thực hiện trong dịch vụ tương ứng hoặc thông qua công cụ IaC sở hữu tài nguyên.
+**Resource Center** lets you search across products and regions, filtering by **tags, region, resource type, resource group, and resource ID**, and export CSVs for inspection. Per current documentation, Resource Center **does not directly release or delete resources**—deletions happen inside the respective product or through the owning IaC tool.
 
-Đối với tự động hóa:
+For automation:
 
-- **Resource Center `SearchResources`:** tìm tài nguyên trong account hiện tại được cấp quyền, lọc theo `Tag`, `RegionId`, `ResourceType` và một số điều kiện khác. Bộ lọc `Tag` của API nhận **chuỗi JSON**, ví dụ `{"key":"cleanup-batch","value":"pr-248-20261129"}` với `MatchType=Contains` theo đặc tả API. Kết quả có phân trang `NextToken`; mặc định chỉ trả tối đa **20 bản ghi** nếu không điều chỉnh `MaxResults`.
-- **Tag API `ListTagResources`:** tra các tài nguyên gắn tag trên những dịch vụ được hỗ trợ, có phân trang và yêu cầu region theo loại tài nguyên. Thường cần xử lý nhiều region và resource type.
-- **API từng dịch vụ:** `DescribeInstances` (ECS), API của RDS, OSS, VPC, ACK, Load Balancer… dùng để lấy trạng thái và **phụ thuộc thực tế**, kể cả tài nguyên không được tổng hợp đầy đủ bởi lớp tra cứu tập trung.
+- **Resource Center `SearchResources`:** queries resources accessible in the current account, filtering by `Tag`, `RegionId`, `ResourceType`, and other conditions. Its `Tag` filter accepts **JSON strings** such as `{"key":"cleanup-batch","value":"pr-248-20261129"}` with `MatchType=Contains` per API spec. Results paginate via `NextToken` and default to at most **20 records** unless `MaxResults` is raised.
+- **Tag API `ListTagResources`:** queries tagged resources across supported services with pagination, requiring region per resource type and often iteration across regions and types.
+- **Per-service APIs:** `DescribeInstances` (ECS) plus RDS, OSS, VPC, ACK, and Load Balancer APIs retrieve live statuses and **actual dependencies**, catching child assets missed by centralized search.
 
-Resource Center và Tag API **chỉ thấy phạm vi được quyền truy cập và những loại tài nguyên được hỗ trợ**. Không được suy rằng kết quả trống có nghĩa tài khoản hết tài nguyên. Cần kiểm tra account/region, quyền RAM, phân trang, phạm vi loại tài nguyên và danh sách còn tính phí.
+Resource Center and the Tag API **see only permitted scopes and supported resource types**. Never conclude an empty result means zero resources remain. Check account/region, RAM policies, pagination, type coverage, and billing records.
 
-### 3.3. Mẫu truy vấn read-only và lưu bằng chứng
+### 3.3. Read-Only Query Example and Evidence Capture
 
-Ví dụ đọc ECS ở một region; trên CLI mới hoặc plugin có thể khác tên tham số nên phải xem `--help` của phiên bản đang chạy:
+Example querying ECS in one region (newer CLI plugins may rename parameters—check `--help` for your installed build):
 
 ~~~bash
-# Kiểm tra cú pháp mà chưa thay đổi resource.
+# Inspect syntax without touching cloud resources.
 aliyun ecs DescribeInstances --help
 
-# Lấy danh sách ECS qua API truyền thống.
+# Fetch ECS list via traditional OpenAPI syntax.
 aliyun ecs DescribeInstances \
   --RegionId cn-hangzhou \
   --profile lab-readonly
 ~~~
 
-Trong script kiểm kê có thể gọi `SearchResources` theo API/SDK chính thức và lưu kết quả đã phân trang. Với mỗi resource, cần ghi tối thiểu:
+Inventory scripts can call `SearchResources` via official SDK/APIs while exhausting pagination. For every discovered resource, record at minimum:
 
 ~~~json
 {
@@ -136,127 +136,127 @@ Trong script kiểm kê có thể gọi `SearchResources` theo API/SDK chính th
 }
 ~~~
 
-Mọi ID ở đây là **ID ví dụ**, không dùng như ID thật. Bản kê phải có **thời điểm quan sát**, vì phụ thuộc có thể thay đổi sau khi quét. Phải giữ cả kết quả gốc, phương thức truy vấn, số trang và `NextToken` đã xử lý để có thể kiểm toán tính đầy đủ.
+All IDs here are **illustrative placeholders**. Inventories must record an **observation timestamp**, as dependencies can shift after scanning. Retain raw query metadata, method used, page counts, and processed `NextToken` values to audit completeness.
 
-### 3.4. Những lớp dễ bị bỏ sót
+### 3.4. Commonly Missed Layers
 
-- **Tài nguyên không tag:** cloud disk sinh từ node, ENI, IP, endpoint, snapshot, backup, log và sản phẩm không hỗ trợ tag tương ứng.
-- **Nhiều region/account:** Resource Center trong một account chưa chắc đang bật tính năng xem đa account; chính sách IAM có thể giới hạn dữ liệu.
-- **Tài nguyên con được tạo tự động:** ACK sinh node, load balancer và storage; Auto Scaling sinh ECS; ROS/Terraform sở hữu tài nguyên qua state/template.
-- **Tài nguyên có phí dù compute đã dừng:** EIP, disk, snapshot, NAT, ALB/CLB, storage OSS, backup RDS, log retention.
-- **Tài nguyên toàn cục:** IAM/RAM, DNS hoặc các thành phần không nên gắn cứng vào một region để quyết định xóa.
+- **Untagged assets:** node-created cloud disks, ENIs, IPs, endpoints, snapshots, backups, logs, and resource types without tag support.
+- **Multiple regions/accounts:** Resource Center in one account may not expose cross-account views, and IAM policies can restrict visibility.
+- **Auto-spawned child resources:** ACK creates nodes, load balancers, and storage; Auto Scaling spawns ECS; ROS/Terraform track resources in state/templates.
+- **Resources still billed after compute stops:** EIPs, disks, snapshots, NATs, ALB/CLBs, OSS storage, RDS backups, log retention.
+- **Global resources:** IAM/RAM, DNS, or components that should never be scoped for deletion by a single-region heuristic.
 
-Kiểm kê cần ghép **resource list + quan hệ tham chiếu + dữ liệu tính phí**, không chỉ dùng một API tìm tag.
+Inventories must merge **resource listings + dependency graphs + billing reports**, never relying on a single tag query.
 
-## 4. Đồ thị phụ thuộc: biết xóa cái gì trước
+## 4. Dependency Graph: Knowing What to Delete First
 
-### 4.1. Ý nghĩa của dependency
+### 4.1. Dependency Direction
 
-Một tài nguyên **A phụ thuộc B** nếu A cần B để tồn tại hoặc vận hành: một ECS dùng vSwitch, một workload ACK tạo Load Balancer, một NAT gateway sử dụng EIP. Để xóa cả A và B, thông thường phải **gỡ/xóa A trước B**, đồng thời kiểm tra mọi **tham chiếu từ ngoài phạm vi** trỏ đến B.
+Resource **A depends on B** when A requires B to exist or function: ECS uses a vSwitch, an ACK Service creates a Load Balancer, or a NAT Gateway binds an EIP. To remove both A and B, normally **delete/detach A before B** while checking for any **out-of-scope references** pointing at B.
 
 ~~~mermaid
 flowchart TB
-  DNS["DNS / consumer bên ngoài<br/>(nếu có: ngoài scope)"]
-  SVC["Ingress/Service Kubernetes"]
-  LB["ALB / CLB của lab"]
+  DNS["External DNS / consumer<br/>(if present: out of scope)"]
+  SVC["Kubernetes Ingress/Service"]
+  LB["Lab ALB / CLB"]
   ACK["ACK cluster & node pool"]
-  ECS["ECS / ECI test"]
-  RDS["RDS test"]
-  NAT["NAT Gateway test"]
-  EIP["EIP của NAT"]
+  ECS["Test ECS / ECI"]
+  RDS["Test RDS"]
+  NAT["Test NAT Gateway"]
+  EIP["NAT's EIP"]
   DISK["Cloud disk / PV"]
-  VSW["vSwitch lab"]
-  VPC["VPC lab hoặc VPC chia sẻ"]
-  DNS -.->|"có thể tham chiếu"| LB
-  SVC -->|"cần"| LB
-  SVC -->|"chạy trên"| ACK
-  ECS -->|"gắn"| DISK
-  LB -->|"dùng"| VSW
-  ECS -->|"dùng"| VSW
-  RDS -->|"dùng"| VSW
-  NAT -->|"dùng"| VSW
-  NAT -->|"liên kết"| EIP
-  VSW -->|"thuộc"| VPC
+  VSW["Lab vSwitch"]
+  VPC["Lab VPC or shared VPC"]
+  DNS -.->|"may reference"| LB
+  SVC -->|"requires"| LB
+  SVC -->|"runs on"| ACK
+  ECS -->|"attaches"| DISK
+  LB -->|"uses"| VSW
+  ECS -->|"uses"| VSW
+  RDS -->|"uses"| VSW
+  NAT -->|"uses"| VSW
+  NAT -->|"binds"| EIP
+  VSW -->|"belongs to"| VPC
 ~~~
 
-Sơ đồ minh họa **quan hệ nghiệp vụ/tài nguyên** để lập kế hoạch. Cách tạo và quản lý ALB, PV hoặc node bởi ACK thay đổi theo add-on và cấu hình; cần kiểm tra quan hệ thực trên account. Nếu DNS hoặc consumer ngoài phạm vi còn sử dụng load balancer, **không được xóa load balancer chỉ vì tag của nó khớp**.
+This diagram illustrates **operational/resource relationships** for planning. How ACK creates and manages ALBs, PVs, or nodes varies by add-on and configuration; verify actual bindings in your account. If external DNS or consumers still point to a load balancer, **never delete that load balancer merely because its tags match**.
 
-### 4.2. Bảng kiểm phụ thuộc theo dịch vụ
+### 4.2. Per-Service Dependency Checklist
 
-| Tài nguyên định xóa | Những thứ cần kiểm tra trước | Rủi ro khi xóa vội |
+| Resource to delete | What to verify beforehand | Risk of deleting prematurely |
 | --- | --- | --- |
-| ECS instance | Data/system disk, release-with-instance, ENI, EIP, snapshot, image, Auto Scaling, SSH key, dữ liệu trên local disk | Mất dữ liệu; disk/snapshot/EIP độc lập vẫn tính phí |
-| ACK cluster | Workload/Service/Ingress, node pool, subscription ECS, PV/PVC, disk, ALB/CLB, NAT, vSwitch, SG, log, ROS resources | Cluster mất nhưng storage/LB/node còn; hoặc xóa node đang phục vụ workload khác |
-| OSS bucket | Object hiện tại, mọi version, delete marker, multipart upload dang dở, lifecycle, replication, WORM/retention, quyền sở hữu dữ liệu | Không xóa được bucket, hoặc xóa dữ liệu không thể phục hồi |
-| RDS instance | Primary/read-only replica, backup, recycle bin, endpoint được app sử dụng, backup retention sau release, dữ liệu cần khôi phục | Dữ liệu bị mất; backup còn phí; replica bị xóa theo |
-| ALB/CLB | Listener, backend server, service K8s, DNS, các ứng dụng đang dùng | Gián đoạn luồng truy cập còn hoạt động |
-| NAT Gateway / EIP | SNAT/DNAT, EIP association, route, shared egress | Mất đường ra Internet của tài nguyên ngoài lab |
-| vSwitch / VPC | ENI, ECS, RDS, NAT, LB, route table, network ACL, CEN/peering và quan hệ chia sẻ | Xóa bị chặn hoặc làm gián đoạn môi trường khác |
-| Security Group | ECS/ENI đang gắn, policy tham chiếu từ SG khác | Lỗi phụ thuộc hoặc mất cấu hình bảo vệ |
-| RAM role/secret/KMS key | Workload, backup, dữ liệu đã mã hóa, pipeline khác sử dụng | Mất quyền giải mã hoặc làm hỏng hệ thống khác |
-| ROS stack / Terraform state | Stack ID, template state, `DeletionPolicy`, `RetainResources`, tài nguyên được quản lý bên ngoài | Xóa lệch trạng thái IaC, giữ sót hoặc xóa tài nguyên cần giữ |
+| ECS instance | Data/system disks, `release-with-instance`, ENIs, EIPs, snapshots, images, Auto Scaling, SSH keys, local disk data | Data loss; standalone disks/snapshots/EIPs keep billing |
+| ACK cluster | Workloads/Services/Ingresses, node pools, subscription ECS, PV/PVCs, disks, ALB/CLBs, NATs, vSwitches, SGs, logs, ROS stacks | Cluster gone while storage/LB/nodes remain, or deleting nodes serving other workloads |
+| OSS bucket | Current objects, prior versions, delete markers, incomplete multipart uploads, lifecycle, replication, WORM/retention, data ownership | Deletion blocked, or irreversible data loss |
+| RDS instance | Primary/read replicas, backups, recycle bin, app endpoints, post-release backup retention, recovery needs | Data loss; retained backups incur fees; replicas impacted |
+| ALB/CLB | Listeners, backend servers, K8s Services, DNS, active clients | Breaks live traffic |
+| NAT Gateway / EIP | SNAT/DNAT rules, EIP bindings, routes, shared egress | Cuts Internet egress for out-of-scope resources |
+| vSwitch / VPC | ENIs, ECS, RDS, NAT, LBs, route tables, network ACLs, CEN/peering, shared ownership | Deletion blocked or disrupts other environments |
+| Security Group | Attached ECS/ENIs, cross-SG rule references | Dependency failures or broken protections |
+| RAM role / secret / KMS key | Workloads, backups, encrypted data, other pipelines | Loses decryption keys or breaks unrelated systems |
+| ROS stack / Terraform state | Stack ID, template state, `DeletionPolicy`, `RetainResources`, externally managed assets | IaC state drift, orphaned resources, or accidental deletion of retained items |
 
-Đặc biệt với **ECS**, tài liệu Alibaba Cloud xác nhận release instance có thể xóa **local disk, system disk và data disk được cấu hình release theo instance**; nhưng **disk tách rời, EIP và snapshot còn lại** có thể tiếp tục tính phí. Với **ACK**, xóa cluster có thể tự xử lý một phần node nhưng vẫn để lại subscription nodes, storage volumes và các thành phần mạng. Với **RDS**, backup retention sau release có thể tiếp tục tạo phí. Những hành vi này phải kiểm tra theo sản phẩm/billing model trước khi xác nhận kế hoạch.
+For **ECS**, Alibaba Cloud docs confirm releasing an instance can delete **local disks, system disks, and data disks marked delete-with-instance**, while **detached disks, EIPs, and remaining snapshots** continue incurring charges. For **ACK**, deleting a cluster may clean up some nodes while leaving subscription nodes, storage volumes, and network components intact. For **RDS**, post-release backup retention can continue billing. Always verify product and billing behavior before finalizing a plan.
 
-### 4.3. Quy tắc ưu tiên và thành phần dùng chung
+### 4.3. Precedence Rules and Shared Components
 
-Có thể xem quan hệ **dependent → dependency** là một cạnh của đồ thị. Khi xóa cả hai, hãy xử lý **dependent trước dependency**. Nhưng việc có thứ tự topo hợp lệ **chưa đủ**: cần đảm bảo dependency không có consumer **ngoài tập ứng viên**.
+Model **dependent → dependency** as directed graph edges. When deleting both, process **dependents before dependencies**. Topological order alone is **not enough**, however: also verify no **out-of-scope consumer** depends on that candidate.
 
-Ví dụ:
+Example:
 
 ~~~text
-Tập ứng viên đã xác minh: {ECS-test, ENI-test, vSwitch-test}
-Quan hệ: ECS-test -> ENI-test -> vSwitch-test
-Tham chiếu bên ngoài: RDS-shared -> vSwitch-test
+Verified candidates: {ECS-test, ENI-test, vSwitch-test}
+Edges: ECS-test -> ENI-test -> vSwitch-test
+External reference: RDS-shared -> vSwitch-test
 
-Kết luận:
-  ECS-test có thể được lên kế hoạch xóa sau khi backup/check riêng.
-  ENI-test có thể được kiểm tra gỡ sau ECS-test.
-  vSwitch-test phải BLOCKED: RDS-shared còn dùng.
+Conclusion:
+  ECS-test may be scheduled after backup/checks.
+  ENI-test can be checked/detached after ECS-test.
+  vSwitch-test must be BLOCKED: RDS-shared still depends on it.
 ~~~
 
-Nếu không thể xác định quan hệ hoặc kết quả scan không đầy đủ, ghi **UNKNOWN/BLOCKED** và chuyển tới owner. Không dùng `force` để vượt kiểm tra phụ thuộc khi chưa hiểu tác động.
+Whenever relationships are unclear or scans are incomplete, mark **`UNKNOWN`/`BLOCKED`** and escalate to the owner. Never pass `force` flags to bypass dependency checks without understanding the blast radius.
 
-## 5. Dry-run và phê duyệt trước khi xóa
+## 5. Dry-Run Planning and Approval Before Deletion
 
-### 5.1. Quy trình hai pha
+### 5.1. Two-Phase Workflow
 
-**Pha 1 — Plan (chỉ đọc):**
+**Phase 1 — Plan (Read-Only):**
 
-1. Xác minh STS identity, account allowlist và region allowlist.
-2. Lấy inventory theo tag; kết hợp API từng dịch vụ để tìm tài nguyên con và tài nguyên không gắn tag.
-3. Kiểm tra expiry, ownership, dữ liệu/backup, cờ protect và trạng thái billing.
-4. Phân tích dependency graph, tìm consumer ngoài scope, xử lý vòng phụ thuộc hoặc dữ liệu thiếu.
-5. Tạo **bản kê plan bất biến**: resource ID, region, loại, thao tác dự kiến, rủi ro, prerequisite, owner, trạng thái và checksum/hash.
-6. Đưa plan cho owner và người có thẩm quyền xét duyệt; rủi ro cao cần phê duyệt độc lập.
+1. Verify STS identity, account allowlist, and region allowlist.
+2. Gather tag-based inventory combined with per-service APIs to catch child and untagged resources.
+3. Verify expiration, ownership, data/backups, `protect` flags, and billing models.
+4. Analyze the dependency graph, flag external consumers, and reject cycles or incomplete data.
+5. Produce an **immutable plan manifest**: resource ID, region, type, intended action, risk level, prerequisites, owner, status, and checksum/hash.
+6. Route the plan to owners and authorized approvers; require independent sign-off for high-risk items.
 
-**Pha 2 — Apply (chỉ khi được cho phép):**
+**Phase 2 — Apply (Authorized Only):**
 
-1. Nạp đúng **plan đã duyệt**, kiểm tra hash/số lượng/expiry thời gian cho phép.
-2. Revalidate từng resource ID, AccountId, ARN/role, tag, bảo vệ, backup và dependency **ngay trước thao tác** để chống drift/race.
-3. Chỉ gọi thao tác có trong allowlist; dừng nếu phát hiện resource mới, tag thay đổi, phát sinh consumer ngoài scope hoặc trạng thái không khớp.
-4. Chờ API/console trả trạng thái hoàn tất, truy vấn lại và ghi kết quả; thực thi bước tiếp theo khi dependency thật đã được giải phóng.
-5. Đối chiếu inventory và chi phí sau cleanup, ghi các tài nguyên **retained/pending/manual**.
+1. Load the exact **approved plan**, verifying hash, item count, and approval window expiration.
+2. Revalidate every resource ID, AccountId, ARN/role, tag, protection flag, backup, and dependency **immediately before acting** to prevent drift/race conditions.
+3. Execute only allowlisted actions; abort if new resources appear, tags changed, external consumers attached, or state mismatched.
+4. Poll API/console until terminal completion, re-query state, and record results before proceeding down the dependency graph.
+5. Reconcile post-cleanup inventory and billing, tracking any **`RETAINED`/`PENDING`/manual** items.
 
-**Dry-run của bài học** có nghĩa script **không gọi API xóa**. Nó chỉ lập plan; một `--dry-run` tự định nghĩa của script không chứng minh rằng API dịch vụ hỗ trợ dry-run native. Không nhầm với tham số `DryRun` của từng API nếu có.
+**Dry-run in this lesson** means the script **never calls delete APIs**. It only emits a plan; a custom `--dry-run` flag in your script does not prove the underlying cloud API supports native `DryRun` checks. Do not confuse the two.
 
-### 5.2. Trạng thái của từng tài nguyên trong plan
+### 5.2. Per-Resource Plan States
 
-| Trạng thái | Ý nghĩa | Quyết định |
+| State | Meaning | Decision |
 | --- | --- | --- |
-| `DISCOVERED` | Tìm thấy, chưa phân tích | Không xóa |
-| `REVIEW` | Chờ xác nhận owner, dữ liệu hoặc quota | Không xóa |
-| `BLOCKED` | Có consumer ngoài scope, retention/protect hoặc dependency không rõ | Không xóa |
-| `READY` | Đủ điều kiện kỹ thuật và policy để đưa vào plan | Chờ phê duyệt |
-| `APPROVED` | Resource ID và hành động được phê duyệt trong plan cố định | Revalidate trước xóa |
-| `DELETING` | Đã gọi API và đang chờ trạng thái cuối | Không gửi lệnh trùng bừa bãi |
-| `DELETED` | API/console xác nhận không còn resource trong phạm vi kiểm tra | Tiếp tục kiểm tra billing/lệ thuộc |
-| `RETAINED` | Cố ý giữ lại, có owner và thời hạn xét lại | Theo dõi chi phí và trách nhiệm |
-| `FAILED` | Xóa lỗi hoặc trạng thái không chắc chắn | Dừng nhánh phụ thuộc và điều tra |
+| `DISCOVERED` | Found, not yet analyzed | Do not delete |
+| `REVIEW` | Awaiting owner, data, or quota confirmation | Do not delete |
+| `BLOCKED` | External consumer, retention/protect flag, or unclear dependency | Do not delete |
+| `READY` | Technically and policy-eligible for inclusion in plan | Awaiting approval |
+| `APPROVED` | Resource ID and action approved inside frozen plan | Revalidate before delete |
+| `DELETING` | API called; polling for terminal status | Do not re-send duplicate deletes |
+| `DELETED` | API/console confirms gone within inspected scope | Continue billing/dependency checks |
+| `RETAINED` | Intentionally kept with named owner and review date | Monitor cost and ownership |
+| `FAILED` | Deletion failed or status uncertain | Halt dependent branch and investigate |
 
-Một resource `READY` hoặc có tag hết hạn **không tự động là `APPROVED`**. Điều này giúp tránh automation xóa ngoài ý muốn khi một tag được gắn nhầm.
+A resource marked `READY` or carrying an expired tag **is never automatically `APPROVED`**. This prevents automation from wiping resources due to a misapplied tag.
 
-### 5.3. Mẫu manifest kế hoạch
+### 5.3. Sample Plan Manifest
 
 ~~~json
 {
@@ -277,26 +277,26 @@ Một resource `READY` hoặc có tag hết hạn **không tự động là `APP
       "type": "ECS::Instance",
       "action": "RELEASE",
       "state": "REVIEW",
-      "reason": "Cần xác minh disk và snapshot"
+      "reason": "Verify attached disks and snapshots"
     },
     {
       "resourceId": "vpc-shared-example",
       "type": "VPC::VPC",
       "action": "RETAIN",
       "state": "BLOCKED",
-      "reason": "VPC dùng chung với môi trường khác"
+      "reason": "VPC shared with another environment"
     }
   ]
 }
 ~~~
 
-Hash phải tính trên một biểu diễn ổn định của plan đã được đóng băng; không ghi `approvedBy` giả để “hợp thức hóa” kế hoạch. Mọi thay đổi resource list, order hoặc tham số xóa phải tạo **bản plan mới** và phê duyệt lại.
+Compute the hash over a canonical serialization of the frozen plan; never forge `approvedBy` to “rubber-stamp” a plan. Any change to the resource list, ordering, or parameters requires generating a **new plan** and re-approving it.
 
-## 6. Ví dụ lập kế hoạch có kiểm tra phụ thuộc bằng Python
+## 6. Python Example: Dependency-Checked Cleanup Planning
 
-Đây là **mã thực hành chỉ xử lý manifest cục bộ**, không kết nối Alibaba Cloud và **không xóa tài nguyên**. Mục tiêu là học cách chọn đúng ứng viên, chặn dependency ngoài phạm vi, rồi sắp xếp thứ tự đề xuất.
+This **local practice script processes only a local JSON manifest**, never connects to Alibaba Cloud, and **deletes zero resources**. Its goal is demonstrating candidate selection, external-consumer blocking, and topological teardown ordering.
 
-Giả sử tệp inventory đã được tổng hợp bằng công cụ đọc API và được reviewer xác nhận có đủ quan hệ:
+Suppose an inventory file was gathered via read-only APIs and verified by reviewers to include all relationships:
 
 ~~~json
 {
@@ -345,9 +345,9 @@ Giả sử tệp inventory đã được tổng hợp bằng công cụ đọc A
 }
 ~~~
 
-Lưu ý: `dependencies` mô tả resource này **dùng** những resource nào; thông tin đó cần lấy từ API/console dịch vụ và xác minh đầy đủ, không chỉ suy từ tên resource hay tag. Với `i-test-a` và `vsw-test-a`, VPC dùng chung không thuộc tập ứng viên nên sẽ được giữ lại.
+Note: `dependencies` lists which resources this resource **uses**; these links must be fetched from service APIs/consoles and verified completely rather than guessed from names or tags. Because `vpc-shared-a` falls outside the candidate set, both `i-test-a` and `vsw-test-a` are planned while the shared VPC is excluded.
 
-Mã dưới đây nhận JSON qua standard input, chỉ in kế hoạch hoặc từ chối:
+The script reads JSON from stdin and either prints a plan or rejects it:
 
 ~~~python
 import json
@@ -359,7 +359,7 @@ from collections import defaultdict, deque
 def parse_time(value):
     dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if dt.tzinfo is None:
-        raise ValueError("Thời điểm phải có timezone")
+        raise ValueError("Timestamp must include timezone")
     return dt.astimezone(timezone.utc)
 
 
@@ -384,21 +384,21 @@ def plan(document):
     rows = document["resources"]
     ids = [r["id"] for r in rows]
     if len(ids) != len(set(ids)):
-        raise ValueError("Trùng resource ID")
+        raise ValueError("Duplicate resource ID")
 
     by_id = {r["id"]: r for r in rows}
     selected = {r["id"] for r in rows if candidate(r, scope)}
 
-    # Không đủ bằng chứng nếu có tham chiếu tới ID ngoài bản kê.
+    # Insufficient evidence if any reference points outside the inventory.
     for r in rows:
         for dependency_id in r.get("dependencies", []):
             if dependency_id not in by_id:
                 raise ValueError(
-                    "Thiếu dependency trong inventory: " + dependency_id
+                    "Missing dependency in inventory: " + dependency_id
                 )
 
-    # Một tài nguyên không được chọn mà phụ thuộc vào ứng viên
-    # có nghĩa ứng viên đó có external dependent và phải chặn.
+    # A non-selected resource depending on a candidate
+    # means the candidate has an external dependent and must be blocked.
     blocked = []
     for r in rows:
         if r["id"] not in selected:
@@ -406,9 +406,9 @@ def plan(document):
                 if dependency_id in selected:
                     blocked.append((dependency_id, r["id"]))
     if blocked:
-        raise ValueError("Ứng viên đang được dùng ngoài scope: " + str(blocked))
+        raise ValueError("Candidate used outside scope: " + str(blocked))
 
-    # Cạnh A -> B: A phụ thuộc B, phải xử lý A trước B.
+    # Edge A -> B: A depends on B, so process A before B.
     next_ids = defaultdict(list)
     indegree = {rid: 0 for rid in selected}
     for rid in selected:
@@ -428,7 +428,7 @@ def plan(document):
                 queue.append(dependency_id)
 
     if len(order) != len(selected):
-        raise ValueError("Đồ thị phụ thuộc có vòng, cần review thủ công")
+        raise ValueError("Dependency cycle detected; manual review required")
 
     return {
         "mode": "PLAN_ONLY",
@@ -444,7 +444,7 @@ if __name__ == "__main__":
     print(json.dumps(plan(inventory), ensure_ascii=False, indent=2))
 ~~~
 
-Đầu ra ví dụ:
+Sample output:
 
 ~~~json
 {
@@ -456,166 +456,166 @@ if __name__ == "__main__":
 }
 ~~~
 
-**Giới hạn của ví dụ:** mã giả định rằng nguồn `inventory` đã có **đầy đủ mọi consumer và dependency liên quan**. Chương trình không tự phát hiện tài nguyên ngoài danh sách, không kiểm tra trạng thái cloud theo thời gian thực, không xử lý toàn bộ trạng thái dịch vụ và không thực hiện xóa. Trong sản phẩm thực tế, hệ thống phải xác nhận độ phủ API, owner, lock/retention, trạng thái và dependency trước khi chuyển `PLAN_ONLY` sang một quy trình apply độc lập có phê duyệt.
+**Limitations of this example:** the code assumes the input `inventory` already captures **every relevant consumer and dependency**. It neither discovers unlisted cloud assets, queries live cloud states, handles full service-specific rules, nor performs deletions. In production, verify API coverage, owners, locks/retention, live status, and dependencies before advancing `PLAN_ONLY` to a separate, approval-gated apply workflow.
 
-## 7. Quy trình teardown theo từng nhóm dịch vụ
+## 7. Teardown Procedure by Service Category
 
-Không tồn tại một thứ tự duy nhất đúng cho mọi kiến trúc. Lựa chọn bước xóa theo **đồ thị phụ thuộc thật** và công cụ đang sở hữu vòng đời tài nguyên. Thứ tự tham khảo:
+No single deletion sequence fits every architecture. Derive order from the **actual dependency graph** and whichever tool owns resource lifecycles. Reference sequence:
 
-1. **Đóng nguồn tạo mới:** tắt hoặc khóa các pipeline/Auto Scaling/Job có khả năng tự tạo lại tài nguyên; đóng DNS/traffic test sau khi xác minh consumer.
-2. **Xử lý workload và dữ liệu:** dừng workload thử nghiệm, kiểm tra dữ liệu cần lưu, snapshot/backup và các endpoint đang phục vụ.
-3. **Xóa hoặc teardown tầng ứng dụng/cluster:** Ingress/Service/ACK/Function Compute/triggers theo owner và công cụ quản lý; xem danh sách thành phần mà cloud sẽ xóa và giữ.
-4. **Xóa compute và dịch vụ độc lập:** ECS/ECI, ALB/CLB, RDS, bucket OSS nếu đã đủ điều kiện; chờ trạng thái kết thúc.
-5. **Gỡ tài nguyên mạng:** EIP association, NAT, ENI, Security Group, vSwitch và cuối cùng VPC nếu **toàn bộ VPC** thật sự thuộc phiên thử.
-6. **Hậu kiểm:** disk, snapshot, log, backup, DNS, role, subscription, phí còn phát sinh và dữ liệu được giữ.
+1. **Shut off creation sources:** disable or lock pipelines, Auto Scaling, or scheduled jobs that recreate resources; close test DNS/traffic after checking consumers.
+2. **Handle workloads and data:** stop test workloads and verify needed data, snapshots/backups, and active endpoints.
+3. **Delete application/cluster layers:** remove Ingress/Service/ACK/Function Compute/triggers per owner and managing tool, checking which child items the cloud keeps vs. deletes.
+4. **Delete compute and standalone services:** release ECS/ECI, ALB/CLB, RDS, and eligible OSS buckets; wait for terminal states.
+5. **Tear down networking:** detach EIPs, delete NATs, ENIs, Security Groups, vSwitches, and finally the VPC only if the **entire VPC** belongs to the test batch.
+6. **Post-check:** inspect lingering disks, snapshots, logs, backups, DNS, roles, subscriptions, ongoing charges, and retained data.
 
-### 7.1. ECS: release có tác động dây chuyền
+### 7.1. ECS: Release Has Cascading Effects
 
-Trước release, xem cụ thể **disk nào sẽ bị xóa cùng instance** và disk/snapshot/EIP nào sẽ giữ lại. Với ECS theo giờ, chức năng **release protection** có thể chặn thao tác release thủ công; không tự động tắt bảo vệ để ép xóa. Cần điều phối qua owner và người duyệt nếu định thay đổi trạng thái bảo vệ.
+Before releasing an ECS instance, check exactly **which disks release with the instance** and which disks, snapshots, or EIPs remain behind. On pay-as-you-go ECS, **release protection** blocks manual release; never disable protection automatically to force deletion—coordinate with owners and approvers first.
 
-- **System disk và local disk:** có thể mất khi instance được release; sao lưu hoặc image nếu cần giữ.
-- **Data disk:** kiểm tra `DeleteWithInstance`/cấu hình release-with-instance; data disk tạo độc lập có thể còn tồn tại và tiếp tục tính phí.
-- **EIP:** tùy cách gắn mà có thể vẫn tồn tại, cần giải phóng riêng sau khi xác minh không còn sử dụng.
-- **Snapshot:** có thể độc lập với instance và còn tính phí.
-- **Auto Scaling:** nếu không đóng nguồn sinh instance, tài nguyên có thể được tái tạo sau khi xóa.
+- **System and local disks:** can be wiped on release; take images or backups if needed.
+- **Data disks:** check `DeleteWithInstance` / release-with-instance flags; standalone data disks survive and continue billing.
+- **EIPs:** depending on binding type, may remain unassociated and continue incurring idle fees until released explicitly.
+- **Snapshots:** live independently of the instance and incur storage charges.
+- **Auto Scaling:** unless scaling policies/groups are stopped first, Auto Scaling immediately launches replacement instances.
 
-Đừng chỉ đếm số ECS còn lại để kết luận môi trường đã hết chi phí.
+Never count remaining ECS instances alone to conclude an environment costs zero.
 
-### 7.2. ACK và thành phần do Kubernetes sinh ra
+### 7.2. ACK and Kubernetes-Provisioned Components
 
-ACK có thể liên kết với ECS nodes, ECI/ACS, NAT, VPC/vSwitch, Security Group, ALB/CLB và persistent volumes. Khi xóa cluster, giao diện ACK cho phép xem những tài nguyên sẽ bị xóa hoặc giữ lại. Hành vi release node phụ thuộc loại node pool và billing model. **Subscription node và storage volume** là nhóm thường cần xử lý thủ công sau xóa.
+ACK clusters link to ECS nodes, ECI/ACS, NATs, VPC/vSwitches, Security Groups, ALB/CLBs, and persistent volumes. When deleting a cluster, the ACK console lists which associated resources will be deleted vs. retained. Node release depends on node pool type and billing model; **subscription nodes and storage volumes** frequently require manual follow-up.
 
-Nên kiểm tra:
+Inspect:
 
-- Deployment, StatefulSet, Job/CronJob, Ingress/Service và những workload còn chạy.
-- PV/PVC, disk, snapshot, storage class reclaim policy; `Delete` và `Retain` cho PV có ý nghĩa khác nhau.
-- Load balancer sinh từ Kubernetes Service; khi xóa Service, xác minh LB thực sự đã được dọn.
-- Node pool, subscription ECS, EIP, NAT và mạng đang được cluster chia sẻ.
-- Các resource còn lại trong **ROS stack do ACK quản lý** nếu có.
+- Running Deployments, StatefulSets, Jobs/CronJobs, Ingresses, and Services.
+- PV/PVCs, disks, snapshots, and `StorageClass` reclaim policies (`Delete` vs. `Retain` behave differently).
+- Load balancers provisioned by Kubernetes Services; after deleting a Service, confirm the LB itself was cleaned up.
+- Node pools, subscription ECS, EIPs, NATs, and shared networks.
+- Any lingering resources in **ACK-managed ROS stacks** if present.
 
-**Không giả định xóa cluster sẽ tự xóa tất cả tài nguyên liên quan.** Đối chiếu danh sách còn lại bằng console/API dịch vụ và dữ liệu billing.
+**Never assume deleting an ACK cluster deletes every associated resource.** Verify leftovers in service consoles/APIs and billing dashboards.
 
-### 7.3. RDS: bảo vệ dữ liệu trước khi release
+### 7.3. RDS: Protecting Data Before Release
 
-Trước khi xóa RDS, xác minh đây là dữ liệu giả lập hoặc đã được owner phê duyệt mất dữ liệu. Kiểm tra replica, kết nối còn hoạt động và chính sách backup trước khi release. Với **RDS for MySQL**, một số loại instance được đưa vào **Recycle Bin** sau release; khả năng khôi phục phụ thuộc loại instance và điều kiện sản phẩm, không thể coi recycle bin là backup đảm bảo.
+Before deleting RDS, confirm the database holds synthetic data or that the owner approved data loss. Check replicas, active connections, and backup policies beforehand. For **RDS for MySQL**, certain instance types move into the **Recycle Bin** upon release; recoverability depends on instance type and product terms, so never treat the Recycle Bin as a guaranteed backup.
 
-Với RDS for MySQL cloud disk được mua từ **01/02/2024**, tài liệu hiện hành nêu chính sách giữ backup sau release có thể mặc định giữ **bản backup mới nhất**. Backup còn lại có thể bắt đầu tính phí sau thời gian miễn phí tương ứng. Không xóa backup chỉ để giảm chi phí nếu còn yêu cầu khôi phục; nếu không cần giữ, đưa việc xử lý backup vào plan riêng đã duyệt.
+For cloud-disk RDS for MySQL instances purchased on or after **2024-02-01**, current docs note post-release backup retention may default to retaining **the latest backup**, which can incur charges after any free grace period. Never delete backups merely to save money if recovery requirements remain; handle backup disposal under a separately approved plan.
 
-### 7.4. OSS: bucket không trống và dữ liệu có retention
+### 7.4. OSS: Non-Empty Buckets and Retention Locks
 
-Một bucket có thể chứa object hiện tại, **version cũ**, **delete marker**, multipart upload chưa hoàn thành và object bị khóa bởi **WORM/retention**. Với bucket bật versioning, gọi xóa object không kèm version ID thường chỉ tạo delete marker; **dữ liệu version cũ vẫn tồn tại**.
+An OSS bucket can hold current objects, **prior versions**, **delete markers**, incomplete multipart uploads, and objects locked by **WORM/retention policies**. In versioned buckets, calling `DeleteObject` without a `VersionId` inserts only a delete marker—**prior versions remain stored**.
 
-Trước khi xóa bucket:
+Before deleting a bucket:
 
-1. Xác nhận bucket không chứa dữ liệu của tenant hoặc job khác; object key/prefix không phải ranh giới sở hữu đủ tin cậy.
-2. Kiểm tra versioning, lifecycle, multipart upload, replication, logging, retention và pháp lý.
-3. Nếu dữ liệu thực sự được phép xóa, xử lý **từng lớp version/marker/part** theo hướng dẫn OSS; không giả định thao tác xóa một lần làm bucket rỗng.
-4. Với WORM đang trong thời hạn bảo vệ, **không cố vượt chính sách**; giữ bucket và lên lịch xét lại khi hết hạn.
-5. Kiểm tra bucket đã xóa thật và chi phí lưu trữ còn lại.
+1. Confirm the bucket contains zero data belonging to other tenants or jobs; object prefixes are not strict ownership boundaries.
+2. Check versioning, lifecycle rules, multipart uploads, replication, logging, retention locks, and legal holds.
+3. If data deletion is genuinely approved, purge **every layer—versions, delete markers, and multipart parts** per OSS docs; a single pass will not empty a versioned bucket.
+4. Under active WORM retention, **never attempt to bypass policies**; retain the bucket and schedule review after expiration.
+5. Confirm the bucket is fully gone and no storage fees remain.
 
-### 7.5. NAT, EIP, vSwitch và VPC
+### 7.5. NAT, EIP, vSwitch, and VPC
 
-Alibaba Cloud kiểm tra phụ thuộc khi xóa **vSwitch/VPC**. Trước khi xóa vSwitch cần bảo đảm không dùng chung, không còn resource bên trong và đã gỡ các liên kết route table/network ACL liên quan. Trước khi xóa VPC cần giải phóng tài nguyên bên trong và gỡ kết nối mạng khác như **CEN**.
+Alibaba Cloud enforces dependency checks when deleting **vSwitches and VPCs**. Before deleting a vSwitch, verify it is unshared, empty of resources, and detached from custom route tables/network ACLs. Before deleting a VPC, clear all internal resources and detach interconnections such as **CEN**.
 
-Ví dụ thứ tự khi toàn bộ cụm mạng thuộc lab: **xóa workload/ENI → gỡ SNAT/DNAT và liên kết dịch vụ → xử lý NAT Gateway/EIP → xóa vSwitch → xóa VPC**. Thực tế phải điều chỉnh theo từng liên kết. Nếu VPC được chia sẻ, chỉ xóa phần vSwitch hoặc tài nguyên riêng đã xác minh và **giữ nguyên VPC**.
+Example order when the entire network belongs to the lab: **delete workloads/ENIs → remove SNAT/DNAT and service bindings → release NAT Gateway/EIP → delete vSwitch → delete VPC**, adjusted for actual attachments. When the VPC is shared, remove only verified batch vSwitches/resources and **keep the VPC intact**.
 
-## 8. Khi tài nguyên thuộc ROS hoặc Terraform
+## 8. When Resources Are Managed by ROS or Terraform
 
-Nếu môi trường được tạo bởi **Resource Orchestration Service (ROS)** hoặc **Terraform**, nên dọn qua **công cụ đã tạo hạ tầng** để tránh tình trạng state/template nghĩ tài nguyên vẫn tồn tại trong khi cloud đã bị xóa bằng CLI.
+If the environment was provisioned via **Resource Orchestration Service (ROS)** or **Terraform**, clean up through **that originating IaC tool** so state/templates do not go out of sync with cloud deletions made via CLI.
 
-### 8.1. Với ROS stack
+### 8.1. With ROS Stacks
 
-ROS hỗ trợ xóa stack và chọn **Retain Resources** hoặc **Release Resources**. Thuộc tính `DeletionPolicy` của từng resource cũng có thể quyết định giữ hay xóa khi resource bị loại khỏi stack. Cần xem stack có đang xử lý create/update hay không, kiểm tra danh sách resource thực tế, quyết định rõ những thành phần nào được giữ rồi mới gọi thao tác xóa.
+ROS supports deleting stacks while choosing **Retain Resources** or **Release Resources**, and each resource's `DeletionPolicy` also governs preservation during removals. Verify the stack is not mid-create/update, inspect live resources, confirm what must be retained, and then invoke deletion.
 
-| Tình huống | Cách xử lý |
+| Scenario | Handling |
 | --- | --- |
-| Stack chỉ chứa tài nguyên tạm, không có consumer ngoài scope | Review `DeleteStack` và danh sách sẽ release |
-| Stack có DB cần giữ | Đặt/chọn cơ chế retain cho DB, xác minh kết quả và ownership tiếp theo |
-| Stack có VPC/role dùng chung | Không cho stack tự xóa dependency dùng chung; kiểm tra policy và quan hệ trước |
-| Stack xóa dở | Xem lỗi/stack event, chờ trạng thái cuối, lập kế hoạch cho orphan còn lại |
+| Stack holds only ephemeral batch resources with no external consumers | Review `DeleteStack` and the release list |
+| Stack contains a DB to retain | Configure/select retain for the DB; verify state and ongoing ownership |
+| Stack includes shared VPC/role | Prevent stack from deleting shared dependencies; audit policies and links first |
+| Partial stack deletion failure | Read errors and stack events, wait for terminal state, plan cleanup for orphans |
 
-### 8.2. Với Terraform
+### 8.2. With Terraform
 
-Xác định **workspace, state backend, provider/account/region, module và resource address** trước khi chạy plan/destroy. Không chạy một lệnh destroy từ thư mục lạ chỉ vì một tài nguyên có tag cần dọn.
+Confirm the exact **workspace, state backend, provider/account/region, module, and resource addresses** before running `plan -destroy` or `destroy`. Never run `destroy` from an unfamiliar directory merely because one resource carries a cleanup tag.
 
-Quy trình gợi ý:
+Suggested steps:
 
-1. Chọn đúng state/workspace cho `cleanup-batch`; đảm bảo state lock và account/region chính xác.
-2. Lấy kế hoạch destroy và đối chiếu resource ID trong plan với inventory/tag/dependency.
-3. Xác định resource chia sẻ cần giữ; điều chỉnh module/state theo quy trình được duyệt trước khi apply.
-4. Chỉ phê duyệt plan khi không có resource ngoài scope và rollback/backup đã được xem xét.
-5. Sau apply, kiểm tra cả state và tài nguyên thực tế; điều tra orphan do tạo thủ công hoặc provider chưa quản lý.
+1. Select the exact state/workspace for `cleanup-batch` with valid state locking, account, and region.
+2. Generate a destroy plan and match every listed resource ID against your inventory, tags, and dependency graph.
+3. Identify any shared resources to keep; adjust modules/state via approved procedures before applying.
+4. Approve the plan only when zero out-of-scope resources appear and backups/rollbacks are verified.
+5. Post-apply, inspect both state and live cloud consoles, tracking down manual or unmanaged orphans.
 
-Chỉ đặt tag đúng không đủ để Terraform biết resource nào được phép destroy; quyền sở hữu nằm ở **state/resource address** và chính sách tổ chức.
+Matching tags alone do not authorize Terraform to destroy a resource; ownership rests on **state/resource addresses** and organizational policies.
 
-## 9. Hậu kiểm: xóa xong có thật sự hết tài nguyên và chi phí?
+## 9. Post-Check: Are Resources and Costs Truly Gone?
 
-Xác nhận cleanup thành công phải dựa trên **bằng chứng**, không chỉ phản hồi thành công của một API xóa. Một tài nguyên có thể ở trạng thái `Deleting`, một phiên bản OSS vẫn còn hoặc một backup RDS được giữ có chủ đích.
+Confirming cleanup requires **evidence**, not merely an HTTP `200` from a delete API. A resource may still sit in `Deleting`, OSS object versions may linger, or an RDS backup may be intentionally retained.
 
-| Lớp hậu kiểm | Câu hỏi | Bằng chứng |
+| Post-check layer | Question | Evidence |
 | --- | --- | --- |
-| Danh tính | Xóa bằng đúng account/role/region? | STS AccountId/Arn, yêu cầu được audit |
-| Resource chính | ECS/ACK/RDS/OSS theo plan đã vào trạng thái cuối? | API/console của dịch vụ, ID và timestamp |
-| Dependency | ENI, NAT/EIP, vSwitch, ALB/CLB, PV, disk còn không? | Inventory lần 2, dependency graph cập nhật |
-| Resource được giữ | Backup/snapshot/log có owner và thời hạn review chưa? | `RETAINED` kèm lý do, chi phí dự kiến |
-| IaC | ROS stack/Terraform state phản ánh đúng? | Stack event/state plan, không drift vô chủ |
-| Audit | Có truy vết người tạo plan, người phê duyệt, lệnh và kết quả không? | ActionTrail/event, log pipeline đã loại secret |
-| Billing | Sau thời gian dữ liệu phí cập nhật, còn khoản phát sinh nào? | Báo cáo billing/cost theo account, tag, dịch vụ |
+| Identity | Deleted under the right account/role/region? | STS `AccountId`/`Arn`, audited requests |
+| Core resources | Did ECS/ACK/RDS/OSS reach terminal deleted state? | Service API/console, IDs, timestamps |
+| Dependencies | Are ENIs, NAT/EIPs, vSwitches, ALB/CLBs, PVs, or disks left? | Second-pass inventory, updated dependency graph |
+| Retained items | Do kept backups/snapshots/logs have owners and review dates? | `RETAINED` records with reasons and cost estimates |
+| IaC | Do ROS stacks/Terraform states reflect reality? | Stack events / clean state plan, zero unowned drift |
+| Audit | Are plan author, approver, commands, and results logged? | ActionTrail events, redacted pipeline logs |
+| Billing | Once billing metrics update, do any charges persist? | Billing/cost reports by account, tag, service |
 
-**Chi phí không nhất thiết giảm ngay lập tức trên dashboard.** Một số sản phẩm thanh toán theo chu kỳ, báo cáo có độ trễ, hoặc các khoản phí gắn với backup/snapshot/đăng ký vẫn còn. Nếu đến kỳ kiểm tra vẫn có phí không giải thích được, đối chiếu invoice theo loại dịch vụ và resource ID; không tự động xóa những resource chưa được duyệt.
+**Dashboard charges do not always drop instantaneously.** Some products bill in cycles, reports lag, and retained backups, snapshots, or subscriptions keep accruing fees. If unexplained charges remain after billing updates, trace invoices by service and resource ID—never delete unapproved assets impulsively.
 
-### 9.1. Quy trình xử lý cleanup dở dang
+### 9.1. Handling Incomplete Cleanup
 
-Giả sử ECS đã xóa nhưng NAT/VPC không thể xóa:
+Suppose ECS instances were deleted, yet NAT/VPC deletion failed:
 
-1. Dừng nhánh teardown mạng, ghi mã lỗi, resource ID và thời điểm.
-2. Truy vấn lại NAT/SNAT/DNAT, EIP, ENI, route, vSwitch và consumer ngoài scope.
-3. Nếu phát hiện consumer không thuộc lab, **giữ lại** và báo owner; không “force” VPC chỉ để đạt trạng thái rỗng.
-4. Nếu có orphan đúng scope, tạo plan bổ sung, kiểm tra backup/phụ thuộc và xin phê duyệt phần thay đổi.
-5. Chạy lại kiểm kê và cập nhật báo cáo: `DELETED` / `RETAINED` / `FAILED` cùng owner và ngày xử lý tiếp.
+1. Halt the network teardown branch; record error codes, resource IDs, and timestamps.
+2. Re-query NAT/SNAT/DNAT, EIPs, ENIs, routes, vSwitches, and external consumers.
+3. If an external consumer is discovered, **preserve the shared component** and notify its owner—never “force” VPC removal just to finish a script.
+4. For verified in-scope orphans, build an incremental plan, verify backups/dependencies, and request approval.
+5. Re-run inventory and update the final report (`DELETED` / `RETAINED` / `FAILED` with owners and follow-up dates).
 
-Thiết kế cleanup **idempotent**: chạy lại pha inventory/plan không sinh thêm xóa, còn pha apply phải kiểm tra trạng thái resource trước mỗi thao tác. Lỗi `NotFound` chỉ được xem là “đã xong” khi xác minh đúng account/region/resource ID và không còn đối tượng liên quan; tránh coi mọi lỗi `NotFound` là thành công.
+Make cleanup **idempotent**: re-running inventory/planning phases deletes nothing, while the apply phase checks live resource state before every call. Treat `NotFound` as “done” only after verifying account, region, resource ID, and zero lingering sub-resources—never treat every `NotFound` blindly as success.
 
-## 10. Vận hành tự động có kiểm soát
+## 10. Controlled Automated Cleanup
 
-### 10.1. Kiến trúc pipeline đề xuất
+### 10.1. Proposed Pipeline Architecture
 
 ~~~mermaid
 flowchart TB
-  S["Scheduler / pipeline định kỳ"]
-  I["Inventory theo account/region/tag"]
-  V["Revalidate ownership, TTL,<br/>backup, dependency và billing"]
-  P["Sinh dry-run plan + hash"]
-  A{"Owner / approver xác nhận?"}
-  C["Apply từng thao tác trong allowlist<br/>với role riêng"]
-  R["Kiểm kê lại + audit + billing"]
-  B["BLOCKED / REVIEW<br/>đưa vào danh sách xử lý"]
+  S["Scheduler / periodic pipeline"]
+  I["Inventory by account/region/tag"]
+  V["Revalidate ownership, TTL,<br/>backups, dependencies, and billing"]
+  P["Generate dry-run plan + hash"]
+  A{"Owner / approver confirmed?"}
+  C["Apply allowlisted actions<br/>using separate role"]
+  R["Re-inventory + audit + billing"]
+  B["BLOCKED / REVIEW<br/>routed to triage queue"]
   S --> I --> V --> P --> A
-  V -->|"không đủ điều kiện"| B
-  A -->|"Không"| B
-  A -->|"Có"| C --> R
-  R -->|"còn orphan/phí"| B
+  V -->|"ineligible"| B
+  A -->|"No"| B
+  A -->|"Yes"| C --> R
+  R -->|"orphans/charges remain"| B
 ~~~
 
-Tách **read-only inventory role** khỏi **cleanup role** được cấp quyền xóa hữu hạn. Pipeline nên giới hạn account/region/tag ở cả tham số và chính sách RAM khi API hỗ trợ điều kiện resource/tag. Với operation không hỗ trợ resource-level permission, cần giảm bề mặt quyền bằng account riêng cho lab, approval chặt và kiểm tra resource ID tại runtime.
+Separate the **read-only inventory role** from a tightly scoped **cleanup role** holding bounded delete permissions. Constrain account, region, and tags in both pipeline parameters and RAM policy conditions where APIs support resource/tag conditions. For APIs lacking resource-level IAM conditions, shrink blast radius via dedicated sandbox accounts, strict approvals, and runtime resource-ID validation.
 
-Một số biện pháp bổ sung:
+Additional safeguards:
 
-- **Giới hạn tốc độ và batch size:** không xóa hàng trăm resource một lúc; xử lý retry theo trạng thái API và rate limit.
-- **Đóng băng kế hoạch:** ký/hash danh sách trước approval; việc bổ sung resource mới đòi hỏi plan mới.
-- **Revalidate khi apply:** inventory ở thời điểm plan có thể đã cũ; quyền sử dụng/backup/protect có thể thay đổi.
-- **Báo cáo theo owner:** thông báo các tài nguyên sắp hết hạn, yêu cầu gia hạn khi còn dùng.
-- **Bảo vệ dữ liệu:** không lưu AccessKey, secret, dữ liệu RDS/OSS vào log; giữ metadata, request ID và quyết định.
-- **Kết quả kiểm toán:** lưu cả thao tác bị từ chối, nguyên nhân và người giải quyết; ActionTrail ghi cloud API được hỗ trợ, log quyết định nghiệp vụ do pipeline tự tạo.
-- **Ưu tiên kiến trúc account riêng:** dọn môi trường tạm trong account tách biệt đơn giản và an toàn hơn chia sẻ hoàn toàn account production.
+- **Rate limiting and batch sizing:** never delete hundreds of resources simultaneously; respect API throttling and retry states.
+- **Frozen plans:** sign/hash the manifest before approval; adding new resources invalidates the hash and demands a new plan.
+- **Apply-time revalidation:** inventory gathered at plan time can go stale if ownership, backups, or `protect` flags changed.
+- **Owner notifications:** alert owners ahead of expiration so active sandboxes can be extended rather than destroyed.
+- **Data hygiene:** keep AccessKeys, secrets, and RDS/OSS payloads out of logs; store only metadata, request IDs, and decisions.
+- **Audit completeness:** log rejected plans, reasons, and resolvers; ActionTrail records supported cloud APIs while the pipeline logs business decisions.
+- **Prefer isolated accounts:** cleaning up ephemeral labs in dedicated sandbox accounts is simpler and far safer than sharing production accounts.
 
-### 10.2. Mô hình trạng thái kế hoạch
+### 10.2. Plan State Machine
 
 ~~~text
 DISCOVERED
    |
    v
-REVIEW ----- thiếu owner/dependency/retention ----> BLOCKED
+REVIEW ----- missing owner/dependency/retention ----> BLOCKED
    |
    v
 READY ---> APPROVAL PENDING ---> APPROVED
@@ -627,29 +627,29 @@ READY ---> APPROVAL PENDING ---> APPROVED
                                 |            |
                               BLOCKED      DELETING
                                            /     \
-                                        FAILED  DELETED
+                                       FAILED  DELETED
                                                   |
                                              POST-CHECK
                                             /         \
                                          FOLLOW-UP   VERIFIED
 ~~~
 
-Tách trạng thái giúp vận hành không phải đoán xem tài nguyên đã được xóa, mới xếp hàng xóa hay đang bị lỗi phụ thuộc.
+Explicit state transitions keep operators from guessing whether an item was deleted, merely queued, or blocked by dependencies.
 
-## 11. Bài thực hành: dọn sandbox Spring Boot theo tag
+## 11. Lab: Tag-Based Cleanup for a Spring Boot Sandbox
 
-**Tình huống giả định:** một pipeline tạo môi trường `pr-248-20261129` trong account lab vùng `cn-hangzhou`. Môi trường có 2 ECS, 1 RDS MySQL dùng dữ liệu giả, 1 OSS bucket, 1 EIP, 1 NAT Gateway, 1 vSwitch và 1 Security Group. **VPC là tài nguyên dùng chung** với một đội khác. Tag `expires-at` đã qua. Học viên chỉ được phép **lập kế hoạch và trình duyệt**, không trực tiếp xóa resource thật trong bài này.
+**Hypothetical Scenario:** A CI pipeline provisioned environment `pr-248-20261129` in a lab account in `cn-hangzhou`. It contains 2 ECS instances, 1 RDS MySQL instance with synthetic data, 1 OSS bucket, 1 EIP, 1 NAT Gateway, 1 vSwitch, and 1 Security Group. **The VPC is shared** with another team. The `expires-at` timestamp has passed. Learners are authorized **only to plan and submit for approval**, never to delete live resources directly in this exercise.
 
-### Nhiệm vụ 1 — Lập inventory
+### Task 1 — Build Inventory
 
-1. Xác minh `aliyun sts get-caller-identity --profile lab-readonly` và AccountId/Arn dự kiến.
-2. Tại Resource Center, lọc theo `cleanup-batch=pr-248-20261129`, `environment=sandbox` và region. Xuất inventory hoặc dùng API với phân trang đầy đủ.
-3. Bổ sung tài nguyên không có tag qua ECS/ACK/OSS/RDS/VPC API và sơ đồ mạng. Đặc biệt kiểm tra disk, snapshot, ENI, load balancer, EIP và backup.
-4. Ghi owner, tag, expiration, loại billing, data class, phụ thuộc và dấu protect/retention.
+1. Verify `aliyun sts get-caller-identity --profile lab-readonly` against expected `AccountId`/`Arn`.
+2. In Resource Center, filter by `cleanup-batch=pr-248-20261129`, `environment=sandbox`, and region. Export inventory or query via API with full pagination.
+3. Supplement untagged assets via ECS/ACK/OSS/RDS/VPC APIs and network diagrams—checking disks, snapshots, ENIs, load balancers, EIPs, and backups.
+4. Record owner, tags, expiration, billing model, data class, dependencies, and protect/retention markers.
 
-### Nhiệm vụ 2 — Lập dependency graph
+### Task 2 — Construct the Dependency Graph
 
-Vẽ các cạnh theo `dependent → dependency`. Với mỗi tài nguyên, kiểm tra có consumer bên ngoài batch hay không; ví dụ:
+Draw `dependent → dependency` edges. Check every resource for external consumers outside the batch, e.g.:
 
 ~~~text
 ECS-test-1 -> vSwitch-test -> VPC-shared
@@ -659,80 +659,80 @@ NAT-test   -> vSwitch-test
 NAT-test   -> EIP-test
 ~~~
 
-Thêm các cạnh có thực từ disk/ENI/Security Group; **không xóa VPC-shared**. Nếu vSwitch còn liên kết từ workload của đội khác, đánh dấu `BLOCKED`.
+Add real edges for disks, ENIs, and Security Groups; **do not delete `VPC-shared`**. If another team's workload binds `vSwitch-test`, mark it `BLOCKED`.
 
-### Nhiệm vụ 3 — Đánh giá dữ liệu, backup và tài nguyên bị giữ
+### Task 3 — Evaluate Data, Backups, and Retained Resources
 
-- RDS: owner xác nhận dữ liệu giả, chính sách giữ backup sau release và yêu cầu khôi phục.
-- OSS: xác minh bucket, object versions, multipart parts, WORM và dữ liệu không thuộc batch.
-- ECS: rà soát disk, snapshot, EIP association, release protection và Auto Scaling.
-- NAT/EIP: rà soát SNAT/DNAT/route và network consumer khác.
-- VPC chung: ghi `RETAINED`, chủ sở hữu và lý do.
+- RDS: confirm synthetic data with owner, post-release backup retention policy, and recovery needs.
+- OSS: check bucket contents, object versions, multipart parts, WORM locks, and non-batch data.
+- ECS: check disks, snapshots, EIP bindings, release protection, and Auto Scaling.
+- NAT/EIP: check SNAT/DNAT/routes and other network consumers.
+- Shared VPC: record `RETAINED`, owner, and rationale.
 
-### Nhiệm vụ 4 — Sinh dry-run plan
+### Task 4 — Generate a Dry-Run Plan
 
-Dùng mẫu `plan.json` ở phần 5 hoặc code `PLAN_ONLY` ở phần 6 để tạo thứ tự đề xuất. Plan phải ghi **đúng resource ID** và hành động, từ chối ứng viên chưa kiểm tra phụ thuộc hoặc vi phạm `protect`. Gắn người duyệt và hash của plan.
+Using the `plan.json` schema from Section 5 or the `PLAN_ONLY` script from Section 6, generate the proposed order. Record **exact resource IDs** and actions, rejecting candidates missing dependency checks or marked `protect`. Attach approver fields and plan hash.
 
-### Nhiệm vụ 5 — Trình bày phương án hậu kiểm
+### Task 5 — Document the Post-Check Plan
 
-Mô tả cách xác minh ECS/RDS/OSS đã không còn, kiểm tra disk, backup, EIP, NAT và log, so sánh chi phí sau khi bảng giá/cước được cập nhật. Xác định người sẽ chịu trách nhiệm cho `RETAINED` và `FAILED`.
+Explain how to verify ECS/RDS/OSS termination, check leftover disks, backups, EIPs, NATs, and logs, and reconcile billing once updated. Assign clear owners for any `RETAINED` or `FAILED` items.
 
-**Sản phẩm cần nộp:** bảng inventory có account/region/ID/tag, sơ đồ dependency, bản plan `PLAN_ONLY` với trạng thái, danh sách blocker, ma trận backup/retention, và checklist hậu kiểm kèm owner.
+**Deliverables:** inventory table with account/region/ID/tags, dependency diagram, `PLAN_ONLY` manifest with statuses, blocker list, backup/retention matrix, and owner-assigned post-check checklist.
 
-### 11.1. Tiêu chí đánh giá
+### 11.1. Evaluation Criteria
 
-| Tiêu chí | Đạt khi |
+| Criterion | Passing standard |
 | --- | --- |
-| Chọn đúng phạm vi | Không có tài nguyên ngoài account/region/cleanup-batch; VPC chung được giữ |
-| Phân biệt tag và quyền | Có kiểm tra owner, TTL, protect, consumer và RAM thực tế |
-| Đồ thị phụ thuộc | Tất cả resource có dependency quan trọng; thứ tự xóa hợp lý; external refs được chặn |
-| Bảo vệ dữ liệu | RDS/OSS/backup/retention được quyết định rõ, có owner xác nhận |
-| Dry-run | Không gọi API delete; có plan ID/hash và bằng chứng review |
-| Hậu kiểm | Có checklist resource, orphan, billing, audit và xử lý thất bại |
+| Accurate scope | Zero out-of-account/region/batch items; shared VPC preserved |
+| Tags vs. authorization | Verifies owner, TTL, `protect`, consumers, and effective RAM rights |
+| Dependency graph | Covers critical dependencies; valid teardown order; external refs blocked |
+| Data protection | Clear owner-confirmed decisions on RDS/OSS/backups/retention |
+| Dry-run | Zero delete API calls; includes plan ID/hash and review evidence |
+| Post-check | Checklist covers resources, orphans, billing, auditing, and failure handling |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Vì sao tài nguyên có đủ tag `environment=sandbox` và `expires-at` đã qua vẫn chưa đủ điều kiện để xóa?
-2. Resource Center lọc ra 30 tài nguyên nhưng API SearchResources trả về 20 tài nguyên. Những điều kiện phân trang và quyền nào cần kiểm tra?
-3. ECS có data disk độc lập và một EIP. Xóa ECS có chắc kết thúc phí của cả ba tài nguyên không?
-4. Một RDS thuộc batch được gắn vào vSwitch mà dự định xóa. Vì sao phải xác nhận RDS đã release hoàn toàn trước khi gọi xóa vSwitch?
-5. OSS bucket có versioning, bạn xóa tất cả current object bằng `DeleteObject`. Vì sao bucket vẫn có thể chưa rỗng?
-6. Nếu một workload ngoài batch sử dụng NAT Gateway được gắn tag của batch, hệ thống plan nên làm gì?
-7. Khi ROS stack có `DeletionPolicy: Retain` cho RDS, xóa stack sẽ ảnh hưởng thế nào tới trách nhiệm kiểm kê và billing của DB?
-8. Sau cleanup, dashboard vẫn có phí backup RDS. Có thể kết luận cleanup thất bại hay phải điều tra chính sách retention và kỳ tính phí?
-9. Vì sao việc revalidate resource ID, tag và dependency sau approval cần thiết, dù bản kê chỉ được tạo vài phút trước đó?
+1. Why are `environment=sandbox` and an expired `expires-at` tag still insufficient to authorize deletion?
+2. Resource Center shows 30 matching items, yet `SearchResources` returns 20. Which pagination and permission settings must you check?
+3. An ECS instance has a standalone data disk and an EIP. Does releasing the ECS guarantee billing stops for all three?
+4. An RDS instance in the batch sits on the vSwitch scheduled for deletion. Why must RDS release finish completely before attempting vSwitch deletion?
+5. In a versioned OSS bucket, you delete every current object via `DeleteObject`. Why might the bucket still fail to delete as non-empty?
+6. If an out-of-batch workload routes through a NAT Gateway tagged with the batch ID, how must the planner react?
+7. When a ROS stack specifies `DeletionPolicy: Retain` on RDS, how does deleting the stack affect DB inventory ownership and billing?
+8. Post-cleanup, the billing dashboard still lists RDS backup fees. Can you conclude cleanup failed, or must you inspect retention policies and billing cycles?
+9. Why is revalidating resource IDs, tags, and dependencies after approval still necessary even when the plan was generated minutes earlier?
 
-## 13. Sai lầm thường gặp
+## 13. Common Pitfalls
 
-- **Xóa theo một tag duy nhất:** dễ quét cả tài nguyên dùng chung hoặc resource bị gắn tag nhầm.
-- **Không phân trang kết quả kiểm kê:** bỏ sót ứng viên và sai báo cáo “đã dọn sạch”.
-- **Không kiểm tra account/region:** tưởng truy vấn trống có nghĩa không còn resource.
-- **Cho rằng xóa ECS/ACK là đã hết phí:** disk, EIP, snapshot, PV, load balancer và backup có thể còn.
-- **Xóa VPC trước tài nguyên con:** bị chặn bởi dependency hoặc gây gián đoạn hệ thống dùng chung.
-- **Không xét RDS backup và OSS versioning:** tưởng dữ liệu đã xóa, trong khi version hoặc backup còn tồn tại; cũng có thể vô tình hủy dữ liệu cần lưu.
-- **Xóa trực tiếp tài nguyên do Terraform/ROS quản lý:** dẫn đến state drift và quy trình rollback khó kiểm soát.
-- **Bỏ qua approval hoặc revalidation:** plan cũ có thể trở thành nguy hiểm khi tài nguyên đổi owner/consumer.
-- **Coi mọi lỗi `NotFound` là thành công:** che khuất sai account/region hoặc yêu cầu API chưa hoàn tất.
-- **Chỉ xét resource mà không xét hóa đơn:** cước có độ trễ, các khoản subscription hoặc storage còn lại cần điều tra.
+- **Filtering by a single tag:** easily sweeps up shared assets or mistagged resources.
+- **Skipping inventory pagination:** misses candidates and falsely reports “fully cleaned.”
+- **Ignoring account/region checks:** mistakes an empty query in the wrong scope for zero resources.
+- **Assuming deleting ECS/ACK stops all charges:** standalone disks, EIPs, snapshots, PVs, load balancers, and backups persist.
+- **Deleting VPCs before child resources:** hits dependency blocks or breaks shared environments.
+- **Overlooking RDS backups and OSS versioning:** assumes data is gone while versions/backups remain—or wipes data that had to be kept.
+- **Deleting Terraform/ROS-managed resources directly:** introduces state drift and messy rollback paths.
+- **Skipping approvals or revalidation:** stale plans become dangerous when ownership or consumers shift.
+- **Treating every `NotFound` error as success:** masks wrong accounts/regions or incomplete async operations.
+- **Checking resources without checking invoices:** billing lag, subscriptions, or leftover storage still appear on bills.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
-Các tài liệu sau của Alibaba Cloud hỗ trợ tra cứu hành vi theo dịch vụ/phiên bản; trước khi thao tác thật phải kiểm tra thêm quyền, loại tài nguyên và region đang sử dụng:
+Consult Alibaba Cloud docs for service- and version-specific behavior, verifying permissions, resource types, and regions before live execution:
 
-1. [Resource Center overview — tìm kiếm tài nguyên đa sản phẩm và region](https://www.alibabacloud.com/help/en/resource-management/resource-center/product-overview/resource-center-overview).
-2. [Search for resources — lọc và xuất inventory ở Resource Center](https://www.alibabacloud.com/help/en/resource-management/resource-center/user-guide/search-for-resources-3).
+1. [Resource Center overview — cross-product and multi-region resource search](https://www.alibabacloud.com/help/en/resource-management/resource-center/product-overview/resource-center-overview).
+2. [Search for resources — filtering and exporting inventory in Resource Center](https://www.alibabacloud.com/help/en/resource-management/resource-center/user-guide/search-for-resources-3).
 3. [SearchResources API — Filter, Tag, MaxResults, NextToken](https://www.alibabacloud.com/help/en/resource-management/resource-center/developer-reference/api-resourcecenter-2022-12-01-searchresources).
 4. [Use tags to query cloud resources](https://www.alibabacloud.com/help/en/resource-management/tag/user-guide/use-tags-to-query-cloud-resources).
 5. [Tag API ListTagResources](https://www.alibabacloud.com/help/en/resource-management/tag/developer-reference/api-tag-2018-08-28-listtagresources).
-6. [ECS — Release an instance; disk, EIP, snapshot và release protection](https://www.alibabacloud.com/help/en/ecs/user-guide/release-an-instance).
-7. [ACK — Delete a cluster và xử lý tài nguyên còn lại](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/delete-a-cluster-1).
+6. [ECS — Release an instance; disks, EIPs, snapshots, and release protection](https://www.alibabacloud.com/help/en/ecs/user-guide/release-an-instance).
+7. [ACK — Delete a cluster and handle remaining resources](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/delete-a-cluster-1).
 8. [RDS MySQL — Release or unsubscribe from an instance](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/release-or-unsubscribe-from-an-instance).
 9. [RDS MySQL — Backup retention after instance release](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/configure-backup-retention-policies-for-released-instances).
 10. [OSS — Delete a bucket](https://www.alibabacloud.com/help/en/oss/user-guide/delete-buckets).
-11. [OSS — Versioning và xóa từng object version](https://www.alibabacloud.com/help/en/oss/user-guide/manage-objects-in-a-versioning-enabled-bucket).
+11. [OSS — Versioning and deleting individual object versions](https://www.alibabacloud.com/help/en/oss/user-guide/manage-objects-in-a-versioning-enabled-bucket).
 12. [OSS — WORM retention policy](https://www.alibabacloud.com/help/en/oss/user-guide/oss-retention-policies).
-13. [VPC và vSwitch — điều kiện xóa](https://www.alibabacloud.com/help/en/vpc/vpc-and-vswitch).
-14. [ROS — Delete a stack và giữ tài nguyên](https://www.alibabacloud.com/help/en/ros/user-guide/delete-a-stack).
+13. [VPC and vSwitch — deletion prerequisites](https://www.alibabacloud.com/help/en/vpc/vpc-and-vswitch).
+14. [ROS — Delete a stack and retain resources](https://www.alibabacloud.com/help/en/ros/user-guide/delete-a-stack).
 15. [ROS — DeletionPolicy Retain/Delete](https://www.alibabacloud.com/help/en/ros/user-guide/remove-a-resource-from-a-stack).
 
-**Kết quả cần ghi nhớ:** quy trình cleanup đáng tin cậy đi theo chuỗi **định danh batch → inventory đầy đủ → xác minh sở hữu/dữ liệu → phân tích phụ thuộc → dry-run plan → approval → revalidation → teardown → hậu kiểm resource và chi phí**. Tag là tín hiệu để tìm tài nguyên; quyết định xóa cần dựa trên bằng chứng về quyền sở hữu, quan hệ phụ thuộc và rủi ro mất dữ liệu.
+**Key takeaway:** Reliable cleanup follows a disciplined sequence: **identify batch → complete inventory → verify ownership/data → analyze dependencies → dry-run plan → approval → revalidation → teardown → post-check resources and billing**. Tags help locate resources; deletion decisions rest on verified ownership, dependency safety, and data-loss checks.

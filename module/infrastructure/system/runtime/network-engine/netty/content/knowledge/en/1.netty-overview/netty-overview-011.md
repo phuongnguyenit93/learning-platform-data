@@ -1,118 +1,118 @@
-# Thuật ngữ cốt lõi và lộ trình học Netty
+# Core Terminology and Netty Learning Roadmap
 
-Netty là framework mạng bất đồng bộ cho Java, giúp xây dựng **client/server** xử lý nhiều kết nối mà không phải tự quản lý toàn bộ vòng đời socket, vòng lặp I/O, bộ đệm và giao thức. Khi học Netty, mục tiêu không chỉ là làm cho một máy chủ nhận và gửi dữ liệu; quan trọng hơn là hiểu luồng sự kiện, quyền sở hữu bộ nhớ, giới hạn tài nguyên và cách vận hành kết nối an toàn.
+Netty is an asynchronous network framework for Java that helps build **clients/servers** capable of handling many connections without manually managing every detail of socket lifecycles, I/O loops, buffers, and protocols. When learning Netty, the goal is not merely making a server receive and send data; more importantly, it is understanding event flows, memory ownership, resource limits, and safe connection operations.
 
-Bài này đặt nền cho module **`RUNTIME_NETWORK_ENGINE_NETTY`**: xây dựng client/server bất đồng bộ bằng Netty; hiểu `EventLoop`, `Channel`, pipeline handler, codec và TCP/UDP; quản lý `ByteBuf` với reference counting; xử lý backpressure, TLS, kiểm thử bằng `EmbeddedChannel` và tránh chặn event loop.
+This lesson lays the foundation for module **`RUNTIME_NETWORK_ENGINE_NETTY`**: building asynchronous clients/servers with Netty; understanding `EventLoop`, `Channel`, handler pipelines, codecs, and TCP/UDP; managing `ByteBuf` with reference counting; handling backpressure, TLS, testing with `EmbeddedChannel`, and avoiding blocking the event loop.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của `Bootstrap`, `EventLoopGroup`, `EventLoop`, `Channel`, `ChannelPipeline` và `ChannelHandler` trong một server Netty.
-2. Theo dõi một thông điệp đi từ socket qua inbound handler, được giải mã, xử lý rồi gửi ra bằng outbound handler.
-3. Phân biệt **byte**, **khung thông điệp (frame)** và **thông điệp ứng dụng**; biết vì sao TCP cần cơ chế phân khung.
-4. Mô tả khi nào phải `release()` một `ByteBuf`, khi nào phải `retain()` và vì sao một thao tác bất đồng bộ cần `ChannelFuture`.
-5. Đặt thứ tự học hợp lý: chạy TCP echo → pipeline/codec → bộ nhớ → tải và backpressure → TLS/UDP → kiểm thử và vận hành.
+1. Explain the roles of `Bootstrap`, `EventLoopGroup`, `EventLoop`, `Channel`, `ChannelPipeline`, and `ChannelHandler` in a Netty server.
+2. Trace a message arriving from the socket through inbound handlers, being decoded, processed, and sent out via outbound handlers.
+3. Distinguish **bytes**, **message frames**, and **application messages**; know why TCP requires framing mechanisms.
+4. Describe when to `release()` a `ByteBuf`, when to `retain()`, and why an asynchronous operation uses a `ChannelFuture`.
+5. Follow a sensible learning progression: run TCP echo → pipelines/codecs → memory → load and backpressure → TLS/UDP → testing and operations.
 
-**Kiến thức nên có trước:** Java cơ bản, exception, interface, luồng và executor; socket TCP/UDP; byte, UTF-8 và khái niệm non-blocking I/O. Biết Java NIO (`Selector`, `ByteBuffer`) là lợi thế, chưa cần thành thạo.
+**Prerequisites:** core Java, exceptions, interfaces, threads, and executors; TCP/UDP sockets; bytes, UTF-8, and non-blocking I/O concepts. Familiarity with Java NIO (`Selector`, `ByteBuffer`) is helpful, though mastery is not yet required.
 
-## 2. Bản đồ tư duy: từ socket đến handler
+## 2. Mental Map: From Socket to Handler
 
-Với Java socket truyền thống, ứng dụng thường phải tự tổ chức việc chờ kết nối, đọc/ghi, chuyển byte thành dữ liệu nghiệp vụ và dọn dẹp tài nguyên. Netty tổ chức những trách nhiệm đó thành các thành phần phối hợp:
+With traditional Java sockets, applications typically have to organize connection waiting, reads/writes, byte-to-business-data conversion, and resource cleanup themselves. Netty organizes those responsibilities into cooperating components:
 
 ~~~mermaid
 flowchart LR
-    Client["Client TCP"] --> Socket["Channel / socket"]
-    Loop["EventLoop<br/>xử lý sự kiện I/O"] -. "điều phối" .-> Socket
-    Socket --> Frame["Frame decoder<br/>tách thông điệp"]
-    Frame --> Decode["Message decoder<br/>byte → đối tượng"]
-    Decode --> Logic["Handler nghiệp vụ"]
-    Logic -->|"writeAndFlush"| Encode["Message encoder<br/>đối tượng → byte"]
+    Client["TCP Client"] --> Socket["Channel / socket"]
+    Loop["EventLoop<br/>handles I/O events"] -. "dispatches" .-> Socket
+    Socket --> Frame["Frame decoder<br/>splits messages"]
+    Frame --> Decode["Message decoder<br/>bytes → object"]
+    Decode --> Logic["Business handler"]
+    Logic -->|"writeAndFlush"| Encode["Message encoder<br/>object → bytes"]
     Encode --> Socket
     Socket --> Client
 ~~~
 
-Sơ đồ diễn tả **luồng dữ liệu**, không phải một thread riêng cho từng ô. Một `EventLoop` thường phục vụ **nhiều Channel**; các handler trên một Channel thường chạy trong event loop được gán, trừ khi bạn chủ động cấu hình executor khác. Thứ tự handler và điểm bắt đầu ghi quyết định thành phần outbound nào sẽ nhận sự kiện ghi.
+The diagram depicts **data flow**, not a separate thread per box. One `EventLoop` normally serves **multiple Channels**; handlers on a single Channel usually run on its assigned event loop unless you explicitly configure a different executor. Handler ordering and the write call site determine which outbound components receive the write event.
 
-Các nhóm trách nhiệm nên nhớ:
+Responsibility groups to remember:
 
-| Nhóm | Thành phần chính | Câu hỏi nó trả lời |
+| Group | Key Components | Question It Answers |
 | --- | --- | --- |
-| Khởi tạo | `ServerBootstrap`, `Bootstrap` | Tạo server/client và đặt cấu hình thế nào? |
-| I/O và lịch thực thi | `EventLoopGroup`, `EventLoop` | Ai nhận sự kiện socket và chạy callback? |
-| Kết nối | `Channel`, `ChannelOption` | Đang đọc/ghi trên socket nào, với tùy chọn nào? |
-| Xử lý | `ChannelPipeline`, `ChannelHandler`, `ChannelHandlerContext` | Dữ liệu đi qua những bước nào? |
-| Dữ liệu | `ByteBuf`, decoder, encoder | Byte được lưu, phân khung và chuyển đổi ra sao? |
-| Kết quả bất đồng bộ | `ChannelFuture`, listener | Biết lúc nào bind, connect, write hoặc close hoàn tất bằng cách nào? |
-| Khả năng chịu tải | `Channel.isWritable()`, `WriteBufferWaterMark` | Khi đầu nhận chậm, phía gửi giảm tốc ra sao? |
+| Initialization | `ServerBootstrap`, `Bootstrap` | How are the server/client created and configured? |
+| I/O and execution scheduling | `EventLoopGroup`, `EventLoop` | Who receives socket events and runs callbacks? |
+| Connection | `Channel`, `ChannelOption` | Which socket is reading/writing, and with what options? |
+| Processing | `ChannelPipeline`, `ChannelHandler`, `ChannelHandlerContext` | Which steps does data pass through? |
+| Data | `ByteBuf`, decoders, encoders | How are bytes stored, framed, and converted? |
+| Async outcome | `ChannelFuture`, listeners | How do we know when bind, connect, write, or close finishes? |
+| Load capacity | `Channel.isWritable()`, `WriteBufferWaterMark` | When the receiver is slow, how does the sender slow down? |
 
-## 3. Từ điển thuật ngữ cốt lõi
+## 3. Core Glossary
 
-### 3.1. Nền tảng kết nối và thực thi
+### 3.1. Connection and Execution Foundations
 
-| Thuật ngữ | Ý nghĩa thực tế |
+| Term | Practical Meaning |
 | --- | --- |
-| **Reactor / event-driven I/O** | Mô hình nhận sự kiện “có thể đọc/ghi”, rồi gọi callback tương ứng; giảm nhu cầu giữ một thread chặn đọc cho mỗi socket. |
-| **`EventLoopGroup`** | Nhóm các event loop; được tạo khi khởi động và đóng bằng `shutdownGracefully()`. |
-| **`EventLoop`** | Vòng xử lý sự kiện I/O và task. Một Channel được đăng ký vào một EventLoop, và nhiều Channel có thể chia sẻ cùng EventLoop. |
-| **Boss / worker group** | Cách bố trí server TCP phổ biến: boss nhận kết nối mới, worker xử lý I/O trên các socket đã được chấp nhận; không phải mô hình bắt buộc cho mọi transport. |
-| **`Channel`** | Trừu tượng của một endpoint I/O: ví dụ `NioServerSocketChannel` (socket lắng nghe), `NioSocketChannel` (kết nối TCP), `NioDatagramChannel` (UDP). |
-| **`ServerBootstrap` / `Bootstrap`** | Bộ cấu hình và khởi động server/client: chọn group, loại Channel, handler và options; `bind()` hoặc `connect()` trả về future. |
-| **`ChannelOption`** | Tùy chọn trên Channel, ví dụ `SO_BACKLOG`, `SO_KEEPALIVE`, `AUTO_READ`, `WRITE_BUFFER_WATER_MARK`; chọn tùy chọn đúng loại Channel. |
-| **`ChannelFuture`** | Kết quả *sẽ có* của thao tác I/O (bind, connect, write, close). Dùng `addListener(...)` để quan sát thành công/thất bại; `sync()` là chờ chặn và không dành cho callback event loop. |
-| **`ChannelPromise`** | Future có thể được thành phần thực thi thao tác đánh dấu thành công hoặc thất bại, thường gặp khi viết outbound handler riêng. |
+| **Reactor / event-driven I/O** | Model that receives "readable/writable" events and invokes matching callbacks; reduces the need to hold a blocking read thread per socket. |
+| **`EventLoopGroup`** | Group of event loops; created at startup and shut down via `shutdownGracefully()`. |
+| **`EventLoop`** | Loop processing I/O events and tasks. One Channel is registered onto one EventLoop, and multiple Channels can share the same EventLoop. |
+| **Boss / worker group** | Common TCP server layout: boss accepts new connections, worker handles I/O on accepted sockets; not mandatory for every transport. |
+| **`Channel`** | Abstraction of an I/O endpoint: e.g., `NioServerSocketChannel` (listening socket), `NioSocketChannel` (TCP connection), `NioDatagramChannel` (UDP). |
+| **`ServerBootstrap` / `Bootstrap`** | Server/client configurator and launcher: sets groups, Channel type, handlers, and options; `bind()` or `connect()` returns a future. |
+| **`ChannelOption`** | Options on a Channel, such as `SO_BACKLOG`, `SO_KEEPALIVE`, `AUTO_READ`, `WRITE_BUFFER_WATER_MARK`; pick options valid for the Channel type. |
+| **`ChannelFuture`** | *Eventual* outcome of an I/O operation (bind, connect, write, close). Use `addListener(...)` to observe success/failure; `sync()` blocks and is not meant for event-loop callbacks. |
+| **`ChannelPromise`** | Writable future marked succeeded or failed by the component executing an operation, commonly seen when writing custom outbound handlers. |
 
-### 3.2. Pipeline và luồng sự kiện
+### 3.2. Pipeline and Event Flow
 
-| Thuật ngữ | Ý nghĩa thực tế |
+| Term | Practical Meaning |
 | --- | --- |
-| **`ChannelPipeline`** | Chuỗi handler gắn với từng Channel; nơi cấu hình các bước phân khung, giải mã, xác thực, xử lý và mã hóa. |
-| **`ChannelHandler`** | Thành phần phản ứng với sự kiện hoặc biến đổi thông điệp; có handler inbound, outbound hoặc cả hai. |
-| **`ChannelHandlerContext` (ctx)** | Ngữ cảnh của **một handler cụ thể** trong pipeline; cho phép chuyển sự kiện đến handler kế tiếp phù hợp và thực hiện thao tác Channel. |
-| **Inbound event** | Sự kiện đi vào: `channelActive()`, `channelRead()`, `channelInactive()`, `exceptionCaught()`... thường lan từ đầu đến cuối pipeline. |
-| **Outbound event** | Sự kiện đi ra như `write()`, `flush()`, `connect()`, `close()`; thường được tìm theo chiều ngược lại trong pipeline. |
-| **`ChannelInboundHandlerAdapter`** | Handler nền tảng: khi **tiêu thụ** message có reference count, bạn thường tự `release()`; khi chuyển tiếp, dùng `ctx.fireChannelRead(msg)` và giao quyền sở hữu cho bước tiếp. |
-| **`SimpleChannelInboundHandler<T>`** | Handler đọc message kiểu `T`; mặc định tự giải phóng message được xử lý sau `channelRead0()`, nên phải `retain()` nếu còn chuyển sở hữu của message đó sang ghi bất đồng bộ. |
-| **`ByteToMessageDecoder` / encoder** | Các lớp hỗ trợ chuyển dòng byte thành message hoặc ngược lại; đặt đúng thứ tự để tránh xử lý byte thô ở tầng nghiệp vụ. |
+| **`ChannelPipeline`** | Chain of handlers attached to each Channel; where framing, decoding, auth, processing, and encoding steps are configured. |
+| **`ChannelHandler`** | Component reacting to events or transforming messages; can be inbound, outbound, or both. |
+| **`ChannelHandlerContext` (ctx)** | Context of a **specific handler** in the pipeline; lets you forward events to the next suitable handler and perform Channel operations. |
+| **Inbound event** | Incoming events: `channelActive()`, `channelRead()`, `channelInactive()`, `exceptionCaught()`, etc., typically propagating head-to-tail in the pipeline. |
+| **Outbound event** | Outgoing operations like `write()`, `flush()`, `connect()`, `close()`; typically searched backward through the pipeline. |
+| **`ChannelInboundHandlerAdapter`** | Base inbound handler: when **consuming** a reference-counted message, you usually call `release()` manually; when forwarding, call `ctx.fireChannelRead(msg)` and hand ownership to the next step. |
+| **`SimpleChannelInboundHandler<T>`** | Handler reading messages of type `T`; auto-releases handled messages after `channelRead0()` by default, so you must `retain()` if passing that message to an async write. |
+| **`ByteToMessageDecoder` / encoder** | Helper classes converting byte streams to messages or vice versa; place in the right order to avoid handling raw bytes in business logic. |
 
-Một phân biệt dễ nhầm: `ctx.writeAndFlush(x)` phát outbound event từ **vị trí handler hiện tại** về phía đầu pipeline, trong khi `channel.writeAndFlush(x)` bắt đầu từ cuối pipeline. Khi tự viết handler, cần biết encoder nằm ở đâu để sự kiện ghi đi qua nó.
+An easily confused distinction: `ctx.writeAndFlush(x)` emits an outbound event from the **current handler's position** toward the head of the pipeline, whereas `channel.writeAndFlush(x)` starts from the tail of the pipeline. When writing custom handlers, know where encoders sit so write events flow through them.
 
-### 3.3. Bộ đệm, giao thức và vận hành
+### 3.3. Buffers, Protocols, and Operations
 
-| Thuật ngữ | Ý nghĩa thực tế |
+| Term | Practical Meaning |
 | --- | --- |
-| **`ByteBuf`** | Bộ đệm byte của Netty với `readerIndex` và `writerIndex` riêng; `readableBytes()` là số byte có thể đọc, không đồng nghĩa `capacity()`. |
-| **`ByteBufAllocator`** | Bộ cấp phát bộ đệm (thường truy cập qua `ctx.alloc()`), có thể dùng pooled/direct buffer để giảm chi phí cấp phát trong ứng dụng I/O. |
-| **Reference counting** | Cơ chế đếm số lượt sở hữu: `refCnt()`, `retain()`, `release()`; khi bộ đếm về 0, vùng nhớ có thể được trả về bộ cấp phát. |
-| **Frame / framing** | Một đơn vị thông điệp ở tầng ứng dụng. TCP là **dòng byte**: một lần đọc có thể nhận nửa frame hoặc nhiều frame; cần delimiter, length field hoặc quy tắc phân khung rõ ràng. |
-| **Codec** | Cặp decoder/encoder chuyển giữa byte và đối tượng hoặc định dạng ứng dụng; ví dụ `LineBasedFrameDecoder`, `StringDecoder`, `StringEncoder`. |
-| **Datagram (UDP)** | Gói UDP có ranh giới riêng; Netty dùng `DatagramPacket` và địa chỉ nguồn/đích. UDP không tự đảm bảo thứ tự, giao hàng hay tránh trùng lặp. |
-| **Backpressure** | Phản hồi khi đầu nhận/đường truyền chậm hơn tốc độ sinh dữ liệu; theo dõi hàng đợi, `Channel.isWritable()` và điều chỉnh nguồn ghi/đọc. |
-| **`WriteBufferWaterMark`** | Hai ngưỡng low/high của hàng đợi outbound; vượt high làm `Channel.isWritable()` chuyển sang false, xuống dưới low thì trở lại true. |
-| **TLS / `SslHandler`** | Lớp mã hóa, xác thực và bắt tay TLS cho Channel; thường được thêm gần đầu pipeline để byte vào/ra đi qua TLS trước khi xử lý giao thức ứng dụng. |
-| **`EmbeddedChannel`** | Channel chạy trong bộ kiểm thử, cho phép đưa message inbound/outbound và quan sát handler/codec mà không cần mở socket thật. |
+| **`ByteBuf`** | Netty byte buffer with separate `readerIndex` and `writerIndex`; `readableBytes()` is the number of readable bytes, not `capacity()`. |
+| **`ByteBufAllocator`** | Buffer allocator (commonly accessed via `ctx.alloc()`), capable of using pooled/direct buffers to reduce allocation costs in I/O apps. |
+| **Reference counting** | Ownership tracking count: `refCnt()`, `retain()`, `release()`; when the count reaches 0, the memory region can be returned to the allocator. |
+| **Frame / framing** | An application-level message unit. TCP is a **byte stream**: one read may yield half a frame or multiple frames; requires delimiters, length fields, or clear framing rules. |
+| **Codec** | Decoder/encoder pair converting between bytes and application objects or formats; e.g., `LineBasedFrameDecoder`, `StringDecoder`, `StringEncoder`. |
+| **Datagram (UDP)** | UDP packets have their own boundaries; Netty uses `DatagramPacket` with source/destination addresses. UDP does not guarantee ordering, delivery, or deduplication. |
+| **Backpressure** | Feedback when the receiver/link is slower than data generation; monitor queues, `Channel.isWritable()`, and adjust write/read rates. |
+| **`WriteBufferWaterMark`** | Low/high thresholds on the outbound queue; exceeding high turns `Channel.isWritable()` false, dropping below low turns it back to true. |
+| **TLS / `SslHandler`** | Encryption, verification, and TLS handshake layer for a Channel; typically placed near the front of the pipeline so inbound/outbound bytes pass through TLS before application protocol logic. |
+| **`EmbeddedChannel`** | In-memory test Channel allowing you to feed inbound/outbound messages and inspect handlers/codecs without opening real sockets. |
 
-**Ba nhầm lẫn cần tránh:**
+**Three mistakes to avoid:**
 
-- `ByteBuf.isWritable()` cho biết bộ đệm **còn chỗ để ghi byte**, còn `Channel.isWritable()` cho biết trạng thái khả năng ghi dựa trên hàng đợi outbound và các điều kiện của Channel. Chúng phục vụ hai mục đích khác nhau.
-- `write()` đưa yêu cầu ghi vào đường outbound; `flush()` yêu cầu đẩy các ghi đã chờ. `writeAndFlush()` gộp cả hai, nhưng việc gọi nó **không chứng minh dữ liệu đã tới ứng dụng phía đối diện**.
-- `ChannelFuture` hoàn tất thành công nghĩa là thao tác Netty tương ứng hoàn tất theo hợp đồng của thao tác; không tự động có nghĩa đối tác đã xử lý dữ liệu nghiệp vụ. Muốn biết điều đó cần ACK ở tầng giao thức ứng dụng.
+- `ByteBuf.isWritable()` indicates whether the buffer **has room to write bytes**, whereas `Channel.isWritable()` indicates writability status based on the outbound queue and Channel conditions. They serve two different purposes.
+- `write()` submits a write request down the outbound path; `flush()` requests pushing pending writes. `writeAndFlush()` combines both, yet calling it **does not prove data has reached the remote application**.
+- A `ChannelFuture` completing successfully means the corresponding Netty operation finished per its contract; it does not automatically mean the peer processed the business data. Knowing that requires an application-protocol ACK.
 
-## 4. Theo dõi vòng đời một kết nối TCP
+## 4. Tracing the Lifecycle of a TCP Connection
 
-1. Tạo boss/worker `EventLoopGroup`, cấu hình `ServerBootstrap` với loại `NioServerSocketChannel`.
-2. Gọi `bind(port)` để mở cổng lắng nghe. Future của bind báo thành công hoặc lỗi.
-3. Khi có client kết nối, server tạo Channel con; `ChannelInitializer` gắn pipeline cho Channel này.
-4. Khi socket hoạt động, Netty gửi `channelActive()`; lúc nhận byte, sự kiện `channelRead()` lan qua các inbound handler.
-5. Frame decoder ghép/tách dòng byte; message decoder đổi frame thành dữ liệu tầng ứng dụng; handler nghiệp vụ kiểm tra và xử lý.
-6. Khi ghi phản hồi, dữ liệu đi qua outbound handler/encoder, được đưa vào hàng đợi gửi. Listener trên future ghi xử lý lỗi bất đồng bộ.
-7. Khi kết nối đóng, `channelInactive()` và các cơ chế dọn dẹp liên quan được kích hoạt; khi dừng server, đóng Channel và `shutdownGracefully()` các group.
+1. Create boss/worker `EventLoopGroup`s and configure `ServerBootstrap` with `NioServerSocketChannel`.
+2. Call `bind(port)` to open the listening port. The bind future reports success or failure.
+3. When a client connects, the server creates a child Channel; `ChannelInitializer` attaches a pipeline to this Channel.
+4. When the socket activates, Netty fires `channelActive()`; as bytes arrive, `channelRead()` events propagate through inbound handlers.
+5. Frame decoders split/reassemble the byte stream; message decoders convert frames into application data; business handlers validate and process it.
+6. When writing a response, data passes through outbound handlers/encoders and enters the send queue. Listeners on write futures handle async errors.
+7. When the connection closes, `channelInactive()` and related cleanup run; when stopping the server, close Channels and call `shutdownGracefully()` on groups.
 
-Điểm mấu chốt: **callback xử lý trên event loop phải kết thúc nhanh**. Chặn ở `channelRead()` bằng `Thread.sleep()`, truy vấn JDBC đồng bộ, HTTP đồng bộ hoặc `future.sync()` có thể làm chậm **mọi Channel** cùng chia sẻ event loop đó. Công việc chặn hoặc CPU nặng phải chuyển sang executor phù hợp, và khi trả kết quả cần xem lại trạng thái Channel cùng quyền sở hữu dữ liệu.
+Core rule: **callbacks running on an event loop must finish fast**. Blocking inside `channelRead()` with `Thread.sleep()`, synchronous JDBC queries, synchronous HTTP, or `future.sync()` can slow down **every Channel** sharing that event loop. Offload blocking or CPU-heavy work to a suitable executor, and when returning results, re-check Channel state and data ownership.
 
-## 5. Ví dụ đầu tiên: TCP line-echo server
+## 5. First Example: TCP Line-Echo Server
 
-Server sau nhận từng dòng UTF-8 kết thúc bằng newline, rồi gửi lại dòng đó. Dùng các thành phần thuộc Netty 4.x và dependency Netty phù hợp với dự án; ví dụ này tập trung vào tổ chức pipeline.
+The server below receives newline-terminated UTF-8 lines and sends each line back. It uses Netty 4.x components and appropriate Netty project dependencies; this example focuses on pipeline organization.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -163,7 +163,7 @@ public final class LineEchoServer {
                 });
 
             Channel listening = bootstrap.bind(9000).sync().channel();
-            listening.closeFuture().sync(); // Chỉ chờ tại luồng main.
+            listening.closeFuture().sync(); // Wait only on the main thread.
         } finally {
             boss.shutdownGracefully().sync();
             worker.shutdownGracefully().sync();
@@ -172,39 +172,39 @@ public final class LineEchoServer {
 }
 ~~~
 
-**Đọc đoạn code theo hướng dữ liệu:**
+**Reading the code along the data path:**
 
-- `LineBasedFrameDecoder(1024)` chỉ phát ra frame sau khi gặp dấu kết thúc dòng; giới hạn 1.024 byte giúp tránh tích lũy dòng quá lớn. Mặc định delimiter được loại khỏi frame.
-- `StringDecoder` chuyển frame byte thành `String`, `StringEncoder` chuyển `String` outbound thành byte UTF-8. Vì vậy handler nghiệp vụ không tự thao tác `ByteBuf`.
-- `ctx.writeAndFlush(line + "\n")` tạo phản hồi có dấu xuống dòng; outbound event đi ngược đến `StringEncoder`. Nếu thiếu dấu xuống dòng, client đọc theo dòng có thể tiếp tục chờ.
-- `bootstrap.bind(...).sync()` và `closeFuture().sync()` chặn **luồng main để khởi động/duy trì server**; chúng không được gọi từ callback của event loop.
-- Đây là ví dụ luyện khái niệm. Ứng dụng thực tế cần logger, quản lý cấu hình/cổng, đóng server có kiểm soát, xử lý lỗi và giới hạn tải thích hợp.
+- `LineBasedFrameDecoder(1024)` emits a frame only after encountering a line terminator; the 1,024-byte limit prevents accumulating overly long lines. By default, the delimiter is stripped from the frame.
+- `StringDecoder` converts byte frames into `String`, and `StringEncoder` converts outbound `String`s into UTF-8 bytes. Thus, the business handler does not touch `ByteBuf` directly.
+- `ctx.writeAndFlush(line + "\n")` generates a newline-terminated reply; the outbound event flows backward to `StringEncoder`. Without the newline, a line-reading client may keep waiting.
+- `bootstrap.bind(...).sync()` and `closeFuture().sync()` block the **main thread to start/keep the server running**; they must not be called from event-loop callbacks.
+- This is a concept-training example. Real applications need logging, port/config management, controlled server shutdown, error handling, and appropriate load limits.
 
-**Bài thực hành ngắn:** dùng công cụ TCP dạng line như `nc`/netcat hoặc client tự viết kết nối tới cổng 9000, gửi `xin chao` kèm newline và quan sát phản hồi. Sau đó gửi một dòng quá 1.024 byte để xem điều gì xảy ra với giới hạn frame.
+**Short practice:** use a line-oriented TCP tool like `nc`/netcat or a custom client to connect to port 9000, send `xin chao` followed by a newline, and observe the response. Then send a line exceeding 1,024 bytes to observe what happens with the frame limit.
 
-## 6. ByteBuf: quyền sở hữu quan trọng hơn cú pháp
+## 6. ByteBuf: Ownership Matters More Than Syntax
 
-Một `ByteBuf` có hai mốc chỉ số:
+A `ByteBuf` has two index markers:
 
 ~~~text
 0                 readerIndex      writerIndex          capacity
-| byte đã đọc | byte còn đọc được | vùng còn có thể ghi |
+| bytes read   | readable bytes    | writable region      |
 ~~~
 
-Lời gọi `readBytes(...)` thường tăng `readerIndex`; `writeBytes(...)` thường tăng `writerIndex`. Khi có `ByteBuf` được quản lý bằng reference counting, **mỗi quyền sở hữu phải có cách kết thúc rõ ràng**:
+Calling `readBytes(...)` normally advances `readerIndex`; `writeBytes(...)` normally advances `writerIndex`. When a `ByteBuf` is managed by reference counting, **every ownership must have a clear conclusion**:
 
-| Tình huống | Cách xử lý phù hợp |
+| Scenario | Appropriate Handling |
 | --- | --- |
-| Handler nhận message và xử lý xong ngay bằng `ChannelInboundHandlerAdapter` | Chủ động giải phóng message reference-counted, thường qua `ReferenceCountUtil.release(msg)` trong `finally`. |
-| Handler chỉ chuyển inbound message cho bước sau | Gọi `ctx.fireChannelRead(msg)`; không đồng thời tự release phần sở hữu đã chuyển giao. |
-| `SimpleChannelInboundHandler<ByteBuf>` nhận rồi echo cùng buffer | `retain()` trước khi giao buffer cho outbound write, do handler mặc định tự release sau khi `channelRead0()` kết thúc. |
-| Tạo `slice()` hoặc `duplicate()` để giao sang nơi còn sử dụng sau đó | Bản nhìn thường chia sẻ reference count; cân nhắc `retainedSlice()`/`retainedDuplicate()` và trách nhiệm release ở bên nhận. |
-| Hoàn tất dùng bộ đệm tự cấp phát qua `ctx.alloc()` | Release trong mọi nhánh, kể cả ngoại lệ; không sử dụng buffer sau khi `refCnt()` về 0. |
+| Handler receives and finishes processing a message with `ChannelInboundHandlerAdapter` | Proactively release the reference-counted message, typically via `ReferenceCountUtil.release(msg)` in `finally`. |
+| Handler simply forwards inbound message to next step | Call `ctx.fireChannelRead(msg)`; do not also release the ownership you just transferred. |
+| `SimpleChannelInboundHandler<ByteBuf>` receives and echoes the same buffer | Call `retain()` before handing the buffer to outbound write, since the handler auto-releases after `channelRead0()` finishes by default. |
+| Creating `slice()` or `duplicate()` for downstream async use | Views normally share the reference count; consider `retainedSlice()`/`retainedDuplicate()` and release responsibility on the receiving side. |
+| Finished using a buffer manually allocated via `ctx.alloc()` | Release on every branch, including exceptions; never access buffer after `refCnt()` drops to 0. |
 
-Ví dụ nhỏ về chuyển quyền sở hữu khi echo `ByteBuf`:
+Small example of transferring ownership when echoing a `ByteBuf`:
 
 ~~~java
-// Trong SimpleChannelInboundHandler<ByteBuf> (mặc định autoRelease = true):
+// Inside SimpleChannelInboundHandler<ByteBuf> (default autoRelease = true):
 @Override
 protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
     ctx.writeAndFlush(msg.retain()).addListener(future -> {
@@ -215,37 +215,37 @@ protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
 }
 ~~~
 
-Ở đây `retain()` tăng số tham chiếu cho thao tác ghi; handler tự giải phóng tham chiếu đã nhận. Netty xử lý vòng đời message được giao thành công cho outbound pipeline. Nếu giữ buffer ngoài callback hoặc ghi qua hàng đợi tự quản, phải thiết kế riêng việc chuyển và giải phóng quyền sở hữu. Thiếu `release()` có thể rò rỉ bộ nhớ; release hai lần hoặc truy cập sau release có thể gây `IllegalReferenceCountException`.
+Here `retain()` increments the reference count for the write operation; the handler auto-releases the reference it received. Netty manages the lifecycle of messages successfully handed to the outbound pipeline. If holding buffers outside callbacks or writing via custom queues, explicitly design ownership transfer and release. Missing `release()` can leak memory; double-releasing or accessing after release can trigger `IllegalReferenceCountException`.
 
-**Quy tắc luyện tập:** Với mỗi dòng tạo/nhận `ByteBuf`, tự hỏi “Ai đang sở hữu? Ai nhận tiếp? Ai release? Có ngoại lệ hay tác vụ bất đồng bộ nào làm quyền sở hữu kéo dài không?”. Đây là câu hỏi thường xuyên hơn và quan trọng hơn việc ghi nhớ mọi phương thức của `ByteBuf`.
+**Practice rule:** On every line creating/receiving a `ByteBuf`, ask yourself: "Who currently owns it? Who takes it next? Who releases it? Could an exception or async task extend its ownership?" This question comes up more often and matters more than memorizing every `ByteBuf` method.
 
-## 7. Những vấn đề kế tiếp mà lộ trình phải bao phủ
+## 7. Next Topics the Roadmap Must Cover
 
-### 7.1. TCP framing và codec
+### 7.1. TCP Framing and Codecs
 
-TCP chỉ bảo đảm **dòng byte có thứ tự** trong phạm vi kết nối, không đảm bảo một lần `write()` ứng với một lần `channelRead()`. Ví dụ gửi hai thông điệp `ABC` và `DEF` có thể được nhận thành `AB` + `CDEF` hoặc `ABCDEF`. Vì vậy thiết kế giao thức phải chọn quy tắc phân khung:
+TCP guarantees only an **ordered byte stream** within a connection, not a 1:1 correspondence between `write()` and `channelRead()`. For instance, sending two messages `ABC` and `DEF` may arrive as `AB` + `CDEF` or `ABCDEF`. Therefore, protocol design must pick a framing rule:
 
-- **Theo dòng:** delimiter newline, `LineBasedFrameDecoder`; dễ thử nghiệm, phải giới hạn độ dài và quy ước escaping nếu payload có delimiter.
-- **Theo độ dài:** prefix chỉ số byte, `LengthFieldBasedFrameDecoder`; thích hợp giao thức nhị phân, cần kiểm tra max frame và thứ tự byte.
-- **Độ dài cố định:** `FixedLengthFrameDecoder`; đơn giản nhưng dễ lãng phí không gian nếu thông điệp thay đổi nhiều.
+- **Line-based:** newline delimiter, `LineBasedFrameDecoder`; easy to test, must limit line length and define escaping if payloads can contain the delimiter.
+- **Length-based:** prefix indicating byte count, `LengthFieldBasedFrameDecoder`; suits binary protocols, requires max frame validation and agreed byte order.
+- **Fixed-length:** `FixedLengthFrameDecoder`; simple, though wasteful if message sizes vary widely.
 
-Hãy phân biệt **frame decoder** (xác định ranh giới thông điệp) và **message decoder** (hiểu nội dung/định dạng), ví dụ frame nhị phân sau đó chuyển thành đối tượng nghiệp vụ.
+Distinguish a **frame decoder** (identifies message boundaries) from a **message decoder** (interprets content/format), e.g., extracting a binary frame and converting it into a domain object.
 
-### 7.2. Backpressure và giới hạn tài nguyên
+### 7.2. Backpressure and Resource Limits
 
-Một server bất đồng bộ vẫn có thể cạn RAM khi sinh phản hồi nhanh hơn tốc độ client đọc. `Channel.isWritable()` không phải “cho phép ghi mãi”; khi báo false, ứng dụng nên **tạm ngừng hoặc giảm tốc nguồn sinh message**, quản lý hàng đợi có giới hạn và chờ `channelWritabilityChanged()` trước khi tiếp tục. `WriteBufferWaterMark` đánh dấu điểm chuyển trạng thái; một số trường hợp có thể dùng `AUTO_READ` để điều tiết đầu vào, nhưng phải thiết kế cơ chế bật đọc trở lại.
+An asynchronous server can still run out of RAM when producing responses faster than clients read them. `Channel.isWritable()` is not "permission to write forever"; when it returns false, the application should **pause or throttle message producers**, maintain bounded queues, and wait for `channelWritabilityChanged()` before resuming. `WriteBufferWaterMark` marks state transitions; some cases can use `AUTO_READ` to throttle inbound reads, provided a mechanism exists to re-enable reading.
 
-Không nhầm việc phản hồi chậm với lỗi network: xác định xem nghẽn ở CPU, event loop, ứng dụng phía sau, outbound queue hay phía client. Theo dõi số kết nối, lượng byte hàng đợi, latency, lỗi decode, số lần channel không writable và số lần đóng bất thường.
+Do not confuse slow responses with network failure: identify whether the bottleneck is CPU, event loop, downstream services, outbound queues, or the client. Monitor connection counts, queued bytes, latency, decode errors, non-writable transitions, and abnormal closes.
 
-### 7.3. TLS và UDP
+### 7.3. TLS and UDP
 
-Khi cần TLS, đưa `SslHandler` vào pipeline ở vị trí phù hợp, cấu hình `SslContext`, chứng chỉ, xác minh danh tính và xử lý lỗi handshake. TLS mã hóa **kênh truyền**, không thay việc xác thực/phân quyền ở giao thức ứng dụng và không miễn trừ giới hạn kích thước frame.
+When TLS is required, place `SslHandler` at an appropriate position in the pipeline, configure `SslContext`, certificates, identity verification, and handle handshake errors. TLS encrypts the **transport channel**; it does not replace application-protocol authentication/authorization and does not waive frame size limits.
 
-Với UDP, dùng `Bootstrap` + `NioDatagramChannel`, xử lý `DatagramPacket` có địa chỉ nguồn/đích. Datagram có ranh giới nhưng **có thể mất, đến sai thứ tự hoặc trùng**; ứng dụng phải tự bổ sung cơ chế tin cậy nếu cần. Khi xử lý payload reference-counted, vẫn phải tuân thủ quy tắc giải phóng.
+For UDP, use `Bootstrap` + `NioDatagramChannel`, handling `DatagramPacket` with source/destination addresses. Datagrams have boundaries yet **can be lost, reordered, or duplicated**; applications must add reliability mechanisms themselves if needed. When handling reference-counted payloads, release rules still apply.
 
-### 7.4. Kiểm thử handler độc lập
+### 7.4. Standalone Handler Testing
 
-`EmbeddedChannel` giúp kiểm tra thứ tự handler, ranh giới frame, kết quả decode/encode và lỗi giải phóng mà không cần chạy server socket. Ví dụ kiểm thử cùng một dòng bị chia làm hai lần nhận (minh họa dùng JUnit 5):
+`EmbeddedChannel` helps verify handler ordering, frame boundaries, decode/encode outputs, and release bugs without running a real socket server. Example testing one line split across two inbound receives (JUnit 5 illustration):
 
 ~~~java
 @Test
@@ -265,50 +265,50 @@ void ghepHaiLanNhanThanhMotDong() {
 }
 ~~~
 
-Các lớp `EmbeddedChannel`, `Unpooled`, `LineBasedFrameDecoder`, `StringDecoder` và `StandardCharsets` được import tương ứng; `@Test` cùng `assertFalse/assertTrue/assertEquals` thuộc JUnit 5. Bài test quan trọng vì nó xác nhận **không giả định một lần đọc là một thông điệp**.
+`EmbeddedChannel`, `Unpooled`, `LineBasedFrameDecoder`, `StringDecoder`, and `StandardCharsets` are imported accordingly; `@Test` and `assertFalse/assertTrue/assertEquals` come from JUnit 5. This test is important because it enforces **never assuming one read equals one message**.
 
-## 8. Lộ trình học: 8 chặng có đầu ra kiểm chứng
+## 8. Learning Roadmap: 8 Stages with Verifiable Outputs
 
-Đi theo thứ tự dưới đây, chỉ chuyển chặng khi tạo được sản phẩm và giải thích được đường đi dữ liệu. Thời lượng tùy nền tảng Java/NIO; có thể dành 1–3 buổi cho mỗi chặng, chặng kiểm thử và tải thường cần lâu hơn.
+Proceed in the order below, advancing only once you have produced the deliverable and can explain the data path. Pace depends on Java/NIO background; allow 1–3 sessions per stage, with testing and load stages typically taking longer.
 
-| Chặng | Trọng tâm cần hiểu | Bài thực hành | Dấu hiệu đã đạt |
+| Stage | Core Focus | Hands-On Exercise | Sign of Mastery |
 | --- | --- | --- | --- |
-| **1. Nền tảng I/O** | TCP stream, UDP datagram, blocking vs non-blocking, selector, executor. | Viết client TCP Java đơn giản hoặc phân tích một TCP echo đã có. | Giải thích được vì sao TCP có hiện tượng gộp/chia lần nhận. |
-| **2. Khung Netty** | Bootstrap, boss/worker, EventLoop, Channel, ChannelFuture, shutdown. | Chạy line-echo server và một client Netty. | Chỉ ra được callback chạy ở đâu và cách xử lý bind/connect thất bại. |
-| **3. Pipeline và codec** | Inbound/outbound, ctx, framing, decoder/encoder, giới hạn độ dài. | Thêm giao thức length-prefixed cho request/response. | Test được frame bị chia nhỏ, gộp, sai độ dài và vượt giới hạn. |
-| **4. Bộ nhớ và ownership** | ByteBuf indices, pooled buffer, refCnt, release/retain, derived buffer. | Viết handler với `ByteBuf`; cố ý tạo leak trong môi trường học rồi sửa. | Không còn double-release hoặc buffer bị giữ sau khi đóng kết nối. |
-| **5. Bất đồng bộ và khả năng chịu tải** | Future listener, offload blocking work, timeout, writability, watermarks. | Giới hạn tốc độ phản hồi khi client đọc chậm; thử tải nhiều kết nối. | Hàng đợi không tăng vô hạn, event loop vẫn phản hồi các client khác. |
-| **6. Bảo mật kênh truyền** | SslContext/SslHandler, certificate, handshake, limits, logging an toàn. | Bật TLS cho TCP service bằng chứng chỉ thử nghiệm phù hợp. | Phân biệt lỗi handshake và lỗi ứng dụng; từ chối kết nối/cấu hình không hợp lệ. |
-| **7. Transport và độ tin cậy** | TCP vs UDP, địa chỉ nguồn/đích, retransmission ở tầng ứng dụng nếu cần. | Xây UDP echo và thử mất/đảo thứ tự gói trong kiểm thử. | Diễn giải được yêu cầu độ tin cậy trước khi chọn transport. |
-| **8. Kiểm thử và vận hành** | EmbeddedChannel, test lỗi, leak detection, metrics, graceful shutdown. | Viết bộ test codec/handler và chạy kịch bản quá tải, ngắt kết nối. | Có test edge case, kế hoạch quan sát hệ thống và kịch bản tắt server sạch. |
+| **1. I/O Foundations** | TCP streams, UDP datagrams, blocking vs. non-blocking, selectors, executors. | Write a simple Java TCP client or dissect an existing TCP echo. | Can explain why TCP coalesces and splits reads. |
+| **2. Netty Skeleton** | Bootstrap, boss/worker, EventLoop, Channel, ChannelFuture, shutdown. | Run a line-echo server and a Netty client. | Can point out where callbacks execute and how bind/connect failures are handled. |
+| **3. Pipeline and Codecs** | Inbound/outbound, ctx, framing, decoders/encoders, length limits. | Add a length-prefixed protocol for request/response. | Can test split, coalesced, invalid-length, and oversized frames. |
+| **4. Memory and Ownership** | ByteBuf indices, pooled buffers, refCnt, release/retain, derived buffers. | Write a `ByteBuf` handler; intentionally trigger a leak in a learning setup, then fix it. | Zero double-releases or retained buffers after connection close. |
+| **5. Async and Load Resilience** | Future listeners, offloading blocking work, timeouts, writability, watermarks. | Throttle response rate for a slow-reading client; load-test many connections. | Queues stay bounded; event loop remains responsive to other clients. |
+| **6. Transport Security** | SslContext/SslHandler, certificates, handshakes, limits, safe logging. | Enable TLS on a TCP service using appropriate test certificates. | Distinguishes handshake errors from app errors; rejects invalid configs/connections. |
+| **7. Transports and Reliability** | TCP vs. UDP, source/dest addresses, application-layer retransmission if needed. | Build UDP echo and simulate packet loss/reordering in tests. | Can articulate reliability requirements before choosing a transport. |
+| **8. Testing and Operations** | EmbeddedChannel, error tests, leak detection, metrics, graceful shutdown. | Write codec/handler test suites and run overload/disconnect scenarios. | Has edge-case tests, an observability plan, and clean server shutdown flow. |
 
-**Ba dự án nhỏ theo mức độ khó:**
+**Three mini-projects of increasing difficulty:**
 
-1. **Line chat 1-1:** server TCP truyền chuỗi UTF-8 theo dòng, có giới hạn kích thước và báo lỗi; mục tiêu là nắm startup, pipeline và handler.
-2. **Binary request/response:** length-prefix + request ID + timeout + decoder/encoder riêng; mục tiêu là framing, ByteBuf ownership và ChannelFuture.
-3. **Dịch vụ chịu tải có TLS:** giới hạn message, channel writability, ứng dụng đọc chậm, unit test bằng EmbeddedChannel và đo latency; mục tiêu là thiết kế sản phẩm gần thực tế.
+1. **1-to-1 Line Chat:** TCP server passing line-delimited UTF-8 strings with size limits and error reporting; goal is mastering startup, pipelines, and handlers.
+2. **Binary Request/Response:** length-prefix + request ID + timeout + custom decoder/encoder; goal is framing, ByteBuf ownership, and ChannelFuture.
+3. **Load-Resilient TLS Service:** message limits, channel writability, slow-reading simulation, EmbeddedChannel unit tests, and latency measurement; goal is near-production design.
 
-Để đánh giá đúng năng lực, với mỗi dự án hãy lưu lại **sơ đồ inbound/outbound**, các tình huống lỗi đã thử, ai sở hữu `ByteBuf` ở từng bước và vì sao mã trong callback không chặn event loop.
+To properly evaluate competence, save an **inbound/outbound diagram**, tested error cases, who owns `ByteBuf` at each step, and why callback code does not block the event loop for each project.
 
-## 9. Bộ câu hỏi tự kiểm tra
+## 9. Self-Check Question Bank
 
-1. Nếu 100 kết nối được đăng ký vào cùng một `EventLoop`, điều gì xảy ra khi một handler `Thread.sleep(5000)`?
-2. Client gọi hai lần `writeAndFlush()`, server có chắc nhận hai lần `channelRead()` không? Hãy nêu ít nhất hai cách phân khung.
-3. Handler dùng `SimpleChannelInboundHandler<ByteBuf>` và chuyển chính `ByteBuf` sang outbound write; vì sao cần cân nhắc `retain()`?
-4. Khi `Channel.isWritable()` là false, vì sao việc tiếp tục tạo và gửi message có thể làm bộ nhớ tăng không giới hạn?
-5. Sự khác nhau giữa `ctx.writeAndFlush()` và `channel.writeAndFlush()` ảnh hưởng thế nào đến outbound encoder?
-6. Có thể dùng `EmbeddedChannel` để chứng minh “một frame bị chia ở hai lần nhận vẫn giải mã đúng” bằng cách nào?
-7. Vì sao UDP có ranh giới datagram nhưng vẫn không thể mặc định phù hợp với tác vụ yêu cầu giao hàng chính xác?
+1. If 100 connections are registered to the same `EventLoop`, what happens when one handler calls `Thread.sleep(5000)`?
+2. A client calls `writeAndFlush()` twice; is the server guaranteed to receive two `channelRead()` calls? Name at least two framing strategies.
+3. A handler uses `SimpleChannelInboundHandler<ByteBuf>` and passes that same `ByteBuf` to an outbound write; why must `retain()` be considered?
+4. When `Channel.isWritable()` is false, why can continuing to generate and send messages cause unbounded memory growth?
+5. How does the difference between `ctx.writeAndFlush()` and `channel.writeAndFlush()` affect outbound encoders?
+6. How can you use `EmbeddedChannel` to prove that "a frame split across two receives still decodes properly"?
+7. Why does UDP have datagram boundaries yet still fail to fit tasks requiring exact delivery by default?
 
-**Tiêu chí tự đánh giá:** nếu giải thích được bằng sơ đồ luồng sự kiện, chạy được echo có giới hạn frame và viết được test cho dữ liệu bị chia nhỏ, bạn đã đủ nền để học sâu về ByteBuf, backpressure và TLS.
+**Self-evaluation standard:** if you can explain with an event-flow diagram, run a frame-limited echo server, and write a test for fragmented data, you have sufficient foundation to dive deep into ByteBuf, backpressure, and TLS.
 
-## 10. Tài liệu tham khảo chính thức
+## 10. Official References
 
-- [Netty User Guide for 4.x](https://netty.io/wiki/user-guide-for-4.x.html): nền tảng Channel, pipeline, EventLoop, handler và echo server.
-- [Reference counted objects](https://netty.io/wiki/reference-counted-objects.html): vòng đời ByteBuf, chuyển quyền sở hữu và tránh memory leak.
-- [Netty 4.x ByteBuf API](https://netty.io/4.1/api/io/netty/buffer/ByteBuf.html): chỉ số đọc/ghi, slice, retain và release.
-- [Channel API](https://netty.io/4.1/api/io/netty/channel/Channel.html): future, writability và trạng thái kết nối.
-- [EmbeddedChannel API](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html): cách kiểm thử pipeline.
-- [Netty example index](https://netty.io/wiki/index.html): tham khảo các ví dụ Echo, Discard, Telnet, UDP và SecureChat.
+- [Netty User Guide for 4.x](https://netty.io/wiki/user-guide-for-4.x.html): Channel basics, pipelines, EventLoop, handlers, and echo server.
+- [Reference counted objects](https://netty.io/wiki/reference-counted-objects.html): ByteBuf lifecycle, ownership transfer, and avoiding memory leaks.
+- [Netty 4.x ByteBuf API](https://netty.io/4.1/api/io/netty/buffer/ByteBuf.html): read/write indices, slicing, retain, and release.
+- [Channel API](https://netty.io/4.1/api/io/netty/channel/Channel.html): futures, writability, and connection states.
+- [EmbeddedChannel API](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html): how to test pipelines.
+- [Netty example index](https://netty.io/wiki/index.html): references for Echo, Discard, Telnet, UDP, and SecureChat examples.
 
-*Lưu ý khi áp dụng:* API và dependency cụ thể phải khớp với dòng phiên bản Netty mà dự án sử dụng. Bài này dùng khái niệm và ví dụ của dòng Netty 4.x để xây dựng nền tảng, không ấn định một phiên bản patch cụ thể.
+*Practical note:* Exact APIs and dependencies must match the Netty version line your project uses. This lesson uses Netty 4.x concepts and examples to build foundations without prescribing a specific patch version.

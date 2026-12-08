@@ -1,115 +1,115 @@
-# Vòng lặp, điều kiện dừng và các dạng duyệt dữ liệu
+# Loops, Termination Conditions, and Data Traversal Patterns
 
-Một chương trình cần duyệt từng bài học để tính điểm trung bình, tìm bài chưa hoàn thành, kiểm tra dữ liệu đầu vào hoặc đọc các trang kết quả từ một API. Cách giải thường có cùng cấu trúc: **lặp một thao tác**, **cập nhật trạng thái**, **kiểm tra điều kiện** và **dừng khi đạt mục tiêu**. Tuy nhiên, một lỗi nhỏ như duyệt thiếu phần tử cuối, quên cập nhật biến điều khiển hoặc sửa danh sách ngay trong lúc duyệt có thể làm chương trình trả kết quả sai hay không bao giờ kết thúc.
+A program needs to iterate through lessons to calculate an average score, find incomplete lessons, validate input data, or read pages of results from an API. The solution usually shares the same structure: **repeat an operation**, **update state**, **check a condition**, and **stop when the goal is reached**. However, a small bug such as missing the last element, forgetting to update a control variable, or mutating a list while iterating over it can cause the program to return wrong results or never terminate.
 
-**Vòng lặp** (*loop/iteration*) là cấu trúc điều khiển cho phép thực hiện một khối lệnh nhiều lần. Để dùng vòng lặp đúng, ta cần hiểu không chỉ cú pháp `for` và `while`, mà cả **bất biến**, **điều kiện dừng**, **thứ tự duyệt**, **chi phí xử lý** và **mối quan hệ giữa trạng thái đang duyệt với dữ liệu được cập nhật**.
+A **loop** (*loop/iteration*) is a control structure that allows executing a block of statements multiple times. To use loops properly, we must understand not only `for` and `while` syntax, but also **invariants**, **termination conditions**, **traversal order**, **processing cost**, and **the relationship between iteration state and updated data**.
 
-Bài thuộc chương **Nền tảng lập trình** của **COMPUTER_SCIENCE_FUNDAMENTALS**, chương trình xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; kết nối kiến thức với cách chương trình vận hành trên hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế. Các ví dụ chính sử dụng **Python 3.10+**; ý tưởng cốt lõi có thể chuyển sang những ngôn ngữ khác với cú pháp tương ứng.
+This lesson belongs to the **Programming Foundations** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, a program building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity; connecting concepts to how programs operate across operating systems, networks, databases, and real-world problems. The main examples use **Python 3.10+**; core ideas transfer to other languages with corresponding syntax.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt việc lặp theo **các phần tử đã biết** với việc lặp **đến khi đạt điều kiện**; chọn `for` hoặc `while` phù hợp.
-2. Giải thích ba phần của một vòng lặp: **khởi tạo**, **điều kiện/nguồn phần tử** và **cập nhật tiến triển**.
-3. Viết và kiểm tra **bất biến vòng lặp** (*loop invariant*) cùng **độ đo giảm** (*loop variant/ranking function*) để lập luận về tính đúng và tính dừng.
-4. Dùng `range` với khoảng nửa mở `[start, stop)`, xử lý chỉ số bắt đầu từ 0 và tránh lỗi **off-by-one**.
-5. Duyệt danh sách, tuple, chuỗi, từ điển, tập hợp, ma trận và iterator bằng cách phù hợp với ngữ nghĩa dữ liệu.
-6. Vận dụng `enumerate`, `zip`, `break`, `continue`, `for...else`, phép tổng hợp và **phát hiện sớm**.
-7. Nhận ra mô hình **hai con trỏ**, **cửa sổ trượt**, **lọc/ánh xạ**, **duyệt ngược** và **vòng lặp lồng nhau**.
-8. Đánh giá thời gian, bộ nhớ, thao tác I/O, tính an toàn khi sửa dữ liệu và rủi ro của luồng dữ liệu **có thể không kết thúc**.
-9. Thiết kế kiểm thử cho tập rỗng, một phần tử, phần tử trùng, điều kiện không bao giờ đạt và yêu cầu dừng/cancel.
+1. Distinguish iterating over **known elements** from iterating **until a condition is met**; choose `for` or `while` appropriately.
+2. Explain the three parts of a loop: **initialization**, **condition/element source**, and **progress update**.
+3. Write and verify **loop invariants** and **progress measures** (*loop variant/ranking function*) to reason about correctness and termination.
+4. Use `range` with half-open intervals `[start, stop)`, handle 0-based indexing, and avoid **off-by-one** errors.
+5. Traverse lists, tuples, strings, dictionaries, sets, matrices, and iterators in ways suited to data semantics.
+6. Apply `enumerate`, `zip`, `break`, `continue`, `for...else`, aggregations, and **early exit**.
+7. Recognize patterns such as **two pointers**, **sliding window**, **filter/map**, **reverse traversal**, and **nested loops**.
+8. Evaluate time, memory, I/O operations, safety when mutating data, and risks of data streams **that may not terminate**.
+9. Design tests for empty collections, single elements, duplicates, unreachable conditions, and stop/cancel requests.
 
-## 2. Mô hình chung của một vòng lặp
+## 2. General Model of a Loop
 
-Một vòng lặp có thể được mô tả bằng bốn thành phần:
+A loop can be described with four components:
 
 ```text
-Trạng thái ban đầu
+Initial state
        |
        v
-Kiểm tra điều kiện / lấy phần tử tiếp theo
+Check condition / fetch next element
        |
-       +-- Không còn việc --> Kết thúc
-       |
-       v
-Thực hiện thân vòng lặp
+       +-- No more work --> Terminate
        |
        v
-Cập nhật trạng thái tiến triển
+Execute loop body
        |
-       +---------------------> Quay lại bước kiểm tra
+       v
+Update progress state
+       |
+       +------------------> Return to check step
 ```
 
-**Trạng thái vòng lặp** có thể bao gồm chỉ số `i`, tổng tích lũy, tập phần tử đã thăm, số lần thử hoặc vị trí của một con trỏ đọc dữ liệu. Vòng lặp có thể có tác dụng phụ lên các đối tượng, tệp hoặc hệ thống bên ngoài.
+**Loop state** may include index `i`, an accumulated sum, a visited set, retry count, or a data reader position. A loop may also have side effects on objects, files, or external systems.
 
-Ba câu hỏi quan trọng trước khi viết:
+Three essential questions before writing one:
 
-- **Mỗi lượt đang xử lý điều gì?** Một phần tử, một chỉ số, một cặp, một trang dữ liệu hay một sự kiện?
-- **Sau lượt đó, điều gì chắc chắn đã tiến triển?** Chỉ số tăng, số phần tử chưa xử lý giảm, con trỏ đọc tiến lên hay trạng thái hệ thống thay đổi?
-- **Khi nào được phép dừng?** Đã xử lý hết, tìm thấy đáp án, đạt ngưỡng, hết dữ liệu, nhận tín hiệu hủy hoặc vượt giới hạn thử?
+- **What is each iteration processing?** An element, an index, a pair, a data page, or an event?
+- **After that iteration, what has definitely progressed?** Did the index increase, unprocessed items decrease, reader cursor advance, or system state change?
+- **When is it allowed to stop?** All items processed, answer found, threshold reached, end of data, cancellation signal received, or retry limit exceeded?
 
-### 2.1. Lặp không đồng nghĩa với chỉ “chạy nhiều lần”
+### 2.1. Looping Does Not Just Mean "Running Many Times"
 
-Một vòng lặp đúng phải thực hiện **công việc có nghĩa theo đặc tả**. Chẳng hạn, một chương trình lặp 100 lần rồi trả 0 luôn kết thúc, nhưng không giải đúng bài toán tính tổng. Ngược lại, một chương trình tính tổng chính xác với các đầu vào nhỏ vẫn có thể bị **vòng lặp vô hạn** ở trường hợp biên.
+A correct loop must perform **meaningful work according to specification**. For instance, a program that loops 100 times and returns 0 always terminates, yet fails to solve a summation problem. Conversely, a program that computes sums accurately on small inputs might still suffer an **infinite loop** on boundary cases.
 
-Độ đúng của vòng lặp cần cả hai yếu tố:
+Loop correctness requires both:
 
-1. **Đúng bộ phận:** nếu kết thúc, trạng thái cuối đáp ứng hậu điều kiện.
-2. **Tính dừng:** chương trình kết thúc trên các đầu vào thuộc miền đã cam kết dừng.
+1. **Partial correctness:** if it terminates, the final state satisfies the postcondition.
+2. **Termination:** the program finishes on inputs within the domain where termination is promised.
 
-## 3. `for` và `while`: chọn theo điều khiển vòng lặp
+## 3. `for` and `while`: Choosing by Loop Control
 
-Trong Python, `for` đi qua lần lượt các phần tử của một **iterable**; `while` kiểm tra một **biểu thức điều kiện** trước mỗi lượt.
+In Python, `for` steps through elements of an **iterable** one by one; `while` checks a **conditional expression** before each iteration.
 
-### 3.1. `for` khi có tập phần tử cần duyệt
+### 3.1. `for` When You Have a Collection of Elements to Traverse
 
 ```python
 lessons = ["logic", "algorithms", "data-structures"]
 
 for lesson in lessons:
-    print("Đang xét:", lesson)
+    print("Reviewing:", lesson)
 ```
 
-Khi danh sách không bị thay đổi theo cách ảnh hưởng đến iterator trong lúc chạy, mỗi phần tử được cung cấp theo thứ tự của danh sách. Không cần tự quản lý chỉ số khi mục tiêu chỉ là đọc từng phần tử.
+As long as the list is not modified in a way that affects the iterator while running, each element is yielded in list order. There is no need to manage an index manually when the goal is simply reading each item.
 
-`for` cũng có thể đi qua `range`, file, tuple, dict, tập hợp và iterator sinh dữ liệu theo yêu cầu. **Không phải iterable nào cũng có số phần tử biết trước hoặc hữu hạn.** Một iterator được thiết kế để sinh vô hạn vẫn có thể khiến `for` không tự kết thúc.
+`for` can also iterate over `range`, files, tuples, dicts, sets, and on-demand iterators. **Not every iterable has a known or finite count.** An iterator designed to yield infinitely can still prevent a `for` loop from ending on its own.
 
-### 3.2. `while` khi số lượt phụ thuộc điều kiện
+### 3.2. `while` When Iteration Count Depends on a Condition
 
 ```python
 remaining = 5
 while remaining > 0:
-    print("Còn:", remaining)
+    print("Remaining:", remaining)
     remaining -= 1
 
 assert remaining == 0
 ```
 
-Ở đây:
+Here:
 
-- **Khởi tạo:** `remaining=5`.
-- **Điều kiện duy trì:** `remaining>0`.
-- **Tiến triển:** `remaining-=1` ở mỗi lượt.
-- **Kết thúc:** khi `remaining=0`, điều kiện sai.
+- **Initialization:** `remaining=5`.
+- **Continuation condition:** `remaining>0`.
+- **Progress:** `remaining-=1` on each iteration.
+- **Termination:** when `remaining=0`, the condition is false.
 
-Nếu quên lệnh giảm `remaining`, điều kiện vẫn đúng và chương trình có thể lặp vô hạn.
+If you forget to decrement `remaining`, the condition stays true and the program can loop forever.
 
-### 3.3. So sánh
+### 3.3. Comparison
 
-| Tiêu chí | `for` | `while` |
+| Criterion | `for` | `while` |
 | --- | --- | --- |
-| Cơ chế điều khiển | Lấy phần tử tiếp theo từ iterable | Kiểm tra điều kiện trước mỗi lượt |
-| Thích hợp | Duyệt phần tử, `range`, iterator | Thử đến khi đạt điều kiện, tìm ranh giới, đọc theo tín hiệu |
-| Số lượt | Do iterable quyết định; có thể chưa biết trước | Do trạng thái và điều kiện quyết định |
-| Rủi ro phổ biến | Duyệt nhầm, sửa container khi duyệt, iterator vô hạn | Quên tiến triển, sai điều kiện dừng |
-| Kết thúc thông thường | Iterable hết phần tử | Điều kiện trở thành sai |
+| Control mechanism | Fetches next element from iterable | Checks condition before each iteration |
+| Best suited for | Traversing elements, `range`, iterators | Retrying until condition met, boundary search, signal-driven reads |
+| Iteration count | Determined by iterable; may be unknown beforehand | Determined by state and condition |
+| Common risks | Wrong slice/order, mutating container while iterating, infinite iterators | Forgetting progress update, wrong stop condition |
+| Normal termination | Iterable exhausted | Condition becomes false |
 
-Không nên xem `for` “luôn an toàn” hoặc `while` “luôn nguy hiểm”. Đúng hay sai phụ thuộc **nguồn dữ liệu, điều kiện và bất biến**.
+Do not treat `for` as "always safe" or `while` as "always dangerous." Correctness depends on **data source, condition, and invariants**.
 
-## 4. `range`, chỉ số bắt đầu từ 0 và khoảng nửa mở
+## 4. `range`, 0-Based Indexing, and Half-Open Intervals
 
-Trong Python, `range(start, stop, step)` tạo dãy số nguyên cách đều; **bao gồm start nhưng không bao gồm stop**. `step` mặc định là 1 và không được bằng 0.
+In Python, `range(start, stop, step)` generates evenly spaced integers; **start is inclusive, stop is exclusive**. `step` defaults to 1 and cannot be 0.
 
 ```python
 assert list(range(5)) == [0, 1, 2, 3, 4]
@@ -119,7 +119,7 @@ assert list(range(5, 0, -2)) == [5, 3, 1]
 assert list(range(0)) == []
 ```
 
-Mảng có `n` phần tử có các chỉ số hợp lệ `0,1,...,n-1`; đây là lý do:
+An array with `n` elements has valid indices `0,1,...,n-1`; this is why:
 
 ```python
 items = [10, 20, 30]
@@ -127,18 +127,18 @@ for i in range(len(items)):
     assert items[i] == (i + 1) * 10
 ```
 
-Không được dùng `range(len(items)+1)` rồi truy cập `items[i]` ở mọi lượt vì lượt cuối có `i=len(items)`, vượt giới hạn.
+Do not use `range(len(items)+1)` and access `items[i]` on every iteration, because the final iteration has `i=len(items)`, out of bounds.
 
-### 4.1. Tại sao khoảng nửa mở `[lo, hi)` hữu ích?
+### 4.1. Why Are Half-Open Intervals `[lo, hi)` Useful?
 
-Với `0 ≤ lo ≤ hi ≤ n`:
+With `0 ≤ lo ≤ hi ≤ n`:
 
-- Đoạn chứa `hi - lo` phần tử.
-- Đoạn rỗng khi `lo==hi`.
-- Có thể chia tại `mid` thành `[lo,mid)` và `[mid,hi)` không trùng, không thiếu.
-- Phù hợp trực tiếp với `items[lo:hi]` và nhiều thuật toán chia để trị.
+- The segment contains `hi - lo` elements.
+- The segment is empty when `lo==hi`.
+- It splits at `mid` into `[lo,mid)` and `[mid,hi)` with no overlap and no gap.
+- It maps directly to `items[lo:hi]` and many divide-and-conquer algorithms.
 
-Ví dụ:
+Example:
 
 ```python
 data = ["A", "B", "C", "D", "E"]
@@ -149,23 +149,23 @@ assert data[mid:hi] == ["C", "D", "E"]
 assert data[lo:mid] + data[mid:hi] == data
 ```
 
-### 4.2. Bảng những lỗi biên thường gặp
+### 4.2. Table of Common Boundary Bugs
 
-| Ý định | Cách viết đúng | Lỗi dễ mắc |
+| Intent | Correct way | Easy mistake |
 | --- | --- | --- |
-| Duyệt n phần tử theo chỉ số | `range(n)` | `range(n+1)` |
-| Duyệt các chỉ số từ a đến b, **có** b | `range(a,b+1)` nếu bước 1 | Dùng `range(a,b)` |
-| Duyệt ngược các chỉ số n−1 đến 0 | `range(n-1,-1,-1)` | `range(n-1,0,-1)` bỏ chỉ số 0 |
-| Duyệt đoạn `[lo,hi)` | `range(lo,hi)` | Dùng điều kiện `i<=hi` |
-| Duyệt các số chẵn không âm nhỏ hơn n | `range(0,n,2)` | Không xét biên `n=0` hoặc n lẻ |
+| Iterate `n` elements by index | `range(n)` | `range(n+1)` |
+| Iterate indices from a to b, **inclusive** of b | `range(a,b+1)` for step 1 | Using `range(a,b)` |
+| Reverse iterate indices n−1 down to 0 | `range(n-1,-1,-1)` | `range(n-1,0,-1)` skips index 0 |
+| Iterate segment `[lo,hi)` | `range(lo,hi)` | Using condition `i<=hi` |
+| Iterate non-negative even numbers less than n | `range(0,n,2)` | Ignoring edge `n=0` or odd n |
 
-Điều kiện đúng nhất nên được xuất phát từ **đặc tả miền chỉ số**, không chỉ thử bằng vài dữ liệu có kích thước quen thuộc.
+The right condition should follow from **index-domain specification**, not just testing on a few familiar sizes.
 
-## 5. Trạng thái, bất biến và hậu điều kiện của vòng lặp
+## 5. Loop State, Invariants, and Postconditions
 
-**Bất biến vòng lặp** (*loop invariant*) là tính chất phải đúng **trước khi bắt đầu mỗi lượt**, kể cả trước lượt đầu và khi thoát vòng theo điều kiện bình thường. Đây là công cụ để chứng minh thuật toán không bỏ sót dữ liệu hoặc cộng sai.
+A **loop invariant** is a property that must hold **before the start of every iteration**, including before the first iteration and upon normal loop exit. It is the tool for proving an algorithm neither skips items nor misaccumulates.
 
-Ví dụ tính tổng `a[0]+...+a[n-1]`:
+Example computing `a[0]+...+a[n-1]`:
 
 ```python
 def sum_items(a: list[int]) -> int:
@@ -183,76 +183,76 @@ assert sum_items([]) == 0
 assert sum_items([2, -1, 5]) == 6
 ```
 
-### 5.1. Đặt bất biến
+### 5.1. Formulating the Invariant
 
-Với `n=len(a)` được giữ nguyên trong suốt vòng lặp:
+With `n=len(a)` unchanged throughout the loop:
 
 ```text
 I(i,total):
     0 <= i <= n
-    total = tổng các phần tử a[0], a[1], ..., a[i-1].
+    total = sum of elements a[0], a[1], ..., a[i-1].
 ```
 
-Khi `i=0`, tiền tố rỗng có tổng 0. Khi thực hiện một lượt, ta thêm đúng `a[i]` rồi tăng i; bất biến tiếp tục đúng cho tiền tố dài hơn.
+When `i=0`, the empty prefix has sum 0. On each iteration, we add exactly `a[i]` and increment i; the invariant continues to hold for the longer prefix.
 
-### 5.2. Chứng minh ba bước
+### 5.2. Three-Step Proof
 
-1. **Khởi tạo:** `i=0,total=0`, nên bất biến đúng.
-2. **Duy trì:** nếu bất biến đúng và `i<n`, thao tác cộng `a[i]` rồi tăng i làm tổng đúng bằng tổng tiền tố dài `i+1`.
-3. **Kết thúc:** điều kiện `i<n` sai, cùng `0≤i≤n` suy ra `i=n`. Bất biến cho `total=sum(a[0:n])`, đúng hậu điều kiện.
+1. **Initialization:** `i=0,total=0`, so the invariant holds.
+2. **Maintenance:** if the invariant holds and `i<n`, adding `a[i]` and incrementing i makes total equal to the sum of the prefix of length `i+1`.
+3. **Termination:** the condition `i<n` is false, which with `0≤i≤n` yields `i=n`. The invariant gives `total=sum(a[0:n])`, matching the postcondition.
 
-Đây là chứng minh **tính đúng bộ phận**. Để có **tính đúng hoàn toàn**, còn cần chứng minh vòng lặp dừng.
+This proves **partial correctness**. For **total correctness**, we must also prove the loop terminates.
 
-### 5.3. Một mệnh đề “đúng” nhưng quá yếu
+### 5.3. A "True" Statement That Is Too Weak
 
-“`total` luôn là số nguyên” có thể là bất biến hợp lệ khi mọi phần tử là số nguyên, nhưng **không đủ** để suy ra tổng cuối đúng. Bất biến phải liên kết được **trạng thái hiện tại với kết quả mong muốn**.
+"`total` is always an integer" may be a valid invariant when every element is an integer, yet it is **insufficient** to deduce the final sum is right. An invariant must connect **the current state to the desired result**.
 
-## 6. Chứng minh dừng bằng độ đo tiến triển
+## 6. Proving Termination with a Progress Measure
 
-Một cách chứng minh vòng lặp dừng là chỉ ra **độ đo** (*variant/ranking function*) nhận giá trị trong tập không có chuỗi giảm vô hạn, và **giảm nghiêm ngặt sau mỗi lượt** khi vòng còn chạy.
+One way to prove a loop terminates is to exhibit a **measure** (*variant/ranking function*) taking values in a set with no infinite descending chains, and **strictly decreasing after every iteration** while the loop continues.
 
-Trong `sum_items`:
+In `sum_items`:
 
 ```text
 V(i) = n - i.
 ```
 
-Ở mỗi lượt có `i<n` nên `V(i)>0`; sau khi tăng i, V giảm đúng 1. Vì n không đổi, không có chuỗi giảm vô hạn trong số nguyên không âm. Vòng lặp dừng sau n lượt.
+On each iteration `i<n`, so `V(i)>0`; after incrementing i, V decreases by 1. Since n is constant, there is no infinite descending chain in non-negative integers. The loop stops after n iterations.
 
-### 6.1. Các độ đo thường dùng
+### 6.1. Common Progress Measures
 
-| Dạng vòng lặp | Độ đo phù hợp |
+| Loop pattern | Suitable measure |
 | --- | --- |
-| `i` tăng đến n | `n - i` |
-| `remaining` giảm về 0 | `remaining` |
-| Khoảng `[lo,hi)` thu hẹp | `hi - lo` |
-| Hai con trỏ tiến vào giữa | `right - left + 1` khi còn khoảng hợp lệ |
-| Hàng công việc hữu hạn, không thêm công việc mới | Số phần tử chưa xử lý |
-| Thuật toán xử lý từng đỉnh chưa thăm trong đồ thị hữu hạn | Số đỉnh chưa được đánh dấu |
+| `i` increases up to n | `n - i` |
+| `remaining` decreases to 0 | `remaining` |
+| Interval `[lo,hi)` shrinks | `hi - lo` |
+| Two pointers move inward | `right - left + 1` while valid range remains |
+| Finite worklist, no new work added | Number of unprocessed items |
+| Algorithm processing unvisited vertices in a finite graph | Number of unmarked vertices |
 
-Đối với vòng lặp có **nguồn dữ liệu bên ngoài liên tục phát sinh**, không phải lúc nào cũng có một độ đo hữu hạn. Khi đó hợp đồng phải nêu rõ **điều kiện dừng do bên ngoài**, `timeout`, tín hiệu hủy hoặc giới hạn công việc.
+For loops whose **external data sources continuously generate items**, a finite measure does not always exist. In those cases, the contract must specify **external stop conditions**, `timeout`, cancellation signals, or work limits.
 
-### 6.2. Sai lầm: cập nhật không tiến tới điều kiện dừng
+### 6.2. Mistake: Updates Not Moving Toward the Stop Condition
 
 ```python
-# Sai nếu muốn đếm lên tới 10:
+# Wrong if intending to count up to 10:
 # i = 0
 # while i < 10:
-#     i -= 1        # i càng nhỏ, điều kiện càng đúng.
+#     i -= 1        # Smaller i keeps the condition true.
 ```
 
-Vòng lặp này không tự kết thúc trên số nguyên toán học. Kiểm thử với vài lượt đầu không thể biến một điều kiện sai thành đúng.
+This loop does not terminate over mathematical integers. Testing only the first few iterations cannot turn a wrong condition into a right one.
 
-### 6.3. Tránh điều kiện dừng bằng so sánh số thực chính xác
+### 6.3. Avoid Stopping Loops with Exact Float Equality
 
 ```python
-# Dễ gây lỗi do biểu diễn số thực:
+# Error-prone due to floating-point representation:
 # x = 0.0
 # while x != 1.0:
 #     x += 0.1
 ```
 
-Các số thập phân như `0.1` không được biểu diễn chính xác bằng số thực nhị phân thông thường; chương trình có thể không bao giờ có `x==1.0`. Nếu muốn lặp đúng 10 lượt, hãy dùng **bộ đếm nguyên**:
+Decimal fractions like `0.1` are not represented exactly in standard binary floating-point; the program may never hit `x==1.0`. If you want to iterate exactly 10 times, use an **integer counter**:
 
 ```python
 values = [i / 10 for i in range(11)]
@@ -261,11 +261,11 @@ assert values[0] == 0.0
 assert values[-1] == 1.0
 ```
 
-Nếu bài toán thật sự cần kiểm tra đạt ngưỡng số thực, hãy phát biểu sai số cho phép, chiều tiến triển và giới hạn số lượt phù hợp. Một ngưỡng `epsilon` **không thay** được bằng chứng tiến triển hoặc giới hạn tài nguyên.
+If a problem truly requires stopping at a floating-point threshold, specify the allowed tolerance, direction of progress, and iteration cap. An `epsilon` threshold **cannot substitute** for proof of progress or resource limits.
 
-## 7. Duyệt trực tiếp hay duyệt bằng chỉ số?
+## 7. Direct Iteration vs. Index-Based Iteration
 
-Với dữ liệu tuần tự, không nhất thiết phải truy cập từng phần tử bằng vị trí:
+For sequential data, you do not always need to access elements by position:
 
 ```python
 scores = [70, 85, 90]
@@ -274,9 +274,9 @@ for score in scores:
     print(score)
 ```
 
-Kiểu duyệt trực tiếp rõ ý định “xử lý từng giá trị” và phù hợp với **các iterable không hỗ trợ chỉ số**.
+Direct iteration expresses "process each value" clearly and works with **iterables that do not support indexing**.
 
-### 7.1. Dùng chỉ số khi cần vị trí
+### 7.1. Use Indices When You Need Positions
 
 ```python
 scores = [70, 85, 90]
@@ -284,9 +284,9 @@ for i in range(len(scores)):
     print(i, scores[i])
 ```
 
-Dùng `range(len(...))` hữu ích khi cần truy cập phần tử lân cận, đồng bộ với một mảng khác hoặc sửa phần tử tại vị trí cụ thể.
+`range(len(...))` is useful when you need neighbor elements, synchronization with another array, or mutating elements at specific positions.
 
-### 7.2. `enumerate` vừa có vị trí vừa có giá trị
+### 7.2. `enumerate` Provides Both Position and Value
 
 ```python
 lessons = ["logic", "algorithms", "data-structures"]
@@ -299,16 +299,16 @@ assert numbered == [
 ]
 ```
 
-`enumerate` tránh phải tự tăng một biến đếm:
+`enumerate` avoids manually incrementing a counter variable:
 
 ```python
 for order, lesson in enumerate(lessons, start=1):
-    print(f"Bài {order}: {lesson}")
+    print(f"Lesson {order}: {lesson}")
 ```
 
-**Tham số `start=1` chỉ thay số thứ tự hiển thị**, không làm thay đổi chỉ số thật của danh sách trong bộ nhớ. Nếu cần truy cập `lessons[index]`, dùng start=0 hoặc chuyển đổi phù hợp.
+**The `start=1` parameter only shifts the displayed ordinal**, not the real list indices in memory. If you need to index `lessons[index]`, use start=0 or convert accordingly.
 
-### 7.3. Duyệt chuỗi và ký tự
+### 7.3. Iterating Strings and Characters
 
 ```python
 text = "A🙂B"
@@ -316,11 +316,11 @@ assert list(text) == ["A", "🙂", "B"]
 assert len(text) == 3
 ```
 
-Trong Python, một lượt trên `str` thường trả một **điểm mã Unicode** (*code point*), không bảo đảm tương ứng với một **ký tự hiển thị hoàn chỉnh** (*grapheme cluster*). Một dấu kết hợp hoặc chuỗi emoji phức hợp có thể gồm nhiều code point. Nếu yêu cầu đếm ký tự người dùng nhìn thấy, cần công cụ phân đoạn grapheme phù hợp, không chỉ `len(str)`.
+In Python, one step over a `str` typically yields one **Unicode code point**, not guaranteed to match a **complete user-perceived character** (*grapheme cluster*). A combining mark or complex emoji sequence can consist of multiple code points. If requirements count visible characters, use an appropriate grapheme segmentation tool, not just `len(str)`.
 
-## 8. Duyệt nhiều dãy bằng `zip` và xử lý độ dài không khớp
+## 8. Iterating Multiple Sequences with `zip` and Handling Length Mismatches
 
-Giả sử có mã học viên và điểm tương ứng:
+Suppose we have student IDs and matching scores:
 
 ```python
 ids = ["sv-01", "sv-02", "sv-03"]
@@ -334,7 +334,7 @@ assert pairs == [
 ]
 ```
 
-Theo mặc định, `zip` **dừng tại iterable ngắn nhất**:
+By default, `zip` **stops at the shortest iterable**:
 
 ```python
 assert list(zip(["a", "b", "c"], [1, 2])) == [
@@ -342,28 +342,28 @@ assert list(zip(["a", "b", "c"], [1, 2])) == [
 ]
 ```
 
-Nếu dữ liệu **bắt buộc khớp số phần tử**, việc dừng âm thầm có thể che giấu lỗi. Với Python 3.10+:
+If data **must match in element count**, stopping silently can hide bugs. With Python 3.10+:
 
 ```python
 try:
     list(zip(["a", "b", "c"], [1, 2], strict=True))
 except ValueError:
-    pass  # Đúng như mong đợi: số phần tử không khớp.
+    pass  # Expected: lengths do not match.
 else:
-    raise AssertionError("Phải phát hiện độ dài không khớp")
+    raise AssertionError("Should detect length mismatch")
 ```
 
-`zip(strict=True)` sẽ phát hiện bất đồng độ dài **khi các iterator được tiêu thụ đủ để kiểm tra**. Nếu người gọi dừng sớm trước khi đi đến phần không khớp, ngoại lệ có thể chưa xuất hiện; vì vậy cần tiêu thụ kết quả theo hợp đồng khi muốn kiểm tra toàn bộ.
+`zip(strict=True)` detects length mismatches **once iterators are consumed far enough to reveal them**. If the caller breaks early before reaching the mismatch, the exception may not occur yet; therefore consume results according to contract when full validation is desired.
 
-### 8.1. Duyệt song song không có nghĩa xử lý song song
+### 8.1. Lockstep Iteration Does Not Mean Parallel Execution
 
-`zip` ghép phần tử ở **cùng vị trí** của nhiều iterable theo lượt. Nó **không** chạy công việc đồng thời trên nhiều CPU hay nhiều luồng. Thuật ngữ “duyệt đồng thời hai mảng” trong bài toán nhập môn thường chỉ việc tiến hai iterator cùng nhịp, không phải **parallel execution**.
+`zip` pairs elements at **the same position** across multiple iterables sequentially. It **does not** run work simultaneously on multiple CPUs or threads. In introductory problems, "iterating two arrays in parallel" usually means advancing two iterators together, not **parallel execution**.
 
-## 9. Các mẫu duyệt và tổng hợp dữ liệu
+## 9. Traversal and Aggregation Patterns
 
-**Duyệt tích lũy** (*accumulation/fold/reduction*) cập nhật một trạng thái tóm tắt sau mỗi phần tử.
+**Accumulation** (*accumulation/fold/reduction*) updates a summary state after each element.
 
-### 9.1. Đếm phần tử thỏa điều kiện
+### 9.1. Counting Elements Matching a Condition
 
 ```python
 def count_passed(scores: list[int], threshold: int) -> int:
@@ -378,9 +378,9 @@ assert count_passed([50, 70, 90, 45], 60) == 2
 assert count_passed([], 60) == 0
 ```
 
-Bất biến: sau khi xử lý k phần tử đầu, `count` bằng số phần tử của **tiền tố đó** có điểm ít nhất bằng ngưỡng.
+Invariant: after processing the first k elements, `count` equals the number of elements in **that prefix** with score at least the threshold.
 
-### 9.2. Tính trung bình, xử lý danh sách rỗng
+### 9.2. Computing Average, Handling Empty Lists
 
 ```python
 def average(scores: list[float]) -> float | None:
@@ -400,9 +400,9 @@ assert average([4.0, 6.0, 8.0]) == 6.0
 assert average([]) is None
 ```
 
-Không thể chia `0/0` khi mảng rỗng. Trả `None` là một **lựa chọn hợp đồng**; một API khác có thể chọn ném lỗi hoặc trả đối tượng kết quả có trạng thái thiếu dữ liệu.
+You cannot divide `0/0` when the array is empty. Returning `None` is a **contract choice**; another API might raise an error or return a result object representing missing data.
 
-### 9.3. Tìm giá trị lớn nhất
+### 9.3. Finding the Maximum Value
 
 ```python
 def maximum(values: list[int]) -> int | None:
@@ -420,21 +420,21 @@ assert maximum([-9, -2, -10]) == -2
 assert maximum([]) is None
 ```
 
-Chọn `best=0` sai trên mảng toàn số âm. Một bản thay thế không tạo lát cắt là duyệt `for value in values` sau khi đã lấy phần tử đầu bằng iterator; với `list`, lát cắt ở đây tạo bản sao tham chiếu các phần tử còn lại `O(n)`, dù thuật toán quét toàn mảng vẫn `O(n)` thời gian.
+Choosing `best=0` fails on arrays of all negative numbers. An alternative that avoids slicing is iterating `for value in values` after pulling the first element via an iterator; with a `list`, slicing here creates an `O(n)` shallow reference copy of the remaining elements, though scanning the whole array remains `O(n)` time.
 
-### 9.4. Độ phức tạp
+### 9.4. Complexity
 
-Với n phần tử và mỗi phép kiểm tra/cập nhật mất `O(1)`:
+With n elements and each check/update taking `O(1)`:
 
-- Đếm, tính tổng, lấy max: `O(n)` thời gian.
-- Biến tích lũy như `count`, `total`, `best`: `O(1)` bộ nhớ phụ.
-- Lưu cả danh sách kết quả mới có thể cần `O(n)` bộ nhớ.
+- Counting, summing, finding max: `O(n)` time.
+- Accumulator variables like `count`, `total`, `best`: `O(1)` auxiliary space.
+- Storing a full new result list may require `O(n)` space.
 
-Đừng mặc định mỗi phần tử luôn rẻ: duyệt n bản ghi rồi gọi **truy vấn mạng/DB** cho từng bản ghi sẽ có mô hình chi phí khác hoàn toàn.
+Never assume every element is cheap: iterating n records and making a **network/DB query** per record has a completely different cost model.
 
-## 10. Tìm kiếm tuyến tính và dừng sớm
+## 10. Linear Search and Early Stopping
 
-Một phép tìm kiếm thường không cần duyệt hết nếu đã tìm thấy phần tử thỏa yêu cầu.
+A search often does not need to scan everything once a matching element is found.
 
 ```python
 def find_first(values: list[int], target: int) -> int | None:
@@ -450,13 +450,13 @@ assert find_first([8, 3, 8, 2], 7) is None
 assert find_first([], 3) is None
 ```
 
-Hàm `return` kết thúc ngay **cả hàm**, không chỉ vòng lặp. Khi không tìm thấy, vòng lặp kết thúc tự nhiên và hàm trả `None`.
+`return` immediately exits **the entire function**, not just the loop. When not found, the loop ends naturally and the function returns `None`.
 
-### 10.1. Trường hợp tốt nhất và xấu nhất
+### 10.1. Best and Worst Cases
 
-Nếu phần tử đầu khớp, chỉ cần một phép so sánh: **`Θ(1)`**. Nếu phần tử không có hoặc nằm cuối, phải quét n phần tử: **`Θ(n)`**. Do đó **thời gian trường hợp xấu nhất `Θ(n)`**, còn thời gian cụ thể tùy vị trí phần tử cần tìm.
+If the first element matches, only one comparison is needed: **`Θ(1)`**. If the element is absent or at the end, all n elements must be scanned: **`Θ(n)`**. Hence **worst-case time is `Θ(n)`**, while actual time depends on the target's position.
 
-### 10.2. Tìm mọi vị trí, không dừng sớm
+### 10.2. Finding All Positions Without Early Stopping
 
 ```python
 def find_all(values: list[int], target: int) -> list[int]:
@@ -470,17 +470,17 @@ def find_all(values: list[int], target: int) -> list[int]:
 assert find_all([8, 3, 8, 2], 8) == [0, 2]
 ```
 
-Đổi từ “tìm vị trí đầu tiên” sang “tìm tất cả” làm thay đổi cả **hậu điều kiện**, **khả năng dừng sớm** và **chi phí bộ nhớ đầu ra**.
+Changing from "find first position" to "find all" changes the **postcondition**, **ability to stop early**, and **output memory cost**.
 
-## 11. `break`, `continue`, `pass` và mệnh đề `else` của vòng lặp
+## 11. `break`, `continue`, `pass`, and the Loop `else` Clause
 
-Ba từ khóa có ý nghĩa khác nhau:
+Three keywords have distinct meanings:
 
-- `break`: thoát **vòng lặp gần nhất** ngay lập tức.
-- `continue`: bỏ phần còn lại của **lượt hiện tại**, chuyển sang lượt kế tiếp.
-- `pass`: câu lệnh không làm gì; **không** chuyển sang lượt tiếp theo hay thoát vòng.
+- `break`: exits **the innermost enclosing loop** immediately.
+- `continue`: skips the rest of **the current iteration**, moving to the next iteration.
+- `pass`: a no-op statement; **does not** advance to the next iteration or exit the loop.
 
-### 11.1. Ví dụ `continue`
+### 11.1. `continue` Example
 
 ```python
 values = [3, -1, 5, -4, 2]
@@ -494,7 +494,7 @@ for value in values:
 assert total_positive == 10
 ```
 
-### 11.2. Ví dụ `break`
+### 11.2. `break` Example
 
 ```python
 events = ["ok", "ok", "error", "ok"]
@@ -508,9 +508,9 @@ for event in events:
 assert processed == 2
 ```
 
-### 11.3. `for...else` trong Python
+### 11.3. `for...else` in Python
 
-`else` của `for` (và `while`) thực hiện khi vòng lặp **kết thúc bình thường**, không bị `break`. Nó **không** mang nghĩa “nếu điều kiện `if` ở vòng trên là sai”.
+The `else` clause of `for` (and `while`) executes when the loop **completes normally**, without hitting `break`. It **does not** mean "if the `if` condition inside the loop was false."
 
 ```python
 def contains(values: list[int], target: int) -> bool:
@@ -518,7 +518,7 @@ def contains(values: list[int], target: int) -> bool:
         if value == target:
             break
     else:
-        return False   # Không có break.
+        return False   # No break occurred.
     return True
 
 
@@ -527,36 +527,36 @@ assert contains([4, 5, 6], 7) is False
 assert contains([], 7) is False
 ```
 
-`continue` tự nó **không ngăn `else`** chạy. Lệnh `return` làm kết thúc hàm, nên không tiếp tục tới `else`. Ngoại lệ không được xử lý cũng làm luồng điều khiển rời khỏi vòng và không thực hiện `else` của vòng theo cách bình thường.
+`continue` by itself **does not prevent `else`** from running. A `return` statement exits the function, so execution does not reach `else`. An unhandled exception also leaves the loop without running the loop's `else` clause normally.
 
-### 11.4. `break` trong vòng lặp lồng nhau
+### 11.4. `break` in Nested Loops
 
 ```python
 matrix = [[1, 2], [3, 4]]
 for row in matrix:
     for value in row:
         if value == 2:
-            break  # Chỉ thoát vòng for value, không thoát for row.
+            break  # Only exits for value, not for row.
 ```
 
-Nếu muốn thoát **toàn bộ** hai vòng sau khi tìm thấy, thường nên tách thành **hàm** và `return`, hoặc sử dụng một biến trạng thái với điều kiện điều khiển rõ ràng.
+If you want to exit **both** loops once found, usually extract a **function** and use `return`, or use a state variable with clear control conditions.
 
-## 12. Duyệt ngược, sửa danh sách và nguy cơ bỏ sót
+## 12. Reverse Traversal, Mutating Lists, and Risk of Skipping Elements
 
-Một lỗi thường gặp là **xóa phần tử của danh sách ngay trong lúc duyệt tiến**:
+A common bug is **deleting list elements while iterating forward**:
 
 ```python
-# Không nên làm:
+# Avoid doing this:
 # values = [1, 2, 2, 3]
 # for value in values:
 #     if value == 2:
 #         values.remove(value)
 #
-# Danh sách co lại, các phần tử còn lại dịch chỉ số;
-# iterator tiến có thể bỏ qua phần tử cần xử lý.
+# The list shrinks and remaining elements shift indices;
+# a forward iterator can skip elements that needed processing.
 ```
 
-### 12.1. Cách an toàn: tạo danh sách kết quả mới
+### 12.1. Safe Way: Build a New Result List
 
 ```python
 values = [1, 2, 2, 3]
@@ -566,9 +566,9 @@ assert values == [1, 2, 2, 3]
 assert filtered == [1, 3]
 ```
 
-Nếu được phép cấp phát danh sách mới, đây thường là cách dễ hiểu nhất. Chi phí thời gian `O(n)` và bộ nhớ đầu ra `O(n)` trong trường hợp giữ phần lớn phần tử.
+If allocating a new list is permitted, this is usually the clearest approach. Time cost `O(n)` and output memory `O(n)` when most elements are kept.
 
-### 12.2. Nếu phải xóa tại chỗ, duyệt chỉ số từ cuối về đầu
+### 12.2. If You Must Delete In Place, Iterate Indices Backwards
 
 ```python
 values = [1, 2, 2, 3]
@@ -580,11 +580,11 @@ for i in range(len(values) - 1, -1, -1):
 assert values == [1, 3]
 ```
 
-Duyệt ngược tránh **bỏ sót chỉ số chưa xét** vì việc xóa ở vị trí i chỉ dịch chuyển các phần tử **bên phải i**, trong khi các vị trí nhỏ hơn i chưa được xét. Tuy nhiên, mỗi phép `del values[i]` ở giữa mảng có thể dời nhiều phần tử; nếu xóa nhiều lần, tổng thời gian có thể lên tới **`O(n²)`**.
+Reverse traversal avoids **skipping unvisited indices** because deleting at index i only shifts elements **to the right of i**, while indices smaller than i have not yet been visited. However, each `del values[i]` in the middle of an array may shift many elements; if done repeatedly, total time can reach **`O(n²)`**.
 
-### 12.3. Nén tại chỗ bằng hai chỉ số
+### 12.3. In-Place Compaction with Two Indices
 
-Với danh sách cần lọc mà vẫn giữ thứ tự, một kỹ thuật hiệu quả hơn là dùng con trỏ **đọc** và **ghi**:
+For filtering a list in place while preserving order, a more efficient technique uses **read** and **write** pointers:
 
 ```python
 def remove_all_in_place(values: list[int], banned: int) -> None:
@@ -602,14 +602,14 @@ remove_all_in_place(data, 2)
 assert data == [1, 3, 4]
 ```
 
-**Bất biến:** sau khi xử lý `read` phần tử đầu, đoạn `values[0:write]` chứa đúng các phần tử **không bị loại** của tiền tố đã đọc, theo thứ tự ban đầu. Mỗi phần tử được đọc một lần, `del` chỉ xóa một **đuôi liên tiếp**, nên tổng thời gian là `O(n)` theo mô hình mảng động Python, bộ nhớ phụ `O(1)`.
+**Invariant:** after processing the first `read` elements, the slice `values[0:write]` contains exactly the **unremoved** elements from the prefix read so far, in their original order. Each element is read once, and `del` removes only a **contiguous tail**, so total time is `O(n)` under Python's dynamic array model, with `O(1)` auxiliary space.
 
-Đây là ví dụ cho thấy hiểu **bất biến và chi phí thao tác** quan trọng hơn việc chỉ chọn “duyệt tiến” hay “duyệt ngược”.
-## 13. Vòng lặp lồng nhau và duyệt dữ liệu nhiều chiều
+This shows that understanding **invariants and operation costs** matters more than simply picking "forward" vs. "backward" traversal.
+## 13. Nested Loops and Traversing Multi-Dimensional Data
 
-Một vòng lặp bên trong vòng khác có thể duyệt **mọi cặp phần tử**, mọi ô ma trận hoặc mọi kết hợp lựa chọn. Cần phân biệt vòng trong chạy **bao nhiêu lần ở mỗi lượt vòng ngoài**.
+A loop inside another loop can iterate over **all pairs of elements**, all matrix cells, or all combinations of choices. Distinguish **how many times the inner loop runs per outer iteration**.
 
-### 13.1. Duyệt ma trận theo từng hàng
+### 13.1. Row-by-Row Matrix Traversal
 
 ```python
 matrix = [
@@ -625,9 +625,9 @@ for row in matrix:
 assert total == 21
 ```
 
-Nếu ma trận có `r` hàng, mỗi hàng có `c` phần tử và phép cộng `O(1)`, tổng thời gian là **`Θ(r·c)`**. Với dữ liệu **không đều độ dài hàng** (*ragged matrix*), chi phí thực là `Θ(Σ len(row))`, chứ không nhất thiết `Θ(r·c)` với một c cố định.
+If a matrix has `r` rows, each with `c` elements, and addition is `O(1)`, total time is **`Θ(r·c)`**. For **uneven row lengths** (*ragged matrix*), actual cost is `Θ(Σ len(row))`, not necessarily `Θ(r·c)` with a fixed c.
 
-### 13.2. Lấy cả vị trí hàng và cột
+### 13.2. Getting Both Row and Column Coordinates
 
 ```python
 positions: list[tuple[int, int, int]] = []
@@ -642,9 +642,9 @@ assert positions == [
 ]
 ```
 
-Không nên truy cập `matrix[i][j]` với một giá trị `j` giả định chung cho mọi hàng nếu dữ liệu có thể không đều; dùng `enumerate(row)` duyệt đúng các ô tồn tại.
+Do not index `matrix[i][j]` with a `j` range assumed uniform across all rows if data can be ragged; `enumerate(row)` visits only existing cells.
 
-### 13.3. Độ phức tạp không luôn là n²
+### 13.3. Complexity Is Not Always n²
 
 ```python
 n = 5
@@ -656,7 +656,7 @@ for i in range(n):
 assert count == 10
 ```
 
-Vòng trong chạy `0,1,...,n-1` lượt tùy i. Tổng số lượt là:
+The inner loop runs `0,1,...,n-1` iterations depending on i. Total iterations:
 
 ```text
 0 + 1 + 2 + ... + (n-1)
@@ -664,9 +664,9 @@ Vòng trong chạy `0,1,...,n-1` lượt tùy i. Tổng số lượt là:
 = Θ(n²).
 ```
 
-Nhưng nếu vòng trong chỉ chạy **3 lần cố định** cho mỗi i, tổng công việc lại là `Θ(n)`. **Không đếm số dấu `for` để kết luận độ phức tạp; hãy đếm tổng số lượt thực sự.**
+Yet if the inner loop always runs a **fixed 3 times** for each i, total work is `Θ(n)`. **Do not count `for` keywords to conclude complexity; count the actual total iterations.**
 
-### 13.4. Duyệt mọi cặp không trùng
+### 13.4. Enumerating All Distinct Pairs
 
 ```python
 values = ["A", "B", "C", "D"]
@@ -682,15 +682,15 @@ assert pairs == [
 ]
 ```
 
-Với n phần tử, số cặp không thứ tự gồm hai vị trí khác nhau là `n(n-1)/2`. Nếu yêu cầu **liệt kê toàn bộ cặp**, riêng kích thước kết quả đã là `Θ(n²)` trong trường hợp tổng quát; không thể tối ưu thời gian liệt kê xuống `O(n)` mà vẫn in ra mọi cặp.
+With n elements, the number of unordered pairs of two distinct indices is `n(n-1)/2`. If the task requires **listing every pair**, the output size itself is `Θ(n²)` in general; you cannot optimize enumeration time down to `O(n)` while still outputting all pairs.
 
-## 14. Hai con trỏ: nhiều bước nhưng tổng vẫn tuyến tính
+## 14. Two Pointers: Many Steps Yet Still Linear Total Time
 
-Kỹ thuật **two pointers** duy trì hai vị trí trong một dãy rồi di chuyển chúng theo quy tắc phụ thuộc dữ liệu. Nhiều bài toán có thể tránh hai vòng lặp lồng nhau xét mọi cặp.
+The **two pointers** technique maintains two positions in a sequence and moves them according to data-dependent rules. Many problems can thus avoid nested loops checking all pairs.
 
-### 14.1. Ví dụ: tìm hai phần tử trong dãy đã sắp xếp có tổng bằng mục tiêu
+### 14.1. Example: Finding Two Elements in a Sorted Sequence Summing to Target
 
-**Tiền điều kiện:** dãy số nguyên được sắp theo thứ tự tăng không giảm. Cần tìm **hai vị trí khác nhau** có tổng bằng `target`.
+**Precondition:** the integer sequence is sorted in non-decreasing order. Find **two distinct positions** summing to `target`.
 
 ```python
 from collections.abc import Sequence
@@ -720,41 +720,41 @@ assert two_sum_sorted([2], 4) is None
 assert two_sum_sorted([], 0) is None
 ```
 
-### 14.2. Vì sao được loại một đầu?
+### 14.2. Why Can One End Be Eliminated?
 
-Với dãy đã sắp:
+Because the sequence is sorted:
 
-- Nếu `values[left]+values[right] < target`, thì ghép `values[left]` với bất kỳ vị trí nào **không vượt right** cũng cho tổng **không lớn hơn tổng hiện tại**. Vị trí left không thể thuộc một nghiệm nằm trong đoạn đang xét, nên có thể tăng left.
-- Nếu tổng **lớn hơn target**, ghép `values[right]` với bất kỳ vị trí **không nhỏ hơn left** cũng cho tổng **không nhỏ hơn tổng hiện tại**. Vị trí right không thể thuộc một nghiệm còn lại, nên có thể giảm right.
+- If `values[left]+values[right] < target`, then pairing `values[left]` with any position **at most right** also gives a sum **no greater than the current sum**. Position left cannot participate in any solution within the remaining window, so left can be incremented.
+- If the sum is **greater than target**, pairing `values[right]` with any position **at least left** also gives a sum **no smaller than the current sum**. Position right cannot participate in any remaining solution, so right can be decremented.
 
-Mỗi bước loại ít nhất một vị trí khỏi khoảng tìm kiếm, không bỏ sót cặp nghiệm còn có thể tồn tại. Khi `left ≥ right` thì không còn hai vị trí khác nhau.
+Each step removes at least one position from consideration without missing any valid pair. When `left ≥ right`, two distinct positions no longer remain.
 
-### 14.3. Phân tích tiến triển
+### 14.3. Progress Analysis
 
-Độ đo:
+Measure:
 
 ```text
 V = right - left
 ```
 
-Khi vòng còn chạy `left<right` thì V dương. Mỗi lượt không trả kết quả làm tăng left **hoặc** giảm right, vì vậy V giảm ít nhất 1. Vòng lặp dừng sau nhiều nhất `n-1` lượt. **Thời gian `O(n)`, bộ nhớ phụ `O(1)`.**
+While the loop runs (`left<right`), V is positive. Every non-returning iteration increments left **or** decrements right, so V decreases by at least 1. The loop stops after at most `n-1` iterations. **Time `O(n)`, auxiliary space `O(1)`.**
 
-**Lưu ý:** chứng minh loại bỏ dựa trên điều kiện **đã sắp xếp**. Nếu đầu vào chưa sắp, quy tắc dịch con trỏ có thể bỏ lỡ nghiệm; phải sắp xếp trước hoặc dùng cách tiếp cận khác.
+**Note:** the elimination proof relies on the **sorted** precondition. If input is unsorted, pointer movement can miss valid solutions; sort first or use another approach.
 
-## 15. Cửa sổ trượt: tái sử dụng kết quả của những đoạn liên tiếp
+## 15. Sliding Window: Reusing Results Across Contiguous Segments
 
-**Sliding window** dùng các ranh giới để quản lý một đoạn liên tục trong dãy. Thay vì tính lại tất cả phần tử của mọi đoạn, ta thường **loại phần rời cửa sổ** và **thêm phần mới đi vào**.
+A **sliding window** uses boundaries to manage a contiguous segment of a sequence. Instead of recomputing all elements for every segment, we typically **remove the element leaving the window** and **add the element entering**.
 
-### 15.1. Cửa sổ cố định k phần tử
+### 15.1. Fixed-Size Window of k Elements
 
-**Bài toán:** với mảng số nguyên và `1 ≤ k ≤ n`, tìm tổng lớn nhất của một đoạn liên tục dài đúng k, cùng vị trí bắt đầu sớm nhất nếu có nhiều đoạn bằng nhau.
+**Problem:** given an integer array and `1 ≤ k ≤ n`, find the maximum sum of a contiguous segment of length exactly k, along with the earliest starting index in case of ties.
 
 ```python
 def max_window_sum(values: list[int], k: int) -> tuple[int, int]:
     if isinstance(k, bool) or not isinstance(k, int):
-        raise ValueError("k phải là số nguyên")
+        raise ValueError("k must be an integer")
     if not 1 <= k <= len(values):
-        raise ValueError("k phải trong khoảng 1..len(values)")
+        raise ValueError("k must be in range 1..len(values)")
 
     window_sum = sum(values[:k])
     best_sum = window_sum
@@ -777,27 +777,27 @@ assert max_window_sum([-5, -3, -8], 1) == (-3, 1)
 assert max_window_sum([4, 4, 4], 2) == (8, 0)
 ```
 
-Ở ví dụ đầu, các đoạn dài 3 có tổng lần lượt `8,7,9,6`, nên kết quả là tổng 9 bắt đầu ở vị trí 2.
+In the first example, segments of length 3 have sums `8,7,9,6`, so the result is sum 9 starting at index 2.
 
-**Bất biến:** trước mỗi lần so sánh với `best_sum`, `window_sum` là tổng **đúng k phần tử của cửa sổ hiện tại**. Để dịch cửa sổ sang phải một vị trí, ta thêm phần tử mới ở `right` và trừ phần tử vừa rời ở `right-k`.
+**Invariant:** before each comparison with `best_sum`, `window_sum` is the sum of **exactly the k elements of the current window**. To shift the window right by one position, add the new element at `right` and subtract the leaving element at `right-k`.
 
-Khởi tạo mất `O(k)`, sau đó duyệt `n-k` lượt với chi phí hằng số mỗi lượt. **Thời gian `O(n)`**, không cần `O(k)` bộ nhớ để lưu từng cửa sổ; phép cắt `values[:k]` trong Python tạo tạm danh sách `O(k)`. Nếu cần bộ nhớ phụ `O(1)` nghiêm ngặt, có thể tính tổng k phần tử bằng chỉ số mà không tạo lát cắt.
+Initialization takes `O(k)`, followed by `n-k` iterations of constant work each. **Time `O(n)`**, without needing `O(k)` memory to store each window; slicing `values[:k]` in Python creates a temporary `O(k)` list. If strict `O(1)` auxiliary space is needed, sum the first k elements by index without slicing.
 
-### 15.2. Cửa sổ biến độ dài và điều kiện đơn điệu
+### 15.2. Variable-Length Window and Monotonic Conditions
 
-Một dạng khác là tìm **độ dài ngắn nhất** của đoạn có tổng ít nhất target. Với **các giá trị không âm** và `target > 0`, có thể mở rộng cửa sổ bằng con trỏ phải; khi đạt ngưỡng thì thu hẹp từ trái.
+Another variant seeks the **shortest length** of a segment whose sum is at least target. With **non-negative values** and `target > 0`, we can expand the window with the right pointer and shrink from the left whenever the threshold is met.
 
 ```python
 def min_length_sum_at_least(
     values: list[int], target: int
 ) -> int | None:
     if isinstance(target, bool) or not isinstance(target, int) or target <= 0:
-        raise ValueError("target phải là số nguyên dương")
+        raise ValueError("target must be a positive integer")
     if any(
         isinstance(x, bool) or not isinstance(x, int) or x < 0
         for x in values
     ):
-        raise ValueError("Các phần tử phải là số nguyên không âm")
+        raise ValueError("Elements must be non-negative integers")
 
     left = 0
     current_sum = 0
@@ -822,17 +822,17 @@ assert min_length_sum_at_least([1, 1, 1], 5) is None
 assert min_length_sum_at_least([], 1) is None
 ```
 
-### 15.3. Vì sao vòng `while` bên trong không làm thành `O(n²)`?
+### 15.3. Why Doesn't the Inner `while` Loop Make It `O(n²)`?
 
-Con trỏ `right` đi qua n phần tử đúng một lần. Con trỏ `left` **chỉ tăng**, không bao giờ lùi và tăng nhiều nhất n lần trong **toàn bộ thuật toán**. Vì vậy, mặc dù có `while` lồng bên trong `for`, tổng số vòng của `while` là `O(n)`, không phải n lượt cho mỗi right. **Tổng thời gian `O(n)`, bộ nhớ phụ `O(1)`**, chưa tính cấu trúc đầu vào.
+The `right` pointer visits n elements exactly once. The `left` pointer **only advances**, never moves backward, and advances at most n times across **the entire algorithm**. Thus, despite `while` being nested inside `for`, the total number of `while` iterations is `O(n)`, not n iterations per right step. **Total time `O(n)`, auxiliary space `O(1)`**, excluding the input structure.
 
-Phân tích này gọi là **phân tích khấu hao**: đếm tổng số lần một con trỏ được di chuyển trong toàn bộ quá trình thay vì nhân số vòng tối đa ở từng vị trí.
+This reasoning is called **amortized analysis**: counting the total number of times a pointer moves across the entire execution rather than multiplying worst-case inner counts at each position.
 
-**Giả định số không âm là thiết yếu.** Với số âm, mở rộng cửa sổ có thể làm tổng giảm, thu hẹp có thể làm tổng tăng; logic một chiều trên không còn bảo đảm tìm lời giải đúng. Cần thuật toán khác hoặc tiền điều kiện mạnh hơn.
+**The non-negative assumption is essential.** With negative numbers, expanding the window can decrease the sum and shrinking can increase it; the monotonic one-way logic above no longer guarantees finding the right solution. A different algorithm or stronger precondition is required.
 
-## 16. Iterator, generator và dữ liệu được tạo khi cần
+## 16. Iterators, Generators, and On-Demand Data
 
-Một **iterable** là đối tượng có thể cung cấp iterator. Một **iterator** ghi nhớ vị trí duyệt và trả phần tử tiếp theo khi được yêu cầu; khi hết, nó phát `StopIteration` theo giao thức Python.
+An **iterable** is an object capable of providing an iterator. An **iterator** remembers traversal state and returns the next element on request; when exhausted, it raises `StopIteration` per Python's protocol.
 
 ```python
 items = [10, 20]
@@ -843,7 +843,7 @@ assert next(iterator) == 20
 assert next(iterator, "END") == "END"
 ```
 
-`for` sử dụng giao thức iterator và tự xử lý việc hết phần tử. Khi lấy lại cùng iterator **đã cạn**, không thể kỳ vọng nó tự quay về đầu:
+`for` uses the iterator protocol and handles exhaustion automatically. When reusing the same **exhausted** iterator, do not expect it to reset to the beginning:
 
 ```python
 it = iter([2, 4, 6])
@@ -851,7 +851,7 @@ assert list(it) == [2, 4, 6]
 assert list(it) == []
 ```
 
-### 16.1. Generator chỉ tạo phần tử khi được yêu cầu
+### 16.1. Generators Produce Elements Only When Requested
 
 ```python
 def passing_scores(scores: list[int], threshold: int):
@@ -862,12 +862,12 @@ def passing_scores(scores: list[int], threshold: int):
 
 it = passing_scores([55, 90, 70, 40], 60)
 assert next(it) == 90
-assert list(it) == [70]  # Phần tử 90 đã tiêu thụ.
+assert list(it) == [70]  # 90 was already consumed.
 ```
 
-Generator tránh tạo toàn bộ danh sách kết quả nếu người gọi chỉ cần vài phần tử đầu. Nhưng nếu người gọi lập tức `list(generator)`, toàn bộ kết quả vẫn được lưu và tốn bộ nhớ theo kích thước đầu ra.
+A generator avoids materializing the whole result list if the caller only needs the first few items. Yet if the caller immediately runs `list(generator)`, all results are still stored, using memory proportional to output size.
 
-### 16.2. Generator vô hạn
+### 16.2. Infinite Generators
 
 ```python
 def natural_numbers():
@@ -881,11 +881,11 @@ numbers = natural_numbers()
 assert [next(numbers) for _ in range(4)] == [0, 1, 2, 3]
 ```
 
-Generator `natural_numbers` **không có điểm kết thúc nội tại**. Không gọi `list(natural_numbers())`: chương trình sẽ cố tiếp tục thu thập dữ liệu vô hạn cho đến khi bị ngắt hoặc hết tài nguyên. Hãy đặt **giới hạn tiêu thụ** bằng số lượng, thời gian, tín hiệu hoặc một điều kiện rõ ràng.
+The `natural_numbers` generator **has no built-in endpoint**. Do not call `list(natural_numbers())`: the program will keep collecting data indefinitely until interrupted or out of resources. Enforce a **consumption limit** by count, time, signal, or explicit condition.
 
-## 17. Đọc file và duyệt luồng dữ liệu
+## 17. Reading Files and Streaming Data
 
-Một file có thể được duyệt từng dòng thay vì đọc toàn bộ nội dung vào bộ nhớ:
+A file can be iterated line by line instead of loading the entire content into memory:
 
 ```python
 from io import StringIO
@@ -899,11 +899,11 @@ for line in stream:
 assert lessons == ["cs-01", "logic-01"]
 ```
 
-Trong chương trình đọc file thực, nên dùng `with open(...) as f` để tài nguyên được đóng khi rời phạm vi; lưu ý trong thực tế cần chọn encoding, cách xử lý dòng lỗi, giới hạn kích thước và dữ liệu không tin cậy.
+In programs reading real files, use `with open(...) as f` so the resource is closed when leaving scope; remember in practice to choose encoding, handle malformed lines, bound sizes, and treat input as untrusted.
 
-### 17.1. Đọc đến dấu kết thúc (*sentinel*)
+### 17.1. Reading Until a *Sentinel*
 
-Một số API đọc có quy ước “trả chuỗi rỗng khi hết dữ liệu”. Với `readline` của đối tượng file văn bản:
+Some read APIs use the convention "return an empty string at end of data." With `readline` on a text file object:
 
 ```python
 from io import StringIO
@@ -920,7 +920,7 @@ while True:
 assert lines == ["first", "second"]
 ```
 
-Python còn cho phép `iter(callable, sentinel)`: gọi callable nhiều lần cho tới khi kết quả **bằng sentinel**.
+Python also supports `iter(callable, sentinel)`: calling callable repeatedly until the result **equals sentinel**.
 
 ```python
 stream = StringIO("A\nB\n")
@@ -928,13 +928,13 @@ lines = [line.rstrip("\n") for line in iter(stream.readline, "")]
 assert lines == ["A", "B"]
 ```
 
-Chọn sentinel phải dựa trên **hợp đồng API**. Nếu `None` hoặc `""` cũng là một giá trị dữ liệu hợp lệ thì không được nhầm nó với dấu kết thúc; có thể cần một trạng thái riêng hoặc một đối tượng sentinel độc nhất.
+Choosing a sentinel must match the **API contract**. If `None` or `""` is also a valid data value, do not mistake it for end-of-stream; use a distinct status or unique sentinel object.
 
-### 17.2. Streaming không đồng nghĩa bộ nhớ luôn hằng số
+### 17.2. Streaming Does Not Automatically Mean Constant Memory
 
-Đọc từng dòng giúp tránh giữ **toàn bộ file đầu vào**, nhưng nếu lập tức `append` mọi dòng vào `lines`, bộ nhớ kết quả vẫn tăng theo số dòng.
+Reading line by line avoids holding **the entire input file**, yet if you immediately `append` every line into `lines`, result memory still grows with line count.
 
-Nếu chỉ cần đếm:
+If you only need a count:
 
 ```python
 stream = StringIO("A\nB\nC\n")
@@ -945,11 +945,11 @@ for _line in stream:
 assert count == 3
 ```
 
-Trường hợp này dùng **`O(1)` bộ nhớ phụ** cho biến đếm ngoài bộ đệm I/O. Sự khác nhau nằm ở **đầu ra và dữ liệu phải giữ**, không phải chỉ ở việc đã dùng `for` hay `while`.
+This case uses **`O(1)` auxiliary space** for the counter outside I/O buffers. The difference lies in **the output and data retained**, not merely whether `for` or `while` was used.
 
-## 18. Duyệt từ điển, tập hợp và sửa dữ liệu khi đang duyệt
+## 18. Traversing Dictionaries, Sets, and Mutating During Iteration
 
-Trong Python, một dict được duyệt trực tiếp theo **khóa**; với các phiên bản Python hiện đại, thứ tự duyệt dict phản ánh **thứ tự chèn khóa**. `items()` trả từng cặp khóa/giá trị.
+In Python, a dict iterates directly over its **keys**; in modern Python versions, dict iteration order reflects **insertion order**. `items()` yields key/value pairs.
 
 ```python
 progress = {
@@ -961,30 +961,30 @@ for lesson_id, status in progress.items():
     print(lesson_id, status)
 ```
 
-### 18.1. Duyệt dict theo ý định
+### 18.1. Iterating a Dict by Intent
 
-| Cách duyệt | Kết quả mỗi lượt |
+| Traversal style | Yielded each step |
 | --- | --- |
-| `for key in mapping` | Khóa |
-| `for key in mapping.keys()` | Khóa |
-| `for value in mapping.values()` | Giá trị |
-| `for key, value in mapping.items()` | Cặp khóa/giá trị |
+| `for key in mapping` | Key |
+| `for key in mapping.keys()` | Key |
+| `for value in mapping.values()` | Value |
+| `for key, value in mapping.items()` | Key/value pair |
 
-Nếu chỉ cần giá trị, không nên phải tra cứu lại bằng khóa mỗi lượt. Nếu cần khóa và giá trị, `items()` trực tiếp thể hiện ý định.
+If you only need values, do not re-lookup by key on every step. If you need both key and value, `items()` directly states intent.
 
-### 18.2. Không thay đổi kích thước dict khi duyệt trực tiếp
+### 18.2. Do Not Change Dict Size While Directly Iterating Over It
 
 ```python
-# Không nên làm:
+# Avoid doing this:
 # for key in progress:
 #     if progress[key] == "pending":
 #         del progress[key]
 #
-# Python có thể báo RuntimeError vì kích thước dict
-# thay đổi trong lúc đang duyệt.
+# Python may raise RuntimeError because dict size
+# changed during iteration.
 ```
 
-Một giải pháp là **duyệt bản sao danh sách khóa**:
+One solution is to **iterate over a copy of the key list**:
 
 ```python
 progress = {
@@ -1000,7 +1000,7 @@ for key in list(progress):
 assert progress == {"cs-01": "done"}
 ```
 
-`list(progress)` tạo bản sao `O(n)` các khóa, tách tập khóa sẽ duyệt khỏi sự thay đổi kích thước dict. Trong một số bài toán, cách rõ hơn là **tạo dict mới** bằng comprehension:
+`list(progress)` creates an `O(n)` copy of the keys, decoupling the keys being traversed from size changes in the dict. In some problems, a cleaner option is **building a new dict** with a comprehension:
 
 ```python
 progress = {"cs-01": "done", "logic-01": "pending"}
@@ -1009,33 +1009,33 @@ kept = {key: status for key, status in progress.items()
 assert kept == {"cs-01": "done"}
 ```
 
-### 18.3. Tập hợp không có thứ tự duyệt mang ý nghĩa nghiệp vụ
+### 18.3. Sets Do Not Have Business-Meaningful Iteration Order
 
 ```python
 completed = {"cs-01", "db-01", "logic-01"}
 assert set(completed) == completed
 ```
 
-Không nên dùng thứ tự duyệt `set` để xác định “bài nào hoàn thành trước”. Tập hợp mô tả **tính thuộc tập**, không phải thứ tự sự kiện. Nếu cần kết quả hiển thị ổn định, có thể duyệt `sorted(completed)` và chấp nhận chi phí sắp xếp; nếu cần thứ tự lịch sử, phải lưu nó trong cấu trúc phù hợp ngay từ đầu.
+Do not rely on `set` iteration order to decide "which lesson was completed first." A set models **membership**, not event chronology. If stable display order is needed, iterate over `sorted(completed)` and pay the sorting cost; if historical order is needed, store it in an appropriate structure from the start.
 
-## 19. Vòng lặp điều khiển trạng thái và sentinel
+## 19. State-Control Loops and Sentinels
 
-Đôi khi một `while` được dùng để điều khiển **máy trạng thái** (*state machine*) nhỏ:
+Sometimes a `while` loop drives a small **state machine**:
 
 ```text
-CHƯA_SẴN_SÀNG -> ĐANG_CHẠY -> HOÀN_TẤT
-                  |
-                  +----------> THẤT_BẠI
+NOT_READY -> RUNNING -> COMPLETED
+               |
+               +------> FAILED
 ```
 
-Điểm cần làm rõ:
+Points to clarify:
 
-- Có thể chuyển từ trạng thái nào sang trạng thái nào?
-- Trạng thái nào là **kết thúc**?
-- Một lượt làm gì nếu **không có chuyển trạng thái**?
-- Có cần timeout, giới hạn thử hoặc tín hiệu hủy không?
+- Which state transitions are permitted?
+- Which states are **terminal**?
+- What does an iteration do when **no transition occurs**?
+- Are timeouts, retry caps, or cancellation signals needed?
 
-### 19.1. Ví dụ xử lý tối đa k lần thử
+### 19.1. Example: Retrying Up to k Attempts
 
 ```python
 from collections.abc import Callable
@@ -1047,7 +1047,7 @@ def try_up_to(check: Callable[[], bool], max_attempts: int) -> bool:
         or not isinstance(max_attempts, int)
         or max_attempts < 0
     ):
-        raise ValueError("max_attempts phải là số nguyên không âm")
+        raise ValueError("max_attempts must be a non-negative integer")
 
     attempt = 0
     while attempt < max_attempts:
@@ -1070,40 +1070,40 @@ assert calls == 3
 assert try_up_to(lambda: True, 0) is False
 ```
 
-`max_attempts - attempt` giảm một đơn vị qua mỗi lượt, nên có **giới hạn số lần gọi `check`**. Nhưng nếu **một lần gọi `check()` tự bị treo**, giới hạn số lượt không tự tạo timeout cho lần gọi đó. Cần timeout ở **tầng thao tác I/O** hoặc cơ chế hủy phù hợp.
+`max_attempts - attempt` decreases by one per iteration, bounding **the number of calls to `check`**. However, if **a single call to `check()` hangs**, an iteration limit does not impose a timeout on that call. You need a timeout at **the I/O operation layer** or an appropriate cancellation mechanism.
 
-### 19.2. Cẩn thận với thử lại không giới hạn
+### 19.2. Beware of Unbounded Retries
 
 ```python
-# Nguy hiểm khi lời gọi có thể luôn thất bại:
+# Dangerous when the call can always fail:
 # while not send_request():
 #     pass
 ```
 
-Vòng lặp như vậy có thể **busy-wait** và tiêu thụ CPU, tạo hàng loạt yêu cầu mạng hoặc không bao giờ thoát. Khi retry, thường cần:
+Such a loop can **busy-wait** and burn CPU, flood the network with requests, or never exit. Retries generally require:
 
-- Giới hạn tổng số lần thử hoặc deadline.
-- Phân biệt lỗi **có thể thử lại** với lỗi **không nên thử lại**.
-- Khoảng chờ và **backoff** hợp lý.
-- Kiểm soát **idempotency** nếu thao tác có tác động bên ngoài.
-- Xử lý tín hiệu hủy và ghi nhận lỗi cuối cùng.
+- A total attempt limit or deadline.
+- Distinguishing **retryable** errors from **non-retryable** errors.
+- Appropriate wait intervals and **backoff**.
+- **Idempotency** control if the operation has external effects.
+- Handling cancellation signals and recording the final error.
 
-## 20. Duyệt dữ liệu phân trang qua API
+## 20. Traversing Paginated Data Over an API
 
-Nhiều API không trả toàn bộ dữ liệu trong một lần, mà cung cấp các **trang** và **con trỏ trang tiếp theo** (*cursor*). Vòng lặp cần xử lý từng trang cho đến khi API thông báo hết dữ liệu.
+Many APIs do not return all data at once; instead they provide **pages** and a **next-page cursor**. A loop processes each page until the API signals no more data.
 
-Ví dụ mô hình:
+Model example:
 
 ```text
-GET trang đầu  -> items [A,B], next="page-2"
+GET first page -> items [A,B], next="page-2"
 GET page-2     -> items [C],   next="page-3"
 GET page-3     -> items [],    next=None
-Hết dữ liệu.
+End of data.
 ```
 
-Không nên dựa vào giả định “trang rỗng nghĩa là kết thúc” nếu API có hợp đồng khác; có API trả một trang rỗng nhưng vẫn cấp cursor hợp lệ để tiếp tục. Tương tự, không được coi việc lặp lại cùng cursor là tiến triển.
+Do not assume "an empty page means the end" if the API contract differs; some APIs return an empty page alongside a valid cursor to continue. Likewise, never treat repeating the same cursor as progress.
 
-### 20.1. Bộ duyệt có giới hạn trang và phát hiện cursor lặp
+### 20.1. Paginator with Page Cap and Repeated-Cursor Detection
 
 ```python
 from collections.abc import Callable
@@ -1113,13 +1113,13 @@ def collect_pages(
     fetch_page: Callable[[str | None], tuple[list[str], str | None]],
     max_pages: int = 100,
 ) -> list[str]:
-    """Minh họa phân trang; không tự thực hiện truy cập mạng."""
+    """Illustrates pagination; performs no actual network access."""
     if (
         isinstance(max_pages, bool)
         or not isinstance(max_pages, int)
         or max_pages <= 0
     ):
-        raise ValueError("max_pages phải là số nguyên dương")
+        raise ValueError("max_pages must be a positive integer")
 
     results: list[str] = []
     cursor: str | None = None
@@ -1133,12 +1133,12 @@ def collect_pages(
             return results
 
         if next_cursor == cursor or next_cursor in seen_cursors:
-            raise RuntimeError("Cursor phân trang bị lặp")
+            raise RuntimeError("Repeated pagination cursor")
 
         seen_cursors.add(next_cursor)
         cursor = next_cursor
 
-    raise RuntimeError("Vượt giới hạn số trang được phép duyệt")
+    raise RuntimeError("Exceeded maximum allowed pages")
 
 
 pages: dict[str | None, tuple[list[str], str | None]] = {
@@ -1154,53 +1154,53 @@ def mock_fetch(cursor: str | None) -> tuple[list[str], str | None]:
 assert collect_pages(mock_fetch) == ["A", "B", "C"]
 ```
 
-### 20.2. Trạng thái và điều kiện dừng
+### 20.2. State and Stopping Conditions
 
-Trạng thái gồm `cursor`, tập cursor đã thấy, số trang đã duyệt và phần dữ liệu tích lũy. Có ba cách kết thúc:
+State includes `cursor`, seen cursors, pages traversed, and accumulated items. Three ways to end:
 
-1. **Thành công:** `next_cursor is None` theo hợp đồng API.
-2. **Lỗi cấu trúc:** cursor lặp lại; không có dấu hiệu tiến triển đúng.
-3. **Giới hạn an toàn:** đã dùng hết `max_pages` mà chưa có dấu kết thúc.
+1. **Success:** `next_cursor is None` per the API contract.
+2. **Structural error:** cursor repeats; no sign of valid progress.
+3. **Safety cap:** `max_pages` exhausted without an end marker.
 
-Giới hạn trang bảo đảm **không lặp vô hạn ở cấp vòng lặp**, nhưng không bảo đảm từng lần `fetch_page` có thể hoàn thành: lời gọi I/O vẫn cần **timeout**. Cũng cần kiểm tra quy tắc cursor của API thật: nếu cursor có thể hợp pháp lặp lại, phải chọn độ đo tiến triển hoặc cơ chế phát hiện bế tắc khác.
+A page limit guarantees **no infinite loop at the loop level**, but does not guarantee each `fetch_page` call finishes: the I/O call still needs a **timeout**. Also check the real API's cursor rules: if a cursor can legitimately repeat, choose another progress measure or stall-detection mechanism.
 
-### 20.3. Tính nhất quán dữ liệu khi phân trang
+### 20.3. Data Consistency Across Pages
 
-Nếu bản ghi được thêm/xóa giữa các trang, có thể gặp dữ liệu bị lặp, bị bỏ qua hoặc thấy nhiều phiên bản không nhất quán. Việc sử dụng iterator đúng **không tự giải quyết** vấn đề này.
+If records are inserted or deleted between pages, you may encounter duplicates, skipped items, or inconsistent versions. Using an iterator correctly **does not solve** this by itself.
 
-Khi nghiệp vụ cần một tập dữ liệu nhất quán, có thể cần **snapshot**, phiên bản dữ liệu, phân trang theo khóa với quy tắc rõ ràng hoặc transaction phù hợp. Còn nếu chỉ cần hiển thị dữ liệu gần đúng theo thời gian thực, hợp đồng có thể cho phép thay đổi trong lúc duyệt.
+When business logic needs a consistent dataset, you may need a **snapshot**, versioned data, keyset pagination with clear rules, or an appropriate transaction. If approximate real-time display suffices, the contract may allow changes during traversal.
 
-## 21. Vòng lặp, hủy công việc và hệ thống xử lý sự kiện
+## 21. Loops, Cancellation, and Event-Processing Systems
 
-Một server hoặc consumer sự kiện có thể có vòng lặp được thiết kế để **chạy liên tục**:
+A server or event consumer may have a loop designed to **run continuously**:
 
 ```text
 while service_is_running:
-    nhận sự kiện hoặc chờ có công việc
-    xử lý một đơn vị công việc
-    xác nhận / cập nhật trạng thái
+    receive event or wait for work
+    process one unit of work
+    acknowledge / update state
 ```
 
-Đây không nhất thiết là “lỗi vòng lặp vô hạn”. Nếu đặc tả nói dịch vụ chạy cho tới khi được yêu cầu dừng, điều kiện kết thúc là **tín hiệu bên ngoài**.
+This is not automatically an "infinite loop bug." If the specification says the service runs until told to stop, the termination condition is an **external signal**.
 
-### 21.1. Dừng có kiểm soát
+### 21.1. Controlled Shutdown
 
-Một chương trình xử lý công việc thực tế cần xác định:
+A real work-processing program must specify:
 
-1. **Dừng nhận việc mới** khi có yêu cầu tắt.
-2. **Hoàn tất hoặc hủy** những công việc đang xử lý theo chính sách.
-3. **Xác nhận công việc** sau khi đạt kết quả hợp lệ.
-4. **Giải phóng tài nguyên** như kết nối, tệp, khóa.
-5. **Không ghi nhận thành công giả** nếu một thao tác thực sự thất bại.
+1. **Stop accepting new work** when shutdown is requested.
+2. **Finish or cancel** in-flight work according to policy.
+3. **Acknowledge work** only after reaching a valid result.
+4. **Release resources** such as connections, files, and locks.
+5. **Do not record fake success** if an operation actually failed.
 
-Ví dụ, một consumer đọc từ queue nhưng không có cơ chế dừng có thể bị chặn mãi ở thao tác đợi dữ liệu. Có thể dùng timeout, sentinel, tín hiệu hủy hoặc API đóng hàng đợi, tùy thư viện và môi trường.
+For example, a consumer reading from a queue without a stop mechanism can block forever waiting for data. Depending on the library and environment, use timeouts, sentinels, cancellation signals, or queue-close APIs.
 
-### 21.2. Vòng lặp bất đồng bộ
+### 21.2. Asynchronous Loops
 
-Trong Python `asyncio`, việc chờ I/O thường dùng `await`:
+In Python `asyncio`, waiting on I/O typically uses `await`:
 
 ```python
-# Phác thảo, giả sử async_queue và handle đã được định nghĩa.
+# Sketch, assuming async_queue and handle are already defined.
 # async def consume(async_queue):
 #     while True:
 #         item = await async_queue.get()
@@ -1210,17 +1210,17 @@ Trong Python `asyncio`, việc chờ I/O thường dùng `await`:
 #             async_queue.task_done()
 ```
 
-Đây **chưa phải consumer sản xuất hoàn chỉnh**: nếu `handle` thất bại cần quyết định retry, báo lỗi hay đẩy vào hàng chết (*dead-letter queue*); nếu coroutine bị hủy cũng cần xử lý phù hợp. `asyncio.Queue` dùng để phối hợp coroutine trong event loop, không tự là message broker bền vững.
+This is **not yet a production-ready consumer**: if `handle` fails you must decide whether to retry, report an error, or move to a *dead-letter queue*; if the coroutine is cancelled, handle that properly too. `asyncio.Queue` coordinates coroutines within an event loop and is not a durable message broker by itself.
 
-### 21.3. Tải hệ thống và vòng lặp bận
+### 21.3. System Load and Busy Loops
 
-Một vòng `while True` kiểm tra điều kiện rất nhanh nhưng không chờ có thể chiếm CPU đáng kể. Với sự kiện ngoài, ưu tiên cơ chế **blocking wait/await**, tín hiệu hoặc bộ lập lịch phù hợp thay vì liên tục hỏi “đã có dữ liệu chưa?”.
+A `while True` loop checking a condition very quickly without waiting can consume substantial CPU. For external events, prefer **blocking wait/await**, signals, or proper schedulers rather than repeatedly polling "is data here yet?".
 
-Nếu tốc độ sự kiện đến vượt tốc độ xử lý, cần có chính sách **backpressure**, giới hạn queue, từ chối hoặc phân bổ thêm tài nguyên. Cú pháp vòng lặp không tự giải quyết sự quá tải.
+If event arrival rate exceeds processing rate, implement **backpressure**, queue limits, rejection, or additional resource allocation. Loop syntax alone does not resolve overload.
 
-## 22. Vòng lặp và đệ quy: hai cách diễn tả lặp lại
+## 22. Loops and Recursion: Two Ways to Express Repetition
 
-Một số bài toán có thể được viết bằng vòng lặp hoặc đệ quy. Chẳng hạn tính tổng từ 1 tới n:
+Some problems can be written with either a loop or recursion. For example, summing from 1 to n:
 
 ```python
 def sum_iterative(n: int) -> int:
@@ -1240,85 +1240,85 @@ assert sum_iterative(5) == 15
 assert sum_recursive(5) == 15
 ```
 
-**Tiền điều kiện:** n là số nguyên không âm; mã minh họa không tự kiểm tra. Trong mô hình số học đơn vị chi phí:
+**Precondition:** n is a non-negative integer; the illustrative code does not check this itself. In a unit-cost arithmetic model:
 
-- Cả hai thực hiện `Θ(n)` bước cơ bản.
-- Bản dùng `for` cần `Θ(1)` bộ nhớ phụ cho biến tích lũy.
-- Bản đệ quy trực tiếp dùng `Θ(n)` khung gọi trong runtime không tối ưu hóa lời gọi đuôi.
+- Both perform `Θ(n)` basic steps.
+- The `for` version needs `Θ(1)` auxiliary space for the accumulator.
+- The direct recursive version uses `Θ(n)` call frames in a runtime without tail-call optimization.
 
-Python có giới hạn độ sâu đệ quy, nên phiên bản đệ quy trực tiếp có thể gặp `RecursionError` cho n lớn; vòng lặp thường thích hợp hơn với tác vụ tuyến tính đơn giản.
+Python has a recursion depth limit, so direct recursion can hit `RecursionError` for large n; loops are usually preferable for simple linear tasks.
 
-### 22.1. Không phải mọi đệ quy đều nên đổi thành một vòng `for`
+### 22.1. Not Every Recursion Should Be Replaced by One `for` Loop
 
-Đệ quy trên cây, thuật toán chia để trị và duyệt trạng thái có thể có **nhiều nhánh con**. Để mô phỏng bằng vòng lặp, đôi khi cần **stack hoặc queue tường minh** để giữ những bài toán chưa xử lý.
+Tree recursion, divide-and-conquer algorithms, and state-space search can have **multiple child branches**. To simulate them iteratively, you sometimes need an **explicit stack or queue** to hold pending subproblems.
 
-Vì vậy, việc “đổi đệ quy sang vòng lặp” có thể giảm ngăn xếp lời gọi của runtime nhưng **không xóa nhu cầu lưu trạng thái** của thuật toán.
+Thus, "converting recursion to a loop" can eliminate runtime call-stack frames, yet **does not eliminate the algorithm's need to store state**.
 
-## 23. Phân tích thời gian và bộ nhớ của các kiểu duyệt
+## 23. Time and Space Analysis of Traversal Patterns
 
-Để phân tích đúng, trước hết xác định `n` là số phần tử đầu vào, `m` là chiều khác (nếu có), và giả định mỗi phép so sánh/cập nhật dữ liệu có chi phí hằng số.
+To analyze accurately, first define `n` as the input element count, `m` as another dimension (if any), and assume each comparison/data update has constant cost.
 
-| Kiểu duyệt | Thời gian thường gặp | Bộ nhớ phụ nếu không lưu đầu ra |
+| Traversal pattern | Typical time | Auxiliary space (excluding stored output) |
 | --- | --- | --- |
-| Duyệt lần lượt n phần tử | `Θ(n)` | `O(1)` |
-| Tìm tuyến tính, dừng ngay khi thấy | Tốt nhất `Θ(1)`, xấu nhất `Θ(n)` | `O(1)` |
-| Hai vòng độc lập, mỗi vòng n lượt | `Θ(n)` | `O(1)` |
-| Hai vòng lồng, mỗi vòng n lượt | `Θ(n²)` | `O(1)` |
-| Duyệt ma trận r × c | `Θ(rc)` | `O(1)` |
-| Duyệt một dãy đã sắp bằng hai con trỏ tiến đơn điệu | `O(n)` | `O(1)` |
-| Cửa sổ trượt với mỗi biên chỉ tiến | `O(n)` | `O(1)` với thiết kế không tạo lát cắt |
-| Lọc vào danh sách mới | `O(n)` | `O(n)` cho kết quả |
-| Sắp xếp rồi duyệt | Thường `O(n log n)` với thuật toán sắp xếp phù hợp | Phụ thuộc thuật toán sắp |
-| Duyệt iterator vô hạn không có giới hạn | Không có thời gian kết thúc hữu hạn | Có thể `O(1)` hoặc tăng tùy trạng thái |
+| Sequential scan of n elements | `Θ(n)` | `O(1)` |
+| Linear search, stopping when found | Best `Θ(1)`, worst `Θ(n)` | `O(1)` |
+| Two independent loops of n iterations each | `Θ(n)` | `O(1)` |
+| Two nested loops of n iterations each | `Θ(n²)` | `O(1)` |
+| Traversing an r × c matrix | `Θ(rc)` | `O(1)` |
+| Sorted sequence with monotonic two pointers | `O(n)` | `O(1)` |
+| Sliding window where each boundary only advances | `O(n)` | `O(1)` when designed without slicing |
+| Filtering into a new list | `O(n)` | `O(n)` for output |
+| Sort then traverse | Typically `O(n log n)` with a suitable sort | Depends on sorting algorithm |
+| Unbounded infinite iterator traversal | No finite termination time | May be `O(1)` or grow depending on state |
 
-**Bộ nhớ của kết quả** phải được tính nếu chương trình cần giữ toàn bộ kết quả. Một generator chỉ tạo từng phần tử theo yêu cầu có thể tiết kiệm bộ nhớ, nhưng chuyển nó thành list lớn lại tiêu tốn bộ nhớ tương ứng.
+**Output memory** must be counted if the program retains the full output. A generator producing items on demand can save memory, but converting it to a large list consumes memory accordingly.
 
-### 23.1. Chi phí I/O lớn hơn chi phí cú pháp
+### 23.1. I/O Cost Dominates Syntax Cost
 
-Xét:
+Consider:
 
 ```python
-# Phác thảo:
+# Sketch:
 # for learner in learners:
 #     score = db.query_score(learner.id)
 #     report.append(score)
 ```
 
-Dù chỉ có một `for`, chương trình có thể phát sinh **n truy vấn DB**, mỗi truy vấn có độ trễ đáng kể. Với khối lượng lớn, có thể nên **batch**, dùng phép nối (*join*) hoặc phép tổng hợp trong DB. Phân tích hiệu năng phải tính **công việc mỗi lượt**, không chỉ số lượt.
+Even with just one `for`, the program can issue **n DB queries**, each incurring significant latency. At larger scale, **batching**, joins, or in-DB aggregation may be needed. Performance analysis must account for **work per iteration**, not just iteration count.
 
-### 23.2. Cẩn thận với phép nối chuỗi/lặp tạo bản sao
+### 23.2. Beware of Repeated Copying in String Concatenation
 
 ```python
-# Không nên chọn cách này cho dữ liệu văn bản lớn:
+# Avoid this approach for large text data:
 # text = ""
 # for part in parts:
 #     text = text + part
 ```
 
-Nếu mỗi bước tạo chuỗi mới và sao chép toàn bộ tiền tố, chi phí có thể tăng theo tổng độ dài tiền tố và dẫn đến bậc hai với nhiều đoạn nhỏ. Cách thông thường là thu thập các phần rồi dùng `"".join(parts)` khi cần tạo kết quả.
+If each step allocates a new string and copies the entire prefix, cost can grow with cumulative prefix length and become quadratic for many small parts. The usual pattern is collecting parts and calling `"".join(parts)` to build the result.
 
-## 24. Kiểm thử vòng lặp bằng biên, bất biến và mô hình tham chiếu
+## 24. Testing Loops with Boundaries, Invariants, and Reference Models
 
-**Kiểm thử** là cách phát hiện sai sót trên những đầu vào cụ thể; nó không thay thế chứng minh tổng quát, nhưng rất hữu ích để xác nhận mã đúng với hợp đồng.
+**Testing** finds defects on concrete inputs; it does not replace general proof, yet is essential for verifying code adheres to its contract.
 
-### 24.1. Các loại ca kiểm thử bắt buộc cân nhắc
+### 24.1. Mandatory Test Categories to Consider
 
-| Ca thử | Mục đích |
+| Test case | Purpose |
 | --- | --- |
-| Không phần tử | Không truy cập `a[0]` sai; hàm xử lý đầu vào rỗng theo hợp đồng |
-| Một phần tử | Phát hiện sai lệch `<` và `<=` ở ranh giới |
-| Phần tử lặp lại | Kiểm tra điều kiện tìm **đầu tiên**, **tất cả**, hay lọc trùng |
-| Mọi phần tử không đạt điều kiện | Kiểm tra đường thoát tự nhiên, `for...else` hoặc trả `None` |
-| Đáp án ở đầu/cuối | Kiểm tra dừng sớm và phần tử cuối không bị bỏ |
-| Toàn số âm, toàn số 0 | Phát hiện khởi tạo tổng/max sai |
-| Đầu vào rất dài | Kiểm tra hiệu năng, bộ nhớ và tiến triển |
-| Điều kiện dừng không thể đạt | Kiểm tra giới hạn lượt, timeout và hủy |
-| Dữ liệu thay đổi khi duyệt | Phát hiện aliasing, bỏ sót, lệch chỉ số |
-| Iterator chỉ dùng một lần | Phát hiện việc vô tình duyệt lại sau khi đã cạn |
+| Zero elements | No invalid `a[0]` access; function handles empty input per contract |
+| One element | Catches `<` vs. `<=` off-by-one boundary bugs |
+| Duplicate elements | Verifies finding **first**, **all**, or deduplicating |
+| No element matches | Checks natural exit path, `for...else`, or returning `None` |
+| Answer at start/end | Verifies early exit and that the last element is not missed |
+| All negative, all zero | Catches wrong sum/max initialization |
+| Very large input | Checks performance, memory, and progress |
+| Unreachable stop condition | Tests iteration cap, timeout, and cancellation |
+| Mutating data while traversing | Catches aliasing, skipped items, index shifts |
+| Single-use iterator | Catches accidentally re-iterating after exhaustion |
 
-### 24.2. Kiểm thử theo thuộc tính (*property-based thinking*)
+### 24.2. Property-Based Thinking
 
-Với hàm `remove_all_in_place`, không chỉ so sánh một đầu ra cụ thể; có thể kiểm tra:
+For `remove_all_in_place`, beyond comparing a single hardcoded output, you can check:
 
 ```python
 cases = [
@@ -1338,16 +1338,16 @@ for case in cases:
     assert 2 not in actual
 ```
 
-`expected` là một **mô hình tham chiếu đơn giản** để đối chiếu với cách làm tại chỗ. Hai cách cho cùng kết quả trên nhiều dữ liệu thử làm tăng độ tin cậy, nhưng chưa chứng minh mọi đầu vào đều đúng; bất biến ở mục 12.3 mới giải thích vì sao cách làm bảo toàn thứ tự.
+`expected` serves as a **simple reference model** to cross-check the in-place implementation. Matching across many test inputs raises confidence, though it does not prove all inputs; the invariant in Section 12.3 explains why order is preserved.
 
-### 24.3. Kiểm tra tính dừng
+### 24.3. Checking Termination
 
-Với vòng lặp dựa vào chỉ số, có thể viết assertions trong giai đoạn phát triển:
+For index-based loops, assertions can be placed during development:
 
 ```python
 def count_down(n: int) -> int:
     if isinstance(n, bool) or not isinstance(n, int) or n < 0:
-        raise ValueError("n phải là số nguyên không âm")
+        raise ValueError("n must be a non-negative integer")
 
     turns = 0
     remaining = n
@@ -1364,37 +1364,37 @@ assert count_down(0) == 0
 assert count_down(4) == 4
 ```
 
-Assertions giúp bộc lộ vi phạm khi chương trình chạy, nhưng **không nên dùng assertion có thể bị tắt** làm cơ chế duy nhất kiểm tra đầu vào không tin cậy. Kiểm tra hợp đồng ở ranh giới API nên được thực hiện bằng xử lý lỗi phù hợp.
+Assertions surface violations at runtime, but **do not rely on assertions that can be disabled** as the sole guard for untrusted input. Contract checks at API boundaries should use proper error handling.
 
-## 25. Các sai lầm thường gặp
+## 25. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| `range(n+1)` rồi truy cập `a[i]` | Truy cập quá chỉ số cuối | Nhớ `[0,n)` |
-| Quên cập nhật biến điều khiển `while` | Có thể lặp vô hạn | Xác định độ đo giảm |
-| So sánh số thực bằng `==` để dừng | Dễ không đạt chính xác ngưỡng | Dùng bộ đếm, so sánh ngưỡng và giới hạn |
-| Dùng `for` trên iterator vô hạn rồi mong hết | Chương trình không tự kết thúc | Đặt giới hạn tiêu thụ |
-| Gộp `break` với `continue` | Bỏ toàn bộ vòng thay vì bỏ một lượt, hoặc ngược lại | Nêu rõ luồng điều khiển |
-| Hiểu `for...else` là “else của if” | Dự đoán sai nhánh xử lý | `else` chạy khi không có `break` |
-| Xóa phần tử khi đang duyệt tiến list | Có thể bỏ qua phần tử hoặc sai vị trí | Tạo kết quả mới, duyệt ngược hoặc nén hai chỉ số |
-| Thêm/xóa khóa dict trong lúc duyệt | Có thể phát sinh lỗi hoặc duyệt không ổn định | Duyệt snapshot khóa hoặc tạo dict mới |
-| Giả định set có thứ tự | Hiển thị hoặc xử lý nghiệp vụ không ổn định | Dùng list/tuple hoặc sắp xếp |
-| `zip` dừng ở dãy ngắn nhất mà không kiểm tra | Âm thầm bỏ dữ liệu của dãy dài | `zip(strict=True)` khi cần hợp đồng khớp |
-| Dùng hai vòng lồng là mặc định `O(n²)` | Đánh giá sai thuật toán có con trỏ tiến đơn điệu | Đếm tổng số lần cập nhật |
-| Dùng two pointers trên dữ liệu chưa sắp | Có thể bỏ sót nghiệm | Kiểm tra tiền điều kiện hoặc đổi thuật toán |
-| Dùng cửa sổ biến đổi trên số âm mà không xét lại | Sai lập luận đơn điệu | Nêu tiền điều kiện hoặc dùng thuật toán khác |
-| Duyệt phân trang nhưng cursor không tiến | Lặp trang vô hạn | Phát hiện lặp, giới hạn lượt |
-| Thêm `timeout` cho vòng ngoài nhưng thao tác I/O treo | Deadline không kiểm soát được từng lần gọi | Đặt timeout cho thao tác chặn |
-| Dùng n truy vấn DB cho n phần tử mà bỏ qua chi phí | Chậm dù code chỉ có một vòng `for` | Batch/aggregate, phân tích I/O |
-| Chỉ kiểm tra kết quả, không kiểm tra đầu vào bị sửa | Lỗi tác động phụ hoặc aliasing | Thử cả bất biến trạng thái |
+| `range(n+1)` then accessing `a[i]` | Access past last index | Remember `[0,n)` |
+| Forgetting to update `while` control variable | Can loop infinitely | Identify a decreasing measure |
+| Stopping on exact float `==` | Easily misses exact threshold | Use integer counters, inequality thresholds, and caps |
+| Running `for` on an infinite iterator expecting it to end | Program never finishes on its own | Enforce consumption limits |
+| Confusing `break` with `continue` | Exits whole loop instead of skipping one iteration, or vice versa | Make control flow explicit |
+| Reading `for...else` as "if's else" | Mispredicts branch taken | `else` runs when no `break` occurred |
+| Deleting items during forward list iteration | Skips items or shifts indices | Build a new result, iterate backward, or compact with two indices |
+| Adding/deleting dict keys while iterating | May raise errors or iterate unstably | Iterate over a key snapshot or build a new dict |
+| Assuming sets have order | Unstable display or business processing | Use list/tuple or sort |
+| `zip` stops at shortest sequence unchecked | Silently drops tail of longer sequence | Use `zip(strict=True)` when lengths must match |
+| Assuming two nested loops are always `O(n²)` | Misjudges algorithms with monotonic pointers | Count total updates |
+| Using two pointers on unsorted data | Can miss valid solutions | Check preconditions or change algorithm |
+| Using variable sliding window with negatives unchecked | Monotonicity argument breaks | State preconditions or use another algorithm |
+| Paginating when cursor does not advance | Infinite page loop | Detect repeated cursors, cap pages |
+| Putting a `timeout` on outer loop while I/O call hangs | Deadline fails to bound individual calls | Put timeouts on blocking operations |
+| Issuing n DB queries for n items ignoring cost | Slow despite a single `for` loop | Batch/aggregate, analyze I/O |
+| Checking only return value, not whether input was mutated | Side-effect or aliasing bugs | Test state invariants too |
 
-## 26. Bài tập thực hành có đáp án
+## 26. Practice Exercises with Answers
 
-### Bài 1 — Biên của `range`
+### Exercise 1 — Boundaries of `range`
 
-**Đề:** Cho `values=[10,20,30,40]`. Hãy viết vòng lặp in ra chỉ số `0,1,2,3` và giá trị tương ứng. Giải thích vì sao `range(len(values)+1)` sai khi truy cập mảng.
+**Prompt:** Given `values=[10,20,30,40]`. Write a loop printing indices `0,1,2,3` and corresponding values. Explain why `range(len(values)+1)` fails when indexing the array.
 
-**Đáp án:**
+**Answer:**
 
 ```python
 values = [10, 20, 30, 40]
@@ -1402,25 +1402,25 @@ for i in range(len(values)):
     print(i, values[i])
 ```
 
-`len(values)=4`, nên chỉ số hợp lệ là `0..3`. `range(5)` còn sinh chỉ số 4, gây `IndexError` khi đọc `values[4]`.
+`len(values)=4`, so valid indices are `0..3`. `range(5)` also yields index 4, raising `IndexError` when reading `values[4]`.
 
-### Bài 2 — Bất biến tính tổng
+### Exercise 2 — Summation Loop Invariant
 
-**Đề:** Với `a=[3,5,7]`, một vòng `while` dùng `i=0,total=0`, mỗi lượt cộng `a[i]` rồi tăng i. Hãy viết bất biến.
+**Prompt:** For `a=[3,5,7]`, a `while` loop starts with `i=0,total=0`, adding `a[i]` and incrementing i each turn. Write the invariant.
 
-**Đáp án:** Trước mỗi lượt, `0≤i≤len(a)` và `total` bằng tổng của `a[0:i]`. Ở cơ sở i=0, tổng bằng 0. Mỗi lượt thêm đúng phần tử i, nên bất biến được duy trì. Khi i=len(a), total=15.
+**Answer:** Before each iteration, `0≤i≤len(a)` and `total` equals the sum of `a[0:i]`. Base case i=0 has sum 0. Each step adds element i, maintaining the invariant. When i=len(a), total=15.
 
-### Bài 3 — Chứng minh dừng
+### Exercise 3 — Proving Termination
 
-**Đề:** Xét `while remaining > 0: remaining -= 2` với remaining ban đầu là số nguyên không âm. Có dừng không? Độ đo nào phù hợp?
+**Prompt:** Consider `while remaining > 0: remaining -= 2` with initial remaining a non-negative integer. Does it terminate? What measure fits?
 
-**Đáp án:** Có, vì remaining giảm 2 mỗi lượt khi điều kiện đúng, cuối cùng nhỏ hơn hoặc bằng 0. Một độ đo phù hợp khi vòng còn chạy là `max(remaining,0)` hoặc số lượt còn lại `ceil(remaining/2)`. Không được mặc định trạng thái cuối luôn bằng 0: nếu remaining ban đầu lẻ, cuối cùng có thể là −1.
+**Answer:** Yes, because remaining decreases by 2 each step while the condition holds, eventually becoming less than or equal to 0. A fitting measure while the loop runs is `max(remaining,0)` or remaining turns `ceil(remaining/2)`. Do not assume the final value is always 0: if remaining starts odd, it ends at −1.
 
-### Bài 4 — `continue` và `break`
+### Exercise 4 — `continue` and `break`
 
-**Đề:** Với `[1,2,3,4,5]`, chỉ cộng các số lẻ và dừng trước khi xét bất kỳ số nào lớn hơn 4. Kết quả là gì?
+**Prompt:** From `[1,2,3,4,5]`, sum only odd numbers and stop before considering any number greater than 4. What is the result?
 
-**Đáp án tham khảo:**
+**Reference answer:**
 
 ```python
 total = 0
@@ -1434,29 +1434,29 @@ for x in [1, 2, 3, 4, 5]:
 assert total == 4  # 1 + 3
 ```
 
-### Bài 5 — Duyệt ngược
+### Exercise 5 — Reverse Traversal
 
-**Đề:** Viết `range` sinh các chỉ số `4,3,2,1,0`.
+**Prompt:** Write a `range` generating indices `4,3,2,1,0`.
 
-**Đáp án:** `range(4,-1,-1)`. Giá trị stop `-1` bị loại nên 0 vẫn được sinh.
+**Answer:** `range(4,-1,-1)`. The stop value `-1` is excluded so 0 is still generated.
 
-### Bài 6 — `enumerate` và vị trí
+### Exercise 6 — `enumerate` and Positions
 
-**Đề:** Với `lessons=["A","B","C"]`, lập danh sách `[(1,"A"),(2,"B"),(3,"C")]` mà không tự tăng biến đếm.
+**Prompt:** Given `lessons=["A","B","C"]`, produce `[(1,"A"),(2,"B"),(3,"C")]` without manually incrementing a counter.
 
-**Đáp án:** `list(enumerate(lessons,start=1))`. `start=1` thay số thứ tự hiển thị, không thay chỉ số gốc.
+**Answer:** `list(enumerate(lessons,start=1))`. `start=1` shifts the displayed ordinal, not the original indices.
 
-### Bài 7 — Dữ liệu không khớp khi `zip`
+### Exercise 7 — Mismatched Data in `zip`
 
-**Đề:** Hai mảng mã và điểm có số phần tử khác nhau. Vì sao `zip(ids,scores)` mặc định có thể che giấu lỗi dữ liệu? Nên dùng gì với Python 3.10+?
+**Prompt:** Two arrays of IDs and scores have different lengths. Why can default `zip(ids,scores)` hide data bugs? What should you use in Python 3.10+?
 
-**Đáp án:** `zip` dừng khi iterable ngắn nhất cạn; phần dư ở mảng dài không được ghép. Dùng `zip(ids,scores,strict=True)` và **tiêu thụ đủ iterator** để phát hiện `ValueError` nếu không khớp.
+**Answer:** `zip` stops when the shortest iterable runs out; leftover items in the longer array are not paired. Use `zip(ids,scores,strict=True)` and **consume the iterator fully** to catch `ValueError` on mismatch.
 
-### Bài 8 — Tìm kiếm tuyến tính
+### Exercise 8 — Linear Search
 
-**Đề:** Viết hàm trả **vị trí cuối cùng** có giá trị bằng target, hoặc `None` nếu không có.
+**Prompt:** Write a function returning **the last index** equal to target, or `None` if absent.
 
-**Đáp án tham khảo:**
+**Reference answer:**
 
 ```python
 def find_last(values: list[int], target: int) -> int | None:
@@ -1470,91 +1470,91 @@ assert find_last([5, 1, 5, 2], 5) == 2
 assert find_last([], 5) is None
 ```
 
-Trường hợp xấu nhất vẫn `O(n)`, bộ nhớ phụ `O(1)`.
+Worst case remains `O(n)`, auxiliary space `O(1)`.
 
-### Bài 9 — Hai con trỏ
+### Exercise 9 — Two Pointers
 
-**Đề:** Với dãy đã sắp `[1,2,4,7,11]` và target=9, mô phỏng con trỏ trái/phải cho đến khi tìm nghiệm.
+**Prompt:** Given sorted sequence `[1,2,4,7,11]` and target=9, trace left/right pointers until finding a solution.
 
-**Đáp án:** Bắt đầu `left=0,right=4`: `1+11=12>9` nên giảm right xuống 3. Tiếp theo `1+7=8<9` nên tăng left lên 1. `2+7=9`, trả vị trí `(1,3)`. Cả hai con trỏ chỉ đi một chiều nên thời gian `O(n)`.
+**Answer:** Start `left=0,right=4`: `1+11=12>9`, so decrement right to 3. Next `1+7=8<9`, so increment left to 1. `2+7=9`, return `(1,3)`. Both pointers move monotonically, so time is `O(n)`.
 
-### Bài 10 — Cửa sổ cố định
+### Exercise 10 — Fixed Window
 
-**Đề:** Với `[2,1,5,1,3,2]` và k=3, các tổng cửa sổ là gì? Vì sao không cần cộng lại ba số mỗi lần?
+**Prompt:** Given `[2,1,5,1,3,2]` and k=3, what are the window sums? Why don't we re-add three numbers every time?
 
-**Đáp án:** Các tổng là `8,7,9,6`. Khi dịch một vị trí, lấy tổng cũ **trừ phần tử rời** và **cộng phần tử mới**; do đó tính mỗi cửa sổ mới chỉ cần `O(1)` phép toán, tổng `O(n)`.
+**Answer:** The sums are `8,7,9,6`. When shifting by one position, take the old sum, **subtract the leaving element**, and **add the entering element**; computing each new window takes `O(1)` operations, `O(n)` total.
 
-### Bài 11 — Vòng lặp lồng và độ phức tạp
+### Exercise 11 — Nested Loops and Complexity
 
-**Đề:** Có n vòng ngoài; với mỗi i, vòng trong chạy đúng i lần. Tổng số lượt trong là bao nhiêu?
+**Prompt:** An outer loop runs n times; for each i, the inner loop runs exactly i times. What is the total inner iteration count?
 
-**Đáp án:** `Σ(i=0..n−1)i=n(n−1)/2=Θ(n²)`. Nếu thay vòng trong bằng con trỏ chỉ tăng trên **toàn thuật toán**, cần tính tổng số tăng thật sự; không mặc định bậc hai chỉ vì có `while` lồng `for`.
+**Answer:** `Σ(i=0..n−1)i=n(n−1)/2=Θ(n²)`. If the inner loop instead advances a monotonic pointer across **the entire algorithm**, count total real increments; never assume quadratic just because `while` is nested inside `for`.
 
-### Bài 12 — Sửa dữ liệu khi duyệt
+### Exercise 12 — Mutating Data During Iteration
 
-**Đề:** Tại sao dùng `for x in values` và `values.remove(x)` khi `x==2` có thể bỏ sót số 2 liên tiếp?
+**Prompt:** Why can `for x in values` with `values.remove(x)` when `x==2` skip consecutive 2s?
 
-**Đáp án:** Xóa một phần tử làm các phần tử phía sau dịch sang trái, nhưng vị trí tiếp theo của iterator có thể đã tăng; phần tử vừa dịch vào vị trí cũ sẽ không được xét. Có thể dùng **comprehension để tạo list mới** hoặc kỹ thuật **hai chỉ số đọc/ghi**.
+**Answer:** Removing an element shifts later elements left, while the iterator's next position may still advance; the element shifted into the vacated slot is skipped. Use a **comprehension to build a new list** or **read/write two-index compaction**.
 
-### Bài 13 — Iterator bị cạn
+### Exercise 13 — Exhausted Iterator
 
-**Đề:** Giải thích kết quả của `it=iter([1,2]); a=list(it); b=list(it)`.
+**Prompt:** Explain the result of `it=iter([1,2]); a=list(it); b=list(it)`.
 
-**Đáp án:** `a=[1,2]`, `b=[]` vì `it` là cùng một iterator đã được tiêu thụ hết sau lần đầu. Muốn duyệt lại, tạo iterator mới từ một **iterable có thể duyệt lại** như list.
+**Answer:** `a=[1,2]`, `b=[]` because `it` is the same iterator already exhausted after the first pass. To iterate again, create a new iterator from a **re-iterable iterable** such as a list.
 
-### Bài 14 — Điều kiện dừng ở phân trang
+### Exercise 14 — Stopping Condition in Pagination
 
-**Đề:** API trả liên tục `next_cursor="page-2"` sau khi đã đọc `"page-2"`. Nếu mã chỉ kiểm tra `next_cursor is None`, chuyện gì xảy ra?
+**Prompt:** An API keeps returning `next_cursor="page-2"` after `"page-2"` was already read. If code only checks `next_cursor is None`, what happens?
 
-**Đáp án:** Có thể lặp mãi một trang, gây nhiều yêu cầu mạng, trùng dữ liệu và tăng bộ nhớ. Cần phát hiện cursor lặp, giới hạn trang/lượt, timeout I/O và hợp đồng dữ liệu phù hợp.
+**Answer:** It can loop on one page forever, issuing excessive network requests, duplicating data, and growing memory. Detect repeated cursors, cap pages/iterations, enforce I/O timeouts, and follow an explicit data contract.
 
-### Bài 15 — Dừng và hủy một consumer
+### Exercise 15 — Stopping and Cancelling a Consumer
 
-**Đề:** Một consumer đợi công việc trong queue suốt đời dịch vụ. Nó không có số lượt cố định. Đây có phải luôn là lỗi vòng lặp vô hạn?
+**Prompt:** A consumer waits on a work queue for the lifetime of a service. It has no fixed iteration count. Is this always an infinite-loop bug?
 
-**Đáp án:** Không. Nếu đặc tả yêu cầu dịch vụ hoạt động liên tục, vòng lặp chỉ cần dừng khi có **tín hiệu tắt** hoặc lỗi chính sách. Cần thiết kế **cancellation, shutdown, timeout**, xử lý công việc đang dở và giải phóng tài nguyên để dừng có kiểm soát.
+**Answer:** No. If the spec requires the service to run continuously, the loop only stops on a **shutdown signal** or policy error. Design **cancellation, shutdown, timeouts**, handling of in-flight work, and resource cleanup for controlled termination.
 
-## 27. Quy trình thiết kế vòng lặp đáng tin cậy
+## 27. Checklist for Designing Reliable Loops
 
-Trước khi viết và sau khi sửa một vòng lặp, hãy lần lượt kiểm tra:
+Before writing and after editing a loop, check step by step:
 
-1. **Đầu vào là gì?** Dãy cố định, tập hợp, iterator một lần, file, API phân trang hay sự kiện liên tục?
-2. **Cần duyệt theo thứ tự nào?** Từ trái sang phải, ngược lại, theo chỉ số, theo cặp, theo lớp hay không có thứ tự?
-3. **Hậu điều kiện là gì?** Một kết quả, mọi kết quả, số đếm, tổng, hay cập nhật trạng thái?
-4. **Vì sao chọn `for` hoặc `while`?** Nguồn phần tử quyết định hay điều kiện động quyết định?
-5. **Trạng thái cần lưu gì?** Chỉ số, giá trị tích lũy, tập đã thăm, hai con trỏ, cursor trang?
-6. **Bất biến nào giữ đúng trước mỗi lượt?** Liên hệ nó với hậu điều kiện cần chứng minh.
-7. **Điều gì tiến triển?** Độ đo nào giảm hoặc số phần tử đã xử lý nào tăng?
-8. **Khi nào kết thúc bình thường?** Hết dữ liệu, tìm thấy, chạm ngưỡng, hết lượt hay nhận tín hiệu?
-9. **Các ca biên?** Rỗng, một phần tử, trùng, âm, số 0, phần tử cuối, lỗi đầu vào?
-10. **Có tác động phụ lên dữ liệu đang duyệt không?** Có chia sẻ trạng thái hoặc chạy đồng thời không?
-11. **Chi phí mỗi lượt là gì?** Truy cập `O(1)`, sao chép, nối chuỗi, cấp phát, truy vấn DB hoặc I/O?
-12. **Nếu không thể dừng?** Cần timeout, giới hạn, hủy và backpressure như thế nào?
+1. **What is the input?** Fixed sequence, set, single-use iterator, file, paginated API, or continuous stream?
+2. **What traversal order is needed?** Left-to-right, reverse, by index, by pairs, level-by-level, or unordered?
+3. **What is the postcondition?** One result, all results, a count, a sum, or a state update?
+4. **Why choose `for` or `while`?** Is it driven by an element source or a dynamic condition?
+5. **What state must be maintained?** Indices, accumulators, visited set, two pointers, page cursor?
+6. **What invariant holds before each iteration?** Tie it to the postcondition to be proved.
+7. **What makes progress?** Which measure decreases or which processed count increases?
+8. **When does it terminate normally?** Data exhausted, found, threshold met, limit reached, or signal received?
+9. **What are the boundary cases?** Empty, one element, duplicates, negatives, zero, last element, invalid input?
+10. **Are there side effects on the data being traversed?** Shared state or concurrent access?
+11. **What is the per-iteration cost?** `O(1)` access, copying, string concatenation, allocation, DB query, or I/O?
+12. **What if it might never stop?** How are timeouts, limits, cancellation, and backpressure handled?
 
-### Bảng ghi nhớ nhanh
+### Quick Reference Table
 
-| Khái niệm | Ý cốt lõi |
+| Concept | Core idea |
 | --- | --- |
-| `for` | Lấy từng phần tử từ iterable theo giao thức iterator |
-| `while` | Lặp khi điều kiện còn đúng |
-| `range` | Dãy số nguyên với stop **không bao gồm** |
-| `enumerate` | Sinh cặp số thứ tự và phần tử |
-| `zip` | Ghép các iterable theo vị trí; mặc định dừng ở dãy ngắn nhất |
-| `break` | Thoát vòng gần nhất |
-| `continue` | Bỏ phần còn lại của lượt đang chạy |
-| `for...else` | `else` chạy nếu vòng kết thúc bình thường, không có `break` |
-| Bất biến vòng lặp | Tính chất được duy trì qua mỗi lượt |
-| Độ đo dừng | Một đại lượng giảm trong miền không có chuỗi giảm vô hạn |
-| Two pointers | Hai chỉ số được di chuyển có quy tắc để giảm không gian xét |
-| Sliding window | Cập nhật trạng thái của đoạn liên tiếp khi ranh giới di chuyển |
-| Iterator | Cung cấp phần tử kế tiếp, có thể chỉ dùng được một lần |
-| Sentinel | Giá trị/trạng thái đặc biệt báo hết dữ liệu hoặc dừng |
-| Backpressure | Giới hạn tốc độ tạo việc khi bên xử lý không theo kịp |
+| `for` | Pulls elements one by one from an iterable via the iterator protocol |
+| `while` | Repeats as long as the condition holds |
+| `range` | Integer sequence with **exclusive** stop |
+| `enumerate` | Yields ordinal and element pairs |
+| `zip` | Pairs iterables positionally; defaults to stopping at the shortest |
+| `break` | Exits the nearest enclosing loop |
+| `continue` | Skips the rest of the current iteration |
+| `for...else` | `else` runs if the loop finishes normally without `break` |
+| Loop invariant | Property maintained across every iteration |
+| Termination measure | Quantity decreasing over a domain with no infinite descending chains |
+| Two pointers | Two indices moved by rules to shrink the search space |
+| Sliding window | Updates the state of a contiguous segment as boundaries shift |
+| Iterator | Supplies the next element; may be single-use |
+| Sentinel | Special value/state signaling end of data or stop |
+| Backpressure | Limiting work production rate when processing cannot keep up |
 
-## 28. Kết luận
+## 28. Conclusion
 
-**Vòng lặp** là một trong những công cụ cơ bản nhất để xử lý dữ liệu, nhưng viết đúng không chỉ là lựa chọn `for` hay `while`. Một vòng lặp đáng tin cậy cần có **trạng thái ban đầu rõ ràng, bất biến liên hệ với kết quả, tiến triển có thể chứng minh và điều kiện dừng phù hợp**. Những quy tắc này giúp tránh cả lỗi trả sai kết quả lẫn lỗi chạy không kết thúc.
+**Loops** are one of the most fundamental tools for processing data, yet writing them right goes beyond choosing `for` or `while`. A reliable loop needs **clear initial state, an invariant linked to the result, provable progress, and appropriate termination conditions**. These rules prevent both wrong-result bugs and non-terminating executions.
 
-Duyệt trực tiếp, theo chỉ số, bằng `enumerate`/`zip`, qua iterator, theo hai con trỏ hoặc cửa sổ trượt là những **mô hình xử lý khác nhau**. Mỗi mô hình có tiền điều kiện và chi phí riêng: dãy đã sắp mới dùng được một số quy tắc loại bỏ trong two pointers; số không âm mới bảo đảm một số cửa sổ biến độ dài; iterator vô hạn cần giới hạn tiêu thụ; dữ liệu thay đổi khi duyệt có thể làm mất phần tử hoặc vi phạm bất biến.
+Direct traversal, index traversal, `enumerate`/`zip`, iterators, two pointers, and sliding windows are **distinct processing models**. Each has its own preconditions and costs: sorted sequences enable certain elimination rules in two pointers; non-negative numbers ensure monotonicity in some variable-length windows; infinite iterators require consumption limits; mutating data during traversal can drop elements or break invariants.
 
-Trong hệ thống thực tế, vòng lặp còn tương tác với **bộ nhớ, truy vấn DB, phân trang API, hàng đợi, timeout, hủy và trạng thái đồng thời**. Khi xác định đúng điều phải xử lý mỗi lượt, phạm vi bảo đảm, cách tiến triển và chi phí thật, người học có thể xây dựng chương trình vừa **đúng**, vừa **dễ kiểm thử**, vừa **phù hợp với giới hạn tài nguyên** của môi trường vận hành.
+In real systems, loops also interact with **memory, DB queries, API pagination, queues, timeouts, cancellation, and concurrent state**. By identifying exactly what each iteration processes, what is guaranteed, how progress occurs, and what the true cost is, you can build programs that are **correct**, **testable**, and **aligned with the resource limits** of the operating environment.

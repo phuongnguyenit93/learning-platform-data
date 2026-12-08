@@ -1,128 +1,128 @@
-# Kiểm chứng vòng đời khi ứng dụng khởi động, phục vụ và kết thúc
+# Verifying Lifecycle Across Application Startup, Serving, and Shutdown
 
-## 1. Vì sao cần kiểm chứng vòng đời, thay vì chỉ lắp ghép đúng kiểu?
+## 1. Why Verify Lifecycle Instead of Only Type-Correct Wiring?
 
-**Dependency Injection (DI)** tách việc *sử dụng* một phụ thuộc khỏi việc *tạo và lắp ghép* nó. Với **constructor injection**, lớp nghiệp vụ nhận các cộng tác viên qua constructor; **composition root** chọn implementation, xây dựng object graph và quyết định nơi sở hữu các tài nguyên. Đây là một cách thực hiện **Inversion of Control (IoC)** bằng Java thuần, trước khi cần đến DI container.
+**Dependency Injection (DI)** separates *using* a dependency from *creating and wiring* it. With **constructor injection**, business classes receive collaborators through constructors; the **composition root** selects implementations, constructs the object graph, and decides where resources are owned. This is one way to implement **Inversion of Control (IoC)** in plain Java before needing a DI container.
 
-Nhưng một object graph biên dịch thành công vẫn có thể sai ở thời điểm chạy:
+Yet an object graph that compiles cleanly can still fail at runtime:
 
-- Ứng dụng nhận request khi một client hoặc repository chưa khởi tạo xong.
-- Khởi động bị lỗi sau khi mở connection pool, làm pool không được đóng.
-- Mỗi request tự tạo một client đắt tiền dù client đó được thiết kế để dùng chung.
-- Một request giữ tài nguyên sau khi trả response, hoặc singleton giữ trạng thái của request đầu tiên.
-- Khi tắt ứng dụng, tài nguyên bị đóng trước lúc xử lý đang chạy hoàn tất.
-- Cùng một tài nguyên bị nhiều thành phần cùng coi là chủ sở hữu và cùng gọi `close()`.
+- The application accepts requests before a client or repository finishes initializing.
+- Startup fails after opening a connection pool, leaving the pool unclosed.
+- Every request creates an expensive client even though it was designed to be shared.
+- A request retains a resource after sending a response, or a singleton captures the first request's state.
+- On shutdown, resources are closed before in-flight processing completes.
+- Multiple components treat the same resource as theirs and all call `close()`.
 
-Vì vậy, học **vòng đời và phạm vi (lifecycle and scopes)** cần kiểm chứng **khi nào đối tượng được tạo, được phép sử dụng, ngừng nhận công việc và được giải phóng**. Các điều kiện này quan trọng ngang với việc dependency được inject qua constructor.
+Therefore, learning **lifecycle and scopes** requires verifying **when objects are created, allowed to be used, stopped from accepting work, and released**. These conditions matter just as much as injecting dependencies via constructors.
 
-**Sau bài này, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Mô tả các pha **khởi động → sẵn sàng → phục vụ → dừng nhận việc → dọn dẹp → kết thúc**.
-2. Xác định quy tắc scope và ownership cho tài nguyên sống theo ứng dụng, request, tác vụ hoặc phiên.
-3. Viết composition root có khả năng thu hồi tài nguyên nếu khởi tạo thất bại giữa chừng.
-4. Dùng Java thuần và fake ghi sự kiện để xác minh thứ tự mở/đóng, dọn dẹp khi gặp lỗi và việc không sử dụng sau `close()`.
-5. Phân biệt một bài kiểm thử vòng đời đơn luồng với kiểm thử shutdown thật trong server đồng thời.
+1. Describe the phases **starting → ready → serving → stopping → draining → closing → stopped**.
+2. Define scope and ownership rules for resources living per application, request, task, or session.
+3. Write a composition root capable of reclaiming resources if initialization fails partway through.
+4. Use plain Java and event-recording fakes to verify open/close order, cleanup on failure, and rejection of use after `close()`.
+5. Distinguish a single-threaded lifecycle test from real shutdown testing in a concurrent server.
 
-## 2. Mô hình vòng đời của một ứng dụng
+## 2. Lifecycle Model of an Application
 
-Một mô hình đơn giản có thể biểu diễn như sau:
+A simple model can be represented as follows:
 
 ```text
              STARTING
-     đọc cấu hình, tạo dependency
+     load config, build dependencies
                  |
-          tạo thành công?
+          creation succeeded?
            /           \
-         không          có
+         no            yes
           |              |
-     dọn phần đã mở     READY
+    clean opened       READY
           |              |
        FAILED        SERVING
-                  phục vụ request/task
+                  serve requests/tasks
                       |
-                 yêu cầu tắt
+                 stop requested
                       |
                   STOPPING
-            ngừng tiếp nhận việc mới
+            stop accepting new work
                       |
                    DRAINING
-             hoàn tất/hủy việc còn lại
+             finish/cancel remaining work
                       |
                    CLOSING
-           đóng dependency được sở hữu
+           close owned dependencies
                       |
                    STOPPED
 ```
 
-`DRAINING` là pha cần đặc biệt chú ý với ứng dụng có xử lý đồng thời hoặc background worker. Với chương trình CLI xử lý tuần tự, có thể không có yêu cầu đang chạy vào lúc đóng, nên pha này không biểu hiện thành một khoảng chờ.
+`DRAINING` is a phase deserving special attention in applications with concurrent processing or background workers. For a sequential CLI program, there may be no work in flight at closing time, so this phase does not manifest as a waiting window.
 
-### 2.1. Những bất biến cần xác minh
+### 2.1. Invariants to Verify
 
-| Pha | Điều phải đúng | Lỗi điển hình |
+| Phase | What must hold true | Typical bug |
 | --- | --- | --- |
-| **STARTING** | Dependency bắt buộc có cấu hình hợp lệ; tạo theo thứ tự phụ thuộc; tài nguyên đã tạo thành công có chủ sở hữu. | Mở được pool rồi lỗi tạo mail client, pool bị bỏ quên. |
-| **READY** | Object graph cần thiết đã lắp ghép xong; chỉ lúc này mới cho nhận công việc. | Cổng HTTP đã nhận request trong khi adapter còn chưa sẵn sàng. |
-| **SERVING** | Mỗi request/task có đúng context, scope và cleanup; dependency dùng chung còn sống. | Singleton giữ `RequestContext`; request dùng connection đã đóng. |
-| **STOPPING/DRAINING** | Không tiếp nhận thêm việc mới; xử lý việc còn lại theo chính sách đã chọn. | Đóng database pool trong khi request chưa kết thúc. |
-| **CLOSING** | Chỉ chủ sở hữu giải phóng tài nguyên; các tài nguyên phụ thuộc được đóng theo thứ tự hợp lý; lỗi đóng không làm bỏ qua toàn bộ cleanup. | Đóng dependency nền trước đối tượng còn phải sử dụng nó để dọn dẹp. |
-| **STOPPED** | Không thực hiện nghiệp vụ qua graph đã đóng; không giữ tài nguyên ngoài phạm vi cho phép. | Vẫn chấp nhận request hoặc chạy job trên client đã đóng. |
+| **STARTING** | Mandatory dependencies have valid config; built in dependency order; successfully created resources have an owner. | Pool opens, mail client creation fails, pool is left behind. |
+| **READY** | Required object graph is wired; only now is work accepted. | HTTP port already receives requests while an adapter is not ready yet. |
+| **SERVING** | Each request/task has proper context, scope, and cleanup; shared dependencies stay alive. | Singleton holds `RequestContext`; request uses a closed connection. |
+| **STOPPING/DRAINING** | No new work accepted; remaining work handled per chosen policy. | Database pool closes while requests have not finished. |
+| **CLOSING** | Only the owner releases resources; dependent resources close in sensible order; a close failure does not skip remaining cleanup. | Closing a foundational dependency before an object that still needs it to clean up. |
+| **STOPPED** | No business operations execute through the closed graph; no resources held beyond allowed boundaries. | Still accepting requests or running jobs on a closed client. |
 
-Một hệ thống có thể có các trạng thái phụ như `DEGRADED`, `RESTARTING` hoặc `UNHEALTHY`; đó là chính sách vận hành riêng. Điều cốt lõi là **không công bố READY trước khi đáp ứng điều kiện sẵn sàng đã định nghĩa**.
+A system may have additional states such as `DEGRADED`, `RESTARTING`, or `UNHEALTHY`; those are specific operational policies. The core rule is **never advertise READY before meeting defined readiness conditions**.
 
-### 2.2. “Đã tạo” không có nghĩa là “đã sẵn sàng”
+### 2.2. “Created” Does Not Mean “Ready”
 
-Constructor của một adapter có thể chỉ lưu cấu hình; kết nối thật được mở sau đó. Ngược lại, một constructor có thể chủ động mở socket hoặc đọc tài nguyên. Vì vậy, việc `new Client(...)` thành công không tự chứng minh endpoint thật truy cập được.
+An adapter's constructor might only store configuration, opening the real connection later. Conversely, a constructor might actively open a socket or read resources. Thus, `new Client(...)` succeeding does not by itself prove the real endpoint is reachable.
 
-Composition root cần xác định một **readiness contract** có ý nghĩa với ứng dụng: ví dụ xác thực cấu hình, khởi tạo pool và hoàn tất bước kiểm tra kết nối cần thiết. Readiness khác liveness: một ứng dụng còn chạy chưa chắc đã sẵn sàng phục vụ.
+The composition root must define a meaningful **readiness contract** for the application: for example, validating config, initializing the pool, and completing required connectivity checks. Readiness differs from liveness: an application that is still running is not necessarily ready to serve.
 
-## 3. Scope, quyền sở hữu và thứ tự đóng
+## 3. Scope, Ownership, and Closing Order
 
-**Scope** trả lời “những lần sử dụng nào chia sẻ cùng instance?”. **Ownership** trả lời “ai chịu trách nhiệm đóng instance hoặc tài nguyên này?”. **Lifecycle** trả lời “khi nào instance hợp lệ để dùng và khi nào kết thúc?”.
+**Scope** answers “which usages share the same instance?”. **Ownership** answers “who is responsible for closing this instance or resource?”. **Lifecycle** answers “when is the instance valid to use and when does it end?”.
 
-| Phạm vi | Ví dụ | Quy tắc vòng đời |
+| Scope | Examples | Lifecycle rules |
 | --- | --- | --- |
-| **Application** | Cấu hình bất biến, HTTP client dùng chung, connection pool, application service không giữ trạng thái request. | Tạo ở bootstrap hoặc lazy có kiểm soát; dùng trong suốt ứng dụng; đóng khi đã dừng công việc phụ thuộc. |
-| **Request** | Request context, transaction, unit of work, stream mở cho một yêu cầu. | Tạo ở đầu request hoặc khi cần; dọn cả khi thành công, exception hoặc hủy. |
-| **Task/job** | Job context, resource dành cho một message, file tạm xử lý batch. | Mỗi tác vụ có ranh giới cleanup riêng; retry phải tạo/khôi phục trạng thái theo hợp đồng. |
-| **Session** | Giỏ hàng, phiên đã xác thực hoặc trạng thái cần dùng qua nhiều request. | Kéo dài qua nhiều request; hết hạn khi logout/timeout/invalidation; không giữ resource request đã hết hạn. |
+| **Application** | Immutable config, shared HTTP client, connection pool, application services without request state. | Created at bootstrap or controlled lazy init; used throughout the app; closed after dependent work stops. |
+| **Request** | Request context, transaction, unit of work, stream opened for one request. | Created at request start or when needed; cleaned up on success, exception, or cancellation. |
+| **Task / job** | Job context, per-message resource, batch temporary file. | Each task has its own cleanup boundary; retries must create/restore state per contract. |
+| **Session** | Shopping cart, authenticated session, or state needed across multiple requests. | Spans multiple requests; expires on logout/timeout/invalidation; must not retain expired request resources. |
 
-Đối tượng sống lâu **không nên giữ trực tiếp instance sống ngắn hơn** rồi dùng nó sau khi scope ngắn kết thúc. Một application-scoped service có thể nhận `RequestContext` dưới dạng *tham số phương thức* mà không lưu lại; hoặc nhận factory/provider phù hợp để tạo dependency cho scope hiện tại.
+Long-lived objects **must not directly hold shorter-lived instances** and use them after the short scope ends. An application-scoped service can accept `RequestContext` as a *method parameter* without storing it, or receive an appropriate factory/provider to create dependencies for the active scope.
 
-### 3.1. Ai tạo chưa chắc là ai sở hữu
+### 3.1. Whoever Creates Is Not Necessarily Whoever Owns
 
-Ví dụ, `OrderService` nhận `OrderRepository` qua constructor. Nó **sử dụng** repository nhưng không nhất thiết phải gọi `repository.close()`; composition root có thể là chủ sở hữu repository và truyền cùng instance vào nhiều service.
+For example, `OrderService` receives `OrderRepository` via its constructor. It **uses** the repository without necessarily calling `repository.close()`; the composition root may own the repository and pass the same instance to multiple services.
 
-Hãy ghi rõ quy ước:
+Document the convention clearly:
 
-- **Composition root** thường sở hữu client, pool và adapter ứng dụng do nó tạo.
-- **Request boundary** thường sở hữu transaction, unit of work hoặc stream của request.
-- **Task boundary** thường sở hữu tài nguyên riêng của job.
-- Đối tượng được **mượn** từ một scope khác chỉ sử dụng theo contract, không tự đóng tài nguyên dùng chung.
+- The **composition root** typically owns clients, pools, and application adapters it creates.
+- The **request boundary** typically owns per-request transactions, units of work, or streams.
+- The **task boundary** typically owns per-job resources.
+- Objects **borrowed** from another scope only use them per contract and never close shared resources themselves.
 
-Nếu một tài nguyên A cần tài nguyên B trong quá trình khởi tạo và dọn dẹp, thứ tự an toàn thường là **tạo B trước A, đóng A trước B**. Quy tắc này không thay thế contract cụ thể của thư viện, nhưng là điểm bắt đầu hợp lý khi lắp graph.
+If resource A needs resource B during initialization and cleanup, a safe default order is **create B before A, close A before B**. This rule does not override library-specific contracts, yet it is a sound starting point when wiring a graph.
 
-### 3.2. `AutoCloseable` giải quyết điều gì?
+### 3.2. What Does `AutoCloseable` Solve?
 
-Java có `AutoCloseable` để mô tả thao tác `close()`; `try-with-resources` tự gọi `close()` khi thoát scope, kể cả khi khối lệnh phát sinh exception. Ví dụ:
+Java provides `AutoCloseable` to express a `close()` operation; `try-with-resources` automatically invokes `close()` when leaving scope, even when an exception occurs inside the block. For example:
 
 ```java
-// UnitOfWork là kiểu giả định triển khai AutoCloseable.
+// UnitOfWork is a hypothetical type implementing AutoCloseable.
 try (UnitOfWork work = unitOfWorkFactory.open()) {
     work.execute();
 }
 ```
 
-Đoạn này đảm bảo `close()` được *gọi* khi thoát block, nhưng **không bảo đảm** việc rollback/commit diễn ra đúng, cleanup luôn thành công hay toàn bộ object graph được giải phóng. Các điều đó phụ thuộc implementation và chính sách nghiệp vụ.
+This guarantees `close()` is *called* on block exit, yet **does not guarantee** rollback/commit happens properly, cleanup always succeeds, or the entire object graph is released. Those depend on the implementation and business policy.
 
-Một interface sử dụng thuần như `OrderRepository` cũng không nhất thiết cần `extends AutoCloseable`. Composition root có thể giữ concrete adapter vừa triển khai `OrderRepository`, vừa triển khai `AutoCloseable`, qua hai vai trò riêng: một vai trò được inject để sử dụng, một vai trò để quản lý lifecycle.
+A pure usage interface like `OrderRepository` does not necessarily need to `extends AutoCloseable`. The composition root can hold a concrete adapter that implements both `OrderRepository` and `AutoCloseable`, separating two roles: one role injected for usage, and one role retained to manage lifecycle.
 
-## 4. Ví dụ Java thuần: khởi động, phục vụ và đóng theo thứ tự
+## 4. Plain Java Example: Starting, Serving, and Closing in Order
 
-Ví dụ sau dùng các adapter giả ghi sự kiện vào danh sách. Nó cố ý **không mở mạng hoặc database thật**, để kiểm tra thứ tự vòng đời một cách xác định.
+The following example uses fake adapters that log events into a list. It intentionally **opens no real network or database**, so lifecycle ordering can be verified deterministically.
 
-Chương trình chạy tuần tự; chưa mô phỏng request đồng thời hoặc một server thực hiện graceful shutdown.
+The program runs sequentially; it does not yet simulate concurrent requests or a server executing graceful shutdown.
 
-Lưu toàn bộ đoạn sau vào `LifecycleDemo.java`:
+Save the entire snippet below to `LifecycleDemo.java`:
 
 ```java
 import java.util.ArrayDeque;
@@ -139,7 +139,7 @@ interface ReceiptSender {
     void send(String orderId);
 }
 
-// Tài nguyên minh họa thuộc application scope.
+// Illustrative application-scoped resource.
 final class TrackedRepository implements OrderRepository, AutoCloseable {
     private final List<String> events;
     private boolean closed;
@@ -152,7 +152,7 @@ final class TrackedRepository implements OrderRepository, AutoCloseable {
     @Override
     public void save(String orderId) {
         if (closed) {
-            throw new IllegalStateException("Repository đã đóng");
+            throw new IllegalStateException("Repository is closed");
         }
         events.add("repo:save:" + orderId);
     }
@@ -175,15 +175,15 @@ final class TrackedSender implements ReceiptSender, AutoCloseable {
         events.add("sender:open");
         if (failOnOpen) {
             events.add("sender:failed");
-            // Giả định constructor chưa chiếm tài nguyên khi ném lỗi.
-            throw new IllegalStateException("Không khởi tạo được sender");
+            // Assumes constructor has not acquired resources when throwing.
+            throw new IllegalStateException("Failed to initialize sender");
         }
     }
 
     @Override
     public void send(String orderId) {
         if (closed) {
-            throw new IllegalStateException("Sender đã đóng");
+            throw new IllegalStateException("Sender is closed");
         }
         events.add("sender:send:" + orderId);
     }
@@ -197,7 +197,7 @@ final class TrackedSender implements ReceiptSender, AutoCloseable {
     }
 }
 
-// Tài nguyên ngắn hạn: mỗi request có một instance.
+// Short-lived resource: one instance per request.
 final class RequestScope implements AutoCloseable {
     private final String requestId;
     private final List<String> events;
@@ -211,7 +211,7 @@ final class RequestScope implements AutoCloseable {
 
     void assertActive() {
         if (closed) {
-            throw new IllegalStateException("Request scope đã đóng");
+            throw new IllegalStateException("Request scope is closed");
         }
     }
 
@@ -224,7 +224,7 @@ final class RequestScope implements AutoCloseable {
     }
 }
 
-// Logic nghiệp vụ chỉ nhận và sử dụng dependency.
+// Business logic only receives and uses dependencies.
 final class OrderService {
     private final OrderRepository repository;
     private final ReceiptSender sender;
@@ -243,8 +243,8 @@ final class OrderService {
     }
 }
 
-// Đại diện cho object graph đã lắp ghép xong.
-// Nó sở hữu các tài nguyên application-scoped trong Deque.
+// Represents the fully wired object graph.
+// Owns application-scoped resources in a Deque.
 final class AppRuntime implements AutoCloseable {
     private final OrderService orders;
     private final Deque<AutoCloseable> owned;
@@ -261,9 +261,9 @@ final class AppRuntime implements AutoCloseable {
 
     void serve(String requestId) {
         if (closed) {
-            throw new IllegalStateException("Ứng dụng đã dừng");
+            throw new IllegalStateException("Application is stopped");
         }
-        // try-with-resources đóng request scope kể cả khi xử lý lỗi.
+        // try-with-resources closes request scope even if processing throws.
         try (RequestScope request = new RequestScope(requestId, events)) {
             orders.confirm(requestId, request);
         }
@@ -272,7 +272,7 @@ final class AppRuntime implements AutoCloseable {
     @Override
     public void close() {
         if (closed) {
-            return; // Idempotent trong mô hình đơn luồng này.
+            return; // Idempotent in this single-threaded model.
         }
         closed = true;
         events.add("app:stopping");
@@ -280,11 +280,11 @@ final class AppRuntime implements AutoCloseable {
         RuntimeException problem = null;
         while (!owned.isEmpty()) {
             try {
-                owned.pop().close(); // Đóng ngược thứ tự được push.
+                owned.pop().close(); // Closes in reverse order of push.
             } catch (Exception failure) {
                 if (problem == null) {
                     problem = new IllegalStateException(
-                            "Không đóng hết tài nguyên", failure);
+                            "Failed to close all resources", failure);
                 } else {
                     problem.addSuppressed(failure);
                 }
@@ -298,7 +298,7 @@ final class AppRuntime implements AutoCloseable {
 }
 
 public class LifecycleDemo {
-    // Composition root: tạo, nối và chuyển quyền sở hữu tài nguyên.
+    // Composition root: creates, wires, and transfers resource ownership.
     static AppRuntime start(List<String> events, boolean failSender) {
         Deque<AutoCloseable> owned = new ArrayDeque<>();
 
@@ -314,7 +314,7 @@ public class LifecycleDemo {
             events.add("app:ready");
             return runtime;
         } catch (RuntimeException | Error failure) {
-            // Khởi động thất bại: chỉ đóng những tài nguyên đã tạo xong.
+            // Startup failed: close only resources created so far.
             while (!owned.isEmpty()) {
                 try {
                     owned.pop().close();
@@ -329,7 +329,7 @@ public class LifecycleDemo {
     public static void main(String[] args) {
         List<String> events = new ArrayList<>();
 
-        // AppRuntime sở hữu application resources cho đến khi thoát try.
+        // AppRuntime owns application resources until leaving try.
         try (AppRuntime runtime = start(events, false)) {
             runtime.serve("R1");
             runtime.serve("R2");
@@ -342,14 +342,14 @@ public class LifecycleDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac LifecycleDemo.java
 java LifecycleDemo
 ```
 
-Đầu ra mong đợi:
+Expected output:
 
 ```text
 repo:open
@@ -369,30 +369,30 @@ repo:close
 app:stopped
 ```
 
-### 4.1. Từ dấu vết, ta đã kiểm chứng được gì?
+### 4.1. From the Trace, What Have We Verified?
 
-- **Khởi động:** `repo:open`, `sender:open` xuất hiện trước `app:ready`. `OrderService` chỉ được dùng sau khi được cung cấp hai dependency.
-- **Phục vụ:** mỗi lần gọi `serve` tạo một `RequestScope`, làm việc, rồi đóng request scope. Hai request có **scope riêng**, trong khi repository và sender được dùng chung.
-- **Kết thúc:** `app:stopping` xuất hiện trước các sự kiện đóng; sender và repository được đóng **ngược thứ tự chúng được đăng ký** trong `owned`.
-- **Ownership:** `OrderService` không gọi `close()` trên repository/sender; `AppRuntime` giữ vai trò chủ sở hữu tài nguyên ứng dụng.
-- **Chặn sử dụng sau khi đóng:** `AppRuntime.serve` từ chối request mới nếu `closed == true`; concrete adapters cũng kiểm tra trạng thái trước khi dùng.
+- **Startup:** `repo:open`, `sender:open` appear before `app:ready`. `OrderService` is used only after receiving both dependencies.
+- **Serving:** each `serve` call creates a `RequestScope`, does work, and closes the request scope. Two requests have **separate scopes**, while repository and sender are shared.
+- **Shutdown:** `app:stopping` appears before close events; sender and repository are closed **in reverse order of registration** in `owned`.
+- **Ownership:** `OrderService` does not call `close()` on repository/sender; `AppRuntime` acts as owner of application resources.
+- **Reject use after close:** `AppRuntime.serve` rejects new requests if `closed == true`; concrete adapters also check state before operating.
 
-**Giới hạn của mô hình:** các cờ `boolean closed` và `ArrayDeque` trong ví dụ không được đồng bộ hóa. Chúng minh họa vòng đời **đơn luồng**; không được xem là giải pháp shutdown đồng thời cho web server thật.
+**Model limitations:** the `boolean closed` flags and `ArrayDeque` in the example are unsynchronized. They illustrate a **single-threaded** lifecycle; do not treat this as a concurrent shutdown solution for a real web server.
 
-### 4.2. Nếu khởi động thất bại giữa chừng?
+### 4.2. What If Startup Fails Partway Through?
 
-Gọi:
+Call:
 
 ```java
 List<String> events = new ArrayList<>();
 try {
     LifecycleDemo.start(events, true);
 } catch (IllegalStateException expected) {
-    // Sender không khởi động được; repository phải được đóng.
+    // Sender failed to start; repository must be closed.
 }
 ```
 
-Kết quả danh sách sự kiện:
+Resulting event list:
 
 ```text
 repo:open
@@ -401,15 +401,15 @@ sender:failed
 repo:close
 ```
 
-Không có `app:ready`. Repository đã tạo thành công sẽ được giải phóng; sender thất bại **ngay trong constructor** nên không được đăng ký vào stack ownership. Ví dụ giả định sender **chưa chiếm tài nguyên** trước khi ném lỗi; adapter thật nếu cấp phát từng phần trong constructor phải tự cleanup phần đã cấp phát hoặc dùng factory có bước khởi tạo và rollback rõ ràng.
+There is no `app:ready`. The successfully created repository is released; the sender failed **inside its constructor** so it was never pushed onto the ownership stack. The example assumes the sender **had not acquired resources** before throwing; a real adapter that allocates parts inside its constructor must clean up partial allocations itself or use a factory with explicit initialization and rollback steps.
 
-Khi khởi động hoàn tất, `owned` được chuyển cho `AppRuntime`; từ đó root chạy ứng dụng chịu trách nhiệm đóng. Khi khởi động thất bại, method `start` tự đóng các tài nguyên mà nó đã tạo xong. Cách chuyển ownership này tránh vừa rò rỉ vừa đóng hai lần.
+Once startup succeeds, `owned` is handed over to `AppRuntime`; from then on the running application root is responsible for closing. When startup fails, `start` itself closes the resources it already finished creating. This ownership handoff prevents both leaks and double-closing.
 
-## 5. Bài kiểm thử vòng đời không phụ thuộc framework
+## 5. Framework-Independent Lifecycle Tests
 
-Không cần một DI container hay thư viện mock để kiểm tra *thứ tự*, *số lần* và *các mốc* của vòng đời. Fake lưu lại sự kiện trong một danh sách là đủ cho bài kiểm thử đơn luồng.
+You do not need a DI container or mocking library to test lifecycle *order*, *counts*, and *milestones*. Fakes recording events into a list suffice for single-threaded tests.
 
-Lưu mã sau vào `LifecycleDemoTest.java`, cùng thư mục với `LifecycleDemo.java`:
+Save the code below to `LifecycleDemoTest.java` in the same directory as `LifecycleDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -437,7 +437,7 @@ public class LifecycleDemoTest {
         app.serve("R1");
         app.serve("R2");
         app.close();
-        app.close(); // Gọi lần thứ hai không đóng tài nguyên lần nữa.
+        app.close(); // Calling a second time does not close resources again.
 
         boolean rejectedAfterClose = false;
         try {
@@ -445,7 +445,7 @@ public class LifecycleDemoTest {
         } catch (IllegalStateException expected) {
             rejectedAfterClose = true;
         }
-        assertTrue(rejectedAfterClose, "Vẫn chấp nhận việc sau shutdown");
+        assertTrue(rejectedAfterClose, "Still accepted work after shutdown");
 
         assertEvents(Arrays.asList(
                 "repo:open",
@@ -464,7 +464,7 @@ public class LifecycleDemoTest {
                 "repo:close",
                 "app:stopped"), good);
 
-        // Kiểm thử rollback nếu bootstrap thất bại.
+        // Test rollback when bootstrap fails.
         List<String> failed = new ArrayList<>();
         boolean startupFailed = false;
         try {
@@ -472,24 +472,24 @@ public class LifecycleDemoTest {
         } catch (IllegalStateException expected) {
             startupFailed = true;
         }
-        assertTrue(startupFailed, "Startup phải báo lỗi");
+        assertTrue(startupFailed, "Startup must report failure");
         assertEvents(Arrays.asList(
                 "repo:open",
                 "sender:open",
                 "sender:failed",
                 "repo:close"), failed);
 
-        // try-with-resources đóng request scope dù khối lệnh ném lỗi.
+        // try-with-resources closes request scope even when the block throws.
         List<String> requestFailed = new ArrayList<>();
         boolean workFailed = false;
         try (RequestScope request =
                      new RequestScope("FAIL", requestFailed)) {
             request.assertActive();
-            throw new IllegalStateException("Giả lập lỗi xử lý");
+            throw new IllegalStateException("Simulated processing error");
         } catch (IllegalStateException expected) {
             workFailed = true;
         }
-        assertTrue(workFailed, "Không ghi nhận lỗi xử lý");
+        assertTrue(workFailed, "Processing error was not recorded");
         assertEvents(Arrays.asList(
                 "request:FAIL:open",
                 "request:FAIL:close"), requestFailed);
@@ -499,26 +499,26 @@ public class LifecycleDemoTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac LifecycleDemo.java LifecycleDemoTest.java
 java LifecycleDemoTest
 ```
 
-Kết quả mong đợi: `PASS`.
+Expected output: `PASS`.
 
-Bài test xác minh rõ ràng các **bất biến vòng đời**: chỉ sẵn sàng khi tạo graph xong; mỗi request được dọn; application resource đóng đúng thứ tự; `close()` lần hai không đóng lặp; dùng sau đóng bị từ chối; khởi động lỗi có rollback; khối xử lý request lỗi vẫn gọi cleanup.
+The test clearly verifies **lifecycle invariants**: ready only after graph creation completes; each request is cleaned up; application resources close in reverse order; a second `close()` does not double-close; use after close is rejected; failed startup rolls back; failing request blocks still trigger cleanup.
 
-Đây là **unit test của mô hình vòng đời**, không chứng minh web server thật đã drain request đồng thời, JDBC pool đã đóng đúng hay shutdown hook luôn được chạy. Các phần đó cần integration test, stress test hoặc thử nghiệm có kiểm soát trên môi trường chạy thực.
+This is a **unit test of the lifecycle model**; it does not prove a real web server drains concurrent requests, a JDBC pool closes properly, or shutdown hooks always run. Those require integration tests, stress tests, or controlled testing in a real runtime environment.
 
-## 6. Kiểm chứng khi phục vụ: tránh lỗi scope
+## 6. Verifying While Serving: Avoiding Scope Bugs
 
-Trong một ứng dụng server, các thành phần khác nhau thường có scope khác nhau:
+In a server application, different components typically have different scopes:
 
 ```text
 APPLICATION SCOPE
-  DataSource / HTTP client / OrderService (nếu thread-safe)
+  DataSource / HTTP client / OrderService (if thread-safe)
        |
        +---- REQUEST A ---- RequestContext A, UnitOfWork A
        |
@@ -527,16 +527,16 @@ APPLICATION SCOPE
        +---- TASK T ------- TaskContext T, Job resources T
 ```
 
-Có ba phép kiểm tra cơ bản:
+Three basic checks apply:
 
-1. **Identity:** hai request phải nhận context riêng nếu contract nói request-scoped; những request cần cùng application client phải được cấp chung instance.
-2. **Không rò tham chiếu:** object ứng dụng sống lâu không lưu một `RequestContext` hoặc transaction cụ thể qua nhiều request.
-3. **Cleanup dù lỗi:** transaction, temporary file hoặc resource thuộc request được dọn trong `finally` hoặc `try-with-resources`, kể cả khi nghiệp vụ ném exception.
+1. **Identity:** two requests must receive separate contexts if the contract says request-scoped; requests needing the same application client must receive the shared instance.
+2. **No reference leaks:** long-lived application objects must not save a specific `RequestContext` or transaction across requests.
+3. **Cleanup even on error:** per-request transactions, temporary files, or resources are cleaned up in `finally` or `try-with-resources`, even if business logic throws an exception.
 
-**Ví dụ sai:**
+**Bad example:**
 
 ```java
-// Không nên inject một RequestContext cụ thể vào singleton.
+// Do not inject a concrete RequestContext into a singleton.
 final class SharedService {
     private final RequestContext firstRequest;
 
@@ -546,21 +546,21 @@ final class SharedService {
 }
 ```
 
-Nếu `SharedService` sống suốt tiến trình, nó có thể giữ dữ liệu người dùng từ request đầu. Với service dùng chung, hãy truyền dữ liệu request qua tham số phương thức hoặc dùng một factory/provider truy xuất đúng request scope đang hoạt động. Chỉ việc đổi annotation của container chưa đủ nếu code vẫn giữ tham chiếu sai.
+If `SharedService` lives for the entire process, it can retain user data from the first request. For shared services, pass request data via method parameters or use a factory/provider accessing the active request scope. Simply changing a container annotation is not enough if code still holds the wrong reference.
 
-**Trường hợp session:** một session có thể sống qua nhiều request, nhưng vẫn cần expiration, invalidation, giới hạn bộ nhớ và xử lý request đồng thời. Một session state mutable không tự thread-safe; một HTTP request context không tự trở thành session-scoped chỉ vì được lưu vào field của session.
+**Session case:** a session may span multiple requests, yet it still requires expiration, invalidation, memory bounds, and concurrent-request handling. Mutable session state is not automatically thread-safe; an HTTP request context does not become session-scoped merely by being saved in a session field.
 
-## 7. Kiểm chứng lúc kết thúc: thứ tự shutdown trong ứng dụng đồng thời
+## 7. Verifying at Shutdown: Shutdown Order in Concurrent Applications
 
-Ứng dụng web hoặc worker thực tế có thể đang xử lý hàng trăm request/job khi nhận lệnh dừng. **Đóng pool ngay khi nhận tín hiệu shutdown là không an toàn** nếu các tác vụ còn cần pool.
+Real web or worker applications may have hundreds of requests/jobs in flight when receiving a stop signal. **Closing a pool immediately upon receiving the shutdown signal is unsafe** if active tasks still need that pool.
 
-Một trình tự thường hợp lý:
+A generally sound sequence:
 
-1. **Ngừng nhận việc mới:** đưa ứng dụng ra khỏi luồng nhận traffic theo cơ chế triển khai; dừng tạo job mới và dừng nhận message mới.
-2. **Drain công việc đang chạy:** chờ các request/job hiện tại hoàn tất trong một giới hạn đã định; nếu quá hạn, áp dụng chính sách hủy, rollback hoặc ghi lại trạng thái để retry.
-3. **Đóng scope ngắn hạn:** bảo đảm mọi request/task context, transaction và stream đang mở được dọn sau khi công việc tương ứng kết thúc hoặc bị hủy.
-4. **Đóng tài nguyên dùng chung:** đóng client, producer, connection pool và executor theo thứ tự tôn trọng quan hệ phụ thuộc.
-5. **Ghi nhận kết quả:** đánh dấu dừng hoàn tất hoặc báo rõ những lỗi cleanup cần theo dõi.
+1. **Stop accepting new work:** remove the app from traffic-serving flow per deployment mechanism; stop scheduling new jobs and consuming new messages.
+2. **Drain in-flight work:** wait for current requests/jobs to finish within a configured deadline; if exceeded, apply a cancellation, rollback, or durable retry policy.
+3. **Close short-lived scopes:** ensure all open request/task contexts, transactions, and streams are cleaned up once their corresponding work finishes or is canceled.
+4. **Close shared resources:** close clients, producers, connection pools, and executors in an order respecting dependency relationships.
+5. **Record the outcome:** mark shutdown complete or clearly report cleanup failures needing attention.
 
 ```text
 STOP SIGNAL
@@ -581,77 +581,77 @@ Close application resources in dependency-safe order
 STOPPED
 ```
 
-Không thể suy ra chính sách timeout, thời gian chờ hoặc cơ chế hủy phù hợp nếu chưa biết server, queue, transaction và yêu cầu độ tin cậy. Ví dụ `AppRuntime` phía trên chỉ có phương thức `close()` **đơn luồng**, không phải một thuật toán graceful shutdown có thể dùng nguyên trong production.
+Appropriate timeouts, wait durations, or cancellation mechanics cannot be guessed without knowing the server, queue, transactions, and reliability requirements. `AppRuntime` above has only a **single-threaded** `close()` method, not a graceful shutdown algorithm usable as-is in production.
 
-### 7.1. Nếu `close()` ném exception thì sao?
+### 7.1. What If `close()` Throws an Exception?
 
-Một tài nguyên có thể không đóng được, nhưng vẫn cần thử đóng những tài nguyên còn lại. Trong mã demo, vòng lặp tiếp tục `close()` các resource khác và gom lỗi bằng `addSuppressed`. Điều này tránh bỏ qua cleanup của repository chỉ vì sender gặp lỗi đóng.
+One resource may fail to close, yet remaining resources should still be given a chance to close. In the demo code, the loop keeps closing other resources and collects errors via `addSuppressed`. This avoids skipping repository cleanup simply because the sender threw while closing.
 
-Quy tắc tổng quát:
+General rules:
 
-- **Không nuốt mất lỗi vận hành:** ghi nhận cleanup failure để quan sát hoặc trả lỗi ở lớp quản lý lifecycle.
-- **Không dừng dọn dẹp quá sớm:** nếu độc lập và an toàn, vẫn thử đóng tài nguyên còn lại.
-- **Không đóng hai lần tùy tiện:** có thể thiết kế `close()` idempotent, nhưng không phải mọi thư viện đều bảo đảm idempotence; hãy tôn trọng hợp đồng của từng resource.
-- **Phân biệt cleanup thất bại với nghiệp vụ thất bại:** không để lỗi dọn dẹp che mất nguyên nhân ban đầu; `try-with-resources` có thể ghi cleanup error dưới dạng suppressed exception.
+- **Do not swallow operational errors:** log cleanup failures for observability or surface errors in the lifecycle management layer.
+- **Do not stop cleanup prematurely:** if independent and safe, keep attempting to close remaining resources.
+- **Do not double-close recklessly:** `close()` can be designed idempotently, yet not every library guarantees idempotence; respect each resource's contract.
+- **Distinguish cleanup failures from business failures:** do not let cleanup errors mask the original cause; `try-with-resources` records cleanup errors as suppressed exceptions.
 
-### 7.2. Không nên dựa hoàn toàn vào shutdown hook
+### 7.2. Do Not Rely Solely on Shutdown Hooks
 
-Java hỗ trợ `Runtime.addShutdownHook(...)` để phối hợp dọn dẹp trong một số tình huống JVM kết thúc có trật tự. Tuy nhiên, shutdown hook không chắc được chạy khi tiến trình bị `kill -9`, máy mất điện hoặc runtime bị dừng đột ngột. Thời điểm và khả năng chạy hook cũng không thay thế quản lý lifecycle của framework/server.
+Java supports `Runtime.addShutdownHook(...)` to coordinate cleanup in certain orderly JVM shutdown scenarios. However, shutdown hooks are not guaranteed to run when a process receives `kill -9`, loses power, or stops abruptly. Hook timing and execution guarantees also do not replace framework/server lifecycle management.
 
-Vì vậy, tài nguyên quan trọng cần kết hợp cleanup đúng, timeout, cơ chế khôi phục sau lỗi và quan sát vận hành. Không nên dựa vào việc “JVM sẽ tự gọi `close()`” khi thực tế không có mã quản lý rõ ràng.
+Thus, critical resources need proper cleanup, timeouts, crash recovery mechanisms, and operational observability. Do not rely on “the JVM will automatically call `close()`” when no explicit management code exists.
 
-## 8. DI container hỗ trợ lifecycle đến đâu?
+## 8. How Far Do DI Containers Support Lifecycle?
 
-Sau khi hiểu vòng đời bằng Java thuần, DI container có thể tự động hóa:
+Once lifecycle is understood in plain Java, a DI container can automate:
 
-- Khởi tạo graph từ binding/configuration và inject dependency.
-- Quản lý scope (ví dụ singleton/application và request) theo tính năng framework.
-- Gọi lifecycle callback hoặc destroy hook cho một số bean do container sở hữu.
-- Báo lỗi thiếu binding, vòng phụ thuộc hoặc cấu hình không hợp lệ ở thời điểm phù hợp.
+- Building the graph from bindings/configurations and injecting dependencies.
+- Managing scopes (such as singleton/application and request) according to framework capabilities.
+- Invoking lifecycle callbacks or destroy hooks for certain container-owned beans.
+- Reporting missing bindings, dependency cycles, or invalid configurations at appropriate times.
 
-Nhưng **không phải mọi container đều có cùng scope và lifecycle semantics**. Đặc biệt:
+However, **not every container has the same scope and lifecycle semantics**. Specifically:
 
-- Một instance được ứng dụng tự tạo và đưa vào container có thể **không** được container sở hữu để đóng.
-- Prototype/transient object có thể không được container theo dõi để gọi destroy callback tự động.
-- Request scope có thể chỉ tồn tại khi đang xử lý request của framework.
-- Singleton không tự thread-safe; inject một instance request-scoped vào singleton vẫn cần cơ chế proxy/provider hoặc thiết kế thích hợp.
-- Các callback khi shutdown không bảo đảm chạy nếu tiến trình bị kết thúc không trật tự.
+- An instance created manually by the application and registered in the container may **not** be owned by the container for closing.
+- Prototype/transient objects may not be tracked by the container for automatic destroy callbacks.
+- Request scope may exist only while handling a framework-managed request.
+- Singletons are not automatically thread-safe; injecting a request-scoped instance into a singleton still requires a proxy/provider or proper design.
+- Shutdown callbacks are not guaranteed to execute if the process terminates ungracefully.
 
-Vì thế, khi chuyển từ manual DI sang container, vẫn cần giữ **bảng ownership, điều kiện READY và các phép kiểm thử vòng đời**. Việc ứng dụng khởi động không có exception chỉ là một phần của kiểm chứng.
+Therefore, when moving from manual DI to a container, preserve **your ownership table, READY criteria, and lifecycle tests**. An application starting without exceptions is only part of verification.
 
-## 9. Checklist quan sát và kiểm thử lifecycle
+## 9. Lifecycle Observation and Testing Checklist
 
-Có thể dùng checklist sau khi thiết kế hoặc rà soát một module DI:
+You can use this checklist when designing or reviewing a DI module:
 
-| Câu hỏi | Cách xác minh gợi ý |
+| Question | Suggested verification |
 | --- | --- |
-| Dependency bắt buộc có được inject đầy đủ trước khi nhận việc? | Test khởi tạo root và kiểm tra fail-fast với cấu hình thiếu. |
-| Startup lỗi giữa chừng có dọn những tài nguyên đã tạo? | Fake ném exception ở bước mở resource thứ hai; kiểm tra close event của resource đầu. |
-| Application resource có được tạo đúng số lần? | Bộ đếm `open` và kiểm tra identity khi nhiều request dùng chung. |
-| Request/task resource có scope độc lập? | Tạo hai request/job, so instance và thứ tự sự kiện. |
-| Resource ngắn hạn được dọn khi nghiệp vụ ném lỗi? | Test `try-with-resources`, `finally` hoặc callback của framework. |
-| Có request mới nào lọt vào sau khi shutdown bắt đầu? | Test chuyển trạng thái và rejection ở entry point. |
-| Công việc đang chạy có hoàn tất/hủy đúng chính sách trước khi pool đóng? | Integration/concurrency test với các task có thể chặn và giải phóng có kiểm soát. |
-| Tài nguyên có được đóng đúng thứ tự, đúng số lần? | Fake ghi lại `close`; thử gọi shutdown lặp nếu API yêu cầu. |
-| Nếu một `close` thất bại, các cleanup khác có còn được thử? | Fake cố ý ném khi đóng, xác minh những dependency còn lại được giải phóng. |
-| Khi JVM/server dừng bất thường, ứng dụng phục hồi thế nào? | Thử nghiệm khôi phục, retry, idempotency và cleanup ngoài tiến trình theo yêu cầu. |
+| Are mandatory dependencies fully injected before accepting work? | Test root initialization and verify fail-fast on missing config. |
+| Does mid-startup failure clean up already-created resources? | Fake throws an exception while opening the second resource; verify close event on the first resource. |
+| Are application resources created the expected number of times? | Count `open` calls and check identity across multiple requests. |
+| Do request/task resources have independent scopes? | Run two requests/jobs and compare instances and event ordering. |
+| Are short-lived resources cleaned up when business logic throws? | Test `try-with-resources`, `finally`, or framework callbacks. |
+| Can new requests slip in once shutdown starts? | Test state transitions and entry-point rejection. |
+| Do in-flight jobs finish/cancel per policy before pools close? | Integration/concurrency tests with tasks that can be blocked and released under control. |
+| Are resources closed in the right order and right number of times? | Fake records `close`; test repeated shutdown calls if the API requires idempotence. |
+| If one `close` fails, are remaining cleanups still attempted? | Fake intentionally throws on close; verify remaining dependencies are released. |
+| When JVM/server stops abnormally, how does the app recover? | Test recovery, retries, idempotency, and out-of-process cleanup as required. |
 
-**Ưu tiên quan sát điều kiện có thể kiểm chứng** (sự kiện `open/ready/serve/close`, bộ đếm instance, trạng thái scope) thay vì chỉ assert một phương thức nội bộ đã được gọi. Test cần xác minh hợp đồng vòng đời mà hệ thống thật phải giữ.
+**Prefer observing verifiable conditions** (`open/ready/serve/close` events, instance counts, scope states) rather than merely asserting an internal method was called. Tests should verify the lifecycle contract the real system must uphold.
 
-## 10. Bài tập: thiết kế vòng đời cho dịch vụ xuất báo cáo
+## 10. Exercise: Designing Lifecycle for a Report Export Service
 
-**Bối cảnh:** một ứng dụng HTTP nhận yêu cầu xuất báo cáo, dùng `ReportService`, `ReportRepository`, `ReportSender`, một database pool và background worker. Một số báo cáo được xử lý ngay trong request; một số được đưa vào queue.
+**Context:** an HTTP application receives report export requests using `ReportService`, `ReportRepository`, `ReportSender`, a database pool, and background workers. Some reports run immediately inside the request; others are queued.
 
-Hãy thực hiện:
+Perform the following:
 
-1. **Vẽ object graph** và đánh dấu những tài nguyên thuộc application, request và task. Giải thích có nên chia sẻ database pool và có nên chia sẻ transaction không.
-2. **Định nghĩa các pha khởi động:** đọc cấu hình, tạo pool, tạo sender, lắp `ReportService`, mở cổng nhận request. Chỉ ra thời điểm có thể công bố READY.
-3. **Xây dựng rollback khi startup lỗi:** giả sử tạo pool thành công nhưng kết nối sender thất bại. Ai đóng pool, và làm sao giữ lại nguyên nhân lỗi chính?
-4. **Xử lý request thất bại:** mô tả nơi mở và đóng unit of work; xác minh `close()` xảy ra cả khi `ReportService` ném exception.
-5. **Xử lý shutdown khi đang gửi báo cáo:** đề xuất trình tự ngừng nhận việc, drain/hủy các job còn lại và đóng tài nguyên; nêu dữ liệu nào phải được lưu bền vững để có thể retry.
-6. **Viết ít nhất ba test với fake:** kiểm tra thứ tự READY, đóng ngược thứ tự khởi tạo và không phục vụ sau shutdown. Bổ sung một test rollback khi startup thất bại.
-7. **Nêu giới hạn của test đơn luồng:** cần bổ sung kiểm thử đồng thời nào để chứng minh request/job đang chạy không bị đóng tài nguyên quá sớm?
+1. **Draw the object graph** and label resources belonging to application, request, and task scopes. Explain whether the database pool should be shared and whether transactions should be shared.
+2. **Define startup phases:** reading config, creating pool, creating sender, wiring `ReportService`, opening the request listener. Indicate when READY can be advertised.
+3. **Build startup-failure rollback:** suppose creating the pool succeeds while connecting the sender fails. Who closes the pool, and how is the root error cause preserved?
+4. **Handle request failure:** describe where the unit of work opens and closes; verify `close()` happens even if `ReportService` throws an exception.
+5. **Handle shutdown while sending reports:** propose a sequence to stop accepting work, drain/cancel remaining jobs, and close resources; state which data must be persisted durably to enable retries.
+6. **Write at least three tests with fakes:** verify READY ordering, reverse-init closing order, and no serving after shutdown. Add a rollback test on startup failure.
+7. **State limits of single-threaded tests:** what concurrency tests must be added to prove in-flight requests/jobs do not have their resources closed prematurely?
 
-**Gợi ý đối chiếu:** pool dùng chung có thể thuộc application scope nếu implementation hỗ trợ; transaction thường gắn với request hoặc task. Entry point chỉ nhận việc sau khi các dependency bắt buộc đã sẵn sàng. Khi khởi động lỗi, composition root dọn những tài nguyên đã tạo thành công. Khi shutdown, cần ngừng nhận việc và xử lý in-flight trước khi đóng pool/client. Fake giúp kiểm tra trình tự vòng đời; kiểm thử tích hợp và đồng thời là cần thiết để xác nhận hành vi thật của server, queue, pool và adapter.
+**Comparison hints:** a shared pool can belong to application scope if the implementation supports it; transactions usually belong to a request or task. Entry points accept work only after mandatory dependencies are ready. When startup fails, the composition root cleans up successfully created resources. On shutdown, stop accepting work and handle in-flight tasks before closing pools/clients. Fakes verify lifecycle ordering; integration and concurrency tests are necessary to confirm real behavior of the server, queue, pool, and adapters.
 
-**Điểm cần nhớ:** Thiết kế DI đúng bao gồm **cả đồ thị phụ thuộc lẫn vòng đời của nó**. Composition root phải rõ quyền sở hữu tài nguyên, constructor injection giúp tạo đối tượng với dependency bắt buộc, scope giúp xác định ranh giới chia sẻ. Hãy kiểm chứng bằng sự kiện quan sát được trong ba pha **khởi động, phục vụ và kết thúc**, kể cả đường lỗi; chỉ sau đó mới giao phần tự động hóa wiring và lifecycle cho DI container.
+**Key point to remember:** Proper DI design encompasses **both the dependency graph and its lifecycle**. The composition root must clarify resource ownership, constructor injection builds objects with mandatory dependencies, and scope defines sharing boundaries. Verify through observable events across **startup, serving, and shutdown**, including error paths; only then delegate wiring and lifecycle automation to a DI container.

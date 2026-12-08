@@ -1,87 +1,87 @@
-# Biến trong mã nguồn, vị trí lưu trữ và giá trị khi thực thi
+# Variables in Source Code, Storage Locations, and Values at Runtime
 
-Hãy xem hai dòng Python:
+Consider two lines of Python:
 
 ~~~python
 progress = [1, 2]
 backup = progress
 ~~~
 
-Nếu sau đó gọi `progress.append(3)`, vì sao `backup` cũng “thấy” phần tử 3? `backup` có phải là một bản sao của `progress` không? Hai biến này chiếm hai ô nhớ hay cùng một ô? Nếu dùng một chương trình C thay thế, câu trả lời có khác không? Và nếu trình biên dịch giữ một giá trị trong **thanh ghi CPU** thay vì RAM, liệu biến đó còn “có địa chỉ” như cách ta hình dung?
+If we later call `progress.append(3)`, why does `backup` also "see" element 3? Is `backup` a copy of `progress`? Do these two variables occupy two memory slots or the same slot? If we used a C program instead, would the answer be different? And if the compiler keeps a value in a **CPU register** instead of RAM, does that variable still "have an address" the way we imagine?
 
-Những câu hỏi này xuất hiện vì ba khái niệm thường bị trộn:
+These questions arise because three concepts are often mixed up:
 
-- **Biến/tên trong mã nguồn**: cách lập trình viên gọi hoặc ràng buộc một giá trị.
-- **Vị trí lưu trữ khi thực thi**: nơi trạng thái được giữ theo mô hình ngôn ngữ và cách triển khai.
-- **Giá trị tại một thời điểm**: dữ liệu mà biểu thức đọc được, có thể thay đổi sau các lệnh.
+- **Variable/name in source code**: how the programmer names or binds a value.
+- **Storage location at runtime**: where state is held according to the language model and implementation.
+- **Value at a point in time**: the data an expression reads, which can change after statements execute.
 
-Trong chương **Chương trình và bộ nhớ** của mô-đun **COMPUTER_SCIENCE_FUNDAMENTALS**, bài học liên kết **biểu diễn thông tin, mô hình tính toán, cấu trúc dữ liệu, thuật toán và độ phức tạp** với cách chương trình hoạt động trên **CPU, bộ nhớ ảo, hệ điều hành, mạng và cơ sở dữ liệu**. Ta dùng Python 3 để nhìn rõ ngữ nghĩa tham chiếu, dùng một số ví dụ C để hiểu ô nhớ và con trỏ, đồng thời phân biệt **mô hình học tập** với **chi tiết triển khai**.
+In the **Programs and Memory** chapter of the **COMPUTER_SCIENCE_FUNDAMENTALS** module, this lesson connects **information representation, computation models, data structures, algorithms, and complexity** with how programs operate on **CPU, virtual memory, operating systems, networks, and databases**. We use Python 3 to clearly observe reference semantics, use several C examples to understand memory locations and pointers, and distinguish **learning models** from **implementation details**.
 
-Mục tiêu sau bài học:
+Objectives after this lesson:
 
-1. Phân biệt **tên biến, binding, địa chỉ, vị trí, đối tượng và giá trị**.
-2. Lập vết các phép gán, tái gán và thay đổi đối tượng mutable.
-3. Hiểu **phạm vi tên (scope)**, **thời gian sống (lifetime)**, **stack frame**, **heap**, vùng dữ liệu toàn cục và thanh ghi.
-4. Nhận diện **aliasing, shallow/deep copy, tham số hàm, closure** và các lỗi do dùng chung trạng thái.
-5. Hiểu vì sao **địa chỉ trong tiến trình không đồng nghĩa địa chỉ RAM vật lý**, và vì sao một biến có thể bị tối ưu hóa.
-6. Áp dụng kiến thức vào **kiểm thử, phân tích bộ nhớ, tính đúng và an toàn đồng thời**.
+1. Distinguish **variable name, binding, address, location, object, and value**.
+2. Trace assignments, reassignments, and mutations of mutable objects.
+3. Understand **name scope**, **lifetime**, **stack frame**, **heap**, global data regions, and registers.
+4. Identify **aliasing, shallow/deep copy, function parameters, closures**, and bugs caused by shared state.
+5. Understand why **an address in a process is not synonymous with a physical RAM address**, and why a variable can be optimized away.
+6. Apply this knowledge to **testing, memory analysis, correctness, and concurrency safety**.
 
-## 1. Ba lớp cần phân biệt: tên, vị trí và giá trị
+## 1. Three layers to distinguish: name, location, and value
 
-Xét:
+Consider:
 
 ~~~python
 score = 70
 score = score + 5
 ~~~
 
-Ta có thể phát biểu ba điều khác nhau:
+We can state three different things:
 
-- `score` là **tên** xuất hiện trong mã nguồn.
-- Khi chạy, runtime cung cấp một **cơ chế lưu trữ/ràng buộc** để tra cứu ý nghĩa của tên đó.
-- Ở thời điểm sau lệnh đầu, biểu thức `score` có giá trị 70; sau lệnh thứ hai, nó có giá trị 75.
+- `score` is a **name** appearing in source code.
+- At runtime, the runtime provides a **storage/binding mechanism** to look up the meaning of that name.
+- Immediately after the first statement, the expression `score` has the value 70; after the second statement, it has the value 75.
 
-Trong ngôn ngữ cho phép biến trỏ/tham chiếu đối tượng, **tên** có thể được ràng buộc lại sang **đối tượng khác**. Trong ngôn ngữ dùng ô lưu trữ có kiểu tĩnh, **biến** thường được mô hình hóa bằng một **vùng lưu trữ** giữ giá trị thuộc kiểu đó.
+In a language where variables reference/point to objects, a **name** can be rebound to a **different object**. In a language using statically typed storage cells, a **variable** is often modeled as a **storage location** holding a value of that type.
 
-Không nên mặc định cả hai ngữ nghĩa này đều là “một chiếc hộp duy nhất trên RAM”.
+Do not assume both semantics mean "a single box in RAM."
 
-### 1.1. Một sơ đồ khái niệm
+### 1.1. A conceptual diagram
 
 ~~~text
-MÃ NGUỒN
+SOURCE CODE
     score = 70
       |
-      | tên để chương trình tham chiếu
+      | name for the program to reference
       v
-RÀNG BUỘC KHI THỰC THI (binding)
-    score ----> giá trị/đối tượng được chọn
+RUNTIME BINDING
+    score ----> selected value/object
                      |
                      v
-               biểu diễn bằng bit
-               ở nơi runtime quản lý
+               represented as bits
+               where the runtime manages it
 ~~~
 
-Biểu đồ không khẳng định Python phải dành riêng một ô RAM cho tên `score`, hoặc đối tượng 70 có đúng một bản sao. Trình biên dịch và runtime có thể tối ưu.
+The diagram does not assert that Python must reserve a dedicated RAM cell for the name `score`, or that the object 70 has exactly one copy. The compiler and runtime may optimize.
 
-### 1.2. Giá trị khác biểu diễn của giá trị
+### 1.2. A value is different from its representation
 
-Số nguyên \(70\) là một **giá trị trừu tượng**. Trong máy tính, nó được biểu diễn bằng một dãy bit cùng quy ước về độ dài, dấu và cách giải mã. Cùng một giá trị số học có thể được biểu diễn khác nhau giữa:
+The integer \(70\) is an **abstract value**. In a computer, it is represented by a sequence of bits along with conventions for width, sign, and decoding. The same arithmetic value can be represented differently across:
 
-- Số nguyên có dấu 32 bit.
-- Số nguyên có dấu 64 bit.
-- Số nguyên độ chính xác tùy ý của Python.
-- Chuỗi ký tự `"70"`.
-- Giá trị được mã hóa trong JSON hoặc giao thức mạng.
+- A 32-bit signed integer.
+- A 64-bit signed integer.
+- Python's arbitrary-precision integer.
+- The character string `"70"`.
+- A value encoded in JSON or a network protocol.
 
-Vì vậy:
+Therefore:
 
 \[
-\text{giá trị logic}\ne\text{chuỗi bit độc lập với kiểu và định dạng}.
+\text{logical value}\ne\text{bit sequence independent of type and format}.
 \]
 
-Muốn diễn giải bit đúng phải biết **kiểu dữ liệu và quy ước biểu diễn**.
+To interpret bits correctly, you must know the **data type and representation conventions**.
 
-### 1.3. Một tên có thể nhận các giá trị khác nhau theo thời gian
+### 1.3. A name can take different values over time
 
 ~~~python
 level = "beginner"
@@ -89,22 +89,22 @@ level = "intermediate"
 level = "advanced"
 ~~~
 
-Tên `level` không định danh vĩnh viễn chuỗi `"beginner"`. Nó lần lượt được ràng buộc sang các giá trị/đối tượng khác trong quá trình thực thi.
+The name `level` does not permanently identify the string `"beginner"`. It is sequentially bound to different values/objects during execution.
 
-Trong mô hình lập vết, hãy ghi rõ **thời điểm**:
+In a trace model, state the **point in time** clearly:
 
-| Mốc | Lệnh vừa thực hiện | Kết quả đọc `level` |
+| Milestone | Statement just executed | Result of reading `level` |
 | --- | --- | --- |
 | \(t_1\) | `level = "beginner"` | `"beginner"` |
 | \(t_2\) | `level = "intermediate"` | `"intermediate"` |
 | \(t_3\) | `level = "advanced"` | `"advanced"` |
 
-## 2. Một mô hình hình thức nhỏ: môi trường và bộ lưu trữ
+## 2. A small formal model: environment and store
 
-Để hiểu những ngôn ngữ có biến tham chiếu ô lưu trữ, tài liệu ngữ nghĩa lập trình thường tách:
+To understand languages with variables that reference storage locations, programming language semantics literature often separates:
 
-- **Environment** \(\rho\): ánh xạ từ **tên biến** tới **vị trí trừu tượng**.
-- **Store** \(\sigma\): ánh xạ từ **vị trí trừu tượng** tới **giá trị**.
+- **Environment** \(\rho\): maps **variable names** to **abstract locations**.
+- **Store** \(\sigma\): maps **abstract locations** to **values**.
 
 \[
 \rho:\mathrm{Name}\to\mathrm{Location},
@@ -112,39 +112,39 @@ Trong mô hình lập vết, hãy ghi rõ **thời điểm**:
 \sigma:\mathrm{Location}\to\mathrm{Value}.
 \]
 
-Nếu \(\rho(x)=\ell_1\), \(\sigma(\ell_1)=8\), thì việc đọc tên `x` được mô hình hóa bằng:
+If \(\rho(x)=\ell_1\) and \(\sigma(\ell_1)=8\), then reading the name `x` is modeled as:
 
 \[
 \sigma(\rho(x))=8.
 \]
 
-### 2.1. Phép gán là phép cập nhật store trong mô hình ô nhớ
+### 2.1. Assignment is a store update in the memory-cell model
 
-Với một ngôn ngữ mà `x := 10` là phép ghi vào **vị trí của x**, sau phép gán:
+In a language where `x := 10` writes to **the location of x**, after the assignment:
 
 \[
 \sigma'=\sigma[\ell_1\mapsto10].
 \]
 
-Ánh xạ môi trường \(\rho\) có thể **giữ nguyên**, còn store thay đổi giá trị tại vị trí \(\ell_1\).
+The environment mapping \(\rho\) can **stay unchanged**, while the store changes the value at location \(\ell_1\).
 
 ~~~text
-Trước:
+Before:
  Environment           Store
  x ----------> L1      L1: 8
  y ----------> L2      L2: 3
 
-Sau lệnh x := 10:
+After x := 10:
  Environment           Store
  x ----------> L1      L1: 10
  y ----------> L2      L2: 3
 ~~~
 
-Đây là mô hình thích hợp để suy luận về **biến mutable giữ trong ô nhớ**. Nó không phải mô tả bắt buộc của **mọi phép gán trong Python**, nơi cách nhìn trực tiếp hơn là **tên được ràng buộc sang đối tượng**.
+This model is appropriate for reasoning about **mutable variables held in memory cells**. It is not a mandatory description of **every assignment in Python**, where a more direct view is **names bound to objects**.
 
-### 2.2. Mô hình binding trực tiếp trong Python
+### 2.2. Direct binding model in Python
 
-Với Python, có thể mô tả một namespace bằng ánh xạ:
+For Python, a namespace can be described by a mapping:
 
 \[
 \mathrm{Name}\longrightarrow\mathrm{Object}.
@@ -156,56 +156,56 @@ y = x
 x = [10]
 ~~~
 
-Trước lần gán cuối, `x` và `y` cùng tham chiếu một list chứa 8. Sau đó, `x` tham chiếu một list mới chứa 10, trong khi `y` vẫn trỏ tới list đầu.
+Before the final assignment, `x` and `y` reference the same list containing 8. Afterward, `x` references a new list containing 10, while `y` still points to the first list.
 
 ~~~text
-Sau x = [8]; y = x:
+After x = [8]; y = x:
    x ----+
          +----> List A: [8]
    y ----+
 
-Sau x = [10]:
+After x = [10]:
    x ---------> List B: [10]
    y ---------> List A: [8]
 ~~~
 
-Nếu lệnh là `x[0] = 10` thay vì `x = [10]`, **List A bị thay đổi** và `y` cùng nhìn thấy giá trị 10.
+If the statement were `x[0] = 10` instead of `x = [10]`, **List A would be mutated** and `y` would also see the value 10.
 
-### 2.3. Vì sao phải dùng hai cách mô tả?
+### 2.3. Why use two descriptions?
 
-**Ngữ nghĩa ngôn ngữ** quy định giá trị và hiệu ứng người lập trình có thể quan sát. Còn “binding”, “location” và “object” là các mô hình trừu tượng giúp mô tả chính xác ngữ nghĩa đó.
+**Language semantics** specifies the values and effects a programmer can observe. Meanwhile, "binding," "location," and "object" are abstract models that help describe those semantics precisely.
 
-Khi suy luận về C, việc biến có **kiểu, kích thước và vùng lưu trữ** là trọng tâm. Khi suy luận về Python, việc **tên và nhiều tham chiếu trỏ đến cùng object** thường quan trọng hơn.
+When reasoning about C, the fact that a variable has a **type, size, and storage region** is central. When reasoning about Python, **names and multiple references pointing to the same object** are usually more important.
 
-Không nên khẳng định:
+Do not claim:
 
-> “Mọi biến đều là một cái hộp RAM và mọi phép gán đều ghi đè bit trong hộp đó.”
+> "Every variable is a RAM box and every assignment overwrites bits in that box."
 
-Khẳng định ấy không đúng cho mọi ngôn ngữ và cũng bỏ qua tối ưu hóa trình biên dịch.
+That claim is not true for all languages and also ignores compiler optimizations.
 
-## 3. Phép gán: trạng thái trước và sau
+## 3. Assignment: before and after states
 
-Trong mã mệnh lệnh:
+In imperative code:
 
 ~~~python
 completed = 4
 completed = completed + 1
 ~~~
 
-`=` là **phép gán**, không phải đẳng thức toán học. Lệnh thứ hai:
+`=` is **assignment**, not mathematical equality. The second statement:
 
-1. Đánh giá vế phải với `completed` hiện tại là 4.
-2. Tính `4 + 1` thành 5.
-3. Ràng buộc lại tên `completed` để lần đọc tiếp theo cho giá trị 5.
+1. Evaluates the right-hand side with the current `completed` equal to 4.
+2. Computes `4 + 1` as 5.
+3. Rebinds the name `completed` so the next read yields 5.
 
-Ta có thể ghi:
+We can write:
 
 \[
 completed_{\text{after}}
 =completed_{\text{before}}+1.
 \]
 
-### 3.1. Lập vết nhiều biến
+### 3.1. Tracing multiple variables
 
 ~~~python
 x = 2
@@ -214,43 +214,43 @@ x = x + y
 y = x - y
 ~~~
 
-| Bước | Lệnh | `x` sau bước | `y` sau bước |
+| Step | Statement | `x` after step | `y` after step |
 | ---: | --- | ---: | ---: |
-| 1 | `x = 2` | 2 | Chưa gán |
+| 1 | `x = 2` | 2 | Unassigned |
 | 2 | `y = 5` | 2 | 5 |
 | 3 | `x = x + y` | 7 | 5 |
 | 4 | `y = x - y` | 7 | 2 |
 
-Vết thực thi không chỉ nêu kết quả cuối mà còn chỉ ra **khi nào mỗi giá trị trở nên có thể đọc**.
+An execution trace states not only the final result, but also **when each value becomes readable**.
 
-### 3.2. Đổi thứ tự lệnh có thể đổi kết quả
+### 3.2. Swapping statement order can change the result
 
-Nếu thay hai lệnh cuối thành:
+If we swap the last two statements to:
 
 ~~~python
 y = x - y
 x = x + y
 ~~~
 
-với \(x=2,y=5\), `y` trở thành -3 rồi `x` trở thành -1. Đây là chương trình khác. **Quan hệ đọc–ghi** quyết định khi nào hai bước có thể đổi chỗ.
+with \(x=2,y=5\), `y` becomes -3 and then `x` becomes -1. This is a different program. **Read–write dependencies** determine when two steps can be reordered.
 
-### 3.3. “Chưa có giá trị” không phải mặc định bằng 0
+### 3.3. "Having no value yet" does not default to 0
 
-Trong Python:
+In Python:
 
 ~~~python
 def example():
-    print(total)    # Lỗi nếu total là tên cục bộ chưa được gán
+    print(total)    # Error if total is an unassigned local name
     total = 10
 ~~~
 
-Nếu gọi `example()`, Python ném `UnboundLocalError` vì `total` được xác định là tên cục bộ nhưng chưa có binding tại thời điểm đọc. Không có quy tắc “biến chưa khởi tạo tự bằng 0”.
+Calling `example()` causes Python to raise `UnboundLocalError` because `total` is determined to be a local name yet has no binding at the time it is read. There is no rule that "uninitialized variables automatically equal 0."
 
-Trong C, đọc một biến cục bộ kiểu cơ bản **chưa được khởi tạo** có thể dẫn tới hành vi không xác định trong những tình huống theo chuẩn ngôn ngữ; không được coi các byte tình cờ tìm thấy là một giá trị đáng tin.
+In C, reading an **uninitialized** local variable of a basic type can lead to undefined behavior in situations defined by the language standard; bytes that happen to be found there must not be treated as a reliable value.
 
-## 4. Kiểu dữ liệu chi phối cách hiểu một giá trị
+## 4. Data types govern how a value is interpreted
 
-Xét cùng kí hiệu `42`:
+Consider the same literal notation `42`:
 
 ~~~python
 a = 42
@@ -264,50 +264,50 @@ assert type(b) is float
 assert type(c) is str
 ~~~
 
-Trong Python:
+In Python:
 
-- `a` tham chiếu đến đối tượng có kiểu `int`.
-- `b` tham chiếu đến đối tượng có kiểu `float`.
-- `c` tham chiếu đến đối tượng có kiểu `str`.
+- `a` references an object of type `int`.
+- `b` references an object of type `float`.
+- `c` references an object of type `str`.
 
-Giá trị số 42 và 42.0 có thể so sánh bằng nhau theo quy tắc giữa `int` và `float`, nhưng **khác kiểu và có biểu diễn trong bộ nhớ khác nhau**. Chuỗi `"42"` là hai ký tự, không phải số nguyên 42.
+The numeric values 42 and 42.0 can compare equal under the rules between `int` and `float`, yet they have **different types and different memory representations**. The string `"42"` is two characters, not the integer 42.
 
-### 4.1. Kiểu tĩnh và kiểu động
+### 4.1. Static typing and dynamic typing
 
-Trong ngôn ngữ có **kiểu tĩnh**, phép khai báo:
+In a **statically typed** language, the declaration:
 
 ~~~c
 int score = 70;
 score = 75;
 ~~~
 
-thường có nghĩa `score` là một đối tượng `int` trong phạm vi tương ứng; không thể trực tiếp gán nó một chuỗi như một giá trị `int` hợp lệ.
+usually means `score` is an `int` object in the corresponding scope; you cannot directly assign it a string as a valid `int` value.
 
-Trong Python:
+In Python:
 
 ~~~python
 score = 70
 score = "seventy"
 ~~~
 
-Tên `score` được ràng buộc lần lượt sang **các đối tượng có kiểu khác nhau**; việc kiểm tra kiểu của phép toán thường diễn ra khi thực thi.
+The name `score` is bound sequentially to **objects of different types**; type checking of operations generally happens at runtime.
 
-**Lưu ý:** “kiểu tĩnh” không có nghĩa mọi giá trị phải được biết trước khi chạy, và “kiểu động” không có nghĩa dữ liệu không có kiểu. Cả hai đều có **quy tắc về kiểu**, khác ở thời điểm và cơ chế kiểm tra.
+**Note:** "static typing" does not mean every value must be known before runtime, and "dynamic typing" does not mean data has no type. Both have **type rules**, differing in when and how checks occur.
 
-### 4.2. Phụ thuộc vào độ rộng biểu diễn
+### 4.2. Dependence on representation width
 
-Trong C, kích thước `int`, `long` và các kiểu khác phụ thuộc nền tảng theo các ràng buộc của chuẩn. Trong Python, `int` hỗ trợ số nguyên lớn trong giới hạn tài nguyên.
+In C, the sizes of `int`, `long`, and other types are platform-dependent within the constraints of the standard. In Python, `int` supports large integers within resource limits.
 
 ~~~python
 large = 2**100
 assert large > 2**64
 ~~~
 
-Điều này không có nghĩa giá trị ấy chiếm **một ô nhớ 64 bit**: số lớn có thể cần nhiều từ dữ liệu nội bộ. Khi so chi phí thuật toán, đôi khi phải tính **độ dài bit của số**, không giả định mọi phép cộng số nguyên đều có chi phí hằng số với giá trị tùy ý lớn.
+This does not mean that value fits in **a single 64-bit memory cell**: large numbers may require multiple internal data words. When comparing algorithm costs, we must sometimes account for **the bit length of numbers**, rather than assuming every integer addition has constant cost for arbitrarily large values.
 
-## 5. Biến tham chiếu, danh tính đối tượng và aliasing
+## 5. Reference variables, object identity, and aliasing
 
-**Aliasing** xảy ra khi hai hoặc nhiều tên/tham chiếu cho phép truy cập **cùng một thực thể có thể thay đổi**.
+**Aliasing** occurs when two or more names/references allow access to **the same mutable entity**.
 
 ~~~python
 course_a = {"completed": ["L1"]}
@@ -319,9 +319,9 @@ course_b["completed"].append("L2")
 assert course_a["completed"] == ["L1", "L2"]
 ~~~
 
-Không có hai bản sao độc lập của dictionary. Có hai tên cùng tham chiếu **một object**.
+There are not two independent copies of the dictionary. There are two names referencing **one object**.
 
-### 5.1. Giá trị bằng nhau không đồng nghĩa cùng một object
+### 5.1. Equal value does not mean the same object
 
 ~~~python
 a = [1, 2]
@@ -331,49 +331,49 @@ assert a == b
 assert a is not b
 ~~~
 
-Trong Python:
+In Python:
 
-- `==` hỏi **có bằng nhau theo định nghĩa so sánh giá trị** không.
-- `is` hỏi **có cùng một đối tượng** không.
+- `==` asks whether they are **equal according to the value comparison definition**.
+- `is` asks whether they are **the same object**.
 
-Đối với list, `==` so sánh các phần tử, còn hai biểu thức `[1, 2]` riêng trong ví dụ tạo hai list khác nhau.
+For lists, `==` compares elements, whereas the two separate `[1, 2]` expressions in the example create two distinct lists.
 
-### 5.2. Thay đối tượng và thay binding là hai hiệu ứng
+### 5.2. Mutating an object and changing a binding are two different effects
 
 ~~~python
 a = ["L1"]
 b = a
 
-a = a + ["L2"]    # Tạo một list mới và gán a
+a = a + ["L2"]    # Creates a new list and rebinds a
 
 assert a == ["L1", "L2"]
 assert b == ["L1"]
 assert a is not b
 ~~~
 
-Trong khi:
+Whereas:
 
 ~~~python
 a = ["L1"]
 b = a
 
-a += ["L2"]       # Với list, mở rộng object tại chỗ
+a += ["L2"]       # For lists, extends the object in place
 
 assert b == ["L1", "L2"]
 assert a is b
 ~~~
 
-Đây là lý do `a = a + [...]` và `a += [...]` **không nhất thiết có cùng tác dụng lên các alias**. Quy tắc chính xác phụ thuộc kiểu đối tượng và cách kiểu đó triển khai các toán tử.
+This is why `a = a + [...]` and `a += [...]` **do not necessarily have the same effect on aliases**. The exact rule depends on the object type and how that type implements the operators.
 
-### 5.3. Không suy luận danh tính từ số ID
+### 5.3. Do not infer identity semantics from ID numbers
 
-`id(obj)` trong Python trả một số nguyên định danh object và phân biệt những object **đồng thời còn sống**. Trong CPython, số này thường liên quan đến địa chỉ object, nhưng **không có bảo đảm ngôn ngữ rằng nó là địa chỉ RAM vật lý**, hay rằng ID của object đã bị giải phóng sẽ không bao giờ được dùng lại.
+`id(obj)` in Python returns an integer identifying the object and distinguishing objects that are **simultaneously alive**. In CPython, this number is often related to the object's address, but there is **no language guarantee that it is a physical RAM address**, or that the ID of a deallocated object will never be reused.
 
-Không dùng `id` để tạo khóa nghiệp vụ bền vững, mã định danh qua tiến trình hoặc cơ chế lưu trữ lâu dài.
+Do not use `id` to create durable business keys, cross-process identifiers, or long-term storage mechanisms.
 
-### 5.4. Bất biến không có nghĩa mọi thành phần bên trong đều bất biến
+### 5.4. Immutability does not mean every inner component is immutable
 
-Tuple trong Python không cho phép đổi phần tử ở vị trí của tuple, nhưng có thể chứa object mutable:
+A tuple in Python does not allow replacing an element at a tuple position, yet it can contain a mutable object:
 
 ~~~python
 item = (["L1"], "course-1")
@@ -382,17 +382,17 @@ item[0].append("L2")
 assert item[0] == ["L1", "L2"]
 ~~~
 
-Tuple giữ cùng tham chiếu đến list; **list bên trong vẫn có thể sửa**. Phải phân biệt **cấu trúc ngoài bất biến** với **tính bất biến sâu** của toàn bộ đồ thị đối tượng.
+The tuple keeps the same reference to the list; **the inner list can still be modified**. You must distinguish **immutable outer structure** from **deep immutability** of the entire object graph.
 
-## 6. Truyền tham số: tên trong hàm trỏ tới gì?
+## 6. Parameter passing: what do names inside a function point to?
 
-Trong Python, đối số là các object; khi gọi hàm, **tham số cục bộ được ràng buộc tới những object được truyền**. Đôi khi cách này được gọi là *call by sharing* hoặc *pass-by-object-reference*. Nó khác với cách hiểu sai rằng Python sao chép sâu mọi object hoặc một hàm có thể tự thay biến của người gọi chỉ bằng cách gán lại tham số.
+In Python, arguments are objects; when calling a function, **local parameters are bound to the passed objects**. This is sometimes called *call by sharing* or *pass-by-object-reference*. It differs from the misconception that Python deep-copies every object or that a function can change the caller's variable simply by reassigning a parameter.
 
-### 6.1. Gán lại tham số không gán lại biến người gọi
+### 6.1. Reassigning a parameter does not reassign the caller's variable
 
 ~~~python
 def replace_local(items: list[int]) -> None:
-    items = [9, 9]  # Ràng buộc lại tên cục bộ
+    items = [9, 9]  # Rebinds the local name
 
 
 values = [1, 2]
@@ -400,9 +400,9 @@ replace_local(values)
 assert values == [1, 2]
 ~~~
 
-Đối tượng list đầu vào không bị sửa. Tên cục bộ `items` tham chiếu một list mới; tên `values` trong người gọi vẫn tham chiếu object cũ.
+The input list object is not modified. The local name `items` references a new list; the name `values` in the caller still references the old object.
 
-### 6.2. Sửa object truyền vào có thể quan sát bên ngoài
+### 6.2. Mutating a passed object can be observed outside
 
 ~~~python
 def append_item(items: list[int]) -> None:
@@ -414,11 +414,11 @@ append_item(values)
 assert values == [1, 2, 9]
 ~~~
 
-Lời gọi `append` thay đổi object mà cả tham số `items` và biến `values` có thể truy cập.
+The `append` call modifies the object reachable by both the `items` parameter and the `values` variable.
 
-### 6.3. C có mô hình truyền đối số khác
+### 6.3. C has a different argument-passing model
 
-C thường được mô tả là **truyền tham trị**: đối số được dùng để khởi tạo một đối tượng tham số riêng. Nhưng nếu đối số là **con trỏ**, bản sao con trỏ vẫn có thể chỉ đến cùng vùng nhớ với người gọi:
+C is usually described as **pass-by-value**: an argument is used to initialize a separate parameter object. However, if the argument is a **pointer**, the copied pointer can still point to the same memory region as the caller:
 
 ~~~c
 void increment(int *value) {
@@ -434,31 +434,31 @@ int main(void) {
 }
 ~~~
 
-`increment` nhận **một bản sao giá trị con trỏ**; khi dùng `*value`, nó truy cập **đối tượng gốc** được con trỏ chỉ tới. Do đó “truyền tham trị” không ngăn hàm sửa dữ liệu của người gọi qua một con trỏ hợp lệ.
+`increment` receives **a copy of the pointer value**; when using `*value`, it accesses **the original object** pointed to by the pointer. Thus, "pass-by-value" does not prevent a function from modifying the caller's data through a valid pointer.
 
-### 6.4. Thiết kế giao diện có hợp đồng tác dụng phụ
+### 6.4. Designing interfaces with side-effect contracts
 
-Một tên như `sorted_copy(values)` thường gợi ý tạo kết quả mới, còn `sort_in_place(values)` gợi ý sửa đầu vào. Dù đặt tên thế nào, tài liệu API nên nói rõ:
+A name like `sorted_copy(values)` usually suggests creating a new result, while `sort_in_place(values)` suggests modifying the input. Regardless of naming, API documentation should clearly state:
 
-- Có được phép sửa đối số không?
-- Có tạo bản sao nông hay sâu không?
-- Đối tượng trả về có cùng danh tính với đầu vào không?
-- Sau ngoại lệ, đầu vào có thể đã sửa một phần không?
+- Is mutating arguments allowed?
+- Is a shallow or deep copy created?
+- Does the returned object share identity with the input?
+- After an exception, can the input have been partially modified?
 
-Đây là cách biến hiểu biết về tham chiếu thành **hợp đồng có thể kiểm thử**.
+This is how reference awareness becomes a **testable contract**.
 
-## 7. Scope: tên biến được tìm trong phạm vi nào?
+## 7. Scope: where is a variable name resolved?
 
-**Scope (phạm vi tên)** quy định vị trí trong mã nguồn mà một tên được nhận diện và cách tìm tên đó.
+**Scope** specifies the locations in source code where a name is recognized and how that name is looked up.
 
-Trong Python, một cách ghi nhớ phổ biến là các vùng **LEGB** khi phân giải tên:
+In Python, a common mnemonic for name resolution is the **LEGB** scopes:
 
-1. **Local** — vùng hàm hiện tại.
-2. **Enclosing** — các hàm bao ngoài.
-3. **Global** — namespace của module.
-4. **Builtins** — các tên dựng sẵn.
+1. **Local** — the current function scope.
+2. **Enclosing** — enclosing functions.
+3. **Global** — the module namespace.
+4. **Builtins** — built-in names.
 
-### 7.1. Tên giống nhau trong hai phạm vi
+### 7.1. Same name in two scopes
 
 ~~~python
 status = "global"
@@ -473,9 +473,9 @@ assert display_status() == "local"
 assert status == "global"
 ~~~
 
-Hai tên `status` trong hai phạm vi không phải cùng một binding chỉ vì viết giống nhau.
+Two `status` names in two scopes are not the same binding merely because they are spelled identically.
 
-### 7.2. `global` và `nonlocal`
+### 7.2. `global` and `nonlocal`
 
 ~~~python
 attempts = 0
@@ -490,9 +490,9 @@ record_attempt()
 assert attempts == 1
 ~~~
 
-`global` cho biết phép gán trong hàm nhắm tới tên trong namespace module. Điều này giúp minh họa, nhưng **trạng thái toàn cục mutable** thường làm chương trình khó kiểm thử độc lập nếu nhiều nơi có thể sửa nó.
+`global` indicates that assignment inside the function targets a name in the module namespace. This helps illustrate the mechanism, though **mutable global state** often makes programs harder to test in isolation if many places can modify it.
 
-`nonlocal` cho phép tái gán binding ở một phạm vi hàm bao ngoài:
+`nonlocal` allows rebinding a binding in an enclosing function scope:
 
 ~~~python
 def make_counter():
@@ -511,15 +511,15 @@ assert counter() == 1
 assert counter() == 2
 ~~~
 
-`count` vẫn được truy cập bởi closure dù lời gọi `make_counter()` đã kết thúc. Điều này dẫn đến câu hỏi quan trọng: **lifetime của giá trị có luôn trùng với lifetime của lần gọi hàm tạo ra nó?** Câu trả lời là không.
+`count` remains accessible to the closure even after the call to `make_counter()` has finished. This leads to an important question: **does a value's lifetime always coincide with the lifetime of the function call that created it?** The answer is no.
 
-### 7.3. Scope khác visibility của object
+### 7.3. Scope differs from object visibility
 
-Một tên cục bộ có thể hết phạm vi truy cập, nhưng object mà nó từng tham chiếu vẫn sống nếu có tham chiếu khác. Scope là câu hỏi **tên được dùng ở đâu**, lifetime là câu hỏi **dữ liệu còn tồn tại đến khi nào**.
+A local name can go out of scope, while the object it once referenced stays alive if another reference exists. Scope is the question of **where a name can be used**; lifetime is the question of **how long data continues to exist**.
 
-### 7.4. Tên không có nghĩa là một vị trí lưu trữ cố định
+### 7.4. A name does not imply a fixed storage location
 
-Trong Python, cùng một tên `item` trong vòng `for` được ràng buộc lại theo từng lần lặp:
+In Python, the same name `item` in a `for` loop is rebound on each iteration:
 
 ~~~python
 for item in ["L1", "L2", "L3"]:
@@ -529,24 +529,24 @@ assert last == "L3"
 assert item == "L3"
 ~~~
 
-Sau vòng lặp trên, tên `item` vẫn được ràng buộc đến phần tử cuối trong phạm vi đang xét. Các ngôn ngữ khác có quy tắc phạm vi biến vòng lặp khác; không nên suy diễn từ Python sang tất cả.
+After that loop, the name `item` remains bound to the final element in the current scope. Other languages have different loop-variable scoping rules; do not generalize from Python to all languages.
 
-## 8. Lifetime: dữ liệu còn tồn tại trong bao lâu?
+## 8. Lifetime: how long does data exist?
 
-**Lifetime** là khoảng thời gian một đối tượng hoặc vùng lưu trữ được coi là còn tồn tại và có thể được sử dụng hợp lệ theo ngữ nghĩa của ngôn ngữ.
+**Lifetime** is the period during which an object or storage location is considered to exist and can be validly used according to the language's semantics.
 
-Một số trường hợp:
+Several cases:
 
-| Loại trạng thái | Ví dụ | Điểm cần hiểu |
+| Kind of state | Example | Key point |
 | --- | --- | --- |
-| Cục bộ trong một lời gọi | Biến tạm dùng để tính tổng | Tên cục bộ không còn được truy cập theo phạm vi sau khi hàm xong |
-| Object được trả ra | List tạo trong hàm rồi `return` | Có thể sống tiếp vì người gọi giữ tham chiếu |
-| Closure | Biến `count` trong `make_counter` | Môi trường của hàm lồng có thể được giữ lâu hơn lời gọi ngoài |
-| Trạng thái module | Cấu hình hoặc cache ở namespace module | Thường gắn với vòng đời của module/tiến trình, có các ngoại lệ do runtime |
-| Cấp phát động ở C | Vùng nhớ từ `malloc` | Tồn tại đến khi được giải phóng hợp lệ, hoặc theo điều kiện kết thúc chương trình |
-| Dữ liệu đã commit xuống CSDL | Bản ghi đăng ký | Có thể tồn tại vượt qua vòng đời của tiến trình tạo ra nó |
+| Local to a call | Temporary variable used to sum | The local name is no longer in scope after the function finishes |
+| Returned object | List created in a function then `return`ed | Can live on because the caller holds a reference |
+| Closure | Variable `count` in `make_counter` | The nested function's environment can be kept longer than the outer call |
+| Module state | Configuration or cache in module namespace | Typically tied to the module/process lifecycle, with runtime exceptions |
+| Dynamic allocation in C | Memory region from `malloc` | Exists until validly freed, or per program termination conditions |
+| Data committed to a DB | Enrollment record | Can outlive the process that created it |
 
-### 8.1. Object trả từ hàm vẫn dùng được
+### 8.1. An object returned from a function remains usable
 
 ~~~python
 def build_progress():
@@ -558,56 +558,56 @@ result = build_progress()
 assert result == ["L1", "L2"]
 ~~~
 
-Tên cục bộ `completed` của lời gọi đã hết phạm vi khi hàm kết thúc, nhưng object list được trả về và vẫn có tham chiếu `result`. Cách hiểu **“mọi giá trị tạo trong hàm đều bị xóa khi hàm return”** là sai trong Python.
+The local name `completed` of the call leaves scope when the function ends, but the list object is returned and still has the reference `result`. The belief that **"every value created in a function is erased when the function returns"** is false in Python.
 
-### 8.2. Lifetime và khả năng tới được
+### 8.2. Lifetime and reachability
 
-Trong các runtime có **garbage collection**, object thường có thể được giải phóng khi không còn **được giữ sống theo quy tắc runtime**. Một object có thể vẫn sống lâu hơn dự kiến vì còn bị tham chiếu từ:
+In runtimes with **garbage collection**, an object can typically be reclaimed when it is no longer **kept alive according to runtime rules**. An object may stay alive longer than expected because it is still referenced from:
 
-- Cache toàn cục.
-- Danh sách lịch sử Undo.
-- Closure.
-- Callback hoặc event listener.
-- Một cấu trúc dữ liệu lớn chưa được dọn.
+- A global cache.
+- An Undo history list.
+- A closure.
+- A callback or event listener.
+- A large data structure that has not been cleaned up.
 
-Đây là một nguyên nhân của **memory retention**: chương trình không còn cần dữ liệu theo nghiệp vụ, nhưng vẫn giữ tham chiếu khiến runtime chưa thể thu hồi.
+This is one cause of **memory retention**: the program no longer needs the data in business terms, yet still holds references that prevent the runtime from reclaiming it.
 
-### 8.3. Lifetime và phạm vi truy cập không đồng nghĩa
+### 8.3. Lifetime and accessibility are not synonymous
 
-Một tên cục bộ không còn truy cập được từ mã hiện tại không bảo đảm object đã được hủy ngay. Ngược lại, một con trỏ trong C có thể vẫn chứa một địa chỉ cũ sau khi vùng nhớ được `free`, nhưng object được trỏ tới **không còn lifetime hợp lệ** để truy cập.
+A local name no longer being accessible from current code does not guarantee the object has been destroyed immediately. Conversely, a pointer in C can still hold an old address after the memory region is `free`d, yet the pointed-to object **no longer has a valid lifetime** to access.
 
-Phân biệt **còn bit của địa chỉ** với **còn quyền sử dụng đối tượng** là nền tảng của an toàn bộ nhớ.
+Distinguishing **still having address bits** from **still having permission to use the object** is foundational to memory safety.
 
-## 9. Stack frame, heap, dữ liệu toàn cục và thanh ghi
+## 9. Stack frames, heap, global data, and registers
 
-Một sơ đồ dạy học quen thuộc về không gian địa chỉ của tiến trình:
+A familiar pedagogical diagram of a process's address space:
 
 ~~~text
-Không gian địa chỉ ảo của một tiến trình (minh họa)
+Virtual address space of a process (illustrative)
 
     +-------------------------------------+
-    | Các vùng mapping / thư viện         |
+    | Mapped regions / libraries          |
     +-------------------------------------+
-    | Stack / các vùng cho luồng          |
-    | Khung lời gọi, dữ liệu tạm          |
+    | Stack / per-thread regions          |
+    | Call frames, temporary data         |
     +-------------------------------------+
-    | Heap / vùng cấp phát động           |
-    | Object, cấu trúc dữ liệu            |
+    | Heap / dynamic allocation region    |
+    | Objects, data structures            |
     +-------------------------------------+
-    | Dữ liệu toàn cục / tĩnh             |
+    | Global / static data                |
     +-------------------------------------+
-    | Mã máy / vùng chỉ đọc                |
+    | Machine code / read-only regions    |
     +-------------------------------------+
 
-    Sơ đồ không theo tỷ lệ, không phản ánh
-    địa chỉ hay thứ tự vùng ở mọi hệ điều hành.
+    Diagram is not to scale and does not reflect
+    exact addresses or region order on every OS.
 ~~~
 
-Đây là **mô hình khái niệm**, không phải luật rằng tất cả chương trình và kiến trúc có bố trí giống hệt. Layout thực tế phụ thuộc **hệ điều hành, runtime, ABI, ASLR, bộ cấp phát, bảo vệ bộ nhớ và tối ưu hóa**.
+This is a **conceptual model**, not a rule that all programs and architectures have the exact same layout. Actual layout depends on **operating system, runtime, ABI, ASLR, allocator, memory protection, and optimizations**.
 
-### 9.1. Stack và stack frame
+### 9.1. Stack and stack frames
 
-Khi gọi hàm, nhiều hệ thống lưu một **khung lời gọi** gồm thông tin quay về, tham số, biến cục bộ hoặc dữ liệu tạm, tùy calling convention và tối ưu hóa.
+When calling a function, many systems store a **call frame** containing return information, parameters, local variables, or temporaries, depending on calling conventions and optimizations.
 
 ~~~text
 main()
@@ -618,17 +618,17 @@ main()
                     |
                     +---> parse_course_id()
 
-Khi parse_course_id() trả về, quyền điều khiển
-quay lại validate(), rồi enroll(), rồi main().
+When parse_course_id() returns, control returns
+to validate(), then enroll(), then main().
 ~~~
 
-Những lời gọi lồng nhau thường có thứ tự hoàn tất **LIFO**. Nhưng không nên khẳng định **mọi biến cục bộ đều thực sự nằm trên stack vật lý**: trình biên dịch có thể giữ chúng trong thanh ghi, loại bỏ, hoặc cấp phát ở nơi khác theo ngữ nghĩa ngôn ngữ.
+Nested calls usually complete in **LIFO** order. However, do not claim that **every local variable actually resides on the physical stack**: the compiler can keep them in registers, eliminate them, or allocate them elsewhere while preserving language semantics.
 
 ### 9.2. Heap
 
-**Heap** trong ngữ cảnh bộ nhớ là khu vực/cơ chế cấp phát động cho các object có vòng đời không nhất thiết khớp với một khung lời gọi.
+**Heap** in the memory context is the region/mechanism for dynamic allocation of objects whose lifetimes do not necessarily match a single call frame.
 
-Trong Python, list và dict thường được runtime quản lý như các object cấp phát động; một tên cục bộ có thể chỉ giữ **tham chiếu** đến object đó.
+In Python, lists and dicts are typically managed by the runtime as dynamically allocated objects; a local name may simply hold a **reference** to that object.
 
 ~~~python
 def make_items():
@@ -639,23 +639,23 @@ items = make_items()
 assert items[0] == "L1"
 ~~~
 
-List vẫn tồn tại sau khi hàm kết thúc. `items` không cần là bản sao nội dung của list đặt trong một vùng “stack cục bộ”.
+The list continues to exist after the function finishes. `items` does not need to be a copy of the list's contents placed in a "local stack" region.
 
-### 9.3. Dữ liệu tĩnh và toàn cục
+### 9.3. Static and global data
 
-Trong C, các đối tượng có **static storage duration** có lifetime kéo dài trong quá trình thực thi chương trình theo các quy tắc chuẩn. Trong Python, biến ở namespace module được ràng buộc theo quá trình chạy/import module, nhưng có thể bị gán lại và không nhất thiết tương ứng một ô dữ liệu tĩnh kiểu C.
+In C, objects with **static storage duration** have lifetimes lasting throughout program execution according to standard rules. In Python, variables in a module namespace are bound during module execution/import, but can be rebound and do not necessarily correspond to a C-style static data cell.
 
-### 9.4. Thanh ghi CPU
+### 9.4. CPU registers
 
-CPU có **thanh ghi** giữ các giá trị đang xử lý như toán hạng, chỉ số hoặc địa chỉ. Trình biên dịch có thể đặt một biến nguồn vào thanh ghi, thậm chí không dành riêng một vị trí lưu trữ dài hạn cho nó. Một số biểu thức bị tính trước hoặc loại bỏ khi kết quả không cần.
+A CPU has **registers** that hold values currently being processed, such as operands, indices, or addresses. A compiler can place a source variable in a register, or even not reserve a long-term storage location for it at all. Some expressions are precomputed or eliminated when their results are unnecessary.
 
-Điều đó giúp giải thích vì sao **một tên trong mã nguồn không bảo đảm ánh xạ một–một với một địa chỉ RAM**.
+This helps explain why **a name in source code does not guarantee a one-to-one mapping to a RAM address**.
 
-## 10. C: object tự động, con trỏ và cấp phát động
+## 10. C: automatic objects, pointers, and dynamic allocation
 
-C làm rõ hơn sự khác nhau giữa **giá trị**, **địa chỉ** và **thời gian sống của vùng lưu trữ**.
+C makes the difference between **value**, **address**, and **storage lifetime** even clearer.
 
-### 10.1. Biến cục bộ kiểu `int` và địa chỉ
+### 10.1. An `int` local variable and its address
 
 ~~~c
 #include <stdio.h>
@@ -673,22 +673,22 @@ int main(void) {
 }
 ~~~
 
-Các ký hiệu:
+The symbols:
 
-- `score`: đối tượng có kiểu `int`, giá trị ban đầu 70.
-- `&score`: địa chỉ của object `score` theo ngữ nghĩa C.
-- `pointer`: một **đối tượng con trỏ** giữ giá trị địa chỉ phù hợp.
-- `*pointer`: phép **giải tham chiếu** để truy cập object đang được chỉ tới.
+- `score`: an object of type `int`, initial value 70.
+- `&score`: the address of the `score` object under C semantics.
+- `pointer`: a **pointer object** holding a suitable address value.
+- `*pointer`: the **dereference** operation to access the pointed-to object.
 
-Sau `*pointer = 75`, đọc `score` cho 75. Đây là một dạng **aliasing**: truy cập cùng đối tượng qua tên trực tiếp hoặc qua con trỏ.
+After `*pointer = 75`, reading `score` yields 75. This is a form of **aliasing**: accessing the same object via its direct name or via a pointer.
 
-### 10.2. Địa chỉ không phải số nguyên tùy ý
+### 10.2. Addresses are not arbitrary integers
 
-Không được xem mọi số nguyên như địa chỉ hợp lệ rồi tự giải tham chiếu. Trong C, hợp lệ của một con trỏ phụ thuộc vùng nhớ, kiểu, alignment, lifetime của object và nhiều quy tắc khác. Ép số nguyên không có nguồn gốc phù hợp thành con trỏ rồi đọc từ đó có thể dẫn tới hành vi không xác định hoặc lỗi bảo vệ bộ nhớ.
+You must not treat any arbitrary integer as a valid address and dereference it. In C, pointer validity depends on memory region, type, alignment, object lifetime, and other rules. Casting an integer without a proper origin into a pointer and reading from it can cause undefined behavior or memory protection faults.
 
-`%p` trong `printf` được dùng để hiển thị con trỏ theo cách triển khai; không nên suy luận từ chuỗi in ra rằng đó là **địa chỉ RAM vật lý**.
+`%p` in `printf` displays a pointer in an implementation-defined format; you should not infer from the printed string that it is a **physical RAM address**.
 
-### 10.3. Cấp phát động an toàn với `malloc`/`free`
+### 10.3. Safe dynamic allocation with `malloc`/`free`
 
 ~~~c
 #include <stdlib.h>
@@ -696,7 +696,7 @@ Không được xem mọi số nguyên như địa chỉ hợp lệ rồi tự g
 int main(void) {
     int *score = malloc(sizeof *score);
     if (score == NULL) {
-        return 1;          /* Không cấp phát được */
+        return 1;          /* Allocation failed */
     }
 
     *score = 70;
@@ -704,36 +704,36 @@ int main(void) {
 
     int result = *score;
     free(score);
-    score = NULL;          /* Không giữ con trỏ cũ trong biến này */
+    score = NULL;          /* Do not keep the old pointer in this variable */
 
     return result == 75 ? 0 : 1;
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-1. `malloc` yêu cầu một vùng nhớ đủ chứa một `int`.
-2. Khi thành công, trả con trỏ đến vùng cấp phát.
-3. Chương trình khởi tạo giá trị trước khi đọc.
-4. `free` kết thúc quyền sử dụng vùng cấp phát theo hợp đồng.
-5. Tên `score` được gán `NULL` để tránh vô tình dùng lại con trỏ cũ **trong chính biến ấy**.
+1. `malloc` requests a memory region large enough to hold one `int`.
+2. On success, it returns a pointer to the allocated region.
+3. The program initializes the value before reading it.
+4. `free` ends permission to use the allocated region under the contract.
+5. The name `score` is set to `NULL` to avoid accidentally reusing the old pointer **through that specific variable**.
 
-Việc đặt `score = NULL` **không làm các bản sao khác của con trỏ trở nên hợp lệ** và cũng không tự cập nhật những alias. Nếu `other = score` trước `free`, `other` có thể trở thành **dangling pointer** sau khi giải phóng.
+Setting `score = NULL` **does not make other copies of the pointer valid** and does not automatically update aliases. If `other = score` before `free`, `other` can become a **dangling pointer** after freeing.
 
-### 10.4. Tránh rò rỉ và dùng sau giải phóng
+### 10.4. Avoiding leaks and use-after-free
 
-Các lỗi cần nhận biết:
+Bugs to recognize:
 
-- **Memory leak:** vùng được cấp phát nhưng không còn cách thu hồi theo chương trình, thường do mất con trỏ có quyền quản lý.
-- **Use-after-free:** truy cập vùng nhớ sau khi lifetime của object đã kết thúc.
-- **Double-free:** giải phóng không hợp lệ một vùng đã giải phóng trước đó.
-- **Buffer overflow:** ghi vượt ngoài vùng object được phép truy cập.
+- **Memory leak:** an allocated region with no remaining way to reclaim it programmatically, often from losing the owning pointer.
+- **Use-after-free:** accessing memory after the object's lifetime has ended.
+- **Double-free:** invalidly freeing a region that was already freed earlier.
+- **Buffer overflow:** writing beyond the boundaries of the permitted object region.
 
-Những lỗi này không chỉ làm chương trình sụp đổ; chúng còn có thể là lỗ hổng bảo mật. Không có quy tắc “nếu chưa crash thì con trỏ còn hợp lệ”.
+These bugs do not just crash programs; they can also be security vulnerabilities. There is no rule that "if it hasn't crashed yet, the pointer is still valid."
 
-## 11. Mảng, địa chỉ liên tiếp và phép dịch chỉ số
+## 11. Arrays, contiguous addresses, and index offsets
 
-Trong C, các phần tử của một mảng có cùng kiểu được đặt **liên tiếp theo quy tắc biểu diễn mảng**. Ví dụ:
+In C, elements of an array of the same type are laid out **contiguously according to array representation rules**. For example:
 
 ~~~c
 int scores[3] = {70, 80, 90};
@@ -741,68 +741,68 @@ int first = scores[0];
 int second = scores[1];
 ~~~
 
-Với `sizeof(int)=4` trên một hệ thống cụ thể, địa chỉ đầu của các phần tử có thể cách nhau 4 byte. Nhưng **không được giả định mọi hệ thống đều có `int` 4 byte**.
+With `sizeof(int)=4` on a specific system, the starting addresses of consecutive elements may be 4 bytes apart. However, **do not assume every system has 4-byte `int`s**.
 
-### 11.1. Công thức địa chỉ trong mô hình mảng liên tiếp
+### 11.1. Address formula in the contiguous array model
 
-Nếu phần tử có kích thước \(w\) byte và phần tử đầu có địa chỉ cơ sở \(B\), phần tử thứ \(i\) ở:
+If an element has size \(w\) bytes and the first element has base address \(B\), the \(i\)-th element is at:
 
 \[
 \operatorname{addr}(a[i])=B+i\cdot w
 \]
 
-trong mô hình tuyến tính phù hợp, với \(0\le i<n\).
+in the appropriate linear model, for \(0\le i<n\).
 
-Ví dụ \(B=1000\), \(w=4\):
+Example with \(B=1000\), \(w=4\):
 
 ~~~text
-Phần tử         a[0]       a[1]       a[2]
-Địa chỉ         1000       1004       1008
-Giá trị           70         80         90
+Element         a[0]       a[1]       a[2]
+Address         1000       1004       1008
+Value             70         80         90
 ~~~
 
-Đây là **giả lập địa chỉ** phục vụ hiểu cách tính offset, không phải địa chỉ đo từ chương trình thật.
+These are **simulated addresses** to help understand offset calculation, not addresses measured from a real program.
 
-### 11.2. Vì sao truy cập theo chỉ số thường \(O(1)\)?
+### 11.2. Why is indexed access typically \(O(1)\)?
 
-Với mảng hỗ trợ truy cập trực tiếp, vị trí phần tử được tính từ \(B\), \(i\) và kích thước phần tử bằng số phép toán hằng số. Do đó, trong mô hình RAM với chỉ số hợp lệ, truy cập `a[i]` là \(O(1)\).
+With an array supporting direct access, an element's location is computed from \(B\), \(i\), and the element size in a constant number of operations. Hence, in the RAM model with a valid index, accessing `a[i]` is \(O(1)\).
 
-Nhưng:
+However:
 
-- Dữ liệu có thể chưa nằm trong CPU cache.
-- Phải nạp trang bộ nhớ từ nơi khác hoặc chờ thiết bị.
-- Kiểm tra biên có thể cần thêm thao tác.
-- Giá trị phần tử có thể là object có kích thước phức tạp.
+- Data may not be in CPU cache yet.
+- A memory page may have to be loaded from elsewhere or wait on a device.
+- Bounds checks may require extra operations.
+- Element values may be objects of complex size.
 
-Vì vậy \(O(1)\) không có nghĩa **mọi lần truy cập có độ trễ bằng nhau**.
+Thus \(O(1)\) does not mean **every access has identical latency**.
 
-### 11.3. List Python không phải mảng `int` C
+### 11.3. A Python list is not a C `int` array
 
-Trong CPython phổ biến, `list` quản lý một mảng **tham chiếu đến các đối tượng Python**, không phải tự động lưu mỗi số nguyên Python như một `int` C liên tiếp.
+In standard CPython, `list` manages an array of **references to Python objects**, rather than automatically storing each Python integer as a contiguous C `int`.
 
 ~~~python
 scores = [70, 80, 90]
 assert scores[1] == 80
 ~~~
 
-Các ô tham chiếu có thể nằm liên tiếp trong một vùng dữ liệu nội bộ; những object số nguyên có thể nằm ở vị trí khác. Đây là một **chi tiết triển khai hữu ích để hình dung** của CPython, không phải cam kết layout của mọi trình thông dịch Python.
+The reference slots may lie contiguously in an internal buffer; the integer objects themselves may reside elsewhere. This is a **helpful implementation detail to visualize** for CPython, not a layout guarantee for every Python interpreter.
 
-### 11.4. Đệm bộ nhớ, alignment và endianness
+### 11.4. Memory padding, alignment, and endianness
 
-Biểu diễn một cấu trúc có thể có **padding** để phù hợp yêu cầu alignment. Thứ tự các byte của một giá trị nhiều byte phụ thuộc **endianness** của nền tảng hoặc giao thức.
+A structure's representation may include **padding** to satisfy alignment requirements. The byte order of a multi-byte value depends on the **endianness** of the platform or protocol.
 
-Ví dụ, số 32-bit `0x12345678` có thể nằm theo thứ tự byte:
+For example, the 32-bit number `0x12345678` may be arranged in byte order as:
 
 ~~~text
 Big-endian:     12 34 56 78
 Little-endian:  78 56 34 12
 ~~~
 
-Khi trao đổi dữ liệu qua mạng hoặc ghi tệp nhị phân, cần **định dạng dữ liệu công khai**. Không nên gửi nguyên byte của một `struct` C rồi mặc định máy khác có cùng padding, độ rộng kiểu và thứ tự byte.
+When exchanging data over a network or writing binary files, an **explicit public data format** is required. Do not send raw bytes of a C `struct` assuming another machine shares the same padding, type widths, and byte order.
 
-## 12. Object, tham chiếu và danh tính trong Python
+## 12. Objects, references, and identity in Python
 
-Python có một **mô hình đối tượng**: giá trị mà chương trình thao tác là các object có danh tính, kiểu và giá trị. Những tên trong namespace được ràng buộc với object.
+Python has an **object model**: values manipulated by a program are objects with identity, type, and value. Names in namespaces are bound to objects.
 
 ~~~python
 course = {"id": "CS-101", "open": True}
@@ -812,7 +812,7 @@ assert alias is course
 assert alias["id"] == "CS-101"
 ~~~
 
-### 12.1. Đối tượng có thể được chia sẻ bởi nhiều cấu trúc
+### 12.1. An object can be shared by multiple structures
 
 ~~~python
 lesson = {"title": "Biến và bộ nhớ"}
@@ -825,13 +825,13 @@ assert catalog[0]["title"] == "Biến, vị trí và giá trị"
 assert featured["lesson"]["title"] == "Biến, vị trí và giá trị"
 ~~~
 
-`catalog`, `featured` và `lesson` đều giữ đường tham chiếu đến **cùng dictionary**. Đây là một **đồ thị đối tượng**, không phải một bảng trong đó mọi cấu trúc tự động sở hữu bản sao.
+`catalog`, `featured`, and `lesson` all hold reference paths to **the same dictionary**. This is an **object graph**, not a table in which every structure automatically owns a copy.
 
-### 12.2. Garbage collection và tham chiếu
+### 12.2. Garbage collection and references
 
-Trong CPython, cơ chế quản lý bộ nhớ thường bao gồm **đếm tham chiếu** và một bộ thu gom để xử lý những chu trình tham chiếu thích hợp. Những triển khai Python khác có thể dùng chiến lược khác.
+In CPython, memory management typically includes **reference counting** and a collector to handle appropriate reference cycles. Other Python implementations may use different strategies.
 
-Không nên viết mã phụ thuộc vào giả định “ngay khi `del x` thì object chắc chắn được thu hồi và tài nguyên ngoài được đóng lập tức”.
+Do not write code relying on the assumption that "immediately upon `del x`, the object is definitely reclaimed and external resources are closed at once."
 
 ~~~python
 items = ["L1"]
@@ -841,17 +841,17 @@ del items
 assert alias == ["L1"]
 ~~~
 
-`del items` loại **binding tên `items`** ở phạm vi đó; object list vẫn có thể truy cập qua `alias`. Nếu cần đóng tệp, socket hoặc giao dịch đúng lúc, hãy dùng **context manager/đóng tường minh**, không trông chờ thời điểm garbage collection.
+`del items` removes **the binding of the name `items`** in that scope; the list object remains accessible through `alias`. When you need to close a file, socket, or transaction on time, use **context managers/explicit closing**, rather than waiting for garbage collection timing.
 
-### 12.3. Bộ nhớ của object không bằng bộ nhớ của tên
+### 12.3. Object memory is not equal to name memory
 
-Một danh sách lớn có thể được nhiều tên tham chiếu. Nếu tạo `backup = original`, việc gán **không tự sao chép hàng triệu phần tử**. Nếu dùng `backup = original.copy()`, sẽ tạo một container mới và sao chép tham chiếu các phần tử ở mức ngoài.
+A large list can be referenced by many names. If you do `backup = original`, the assignment **does not automatically copy millions of elements**. If you use `backup = original.copy()`, it creates a new container and copies the element references at the outer level.
 
-Chi phí bộ nhớ do đó phụ thuộc **số object thực sự được tạo** và cách dữ liệu được chia sẻ, không chỉ số tên biến.
+Memory cost therefore depends on **how many objects are actually created** and how data is shared, not just the number of variable names.
 
-## 13. Sao chép nông, sao chép sâu và đồ thị đối tượng
+## 13. Shallow copy, deep copy, and object graphs
 
-Giả sử hồ sơ khóa học chứa danh sách bài học:
+Suppose a course profile contains a list of lessons:
 
 ~~~python
 profile = {
@@ -860,16 +860,16 @@ profile = {
 }
 ~~~
 
-### 13.1. Gán tên: không tạo bản sao
+### 13.1. Name assignment: does not create a copy
 
 ~~~python
 alias = profile
 assert alias is profile
 ~~~
 
-Mọi sửa đổi trên object `profile` cũng được quan sát qua `alias`.
+Any modification to the `profile` object is also observed through `alias`.
 
-### 13.2. Sao chép nông
+### 13.2. Shallow copy
 
 ~~~python
 shallow = profile.copy()
@@ -884,9 +884,9 @@ shallow["lessons"][0]["done"] = True
 assert profile["lessons"][0]["done"] is True
 ~~~
 
-Dictionary ngoài là object mới, nhưng **danh sách và dictionary lồng bên trong vẫn được chia sẻ**.
+The outer dictionary is a new object, but **the nested list and dictionary remain shared**.
 
-### 13.3. Sao chép sâu
+### 13.3. Deep copy
 
 ~~~python
 import copy
@@ -903,22 +903,22 @@ assert original["lessons"][0]["done"] is False
 assert deep["lessons"][0]["done"] is True
 ~~~
 
-`deepcopy` cố tạo các bản sao thích hợp của những object được tham chiếu theo cơ chế Python, có ghi nhớ để xử lý một số cấu trúc chia sẻ/chu trình. Nhưng nó **không thể được coi là nhân bản độc lập mọi tài nguyên** như socket, kết nối database, tiến trình hoặc lock. Một số kiểu tự định nghĩa còn có quy tắc sao chép riêng.
+`deepcopy` attempts to create appropriate copies of referenced objects according to Python's mechanism, keeping a memo to handle certain shared/cyclic structures. However, it **cannot be assumed to independently duplicate every resource** such as sockets, database connections, processes, or locks. Some custom types also define custom copying rules.
 
-### 13.4. Chọn sao chép hay chia sẻ
+### 13.4. Choosing between copying and sharing
 
-| Phương án | Khi nào hữu ích | Đánh đổi |
+| Option | When useful | Trade-offs |
 | --- | --- | --- |
-| Gán cùng tham chiếu | Cần phối hợp trên cùng một object | Các sửa đổi có thể lan tới nhiều người giữ tham chiếu |
-| Shallow copy | Cần một container ngoài mới, phần tử bất biến hoặc cố ý chia sẻ | Object lồng mutable vẫn chia sẻ |
-| Deep copy | Cần snapshot độc lập của cấu trúc có thể sao chép | Tốn thời gian/bộ nhớ và có giới hạn với tài nguyên đặc biệt |
-| Dữ liệu bất biến / phiên bản hóa | Muốn giá trị ổn định, dễ so sánh phiên bản | Có thể có chi phí tạo bản mới hoặc cấu trúc hỗ trợ |
+| Assigning the same reference | Need coordination on the same object | Edits can propagate to multiple reference holders |
+| Shallow copy | Need a new outer container, immutable elements, or intentional sharing | Nested mutable objects remain shared |
+| Deep copy | Need an independent snapshot of a copyable structure | Costs time/memory and has limits with special resources |
+| Immutable / versioned data | Want stable values, easy version comparison | May incur cost of creating new versions or supporting structures |
 
-Trong ứng dụng Undo/Redo, **lưu alias** thay vì snapshot của trạng thái mutable là lỗi phổ biến: sửa hiện tại đồng thời sửa luôn “lịch sử”.
+In Undo/Redo applications, **storing an alias** instead of a snapshot of mutable state is a common bug: editing the current state simultaneously alters "history."
 
-## 14. Closure: biến có thể tồn tại lâu hơn lời gọi tạo ra nó
+## 14. Closures: variables can outlive the call that created them
 
-Ở phần scope, ta đã thấy `nonlocal`. Xét thêm một ví dụ: tạo các bộ đếm độc lập.
+In the scope section, we saw `nonlocal`. Consider another example: creating independent counters.
 
 ~~~python
 def make_counter(start: int = 0):
@@ -941,17 +941,17 @@ assert counter_b() == 101
 assert counter_a() == 4
 ~~~
 
-Lời gọi `make_counter()` đã kết thúc, nhưng hàm `increment` được trả về vẫn có thể truy cập binding `count` thuộc môi trường bao ngoài. Mỗi lần tạo counter có **một môi trường riêng** và do đó một tiến trình thay đổi trạng thái riêng.
+The call `make_counter()` has finished, yet the returned `increment` function can still access the `count` binding belonging to the enclosing environment. Each created counter has **its own environment** and therefore an independent state transition sequence.
 
-### 14.1. Vì sao tên cục bộ không nhất thiết bị mất sau `return`?
+### 14.1. Why aren't local names necessarily lost after `return`?
 
-Trong mô hình đơn giản “biến cục bộ nằm trên stack”, có thể tưởng tượng `count` sẽ biến mất cùng stack frame của `make_counter`. Nhưng một closure cần giữ môi trường có thể tiếp tục được tham chiếu; runtime phải thực hiện cách lưu trữ phù hợp với ngữ nghĩa đó.
+In a simple "local variables live on the stack" model, one might imagine `count` disappears with `make_counter`'s stack frame. However, a closure needs to keep an environment that can continue to be referenced; the runtime must implement storage matching those semantics.
 
-Một triển khai có thể **đưa dữ liệu bị capture ra vùng quản lý có lifetime dài hơn**, hoặc tổ chức nó dưới dạng object môi trường. Đây là ví dụ việc **lifetime không thể được suy ra chỉ từ vị trí tên xuất hiện trong mã nguồn**.
+An implementation may **move captured data to a region with longer lifetime management**, or organize it as an environment object. This illustrates that **lifetime cannot be deduced solely from where a name appears in source code**.
 
-### 14.2. Late binding trong closure của Python
+### 14.2. Late binding in Python closures
 
-Một lỗi nổi tiếng:
+A famous bug:
 
 ~~~python
 funcs = []
@@ -962,9 +962,9 @@ for i in range(3):
 assert [f() for f in funcs] == [2, 2, 2]
 ~~~
 
-Các hàm được tạo trong vòng lặp này đều tra cứu cùng binding `i` trong phạm vi bao quanh khi được **gọi sau đó**; tới lúc gọi, `i` có giá trị cuối cùng 2.
+The functions created in this loop all look up the same `i` binding in the enclosing scope when **called later**; by call time, `i` has its final value of 2.
 
-Nếu muốn chụp **giá trị ở mỗi lần lặp**:
+If you want to capture **the value at each iteration**:
 
 ~~~python
 funcs = []
@@ -975,69 +975,69 @@ for i in range(3):
 assert [f() for f in funcs] == [0, 1, 2]
 ~~~
 
-Ở đây tham số mặc định được đánh giá khi tạo từng lambda, làm mỗi hàm giữ một giá trị mặc định riêng. Với object mutable, **giữ một tham chiếu tại thời điểm tạo** không tự tạo **bản sao sâu** của object đó; phải xét tiếp aliasing.
+Here the default parameter is evaluated when creating each lambda, making each function hold its own default value. With mutable objects, **keeping a reference at creation time** does not automatically create a **deep copy** of that object; you must still consider aliasing.
 
-### 14.3. Closure cũng là một dạng trạng thái
+### 14.3. Closures are also a form of state
 
-Đối với `counter_a`, trạng thái `count` không được công bố trực tiếp nhưng thay đổi sau từng lời gọi. Khi kiểm thử, gọi hai lần liên tiếp có thể cho hai kết quả khác nhau trên **cùng đối tượng hàm**, vì trạng thái đã thay đổi.
+For `counter_a`, the `count` state is not directly exposed, yet changes after each call. When testing, calling the **same function object** twice in a row can return two different results because state has changed.
 
-Nếu cần một hàm **thuần** với cùng đầu vào cho cùng đầu ra, hãy truyền trạng thái vào và trả trạng thái mới thay vì giữ trạng thái ẩn trong closure.
+If you need a **pure** function that produces the same output for the same input, pass state in and return new state instead of keeping hidden state in a closure.
 
-## 15. Quản lý bộ nhớ: cấp phát, thu hồi và quyền sở hữu
+## 15. Memory management: allocation, reclamation, and ownership
 
-Muốn một chương trình chạy bền vững, không chỉ cần tính kết quả đúng mà còn phải quản lý **vòng đời các object và tài nguyên**.
+For a program to run reliably, it must not only compute correct results, but also manage **the lifecycles of objects and resources**.
 
-### 15.1. Ai có quyền sử dụng và giải phóng?
+### 15.1. Who has the right to use and free?
 
-Trong C:
+In C:
 
 ~~~c
 int *numbers = malloc(10 * sizeof *numbers);
 if (numbers == NULL) {
-    /* Báo lỗi và thoát theo hợp đồng */
+    /* Report error and exit per contract */
 } else {
-    /* Khởi tạo và sử dụng các phần tử hợp lệ. */
+    /* Initialize and use valid elements. */
     free(numbers);
     numbers = NULL;
 }
 ~~~
 
-Chương trình có trách nhiệm bảo đảm:
+The program is responsible for ensuring:
 
-- Không dùng vùng nhớ trước khi cấp phát thành công.
-- Không đọc các giá trị chưa khởi tạo.
-- Không truy cập vượt mười phần tử.
-- Không `free` cùng vùng cấp phát sai cách nhiều lần.
-- Không tiếp tục giải tham chiếu sau khi lifetime của vùng cấp phát chấm dứt.
+- Not using the memory region before allocation succeeds.
+- Not reading uninitialized values.
+- Not accessing beyond ten elements.
+- Not calling `free` on the same allocated region improperly multiple times.
+- Not continuing to dereference after the allocated region's lifetime ends.
 
-Khái niệm **ownership** giúp trả lời ai chịu trách nhiệm giải phóng và ai được phép mượn/truy cập vùng nhớ. Các ngôn ngữ và thư viện có thể áp dụng quy tắc khác nhau.
+The concept of **ownership** helps answer who is responsible for freeing and who is permitted to borrow/access the memory region. Different languages and libraries may apply different rules.
 
-### 15.2. Ownership và borrowing trong ngôn ngữ có hệ thống kiểu hỗ trợ
+### 15.2. Ownership and borrowing in languages with supportive type systems
 
-Một số ngôn ngữ, chẳng hạn Rust, thể hiện quyền sở hữu và quyền mượn trong hệ thống kiểu để ngăn nhiều tình huống sử dụng bộ nhớ sai **tại thời điểm biên dịch**.
+Some languages, such as Rust, express ownership and borrowing in the type system to prevent many improper memory usage scenarios **at compile time**.
 
-Không nên đồng nhất:
+Do not equate:
 
-- **Ownership**: quyền và trách nhiệm quản lý dữ liệu.
-- **Mutability**: dữ liệu có được thay đổi hay không.
-- **Aliasing**: có bao nhiêu đường tham chiếu đến dữ liệu.
-- **Lifetime**: dữ liệu hợp lệ trong khoảng thời gian nào.
+- **Ownership**: authority and responsibility for managing data.
+- **Mutability**: whether data can be changed.
+- **Aliasing**: how many reference paths point to the data.
+- **Lifetime**: during what period the data is valid.
 
-Chúng liên quan nhưng là các khái niệm khác nhau. Một đối tượng immutable vẫn có thể được nhiều nơi tham chiếu; một vùng được sở hữu duy nhất vẫn có thể mutable.
+They are related yet distinct concepts. An immutable object can still be referenced from many places; a uniquely owned region can still be mutable.
 
-### 15.3. Garbage collection không phải phép màu
+### 15.3. Garbage collection is not magic
 
-Trong các hệ thống có GC, runtime chịu phần việc thu hồi nhiều object không còn được giữ sống. Nhưng GC **không thay thế**:
+In systems with GC, the runtime handles reclaiming many objects that are no longer kept alive. However, GC **does not replace**:
 
-- Quyết định giữ cache tới bao giờ.
-- Đóng socket và kết nối.
-- Kết thúc giao dịch.
-- Giới hạn lịch sử Undo.
-- Xóa các tham chiếu không còn cần.
+- Deciding how long to keep a cache.
+- Closing sockets and connections.
+- Ending transactions.
+- Bounding Undo history.
+- Clearing references that are no longer needed.
 
-Nếu một danh sách toàn cục cố ý giữ một triệu object, GC thường **không thể đoán rằng ứng dụng muốn bỏ chúng**. Về mặt runtime, chúng vẫn còn được tham chiếu.
+If a global list intentionally retains one million objects, GC generally **cannot guess that the application wants to discard them**. From the runtime's perspective, they are still referenced.
 
-### 15.4. Vòng tham chiếu
+### 15.4. Reference cycles
 
 ~~~python
 a = []
@@ -1047,11 +1047,11 @@ a.append(b)
 b.append(a)
 ~~~
 
-Hai list tham chiếu nhau thành một chu trình. Khi không còn tham chiếu bên ngoài, runtime cần chiến lược xử lý chu trình nếu muốn thu hồi; **đếm tham chiếu thuần túy** không đủ để giải phóng mọi chu trình.
+The two lists reference each other in a cycle. When no external references remain, the runtime needs a cycle-handling strategy if it is to reclaim them; **pure reference counting** is insufficient to free every cycle.
 
-Khả năng và thời điểm thu gom phụ thuộc triển khai, các quy tắc về finalizer và trạng thái chương trình. Không nên xây logic nghiệp vụ dựa vào một thời điểm thu hồi xác định.
+Reclaimability and timing depend on the implementation, finalizer rules, and program state. Do not build business logic around a deterministic reclamation timestamp.
 
-### 15.5. Tài nguyên ngoài bộ nhớ cần vòng đời riêng
+### 15.5. Non-memory resources need their own lifecycles
 
 ~~~python
 def read_course_file(path: str) -> str:
@@ -1059,19 +1059,19 @@ def read_course_file(path: str) -> str:
         return file.read()
 ~~~
 
-`with` làm rõ rằng file được đóng khi thoát khỏi khối theo hợp đồng của context manager. Tương tự, kết nối CSDL hoặc khóa có thể được quản lý trong một phạm vi rõ ràng.
+`with` makes it explicit that the file is closed upon exiting the block under the context manager's contract. Similarly, database connections or locks can be managed within a clear scope.
 
-**Thời điểm không còn object Python** không phải chính sách đủ tin cậy để giải phóng mọi tài nguyên bên ngoài.
+**When a Python object disappears** is not a reliable enough policy for releasing all external resources.
 
-## 16. Trình biên dịch có thể tối ưu hóa biến nguồn
+## 16. Compilers can optimize source variables
 
-Người học thường hình dung:
+Learners often picture:
 
-> “Mỗi khai báo biến tạo đúng một ô RAM, rồi mọi phép gán là ghi vào ô đó.”
+> "Each variable declaration creates exactly one RAM cell, and every assignment writes into that cell."
 
-Đó là một mô hình dạy học có ích cho thuật toán đơn giản, nhưng không phải cam kết của trình biên dịch hoặc runtime hiện đại.
+That is a helpful teaching model for simple algorithms, but not a guarantee from modern compilers or runtimes.
 
-### 16.1. Một ví dụ tính toán có thể không cần ô riêng
+### 16.1. An example computation that may not need a separate cell
 
 ~~~c
 int add_two(int x) {
@@ -1080,11 +1080,11 @@ int add_two(int x) {
 }
 ~~~
 
-Một trình biên dịch tối ưu có thể sinh mã máy **tính x+2 và trả về trực tiếp** mà không tạo vùng RAM riêng cho `y`. Giá trị có thể nằm trong thanh ghi hoặc được tính theo cách khác.
+An optimizing compiler can generate machine code that **computes x+2 and returns it directly** without creating a separate RAM slot for `y`. The value may reside in a register or be computed in another way.
 
-Điều cốt lõi là chương trình phải giữ **hành vi quan sát được** theo ngữ nghĩa ngôn ngữ trong các điều kiện hợp lệ, chứ không nhất thiết giữ mỗi bước lưu trữ đúng như cách người mới học tưởng tượng.
+The core requirement is that the program preserves **observable behavior** under language semantics in valid conditions, not that it keeps every storage step exactly as a beginner imagines.
 
-### 16.2. Tối ưu loại bỏ phép gán không cần thiết
+### 16.2. Eliminating unnecessary assignments
 
 ~~~python
 def compute_score(base: int) -> int:
@@ -1093,29 +1093,29 @@ def compute_score(base: int) -> int:
     return final
 ~~~
 
-Về ngữ nghĩa, hai tên `provisional` và `final` giúp người đọc hiểu các bước. Nhưng một trình biên dịch/JIT có thể lựa chọn biểu diễn các bước bằng **ít vị trí lưu trữ hơn**, khi điều đó không làm đổi hành vi bắt buộc.
+Semantically, the two names `provisional` and `final` help readers understand the steps. However, a compiler/JIT may choose to represent the steps using **fewer storage locations** when doing so does not change required behavior.
 
-Không nên suy ra từ ví dụ Python rằng mọi trình thông dịch đều thực hiện tối ưu giống nhau. Đây là **khả năng của hệ thống biên dịch/thực thi**, không phải một bảo đảm cụ thể về bytecode hoặc assembly.
+Do not infer from the Python example that every interpreter performs identical optimizations. This is a **capability of compilation/execution systems**, not a concrete guarantee about bytecode or assembly.
 
-### 16.3. SSA: nhiều phiên bản của một biến
+### 16.3. SSA: multiple versions of a variable
 
-Trong các dạng biểu diễn trung gian của trình biên dịch, **Static Single Assignment (SSA)** đặt mỗi giá trị được định nghĩa trong một phiên bản tên riêng:
+In compiler intermediate representations, **Static Single Assignment (SSA)** places each defined value in a distinct named version:
 
 ~~~text
-Mã nguồn:
+Source code:
     x = 3
     x = x + 1
     x = x * 2
 
-Cách biểu diễn khái niệm:
+Conceptual representation:
     x_1 = 3
     x_2 = x_1 + 1
     x_3 = x_2 * 2
 ~~~
 
-SSA làm quan hệ **giá trị nào phụ thuộc giá trị nào** rõ hơn, hỗ trợ các phân tích và tối ưu hóa. Những tên `x_1`, `x_2` không có nghĩa runtime nhất thiết phải cấp phát ba ô RAM riêng.
+SSA makes **which value depends on which value** clearer, aiding analyses and optimizations. The names `x_1`, `x_2` do not mean the runtime must allocate three separate RAM cells.
 
-### 16.4. Rẽ nhánh và phép hợp nhất giá trị
+### 16.4. Branching and value merging
 
 ~~~text
 if condition:
@@ -1125,165 +1125,165 @@ else:
 use(x)
 ~~~
 
-Trong SSA, trình biên dịch thường dùng một cơ chế hợp nhất như **phi function** tại điểm hai luồng điều khiển gặp nhau:
+In SSA, the compiler often uses a merging construct such as a **phi function** where two control-flow paths meet:
 
 ~~~text
-nhánh True:  x_1 = 10
-nhánh False: x_2 = 20
-hợp nhất:   x_3 = phi(x_1, x_2)
+True branch:  x_1 = 10
+False branch: x_2 = 20
+merge:        x_3 = phi(x_1, x_2)
 ~~~
 
-`phi` ở đây là **ký hiệu của biểu diễn trung gian**, không phải hàm Python được gọi tại runtime trong mọi cách cài đặt.
+Here `phi` is **intermediate-representation notation**, not a Python function called at runtime in all implementations.
 
-### 16.5. Vì sao debugger có thể báo “optimized out”?
+### 16.5. Why can a debugger report "optimized out"?
 
-Khi chương trình biên dịch tối ưu cao, một tên trong mã nguồn có thể:
+When a program is compiled with high optimization, a name in source code can:
 
-- Chỉ tồn tại trong một khoảng ngắn.
-- Được giữ trong thanh ghi khác nhau theo thời điểm.
-- Được tính lại khi cần.
-- Bị loại bỏ nếu không ảnh hưởng kết quả.
+- Exist for only a short interval.
+- Be held in different registers at different times.
+- Be recomputed when needed.
+- Be eliminated if it does not affect the result.
 
-Debugger có thể không hiển thị giá trị biến tại một vị trí cụ thể, dù tên đó xuất hiện trong mã. Đây không tự động là lỗi của debugger; nó có thể phản ánh **sự khác biệt giữa mô hình mã nguồn và mã máy tối ưu**.
+A debugger may not display a variable's value at a specific point, even though the name appears in code. This is not automatically a debugger bug; it can reflect **the difference between the source-code model and optimized machine code**.
 
-## 17. Bộ nhớ ảo: địa chỉ chương trình không phải địa chỉ RAM vật lý
+## 17. Virtual memory: program addresses are not physical RAM addresses
 
-Trong hệ điều hành hiện đại, một tiến trình thường nhìn thấy **không gian địa chỉ ảo**. CPU cùng cơ chế quản lý bộ nhớ và hệ điều hành ánh xạ những địa chỉ ảo này đến các khung trang vật lý hoặc cơ chế lưu trữ liên quan, khi cần.
+In modern operating systems, a process typically sees a **virtual address space**. The CPU together with memory management hardware and the OS maps these virtual addresses to physical page frames or related storage mechanisms as needed.
 
 ~~~text
-Tiến trình A                  Bộ nhớ vật lý (minh họa)
------------------           ------------------------
-Địa chỉ ảo 0x1000 ----+
-                      +----> khung trang vật lý X
+Process A                     Physical memory (illustrative)
+-----------------           --------------------------------
+Virtual addr 0x1000 --+
+                      +----> physical page frame X
 
-Tiến trình B
+Process B
 -----------------
-Địa chỉ ảo 0x1000 ---------> khung trang vật lý Y
+Virtual addr 0x1000 --------> physical page frame Y
 
-Hai tiến trình có thể dùng cùng GIÁ TRỊ địa chỉ ảo
-nhưng không nhất thiết truy cập cùng bộ nhớ vật lý.
+Two processes can use the same virtual address VALUE
+without necessarily accessing the same physical memory.
 ~~~
 
-Ngược lại, hệ điều hành cũng có thể tạo **vùng bộ nhớ chia sẻ** để nhiều tiến trình ánh xạ tới cùng trang vật lý theo cơ chế đã quy định.
+Conversely, the OS can also create **shared memory regions** so multiple processes map to the same physical pages under specified mechanisms.
 
-### 17.1. Trang bộ nhớ và bảng ánh xạ
+### 17.1. Memory pages and mapping tables
 
-Các vùng bộ nhớ thường được quản lý theo **trang (page)**. Bảng trang và các cấu trúc phần cứng liên quan hỗ trợ dịch địa chỉ, kiểm tra quyền và xử lý truy cập không hợp lệ.
+Memory regions are commonly managed in **pages**. Page tables and related hardware structures support translating addresses, checking permissions, and handling invalid accesses.
 
-Một trang có thể có quyền như:
+A page may have permissions such as:
 
-- Đọc.
-- Ghi.
-- Thực thi.
+- Read.
+- Write.
+- Execute.
 
-Nếu chương trình cố ghi vào vùng chỉ đọc hoặc truy cập một địa chỉ không được ánh xạ hợp lệ, hệ điều hành có thể gửi tín hiệu lỗi/trap hoặc thực hiện cơ chế xử lý khác. Tên và hành vi lỗi phụ thuộc nền tảng.
+If a program tries to write to a read-only region or access an unmapped/invalid address, the operating system may raise an error signal/trap or take other handling actions. Error names and behaviors depend on the platform.
 
-### 17.2. Page fault không luôn là lỗi ứng dụng
+### 17.2. A page fault is not always an application bug
 
-**Page fault** là sự kiện khi một truy cập cần xử lý bởi cơ chế quản lý bộ nhớ; nó có thể:
+A **page fault** is an event when an access requires handling by the memory management mechanism; it can:
 
-- Kích hoạt cấp phát trang theo nhu cầu.
-- Nạp dữ liệu từ nơi lưu trữ nếu vùng ánh xạ cho phép.
-- Phát hiện truy cập không hợp lệ và báo lỗi.
+- Trigger on-demand page allocation.
+- Load data from storage if the mapped region permits.
+- Detect an invalid access and report an error.
 
-Vì vậy không nên đồng nhất **mọi page fault** với “chương trình sai con trỏ”; nhiều page fault được xử lý bình thường để tiếp tục thực thi.
+Therefore, do not equate **every page fault** with "the program has a bad pointer"; many page faults are handled normally to continue execution.
 
-### 17.3. ASLR và địa chỉ thay đổi giữa các lần chạy
+### 17.3. ASLR and addresses changing between runs
 
-**Address Space Layout Randomization (ASLR)** có thể thay đổi vị trí ánh xạ các vùng bộ nhớ giữa các lần chạy nhằm tăng khó khăn cho một số kiểu tấn công.
+**Address Space Layout Randomization (ASLR)** can vary where memory regions are mapped across runs to make certain attacks harder.
 
-Do đó, giá trị số của một địa chỉ được in hôm nay không phải ID đáng tin cho một object ở lần chạy sau. Địa chỉ cũng không phải **khóa nghiệp vụ** để lưu trên CSDL.
+Consequently, the numeric value of an address printed today is not a reliable ID for an object on a subsequent run. An address is also not a **business key** to store in a database.
 
-### 17.4. Bộ nhớ ảo và cấp phát thực tế
+### 17.4. Virtual memory and actual allocation
 
-Một yêu cầu cấp phát có thể được chấp nhận bởi allocator/runtime nhưng bộ nhớ vật lý chưa nhất thiết được cấp ngay theo cách người dùng tưởng. Hệ thống có thể áp dụng **cấp phát theo nhu cầu, paging và nhiều chính sách tài nguyên**.
+An allocation request can be accepted by the allocator/runtime without physical memory necessarily being committed immediately in the way users imagine. The system may apply **on-demand allocation, paging, and various resource policies**.
 
-Không nên kết luận “đã tạo một vùng 1 GiB trong địa chỉ ảo thì chắc chắn tiến trình đang chiếm đúng 1 GiB RAM vật lý”. Cần phân biệt **virtual size**, **resident memory**, lượng object thực dùng và giới hạn hệ thống.
+Do not conclude "having created a 1 GiB region in virtual addresses means the process definitely occupies 1 GiB of physical RAM." You must distinguish **virtual size**, **resident memory**, live object volume, and system limits.
 
-## 18. CPU cache và tính cục bộ dữ liệu
+## 18. CPU cache and data locality
 
-Ngay cả khi hai cách lưu trữ có cùng độ phức tạp tiệm cận, tốc độ thực tế vẫn có thể rất khác do **tính cục bộ bộ nhớ (memory locality)**.
+Even when two storage approaches have the same asymptotic complexity, real-world speed can differ greatly due to **memory locality**.
 
-### 18.1. Mảng liên tiếp và danh sách liên kết
+### 18.1. Contiguous arrays and linked lists
 
 ~~~text
-Mảng:
+Array:
   [A][B][C][D][E][F]
    ^  ^  ^  ^
-  Các phần tử ở gần nhau
+  Elements are close together
 
-Danh sách liên kết:
+Linked list:
   [A,next] ----> [B,next] ----> [C,next]
-     ở X            ở Y           ở Z
-  Các nút có thể phân tán trong bộ nhớ
+    at X           at Y           at Z
+  Nodes can be scattered in memory
 ~~~
 
-Đọc mảng theo thứ tự có thể tận dụng cache và prefetching tốt hơn, vì dữ liệu gần nhau. Danh sách liên kết cần theo con trỏ đến nút tiếp theo; các nút có thể nằm xa nhau, làm độ trễ truy cập lớn hơn.
+Reading an array sequentially can take better advantage of caches and prefetching because data is nearby. A linked list must follow pointers to the next node; nodes may be far apart, increasing access latency.
 
-### 18.2. Độ phức tạp và thực nghiệm
+### 18.2. Complexity and empirical behavior
 
-Với mảng có \(n\) phần tử:
+For an array of \(n\) elements:
 
-- Truy cập theo chỉ số trong mô hình RAM thường \(O(1)\).
-- Quét một lượt thường \(O(n)\).
+- Indexed access in the RAM model is typically \(O(1)\).
+- A single scan is typically \(O(n)\).
 
-Nhưng biểu thức \(O(n)\) **không mô tả** số lần cache miss, độ rộng băng thông bộ nhớ, vectorization hay chi phí page fault.
+However, the expression \(O(n)\) **does not describe** cache misses, memory bandwidth, vectorization, or page fault costs.
 
-Một chương trình có ít phép toán hơn nhưng truy cập bộ nhớ ngẫu nhiên có thể chạy chậm hơn chương trình quét tuyến tính, tùy dữ liệu và phần cứng.
+A program with fewer arithmetic operations but random memory accesses can run slower than one performing a linear scan, depending on data and hardware.
 
-### 18.3. Tại sao “dữ liệu giống nhau” chưa chắc dùng bộ nhớ giống nhau?
+### 18.3. Why might "the same data" not use the same memory?
 
-Một triệu số nguyên có thể được lưu:
+One million integers can be stored:
 
-- Dưới dạng `list` tham chiếu các object `int` Python.
-- Trong mảng số có kiểu cố định của một thư viện.
-- Trong tệp nhị phân memory-mapped.
-- Trong bảng CSDL có chỉ mục và metadata.
+- As a `list` referencing Python `int` objects.
+- In a fixed-type numeric array from a library.
+- In a memory-mapped binary file.
+- In a database table with indexes and metadata.
 
-Các lựa chọn có **mô hình object, overhead, layout, độ chính xác kiểu và cách truy cập khác nhau**. So sánh bộ nhớ phải chỉ ra **biểu diễn cụ thể**, không chỉ nói “một triệu số”.
+These options have **different object models, overhead, layout, type precision, and access patterns**. Comparing memory requires specifying the **concrete representation**, not just saying "one million numbers."
 
-## 19. Thực thi đồng thời: cùng dữ liệu, nhiều luồng đọc/ghi
+## 19. Concurrent execution: same data, multiple threads reading/writing
 
-Một chương trình đơn luồng có thể được suy luận theo chuỗi:
+A single-threaded program can be reasoned about sequentially:
 
 \[
 S_0\to S_1\to S_2.
 \]
 
-Nhưng nếu hai luồng/tiến trình thao tác trên một trạng thái được chia sẻ, các phép đọc và ghi có thể **xen kẽ** theo những cách khác nhau.
+However, if two threads/processes operate on shared state, reads and writes can **interleave** in different ways.
 
 ### 19.1. Lost update
 
-Giả sử biến dùng chung `completed_count = 0`. Hai tác vụ đều thực hiện logic:
+Suppose a shared variable `completed_count = 0`. Two tasks both execute the logic:
 
 ~~~text
-đọc completed_count
-cộng 1
-ghi completed_count
+read completed_count
+add 1
+write completed_count
 ~~~
 
-Một lịch thực thi:
+One execution schedule:
 
 ~~~text
-Tác vụ A: đọc 0
-Tác vụ B: đọc 0
-Tác vụ A: tính 1
-Tác vụ B: tính 1
-Tác vụ A: ghi 1
-Tác vụ B: ghi 1
+Task A: read 0
+Task B: read 0
+Task A: compute 1
+Task B: compute 1
+Task A: write 1
+Task B: write 1
 ~~~
 
-Kết quả là **1** dù có hai yêu cầu tăng. Đây là **lost update**.
+The result is **1** despite two increment requests. This is a **lost update**.
 
-### 19.2. Một dòng `+=` không tự bảo đảm nguyên tử
+### 19.2. A single line `+=` does not automatically guarantee atomicity
 
 ~~~python
 completed_count += 1
 ~~~
 
-Biểu thức này có thể bao gồm các thao tác đọc, tính và ghi ở mức thực thi. Không được dựa vào việc nó chỉ có một dòng mã hoặc vào chi tiết tình cờ của một phiên bản runtime để chứng minh nó là **một hành động nguyên tử** trước mọi luồng.
+This expression can comprise separate read, compute, and write operations at the execution level. Do not rely on it being a single line of code or on accidental details of a runtime version to prove it is **an atomic action** across threads.
 
-### 19.3. Khóa bảo vệ trạng thái trong cùng tiến trình
+### 19.3. Locks protect state within the same process
 
 ~~~python
 import threading
@@ -1308,78 +1308,78 @@ counter.increment()
 assert counter.get() == 1
 ~~~
 
-Khi tất cả luồng cùng tuân thủ giao diện này đối với **cùng một instance**, khóa bảo vệ phép cập nhật đọc–sửa–ghi. Cơ chế này **không đồng bộ nhiều tiến trình độc lập** đang giữ các bản sao trạng thái, hoặc các máy khác nhau qua mạng.
+When all threads follow this interface for **the same instance**, the lock protects the read–modify–write update. This mechanism **does not synchronize multiple independent processes** holding separate copies of state, or different machines over a network.
 
-### 19.4. Nếu giữ trạng thái trong cơ sở dữ liệu?
+### 19.4. What if state is kept in a database?
 
-Khi số bài hoàn thành được lưu trong CSDL, cần xem xét:
+When completed lesson counts are stored in a database, you must consider:
 
-- Giao dịch.
-- Cập nhật nguyên tử.
-- Ràng buộc duy nhất theo người học và bài học.
-- Chính sách cô lập transaction.
-- Cơ chế retry sau xung đột.
+- Transactions.
+- Atomic updates.
+- Unique constraints per learner and lesson.
+- Transaction isolation policies.
+- Retry mechanisms after conflicts.
 
-Không nên tính `completed_count` chỉ bằng cộng 1 trên một snapshot cũ nếu hai yêu cầu có thể cùng xử lý một bài học. **Lưu tập ID hoàn thành với unique constraint** có thể phản ánh nghiệp vụ “mỗi bài tính một lần” tốt hơn một bộ đếm cộng trừ không được bảo vệ.
+Do not compute `completed_count` solely by adding 1 on a stale snapshot if two requests can process the same lesson simultaneously. **Storing the set of completed IDs with a unique constraint** may reflect the "count each lesson once" business rule better than an unprotected increment counter.
 
-## 20. Memory model: thứ tự nhìn thấy và đồng bộ
+## 20. Memory model: visibility order and synchronization
 
-Khi nhiều luồng dùng dữ liệu chung, vấn đề không chỉ là **hai thao tác tăng bị xen kẽ**. CPU, compiler và runtime còn có thể tối ưu, lưu đệm hoặc sắp xếp thao tác trong phạm vi được ngôn ngữ cho phép.
+When multiple threads share data, the issue is not just **two increments interleaving**. CPUs, compilers, and runtimes can also optimize, buffer, or reorder operations within what the language permits.
 
-### 20.1. Thứ tự mã nguồn không đủ để suy ra thứ tự quan sát giữa luồng
+### 20.1. Source order is insufficient to infer observed order across threads
 
-Giả sử hai biến:
+Suppose two variables:
 
 ~~~text
 data = 0
 ready = false
 ~~~
 
-Một luồng có logic:
+One thread has logic:
 
 ~~~text
 data = 42
 ready = true
 ~~~
 
-Luồng khác:
+Another thread:
 
 ~~~text
 if ready:
     use(data)
 ~~~
 
-Không thể khẳng định mô hình này luôn an toàn trong mọi ngôn ngữ chỉ vì **trong mã nguồn** lệnh ghi `data` đứng trước `ready`. Cần cơ chế **synchronization/happens-before** theo **memory model của ngôn ngữ và nền tảng**.
+You cannot claim this pattern is always safe in every language just because **in source code** the write to `data` precedes `ready`. You need a **synchronization/happens-before** mechanism under **the language and platform's memory model**.
 
-Trong C/C++, truy cập xung đột không được đồng bộ giữa các luồng có thể tạo **data race** với hậu quả nghiêm trọng theo quy tắc ngôn ngữ. Trong Java, C#, Rust, Python hay các runtime khác, cần dùng công cụ đồng bộ được tài liệu hóa, không tự suy diễn từ một sơ đồ chung.
+In C/C++, unsynchronized conflicting accesses across threads can create a **data race** with serious consequences under language rules. In Java, C#, Rust, Python, or other runtimes, use documented synchronization primitives rather than inferring from a generic diagram.
 
-### 20.2. Atomicity, visibility và ordering
+### 20.2. Atomicity, visibility, and ordering
 
-Ba thuộc tính liên quan nhưng khác nhau:
+Three related yet distinct properties:
 
-- **Atomicity:** thao tác được quan sát như một đơn vị không thể bị xen ngang theo hợp đồng.
-- **Visibility:** dữ liệu đã ghi bởi một luồng khi nào được luồng khác nhìn thấy?
-- **Ordering:** những thao tác có thứ tự quan sát được như thế nào?
+- **Atomicity:** an operation is observed as an indivisible unit under the contract.
+- **Visibility:** when is data written by one thread visible to another thread?
+- **Ordering:** in what observable order do operations take effect?
 
-Một phép ghi nguyên tử trên một biến **không tự bảo đảm toàn bộ chuỗi nhiều biến là giao dịch nguyên tử**. Muốn bảo đảm bất biến giữa `count` và `total`, có thể phải đặt cả hai vào cùng vùng khóa, đối tượng immutable thay thế theo một cơ chế nguyên tử, hoặc một giao dịch phù hợp.
+An atomic write to one variable **does not automatically make a multi-variable sequence an atomic transaction**. To preserve an invariant between `count` and `total`, you may need to put both under the same lock, swap an immutable object via an atomic mechanism, or use an appropriate transaction.
 
-### 20.3. Khi nào sử dụng cơ chế nào?
+### 20.3. Which mechanism when?
 
-| Bài toán | Cơ chế thường cân nhắc | Điều cần xác minh |
+| Problem | Mechanisms often considered | What to verify |
 | --- | --- | --- |
-| Nhiều luồng cùng tăng bộ đếm | Lock hoặc atomic counter | Ngữ nghĩa tăng và memory ordering |
-| Một producer, một consumer | Queue đồng thời | Quy tắc đưa/lấy, đóng queue |
-| Nhiều yêu cầu ghi một bản ghi CSDL | Transaction, CAS/version, constraint | Isolation, deadlock, retry |
-| Nhiều tiến trình dùng chung dữ liệu | Shared memory + đồng bộ hoặc CSDL/IPC | Cơ chế đồng bộ xuyên tiến trình |
-| Nhiều máy cập nhật cùng thực thể | Giao thức phân tán, transaction phù hợp | Tính nhất quán, timeout, idempotency |
+| Multiple threads incrementing a counter | Lock or atomic counter | Increment semantics and memory ordering |
+| One producer, one consumer | Concurrent queue | Enqueue/dequeue rules, queue closing |
+| Multiple requests updating a DB row | Transaction, CAS/version, constraint | Isolation, deadlock, retry |
+| Multiple processes sharing data | Shared memory + sync, or DB/IPC | Cross-process synchronization mechanism |
+| Multiple machines updating one entity | Distributed protocol, suitable transaction | Consistency, timeouts, idempotency |
 
-Không có “một lock Python” tự động giải quyết tất cả các tầng.
+There is no "single Python lock" that automatically solves every layer.
 
-## 21. Bộ nhớ, lưu trữ và dữ liệu qua ranh giới tiến trình
+## 21. Memory, storage, and data across process boundaries
 
-Khi một object được serialize ra JSON, ghi vào cơ sở dữ liệu hoặc gửi qua mạng, các **tham chiếu nội bộ trong tiến trình** không còn giữ nguyên ý nghĩa trừ khi giao thức được thiết kế để mô tả quan hệ đó.
+When an object is serialized to JSON, written to a database, or sent over a network, **in-process internal references** no longer retain their meaning unless the protocol is designed to describe those relationships.
 
-### 21.1. Serialization truyền biểu diễn giá trị
+### 21.1. Serialization transmits value representations
 
 ~~~python
 import json
@@ -1397,9 +1397,9 @@ assert restored is not course
 assert restored["completed"] is not course["completed"]
 ~~~
 
-`restored` có giá trị dữ liệu tương đương trong ví dụ, nhưng là **các container mới**. Object identity của Python không được mang nguyên sang JSON.
+`restored` has equivalent data values in the example, but consists of **new containers**. Python's object identity is not carried across into JSON.
 
-### 21.2. JSON không tự giữ mọi quan hệ tham chiếu
+### 21.2. JSON does not automatically preserve all reference relationships
 
 ~~~python
 shared = ["L1"]
@@ -1411,38 +1411,38 @@ assert restored["a"] == restored["b"]
 assert restored["a"] is not restored["b"]
 ~~~
 
-Ban đầu `data["a"]` và `data["b"]` chỉ đến **cùng list**. Khi mã hóa rồi giải mã bằng JSON chuẩn như ví dụ, hai thuộc tính nhận **hai list riêng** có dữ liệu giống nhau.
+Initially `data["a"]` and `data["b"]` pointed to **the same list**. After encoding and decoding with standard JSON as shown, the two attributes receive **two separate lists** with identical data.
 
-Nếu nghiệp vụ cần bảo toàn **tham chiếu chia sẻ** hoặc các chu trình đồ thị, schema cần diễn đạt rõ **ID đối tượng và mối liên hệ**, không trông chờ định dạng JSON thông thường giữ identity trong bộ nhớ.
+If business logic needs to preserve **shared references** or graph cycles, the schema must explicitly express **object IDs and relationships**, rather than expecting standard JSON format to preserve in-memory identity.
 
-### 21.3. Logical ID khác địa chỉ bộ nhớ
+### 21.3. Logical IDs differ from memory addresses
 
-Một khóa học có ID `"CS-101"` có thể:
+A course with ID `"CS-101"` can be:
 
-- Được đọc thành một dict trong tiến trình A.
-- Được đọc thành một object khác trong tiến trình B.
-- Được serialize qua HTTP.
-- Được ghi trong một hàng CSDL.
+- Read into a dict in process A.
+- Read into another object in process B.
+- Serialized over HTTP.
+- Recorded in a database row.
 
-Các object trong RAM khác nhau nhưng cùng đại diện **một thực thể nghiệp vụ** qua định danh ổn định. **Địa chỉ Python `id(obj)` không phải `course_id`**.
+Different objects in RAM represent **one business entity** via a stable identifier. **Python's `id(obj)` address is not `course_id`**.
 
-### 21.4. Dữ liệu CSDL vượt quá lifetime của chương trình
+### 21.4. Database data outlives program lifetime
 
-Một bản ghi đã commit có thể tồn tại khi ứng dụng khởi động lại. Một biến cục bộ tên `course` chỉ là cách một lời gọi **tạm thời biểu diễn** dữ liệu đó. Sửa `course["title"]` trong RAM không nhất thiết sửa CSDL, trừ khi chương trình thực hiện thao tác ghi theo hợp đồng của lớp truy cập dữ liệu.
+A committed record can persist across application restarts. A local variable named `course` is merely how a call **temporarily represents** that data. Modifying `course["title"]` in RAM does not necessarily update the database unless the program performs a write operation per the data-access layer's contract.
 
-Trong ORM, cơ chế theo dõi thay đổi có thể làm việc ghi diễn ra sau đó khi flush/commit. Đó là **hành vi cụ thể của ORM và transaction**, không phải quy tắc của mọi dict hoặc object Python.
+In an ORM, change-tracking mechanisms may cause writes to happen later at flush/commit. That is **specific behavior of the ORM and transaction**, not a rule of every Python dict or object.
 
-### 21.5. Cache và dữ liệu cũ
+### 21.5. Caches and stale data
 
-Hai tiến trình có thể giữ **hai bản sao** của cùng thực thể nghiệp vụ trong RAM ở hai thời điểm khác nhau. Nếu một nơi cập nhật CSDL, bản sao của nơi còn lại không tự biến đổi.
+Two processes can hold **two copies** of the same business entity in RAM at different times. If one updates the database, the other's copy does not transform automatically.
 
-Do đó ngoài kiến thức về bộ nhớ, hệ thống cần quy tắc **cache invalidation, versioning, consistency và đồng bộ trạng thái**.
+Hence, beyond memory knowledge, systems need rules for **cache invalidation, versioning, consistency, and state synchronization**.
 
-## 22. Phân tích chi phí lưu trữ: bao nhiêu bộ nhớ thực sự cần?
+## 22. Storage cost analysis: how much memory is really needed?
 
-Khi phân tích một thuật toán, ta thường xét **độ phức tạp bộ nhớ phụ (auxiliary space)** theo kích thước đầu vào \(n\).
+When analyzing an algorithm, we typically examine **auxiliary space complexity** in terms of input size \(n\).
 
-### 22.1. Bộ cộng dồn: trạng thái không tăng theo \(n\)
+### 22.1. Accumulator: state that does not grow with \(n\)
 
 ~~~python
 def count_completed(flags: list[bool]) -> int:
@@ -1453,24 +1453,24 @@ def count_completed(flags: list[bool]) -> int:
     return count
 ~~~
 
-Ngoài danh sách đầu vào, hàm giữ một bộ đếm và biến lặp (giả định các giá trị và tham chiếu kích thước từ máy trong mô hình chi phí đơn giản).
+Aside from the input list, the function keeps a counter and loop variable (assuming machine-word-sized values and references in a simple cost model).
 
 \[
 S_{\mathrm{aux}}(n)=O(1).
 \]
 
-Thời gian là \(\Theta(n)\) vì phải duyệt toàn bộ \(n\) phần tử trong trường hợp tổng quát.
+Time is \(\Theta(n)\) because all \(n\) elements must be traversed in the general case.
 
-### 22.2. Sao chép danh sách: bộ nhớ phụ tuyến tính
+### 22.2. Copying a list: linear auxiliary memory
 
 ~~~python
 def copy_scores(scores: list[int]) -> list[int]:
     return scores.copy()
 ~~~
 
-Bản sao tạo một container mới với \(n\) ô tham chiếu, nên thường cần \(O(n)\) bộ nhớ bổ sung cho **cấu trúc list ngoài**. Nó không tự sao chép sâu các object bên trong.
+The copy creates a new container with \(n\) reference slots, so it typically needs \(O(n)\) additional memory for **the outer list structure**. It does not automatically deep-copy the inner objects.
 
-### 22.3. Đệ quy và ngăn xếp lời gọi
+### 22.3. Recursion and the call stack
 
 ~~~python
 def recursive_sum(values: list[int], i: int = 0) -> int:
@@ -1479,9 +1479,9 @@ def recursive_sum(values: list[int], i: int = 0) -> int:
     return values[i] + recursive_sum(values, i + 1)
 ~~~
 
-Với danh sách dài \(n\), có thể có \(\Theta(n)\) lời gọi lồng nhau, nên bộ nhớ quản lý lời gọi thường \(O(n)\) theo mô hình mỗi khung dùng \(O(1)\) dữ liệu điều khiển. Python có **giới hạn độ sâu đệ quy**, nên mã này có thể không chạy thành công với \(n\) rất lớn dù thuật toán toán học có tính dừng.
+For a list of length \(n\), there can be \(\Theta(n)\) nested calls, so call management memory is typically \(O(n)\) under a model where each frame uses \(O(1)\) control data. Python has a **recursion depth limit**, so this code may fail to run for very large \(n\) even though the mathematical algorithm terminates.
 
-Nếu dùng vòng lặp:
+If we use a loop:
 
 ~~~python
 def iterative_sum(values: list[int]) -> int:
@@ -1491,21 +1491,21 @@ def iterative_sum(values: list[int]) -> int:
     return total
 ~~~
 
-ta thường tránh được số khung lời gọi tăng tuyến tính. Tuy nhiên, với số nguyên Python lớn, kích thước **giá trị tích lũy** có thể tăng theo số bit và làm mô hình \(O(1)\) theo số lượng object/biến cần được diễn giải cẩn thận.
+we generally avoid call frames growing linearly. However, with large Python integers, the size of the **accumulated value** can grow by bit count, requiring careful interpretation of the \(O(1)\) model by object/variable count.
 
-### 22.4. Bộ nhớ logic và bộ nhớ tiến trình
+### 22.4. Logical memory and process memory
 
-Số object do thuật toán tạo không bằng:
+The number of objects created by an algorithm does not equal:
 
-- RSS của toàn tiến trình.
-- Tổng dung lượng virtual memory.
-- Dung lượng cấp phát nhưng chưa thu hồi cho OS.
-- Dung lượng CPU cache.
-- Dung lượng file hoặc CSDL.
+- The RSS of the entire process.
+- Total virtual memory.
+- Allocated memory not yet returned to the OS.
+- CPU cache size.
+- File or database size.
 
-Một trình cấp phát có thể giữ lại vùng đã từng dùng để tái sử dụng. Vì vậy khi đo bộ nhớ, cần định nghĩa **đang đo phần nào** và không suy luận từ một chỉ số duy nhất.
+An allocator can retain previously used regions for reuse. Therefore, when measuring memory, define **what is being measured** and avoid inferring from a single metric.
 
-### 22.5. `sys.getsizeof` không đo sâu toàn bộ object graph
+### 22.5. `sys.getsizeof` does not deeply measure the whole object graph
 
 ~~~python
 import sys
@@ -1517,13 +1517,13 @@ assert isinstance(outer_size, int)
 assert outer_size > 0
 ~~~
 
-`sys.getsizeof(values)` phản ánh kích thước được object khai báo theo giao diện đó, có thể thêm overhead GC liên quan, **không tự động cộng kích thước tất cả list con và int được tham chiếu**. Để đo đầy đủ phải xác định cách tính **các object chia sẻ**, nếu không rất dễ đếm trùng.
+`sys.getsizeof(values)` reflects the size reported by the object through that interface, possibly plus related GC overhead; it **does not automatically sum the sizes of all referenced sublists and ints**. To measure fully, you must define how to handle **shared objects**, otherwise double-counting easily occurs.
 
-## 23. Công cụ quan sát và gỡ lỗi bộ nhớ
+## 23. Tools for observing and debugging memory
 
-Hiểu mô hình biến và bộ nhớ giúp đặt đúng câu hỏi khi chạy debugger hoặc profiler.
+Understanding variable and memory models helps you ask the right questions when running a debugger or profiler.
 
-### 23.1. Theo dõi identity và trạng thái trong Python
+### 23.1. Tracking identity and state in Python
 
 ~~~python
 values = ["L1"]
@@ -1536,13 +1536,13 @@ values.append("L2")
 print("After:", values, alias)
 ~~~
 
-Kết quả dự kiến cho thấy hai tên cùng tham chiếu một list và cả hai quan sát nội dung sau khi cập nhật.
+The expected output shows two names referencing one list and both observing the contents after the update.
 
-Không cần in `id` mới chứng minh được alias trong ví dụ: toán tử `is` chính là phép kiểm tra **danh tính object**.
+You do not need to print `id` to prove aliasing in the example: the `is` operator is the check for **object identity**.
 
-### 23.2. Snapshot các cấp phát của Python với `tracemalloc`
+### 23.2. Snapshotting Python allocations with `tracemalloc`
 
-Một công cụ thư viện chuẩn của Python:
+A standard Python library tool:
 
 ~~~python
 import tracemalloc
@@ -1559,20 +1559,20 @@ del items
 tracemalloc.stop()
 ~~~
 
-`tracemalloc` theo dõi các khối cấp phát do những cơ chế mà nó quan sát được trong Python; nó **không phải số đo chính xác toàn bộ RAM vật lý của tiến trình** hoặc mọi cấp phát từ extension C. Số byte cụ thể khác nhau giữa phiên bản và môi trường.
+`tracemalloc` tracks allocation blocks via mechanisms it observes in Python; it is **not an exact measurement of all physical RAM of the process** or all allocations from C extensions. Exact byte counts vary across versions and environments.
 
-### 23.3. Debugger và breakpoints
+### 23.3. Debuggers and breakpoints
 
-Khi gặp lỗi:
+When encountering a bug:
 
-1. Dừng trước lệnh nghi ngờ.
-2. Xem **giá trị và kiểu** của biến.
-3. Xem có nhiều tên cùng tham chiếu object hay không.
-4. Thực hiện từng bước.
-5. Xem **trạng thái mới** sau lệnh.
-6. Kiểm tra đường lỗi và tác dụng phụ đã xảy ra.
+1. Pause before the suspected statement.
+2. Inspect the **value and type** of variables.
+3. Check whether multiple names reference the same object.
+4. Step through statements one by one.
+5. Inspect the **new state** after the statement.
+6. Check error paths and side effects that occurred.
 
-Đây là ứng dụng thực tế của mô hình:
+This is a practical application of the model:
 
 \[
 S_{\text{before}}
@@ -1580,18 +1580,18 @@ S_{\text{before}}
 S_{\text{after}}.
 \]
 
-### 23.4. Công cụ tìm lỗi bộ nhớ trong C/C++
+### 23.4. Memory bug detection tools in C/C++
 
-Những môi trường phù hợp có thể dùng:
+Appropriate environments can use:
 
-- **AddressSanitizer (ASan)** để giúp phát hiện nhiều lỗi truy cập vùng nhớ như dùng sau giải phóng và vượt biên.
-- **UndefinedBehaviorSanitizer (UBSan)** để giúp phát hiện một số hành vi không xác định.
-- **Valgrind/Memcheck** trên nền tảng được hỗ trợ để kiểm tra nhiều lỗi đọc/ghi và rò rỉ.
-- **Debugger** để xem call stack, con trỏ và vùng nhớ.
+- **AddressSanitizer (ASan)** to help detect many memory access bugs such as use-after-free and out-of-bounds.
+- **UndefinedBehaviorSanitizer (UBSan)** to help detect certain kinds of undefined behavior.
+- **Valgrind/Memcheck** on supported platforms to check many read/write errors and leaks.
+- **Debuggers** to inspect the call stack, pointers, and memory regions.
 
-Mỗi công cụ có giới hạn và có thể bỏ sót lỗi. Một lần chạy “không có cảnh báo” **không chứng minh chương trình an toàn với mọi đầu vào và mọi lịch thực thi**.
+Every tool has limitations and can miss bugs. A run with "no warnings" **does not prove the program is safe for all inputs and all execution schedules**.
 
-### 23.5. Kiểm thử aliasing và copy
+### 23.5. Testing aliasing and copying
 
 ~~~python
 def test_shallow_copy_shares_nested_list():
@@ -1615,21 +1615,21 @@ def test_deep_copy_independent_nested_list():
     assert snapshot["lessons"] == ["L1", "L2"]
 ~~~
 
-Các test này kiểm tra **ngữ nghĩa thao tác** trên dữ liệu cụ thể, không thay thế đặc tả của một hàm nghiệp vụ có thể giữ cả tài nguyên ngoài hoặc object tùy biến.
+These tests verify **operation semantics** on specific data; they do not replace the specification of a business function that might also hold external resources or custom objects.
 
-## 24. Case study: từ trạng thái trong RAM đến tiến độ học tập bền vững
+## 24. Case study: from in-RAM state to durable learning progress
 
-Hãy thiết kế chức năng “đánh dấu bài học đã hoàn thành” trong nền tảng học tập.
+Let's design a "mark lesson as completed" feature in a learning platform.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Mỗi khóa học có tập bài học hợp lệ \(L\).
-2. Với mỗi người học, tập bài đã hoàn thành \(C\) phải thỏa \(C\subseteq L\).
-3. Đánh dấu lặp lại cùng bài không tăng số bài đã hoàn thành.
-4. Dữ liệu phải tồn tại sau khi tiến trình khởi động lại.
-5. Hai yêu cầu đồng thời không được tạo hai lần hoàn thành cùng một cặp người học–bài học.
+1. Each course has a valid set of lessons \(L\).
+2. For each learner, the set of completed lessons \(C\) must satisfy \(C\subseteq L\).
+3. Repeatedly marking the same lesson must not increase the completed lesson count.
+4. Data must persist after process restarts.
+5. Two concurrent requests must not create two separate completions for the same learner–lesson pair.
 
-### 24.1. Mô hình trong bộ nhớ
+### 24.1. In-memory model
 
 ~~~python
 class CourseProgress:
@@ -1656,16 +1656,16 @@ assert progress.complete("L1") is False
 assert progress.completed_ids() == frozenset({"L1"})
 ~~~
 
-Ở mức object đơn luồng:
+At the single-threaded object level:
 
-- `_all_lessons` tham chiếu tập ID hợp lệ bất biến.
-- `_completed` tham chiếu tập mutable.
-- `complete` thay đổi nội dung tập khi ID hợp lệ và chưa được ghi nhận.
-- `completed_ids` tạo một `frozenset` để không trao quyền sửa tập nội bộ.
+- `_all_lessons` references an immutable set of valid IDs.
+- `_completed` references a mutable set.
+- `complete` mutates the set's contents when the ID is valid and not yet recorded.
+- `completed_ids` creates a `frozenset` so callers are not granted permission to mutate the internal set.
 
-### 24.2. Cần phân biệt “trạng thái của object” và “trạng thái của hệ thống”
+### 24.2. Distinguishing "object state" from "system state"
 
-Nếu có hai worker:
+If there are two workers:
 
 ~~~text
 Worker A:
@@ -1677,11 +1677,11 @@ Worker B:
   complete("L1") -> {"L1"}
 ~~~
 
-Hai worker có thể đều trả **đã thêm mới** theo bản sao RAM của chính mình, trong khi nghiệp vụ muốn một lần hoàn thành duy nhất. Bộ nhớ mỗi tiến trình **không tự đồng bộ**.
+Both workers may return **newly added** according to their own RAM copies, while business logic wants a single completion. Each process's memory **does not synchronize automatically**.
 
-### 24.3. Lưu bằng khóa nghiệp vụ và ràng buộc duy nhất
+### 24.3. Persisting via business keys and unique constraints
 
-Một mô hình CSDL khái niệm:
+A conceptual database model:
 
 ~~~sql
 CREATE TABLE lesson_completions (
@@ -1693,11 +1693,11 @@ CREATE TABLE lesson_completions (
 );
 ~~~
 
-Khóa chính ghép giúp biểu diễn ràng buộc **mỗi người học–khóa học–bài học có nhiều nhất một bản ghi**. Cần thêm các **khóa ngoại, điều kiện hợp lệ, quy tắc phân quyền và nghiệp vụ** phù hợp với schema thực tế.
+The composite primary key expresses the constraint **each learner–course–lesson has at most one record**. You should add **foreign keys, validity checks, authorization rules, and business rules** appropriate to the real schema.
 
-Một cách tiếp cận thao tác ghi là dùng **insert có xử lý xung đột** của hệ CSDL tương ứng, trong một transaction thích hợp. Cú pháp cụ thể khác nhau giữa các hệ quản trị.
+One write approach is using **conflict-handling insert** of the corresponding DBMS within an appropriate transaction. Exact syntax varies across database management systems.
 
-### 24.4. Vị trí lưu trữ có nhiều tầng
+### 24.4. Storage locations have multiple layers
 
 ~~~text
 HTTP request
@@ -1709,110 +1709,110 @@ Application service
     v
 Domain validation
     |
-    | đủ điều kiện, bài học tồn tại?
+    | eligible, lesson exists?
     v
 Database transaction
     |
-    | insert completion nếu chưa có
-    | giữ unique constraint
+    | insert completion if absent
+    | enforce unique constraint
     v
-Commit / từ chối / xung đột
+Commit / reject / conflict
     |
     v
-Response tới client
+Response to client
 ~~~
 
-Trong mỗi tầng, một tên như `lesson_id` có thể là **biến cục bộ khác nhau**, tham chiếu các object chuỗi khác nhau nhưng mang **cùng giá trị định danh nghiệp vụ**. Tính đúng của hệ thống không dựa trên việc những tên ấy có cùng địa chỉ RAM.
+In each layer, a name like `lesson_id` may be a **different local variable** referencing different string objects, yet carrying **the same business identifier value**. System correctness does not rely on those names having the same RAM address.
 
-### 24.5. Phân biệt trạng thái trước và sau commit
+### 24.5. Distinguishing state before and after commit
 
 ~~~text
-Request được parse:
-  mới biết các giá trị đầu vào
+Request parsed:
+  only know the input values
 
-Validation thành công:
-  biết yêu cầu thỏa điều kiện trên dữ liệu đã đọc
+Validation succeeded:
+  know the request satisfies conditions against the data read
 
-INSERT đã thực thi nhưng chưa commit:
-  thay đổi còn phụ thuộc transaction
+INSERT executed but not yet committed:
+  changes still depend on the transaction
 
-Commit thành công:
-  đạt một mốc bền vững theo bảo đảm CSDL
+Commit succeeded:
+  reached a durability milestone under DB guarantees
 
-Client nhận phản hồi:
-  có thể biết kết quả nếu thông điệp được nhận
+Client receives response:
+  can know the outcome if the message is received
 
 Client timeout:
-  chưa chắc biết giao dịch đã commit chưa
+  not sure whether the transaction committed
 ~~~
 
-Một câu lệnh `status = "done"` trong chương trình không thay thế **bảo đảm transaction, idempotency, timeout và đối soát**.
+A statement `status = "done"` in a program does not replace **transaction guarantees, idempotency, timeouts, and reconciliation**.
 
-### 24.6. Bất biến và kiểm thử
+### 24.6. Invariants and testing
 
-Những tính chất cần kiểm tra:
+Properties to test:
 
 \[
 C\subseteq L,\qquad
 0\le |C|\le |L|.
 \]
 
-Và trên CSDL:
+And on the database:
 
-- Không có hai bản ghi cùng khóa nghiệp vụ.
-- ID bài học không hợp lệ bị từ chối.
-- Đánh dấu lại không tăng tổng hoàn thành.
-- Hai yêu cầu song song cùng ID không tạo hai kết quả hoàn thành phân biệt.
-- Đăng ký/hoàn thành không được cấp quyền chỉ vì client tự gửi cờ `is_admin=True`.
+- No two records with the same business key.
+- Invalid lesson IDs are rejected.
+- Re-marking does not increase total completions.
+- Two parallel requests with the same ID do not produce two distinct completion outcomes.
+- Enrollment/completion is not authorized simply because the client sent an `is_admin=True` flag.
 
-Kiểm thử object RAM là cần nhưng **không đủ**; phải kiểm thử transaction và quyền truy cập ở tầng có thẩm quyền.
+Testing RAM objects is necessary but **insufficient**; you must test transactions and authorization at the authoritative layer.
 
-## 25. Những hiểu lầm thường gặp về biến và bộ nhớ
+## 25. Common misconceptions about variables and memory
 
-| Hiểu lầm | Vì sao sai | Cách hiểu chính xác hơn |
+| Misconception | Why it is wrong | More accurate understanding |
 | --- | --- | --- |
-| “Mọi biến tương ứng một ô RAM.” | Có ngôn ngữ dùng binding tới object; compiler có thể giữ giá trị trong thanh ghi hoặc tối ưu bỏ. | Phân biệt ngữ nghĩa tên với triển khai lưu trữ. |
-| “Gán `b = a` sẽ tạo bản sao của object.” | Với Python list/dict, đó là binding thêm một tên tới cùng object. | Dùng copy có hợp đồng rõ khi cần dữ liệu độc lập. |
-| “`==` và `is` giống nhau.” | Một phép so giá trị, một phép so danh tính. | Chọn đúng quan hệ cần kiểm tra. |
-| “Biến local hết phạm vi nên object chắc chắn bị hủy.” | Object có thể được trả ra, lưu trong closure hoặc bị giữ tham chiếu khác. | Scope khác lifetime. |
-| “Object immutable thì các object lồng bên trong cũng immutable.” | Tuple có thể chứa list mutable. | Phân biệt bất biến ngoài và bất biến sâu. |
-| “Địa chỉ ảo in ra là địa chỉ RAM vật lý.” | Hệ điều hành sử dụng ánh xạ bộ nhớ ảo. | Phân biệt địa chỉ tiến trình và địa chỉ vật lý. |
-| “`id` là ID bền vững.” | ID object có ý nghĩa trong runtime và có thể tái sử dụng theo quy tắc. | Dùng khóa nghiệp vụ/UUID khi cần danh tính lâu dài. |
-| “Các biến local C luôn nằm trên stack.” | Trình biên dịch có thể dùng register hoặc tối ưu hóa. | Storage duration và layout thực tế là các khái niệm khác nhau. |
-| “`free(p)` tự làm mọi alias trở thành NULL.” | Các bản sao con trỏ có thể còn giá trị địa chỉ cũ, nhưng không hợp lệ để giải tham chiếu. | Quản lý ownership và lifetime của object. |
-| “Python có GC nên không có memory leak.” | Object có thể bị giữ sống bởi cache/lịch sử hoặc extension. | Quan sát đồ thị tham chiếu và chính sách lưu giữ. |
-| “Hai dòng cập nhật là một giao dịch.” | Ngoại lệ hoặc luồng khác có thể xen giữa. | Dùng transaction/lock theo yêu cầu nguyên tử. |
-| “`x += 1` luôn nguyên tử.” | Ngữ nghĩa phụ thuộc ngôn ngữ, runtime và kiểu dữ liệu. | Dùng đồng bộ được tài liệu hóa khi chia sẻ trạng thái. |
-| “Serialize JSON giữ nguyên object identity.” | JSON truyền dữ liệu, không giữ các tham chiếu Python chung theo mặc định. | Mô hình hóa ID/quan hệ rõ khi cần. |
-| “Bộ nhớ \(O(1)\) nghĩa là tiến trình không tăng RAM.” | Big-O phụ thuộc mô hình, không tính mọi overhead và tài nguyên. | Nêu rõ auxiliary space, object graph và phép đo. |
-| “Đọc `None` nghĩa là địa chỉ 0.” | `None` là object đặc biệt của Python; NULL pointer là khái niệm C khác. | Không đồng nhất giá trị logic giữa các ngôn ngữ. |
-| “Hàm return nghĩa là mọi tác dụng phụ đã bền vững.” | Ghi có thể vẫn ở buffer, chưa commit hoặc chưa tới dịch vụ đích. | Xác định mốc hoàn tất trong hợp đồng I/O. |
+| "Every variable corresponds to one RAM cell." | Some languages use object bindings; compilers can keep values in registers or optimize them out. | Distinguish name semantics from storage implementation. |
+| "Assigning `b = a` creates a copy of the object." | For Python lists/dicts, it binds another name to the same object. | Use copying with a clear contract when independent data is needed. |
+| "`==` and `is` are the same." | One compares values, one compares identity. | Pick the right relation to check. |
+| "A local variable leaves scope, so the object is definitely destroyed." | The object may be returned, stored in a closure, or held by another reference. | Scope differs from lifetime. |
+| "If an object is immutable, nested objects are also immutable." | A tuple can contain a mutable list. | Distinguish outer immutability from deep immutability. |
+| "A printed virtual address is a physical RAM address." | Operating systems use virtual memory mapping. | Distinguish process addresses from physical addresses. |
+| "`id` is a durable ID." | Object IDs are meaningful within the runtime and may be reused under runtime rules. | Use business keys/UUIDs when long-lived identity is needed. |
+| "C local variables always live on the stack." | Compilers can use registers or optimize away. | Storage duration and physical layout are different concepts. |
+| "`free(p)` automatically turns all aliases into NULL." | Pointer copies can still hold the old address value, though invalid to dereference. | Manage object ownership and lifetime. |
+| "Python has GC, so there are no memory leaks." | Objects can be kept alive by caches/history or extensions. | Inspect the reference graph and retention policies. |
+| "Two update statements form one transaction." | Exceptions or other threads can interleave. | Use transactions/locks per atomicity requirements. |
+| "`x += 1` is always atomic." | Semantics depend on language, runtime, and data type. | Use documented synchronization when sharing state. |
+| "JSON serialization preserves object identity." | JSON transfers values and does not preserve shared Python references by default. | Model IDs/relationships explicitly when needed. |
+| "\(O(1)\) memory means the process never increases RAM." | Big-O depends on the model and omits various overheads and resources. | Specify auxiliary space, object graph, and measurements. |
+| "Reading `None` means address 0." | `None` is a special Python object; a NULL pointer is a different C concept. | Do not equate logical values across languages. |
+| "A function returning means all side effects are durable." | Writes may still be buffered, uncommitted, or not yet at the destination service. | Define the completion point in I/O contracts. |
 
-### 25.1. Phương pháp sửa lỗi hiểu sai
+### 25.1. A method for debugging misconceptions
 
-Khi một đoạn mã có biểu hiện bất ngờ, hãy lần lượt hỏi:
+When a piece of code behaves unexpectedly, ask in order:
 
-1. **Tên** nào đang được đọc hoặc gán?
-2. **Giá trị** của biểu thức là gì tại thời điểm đó?
-3. Tên trỏ tới **cùng hay khác object** với tên khác?
-4. Lệnh **tái gán binding** hay **sửa nội dung object**?
-5. **Scope** của tên là gì, **lifetime** của object tới đâu?
-6. Trạng thái nằm trong **RAM, tệp, CSDL hay máy từ xa**?
-7. Có **ngoại lệ, đồng thời hoặc thời điểm commit** ảnh hưởng không?
+1. Which **name** is being read or assigned?
+2. What is the **value** of the expression at that moment?
+3. Does the name point to **the same or a different object** compared to another name?
+4. Does the statement **rebind a binding** or **mutate object contents**?
+5. What is the **scope** of the name, and what is the **lifetime** of the object?
+6. Does the state reside in **RAM, a file, a database, or a remote machine**?
+7. Do **exceptions, concurrency, or commit timing** affect it?
 
-Đặt đúng câu hỏi thường giúp tìm nguyên nhân nhanh hơn việc chỉ thêm `print` vào mọi dòng.
+Asking the right questions usually finds the cause faster than adding `print` to every line.
 
-## 26. Bài tập thực hành có đáp án và phân tích
+## 26. Practice exercises with solutions and analysis
 
-### Bài 1 — Trước và sau phép gán
+### Exercise 1 — Before and after assignment
 
-**Đề:** `x = 5; y = x; x = 8`. Sau cùng `x` và `y` bằng bao nhiêu?
+**Problem:** `x = 5; y = x; x = 8`. What are `x` and `y` at the end?
 
-**Gợi ý giải:** `x=8`, `y=5`. Với số nguyên Python, câu lệnh `y=x` ràng buộc `y` tới object giá trị 5; việc gán lại `x` không làm `y` tự đổi theo.
+**Solution hint:** `x=8`, `y=5`. With Python integers, `y=x` binds `y` to the value-5 object; rebinding `x` does not automatically change `y`.
 
-### Bài 2 — Aliasing list
+### Exercise 2 — List aliasing
 
-**Đề:** Sau các lệnh:
+**Problem:** After the statements:
 
 ~~~python
 a = [1]
@@ -1820,13 +1820,13 @@ b = a
 b.append(2)
 ~~~
 
-giá trị của `a` là gì?
+what is the value of `a`?
 
-**Gợi ý giải:** `[1, 2]`, vì `a` và `b` cùng tham chiếu một list và `append` sửa list đó tại chỗ.
+**Solution hint:** `[1, 2]`, because `a` and `b` reference the same list and `append` mutates that list in place.
 
-### Bài 3 — Gán lại khác cập nhật
+### Exercise 3 — Rebinding vs. updating
 
-**Đề:** So sánh:
+**Problem:** Compare:
 
 ~~~python
 a = [1]
@@ -1834,7 +1834,7 @@ b = a
 a = a + [2]
 ~~~
 
-và:
+and:
 
 ~~~python
 a = [1]
@@ -1842,141 +1842,141 @@ b = a
 a += [2]
 ~~~
 
-`b` có cùng giá trị ở hai trường hợp không?
+Does `b` have the same value in both cases?
 
-**Gợi ý giải:** không. Trường hợp đầu `b=[1]` vì `a` gắn với list mới. Trường hợp sau `b=[1,2]` vì phép `+=` trên list hiện có sửa object được chia sẻ.
+**Solution hint:** No. In the first case `b=[1]` because `a` is bound to a new list. In the second case `b=[1,2]` because `+=` on an existing list mutates the shared object.
 
-### Bài 4 — Đẳng trị và đồng nhất
+### Exercise 4 — Equality and identity
 
-**Đề:** Hai list `[4,5]` được tạo riêng. `a == b` và `a is b` cho gì?
+**Problem:** Two lists `[4,5]` are created separately. What do `a == b` and `a is b` yield?
 
-**Gợi ý giải:** `a == b` đúng vì phần tử tương ứng bằng nhau; `a is b` sai vì hai list là hai object khác nhau.
+**Solution hint:** `a == b` is true because corresponding elements are equal; `a is b` is false because the two lists are different objects.
 
-### Bài 5 — Scope và shadowing
+### Exercise 5 — Scope and shadowing
 
-**Đề:** `name="module"` ở phạm vi module; trong hàm `f` có `name="local"` rồi `return name`. Sau khi gọi `f()`, tên ở module đã đổi chưa?
+**Problem:** `name="module"` at module scope; inside function `f`, `name="local"` then `return name`. After calling `f()`, has the module-level name changed?
 
-**Gợi ý giải:** không. Gán `name` trong hàm tạo binding cục bộ. Nếu không cố ý dùng `global name`, binding module không bị gán lại chỉ vì tên viết giống nhau.
+**Solution hint:** No. Assigning `name` in the function creates a local binding. Without intentionally using `global name`, the module binding is not rebound simply because the spelling matches.
 
-### Bài 6 — Closure giữ trạng thái
+### Exercise 6 — Closures retain state
 
-**Đề:** Vì sao `counter=make_counter()` vẫn tăng mỗi lần gọi dù `make_counter` đã trả về?
+**Problem:** Why does `counter=make_counter()` keep incrementing on each call even after `make_counter` has returned?
 
-**Gợi ý giải:** hàm lồng được trả ra giữ quyền truy cập môi trường bao ngoài chứa binding `count`. Object/môi trường cần thiết có thể sống lâu hơn lời gọi đã tạo nó.
+**Solution hint:** The returned nested function retains access to the enclosing environment containing the `count` binding. Required objects/environments can outlive the call that created them.
 
-### Bài 7 — Late binding
+### Exercise 7 — Late binding
 
-**Đề:** Vòng `for i in range(3): funcs.append(lambda: i)` tạo ba lambda, gọi sau khi vòng lặp kết thúc. Kết quả là gì?
+**Problem:** The loop `for i in range(3): funcs.append(lambda: i)` creates three lambdas, called after the loop finishes. What is the result?
 
-**Gợi ý giải:** `[2,2,2]` vì cùng đọc binding `i` lúc gọi. Muốn `[0,1,2]`, có thể dùng `lambda i=i: i` để giữ giá trị mặc định riêng ở thời điểm tạo.
+**Solution hint:** `[2,2,2]` because all read the `i` binding at call time. To get `[0,1,2]`, you can use `lambda i=i: i` to capture separate default values at creation time.
 
-### Bài 8 — Bản sao nông
+### Exercise 8 — Shallow copy
 
-**Đề:** `source={"items":[1]}` và `clone=source.copy()`. Nếu `clone["items"].append(2)` thì `source["items"]` có đổi không?
+**Problem:** `source={"items":[1]}` and `clone=source.copy()`. If `clone["items"].append(2)`, does `source["items"]` change?
 
-**Gợi ý giải:** có, thành `[1,2]`. Dictionary ngoài khác nhau nhưng list bên trong vẫn được chia sẻ.
+**Solution hint:** Yes, to `[1,2]`. The outer dictionaries are distinct, yet the inner list remains shared.
 
-### Bài 9 — Stack frame và lifetime
+### Exercise 9 — Stack frames and lifetime
 
-**Đề:** Hàm `make_list()` tạo một list rồi trả về. Vì sao list còn dùng được ở người gọi?
+**Problem:** Function `make_list()` creates a list and returns it. Why is the list still usable in the caller?
 
-**Gợi ý giải:** lifetime của object không bắt buộc kết thúc cùng tên cục bộ hoặc stack frame. Người gọi giữ tham chiếu tới object được trả về nên nó vẫn hợp lệ.
+**Solution hint:** An object's lifetime does not have to end with a local name or stack frame. The caller holds a reference to the returned object, so it remains valid.
 
-### Bài 10 — Địa chỉ mảng
+### Exercise 10 — Array address
 
-**Đề:** Trong mô hình mảng liên tiếp, base \(B=4096\), mỗi phần tử 8 byte, địa chỉ phần tử thứ 5 khi đánh chỉ số từ 0 là gì?
+**Problem:** In the contiguous array model, base \(B=4096\), each element 8 bytes, what is the address of the 5th element under 0-based indexing?
 
-**Gợi ý giải:** \(4096+5\cdot8=4136\). Đây là phép tính offset trong mô hình, không phải khẳng định một mảng thực có base đó.
+**Solution hint:** \(4096+5\cdot8=4136\). This is an offset calculation in the model, not a claim that an actual array has that base.
 
-### Bài 11 — Dùng sau `free`
+### Exercise 11 — Use after `free`
 
-**Đề:** Trong C, `p` được cấp phát bằng `malloc`, `q=p`, sau đó `free(p)`. Có thể đọc `*q` không?
+**Problem:** In C, `p` is allocated with `malloc`, `q=p`, then `free(p)`. Can `*q` be read?
 
-**Gợi ý giải:** không. `q` là alias của vùng cấp phát đã hết lifetime; giải tham chiếu là không hợp lệ dù `q` vẫn chứa giá trị con trỏ cũ.
+**Solution hint:** No. `q` is an alias of an allocated region whose lifetime has ended; dereferencing is invalid even though `q` still holds the old pointer value.
 
-### Bài 12 — Bộ nhớ ảo
+### Exercise 12 — Virtual memory
 
-**Đề:** Hai tiến trình cùng in địa chỉ ảo `0x1000`. Chúng có chắc đang cùng sửa một byte RAM?
+**Problem:** Two processes both print the virtual address `0x1000`. Are they guaranteed to be modifying the same RAM byte?
 
-**Gợi ý giải:** không. Mỗi tiến trình có không gian địa chỉ ảo và ánh xạ riêng; cùng số địa chỉ ảo không suy ra cùng trang vật lý. Bộ nhớ chia sẻ phải được thiết lập bằng cơ chế riêng.
+**Solution hint:** No. Each process has its own virtual address space and mappings; the same virtual address number does not imply the same physical page. Shared memory must be set up via a dedicated mechanism.
 
-### Bài 13 — Truy cập list Python
+### Exercise 13 — Accessing Python lists
 
-**Đề:** Vì sao list Python chứa một triệu số có thể dùng nhiều bộ nhớ hơn một mảng số nguyên cố định cùng số phần tử?
+**Problem:** Why can a Python list of one million numbers use more memory than a fixed-type integer array with the same element count?
 
-**Gợi ý giải:** trong CPython thông dụng, list giữ **tham chiếu đến các object số nguyên** cùng overhead quản lý. Mảng số có kiểu cố định thường có thể lưu giá trị dày đặc hơn. Chi phí thực tế phụ thuộc kiểu, runtime và biểu diễn.
+**Solution hint:** In standard CPython, a list holds **references to integer objects** along with management overhead. A fixed-type numeric array can generally store values more densely. Actual cost depends on type, runtime, and representation.
 
-### Bài 14 — \(O(1)\) có luôn nhanh bằng nhau?
+### Exercise 14 — Is \(O(1)\) always equally fast?
 
-**Đề:** Hai phép truy cập mảng theo chỉ số đều \(O(1)\). Tại sao một lần có thể chậm hơn nhiều lần khác?
+**Problem:** Two indexed array accesses are both \(O(1)\). Why can one be much slower than the other?
 
-**Gợi ý giải:** cache hit/miss, page fault, locality, bảo vệ bộ nhớ, tình trạng hệ thống và nhiều yếu tố phần cứng ảnh hưởng độ trễ. Big-O không mô tả mọi hằng số hay chi phí I/O.
+**Solution hint:** Cache hits/misses, page faults, locality, memory protection, system load, and many hardware factors affect latency. Big-O does not capture constants or I/O costs.
 
-### Bài 15 — Lost update
+### Exercise 15 — Lost update
 
-**Đề:** Hai luồng cùng đọc bộ đếm 5, cùng tính 6 rồi ghi 6. Có bao nhiêu lần tăng hợp lệ đã được phản ánh?
+**Problem:** Two threads both read counter 5, both compute 6, and both write 6. How many valid increments are reflected?
 
-**Gợi ý giải:** chỉ một lần trong kết quả cuối, dù hai yêu cầu đã xảy ra. Cần thao tác tăng được đồng bộ hoặc nguyên tử theo hợp đồng.
+**Solution hint:** Only one in the final result, even though two requests occurred. Synchronized or atomic increment operations per the contract are required.
 
-### Bài 16 — Atomicity và nhiều biến
+### Exercise 16 — Atomicity and multiple variables
 
-**Đề:** Một hệ thống lưu `completed_count` và `last_completed_id`. Nếu cập nhật hai trường ở hai bước riêng, điều gì có thể xảy ra?
+**Problem:** A system stores `completed_count` and `last_completed_id`. If the two fields are updated in two separate steps, what can happen?
 
-**Gợi ý giải:** một luồng khác hoặc lỗi giữa chừng có thể quan sát trạng thái chưa nhất quán. Cần xác định bất biến và dùng khóa/giao dịch hoặc cấu trúc phiên bản hóa phù hợp.
+**Solution hint:** Another thread or a mid-way failure can observe an inconsistent state. You must identify invariants and use locks/transactions or suitable versioned structures.
 
-### Bài 17 — Serialization và identity
+### Exercise 17 — Serialization and identity
 
-**Đề:** Một dict có hai khóa cùng tham chiếu một list. Sau `json.dumps` rồi `json.loads`, hai list kết quả có chắc là cùng object không?
+**Problem:** A dict has two keys referencing the same list. After `json.dumps` then `json.loads`, are the two resulting lists guaranteed to be the same object?
 
-**Gợi ý giải:** không. JSON thông thường mô tả các giá trị trong cấu trúc, không giữ quan hệ aliasing Python. Hai giá trị list có thể bằng nhau nhưng là hai object khác nhau.
+**Solution hint:** No. Standard JSON describes structural values and does not preserve Python aliasing relationships. The two list values may be equal while being two distinct objects.
 
-### Bài 18 — ID nghiệp vụ và ID object
+### Exercise 18 — Business ID vs. object ID
 
-**Đề:** Vì sao không dùng `id(course)` để lưu khóa chính của bảng `courses`?
+**Problem:** Why shouldn't `id(course)` be stored as the primary key of a `courses` table?
 
-**Gợi ý giải:** `id` là định danh object trong runtime, có thể khác giữa các tiến trình/lần chạy và có thể được tái sử dụng theo quy tắc. Cần ID nghiệp vụ bền vững do hệ thống định nghĩa.
+**Solution hint:** `id` is a runtime object identifier that can differ across processes/runs and may be reused according to rules. You need a system-defined, durable business ID.
 
-### Bài 19 — Độ phức tạp không gian
+### Exercise 19 — Space complexity
 
-**Đề:** Một hàm duyệt \(n\) giá trị và chỉ giữ `sum` và `count`. Bộ nhớ phụ theo \(n\) là bao nhiêu trong mô hình kích thước từ máy?
+**Problem:** A function iterates over \(n\) values and keeps only `sum` and `count`. What is the auxiliary memory in terms of \(n\) under the machine-word size model?
 
-**Gợi ý giải:** \(O(1)\). Nếu tạo một bản sao toàn bộ list đầu vào, bộ nhớ phụ có thể tăng thành \(O(n)\). Với số nguyên rất lớn, phải tính thêm số bit lưu giá trị.
+**Solution hint:** \(O(1)\). If it created a copy of the entire input list, auxiliary memory could grow to \(O(n)\). For very large integers, the bit count storing the value must also be factored in.
 
-### Bài 20 — Tiến độ lưu CSDL
+### Exercise 20 — Persisting progress in a DB
 
-**Đề:** Hai worker đều có một set RAM rỗng, đều ghi `"L1"` là bài hoàn thành. Vì sao object Python đúng chưa đủ bảo đảm không ghi trùng?
+**Problem:** Two workers each start with an empty RAM set, and both record `"L1"` as a completed lesson. Why isn't having the right Python object enough to prevent duplicate recording?
 
-**Gợi ý giải:** hai tiến trình có bộ nhớ riêng, không thấy thay đổi của nhau. Cần ID nghiệp vụ và ràng buộc duy nhất/giao dịch ở nguồn lưu trữ có thẩm quyền, rồi xử lý xung đột phù hợp.
+**Solution hint:** Two processes have separate memory and do not see each other's updates. You need business IDs and unique constraints/transactions at the authoritative storage source, plus appropriate conflict handling.
 
-## 27. Checklist khi đọc hoặc thiết kế chương trình có trạng thái
+## 27. Checklist when reading or designing stateful programs
 
 ~~~text
-[ ] Tôi phân biệt tên trong mã nguồn với giá trị lúc chạy.
-[ ] Tôi biết đang dùng mô hình biến-ô-nhớ hay tên-tham-chiếu-object.
-[ ] Tôi nhận ra một phép gán tạo binding hay sửa object hiện có.
-[ ] Tôi phân biệt == với is / bằng giá trị với cùng danh tính.
-[ ] Tôi biết hai tên nào là alias của cùng object mutable.
-[ ] Tôi đã xác định scope và lifetime không phải một khái niệm.
-[ ] Tôi hiểu tham số hàm có thể chia sẻ object với người gọi.
-[ ] Tôi có hợp đồng rõ khi hàm sửa đối số hoặc trả snapshot.
-[ ] Tôi không dùng shallow copy khi cần độc lập ở cấu trúc lồng.
-[ ] Tôi không giả định mọi biến nguồn đều có một ô RAM riêng.
-[ ] Tôi biết stack, heap, global storage và register là các mô hình khác.
-[ ] Tôi phân biệt địa chỉ ảo của tiến trình với địa chỉ vật lý.
-[ ] Tôi không dùng id(obj) hoặc địa chỉ làm khóa nghiệp vụ bền vững.
-[ ] Tôi không truy cập vùng C đã free hoặc vượt giới hạn mảng.
-[ ] Tôi có cơ chế thu hồi vùng cấp phát và đóng tài nguyên ngoài.
-[ ] Tôi không tin GC sẽ tự giải phóng cache hoặc lịch sử còn tham chiếu.
-[ ] Tôi biết những trạng thái nào bị chia sẻ giữa luồng/tiến trình.
-[ ] Tôi sử dụng đồng bộ khi đọc-sửa-ghi dữ liệu dùng chung.
-[ ] Tôi không coi nhiều lệnh gán là một giao dịch nguyên tử.
-[ ] Tôi nhận diện dữ liệu trong RAM khác dữ liệu đã commit ở CSDL.
-[ ] Tôi xác định rõ tác dụng phụ sau timeout hoặc yêu cầu retry.
-[ ] Tôi phân tích chi phí cấp phát, sao chép và locality khi cần.
-[ ] Tôi biết chỉ số bộ nhớ đo được có giới hạn gì.
-[ ] Tôi kiểm thử cả trạng thái trước/sau và các trường hợp thất bại.
+[ ] I distinguish names in source code from values at runtime.
+[ ] I know whether I am using a variable-cell model or a name-to-object reference model.
+[ ] I recognize whether an assignment creates a binding or mutates an existing object.
+[ ] I distinguish == from is / value equality from shared identity.
+[ ] I know which names are aliases of the same mutable object.
+[ ] I recognize that scope and lifetime are not the same concept.
+[ ] I understand function parameters can share objects with the caller.
+[ ] I have clear contracts for when a function mutates arguments or returns a snapshot.
+[ ] I do not use shallow copy when independence of nested structures is required.
+[ ] I do not assume every source variable has its own RAM cell.
+[ ] I know stack, heap, global storage, and registers are distinct models.
+[ ] I distinguish a process's virtual addresses from physical addresses.
+[ ] I do not use id(obj) or addresses as durable business keys.
+[ ] I do not access freed C memory or out-of-bounds array positions.
+[ ] I have mechanisms to reclaim allocated regions and close external resources.
+[ ] I do not expect GC to free caches or history that remain referenced.
+[ ] I know which state is shared across threads or processes.
+[ ] I use synchronization when performing read-modify-write on shared data.
+[ ] I do not treat multiple assignment statements as an atomic transaction.
+[ ] I recognize RAM data differs from committed database data.
+[ ] I specify side effects after timeouts or retry requests.
+[ ] I analyze allocation, copying, and locality costs when needed.
+[ ] I know the limitations of measured memory metrics.
+[ ] I test both before/after states and failure cases.
 ~~~
 
-**Kết luận:** Một biến trong mã nguồn là **phương tiện để biểu đạt và truy cập dữ liệu**, không phải một “ô RAM” có hình dạng cố định trong mọi ngôn ngữ. Khi thực thi, cần phân biệt **tên và binding**, **vị trí lưu trữ**, **object và giá trị**, **danh tính và sự bằng nhau**, **phạm vi tên và lifetime của dữ liệu**. Python giúp thấy rõ các quan hệ tham chiếu và aliasing; C giúp thấy trực tiếp địa chỉ, con trỏ và trách nhiệm quản lý vùng nhớ; trình biên dịch cùng hệ điều hành cho thấy lưu trữ thực tế còn chịu tối ưu hóa và bộ nhớ ảo.
+**Conclusion:** A variable in source code is **a means to express and access data**, not a "RAM cell" of fixed shape across all languages. At runtime, you must distinguish **names and bindings**, **storage locations**, **objects and values**, **identity and equality**, and **name scope and data lifetime**. Python clearly shows reference relationships and aliasing; C directly shows addresses, pointers, and memory management responsibilities; compilers and operating systems show that actual storage is also subject to optimizations and virtual memory.
 
-Trong hệ thống thật, trạng thái có thể nằm ở **RAM của một tiến trình, vùng chia sẻ, tệp, CSDL hoặc dịch vụ từ xa**. Một phép gán cục bộ không đồng nghĩa một giao dịch bền vững, và hai phép cập nhật riêng lẻ không mặc nhiên nguyên tử khi thực thi đồng thời. Hiểu đúng những ranh giới này giúp ta **chứng minh thuật toán, chọn cấu trúc dữ liệu, phát hiện lỗi bộ nhớ, kiểm soát tác dụng phụ và thiết kế phần mềm đáng tin cậy**. Câu hỏi thực hành quan trọng nhất luôn là: **“Ở thời điểm này, tên nào tham chiếu đến dữ liệu nào, dữ liệu ấy nằm dưới quyền quản lý của ai, và thao tác tiếp theo có thể thay đổi những gì?”**
+In real systems, state can reside in **a process's RAM, shared regions, files, databases, or remote services**. A local assignment is not synonymous with a durable transaction, and two separate updates are not automatically atomic under concurrent execution. Understanding these boundaries accurately helps us **prove algorithms, choose data structures, detect memory bugs, control side effects, and design reliable software**. The most important practical question is always: **"At this moment, which names reference which data, who manages that data, and what can the next operation change?"**

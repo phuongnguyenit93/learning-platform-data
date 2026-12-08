@@ -1,214 +1,214 @@
-# Chứng minh trực tiếp, phản chứng và phản đảo
+# Direct Proof, Proof by Contradiction, and Proof by Contrapositive
 
-Trong khoa học máy tính, một chương trình chạy được chưa đủ để kết luận rằng nó **luôn cho kết quả đúng**. Một thuật toán tìm kiếm có thể vượt qua hàng trăm bộ dữ liệu thử nhưng vẫn sai ở một trường hợp biên; một điều kiện phân quyền trông hợp lý vẫn có thể cho phép truy cập trái phép. Bên cạnh kiểm thử, ta cần những **lập luận có cấu trúc** để biết từ giả thiết nào có thể suy ra kết luận nào.
+In computer science, a program running without crashing is not enough to conclude that it **always returns the right result**. A search algorithm can pass hundreds of test datasets yet fail on a single edge case; an authorization condition that looks reasonable can still allow unauthorized access. Alongside testing, we need **structured arguments** to know which conclusions follow from which assumptions.
 
-Ba kỹ thuật cơ bản là **chứng minh trực tiếp** (*direct proof*), **chứng minh bằng phản đảo** (*proof by contrapositive*) và **chứng minh phản chứng** (*proof by contradiction*). Chúng cùng dựa trên logic, nhưng khác nhau ở điểm xuất phát và cách đi đến kết luận. Hiểu sự khác biệt giúp diễn giải đặc tả, chứng minh tính đúng của thuật toán, xác định tiền điều kiện và phát hiện các bước suy luận không hợp lệ.
+Three fundamental techniques are **direct proof**, **proof by contrapositive**, and **proof by contradiction**. All three rest on logic, yet differ in their starting point and how they reach the conclusion. Understanding their differences helps interpret specifications, prove algorithm correctness, identify preconditions, and catch invalid reasoning steps.
 
-## 1. Nền tảng: mệnh đề, kéo theo và điều kiện
+## 1. Foundations: Propositions, Implication, and Conditions
 
-Một **mệnh đề** là phát biểu có giá trị chân lý đúng hoặc sai trong cách hiểu đã xác định. Ví dụ:
+A **proposition** is a statement that has a true or false truth value under a defined interpretation. For example:
 
-- \(P\): “Số nguyên \(n\) chia hết cho 6”.
-- \(Q\): “Số nguyên \(n\) chia hết cho 3”.
-- \(P\Rightarrow Q\): “Nếu \(n\) chia hết cho 6 thì \(n\) chia hết cho 3”.
+- \(P\): "Integer \(n\) is divisible by 6".
+- \(Q\): "Integer \(n\) is divisible by 3".
+- \(P\Rightarrow Q\): "If \(n\) is divisible by 6, then \(n\) is divisible by 3".
 
-Đối với một số nguyên bất kỳ, \(P\) và \(Q\) có thể đúng hoặc sai tùy \(n\). Phát biểu kéo theo \(P\Rightarrow Q\) nói rằng **không có trường hợp nào \(P\) đúng nhưng \(Q\) sai**.
+For an arbitrary integer, \(P\) and \(Q\) may be true or false depending on \(n\). The implication \(P\Rightarrow Q\) states that **there is no case where \(P\) is true yet \(Q\) is false**.
 
-### 1.1. Bảng chân trị của phép kéo theo
+### 1.1. Truth Table of Implication
 
 | \(P\) | \(Q\) | \(P\Rightarrow Q\) | \(\neg Q\Rightarrow\neg P\) |
 | --- | --- | --- | --- |
-| Đúng | Đúng | Đúng | Đúng |
-| Đúng | Sai | **Sai** | **Sai** |
-| Sai | Đúng | Đúng | Đúng |
-| Sai | Sai | Đúng | Đúng |
+| True | True | True | True |
+| True | False | **False** | **False** |
+| False | True | True | True |
+| False | False | True | True |
 
-Ký hiệu \(\neg P\) nghĩa là “không \(P\)”. Bảng cho thấy:
+The symbol \(\neg P\) means "not \(P\)". The table shows:
 
 \[
 \boxed{P\Rightarrow Q\ \equiv\ \neg Q\Rightarrow\neg P}
 \]
 
-Hai mệnh đề có **cùng giá trị chân lý trong mọi trường hợp**. Mệnh đề thứ hai gọi là **mệnh đề phản đảo** (*contrapositive*) của mệnh đề thứ nhất. Đây là cơ sở cho phương pháp chứng minh bằng phản đảo.
+The two propositions have **the same truth value in every case**. The second proposition is called the **contrapositive** of the first. This is the foundation of proof by contrapositive.
 
-Một cách viết tương đương khác:
+Another equivalent formulation:
 
 \[
 P\Rightarrow Q\ \equiv\ \neg(P\land\neg Q).
 \]
 
-Nói cách khác, muốn chứng minh “nếu \(P\) thì \(Q\)”, ta có thể chứng minh rằng tình huống **\(P\) đúng và \(Q\) sai là bất khả**. Đây là cách dẫn vào chứng minh phản chứng.
+In other words, to prove "if \(P\) then \(Q\)", we can prove that the situation **\(P\) true and \(Q\) false is impossible**. This leads directly into proof by contradiction.
 
-### 1.2. Phân biệt đảo, phản đảo và phủ định
+### 1.2. Distinguishing Converse, Contrapositive, and Negation
 
-Với phát biểu gốc \(P\Rightarrow Q\):
+For the original statement \(P\Rightarrow Q\):
 
-| Tên | Dạng logic | Có tương đương với phát biểu gốc? |
+| Name | Logical Form | Equivalent to original statement? |
 | --- | --- | --- |
-| Gốc | \(P\Rightarrow Q\) | Chính nó |
-| **Đảo** (*converse*) | \(Q\Rightarrow P\) | **Không nhất thiết** |
-| **Phản đảo** (*contrapositive*) | \(\neg Q\Rightarrow\neg P\) | **Có** |
-| Phủ định của kéo theo | \(P\land\neg Q\) | **Không**; đây là điều kiện khiến phát biểu gốc sai |
+| Original | \(P\Rightarrow Q\) | Itself |
+| **Converse** | \(Q\Rightarrow P\) | **Not necessarily** |
+| **Contrapositive** | \(\neg Q\Rightarrow\neg P\) | **Yes** |
+| Negation of implication | \(P\land\neg Q\) | **No**; this is the condition making the original statement false |
 
-Ví dụ: “Nếu một số chia hết cho 6, nó chia hết cho 3” là đúng. **Mệnh đề đảo** “Nếu chia hết cho 3, nó chia hết cho 6” là sai vì \(9\) là phản ví dụ. **Mệnh đề phản đảo** “Nếu không chia hết cho 3, nó không chia hết cho 6” là đúng.
+Example: "If a number is divisible by 6, it is divisible by 3" is true. The **converse** "If divisible by 3, it is divisible by 6" is false because \(9\) is a counterexample. The **contrapositive** "If not divisible by 3, it is not divisible by 6" is true.
 
-Trong lập trình, lỗi suy luận “\(P\Rightarrow Q\), quan sát thấy \(Q\), nên kết luận \(P\)” gọi là **khẳng định hậu quả** (*affirming the consequent*). Đây là một suy luận không hợp lệ.
+In programming, the reasoning fallacy "\(P\Rightarrow Q\), observe \(Q\), therefore conclude \(P\)" is called **affirming the consequent**. It is an invalid inference.
 
-### 1.3. Điều kiện cần và điều kiện đủ
+### 1.3. Necessary and Sufficient Conditions
 
-Nếu \(P\Rightarrow Q\), thì:
+If \(P\Rightarrow Q\), then:
 
-- \(P\) là **điều kiện đủ** để có \(Q\).
-- \(Q\) là **điều kiện cần** đối với \(P\).
+- \(P\) is a **sufficient condition** for \(Q\).
+- \(Q\) is a **necessary condition** for \(P\).
 
-Ví dụ: “chia hết cho 6” **đủ** để “chia hết cho 3”; “chia hết cho 3” là **cần** để “chia hết cho 6”. Nhưng chia hết cho 3 **chưa đủ** để chia hết cho 6.
+Example: "divisible by 6" **suffices** for "divisible by 3"; "divisible by 3" is **necessary** for "divisible by 6". Yet divisibility by 3 is **not sufficient** for divisibility by 6.
 
-Nếu cả hai chiều \(P\Rightarrow Q\) và \(Q\Rightarrow P\) đều đúng, ta viết \(P\Leftrightarrow Q\), đọc là “\(P\) khi và chỉ khi \(Q\)”. Đây là khẳng định mạnh hơn một kéo theo đơn lẻ.
+If both directions \(P\Rightarrow Q\) and \(Q\Rightarrow P\) hold, we write \(P\Leftrightarrow Q\), read "\(P\) if and only if \(Q\)". This is a stronger claim than a single implication.
 
-## 2. Trước khi chứng minh: phát biểu chính xác điều cần chứng minh
+## 2. Before Proving: State Precisely What Needs to Be Proven
 
-Một lập luận chính xác phụ thuộc vào **miền đang xét** và **giả thiết**.
+A rigorous argument depends on the **domain under consideration** and **assumptions**.
 
-Ví dụ, “Nếu \(n^2\) chẵn thì \(n\) chẵn” cần xác định \(n\) là **số nguyên**. Nếu không xác định miền, các bước “chẵn/lẻ” sẽ thiếu nghĩa trong các tập số khác.
+For example, "If \(n^2\) is even then \(n\) is even" requires specifying that \(n\) is an **integer**. Without specifying the domain, "even/odd" steps lose meaning in other number sets.
 
-Để bắt đầu một chứng minh, hãy ghi:
+To start a proof, write down:
 
-1. **Đối tượng:** số nguyên, mảng đã sắp xếp, cây hữu hạn hay trạng thái hệ thống?
-2. **Tiền đề/giả thiết:** điều gì được coi là đúng trước khi lập luận?
-3. **Kết luận:** chính xác điều gì phải được chứng minh?
-4. **Phạm vi:** đúng với mọi đối tượng, hay chỉ cần tồn tại một đối tượng?
+1. **Objects:** integers, sorted arrays, finite trees, or system states?
+2. **Premises/hypotheses:** what is taken as true prior to reasoning?
+3. **Conclusion:** what precisely must be proven?
+4. **Scope:** true for all objects, or only needing existence of one object?
 
-### 2.1. Lượng từ “mọi” và “tồn tại”
+### 2.1. Quantifiers "For All" and "There Exists"
 
-Hai loại phát biểu rất khác nhau:
+Two very different statement types:
 
 \[
 \forall n\in\mathbb Z:\ P(n)\Rightarrow Q(n)
 \]
 
-nghĩa là “với **mọi** số nguyên \(n\), nếu \(P(n)\) thì \(Q(n)\)”, trong khi:
+means "for **every** integer \(n\), if \(P(n)\) then \(Q(n)\)", whereas:
 
 \[
 \exists n\in\mathbb Z:\ P(n)
 \]
 
-nghĩa là “**tồn tại** ít nhất một số nguyên \(n\) có tính chất \(P(n)\)”.
+means "**there exists** at least one integer \(n\) having property \(P(n)\)".
 
-Để **bác bỏ** một khẳng định “mọi”, chỉ cần tìm **một phản ví dụ** hợp lệ. Để chứng minh một khẳng định “tồn tại”, thường có thể chỉ ra **một nhân chứng cụ thể**. Chỉ kiểm tra vài ví dụ đúng không đủ để chứng minh một phát biểu đúng cho mọi đầu vào.
+To **refute** a "for all" claim, it suffices to find **one valid counterexample**. To prove a "there exists" claim, one can usually exhibit **one concrete witness**. Checking only a few passing examples is insufficient to prove a statement for all inputs.
 
-Chẳng hạn, phát biểu “mọi số nguyên tố đều lẻ” sai vì \(2\) là số nguyên tố chẵn. Một phản ví dụ đã đủ bác bỏ mệnh đề phổ quát này.
+For instance, the statement "all prime numbers are odd" is false because \(2\) is an even prime. One counterexample suffices to refute this universal proposition.
 
-### 2.2. Phản ví dụ khác với phản chứng
+### 2.2. Counterexample Differs from Proof by Contradiction
 
-**Phản ví dụ** (*counterexample*) là một đối tượng cụ thể làm phát biểu tổng quát trở thành sai. **Phản chứng** là một **phương pháp chứng minh** bằng cách tạm giả sử phủ định điều muốn chứng minh rồi suy ra mâu thuẫn.
+A **counterexample** is a concrete object making a universal statement false. **Proof by contradiction** is a **proof method** that temporarily assumes the negation of what is to be proven and derives a contradiction.
 
-Không thể gọi “tìm một ví dụ ngược” là “chứng minh phản chứng” nếu chưa xây dựng một lập luận từ giả định đến mâu thuẫn.
+One cannot call "finding a counterexample" a "proof by contradiction" without constructing an argument from an assumption to a contradiction.
 
-## 3. Chứng minh trực tiếp: bắt đầu từ giả thiết, đi tới kết luận
+## 3. Direct Proof: Start from Hypotheses, Proceed to Conclusion
 
-Với mục tiêu \(P\Rightarrow Q\), **chứng minh trực tiếp** bắt đầu bằng việc giả sử \(P\) đúng, sau đó dùng định nghĩa, phép biến đổi và những kết quả đã biết để suy ra \(Q\).
+For the goal \(P\Rightarrow Q\), a **direct proof** begins by assuming \(P\) is true, then uses definitions, transformations, and known results to deduce \(Q\).
 
-Mẫu lập luận:
+Argument template:
 
 ~~~text
-Mục tiêu: P => Q
+Goal: P => Q
 
-Giả sử P đúng.
-Từ P, suy ra R1.
-Từ R1 và một định nghĩa/định lý đã biết, suy ra R2.
+Assume P is true.
+From P, deduce R1.
+From R1 and a known definition/theorem, deduce R2.
 ...
-Suy ra Q.
-Vậy P => Q.
+Deduce Q.
+Hence P => Q.
 ~~~
 
-Từng bước phải có cơ sở. Không được dùng ngay kết luận \(Q\) như một giả thiết khi đó là điều đang phải chứng minh.
+Every step must be justified. Never use the conclusion \(Q\) as an assumption when it is precisely what must be proven.
 
-### 3.1. Ví dụ: bình phương của số chẵn là số chẵn
+### 3.1. Example: The Square of an Even Number Is Even
 
-**Mệnh đề:** Với mọi số nguyên \(n\), nếu \(n\) chẵn thì \(n^2\) chẵn.
+**Proposition:** For every integer \(n\), if \(n\) is even then \(n^2\) is even.
 
-**Chứng minh trực tiếp:**
+**Direct proof:**
 
-Giả sử \(n\) chẵn. Theo định nghĩa, tồn tại số nguyên \(k\) sao cho \(n=2k\). Khi đó:
+Assume \(n\) is even. By definition, there exists an integer \(k\) such that \(n=2k\). Then:
 
 \[
 n^2=(2k)^2=4k^2=2(2k^2).
 \]
 
-Vì \(2k^2\) là số nguyên, \(n^2\) có dạng \(2m\) với \(m\) nguyên. Do đó \(n^2\) chẵn. Điều phải chứng minh.
+Since \(2k^2\) is an integer, \(n^2\) has the form \(2m\) with integer \(m\). Therefore \(n^2\) is even. Q.E.D.
 
-Điểm cần học ở ví dụ này là **chọn đúng định nghĩa**: “chẵn” không chỉ là một tính chất mô tả bằng lời, mà cung cấp biểu diễn \(n=2k\) để biến đổi đại số.
+The takeaway from this example is **choosing the right definition**: "even" is not merely a verbal description, but provides the representation \(n=2k\) for algebraic manipulation.
 
-### 3.2. Ví dụ: tổng của hai số lẻ là số chẵn
+### 3.2. Example: The Sum of Two Odd Numbers Is Even
 
-**Mệnh đề:** Nếu \(a,b\) là hai số nguyên lẻ thì \(a+b\) chẵn.
+**Proposition:** If \(a,b\) are two odd integers, then \(a+b\) is even.
 
-Giả sử \(a=2r+1\) và \(b=2s+1\), với \(r,s\in\mathbb Z\). Ta có:
+Assume \(a=2r+1\) and \(b=2s+1\), with \(r,s\in\mathbb Z\). We have:
 
 \[
 a+b=(2r+1)+(2s+1)=2(r+s+1).
 \]
 
-Vì \(r+s+1\) là số nguyên, tổng có dạng \(2m\), nên chẵn.
+Since \(r+s+1\) is an integer, the sum has the form \(2m\), so it is even.
 
-### 3.3. Ví dụ: nếu chia hết cho 12 thì chia hết cho 3
+### 3.3. Example: Divisible by 12 Implies Divisible by 3
 
-Giả sử \(12\mid n\), tức tồn tại \(k\in\mathbb Z\) sao cho \(n=12k\). Viết \(n=3(4k)\), suy ra \(3\mid n\). Ta không cần xét thử từng giá trị \(n\): lập luận bằng biến \(k\) bao quát mọi số nguyên thỏa tiền đề.
+Assume \(12\mid n\), meaning there exists \(k\in\mathbb Z\) such that \(n=12k\). Write \(n=3(4k)\), hence \(3\mid n\). We do not need to test individual values of \(n\): reasoning with variable \(k\) covers every integer satisfying the premise.
 
-### 3.4. Khi nào nên chọn chứng minh trực tiếp?
+### 3.4. When to Choose Direct Proof?
 
-Phương pháp trực tiếp thường thuận tiện nếu:
+The direct method is often convenient when:
 
-- Giả thiết cung cấp biểu diễn có thể **biến đổi ngay**, như “chia hết”, “chẵn/lẻ”, “tập con”.
-- Kết luận là một **tính chất có thể dựng ra từ giả thiết**.
-- Thuật toán có **bất biến** được duy trì qua một thao tác rõ ràng.
+- Hypotheses provide a representation ready for **immediate transformation**, such as "divisible", "even/odd", or "subset".
+- The conclusion is a **property constructible from the hypotheses**.
+- An algorithm has an **invariant** maintained across an explicit operation.
 
-Ví dụ trong chương trình: nếu biến đếm ban đầu không âm và hàm chỉ cộng các giá trị không âm, ta có thể suy ra trực tiếp rằng biến đếm không giảm. Tuy nhiên, phải kiểm tra cả **giới hạn kiểu số**: với số nguyên có tràn, biến đếm thực tế có thể không bảo toàn kết luận toán học nếu không có tiền điều kiện thích hợp.
+Example in programming: if a counter starts non-negative and a function adds only non-negative values, we can deduce directly that the counter is non-decreasing. However, check **numeric type bounds** too: with overflowing integers, an actual counter may fail to preserve mathematical conclusions without suitable preconditions.
 
-## 4. Chứng minh bằng phản đảo: chứng minh điều tương đương
+## 4. Proof by Contrapositive: Proving the Equivalent Form
 
-Muốn chứng minh:
+To prove:
 
 \[
 P\Rightarrow Q,
 \]
 
-ta có thể chứng minh:
+we can instead prove:
 
 \[
 \neg Q\Rightarrow\neg P.
 \]
 
-Hai phát biểu này tương đương về logic. Bằng cách bắt đầu từ \(\neg Q\), đôi khi ta có một điều kiện **dễ khai thác hơn** nhiều so với việc bắt đầu từ \(P\).
+These two statements are logically equivalent. By starting from \(\neg Q\), we sometimes obtain a condition **much easier to work with** than starting from \(P\).
 
-Mẫu:
+Template:
 
 ~~~text
-Mục tiêu: P => Q
+Goal: P => Q
 
-Xét mệnh đề phản đảo: (NOT Q) => (NOT P).
-Giả sử NOT Q.
-Qua các bước suy luận hợp lệ, suy ra NOT P.
-Vậy mệnh đề phản đảo đúng.
-Suy ra P => Q.
+Consider the contrapositive: (NOT Q) => (NOT P).
+Assume NOT Q.
+Through valid inference steps, deduce NOT P.
+Thus the contrapositive holds.
+Hence P => Q.
 ~~~
 
-Điểm quan trọng: **phản đảo không phải mệnh đề đảo**. Ta cần đổi chỗ **và đồng thời phủ định cả hai vế**.
+Key point: **the contrapositive is not the converse**. We must swap positions **and simultaneously negate both sides**.
 
-### 4.1. Ví dụ kinh điển: nếu \(n^2\) chẵn thì \(n\) chẵn
+### 4.1. Classic Example: If \(n^2\) Is Even Then \(n\) Is Even
 
-**Mệnh đề cần chứng minh:** Với \(n\in\mathbb Z\), nếu \(n^2\) chẵn thì \(n\) chẵn.
+**Proposition to prove:** For \(n\in\mathbb Z\), if \(n^2\) is even then \(n\) is even.
 
-Gọi:
+Let:
 
-- \(P\): “\(n^2\) chẵn”.
-- \(Q\): “\(n\) chẵn”.
+- \(P\): "\(n^2\) is even".
+- \(Q\): "\(n\) is even".
 
-Mệnh đề phản đảo là: **“Nếu \(n\) không chẵn thì \(n^2\) không chẵn”**. Với số nguyên, “không chẵn” tương đương “lẻ”, nên ta chứng minh:
+The contrapositive is: **"If \(n\) is not even, then \(n^2\) is not even"**. For integers, "not even" is equivalent to "odd", so we prove:
 
-> Nếu \(n\) lẻ thì \(n^2\) lẻ.
+> If \(n\) is odd, then \(n^2\) is odd.
 
-Giả sử \(n=2k+1\) với \(k\in\mathbb Z\). Khi đó:
+Assume \(n=2k+1\) with \(k\in\mathbb Z\). Then:
 
 \[
 \begin{aligned}
@@ -218,184 +218,184 @@ n^2&=(2k+1)^2\\
 \end{aligned}
 \]
 
-Vì \(2k^2+2k\) là số nguyên, \(n^2\) lẻ. Mệnh đề phản đảo đúng, nên mệnh đề ban đầu đúng.
+Since \(2k^2+2k\) is an integer, \(n^2\) is odd. The contrapositive holds, so the original proposition holds.
 
-Ở đây, giả thiết “\(n^2\) chẵn” không trực tiếp cung cấp dạng thuận tiện của \(n\). Bắt đầu từ “\(n\) lẻ” lại cho ngay biểu diễn \(2k+1\).
+Here, the hypothesis "\(n^2\) is even" does not directly give a convenient form for \(n\). Starting from "\(n\) is odd" immediately gives the representation \(2k+1\).
 
-### 4.2. Ví dụ: tích lẻ thì cả hai thừa số đều lẻ
+### 4.2. Example: Odd Product Implies Both Factors Are Odd
 
-**Mệnh đề:** Với \(a,b\in\mathbb Z\), nếu \(ab\) lẻ thì **cả \(a\) và \(b\) đều lẻ**.
+**Proposition:** For \(a,b\in\mathbb Z\), if \(ab\) is odd, then **both \(a\) and \(b\) are odd**.
 
-Để chứng minh bằng phản đảo, phủ định kết luận “\(a\) và \(b\) đều lẻ” là:
+To prove by contrapositive, the negation of "both \(a\) and \(b\) are odd" is:
 
 \[
-\neg(\text{\(a\) lẻ}\land\text{\(b\) lẻ})
-=\text{\(a\) chẵn}\lor\text{\(b\) chẵn}.
+\neg(\text{\(a\) odd}\land\text{\(b\) odd})
+=\text{\(a\) even}\lor\text{\(b\) even}.
 \]
 
-Giả sử có ít nhất một thừa số chẵn. Nếu \(a=2k\) thì \(ab=2(kb)\), chẵn. Nếu \(b=2k\) thì \(ab=2(ak)\), cũng chẵn. Vậy khi có một thừa số chẵn thì tích chẵn, tức **nếu không phải cả hai đều lẻ thì tích không lẻ**. Theo phản đảo, nếu tích lẻ thì cả hai thừa số đều lẻ.
+Assume at least one factor is even. If \(a=2k\) then \(ab=2(kb)\), which is even. If \(b=2k\) then \(ab=2(ak)\), also even. Thus whenever a factor is even, the product is even, meaning **if not both are odd, then the product is not odd**. By contrapositive, if the product is odd, both factors are odd.
 
-Ví dụ này nhắc lại luật De Morgan:
+This example recalls De Morgan's law:
 
 \[
 \neg(A\land B)\equiv(\neg A)\lor(\neg B).
 \]
 
-Khi phủ định một kết luận phức hợp, phải phủ định **cả cấu trúc logic**, không chỉ thay một vài từ.
+When negating a compound conclusion, negate **the entire logical structure**, not just a few words.
 
-### 4.3. Liên hệ với lập trình: điều kiện để được cấp quyền
+### 4.3. Connection to Programming: Access Control Conditions
 
-Giả sử một hàm đáp ứng quy tắc:
+Suppose a function satisfies the rule:
 
 \[
 \text{allowAccess}\Rightarrow
 (\text{authenticated}\land\text{authorized}).
 \]
 
-Mệnh đề phản đảo tương đương:
+Equivalent contrapositive:
 
 \[
 (\neg\text{authenticated}\lor\neg\text{authorized})
 \Rightarrow\neg\text{allowAccess}.
 \]
 
-Quy tắc này có thể giúp thiết kế các ca kiểm thử: chưa xác thực **hoặc** chưa có quyền thì không được cho truy cập. Nhưng cần đặc biệt chú ý chiều suy luận: từ việc “người dùng đã đăng nhập và có quyền” **chưa thể kết luận** hệ thống nhất định phải cho truy cập, nếu còn điều kiện khác như tài khoản bị khóa hoặc tài nguyên tạm ngừng.
+This rule helps design test cases: unauthenticated **or** unauthorized means access must not be granted. Yet pay close attention to inference direction: from "the user is logged in and authorized" one **cannot yet conclude** the system must grant access, if there are other conditions such as a locked account or suspended resource.
 
-Đặc tả bảo mật phải ghi rõ mọi điều kiện liên quan; sử dụng phản đảo không cho phép tự ý thay đổi quy tắc nghiệp vụ.
+Security specifications must list every relevant condition; using the contrapositive does not authorize changing business rules.
 
-## 5. Chứng minh phản chứng: giả sử điều cần bác bỏ và tìm mâu thuẫn
+## 5. Proof by Contradiction: Assume What Is to Be Refuted and Find a Contradiction
 
-**Chứng minh phản chứng** (*reductio ad absurdum*) bắt đầu bằng cách **giả sử phủ định của điều muốn chứng minh**. Từ giả sử này và các giả thiết đã được chấp nhận, ta suy ra một mâu thuẫn, ký hiệu \(\bot\). Vì giả sử dẫn tới điều không thể, ta loại bỏ nó và kết luận điều cần chứng minh.
+**Proof by contradiction** (*reductio ad absurdum*) begins by **assuming the negation of what we want to prove**. From this assumption and accepted hypotheses, we derive a contradiction, denoted \(\bot\). Since the assumption leads to an impossibility, we discard it and conclude the desired statement holds.
 
-Nếu cần chứng minh một mệnh đề \(S\):
+To prove a proposition \(S\):
 
 ~~~text
-Mục tiêu: S
+Goal: S
 
-Tạm giả sử NOT S.
-Từ NOT S và các dữ kiện đã biết, suy ra R.
-Từ đó suy ra một điều không thể, ví dụ R và NOT R.
-Do giả sử NOT S dẫn đến mâu thuẫn, S đúng.
+Temporarily assume NOT S.
+From NOT S and known facts, deduce R.
+From there deduce something impossible, e.g., R and NOT R.
+Since assuming NOT S leads to a contradiction, S holds.
 ~~~
 
-Nếu mục tiêu là \(P\Rightarrow Q\), giả sử để phản chứng là **\(P\land\neg Q\)**. Ta giữ \(P\) vì đó là tiền đề của mệnh đề kéo theo, đồng thời tạm giả sử kết luận \(Q\) sai.
+If the goal is \(P\Rightarrow Q\), the assumption for contradiction is **\(P\land\neg Q\)**. We keep \(P\) because it is the antecedent of the implication, while temporarily assuming the conclusion \(Q\) is false.
 
-Không phải cứ thấy một kết quả “lạ” là mâu thuẫn. Mâu thuẫn phải là điều **không thể đồng thời đúng** trong các giả thiết hợp lệ, chẳng hạn \(R\land\neg R\), một số nguyên vừa chẵn vừa lẻ, hoặc một kết quả trái với định nghĩa đã chứng minh.
+Simply seeing a "strange" result is not a contradiction. A contradiction must be something **impossible to be true simultaneously** under valid assumptions, such as \(R\land\neg R\), an integer being both even and odd, or a result violating a proven definition.
 
-### 5.1. Ví dụ: \(\sqrt{2}\) là số vô tỉ
+### 5.1. Example: \(\sqrt{2}\) Is Irrational
 
-**Mệnh đề:** \(\sqrt 2\) không thể viết thành tỉ số hai số nguyên với mẫu khác 0.
+**Proposition:** \(\sqrt 2\) cannot be written as a ratio of two integers with a non-zero denominator.
 
-**Chứng minh phản chứng:**
+**Proof by contradiction:**
 
-Giả sử ngược lại \(\sqrt 2\) là số hữu tỉ. Khi đó tồn tại số nguyên \(a,b\) với \(b\neq0\) sao cho:
+Assume the contrary, that \(\sqrt 2\) is rational. Then there exist integers \(a,b\) with \(b\neq0\) such that:
 
 \[
 \sqrt2=\frac ab.
 \]
 
-Ta có thể chọn \(a,b\) đã rút gọn sao cho \(\gcd(|a|,|b|)=1\). Bình phương hai vế:
+We may choose \(a,b\) in lowest terms so that \(\gcd(|a|,|b|)=1\). Squaring both sides:
 
 \[
 a^2=2b^2.
 \]
 
-Vậy \(a^2\) chẵn. Theo kết quả chứng minh bằng phản đảo ở phần 4.1, \(a\) chẵn. Đặt \(a=2k\), suy ra:
+Thus \(a^2\) is even. By the contrapositive result proven in Section 4.1, \(a\) is even. Set \(a=2k\), yielding:
 
 \[
 4k^2=2b^2\Rightarrow b^2=2k^2.
 \]
 
-Do đó \(b^2\) chẵn và \(b\) cũng chẵn.
+Hence \(b^2\) is even and \(b\) is also even.
 
-Như vậy **cả \(a\) và \(b\) đều chia hết cho 2**, trái với giả thiết rằng phân số \(a/b\) đã tối giản, tức \(\gcd(|a|,|b|)=1\).
+Thus **both \(a\) and \(b\) are divisible by 2**, contradicting the assumption that fraction \(a/b\) was in lowest terms, i.e., \(\gcd(|a|,|b|)=1\).
 
-Suy ra giả sử \(\sqrt2\) hữu tỉ là sai. Vậy \(\sqrt2\) vô tỉ. Điều phải chứng minh.
+Therefore, the assumption that \(\sqrt2\) is rational is false. Hence \(\sqrt2\) is irrational. Q.E.D.
 
-**Điểm cốt lõi:** mâu thuẫn không phải do căn bậc hai “khó tính”; nó xuất hiện vì giả sử hữu tỉ dẫn tới việc tồn tại một phân số đồng thời **tối giản** và **có cả tử lẫn mẫu chẵn**.
+**Key point:** the contradiction does not arise because square roots are "tricky"; it arises because assuming rationality leads to a fraction that is simultaneously **reduced** and **has both numerator and denominator even**.
 
-### 5.2. Ví dụ: có vô hạn số nguyên tố
+### 5.2. Example: There Are Infinitely Many Primes
 
-**Mệnh đề:** Tập các số nguyên tố là vô hạn.
+**Proposition:** The set of prime numbers is infinite.
 
-Giả sử phản lại rằng chỉ có hữu hạn số nguyên tố:
+Assume the contrary, that there are only finitely many prime numbers:
 
 \[
 p_1,p_2,\ldots,p_k.
 \]
 
-Xét số nguyên:
+Consider the integer:
 
 \[
 N=p_1p_2\cdots p_k+1.
 \]
 
-Vì \(N>1\), \(N\) có ít nhất một ước nguyên tố \(q\). Theo giả sử, \(q\) phải là một trong những số \(p_i\). Nhưng \(N\) chia cho mỗi \(p_i\) đều dư 1, vì \(p_i\) chia hết tích \(p_1p_2\cdots p_k\). Vậy không một \(p_i\) nào chia hết \(N\), trái với việc \(q\) thuộc danh sách đầy đủ đó.
+Since \(N>1\), \(N\) has at least one prime divisor \(q\). By assumption, \(q\) must be one of the \(p_i\). However, dividing \(N\) by each \(p_i\) leaves remainder 1, because \(p_i\) divides the product \(p_1p_2\cdots p_k\). Thus none of the \(p_i\) divides \(N\), contradicting the assumption that \(q\) belongs to that complete list.
 
-Giả sử chỉ có hữu hạn số nguyên tố dẫn đến mâu thuẫn. Do đó có vô hạn số nguyên tố.
+Assuming only finitely many primes leads to a contradiction. Therefore, there are infinitely many primes.
 
-**Lưu ý:** \(N\) không nhất thiết tự nó là số nguyên tố. Điều cần dùng chỉ là **\(N\) có ít nhất một ước nguyên tố**, và ước đó không nằm trong danh sách đã giả sử đầy đủ.
+**Note:** \(N\) is not necessarily prime itself. All we need is that **\(N\) has at least one prime divisor**, and that divisor is not in the supposedly complete list.
 
-### 5.3. Phản chứng không đồng nghĩa với “tìm đáp án đối lập”
+### 5.3. Contradiction Is Not Equivalent to "Constructing an Opposite Answer"
 
-Chứng minh phản chứng có thể cho biết một đối tượng **phải tồn tại** mà không trực tiếp xây dựng được đối tượng đó. Ví dụ về số nguyên tố ở trên bác bỏ giả thiết “chỉ có hữu hạn”, thay vì liệt kê toàn bộ số nguyên tố. Khi thiết kế thuật toán, cần phân biệt:
+Proof by contradiction can establish that an object **must exist** without directly constructing that object. The prime-number example above refutes "only finitely many", rather than listing all primes. In algorithm design, distinguish:
 
-- **Chứng minh một lời giải tồn tại**.
-- **Xây dựng một thuật toán để tìm lời giải đó**.
-- **Chứng minh thuật toán dừng và trả kết quả đúng**.
+- **Proving a solution exists**.
+- **Constructing an algorithm to find that solution**.
+- **Proving the algorithm terminates and returns the right result**.
 
-Ba mục tiêu liên quan nhưng không đồng nhất.
+These three goals are related yet distinct.
 
-## 6. Phản chứng và phản đảo liên hệ nhưng không phải cùng một thủ pháp
+## 6. Contradiction and Contrapositive Are Related, Not Identical Techniques
 
-Cả hai đều có thể chứng minh mệnh đề \(P\Rightarrow Q\), và trong logic cổ điển chúng cho những cách lập luận tương đương về sức mạnh logic ở bài toán này. Tuy nhiên, **cấu trúc chứng minh** khác nhau:
+Both can prove \(P\Rightarrow Q\), and in classical logic they yield arguments of equivalent logical strength for this problem. However, their **proof structures** differ:
 
-| Tiêu chí | Trực tiếp | Phản đảo | Phản chứng |
+| Criterion | Direct | Contrapositive | Contradiction |
 | --- | --- | --- | --- |
-| Mục tiêu | \(P\Rightarrow Q\) | \(P\Rightarrow Q\) | \(S\), có thể là \(P\Rightarrow Q\) |
-| Bắt đầu | Giả sử \(P\) | Giả sử \(\neg Q\) | Giả sử \(\neg S\); nếu \(S=P\Rightarrow Q\), giả sử \(P\land\neg Q\) |
-| Đích lập luận | Suy ra \(Q\) | Suy ra \(\neg P\) | Suy ra mâu thuẫn \(\bot\) |
-| Điểm mạnh | Đường suy luận rõ từ điều kiện đến kết quả | Thuận tiện khi phủ định kết luận dễ xử lý hơn | Hữu ích khi giả sử ngược dẫn đến điều bất khả |
-| Lỗi thường gặp | Dùng chính \(Q\) làm giả thiết | Nhầm với \(Q\Rightarrow P\) | Không chỉ ra mâu thuẫn thực sự, hoặc giả sử sai phần phủ định |
+| Goal | \(P\Rightarrow Q\) | \(P\Rightarrow Q\) | \(S\), possibly \(P\Rightarrow Q\) |
+| Start | Assume \(P\) | Assume \(\neg Q\) | Assume \(\neg S\); if \(S=P\Rightarrow Q\), assume \(P\land\neg Q\) |
+| Target | Deduce \(Q\) | Deduce \(\neg P\) | Deduce contradiction \(\bot\) |
+| Strength | Clear path from condition to result | Convenient when negating conclusion is easier to manipulate | Useful when opposite assumption yields an impossibility |
+| Common error | Using \(Q\) itself as a hypothesis | Confusing with \(Q\Rightarrow P\) | Failing to show a genuine contradiction, or negating wrongly |
 
-### 6.1. Cùng một kết luận, hai cách trình bày
+### 6.1. Same Conclusion, Two Presentations
 
-Mục tiêu: **nếu \(n^2\) chẵn thì \(n\) chẵn**, với \(n\in\mathbb Z\).
+Goal: **if \(n^2\) is even then \(n\) is even**, with \(n\in\mathbb Z\).
 
-**Phản đảo:** giả sử \(n\) lẻ; tính \(n^2\) và chứng minh \(n^2\) lẻ; kết luận qua phản đảo.
+**Contrapositive:** assume \(n\) is odd; compute \(n^2\) and prove \(n^2\) is odd; conclude via contrapositive.
 
-**Phản chứng:** giả sử \(n^2\) chẵn **nhưng** \(n\) lẻ. Từ \(n=2k+1\) suy ra \(n^2=2(2k^2+2k)+1\), tức \(n^2\) lẻ, mâu thuẫn với giả thiết \(n^2\) chẵn.
+**Contradiction:** assume \(n^2\) is even **yet** \(n\) is odd. From \(n=2k+1\) deduce \(n^2=2(2k^2+2k)+1\), i.e., \(n^2\) is odd, contradicting the assumption that \(n^2\) is even.
 
-Hai bản chứng minh dùng cùng tính chất đại số; ở bản phản đảo, kết quả cuối cùng là \(\neg P\), còn ở bản phản chứng ta kết hợp \(P\) với \(\neg P\) để có mâu thuẫn.
+Both proofs use the same algebraic property; in the contrapositive proof the final result is \(\neg P\), while in contradiction we combine \(P\) with \(\neg P\) to obtain a contradiction.
 
-### 6.2. Có nên luôn ưu tiên một phương pháp?
+### 6.2. Should One Method Always Be Preferred?
 
-Không có thứ tự cố định. Ta chọn cách làm rõ **vì sao kết luận phải đúng**:
+There is no fixed priority. Choose the approach that makes **why the conclusion must hold** clearest:
 
-- Nếu giả thiết mở ra ngay một chuỗi biến đổi: ưu tiên **trực tiếp**.
-- Nếu phủ định kết luận cho biểu diễn đơn giản: thử **phản đảo**.
-- Nếu phủ định điều muốn chứng minh kéo theo một giới hạn vô lý hay xung đột định nghĩa: thử **phản chứng**.
+- If hypotheses immediately open a chain of transformations: prefer **direct**.
+- If negating the conclusion gives a simpler representation: try **contrapositive**.
+- If negating what you want to prove entails an absurd bound or definitional conflict: try **contradiction**.
 
-Một chứng minh tốt thường không phức tạp hóa bước lập luận để “đủ cả ba phương pháp”. Có thể đổi cách chứng minh khi bế tắc, nhưng phải giữ đúng mục tiêu logic.
+A good proof does not overcomplicate steps just to "include all three methods". You can switch proof techniques when stuck, provided you keep the same logical target.
 
-## 7. Kết nối với chứng minh quy nạp
+## 7. Connection to Mathematical Induction
 
-**Quy nạp toán học** (*mathematical induction*) không phải là tên khác của chứng minh phản chứng hay phản đảo. Đây là kỹ thuật chứng minh mệnh đề \(P(n)\) cho mọi số nguyên trong một miền bắt đầu đã xác định bằng:
+**Mathematical induction** is not another name for proof by contradiction or contrapositive. It is a technique for proving a proposition \(P(n)\) for every integer in a specified starting domain via:
 
-1. **Bước cơ sở:** chứng minh \(P(n_0)\).
-2. **Bước quy nạp:** giả sử \(P(k)\), rồi chứng minh \(P(k+1)\) với \(k\ge n_0\).
+1. **Base case:** prove \(P(n_0)\).
+2. **Inductive step:** assume \(P(k)\), then prove \(P(k+1)\) for \(k\ge n_0\).
 
-Bước quy nạp thường là **một chứng minh trực tiếp của phép kéo theo** \(P(k)\Rightarrow P(k+1)\), nhưng cũng có thể dùng những hình thức suy luận khác.
+The inductive step is often **a direct proof of the implication** \(P(k)\Rightarrow P(k+1)\), though other forms of reasoning can also be used.
 
-Ví dụ chứng minh:
+Proof example:
 
 \[
-1+3+5+\cdots+(2n-1)=n^2\quad\text{với mọi }n\ge1.
+1+3+5+\cdots+(2n-1)=n^2\quad\text{for all }n\ge1.
 \]
 
-**Cơ sở:** \(n=1\), vế trái bằng 1, vế phải \(1^2=1\).
+**Base case:** \(n=1\), left-hand side equals 1, right-hand side \(1^2=1\).
 
-**Bước quy nạp:** giả sử tổng \(n\) số lẻ đầu tiên bằng \(n^2\). Tổng \(n+1\) số lẻ đầu tiên bằng:
+**Inductive step:** assume the sum of the first \(n\) odd numbers equals \(n^2\). The sum of the first \(n+1\) odd numbers equals:
 
 \[
 n^2+[2(n+1)-1]
@@ -403,15 +403,15 @@ n^2+[2(n+1)-1]
 =(n+1)^2.
 \]
 
-Vậy mệnh đề đúng với \(n+1\). Theo nguyên lý quy nạp, đúng với mọi số nguyên \(n\ge1\).
+Thus the proposition holds for \(n+1\). By the principle of induction, it holds for all integers \(n\ge1\).
 
-Đệ quy trong chương trình cũng thường được kiểm chứng bằng quy nạp theo kích thước bài toán; **trường hợp cơ sở** và **bước chuyển về bài toán nhỏ hơn** tương ứng với cấu trúc của chứng minh. Tuy nhiên, tính đúng của kết quả vẫn cần tách khỏi **tính dừng** của chương trình.
+Recursion in programs is also commonly verified by induction on problem size; **base cases** and **reducing to smaller subproblems** mirror the proof structure. However, correctness of the result still needs to be separated from **program termination**.
 
-## 8. Ứng dụng: chứng minh tính đúng của thuật toán tìm nhị phân
+## 8. Application: Proving Correctness of Binary Search
 
-Xét yêu cầu: với một mảng `a` đã sắp xếp không giảm và giá trị `target`, tìm chỉ số đầu tiên có `a[i] >= target`; nếu không có thì trả độ dài mảng.
+Consider the requirement: given a non-decreasing sorted array `a` and a value `target`, find the first index where `a[i] >= target`; if none exists, return the array length.
 
-Đây là bài toán **lower bound**. Việc chứng minh giúp xác định rằng thuật toán hoạt động cho cả mảng rỗng, phần tử trùng và trường hợp mục tiêu lớn hơn mọi phần tử.
+This is the **lower bound** problem. Proving correctness verifies that the algorithm handles empty arrays, duplicate elements, and targets larger than every element.
 
 ~~~python
 def lower_bound(a, target):
@@ -433,11 +433,11 @@ assert lower_bound([2, 4, 4, 9], 5) == 3
 assert lower_bound([2, 4, 4, 9], 12) == 4
 ~~~
 
-### 8.1. Đặc tả, tiền điều kiện và hậu điều kiện
+### 8.1. Specification, Precondition, and Postcondition
 
-Gọi \(n=\operatorname{len}(a)\). **Tiền điều kiện**: \(a\) là mảng độ dài hữu hạn \(n\), sắp xếp không giảm, các phần tử có thể so sánh với `target` theo một thứ tự nhất quán.
+Let \(n=\operatorname{len}(a)\). **Precondition**: \(a\) is an array of finite length \(n\), sorted non-decreasingly, whose elements are comparable to `target` under a consistent ordering.
 
-**Hậu điều kiện:** hàm trả \(r\) thỏa:
+**Postcondition:** the function returns \(r\) satisfying:
 
 \[
 0\le r\le n,\qquad
@@ -445,291 +445,291 @@ Gọi \(n=\operatorname{len}(a)\). **Tiền điều kiện**: \(a\) là mảng �
 \forall i\ge r:\ a[i]\ge target.
 \]
 
-Nếu \(r=n\), điều kiện sau cùng đúng với miền chỉ số rỗng; điều đó có nghĩa tất cả phần tử nhỏ hơn mục tiêu. Nếu \(r<n\), \(r\) là chỉ số đầu tiên chứa phần tử lớn hơn hoặc bằng mục tiêu.
+If \(r=n\), the last condition holds over an empty index range; this means all elements are less than target. If \(r<n\), \(r\) is the first index containing an element greater than or equal to target.
 
-### 8.2. Chứng minh trực tiếp bằng bất biến vòng lặp
+### 8.2. Direct Proof via Loop Invariant
 
-Ta dùng bất biến trong suốt vòng lặp:
+We maintain an invariant throughout the loop:
 
 1. \(0\le lo\le hi\le n\).
-2. Mọi vị trí trước \(lo\) có giá trị nhỏ hơn `target`.
-3. Mọi vị trí từ \(hi\) trở đi có giá trị lớn hơn hoặc bằng `target`.
+2. Every position before \(lo\) has value less than `target`.
+3. Every position from \(hi\) onward has value greater than or equal to `target`.
 
-**Khởi tạo:** \(lo=0,\ hi=n\); hai miền đã được phân loại đều rỗng, nên bất biến đúng.
+**Initialization:** \(lo=0,\ hi=n\); both classified regions are empty, so the invariant holds.
 
-**Duy trì:** khi \(lo<hi\), `mid` nằm trong khoảng \([lo,hi)\).
+**Maintenance:** when \(lo<hi\), `mid` lies in \([lo,hi)\).
 
-- Nếu `a[mid] < target`, do mảng sắp không giảm, các phần tử từ \(lo\) đến `mid` cũng nhỏ hơn `target`. Gán `lo = mid + 1`, nên bất biến vẫn đúng.
-- Nếu `a[mid] >= target`, do mảng sắp không giảm, các phần tử từ `mid` tới \(hi-1\) cũng lớn hơn hoặc bằng `target`. Gán `hi = mid`, nên bất biến vẫn đúng.
+- If `a[mid] < target`, since the array is sorted non-decreasingly, elements from \(lo\) through `mid` are also less than `target`. Setting `lo = mid + 1` preserves the invariant.
+- If `a[mid] >= target`, since the array is sorted non-decreasingly, elements from `mid` through \(hi-1\) are also greater than or equal to `target`. Setting `hi = mid` preserves the invariant.
 
-**Kết thúc:** vòng lặp chỉ dừng khi \(lo=hi\). Khi đó, hai miền đã phân loại bao phủ toàn bộ mảng. Trả `lo` thỏa hậu điều kiện.
+**Termination:** the loop stops only when \(lo=hi\). Then the two classified regions cover the entire array. Returning `lo` satisfies the postcondition.
 
-Đây là chứng minh **trực tiếp** về tính đúng kết quả: ta đi từ tiền điều kiện, chỉ ra bất biến được duy trì, rồi suy ra hậu điều kiện.
+This is a **direct** proof of result correctness: we move from precondition, show the invariant is maintained, and deduce the postcondition.
 
-### 8.3. Chứng minh tính dừng
+### 8.3. Proof of Termination
 
-Chọn độ đo tiến triển:
+Choose the progress measure:
 
 \[
 V=hi-lo.
 \]
 
-Trong vòng lặp \(V>0\). Sau mỗi nhánh, \(V\) **giảm nghiêm ngặt** và vẫn là số nguyên không âm. Vì không thể giảm nghiêm ngặt vô hạn trong các số nguyên không âm, vòng lặp phải dừng.
+Inside the loop \(V>0\). After either branch, \(V\) **strictly decreases** and remains a non-negative integer. Because non-negative integers cannot strictly decrease infinitely, the loop must terminate.
 
-Điều kiện bất biến và tính dừng giải quyết hai yêu cầu khác nhau: **nếu dừng thì trả đúng** và **chắc chắn dừng**.
+The invariant and termination proofs address two distinct requirements: **if it stops, it returns the right answer** and **it definitely stops**.
 
-### 8.4. Liên hệ với độ phức tạp
+### 8.4. Connection to Complexity
 
-Vùng chưa phân loại giảm khoảng một nửa ở mỗi bước, nên số vòng lặp tăng theo \(O(\log n)\), với \(n\ge1\). Với danh sách rỗng, vòng lặp thực hiện 0 lần. Vì các biến `lo`, `hi`, `mid` dùng lượng bộ nhớ phụ hằng số, không gian phụ của bản lặp là \(O(1)\).
+The unclassified region shrinks by roughly half at each step, so the number of iterations grows as \(O(\log n)\) for \(n\ge1\). For an empty list, the loop executes 0 times. Since `lo`, `hi`, and `mid` use constant auxiliary memory, auxiliary space of the iterative version is \(O(1)\).
 
-Nhưng toàn bộ lập luận phụ thuộc giả thiết **mảng đã sắp xếp**. Áp dụng nguyên xi lên dãy chưa sắp xếp làm mất cơ sở của bước “loại bỏ nửa khoảng”.
+Yet the entire argument depends on the hypothesis **that the array is sorted**. Applying it verbatim to an unsorted sequence breaks the justification for "discarding half the interval".
 
-## 9. Phản đảo và phản chứng trong đặc tả chương trình
+## 9. Contrapositive and Contradiction in Program Specifications
 
-Trong thiết kế phần mềm, một yêu cầu thường là một mệnh đề kéo theo:
+In software design, a requirement is often an implication:
 
 \[
 \text{Precondition}\Rightarrow\text{Postcondition}.
 \]
 
-Ví dụ, đặc tả một hàm có thể là: “Nếu đầu vào là danh sách đã sắp xếp, kết quả phải là chỉ số lower bound đúng”. Nếu đầu vào không thỏa tiền điều kiện, đặc tả này **không tự nói** hàm phải trả gì; muốn xử lý đầu vào sai, ta phải ghi thêm quy tắc.
+For example, a function's specification might state: "If the input is a sorted list, the result must be the exact lower-bound index". If the input violates the precondition, this specification **does not say** what the function must return; to handle invalid inputs, additional rules must be documented.
 
-### 9.1. Không suy ra chiều ngược từ kết quả
+### 9.1. Do Not Infer the Converse from the Output
 
-Giả sử ta chứng minh được:
+Suppose we have proven:
 
-> Nếu mảng đã sắp thì `lower_bound` trả chỉ số đúng.
+> If the array is sorted, `lower_bound` returns the right index.
 
-Điều này **không** cho phép kết luận:
+This **does not** allow concluding:
 
-> Nếu `lower_bound` tình cờ trả chỉ số đúng thì mảng hẳn đã sắp.
+> If `lower_bound` happens to return the right index, then the array must have been sorted.
 
-Đó là lỗi khẳng định hậu quả. Một mảng chưa sắp vẫn có thể cho kết quả đúng ở một mục tiêu cụ thể. Kiểm tra một kết quả đúng không chứng minh được tiền điều kiện.
+That is the fallacy of affirming the consequent. An unsorted array can still yield the right index for a specific target. Observing one right output does not prove the precondition held.
 
-### 9.2. Phủ định yêu cầu phổ quát
+### 9.2. Negating a Universal Requirement
 
-Giả sử yêu cầu nói:
+Suppose a requirement states:
 
 \[
 \forall x\in D:\ \operatorname{Output}(x)=\operatorname{Expected}(x).
 \]
 
-Phủ định logic của yêu cầu là:
+Its logical negation is:
 
 \[
 \exists x\in D:\ \operatorname{Output}(x)\neq\operatorname{Expected}(x).
 \]
 
-Vì vậy, **một bộ dữ liệu phản ví dụ** đủ bác bỏ một tuyên bố đúng cho mọi đầu vào. Ngược lại, vượt qua một tập kiểm thử hữu hạn thường **không chứng minh** yêu cầu phổ quát trên một miền rất lớn hoặc vô hạn.
+Therefore, **one counterexample dataset** suffices to refute a claim of correctness across all inputs. Conversely, passing a finite test suite usually **does not prove** a universal requirement over a very large or infinite domain.
 
-Kiểm thử là bằng chứng thực nghiệm hữu ích; chứng minh cung cấp lập luận tổng quát trong mô hình giả thiết đã nêu. Trong thực tế, hai phương pháp bổ trợ nhau.
+Testing provides useful empirical evidence; proof provides general reasoning within the stated assumption model. In practice, the two methods complement each other.
 
-### 9.3. Đừng lẫn mệnh đề logic với cơ chế vận hành
+### 9.3. Do Not Confuse a Logical Proposition with Operational Mechanisms
 
-Xét yêu cầu của hệ thống đăng ký lớp:
+Consider a class registration system requirement:
 
-> “Nếu một lượt đăng ký được xác nhận thành công thì số người đăng ký hiệu lực không vượt sức chứa.”
+> "If a registration is confirmed as successful, then the valid registrant count does not exceed capacity."
 
-Ta có thể viết:
+We can write:
 
 \[
 \text{ConfirmedSuccess}\Rightarrow(B\le C).
 \]
 
-Mệnh đề phản đảo là:
+The contrapositive is:
 
 \[
 B>C\Rightarrow\neg\text{ConfirmedSuccess}.
 \]
 
-Đây là quan hệ logic của **đặc tả** tại trạng thái được quan sát, không tự tạo ra khóa dữ liệu hay giao dịch. Muốn bảo vệ yêu cầu khi nhiều tiến trình cùng cập nhật, thiết kế phải có cơ chế đồng thời phù hợp và xác định rõ thời điểm nào là trạng thái cam kết.
+This is a logical relation of **the specification** at an observed state; it does not automatically create database locks or transactions. To protect the requirement when multiple processes update concurrently, the design must include proper concurrency controls and define clearly what counts as a committed state.
 
-Nếu lập luận rằng “mỗi yêu cầu riêng lẻ đã kiểm tra \(B<C\), nên mọi lịch xen kẽ đều an toàn”, đó là bước suy luận thiếu cơ sở. Cần chứng minh một thao tác cập nhật nguyên tử hoặc các điều kiện phối hợp khác thực sự duy trì bất biến khi đồng thời.
+Arguing that "each individual request checked \(B<C\), so every interleaving is safe" is an unsupported inference step. One must prove that an atomic update or other coordination mechanisms actually maintain the invariant under concurrency.
 
-## 10. Chứng minh về tính bất khả và giới hạn của hệ thống
+## 10. Proving Impossibility and System Limits
 
-Phản chứng đặc biệt hữu ích khi ta muốn chỉ ra **một bộ giả thiết không thể cùng đúng**.
+Proof by contradiction is especially helpful when showing that **a set of assumptions cannot all be true simultaneously**.
 
-### 10.1. Ví dụ ràng buộc dung lượng
+### 10.1. Capacity Constraint Example
 
-Giả sử một chương trình muốn lưu **mỗi chuỗi nhị phân dài \(n+1\) bit** thành **một chuỗi nhị phân dài \(n\) bit** mà không mất thông tin và mọi chuỗi đầu vào đều giải mã lại chính xác.
+Suppose a program wants to store **every \((n+1)\)-bit binary string** as **an \(n\)-bit binary string** losslessly so that every input string decodes back accurately.
 
-Số chuỗi đầu vào là \(2^{n+1}\), còn số chuỗi đầu ra chỉ là \(2^n\). Vì \(2^{n+1}>2^n\), theo nguyên lý **chuồng bồ câu** không thể có một ánh xạ một-một từ toàn bộ đầu vào sang toàn bộ đầu ra.
+The number of input strings is \(2^{n+1}\), whereas the number of output strings is only \(2^n\). Since \(2^{n+1}>2^n\), by the **pigeonhole principle**, there cannot be a one-to-one mapping from all inputs to all outputs.
 
-Chứng minh phản chứng: giả sử tồn tại mã hóa như vậy. Giải mã chính xác mọi chuỗi đòi hỏi hai đầu vào khác nhau không bao giờ có cùng mã đầu ra (nếu trùng thì bộ giải mã không biết phải trả chuỗi nào). Nhưng số mã đầu ra ít hơn số đầu vào, nên phải có ít nhất hai đầu vào cùng một mã, mâu thuẫn với tính một-một.
+Proof by contradiction: suppose such an encoding exists. Accurately decoding every string requires that two different inputs never share the same output code (if they collided, the decoder could not know which string to return). Yet there are fewer output codes than inputs, so at least two inputs must share one code, contradicting injectivity.
 
-Do đó không thể **luôn** nén không mất dữ liệu **mọi** chuỗi độ dài \(n+1\) xuống cố định \(n\) bit. Điều này **không phủ nhận** việc các thuật toán nén giảm kích thước rất tốt trên những nguồn dữ liệu có cấu trúc hoặc có xác suất xuất hiện không đồng đều; chỉ bác bỏ một đòi hỏi phổ quát không khả thi.
+Thus one cannot **always** losslessly compress **every** string of length \(n+1\) down to a fixed \(n\) bits. This **does not deny** that compression algorithms shrink sizes very effectively on structured or non-uniform probability data sources; it refutes only an impossible universal claim.
 
-### 10.2. Ví dụ về ba điều kiện mâu thuẫn
+### 10.2. Example of Three Contradictory Requirements
 
-Một ứng dụng học ngoại tuyến được yêu cầu:
+An offline learning app is required to satisfy:
 
-1. Khi hoàn toàn mất kết nối, mọi thao tác đăng ký phải trả **“đã được máy chủ trung tâm xác nhận”** ngay lập tức.
-2. Chỉ được thông báo “đã được máy chủ trung tâm xác nhận” nếu máy chủ đã thực sự ghi nhận.
-3. Trong lúc mất kết nối, thiết bị không có cách truyền thông tin tới máy chủ trung tâm.
+1. While completely disconnected, every registration action must return **"confirmed by central server"** immediately.
+2. It may report "confirmed by central server" only if the server has actually recorded it.
+3. While disconnected, the device has no way to transmit information to the central server.
 
-Nếu thao tác chưa được máy chủ biết đến, ba yêu cầu không thể đồng thời thỏa. Có thể lập luận bằng phản chứng: giả sử tất cả đều đúng trong tình huống một thao tác mới khi mất mạng. Theo (1) phải trả xác nhận; theo (2) máy chủ đã ghi nhận; nhưng theo (3), trong tình huống này máy chủ không thể nhận được thông tin thao tác mới. Mâu thuẫn với giả thiết về trạng thái.
+If the action is not yet known to the server, these three requirements cannot hold simultaneously. One can argue by contradiction: assume all three hold during a new offline action. By (1), confirmation must be returned; by (2), the server recorded it; yet by (3), in this situation the server cannot receive information about the new action. Contradiction with the state assumption.
 
-Cách giải không phải tìm thư viện “thông minh hơn”, mà là **xác định lại trạng thái nghiệp vụ**, ví dụ phân biệt “đã ghi nhận cục bộ, chờ đồng bộ” với “đã được máy chủ xác nhận”.
+The solution is not finding a "smarter" library, but **redefining the business states**, for example distinguishing "saved locally, pending sync" from "confirmed by server".
 
-Ở đây chứng minh được giới hạn **theo các giả thiết đã nêu**; không thể từ đó kết luận chung rằng mọi hệ thống ngoại tuyến đều không thể hoạt động.
+Here the limit is proven **under the stated assumptions**; one cannot generalize from this to conclude that offline-capable systems cannot work at all.
 
-## 11. Các lỗi suy luận thường gặp
+## 11. Common Reasoning Fallacies
 
-| Lỗi | Ví dụ | Vì sao sai? | Cách sửa |
+| Fallacy | Example | Why Is It Wrong? | How to Fix |
 | --- | --- | --- | --- |
-| **Khẳng định hậu quả** | “Nếu chia hết cho 6 thì chia hết cho 3; 9 chia hết cho 3, vậy chia hết cho 6.” | Đã dùng \(Q\Rightarrow P\) dù chỉ có \(P\Rightarrow Q\). | Kiểm tra chiều kéo theo. |
-| **Phủ định tiền đề** | “Nếu n chia hết cho 6 thì chia hết cho 3; n không chia hết cho 6 nên không chia hết cho 3.” | \(\neg P\) không kéo theo \(\neg Q\). | Chỉ dùng phản đảo \(\neg Q\Rightarrow\neg P\). |
-| **Phủ định sai tổ hợp** | Phủ định “A và B” thành “không A và không B”. | Đúng phải là \(\neg A\lor\neg B\). | Dùng luật De Morgan. |
-| **Lấy vài ví dụ làm chứng minh mọi trường hợp** | “Thử 10 danh sách đều đúng nên thuật toán luôn đúng.” | Miền dữ liệu có thể còn trường hợp chưa thử. | Chứng minh tổng quát hoặc nêu giới hạn bằng chứng. |
-| **Dùng kết luận trong bước suy luận** | “Do Q đúng, vậy P dẫn đến Q.” | Chưa có cơ sở độc lập chứng minh Q từ P. | Kiểm tra mỗi bước dùng giả thiết nào. |
-| **Thiếu miền xác định** | “Nếu n² chẵn thì n chẵn”, nhưng không nói n nguyên. | Khái niệm chẵn/lẻ phải gắn với số nguyên. | Ghi rõ đối tượng và tiền điều kiện. |
-| **Phản chứng không có mâu thuẫn** | “Giả sử ngược lại, tính ra kết quả khác kỳ vọng nên sai.” | Khác kỳ vọng chưa chắc là điều logic bất khả. | Chỉ rõ \(R\land\neg R\) hoặc xung đột với định nghĩa/định lý. |
-| **Trộn đúng kết quả với tính dừng** | “Nếu hàm trả kết quả thì đúng, nên hàm luôn hoàn thành.” | Có thể rơi vào vòng lặp vô hạn. | Chứng minh riêng độ đo tiến triển. |
-| **Bỏ qua giả thiết hệ thống** | “Cập nhật biến không âm nên không thể âm trên mọi máy.” | Có thể tràn số, race condition, lỗi I/O. | Ghi mô hình kiểu dữ liệu, thực thi và đồng thời. |
+| **Affirming the consequent** | "If divisible by 6 then divisible by 3; 9 is divisible by 3, so divisible by 6." | Used \(Q\Rightarrow P\) when only \(P\Rightarrow Q\) holds. | Check implication direction. |
+| **Denying the antecedent** | "If n is divisible by 6 then n is divisible by 3; n is not divisible by 6, so not divisible by 3." | \(\neg P\) does not entail \(\neg Q\). | Use only the contrapositive \(\neg Q\Rightarrow\neg P\). |
+| **Wrong compound negation** | Negating "A and B" as "not A and not B". | Must be \(\neg A\lor\neg B\). | Apply De Morgan's laws. |
+| **Taking a few examples as proof for all cases** | "Tested 10 lists and all passed, so the algorithm always works." | The data domain may still have untested cases. | Prove generally or state scope of evidence. |
+| **Using the conclusion inside a reasoning step** | "Since Q is true, P leads to Q." | No independent justification deriving Q from P. | Check which hypothesis each step relies on. |
+| **Missing domain specification** | "If n² is even then n is even", without stating n is an integer. | Even/odd concepts must be tied to integers. | Explicitly state objects and preconditions. |
+| **Contradiction proof without an actual contradiction** | "Assume the opposite, got an unexpected result so false." | Unexpected is not necessarily a logical impossibility. | Show \(R\land\neg R\) or a clash with a definition/theorem. |
+| **Conflating output correctness with termination** | "If the function returns a result it's right, so it always finishes." | It could fall into an infinite loop. | Prove a progress measure separately. |
+| **Ignoring system assumptions** | "Incrementing a non-negative variable means it can never go negative on any machine." | Integer overflow, race conditions, I/O errors can occur. | Document data type, execution, and concurrency models. |
 
-### 11.1. Mệnh đề đúng do tiền đề sai
+### 11.1. Vacuously True Propositions
 
-Trong logic mệnh đề cổ điển, \(P\Rightarrow Q\) là đúng khi \(P\) sai. Điều này đôi khi gọi là **đúng một cách rỗng** (*vacuous truth*).
+In classical propositional logic, \(P\Rightarrow Q\) is true when \(P\) is false. This is sometimes called **vacuous truth**.
 
-Ví dụ, phát biểu “mọi số nguyên vừa chẵn vừa lẻ đều chia hết cho 7” đúng theo dạng kéo theo, vì không có số nguyên nào vừa chẵn vừa lẻ. Nó **không** chứng minh tồn tại một số nguyên như vậy.
+For example, the statement "every integer that is both even and odd is divisible by 7" is true as an implication, because no integer is both even and odd. It **does not** prove such an integer exists.
 
-Khi xem xét đặc tả phần mềm, cần tránh lấy việc “không có đầu vào nào thỏa điều kiện” làm bằng chứng rằng chức năng đã hoạt động hữu ích. Chứng minh tính đúng theo tiền điều kiện và xác nhận tiền điều kiện **có thể được đáp ứng trong thực tế** là hai việc khác nhau.
+When reviewing software specifications, avoid treating "no input ever satisfies the condition" as evidence that a feature works usefully. Proving correctness under a precondition and confirming that the precondition **can actually be satisfied in practice** are two separate tasks.
 
-### 11.2. Phân biệt tính đúng toán học và sai lệch triển khai
+### 11.2. Distinguishing Mathematical Correctness from Implementation Deviations
 
-Các bước đại số thường giả định số nguyên không bị giới hạn. Trong máy tính, số nguyên độ rộng cố định có thể tràn; phép toán dấu phẩy động có làm tròn; dữ liệu trong bộ nhớ có thể bị sửa đồng thời.
+Algebraic steps usually assume unbounded integers. In computers, fixed-width integers can overflow; floating-point arithmetic rounds; in-memory data can be mutated concurrently.
 
-Nếu chứng minh “\(a+b\ge a\) với \(b\ge0\)” trên **số nguyên toán học**, kết luận đó chỉ chuyển thẳng sang chương trình nếu phép cộng không bị tràn hoặc miền giá trị được mô hình hóa phù hợp. Một chứng minh đúng về **mô hình sai** vẫn có thể dẫn tới phần mềm sai.
+If you prove "\(a+b\ge a\) for \(b\ge0\)" over **mathematical integers**, that conclusion transfers directly to a program only if addition does not overflow or the value domain is modeled properly. A valid proof about a **wrong model** can still yield buggy software.
 
-## 12. Quy trình chọn và viết một chứng minh
+## 12. Process for Choosing and Writing a Proof
 
-Khi gặp một đề bài, nên làm theo các bước sau:
+When facing a problem, follow these steps:
 
-**Bước 1 — Chuẩn hóa đề:** Xác định miền của biến, tiền đề, kết luận và lượng từ. Nếu đề nói “chỉ khi”, “khi và chỉ khi” hoặc “trừ khi”, chuyển cẩn thận sang biểu thức logic.
+**Step 1 — Normalize the problem:** Identify variable domains, hypotheses, conclusion, and quantifiers. If the problem says "only if", "if and only if", or "unless", translate carefully into logical expressions.
 
-**Bước 2 — Thử đường trực tiếp:** Giả sử \(P\), mở định nghĩa và xem có suy được \(Q\) qua một chuỗi bước hữu hạn không.
+**Step 2 — Try the direct path:** Assume \(P\), expand definitions, and see if \(Q\) follows through a finite chain of steps.
 
-**Bước 3 — Nếu bế tắc, viết phản đảo đầy đủ:** Viết \(\neg Q\Rightarrow\neg P\). Phủ định đúng các phép AND/OR và lượng từ. Nếu giả sử \(\neg Q\) dễ khai thác, chứng minh phản đảo.
+**Step 3 — If stuck, write the full contrapositive:** Write \(\neg Q\Rightarrow\neg P\). Negate AND/OR and quantifiers accurately. If assuming \(\neg Q\) is easier to manipulate, prove the contrapositive.
 
-**Bước 4 — Nếu phù hợp, dùng phản chứng:** Giả sử \(\neg S\), hoặc \(P\land\neg Q\) khi chứng minh \(P\Rightarrow Q\). Xác định trước mâu thuẫn dự kiến: trùng/chia hết, giới hạn đếm, bất biến hay điều kiện không thể đồng thời thỏa.
+**Step 4 — If suitable, use contradiction:** Assume \(\neg S\), or \(P\land\neg Q\) when proving \(P\Rightarrow Q\). Identify the expected contradiction ahead of time: parity/divisibility, counting bounds, invariant, or mutually exclusive conditions.
 
-**Bước 5 — Kiểm tra từng bước:** Mỗi suy ra phải có lý do. Không thêm giả thiết chưa nêu hoặc viện dẫn điều đang chứng minh.
+**Step 5 — Check each step:** Every deduction must have a reason. Do not smuggle in unstated assumptions or cite what is being proven.
 
-**Bước 6 — Đối chiếu thực tế:** Nếu kết luận áp dụng cho chương trình, kiểm tra các giả thiết về sắp xếp dữ liệu, số học, bộ nhớ, đồng thời và hành vi lỗi có đúng trong hệ thống hay không.
+**Step 6 — Cross-check reality:** If the conclusion applies to a program, check whether assumptions on sortedness, arithmetic, memory, concurrency, and error handling hold in the system.
 
-**Bước 7 — Phân biệt kết quả cần có:** Chứng minh **tồn tại lời giải**, **tính đúng của lời giải** và **độ phức tạp của thuật toán** là ba việc khác nhau. Có thể cần chứng minh riêng từng phần.
+**Step 7 — Separate required results:** Proving **existence of a solution**, **correctness of the solution**, and **algorithmic complexity** are three distinct tasks. Each may need a separate proof.
 
-Một khung trình bày ngắn:
+A concise presentation template:
 
 ~~~text
-Mệnh đề:
-  Với mọi [đối tượng trong miền D], nếu P thì Q.
+Proposition:
+  For all [objects in domain D], if P then Q.
 
-Phương pháp:
-  Trực tiếp / phản đảo / phản chứng.
+Method:
+  Direct / contrapositive / contradiction.
 
-Giả thiết sử dụng:
+Assumptions used:
   ...
 
-Các bước:
+Steps:
   1. ...
   2. ...
   3. ...
 
-Điểm quyết định:
-  Đã suy ra Q / NOT P / mâu thuẫn nào?
+Decisive point:
+  Which Q / NOT P / contradiction was derived?
 
-Kết luận:
-  Mệnh đề gốc đúng với những giả thiết đã nêu.
+Conclusion:
+  The original proposition holds under the stated assumptions.
 ~~~
 
-## 13. Bài tập có lời giải
+## 13. Worked Exercises
 
-### Bài 1 — Trực tiếp: bội số của 10
+### Exercise 1 — Direct: Multiples of 10
 
-**Đề:** Chứng minh rằng với mọi số nguyên \(n\), nếu \(10\mid n\) thì \(5\mid n\).
+**Problem:** Prove that for every integer \(n\), if \(10\mid n\) then \(5\mid n\).
 
-**Lời giải:** Giả sử \(n=10k\) với \(k\in\mathbb Z\). Khi đó \(n=5(2k)\), mà \(2k\in\mathbb Z\). Suy ra \(5\mid n\). Đây là chứng minh trực tiếp.
+**Solution:** Assume \(n=10k\) with \(k\in\mathbb Z\). Then \(n=5(2k)\), where \(2k\in\mathbb Z\). Hence \(5\mid n\). This is a direct proof.
 
-### Bài 2 — Phản đảo: bình phương lẻ
+### Exercise 2 — Contrapositive: Odd Squares
 
-**Đề:** Chứng minh: nếu \(n^2\) lẻ thì \(n\) lẻ, với \(n\in\mathbb Z\).
+**Problem:** Prove: if \(n^2\) is odd then \(n\) is odd, for \(n\in\mathbb Z\).
 
-**Lời giải:** Mệnh đề phản đảo là “nếu \(n\) chẵn thì \(n^2\) chẵn”. Giả sử \(n=2k\), suy ra \(n^2=2(2k^2)\), nên \(n^2\) chẵn. Do phản đảo đúng, mệnh đề ban đầu đúng.
+**Solution:** The contrapositive is "if \(n\) is even then \(n^2\) is even". Assume \(n=2k\), yielding \(n^2=2(2k^2)\), so \(n^2\) is even. Since the contrapositive holds, the original proposition holds.
 
-### Bài 3 — Phân biệt mệnh đề đảo
+### Exercise 3 — Distinguishing the Converse
 
-**Đề:** “Nếu \(n\) chia hết cho 8 thì \(n\) chẵn” đúng. Mệnh đề đảo có đúng không? Phản đảo là gì?
+**Problem:** "If \(n\) is divisible by 8 then \(n\) is even" is true. Is the converse true? What is the contrapositive?
 
-**Lời giải:** Mệnh đề đảo “nếu \(n\) chẵn thì \(n\) chia hết cho 8” **sai**: \(n=2\) là phản ví dụ. Phản đảo là “nếu \(n\) lẻ thì \(n\) không chia hết cho 8”, và phản đảo **đúng**.
+**Solution:** The converse "if \(n\) is even then \(n\) is divisible by 8" is **false**: \(n=2\) is a counterexample. The contrapositive is "if \(n\) is odd then \(n\) is not divisible by 8", and the contrapositive is **true**.
 
-### Bài 4 — Phủ định lượng từ
+### Exercise 4 — Negating Quantifiers
 
-**Đề:** Phủ định phát biểu “mọi phần tử trong danh sách đều không âm”.
+**Problem:** Negate the statement "every element in the list is non-negative".
 
-**Lời giải:** Viết mệnh đề gốc là:
+**Solution:** Write the original proposition as:
 
 \[
 \forall i\in\{0,\ldots,n-1\}: a[i]\ge0.
 \]
 
-Phủ định là:
+Its negation is:
 
 \[
 \exists i\in\{0,\ldots,n-1\}: a[i]<0.
 \]
 
-Nghĩa là **tồn tại ít nhất một phần tử âm**. Phủ định không phải “mọi phần tử đều âm”. Với danh sách rỗng, mệnh đề “mọi phần tử không âm” đúng một cách rỗng và phủ định “tồn tại phần tử âm” sai.
+This means **there exists at least one negative element**. The negation is not "every element is negative". For an empty list, "every element is non-negative" is vacuously true and its negation "there exists a negative element" is false.
 
-### Bài 5 — Phản chứng: số nhỏ nhất có tính chất
+### Exercise 5 — Contradiction: Smallest Number with a Property
 
-**Đề:** Chứng minh không tồn tại số nguyên dương nhỏ nhất.
+**Problem:** Prove there does not exist a smallest positive integer.
 
-**Lời giải và nhận xét:** Đề bài **sai**: số nguyên dương nhỏ nhất là 1. Đây là bẫy để nhớ rằng không được “chứng minh” một phát biểu sai chỉ bằng thao tác hình thức. Điều cần làm trước là xác định miền và thử phản ví dụ cho phát biểu phổ quát.
+**Solution and remark:** The prompt is **false**: the smallest positive integer is 1. This is a trap to remind us never to "prove" a false statement merely by formal manipulation. First verify the domain and try counterexamples for universal claims.
 
-Nếu đổi đề thành “không tồn tại **số nguyên lớn nhất**”, ta có thể chứng minh phản chứng: giả sử tồn tại số nguyên lớn nhất \(M\). Nhưng \(M+1\) là số nguyên và \(M+1>M\), mâu thuẫn với tính lớn nhất. Vậy không tồn tại số nguyên lớn nhất.
+If the prompt is changed to "there does not exist a **greatest integer**", we can prove it by contradiction: assume there exists a greatest integer \(M\). Yet \(M+1\) is an integer and \(M+1>M\), contradicting maximality. Thus no greatest integer exists.
 
-### Bài 6 — Chứng minh trực tiếp một bất biến chương trình
+### Exercise 6 — Direct Proof of a Program Invariant
 
-**Đề:** Cho dãy số nguyên không âm \(a_0,\ldots,a_{n-1}\). Chứng minh rằng trong vòng lặp cộng dồn các phần tử vào `total`, giá trị `total` không giảm, nếu phép cộng tuân theo số học nguyên toán học và không tràn.
+**Problem:** Given a sequence of non-negative integers \(a_0,\ldots,a_{n-1}\). Prove that in a loop accumulating elements into `total`, the value of `total` does not decrease, assuming mathematical integer addition without overflow.
 
-**Lời giải:** Ban đầu `total = 0`. Ở mỗi vòng, giá trị mới:
+**Solution:** Initially `total = 0`. In each iteration, the new value is:
 
 \[
 total_{\text{new}}=total_{\text{old}}+a_i.
 \]
 
-Vì \(a_i\ge0\), suy ra \(total_{\text{new}}\ge total_{\text{old}}\). Do đó giá trị không giảm qua mọi bước. Nếu dùng kiểu số nguyên giới hạn, phải thêm điều kiện không xảy ra tràn hoặc chọn kiểu số/cơ chế kiểm tra phù hợp.
+Since \(a_i\ge0\), it follows that \(total_{\text{new}}\ge total_{\text{old}}\). Thus the value does not decrease across every step. If using fixed-width integer types, one must add a no-overflow condition or choose an appropriate numeric type/check mechanism.
 
-### Bài 7 — Phản đảo của một yêu cầu bảo mật
+### Exercise 7 — Contrapositive of a Security Requirement
 
-**Đề:** “Nếu một tài nguyên được hiển thị cho người dùng thì người dùng đã được cấp quyền xem tài nguyên đó.” Hãy viết phản đảo và chỉ ra điều **không được phép** suy ra.
+**Problem:** "If a resource is displayed to the user, then the user has been granted view permission for that resource." Write the contrapositive and point out what **may not** be inferred.
 
-**Lời giải:** Phản đảo: “Nếu người dùng **chưa** được cấp quyền xem tài nguyên thì tài nguyên đó **không được hiển thị** cho người dùng”. Không được suy ra “nếu đã được cấp quyền thì chắc chắn tài nguyên được hiển thị”, vì điều này là mệnh đề đảo và còn phụ thuộc các điều kiện khác.
+**Solution:** Contrapositive: "If the user has **not** been granted view permission for the resource, then that resource **is not displayed** to the user." One may not infer "if granted permission, then the resource is definitely displayed", because that is the converse and also depends on other conditions.
 
-### Bài 8 — Phản chứng bằng nguyên lý đếm
+### Exercise 8 — Contradiction via Counting Principle
 
-**Đề:** Có 13 học viên và chỉ 12 tháng sinh. Chứng minh có ít nhất hai học viên sinh cùng tháng.
+**Problem:** There are 13 students and only 12 birth months. Prove at least two students share the same birth month.
 
-**Lời giải:** Giả sử ngược lại rằng không có hai người nào sinh cùng tháng. Khi đó 13 người phải ứng với 13 tháng sinh **phân biệt**, nhưng chỉ có 12 tháng. Mâu thuẫn với số lượng nhóm có thể chọn. Do đó tồn tại ít nhất hai học viên sinh cùng tháng. Đây là một ứng dụng phản chứng của nguyên lý chuồng bồ câu.
+**Solution:** Assume the contrary, that no two people share the same birth month. Then the 13 people must correspond to 13 **distinct** birth months, yet there are only 12 months. Contradiction with the number of available groups. Hence there exist at least two students sharing a birth month. This is a proof by contradiction application of the pigeonhole principle.
 
-### Bài 9 — Tìm lỗi trong chứng minh
+### Exercise 9 — Spot the Flaw in a Proof
 
-**Đề:** Một người viết: “Nếu \(ab\) lẻ thì \(a\) lẻ. Giả sử \(a\) lẻ, suy ra \(ab\) lẻ. Vậy điều phải chứng minh.” Chỗ sai ở đâu?
+**Problem:** Someone writes: "If \(ab\) is odd then \(a\) is odd. Assume \(a\) is odd, deduce \(ab\) is odd. Q.E.D." Where is the error?
 
-**Lời giải:** Người viết đã chứng minh sai chiều: “\(a\) lẻ \(\Rightarrow ab\) lẻ” còn **sai**, ví dụ \(a=3, b=2\). Hướng phù hợp là phản đảo của mệnh đề ban đầu: “nếu \(a\) chẵn thì \(ab\) chẵn”, điều này đúng vì \(a=2k\Rightarrow ab=2(kb)\). Vậy nếu \(ab\) lẻ thì \(a\) lẻ.
+**Solution:** The writer proved the wrong direction: "\(a\) odd \(\Rightarrow ab\) odd" is even **false**, e.g., \(a=3, b=2\). The appropriate approach is the contrapositive of the original proposition: "if \(a\) is even then \(ab\) is even", which holds because \(a=2k\Rightarrow ab=2(kb)\). Thus if \(ab\) is odd, \(a\) is odd.
 
-## 14. Kết nối tư duy logic với thực hành khoa học máy tính
+## 14. Connecting Logical Thinking to Computer Science Practice
 
-| Khái niệm | Ứng dụng trong ngành | Câu hỏi nên tự đặt |
+| Concept | Application in the Field | Question to Ask Yourself |
 | --- | --- | --- |
-| Kéo theo \(P\Rightarrow Q\) | Hợp đồng hàm, quy tắc phân quyền, hậu điều kiện | Tiền đề thật sự đã được bảo đảm chưa? |
-| Phản đảo \(\neg Q\Rightarrow\neg P\) | Kiểm tra điều kiện từ chối, chứng minh số học | Phủ định kết luận có dễ phân tích hơn không? |
-| Phản chứng | Chứng minh không thể tồn tại, giới hạn nén, xung đột yêu cầu | Giả sử ngược lại dẫn đến mâu thuẫn **cụ thể** nào? |
-| Phản ví dụ | Gỡ lỗi, bác bỏ yêu cầu phổ quát | Có đầu vào hợp lệ nào làm kết luận sai không? |
-| Quy nạp và bất biến | Đệ quy, vòng lặp, thuật toán trên cây/đồ thị | Cơ sở đúng và bước chuyển có duy trì tính chất không? |
-| Tiền điều kiện và hậu điều kiện | Thiết kế API, xử lý dữ liệu, đặc tả | Điều kiện nào là giả thiết, điều kiện nào là bảo đảm? |
-| Mô hình hệ thống | Số học máy, bộ nhớ, giao dịch, mạng | Chứng minh trên giấy còn đúng với các cơ chế thực thi không? |
+| Implication \(P\Rightarrow Q\) | Function contracts, authorization rules, postconditions | Has the premise truly been guaranteed? |
+| Contrapositive \(\neg Q\Rightarrow\neg P\) | Checking rejection conditions, arithmetic proofs | Is negating the conclusion easier to analyze? |
+| Contradiction | Impossibility proofs, compression bounds, requirement conflicts | What **specific** contradiction does assuming the opposite lead to? |
+| Counterexample | Debugging, refuting universal requirements | Is there any valid input making the conclusion false? |
+| Induction and invariants | Recursion, loops, tree/graph algorithms | Does the base case hold and does the step preserve the property? |
+| Preconditions and postconditions | API design, data processing, specifications | Which conditions are assumptions and which are guarantees? |
+| System model | Machine arithmetic, memory, transactions, networks | Does the paper proof still hold under execution mechanisms? |
 
-Ba phương pháp chứng minh đều rèn một thói quen cốt lõi: **tách điều được giả định khỏi điều cần suy ra, và kiểm tra lý do ở từng bước**. Chứng minh trực tiếp đi từ tiền đề đến kết luận; chứng minh phản đảo đổi sang một kéo theo tương đương; chứng minh phản chứng cho thấy phủ định điều muốn chứng minh dẫn đến bất khả. Khi kết hợp các phương pháp này với tư duy tính toán, cấu trúc dữ liệu, độ phức tạp và hiểu biết về hệ thống thực thi, ta có thể lý giải **vì sao** một thuật toán hoặc quy tắc phần mềm đúng trong những điều kiện đã xác định, thay vì chỉ dựa vào việc chương trình từng chạy ra vài kết quả đúng.
+All three proof methods cultivate one core habit: **separating what is assumed from what must be deduced, and verifying the reason at each step**. Direct proof goes from hypotheses to conclusion; proof by contrapositive switches to an equivalent implication; proof by contradiction shows that negating what is to be proven leads to an impossibility. Combining these methods with computational thinking, data structures, complexity, and understanding of execution systems enables us to explain **why** an algorithm or software rule is correct under specified conditions, rather than relying only on the fact that the program happened to produce a few right outputs.

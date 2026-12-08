@@ -1,8 +1,8 @@
-# Plugin prefix và cách Maven tìm plugin tương ứng
+# Plugin Prefix and How Maven Finds the Corresponding Plugin
 
-## 1. Khái niệm và mục tiêu
+## 1. Concepts and Objectives
 
-Khi chạy các lệnh Maven như:
+When running Maven commands such as:
 
 ~~~bash
 mvn help:effective-pom
@@ -11,9 +11,9 @@ mvn compiler:compile
 mvn exec:java
 ~~~
 
-`help`, `dependency`, `compiler` và `exec` là **plugin prefix**; phần sau dấu hai chấm là **goal** do plugin cung cấp. Prefix là tên ngắn để Maven tìm plugin thật, chứ không phải tên đầy đủ của artifact hoặc một phase của lifecycle.
+`help`, `dependency`, `compiler`, and `exec` are **plugin prefixes**; the part after the colon is a **goal** provided by the plugin. A prefix is a short name that Maven uses to locate the real plugin, not the full artifact name or a lifecycle phase.
 
-Ví dụ:
+For example:
 
 ~~~text
 mvn help:effective-pom
@@ -25,64 +25,64 @@ mvn help:effective-pom
 org.apache.maven.plugins:maven-help-plugin
                   │
                   ▼
-       chọn plugin version
+       select plugin version
                   │
                   ▼
-        thực thi goal
+         execute goal
 ~~~
 
-Trong bài học thuộc nhóm **Plugin và goal** này, bạn sẽ:
+In this lesson under the **Plugins and Goals** group, you will:
 
-- Phân biệt plugin prefix, plugin artifact, plugin goal/Mojo và lifecycle phase.
-- Biết Maven ánh xạ `prefix:goal` sang `groupId:artifactId:version:goal` như thế nào.
-- Hiểu thứ tự tra cứu plugin trong POM và metadata của `pluginGroups`.
-- Biết ý nghĩa của `maven-metadata.xml` cấp group, `<pluginRepositories>` và `pluginManagement`.
-- Nắm cách plugin bên thứ ba công bố prefix và cách tránh trùng prefix.
-- Chạy ví dụ Maven + Java 17, dùng cả prefix và tọa độ plugin đầy đủ.
-- Phân biệt lỗi prefix mapping, plugin version/artifact resolution, goal lookup và lifecycle phase.
-- Có quy trình chẩn đoán ngắn gọn, phù hợp với terminal, IDE và CI.
+- Distinguish plugin prefix, plugin artifact, plugin goal/Mojo, and lifecycle phase.
+- Know how Maven maps `prefix:goal` to `groupId:artifactId:version:goal`.
+- Understand the lookup order across the POM and `pluginGroups` metadata.
+- Understand the roles of group-level `maven-metadata.xml`, `<pluginRepositories>`, and `pluginManagement`.
+- Know how third-party plugins publish prefixes and how to avoid prefix collisions.
+- Run a Maven + Java 17 example using both prefixes and full plugin coordinates.
+- Distinguish prefix mapping errors, plugin version/artifact resolution errors, goal lookup errors, and lifecycle phase errors.
+- Follow a concise troubleshooting workflow suitable for terminals, IDEs, and CI.
 
-Phạm vi chủ yếu là Maven 3.x với mô hình POM 4.0.0. Các phiên bản plugin trong ví dụ được chốt để người học dễ tái hiện; không mặc định là phiên bản mới nhất.
+The primary scope is Maven 3.x with POM model 4.0.0. Plugin versions in examples are pinned for reproducibility; they are not assumed to be the latest versions.
 
-## 2. Đừng nhầm phase với goal
+## 2. Do Not Confuse Phase with Goal
 
-| Thuật ngữ | Ví dụ | Vai trò |
+| Term | Example | Role |
 | --- | --- | --- |
-| **Lifecycle phase** | `compile`, `test`, `package`, `install` | Một giai đoạn Maven chạy theo lifecycle. |
-| **Plugin** | `maven-compiler-plugin` | Artifact cung cấp các tác vụ build. |
-| **Goal/Mojo** | `compile`, `jar`, `effective-pom` | Một thao tác cụ thể của plugin. |
-| **Plugin prefix** | `compiler`, `jar`, `help` | Bí danh CLI dùng để nhận diện plugin. |
+| **Lifecycle phase** | `compile`, `test`, `package`, `install` | A stage Maven runs along a lifecycle. |
+| **Plugin** | `maven-compiler-plugin` | Artifact providing build tasks. |
+| **Goal/Mojo** | `compile`, `jar`, `effective-pom` | A specific operation of a plugin. |
+| **Plugin prefix** | `compiler`, `jar`, `help` | CLI alias used to identify a plugin. |
 
-So sánh:
+Compare:
 
 ~~~bash
 mvn compile
 mvn compiler:compile
 ~~~
 
-`mvn compile` chạy tới phase `compile` của default lifecycle: Maven thực hiện các goal đã bind với những phase cần chạy, chẳng hạn xử lý tài nguyên trước compile. `mvn compiler:compile` **gọi trực tiếp goal compile** của Maven Compiler Plugin; không tự động bảo đảm các goal ở phase trước đã chạy.
+`mvn compile` runs up to the `compile` phase of the default lifecycle: Maven executes all goals bound to the required phases, such as processing resources before compilation. `mvn compiler:compile` **directly invokes the compile goal** of Maven Compiler Plugin; it does not automatically ensure goals in earlier phases have run.
 
-Tương tự:
+Similarly:
 
 ~~~bash
 mvn clean
 mvn clean:clean
 ~~~
 
-`clean` trong lệnh đầu là **phase** của clean lifecycle, còn `clean:clean` là **goal** của Maven Clean Plugin. Dự án đơn giản có thể nhận kết quả giống nhau, nhưng cơ chế điều phối khác nhau.
+`clean` in the first command is a **phase** of the clean lifecycle, whereas `clean:clean` is a **goal** of Maven Clean Plugin. Simple projects may get the same result, but the orchestration mechanism is different.
 
-Và:
+And:
 
 ~~~bash
 mvn package
 mvn jar:jar
 ~~~
 
-`package` đi qua các phase trước để có class/resources phù hợp. Gọi `jar:jar` đơn lẻ không nhất thiết biên dịch source hoặc sinh resource. Vì vậy lệnh ngắn có dấu hai chấm không phải bản thay thế tùy ý cho lifecycle phase.
+`package` traverses earlier phases so classes/resources are ready. Invoking `jar:jar` alone does not necessarily compile sources or generate resources. Therefore, a short command with a colon is not an arbitrary drop-in replacement for a lifecycle phase.
 
-**Quy tắc nhận diện nhanh:** một token CLI như `package` thường chỉ phase, trong khi `jar:jar` yêu cầu plugin goal. Một plugin có thể có **nhiều goal**, tất cả cùng sử dụng một prefix.
+**Quick recognition rule:** a CLI token like `package` typically refers to a phase, whereas `jar:jar` requests a plugin goal. A single plugin can have **multiple goals**, all sharing the same prefix.
 
-## 3. Prefix thông dụng và tọa độ plugin thật
+## 3. Common Prefixes and Real Plugin Coordinates
 
 | Prefix:goal | groupId:artifactId | Goal |
 | --- | --- | --- |
@@ -96,53 +96,53 @@ mvn jar:jar
 | `surefire:test` | `org.apache.maven.plugins:maven-surefire-plugin` | `test` |
 | `exec:java` | `org.codehaus.mojo:exec-maven-plugin` | `java` |
 
-Những ví dụ này mô tả mapping thông dụng. `exec` thuộc **groupId `org.codehaus.mojo`**, không thuộc `org.apache.maven.plugins`. Tên artifact của nó là **`exec-maven-plugin`**, không phải một suy luận máy móc như `maven-exec-plugin`.
+These examples show common mappings. `exec` belongs to **groupId `org.codehaus.mojo`**, not `org.apache.maven.plugins`. Its artifact name is **`exec-maven-plugin`**, not a mechanical guess like `maven-exec-plugin`.
 
-Prefix không nhất thiết đủ để chỉ ra một plugin duy nhất trong mọi môi trường. Một plugin tùy biến có thể công bố prefix trùng tên với plugin khác; Maven sử dụng thông tin của project và thứ tự plugin groups để quyết định.
+A prefix does not necessarily identify a unique plugin in every environment. A custom plugin can publish a prefix colliding with another plugin; Maven uses project information and plugin group ordering to decide.
 
-## 4. Ba cách gọi plugin goal từ CLI
+## 4. Three Ways to Invoke a Plugin Goal from the CLI
 
-Lấy Help Plugin làm ví dụ, cùng goal `effective-pom` có thể được gọi bằng ba dạng.
+Taking the Help Plugin as an example, the same `effective-pom` goal can be invoked in three forms.
 
-### 4.1. Dạng `prefix:goal`
+### 4.1. `prefix:goal` Form
 
 ~~~bash
 mvn help:effective-pom -Doutput=effective-short.xml
 ~~~
 
-Maven cần **tìm ánh xạ** `help` → plugin artifact, rồi chọn plugin version.
+Maven must **look up the mapping** `help` → plugin artifact, then select a plugin version.
 
-### 4.2. Dạng `groupId:artifactId:goal`
+### 4.2. `groupId:artifactId:goal` Form
 
 ~~~bash
 mvn org.apache.maven.plugins:maven-help-plugin:effective-pom -Doutput=effective-ga.xml
 ~~~
 
-Không cần tra prefix, vì plugin GA đã được chỉ rõ. Nhưng vì chưa có version, Maven vẫn phải **giải quyết phiên bản plugin** theo cấu hình project/repository.
+No prefix lookup is needed because the plugin GA is specified explicitly. However, since no version is given, Maven still must **resolve the plugin version** according to project/repository configuration.
 
-### 4.3. Dạng `groupId:artifactId:version:goal`
+### 4.3. `groupId:artifactId:version:goal` Form
 
 ~~~bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Doutput=effective-pinned.xml
 ~~~
 
-Plugin và version đều tường minh. Maven không cần tìm prefix và không cần chọn plugin version. Tuy nhiên plugin POM/JAR và plugin dependencies vẫn phải có trong local cache hoặc được tải từ repository phù hợp.
+Both plugin and version are explicit. Maven skips prefix lookup and skips choosing a plugin version. However, the plugin POM/JAR and plugin dependencies must still be in the local cache or downloadable from an appropriate repository.
 
-| Dạng CLI | Bỏ qua prefix lookup? | Version đã chốt? |
+| CLI form | Skips prefix lookup? | Version pinned? |
 | --- | --- | --- |
-| `help:effective-pom` | Không | Tùy POM/version resolution. |
-| `org.apache.maven.plugins:maven-help-plugin:effective-pom` | Có | Chưa ghi trên CLI. |
-| `org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom` | Có | Có. |
+| `help:effective-pom` | No | Depends on POM/version resolution. |
+| `org.apache.maven.plugins:maven-help-plugin:effective-pom` | Yes | Not specified on CLI. |
+| `org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom` | Yes | Yes. |
 
-**Dùng full coordinates là cách tốt để chẩn đoán lỗi prefix**. Nếu full coordinates chạy nhưng `help:effective-pom` lỗi, hãy kiểm tra POM/pluginGroups/metadata thay vì vội quy lỗi cho code Java. Full coordinates vẫn không giải quyết thay bạn vấn đề quyền truy cập repository hay goal không tồn tại.
+**Using full coordinates is a great way to diagnose prefix issues.** If full coordinates work while `help:effective-pom` fails, inspect the POM, `pluginGroups`, and metadata rather than blaming Java code. Full coordinates still will not solve repository permission errors or non-existent goals for you.
 
-## 5. Maven thực sự tìm prefix ở đâu?
+## 5. Where Does Maven Actually Search for Prefixes?
 
-Khi nhận token `foo:bar`, Maven cần tìm plugin GA trước. Trong Maven 3, cách hiểu thực dụng là:
+When given a `foo:bar` token, Maven must find the plugin GA first. In Maven 3, a practical mental model is:
 
-### Bước 1 — Xét plugin có trong effective POM
+### Step 1 — Check plugins present in the effective POM
 
-Maven có thể tìm mapping trong các plugin được khai báo ở `<build><plugins>` hoặc `<build><pluginManagement>` của project đang chạy. Ví dụ mảnh POM:
+Maven can look for mappings among plugins declared in `<build><plugins>` or `<build><pluginManagement>` of the running project. Example POM fragment:
 
 ~~~xml
 <build>
@@ -156,40 +156,40 @@ Maven có thể tìm mapping trong các plugin được khai báo ở `<build><p
 </build>
 ~~~
 
-Khi project khai báo plugin rõ ràng, Maven có thể dùng thông tin đó để nhận diện plugin và version. Parent POM và active profiles có thể làm **effective POM** khác file POM nguồn của module.
+When a project declares a plugin explicitly, Maven can use that information to identify the plugin and version. Parent POMs and active profiles can make the **effective POM** differ from the module's source POM file.
 
-**Không nhầm:** `pluginManagement` quản lý cấu hình/phiên bản plugin; nó không tự thực thi mọi plugin được liệt kê. Việc goal được chạy còn phụ thuộc lifecycle binding, plugin execution hoặc lệnh trực tiếp.
+**Do not confuse:** `pluginManagement` manages plugin configuration/versions; it does not automatically execute every listed plugin. Whether a goal runs still depends on lifecycle bindings, plugin executions, or direct invocations.
 
-### Bước 2 — Nếu chưa nhận diện được, xét các `pluginGroups`
+### Step 2 — If not yet identified, check `pluginGroups`
 
-Maven tìm groupId của những plugin groups được cấu hình. Hai group phổ biến được Maven 3 hỗ trợ mặc định là:
+Maven searches the configured plugin groupIds. Two groups commonly supported by default in Maven 3 are:
 
 ~~~text
 org.apache.maven.plugins
 org.codehaus.mojo
 ~~~
 
-Maven **không quét toàn bộ Maven Central theo tên gần giống** khi người dùng gõ một prefix tùy ý. Nó xét các groupId thích hợp và metadata của các group đó.
+Maven **does not scan all of Maven Central by partial name match** when a user types an arbitrary prefix. It checks the relevant groupIds and their metadata.
 
-### Bước 3 — Đọc metadata cấp group
+### Step 3 — Read group-level metadata
 
-Với `org.apache.maven.plugins`, đường dẫn metadata là:
+For `org.apache.maven.plugins`, the metadata path is:
 
 ~~~text
 org/apache/maven/plugins/maven-metadata.xml
 ~~~
 
-Ở Maven Central, một URL có dạng:
+On Maven Central, the URL looks like:
 
 ~~~text
 https://repo.maven.apache.org/maven2/org/apache/maven/plugins/maven-metadata.xml
 ~~~
 
-Đây là **metadata cấp groupId** dùng cho mapping prefix, không phải POM của một plugin riêng.
+This is **groupId-level metadata** used for prefix mapping, not the POM of an individual plugin.
 
-### Bước 4 — Dùng entry prefix để lấy artifactId
+### Step 4 — Use the prefix entry to get the artifactId
 
-Trong metadata có thể có:
+Inside the metadata, there may be:
 
 ~~~xml
 <plugin>
@@ -199,46 +199,46 @@ Trong metadata có thể có:
 </plugin>
 ~~~
 
-GroupId đã biết từ group đang xét: `org.apache.maven.plugins`. Maven ghép được:
+The groupId is known from the group currently being searched: `org.apache.maven.plugins`. Maven combines them into:
 
 ~~~text
 org.apache.maven.plugins:maven-help-plugin
 ~~~
 
-Nếu nhóm này không chứa `foo`, Maven xét group tiếp theo. Nếu không có mapping ở những nguồn thích hợp, lệnh thất bại với lỗi không tìm được prefix.
+If this group does not contain `foo`, Maven checks the next group. If no mapping is found across appropriate sources, the command fails with a prefix-not-found error.
 
-### Bước 5 — Giải quyết version, tải plugin và tìm goal
+### Step 5 — Resolve version, download plugin, and look up goal
 
-Prefix mapping trả về **GA**, chưa đủ để thực thi. Maven còn phải chọn plugin version, tải plugin artifact/POM/dependencies, đọc danh sách goal và thực thi goal `bar`.
+Prefix mapping returns **GA**, which is not enough to execute. Maven still has to choose a plugin version, download the plugin artifact/POM/dependencies, read the goal list, and execute goal `bar`.
 
 ~~~text
 CLI: mvn foo:bar
      │
      ▼
-Tìm plugin tương ứng trong effective POM
-     ├── có → groupId:artifactId
-     └── không
+Search matching plugin in effective POM
+     ├── found → groupId:artifactId
+     └── not found
             │
             ▼
-       Plugin groups theo thứ tự
+       Plugin groups in order
             │
             ▼
        Group-level maven-metadata.xml
-            ├── thấy foo → groupId:artifactId
-            └── không → nhóm tiếp theo
+            ├── found foo → groupId:artifactId
+            └── not found → next group
                          │
-                         └── hết nhóm → prefix lookup lỗi
+                         └── no groups left → prefix lookup error
 
-Có groupId:artifactId
+Have groupId:artifactId
       ↓
-chọn version → tải plugin → đọc goal descriptor → thực thi bar
+select version → download plugin → read goal descriptor → execute bar
 ~~~
 
-Sơ đồ thể hiện các **bước logic**, không phải pseudocode đầy đủ của Maven Resolver. Cache metadata, profiles, parent POM và phiên bản Maven có thể ảnh hưởng một số chi tiết.
+The diagram shows **logical steps**, not complete pseudocode of Maven Resolver. Metadata caches, profiles, parent POMs, and Maven versions can affect certain details.
 
-## 6. `maven-metadata.xml` cấp group có nội dung thế nào?
+## 6. What Does Group-Level `maven-metadata.xml` Contain?
 
-Đây là XML **minh họa rút gọn** về metadata cho nhóm plugin chính thức:
+Here is an **abbreviated illustrative XML** of metadata for the official plugin group:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -259,45 +259,45 @@ Sơ đồ thể hiện các **bước logic**, không phải pseudocode đầy �
 </metadata>
 ~~~
 
-File thật trên repository có thể chứa nhiều entry và khác về định dạng. **Metadata prefix không nhất thiết ghi plugin version**.
+The real file on a repository may contain many entries and differ in formatting. **Prefix metadata does not necessarily record plugin versions.**
 
-### Phân biệt metadata theo vị trí
+### Distinguishing Metadata by Location
 
-| Cấp metadata | Vị trí ví dụ | Vai trò |
+| Metadata level | Example path | Role |
 | --- | --- | --- |
-| **Group** | `org/apache/maven/plugins/maven-metadata.xml` | Ánh xạ `prefix → artifactId`. |
-| **Artifact** | `org/apache/maven/plugins/maven-help-plugin/maven-metadata.xml` | Thông tin các version của artifact plugin. |
-| **Snapshot version** | `.../maven-help-plugin/1.0-SNAPSHOT/maven-metadata.xml` | Thông tin timestamped snapshot nếu có. |
+| **Group** | `org/apache/maven/plugins/maven-metadata.xml` | Maps `prefix → artifactId`. |
+| **Artifact** | `org/apache/maven/plugins/maven-help-plugin/maven-metadata.xml` | Version information for the plugin artifact. |
+| **Snapshot version** | `.../maven-help-plugin/1.0-SNAPSHOT/maven-metadata.xml` | Timestamped snapshot info if applicable. |
 
-Maven 3 có thể cache metadata remote tại:
+Maven 3 can cache remote metadata at:
 
 ~~~text
 ~/.m2/repository/org/apache/maven/plugins/maven-metadata-central.xml
 ~~~
 
-`central` ở đây là **repository ID** thường gặp. Khi dùng repository manager khác, file cache có thể là `maven-metadata-<repoId>.xml`. Một số metadata cục bộ do Maven install tạo có thể mang tên `maven-metadata-local.xml`. Maven có thể ghép các nguồn metadata để tìm mapping theo cấu hình.
+Here `central` is a common **repository ID**. When using another repository manager, the cache file may be `maven-metadata-<repoId>.xml`. Local metadata created by `mvn install` may be named `maven-metadata-local.xml`. Maven can merge metadata sources to resolve mappings according to configuration.
 
-**Không chỉnh sửa file cache trực tiếp** để thêm prefix. Đó không phải API ổn định và cache có thể bị cập nhật/ghi đè. Cách đúng là sửa cấu hình group/repository hoặc build/publish plugin và metadata theo quy trình chuẩn.
+**Do not manually edit cache files** to add a prefix. That is not a stable API and caches can be updated/overwritten. The right way is to fix group/repository configuration or build/publish the plugin and its metadata via the standard process.
 
-### Descriptor của plugin không đồng nghĩa group metadata
+### A Plugin Descriptor Is Not Group Metadata
 
-Bên trong một Maven plugin JAR thường có:
+Inside a Maven plugin JAR there is normally:
 
 ~~~text
 META-INF/maven/plugin.xml
 ~~~
 
-Plugin descriptor mô tả prefix, goals/Mojos, tham số và metadata dùng để thực thi plugin. Còn metadata ở **đường dẫn groupId** phục vụ bước **tìm plugin từ prefix**. Đừng nhầm hai loại dữ liệu.
+The plugin descriptor describes the prefix, goals/Mojos, parameters, and metadata needed to execute the plugin. Meanwhile, metadata at the **groupId path** serves the step of **locating the plugin from a prefix**. Do not confuse the two types of data.
 
 ~~~text
-Group-level metadata  → prefix map đến plugin artifact nào?
-Artifact/version info → version/plugin JAR nào tải được?
-Plugin descriptor     → plugin có goal và parameter nào?
+Group-level metadata  → which plugin artifact does the prefix map to?
+Artifact/version info → which version/plugin JAR should be downloaded?
+Plugin descriptor     → which goals and parameters does the plugin have?
 ~~~
 
-## 7. Cấu hình `pluginGroups` trong `settings.xml`
+## 7. Configuring `pluginGroups` in `settings.xml`
 
-Một plugin bên thứ ba không thuộc hai group mặc định có thể cần khai báo groupId trong Maven settings:
+A third-party plugin not belonging to the two default groups may require declaring its groupId in Maven settings:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -310,37 +310,37 @@ Một plugin bên thứ ba không thuộc hai group mặc định có thể cầ
 </settings>
 ~~~
 
-Đây là **settings mẫu có cấu trúc đúng**; group `com.example.build` chỉ là **giả định**, không tự có plugin nào. Đừng dùng nó để thay settings thật rồi cho rằng `mvn audit:check` chắc chắn chạy được.
+This is a **structurally valid sample settings file**; the group `com.example.build` is **hypothetical** and provides no plugins by itself. Do not replace real settings with it and assume `mvn audit:check` will run.
 
-Vị trí settings thông thường:
+Typical settings locations:
 
 ~~~text
 ~/.m2/settings.xml
 <MAVEN_HOME>/conf/settings.xml
 ~~~
 
-`-s` chọn một user settings file khác, ví dụ:
+`-s` selects an alternate user settings file, e.g.:
 
 ~~~bash
 mvn -s custom-settings.xml help:effective-pom
 ~~~
 
-File `custom-settings.xml` phải tồn tại và chứa cấu hình hợp lệ. Cấu hình `pluginGroups` nằm **trực tiếp dưới root `<settings>`**, không nằm trong `<profile>`, `<activeProfiles>` hay POM `<project>`.
+`custom-settings.xml` must exist and contain valid configuration. The `<pluginGroups>` element sits **directly under root `<settings>`**, not inside `<profile>`, `<activeProfiles>`, or POM `<project>`.
 
-### Thứ tự plugin group quan trọng
+### Plugin Group Order Matters
 
-Những group được người dùng cấu hình có thể được tra **trước** nhóm mặc định. Nếu nhiều plugin công bố cùng prefix như `clean`, prefix resolution có thể ánh xạ sang plugin ngoài dự tính. Vì thế:
+User-configured groups can be searched **before** default groups. If multiple plugins publish the same prefix such as `clean`, prefix resolution may map to an unintended plugin. Therefore:
 
-- Chọn prefix riêng, không chiếm `clean`, `compiler`, `help` của nhóm chính thức.
-- Hạn chế thêm plugin group không tin cậy vào settings dùng chung.
-- Trong CI, ghi rõ plugin group và POM version để tái hiện build.
-- Với thao tác nhạy cảm, ưu tiên `groupId:artifactId:version:goal`.
+- Choose a distinct prefix, avoiding official prefixes like `clean`, `compiler`, and `help`.
+- Limit adding untrusted plugin groups to shared settings.
+- In CI, explicitly document plugin groups and POM versions for build reproducibility.
+- For sensitive operations, prefer `groupId:artifactId:version:goal`.
 
-## 8. `pluginRepositories` khác `pluginGroups` ra sao?
+## 8. How Does `pluginRepositories` Differ from `pluginGroups`?
 
-**`pluginGroups`** trả lời “tìm prefix trong những groupId nào?”. **`pluginRepositories`** trả lời “Maven tải metadata và plugin artifact từ repository nào?”.
+**`pluginGroups`** answers "in which groupIds should prefixes be searched?" **`pluginRepositories`** answers "from which repositories should Maven download metadata and plugin artifacts?"
 
-Ví dụ một **mảnh POM** để chỉ plugin repository nội bộ:
+Example **POM fragment** specifying an internal plugin repository:
 
 ~~~xml
 <pluginRepositories>
@@ -351,34 +351,34 @@ Ví dụ một **mảnh POM** để chỉ plugin repository nội bộ:
 </pluginRepositories>
 ~~~
 
-URL `example.org` là **minh họa**, không phải repository đang hoạt động. Khi cần repository nội bộ thật, dùng URL và credentials do quản trị viên cung cấp.
+The `example.org` URL is **illustrative**, not a live repository. When an internal repository is needed, use the URL and credentials provided by your administrator.
 
-| Cấu hình | Vai trò |
+| Configuration | Role |
 | --- | --- |
-| `<repositories>` | Nguồn cho project dependencies. |
-| `<pluginRepositories>` | Nguồn cho Maven plugins và metadata liên quan. |
-| `<pluginGroups>` | Những groupId để tra prefix. |
-| `<mirrors>` | Điều hướng yêu cầu repository qua mirror/proxy repository manager. |
-| `<servers>` | Thông tin xác thực theo ID được Maven sử dụng. |
+| `<repositories>` | Source for project dependencies. |
+| `<pluginRepositories>` | Source for Maven plugins and related metadata. |
+| `<pluginGroups>` | GroupIds used for prefix lookup. |
+| `<mirrors>` | Routes repository requests through a mirror/proxy repository manager. |
+| `<servers>` | Authentication credentials matched by ID used by Maven. |
 
-Nếu Maven không thể tải Help Plugin, **không đồng nghĩa** thư viện dependency của app bị lỗi. Plugin repositories và dependency repositories có mục đích khác nhau. Mặt khác, một groupId đã được thêm vào pluginGroups nhưng repository không chứa plugin/metadata tương ứng cũng không giúp mapping thành công.
+If Maven cannot download Help Plugin, **that does not mean** application library dependencies are broken. Plugin repositories and dependency repositories serve different purposes. Conversely, adding a groupId to `pluginGroups` when the repository lacks the corresponding plugin/metadata still will not make mapping succeed.
 
-**Vấn đề bảo mật:** không đưa token vào `pom.xml` hay tài liệu; không chia sẻ nguyên `settings.xml` hoặc log `mvn -X` khi chưa kiểm duyệt secrets/URL nội bộ.
+**Security note:** never put tokens into `pom.xml` or documentation; never share raw `settings.xml` or `mvn -X` logs without redacting secrets and internal URLs.
 
-## 9. Prefix được xác định như thế nào khi phát triển plugin?
+## 9. How Is a Prefix Determined When Developing a Plugin?
 
-Maven Plugin Plugin có quy ước suy ra prefix từ artifactId:
+Maven Plugin Plugin has a convention for deriving prefixes from artifactIds:
 
-- **Plugin chính thức Apache Maven:** `maven-${prefix}-plugin`, ví dụ `maven-help-plugin` → `help`.
-- **Plugin bên thứ ba:** `${prefix}-maven-plugin`, ví dụ `exec-maven-plugin` → `exec`.
+- **Official Apache Maven plugins:** `maven-${prefix}-plugin`, e.g., `maven-help-plugin` → `help`.
+- **Third-party plugins:** `${prefix}-maven-plugin`, e.g., `exec-maven-plugin` → `exec`.
 
-Nhóm ngoài Apache Maven được khuyến nghị dùng dạng `${prefix}-maven-plugin`. Dạng `maven-${prefix}-plugin` dành cho các plugin chính thức của Apache Maven, không nên dùng để đặt tên plugin tùy biến.
+Teams outside Apache Maven are recommended to use `${prefix}-maven-plugin`. The `maven-${prefix}-plugin` form is reserved for official Apache Maven plugins and should not be used to name custom plugins.
 
-Quy ước tên là **cách công cụ phát triển plugin suy ra prefix**, không có nghĩa Maven khi chạy CLI sẽ tự đoán tất cả artifactId trên remote repository.
+The naming convention is **how plugin development tools derive the prefix**, not a guarantee that Maven CLI automatically guesses every artifactId on a remote repository.
 
-### Chỉ định `goalPrefix` tường minh
+### Specifying `goalPrefix` Explicitly
 
-Tác giả plugin có thể cấu hình Maven Plugin Plugin:
+A plugin author can configure Maven Plugin Plugin:
 
 ~~~xml
 <build>
@@ -395,37 +395,37 @@ Tác giả plugin có thể cấu hình Maven Plugin Plugin:
 </build>
 ~~~
 
-Đây chỉ là **mảnh POM cho dự án phát triển Maven plugin**, không phải POM của ứng dụng sử dụng plugin. Dự án plugin cần `<packaging>maven-plugin</packaging>`, Mojo implementation, plugin tooling và quy trình đóng gói/publish hợp lệ.
+This is only a **POM fragment for a Maven plugin development project**, not a POM for an application consuming the plugin. A plugin project needs `<packaging>maven-plugin</packaging>`, Mojo implementations, plugin tooling, and a valid packaging/publishing process.
 
-Nếu một plugin có prefix `auditx`, goal `check` và metadata được công bố đầy đủ, người dùng có thể gọi `mvn auditx:check` sau khi Maven tìm được group tương ứng. **Không coi đó là lệnh có sẵn** nếu chưa có plugin thật.
+If a plugin has prefix `auditx`, goal `check`, and fully published metadata, users can invoke `mvn auditx:check` once Maven finds the corresponding group. **Do not treat it as a built-in command** without an actual plugin.
 
-### Có thể dùng tọa độ đầy đủ thay prefix
+### Full Coordinates Can Replace a Prefix
 
-Giả sử plugin minh họa có tọa độ:
+Suppose an illustrative plugin has coordinates:
 
 ~~~text
 com.example.build:audit-maven-plugin:1.0.0
 ~~~
 
-và goal `check`, lệnh dạng đầy đủ là:
+and goal `check`; the full command is:
 
 ~~~text
 mvn com.example.build:audit-maven-plugin:1.0.0:check
 ~~~
 
-Dạng này **không cần đăng ký prefix** cho lời gọi đó, nhưng Maven vẫn phải tìm/tải plugin artifact thực và plugin phải cung cấp goal `check`.
+This form **needs no prefix registration** for that invocation, though Maven must still locate/download the real plugin artifact and the plugin must provide the `check` goal.
 
-## 10. Prefix mapping và plugin version là hai quyết định
+## 10. Prefix Mapping and Plugin Version Are Two Separate Decisions
 
-Ngay cả sau khi đã giải quyết:
+Even after resolving:
 
 ~~~text
 help → org.apache.maven.plugins:maven-help-plugin
 ~~~
 
-Maven vẫn cần biết **plugin version** nếu CLI chưa ghi nó.
+Maven still needs to know the **plugin version** if the CLI did not specify it.
 
-Ví dụ parent POM có thể chốt:
+For example, a parent POM can pin:
 
 ~~~xml
 <build>
@@ -441,17 +441,17 @@ Ví dụ parent POM có thể chốt:
 </build>
 ~~~
 
-`pluginManagement` quản lý plugin được sử dụng; nó không tự chạy goal. Khi dự án dùng plugin, Maven có thể lấy version/config từ mục quản lý này.
+`pluginManagement` manages plugins when used; it does not run goals automatically. When a project uses the plugin, Maven can pick up the version/configuration from this management entry.
 
-**`dependencyManagement` không tương đương `pluginManagement`.** DependencyManagement quản lý dependencies của project, không dùng để chốt Maven Help/Compiler/Dependency Plugin versions.
+**`dependencyManagement` is not equivalent to `pluginManagement`.** `dependencyManagement` manages project dependencies, not Maven Help/Compiler/Dependency Plugin versions.
 
-Nếu version không được chốt trong invocation hoặc POM/parent, Maven có thể dùng các nguồn version khác, bao gồm repository metadata. Việc chọn version khi đó phụ thuộc cấu hình, môi trường và các quy tắc của Maven. Để build ổn định, nên ghim phiên bản plugin quan trọng bằng POM hoặc dùng full coordinates.
+If a version is not pinned in the invocation or POM/parent, Maven may fall back to other version sources, including repository metadata. Version selection then depends on configuration, environment, and Maven rules. For stable builds, pin critical plugin versions in the POM or use full coordinates.
 
-## 11. Ví dụ Java 17 chạy được: quan sát prefix và goal
+## 11. Runnable Java 17 Example: Observing Prefix and Goal
 
-### 11.1. Tạo dự án
+### 11.1. Create the Project
 
-Cây thư mục:
+Directory tree:
 
 ~~~text
 plugin-prefix-demo/
@@ -465,7 +465,7 @@ plugin-prefix-demo/
                         └── App.java
 ~~~
 
-Có thể tạo bằng IDE hoặc terminal. Ví dụ Bash:
+Can be created via IDE or terminal. Bash example:
 
 ~~~bash
 mkdir -p plugin-prefix-demo/src/main/java/org/example/learning
@@ -479,9 +479,9 @@ New-Item -ItemType Directory -Force -Path "plugin-prefix-demo\src\main\java\org\
 Set-Location plugin-prefix-demo
 ~~~
 
-### 11.2. POM hoàn chỉnh
+### 11.2. Complete POM
 
-Tạo `pom.xml`:
+Create `pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -521,11 +521,11 @@ Tạo `pom.xml`:
 </project>
 ~~~
 
-`maven.compiler.release=17` chốt Java target. Compiler, JAR và Help Plugin được khai báo phiên bản cụ thể. Mục Help Plugin được thêm vào `<build><plugins>` nhằm minh họa một plugin mà project đã chỉ rõ, không có nghĩa mọi project bắt buộc phải khai báo Help Plugin trước khi gọi.
+`maven.compiler.release=17` locks the Java target. Compiler, JAR, and Help Plugin have explicit versions declared. Help Plugin is added to `<build><plugins>` to illustrate a project-declared plugin, which does not mean every project must declare Help Plugin before invoking it.
 
-### 11.3. Mã Java 17
+### 11.3. Java 17 Code
 
-Tạo `src/main/java/org/example/learning/App.java`:
+Create `src/main/java/org/example/learning/App.java`:
 
 ~~~java
 package org.example.learning;
@@ -541,11 +541,11 @@ public final class App {
 }
 ~~~
 
-Không dùng dependency bên ngoài JDK. Java file, package và tên class khớp với cấu trúc thư mục.
+No dependencies outside the JDK are used. The Java file, package, and class name match the directory structure.
 
-### 11.4. Build, chạy, đối chiếu stdout
+### 11.4. Build, Run, and Verify stdout
 
-Đứng trong `plugin-prefix-demo/`:
+Inside `plugin-prefix-demo/`:
 
 ~~~bash
 mvn --version
@@ -554,32 +554,32 @@ mvn clean package
 java -cp target/plugin-prefix-demo-1.0-SNAPSHOT.jar org.example.learning.App
 ~~~
 
-**Stdout chính xác của lệnh Java cuối:**
+**Exact stdout of the final Java command:**
 
 ~~~text
 Plugin prefix demo: 6
 ~~~
 
-Log Maven có thể in `BUILD SUCCESS` và thông tin plugin; đó không phải stdout của chương trình `App`. POM chưa khai báo `Main-Class` trong manifest nên dùng `java -cp`, không mặc định `java -jar` chạy được.
+Maven logs may print `BUILD SUCCESS` and plugin details; that is not the stdout of the `App` program. The POM does not declare `Main-Class` in the manifest, so use `java -cp` rather than expecting `java -jar` to run by default.
 
-### 11.5. Gọi cùng một goal bằng hai cách
+### 11.5. Invoking the Same Goal Two Ways
 
 ~~~bash
 mvn help:effective-pom -Doutput=effective-short.xml
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Doutput=effective-full.xml
 ~~~
 
-Cả hai gọi goal `effective-pom` của Maven Help Plugin và ghi báo cáo XML ra file khác nhau. Lệnh 1 dùng prefix; lệnh 2 nêu đầy đủ plugin và version. Hai file không cần được khẳng định byte-identical trong mọi môi trường; hãy kiểm tra model build và phiên bản plugin.
+Both invoke the `effective-pom` goal of Maven Help Plugin and write XML reports to separate files. Command 1 uses a prefix; command 2 explicitly names the plugin and version. The two files do not need to be asserted byte-identical in every environment; check the build model and plugin versions.
 
-### 11.6. Dùng `help:describe`
+### 11.6. Using `help:describe`
 
 ~~~bash
 mvn help:describe -Dplugin=org.apache.maven.plugins:maven-compiler-plugin -Dgoal=compile -Ddetail=true
 ~~~
 
-Lệnh này **không biên dịch** ứng dụng. Nó yêu cầu Help Plugin mô tả goal `compile` của Compiler Plugin, bao gồm các tham số/thuộc tính mà goal hỗ trợ.
+This command **does not compile** the application. It asks Help Plugin to describe the `compile` goal of Compiler Plugin, including supported parameters/properties.
 
-So sánh:
+Compare:
 
 ~~~bash
 mvn compile
@@ -587,11 +587,11 @@ mvn compiler:compile
 mvn org.apache.maven.plugins:maven-compiler-plugin:3.13.0:compile
 ~~~
 
-Lệnh đầu là lifecycle phase; hai lệnh sau trực tiếp gọi compiler goal. Với dự án thật, direct goal có thể không chạy resource generation và các phase trước như lifecycle.
+The first command is a lifecycle phase; the latter two directly invoke the compiler goal. In a real project, the direct goal may skip resource generation and earlier phases that the lifecycle executes.
 
-### 11.7. Một plugin bên thứ ba thực tế
+### 11.7. A Real Third-Party Plugin
 
-Maven Exec Plugin có:
+Maven Exec Plugin has:
 
 ~~~text
 groupId    = org.codehaus.mojo
@@ -600,36 +600,36 @@ prefix     = exec
 goal       = java
 ~~~
 
-Sau khi `mvn package` đã biên dịch class, có thể chạy:
+After `mvn package` has compiled classes, you can run:
 
 ~~~bash
 mvn org.codehaus.mojo:exec-maven-plugin:3.3.0:java -Dexec.mainClass=org.example.learning.App
 ~~~
 
-Dòng do code Java in khi chạy thành công:
+Line printed by Java code on success:
 
 ~~~text
 Plugin prefix demo: 6
 ~~~
 
-Đó không phải toàn bộ log Maven; Exec Plugin có thể in thêm thông tin. Dạng ngắn tương ứng:
+That is not the entirety of Maven's log; Exec Plugin may print additional info. The matching shorthand form:
 
 ~~~bash
 mvn exec:java -Dexec.mainClass=org.example.learning.App
 ~~~
 
-Nhóm `org.codehaus.mojo` nằm trong nhóm được Maven 3 hỗ trợ mặc định, nhưng vẫn cần tải được plugin/version. Dạng tọa độ đầy đủ có lợi khi muốn tránh prefix collision hoặc lựa chọn version khác môi trường.
+The `org.codehaus.mojo` group is among those supported by default in Maven 3, yet the plugin/version must still be downloadable. Full coordinates are beneficial when avoiding prefix collisions or choosing a version different from the environment default.
 
-## 12. Plugin prefix bị trùng: vì sao nguy hiểm?
+## 12. Plugin Prefix Collisions: Why Are They Dangerous?
 
-Giả sử hai plugin **giả định**:
+Suppose two **hypothetical** plugins:
 
 ~~~text
 com.example.build:audit-maven-plugin
 org.example.tools:audit-maven-plugin
 ~~~
 
-đều công bố prefix `audit`. Settings chứa:
+both publish the `audit` prefix. Settings contain:
 
 ~~~xml
 <pluginGroups>
@@ -638,106 +638,106 @@ org.example.tools:audit-maven-plugin
 </pluginGroups>
 ~~~
 
-Thứ tự tìm group và các khai báo plugin trong POM có thể làm cùng `audit:check` trỏ đến plugin khác trên hai môi trường. Người dùng không thể chắc chắn một lệnh ngắn sẽ chọn cùng artifact nếu settings/group metadata khác.
+Group lookup order and plugin declarations in the POM can cause the same `audit:check` command to point to different plugins on two machines. Users cannot be certain a short command selects the same artifact if settings/group metadata differ.
 
-Tránh:
+Avoid:
 
-- Đặt prefix trùng `clean`, `compiler`, `jar`, `help` hoặc prefix của plugin được sử dụng rộng rãi.
-- Thêm plugin groups không được kiểm soát nguồn vào settings dùng chung.
-- Dựa vào version ngầm định cho thao tác build/release quan trọng.
+- Publishing prefixes colliding with `clean`, `compiler`, `jar`, `help`, or widely used plugin prefixes.
+- Adding unvetted plugin groups to shared settings.
+- Relying on implicit versions for critical build/release operations.
 
-Nên:
+Prefer:
 
-- Ghim version trong POM/parent.
-- Kiểm tra plugin GA và version trên log Maven.
-- Dùng `groupId:artifactId:version:goal` khi cần chắc chắn plugin nào được thực thi.
+- Pinning versions in the POM/parent.
+- Checking plugin GA and version in Maven logs.
+- Using `groupId:artifactId:version:goal` when you need certainty about which plugin runs.
 
-## 13. Ba loại lỗi thường bị lẫn
+## 13. Three Commonly Confused Error Categories
 
-### 13.1. Không tìm được prefix
+### 13.1. Prefix Not Found
 
-Một lỗi thường có dạng:
+A typical error looks like:
 
 ~~~text
 No plugin found for prefix 'auditx' in the current project
 and in the plugin groups ...
 ~~~
 
-Đây là **trích đoạn đại diện**, không phải stack trace cố định. Nguyên nhân có thể:
+This is a **representative excerpt**, not a fixed stack trace. Possible causes:
 
-- Prefix viết sai.
-- Plugin không được cấu hình trong project và groupId không ở `pluginGroups`.
-- Metadata cấp group chưa công bố mapping hoặc bị lỗi.
-- Plugin repository không được cấu hình đúng.
-- Mirror, proxy, permissions hoặc metadata download thất bại.
-- Plugin chưa được install/deploy kèm metadata phù hợp.
+- Typo in prefix.
+- Plugin is not configured in the project and its groupId is not in `pluginGroups`.
+- Group-level metadata has not published the mapping or is corrupted.
+- Plugin repository is not configured properly.
+- Mirror, proxy, permissions, or metadata download failed.
+- Plugin has not been installed/deployed with appropriate metadata.
 
-Thử full coordinates của **plugin đã biết thật**, kiểm tra POM, settings và group metadata. Không tự thêm ngẫu nhiên nhiều groupId để đoán plugin.
+Try full coordinates of a **known real plugin**, and inspect the POM, settings, and group metadata. Do not randomly add arbitrary groupIds to guess the plugin.
 
-### 13.2. Có GA nhưng không tải được plugin
+### 13.2. GA Found, But Plugin Cannot Be Downloaded
 
-Nếu Maven biết plugin tọa độ/version nhưng không lấy được artifact, đó là **plugin artifact/version resolution**. Kiểm tra:
+If Maven knows the plugin coordinates/version yet cannot retrieve the artifact, it is a **plugin artifact/version resolution** failure. Check:
 
-1. Plugin version có tồn tại?
-2. `pluginRepositories`/mirror có trỏ tới kho phù hợp?
-3. Credential trong settings có ID tương ứng?
-4. Có dùng offline mode `-o` khi cache chưa có file?
-5. Repository policy có cho phép release/snapshot đó không?
+1. Does the plugin version exist?
+2. Do `pluginRepositories`/mirrors point to the right repository?
+3. Do settings credentials match the repository ID?
+4. Is offline mode `-o` enabled while the cache lacks the file?
+5. Does the repository policy allow that release/snapshot?
 
-Dùng full coordinates không giải quyết thay lỗi HTTP 401/403, timeout, sai repository hoặc plugin chưa publish.
+Using full coordinates does not fix HTTP 401/403, timeouts, wrong repositories, or unpublished plugins.
 
-### 13.3. Plugin đã tải được nhưng goal không tồn tại
+### 13.3. Plugin Downloaded, But Goal Does Not Exist
 
-Một lệnh cố ý sai:
+An intentionally wrong command:
 
 ~~~bash
 mvn compiler:not-a-real-goal
 ~~~
 
-Maven có thể tìm được Compiler Plugin, nhưng goal `not-a-real-goal` không có. Đây **không phải lỗi prefix**.
+Maven can locate Compiler Plugin, yet the goal `not-a-real-goal` does not exist. This is **not a prefix error**.
 
-Xem danh sách goal thật bằng:
+View the real goal list with:
 
 ~~~bash
 mvn help:describe -Dplugin=org.apache.maven.plugins:maven-compiler-plugin -Ddetail=true
 ~~~
 
-hoặc mô tả riêng compile goal:
+or describe the compile goal specifically:
 
 ~~~bash
 mvn help:describe -Dplugin=org.apache.maven.plugins:maven-compiler-plugin -Dgoal=compile -Ddetail=true
 ~~~
 
-### 13.4. Sai lifecycle phase
+### 13.4. Invalid Lifecycle Phase
 
 ~~~bash
 mvn compilee
 ~~~
 
-`compilee` không có dấu hai chấm và không phải lifecycle phase hợp lệ; lỗi thuộc **phase recognition**. Lệnh:
+`compilee` has no colon and is not a valid lifecycle phase; the error belongs to **phase recognition**. The command:
 
 ~~~bash
 mvn compiler:compilee
 ~~~
 
-lại yêu cầu tìm prefix `compiler` rồi tìm goal `compilee`, một lỗi thuộc **goal lookup** nếu prefix đã được resolve.
+instead asks to resolve the `compiler` prefix and then find the `compilee` goal—a **goal lookup** error once the prefix resolves.
 
-## 14. Quy trình xử lý có thứ tự
+## 14. Ordered Troubleshooting Workflow
 
-Khi một lệnh `prefix:goal` không chạy:
+When a `prefix:goal` command fails to run:
 
-1. **Xác nhận chính xác lệnh, POM và Maven/JDK:** dùng `mvn --version`, kiểm tra `-f`, Maven Wrapper và IDE.
-2. **Phân biệt phase/goal:** có dấu `:` không, prefix/goal có đúng tên không?
-3. **Tìm tọa độ plugin thật:** groupId, artifactId, version từ tài liệu plugin đáng tin.
-4. **Thử full coordinates** với một goal chắc chắn tồn tại để phân lập prefix lookup.
-5. **Xem effective POM:** `build/plugins`, `pluginManagement`, parent/profile đã cấu hình plugin nào?
-6. **Kiểm tra settings thực tế:** `pluginGroups`, `pluginRepositories`, mirrors, server IDs và file `-s` nếu có.
-7. **Kiểm tra group metadata:** repository có `maven-metadata.xml` chứa ánh xạ prefix đúng không?
-8. **Kiểm tra plugin version/artifact:** plugin đã publish, download được và tương thích Maven/JDK chưa?
-9. **Kiểm tra goal descriptor:** dùng `help:describe` cho đúng goal và phiên bản.
-10. **Khi cần, dùng `mvn -X ...`** nhưng lọc bí mật/URL nội bộ trước khi chia sẻ log.
+1. **Confirm exact command, POM, and Maven/JDK:** run `mvn --version`, check `-f`, Maven Wrapper, and IDE settings.
+2. **Distinguish phase vs. goal:** is there a `:`? Are the prefix and goal spelled right?
+3. **Find the real plugin coordinates:** groupId, artifactId, version from reliable plugin documentation.
+4. **Try full coordinates** with a known-existing goal to isolate prefix lookup.
+5. **Inspect the effective POM:** what plugins are configured in `build/plugins`, `pluginManagement`, parents, and profiles?
+6. **Check actual settings:** `pluginGroups`, `pluginRepositories`, mirrors, server IDs, and `-s` file if used.
+7. **Check group metadata:** does the repository have `maven-metadata.xml` containing the proper prefix mapping?
+8. **Check plugin version/artifact:** is the plugin published, downloadable, and compatible with Maven/JDK?
+9. **Check goal descriptor:** run `help:describe` for the right goal and version.
+10. **When needed, run `mvn -X ...`** while redacting secrets/internal URLs before sharing logs.
 
-Các lệnh chẩn đoán hữu ích:
+Useful diagnostic commands:
 
 ~~~bash
 mvn --version
@@ -746,29 +746,29 @@ mvn help:describe -Dplugin=org.apache.maven.plugins:maven-compiler-plugin -Dgoal
 mvn -X help:effective-pom
 ~~~
 
-`-X` chỉ để debug; log có thể chứa thông tin nhạy cảm. Không chỉnh metadata/cache trong `~/.m2/repository` bằng tay để “sửa” prefix.
+`-X` is for debugging only; logs may contain sensitive details. Never hand-edit metadata/cache in `~/.m2/repository` to "fix" a prefix.
 
-## 15. Triệu chứng và cách hiểu đúng
+## 15. Symptoms and Accurate Diagnosis
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `help:effective-pom` chỉ lỗi ở một máy. | Khác Maven, settings, cache, mirror hoặc repository. | So invocation, POM, effective settings, plugin log. |
-| `dependency:tree` không chạy dù dependency đã có. | Dependency Plugin chưa tải được. | Kiểm tra `pluginRepositories` và mạng. |
-| Custom `audit:check` không được nhận diện. | Thiếu group lookup hoặc prefix metadata. | Xem pluginGroups/POM/publish; thử full coordinates. |
-| `compiler:compile` chạy nhưng thiếu resource. | Direct goal không chạy toàn bộ lifecycle. | Dùng `mvn compile` hoặc `mvn package`. |
-| `jar:jar` xuất JAR thiếu class. | Chưa compile trước khi gọi goal đóng gói. | Dùng lifecycle chuẩn và kiểm tra `target/classes`. |
-| Prefix gọi plugin lạ. | Prefix collision hoặc settings/POM khác. | Kiểm tra GA/version, dùng full coordinates. |
-| Version plugin thay đổi. | Parent/pluginManagement hoặc version resolution khác. | Ghim version và xem effective POM. |
-| Đã tải plugin nhưng goal báo lỗi. | Goal không được plugin hỗ trợ hoặc cấu hình sai. | Dùng `help:describe`, đọc tài liệu của goal. |
-| Lệnh báo phase không tồn tại. | Gõ phase sai hoặc nhầm cú pháp. | Phân biệt `mvn compile` và `mvn compiler:compile`. |
-| HTTP 401/403 khi tải plugin. | Quyền hoặc server ID không khớp. | Kiểm tra settings và credential an toàn. |
-| Build offline thiếu plugin. | Plugin/dependencies chưa được cache. | Chuẩn bị cache hoặc dùng mạng phù hợp. |
+| `help:effective-pom` fails on only one machine. | Different Maven, settings, cache, mirror, or repository. | Compare invocation, POM, effective settings, and plugin logs. |
+| `dependency:tree` fails even though dependencies exist. | Dependency Plugin has not been downloaded. | Check `pluginRepositories` and network. |
+| Custom `audit:check` is not recognized. | Missing group lookup or prefix metadata. | Inspect `pluginGroups`/POM/publish status; try full coordinates. |
+| `compiler:compile` runs but lacks resources. | Direct goal does not run the full lifecycle. | Use `mvn compile` or `mvn package`. |
+| `jar:jar` produces a JAR missing classes. | Compiled classes were not built before packaging goal. | Run standard lifecycle and check `target/classes`. |
+| Prefix invokes an unexpected plugin. | Prefix collision or different settings/POM. | Check GA/version, use full coordinates. |
+| Plugin version changes unexpectedly. | Different parent/pluginManagement or version resolution. | Pin version and inspect effective POM. |
+| Plugin downloaded yet goal reports error. | Goal unsupported by plugin or misconfigured. | Run `help:describe` and read goal docs. |
+| Command reports non-existent phase. | Misspelled phase or syntax confusion. | Distinguish `mvn compile` from `mvn compiler:compile`. |
+| HTTP 401/403 when downloading plugin. | Permissions or mismatched server ID. | Check settings and credentials securely. |
+| Offline build missing plugin. | Plugin/dependencies not yet cached. | Populate cache or use appropriate network access. |
 
-## 16. Bài tập và tự kiểm tra
+## 16. Exercises and Self-Check
 
-### Bài A — Phân loại lệnh
+### Exercise A — Classify Commands
 
-Với các lệnh:
+Given the commands:
 
 ~~~bash
 mvn compile
@@ -779,70 +779,70 @@ mvn help:effective-pom
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom
 ~~~
 
-**Đáp án:** `compile` và `package` không có dấu hai chấm là phase. Bốn lệnh còn lại gọi plugin goals. Lệnh `help:effective-pom` dùng prefix; lệnh cuối chỉ rõ groupId/artifactId/version.
+**Answer:** `compile` and `package` without colons are phases. The remaining four invoke plugin goals. `help:effective-pom` uses a prefix; the last explicitly specifies groupId/artifactId/version.
 
-### Bài B — Thực hành với Java 17
+### Exercise B — Hands-On with Java 17
 
-1. Tạo `plugin-prefix-demo` từ mục 11.
-2. Build bằng `mvn clean package` và chạy Java; xác nhận stdout `Plugin prefix demo: 6`.
-3. Gọi `help:effective-pom` bằng prefix và full coordinates; giải thích các bước resolution khác nhau.
-4. Dùng `help:describe` xem các parameters của goal compile.
-5. Gọi `mvn compiler:compile` và giải thích vì sao không đồng nghĩa với `mvn compile`.
-6. Quan sát group metadata ở đường dẫn `org/apache/maven/plugins/maven-metadata.xml`; tìm ánh xạ `help → maven-help-plugin`.
-7. Dùng Exec Maven Plugin bản ghim version để chạy App, phân biệt stdout Java với log plugin.
-8. Giải thích vì sao CI nên ghim plugin version.
+1. Create `plugin-prefix-demo` from Section 11.
+2. Build with `mvn clean package` and run Java; verify stdout `Plugin prefix demo: 6`.
+3. Invoke `help:effective-pom` using both prefix and full coordinates; explain the different resolution steps.
+4. Use `help:describe` to inspect the parameters of the compile goal.
+5. Run `mvn compiler:compile` and explain why it is not synonymous with `mvn compile`.
+6. Inspect group metadata at `org/apache/maven/plugins/maven-metadata.xml`; locate the mapping `help → maven-help-plugin`.
+7. Use a pinned version of Exec Maven Plugin to run `App`, distinguishing Java stdout from plugin logs.
+8. Explain why CI should pin plugin versions.
 
-### Bài C — Plugin tùy biến
+### Exercise C — Custom Plugin
 
-Giả sử tổ chức viết plugin `com.example.build:audit-maven-plugin:1.0.0` với goal `check`.
+Suppose an organization writes plugin `com.example.build:audit-maven-plugin:1.0.0` with goal `check`.
 
-- Prefix mặc định hợp lý theo quy ước tên là gì?
-- Vì sao chỉ khai báo `pluginGroups` mà chưa publish plugin vẫn không chạy được?
-- `pluginRepositories` phải trỏ tới đâu khi plugin nằm ở repository nội bộ?
-- Metadata cấp group cần mapping gì?
-- Lệnh nào bỏ được prefix lookup?
-- Vì sao không nên chiếm prefix `clean`?
+- What is the reasonable default prefix by naming convention?
+- Why will declaring `pluginGroups` alone without publishing the plugin still fail to run?
+- Where must `pluginRepositories` point when the plugin resides in an internal repository?
+- What mapping does group-level metadata need?
+- Which command bypasses prefix lookup?
+- Why should you avoid hijacking the `clean` prefix?
 
-Lệnh **minh họa, chỉ chạy khi artifact/goal thực sự tồn tại**:
+**Illustrative command, run only when the artifact/goal actually exists:**
 
 ~~~text
 mvn com.example.build:audit-maven-plugin:1.0.0:check
 ~~~
 
-### Câu hỏi tự đánh giá
+### Self-Evaluation Questions
 
-1. `plugin prefix` có phải tên artifactId hay tên goal không?
-2. Maven có tự quét mọi artifact của Maven Central khi thấy một prefix lạ không?
-3. Group metadata và plugin descriptor có chức năng gì khác nhau?
-4. Có thể chạy goal của plugin chưa khai báo trong POM không?
-5. `pluginGroups` và `pluginRepositories` khác nhau ở điểm nào?
-6. Dùng GA không có version còn cần resolution nào?
-7. Vì sao `dependencyManagement` không quản lý build plugins?
-8. Lệnh `mvn compiler:compile` có đảm bảo chạy `process-resources` không?
-9. Nếu plugin tải được nhưng goal không tồn tại, phải điều tra ở tầng nào?
-10. Khi nào nên dùng full coordinates thay cho prefix?
+1. Is `plugin prefix` an artifactId or a goal name?
+2. Does Maven automatically scan every artifact on Maven Central when given an unfamiliar prefix?
+3. How do group metadata and plugin descriptors differ in function?
+4. Can you invoke a goal of a plugin not declared in the POM?
+5. How do `pluginGroups` and `pluginRepositories` differ?
+6. Using GA without a version still requires what resolution?
+7. Why does `dependencyManagement` not manage build plugins?
+8. Does `mvn compiler:compile` guarantee `process-resources` runs?
+9. If the plugin downloads successfully yet the goal does not exist, at which layer should you investigate?
+10. When should you use full coordinates instead of a prefix?
 
-## 17. Tổng kết
+## 17. Summary
 
-**Plugin prefix là bí danh giúp Maven tìm plugin artifact trước khi gọi goal**, không phải tên lifecycle phase hay plugin version. Maven có thể xem plugin trong project, sau đó tra các **pluginGroups** và **metadata cấp group** để ánh xạ prefix thành `groupId:artifactId`. Cuối cùng Maven chọn version, tải plugin, đọc danh sách goals và thực thi goal.
+**A plugin prefix is an alias that helps Maven find a plugin artifact before invoking a goal**, not a lifecycle phase name or plugin version. Maven can check plugins in the project, then search **pluginGroups** and **group-level metadata** to map the prefix to `groupId:artifactId`. Finally, Maven selects a version, downloads the plugin, reads the goal list, and executes the goal.
 
 ~~~text
-CLI phase hay plugin goal?
+CLI phase or plugin goal?
     ↓
-Nếu goal: prefix → plugin GA?
+If goal: prefix → plugin GA?
     ↓
-Plugin version nào?
+Which plugin version?
     ↓
-Repository nào cung cấp plugin?
+Which repository provides the plugin?
     ↓
-Plugin có goal đó không?
+Does the plugin have that goal?
     ↓
-Goal chạy thành công?
+Did the goal succeed?
 ~~~
 
-Với build quan trọng, hãy **chốt phiên bản plugin**, kiểm soát nguồn plugin và sử dụng `groupId:artifactId:version:goal` khi cần loại bỏ sự mơ hồ. Khi gặp lỗi, xác định đúng bước thất bại thay vì tùy tiện sửa POM, settings hoặc cache.
+For important builds, **pin plugin versions**, control plugin sources, and use `groupId:artifactId:version:goal` when you need to eliminate ambiguity. When encountering an error, pinpoint the exact failing step instead of randomly altering the POM, settings, or cache.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - Apache Maven — Introduction to Plugin Prefix Resolution: https://maven.apache.org/guides/introduction/introduction-to-plugin-prefix-mapping.html
 - Apache Maven — Maven Metadata: https://maven.apache.org/repositories/metadata.html

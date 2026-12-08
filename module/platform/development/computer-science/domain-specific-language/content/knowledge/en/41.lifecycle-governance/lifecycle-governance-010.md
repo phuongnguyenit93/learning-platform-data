@@ -1,12 +1,12 @@
-# Lưu trữ DSL
+# DSL Storage
 
-## Lưu trữ DSL trong quản trị vòng đời là gì?
+## What is DSL storage in lifecycle governance?
 
-Một DSL (domain-specific language) thường được tạo, chỉnh sửa, kiểm tra, phát hành và thực thi trong suốt vòng đời của một ứng dụng. Source DSL có thể mô tả rule nghiệp vụ, query, workflow, cấu hình, policy, template hoặc pipeline. Để quản lý những định nghĩa này lâu dài, hệ thống cần một cơ chế lưu trữ đáng tin cậy, có version, có thể tìm kiếm, phục hồi và kiểm soát quyền truy cập.
+A DSL (domain-specific language) is created, edited, validated, released, and executed throughout an application's lifecycle. DSL source may describe business rules, queries, workflows, configurations, policies, templates, or pipelines. To manage these definitions over the long term, a system needs reliable storage that is versioned, searchable, recoverable, and access-controlled.
 
-**Lưu trữ DSL (DSL storage)** là việc tổ chức và bảo quản các thành phần của DSL qua các giai đoạn tạo, sửa, review, release, runtime execution, archive và retirement. Phạm vi lưu trữ có thể gồm source text, metadata, module dependency, AST hoặc compiled artifact, schema version, execution history, workflow state và các tài liệu liên quan.
+**DSL storage** is the organization and preservation of DSL assets across creation, editing, review, release, runtime execution, archival, and retirement. Storage scope can include source text, metadata, module dependencies, ASTs or compiled artifacts, schema versions, execution history, workflow state, and related documentation.
 
-Ví dụ, một hệ thống quản lý rule có thể lưu:
+For example, a rule management system might store:
 
 ~~~text
 RuleDefinition
@@ -20,110 +20,110 @@ RuleDefinition
   dependencies: [...]
 ~~~
 
-Source DSL là dữ liệu có thẩm quyền để chỉnh sửa và review. Compiled artifact có thể được tạo từ source để tăng tốc thực thi, nhưng cần có metadata chứng minh nó được tạo từ source revision nào, compiler version nào và dependency nào. Execution history có thể được lưu riêng để phục vụ audit và debugging.
+DSL source is the authoritative data for editing and review. Compiled artifacts can be derived from source to accelerate execution, yet they require metadata proving which source revision, compiler version, and dependencies produced them. Execution history can be stored separately for auditing and debugging.
 
-Lưu trữ DSL có vai trò trong các hoạt động:
+DSL storage supports activities including:
 
-- Quản lý source và revision của module.
-- Phân biệt draft, reviewed, published và retired definition.
-- Theo dõi language version và schema version.
-- Lưu dependency và import relationship.
-- Cung cấp source cho compiler, interpreter hoặc language server.
-- Lưu compiled artifact có thể tái tạo.
-- Lưu trạng thái workflow hoặc process instance dài hạn.
-- Bảo vệ dữ liệu bằng authorization, encryption và audit.
-- Backup, restore và disaster recovery.
-- Áp dụng retention và archival policy.
-- Tìm kiếm, phân loại và quản lý ownership.
+- Managing module source and revisions.
+- Distinguishing draft, reviewed, published, and retired definitions.
+- Tracking language versions and schema versions.
+- Storing dependencies and import relationships.
+- Supplying source to compilers, interpreters, or language servers.
+- Storing reproducible compiled artifacts.
+- Persisting long-running workflow or process instance state.
+- Protecting data via authorization, encryption, and auditing.
+- Backup, restore, and disaster recovery.
+- Enforcing retention and archival policies.
+- Searching, classifying, and managing ownership.
 
-Một thiết kế lưu trữ tốt cần phân biệt dữ liệu gốc với dữ liệu dẫn xuất, xác định lifecycle của từng loại, bảo đảm tính nhất quán khi cập nhật và có thể phục hồi khi storage hoặc application gặp sự cố.
+A sound storage design distinguishes authoritative data from derived data, defines the lifecycle for each type, guarantees update consistency, and ensures recoverability when storage or applications fail.
 
-## Phân biệt các loại dữ liệu được lưu
+## Distinguishing stored data types
 
-Một hệ thống DSL thường lưu nhiều loại dữ liệu có vòng đời khác nhau. Không nên gộp tất cả vào một bảng hoặc một thư mục mà không có phân loại.
+A DSL system typically persists multiple data categories with distinct lifecycles. Do not dump everything into one table or folder without classification.
 
-| Loại dữ liệu | Nội dung | Vai trò |
+| Data Type | Contents | Role |
 |---|---|---|
-| Source definition | Văn bản DSL gốc | Nguồn chỉnh sửa và review |
-| Metadata | ID, owner, version, trạng thái, tags | Quản trị và discovery |
-| Dependency manifest | Import, plugin, schema reference | Resolve và reproducibility |
-| AST / syntax cache | Cây cú pháp đã parse | Tăng tốc parse và tooling |
-| Compiled artifact | Bytecode, plan hoặc executable form | Tăng tốc runtime |
-| Runtime state | Workflow state, variable, checkpoint | Tiếp tục process dài hạn |
-| Execution history | Kết quả, diagnostics, transition, audit | Debug và traceability |
-| Test fixture | Input, expected output, compatibility corpus | Kiểm thử |
-| Documentation | Migration guide, API contract, examples | Hỗ trợ người dùng |
-| Secret reference | ID của secret trong secret manager | Resolve credential có kiểm soát |
+| Source definition | Raw DSL text | Authoritative source for editing and review |
+| Metadata | ID, owner, version, status, tags | Governance and discovery |
+| Dependency manifest | Imports, plugins, schema references | Resolution and reproducibility |
+| AST / syntax cache | Parsed syntax trees | Accelerating parsing and tooling |
+| Compiled artifact | Bytecode, plans, or executable forms | Accelerating runtime |
+| Runtime state | Workflow state, variables, checkpoints | Resuming long-running processes |
+| Execution history | Results, diagnostics, transitions, audits | Debugging and traceability |
+| Test fixtures | Inputs, expected outputs, compatibility corpus | Testing |
+| Documentation | Migration guides, API contracts, examples | User support |
+| Secret references | IDs of secrets in a secret manager | Controlled credential resolution |
 
-### Source definition là nguồn có thẩm quyền
+### Source definitions are authoritative
 
-Source DSL thường là dữ liệu mà người dùng chỉnh sửa trực tiếp. Nó cần được lưu bền vững, có revision và có thể khôi phục. Nếu source chỉ tồn tại trong cache hoặc compiled artifact, hệ thống sẽ khó review, migrate hoặc rebuild khi toolchain thay đổi.
+DSL source is typically what users edit directly. It must be stored durably, versioned, and recoverable. If source exists only in caches or compiled artifacts, reviewing, migrating, or rebuilding across toolchain upgrades becomes difficult.
 
-### Metadata hỗ trợ quản trị
+### Metadata supports governance
 
-Metadata có thể lưu tên, mô tả, owner, project, tenant, tags, language version, schema version, trạng thái review và thời điểm thay đổi. Metadata cần được version hoặc audit khi thay đổi nếu nó ảnh hưởng đến behavior hoặc quyền.
+Metadata may hold name, description, owner, project, tenant, tags, language version, schema version, review status, and modification timestamps. Metadata changes affecting behavior or permissions must be versioned or audited.
 
-### Dependency manifest
+### Dependency manifests
 
-Một module có thể phụ thuộc module khác, plugin, schema, host API hoặc external resource. Manifest giúp runtime biết dependency cần thiết và cho phép tái lập build. Dependency reference nên được pin theo version hoặc immutable digest khi cần reproducibility.
+A module may depend on other modules, plugins, schemas, host APIs, or external resources. Manifests tell the runtime which dependencies are required and enable build reproducibility. Pin dependency references by version or immutable digest whenever reproducibility is needed.
 
-### AST và compiled artifact là dữ liệu dẫn xuất
+### ASTs and compiled artifacts are derived data
 
-AST cache và compiled artifact được tạo từ source cùng parser/compiler configuration. Chúng có thể được tái tạo nếu mất. Cần lưu source digest, toolchain version và artifact format version để tránh load nhầm artifact cũ.
+AST caches and compiled artifacts are produced from source together with parser/compiler settings. They can be regenerated if lost. Store source digests, toolchain versions, and artifact format versions to avoid loading stale artifacts.
 
-### Runtime state và execution history
+### Runtime state and execution history
 
-Workflow definition khác với process instance. Definition mô tả cách workflow hoạt động; instance lưu state của một lần chạy cụ thể. Execution history lưu sự kiện hoặc kết quả đã xảy ra. Ba loại này có retention, access control và migration requirements khác nhau.
+A workflow definition differs from a process instance. The definition describes how the workflow operates; the instance holds state for one specific run. Execution history records events or outcomes that occurred. These three data types carry distinct retention, access control, and migration requirements.
 
-## Nguyên tắc thiết kế lưu trữ DSL
+## Design principles for DSL storage
 
 ### Single source of truth
 
-Mỗi definition cần có một nơi xác định là nguồn chính thức. Có thể là Git repository, database registry hoặc document store, tùy sản phẩm. Cache, search index và compiled artifact là bản sao hoặc dữ liệu dẫn xuất.
+Every definition needs one designated authoritative location—such as a Git repository, database registry, or document store, depending on the product. Caches, search indexes, and compiled artifacts are copies or derived data.
 
-Nếu cho phép chỉnh sửa ở nhiều nơi, cần quy tắc đồng bộ và conflict resolution. Không nên để file trong repository và bản ghi trong database cùng được coi là source of truth mà không có owner rõ.
+If editing is permitted in multiple places, establish synchronization rules and conflict resolution. Never treat both repository files and database records as simultaneous sources of truth without clear ownership.
 
 ### Stable identity
 
-Mỗi module hoặc definition nên có ID ổn định, không phụ thuộc tên file hoặc vị trí thư mục. Tên có thể đổi; ID giúp giữ liên kết từ execution history, dependency, audit và API.
+Each module or definition needs a stable ID independent of filename or folder path. Names can change; stable IDs preserve links from execution history, dependencies, audits, and APIs.
 
 ### Versioned content
 
-Source đã publish nên có revision bất biến. Thay đổi tạo revision mới, không ghi đè lịch sử đã được dùng để chạy production.
+Published sources should have immutable revisions. Edits create new revisions rather than overwriting history already executed in production.
 
-### Atomic update
+### Atomic updates
 
-Một lần lưu cần tạo ra một revision hoàn chỉnh. Người đọc không nên thấy file hoặc record ở trạng thái chỉ được ghi một nửa.
+Each save must produce a complete revision. Readers must never observe partially written files or records.
 
 ### Reproducibility
 
-Cần biết source revision, language version, compiler version, dependency và configuration nào đã tạo artifact hoặc execution. Nếu thiếu các đầu vào này, khó tái tạo behavior cũ.
+Know exactly which source revision, language version, compiler version, dependencies, and configuration produced an artifact or execution. Without these inputs, reproducing historical behavior is difficult.
 
 ### Separation of concerns
 
-Source, metadata, artifact, runtime state và logs có thể dùng storage khác nhau. Chọn storage theo yêu cầu về query, consistency, size, latency, retention và security.
+Source, metadata, artifacts, runtime state, and logs may use different storage backends. Choose storage based on query, consistency, size, latency, retention, and security needs.
 
 ### Security by default
 
-Lưu trữ DSL có thể chứa business rule, internal endpoint hoặc secret reference. Cần kiểm soát access theo tenant, project và role; mã hóa khi phù hợp; audit các thao tác nhạy cảm.
+DSL storage may contain business rules, internal endpoints, or secret references. Enforce access control by tenant, project, and role; encrypt where appropriate; audit sensitive operations.
 
 ### Recoverability
 
-Cần xác định backup, restore, replication, retention và disaster recovery. Một hệ thống lưu source nhưng không thể khôi phục metadata hoặc dependency vẫn có thể mất khả năng chạy definition.
+Establish backups, restores, replication, retention, and disaster recovery. A system that backs up source without metadata or dependencies can still lose the ability to execute definitions.
 
-## Các mô hình lưu trữ phổ biến
+## Common storage models
 
-### Git repository
+### Git repositories
 
-Git phù hợp với DSL được quản lý như source code:
-- Revision history và diff.
-- Branch, tag và merge.
-- Code review.
-- Signed commit hoặc tag.
-- Pull request workflow.
-- Dễ tích hợp CI/CD.
+Git fits DSLs managed as code:
+- Revision history and diffs.
+- Branching, tagging, and merging.
+- Code reviews.
+- Signed commits or tags.
+- Pull request workflows.
+- Smooth CI/CD integration.
 
-Ví dụ cấu trúc:
+Example layout:
 
 ~~~text
 dsl-project/
@@ -139,13 +139,13 @@ dsl-project/
   migrations/
 ~~~
 
-Git thuận lợi cho review và reproducibility, nhưng có thể không phù hợp với các rule được người dùng cuối chỉnh sửa thường xuyên trong UI hoặc cần query theo tenant ở quy mô lớn.
+Git excels at reviews and reproducibility, yet may fit poorly for rules frequently edited in end-user UIs or needing high-scale multi-tenant querying.
 
-### Relational database
+### Relational databases
 
-Database phù hợp khi ứng dụng cần CRUD qua API, transaction, authorization theo record và truy vấn metadata.
+Databases suit applications needing API CRUD, transactions, record-level authorization, and metadata queries.
 
-Một schema minh họa:
+Illustrative schema:
 
 ~~~sql
 CREATE TABLE dsl_definition (
@@ -167,43 +167,43 @@ CREATE TABLE dsl_revision (
 );
 ~~~
 
-Revision table có thể append-only. Current revision trong definition record trỏ đến revision đang được chọn hoặc published.
+The revision table can be append-only. `current_revision` in the definition record points to the selected or published revision.
 
-### Document database
+### Document databases
 
-Document store có thể lưu một definition cùng metadata và nested structures trong một document. Nó phù hợp khi schema linh hoạt hoặc cần đọc toàn bộ definition cùng một lần.
+Document stores keep a definition alongside metadata and nested structures inside one document. They work well for flexible schemas or single-read fetches of full definitions.
 
-Cần cân nhắc kích thước document, giới hạn atomic update, query theo nested field và cách version hóa toàn bộ document.
+Consider document size limits, atomic update boundaries, querying nested fields, and whole-document versioning.
 
 ### Object storage
 
-Object storage phù hợp với source bundle, compiled artifact, package, test corpus, execution snapshot hoặc archive lớn. Nó có chi phí lưu trữ thấp và hỗ trợ versioning/lifecycle ở nhiều dịch vụ.
+Object storage fits source bundles, compiled artifacts, packages, test corpora, execution snapshots, and large archives. It offers low cost and built-in versioning/lifecycle policies on many platforms.
 
-Metadata và index thường được lưu ở database riêng để tìm kiếm và quản lý ownership.
+Metadata and indexes typically reside in a separate database for querying and ownership management.
 
 ### Filesystem
 
-Filesystem phù hợp với DSL local, workspace của IDE, development project hoặc self-hosted installation. Cần xử lý path canonicalization, atomic write, file lock, permission, symlink và concurrent edit.
+Filesystems suit local DSLs, IDE workspaces, development projects, or self-hosted setups. Handle path canonicalization, atomic writes, file locking, permissions, symlinks, and concurrent edits.
 
 ### Hybrid storage
 
-Một kiến trúc phổ biến:
-- Git lưu source được review.
-- Database lưu catalog, ownership, status và revision pointer.
-- Object storage lưu artifact và archive.
-- Cache lưu AST hoặc compiled plan.
-- Event store hoặc database lưu workflow state và history.
-- Search index phục vụ tìm kiếm.
+A common architecture:
+- Git stores reviewed source.
+- Database stores catalog, ownership, status, and revision pointers.
+- Object storage holds artifacts and archives.
+- Cache holds ASTs or compiled plans.
+- Event store or database persists workflow state and history.
+- Search index serves discovery queries.
 
-Hybrid storage cần một contract rõ về nguồn chính thức và quy trình đồng bộ. Nếu không, dữ liệu có thể lệch giữa repository, catalog và artifact store.
+Hybrid storage requires an explicit contract defining the source of truth and sync mechanisms. Without one, repository, catalog, and artifact store can drift out of sync.
 
-## Thiết kế data model và identity
+## Designing data models and identities
 
-Một DSL registry cần mô hình hóa definition, revision, dependency và artifact.
+A DSL registry must model definitions, revisions, dependencies, and artifacts.
 
-### Definition
+### Definitions
 
-Definition đại diện cho một module hoặc đơn vị có thể được quản lý:
+A definition represents a manageable module or unit:
 
 ~~~text
 DslDefinition
@@ -220,11 +220,11 @@ DslDefinition
   updatedAt
 ~~~
 
-ID nên ổn định và không tái sử dụng sau khi definition bị xóa hoặc retired. Có thể dùng UUID, ULID hoặc ID có namespace.
+IDs should remain stable and never be reused after deletion or retirement. UUIDs, ULIDs, or namespaced IDs work well.
 
-### Revision
+### Revisions
 
-Revision là một snapshot nội dung bất biến:
+A revision is an immutable content snapshot:
 
 ~~~text
 DslRevision
@@ -240,24 +240,24 @@ DslRevision
   parentRevision
 ~~~
 
-Nếu dùng Git commit hash, vẫn cần liên kết commit với logical definition ID và metadata của registry.
+Even if using Git commit hashes, link commits to logical definition IDs and registry metadata.
 
-### Dependency
+### Dependencies
 
-Dependency record có thể gồm:
+A dependency record may contain:
 - Source definition ID.
-- Target definition ID hoặc package coordinate.
+- Target definition ID or package coordinate.
 - Version constraint.
 - Resolved immutable version.
 - Dependency type.
-- Optional/required.
+- Optional/required flag.
 - Content digest.
 
-Manifest cần hỗ trợ cả dependency trực tiếp và dependency bắc cầu nếu compiler/runtime cần resolve graph.
+Manifests should cover both direct and transitive dependencies if compilers/runtimes resolve full graphs.
 
-### Artifact
+### Artifacts
 
-Artifact nên liên kết với source revision và toolchain:
+Artifacts should link back to source revisions and toolchains:
 
 ~~~text
 DslArtifact
@@ -274,51 +274,51 @@ DslArtifact
   createdAt
 ~~~
 
-Nếu source hoặc compiler dependency thay đổi, artifact cũ không nên được coi là artifact của revision mới.
+If source or compiler dependencies change, older artifacts must not be treated as valid for the new revision.
 
-### Lifecycle status
+### Lifecycle statuses
 
-Một definition có thể có trạng thái:
-- Draft.
-- InReview.
-- Approved.
-- Published.
-- Deprecated.
-- Retired.
-- Archived.
+A definition may carry statuses such as:
+- `Draft`.
+- `InReview`.
+- `Approved`.
+- `Published`.
+- `Deprecated`.
+- `Retired`.
+- `Archived`.
 
-Cần định nghĩa transition hợp lệ và quyền thay đổi status. Status không nên được suy ra chỉ từ tên branch hoặc folder.
+Define valid state transitions and who is authorized to change status. Never infer status merely from branch or folder names.
 
-## Lưu source DSL và quy tắc encoding
+## Storing DSL source and encoding rules
 
-Source text cần được lưu theo một quy ước nhất quán để parser, editor và runtime đọc cùng nội dung.
+Source text must follow consistent conventions so parsers, editors, and runtimes read identical content.
 
 ### Encoding
 
-UTF-8 là lựa chọn phổ biến cho DSL text. Cần quy định:
-- Có cho phép BOM không.
-- Cách xử lý invalid byte sequence.
-- Unicode normalization có được áp dụng không.
-- Source span tính theo byte, Unicode code point hay UTF-16 code unit.
-- Cách xử lý newline.
+UTF-8 is the standard choice for DSL text. Define:
+- Whether BOMs are permitted.
+- How invalid byte sequences are handled.
+- Whether Unicode normalization applies.
+- Whether source spans count bytes, Unicode code points, or UTF-16 code units.
+- How newlines are handled.
 
-Không nên âm thầm thay đổi Unicode normalization nếu identifier hoặc string literal có semantics phụ thuộc chuỗi gốc.
+Never silently alter Unicode normalization if identifiers or string literals depend on raw strings.
 
-### Line ending
+### Line endings
 
-Repository có thể dùng LF, trong khi editor trên Windows tạo CRLF. Nếu hash source dựa trên raw bytes, line ending khác nhau tạo digest khác dù parser có thể xem nội dung tương đương.
+Repositories may store LF while Windows editors produce CRLF. If source hashes operate on raw bytes, mismatched line endings yield different digests even when parsers consider them equivalent.
 
-Cần quyết định hash trên raw bytes hay canonical text. Nếu canonicalize, quy tắc phải được áp dụng nhất quán và không làm thay đổi string literal hoặc multiline value.
+Decide whether to hash raw bytes or canonical text. If canonicalizing, apply rules consistently without corrupting string literals or multiline values.
 
-### Whitespace và comments
+### Whitespace and comments
 
-Formatter có thể chuẩn hóa whitespace, nhưng source storage nên giữ nội dung mà người dùng đã lưu nếu không có thao tác format. Nếu cần canonical source, phải phân biệt thao tác save và format.
+Formatters may normalize whitespace, yet source storage should preserve exactly what the user saved unless explicitly formatted. Keep save and format operations distinct when canonical source is needed.
 
-Comment có thể chứa documentation hoặc suppression directive. Không được loại bỏ comment nếu nó mang metadata mà compiler/tooling cần.
+Comments may carry documentation or suppression directives. Never strip comments if compiler/tooling features rely on them.
 
-### File size và limits
+### File size and limits
 
-Cần giới hạn:
+Enforce bounds on:
 - Maximum source size.
 - Maximum module count.
 - Maximum include depth.
@@ -326,25 +326,25 @@ Cần giới hạn:
 - Maximum AST node count.
 - Maximum upload size.
 
-Giới hạn giúp bảo vệ storage và parser khỏi input quá lớn hoặc cấu trúc bất thường.
+Limits protect storage and parsers from oversized inputs or pathological structures.
 
 ### Source validation
 
-Có thể kiểm tra encoding, size và basic metadata khi lưu. Parse/semantic validation có thể chạy ở bước draft validation hoặc publication. Không nên ghi đè revision hợp lệ bằng source mới không hợp lệ nếu sản phẩm cần giữ bản đã publish.
+Encoding, size, and basic metadata can be checked on save. Full parse/semantic validation may run during draft validation or publication. Never overwrite a valid published revision with broken source if the product must keep a live working version.
 
-## Lưu revision, history và immutable release
+## Storing revisions, history, and immutable releases
 
-Versioning là một phần thiết yếu của DSL storage.
+Versioning is foundational to DSL storage.
 
-### Append-only revision
+### Append-only revisions
 
-Mỗi lần save có thể tạo revision mới, hoặc hệ thống có thể lưu draft mutable riêng và chỉ tạo immutable revision khi commit. Cần xác định revision nào được tham chiếu bởi execution.
+Each save can mint a new revision, or the system can keep mutable drafts separately and create immutable revisions only on commit. Clarify which revisions executions reference.
 
-### Draft và published revision
+### Draft vs. published revisions
 
-Draft có thể thay đổi liên tục. Published revision cần bất biến để production runtime biết chính xác source đang chạy.
+Drafts change continuously. Published revisions must remain immutable so production runtimes know precisely which source ran.
 
-Ví dụ:
+Example:
 
 ~~~text
 Definition: pricing.vip-discount
@@ -353,83 +353,83 @@ Definition: pricing.vip-discount
   Latest reviewed revision: 20
 ~~~
 
-Một request production nên resolve published revision theo policy, không tự động dùng draft mới nhất.
+Production requests should resolve published revisions per policy, never automatically picking up the latest draft.
 
-### Branch và merge
+### Branches and merges
 
-Nếu DSL được quản lý qua Git hoặc registry có branching, cần xử lý:
-- Concurrent edit.
-- Merge conflict.
-- Rename.
-- Delete.
-- Dependency conflict.
-- Version bump.
-- Approval state sau merge.
+If the DSL uses Git or registry branching, handle:
+- Concurrent edits.
+- Merge conflicts.
+- Renames.
+- Deletions.
+- Dependency conflicts.
+- Version bumps.
+- Post-merge approval state.
 
-Merge source thành công không đồng nghĩa definition đã được publish. Cần pipeline validate và release riêng.
+A clean source merge does not equal publication. Run separate validation and release pipelines.
 
-### Release tag
+### Release tags
 
-Release có thể gắn version semantic hoặc immutable release ID. Tag không nên được phép di chuyển âm thầm sau khi đã deploy. Nếu phải sửa release, tạo release mới.
+Releases can attach semantic versions or immutable release IDs. Tags must not move silently after deployment. To fix a release, cut a new release.
 
 ### Audit history
 
-Lưu:
-- Ai tạo revision.
-- Ai review.
-- Ai approve.
-- Ai publish.
+Record:
+- Who created the revision.
+- Who reviewed it.
+- Who approved it.
+- Who published it.
 - Source digest.
 - Change summary.
 - Toolchain version.
 - Timestamp.
-- Related ticket hoặc change request.
+- Related ticket or change request.
 
-Audit không nhất thiết lưu toàn bộ source lần nữa nếu revision store đã bất biến; có thể tham chiếu revision ID và digest.
+Audit logs do not need to duplicate full source if the revision store is already immutable; referencing revision IDs and digests suffices.
 
-## Lưu AST, compiled artifact và cache
+## Storing ASTs, compiled artifacts, and caches
 
-Source DSL được parse hoặc compile thành dữ liệu dẫn xuất.
+DSL source compiles into derived representations.
 
-### AST cache
+### AST caches
 
-AST cache giúp tránh parse lại. Cache key cần bao gồm source digest, language/grammar version và parser options. AST thường immutable và có thể bị invalidation khi source hoặc grammar thay đổi.
+AST caches avoid reparsing. Cache keys must include source digest, language/grammar version, and parser options. ASTs are typically immutable and invalidate whenever source or grammar changes.
 
-### Compiled artifact
+### Compiled artifacts
 
-Compiled artifact có thể là:
+Compiled artifacts may be:
 - Bytecode.
-- Intermediate representation.
-- Query plan.
-- Workflow execution graph.
-- Rule package.
-- Native binary hoặc container image.
+- Intermediate representations.
+- Query plans.
+- Workflow execution graphs.
+- Rule packages.
+- Native binaries or container images.
 
-Artifact cần metadata về source revision, compiler, target runtime và dependencies.
+Artifacts require metadata linking source revision, compiler, target runtime, and dependencies.
 
 ### Build reproducibility
 
-Cùng source và cùng toolchain inputs nên tạo artifact có thể xác định hoặc ít nhất có provenance đủ để giải thích khác biệt. Cần pin dependency và compiler version.
+Identical source and toolchain inputs should produce deterministic artifacts—or at minimum carry enough provenance to explain differences. Pin dependencies and compiler versions.
 
 ### Artifact integrity
 
-Có thể lưu checksum hoặc signature. Khi load artifact, runtime xác minh digest và signature trước khi deserialize hoặc execute.
+Store checksums or signatures. When loading an artifact, the runtime verifies digests and signatures prior to deserialization or execution.
 
-### Cache không phải source of truth
+### Caches are not sources of truth
 
-Nếu cache mất, hệ thống cần rebuild từ source. Không nên chỉnh sửa artifact binary như cách sửa source chính thức.
+If caches vanish, the system must rebuild from source. Never patch binary artifacts directly as a shortcut for fixing authoritative source.
 
-### Retention của artifact
+### Artifact retention
 
-Artifact đang được deploy hoặc được release tham chiếu cần được giữ. Artifact cũ không còn được dùng có thể archive hoặc xóa theo policy, nhưng cần xét rollback window và audit requirements.
+Retain artifacts currently deployed or referenced by active releases. Older unused artifacts can archive or expire per policy, honoring rollback windows and audit rules.
 
-## Lưu dependency và package registry
+## Storing dependencies and package registries
 
-DSL module có thể import module nội bộ hoặc package từ registry.
+DSL modules may import internal modules or registry packages.
 
-### Dependency declaration
+### Dependency declarations
 
-Manifest có thể khai báo:
+Manifests may declare:
 
 ~~~text
 MODULE checkout {
@@ -438,60 +438,60 @@ MODULE checkout {
 }
 ~~~
 
-Version range rộng như >=1.0 có thể làm build hôm nay resolve dependency khác build ngày mai. Với production, nên lưu resolved lockfile hoặc immutable digest.
+Broad ranges like `>=1.0` can resolve different packages today than tomorrow. For production, store resolved lockfiles or immutable digests.
 
-### Lockfile
+### Lockfiles
 
-Lockfile ghi phiên bản dependency thực tế được dùng:
-- Package coordinate.
-- Version.
-- Digest.
-- Source registry.
-- Transitive dependency.
+Lockfiles record exact resolved dependencies:
+- Package coordinates.
+- Versions.
+- Digests.
+- Source registries.
+- Transitive dependencies.
 - Toolchain metadata.
 
-Lockfile giúp build tái lập và hỗ trợ security scan.
+Lockfiles ensure reproducible builds and facilitate security scanning.
 
-### Registry
+### Registries
 
-Package registry cần:
-- Namespace.
+Package registries require:
+- Namespaces.
 - Version immutability.
-- Access control.
-- Signature/checksum.
+- Access controls.
+- Signatures/checksums.
 - Retention.
 - Provenance.
 - Deprecation metadata.
-- Download audit.
+- Download audits.
 
 ### Dependency caching
 
-Local cache giúp giảm network và tăng tốc. Nhưng cần verify digest và signature, tránh cache poisoning hoặc reuse package từ namespace không tin cậy.
+Local caches cut network calls and improve speed. Verify digests and signatures to prevent cache poisoning or pulling packages from untrusted namespaces.
 
 ### Dependency retirement
 
-Package đã deprecated có thể phát warning. Package bị thu hồi vì lỗ hổng có thể cần policy chặn resolution hoặc yêu cầu pin sang version an toàn.
+Deprecated packages can emit warnings. Packages revoked due to vulnerabilities may require policies blocking resolution or forcing upgrades to patched versions.
 
-## Lưu runtime state và workflow instance
+## Storing runtime state and workflow instances
 
-Định nghĩa workflow và state của một lần chạy là hai loại dữ liệu khác nhau.
+Workflow definitions and live execution state are separate data types.
 
-### Workflow definition
+### Workflow definitions
 
-Definition mô tả:
-- State.
-- Transition.
-- Guard.
-- Action.
-- Timer.
-- Compensation.
-- Version.
+Definitions describe:
+- States.
+- Transitions.
+- Guards.
+- Actions.
+- Timers.
+- Compensations.
+- Versions.
 
-Definition nên được lưu bất biến theo revision khi process instance được tạo.
+Definitions should be pinned immutably by revision when a process instance starts.
 
 ### Process instance state
 
-Instance có thể lưu:
+Instances may store:
 
 ~~~text
 WorkflowInstance
@@ -509,38 +509,38 @@ WorkflowInstance
 
 ### Event history
 
-Event history có thể lưu:
-- Event received.
-- Transition selected.
-- Action started/completed.
-- Retry.
-- Compensation.
-- State change.
-- Error.
-- Manual intervention.
+Event histories may record:
+- Events received.
+- Transitions selected.
+- Actions started/completed.
+- Retries.
+- Compensations.
+- State changes.
+- Errors.
+- Manual interventions.
 
-History giúp audit và phục hồi, nhưng có thể tăng nhanh. Cần partition, retention và archive.
+History aids auditing and recovery yet grows quickly. Apply partitioning, retention, and archival.
 
-### Checkpoint và snapshot
+### Checkpoints and snapshots
 
-Với workflow dài, có thể lưu snapshot định kỳ để phục hồi nhanh thay vì replay toàn bộ event history. Snapshot cần có schema version và definition revision.
+For long-running workflows, store periodic snapshots for fast recovery instead of replaying entire event logs. Snapshots need schema versions and definition revisions.
 
-### Active instance và definition update
+### Active instances and definition updates
 
-Khi definition mới được publish, instance đang chạy có thể:
-- Tiếp tục pin revision cũ.
-- Migrate ở checkpoint an toàn.
-- Chỉ áp dụng definition mới cho instance mới.
+When a new definition is published, running instances may:
+- Stay pinned to the old revision.
+- Migrate at safe checkpoints.
+- Apply new definitions only to newly started instances.
 
-Policy cần rõ. Không nên tự động thay definition của instance đang chạy mà không migration plan.
+Define clear policies. Never silently swap definitions underneath live instances without a migration plan.
 
-## Atomic write và consistency khi lưu
+## Atomic writes and storage consistency
 
-Một lần save DSL có thể bao gồm source, metadata, revision pointer và dependency manifest. Nếu chỉ một phần được ghi, registry có thể trỏ đến revision không tồn tại hoặc artifact không khớp source.
+Saving a DSL definition can touch source, metadata, revision pointers, and dependency manifests. Partial writes risk dangling revision pointers or mismatched artifacts.
 
-### Atomic database transaction
+### Atomic database transactions
 
-Nếu metadata và revision cùng database, có thể ghi trong một transaction:
+When metadata and revisions share a database, commit within one transaction:
 
 ~~~text
 BEGIN
@@ -551,49 +551,49 @@ BEGIN
 COMMIT
 ~~~
 
-Nếu insert revision thất bại, pointer không được cập nhật. Nếu commit thành công, người đọc thấy revision hoàn chỉnh.
+If inserting the revision fails, the pointer does not move. Upon commit, readers observe the complete revision.
 
-### Object storage và database
+### Object storage and databases
 
-Nếu source hoặc artifact nằm trong object storage còn metadata ở database, hai hệ thống không có transaction chung. Một pattern:
-1. Upload object vào key immutable/staging.
-2. Xác minh checksum.
-3. Commit metadata record trỏ đến object.
-4. Dọn staging object nếu bước metadata thất bại.
+When source or artifacts live in object storage while metadata resides in a database, no single distributed transaction spans both. A reliable pattern:
+1. Upload the object to an immutable/staging key.
+2. Verify the checksum.
+3. Commit the metadata record pointing to the object.
+4. Clean up staging objects if the metadata commit fails.
 
-Nếu database commit thất bại sau upload, có thể tồn tại orphan object; cleanup job cần tìm object chưa được tham chiếu.
+If the database commit fails post-upload, orphan objects may remain; periodic cleanup jobs collect unreferenced objects.
 
-### Atomic file write
+### Atomic file writes
 
-Với filesystem:
-1. Ghi file tạm cùng filesystem.
-2. Flush và đóng file.
-3. Kiểm tra checksum hoặc parse nếu policy yêu cầu.
-4. Atomic rename sang path đích nếu filesystem hỗ trợ.
+On filesystems:
+1. Write to a temporary file on the same filesystem.
+2. Flush and close the file.
+3. Verify checksum or parse if policy mandates.
+4. Atomically rename to the target path where supported.
 
-Không nên truncate file hiện tại rồi ghi nội dung mới trực tiếp nếu process crash có thể làm mất cả bản cũ.
+Never truncate an existing file and write in place, as a mid-write crash destroys both old and new versions.
 
-### Concurrent save
+### Concurrent saves
 
-Hai người có thể cùng sửa một definition. Cần optimistic concurrency:
-- Client gửi expected revision.
-- Storage kiểm tra current revision.
-- Nếu khác, trả conflict.
-- Người dùng merge hoặc reload trước khi save.
+Multiple users may edit the same definition concurrently. Enforce optimistic concurrency:
+- Client sends `expectedRevision`.
+- Storage verifies `currentRevision`.
+- On mismatch, return a conflict.
+- User merges or reloads prior to saving.
 
-Không nên last-write-wins cho source quan trọng nếu nó có thể âm thầm xóa thay đổi của người khác.
+Avoid last-write-wins for critical source code, as it silently discards collaborators' edits.
 
 ### Read consistency
 
-Sau khi publish, runtime cần đọc đúng revision đã được commit. Nếu metadata và object storage có replication delay, có thể cần read-after-write guarantee hoặc kiểm tra object existence/digest trước khi expose release.
+Once published, the runtime must read the exact committed revision. If metadata and object storage exhibit replication lag, enforce read-after-write guarantees or verify object existence/digest before exposing the release.
 
-## Tìm kiếm và indexing DSL
+## Searching and indexing the DSL
 
-Khi số lượng definition lớn, cần khả năng tìm kiếm theo metadata và nội dung.
+At scale, users need fast search across metadata and source content.
 
-### Metadata index
+### Metadata indexes
 
-Các field thường được index:
+Commonly indexed fields:
 - Definition ID.
 - Name.
 - Project/tenant.
@@ -601,44 +601,44 @@ Các field thường được index:
 - Tags.
 - Language version.
 - Status.
-- Updated time.
+- Updated timestamp.
 - Published revision.
-- Dependency.
+- Dependencies.
 - Category.
 
 ### Full-text search
 
-Có thể index source DSL để tìm keyword, function, symbol hoặc pattern. Search index là dữ liệu dẫn xuất; cần cập nhật sau commit và có thể rebuild từ source.
+Index DSL source to search keywords, functions, symbols, or patterns. Search indexes are derived data; update post-commit and support rebuilding from source.
 
-### Symbol index
+### Symbol indexes
 
-IDE hoặc registry có thể index:
-- Definition.
-- Function.
-- Type.
-- Rule.
-- Workflow state.
-- Reference.
-- Import.
-- Deprecated symbol.
+IDEs or registries may index:
+- Definitions.
+- Functions.
+- Types.
+- Rules.
+- Workflow states.
+- References.
+- Imports.
+- Deprecated symbols.
 
-Index cần gắn source revision để navigation không trỏ đến location cũ.
+Tie indexes to source revisions so navigation never lands on stale positions.
 
 ### Incremental indexing
 
-Sau revision mới, chỉ index module thay đổi và dependency bị ảnh hưởng nếu có thể. Tuy nhiên, search index phải có version hoặc watermark để client biết kết quả có stale không.
+On new revisions, re-index only modified modules and affected dependents where feasible. Attach versions or watermarks so clients detect stale search results.
 
 ### Authorization-aware search
 
-Search result phải tuân theo quyền đọc source. Không được trả snippet hoặc symbol name từ definition mà user không có quyền truy cập.
+Search results must honor source read permissions. Never leak snippets or symbol names from definitions a user lacks permission to view.
 
-## Security và quyền truy cập storage
+## Security and storage access controls
 
-Source DSL có thể chứa logic kinh doanh, endpoint nội bộ, tên database, secret reference và thông tin kiến trúc. Storage cần bảo vệ cả nội dung lẫn metadata.
+DSL source may contain business logic, internal endpoints, database names, secret references, and architectural details. Protect both content and metadata.
 
-### Authorization theo scope
+### Scoped authorization
 
-Quyền có thể được áp dụng ở:
+Permissions can apply at:
 - Organization.
 - Project.
 - Repository.
@@ -648,194 +648,194 @@ Quyền có thể được áp dụng ở:
 - Workflow instance.
 - Execution history.
 
-Một user có thể đọc source nhưng không được publish. Một operator có thể đọc execution history nhưng không được sửa definition.
+A user may read source without publishing rights. An operator may read execution history without editing definitions.
 
 ### Tenant isolation
 
-Tenant ID cần được gắn vào resource identity và query filter. Không tin tenant ID do client gửi nếu chưa xác minh. Cache, search index và object key cần phân vùng theo tenant policy.
+Attach tenant IDs to resource identities and query filters. Never trust unverified client-supplied tenant IDs. Partition caches, search indexes, and object keys per tenant policy.
 
 ### Encryption at rest
 
-Database, object storage, backup và archive có thể cần encryption at rest. Key management cần tách quyền đọc key khỏi quyền truy cập source.
+Databases, object storage, backups, and archives may require encryption at rest. Separate key-reading privileges from source-access permissions.
 
 ### Encryption in transit
 
-API, registry và storage connector cần TLS theo policy. Không truyền credential trong URL hoặc log.
+APIs, registries, and storage connectors need TLS per policy. Never pass credentials in URLs or logs.
 
-### Secret reference
+### Secret references
 
-DSL nên lưu reference đến secret manager thay vì secret value:
+DSL files should store references to a secret manager rather than raw secrets:
 
 ~~~text
 database.password = SECRET_REF("checkout/database/password")
 ~~~
 
-Secret value được resolve lúc runtime theo workload identity. Không ghi secret vào source history, compiled artifact, cache hoặc diagnostic.
+Secrets resolve at runtime under workload identity. Never persist secrets into source history, compiled artifacts, caches, or diagnostics.
 
-### Audit
+### Auditing
 
-Các thao tác cần audit:
-- Read/export source nhạy cảm.
-- Create/update revision.
-- Approve/publish.
-- Change permission.
-- Download artifact.
-- Restore backup.
-- Delete/archive.
-- Access workflow state.
-- Change retention policy.
+Operations requiring audit logs:
+- Reading/exporting sensitive source.
+- Creating/updating revisions.
+- Approving/publishing.
+- Changing permissions.
+- Downloading artifacts.
+- Restoring backups.
+- Deleting/archiving.
+- Accessing workflow state.
+- Changing retention policies.
 
-Audit log cần được bảo vệ khỏi người dùng có quyền sửa definition.
+Protect audit logs from tampering—even by users authorized to edit definitions.
 
 ### Data classification
 
-Có thể phân loại:
+Classify assets as:
 - Public.
 - Internal.
 - Confidential.
 - Restricted.
 
-Retention, encryption, export và access policy có thể phụ thuộc classification.
+Retention, encryption, export, and access policies can vary by classification.
 
-## Backup, restore và disaster recovery
+## Backup, restore, and disaster recovery
 
-Storage DSL là một phần của khả năng vận hành ứng dụng. Backup cần bao gồm các dữ liệu liên quan, không chỉ source file.
+DSL storage underpins application operability. Backups must cover all related data, not just source files.
 
-### Thành phần cần backup
+### Assets to back up
 
-- Source definitions và revisions.
-- Metadata và ownership.
-- Dependency lockfiles hoặc manifests.
-- Published artifact và signature.
-- Schema/version registry.
-- Workflow instance state.
-- Event history cần retention.
+- Source definitions and revisions.
+- Metadata and ownership.
+- Dependency lockfiles or manifests.
+- Published artifacts and signatures.
+- Schema/version registries.
+- Workflow instance states.
+- Event history within retention.
 - Audit records.
-- Encryption key metadata hoặc key recovery procedure.
-- Storage configuration và catalog.
+- Encryption key metadata or recovery procedures.
+- Storage configs and catalogs.
 
-Không nhất thiết mọi cache cần backup vì có thể tái tạo. Cần phân biệt dữ liệu authoritative và dữ liệu dẫn xuất.
+Transient caches do not necessarily require backup since they regenerate cleanly. Distinguish authoritative data from derived data.
 
 ### Backup consistency
 
-Nếu source ở Git, metadata ở database và artifact ở object storage, backup ở các thời điểm khác nhau có thể tạo snapshot không đồng nhất.
+If source resides in Git, metadata in a database, and artifacts in object storage, taking backups at misaligned timestamps creates inconsistent snapshots.
 
-Có thể:
-- Ghi một catalog checkpoint/version.
-- Chụp snapshot database.
-- Lưu immutable object version.
-- Ghi manifest backup gồm revision và object digest.
-- Chặn hoặc phối hợp các publication quan trọng trong snapshot window nếu cần.
+Mitigations:
+- Record a catalog checkpoint/version.
+- Take consistent database snapshots.
+- Preserve immutable object versions.
+- Write a backup manifest linking revisions and object digests.
+- Pause or coordinate major publications during snapshot windows if necessary.
 
-### Full và incremental backup
+### Full vs. incremental backups
 
-Full backup lưu toàn bộ dữ liệu trong phạm vi. Incremental backup lưu thay đổi kể từ checkpoint. Cần test chain restore vì incremental backup vô ích nếu base backup hoặc log segment bị thiếu.
+Full backups capture all scoped data. Incremental backups capture deltas since a checkpoint. Regularly test full restore chains, as broken base backups or missing log segments invalidate incremental chains.
 
 ### Point-in-time recovery
 
-Database có thể hỗ trợ point-in-time recovery. Cần xác định object storage và Git revision tương ứng với thời điểm phục hồi. Một restore không đồng bộ có thể làm metadata trỏ đến artifact chưa tồn tại.
+Databases may support point-in-time recovery. Align corresponding object storage versions and Git revisions to the recovery timestamp. Unsynchronized restores leave metadata pointing to missing artifacts.
 
-### Restore test
+### Restore tests
 
-Backup chỉ đáng tin khi restore được kiểm chứng. Test định kỳ:
-1. Khôi phục database vào môi trường cô lập.
-2. Khôi phục source/object version tương ứng.
-3. Kiểm tra checksum và revision references.
-4. Load module bằng runtime được hỗ trợ.
-5. Kiểm tra workflow state có thể tiếp tục hoặc migrate.
-6. Xác nhận permission và encryption.
-7. Ghi thời gian phục hồi thực tế.
+Backups are trustworthy only once restores are verified. Periodically test:
+1. Restoring the database into an isolated environment.
+2. Restoring matching source/object versions.
+3. Verifying checksums and revision references.
+4. Loading modules on supported runtimes.
+5. Verifying workflow states resume or migrate cleanly.
+6. Confirming permissions and encryption work.
+7. Measuring actual recovery duration.
 
-### RPO và RTO
+### RPO and RTO
 
-- Recovery Point Objective (RPO): lượng dữ liệu tối đa có thể mất theo thời gian.
-- Recovery Time Objective (RTO): thời gian mục tiêu để khôi phục dịch vụ.
+- Recovery Point Objective (RPO): maximum tolerable data loss measured in time.
+- Recovery Time Objective (RTO): target duration to restore service.
 
-Source registry có thể yêu cầu RPO rất thấp, trong khi cache có thể tái tạo. Workflow state hoặc audit có yêu cầu riêng. Không nên áp dụng cùng một backup policy cho mọi loại dữ liệu.
+Source registries may demand ultra-low RPO, while caches regenerate on demand. Workflow states and audits have distinct targets. Never apply a one-size-fits-all backup policy across all data types.
 
-## Retention, archival và deletion
+## Retention, archival, and deletion
 
-Không phải dữ liệu DSL nào cũng cần giữ mãi. Retention cần cân bằng audit, compliance, storage cost và privacy.
+Not all DSL data belongs in hot storage forever. Retention balances auditing, compliance, storage cost, and privacy.
 
-### Retention theo loại dữ liệu
+### Retention by data type
 
-| Dữ liệu | Chính sách có thể áp dụng |
+| Data | Applicable Policy |
 |---|---|
-| Published source revision | Giữ theo release/support policy |
-| Draft revision | Giới hạn theo thời gian hoặc số revision |
-| Compiled artifact | Giữ theo deployment và rollback window |
-| AST cache | Evict hoặc tái tạo |
-| Workflow state | Giữ đến khi hoàn tất và hết retention |
-| Execution logs | Theo observability policy |
-| Audit records | Theo compliance requirement |
-| Temporary upload | TTL ngắn |
-| Orphan artifact | Cleanup sau grace period |
+| Published source revisions | Retain per release/support policy |
+| Draft revisions | Cap by age or revision count |
+| Compiled artifacts | Retain across deployment and rollback windows |
+| AST caches | Evict or regenerate |
+| Workflow state | Retain until completion plus retention window |
+| Execution logs | Follow observability policy |
+| Audit records | Follow compliance requirements |
+| Temporary uploads | Short TTL |
+| Orphan artifacts | Clean up after grace period |
 
-### Archive
+### Archival
 
-Archive có thể chuyển dữ liệu ít truy cập sang storage rẻ hơn. Cần giữ metadata để tìm và restore. Archive không nên làm mất integrity hoặc version identity.
+Archival moves infrequently accessed data to colder, cheaper storage. Preserve metadata for discovery and restoration without breaking integrity or version identities.
 
-### Delete và tombstone
+### Deletion and tombstones
 
-Xóa definition có thể cần soft delete hoặc tombstone để:
-- Ngăn ID được tái sử dụng.
-- Giữ reference từ execution history.
-- Hỗ trợ audit.
-- Phân biệt resource không tồn tại với resource đã retired.
+Deleting a definition may require soft deletes or tombstones to:
+- Prevent ID reuse.
+- Preserve references from execution history.
+- Support audits.
+- Distinguish nonexistent resources from retired ones.
 
-Physical deletion có thể diễn ra sau retention period nếu policy cho phép.
+Physical deletion can follow after retention windows expire if policy permits.
 
-### Legal hold và retention exception
+### Legal holds and retention exceptions
 
-Một số source hoặc audit record có thể phải giữ do legal hold. Retention engine cần hỗ trợ hold có scope và audit, không xóa dữ liệu đang bị hold.
+Certain sources or audit records may face legal holds. Retention engines must enforce scoped, audited holds and block purging held data.
 
 ### Data subject deletion
 
-Nếu source hoặc execution history chứa dữ liệu cá nhân, cần policy xóa hoặc pseudonymize theo yêu cầu áp dụng. Không nên xóa source revision một cách mù quáng nếu nó cần cho audit; có thể cần tách personal data khỏi source và lưu reference an toàn.
+If source or execution history holds personal data, maintain policies to purge or pseudonymize upon valid request. Avoid blindly deleting source revisions needed for audits; extract personal data from source and store safe references instead.
 
-### Cascade delete
+### Cascading deletes
 
-Xóa module có thể ảnh hưởng dependency, artifact, workflow instance và execution history. Cần xác định delete cascade hay restrict. Không nên tự động xóa artifact đang được deployment hoặc instance active tham chiếu.
+Deleting a module impacts dependencies, artifacts, workflow instances, and execution history. Specify cascade vs. restrict rules clearly. Never automatically purge artifacts referenced by active deployments or running instances.
 
-## Migration của storage schema và dữ liệu DSL
+## Migrating storage schemas and DSL data
 
-Storage schema cũng thay đổi theo phiên bản ứng dụng.
+Storage schemas also evolve across application versions.
 
-### Schema migration
+### Schema migrations
 
-Database có thể cần thêm field, đổi type, tạo index hoặc tách bảng. Migration cần có version và chạy theo thứ tự xác định.
+Databases may add fields, alter column types, build indexes, or split tables. Migrations must be versioned and execute in deterministic order.
 
 ### Expand-and-contract
 
-Một chiến lược an toàn:
-1. Thêm field/table mới mà code cũ vẫn hoạt động.
-2. Deploy code đọc/ghi được cả schema cũ và mới.
-3. Backfill dữ liệu.
-4. Chuyển reader/writer sang schema mới.
-5. Xác nhận dữ liệu.
-6. Xóa field cũ ở release sau khi rollback window kết thúc.
+A safe sequence:
+1. Add new fields/tables while legacy code keeps working.
+2. Deploy code reading/writing both old and new schemas.
+3. Backfill data.
+4. Switch readers/writers exclusively to the new schema.
+5. Validate data integrity.
+6. Drop legacy fields in a later release once the rollback window closes.
 
-### Source format migration
+### Source format migrations
 
-Source DSL có thể được chuyển đổi bằng migration tool. Nên lưu revision gốc và tạo revision mới; không ghi đè lịch sử đã publish.
+Migration tools can transform DSL source. Retain original revisions and write new revisions; never overwrite published history.
 
-### Artifact migration
+### Artifact migrations
 
-Compiled artifact thường dễ rebuild hơn migrate. Nếu format không tương thích, có thể invalidate và compile lại từ source. Nếu source không còn, cần archive artifact cùng runtime/toolchain tương thích hoặc cung cấp converter.
+Compiled artifacts are generally easier to rebuild than migrate. When formats break compatibility, invalidate caches and recompile from source. If source is unavailable, archive artifacts alongside compatible runtimes/toolchains or supply converters.
 
-### Workflow state migration
+### Workflow state migrations
 
-Process instance đang chạy cần mapping state, variable, timer và pending task. Migration cần validate invariant và có rollback/recovery plan.
+Running process instances require mapping states, variables, timers, and pending tasks. Migrations must validate invariants and supply rollback/recovery plans.
 
-### Idempotent migration
+### Idempotent migrations
 
-Chạy migration nhiều lần không được làm dữ liệu thay đổi lặp hoặc mất mát. Lưu migration version và transaction boundary phù hợp.
+Running a migration repeatedly must never duplicate edits or corrupt data. Track migration versions and enforce transaction boundaries.
 
-## Lifecycle và publication flow
+## Lifecycle and publication flow
 
-Lưu trữ DSL cần hỗ trợ các trạng thái từ draft đến retirement.
+DSL storage must support transitions from draft through retirement.
 
-Một flow minh họa:
+Illustrative flow:
 
 ~~~text
 Create draft
@@ -871,323 +871,323 @@ Deprecate
 Archive / retire
 ~~~
 
-### Draft save
+### Draft saves
 
-Draft có thể thay đổi nhiều lần. Hệ thống có thể lưu autosave revision hoặc chỉ lưu revision khi user commit. Cần phân biệt autosave snapshot với revision có thể review/publish.
+Drafts change frequently. Systems may persist autosave snapshots or create revisions only on explicit commits. Distinguish autosaves from reviewable/publishable revisions.
 
-### Review và approval
+### Review and approval
 
-Review record nên gắn với exact source digest. Nếu source thay đổi sau review, approval cũ không còn áp dụng cho revision mới.
+Tie review records to exact source digests. If source changes post-review, old approvals must not carry over to the modified revision.
 
-### Publish
+### Publishing
 
-Publish tạo immutable release hoặc cập nhật published pointer một cách atomic. Runtime cần resolve revision đã publish, không đọc file draft đang thay đổi.
+Publishing mints an immutable release or atomically advances the published pointer. Runtimes resolve published revisions, never mutable drafts.
 
-### Deploy và activation
+### Deployment and activation
 
-Artifact được deploy cần gắn source revision và build provenance. Có thể deploy nhiều version song song trong rollout. Storage phải giữ artifact đủ lâu cho rollback.
+Deployed artifacts must attach source revisions and build provenance. Multiple versions may run concurrently during rollouts. Storage must retain artifacts across rollback windows.
 
-### Deprecate và retire
+### Deprecation and retirement
 
-Definition có thể được đánh dấu deprecated để ngăn tạo instance mới nhưng vẫn cho instance cũ hoàn tất. Retire cần kiểm tra dependency và active usage trước khi xóa.
+Definitions can be marked deprecated to block new instances while letting active instances finish. Retiring checks dependencies and live usage before removal.
 
-## Concurrency, locking và conflict resolution
+## Concurrency, locking, and conflict resolution
 
-Nhiều người hoặc service có thể đọc/ghi cùng một definition.
+Multiple users or services may read/write the same definition simultaneously.
 
 ### Optimistic concurrency
 
-Client đọc revision 12 rồi gửi update với expectedRevision 12. Nếu current revision đã là 13, server trả conflict thay vì ghi đè.
+A client reads revision 12 and submits an update with `expectedRevision: 12`. If the current revision has advanced to 13, the server rejects with a conflict rather than overwriting.
 
-### Pessimistic lock
+### Pessimistic locks
 
-Lock có thể hữu ích trong thao tác migration dài hoặc exclusive publish, nhưng cần lease và timeout để tránh lock treo khi client mất kết nối.
+Locks help during long migrations or exclusive publish windows, yet require leases and timeouts to prevent orphaned locks when clients disconnect.
 
-### Merge conflict
+### Merge conflicts
 
-Với source DSL, merge text có thể tạo source parse được nhưng semantics sai. Sau merge cần parse, type check và test. Semantic merge có thể giúp với cấu trúc rule hoặc workflow, nhưng không thay thế review.
+For DSL source, textual merges can produce syntactically valid files with broken semantics. Always re-parse, type-check, and test post-merge. Semantic merge tools help on structured rules or workflows without replacing review.
 
-### Concurrent publish
+### Concurrent publishing
 
-Hai revision có thể cùng được approve. Cần atomic compare-and-swap trên published pointer hoặc release sequence. Một release không được vô tình trỏ về revision cũ do race.
+Two revisions might gain approval together. Use atomic compare-and-swap on published pointers or release sequences so races never revert pointers to older revisions.
 
 ### Read/write isolation
 
-Runtime có thể đang thực thi revision cũ trong khi admin publish revision mới. Mỗi execution nên pin revision ID để không đọc source hoặc dependency thay đổi giữa chừng.
+A runtime may execute an older revision while an admin publishes a newer one. Pin each execution to its exact revision ID so source and dependencies never shift mid-run.
 
-## Hiệu năng và khả năng mở rộng storage
+## Storage performance and scalability
 
-Storage cần đáp ứng cả số lượng definition và tần suất đọc.
+Storage must handle both growing definition counts and high read rates.
 
-### Read-heavy workload
+### Read-heavy workloads
 
-Runtime thường đọc nhiều và ghi ít. Có thể dùng:
-- Local cache.
-- Immutable revision.
-- CDN hoặc object cache cho artifact.
-- Read replica cho catalog.
-- Preload module phổ biến.
+Runtimes typically read heavily and write infrequently. Leverage:
+- Local caches.
+- Immutable revisions.
+- CDNs or object caches for artifacts.
+- Read replicas for catalogs.
+- Preloading hot modules.
 
-Cache phải có version key và invalidation rõ.
+Caches require versioned keys and explicit invalidation.
 
-### Write workload
+### Write workloads
 
-IDE autosave hoặc UI editor có thể tạo nhiều write nhỏ. Có thể debounce autosave, nhưng cần bảo đảm người dùng không mất thay đổi và revision quan trọng được commit.
+IDE autosaves or visual editors can generate bursts of small writes. Debounce autosaves carefully while protecting user changes and committing meaningful revisions.
 
 ### Partitioning
 
-Database có thể partition theo tenant, project hoặc time. Execution history có thể partition theo ngày hoặc workflow type. Cần tránh partition strategy làm query theo definition ID quá chậm.
+Databases can partition by tenant, project, or time. Execution history often partitions by date or workflow type. Avoid partition keys that slow queries by definition ID.
 
-### Large module và streaming
+### Large modules and streaming
 
-Module lớn có thể được đọc streaming để tránh load toàn bộ vào memory. Object storage có thể dùng multipart upload cho bundle lớn. Parser vẫn cần source snapshot nhất quán.
+Stream large modules instead of loading everything into memory at once. Use multipart uploads for large object-store bundles. Parsers still require consistent source snapshots.
 
-### Connection pool và backpressure
+### Connection pools and backpressure
 
-Storage service cần giới hạn concurrent request. Khi database hoặc object store quá tải, host có thể queue hoặc reject theo policy. Không nên để hàng nghìn parser worker đồng loạt đọc cùng module sau cache invalidation.
+Cap concurrent storage requests. Under database or object-store saturation, queue or shed load per policy. Avoid thundering herds where thousands of parser workers hammer storage simultaneously after cache invalidation.
 
 ### Capacity planning
 
-Theo dõi:
+Monitor:
 - Source bytes.
-- Revision growth.
+- Revision growth rates.
 - Artifact bytes.
-- Workflow state count.
+- Workflow state counts.
 - History volume.
-- Read/write rate.
-- Cache hit ratio.
-- Backup size.
-- Restore time.
-- Storage latency.
-- Orphan object count.
+- Read/write rates.
+- Cache hit ratios.
+- Backup sizes.
+- Restore durations.
+- Storage latencies.
+- Orphan object counts.
 
-## Portability và export/import DSL
+## Portability and DSL export/import
 
-Người dùng có thể cần chuyển DSL giữa workspace, environment hoặc platform.
+Users may need to move DSL assets across workspaces, environments, or platforms.
 
-### Export bundle
+### Export bundles
 
-Một bundle có thể gồm:
-- Source revision.
-- Manifest.
-- Dependency lockfile.
+A bundle may contain:
+- Source revisions.
+- Manifests.
+- Dependency lockfiles.
 - Schema references.
-- Signature/checksum.
+- Signatures/checksums.
 - Documentation.
 - Migration metadata.
 
-Không nên export secret value; chỉ export secret reference hoặc placeholder có hướng dẫn cấu hình lại.
+Never export raw secret values; export secret references or placeholders with reconfiguration instructions.
 
 ### Import validation
 
-Khi import, kiểm tra:
+On import, verify:
 - Bundle integrity.
-- Language version.
+- Language versions.
 - Dependency availability.
-- Namespace conflict.
-- Permission.
+- Namespace collisions.
+- Permissions.
 - Schema compatibility.
-- Unsupported plugin.
-- Artifact format.
+- Unsupported plugins.
+- Artifact formats.
 - Tenant ownership.
 
-### Import preview
+### Import previews
 
-Preview có thể hiển thị definition mới, revision conflict, dependency thiếu và resource sẽ được tạo. Không ghi dữ liệu cho đến khi người dùng xác nhận nếu import có tác động.
+Previews list new definitions, revision conflicts, missing dependencies, and resources about to be created. Do not commit writes until confirmed for impactful imports.
 
 ### Cross-environment promotion
 
-Promotion từ dev sang staging rồi production nên giữ nguyên source digest hoặc release ID. Environment-specific configuration được lưu riêng và tham chiếu qua parameter/secret reference.
+Promoting from dev to staging to production should preserve exact source digests or release IDs. Environment-specific configs live separately and bind via parameters/secret references.
 
 ### Portability limits
 
-Một DSL có thể phụ thuộc host function hoặc plugin riêng của platform. Bundle cần khai báo requirement và import tool phải báo rõ phần không portable.
+A DSL may rely on platform-specific host functions or plugins. Bundles must declare requirements, and import tools must flag non-portable components clearly.
 
-## Observability và audit cho storage
+## Storage observability and auditing
 
-Storage cần cung cấp khả năng theo dõi thao tác và phát hiện bất thường.
+Storage must expose telemetry to monitor operations and spot anomalies.
 
 ### Audit events
 
-Có thể ghi:
-- DefinitionCreated.
-- RevisionSaved.
-- RevisionReviewed.
-- RevisionApproved.
-- RevisionPublished.
-- ArtifactBuilt.
-- ArtifactDownloaded.
-- DefinitionDeprecated.
-- DefinitionArchived.
-- DefinitionDeleted.
-- PermissionChanged.
-- BackupRestored.
+Events to record:
+- `DefinitionCreated`.
+- `RevisionSaved`.
+- `RevisionReviewed`.
+- `RevisionApproved`.
+- `RevisionPublished`.
+- `ArtifactBuilt`.
+- `ArtifactDownloaded`.
+- `DefinitionDeprecated`.
+- `DefinitionArchived`.
+- `DefinitionDeleted`.
+- `PermissionChanged`.
+- `BackupRestored`.
 
-Mỗi event nên có actor, resource, revision, timestamp, outcome và correlation ID.
+Each event should carry actor, resource, revision, timestamp, outcome, and correlation ID.
 
 ### Metrics
 
-Metrics có thể gồm:
-- Definition count theo status.
-- Revision creation rate.
+Track:
+- Definition counts by status.
+- Revision creation rates.
 - Source/artifact storage bytes.
-- Read/write latency.
-- Conflict rate.
-- Failed upload.
-- Orphan object count.
-- Cache hit/miss.
+- Read/write latencies.
+- Conflict rates.
+- Failed uploads.
+- Orphan object counts.
+- Cache hit/miss ratios.
 - Backup success/failure.
-- Restore duration.
-- Retention deletion count.
+- Restore durations.
+- Retention deletion counts.
 - Search index lag.
 
 ### Logs
 
-Log cần tránh source text hoặc secret value. Có thể ghi definition ID, revision, digest prefix, operation và reason code.
+Keep source text and secrets out of logs. Log definition IDs, revisions, digest prefixes, operations, and reason codes.
 
-### Integrity check
+### Integrity checks
 
-Job định kỳ có thể kiểm tra:
-- Object digest khớp metadata.
-- Artifact trỏ đến source revision tồn tại.
-- Dependency reference còn hợp lệ.
-- Published pointer không trỏ đến revision thiếu.
-- Signature còn xác minh được.
-- Workflow state có definition version tương ứng.
+Periodic jobs can verify:
+- Object digests match metadata.
+- Artifacts reference existing source revisions.
+- Dependency references remain valid.
+- Published pointers never reference missing revisions.
+- Signatures still verify.
+- Workflow states map to valid definition versions.
 
-## Kiểm thử lưu trữ DSL
+## Testing DSL storage
 
-Storage testing cần bao phủ correctness, atomicity, concurrency, recovery, security và retention.
+Storage testing must cover correctness, atomicity, concurrency, recovery, security, and retention.
 
-### CRUD và revision test
+### CRUD and revision tests
 
-Kiểm tra create, read, update, publish, archive và delete theo lifecycle. Xác nhận revision immutable và published pointer đúng.
+Verify create, read, update, publish, archive, and delete flows across lifecycle states. Confirm revision immutability and accurate published pointers.
 
-### Atomic write test
+### Atomic write tests
 
-Giả lập process crash hoặc storage failure giữa các bước upload, metadata commit và pointer update. Không để registry trỏ đến object chưa hoàn chỉnh.
+Inject process crashes or storage failures midway through uploads, metadata commits, and pointer advances. Ensure the registry never exposes incomplete objects.
 
-### Concurrent update test
+### Concurrent update tests
 
-Hai client cùng cập nhật một revision. Xác nhận optimistic conflict hoặc lock behavior đúng, không mất dữ liệu.
+Simulate concurrent clients updating one revision. Verify optimistic conflicts or locking behave properly without losing data.
 
-### Dependency test
+### Dependency tests
 
-Thay đổi module dependency và xác nhận manifest, artifact fingerprint và invalidation được cập nhật.
+Modify module dependencies and verify manifests, artifact fingerprints, and cache invalidations update properly.
 
-### Serialization test
+### Serialization tests
 
-Round-trip source, metadata và artifact qua storage. Kiểm tra UTF-8, newline, Unicode, null, large source và schema version.
+Round-trip source, metadata, and artifacts through storage. Test UTF-8, newlines, Unicode, nulls, oversized sources, and schema versions.
 
-### Backup/restore test
+### Backup/restore tests
 
-Restore vào môi trường cô lập, xác minh digest, revision, metadata, dependency và runtime load. Đo RPO/RTO thực tế.
+Restore into isolated test environments; verify digests, revisions, metadata, dependencies, and runtime loading. Measure actual RPO/RTO.
 
-### Security test
+### Security tests
 
-Kiểm tra:
-- Cross-tenant read/write.
-- Unauthorized export.
+Test:
+- Cross-tenant reads/writes.
+- Unauthorized exports.
 - Path traversal.
 - Object key guessing.
 - Secret leakage.
-- Audit tampering.
+- Audit log tampering.
 - Signed artifact verification.
-- Retention bypass.
+- Retention bypasses.
 
-### Retention test
+### Retention tests
 
-Kiểm tra TTL, legal hold, tombstone, archive restore và delete dependency. Không xóa artifact đang được active deployment tham chiếu.
+Verify TTLs, legal holds, tombstones, archive restores, and dependency deletions. Confirm active deployment artifacts cannot be purged.
 
-### Performance test
+### Performance tests
 
-Đo read/write latency, search, concurrent save, large module upload, cache cold start, backup throughput và restore duration.
+Measure read/write latency, search, concurrent saves, large module uploads, cold cache starts, backup throughput, and restore durations.
 
 ### Fault injection
 
-Mô phỏng database unavailable, object storage timeout, disk full, checksum mismatch, network interruption và partial upload. Hệ thống cần trả error rõ và giữ dữ liệu nhất quán.
+Simulate database outages, object store timeouts, full disks, checksum mismatches, network drops, and partial uploads. Verify clean errors and intact data consistency.
 
-## Những lỗi thiết kế thường gặp
+## Common design mistakes
 
-### Lưu source và artifact như một loại dữ liệu
+### Storing source and artifacts identically
 
-Artifact có thể tái tạo và phụ thuộc toolchain; source là dữ liệu gốc. Cần tách lifecycle và retention.
+Artifacts regenerate from toolchains; source is authoritative. Separate their lifecycles and retention.
 
-### Ghi đè revision đã publish
+### Overwriting published revisions
 
-Điều này làm mất khả năng tái dựng behavior production. Published revision nên bất biến.
+Destroys the ability to reproduce production behavior. Keep published revisions immutable.
 
-### Không có stable identity
+### Missing stable identities
 
-Dùng file path làm ID khiến rename làm đứt dependency và history. Dùng ID ổn định cùng path/name có thể thay đổi.
+Using file paths as IDs breaks dependencies and history upon renames. Pair immutable IDs with mutable paths/names.
 
-### Không lưu dependency fingerprint
+### Omitting dependency fingerprints
 
-Artifact có thể được nạp dù dependency đã thay đổi. Lưu lockfile và resolved digest.
+Stale artifacts may load after dependencies change. Store lockfiles and resolved digests.
 
-### Cập nhật source và metadata không atomic
+### Non-atomic source and metadata updates
 
-Registry có thể trỏ đến revision không tồn tại. Dùng transaction hoặc staged object rồi commit metadata.
+Registries risk dangling pointers to missing revisions. Use transactions or staged uploads followed by metadata commits.
 
-### Last-write-wins cho source
+### Last-write-wins for source
 
-Một người có thể xóa thay đổi của người khác. Dùng expected revision và conflict handling.
+Collaborators silently overwrite each other's changes. Use expected revisions and conflict resolution.
 
-### Không phân biệt draft và published
+### Not separating draft and published states
 
-Runtime có thể đọc source đang chỉnh sửa. Pin immutable published revision.
+Runtimes risk executing half-edited source. Pin immutable published revisions.
 
-### Dùng cache làm nguồn chính
+### Treating caches as primary storage
 
-Cache bị mất sẽ làm mất definition nếu không có source store. Cache phải tái tạo được.
+Losing a cache wipes definitions if no authoritative source store exists. Caches must always be rebuildable.
 
-### Backup không nhất quán
+### Inconsistent backups
 
-Database snapshot có thể trỏ đến object chưa được backup. Gắn checkpoint và manifest digest.
+Database snapshots can point to unbacked-up objects. Coordinate checkpoints and backup manifests.
 
-### Retention xóa dữ liệu đang được tham chiếu
+### Retention deleting referenced data
 
-Artifact hoặc workflow definition có thể bị xóa khi active deployment/instance vẫn cần. Theo dõi reference và lifecycle dependency.
+Artifacts or workflow definitions vanish while active deployments/instances still depend on them. Track references and lifecycle links.
 
-### Không kiểm tra restore
+### Never testing restores
 
-Backup thành công không chứng minh restore thành công. Cần restore drill định kỳ.
+Green backup jobs do not prove successful restores. Run periodic restore drills.
 
-### Lưu secret trực tiếp trong source
+### Storing raw secrets in source
 
-Secret có thể lan vào revision history, artifact, log và backup. Dùng secret reference và runtime resolution.
+Secrets leak into revision history, artifacts, logs, and backups. Use secret references resolved at runtime.
 
-### Không có audit
+### Missing audit trails
 
-Không biết ai thay đổi hoặc publish definition. Ghi audit bất biến cho thao tác quan trọng.
+Impossible to trace who modified or published definitions. Keep tamper-evident audit logs for critical actions.
 
-## Quy trình thiết kế hệ thống lưu trữ DSL
+## Process for designing a DSL storage system
 
-Một quy trình triển khai có thể đi theo các bước:
+Follow these implementation steps:
 
-1. **Phân loại dữ liệu:** source, metadata, dependency, artifact, runtime state, history, cache và documentation.
-2. **Chọn source of truth:** xác định Git, database registry hoặc storage service chịu trách nhiệm chính.
-3. **Định nghĩa identity:** stable definition ID, revision ID, artifact ID và tenant/project scope.
-4. **Thiết kế schema:** revision, manifest, dependency, lifecycle status và audit.
-5. **Quy định encoding:** UTF-8, newline, normalization, source span và size limits.
-6. **Thiết kế versioning:** immutable revision, draft, review, publish và release tag.
-7. **Tách dữ liệu dẫn xuất:** AST cache, compiled artifact và search index có fingerprint riêng.
-8. **Thiết kế atomic write:** database transaction, staged object, checksum và atomic pointer update.
-9. **Xử lý concurrency:** optimistic version, lock lease, merge conflict và pinned read.
-10. **Bảo vệ storage:** authorization, tenant isolation, encryption, secret reference và audit.
-11. **Quản lý backup/restore:** consistency checkpoint, retention, RPO/RTO và restore drill.
-12. **Thiết kế lifecycle:** archive, tombstone, deletion, legal hold và reference tracking.
-13. **Tối ưu discovery:** metadata index, full-text search, symbol index và access-aware results.
-14. **Hỗ trợ portability:** export/import bundle, dependency resolution và promotion.
-15. **Kiểm thử:** atomicity, concurrency, integrity, security, retention, backup và performance.
-16. **Vận hành:** metrics, alert, orphan cleanup, reconciliation và restore procedure.
+1. **Classify data:** source, metadata, dependencies, artifacts, runtime state, history, caches, and documentation.
+2. **Choose the source of truth:** designate Git, a database registry, or a storage service as primary.
+3. **Define identities:** stable definition IDs, revision IDs, artifact IDs, and tenant/project scopes.
+4. **Design schemas:** revisions, manifests, dependencies, lifecycle statuses, and audits.
+5. **Set encoding rules:** UTF-8, newlines, normalization, source spans, and size limits.
+6. **Design versioning:** immutable revisions, drafts, reviews, publishing, and release tags.
+7. **Separate derived data:** AST caches, compiled artifacts, and search indexes with distinct fingerprints.
+8. **Design atomic writes:** database transactions, staged objects, checksums, and atomic pointer updates.
+9. **Handle concurrency:** optimistic versioning, lock leases, merge conflicts, and pinned reads.
+10. **Secure storage:** authorization, tenant isolation, encryption, secret references, and audits.
+11. **Manage backup/restore:** consistency checkpoints, retention, RPO/RTO, and restore drills.
+12. **Design lifecycle controls:** archival, tombstones, deletion, legal holds, and reference tracking.
+13. **Optimize discovery:** metadata indexes, full-text search, symbol indexes, and access-aware results.
+14. **Support portability:** export/import bundles, dependency resolution, and promotions.
+15. **Test thoroughly:** atomicity, concurrency, integrity, security, retention, backups, and performance.
+16. **Operate:** metrics, alerts, orphan cleanup, reconciliation, and restore procedures.
 
-Mỗi loại dữ liệu nên có một storage contract ghi rõ owner, source of truth, identity, version, consistency, retention, access policy, backup policy và cách phục hồi. Contract giúp compiler, runtime, IDE, registry và deployment service cùng hiểu dữ liệu nào được phép đọc hoặc ghi và ở thời điểm nào.
+Every data category should have a storage contract specifying owner, source of truth, identity, version, consistency, retention, access policy, backup policy, and recovery procedures. Contracts align the compiler, runtime, IDE, registry, and deployment services on what may be read or written and when.
 
-## Kết luận
+## Conclusion
 
-Lưu trữ DSL là một phần của quản trị vòng đời, bao gồm source definition, metadata, dependency, artifact, runtime state, execution history và tài liệu hỗ trợ. Một hệ thống cần phân biệt source có thẩm quyền với dữ liệu dẫn xuất, giữ revision đã publish bất biến và gắn artifact với source digest cùng toolchain version.
+DSL storage is a core pillar of lifecycle governance covering source definitions, metadata, dependencies, artifacts, runtime state, execution history, and supporting documentation. Systems must separate authoritative source from derived data, enforce immutability on published revisions, and tie artifacts to exact source digests and toolchain versions.
 
-Git, relational database, document store, object storage và filesystem đều có vai trò riêng; kiến trúc hybrid cần xác định single source of truth và cách đồng bộ. Atomic write, optimistic concurrency, dependency tracking, authorization, tenant isolation, encryption, backup/restore, retention và audit bảo vệ dữ liệu qua toàn bộ vòng đời.
+Git, relational databases, document stores, object storage, and filesystems each serve distinct strengths; hybrid architectures must establish a single source of truth and clear sync rules. Atomic writes, optimistic concurrency, dependency tracking, authorization, tenant isolation, encryption, backup/restore, retention, and auditing safeguard data across its full lifecycle.
 
-Cache và compiled artifact cần có thể tái tạo, còn workflow state và history cần persistence/versioning phù hợp để process tiếp tục sau restart hoặc migration. Khi storage contract, lifecycle và recovery được đặc tả rõ, DSL có thể được chỉnh sửa, review, phát hành, thực thi và lưu trữ lâu dài mà vẫn giữ được tính nhất quán, bảo mật và khả năng tái lập.
+Caches and compiled artifacts must remain rebuildable, while workflow state and history require durable persistence and versioning so processes survive restarts and migrations. When storage contracts, lifecycles, and recovery procedures are clearly specified, DSLs can be authored, reviewed, released, executed, and preserved long-term with integrity, security, and reproducibility.

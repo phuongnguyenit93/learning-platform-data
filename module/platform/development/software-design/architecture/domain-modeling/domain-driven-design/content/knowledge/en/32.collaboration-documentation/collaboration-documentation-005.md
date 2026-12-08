@@ -1,692 +1,692 @@
-# Phân quyền sở hữu mô hình và cách tiếp nhận thay đổi xuyên nhóm
+# Model Ownership and Cross-Team Change Intake
 
-Trong một tổ chức phát triển nhiều bounded context, domain model không chỉ là tài sản của một lập trình viên hoặc một repository. Nó là kết quả của sự hiểu biết chung giữa chuyên gia nghiệp vụ, product owner, kiến trúc sư và các nhóm phát triển. Khi nhiều nhóm cùng làm việc trên các phần liên quan của một miền, thay đổi trong một context có thể ảnh hưởng đến thuật ngữ, quy tắc, event hoặc contract mà context khác đang sử dụng.
+In an organization developing multiple bounded contexts, a domain model is not merely the property of one developer or one repository. It is the outcome of shared understanding among domain experts, product owners, architects, and development teams. When multiple teams work on related parts of a domain, a change in one context can affect terms, rules, events, or contracts that another context relies on.
 
-Nếu không xác định ai chịu trách nhiệm cho mô hình và cách đề xuất thay đổi, những vấn đề thường xuất hiện: cùng một thuật ngữ bị định nghĩa khác nhau, một nhóm tự đổi event làm consumer hỏng, shared kernel trở thành nơi mọi người tùy tiện thêm class, hoặc mọi quyết định đều phải chờ một hội đồng trung tâm. DDD cần sự hợp tác chặt chẽ nhưng cũng cần quyền sở hữu rõ ràng để các nhóm có thể thay đổi độc lập trong ranh giới của mình.
+Without clear ownership of the model and a process for proposing changes, common issues arise: the same term is defined differently, one team changes an event and breaks consumers, a shared kernel becomes a dumping ground where anyone adds classes arbitrarily, or every decision gets stuck waiting on a central committee. DDD requires close collaboration as well as clear ownership so teams can evolve independently within their own boundaries.
 
-**Model ownership** là việc xác định nhóm và vai trò chịu trách nhiệm duy trì tính đúng đắn, ngôn ngữ, invariant và tiến hóa của một mô hình trong bounded context. **Cross-team change** là thay đổi có ảnh hưởng đến mô hình, contract hoặc quy trình mà nhiều nhóm cùng phụ thuộc. Quy trình tiếp nhận thay đổi cần giúp nhóm hiểu vấn đề, đánh giá tác động, thương lượng phương án, ghi nhận quyết định, triển khai tương thích và theo dõi sau phát hành.
+**Model ownership** is the assignment of teams and roles accountable for maintaining the correctness, language, invariants, and evolution of a model within a bounded context. **Cross-team change** is any change affecting a model, contract, or workflow that multiple teams depend on. A change intake process should help teams understand the problem, assess impact, negotiate options, record decisions, roll out compatibly, and monitor post-release behavior.
 
-Bài học này trình bày cách phân quyền sở hữu mô hình theo bounded context, vai trò của domain expert và model steward, cách xử lý shared kernel, quy trình đề xuất thay đổi xuyên nhóm, quản lý contract/API/event, ghi quyết định bằng ADR, phối hợp rollout/deprecation, xử lý bất đồng và duy trì tài liệu có ích mà không tạo ra thủ tục nặng nề.
+This lesson covers assigning model ownership by bounded context, the roles of domain experts and model stewards, managing shared kernels, cross-team change intake, managing API/event contracts, recording decisions with ADRs, coordinating rollout and deprecation, resolving disagreements, and maintaining useful documentation without heavy bureaucracy.
 
-## 1. Vì sao cần phân quyền sở hữu mô hình?
+## 1. Why Is Model Ownership Necessary?
 
-Một bounded context có mô hình và Ubiquitous Language riêng. Nhóm sở hữu context cần chịu trách nhiệm cho các khái niệm, hành vi và dữ liệu trong ranh giới đó. Các nhóm khác có thể tiêu thụ contract hoặc thông tin được công bố, nhưng không nên tự ý thay đổi mô hình nội bộ của owner.
+Each bounded context has its own model and Ubiquitous Language. The owning team must be accountable for the concepts, behaviors, and data within that boundary. Other teams may consume published contracts or information, but they should not unilaterally alter the owner’s internal model.
 
-Ví dụ, trong hệ thống thương mại điện tử:
+For example, in an e-commerce system:
 
-- Sales sở hữu Order, quy tắc xác nhận đơn, giá tại thời điểm đặt và trạng thái thương mại.
-- Inventory sở hữu StockItem, Reservation, AvailableQuantity và quy tắc giữ hàng.
-- Billing sở hữu PaymentAuthorization, Capture, Refund và trạng thái thanh toán.
-- Shipping sở hữu Shipment, DeliveryWindow và quy tắc giao nhận.
+- Sales owns `Order`, order confirmation rules, price at order time, and commercial status.
+- Inventory owns `StockItem`, `Reservation`, `AvailableQuantity`, and stock reservation rules.
+- Billing owns `PaymentAuthorization`, `Capture`, `Refund`, and payment status.
+- Shipping owns `Shipment`, `DeliveryWindow`, and delivery rules.
 
-Một thay đổi ở Sales như tách trạng thái Order thành nhiều trạng thái fulfillment có thể ảnh hưởng đến Shipping và Billing nếu các context đang tiêu thụ event hoặc query contract. Tuy nhiên, điều đó không có nghĩa Shipping có quyền sửa trực tiếp Order model. Sales vẫn là owner của mô hình Order; các consumer tham gia góp ý về tác động lên contract.
+A change in Sales—such as splitting Order status into multiple fulfillment statuses—may impact Shipping and Billing if those contexts consume events or query contracts. However, that does not grant Shipping the right to edit the Order model directly. Sales remains the owner of the Order model; consumers participate by giving feedback on contract impact.
 
-### 1.1. Ownership tạo ra trách nhiệm, không tạo ra độc quyền thông tin
+### 1.1. Ownership Creates Accountability, Not Information Monopoly
 
-Nhóm owner có trách nhiệm:
+The owning team is responsible for:
 
-- Hiểu và duy trì ngôn ngữ của context.
-- Bảo vệ invariant và semantics của mô hình.
-- Quyết định thay đổi nội bộ trong phạm vi context.
-- Công bố và duy trì contract cho consumer.
-- Thông báo thay đổi có ảnh hưởng đến nhóm khác.
-- Xử lý lỗi hoặc migration liên quan dữ liệu mà context sở hữu.
+- Understanding and maintaining the context’s language.
+- Protecting model invariants and semantics.
+- Deciding internal changes within the context scope.
+- Publishing and maintaining contracts for consumers.
+- Communicating changes that affect other teams.
+- Resolving bugs or migrations related to data owned by the context.
 
-Các nhóm consumer vẫn có quyền đặt câu hỏi, phản biện và đề xuất thay đổi. Ownership không có nghĩa owner có thể bỏ qua nhu cầu tích hợp; nó có nghĩa có một nơi chịu trách nhiệm cuối cùng cho tính nhất quán của mô hình.
+Consumer teams retain the right to ask questions, challenge assumptions, and propose changes. Ownership does not mean an owner can ignore integration needs; it means there is one clear party ultimately accountable for model consistency.
 
-### 1.2. Không để ownership phụ thuộc vào một cá nhân duy nhất
+### 1.2. Do Not Tie Ownership to a Single Individual
 
-Nếu chỉ một người hiểu model, người đó trở thành điểm nghẽn và rủi ro nghỉ việc. Ownership nên thuộc về một team hoặc một nhóm vai trò có người dự phòng, tài liệu, quy trình review và khả năng tiếp nhận trách nhiệm khi thành viên thay đổi.
+If only one person understands the model, that person becomes a bottleneck and a departure risk. Ownership should belong to a team or role group with backups, documentation, review practices, and the ability to transfer responsibility when members change.
 
-## 2. Phân biệt Bounded Context, team và quyền sở hữu
+## 2. Distinguishing Bounded Contexts, Teams, and Ownership
 
-Bounded Context là ranh giới mô hình nghiệp vụ. Team là đơn vị tổ chức chịu trách nhiệm phát triển và vận hành. Hai ranh giới này nên được liên kết có chủ đích nhưng không nhất thiết trùng nhau.
+A Bounded Context is a business model boundary. A team is an organizational unit responsible for building and operating software. These two boundaries should be intentionally aligned, though they do not have to be strictly one-to-one.
 
-| Khái niệm | Trách nhiệm | Ví dụ |
+| Concept | Responsibility | Example |
 | --- | --- | --- |
-| Bounded Context | Sở hữu ngôn ngữ và model nhất quán | Sales, Billing |
-| Owning team | Duy trì model, code, dữ liệu và contract | Sales team |
-| Domain expert | Giải thích quy tắc và trường hợp thực tế | Chuyên gia vận hành bán hàng |
-| Consumer team | Sử dụng contract và phản hồi nhu cầu | Shipping team |
-| Model steward | Hỗ trợ ngôn ngữ, tài liệu và quy trình thay đổi | Người được team chỉ định |
-| Architecture/community group | Đưa ra nguyên tắc chung và hỗ trợ giải quyết vấn đề liên context | DDD community |
+| Bounded Context | Owns consistent language and model | Sales, Billing |
+| Owning team | Maintains model, code, data, and contracts | Sales team |
+| Domain expert | Explains rules and real-world cases | Sales operations specialist |
+| Consumer team | Consumes contracts and reports needs | Shipping team |
+| Model steward | Supports language, docs, and change workflows | Team-designated steward |
+| Architecture/community group | Sets shared principles and helps resolve cross-context issues | DDD community |
 
-### 2.1. Một team có thể sở hữu nhiều context
+### 2.1. One Team May Own Multiple Contexts
 
-Trong tổ chức nhỏ, một team có thể phụ trách Sales và Pricing. Điều này không có nghĩa hai context phải dùng chung model. Mỗi context vẫn cần ownership, language và contract riêng.
+In a small organization, one team might oversee both Sales and Pricing. That does not mean the two contexts must share a single model. Each context still needs its own ownership, language, and contracts.
 
-### 2.2. Một context có thể cần nhiều team cộng tác
+### 2.2. One Context May Require Multiple Collaborating Teams
 
-Nếu một bounded context lớn được nhiều team cùng phát triển, cần chia ownership theo capability hoặc subdomain bên trong context và xác định ai chịu trách nhiệm cho phần model chung. Nếu nhiều team cùng sửa một aggregate hoặc cùng quyết định một invariant, cần có cơ chế phối hợp rõ hơn.
+If a large bounded context is developed by multiple teams, divide ownership by capability or subdomain inside the context and clarify who owns the shared parts of the model. If multiple teams modify the same aggregate or govern the same invariant, stronger coordination mechanisms are required.
 
-### 2.3. Tránh chia ownership theo file hoặc layer
+### 2.3. Avoid Splitting Ownership by File or Layer
 
-Một team sở hữu controller, team khác sở hữu entity và team thứ ba sở hữu repository thường làm trách nhiệm nghiệp vụ bị chia cắt. Khi một quy tắc thay đổi, không có team nào chịu trách nhiệm trọn vẹn. Ưu tiên ownership theo capability/bounded context thay vì chia theo loại class kỹ thuật.
+Having one team own controllers, another own entities, and a third own repositories fragments business accountability. When a rule changes, no single team owns the full outcome. Prefer ownership by capability/bounded context over splits by technical layer.
 
-## 3. Xác định phạm vi model ownership
+## 3. Defining the Scope of Model Ownership
 
-Ownership cần cụ thể để mọi người biết nhóm nào có quyền quyết định và nhóm nào cần được tham vấn.
+Ownership must be concrete so everyone knows which team decides and which teams must be consulted.
 
-Một context ownership map có thể ghi:
+A context ownership map might record:
 
-| Thành phần | Owner | Consumer/Stakeholder | Cách thay đổi |
+| Component | Owner | Consumers/Stakeholders | How Changes Happen |
 | --- | --- | --- | --- |
-| Domain terms | Owning team + domain expert | Các nhóm tích hợp | Thảo luận và cập nhật glossary |
-| Aggregate và invariant | Owning team | Application/consumer teams | Review domain behavior và test |
-| Domain events | Owning team | Event consumers | Contract review và versioning |
+| Domain terms | Owning team + domain expert | Integrating teams | Discuss and update glossary |
+| Aggregates and invariants | Owning team | Application/consumer teams | Review domain behavior and tests |
+| Domain events | Owning team | Event consumers | Contract review and versioning |
 | Public API/query contract | Owning team | API consumers | Compatibility review |
-| Database schema/data | Owning team | Data/reporting consumers | Migration và quyền truy cập |
-| Shared Kernel | Các team đồng sở hữu | Các team tham gia | Thỏa thuận thay đổi chung |
+| Database schema/data | Owning team | Data/reporting consumers | Migrations and access controls |
+| Shared Kernel | Co-owning teams | Participating teams | Joint change agreement |
 
-### 3.1. Owner của model và owner của integration contract
+### 3.1. Model Owner vs. Integration Contract Owner
 
-Thông thường, team sở hữu bounded context cũng sở hữu contract mà context công bố. Tuy nhiên, một contract liên tổ chức hoặc schema được nhiều producer/consumer cùng quản trị có thể cần một nhóm stewardship riêng. Dù chọn cách nào, phải chỉ rõ ai quyết định semantics, ai duy trì implementation và ai thông báo consumer.
+Usually, the team owning a bounded context also owns the contracts it publishes. However, cross-org contracts or schemas governed jointly by multiple producers/consumers may need a dedicated stewardship group. Either way, specify who decides semantics, who maintains implementation, and who notifies consumers.
 
-### 3.2. Quyền quyết định phải đi kèm trách nhiệm vận hành
+### 3.2. Decision Authority Must Include Operational Accountability
 
-Nếu một team quyết định đổi event schema nhưng không chịu trách nhiệm theo dõi consumer bị lỗi, quyền quyết định đó chưa đầy đủ. Owner cần theo dõi adoption, compatibility, deprecation và sự cố sau phát hành.
+If a team decides to alter an event schema without tracking broken consumers, that authority is incomplete. Owners must monitor adoption, compatibility, deprecation, and post-release incidents.
 
-## 4. Vai trò của Domain Expert, Developer và Model Steward
+## 4. Roles of Domain Experts, Developers, and Model Stewards
 
-Mô hình tốt cần sự hợp tác của nhiều vai trò:
+A healthy model relies on collaboration across several roles:
 
-| Vai trò | Đóng góp chính | Không nên bị giao phó |
+| Role | Primary Contribution | Should Not Be Delegated |
 | --- | --- | --- |
-| Domain expert | Giải thích nghiệp vụ, ngoại lệ, ưu tiên và thuật ngữ | Tự quyết định cấu trúc code hoặc database |
-| Product owner/business owner | Mục tiêu, giá trị, phạm vi và thứ tự ưu tiên | Thay thế việc xác nhận semantics chi tiết |
-| Developer/domain modeler | Chuyển hiểu biết thành model, hành vi và test | Tự suy đoán quy tắc khi thiếu bằng chứng |
-| Owning team lead | Điều phối quyết định và chất lượng trong context | Phê duyệt mọi thay đổi nhỏ không cần thiết |
-| Model steward | Duy trì glossary, decision log và consistency | Trở thành người duy nhất được phép hiểu model |
-| Consumer team | Mô tả tác động tích hợp và nhu cầu sử dụng | Áp đặt implementation nội bộ cho producer |
+| Domain expert | Explains business rules, exceptions, priorities, and terms | Deciding code structure or database layout alone |
+| Product owner/business owner | Goals, value, scope, and prioritization | Replacing detailed semantics validation |
+| Developer/domain modeler | Translates understanding into models, behaviors, and tests | Guessing rules when evidence is missing |
+| Owning team lead | Coordinates decisions and quality inside the context | Approving every minor unnecessary change |
+| Model steward | Maintains glossary, decision logs, and consistency | Becoming the sole person allowed to understand the model |
+| Consumer team | Describes integration impact and usage needs | Dictating the producer’s internal implementation |
 
-### 4.1. Domain expert cần tham gia vào quyết định có semantics
+### 4.1. Domain Experts Must Participate in Semantic Decisions
 
-Một thay đổi như đổi tên class nội bộ có thể do developer quyết định. Nhưng thay đổi ý nghĩa trạng thái “đã thanh toán”, điều kiện hủy đơn hoặc thời điểm ghi nhận doanh thu cần được domain expert xác nhận.
+A change like renaming an internal class can be decided by developers. Changing what “paid” means, order cancellation conditions, or revenue recognition timing must be confirmed by domain experts.
 
-### 4.2. Model steward hỗ trợ chứ không thay owner
+### 4.2. Model Stewards Support Rather Than Replace Owners
 
-Model steward có thể tổ chức glossary, ghi nhận thuật ngữ mới, điều phối workshop và nhắc nhóm cập nhật tài liệu. Quyền quyết định vẫn thuộc owner và những vai trò được tổ chức ủy quyền.
+A model steward can organize the glossary, capture new terms, facilitate workshops, and remind teams to update documentation. Decision authority still stays with owners and roles authorized by the organization.
 
-### 4.3. Có người thay thế và kênh liên hệ rõ
+### 4.3. Maintain Clear Backups and Communication Channels
 
-Mỗi context nên có primary owner và backup contact. Tài liệu cần chỉ ra team/channel hoặc hệ thống quản lý công việc đang được sử dụng. Không nên phụ thuộc vào một cuộc trò chuyện riêng mà người mới không thể tìm lại.
+Each context should have a primary owner and a backup contact. Documentation should point to the team channel or work-tracking system in use. Never rely on private messages that newcomers cannot discover.
 
-## 5. Ubiquitous Language là tài sản được quản trị trong context
+## 5. Ubiquitous Language Is a Governed Context Asset
 
-Ubiquitous Language là ngôn ngữ chung giữa chuyên gia và đội phát triển trong một bounded context. Nó cần được duy trì khi nghiệp vụ thay đổi.
+Ubiquitous Language is the shared language between domain experts and developers inside a bounded context. It must be maintained as the business evolves.
 
-Một glossary hữu ích có thể ghi:
+A useful glossary can record:
 
-| Thuật ngữ | Định nghĩa trong context | Ví dụ | Thuật ngữ dễ nhầm |
+| Term | Definition in Context | Example | Easily Confused Terms |
 | --- | --- | --- | --- |
-| Order | Cam kết mua bán đã được ghi nhận trong Sales | Đơn ORD-501 | Shipment |
-| Confirmed Order | Đơn đã vượt qua điều kiện xác nhận của Sales | Đơn được xác nhận | Payment Authorized |
-| Reservation | Lượng hàng được Inventory giữ cho một yêu cầu | RES-81 | Available Stock |
-| Payment Authorized | Giao dịch được đơn vị thanh toán chấp thuận ủy quyền | PAY-91 | Payment Captured |
-| Shipment | Đơn vị vận chuyển do Shipping quản lý | SHP-31 | Order |
+| Order | Purchase commitment recorded in Sales | Order ORD-501 | Shipment |
+| Confirmed Order | Order that passed Sales confirmation criteria | Confirmed order | Payment Authorized |
+| Reservation | Stock quantity held by Inventory for a request | RES-81 | Available Stock |
+| Payment Authorized | Transaction approved for authorization by payment provider | PAY-91 | Payment Captured |
+| Shipment | Shipping unit managed by Shipping | SHP-31 | Order |
 
-### 5.1. Một từ có thể có nghĩa khác trong context khác
+### 5.1. A Word Can Have Different Meanings in Different Contexts
 
-“Customer” trong Sales có thể là người mua; trong Billing có thể là bên chịu trách nhiệm thanh toán; trong Identity có thể là tài khoản người dùng. Không nên ép các context dùng một định nghĩa chung nếu semantics khác nhau.
+“Customer” in Sales may be the buyer; in Billing, the party responsible for payment; in Identity, an authenticated user account. Do not force contexts into one shared definition when semantics differ.
 
-### 5.2. Ghi cả từ không nên dùng
+### 5.2. Record Terms to Avoid
 
-Glossary có thể ghi các cặp dễ nhầm như Order/Shipment, Authorized/Captured, Available/Reserved. Điều này giúp người viết API và event tránh dùng một từ chung chung gây hiểu nhầm.
+The glossary can flag easily confused pairs like Order/Shipment, Authorized/Captured, and Available/Reserved. This helps API and event authors avoid generic terms that invite misunderstanding.
 
-### 5.3. Glossary cần được cập nhật cùng code và contract
+### 5.3. Update the Glossary Alongside Code and Contracts
 
-Khi một thuật ngữ thay đổi ý nghĩa, cần xem xét domain model, test, API/event schema, dashboard và tài liệu vận hành. Chỉ sửa glossary mà không cập nhật contract hoặc code sẽ tạo ra hai nguồn thông tin mâu thuẫn.
+When a term changes meaning, review domain models, tests, API/event schemas, dashboards, and operational docs. Updating only the glossary without updating contracts or code creates two conflicting sources of truth.
 
-## 6. Phân loại thay đổi trước khi yêu cầu phối hợp
+## 6. Classifying Changes Before Requesting Coordination
 
-Không phải mọi thay đổi đều cần quy trình liên nhóm. Phân loại đúng giúp tránh tạo thủ tục cho thay đổi nội bộ và tránh bỏ sót thay đổi có tác động rộng.
+Not every change needs a cross-team process. Proper classification avoids bureaucracy for internal edits while catching high-impact changes early.
 
-| Loại thay đổi | Ví dụ | Ai cần tham gia |
+| Change Type | Example | Who Must Be Involved |
 | --- | --- | --- |
-| Internal implementation | Đổi class, package hoặc query plan không đổi semantics | Owning team |
-| Local domain behavior | Thêm invariant nội bộ không ảnh hưởng contract | Owning team + domain expert |
-| Published contract additive | Thêm field optional hoặc event mới | Owner + consumer bị ảnh hưởng |
-| Contract breaking | Xóa field, đổi kiểu hoặc semantics | Owner + tất cả consumer liên quan |
-| Shared Kernel | Đổi value object hoặc policy dùng chung | Các team đồng sở hữu |
-| Cross-context workflow | Đổi thứ tự giữ hàng, thanh toán và giao hàng | Các owner tham gia + domain experts |
-| Data ownership/schema | Chuyển bảng hoặc quyền ghi | Owner, consumer, data/operations |
+| Internal implementation | Refactoring classes, packages, or query plans without changing semantics | Owning team |
+| Local domain behavior | Adding an internal invariant that does not affect contracts | Owning team + domain expert |
+| Published contract additive | Adding an optional field or a new event | Owner + affected consumers |
+| Contract breaking | Removing fields, changing types or semantics | Owner + all relevant consumers |
+| Shared Kernel | Changing a shared value object or policy | Co-owning teams |
+| Cross-context workflow | Changing ordering of reservation, payment, and shipping | Participating owners + domain experts |
+| Data ownership/schema | Moving tables or write ownership | Owner, consumers, data/operations |
 
-### 6.1. Thay đổi nội bộ có thể không cần RFC
+### 6.1. Internal Changes May Not Need an RFC
 
-Nếu thay đổi không ảnh hưởng hành vi công khai, contract, dữ liệu lịch sử hoặc consumer, owning team có thể tự quyết định theo quy trình code review thông thường. Không nên yêu cầu họp liên nhóm cho một refactor nội bộ.
+If a change does not affect public behavior, contracts, historical data, or consumers, the owning team can decide via standard code review. Never mandate cross-team meetings for an internal refactor.
 
-### 6.2. Thay đổi semantics cần được coi trọng dù schema không đổi
+### 6.2. Treat Semantic Changes Seriously Even When Schemas Stay Identical
 
-Nếu event OrderConfirmed vẫn có cùng tên và field nhưng đổi nghĩa từ “Sales xác nhận đơn” sang “đơn đã sẵn sàng giao”, đó là thay đổi contract. Consumer có thể hành động sai dù JSON không thay đổi.
+If the `OrderConfirmed` event keeps the exact same name and fields yet changes meaning from “Sales confirmed the order” to “order is ready to ship,” that is a breaking contract change. Consumers may act incorrectly even though the JSON is unchanged.
 
-## 7. Quy trình tiếp nhận thay đổi xuyên nhóm
+## 7. Cross-Team Change Intake Process
 
-Một quy trình thực tế có thể gồm các bước:
+A practical workflow can follow these steps:
 
 ~~~mermaid
 flowchart TD
-    A[Đề xuất thay đổi] --> B[Owning team phân loại phạm vi]
-    B --> C{Có ảnh hưởng contract/context khác?}
-    C -->|Không| D[Owner xử lý nội bộ]
-    C -->|Có| E[Impact assessment]
-    E --> F[Trao đổi với domain experts và consumer owners]
-    F --> G[Đề xuất phương án và trade-off]
-    G --> H[Review và quyết định]
+    A[Propose change] --> B[Owning team classifies scope]
+    B --> C{Affects other contracts/contexts?}
+    C -->|No| D[Owner handles internally]
+    C -->|Yes| E[Impact assessment]
+    E --> F[Consult domain experts and consumer owners]
+    F --> G[Propose options and trade-offs]
+    G --> H[Review and decide]
     H --> I[Decision record + migration plan]
     I --> J[Implement + contract tests]
-    J --> K[Rollout và theo dõi]
-    K --> L[Deprecate phần cũ nếu cần]
+    J --> K[Roll out and monitor]
+    K --> L[Deprecate legacy parts if needed]
 ~~~
 
-### 7.1. Bước 1: Ghi rõ vấn đề nghiệp vụ
+### 7.1. Step 1: State the Business Problem Clearly
 
-Đề xuất nên mô tả:
+A proposal should describe:
 
-- Tình huống hiện tại và điều gì đang gây khó khăn.
-- Ai bị ảnh hưởng và ảnh hưởng như thế nào.
-- Ví dụ cụ thể hoặc dữ liệu minh chứng.
-- Kết quả nghiệp vụ mong muốn.
-- Deadline hoặc lý do cần thay đổi.
+- The current situation and what is causing pain.
+- Who is affected and how.
+- Concrete examples or supporting data.
+- Desired business outcome.
+- Deadlines or drivers behind the change.
 
-Tránh mở đầu bằng “cần đổi field X” nếu chưa giải thích vì sao. Giải pháp kỹ thuật có thể chưa phải cách tốt nhất để giải quyết vấn đề.
+Avoid opening with “we need to change field X” without explaining why. The initial technical fix might not be the best solution to the underlying problem.
 
-### 7.2. Bước 2: Xác định owner và consumer
+### 7.2. Step 2: Identify Owners and Consumers
 
-Owning team xác nhận context nào sở hữu khái niệm. Liệt kê các consumer của API/event/schema và những quy trình bị ảnh hưởng. Nếu chưa biết consumer, dùng contract registry, telemetry, repository search và hỏi các nhóm liên quan.
+The owning team confirms which context owns the concept. List all consumers of the API/event/schema and affected workflows. If consumers are unknown, use contract registries, telemetry, repository searches, and ask adjacent teams.
 
-### 7.3. Bước 3: Phân tích tác động
+### 7.3. Step 3: Analyze Impact
 
-Đánh giá tác động đến:
+Assess impact across:
 
-- Ubiquitous Language và định nghĩa khái niệm.
-- Aggregate, invariant, policy và domain event.
-- API/query/event contract.
-- Database schema và dữ liệu lịch sử.
-- Workflow/process manager và compensation.
-- Consumer code, dashboard, báo cáo và job.
-- Security, audit, observability và vận hành.
+- Ubiquitous Language and concept definitions.
+- Aggregates, invariants, policies, and domain events.
+- API/query/event contracts.
+- Database schemas and historical data.
+- Workflows/process managers and compensations.
+- Consumer code, dashboards, reports, and jobs.
+- Security, auditing, observability, and operations.
 
-### 7.4. Bước 4: Đề xuất phương án
+### 7.4. Step 4: Propose Options
 
-Nên nêu ít nhất phương án ưu tiên và lý do. Với thay đổi lớn, có thể so sánh một số lựa chọn theo compatibility, chi phí, rủi ro, độ phức tạp và thời gian. Không cần tạo nhiều phương án giả tạo cho thay đổi đơn giản.
+Present at least the preferred option and rationale. For major changes, compare several alternatives on compatibility, cost, risk, complexity, and timeline. Do not invent artificial alternatives for straightforward changes.
 
-### 7.5. Bước 5: Tham vấn đúng người
+### 7.5. Step 5: Consult the Right People
 
-Mời domain expert xác nhận semantics, consumer owner đánh giá ảnh hưởng và owning team quyết định cách triển khai. Không cần mời toàn bộ tổ chức vào mọi thay đổi.
+Invite domain experts to validate semantics, consumer owners to assess impact, and the owning team to decide implementation. Do not invite the entire organization to every change.
 
-### 7.6. Bước 6: Ghi quyết định và kế hoạch
+### 7.6. Step 6: Record the Decision and Plan
 
-Ghi lại quyết định, lý do, phạm vi, contract mới, migration, người chịu trách nhiệm và điều kiện hoàn tất. Nếu thay đổi lớn, dùng Architecture Decision Record (ADR) hoặc RFC theo quy ước nhóm.
+Document the decision, rationale, scope, new contract, migration steps, accountable owners, and completion criteria. For significant changes, use an Architecture Decision Record (ADR) or RFC per team convention.
 
-### 7.7. Bước 7: Triển khai, kiểm thử và theo dõi
+### 7.7. Step 7: Implement, Test, and Monitor
 
-Thực hiện theo lộ trình tương thích. Kiểm tra provider/consumer contract, integration test, metrics và adoption. Chỉ loại bỏ contract cũ khi các điều kiện deprecation đã đạt.
+Execute along a compatible rollout path. Verify provider/consumer contracts, integration tests, metrics, and adoption. Remove legacy contracts only after deprecation criteria are met.
 
-## 8. Mẫu đề xuất thay đổi xuyên nhóm
+## 8. Cross-Team Change Proposal Template
 
-Một đề xuất ngắn nhưng đủ thông tin có thể theo cấu trúc:
+A concise yet informative proposal can follow this structure:
 
 ~~~markdown
-# Change proposal: [Tên thay đổi]
+# Change proposal: [Change Name]
 
 ## Problem
-Mô tả vấn đề nghiệp vụ và tình huống hiện tại.
+Describe the business problem and current situation.
 
 ## Desired outcome
-Kết quả cần đạt và cách nhận biết thành công.
+Expected results and how success is measured.
 
 ## Owning context
-Context và team chịu trách nhiệm cho model/contract.
+Context and team accountable for the model/contract.
 
 ## Affected contexts and consumers
-Các nhóm, API, event, schema và workflow bị ảnh hưởng.
+Impacted teams, APIs, events, schemas, and workflows.
 
 ## Domain meaning
-Thuật ngữ, invariant, policy hoặc state transition thay đổi.
+Changed terms, invariants, policies, or state transitions.
 
 ## Options
-Các phương án và trade-off chính.
+Key options and trade-offs.
 
 ## Proposed approach
-Phương án đề xuất và lý do.
+Recommended option and rationale.
 
 ## Compatibility and migration
-Version, rollout, deprecation, backfill hoặc data migration.
+Versioning, rollout, deprecation, backfill, or data migration.
 
 ## Tests and observability
-Contract test, integration test, metrics và cảnh báo.
+Contract tests, integration tests, metrics, and alerts.
 
 ## Owners and timeline
-Người chịu trách nhiệm, mốc phối hợp và điều kiện hoàn tất.
+Accountable owners, coordination milestones, and completion criteria.
 ~~~
 
-Không cần điền mọi mục với độ dài như nhau. Nếu thay đổi chỉ thêm một event mới, phần migration có thể ngắn. Nếu thay đổi semantics của trạng thái thanh toán, phần impact và compatibility cần chi tiết hơn.
+Not every section needs equal length. If a change simply adds a new event, migration can be brief. If it changes the semantics of a payment status, impact and compatibility require deeper detail.
 
-## 9. Đánh giá tác động xuyên context
+## 9. Cross-Context Impact Assessment
 
-Một thay đổi có thể lan truyền qua nhiều tầng. Ví dụ, Sales muốn thay event OrderConfirmed bằng OrderReadyForFulfillment.
+A single change can ripple across multiple layers. For example, Sales wants to replace `OrderConfirmed` with `OrderReadyForFulfillment`.
 
-Nhóm cần hỏi:
+The team must ask:
 
-1. Event cũ đang diễn đạt fact gì?
-2. Fact mới có thực sự khác về semantics hay chỉ đổi tên?
-3. Billing đang dùng event để bắt đầu thu tiền hay chỉ ghi nhận đơn?
-4. Shipping đang dùng event để tạo shipment hay chờ reservation?
-5. Reporting có tính doanh thu theo event này không?
-6. Consumer nào đang chạy phiên bản cũ?
-7. Có dữ liệu lịch sử hoặc replay cần giữ event cũ không?
-8. Có cần một event mới song song trong giai đoạn chuyển tiếp?
+1. What fact did the old event express?
+2. Is the new fact genuinely different semantically, or just a rename?
+3. Does Billing use this event to trigger payment capture or merely record the order?
+4. Does Shipping use it to create a shipment or wait for stock reservation?
+5. Does Reporting calculate revenue from this event?
+6. Which consumers are still on older versions?
+7. Do historical data or event replays require keeping the old event?
+8. Should a new event run in parallel during transition?
 
-### 9.1. Impact map
+### 9.1. Impact Map
 
-Có thể ghi dependency như sau:
+Dependencies can be mapped like this:
 
-| Thành phần | Tác động | Owner cần xác nhận |
+| Component | Impact | Owner to Confirm |
 | --- | --- | --- |
-| Sales Order aggregate | Thay đổi thời điểm phát fact | Sales |
-| Sales integration event | Thêm/đổi contract | Sales |
-| Billing consumer | Có thể thu tiền sớm/muộn | Billing |
-| Shipping consumer | Có thể tạo shipment theo điều kiện mới | Shipping |
-| Reporting projection | Thay đổi mốc tính chỉ số | Data/Reporting |
-| Customer notification | Thay đổi nội dung thông báo | Customer Experience |
+| Sales Order aggregate | Changes when the fact is emitted | Sales |
+| Sales integration event | Adds/changes contract | Sales |
+| Billing consumer | May capture payment earlier/later | Billing |
+| Shipping consumer | May create shipments under new conditions | Shipping |
+| Reporting projection | Shifts metric calculation milestone | Data/Reporting |
+| Customer notification | Changes notification wording | Customer Experience |
 
-### 9.2. Phân biệt dependency trực tiếp và dependency ngữ nghĩa
+### 9.2. Distinguish Direct Dependencies from Semantic Dependencies
 
-Consumer có thể không import class của producer nhưng vẫn phụ thuộc ý nghĩa event. Tìm dependency bằng code search là chưa đủ; cần hỏi consumer owner cách họ diễn giải event và quyết định nghiệp vụ.
+A consumer may import zero producer classes yet still depend heavily on an event’s meaning. Code search alone cannot reveal all dependencies; ask consumer owners how they interpret events and make business decisions.
 
-## 10. Quyền quyết định và ma trận trách nhiệm
+## 10. Decision Rights and Responsibility Matrix
 
-Không phải mọi bên tham gia đều có quyền phê duyệt mọi nội dung. Có thể dùng ma trận trách nhiệm để tránh cả hai thái cực: owner tự ý thay đổi contract và mọi nhóm đều có quyền phủ quyết mọi việc.
+Not every participant holds approval rights over everything. Use a responsibility matrix to avoid both extremes: owners breaking contracts unilaterally, and every team holding veto power over everything.
 
-| Quyết định | Accountable | Consulted | Informed |
+| Decision | Accountable | Consulted | Informed |
 | --- | --- | --- | --- |
-| Thay đổi implementation nội bộ | Owning team | Thành viên liên quan | Không cần thông báo rộng |
-| Thay đổi invariant/semantics nội bộ | Owning team + business owner theo chính sách tổ chức | Domain expert | Consumer nếu có ảnh hưởng |
-| Thay đổi public contract | Contract owner | Consumer owners, domain expert | Các nhóm liên quan |
-| Thay đổi Shared Kernel | Nhóm đồng sở hữu theo thỏa thuận | Các consumer | Các nhóm sử dụng |
-| Thay đổi workflow liên context | Owner của process/workflow được chỉ định | Các participant owners | Stakeholders |
-| Thay đổi dữ liệu hoặc cutover | Data owner/technical owner | Consumer, operations, security | Các bên bị ảnh hưởng |
+| Internal implementation change | Owning team | Relevant members | Broad notice unnecessary |
+| Internal invariant/semantics change | Owning team + business owner per org policy | Domain experts | Consumers if affected |
+| Public contract change | Contract owner | Consumer owners, domain experts | Relevant teams |
+| Shared Kernel change | Co-owning teams per agreement | Consumers | Using teams |
+| Cross-context workflow change | Designated process/workflow owner | Participant owners | Stakeholders |
+| Data or cutover change | Data owner/technical owner | Consumers, operations, security | Affected parties |
 
-### 10.1. Một người chịu trách nhiệm quyết định cuối cùng
+### 10.1. One Accountable Final Decision Maker
 
-Với mỗi thay đổi, cần biết ai là người có trách nhiệm đưa ra quyết định cuối cùng trong phạm vi được giao. Có thể là owning team lead, product/domain owner hoặc contract owner. Nếu không có người chịu trách nhiệm, thảo luận dễ kéo dài mà không đi đến kết luận.
+For every change, know who holds final decision accountability within the assigned scope—whether the owning team lead, product/domain owner, or contract owner. Without clear accountability, discussions drag on without closure.
 
-### 10.2. Consumer có quyền nêu rủi ro, không sở hữu model của producer
+### 10.2. Consumers Raise Risks; They Do Not Own the Producer’s Model
 
-Consumer có thể nói contract mới làm họ không thể triển khai trong thời hạn hiện tại, hoặc semantics mới phá quy trình của họ. Producer cần xem xét và có thể điều chỉnh rollout. Nhưng consumer không nên yêu cầu producer dùng entity hoặc cấu trúc database nội bộ cụ thể.
+Consumers can report that a new contract cannot be adopted within the proposed window or that new semantics break their workflow. The producer should listen and may adjust rollout timing. However, consumers should not dictate specific internal entities or database schemas for the producer.
 
-## 11. Thay đổi API và Event Contract
+## 11. Changing API and Event Contracts
 
-Contract công khai là điểm phối hợp quan trọng giữa các nhóm. Mỗi contract cần owner, consumer list, versioning policy, compatibility rule và cách deprecate.
+Public contracts are critical coordination points between teams. Every contract needs an owner, a consumer list, a versioning policy, compatibility rules, and a deprecation process.
 
-### 11.1. Thay đổi thường tương thích
+### 11.1. Usually Compatible Changes
 
-Một số thay đổi có thể tương thích nếu consumer và tooling hỗ trợ:
+Some changes can remain compatible if consumers and tooling support them:
 
-- Thêm endpoint mới.
-- Thêm response field optional mà consumer bỏ qua unknown field.
-- Thêm event mới mà không thay đổi event cũ.
-- Thêm metadata không bắt buộc.
-- Tăng khả năng quan sát mà không đổi semantics.
+- Adding a new endpoint.
+- Adding an optional response field when consumers ignore unknown fields.
+- Adding a new event without altering existing events.
+- Adding optional metadata.
+- Improving observability without changing semantics.
 
-Không nên mặc định mọi field mới đều an toàn. Consumer có thể dùng schema strict hoặc generated code từ chối field chưa biết.
+Never assume every new field is automatically safe. Consumers may use strict schemas or generated clients that reject unrecognized fields.
 
-### 11.2. Thay đổi thường phá vỡ
+### 11.2. Usually Breaking Changes
 
-- Xóa hoặc đổi tên field đang được dùng.
-- Đổi kiểu, đơn vị hoặc format.
-- Thêm request field bắt buộc.
-- Đổi ý nghĩa event hoặc status.
-- Thay thứ tự/semantics của workflow.
-- Thay đổi error code hoặc validation theo cách client không xử lý được.
-- Xóa endpoint hoặc ngừng publish event.
+- Removing or renaming an active field.
+- Changing data types, units, or formats.
+- Adding a required request field.
+- Changing event or status semantics.
+- Changing workflow ordering or semantics.
+- Altering error codes or validations in ways clients cannot handle.
+- Removing an endpoint or stopping event publication.
 
-### 11.3. Semantics là một phần của contract
+### 11.3. Semantics Are Part of the Contract
 
-Một event OrderPaid có thể có nghĩa tiền đã được capture, hoặc chỉ được authorization. Hai trạng thái này khác nhau về nghiệp vụ. Nếu producer đổi cách dùng event mà schema không đổi, consumer có thể thực hiện hành động sai.
+An `OrderPaid` event could mean funds were captured, or merely authorized. Those two states differ commercially. If a producer changes event usage without changing schema, consumers can take wrong actions.
 
-### 11.4. Contract test và consumer-driven contract
+### 11.4. Contract Tests and Consumer-Driven Contracts
 
-Provider contract test xác nhận implementation đáp ứng schema/contract công bố. Consumer-driven contract test ghi lại những tương tác mà consumer thực sự cần. Cả hai giúp phát hiện breaking change trước khi phát hành.
+Provider contract tests verify that the implementation honors its published schema/contract. Consumer-driven contract tests record the exact interactions consumers rely upon. Together they catch breaking changes before release.
 
-Contract test không thay thế thảo luận nghiệp vụ. Nó xác nhận hình dạng và tương tác; domain expert vẫn cần xác nhận ý nghĩa.
+Contract tests do not replace business conversations. They verify shape and interaction; domain experts must still confirm meaning.
 
-## 12. Deprecation và migration cho consumer
+## 12. Deprecation and Consumer Migration
 
-Khi cần loại bỏ contract cũ, cần một giai đoạn chuyển tiếp:
+Retiring an old contract requires a transition window:
 
-1. Công bố contract mới và lý do thay đổi.
-2. Thêm contract mới song song nếu cần.
-3. Cung cấp mapping và ví dụ migration.
-4. Thông báo consumer owner và mốc deprecation.
-5. Theo dõi traffic/version của từng consumer.
-6. Hỗ trợ consumer chuyển đổi và chạy contract test.
-7. Xác nhận không còn consumer hợp lệ trên contract cũ.
-8. Ngừng contract cũ và dọn code sau thời hạn đã công bố.
+1. Publish the new contract and the reason for change.
+2. Run the new contract alongside the old one if necessary.
+3. Provide mappings and migration examples.
+4. Notify consumer owners and announce deprecation milestones.
+5. Monitor traffic/versions per consumer.
+6. Support consumers in migrating and running contract tests.
+7. Confirm no legitimate consumers remain on the old contract.
+8. Shut down the old contract and clean up code after the announced deadline.
 
-### 12.1. Deprecation phải có thời hạn và người chịu trách nhiệm
+### 12.1. Deprecation Needs a Deadline and an Owner
 
-Một thông báo “deprecated” không có thời hạn hoặc owner sẽ dễ bị bỏ quên. Cần ghi ngày dự kiến sunset, điều kiện gia hạn, consumer chưa chuyển và người quyết định đóng.
+A “deprecated” notice without a sunset date or owner is easily forgotten. Document the target sunset date, extension criteria, remaining consumers, and who decides final shutdown.
 
-### 12.2. Consumer không phản hồi không có nghĩa là không sử dụng
+### 12.2. Quiet Consumers Are Not Necessarily Inactive
 
-Một job cuối tháng hoặc đối tác bên ngoài có thể không xuất hiện trong traffic hằng ngày. Trước khi xóa contract, kiểm tra đủ chu kỳ nghiệp vụ và danh sách tích hợp.
+A month-end job or external partner may not appear in daily traffic. Before deleting a contract, verify across full business cycles and integration registries.
 
-### 12.3. Không ép consumer nâng cấp đồng loạt nếu không cần
+### 12.3. Avoid Forcing Lockstep Upgrades Unless Required
 
-Giữ hai version trong một khoảng thời gian thường giúp các nhóm release độc lập. Nhưng duy trì quá nhiều version cũng có chi phí. Thời hạn hỗ trợ cần cân bằng giữa autonomy của consumer và khả năng vận hành của producer.
+Supporting two versions temporarily enables teams to deploy independently. Maintaining too many versions, however, carries cost. Support windows should balance consumer autonomy against producer operability.
 
-## 13. Shared Kernel cần quy tắc đồng sở hữu riêng
+## 13. Shared Kernels Require Explicit Co-Ownership Rules
 
-Shared Kernel là phần model được nhiều bounded context cùng thống nhất chia sẻ. Nó có thể chứa value object hoặc contract thật sự có cùng semantics. Vì có nhiều owner, thay đổi Shared Kernel cần quy trình rõ hơn một thư viện tiện ích thông thường.
+A Shared Kernel is a part of the model explicitly shared across multiple bounded contexts. It can hold value objects or contracts whose semantics genuinely match. Because it has multiple owners, changing a Shared Kernel requires clearer governance than an ordinary utility library.
 
-### 13.1. Chỉ chia sẻ khi semantics thực sự giống nhau
+### 13.1. Share Only When Semantics Truly Align
 
-Hai context có thể cùng dùng Money nếu định nghĩa currency, precision và phép toán giống nhau. Nhưng hai context cùng có class Customer không có nghĩa họ cần chia sẻ Customer model.
+Two contexts may share `Money` if currency, precision, and arithmetic rules match. Yet two contexts both having a `Customer` class does not mean they should share a single `Customer` model.
 
-### 13.2. Xác định ai được đề xuất và ai quyết định
+### 13.2. Define Who Proposes and Who Decides
 
-Các team tham gia cần thống nhất:
+Participating teams must agree on:
 
-- Phạm vi Shared Kernel.
-- Owner/steward và nhóm đồng sở hữu.
-- Quy tắc review.
-- Versioning và compatibility.
+- Shared Kernel scope.
+- Owners/stewards and co-owning group.
+- Review rules.
+- Versioning and compatibility.
 - Release cadence.
-- Cách xử lý khi các context có nhu cầu khác nhau.
+- Conflict resolution when contexts’ needs diverge.
 
-### 13.3. Giữ Shared Kernel nhỏ
+### 13.3. Keep the Shared Kernel Small
 
-Nếu Shared Kernel liên tục nhận thêm model chỉ vì “nhiều nơi dùng”, nó có thể trở thành coupling point. Khi semantics bắt đầu khác nhau, tách model và mapping thường là lựa chọn lành mạnh hơn.
+If a Shared Kernel keeps absorbing models just because “multiple places use them,” it becomes a coupling point. When semantics start diverging, splitting models and adding boundary mappings is usually healthier.
 
-## 14. Architecture Decision Record và Decision Log
+## 14. Architecture Decision Records and Decision Logs
 
-Một quyết định xuyên nhóm cần lưu lý do để người đến sau hiểu tại sao nhóm chọn phương án đó.
+Cross-team decisions must preserve rationale so future maintainers understand why the team picked that approach.
 
-**Architecture Decision Record (ADR)** thường ghi:
+An **Architecture Decision Record (ADR)** typically records:
 
-- Bối cảnh và vấn đề.
-- Quyết định đã chọn.
-- Các phương án đã cân nhắc.
-- Lý do và trade-off.
-- Hệ quả tích cực/tiêu cực.
-- Trạng thái quyết định.
-- Người chịu trách nhiệm và ngày quyết định.
+- Context and problem.
+- Chosen decision.
+- Alternatives considered.
+- Rationale and trade-offs.
+- Positive and negative consequences.
+- Decision status.
+- Accountable owners and decision date.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~markdown
-# ADR-024: Sales công bố OrderPlaced cho Inventory
+# ADR-024: Sales Publishes OrderPlaced for Inventory
 
 ## Status
 Accepted
 
 ## Context
-Inventory cần biết đơn đã được ghi nhận để bắt đầu quy trình giữ hàng.
+Inventory needs to know when an order is recorded to start stock reservation.
 
 ## Decision
-Sales công bố integration event OrderPlaced sau khi transaction đơn hàng commit.
-Inventory tiêu thụ event và tự tạo reservation qua mô hình của mình.
+Sales publishes the OrderPlaced integration event after the order transaction commits.
+Inventory consumes the event and creates reservations through its own model.
 
 ## Alternatives
-- Inventory truy vấn trực tiếp bảng orders.
-- Sales gọi đồng bộ Inventory trong transaction đặt hàng.
+- Inventory queries the orders table directly.
+- Sales calls Inventory synchronously inside the order-placement transaction.
 
 ## Consequences
-- Hai context không còn chia sẻ quyền ghi.
-- Inventory xử lý bất đồng bộ và cần idempotency.
-- Quy trình cần theo dõi event lag và reservation rejection.
+- The two contexts no longer share write ownership.
+- Inventory processes asynchronously and requires idempotency.
+- The workflow must monitor event lag and reservation rejections.
 ~~~
 
-### 14.1. ADR ghi quyết định, không phải biên bản mọi cuộc họp
+### 14.1. ADRs Record Decisions, Not Transcripts of Every Meeting
 
-Không cần ghi lại từng câu nói. Hãy giữ bối cảnh, lý do, quyết định và hệ quả đủ để người đọc hiểu lựa chọn. Link đến proposal, issue hoặc contract nếu cần thêm chi tiết.
+Do not transcribe every remark. Keep enough context, rationale, decision, and consequences for readers to grasp the choice. Link to proposals, issues, or contracts for extra details.
 
-### 14.2. Quyết định có thể được thay thế
+### 14.2. Decisions Can Be Superseded
 
-Khi điều kiện thay đổi, ADR cũ không nên bị xóa hoặc viết lại như thể quyết định chưa từng tồn tại. Tạo ADR mới tham chiếu quyết định trước và đánh dấu superseded/replaced.
+When conditions change, old ADRs should not be deleted or rewritten as if they never existed. Create a new ADR referencing the prior one and mark the old one superseded/replaced.
 
-### 14.3. Ghi cả quyết định không thay đổi
+### 14.3. Record Decisions Not to Change
 
-Đôi khi nhóm đánh giá và quyết định giữ contract hiện tại. Ghi lý do có thể giúp tránh việc cùng một đề xuất được thảo luận lại mà không có dữ kiện mới.
+Sometimes a team evaluates and decides to keep the current contract. Recording the rationale prevents the same proposal from being rehashed without new evidence.
 
-## 15. RFC, ADR, glossary và contract documentation khác nhau
+## 15. RFCs, ADRs, Glossaries, and Contract Docs Serve Different Roles
 
-Các loại tài liệu phục vụ mục đích khác nhau:
+Different documents serve different purposes:
 
-| Tài liệu | Mục đích | Thời điểm |
+| Document | Purpose | Timing |
 | --- | --- | --- |
-| Change proposal/RFC | Mời đánh giá một vấn đề và phương án | Trước quyết định |
-| ADR | Ghi quyết định và trade-off | Sau khi quyết định |
-| Ubiquitous Language glossary | Định nghĩa thuật ngữ trong context | Duy trì liên tục |
-| API/event contract | Mô tả tương tác công khai | Cùng code và release |
-| Runbook/migration guide | Hướng dẫn vận hành/chuyển đổi | Trước rollout |
-| Decision log | Tra cứu các quyết định theo thời gian | Liên tục |
+| Change proposal/RFC | Invite feedback on a problem and options | Before decision |
+| ADR | Record the decision and trade-offs | After decision |
+| Ubiquitous Language glossary | Define terms within a context | Maintained continuously |
+| API/event contract | Describe public interactions | Alongside code and releases |
+| Runbook/migration guide | Guide operations and transition | Before rollout |
+| Decision log | Look up decisions over time | Continuously |
 
-Không nên dùng một tài liệu dài để thay thế tất cả. Mỗi tài liệu cần có owner, nơi lưu và liên kết đến các nguồn liên quan.
+Never use one giant document to replace all of them. Each artifact needs an owner, storage location, and links to related sources.
 
-## 16. Tổ chức workshop và trao đổi xuyên nhóm
+## 16. Running Cross-Team Workshops and Discussions
 
-Khi thay đổi liên quan nhiều context, workshop ngắn có thể giúp các bên thống nhất semantics và luồng nghiệp vụ trước khi tranh luận implementation.
+When a change spans multiple contexts, a short workshop helps align semantics and business flows before debating implementation.
 
-Một buổi làm việc có thể:
+A working session can cover:
 
-1. Nêu tình huống và mục tiêu nghiệp vụ.
-2. Xác định context owner và participant.
-3. Làm rõ thuật ngữ và fact/event.
-4. Vẽ luồng hiện tại và luồng mong muốn.
-5. Xác định invariant và điểm chịu trách nhiệm.
-6. Ghi các câu hỏi chưa được xác nhận.
-7. So sánh phương án và trade-off.
-8. Chốt owner, quyết định tiếp theo và thời hạn.
+1. Present the scenario and business goal.
+2. Identify context owners and participants.
+3. Clarify terms and facts/events.
+4. Sketch current flow and desired flow.
+5. Identify invariants and accountability points.
+6. Record unconfirmed questions.
+7. Compare options and trade-offs.
+8. Lock in owners, next decisions, and deadlines.
 
-### 16.1. Dùng event storming khi cần hiểu luồng
+### 16.1. Use Event Storming When Flows Need Clarity
 
-Event storming hữu ích khi thay đổi ảnh hưởng chuỗi event, command, policy và actor. Nó giúp phát hiện bước nào thuộc context nào và nơi nào cần Process Manager. Kết quả workshop cần được chuyển thành contract, decision record và test; không để sticky note trở thành tài liệu duy nhất.
+Event Storming helps when a change affects chains of events, commands, policies, and actors. It reveals which steps belong to which context and where a Process Manager is needed. Workshop results should be turned into contracts, decision records, and tests; never leave sticky notes as the sole documentation.
 
-### 16.2. Chuẩn bị ví dụ thay vì chỉ dùng thuật ngữ trừu tượng
+### 16.2. Bring Examples Instead of Abstract Terms Alone
 
-Một cuộc trao đổi về “trạng thái đơn” dễ kéo dài vì mỗi nhóm hiểu khác nhau. Dùng ví dụ cụ thể như “đã authorization nhưng chưa capture” hoặc “đã giữ hàng nhưng chưa tạo shipment” giúp lộ ra khác biệt semantics.
+A debate over “order status” easily drags on because each team pictures something different. Concrete examples like “authorized but not yet captured” or “stock reserved but shipment not yet created” expose semantic differences quickly.
 
-### 16.3. Ghi nhận câu hỏi chưa có câu trả lời
+### 16.3. Record Unanswered Questions
 
-Không nên ép nhóm đưa ra quyết định khi thiếu dữ liệu. Ghi câu hỏi, người cần xác minh và thời hạn. Một quyết định tạm thời có thể được dùng nếu rủi ro và điều kiện xem xét lại đã rõ.
+Do not force decisions when data is missing. Record the question, verifier, and deadline. An interim decision can be used if risks and revisit conditions are explicit.
 
-## 17. Xử lý bất đồng giữa các nhóm
+## 17. Resolving Disagreements Across Teams
 
-Bất đồng thường xuất phát từ:
+Disagreements commonly arise because:
 
-- Mỗi context tối ưu cho mục tiêu khác nhau.
-- Một từ có nghĩa khác trong các mô hình.
-- Consumer muốn dữ liệu mới ngay trong khi producer chỉ có thể công bố bất đồng bộ.
-- Thay đổi làm tăng chi phí vận hành của một nhóm.
-- Không rõ ai chịu trách nhiệm cho một quy trình xuyên context.
-- Các bên dựa trên giả định hoặc dữ liệu khác nhau.
+- Each context optimizes for different goals.
+- One word means different things across models.
+- Consumers want immediate data while producers can publish only asynchronously.
+- A change increases operational burden on one team.
+- Ownership of a cross-context workflow is unclear.
+- Sides rely on different assumptions or datasets.
 
-Một cách giải quyết có hệ thống:
+A systematic approach:
 
-1. Tách vấn đề nghiệp vụ khỏi giải pháp kỹ thuật đang đề xuất.
-2. Thống nhất định nghĩa thuật ngữ và ví dụ.
-3. Làm rõ invariant và trách nhiệm owner.
-4. Đưa ra các lựa chọn cùng trade-off.
-5. Đánh giá theo mục tiêu người dùng, rủi ro và chi phí toàn hệ thống.
-6. Chỉ định người có quyền quyết định trong phạm vi đã thống nhất.
-7. Ghi quyết định và điều kiện xem xét lại.
+1. Separate the business problem from the proposed technical solution.
+2. Agree on term definitions and examples.
+3. Clarify invariants and owner responsibilities.
+4. Lay out options with trade-offs.
+5. Evaluate against user goals, risks, and system-wide cost.
+6. Designate the person authorized to decide within the agreed scope.
+7. Record the decision and revisit conditions.
 
-### 17.1. Không dùng shared model để né bất đồng
+### 17.1. Do Not Hide Disagreements Behind a Shared Model
 
-Nếu Sales và Billing bất đồng về nghĩa của Customer, tạo một Customer class chung không giải quyết được vấn đề. Nó chỉ giấu hai semantics khác nhau trong cùng cấu trúc. Hãy giữ model riêng và xác định contract cần trao đổi.
+If Sales and Billing disagree on what `Customer` means, creating a shared `Customer` class solves nothing. It just hides two different semantics inside one structure. Keep separate models and define the contract exchanged between them.
 
-### 17.2. Escalation khi không thể thống nhất
+### 17.2. Escalating When Consensus Fails
 
-Nếu bất đồng ảnh hưởng đến nhiều context hoặc rủi ro tổ chức, có thể chuyển đến domain owner, product leadership hoặc architecture group. Escalation cần mang theo vấn đề, các phương án, trade-off và tác động, không chỉ yêu cầu “hãy quyết định giúp”.
+If a disagreement affects multiple contexts or poses organizational risk, escalate to domain owners, product leadership, or an architecture group. Escalation should bring the problem, options, trade-offs, and impacts—not simply ask “please decide for us.”
 
-### 17.3. Có thể dùng quyết định tạm thời
+### 17.3. Interim Decisions Are Acceptable
 
-Khi cần tiến độ, nhóm có thể chọn một phương án reversible, ghi rõ thời hạn và điều kiện xem xét lại. Không nên biến quyết định tạm thời thành chuẩn vĩnh viễn chỉ vì chưa ai quay lại tài liệu.
+When progress is needed, teams can choose a reversible option with a clear expiration and revisit condition. Never let an interim decision become permanent simply because nobody revisits the document.
 
-## 18. Phối hợp triển khai thay đổi
+## 18. Coordinating Change Rollout
 
-Sau khi quyết định, cần chuyển nó thành kế hoạch có thể thực hiện:
+Once decided, translate the decision into an actionable plan:
 
-- Work item theo từng owning team.
-- Thứ tự deploy và dependency.
-- Contract test hoặc test fixture dùng chung.
-- Feature flag hoặc compatibility window nếu cần.
-- Data migration/backfill nếu semantics hoặc schema thay đổi.
-- Dashboard/alert để theo dõi.
-- Người trực xử lý khi rollout gặp lỗi.
-- Điều kiện hoàn tất và deprecation.
+- Work items per owning team.
+- Deployment ordering and dependencies.
+- Shared contract tests or test fixtures.
+- Feature flags or compatibility windows if needed.
+- Data migrations/backfills if semantics or schemas changed.
+- Monitoring dashboards and alerts.
+- On-call responders if rollout hits issues.
+- Completion and deprecation criteria.
 
-### 18.1. Producer và consumer có thể triển khai theo thứ tự
+### 18.1. Producers and Consumers Can Deploy Sequentially
 
-Với thay đổi additive, thường triển khai producer hỗ trợ contract mới trước, sau đó consumer bắt đầu sử dụng. Với breaking change, có thể cần thêm field/endpoint mới song song, chuyển consumer, rồi mới loại bỏ phần cũ.
+For additive changes, typically deploy the producer supporting the new contract first, then let consumers adopt it. For breaking changes, add new fields/endpoints alongside old ones, migrate consumers, and only then remove old parts.
 
-### 18.2. Kiểm tra tương thích trong CI
+### 18.2. Verify Compatibility in CI
 
-Provider contract test xác nhận producer vẫn đáp ứng contract. Consumer-driven contract test xác nhận producer không phá những nhu cầu consumer đã đăng ký. Schema compatibility check có thể được tự động hóa trong pipeline.
+Provider contract tests confirm the producer still honors contracts. Consumer-driven contract tests verify the producer does not break registered consumer needs. Schema compatibility checks can be automated in pipelines.
 
-### 18.3. Không phụ thuộc vào thông báo miệng
+### 18.3. Do Not Rely on Verbal Announcements
 
-Một cuộc họp hoặc tin nhắn có thể thông báo thay đổi, nhưng contract và migration plan cần nằm ở nơi có thể tra cứu. Người vắng mặt hoặc team mới cần có khả năng tìm lại.
+A meeting or chat message can announce a change, yet contracts and migration plans must live somewhere searchable. Absent colleagues and future teams need to find them.
 
-## 19. Quản lý tài liệu như một phần của model lifecycle
+## 19. Managing Documentation as Part of the Model Lifecycle
 
-Tài liệu hữu ích cần được cập nhật khi model thay đổi, nhưng không nên tạo ra nhiều bản sao không đồng bộ.
+Useful documentation must evolve alongside the model without creating out-of-sync duplicates.
 
-Có thể xác định nguồn chuẩn:
+Establish authoritative sources:
 
-- Glossary là nơi định nghĩa thuật ngữ.
-- Code và domain tests là nơi thực thi hành vi/invariant.
-- OpenAPI hoặc schema registry là nơi công bố contract máy đọc được.
-- ADR là nơi ghi quyết định và trade-off.
-- Runbook là nơi hướng dẫn vận hành.
-- Context map là nơi mô tả quan hệ giữa bounded context.
+- Glossary defines terminology.
+- Code and domain tests enforce behavior/invariants.
+- OpenAPI or schema registries publish machine-readable contracts.
+- ADRs capture decisions and trade-offs.
+- Runbooks guide operations.
+- Context maps describe relationships among bounded contexts.
 
-### 19.1. Mỗi tài liệu có owner và thời điểm review
+### 19.1. Every Document Needs an Owner and Review Triggers
 
-Tài liệu cần biết ai chịu trách nhiệm và khi nào cần xem lại. Với contract, có thể review khi schema thay đổi hoặc consumer mới đăng ký. Với glossary, review khi thuật ngữ thay đổi hoặc phát hiện nghĩa không thống nhất.
+Documentation needs clear accountability and triggers for review. Review contracts when schemas change or new consumers register. Review glossaries when terms shift or conflicting meanings surface.
 
-### 19.2. Tránh tài liệu chỉ mô tả implementation hiện tại
+### 19.2. Avoid Docs That Only Describe Current Implementation
 
-Tài liệu nên giải thích semantics và quyết định, không chỉ liệt kê class. Nếu code đổi tên class nhưng nghiệp vụ không đổi, glossary không cần thay. Nếu event semantics thay đổi dù class không đổi, contract documentation phải được cập nhật.
+Documentation should explain semantics and decisions, not just list classes. If code renames a class without changing business meaning, the glossary need not change. If event semantics shift even with unchanged classes, contract docs must be updated.
 
-### 19.3. Liên kết thay vì sao chép
+### 19.3. Link Instead of Copying
 
-Một ADR có thể liên kết đến OpenAPI schema và glossary. Không nên copy nguyên nội dung schema vào nhiều wiki khác nhau rồi phải cập nhật thủ công.
+An ADR can link to OpenAPI schemas and glossaries. Avoid copying full schemas into multiple wiki pages that then have to be synced manually.
 
-## 20. Chỉ số để đánh giá collaboration và model ownership
+## 20. Metrics for Evaluating Collaboration and Model Ownership
 
-Không nên đo chất lượng collaboration bằng số cuộc họp hoặc số trang tài liệu. Có thể theo dõi những dấu hiệu gắn với kết quả:
+Never measure collaboration quality by meeting counts or page counts. Track outcome-oriented signals instead:
 
-- Số cross-context breaking changes được phát hiện trước release.
-- Thời gian từ đề xuất đến quyết định đối với thay đổi có phạm vi rõ.
-- Số consumer bị ảnh hưởng nhưng không được thông báo.
-- Số incident do hiểu sai event/status semantics.
-- Tỷ lệ contract có owner và consumer list.
-- Tỷ lệ migration/deprecation hoàn thành đúng kế hoạch.
-- Thời gian onboarding để một developer hiểu model của context.
-- Số dependency chéo ngoài contract được phát hiện trong CI.
+- Number of cross-context breaking changes caught prior to release.
+- Lead time from proposal to decision for well-scoped changes.
+- Number of affected consumers left unnotified.
+- Number of incidents caused by misunderstood event/status semantics.
+- Percentage of contracts with listed owners and consumers.
+- Percentage of migrations/deprecations completed on schedule.
+- Onboarding time for a developer to understand a context’s model.
+- Number of out-of-contract cross-dependencies caught in CI.
 
-Các metrics cần được dùng để cải thiện quy trình, không để tạo áp lực khiến nhóm tránh báo cáo vấn đề hoặc giảm số lượng đề xuất.
+Use metrics to improve processes, not to pressure teams into hiding issues or submitting fewer proposals.
 
-## 21. Những sai lầm thường gặp
+## 21. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Không chỉ định model owner | Không ai chịu trách nhiệm cho semantics và contract | Gắn owner với từng bounded context |
-| Một cá nhân giữ toàn bộ kiến thức | Bottleneck và rủi ro bus factor | Ownership theo team, có steward và backup |
-| Team được chia theo layer nhưng model theo context | Trách nhiệm nghiệp vụ bị phân tán | Tổ chức ownership theo capability/context |
-| Owner tự đổi contract mà không tìm consumer | Consumer hỏng sau release | Impact assessment và thông báo consumer |
-| Mọi thay đổi đều cần hội đồng phê duyệt | Chậm và tạo bottleneck | Phân loại local, additive và breaking change |
-| Consumer quyết định implementation nội bộ producer | Phá quyền sở hữu model | Trao đổi qua contract và semantics |
-| Dùng shared model để thống nhất mọi thuật ngữ | Các semantics khác nhau bị trộn | Giữ model riêng và mapping qua ACL |
-| Shared Kernel không có đồng sở hữu rõ | Một team thay đổi làm team khác bất ngờ | Quy định steward, review và versioning |
-| Chỉ ghi biên bản họp | Không lưu quyết định và lý do | Dùng proposal, ADR, glossary và contract |
-| ADR bị xem là tài liệu hình thức | Không ai cập nhật hoặc tra cứu | Ghi ngắn, tập trung bối cảnh, quyết định và hệ quả |
-| Không ghi quyết định tạm thời | Giải pháp tạm trở thành mặc định | Ghi expiry và điều kiện review |
-| Deprecate nhưng không đo usage | Xóa contract khi consumer vẫn dùng | Theo dõi traffic và kiểm tra chu kỳ định kỳ |
-| Dựa vào thông báo miệng | Nhóm vắng mặt không biết thay đổi | Tài liệu chuẩn và changelog |
-| Không có owner sau release | Sự cố tích hợp không được xử lý nhanh | Chỉ định owner vận hành contract |
-| Đo collaboration bằng số cuộc họp | Tạo hoạt động nhưng không tạo kết quả | Đo compatibility, incident và thời gian ra quyết định |
+| Assigning no model owner | Nobody owns semantics and contracts | Assign an owner to each bounded context |
+| One individual holds all knowledge | Bottleneck and bus-factor risk | Team ownership with stewards and backups |
+| Teams split by layer while models follow contexts | Fragmented business accountability | Align ownership by capability/context |
+| Owner changes contracts without finding consumers | Consumers break after release | Impact assessment and consumer notification |
+| Requiring a committee for every change | Slow delivery and bottlenecks | Classify local, additive, and breaking changes |
+| Consumers dictate producer internals | Breaks model ownership | Communicate via contracts and semantics |
+| Using a shared model to unify all terms | Different semantics get mixed | Keep separate models and map via ACL |
+| Shared Kernel without clear co-ownership | One team’s edit surprises another | Define stewards, reviews, and versioning |
+| Writing only meeting minutes | Rationale and decisions are lost | Use proposals, ADRs, glossaries, and contracts |
+| Treating ADRs as bureaucratic paperwork | Nobody updates or reads them | Keep them short: context, decision, consequences |
+| Not recording interim decisions | Workarounds become permanent defaults | Record expiry and revisit triggers |
+| Deprecating without measuring usage | Removing contracts consumers still call | Monitor traffic and check periodic cycles |
+| Relying on word-of-mouth updates | Absent teams miss changes | Standard docs and changelogs |
+| No post-release owner | Integration incidents stall | Assign operational contract owners |
+| Measuring collaboration by meeting count | Busywork without outcomes | Measure compatibility, incidents, and decision speed |
 
-## 22. Quy trình tiếp nhận thay đổi xuyên nhóm
+## 22. Cross-Team Change Intake Checklist
 
-Khi một team đề xuất thay đổi có thể ảnh hưởng đến context khác, có thể dùng checklist sau:
+When a team proposes a change that could affect other contexts, use this checklist:
 
-### Bước 1: Xác định vấn đề và giá trị nghiệp vụ
+### Step 1: Define the Problem and Business Value
 
-Viết tình huống, người bị ảnh hưởng, kết quả mong muốn và ví dụ thực tế. Không mặc định giải pháp ban đầu là phương án duy nhất.
+Describe the situation, affected parties, desired outcome, and real examples. Do not assume the initial solution is the only option.
 
-### Bước 2: Xác định owner của khái niệm
+### Step 2: Identify the Concept Owner
 
-Tìm bounded context sở hữu model, invariant, dữ liệu và contract liên quan. Nếu ownership chưa rõ, giải quyết câu hỏi đó trước khi sửa implementation.
+Locate the bounded context owning the relevant model, invariants, data, and contracts. If ownership is unclear, resolve that before altering implementation.
 
-### Bước 3: Phân loại phạm vi thay đổi
+### Step 3: Classify Change Scope
 
-Xác định thay đổi nội bộ, local domain behavior, public contract, shared kernel, workflow liên context hay data ownership. Chọn quy trình tương ứng.
+Determine whether the change is internal, local domain behavior, public contract, shared kernel, cross-context workflow, or data ownership. Pick the matching workflow.
 
-### Bước 4: Liệt kê consumer và stakeholder
+### Step 4: List Consumers and Stakeholders
 
-Tìm các team, API, event, report, job và đối tác sử dụng thông tin. Xác minh bằng cả code search lẫn telemetry.
+Identify teams, APIs, events, reports, jobs, and partners using the data. Verify through both code search and telemetry.
 
-### Bước 5: Đánh giá impact và compatibility
+### Step 5: Assess Impact and Compatibility
 
-Phân tích semantics, schema, data, workflow, version và khả năng triển khai đồng thời. Xác định breaking change và migration cần thiết.
+Analyze semantics, schemas, data, workflows, versioning, and parallel deployment feasibility. Identify breaking changes and required migrations.
 
-### Bước 6: Thảo luận phương án với đúng người
+### Step 6: Discuss Options with the Right People
 
-Domain expert xác nhận nghiệp vụ; owner quyết định model; consumer owner xác nhận tác động; operations/security tham gia khi có ảnh hưởng tương ứng.
+Domain experts confirm business meaning; owners decide the model; consumer owners confirm impact; operations/security join when relevant.
 
-### Bước 7: Ghi quyết định
+### Step 7: Record the Decision
 
-Tạo ADR hoặc decision log với bối cảnh, lựa chọn, lý do, trade-off, owner và điều kiện review.
+Create an ADR or decision log entry with context, options, rationale, trade-offs, owners, and review triggers.
 
-### Bước 8: Chia kế hoạch theo team
+### Step 8: Break Down the Plan by Team
 
-Ghi rõ producer, consumer, contract test, thứ tự deploy, feature flag, data migration và người xử lý sự cố.
+Specify producers, consumers, contract tests, deployment order, feature flags, data migrations, and incident responders.
 
-### Bước 9: Triển khai và theo dõi
+### Step 9: Implement and Monitor
 
-Chạy test, rollout theo giai đoạn, theo dõi consumer adoption, lỗi contract và các chỉ số vận hành.
+Run tests, roll out in phases, monitor consumer adoption, contract errors, and operational metrics.
 
-### Bước 10: Đóng thay đổi và cập nhật tài liệu
+### Step 10: Close the Change and Update Docs
 
-Xác nhận mục tiêu đạt được, deprecate phần cũ khi đủ điều kiện, cập nhật glossary/contract/ADR và ghi bài học nếu có sự cố.
+Confirm the goal was met, deprecate old parts once criteria pass, update glossaries/contracts/ADRs, and capture post-incident lessons if any occurred.
 
-## 23. Nguyên tắc thực hành
+## 23. Practical Principles
 
-Khi phân quyền sở hữu mô hình và tiếp nhận thay đổi xuyên nhóm, nhóm nên nhớ:
+When assigning model ownership and handling cross-team changes, remember:
 
-- **Ownership theo bounded context.** Một team chịu trách nhiệm cho model, invariant, data và contract trong ranh giới.
-- **Tách owner khỏi consumer.** Consumer góp ý và kiểm tra compatibility nhưng không điều khiển implementation nội bộ.
-- **Domain expert xác nhận semantics.** Không suy đoán ý nghĩa nghiệp vụ từ tên field hoặc code cũ.
-- **Phân loại thay đổi trước khi phối hợp.** Internal change không cần quy trình nặng; breaking contract cần impact review.
-- **Công khai consumer và contract owner.** Biết ai đang dùng gì trước khi thay đổi.
-- **Đánh giá cả cấu trúc lẫn semantics.** Schema không đổi vẫn có thể là breaking change nếu ý nghĩa đổi.
-- **Ghi quyết định có lý do.** RFC đề xuất, ADR ghi quyết định, glossary giữ thuật ngữ, contract mô tả tương tác.
-- **Quản lý Shared Kernel như tài sản đồng sở hữu.** Giữ nhỏ và có quy tắc thay đổi.
-- **Triển khai tương thích theo giai đoạn.** Producer hỗ trợ trước, consumer chuyển đổi, rồi deprecate.
-- **Có owner sau phát hành.** Theo dõi adoption, lag, lỗi và incident.
-- **Giải quyết bất đồng bằng semantics và trade-off.** Không dùng shared model để che giấu khác biệt.
-- **Giữ tài liệu gần với vòng đời code.** Cập nhật contract, tests, glossary và ADR cùng thay đổi.
-- **Đo kết quả collaboration.** Ưu tiên ít breaking incident, quyết định rõ và onboarding tốt hơn số cuộc họp.
+- **Ownership by bounded context.** One team is accountable for the model, invariants, data, and contracts inside the boundary.
+- **Separate owners from consumers.** Consumers give input and verify compatibility without controlling internal implementation.
+- **Domain experts confirm semantics.** Never guess business meaning from field names or legacy code.
+- **Classify changes before coordinating.** Internal changes skip heavy processes; breaking contracts require impact review.
+- **Keep consumers and contract owners visible.** Know who uses what before making changes.
+- **Evaluate both structure and semantics.** An unchanged schema can still be a breaking change if meaning shifts.
+- **Document decisions with rationale.** RFCs propose, ADRs decide, glossaries hold terms, and contracts specify interactions.
+- **Govern Shared Kernels as co-owned assets.** Keep them small with explicit change rules.
+- **Roll out compatibly in phases.** Producers support first, consumers migrate, then old contracts deprecate.
+- **Assign post-release owners.** Track adoption, lag, errors, and incidents.
+- **Resolve disagreements via semantics and trade-offs.** Never hide differences inside a shared model.
+- **Keep docs tied to the code lifecycle.** Update contracts, tests, glossaries, and ADRs in the same change.
+- **Measure collaboration outcomes.** Value fewer breaking incidents, clearer decisions, and faster onboarding over meeting counts.
 
-Phân quyền sở hữu mô hình giúp mỗi bounded context có một nhóm chịu trách nhiệm rõ ràng, trong khi thay đổi xuyên nhóm vẫn được thảo luận dựa trên ngôn ngữ, contract và tác động thực tế. Một quy trình tốt không biến mọi thay đổi thành thủ tục phê duyệt; nó giúp nhận diện đúng những thay đổi cần phối hợp, mời đúng người, ghi lại quyết định và triển khai theo cách consumer có thể thích nghi. Khi ownership, contract và tài liệu cùng được duy trì, các nhóm có thể tiến hóa mô hình riêng mà vẫn giữ được sự nhất quán của toàn hệ thống.
+Assigning model ownership gives every bounded context a clearly accountable team while keeping cross-team changes grounded in language, contracts, and real impact. A healthy process does not turn every edit into an approval hurdle; it identifies which changes require coordination, invites the right people, records decisions, and rolls out so consumers can adapt. When ownership, contracts, and documentation are maintained together, teams can evolve their own models while keeping the overall system consistent.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-1. Vì sao mỗi bounded context cần có model owner và trách nhiệm ownership gồm những gì?
-2. Phân biệt bounded context, owning team, domain expert, consumer team và model steward.
-3. Vì sao team boundary không nhất thiết trùng với bounded context?
-4. Những thay đổi nào có thể do owning team tự quyết và thay đổi nào cần tham vấn consumer?
-5. Vì sao một thay đổi semantics có thể phá contract dù schema không đổi?
-6. Quy trình tiếp nhận thay đổi xuyên nhóm nên gồm những bước nào?
-7. Impact assessment cần kiểm tra những thành phần nào ngoài code của producer?
-8. Consumer có quyền gì trong quá trình thay đổi contract và giới hạn quyền đó ở đâu?
-9. Shared Kernel cần cơ chế đồng sở hữu và versioning như thế nào?
-10. RFC, ADR, glossary, API/event contract và runbook khác nhau ở mục đích nào?
-11. Deprecation cần những thông tin và điều kiện nào trước khi xóa contract cũ?
-12. Làm thế nào để xử lý bất đồng khi hai context dùng cùng thuật ngữ nhưng khác semantics?
-13. Những chỉ số nào phản ánh chất lượng collaboration tốt hơn số lượng cuộc họp?
-14. Hãy chọn một thay đổi event hoặc API có ảnh hưởng đến ít nhất hai nhóm, lập proposal, impact map, decision record và kế hoạch rollout/deprecation.
+1. Why does every bounded context need a model owner, and what does ownership entail?
+2. Distinguish between a bounded context, an owning team, a domain expert, a consumer team, and a model steward.
+3. Why do team boundaries not necessarily match bounded context boundaries?
+4. Which changes can an owning team decide unilaterally, and which require consulting consumers?
+5. Why can a semantic change break a contract even if the schema stays identical?
+6. What steps should a cross-team change intake workflow include?
+7. Which components beyond producer code must an impact assessment inspect?
+8. What rights do consumers have during a contract change, and where do those rights stop?
+9. What co-ownership and versioning mechanisms does a Shared Kernel require?
+10. How do RFCs, ADRs, glossaries, API/event contracts, and runbooks differ in purpose?
+11. What information and conditions must deprecation satisfy before removing a legacy contract?
+12. How should disagreements be resolved when two contexts share a term with different semantics?
+13. Which metrics reflect collaboration quality better than meeting counts?
+14. Choose an event or API change affecting at least two teams and draft a proposal, impact map, decision record, and rollout/deprecation plan.

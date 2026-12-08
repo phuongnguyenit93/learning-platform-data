@@ -1,41 +1,41 @@
-# Business rules as controls — Biến quy tắc nghiệp vụ thành cơ chế kiểm soát
+# Business rules as controls
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and context
 
-Trong chương **Business Logic Foundations**, bài học này giải thích cách dùng quy tắc nghiệp vụ để bảo vệ giá trị mà ứng dụng quản lý: tiền, hàng hóa, quyền truy cập, hạn mức và quyết định phê duyệt. Trọng tâm của Business Logic Security là giữ các quy tắc đó đúng ngay cả khi người dùng gọi API trực tiếp, sửa dữ liệu gửi lên, thực hiện các bước sai thứ tự hoặc gửi nhiều yêu cầu cùng lúc.
+Within the **Business Logic Foundations** chapter, this lesson explains how to use business rules to protect the value an application manages: money, goods, access rights, quotas, and approval decisions. The core of Business Logic Security is keeping those rules true even when users call APIs directly, modify submitted data, execute steps out of order, or send multiple concurrent requests.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Chuyển một yêu cầu nghiệp vụ thành điều kiện có thể thực thi và kiểm thử.
-- Phân biệt kiểm tra định dạng, xác thực danh tính, phân quyền và bảo vệ bất biến nghiệp vụ.
-- Xác định dữ liệu đáng tin, điểm thực thi kiểm soát và ranh giới giao dịch.
-- Kết hợp quyền theo đối tượng, máy trạng thái, transaction và idempotency để chống lạm dụng.
-- Thiết kế tình huống kiểm thử chứng minh rằng thao tác bị cấm không tạo ra tác dụng phụ.
+- Translate a business requirement into enforceable and testable conditions.
+- Distinguish format validation, identity authentication, authorization, and business invariant enforcement.
+- Identify trustworthy data sources, control enforcement points, and transaction boundaries.
+- Combine object-level permissions, state machines, transactions, and idempotency to prevent abuse.
+- Design test cases proving that prohibited operations produce no side effects.
 
-Bạn nên biết Java cơ bản, HTTP API, thao tác đọc/ghi cơ sở dữ liệu và ý nghĩa của commit/rollback. Các đoạn Java và SQL trong bài là ví dụ thiết kế; những thành phần hạ tầng chưa được triển khai đầy đủ đều được chỉ rõ.
+You should know basic Java, HTTP APIs, database read/write operations, and the meaning of commit/rollback. The Java and SQL snippets in this lesson are design examples; any infrastructure components not fully implemented are explicitly noted.
 
-## 2. Khi nào một business rule trở thành security control?
+## 2. When does a business rule become a security control?
 
-**Business rule** là quy tắc mô tả điều tổ chức cho phép hoặc yêu cầu. **Security control** là cơ chế thực thi, phát hiện hoặc khắc phục nhằm bảo vệ một mục tiêu an toàn cụ thể.
+A **business rule** describes what an organization permits or requires. A **security control** is an enforcement, detection, or corrective mechanism aimed at protecting a specific security objective.
 
-Ví dụ, “người tạo đề nghị mua hàng không được tự phê duyệt” là một quy tắc nghiệp vụ. Nó trở thành kiểm soát phòng ngừa khi mọi đường thực hiện phê duyệt đều kiểm tra danh tính người duyệt với người tạo trên dữ liệu máy chủ và từ chối trước khi thay đổi trạng thái.
+For example, "a purchase request creator must not self-approve" is a business rule. It becomes a preventive control when every approval execution path compares the approver's identity against the creator's identity using server-side data and rejects the request before changing state.
 
-Nếu quy tắc chỉ xuất hiện trong tài liệu hoặc trong điều kiện ẩn nút trên giao diện, hệ thống chưa bảo đảm thực thi quy tắc đó.
+If the rule exists only in documentation or in UI button-hiding logic, the system does not yet enforce that rule.
 
-| Phát biểu | Cách triển khai | Giá trị kiểm soát |
+| Statement | Implementation approach | Control value |
 | --- | --- | --- |
-| Người tạo không được tự duyệt | Giao diện ẩn nút duyệt | Giúp người dùng thao tác đúng; API vẫn cần kiểm soát |
-| Người tạo không được tự duyệt | Dịch vụ kiểm tra quan hệ người tạo–người duyệt trước khi ghi | Ngăn quyết định trái chính sách tại điểm thực thi |
-| Phải nhận biết hành vi tự duyệt | Ghi nhận và cảnh báo các lần bị từ chối | Hỗ trợ phát hiện lạm dụng |
-| Cần xử lý sai sót sau khi đã duyệt | Quy trình thu hồi quyết định và đối soát tác động | Hỗ trợ khắc phục theo chính sách đã định nghĩa |
+| Creator must not self-approve | UI hides approve button | Helps legitimate users act properly; API still needs enforcement |
+| Creator must not self-approve | Service checks creator–approver relationship before writing | Prevents policy-violating decisions at the enforcement point |
+| Self-approval attempts must be visible | Log and alert on rejected attempts | Supports abuse detection |
+| Errors after approval must be handled | Decision revocation and impact reconciliation process | Supports remediation per defined policy |
 
-Không phải mọi quy tắc nghiệp vụ đều có cùng mức rủi ro. Việc gợi ý thứ tự sản phẩm trên màn hình có thể chỉ là lựa chọn trải nghiệm. Việc xác định tổng tiền phải trả hoặc ai được chuyển trạng thái đơn hàng trực tiếp ảnh hưởng đến tài sản và quyền hạn, nên cần được xem như một phần của thiết kế bảo mật.
+Not all business rules carry the same risk. Suggesting product sort order on screen may just be a UX choice. Determining payable totals or who may transition an order's state directly affects assets and authority, so it must be treated as part of security design.
 
-OWASP nhấn mạnh rằng lạm dụng logic có thể xuất hiện qua thứ tự bước, dữ liệu do máy khách kiểm soát và các thao tác cạnh tranh; quy trình nghiệp vụ phải được xem xét cùng với mã xử lý. Bài này cụ thể hóa vấn đề bằng một quy trình mua hàng giả định. [Tham khảo OWASP Business Logic Security](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
+OWASP emphasizes that logic abuse can arise through step ordering, client-controlled data, and concurrent operations; business workflows must be reviewed alongside processing code. This lesson makes the problem concrete using a hypothetical purchasing workflow. [See OWASP Business Logic Security](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
 
-### 2.1. Dữ liệu hợp lệ vẫn có thể tạo ra hành vi trái phép
+### 2.1. Valid data can still produce unauthorized actions
 
-Xét yêu cầu sau:
+Consider the following request:
 
 ```http
 POST /purchase-requests/PR-104/approve
@@ -46,203 +46,203 @@ Content-Type: application/json
 }
 ```
 
-Đường dẫn có cấu trúc đúng và phiên bản là số nguyên hợp lệ. Tuy nhiên, máy chủ vẫn phải xác định:
+The path is well-formed and the version is a valid integer. However, the server still must determine:
 
-- Người gọi có thuộc tổ chức sở hữu `PR-104` không?
-- Người đó có quyền duyệt cho phòng ban của đề nghị không?
-- Người đó có phải chính người tạo đề nghị không?
-- Đề nghị có đang ở bước được phép phê duyệt không?
-- Tổng tiền có nằm trong hạn mức của người duyệt không?
-- Phiên bản người duyệt đã xem có còn là phiên bản hiện tại không?
+- Does the caller belong to the organization owning `PR-104`?
+- Does that person have approval authority for the request's department?
+- Is that person the creator of the request?
+- Is the request in a state eligible for approval?
+- Is the total within the approver's limit?
+- Is the version the approver reviewed still the current version?
 
-Kiểm tra từng trường dữ liệu không trả lời được toàn bộ những câu hỏi này.
+Field-by-field input validation cannot answer all of these questions.
 
-### 2.2. Các lớp kiểm tra bổ sung cho nhau
+### 2.2. Complementary layers of checks
 
-| Lớp | Câu hỏi chính | Ví dụ |
+| Layer | Core question | Example |
 | --- | --- | --- |
-| Kiểm tra đầu vào | Dữ liệu có đúng kiểu và miền giá trị không? | Số lượng là số nguyên từ 1 đến giới hạn cho phép |
-| Xác thực | Người gọi là ai? | Danh tính được lấy từ phiên hoặc token đã được xác minh |
-| Phân quyền | Người này được làm gì với đối tượng này? | Chỉ quản lý phụ trách phòng ban mới được duyệt |
-| Quy tắc nghiệp vụ | Thao tác có hợp lệ trong tình huống hiện tại không? | Chỉ duyệt đề nghị đã gửi và chưa bị thay đổi nội dung |
-| Kiểm soát nhất quán | Điều kiện còn đúng khi nhiều thao tác chạy cùng lúc không? | Hai lượt duyệt cạnh tranh không tạo hai quyết định được chấp nhận |
+| Input validation | Does data match expected type and range? | Quantity is an integer from 1 up to the allowed limit |
+| Authentication | Who is the caller? | Identity is obtained from a verified session or token |
+| Authorization | What may this user do to this object? | Only managers overseeing the department may approve |
+| Business rules | Is the operation valid in the current situation? | Only approve submitted requests whose content has not changed |
+| Consistency control | Does the condition still hold under concurrent operations? | Two competing approvals do not yield two accepted decisions |
 
-Một quy tắc có thể thuộc nhiều lớp. Điều kiện “người tạo không tự duyệt” vừa là quan hệ phân quyền, vừa là nguyên tắc tách biệt trách nhiệm của nghiệp vụ.
+A single rule can span multiple layers. The "no self-approval" condition is both an authorization relationship and a business separation-of-duties principle.
 
-## 3. Ví dụ xuyên suốt: đề nghị mua hàng trong một tổ chức
+## 3. Running example: purchase requests in an organization
 
-Giả sử hệ thống phục vụ nhiều tổ chức, phân tách bằng `tenantId`. Mỗi đề nghị có người tạo, phòng ban, các dòng hàng, tổng tiền và trạng thái. Trong ví dụ, tiền được biểu diễn bằng số nguyên VND; không áp dụng ngầm cách biểu diễn này cho mọi loại tiền tệ.
+Suppose a system serves multiple organizations, isolated by `tenantId`. Each request has a creator, department, line items, total amount, and state. In the example, money is represented as integer VND; do not implicitly assume this representation works for all currencies.
 
-Chính sách giả định của bài học:
+Illustrative lesson policies:
 
-1. Người tạo chỉ được sửa đề nghị ở trạng thái `DRAFT`.
-2. Tổng tiền được máy chủ tính từ số lượng hợp lệ và giá đã được hệ thống chấp nhận, theo chính sách báo giá.
-3. Người duyệt phải thuộc cùng tổ chức, được phụ trách phòng ban và có hạn mức phù hợp.
-4. Người tạo không được tự duyệt, kể cả khi có vai trò quản lý.
-5. Chỉ đề nghị `SUBMITTED` mới được phê duyệt.
-6. Quyết định duyệt phải gắn với chính nội dung đã được xem xét.
-7. Trong mô hình đơn giản này, một đề nghị chỉ có một ý định thanh toán; không hỗ trợ thanh toán từng phần.
-8. Retry hoặc xử lý trùng sự kiện không được tạo thêm lần thanh toán cho cùng đề nghị.
+1. The creator may only edit a request in `DRAFT` state.
+2. Total amount is computed by the server from valid quantities and system-accepted prices per quoting policy.
+3. Approvers must belong to the same organization, oversee the department, and have a sufficient limit.
+4. Creators may not self-approve, even if they hold a manager role.
+5. Only `SUBMITTED` requests may be approved.
+6. Approval decisions must be bound to the exact content reviewed.
+7. In this simplified model, a request has only one payment intent; partial payments are not supported.
+8. Retries or duplicate events must not create additional payments for the same request.
 
-Các chính sách trên là giả định để học thiết kế, không phải quy định chung cho mọi hệ thống mua hàng. Nếu sản phẩm cho phép nhiều cấp duyệt, thanh toán từng phần hoặc ngoại lệ, mô hình cần biểu diễn rõ những khả năng đó.
+These policies are assumptions for learning design, not universal mandates for every purchasing system. If a product allows multi-level approvals, partial payments, or exceptions, the model must explicitly represent those capabilities.
 
-### 3.1. Đừng để một tính từ che giấu nhiều điều kiện
+### 3.1. Do not let one adjective hide multiple conditions
 
-Câu “chỉ người có thẩm quyền được duyệt” còn mơ hồ. Có thể cụ thể hóa thành:
+The phrase "only authorized users may approve" is vague. It can be made concrete as:
 
 ```text
 canApprove(actor, request, authority, context) =
     actor.tenantId = request.tenantId
-    AND authority cho phép actor duyệt phòng ban của request
+    AND authority permits actor to approve request's department
     AND actor.userId != request.requesterId
     AND request.state = SUBMITTED
     AND request.totalVnd <= authority.limitVnd
     AND context.expectedContentVersion = request.contentVersion
 ```
 
-`authority` phải do máy chủ tải từ nguồn chính sách và phân quyền đáng tin. Đưa `isManager: true` hoặc `approvalLimit: 100000000` từ JSON vào biểu thức trên sẽ làm mất ý nghĩa kiểm soát.
+`authority` must be loaded by the server from trusted policy and permission sources. Taking `isManager: true` or `approvalLimit: 100000000` from JSON into that expression voids the control.
 
-### 3.2. Tách precondition, invariant và postcondition
+### 3.2. Separating preconditions, invariants, and postconditions
 
-- **Precondition — tiền điều kiện:** điều phải đúng trước một thao tác, chẳng hạn đề nghị đang `SUBMITTED` trước khi duyệt.
-- **Invariant — bất biến:** điều phải đúng ở mọi trạng thái ổn định có thể quan sát theo mô hình, chẳng hạn quyết định duyệt hiện hành không thuộc về người tạo.
-- **Postcondition — hậu điều kiện:** điều phải đúng sau một thao tác thành công, chẳng hạn trạng thái trở thành `APPROVED` và bằng chứng duyệt được lưu.
+- **Precondition:** what must be true before an operation, such as the request being `SUBMITTED` prior to approval.
+- **Invariant:** what must hold at every observable stable state in the model, such as the active approval decision not belonging to the creator.
+- **Postcondition:** what must hold after a successful operation, such as state becoming `APPROVED` and approval evidence being saved.
 
-Với thao tác phê duyệt:
+For the approval operation:
 
 ```text
-Trước:
-  actor có thẩm quyền với đối tượng hiện tại
+Before:
+  actor has authority over current object
   state = SUBMITTED
-  contentVersion = phiên bản actor đã xem
+  contentVersion = version actor reviewed
 
-Sau khi commit thành công:
+After successful commit:
   state = APPROVED
   approvedBy = actor.userId
   approvedContentVersion = contentVersion
-  có bản ghi quyết định chứa thời điểm và phiên bản chính sách
+  decision record exists with timestamp and policy version
 
-Nếu không thỏa điều kiện:
-  không đổi trạng thái
-  không tạo quyết định duyệt thành công
-  không phát yêu cầu thanh toán
+If conditions are not met:
+  do not change state
+  do not create a successful approval decision
+  do not emit a payment request
 ```
 
-Điều kiện “không tạo tác dụng phụ khi bị từ chối” cũng là một phần của hợp đồng nghiệp vụ, cần được thiết kế và kiểm thử.
+The condition "produce no side effects when rejected" is also part of the business contract and must be designed and tested.
 
-## 4. Chuyển quy tắc thành một đặc tả kiểm soát
+## 4. Turning a rule into a control specification
 
-Mỗi quy tắc có ý nghĩa bảo mật cần trả lời được ít nhất sáu câu hỏi:
+Every security-relevant rule should answer at least six questions:
 
-1. **Bảo vệ gì?** Giá trị hoặc quyết định nào bị ảnh hưởng nếu quy tắc sai?
-2. **Cấm điều gì?** Diễn đạt điều kiện sao cho có thể đưa ra kết quả cho phép hoặc từ chối.
-3. **Tin dữ liệu nào?** Nguồn của danh tính, chủ sở hữu, trạng thái, giá và hạn mức.
-4. **Thực thi ở đâu?** Điểm chặn bắt buộc trước khi thay đổi dữ liệu hoặc gọi hệ thống ngoài.
-5. **Giữ điều kiện bằng cách nào?** Transaction, khóa, cập nhật có điều kiện hoặc ràng buộc dữ liệu.
-6. **Chứng minh ra sao?** Trạng thái sau xử lý, bằng chứng kiểm toán và kiểm thử vi phạm.
+1. **What is protected?** Which value or decision is impacted if the rule fails?
+2. **What is prohibited?** State the condition so an allow or deny outcome can be evaluated.
+3. **Which data is trusted?** Source of identity, owner, state, price, and limits.
+4. **Where is it enforced?** Mandatory checkpoint before mutating data or calling external systems.
+5. **How is the condition upheld?** Transactions, locks, conditional updates, or data constraints.
+6. **How is it proven?** Post-operation state, audit evidence, and violation tests.
 
-Ví dụ một đặc tả kiểm soát:
+Example control specification:
 
-| Thành phần | Nội dung cho quy tắc cấm tự duyệt |
+| Component | Content for the no-self-approval rule |
 | --- | --- |
-| Mục tiêu | Giữ sự độc lập giữa người yêu cầu và người phê duyệt |
-| Điều kiện | `actor.userId != request.requesterId` |
-| Dữ liệu đáng tin | Danh tính từ ngữ cảnh xác thực; người tạo từ bản ghi được tải đúng tổ chức |
-| Điểm thực thi | Thao tác nghiệp vụ `approve`, dùng chung cho các đường gọi |
-| Ranh giới nhất quán | Cùng giao dịch với việc ghi trạng thái và quyết định duyệt |
-| Bằng chứng | Người thao tác, đối tượng, kết quả, mã lý do, phiên bản nội dung và chính sách |
-| Kiểm thử phản ví dụ | Người tạo có cả vai trò quản lý vẫn bị từ chối khi gọi API trực tiếp |
+| Goal | Maintain independence between requester and approver |
+| Condition | `actor.userId != request.requesterId` |
+| Trusted data | Identity from verified auth context; creator from record loaded in right tenant |
+| Enforcement point | Business operation `approve`, shared across all entry paths |
+| Consistency boundary | Same transaction as persisting state and approval decision |
+| Evidence | Actor, target object, outcome, reason code, content version, and policy version |
+| Counter-example test | Creator who also holds manager role is rejected when calling API directly |
 
-Đặc tả này giúp cả người viết mã và người kiểm thử biết điều gì mới được coi là đã triển khai xong. Một annotation kiểm tra vai trò ở controller chưa đủ để chứng minh quy tắc cấm tự duyệt đã được bảo vệ.
+This specification tells both developers and testers what counts as done. A role-check annotation on a controller is not enough to prove the no-self-approval rule is protected.
 
-## 5. Chọn đúng nguồn dữ liệu và ranh giới tin cậy
+## 5. Choosing the right data sources and trust boundaries
 
-### 5.1. Máy khách gửi ý định; máy chủ quyết định hiệu lực
+### 5.1. Client sends intent; server decides validity
 
-Một lệnh tạo đề nghị có thể chấp nhận mã sản phẩm và số lượng. Những trường như người tạo thực tế, tổ chức đang được phép thao tác, tổng tiền chính thức, người duyệt và trạng thái duyệt do hệ thống xác lập.
+A create-request command can accept product IDs and quantities. Fields such as actual creator, permitted active tenant, official total, approver, and approval state are established by the system.
 
 ```json
 {
   "items": [
     { "productId": "P-17", "quantity": 2 }
   ],
-  "note": "Mua thiết bị cho nhóm"
+  "note": "Purchase equipment for team"
 }
 ```
 
-Nếu API cần nhận tổ chức hoặc phòng ban do người dùng chọn, các giá trị đó vẫn là đầu vào cần kiểm tra quyền. Chúng không tự trở thành ngữ cảnh tin cậy chỉ vì được đặt trong header hoặc đường dẫn.
+If an API needs to accept a user-selected organization or department, those values remain inputs requiring permission checks. They do not become trusted context simply by appearing in a header or URL path.
 
-Tránh gán tự động toàn bộ JSON vào entity lưu trữ. Các trường `state`, `approvedBy`, `totalVnd` và `tenantId` cần chính sách ghi riêng; không để khả năng sửa entity quyết định ngầm quyền của người gọi.
+Avoid auto-binding entire JSON payloads onto persistence entities. Fields like `state`, `approvedBy`, `totalVnd`, and `tenantId` need explicit write policies; do not let entity mutability implicitly decide caller authority.
 
-### 5.2. Giá do máy chủ quản lý vẫn cần chính sách thời điểm
+### 5.2. Server-managed prices still need timing policies
 
-Giả sử máy chủ tính đơn giá 2.000.000 VND cho mỗi sản phẩm, số lượng là 2, tổng tiền là 4.000.000 VND. Trước khi thanh toán, bảng giá thay đổi. Có hai cách thiết kế hợp lệ tùy sản phẩm:
+Suppose the server computes a unit price of 2,000,000 VND per item, quantity 2, total 4,000,000 VND. Before payment, the price list changes. There are two valid designs depending on the product:
 
-- Giữ giá trong một báo giá bất biến còn hiệu lực, rồi gắn đề nghị và quyết định duyệt với báo giá đó.
-- Tính lại giá ở một bước quy định; nếu tổng tiền hoặc điều kiện trọng yếu đổi thì tạo phiên bản nội dung mới và yêu cầu duyệt lại.
+- Lock prices in a valid immutable quote, then bind the request and approval decision to that quote.
+- Recalculate prices at a designated step; if the total or material terms change, create a new content version and require re-approval.
 
-Không được duyệt 4.000.000 VND rồi âm thầm thực hiện 6.000.000 VND dưới cùng một bằng chứng duyệt. “Tính ở server” chưa giải quyết được câu hỏi **giá nào đã được phê duyệt**.
+Never approve 4,000,000 VND and silently execute 6,000,000 VND under the same approval evidence. "Computed on the server" does not yet answer **which price was approved**.
 
-Khi tính bằng `long` trong Java, cần giới hạn số dòng, số lượng, đơn giá và xử lý tràn số. Có thể dùng `Math.multiplyExact` và `Math.addExact` để phát hiện tràn, sau đó chuyển lỗi thành kết quả từ chối hợp lệ trước khi lưu. Với tiền có phần lẻ, cần kiểu tiền tệ, độ chính xác và quy tắc làm tròn rõ ràng.
+When calculating with `long` in Java, bound line counts, quantities, and unit prices, and handle overflow. You can use `Math.multiplyExact` and `Math.addExact` to detect overflow, then convert errors into clean rejections before saving. For currencies with fractional units, explicit currency types, precision, and rounding rules are required.
 
-### 5.3. Danh tính đúng chưa đủ; quyền với đối tượng phải đúng
+### 5.3. Valid identity is not enough; object-level permissions must hold
 
-Người có vai trò quản lý ở tổ chức A không vì thế được duyệt đề nghị của tổ chức B. Người quản lý phòng kỹ thuật cũng không mặc nhiên được duyệt đề nghị của phòng nhân sự.
+A manager in organization A is not thereby authorized to approve requests for organization B. An engineering department manager is also not implicitly authorized to approve HR department requests.
 
-Khi tải đối tượng, nên ràng buộc cả mã đối tượng và tổ chức được phép thao tác. Sau đó vẫn phải kiểm tra hành động, quan hệ người dùng–đối tượng và trạng thái nghiệp vụ. Một mã đối tượng khó đoán giúp giảm khả năng dò tìm nhưng không thay cho kiểm tra quyền.
+When loading objects, bind both the object ID and the permitted organization. Then still verify the action, user–object relationship, and business state. An unpredictable object ID reduces enumeration risk but does not substitute for permission checks.
 
-Đối với kết quả đọc lại từ bộ nhớ idempotency hoặc cache, quyền truy cập vẫn cần được kiểm tra theo chính sách hiện hành. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) khuyến nghị từ chối mặc định và kiểm tra quyền trên từng yêu cầu.
+When reading back results from idempotency storage or caches, access permissions must still be checked against current policy. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) recommends deny-by-default and checking authorization on every request.
 
-## 6. Máy trạng thái biến thứ tự công việc thành điều kiện bắt buộc
+## 6. State machines turn workflow order into mandatory conditions
 
-Với mô hình mua hàng đang xét, có thể biểu diễn luồng chính như sau:
+For the purchasing model under discussion, the main flow can be represented as:
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> SUBMITTED: Gửi đề nghị hợp lệ
-    SUBMITTED --> DRAFT: Trả về để sửa theo quyền được cấp
-    SUBMITTED --> APPROVED: Duyệt đúng người, hạn mức và phiên bản
-    SUBMITTED --> REJECTED: Từ chối theo quyền được cấp
-    APPROVED --> PAYMENT_PENDING: Tạo ý định thanh toán duy nhất
-    PAYMENT_PENDING --> PAID: Xác nhận kết quả từ nguồn thanh toán tin cậy
+    DRAFT --> SUBMITTED: Submit valid request
+    SUBMITTED --> DRAFT: Return for edits per granted permission
+    SUBMITTED --> APPROVED: Approved by authorized user within limit and matching version
+    SUBMITTED --> REJECTED: Rejected per granted permission
+    APPROVED --> PAYMENT_PENDING: Create unique payment intent
+    PAYMENT_PENDING --> PAID: Confirm result from trusted payment source
     REJECTED --> [*]
     PAID --> [*]
 ```
 
-Sơ đồ chỉ mô tả phạm vi bài học. Trạng thái chờ thanh toán chưa đồng nghĩa với đã trả tiền. Nếu kết quả bên ngoài chưa rõ hoặc có lỗi, hệ thống phải giữ đủ dữ liệu để xử lý tiếp; không tự gán `PAID`. Nhánh hủy, hoàn tiền và nhiều cấp duyệt cần thiết kế riêng nếu sản phẩm hỗ trợ.
+The diagram only describes the lesson's scope. Payment-pending does not mean paid. If external outcomes are unknown or errored, the system must preserve enough data to continue processing; never arbitrarily set `PAID`. Cancellation, refund, and multi-level approval branches must be designed separately if supported by the product.
 
-| Thao tác | Trạng thái xuất phát | Điều kiện bổ sung | Kết quả hợp lệ |
+| Operation | Starting state | Additional conditions | Valid result |
 | --- | --- | --- | --- |
-| Sửa dòng hàng | `DRAFT` | Đúng chủ thể có quyền sửa; dữ liệu hợp lệ | Nội dung mới, tăng `contentVersion` |
-| Gửi duyệt | `DRAFT` | Có dòng hàng; giá/báo giá hợp lệ; tổng tiền hợp lệ | `SUBMITTED` |
-| Trả về sửa | `SUBMITTED` | Người xử lý có quyền; chưa bắt đầu thanh toán | `DRAFT` |
-| Duyệt | `SUBMITTED` | Đúng tổ chức, phòng ban, hạn mức; không tự duyệt; đúng phiên bản | `APPROVED` |
-| Yêu cầu thanh toán | `APPROVED` | Bằng chứng duyệt khớp nội dung; chưa có ý định thanh toán | `PAYMENT_PENDING` |
-| Xác nhận trả tiền | `PAYMENT_PENDING` | Kết quả đã được xác minh; khớp ý định, số tiền và loại tiền | `PAID` |
+| Edit line items | `DRAFT` | Authorized editor; valid data | New content, increment `contentVersion` |
+| Submit for approval | `DRAFT` | Has line items; valid price/quote; valid total | `SUBMITTED` |
+| Return for edit | `SUBMITTED` | Actor permitted; payment not yet started | `DRAFT` |
+| Approve | `SUBMITTED` | Right tenant, department, limit; no self-approval; matching version | `APPROVED` |
+| Request payment | `APPROVED` | Approval evidence matches content; no existing payment intent | `PAYMENT_PENDING` |
+| Confirm paid | `PAYMENT_PENDING` | Result verified; matches intent, amount, and currency | `PAID` |
 
-Mỗi đường chuyển cần có điều kiện tường minh. Việc biểu diễn `state` bằng enum chỉ giới hạn tên trạng thái; nó không tự ngăn `DRAFT` chuyển thẳng thành `PAID` qua một hàm cập nhật chung.
+Every transition needs explicit conditions. Representing `state` with an enum only constrains state names; it does not prevent `DRAFT` from jumping directly to `PAID` through a generic update method.
 
-Trong mô hình này, nội dung đã duyệt không được chỉnh sửa trực tiếp. Nếu doanh nghiệp muốn cho phép sửa, phải bổ sung luồng thu hồi hoặc vô hiệu hóa phê duyệt, kiểm soát việc thanh toán đã bắt đầu hay chưa và yêu cầu duyệt lại khi cần.
+In this model, approved content cannot be edited directly. If the business wants to allow edits, you must add a flow to revoke or invalidate approval, control whether payment has already begun, and require re-approval as needed.
 
-### 6.1. Phê duyệt phải gắn với nội dung, không chỉ với mã đối tượng
+### 6.1. Approval must bind to content, not just object ID
 
-Hai biến phiên bản có mục đích khác nhau:
+Two version variables serve different purposes:
 
-- `contentVersion`: tăng khi nội dung có ý nghĩa với quyết định duyệt thay đổi, như dòng hàng, tổng tiền hoặc đối tượng thụ hưởng.
-- `rowVersion`: tăng theo các lần ghi bản ghi để phát hiện xung đột kỹ thuật khi dùng optimistic locking.
+- `contentVersion`: increments when content meaningful to the approval decision changes, such as line items, total, or beneficiary.
+- `rowVersion`: increments on record writes to detect technical conflicts when using optimistic locking.
 
-Chuyển từ `SUBMITTED` sang `APPROVED` có thể tăng `rowVersion` nhưng không làm thay đổi `contentVersion`. Bằng chứng duyệt giữ `approvedContentVersion = contentVersion` tại thời điểm duyệt.
+Transitioning from `SUBMITTED` to `APPROVED` may increment `rowVersion` without changing `contentVersion`. Approval evidence retains `approvedContentVersion = contentVersion` at the moment of approval.
 
-Trường `expectedContentVersion` trong lệnh duyệt cho biết phiên bản mà người duyệt đã xem. Máy chủ so sánh với dữ liệu hiện hành; không dùng nó để thay thế phiên bản trong cơ sở dữ liệu. Nếu nội dung đổi, người duyệt phải xem và xác nhận lại thay vì ứng dụng tự động lấy phiên bản mới để thử lại lệnh cũ.
+The `expectedContentVersion` field in the approve command indicates the version the approver reviewed. The server compares it against current data; never use it to overwrite the version in the database. If content changed, the approver must review and reconfirm rather than the application automatically retrying the old command with the new version.
 
-Nguyên tắc gắn xác nhận với dữ liệu trọng yếu của giao dịch cũng xuất hiện trong [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html). Với đề nghị mua hàng này, dữ liệu trọng yếu bao gồm nội dung mua, tổng tiền, loại tiền và phiên bản nội dung.
+The principle of binding authorization to critical transaction data also appears in the [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html). For this purchase request, critical data includes purchased items, total, currency, and content version.
 
-## 7. Ví dụ Java: gom điều kiện vào thao tác nghiệp vụ
+## 7. Java example: centralizing conditions inside the business operation
 
-Đoạn sau tập trung vào quyết định duyệt. Đây là phần trích của mô hình, chưa bao gồm constructor, truy vấn dữ liệu, transaction, ánh xạ HTTP hoặc cơ chế xác thực.
+The snippet below focuses on the approval decision. It is an excerpt of the model, omitting constructors, data queries, transactions, HTTP mapping, or authentication mechanisms.
 
-Các import cần dùng là `java.time.Instant` và `java.util.UUID`. Constructor của `PurchaseRequest` được giả định đã bảo đảm tổng tiền dương, phiên bản hợp lệ và các định danh bắt buộc không rỗng. `ApprovalAuthority` chỉ được tạo từ dữ liệu phân quyền do máy chủ quản lý.
+Required imports are `java.time.Instant` and `java.util.UUID`. `PurchaseRequest`'s constructor is assumed to guarantee positive totals, valid versions, and non-null required identifiers. `ApprovalAuthority` is constructed solely from server-managed authorization data.
 
 ```java
 record Actor(UUID userId, UUID tenantId) {}
@@ -278,7 +278,7 @@ final class PurchaseRequest {
     private PurchaseState state;
     private ApprovalEvidence approval;
 
-    // Constructor và các thao tác khác được lược bỏ.
+    // Constructor and other operations omitted.
     ApprovalEvidence approve(
             Actor actor,
             ApprovalAuthority authority,
@@ -316,59 +316,59 @@ final class PurchaseRequest {
 }
 ```
 
-Điểm cần quan sát:
+Key observations:
 
-1. Tất cả điều kiện được kiểm tra trước khi thay đổi trạng thái.
-2. Lệnh duyệt không nhận `approvedBy`, tổng tiền hoặc hạn mức do máy khách tự khai.
-3. Bằng chứng gắn người duyệt, thời điểm, phiên bản nội dung và phiên bản chính sách.
-4. Không có hàm công khai `setState(APPROVED)` để các đường gọi khác bỏ qua điều kiện.
-5. Các mã lý do được dùng để xử lý và kiểm thử; lớp API quyết định chi tiết nào được trả cho người gọi để tránh lộ thông tin đối tượng ngoài quyền.
+1. All conditions are checked before mutating state.
+2. The approve command does not accept client-declared `approvedBy`, total, or limit.
+3. Evidence binds approver, timestamp, content version, and policy version.
+4. There is no public `setState(APPROVED)` method for other call paths to bypass checks.
+5. Reason codes are used for handling and testing; the API layer decides which details are exposed to callers to avoid disclosing out-of-scope objects.
 
-Đối tượng `Actor` đơn thuần không chứng minh người dùng đã xác thực. Lớp tiếp nhận yêu cầu phải dựng nó từ ngữ cảnh đã xác minh, đồng thời xác nhận người dùng được thao tác trong tổ chức tương ứng. Tương tự, lớp điều phối phải bảo đảm bản ghi thẩm quyền thuộc đúng người gọi và tổ chức, không ghép nhầm kết quả của người khác.
+The `Actor` object alone does not prove the user is authenticated. The request-intake layer must construct it from verified context while confirming the user may act in the corresponding organization. Similarly, the orchestration layer must ensure the authority record belongs to the right caller and tenant, not mistakenly pairing another user's authority.
 
-Quan trọng hơn, đoạn Java trên **chưa giải quyết cạnh tranh giữa hai tiến trình**. Hai bản sao trong bộ nhớ có thể cùng thấy `SUBMITTED`. Việc thực thi kiểm soát chỉ hoàn chỉnh khi gắn quyết định với cách ghi nhất quán ở cơ sở dữ liệu.
+More importantly, the Java snippet above **does not yet resolve contention between two processes**. Two in-memory copies could both observe `SUBMITTED`. Control enforcement is only complete when the decision is paired with consistent database persistence.
 
-## 8. Kiểm tra và thay đổi phải thuộc cùng ranh giới nhất quán
+## 8. Checks and mutations must share a consistency boundary
 
-### 8.1. Vì sao kiểm tra đúng vẫn có thể cho kết quả sai?
+### 8.1. Why valid checks can still yield wrong outcomes
 
-Giả sử hai yêu cầu A và B cùng đọc một đề nghị ở trạng thái `SUBMITTED`:
+Suppose two requests A and B both read a request in `SUBMITTED` state:
 
 ```text
-A: đọc SUBMITTED
-B: đọc SUBMITTED
-A: kiểm tra quyền và hạn mức → đạt
-B: kiểm tra quyền và hạn mức → đạt
-A: ghi APPROVED và một quyết định duyệt
-B: ghi APPROVED và một quyết định duyệt khác
+A: reads SUBMITTED
+B: reads SUBMITTED
+A: checks permissions and limit → passes
+B: checks permissions and limit → passes
+A: writes APPROVED and one approval decision
+B: writes APPROVED and another approval decision
 ```
 
-Trạng thái cuối vẫn có thể là `APPROVED`, nhưng hệ thống đã chấp nhận hai quyết định, phát hai sự kiện hoặc kích hoạt hai tác vụ. Chỉ kiểm tra trạng thái cuối sẽ bỏ sót sai phạm này.
+The final state may still be `APPROVED`, yet the system accepted two decisions, emitted two events, or triggered two downstream jobs. Inspecting only the final state misses this violation.
 
-Một transaction giúp nhóm các thay đổi thành một đơn vị commit/rollback. Khả năng ngăn lịch chạy trên còn phụ thuộc mức cô lập, truy vấn, khóa, kiểm tra phiên bản và ràng buộc được sử dụng. Không nên coi việc “đã đặt transaction” là bằng chứng đủ cho mọi bất biến.
+A transaction groups changes into a commit/rollback unit. Whether it prevents the interleaving above still depends on isolation level, queries, locks, version checks, and constraints used. Simply "having a transaction" should not be treated as sufficient proof for every invariant.
 
-### 8.2. Cách 1: khóa bản ghi rồi quyết định trong transaction
+### 8.2. Approach 1: lock the record then decide inside the transaction
 
-Luồng điều phối khái niệm:
+Conceptual orchestration flow:
 
 ```text
 BEGIN TRANSACTION
-  1. Tải đề nghị theo (tenant_id, id) và khóa ghi bản ghi cha.
-  2. Tải dữ liệu cần thiết và thẩm quyền đúng người, đúng tổ chức.
-  3. Kiểm tra tính hiệu lực của chính sách theo yêu cầu của sản phẩm.
-  4. Gọi request.approve(...).
-  5. Lưu trạng thái và bằng chứng duyệt.
-  6. Lưu sự kiện nghiệp vụ/outbox nếu cần thông báo sau commit.
+  1. Load request by (tenant_id, id) and write-lock the parent record.
+  2. Load required data and authority matching the exact actor and tenant.
+  3. Check policy validity as required by the product.
+  4. Call request.approve(...).
+  5. Save state and approval evidence.
+  6. Save business event / outbox if post-commit notification is needed.
 COMMIT
 ```
 
-Đây là giao ước giữa các đường ghi: mọi thao tác thay đổi cùng đề nghị, bao gồm dòng hàng, phải tôn trọng cùng chiến lược khóa hoặc phiên bản. Khóa bản ghi cha không tự ngăn một câu lệnh khác sửa trực tiếp dòng hàng nếu đường ghi đó không phối hợp.
+This is a contract across write paths: every operation mutating the same request, including line items, must obey the same locking or versioning strategy. Locking the parent record does not stop another SQL statement from directly editing line items if that write path does not coordinate.
 
-Nếu chính sách yêu cầu việc thu hồi quyền có hiệu lực trước mọi quyết định chưa commit, cần đồng bộ cả việc thay đổi thẩm quyền, chẳng hạn bằng khóa hoặc cơ chế phiên bản và kiểm tra xung đột phù hợp. Chỉ đọc hạn mức vào một biến trong transaction không tự khóa được chính sách ở một hệ thống khác.
+If policy requires permission revocations to take effect before any uncommitted decision, authority updates must also be synchronized—for example via locks or version checks and conflict handling. Merely reading a limit into a transaction variable does not lock policy in another system.
 
-### 8.3. Cách 2: cập nhật có điều kiện và kiểm tra số dòng
+### 8.3. Approach 2: conditional update and row-count check
 
-SQL minh họa dưới đây là một phần của thao tác duyệt. Các tham số `actor_id`, tổ chức, phòng ban được phép duyệt, hạn mức và phiên bản chính sách phải được lấy từ ngữ cảnh và dữ liệu đáng tin, sau khi kiểm tra thẩm quyền.
+The illustrative SQL below is part of the approval operation. Parameters `actor_id`, tenant, authorized department, limit, and policy version must come from trusted context and data after authority checks.
 
 ```sql
 UPDATE purchase_request
@@ -387,22 +387,22 @@ WHERE id = :request_id
   AND total_vnd <= :approval_limit_vnd;
 ```
 
-Quy ước xử lý:
+Handling rules:
 
-- `affectedRows = 1`: việc chuyển trạng thái đạt điều kiện; tiếp tục lưu bằng chứng và các thay đổi liên quan trong cùng transaction.
-- `affectedRows = 0`: không được báo duyệt thành công; có thể do không có đối tượng phù hợp, sai quyền, sai trạng thái, vượt hạn mức hoặc xung đột.
-- Nếu ghi bằng chứng thất bại, rollback cả chuyển trạng thái.
+- `affectedRows = 1`: transition satisfied conditions; continue saving evidence and related changes in the same transaction.
+- `affectedRows = 0`: do not report approval success; may be due to missing target, missing permission, wrong state, limit exceeded, or conflict.
+- If saving evidence fails, roll back the state transition as well.
 
-Không nhất thiết trả cho người gọi mọi nguyên nhân phân biệt được trong nội bộ. Cũng không được bắt lỗi xung đột rồi ghi lại bằng một câu `UPDATE` không điều kiện.
+You do not need to expose every internal distinction to the caller. Nor should you catch a conflict and blindly overwrite with an unconditional `UPDATE`.
 
-Câu SQL bảo vệ những điều kiện nằm trong nó; tính mới và tính đúng của thẩm quyền vẫn cần được giải quyết ở lớp điều phối. Khóa bản ghi, optimistic locking và cập nhật có điều kiện là những công cụ có thể kết hợp theo bất biến cần bảo vệ, không phải một công thức duy nhất cho mọi thao tác.
+The SQL protects the conditions embedded in it; freshness and correctness of authority still must be resolved in the orchestration layer. Row locking, optimistic locking, and conditional updates are tools to combine according to the invariant being protected, not a one-size-fits-all recipe for every operation.
 
-### 8.4. Ràng buộc dữ liệu bổ sung một lớp phòng vệ
+### 8.4. Data constraints add another layer of defense
 
-Với mô hình trong bài, một số ràng buộc có thể biểu diễn tại cơ sở dữ liệu:
+For the model in this lesson, several constraints can be expressed at the database level:
 
 ```sql
--- Giả định requester_id, content_version và state đều NOT NULL.
+-- Assumes requester_id, content_version, and state are NOT NULL.
 ALTER TABLE purchase_request
 ADD CONSTRAINT ck_positive_total CHECK (total_vnd > 0);
 
@@ -421,148 +421,148 @@ ADD CONSTRAINT ck_approval_matches_content CHECK (
     )
 );
 
--- Giả định các cột trong khóa bên dưới đều NOT NULL.
+-- Assumes columns in the key below are NOT NULL.
 ALTER TABLE payment_intent
 ADD CONSTRAINT uq_one_payment_intent_per_request
 UNIQUE (tenant_id, purchase_request_id);
 ```
 
-`total_vnd` cũng phải có `NOT NULL`; kiểm tra `> 0` không thay thế kiểm tra bắt buộc có dữ liệu. Khi triển khai thực tế, phải bảo đảm dữ liệu hiện có đáp ứng ràng buộc trước khi thêm chúng.
+`total_vnd` must also be `NOT NULL`; a `> 0` check does not replace requiring non-null data. In production migrations, ensure existing rows satisfy constraints before adding them.
 
-Các ràng buộc trên chưa thể hiện đầy đủ quyền theo phòng ban, lịch sử chuyển trạng thái hoặc tổng các dòng hàng. Một dòng dữ liệu có hình dạng hợp lệ vẫn có thể được tạo ra qua một bước chuyển trái phép. Vì vậy, ràng buộc cơ sở dữ liệu bổ sung cho thao tác nghiệp vụ, không thay thế toàn bộ thao tác đó.
+These constraints cannot fully express department-level permissions, state transition history, or line-item sums. A validly shaped row could still be produced via an unauthorized transition. Therefore, database constraints complement business operations rather than replacing them.
 
-## 9. Idempotency bảo vệ cùng một ý định trước retry
+## 9. Idempotency protects the same intent against retries
 
-Máy khách có thể không nhận được phản hồi dù máy chủ đã commit. Khi người dùng bấm lại hoặc thư viện tự gửi lại, hệ thống phải phân biệt **gửi lại cùng một ý định** với **tạo một ý định mới**.
+Clients may miss a response even though the server committed. When a user clicks again or a library retries automatically, the system must distinguish **resending the same intent** from **creating a new intent**.
 
-Trong bài này, idempotency có nghĩa là việc xử lý lại cùng một yêu cầu đã được định danh không tạo thêm tác dụng nghiệp vụ. Phản hồi HTTP giữa các lần gọi không bắt buộc giống hệt từng byte; điều cần giữ là hợp đồng đã công bố và kết quả nghiệp vụ.
+In this lesson, idempotency means that reprocessing an already-identified request produces no additional business side effects. HTTP responses across calls do not have to be byte-for-byte identical; what must hold are the published contract and the business outcome.
 
-### 9.1. Hai loại định danh giải quyết hai vấn đề khác nhau
+### 9.1. Two kinds of identifiers solve two different problems
 
-| Cơ chế | Xác định điều gì? | Ví dụ |
+| Mechanism | What does it identify? | Example |
 | --- | --- | --- |
-| Idempotency key | Những lần gọi nào là retry của cùng một ý định | Gửi lại lệnh tạo thanh toán với cùng khóa và cùng tham số |
-| Khóa nghiệp vụ duy nhất | Kết quả nào chỉ được tồn tại một lần theo chính sách | Chỉ một `payment_intent` cho mỗi đề nghị trong mô hình này |
+| Idempotency key | Which calls are retries of the same intent | Resending create-payment command with same key and same parameters |
+| Unique business key | Which outcome may exist only once per policy | At most one `payment_intent` per purchase request in this model |
 
-Hai người có thể gửi hai khóa idempotency khác nhau cho cùng một đề nghị. Chỉ kiểm tra khóa HTTP sẽ không ngăn được việc tạo hai ý định thanh toán. Ràng buộc `(tenant_id, purchase_request_id)` và kiểm soát trạng thái mới bảo vệ điều kiện một ý định cho một đề nghị.
+Two users can send two different idempotency keys for the same purchase request. Checking only the HTTP key will not stop creating two payment intents. The `(tenant_id, purchase_request_id)` constraint and state control are what enforce one intent per request.
 
-Ngược lại, chỉ có ràng buộc nghiệp vụ mà không có hợp đồng retry có thể khiến máy khách không biết lần gọi trước đã thành công hay chưa. Hai cơ chế nên được thiết kế cùng nhau.
+Conversely, having only a business uniqueness constraint without a retry contract can leave clients unable to tell whether their previous call succeeded. Both mechanisms should be designed together.
 
-### 9.2. Một bản ghi idempotency cần đủ ngữ cảnh
+### 9.2. An idempotency record needs sufficient context
 
-Có thể dùng định danh lưu trữ:
+A storage identifier can be used:
 
 ```text
 (tenant_id, actor_id, operation, idempotency_key)
 ```
 
-với ràng buộc duy nhất trên bộ giá trị đó. Bản ghi chứa thêm:
+with a unique constraint on that tuple. The record additionally stores:
 
-- Dấu vân tay của yêu cầu, bao gồm đối tượng đích và các tham số có ý nghĩa nghiệp vụ.
-- Trạng thái xử lý như `IN_PROGRESS` hoặc `COMPLETED`.
-- Mã thao tác nghiệp vụ hoặc mã kết quả đã được lưu bền vững.
-- Thời điểm tạo và chính sách lưu giữ phục vụ retry, phục hồi, đối soát.
+- Request fingerprint covering target object and business-significant parameters.
+- Processing state such as `IN_PROGRESS` or `COMPLETED`.
+- Persisted business operation ID or result code.
+- Creation timestamp and retention policy for retries, recovery, and reconciliation.
 
-Dấu vân tay cần được tính từ biểu diễn có quy ước rõ ràng; không nên để việc đổi thứ tự thuộc tính JSON vô tình biến cùng một ý định thành yêu cầu khác. Đồng thời, không được bỏ sót những trường như mã đề nghị, số tiền, loại tiền hoặc phiên bản có ảnh hưởng đến ý nghĩa thao tác.
+The fingerprint should be computed from a canonical representation; do not let JSON property reordering accidentally turn the same intent into a different request. Equally, do not omit fields like request ID, amount, currency, or version that affect operation meaning.
 
-### 9.3. Hợp đồng xử lý
+### 9.3. Processing contract
 
 ```text
-1. Xác thực người gọi và kiểm tra quyền truy cập đối tượng đích.
-2. Chiếm bản ghi idempotency bằng cơ chế nguyên tử có khóa duy nhất.
-3. Nếu khóa đã có nhưng dấu vân tay khác: từ chối tái sử dụng sai.
-4. Nếu khóa đã hoàn tất: trả kết quả phù hợp sau kiểm tra quyền.
-5. Nếu một lượt khác đang xử lý: trả trạng thái chờ/xung đột theo hợp đồng;
-   không chạy thêm một bản sao độc lập.
-6. Nếu lượt này sở hữu thao tác: kiểm tra quy tắc và thực hiện thay đổi.
-7. Lưu kết quả và trạng thái idempotency nhất quán với thay đổi nội bộ.
+1. Authenticate caller and verify access permission to target object.
+2. Claim idempotency record atomically via unique key constraint.
+3. If key exists with a different fingerprint: reject improper reuse.
+4. If key is completed: return appropriate result after permission check.
+5. If another attempt is in progress: return pending/conflict status per contract;
+   do not run an independent duplicate.
+6. If this attempt owns the operation: evaluate rules and apply changes.
+7. Persist result and idempotency state consistently with internal changes.
 ```
 
-Với thao tác chỉ ghi một cơ sở dữ liệu, có thể đưa việc nhận khóa, thay đổi nghiệp vụ và lưu kết quả vào cùng transaction. Nếu chủ động lưu `IN_PROGRESS` trước trong một transaction riêng, phải có quy trình phục hồi trường hợp tiến trình dừng giữa chừng; không được mặc định một bản ghi cũ nghĩa là thao tác chưa xảy ra.
+For operations writing only to a single database, claiming the key, applying business changes, and saving the result can live in the same transaction. If you proactively persist `IN_PROGRESS` first in a separate transaction, you must have a recovery process for mid-flight crashes; never assume an old record means the operation never happened.
 
-Sở hữu khóa idempotency không tạo ra quyền truy cập. Không trả kết quả lưu sẵn cho người chưa được phép xem đối tượng. Nếu quyền của người gọi thay đổi, chính sách đọc kết quả phải xử lý thay đổi đó.
+Possessing an idempotency key does not grant access rights. Never return stored results to someone not permitted to view the object. If caller permissions change, result-reading policy must handle that change.
 
-Thời hạn giữ khóa phải phù hợp cửa sổ retry. Khi bản ghi hết hạn, khóa nghiệp vụ và lịch sử thao tác vẫn cần bảo vệ quy tắc không thanh toán trùng; xóa khóa HTTP không được mở lại quyền tạo thanh toán cho cùng đề nghị.
+Key retention must fit the retry window. Once records expire, business keys and operation history must still guard against duplicate payments; deleting an HTTP key must never reopen eligibility to create payments for the same request.
 
-## 10. Khi tác dụng phụ đi ra ngoài transaction
+## 10. When side effects cross outside the transaction
 
-Giả sử máy chủ vừa gọi cổng thanh toán, sau đó mất kết nối trước khi lưu kết quả. Có hai khả năng mà ứng dụng chưa phân biệt được: cổng chưa nhận yêu cầu, hoặc đã xử lý nhưng phản hồi bị mất.
+Suppose the server calls a payment gateway and loses connectivity before saving the result. There are two possibilities the app cannot yet distinguish: the gateway never received the request, or it processed it but the response was lost.
 
-Một transaction ở cơ sở dữ liệu ứng dụng không thể tự rollback khoản tiền đã được hệ thống ngoài xử lý. Giữ khóa cơ sở dữ liệu trong lúc gọi mạng cũng không giải quyết được khoảng trống này.
+An application database transaction cannot automatically roll back money already processed externally. Holding database locks across network calls also fails to close this gap.
 
-Thiết kế có thể tách thành các bước:
+The design can split into steps:
 
-1. Trong một transaction nội bộ, kiểm tra đề nghị đã duyệt đúng phiên bản, tạo `payment_intent` duy nhất, chuyển sang `PAYMENT_PENDING` và lưu outbox.
-2. Sau commit, worker đọc outbox và gọi hệ thống thanh toán bằng định danh ổn định cho cùng ý định. Khi nhà cung cấp hỗ trợ idempotency, tuân theo phạm vi, thời hạn và quy tắc retry của họ.
-3. Lưu kết quả đã xác minh. Chỉ chuyển sang `PAID` khi khớp đúng ý định, đối tượng, số tiền, loại tiền và điều kiện nghiệp vụ.
-4. Nếu kết quả chưa rõ, thực hiện truy vấn hoặc đối soát bằng định danh đã lưu. Không tạo một ý định mới chỉ vì timeout.
-5. Xử lý callback hoặc sự kiện lặp mà không lặp lại hiệu ứng; kiểm tra nguồn gửi và sự liên kết giữa sự kiện với thao tác đang chờ.
+1. In an internal transaction, verify the request is approved at the matching version, create a unique `payment_intent`, transition to `PAYMENT_PENDING`, and write an outbox record.
+2. Post-commit, a worker reads the outbox and calls the payment system with a stable identifier for the same intent. When the provider supports idempotency, follow their scope, TTL, and retry rules.
+3. Persist the verified outcome. Only transition to `PAID` when matching the exact intent, object, amount, currency, and business rules.
+4. If the outcome is unknown, query or reconcile using the saved identifier. Never create a new intent simply due to a timeout.
+5. Handle duplicate callbacks or events without duplicating effects; verify sender origin and link events to pending operations.
 
-Outbox giúp giữ nhất quán giữa thay đổi dữ liệu nội bộ và ý định phát sự kiện. Nó không tự bảo đảm bên nhận chỉ xử lý một lần. Worker có thể gửi lại sau lỗi; phía nhận hoặc cơ chế đối soát phải có cách chống hiệu ứng trùng.
+The outbox maintains consistency between internal data changes and intent to emit events. It does not automatically make delivery once-only. Workers can resend after errors; receivers or reconciliation must handle deduplication.
 
-Với sự kiện đến sai thứ tự, áp dụng quy tắc chuyển trạng thái và phiên bản tương ứng. Một thông báo cũ không được kéo `PAID` về `PAYMENT_PENDING`. Thông báo thất bại đến muộn cũng không được tự ý xóa bằng chứng của một thanh toán đã được xác nhận.
+For out-of-order events, apply state-transition and version rules. A stale message must not pull `PAID` back to `PAYMENT_PENDING`. A late failure notification also must not arbitrarily erase evidence of a confirmed payment.
 
-## 11. Một quy tắc phải được bảo vệ trên mọi đường thực hiện
+## 11. A rule must be enforced on every execution path
 
-Thao tác duyệt có thể được kích hoạt bởi:
+Approval can be triggered by:
 
-- API cho giao diện web và ứng dụng di động.
-- Công cụ quản trị hoặc chức năng duyệt hàng loạt.
-- Job nền, bộ tiếp nhận sự kiện hoặc tích hợp nội bộ.
-- Tác vụ vận hành được cấp quyền đặc biệt.
+- Web UI and mobile app APIs.
+- Admin tools or bulk approval features.
+- Background jobs, event consumers, or internal integrations.
+- Privileged operational tasks.
 
-Nếu chỉ controller của giao diện web gọi `approve(...)`, còn job nền ghi trực tiếp `state = APPROVED`, kiểm soát có đường bị bỏ qua. Cần xác định tất cả đường có thể gây ra cùng thay đổi nghiệp vụ và đưa chúng qua một điểm quyết định chung hoặc các cơ chế thực thi có tính tương đương được chứng minh.
+If only the web controller calls `approve(...)`, while a background job writes `state = APPROVED` directly, the control has a bypass path. Identify every path capable of causing the same business change and route them through a single decision point or demonstrably equivalent enforcement mechanisms.
 
 ```mermaid
 flowchart LR
-    WEB[Web API] --> APP[Thao tác ứng dụng]
-    BULK[Duyệt hàng loạt] --> APP
-    JOB[Job hoặc tích hợp] --> APP
-    APP --> AUTH[Quyền theo đối tượng và chính sách]
-    AUTH --> DOMAIN[Quy tắc và chuyển trạng thái]
-    DOMAIN --> STORE[Giao dịch và ràng buộc dữ liệu]
-    STORE --> OUTBOX[Outbox sau commit]
+    WEB[Web API] --> APP[Application operation]
+    BULK[Bulk approval] --> APP
+    JOB[Job or integration] --> APP
+    APP --> AUTH[Object and policy permissions]
+    AUTH --> DOMAIN[Rules and state transitions]
+    DOMAIN --> STORE[Transactions and data constraints]
+    STORE --> OUTBOX[Post-commit outbox]
 ```
 
-Job nền cần danh tính dịch vụ và quyền rõ ràng; “chạy nội bộ” không tự có nghĩa được bỏ mọi quy tắc. Với thao tác được thực hiện thay người dùng, phải phân biệt chủ thể kỹ thuật đang chạy với người được đại diện để quyết định quyền và ghi bằng chứng chính xác.
+Background jobs need a service identity and explicit permissions; "running internally" does not mean bypassing all rules. For operations performed on behalf of a user, distinguish the executing technical principal from the represented user to evaluate permissions and record accurate evidence.
 
-### 11.1. Ngoại lệ phải có mô hình riêng
+### 11.1. Exceptions must have their own model
 
-Nếu doanh nghiệp cần quyền xử lý khẩn cấp, hãy xác định rõ ai được dùng, trong trường hợp nào, điều kiện bổ sung, lý do bắt buộc và cách kiểm tra sau đó. Không để một cờ `skipValidation` từ request mở rộng quyền ngầm.
+If the business requires emergency override permissions, define explicitly who can use them, under what circumstances, additional conditions, mandatory justification, and post-action review. Do not let a `skipValidation` flag from a request implicitly widen permissions.
 
-Một ngoại lệ hợp lệ là thay đổi có chủ đích trong chính sách. Nó vẫn cần kiểm soát, audit và kiểm thử riêng. Tách biệt trách nhiệm cũng cần được xem xét với người quản trị, thay vì mặc định vai trò quản trị hợp thức hóa mọi thao tác.
+A valid exception is an intentional policy variation. It still requires its own controls, audit trail, and tests. Separation of duties should also be evaluated for administrators, rather than assuming an admin role legitimizes every action.
 
-### 11.2. Quy tắc động cũng là một phần của bề mặt bảo vệ
+### 11.2. Dynamic rules are also part of the protection surface
 
-Hạn mức, phòng ban được phụ trách và thời hạn báo giá có thể thay đổi. Với mỗi dữ liệu động, cần xác định:
+Limits, overseen departments, and quote expirations can change. For each piece of dynamic data, define:
 
-- Ai được thay đổi chính sách đó và thay đổi có cần duyệt không?
-- Quyết định đang xử lý sẽ dùng phiên bản chính sách nào?
-- Quyền bị thu hồi có hiệu lực đến đâu đối với thao tác đang chạy?
-- Nếu nguồn quyền không khả dụng hoặc cache đã quá hạn thì xử lý thế nào?
+- Who can modify that policy and whether changes require approval?
+- Which policy version applies to in-flight decisions?
+- How far do permission revocations apply to running operations?
+- How should the system behave if the permission source is unavailable or caches are stale?
 
-Với thao tác nhạy cảm, thiếu dữ liệu để chứng minh được phép thường phải dẫn đến từ chối hoặc trì hoãn có kiểm soát. Không lấy “không tải được quyền” làm lý do cho phép mặc định. Việc lưu `policyVersion` giúp giải thích quyết định đã được đưa ra theo chính sách nào, nhưng không tự chứng minh dữ liệu chính sách đã đủ mới.
+For sensitive operations, lacking data to prove authorization should typically result in denial or controlled deferral. Never treat "could not load permissions" as a reason to allow by default. Storing `policyVersion` helps explain which policy governed a decision, though it does not prove the policy data was fresh enough.
 
-## 12. Phạm vi của quy tắc quyết định điều nó thực sự ngăn chặn
+## 12. Rule scope determines what it actually prevents
 
-Giả sử một quản lý có hạn mức duyệt 5.000.000 VND cho mỗi đề nghị. Quy tắc này ngăn người đó duyệt **một** đề nghị 6.000.000 VND. Nó không tự ngăn ba đề nghị 2.000.000 VND cùng phục vụ một lần mua.
+Suppose a manager has an approval limit of 5,000,000 VND per request. This rule stops them from approving **one** 6,000,000 VND request. It does not stop three 2,000,000 VND requests serving a single purchase.
 
-Cần hỏi chủ sở hữu nghiệp vụ xem mục tiêu thật là:
+Ask the business owner whether the true goal is:
 
-- Giới hạn trên mỗi đề nghị.
-- Giới hạn trên một đợt mua hoặc một hợp đồng.
-- Giới hạn tổng chi trong một khoảng thời gian.
-- Hay yêu cầu chuyển cấp khi có dấu hiệu cố ý chia nhỏ giao dịch.
+- Limit per request.
+- Limit per purchase batch or contract.
+- Aggregate spending limit over a time period.
+- Or escalation when signs of intentional transaction splitting appear.
 
-Chọn sai phạm vi sẽ khiến từng yêu cầu đều tuân thủ điều kiện cục bộ nhưng kết quả tổng thể trái mục tiêu. Nếu bổ sung hạn mức tổng, cần định nghĩa khóa tổng hợp, khoảng thời gian, các trạng thái được tính vào hạn mức và cách giải phóng phần đã giữ khi hủy.
+Choosing the wrong scope makes every individual request pass local checks while violating the overall goal. If adding an aggregate limit, define the aggregation key, time window, statuses counted against the limit, and how reservations are released upon cancellation.
 
-Kiểm tra `SUM(...)` rồi thêm một đề nghị mới trong hai transaction cạnh tranh có thể cùng thấy ngân sách còn đủ. Bất biến tổng cần cơ chế đồng bộ trên cùng ngân sách hoặc mức cô lập và chiến lược retry phù hợp; khóa từng đề nghị riêng lẻ không tự bảo vệ tổng chung.
+Checking `SUM(...)` then inserting a new request in two concurrent transactions can both observe remaining budget. Aggregate invariants require synchronization on the shared budget or appropriate isolation levels and retry strategies; locking individual requests alone does not protect shared totals.
 
-Rate limit giúp hạn chế tốc độ gọi và chi phí xử lý. Nó không chứng minh người dùng có quyền, không thay cho khóa nghiệp vụ và không sửa được phạm vi chính sách chưa đúng. Người dùng gửi chậm vẫn có thể vi phạm quy tắc nếu điểm thực thi cho phép hành vi sai.
+Rate limiting restricts call frequency and processing cost. It does not prove authorization, replace business locks, or fix wrong policy scope. A slow-sending user can still break rules if the enforcement point allows invalid behavior.
 
-## 13. Bằng chứng kiểm toán cần giải thích được quyết định
+## 13. Audit evidence must explain decisions
 
-Với một lần duyệt thành công, nên truy vết được:
+For a successful approval, you should be able to trace:
 
 ```text
 correlationId, operationId
@@ -574,119 +574,119 @@ totalVnd, policyVersion
 occurredAt
 ```
 
-Chỉ ghi những trường cần thiết và phù hợp chính sách dữ liệu. Không đưa token xác thực, bí mật thanh toán hoặc toàn bộ payload nhạy cảm vào log. Quyền đọc và sửa bằng chứng cần được bảo vệ; người có quyền duyệt không mặc nhiên được quyền sửa lịch sử duyệt.
+Log only fields necessary and compliant with data policy. Never put auth tokens, payment secrets, or full sensitive payloads in logs. Read and write access to evidence must be protected; someone permitted to approve is not automatically permitted to alter approval history.
 
-Phân biệt hai loại ghi nhận:
+Distinguish two kinds of logging:
 
-- **Bằng chứng thay đổi đã commit:** lưu bản ghi quyết định hoặc audit/outbox cùng transaction để không có duyệt thành công mà mất bằng chứng bắt buộc.
-- **Dấu vết lần thử bị từ chối:** dùng cơ chế ghi nhận vẫn tồn tại khi transaction nghiệp vụ rollback; đồng thời không ghi như thể thao tác đã thành công.
+- **Evidence of committed changes:** persist decision records or audit/outbox entries in the same transaction so no successful approval lacks mandatory evidence.
+- **Trail of rejected attempts:** use a logging mechanism that survives business-transaction rollbacks, while not recording it as though the operation succeeded.
 
-Có thể giám sát tần suất tự duyệt bị chặn, lỗi phiên bản liên tục, yêu cầu ngoài tổ chức, khóa idempotency bị tái dùng với tham số khác hoặc các thao tác sát hạn mức. Những tín hiệu này hỗ trợ điều tra. Bản thân việc có log không ngăn được một lần phê duyệt trái phép nếu kiểm soát phòng ngừa còn thiếu.
+You can monitor blocked self-approval rates, repeated version errors, cross-tenant requests, idempotency keys reused with different parameters, or operations clustering near limits. These signals aid investigation. Logging itself does not prevent an unauthorized approval if preventive controls are missing.
 
-## 14. Kiểm thử theo điều bị cấm và tác dụng phụ
+## 14. Testing against prohibited outcomes and side effects
 
-Mỗi bất biến cần ít nhất một tình huống cố làm nó sai. Không chỉ kiểm tra mã phản hồi; hãy kiểm tra dữ liệu, số quyết định được ghi, sự kiện và số lần tác động ra ngoài.
+Every invariant needs at least one scenario attempting to break it. Do not check only status codes; inspect persisted data, count of recorded decisions, emitted events, and external side-effect counts.
 
-### 14.1. Ma trận kiểm thử cho ví dụ mua hàng
+### 14.1. Test matrix for the purchasing example
 
-| Tình huống | Điều đang thử vượt qua | Kết quả nghiệp vụ phải quan sát |
+| Scenario | What is being bypassed | Business outcome to observe |
 | --- | --- | --- |
-| Người tạo có vai trò quản lý gọi API duyệt chính đề nghị của mình | Tách biệt trách nhiệm | Bị từ chối; không có quyết định duyệt thành công |
-| Quản lý tổ chức A thay mã đối tượng bằng đề nghị thuộc tổ chức B | Quyền theo tổ chức | Không truy cập hoặc thay đổi được đối tượng ngoài quyền |
-| Quản lý đúng tổ chức nhưng sai phòng ban gọi duyệt | Quyền theo quan hệ đối tượng | Bị từ chối; trạng thái giữ nguyên |
-| Gọi duyệt trực tiếp khi đề nghị còn `DRAFT` | Trình tự bắt buộc | Không chuyển sang `APPROVED` |
-| Tổng tiền lớn hơn hạn mức một đơn vị tiền | Biên hạn mức | Bị từ chối; tại đúng hạn mức được phép nếu các điều kiện khác đạt |
-| Gửi `expectedContentVersion = 7` trong khi hiện tại là 8 | Nội dung được duyệt | Bị từ chối và cần xem lại nội dung |
-| Chèn `approvedBy` hoặc `state` vào JSON của API sửa bản nháp | Khả năng gán trường trái phép | Không ghi được trường hệ thống; từ chối hoặc bỏ qua theo hợp đồng API |
-| Hai transaction cùng duyệt một đề nghị | Tính nguyên tử của chuyển trạng thái | Tối đa một quyết định mới được chấp nhận; không có hai sự kiện duyệt mới |
-| Retry cùng khóa và cùng tham số sau khi mất phản hồi | Gửi lại cùng ý định | Truy xuất được kết quả theo hợp đồng; không có thêm tác dụng nghiệp vụ |
-| Tái dùng cùng khóa nhưng đổi mã đề nghị hoặc tham số quan trọng | Ràng buộc khóa với nội dung | Bị từ chối do xung đột ý nghĩa yêu cầu |
-| Dùng hai khóa khác nhau để thanh toán cùng một đề nghị | Tính duy nhất theo nghiệp vụ | Chỉ có một ý định thanh toán theo mô hình |
-| Gửi lại callback thanh toán đã xử lý | Chống hiệu ứng sự kiện trùng | Không ghi nhận thêm một lần trả tiền hoặc phát hàng trùng |
-| Tiến trình dừng sau khi bên ngoài xử lý nhưng trước khi lưu kết quả | Phục hồi trạng thái chưa rõ | Tra cứu/đối soát cùng ý định; không tự tạo lần thanh toán mới |
-| Nguồn phân quyền không cung cấp được dữ liệu cần thiết | Cách xử lý khi thiếu căn cứ cho phép | Từ chối hoặc trì hoãn theo hợp đồng; không duyệt mặc định |
+| Creator with manager role calls API to approve own request | Separation of duties | Rejected; no successful approval decision |
+| Tenant A manager swaps ID for Tenant B request | Tenant-scoped permissions | Cannot access or modify out-of-scope object |
+| Manager in right tenant but wrong department calls approve | Object-relationship permissions | Rejected; state unchanged |
+| Call approve directly while request is still `DRAFT` | Mandatory sequence | Does not transition to `APPROVED` |
+| Total exceeds limit by one currency unit | Limit boundary | Rejected; permitted at exact limit if other conditions pass |
+| Send `expectedContentVersion = 7` when current is 8 | Approved content binding | Rejected and requires reviewing content again |
+| Inject `approvedBy` or `state` into draft-edit JSON | Unauthorized field assignment | System fields not written; rejected or ignored per API contract |
+| Two transactions approve same request concurrently | Atomicity of state transition | At most one new decision accepted; not two approval events |
+| Retry with same key and same params after lost response | Resending same intent | Stored result returned per contract; no extra business effects |
+| Reuse same key but change request ID or key params | Key binding to content | Rejected due to request-meaning conflict |
+| Use two different keys to pay same request | Business uniqueness | Only one payment intent per model |
+| Resend already-processed payment callback | Duplicate-event protection | No second payment or duplicate fulfillment recorded |
+| Process crashes after external processing but before saving result | Unknown-outcome recovery | Query/reconcile same intent; no new payment created |
+| Authorization source fails to provide required data | Handling insufficient basis to allow | Rejected or deferred per contract; never approved by default |
 
-Đối với mọi trường hợp bị từ chối trước thay đổi, xác minh thêm rằng tổng tiền, người duyệt và trạng thái chưa bị ghi dở. Nếu có log từ chối, log phải ghi đúng kết quả và không tạo sự kiện thành công giả.
+For every case rejected prior to mutation, verify further that total, approver, and state were not partially written. If rejection logs exist, they must record the right outcome and produce no false success events.
 
-### 14.2. Chọn đúng tầng kiểm thử
+### 14.2. Choosing the right testing layer
 
-**Kiểm thử đơn vị** phù hợp cho bảng quyết định và quy tắc trong `approve(...)`: tự duyệt, sai trạng thái, vượt hạn mức, sai phiên bản. Có thể truyền thời gian cố định và dữ liệu chính sách rõ ràng để kết quả tái lập được.
+**Unit tests** fit decision tables and rules in `approve(...)`: self-approval, invalid state, exceeded limit, wrong version. Fixed clocks and explicit policy data keep results reproducible.
 
-**Kiểm thử tích hợp với cơ sở dữ liệu** xác minh khóa, ràng buộc duy nhất, rollback và cập nhật có điều kiện. Hai yêu cầu cạnh tranh cần dùng transaction hoặc kết nối độc lập và điểm đồng bộ có chủ đích. Mock repository hoặc chèn một khoảng `sleep` không chứng minh được hành vi cạnh tranh của cơ sở dữ liệu thật.
+**Database integration tests** verify locks, unique constraints, rollbacks, and conditional updates. Two concurrent requests must use independent transactions or connections and deliberate synchronization barriers. Mock repositories or inserting `sleep` intervals do not prove real database concurrency behavior.
 
-**Kiểm thử API** xác minh danh tính được dựng từ ngữ cảnh xác thực, phạm vi tổ chức được kiểm tra, trường hệ thống không bị gán từ JSON và mọi endpoint đều đi qua kiểm soát.
+**API tests** verify identity is derived from auth context, tenant scope is checked, system fields are not bound from JSON, and every endpoint passes through controls.
 
-**Kiểm thử phục hồi và tích hợp ngoài** mô phỏng mất phản hồi, sự kiện trùng, sự kiện sai thứ tự và tiến trình dừng tại các khoảng trống quan trọng. Kết quả cần được đối chiếu với số ý định và tác dụng nghiệp vụ thực tế, không chỉ số phản hồi thành công.
+**Recovery and external-integration tests** simulate lost responses, duplicate events, out-of-order events, and process crashes across critical gaps. Results must be reconciled against actual intent counts and business effects, not just success response counts.
 
-### 14.3. Kiểm tra chuỗi hành động
+### 14.3. Testing action sequences
 
-Một quy tắc có thể chỉ bị phá sau nhiều hành động. Có thể sinh hoặc liệt kê các chuỗi như gửi duyệt, trả về, sửa, gửi lại, duyệt, retry và thanh toán, rồi kiểm tra các thuộc tính:
+A rule might only break after multiple actions. You can generate or enumerate sequences such as submit, return, edit, resubmit, approve, retry, and pay, then check properties:
 
 ```text
-Với mọi đề nghị có phê duyệt hiện hành:
-  người duyệt khác người tạo
-  phiên bản được duyệt bằng phiên bản nội dung hiện tại
+For every request with an active approval:
+  approver != creator
+  approvedVersion == current contentVersion
 
-Với mọi đề nghị PAID:
-  tồn tại bằng chứng duyệt khớp nội dung
-  tồn tại kết quả thanh toán đã xác minh cho đúng ý định
+For every PAID request:
+  matching approval evidence exists for content
+  verified payment result exists for the exact intent
 
-Với mỗi đề nghị trong mô hình không thanh toán từng phần:
-  số payment_intent không vượt quá 1
+For every request in the non-partial-payment model:
+  payment_intent count <= 1
 ```
 
-Các thuộc tính trên là tiêu chí quan sát cho mô hình đang học. Nếu bổ sung sửa đổi sau duyệt, nhiều cấp duyệt hoặc nhiều lần thanh toán, phải cập nhật thuộc tính và trạng thái tương ứng, thay vì tiếp tục dùng kiểm tra cũ đã không còn đúng nghĩa.
+These properties are observation criteria for the current learning model. If you add post-approval edits, multi-level approvals, or multiple payments, update properties and states accordingly rather than keeping stale checks that no longer fit the business meaning.
 
-## 15. Những cách triển khai dễ tạo cảm giác đã an toàn
+## 15. Implementations that easily create a false sense of security
 
-| Cách làm | Khoảng trống còn lại | Cách hoàn thiện |
+| Practice | Remaining gap | How to complete it |
 | --- | --- | --- |
-| Ẩn nút duyệt trên UI | Gọi API trực tiếp vẫn được | Thực thi điều kiện trong thao tác phía máy chủ |
-| Kiểm tra `ROLE_MANAGER` | Chưa biết đúng tổ chức, phòng ban hay quan hệ người tạo | Kết hợp quyền với đối tượng và trạng thái cụ thể |
-| Chỉ kiểm tra số lượng và mã sản phẩm | Giá, tổng tiền hoặc phiên bản có thể sai ý nghĩa | Tính và ràng buộc dữ liệu giá trị từ nguồn được chấp nhận |
-| Dùng enum cho trạng thái | Vẫn có thể nhảy bước bằng setter hoặc SQL trực tiếp | Giới hạn thao tác và kiểm tra từng chuyển trạng thái |
-| Chỉ kiểm tra rồi ghi bằng hai thao tác rời | Hai yêu cầu có thể cùng vượt qua kiểm tra | Chọn transaction và cơ chế đồng bộ đúng bất biến |
-| Khóa trong một đối tượng Java | Tiến trình hoặc máy chủ khác không chịu khóa đó | Dùng cơ chế điều phối chia sẻ phù hợp, thường ở nơi lưu dữ liệu |
-| Chỉ dùng idempotency key | Khóa mới có thể tạo cùng kết quả trái phép | Thêm điều kiện duy nhất theo nghiệp vụ và kiểm soát trạng thái |
-| Chỉ thêm audit log | Vi phạm có thể đã xảy ra | Đặt kiểm soát phòng ngừa trước tác dụng phụ |
-| Cho API nội bộ bỏ qua điều kiện | Đường gọi nội bộ trở thành đường lách | Gắn quyền và quy tắc vào cùng thao tác nghiệp vụ |
-| Tự thử lại mọi lỗi bằng dữ liệu mới nhất | Có thể thực hiện nội dung người dùng chưa xác nhận | Phân biệt lỗi kỹ thuật có thể retry với thay đổi ý nghĩa cần xác nhận lại |
+| Hide approve button in UI | API can still be called directly | Enforce conditions in server-side operation |
+| Check `ROLE_MANAGER` | Doesn't verify organization, department, or creator relationship | Combine permission with specific object and state |
+| Validate only quantity and product ID | Price, total, or version can lack valid meaning | Compute and bind value data from accepted sources |
+| Use enum for status | Steps can still be skipped via setters or direct SQL | Restrict operations and validate every state transition |
+| Check then write as two separate operations | Two requests can both pass the check | Choose transactions and synchronization matching the invariant |
+| Lock inside a Java object | Other processes or servers don't share that lock | Use appropriate shared coordination, usually at the data store |
+| Rely solely on idempotency keys | A new key can still produce the same unauthorized effect | Add business uniqueness conditions and state control |
+| Rely solely on audit logs | Violation may already have happened | Place preventive controls before side effects |
+| Let internal APIs skip checks | Internal paths become bypass paths | Bind permissions and rules into the shared business operation |
+| Auto-retry every error with latest data | May execute content the user never confirmed | Distinguish technical errors safe to retry from semantic changes needing reconfirmation |
 
-## 16. Mẫu áp dụng khi thiết kế một thao tác mới
+## 16. Template to apply when designing a new operation
 
-Trước khi triển khai một thao tác làm thay đổi giá trị hoặc quyền hạn, hãy ghi một đặc tả ngắn theo mẫu sau:
+Before implementing an operation that alters value or authority, write a short specification using this template:
 
 ```text
-Thao tác:
-  Ai muốn thực hiện điều gì trên đối tượng nào?
+Operation:
+  Who wants to perform what action on which object?
 
-Giá trị cần bảo vệ:
-  Tiền / quyền / hàng hóa / hạn mức / quyết định / tài nguyên nào?
+Protected value:
+  Which money / permission / inventory / quota / decision / resource?
 
-Điều kiện bắt buộc:
-  Chủ thể, quan hệ đối tượng, tổ chức, trạng thái, phiên bản,
-  số lượng, số tiền, thời gian và các giới hạn liên quan.
+Mandatory conditions:
+  Subject, object relationship, organization, state, version,
+  quantity, amount, timing, and related limits.
 
-Nguồn sự thật:
-  Danh tính, dữ liệu đối tượng và chính sách được lấy từ đâu?
+Source of truth:
+  Where do identity, object data, and policy come from?
 
-Điểm thực thi:
-  Những đường gọi nào có thể gây ra thao tác này?
-  Điều kiện được áp dụng chung ở đâu?
+Enforcement points:
+  Which call paths can trigger this operation?
+  Where are conditions enforced uniformly?
 
-Tính nhất quán:
-  Kiểm tra và ghi có được bảo vệ trước cạnh tranh không?
-  Bất biến nằm trên một đối tượng hay nhiều đối tượng?
+Consistency:
+  Are check and write protected against contention?
+  Does the invariant span one object or multiple objects?
 
-Gửi lại và phục hồi:
-  Khóa nào nhận diện cùng ý định?
-  Khóa nghiệp vụ nào chặn kết quả trùng?
-  Làm gì khi chưa biết tác dụng bên ngoài đã xảy ra hay chưa?
+Retry and recovery:
+  Which key identifies the same intent?
+  Which business key blocks duplicate outcomes?
+  What happens when external effect status is unknown?
 
-Bằng chứng và kiểm thử:
-  Thành công phải để lại dữ liệu gì?
-  Thất bại không được làm thay đổi gì?
-  Những chuỗi hành động nào có thể thử phá quy tắc?
+Evidence and testing:
+  What data must success leave behind?
+  What must failure leave untouched?
+  Which action sequences could attempt to break the rule?
 ```
 
-Một quy tắc được triển khai như kiểm soát cần nối liền được bốn điều: **điều kiện có ý nghĩa nghiệp vụ, dữ liệu đáng tin, điểm thực thi bắt buộc và bằng chứng kiểm chứng được**. Transaction, state machine, phân quyền theo đối tượng và idempotency là các công cụ để giữ mối liên kết đó trước hành vi lạm dụng và các tình huống lỗi thực tế.
+A rule implemented as a control must connect four elements: **a business-meaningful condition, trustworthy data, a mandatory enforcement point, and verifiable evidence**. Transactions, state machines, object-level authorization, and idempotency are the tools that preserve those connections against abuse and real-world failures.

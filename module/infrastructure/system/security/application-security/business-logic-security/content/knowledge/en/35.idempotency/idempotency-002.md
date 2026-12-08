@@ -1,26 +1,26 @@
-# Idempotency key scope
+# Idempotency Key Scope
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Trong chương **Idempotency** của module bảo vệ logic nghiệp vụ, idempotency key giúp máy chủ nhận ra những lần gửi lại của **cùng một ý định thực hiện thao tác**. Tuy nhiên, một chuỗi khóa ngẫu nhiên chưa đủ để xác định hai yêu cầu có thực sự thuộc cùng thao tác hay không. Máy chủ còn phải biết khóa đó được sử dụng trong phạm vi nào.
+In the **Idempotency** chapter of the business logic security module, an idempotency key helps the server recognize resubmissions of the **same operation intent**. However, a random key string alone is not enough to determine whether two requests truly belong to the same operation. The server must also know the scope within which that key is used.
 
-**Idempotency key scope** là không gian mà trong đó một khóa được coi là duy nhất. Thiết kế scope trả lời câu hỏi:
+**Idempotency key scope** is the namespace within which a key is considered unique. Scope design answers the question:
 
-> Khi nhận lại khóa `K`, máy chủ được phép coi yêu cầu này là lần gửi lại của yêu cầu trước trong những điều kiện nào?
+> When receiving key `K` again, under what conditions is the server permitted to treat this request as a retry of the previous request?
 
-Một scope sai có thể khiến yêu cầu của người này nhận kết quả của người khác, chặn nhầm các thao tác hợp lệ, hoặc cho phép cùng tác động nghiệp vụ xảy ra nhiều lần khi đổi endpoint hay danh tính gọi.
+An incorrect scope can cause one user's request to receive another user's result, mistakenly block valid operations, or allow the same business effect to happen multiple times by switching endpoints or caller identities.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định những thành phần cần tham gia định danh một idempotency record.
-- Phân biệt scope, fingerprint của yêu cầu và ràng buộc chống trùng ở cấp nghiệp vụ.
-- Chọn phạm vi tenant, chủ thể, thao tác và tài nguyên theo ý nghĩa nghiệp vụ.
-- Thiết kế kiểm tra quyền, xử lý đồng thời và lưu kết quả mà không làm lộ dữ liệu.
-- Xây dựng tình huống kiểm thử tấn công nhắm vào ranh giới scope.
+- Identify the components needed to identify an idempotency record.
+- Distinguish between scope, request fingerprint, and business-level deduplication constraints.
+- Choose tenant, subject, operation, and resource boundaries according to business semantics.
+- Design authorization checks, concurrency handling, and result storage without leaking data.
+- Build test cases targeting scope boundaries.
 
-## 2. Một khóa chỉ có ý nghĩa khi đi cùng phạm vi
+## 2. A Key Only Has Meaning Together with Its Scope
 
-Giả sử client gọi:
+Suppose a client calls:
 
 ```http
 POST /orders/ord-27/payments
@@ -35,21 +35,21 @@ Content-Type: application/json
 }
 ```
 
-Nếu kết nối bị ngắt sau khi máy chủ đã thu tiền, client không biết thao tác thành công hay chưa. Client gửi lại cùng khóa, cùng yêu cầu. Máy chủ cần trả lại kết quả đã ghi nhận thay vì thu tiền lần nữa.
+If the connection drops after the server captures payment, the client does not know whether the operation succeeded. The client resends the same key and the same request. The server needs to return the recorded result instead of charging again.
 
-Nhưng điều gì xảy ra nếu cùng chuỗi khóa xuất hiện trong một tenant khác, tại thao tác hoàn tiền, hoặc đối với đơn hàng khác? Không có câu trả lời chung cho mọi API. Đó là hợp đồng scope mà hệ thống phải xác định rõ.
+But what happens if the same key string appears in a different tenant, on a refund operation, or for a different order? There is no universal answer across all APIs. That is the scope contract the system must explicitly define.
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ```text
 record identity = (scope, idempotency_key)
 
-scope = các chiều định danh được lựa chọn theo hợp đồng API
+scope = identity dimensions chosen according to the API contract
 
-request fingerprint = dấu vân tay của nội dung có ý nghĩa nghiệp vụ
+request fingerprint = digest of the semantically meaningful content
 ```
 
-Ví dụ, với phạm vi theo tenant, chủ thể nghiệp vụ và thao tác:
+For example, when scoped by tenant, business subject, and operation:
 
 ```text
 scope = (tenant_id, subject_id, operation_code)
@@ -58,70 +58,70 @@ record identity =
     (tenant_id, subject_id, operation_code, idempotency_key)
 ```
 
-Hai yêu cầu chỉ được coi là ứng viên của cùng một lần thực hiện khi `record identity` giống nhau. Sau đó máy chủ vẫn phải so sánh fingerprint và kiểm tra trạng thái xử lý.
+Two requests are only candidates for the same execution when their `record identity` matches. Afterward, the server must still compare fingerprints and check the processing state.
 
-**Scope quyết định tìm bản ghi nào. Fingerprint quyết định yêu cầu hiện tại có tương thích với bản ghi đó hay không.**
+**Scope determines which record to look up. Fingerprint determines whether the current request is compatible with that record.**
 
-## 3. Ba lớp bảo vệ cần phân biệt
+## 3. Three Protection Layers to Distinguish
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ |
+| Layer | Question Answered | Example |
 | --- | --- | --- |
-| Scope | Ai và thao tác nào được chia sẻ không gian khóa? | Một khách hàng trong một tenant, tại thao tác `payment.capture:v1` |
-| Request fingerprint | Cùng khóa có đang được gửi lại với cùng nội dung nghiệp vụ không? | Cùng đơn hàng, số tiền, loại tiền, phương thức thanh toán |
-| Business invariant | Dù đổi khóa, điều gì vẫn không được xảy ra? | Một payment attempt chỉ được capture một lần |
+| Scope | Who and which operation share a key namespace? | A customer within a tenant, on operation `payment.capture:v1` |
+| Request fingerprint | Is the same key being retried with the same business payload? | Same order, amount, currency, payment method |
+| Business invariant | Even if the key changes, what must never happen? | A payment attempt can only be captured once |
 
-Ví dụ:
+Example:
 
 ```text
-K1 + capture(payment_attempt_17) -> thành công
-K1 + capture(payment_attempt_17) -> trả lại kết quả
-K1 + capture(payment_attempt_99) -> xung đột nếu cùng scope
-K2 + capture(payment_attempt_17) -> vẫn phải tuân thủ invariant của attempt_17
+K1 + capture(payment_attempt_17) -> succeeds
+K1 + capture(payment_attempt_17) -> returns stored result
+K1 + capture(payment_attempt_99) -> conflicts if within the same scope
+K2 + capture(payment_attempt_17) -> must still obey the invariant of attempt_17
 ```
 
-Trường hợp cuối rất quan trọng: kẻ lạm dụng có thể tự tạo khóa mới. Idempotency key không ngăn được việc đó. Quy tắc như “không chi vượt số dư”, “không hoàn quá số tiền đã thanh toán”, “không duyệt lại một quyết định đã chốt” phải nằm trong logic nghiệp vụ, state machine và ràng buộc dữ liệu phù hợp.
+The last case is critical: an abuser can generate new keys. An idempotency key cannot prevent that. Rules such as "do not spend beyond balance", "do not refund more than paid", and "do not re-approve a finalized decision" must live in business logic, state machines, and proper data constraints.
 
-Với một đơn hàng cho phép thanh toán nhiều đợt, invariant không phải “mỗi đơn chỉ có một giao dịch”. Hệ thống có thể cần bảo đảm tổng tiền capture không vượt số tiền được phép và mỗi payment attempt chỉ được xử lý một lần. Phạm vi khóa phải được thiết kế trên mô hình nghiệp vụ thực tế đó.
+For an order allowing multiple partial payments, the invariant is not "one transaction per order". The system may need to ensure total captured amount does not exceed the authorized amount and each payment attempt is processed only once. Key scope must be designed around that actual business model.
 
-## 4. Chọn các chiều của scope
+## 4. Choosing Scope Dimensions
 
-### 4.1. Tenant hoặc tổ chức
+### 4.1. Tenant or Organization
 
-Trong hệ thống nhiều tenant, `tenant_id` thường là ranh giới bắt buộc của namespace. Hai tenant có thể vô tình dùng cùng chuỗi khóa mà không liên quan đến nhau.
+In multi-tenant systems, `tenant_id` is usually a mandatory namespace boundary. Two tenants may independently use the same key string without any relation to each other.
 
 ```text
 (tenant_A, subject_7, payment.capture:v1, K)
 (tenant_B, subject_7, payment.capture:v1, K)
 ```
 
-Đây là hai định danh khác nhau. Máy chủ phải lấy tenant từ ngữ cảnh đã xác thực và được kiểm tra quyền, không tin trực tiếp giá trị tenant do client tự khai trong body hoặc header.
+These are two distinct identities. The server must derive the tenant from the authenticated and authorized context, not directly trust a tenant value supplied by the client in the body or headers.
 
-Nếu API cho phép người dùng chọn tenant bằng header, header chỉ là yêu cầu chọn ngữ cảnh. Máy chủ vẫn phải xác minh người dùng có quyền hoạt động trong tenant đó trước khi dùng tenant để truy xuất idempotency record.
+If the API allows users to select a tenant via a header, the header is only a context-selection request. The server must still verify the user is authorized to act within that tenant before using it to look up an idempotency record.
 
-Việc tách idempotency record theo tenant cũng không thay thế kiểm tra đối tượng. Một người thuộc tenant A vẫn có thể gửi ID của đơn hàng thuộc tenant B; thao tác phải bị từ chối khi kiểm tra quyền trên đơn hàng.
+Isolating idempotency records by tenant also does not replace object-level checks. A user belonging to tenant A can still submit the ID of an order belonging to tenant B; the operation must be rejected when checking permissions on the order.
 
-### 4.2. Chủ thể: người dùng, tài khoản hay ứng dụng gọi?
+### 4.2. Subject: User, Account, or Calling Application?
 
-Không nên mặc định `subject_id` luôn là user đang đăng nhập. Nó phải phản ánh chủ thể sở hữu ý định nghiệp vụ.
+Do not assume `subject_id` is always the logged-in user. It should reflect the subject that owns the business intent.
 
-| Lựa chọn | Hữu ích khi | Điều cần chú ý |
+| Option | Useful When | Watch Out For |
 | --- | --- | --- |
-| Người dùng ổn định | Ý định chỉ thuộc một người dùng | Nhân viên khác gửi lại sẽ không dùng chung record |
-| Tài khoản khách hàng hoặc merchant | Nhiều nhân viên, job hoặc dịch vụ cùng thực hiện một ý định của tài khoản | Mọi caller vẫn phải có quyền trên tài khoản và tài nguyên |
-| Ứng dụng tích hợp | Mỗi đối tác có namespace riêng theo hợp đồng | Không dùng ID của từng API key nếu đổi credential vẫn phải retry được |
-| Workflow hoặc payment attempt do server cấp | Ý định được điều phối qua nhiều actor | Cần kiểm tra quyền truy cập workflow và invariant của workflow |
+| Stable user | Intent belongs to a single user | Another staff member retrying will not share the record |
+| Customer or merchant account | Multiple staff, jobs, or services execute the same account intent | Every caller must still have permission on the account and resource |
+| Integration application | Each partner has a dedicated namespace per contract | Do not use individual API key IDs if retries must work after credential rotation |
+| Server-issued workflow or payment attempt | Intent is coordinated across multiple actors | Must verify workflow access permissions and workflow invariants |
 
-Ví dụ, hai nhân viên cùng đại diện merchant M gửi một yêu cầu hoàn tiền cho cùng `refund_request_id`. Nếu scope theo từng nhân viên, hệ thống sẽ thấy hai namespace riêng. Khi yêu cầu là cùng một ý định của merchant, scope theo merchant hoặc theo refund request có thể phù hợp hơn.
+For example, two staff members acting on behalf of merchant M send a refund request for the same `refund_request_id`. If scoped per staff member, the system sees two separate namespaces. When the request represents a single merchant intent, scoping by merchant or by refund request may be more appropriate.
 
-Ngược lại, gom tất cả người dùng của tenant vào một namespace mà không có hợp đồng rõ ràng làm tăng khả năng va chạm và gây nhiễu giữa người dùng. Khi thực sự cần scope dùng chung, phải có đủ thông tin fingerprint, kiểm tra quyền và cơ chế cấp khóa để kiểm soát rủi ro đó.
+Conversely, collapsing all users of a tenant into a single namespace without a clear contract increases collision risk and cross-user interference. When a shared scope is genuinely needed, adequate fingerprinting, authorization checks, and key-issuance practices must control that risk.
 
-Không đưa access token, session ID hoặc credential bí mật vào định danh scope. Chúng có thể thay đổi khi đăng nhập lại hoặc xoay vòng khóa, khiến lần gửi lại trở thành yêu cầu mới. Sử dụng ID ổn định của chủ thể đã xác thực.
+Do not include access tokens, session IDs, or secret credentials in the scope identity. They can change upon re-login or key rotation, turning a retry into a new request. Use the stable ID of the authenticated subject.
 
-### 4.3. Thao tác nghiệp vụ
+### 4.3. Business Operation
 
-Cùng một khóa dùng ở thao tác thanh toán và hoàn tiền không nên vô tình trỏ vào cùng record nếu hai thao tác có namespace riêng.
+Using the same key on a payment operation and a refund operation should not accidentally point to the same record if the two operations have separate namespaces.
 
-Nên dùng mã thao tác ổn định do máy chủ gán:
+Use stable, server-assigned operation codes:
 
 ```text
 order.submit:v1
@@ -130,112 +130,112 @@ payment.capture:v1
 payment.refund:v1
 ```
 
-Không nhận `operation_code` tùy ý từ body. Router hoặc application service phải quyết định mã thao tác đang được thực thi.
+Do not accept an arbitrary `operation_code` from the request body. The router or application service must determine the operation code being executed.
 
-Chỉ dùng HTTP method và đường dẫn thô làm thao tác dễ tạo ranh giới không đúng:
+Using only the raw HTTP method and path as the operation easily creates incorrect boundaries:
 
-- `/orders/27/pay` và `/payments/capture` có thể cùng thực hiện một nghiệp vụ.
-- Một endpoint có nhiều loại lệnh không nên gom mọi lệnh thành một thao tác nếu hợp đồng phân biệt chúng.
-- Thay đổi alias, dấu gạch chéo cuối đường dẫn hoặc cấu trúc routing không nên tự tạo namespace mới.
+- `/orders/27/pay` and `/payments/capture` might perform the same business operation.
+- An endpoint handling multiple command types should not group all commands into one operation if the contract distinguishes them.
+- Changing aliases, trailing slashes, or routing structure should not unintentionally create a new namespace.
 
-Nếu hai endpoint là hai cách gọi tương đương của cùng nghiệp vụ và cần hỗ trợ retry qua lại, hãy ánh xạ chúng về cùng mã thao tác và cùng mô hình command chuẩn hóa.
+If two endpoints are equivalent ways to invoke the same business operation and must support cross-endpoint retries, map them to the same operation code and canonical command model.
 
-### 4.4. Tài nguyên: đặt trong scope hay fingerprint?
+### 4.4. Resource: Put in Scope or Fingerprint?
 
-Đây là quyết định có ảnh hưởng trực tiếp đến hành vi khi client dùng lại khóa cho tài nguyên khác.
+This decision directly affects behavior when a client reuses a key for a different resource.
 
-**Phương án A — khóa duy nhất trong phạm vi chủ thể và thao tác**:
+**Option A — Key unique per subject and operation**:
 
 ```text
 scope = (tenant, subject, operation)
-fingerprint = H(resource_id, các trường nghiệp vụ khác)
+fingerprint = H(resource_id, other business fields)
 ```
 
-Khi dùng cùng khóa để thanh toán hai đơn hàng khác nhau, máy chủ tìm cùng record và phát hiện fingerprint không khớp. Yêu cầu thứ hai bị từ chối như một lần tái sử dụng khóa sai nội dung. Cách này giúp phát hiện lỗi client tái dùng khóa ở nhiều tài nguyên.
+When the same key is used to pay two different orders, the server finds the same record and detects a fingerprint mismatch. The second request is rejected as key reuse with mismatched content. This helps catch client bugs that reuse keys across resources.
 
-**Phương án B — khóa duy nhất cho từng tài nguyên và thao tác**:
+**Option B — Key unique per resource and operation**:
 
 ```text
 scope = (tenant, subject, operation, resource_id)
-fingerprint = H(các trường nghiệp vụ của yêu cầu)
+fingerprint = H(request business fields)
 ```
 
-Cùng khóa có thể được sử dụng độc lập cho hai tài nguyên. Phù hợp khi hợp đồng API quy định namespace theo tài nguyên, nhưng không phát hiện việc client nhầm dùng một khóa cho nhiều tài nguyên khác nhau.
+The same key can be used independently for two resources. Suitable when the API contract specifies a per-resource namespace, though it will not detect a client mistakenly reusing one key across multiple resources.
 
-| Tình huống | Phương án A | Phương án B |
+| Scenario | Option A | Option B |
 | --- | --- | --- |
-| Cùng khóa, cùng tài nguyên, cùng nội dung | Có thể replay | Có thể replay |
-| Cùng khóa, cùng tài nguyên, khác số tiền | Xung đột fingerprint | Xung đột fingerprint |
-| Cùng khóa, khác tài nguyên | Xung đột fingerprint | Là thao tác độc lập |
-| Client tái dùng khóa do lỗi vòng lặp qua nhiều đơn | Dễ phát hiện | Có thể không phát hiện |
+| Same key, same resource, same content | Can replay | Can replay |
+| Same key, same resource, different amount | Fingerprint conflict | Fingerprint conflict |
+| Same key, different resource | Fingerprint conflict | Treated as independent operation |
+| Client reuses key due to a loop bug across orders | Easily detected | May go undetected |
 
-Không có phương án đúng tuyệt đối. Cần ghi rõ lựa chọn trong hợp đồng và kiểm thử đúng hành vi đã chọn. Các phần triển khai bên dưới dùng **phương án A**.
+Neither option is universally right. Document the choice clearly in the contract and test the exact chosen behavior. Subsequent implementation sections use **Option A**.
 
-### 4.5. Môi trường, vùng triển khai và phiên bản
+### 4.5. Environment, Deployment Region, and Version
 
-| Chiều | Cách xử lý |
+| Dimension | Handling |
 | --- | --- |
-| Sandbox và production | Tách namespace hoặc hạ tầng lưu trữ để dữ liệu thử không va vào dữ liệu thật |
-| Nhiều instance cùng dịch vụ | Dùng kho dữ liệu và ràng buộc duy nhất chung cho cùng namespace |
-| Nhiều region | Định tuyến cùng scope về một nơi có thẩm quyền ghi, hoặc dùng cơ chế phối hợp đáp ứng tính duy nhất cần thiết |
-| Phiên bản API | Giữ namespace khi vẫn là cùng ý định và còn cam kết retry; đổi khi ngữ nghĩa thay đổi có chủ đích |
+| Sandbox and production | Separate namespaces or storage infrastructure so test data cannot collide with live data |
+| Multiple instances of the same service | Use a shared data store and unique constraint for the same namespace |
+| Multiple regions | Route the same scope to a single write authority, or use coordination satisfying required uniqueness |
+| API version | Keep the namespace while intent and retry commitments remain the same; change when semantics intentionally change |
 
-Nếu mỗi region có một bảng riêng và chỉ đồng bộ bất đồng bộ, hai yêu cầu đồng thời có thể cùng được chấp nhận trước khi dữ liệu hội tụ. Thêm `region_id` vào scope thường chỉ làm hai yêu cầu thành hai thao tác hợp lệ theo thiết kế mới; nó không giải quyết invariant “chỉ thực hiện một lần” trên toàn hệ thống.
+If each region maintains a separate table synced asynchronously, two concurrent requests can both be accepted before data converges. Adding `region_id` to the scope usually just turns two requests into two valid operations under the new design; it does not enforce a global "execute only once" invariant.
 
-Tương tự, không dùng release number, pod name hoặc server hostname làm scope cho một tác động nghiệp vụ dùng chung. Việc triển khai phiên bản mới hay đổi instance không nên khiến yêu cầu retry được thực thi lại.
+Similarly, do not use release numbers, pod names, or server hostnames in the scope for a shared business effect. Deploying a new version or switching instances must not cause a retried request to execute again.
 
-## 5. Chọn scope bằng cách xác định ý định nghiệp vụ
+## 5. Choosing Scope by Identifying Business Intent
 
-Trước khi thiết kế schema, hãy đi qua các câu hỏi sau:
+Before designing the schema, walk through these questions:
 
-1. **Tác động nào cần được chống thực thi trùng?** Ví dụ: capture một payment attempt, tạo một yêu cầu hoàn tiền hoặc ghi nhận một quyết định phê duyệt.
-2. **Ai sở hữu ý định đó?** Một người dùng, merchant, tài khoản hay workflow dùng chung?
-3. **Những caller nào được phép gửi lại cùng ý định?** Chỉ phiên hiện tại hay cả job nền, nhân viên khác và ứng dụng tích hợp?
-4. **Hai endpoint nào có thể dẫn đến cùng tác động?** Chúng cần chia sẻ scope hay được bảo vệ chung bằng invariant nào?
-5. **Cùng khóa ở hai tài nguyên phải bị từ chối hay được coi là độc lập?** Chọn vị trí của resource ID dựa trên câu trả lời.
-6. **Phải nhận diện lần gửi lại trong bao lâu, kể cả sau failover?** Từ đó chọn lưu trữ, retention và định tuyến phù hợp.
+1. **What effect must be protected against duplicate execution?** For example: capturing a payment attempt, creating a refund request, or recording an approval decision.
+2. **Who owns that intent?** A single user, merchant, account, or shared workflow?
+3. **Which callers are allowed to retry the same intent?** Only the current session, or also background jobs, other staff, and integration apps?
+4. **Which endpoints can lead to the same effect?** Should they share a scope or what common invariant protects them?
+5. **Should using the same key across two resources be rejected or treated as independent?** Place the resource ID based on this answer.
+6. **How long must retries be recognized, including after failover?** Choose storage, retention, and routing accordingly.
 
-Ví dụ cho một API capture:
+Example for a capture API:
 
 ```text
-Tác động: capture một payment attempt của merchant.
-Chủ thể: merchant ổn định, không phải từng API key.
-Caller: các integration credential được ủy quyền cho merchant.
+Effect: capture a merchant's payment attempt.
+Subject: stable merchant, not individual API keys.
+Callers: integration credentials authorized for the merchant.
 Scope: tenant + merchant + payment.capture:v1.
-Resource: payment_attempt_id nằm trong fingerprint.
-Invariant: payment attempt đã capture không được capture thêm lần nữa.
+Resource: payment_attempt_id included in the fingerprint.
+Invariant: a captured payment attempt cannot be captured again.
 ```
 
-Thiết kế này cho phép retry sau khi đổi credential nhưng vẫn yêu cầu kiểm tra credential mới có quyền capture payment attempt đó. Một khóa đúng không phải bằng chứng được phép thao tác.
+This design allows retries after rotating credentials while still requiring verification that the new credential is authorized to capture that payment attempt. A matching key is not proof of authorization.
 
-## 6. Fingerprint ràng buộc khóa với nội dung
+## 6. Fingerprint Binds the Key to Content
 
-Trong cùng scope, nếu client dùng lại khóa với nội dung khác, máy chủ không được âm thầm trả kết quả cũ như thể nội dung mới đã được thực thi.
+Within the same scope, if a client reuses a key with different content, the server must not silently return the old result as if the new content had been executed.
 
-Ví dụ:
+Example:
 
 ```text
-Lần 1: K + order=27 + amount=125000 + currency=VND -> thành công
-Lần 2: K + order=27 + amount=225000 + currency=VND -> xung đột
+Attempt 1: K + order=27 + amount=125000 + currency=VND -> succeeds
+Attempt 2: K + order=27 + amount=225000 + currency=VND -> conflict
 ```
 
-Nếu chỉ tra khóa rồi trả kết quả cũ, client có thể hiểu nhầm rằng lần thanh toán 225000 đã thành công. Nếu xử lý lại nội dung mới dưới cùng khóa, cam kết idempotency bị phá vỡ.
+If the server only looks up the key and returns the old result, the client may mistakenly believe the 225,000 payment succeeded. If it processes the new payload under the same key, the idempotency guarantee is broken.
 
-Fingerprint nên bao gồm mọi đầu vào do caller cung cấp có thể làm thay đổi tác động hoặc kết quả nghiệp vụ được cam kết, chẳng hạn:
+The fingerprint should cover every caller-supplied input that could change the committed business effect or outcome, such as:
 
-- ID của order hoặc payment attempt nếu resource ID không nằm trong scope.
-- Số tiền theo đơn vị nhỏ nhất, loại tiền và phương thức thanh toán.
-- Người nhận, tài khoản đích hoặc lựa chọn giao hàng có ảnh hưởng đến tác động.
-- Phiên bản tài nguyên kỳ vọng nếu command có kiểm soát đồng thời bằng phiên bản.
-- Tùy chọn có ảnh hưởng đến kết quả trả về cần phân biệt trong hợp đồng API.
+- Order ID or payment attempt ID if the resource ID is not in scope.
+- Amount in minor units, currency, and payment method.
+- Recipient, destination account, or delivery options affecting the effect.
+- Expected resource version if the command uses versioned concurrency control.
+- Options affecting the returned result that must be distinguished per the API contract.
 
-Không đưa trace ID, request ID mới của mỗi lần gọi, access token hoặc timestamp chỉ phục vụ truyền tải vào fingerprint. Những giá trị đó có thể thay đổi trong một lần retry hợp lệ.
+Do not include trace IDs, per-call request IDs, access tokens, or transport-only timestamps in the fingerprint. Those values can change during a valid retry.
 
-### 6.1. Chuẩn hóa trước khi băm
+### 6.1. Canonicalize Before Hashing
 
-Hai JSON khác thứ tự thuộc tính có thể có cùng ý nghĩa. Băm trực tiếp chuỗi body thô dễ tạo xung đột giả.
+Two JSON payloads with different property orders can have the same meaning. Hashing raw request body strings directly easily triggers false conflicts.
 
-Một cách tiếp cận rõ ràng là parse và kiểm tra command, sau đó tuần tự hóa các trường đã chọn theo quy tắc xác định:
+A clear approach is to parse and validate the command, then serialize selected fields deterministically:
 
 ```text
 fingerprint_schema = capture-command-v1
@@ -247,53 +247,53 @@ canonical command:
     paymentMethodId = pm-8
 ```
 
-Cần quy định rõ:
+Define explicitly:
 
-- Trường bị thiếu có tương đương giá trị mặc định hay không.
-- `null` và chuỗi rỗng có khác nhau không.
-- Danh sách có thứ tự hay mang ý nghĩa tập hợp.
-- Tiền được biểu diễn bằng số nguyên đơn vị nhỏ nhất hoặc kiểu thập phân có quy tắc chính xác.
-- Những trường được phép chuẩn hóa chữ hoa/chữ thường theo hợp đồng.
+- Whether missing fields equal default values.
+- Whether `null` and an empty string differ.
+- Whether lists are ordered or treated as sets.
+- Amounts represented as minor-unit integers or exact decimals with clear rules.
+- Which fields may be case-normalized per contract.
 
-Không tự ý trim, viết thường hoặc bỏ trường khi quy tắc nghiệp vụ chưa cho phép. Ví dụ, chuẩn hóa mã tiền tệ có thể hợp lý; chuẩn hóa tùy tiện một định danh phân biệt hoa thường có thể gộp hai tài nguyên khác nhau.
+Do not arbitrarily trim, lowercase, or drop fields unless business rules permit it. For example, normalizing currency codes may make sense; arbitrarily normalizing a case-sensitive identifier could merge two distinct resources.
 
-Hash như SHA-256 là cách lưu dấu vân tay gọn, không phải cơ chế xác thực người gọi hay mã hóa dữ liệu. Với đầu vào nhạy cảm hoặc miền giá trị dễ đoán, phải cân nhắc giảm dữ liệu lưu, bảo vệ kho record và dùng cơ chế bảo vệ bổ sung phù hợp. Không ghi body thanh toán đầy đủ vào log chỉ để phục vụ idempotency.
+A hash such as SHA-256 is a compact way to store a fingerprint, not a caller authentication or encryption mechanism. For sensitive inputs or predictable value domains, consider data minimization, record store protection, and additional safeguards. Do not log full payment bodies merely to support idempotency.
 
-### 6.2. Giá và điều kiện do máy chủ quyết định
+### 6.2. Server-Determined Prices and Preconditions
 
-Với đơn hàng, client không nên được quyền quyết định giá hợp lệ chỉ vì đã gửi giá đó cùng một idempotency key. Lần thực thi đầu phải lấy giá và kiểm tra quy tắc từ nguồn có thẩm quyền hoặc từ báo giá còn hiệu lực.
+For orders, the client should not gain authority over a valid price merely by sending that price with an idempotency key. The initial execution must fetch prices and validate rules from an authoritative source or a still-valid quote.
 
-Nếu API nhận `quoteId` hoặc `expectedOrderVersion`, đưa chúng vào fingerprint. Giá đã được máy chủ chấp nhận được lưu trong kết quả nghiệp vụ của lần thực thi. Khi replay một kết quả đã hoàn tất, không tính lại giá hiện tại rồi tạo tác động mới.
+If the API accepts `quoteId` or `expectedOrderVersion`, include them in the fingerprint. The price accepted by the server is stored in the execution's business result. When replaying a completed result, do not recalculate the current price and execute a new effect.
 
-Nếu cùng body nhưng giá trị bên ngoài thay đổi theo thời gian, hệ thống vẫn cần quyết định rõ: đang replay một kết quả đã có, đang kiểm tra trạng thái một lần xử lý chưa chắc chắn, hay đang bắt đầu một ý định mới. Idempotency record giúp phân biệt các trường hợp đó; nó không thay thế hợp đồng về giá hay phiên bản dữ liệu.
+If the same body encounters external values changing over time, the system must still clearly distinguish: replaying an existing result, checking status of an indeterminate execution, or starting a new intent. The idempotency record helps differentiate these cases; it does not replace pricing or data-versioning contracts.
 
-## 7. Kiểm tra quyền phải bao quanh việc replay
+## 7. Authorization Checks Must Wrap Replay
 
-Một lỗi nguy hiểm là xem idempotency key như vé truy cập kết quả:
+A dangerous mistake is treating an idempotency key like an access ticket for results:
 
 ```text
-Nhận key -> tìm record toàn cục -> trả response đã lưu
+Receive key -> look up record globally -> return stored response
 ```
 
-Kẻ tấn công đoán được hoặc lấy được khóa của người khác có thể đọc response, kể cả khi không được thực hiện nghiệp vụ ban đầu. Khóa có độ ngẫu nhiên cao chỉ làm việc đoán khó hơn, không tạo ra quyền truy cập.
+An attacker who guesses or obtains someone else's key could read the response even without permission to perform the original operation. High-entropy keys only make guessing harder; they do not grant access rights.
 
-Luồng an toàn cần bảo đảm:
+A secure flow must ensure:
 
-1. Xác thực caller và xác định tenant cùng chủ thể ổn định mà caller được đại diện.
-2. Xác định thao tác từ phía server, kiểm tra quyền trên đối tượng hoặc workflow liên quan.
-3. Tra idempotency record trong đúng scope.
-4. So sánh fingerprint và xử lý theo trạng thái record.
-5. Trước khi trả kết quả đã lưu, bảo đảm caller hiện tại còn quyền xem kết quả đó.
+1. Authenticate the caller and resolve the tenant and stable subject the caller is authorized to represent.
+2. Determine the operation server-side and verify authorization on the target object or workflow.
+3. Look up the idempotency record within the exact scope.
+4. Compare the fingerprint and handle according to record state.
+5. Before returning a stored result, verify the current caller still has permission to view that result.
 
-Khi quyền thay đổi sau lần gọi đầu, một retry không tự động được miễn kiểm tra quyền. Tùy hợp đồng, quyền thực hiện thao tác và quyền xem kết quả có thể là hai quyền riêng; replay cần đáp ứng chính sách truy cập hiện tại cho kết quả được trả.
+When permissions change after the first call, a retry is not automatically exempt from authorization checks. Depending on the contract, permission to execute an operation and permission to read results may be separate; replay must satisfy current access policies for the returned data.
 
-Đối với record đã hoàn tất, không áp dụng lại các điều kiện chỉ dành cho một lần thực thi mới. Ví dụ, trạng thái `CAPTURED` khiến thao tác capture mới không hợp lệ nhưng không phải lý do để thực thi lại hoặc từ chối một replay được phép. Phải tách kiểm tra quyền hiện tại khỏi kiểm tra state machine của tác động mới.
+For completed records, do not re-apply preconditions meant only for a new execution. For example, a `CAPTURED` state invalidates a new capture attempt, not an authorized replay—nor is it a reason to re-execute. Separate current authorization checks from new-effect state machine preconditions.
 
-Nếu tài nguyên đã bị xóa, quyền của chủ thể bị thu hồi hoặc kết quả chứa dữ liệu đã hết quyền truy cập, hệ thống cần chính sách rõ về từ chối, trả trạng thái tối thiểu hoặc yêu cầu tra cứu qua kênh phù hợp. Tránh trả response cũ chỉ vì record còn tồn tại.
+If the resource has been deleted, the subject's access was revoked, or the result contains data no longer authorized for viewing, the system needs a clear policy to deny, return minimal status, or require lookup via an appropriate channel. Avoid returning stale responses solely because the record still exists.
 
-## 8. Lưu trữ scope bằng ràng buộc duy nhất
+## 8. Enforcing Scope with a Unique Constraint
 
-Ví dụ schema PostgreSQL dưới đây dùng scope theo tenant, chủ thể và thao tác. `subject_id` là ID ổn định do mô hình xác thực của hệ thống cung cấp; nếu nhiều loại chủ thể có thể trùng ID, cần thêm `subject_type` hoặc namespace ID thống nhất.
+The PostgreSQL schema example below scopes by tenant, subject, and operation. `subject_id` is a stable ID provided by the system's authentication model; if multiple subject types could share colliding IDs, add `subject_type` or use a unified ID namespace.
 
 ```sql
 CREATE TABLE idempotency_record (
@@ -320,21 +320,21 @@ CREATE TABLE idempotency_record (
 );
 ```
 
-Đây là schema minh họa, chưa phải một hệ thống điều phối thanh toán hoàn chỉnh. Các trường cần thiết cho lease, fencing, mã tham chiếu nhà cung cấp hoặc quản lý mã hóa phải được bổ sung nếu luồng thực tế cần chúng.
+This is an illustrative schema, not a full payment orchestration system. Fields required for leases, fencing, provider references, or encryption management must be added if the actual workflow needs them.
 
-Những điểm cốt lõi:
+Key takeaways:
 
-- Ràng buộc duy nhất phải trùng với scope đã công bố.
-- Các chiều scope không được tùy ý để `NULL`; ngữ nghĩa uniqueness với `NULL` có thể làm lọt bản ghi trùng tùy cơ sở dữ liệu và cấu hình.
-- Quy tắc so sánh khóa phải rõ ràng. Ví dụ này dùng collation `C` của PostgreSQL cho khóa; hệ thống vẫn cần kiểm tra tập ký tự và độ dài đầu vào.
-- Không dùng quy trình “SELECT không thấy rồi INSERT” làm bằng chứng duy nhất rằng chỉ có một caller được xử lý. Hai request có thể cùng không thấy record.
-- Hash map trong bộ nhớ của một instance không tạo uniqueness trên nhiều instance.
+- The unique constraint must match the published scope.
+- Scope dimensions must not be arbitrarily nullable; `NULL` uniqueness semantics can let duplicate records slip through depending on the database and configuration.
+- Key comparison rules must be explicit. This example uses PostgreSQL's `C` collation for the key; the system must still validate character sets and input length.
+- Never use a "SELECT not found then INSERT" flow as the sole proof that only one caller is processing. Two requests can concurrently miss the record.
+- An in-memory hash map in a single instance does not enforce uniqueness across multiple instances.
 
-Khóa do client cung cấp cần được kiểm tra độ dài, định dạng được hỗ trợ và phạm vi ký tự. Có thể khuyến nghị UUID ngẫu nhiên hoặc một chuỗi có đủ độ ngẫu nhiên. Không nên đặt email, số điện thoại hoặc thông tin bí mật trong khóa vì khóa thường đi qua log và hạ tầng quan sát.
+Client-supplied keys should be validated for length, supported format, and character set. Recommend random UUIDs or sufficiently high-entropy strings. Do not embed emails, phone numbers, or secrets in keys since keys routinely traverse logs and observability infrastructure.
 
-## 9. Xử lý đồng thời và transaction theo đúng scope
+## 9. Concurrency and Transactions Within the Right Scope
 
-### 9.1. Cùng khóa, hai yêu cầu đến gần như đồng thời
+### 9.1. Same Key, Two Nearly Simultaneous Requests
 
 ```mermaid
 sequenceDiagram
@@ -343,21 +343,21 @@ sequenceDiagram
     participant S as Application
     participant D as Database
     A->>S: Scope S, key K, fingerprint F
-    S->>D: INSERT record trong transaction
+    S->>D: INSERT record inside transaction
     B->>S: Scope S, key K, fingerprint F
-    S->>D: INSERT cùng unique key
-    Note over S,D: Database phân xử theo ràng buộc duy nhất
-    S->>D: Ghi tác động nghiệp vụ và kết quả của A
+    S->>D: INSERT same unique key
+    Note over S,D: Database arbitrates via unique constraint
+    S->>D: Write A's business effect and result
     S->>D: COMMIT
-    D-->>S: Lần insert của B gặp conflict
-    S->>D: Đọc record đã commit, so sánh fingerprint
-    S-->>A: Kết quả lần thực thi
-    S-->>B: Replay cùng kết quả nếu còn đủ quyền
+    D-->>S: B's insert hits conflict
+    S->>D: Read committed record, compare fingerprint
+    S-->>A: Execution result
+    S-->>B: Replay same result if still authorized
 ```
 
-Sơ đồ mô tả hướng xử lý transaction ngắn, với tác động nằm trong cùng cơ sở dữ liệu. Nếu A rollback, B có thể giành quyền thực hiện thay vì gặp conflict cuối cùng. Timeout và mức cô lập cũng phải được xử lý theo cơ sở dữ liệu thực tế.
+The diagram illustrates short-transaction handling where effects reside in the same database. If A rolls back, B may win execution ownership instead of hitting a final conflict. Timeouts and isolation levels must also be handled according to the actual database.
 
-Ví dụ giành quyền thực hiện bằng PostgreSQL:
+Example of claiming ownership in PostgreSQL:
 
 ```sql
 INSERT INTO idempotency_record (
@@ -375,9 +375,9 @@ ON CONFLICT (
 RETURNING tenant_id;
 ```
 
-Có dòng được trả về nghĩa là transaction hiện tại đã chèn được record. Không có dòng nghĩa là phải xử lý record đang tồn tại theo scope; không được chuyển sang thực thi nghiệp vụ ngay.
+A returned row means the current transaction inserted the record. No returned row means an existing record in this scope must be handled; do not proceed immediately to business execution.
 
-### 9.2. Pseudocode cho một tác động chỉ nằm trong database
+### 9.2. Pseudocode for a Database-Only Effect
 
 ```text
 handleCapture(request, authenticatedContext):
@@ -416,224 +416,224 @@ handleCapture(request, authenticatedContext):
     return committedResult
 ```
 
-Đây là pseudocode về thứ tự trách nhiệm. Khi triển khai thật, nhánh trả kết quả phải đóng transaction đúng cách; các lỗi hoặc conflict từ database cần được chuyển thành hành vi API nhất quán.
+This is pseudocode illustrating responsibility ordering. In real implementations, result-returning branches must close transactions properly; database errors or conflicts must map to consistent API behavior.
 
-Việc ghi tác động và ghi kết quả trong cùng transaction giúp tránh trạng thái đã thay đổi nghiệp vụ nhưng chưa lưu được kết quả replay. Nếu transaction rollback thì cả hai phải rollback. Nếu mất kết nối sau commit, lần retry dùng record đã commit.
+Writing the business effect and the result within the same transaction avoids states where business data changed without saving the replayable result. If the transaction rolls back, both must roll back. If the connection drops after commit, retries use the committed record.
 
-Với kiểm tra quyền phụ thuộc dữ liệu có thể thay đổi đồng thời, kiểm tra trước transaction chưa chắc đủ. Hệ thống cần đọc lại, khóa hoặc dùng điều kiện cập nhật phù hợp ở nơi chuyển trạng thái nghiệp vụ.
+For authorization checks that depend on concurrently mutable data, checking before the transaction may not suffice. The system needs to re-read, lock, or apply conditional updates at the business state transition boundary.
 
-Không dùng idempotency record để thay thế khóa hoặc cập nhật có điều kiện trên tài nguyên nghiệp vụ. Hai yêu cầu dùng **hai khóa khác nhau** vẫn có thể tranh chấp cùng số dư hoặc payment attempt.
+Do not use idempotency records as a substitute for locks or conditional updates on business resources. Two requests using **two different keys** can still contend over the same balance or payment attempt.
 
-### 9.3. Khi có dịch vụ thanh toán bên ngoài
+### 9.3. When Involving an External Payment Service
 
-Transaction của database nội bộ không thể tự rollback một tác động đã xảy ra ở nhà cung cấp bên ngoài. Nếu nhà cung cấp đã capture nhưng response bị mất, máy chủ đang có kết quả chưa xác định, không phải bằng chứng rằng capture thất bại.
+An internal database transaction cannot roll back an effect that already occurred at an external provider. If the provider captured payment but the response was lost, the server has an indeterminate outcome, not proof that the capture failed.
 
-Trong luồng này:
+In this flow:
 
-- Lưu định danh ý định hoặc command bền vững trước khi điều phối tác động.
-- Dùng outbox hoặc cơ chế điều phối bền vững để không làm mất công việc sau commit nội bộ.
-- Nếu nhà cung cấp hỗ trợ idempotency, sử dụng khóa ổn định được ánh xạ từ ý định nội bộ, đồng thời hiểu scope và thời hạn của họ.
-- Tách trạng thái chưa xác định và thực hiện reconciliation qua mã tham chiếu hoặc API tra cứu được hỗ trợ.
-- Không tự tạo khóa mới chỉ vì timeout hoặc hết thời gian chờ của worker.
+- Durably persist the intent or command identifier before orchestrating the effect.
+- Use an outbox or durable orchestration mechanism so work is not lost after the internal commit.
+- If the provider supports idempotency, use a stable key mapped from the internal intent while respecting their scope and retention window.
+- Isolate indeterminate states and reconcile using provider references or supported lookup APIs.
+- Do not generate a new key merely because of a timeout or worker wait expiration.
 
-Không chuyển nguyên khóa client sang mọi hệ thống phía sau nếu namespace của chúng khác namespace nội bộ. Hai tenant cùng dùng `K` có thể hợp lệ ở hệ thống của bạn nhưng va chạm khi đi qua cùng một tài khoản nhà cung cấp. Khóa downstream phải phân biệt được các ý định nội bộ khác nhau và vẫn ổn định cho các lần retry của cùng ý định.
+Do not forward the client's raw key directly to all downstream systems if their namespaces differ from your internal namespace. Two tenants using the same `K` may be valid in your system yet collide when routed through a single provider account. Downstream keys must distinguish distinct internal intents while remaining stable across retries of the same intent.
 
-Outbox có thể giao lại một thông điệp nhiều lần. Vì vậy, consumer và nơi tạo tác động cuối vẫn cần cơ chế chống trùng theo định danh ý định. Scope đúng ở tầng HTTP không tự tạo bảo đảm “exactly once” cho toàn chuỗi xử lý.
+An outbox may deliver a message multiple times. Therefore, consumers and final effect executors still need deduplication keyed by intent identity. Proper HTTP-layer scoping does not automatically create "exactly once" guarantees across the entire processing chain.
 
-## 10. Hành vi API khi gặp record cũ
+## 10. API Behavior When Encountering an Existing Record
 
-Một hợp đồng minh họa:
+An illustrative contract:
 
-| Tình trạng | Hành vi |
+| Condition | Behavior |
 | --- | --- |
-| Chưa có record trong scope | Giành quyền thực hiện bằng cơ chế nguyên tử, rồi kiểm tra invariant và thực thi |
-| Cùng scope, cùng khóa, fingerprint khác | Trả lỗi xung đột; không thay body cũ và không thực thi lại |
-| Record `COMPLETED`, fingerprint giống | Kiểm tra quyền đọc hiện tại, trả kết quả đã lưu theo hợp đồng |
-| Record `REJECTED`, fingerprint giống | Trả lại quyết định nghiệp vụ đã được lưu nếu đó là chính sách của API |
-| Record đang xử lý | Trả trạng thái đang xử lý hoặc cơ chế polling theo hợp đồng; không khởi chạy song song |
-| Record `UNKNOWN` | Đối soát kết quả; không mặc định coi là chưa thực thi |
-| Không đủ quyền trong scope hoặc với kết quả | Từ chối theo chính sách truy cập; không lộ response của record khác |
+| No record in scope | Claim execution atomically, then check invariants and execute |
+| Same scope, same key, different fingerprint | Return conflict error; do not alter old body and do not re-execute |
+| Record `COMPLETED`, same fingerprint | Check current read permission, return stored result per contract |
+| Record `REJECTED`, same fingerprint | Return stored business rejection if that is the API policy |
+| Record in progress | Return in-progress status or polling mechanism per contract; do not start parallel execution |
+| Record `UNKNOWN` | Reconcile outcome; do not assume unexecuted |
+| Insufficient permission in scope or on result | Deny per access policy; do not disclose another record's response |
 
-Ví dụ API có thể dùng `409 Conflict` cho cùng khóa nhưng khác nội dung và một mã lỗi rõ ràng như `IDEMPOTENCY_PAYLOAD_MISMATCH`. Với xử lý bất đồng bộ, có thể dùng `202 Accepted` kèm URL theo dõi trạng thái. Đây là lựa chọn hợp đồng của ví dụ, không phải mã trạng thái bắt buộc cho mọi hệ thống.
+For example, the API can use `409 Conflict` for same key with different payload and an explicit error code like `IDEMPOTENCY_PAYLOAD_MISMATCH`. For asynchronous processing, `202 Accepted` with a status tracking URL can be used. These are example contract choices, not mandatory status codes for every system.
 
-Không nhất thiết lưu mọi lỗi vào cùng một loại record:
+Not every error needs to be stored in the same record type:
 
-- Lỗi cú pháp, không có quyền hoặc thiếu khóa thường được xử lý trước khi giành quyền thực thi.
-- Một quyết định nghiệp vụ đã kết thúc, chẳng hạn từ chối vì điều kiện không thỏa, có thể được lưu để lần retry nhận cùng quyết định.
-- Lỗi hạ tầng trước khi có bất kỳ commit hay tác động nào có thể cho phép thử lại theo quy trình đã thiết kế.
-- Lỗi sau khi một tác động bên ngoài có thể đã xảy ra cần được xem là chưa xác định cho đến khi có bằng chứng.
+- Syntax errors, unauthorized requests, or missing keys are usually handled before claiming execution.
+- A finalized business decision, such as rejection due to unmet conditions, can be saved so retries receive the same decision.
+- Infrastructure failures occurring strictly before any commit or effect may allow retrying via the designed flow.
+- Failures after an external effect may have occurred must be treated as indeterminate until evidence is obtained.
 
-Nếu một quyết định từ chối đã được lưu và người dùng muốn thử một **ý định mới** sau khi thay đổi điều kiện, client cần tạo khóa mới. Dù vậy, máy chủ vẫn áp dụng invariant như bình thường.
+If a rejection decision was saved and the user wants to attempt a **new intent** after changing conditions, the client must generate a new key. Even then, the server enforces invariants as usual.
 
-Kết quả replay cũng phải được chọn lọc. Chỉ lưu hoặc tái tạo các header thích hợp; không phát lại `Set-Cookie`, access token, thông tin phiên hoặc URL tạm thời đã hết hạn như một phần response chung. Nếu chỉ lưu `result_resource_id`, cần định nghĩa rõ response được dựng lại có phải snapshot của kết quả ban đầu hay là trạng thái hiện tại của tài nguyên.
+Replayable results must also be selective. Store or reconstruct only appropriate headers; never replay `Set-Cookie`, access tokens, session details, or expired temporary URLs as part of a generic response. If storing only `result_resource_id`, explicitly define whether the reconstructed response represents a snapshot of the original result or the resource's current state.
 
-## 11. Retention: giới hạn theo thời gian của cam kết
+## 11. Retention: Time Bounds of the Guarantee
 
-Scope thường được nói đến theo các chiều định danh, nhưng thời gian lưu record quyết định hệ thống có còn nhận diện được một khóa cũ hay không.
-
-```text
-t0: K thực hiện capture thành công
-t1: Client mất kết nối và chưa nhận được kết quả
-t2: Record của K bị xóa theo retention
-t3: Client gửi lại K
-```
-
-Ở `t3`, kho idempotency có thể không còn phân biệt được yêu cầu này với yêu cầu mới. Nếu chỉ dựa vào sự tồn tại của record, tác động có thể bị thực hiện lại.
-
-Vì vậy cần công bố:
-
-- Thời gian tối thiểu giữ record, tính từ sự kiện nào.
-- Client được phép retry trong khoảng nào và dùng cách tra cứu nào khi quá hạn.
-- Hành vi với khóa đã quá hạn nhưng record chưa được dọn.
-- Chính sách đối với thao tác đang xử lý hoặc chưa xác định kết quả.
-
-Không xóa record `PROCESSING` hoặc `UNKNOWN` chỉ vì đã đến `expires_at`. Cần kiểm tra trạng thái công việc, cơ chế phục hồi và kết quả bên ngoài trước khi cho phép một caller khác tiếp quản.
-
-Nếu dùng lease để phát hiện worker chết, lease hết hạn không chứng minh tác động chưa xảy ra. Cần bảo vệ việc tiếp quản bằng cơ chế phù hợp, chẳng hạn fencing cho cập nhật nội bộ và idempotency hoặc reconciliation cho tác động bên ngoài.
-
-Với tác động không được phép lặp lại lâu dài, hãy giữ định danh nghiệp vụ bền vững và ràng buộc tương ứng ngay cả khi đã dọn response cache. Ví dụ, payment attempt đã capture vẫn phải được đánh dấu trong sổ giao dịch dù idempotency response đã hết retention.
-
-Không suy ra rằng một con số retention cố định như 24 giờ phù hợp cho mọi nghiệp vụ. Khoảng này phụ thuộc thời gian retry, hàng đợi, tích hợp, đối soát và mức độ rủi ro của tác động.
-
-## 12. Những cách lạm dụng scope và cách xử lý
-
-### 12.1. Tra khóa trên toàn hệ thống làm lộ kết quả
+Scope is commonly discussed in terms of identity dimensions, yet record retention determines whether the system still recognizes an old key.
 
 ```text
-Tenant A thực hiện giao dịch với K.
-Tenant B gửi K đến cùng endpoint.
-Server tìm record chỉ bằng K và trả response của A.
+t0: K executes capture successfully
+t1: Client loses connection before receiving result
+t2: K's record is purged per retention
+t3: Client resends K
 ```
 
-Sai lầm nằm ở định danh record thiếu tenant và thiếu kiểm tra quyền kết quả. Cần truy vấn bằng toàn bộ scope từ ngữ cảnh được phép, đồng thời kiểm tra quyền đọc tài nguyên.
+At `t3`, the idempotency store may no longer distinguish this request from a new one. If relying solely on record existence, the effect could execute again.
 
-### 12.2. Đổi danh tính hoặc endpoint để đi vòng chống trùng
+Therefore, publish explicitly:
+
+- Minimum retention duration, and from which event it is measured.
+- The window within which clients may retry and which lookup mechanism to use afterward.
+- Behavior for expired keys whose records have not yet been purged.
+- Policy for operations still in progress or with indeterminate outcomes.
+
+Do not delete `PROCESSING` or `UNKNOWN` records merely because `expires_at` has passed. Check job status, recovery mechanisms, and external outcomes before allowing another caller to take over.
+
+If using leases to detect dead workers, lease expiration does not prove no effect occurred. Protect takeovers appropriately, such as fencing for internal updates and idempotency or reconciliation for external effects.
+
+For effects that must not repeat long-term, retain durable business identifiers and corresponding constraints even after the response cache is purged. For example, a captured payment attempt must remain marked in the transaction ledger even after the idempotency response passes retention.
+
+Do not assume a fixed retention figure like 24 hours fits every business flow. The window depends on retry durations, queues, integrations, reconciliation, and the risk level of the effect.
+
+## 12. Common Scope Abuse Patterns and Mitigations
+
+### 12.1. Global Key Lookup Leaking Results
 
 ```text
-Nhân viên U1 capture attempt P bằng K1.
-Nhân viên U2 capture cùng attempt P bằng K2.
+Tenant A executes a transaction with K.
+Tenant B sends K to the same endpoint.
+Server looks up the record solely by K and returns A's response.
 ```
 
-Ngay cả khi scope từng người dùng là chủ đích, attempt P vẫn không được capture hai lần. Dùng invariant và cập nhật trạng thái nguyên tử trên attempt, thay vì kỳ vọng mọi caller sẽ chia sẻ một khóa.
+The flaw lies in omitting tenant from record identity and omitting result authorization checks. Query using the full scope from the authorized context while verifying resource read permissions.
 
-Tương tự, nếu `/pay` và `/capture` cùng tạo một tác động, cần ánh xạ đúng thao tác hoặc có hàng rào nghiệp vụ dùng chung. Chỉ chống trùng ở từng controller tạo khoảng trống để lạm dụng luồng thay thế.
+### 12.2. Switching Identity or Endpoint to Bypass Deduplication
 
-### 12.3. Dùng cùng khóa nhưng đổi tài khoản đích
+```text
+Staff U1 captures attempt P using K1.
+Staff U2 captures the same attempt P using K2.
+```
+
+Even when per-user scoping is intentional, attempt P still must not be captured twice. Enforce invariants and atomic state transitions on the attempt rather than expecting all callers to share one key.
+
+Similarly, if `/pay` and `/capture` produce the same effect, map them to the right operation or enforce a shared business guard. Deduplicating only per controller leaves gaps to abuse alternate flows.
+
+### 12.3. Using the Same Key with a Different Destination Account
 
 ```text
 K + transfer(to=A, amount=100000)
 K + transfer(to=B, amount=100000)
 ```
 
-Trong cùng scope, hai command phải có fingerprint khác nhau. Không chỉ so sánh số tiền rồi bỏ qua tài khoản nhận. Mọi trường làm thay đổi tác động cần được xét trong fingerprint.
+Within the same scope, the two commands must produce different fingerprints. Do not compare only the amount while ignoring the destination account. Every field altering the effect must be included in the fingerprint.
 
-### 12.4. Chiếm khóa dự đoán được trong namespace dùng chung
+### 12.4. Pre-Occupying Predictable Keys in a Shared Namespace
 
-Nếu mọi nhân viên trong một merchant dùng chung namespace và client dùng khóa tuần tự dễ đoán, một caller có quyền truy cập có thể cố ý dùng khóa đó trước để gây xung đột cho caller khác.
+If all staff in a merchant share a namespace and clients use predictable sequential keys, a caller with access could intentionally use that key first to cause conflicts for another caller.
 
-Khóa đủ ngẫu nhiên, ID ý định do server quản lý, quyền hạn rõ ràng và giám sát hành vi bất thường giúp giảm rủi ro. Không giải quyết bằng cách bỏ kiểm tra mismatch rồi thực thi nội dung thứ hai dưới cùng khóa.
+Sufficiently random keys, server-managed intent IDs, clear permissions, and anomaly monitoring mitigate this risk. Do not "solve" it by skipping mismatch checks and executing the second payload under the same key.
 
-### 12.5. Tạo nhiều khóa mới để gây tác động lặp hoặc làm đầy kho
+### 12.5. Generating Many New Keys to Repeat Effects or Exhaust Storage
 
-Một attacker gửi mỗi yêu cầu với một UUID mới sẽ vượt qua mọi cơ chế chỉ nhận diện khóa trùng. Cần kết hợp invariant, giới hạn theo chủ thể và tài nguyên, quota, kiểm soát trạng thái và dọn dữ liệu có chính sách.
+An attacker sending each request with a fresh UUID bypasses any mechanism that only detects duplicate keys. Combine invariants, per-subject and per-resource limits, quotas, state controls, and policy-driven cleanup.
 
-Rate limit cũng không thay thế invariant: một giao dịch sai vẫn sai dù chỉ được thực hiện một lần trong một phút. Mỗi lớp giải quyết một vấn đề khác nhau.
+Rate limits also do not replace invariants: an invalid transaction remains invalid even if executed only once per minute. Each layer solves a different problem.
 
-## 13. Ma trận kiểm thử ranh giới scope
+## 13. Scope Boundary Test Matrix
 
-Ma trận dưới đây giả định hợp đồng:
+The matrix below assumes the contract:
 
 ```text
 scope = (tenant_id, merchant_id, operation_code)
-resource_id thuộc fingerprint
-khóa được so sánh chính xác, phân biệt hoa thường
+resource_id included in fingerprint
+keys compared strictly, case-sensitively
 ```
 
-| Ca kiểm thử | Kết quả cần quan sát |
+| Test Case | Expected Observation |
 | --- | --- |
-| Cùng scope, khóa và command; gửi lại sau khi hoàn tất | Cùng kết quả đã cam kết, chỉ một tác động |
-| Cùng scope và khóa; thay thứ tự thuộc tính JSON | Replay nếu ý nghĩa command không đổi |
-| Cùng scope và khóa; đổi số tiền hoặc tài khoản nhận | Xung đột fingerprint, không phát sinh tác động mới |
-| Cùng scope và khóa; đổi resource ID | Xung đột theo phương án scope đã chọn |
-| Cùng khóa và thao tác; tenant khác | Record độc lập, không lộ dữ liệu tenant trước |
-| Cùng tenant và khóa; merchant khác có quyền hợp lệ | Namespace độc lập theo hợp đồng |
-| Cùng merchant và khóa; credential khác cùng được ủy quyền | Dùng cùng record; vẫn kiểm tra quyền caller hiện tại |
-| Cùng tenant và khóa; capture rồi refund | Namespace thao tác độc lập; refund vẫn phải qua invariant riêng |
-| Cùng ý định đi qua endpoint alias | Cùng scope và command nếu hợp đồng coi hai endpoint tương đương |
-| Đổi access token sau lần đầu | Retry vẫn nhận diện được nếu chủ thể ổn định và còn quyền |
-| Caller mất quyền trước khi retry | Không nhận dữ liệu vượt quyền từ response đã lưu |
-| Nhiều request đồng thời cùng khóa và cùng command trên nhiều instance | Chỉ một tác động; caller còn lại replay hoặc nhận trạng thái đang xử lý |
-| Hai request đồng thời cùng khóa nhưng khác command | Chỉ command giành quyền hợp lệ được xử lý; command còn lại xung đột |
-| Cùng tác động nghiệp vụ nhưng hai khóa khác nhau | Invariant chặn việc thực hiện trùng không hợp lệ |
-| Process chết trước commit của transaction nội bộ | Không có tác động đã commit; retry có thể giành quyền theo cơ chế phục hồi |
-| Database commit xong nhưng HTTP response bị mất | Retry đọc kết quả bền vững, không thực thi lại |
-| Nhà cung cấp xử lý xong nhưng client nội bộ timeout | Đi vào đối soát, không tạo tác động mới bằng khóa khác |
-| Retry sau retention | Hành vi đúng hợp đồng; invariant bền vững vẫn giữ |
-| Gửi cùng khóa qua hai region đồng thời | Không có hai tác động nếu hệ thống cam kết phạm vi toàn vùng |
-| Khóa `ABC` và `abc` | Là hai khóa khác nhau theo hợp đồng ví dụ |
-| Khóa quá dài hoặc chứa ký tự không được hỗ trợ | Bị từ chối trước khi gây tải lưu trữ không cần thiết |
+| Same scope, key, and command; retried after completion | Same committed result, only one effect |
+| Same scope and key; JSON property order changed | Replay if command semantics unchanged |
+| Same scope and key; amount or recipient changed | Fingerprint conflict, no new effect created |
+| Same scope and key; resource ID changed | Conflict per chosen scope option |
+| Same key and operation; different tenant | Independent record, no disclosure of prior tenant's data |
+| Same tenant and key; different authorized merchant | Independent namespaces per contract |
+| Same merchant and key; different authorized credential | Shares same record; still verifies current caller permission |
+| Same tenant and key; capture then refund | Independent operation namespaces; refund still passes its own invariants |
+| Same intent via alias endpoint | Same scope and command if contract treats endpoints as equivalent |
+| Access token rotated after first call | Retry still recognized if subject is stable and still authorized |
+| Caller loses permission before retry | Must not receive unauthorized data from stored response |
+| Multiple concurrent requests with same key and command across instances | Only one effect; remaining callers replay or receive in-progress status |
+| Two concurrent requests with same key but different commands | Only winning command executes; other request conflicts |
+| Same business effect with two different keys | Invariant blocks invalid duplicate execution |
+| Process crashes before internal transaction commits | No committed effect; retry can claim ownership per recovery flow |
+| Database commits but HTTP response is lost | Retry reads durable result without re-executing |
+| Provider succeeds but internal client times out | Enters reconciliation; does not create new effect with another key |
+| Retry after retention expires | Behavior matches contract; durable invariants remain intact |
+| Same key sent concurrently across two regions | No duplicate effects if system guarantees global uniqueness |
+| Keys `ABC` and `abc` | Treated as two distinct keys per example contract |
+| Overly long key or unsupported characters | Rejected before causing unnecessary storage load |
 
-Đừng chỉ kiểm tra response HTTP. Cần quan sát số bản ghi nghiệp vụ, số lần trừ tiền hoặc giữ chỗ, số command được giao xuống và trạng thái cuối của tài nguyên.
+Do not check only the HTTP response. Observe business record counts, debit or reservation counts, dispatched commands, and final resource state.
 
-Với bài kiểm thử đồng thời, dùng điểm đồng bộ để các request cạnh tranh tại bước giành quyền thực hiện. Gửi tuần tự nhiều request có thể chứng minh replay cơ bản nhưng không phát hiện lỗi “check rồi insert” hoặc lỗi uniqueness giữa các instance.
+For concurrency tests, use synchronization barriers so requests truly contend at the claim step. Sequential requests only verify basic replay and miss "check-then-insert" races or cross-instance uniqueness bugs.
 
-## 14. Quan sát vận hành mà không làm lộ dữ liệu
+## 14. Operational Observability Without Data Leakage
 
-Những tín hiệu có ích:
+Useful signals:
 
-- Số lần tạo record, replay, mismatch và gặp trạng thái đang xử lý theo thao tác.
-- Tuổi của record `PROCESSING` hoặc `UNKNOWN` và số lượng cần đối soát.
-- Xung đột bất thường theo tenant hoặc chủ thể, kết hợp giới hạn cardinality của hệ thống metric.
-- Số lần invariant chặn một tác động lặp qua các khóa khác nhau.
-- Sai lệch giữa kết quả nội bộ và mã tham chiếu bên cung cấp.
+- Counts of record creation, replay, mismatch, and in-progress hits by operation.
+- Age of `PROCESSING` or `UNKNOWN` records and count awaiting reconciliation.
+- Unusual conflict spikes by tenant or subject, respecting metric cardinality limits.
+- Count of invariant rejections blocking duplicate effects across distinct keys.
+- Discrepancies between internal outcomes and provider references.
 
-Log cần liên kết được request với ý định nghiệp vụ nhưng không chứa token, dữ liệu thanh toán nhạy cảm hoặc toàn bộ response. Có thể dùng record ID nội bộ hoặc dấu vân tay khóa đã được bảo vệ để tra cứu.
+Logs should correlate requests with business intent without containing tokens, sensitive payment data, or full responses. Internal record IDs or protected key digests can be used for lookup.
 
-Không đặt từng idempotency key làm metric label: số lượng giá trị có thể tăng không giới hạn. Scope cũng không phải lý do để ghi toàn bộ danh tính người dùng vào mọi log; chỉ lưu dữ liệu cần thiết theo chính sách truy cập và retention của hệ thống.
+Never use raw idempotency keys as metric labels: cardinality can grow unboundedly. Scope is also no reason to dump full user identities into every log; store only necessary fields per system access and retention policies.
 
-## 15. Mẫu hợp đồng để áp dụng
+## 15. Sample Contract Template
 
-Với một API capture cụ thể, hợp đồng có thể được viết như sau:
+For a concrete capture API, the contract can be written as follows:
 
 ```text
 Operation: payment.capture:v1
 
 Namespace:
-  tenant được xác thực + merchant được phép đại diện + operation
+  authenticated tenant + authorized merchant + operation
 
 Key:
-  client tạo cho một ý định mới
-  dùng lại chính xác cho retry của ý định đó
-  không phụ thuộc access token, instance hoặc region
+  client-generated per new intent
+  reused verbatim for retries of that intent
+  independent of access token, instance, or region
 
 Fingerprint:
   payment_attempt_id
   amount_minor
   currency
   payment_method_id
-  expected_version, nếu command có dùng
+  expected_version, if used by command
 
 Replay:
-  cùng namespace + key + fingerprint
-  caller hiện tại có quyền đọc kết quả
-  trả kết quả đã cam kết mà không tạo tác động mới
+  same namespace + key + fingerprint
+  current caller authorized to read result
+  return committed result without creating new effect
 
 Mismatch:
-  cùng namespace + key nhưng fingerprint khác
-  từ chối với mã lỗi đã công bố
+  same namespace + key but different fingerprint
+  reject with published error code
 
 Concurrency:
-  unique constraint chung cho namespace
-  transaction hoặc điều phối bền vững tùy loại tác động
+  shared unique constraint for namespace
+  transaction or durable coordination depending on effect type
 
 Retention:
-  công bố thời hạn nhận diện retry
-  xử lý riêng record chưa xác định kết quả
-  giữ invariant của payment attempt sau khi dọn response
+  publish retry recognition window
+  handle indeterminate records separately
+  retain payment attempt invariant after response purge
 
 Business invariant:
-  mỗi payment attempt chỉ capture thành công một lần
-  số tiền và quyền thao tác được kiểm tra từ nguồn có thẩm quyền
+  each payment attempt succeeds capture at most once
+  amount and operation permissions verified from authoritative sources
 ```
 
-Điểm cần nhớ là một idempotency key chỉ đại diện cho ý định khi máy chủ gắn nó với **đúng namespace, đúng nội dung và đúng quyền**. Tính nguyên tử giúp các request cùng scope không cùng giành quyền thực thi; invariant bảo vệ nghiệp vụ ngay cả khi caller đổi khóa, đổi danh tính hoặc thử một đường đi khác.
+The key takeaway is that an idempotency key represents intent only when the server binds it to the **right namespace, the right content, and the right authorization**. Atomicity prevents same-scope requests from concurrently claiming execution; invariants protect the business even when a caller switches keys, switches identities, or tries another path.

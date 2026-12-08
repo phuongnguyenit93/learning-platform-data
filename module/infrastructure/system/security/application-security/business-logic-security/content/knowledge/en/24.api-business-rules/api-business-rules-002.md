@@ -1,55 +1,55 @@
-# Business query endpoint: truy vấn có ngữ nghĩa nghiệp vụ
+# Business query endpoint: Querying with business semantics
 
-## 1. Query nghiệp vụ trả lời một câu hỏi, không chỉ đọc một hàng dữ liệu
+## 1. A business query answers a question, not just reads a data row
 
-Một API có thể trả số tiền đơn hàng, danh sách refund và các trạng thái riêng lẻ. Nhưng người dùng thực sự cần biết “hiện có thể yêu cầu hoàn bao nhiêu?” hoặc “hồ sơ này còn thiếu điều kiện gì để duyệt?”.
+An API might return the order amount, a list of refunds, and individual statuses. Yet what the user truly needs to know is "how much can currently be requested for refund?" or "what conditions is this record still missing for approval?".
 
-**Business query endpoint** là endpoint trả lời một câu hỏi có ý nghĩa domain bằng cách kết hợp dữ liệu, quan hệ và quy tắc cần thiết, trong phạm vi người gọi được phép biết.
+A **business query endpoint** is an endpoint that answers a domain-meaningful question by combining the necessary data, relationships, and rules within the scope the caller is permitted to know.
 
-Ví dụ:
+Examples:
 
-- Xem ngữ cảnh phê duyệt của một đề nghị.
-- Xem số tiền tối đa có thể yêu cầu hoàn theo snapshot hiện tại.
-- Xem trạng thái một operation và bước xử lý còn chờ.
-- Xem tổng chi phí của những hồ sơ thuộc phạm vi được phép.
-- Xem các action phù hợp để dựng giao diện thao tác.
+- Viewing the approval context of a request.
+- Viewing the maximum amount eligible for a refund request under the current snapshot.
+- Viewing the status of an operation and its pending processing steps.
+- Viewing the total cost of records within an authorized scope.
+- Viewing eligible actions to build an interactive UI.
 
-Các truy vấn này thường được dùng trước một command nhạy cảm. Nếu server hoặc client hiểu nhầm kết quả query là quyền thực thi lâu dài, kẻ lạm dụng có thể dùng snapshot cũ để vượt hạn mức, bỏ qua phê duyệt hoặc tiêu thụ cùng một giá trị nhiều lần.
+These queries are often used right before a sensitive command. If the server or client mistakes a query result for long-lived execution authority, an abuser can use a stale snapshot to exceed limits, bypass approval, or consume the same value multiple times.
 
-Mục tiêu là trả lời đúng, đúng phạm vi, đủ rõ về độ mới và không để kết quả đọc trở thành đường bỏ qua kiểm tra khi ghi.
+The goal is to answer accurately, within proper scope, with clear freshness semantics, and without letting read results become a way to skip write-time checks.
 
-## 2. Phân biệt query, preview, reservation và command
+## 2. Distinguishing query, preview, reservation, and command
 
-| Loại | Ý nghĩa | Ví dụ |
+| Type | Meaning | Example |
 |---|---|---|
-| Query | Quan sát một câu hỏi nghiệp vụ theo dữ liệu được đọc | Hiện còn bao nhiêu tiền có thể hoàn? |
-| Preview | Tính kết quả dự kiến của một ý định chưa được thực hiện | Nếu hoàn 100.000 thì phân bổ dự kiến ra sao? |
-| Reservation/cam kết có thời hạn | Giữ một phần khả năng hoặc điều kiện theo hợp đồng | Giữ quyền dùng một suất ưu đãi đến hạn |
-| Command | Yêu cầu thay đổi nghiệp vụ | Tạo yêu cầu hoàn tiền và giữ phần tiền tương ứng |
+| Query | Observes a business question based on read data | How much money is currently left eligible for refund? |
+| Preview | Computes the projected outcome of an unexecuted intent | If refunding 100,000, what is the projected allocation? |
+| Reservation / time-bound commitment | Holds a portion of capacity or a condition under contract | Hold the right to use a promotional slot until expiration |
+| Command | Requests a business state change | Create a refund request and hold the corresponding amount |
 
-### 2.1. Preview không tự giữ được kết quả
+### 2.1. A preview does not reserve the outcome on its own
 
-Nếu query báo có thể hoàn 150.000, một command khác có thể giữ 100.000 trước khi người gọi xác nhận. Query không sai chỉ vì trạng thái thay đổi sau thời điểm đọc, nhưng API phải không hứa rằng 150.000 đã được giữ riêng.
+If a query reports 150,000 refundable, another command might claim 100,000 before the caller confirms. The query was not wrong merely because state changed after the read, but the API must not promise that 150,000 was exclusively held.
 
-Nếu nghiệp vụ cần giữ một điều kiện, thiết kế một hành động reservation hoặc cơ chế cam kết riêng, có scope, thời hạn và chống sử dụng trùng. Không ngầm tiêu thụ tài nguyên trong endpoint mang nghĩa xem trước.
+If the business needs to hold a condition, design an explicit reservation action or commitment mechanism with scope, expiration, and duplicate-use protection. Do not silently consume resources inside an endpoint meant for previewing.
 
-### 2.2. GET không nên âm thầm thực hiện command
+### 2.2. GET should not silently execute a command
 
-Một GET trạng thái không được tự phê duyệt, tạo payment mới hoặc sử dụng coupon. Ghi access log, metrics hay cache biểu diễn là tác dụng phụ phụ trợ khác với hành động nghiệp vụ được chấp nhận.
+A status GET must not auto-approve, create a new payment, or redeem a coupon. Writing access logs, metrics, or presentation caches are auxiliary side effects distinct from an accepted business action.
 
-Một truy vấn phức tạp có thể dùng POST theo hợp đồng ứng dụng, nhưng POST không mặc định có ngữ nghĩa safe của HTTP. Dù chọn method nào, cần nói rõ endpoint chỉ tính/đọc hay tạo tác động.
+A complex query may use POST under the application contract, but POST does not carry HTTP safe semantics by default. Regardless of which method is chosen, explicitly state whether the endpoint only computes/reads or produces effects.
 
-### 2.3. Query và command có thể dùng chung quy tắc nhưng khác bảo đảm
+### 2.3. Queries and commands can share rules but have different guarantees
 
-Có thể tái sử dụng các hàm domain thuần để tính capacity hoặc đánh giá điều kiện. Tuy nhiên, query chạy trên snapshot không tự có bảo vệ nguyên tử mà command cần khi tiêu thụ capacity đó.
+Pure domain functions can be reused to compute capacity or evaluate conditions. However, a query running on a snapshot does not inherently have the atomic protection a command needs when consuming that capacity.
 
-Không để command chỉ gọi lại một API preview ngoài transaction rồi tin cờ `eligible = true`. Kiểm tra và sử dụng phải được ràng buộc trong thiết kế nhất quán của command.
+Do not let a command merely call a preview API outside a transaction and trust an `eligible = true` flag. Validation and consumption must be bound within the command's consistent design.
 
-## 3. Thiết kế câu hỏi và hợp đồng dữ liệu
+## 3. Designing the question and data contract
 
-### 3.1. Đặt tên theo ý nghĩa người dùng cần hiểu
+### 3.1. Name resources according to the meaning users need to understand
 
-Ví dụ các tài nguyên truy vấn:
+Examples of query resources:
 
 ```http
 GET /tenants/{tenantId}/expense-requests/{expenseId}/approval-context
@@ -58,13 +58,13 @@ GET /tenants/{tenantId}/payment-operations/{operationId}
 GET /tenants/{tenantId}/expense-requests/summary
 ```
 
-Tên endpoint cần được giải thích bằng hợp đồng. `approval-context` có thể gồm căn cứ đang xét, trạng thái vòng duyệt và những điều kiện được phép tiết lộ; nó không tự ghi một phiếu duyệt.
+Endpoint names must be explained by the contract. `approval-context` may include the basis under review, approval round status, and disclosable conditions; it does not record an approval vote itself.
 
-`refund-preview` có thể nhận số tiền dự kiến theo query để tính toán, nhưng không vì vậy mà số tiền client muốn hoàn trở thành quyền hoàn tương ứng.
+`refund-preview` may accept a prospective amount as a query parameter for calculation, but that does not turn the client's desired refund amount into a corresponding refund entitlement.
 
-### 3.2. Response có ngữ nghĩa, không chỉ field thô
+### 3.2. Responses carry domain semantics, not just raw fields
 
-Một response minh họa:
+An illustrative response:
 
 ```json
 {
@@ -80,107 +80,107 @@ Một response minh họa:
 }
 ```
 
-Đây là ví dụ định dạng, không phải kết quả chạy thực tế. Trường thời gian phải phản ánh căn cứ nguồn theo định nghĩa của API, không chỉ lấy giờ hiện tại để tạo cảm giác dữ liệu vừa được đồng bộ.
+This is a format example, not actual runtime output. The timestamp field must reflect the source basis as defined by the API, not simply read the current clock to give the impression that data was just synced.
 
-`createsReservation = false` và trạng thái có điều kiện giúp client hiểu đây là quan sát tại snapshot. Các thông tin nội bộ chỉ nên trả khi cần cho quyết định hoặc xử lý tiếp theo của client.
+`createsReservation = false` and conditional eligibility help the client understand this is a snapshot observation. Internal details should only be returned when needed for the client's decision or next action.
 
-### 3.3. Tránh boolean làm mất trạng thái chưa biết
+### 3.3. Avoid booleans that erase unknown states
 
-Một `canRefund = false` có thể nghĩa là không đủ điều kiện, hoặc chỉ là dịch vụ đánh giá tạm thời lỗi. Hai tình huống cần cách xử lý khác nhau.
+A `canRefund = false` could mean ineligible, or merely that the evaluation service had a transient failure. Those two situations require different handling.
 
-Có thể dùng các trạng thái như đủ điều kiện tại snapshot, không đủ điều kiện, cần dữ liệu bổ sung hoặc chưa đánh giá được theo hợp đồng.
+States such as eligible at snapshot, ineligible, additional data required, or unable to evaluate can be used per contract.
 
-Điều này chỉ áp dụng khi quyền đọc dữ liệu đã được xác lập. Nếu chính authorization cho việc xem không đánh giá được, không được trả dữ liệu nhạy cảm rồi gắn một nhãn `UNKNOWN` để thay kiểm tra truy cập.
+This applies only after read permission for the data is established. If authorization to view itself cannot be evaluated, do not return sensitive data and slap an `UNKNOWN` label on it in place of an access check.
 
-## 4. Quyền đọc theo tenant, đối tượng và field
+## 4. Read permissions by tenant, object, and field
 
-### 4.1. Query an toàn về tác động vẫn có thể rò rỉ dữ liệu
+### 4.1. Side-effect-safe queries can still leak data
 
-Số dư, hạn mức, trạng thái phê duyệt, người nhận tiền hoặc số lượng hồ sơ đều có thể nhạy cảm. Không dùng GET hoặc chữ “preview” làm lý do bỏ authentication/authorization.
+Balances, limits, approval statuses, payees, or record counts can all be sensitive. Do not use GET or the word "preview" as a reason to skip authentication/authorization.
 
-Quyền trong tenant A không được dùng để truy vấn B. Biết order ID, operation ID hay một cursor không tạo quyền đọc.
+Permission in tenant A must not be used to query B. Knowing an order ID, operation ID, or cursor does not grant read access.
 
-### 4.2. Phân biệt quyền xem với quyền thực hiện action
+### 4.2. Separate viewing permissions from action permissions
 
-Một người có thể được xem hồ sơ nhưng không được duyệt. Query có thể trả thông tin phù hợp để UI hiển thị thao tác bị hạn chế, nhưng không nên tiết lộ mọi rule nội bộ hoặc danh tính người có quyền.
+Someone may be allowed to view a record without being allowed to approve it. A query can return enough information for the UI to show restricted actions, without exposing all internal rules or the identities of authorized approvers.
 
-Một người được phép đọc refund preview cũng không tự được hoàn tiền. Command refund cần permission riêng cùng các guards hiện hành.
+Someone permitted to read a refund preview is not automatically allowed to issue a refund. The refund command needs its own permission along with active guards.
 
-`availableActions` trong response chỉ là kết quả đánh giá phục vụ ngữ cảnh tại thời điểm đọc. Không nhận danh sách đó trở lại rồi coi như một capability có thẩm quyền.
+`availableActions` in a response is only an evaluation result serving context at read time. Do not accept that list back and treat it as an authoritative capability.
 
-### 4.3. Giới hạn projection theo quyền dữ liệu
+### 4.3. Restrict projections by data permission
 
-Đừng serialize toàn bộ entity và đồ thị quan hệ. Một query về tình trạng hồ sơ không nhất thiết được trả tài khoản ngân hàng, tài liệu nhân sự hoặc tất cả audit nội bộ.
+Do not serialize the entire entity and its relationship graph. A query about record status should not necessarily return bank accounts, HR documents, or all internal audit entries.
 
-Nếu hỗ trợ `fields`, `include` hoặc mở rộng quan hệ, mỗi lựa chọn phải nằm trong allowlist và phạm vi dữ liệu người gọi được biết. Định danh field không phải quyền truy cập field.
+If `fields`, `include`, or relationship expansions are supported, every option must be in an allowlist and within the scope of data the caller is allowed to know. Specifying a field name is not permission to access that field.
 
-### 4.4. Lỗi truy vấn không được làm lộ đối tượng ngoài phạm vi
+### 4.4. Query errors must not leak out-of-scope objects
 
-Với người không được biết tài nguyên tồn tại, có thể trả `404` theo chính sách. Với người được biết nhưng không có quyền xem phần cụ thể, xử lý theo hợp đồng thích hợp.
+For callers not allowed to know a resource exists, return `404` per policy. For callers allowed to know the resource exists but lacking permission to view specific parts, handle according to the appropriate contract.
 
-Không trả tên owner, số tiền hoặc trạng thái của tenant khác chỉ để giải thích query không được phép. Log và công cụ hỗ trợ cũng cần quyền phù hợp.
+Do not return the owner name, amount, or status of another tenant just to explain why a query is forbidden. Logs and support tools also require appropriate permissions.
 
-## 5. Đặt đúng công thức và nguồn dữ liệu nghiệp vụ
+## 5. Getting business formulas and data sources right
 
-### 5.1. Ví dụ số tiền còn có thể hoàn
+### 5.1. Example of remaining refundable amount
 
-Trong một mô hình đơn giản không có các điều chỉnh khác:
-
-```text
-khả năng hoàn còn lại
-    = tiền đã thu theo căn cứ được dùng
-    - tiền đã hoàn thành công
-    - phần đã được giữ cho các refund đang chờ
-```
-
-Giả sử đã thu 300.000, đã hoàn 100.000 và đang giữ 50.000 cho một refund chưa kết thúc. Capacity còn lại là 150.000, không phải 200.000.
-
-Thực tế phải xác định đủ các loại điều chỉnh của ledger và policy. Không trộn số tiền khách đã trả với số ròng bên bán nhận sau phí, hoặc cộng các loại tiền khác nhau như cùng đơn vị.
-
-Khi một refund chuyển từ đang chờ sang thành công, không được trừ hai lần vì nó vẫn bị tính ở cả hai nhóm. Trạng thái operation và sổ dữ liệu phải có ngữ nghĩa nhất quán.
-
-### 5.2. Tồn kho và ngân sách cũng cần phân biệt dữ kiện
-
-Nếu `available` đã trừ reservation, query không được trừ reservation lần nữa. Nếu chỉ có `onHand`, cần biết phần đã giữ và quy tắc buffer nếu có.
-
-Tương tự, tổng chi đã thanh toán khác tổng nghĩa vụ đã cam kết nhưng chưa trả. Một query quyết định khả năng dùng ngân sách phải dùng đại lượng phù hợp câu hỏi, không chỉ `SUM` những hàng thuận tiện.
-
-### 5.3. Quorum không phải số hàng APPROVE
-
-Một query ngữ cảnh duyệt cần xét đúng vòng, basis, quyết định có hiệu lực, danh tính độc lập và vai trò theo policy. Không đếm tất cả phiếu trong lịch sử.
-
-Việc role của người duyệt thay đổi sau này có làm quyết định cũ còn được tính hay không phải do quy tắc hiệu lực quyết định xác định. Không mặc định mọi phiếu cũ bị xóa nghĩa, hoặc mọi phiếu đã ghi luôn hợp lệ mãi.
-
-### 5.4. Thiếu dữ liệu không phải giá trị 0
-
-Không đọc được ledger không có nghĩa đã hoàn 0. Không tải được reservation không có nghĩa toàn bộ tồn kho đều rảnh. Không đánh giá được role không có nghĩa không tồn tại điều kiện chặn.
-
-Nếu thiếu một nguồn bắt buộc, trả lỗi dịch vụ hoặc kết quả chưa đầy đủ theo hợp đồng đã cho phép và quyền đọc đã xác lập. Không trả một con số chắc chắn gây hiểu sai.
-
-## 6. Bộ lọc, tổng hợp và phân trang phải cùng giữ scope
-
-### 6.1. Filter chỉ thu hẹp phạm vi đã được phép
-
-`ownerId`, `departmentId` hoặc `scope=all` trong query là yêu cầu chọn dữ liệu, không phải bằng chứng người gọi được xem phạm vi đó.
-
-Có thể hiểu:
+In a simple model with no other adjustments:
 
 ```text
-kết quả = phạm vi người gọi được phép xem
-          giao với điều kiện lọc hợp lệ
+remaining refundable capacity
+    = collected amount under the applicable basis
+    - successfully refunded amount
+    - amounts already held for pending refunds
 ```
 
-Không bỏ predicate quyền khi client không truyền filter. Không dùng thiếu tenant như chế độ toàn hệ thống của một endpoint tenant.
+Suppose 300,000 was collected, 100,000 was refunded, and 50,000 is currently held for an unfinished refund. Remaining capacity is 150,000, not 200,000.
 
-### 6.2. Lọc trước khi đếm và tổng hợp
+In practice, all ledger and policy adjustments must be identified. Do not mix the gross amount paid by the customer with the net amount received by the seller after fees, or add different currencies together as the same unit.
 
-Nếu API lọc từng dòng sau khi đã tính `totalCount`, tổng tiền hoặc các nhóm thống kê, phần tổng hợp có thể làm lộ dữ liệu ngoài quyền.
+When a refund moves from pending to succeeded, it must not be subtracted twice by being counted in both groups. Operation states and ledger entries must have consistent semantics.
 
-Đặt điều kiện scope vào tập dữ liệu đầu vào của phép đếm/tổng hợp. Cũng cần xét metadata phân trang và bộ lọc gợi ý, không chỉ danh sách item cuối cùng.
+### 5.2. Inventory and budgets also require distinguishing facts
 
-### 6.3. Ví dụ truy vấn hồ sơ riêng của membership
+If `available` already subtracts reservations, the query must not subtract reservations again. If only `onHand` exists, held quantities and any buffer rules must be accounted for.
 
-Với policy minh họa chỉ cho xem hồ sơ mình sở hữu:
+Similarly, total paid expenditure differs from total committed but unpaid obligations. A query determining budget usability must use the quantity appropriate to the question, not just `SUM` convenient rows.
+
+### 5.3. Quorum is not a count of APPROVE rows
+
+An approval-context query must examine the right round, basis, effective decisions, independent identities, and roles under policy. Do not count all votes across history.
+
+Whether a subsequent role change by an approver keeps old decisions valid must be determined by decision-validity rules. Do not assume all old votes lose meaning, nor that every recorded vote stays valid forever.
+
+### 5.4. Missing data is not a zero value
+
+Failing to read the ledger does not mean 0 has been refunded. Failing to load reservations does not mean all inventory is free. Failing to evaluate roles does not mean no blocking condition exists.
+
+If a required source is missing, return a service error or an incomplete result as permitted by the contract and established read permissions. Do not return a definitive-looking number that misleads callers.
+
+## 6. Filters, aggregations, and pagination must preserve scope together
+
+### 6.1. Filters only narrow an already-permitted scope
+
+`ownerId`, `departmentId`, or `scope=all` in a query are data-selection requests, not proof that the caller is permitted to view that scope.
+
+This can be understood as:
+
+```text
+result = scope the caller is permitted to view
+         intersected with valid filter conditions
+```
+
+Do not drop the permission predicate when the client omits a filter. Do not treat a missing tenant parameter as system-wide mode on a tenant-scoped endpoint.
+
+### 6.2. Filter before counting and aggregating
+
+If the API filters rows only after computing `totalCount`, total amount, or statistical buckets, the aggregations can leak out-of-scope data.
+
+Apply scope conditions to the input dataset of counts/aggregations. Also check pagination metadata and suggested facet filters, not just the final item list.
+
+### 6.3. Example query for a membership's own records
+
+Under an illustrative policy allowing users to view only records they own:
 
 ```sql
 SELECT id, state, version, created_at, amount, currency
@@ -192,51 +192,51 @@ ORDER BY created_at DESC, id DESC
 LIMIT :validated_page_size;
 ```
 
-Cú pháp phân trang cụ thể phụ thuộc hệ quản trị triển khai. Tenant và membership ở đây lấy từ ngữ cảnh đã xác minh, không phải một owner ID tự khai được tin trực tiếp.
+Exact pagination syntax depends on the database system used. Tenant and membership here come from the verified context, not a self-declared owner ID trusted directly.
 
-Query đếm phải dùng cùng phạm vi. Nếu policy có chia sẻ hoặc quyền phòng ban, cần biểu diễn đầy đủ policy đó thay vì dùng ví dụ owner-only như giải pháp chung.
+The count query must use the same scope. If the policy includes sharing or department-level visibility, express that full policy rather than treating the owner-only example as a universal solution.
 
-Các join tới dữ liệu tenant riêng phải giữ liên kết tenant/đối tượng tương ứng. Không join bảng con chỉ theo một ID cục bộ có thể trùng giữa các tenant.
+Joins to tenant-scoped data must preserve the corresponding tenant/object link. Do not join child tables solely on a local ID that can collide across tenants.
 
-### 6.4. Sort, cursor và giới hạn truy vấn
+### 6.4. Sorting, cursors, and query limits
 
-Allowlist trường sắp xếp, giới hạn page size, cửa sổ thời gian, độ sâu quan hệ và độ phức tạp cần thiết. Safe read vẫn có thể tiêu tốn tài nguyên đáng kể.
+Allowlist sort fields, and enforce limits on page size, time windows, relationship depth, and query complexity. Safe reads can still consume significant resources.
 
-Cursor có thể giữ vị trí và điều kiện truy vấn, nhưng không tự cho quyền đọc trang tiếp theo. Kiểm tra scope hiện tại và các ràng buộc cursor theo hợp đồng, kể cả khi cursor có chữ ký.
+A cursor may hold position and query criteria, but it does not grant permission to read the next page. Verify current scope and cursor constraints per contract, even when the cursor is signed.
 
-Nếu quyền/snapshot đổi khiến phân trang không còn đáp ứng cam kết, có thể yêu cầu bắt đầu lại hoặc xử lý theo semantics đã định. Không dùng cursor cũ để khôi phục phạm vi quyền đã mất.
+If permission or snapshot changes prevent pagination from fulfilling its guarantee, require starting over or handle according to defined semantics. Do not use an old cursor to restore lost permission scope.
 
-## 7. Độ mới và tính nhất quán của kết quả đọc
+## 7. Freshness and consistency of read results
 
-### 7.1. GeneratedAt khác dataAsOf
+### 7.1. GeneratedAt differs from dataAsOf
 
-Response vừa được tạo không chứng minh mọi dữ liệu bên trong vừa được cập nhật. Một projection có thể đang chậm hơn nguồn ghi.
+A newly generated response does not prove all underlying data was just updated. A projection may lag behind the write source.
 
-Phân biệt thời điểm dựng response, thời điểm/phiên bản dữ liệu đã được nguồn xác nhận và vị trí projection nếu được dùng. Chỉ công bố watermark hoặc version khi hệ thống thực sự hiểu nó bảo đảm điều gì.
+Distinguish when the response was built, the timestamp/version confirmed by the source, and the projection position if used. Only publish a watermark or version when the system actually understands what it guarantees.
 
-### 7.2. Transaction đọc không tự là snapshot toàn hệ thống
+### 7.2. A read transaction is not automatically a system-wide snapshot
 
-Một transaction có thể đọc hai bảng ở những trạng thái không phù hợp nhau tùy isolation và cách truy vấn. Cần hợp đồng snapshot hoặc cơ chế nhất quán phù hợp cho câu hỏi.
+A single transaction may read two tables in inconsistent states depending on isolation level and query pattern. A snapshot contract or consistency mechanism matching the question is required.
 
-Với nhiều service, timestamp giống nhau không tạo một snapshot nguyên tử xuyên hệ thống. Có thể cần giới hạn độ mới, version từng thành phần hoặc một read model được thiết kế cho ý nghĩa cụ thể.
+Across multiple services, identical timestamps do not create an atomic cross-system snapshot. Freshness bounds, per-component versions, or a read model designed for the specific semantics may be needed.
 
-### 7.3. Projection trễ không được làm command tin capacity cũ
+### 7.3. Projection lag must not make a command trust stale capacity
 
-Read model có thể chấp nhận độ trễ cho dashboard. Command hoàn tiền vẫn phải kiểm tra ledger/reservation có thẩm quyền khi tạo nghĩa vụ mới.
+A read model may tolerate lag for dashboards. A refund command must still check authoritative ledger/reservations when creating a new obligation.
 
-Không dùng một query nhanh nhưng trễ làm điều kiện duy nhất để duyệt, chi trả hoặc cấp quyền. Nếu một màn hình cần thông tin gần hiện hành hơn, chọn đường đọc đáp ứng yêu cầu đó và thể hiện trạng thái chờ khi chưa có căn cứ.
+Do not use a fast but stale query as the sole condition for approving, disbursing, or granting access. If a screen needs fresher information, choose a read path meeting that requirement and show a pending state when authoritative evidence is unavailable.
 
-### 7.4. Read-your-writes và response đến ngược thứ tự
+### 7.4. Read-your-writes and out-of-order responses
 
-Sau khi command commit, request đọc qua replica có thể chưa thấy thay đổi. Client không nên tự suy command thất bại rồi tạo lệnh mới.
+After a command commits, a read request routed to a replica may not yet see the change. The client should not assume the command failed and submit a new one.
 
-Có thể dùng nguồn đọc, consistency bookmark hoặc cơ chế chờ có giới hạn phù hợp kiến trúc để đáp ứng cam kết. Client cũng cần tránh để response version cũ đến muộn ghi đè kết quả mới hơn trong ngữ cảnh phù hợp.
+Read-source routing, consistency bookmarks, or bounded waits fitting the architecture can fulfill the commitment. Clients should also avoid letting late-arriving stale-version responses overwrite newer results where applicable.
 
-Những cơ chế này hỗ trợ trải nghiệm; server vẫn phải giữ invariants khi command tiếp theo được gửi.
+These mechanisms improve UX; the server must still enforce invariants when subsequent commands arrive.
 
-## 8. Minh họa Java cho refund preview không tạo reservation
+## 8. Java illustration for a non-reserving refund preview
 
-Ví dụ chọn mô hình order và refund ledger có thể đọc trong một snapshot cục bộ phù hợp. Các dependency là hợp đồng ứng dụng, không phải API thư viện có sẵn.
+The example assumes orders and refund ledgers can be read within an appropriate local snapshot. Dependencies represent application contracts, not ready-made library APIs.
 
 ```java
 RefundPreview getRefundPreview(
@@ -274,137 +274,137 @@ RefundPreview getRefundPreview(
 }
 ```
 
-Các hợp đồng cần được triển khai đúng:
+Contracts that must be properly implemented:
 
-- `readSnapshot` thực sự cung cấp tính nhất quán cục bộ cần thiết theo cơ sở dữ liệu/isolation đã chọn; tên hàm không tự tạo bảo đảm đó.
-- `requireCanViewPreview` kiểm tra quyền đọc và giới hạn field trước khi trả dữ liệu nhạy cảm.
-- Ledger bao gồm đúng tiền đã thu, refund hoàn tất và reservation còn hiệu lực theo mô hình; không chỉ đọc tổng các dòng thành công.
-- Số tiền client yêu cầu là đầu vào để đánh giá, không thay capacity hay tạo quyền hoàn.
-- `refundEligibility` có thể trả trạng thái chưa đánh giá được nếu phần đánh giá action là tùy chọn theo hợp đồng; không được dùng cách này để bỏ quyền đọc bắt buộc.
-- Không có insert refund, reservation, outbox chi trả hoặc chuyển trạng thái nghiệp vụ trong query này.
-- Thời điểm/phiên bản trả về có nguồn và ý nghĩa rõ. Nếu dữ liệu thiếu bắt buộc, không tạo snapshot giả với số tiền 0.
+- `readSnapshot` genuinely provides the local consistency required by the chosen database/isolation level; the method name does not create that guarantee by itself.
+- `requireCanViewPreview` checks read permissions and enforces field limits before returning sensitive data.
+- The ledger accurately includes collected funds, completed refunds, and active reservations under the model; do not merely sum successful rows.
+- The client's requested amount is an input for evaluation, not something that alters capacity or creates a refund right.
+- `refundEligibility` may return an unevaluated status if action evaluation is optional under the contract; this must never be used to skip required read permissions.
+- No refund insert, reservation, payout outbox, or business state transition occurs inside this query.
+- Returned timestamps/versions have clear origins and meanings. If required data is missing, do not fabricate a snapshot with a 0 amount.
 
-### 8.1. Command phải kiểm tra lại trong ranh giới ghi
+### 8.1. Commands must re-verify within the write boundary
 
-Khi client yêu cầu hoàn 100.000 sau preview, command cần authentication/authorization, order/currency đúng, capacity hiện hành và cơ chế giữ/tiêu thụ capacity nguyên tử.
+When the client requests a 100,000 refund after previewing, the command requires authentication/authorization, valid order/currency, current capacity, and atomic capacity holding/consumption.
 
-Ví dụ sau preview 150.000, một refund khác giữ thêm 100.000. Command mới không được hoàn 100.000 chỉ vì client gửi lại preview. Nó cần xử lý capacity mới theo hợp đồng, không tự giảm số tiền yêu cầu hoặc bỏ qua xung đột.
+For instance, after previewing 150,000, another refund claims 100,000. The new command must not refund 100,000 merely because the client resubmitted the preview. It must handle the new capacity per contract without silently reducing the requested amount or ignoring conflicts.
 
-Có thể dùng các expected version như điều kiện xác nhận căn cứ, nhưng version không tạo quyền. Việc so version cũng phải bao phủ ledger/reservation có thể đổi mà order version không đổi.
+Expected versions can be used as basis-confirmation preconditions, though versions do not grant permissions. Version checks must also cover ledgers/reservations that can change without incrementing the order version.
 
-### 8.2. Muốn cam kết thì dùng cơ chế cam kết rõ ràng
+### 8.2. To commit capacity, use an explicit commitment mechanism
 
-Nếu sản phẩm muốn giữ một capacity hoặc báo giá cho khách, tạo reservation/quote có phạm vi và lifetime phù hợp. Command sau đó kiểm tra căn cứ đó và quy tắc tiêu thụ.
+If the product wants to hold capacity or a price quote for a customer, create a reservation/quote with appropriate scope and lifetime. The subsequent command validates that basis and its consumption rules.
 
-Chỉ thêm `previewId` hoặc chữ ký vào response không tự biến preview thành reservation. Cần định nghĩa phía server điều gì đã được giữ, cho ai và việc dùng đồng thời được bảo vệ ra sao.
+Merely adding a `previewId` or signature to a response does not turn a preview into a reservation. The server must define what was held, for whom, and how concurrent usage is guarded.
 
-## 9. Available actions, workflow context và query không ràng buộc
+## 9. Available actions, workflow context, and non-binding queries
 
-### 9.1. Available actions hỗ trợ UI, không thay policy thực thi
+### 9.1. Available actions aid the UI, not replace execution policy
 
-Một query có thể trả `submit`, `withdraw` hoặc `approve` dựa trên trạng thái và quyền tại snapshot. Client dùng nó để dựng giao diện dễ hiểu hơn.
+A query can return `submit`, `withdraw`, or `approve` based on snapshot state and permissions. Clients use this to build clearer interfaces.
 
-Command vẫn đánh giá lại action với căn cứ được bảo vệ. Không nhận `availableActions` hoặc `canApprove` từ client như kết quả authorization có thẩm quyền.
+The command still re-evaluates the action against protected evidence. Never accept `availableActions` or `canApprove` back from the client as an authoritative authorization result.
 
-Người dùng gọi trực tiếp API mà không qua query trước vẫn phải được kiểm tra đủ. Query không phải bước cấp phép ngầm bắt buộc mà server không xác minh được.
+Users calling the API directly without calling the query first must still undergo full checks. Queries are not a mandatory implicit authorization step that the server fails to verify.
 
-### 9.2. Lý do chưa đủ điều kiện cũng là dữ liệu cần bảo vệ
+### 9.2. Ineligibility reasons are also data that needs protection
 
-Có thể cho người được phép biết hồ sơ thiếu chứng từ hoặc cần xác nhận lại. Không mặc định được trả danh tính mọi người duyệt, hạn mức cá nhân hoặc rule nội bộ cho mọi người xem hồ sơ.
+Authorized users may be told a record is missing documents or needs re-confirmation. Do not return the identities of all approvers, personal limits, or internal rules by default to everyone viewing the record.
 
-Thiết kế mã lý do và chi tiết theo đối tượng nhận. Không dùng việc giải thích eligibility để mở một API dò quyền của người khác.
+Design reason codes and details according to the recipient. Never use eligibility explanations to expose an API for probing other users' permissions.
 
-### 9.3. Business query không phải lối tắt qua workflow
+### 9.3. Business queries are not workflow shortcuts
 
-Không đánh dấu bước đã hoàn tất vì client đã gọi preview hoặc đã tải trang điều kiện. Một query có thể tính bước tiếp theo nhưng không tự ghi rằng người dùng đã chấp nhận.
+Do not mark a step as completed simply because the client called a preview or loaded a conditions page. A query can compute the next step, but it must not record that the user accepted it.
 
-Nếu cần một lời xác nhận, dùng command rõ với actor, basis, thời điểm và guards. “Đã xem” không tự đồng nghĩa “đã duyệt”.
+If confirmation is needed, use an explicit command with actor, basis, timestamp, and guards. "Viewed" does not automatically mean "approved".
 
-### 9.4. Chia sẻ code domain nhưng giữ khác biệt hợp đồng
+### 9.4. Share domain code while preserving contract differences
 
-Các hàm tính capacity, kiểm tra căn cứ hoặc dựng breakdown có thể dùng chung giữa preview và command để giảm lệch rule. Command bổ sung kiểm soát đồng thời và ghi nhận tác động.
+Functions for computing capacity, validating bases, or building breakdowns can be shared between previews and commands to reduce rule drift. Commands add concurrency control and effect persistence.
 
-Không sao chép một công thức khác vào frontend rồi coi nó là nguồn quyết định. Cũng không coi phản hồi của query cũ là cách tái sử dụng code domain đáng tin ở lần ghi sau.
+Do not copy a separate formula into the frontend and treat it as the source of truth. Nor treat an old query response as a trustworthy way to reuse domain logic during a later write.
 
-## 10. Cache, export, lỗi và audit
+## 10. Caching, exports, errors, and auditing
 
-### 10.1. Cache theo đúng quyền và nguồn dữ liệu
+### 10.1. Cache according to permissions and data sources
 
-Một response có thể phụ thuộc tenant, actor, scope dữ liệu, filter, locale/currency và phiên bản nguồn/policy liên quan. Key chỉ có resource ID hoặc URL chưa chắc đủ.
+A response may depend on tenant, actor, data scope, filters, locale/currency, and relevant source/policy versions. A cache key containing only resource ID or URL is unlikely to be sufficient.
 
-Không trả response cache của A cho B. Kiểm tra quyền nhận dữ liệu theo hợp đồng trước khi dùng bản sao có thể không còn phù hợp sau thu hồi hoặc đổi owner.
+Never return A's cached response to B. Verify permission to receive data under the contract before serving a cached copy that might no longer be appropriate after revocation or ownership change.
 
-Nếu query có ETag/conditional response, quyền đọc vẫn phải được kiểm tra trước khi trả dữ liệu hoặc `304`. ETag không phải credential.
+If a query supports ETags/conditional responses, read permission must still be verified before returning data or `304`. An ETag is not a credential.
 
-### 10.2. Export là nhiều ranh giới quyền
+### 10.2. Exports involve multiple permission boundaries
 
-Một export job có thể được tạo bằng command, sau đó query trạng thái và tải artifact. Cần policy cho từng bước, không cho mọi người biết job ID được tải kết quả.
+An export job may be created via a command, then polled for status and downloaded as an artifact. Each step needs a policy, rather than allowing anyone who knows the job ID to download the result.
 
-Nếu quyền đổi giữa lúc tạo và tải, xử lý theo hợp đồng rõ. Artifact cũ không tự mang quyền chia sẻ rộng hơn dữ liệu nguồn.
+If permissions change between creation and download, handle according to a clear contract. Old artifacts must not carry broader sharing rights than the underlying source data.
 
-### 10.3. Không biến lỗi thành con số có vẻ chắc chắn
+### 10.3. Do not turn errors into definitive-looking numbers
 
-Lỗi ledger, projection chưa bắt kịp hoặc không có dữ liệu bắt buộc cần outcome phù hợp. Không trả `maximumRefundable = 0` như dữ kiện đầy đủ chỉ để tránh lỗi API.
+Ledger errors, lagging projections, or missing required data need appropriate outcomes. Do not return `maximumRefundable = 0` as a complete fact merely to avoid API errors.
 
-Phân biệt không có dòng phù hợp thật với không thể đọc nguồn. Một danh sách rỗng có thể là kết quả hợp lệ; nó không phải fallback đúng cho mọi lỗi dependency.
+Distinguish genuinely matching zero rows from being unable to read the source. An empty list can be a valid result; it is not the right fallback for every dependency failure.
 
-### 10.4. Quan sát truy vấn mà không đổi nghiệp vụ
+### 10.4. Observe queries without altering business state
 
-Có thể ghi audit truy cập dữ liệu nhạy cảm, thời gian xử lý, nguồn dữ liệu và độ trễ projection theo chính sách. Không log token, secret hoặc nguyên response riêng tư chỉ để debug.
+Sensitive data access audits, processing times, data sources, and projection lag can be logged per policy. Do not log tokens, secrets, or full private responses just for debugging.
 
-Một access log không thay được decision record. Nếu đọc dữ liệu phải tạo một xác nhận nghiệp vụ có hệ quả, đó là hành động riêng cần quyền và ý định rõ.
+An access log does not substitute for a decision record. If reading data must create a consequential business confirmation, that is a separate action requiring explicit permission and intent.
 
-## 11. Kiểm thử business query endpoint
+## 11. Testing business query endpoints
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Người dùng xem query của tenant/owner khác | Không lộ dữ liệu hoặc metadata ngoài quyền |
-| Có quyền xem nhưng không được command tương ứng | Query đúng phạm vi; không tự cấp quyền action |
-| Filter xin owner/phòng ban ngoài phạm vi | Không mở rộng tập được phép |
-| Danh sách đã lọc nhưng count/tổng vẫn toàn tenant | Test phát hiện rò rỉ qua aggregate/metadata |
-| Join dữ liệu con hoặc membership tenant khác | Không trộn dữ liệu vào kết quả |
-| Có refund pending/reservation | Capacity tính đúng, không bỏ sót hoặc trừ hai lần |
-| Projection/ledger lỗi hoặc chưa đủ mới | Không trả số giả như dữ kiện chắc chắn |
-| Preview hợp lệ rồi có command khác tiêu thụ capacity | Command sau vẫn kiểm tra nguyên tử, không tin preview cũ |
-| Owner/role đổi sau response availableActions | Action không dùng kết quả query cũ để vượt quyền |
-| Hai phiếu cùng người hoặc thuộc vòng/basis khác | Query quorum không chỉ đếm số hàng |
-| Cursor hoặc ETag dùng sang account/tenant khác | Không bỏ authorization hoặc khôi phục scope cũ |
-| Truy vấn trang lớn, range dài, expand sâu | Giới hạn tài nguyên và field được thực thi |
-| GET preview/polling nhiều lần | Không tạo reservation, decision hoặc operation mới |
-| Command commit rồi đọc qua nguồn trễ | Hành vi đúng cam kết, không báo sai rằng command chắc chắn chưa chạy |
-| Query hợp lệ của actor đúng quyền | Trả kết quả có nghĩa, không chặn toàn bộ để tránh lỗi |
+| User queries another tenant's/owner's record | No out-of-scope data or metadata leaked |
+| Has view permission but not corresponding command permission | Query stays in scope; does not grant action permission |
+| Filter requests out-of-scope owner/department | Does not expand permitted dataset |
+| List is filtered while count/totals remain tenant-wide | Tests detect leaks through aggregates/metadata |
+| Joins child records or memberships from another tenant | No cross-tenant data mixed into results |
+| Pending refunds / reservations exist | Capacity calculated accurately, neither missed nor double-subtracted |
+| Projection/ledger fails or is insufficiently fresh | Does not return fake numbers as definitive facts |
+| Valid preview followed by another command consuming capacity | Subsequent command still checks atomically without trusting old preview |
+| Owner/role changes after `availableActions` response | Action does not use old query result to bypass permissions |
+| Two votes from same user or from different rounds/bases | Quorum query does not merely count rows |
+| Cursor or ETag reused across different accounts/tenants | Does not skip authorization or restore old scope |
+| Large page, wide range, deep expansion queries | Resource and field limits are enforced |
+| Repeated preview/polling GETs | No new reservation, decision, or operation created |
+| Command commits then read hits lagging source | Behavior matches commitment; does not falsely claim command never ran |
+| Valid query by authorized actor | Returns meaningful result without blocking everything to avoid errors |
 
-### 11.1. Oracle theo nghĩa nghiệp vụ
+### 11.1. Business-meaningful test oracles
 
-Tính expected từ dữ kiện và rule độc lập, không gọi cùng hàm đang được test để tạo expected capacity. Dùng trường hợp có pending, failed, released và completed để phát hiện tính thiếu/tính trùng.
+Compute expected values from facts and independent rules rather than calling the function under test to generate expected capacity. Include cases with pending, failed, released, and completed records to catch under-counting or double-counting.
 
-Với tiền, kiểm tra currency/unit, breakdown và tổng theo công thức. Với scope, kiểm tra item, count, tổng hợp và field mở rộng cùng nhau.
+For money, verify currency/unit, breakdowns, and totals against the formula. For scope, check items, counts, aggregations, and expanded fields together.
 
-### 11.2. Assertion về việc không có command ẩn
+### 11.2. Asserting the absence of hidden commands
 
-So business projection trước/sau query: state, basis, decision, reservation và operation không bị thay đổi ngoài hợp đồng. Log/cache phụ trợ có thể được ghi hợp lệ.
+Compare business projections before and after queries: state, basis, decisions, reservations, and operations must not change outside contract. Auxiliary logs/caches may legitimately be written.
 
-Quan sát cổng tác động bên ngoài khi cần. Một response GET đúng số tiền chưa chứng minh handler không âm thầm khởi tạo refund.
+Observe external side-effect ports when needed. A GET response with the right amount does not prove the handler did not silently initiate a refund.
 
-### 11.3. Snapshot, cache và race có điều khiển
+### 11.3. Controlled snapshots, caches, and races
 
-Chèn thay đổi giữa các lần đọc liên quan để kiểm tra hợp đồng snapshot, không giả định mọi transaction mặc định đã nhất quán. Thử hai account dùng chung cache và quyền đổi giữa các trang.
+Inject mutations between related reads to test snapshot contracts rather than assuming every transaction is consistent by default. Test two accounts sharing a cache and permission changes across pages.
 
-Với cơ sở dữ liệu, isolation và query/filter thực tế, integration test có ý nghĩa hơn chỉ unit test một presenter. Với HTTP/DTO/authentication, thử qua ranh giới ứng dụng đang dùng.
+With real databases, isolation levels, and queries/filters, integration tests carry more weight than unit-testing a presenter alone. For HTTP/DTO/authentication, test across the actual application boundary in use.
 
-## 12. Tự rà soát hợp đồng query nghiệp vụ
+## 12. Self-reviewing a business query contract
 
-Trước khi công bố endpoint, hãy trả lời:
+Before publishing the endpoint, answer:
 
-1. Câu hỏi domain chính xác là gì, và dữ kiện nào tạo nên câu trả lời?
-2. Kết quả là quan sát/ước tính hay có cam kết giữ điều kiện nào?
-3. Quyền đọc áp dụng theo tenant, đối tượng và field ra sao?
-4. Bộ lọc, phân trang, count, aggregate và join có cùng scope không?
-5. Công thức có bao gồm pending/reservation và tránh đếm trùng không?
-6. Snapshot, dataAsOf, projection lag và version thực sự bảo đảm điều gì?
-7. Khi một nguồn bắt buộc lỗi, API có tránh trả dữ liệu giả hoặc mở quyền không?
-8. Available actions/preview có thể bị hiểu nhầm thành authorization cho command sau không?
-9. Cache, ETag, cursor và artifact export có giữ đúng quyền nhận dữ liệu không?
-10. Test có chứng minh cả ý nghĩa kết quả và việc không có tác động nghiệp vụ ẩn không?
+1. What is the exact domain question, and which facts form the answer?
+2. Is the result an observation/estimate, or does it commit to holding any condition?
+3. How are read permissions enforced per tenant, object, and field?
+4. Do filters, pagination, counts, aggregates, and joins share the same scope?
+5. Does the formula include pending/reservations and avoid double-counting?
+6. What do snapshot, `dataAsOf`, projection lag, and versions actually guarantee?
+7. When a required source fails, does the API avoid returning fake data or opening access?
+8. Could `availableActions`/preview be mistaken for authorization for a subsequent command?
+9. Do caches, ETags, cursors, and export artifacts preserve data-access permissions?
+10. Do tests prove both the semantic accuracy of results and the absence of hidden business effects?
 
-Business query tốt trả lời đúng câu hỏi trong đúng phạm vi và nêu rõ giới hạn của căn cứ đọc. Kết quả đó giúp người dùng ra quyết định, còn command vẫn phải xác lập quyền, điều kiện hiện hành và tính nhất quán trước khi tạo tác động.
+A good business query answers the right question within the right scope and clearly states the limits of the read basis. Those results help users make decisions, while commands must still establish permissions, current conditions, and consistency before producing effects.

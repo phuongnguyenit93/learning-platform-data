@@ -1,273 +1,273 @@
-# Risk signal, challenge và step-up
+# Risk Signals, Challenges, and Step-Up
 
-API có thể bị lạm dụng ngay cả khi request có cú pháp hợp lệ và người gọi đã đăng nhập. Một tài khoản bị chiếm đoạt có thể thực hiện hàng loạt thao tác; một client tích hợp có thể đột ngột thay đổi hành vi; hoặc một người dùng hợp lệ có thể gửi request nhạy cảm từ thiết bị mới, sau nhiều lần thử sai hoặc trong một chuỗi thao tác bất thường.
+APIs can be abused even when requests are syntactically valid and the caller is authenticated. A compromised account can execute bulk actions; an integrated client can suddenly change its behavior; or a legitimate user can send a sensitive request from a new device, after multiple failed attempts, or within an unusual sequence of operations.
 
-Risk signal, challenge và step-up là các lớp kiểm soát giúp hệ thống phản ứng theo ngữ cảnh. Risk signal cung cấp bằng chứng về mức độ bất thường; challenge yêu cầu thêm một bước xác minh hoặc chứng minh client đang tương tác theo cách phù hợp; step-up yêu cầu mức xác thực mạnh hơn trước khi cho phép một hành động có rủi ro cao.
+Risk signals, challenges, and step-up authentication are control layers that allow systems to respond contextually. Risk signals provide evidence of anomalous activity; challenges require an additional verification step or proof that the client is interacting appropriately; step-up requires a stronger authentication assurance level before allowing high-risk actions.
 
-Các cơ chế này bổ sung cho xác thực, phân quyền, quota, rate limit và kiểm tra nghiệp vụ. Chúng không thay thế việc xác minh danh tính, quyền trên object hoặc trạng thái của workflow. Một request có điểm rủi ro thấp vẫn phải bị từ chối nếu principal không có quyền; một request có điểm rủi ro cao có thể cần challenge hoặc step-up dù credential ban đầu hợp lệ.
+These mechanisms complement authentication, authorization, quotas, rate limiting, and business checks. They do not replace identity verification, object-level permissions, or workflow state validation. A request with a low risk score must still be denied if the principal lacks permission; a request with a high risk score may require a challenge or step-up even if the initial credential was valid.
 
-## 1. Phân biệt risk signal, challenge và step-up
+## 1. Distinguishing Risk Signal, Challenge, and Step-Up
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Risk signal | Dấu hiệu đầu vào để đánh giá hành vi hoặc request có bất thường không | Nhiều lần đăng nhập thất bại, thiết bị mới, tốc độ gọi API tăng đột ngột |
-| Risk decision | Chính sách kết hợp tín hiệu, ngữ cảnh và mức tác động để chọn hành động | Cho phép, theo dõi, challenge, step-up, giới hạn hoặc từ chối |
-| Challenge | Yêu cầu thêm bằng chứng hoặc một thao tác xác minh phù hợp | CAPTCHA, xác nhận qua kênh đã đăng ký, proof-of-possession hoặc xác nhận thao tác |
-| Step-up authentication | Nâng mức xác thực của principal trước khi cho phép thao tác nhạy cảm | Yêu cầu passkey/WebAuthn hoặc MFA mạnh hơn phiên hiện tại |
+| Risk signal | Input indicator to assess whether behavior or a request is anomalous | Multiple failed logins, new device, sudden spike in API call rate |
+| Risk decision | Policy combining signals, context, and impact to choose an action | Allow, monitor, challenge, step-up, restrict, or deny |
+| Challenge | Request for additional proof or an appropriate verification step | CAPTCHA, confirmation via registered channel, proof-of-possession, or action confirmation |
+| Step-up authentication | Elevating the principal's authentication level before permitting sensitive actions | Requiring passkey/WebAuthn or stronger MFA than the current session |
 
-Ví dụ, một user đăng nhập bằng session hợp lệ nhưng đột nhiên yêu cầu đổi tài khoản ngân hàng nhận settlement. Hệ thống có thể nhận thấy thiết bị mới và hành vi khác thường, yêu cầu xác thực lại bằng yếu tố mạnh, rồi yêu cầu phê duyệt độc lập theo workflow. Việc vượt qua challenge không tự động cấp quyền đổi tài khoản; server vẫn phải kiểm tra permission, tenant, object và quy tắc phê duyệt.
+For example, a user logs in with a valid session but suddenly requests to change the settlement bank account. The system detects a new device and unusual behavior, requires re-authentication with a strong factor, and enforces independent workflow approval. Passing the challenge does not automatically grant permission to change the account; the server must still check permissions, tenant, object, and approval rules.
 
-## 2. Xác định khi nào cần đánh giá rủi ro
+## 2. Determining When Risk Evaluation Is Needed
 
-Không nhất thiết mọi request đều cần chạy một mô hình risk phức tạp. Hãy xác định các điểm có khả năng bị lạm dụng và mức hậu quả nếu hành động xảy ra.
+Not every request needs to run a complex risk model. Identify points likely to be abused and the consequences if the action occurs.
 
-Các điểm thường cần đánh giá:
+Points that commonly require evaluation:
 
-- Đăng nhập, đăng ký, xác minh email/số điện thoại và khôi phục tài khoản.
-- Tạo hoặc thay đổi API key, credential, MFA, thiết bị tin cậy và thông tin khôi phục.
-- Đọc dữ liệu nhạy cảm, export, download hoặc chia sẻ tài liệu.
-- Thanh toán, refund, chuyển tiền, thay đổi giá hoặc tài khoản nhận tiền.
-- Thay đổi role, permission, tenant membership hoặc quyền sở hữu.
-- Gửi thông báo hàng loạt, publish nội dung hoặc thao tác moderation.
-- Batch operation, import, export và endpoint có chi phí xử lý cao.
-- Các endpoint có dấu hiệu bị dò object, credential stuffing hoặc automation.
+- Login, registration, email/phone verification, and account recovery.
+- Creating or modifying API keys, credentials, MFA, trusted devices, and recovery info.
+- Reading sensitive data, exporting, downloading, or sharing documents.
+- Payments, refunds, money transfers, pricing changes, or payout account updates.
+- Modifying roles, permissions, tenant memberships, or ownership.
+- Sending bulk notifications, publishing content, or moderation actions.
+- Batch operations, imports, exports, and high-processing-cost endpoints.
+- Endpoints showing signs of object enumeration, credential stuffing, or automation.
 
-Risk evaluation có thể diễn ra ở gateway, authentication service hoặc domain service tùy loại tín hiệu. Những tín hiệu liên quan đến hành vi nghiệp vụ chỉ có thể được đánh giá đầy đủ ở nơi hiểu object và workflow. Ví dụ risk của một lệnh refund phụ thuộc amount, payment history, trạng thái và tenant; gateway chỉ nhìn URL có thể không có đủ dữ liệu.
+Risk evaluation may occur at the gateway, authentication service, or domain service depending on signal type. Signals tied to business behavior can only be fully evaluated where objects and workflows are understood. For instance, the risk of a refund depends on amount, payment history, status, and tenant; a gateway seeing only the URL may lack sufficient data.
 
-### 2.1. Gắn mức rủi ro với tác động
+### 2.1. Tying Risk Levels to Impact
 
-Đánh giá rủi ro nên xem cả khả năng bị lạm dụng và hậu quả:
+Risk assessment should weigh both abuse likelihood and consequence:
 
-| Hành động | Tác động nếu bị lạm dụng | Kiểm soát có thể cân nhắc |
+| Action | Impact if Abused | Controls to Consider |
 |---|---|---|
-| Đọc dữ liệu công khai | Thấp nếu không có dữ liệu riêng tư | Rate limit và phát hiện scraping |
-| Đọc hồ sơ nhạy cảm | Rò rỉ dữ liệu và ảnh hưởng riêng tư | Object authorization, risk signal, audit và step-up theo policy |
-| Đổi email hoặc reset MFA | Có thể dẫn đến chiếm đoạt tài khoản | Xác minh mạnh, thông báo kênh độc lập và kiểm tra session |
-| Tạo API key hoặc cấp quyền | Mở rộng quyền truy cập | Step-up, xác nhận mục đích, audit và giới hạn scope |
-| Refund hoặc chuyển tiền | Tổn thất tài chính trực tiếp | Step-up, transaction confirmation, idempotency, hạn mức và dual control |
-| Publish hoặc gửi thông báo diện rộng | Tác động danh tiếng và quyền lợi | Challenge/approval, preview, audience check và khả năng dừng |
+| Reading public data | Low if no private data is involved | Rate limiting and scraping detection |
+| Reading sensitive records | Data leakage and privacy impact | Object authorization, risk signals, auditing, and policy-based step-up |
+| Changing email or resetting MFA | Can lead to account takeover | Strong verification, out-of-band notification, and session review |
+| Creating API keys or granting permissions | Access privilege expansion | Step-up, purpose confirmation, auditing, and scope limits |
+| Refunds or money transfers | Direct financial loss | Step-up, transaction confirmation, idempotency, caps, and dual control |
+| Publishing or mass notifications | Reputational and user-rights impact | Challenge/approval, previews, audience checks, and kill-switch capability |
 
-Một thao tác ít rủi ro trong điều kiện bình thường có thể trở thành rủi ro cao khi được thực hiện hàng trăm lần, trên nhiều object hoặc từ một session có dấu hiệu bị chiếm đoạt.
+An action that is low-risk under normal conditions can become high-risk when executed hundreds of times, across many objects, or from a session showing signs of compromise.
 
-## 3. Thu thập và đánh giá risk signal
+## 3. Collecting and Evaluating Risk Signals
 
-Risk signal là dữ liệu đầu vào cho quyết định. Mỗi tín hiệu nên có nguồn, thời điểm, độ tin cậy, phạm vi và thời hạn sử dụng rõ ràng. Không nên coi một tín hiệu riêng lẻ là bằng chứng chắc chắn về gian lận.
+Risk signals are inputs to a decision. Each signal should have a clear source, timestamp, confidence, scope, and expiration. No single signal should be treated as conclusive proof of fraud.
 
-### 3.1. Nhóm tín hiệu theo request và tốc độ
+### 3.1. Request and Velocity Signal Group
 
-- Số request trong các cửa sổ thời gian khác nhau.
-- Tốc độ thử đăng nhập, reset mật khẩu, gửi OTP hoặc kiểm tra mã xác minh.
-- Số object ID khác nhau được truy cập trong thời gian ngắn.
-- Tỷ lệ lỗi 401, 403, 404, 409 hoặc 429 tăng bất thường.
-- Số lần thử coupon, thanh toán, refund hoặc action nhạy cảm.
-- Số request có payload lớn, query phức tạp hoặc pattern lặp lại.
+- Number of requests across different time windows.
+- Rate of login attempts, password resets, OTP sends, or verification code checks.
+- Number of distinct object IDs accessed in a short time.
+- Unusual increases in 401, 403, 404, 409, or 429 error rates.
+- Attempts at coupons, payments, refunds, or sensitive actions.
+- Requests with large payloads, complex queries, or repetitive patterns.
 
-Những tín hiệu này giúp phát hiện enumeration, credential stuffing, brute force, scraping và automation. Cần phân biệt request bị từ chối với thao tác nghiệp vụ thành công để không đánh giá sai mức tiêu thụ.
+These signals help detect enumeration, credential stuffing, brute force, scraping, and automation. Distinguish rejected requests from completed business operations to avoid miscalculating consumption.
 
-### 3.2. Nhóm tín hiệu về session và thiết bị
+### 3.2. Session and Device Signal Group
 
-- Session mới hoặc thiết bị chưa từng được dùng trong bối cảnh tài khoản.
-- Thay đổi đột ngột về user agent hoặc đặc điểm client.
-- Nhiều tài khoản được sử dụng từ cùng một thiết bị hoặc môi trường tự động.
-- Token được sử dụng đồng thời ở các ngữ cảnh khó giải thích.
-- Refresh token hoặc session có dấu hiệu bị replay.
-- Thay đổi thông tin xác thực ngay trước một action nhạy cảm.
+- New session or device never previously used in the account's context.
+- Sudden changes in user-agent or client characteristics.
+- Multiple accounts used from the same device or automated environment.
+- Tokens used concurrently in implausible contexts.
+- Refresh tokens or sessions showing signs of replay.
+- Credential changes immediately preceding a sensitive action.
 
-Device fingerprinting có thể hỗ trợ nhận diện thay đổi, nhưng thường không ổn định và có hệ quả riêng tư. Thiết bị có thể dùng chung, reset hoặc thay đổi đặc điểm sau cập nhật. Không nên dùng fingerprint như một danh tính chắc chắn hoặc làm căn cứ duy nhất để từ chối người dùng.
+Device fingerprinting can help detect changes, though it is often unstable and carries privacy implications. Devices can be shared, reset, or change traits after updates. Do not use fingerprints as definitive identity or as the sole basis to reject users.
 
-### 3.3. Nhóm tín hiệu mạng và vị trí
+### 3.3. Network and Location Signal Group
 
-- IP hoặc ASN có reputation xấu theo nguồn dữ liệu được quản lý.
-- Tốc độ và số lượng request từ một nguồn mạng.
-- Địa lý hoặc vùng mạng thay đổi bất thường so với lịch sử.
-- Proxy, hosting provider hoặc hạ tầng tự động có đặc điểm khác với hành vi thông thường.
-- Request đến từ vùng mạng không phù hợp với chính sách dịch vụ.
+- IPs or ASNs with poor reputation from curated intelligence feeds.
+- Request rate and volume from a network source.
+- Unusual geographic or network region changes compared to history.
+- Proxies, hosting providers, or automated infrastructure exhibiting atypical behavior.
+- Requests originating from network regions inconsistent with service policy.
 
-Địa chỉ IP có thể thay đổi do VPN, mạng di động, NAT, proxy doanh nghiệp hoặc đi công tác. Địa lý IP chỉ là ước lượng và không chứng minh vị trí thật. Tránh dùng một lần đăng nhập từ quốc gia khác làm lý do duy nhất để khóa tài khoản.
+IP addresses can change due to VPNs, mobile networks, NAT, corporate proxies, or travel. IP geolocation is only an estimate and does not prove true physical location. Avoid using a single login from another country as the sole reason to lock an account.
 
-### 3.4. Nhóm tín hiệu hành vi và nghiệp vụ
+### 3.4. Behavioral and Business Signal Group
 
-- Thay đổi thông tin nhận tiền ngay trước ngày settlement.
-- Refund nhiều giao dịch hoặc nhiều lần thử refund trong thời gian ngắn.
-- Thay đổi role, owner hoặc tenant membership bất thường.
-- Truy cập tuần tự nhiều object không có quan hệ nghiệp vụ.
-- Tạo lượng lớn API key, user, coupon hoặc job.
-- Hành vi khác biệt rõ so với lịch sử của user, tenant hoặc client.
-- Một thao tác được thực hiện sau chuỗi hành động có rủi ro cao, ví dụ reset mật khẩu rồi export dữ liệu.
+- Changing payout details immediately before settlement day.
+- Refunding many transactions or multiple refund attempts in a short time.
+- Unusual role, owner, or tenant membership changes.
+- Sequential access to many objects lacking a business relationship.
+- Creating large numbers of API keys, users, coupons, or jobs.
+- Behavior deviating markedly from the user's, tenant's, or client's history.
+- Actions executed after a high-risk sequence, such as resetting a password then exporting data.
 
-Các tín hiệu nghiệp vụ thường có giá trị hơn việc chỉ nhìn IP hoặc user agent, nhưng phải được giới hạn theo tenant và quyền truy cập. Risk service chỉ nên nhận dữ liệu tối thiểu cần thiết để đưa ra quyết định.
+Business signals are often more valuable than looking solely at IPs or user-agents, but must be scoped by tenant and access permissions. Risk services should receive only the minimum data required to make a decision.
 
-### 3.5. Đánh giá chất lượng tín hiệu
+### 3.5. Evaluating Signal Quality
 
-Với mỗi signal, cần ghi nhận:
+For each signal, record:
 
-- **Source:** nguồn tạo tín hiệu, ví dụ gateway, identity provider, fraud service hoặc domain event.
-- **Freshness:** thời điểm tín hiệu được tạo và thời hạn còn hữu ích.
-- **Confidence:** độ tin cậy của nguồn và cách đo.
-- **Scope:** áp dụng cho request, session, user, API client hay tenant.
-- **Reason code:** mã lý do có thể dùng trong policy và audit.
-- **Data handling:** thời hạn lưu, mục đích và quyền truy cập.
+- **Source:** origin generating the signal, such as gateway, identity provider, fraud service, or domain event.
+- **Freshness:** timestamp when generated and remaining useful lifetime.
+- **Confidence:** reliability of the source and measurement method.
+- **Scope:** whether it applies to request, session, user, API client, or tenant.
+- **Reason code:** code usable in policies and audits.
+- **Data handling:** retention period, purpose, and access permissions.
 
-Một tín hiệu cũ không nên tiếp tục làm tăng risk vô thời hạn. Một cảnh báo trên thiết bị dùng chung cũng không nên tự động gắn cho mọi user của tenant.
+Stale signals should not continue elevating risk indefinitely. An alert on a shared device should not automatically attach to every user in the tenant.
 
-## 4. Kết hợp tín hiệu thành quyết định rủi ro
+## 4. Combining Signals into Risk Decisions
 
-Risk engine có thể dùng rule, điểm số, mô hình thống kê hoặc kết hợp. Mục tiêu là tạo quyết định có thể giải thích và vận hành được, không phải tạo một con số bí ẩn mà không ai biết vì sao request bị challenge.
+A risk engine may use rules, scores, statistical models, or a combination. The goal is to produce explainable and operable decisions, not a mysterious number where nobody knows why a request was challenged.
 
-### 4.1. Rule-based decision
+### 4.1. Rule-Based Decisions
 
-Rule phù hợp khi điều kiện rõ và hậu quả cần kiểm soát trực tiếp:
+Rules work well when conditions are clear and consequences require direct control:
 
-- Quá số lần gửi OTP trong cửa sổ: tạm dừng gửi và yêu cầu chờ.
-- API key bị thu hồi: từ chối request.
-- Token không hợp lệ hoặc hết hạn: yêu cầu xác thực lại.
-- Request vượt quota: trả 429 theo contract.
-- Action tài chính vượt hạn mức của người duyệt: chuyển cấp phê duyệt hoặc từ chối.
-- Nhiều lần thử sai trên tài khoản: áp dụng throttling và kiểm soát bổ sung.
+- Exceeding OTP send count in a window: pause sending and require waiting.
+- Revoked API key: reject request.
+- Invalid or expired token: require re-authentication.
+- Request exceeding quota: return 429 per contract.
+- Financial action exceeding approver's limit: escalate approval or reject.
+- Repeated failed attempts on an account: apply throttling and additional controls.
 
-Rule cứng cần tránh tạo khóa tài khoản kéo dài chỉ vì một nguồn tín hiệu dễ bị giả mạo. Ví dụ, không nên để một IP có thể khiến tài khoản của nạn nhân bị khóa vô thời hạn bằng cách liên tục gửi mật khẩu sai.
+Hard rules must avoid creating long-lasting account lockouts from easily spoofed signals. For example, an IP should not be able to lock a victim's account indefinitely by repeatedly submitting wrong passwords.
 
-### 4.2. Risk score
+### 4.2. Risk Scoring
 
-Một mô hình đơn giản có thể cộng trọng số cho các tín hiệu:
+A simple model can sum weights across signals:
 
-| Signal | Trọng số minh họa |
+| Signal | Illustrative Weight |
 |---|---:|
-| Thiết bị mới | +15 |
-| Nhiều lần xác minh thất bại | +25 |
-| Tốc độ request bất thường | +20 |
-| Thay đổi thông tin khôi phục gần đây | +25 |
-| Dấu hiệu token replay đáng tin cậy | +40 |
+| New device | +15 |
+| Multiple failed verifications | +25 |
+| Abnormal request rate | +20 |
+| Recent recovery info change | +25 |
+| Reliable token replay indicator | +40 |
 
-Các con số chỉ minh họa cách suy nghĩ, không phải ngưỡng triển khai. Trong thực tế, trọng số và ngưỡng cần được hiệu chỉnh bằng dữ liệu có kiểm soát, đánh giá false positive/false negative và theo dõi thay đổi hành vi.
+These numbers merely illustrate the concept, not production deployment thresholds. In practice, weights and thresholds must be calibrated with controlled data, evaluated for false positives/false negatives, and monitored for behavioral shifts.
 
-Không nên cộng điểm một cách máy móc nếu các tín hiệu tương quan mạnh. Ví dụ IP reputation xấu, ASN hosting và proxy có thể phản ánh cùng một nguyên nhân. Mô hình cần tránh tính trùng bằng chứng và phải có cơ chế giải thích reason code.
+Do not mechanically add points if signals are strongly correlated. For instance, poor IP reputation, hosting ASN, and proxy flags may reflect the exact same underlying cause. Models must avoid double-counting evidence and support explaining reason codes.
 
-### 4.3. Các mức quyết định
+### 4.3. Decision Tiers
 
-Một policy có thể dùng các mức:
+A policy may use the following tiers:
 
-| Quyết định | Hành vi |
+| Decision | Behavior |
 |---|---|
-| Allow | Cho phép tiếp tục sau khi các kiểm tra xác thực, authorization và nghiệp vụ đều pass |
-| Monitor | Cho phép nhưng tăng mức audit hoặc theo dõi |
-| Challenge | Yêu cầu một bước xác minh bổ sung có thời hạn |
-| Step-up | Yêu cầu xác thực mạnh hơn hoặc xác thực lại |
-| Restrict | Giảm tốc độ, giới hạn tính năng hoặc chuyển thao tác sang review |
-| Deny | Từ chối khi có bằng chứng mạnh, vi phạm policy hoặc điều kiện cứng không đạt |
+| Allow | Permit continuation after authentication, authorization, and business checks pass |
+| Monitor | Permit but increase auditing or monitoring |
+| Challenge | Require a time-limited additional verification step |
+| Step-up | Require stronger authentication or re-authentication |
+| Restrict | Slow down, limit features, or route the operation to review |
+| Deny | Reject when strong evidence exists, policy is violated, or hard conditions fail |
 
-Risk score chỉ hỗ trợ chọn hành động. Nó không được tự động biến thành permission. Ví dụ điểm thấp không thể cho phép user đọc object của tenant khác; điểm cao cũng không nên làm lộ cho client những rule chống gian lận nội bộ.
+Risk scores only assist in choosing an action. They must never turn into permissions. For example, a low score cannot allow a user to read another tenant's object; a high score should not expose internal anti-fraud rules to the client.
 
-### 4.4. Kết hợp risk theo từng hành động
+### 4.4. Per-Action Risk Combination
 
-Một user có thể có risk thấp khi đọc dữ liệu thông thường nhưng risk cao khi đổi email, thêm API key hoặc refund. Vì vậy, quyết định nên phụ thuộc cả action và mức tác động, không chỉ gắn một nhãn risk cố định cho toàn bộ tài khoản.
+A user may have low risk when reading routine data yet high risk when changing emails, adding API keys, or issuing refunds. Therefore, decisions should depend on both the action and its impact, rather than assigning one static risk label to the whole account.
 
-Ví dụ:
+Examples:
 
-- Đọc profile: allow nếu authentication và object authorization pass.
-- Export hồ sơ nhạy cảm: yêu cầu step-up nếu session cũ hoặc thiết bị mới.
-- Đổi tài khoản nhận tiền: step-up và dual control dù risk score thấp.
-- Refund bất thường: yêu cầu review hoặc từ chối theo hạn mức và policy.
+- Reading profile: allow if authentication and object authorization pass.
+- Exporting sensitive records: require step-up if the session is old or the device is new.
+- Changing payout bank account: step-up and dual control even if risk score is low.
+- Unusual refund: require review or reject based on limits and policy.
 
-Các điều kiện bắt buộc của nghiệp vụ như hạn mức, approval hoặc trạng thái không được bỏ qua chỉ vì risk engine đánh giá request an toàn.
+Mandatory business conditions such as limits, approvals, or workflow state must never be bypassed simply because the risk engine rated the request safe.
 
-## 5. Challenge phù hợp với từng tình huống
+## 5. Matching Challenges to Scenarios
 
-Challenge là một bước xác minh bổ sung. Chọn loại challenge theo rủi ro, loại client và mức bảo đảm cần đạt. Không phải challenge nào cũng xác minh danh tính.
+A challenge is an additional verification step. Select the challenge type based on risk, client type, and required assurance level. Not every challenge verifies identity.
 
-| Loại challenge | Mục đích | Giới hạn |
+| Challenge Type | Purpose | Limitations |
 |---|---|---|
-| CAPTCHA hoặc bot challenge | Tăng chi phí automation hoặc phát hiện tương tác tự động | Không chứng minh người giải có quyền sở hữu tài khoản |
-| OTP qua kênh đã đăng ký | Xác minh khả năng truy cập kênh liên lạc | Có thể bị phishing, SIM swap hoặc chuyển tiếp |
-| Push approval | Yêu cầu xác nhận trên thiết bị đã đăng ký | Cần chống MFA fatigue và hiển thị rõ nội dung |
-| Passkey/WebAuthn | Xác thực bằng public-key credential gắn với origin/RP | Cần quy trình đăng ký, recovery và kiểm tra user verification phù hợp |
-| Proof-of-possession | Chứng minh client nắm giữ khóa gắn với credential | Phù hợp với client/API credential; không tự chứng minh người dùng được quyền |
-| Human review | Chuyển trường hợp bất thường cho người có thẩm quyền | Chậm hơn, cần audit và quy trình nhất quán |
+| CAPTCHA or bot challenge | Increase automation cost or detect automated interaction | Does not prove the solver owns the account |
+| OTP via registered channel | Verify access to a contact channel | Vulnerable to phishing, SIM swap, or forwarding |
+| Push approval | Require confirmation on a registered device | Must mitigate MFA fatigue and clearly display action details |
+| Passkey/WebAuthn | Authenticate via public-key credential bound to origin/RP | Requires registration, recovery flows, and proper user verification checks |
+| Proof-of-possession | Prove the client holds the private key bound to a credential | Suitable for client/API credentials; does not prove user authorization by itself |
+| Human review | Route anomalous cases to authorized reviewers | Slower; requires auditing and consistent procedures |
 
-### 5.1. CAPTCHA và bot challenge
+### 5.1. CAPTCHA and Bot Challenges
 
-CAPTCHA có thể tăng chi phí automation trên endpoint đăng ký, gửi OTP hoặc tìm kiếm công khai. Tuy nhiên:
+CAPTCHA can raise automation costs on registration, OTP sending, or public search endpoints. However:
 
-- CAPTCHA có thể bị giải bởi dịch vụ bên ngoài hoặc bị vượt qua bằng kỹ thuật tự động khác.
-- CAPTCHA không thay thế rate limit, authorization hoặc xác minh tài khoản.
-- Cần có lựa chọn tiếp cận được cho người dùng gặp khó khăn với challenge hình ảnh/âm thanh.
-- Không nên yêu cầu CAPTCHA lặp lại ở mọi request của client API hợp lệ.
-- Server phải xác minh token challenge với nhà cung cấp hoặc verifier tin cậy; không tin kết quả do browser tự gửi.
+- CAPTCHAs can be solved by external solver services or bypassed via other automation techniques.
+- CAPTCHAs do not replace rate limits, authorization, or account verification.
+- Accessible alternatives must exist for users facing difficulties with visual/audio challenges.
+- Avoid repeatedly prompting legitimate API clients with CAPTCHAs on every request.
+- The server must verify the challenge token with the provider or trusted verifier; never trust results submitted directly by the browser.
 
-### 5.2. OTP và xác nhận qua kênh độc lập
+### 5.2. OTP and Out-of-Band Confirmation
 
-OTP có thể phù hợp để xác minh quyền truy cập một kênh đã đăng ký, nhưng cần giới hạn số lần gửi và thử, thời hạn ngắn, chống replay và gắn với đúng mục đích. Không ghi OTP vào log và không trả thông tin cho phép dò xem số điện thoại/email có tồn tại hay không.
+OTP can be suitable for verifying access to a registered channel, but needs send/attempt limits, short expiration, replay protection, and binding to the exact purpose. Never log OTPs and never return information enabling phone/email existence enumeration.
 
-Với thao tác tài chính hoặc thay đổi credential, OTP SMS/email có thể không đủ mạnh. Cân nhắc passkey, security key hoặc cơ chế MFA chống phishing phù hợp với mức bảo đảm cần thiết.
+For financial operations or credential changes, SMS/email OTP may not be strong enough. Consider passkeys, security keys, or phishing-resistant MFA mechanisms aligned with the required assurance level.
 
-### 5.3. Challenge phải gắn với mục đích
+### 5.3. Challenges Must Be Purpose-Bound
 
-Một challenge được tạo để xác minh đổi email không được dùng lại để refund hoặc tạo API key. Challenge nên ràng buộc với:
+A challenge completed to verify an email change must not be reusable for issuing a refund or creating an API key. Challenges should be bound to:
 
-- Principal và session hoặc client identity.
-- Tenant và loại action.
-- Object hoặc operation ID khi phù hợp.
-- Nội dung giao dịch hoặc hash của các trường quan trọng.
-- Thời hạn hết hiệu lực.
-- Nonce hoặc mã dùng một lần.
-- Trạng thái đã sử dụng/chưa sử dụng.
+- Principal and session or client identity.
+- Tenant and action type.
+- Object or operation ID where applicable.
+- Transaction content or a hash of critical fields.
+- Expiration time.
+- Nonce or single-use code.
+- Consumed/unconsumed status.
 
-Nếu payload thay đổi sau khi challenge được hoàn tất, server phải yêu cầu xác minh lại hoặc kiểm tra lại theo policy. Không chấp nhận một cờ verified=true do client gửi.
+If the payload changes after the challenge is completed, the server must require re-verification or re-evaluate per policy. Never accept a client-submitted `verified=true` flag.
 
-## 6. Step-up authentication
+## 6. Step-Up Authentication
 
-Step-up authentication yêu cầu principal chứng minh mức xác thực cao hơn mức hiện tại trước khi thực hiện hành động nhạy cảm. Đây có thể là xác thực lại, MFA bổ sung hoặc phương thức chống phishing mạnh hơn.
+Step-up authentication requires a principal to prove a higher level of authentication assurance than their current session before performing a sensitive action. This may involve re-authentication, additional MFA, or a stronger phishing-resistant method.
 
-Các trường hợp thường cân nhắc:
+Common scenarios to consider:
 
-- Thay đổi email, số điện thoại, mật khẩu, MFA hoặc thiết bị tin cậy.
-- Tạo, xoay vòng hoặc cấp quyền API key.
-- Thêm người dùng quản trị hoặc thay đổi role.
-- Export dữ liệu nhạy cảm hoặc cấp quyền chia sẻ.
-- Thay đổi tài khoản nhận tiền, chuyển tiền hoặc refund.
-- Phê duyệt giao dịch hoặc publish thông tin quan trọng.
+- Changing email, phone number, password, MFA, or trusted devices.
+- Creating, rotating, or granting permissions to API keys.
+- Adding administrative users or modifying roles.
+- Exporting sensitive data or granting sharing permissions.
+- Changing payout accounts, transferring funds, or issuing refunds.
+- Approving transactions or publishing critical information.
 
-### 6.1. Chọn yếu tố xác thực theo mức bảo đảm
+### 6.1. Selecting Authentication Factors by Assurance Level
 
-Không phải mọi MFA đều có cùng khả năng chống phishing. SMS OTP, email OTP, TOTP, push approval và passkey/security key có đặc tính khác nhau. Với thao tác có tác động lớn, nên ưu tiên phương thức chống phishing như WebAuthn/passkey hoặc security key khi khả thi, đồng thời có recovery flow đủ an toàn.
+Not all MFA methods provide the same phishing resistance. SMS OTP, email OTP, TOTP, push approval, and passkeys/security keys have different properties. For high-impact actions, prefer phishing-resistant methods like WebAuthn/passkeys or security keys when feasible, alongside a sufficiently secure recovery flow.
 
-Step-up cần xem xét:
+Step-up should evaluate:
 
-- Mức xác thực hiện tại và thời điểm xác thực gần nhất.
-- Phương thức MFA đã được đăng ký và độ tin cậy của nó.
-- Session có dấu hiệu bị chia sẻ hoặc replay không.
-- Action có yêu cầu xác minh lại ngay trước khi thực hiện không.
-- Người dùng có thể hoàn tất challenge an toàn trên thiết bị hiện tại không.
+- Current authentication level and timestamp of most recent authentication.
+- Registered MFA methods and their reliability.
+- Whether the session shows signs of sharing or replay.
+- Whether the action requires immediate re-verification right before execution.
+- Whether the user can safely complete the challenge on the current device.
 
-### 6.2. Fresh authentication và thời hạn
+### 6.2. Fresh Authentication and Expiration
 
-Một session được xác thực mạnh từ nhiều giờ trước không nhất thiết đủ cho một action có tác động tài chính. Policy có thể yêu cầu authentication freshness, ví dụ xác thực lại trong một khoảng thời gian nhất định hoặc yêu cầu MFA mới.
+A session strongly authenticated hours ago is not necessarily sufficient for a financial-impact action. Policies can require authentication freshness, such as re-authenticating within a specific time window or requiring fresh MFA.
 
-Nếu dùng OAuth/OIDC, resource server và authorization server cần phối hợp để yêu cầu mức xác thực phù hợp, kiểm tra các claim như acr, amr hoặc auth_time theo profile được triển khai. Không chỉ tin một claim do client tự gửi; token phải được xác minh và policy cần hiểu ý nghĩa thực tế của assurance level.
+When using OAuth/OIDC, the resource server and authorization server must coordinate to request the required authentication level, validating claims like `acr`, `amr`, or `auth_time` per the deployed profile. Never trust claims self-asserted by a client; tokens must be verified and policies must understand the actual meaning of assurance levels.
 
-Với hệ thống hỗ trợ giao thức step-up chuẩn, hãy dùng challenge và error semantics đúng theo chuẩn đã chọn. Nếu API dùng contract riêng, cần mô tả rõ cách client bắt đầu xác thực lại, hoàn tất challenge và gửi lại thao tác.
+In systems supporting standard step-up protocols, use challenge and error semantics conforming to the chosen standard. If the API uses a custom contract, clearly document how clients initiate re-authentication, complete the challenge, and retry the operation.
 
-### 6.3. Transaction confirmation
+### 6.3. Transaction Confirmation
 
-Với chuyển tiền hoặc thay đổi tài khoản nhận settlement, xác thực lại chung chung có thể chưa đủ. Người dùng cần xác nhận chính giao dịch cụ thể: số tiền, đơn vị tiền, tài khoản nguồn/đích hoặc thông tin thay đổi quan trọng.
+For transfers or settlement account changes, generic re-authentication may not suffice. Users need to confirm the exact specific transaction: amount, currency, source/destination accounts, or critical changed fields.
 
-Transaction confirmation nên ràng buộc approval với một bản biểu diễn ổn định của giao dịch. Nếu amount, beneficiary hoặc các trường quan trọng thay đổi, approval cũ không còn hợp lệ. Với phương thức hỗ trợ cryptographic transaction signing, dữ liệu hiển thị và dữ liệu được ký cần nhất quán để tránh thay thế nội dung sau khi người dùng xác nhận.
+Transaction confirmation should bind approval to a stable representation of the transaction. If the amount, beneficiary, or critical fields change, the previous approval is invalidated. With cryptographic transaction signing methods, displayed data and signed data must match to prevent content substitution after user confirmation.
 
-### 6.4. Step-up không thay thế authorization
+### 6.4. Step-Up Does Not Replace Authorization
 
-Một user xác thực bằng passkey không tự động được phép gọi endpoint quản trị. Step-up chỉ chứng minh mức xác thực hoặc sự hiện diện của credential; server vẫn cần kiểm tra:
+A user authenticated with a passkey is not automatically permitted to call administrative endpoints. Step-up only proves authentication level or credential presence; the server must still check:
 
-- Function permission.
-- Object và tenant scope.
-- Field được phép thay đổi.
-- Trạng thái workflow và hạn mức.
-- Approval hoặc separation of duties nếu cần.
+- Function permissions.
+- Object and tenant scope.
+- Permitted modifiable fields.
+- Workflow state and limits.
+- Approvals or separation of duties if required.
 
-## 7. Luồng challenge và step-up cho API
+## 7. Challenge and Step-Up Flow for APIs
 
-API cần định nghĩa một giao thức rõ ràng để client biết request đang chờ challenge, cách hoàn tất và khi nào có thể thử lại.
+APIs must define a clear protocol so clients know a request is pending a challenge, how to complete it, and when to retry.
 
-Một luồng tham khảo:
+Reference flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -288,22 +288,22 @@ sequenceDiagram
     A-->>C: Execute or reject action
 ~~~
 
-Các bước quan trọng:
+Key steps:
 
-1. Xác thực credential ban đầu.
-2. Kiểm tra permission và object scope cơ bản.
-3. Đánh giá risk theo action, principal, object và context.
-4. Nếu cần, tạo challenge ngắn hạn và gắn với operation.
-5. Client hoàn tất challenge qua identity provider hoặc verifier tin cậy.
-6. Server xác minh kết quả, assurance level, freshness, audience, purpose và trạng thái dùng một lần.
-7. Server đánh giá lại quyền, object, trạng thái và dữ liệu trước khi thực hiện side effect.
-8. Ghi audit event và kết quả risk decision.
+1. Authenticate initial credentials.
+2. Check baseline permissions and object scope.
+3. Evaluate risk by action, principal, object, and context.
+4. If needed, create a short-lived challenge bound to the operation.
+5. Client completes the challenge via the identity provider or trusted verifier.
+6. Server verifies the result, assurance level, freshness, audience, purpose, and single-use state.
+7. Server re-evaluates permissions, object, state, and data before executing side effects.
+8. Record audit events and the risk decision result.
 
-Không giữ một request đang mở vô thời hạn để chờ người dùng nhập OTP. Tạo challenge có thời hạn, cho client tiếp tục qua một request mới và bảo đảm operation không bị thực hiện hai lần.
+Do not hold an HTTP request open indefinitely waiting for a user to enter an OTP. Issue a time-bound challenge, allow the client to resume via a new request, and ensure the operation is not executed twice.
 
-### 7.1. Thiết kế response challenge
+### 7.1. Designing Challenge Responses
 
-Response cần cho client biết bước tiếp theo nhưng không tiết lộ risk rule nội bộ. Ví dụ một contract riêng có thể trả:
+Responses must tell the client the next step without disclosing internal risk rules. For example, a custom contract might return:
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -320,182 +320,182 @@ Cache-Control: no-store
 }
 ~~~
 
-Đây chỉ là ví dụ response tùy biến. Status code và schema phải nhất quán với API contract và cơ chế OAuth/OIDC đang dùng. Không đưa điểm risk, rule bị kích hoạt, IP reputation hoặc tín hiệu phát hiện gian lận vào response công khai.
+This is solely an example custom response. Status codes and schemas must stay consistent with the API contract and OAuth/OIDC mechanisms in use. Do not include risk scores, triggered rules, IP reputation, or fraud-detection signals in public responses.
 
-### 7.2. Bảo vệ challenge token
+### 7.2. Protecting Challenge Tokens
 
-Challenge ID hoặc proof cần:
+Challenge IDs or proofs must be:
 
-- Khó đoán và có entropy đủ cao.
-- Hết hạn nhanh.
-- Dùng một lần và được đánh dấu tiêu thụ nguyên tử.
-- Gắn với principal, tenant, session, action và operation.
-- Không được dùng ở endpoint hoặc audience khác.
-- Không xuất hiện trong URL/log/referrer nếu có thể tránh.
-- Được truyền qua kênh bảo mật và không lưu vào cache công khai.
+- Unpredictable with sufficiently high entropy.
+- Short-lived.
+- Single-use and atomically marked as consumed.
+- Bound to principal, tenant, session, action, and operation.
+- Unusable on different endpoints or audiences.
+- Excluded from URLs/logs/referrers whenever avoidable.
+- Transmitted over secure channels and excluded from public caches.
 
-Nếu hai request đồng thời sử dụng cùng proof, chỉ một request được phép tiêu thụ thành công. Việc kiểm tra và đánh dấu dùng một lần cần có tính nguyên tử để chống replay.
+If two concurrent requests use the same proof, only one may succeed in consuming it. Verification and single-use marking must be atomic to prevent replay.
 
-### 7.3. Hành vi client khi challenge
+### 7.3. Client Behavior During Challenges
 
-Client cần:
+Clients must:
 
-- Hiển thị lý do ở mức thân thiện và hướng dẫn bước tiếp theo.
-- Không tự retry vô hạn khi nhận challenge.
-- Không gửi lại payload nhạy cảm vào log hoặc telemetry phía client.
-- Giữ nguyên operation ID/idempotency key khi tiếp tục cùng một thao tác.
-- Bắt đầu operation mới nếu payload đã thay đổi.
-- Xử lý challenge hết hạn hoặc bị thu hồi bằng cách bắt đầu lại luồng.
+- Display a user-friendly reason and guide the next step.
+- Avoid infinite automatic retries when receiving a challenge.
+- Avoid sending sensitive payloads to client-side logs or telemetry.
+- Preserve the operation ID/idempotency key when resuming the same operation.
+- Start a new operation if the payload has changed.
+- Handle expired or revoked challenges by restarting the flow.
 
-Với mobile/web app, cần tránh deep link hoặc redirect không được xác minh có thể chuyển challenge proof sang origin khác.
+For mobile/web apps, avoid unverified deep links or redirects that could leak challenge proofs to another origin.
 
-## 8. Phân biệt người dùng tương tác và machine-to-machine client
+## 8. Distinguishing Interactive Users from Machine-to-Machine Clients
 
-CAPTCHA, OTP nhập tay hoặc passkey tương tác phù hợp với một số luồng có người dùng hiện diện. Không nên áp dụng máy móc cho API-to-API hoặc service account.
+CAPTCHAs, manually entered OTPs, or interactive passkeys suit flows with a human user present. Do not apply them mechanically to API-to-API or service accounts.
 
-Với machine client, các kiểm soát tương ứng có thể gồm:
+For machine clients, equivalent controls include:
 
-- Workload identity hoặc OAuth client credentials với scope tối thiểu.
-- mTLS hoặc cơ chế proof-of-possession khi phù hợp.
-- Credential rotation và thu hồi nhanh.
-- Giới hạn theo client, tenant, endpoint và cost.
-- Phát hiện thay đổi bất thường về volume, endpoint hoặc thời gian gọi.
-- Approval ngoài băng cho thay đổi scope hoặc thao tác có tác động cao.
-- Tách service identity theo nhiệm vụ thay vì dùng một credential quản trị chung.
+- Workload identity or OAuth client credentials with least-privilege scopes.
+- mTLS or proof-of-possession mechanisms where appropriate.
+- Credential rotation and rapid revocation.
+- Limits by client, tenant, endpoint, and cost.
+- Anomaly detection on volume, endpoints, or call timing.
+- Out-of-band approval for scope changes or high-impact operations.
+- Separating service identities by duty rather than sharing one administrative credential.
 
-Nếu machine client thực hiện action thay mặt người dùng, cần có delegation context được xác minh và policy xác định rõ quyền nào được ủy quyền. Không để một service account dùng quyền của user chỉ vì request chứa userId.
+If a machine client performs actions on behalf of a user, verified delegation context and explicit policy defining delegated rights are required. Never let a service account assume a user's permissions solely because a request contains a `userId`.
 
-## 9. Giảm false positive và bảo vệ quyền riêng tư
+## 9. Reducing False Positives and Protecting Privacy
 
-Risk-based control có thể làm gián đoạn người dùng hợp lệ. IP thay đổi, thiết bị mới, đi công tác, mạng công ty hoặc hành vi tăng đột biến vào mùa cao điểm không nhất thiết là tấn công.
+Risk-based controls can disrupt legitimate users. Changing IPs, new devices, travel, corporate networks, or seasonal traffic spikes are not necessarily attacks.
 
-Để giảm false positive:
+To reduce false positives:
 
-- Kết hợp nhiều tín hiệu độc lập thay vì chặn theo một dấu hiệu yếu.
-- Đặt ngưỡng khác nhau theo action và mức tác động.
-- Dùng challenge tăng dần trước khi khóa hoặc từ chối dài hạn khi phù hợp.
-- Cho phép recovery hoặc review an toàn.
-- Theo dõi tỷ lệ challenge thành công, abandonment và khiếu nại.
-- Kiểm tra tác động lên người dùng có công nghệ hỗ trợ hoặc thiết bị dùng chung.
-- Có cơ chế cập nhật rule khi phát hiện một nhóm người dùng hợp lệ bị ảnh hưởng.
+- Combine multiple independent signals rather than blocking on one weak indicator.
+- Set different thresholds by action and impact.
+- Use progressive challenges before long-term locks or rejections when appropriate.
+- Provide secure recovery or review paths.
+- Monitor challenge completion, abandonment, and complaint rates.
+- Test impact on users relying on assistive technologies or shared devices.
+- Maintain mechanisms to update rules when a legitimate user group is impacted.
 
-### 9.1. Data minimization
+### 9.1. Data Minimization
 
-Không thu thập mọi tín hiệu có thể lấy được chỉ vì chúng có thể hữu ích. Với mỗi dữ liệu như IP, user agent, device signal, vị trí ước lượng hoặc hành vi, cần xác định:
+Do not collect every obtainable signal merely because it might be useful. For each datum—such as IP, user-agent, device signal, approximate location, or behavior—define:
 
-- Mục đích bảo mật cụ thể.
-- Cơ sở và phạm vi sử dụng phù hợp.
-- Thời hạn lưu và cách xóa.
-- Ai có quyền truy cập.
-- Có thể dùng dữ liệu tổng hợp hoặc giả danh hóa thay thế không.
-- Có được dùng cho mục đích khác ngoài mục đích đã thông báo không.
+- Specific security purpose.
+- Appropriate basis and scope of use.
+- Retention period and deletion method.
+- Who has access permissions.
+- Whether aggregated or pseudonymized data can be used instead.
+- Whether it may be used for purposes beyond those disclosed.
 
-Không ghi OTP, access token, cookie, secret hoặc dữ liệu sinh trắc học thô vào risk log. Device fingerprint và vị trí cần được xử lý theo chính sách riêng tư và quy định áp dụng.
+Do not write OTPs, access tokens, cookies, secrets, or raw biometric data into risk logs. Device fingerprints and locations must be handled according to privacy policies and applicable regulations.
 
-### 9.2. Không tiết lộ rule nội bộ
+### 9.2. Not Disclosing Internal Rules
 
-Client cần biết cần làm gì tiếp theo, nhưng không cần biết chính xác điểm số hoặc rule chống abuse. Nếu response nói rõ IP của bạn có reputation xấu hoặc bạn bị đánh dấu do thử 7 lần, attacker có thể điều chỉnh hành vi để né phát hiện.
+Clients need to know what to do next, not the exact score or anti-abuse rule. If a response states that your IP has bad reputation or you were flagged after 7 attempts, attackers can adapt their behavior to evade detection.
 
-Hãy trả reason code ở mức công khai đủ dùng như additional_verification_required hoặc temporarily_limited; giữ reason chi tiết trong audit log nội bộ với quyền truy cập được kiểm soát.
+Return sufficiently informative public reason codes like `additional_verification_required` or `temporarily_limited`; keep detailed reasons in internal audit logs with controlled access.
 
-## 10. Xử lý khi risk service hoặc challenge provider lỗi
+## 10. Handling Risk Service or Challenge Provider Failures
 
-Risk engine và challenge provider cũng có thể gặp timeout, lỗi mạng hoặc dữ liệu không nhất quán. Cần định nghĩa hành vi theo mức tác động:
+Risk engines and challenge providers can also suffer timeouts, network errors, or data inconsistencies. Define failure behavior by impact:
 
-- Với action tài chính, thay đổi credential hoặc cấp quyền nhạy cảm, có thể fail closed hoặc chuyển sang manual review khi không đánh giá được risk.
-- Với thao tác đọc ít rủi ro, có thể dùng policy fallback có giới hạn và tăng giám sát.
-- Không được mặc định cho phép mọi action khi risk service không khả dụng.
-- Không giữ request hoặc worker vô thời hạn để chờ provider.
-- Challenge provider timeout không được coi là challenge thành công.
-- Ghi metric, alert và reason code khi fallback được sử dụng.
+- For financial actions, credential changes, or sensitive privilege grants, fail closed or route to manual review when risk cannot be evaluated.
+- For low-risk read operations, bounded fallback policies with heightened monitoring may be used.
+- Never default to allowing all actions when the risk service is unavailable.
+- Never block requests or workers indefinitely waiting for a provider.
+- Challenge provider timeouts must never be treated as a successful challenge.
+- Record metrics, alerts, and reason codes whenever fallback is used.
 
-Fallback phải được thiết kế trước và kiểm thử. Một cơ chế fail-open cho endpoint đọc không nên vô tình áp dụng cho refund hoặc thay đổi API key.
+Fallbacks must be designed upfront and tested. A fail-open mechanism meant for read endpoints must never accidentally apply to refunds or API key updates.
 
-## 11. Kiểm thử risk signal, challenge và step-up
+## 11. Testing Risk Signals, Challenges, and Step-Up
 
-Test cần xác minh cả quyết định lẫn việc thực thi. Một response challenge đúng không có ý nghĩa nếu server vẫn thực hiện side effect trước khi challenge hoàn tất.
+Tests must verify both the decision and its enforcement. A proper challenge response is meaningless if the server still executes side effects before the challenge completes.
 
-| Nhóm test | Tình huống | Kết quả mong đợi |
+| Test Group | Scenario | Expected Result |
 |---|---|---|
-| Signal freshness | Dùng signal cũ hoặc hết hạn | Không áp dụng như tín hiệu hiện tại |
-| Signal scope | Risk của user A không ảnh hưởng nhầm user B | Phạm vi đúng user/session/tenant |
-| Threshold | Gửi request ngay dưới, tại và trên ngưỡng | Quyết định theo policy đã định |
-| False positive | Thiết bị mới hoặc IP thay đổi đơn lẻ | Không tự động khóa tài khoản nếu chưa đủ căn cứ |
-| Challenge validity | Challenge hết hạn, sai action hoặc sai tenant | Từ chối |
-| Replay | Dùng lại challenge đã tiêu thụ hoặc gửi đồng thời | Chỉ một lần sử dụng thành công |
-| Binding | Sửa amount/beneficiary sau khi challenge | Yêu cầu xác minh lại hoặc từ chối |
-| Step-up assurance | Token không đủ acr/amr hoặc xác thực quá cũ | Không cho thực hiện action cần assurance cao |
-| Authorization | Step-up thành công nhưng thiếu function/object permission | Vẫn từ chối |
-| Client type | CAPTCHA được yêu cầu cho service account | Policy chọn cơ chế machine phù hợp |
-| Provider failure | Risk/challenge provider timeout | Áp dụng fallback theo action, không coi là pass |
-| Privacy | Kiểm tra log và response | Không có OTP, token, secret hoặc risk rule nhạy cảm |
+| Signal freshness | Using stale or expired signals | Not applied as current signals |
+| Signal scope | User A's risk does not bleed into User B | Scoped strictly to user/session/tenant |
+| Thresholds | Sending requests just below, at, and above thresholds | Decisions match defined policy |
+| False positives | Isolated new device or IP change | Does not automatically lock account without sufficient evidence |
+| Challenge validity | Expired challenge, wrong action, or wrong tenant | Rejected |
+| Replay | Reusing a consumed challenge or sending concurrently | Only one execution succeeds |
+| Binding | Modifying amount/beneficiary after challenge | Requires re-verification or rejects |
+| Step-up assurance | Token has insufficient `acr`/`amr` or stale auth | Blocks action requiring high assurance |
+| Authorization | Step-up succeeds but lacks function/object permission | Still rejected |
+| Client type | CAPTCHA triggered for a service account | Policy selects appropriate machine mechanism |
+| Provider failure | Risk/challenge provider timeout | Applies per-action fallback; never treated as pass |
+| Privacy | Inspecting logs and responses | No OTPs, tokens, secrets, or sensitive risk rules leaked |
 
-### 11.1. Kiểm thử luồng hoàn chỉnh
+### 11.1. End-to-End Flow Testing
 
-Với một action nhạy cảm như đổi tài khoản nhận tiền, test nên xác minh:
+For a sensitive action like changing a payout account, tests should verify:
 
-1. Session hợp lệ nhưng chưa step-up: request bị challenge và không thay đổi dữ liệu.
-2. Challenge hoàn tất bằng phương thức đủ mạnh: server xác minh proof và freshness.
-3. Payload không thay đổi: action tiếp tục nếu permission, object và workflow state đều hợp lệ.
-4. Payload bị sửa sau challenge: proof cũ không được chấp nhận cho giao dịch mới.
-5. Challenge bị replay hoặc dùng ở tenant khác: từ chối.
-6. Risk service lỗi: hành vi theo fail policy đã định.
-7. Mọi kết quả được ghi audit mà không lộ credential.
+1. Valid session without step-up: request is challenged and no data changes.
+2. Challenge completed with sufficiently strong method: server verifies proof and freshness.
+3. Unchanged payload: action proceeds if permissions, object, and workflow state are valid.
+4. Payload modified after challenge: old proof is rejected for the new transaction.
+5. Replayed challenge or used across tenants: rejected.
+6. Risk service failure: behaves per defined fail policy.
+7. All outcomes are audited without leaking credentials.
 
-Nên chạy integration test qua authentication provider và API security filter thực tế. Mock một boolean stepUpPassed=true trong unit test không chứng minh token hoặc challenge được xác minh đúng.
+Run integration tests through the actual authentication provider and API security filters. Mocking a `stepUpPassed=true` boolean in unit tests does not prove tokens or challenges are verified properly.
 
-## 12. Giám sát hiệu quả của risk control
+## 12. Monitoring Risk Control Effectiveness
 
-Các metric hữu ích:
+Useful metrics:
 
-- Số request được allow, monitor, challenge, step-up, restrict và deny.
-- Tỷ lệ challenge được hoàn tất, thất bại, hết hạn hoặc bị bỏ dở.
-- Tỷ lệ step-up thành công theo action và phương thức xác thực.
-- Số challenge bị replay hoặc gửi sai purpose.
-- Tỷ lệ false positive qua khiếu nại hoặc review.
-- Latency và lỗi của risk service/challenge provider.
-- Tỷ lệ gian lận hoặc sự cố sau khi đã challenge.
-- Số lần dùng fallback do dependency không khả dụng.
+- Counts of requests allowed, monitored, challenged, stepped-up, restricted, and denied.
+- Rates of challenges completed, failed, expired, or abandoned.
+- Step-up success rates by action and authentication method.
+- Counts of replayed challenges or challenges used with the wrong purpose.
+- False-positive rates from complaints or manual reviews.
+- Latency and errors of risk services/challenge providers.
+- Fraud or incident rates occurring even after challenges.
+- Fallback invocation counts due to unavailable dependencies.
 
-Metric nên được phân nhóm theo endpoint template, action, loại client và mức rủi ro; tránh label có cardinality cao hoặc dữ liệu nhận diện cá nhân. Audit log cần ghi decision ID, reason code nội bộ, policy version, actor, tenant, action, kết quả và correlation ID.
+Metrics should be grouped by endpoint template, action, client type, and risk level; avoid high-cardinality labels or personally identifiable data. Audit logs should record decision ID, internal reason code, policy version, actor, tenant, action, outcome, and correlation ID.
 
-Đánh giá hiệu quả không chỉ bằng số challenge được tạo. Nếu challenge tăng mạnh nhưng tỷ lệ gian lận không giảm hoặc người dùng hợp lệ bỏ cuộc nhiều hơn, policy cần được điều chỉnh. Cần xem xét cả chi phí vận hành, độ trễ và khả năng tiếp cận.
+Effectiveness is not measured solely by how many challenges are triggered. If challenges surge while fraud does not drop or legitimate user abandonment rises, policies need tuning. Operational cost, latency, and accessibility must also be evaluated.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-- **Coi risk score là quyền:** điểm thấp không thay thế authorization và object scope.
-- **Dựa vào một signal yếu:** IP hoặc thiết bị mới có thể gây false positive.
-- **Dùng CAPTCHA như xác thực danh tính:** giải CAPTCHA không chứng minh quyền sở hữu tài khoản.
-- **Dùng OTP cho mọi mức rủi ro:** OTP có thể bị phishing hoặc chiếm đoạt kênh nhận.
-- **Step-up nhưng không ràng buộc action:** proof của một thao tác bị dùng lại cho thao tác khác.
-- **Không kiểm tra freshness:** MFA từ lâu vẫn được coi là đủ cho action nhạy cảm.
-- **Không bind transaction:** người dùng xác nhận một amount nhưng server thực hiện amount khác.
-- **Challenge hoàn tất là tự động cho phép:** bỏ qua function, object, tenant và state authorization.
-- **Challenge không có expiry hoặc one-time use:** tạo cơ hội replay.
-- **Đưa risk rule vào response:** giúp attacker học cách né phát hiện.
-- **Áp CAPTCHA cho machine client:** làm hỏng tích hợp mà không tăng bảo đảm phù hợp.
-- **Fail-open không phân biệt action:** risk service lỗi khiến mọi thao tác được phép.
-- **Thu thập tín hiệu quá mức:** tăng rủi ro riêng tư và chi phí mà không chứng minh được lợi ích.
-- **Không đo false positive:** policy gây phiền cho người dùng hợp lệ và làm giảm tỷ lệ hoàn tất.
+- **Treating risk scores as permissions:** a low score does not replace authorization and object scope.
+- **Relying on a single weak signal:** IP or new device alone causes false positives.
+- **Using CAPTCHA as identity authentication:** solving a CAPTCHA does not prove account ownership.
+- **Using OTP for every risk level:** OTP can be phished or intercepted via channel compromise.
+- **Step-up without action binding:** proof from one operation gets reused for another.
+- **Skipping freshness checks:** stale MFA is treated as sufficient for sensitive actions.
+- **Skipping transaction binding:** user confirms one amount while the server executes another.
+- **Auto-allowing upon challenge completion:** bypassing function, object, tenant, and state authorization.
+- **Challenges lacking expiration or single-use:** creating replay opportunities.
+- **Exposing risk rules in responses:** helping attackers learn how to evade detection.
+- **Applying CAPTCHA to machine clients:** breaking integrations without adding appropriate assurance.
+- **Action-blind fail-open:** risk service outage permits all operations.
+- **Excessive signal collection:** increasing privacy risk and cost without proven benefit.
+- **Ignoring false-positive measurement:** policies frustrate legitimate users and hurt completion rates.
 
-## 14. Checklist trước khi phát hành
+## 14. Pre-Release Checklist
 
-- [ ] Xác định endpoint/action cần risk evaluation dựa trên tác động và khả năng lạm dụng.
-- [ ] Mỗi risk signal có source, freshness, confidence, scope và retention.
-- [ ] Tenant, user, session và client được phân biệt rõ trong risk context.
-- [ ] Risk decision kết hợp nhiều tín hiệu và có reason code giải thích được.
-- [ ] Có các hành động allow, monitor, challenge, step-up, restrict và deny phù hợp.
-- [ ] CAPTCHA chỉ dùng để tăng chi phí automation, không thay thế xác thực.
-- [ ] OTP/challenge có rate limit, expiry, purpose binding và chống replay.
-- [ ] Step-up yêu cầu assurance/freshness phù hợp với action.
-- [ ] Giao dịch nhạy cảm được bind với amount, beneficiary hoặc payload đã xác nhận.
-- [ ] Challenge proof gắn với principal, tenant, session, action và operation.
-- [ ] Step-up thành công vẫn phải qua function, object, tenant và workflow authorization.
-- [ ] Machine client dùng workload identity, scope tối thiểu và proof phù hợp.
-- [ ] Có fallback rõ ràng khi risk service hoặc challenge provider lỗi.
-- [ ] Response không tiết lộ điểm số hoặc rule chống abuse nội bộ.
-- [ ] Log không chứa OTP, token, secret hoặc dữ liệu nhạy cảm không cần thiết.
-- [ ] Có test expiry, replay, payload tampering, concurrency, false positive và provider failure.
-- [ ] Có metric cho challenge completion, false positive, latency và hiệu quả phát hiện.
+- [ ] Endpoints/actions requiring risk evaluation are identified based on impact and abuse likelihood.
+- [ ] Each risk signal has source, freshness, confidence, scope, and retention defined.
+- [ ] Tenant, user, session, and client are clearly distinguished in the risk context.
+- [ ] Risk decisions combine multiple signals and produce explainable reason codes.
+- [ ] Appropriate allow, monitor, challenge, step-up, restrict, and deny actions exist.
+- [ ] CAPTCHA is used solely to raise automation cost, not to replace authentication.
+- [ ] OTPs/challenges enforce rate limits, expiration, purpose binding, and replay protection.
+- [ ] Step-up requires assurance/freshness aligned with the action.
+- [ ] Sensitive transactions are bound to the confirmed amount, beneficiary, or payload.
+- [ ] Challenge proofs bind to principal, tenant, session, action, and operation.
+- [ ] Successful step-up still passes through function, object, tenant, and workflow authorization.
+- [ ] Machine clients use workload identity, least-privilege scopes, and appropriate proofs.
+- [ ] Clear fallbacks exist when risk services or challenge providers fail.
+- [ ] Responses do not leak scores or internal anti-abuse rules.
+- [ ] Logs exclude OTPs, tokens, secrets, and unnecessary sensitive data.
+- [ ] Tests cover expiration, replay, payload tampering, concurrency, false positives, and provider failures.
+- [ ] Metrics track challenge completion, false positives, latency, and detection effectiveness.
 
-Risk signal, challenge và step-up giúp API điều chỉnh mức xác minh theo hành vi và tác động của từng action. Khi tín hiệu được đánh giá đúng phạm vi, challenge được ràng buộc với mục đích và step-up không bỏ qua authorization nghiệp vụ, hệ thống có thể tăng sức chống lạm dụng mà vẫn giữ trải nghiệm hợp lý cho người dùng và client hợp lệ.
+Risk signals, challenges, and step-up authentication enable APIs to adapt verification rigor to the behavior and impact of each action. When signals are properly scoped, challenges are bound to their purpose, and step-up does not bypass business authorization, systems can strengthen abuse resistance while maintaining a reasonable experience for legitimate users and clients.

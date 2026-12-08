@@ -1,152 +1,152 @@
-# Thứ tự byte: little-endian, big-endian và trao đổi dữ liệu
+# Byte Order: Little-Endian, Big-Endian, and Data Exchange
 
-## 1. Thứ tự byte là gì?
+## 1. What Is Byte Order?
 
-Máy tính biểu diễn một giá trị bằng các bit. Khi giá trị cần nhiều hơn một byte, hệ thống phải có quy tắc xác định byte nào được đặt ở địa chỉ thấp hơn trước. Quy tắc đó gọi là **thứ tự byte (byte order hoặc endianness)**.
+Computers represent a value using bits. When a value requires more than one byte, the system must have a rule determining which byte is placed at the lowest address first. That rule is called **byte order (or endianness)**.
 
-Hai quy ước phổ biến:
+Two common conventions:
 
-- **Little-endian:** byte có trọng số thấp nhất (least significant byte, LSB) nằm ở địa chỉ thấp nhất.
-- **Big-endian:** byte có trọng số cao nhất (most significant byte, MSB) nằm ở địa chỉ thấp nhất.
+- **Little-endian:** the least significant byte (LSB) is stored at the lowest address.
+- **Big-endian:** the most significant byte (MSB) is stored at the lowest address.
 
-Endianness ảnh hưởng tới cách diễn giải các byte của một giá trị nhiều byte trong bộ nhớ hoặc trong một định dạng dữ liệu. Nó không thay đổi giá trị toán học khi chương trình đọc đúng theo quy ước tương ứng.
+Endianness affects how the bytes of a multi-byte value are interpreted in memory or in a data format. It does not change the mathematical value when a program reads according to the matching convention.
 
-Ví dụ, số nguyên 32 bit **0x12345678** có bốn byte: **12**, **34**, **56**, **78**. Little-endian và big-endian đặt bốn byte này theo thứ tự khác nhau trong bộ nhớ.
+For example, the 32-bit integer **0x12345678** has four bytes: **12**, **34**, **56**, **78**. Little-endian and big-endian arrange these four bytes in different orders in memory.
 
-## 2. Byte, địa chỉ và giá trị nhiều byte
+## 2. Bytes, Addresses, and Multi-Byte Values
 
-### 2.1. Mỗi địa chỉ trỏ tới một byte
+### 2.1. Each Address Points to One Byte
 
-Trong hệ thống byte-addressable phổ biến, mỗi địa chỉ bộ nhớ xác định một byte. Một giá trị 16, 32 hoặc 64 bit chiếm nhiều byte liên tiếp. CPU và compiler phải thống nhất cách diễn giải các byte đó theo kiến trúc và ABI.
+In common byte-addressable systems, each memory address identifies one byte. A 16-, 32-, or 64-bit value occupies multiple consecutive bytes. The CPU and compiler must agree on how to interpret those bytes according to the architecture and ABI.
 
-Ví dụ một số nguyên 32 bit có thể được xem là bốn byte:
+For example, a 32-bit integer can be viewed as four bytes:
 
-| Byte có trọng số | Giá trị hex | Vai trò |
+| Weighted byte | Hex value | Role |
 |---|---|---|
 | Byte 3 | 0x12 | Most significant byte |
 | Byte 2 | 0x34 | |
 | Byte 1 | 0x56 | |
 | Byte 0 | 0x78 | Least significant byte |
 
-Byte có trọng số thấp nhất chứa các bit thấp của số nguyên; byte có trọng số cao nhất chứa các bit cao.
+The least significant byte holds the lowest bits of the integer; the most significant byte holds the highest bits.
 
-### 2.2. Địa chỉ bộ nhớ và thứ tự byte
+### 2.2. Memory Addresses and Byte Order
 
-Giả sử giá trị **0x12345678** bắt đầu tại địa chỉ **0x1000**:
+Suppose the value **0x12345678** starts at address **0x1000**:
 
-| Địa chỉ | Little-endian | Big-endian |
+| Address | Little-endian | Big-endian |
 |---|---|---|
 | 0x1000 | 0x78 | 0x12 |
 | 0x1001 | 0x56 | 0x34 |
 | 0x1002 | 0x34 | 0x56 |
 | 0x1003 | 0x12 | 0x78 |
 
-Nếu CPU little-endian đọc bốn byte đầu tiên như một số nguyên 32 bit theo native representation, nó nhận 0x12345678. CPU big-endian cũng nhận đúng giá trị đó khi các byte được đặt theo big-endian.
+If a little-endian CPU reads the four bytes as a 32-bit integer using its native representation, it obtains 0x12345678. A big-endian CPU obtains the exact same value when the bytes are arranged in big-endian order.
 
-Khác biệt nằm ở thứ tự byte trong bộ nhớ, không nằm ở phép tính số học của giá trị sau khi đã được nạp đúng kiểu.
+The difference lies in byte order in memory, not in arithmetic calculations on the value once it has been loaded with the proper type.
 
-### 2.3. Minh họa trực quan
+### 2.3. Visual Illustration
 
-    Giá trị logic: 0x12345678
+    Logical value: 0x12345678
 
     Little-endian                 Big-endian
-    Địa chỉ thấp -> cao            Địa chỉ thấp -> cao
+    Low address -> High address   Low address -> High address
 
     +------+------+------+------+  +------+------+------+------+
     |  78  |  56  |  34  |  12  |  |  12  |  34  |  56  |  78  |
     +------+------+------+------+  +------+------+------+------+
        LSB                MSB         MSB                LSB
 
-Sơ đồ chỉ mô tả byte order của một scalar 32 bit trong bộ nhớ. Một mảng byte đã được định nghĩa sẵn theo thứ tự phần tử thì không tự có endian; endian xuất hiện khi các byte được diễn giải thành một giá trị nhiều byte.
+The diagram only illustrates byte order for a 32-bit scalar in memory. A byte array with an element-wise order does not inherently have endianness; endianness arises when bytes are interpreted as a multi-byte scalar value.
 
-## 3. Little-endian
+## 3. Little-Endian
 
-### 3.1. Cách hoạt động
+### 3.1. How It Works
 
-Little-endian đặt byte có trọng số thấp nhất tại địa chỉ thấp nhất. Với số **0x12345678**, thứ tự byte trong bộ nhớ là:
+Little-endian places the least significant byte at the lowest address. For the number **0x12345678**, the byte order in memory is:
 
-    Địa chỉ tăng dần:
+    Increasing address:
     78 56 34 12
 
-Khi CPU little-endian nạp bốn byte này thành một số nguyên 32 bit, byte đầu tiên được hiểu là byte thấp nhất.
+When a little-endian CPU loads these four bytes into a 32-bit integer, the first byte is interpreted as the lowest byte.
 
-Little-endian thường gặp trên các bộ xử lý x86/x86-64 và nhiều cấu hình ARM hiện đại. Tuy nhiên, chế độ endian phụ thuộc kiến trúc và cấu hình; không nên suy luận chỉ từ tên họ CPU.
+Little-endian is common on x86/x86-64 processors and many modern ARM configurations. However, endian mode depends on architecture and configuration; never infer it solely from CPU family name.
 
-### 3.2. Ví dụ với số 16 bit và 64 bit
+### 3.2. 16-Bit and 64-Bit Examples
 
-Với số 16 bit **0x1234**:
+For the 16-bit number **0x1234**:
 
     Little-endian: 34 12
     Big-endian:    12 34
 
-Với số 64 bit **0x0123456789ABCDEF**:
+For the 64-bit number **0x0123456789ABCDEF**:
 
     Little-endian: EF CD AB 89 67 45 23 01
     Big-endian:    01 23 45 67 89 AB CD EF
 
-Quy tắc áp dụng cho toàn bộ các byte của giá trị. Không phải đảo bit bên trong từng byte.
+The rule applies across all bytes of the value. It does not reverse bits within each byte.
 
-### 3.3. Một số đặc điểm thực tế
+### 3.3. Practical Characteristics
 
-Little-endian đặt byte thấp nằm ở địa chỉ đầu. Trong một số kiến trúc, cách bố trí này thuận tiện cho thao tác trên phần thấp của giá trị và việc mở rộng một số phép toán. Tuy nhiên, không nên kết luận little-endian luôn nhanh hơn big-endian; hiệu năng phụ thuộc CPU, lệnh, alignment, compiler và workload.
+Little-endian puts the lowest byte at the starting address. On some architectures, this layout is convenient for operating on the lower portion of a value and widening certain operations. However, do not conclude that little-endian is always faster than big-endian; performance depends on the CPU, instructions, alignment, compiler, and workload.
 
-## 4. Big-endian
+## 4. Big-Endian
 
-### 4.1. Cách hoạt động
+### 4.1. How It Works
 
-Big-endian đặt byte có trọng số cao nhất tại địa chỉ thấp nhất. Với số **0x12345678**, thứ tự byte là:
+Big-endian places the most significant byte at the lowest address. For the number **0x12345678**, the byte order is:
 
-    Địa chỉ tăng dần:
+    Increasing address:
     12 34 56 78
 
-Cách bố trí này trùng với cách con người thường viết số theo thứ tự từ chữ số có trọng số cao tới thấp. Điều đó có thể giúp đọc một số dạng dump nhị phân dễ hơn, nhưng không làm cho big-endian tự động dễ xử lý hơn trong mọi tình huống.
+This layout matches how humans normally write numbers from most significant digit to least significant digit. That can make reading certain binary dumps easier, though it does not automatically make big-endian easier to process in every situation.
 
-### 4.2. Network byte order
+### 4.2. Network Byte Order
 
-Trong nhiều giao thức Internet, các trường số nguyên nhiều byte trong header sử dụng **network byte order**, tức big-endian. Ví dụ phổ biến là các trường port TCP/UDP và một số trường trong header IP.
+In many Internet protocols, multi-byte integer fields in headers use **network byte order**, which is big-endian. Common examples include TCP/UDP port fields and several fields in IP headers.
 
-Quy ước này giúp hai máy có native endianness khác nhau vẫn diễn giải cùng một trường theo cùng cách. Tuy nhiên, không phải mọi payload ứng dụng đều tự động là big-endian. Mỗi protocol hoặc file format phải quy định byte order của từng trường.
+This convention ensures two machines with different native endianness interpret the same field identically. However, not every application payload is automatically big-endian. Each protocol or file format must specify the byte order of each field.
 
-### 4.3. Big-endian không phải thứ tự bit
+### 4.3. Big-Endian Is Not Bit Order
 
-Big-endian nói về thứ tự các byte trong một giá trị nhiều byte. Nó không xác định bit nào được truyền trước trên dây trong mọi giao thức. Thứ tự bit trong một byte, thứ tự byte của một trường và framing của tín hiệu là những quy tắc riêng; protocol phải định nghĩa khi cần.
+Big-endian refers to the order of bytes within a multi-byte value. It does not determine which bit is transmitted first on the wire in every protocol. Bit order within a byte, byte order of a field, and signal framing are distinct rules; protocols define them when needed.
 
-## 5. Endianness của CPU và endianness của dữ liệu
+## 5. CPU Endianness vs. Data Endianness
 
-### 5.1. Native byte order
+### 5.1. Native Byte Order
 
-**Native byte order** là quy tắc byte order mà CPU/ABI đang dùng khi biểu diễn một scalar nhiều byte trong bộ nhớ. Chương trình biên dịch cho nền tảng đó thường thao tác trực tiếp theo native representation.
+**Native byte order** is the byte-order convention that the CPU/ABI uses when representing a multi-byte scalar in memory. Programs compiled for that platform typically operate directly in native representation.
 
-CPU có thể hỗ trợ một hoặc nhiều chế độ endian tùy kiến trúc. Nhiều nền tảng phổ biến dùng little-endian, nhưng một số kiến trúc và môi trường nhúng có thể hỗ trợ big-endian hoặc cấu hình khác.
+A CPU may support one or multiple endian modes depending on its architecture. Many mainstream platforms use little-endian, while some architectures and embedded environments support big-endian or alternative configurations.
 
-### 5.2. Byte order của file hoặc protocol
+### 5.2. File or Protocol Byte Order
 
-Định dạng file và giao thức mạng cần định nghĩa byte order độc lập với máy tạo hoặc đọc dữ liệu. Ví dụ:
+File formats and network protocols need to define byte order independently of the machine producing or reading the data. Examples:
 
-- Một file format có thể quy định tất cả số nguyên nhiều byte là little-endian.
-- Một protocol có thể quy định các trường header là big-endian.
-- Một định dạng khác có thể có byte order marker hoặc metadata chỉ rõ cách diễn giải.
+- A file format may stipulate that all multi-byte integers are little-endian.
+- A protocol may stipulate that header fields are big-endian.
+- Another format may include a byte order marker or metadata indicating how to interpret fields.
 
-Khi đọc dữ liệu, chương trình phải theo byte order của định dạng, sau đó chuyển sang kiểu native nếu cần tính toán. Khi ghi, chương trình chuyển từ native value sang byte order được định nghĩa.
+When reading data, a program must follow the format's byte order and then convert to native types if computation is needed. When writing, the program converts from native values to the defined byte order.
 
-### 5.3. Không đảo byte toàn bộ thông điệp
+### 5.3. Do Not Byte-Swap the Entire Message
 
-Một thông điệp có thể chứa:
+A message may contain:
 
-- Trường số nguyên 16 bit.
-- Trường số nguyên 32 bit.
-- Chuỗi UTF-8.
-- Mảng byte nhị phân.
-- Một trường độ dài.
-- Một checksum.
+- A 16-bit integer field.
+- A 32-bit integer field.
+- A UTF-8 string.
+- A binary byte array.
+- A length field.
+- A checksum.
 
-Chỉ những trường số có quy ước byte order mới cần chuyển đổi. Không được đảo ngược toàn bộ thông điệp vì chuỗi, byte array, chữ ký hoặc payload có thể đã có thứ tự riêng.
+Only numeric fields with a byte-order convention require conversion. Never reverse the entire message, as strings, byte arrays, signatures, or payloads already have their own byte order.
 
-## 6. Phát hiện native endianness
+## 6. Detecting Native Endianness
 
-Có thể quan sát thứ tự byte của một giá trị trong bộ nhớ bằng cách xem từng byte qua con trỏ kiểu ký tự. Trong C, truy cập object representation qua **unsigned char** là cách hợp lệ để kiểm tra byte của một đối tượng.
+You can observe the byte order of a value in memory by inspecting each byte through a character-type pointer. In C, accessing an object's representation through **unsigned char** is a valid way to inspect the bytes of an object.
 
-Ví dụ:
+Example:
 
 ~~~c
 #include <stddef.h>
@@ -166,24 +166,24 @@ int main(void) {
 }
 ~~~
 
-Trên máy little-endian phổ biến, kết quả là **78 56 34 12**; trên máy big-endian, kết quả là **12 34 56 78**.
+On common little-endian machines, the output is **78 56 34 12**; on big-endian machines, the output is **12 34 56 78**.
 
-Cách này chỉ quan sát representation của kiểu trên chương trình đang chạy. Không nên dùng kết quả phát hiện native endian để thay thế quy tắc định dạng file/protocol. Code portable phải encode/decode theo byte order đã được định nghĩa, bất kể host là little-endian hay big-endian.
+This technique only observes the representation of the type in the running program. Do not use native-endian detection to replace file/protocol format rules. Portable code must encode/decode according to the defined byte order regardless of whether the host is little-endian or big-endian.
 
-## 7. Chuyển đổi giữa host byte order và network byte order
+## 7. Converting Between Host Byte Order and Network Byte Order
 
-### 7.1. Các hàm trong socket API
+### 7.1. Functions in the Socket API
 
-Trên hệ thống POSIX, thư viện socket thường cung cấp:
+On POSIX systems, socket libraries commonly provide:
 
-- **htons():** host to network short, chuyển giá trị 16 bit sang network byte order.
-- **htonl():** host to network long, chuyển giá trị 32 bit sang network byte order.
+- **htons():** host to network short, converts a 16-bit value to network byte order.
+- **htonl():** host to network long, converts a 32-bit value to network byte order.
 - **ntohs():** network to host short.
 - **ntohl():** network to host long.
 
-Tên short và long trong các hàm này là quy ước lịch sử của API; ý nghĩa quan trọng là độ rộng 16 bit và 32 bit theo giao diện tương ứng.
+The names short and long in these functions are historical API conventions; what matters is their 16-bit and 32-bit widths per the interface.
 
-Ví dụ:
+Example:
 
 ~~~c
 #include <arpa/inet.h>
@@ -198,27 +198,27 @@ uint32_t network_value = htonl(host_value);
 uint32_t value_again = ntohl(network_value);
 ~~~
 
-Sau **htons()** hoặc **htonl()**, giá trị đã được chuyển sang representation phù hợp để gửi hoặc lưu theo network byte order. Không gọi chuyển đổi hai lần trên cùng một giá trị.
+After **htons()** or **htonl()**, the value is converted to the representation suitable for sending or storing in network byte order. Never call conversion twice on the same value.
 
-### 7.2. Không có hàm 64 bit portable trong mọi socket API
+### 7.2. No Portable 64-Bit Function Across All Socket APIs
 
-Các hàm **htons()**/**htonl()** chỉ xử lý 16 và 32 bit. Không có một hàm **htonll()** chuẩn POSIX phổ quát cho số nguyên 64 bit. Một số nền tảng cung cấp hàm mở rộng riêng, nhưng code portable nên encode từng byte hoặc dùng thư viện serialization có quy ước rõ ràng.
+The **htons()**/**htonl()** functions only handle 16 and 32 bits. There is no universal POSIX standard **htonll()** function for 64-bit integers. Some platforms provide custom extensions, while portable code should encode byte-by-byte or use a serialization library with explicit conventions.
 
-### 7.3. Chỉ chuyển đổi một lần tại ranh giới
+### 7.3. Convert Only Once at the Boundary
 
-Một cách tổ chức tốt là giữ giá trị trong native representation khi tính toán nội bộ và chuyển đổi ở ranh giới:
+A clean organizational pattern is keeping values in native representation during internal computation and converting at boundaries:
 
-- Trước khi ghi ra network/file: encode sang byte order của định dạng.
-- Sau khi đọc từ network/file: decode sang native value.
-- Không trộn lẫn biến đã encode và biến native mà không thể hiện rõ tên hoặc kiểu.
+- Before writing to network/file: encode into the format's byte order.
+- After reading from network/file: decode into native values.
+- Never mix encoded variables and native variables without clearly reflecting it in names or types.
 
-Điều này giúp tránh lỗi chuyển đổi lặp, đặc biệt khi nhiều hàm cùng xử lý một packet.
+This prevents double-conversion bugs, especially when multiple functions process a packet.
 
-## 8. Serialization tường minh trong C
+## 8. Explicit Serialization in C
 
-### 8.1. Encode và decode số nguyên 32 bit big-endian
+### 8.1. Encoding and Decoding 32-Bit Big-Endian Integers
 
-Khi định dạng yêu cầu big-endian, có thể tạo byte array theo từng byte:
+When a format requires big-endian, a byte array can be built byte by byte:
 
 ~~~c
 #include <stdint.h>
@@ -238,7 +238,7 @@ uint32_t decode_u32_be(const uint8_t in[4]) {
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~c
 uint8_t bytes[4];
@@ -247,14 +247,14 @@ encode_u32_be(0x12345678, bytes);
 /* bytes = 12 34 56 78 */
 
 uint32_t value = decode_u32_be(bytes);
-/* value = 0x12345678 trên cả host little-endian và big-endian */
+/* value = 0x12345678 on both little-endian and big-endian hosts */
 ~~~
 
-Các phép ép sang **uint32_t** trước khi dịch giúp phép toán được thực hiện trên kiểu unsigned có độ rộng phù hợp. Hàm giả định **in** có ít nhất 4 byte và **out** có ít nhất 4 byte; parser thực tế phải kiểm tra độ dài trước khi gọi.
+Casting to **uint32_t** before shifting ensures operations are performed on an appropriately wide unsigned type. The functions assume **in** and **out** each hold at least 4 bytes; real parsers must validate length before calling.
 
-### 8.2. Encode và decode số nguyên 64 bit
+### 8.2. Encoding and Decoding 64-Bit Integers
 
-Có thể dùng vòng lặp để tránh phụ thuộc vào hàm mở rộng của nền tảng:
+A loop can be used to avoid relying on platform extensions:
 
 ~~~c
 #include <stddef.h>
@@ -278,24 +278,24 @@ uint64_t decode_u64_be(const uint8_t in[8]) {
 }
 ~~~
 
-Vòng lặp encode ghi byte có trọng số cao trước. Vòng lặp decode dịch giá trị đã tích lũy sang trái 8 bit rồi thêm byte kế tiếp. Vì **value** là unsigned 64 bit và đầu vào có đúng 8 byte, kết quả biểu diễn được toàn bộ mẫu bit.
+The encoding loop writes the most significant byte first. The decoding loop shifts the accumulated value left by 8 bits and ORs in the next byte. Because **value** is 64-bit unsigned and the input is exactly 8 bytes, the result captures the entire bit pattern.
 
-### 8.3. Tránh ép con trỏ trực tiếp từ buffer
+### 8.3. Avoid Direct Pointer Casting from Buffers
 
-Không nên viết:
+Do not write:
 
 ~~~c
 uint32_t value = *(const uint32_t *)buffer;
 ~~~
 
-Cách này có thể gặp nhiều vấn đề:
+This approach suffers from several issues:
 
-- Buffer không được căn chỉnh theo yêu cầu của **uint32_t**.
-- Truy cập có thể vi phạm quy tắc aliasing của C.
-- Kết quả phụ thuộc native endianness.
-- Một số kiến trúc không hỗ trợ load không căn chỉnh theo cách mong đợi.
+- The buffer may not meet the alignment requirement of **uint32_t**.
+- The access may violate C's strict aliasing rules.
+- The result depends on native endianness.
+- Some architectures do not support unaligned loads as expected.
 
-Nếu cần dùng socket API, có thể copy byte vào một biến đúng kiểu bằng **memcpy()** rồi chuyển đổi:
+If using the socket API, copy the bytes into a properly typed variable using **memcpy()** and then convert:
 
 ~~~c
 #include <arpa/inet.h>
@@ -309,25 +309,25 @@ uint32_t decode_network_u32(const uint8_t buffer[4]) {
 }
 ~~~
 
-**memcpy()** tránh giả định alignment và strict aliasing. **ntohl()** chuyển từ network byte order sang host byte order. Hàm vẫn giả định buffer có đủ 4 byte; cần kiểm tra kích thước packet ở lớp gọi.
+**memcpy()** avoids alignment and strict aliasing assumptions. **ntohl()** converts from network byte order to host byte order. The function still assumes buffer contains at least 4 bytes; packet size must be validated at the caller layer.
 
-## 9. Serialization trong Python
+## 9. Serialization in Python
 
-Python cung cấp module **struct** để đóng gói và giải mã dữ liệu nhị phân với byte order và kích thước trường được chỉ định.
+Python provides the **struct** module to pack and unpack binary data with explicit byte order and field sizes.
 
-Các prefix thường dùng:
+Common prefixes:
 
-| Prefix | Byte order | Kích thước và alignment |
+| Prefix | Byte order | Size and alignment |
 |---|---|---|
-| **>** | Big-endian | Kích thước chuẩn, không padding theo alignment native |
-| **<** | Little-endian | Kích thước chuẩn, không padding theo alignment native |
-| **!** | Network byte order (big-endian) | Kích thước chuẩn, không padding theo alignment native |
-| **@** | Native | Kích thước và alignment native |
-| **=** | Native byte order | Kích thước chuẩn, không padding theo alignment native |
+| **>** | Big-endian | Standard size, no native alignment padding |
+| **<** | Little-endian | Standard size, no native alignment padding |
+| **!** | Network byte order (big-endian) | Standard size, no native alignment padding |
+| **@** | Native | Native size and alignment |
+| **=** | Native byte order | Standard size, no native alignment padding |
 
-Với file format hoặc network protocol portable, nên dùng **<**, **>** hoặc **!** thay vì **@**, vì **@** phụ thuộc nền tảng đang chạy.
+For portable file formats or network protocols, use **<**, **>**, or **!** rather than **@**, because **@** depends on the host platform.
 
-Ví dụ:
+Example:
 
 ~~~python
 import struct
@@ -344,27 +344,27 @@ decoded = struct.unpack("!I", big_endian)[0]
 assert decoded == value
 ~~~
 
-**I** biểu diễn số nguyên unsigned 32 bit trong định dạng **struct**. **pack()** tạo byte sequence theo prefix; **unpack()** đọc byte sequence theo cùng quy tắc. Với dữ liệu không tin cậy, phải kiểm tra độ dài và xử lý **struct.error** khi buffer không đủ hoặc format không hợp lệ.
+**I** represents a 32-bit unsigned integer in **struct** format strings. **pack()** creates a byte sequence per the prefix; **unpack()** reads a byte sequence under the same rules. For untrusted data, validate length and handle **struct.error** when buffers are too short or formats are invalid.
 
-## 10. Số thực dấu phẩy động và byte order
+## 10. Floating-Point Numbers and Byte Order
 
-### 10.1. Endian của số thực
+### 10.1. Floating-Point Endianness
 
-Một số thực nhiều byte cũng có object representation. Nếu định dạng sử dụng IEEE 754 binary32 hoặc binary64, các bit biểu diễn sign, exponent và fraction được mã hóa thành một mẫu bit; các byte của mẫu bit đó vẫn phải được sắp xếp theo byte order mà định dạng quy định.
+A multi-byte floating-point number also has an object representation. If a format uses IEEE 754 binary32 or binary64, the bits representing sign, exponent, and fraction are encoded into a bit pattern; the bytes of that bit pattern must still be arranged according to the byte order specified by the format.
 
-Ví dụ, số **1.0** trong IEEE 754 binary32 có bit pattern **0x3F800000**. Trên hệ thống little-endian, byte representation phổ biến là:
+For example, the number **1.0** in IEEE 754 binary32 has bit pattern **0x3F800000**. On little-endian systems, the common byte representation is:
 
     00 00 80 3F
 
-Trên big-endian:
+On big-endian:
 
     3F 80 00 00
 
-### 10.2. Không giả định mọi kiểu float của mọi ngôn ngữ giống nhau
+### 10.2. Do Not Assume All Languages Share Identical Float Types
 
-C không yêu cầu mọi implementation phải dùng cùng một representation cho **float** và **double**. Nhiều nền tảng hiện đại dùng IEEE 754 binary32 cho **float** và binary64 cho **double**, nhưng định dạng trao đổi phải nói rõ điều đó.
+C does not mandate that all implementations use the exact same representation for **float** and **double**. Many modern platforms use IEEE 754 binary32 for **float** and binary64 for **double**, yet an interchange format must state this explicitly.
 
-Nếu protocol yêu cầu IEEE 754, hãy dùng thư viện serialization có bảo đảm tương ứng hoặc kiểm tra các đặc tính của nền tảng trước khi chuyển raw bit pattern. Với Python, **struct** định nghĩa **f** và **d** theo IEEE 754 binary32 và binary64 trong standard format.
+If a protocol requires IEEE 754, use a serialization library that guarantees it or verify platform characteristics before transferring raw bit patterns. In Python, **struct** defines **f** and **d** as IEEE 754 binary32 and binary64 in standard formats.
 
 ~~~python
 import struct
@@ -376,49 +376,49 @@ assert struct.unpack("!f", wire_float)[0] == 1.5
 assert struct.unpack("!d", wire_double)[0] == 1.5
 ~~~
 
-### 10.3. NaN, infinity và giá trị đặc biệt
+### 10.3. NaN, Infinity, and Special Values
 
-IEEE 754 có các giá trị infinity, NaN, signed zero và nhiều dạng NaN payload. Hai hệ thống có thể xử lý hoặc chuẩn hóa NaN khác nhau trong quá trình tính toán hay serialization.
+IEEE 754 includes infinity, NaN, signed zero, and various NaN payloads. Two systems may handle or canonicalize NaN differently during computation or serialization.
 
-Nếu dữ liệu cần so sánh chính xác qua nhiều implementation, định dạng phải quy định cách xử lý NaN, infinity, signed zero và rounding. Không nên giả định mọi NaN có cùng bit pattern hoặc phép so sánh số thực thông thường sẽ xác định hai NaN bằng nhau.
+If data must compare identically across implementations, the format must specify how NaN, infinity, signed zero, and rounding are handled. Never assume all NaNs share the same bit pattern or that ordinary floating-point comparisons treat two NaNs as equal.
 
-## 11. Unicode và byte order
+## 11. Unicode and Byte Order
 
-### 11.1. UTF-8 không phụ thuộc endian
+### 11.1. UTF-8 Is Endian-Independent
 
-UTF-8 mã hóa Unicode thành chuỗi byte theo một quy tắc cố định. Một code point có thể dùng từ một tới bốn byte; thứ tự các byte trong chuỗi UTF-8 được định nghĩa bởi encoding, không thay đổi theo endian của CPU.
+UTF-8 encodes Unicode into a sequence of bytes according to a fixed rule. A code point can use one to four bytes; byte order within a UTF-8 sequence is defined by the encoding itself and does not vary with CPU endianness.
 
-Do đó, khi gửi văn bản UTF-8 qua mạng, không cần đổi byte order theo host. Cần bảo đảm dữ liệu thật sự là UTF-8 và xử lý độ dài theo byte.
+Therefore, when sending UTF-8 text over a network, no host byte-order swapping is needed. Simply ensure the data is valid UTF-8 and track lengths in bytes.
 
-### 11.2. UTF-16 và UTF-32 có byte order
+### 11.2. UTF-16 and UTF-32 Have Byte Order
 
-UTF-16 biểu diễn code unit 16 bit; UTF-32 biểu diễn code unit 32 bit. Khi lưu hoặc trao đổi các code unit này dưới dạng byte, cần xác định little-endian hay big-endian.
+UTF-16 represents 16-bit code units; UTF-32 represents 32-bit code units. When storing or exchanging these code units as bytes, little-endian or big-endian must be specified.
 
-Một số encoding có biến thể như UTF-16LE, UTF-16BE, UTF-32LE và UTF-32BE. Định dạng có thể dùng **Byte Order Mark (BOM)** ở đầu để chỉ ra encoding/byte order trong một số ngữ cảnh.
+Some encodings have variants such as UTF-16LE, UTF-16BE, UTF-32LE, and UTF-32BE. Formats may use a **Byte Order Mark (BOM)** at the start to indicate encoding/byte order in certain contexts.
 
-BOM không phải trường endian chung cho mọi file nhị phân. Chỉ diễn giải BOM khi định dạng văn bản quy định nó.
+A BOM is not a universal endianness field for arbitrary binary files. Interpret a BOM only when the text format specifies it.
 
-### 11.3. Không áp dụng ntohl() lên chuỗi
+### 11.3. Never Apply ntohl() to Strings
 
-Chuỗi UTF-8, tên file hoặc JSON text là chuỗi byte theo encoding. Không được gom từng nhóm bốn byte rồi gọi **ntohl()** chỉ vì chương trình chạy trên little-endian. Việc đó sẽ làm hỏng văn bản.
+UTF-8 strings, filenames, or JSON text are sequences of bytes under a text encoding. Never group every four bytes and call **ntohl()** just because the program runs on a little-endian host. Doing so corrupts the text.
 
-Endian chỉ áp dụng cho trường có kiểu và quy ước byte order rõ ràng, không phải cho mọi dãy byte.
+Endianness applies only to fields with an explicit numeric type and byte-order rule, not to arbitrary byte sequences.
 
-## 12. Struct, bit field và dữ liệu nhị phân portable
+## 12. Structs, Bit Fields, and Portable Binary Data
 
-### 12.1. Không ghi raw struct trực tiếp
+### 12.1. Do Not Write Raw Structs Directly
 
-Một struct trong C có thể chứa padding giữa các trường, padding cuối cấu trúc, pointer, **size_t**, enum hoặc kiểu có kích thước phụ thuộc ABI. Layout còn phụ thuộc compiler, target, alignment và tùy chọn build.
+A C struct may contain padding between fields, trailing padding, pointers, **size_t**, enums, or ABI-dependent type sizes. Layout also depends on compiler, target, alignment, and build flags.
 
-Ghi trực tiếp toàn bộ struct xuống file hoặc gửi qua mạng có thể tạo định dạng không portable và thậm chí làm lộ byte padding chưa được khởi tạo.
+Writing an entire struct directly to a file or sending it over a network creates a non-portable format and can even leak uninitialized padding bytes.
 
-Thay vào đó, serialize từng trường theo schema đã định nghĩa: độ rộng, byte order, signedness, encoding và vị trí.
+Instead, serialize each field according to a defined schema: width, byte order, signedness, encoding, and position.
 
-### 12.2. Bit field không phải định dạng wire
+### 12.2. Bit Fields Are Not a Wire Format
 
-C bit-field có quy tắc allocation unit, thứ tự bit và padding phụ thuộc implementation. Không nên dùng bit-field struct làm định dạng packet/file portable nếu không có đặc tả compiler/ABI rất cụ thể.
+C bit-fields have implementation-defined allocation units, bit ordering, and padding rules. Never use bit-field structs as a portable packet/file format without very specific compiler/ABI guarantees.
 
-Nếu protocol định nghĩa các cờ trong một byte, hãy tạo byte bằng mask và shift rõ ràng:
+If a protocol defines flags inside a byte, construct the byte explicitly using masks and shifts:
 
 ~~~c
 #include <stdint.h>
@@ -431,214 +431,213 @@ int enabled = (flags & (uint8_t)(1u << 0)) != 0;
 int compressed = (flags & (uint8_t)(1u << 3)) != 0;
 ~~~
 
-Protocol cần định nghĩa bit 0 là bit thấp nhất hay vị trí nào trong octet. Quy tắc này độc lập với byte order của một trường nhiều byte.
+The protocol must define whether bit 0 is the least significant bit or another position in the octet. This rule is independent of the byte order of a multi-byte field.
 
-### 12.3. Packed struct không tự giải quyết endian
+### 12.3. Packed Structs Do Not Solve Endianness
 
-Compiler extension như **packed** hoặc pragma pack có thể giảm padding, nhưng không tự chuyển đổi byte order. Nó còn có thể tạo trường không căn chỉnh, làm truy cập chậm hoặc không hợp lệ trên một số kiến trúc.
+Compiler extensions such as **packed** or pragma pack can reduce padding, but they do not automatically convert byte order. They can also produce unaligned fields, making accesses slower or invalid on certain architectures.
 
-Packed layout chỉ nên dùng khi có đặc tả ABI cụ thể và kiểm soát được compiler/target. Serialization từng trường vẫn là cách rõ ràng và portable hơn.
+Packed layouts should only be used with an explicit ABI specification and controlled compiler/target. Field-by-field serialization remains clearer and more portable.
 
-## 13. Byte order trong file format và storage
+## 13. Byte Order in File Formats and Storage
 
-### 13.1. Định dạng file phải tự mô tả
+### 13.1. File Formats Must Be Self-Describing
 
-Một file nhị phân portable nên định nghĩa:
+A portable binary file should define:
 
-- Magic number để nhận diện định dạng.
-- Version của schema.
-- Byte order của từng trường số.
-- Kích thước và signedness của trường.
-- Cách encode chuỗi và dữ liệu nhị phân.
-- Quy tắc alignment/padding nếu có.
-- Cách kiểm tra độ dài và tính hợp lệ.
+- A magic number to identify the format.
+- Schema version.
+- Byte order of each numeric field.
+- Field sizes and signedness.
+- String and binary data encoding.
+- Alignment/padding rules, if any.
+- Length validation and integrity checks.
 
-Một số ví dụ định dạng thực tế:
+Real-world format examples:
 
-- PNG quy định các số nguyên nhiều byte trong chunk theo big-endian.
-- BMP truyền thống dùng little-endian cho nhiều trường số.
-- ELF có trường **EI_DATA** để chỉ cách mã hóa dữ liệu little-endian hoặc big-endian.
+- PNG specifies multi-byte integers in chunks as big-endian.
+- Traditional BMP uses little-endian for many numeric fields.
+- ELF includes the **EI_DATA** field to indicate little-endian or big-endian data encoding.
 
-Không nên suy ra endian của file chỉ từ máy đã tạo file. Hãy đọc đặc tả hoặc metadata của định dạng.
+Do not guess a file's endianness solely from the machine that produced it. Read the format specification or metadata.
 
-### 13.2. Storage engine và định dạng nội bộ
+### 13.2. Storage Engines and Internal Formats
 
-Database, filesystem hoặc runtime có thể dùng native representation hoặc một định dạng nội bộ riêng. Dữ liệu trên disk có thể phụ thuộc phiên bản engine, kiến trúc hoặc cơ chế upgrade.
+Databases, filesystems, or runtimes may use native representation or a proprietary internal format. On-disk data can depend on engine version, architecture, or upgrade mechanisms.
 
-Không nên sao chép raw page từ một database sang một kiến trúc khác nếu engine không bảo đảm tương thích. Logical export/import thường an toàn hơn khi cần trao đổi giữa hệ thống khác nền tảng.
+Do not copy raw database pages onto a different architecture unless the engine guarantees cross-architecture compatibility. Logical export/import is generally safer when exchanging data across differing platforms.
 
-### 13.3. Checksum và hash trên byte sequence
+### 13.3. Checksums and Hashes Over Byte Sequences
 
-Checksum, CRC hoặc cryptographic hash được tính trên một chuỗi byte cụ thể. Nếu hai máy serialize cùng giá trị thành byte sequence khác nhau, kết quả checksum/hash trên raw bytes cũng khác.
+Checksums, CRCs, or cryptographic hashes are computed over a concrete sequence of bytes. If two machines serialize the same value into different byte sequences, the checksum/hash over raw bytes will also differ.
 
-Vì vậy, trước khi tính checksum hoặc ký dữ liệu, các bên phải thống nhất serialization, byte order, field order và canonicalization. Không tính hash trên raw struct có padding hoặc pointer.
+Therefore, before computing a checksum or signing data, both sides must agree on serialization, byte order, field order, and canonicalization. Never hash raw structs containing padding or pointers.
 
-## 14. Trao đổi dữ liệu qua TCP/UDP
+## 14. Exchanging Data Over TCP/UDP
 
-### 14.1. Header và payload
+### 14.1. Headers and Payloads
 
-Một packet hoặc message có thể chứa header gồm length, message type, sequence number và flags, tiếp theo là payload. Protocol cần định nghĩa byte order cho từng trường số.
+A packet or message can contain a header with length, message type, sequence number, and flags, followed by a payload. The protocol must specify byte order for every numeric field.
 
-Ví dụ một header khái niệm:
+Example conceptual header:
 
-| Offset | Kích thước | Trường | Encoding |
+| Offset | Size | Field | Encoding |
 |---:|---:|---|---|
-| 0 | 2 byte | Message type | Unsigned 16-bit, big-endian |
-| 2 | 2 byte | Flags | Byte sequence theo bit definition |
-| 4 | 4 byte | Payload length | Unsigned 32-bit, big-endian |
-| 8 | N byte | Payload | Theo encoding của message type |
+| 0 | 2 bytes | Message type | Unsigned 16-bit, big-endian |
+| 2 | 2 bytes | Flags | Bit-defined byte sequence |
+| 4 | 4 bytes | Payload length | Unsigned 32-bit, big-endian |
+| 8 | N bytes | Payload | Per message type encoding |
 
-Trường flags là hai byte được định nghĩa theo bit; không cần coi nó là một số nguyên 16 bit nếu protocol không yêu cầu.
+The flags field consists of two bytes defined by bit positions; it need not be treated as a 16-bit integer unless the protocol requires it.
 
-### 14.2. TCP là byte stream
+### 14.2. TCP Is a Byte Stream
 
-TCP không bảo toàn ranh giới message của ứng dụng. Một lần send có thể được nhận qua nhiều lần recv, và một lần recv có thể trả về dữ liệu của nhiều lần gửi.
+TCP does not preserve application message boundaries. One send call may be received across multiple recv calls, and one recv call may return data from multiple sends.
 
-Vì vậy, parser cần framing, ví dụ:
+Thus, parsers need framing, such as:
 
-- Header có trường payload length.
-- Delimiter có escaping phù hợp.
-- Frame cố định kích thước.
-- Một protocol framing đã được chuẩn hóa.
+- A header with a payload length field.
+- A delimiter with proper escaping.
+- Fixed-size frames.
+- A standardized framing protocol.
 
-Sau khi nhận đủ frame, parser mới decode các trường số theo byte order. Không được giả định một lần recv đã trả về toàn bộ header hoặc payload.
+Only after receiving a complete frame does the parser decode numeric fields by byte order. Never assume a single recv returns an entire header or payload.
 
-### 14.3. UDP và datagram
+### 14.3. UDP and Datagrams
 
-UDP giữ ranh giới datagram ở tầng transport, nhưng ứng dụng vẫn cần kiểm tra datagram có đủ kích thước, đúng định dạng và không vượt giới hạn. Một datagram có thể bị mất, lặp hoặc đến sai thứ tự; byte order không giải quyết các vấn đề truyền tải đó.
+UDP preserves datagram boundaries at the transport layer, yet the application must still verify that each datagram has sufficient size, valid format, and stays within limits. Datagrams can be lost, duplicated, or reordered; byte order does not solve those transport issues.
 
-### 14.4. Kiểm tra độ dài và chống lỗi parser
+### 14.4. Length Checks and Hardening Parsers
 
-Trước khi đọc một trường:
+Before reading a field:
 
-1. Kiểm tra buffer còn đủ số byte cần thiết.
-2. Kiểm tra length không vượt giới hạn protocol và giới hạn tài nguyên.
-3. Kiểm tra phép cộng offset + length không overflow.
-4. Decode theo byte order đã định nghĩa.
-5. Kiểm tra giá trị nằm trong miền hợp lệ của nghiệp vụ.
-6. Chỉ sau đó mới cấp phát hoặc truy cập vùng payload.
+1. Verify the buffer has enough remaining bytes.
+2. Verify the length does not exceed protocol limits or resource caps.
+3. Verify offset + length arithmetic does not overflow.
+4. Decode according to the defined byte order.
+5. Verify the value lies within the domain's valid range.
+6. Only then allocate or access the payload region.
 
-Endianness sai có thể biến length nhỏ thành length rất lớn hoặc ngược lại. Parser phải có bounds check độc lập, không tin dữ liệu chỉ vì nó đã được decode thành số nguyên.
+Wrong endianness can turn a small length into a huge length or vice versa. Parsers need independent bounds checks rather than trusting values simply because they decoded as integers.
 
-## 15. Ví dụ thiết kế một message portable
+## 15. Example: Designing a Portable Message
 
-Giả sử một message có header 8 byte:
+Suppose a message has an 8-byte header:
 
 - **version:** 1 byte.
 - **type:** 1 byte.
-- **sequence:** 2 byte big-endian.
-- **payload_length:** 4 byte big-endian.
-- Payload: đúng số byte được khai báo.
+- **sequence:** 2 bytes big-endian.
+- **payload_length:** 4 bytes big-endian.
+- Payload: the exact declared number of bytes.
 
-Ví dụ các byte header:
+Example header bytes:
 
     01 02 12 34 00 00 00 05
 
-Diễn giải:
+Interpretation:
 
-| Trường | Byte | Giá trị |
+| Field | Bytes | Value |
 |---|---|---|
 | version | 01 | 1 |
 | type | 02 | 2 |
 | sequence | 12 34 | 0x1234 = 4660 |
-| payload_length | 00 00 00 05 | 5 byte |
+| payload_length | 00 00 00 05 | 5 bytes |
 
-Nếu host là little-endian, parser vẫn phải đọc sequence thành 4660 và payload_length thành 5 bằng big-endian decode. Không được memcpy nguyên header vào một struct native rồi đọc các trường trực tiếp.
+Even on a little-endian host, the parser must still read sequence as 4660 and payload_length as 5 via big-endian decoding. Never memcpy the raw header into a native struct and read fields directly.
 
-Một parser an toàn cần kiểm tra tối thiểu 8 byte header trước, decode length, kiểm tra giới hạn payload, rồi chờ đủ 8 + payload_length byte trước khi xử lý message hoàn chỉnh. Với stream, phải duy trì buffer giữa các lần recv.
+A safe parser first checks for at least 8 header bytes, decodes the length, validates payload bounds, and waits for all 8 + payload_length bytes before processing the full message. For streams, buffer state must be maintained across recv calls.
 
-## 16. Kiểm thử chương trình có trao đổi dữ liệu nhị phân
+## 16. Testing Programs That Exchange Binary Data
 
-### 16.1. Golden test vectors
+### 16.1. Golden Test Vectors
 
-Tạo bộ byte mẫu đã biết trước cho từng trường:
+Create known byte test vectors for each field:
 
-- 0x1234 big-endian phải là 12 34.
-- 0x12345678 big-endian phải là 12 34 56 78.
-- 0x12345678 little-endian phải là 78 56 34 12.
-- Kiểm tra giá trị 0, giá trị lớn nhất và các mẫu có byte 0 ở đầu/cuối.
+- 0x1234 big-endian must be 12 34.
+- 0x12345678 big-endian must be 12 34 56 78.
+- 0x12345678 little-endian must be 78 56 34 12.
+- Test 0, maximum values, and patterns with leading/trailing zero bytes.
 
-Golden vector giúp phát hiện lỗi mà round-trip test có thể bỏ qua.
+Golden vectors catch bugs that round-trip tests might miss.
 
-### 16.2. Round-trip test
+### 16.2. Round-Trip Tests
 
-Kiểm tra:
+Verify:
 
 \[
 decode(encode(x)) = x
 \]
 
-Thử với giá trị biên, giá trị ngẫu nhiên và nhiều kích thước. Tuy nhiên, chỉ round-trip trên cùng một implementation chưa đủ: encode và decode có thể cùng sai theo một cách giống nhau. Cần đối chiếu với byte vector độc lập hoặc implementation khác.
+Test boundary values, random values, and multiple sizes. However, round-trip testing within a single implementation is insufficient: encode and decode could share the exact same bug. Cross-check against independent byte vectors or another implementation.
 
-### 16.3. Cross-endian testing
+### 16.3. Cross-Endian Testing
 
-Nếu có thể, chạy test trên target big-endian và little-endian, hoặc dùng emulator/cross-platform CI. Nếu không có phần cứng big-endian, golden vectors vẫn giúp xác minh serialization không phụ thuộc native endian.
+When possible, run tests on big-endian and little-endian targets, or use emulators/cross-platform CI. If big-endian hardware is unavailable, golden vectors still verify that serialization does not depend on native endianness.
 
-Kiểm tra thêm:
+Also test:
 
-- Buffer ngắn và length sai.
-- Offset vượt giới hạn.
-- Giá trị unsigned lớn nhất.
-- Dữ liệu bị truncate giữa frame.
-- Nhiều frame trong một lần nhận.
-- Một frame bị chia qua nhiều lần nhận.
-- Input có byte pattern bất thường hoặc cố ý gây overflow.
+- Truncated buffers and invalid lengths.
+- Out-of-bounds offsets.
+- Maximum unsigned values.
+- Data cut mid-frame.
+- Multiple frames in a single receive.
+- A single frame split across multiple receives.
+- Inputs with anomalous byte patterns or intentional overflow triggers.
 
-### 16.4. Fuzzing parser
+### 16.4. Fuzzing Parsers
 
-Fuzzing có thể đưa các byte sequence ngẫu nhiên hoặc có cấu trúc tới parser để tìm lỗi như out-of-bounds, integer overflow, crash hoặc tiêu thụ tài nguyên quá mức.
+Fuzzing feeds random or structured byte sequences to a parser to uncover out-of-bounds reads, integer overflows, crashes, or excessive resource consumption.
 
-Parser nên kiểm tra độ dài trước khi decode, giới hạn số lượng phần tử và từ chối version/field không hỗ trợ theo quy tắc rõ ràng. Fuzzing bổ sung cho test vector, không thay thế đặc tả protocol.
+Parsers should validate lengths before decoding, cap element counts, and reject unsupported versions/fields under clear rules. Fuzzing complements test vectors rather than replacing the protocol specification.
 
-## 17. Những lỗi thường gặp
+## 17. Common Pitfalls
 
-**“Little-endian đảo thứ tự bit.”** Không. Nó đảo thứ tự byte của scalar nhiều byte; bit bên trong mỗi byte vẫn được định nghĩa riêng.
+**"Little-endian reverses bit order."** No. It reverses the byte order of multi-byte scalars; bits within each byte remain defined separately.
 
-**“Mọi máy đều dùng little-endian.”** Không. Nhiều CPU hỗ trợ hoặc từng hỗ trợ nhiều chế độ endian; file/protocol còn có byte order độc lập.
+**"All machines use little-endian."** No. Many CPUs support or have supported multiple endian modes; files/protocols also have independent byte orders.
 
-**“Network byte order là native endian của máy chủ.”** Không. Network byte order truyền thống là big-endian, được protocol quy định.
+**"Network byte order is the server's native endianness."** No. Traditional network byte order is big-endian, as defined by protocols.
 
-**“Chỉ cần đảo toàn bộ packet.”** Không. Chỉ chuyển các trường số có quy tắc endian; chuỗi và payload có encoding riêng.
+**"Just reverse the whole packet."** No. Only convert numeric fields governed by endianness rules; strings and payloads have their own encodings.
 
-**“Dùng memcpy() là tự động portable.”** Không. memcpy() giải quyết vấn đề copy/alignment/aliasing; byte order của giá trị vẫn cần được xử lý.
+**"Using memcpy() automatically makes code portable."** No. memcpy() solves copying/alignment/aliasing; value byte order still must be handled.
 
-**“Packed struct giải quyết endian.”** Không. Packed chủ yếu ảnh hưởng layout/padding và alignment; nó không tự chuyển byte order.
+**"Packed structs solve endianness."** No. Packing mainly affects layout/padding and alignment; it does not convert byte order.
 
-**“TCP trả về một message trong một lần recv().”** Không. TCP là byte stream; ứng dụng phải tự framing và xử lý partial read.
+**"TCP returns one message per recv()."** No. TCP is a byte stream; applications must handle framing and partial reads.
 
-**“Hai phía encode rồi decode được nhau là đủ.”** Không. Cả hai phía có thể mắc cùng lỗi. Cần golden vector và kiểm thử độc lập.
+**"Two sides encoding and decoding each other is enough."** No. Both sides may share the same bug. Use golden vectors and independent tests.
 
-**“UTF-8 cần đổi endian theo CPU.”** Không. UTF-8 có thứ tự byte được quy định cố định; UTF-16/UTF-32 mới có biến thể byte order.
+**"UTF-8 needs CPU endian swapping."** No. UTF-8 has a fixed byte order; UTF-16/UTF-32 are the ones with byte-order variants.
 
-**“Hash raw struct sẽ cho cùng kết quả trên mọi máy.”** Không. Padding, pointer, field layout và endian có thể khác. Hãy hash canonical byte sequence.
+**"Hashing a raw struct gives the same result on every machine."** No. Padding, pointers, field layout, and endianness can differ. Hash a canonical byte sequence.
 
-## 18. Nguyên tắc thiết kế trao đổi dữ liệu portable
+## 18. Design Principles for Portable Data Exchange
 
-Khi thiết kế file format hoặc protocol:
+When designing a file format or protocol:
 
-1. Định nghĩa byte order cho từng trường số nhiều byte.
-2. Dùng kiểu có độ rộng cố định như unsigned 16/32/64 bit khi schema yêu cầu.
-3. Định nghĩa signedness, encoding, field order và version.
-4. Serialize từng trường; không gửi raw struct chứa padding hoặc pointer.
-5. Chuyển đổi ở ranh giới I/O, giữ native value nhất quán trong logic nội bộ.
-6. Dùng thư viện serialization hoặc helper encode/decode đã kiểm thử.
-7. Kiểm tra buffer length, offset, overflow và giới hạn tài nguyên.
-8. Tách byte order khỏi framing, bit numbering và text encoding.
-9. Dùng golden vectors và cross-endian tests.
-10. Version hóa schema và duy trì khả năng tương thích có chủ đích.
+1. Define byte order for every multi-byte numeric field.
+2. Use fixed-width types such as unsigned 16/32/64-bit when required by the schema.
+3. Define signedness, encoding, field order, and versioning.
+4. Serialize field by field; never send raw structs containing padding or pointers.
+5. Convert at I/O boundaries and keep native values consistent in internal logic.
+6. Use tested serialization libraries or encode/decode helpers.
+7. Validate buffer lengths, offsets, overflow, and resource limits.
+8. Separate byte order from framing, bit numbering, and text encoding.
+9. Use golden vectors and cross-endian tests.
+10. Version schemas and maintain intentional compatibility.
 
-## 19. Kết nối với nền tảng hệ thống máy tính
+## 19. Connection to Computer System Foundations
 
-Thứ tự byte kết nối các lớp của hệ thống:
+Byte order connects the layers of a computer system:
 
-- **Biểu diễn dữ liệu:** byte order quyết định cách ghép các byte thành số nguyên hoặc mẫu bit của số thực.
-- **CPU và ISA:** native endian, load/store instruction và alignment ảnh hưởng cách CPU truy cập dữ liệu.
-- **Bộ nhớ:** địa chỉ thấp/cao và object representation quyết định thứ tự byte trong RAM.
-- **Compiler và ABI:** layout struct, padding, alignment và kiểu dữ liệu ảnh hưởng binary compatibility.
-- **Hệ điều hành và mạng:** socket API cung cấp chuyển đổi host/network order; TCP/UDP vận chuyển byte sequence.
-- **Lưu trữ:** file format phải định nghĩa byte order để dữ liệu tồn tại qua nhiều kiến trúc.
-- **Hệ phân tán:** các node khác endian vẫn trao đổi được khi protocol serialization thống nhất.
-- **Bảo mật và độ tin cậy:** parser bounds check, canonical encoding và test vector giúp tránh diễn giải sai dữ liệu hoặc lỗi xử lý đầu vào.
+- **Data representation:** byte order governs how bytes assemble into integers or floating-point bit patterns.
+- **CPU and ISA:** native endianness, load/store instructions, and alignment affect how the CPU accesses data.
+- **Memory:** low/high addresses and object representation determine byte layout in RAM.
+- **Compiler and ABI:** struct layout, padding, alignment, and data types affect binary compatibility.
+- **OS and networking:** socket APIs provide host/network order conversion; TCP/UDP transport byte sequences.
+- **Storage:** file formats must define byte order so data endures across architectures.
+- **Distributed systems:** nodes of differing endianness still interoperate when protocol serialization agrees.
+- **Security and reliability:** parser bounds checks, canonical encoding, and test vectors help prevent data misinterpretation or input-handling bugs.
 
-Khi một giá trị rời khỏi bộ nhớ nội bộ của chương trình, hãy xác định định dạng đích quy định byte order nào, encode từng trường theo quy tắc đó và kiểm tra lại bằng byte vector độc lập. Cách làm này giúp dữ liệu được diễn giải nhất quán trên các máy có kiến trúc khác nhau.
-
+Whenever a value leaves a program's internal memory, determine what byte order the target format specifies, encode each field accordingly, and verify with independent byte vectors. This ensures data is interpreted consistently across machines with different architectures.

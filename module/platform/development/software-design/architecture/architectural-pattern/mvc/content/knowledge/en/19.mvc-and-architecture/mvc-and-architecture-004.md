@@ -1,101 +1,101 @@
-# Quan hệ giữa MVC và Hexagonal Architecture
+# Relationship Between MVC and Hexagonal Architecture
 
-Trong module **MODEL_VIEW_CONTROLLER**, MVC giúp tổ chức phần tương tác của ứng dụng thành Model, View và Controller. Khi ứng dụng lớn hơn, một câu hỏi thường xuất hiện: làm thế nào để phần nghiệp vụ không phụ thuộc chặt vào Spring MVC, template engine, database hoặc dịch vụ bên ngoài? **Hexagonal Architecture** (kiến trúc lục giác, còn gọi là Ports and Adapters) giải quyết mối quan tâm đó bằng cách đặt lõi ứng dụng ở trung tâm và buộc các công nghệ bên ngoài giao tiếp với lõi qua các cổng (port).
+In the **MODEL_VIEW_CONTROLLER** module, MVC helps organize the interactive part of an application into Model, View, and Controller. As an application grows, a common question arises: how do we keep business logic from becoming tightly coupled to Spring MVC, template engines, databases, or external services? **Hexagonal Architecture** (also known as Ports and Adapters) addresses that concern by placing the application core at the center and requiring external technologies to communicate with the core through ports.
 
-MVC và Hexagonal Architecture giải quyết hai trục thiết kế khác nhau và có thể kết hợp. MVC tổ chức cách ứng dụng tiếp nhận tương tác và trình bày kết quả; Hexagonal Architecture tổ chức ranh giới phụ thuộc giữa lõi nghiệp vụ với các tác nhân và hệ thống bên ngoài. Bài học này làm rõ vai trò của từng mô hình, cách ánh xạ Controller và View thành adapter, cách thiết kế port, luồng request trong ứng dụng Spring MVC và cách kiểm thử từng ranh giới.
+MVC and Hexagonal Architecture address two different design axes and can be combined. MVC organizes how an application receives interaction and presents results; Hexagonal Architecture organizes dependency boundaries between the business core and external actors or systems. This lesson clarifies the role of each model, how to map Controllers and Views into adapters, how to design ports, request flows in a Spring MVC application, and how to test each boundary.
 
-## 1. Hai mô hình giải quyết hai vấn đề khác nhau
+## 1. Two models solving two different problems
 
-MVC là một mẫu tổ chức giao diện và luồng tương tác. Nó tách trách nhiệm tiếp nhận hành động, quản lý dữ liệu phục vụ giao diện và trình bày kết quả. Hexagonal Architecture là một cách tổ chức kiến trúc ứng dụng nhằm bảo vệ lõi nghiệp vụ khỏi phụ thuộc vào công nghệ bên ngoài.
+MVC is a pattern for organizing UI and interaction flows. It separates receiving actions, managing data for presentation, and rendering results. Hexagonal Architecture is an architectural style for organizing applications to shield the business core from external technology dependencies.
 
-| Góc nhìn | MVC | Hexagonal Architecture |
+| Perspective | MVC | Hexagonal Architecture |
 |---|---|---|
-| Câu hỏi chính | Ai nhận tương tác, điều phối và hiển thị? | Lõi ứng dụng giao tiếp với bên ngoài qua ranh giới nào? |
-| Phạm vi | Chủ yếu là luồng giao diện/request | Toàn bộ ứng dụng và các tích hợp |
-| Thành phần chính | Model, View, Controller | Core, Port, Adapter |
-| Trọng tâm | Phân tách tiếp nhận tương tác và trình bày | Đảo chiều phụ thuộc, cô lập nghiệp vụ |
-| Đối tượng bên ngoài | Người dùng qua giao diện | Người dùng, database, message broker, API, filesystem, scheduler |
-| Lợi ích nổi bật | Controller và View rõ trách nhiệm | Có thể thay adapter mà ít ảnh hưởng lõi |
-| Kiểm thử tiêu biểu | Controller, View và luồng request | Use case qua port, adapter và hợp đồng tích hợp |
+| Key question | Who receives interaction, coordinates, and displays? | Through which boundaries does the application core communicate with the outside? |
+| Scope | Primarily UI/request flow | The entire application and its integrations |
+| Core components | Model, View, Controller | Core, Port, Adapter |
+| Primary focus | Separating interaction intake from presentation | Inverting dependencies, isolating business logic |
+| External parties | Users through UI | Users, databases, message brokers, APIs, filesystems, schedulers |
+| Notable benefit | Clear Controller and View responsibilities | Adapters can be swapped with minimal impact on core |
+| Typical testing | Controller, View, and request flow | Use cases via ports, adapters, and integration contracts |
 
-Một ứng dụng có thể dùng MVC mà không có Hexagonal Architecture. Ví dụ, Controller gọi trực tiếp service, service gọi repository của Spring Data, entity JPA được truyền thẳng sang template. Cách này có thể đủ cho ứng dụng nhỏ, nhưng phần nghiệp vụ dần phụ thuộc framework và cấu trúc lưu trữ.
+An application can use MVC without Hexagonal Architecture. For example, a Controller calls a service directly, the service calls a Spring Data repository, and a JPA entity is passed straight to a template. This can suffice for small applications, though business logic gradually becomes tied to frameworks and storage structures.
 
-Một ứng dụng cũng có thể dùng Hexagonal Architecture mà không dùng MVC. Ví dụ, một worker xử lý message hoặc một ứng dụng dòng lệnh có adapter đầu vào riêng, gọi use case trong lõi và ghi kết quả qua adapter đầu ra.
+An application can also use Hexagonal Architecture without MVC. For instance, a message worker or CLI application has its own inbound adapter, calls a core use case, and writes results via an outbound adapter.
 
-Khi ứng dụng web cần cả luồng MVC rõ ràng và lõi nghiệp vụ độc lập, hai cách tổ chức có thể bổ trợ cho nhau.
+When a web application needs both clear MVC flows and an independent business core, the two approaches complement each other.
 
-## 2. Hiểu đúng Model trong MVC
+## 2. Understanding the Model in MVC properly
 
-Từ Model trong MVC dễ gây nhầm lẫn vì mỗi framework và tài liệu có thể dùng nó theo phạm vi khác nhau. Trong ứng dụng web, Model có thể chỉ dữ liệu mà Controller đưa cho View; trong thiết kế ứng dụng, từ này đôi khi được dùng để nói đến domain model, application model hoặc toàn bộ phần dữ liệu/nghiệp vụ.
+The term "Model" in MVC easily causes confusion because frameworks and references use it with varying scopes. In web apps, Model may refer to the data a Controller passes to a View; in application design, it is sometimes used for the domain model, application model, or all data/business logic.
 
-Không nên mặc định rằng **MVC Model chính là Hexagonal Core**.
+Do not assume that the **MVC Model is the Hexagonal Core**.
 
-Một ứng dụng có thể có nhiều loại model:
+An application can have multiple kinds of models:
 
-- **Domain Model:** biểu diễn khái niệm, trạng thái và quy tắc nghiệp vụ.
-- **Application Model:** biểu diễn ca sử dụng, command, query và kết quả xử lý.
-- **Persistence Model:** cấu trúc entity hoặc record phục vụ lưu trữ.
-- **Request DTO:** dữ liệu đầu vào được binding từ HTTP.
-- **ViewModel:** dữ liệu được chuẩn bị riêng cho một màn hình hoặc template.
-- **Response DTO:** hợp đồng dữ liệu trả về qua API.
+- **Domain Model:** represents business concepts, state, and rules.
+- **Application Model:** represents use cases, commands, queries, and processing results.
+- **Persistence Model:** entity or record structures used for storage.
+- **Request DTO:** input data bound from HTTP.
+- **ViewModel:** data prepared specifically for a screen or template.
+- **Response DTO:** the data contract returned via an API.
 
-Các loại này có thể được ánh xạ qua lại. Chúng không nhất thiết là cùng một lớp Java.
+These types can be mapped between one another. They do not need to be the same Java class.
 
-### 2.1. Vì sao không nên đưa mọi thứ vào một Model?
+### 2.1. Why shouldn't everything be put into one Model?
 
-Nếu một lớp vừa là JPA entity, vừa là request object, vừa chứa logic nghiệp vụ và được đưa thẳng vào View, nó có thể tích lũy nhiều trách nhiệm:
+If a single class acts as a JPA entity, a request object, holds business logic, and is passed straight to the View, it accumulates multiple responsibilities:
 
-- Annotation của persistence làm lõi phụ thuộc JPA.
-- Field được gửi từ client có thể bị binding ngoài ý muốn.
-- View phụ thuộc cấu trúc bảng hoặc quan hệ entity.
-- Thay đổi template có thể làm thay đổi hợp đồng API.
-- Quy tắc nghiệp vụ khó kiểm thử độc lập với database.
-- Entity có thể bị serialize đệ quy qua quan hệ hai chiều hoặc lộ field nội bộ.
+- Persistence annotations couple the core to JPA.
+- Client-submitted fields may be bound unintentionally.
+- Views depend on table structures or entity relationships.
+- Template changes may inadvertently alter API contracts.
+- Business rules become difficult to test independently of the database.
+- Entities can be recursively serialized via bidirectional relationships or leak internal fields.
 
-Hexagonal Architecture khuyến khích phân biệt lõi nghiệp vụ với adapter. Trong MVC, ViewModel và Request DTO giúp phần trình bày có hợp đồng riêng, còn domain model giữ ngữ nghĩa nghiệp vụ.
+Hexagonal Architecture encourages separating the business core from adapters. In MVC, ViewModels and Request DTOs give presentation its own contracts, while the domain model preserves business semantics.
 
-## 3. Cấu trúc cơ bản của Hexagonal Architecture
+## 3. Basic structure of Hexagonal Architecture
 
-Hexagonal Architecture thường được mô tả bằng ba khái niệm:
+Hexagonal Architecture is commonly described using three concepts:
 
-- **Core:** phần ứng dụng và nghiệp vụ cần được bảo vệ khỏi chi tiết bên ngoài.
-- **Port:** giao diện mô tả cách lõi nhận yêu cầu hoặc cần một khả năng từ bên ngoài.
-- **Adapter:** thành phần chuyển đổi giao thức/công nghệ cụ thể thành lời gọi port hoặc triển khai port mà lõi cần.
+- **Core:** the application and business part to be protected from external details.
+- **Port:** an interface describing how the core receives requests or requires a capability from the outside.
+- **Adapter:** a component converting a specific protocol/technology into port calls or implementing a port required by the core.
 
-Tên “lục giác” là cách vẽ khái niệm, không yêu cầu hệ thống phải có đúng sáu cạnh hoặc sáu adapter. Một ứng dụng có thể có nhiều adapter đầu vào và đầu ra.
+The name "hexagon" is a conceptual diagramming convention, not a requirement that the system have exactly six sides or six adapters. An application can have many inbound and outbound adapters.
 
-### 3.1. Port đầu vào và port đầu ra
+### 3.1. Inbound ports and outbound ports
 
-**Inbound port (primary/driving port)** mô tả hành động mà ứng dụng cho phép tác nhân bên ngoài yêu cầu. Ví dụ:
+**Inbound ports (primary/driving ports)** describe actions the application allows external actors to request. For example:
 
-- Đăng ký thành viên.
-- Tìm kiếm sách.
-- Đặt đơn hàng.
-- Hủy lịch hẹn.
-- Tạo báo cáo.
+- Register a member.
+- Search for books.
+- Place an order.
+- Cancel an appointment.
+- Generate a report.
 
-**Outbound port (secondary/driven port)** mô tả khả năng mà use case cần từ môi trường bên ngoài. Ví dụ:
+**Outbound ports (secondary/driven ports)** describe capabilities a use case requires from the external environment. For example:
 
-- Tìm thành viên trong kho dữ liệu.
-- Lưu đơn hàng.
-- Gửi email.
-- Đọc tỷ giá từ dịch vụ ngoài.
-- Phát message lên broker.
+- Find a member in a data store.
+- Save an order.
+- Send an email.
+- Fetch exchange rates from an external service.
+- Publish a message to a broker.
 
-| Port | Ai định nghĩa? | Ai gọi/triển khai? | Ví dụ |
+| Port | Who defines it? | Who calls / implements it? | Example |
 |---|---|---|---|
-| Inbound port | Lõi ứng dụng | Adapter đầu vào gọi; application service triển khai | RegisterMemberUseCase |
-| Outbound port | Lõi ứng dụng | Application service gọi; adapter hạ tầng triển khai | SaveMemberPort |
+| Inbound port | Application core | Inbound adapter calls; application service implements | `RegisterMemberUseCase` |
+| Outbound port | Application core | Application service calls; infrastructure adapter implements | `SaveMemberPort` |
 
-Điểm quan trọng là interface của port thuộc về phía lõi cần khả năng đó. Adapter phụ thuộc vào hợp đồng này và triển khai chi tiết kỹ thuật.
+The key point is that the port interface belongs to the core that needs the capability. Adapters depend on this contract and implement the technical details.
 
 ### 3.2. Dependency direction
 
-Các adapter biết về port và gọi vào lõi. Lõi không import Controller, Spring MVC, Thymeleaf, JPA repository hoặc client của nhà cung cấp dịch vụ bên ngoài.
+Adapters know about ports and call into the core. The core does not import Controllers, Spring MVC, Thymeleaf, JPA repositories, or external vendor clients.
 
 ~~~mermaid
 flowchart TB
-    subgraph Outside["Tác nhân và công nghệ bên ngoài"]
+    subgraph Outside["External actors and technologies"]
       Browser["Browser"]
       REST["REST Client"]
       DB["Database"]
@@ -133,66 +133,66 @@ flowchart TB
     Events --> Broker
 ~~~
 
-Sơ đồ thể hiện hướng giao tiếp ở mức khái niệm. Trong mã nguồn, interface port được khai báo ở lõi; adapter triển khai interface đó. Mũi tên phụ thuộc mã nguồn hướng từ adapter vào abstraction thuộc lõi, dù lời gọi lúc chạy có thể đi từ service đến adapter thông qua interface.
+The diagram shows communication direction at a conceptual level. In source code, port interfaces are declared in the core; adapters implement those interfaces. Source-code dependency arrows point from adapters inward toward core abstractions, even though runtime calls flow from services to adapters via interfaces.
 
 ### 3.3. Dependency Inversion Principle
 
-Dependency Inversion Principle (DIP) khuyến khích module cấp cao và module cấp thấp cùng phụ thuộc vào abstraction; abstraction không phụ thuộc chi tiết triển khai. Hexagonal Architecture áp dụng nguyên tắc này ở ranh giới tích hợp.
+The Dependency Inversion Principle (DIP) encourages high-level modules and low-level modules to depend on abstractions; abstractions do not depend on implementation details. Hexagonal Architecture applies this principle at integration boundaries.
 
-Ví dụ, use case cần lưu sách. Nó phụ thuộc vào interface SaveBookPort. Adapter JPA triển khai interface đó bằng Spring Data và EntityManager. Nếu chuyển database hoặc ORM, use case vẫn gọi cùng port khi hợp đồng nghiệp vụ không đổi.
+For example, a use case needs to save a book. It depends on the `SaveBookPort` interface. A JPA adapter implements that interface using Spring Data and `EntityManager`. If switching databases or ORMs, the use case still calls the same port as long as the business contract remains unchanged.
 
-DIP không có nghĩa phải tạo interface cho mọi class. Port nên đại diện cho nhu cầu có ý nghĩa của lõi, không phải bản sao máy móc của mọi method trong framework repository.
+DIP does not mean creating an interface for every class. Ports should represent meaningful core needs, not mechanical copies of every method on a framework repository.
 
-## 4. Ánh xạ MVC vào Hexagonal Architecture
+## 4. Mapping MVC into Hexagonal Architecture
 
-Trong một ứng dụng server-rendered MVC, có thể ánh xạ các thành phần như sau:
+In a server-rendered MVC application, components can be mapped as follows:
 
-| Thành phần MVC | Vai trò trong Hexagonal Architecture | Ghi chú |
+| MVC component | Role in Hexagonal Architecture | Notes |
 |---|---|---|
-| Browser/form | Driving actor | Tác nhân khởi tạo request |
-| Controller | Inbound adapter | Chuyển HTTP/form thành lời gọi use case |
-| Inbound port | Application contract | Mô tả ca sử dụng lõi cung cấp |
-| Application service | Use case implementation | Điều phối nghiệp vụ và port đầu ra |
-| Domain model | Business core | Giữ quy tắc và bất biến nghiệp vụ |
-| Outbound port | Required capability | Lõi khai báo nhu cầu lưu trữ/gửi message |
-| JPA repository adapter | Outbound adapter | Chuyển port thành thao tác persistence |
-| ViewModel + View renderer | Presentation/output adapter | Chuyển kết quả use case thành giao diện |
-| Template engine | Công nghệ trình bày | Chi tiết ngoài lõi |
+| Browser/form | Driving actor | Actor initiating the request |
+| Controller | Inbound adapter | Translates HTTP/form into a use case call |
+| Inbound port | Application contract | Describes the use case provided by the core |
+| Application service | Use case implementation | Orchestrates business logic and outbound ports |
+| Domain model | Business core | Holds business rules and invariants |
+| Outbound port | Required capability | Core declares storage/messaging needs |
+| JPA repository adapter | Outbound adapter | Converts port calls into persistence operations |
+| ViewModel + View renderer | Presentation/output adapter | Converts use case results into UI |
+| Template engine | Presentation technology | Detail outside the core |
 
-Controller là adapter đầu vào của web. Nó không phải nơi chứa toàn bộ nghiệp vụ. View là một phần của adapter trình bày: nó render dữ liệu được chuẩn bị cho giao diện. Application service không nên biết template đang dùng là Thymeleaf, JSP hay một UI khác.
+The Controller is the web inbound adapter. It is not where all business logic lives. The View is part of the presentation adapter: it renders data prepared for the UI. Application services should not know whether the template uses Thymeleaf, JSP, or another UI.
 
-### 4.1. Controller không đồng nghĩa inbound port
+### 4.1. Controller is not synonymous with inbound port
 
-Controller là một adapter cụ thể cho HTTP. Inbound port là hợp đồng ca sử dụng. Một use case có thể được gọi từ nhiều adapter:
+The Controller is a concrete adapter for HTTP. The inbound port is the use case contract. A use case can be invoked from multiple adapters:
 
-- MVC Controller cho form HTML.
-- REST Controller cho API.
-- Message consumer cho sự kiện.
-- CLI adapter cho thao tác quản trị.
-- Scheduled job cho tác vụ định kỳ.
+- MVC Controller for HTML forms.
+- REST Controller for APIs.
+- Message consumer for events.
+- CLI adapter for administrative operations.
+- Scheduled job for periodic tasks.
 
-Các adapter có thể gọi cùng inbound port mà không phải sao chép logic nghiệp vụ.
+These adapters can call the same inbound port without duplicating business logic.
 
-### 4.2. View không phải domain core
+### 4.2. View is not the domain core
 
-View nhận dữ liệu để trình bày. Nó có thể dùng ViewModel chứa chuỗi đã định dạng, nhãn, trạng thái hiển thị và các lựa chọn cho form. Những dữ liệu này phục vụ giao diện, không nên trở thành nguồn có thẩm quyền cho nghiệp vụ.
+The View receives data for presentation. It can use a ViewModel containing formatted strings, labels, display states, and form options. This data serves the UI and should not become the authoritative source for business decisions.
 
-Ví dụ, ViewModel có thể chứa canCancelOrder để quyết định có hiển thị nút hủy. Nhưng khi người dùng gửi request hủy, use case vẫn phải kiểm tra quyền và trạng thái đơn hàng ở server. Việc nút bị ẩn không bảo đảm người dùng không thể gọi endpoint.
+For example, a ViewModel may contain `canCancelOrder` to decide whether to display a cancel button. However, when the user submits a cancel request, the use case must still check permissions and order status on the server. A hidden button does not guarantee a user cannot hit the endpoint.
 
-### 4.3. MVC có thể là một adapter trong nhiều adapter
+### 4.3. MVC can be one adapter among many
 
-Nếu ứng dụng có web HTML và REST API, cả hai đều là adapter đầu vào. Nếu có worker nhận message, worker cũng là adapter đầu vào. Các adapter này có thể dùng chung application service và domain model.
+If an application has both HTML web and a REST API, both are inbound adapters. If there is a worker consuming messages, the worker is also an inbound adapter. These adapters can share application services and the domain model.
 
-Điều này giúp phần nghiệp vụ không bị khóa vào một giao diện. Một use case tạo đơn hàng có thể được gọi từ trang checkout, API đối tác hoặc quy trình nội bộ với cùng quy tắc cốt lõi.
+This keeps business logic from being locked to one UI. An order creation use case can be invoked from a checkout page, a partner API, or an internal workflow using the same core rules.
 
-## 5. Luồng request khi kết hợp MVC và Hexagonal Architecture
+## 5. Request flow when combining MVC and Hexagonal Architecture
 
-Xét chức năng tìm kiếm sách. Người dùng gửi bộ lọc từ trang HTML; Controller binding tham số và gọi inbound port; use case áp dụng quy tắc và gọi outbound port để truy vấn; adapter JPA chuyển truy vấn sang database; kết quả được chuyển thành ViewModel để template render.
+Consider a book search feature. The user submits filters from an HTML page; the Controller binds parameters and calls an inbound port; the use case applies rules and calls an outbound port to query; the JPA adapter translates the query to the database; the result is converted into a ViewModel for the template to render.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor User as Người dùng
+    actor User as User
     participant Browser as Browser
     participant Controller as MVC Controller
     participant InPort as SearchBooksUseCase
@@ -202,31 +202,31 @@ sequenceDiagram
     participant DB as Database
     participant View as Template View
 
-    User->>Browser: Nhập từ khóa và gửi form
+    User->>Browser: Enter keyword and submit form
     Browser->>Controller: GET /books?keyword=java
-    Controller->>Controller: Binding và validation
+    Controller->>Controller: Binding and validation
     Controller->>InPort: search(query)
-    InPort->>Service: Thực thi use case
+    InPort->>Service: Execute use case
     Service->>OutPort: load(criteria)
-    OutPort->>Adapter: Gọi qua interface
-    Adapter->>DB: Truy vấn có tham số
-    DB-->>Adapter: Kết quả
+    OutPort->>Adapter: Call via interface
+    Adapter->>DB: Parameterized query
+    DB-->>Adapter: Results
     Adapter-->>Service: Book summaries
     Service-->>Controller: Use case result
     Controller->>View: ViewModel
     View-->>Browser: HTML
-    Browser-->>User: Hiển thị kết quả
+    Browser-->>User: Display results
 ~~~
 
-Ở thời điểm biên dịch, Service chỉ biết outbound port. Adapter JPA được nối vào qua dependency injection ở composition root hoặc cấu hình ứng dụng. Việc thay adapter không buộc sửa logic use case nếu port vẫn mô tả đúng nhu cầu.
+At compile time, `Service` only knows the outbound port. The JPA adapter is wired in via dependency injection at the composition root or application configuration. Swapping the adapter does not force modifying use case logic as long as the port still accurately describes the need.
 
-## 6. Ví dụ thiết kế port và use case bằng Java
+## 6. Example designing ports and use cases in Java
 
-Ví dụ dưới đây dùng tìm kiếm sách để minh họa. Các đoạn mã được chia theo trách nhiệm; một dự án thực tế có thể bổ sung kiểu dữ liệu, xử lý lỗi và validation chi tiết hơn.
+The examples below use book search for illustration. Snippets are split by responsibility; a real project can add richer types, error handling, and detailed validation.
 
 ### 6.1. Inbound port
 
-Inbound port mô tả chức năng ứng dụng cung cấp:
+The inbound port describes a capability the application provides:
 
 ~~~java
 public interface SearchBooksUseCase {
@@ -253,11 +253,11 @@ public record BookSummary(
 ) {}
 ~~~
 
-Query và result thuộc hợp đồng ứng dụng. Chúng không cần chứa HttpServletRequest, Model của Spring MVC hoặc PageRequest của Spring Data. Nhờ vậy, inbound port có thể được gọi từ adapter khác.
+Query and result belong to the application contract. They do not need to include `HttpServletRequest`, Spring MVC `Model`, or Spring Data `PageRequest`. As a result, the inbound port can be called from other adapters.
 
 ### 6.2. Outbound port
 
-Use case cần một khả năng đọc sách. Lõi định nghĩa port theo nhu cầu đó:
+The use case needs a capability to load books. The core defines the port according to that need:
 
 ~~~java
 public interface LoadBooksPort {
@@ -271,9 +271,9 @@ public record BookSearchCriteria(
 ) {}
 ~~~
 
-Trong ứng dụng lớn, port có thể trả về Slice hoặc một cấu trúc page nội bộ để truyền metadata. Không nhất thiết phải dùng cùng kiểu Page của Spring Data trong core vì nó có thể kéo dependency framework vào lõi.
+In larger applications, the port can return a `Slice` or an internal page structure to pass metadata. You do not need to use Spring Data's `Page` type directly in the core, as it can pull framework dependencies into the core.
 
-### 6.3. Application service triển khai inbound port
+### 6.3. Application service implementing the inbound port
 
 ~~~java
 public class SearchBooksService implements SearchBooksUseCase {
@@ -314,11 +314,11 @@ public class SearchBooksService implements SearchBooksUseCase {
 }
 ~~~
 
-Service chuẩn hóa query, áp dụng giới hạn và xác định hasNext. Trong ví dụ, port yêu cầu thêm một dòng để phát hiện trang tiếp theo. Với offset rất sâu hoặc feed lớn, có thể thay bằng keyset cursor. Trong hệ thống thực tế, cần kiểm tra overflow của offset và xác định cách xử lý tham số ngoài giới hạn theo hợp đồng API.
+The service normalizes the query, enforces limits, and determines `hasNext`. In this example, the port requests one extra row to detect the next page. For very deep offsets or large feeds, a keyset cursor can be used instead. In a real system, check for offset overflow and define how out-of-bounds parameters are handled according to the API contract.
 
-### 6.4. Outbound adapter dùng Spring Data JPA
+### 6.4. Outbound adapter using Spring Data JPA
 
-Adapter triển khai port bằng công nghệ persistence:
+The adapter implements the port using persistence technology:
 
 ~~~java
 @Repository
@@ -340,9 +340,9 @@ public class JpaLoadBooksAdapter implements LoadBooksPort {
 }
 ~~~
 
-Adapter gọi custom repository để áp dụng offset và limit trực tiếp. Chi tiết Spring Data, EntityManager hoặc SQL nằm trong adapter, không đi vào application service.
+The adapter calls a custom repository to apply offset and limit directly. Details of Spring Data, `EntityManager`, or SQL stay inside the adapter and do not enter the application service.
 
-Ví dụ custom repository:
+Custom repository example:
 
 ~~~java
 @Repository
@@ -373,11 +373,11 @@ public class BookSearchJpaRepository {
 }
 ~~~
 
-Tên package và projection constructor cần khớp với dự án. Trong thực tế, cần escape wildcard nếu tìm kiếm nguyên văn, áp dụng tenant/authorization scope trong query và xác nhận cú pháp JPQL của phiên bản framework.
+Package names and the projection constructor must match the project. In practice, escape wildcards if performing literal search, apply tenant/authorization scoping in the query, and verify JPQL syntax for your framework version.
 
-### 6.5. MVC Controller gọi inbound port
+### 6.5. MVC Controller calling the inbound port
 
-Controller không cần biết adapter JPA hoặc entity persistence:
+The Controller does not need to know about the JPA adapter or persistence entity:
 
 ~~~java
 @Controller
@@ -412,11 +412,11 @@ public class BookController {
 }
 ~~~
 
-Controller là inbound adapter chuyển HTTP sang hợp đồng use case. Nó có thể binding, validation và ánh xạ lỗi HTTP; không tự viết truy vấn hoặc chứa quy tắc nghiệp vụ của tìm kiếm.
+The Controller is an inbound adapter translating HTTP into the use case contract. It can perform binding, validation, and HTTP error mapping; it does not write queries or hold search business rules itself.
 
-### 6.6. ViewModel và View
+### 6.6. ViewModel and View
 
-ViewModel có cấu trúc phục vụ template:
+The ViewModel has a structure tailored to the template:
 
 ~~~java
 public record BookListViewModel(
@@ -427,87 +427,87 @@ public record BookListViewModel(
 ) {}
 ~~~
 
-Template render danh sách và liên kết điều hướng:
+The template renders the list and navigation links:
 
 ~~~html
-<h1>Danh sách sách</h1>
+<h1>Book List</h1>
 
 <form method="get" action="/books">
-  <label for="keyword">Từ khóa</label>
+  <label for="keyword">Keyword</label>
   <input id="keyword" name="keyword" value="java" />
-  <button type="submit">Tìm kiếm</button>
+  <button type="submit">Search</button>
 </form>
 
 <ul>
-  <li>Thiết kế hệ thống</li>
-  <li>Lập trình Java</li>
+  <li>System Design</li>
+  <li>Java Programming</li>
 </ul>
 ~~~
 
-Ví dụ HTML chỉ minh họa cấu trúc. Trong template thật, giá trị input và danh sách được bind từ ViewModel; template engine cần escape output phù hợp. View không truy cập repository hoặc gọi trực tiếp domain service.
+The HTML example only illustrates structure. In a real template, input values and list items are bound from the ViewModel; the template engine must escape output appropriately. The View does not access repositories or call domain services directly.
 
-## 7. Ranh giới giữa DTO, Domain Model và Persistence Model
+## 7. Boundaries between DTOs, Domain Model, and Persistence Model
 
-Kết hợp MVC với Hexagonal Architecture thường cần mapping giữa nhiều kiểu dữ liệu. Đây không phải sự trùng lặp vô ích nếu mỗi kiểu bảo vệ một ranh giới khác nhau.
+Combining MVC with Hexagonal Architecture often requires mapping across multiple data types. This is not useless duplication if each type protects a distinct boundary.
 
-| Kiểu dữ liệu | Thuộc về | Mục đích | Ví dụ |
+| Data type | Belongs to | Purpose | Example |
 |---|---|---|---|
-| Request DTO | Web adapter | Binding dữ liệu HTTP | SearchBooksRequest |
-| Inbound query/command | Application core | Hợp đồng gọi use case | SearchBooksQuery |
-| Domain entity/value object | Domain core | Trạng thái và quy tắc nghiệp vụ | Book, ISBN |
-| Outbound result/record | Application port | Kết quả hoặc dữ liệu adapter cung cấp | BookSummary |
-| Persistence entity | Persistence adapter | Mapping bảng và quan hệ ORM | BookJpaEntity |
-| ViewModel | MVC presentation adapter | Dữ liệu template cần | BookListViewModel |
-| Response DTO | REST adapter | Hợp đồng JSON công khai | BookResponse |
+| Request DTO | Web adapter | Binding HTTP data | `SearchBooksRequest` |
+| Inbound query/command | Application core | Contract for invoking a use case | `SearchBooksQuery` |
+| Domain entity/value object | Domain core | State and business rules | `Book`, `ISBN` |
+| Outbound result/record | Application port | Result or data provided by adapter | `BookSummary` |
+| Persistence entity | Persistence adapter | Mapping tables and ORM relationships | `BookJpaEntity` |
+| ViewModel | MVC presentation adapter | Data needed by templates | `BookListViewModel` |
+| Response DTO | REST adapter | Public JSON contract | `BookResponse` |
 
-Không nhất thiết tạo lớp mới cho mọi trường hợp. Nếu hai ranh giới có cùng ngữ nghĩa và cùng vòng đời, có thể dùng chung kiểu. Nhưng không nên để framework quyết định cấu trúc domain chỉ vì annotation tiện lợi.
+You do not have to create a new class in every case. If two boundaries share the same semantics and lifecycle, they can share a type. However, do not let framework annotations dictate the domain structure merely for annotation convenience.
 
-### 7.1. Mapping đặt ở đâu?
+### 7.1. Where should mapping live?
 
-- Web adapter chuyển Request DTO thành inbound command/query.
-- Application service điều phối và gọi domain behavior.
-- Persistence adapter chuyển persistence entity thành kiểu mà outbound port công bố.
-- Web adapter chuyển kết quả use case thành ViewModel hoặc Response DTO.
+- The web adapter converts Request DTOs into inbound commands/queries.
+- The application service orchestrates and invokes domain behavior.
+- The persistence adapter converts persistence entities into types published by outbound ports.
+- The web adapter converts use case results into ViewModels or Response DTOs.
 
-Mapping nên được đặt gần ranh giới chuyển đổi. Tránh để domain entity tự biết cách render HTML hoặc để template gọi mapper persistence.
+Mapping should live near the conversion boundary. Avoid letting domain entities know how to render HTML or letting templates invoke persistence mappers.
 
-### 7.2. Validation ở các tầng
+### 7.2. Validation across layers
 
-Validation đầu vào như kiểu dữ liệu, độ dài và format thường nằm ở web adapter hoặc request DTO. Quy tắc nghiệp vụ và bất biến cần được bảo vệ trong application/domain core.
+Input validation such as data types, lengths, and formats typically lives in the web adapter or Request DTO. Business rules and invariants must be protected in the application/domain core.
 
-Ví dụ, form có thể kiểm tra ISBN có định dạng hợp lệ; domain object vẫn cần bảo đảm ISBN hợp lệ khi được tạo từ bất kỳ adapter nào. Không để một REST adapter hoặc message consumer bỏ qua quy tắc chỉ vì validation của form đã chạy.
+For example, a form can check that an ISBN has a valid format; the domain object must still guarantee a valid ISBN when created from any adapter. Never let a REST adapter or message consumer bypass rules just because form validation already ran.
 
-## 8. Transaction và xử lý lỗi trong mô hình kết hợp
+## 8. Transactions and error handling in the combined model
 
-Application service thường là nơi điều phối một ca sử dụng và xác định ranh giới transaction. Nó gọi domain logic và outbound port trong một luồng có ý nghĩa nghiệp vụ.
+The application service is typically where a use case is orchestrated and the transaction boundary is defined. It calls domain logic and outbound ports within a meaningful business flow.
 
-Ví dụ tạo đơn hàng:
+Example order creation:
 
-1. Controller nhận request và chuyển thành PlaceOrderCommand.
-2. Inbound port nhận command.
-3. Application service xác minh ngữ cảnh và bắt đầu use case.
-4. Domain kiểm tra bất biến đơn hàng.
-5. Outbound port lưu đơn hàng và ghi nhận thao tác cần thiết.
-6. Kết quả use case trở lại Controller.
-7. Controller chuyển kết quả thành redirect, ViewModel hoặc response DTO.
+1. Controller receives the request and converts it into `PlaceOrderCommand`.
+2. Inbound port receives the command.
+3. Application service verifies context and starts the use case.
+4. Domain checks order invariants.
+5. Outbound port saves the order and records required operations.
+6. Use case result returns to the Controller.
+7. Controller converts the result into a redirect, ViewModel, or response DTO.
 
-Không nên đặt transaction trong Controller chỉ vì đó là nơi nhận request. Transaction nên gắn với ranh giới use case. Với Spring, có thể dùng @Transactional trong adapter/service triển khai phù hợp, nhưng cần chú ý annotation framework không làm domain core phụ thuộc Spring nếu mục tiêu là giữ lõi thuần.
+Do not place transactions in the Controller merely because it receives the request. Transactions should align with use case boundaries. With Spring, `@Transactional` can be used on the appropriate adapter/service implementation, keeping in mind that framework annotations should not pull Spring dependencies into the domain core if the goal is keeping the core pure.
 
-### 8.1. Lỗi được ánh xạ ở adapter đầu vào
+### 8.1. Errors are mapped at the inbound adapter
 
-Core nên biểu diễn lỗi theo ngữ nghĩa ứng dụng, ví dụ BookNotFound, DuplicateEmail hoặc OrderCannotBeCancelled. MVC adapter chuyển chúng thành HTTP status, trang lỗi hoặc lỗi form. REST adapter có thể chuyển cùng lỗi thành Problem Detail JSON.
+The core should represent errors in application terms, such as `BookNotFound`, `DuplicateEmail`, or `OrderCannotBeCancelled`. The MVC adapter translates them into HTTP statuses, error pages, or form errors. A REST adapter can translate the same errors into JSON Problem Details.
 
-Không đưa HttpStatus, ModelAndView hoặc thông điệp HTML vào domain model. Điều đó khiến lõi phụ thuộc giao thức trình bày.
+Do not put `HttpStatus`, `ModelAndView`, or HTML messages into the domain model. That couples the core to the presentation protocol.
 
-### 8.2. Lỗi từ outbound adapter
+### 8.2. Errors from outbound adapters
 
-Database timeout hoặc email provider unavailable là lỗi kỹ thuật của adapter. Adapter có thể chuyển lỗi kỹ thuật thành lỗi hạ tầng có ngữ nghĩa phù hợp với port; application service quyết định có retry, fallback hoặc thất bại use case. MVC Controller không nên bắt SQLException để quyết định logic nghiệp vụ.
+A database timeout or unavailable email provider is a technical error of the adapter. The adapter can translate technical errors into infrastructure errors with semantics suited to the port; the application service decides whether to retry, fall back, or fail the use case. An MVC Controller should not catch `SQLException` to decide business logic.
 
-Với thao tác có tác dụng phụ như thanh toán hoặc gửi message, cần idempotency, transaction/outbox hoặc cơ chế đảm bảo phù hợp. Việc chỉ bọc lời gọi trong try/catch không bảo đảm thao tác không bị lặp khi response bị mất.
+For operations with side effects such as payments or sending messages, idempotency, transaction/outbox, or appropriate guarantees are needed. Simply wrapping calls in `try/catch` does not ensure operations are not duplicated when responses are lost.
 
-## 9. Cấu trúc package gợi ý
+## 9. Suggested package structure
 
-Một cấu trúc có thể tổ chức theo use case và adapter:
+A package layout organized by use cases and adapters can look like:
 
 ~~~text
 com.example.library
@@ -556,15 +556,15 @@ com.example.library
     BeanConfiguration.java
 ~~~
 
-Tên package là gợi ý, không phải chuẩn bắt buộc. Dự án có thể tổ chức theo feature như books, orders, members rồi đặt domain/application/adapter trong từng feature. Cách đó thường giúp nhóm làm việc trên một nghiệp vụ tìm được các thành phần liên quan dễ hơn.
+Package names are suggestions, not mandatory standards. Projects can organize by feature such as `books`, `orders`, `members` and place `domain/application/adapter` inside each feature. That often helps teams working on a business area find related components more easily.
 
-Điều cần giữ là hướng phụ thuộc: adapter có thể phụ thuộc vào application/domain; application/domain không phụ thuộc ngược vào adapter.
+What must be preserved is dependency direction: adapters may depend on application/domain; application/domain must not depend back on adapters.
 
-## 10. Composition root và Dependency Injection
+## 10. Composition root and Dependency Injection
 
-Lõi định nghĩa port; adapter cung cấp implementation. Ứng dụng cần một nơi nối chúng lại. Nơi cấu hình object graph này thường được gọi là composition root.
+The core defines ports; adapters provide implementations. The application needs a place to wire them together. This place configuring the object graph is commonly called the composition root.
 
-Với Spring, component scanning và dependency injection có thể tự nối implementation:
+With Spring, component scanning and dependency injection can wire implementations automatically:
 
 ~~~java
 @Service
@@ -580,34 +580,34 @@ public class SearchBooksService implements SearchBooksUseCase {
 ~~~java
 @Repository
 public class JpaLoadBooksAdapter implements LoadBooksPort {
-    // Triển khai bằng Spring Data JPA
+    // Implemented with Spring Data JPA
 }
 ~~~
 
-Spring tạo bean và inject adapter vào use case. Tuy nhiên, việc dùng annotation Spring không bắt buộc phải lan vào domain model. Có thể đặt cấu hình ở module bootstrap và dùng constructor injection để thể hiện dependency rõ ràng.
+Spring creates beans and injects adapters into use cases. However, Spring annotations do not have to spread into the domain model. Configuration can live in the `bootstrap` module and use constructor injection to make dependencies explicit.
 
-### 10.1. Tránh phụ thuộc implementation cụ thể
+### 10.1. Avoid depending on concrete implementations
 
-Không nên để Controller inject JpaBookRepository nếu Controller chỉ cần chức năng tìm kiếm sách. Controller nên phụ thuộc inbound port. Không nên để application service gọi trực tiếp EntityManager hoặc RestTemplate; nó nên phụ thuộc outbound port.
+Do not let a Controller inject `JpaBookRepository` if the Controller only needs book search. The Controller should depend on the inbound port. Do not let an application service call `EntityManager` or `RestTemplate` directly; it should depend on an outbound port.
 
-Nếu một port chỉ có một adapter, interface vẫn có thể hữu ích khi nó thể hiện ranh giới ổn định của lõi. Nhưng đừng tạo interface cho mọi class chỉ để tăng số lượng abstraction.
+If a port has only one adapter, the interface can still be useful when it represents a stable core boundary. However, do not create an interface for every class just to increase abstraction count.
 
-## 11. Kiểm thử khi kết hợp MVC và Hexagonal Architecture
+## 11. Testing when combining MVC and Hexagonal Architecture
 
-Ranh giới rõ ràng giúp chọn loại test phù hợp.
+Clear boundaries help pick the right test types.
 
-| Phạm vi | Test nên tập trung | Phụ thuộc cần giả lập |
+| Scope | What tests should focus on | Dependencies to fake/mock |
 |---|---|---|
-| Domain | Bất biến, quy tắc và chuyển trạng thái | Thường không cần framework |
-| Application use case | Điều phối, quyết định và gọi port | Fake/mock outbound port |
-| Outbound adapter | Mapping và hành vi tích hợp với database/API | Test database hoặc server giả |
-| MVC Controller | Binding, validation, điều hướng, status và ViewModel | Mock inbound port |
-| View/template | Render dữ liệu, escaping, accessibility | Model mẫu |
-| End-to-end | Luồng người dùng xuyên các adapter | Hệ thống tích hợp theo môi trường test |
+| Domain | Invariants, rules, and state transitions | Usually no framework needed |
+| Application use case | Orchestration, decisions, and port calls | Fake/mock outbound ports |
+| Outbound adapter | Mapping and integration behavior with database/API | Test database or mock server |
+| MVC Controller | Binding, validation, navigation, status, and ViewModel | Mock inbound port |
+| View/template | Data rendering, escaping, accessibility | Sample model |
+| End-to-end | User flow across adapters | Integrated systems per test environment |
 
-### 11.1. Unit test use case không cần Spring context
+### 11.1. Unit testing use cases without a Spring context
 
-Ví dụ dùng fake outbound port:
+Example using a fake outbound port:
 
 ~~~java
 class SearchBooksServiceTest {
@@ -629,95 +629,95 @@ class SearchBooksServiceTest {
 }
 ~~~
 
-Test xác nhận use case chuẩn hóa và xử lý kết quả mà không khởi động Spring, database hoặc template engine. Test thực tế cần kiểm tra cả criteria được truyền cho port, page/size biên và lỗi phù hợp.
+The test verifies that the use case normalizes and processes results without starting Spring, a database, or a template engine. Real tests should also verify criteria passed to the port, boundary `page/size` values, and appropriate errors.
 
-### 11.2. Controller test chỉ kiểm tra adapter web
+### 11.2. Controller tests only verify the web adapter
 
-Mock inbound port để xác nhận Controller chuyển request đúng và trả view phù hợp. Không cần mock repository JPA nếu Controller không phụ thuộc trực tiếp repository.
+Mock the inbound port to verify the Controller translates requests properly and returns the right view. There is no need to mock JPA repositories if the Controller does not depend directly on repositories.
 
-Các tình huống:
+Scenarios:
 
-- Query parameter được binding đúng.
-- Giá trị sai trả form hoặc lỗi theo hợp đồng.
-- Controller gọi đúng inbound port.
-- ViewModel có dữ liệu cần thiết.
-- Lỗi use case được ánh xạ sang status/view phù hợp.
-- Không có field nội bộ bị đưa vào ViewModel ngoài ý muốn.
+- Query parameters are bound properly.
+- Invalid values return the form or error per contract.
+- The Controller calls the right inbound port.
+- The ViewModel contains the required data.
+- Use case errors map to the right status/view.
+- No internal fields are accidentally exposed in the ViewModel.
 
-### 11.3. Adapter contract test
+### 11.3. Adapter contract tests
 
-Kiểm tra adapter triển khai port đúng hợp đồng. Ví dụ JPA adapter cần:
+Verify that the adapter implements the port contract properly. For example, a JPA adapter must:
 
-- Lọc đúng điều kiện.
-- Áp dụng sort ổn định.
-- Phân trang đúng.
-- Ánh xạ null và kiểu dữ liệu phù hợp.
-- Xử lý lỗi database theo chính sách.
-- Không trả dữ liệu ngoài tenant scope.
+- Filter using the right criteria.
+- Apply stable sorting.
+- Paginate properly.
+- Map nulls and data types appropriately.
+- Handle database errors according to policy.
+- Never return data outside the tenant scope.
 
-Nếu có nhiều adapter triển khai cùng một port, có thể chạy cùng bộ contract test cho từng implementation.
+If multiple adapters implement the same port, the same contract test suite can be run against each implementation.
 
-## 12. Khi nào nên kết hợp MVC và Hexagonal Architecture?
+## 12. When should you combine MVC and Hexagonal Architecture?
 
-Không phải ứng dụng nào cũng cần đầy đủ lớp port/adapter. Quyết định phụ thuộc vào độ phức tạp nghiệp vụ, số lượng tích hợp, tuổi thọ hệ thống và khả năng thay đổi công nghệ.
+Not every application needs full port/adapter layers. The decision depends on business complexity, number of integrations, system longevity, and likelihood of technology changes.
 
-| Bối cảnh | Cách tiếp cận phù hợp |
+| Context | Suitable approach |
 |---|---|
-| CRUD nhỏ, một database, ít quy tắc | MVC với service/repository đơn giản |
-| Nhiều quy tắc nghiệp vụ và trạng thái | MVC ở adapter web, application/domain core rõ ràng |
-| Có HTML, REST, message consumer cùng gọi use case | Hexagonal giúp dùng chung inbound port |
-| Tích hợp nhiều nhà cung cấp bên ngoài | Outbound port cô lập API và SDK |
-| Cần test nghiệp vụ không khởi động framework | Core thuần với port dễ fake |
-| Hệ thống có nhiều module và nhóm phát triển | Ranh giới adapter/port giúp kiểm soát phụ thuộc |
-| Prototype ngắn hạn | Có thể bắt đầu đơn giản, tách port khi có nhu cầu thật |
+| Small CRUD, single database, few rules | MVC with simple service/repository |
+| Many business rules and states | MVC at the web adapter, clear application/domain core |
+| HTML, REST, message consumer calling same use case | Hexagonal allows sharing inbound ports |
+| Integrating multiple external providers | Outbound ports isolate APIs and SDKs |
+| Need fast business tests without booting framework | Pure core with easily faked ports |
+| System with multiple modules and dev teams | Adapter/port boundaries help control dependencies |
+| Short-lived prototype | Start simple, extract ports when a real need emerges |
 
-### 12.1. Dấu hiệu nên tách port
+### 12.1. Signs you should extract ports
 
-- Application service phụ thuộc trực tiếp nhiều SDK hoặc framework.
-- Cùng một nghiệp vụ được gọi từ web, API và message.
-- Test use case phải khởi động database hoặc Spring context dù chỉ kiểm tra quy tắc.
-- Thay database hoặc nhà cung cấp tích hợp làm sửa nhiều lớp nghiệp vụ.
-- Controller truy cập repository và chứa logic truy vấn/điều phối phức tạp.
-- Entity persistence bị dùng xuyên suốt đến template hoặc API.
+- Application services directly depend on multiple SDKs or frameworks.
+- The same business logic is invoked from web, API, and messaging.
+- Testing a use case requires booting a database or Spring context even when checking pure rules.
+- Changing a database or integration provider forces edits across many business classes.
+- Controllers access repositories and contain complex query/orchestration logic.
+- Persistence entities are used all the way through to templates or APIs.
 
-### 12.2. Tránh overengineering
+### 12.2. Avoiding overengineering
 
-Tạo nhiều interface, mapper và package không tự động làm kiến trúc tốt hơn. Một port không có ranh giới có ý nghĩa sẽ trở thành lớp chuyển tiếp hình thức. Nếu một service chỉ gọi một repository với cùng tham số và không có quy tắc use case, thêm nhiều abstraction có thể làm code khó đọc hơn.
+Creating lots of interfaces, mappers, and packages does not automatically make an architecture better. A port without a meaningful boundary becomes a ceremonial forwarding layer. If a service only calls one repository with the same parameters and has no use case rules, adding extra abstractions can make code harder to read.
 
-Hãy bắt đầu từ một ranh giới có lý do: một use case có nhiều adapter, một dependency bên ngoài dễ thay đổi hoặc một quy tắc nghiệp vụ cần kiểm thử độc lập. Mở rộng cấu trúc khi sự phức tạp thực sự xuất hiện.
+Start from a boundary that has a reason: a use case with multiple adapters, a volatile external dependency, or a business rule needing independent testing. Expand the structure when real complexity appears.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common design mistakes
 
-| Dấu hiệu | Hệ quả | Cách cải thiện |
+| Symptom | Consequence | How to improve |
 |---|---|---|
-| Đồng nhất MVC Model với toàn bộ Hexagonal Core | Trộn dữ liệu ViewModel, persistence và domain | Phân biệt loại model theo trách nhiệm |
-| Controller gọi trực tiếp JPA repository | Adapter web phụ thuộc hạ tầng và có thể chứa nghiệp vụ | Controller gọi inbound port |
-| Application service import Spring Data hoặc SDK | Lõi bị khóa vào công nghệ | Khai báo outbound port trong core |
-| Port được định nghĩa trong adapter rồi core phụ thuộc ngược | Dependency direction bị đảo sai | Đặt abstraction ở phía lõi cần khả năng |
-| Domain entity mang annotation View hoặc HTTP | Domain phụ thuộc trình bày/giao thức | Mapping ở adapter |
-| Đưa JPA entity thẳng vào template | View phụ thuộc persistence và có thể tải lazy ngoài ý muốn | Dùng ViewModel hoặc projection |
-| Một interface cho mọi class | Tăng abstraction không có giá trị | Chỉ tạo port tại ranh giới có ý nghĩa |
-| Controller và REST adapter lặp use case | Logic nghiệp vụ bị nhân đôi | Dùng chung inbound port |
-| Adapter tự quyết định quy tắc nghiệp vụ | Quy tắc phân tán theo công nghệ | Đưa quyết định vào application/domain core |
-| Mock mọi thứ và không test adapter thật | Không phát hiện lỗi mapping hoặc tích hợp | Thêm adapter contract và integration test |
-| Gắn transaction vào Controller | Ranh giới transaction phụ thuộc giao thức | Đặt transaction theo use case |
-| Nghĩ Hexagonal Architecture bắt buộc microservices | Tăng vận hành và phân tán không cần thiết | Có thể dùng trong một modular monolith |
+| Equating MVC Model with the entire Hexagonal Core | Mixing ViewModel, persistence, and domain data | Distinguish model types by responsibility |
+| Controller calling JPA repository directly | Web adapter depends on infrastructure and may hold business logic | Have Controller call an inbound port |
+| Application service importing Spring Data or SDKs | Core becomes locked to technology | Declare outbound ports in the core |
+| Port defined in adapter and core depends outward | Dependency direction inverted wrongly | Place abstractions in the core needing the capability |
+| Domain entity carrying View or HTTP annotations | Domain depends on presentation/protocol | Perform mapping in adapters |
+| Passing JPA entity straight into templates | View depends on persistence and may trigger unintended lazy loading | Use ViewModels or projections |
+| One interface for every class | Adds abstractions with no value | Only create ports at meaningful boundaries |
+| Controller and REST adapter duplicating use cases | Business logic is duplicated | Share the inbound port |
+| Adapter deciding business rules itself | Rules scatter by technology | Move decisions into the application/domain core |
+| Mocking everything without testing real adapters | Fails to catch mapping or integration bugs | Add adapter contract and integration tests |
+| Attaching transactions to Controllers | Transaction boundaries depend on protocol | Place transactions around use cases |
+| Thinking Hexagonal Architecture requires microservices | Unnecessary operational and distributed overhead | Can be used inside a modular monolith |
 
-## 14. Checklist kết hợp MVC và Hexagonal Architecture
+## 14. Checklist for combining MVC and Hexagonal Architecture
 
-- [ ] Controller là adapter HTTP, tập trung binding, validation giao thức và điều hướng.
-- [ ] Inbound port mô tả hành động ứng dụng cung cấp.
-- [ ] Application service triển khai use case và điều phối nghiệp vụ.
-- [ ] Domain model giữ bất biến và quy tắc cốt lõi.
-- [ ] Outbound port mô tả nhu cầu của lõi đối với database hoặc dịch vụ ngoài.
-- [ ] Adapter hạ tầng triển khai port bằng công nghệ cụ thể.
-- [ ] View dùng ViewModel hoặc dữ liệu trình bày phù hợp.
-- [ ] Request DTO, domain model và persistence entity không bị đồng nhất vô điều kiện.
-- [ ] Dependency từ adapter hướng vào abstraction thuộc lõi.
-- [ ] Lõi không import Spring MVC, template engine, JPA hoặc SDK tích hợp.
-- [ ] Transaction và lỗi được xử lý theo ranh giới use case và adapter.
-- [ ] Use case có thể kiểm thử độc lập với framework.
-- [ ] Controller, View và adapter có test ở đúng phạm vi.
-- [ ] Port chỉ được tạo khi thể hiện một ranh giới có ý nghĩa, tránh abstraction hình thức.
+- [ ] Controller is an HTTP adapter focusing on binding, protocol validation, and navigation.
+- [ ] Inbound ports describe actions the application provides.
+- [ ] Application services implement use cases and orchestrate business logic.
+- [ ] Domain model holds invariants and core rules.
+- [ ] Outbound ports describe core needs toward databases or external services.
+- [ ] Infrastructure adapters implement ports with concrete technologies.
+- [ ] Views use ViewModels or appropriate presentation data.
+- [ ] Request DTOs, domain models, and persistence entities are not unconditionally conflated.
+- [ ] Dependencies point from adapters inward toward core abstractions.
+- [ ] Core does not import Spring MVC, template engines, JPA, or integration SDKs.
+- [ ] Transactions and errors are handled per use case and adapter boundary.
+- [ ] Use cases can be tested independently of frameworks.
+- [ ] Controllers, Views, and adapters have tests at the right scope.
+- [ ] Ports are created only when representing a meaningful boundary, avoiding ceremonial abstractions.
 
-MVC và Hexagonal Architecture không phải hai lựa chọn loại trừ nhau. MVC tổ chức phần giao diện và luồng tương tác; Hexagonal Architecture bảo vệ lõi nghiệp vụ bằng các port và adapter. Khi kết hợp, Controller trở thành adapter đầu vào, View là phần trình bày đầu ra, application service thực hiện use case, domain giữ quy tắc và các adapter hạ tầng triển khai những khả năng mà lõi yêu cầu. Ranh giới này giúp ứng dụng có thể thay đổi giao diện hoặc công nghệ tích hợp mà không phải viết lại logic nghiệp vụ, đồng thời giữ được khả năng kiểm thử từng phần một cách độc lập.
+MVC and Hexagonal Architecture are not mutually exclusive choices. MVC organizes the UI and interaction flow; Hexagonal Architecture protects the business core through ports and adapters. When combined, the Controller becomes an inbound adapter, the View is the outbound presentation part, application services execute use cases, the domain holds rules, and infrastructure adapters implement the capabilities the core requires. This boundary lets an application change its UI or integration technologies without rewriting business logic, while keeping each part independently testable.

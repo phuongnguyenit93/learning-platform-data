@@ -1,60 +1,60 @@
-# Cố định Wrapper, JDK, phiên bản plugin và tập phụ thuộc trong Maven
+# Pinning Wrapper, JDK, Plugin Versions, and Dependency Sets in Maven
 
-## 1. Mục tiêu: build tái lập không chỉ là “trên máy tôi chạy được”
+## 1. Goal: A Reproducible Build Is More Than "Works on My Machine"
 
-Một dự án Java có thể build thành công hôm nay nhưng thất bại hoặc tạo ra JAR khác vào ngày mai, dù source code trong Git không đổi. Nguyên nhân có thể là phiên bản Maven khác, JDK khác, Maven plugin không được ghim version, dependency range, SNAPSHOT được cập nhật, repository mirror, môi trường hệ điều hành hoặc timestamp tự động trong JAR.
+A Java project may build successfully today yet fail or produce a different JAR tomorrow, even though the source code in Git has not changed. Causes can include a different Maven version, different JDK, unpinned Maven plugin versions, dependency ranges, updated `SNAPSHOT`s, repository mirrors, OS environment differences, or automatic timestamps inside the JAR.
 
-**Build tái lập (reproducible build)** theo nghĩa nghiêm ngặt: với cùng source, build instructions và môi trường đã quy định, những người khác nhau có thể tạo **artifact byte-for-byte giống nhau**. Đây là một mục tiêu mạnh hơn việc build chỉ “thành công” hoặc code chạy giống nhau.
+A **reproducible build** in the strict sense means: given the same source, build instructions, and specified environment, different parties can produce **byte-for-byte identical artifacts**. This is a stronger goal than a build merely "succeeding" or code running the same way.
 
-Để tiến tới mục tiêu đó với Maven, cần quản lý **ít nhất bốn lớp phiên bản**:
+To move toward that goal with Maven, **at least four version layers** must be managed:
 
-1. **Maven Wrapper**: khóa phiên bản chính xác của Maven launcher/distribution mà team dùng.
-2. **JDK**: kiểm soát JDK dùng để chạy Maven, biên dịch Java và chạy tests; đừng nhầm Java target release với JDK đang sử dụng.
-3. **Maven plugins**: khai báo version của Compiler, Surefire, Resources, JAR, Clean, Failsafe, Shade… theo các goals thực sự dùng.
-4. **Dependency graph**: ghim direct dependencies, quản lý transitive versions qua BOM/dependencyManagement và tránh dynamic versions không được kiểm soát.
+1. **Maven Wrapper**: locks the exact version of the Maven launcher/distribution used by the team.
+2. **JDK**: controls the JDK used to run Maven, compile Java, and execute tests; do not confuse the Java target release with the JDK actually in use.
+3. **Maven plugins**: declares versions of Compiler, Surefire, Resources, JAR, Clean, Failsafe, Shade, etc., according to the goals actually invoked.
+4. **Dependency graph**: pins direct dependencies, manages transitive versions via BOM/`dependencyManagement`, and avoids uncontrolled dynamic versions.
 
-Để đạt mức **byte-for-byte reproducibility**, còn cần:
+To achieve **byte-for-byte reproducibility**, you also need to:
 
-- Kiểm soát file timestamps/ZIP metadata và nội dung sinh tự động.
-- Kiểm soát build profiles, settings, properties, encoding, OS/locale/time zone khi có ảnh hưởng.
-- Kiểm soát annotation processors, code generators, toolchain và external tools.
-- Xác minh hash artifact qua những lần build độc lập, không chỉ đọc `BUILD SUCCESS`.
-- Bảo vệ integrity của Maven distribution/plugins/dependencies và giữ build provenance.
+- Control file timestamps/ZIP metadata and automatically generated contents.
+- Control build profiles, settings, properties, encoding, and OS/locale/time zone where they have an impact.
+- Control annotation processors, code generators, toolchains, and external tools.
+- Verify artifact hashes across independent builds, rather than just reading `BUILD SUCCESS`.
+- Protect the integrity of the Maven distribution/plugins/dependencies and retain build provenance.
 
-Bài này tập trung vào **cố định Wrapper, JDK, plugin versions và tập phụ thuộc**, rồi chỉ rõ chúng đóng góp vào reproducibility thế nào. Ví dụ sử dụng Maven **3.9.9**, Apache Maven Wrapper Plugin **3.3.4**, **JDK 17**, Java 17, JUnit Jupiter và Maven Enforcer. Những bản ghim là **giá trị của ví dụ**, không phải lời khẳng định phiên bản mới nhất.
+This lesson focuses on **pinning the Wrapper, JDK, plugin versions, and dependency set**, and explains how they contribute to reproducibility. Examples use Maven **3.9.9**, Apache Maven Wrapper Plugin **3.3.4**, **JDK 17**, Java 17, JUnit Jupiter, and Maven Enforcer. These pinned versions are **example values**, not claims of the latest releases.
 
-## 2. Repeatable, reproducible và hermetic khác nhau
+## 2. Repeatable, Reproducible, and Hermetic Differ
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| Build thành công | Maven trả exit code 0 | `mvn package` ra JAR |
-| Repeatable trên một máy | Lặp lại cùng môi trường cho kết quả nhất quán | Build hai lần trong CI runner cũ |
-| Reproducible byte-for-byte | Cùng source/instructions/môi trường đã quy định cho artifact bytes giống nhau | SHA-256 của hai JAR trùng |
-| Hermetic build | Build hạn chế các inputs ngoài tập đã khai báo, network/OS side effects bị kiểm soát | Build dùng pinned toolchain và repository mirror/cached inputs |
-| Verifiable release | Có cách độc lập đối chiếu binary phát hành với source/build instructions | Rebuild và compare digest/artifact contents |
+| Build success | Maven returns exit code 0 | `mvn package` produces a JAR |
+| Repeatable on one machine | Repeating in the same environment gives consistent results | Building twice on an existing CI runner |
+| Reproducible byte-for-byte | Same source/instructions/specified environment produce identical artifact bytes | SHA-256 of two JARs match |
+| Hermetic build | Build restricts inputs outside the declared set; network/OS side effects are controlled | Building with pinned toolchain and repository mirror/cached inputs |
+| Verifiable release | Provides a way to independently verify a published binary against source/build instructions | Rebuilding and comparing digests/artifact contents |
 
-**Không được suy ra** “đã dùng Maven Wrapper” là JAR chắc chắn byte-identical. Wrapper chỉ kiểm soát **Maven distribution**. Một compiler plugin dùng timestamp hệ thống hoặc dependency SNAPSHOT thay đổi vẫn có thể tạo binary khác.
+**Do not infer** that "using Maven Wrapper" guarantees byte-identical JARs. The Wrapper only controls the **Maven distribution**. A compiler plugin using system timestamps or a changing `SNAPSHOT` dependency can still produce different binaries.
 
-Một kiểm tra hash trùng trên cùng laptop cũng **không đủ** để chứng minh independent reproducibility, vì hai build có thể cùng dùng local cache, toolchain hoặc hidden inputs. Đó là một phép thử hữu ích ban đầu, không phải chứng chỉ cuối cùng.
+A matching hash check on the same laptop is also **not sufficient** to prove independent reproducibility, because both builds may share the same local cache, toolchain, or hidden inputs. It is a useful initial check, not a final certificate.
 
-## 3. Tại sao Maven version phải được cố định?
+## 3. Why Must the Maven Version Be Pinned?
 
-Maven là một build engine. Các version khác nhau có thể có khác biệt về:
+Maven is a build engine. Different versions can have differences in:
 
-- Maven Core, model building và dependency resolution.
+- Maven Core, model building, and dependency resolution.
 - Default lifecycle/plugin bindings.
-- Xử lý reactor multi-module, profiles, properties và errors.
+- Multi-module reactor handling, profiles, properties, and error handling.
 - Maven Resolver/transport behavior.
-- Cơ chế reproducible builds mặc định ở bản mới.
-- Cách xử lý invalid POM và những trường hợp dependency graph đặc biệt.
+- Default reproducible build mechanisms in newer versions.
+- Handling of invalid POMs and special dependency graph edge cases.
 
-Nếu developer A dùng Maven 3.9.x, CI runner dùng một bản khác, hai invocation `mvn clean verify` **không nhất thiết** có cùng tools.
+If developer A uses Maven 3.9.x and the CI runner uses a different version, two `mvn clean verify` invocations **do not necessarily** run the same tools.
 
-**Maven Wrapper** cho phép project tự khai báo bản Maven mong muốn. Team gọi cùng scripts `./mvnw` hoặc `mvnw.cmd` thay vì mỗi người chọn `mvn` đang có trên PATH.
+**Maven Wrapper** allows a project to declare its desired Maven version itself. The team invokes the same `./mvnw` or `mvnw.cmd` scripts instead of each person using whatever `mvn` happens to be on PATH.
 
-## 4. Maven Wrapper gồm những gì?
+## 4. What Does Maven Wrapper Consist Of?
 
-Các file cơ bản trong một dự án có Wrapper loại `only-script`:
+Basic files in a project with an `only-script` type Wrapper:
 
 ~~~text
 reproducible-lab/
@@ -67,31 +67,31 @@ reproducible-lab/
 └── src/
 ~~~
 
-- `mvnw`: script cho Unix-like shells.
-- `mvnw.cmd`: script cho Windows.
-- `.mvn/wrapper/maven-wrapper.properties`: chứa URL/thông tin Maven distribution cần chạy.
-- Khi khởi động, wrapper tải Maven distribution nếu cache chưa có, sau đó chạy đúng bản đã chỉ định.
+- `mvnw`: script for Unix-like shells.
+- `mvnw.cmd`: script for Windows.
+- `.mvn/wrapper/maven-wrapper.properties`: holds the URL/details of the Maven distribution to execute.
+- On startup, the wrapper downloads the Maven distribution if it is not yet cached, then runs the exact specified version.
 
-**Không phải mọi Wrapper đều chứa `maven-wrapper.jar`.** Loại `only-script` trong Apache Maven Wrapper hiện đại chỉ cần scripts và properties, tải Maven distribution trực tiếp. Các loại khác như `bin`, `source` và `script` có layout/bootstrap riêng.
+**Not every Wrapper contains `maven-wrapper.jar`.** The `only-script` type in modern Apache Maven Wrapper only needs scripts and properties, downloading the Maven distribution directly. Other types such as `bin`, `source`, and `script` have their own layout/bootstrap mechanisms.
 
-Wrapper vẫn cần Java và môi trường có thể tải (hoặc đã cache) distribution. Nó không phải Java installer.
+The Wrapper still requires Java and an environment capable of downloading (or already caching) the distribution. It is not a Java installer.
 
-## 5. Tạo Wrapper khóa Maven 3.9.9
+## 5. Creating a Wrapper Locking Maven 3.9.9
 
-Bạn cần Maven được cài sẵn **một lần** để khởi tạo wrapper trong project chưa có Wrapper:
+You need Maven preinstalled **once** to initialize the wrapper in a project that does not yet have one:
 
 ~~~bash
 mvn -N org.apache.maven.plugins:maven-wrapper-plugin:3.3.4:wrapper -Dmaven=3.9.9 -Dtype=only-script
 ~~~
 
-Trong lệnh trên:
+In the command above:
 
-- `-N`: không xử lý các module con của aggregator khi chỉ muốn tạo Wrapper ở root.
-- `maven-wrapper-plugin:3.3.4:wrapper`: gọi phiên bản plugin cụ thể để tránh floating plugin prefix resolution lúc bootstrap.
-- `-Dmaven=3.9.9`: ghim Maven distribution vào 3.9.9.
-- `-Dtype=only-script`: dùng wrapper implementation không cần binary wrapper JAR trong source tree.
+- `-N`: skips child modules of an aggregator when you only want to generate the Wrapper at the root.
+- `maven-wrapper-plugin:3.3.4:wrapper`: calls a specific plugin version to avoid floating plugin prefix resolution during bootstrap.
+- `-Dmaven=3.9.9`: pins the Maven distribution to 3.9.9.
+- `-Dtype=only-script`: uses the wrapper implementation that does not require a binary wrapper JAR in the source tree.
 
-Sau khi tạo, đưa scripts/properties vào version control. Trên Unix-like có thể cần bảo đảm quyền executable:
+After generation, commit the scripts/properties to version control. On Unix-like systems, you may need to ensure executable permissions:
 
 ~~~bash
 chmod +x mvnw
@@ -99,9 +99,9 @@ git add mvnw mvnw.cmd .mvn/wrapper/maven-wrapper.properties
 git update-index --chmod=+x mvnw
 ~~~
 
-Các lệnh Git chỉ là **bước đề xuất trong một repository bạn được quyền sửa**; không chạy ngẫu nhiên trên project của người khác. Giữ các file wrapper nhất quán trong cùng một commit được review.
+These Git commands are **suggested steps in a repository you are authorized to modify**; do not run them arbitrarily on someone else's project. Keep the wrapper files consistent within the same reviewed commit.
 
-### Xác minh Wrapper
+### Verifying the Wrapper
 
 Linux/macOS:
 
@@ -117,75 +117,75 @@ Windows PowerShell:
 .\mvnw.cmd -B -ntp clean verify
 ~~~
 
-Phần Maven version của output phải thể hiện **Apache Maven 3.9.9** nếu distribution đúng. Phần Java version có thể khác tùy máy: Wrapper **chưa** khóa JDK.
+The Maven version part of the output should show **Apache Maven 3.9.9** if the distribution is right. The Java version part may vary by machine: the Wrapper **does not** lock the JDK.
 
-**Không tự thêm `mvnw` vào repo bằng cách viết một script tùy ý** rồi cho rằng đó là Wrapper chính thức. Dùng Maven Wrapper Plugin hoặc source phát hành tin cậy, kiểm tra files được tạo.
+**Do not manually add `mvnw` to a repo by writing an arbitrary script** and calling it the official Wrapper. Use the Maven Wrapper Plugin or a trusted release source, and inspect the generated files.
 
-## 6. Nội dung Maven Wrapper properties
+## 6. Maven Wrapper Properties Contents
 
-Ví dụ `.mvn/wrapper/maven-wrapper.properties`:
+Example `.mvn/wrapper/maven-wrapper.properties`:
 
 ~~~properties
 distributionUrl=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.9/apache-maven-3.9.9-bin.zip
 ~~~
 
-File thực được plugin tạo ra có thể có properties bổ sung; **đừng xóa các thuộc tính đang được wrapper implementation của project cần** chỉ để làm giống đoạn ví dụ tối giản.
+The actual file generated by the plugin may contain extra properties; **do not delete properties needed by the project's wrapper implementation** just to match a minimal snippet.
 
-Nếu project đổi `distributionUrl` sang version khác, Wrapper sẽ chạy Maven version khác. Do đó:
+If a project changes `distributionUrl` to another version, the Wrapper will run a different Maven version. Therefore:
 
-- Review file này trong code review như bất kỳ build configuration quan trọng nào.
-- Không trỏ URL tới một mirror không được kiểm soát.
-- Nếu dùng internal repository proxy, kiểm tra trusted origin và download policy.
-- Không dùng Maven binary từ một URL không rõ nguồn.
+- Review this file in code reviews like any other critical build configuration.
+- Do not point the URL to an uncontrolled mirror.
+- If using an internal repository proxy, verify trusted origin and download policy.
+- Do not use a Maven binary from an unknown source URL.
 
-### Chống tampering bằng checksum
+### Preventing Tampering with Checksums
 
-Apache Maven Wrapper hỗ trợ property:
+Apache Maven Wrapper supports the property:
 
 ~~~properties
 distributionSha256Sum=...
 ~~~
 
-và, khi dùng wrapper loại cần wrapper JAR:
+and, when using a wrapper type that requires a wrapper JAR:
 
 ~~~properties
 wrapperSha256Sum=...
 ~~~
 
-Dấu `...` ở đây chỉ là **ký hiệu giải thích**, KHÔNG phải cấu hình runnable. Bạn phải thay bằng **SHA-256 thật được xác minh từ nguồn phát hành/trusted distribution** trước khi thêm property vào file.
+The `...` here is **explanatory notation only**, NOT a runnable configuration. You must replace it with a **real SHA-256 verified from an official release/trusted distribution source** before adding the property to the file.
 
-- `distributionSha256Sum` kiểm tra SHA-256 của Maven distribution đã tải.
-- `wrapperSha256Sum` kiểm tra wrapper JAR khi wrapper type có sử dụng wrapper JAR.
-- Với `only-script`, không có wrapper JAR để kiểm tra bằng `wrapperSha256Sum`.
-- Ghim version URL mà **không xác thực checksum** vẫn để lại rủi ro binary tải về bị thay thế tại nguồn hoặc đường truyền không an toàn.
-- Không tự tính checksum từ một binary vừa lấy từ nguồn không tin cậy rồi coi đó là bằng chứng supply-chain integrity.
+- `distributionSha256Sum` verifies the SHA-256 of the downloaded Maven distribution.
+- `wrapperSha256Sum` verifies the wrapper JAR when the wrapper type uses a wrapper JAR.
+- With `only-script`, there is no wrapper JAR to check with `wrapperSha256Sum`.
+- Pinning the version URL **without checksum verification** still leaves the risk of the downloaded binary being replaced at the source or over an insecure link.
+- Do not compute a checksum from a binary just fetched from an untrusted source and treat it as proof of supply-chain integrity.
 
-Quy tắc an toàn: chỉ commit digest đã xác minh từ một nguồn phát hành tin cậy và review khi upgrade Maven.
+Safety rule: only commit digests verified from a trusted release source and review them when upgrading Maven.
 
-## 7. Wrapper không khóa JDK: hai tầng runtime phải tách biệt
+## 7. The Wrapper Does Not Lock the JDK: Two Runtime Layers Must Be Separated
 
-Đây là lỗi phổ biến nhất:
+This is the most common mistake:
 
 ~~~bash
 ./mvnw -version
 ~~~
 
-có thể in:
+may print:
 
 ~~~text
 Apache Maven 3.9.9
 Java version: 21.x ...
 ~~~
 
-dù project đang nhắm Java 17. Vì Wrapper chạy Maven 3.9.9 trên một JDK **do environment cung cấp**.
+even though the project targets Java 17. Because the Wrapper runs Maven 3.9.9 on a JDK **provided by the environment**.
 
-Ba khái niệm khác nhau:
+Three distinct concepts:
 
-1. **JDK chạy Maven**: phụ thuộc `JAVA_HOME`/PATH và launcher setup; Maven plugins thường chạy trong JVM này.
-2. **JDK compiler dùng để biên dịch**: mặc định thường là compiler từ JDK chạy Maven, nhưng Maven Toolchains hoặc plugin-specific fork/toolchain có thể chọn JDK khác.
-3. **Bytecode/API target**: `maven.compiler.release=17` yêu cầu compiler dùng Java 17 language/API level phù hợp. Nó không tự install/đổi JDK đang chạy Maven.
+1. **JDK running Maven**: depends on `JAVA_HOME`/PATH and launcher setup; Maven plugins generally run inside this JVM.
+2. **Compiler JDK used for compilation**: defaults to the compiler from the JDK running Maven, though Maven Toolchains or plugin-specific fork/toolchain settings can pick another JDK.
+3. **Bytecode/API target**: `maven.compiler.release=17` tells the compiler to use the appropriate Java 17 language/API level. It does not automatically install/switch the JDK running Maven.
 
-Vì vậy:
+Therefore:
 
 ~~~xml
 <properties>
@@ -193,11 +193,11 @@ Vì vậy:
 </properties>
 ~~~
 
-**không đủ** để khẳng định build dùng JDK 17.
+is **not sufficient** to guarantee the build uses JDK 17.
 
-## 8. Khóa Java bytecode/API bằng --release
+## 8. Locking Java Bytecode/API with `--release`
 
-Với Maven Compiler Plugin có hỗ trợ, dùng:
+With a supporting Maven Compiler Plugin, use:
 
 ~~~xml
 <plugin>
@@ -210,7 +210,7 @@ Với Maven Compiler Plugin có hỗ trợ, dùng:
 </plugin>
 ~~~
 
-hoặc property:
+or the property:
 
 ~~~xml
 <properties>
@@ -218,29 +218,29 @@ hoặc property:
 </properties>
 ~~~
 
-Compiler Plugin truyền ý nghĩa tương đương `javac --release 17`, khi JDK/compiler hỗ trợ. Lợi ích:
+The Compiler Plugin passes semantics equivalent to `javac --release 17` when supported by the JDK/compiler. Benefits:
 
-- Giới hạn Java language features tương ứng release 17.
-- Giới hạn visible platform APIs ở mức release đã chọn theo `javac`.
-- Tạo classfile version phù hợp với Java 17.
+- Restricts Java language features to release 17.
+- Restricts visible platform APIs to the selected release according to `javac`.
+- Produces a classfile version matching Java 17.
 
-Java 17 classfile major version thường là **61**. Có thể kiểm tra:
+The Java 17 classfile major version is typically **61**. You can verify with:
 
 ~~~bash
 javap -verbose -classpath target/reproducible-lab-1.0.0.jar dev.learning.repro.App
 ~~~
 
-Tìm dòng:
+Look for the line:
 
 ~~~text
 major version: 61
 ~~~
 
-**Nhưng:** `--release 17` không bảo đảm cùng Java compiler build/vendor/patch, cùng annotation processor, cùng runtime test engine hoặc cùng binary SHA-256. Để ghim toolchain nghiêm ngặt, cần kiểm soát JDK distribution và môi trường build.
+**However:** `--release 17` does not guarantee the same Java compiler build/vendor/patch, the same annotation processor, the same runtime test engine, or the same binary SHA-256. For strict toolchain pinning, the JDK distribution and build environment must be controlled.
 
-## 9. Ghim JDK để chạy Maven: dùng Enforcer
+## 9. Pinning the JDK Running Maven: Use Enforcer
 
-Maven Enforcer Plugin có rule `requireJavaVersion`. Ví dụ:
+Maven Enforcer Plugin has the `requireJavaVersion` rule. Example:
 
 ~~~xml
 <plugin>
@@ -266,15 +266,15 @@ Maven Enforcer Plugin có rule `requireJavaVersion`. Ví dụ:
 </plugin>
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Build chỉ chấp nhận Java version trong range **từ 17, dưới 18** khi rule kiểm tra Maven runtime Java version.
-- Nếu chạy Maven trên JDK 21, rule fail sớm ở `validate`.
-- Nếu chạy trên JDK 17.0.4 hay 17.0.15, cả hai đều thuộc range.
+- The build only accepts a Java version in the range **from 17 inclusive, below 18** when the rule checks the Maven runtime Java version.
+- If Maven runs on JDK 21, the rule fails early at `validate`.
+- If running on JDK 17.0.4 or 17.0.15, both fall within the range.
 
-**Lưu ý:** Range `[17,18)` khóa **major JDK**, không khóa vendor hoặc patch release. Nếu tổ chức cần bit-identical artifacts hoặc đồng nhất security patches, còn phải pin exact JDK image/distribution/digest trong CI.
+**Note:** Range `[17,18)` locks the **major JDK**, not the vendor or patch release. If an organization requires bit-identical artifacts or consistent security patches, it must also pin the exact JDK image/distribution/digest in CI.
 
-Để bảo đảm đúng Maven version, Enforcer có rule tương tự:
+To ensure the exact Maven version, Enforcer has a corresponding rule:
 
 ~~~xml
 <requireMavenVersion>
@@ -282,13 +282,13 @@ Maven Enforcer Plugin có rule `requireJavaVersion`. Ví dụ:
 </requireMavenVersion>
 ~~~
 
-Dạng `[3.9.9]` biểu thị **đúng version 3.9.9** theo Maven version range rules. Đây là một lớp kiểm tra độc lập bên cạnh Wrapper: Wrapper chỉ giúp chạy đúng version; Enforcer giúp **fail** nếu ai bỏ qua Wrapper hoặc dùng runtime không phù hợp.
+The notation `[3.9.9]` denotes **exact version 3.9.9** under Maven version range rules. This is an independent layer alongside the Wrapper: the Wrapper helps run the right version; Enforcer **fails** if someone bypasses the Wrapper or uses an unsuitable runtime.
 
-## 10. JDK Toolchains: compiler có thể khác Maven runtime
+## 10. JDK Toolchains: Compiler Can Differ from Maven Runtime
 
-Một số tổ chức cần dùng JDK 21 chạy Maven, nhưng JDK 17 để compile/test module Java 17. Maven Toolchains hỗ trợ chọn JDK cho những plugins **toolchain-aware**, thay vì phụ thuộc hoàn toàn vào JVM đang chạy Maven.
+Some organizations need to run Maven on JDK 21 while using JDK 17 to compile/test a Java 17 module. Maven Toolchains supports selecting a JDK for **toolchain-aware** plugins rather than relying entirely on the JVM running Maven.
 
-Cấu trúc toolchains.xml trên máy build (đường dẫn là ví dụ, phải thay bằng JDK thật):
+Structure of `toolchains.xml` on a build machine (paths are examples and must be replaced with real JDKs):
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -306,48 +306,48 @@ Cấu trúc toolchains.xml trên máy build (đường dẫn là ví dụ, phả
 </toolchains>
 ~~~
 
-File này thường ở `~/.m2/toolchains.xml`. Đây là **cấu hình môi trường**, không commit đường dẫn máy cá nhân vào project.
+This file usually lives at `~/.m2/toolchains.xml`. This is an **environment configuration**—do not commit personal machine paths into the project.
 
-Một POM có thể yêu cầu toolchain qua Maven Toolchains Plugin theo hướng dẫn chính thức. Maven Toolchains Plugin 3.2.0 còn có cơ chế discovery và goal `select-jdk-toolchain`; behavior phụ thuộc version/configuration.
+A POM can request a toolchain via Maven Toolchains Plugin per official documentation. Maven Toolchains Plugin 3.2.0 also has a discovery mechanism and `select-jdk-toolchain` goal; behavior depends on version/configuration.
 
-**Hai mô hình đều hợp lệ nhưng phải quyết định rõ:**
+**Both models are valid, but the choice must be explicit:**
 
-- **Mô hình A — đơn giản cho lab:** Maven runtime JDK 17, Compiler Plugin release 17, Enforcer requireJavaVersion 17. Không cần toolchains.
-- **Mô hình B — CI đa JDK:** Maven chạy trên JDK tương thích, Toolchains chọn JDK 17 cho toolchain-aware plugins. Enforcer requireJavaVersion của Maven runtime phải được cấu hình phù hợp, không cố ép JDK17 runtime nếu chủ đích chạy Maven trên JDK21.
+- **Model A — simple for labs:** Maven runtime JDK 17, Compiler Plugin release 17, Enforcer `requireJavaVersion` 17. No toolchains needed.
+- **Model B — multi-JDK CI:** Maven runs on a compatible JDK, Toolchains selects JDK 17 for toolchain-aware plugins. Enforcer `requireJavaVersion` for the Maven runtime must be configured appropriately—do not force a JDK 17 runtime if intending to run Maven on JDK 21.
 
-**Cảnh báo:** Không phải mọi plugin đều toolchain-aware. Một plugin có thể tiếp tục dùng JDK chạy Maven; cần kiểm tra docs, actual `java.home` và compiler/test logs. Toolchains không tự cấp exact vendor checksum hoặc kiểm soát mọi subprocess.
+**Warning:** Not every plugin is toolchain-aware. A plugin may continue using the JDK running Maven; check docs, actual `java.home`, and compiler/test logs. Toolchains does not automatically provide exact vendor checksums or control all subprocesses.
 
-## 11. CI pin JDK bằng image/digest
+## 11. CI Pinning JDK by Image/Digest
 
-Trong CI, cách mạnh hơn để tái lập môi trường là dùng một image build có JDK/Maven được ghim:
+In CI, a stronger way to reproduce the environment is using a build image with pinned JDK/Maven:
 
 ~~~text
-JDK distribution: Temurin 17.x.y (chọn một bản cụ thể)
-OS image: digest SHA-256 được duyệt
-Maven: 3.9.9 qua Wrapper
+JDK distribution: Temurin 17.x.y (pick a specific version)
+OS image: approved SHA-256 digest
+Maven: 3.9.9 via Wrapper
 Timezone: UTC
-Locale: được chỉ rõ
-Architecture: amd64 hoặc arm64 theo build matrix
+Locale: explicitly specified
+Architecture: amd64 or arm64 per build matrix
 ~~~
 
-Các giá trị `17.x.y` và SHA-256 nói trên là **mẫu checklist**, không phải dữ liệu để copy nguyên vào cấu hình chạy.
+The `17.x.y` and SHA-256 placeholders above are **checklist templates**, not data to copy verbatim into a running config.
 
-Một image tag như `eclipse-temurin:17-jdk` **có thể thay đổi** theo thời gian; nếu cần môi trường thật sự immutable, pin digest được xác minh và ghi lại version đầy đủ. Đồng thời cập nhật bản JDK có kế hoạch theo chính sách bảo mật; reproducibility không có nghĩa giữ mãi toolchain có lỗ hổng.
+An image tag like `eclipse-temurin:17-jdk` **can change** over time; if you need a truly immutable environment, pin a verified digest and record the full version. At the same time, update JDK versions on a schedule according to security policy; reproducibility does not mean keeping a vulnerable toolchain forever.
 
-### So sánh mức bảo đảm
+### Comparing Assurance Levels
 
-| Cơ chế | Cố định được gì? | Chưa bảo đảm |
+| Mechanism | What Does It Lock? | What Is Not Yet Guaranteed? |
 | --- | --- | --- |
 | Wrapper 3.9.9 | Maven distribution version | JDK, plugins, dependencies |
 | `maven.compiler.release=17` | Java target API/classfile | JDK compiler vendor/patch |
 | Enforcer `requireJavaVersion` | Maven runtime major/range | Exact JDK image digest |
-| Maven Toolchains | JDK của plugins hỗ trợ toolchain | Mọi process/plugin/OS |
-| Pin CI image digest | Filesystem/toolchain baseline | Network/repository volatility, runtime external inputs |
-| Verify JAR SHA-256 | Byte equality cho artifact được so | Independent reproducibility nếu cả hai build dùng hidden shared inputs |
+| Maven Toolchains | JDK of toolchain-aware plugins | Every process/plugin/OS |
+| Pinned CI image digest | Filesystem/toolchain baseline | Network/repository volatility, runtime external inputs |
+| Verify JAR SHA-256 | Byte equality for the compared artifact | Independent reproducibility if both builds share hidden inputs |
 
-## 12. Maven plugin versions: nơi drift dễ bị bỏ sót
+## 12. Maven Plugin Versions: Where Drift Is Easily Missed
 
-Giả sử POM khai báo:
+Suppose a POM declares:
 
 ~~~xml
 <plugin>
@@ -356,9 +356,9 @@ Giả sử POM khai báo:
 </plugin>
 ~~~
 
-Nếu không có version ở đây hoặc trong effective `pluginManagement`, build có thể phụ thuộc vào Maven default lifecycle bindings hoặc plugin version resolution. Điều này không phù hợp nếu bạn muốn hiểu chính xác compiler behavior khi Maven upgrades.
+Without a version here or in effective `pluginManagement`, the build may depend on Maven default lifecycle bindings or plugin version resolution. This is unsuitable if you want to know exact compiler behavior across Maven upgrades.
 
-**Ghim version mọi plugin thực sự dùng**:
+**Pin the version of every plugin actually used**:
 
 ~~~xml
 <plugin>
@@ -368,28 +368,28 @@ Nếu không có version ở đây hoặc trong effective `pluginManagement`, bu
 </plugin>
 ~~~
 
-Các plugins thường cần chú ý:
+Plugins commonly needing attention:
 
 - Maven Clean Plugin (clean lifecycle).
 - Maven Resources Plugin (copy/filter resources).
 - Maven Compiler Plugin.
 - Maven Surefire Plugin (unit tests).
-- Maven Failsafe Plugin (integration tests, nếu dùng).
+- Maven Failsafe Plugin (integration tests, if used).
 - Maven JAR/WAR Plugin (packaging).
-- Maven Shade/Assembly Plugin (fat JAR/distribution, nếu dùng).
-- Maven Source/Javadoc Plugin (attached artifacts, nếu dùng).
+- Maven Shade/Assembly Plugin (fat JAR/distribution, if used).
+- Maven Source/Javadoc Plugin (attached artifacts, if used).
 - Maven Install/Deploy Plugin.
 - Maven Enforcer Plugin.
-- Plugin generate-code, annotation processing, OpenAPI/Protobuf hoặc image build được dùng.
-- Plugin được gọi **trực tiếp trong CI** như Dependency/Help/Exec Plugin; nên dùng fully-qualified goal có version hoặc ghim ở POM.
+- Code-generation plugins, annotation processing, OpenAPI/Protobuf, or image build plugins used.
+- Plugins invoked **directly in CI** such as Dependency/Help/Exec Plugin; use versioned fully-qualified goals or pin in the POM.
 
-Một plugin đổi version có thể thay đổi generated source, resources, ZIP entry order, manifest, test runner hoặc compiler options **ngay khi project dependencies không đổi**.
+A plugin version change can alter generated sources, resources, ZIP entry order, manifest, test runner, or compiler options **even when project dependencies have not changed**.
 
-## 13. build/plugins và pluginManagement khác nhau
+## 13. `build/plugins` vs. `pluginManagement`
 
-Hai vị trí POM cần phân biệt:
+Two POM locations to distinguish:
 
-**Khai báo plugin execution trực tiếp:**
+**Declaring direct plugin execution:**
 
 ~~~xml
 <build>
@@ -410,7 +410,7 @@ Hai vị trí POM cần phân biệt:
 </build>
 ~~~
 
-**Quản lý version/configuration cho module con:**
+**Managing versions/configuration for child modules:**
 
 ~~~xml
 <build>
@@ -426,18 +426,18 @@ Hai vị trí POM cần phân biệt:
 </build>
 ~~~
 
-Trong parent POM:
+In a parent POM:
 
-- `pluginManagement` lưu phiên bản/cấu hình mặc định cho plugins khi được sử dụng/bind; **không có nghĩa mọi execution khai báo bên trong tự chạy**.
-- `build/plugins` kích hoạt plugin được khai báo và có thể kế thừa execution xuống child modules.
-- Với packaging `jar`, các standard lifecycle plugin goals có thể được bind mặc định; pluginManagement có thể cung cấp versions cho chúng.
-- Với custom goal (ví dụ Enforcer), chỉ đặt version trong pluginManagement mà **không kích hoạt execution** không bảo đảm quality gate chạy.
+- `pluginManagement` stores default versions/configurations for plugins when used/bound; **it does not mean every execution declared inside runs automatically**.
+- `build/plugins` activates the declared plugin and can be inherited by child modules.
+- For `jar` packaging, standard lifecycle plugin goals may be bound by default; `pluginManagement` can supply versions for them.
+- For custom goals (such as Enforcer), putting only the version in `pluginManagement` **without activating an execution** does not guarantee the quality gate runs.
 
-Trong multi-module project, hãy kiểm tra `help:effective-pom` của child để biết plugin version/execution hiệu lực thật.
+In multi-module projects, check `help:effective-pom` on a child module to see actual effective plugin versions/executions.
 
-## 14. Chặn plugin versions không được ghim bằng Enforcer
+## 14. Blocking Unpinned Plugin Versions with Enforcer
 
-Enforcer có rule `requirePluginVersions`. Ví dụ bổ sung vào `<rules>`:
+Enforcer has the `requirePluginVersions` rule. Example added to `<rules>`:
 
 ~~~xml
 <requirePluginVersions>
@@ -448,20 +448,20 @@ Enforcer có rule `requirePluginVersions`. Ví dụ bổ sung vào `<rules>`:
 </requirePluginVersions>
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Plugin không được có version floating.
-- Không dùng `LATEST`/`RELEASE` để chọn plugin.
-- Không dùng SNAPSHOT plugins nếu policy cấm.
-- Với `banMavenDefaults=true`, rule có thể yêu cầu project khai báo versions **ngay cả cho các plugins mặc định** lấy từ Maven lifecycle/super POM.
+- Plugins cannot have floating versions.
+- Do not use `LATEST`/`RELEASE` to pick plugins.
+- Do not use SNAPSHOT plugins if policy forbids them.
+- With `banMavenDefaults=true`, the rule can require the project to declare versions **even for default plugins** inherited from the Maven lifecycle/super POM.
 
-**Cẩn thận khi bật rule:** Nó có thể làm project cũ fail vì chưa ghim các default plugins như Resources, Clean, Install/Deploy hoặc site/reporting plugins. Cách đúng là **bổ sung version pin có chủ đích**, không để Enforcer skip vĩnh viễn.
+**Be careful when enabling this rule:** it can cause legacy projects to fail because default plugins such as Resources, Clean, Install/Deploy, or site/reporting plugins are not yet pinned. The right fix is **intentionally adding version pins**, not leaving Enforcer permanently skipped.
 
-Nếu `banMavenDefaults=false`, Maven defaults có thể được chấp nhận theo version Maven đã ghim; mức kiểm soát yếu hơn nhưng có thể là một bước chuyển tiếp. Quyết định đó cần được ghi trong build policy.
+If `banMavenDefaults=false`, Maven defaults may be accepted per the pinned Maven version; control is weaker, though it can serve as a transitional step. That decision should be documented in the build policy.
 
-## 15. Dependency set: phải nhìn cả direct lẫn transitive
+## 15. Dependency Set: Inspect Both Direct and Transitive
 
-Trong POM:
+In a POM:
 
 ~~~xml
 <dependency>
@@ -471,9 +471,9 @@ Trong POM:
 </dependency>
 ~~~
 
-đây là **direct dependency** có version cụ thể.
+this is a **direct dependency** with a specific version.
 
-Nhưng dependency graph có thể là:
+However, the dependency graph might look like:
 
 ~~~text
 app
@@ -483,23 +483,23 @@ app
     └── shared-lib:2.1
 ~~~
 
-Maven **dependency mediation** chọn một version theo rules (đường dẫn gần hơn, nếu hòa độ sâu thì declaration trước thường thắng). Nếu parent/BOM/dependencyManagement can thiệp, resolved version cũng có thể khác.
+Maven **dependency mediation** selects one version according to rules (nearest path wins; on equal depth, earlier declaration usually wins). If a parent/BOM/`dependencyManagement` intervenes, the resolved version can also differ.
 
-**Chỉ ghim direct dependencies không phải lúc nào cũng cố định mọi transitive artifacts.** Transitive dependencies có thể mang ranges/dynamic SNAPSHOT hoặc bị thay đổi do managed versions, profiles, exclusions, repositories.
+**Pinning direct dependencies alone does not always fix all transitive artifacts.** Transitive dependencies may carry ranges/dynamic SNAPSHOTs or change due to managed versions, profiles, exclusions, and repositories.
 
-Để reproducibility tốt hơn:
+For better reproducibility:
 
-1. Dùng release versions cụ thể cho direct dependencies.
-2. Dùng `dependencyManagement` hoặc BOM đã ghim version để điều phối những transitive coordinates quan trọng.
-3. Ghi lại resolved dependency tree và so sánh khi nâng cấp.
-4. Dùng Enforcer rules để chặn ranges/dynamic versions, dependency conflicts, banned artifacts theo policy.
-5. Duy trì repository immutability và checksum verification.
-6. Đảm bảo CI sử dụng đúng profiles/settings/mirrors.
-7. Không lệ thuộc local cache ngẫu nhiên để quyết định version được chọn.
+1. Use explicit release versions for direct dependencies.
+2. Use `dependencyManagement` or a version-pinned BOM to coordinate important transitive coordinates.
+3. Record the resolved dependency tree and compare it during upgrades.
+4. Use Enforcer rules to block ranges/dynamic versions, dependency conflicts, and banned artifacts per policy.
+5. Maintain repository immutability and checksum verification.
+6. Ensure CI uses the proper profiles/settings/mirrors.
+7. Do not rely on an arbitrary local cache to decide which version gets selected.
 
-## 16. dependencyManagement: một nguồn version truth
+## 16. `dependencyManagement`: A Single Source of Version Truth
 
-Trong POM hoặc parent:
+In a POM or parent:
 
 ~~~xml
 <dependencyManagement>
@@ -513,7 +513,7 @@ Trong POM hoặc parent:
 </dependencyManagement>
 ~~~
 
-Ở module con:
+In a child module:
 
 ~~~xml
 <dependencies>
@@ -524,19 +524,19 @@ Trong POM hoặc parent:
 </dependencies>
 ~~~
 
-Nếu effective dependencyManagement cung cấp version, consumer không cần lặp version ở `<dependencies>`; resolved version có thể được quản lý tập trung.
+When effective `dependencyManagement` provides the version, the consumer does not need to repeat the version under `<dependencies>`; the resolved version can be managed centrally.
 
-**Nhớ:**
+**Remember:**
 
-- `dependencyManagement` không tự thêm dependency vào project.
-- Nó quản lý version/scope/exclusions theo Maven model rules cho những dependencies có mặt.
-- `dependencyManagement` của project **không tự pin Maven plugin dependencies**; chúng thuộc classpath plugin riêng.
-- Một project có thể dùng nhiều BOM/parent, cần kiểm tra precedence/import order/effective POM.
-- Không dùng `dependencyManagement` như công cụ chữa mọi incompatibility: version mới vẫn phải được test với các libraries khác.
+- `dependencyManagement` does not automatically add a dependency to the project.
+- It manages version/scope/exclusions under Maven model rules for dependencies that are present.
+- Project `dependencyManagement` **does not automatically pin Maven plugin dependencies**; those belong to the separate plugin classpath.
+- A project may use multiple BOMs/parents; check precedence/import order/effective POM.
+- Do not treat `dependencyManagement` as a cure-all for incompatibilities: new versions must still be tested against other libraries.
 
-## 17. BOM import để thống nhất một nhóm libraries
+## 17. BOM Import to Align a Group of Libraries
 
-BOM (Bill of Materials) là POM chứa danh sách managed dependency versions. Có thể import:
+A BOM (Bill of Materials) is a POM containing a list of managed dependency versions. It can be imported:
 
 ~~~xml
 <dependencyManagement>
@@ -552,59 +552,59 @@ BOM (Bill of Materials) là POM chứa danh sách managed dependency versions. C
 </dependencyManagement>
 ~~~
 
-Đây là **ví dụ cú pháp BOM** (không thuộc lab runnable ở phần sau), không phải yêu cầu mọi project phải dùng Spring Boot.
+This is a **BOM syntax example** (not part of the runnable lab later), not a requirement that every project use Spring Boot.
 
-Lợi ích:
+Benefits:
 
-- Một framework BOM pin phiên bản các libraries đã được kiểm thử cùng nhau.
-- Giảm phân tán version properties ở nhiều modules.
-- Thay đổi BOM version trở thành một update có thể review/kiểm thử.
-- Các modules import cùng BOM có xu hướng thống nhất dependency graph.
+- A framework BOM pins versions of libraries tested together.
+- Reduces scattered version properties across modules.
+- Changing the BOM version becomes a single reviewable/testable update.
+- Modules importing the same BOM tend to share an aligned dependency graph.
 
-Nhưng BOM **không tự khóa**:
+However, a BOM **does not automatically lock**:
 
 - Maven Wrapper/Maven Core.
-- Compiler/plugin versions nếu BOM không phải parent cấu hình plugins.
-- JDK vendor/patch và môi trường CI.
-- Tất cả transitive dependencies ngoài phạm vi BOM.
-- Runtime dependencies được server/container cung cấp ngoài project.
+- Compiler/plugin versions if the BOM is not a parent configuring plugins.
+- JDK vendor/patch and CI environment.
+- Any transitive dependencies outside the BOM's scope.
+- Runtime dependencies provided by an external server/container.
 
-**Đừng trộn một BOM release với dependency range khác không kiểm soát rồi cho rằng graph đã khóa tuyệt đối.**
+**Do not mix a release BOM with uncontrolled dependency ranges and assume the graph is completely locked.**
 
-## 18. Vì sao version ranges, LATEST, RELEASE, SNAPSHOT gây rủi ro?
+## 18. Why Do Version Ranges, `LATEST`, `RELEASE`, and `SNAPSHOT` Cause Risk?
 
-### Version range
+### Version Range
 
 ~~~xml
 <version>[1.0,2.0)</version>
 ~~~
 
-cho phép resolver lựa một version từ tập hợp dựa trên repository metadata. Khi repository có thêm release, một build sau có thể lấy version khác mà source POM không thay đổi.
+allows the resolver to pick a version from a set based on repository metadata. When the repository gains a new release, a later build can fetch a different version without the source POM changing.
 
-### Dynamic LATEST/RELEASE
+### Dynamic `LATEST`/`RELEASE`
 
-Các cách khai báo `LATEST` hoặc `RELEASE` lịch sử không phù hợp với strict reproducibility; hành vi còn phụ thuộc Maven version/metadata. **Không dùng** chúng để build release hiện đại.
+Legacy declarations `LATEST` or `RELEASE` are unsuitable for strict reproducibility; behavior also depends on Maven version/metadata. **Do not use** them for modern release builds.
 
-### SNAPSHOT
+### `SNAPSHOT`
 
 ~~~xml
 <version>1.1.0-SNAPSHOT</version>
 ~~~
 
-là một logical version có thể gắn với nhiều binary build. Nếu SNAPSHOT repository cập nhật, cùng source project vẫn có thể resolve binary khác ở thời điểm khác.
+is a logical version that can correspond to multiple binary builds. If the SNAPSHOT repository updates, the same source project can resolve a different binary at another point in time.
 
-Trong hoạt động phát triển, SNAPSHOT có giá trị. Nhưng với release reproducibility cần phân biệt:
+During active development, SNAPSHOTs have value. For release reproducibility, distinguish clearly:
 
-- Có thể cho phép SNAPSHOT ở development branch.
-- Chặn SNAPSHOT/dynamic dependencies ở release branch.
-- Khi bắt buộc dùng development artifact, cần record exact artifact identity/checksum và có chính sách repository retention.
-- Không coi `-U` hoặc local Maven cache là “version lock”.
+- SNAPSHOTs may be allowed on development branches.
+- Block SNAPSHOT/dynamic dependencies on release branches.
+- When a development artifact must be used, record exact artifact identity/checksum and apply repository retention policy.
+- Do not treat `-U` or the local Maven cache as a "version lock".
 
-**Maven 3.x không cung cấp một lockfile tổng quát mặc định tương đương package-lock.json của npm** cho toàn bộ project/plugin/transitive graph. BOM và explicit pins là những thành phần quan trọng, nhưng muốn freeze toàn đồ thị để audit thường cần báo cáo cây phụ thuộc/SBOM và quy trình bổ sung.
+**Maven 3.x does not provide a default universal lockfile equivalent to npm's `package-lock.json`** covering the entire project/plugin/transitive graph. BOMs and explicit pins are important building blocks, but freezing the full graph for auditing usually requires dependency tree/SBOM reports and additional processes.
 
-## 19. Enforcer rules cho dependency policy
+## 19. Enforcer Rules for Dependency Policy
 
-Bổ sung rules vào Enforcer configuration khi phù hợp:
+Add rules to the Enforcer configuration as appropriate:
 
 ~~~xml
 <rules>
@@ -615,27 +615,27 @@ Bổ sung rules vào Enforcer configuration khi phù hợp:
 </rules>
 ~~~
 
-Đây là **đoạn rules minh họa**, không phải ruleset mặc định bắt buộc mọi dự án.
+This is an **illustrative rules snippet**, not a mandatory default ruleset for every project.
 
-| Rule | Mục tiêu |
+| Rule | Purpose |
 | --- | --- |
-| `dependencyConvergence` | Các đường dẫn tới cùng dependency nên nhất quán version |
-| `requireUpperBoundDeps` | Ngăn resolved version thấp hơn requirement cao nhất theo rule |
-| `banDuplicatePomDependencyVersions` | Chặn khai báo trùng GA/type/classifier trong POM |
-| `requireReleaseDeps` | Không dùng SNAPSHOT dependencies khi policy yêu cầu releases |
-| `banDynamicVersions` | Chặn những dạng dependency version động/range theo rule |
-| `bannedDependencies` | Chặn artifacts/versions bị policy cấm |
-| `requirePluginVersions` | Yêu cầu plugin versions được ghim |
-| `requireMavenVersion` | Khóa Maven runtime version/range |
-| `requireJavaVersion` | Khóa Java runtime version/range |
+| `dependencyConvergence` | All paths to the same dependency should agree on version |
+| `requireUpperBoundDeps` | Prevents resolved version from being lower than highest declared requirement per rule |
+| `banDuplicatePomDependencyVersions` | Blocks duplicate GA/type/classifier declarations in a POM |
+| `requireReleaseDeps` | Disallows SNAPSHOT dependencies when policy requires releases |
+| `banDynamicVersions` | Blocks dynamic/range dependency versions per rule |
+| `bannedDependencies` | Blocks artifacts/versions forbidden by policy |
+| `requirePluginVersions` | Requires plugin versions to be pinned |
+| `requireMavenVersion` | Locks Maven runtime version/range |
+| `requireJavaVersion` | Locks Java runtime version/range |
 
-**Chú ý scope/optional/transitive semantics của từng rule.** Ví dụ convergence và bannedDependencies có các options riêng, không thể giả định mặc định giống nhau. Bật mọi rule mà không đánh giá dependency graph có thể gây false alarms hoặc block một SNAPSHOT module nội bộ chủ đích.
+**Pay attention to the scope/optional/transitive semantics of each rule.** For example, convergence and `bannedDependencies` have their own options and cannot be assumed to share defaults. Enabling every rule without evaluating the dependency graph can cause false alarms or block an intentional internal SNAPSHOT module.
 
-Cổng chất lượng nên **fail tại `validate`** với nguyên nhân rõ ràng, không bị skip trong CI release.
+Quality gates should **fail at `validate`** with clear causes and must not be skipped in release CI.
 
-## 20. POM đầy đủ: dự án Java 17 với phiên bản được ghim
+## 20. Complete POM: Java 17 Project with Pinned Versions
 
-Project chạy độc lập:
+Standalone runnable project:
 
 ~~~text
 reproducible-lab/
@@ -652,9 +652,9 @@ reproducible-lab/
         └── java/dev/learning/repro/AppTest.java
 ~~~
 
-Wrapper scripts/properties tạo bằng lệnh ở mục 5. Các source files/POM trình bày bên dưới.
+Generate the wrapper scripts/properties using the command in Section 5. Source files/POM are shown below.
 
-### 20.1. pom.xml
+### 20.1. `pom.xml`
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -764,27 +764,27 @@ Wrapper scripts/properties tạo bằng lệnh ở mục 5. Các source files/PO
 </project>
 ~~~
 
-**Vì sao POM này giúp ổn định build:**
+**Why this POM helps stabilize the build:**
 
-1. Maven phải đúng 3.9.9 khi lifecycle chạy đến Enforcer.
-2. JDK **chạy Maven** phải thuộc major 17.
+1. Maven must be exactly 3.9.9 when the lifecycle reaches Enforcer.
+2. The JDK **running Maven** must be major version 17.
 3. Java compiler target `release=17`.
-4. Encoding UTF-8 được khai báo.
-5. `project.build.outputTimestamp` có timestamp ổn định cho những plugins hỗ trợ reproducible archive output.
-6. Direct dependencies dùng versions cụ thể qua properties.
-7. Maven plugins quan trọng của build và goals được dùng có versions cụ thể.
-8. `dependencyConvergence` và `banDuplicatePomDependencyVersions` chặn hai nhóm graph/model problems.
-9. JUnit Jupiter được khai báo `test` scope.
-10. Exec Plugin được ghim để có thể chạy application qua Maven dependency classpath.
+4. UTF-8 encoding is declared.
+5. `project.build.outputTimestamp` sets a stable timestamp for plugins supporting reproducible archive output.
+6. Direct dependencies use explicit versions via properties.
+7. Key Maven plugins of the build and invoked goals have explicit versions.
+8. `dependencyConvergence` and `banDuplicatePomDependencyVersions` prevent two classes of graph/model issues.
+9. JUnit Jupiter is declared in `test` scope.
+10. Exec Plugin is pinned so the application can run via Maven dependency classpath.
 
-**Các giới hạn cần nói rõ:**
+**Limitations to state clearly:**
 
-- POM chưa bật `requirePluginVersions` trong baseline, vì việc bật rule có thể yêu cầu kiểm kê **mọi** default/reporting plugin đang có hiệu lực. Bạn có thể thêm rule sau khi xác minh effective build.
-- Mặc dù phiên bản dependency trực tiếp đã ghim, transitive graph vẫn phải được xem bằng `dependency:tree`; đây chưa phải một lockfile tuyệt đối.
-- Timestamp ổn định giúp archive reproducibility, nhưng bytecode và generated files còn phụ thuộc JDK/vendor/OS và plugins.
-- Không nên gọi `mvn deploy` với POM lab trừ khi bạn thật sự cấu hình và được phép publish vào repository thích hợp. Không có distributionManagement trong ví dụ.
+- The POM does not enable `requirePluginVersions` in the baseline, because enabling the rule may require inventorying **every** active default/reporting plugin. You can add the rule after verifying the effective build.
+- Although direct dependency versions are pinned, the transitive graph must still be inspected with `dependency:tree`; this is not yet an absolute lockfile.
+- Stable timestamps aid archive reproducibility, while bytecode and generated files still depend on JDK/vendor/OS and plugins.
+- Do not invoke `mvn deploy` with the lab POM unless you actually configure and are authorized to publish to an appropriate repository. There is no `distributionManagement` in the example.
 
-### 20.2. App.java
+### 20.2. `App.java`
 
 File `src/main/java/dev/learning/repro/App.java`:
 
@@ -808,15 +808,15 @@ public final class App {
 }
 ~~~
 
-**Ý nghĩa:** sử dụng một external dependency thật (Commons Lang 3) ở compile/runtime. `Locale.ROOT` làm thao tác chuyển chữ hoa không phụ thuộc default locale của máy.
+**Significance:** uses a real external dependency (Commons Lang 3) at compile/runtime. `Locale.ROOT` makes uppercase conversion independent of the machine's default locale.
 
-Dòng stdout **chính xác do chương trình in**:
+The **exact stdout line printed by the program**:
 
 ~~~text
 repro-lab:STABLE
 ~~~
 
-### 20.3. AppTest.java
+### 20.3. `AppTest.java`
 
 File `src/test/java/dev/learning/repro/AppTest.java`:
 
@@ -834,11 +834,11 @@ class AppTest {
 }
 ~~~
 
-Test xác minh một behavioral output cố định. **Test PASS không chứng minh JAR byte-for-byte identical**; phép so hash ở phần sau đảm nhiệm một phần kiểm tra khác.
+The test verifies a fixed behavioral output. **Test PASS does not prove the JAR is byte-for-byte identical**; the hash comparison later handles a separate part of verification.
 
-## 21. Chạy bài lab đúng cách
+## 21. Running the Lab Properly
 
-Giả sử bạn đã cài JDK 17 và Wrapper files đã được tạo rồi commit.
+Assume you have JDK 17 installed and the Wrapper files have been generated and committed.
 
 Linux/macOS:
 
@@ -856,7 +856,7 @@ java -version
 .\mvnw.cmd -B -ntp clean verify
 ~~~
 
-Đầu ra mong đợi về mặt ý nghĩa:
+Expected output in essence:
 
 ~~~text
 Apache Maven 3.9.9
@@ -867,11 +867,11 @@ Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ~~~
 
-Đây là **các dòng rút gọn dự kiến**, không phải transcript thực tế; Maven logs có nhiều plugin headers và paths tùy hệ điều hành.
+These are **expected summary lines**, not a literal transcript; Maven logs include many plugin headers and OS-specific paths.
 
-Nếu Maven runtime là JDK21, phần Enforcer `requireJavaVersion` sẽ FAIL ở phase `validate`; không tiếp tục chạy compiler/tests. Nếu dùng Maven 3.9.8 hoặc bản 3.10.x, `requireMavenVersion` sẽ FAIL (nếu bạn chạy tới goal đó), ngay cả khi Java17 hợp lệ.
+If the Maven runtime is JDK 21, Enforcer `requireJavaVersion` will FAIL at the `validate` phase; it will not proceed to compiler/tests. If using Maven 3.9.8 or 3.10.x, `requireMavenVersion` will FAIL (if you reach that goal), even when Java 17 is valid.
 
-### Chạy App qua Maven dependency classpath
+### Running App via Maven Dependency Classpath
 
 Linux/macOS:
 
@@ -885,35 +885,35 @@ Windows PowerShell:
 .\mvnw.cmd -B -ntp exec:java "-Dexec.mainClass=dev.learning.repro.App"
 ~~~
 
-Ứng dụng in:
+The application prints:
 
 ~~~text
 repro-lab:STABLE
 ~~~
 
-Lưu ý Maven có thể in thêm plugin logs. Stdout trên chỉ là **dòng do `App.main` in**.
+Note that Maven may print additional plugin logs. The stdout above is only **the line printed by `App.main`**.
 
-## 22. Vì sao không dùng java -jar với JAR của lab?
+## 22. Why Not Use `java -jar` with the Lab's JAR?
 
-POM tạo **plain JAR** và không đặt `Main-Class` trong manifest. Hơn nữa class `App` sử dụng `commons-lang3`, là một JAR riêng, **không được tự nhúng** vào main artifact.
+The POM produces a **plain JAR** and does not set `Main-Class` in the manifest. Moreover, `App` uses `commons-lang3`, which is a separate JAR and is **not automatically embedded** into the main artifact.
 
-Do đó:
+Therefore:
 
 ~~~bash
 java -jar target/reproducible-lab-1.0.0.jar
 ~~~
 
-không phải lệnh runnable theo thiết kế demo.
+is not a runnable command by demo design.
 
-Nếu muốn chạy bằng JDK launcher mà không thông qua Maven, cần classpath chứa **cả JAR ứng dụng và commons-lang3 JAR**:
+If you want to run via the JDK launcher without going through Maven, the classpath must include **both the application JAR and the `commons-lang3` JAR**:
 
-Linux/macOS với local repository mặc định:
+Linux/macOS with default local repository:
 
 ~~~bash
 java -cp "target/reproducible-lab-1.0.0.jar:$HOME/.m2/repository/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.jar" dev.learning.repro.App
 ~~~
 
-Windows PowerShell:
+Windows PowerShell with default local repository:
 
 ~~~powershell
 java -cp "target\reproducible-lab-1.0.0.jar;$HOME\.m2\repository\org\apache\commons\commons-lang3\3.14.0\commons-lang3-3.14.0.jar" dev.learning.repro.App
@@ -925,15 +925,15 @@ Output:
 repro-lab:STABLE
 ~~~
 
-Hai lệnh này **giả sử Maven local repository ở vị trí mặc định** và library JAR đã được Maven resolve. Nếu dùng custom `maven.repo.local`, đổi path tương ứng.
+Both commands **assume the Maven local repository is at the default location** and the library JAR has already been resolved by Maven. If using a custom `maven.repo.local`, update the path accordingly.
 
-Nếu project cần fat JAR hoặc executable Jar, phải cấu hình Maven Shade/Assembly Plugin hoặc packaging phù hợp, **và phải ghim version của plugin ấy** để giữ reproducibility.
+If a project requires a fat JAR or executable JAR, configure the Maven Shade/Assembly Plugin or appropriate packaging, **and pin that plugin's version** to preserve reproducibility.
 
-## 23. project.build.outputTimestamp: ổn định JAR ZIP timestamps
+## 23. `project.build.outputTimestamp`: Stabilizing JAR ZIP Timestamps
 
-JAR là một ZIP archive. Nếu một plugin ghi timestamp hiện tại vào các entries, hai lần build cùng mã nguồn vẫn có thể sinh ra binary khác hash.
+A JAR is a ZIP archive. If a plugin writes the current timestamp into entries, two builds from the same source code can still yield binaries with different hashes.
 
-Trong Maven POM:
+In the Maven POM:
 
 ~~~xml
 <properties>
@@ -941,22 +941,22 @@ Trong Maven POM:
 </properties>
 ~~~
 
-Plugins hỗ trợ reproducible build mode, như các Maven archiving plugins phiên bản phù hợp, có thể dùng property đó để gán archive entry timestamps ổn định.
+Plugins supporting reproducible build mode, such as compatible versions of Maven archiving plugins, can use that property to assign stable archive entry timestamps.
 
-**Thận trọng:**
+**Caution:**
 
-- `outputTimestamp` không tự kiểm soát nội dung files do mọi plugin generate.
-- Một custom plugin có thể ghi ngày hiện tại/user path/Git branch vào resources và phá byte equality.
-- Cùng timestamp nhưng JDK compiler khác có thể tạo classfiles khác.
-- POM/source revisions khác nhau đương nhiên có thể tạo artifacts khác nhau.
-- Không đổi timestamp giữa hai build rồi kỳ vọng archive hash giống nhau.
-- Bản Maven mới có cơ chế reproducible mode mặc định theo thay đổi của Maven Core, nhưng với lab Maven 3.9.9 ta **đặt property tường minh** để không phụ thuộc behavior mặc định của những version khác.
+- `outputTimestamp` does not automatically control the content of files generated by every plugin.
+- A custom plugin might write the current date/user path/Git branch into resources and break byte equality.
+- Even with the same timestamp, a different JDK compiler can emit different classfiles.
+- Different POM/source revisions naturally produce different artifacts.
+- Do not change the timestamp between two builds and expect identical archive hashes.
+- Newer Maven versions have default reproducible mode mechanisms based on Maven Core changes, but for the Maven 3.9.9 lab we **set the property explicitly** to avoid relying on default behavior of other versions.
 
-Theo hướng dẫn chính thức, reproducibility là một tập **plugin-level behaviors** và cần actual artifact comparison; không có một Maven flag duy nhất bảo đảm mọi plugin đều tạo binary giống hệt nhau.
+Per official documentation, reproducibility is a collection of **plugin-level behaviors** requiring actual artifact comparison; there is no single Maven flag guaranteeing every plugin produces identical binaries.
 
-## 24. Kiểm chứng SHA-256 qua hai lần build
+## 24. Verifying SHA-256 Across Two Builds
 
-Từ root project ở Linux/macOS:
+From the project root on Linux/macOS:
 
 ~~~bash
 ./mvnw -B -ntp clean verify
@@ -969,11 +969,11 @@ sha256sum /tmp/repro-first.jar
 cmp /tmp/repro-first.jar target/reproducible-lab-1.0.0.jar
 ~~~
 
-Nếu `cmp` trả exit code 0, hai files có nội dung giống hệt (byte equality). Hash SHA-256 phải trùng khi bytes trùng.
+If `cmp` returns exit code 0, the two files have identical content (byte equality). SHA-256 hashes must match when bytes match.
 
-**Không đưa một digest giả làm expected output.** Giá trị SHA-256 cụ thể tùy build artifacts; lệnh chạy trên môi trường của bạn mới sinh ra digest thật.
+**Do not provide a fake digest as expected output.** The specific SHA-256 value depends on the built artifacts; running the command in your environment generates the real digest.
 
-### Kiểm chứng trên Windows PowerShell
+### Verifying on Windows PowerShell
 
 ~~~powershell
 .\mvnw.cmd -B -ntp clean verify
@@ -984,77 +984,77 @@ Copy-Item "target\reproducible-lab-1.0.0.jar" "$env:TEMP\repro-first.jar"
 (Get-FileHash -Algorithm SHA256 "$env:TEMP\repro-first.jar").Hash
 ~~~
 
-So sánh hai chuỗi hash. Nếu chúng khác, cần điều tra nguồn bất định trước khi kết luận release reproducible.
+Compare the two hash strings. If they differ, investigate the source of nondeterminism before concluding the release is reproducible.
 
-**Một lưu ý về integrity:** SHA-256 giúp so bytes, nhưng **không tự chứng minh** rằng source, Maven distribution hay dependencies an toàn. Chữ ký/provenance/trusted checksum source là lớp kiểm soát khác.
+**An integrity note:** SHA-256 compares bytes, but **does not itself prove** that the source, Maven distribution, or dependencies are safe. Signatures/provenance/trusted checksum sources are a separate control layer.
 
-## 25. Thử reproducibility với Maven Artifact Plugin
+## 25. Testing Reproducibility with Maven Artifact Plugin
 
-Apache Maven có hướng dẫn dùng Maven Artifact Plugin để kiểm tra build output:
+Apache Maven guides using Maven Artifact Plugin to check build outputs:
 
 ~~~bash
 ./mvnw clean install
 ./mvnw clean verify artifact:compare
 ~~~
 
-Đây là **mẫu command theo hướng dẫn chính thức**, phụ thuộc plugin goal resolution/configuration của version Maven/Artifact Plugin thực tế. Nếu xây CI nghiêm ngặt, nên pin version cụ thể của Maven Artifact Plugin trong POM hoặc gọi fully-qualified goal để tránh plugin version drift.
+This is a **command pattern from the official guide**, dependent on plugin goal resolution/configuration of the actual Maven/Artifact Plugin version. In strict CI setups, pin a specific version of Maven Artifact Plugin in the POM or invoke the fully-qualified goal to avoid plugin version drift.
 
-Ý nghĩa:
+Meaning:
 
-1. Lần đầu build và install artifact làm reference local.
-2. Lần sau build tới verify và so artifact với reference.
-3. Nếu khác, plugin giúp chỉ ra artifacts không khớp.
+1. The first run builds and installs the artifact as a local reference.
+2. The next run builds up to `verify` and compares the artifact against the reference.
+3. If they differ, the plugin helps identify mismatched artifacts.
 
-Hướng dẫn Maven còn đề xuất:
+Maven documentation also recommends:
 
 ~~~bash
 mvn artifact:check-buildplan
 ~~~
 
-để kiểm tra plugin versions/plan tương thích reproducible builds, và `diffoscope` khi cần so nội dung artifacts khác nhau.
+to inspect plugin versions/plans for reproducible build compatibility, and `diffoscope` when inspecting differing artifact contents.
 
-**Hạn chế:** hai lần build trên cùng máy vẫn chia sẻ JDK, filesystem và Maven cache. Để xác minh independent reproducibility, làm lại trên build environment thứ hai được mô tả/kiểm soát rõ ràng rồi so binary.
+**Limitation:** two builds on the same machine still share the JDK, filesystem, and Maven cache. To verify independent reproducibility, repeat on a clearly described and controlled second build environment and compare binaries.
 
-## 26. Fix build khi SHA-256 không trùng
+## 26. Fixing a Build When SHA-256 Mismatches
 
-Quy trình tìm nguyên nhân:
+Root-cause investigation workflow:
 
-1. Ghi lại Maven version của cả hai build.
-2. Ghi JDK version/vendor/patch và Java home.
-3. So effective POM/plugin versions/active profiles.
-4. So resolved dependency tree và repository origins.
-5. So local Maven repository settings/mirror/proxy.
-6. Dùng ZIP listing và diffoscope kiểm tra JAR entry names, order, timestamps, byte differences.
-7. Nếu khác classfiles: xem compiler JDK, annotation processing, source generation, debug paths.
-8. Nếu khác manifest/pom.properties: xem archiver, build properties, timestamp.
-9. Nếu khác resources: xem filtering, CRLF/LF, locale, file encodings, generated files.
-10. Nếu plugin tải data ngoài Maven repository: ghim/cache hoặc thiết kế lại theo policy.
-11. Khi sửa, chạy hai independent builds và compare lại.
+1. Record the Maven version of both builds.
+2. Record the JDK version/vendor/patch and Java home.
+3. Compare effective POM/plugin versions/active profiles.
+4. Compare the resolved dependency tree and repository origins.
+5. Compare local Maven repository settings/mirror/proxy.
+6. Use ZIP listings and `diffoscope` to inspect JAR entry names, order, timestamps, and byte differences.
+7. If classfiles differ: check compiler JDK, annotation processing, source generation, and debug paths.
+8. If manifest/`pom.properties` differ: check archiver, build properties, and timestamps.
+9. If resources differ: check filtering, CRLF/LF, locale, file encodings, and generated files.
+10. If a plugin fetches data outside the Maven repository: pin/cache or redesign per policy.
+11. Once fixed, run two independent builds and compare again.
 
-**Không “sửa” bằng cách bỏ qua hash mismatch** khi mục tiêu release attestation; không lý giải khác biệt bằng “thời gian build” mà chưa xác định artifact entries thực sự khác gì.
+**Do not "fix" by ignoring a hash mismatch** when release attestation is the goal; do not blame differences on "build time" without determining which artifact entries actually differ.
 
-## 27. Tại sao local Maven cache có thể che lỗi?
+## 27. Why Can the Local Maven Cache Hide Issues?
 
-Local repository thường ở:
+The local repository is typically at:
 
 ~~~text
 ~/.m2/repository
 ~~~
 
-Nếu hai developer dùng cùng GAV nhưng một người có snapshot JAR cũ, local results có thể khác dù POM giống nhau. Khi build trên CI:
+If two developers use the same GAV but one holds an old snapshot JAR, local results can differ despite identical POMs. When building in CI:
 
-- Cached dependencies tăng tốc, nhưng phải hiểu **cache validity/integrity**.
-- Ưu tiên trusted Maven mirror/proxy, immutable releases và checksums.
-- Khi test reproducibility, cân nhắc **isolated local repository** để phát hiện build dựa vào artifacts cài thủ công.
-- Với offline mode `-o`, build chỉ thành công nếu Maven distribution (Wrapper) và các plugin/dependencies cần dùng đã có trong cache; offline success không chứng minh những artifacts cached là đúng provenance.
+- Cached dependencies speed up builds, but you must understand **cache validity/integrity**.
+- Prefer a trusted Maven mirror/proxy, immutable releases, and checksums.
+- When testing reproducibility, consider an **isolated local repository** to expose builds relying on manually installed artifacts.
+- With offline mode `-o`, the build succeeds only if the Maven distribution (Wrapper) and needed plugins/dependencies are already cached; offline success does not prove cached artifacts have valid provenance.
 
-Ví dụ chạy với isolated repo trên Unix-like:
+Example running with an isolated repo on Unix-like systems:
 
 ~~~bash
 ./mvnw -B -ntp -Dmaven.repo.local=/tmp/repro-lab-m2 clean verify
 ~~~
 
-Đường dẫn repo này dùng cho Maven artifact resolution **trong lần chạy**, không thay đổi việc Wrapper tải Maven distribution vào wrapper cache riêng. Một isolated repository trống ban đầu có thể cần network truy cập Maven Central hoặc mirror nội bộ.
+This repo path applies to Maven artifact resolution **during that run**; it does not change where the Wrapper downloads the Maven distribution into its own wrapper cache. An initially empty isolated repository may require network access to Maven Central or an internal mirror.
 
 ### Windows PowerShell
 
@@ -1062,31 +1062,31 @@ Ví dụ chạy với isolated repo trên Unix-like:
 .\mvnw.cmd -B -ntp "-Dmaven.repo.local=$env:TEMP\repro-lab-m2" clean verify
 ~~~
 
-Đừng xóa toàn bộ `~/.m2/repository` của người khác chỉ để tái hiện lỗi; một isolated local repo có kiểm soát an toàn hơn.
+Do not delete someone else's entire `~/.m2/repository` just to reproduce a bug; a controlled isolated local repo is safer.
 
-## 28. Cố định dependency graph bằng báo cáo có thể review
+## 28. Capturing the Dependency Graph via Reviewable Reports
 
-Maven Dependency Plugin cho phép xem dependencies:
+Maven Dependency Plugin lets you inspect dependencies:
 
 ~~~bash
 ./mvnw -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ~~~
 
-Để tập trung vào dependency scope:
+To focus on a dependency scope:
 
 ~~~bash
 ./mvnw -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree -Dscope=runtime
 ~~~
 
-Để ghi báo cáo:
+To write a report:
 
 ~~~bash
 ./mvnw -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree -DoutputFile=target/dependency-tree.txt
 ~~~
 
-Lưu dependency report/SBOM phục vụ review/version updates; nhưng **không gọi file text tree đó là lockfile** nếu build thực tế vẫn tiếp tục resolve dynamic versions từ remote metadata.
+Save dependency reports/SBOMs for reviews/version updates; however, **do not call that text tree file a lockfile** if actual builds continue resolving dynamic versions from remote metadata.
 
-Đối với dự án lớn, có thể dùng SBOM plugins và vulnerability/license checks được pin version, với release process biết cách đối chiếu generated reports. SBOM mô tả components/provenance, không thay thế việc cấu hình Maven versions và repository immutability.
+For larger projects, version-pinned SBOM plugins and vulnerability/license checks can be used, with a release process that compares generated reports. An SBOM describes components/provenance; it does not replace configuring Maven versions and repository immutability.
 
 ### Effective POM
 
@@ -1094,34 +1094,34 @@ Lưu dependency report/SBOM phục vụ review/version updates; nhưng **không 
 ./mvnw -B -ntp help:effective-pom -Doutput=target/effective-pom.xml
 ~~~
 
-Effective POM giúp nhìn versions được kế thừa từ parent/BOM/pluginManagement, nhưng nếu dùng unversioned `help` goal, plugin version resolution là một input riêng. Trong CI nghiêm ngặt nên dùng fully-qualified Help Plugin goal có version đã được duyệt.
+Effective POM shows versions inherited from parent/BOM/`pluginManagement`, though if using an unversioned `help` goal, plugin version resolution is a separate input. In strict CI, use the fully-qualified Help Plugin goal with an approved version.
 
-## 29. Những nguyên nhân khác ngoài bốn lớp versions
+## 29. Other Causes Beyond the Four Version Layers
 
-Ngay cả khi đã pin Wrapper/JDK/plugins/dependencies, những inputs sau vẫn có thể làm binary khác:
+Even after pinning Wrapper/JDK/plugins/dependencies, these inputs can still make binaries differ:
 
-| Input | Ví dụ drift | Cách giảm rủi ro |
+| Input | Drift Example | Risk Mitigation |
 | --- | --- | --- |
-| OS line endings | Windows CRLF, Linux LF | Normalize source/resources trong Git, filtering có kiểm soát |
-| Charset | Default charset khác | Khai báo UTF-8, kiểm tra tool-specific encodings |
-| Locale | Chuyển chữ theo default locale | Dùng `Locale.ROOT` hoặc locale cố định khi phù hợp |
-| Timezone | Timestamp sinh từ local time | UTC, fixed build timestamps |
-| Current clock | `LocalDateTime.now()` ghi vào resource | Tránh nondeterministic generated metadata |
-| Working directory | Absolute paths embedded vào outputs | Tránh nhúng paths, dùng reproducible plugin configuration |
-| Username/hostname | BuildInfo chứa tên người build | Chỉ ghi thông tin ổn định/được phép |
-| Git state | Dirty tree, uncommitted files | Build từ clean tagged commit, record commit |
-| Code generator | Download unpinned schema/CLI | Pin generator version/input checksum |
-| Annotation processing | Processor update | Pin annotation processor versions và execution JDK |
-| File enumeration | Unsorted directory iteration | Sắp thứ tự deterministic |
-| Platform architecture | OS-specific native dependencies | Matrix build theo target platform |
-| Network source | API/server trả dữ liệu mới | Không lấy unversioned dynamic data trong build |
-| Maven settings | Mirror/profiles khác | Cấu hình CI rõ ràng, không hard-code secrets vào Git |
+| OS line endings | Windows CRLF, Linux LF | Normalize sources/resources in Git, controlled filtering |
+| Charset | Different default charset | Declare UTF-8, check tool-specific encodings |
+| Locale | Case conversion using default locale | Use `Locale.ROOT` or explicit locale where appropriate |
+| Timezone | Timestamps generated from local time | UTC, fixed build timestamps |
+| Current clock | `LocalDateTime.now()` written to resource | Avoid nondeterministic generated metadata |
+| Working directory | Absolute paths embedded in outputs | Avoid embedding paths, use reproducible plugin config |
+| Username/hostname | BuildInfo includes builder's name | Record only stable/permitted info |
+| Git state | Dirty tree, uncommitted files | Build from clean tagged commit, record commit |
+| Code generator | Downloading unpinned schema/CLI | Pin generator version/input checksum |
+| Annotation processing | Processor updates | Pin annotation processor versions and execution JDK |
+| File enumeration | Unsorted directory iteration | Sort deterministically |
+| Platform architecture | OS-specific native dependencies | Matrix build per target platform |
+| Network source | API/server returns fresh data | Do not fetch unversioned dynamic data during build |
+| Maven settings | Different mirrors/profiles | Explicit CI config, do not hardcode secrets in Git |
 
-Độ tái lập của binary còn bị giới hạn bởi phần yếu nhất của toàn chuỗi inputs. Một team cần **thực sự chạy artifact comparison**, không chỉ tick checklist.
+Binary reproducibility is limited by the weakest link in the input chain. A team must **actually run artifact comparisons**, not just tick a checklist.
 
-## 30. Wrapper và Maven properties: đừng nhầm những đường dẫn .mvn
+## 30. Wrapper and Maven Properties: Do Not Confuse `.mvn` Paths
 
-Các files có vai trò khác nhau:
+Different files serve different roles:
 
 ~~~text
 .mvn/wrapper/maven-wrapper.properties
@@ -1132,38 +1132,38 @@ Các files có vai trò khác nhau:
 pom.xml
 ~~~
 
-- `maven-wrapper.properties`: Maven distribution URL/version và checksum.
-- `.mvn/maven.config`: Maven command-line options mặc định của project; có thể chứa flags thống nhất, không nên chứa secrets.
-- `.mvn/jvm.config`: JVM options dùng khi chạy Maven theo launcher support.
-- `~/.m2/settings.xml`: Maven user settings, mirrors, proxies, credentials, local repo và profiles.
-- `~/.m2/toolchains.xml`: ánh xạ toolchains JDK và installation paths.
+- `maven-wrapper.properties`: Maven distribution URL/version and checksum.
+- `.mvn/maven.config`: project default Maven command-line options; can hold consistent flags, should not hold secrets.
+- `.mvn/jvm.config`: JVM options used when running Maven per launcher support.
+- `~/.m2/settings.xml`: Maven user settings, mirrors, proxies, credentials, local repo, and profiles.
+- `~/.m2/toolchains.xml`: maps JDK toolchains and installation paths.
 - `pom.xml`: project model, plugins/dependencies/lifecycle.
 
-**Không nhét JDK installation path của một developer vào Maven Wrapper properties** để giả vờ khóa JDK: Wrapper và Toolchains/config môi trường phục vụ hai việc khác nhau.
+**Do not put a developer's JDK installation path into Maven Wrapper properties** to pretend to lock the JDK: Wrapper and Toolchains/environment config serve two different purposes.
 
-## 31. Phân biệt JDK chạy tests và bytecode target
+## 31. Distinguishing the JDK Running Tests from the Bytecode Target
 
-Mô hình:
+Model:
 
 ~~~text
 JDK 17 runs Maven
         |
         +-- Compiler Plugin --release 17 -> classfile major 61
         |
-        +-- Surefire Plugin -> fork JVM/test runtime theo cấu hình
+        +-- Surefire Plugin -> fork JVM/test runtime per configuration
         |
         +-- Jar Plugin -> ZIP artifact
 ~~~
 
-Nếu Maven được chạy trên JDK17 và Surefire dùng runtime mặc định trong lab, tests chạy trên JVM tương thích JDK17. Nhưng trong project thật, Surefire có thể cấu hình `jdkToolchain` hoặc fork khác; verify actual test logs khi cần.
+If Maven runs on JDK 17 and Surefire uses the default runtime in the lab, tests run on a JDK 17-compatible JVM. In real projects, however, Surefire can configure `jdkToolchain` or a different fork; verify actual test logs when needed.
 
-Khi CI chạy Maven trên JDK21 nhưng compiler toolchain dùng 17, Enforcer `requireJavaVersion [17,18)` sẽ ngăn build theo **Maven runtime JDK**, dù compiler dùng 17. Nếu đây là thiết kế có chủ đích, điều chỉnh Enforcer policy theo **Maven launcher** và dùng toolchain selection để ghim compiler/test JDK riêng.
+When CI runs Maven on JDK 21 while the compiler toolchain uses 17, Enforcer `requireJavaVersion [17,18)` will block the build based on the **Maven runtime JDK**, even if the compiler uses 17. If this is an intentional design, adjust the Enforcer policy for the **Maven launcher** and use toolchain selection to pin compiler/test JDKs separately.
 
-**Không giảm yêu cầu Enforcer tùy tiện** khi chỉ vì máy local đang có JDK21; hãy quyết định toolchain policy nhất quán.
+**Do not arbitrarily relax Enforcer requirements** just because a local machine has JDK 21; decide on a consistent toolchain policy.
 
-## 32. Multi-module: nên đặt phiên bản ở parent nào?
+## 32. Multi-Module: Which Parent Should Hold Versions?
 
-Giả sử:
+Suppose:
 
 ~~~text
 platform/
@@ -1172,35 +1172,35 @@ platform/
 └── app/pom.xml           jar
 ~~~
 
-Phổ biến nhất:
+Most common setup:
 
-1. Wrapper tại root platform; CI chạy `./mvnw` từ root.
-2. Parent POM đặt `maven.compiler.release`, `project.build.outputTimestamp` và version properties.
-3. Parent `dependencyManagement` pin shared library versions.
-4. Parent `pluginManagement` pin shared plugin versions.
-5. Enforcer Plugin execution trong `build/plugins` được kế thừa vào child modules nếu policy áp dụng cho tất cả.
-6. Child POM khai báo dependencies/plugins thực sự dùng, tránh tự chọn versions khác không cần thiết.
-7. CI build **đúng reactor selection**; `-N` chỉ kiểm tra root POM, không phải tất cả child projects.
+1. Wrapper at the platform root; CI runs `./mvnw` from the root.
+2. Parent POM sets `maven.compiler.release`, `project.build.outputTimestamp`, and version properties.
+3. Parent `dependencyManagement` pins shared library versions.
+4. Parent `pluginManagement` pins shared plugin versions.
+5. Enforcer Plugin execution in `build/plugins` is inherited by child modules if the policy applies to all.
+6. Child POMs declare the dependencies/plugins they actually use, avoiding unnecessary custom version overrides.
+7. CI builds **the right reactor selection**; `-N` only checks the root POM, not all child projects.
 
-**Không nhầm**: parent có `<modules>` chỉ liệt kê các modules, không làm app tự có core trên classpath; child dependency phải khai báo đúng.
+**Do not confuse**: a parent having `<modules>` only lists modules—it does not put `core` onto `app`'s classpath; child dependencies must be declared properly.
 
-Khi muốn build riêng app cùng những reactor dependencies đang sửa:
+When building `app` specifically along with modified reactor dependencies:
 
 ~~~bash
 ./mvnw -B -ntp -pl :app -am clean verify
 ~~~
 
-Khi muốn build/test toàn bộ modules:
+When building/testing all modules:
 
 ~~~bash
 ./mvnw -B -ntp clean verify
 ~~~
 
-**Cùng một Wrapper và parent POM giúp giảm drift**, nhưng các child profiles/overrides vẫn phải được review.
+**A shared Wrapper and parent POM reduce drift**, though child profiles/overrides must still be reviewed.
 
-## 33. Negative test: cố tình dùng sai JDK
+## 33. Negative Test: Intentionally Using the Wrong JDK
 
-Với POM lab đã có:
+With the lab POM:
 
 ~~~xml
 <requireJavaVersion>
@@ -1208,28 +1208,28 @@ Với POM lab đã có:
 </requireJavaVersion>
 ~~~
 
-Giả sử bạn chạy Maven từ JDK21:
+Suppose you run Maven from JDK 21:
 
 ~~~bash
 ./mvnw -B -ntp validate
 ~~~
 
-Enforcer phải báo vi phạm requireJavaVersion và build fail ở `validate`.
+Enforcer must report a `requireJavaVersion` violation and fail the build at `validate`.
 
-Đó là hành vi **mong muốn** trong một quality gate: không âm thầm tạo artifact bằng toolchain ngoài chính sách.
+That is the **desired** behavior of a quality gate: do not silently produce artifacts using an out-of-policy toolchain.
 
-### Cách sửa
+### How to Fix
 
-- Đặt JDK17 đã được cài và kiểm chứng vào `JAVA_HOME`/PATH cho Maven launcher.
-- Hoặc dùng CI image JDK17 được ghim.
-- Hoặc nếu chủ đích Maven runtime là JDK21 nhưng compiler toolchain là 17, thiết kế Toolchains/Enforcer policy đúng và verify từng plugin.
-- Không bỏ `requireJavaVersion` vĩnh viễn chỉ để job xanh.
+- Set an installed and verified JDK 17 in `JAVA_HOME`/PATH for the Maven launcher.
+- Or use a pinned JDK 17 CI image.
+- Or if Maven runtime is intentionally JDK 21 while the compiler toolchain is 17, design the Toolchains/Enforcer policy properly and verify each plugin.
+- Do not permanently remove `requireJavaVersion` just to make a job green.
 
-**Không đặt giá trị JAVA_HOME giả**: chỉ sử dụng đường dẫn thật của JDK17 trên host.
+**Do not set a dummy `JAVA_HOME` value**: only use the actual path of JDK 17 on the host.
 
-## 34. Negative test: cố tình dùng Maven sai version
+## 34. Negative Test: Intentionally Using the Wrong Maven Version
 
-Wrapper muốn Maven 3.9.9; POM có:
+The Wrapper targets Maven 3.9.9; the POM has:
 
 ~~~xml
 <requireMavenVersion>
@@ -1237,48 +1237,48 @@ Wrapper muốn Maven 3.9.9; POM có:
 </requireMavenVersion>
 ~~~
 
-Nếu developer bỏ qua `mvnw` và dùng một `mvn` khác trên PATH, Enforcer có thể FAIL.
+If a developer bypasses `mvnw` and invokes a different `mvn` on PATH, Enforcer can FAIL.
 
-Điều này cho thấy **Wrapper + Enforcer phối hợp**:
+This illustrates **Wrapper + Enforcer working together**:
 
-- Wrapper cung cấp đúng version một cách thuận tiện.
-- Enforcer đảm bảo phiên bản khác không lọt qua quality gate.
+- The Wrapper conveniently provides the exact version.
+- Enforcer ensures other versions do not slip past the quality gate.
 
-Trong CI nên dùng `./mvnw`/`mvnw.cmd`; Enforcer là guardrail bổ sung, không phải trình cài Maven.
+CI should invoke `./mvnw`/`mvnw.cmd`; Enforcer is an additional guardrail, not a Maven installer.
 
-## 35. Negative test: thay một dependency version
+## 35. Negative Test: Changing a Dependency Version
 
-Trong POM lab, đổi:
+In the lab POM, change:
 
 ~~~xml
 <commons-lang3.version>3.14.0</commons-lang3.version>
 ~~~
 
-thành một **phiên bản release hợp lệ khác**, rồi rebuild. Java code có thể vẫn in:
+to another **valid release version**, then rebuild. The Java code may still print:
 
 ~~~text
 repro-lab:STABLE
 ~~~
 
-nhưng JAR hash **không nhất thiết** khác: main application JAR bình thường chứa **code ứng dụng**, không tự nhúng Commons Lang. Vì bytecode class App tham chiếu library API có thể giống hệt giữa hai versions, main JAR có thể vẫn byte-identical mặc dù runtime resolved dependency khác.
+and the JAR hash **does not necessarily** change: a normal main application JAR contains **application code**, not an embedded Commons Lang. Since the bytecode of class `App` referencing the library API can be identical across two versions, the main JAR can remain byte-identical even though the runtime resolved dependency differs.
 
-Đây là một **điểm rất quan trọng**:
+This is a **very important point**:
 
-**SHA-256 của một plain JAR trùng nhau không chứng minh dependency graph/runtime classpath trùng nhau.**
+**Matching SHA-256 hashes of a plain JAR do not prove identical dependency graphs or runtime classpaths.**
 
-Để kiểm tra đầy đủ release inputs, phải kiểm soát cả:
+To fully verify release inputs, you must control all of:
 
 - Main artifact hash.
 - Effective dependency graph/BOM versions.
 - Runtime dependencies/distribution.
 - Parent/settings/plugin versions.
-- Binary/SBOM/provenance của published release.
+- Binary/SBOM/provenance of the published release.
 
-Một fat JAR có nhúng dependencies sẽ có những khả năng thay đổi hash khác so với plain JAR; không áp dụng một kết luận cho mọi packaging strategy.
+A fat JAR that embeds dependencies has different hash-change characteristics than a plain JAR; do not apply one conclusion across all packaging strategies.
 
-## 36. Xử lý phụ thuộc trùng và convergence
+## 36. Handling Duplicate Dependencies and Convergence
 
-Khi project có:
+When a project has:
 
 ~~~text
 app
@@ -1286,64 +1286,64 @@ app
 └── helper-b:2.0 → api:2.1
 ~~~
 
-Maven có thể chọn `api` version theo mediation; Enforcer `dependencyConvergence` sẽ báo khi các paths không thống nhất.
+Maven picks an `api` version via mediation; Enforcer `dependencyConvergence` will report when paths disagree.
 
-Nhưng convergence **không tự giải quyết**:
+However, convergence **does not automatically resolve**:
 
-- Hai declarations lặp cùng GA/type/classifier trong POM.
-- Hai JAR khác coordinates chứa cùng fully-qualified class.
-- Artifact/version có lỗ hổng bảo mật.
-- Plugin dependency không được pin.
-- SNAPSHOT nội dung thay đổi qua thời gian.
+- Duplicate declarations with the same GA/type/classifier in a POM.
+- Two JARs with different coordinates containing the same fully-qualified class.
+- Artifacts/versions with security vulnerabilities.
+- Unpinned plugin dependencies.
+- `SNAPSHOT` contents changing over time.
 
-Cần các rules/công cụ riêng: `banDuplicatePomDependencyVersions`, `bannedDependencies`, MojoHaus Extra Enforcer Rules `banDuplicateClasses`, vulnerability scanning, SBOM, plugin version policy.
+Separate rules/tools are needed: `banDuplicatePomDependencyVersions`, `bannedDependencies`, MojoHaus Extra Enforcer Rules `banDuplicateClasses`, vulnerability scanning, SBOMs, and plugin version policies.
 
-**Không “sửa” mọi lỗi bằng cách thêm `<excludes>*</excludes>` quá rộng** trong convergence rule. Ngoại lệ càng rộng thì cổng chất lượng càng mất ý nghĩa.
+**Do not "fix" every error by adding overly broad `<excludes>*</excludes>`** in convergence rules. The broader the exceptions, the less meaningful the quality gate becomes.
 
-## 37. Khi nào cần hash cả Wrapper distribution và dependencies?
+## 37. When Should Both Wrapper Distribution and Dependencies Be Hashed?
 
-Có hai mục tiêu:
+There are two goals:
 
-**Integrity của build tools**: dự án có thể ghi SHA-256 hợp lệ của Maven distribution trong Wrapper properties; CI image cũng được pin digest.
+**Integrity of build tools**: a project can record a valid SHA-256 of the Maven distribution in Wrapper properties; CI images are also digest-pinned.
 
-**Integrity của artifacts được resolve**: Maven/Resolver/repository manager có cơ chế checksum và metadata; release pipeline nên dùng trusted repositories, immutable releases, signature/provenance policies và tránh artifact uploads từ nguồn không đáng tin.
+**Integrity of resolved artifacts**: Maven/Resolver/repository managers provide checksum and metadata mechanisms; release pipelines should use trusted repositories, immutable releases, signature/provenance policies, and avoid artifact uploads from untrusted sources.
 
-Chỉ ghi:
+Simply writing:
 
 ~~~text
 maven=3.9.9
 commons-lang3=3.14.0
 ~~~
 
-chưa đảm bảo file bytes tải về từ mirror A và mirror B là cùng một binary. Version pin cần đi cùng repository governance.
+does not guarantee that file bytes downloaded from mirror A and mirror B are the same binary. Version pinning must go hand in hand with repository governance.
 
-**Cẩn thận với việc tạo checksum**: hash từ file bạn vừa tải về có thể hữu ích để phát hiện thay đổi sau đó, nhưng để xác nhận authenticity cần một digest/chữ ký từ nguồn đáng tin cậy hoặc artifact provenance được xác minh.
+**Be careful when generating checksums**: hashing a file you just downloaded can help detect subsequent changes, but confirming authenticity requires a digest/signature from a trusted source or verified artifact provenance.
 
-## 38. Release build và development build khác nhau về chính sách
+## 38. Release Builds vs. Development Builds Differ in Policy
 
 Development:
 
-- Có thể cho phép SNAPSHOT để thử integration giữa các teams.
-- Cache giúp tăng tốc local build.
-- Có thể dùng Maven/JDK preview trong branch riêng.
-- Có thể cho phép plugin experiments theo review.
+- May allow SNAPSHOTs for cross-team integration testing.
+- Caching speeds up local builds.
+- May allow preview Maven/JDK in separate branches.
+- May allow reviewed plugin experiments.
 
 Release:
 
-- Ghim Maven Wrapper/JDK/plugin versions.
-- Ghim toàn bộ relevant release dependencies và BOM versions.
-- Bảo đảm snapshot/range policy phù hợp, tránh floating inputs.
-- Build trên clean source revision, controlled CI image.
-- Tạo và lưu checksums/SBOM/provenance.
-- Chạy tests/integration/packaging validation.
+- Pin Maven Wrapper/JDK/plugin versions.
+- Pin all relevant release dependencies and BOM versions.
+- Ensure proper snapshot/range policies, avoiding floating inputs.
+- Build on a clean source revision in a controlled CI image.
+- Generate and store checksums/SBOM/provenance.
+- Run tests/integration/packaging validation.
 - Publish immutable release coordinates.
-- Kiểm chứng artifact có thể được independent rebuild.
+- Verify the artifact can be independently rebuilt.
 
-**Không dùng một rule cấm SNAPSHOT không có ngoại lệ cho tất cả branches** nếu workflow development thực sự phụ thuộc snapshot artifacts; phải phân tách profiles/CI policy rõ ràng và vẫn enforce strict rules cho release.
+**Do not apply an exceptionless SNAPSHOT ban across all branches** if the development workflow genuinely depends on snapshot artifacts; cleanly separate profiles/CI policies while enforcing strict rules for releases.
 
-## 39. CI workflow: những bước nên ghi lại
+## 39. CI Workflow: Steps Worth Recording
 
-Một pipeline đáng tin có thể:
+A reliable pipeline can:
 
 ~~~text
 Checkout immutable commit/tag
@@ -1375,202 +1375,202 @@ Record JAR SHA-256 + dependency tree/SBOM
 Publish artifact with provenance
 ~~~
 
-**Không nên dựa vào plugin goals chỉ chạy trực tiếp mà không ghim version**. Ví dụ muốn xuất dependency tree trong CI, gọi fully qualified goal:
+**Do not rely on directly invoked plugin goals without pinning versions**. For example, to export the dependency tree in CI, call the fully-qualified goal:
 
 ~~~bash
 ./mvnw -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree -DoutputFile=target/dependency-tree.txt
 ~~~
 
-Nếu pipeline uses generated code/protobuf, pin thêm generator/plugin versions và input schemas/tool binaries. Nếu pipeline builds container image, pin base image digest và kiểm soát layer metadata theo công cụ tương ứng.
+If the pipeline uses generated code/protobuf, also pin generator/plugin versions and input schemas/tool binaries. If the pipeline builds container images, pin base image digests and control layer metadata with the corresponding tools.
 
-## 40. Checklist trước khi nói build “reproducible”
+## 40. Checklist Before Calling a Build "Reproducible"
 
-- [ ] Wrapper scripts/properties nằm trong Git và được review.
-- [ ] Wrapper dùng phiên bản Maven được ghim, ví dụ 3.9.9.
-- [ ] Maven distribution checksum có giá trị thật từ nguồn đáng tin và đã được verify.
-- [ ] Team dùng `./mvnw` hoặc `mvnw.cmd`, không tùy tiện dùng `mvn`.
-- [ ] JDK Maven runtime version/range được kiểm tra bằng Enforcer hoặc CI.
-- [ ] JDK vendor/patch/container image được pin nếu release cần exact environment.
-- [ ] `maven.compiler.release` được khai báo rõ.
-- [ ] Nếu Toolchains được dùng, compiler/test plugins thật sự nhận toolchain mong muốn.
-- [ ] Maven Compiler/Surefire/Resources/JAR/Clean versions được ghim.
-- [ ] Plugin versions của những goals chạy trực tiếp trong CI cũng được ghim.
-- [ ] Nếu dùng Enforcer requirePluginVersions, các default lifecycle plugins đã được kiểm kê đầy đủ.
-- [ ] Direct dependencies có versions tường minh hoặc managed versions.
-- [ ] BOM/dependencyManagement versions được ghim và review.
-- [ ] Không có ranges/LATEST/RELEASE/SNAPSHOT ngoài policy cho phép.
-- [ ] Resolved dependency tree được lưu/so sánh ở những thay đổi quan trọng.
-- [ ] Các test/integration plugins và code generators được pin versions.
-- [ ] Active profiles và Maven settings/mirrors được kiểm soát.
-- [ ] Repository releases là immutable, checksums/provenance được xác minh.
-- [ ] Encoding/locale/timezone có thiết lập rõ khi ảnh hưởng output.
-- [ ] `project.build.outputTimestamp` có giá trị cố định hoặc dùng reproducible mode tương đương.
-- [ ] Không nhúng timestamps/hostname/current path ngẫu nhiên vào generated files.
-- [ ] Source revision clean/immutable được ghi lại.
-- [ ] Có phép kiểm tra hash JAR/ZIP giữa các build.
-- [ ] Không kết luận runtime dependency graph giống chỉ vì plain JAR hash trùng.
-- [ ] Có kiểm chứng independent rebuild khi chuẩn bị release quan trọng.
-- [ ] Xử lý hash mismatch bằng diffoscope/artifact comparison.
-- [ ] CI logs ghi Maven/JDK/build image versions và SHA-256 của artifacts.
-- [ ] Nâng versions theo kế hoạch bảo mật và kiểm tra regression.
-- [ ] Team phân biệt bit-identical artifact với functional equivalence.
-- [ ] Không tự xóa Maven cache trên máy người khác khi điều tra drift.
+- [ ] Wrapper scripts/properties are in Git and reviewed.
+- [ ] Wrapper uses a pinned Maven version, e.g., 3.9.9.
+- [ ] Maven distribution checksum has a real value from a trusted source and is verified.
+- [ ] Team uses `./mvnw` or `mvnw.cmd`, not arbitrary `mvn`.
+- [ ] JDK Maven runtime version/range is checked via Enforcer or CI.
+- [ ] JDK vendor/patch/container image is pinned if the release requires an exact environment.
+- [ ] `maven.compiler.release` is explicitly declared.
+- [ ] If Toolchains are used, compiler/test plugins actually pick up the intended toolchain.
+- [ ] Maven Compiler/Surefire/Resources/JAR/Clean versions are pinned.
+- [ ] Plugin versions for goals invoked directly in CI are also pinned.
+- [ ] If using Enforcer `requirePluginVersions`, default lifecycle plugins are fully inventoried.
+- [ ] Direct dependencies have explicit or managed versions.
+- [ ] BOM/`dependencyManagement` versions are pinned and reviewed.
+- [ ] No ranges/`LATEST`/`RELEASE`/`SNAPSHOT` outside allowed policy.
+- [ ] Resolved dependency tree is saved/compared on significant changes.
+- [ ] Test/integration plugins and code generators have pinned versions.
+- [ ] Active profiles and Maven settings/mirrors are controlled.
+- [ ] Repository releases are immutable, and checksums/provenance are verified.
+- [ ] Encoding/locale/timezone are explicitly set where they affect output.
+- [ ] `project.build.outputTimestamp` has a fixed value or equivalent reproducible mode is used.
+- [ ] No random timestamps/hostname/current path are embedded in generated files.
+- [ ] Clean/immutable source revision is recorded.
+- [ ] JAR/ZIP hashes are compared across builds.
+- [ ] Do not conclude runtime dependency graphs match solely because plain JAR hashes match.
+- [ ] Independent rebuild verification is performed when preparing critical releases.
+- [ ] Hash mismatches are diagnosed with `diffoscope`/artifact comparison.
+- [ ] CI logs record Maven/JDK/build image versions and artifact SHA-256s.
+- [ ] Versions are upgraded on a security schedule with regression testing.
+- [ ] Team distinguishes bit-identical artifacts from functional equivalence.
+- [ ] Do not delete another person's Maven cache when investigating drift.
 
-## 41. Những lỗi thường gặp và cách xử lý
+## 41. Common Issues and How to Handle Them
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Local pass, CI fail vì Java API | JDK runtime/compile khác nhau | Ghim CI JDK, `release`, Enforcer |
-| Wrapper chạy Maven đúng nhưng Java sai | Wrapper không cài JDK | Cấu hình JAVA_HOME/CI image/Toolchains |
-| Maven 3.9.9 Wrapper nhưng IDE dùng Maven khác | IDE bypasses Wrapper | Chỉ định IDE dùng Maven Wrapper |
-| Plugin tự tăng version | Plugin thiếu version pin hoặc dùng LATEST | Khai báo plugin version cụ thể |
-| Parent có pluginManagement mà Enforcer không chạy | Plugin chưa được kích hoạt | Đặt Enforcer trong build/plugins và bind execution |
-| Dependency graph khác giữa hai lần build | Ranges/SNAPSHOT/metadata/repo khác | Pin versions, BOM, mirror, scan tree |
-| Maven build thành công nhưng JAR hash khác | Timestamp/manifest/generated resource | `outputTimestamp`, diffoscope, fix generator |
-| JAR hash trùng nhưng app runtime khác | Plain JAR không đóng transitive dependencies | Đối chiếu dependency tree/runtime classpath |
-| `./mvnw` trên Linux Permission denied | Script chưa executable | Commit executable bit và `chmod +x mvnw` |
-| Windows không chạy `./mvnw` | Shell không dùng Unix script | Dùng `.\mvnw.cmd` |
-| Wrapper tải distribution thất bại | Network/proxy/checksum/URL | Kiểm tra trusted URL, proxy và checksum |
-| `-o` offline fail | Cache thiếu plugin/dependency/distribution | Populate cache từ trusted repos |
-| Enforcer Java 17 fail khi chạy Maven 21 | requireJavaVersion kiểm tra runtime JDK | Chọn policy runtime/Toolchains nhất quán |
-| requirePluginVersions gây fail nhiều plugin | Chưa ghim lifecycle defaults | Bổ sung versions, không skip lâu dài |
-| ZIP entry timestamp thay đổi | Archiver plugin không dùng reproducible mode | Upgrade plugin, outputTimestamp |
-| JAR chênh trên Windows vs Linux | Newlines/encoding/file iteration | Normalize resources và test cross-platform |
-| JAR chênh giữa two CI jobs | Build image/locale/time zone khác | Pin image digest và environment |
-| Test ngẫu nhiên fail | Locale/timezone/order/external services | Isolate tests và remove nondeterminism |
-| Dependency tree chỉ parent, không child | Chạy goal sai project | Dùng `-f` hoặc `-pl` cho module cụ thể |
-| Ghim SNAPSHOT nhưng binary vẫn đổi | SNAPSHOT là mutable logical version | Dùng releases/immutable artifact với digest |
-| Phát hành lại cùng GAV nhưng binary khác | Release repository cho phép overwrite | Enforce immutability/versioning |
-| CI hash so trước/sau ở cùng cache | Chưa độc lập về input | Rebuild thứ hai trên fresh controlled env |
-| Maven plugin đọc system clock | Plugin chưa reproducible | Upgrade/plugin config hoặc loại timestamp |
-| Build dùng credentials không thuộc CI | settings khác nhau | Secret manager, explicit settings/profiles |
+| Local passes, CI fails on Java API | Runtime/compile JDK mismatch | Pin CI JDK, `release`, Enforcer |
+| Wrapper runs right Maven but wrong Java | Wrapper does not install JDK | Configure `JAVA_HOME`/CI image/Toolchains |
+| Maven 3.9.9 Wrapper yet IDE uses another Maven | IDE bypasses Wrapper | Point IDE to Maven Wrapper |
+| Plugin version drifts upward | Missing plugin version pin or using `LATEST` | Declare explicit plugin version |
+| Parent has `pluginManagement` yet Enforcer doesn't run | Plugin not activated | Put Enforcer in `build/plugins` and bind execution |
+| Dependency graph differs between two builds | Different ranges/SNAPSHOT/metadata/repo | Pin versions, BOM, mirror, scan tree |
+| Maven build succeeds yet JAR hash differs | Timestamp/manifest/generated resource | `outputTimestamp`, `diffoscope`, fix generator |
+| JAR hash matches yet app runtime differs | Plain JAR does not bundle transitive deps | Compare dependency tree/runtime classpath |
+| `./mvnw` on Linux Permission denied | Script not executable | Commit executable bit and `chmod +x mvnw` |
+| Windows cannot run `./mvnw` | Shell does not use Unix script | Use `.\mvnw.cmd` |
+| Wrapper fails to download distribution | Network/proxy/checksum/URL | Check trusted URL, proxy, and checksum |
+| `-o` offline fails | Cache missing plugin/dependency/distribution | Populate cache from trusted repos |
+| Enforcer Java 17 fails when running Maven 21 | `requireJavaVersion` checks runtime JDK | Pick consistent runtime/Toolchains policy |
+| `requirePluginVersions` fails many plugins | Lifecycle defaults unpinned | Add versions, do not skip long-term |
+| ZIP entry timestamps change | Archiver plugin not using reproducible mode | Upgrade plugin, `outputTimestamp` |
+| JAR differs on Windows vs. Linux | Newlines/encoding/file iteration | Normalize resources and test cross-platform |
+| JAR differs between two CI jobs | Different build image/locale/timezone | Pin image digest and environment |
+| Flaky test failures | Locale/timezone/order/external services | Isolate tests and remove nondeterminism |
+| Dependency tree shows parent only, not child | Goal run on wrong project | Use `-f` or `-pl` for target module |
+| Pinned SNAPSHOT yet binary changes | SNAPSHOT is a mutable logical version | Use releases/immutable artifacts with digests |
+| Republished same GAV yet binary differs | Release repository allows overwrite | Enforce immutability/versioning |
+| CI compares before/after hashes in same cache | Not independent in inputs | Run second rebuild in fresh controlled env |
+| Maven plugin reads system clock | Plugin not reproducible | Upgrade/configure plugin or remove timestamp |
+| Build uses credentials outside CI | Different settings | Secret manager, explicit settings/profiles |
 
-## 42. Bài tập có đáp án
+## 42. Exercises with Answers
 
-1. **Wrapper giúp cố định gì?**  
-   **Đáp án:** Maven distribution/version và cơ chế launcher cho project.
+1. **What does the Wrapper pin?**  
+   **Answer:** Maven distribution/version and the launcher mechanism for the project.
 
-2. **Wrapper có tự cài JDK17 không?**  
-   **Đáp án:** Không.
+2. **Does the Wrapper automatically install JDK 17?**  
+   **Answer:** No.
 
-3. **Lệnh tạo Wrapper pin Maven 3.9.9 trong bài?**  
-   **Đáp án:** `mvn -N org.apache.maven.plugins:maven-wrapper-plugin:3.3.4:wrapper -Dmaven=3.9.9 -Dtype=only-script`.
+3. **Command in this lesson to generate a Wrapper pinned to Maven 3.9.9?**  
+   **Answer:** `mvn -N org.apache.maven.plugins:maven-wrapper-plugin:3.3.4:wrapper -Dmaven=3.9.9 -Dtype=only-script`.
 
-4. **Với Wrapper only-script, có bắt buộc commit maven-wrapper.jar không?**  
-   **Đáp án:** Không; implementation này không cần wrapper JAR.
+4. **With an `only-script` Wrapper, is committing `maven-wrapper.jar` required?**  
+   **Answer:** No; this implementation does not require a wrapper JAR.
 
-5. **File nào chứa Maven distribution URL?**  
-   **Đáp án:** `.mvn/wrapper/maven-wrapper.properties`.
+5. **Which file stores the Maven distribution URL?**  
+   **Answer:** `.mvn/wrapper/maven-wrapper.properties`.
 
-6. **Checksum property nào kiểm tra Maven distribution?**  
-   **Đáp án:** `distributionSha256Sum`.
+6. **Which checksum property verifies the Maven distribution?**  
+   **Answer:** `distributionSha256Sum`.
 
-7. **Có nên nhập `distributionSha256Sum=...` nguyên văn?**  
-   **Đáp án:** Không; cần hash SHA-256 thật đã verify từ trusted source.
+7. **Should you enter `distributionSha256Sum=...` literally?**  
+   **Answer:** No; a real SHA-256 hash verified from a trusted source is required.
 
-8. **Maven runtime JDK khác compiler release thế nào?**  
-   **Đáp án:** Runtime chạy Maven/plugins; release chọn Java API/classfile target.
+8. **How does the Maven runtime JDK differ from compiler `release`?**  
+   **Answer:** Runtime executes Maven/plugins; `release` selects the Java API/classfile target.
 
-9. **`maven.compiler.release=17` có bảo đảm Maven chạy trên JDK17?**  
-   **Đáp án:** Không.
+9. **Does `maven.compiler.release=17` guarantee Maven runs on JDK 17?**  
+   **Answer:** No.
 
-10. **Enforcer rule khóa Maven runtime?**  
-    **Đáp án:** `requireMavenVersion`.
+10. **Enforcer rule that locks Maven runtime?**  
+    **Answer:** `requireMavenVersion`.
 
-11. **Enforcer rule khóa Java runtime?**  
-    **Đáp án:** `requireJavaVersion`.
+11. **Enforcer rule that locks Java runtime?**  
+    **Answer:** `requireJavaVersion`.
 
-12. **`[17,18)` có ghim exact JDK patch không?**  
-    **Đáp án:** Không, chỉ range cho major 17.
+12. **Does `[17,18)` pin an exact JDK patch?**  
+    **Answer:** No, only the range for major version 17.
 
-13. **Toolchains giúp gì?**  
-    **Đáp án:** Chọn JDK cho plugins hỗ trợ toolchains, có thể khác Maven runtime.
+13. **What do Toolchains help with?**  
+    **Answer:** Selecting a JDK for toolchain-aware plugins, potentially different from the Maven runtime.
 
-14. **Plugin nào biên dịch mã Java?**  
-    **Đáp án:** Maven Compiler Plugin.
+14. **Which plugin compiles Java code?**  
+    **Answer:** Maven Compiler Plugin.
 
-15. **Plugin nào chạy unit tests của lab?**  
-    **Đáp án:** Maven Surefire Plugin.
+15. **Which plugin runs the lab's unit tests?**  
+    **Answer:** Maven Surefire Plugin.
 
-16. **pluginManagement có tự chạy mọi plugin?**  
-    **Đáp án:** Không; nó quản lý versions/configuration khi plugins được sử dụng.
+16. **Does `pluginManagement` automatically execute every plugin?**  
+    **Answer:** No; it manages versions/configuration when plugins are used.
 
-17. **Rule nào phát hiện plugin thiếu version?**  
-    **Đáp án:** `requirePluginVersions`.
+17. **Which rule detects plugins missing a version?**  
+    **Answer:** `requirePluginVersions`.
 
-18. **BOM import dùng type/scope gì trong Maven 3?**  
-    **Đáp án:** `type=pom` và `scope=import` trong dependencyManagement.
+18. **Which `type`/`scope` does a BOM import use in Maven 3?**  
+    **Answer:** `type=pom` and `scope=import` in `dependencyManagement`.
 
-19. **dependencyManagement có tự thêm dependencies không?**  
-    **Đáp án:** Không.
+19. **Does `dependencyManagement` automatically add dependencies?**  
+    **Answer:** No.
 
-20. **Maven 3 có default dependency lockfile bao phủ mọi plugin/transitive version như npm không?**  
-    **Đáp án:** Không.
+20. **Does Maven 3 have a default dependency lockfile covering all plugins/transitive versions like npm?**  
+    **Answer:** No.
 
-21. **Version range `[1.0,2.0)` có lợi cho strict reproducibility không?**  
-    **Đáp án:** Không; nó có thể resolve versions khác khi repository metadata thay đổi.
+21. **Is version range `[1.0,2.0)` good for strict reproducibility?**  
+    **Answer:** No; it can resolve different versions when repository metadata changes.
 
-22. **SNAPSHOT có chắc binary bất biến không?**  
-    **Đáp án:** Không; logical SNAPSHOT version thường mutable.
+22. **Is a `SNAPSHOT` guaranteed to have an immutable binary?**  
+    **Answer:** No; a logical `SNAPSHOT` version is typically mutable.
 
-23. **Rule nào bắt dependency paths hội tụ?**  
-    **Đáp án:** `dependencyConvergence`.
+23. **Which rule checks that dependency paths converge?**  
+    **Answer:** `dependencyConvergence`.
 
-24. **Plugin nào xem resolved dependency tree?**  
-    **Đáp án:** Maven Dependency Plugin, goal `tree`.
+24. **Which plugin inspects the resolved dependency tree?**  
+    **Answer:** Maven Dependency Plugin, goal `tree`.
 
-25. **Property nào giúp fixed ZIP timestamps?**  
-    **Đáp án:** `project.build.outputTimestamp` với plugins hỗ trợ.
+25. **Which property helps fix ZIP timestamps?**  
+    **Answer:** `project.build.outputTimestamp` with supporting plugins.
 
-26. **SHA-256 JAR trùng có chứng minh cùng runtime dependency graph không?**  
-    **Đáp án:** Không, đặc biệt với plain JAR không nhúng dependencies.
+26. **Does an identical JAR SHA-256 prove an identical runtime dependency graph?**  
+    **Answer:** No, especially for a plain JAR that does not bundle dependencies.
 
-27. **Làm sao kiểm tra byte equality của hai build?**  
-    **Đáp án:** Compare artifact bytes hoặc SHA-256 sau hai lần build, rồi independent rebuild khi cần.
+27. **How do you verify byte equality of two builds?**  
+    **Answer:** Compare artifact bytes or SHA-256 across two builds, then run an independent rebuild when needed.
 
-28. **Công cụ nào giúp xem khác biệt sâu trong ZIP/JAR?**  
-    **Đáp án:** `diffoscope`.
+28. **Which tool inspects deep differences inside ZIP/JAR files?**  
+    **Answer:** `diffoscope`.
 
-29. **Java 17 classfile major version thường là bao nhiêu?**  
-    **Đáp án:** 61.
+29. **What is the usual Java 17 classfile major version?**  
+    **Answer:** 61.
 
-30. **Dòng stdout App.main của lab?**  
-    **Đáp án:** `repro-lab:STABLE`.
+30. **What is the stdout line from `App.main` in the lab?**  
+    **Answer:** `repro-lab:STABLE`.
 
-31. **Vì sao không chạy `java -jar` với plain JAR của lab?**  
-    **Đáp án:** Chưa có Main-Class và runtime dependency commons-lang3 không được nhúng.
+31. **Why not run `java -jar` with the lab's plain JAR?**  
+    **Answer:** There is no `Main-Class` and runtime dependency `commons-lang3` is not embedded.
 
-32. **Default locale có thể phá build output thế nào?**  
-    **Đáp án:** Generated text chuyển hoa/thường hoặc format ngày tháng có thể khác.
+32. **How can the default locale break build output?**  
+    **Answer:** Generated text casing or date/number formatting may differ.
 
-33. **Vì sao dùng Locale.ROOT trong App?**  
-    **Đáp án:** Để uppercase không phụ thuộc default locale.
+33. **Why is `Locale.ROOT` used in `App`?**  
+    **Answer:** To keep uppercasing independent of the default locale.
 
-34. **Một clean build cùng local cache có chứng minh independent reproducibility không?**  
-    **Đáp án:** Không; vẫn chia sẻ hidden inputs.
+34. **Does a clean build with the same local cache prove independent reproducibility?**  
+    **Answer:** No; hidden inputs are still shared.
 
-35. **Nguyên tắc cuối của build tái lập?**  
-    **Đáp án:** Ghim tools/plugins/dependencies, kiểm soát môi trường và **xác minh actual artifact bytes/provenance**.
+35. **What is the ultimate principle of reproducible builds?**  
+    **Answer:** Pin tools/plugins/dependencies, control the environment, and **verify actual artifact bytes/provenance**.
 
-## 43. Tài liệu chính thức và nguồn học thêm
+## 43. Official Documentation and Further Learning
 
-- [Apache Maven Wrapper](https://maven.apache.org/tools/wrapper/): công dụng Wrapper, distribution types, scripts, checksum properties.
+- [Apache Maven Wrapper](https://maven.apache.org/tools/wrapper/): Wrapper purpose, distribution types, scripts, checksum properties.
 - [Apache Maven Wrapper Plugin — wrapper:wrapper](https://maven.apache.org/tools/wrapper/maven-wrapper-plugin/wrapper-mojo.html): flags `maven`, `type`, distribution URL, SHA-256.
-- [Apache Maven Wrapper Plugin — Usage](https://maven.apache.org/tools/wrapper/maven-wrapper-plugin/usage.html): các Wrapper variants và initialization.
-- [Apache Maven — Configuring for Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html): `project.build.outputTimestamp`, buildplan, artifact:compare, diffoscope.
-- [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): mediation, BOM, dependencyManagement, scopes.
-- [Apache Maven — Guide to Using Toolchains](https://maven.apache.org/guides/mini/guide-using-toolchains.html): JDK Toolchains, Maven runtime vs compiler.
+- [Apache Maven Wrapper Plugin — Usage](https://maven.apache.org/tools/wrapper/maven-wrapper-plugin/usage.html): Wrapper variants and initialization.
+- [Apache Maven — Configuring for Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html): `project.build.outputTimestamp`, buildplan, `artifact:compare`, `diffoscope`.
+- [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): mediation, BOM, `dependencyManagement`, scopes.
+- [Apache Maven — Guide to Using Toolchains](https://maven.apache.org/guides/mini/guide-using-toolchains.html): JDK Toolchains, Maven runtime vs. compiler.
 - [Apache Maven Toolchains Plugin](https://maven.apache.org/plugins/maven-toolchains-plugin/): toolchain selection/discovery.
-- [Apache Maven Compiler Plugin](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html): `maven.compiler.release` và JDK/compiler semantics.
+- [Apache Maven Compiler Plugin](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html): `maven.compiler.release` and JDK/compiler semantics.
 - [Apache Maven Enforcer Plugin](https://maven.apache.org/enforcer/maven-enforcer-plugin/): build policy gates.
 - [Enforcer — Require Maven Version](https://maven.apache.org/enforcer/enforcer-rules/requireMavenVersion.html): Maven runtime range policy.
 - [Enforcer — Require Java Version](https://maven.apache.org/enforcer/enforcer-rules/requireJavaVersion.html): JDK runtime range policy.
-- [Enforcer — Require Plugin Versions](https://maven.apache.org/enforcer/enforcer-rules/requirePluginVersions.html): banMavenDefaults, banned dynamic plugin versions.
+- [Enforcer — Require Plugin Versions](https://maven.apache.org/enforcer/enforcer-rules/requirePluginVersions.html): `banMavenDefaults`, banned dynamic plugin versions.
 - [Enforcer — Dependency Convergence](https://maven.apache.org/enforcer/enforcer-rules/dependencyConvergence.html): graph conflicts.
-- [Enforcer — Ban Dynamic Versions](https://maven.apache.org/enforcer/enforcer-rules/banDynamicVersions.html): tránh version ranges/SNAPSHOT theo policy.
-- [Enforcer — Require Release Dependencies](https://maven.apache.org/enforcer/enforcer-rules/requireReleaseDeps.html): cấm snapshot dependencies ở release.
+- [Enforcer — Ban Dynamic Versions](https://maven.apache.org/enforcer/enforcer-rules/banDynamicVersions.html): avoiding version ranges/SNAPSHOTs per policy.
+- [Enforcer — Require Release Dependencies](https://maven.apache.org/enforcer/enforcer-rules/requireReleaseDeps.html): banning snapshot dependencies in releases.
 - [Apache Maven Dependency Plugin — tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): resolved dependency tree.
-- [Apache Maven JAR Plugin](https://maven.apache.org/plugins/maven-jar-plugin/): archive packaging và reproducibility options.
+- [Apache Maven JAR Plugin](https://maven.apache.org/plugins/maven-jar-plugin/): archive packaging and reproducibility options.
 - [Apache Maven — Maven Settings Reference](https://maven.apache.org/settings.html): mirrors, repositories, local cache, credentials.
 
-**Kết luận:** Một build tái lập không đến từ một file cấu hình đơn lẻ. **Maven Wrapper** giúp mọi người dùng cùng Maven; **JDK/Toolchains + compiler release** ổn định môi trường và Java target; **plugin versions** ổn định build logic; **BOM/dependencyManagement/Enforcer** kiểm soát resolved dependency graph. Sau đó vẫn phải kiểm soát timestamps, profiles, repositories, generated files và kiểm chứng SHA-256 của artifacts — tốt nhất bằng những rebuild độc lập.
+**Conclusion:** A reproducible build does not come from a single configuration file. **Maven Wrapper** ensures everyone uses the same Maven; **JDK/Toolchains + compiler release** stabilize the environment and Java target; **plugin versions** stabilize build logic; **BOM/`dependencyManagement`/Enforcer** control the resolved dependency graph. Afterward, you must still control timestamps, profiles, repositories, and generated files, and verify artifact SHA-256s—ideally through independent rebuilds.

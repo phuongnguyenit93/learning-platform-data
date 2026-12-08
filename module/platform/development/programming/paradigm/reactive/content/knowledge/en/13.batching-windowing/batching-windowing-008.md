@@ -1,19 +1,19 @@
-# Cửa sổ chồng lấn, khoảng trống và điều kiện đóng cửa sổ
+# Overlapping Windows, Gaps, and Window Closing Conditions
 
-Trong một luồng sự kiện, đôi khi cần chia dữ liệu thành những nhóm liên tiếp để xử lý theo lô, tính thống kê hoặc phát hiện mẫu. Một cửa sổ (*window*) là một publisher con chứa một đoạn phần tử của luồng nguồn. Khác với `buffer`, vốn thu thập phần tử thành một collection rồi phát collection đó, `window` phát ra các publisher con để downstream có thể xử lý dữ liệu trong từng cửa sổ theo kiểu reactive.
+In an event stream, it is sometimes necessary to split data into consecutive groups for batch processing, computing statistics, or pattern detection. A *window* is an inner publisher containing a segment of elements from the source stream. Unlike `buffer`, which collects elements into a collection and then emits that collection, `window` emits inner publishers so downstream can process data in each window reactively.
 
-Khi tạo cửa sổ, cần xác định hai điều: cửa sổ mới bắt đầu khi nào và cửa sổ hiện tại đóng khi nào. Nếu cửa sổ mới bắt đầu trước khi cửa sổ cũ đóng, các cửa sổ chồng lấn và một phần tử có thể xuất hiện trong nhiều cửa sổ. Nếu cửa sổ mới chỉ bắt đầu sau khi cửa sổ cũ đã kết thúc một khoảng, giữa chúng có khoảng trống và một số phần tử không thuộc cửa sổ nào. Reactor hỗ trợ các quy tắc này bằng những toán tử `window` theo kích thước, thời gian, predicate hoặc publisher ranh giới.
+When creating windows, two things must be decided: when a new window opens and when the current window closes. If a new window opens before the old window closes, windows overlap and a single element can appear in multiple windows. If a new window only opens some distance after the previous window has ended, there are gaps between them and some elements belong to no window. Reactor supports these rules via `window` operators by size, time, predicate, or boundary publisher.
 
-## 1. Window tạo Flux lồng nhau
+## 1. Window creates nested Flux streams
 
-Với nguồn `Flux<T>`, toán tử `window` trả về một `Flux<Flux<T>>`: publisher ngoài phát các publisher con, mỗi publisher con đại diện cho một cửa sổ:
+Given a `Flux<T>` source, the `window` operator returns a `Flux<Flux<T>>`: the outer publisher emits inner publishers, each representing one window:
 
 ```java
 Flux<Flux<Integer>> windows = Flux.range(1, 10)
     .window(3);
 ```
 
-`window(3)` chia luồng thành các cửa sổ tối đa ba phần tử. Có thể xử lý từng cửa sổ bằng cách nối một toán tử vào publisher con:
+`window(3)` splits the stream into windows of at most three elements. You can process each window by attaching an operator to the inner publisher:
 
 ```java
 Flux<List<Integer>> batches = Flux.range(1, 10)
@@ -21,25 +21,25 @@ Flux<List<Integer>> batches = Flux.range(1, 10)
     .concatMap(window -> window.collectList());
 ```
 
-Kết quả là các danh sách `[1, 2, 3]`, `[4, 5, 6]`, `[7, 8, 9]` và `[10]`. Cửa sổ cuối cùng vẫn được phát dù chưa đủ ba phần tử vì nguồn đã hoàn tất.
+The result consists of lists `[1, 2, 3]`, `[4, 5, 6]`, `[7, 8, 9]`, and `[10]`. The final window is still emitted even though it has fewer than three elements because the source completed.
 
-`window` phù hợp khi muốn xử lý phần tử theo luồng bên trong từng nhóm, ví dụ đếm số sự kiện, gọi một dịch vụ theo từng nhóm hoặc kết hợp dữ liệu theo cửa sổ. Nếu chỉ cần một `List<T>` sau khi thu thập xong, `buffer` có thể đơn giản hơn. Với `window`, mỗi cửa sổ là một publisher nên có thể tiếp tục dùng các toán tử reactive và quản lý backpressure cho phần tử trong cửa sổ.
+`window` is appropriate when you want to process elements in a streaming way inside each group, such as counting events, calling a service per group, or combining data by window. If you only need a `List<T>` after collecting, `buffer` can be simpler. With `window`, each window is a publisher, so you can continue applying reactive operators and managing backpressure for elements within the window.
 
-## 2. Kích thước và bước trượt xác định overlap hoặc gap
+## 2. Size and step determine overlap or gap
 
-Reactor có overload `window(maxSize, skip)`. `maxSize` là số phần tử tối đa trong mỗi cửa sổ; `skip` là số phần tử nguồn giữa hai lần mở cửa sổ liên tiếp. Hai giá trị này quyết định quan hệ giữa các cửa sổ:
+Reactor has the `window(maxSize, skip)` overload. `maxSize` is the maximum number of elements in each window; `skip` is the number of source elements between two consecutive window openings. These two values determine the relationship between windows:
 
-- `skip == maxSize`: các cửa sổ liền nhau, không chồng lấn và không có khoảng trống.
-- `skip < maxSize`: cửa sổ mới mở trước khi cửa sổ trước đóng, tạo vùng chồng lấn.
-- `skip > maxSize`: cửa sổ trước đóng trước khi cửa sổ tiếp theo mở, tạo khoảng trống.
+- `skip == maxSize`: contiguous windows, with no overlap and no gaps.
+- `skip < maxSize`: a new window opens before the previous one closes, creating overlap.
+- `skip > maxSize`: the previous window closes before the next one opens, creating gaps.
 
-| Cấu hình | Hành vi | Hệ quả |
+| Configuration | Behavior | Consequence |
 | --- | --- | --- |
-| `window(3, 3)` | Mỗi ba phần tử mở một cửa sổ mới | Các cửa sổ liền nhau |
-| `window(3, 2)` | Mỗi hai phần tử mở cửa sổ mới, mỗi cửa sổ nhận tối đa ba phần tử | Chồng lấn một phần tử |
-| `window(2, 4)` | Mỗi bốn phần tử mở cửa sổ mới, mỗi cửa sổ nhận tối đa hai phần tử | Bỏ qua hai phần tử giữa các cửa sổ |
+| `window(3, 3)` | Opens a new window every three elements | Contiguous windows |
+| `window(3, 2)` | Opens a new window every two elements; each holds up to three | Overlap of one element |
+| `window(2, 4)` | Opens a new window every four elements; each holds up to two | Skips two elements between windows |
 
-### Cửa sổ liền nhau
+### Contiguous windows
 
 ```java
 Flux.range(1, 8)
@@ -48,17 +48,17 @@ Flux.range(1, 8)
 ```
 
 ```text
-Nguồn:       1  2  3  4  5  6  7  8
-Cửa sổ 1:   [1  2  3]
-Cửa sổ 2:             [4  5  6]
-Cửa sổ 3:                       [7  8]
+Source:     1  2  3  4  5  6  7  8
+Window 1:  [1  2  3]
+Window 2:           [4  5  6]
+Window 3:                    [7  8]
 ```
 
-Mỗi phần tử thuộc đúng một cửa sổ. Cửa sổ cuối cùng có hai phần tử vì nguồn kết thúc trước khi đủ ba.
+Each element belongs to exactly one window. The final window has two elements because the source ends before reaching three.
 
-### Cửa sổ chồng lấn
+### Overlapping windows
 
-Khi `maxSize` lớn hơn `skip`, một phần tử có thể thuộc nhiều cửa sổ:
+When `maxSize` is greater than `skip`, a single element can belong to multiple windows:
 
 ```java
 Flux.range(1, 8)
@@ -67,18 +67,18 @@ Flux.range(1, 8)
 ```
 
 ```text
-Nguồn:       1  2  3  4  5  6  7  8
-Cửa sổ 1:   [1  2  3]
-Cửa sổ 2:         [3  4  5]
-Cửa sổ 3:               [5  6  7]
-Cửa sổ 4:                     [7  8]
+Source:     1  2  3  4  5  6  7  8
+Window 1:  [1  2  3]
+Window 2:        [3  4  5]
+Window 3:              [5  6  7]
+Window 4:                    [7  8]
 ```
 
-Ở đây, cửa sổ mới bắt đầu sau mỗi hai phần tử nguồn, trong khi mỗi cửa sổ chứa tối đa ba phần tử. Giá trị `3`, `5` và `7` xuất hiện trong hai cửa sổ. Đây là hành vi có chủ đích, hữu ích khi cần tính toán trên các đoạn dữ liệu liên tiếp có vùng giao nhau, chẳng hạn trung bình trượt theo nhóm ba mẫu.
+Here, a new window starts every two source elements, while each window holds at most three elements. Values `3`, `5`, and `7` appear in two windows. This is intentional behavior, useful when computing over consecutive segments with shared regions, such as a moving average over groups of three samples.
 
-### Cửa sổ có khoảng trống
+### Gapped windows
 
-Khi `skip` lớn hơn `maxSize`, một số phần tử nằm ngoài mọi cửa sổ:
+When `skip` is greater than `maxSize`, some elements fall outside every window:
 
 ```java
 Flux.range(1, 10)
@@ -87,56 +87,56 @@ Flux.range(1, 10)
 ```
 
 ```text
-Nguồn:       1  2  3  4  5  6  7  8  9  10
-Cửa sổ 1:   [1  2]
-Khoảng trống:      3  4
-Cửa sổ 2:                     [5  6]
-Khoảng trống:                        7  8
-Cửa sổ 3:                                       [9  10]
+Source:     1  2  3  4  5  6  7  8  9  10
+Window 1:  [1  2]
+Gap:             3  4
+Window 2:                 [5  6]
+Gap:                            7  8
+Window 3:                                [9  10]
 ```
 
-Các phần tử `3`, `4`, `7` và `8` không được đưa vào cửa sổ nào. Cách này hữu ích khi chỉ cần lấy một đoạn dữ liệu định kỳ và cố ý bỏ phần ở giữa. Nếu nghiệp vụ yêu cầu không mất bất kỳ phần tử nào, hãy chọn `skip <= maxSize` hoặc một chiến lược phân nhóm khác.
+Elements `3`, `4`, `7`, and `8` are not placed into any window. This is useful when you only want to sample a periodic slice of data and intentionally ignore what lies in between. If business rules require not losing any element, choose `skip <= maxSize` or a different grouping strategy.
 
-## 3. Cửa sổ theo thời gian
+## 3. Time-based windows
 
-Khi ranh giới nhóm được xác định bởi thời gian thay vì số phần tử, có thể dùng các overload theo `Duration`:
+When group boundaries are determined by time instead of element count, you can use the `Duration` overloads:
 
 ```java
 Flux<Flux<Event>> perMinute = eventStream
     .window(Duration.ofMinutes(1));
 ```
 
-`window(Duration)` mở các cửa sổ thời gian liên tiếp có cùng độ dài. Một cửa sổ đóng khi hết khoảng thời gian; cửa sổ tiếp theo được mở cho khoảng kế tiếp. Tốc độ phát của nguồn không quyết định kích thước cửa sổ: một cửa sổ có thể chứa nhiều, ít hoặc không có sự kiện.
+`window(Duration)` opens consecutive time windows of equal length. A window closes when the duration expires; the next window opens for the following interval. The source's emission rate does not determine window size: a window can contain many, few, or zero events.
 
-Overload nhận cả độ dài và chu kỳ mở cửa sổ cho phép tạo overlap hoặc gap theo thời gian:
+The overload taking both duration and opening period allows creating time-based overlaps or gaps:
 
 ```java
-// Cửa sổ dài 10 giây, mở cửa sổ mới mỗi 5 giây: overlap 5 giây.
+// 10-second windows, opening a new window every 5 seconds: 5-second overlap.
 Flux<Flux<Metric>> overlapping = metrics.window(
     Duration.ofSeconds(10),
     Duration.ofSeconds(5)
 );
 
-// Cửa sổ dài 5 giây, mở cửa sổ mới mỗi 10 giây: gap 5 giây.
+// 5-second windows, opening a new window every 10 seconds: 5-second gap.
 Flux<Flux<Metric>> gapped = metrics.window(
     Duration.ofSeconds(5),
     Duration.ofSeconds(10)
 );
 ```
 
-Trong ví dụ đầu, cửa sổ thứ hai bắt đầu trước khi cửa sổ thứ nhất đóng nên các sự kiện trong vùng giao nhau có thể xuất hiện ở cả hai cửa sổ. Trong ví dụ thứ hai, giữa lúc một cửa sổ đóng và cửa sổ tiếp theo mở có khoảng thời gian không thuộc cửa sổ nào; sự kiện đến trong khoảng đó không được gom vào cửa sổ.
+In the first example, the second window starts before the first window closes, so events in the overlapping interval can appear in both windows. In the second example, between one window closing and the next opening there is an interval belonging to no window; events arriving during that interval are not included in any window.
 
-| Độ dài cửa sổ | Chu kỳ mở | Quan hệ |
+| Window length | Opening period | Relationship |
 | --- | --- | --- |
-| 10 giây | 10 giây | Liền nhau |
-| 10 giây | 5 giây | Chồng lấn 5 giây |
-| 5 giây | 10 giây | Khoảng trống 5 giây |
+| 10 seconds | 10 seconds | Contiguous |
+| 10 seconds | 5 seconds | 5-second overlap |
+| 5 seconds | 10 seconds | 5-second gap |
 
-Các cửa sổ thời gian được điều phối bởi scheduler. Nếu cần kiểm thử chính xác, dùng scheduler ảo và `StepVerifier.withVirtualTime`; không dựa vào `Thread.sleep` dài để chờ cửa sổ đóng.
+Time windows are coordinated by a scheduler. If precise testing is needed, use a virtual scheduler and `StepVerifier.withVirtualTime`; do not rely on long `Thread.sleep` calls to wait for windows to close.
 
-## 4. Đóng cửa sổ khi đạt kích thước hoặc hết thời gian
+## 4. Closing windows by size or timeout
 
-Trong nhiều hệ thống, một batch cần được phát khi đủ số phần tử, nhưng cũng không nên chờ vô hạn nếu tốc độ dữ liệu thấp. `windowTimeout(maxSize, maxTime)` đóng cửa sổ khi đạt một trong hai điều kiện: đủ `maxSize` phần tử hoặc hết `maxTime`:
+In many systems, a batch should be emitted when enough elements arrive, yet should not wait indefinitely if data arrives slowly. `windowTimeout(maxSize, maxTime)` closes a window when either condition is met: `maxSize` elements are reached or `maxTime` elapses:
 
 ```java
 Flux<List<Event>> batches = eventStream
@@ -144,27 +144,27 @@ Flux<List<Event>> batches = eventStream
     .concatMap(window -> window.collectList());
 ```
 
-Nếu có 100 sự kiện đến trước hai giây, cửa sổ đóng vì đạt kích thước. Nếu chỉ có 12 sự kiện trong hai giây, cửa sổ đóng theo thời gian và nhóm 12 sự kiện được xử lý. Cơ chế này cân bằng giữa hiệu quả batch và độ trễ chờ dữ liệu.
+If 100 events arrive before two seconds, the window closes by size. If only 12 events arrive within two seconds, the window closes by timeout and the 12-event group is processed. This mechanism balances batch efficiency and data waiting latency.
 
 ```text
-Điều kiện kích thước:
-Sự kiện:       ● ● ● ● ● ● ● ●
-Giới hạn:      4 phần tử
-Cửa sổ:       [● ● ● ●] [● ● ● ●]
-Đóng:          size       size
+Size condition:
+Events:        ● ● ● ● ● ● ● ●
+Limit:         4 elements
+Windows:      [● ● ● ●] [● ● ● ●]
+Closed by:     size       size
 
-Điều kiện thời gian:
-Sự kiện:       ● ● ●       ●
-Thời gian:     |-----------2 giây-----------|
-Cửa sổ:       [● ● ●       ●]
-Đóng:                                  timeout
+Time condition:
+Events:        ● ● ●       ●
+Time:          |-----------2 seconds-----------|
+Window:       [● ● ●       ●]
+Closed by:                               timeout
 ```
 
-Trong ứng dụng thực tế, cần chọn `maxSize` và `maxTime` theo giới hạn payload, chi phí xử lý và độ trễ đầu ra. Kích thước quá lớn làm batch giữ nhiều dữ liệu; thời gian quá dài khiến sự kiện phải chờ lâu; thời gian quá ngắn có thể tạo nhiều batch nhỏ.
+In real applications, choose `maxSize` and `maxTime` according to payload limits, processing cost, and output latency. A size that is too large causes batches to hold too much data; a duration that is too long makes events wait; a duration that is too short can create many tiny batches.
 
-## 5. Đóng cửa sổ theo điều kiện của phần tử
+## 5. Closing windows by element condition
 
-Không phải lúc nào ranh giới cửa sổ cũng là số lượng hoặc thời gian. Một luồng có thể chứa sự kiện đánh dấu kết thúc nhóm, chẳng hạn `END_OF_TRANSACTION`, `END_OF_MESSAGE` hoặc một dòng phân cách. `windowUntil(predicate)` đóng cửa sổ khi predicate khớp:
+Window boundaries are not always count or time. A stream may contain events marking the end of a group, such as `END_OF_TRANSACTION`, `END_OF_MESSAGE`, or a separator line. `windowUntil(predicate)` closes the window when the predicate matches:
 
 ```java
 Flux<Flux<String>> messages = lines.windowUntil(
@@ -172,14 +172,14 @@ Flux<Flux<String>> messages = lines.windowUntil(
 );
 ```
 
-Với mặc định `cutBefore = false`, phần tử làm predicate đúng được đưa vào cửa sổ hiện tại rồi cửa sổ đóng. Ví dụ:
+With the default `cutBefore = false`, the element making the predicate true is included in the current window and then the window closes. Example:
 
 ```text
-Nguồn:              A  B  END  C  D  END  E
+Source:             A  B  END  C  D  END  E
 windowUntil:       [A  B  END] [C  D  END] [E]
 ```
 
-Nếu muốn phần tử ranh giới bắt đầu cửa sổ tiếp theo, dùng overload `windowUntil(predicate, true)`:
+If you want the boundary element to start the next window, use the `windowUntil(predicate, true)` overload:
 
 ```java
 Flux<Flux<String>> messages = lines.windowUntil(
@@ -188,32 +188,32 @@ Flux<Flux<String>> messages = lines.windowUntil(
 );
 ```
 
-Khi đó, phần tử khớp predicate được cắt sang đầu cửa sổ kế tiếp:
+Then, the element matching the predicate is cut to the beginning of the next window:
 
 ```text
-Nguồn:                    A  B  END  C  D  END  E
+Source:                   A  B  END  C  D  END  E
 windowUntil(cutBefore):  [A  B] [END  C  D] [END  E]
 ```
 
-Hãy chọn cách đặt phần tử ranh giới theo định dạng dữ liệu. Nếu `END` là phần kết thúc của bản ghi, mặc định thường phù hợp. Nếu nó là dấu mở đầu của bản ghi tiếp theo, `cutBefore = true` có thể diễn đạt đúng hơn.
+Choose boundary element placement based on the data format. If `END` is the trailer of a record, the default is usually right. If it is the header of the next record, `cutBefore = true` may express it better.
 
-`windowWhile(predicate)` có ý nghĩa khác: nó giữ các phần tử liên tiếp thỏa predicate trong một cửa sổ và đóng cửa sổ khi gặp phần tử không thỏa. Phần tử không thỏa predicate bị loại khỏi các cửa sổ:
+`windowWhile(predicate)` has a different meaning: it keeps consecutive elements matching the predicate in a window and closes the window when encountering an element that does not match. The non-matching element is dropped from all windows:
 
 ```java
 Flux<Flux<Integer>> positiveRuns = values.windowWhile(value -> value > 0);
 ```
 
 ```text
-Nguồn:              1  2  0  3  4  0  5
-windowWhile(> 0):   [1  2]    [3  4]    [5]
-Phần tử bị loại:          0          0
+Source:             1  2  0  3  4  0  5
+windowWhile(> 0):  [1  2]    [3  4]    [5]
+Dropped elements:         0        0
 ```
 
-`windowUntil` và `windowWhile` phù hợp khi dữ liệu có ranh giới dựa trên nội dung. Cần nhớ rằng `windowWhile` không phát các phần tử phân cách; nếu các phần tử đó cũng cần được xử lý, hãy tách hoặc lưu chúng bằng một nhánh khác trước khi áp dụng.
+`windowUntil` and `windowWhile` fit when data has content-based boundaries. Remember that `windowWhile` does not emit the separator elements; if those elements also need processing, split or store them in another branch before applying it.
 
-## 6. Đóng cửa sổ bằng publisher ranh giới
+## 6. Closing windows with a boundary publisher
 
-Với ranh giới động, có thể mở cửa sổ theo một publisher và đóng từng cửa sổ bằng publisher khác. `windowWhen` nhận một publisher phát tín hiệu mở cửa sổ và một hàm tạo publisher đóng tương ứng:
+For dynamic boundaries, you can open windows using one publisher and close each window using another. `windowWhen` accepts a publisher emitting window-opening signals and a function creating the corresponding closing publisher:
 
 ```java
 Flux<Flux<Event>> sessions = eventStream.windowWhen(
@@ -222,24 +222,24 @@ Flux<Flux<Event>> sessions = eventStream.windowWhen(
 );
 ```
 
-Mỗi tín hiệu từ `sessionStarts` mở một cửa sổ. Publisher được trả về từ `sessionEndsFor` quyết định khi nào cửa sổ đó đóng. Cách này hữu ích cho phiên người dùng, khoảng thời gian giao dịch hoặc nhóm sự kiện có ranh giới do một luồng điều khiển riêng phát ra.
+Each signal from `sessionStarts` opens a window. The publisher returned by `sessionEndsFor` decides when that window closes. This is useful for user sessions, transaction intervals, or event groups whose boundaries are emitted by a separate control stream.
 
-Vì các cửa sổ có thể tồn tại đồng thời, cần xác định rõ sự kiện nào thuộc cửa sổ nào và có thể thuộc nhiều cửa sổ hay không. Nếu publisher mở cửa sổ phát nhanh hơn publisher đóng, số cửa sổ đang hoạt động có thể tăng. Hãy thiết kế giới hạn và chính sách kết thúc phù hợp, tránh để cửa sổ mở vô hạn khi tín hiệu đóng không bao giờ đến.
+Because windows can coexist concurrently, specify clearly which events belong to which windows and whether an event may belong to multiple windows. If the opening publisher emits faster than closing publishers finish, the number of active windows can grow. Design appropriate limits and termination policies to avoid leaving windows open indefinitely when a closing signal never arrives.
 
-## 7. Nguồn hoàn tất, lỗi hoặc bị hủy khi cửa sổ đang mở
+## 7. Source completion, error, or cancellation while windows are open
 
-Vòng đời của nguồn ảnh hưởng đến tất cả cửa sổ đang hoạt động:
+The source's lifecycle affects all active windows:
 
-- **Nguồn hoàn tất:** các cửa sổ còn mở được kết thúc; cửa sổ cuối có thể chứa ít phần tử hơn giới hạn.
-- **Nguồn phát lỗi:** lỗi được chuyển tới các publisher cửa sổ đang hoạt động và luồng ngoài kết thúc bằng lỗi.
-- **Downstream hủy:** subscription tới nguồn được hủy theo chuỗi; các cửa sổ không còn được tiêu thụ cũng kết thúc theo vòng đời hủy.
-- **Ranh giới không đến:** với cửa sổ đóng bằng predicate hoặc publisher điều khiển, cần xác định timeout hoặc điều kiện thay thế nếu cửa sổ có thể mở quá lâu.
+- **Source completes:** open windows are terminated; the final window may contain fewer elements than the limit.
+- **Source emits error:** the error is propagated to active window publishers and the outer stream terminates with error.
+- **Downstream cancels:** the subscription to the source is cancelled up the chain; unconsumed windows also terminate along with the cancellation lifecycle.
+- **Boundary never arrives:** for windows closed by predicate or control publisher, define a timeout or fallback condition if a window could stay open too long.
 
-Không nên xem việc đóng cửa sổ do đạt size, timer hoặc predicate là cùng một loại sự kiện nghiệp vụ. Nếu downstream cần biết vì sao batch được phát, hãy mang metadata về nguyên nhân đóng vào kết quả xử lý, hoặc dùng một cấu trúc miền nghiệp vụ biểu diễn rõ batch và trạng thái đóng.
+Do not treat closing a window due to reaching size, timer, or predicate as the same business event. If downstream needs to know why a batch was emitted, carry closing-reason metadata into the processing result, or use a business domain structure explicitly representing the batch and its closing state.
 
-## 8. Xử lý từng cửa sổ và quản lý thứ tự
+## 8. Processing each window and managing order
 
-Publisher ngoài phát các cửa sổ theo thứ tự chúng được mở. Có thể dùng `concatMap` để xử lý từng cửa sổ theo thứ tự và chờ xử lý cửa sổ trước hoàn tất:
+The outer publisher emits windows in the order they were opened. You can use `concatMap` to process each window in order and wait for the previous window's processing to complete:
 
 ```java
 Flux<BatchResult> results = eventStream
@@ -249,7 +249,7 @@ Flux<BatchResult> results = eventStream
         .flatMap(batchService::process));
 ```
 
-Vì `maxSize` là 100 và `skip` là 80, các cửa sổ chồng lấn 20 phần tử. `concatMap` giữ thứ tự xử lý cửa sổ, phù hợp khi batch sau phụ thuộc kết quả batch trước. Nếu các batch độc lập và có thể xử lý đồng thời, có thể dùng `flatMap` với concurrency giới hạn:
+Because `maxSize` is 100 and `skip` is 80, windows overlap by 20 elements. `concatMap` preserves window processing order, which is appropriate when a later batch depends on an earlier batch's result. If batches are independent and can be processed concurrently, you can use `flatMap` with bounded concurrency:
 
 ```java
 Flux<BatchResult> results = eventStream
@@ -261,33 +261,33 @@ Flux<BatchResult> results = eventStream
     );
 ```
 
-Trong trường hợp này, tối đa bốn thao tác xử lý batch có thể hoạt động đồng thời; thứ tự hoàn tất kết quả không nhất thiết giữ thứ tự cửa sổ ban đầu. Nếu cần concurrency nhưng vẫn giữ thứ tự đầu ra, có thể cân nhắc `flatMapSequential`, đồng thời lưu ý các kết quả hoàn tất sớm có thể phải chờ trong bộ đệm.
+In this case, up to four batch operations can be active simultaneously; result completion order does not necessarily preserve original window order. If you need concurrency while still preserving output order, consider `flatMapSequential`, keeping in mind that earlier-completing results may have to wait in a buffer.
 
-Với cửa sổ chồng lấn, cùng một phần tử có thể được xử lý nhiều lần trong các batch khác nhau. Nếu xử lý có tác dụng phụ như ghi database hoặc gửi lệnh, hãy đảm bảo thao tác idempotent hoặc thiết kế khóa chống trùng phù hợp. Với cửa sổ có khoảng trống, các phần tử ngoài cửa sổ sẽ không tới bước xử lý batch; hãy xác nhận việc bỏ chúng là yêu cầu nghiệp vụ.
+With overlapping windows, the same element can be processed multiple times across different batches. If processing has side effects such as writing to a database or sending commands, ensure operations are idempotent or design an appropriate deduplication key. With gapped windows, elements outside any window will not reach batch processing; confirm that skipping them is a business requirement.
 
-## 9. Window và buffer khác nhau ở cách biểu diễn nhóm
+## 9. Window and buffer differ in how groups are represented
 
-| Khía cạnh | `window` | `buffer` |
+| Aspect | `window` | `buffer` |
 | --- | --- | --- |
-| Kết quả | Publisher con, ví dụ `Flux<Flux<T>>` | Collection, ví dụ `Flux<List<T>>` |
-| Xử lý | Có thể xử lý từng phần tử khi nó đi vào cửa sổ | Thường phát collection sau khi buffer đóng |
-| Compose | Dùng toán tử reactive trên từng cửa sổ | Dùng toán tử trên collection đã thu thập |
-| Tài nguyên | Có thể giữ publisher con và dữ liệu đang chờ subscriber | Giữ các phần tử trong collection tới khi phát buffer |
-| Trường hợp phù hợp | Nhóm dữ liệu cần xử lý reactive theo luồng | Nhóm dữ liệu cần một collection hoàn chỉnh |
+| Result | Inner publisher, e.g. `Flux<Flux<T>>` | Collection, e.g. `Flux<List<T>>` |
+| Processing | Can process each element as it enters the window | Typically emits a collection after the buffer closes |
+| Composition | Uses reactive operators on each window | Uses operators on the collected collection |
+| Resources | Can retain inner publishers and data waiting for subscribers | Holds elements in the collection until the buffer emits |
+| Best suited for | Data groups needing streaming reactive processing | Data groups needing a complete collection |
 
-Ví dụ `buffer(3, 2)` tạo các danh sách chồng lấn; `window(3, 2)` tạo các publisher chồng lấn. Cả hai dùng cùng nguyên tắc kích thước và bước trượt, nhưng cách downstream tiêu thụ dữ liệu khác nhau.
+For example, `buffer(3, 2)` creates overlapping lists; `window(3, 2)` creates overlapping publishers. Both use the same size and step principles, while differing in how downstream consumes the data.
 
-## 10. Backpressure và tài nguyên của cửa sổ
+## 10. Window backpressure and resources
 
-Windowing tạo hai cấp subscription: subscriber nhận các cửa sổ từ publisher ngoài, rồi subscriber đó hoặc toán tử tiếp theo đăng ký vào từng publisher con để nhận phần tử. Vì vậy, cần tiêu thụ các cửa sổ đã phát và tránh để publisher con không được subscribe hoặc xử lý quá chậm trong khi nguồn tiếp tục phát.
+Windowing creates two subscription levels: a subscriber receives windows from the outer publisher, and that subscriber or the next operator subscribes to each inner publisher to receive elements. Therefore, emitted windows must be consumed, and you should avoid leaving inner publishers unsubscribed or processing too slowly while the source continues emitting.
 
-Một cửa sổ chồng lấn làm một phần tử có thể được chuyển tới nhiều publisher con. Điều này làm tăng tổng công việc downstream và có thể làm tăng dữ liệu được giữ trong bộ nhớ. `flatMap` không giới hạn concurrency có thể mở nhiều thao tác xử lý batch cùng lúc; hãy đặt concurrency, prefetch và giới hạn buffer phù hợp với tốc độ nguồn.
+An overlapping window causes an element to be forwarded to multiple inner publishers. This increases total downstream work and can increase data held in memory. Unbounded-concurrency `flatMap` can open many batch operations at once; set concurrency, prefetch, and buffer limits appropriate for the source rate.
 
-Nếu một cửa sổ có thể tồn tại rất lâu, hãy đặt điều kiện đóng rõ ràng bằng size, thời gian hoặc publisher ranh giới. Nếu downstream cần gom cửa sổ thành collection, `collectList()` chỉ nên dùng khi kích thước cửa sổ có giới hạn hợp lý. Tránh thu thập một cửa sổ không giới hạn thành một danh sách lớn trong bộ nhớ.
+If a window can stay open very long, set clear closing conditions via size, time, or boundary publisher. If downstream needs to collect a window into a collection, `collectList()` should only be used when window size is reasonably bounded. Avoid collecting an unbounded window into a large in-memory list.
 
-## 11. Kiểm thử overlap, gap và điều kiện đóng
+## 11. Testing overlap, gaps, and closing conditions
 
-Có thể dùng `StepVerifier` để xác minh chính xác các phần tử thuộc từng cửa sổ:
+You can use `StepVerifier` to verify the exact elements belonging to each window:
 
 ```java
 StepVerifier.create(
@@ -302,7 +302,7 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Kiểm thử khoảng trống:
+Testing gaps:
 
 ```java
 StepVerifier.create(
@@ -316,10 +316,10 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Với cửa sổ thời gian hoặc `windowTimeout`, dùng `StepVerifier.withVirtualTime` để tiến thời gian và xác minh cửa sổ đóng đúng khi đạt size hoặc timeout. Với `windowUntil`, kiểm tra riêng cả hai giá trị `cutBefore`; với `windowWhile`, xác minh phần tử không khớp predicate có bị loại đúng như mong muốn. Nên có test cho nguồn hoàn tất khi cửa sổ chưa đủ size, nguồn lỗi khi cửa sổ còn mở và downstream hủy giữa chừng.
+With time windows or `windowTimeout`, use `StepVerifier.withVirtualTime` to advance time and verify windows close properly upon reaching size or timeout. With `windowUntil`, test both `cutBefore` values separately; with `windowWhile`, verify non-matching elements are dropped as intended. Include tests for source completion when a window has not reached size, source error while a window is open, and downstream cancellation mid-stream.
 
-## 12. Chọn cách mở và đóng cửa sổ theo ý nghĩa dữ liệu
+## 12. Choosing how to open and close windows by data semantics
 
-Hãy bắt đầu từ câu hỏi nghiệp vụ: một nhóm cần bao nhiêu phần tử, mở nhóm mới theo số phần tử hay theo thời gian, và điều kiện nào xác định nhóm đã hoàn tất? Dùng `window(maxSize, skip)` khi kích thước và bước trượt được xác định theo số phần tử. Dùng `window(Duration)` hoặc overload có chu kỳ mở riêng khi ranh giới dựa trên thời gian. Dùng `windowTimeout` khi cần đóng theo size hoặc thời gian, tùy điều kiện nào đến trước. Dùng `windowUntil`, `windowWhile` hoặc `windowWhen` khi ranh giới phụ thuộc nội dung hay một publisher điều khiển.
+Start from business questions: how many elements does a group need, are new groups opened by count or time, and what condition determines that a group is complete? Use `window(maxSize, skip)` when size and step are defined by element count. Use `window(Duration)` or the overload with a separate opening period when boundaries are time-based. Use `windowTimeout` when closing by size or time, whichever comes first. Use `windowUntil`, `windowWhile`, or `windowWhen` when boundaries depend on content or a control publisher.
 
-Chồng lấn có nghĩa một phần tử thuộc nhiều cửa sổ; khoảng trống có nghĩa một số phần tử không thuộc cửa sổ nào. Đây là lựa chọn về hợp đồng dữ liệu, không chỉ là chi tiết hiệu năng. Khi đã chọn, hãy kiểm thử thành viên của từng cửa sổ, thứ tự xử lý, điều kiện đóng và hành vi khi nguồn complete/error/cancel. Nhờ đó, việc gom và chia luồng trong Reactor có thể đáp ứng đúng yêu cầu xử lý batch mà vẫn giữ được khả năng compose và điều tiết của Reactive Streams.
+Overlap means an element belongs to multiple windows; a gap means some elements belong to no window. These are choices about data contracts, not merely performance details. Once chosen, test window membership, processing order, closing conditions, and behavior on source complete/error/cancel. That way, batching and windowing in Reactor meet batch-processing requirements while retaining Reactive Streams composability and flow control.

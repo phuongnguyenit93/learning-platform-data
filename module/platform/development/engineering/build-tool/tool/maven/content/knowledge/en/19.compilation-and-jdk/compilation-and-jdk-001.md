@@ -1,56 +1,56 @@
-# Maven Compiler Plugin và các goal compile, testCompile
+# Maven Compiler Plugin and the compile and testCompile Goals
 
-## 1. Hai goal làm hai việc khác nhau trong cùng một vòng đời Maven
+## 1. Two goals doing two different jobs in the same Maven lifecycle
 
-Khi học Java với Maven, bạn thường dùng những lệnh như `mvn compile`, `mvn test` hoặc `mvn package`. Đằng sau các phase này, **Maven Compiler Plugin** thực hiện phần việc chuyển mã nguồn Java thành bytecode `.class`. Plugin có nhiều goal, nhưng hai goal cơ bản cần hiểu thật rõ là:
+When learning Java with Maven, you often run commands like `mvn compile`, `mvn test`, or `mvn package`. Behind these phases, the **Maven Compiler Plugin** handles compiling Java source code into `.class` bytecode. The plugin has several goals, but two fundamental goals that must be understood clearly are:
 
-- **`compiler:compile`:** biên dịch **mã nguồn chính** của ứng dụng/thư viện.
-- **`compiler:testCompile`:** biên dịch **mã nguồn kiểm thử** của dự án, có thể tham chiếu các class chính đã được biên dịch và những dependency chỉ dùng cho test.
+- **`compiler:compile`:** compiles the **main source code** of the application/library.
+- **`compiler:testCompile`:** compiles the **test source code** of the project, which can reference the compiled main classes and dependencies used only for testing.
 
-Hai goal được Maven liên kết với **hai lifecycle phase khác nhau**: `compile` và `test-compile`. **`testCompile` chỉ biên dịch test; nó không tự chạy các test.** Để thực thi JUnit tests trong lifecycle `test`, Maven thường dùng **Maven Surefire Plugin**; integration tests thường do Failsafe Plugin đảm nhiệm khi được cấu hình.
+Maven binds these two goals to **two different lifecycle phases**: `compile` and `test-compile`. **`testCompile` only compiles tests; it does not run the tests itself.** To execute JUnit tests in the `test` lifecycle phase, Maven typically uses the **Maven Surefire Plugin**; integration tests are typically handled by the Failsafe Plugin when configured.
 
-Điều cần học không chỉ là tên goal mà còn là **nguồn vào, thư mục đầu ra, classpath, thứ tự chạy, cách cấu hình JDK/release**, và những khác biệt giữa cách gọi goal trực tiếp với cách gọi lifecycle phase. Các ví dụ dưới đây dùng Maven 3.9.x, Maven Compiler Plugin **3.13.0**, JDK **17+** và JUnit 5. Phiên bản plugin được ghim rõ để tránh một ví dụ thay đổi hành vi theo mặc định của từng môi trường.
+What needs to be learned is not just the goal names, but also the **inputs, output directories, classpath, execution order, JDK/release configuration**, and the differences between invoking a goal directly versus invoking a lifecycle phase. The examples below use Maven 3.9.x, Maven Compiler Plugin **3.13.0**, JDK **17+**, and JUnit 5. Plugin versions are explicitly pinned to prevent an example from changing behavior based on environment defaults.
 
-### Mục tiêu của bài
+### Learning Objectives
 
-Sau khi học, bạn có thể:
-1. Chỉ ra sự khác biệt giữa `compile`, `test-compile` và `test` trong Maven lifecycle.
-2. Phân biệt `compiler:compile` và `compiler:testCompile` theo source roots, classpath và output.
-3. Biết chỗ nào khai báo `maven.compiler.release`, `testRelease`, version Compiler Plugin và test dependency.
-4. Tạo một Maven project Java 17 có mã nguồn chính + JUnit 5 test, chạy từng phase rồi tự đối chiếu class files.
-5. Hiểu vì sao `-DskipTests` khác `-Dmaven.test.skip=true`.
-6. Chẩn đoán lỗi compiler/JDK, package, missing test dependency và khác biệt giữa chạy goal trực tiếp với lifecycle.
+After completing this lesson, you will be able to:
+1. Point out the differences between `compile`, `test-compile`, and `test` in the Maven lifecycle.
+2. Distinguish `compiler:compile` and `compiler:testCompile` by source roots, classpath, and output.
+3. Know where to declare `maven.compiler.release`, `testRelease`, the Compiler Plugin version, and test dependencies.
+4. Create a Java 17 Maven project with main source code + JUnit 5 tests, run each phase, and inspect the resulting class files yourself.
+5. Understand why `-DskipTests` differs from `-Dmaven.test.skip=true`.
+6. Diagnose compiler/JDK errors, packaging issues, missing test dependencies, and differences between running a goal directly versus running a lifecycle phase.
 
-## 2. Plugin, goal và phase: không phải những tên gọi thay thế cho nhau
+## 2. Plugin, goal, and phase: not interchangeable terms
 
-### 2.1. Plugin là một artifact, goal là một tác vụ
+### 2.1. A plugin is an artifact; a goal is a task
 
-Plugin được phân phối dưới tọa độ Maven:
+A plugin is distributed under Maven coordinates:
 
 ```text
 org.apache.maven.plugins:maven-compiler-plugin:3.13.0
 ```
 
-Trong đó:
+Where:
 - `groupId` = `org.apache.maven.plugins`;
 - `artifactId` = `maven-compiler-plugin`;
 - `version` = `3.13.0`.
 
-Goal có tên không gian của plugin, ví dụ `compiler:compile` hoặc `compiler:testCompile`. Khi cần kiểm soát tuyệt đối phiên bản plugin, có thể gọi với tọa độ đầy đủ:
+A goal has the plugin's namespace, such as `compiler:compile` or `compiler:testCompile`. When you need absolute control over the plugin version, you can invoke it with its full coordinates:
 
 ```bash
 mvn org.apache.maven.plugins:maven-compiler-plugin:3.13.0:compile
 mvn org.apache.maven.plugins:maven-compiler-plugin:3.13.0:testCompile
 ```
 
-Đây là **gọi trực tiếp từng goal**, không phải yêu cầu Maven thực hiện toàn bộ vòng đời đến một phase.
+This is **invoking each goal directly**, not asking Maven to execute the entire lifecycle up to a phase.
 
-### 2.2. Phase là mốc trong Maven lifecycle
+### 2.2. A phase is a milestone in the Maven lifecycle
 
-`compile` là **phase** của default lifecycle; `compiler:compile` là **goal**. Phase quyết định Maven sẽ chạy những goal được gắn vào nó, sau khi chạy các phase đứng trước. Với dự án `packaging=jar` thông thường:
+`compile` is a **phase** of the default lifecycle; `compiler:compile` is a **goal**. A phase determines which goals bound to it Maven will execute after running all preceding phases. For a typical `packaging=jar` project:
 
 ```text
-Maven default lifecycle (phần liên quan)
+Maven default lifecycle (relevant portion)
     validate
        |
     generate-sources
@@ -72,89 +72,89 @@ Maven default lifecycle (phần liên quan)
     verify / install / deploy
 ```
 
-Đây là **sơ đồ các mốc**, không liệt kê tất cả phase trung gian. Mapping goal phụ thuộc packaging, POM executions và plugin versions; ví dụ thể hiện mapping thông dụng cho Maven 3 với `packaging=jar`.
+This is a **milestone diagram** and does not list every intermediate phase. Goal mappings depend on packaging, POM executions, and plugin versions; the example shows the common mapping for Maven 3 with `packaging=jar`.
 
-Bởi vậy:
-- `mvn compile`: chạy các phase từ đầu default lifecycle đến `compile`, gồm goal compiler tương ứng.
-- `mvn test-compile`: chạy đến `test-compile`, tức **có biên dịch mã chính trước, rồi biên dịch mã test**, nhưng chưa đến phase `test`.
-- `mvn test`: chạy đến `test`, **biên dịch cả hai nhóm rồi chạy test** khi Surefire được gắn và có test thích hợp.
-- `mvn package`: chạy đến `package`, bao gồm test theo lifecycle thông dụng, rồi tạo artifact.
-- `mvn compiler:testCompile`: gọi goal trực tiếp, **không tự đảm bảo** các phase `process-resources`, `compile` hay `process-test-resources` đã chạy. Với build phức tạp, nên dùng `mvn test-compile` để có trạng thái đầu vào đúng.
+Therefore:
+- `mvn compile`: runs phases from the start of the default lifecycle up to `compile`, including the corresponding compiler goal.
+- `mvn test-compile`: runs up to `test-compile`, meaning **main code is compiled first, then test code is compiled**, without reaching the `test` phase yet.
+- `mvn test`: runs up to `test`, **compiling both groups and then running tests** when Surefire is bound and appropriate tests exist.
+- `mvn package`: runs up to `package`, including tests in the standard lifecycle, and then builds the artifact.
+- `mvn compiler:testCompile`: invokes the goal directly and **does not automatically ensure** that `process-resources`, `compile`, or `process-test-resources` have run. For complex builds, use `mvn test-compile` to ensure the proper input state.
 
-**Lưu ý tên:** phase là `test-compile` có dấu gạch nối và chữ thường; goal là `testCompile` với chữ C viết hoa. Hai chuỗi **không đồng nhất**.
+**Naming note:** the phase is `test-compile` with a hyphen and lowercase letters; the goal is `testCompile` with a capital C. The two strings are **not identical**.
 
-## 3. Bảng so sánh chính xác compile và testCompile
+## 3. Exact comparison table: compile vs. testCompile
 
-| Tiêu chí | `compiler:compile` | `compiler:testCompile` |
+| Criterion | `compiler:compile` | `compiler:testCompile` |
 | --- | --- | --- |
-| Vai trò | Biên dịch ứng dụng/thư viện | Biên dịch mã kiểm thử |
-| Phase mặc định | `compile` | `test-compile` |
-| Source root mặc định | `src/main/java` | `src/test/java` |
-| Property nội bộ về source roots | `project.compileSourceRoots` | `project.testCompileSourceRoots` |
-| Output bytecode mặc định | `target/classes` | `target/test-classes` |
-| Metadata output directory | `project.build.outputDirectory` | `project.build.testOutputDirectory` |
-| Scope dependency cần phân giải | **compile** | **test** |
-| Thấy dependency `test`? | Không trên main compile classpath | Có trên test compile classpath |
-| Thấy compiled main classes? | Tự tạo | Có thể tham chiếu qua test compile classpath |
-| Có thực thi JUnit test? | Không | **Không** |
-| Có đưa test classes vào JAR chính mặc định? | Không áp dụng; class chính được đóng gói | **Không**, test classes tách riêng |
-| Yêu cầu Maven project? | Có | Có |
-| Thread-safe theo plugin descriptor | Có | Có |
+| Role | Compiles application/library code | Compiles test code |
+| Default phase | `compile` | `test-compile` |
+| Default source root | `src/main/java` | `src/test/java` |
+| Internal property for source roots | `project.compileSourceRoots` | `project.testCompileSourceRoots` |
+| Default bytecode output | `target/classes` | `target/test-classes` |
+| Output directory metadata | `project.build.outputDirectory` | `project.build.testOutputDirectory` |
+| Required dependency resolution scope | **compile** | **test** |
+| Sees `test` dependencies? | No, on main compile classpath | Yes, on test compile classpath |
+| Sees compiled main classes? | Produces them itself | Can reference them via test compile classpath |
+| Executes JUnit tests? | No | **No** |
+| Includes test classes in main JAR by default? | Not applicable; main classes are packaged | **No**, test classes remain separate |
+| Requires a Maven project? | Yes | Yes |
+| Thread-safe per plugin descriptor | Yes | Yes |
 
-**Hai điểm mấu chốt:**
+**Two key takeaways:**
 
-1. **`compile` không được phép dựa vào thư viện khai báo `scope=test`.** Nếu bạn import JUnit trong `src/main/java` nhưng chỉ khai báo JUnit là test dependency, main compilation sẽ báo không tìm thấy package/class.
-2. **`testCompile` thường dựa vào các class do `compile` tạo trước đó** và dùng classpath cho test, bao gồm JUnit hay Mockito khi các thư viện ấy được khai báo test scope. Vì vậy test source có thể gọi public API của class chính mà không cần sao chép code.
+1. **`compile` is not allowed to rely on libraries declared with `scope=test`.** If you import JUnit in `src/main/java` while JUnit is only declared as a test dependency, main compilation will report that the package/class does not exist.
+2. **`testCompile` typically relies on classes previously produced by `compile`** and uses the test classpath, including JUnit or Mockito when those libraries are declared with test scope. Therefore, test sources can call the public API of main classes without duplicating code.
 
-Thông tin về goal requirements được ghi rõ trong tài liệu Maven Compiler Plugin 3.13.0:
-- `compiler:compile` yêu cầu dependency resolution scope `compile`.
-- `compiler:testCompile` yêu cầu dependency resolution scope `test`.
+Information about goal requirements is explicitly documented in Maven Compiler Plugin 3.13.0:
+- `compiler:compile` requires dependency resolution scope `compile`.
+- `compiler:testCompile` requires dependency resolution scope `test`.
 
-Đây là **scope mà goal yêu cầu để phân giải project dependencies**, không có nghĩa bản thân Compiler Plugin trở thành một compile/test dependency của ứng dụng. Plugin dependencies và project dependencies là hai graph khác nhau.
+This is the **scope the goal requires to resolve project dependencies**; it does not mean the Compiler Plugin itself becomes a compile/test dependency of the application. Plugin dependencies and project dependencies are two separate graphs.
 
-## 4. Maven thực sự tìm mã Java ở đâu?
+## 4. Where does Maven actually look for Java code?
 
-### 4.1. Layout chuẩn, không cần cấu hình source roots thủ công
+### 4.1. Standard layout without manual source root configuration
 
-Với một dự án JAR Maven thông thường:
+For a typical Maven JAR project:
 
 ```text
 my-project/
 ├── pom.xml
 ├── src/
 │   ├── main/
-│   │   ├── java/       <-- source code ứng dụng
-│   │   └── resources/  <-- resources ứng dụng
+│   │   ├── java/       <-- application source code
+│   │   └── resources/  <-- application resources
 │   └── test/
-│       ├── java/       <-- source code test
-│       └── resources/  <-- resources dành cho test
+│       ├── java/       <-- test source code
+│       └── resources/  <-- resources for tests
 └── target/
-    ├── classes/       <-- output compile của main
-    ├── test-classes/  <-- output testCompile
-    └── surefire-reports/  <-- báo cáo sau khi test chạy
+    ├── classes/       <-- main compile output
+    ├── test-classes/  <-- testCompile output
+    └── surefire-reports/  <-- reports after tests run
 ```
 
-Những thư mục `target` chỉ xuất hiện sau các bước build tương ứng (và có thể không tồn tại khi mới tạo project). `src/main/resources` do **Maven Resources Plugin** xử lý ở phase `process-resources`; `src/test/resources` được xử lý ở `process-test-resources`. Compiler Plugin không phải plugin chịu trách nhiệm copy resources.
+These `target` directories only appear after their corresponding build steps (and may not exist when the project is freshly created). `src/main/resources` is handled by the **Maven Resources Plugin** in the `process-resources` phase; `src/test/resources` is handled in `process-test-resources`. The Compiler Plugin is not the plugin responsible for copying resources.
 
-Nếu muốn dùng layout không chuẩn, có thể cấu hình `<build><sourceDirectory>` và `<testSourceDirectory>`, nhưng với người mới học nên giữ mặc định: cấu hình tùy biến source roots dễ gây vấn đề khi dùng IDE, plugin khác hoặc CI.
+If you want to use a non-standard layout, you can configure `<build><sourceDirectory>` and `<testSourceDirectory>`, but for beginners it is best to keep the defaults: customizing source roots easily causes issues with IDEs, other plugins, or CI.
 
-### 4.2. Class files có thể giữ lại giữa các lần build
+### 4.2. Class files can persist across builds
 
-Sau `mvn compile`, thường có:
+After `mvn compile`, you typically have:
 
 ```text
 target/classes/com/example/demo/App.class
 ```
 
-Sau `mvn test-compile`, thường có thêm:
+After `mvn test-compile`, you typically also have:
 
 ```text
 target/test-classes/com/example/demo/AppTest.class
 ```
 
-Nhưng nếu trước đó bạn đã chạy `mvn test` rồi chạy lại `mvn compile` mà không `clean`, thư mục `target/test-classes` **có thể vẫn còn từ lần trước**. **Sự tồn tại của file cũ không chứng minh lệnh mới vừa biên dịch test**. Khi kiểm tra hành vi từng phase, nên bắt đầu bằng `mvn clean ...`.
+However, if you previously ran `mvn test` and then run `mvn compile` again without `clean`, the `target/test-classes` directory **may still remain from the previous run**. **The existence of old files does not prove that the latest command compiled the tests.** When verifying the behavior of individual phases, start with `mvn clean ...`.
 
-### 4.3. Test dependency không tự biến thành dependency sản xuất
+### 4.3. Test dependencies do not automatically become production dependencies
 
 POM:
 
@@ -167,22 +167,22 @@ POM:
 </dependency>
 ```
 
-Khai báo này nói JUnit Jupiter được dùng cho **test classpath**, không phải compile classpath của main hay runtime dependency mặc định của JAR sản phẩm.
+This declaration states that JUnit Jupiter is used for the **test classpath**, not the main compile classpath or the default runtime dependencies of the production JAR.
 
-Nếu cùng library được khai báo `compile` thì cả application compile classpath cũng có thể nhìn thấy nó; nhưng đó không phải cách khuyến nghị đối với một test framework chỉ dùng trong `src/test/java`.
+If the same library is declared with `compile` scope, the application compile classpath can see it too; however, that is not the recommended approach for a test framework used only in `src/test/java`.
 
-Maven Plugin có thể có dependency riêng và classloader riêng; đừng nhầm việc JUnit được testCompile nhìn thấy với việc Surefire plugin “trở thành dependency của app”. JUnit được khai báo trong **project dependencies**, còn Surefire là **build plugin**.
+A Maven Plugin can have its own dependencies and its own classloader; do not confuse JUnit being visible to `testCompile` with the Surefire plugin "becoming an app dependency." JUnit is declared in **project dependencies**, whereas Surefire is a **build plugin**.
 
-## 5. Cấu hình Java version: release, source, target và JDK
+## 5. Configuring the Java version: release, source, target, and JDK
 
-### 5.1. Ưu tiên `maven.compiler.release`
+### 5.1. Prefer `maven.compiler.release`
 
-Khi dùng JDK 9+, javac hỗ trợ `--release N` để áp dụng đồng thời:
-- quy tắc ngôn ngữ phù hợp với Java release N;
-- version class file tương ứng;
-- tập **Java SE API** công khai của release N.
+When using JDK 9+, `javac` supports `--release N` to enforce simultaneously:
+- language rules matching Java release N;
+- the corresponding class file version;
+- the public **Java SE API** set of release N.
 
-Cấu hình POM gọn:
+Concise POM configuration:
 
 ```xml
 <properties>
@@ -191,9 +191,9 @@ Cấu hình POM gọn:
 </properties>
 ```
 
-Với Maven Compiler Plugin 3.13.0 và JDK 17+, cách này là lựa chọn rõ ràng cho cả main source và cấu hình mặc định của test khi không override riêng.
+With Maven Compiler Plugin 3.13.0 and JDK 17+, this is the clear choice for both main sources and the default test configuration when no separate override is specified.
 
-Bạn cũng có thể cấu hình trực tiếp trong plugin:
+You can also configure it directly in the plugin:
 
 ```xml
 <plugin>
@@ -206,11 +206,11 @@ Bạn cũng có thể cấu hình trực tiếp trong plugin:
 </plugin>
 ```
 
-Đây là **đoạn plugin bên trong `<build><plugins>`**, không phải POM hoàn chỉnh. Ví dụ runnable ở mục 8 sẽ dùng **property** và chỉ ghi plugin version một lần; không cố ý khai báo hai giá trị release mâu thuẫn nhau.
+This is a **plugin snippet inside `<build><plugins>`**, not a complete POM. The runnable example in Section 8 uses a **property** and declares the plugin version only once; it intentionally avoids declaring two conflicting release values.
 
-### 5.2. Tại sao chỉ source/target có thể chưa đủ?
+### 5.2. Why source/target alone may not be enough
 
-Hai thuộc tính cũ:
+The two older properties:
 
 ```xml
 <properties>
@@ -219,17 +219,17 @@ Hai thuộc tính cũ:
 </properties>
 ```
 
-có ý nghĩa:
-- `source`: điều khiển phiên bản cú pháp Java được chấp nhận.
-- `target`: điều khiển version bytecode đầu ra.
+mean:
+- `source`: controls the accepted Java syntax version.
+- `target`: controls the output bytecode version.
 
-Nhưng chỉ đặt source/target **không nhất thiết giới hạn việc bạn gọi API của JDK mới hơn**. Ví dụ nếu build trên JDK 21 mà muốn target 17, source/target 17 vẫn có nguy cơ sử dụng API chỉ có ở 21, dẫn đến lỗi runtime trên Java 17. `--release 17` giúp compiler kiểm tra API tương ứng Java 17.
+However, setting `source`/`target` alone **does not necessarily restrict you from calling APIs from a newer JDK**. For example, if you build on JDK 21 while targeting 17, `source`/`target` 17 still risks using APIs that only exist in 21, leading to runtime errors on Java 17. `--release 17` helps the compiler check APIs against Java 17.
 
-Vì vậy với project Java hiện đại, **ưu tiên `release`** và test thực tế trên runtime được hỗ trợ. Không tự động thiết lập cả `release` và cặp `source/target` thành những giá trị mâu thuẫn, trừ trường hợp có yêu cầu riêng đã kiểm chứng.
+Therefore, for modern Java projects, **prefer `release`** and test on the actual supported runtime. Do not automatically set both `release` and `source/target` to conflicting values unless there is a specific verified requirement.
 
-### 5.3. JDK chạy Maven, JDK biên dịch và Java runtime
+### 5.3. The JDK running Maven, the compilation JDK, and the Java runtime
 
-Lệnh:
+The commands:
 
 ```bash
 mvn -version
@@ -237,32 +237,32 @@ java -version
 javac -version
 ```
 
-giúp phát hiện Maven đang dùng JDK nào và lệnh `java`/`javac` ở terminal trỏ về đâu. **Maven Compiler Plugin mặc định sử dụng compiler của JDK chạy Maven**, nhưng có thể dùng **Toolchains** hoặc tùy chọn compiler/fork để chuyển sang JDK khác.
+help identify which JDK Maven is using and where the `java`/`javac` commands in the terminal point. **Maven Compiler Plugin uses the compiler of the JDK running Maven by default**, but you can use **Toolchains** or compiler/fork options to switch to a different JDK.
 
-Ví dụ bạn dùng `maven.compiler.release=17` nhưng `mvn -version` cho thấy Java 11: compiler Java 11 không thể target release 17 nếu không có toolchain/compiler khác hỗ trợ. Khi đó Maven có thể báo:
+For example, if you use `maven.compiler.release=17` while `mvn -version` shows Java 11, the Java 11 compiler cannot target release 17 without another supporting toolchain/compiler. In that case, Maven may report:
 
 ```text
 error: release version 17 not supported
 ```
 
-Thông điệp lỗi chính xác tùy JDK/plugin, nhưng nguyên nhân phổ biến là **JDK được chọn quá cũ so với release yêu cầu**. Cách xử lý: chọn JDK 17+ cho Maven hoặc cấu hình Toolchains để compiler dùng JDK phù hợp.
+The exact error message depends on the JDK/plugin, but the common cause is that **the selected JDK is too old for the requested release**. Resolution: select JDK 17+ for Maven or configure Toolchains so the compiler uses an appropriate JDK.
 
-**Không hiểu `release=17` là “Maven tự tải JDK 17”.** Property này chỉ điều khiển target compilation, không cài đặt Java runtime hoặc thiết lập Java home.
+**Do not interpret `release=17` as "Maven automatically downloads JDK 17."** This property only controls target compilation; it does not install a Java runtime or configure Java home.
 
-### 5.4. Tùy chọn testRelease để cấu hình test riêng
+### 5.4. The `testRelease` option for separate test configuration
 
-Compiler Plugin có các tham số dành riêng cho test compilation:
+The Compiler Plugin provides parameters specifically for test compilation:
 
-| Parameter | User property liên quan | Ý nghĩa |
+| Parameter | Related user property | Meaning |
 | --- | --- | --- |
-| `release` | `maven.compiler.release` | Release chung/main compiler |
-| `testRelease` | `maven.compiler.testRelease` | Override release dành cho test compiler |
-| `source` | `maven.compiler.source` | Java source level chung |
-| `target` | `maven.compiler.target` | Java bytecode target level chung |
-| `testSource` | `maven.compiler.testSource` | Override source level cho test |
-| `testTarget` | `maven.compiler.testTarget` | Override target level cho test |
+| `release` | `maven.compiler.release` | General/main compiler release |
+| `testRelease` | `maven.compiler.testRelease` | Release override for the test compiler |
+| `source` | `maven.compiler.source` | General Java source level |
+| `target` | `maven.compiler.target` | General Java bytecode target level |
+| `testSource` | `maven.compiler.testSource` | Source level override for tests |
+| `testTarget` | `maven.compiler.testTarget` | Target level override for tests |
 
-Ví dụ **chỉ mang tính minh họa**, khi JDK/compiler hỗ trợ Java 21 và team thực sự muốn test code sử dụng cú pháp mới hơn main:
+An **illustrative-only** example, when the JDK/compiler supports Java 21 and the team genuinely wants test code to use newer syntax than main code:
 
 ```xml
 <properties>
@@ -271,79 +271,79 @@ Ví dụ **chỉ mang tính minh họa**, khi JDK/compiler hỗ trợ Java 21 v�
 </properties>
 ```
 
-Đoạn trên **không chạy được trên môi trường chỉ có JDK 17** nếu test yêu cầu release 21. Nó làm test bytecode có thể không chạy trên runtime Java 17; nếu dùng, phải thiết kế test JVM/toolchain tương ứng. Ví dụ runnable ở mục 8 **không thiết lập testRelease riêng**, giữ cả main/test trên JDK 17 cho đơn giản và ổn định.
+The snippet above **cannot run in an environment that only has JDK 17** if tests require release 21. It produces test bytecode that may not run on a Java 17 runtime; if used, the test JVM/toolchain must be designed accordingly. The runnable example in Section 8 **does not set a separate `testRelease`**, keeping both main and test on JDK 17 for simplicity and stability.
 
-### 5.5. Không phụ thuộc vào default source/target không chủ đích
+### 5.5. Do not rely on unintended default source/target values
 
-Compiler Plugin 3.13.0 có default `source` và `target` là `1.8` khi không được cấu hình. Điều đó có thể làm một người dùng JDK 17 tưởng mình biên dịch Java 17 nhưng compiler đang hạn chế ngôn ngữ/bytecode theo Java 8. Hãy **khai báo target release tường minh** theo dự án, nhất là CI.
+Compiler Plugin 3.13.0 defaults `source` and `target` to `1.8` when unconfigured. That can lead someone using JDK 17 to think they are compiling Java 17 while the compiler is restricting language features and bytecode to Java 8. Always **declare the target release explicitly** for the project, especially in CI.
 
-Nếu dự án đang dùng Maven Compiler Plugin 4.x (dòng mới cho Maven 4), cần đọc lại docs của đúng phiên bản: cấu hình và cơ chế source roots mới có thể khác. Ví dụ này cố ý ghim dòng 3.x.
+If the project uses Maven Compiler Plugin 4.x (the newer line for Maven 4), re-read the docs for that exact version: configuration and new source root mechanisms may differ. This example intentionally pins the 3.x line.
 
-## 6. Hiểu classpath của main và test
+## 6. Understanding main and test classpaths
 
 ### 6.1. Compile classpath
 
-`compiler:compile` yêu cầu Maven phân giải project dependencies ở scope `compile`. Trong mô hình thông dụng, main compilation được cung cấp JDK và các dependencies thích hợp cho compile classpath (ví dụ dependencies `compile` và `provided` theo quy tắc Maven).
+`compiler:compile` requires Maven to resolve project dependencies in the `compile` scope. In the standard model, main compilation is provided with the JDK and appropriate dependencies for the compile classpath (such as `compile` and `provided` dependencies per Maven rules).
 
-Main source không được nhìn thấy thư viện **chỉ ở scope test**. Nếu file `src/main/java/com/example/Foo.java` viết:
+Main sources cannot see libraries **scoped only to `test`**. If `src/main/java/com/example/Foo.java` contains:
 
 ```java
 import org.junit.jupiter.api.Test;
 ```
 
-mà JUnit chỉ được khai báo `scope=test`, Maven có thể báo:
+while JUnit is only declared with `scope=test`, Maven may report:
 
 ```text
 package org.junit.jupiter.api does not exist
 ```
 
-Đó không phải vì Compiler Plugin lỗi, mà vì bạn dùng thư viện test-only sai vị trí. Hãy đặt `@Test` và test assertions vào `src/test/java`.
+That is not a Compiler Plugin bug; it happens because a test-only library is being used in the wrong location. Place `@Test` and test assertions in `src/test/java`.
 
 ### 6.2. Test compile classpath
 
-`compiler:testCompile` yêu cầu dependency resolution scope `test`. Nó cần:
-- class đã compile từ `src/main/java`;
-- dependency cần thiết để compile test, như JUnit Jupiter API;
-- các thư viện khác theo scope mà Maven cho phép trong test classpath.
+`compiler:testCompile` requires dependency resolution scope `test`. It needs:
+- compiled classes from `src/main/java`;
+- dependencies required to compile tests, such as the JUnit Jupiter API;
+- other libraries allowed in the test classpath according to Maven scopes.
 
-Vì vậy test có thể viết `import com.example.compilerlab.Calculator;` và `import org.junit.jupiter.api.Test;`. Nếu bỏ JUnit dependency, file test vẫn nằm đúng `src/test/java` nhưng compilation thất bại vì thiếu symbol `Test`/`Assertions`.
+Thus, tests can write `import com.example.compilerlab.Calculator;` and `import org.junit.jupiter.api.Test;`. If the JUnit dependency is removed, the test file is still in the right `src/test/java` directory, but compilation fails due to missing `Test`/`Assertions` symbols.
 
-### 6.3. Test biên dịch và test chạy ở hai giai đoạn khác nhau
+### 6.3. Test compilation and test execution occur in two separate stages
 
-Thứ tự quan sát:
+Observed sequence:
 
 ```text
 mvn clean compile
-  -> compile source chính
+  -> compiles main source
   -> target/classes/Calculator.class
 
 mvn clean test-compile
-  -> compile source chính
-  -> compile source test
+  -> compiles main source
+  -> compiles test source
   -> target/classes/Calculator.class
   -> target/test-classes/CalculatorTest.class
-  -> chưa chạy test
+  -> tests not yet run
 
 mvn clean test
-  -> compile source chính
-  -> compile source test
-  -> Surefire thực thi test
+  -> compiles main source
+  -> compiles test source
+  -> Surefire executes tests
   -> target/surefire-reports/...
 ```
 
-`target/test-classes` chứa **bytecode test**, không phải bằng chứng test đã PASS. Tương tự, `BUILD SUCCESS` sau `mvn test-compile` chỉ cho biết test source đã compile, chưa cho biết logic test đúng.
+`target/test-classes` contains **test bytecode**, not proof that tests PASSED. Similarly, `BUILD SUCCESS` after `mvn test-compile` only tells you that the test sources compiled, not that the test logic is correct.
 
-### 6.4. Test class không tự nằm trong JAR chính
+### 6.4. Test classes are not automatically included in the main JAR
 
-`mvn package` với `packaging=jar` tạo JAR chính từ main build output. Nó **không mặc định nhét `target/test-classes` vào JAR sản phẩm**. Nếu cần phát hành test utilities riêng, Maven có cơ chế test JAR chuyên biệt, nhưng không phải mục tiêu của hai compiler goals.
+`mvn package` with `packaging=jar` builds the main JAR from the main build output. It **does not by default put `target/test-classes` into the production JAR**. If you need to publish test utilities separately, Maven has a dedicated test-JAR mechanism, which is outside the purpose of the two compiler goals.
 
-Điều này giữ ranh giới giữa code phát hành và test framework/dependencies. Một ứng dụng không nên phụ thuộc vào class test chỉ vô tình xuất hiện ở local target folder.
+This maintains the boundary between production code and test frameworks/dependencies. An application should not depend on test classes that merely happen to exist in a local target folder.
 
-## 7. Gọi goal trực tiếp hay chạy phase: trường hợp nào phù hợp?
+## 7. Direct goal invocation vs. running a phase: when is each appropriate?
 
-### 7.1. Lifecycle là cách thông thường
+### 7.1. Lifecycle phases are the standard approach
 
-Đối với build hàng ngày, dùng các phase:
+For daily builds, use lifecycle phases:
 
 ```bash
 mvn clean compile
@@ -352,48 +352,48 @@ mvn clean test
 mvn clean verify
 ```
 
-- `clean` thuộc clean lifecycle, xóa output build cũ; các phase theo sau thuộc default lifecycle.
-- `compile` chạy cả các bước cần thiết trước main compilation theo lifecycle.
-- `test-compile` chạy thêm test resource processing và test compilation.
-- `test` chạy thêm test execution khi plugin phù hợp được cấu hình/gắn mặc định.
-- `verify` thường dành để chạy các kiểm tra chất lượng liên quan và xác nhận gói build.
+- `clean` belongs to the clean lifecycle and deletes previous build output; the subsequent phases belong to the default lifecycle.
+- `compile` runs all steps required before main compilation in the lifecycle.
+- `test-compile` additionally runs test resource processing and test compilation.
+- `test` additionally runs test execution when an appropriate plugin is configured or bound by default.
+- `verify` is typically used to run related quality checks and verify the built package.
 
-Không gọi nhiều phase liên tiếp như `mvn compile test-compile test` trừ khi hiểu vì sao cần: Maven đã tự chạy các phase trước khi bạn gọi một phase sau, nên thường chỉ cần `mvn test`.
+Do not chain multiple sequential phases like `mvn compile test-compile test` unless you know why it is needed: Maven automatically runs preceding phases when you invoke a later phase, so `mvn test` alone is usually sufficient.
 
-### 7.2. Gọi goal trực tiếp hữu ích khi debug
+### 7.2. Direct goal invocation is useful for debugging
 
-Ví dụ:
+For example:
 
 ```bash
 mvn org.apache.maven.plugins:maven-compiler-plugin:3.13.0:compile
 mvn org.apache.maven.plugins:maven-compiler-plugin:3.13.0:testCompile
 ```
 
-Điều này buộc chạy goal cụ thể, hữu ích để chẩn đoán compiler parameters/goal descriptor. Nhưng:
-- gọi trực tiếp `testCompile` **không có nghĩa Maven tự chạy trước `compile`**;
-- generated source hoặc filtered resources từ các phase trước có thể chưa tồn tại;
-- output có thể dựa vào trạng thái đã có trong `target` từ lần build trước.
+This forces a specific goal to run, which is useful for diagnosing compiler parameters or the goal descriptor. However:
+- calling `testCompile` directly **does not mean Maven automatically runs `compile` beforehand**;
+- generated sources or filtered resources from earlier phases may not exist yet;
+- output may rely on state already present in `target` from a previous build.
 
-Vì vậy nếu build từ sạch, hãy dùng `mvn clean test-compile` để kiểm tra toàn bộ pipeline đến test compilation. Nếu bạn chỉ muốn riêng goal testCompile sau khi đã chạy `mvn compile`, có thể dùng goal trực tiếp và hiểu rõ các đầu vào sẵn có.
+Therefore, for a clean build, use `mvn clean test-compile` to test the entire pipeline up to test compilation. If you only want the `testCompile` goal alone after already running `mvn compile`, you can invoke the goal directly while remaining aware of the existing inputs.
 
-### 7.3. Cách đọc metadata chính thức của hai goal
+### 7.3. How to inspect the official metadata of both goals
 
-Dùng Maven Help Plugin:
+Use the Maven Help Plugin:
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:describe "-Dplugin=org.apache.maven.plugins:maven-compiler-plugin:3.13.0" -Dgoal=compile -Ddetail=true
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:describe "-Dplugin=org.apache.maven.plugins:maven-compiler-plugin:3.13.0" -Dgoal=testCompile -Ddetail=true
 ```
 
-Với `compile`, tìm default phase `compile`, resolution scope `compile` và outputDirectory theo `project.build.outputDirectory`. Với `testCompile`, tìm default phase `test-compile`, resolution scope `test` và outputDirectory theo `project.build.testOutputDirectory`.
+For `compile`, look for default phase `compile`, resolution scope `compile`, and `outputDirectory` mapped from `project.build.outputDirectory`. For `testCompile`, look for default phase `test-compile`, resolution scope `test`, and `outputDirectory` mapped from `project.build.testOutputDirectory`.
 
-**Help Plugin chỉ mô tả goal, không chạy goal được mô tả.** Đừng coi một dòng “goal is thread-safe” là chứng nhận tất cả plugin trong build đều an toàn khi chạy reactor song song.
+**The Help Plugin only describes the goal; it does not execute the described goal.** Do not treat a "goal is thread-safe" line as certification that every plugin in the build is safe for parallel reactor execution.
 
-## 8. Ví dụ chạy được: Maven 3.9 + Java 17 + JUnit 5
+## 8. Runnable example: Maven 3.9 + Java 17 + JUnit 5
 
-Bộ ví dụ này cố tình nhỏ để bạn kiểm tra **hai thư mục source**, **hai output directories**, các phase và hành vi chạy test. Dự án gồm một class chính và một JUnit 5 test class. Mọi tệp cần thiết đều được nêu đầy đủ.
+This example set is intentionally small so you can inspect **two source directories**, **two output directories**, the lifecycle phases, and test execution behavior. The project consists of one main class and one JUnit 5 test class. All required files are provided in full.
 
-### 8.1. Cấu trúc thư mục
+### 8.1. Directory structure
 
 ```text
 compiler-lab/
@@ -407,9 +407,9 @@ compiler-lab/
             └── com/example/compilerlab/CalculatorTest.java
 ```
 
-Yêu cầu môi trường: Maven 3.9.x, JDK 17+, kết nối repository để tải plugin/JUnit ở lần chạy đầu. Nếu dự án dùng Maven Wrapper, thay `mvn` bằng `./mvnw` hoặc `mvnw.cmd` tùy môi trường.
+Environment requirements: Maven 3.9.x, JDK 17+, and repository connectivity to download the plugins/JUnit on the first run. If the project uses Maven Wrapper, replace `mvn` with `./mvnw` or `mvnw.cmd` depending on your environment.
 
-### 8.2. Tệp `pom.xml` đầy đủ
+### 8.2. Complete `pom.xml` file
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -454,15 +454,15 @@ Yêu cầu môi trường: Maven 3.9.x, JDK 17+, kết nối repository để t�
 </project>
 ```
 
-Phân tích POM:
+POM breakdown:
 
-1. `packaging=jar` sử dụng Maven default lifecycle mapping để compile, testCompile, test và đóng gói.
-2. `maven.compiler.release=17` quy định Java release mục tiêu cho compilation thông thường, tránh phụ thuộc default `source/target`.
-3. `junit-jupiter:5.11.4` chỉ có `scope=test`: class Calculator không phụ thuộc JUnit, còn CalculatorTest có thể import JUnit.
-4. `maven-compiler-plugin:3.13.0` được ghim version. **Không cần tự thêm `<execution>` để gắn compile/testCompile vào lifecycle JAR mặc định**.
-5. `maven-surefire-plugin:3.5.2` được ghim để chạy các JUnit 5 tests khi đến phase `test`. Surefire là plugin khác với compiler; đừng gán việc chạy test cho goal testCompile.
+1. `packaging=jar` uses Maven's default lifecycle mapping to compile, testCompile, test, and package.
+2. `maven.compiler.release=17` specifies the target Java release for standard compilation, avoiding reliance on default `source/target`.
+3. `junit-jupiter:5.11.4` has `scope=test` only: the `Calculator` class does not depend on JUnit, while `CalculatorTest` can import JUnit.
+4. `maven-compiler-plugin:3.13.0` has a pinned version. **There is no need to manually add `<execution>` blocks to bind `compile`/`testCompile` to the default JAR lifecycle.**
+5. `maven-surefire-plugin:3.5.2` is pinned to run JUnit 5 tests when reaching the `test` phase. Surefire is a different plugin from the compiler; do not attribute test execution to the `testCompile` goal.
 
-### 8.3. Tệp `src/main/java/com/example/compilerlab/Calculator.java`
+### 8.3. File `src/main/java/com/example/compilerlab/Calculator.java`
 
 ```java
 package com.example.compilerlab;
@@ -481,9 +481,9 @@ public final class Calculator {
 }
 ```
 
-Đây là **class Java hoàn chỉnh** có `main(String[] args)`. Sau compiler:compile, bytecode class nằm tại `target/classes/com/example/compilerlab/Calculator.class` theo layout mặc định.
+This is a **complete Java class** with `main(String[] args)`. After `compiler:compile`, the bytecode class is placed at `target/classes/com/example/compilerlab/Calculator.class` under the default layout.
 
-### 8.4. Tệp `src/test/java/com/example/compilerlab/CalculatorTest.java`
+### 8.4. File `src/test/java/com/example/compilerlab/CalculatorTest.java`
 
 ```java
 package com.example.compilerlab;
@@ -505,18 +505,18 @@ final class CalculatorTest {
 }
 ```
 
-Test class này:
-- nằm ở `src/test/java` để `compiler:testCompile` biên dịch;
-- dùng JUnit Jupiter `@Test` và `assertEquals` từ dependency test scope;
-- gọi `Calculator.add` từ mã chính;
-- có hai test methods độc lập, đều đúng với implementation `add`;
-- tên `CalculatorTest` khớp mẫu kiểm thử thông dụng của Surefire; JUnit Jupiter có thể chạy các test methods package-private.
+This test class:
+- resides in `src/test/java` so `compiler:testCompile` compiles it;
+- uses JUnit Jupiter `@Test` and `assertEquals` from the test-scoped dependency;
+- calls `Calculator.add` from the main code;
+- has two independent test methods, both matching the `add` implementation;
+- uses the name `CalculatorTest` matching Surefire's standard test discovery pattern; JUnit Jupiter can run package-private test methods.
 
-Không có method `main()` trong CalculatorTest vì test runner điều khiển việc gọi `@Test`. **JUnit `@Test` là metadata để chạy test, không phải lệnh Java tự thực thi khi biên dịch.**
+There is no `main()` method in `CalculatorTest` because the test runner orchestrates invoking `@Test`. **JUnit `@Test` is metadata for running tests, not a Java instruction that auto-executes during compilation.**
 
-### 8.5. Bước 1: kiểm tra JDK và Maven
+### 8.5. Step 1: check JDK and Maven
 
-Mở terminal trong thư mục `compiler-lab`:
+Open a terminal in the `compiler-lab` directory:
 
 ```bash
 mvn -version
@@ -524,86 +524,86 @@ java -version
 javac -version
 ```
 
-Cần Java 17+ để Compiler Plugin có thể tạo mã `--release 17`, trừ khi bạn chủ động dùng toolchain khác phù hợp. Nếu terminal dùng JDK 11, hãy chỉnh JDK chạy Maven hoặc toolchain trước khi kết luận POM có lỗi.
+Java 17+ is required for the Compiler Plugin to produce `--release 17` code, unless you explicitly use another suitable toolchain. If the terminal uses JDK 11, adjust the JDK running Maven or the toolchain before concluding that the POM has an error.
 
-### 8.6. Bước 2: chỉ biên dịch mã chính
+### 8.6. Step 2: compile main code only
 
 ```bash
 mvn clean compile
 ```
 
-Sau khi `BUILD SUCCESS`, kỳ vọng có:
+After `BUILD SUCCESS`, you should expect:
 
 ```text
 target/classes/com/example/compilerlab/Calculator.class
 ```
 
-Sau một lần `clean` thành công, `target/test-classes/com/example/compilerlab/CalculatorTest.class` **chưa được compiler:testCompile tạo ra**, vì lifecycle mới đến `compile`. Đây là cách trực tiếp quan sát ranh giới của goal `compiler:compile`.
+After a successful `clean`, `target/test-classes/com/example/compilerlab/CalculatorTest.class` **has not yet been generated by `compiler:testCompile`**, because the lifecycle only reached `compile`. This is a direct way to observe the boundary of the `compiler:compile` goal.
 
-Chạy chương trình đã biên dịch:
+Run the compiled program:
 
 ```bash
 java -cp target/classes com.example.compilerlab.Calculator
 ```
 
-Stdout **chính xác của lệnh Java cuối**:
+**Exact stdout of the last Java command**:
 
 ```text
 2 + 3 = 5
 ```
 
-Không lấy Maven build log làm stdout cố định; log có thể thay đổi theo Maven/JDK/repository/cache.
+Do not treat Maven build logs as fixed stdout; logs vary depending on Maven, JDK, repository, and cache.
 
-### 8.7. Bước 3: biên dịch test, chưa chạy test
+### 8.7. Step 3: compile tests without running them
 
 ```bash
 mvn clean test-compile
 ```
 
-Sau khi thành công, có cả hai class files:
+After success, both class files exist:
 
 ```text
 target/classes/com/example/compilerlab/Calculator.class
 target/test-classes/com/example/compilerlab/CalculatorTest.class
 ```
 
-Lệnh `test-compile` chạy các phase trước, trong đó có `compiler:compile`, rồi đến `compiler:testCompile`. Nó cần test dependency JUnit để compile `CalculatorTest.java`.
+The `test-compile` command runs preceding phases, including `compiler:compile`, and then `compiler:testCompile`. It requires the JUnit test dependency to compile `CalculatorTest.java`.
 
-**Nhưng hai test methods chưa được Surefire gọi**, vì lifecycle chưa đến phase `test`. Không diễn giải `BUILD SUCCESS` tại đây thành “2 tests passed”; nó chỉ xác nhận compilation và các phase trước đã thành công.
+**However, the two test methods have not been invoked by Surefire**, because the lifecycle has not reached the `test` phase. Do not interpret `BUILD SUCCESS` here as "2 tests passed"; it only confirms that compilation and prior phases succeeded.
 
-### 8.8. Bước 4: chạy unit tests
+### 8.8. Step 4: run unit tests
 
 ```bash
 mvn clean test
 ```
 
-Lệnh chạy đủ main compilation, test compilation và **Surefire execution** ở phase `test`. Với project mẫu này, kỳ vọng Surefire tìm được **2 tests**, cả hai thành công. Report thường nằm ở:
+The command runs full main compilation, test compilation, and **Surefire execution** in the `test` phase. For this sample project, Surefire is expected to discover **2 tests**, with both passing. Reports are typically located in:
 
 ```text
 target/surefire-reports/
 ```
 
-Mẫu thông tin test report về số lượng (không phải toàn bộ Maven stdout chính xác):
+Sample test report count summary (not the exact full Maven stdout):
 
 ```text
 Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
 ```
 
-Tùy version và chế độ hiển thị, console log có thể in thêm class name, plugin version, thời gian và thông tin môi trường. Nếu build fail ở đây, cần phân biệt **lỗi Java compilation**, **lỗi thiếu test dependency** và **assertion failure khi Surefire chạy**.
+Depending on the version and verbosity mode, the console log may also print the class name, plugin version, elapsed time, and environment details. If the build fails here, distinguish between a **Java compilation error**, a **missing test dependency error**, and an **assertion failure when Surefire runs**.
 
-### 8.9. Bước 5: package JAR và chạy main class
+### 8.9. Step 5: package the JAR and run the main class
 
 ```bash
 mvn clean package
 ```
 
-Sau thành công, JAR chính thông thường nằm ở:
+After success, the main JAR is typically located at:
 
 ```text
 target/compiler-lab-1.0.0.jar
 ```
 
-Do demo không có runtime dependencies ngoài JDK, có thể dùng:
+Since the demo has no runtime dependencies outside the JDK, you can run:
 
 ```bash
 java -cp target/compiler-lab-1.0.0.jar com.example.compilerlab.Calculator
@@ -615,65 +615,65 @@ Stdout:
 2 + 3 = 5
 ```
 
-**Không nhầm `java -cp jar mainClass` với `java -jar jar`.** Ví dụ chưa khai báo `Main-Class` trong manifest, nên `java -jar target/compiler-lab-1.0.0.jar` có thể báo không có main manifest attribute; đó không phải lỗi compiler:compile hay compiler:testCompile.
+**Do not confuse `java -cp jar mainClass` with `java -jar jar`.** The example does not declare `Main-Class` in the manifest, so `java -jar target/compiler-lab-1.0.0.jar` may report that there is no main manifest attribute; that is not a `compiler:compile` or `compiler:testCompile` error.
 
-**JUnit test class mặc định không được đóng vào JAR chính.** Để kiểm tra nội dung JAR có thể dùng:
+**JUnit test classes are not packaged into the main JAR by default.** To inspect the JAR contents, you can run:
 
 ```bash
 jar tf target/compiler-lab-1.0.0.jar
 ```
 
-Bạn sẽ thấy class chính, metadata và manifest nhưng không kỳ vọng thấy `CalculatorTest.class`. Nếu muốn JAR có thể chạy bằng `java -jar`, cần cấu hình jar plugin/manifest riêng, ngoài phạm vi Compiler Plugin.
+You will see the main class, metadata, and manifest, but you should not expect to see `CalculatorTest.class`. If you want an executable JAR via `java -jar`, you need separate `jar` plugin/manifest configuration, which is outside the scope of the Compiler Plugin.
 
-## 9. Khi skip tests: hai cờ hoàn toàn khác nhau
+## 9. When skipping tests: two completely different flags
 
-Nhiều người nhầm `-DskipTests` với `-Dmaven.test.skip=true`. Hai cờ này gây hành vi khác nhau trong lifecycle thông dụng:
+Many people confuse `-DskipTests` with `-Dmaven.test.skip=true`. These two flags cause different behaviors in the standard lifecycle:
 
-### 9.1. `-DskipTests`: không chạy test, vẫn có thể compile test
+### 9.1. `-DskipTests`: skips running tests, still compiles tests
 
 ```bash
 mvn -DskipTests clean package
 ```
 
-Với cấu hình mẫu và Surefire 3.5.2:
-- `compiler:compile` vẫn biên dịch main source.
-- `compiler:testCompile` vẫn biên dịch test source.
-- Surefire **bỏ qua việc chạy** các test.
-- JAR sản phẩm vẫn được đóng gói.
+With the sample configuration and Surefire 3.5.2:
+- `compiler:compile` still compiles main sources.
+- `compiler:testCompile` still compiles test sources.
+- Surefire **skips executing** the tests.
+- The product JAR is still packaged.
 
-Vì vậy sau một lần `clean` thành công, bạn vẫn có thể thấy `CalculatorTest.class` trong `target/test-classes`, nhưng không có bằng chứng hai assertions đã được thực thi ở lần build này.
+Therefore, after a successful `clean`, you will still see `CalculatorTest.class` in `target/test-classes`, but there is no evidence that the two assertions were executed during this build.
 
-### 9.2. `-Dmaven.test.skip=true`: bỏ qua cả biên dịch test
+### 9.2. `-Dmaven.test.skip=true`: skips test compilation as well
 
 ```bash
 mvn -Dmaven.test.skip=true clean package
 ```
 
-Property `maven.test.skip` được **Maven Compiler Plugin, Surefire và Failsafe** công nhận theo tài liệu Maven. Trong ví dụ:
-- main code vẫn được compile;
-- **test compilation được bỏ qua**;
-- test execution cũng không diễn ra;
-- sau `clean`, `CalculatorTest.class` thường không được tạo trong `target/test-classes`.
+The `maven.test.skip` property is recognized by **Maven Compiler Plugin, Surefire, and Failsafe** per Maven documentation. In the example:
+- main code is still compiled;
+- **test compilation is skipped**;
+- test execution also does not occur;
+- after `clean`, `CalculatorTest.class` is typically not generated in `target/test-classes`.
 
-Vì thế hai cờ không tương đương. `-Dmaven.test.skip=true` có thể che khuất lỗi compile trong test sources; chỉ dùng khi bạn chủ động chấp nhận bỏ qua việc kiểm tra code test.
+Thus, the two flags are not equivalent. `-Dmaven.test.skip=true` can hide compilation errors in test sources; only use it when you intentionally accept skipping test code verification.
 
-### 9.3. Bảng quyết định
+### 9.3. Decision table
 
-| Lệnh | Compile main | Compile test | Chạy test |
+| Command | Compile main | Compile test | Run tests |
 | --- | --- | --- | --- |
-| `mvn clean compile` | Có | Không | Không |
-| `mvn clean test-compile` | Có | Có | Không |
-| `mvn clean test` | Có | Có | Có |
-| `mvn -DskipTests clean package` | Có | Có | Không |
-| `mvn -Dmaven.test.skip=true clean package` | Có | Không | Không |
+| `mvn clean compile` | Yes | No | No |
+| `mvn clean test-compile` | Yes | Yes | No |
+| `mvn clean test` | Yes | Yes | Yes |
+| `mvn -DskipTests clean package` | Yes | Yes | No |
+| `mvn -Dmaven.test.skip=true clean package` | Yes | No | No |
 
-Bảng áp dụng cho **Maven 3 project JAR thông thường** với compiler/Surefire mặc định như ví dụ. Nếu POM có plugin executions tùy biến hoặc các plugin khác cùng thực hiện test, cần kiểm tra effective POM để xác định tất cả các bước thật sự bị skip.
+This table applies to a **standard Maven 3 JAR project** with default compiler/Surefire bindings as shown in the example. If a POM has custom plugin executions or other plugins also performing testing, check the effective POM to determine every step that is actually skipped.
 
-## 10. Compiler configuration và những trường hợp nâng cao
+## 10. Compiler configuration and advanced scenarios
 
-### 10.1. Cấu hình chung và cấu hình riêng cho execution
+### 10.1. Shared configuration and execution-specific configuration
 
-Khi cần thiết, bạn có thể cấu hình plugin một lần:
+When needed, you can configure the plugin once:
 
 ```xml
 <build>
@@ -691,84 +691,84 @@ Khi cần thiết, bạn có thể cấu hình plugin một lần:
 </build>
 ```
 
-Đây là **đoạn POM minh họa**, không phải tệp độc lập. Nó áp dụng cấu hình cấp plugin tới những goal/executions phù hợp. `showWarnings` có tác dụng hiển thị compiler warnings, không tự biến warnings thành lỗi nếu chưa bật cơ chế fail-on-warning phù hợp.
+This is an **illustrative POM snippet**, not a standalone file. It applies plugin-level configuration to the corresponding goals/executions. `showWarnings` displays compiler warnings; it does not automatically turn warnings into errors unless an appropriate fail-on-warning setting is enabled.
 
-Nếu cần main/test khác nhau, Compiler Plugin cho phép một số tham số `test...` như `testRelease` hoặc `testSource`, và `<configuration>` riêng theo execution. Nhưng **không cần tự thêm hai executions cho compile và testCompile** ở project JAR mặc định: lifecycle đã có bindings, thêm executions không đúng có thể khiến goal chạy lặp.
+If main and test need different settings, the Compiler Plugin supports several `test...` parameters such as `testRelease` or `testSource`, as well as per-execution `<configuration>`. However, **you do not need to manually add two executions for `compile` and `testCompile`** in a default JAR project: the lifecycle already defines those bindings, and adding improper executions can cause goals to run twice.
 
-### 10.2. Annotation processing không phải Surefire
+### 10.2. Annotation processing is not Surefire
 
-Maven Compiler Plugin có thể gọi annotation processors trong quá trình compile/testCompile, ví dụ các framework generate Java sources. Nhưng annotation processing:
-- diễn ra trong **compilation**, không phải test execution;
-- có cấu hình `annotationProcessorPaths` và các tham số liên quan;
-- có thể tạo generated sources; không nên chép thủ công các file sinh ra vào `src/main/java` rồi sửa trực tiếp;
-- phụ thuộc JDK/plugin version và chính sách processor discovery.
+The Maven Compiler Plugin can invoke annotation processors during `compile`/`testCompile`, such as frameworks that generate Java sources. However, annotation processing:
+- occurs during **compilation**, not test execution;
+- has `annotationProcessorPaths` and related configuration parameters;
+- can produce generated sources; you should not manually copy generated files into `src/main/java` and edit them directly;
+- depends on the JDK/plugin version and processor discovery policies.
 
-Khi gặp `cannot find symbol` cho một class dự kiến được annotation processor tạo, ngoài dependencies hãy kiểm tra compiler annotation processing, generated-sources output, JDK version và module path. Một JDK mới có thể thay đổi default discovery/processing; nên cấu hình processor rõ ràng theo plugin docs.
+When encountering `cannot find symbol` for a class expected to be generated by an annotation processor, in addition to dependencies, check compiler annotation processing, generated-sources output, JDK version, and module path. Newer JDKs may change default discovery/processing behavior; configure processors explicitly per the plugin documentation.
 
-### 10.3. Modular Java và module path
+### 10.3. Modular Java and module path
 
-Với Java 9+, nếu dự án có `module-info.java`, Compiler Plugin có thể dùng **module path** thay cho classpath tùy điều kiện/configuration. Đó là một lớp phức tạp khác với việc chỉ phân biệt main/test goals. JUnit test compilation cho Java modules có thể yêu cầu cấu hình module patching/opens tùy trường hợp.
+With Java 9+, if a project has `module-info.java`, the Compiler Plugin may use the **module path** instead of the classpath depending on conditions and configuration. That adds a layer of complexity beyond simply distinguishing main and test goals. JUnit test compilation for Java modules may require module patching/opens configuration depending on the case.
 
-Bộ ví dụ ở mục 8 **không có `module-info.java`**, nên giữ bố cục Java cổ điển với classpath. Khi nâng lên JPMS, kiểm tra tài liệu Compiler/Surefire của đúng phiên bản thay vì mặc định ví dụ classpath áp dụng nguyên xi.
+The example in Section 8 **does not include `module-info.java`**, keeping the classic Java classpath layout. When upgrading to JPMS, check the Compiler/Surefire documentation for the exact versions rather than assuming classpath examples apply verbatim.
 
-### 10.4. Incremental compilation và lý do vẫn cần clean khi nghi ngờ
+### 10.4. Incremental compilation and why `clean` is still needed when in doubt
 
-Compiler Plugin 3.13.0 có cấu hình incremental compilation. Nó có thể dựa vào sự thay đổi của source/dependencies để quyết định compile lại. Điều này giúp build nhanh hơn nhưng gây khó hiểu khi bạn sửa cấu hình:
-- class files còn trong `target` có thể là của lần build trước;
-- dependency classpath thay đổi có thể khiến compiler quyết định compile lại;
-- chỉ nhìn file tồn tại chưa chứng minh nguồn nào đã compile ở lần gọi hiện tại.
+Compiler Plugin 3.13.0 includes incremental compilation configuration. It can inspect changes in sources and dependencies to decide what to recompile. This speeds up builds, but can be confusing when you modify configuration:
+- class files remaining in `target` may be from an earlier build;
+- dependency classpath changes can trigger recompilation;
+- simply checking whether a file exists does not prove which sources compiled in the current invocation.
 
-Khi chẩn đoán lỗi có tính lặp lại, chạy `mvn clean test-compile` hoặc `mvn clean test` để có trạng thái sạch. Không khuyến nghị tắt incremental compilation bừa bãi vì có nguy cơ để lại class references không đồng bộ khi source thay đổi.
+When diagnosing reproducible errors, run `mvn clean test-compile` or `mvn clean test` to start from a clean state. Disabling incremental compilation indiscriminately is not recommended because it risks leaving stale class references out of sync when sources change.
 
-### 10.5. Compiler Plugin và plugin khác: ranh giới trách nhiệm
+### 10.5. Compiler Plugin vs. other plugins: responsibility boundaries
 
-| Nhiệm vụ | Plugin/goal thường đảm nhận | Không phải nhiệm vụ mặc định của Compiler Plugin |
+| Task | Typical plugin/goal | Is it a default Compiler Plugin responsibility? |
 | --- | --- | --- |
-| Copy/filter main resources | Resources Plugin: `resources:resources` | Không |
-| Copy/filter test resources | Resources Plugin: `resources:testResources` | Không |
-| Compile main Java | Compiler Plugin: `compiler:compile` | Có |
-| Compile test Java | Compiler Plugin: `compiler:testCompile` | Có |
-| Chạy unit tests | Surefire Plugin: `surefire:test` | Không |
-| Chạy integration tests | Failsafe Plugin (nếu được cấu hình) | Không |
-| Tạo JAR | JAR Plugin: `jar:jar` | Không |
-| Kiểm tra quality gates hoặc deploy | Các plugin tương ứng | Không |
+| Copy/filter main resources | Resources Plugin: `resources:resources` | No |
+| Copy/filter test resources | Resources Plugin: `resources:testResources` | No |
+| Compile main Java | Compiler Plugin: `compiler:compile` | Yes |
+| Compile test Java | Compiler Plugin: `compiler:testCompile` | Yes |
+| Run unit tests | Surefire Plugin: `surefire:test` | No |
+| Run integration tests | Failsafe Plugin (if configured) | No |
+| Create JAR | JAR Plugin: `jar:jar` | No |
+| Check quality gates or deploy | Respective plugins | No |
 
-**Không dùng `compiler:testCompile` như một cách chạy integration tests.** Goal này chỉ biên dịch Java test source. Integration test lifecycle, process startup/cleanup, Failsafe và verify là những cơ chế khác cần cấu hình riêng.
+**Do not use `compiler:testCompile` as a way to run integration tests.** This goal only compiles Java test sources. The integration test lifecycle, process startup/cleanup, Failsafe, and `verify` are separate mechanisms requiring their own configuration.
 
-## 11. Lỗi thường gặp và hướng chẩn đoán
+## 11. Common errors and troubleshooting guide
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| `release version 17 not supported` | Compiler/JDK quá cũ | Xem `mvn -version`, toolchain |
-| `invalid target release: 17` | JDK biên dịch không hỗ trợ target | Chọn JDK 17+ hoặc toolchain phù hợp |
-| `Source option 5 is no longer supported` | Plugin/default source level quá cũ hoặc chưa cấu hình | Ghim Compiler Plugin, đặt `maven.compiler.release` |
-| `package org.junit.jupiter.api does not exist` ở `src/test/java` | Thiếu JUnit hoặc scope/dependency resolution sai | Kiểm tra JUnit test dependency và `dependency:tree` |
-| Cùng lỗi JUnit nhưng ở `src/main/java` | Import JUnit test API sai thư mục | Đưa code test về `src/test/java` |
-| `cannot find symbol Calculator` trong test | Chưa compile main, sai package/path, main compile fail | Dùng `mvn clean test-compile` và kiểm tra target/classes |
-| `mvn test-compile` báo BUILD SUCCESS nhưng assertion sai vẫn chưa phát hiện | Test chưa chạy | Dùng `mvn test` |
-| Surefire báo `Tests run: 0` dù có Java test class | Tên file/test discovery/JUnit engine sai, hoặc skip | Kiểm tra tên `*Test`, JUnit version, Surefire |
-| `-DskipTests` nhưng `CalculatorTest.class` vẫn tồn tại | Đúng: chỉ bỏ chạy test | Dùng `-Dmaven.test.skip=true` nếu thật sự muốn bỏ cả test compilation |
-| Compiler goal trực tiếp không thấy resource | Chưa chạy lifecycle phase tạo resource | Dùng `mvn compile` hoặc `mvn test-compile` |
-| Class mới không xuất hiện sau chạy Maven | Source ở sai root, exclude filter, stale state | Kiểm tra path, `-X` khi cần, chạy clean |
-| `java -jar` báo thiếu Main-Class | JAR chưa cấu hình manifest | Dùng `java -cp ... mainClass` hoặc cấu hình Jar Plugin |
-| Java chạy class cũ dù source đã sửa | Đang dùng classpath/target sai hoặc artifact cũ | Clean, kiểm tra đúng module và path |
-| Lỗi `UnsupportedClassVersionError` khi chạy | Runtime Java cũ hơn bytecode đã compile | Xem runtime `java -version`, `javap -verbose` |
-| Main compile dùng dependency test | Khai báo source/dependency sai scope | Tách mã và thư viện theo main/test |
-| `testCompile` dùng phiên bản JDK khác kỳ vọng | Maven Toolchains, fork/compilerId | Xem effective POM, toolchains, Maven log |
-| Máy dev build được nhưng CI fail | Khác JDK, plugin version, profile, repository | Pin versions, so `mvn -version` và effective POM |
+| `release version 17 not supported` | Compiler/JDK is too old | Check `mvn -version`, toolchain |
+| `invalid target release: 17` | Compilation JDK does not support target | Select JDK 17+ or an appropriate toolchain |
+| `Source option 5 is no longer supported` | Plugin/default source level is too old or unconfigured | Pin Compiler Plugin, set `maven.compiler.release` |
+| `package org.junit.jupiter.api does not exist` in `src/test/java` | Missing JUnit or wrong scope/dependency resolution | Check JUnit test dependency and `dependency:tree` |
+| Same JUnit error, but in `src/main/java` | JUnit test API imported in the wrong directory | Move test code to `src/test/java` |
+| `cannot find symbol Calculator` in tests | Main not compiled yet, wrong package/path, main compile failed | Run `mvn clean test-compile` and inspect `target/classes` |
+| `mvn test-compile` reports BUILD SUCCESS but broken assertion is undetected | Tests have not run | Run `mvn test` |
+| Surefire reports `Tests run: 0` despite having a Java test class | Wrong filename/test discovery/JUnit engine, or skipped | Check `*Test` naming, JUnit version, Surefire |
+| `-DskipTests` passed, yet `CalculatorTest.class` still exists | Expected: only test execution is skipped | Use `-Dmaven.test.skip=true` if you truly want to skip test compilation |
+| Direct compiler goal cannot find resources | Lifecycle phase producing resources did not run | Run `mvn compile` or `mvn test-compile` |
+| New class does not appear after running Maven | Source in wrong root, exclude filter, stale state | Check paths, use `-X` if needed, run `clean` |
+| `java -jar` reports missing Main-Class | JAR manifest is not configured | Use `java -cp ... mainClass` or configure the JAR Plugin |
+| Java runs old class despite updated source | Wrong classpath/target or stale artifact | Clean, verify the right module and path |
+| `UnsupportedClassVersionError` at runtime | Java runtime is older than compiled bytecode | Check runtime `java -version`, `javap -verbose` |
+| Main compile uses a test dependency | Source/dependency declared in wrong scope | Separate code and libraries by main/test |
+| `testCompile` uses an unexpected JDK version | Maven Toolchains, fork/`compilerId` | Check effective POM, toolchains, Maven log |
+| Builds locally on dev machine but fails in CI | Different JDK, plugin version, profile, repository | Pin versions, compare `mvn -version` and effective POM |
 
-### 11.1. Quy trình kiểm tra theo thứ tự
+### 11.1. Ordered inspection workflow
 
-1. **Xác định lệnh đang chạy:** `mvn compile`, `mvn test-compile`, `mvn test` hay gọi goal trực tiếp?
-2. **Kiểm tra môi trường:** `mvn -version`, JDK/toolchain, `java -version` và `javac -version`.
-3. **Kiểm tra POM hiệu lực:** dùng `mvn help:effective-pom` để xem Compiler Plugin version, `release`, source directories, plugin executions.
-4. **Kiểm tra dependencies:** dùng `mvn dependency:tree` để xác nhận test libraries/versions có trong graph.
-5. **Build sạch:** `mvn clean compile` hoặc `mvn clean test-compile`; tránh dùng bytecode cũ làm bằng chứng.
-6. **Kiểm tra bytecode:** xác định file trong `target/classes` và `target/test-classes`, hoặc dùng `javap -verbose` để xem classfile major version (Java 17 là **61**).
-7. **Chạy test thực sự:** `mvn test`; mở Surefire reports thay vì dựa vào việc test class đã biên dịch.
-8. **Điều tra sâu khi cần:** dùng `-e` hoặc `-X`, đọc log/plugin descriptor đúng version và tránh chia sẻ token/credentials trong log.
+1. **Identify the command being run:** `mvn compile`, `mvn test-compile`, `mvn test`, or a direct goal invocation?
+2. **Check the environment:** `mvn -version`, JDK/toolchain, `java -version`, and `javac -version`.
+3. **Inspect the effective POM:** run `mvn help:effective-pom` to inspect Compiler Plugin version, `release`, source directories, and plugin executions.
+4. **Inspect dependencies:** run `mvn dependency:tree` to verify test libraries/versions in the graph.
+5. **Run a clean build:** `mvn clean compile` or `mvn clean test-compile`; avoid using stale bytecode as proof.
+6. **Inspect the bytecode:** locate files in `target/classes` and `target/test-classes`, or run `javap -verbose` to check the classfile major version (Java 17 is **61**).
+7. **Actually run the tests:** `mvn test`; open Surefire reports instead of relying on test compilation alone.
+8. **Investigate deeply when needed:** use `-e` or `-X`, read the log/plugin descriptor for the exact version, and avoid sharing tokens/credentials in logs.
 
-### 11.2. Lệnh tự kiểm tra goal và compiler version
+### 11.2. Self-check commands for goals and compiler version
 
 ```bash
 mvn -version
@@ -778,53 +778,53 @@ mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ```
 
-Câu hỏi cần trả lời từ output:
-- `compile` và `testCompile` có **default phase** nào?
-- Khác nhau ở **requires dependency resolution scope** thế nào?
-- OutputDirectory của từng goal được lấy từ Maven property nào?
-- Có bất kỳ plugin execution nào làm goal chạy thêm một lần không?
-- Version Compiler Plugin thực thi có đúng bản được mô tả không?
+Questions to answer from the output:
+- Which **default phase** do `compile` and `testCompile` have?
+- How do they differ in **requires dependency resolution scope**?
+- Which Maven property supplies the `outputDirectory` for each goal?
+- Is any plugin execution causing a goal to run an extra time?
+- Does the executing Compiler Plugin version match the documented version?
 
-## 12. Bài tập tự đánh giá
+## 12. Self-assessment exercises
 
-**Bài 1 — dự đoán phase:** Dự án có `src/main/java` và `src/test/java`. Chạy `mvn clean compile` thì tạo bytecode của nhóm nào? Đáp án: **main**, không compile test trong lifecycle mặc định.
+**Exercise 1 — predict the phase:** A project has `src/main/java` and `src/test/java`. Running `mvn clean compile` generates bytecode for which group? Answer: **main**; tests are not compiled in the default lifecycle up to `compile`.
 
-**Bài 2 — phân biệt biên dịch và chạy:** Chạy `mvn clean test-compile`; JUnit assertion sai nhưng Java test source vẫn hợp lệ. Lệnh có chắc fail không? **Không nhất thiết**; assertion chưa được gọi. Hãy chạy `mvn test` để thực thi test.
+**Exercise 2 — distinguish compiling vs. running:** Run `mvn clean test-compile`; a JUnit assertion is wrong, yet the Java test source is valid. Is the command guaranteed to fail? **Not necessarily**; the assertion has not been executed. Run `mvn test` to execute tests.
 
-**Bài 3 — phạm vi dependencies:** Vì sao `src/test/java` có thể import JUnit nhưng `src/main/java` không thể, khi JUnit `scope=test`? Vì `compiler:testCompile` dùng **test classpath**, còn `compiler:compile` dùng **compile classpath**.
+**Exercise 3 — dependency scopes:** Why can `src/test/java` import JUnit while `src/main/java` cannot when JUnit has `scope=test`? Because `compiler:testCompile` uses the **test classpath**, whereas `compiler:compile` uses the **compile classpath**.
 
-**Bài 4 — skip:** Lệnh nào thường vẫn biên dịch test nhưng không chạy chúng: `-DskipTests` hay `-Dmaven.test.skip=true`? Đáp án: **`-DskipTests`**.
+**Exercise 4 — skipping:** Which flag typically still compiles tests without running them: `-DskipTests` or `-Dmaven.test.skip=true`? Answer: **`-DskipTests`**.
 
-**Bài 5 — source/target/release:** Nếu compile trên JDK 21 và phát hành cho Java 17, tại sao `--release 17` an toàn hơn chỉ `-source 17 -target 17`? Vì nó còn kiểm soát việc dùng **Java SE API của release 17**.
+**Exercise 5 — source/target/release:** If compiling on JDK 21 and releasing for Java 17, why is `--release 17` safer than just `-source 17 -target 17`? Because it also enforces using only the **Java SE API of release 17**.
 
-**Bài 6 — target cao hơn JDK:** Maven chạy với JDK 11 nhưng POM yêu cầu `release=17`. Có sửa được chỉ bằng đổi `maven.compiler.target=17` không? **Không**; cần compiler JDK 17+ (hoặc toolchain tương ứng).
+**Exercise 6 — target higher than JDK:** Maven runs with JDK 11, while the POM requests `release=17`. Can this be fixed simply by switching to `maven.compiler.target=17`? **No**; a JDK 17+ compiler (or matching toolchain) is required.
 
-**Bài 7 — bytecode:** Sau `mvn clean test-compile`, file main class mặc định ở đâu? **`target/classes`**. Test class? **`target/test-classes`**. Cả hai tự vào JAR chính? **Không**.
+**Exercise 7 — bytecode:** After `mvn clean test-compile`, where are main class files located by default? **`target/classes`**. Test classes? **`target/test-classes`**. Are both automatically placed in the main JAR? **No**.
 
-**Bài 8 — gọi goal:** `mvn compiler:testCompile` có mặc định chạy tất cả phase đến `test-compile` không? **Không**; đó là direct goal invocation. Dùng `mvn test-compile` nếu cần pipeline lifecycle đầy đủ.
+**Exercise 8 — invoking goals:** Does `mvn compiler:testCompile` by default run all phases up to `test-compile`? **No**; that is a direct goal invocation. Use `mvn test-compile` if you need the full lifecycle pipeline.
 
-**Bài 9 — test release riêng:** Vì sao `maven.compiler.testRelease=21` không phù hợp nếu toàn bộ CI chỉ có Java 17? Compiler không thể tạo test bytecode release 21, và test JVM Java 17 cũng không chạy được classfile Java 21.
+**Exercise 9 — separate test release:** Why is `maven.compiler.testRelease=21` unsuitable if all CI runners only have Java 17? The compiler cannot produce release 21 test bytecode, and a Java 17 test JVM cannot execute Java 21 classfiles.
 
-**Bài 10 — thực hành:** Với mã ở mục 8, thay `assertEquals(5, Calculator.add(2, 3))` thành `assertEquals(6, Calculator.add(2, 3))` (chỉ trong bản thử nghiệm). So sánh kết quả `mvn clean test-compile` với `mvn test`, sau đó khôi phục assertion đúng. Bạn sẽ thấy **compile thành công không đồng nghĩa test logic đúng**.
+**Exercise 10 — hands-on:** Using the code in Section 8, temporarily change `assertEquals(5, Calculator.add(2, 3))` to `assertEquals(6, Calculator.add(2, 3))`. Compare `mvn clean test-compile` with `mvn test`, then restore the correct assertion. You will see that **successful compilation does not mean test logic passes**.
 
-## 13. Checklist trước khi đưa thay đổi compiler vào CI
+## 13. Checklist before pushing compiler changes to CI
 
-- [ ] Có Compiler Plugin version ghim rõ trong POM hoặc parent/pluginManagement phù hợp.
-- [ ] Java release mục tiêu được khai báo tường minh, ưu tiên `maven.compiler.release`.
-- [ ] JDK/compiler và test JVM chạy CI phù hợp version bytecode được tạo.
-- [ ] Source main và test nằm đúng `src/main/java`, `src/test/java` hoặc source roots được cấu hình có chủ đích.
-- [ ] Test dependencies như JUnit có đúng `scope=test`.
-- [ ] Hiểu `compile` khác `test-compile` và `test`.
-- [ ] Không thêm plugin executions trùng với lifecycle defaults nếu không cần.
-- [ ] CI chạy phase thực sự thực thi test, không dừng ở `test-compile` khi muốn quality gate.
-- [ ] Không lạm dụng `-Dmaven.test.skip=true` để che lỗi test compilation.
-- [ ] Đã kiểm tra generated resources/sources, annotation processing nếu dự án sử dụng.
-- [ ] Đã dùng build sạch và xem Surefire reports khi debugging.
-- [ ] Đã xác nhận artifact phát hành không vô tình chứa test classes/test-only dependencies.
+- [ ] Compiler Plugin version is explicitly pinned in the POM or parent `pluginManagement`.
+- [ ] Target Java release is declared explicitly, preferring `maven.compiler.release`.
+- [ ] CI JDK/compiler and test JVM match the generated bytecode version.
+- [ ] Main and test sources reside in `src/main/java` and `src/test/java` or intentionally configured source roots.
+- [ ] Test dependencies like JUnit have `scope=test`.
+- [ ] Team understands how `compile` differs from `test-compile` and `test`.
+- [ ] No redundant plugin executions duplicating lifecycle defaults unless needed.
+- [ ] CI runs a phase that actually executes tests, not stopping at `test-compile` for a quality gate.
+- [ ] `-Dmaven.test.skip=true` is not abused to mask test compilation failures.
+- [ ] Generated resources/sources and annotation processing are verified if used by the project.
+- [ ] Clean builds and Surefire reports are used when debugging.
+- [ ] Released artifacts are verified not to accidentally contain test classes or test-only dependencies.
 
-**Kết luận:** `compiler:compile` biên dịch **mã nguồn chính** trong phase `compile`, còn `compiler:testCompile` biên dịch **mã nguồn kiểm thử** trong phase `test-compile` với test classpath. Cả hai cùng thuộc Maven Compiler Plugin nhưng khác nhiệm vụ, dependency resolution scope và output directories. **Muốn biết test có PASS hay không, phải chạy phase `test` với test runner phù hợp**, không chỉ biên dịch test.
+**Conclusion:** `compiler:compile` compiles **main source code** in the `compile` phase, while `compiler:testCompile` compiles **test source code** in the `test-compile` phase with the test classpath. Both belong to the Maven Compiler Plugin, yet differ in responsibility, dependency resolution scope, and output directories. **To verify whether tests PASS, you must run the `test` phase with an appropriate test runner**, not merely compile the tests.
 
-### Tài liệu Apache Maven chính thức
+### Official Apache Maven Documentation
 
 - [Maven Compiler Plugin 3.13.0 — compiler:compile](https://maven.apache.org/plugins-archives/maven-compiler-plugin-3.13.0/compile-mojo.html)
 - [Maven Compiler Plugin 3.13.0 — compiler:testCompile](https://maven.apache.org/plugins-archives/maven-compiler-plugin-3.13.0/testCompile-mojo.html)

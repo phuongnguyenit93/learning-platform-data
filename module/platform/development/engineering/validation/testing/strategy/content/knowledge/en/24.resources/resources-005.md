@@ -1,357 +1,357 @@
-# Phân biệt công sức thực hiện với thời gian chờ theo lịch
+# Distinguishing Execution Effort from Calendar Waiting Time
 
-Trong module **VALIDATION_TESTING_STRATEGY**, lập kế hoạch nguồn lực kiểm thử đòi hỏi phân biệt rõ **công sức thực hiện** với **thời gian chờ theo lịch**. Hai đại lượng này thường bị gộp thành một con số “thời gian kiểm thử”, khiến kế hoạch thiếu chính xác, khó giải thích vì sao công việc bị trễ và dễ phân bổ sai người hoặc môi trường.
+Within **VALIDATION_TESTING_STRATEGY**, test resource planning requires clearly distinguishing **execution effort** from **calendar waiting time**. These two quantities are often lumped into a single number called "testing time," producing inaccurate plans, making delays hard to explain, and leading to misallocation of people or environments.
 
-**Công sức thực hiện (effort)** là lượng lao động hoặc năng lực chủ động cần bỏ ra để hoàn thành công việc, thường được đo bằng giờ công hoặc ngày công. **Thời gian chờ theo lịch (calendar waiting time)** là khoảng thời gian công việc chưa thể tiến triển vì phải đợi một mốc, tài nguyên, người phê duyệt, môi trường, kết quả từ hệ thống khác hoặc khung thời gian đã lên lịch. **Thời gian lịch (elapsed/calendar duration)** là khoảng thời gian thực tế từ lúc bắt đầu đến lúc hoàn tất; nó có thể bao gồm công sức, thời gian máy chạy, thời gian chờ và thời gian ngoài giờ làm việc.
+**Execution effort** is the active labor or specialized capacity required to complete a task, usually measured in person-hours or person-days. **Calendar waiting time** is the duration during which work cannot progress because it is waiting for a milestone, resource, approver, environment, output from another system, or scheduled window. **Calendar / elapsed duration** is the actual time from start to finish; it can include effort, machine execution time, waiting time, and non-working hours.
 
-Ví dụ, một tester cần 3 giờ để chuẩn bị và thực hiện kiểm thử, nhưng phải đợi môi trường được cấp trong 2 ngày và chờ phê duyệt dữ liệu thêm nửa ngày. Công sức của tester vẫn là 3 giờ, trong khi thời gian hoàn tất theo lịch có thể là nhiều ngày. Nếu chỉ ghi “kiểm thử mất 3 giờ”, kế hoạch không phản ánh ngày bàn giao thực tế. Nếu ghi “kiểm thử mất 3 ngày công”, nhóm lại phóng đại công sức và có thể dự trù nguồn lực sai.
+For example, a tester needs 3 hours to prepare and run tests, yet waits 2 days for an environment to be provisioned and another half day for data approval. The tester's effort remains 3 hours, while calendar completion takes multiple days. Recording only "testing takes 3 hours" fails to reflect the actual delivery date. Recording "testing takes 3 person-days" inflates effort and can skew resource budgeting.
 
-Bài học này trình bày cách phân biệt effort, thời gian thực thi, thời gian chờ và thời gian lịch; cách đo và ước lượng từng đại lượng; cách đưa phụ thuộc, lịch làm việc, năng lực và giới hạn tài nguyên vào kế hoạch; cách theo dõi thời gian chờ trong quy trình kiểm thử; và cách báo cáo để quyết định nguồn lực có căn cứ. Mục tiêu là dự báo được cả lượng công việc cần làm lẫn thời điểm có thể hoàn tất.
+This lesson explains how to distinguish effort, execution time, waiting time, and elapsed time; how to measure and estimate each quantity; how to factor dependencies, work calendars, capacity, and resource limits into plans; how to track waiting time in the testing workflow; and how to report transparently for grounded resource decisions. The objective is to forecast both the amount of work required and when it can realistically finish.
 
-## 1. Phân biệt các khái niệm thời gian
+## 1. Distinguishing Time Concepts
 
-### 1.1. Công sức thực hiện (effort)
+### 1.1. Execution Effort
 
-Effort là lượng công việc chủ động cần người hoặc nhóm thực hiện. Trong kiểm thử phần mềm, effort có thể gồm:
+Effort is the amount of active work people or teams must perform. In software testing, effort can include:
 
-- Phân tích yêu cầu và rủi ro.
-- Thiết kế test case, test data và oracle.
-- Chuẩn bị môi trường hoặc cấu hình.
-- Viết, review và bảo trì script tự động.
-- Thực thi kiểm thử thủ công.
-- Điều tra lỗi và thu thập bằng chứng.
-- Tái kiểm tra bản sửa và chạy hồi quy.
-- Phân tích kết quả, báo cáo và xác nhận hoàn tất.
+- Analyzing requirements and risks.
+- Designing test cases, test data, and oracles.
+- Preparing environments or configurations.
+- Writing, reviewing, and maintaining automated scripts.
+- Executing manual tests.
+- Investigating defects and collecting evidence.
+- Retesting fixes and running regressions.
+- Analyzing results, reporting, and confirming completion.
 
-Effort thường được đo bằng:
+Effort is commonly measured in:
 
-- **Person-hour (giờ công):** một người làm việc trong một giờ.
-- **Person-day (ngày công):** lượng công sức quy ước tương đương một ngày làm việc của một người.
-- **Person-week (tuần công):** lượng công sức quy ước tương đương một tuần làm việc của một người.
+- **Person-hour:** one person working for one hour.
+- **Person-day:** standardized effort equivalent to one person's working day.
+- **Person-week:** standardized effort equivalent to one person's working week.
 
-Đơn vị ngày công hoặc tuần công phải nêu rõ quy ước. Ví dụ, tổ chức có thể quy ước một ngày công bằng 8 giờ làm việc hữu ích, nhưng ngày làm việc thực tế có thể ngắn hơn do họp, hỗ trợ hoặc nhiệm vụ khác. Không nên mặc định mọi tổ chức có cùng định nghĩa.
+Units like person-days or person-weeks must state their convention explicitly. For instance, an organization may define one person-day as 8 productive hours, whereas real workdays may yield fewer due to meetings, support, or other duties. Never assume every organization shares the same definition.
 
-Effort không phải số ngày trên lịch. Một công việc cần 16 giờ công có thể được thực hiện trong 2 ngày bởi một người có đủ thời gian, trong 1 ngày bởi hai người nếu công việc chia được, hoặc kéo dài một tuần nếu người thực hiện chỉ có thể dành vài giờ mỗi ngày.
+Effort is not calendar days. A 16-person-hour task can be finished in 2 days by one fully dedicated person, in 1 day by two people if divisible, or span a week if the assignee can spare only a few hours per day.
 
-### 1.2. Thời gian thực thi (execution time)
+### 1.2. Execution Time
 
-Thời gian thực thi là khoảng thời gian một hoạt động đang chạy. Cần phân biệt hai loại:
+Execution time is the duration an activity is actively running. Distinguish two types:
 
-- **Thời gian thực thi có người tham gia:** khoảng thời gian người kiểm thử trực tiếp thao tác, quan sát hoặc đưa ra quyết định.
-- **Thời gian máy thực thi:** thời gian CI, test runner, trình duyệt, simulator hoặc hệ thống kiểm thử đang chạy.
+- **Human-attended execution time:** time a tester actively operates, observes, or makes decisions.
+- **Machine execution time:** time CI, test runners, browsers, simulators, or test systems are running.
 
-Ví dụ, một suite tự động chạy trong 45 phút. Tester có thể chỉ cần 10 phút để khởi chạy và xem kết quả; phần lớn 45 phút là thời gian máy thực thi. Thời gian máy chạy không nên được tính thành 45 phút effort của tester, dù runner, thiết bị hoặc môi trường vẫn bị chiếm dụng trong khoảng đó.
+For example, an automated suite runs for 45 minutes. A tester may spend only 10 minutes triggering it and reviewing results; most of the 45 minutes is machine execution time. Machine runtime should not be counted as 45 minutes of tester effort, even though runners, devices, or environments remain occupied during that span.
 
-Thời gian thực thi là một phần của elapsed duration. Nó có thể tiêu thụ tài nguyên máy mà không tiêu thụ tương ứng giờ công của con người.
+Execution time is part of elapsed duration. It can consume machine resources without consuming corresponding human person-hours.
 
-### 1.3. Thời gian chờ (waiting time)
+### 1.3. Waiting Time
 
-Waiting time là khoảng thời gian công việc không thể tiến triển vì đang chờ điều kiện hoặc nguồn lực. Trong quy trình kiểm thử, có thể gặp:
+Waiting time is the period during which work cannot advance while awaiting a prerequisite or resource. In testing workflows, this includes waiting for:
 
-- Chờ môi trường hoặc tài khoản được cấp.
-- Chờ dữ liệu kiểm thử được tạo hoặc phê duyệt.
-- Chờ build hoặc deployment hoàn tất.
-- Chờ CI runner hoặc thiết bị kiểm thử rảnh.
-- Chờ nhà cung cấp hoặc sandbox phản hồi.
-- Chờ developer sửa lỗi.
-- Chờ người có thẩm quyền xác nhận quy tắc nghiệp vụ.
-- Chờ cửa sổ triển khai hoặc khung giờ được phép kiểm thử.
-- Chờ job nền, xử lý hàng đợi hoặc đồng bộ dữ liệu.
-- Chờ phê duyệt bảo mật, quyền truy cập hoặc thay đổi cấu hình.
+- Environment or account provisioning.
+- Test data generation or approval.
+- Build or deployment completion.
+- Free CI runners or test devices.
+- Vendor or sandbox responses.
+- Developers to fix defects.
+- Authorized sign-off on business rules.
+- Deployment windows or permitted testing slots.
+- Background jobs, queue processing, or data synchronization.
+- Security approvals, access grants, or configuration changes.
 
-Thời gian chờ không đồng nghĩa với thời gian không có giá trị. Một số hoạt động chờ là điều kiện cần để công việc tiếp tục. Tuy nhiên, cần ghi nhận riêng để nhận ra nút thắt và tránh cộng nhầm thành effort.
+Waiting time does not mean valueless time. Some waits are necessary conditions for progress. However, track it separately to spot bottlenecks and avoid counting it as effort.
 
-### 1.4. Thời gian lịch (elapsed time / calendar duration)
+### 1.4. Elapsed Time / Calendar Duration
 
-Elapsed time là khoảng thời gian thực tế từ một mốc bắt đầu đến mốc kết thúc. Nếu một yêu cầu kiểm thử bắt đầu lúc 09:00 thứ Hai và hoàn tất lúc 15:00 thứ Tư, elapsed time là 54 giờ đồng hồ, bất kể người kiểm thử chỉ làm 7 giờ.
+Elapsed time is the actual span from a start milestone to an end milestone. If a test request starts at 09:00 Monday and finishes at 15:00 Wednesday, elapsed time is 54 clock hours, regardless of whether the tester worked only 7 hours.
 
-Elapsed time có thể bao gồm:
+Elapsed time can include:
 
-- Thời gian làm việc chủ động.
-- Thời gian máy thực thi.
-- Thời gian xếp hàng.
-- Thời gian chờ phụ thuộc.
-- Buổi tối, cuối tuần và ngày nghỉ.
-- Thời gian tạm dừng hoặc bị chặn.
+- Active working time.
+- Machine execution time.
+- Queue time.
+- Dependency waiting time.
+- Evenings, weekends, and holidays.
+- Paused or blocked periods.
 
-Khi báo cáo, cần nói rõ đang dùng **giờ đồng hồ**, **ngày lịch** hay **ngày làm việc**. Hai cách tính này khác nhau khi có cuối tuần, ngày lễ hoặc lịch làm việc theo ca.
+When reporting, clarify whether figures use **clock hours**, **calendar days**, or **working days**. These differ whenever weekends, holidays, or shift schedules intervene.
 
-### 1.5. Lead time và cycle time
+### 1.5. Lead Time and Cycle Time
 
-Hai khái niệm này thường được dùng khi phân tích dòng công việc:
+These two terms are commonly used in workflow analysis:
 
-- **Lead time:** thời gian từ lúc yêu cầu được ghi nhận hoặc cam kết đến khi kết quả được bàn giao.
-- **Cycle time:** thời gian từ lúc công việc thực sự bắt đầu được xử lý đến khi hoàn tất.
+- **Lead time:** time from when a request is logged or committed until results are delivered.
+- **Cycle time:** time from when active work actually begins until completion.
 
-Một yêu cầu có thể nằm trong backlog 5 ngày trước khi được nhận xử lý, sau đó mất 3 ngày từ lúc bắt đầu đến lúc hoàn tất. Lead time là 8 ngày theo cách xác định mốc trên; cycle time là 3 ngày. Effort bên trong 3 ngày có thể chỉ là 9 giờ công.
+A request may sit in a backlog for 5 days before being picked up, then take 3 days from start to finish. Under those milestones, lead time is 8 days; cycle time is 3 days. Effort inside those 3 days might be only 9 person-hours.
 
-Hãy định nghĩa mốc bắt đầu và kết thúc trong quy trình của nhóm. Nếu không, số liệu lead time và cycle time giữa các nhóm sẽ không thể so sánh.
+Define start and end milestones clearly within your team's workflow. Otherwise, lead time and cycle time metrics across teams cannot be compared.
 
-### 1.6. Bảng phân biệt nhanh
+### 1.6. Quick Comparison Table
 
-| Đại lượng | Câu hỏi trả lời | Đơn vị thường dùng | Ví dụ |
+| Metric | Question Answered | Common Units | Example |
 |---|---|---|---|
-| Effort | Cần bao nhiêu công sức của con người? | Giờ công, ngày công | Tester làm 4 giờ |
-| Human active time | Người trực tiếp thao tác trong bao lâu? | Giờ, phút | Điều tra lỗi trong 50 phút |
-| Machine execution time | Máy chạy tác vụ trong bao lâu? | Giây, phút, giờ | CI suite chạy 35 phút |
-| Waiting time | Công việc phải đợi bao lâu? | Giờ, ngày lịch | Đợi môi trường 1,5 ngày |
-| Elapsed duration | Từ bắt đầu đến kết thúc mất bao lâu? | Giờ/ngày lịch | Hoàn tất sau 3 ngày |
-| Lead time | Từ lúc yêu cầu được ghi nhận đến lúc bàn giao mất bao lâu? | Ngày lịch hoặc ngày làm việc | 8 ngày |
-| Cycle time | Từ lúc bắt đầu xử lý đến lúc hoàn tất mất bao lâu? | Ngày lịch hoặc ngày làm việc | 3 ngày |
+| Effort | How much human labor is needed? | Person-hours, person-days | Tester works 4 hours |
+| Human active time | How long is a person directly hands-on? | Hours, minutes | Investigates bug for 50 minutes |
+| Machine execution time | How long does the machine run the task? | Seconds, minutes, hours | CI suite runs 35 minutes |
+| Waiting time | How long does work sit waiting? | Hours, calendar days | Waits 1.5 days for environment |
+| Elapsed duration | How long from start to finish? | Clock hours/calendar days | Completes after 3 days |
+| Lead time | How long from request logged to delivery? | Calendar or working days | 8 days |
+| Cycle time | How long from work started to completion? | Calendar or working days | 3 days |
 
-Các đại lượng có thể chồng lấp về thời gian trên trục lịch nhưng không được cộng hoặc quy đổi tùy tiện. Ví dụ, một suite chạy 30 phút trong lúc tester phân tích kết quả của một suite khác không tạo thành 60 phút elapsed time.
+Quantities may overlap on the calendar timeline and must not be summed or converted arbitrarily. For instance, a 30-minute suite run occurring while a tester analyzes results from another suite does not create 60 minutes of elapsed time.
 
-## 2. Vì sao phải tách effort khỏi thời gian chờ?
+## 2. Why Separate Effort from Waiting Time?
 
-### 2.1. Lập kế hoạch nguồn lực chính xác
+### 2.1. Accurate Resource Planning
 
-Nếu một nhiệm vụ cần 6 giờ công nhưng phải đợi môi trường 2 ngày, việc cấp thêm tester không nhất thiết làm ngày hoàn tất sớm hơn. Nút thắt nằm ở môi trường. Ngược lại, nếu công việc cần 40 giờ effort nhưng chỉ có một người rảnh 2 giờ mỗi ngày, lịch hoàn tất sẽ kéo dài dù không có phụ thuộc bên ngoài.
+If a task needs 6 person-hours yet waits 2 days for an environment, adding more testers will not necessarily pull in the finish date. The bottleneck is the environment. Conversely, if work needs 40 hours of effort yet only one person has 2 free hours per day, completion stretches even with zero external dependencies.
 
-Tách hai đại lượng giúp trả lời đúng câu hỏi:
+Separating the two answers the right questions:
 
-- Cần bao nhiêu người và kỹ năng nào?
-- Khi nào công việc có thể bắt đầu?
-- Tài nguyên nào phải sẵn sàng?
-- Có thể chạy song song phần nào?
-- Nút thắt nằm ở năng lực thực hiện hay ở thời gian chờ?
+- How many people and which skills are needed?
+- When can work start?
+- Which resources must be ready?
+- What portions can run in parallel?
+- Is the bottleneck execution capacity or waiting time?
 
-### 2.2. Tránh ước lượng sai ngày hoàn tất
+### 2.2. Avoid Misestimating Completion Dates
 
-Effort không trực tiếp quyết định ngày hoàn tất. Ngày hoàn tất còn phụ thuộc:
+Effort does not directly determine completion dates. Delivery dates also depend on:
 
-- Ngày bắt đầu.
-- Lịch làm việc và ngày nghỉ.
-- Tỷ lệ thời gian người thực hiện có thể dành cho nhiệm vụ.
-- Số người có thể làm song song.
-- Phụ thuộc giữa các công việc.
-- Tài nguyên dùng chung.
-- Thời gian máy chạy và cửa sổ thực thi.
-- Rủi ro, làm lại và thời gian chờ.
+- Start date.
+- Work schedules and holidays.
+- Percentage of time assignees can dedicate to the task.
+- Number of people able to work in parallel.
+- Dependencies between tasks.
+- Shared resources.
+- Machine runtime and execution windows.
+- Risks, rework, and waiting times.
 
-Ví dụ, 12 giờ công không có nghĩa là hoàn thành trong 1,5 ngày lịch. Nếu tester chỉ có thể dành 3 giờ mỗi ngày cho nhiệm vụ đó, cần ít nhất 4 ngày làm việc để hoàn tất phần effort, chưa tính chờ môi trường hoặc sửa lỗi.
+For example, 12 person-hours does not equal 1.5 calendar days. If the tester can dedicate only 3 hours per day to that task, effort alone requires at least 4 working days before even counting environment waits or bug fixes.
 
-### 2.3. Nhận diện đúng nút thắt
+### 2.3. Identify the Real Bottleneck
 
-Nếu kiểm thử bị trễ, nguyên nhân có thể khác nhau:
+Testing delays can stem from different root causes:
 
-- Effort cao hơn dự kiến vì phạm vi hoặc độ phức tạp.
-- Người có kỹ năng phù hợp không sẵn sàng.
-- Môi trường không ổn định hoặc phải chờ cấp quyền.
-- CI runner hoặc thiết bị bị xếp hàng.
-- Lỗi cần developer sửa trước khi retest.
-- Nghiệp vụ chưa xác nhận expected result.
-- Cửa sổ kiểm thử chỉ mở vào một số khung giờ.
+- Effort ran higher than expected due to scope or complexity.
+- People with required skills were unavailable.
+- Environments were unstable or waited on access grants.
+- CI runners or devices were queued.
+- Defects required developer fixes before retesting.
+- Business owners had not confirmed expected results.
+- Testing windows opened only during specific hours.
 
-Nếu không phân loại, nhóm dễ phản ứng bằng cách tăng người trong khi nút thắt thực tế là phê duyệt, môi trường hoặc phụ thuộc.
+Without categorizing causes, teams often react by adding staff when the real bottleneck is approvals, environments, or dependencies.
 
-### 2.4. Đánh giá hiệu quả cải tiến
+### 2.4. Measure Improvement Impact
 
-Khi tách effort và waiting time, nhóm có thể đo tác động của cải tiến:
+Separating effort from waiting time lets teams measure the effect of improvements:
 
-- Tự động tạo dữ liệu làm giảm effort chuẩn bị.
-- Tăng runner làm giảm thời gian xếp hàng.
-- Môi trường ổn định làm giảm thời gian bị chặn.
-- Quy trình phê duyệt nhanh hơn làm giảm waiting time.
-- Tự động hóa hồi quy làm giảm effort thực thi lặp lại.
-- Cải thiện chất lượng yêu cầu làm giảm effort làm rõ và làm lại.
+- Automated data generation reduces preparation effort.
+- Adding runners reduces queue time.
+- Stable environments reduce blocked time.
+- Faster approval workflows reduce waiting time.
+- Regression automation reduces repetitive execution effort.
+- Better requirement quality reduces clarification and rework effort.
 
-Nếu chỉ nhìn tổng elapsed time, khó biết cải tiến nào đã tạo ra thay đổi và thay đổi đến từ đâu.
+Looking solely at total elapsed time obscures which improvement drove the change and where gains came from.
 
-## 3. Phân rã một công việc kiểm thử thành effort và thời gian chờ
+## 3. Breaking a Testing Task Into Effort and Waiting Time
 
-### 3.1. Dùng cấu trúc công việc (work breakdown)
+### 3.1. Use a Work Breakdown Structure
 
-Chia công việc thành các hoạt động đủ nhỏ để ước lượng và theo dõi. Ví dụ cho một tính năng thanh toán:
+Break work into small enough activities to estimate and track. Example for a payment feature:
 
-| Hoạt động | Effort dự kiến | Thời gian chờ hoặc máy chạy | Điều kiện phụ thuộc |
+| Activity | Expected Effort | Waiting or Machine Time | Dependency Conditions |
 |---|---:|---|---|
-| Làm rõ quy tắc | 1,5 giờ | Chờ nghiệp vụ xác nhận có thể 1 ngày | Người phụ trách nghiệp vụ |
-| Chuẩn bị dữ liệu | 2 giờ | Chờ tài khoản test 4 giờ | Quyền và môi trường |
-| Thiết kế test | 3 giờ | Không đáng kể | Quy tắc đã xác nhận |
-| Viết automation | 5 giờ | CI chạy 20 phút | API và môi trường sẵn sàng |
-| Kiểm thử tích hợp | 2 giờ | Chờ sandbox 30 phút | Nhà cung cấp |
-| Điều tra và báo cáo | 2 giờ | Có thể chờ log/trace được xuất | Observability |
+| Clarify rules | 1.5 hours | Waiting for business sign-off may take 1 day | Business owner |
+| Prepare data | 2 hours | Waiting for test accounts 4 hours | Permissions and environment |
+| Design tests | 3 hours | Negligible | Confirmed rules |
+| Write automation | 5 hours | CI runs 20 minutes | API and environment ready |
+| Integration testing | 2 hours | Waiting on sandbox 30 minutes | Third-party provider |
+| Investigate and report | 2 hours | May wait for logs/traces export | Observability |
 
-Bảng này tách effort chủ động khỏi các khoảng chờ. Cần tránh cộng toàn bộ thời gian chờ của các hoạt động nếu chúng diễn ra đồng thời hoặc chồng lấp.
+This table isolates active effort from waiting periods. Avoid summing all wait times across activities if they happen concurrently or overlap.
 
-### 3.2. Ghi nhận thời gian theo trạng thái
+### 3.2. Track Time by Status
 
-Một cách thực tế là phân loại trạng thái công việc:
+A practical method is categorizing task statuses:
 
-- **Ready:** đã đủ điều kiện, có thể bắt đầu.
-- **In progress:** đang được thực hiện.
-- **Running:** máy hoặc hệ thống đang chạy kiểm thử.
-- **Waiting:** đang đợi phụ thuộc hoặc tài nguyên.
-- **Blocked:** không thể tiếp tục vì có vấn đề cần xử lý.
-- **Review:** đang chờ review hoặc phê duyệt.
-- **Done:** hoàn tất theo tiêu chí.
+- **Ready:** prerequisites met, eligible to start.
+- **In progress:** actively being worked on.
+- **Running:** machine or system is executing tests.
+- **Waiting:** waiting on a dependency or resource.
+- **Blocked:** unable to proceed due to an unresolved issue.
+- **Review:** awaiting review or approval.
+- **Done:** completed per criteria.
 
-Có thể ghi thời điểm bắt đầu và kết thúc mỗi trạng thái. Nhờ đó, nhóm biết công việc dành bao nhiêu thời gian ở từng trạng thái thay vì chỉ ghi ngày bắt đầu và ngày hoàn tất.
+Record timestamps for entering and leaving each status. That reveals how much time work spends in each state rather than logging only start and completion dates.
 
-### 3.3. Phân biệt waiting với blocked
+### 3.3. Distinguish Waiting from Blocked
 
-Hai trạng thái này có thể được định nghĩa khác nhau trong mỗi nhóm, nhưng nên thống nhất:
+Definitions vary slightly across teams, so agree on conventions:
 
-- **Waiting:** đang chờ một sự kiện hoặc điều kiện đã biết, ví dụ chờ CI hoàn tất hoặc chờ đến khung giờ kiểm thử.
-- **Blocked:** không thể tiến triển vì có vấn đề hoặc quyết định chưa được giải quyết, ví dụ môi trường hỏng, thiếu quyền hoặc yêu cầu mâu thuẫn.
+- **Waiting:** awaiting a known event or condition, such as waiting for CI completion or a scheduled testing window.
+- **Blocked:** unable to progress due to an unresolved issue or decision, such as a broken environment, missing permissions, or conflicting requirements.
 
-Waiting có thể là trạng thái bình thường trong quy trình. Blocked thường cần người chịu trách nhiệm và hành động tháo gỡ. Cả hai đều không phải effort chủ động, nhưng có ý nghĩa quản lý khác nhau.
+Waiting can be normal workflow behavior. Blocked usually requires an owner and unblocking action. Neither represents active effort, yet they carry different management implications.
 
-### 3.4. Tránh tính trùng thời gian
+### 3.4. Avoid Double-Counting Overlapping Time
 
-Một người có thể chờ CI trong khi thực hiện nhiệm vụ khác. Khoảng thời gian đó là waiting time của test run nhưng không nhất thiết là thời gian nhàn rỗi của người đó. Một môi trường có thể chạy test tự động trong khi tester review kết quả khác.
+Someone may wait on CI while working on another task. That interval is waiting time for the test run, not necessarily idle time for the person. An environment may run automated tests while a tester reviews other results.
 
-Khi đo, hãy phân biệt theo đối tượng:
+When measuring, separate by subject:
 
-- **Task elapsed:** thời gian trôi qua của một nhiệm vụ.
-- **Person effort:** thời gian lao động của một người.
-- **Resource occupancy:** thời gian một tài nguyên như runner, thiết bị hoặc môi trường bị chiếm dụng.
-- **Queue time:** thời gian chờ tài nguyên trước khi bắt đầu.
-- **Execution duration:** thời gian tác vụ chạy.
+- **Task elapsed:** wall-clock time elapsed for a single task.
+- **Person effort:** human labor time spent by an individual.
+- **Resource occupancy:** duration a resource like a runner, device, or environment is tied up.
+- **Queue time:** time waiting for a resource before starting.
+- **Execution duration:** time a job actively runs.
 
-Không cộng những khoảng thời gian trùng nhau thành một tổng duy nhất nếu mục tiêu là tính lead time hoặc effort.
+Do not sum overlapping spans into one total when calculating lead time or effort.
 
-## 4. Ước lượng effort và thời gian lịch riêng biệt
+## 4. Estimating Effort and Calendar Time Separately
 
-### 4.1. Ước lượng effort theo hoạt động
+### 4.1. Estimate Effort by Activity
 
-Với mỗi hoạt động, ước lượng lượng công sức cần thiết dựa trên:
+For each activity, estimate effort based on:
 
-- Phạm vi và số lượng trường hợp.
-- Độ phức tạp nghiệp vụ.
-- Mức độ hiểu biết hiện có.
-- Khả năng tái sử dụng test asset.
-- Kỹ năng của người thực hiện.
-- Mức độ ổn định của sản phẩm và môi trường.
-- Công sức chuẩn bị, điều tra và báo cáo.
-- Khả năng phải làm lại.
+- Scope and case count.
+- Business logic complexity.
+- Current system understanding.
+- Reusability of existing test assets.
+- Assignee skills.
+- Stability of product and environments.
+- Effort for setup, investigation, and reporting.
+- Likelihood of rework.
 
-Nên tách effort theo vai trò khi cần, ví dụ effort của tester, developer, DevOps hoặc chuyên gia nghiệp vụ. Một nhiệm vụ 10 giờ tổng effort có thể gồm 4 giờ tester, 3 giờ developer và 3 giờ platform engineer; không có nghĩa một người cần 10 giờ liên tục.
+Split effort by role when helpful—e.g., tester, developer, DevOps, or domain expert. A 10-hour task may comprise 4 tester hours, 3 developer hours, and 3 platform engineer hours; it does not mean one person works 10 consecutive hours.
 
-### 4.2. Ước lượng lịch dựa trên năng lực thực tế
+### 4.2. Estimate Schedule from Available Capacity
 
-Năng lực sẵn sàng (available capacity) là thời gian một người hoặc tài nguyên thực sự có thể dành cho công việc trong một khoảng lịch.
+Available capacity is the time a person or resource can genuinely dedicate to the work in a calendar window.
 
-Ví dụ, một tester làm việc 8 giờ mỗi ngày nhưng chỉ có thể dành 50% thời gian cho dự án do họp, hỗ trợ và các nhiệm vụ khác. Năng lực cho dự án là khoảng 4 giờ/ngày. Một công việc cần 12 giờ effort có thể cần khoảng 3 ngày làm việc nếu không có phụ thuộc và người đó duy trì được mức phân bổ này.
+For instance, a tester works 8 hours daily yet can dedicate only 50% to this project due to meetings, support, and other duties. Project capacity is roughly 4 hours/day. A 12-hour task needs about 3 working days assuming no dependencies and steady allocation.
 
-Công thức đơn giản:
+Simple formula:
 
 ```
-Thời gian làm việc dự kiến (ngày) =
-    Effort (giờ công)
-    / Năng lực dành cho nhiệm vụ (giờ/ngày)
+Expected working duration (days) =
+    Effort (person-hours)
+    / Dedicated task capacity (hours/day)
 ```
 
-Công thức này chỉ ước lượng thời gian xử lý theo năng lực. Nó chưa tính ngày nghỉ, phụ thuộc, queue, thời gian máy chạy hoặc làm lại.
+This formula estimates active processing duration from capacity alone. It excludes holidays, dependencies, queues, machine runtimes, and rework.
 
-### 4.3. Tính đến lịch làm việc và ngày nghỉ
+### 4.3. Account for Work Calendars and Leave
 
-Khi chuyển effort thành ngày hoàn tất, cần xác định:
+When translating effort to completion dates, determine:
 
-- Giờ làm việc trong ngày.
-- Ngày làm việc trong tuần.
-- Ngày lễ và ngày nghỉ của nhóm.
-- Ca trực hoặc lịch làm việc theo múi giờ.
-- Khung giờ môi trường được phép sử dụng.
-- Thời gian bảo trì hoặc đóng băng triển khai.
-- Người thay thế khi người phụ trách vắng mặt.
+- Daily working hours.
+- Working days per week.
+- Holidays and team leave.
+- On-call shifts or time-zone schedules.
+- Allowed environment usage windows.
+- Maintenance windows or deployment freezes.
+- Backups when primary owners are absent.
 
-Ví dụ, 8 giờ effort bắt đầu lúc 15:00 thứ Sáu có thể không hoàn tất lúc 23:00 cùng ngày nếu nhóm chỉ làm việc đến 17:00. Phần còn lại được thực hiện vào ngày làm việc tiếp theo.
+For example, 8 hours of effort starting at 15:00 Friday will not finish at 23:00 that day if the team stops at 17:00. The remainder carries into the next working day.
 
-### 4.4. Dùng ước lượng theo khoảng khi có bất định
+### 4.4. Use Range Estimates Under Uncertainty
 
-Không nên tạo độ chính xác giả khi chưa biết phụ thuộc. Có thể ước lượng theo khoảng:
+Do not fabricate precision when dependencies are unknown. Estimate in ranges:
 
-- Optimistic: nếu điều kiện thuận lợi và không phải làm lại.
-- Most likely: theo kinh nghiệm và điều kiện thông thường.
-- Pessimistic: nếu có phụ thuộc chậm, lỗi hoặc cần điều tra thêm.
+- Optimistic: favorable conditions and zero rework.
+- Most likely: based on experience and normal conditions.
+- Pessimistic: slow dependencies, bugs, or extra investigation.
 
-Ví dụ, effort thiết kế kiểm thử có thể ước lượng 3–5 giờ, trong khi chờ xác nhận nghiệp vụ có thể từ vài giờ đến 2 ngày lịch. Hai khoảng này cần theo dõi riêng vì cách giảm bất định khác nhau.
+For example, test design effort might be estimated at 3–5 hours, while waiting for business confirmation spans from a few hours to 2 calendar days. Track those two ranges separately because reducing their uncertainties requires different actions.
 
-### 4.5. Không quy đổi story point trực tiếp thành ngày công
+### 4.5. Do Not Convert Story Points Directly Into Person-Days
 
-Story point hoặc đơn vị tương đối phản ánh độ phức tạp, bất định và khối lượng tương đối theo cách làm việc của nhóm. Không nên coi 1 point bằng một số giờ cố định nếu nhóm chưa có dữ liệu và quy ước phù hợp.
+Story points or relative units express complexity, uncertainty, and relative size under a team's working model. Never treat 1 point as a fixed number of hours unless supported by calibrated data and explicit team agreements.
 
-Nếu dùng velocity để dự báo sprint, hãy kết hợp với lịch nhóm, năng lực, phụ thuộc và lịch sử hoàn tất. Velocity không phải phép đo trực tiếp effort cá nhân và không thể tự chuyển thành ngày lịch cho từng nhiệm vụ.
+If using velocity for sprint forecasting, pair it with team calendars, capacity, dependencies, and completion history. Velocity is not a direct measure of individual effort and cannot automatically translate into calendar dates for individual tasks.
 
-## 5. Tính đến phụ thuộc và đường găng
+## 5. Accounting for Dependencies and the Critical Path
 
-### 5.1. Công việc kiểm thử có quan hệ trước–sau
+### 5.1. Testing Tasks Have Predecessor–Successor Relationships
 
-Một số hoạt động chỉ bắt đầu khi điều kiện trước đó hoàn tất:
+Some activities start only once prior conditions finish:
 
-- Test design cần yêu cầu hoặc quy tắc đã được làm rõ.
-- Integration test cần dịch vụ và dữ liệu sẵn sàng.
-- E2E cần deployment hoàn tất.
-- Retest cần bản sửa được triển khai.
-- Regression cần build ổn định.
-- Performance test cần hạ tầng và dataset được chuẩn bị.
+- Test design needs clarified requirements or rules.
+- Integration testing needs ready services and data.
+- E2E needs completed deployments.
+- Retesting needs deployed fixes.
+- Regression needs stable builds.
+- Performance testing needs provisioned infrastructure and datasets.
 
-Một nhiệm vụ có effort nhỏ vẫn có thể quyết định ngày hoàn tất nếu nó nằm trên chuỗi phụ thuộc dài.
+A small-effort task can still dictate the final completion date if it sits on a long dependency chain.
 
-### 5.2. Sơ đồ phụ thuộc minh họa
+### 5.2. Illustrative Dependency Diagram
 
 ~~~mermaid
 flowchart LR
-    A[Làm rõ yêu cầu<br/>2h effort] --> B[Thiết kế test<br/>4h effort]
-    C[Cấp môi trường<br/>Chờ 1 ngày] --> D[Chuẩn bị dữ liệu<br/>2h effort]
-    B --> E[Thực thi integration<br/>3h effort]
+    A[Clarify requirements<br/>2h effort] --> B[Design tests<br/>4h effort]
+    C[Provision environment<br/>1 day wait] --> D[Prepare data<br/>2h effort]
+    B --> E[Execute integration<br/>3h effort]
     D --> E
-    E --> F[Phân tích và báo cáo<br/>2h effort]
+    E --> F[Analyze and report<br/>2h effort]
 ~~~
 
-Trong ví dụ, thời gian cấp môi trường là chờ theo lịch. Nếu môi trường chưa sẵn sàng, nhóm có thể thiết kế test song song nhưng không thể hoàn tất integration test. Ngày hoàn tất phụ thuộc vào nhánh có thời gian kết thúc muộn nhất.
+In this example, environment provisioning is a calendar wait. While waiting on the environment, the team can design tests in parallel yet cannot finish integration testing. Completion depends on whichever branch finishes latest.
 
-### 5.3. Đường găng (critical path)
+### 5.3. Critical Path
 
-Đường găng là chuỗi hoạt động phụ thuộc quyết định thời gian hoàn tất sớm nhất của toàn bộ kế hoạch. Trễ ở một hoạt động trên đường găng thường làm trễ mốc hoàn tất, trừ khi có thể thay đổi trình tự hoặc nguồn lực.
+The critical path is the chain of dependent activities that determines the earliest possible completion time of the whole plan. Delays on any critical-path task typically delay the final milestone unless sequence or resources change.
 
-Trong kiểm thử, đường găng có thể đi qua:
+In testing, the critical path can pass through:
 
-- Phê duyệt quy tắc.
-- Cấp môi trường.
-- Triển khai build.
-- Thực thi test tích hợp.
-- Sửa lỗi chặn.
-- Retest và phê duyệt.
+- Business rule sign-off.
+- Environment provisioning.
+- Build deployment.
+- Integration test execution.
+- Blocking defect fixes.
+- Retesting and approval.
 
-Tăng thêm tester không nhất thiết rút ngắn đường găng nếu nút thắt là một môi trường dùng chung hoặc quyết định từ bên ngoài.
+Adding testers will not shorten the critical path if the bottleneck is a shared environment or an external decision.
 
-### 5.4. Song song hóa có điều kiện
+### 5.4. Conditional Parallelization
 
-Có thể chạy song song khi:
+Tasks can run in parallel when:
 
-- Công việc độc lập về dữ liệu và trạng thái.
-- Có đủ người với kỹ năng phù hợp.
-- Môi trường và runner đủ năng lực.
-- Không có xung đột khi ghi dữ liệu.
-- Kết quả có thể hợp nhất và đánh giá rõ ràng.
+- Work is independent in data and state.
+- Enough people possess the needed skills.
+- Environments and runners have sufficient capacity.
+- No write conflicts occur on shared data.
+- Results can be merged and evaluated cleanly.
 
-Không phải mọi công việc đều chia đôi được. Hai người cùng viết test cho một luồng có thể tăng effort phối hợp hoặc tạo xung đột. Cần đánh giá chi phí chia nhỏ, giao tiếp và tích hợp.
+Not every task splits cleanly in half. Two people writing tests for the same flow can raise coordination effort or cause collisions. Weigh splitting, communication, and integration costs.
 
-## 6. Đo thời gian chờ trong quy trình kiểm thử
+## 6. Measuring Waiting Time in the Testing Workflow
 
-### 6.1. Phân loại nguồn chờ
+### 6.1. Categorize Waiting Sources
 
-Có thể dùng các mã lý do thống nhất:
+Standardized reason codes can be used:
 
-| Mã | Nguồn chờ | Ví dụ | Hướng cải thiện |
+| Code | Waiting Source | Example | Improvement Direction |
 |---|---|---|---|
-| ENV | Môi trường | Chờ cấp hoặc sửa môi trường | Tự động hóa provisioning, tăng độ ổn định |
-| DATA | Dữ liệu | Chờ seed, tài khoản hoặc phê duyệt dữ liệu | Factory, self-service và quy trình dữ liệu |
-| BUILD | Build/deployment | Chờ artifact hoặc rollout | Tối ưu pipeline và cache an toàn |
-| QUEUE | Xếp hàng tài nguyên | Chờ runner hoặc thiết bị | Điều phối, tăng capacity hoặc ưu tiên |
-| APPROVAL | Phê duyệt | Chờ nghiệp vụ, bảo mật hoặc release owner | Xác định SLA và người thay thế |
-| EXT | Phụ thuộc ngoài | Chờ sandbox hoặc nhà cung cấp | Mock có kiểm soát, sandbox ổn định, lịch phối hợp |
-| DEFECT | Sửa lỗi | Chờ bản sửa và triển khai lại | Triage, ownership và vòng phản hồi |
-| WINDOW | Khung lịch | Chờ cửa sổ triển khai hoặc kiểm thử | Đặt lịch sớm, mở thêm khung phù hợp |
-| ASYNC | Xử lý bất đồng bộ | Chờ queue, job hoặc đồng bộ | Theo dõi trạng thái và điều kiện hoàn tất |
+| ENV | Environment | Waiting for environment provisioning or repair | Automate provisioning, improve stability |
+| DATA | Data | Waiting for seeds, accounts, or data approval | Factories, self-service, and data workflows |
+| BUILD | Build/deployment | Waiting for artifacts or rollouts | Optimize pipelines and safe caching |
+| QUEUE | Resource queue | Waiting for runners or devices | Orchestration, add capacity, or prioritization |
+| APPROVAL | Approval | Waiting on business, security, or release owner | Define SLAs and delegates |
+| EXT | External dependency | Waiting on sandboxes or vendors | Controlled mocks, stable sandboxes, joint schedules |
+| DEFECT | Bug fix | Waiting for fixes and redeployment | Triage, ownership, and feedback loops |
+| WINDOW | Schedule window | Waiting for deployment or test slots | Book early, open suitable windows |
+| ASYNC | Async processing | Waiting on queues, jobs, or sync | Track states and completion conditions |
 
-Mã lý do nên đủ chi tiết để phân tích nhưng không quá nhiều đến mức người dùng khó chọn. Nhóm có thể bắt đầu với vài loại chính rồi điều chỉnh theo dữ liệu thực tế.
+Reason codes should be detailed enough for analysis without overwhelming users with too many choices. Start with a few core categories and refine from actual data.
 
-### 6.2. Ghi timestamp cho từng chuyển trạng thái
+### 6.2. Record Timestamps for Status Transitions
 
-Với mỗi công việc hoặc test run, ghi các mốc quan trọng:
+For each task or test run, log key milestones:
 
 - Created / requested.
 - Ready.
@@ -364,280 +364,280 @@ Với mỗi công việc hoặc test run, ghi các mốc quan trọng:
 - Retest started.
 - Done.
 
-Từ các mốc này, có thể tính:
+From these milestones, calculate:
 
-- Thời gian từ yêu cầu đến khi sẵn sàng.
-- Thời gian xếp hàng.
-- Thời gian thực thi.
-- Thời gian chờ review.
-- Thời gian bị blocked.
-- Thời gian từ lần chạy đầu đến khi xác nhận cuối.
+- Time from request to ready.
+- Queue time.
+- Execution time.
+- Review wait time.
+- Blocked duration.
+- Time from first run to final confirmation.
 
-Không cần ghi mọi timestamp nếu không có giá trị quản lý. Chọn mốc gắn với quyết định hoặc nút thắt cần cải thiện.
+Do not record every timestamp if it lacks management value. Pick milestones tied to decisions or bottlenecks targeted for improvement.
 
-### 6.3. Đo waiting time theo từng nhóm nguyên nhân
+### 6.3. Measure Waiting Time by Root-Cause Group
 
-Ví dụ, một test run có thể trải qua:
+For example, a test run may go through:
 
-| Giai đoạn | Khoảng thời gian | Phân loại |
+| Stage | Duration | Classification |
 |---|---:|---|
-| Chờ môi trường | 1 ngày làm việc | ENV |
-| Chuẩn bị và chạy thủ công | 3 giờ | Effort |
-| Chờ runner | 40 phút | QUEUE |
-| CI thực thi | 25 phút | Machine execution |
-| Phân tích kết quả | 45 phút | Effort |
-| Chờ xác nhận nghiệp vụ | 4 giờ | APPROVAL |
-| Cập nhật báo cáo | 30 phút | Effort |
+| Waiting for environment | 1 working day | ENV |
+| Manual prep and execution | 3 hours | Effort |
+| Waiting for runner | 40 minutes | QUEUE |
+| CI execution | 25 minutes | Machine execution |
+| Result analysis | 45 minutes | Effort |
+| Waiting for business confirmation | 4 hours | APPROVAL |
+| Update report | 30 minutes | Effort |
 
-Effort của con người là 4 giờ 15 phút. Thời gian chờ là 1 ngày làm việc cộng 40 phút và 4 giờ, nếu các khoảng không chồng lấp. Thời gian máy thực thi là 25 phút. Elapsed time được tính từ mốc bắt đầu đến mốc kết thúc trên lịch, có xét giờ làm việc và thời điểm thực tế; không phải tổng đơn giản của mọi dòng nếu có chồng lấp.
+Human effort is 4 hours 15 minutes. Waiting time totals 1 working day plus 40 minutes and 4 hours, assuming non-overlapping spans. Machine execution time is 25 minutes. Elapsed time is calculated from start timestamp to end timestamp on the calendar, accounting for working hours and real timing—not a naive sum of rows if spans overlap.
 
-### 6.4. Theo dõi tuổi của công việc đang chờ
+### 6.4. Track Aging of Waiting Work
 
-Một chỉ số hữu ích là tuổi của yêu cầu đang ở trạng thái waiting hoặc blocked. Công việc chờ lâu có thể cần escalations dù effort còn lại rất nhỏ.
+A useful indicator is the age of items sitting in waiting or blocked states. Long-waiting items may need escalation even when remaining effort is tiny.
 
-Có thể theo dõi:
+Track:
 
-- Số lượng công việc đang chờ theo lý do.
-- Thời gian chờ trung vị và p90.
-- Công việc chờ lâu nhất.
-- Số công việc vượt SLA nội bộ.
-- Tỷ lệ công việc bị blocked hơn một ngưỡng.
-- Số lần một nhiệm vụ chuyển qua lại giữa in progress và waiting.
+- Count of waiting tasks by reason.
+- Median and p90 waiting time.
+- Oldest waiting task.
+- Count of tasks breaching internal SLAs.
+- Percentage of tasks blocked past a threshold.
+- How often a task bounces between in progress and waiting.
 
-Không chỉ nhìn trung bình; một số ít yêu cầu chờ rất lâu có thể ảnh hưởng nghiêm trọng đến release.
+Never look solely at averages; a few long-waiting requests can severely derail a release.
 
-## 7. Quản lý năng lực và tài nguyên dùng chung
+## 7. Managing Capacity and Shared Resources
 
-### 7.1. Phân biệt năng lực con người với tài nguyên kỹ thuật
+### 7.1. Distinguish Human Capacity from Technical Resources
 
-Nguồn lực kiểm thử không chỉ là số tester. Có thể gồm:
+Testing resources extend beyond tester headcount. They can include:
 
-- Tester, developer, QA lead và chuyên gia nghiệp vụ.
-- CI runner, agent, container và máy ảo.
-- Thiết bị di động, trình duyệt và license.
-- Môi trường integration, staging hoặc sandbox.
-- Tài khoản, tenant và dữ liệu thử.
-- Thiết bị phần cứng, lab hoặc mạng chuyên dụng.
-- Dịch vụ đối tác và quota API.
+- Testers, developers, QA leads, and domain experts.
+- CI runners, agents, containers, and virtual machines.
+- Mobile devices, browsers, and licenses.
+- Integration, staging, or sandbox environments.
+- Test accounts, tenants, and test data.
+- Hardware rigs, labs, or dedicated networks.
+- Partner services and API quotas.
 
-Một test có thể cần 1 giờ effort của tester nhưng phải giữ thiết bị lab trong 4 giờ. Cần ghi riêng effort người và thời gian chiếm dụng tài nguyên.
+A test might take 1 hour of tester effort yet tie up a lab device for 4 hours. Record human effort and resource occupancy separately.
 
-### 7.2. Tính năng lực sẵn sàng
+### 7.2. Calculate Available Capacity
 
-Năng lực thực tế cần trừ thời gian dành cho hoạt động khác:
+Real capacity must subtract time spent on other activities:
 
-- Họp và trao đổi.
-- Hỗ trợ production.
-- Review và mentoring.
-- Nghỉ phép, ngày lễ.
-- Công việc vận hành hoặc trực.
-- Nhiệm vụ ưu tiên khác.
+- Meetings and syncs.
+- Production support.
+- Reviews and mentoring.
+- Leave and holidays.
+- Operational or on-call duties.
+- Other higher-priority tasks.
 
-Ví dụ, nhóm có 3 tester, mỗi người làm 8 giờ/ngày. Nếu trung bình mỗi người dành 60% thời gian cho kế hoạch kiểm thử, năng lực dự kiến là:
+For example, a team has 3 testers, each working 8 hours/day. If each averages 60% allocation to the test plan, expected capacity is:
 
 ```
-3 người × 8 giờ/ngày × 60% = 14,4 giờ công/ngày
+3 people × 8 hours/day × 60% = 14.4 person-hours/day
 ```
 
-Đây là năng lực ước lượng, không phải cam kết rằng mọi giờ đều có thể dùng cho cùng một loại công việc. Cần xem xét kỹ năng, lịch và phân bổ thực tế.
+This is estimated capacity, not a promise that all hours apply interchangeably to every task type. Account for skills, schedules, and actual allocations.
 
-### 7.3. Tài nguyên dùng chung tạo queue
+### 7.3. Shared Resources Create Queues
 
-Nếu nhiều nhóm cùng dùng một môi trường hoặc runner, công việc có thể phải xếp hàng. Tăng số tester không làm giảm queue nếu số runner hoặc thiết bị không tăng.
+If multiple teams share an environment or runner pool, work queues up. Adding testers will not shrink queues unless runner or device counts rise too.
 
-Cần xác định:
+Identify:
 
-- Tài nguyên nào có giới hạn.
-- Ai được quyền đặt lịch hoặc ưu tiên.
-- Có thể chạy song song an toàn không.
-- Thời gian sử dụng trung bình.
-- Tỷ lệ hỏng hoặc thời gian bảo trì.
-- Có phương án thay thế không.
-- Cách xử lý khi tài nguyên bị chiếm dụng quá lịch.
+- Which resources are constrained.
+- Who holds booking or prioritization authority.
+- Whether safe parallel execution is possible.
+- Average usage duration.
+- Failure rates or maintenance windows.
+- Whether fallback options exist.
+- How overruns beyond booked slots are handled.
 
-### 7.4. Tránh sử dụng tài nguyên ở mức tối đa liên tục
+### 7.4. Avoid Sustained 100% Resource Utilization
 
-Nếu mọi tester, runner hoặc môi trường luôn được phân bổ 100%, một công việc khẩn cấp hoặc sự cố nhỏ có thể tạo queue lớn. Duy trì một phần năng lực dự phòng giúp hấp thụ biến động và xử lý việc bất ngờ.
+If every tester, runner, or environment runs at 100% allocation continuously, any urgent task or minor incident creates massive queues. Keeping reserve capacity absorbs variability and handles surprises.
 
-Không nên đánh giá hiệu quả chỉ bằng tỷ lệ utilization. Utilization cao có thể đi kèm lead time tăng và waiting time dài. Cần cân bằng mức sử dụng, thông lượng, chất lượng và thời gian hoàn tất.
+Never judge efficiency solely by utilization rate. High utilization often brings rising lead times and long waits. Balance utilization, throughput, quality, and completion time.
 
-## 8. Lập kế hoạch kiểm thử theo lịch
+## 8. Calendar-Based Test Scheduling
 
-### 8.1. Lập lịch dựa trên cả effort và phụ thuộc
+### 8.1. Schedule Using Both Effort and Dependencies
 
-Một kế hoạch cần thể hiện:
+A plan should reflect:
 
-- Effort theo hoạt động và vai trò.
-- Người hoặc tài nguyên chịu trách nhiệm.
-- Ngày sớm nhất có thể bắt đầu.
-- Phụ thuộc và điều kiện sẵn sàng.
-- Thời gian máy chạy.
-- Khoảng chờ dự kiến.
-- Ngày hoàn tất dự kiến.
-- Buffer cho bất định.
-- Mốc cần quyết định hoặc phê duyệt.
+- Effort by activity and role.
+- Responsible person or resource.
+- Earliest start date.
+- Dependencies and readiness conditions.
+- Machine execution time.
+- Expected waiting windows.
+- Expected completion date.
+- Uncertainty buffers.
+- Decision or approval milestones.
 
-Đừng chỉ cộng effort rồi chia cho số người. Phải xem các hoạt động có thể chạy song song hay không và tài nguyên có đủ để hỗ trợ không.
+Do not simply sum effort and divide by headcount. Check whether activities can run in parallel and whether resources support it.
 
-### 8.2. Ví dụ lập kế hoạch một vòng regression
+### 8.2. Example Scheduling a Regression Cycle
 
-Giả sử vòng regression có:
+Suppose a regression cycle involves:
 
-- Chuẩn bị dữ liệu: 3 giờ công.
-- Review phạm vi: 2 giờ công.
-- Chạy suite tự động: 1 giờ máy.
-- Kiểm thử thủ công: 6 giờ công.
-- Phân tích và báo cáo: 2 giờ công.
-- Chờ môi trường: dự kiến 1 ngày làm việc.
-- Chờ sửa lỗi chặn: chưa chắc chắn, có thể phát sinh.
+- Data preparation: 3 person-hours.
+- Scope review: 2 person-hours.
+- Automated suite run: 1 machine hour.
+- Manual testing: 6 person-hours.
+- Analysis and reporting: 2 person-hours.
+- Environment wait: expected 1 working day.
+- Blocking bug fix wait: uncertain, may arise.
 
-Tổng effort người là 13 giờ công. Thời gian máy chạy là 1 giờ. Thời gian chờ môi trường là 1 ngày làm việc. Nếu hai tester có thể làm review và chuẩn bị dữ liệu song song trong khi chờ môi trường, một phần công việc không nằm trên đường găng. Ngày hoàn tất cần tính theo lịch và phụ thuộc thực tế, không phải lấy 13 giờ chia cho 8 rồi cộng 1 ngày một cách máy móc.
+Total human effort is 13 person-hours. Machine runtime is 1 hour. Environment wait is 1 working day. If two testers handle review and data preparation in parallel while waiting on the environment, part of that work sits off the critical path. Completion dates must follow actual calendars and dependencies—not mechanically taking 13 hours divided by 8 plus 1 day.
 
-### 8.3. Xác định buffer
+### 8.3. Define Buffers
 
-Buffer là khoảng dự phòng cho bất định, chẳng hạn:
+A buffer is contingency reserved for uncertainty, such as:
 
-- Môi trường có thể không sẵn sàng đúng hẹn.
-- Có thể phát hiện lỗi cần retest.
-- Nhà cung cấp có thể phản hồi chậm.
-- Dữ liệu cần làm sạch hoặc tạo lại.
-- Một người có kỹ năng chuyên biệt có thể vắng mặt.
+- Environments failing to be ready on schedule.
+- Defects emerging that require retesting.
+- Slow vendor responses.
+- Data needing cleanup or regeneration.
+- A specialist being absent.
 
-Nên ghi rõ buffer được dành cho rủi ro nào và điều kiện sử dụng. Không cộng buffer ẩn vào mọi nhiệm vụ rồi làm mất khả năng phân tích sai lệch.
+Specify which risk each buffer covers and trigger conditions for using it. Never bury hidden buffers in every task and destroy variance visibility.
 
-### 8.4. Cập nhật dự báo theo dữ liệu thực tế
+### 8.4. Update Forecasts from Actual Data
 
-Khi có dữ liệu từ các vòng kiểm thử:
+As data arrives from test cycles:
 
-- So sánh effort dự kiến và effort thực tế.
-- So sánh waiting time dự kiến và thực tế.
-- Phân loại nguyên nhân sai lệch.
-- Xác định phụ thuộc lặp lại.
-- Cập nhật ước lượng và giả định.
-- Thông báo sớm khi mốc lịch có nguy cơ trễ.
+- Compare planned vs. actual effort.
+- Compare planned vs. actual waiting time.
+- Classify causes of variance.
+- Spot recurring dependencies.
+- Update estimates and assumptions.
+- Alert early when milestones risk slipping.
 
-Không dùng sai lệch để quy trách nhiệm cá nhân. Mục tiêu là cải thiện dự báo và quy trình.
+Never use variance for individual blame. The goal is improving forecasts and workflows.
 
-## 9. Đo lường và báo cáo
+## 9. Measurement and Reporting
 
-### 9.1. Chỉ số nên theo dõi
+### 9.1. Metrics to Track
 
-| Chỉ số | Cách hiểu | Câu hỏi quản lý |
+| Metric | Interpretation | Management Question |
 |---|---|---|
-| Estimated effort | Effort dự kiến | Đã dự trù đúng khối lượng công việc chưa? |
-| Actual effort | Effort thực tế | Công việc cần bao nhiêu lao động? |
-| Waiting time | Thời gian chờ | Nút thắt nằm ở đâu? |
-| Execution duration | Thời gian máy hoặc hoạt động chạy | Test suite hoặc tác vụ mất bao lâu? |
-| Cycle time | Từ lúc bắt đầu xử lý đến khi hoàn tất | Dòng công việc nhanh đến đâu? |
-| Lead time | Từ lúc yêu cầu được ghi nhận đến khi bàn giao | Người yêu cầu phải chờ bao lâu? |
-| Queue time | Thời gian chờ tài nguyên | Có thiếu runner, thiết bị hoặc môi trường không? |
-| Rework effort | Effort làm lại | Phần nào tạo ra công việc lặp lại? |
-| Blocked age | Tuổi công việc bị chặn | Vấn đề nào cần tháo gỡ ngay? |
-| Resource utilization | Mức sử dụng tài nguyên | Năng lực đang được dùng thế nào? |
+| Estimated effort | Planned effort | Did we budget the right workload? |
+| Actual effort | Realized effort | How much labor did the work consume? |
+| Waiting time | Time spent waiting | Where are the bottlenecks? |
+| Execution duration | Runtime of machines or activities | How long do suites or jobs run? |
+| Cycle time | Start of active handling to completion | How fast does work flow? |
+| Lead time | Request logged to delivery | How long do requesters wait? |
+| Queue time | Waiting for resources | Are runners, devices, or environments lacking? |
+| Rework effort | Effort spent redoing work | What causes repeated work? |
+| Blocked age | Age of blocked items | Which issues need immediate unblocking? |
+| Resource utilization | Degree of resource usage | How is capacity being used? |
 
-Không nên dùng một chỉ số riêng lẻ để đánh giá năng suất cá nhân. Ví dụ, actual effort thấp có thể do nhiệm vụ bị chờ nhiều chứ không phải hoàn thành hiệu quả.
+Never use a single metric alone to judge individual productivity. Low actual effort might reflect heavy waiting rather than high efficiency.
 
-### 9.2. Báo cáo theo cả công sức và lịch
+### 9.2. Report Both Effort and Calendar Progress
 
-Một báo cáo ngắn nên nêu:
+A concise report should cover:
 
-- Tổng effort dự kiến và thực tế.
-- Effort theo vai trò hoặc nhóm hoạt động.
-- Thời gian máy thực thi.
-- Waiting time theo nguyên nhân.
-- Elapsed duration, lead time hoặc cycle time theo mốc đã định.
-- Các công việc đang chờ và tuổi chờ.
-- Sai lệch, rủi ro và hành động.
-- Dự báo ngày hoàn tất mới.
+- Planned vs. actual total effort.
+- Effort by role or activity group.
+- Machine execution time.
+- Waiting time by root cause.
+- Elapsed duration, lead time, or cycle time against milestones.
+- Currently waiting tasks and their wait age.
+- Variances, risks, and actions.
+- Updated completion forecast.
 
-Ví dụ:
+Example:
 
-> Vòng kiểm thử có 18 giờ công thực tế so với 16 giờ dự kiến. Suite tự động chạy 55 phút. Elapsed time từ lúc nhận yêu cầu đến bàn giao là 4 ngày làm việc; trong đó 1,5 ngày chờ môi trường và 0,5 ngày chờ xác nhận nghiệp vụ. Phần effort tăng 2 giờ do bổ sung trường hợp lỗi. Nút thắt lịch hiện tại là thời gian cấp môi trường, không phải năng lực tester.
+> The test cycle took 18 actual person-hours vs. 16 planned. Automated suites ran 55 minutes. Elapsed time from request intake to delivery was 4 working days; 1.5 days were spent waiting for environments and 0.5 days waiting for business confirmation. The 2-hour effort overrun came from added error cases. The current schedule bottleneck is environment provisioning time, not tester capacity.
 
-Cách báo cáo này giúp quyết định đúng nơi cần cải thiện.
+Reporting this way directs improvements to the real constraint.
 
-### 9.3. Phân tích xu hướng thay vì một lần chạy
+### 9.3. Analyze Trends Rather Than Single Runs
 
-Một lần đo có thể bị ảnh hưởng bởi tình huống bất thường. Theo dõi nhiều vòng để nhận ra:
+Single runs get skewed by anomalies. Track across cycles to identify:
 
-- Nhóm nguyên nhân chờ phổ biến.
-- Môi trường thường trễ bao lâu.
-- Effort retest tăng ở loại lỗi nào.
-- Queue runner theo ngày hoặc khung giờ.
-- Thay đổi lead time sau khi tự động hóa.
-- Tỷ lệ công việc blocked.
-- Mức chênh giữa dự kiến và thực tế.
+- Common waiting reason categories.
+- Typical environment delays.
+- Which defect types inflate retest effort.
+- Runner queue peaks by day or hour.
+- Lead-time shifts after automation.
+- Blocked task ratios.
+- Forecast vs. actual gaps.
 
-Cần giữ định nghĩa và cách tính nhất quán qua các kỳ để tránh so sánh sai.
+Keep definitions and calculations consistent across periods to avoid skewed comparisons.
 
-## 10. Ví dụ tổng hợp: một lỗi chặn trong kiểm thử tích hợp
+## 10. Comprehensive Example: A Blocking Defect in Integration Testing
 
-Giả sử nhóm cần xác nhận luồng thanh toán sau khi có bản sửa lỗi.
+Suppose a team must verify a payment flow after receiving a bug fix.
 
-### 10.1. Phân rã công việc
+### 10.1. Work Breakdown
 
-| Công việc | Effort người | Chờ / thời gian máy | Phụ thuộc |
+| Work Item | Human Effort | Waiting / Machine Time | Dependency |
 |---|---:|---|---|
-| Review lỗi và tiêu chí | 1 giờ | Chờ PO xác nhận 3 giờ | Business owner |
-| Chuẩn bị dữ liệu | 1,5 giờ | Chờ tài khoản sandbox 2 giờ | Test data owner |
-| Triển khai bản sửa | 2 giờ developer | CI/build chạy 20 phút | Source review |
-| Deploy integration | 0,5 giờ | Chờ môi trường 1 giờ | Platform |
-| Retest và kiểm tra liên quan | 2 giờ tester | Test runner chạy 15 phút | Deployment |
-| Phân tích và đóng lỗi | 1 giờ | Chờ review 2 giờ | QA owner |
+| Review defect and criteria | 1 hour | Wait 3h for PO confirmation | Business owner |
+| Prepare data | 1.5 hours | Wait 2h for sandbox account | Test data owner |
+| Implement fix | 2 hours developer | CI/build runs 20 minutes | Source review |
+| Deploy integration | 0.5 hours | Wait 1h for environment | Platform |
+| Retest and related checks | 2 hours tester | Test runner executes 15 minutes | Deployment |
+| Analyze and close defect | 1 hour | Wait 2h for review | QA owner |
 
-Effort người tổng cộng là 8 giờ, gồm các vai trò khác nhau. Thời gian máy chạy là 35 phút. Các khoảng chờ có thể nối tiếp hoặc chồng lấp tùy lịch; cần dùng timestamp thực tế để tính elapsed duration.
+Total human effort is 8 hours across different roles. Machine runtime is 35 minutes. Waiting intervals may run sequentially or overlap depending on scheduling; compute elapsed duration from actual timestamps.
 
-### 10.2. Cách lập lịch
+### 10.2. Scheduling Approach
 
-Trong khi chờ PO xác nhận, tester có thể chuẩn bị phần dữ liệu không phụ thuộc vào quy tắc chưa rõ. Trong khi developer triển khai bản sửa, QA có thể review test case. Khi môi trường sẵn sàng, deployment và retest mới bắt đầu.
+While awaiting PO confirmation, the tester prepares data independent of unclear rules. While the developer implements the fix, QA reviews test cases. Once the environment is ready, deployment and retesting begin.
 
-Nếu tài khoản sandbox là điều kiện chặn và chỉ có một người cấp, thêm tester không rút ngắn thời gian chờ. Nếu retest cần hai giờ effort nhưng tester chỉ rảnh một giờ mỗi ngày, lịch hoàn tất cần phản ánh năng lực thực tế đó.
+If the sandbox account is a blocking prerequisite granted by only one person, adding testers will not reduce wait time. If retesting needs 2 effort hours yet the tester has only 1 free hour daily, the completion date must reflect that real capacity.
 
-### 10.3. Cách báo cáo
+### 10.3. Reporting Approach
 
-- Effort theo vai trò và hoạt động.
-- Thời gian máy chạy.
-- Thời gian chờ theo PO, sandbox và môi trường.
-- Thời gian từ khi lỗi được nhận đến khi đóng.
-- Nguyên nhân gây sai lệch so với kế hoạch.
-- Hành động để giảm chờ ở vòng tiếp theo.
+- Effort by role and activity.
+- Machine execution time.
+- Waiting time across PO, sandbox, and environment.
+- Duration from defect intake to closure.
+- Causes of schedule variance against plan.
+- Actions to cut wait time in the next cycle.
 
-Nhóm có thể kết luận rằng phần effort phù hợp ước lượng nhưng lead time bị kéo dài do tài khoản sandbox và phê duyệt. Đây là thông tin hữu ích để cải thiện quy trình cấp quyền và chuẩn bị test data.
+The team can conclude that effort matched estimates yet lead time stretched due to sandbox provisioning and approvals. That insight informs targeted fixes to permission workflows and test data prep.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-1. **Gộp effort và elapsed time:** làm sai dự toán nhân lực hoặc ngày bàn giao.
-2. **Tính thời gian CI thành effort của tester:** không phân biệt máy chạy và lao động con người.
-3. **Bỏ qua thời gian chờ:** không nhìn thấy nút thắt do môi trường, dữ liệu hoặc phê duyệt.
-4. **Cộng tất cả thời gian chờ:** tính trùng những khoảng chờ diễn ra song song.
-5. **Giả định một ngày công luôn bằng 8 giờ hữu ích:** bỏ qua họp, hỗ trợ và lịch thực tế.
-6. **Chia effort cho số người một cách máy móc:** giả định công việc có thể chia đều và chạy song song hoàn toàn.
-7. **Không ghi nguyên nhân waiting/blocked:** chỉ biết công việc trễ mà không biết vì sao.
-8. **Đánh đồng waiting với blocked:** bỏ qua khác biệt giữa chờ theo quy trình và vấn đề cần tháo gỡ.
-9. **Không tính tài nguyên dùng chung:** tăng người nhưng runner, thiết bị hoặc môi trường vẫn là nút thắt.
-10. **Tối đa hóa utilization:** tạo queue và làm giảm khả năng xử lý việc bất ngờ.
-11. **Dùng story point như giờ công cố định:** tạo độ chính xác giả và so sánh sai.
-12. **Không cập nhật dự báo:** giữ ngày hoàn tất cũ dù phụ thuộc hoặc năng lực đã thay đổi.
-13. **Dùng một chỉ số để đánh giá cá nhân:** bỏ qua độ phức tạp và thời gian chờ ngoài kiểm soát.
-14. **Không định nghĩa mốc lead time/cycle time:** số liệu giữa nhóm không thể so sánh.
+1. **Combining effort and elapsed time:** skews staffing forecasts or delivery dates.
+2. **Counting CI runtime as tester effort:** conflates machine execution with human labor.
+3. **Ignoring waiting time:** hides bottlenecks from environments, data, or approvals.
+4. **Summing all wait times:** double-counts parallel waiting intervals.
+5. **Assuming 1 person-day always equals 8 productive hours:** ignores meetings, support, and real schedules.
+6. **Dividing effort mechanically by headcount:** assumes perfect divisibility and zero coordination overhead.
+7. **Omitting waiting/blocked reasons:** reveals delays without revealing causes.
+8. **Equating waiting with blocked:** blurs normal process waits with issues needing intervention.
+9. **Ignoring shared resources:** adds people while runners, devices, or environments remain bottlenecks.
+10. **Maximizing utilization:** creates queues and destroys agility for surprises.
+11. **Treating story points as fixed person-hours:** invents false precision and breaks comparisons.
+12. **Failing to update forecasts:** leaves stale completion dates standing after dependencies or capacity shift.
+13. **Judging individuals with one metric:** ignores complexity and uncontrollable wait times.
+14. **Leaving lead/cycle time milestones undefined:** makes cross-team metrics incomparable.
 
-## 12. Checklist phân biệt công sức thực hiện với thời gian chờ theo lịch
+## 12. Checklist for Separating Execution Effort from Calendar Waiting Time
 
-- [ ] Effort được ước lượng riêng theo hoạt động và vai trò.
-- [ ] Đơn vị person-hour/person-day có quy ước rõ.
-- [ ] Thời gian máy thực thi được tách khỏi effort con người.
-- [ ] Waiting time được phân loại theo nguồn và nguyên nhân.
-- [ ] Waiting và blocked có định nghĩa nhất quán.
-- [ ] Mốc bắt đầu/kết thúc của elapsed time, lead time và cycle time được xác định.
-- [ ] Các khoảng thời gian chồng lấp không bị cộng trùng.
-- [ ] Lịch làm việc, ngày nghỉ, ca và múi giờ được tính đến.
-- [ ] Năng lực sẵn sàng phản ánh công việc khác và kỹ năng cần thiết.
-- [ ] Phụ thuộc và đường găng được thể hiện trong kế hoạch.
-- [ ] Tài nguyên dùng chung như runner, môi trường, thiết bị và sandbox được quản lý.
-- [ ] Buffer được gắn với rủi ro và giả định cụ thể.
-- [ ] Timestamp chuyển trạng thái được ghi đủ để phân tích waiting time.
-- [ ] Effort và thời gian chờ thực tế được so sánh với dự kiến.
-- [ ] Báo cáo nêu rõ nguyên nhân trễ và hành động tháo gỡ.
-- [ ] Chỉ số được dùng để cải thiện quy trình, không quy kết cá nhân thiếu căn cứ.
+- [ ] Effort is estimated separately by activity and role.
+- [ ] Person-hour / person-day conventions are explicitly defined.
+- [ ] Machine execution time is separated from human effort.
+- [ ] Waiting time is categorized by source and root cause.
+- [ ] Waiting and blocked have consistent definitions.
+- [ ] Start/end milestones for elapsed time, lead time, and cycle time are defined.
+- [ ] Overlapping spans are not double-counted.
+- [ ] Working calendars, holidays, shifts, and time zones are accounted for.
+- [ ] Available capacity reflects competing duties and required skills.
+- [ ] Dependencies and the critical path are shown in the plan.
+- [ ] Shared resources like runners, environments, devices, and sandboxes are managed.
+- [ ] Buffers tie to explicit risks and assumptions.
+- [ ] State-transition timestamps capture enough detail to analyze wait times.
+- [ ] Actual effort and waiting time are compared against estimates.
+- [ ] Reports clearly state delay causes and unblocking actions.
+- [ ] Metrics drive process improvement rather than unfounded individual blame.
 
-Phân biệt công sức thực hiện với thời gian chờ theo lịch giúp kế hoạch kiểm thử phản ánh cả khối lượng lao động lẫn những điều kiện quyết định ngày hoàn tất. Khi effort, thời gian máy chạy, waiting time và elapsed duration được ghi riêng, nhóm có thể phân bổ nguồn lực đúng hơn, nhận diện nút thắt, dự báo mốc bàn giao thực tế và lựa chọn cải tiến có tác động rõ ràng.
+Separating execution effort from calendar waiting time keeps test plans grounded in both workload volume and real delivery constraints. When effort, machine runtime, waiting time, and elapsed duration are tracked separately, teams allocate resources more accurately, spot bottlenecks, forecast realistic dates, and pick improvements with clear impact.

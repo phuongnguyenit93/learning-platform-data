@@ -1,39 +1,39 @@
-# Ngôn ngữ truy vấn, dialect và ký tự cần thoát
+# Query Language, Dialects, and Escaping Special Characters
 
-## 1. Vì sao cú pháp truy vấn quan trọng trong Redis Search?
+## 1. Why Does Query Syntax Matter in Redis Search?
 
-Redis là hệ thống dữ liệu khóa–giá trị, nhưng ứng dụng thường cần nhiều hơn việc đọc một khóa xác định. Chẳng hạn, một dịch vụ bán hàng muốn tìm sản phẩm có tên chứa `redis`, thuộc một danh mục, giá trong một khoảng, rồi xếp kết quả theo mức độ liên quan hoặc độ gần của vector embedding. Truy vấn tìm kiếm như vậy không phải `GET product:42`; nó cần **chỉ mục (index)** và **ngôn ngữ truy vấn**.
+Redis is a key-value data store, yet applications often need more than reading a known key. For example, a retail service might want products whose name contains `redis`, belong to a specific category, fall within a price range, and are ranked by relevance or vector embedding proximity. Such a search is not `GET product:42`; it requires an **index** and a **query language**.
 
-Redis Search cung cấp các lệnh như `FT.CREATE`, `FT.SEARCH`, `FT.AGGREGATE` và `FT.EXPLAINCLI` trên môi trường có khả năng Search. Các cú pháp dành cho **TEXT**, **TAG**, **NUMERIC**, **GEO** và **VECTOR** có dấu đặc biệt. Một ký tự có thể là dữ liệu người dùng trong ngữ cảnh này nhưng lại là toán tử trong ngữ cảnh khác:
+Redis Search provides commands such as `FT.CREATE`, `FT.SEARCH`, `FT.AGGREGATE`, and `FT.EXPLAINCLI` in Search-capable environments. Syntax for **TEXT**, **TAG**, **NUMERIC**, **GEO**, and **VECTOR** uses special characters. A character can be literal user data in one context yet an operator in another:
 
-- `|` biểu thị **OR** giữa các biểu thức hoặc các tag.
-- `-` ở đầu biểu thức có thể là **NOT**.
-- `@field:` xác định một trường được tìm kiếm.
-- `[min max]` mô tả phạm vi số.
-- `{tag}` mô tả bộ lọc TAG.
-- `"..."` trong *query language* mô tả cụm từ.
-- `=>[KNN ...]` mô tả truy vấn vector tìm hàng xóm gần nhất.
-- `$name` tham chiếu tham số với `PARAMS` ở ngữ cảnh hỗ trợ.
+- `|` denotes **OR** between expressions or tags.
+- `-` at the start of an expression can mean **NOT**.
+- `@field:` specifies a field to search.
+- `[min max]` describes a numeric range.
+- `{tag}` describes a TAG filter.
+- `"..."` inside the *query language* denotes a phrase.
+- `=>[KNN ...]` denotes a vector K-nearest-neighbors query.
+- `$name` references a parameter bound via `PARAMS` where supported.
 
-Nếu ghép chuỗi truy vấn mà không hiểu ký tự đặc biệt, ứng dụng có thể **tìm sai**, trả quá nhiều kết quả, phát sinh lỗi parser hoặc tạo lỗ hổng chèn biểu thức tìm kiếm (*query injection*). Nếu thay `DIALECT`, cùng chuỗi truy vấn còn có thể được parse theo cách khác.
+If you concatenate query strings without understanding special characters, the application can **match the wrong documents**, return overly broad results, trigger parser errors, or open **query injection** vulnerabilities. Changing `DIALECT` can also cause the exact same query string to be parsed differently.
 
-### Mục tiêu bài học
+### Lesson Objectives
 
-Sau khi hoàn thành, người học có thể:
+Upon completion, learners will be able to:
 
-1. Tạo một index nhỏ và thực thi truy vấn `FT.SEARCH` có TEXT/TAG/NUMERIC.
-2. Sử dụng AND, OR, NOT, nhóm `(...)`, cụm từ `"..."` và bộ lọc theo trường.
-3. Giải thích vì sao `DIALECT 1` và `DIALECT 2` có thể hiểu khác một biểu thức.
-4. Phân biệt escape ở **Redis query parser**, ở **redis-cli/shell** và ở **Java String**.
-5. Viết bộ lọc TAG chứa khoảng trắng, dấu gạch nối, dấu ngoặc hoặc ký tự `|` theo đúng ngữ nghĩa.
-6. Dùng `PARAMS` và truy vấn KNN vector với byte blob đúng định dạng.
-7. Xây query builder ở Java bằng allowlist và kiểm soát độ phức tạp của truy vấn.
+1. Create a small index and execute `FT.SEARCH` queries using TEXT/TAG/NUMERIC.
+2. Use AND, OR, NOT, grouping `(...)`, phrases `"..."`, and field-scoped filters.
+3. Explain why `DIALECT 1` and `DIALECT 2` can interpret an expression differently.
+4. Distinguish escaping in the **Redis query parser**, in **redis-cli/shell**, and in **Java Strings**.
+5. Write TAG filters containing spaces, hyphens, parentheses, or `|` with accurate semantics.
+6. Use `PARAMS` and vector KNN queries with properly formatted byte blobs.
+7. Build query builders in Java using allowlists and query complexity controls.
 
-## 2. Điều kiện tiên quyết: Search không đồng nghĩa Redis String
+## 2. Prerequisites: Search Is Not Equivalent to Redis Strings
 
-`FT.SEARCH` yêu cầu môi trường Redis có khả năng Search và một index đã được tạo. Tùy phiên bản, tính năng Search có thể được cung cấp bởi Redis Stack, module Search hoặc bản Redis tích hợp. Một Redis chỉ hỗ trợ các lệnh String/Hash cơ bản **không mặc nhiên** có `FT.SEARCH`.
+`FT.SEARCH` requires a Search-capable Redis environment and an existing index. Depending on version, Search capabilities may be provided by Redis Stack, a Search module, or an integrated Redis build. A Redis instance supporting only basic String/Hash commands **does not automatically** provide `FT.SEARCH`.
 
-Kiểm tra trong môi trường thực hành đã được cấp quyền:
+Verify in a permitted lab environment:
 
 ~~~redis
 PING
@@ -41,23 +41,23 @@ COMMAND INFO FT.SEARCH
 COMMAND INFO FT.CREATE
 ~~~
 
-Nếu lệnh chưa được hỗ trợ, hãy sử dụng instance Redis thích hợp với Search; đừng sửa cấu hình server production hoặc tự cài module khi không có quyền. Trong môi trường có ACL, việc không truy vấn được metadata/lệnh cũng có thể do thiếu quyền.
+If commands are unsupported, switch to an instance with Search support; never modify production server configs or load modules without authorization. In ACL-enabled environments, inability to inspect metadata/commands may also stem from missing permissions.
 
-### RedisJSON khác với Search
+### RedisJSON vs. Search
 
-RedisJSON giúp **lưu và thao tác tài liệu JSON theo path**. Redis Search giúp **lập chỉ mục và tìm qua nhiều tài liệu**. Hai tính năng có thể dùng cùng nhau, nhưng `JSON.GET key $.field` không phải truy vấn tìm hàng nghìn key có field trùng nhau; ngược lại, `FT.SEARCH` chỉ tìm trên những field **được schema index hỗ trợ**.
+RedisJSON **stores and manipulates JSON documents by path**. Redis Search **indexes and searches across many documents**. Both can be used together, yet `JSON.GET key $.field` does not search across thousands of keys sharing a field; conversely, `FT.SEARCH` searches only fields **defined in the index schema**.
 
-Trong bài này, ta chủ yếu dùng **HASH** cho ví dụ để tập trung vào cú pháp truy vấn, sau đó giải thích sự khác biệt khi lập chỉ mục JSON và VECTOR.
+This lesson uses **HASH** primarily in examples to focus on query syntax, then highlights differences when indexing JSON and VECTORs.
 
-## 3. Bộ dữ liệu thực hành: một chỉ mục nhỏ có TEXT, TAG, NUMERIC
+## 3. Practice Dataset: A Small Index with TEXT, TAG, and NUMERIC
 
-Trước tiên tạo một index cho namespace lab. Các lệnh dưới đây dành cho Redis có Search và dùng các khóa giả định chưa được ứng dụng khác sở hữu:
+First create an index in a lab namespace. Commands below require a Search-enabled Redis and use sample keys unowned by any other app:
 
 ~~~redis
 FT.CREATE idx:lab:catalog ON HASH PREFIX 1 lab:search:product: SCHEMA title TEXT brand TAG category TAG sku TAG price NUMERIC
 ~~~
 
-Thêm bốn tài liệu HASH:
+Add four HASH documents:
 
 ~~~redis
 HSET lab:search:product:1 title "Redis Cache Handbook" brand "Acme Labs" category "data tools" sku "A-100" price 120
@@ -66,39 +66,39 @@ HSET lab:search:product:3 title "Java Performance Guide" brand "Book House" cate
 HSET lab:search:product:4 title "Data Engineering Notes" brand "R&D|Lab" category "books" sku "C-400" price 90
 ~~~
 
-Các field có vai trò khác nhau:
+Fields serve distinct roles:
 
-| Field | Loại trong index | Thao tác thường dùng |
+| Field | Index Type | Common Operations |
 |---|---|---|
-| `title` | TEXT | Tìm từ, cụm từ, prefix, điểm liên quan |
-| `brand` | TAG | Lọc đúng nhãn thương hiệu, có thể có dấu cách |
-| `category` | TAG | Lọc danh mục, giá trị có thể nhiều từ |
-| `sku` | TAG | Khớp mã định danh như `A-100` |
-| `price` | NUMERIC | Điều kiện khoảng giá, so sánh số |
+| `title` | TEXT | Word, phrase, prefix matching, relevance scoring |
+| `brand` | TAG | Exact brand label filtering, may contain spaces |
+| `category` | TAG | Category filtering, values may contain multiple words |
+| `sku` | TAG | Exact identifier matching like `A-100` |
+| `price` | NUMERIC | Price range conditions, numeric comparisons |
 
-Trong **HASH**, field TAG mặc định có thể được tách thành nhiều tag theo **dấu phẩy**. Vì dữ liệu ví dụ không dùng dấu phẩy trong các giá trị brand/category/sku, mỗi field tương ứng một tag. Với **JSON**, không nên mặc định rằng dấu phẩy được tách giống HASH; việc tách tag phụ thuộc schema, `SEPARATOR` và kiểu dữ liệu được index.
+In **HASH**, TAG fields split multiple tags on **commas** by default. Since sample data has no commas inside brand/category/sku values, each field corresponds to one tag. With **JSON**, do not assume commas split tags like HASH; tag splitting depends on schema, `SEPARATOR`, and indexed data type.
 
-Kiểm tra:
+Verify:
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "*" NOCONTENT LIMIT 0 10 DIALECT 2
 ~~~
 
-Truy vấn `*` đơn lẻ ở đây có nghĩa lấy mọi tài liệu được lập chỉ mục; nó không cần tokenizer phân tích một từ cụ thể. `NOCONTENT` chỉ trả ID tài liệu và số lượng thay vì toàn bộ field, hữu ích khi kiểm tra index. Truy vấn toàn tập trên index lớn có thể tốn tài nguyên; hãy dùng prefix lab và `LIMIT` thích hợp.
+A standalone `*` query here matches all indexed documents; it does not require a tokenizer to parse a word. `NOCONTENT` returns only document IDs and total counts instead of full fields, useful for checking indexes. Full-index scans on large indexes can be resource-heavy; stick to lab prefixes and proper `LIMIT`s.
 
-### Không mặc định thứ tự kết quả
+### Do Not Assume Implicit Result Order
 
-Khi không `SORTBY`, thứ tự của các kết quả không phải thứ tự tạo HASH, thứ tự key hay thứ tự ổn định được bảo đảm cho phân trang. Nếu cần phân trang chính xác và tái lập được, phải có chiến lược sắp xếp rõ ràng, đặc biệt khi dữ liệu thay đổi đồng thời.
+Without `SORTBY`, result order is not HASH creation order, key order, or guaranteed stable for pagination. If reproducible pagination is required, define an explicit sorting strategy, especially under concurrent updates.
 
-## 4. Cú pháp cơ bản FT.SEARCH
+## 4. Basic FT.SEARCH Syntax
 
-Dạng tổng quát:
+General form:
 
 ~~~text
-FT.SEARCH index query [tùy chọn...] [DIALECT n]
+FT.SEARCH index query [options...] [DIALECT n]
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "redis" DIALECT 2
@@ -108,102 +108,102 @@ FT.SEARCH idx:lab:catalog "@title:redis" DIALECT 2
 FT.SEARCH idx:lab:catalog "@price:[100 200]" DIALECT 2
 ~~~
 
-- `index` là tên **chỉ mục Search**, không phải key của một sản phẩm.
-- `query` là một **đối số chuỗi truy vấn**, có cú pháp parser riêng.
-- `DIALECT 2` chỉ định cách parser diễn giải biểu thức cho lần gọi này.
-- Những tùy chọn sau query như `RETURN`, `SORTBY`, `LIMIT`, `PARAMS` ảnh hưởng hình dạng kết quả, sắp xếp hoặc cách bind giá trị.
+- `index` is the **Search index name**, not a product key.
+- `query` is a **query string argument** with its own parser grammar.
+- `DIALECT 2` specifies how the parser interprets expressions for this call.
+- Options following query like `RETURN`, `SORTBY`, `LIMIT`, and `PARAMS` control output shape, ordering, or parameter binding.
 
-Nếu gõ trong `redis-cli`:
+When typing in `redis-cli`:
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "@title:(redis cache)" RETURN 2 title price LIMIT 0 10 DIALECT 2
 ~~~
 
-Toàn bộ biểu thức `@title:(redis cache)` phải được truyền thành **một argument**. Dấu nháy kép bên ngoài thuộc cách nhập lệnh trong CLI, còn dấu ngoặc bên trong thuộc cú pháp Search.
+The entire `@title:(redis cache)` expression must be passed as **a single argument**. Outer double quotes belong to CLI argument quoting, while inner parentheses belong to Search syntax.
 
-## 5. TEXT: token, AND, OR và cụm từ
+## 5. TEXT: Tokens, AND, OR, and Phrases
 
-Field `TEXT` thường được tách thành các từ (*token*) khi lập chỉ mục. Tìm:
+`TEXT` fields are typically split into words (*tokens*) during indexing. Searching:
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "redis" DIALECT 2
 ~~~
 
-thường tìm tài liệu có token `redis` trong field TEXT được lập chỉ mục phù hợp. Đây **không** phải tìm một chuỗi con tùy ý của mọi byte trong HASH.
+finds documents containing token `redis` in applicable indexed TEXT fields. This is **not** an arbitrary substring search across raw bytes in a HASH.
 
-### AND mặc định giữa các từ
+### Implicit AND Between Words
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "redis cache" DIALECT 2
 ~~~
 
-Hai token cách nhau bằng khoảng trắng thường biểu thị **AND**. Tài liệu phải thỏa cả hai token theo phạm vi field đang được áp dụng. Điều này **không** đồng nghĩa hai từ phải đứng liền nhau đúng thứ tự.
+Two space-separated tokens normally express **AND**. Documents must match both tokens within the applicable field scope. This does **not** require the two words to appear adjacent or in that exact order.
 
-### OR với dấu |
+### OR with the | Symbol
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "redis|java" DIALECT 2
 ~~~
 
-Trả tài liệu khớp token `redis` **hoặc** `java`. Khi có nhiều AND/OR phối hợp, nên thêm dấu ngoặc để ý định rõ ràng:
+Returns documents matching token `redis` **or** `java`. When combining AND/OR operators, add parentheses to make intent unambiguous:
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "(redis|java) guide" DIALECT 2
 ~~~
 
-### NOT với dấu - phía trước biểu thức
+### NOT with Leading -
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "redis -handbook" DIALECT 2
 ~~~
 
-Tìm tài liệu khớp `redis` nhưng loại tài liệu khớp token `handbook` trong phạm vi tương ứng. Dấu `-` ở đầu một biểu thức được coi là toán tử **phủ định**, không nên được hiểu mặc định là dấu gạch nối trong tên sản phẩm.
+Matches `redis` while excluding documents containing token `handbook` in the corresponding scope. A leading `-` on an expression acts as a **negation** operator, and should not be assumed to represent a literal product-name hyphen by default.
 
-### Cụm từ chính xác
+### Exact Phrases
 
-Trong ngôn ngữ Search, dấu nháy kép **nằm trong nội dung query** dùng biểu diễn một phrase:
+In Search syntax, double quotes **inside the query content** denote a phrase:
 
 ~~~text
 @title:"Redis Cache"
 ~~~
 
-Khi truyền qua CLI dưới dạng đối số có dấu nháy kép, phải escape dấu nháy **nội bộ**:
+When passed via CLI inside a double-quoted argument, escape the **inner** quotes:
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "@title:\"Redis Cache\"" DIALECT 2
 ~~~
 
-Điều này có thể khớp tài liệu có các token tương ứng trong thứ tự của cụm từ. “Cụm từ chính xác” trong full-text search vẫn chịu các quy tắc tokenizer, stemming, stopwords và cấu hình index; nó **không** nhất thiết là phép so sánh byte-for-byte như TAG hoặc Redis String.
+This matches documents containing those tokens in consecutive phrase order. "Exact phrase" in full-text search still obeys tokenizer, stemming, stopword, and index rules; it is **not** necessarily byte-for-byte equality like TAG or Redis Strings.
 
-## 6. @field: giới hạn phạm vi và cạm bẫy DIALECT
+## 6. @field: Scoping and DIALECT Pitfalls
 
-Biểu thức `@title:redis` chỉ tìm token trong field TEXT có tên alias `title`. Khi yêu cầu hai token **cùng nằm trong title**, viết:
+`@title:redis` searches for the token only in the TEXT field aliased `title`. To require two tokens **both inside title**, write:
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "@title:(redis cache)" DIALECT 2
 ~~~
 
-Điểm đáng chú ý: trong **DIALECT 2**, biểu thức:
+Crucial detail: under **DIALECT 2**, the expression:
 
 ~~~text
 @title:redis cache
 ~~~
 
-được hiểu gần với:
+is interpreted roughly as:
 
 ~~~text
 (@title:redis) cache
 ~~~
 
-Nghĩa là `redis` bị ràng buộc vào title, còn `cache` được tìm trong các TEXT field áp dụng mặc định. Nó **không** mặc nhiên có nghĩa cả hai token chỉ được tìm trong title.
+That is, `redis` is restricted to title, while `cache` searches across all default TEXT fields. It does **not** mean both tokens are scoped to title.
 
-Trong **DIALECT 1**, phạm vi field trước nhiều từ có hành vi khác; vì vậy chuyển dialect có thể làm kết quả thay đổi dù câu truy vấn không sửa.
+In **DIALECT 1**, field scoping before multiple words behaved differently; thus switching dialects can change results even when the query string is unchanged.
 
-**Quy tắc thực hành:** khi một trường phải chứa nhiều từ/điều kiện, luôn **nhóm rõ bằng `@field:(...)`**, thay vì trông cậy parser đoán phạm vi cho các từ đứng sau.
+**Best practice:** whenever multiple words/conditions must belong to one field, always **group explicitly with `@field:(...)`** instead of relying on the parser to guess scoping for trailing words.
 
-## 7. Dấu ngoặc và thứ tự ưu tiên: đừng dựa vào suy đoán
+## 7. Parentheses and Operator Precedence: Never Guess
 
-So sánh các ý định nghiệp vụ:
+Compare these intents:
 
 ~~~text
 (redis|java) guide
@@ -213,39 +213,39 @@ redis (cache|search)
     => redis AND (cache OR search)
 
 -(redis|java) guide
-    => NOT (redis OR java), đồng thời cần guide
+    => NOT (redis OR java), AND requires guide
 ~~~
 
-Điều này đặc biệt quan trọng khi có các toán tử `-`, `~`, `|` và phrase. Một ví dụ khác biệt trong lịch sử dialect:
+This is especially important with `-`, `~`, `|`, and phrases. Another historical dialect difference:
 
 ~~~text
 -hello world
 ~~~
 
-Ở **DIALECT 2**, `-` chỉ áp dụng vào `hello`, rồi AND với `world`. Ở **DIALECT 1**, phạm vi phủ định của mẫu trên khác và có thể loại cả cụm từ. Nếu muốn phủ định hai từ như một nhóm trong DIALECT 2, diễn đạt rõ:
+In **DIALECT 2**, `-` applies only to `hello`, ANDed with `world`. In **DIALECT 1**, negation scope differed and could negate a broader phrase. To negate both words as a group in DIALECT 2, write explicitly:
 
 ~~~text
 -(hello world)
 ~~~
 
-Nếu muốn loại từng từ riêng biệt:
+To exclude each word individually:
 
 ~~~text
 -hello -world
 ~~~
 
-**Không nên dùng cú pháp dễ mơ hồ trong những truy vấn liên quan quyền truy cập, lọc tenant hoặc chính sách dữ liệu.** Hãy dùng nhóm ngoặc và kiểm tra kế hoạch parse với `FT.EXPLAINCLI`.
+**Never use ambiguous syntax in queries involving access permissions, tenant filters, or data policies.** Always parenthesize explicitly and inspect parse plans with `FT.EXPLAINCLI`.
 
-## 8. Bộ lọc TAG: tìm khớp giá trị nhãn, không phải token TEXT
+## 8. TAG Filters: Label Matching, Not TEXT Tokens
 
-Field `TAG` dành cho điều kiện phân loại như `status`, `brand`, `category`, `tenantId` hoặc `sku`. Cú pháp:
+`TAG` fields serve categorical conditions such as `status`, `brand`, `category`, `tenantId`, or `sku`. Syntax:
 
 ~~~text
 @field:{tag}
 @field:{tag1 | tag2}
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "@brand:{Acme Labs}" DIALECT 2
@@ -255,53 +255,53 @@ FT.SEARCH idx:lab:catalog "@category:{books}" DIALECT 2
 FT.SEARCH idx:lab:catalog "@category:{books | data tools}" DIALECT 2
 ~~~
 
-Với DIALECT 2 và Redis Search tương thích, khoảng trắng **bên trong giá trị TAG có nhiều từ** có thể xuất hiện mà không cần escape từng dấu cách. Với dialect đời cũ hoặc Redis Search trước phiên bản có hỗ trợ, có thể cần `\ ` (backslash-space); đừng đem một bộ escaping duy nhất dùng cho mọi phiên bản.
+Under DIALECT 2 and compatible Redis Search builds, spaces **inside multi-word TAG values** can appear without escaping every space. Older dialects or pre-support Search builds might require `\ ` (backslash-space); never reuse one escaping rule blindly across every version.
 
-### OR trong một TAG clause, AND khi lặp lại clause
+### OR Inside One TAG Clause, AND Across Repeated Clauses
 
 ~~~text
 @category:{books | data tools}
-    => category là books HOẶC data tools
+    => category is books OR data tools
 
 @tag:{java} @tag:{redis}
-    => tài liệu phải chứa cả tag java VÀ tag redis
+    => document must contain both tag java AND tag redis
 ~~~
 
-Để tìm tài liệu có **tất cả tag**, có thể cần nhiều clause `@tag:{...}` khác nhau. Một clause chứa dấu `|` thể hiện lựa chọn **bất kỳ tag** trong danh sách, không phải yêu cầu tất cả.
+To match documents having **all tags**, you need multiple separate `@tag:{...}` clauses. A single clause with `|` matches **any tag** in the list, not all of them.
 
-### Chọn đúng loại trường
+### Choosing the Right Field Type
 
-`@title:redis` là truy vấn TEXT; `@brand:{Acme Labs}` là truy vấn TAG. Một field trong schema khai báo là TAG không tự trở thành TEXT để truy vấn token riêng lẻ và ngược lại. Nếu cần cả tìm full-text và lọc exact, có thể thiết kế các alias/index field tương ứng trong schema.
+`@title:redis` is a TEXT query; `@brand:{Acme Labs}` is a TAG query. A schema field declared TAG does not automatically act as TEXT for single-token searches, and vice versa. If both full-text search and exact filtering are needed, define corresponding aliases/index fields in the schema.
 
-## 9. NUMERIC: khoảng đóng, mở và giá trị vô hạn
+## 9. NUMERIC: Closed Bounds, Open Bounds, and Infinity
 
-Field `price` được index là `NUMERIC`. Cú pháp kinh điển:
+`price` is indexed as `NUMERIC`. Classic syntax:
 
 ~~~text
 @price:[min max]
 ~~~
 
-Hai đầu mút mặc định **bao gồm**:
+Both bounds are **inclusive** by default:
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "@price:[100 200]" DIALECT 2
 ~~~
 
-Với bộ dữ liệu lab, điều kiện bao gồm sản phẩm giá 120 và 180. Nếu muốn loại mốc 100:
+With the lab dataset, this includes products priced 120 and 180. To exclude 100:
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "@price:[(100 200]" DIALECT 2
 ~~~
 
-Ký tự `(` đặt **trước giá trị min** nghĩa là đầu mút min **mở**. Muốn loại mốc max:
+Placing `(` **before the min value** makes the min bound **exclusive**. To exclude max:
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "@price:[100 (200]" DIALECT 2
 ~~~
 
-Các ví dụ khác:
+Additional examples:
 
-| Nhu cầu | Biểu thức |
+| Condition | Expression |
 |---|---|
 | `price = 120` | `@price:[120 120]` |
 | `price >= 120` | `@price:[120 +inf]` |
@@ -309,270 +309,270 @@ Các ví dụ khác:
 | `price < 200` | `@price:[-inf (200]` |
 | `100 <= price < 200` | `@price:[100 (200]` |
 
-### So sánh kiểu mới trong một số bản Search
+### Newer Comparison Syntax in Some Search Releases
 
-Một số phiên bản Redis Search đã bổ sung dạng `@price>=120`, `@price<200` hoặc `@price==120`. Đừng mặc định chúng hoạt động trên mọi deployment: cú pháp so sánh rút gọn phụ thuộc **phiên bản Search và dialect**. Với bài học cần tính tương thích, dạng `@price:[min max]` giúp thể hiện rõ logic khoảng giá.
+Some Redis Search versions support shorthand forms like `@price>=120`, `@price<200`, or `@price==120`. Do not assume they work across every deployment: shorthand comparisons depend on **Search version and dialect**. For portable lessons, `@price:[min max]` explicitly states range logic.
 
-**Không dùng quy tắc escape TAG cho số.** Dấu `-` trong `-inf` hoặc số âm ở vị trí số có ý nghĩa khác toán tử phủ định đứng đầu một biểu thức Search.
+**Never apply TAG escaping rules to numbers.** The `-` in `-inf` or negative numbers inside numeric slots has a different meaning from leading negation operators in Search expressions.
 
-## 10. GEO: vị trí và đơn vị là một phần cú pháp
+## 10. GEO: Coordinates and Units Are Part of Syntax
 
-Khi index có field `GEO`, bộ lọc hình tròn thường dùng:
+When an index has a `GEO` field, circular radius filters typically use:
 
 ~~~text
 @location:[longitude latitude radius unit]
 ~~~
 
-Ví dụ minh họa (chỉ chạy nếu schema của index có `location GEO`):
+Illustrative example (runs only if schema declares `location GEO`):
 
 ~~~redis
 FT.SEARCH idx:geo:stores "@location:[106.7 10.8 5 km]" DIALECT 2
 ~~~
 
-Phải phân biệt thứ tự **kinh độ rồi vĩ độ**, bán kính và đơn vị như `m` hoặc `km`. Không lấy URL “lat,lon” rồi đưa thẳng vào truy vấn mà không kiểm tra thứ tự. Nếu tọa độ/đơn vị được nhận từ API, xác thực kiểu và miền giá trị trước khi tạo query.
+Keep track of **longitude then latitude** order, radius, and unit such as `m` or `km`. Never take a "lat,lon" URL parameter and drop it straight into a query without checking coordinate order. If coordinates/units arrive from an API, validate types and ranges before constructing the query.
 
-Redis Search GEO là dạng truy vấn theo chỉ mục đã tạo, không phải lệnh `GEOSEARCH` trên một khóa Redis Geospatial thông thường. Hai API có mô hình dữ liệu, cú pháp và giới hạn riêng.
+Redis Search GEO queries the created index, not `GEOSEARCH` on a standalone Redis Geospatial key. Both APIs have separate data models, syntax, and limits.
 
-## 11. Tại sao dấu đặc biệt trong truy vấn không phải dữ liệu nguyên văn?
+## 11. Why Aren't Special Characters in Queries Treated as Literal Data?
 
-Xét giá trị SKU:
+Consider an SKU value:
 
 ~~~text
 A-100
 ~~~
 
-Người dùng muốn tìm đúng SKU này, nhưng ký tự `-` trong ngôn ngữ Search có thể biểu thị phủ định. Nếu ghép thẳng:
+A user wants to find this exact SKU, yet `-` in Search syntax can act as an operator. Concatenating directly:
 
 ~~~text
 @sku:{A-100}
 ~~~
 
-parser của TAG có thể đòi escape một số dấu câu. Tương tự, một tag có giá trị `R&D|Lab` chứa ký tự `|`, còn `|` là toán tử OR trong clause TAG.
+may cause the TAG parser to require escaping certain punctuation. Likewise, a tag value `R&D|Lab` contains `|`, yet `|` is the OR operator inside TAG clauses.
 
-Vì vậy phải phân biệt:
+You must distinguish three layers:
 
-1. **Giá trị muốn tìm**: `A-100` hoặc `R&D|Lab`.
-2. **Chuỗi query mà parser nhận**: chứa dấu gạch chéo ngược để đánh dấu ký tự literal.
-3. **Chuỗi gõ trong redis-cli hoặc Java**: có thể cần thêm lớp escape để chuyển được ký tự `\` cho parser.
+1. **Desired business value**: `A-100` or `R&D|Lab`.
+2. **Query string read by the parser**: contains backslashes marking literal characters.
+3. **String typed in redis-cli or Java**: may need another escaping layer just to deliver `\` intact to the parser.
 
-Không hiểu ba lớp này là nguồn gốc của hầu hết các lỗi “query chạy nhưng không ra đúng member” hoặc “đã escape mà vẫn sai”.
+Failing to separate these three layers causes most bugs where "the query runs yet returns the wrong items" or "I escaped it yet it still breaks."
 
-## 12. Escape trong TAG: tập ký tự cần chú ý
+## 12. Escaping in TAG: Characters Requiring Attention
 
-Trong clause TAG, nhiều dấu câu có thể ảnh hưởng parser. Theo cú pháp Redis Search, những ký tự thường cần escape khi muốn tìm nguyên văn gồm:
+Inside TAG clauses, many punctuation characters affect the parser. Per Redis Search syntax, characters commonly needing escaping when matching literally include:
 
-| Ký tự dữ liệu | Vì sao cần chú ý | Dạng đưa đến Search parser |
+| Data Character | Why It Matters | Form Delivered to Search Parser |
 |---|---|---|
-| `|` | Toán tử OR giữa các TAG | `\|` |
-| `{` và `}` | Ranh giới clause TAG | `\{` và `\}` |
-| `\` | Ký tự escape | `\\` |
-| `$` | Ký hiệu tham số trong ngữ cảnh hỗ trợ | `\$` |
-| `-` | Dấu toán tử/ngữ pháp | `\-` |
-| `'` | Dấu câu có thể cần escape trong TAG | `\'` |
-| `(` và `)` | Dùng để nhóm biểu thức | `\(` và `\)` |
-| `[` và `]` | Có ngữ nghĩa trong cú pháp khác | `\[` và `\]` |
+| `|` | OR operator between TAGs | `\|` |
+| `{` and `}` | TAG clause delimiters | `\{` and `\}` |
+| `\` | Escape character | `\\` |
+| `$` | Parameter sigil where supported | `\$` |
+| `-` | Operator/syntax character | `\-` |
+| `'` | Punctuation that may need escaping in TAG | `\'` |
+| `(` and `)` | Expression grouping | `\(` and `\)` |
+| `[` and `]` | Used in other syntax constructs | `\[` and `\]` |
 
-Đây là **danh sách dấu quan trọng để minh họa**, không phải đặc tả hoàn chỉnh cho mọi dialect/phiên bản. Quy tắc đầy đủ phụ thuộc **loại field, query grammar và client**. Với input tự do, ưu tiên dùng một hàm escape TAG đã được kiểm thử hoặc chỉ cho phép tập ký tự đơn giản theo schema.
+This is an **illustrative list of key characters**, not an exhaustive specification for every dialect/version. Exact rules depend on **field type, query grammar, and client**. For free-form inputs, prefer a thoroughly tested TAG escape function or restrict values to simple schema-safe character sets.
 
-### Ví dụ tìm SKU có dấu gạch nối
+### Example: Matching an SKU with a Hyphen
 
-Chuỗi mà Redis query parser **phải nhận**:
+String the Redis query parser **must receive**:
 
 ~~~text
 @sku:{A\-100}
 ~~~
 
-Khi gõ trong `redis-cli` với **dấu nháy kép bao query**:
+When typing in `redis-cli` with **double quotes wrapping the query**:
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "@sku:{A\\-100}" DIALECT 2
 ~~~
 
-Ở đây `\\` trong chuỗi nhập CLI dùng để truyền **một** ký tự `\` thật sang query parser. Bản parser sau đó xem `\-` là dấu gạch nối literal trong tag, không phải cú pháp khác.
+Here `\\` in the CLI input transmits **one** literal `\` character to the query parser. The parser then reads `\-` as a literal hyphen in the tag rather than syntax.
 
-### Ví dụ tìm TAG chứa dấu |
+### Example: Matching a TAG Containing |
 
-Giá trị của `brand` là `R&D|Lab`:
+The `brand` value is `R&D|Lab`:
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "@brand:{R&D\\|Lab}" DIALECT 2
 ~~~
 
-Nếu bỏ escape và viết `@brand:{R&D|Lab}`, parser có thể hiểu đây là **hai lựa chọn TAG**, không phải một tên thương hiệu có ký tự pipe.
+Omitting the escape and writing `@brand:{R&D|Lab}` causes the parser to read **two ORed TAG options**, rather than one brand name containing a pipe character.
 
-### Ví dụ TAG có khoảng trắng
+### Example: TAG with Spaces
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "@brand:{Acme Labs}" DIALECT 2
 ~~~
 
-Ở DIALECT 2 trên bản Search tương thích, **không bắt buộc escape dấu cách** giữa `Acme` và `Labs`. Điều này khác nhiều phiên bản cũ khi người học có thể thấy cú pháp `Acme\ Labs` trong tài liệu lịch sử.
+Under DIALECT 2 on compatible Search builds, **escaping spaces** between `Acme` and `Labs` is not mandatory. This differs from older versions where `Acme\ Labs` appeared in historical docs.
 
-## 13. Escape và tokenization của TEXT khác TAG
+## 13. Escaping and Tokenization Differ Between TEXT and TAG
 
-Redis Search TEXT dùng **tokenization**: nhiều dấu câu được dùng để chia từ, dấu gạch dưới có thể được giữ cùng token. Ví dụ:
+Redis Search TEXT uses **tokenization**: many punctuation characters split words, while underscores may remain inside a token. For example:
 
 ~~~text
 foo-bar.baz
 ~~~
 
-trong TEXT thường được tách thành các token gần với:
+in TEXT is usually split into tokens resembling:
 
 ~~~text
 foo, bar, baz
 ~~~
 
-Điều này có nghĩa một truy vấn:
+Thus a query:
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "@title:redis" DIALECT 2
 ~~~
 
-là truy vấn theo token TEXT, không phải phép so sánh byte với toàn bộ value `title`.
+searches TEXT tokens, rather than performing a byte comparison against the entire `title` value.
 
-### Escape dấu phân tách có thể ảnh hưởng token
+### Escaping Delimiters Can Affect Tokens
 
-Nếu thực sự cần coi một dấu phân tách như một phần của token tìm kiếm, cú pháp escape của TEXT có thể sử dụng `\`. Tuy nhiên, **escape query không thể tự làm thay đổi cách document đã được tokenized lúc lập chỉ mục**. Nếu tài liệu gốc được index thành nhiều token, việc escape ở phía query không bảo đảm tìm được một token literal vốn không có trong index.
+If a delimiter must truly be treated as part of a search token, TEXT escaping can use `\`. However, **query-time escaping cannot retroactively alter how documents were tokenized at index time**. If the source document was indexed into separate tokens, query-time escaping cannot match a literal combined token absent from the index.
 
-Với mã SKU, email, định danh hoặc tên thương hiệu cần **exact match**, thường nên lưu thêm field **TAG** thay vì cố ép TEXT mô phỏng so sánh nguyên chuỗi.
+For SKUs, emails, identifiers, or brand names needing **exact match**, store an additional **TAG** field rather than trying to force TEXT to emulate whole-string matching.
 
-### Unicode và tiếng Việt
+### Unicode and Vietnamese
 
-Redis Search xử lý chuỗi UTF-8, nhưng tokenization, stopwords, stemming, biến thể dấu và ngôn ngữ có thể ảnh hưởng kết quả tìm kiếm tiếng Việt. Không tự khẳng định câu `"điện thoại"` luôn được phân tích thành cùng token trong mọi cấu hình. Nên:
+Redis Search processes UTF-8 strings, yet tokenization, stopwords, stemming, tone variations, and language rules can affect Vietnamese results. Never assume `"điện thoại"` tokenizes identically across all configurations. Recommended steps:
 
-- Đảm bảo dữ liệu và query cùng UTF-8.
-- Thử với văn bản có dấu, không dấu, chữ hoa/chữ thường và các ký tự kết hợp.
-- Xác định khi nào cần exact tag so với full-text.
-- Cân nhắc normalizer riêng ở ứng dụng khi yêu cầu tìm không dấu, nhưng không làm mất dữ liệu gốc.
+- Ensure both data and queries use UTF-8.
+- Test accented, unaccented, mixed-case, and combining characters.
+- Decide when exact tags are needed vs. full-text search.
+- Consider an application-level normalizer for unaccented search without overwriting original display text.
 
-## 14. Ba lớp escape: query language, redis-cli và Java String
+## 14. Three Escaping Layers: Query Language, redis-cli, and Java String
 
-Ví dụ người dùng nhập:
+Suppose the user enters:
 
 ~~~text
 A-100
 ~~~
 
-Ta muốn Redis Search parser nhận:
+We want the Redis Search parser to receive:
 
 ~~~text
 @sku:{A\-100}
 ~~~
 
-Nhưng khi đưa chuỗi trên qua nhiều môi trường:
+Yet across environments:
 
-| Lớp | Ví dụ | Giải thích |
+| Layer | Example | Explanation |
 |---|---|---|
-| Giá trị nghiệp vụ | `A-100` | Giá trị cần khớp |
-| Chuỗi do Redis query parser đọc | `@sku:{A\-100}` | Dùng backslash để giữ `-` literal |
-| Lệnh gõ vào redis-cli với dấu nháy kép | `"@sku:{A\\-100}"` | CLI nhận `\\` rồi chuyển `\` cho Redis |
-| Java source literal | `"@sku:{A\\-100}"` | Java compiler biến `\\` thành `\` runtime |
-| Java runtime String | `@sku:{A\-100}` | Dữ liệu query thực gửi tới Redis |
+| Business value | `A-100` | Value to match |
+| String read by Redis query parser | `@sku:{A\-100}` | Uses backslash to keep `-` literal |
+| Command typed in redis-cli with double quotes | `"@sku:{A\\-100}"` | CLI reads `\\` and passes `\` to Redis |
+| Java source literal | `"@sku:{A\\-100}"` | Java compiler turns `\\` into `\` at runtime |
+| Java runtime String | `@sku:{A\-100}` | Actual query bytes sent to Redis |
 
-Đặc biệt: *source Java literal* và *chuỗi gõ CLI* có thể trông giống nhau ở ví dụ này, nhưng do hai tầng parser khác nhau xử lý. Nếu lại truyền Java qua shell script, JSON HTTP hoặc một thư viện tự escape, có thể phát sinh **thêm lớp** escape.
+Note: the *Java source literal* and *CLI string* look similar here, but are processed by two distinct parser layers. Passing Java outputs through a shell script, JSON HTTP body, or an auto-escaping library can introduce **yet another escaping layer**.
 
-### Lỗi escape hai lần
+### Double-Escaping Bugs
 
-Nếu hàm escape TAG đã biến `A-100` thành `A\-100`, không nên gọi hàm đó lần thứ hai rồi gửi ra `A\\-100` ở **runtime query**. Kết quả có thể được hiểu là ký tự backslash literal và dấu gạch nối vẫn còn vai trò cú pháp.
+If a TAG escaper already turned `A-100` into `A\-100`, never call that escaper a second time to send `A\\-100` in the **runtime query**. That can be interpreted as a literal backslash followed by a hyphen still acting as syntax.
 
-Giữ API nội bộ rõ ràng:
+Keep internal APIs explicit:
 
 ~~~text
 rawTagValue -> escapeTagOnce(rawTagValue) -> buildQuery -> execute
 ~~~
 
-Không dùng một biến `query` vừa để chỉ “raw user input” vừa để chỉ “query đã escape”.
+Never reuse a single `query` variable to mean both "raw user input" and "already-escaped query."
 
-## 15. Đừng lấy quy tắc quote của shell làm quy tắc Redis
+## 15. Never Confuse Shell Quoting Rules with Redis Rules
 
-Trong Redis CLI tương tác, dấu nháy dùng để gom **toàn bộ truy vấn** thành một argument:
+In interactive Redis CLI, quotes group **the whole query** into a single argument:
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "@title:(redis cache)" DIALECT 2
 ~~~
 
-Nhưng trong ngôn ngữ Search, `"redis cache"` ở **bên trong query** mô tả cụm từ:
+Inside Search syntax, `"redis cache"` **inside the query** describes a phrase:
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "@title:\"Redis Cache\"" DIALECT 2
 ~~~
 
-Hai lệnh có ý nghĩa tìm kiếm khác nhau:
+These two commands have different search semantics:
 
-- `@title:(redis cache)`: token `redis` và `cache` cùng trong title, không nhất thiết liền nhau.
-- `@title:"Redis Cache"`: phrase có thứ tự liền nhau theo quy tắc full-text.
+- `@title:(redis cache)`: tokens `redis` and `cache` both appear in title, not necessarily adjacent.
+- `@title:"Redis Cache"`: consecutive phrase per full-text rules.
 
-Khi sử dụng bash, PowerShell, URL hoặc JSON HTTP, cách viết literal để truyền chính xác query còn phụ thuộc parser của **môi trường bên ngoài**. Không copy mù quáng cú pháp đã chạy trong một shell sang shell khác rồi cho rằng Redis nhận cùng số byte.
+When using bash, PowerShell, URLs, or HTTP JSON, writing literals to transmit the exact query also depends on the **external environment's** parser. Never copy syntax blindly from one shell to another expecting Redis to receive identical bytes.
 
-**Cách kiểm tra đáng tin cậy:** log hoặc inspect query runtime sau khi đã loại bỏ dữ liệu nhạy cảm; xác minh byte thực sự gửi cho Redis bằng test, không chỉ nhìn chuỗi trong source code.
+**Reliable check:** log or inspect the runtime query (after redacting sensitive fields); verify the actual bytes sent to Redis via tests rather than eyeballing source literals.
 
-## 16. Prefix, wildcard và fuzzy search có ký tự đặc biệt
+## 16. Prefix, Wildcard, and Fuzzy Search Have Special Characters
 
-Redis Search có những cú pháp TEXT linh hoạt:
+Redis Search supports flexible TEXT constructs:
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "@title:redi*" DIALECT 2
 ~~~
 
-Hậu tố `*` có thể dùng cho **prefix matching** theo cấu hình/ngữ nghĩa Search. Nhưng không phải mọi wildcard đều có nghĩa SQL `LIKE '%x%'`, và chi phí truy vấn wildcard có thể tăng khi từ điển token lớn.
+A trailing `*` performs **prefix matching** per Search config/semantics. Not every wildcard behaves like SQL `LIKE '%x%'`, and wildcard queries grow costlier as the token dictionary expands.
 
-Trong một số phiên bản hỗ trợ wildcard pattern, có cú pháp dạng:
+In versions supporting wildcard patterns, syntax looks like:
 
 ~~~text
 w'foo*bar?'
 ~~~
 
-Mẫu này nằm trong query và thường được đặt trong dấu nháy kép theo cú pháp tài liệu của Search. Ví dụ diễn giải:
+This pattern sits inside the query and is typically enclosed in double quotes per Search docs. Illustrative form:
 
 ~~~text
 "w'foo*bar?'"
 ~~~
 
-Nó có nghĩa tìm theo **mẫu token** chứ không phải tìm regex tùy ý trên mọi tài liệu.
+It matches **token patterns**, not arbitrary regex across raw documents.
 
 ### Fuzzy
 
-Truy vấn fuzzy có thể dùng cặp `%`:
+Fuzzy matching uses `%` pairs:
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "%rediss%" DIALECT 2
 ~~~
 
-Đây là cơ chế tìm token gần giống theo khoảng cách chỉnh sửa và khả năng hỗ trợ của version; **không** đồng nghĩa truy vấn sẽ luôn trả sản phẩm đúng như ý người dùng. Prefix, wildcard, fuzzy, pure negative và truy vấn toàn tập có thể tốn CPU cao. Đặt giới hạn độ dài từ, số lựa chọn OR, `LIMIT`, timeout và kiểm soát quyền sử dụng.
+This matches near-spelling tokens by edit distance depending on version support; it does **not** guarantee returning the exact product users intended. Prefix, wildcard, fuzzy, pure-negative, and full-index queries can consume high CPU. Bound term lengths, OR branch counts, `LIMIT`, timeouts, and access permissions.
 
-## 17. Dialect là phiên bản ngữ nghĩa parser, không phải phiên bản Redis server
+## 17. Dialect Is Parser Semantics Version, Not Redis Server Version
 
-`DIALECT` chọn quy tắc phân tích cú pháp khi thực thi lệnh tìm kiếm. Ví dụ:
+`DIALECT` chooses parsing rules when executing a search command. Example:
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "@title:(redis cache)" DIALECT 2
 ~~~
 
-Có hai lớp version cần phân biệt:
+Distinguish two version layers:
 
-1. **Phiên bản Redis/Search**: quyết định những lệnh và tính năng được hỗ trợ.
-2. **Query dialect**: quyết định cách parser hiểu một query và một số khác biệt về response.
+1. **Redis/Search version**: determines supported commands and features.
+2. **Query dialect**: determines how the parser interprets a query and certain response shapes.
 
-Chúng không phải một. Một server có thể hỗ trợ nhiều dialect để tương thích truy vấn cũ. Nếu không chỉ định `DIALECT`, Redis Search sử dụng **default dialect** được cấu hình cho deployment, nên cùng một câu query trên hai môi trường có thể có hành vi khác nhau.
+They are not identical. One server can support multiple dialects for backward compatibility. Omitting `DIALECT` falls back to the deployment's configured **default dialect**, so the same query across two environments can behave differently.
 
-### Cách làm tốt cho ứng dụng
+### Best Practices for Applications
 
-- Chọn dialect mục tiêu theo tính năng và phiên bản server đang chạy.
-- Viết `DIALECT n` **tường minh trong truy vấn quan trọng**.
-- Không thay đổi default dialect của cả hệ thống khi chưa rà soát ứng dụng khác.
-- Khi nâng cấp Redis/Search, chạy bộ test truy vấn có đủ case TEXT, TAG, NUMERIC, JSON multi-value và VECTOR.
+- Select a target dialect matching your features and running server version.
+- Pass `DIALECT n` **explicitly in important queries**.
+- Never change a system-wide default dialect without auditing other applications.
+- When upgrading Redis/Search, run query test suites covering TEXT, TAG, NUMERIC, multi-value JSON, and VECTOR cases.
 
-## 18. DIALECT 1 và DIALECT 2: ba khác biệt dễ gây lỗi
+## 18. DIALECT 1 vs. DIALECT 2: Three Error-Prone Differences
 
-**DIALECT 1** là dialect lịch sử được nhiều hệ thống dùng vì tương thích. **DIALECT 2** được giới thiệu để làm rõ một số điểm ngữ pháp và là lựa chọn thường được chỉ định khi dùng vector search.
+**DIALECT 1** is the historical dialect kept for compatibility. **DIALECT 2** clarified several grammar points and is commonly required for vector search.
 
-| Truy vấn | Ý nghĩa đáng chú ý ở DIALECT 1 | Ý nghĩa ở DIALECT 2 |
+| Query | Notable DIALECT 1 Behavior | DIALECT 2 Behavior |
 |---|---|---|
-| `@name:James Brown` | Cách áp phạm vi field có thể bao cả nhiều từ | Chỉ `James` bị ràng buộc vào `name`; `Brown` tìm ở các TEXT field mặc định |
-| `-hello world` | Phủ định có thể áp dụng cho nhóm từ rộng hơn | Chỉ phủ định `hello`, AND với `world` |
-| `hello world | "goodbye" moon` | Quy tắc nhóm OR khác | Hiểu như hai nhánh lớn `hello world` OR `"goodbye" moon` |
+| `@name:James Brown` | Field scoping could extend across multiple words | Only `James` binds to `name`; `Brown` searches default TEXT fields |
+| `-hello world` | Negation could apply across a broader phrase group | Negates only `hello`, ANDed with `world` |
+| `hello world \| "goodbye" moon` | Different OR grouping rules | Interpreted as two major branches `hello world` OR `"goodbye" moon` |
 
-Để chủ động tránh khác biệt:
+To avoid ambiguity proactively:
 
 ~~~text
 @name:(James Brown)
@@ -580,32 +580,32 @@ Chúng không phải một. Một server có thể hỗ trợ nhiều dialect đ
 (hello world) | ("goodbye" moon)
 ~~~
 
-**Không nên suy rằng mọi truy vấn DIALECT 1 và DIALECT 2 đều khác nhau**; nhiều query đơn giản tương đương. Nhưng các query phụ thuộc độ ưu tiên toán tử hoặc phạm vi field cần được kiểm thử trước khi đổi dialect.
+**Do not assume every query differs between DIALECT 1 and DIALECT 2**; many simple queries behave identically. Yet queries relying on operator precedence or field scoping must be tested before switching dialects.
 
-### DIALECT 2 và khoảng trắng trong TAG
+### DIALECT 2 and Spaces in TAGs
 
-Với Redis Search phiên bản tương thích, `DIALECT 2` cho phép:
+On compatible Redis Search versions, `DIALECT 2` permits:
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "@brand:{Acme Labs}" DIALECT 2
 ~~~
 
-thay vì buộc escape khoảng trắng theo quy tắc cũ. Dù vậy, những dấu cú pháp như `|`, `{`, `}` và `\` vẫn cần chú ý khi chúng là một phần literal của tag.
+without requiring spaces to be escaped per older rules. Even so, syntax characters like `|`, `{`, `}`, and `\` still require attention when appearing literally inside tags.
 
-## 19. DIALECT 3, DIALECT 4 và tương thích phiên bản
+## 19. DIALECT 3, DIALECT 4, and Version Compatibility
 
-Các dialect đời sau có những thay đổi đáng chú ý:
+Later dialects introduced notable changes:
 
-- **DIALECT 3**: gắn với khả năng trả các thuộc tính đa giá trị từ JSONPath ở dạng **JSON chứa nhiều giá trị**, thay vì chỉ một scalar đại diện. Điều này ảnh hưởng trực tiếp cách Java parse response của `FT.SEARCH`.
-- **DIALECT 4**: được giới thiệu với các tối ưu về **sắp xếp/truy vấn** trên những phiên bản Search hỗ trợ.
+- **DIALECT 3**: associated with returning multi-value JSONPath attributes as a **JSON array of multiple values**, rather than a single representative scalar. This directly affects how Java maps `FT.SEARCH` responses.
+- **DIALECT 4**: introduced **sorting/query** optimizations on supporting Search releases.
 
-Tài liệu Redis Open Source mới cho Redis 8 ghi nhận **DIALECT 1, 3 và 4 ở trạng thái deprecated**, dù một số vẫn tồn tại để tương thích, và **DIALECT 1 vẫn có thể là default**. Không hiểu “deprecated” là “lệnh đã bị xóa ở mọi instance”; kiểm tra sản phẩm/phiên bản được vận hành và kế hoạch tương thích.
+Recent Redis Open Source 8 documentation notes **DIALECT 1, 3, and 4 as deprecated**, though some remain for compatibility, and **DIALECT 1 may still be the default**. Do not interpret "deprecated" as "removed from every instance"; verify your deployed product/version and compatibility plan.
 
-Không tự động “nâng tất cả truy vấn lên DIALECT 4 cho nhanh hơn” hoặc “dùng DIALECT 3 chỉ vì số lớn hơn 2”. Dialect là **hợp đồng về cách parse và một số hình dạng dữ liệu**, không phải một thang tốc độ đơn giản.
+Never automatically "bump every query to DIALECT 4 for speed" or "use DIALECT 3 just because 3 > 2." Dialect is a **contract for parsing and certain response shapes**, not a speed slider.
 
-### Ví dụ khác biệt multi-value khi tìm trên JSON
+### Multi-Value JSON Return Difference Example
 
-Giả sử index JSON:
+Suppose a JSON index:
 
 ~~~redis
 FT.CREATE idx:lab:json-tags ON JSON PREFIX 1 lab:search:article: SCHEMA $.authors[*] AS author TAG
@@ -613,11 +613,11 @@ FT.CREATE idx:lab:json-tags ON JSON PREFIX 1 lab:search:article: SCHEMA $.author
 JSON.SET lab:search:article:1 $ '{"authors":["An","Binh"],"title":"Redis"}'
 ~~~
 
-Khi truy vấn với `RETURN 1 author`, hình dạng giá trị được trả trên phiên bản hỗ trợ multi-value có thể khác giữa dialect cũ và `DIALECT 3`; ở dialect hỗ trợ trả mọi match, trường có thể là chuỗi JSON mô tả **mảng các giá trị**, không phải một String tác giả đơn lẻ. Hãy viết test response shape trước khi nâng cấp dialect hoặc Java mapper.
+When querying `RETURN 1 author`, the returned value format on multi-value-capable versions can differ between legacy dialects and `DIALECT 3`; in dialects returning all matches, the field may be a JSON string representing **an array of values**, not a single author String. Write response-shape tests before upgrading dialects or Java mappers.
 
-## 20. FT.EXPLAINCLI: xem Redis hiểu query như thế nào
+## 20. FT.EXPLAINCLI: Inspecting How Redis Interprets a Query
 
-Khi kết quả khác kỳ vọng, đừng đoán bằng mắt. Công cụ giải thích kế hoạch truy vấn:
+When results defy expectations, stop guessing by eye. Inspect the parsed query plan:
 
 ~~~redis
 FT.EXPLAINCLI idx:lab:catalog "@title:redis cache" DIALECT 2
@@ -625,98 +625,98 @@ FT.EXPLAINCLI idx:lab:catalog "@title:redis cache" DIALECT 2
 FT.EXPLAINCLI idx:lab:catalog "@title:(redis cache)" DIALECT 2
 ~~~
 
-Hai kết quả có thể cho thấy **phạm vi field khác nhau**. Có thể thử một truy vấn theo dialect khác khi server hỗ trợ:
+The two outputs show **different field scopes**. You can test the same query across dialects where supported:
 
 ~~~redis
 FT.EXPLAINCLI idx:lab:catalog "-redis cache" DIALECT 1
 FT.EXPLAINCLI idx:lab:catalog "-redis cache" DIALECT 2
 ~~~
 
-`FT.EXPLAINCLI` giúp xem biểu thức parser tạo ra, nhưng nó **không đảm bảo query chạy nhanh** và không chứng minh truy vấn đáp ứng đúng mọi quy tắc bảo mật của ứng dụng. Kết hợp với bộ dữ liệu test có đáp án biết trước, `FT.SEARCH` và quan sát hiệu năng để kiểm chứng.
+`FT.EXPLAINCLI` reveals the parser's generated expression tree, yet it **does not guarantee fast execution** and does not prove the query satisfies application security rules. Combine it with known-answer test datasets, `FT.SEARCH`, and performance measurements.
 
-Các công cụ khác:
+Other diagnostic tools:
 
 ~~~redis
 FT.INFO idx:lab:catalog
 FT.SEARCH idx:lab:catalog "@price:[100 200]" NOCONTENT LIMIT 0 10 DIALECT 2
 ~~~
 
-`FT.INFO` có thể giúp xem thông tin index và trạng thái lập chỉ mục; các trường kết quả khác nhau giữa phiên bản Search. Không cần quét toàn bộ keyspace bằng `KEYS *` để chẩn đoán một index Search.
+`FT.INFO` inspects index metadata and indexing status; exact fields vary across Search versions. Never scan the whole keyspace with `KEYS *` to debug a Search index.
 
-## 21. PARAMS: truyền giá trị thay vì ghép tất cả vào chuỗi query
+## 21. PARAMS: Passing Values Instead of Interpolating Into Query Strings
 
-`FT.SEARCH` cho phép truyền tham số với cú pháp:
+`FT.SEARCH` supports parameterized queries via:
 
 ~~~text
 FT.SEARCH index query PARAMS nargs name value [name value ...] DIALECT 2
 ~~~
 
-Trong đó:
+Where:
 
-- Query chứa tham chiếu như `$min`, `$max` hoặc `$BLOB`.
-- `nargs` là **số đối số theo sau** trong phần PARAMS, không phải số cặp. Một cặp tên/giá trị dùng `2`, hai cặp dùng `4`.
-- Tham số phải đặt tại **vị trí được cú pháp hỗ trợ**; không thể dùng thay tùy ý cho tên field như `@price`.
-- `PARAMS` yêu cầu phiên bản Search/dialect hỗ trợ; thông dụng là `DIALECT 2` trở lên.
+- The query contains references like `$min`, `$max`, or `$BLOB`.
+- `nargs` is the **total number of following arguments** in PARAMS, not the pair count. One name/value pair uses `2`, two pairs use `4`.
+- Parameters must appear in **syntax-supported positions**; they cannot arbitrarily replace field names like `@price`.
+- `PARAMS` requires a supporting Search version/dialect, commonly `DIALECT 2` or higher.
 
-Ví dụ khoảng giá:
+Price range example:
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "@price:[$min $max]" PARAMS 4 min 100 max 200 DIALECT 2
 ~~~
 
-Redis nhận `min=100` và `max=200` như các giá trị tham số. Khi Java xây request, nên ưu tiên binding có kiểu và validation thay vì ghép trực tiếp text của user vào mọi vị trí của query.
+Redis receives `min=100` and `max=200` as parameter values. When Java builds requests, prefer typed binding and validation over interpolating user text everywhere in the query.
 
-### PARAMS có phải “SQL prepared statement” tuyệt đối an toàn?
+### Is PARAMS an Unconditionally Safe "SQL Prepared Statement"?
 
-Không nên đồng nhất `PARAMS` của Search với mọi tính chất của prepared statement SQL. Nó **không tự cho phép thay tên field/index, từ khóa cú pháp hay điều kiện bất kỳ**, và không tự thực hiện mọi chính sách an toàn/escape cho từng ngữ cảnh. Query builder vẫn phải:
+Do not equate Search `PARAMS` with every property of SQL prepared statements. It **cannot parameterize field/index names, syntax keywords, or arbitrary conditions**, and does not enforce safety/escaping across all contexts. Query builders must still:
 
-1. Chọn tên field từ **allowlist** do server kiểm soát.
-2. Validate kiểu, miền số, kích thước và đơn vị của giá trị.
-3. Escape ký tự theo ngữ cảnh nếu phải nội suy text hoặc TAG.
-4. Giới hạn số clause, kích thước query, kết quả trả về và timeout.
-5. Không cho input người dùng thay đổi tự do các cấu trúc như `*`, `-`, `|` hoặc `KNN` khi API không cho phép.
+1. Select field names from a server-controlled **allowlist**.
+2. Validate value types, numeric ranges, sizes, and units.
+3. Escape characters per context when interpolating text or TAGs.
+4. Cap clause counts, query lengths, returned results, and timeouts.
+5. Prevent user input from injecting structural constructs like `*`, `-`, `|`, or `KNN` unless explicitly permitted by the API.
 
-Khi có hỗ trợ parameter binding phù hợp, dùng nó; khi không, tự tạo chuỗi một cách có kiểm soát với hàm escape **đã được kiểm thử**.
+Where parameter binding is supported, use it; elsewhere build strings safely with **tested** escaping helpers.
 
-## 22. Query injection: một chuỗi đầu vào có thể làm thay đổi logic
+## 22. Query Injection: One Input String Can Alter Query Logic
 
-Giả sử API cho phép lọc theo category và có cách ghép không an toàn:
+Suppose an API filters by category using unsafe concatenation:
 
 ~~~text
 query = "@category:{" + userInput + "}"
 ~~~
 
-Nếu input là:
+If input is:
 
 ~~~text
 books | data tools
 ~~~
 
-chuỗi:
+the resulting string:
 
 ~~~text
 @category:{books | data tools}
 ~~~
 
-có ý nghĩa **OR giữa hai tag**, không còn là tìm **một** tag có chứa ký tự pipe. Đây có thể là thao tác truy vấn hợp lệ khi người dùng chọn nhiều category, nhưng là lỗi nếu hợp đồng API chỉ cho tìm một tag nguyên văn.
+becomes an **OR between two tags**, no longer matching **one** tag containing a pipe character. That may be intended when users pick multiple categories, yet it is a bug if the API contract only allows matching one literal tag.
 
-Nghiêm trọng hơn, nếu ghép input vào các vị trí cú pháp khác mà không kiểm soát, người gọi có thể thay đổi phạm vi OR/NOT hoặc dùng wildcard để **mở rộng tập kết quả** ngoài ý định.
+Worse, interpolating input into other syntactic positions lets callers alter OR/NOT boundaries or inject wildcards to **expand result sets** unexpectedly.
 
-### Phòng vệ nhiều lớp
+### Defense in Depth
 
-- **Không** để client quyết định tên index hoặc tên field tùy ý.
-- Dùng một query builder nhận input có kiểu: categoryTag, priceMin, priceMax, pageSize, vectorK.
-- Escape tag literal và quote text đúng ngữ cảnh thay vì dùng một hàm `replace("'", "...")` đơn giản.
-- Thực thi lọc **tenant và quyền truy cập** do server xác định, không tin thông số tenant do client gửi.
-- Lưu ý index có thể chứa dữ liệu nhiều tenant; một query lỗi có thể tiết lộ kết quả trái phép.
-- Áp ACL Redis, key/index access pattern phù hợp và nguyên tắc quyền tối thiểu.
-- Có quota/rate limit và giới hạn độ phức tạp cho query của người dùng.
+- **Never** let clients choose arbitrary index or field names.
+- Use a typed query builder accepting `categoryTag`, `priceMin`, `priceMax`, `pageSize`, `vectorK`.
+- Escape literal tags and quote text per context rather than naive `replace("'", "...")` calls.
+- Enforce server-determined **tenant and permission filters**, never trusting client-supplied tenant flags.
+- Remember an index may hold multi-tenant data; one buggy query can leak unauthorized records.
+- Apply Redis ACLs, scoped key/index patterns, and least privilege.
+- Enforce quotas/rate limits and complexity bounds on user queries.
 
-**Escaping chỉ là một lớp kiểm soát cú pháp, không thay thế phân quyền.** Một lệnh Search được parse hợp lệ không mặc nhiên được phép trả mọi tài liệu của index.
+**Escaping is only a syntax-control layer, not authorization.** A syntactically valid Search command is not automatically permitted to return every document in the index.
 
-## 23. Query builder Java: giữ field cố định và escape TAG một lần
+## 23. Java Query Builder: Fixed Fields and Escaping TAG Once
 
-Ví dụ sau chỉ xây **chuỗi truy vấn**, không phụ thuộc thư viện Redis. Cấu trúc Java minh họa cách tách đầu vào nghiệp vụ khỏi cú pháp Search; sử dụng `DIALECT 2` tương ứng khi thực thi.
+The example below only constructs **query strings**, without a Redis client dependency. The Java class illustrates separating business inputs from Search syntax; pair with `DIALECT 2` on execution.
 
 ~~~java
 import java.util.Set;
@@ -730,8 +730,8 @@ public final class SafeSearchQuery {
 
     private SafeSearchQuery() {}
 
-    // Minh họa cho literal TAG có dấu thông dụng.
-    // Production cần test với dialect/version, schema và Unicode cụ thể.
+    // Illustrative for common punctuation in TAG literals.
+    // Production needs testing with specific dialect/version, schema, and Unicode.
     public static String escapeTag(String raw) {
         if (raw == null || raw.isBlank() || raw.length() > MAX_TAG_CHARS) {
             throw new IllegalArgumentException("Invalid tag length");
@@ -743,7 +743,7 @@ public final class SafeSearchQuery {
                 throw new IllegalArgumentException("Control characters not allowed");
             }
             if (c == ',') {
-                // Index lab ON HASH TAG mặc định tách dấu phẩy.
+                // Lab ON HASH TAG index splits on comma by default.
                 throw new IllegalArgumentException("Comma not allowed by this schema");
             }
             if (TAG_META.contains(c)) {
@@ -760,7 +760,7 @@ public final class SafeSearchQuery {
             throw new IllegalArgumentException("Invalid price bounds");
         }
 
-        // Tên field do server xác định, không do người dùng truyền vào.
+        // Field names are server-defined, never passed by users.
         return "@brand:{" + escapeTag(brand) + "} " +
                "@price:[" + minPrice + " " + maxPrice + "]";
     }
@@ -773,7 +773,7 @@ public final class SafeSearchQuery {
 }
 ~~~
 
-Các chuỗi được in ra ở **runtime** (không còn lớp Java source escaping):
+Strings printed at **runtime** (no Java source escaping layer remaining):
 
 ~~~text
 @brand:{Acme Labs} @price:[100 200]
@@ -781,25 +781,25 @@ Các chuỗi được in ra ở **runtime** (không còn lớp Java source escap
 @brand:{A\-100} @price:[0 200]
 ~~~
 
-Lưu ý ví dụ dòng cuối chỉ minh họa escaping của `A-100` với field `brand`; nếu thực tế tìm SKU, phải dùng field `@sku` do server chọn. **Không dùng một tên field bất kỳ nhận từ request** để đưa vào `@" + userField + ":...`.
+Note the last line merely demonstrates escaping `A-100` using the `brand` field; when actually querying SKUs, use the server-chosen `@sku` field. **Never take an arbitrary field name from a request** to insert into `@" + userField + ":...`.
 
-### Không nhầm Java source với CLI
+### Do Not Confuse Java Source with CLI
 
-Trong Java source, `'\\'` là ký tự backslash trong char literal. Lệnh `out.append('\\')` thêm **một** ký tự backslash vào runtime query. Nếu copy runtime query này thành lệnh `redis-cli` có dấu nháy kép, CLI có thể cần **hai backslash** để truyền một backslash qua một lớp parse nữa.
+In Java source, `'\\'` is a single backslash character literal. `out.append('\\')` appends **one** backslash into the runtime query. If copying this runtime query into a double-quoted `redis-cli` command, the CLI may require **two backslashes** to pass one backslash through another parsing layer.
 
-Hàm trên là **mẫu kỹ thuật có rào chắn**, không phải lời hứa escape hoàn chỉnh cho mọi chức năng (TEXT, TAG, vector, JSONPath, wildcard và mọi phiên bản). Truy vấn TEXT nên có builder/validation riêng; giá trị vector là **byte blob**, không phải text đưa qua `escapeTag`.
+The helper above is a **guarded technical example**, not a universal escaper covering every feature (TEXT, TAG, vectors, JSONPath, wildcards, and all versions). TEXT queries need dedicated builders/validation; vectors are **byte blobs**, never text passed through `escapeTag`.
 
-## 24. Những input không nên biến thành tên field/biểu thức
+## 24. Inputs That Must Never Become Field Names or Expressions
 
-So sánh:
+Compare:
 
 ~~~text
-Input dạng dữ liệu:
+Structured data inputs:
     brand = "Acme Labs"
     minPrice = 100
     maxPrice = 200
 
-Input cấu trúc không nên nhận tự do:
+Inputs that must never be accepted freely:
     fieldName = "@whatever"
     operator = "|"
     rawClause = "(-@tenant:{...})"
@@ -807,57 +807,57 @@ Input cấu trúc không nên nhận tự do:
     indexName = "idx:any"
 ~~~
 
-Thiết kế endpoint:
+Endpoint design:
 
 ~~~text
 GET /products?brand=Acme%20Labs&minPrice=100&maxPrice=200
 ~~~
 
-Ứng dụng tự xây query an toàn:
+Application safely builds the query:
 
 ~~~text
 @brand:{Acme Labs} @price:[100 200]
 ~~~
 
-Không xây:
+Never build:
 
 ~~~text
 FT.SEARCH idx:<request.index> "<request.rawQuery>"
 ~~~
 
-trừ khi đang thiết kế một **công cụ truy vấn dành cho người quản trị đã được phân quyền** với giới hạn tài nguyên, audit và cách ly phù hợp.
+unless specifically building an **authorized administrator query tool** with strict resource caps, auditing, and isolation.
 
-### Quy tắc lọc tenant
+### Tenant Filtering Rule
 
-Nếu index chung nhiều tenant, một bộ lọc như:
+If an index is shared across tenants, a filter such as:
 
 ~~~text
 @tenantId:{42}
 ~~~
 
-phải do server thiết lập từ danh tính đã xác thực. Cần nhóm điều kiện để mọi nhánh OR của query đều **bị giới hạn tenant**. Ví dụ:
+must be injected by the server from the authenticated identity. Parenthesize conditions so every OR branch remains **tenant-scoped**. Example:
 
 ~~~text
 @tenantId:{42} (@title:redis | @title:java)
 ~~~
 
-Đừng ghép sai thành:
+Never assemble it wrongly as:
 
 ~~~text
 (@tenantId:{42} @title:redis) | @title:java
 ~~~
 
-vì nhánh `@title:java` có thể thoát khỏi bộ lọc tenant nếu được thực thi như một nhánh độc lập.
+because the `@title:java` branch escapes the tenant filter when evaluated as an independent branch.
 
-## 25. KNN vector: cú pháp có parser đặc biệt
+## 25. Vector KNN: Syntax with Special Parser Constructs
 
-Với index có field **VECTOR**, Redis Search hỗ trợ truy vấn K-nearest neighbors (KNN). Cấu trúc điển hình:
+For indexes containing a **VECTOR** field, Redis Search supports K-nearest-neighbors (KNN) queries. Typical structure:
 
 ~~~text
 <filter_query>=>[KNN <k> @<vector_field> $<blob_param> AS <distance_alias>]
 ~~~
 
-Ví dụ minh họa (phải có index vector và byte blob thực):
+Illustrative example (requires vector index and actual byte blob):
 
 ~~~text
 FT.SEARCH idx:lab:vectors
@@ -868,45 +868,45 @@ FT.SEARCH idx:lab:vectors
   DIALECT 2
 ~~~
 
-**Đây là cú pháp mẫu**, không phải lệnh có thể copy nguyên văn rồi chạy: `<BINARY_VECTOR_BYTES>` phải được thay bằng **dãy byte** phù hợp field vector, thông qua client hỗ trợ dữ liệu nhị phân. Các dòng được trình bày tách để dễ đọc; khi gửi Redis, phần query là **một argument**.
+**This is a syntax template**, not a command you can copy verbatim and run: `<BINARY_VECTOR_BYTES>` must be replaced with **raw bytes** matching the vector field via a binary-capable client. Wrapped lines aid readability; when sent to Redis, the query string is **one argument**.
 
-Ý nghĩa:
+Meaning:
 
-- `(*)`: không giới hạn tài liệu bằng pre-filter.
-- `=>[...]`: áp phép tìm vector sau biểu thức lọc.
-- `KNN 5`: tìm nhiều nhất năm hàng xóm gần nhất theo cấu hình.
-- `@embedding`: field vector được khai báo trong schema của index.
-- `$BLOB`: placeholder cho dữ liệu vector truyền qua `PARAMS`.
-- `AS vector_distance`: đặt tên trường distance để trả và sort.
-- `SORTBY vector_distance ASC`: gần trước theo **khoảng cách** tương ứng metric được index.
-- `DIALECT 2`: yêu cầu tối thiểu phổ biến cho cú pháp vector search.
+- `(*)`: no pre-filter restricting documents.
+- `=>[...]`: applies vector search after the filter expression.
+- `KNN 5`: finds up to five nearest neighbors per configuration.
+- `@embedding`: vector field declared in the index schema.
+- `$BLOB`: parameter placeholder for vector data passed via `PARAMS`.
+- `AS vector_distance`: names the distance field to return and sort by.
+- `SORTBY vector_distance ASC`: nearest first by indexed **distance** metric.
+- `DIALECT 2`: common minimum requirement for vector search syntax.
 
-Không nên đổi `ASC` thành `DESC` nếu muốn kết quả gần nhất theo metric distance, vì **distance càng nhỏ càng gần** trong các metric được mô tả như khoảng cách.
+Do not change `ASC` to `DESC` when wanting closest vectors under distance metrics, because **smaller distance means closer** for distance-based metrics.
 
-## 26. Một index VECTOR cần đúng TYPE, DIM và metric
+## 26. A VECTOR Index Requires Exact TYPE, DIM, and Metric
 
-Ví dụ schema một vector 4 chiều FLOAT32 lưu trong HASH (chỉ tạo index khi server hỗ trợ Search VECTOR):
+Example schema for a 4-dimensional FLOAT32 vector stored in HASH (create only on a server supporting Search VECTOR):
 
 ~~~redis
 FT.CREATE idx:lab:vectors ON HASH PREFIX 1 lab:vector:doc: SCHEMA title TEXT category TAG embedding VECTOR FLAT 6 TYPE FLOAT32 DIM 4 DISTANCE_METRIC COSINE
 ~~~
 
-`FLAT` là kiểu chỉ mục tìm vector theo phương pháp phù hợp với dữ liệu/thiết lập; `HNSW` là một loại chỉ mục vector khác, thường được dùng cho tìm kiếm gần đúng và có các tham số riêng. Số `6` trong `VECTOR FLAT 6` là **số thành phần đối số cấu hình** theo mẫu ba cặp `TYPE value`, `DIM value`, `DISTANCE_METRIC value`; **không** phải số chiều vector.
+`FLAT` is an exact vector index type; `HNSW` is another vector index type commonly used for approximate search with its own parameters. The `6` in `VECTOR FLAT 6` is the **count of configuration argument tokens** across the three pairs `TYPE value`, `DIM value`, `DISTANCE_METRIC value`; it is **not** vector dimensionality.
 
-Nếu schema yêu cầu:
+If the schema requires:
 
 ~~~text
 TYPE FLOAT32
 DIM 4
 ~~~
 
-thì một query vector cần 4 phần tử số thực 32-bit, tức **16 byte** ở dạng blob thích hợp; không phải chuỗi văn bản:
+then a query vector requires 4 32-bit floats—i.e., **16 bytes** in proper blob format, not a text string:
 
 ~~~text
 "0.1,0.2,0.3,0.4"
 ~~~
 
-### Java tạo vector FLOAT32 dưới dạng binary
+### Java Producing Binary FLOAT32 Vectors
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -931,18 +931,18 @@ public final class VectorBlob {
 }
 ~~~
 
-Sau đó client Redis phải truyền `byte[]` **nguyên trạng** làm giá trị `BLOB`. Đừng chuyển byte array sang String UTF-8, dùng `new String(bytes)`, hoặc đặt base64 trong query nếu server đang mong vector raw bytes. Với metric COSINE, còn cần đảm bảo đúng quy ước embedding/normalization theo model và chính sách ứng dụng.
+The Redis client must pass `byte[]` **intact** as the `BLOB` parameter. Never convert the byte array to a UTF-8 String via `new String(bytes)` or put base64 into the query if the server expects raw vector bytes. With COSINE metric, also follow embedding/normalization rules defined by your model and application policy.
 
-## 27. Hybrid search: pre-filter TEXT/TAG/NUMERIC trước KNN
+## 27. Hybrid Search: Pre-Filtering TEXT/TAG/NUMERIC Before KNN
 
-Truy vấn vector thường cần lọc ngữ cảnh:
+Vector queries commonly need contextual filters:
 
 ~~~text
 (@category:{books} @price:[0 250])
    =>[KNN 5 @embedding $BLOB AS vector_distance]
 ~~~
 
-Lệnh mẫu:
+Sample command:
 
 ~~~text
 FT.SEARCH idx:lab:vectors
@@ -952,115 +952,115 @@ FT.SEARCH idx:lab:vectors
   DIALECT 2
 ~~~
 
-Chỉ dùng field **có trong index vector tương ứng**. Nếu index đã khai báo `category TAG`, bộ lọc category đúng cú pháp TAG. Nếu phải lọc theo tenant, áp predicate tenant **trước** KNN và kiểm tra toàn bộ biểu thức nhóm, không để nhánh OR tùy ý vượt qua tenant.
+Use only fields **present in that vector index**. If the index declared `category TAG`, the category filter follows TAG syntax. If tenant filtering is required, apply the tenant predicate **before** KNN and inspect the entire parenthesized expression so no arbitrary OR branch bypasses tenancy.
 
-### Một số điều cần kiểm soát
+### Things to Control
 
-1. `k` là số nguyên dương được **giới hạn** theo quota API; không cho caller nhập một `KNN 1000000` tùy ý.
-2. Độ dài blob phải khớp `DIM × byteWidth(TYPE)` và đúng kiểu byte.
-3. Sử dụng **cùng embedding model/space** giữa dữ liệu được index và query.
-4. Metric ảnh hưởng diễn giải khoảng cách; đừng so sánh score giữa các index/model khác nhau một cách vô điều kiện.
-5. Với các thuật toán gần đúng, kết quả có thể đánh đổi latency/recall theo cấu hình index/search.
-6. Pre-filter quá hẹp có thể trả ít hơn `k` kết quả, kể cả khi index tổng có rất nhiều vector.
+1. `k` is a positive integer **capped** by API quota; never let callers submit `KNN 1000000` arbitrarily.
+2. Blob byte length must match `DIM × byteWidth(TYPE)` with exact byte type.
+3. Use the **same embedding model/space** for indexed data and queries.
+4. Metric dictates distance interpretation; never compare scores across different indexes/models unconditionally.
+5. With approximate algorithms, results trade off latency vs. recall per index/search settings.
+6. An overly narrow pre-filter can yield fewer than `k` results even when the total index holds many vectors.
 
-Đừng dùng `escapeTag` cho `BLOB`: đó là dữ liệu **nhị phân** chứ không phải một literal TAG.
+Never pass `BLOB` through `escapeTag`: it is **binary data**, not a TAG literal.
 
-## 28. PARAMS của vector không có nghĩa giá trị BLOB là text
+## 28. Vector PARAMS Does Not Make BLOB Text
 
-Phần query:
+Query clause:
 
 ~~~text
 ... @embedding $BLOB ...
 ~~~
 
-và phần tham số:
+and parameter section:
 
 ~~~text
 PARAMS 2 BLOB <raw bytes>
 ~~~
 
-cho phép Redis nhận tên tham số và dữ liệu vector. Khi dùng Java client:
+allow Redis to receive parameter names and vector payloads. In a Java client:
 
 ~~~text
 queryString = "(*)=>[KNN 5 @embedding $BLOB AS dist]"
-params["BLOB"] = byte[] của vector đã encode đúng
+params["BLOB"] = properly encoded vector byte[]
 dialect = 2
 ~~~
 
-Không thể thay bằng:
+Cannot be replaced with:
 
 ~~~text
 params["BLOB"] = "[0.1, 0.2, 0.3, 0.4]"
 ~~~
 
-trừ khi thư viện có một bước **serialize được xác nhận** sang định dạng nhị phân server mong đợi. Đây là lỗi thường gặp khi người học nhìn thấy embedding dưới dạng mảng JSON ở Python/Java mà tưởng Redis vector field chấp nhận nguyên chuỗi JSON ấy như BLOB.
+unless the library performs a **verified serialization step** into the binary format expected by the server. This is a common error when developers see embeddings as JSON arrays in Python/Java and assume Redis vector fields accept raw JSON strings as BLOBs.
 
-## 29. RETURN, LIMIT, SORTBY và dialect làm thay đổi response
+## 29. RETURN, LIMIT, SORTBY, and Dialect Shape the Response
 
-Một query không chỉ có chuỗi tìm kiếm mà còn có cách trả dữ liệu:
+A query includes not just search predicates, but also result shaping:
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "@price:[100 200]" RETURN 3 title brand price SORTBY price ASC LIMIT 0 10 DIALECT 2
 ~~~
 
-- `RETURN 3 ...`: yêu cầu trả ba field; `3` là **số field/identifier** theo sau.
-- `SORTBY price ASC`: sắp xếp tăng theo price, thường cần field/index được khai báo phù hợp.
-- `LIMIT 0 10`: trả nhiều nhất 10 tài liệu bắt đầu từ offset 0.
-- `DIALECT`: chọn cách parser và một số hành vi đầu ra được hỗ trợ.
+- `RETURN 3 ...`: requests three fields; `3` is the **count of fields/identifiers** following.
+- `SORTBY price ASC`: sorts ascending by price, normally requiring an appropriately configured field/index.
+- `LIMIT 0 10`: returns at most 10 documents starting at offset 0.
+- `DIALECT`: selects supported parser rules and output behaviors.
 
-Khi không cần nội dung:
+When content is unneeded:
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "@brand:{Acme Labs}" NOCONTENT LIMIT 0 10 DIALECT 2
 ~~~
 
-Khi chỉ cần đếm theo giao diện lệnh:
+When only counting matches via command interface:
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "@brand:{Acme Labs}" LIMIT 0 0 DIALECT 2
 ~~~
 
-`LIMIT 0 0` không trả tài liệu chi tiết nhưng vẫn phải xử lý điều kiện tìm kiếm để xác định số match; **không** đồng nghĩa query miễn phí.
+`LIMIT 0 0` returns no detailed documents yet still evaluates the search conditions to determine the match count; it **does not** mean the query is free.
 
-### Pagination trên dữ liệu biến động
+### Pagination Over Mutating Data
 
-Khi index được cập nhật giữa các trang, offset pagination có thể bỏ qua hoặc lặp tài liệu. Nếu `SORTBY` không xác định thứ tự duy nhất, kết quả còn có thể không ổn định. Thiết kế phân trang quan trọng nên cân nhắc field có khả năng tiebreak, chiến lược cursor hoặc snapshot/consistency phù hợp; không coi các lần `FT.SEARCH LIMIT` độc lập là một snapshot toàn bộ index.
+When an index updates between pages, offset pagination can skip or repeat documents. If `SORTBY` does not define a unique order, results may also be unstable. Important pagination designs should consider tie-breaker fields, cursor strategies, or appropriate snapshot/consistency models; never treat independent `FT.SEARCH LIMIT` calls as a consistent full-index snapshot.
 
-## 30. Một truy vấn FT.AGGREGATE cũng phụ thuộc dialect
+## 30. FT.AGGREGATE Queries Also Depend on Dialect
 
-`FT.AGGREGATE` hỗ trợ các pipeline kết hợp lọc, gom nhóm và tính toán:
+`FT.AGGREGATE` supports pipelines combining filtering, grouping, and computation:
 
 ~~~redis
 FT.AGGREGATE idx:lab:catalog "@price:[0 250]" GROUPBY 1 @category REDUCE COUNT 0 AS count DIALECT 2
 ~~~
 
-Ví dụ này đếm số tài liệu trong mỗi category thỏa điều kiện giá, khi schema/tính năng server hỗ trợ pipeline tương ứng.
+This example counts documents per category matching the price condition when server schemas/features support the pipeline.
 
-Không phải mọi cú pháp `FT.SEARCH` được sao chép nguyên xi sang mọi phần của `FT.AGGREGATE`; mỗi lệnh có bộ tùy chọn và kiểu phản hồi riêng. Quan trọng với chủ đề bài học: **query string dùng cùng họ query parser**, nên nhóm ngoặc, TAG escaping và DIALECT vẫn cần được kiểm soát.
+Not all `FT.SEARCH` syntax maps one-to-one into every part of `FT.AGGREGATE`; each command has its own options and response types. Crucially for this lesson: **the query string uses the same query parser family**, so grouping parentheses, TAG escaping, and DIALECT still require careful control.
 
-## 31. Những lỗi parser và dữ liệu thường gặp
+## 31. Common Parser and Data Errors
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `unknown command FT.SEARCH` | Redis không có Search hoặc lệnh không khả dụng | Kiểm tra phiên bản/server, `COMMAND INFO` |
-| `Unknown Index name` | Index sai tên hoặc chưa được tạo | Kiểm tra `FT.INFO`, migration/index lifecycle |
-| Query có syntax error | Thiếu ngoặc, nhầm `{...}`/`[...]`, escape sai | Kiểm tra query runtime, `FT.EXPLAINCLI` |
-| Query TEXT có hai từ trả quá nhiều kết quả | Không nhóm field sau `@title:` | Dùng `@title:(word1 word2)` ở DIALECT 2 |
-| TAG có dấu pipe trả quá nhiều | `|` bị hiểu thành OR | Escape thành `\|` trong query parser |
-| Không tìm thấy SKU có dấu `-` | Query escape chưa đúng hoặc schema là TEXT | Dùng TAG và kiểm tra lớp escape |
-| Tag có dấu cách không khớp | Dialect/version hoặc schema separator khác | Chọn dialect và kiểm tra cách tách TAG |
-| Numeric filter cho kết quả khác | Nhầm đầu mở/đóng hoặc field NUMERIC | Kiểm tra `@price:[min max]` |
-| Chữ có dấu tìm không khớp | UTF-8/tokenizer/normalization không đồng nhất | Thử với dữ liệu và phiên bản thực |
-| `PARAMS` báo lỗi | Nhầm nargs, name/value hoặc dialect | Số đối số `2 × số cặp` và vị trí hỗ trợ |
-| KNN không chạy | Dialect thấp, thiếu VECTOR index, blob sai dimension/type | `DIALECT 2`, kiểm tra `DIM`/`TYPE` |
-| Vector trả thứ tự không mong muốn | SORTBY DESC, metric hoặc model không phù hợp | Kiểm tra distance metric, sort và embedding |
-| Response multi-value parse lỗi | Dialect thay đổi hình dạng dữ liệu JSON | Test mapper với DIALECT 3 và version mục tiêu |
-| Query quá chậm | Wildcard rộng, phủ định toàn tập, trả quá nhiều field | Giới hạn query, TIMEOUT/LIMIT, tối ưu schema |
-| `NOAUTH` / `NOPERM` | Chưa xác thực hoặc thiếu quyền ACL | Cấu hình secret/TLS/ACL đúng phạm vi |
+| `unknown command FT.SEARCH` | Redis lacks Search or command unavailable | Check version/server, `COMMAND INFO` |
+| `Unknown Index name` | Wrong index name or uncreated | Check `FT.INFO`, migration/index lifecycle |
+| Query syntax error | Missing parens, `{...}`/`[...]` mix-up, wrong escape | Check runtime query, `FT.EXPLAINCLI` |
+| Two-word TEXT query returns too much | Unparenthesized field after `@title:` | Use `@title:(word1 word2)` in DIALECT 2 |
+| TAG with pipe returns too much | `|` parsed as OR | Escape as `\|` in query parser |
+| Cannot find SKU with `-` | Missing escape or schema is TEXT | Use TAG and check escaping layers |
+| TAG with spaces fails to match | Different dialect/version or schema separator | Pick dialect and verify TAG splitting |
+| Numeric filter yields unexpected results | Open/closed bracket mix-up or non-NUMERIC field | Check `@price:[min max]` |
+| Accented text fails to match | Inconsistent UTF-8/tokenizer/normalization | Test on actual data and version |
+| `PARAMS` error | Wrong nargs, name/value, or dialect | Arg count is `2 × pair count` at supported positions |
+| KNN fails to run | Low dialect, missing VECTOR index, wrong blob dim/type | `DIALECT 2`, verify `DIM`/`TYPE` |
+| Vector returns unexpected order | SORTBY DESC, wrong metric, or wrong model | Check distance metric, sort, and embeddings |
+| Multi-value response parse failure | Dialect alters JSON return shape | Test mapper with DIALECT 3 and target version |
+| Query too slow | Broad wildcards, full negation, returning too many fields | Restrict queries, TIMEOUT/LIMIT, tune schema |
+| `NOAUTH` / `NOPERM` | Unauthenticated or missing ACLs | Configure secrets/TLS/ACLs within scope |
 
-## 32. Hiệu năng: cú pháp đúng vẫn có thể là query rất đắt
+## 32. Performance: Valid Syntax Can Still Be Very Expensive
 
-Những biểu thức sau có thể hợp lệ nhưng cần giới hạn:
+The following expressions can be valid yet need strict limits:
 
 ~~~text
 *
@@ -1071,46 +1071,46 @@ Những biểu thức sau có thể hợp lệ nhưng cần giới hạn:
 %verybroad%
 ~~~
 
-Khả năng hỗ trợ cụ thể khác nhau giữa version và field type, nhưng điểm chung là truy vấn quá rộng có thể phải duyệt nhiều posting list hoặc từ điển, rank nhiều tài liệu, tải field của kết quả và truyền response lớn.
+Exact support varies by version and field type, but broadly, wide queries can scan massive posting lists or dictionaries, score many documents, load fields, and transmit huge responses.
 
-**Một số chỉ số cần đo:**
+**Metrics to monitor:**
 
-- P50/P95/P99 latency của `FT.SEARCH` theo loại query.
-- Kích thước index, số tài liệu, số token và phân phối tag.
-- Kích thước response, `RETURN` và `LIMIT` thực tế.
-- Query timeout và error rate.
-- CPU, memory headroom và tải trên từng shard trong Redis Cluster.
-- Số truy vấn vector, `k`, pre-filter selectivity và thời gian encode embedding.
+- P50/P95/P99 latency of `FT.SEARCH` by query type.
+- Index size, document count, token count, and tag distribution.
+- Response payload size, `RETURN`, and actual `LIMIT`.
+- Query timeout and error rates.
+- CPU, memory headroom, and per-shard load in Redis Cluster.
+- Vector query volume, `k`, pre-filter selectivity, and embedding encode latency.
 
-### Giới hạn ở phía ứng dụng
+### Application-Side Limits
 
-1. Cho phép tập field và toán tử cụ thể thay vì raw Search DSL.
-2. Giới hạn `LIMIT`, `KNN k`, số OR clause và chiều dài input.
-3. Kiểm tra numeric range hợp lệ và có cận.
-4. Dùng `TIMEOUT` của Search khi server hỗ trợ, đồng thời có client command timeout phù hợp.
-5. Tránh query không có bộ lọc tenant trong index đa tenant.
-6. Sử dụng cache hoặc pre-computation khi truy vấn tổng hợp lặp thường xuyên.
+1. Allow specific fields and operators instead of raw Search DSL.
+2. Cap `LIMIT`, `KNN k`, OR clause count, and input length.
+3. Validate numeric ranges are finite and bounded.
+4. Use Search `TIMEOUT` when supported, alongside appropriate client command timeouts.
+5. Disallow tenant-unfiltered queries on multi-tenant indexes.
+6. Cache or precompute frequently repeated aggregate queries.
 
-Thêm `LIMIT 0 10` chỉ giảm số tài liệu **được trả**, không bảo đảm chi phí tính toán Search đã nhỏ. Tương tự, hạn chế `KNN` giúp nhưng không xóa chi phí index và pre-filter.
+Adding `LIMIT 0 10` reduces only the **returned** documents, without guaranteeing low Search computation cost. Likewise, capping `KNN` helps yet does not eliminate index and pre-filter costs.
 
-## 33. Redis Cluster, index và quyền truy cập
+## 33. Redis Cluster, Indexes, and Access Control
 
-Với Redis Cluster/Redis Enterprise hoặc triển khai phân tán có Search, việc tạo và truy vấn index phụ thuộc topology và sản phẩm. Các lệnh `FT.SEARCH` có thể cần cơ chế điều phối truy vấn/index trên các shard; không suy luận rằng `FT.SEARCH` tương đương thao tác đa-key như `MGET` hay rằng mọi khả năng phân tán đều giống Redis standalone.
+On Redis Cluster/Redis Enterprise or distributed Search deployments, index creation and querying depend on topology and product behavior. `FT.SEARCH` commands may require cross-shard query/index coordination; do not assume `FT.SEARCH` behaves identically to core multi-key commands like `MGET` or that every distributed capability matches standalone Redis.
 
-**Đặc biệt với dữ liệu multi-tenant:**
+**Especially for multi-tenant data:**
 
-- Tên index phải được server chọn theo ứng dụng/tenant được phép.
-- Field tenant trong schema phải index đúng kiểu (thường TAG).
-- Mọi nhánh OR phải chịu cùng predicate tenant khi dùng chung index.
-- ACL, key prefix và quyền dữ liệu của ứng dụng phải được thiết kế đồng bộ.
-- Việc một user Redis có quyền `FT.SEARCH` **không có nghĩa** ứng dụng được phép bỏ qua kiểm tra truy cập ở tầng HTTP/Java.
-- Phải đánh giá cả **số kết quả và field được trả**, vì `RETURN` có thể chứa thuộc tính không dự kiến lộ ra.
+- Index names must be chosen server-side for the authorized application/tenant.
+- Tenant fields in schemas must be properly typed (typically TAG).
+- Every OR branch must share the same tenant predicate in a shared index.
+- ACLs, key prefixes, and application data permissions must be designed consistently.
+- A Redis user having `FT.SEARCH` permission **does not allow** the application to skip HTTP/Java authorization checks.
+- Audit both **result counts and returned fields**, since `RETURN` might accidentally expose unintended attributes.
 
-Không sửa `DEFAULT_DIALECT`, index schema hoặc ACL trên Redis dùng chung chỉ để khắc phục một query lab; những thay đổi cấu hình toàn cục có thể ảnh hưởng các dịch vụ khác.
+Never modify `DEFAULT_DIALECT`, index schemas, or ACLs on a shared Redis instance merely to fix a lab query; global config changes can affect other services.
 
-## 34. Bài thực hành A — Tạo index và phân biệt TEXT với TAG
+## 34. Lab A — Creating an Index and Distinguishing TEXT vs. TAG
 
-Dùng bộ dữ liệu ở mục 3. Thực thi:
+Using Section 3's dataset, run:
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "@title:redis" NOCONTENT DIALECT 2
@@ -1118,15 +1118,15 @@ FT.SEARCH idx:lab:catalog "@brand:{Acme Labs}" NOCONTENT DIALECT 2
 FT.SEARCH idx:lab:catalog "@title:(redis cache)" NOCONTENT DIALECT 2
 ~~~
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao `@title:redis` không cùng ý nghĩa với `@brand:{redis}`?
-2. Nếu muốn cả hai từ `redis` và `cache` đều nằm trong title, tại sao nên đặt ngoặc?
-3. Tại sao danh sách kết quả không được coi là đã sắp theo ID tăng?
+1. Why does `@title:redis` differ in meaning from `@brand:{redis}`?
+2. To require both `redis` and `cache` inside title, why use parentheses?
+3. Why shouldn't the result list be assumed sorted by ascending ID?
 
-**Đáp án gợi ý:** TEXT tìm token; TAG lọc nhãn; nhóm ngoặc xác định phạm vi field trong DIALECT 2; thứ tự không có bảo đảm theo ID nếu chưa có điều kiện sắp xếp.
+**Suggested answers:** TEXT searches tokens; TAG filters labels; parentheses define field scope in DIALECT 2; ordering has no ID guarantee without explicit sorting.
 
-## 35. Bài thực hành B — AND, OR, NOT và grouping
+## 35. Lab B — AND, OR, NOT, and Grouping
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "redis|java" NOCONTENT DIALECT 2
@@ -1134,11 +1134,11 @@ FT.SEARCH idx:lab:catalog "(redis|java) guide" NOCONTENT DIALECT 2
 FT.SEARCH idx:lab:catalog "redis -handbook" NOCONTENT DIALECT 2
 ~~~
 
-**Kỳ vọng:** truy vấn đầu tìm các tài liệu có token `redis` hoặc `java`; truy vấn thứ hai còn yêu cầu token `guide`; truy vấn thứ ba loại tài liệu có token `handbook` khi đã có `redis`.
+**Expected:** the first query matches documents with token `redis` or `java`; the second also requires token `guide`; the third excludes documents containing `handbook` among `redis` matches.
 
-**Nâng cao:** so sánh kế hoạch parse của `-redis java` và `-(redis java)` bằng `FT.EXPLAINCLI`; giải thích sự khác nhau.
+**Advanced:** compare parse plans of `-redis java` and `-(redis java)` using `FT.EXPLAINCLI`; explain the difference.
 
-## 36. Bài thực hành C — TAG có dấu cách và dấu câu
+## 36. Lab C — TAGs with Spaces and Punctuation
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "@brand:{Acme Labs}" NOCONTENT DIALECT 2
@@ -1146,11 +1146,11 @@ FT.SEARCH idx:lab:catalog "@sku:{A\\-100}" NOCONTENT DIALECT 2
 FT.SEARCH idx:lab:catalog "@brand:{R&D\\|Lab}" NOCONTENT DIALECT 2
 ~~~
 
-**Kỳ vọng:** lần lượt có tài liệu brand `Acme Labs`, SKU `A-100` và brand `R&D|Lab`. Các lệnh dùng dấu nháy kép bên ngoài trong redis-cli; `\\` được CLI chuyển thành `\` trong chuỗi query gửi cho Redis.
+**Expected:** matches brand `Acme Labs`, SKU `A-100`, and brand `R&D|Lab` respectively. Commands use outer double quotes in redis-cli; `\\` is turned by the CLI into `\` inside the query sent to Redis.
 
-**Tự kiểm tra:** thử xóa một dấu `\` trong lệnh tìm SKU, quan sát Redis hiểu chuỗi khác thế nào. Chỉ chạy trên dữ liệu lab.
+**Self-check:** try removing one `\` in the SKU query and observe how Redis parses it differently. Run only on lab data.
 
-## 37. Bài thực hành D — NUMERIC và tham số
+## 37. Lab D — NUMERIC and Parameters
 
 ~~~redis
 FT.SEARCH idx:lab:catalog "@price:[100 200]" NOCONTENT DIALECT 2
@@ -1158,11 +1158,11 @@ FT.SEARCH idx:lab:catalog "@price:[(100 200]" NOCONTENT DIALECT 2
 FT.SEARCH idx:lab:catalog "@price:[$min $max]" PARAMS 4 min 100 max 200 NOCONTENT DIALECT 2
 ~~~
 
-**Kỳ vọng:** hai truy vấn đầu trùng kết quả trên tập lab vì không có sản phẩm giá đúng 100; truy vấn thứ ba có cùng điều kiện như truy vấn đầu.
+**Expected:** the first two queries return identical results on the lab set since no product costs exactly 100; the third matches the same condition as the first.
 
-**Câu hỏi:** `PARAMS 4` có bao nhiêu cặp name/value? Đáp án: **2 cặp**.
+**Question:** how many name/value pairs does `PARAMS 4` have? Answer: **2 pairs**.
 
-## 38. Bài thực hành E — DIALECT 1 và 2 có thể hiểu khác nhau
+## 38. Lab E — DIALECT 1 and 2 Can Interpret Differently
 
 ~~~redis
 FT.EXPLAINCLI idx:lab:catalog "@title:redis guide" DIALECT 1
@@ -1170,13 +1170,13 @@ FT.EXPLAINCLI idx:lab:catalog "@title:redis guide" DIALECT 2
 FT.EXPLAINCLI idx:lab:catalog "@title:(redis guide)" DIALECT 2
 ~~~
 
-**Kỳ vọng về mặt khái niệm:** trên DIALECT 2, biểu thức thứ hai ràng buộc `redis` vào `title` nhưng `guide` được tìm trong phạm vi TEXT mặc định; biểu thức thứ ba ràng buộc **cả hai từ** vào `title`. Dialect 1 có quy tắc mở rộng field khác.
+**Conceptual expectation:** in DIALECT 2, the second expression binds `redis` to `title` while `guide` searches default TEXT scope; the third binds **both words** to `title`. Dialect 1 has different field-extension rules.
 
-**Bài học:** không đổi dialect theo kiểu “phiên bản càng cao càng tốt” nếu chưa có test kết quả và parser.
+**Lesson:** never change dialects following "higher version is always better" without parser and result tests.
 
-## 39. Bài thực hành F — Kiểm soát input độc hại
+## 39. Lab F — Controlling Malicious Input
 
-Một API nhận `brand` từ người dùng. Cho ba giá trị:
+An API accepts `brand` from users. Given three values:
 
 ~~~text
 Acme Labs
@@ -1184,16 +1184,16 @@ R&D|Lab
 books | data tools
 ~~~
 
-Hãy phân loại:
+Classify:
 
-1. Tìm **một brand chính xác** có chứa các ký tự này.
-2. Tìm **nhiều category theo OR** do UI cung cấp như một danh sách có cấu trúc.
+1. Searching **one exact brand** containing these characters.
+2. Searching **multiple ORed categories** provided by the UI as a structured list.
 
-**Đáp án gợi ý:** trường hợp (1) cần escape TAG literal theo từng ký tự đặc biệt và xác định field `brand` cố định. Trường hợp (2) nên nhận `List<String> categories` đã validate, escape **từng giá trị** rồi chủ động ghép bằng `|`. Không lấy một chuỗi raw của người dùng làm toàn bộ cú pháp OR.
+**Suggested answer:** case (1) requires escaping TAG literals per special character with a fixed `brand` field. Case (2) should accept a validated `List<String> categories`, escape **each value**, and explicitly join them with `|`. Never accept a raw user string as entire OR syntax.
 
-## 40. Bài thực hành G — Đọc một vector query mẫu
+## 40. Lab G — Reading a Sample Vector Query
 
-Cho:
+Given:
 
 ~~~text
 (@category:{books})=>[KNN 5 @embedding $BLOB AS dist]
@@ -1202,93 +1202,93 @@ SORTBY dist ASC
 DIALECT 2
 ~~~
 
-**Câu hỏi:**
+**Questions:**
 
-1. `KNN 5` tìm bao nhiêu kết quả tối đa?
-2. `@category:{books}` được áp làm gì?
-3. Tại sao không truyền `"[0.1,0.2,0.3,0.4]"` khi index cần FLOAT32/DIM 4?
-4. Vì sao `PARAMS 2` chỉ có một cặp?
-5. Nếu user muốn các vector gần nhất nhưng dùng `SORTBY dist DESC`, có điều gì sai?
+1. How many maximum results does `KNN 5` seek?
+2. What is `@category:{books}` doing?
+3. Why not pass `"[0.1,0.2,0.3,0.4]"` when the index expects FLOAT32/DIM 4?
+4. Why does `PARAMS 2` hold only one pair?
+5. If users want nearest vectors yet use `SORTBY dist DESC`, what is wrong?
 
-**Đáp án:** tối đa 5; category là pre-filter; BLOB phải là đúng 16 byte cho FLOAT32/DIM 4; một cặp tham số; distance tăng nghĩa là xa hơn trong metric khoảng cách thông thường.
+**Answers:** at most 5; category is a pre-filter; BLOB must be exact 16 bytes for FLOAT32/DIM 4; one parameter pair; higher distance means farther under typical distance metrics.
 
-## 41. Bài thực hành H — Thiết kế truy vấn đa tenant
+## 41. Lab H — Designing Multi-Tenant Queries
 
-Yêu cầu: khách thuộc tenant `t42` muốn tìm sản phẩm có title chứa `redis` hoặc `java`, giá từ 100 đến 200.
+Requirement: a customer in tenant `t42` wants products with title containing `redis` or `java`, priced 100 to 200.
 
-**Query an toàn về phạm vi logic** (khi schema có `tenantId TAG`):
+**Logically safe query** (when schema has `tenantId TAG`):
 
 ~~~text
 @tenantId:{t42} (@title:redis | @title:java) @price:[100 200]
 ~~~
 
-**Query nguy hiểm do nhóm OR sai:**
+**Dangerous query due to wrong OR grouping:**
 
 ~~~text
 (@tenantId:{t42} @title:redis) | (@title:java @price:[100 200])
 ~~~
 
-Nhánh thứ hai có thể bỏ qua tenant. **Câu hỏi:** tại sao escaping tốt vẫn chưa đủ? Vì một truy vấn có cú pháp hoàn toàn hợp lệ vẫn có thể sai **logic phân quyền**. Tenant filter phải do server kiểm soát, còn ACL/quyền ứng dụng phải giới hạn được các tài liệu có thể trả.
+The second branch bypasses tenant filtering. **Question:** why isn't good escaping enough? Because a syntactically valid query can still have broken **authorization logic**. Tenant filters must be server-controlled, and ACLs/application permissions must constrain accessible documents.
 
-## 42. Những nhầm lẫn thường gặp
+## 42. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “FT.SEARCH chạy trên mọi Redis mà không cần index.” | Cần môi trường có Search và chỉ mục phù hợp. |
-| “Chuỗi query có khoảng trắng là phrase chính xác.” | Khoảng trắng thường biểu thị AND; phrase dùng dấu nháy nội bộ. |
-| “@title:foo bar luôn tìm cả foo và bar trong title.” | DIALECT 2 chỉ ràng buộc từ đầu; dùng `@title:(foo bar)`. |
-| “Dấu `|` luôn chỉ là dữ liệu text.” | Đây có thể là toán tử OR, đặc biệt bên trong TAG clause. |
-| “TAG và TEXT dùng chung escape/semantics.” | TAG lọc nhãn, TEXT dựa vào tokenization và query grammar khác. |
-| “Acme Labs phải escape dấu cách trong mọi dialect.” | DIALECT 2 ở phiên bản hỗ trợ cho phép khoảng trắng trực tiếp trong tag. |
-| “Một backslash trong source Java là một backslash trong runtime.” | Java source thường cần viết `\\` để tạo một ký tự `\`. |
-| “Một backslash gõ trong dấu nháy kép redis-cli luôn tới được query parser.” | CLI còn có lớp parsing; cần kiểm tra dấu `\\`. |
-| “Escape query là đủ để bảo vệ mọi dữ liệu tenant.” | Cần cả phân quyền, allowlist và nhóm biểu thức đúng. |
-| “PARAMS 4 nghĩa là 4 cặp tên/giá trị.” | `4` đếm số đối số, tức **2 cặp**. |
-| “PARAMS tự thay tên field và cú pháp bất kỳ.” | Chỉ thay tham số ở vị trí parser hỗ trợ. |
-| “DIALECT là Redis server version.” | Dialect là phiên bản ngữ nghĩa parser/response. |
-| “DIALECT 4 chắc chắn tốt hơn DIALECT 2.” | Dialect có thay đổi tương thích/tối ưu tùy phiên bản, không phải bảng xếp hạng. |
-| “DIALECT 3 không đổi response.” | Có thể thay hình dạng multi-value JSON khi trả kết quả. |
-| “KNN dùng mảng JSON/string embedding.” | VECTOR field thường cần **binary blob** đúng type/dimension. |
-| “SORTBY distance DESC cho nearest neighbors.” | Nếu distance càng nhỏ càng gần thì cần `ASC`. |
-| “Prefix/wildcard/fuzzy luôn rẻ.” | Truy vấn rộng có thể gây tải CPU, memory, response lớn. |
-| “LIMIT 10 làm toàn bộ truy vấn chỉ xử lý 10 document.” | LIMIT chủ yếu giới hạn output; chi phí tìm/rank vẫn có thể lớn. |
-| “Escape dấu gạch nối TAG sẽ thay tokenizer TEXT.” | Index TEXT đã được tokenized; escape query không tái index dữ liệu. |
+| "FT.SEARCH runs on any Redis without an index." | Requires Search capability and a matching index. |
+| "Space-separated words in a query mean exact phrase." | Spaces usually mean AND; phrases require inner double quotes. |
+| "@title:foo bar always requires both foo and bar in title." | DIALECT 2 scopes only the first word; use `@title:(foo bar)`. |
+| "`|` is always plain literal text." | It can act as the OR operator, especially inside TAG clauses. |
+| "TAG and TEXT share identical escaping/semantics." | TAG filters labels; TEXT relies on tokenization and a different query grammar. |
+| "Acme Labs must escape spaces in every dialect." | DIALECT 2 on supporting versions allows literal spaces in tags. |
+| "One backslash in Java source is one backslash at runtime." | Java source usually needs `\\` to produce one `\` character. |
+| "One backslash typed inside redis-cli double quotes always reaches the parser." | CLI has its own parsing layer; verify `\\`. |
+| "Escaping queries suffices to protect all tenant data." | Authorization, allowlists, and proper expression grouping are also required. |
+| "PARAMS 4 means 4 name/value pairs." | `4` counts total arguments, i.e., **2 pairs**. |
+| "PARAMS substitutes arbitrary field names and syntax." | Only binds values in parser-supported parameter slots. |
+| "DIALECT is the Redis server version." | Dialect is the parser/response semantics version. |
+| "DIALECT 4 is strictly better than DIALECT 2." | Dialects change compatibility/optimizations by version, not a quality ranking. |
+| "DIALECT 3 does not alter responses." | Can alter multi-value JSON return shapes. |
+| "KNN takes JSON/string embedding arrays." | VECTOR fields typically need **binary blobs** of exact type/dimension. |
+| "SORTBY distance DESC gives nearest neighbors." | When smaller distance means closer, `ASC` is required. |
+| "Prefix/wildcard/fuzzy queries are always cheap." | Broad queries can cause high CPU, memory, and response load. |
+| "LIMIT 10 makes the whole query process only 10 documents." | LIMIT mainly caps output; search/ranking cost can still be high. |
+| "Escaping hyphens in TAG changes TEXT tokenization." | TEXT indexes are already tokenized; query escaping does not re-index data. |
 
-## 43. Checklist thiết kế query an toàn và ổn định
+## 43. Checklist for Safe, Stable Query Design
 
-- [ ] Redis/Search server có hỗ trợ `FT.CREATE`, `FT.SEARCH` và tính năng đang dùng không?
-- [ ] Index schema có đúng alias và kiểu `TEXT`, `TAG`, `NUMERIC`, `GEO`, `VECTOR`?
-- [ ] Query có `DIALECT` tường minh và đã kiểm thử với phiên bản server?
-- [ ] Mọi biểu thức AND/OR/NOT đều có ngoặc đủ rõ, đặc biệt khi áp bộ lọc tenant?
-- [ ] Dùng `@field:(...)` nếu nhiều token phải thuộc cùng một field?
-- [ ] Đã phân biệt phrase, token AND, TAG exact match và numeric range?
-- [ ] Giá trị TAG có ký tự `|`, `-`, `{`, `}` hoặc `\` đã escape đúng chưa?
-- [ ] Đã kiểm tra ba lớp escape: Redis parser, CLI/shell, Java source/runtime?
-- [ ] Có tránh escape hai lần hoặc áp cùng escape function cho TEXT/TAG/vector không?
-- [ ] Danh sách tên field/index/operator là allowlist do server kiểm soát?
-- [ ] Input số, khoảng giá, tọa độ và các tham số đều có validation và giới hạn hợp lý?
-- [ ] `PARAMS nargs` đếm đúng đối số và nằm ở ngữ cảnh hỗ trợ?
-- [ ] Với KNN, `DIM`/`TYPE`/byte order đúng và embedding model thống nhất?
-- [ ] `SORTBY`/`LIMIT` có thiết kế phân trang, tie-breaking và timeouts phù hợp?
-- [ ] Có giới hạn wildcard, fuzzy, pure negative, query length và số OR clause?
-- [ ] `FT.EXPLAINCLI` đã được dùng cho những truy vấn phức tạp, có bộ test kỳ vọng?
-- [ ] Với JSON multi-value, response mapper có test theo dialect/version?
-- [ ] Có theo dõi index size, latency p95/p99, timeout, số result và tải shard?
-- [ ] ACL/TLS và quyền nghiệp vụ có ngăn truy cập trái phép dù query hợp lệ về cú pháp?
+- [ ] Does the Redis/Search server support `FT.CREATE`, `FT.SEARCH`, and features used?
+- [ ] Does the index schema have accurate aliases and `TEXT`, `TAG`, `NUMERIC`, `GEO`, `VECTOR` types?
+- [ ] Do queries specify `DIALECT` explicitly and pass tests against the server version?
+- [ ] Are all AND/OR/NOT expressions clearly parenthesized, especially with tenant filters?
+- [ ] Is `@field:(...)` used whenever multiple tokens must match one field?
+- [ ] Are phrases, AND tokens, exact TAG matches, and numeric ranges properly distinguished?
+- [ ] Are TAG values containing `|`, `-`, `{`, `}`, or `\` properly escaped?
+- [ ] Have all three escaping layers—Redis parser, CLI/shell, Java source/runtime—been checked?
+- [ ] Are double-escaping and mixing TEXT/TAG/vector escapers avoided?
+- [ ] Are field names, index names, and operators controlled by server allowlists?
+- [ ] Do numeric inputs, price ranges, coordinates, and parameters have validation and sane bounds?
+- [ ] Does `PARAMS nargs` count exact arguments in supported positions?
+- [ ] For KNN, do `DIM`/`TYPE`/byte order match and is the embedding model consistent?
+- [ ] Do `SORTBY`/`LIMIT` designs account for pagination, tie-breaking, and timeouts?
+- [ ] Are wildcards, fuzzy queries, pure negations, query lengths, and OR clause counts capped?
+- [ ] Has `FT.EXPLAINCLI` been used on complex queries with expected-outcome tests?
+- [ ] For multi-value JSON, do response mappers have tests for the target dialect/version?
+- [ ] Are index size, p95/p99 latency, timeouts, hit counts, and shard load monitored?
+- [ ] Do ACLs/TLS and business permissions block unauthorized access even on syntactically valid queries?
 
-## 44. Tổng kết
+## 44. Summary
 
-Redis Search sử dụng một ngôn ngữ truy vấn riêng để kết hợp **TEXT**, **TAG**, **NUMERIC**, **GEO** và **VECTOR**. Các ký hiệu `@field:`, `(...)`, `|`, `-`, `"..."`, `[...]` và `{...}` mang ý nghĩa cấu trúc, nên **không thể ghép tùy ý dữ liệu đầu vào thành query rồi mong parser luôn hiểu đó là literal**.
+Redis Search uses a dedicated query language to combine **TEXT**, **TAG**, **NUMERIC**, **GEO**, and **VECTOR**. Symbols like `@field:`, `(...)`, `|`, `-`, `"..."`, `[...]`, and `{...}` carry structural meaning, so **you cannot arbitrarily concatenate inputs into a query expecting the parser to always read them literally**.
 
-`DIALECT` quyết định cách Redis Search phân tích query và một số hình dạng response; khác biệt giữa DIALECT 1 và DIALECT 2 đặc biệt dễ thấy với **phạm vi field, phép phủ định và thứ tự ưu tiên OR**. Khi thêm Java, shell hoặc JSON HTTP, phải tính thêm các lớp escape để chuỗi runtime mà Redis thực nhận giữ đúng dấu backslash. Với vector search, `PARAMS` thường mang **byte blob embedding**, không phải chuỗi JSON, và `DIALECT 2` là nền tảng phổ biến cho KNN.
+`DIALECT` governs how Redis Search parses queries and formats certain responses; differences between DIALECT 1 and DIALECT 2 are especially visible in **field scoping, negation, and OR precedence**. When adding Java, shells, or JSON HTTP, account for extra escaping layers so runtime strings delivered to Redis preserve backslashes accurately. For vector search, `PARAMS` usually carries **embedding byte blobs**, not JSON strings, and `DIALECT 2` is the standard baseline for KNN.
 
-Thực hành tốt là **chọn index/field có kiểm soát, nhóm biểu thức tường minh, escape theo ngữ cảnh, validate input, bind tham số đúng chỗ, kiểm thử parser bằng FT.EXPLAINCLI và đo hiệu năng thực tế**. Cùng với ACL, lọc tenant và chính sách tài nguyên, đó là cách xây truy vấn Redis vừa đúng nghiệp vụ, vừa an toàn và có khả năng vận hành.
+Good practice is to **pick indexes/fields carefully, group expressions explicitly, escape by context, validate inputs, bind parameters in supported slots, verify parses with FT.EXPLAINCLI, and measure real performance**. Combined with ACLs, tenant filtering, and resource limits, this is how to build Redis queries that are business-accurate, secure, and operationally sound.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Redis Search — Query syntax](https://redis.io/docs/latest/develop/ai/search-and-query/advanced-concepts/query_syntax/) — toán tử, nhóm biểu thức, TAG, NUMERIC, GEO và query string.
-- [Redis Search — Query dialects](https://redis.io/docs/latest/develop/ai/search-and-query/advanced-concepts/dialects/) — DIALECT 1/2/3/4, khác biệt parser và tình trạng tương thích.
-- [Redis Search — Tag fields](https://redis.io/docs/latest/develop/ai/search-and-query/advanced-concepts/tags/) — TAG vs TEXT, khoảng trắng và dấu câu cần escape.
-- [Redis Search — Tokenization](https://redis.io/docs/latest/develop/ai/search-and-query/advanced-concepts/escaping/) — tokenizer TEXT, dấu câu và các tầng escaping.
-- [Redis — FT.SEARCH](https://redis.io/docs/latest/commands/ft.search/) — cú pháp RETURN, LIMIT, PARAMS, DIALECT và ví dụ.
-- [Redis — Vector search](https://redis.io/docs/latest/develop/ai/search-and-query/query/vector-search/) — KNN, binary vector và hybrid filtering.
+- [Redis Search — Query syntax](https://redis.io/docs/latest/develop/ai/search-and-query/advanced-concepts/query_syntax/) — operators, expression grouping, TAG, NUMERIC, GEO, and query strings.
+- [Redis Search — Query dialects](https://redis.io/docs/latest/develop/ai/search-and-query/advanced-concepts/dialects/) — DIALECT 1/2/3/4, parser differences, and compatibility status.
+- [Redis Search — Tag fields](https://redis.io/docs/latest/develop/ai/search-and-query/advanced-concepts/tags/) — TAG vs. TEXT, spaces, and punctuation escaping.
+- [Redis Search — Tokenization](https://redis.io/docs/latest/develop/ai/search-and-query/advanced-concepts/escaping/) — TEXT tokenizers, punctuation, and escaping layers.
+- [Redis — FT.SEARCH](https://redis.io/docs/latest/commands/ft.search/) — RETURN, LIMIT, PARAMS, DIALECT syntax and examples.
+- [Redis — Vector search](https://redis.io/docs/latest/develop/ai/search-and-query/query/vector-search/) — KNN, binary vectors, and hybrid filtering.

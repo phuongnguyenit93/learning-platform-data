@@ -1,23 +1,23 @@
-# WAIT và giới hạn của xác nhận nhân bản trong Redis
+# WAIT and the Limits of Replication Confirmation in Redis
 
-Redis replication thường hoạt động **bất đồng bộ**: primary xử lý một lệnh ghi, phản hồi cho client, rồi truyền các thay đổi tới replica qua replication stream. Điều đó tạo ra một khoảng thời gian mà ứng dụng đã nhận kết quả ghi thành công nhưng một hoặc nhiều replica vẫn chưa bắt kịp. Lệnh **`WAIT`** giúp client chờ **một số lượng replica nhất định xác nhận đã xử lý replication stream đến vị trí tương ứng với các lệnh ghi trước đó của chính kết nối client**.
+Redis replication normally operates **asynchronously**: the primary processes a write command, replies to the client, and then propagates changes to replicas via the replication stream. This creates an interval where the application has received a successful write result while one or more replicas have not yet caught up. The **`WAIT`** command lets a client wait until **a specified number of replicas acknowledge processing the replication stream up to the position corresponding to prior write commands on that exact client connection**.
 
-Thoạt nhìn, `WAIT 1 1000` có vẻ biến Redis thành hệ thống ghi đồng bộ. Cách hiểu đó **không chính xác**. `WAIT` tăng mức độ tin cậy rằng thay đổi đã tới các replica, nhưng **không bảo đảm dữ liệu đã fsync ra đĩa**, **không tạo transaction xuyên các node**, và **không chứng minh một lần failover bất kỳ chắc chắn giữ lại thay đổi vừa xác nhận**. Ứng dụng cũng phải đọc **con số replica thực tế trả về**, thay vì coi việc lệnh `WAIT` trả lời là mục tiêu nhân bản đã đạt.
+At first glance, `WAIT 1 1000` seems to turn Redis into a synchronous write system. That understanding is **incorrect**. `WAIT` raises confidence that changes reached replicas, yet **does not guarantee data has been fsynced to disk**, **does not create cross-node transactions**, and **does not prove any failover will retain the newly confirmed change**. Applications must also inspect the **actual replica count returned**, rather than assuming that a reply from `WAIT` means the replication target was met.
 
-Bài thuộc chương **Nhân bản** của module `DATABASE_ENGINE_KEY_VALUE_REDIS`, liên hệ đến persistence RDB/AOF, Redis Cluster, thiết kế cache, Java client, xử lý lỗi và độ trễ. Các ví dụ sử dụng Redis CLI, Spring Data Redis và môi trường Docker thử nghiệm; không khuyến khích thử failover hay ngắt replica trên production.
+This lesson belongs to the **Replication** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module, connecting to RDB/AOF persistence, Redis Cluster, cache design, Java clients, error handling, and latency. Examples use Redis CLI, Spring Data Redis, and a test Docker environment; triggering failovers or disconnecting replicas in production is discouraged.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Giải thích cơ chế Redis primary–replica và điểm mà `WAIT` xác nhận.
-2. Gọi `WAIT numreplicas timeout`, diễn giải đúng reply, timeout và trường hợp trả về ít replica hơn yêu cầu.
-3. Hiểu vì sao `WAIT` phải chạy **trên cùng kết nối đã thực hiện ghi** và vì sao việc dùng connection pool/Cluster cần cẩn thận.
-4. Phân biệt replication acknowledgement, AOF fsync, `WAITAOF`, `min-replicas-to-write` và Redis transaction.
-5. Đánh giá tác động tới read-after-write, failover, RPO/RTO, độ trễ và throughput.
-6. Viết code Java xử lý cả phản hồi ghi, số ACK và tình huống kết quả không chắc chắn.
+1. Explain Redis primary–replica mechanics and what `WAIT` confirms.
+2. Call `WAIT numreplicas timeout`, and accurately interpret replies, timeouts, and cases returning fewer replicas than requested.
+3. Understand why `WAIT` must run **on the same connection that performed the writes** and why connection pools/Cluster require care.
+4. Distinguish replication acknowledgements, AOF fsync, `WAITAOF`, `min-replicas-to-write`, and Redis transactions.
+5. Evaluate impacts on read-after-write, failover, RPO/RTO, latency, and throughput.
+6. Write Java code handling write responses, ACK counts, and uncertain outcomes.
 
-## 1. Nhắc lại replication bất đồng bộ
+## 1. Recap of Asynchronous Replication
 
-Trong mô hình Redis primary–replica, ứng dụng thường ghi vào primary, còn replica nhận luồng thay đổi và cập nhật dataset của mình.
+In the Redis primary–replica model, applications typically write to the primary while replicas receive the change stream and update their datasets.
 
 ```mermaid
 sequenceDiagram
@@ -29,171 +29,171 @@ sequenceDiagram
     P-->>C: OK
     P-->>R1: Replication stream
     P-->>R2: Replication stream
-    Note over C,R2: Sau OK, replica có thể chưa bắt kịp
+    Note over C,R2: After OK, replicas may not have caught up
     R1-->>P: ACK replication offset
     R2-->>P: ACK replication offset
 ```
 
-Trong thực tế, thời điểm primary truyền dữ liệu và trả phản hồi có thể đan xen do buffering và networking. Sơ đồ chỉ làm rõ một sự thật quan trọng: **trả `OK` cho client không có nghĩa mọi replica đã xác nhận thay đổi đó**.
+In practice, when the primary transmits data and returns replies can interleave due to buffering and networking. The diagram clarifies one essential truth: **returning `OK` to the client does not mean all replicas have acknowledged that change**.
 
-### 1.1. Vì sao replica có thể chậm hơn?
+### 1.1. Why Can a Replica Lag Behind?
 
-- Mạng giữa primary và replica có RTT hoặc mất gói.
-- Replica tạm bị nghẽn CPU, I/O, event loop hoặc giải mã payload.
-- Replication connection bị gián đoạn, đang reconnect hay full resync.
-- Có dữ liệu lớn hoặc lượng ghi vượt tốc độ replica áp dụng.
-- Replica bị restart, đang loading RDB/AOF hoặc chưa chuyển sang trạng thái online.
+- Network between primary and replica has RTT or packet loss.
+- Replica experiences temporary CPU, I/O, event-loop, or payload decoding bottlenecks.
+- Replication connection is disrupted, reconnecting, or performing full resync.
+- Large values or write volume exceed the replica's application speed.
+- Replica restarted, is loading RDB/AOF, or has not transitioned to online.
 
-Một ứng dụng đọc từ replica ngay sau `SET` lên primary có thể nhận dữ liệu cũ vì **replication lag**. `WAIT` được thiết kế để cải thiện tình huống này trong một phạm vi nhất định, nhưng không thay thế một thiết kế consistency đầy đủ.
+An application reading from a replica immediately after `SET` on the primary may receive stale data due to **replication lag**. `WAIT` is designed to improve this within certain boundaries, though it does not replace a complete consistency design.
 
-## 2. WAIT làm gì?
+## 2. What Does WAIT Do?
 
-`WAIT` yêu cầu Redis chờ cho đến khi **ít nhất `numreplicas` replica** đã xác nhận một **replication offset** không nhỏ hơn offset gắn với các lệnh ghi trước đó của **chính client connection** đang gọi lệnh.
+`WAIT` asks Redis to wait until **at least `numreplicas` replicas** have acknowledged a **replication offset** no smaller than the offset associated with prior write commands from **the exact client connection** calling the command.
 
-Cú pháp:
+Syntax:
 
 ```text
 WAIT numreplicas timeout
 ```
 
-| Tham số | Kiểu | Ý nghĩa |
+| Parameter | Type | Meaning |
 | --- | --- | --- |
-| `numreplicas` | Số nguyên không âm | Số replica mà client muốn xác nhận |
-| `timeout` | Mili giây | Thời gian tối đa chờ trong ngữ cảnh lệnh có thể block |
-| Reply | Integer | **Số replica thực tế** đã ACK tới vị trí yêu cầu tại thời điểm lệnh kết thúc |
+| `numreplicas` | Non-negative integer | Number of replicas the client wants confirmed |
+| `timeout` | Milliseconds | Maximum wait duration in a blocking-capable command context |
+| Reply | Integer | **Actual number of replicas** that ACKed up to the required position when the command completes |
 
-Ví dụ:
+Example:
 
 ```redis
 SET lab:repl:006:order paid
 WAIT 1 1000
 ```
 
-Trong ví dụ này, client yêu cầu tối thiểu **1 replica** bắt kịp những ghi trước đó của **cùng kết nối**, và chờ tối đa **1.000 mili giây**.
+In this example, the client requests at least **1 replica** to catch up to prior writes on **the same connection**, waiting up to **1,000 milliseconds**.
 
-Một phản hồi `(integer) 1` nghĩa là ít nhất một replica được Redis ghi nhận đã ACK offset phù hợp. Nếu phản hồi là `0`, mục tiêu một replica **không đạt vào thời điểm WAIT trả về**, dù lệnh `SET` trước đó đã có thể thành công trên primary.
+A reply of `(integer) 1` means at least one replica recorded by Redis ACKed the required offset. If the reply is `0`, the one-replica target **was not met when WAIT returned**, even though the preceding `SET` may already have succeeded on the primary.
 
-**Quan trọng:** `WAIT` không ghi dữ liệu mới, không tạo key riêng, không có token giao dịch, không thay đổi lại điều kiện của lệnh `SET` đã chạy.
+**Important:** `WAIT` writes no new data, creates no keys, carries no transaction token, and does not alter the outcome of the `SET` already executed.
 
-### 2.1. Timeout = 0 có nghĩa gì?
+### 2.1. What Does Timeout = 0 Mean?
 
-Trong ngữ cảnh `WAIT` có thể block, `timeout=0` có nghĩa là **không đặt hạn chờ theo thời gian**: lệnh có thể tiếp tục đợi cho tới khi đủ số replica yêu cầu.
+In contexts where `WAIT` can block, `timeout=0` means **no time limit**: the command may continue waiting until the requested replica count is reached.
 
 ```text
 WAIT 2 0
 ```
 
-Nếu hệ thống chỉ có một replica online, một yêu cầu chờ hai replica **có thể treo vô thời hạn** cho tới khi điều kiện thay đổi hoặc kết nối bị đóng. Vì thế, ứng dụng web/worker thường nên dùng **timeout hữu hạn** và xử lý nhánh không đủ ACK.
+If the system has only one online replica, a request waiting for two replicas **can hang indefinitely** until conditions change or the connection closes. Hence, web/worker applications should generally use a **finite timeout** and handle insufficient-ACK branches.
 
-Ở những ngữ cảnh Redis không được phép block (ví dụ `WAIT` trong `MULTI`/Lua ở các phiên bản có hành vi không chặn), lệnh có thể **trả ngay số replica đã xác nhận**. Không suy `timeout=0` luôn làm nó chờ trong mọi ngữ cảnh.
+In contexts where Redis is not permitted to block (such as `WAIT` inside `MULTI`/Lua in versions with non-blocking behavior), the command may **immediately return the currently confirmed replica count**. Do not assume `timeout=0` blocks in every context.
 
-## 3. Cơ chế đằng sau: replication offset và ACK
+## 3. Underlying Mechanism: Replication Offset and ACKs
 
-Primary duy trì một **replication stream** và vị trí trong stream, thường được gọi là **replication offset**. Replica gửi các thông báo xác nhận (ví dụ qua cơ chế `REPLCONF ACK` của giao thức replication) để primary biết replica đã xử lý stream đến vị trí nào.
+The primary maintains a **replication stream** and a position in that stream, commonly called the **replication offset**. Replicas send acknowledgement messages (e.g., via the replication protocol's `REPLCONF ACK`) so the primary knows how far each replica has processed the stream.
 
-Khi client gửi lệnh ghi, Redis gắn trạng thái vị trí replication liên quan cho client đó. `WAIT` sử dụng **offset của các ghi trước đó từ cùng kết nối**, đối chiếu với những offset đã ACK từ replica và chờ khi đủ số lượng.
+When a client issues write commands, Redis tracks the relevant replication position state for that client connection. `WAIT` uses **the offset of prior writes from the same connection**, compares it against replica ACKs, and waits until the count is met.
 
 ```text
 Connection A:
   SET k v      -> client write replication offset: X
-  WAIT 1 1000  -> yêu cầu có >= 1 replica ACK offset >= X
+  WAIT 1 1000  -> requires >= 1 replica ACK offset >= X
 
 Replica 1:
-  ACK offset X - 10  -> chưa đủ
-  ACK offset X       -> đạt mục tiêu
+  ACK offset X - 10  -> insufficient
+  ACK offset X       -> target reached
 ```
 
-`X` là ký hiệu minh họa, không phải offset cố định hoặc số byte của một riêng lệnh `SET`. Nội dung replication stream và thay đổi offset phụ thuộc các lệnh đã được primary phát ra.
+`X` is an illustrative symbol, not a fixed offset or the byte size of `SET` alone. Replication stream contents and offset increments depend on commands emitted by the primary.
 
-### 3.1. WAIT dựa vào ACK, không gửi lại dữ liệu
+### 3.1. WAIT Relies on ACKs, It Does Not Retransmit Data
 
-`WAIT` không tự retransmit toàn bộ RDB hoặc các lệnh bị mất cho replica. Việc đưa replica bắt kịp phụ thuộc **cơ chế replication bình thường**. `WAIT` chủ yếu yêu cầu Redis quan sát và chờ xác nhận tiến độ ở mốc cần thiết.
+`WAIT` does not trigger retransmission of full RDBs or lost commands to replicas. Bringing replicas up to date depends on **normal replication mechanics**. `WAIT` primarily asks Redis to observe and wait for progress confirmation at the required point.
 
-### 3.2. Replica ACK những gì?
+### 3.2. What Do Replicas Actually Acknowledge?
 
-Ý nghĩa thực tế của ACK là replica đã **nhận/xử lý replication stream tới offset tương ứng theo cơ chế Redis**. Đó là thông tin quan trọng để giảm khả năng replica chưa nhìn thấy ghi, nhưng khác với bằng chứng rằng:
+An ACK practically means the replica has **received/processed the replication stream up to the corresponding offset per Redis's mechanism**. That is valuable for reducing the risk a replica missed a write, yet differs from proving:
 
-- Replica đã **fsync** phần dữ liệu đó ra thiết bị lưu trữ.
-- Replica đã có một backup độc lập/không thể mất.
-- Replica sẽ chắc chắn được chọn làm primary khi failover.
-- Ứng dụng downstream đã xử lý nghiệp vụ xong.
+- The replica has **fsynced** that data to storage.
+- The replica holds an independent/unlosable backup.
+- That replica will definitely be elected primary on failover.
+- Downstream applications have finished business processing.
 
-Những bảo đảm trên cần cơ chế khác và bài kiểm tra vận hành riêng.
+Those guarantees require separate mechanisms and operational verification.
 
-## 4. WAIT trả về số replica, không trả OK/FAILED
+## 4. WAIT Returns a Replica Count, Not OK/FAILED
 
-Một ví dụ có hai replica:
+An example with two replicas:
 
 ```redis
 SET lab:repl:006:counter 10
 WAIT 2 500
 ```
 
-Trong 500 ms, có thể xảy ra:
+Within 500 ms, outcomes may include:
 
-| Reply của WAIT | Diễn giải | Hành động ứng dụng |
+| WAIT Reply | Interpretation | Application Action |
 | ---: | --- | --- |
-| `2` | Có ít nhất 2 replica ACK tới offset yêu cầu | Có thể đánh dấu mục tiêu replication ACK đạt |
-| `1` | Chỉ 1 replica ACK tới offset cần thiết trước khi lệnh kết thúc | **Mục tiêu 2 replica chưa đạt** |
-| `0` | Chưa có replica nào ACK tới mốc đó khi kết thúc | **Mục tiêu chưa đạt**, không suy SET rollback |
+| `2` | At least 2 replicas ACKed up to required offset | Can mark replication ACK target as met |
+| `1` | Only 1 replica ACKed required offset before command ended | **2-replica target not met** |
+| `0` | No replicas ACKed up to that position before command ended | **Target not met**; do not assume SET rolled back |
 
-Nếu yêu cầu `WAIT 2 500` và nhận `1`, **lệnh WAIT vẫn đã thực hiện hợp lệ**. Việc trả ít hơn mục tiêu không nhất thiết là Redis Error Reply; nó là kết quả dữ liệu để ứng dụng quyết định.
+If you request `WAIT 2 500` and get `1`, **WAIT still executed validly**. Returning fewer than the target is not a Redis Error Reply; it is data for the application to act upon.
 
-### 4.1. WAIT timeout khác lỗi ghi
+### 4.1. WAIT Timeout Differs from a Write Error
 
-Giả sử:
+Suppose:
 
 ```text
 SET order:42 paid -> OK
 WAIT 2 500        -> 1
 ```
 
-Trạng thái chính xác:
+Accurate state:
 
-- **Ghi đã thành công trên primary** theo phản hồi `SET`.
-- Redis chỉ xác nhận được **1 replica** ở mốc yêu cầu.
-- **Không có rollback tự động** của `SET` vì `WAIT` thiếu 1 replica.
-- Có thể không phù hợp chính sách độ bền của nghiệp vụ, nhưng đó không đồng nghĩa phép ghi “chưa bao giờ xảy ra”.
+- **The write succeeded on the primary** per the `SET` reply.
+- Redis confirmed only **1 replica** at the required offset.
+- **There is no automatic rollback** of `SET` because `WAIT` fell 1 replica short.
+- It may not satisfy business durability policies, yet that does not mean the write "never happened."
 
-Nếu ứng dụng trả HTTP 500 rồi **retry `INCR` hoặc lệnh trừ tiền** như thể chưa ghi, có thể tạo tác động trùng. Phải có **idempotency** và phân loại rõ trạng thái.
+If an app returns HTTP 500 and **retries `INCR` or a debit command** as if the write never ran, duplicate effects can occur. You need **idempotency** and explicit state classification.
 
-### 4.2. Khi WAIT trả ít hơn mục tiêu thì sao?
+### 4.2. What If WAIT Returns Fewer Than Targeted?
 
-Không nên mặc định:
+Never default to:
 
 ```text
-WAIT < target -> tự gửi lại toàn bộ lệnh ghi
+WAIT < target -> automatically resend entire write command
 ```
 
-Thay vào đó, một trong các hướng tùy yêu cầu:
+Instead, choose one of these approaches depending on requirements:
 
-1. Đánh dấu **WRITE_APPLIED_REPLICATION_BELOW_TARGET** trong hệ thống.
-2. Giữ operation ID để đối soát trên nguồn nghiệp vụ.
-3. Thông báo "đã ghi nhưng chưa đạt mức ACK mong muốn" nếu hợp đồng sản phẩm cho phép.
-4. Nếu còn cùng kết nối và operation chưa bị thay đổi, có thể chờ thêm theo chính sách, nhưng phải hiểu rằng đây chỉ là quan sát thêm ACK.
-5. Nếu yêu cầu durability mạnh hơn, thiết kế lại lưu bền/consensus thay vì tăng `timeout` vô hạn.
+1. Mark **WRITE_APPLIED_REPLICATION_BELOW_TARGET** in the system.
+2. Retain the operation ID for reconciliation against the business source.
+3. Report "written, but desired ACK target unmet" if the product contract permits.
+4. If still on the same connection and the operation is unchanged, you may wait again per policy, understanding this only observes ACKs further.
+5. If stronger durability is required, redesign persistence/consensus rather than setting infinite timeouts.
 
-## 5. Tại sao bắt buộc chú ý cùng client connection?
+## 5. Why Must You Mind the Exact Same Client Connection?
 
-`WAIT` theo dõi **replication offset của những lệnh ghi trước đó trên chính kết nối đã gửi WAIT**. Nó không nhận tên key và không nhận transaction ID để suy ra “chờ ghi của request HTTP này” nếu Java đã đổi kết nối.
+`WAIT` tracks the **replication offset of prior write commands on the exact connection that sent WAIT**. It does not accept a key name or transaction ID to infer "wait for this HTTP request's write" if Java switched connections.
 
-Sai lầm phổ biến:
+Common mistake:
 
 ```bash
-# KHÔNG đúng để kiểm chứng cùng một write-offset:
+# WRONG for verifying the same write-offset:
 redis-cli SET lab:repl:006:demo value
 redis-cli WAIT 1 1000
 ```
 
-Hai dòng trên thông thường tạo **hai tiến trình redis-cli và hai kết nối TCP khác nhau**. `WAIT` thứ hai không được bảo đảm chờ offset của `SET` ở kết nối thứ nhất. Nó có thể trả kết quả nghe có vẻ hợp lệ nhưng **không xác minh đúng ghi mà bài toán muốn chờ**.
+Those two lines normally spawn **two separate `redis-cli` processes and two distinct TCP connections**. The second `WAIT` is not guaranteed to wait for the `SET` offset from the first connection. It can return a plausible-looking number that **does not verify the write you intended to wait on**.
 
-### 5.1. Cách đúng: một phiên redis-cli tương tác
+### 5.1. Right Way: One Interactive redis-cli Session
 
 ```bash
 redis-cli -p 16379
 ```
 
-Sau khi vào đúng một phiên:
+Inside a single session:
 
 ```redis
 SET lab:repl:006:demo value
@@ -201,34 +201,34 @@ WAIT 1 1000
 GET lab:repl:006:demo
 ```
 
-Giữ một kết nối cho cả `SET` và `WAIT` để offset mà WAIT sử dụng tương ứng với những ghi client đó vừa gửi.
+Keep one connection for both `SET` and `WAIT` so the offset tracked by `WAIT` corresponds to the writes that client just sent.
 
-### 5.2. Kết nối pool trong Java
+### 5.2. Connection Pooling in Java
 
-Ví dụ dễ sai:
+Bug-prone pattern:
 
 ```text
 redisTemplate.opsForValue().set("k", "v");  // connection A
-redisTemplate.execute(raw WAIT);             // có thể connection B
+redisTemplate.execute(raw WAIT);            // potentially connection B
 ```
 
-Nếu abstraction/pool không bảo đảm connection affinity, `WAIT` có thể chạy trên kết nối khác. **Không coi hai lời gọi template độc lập là một session Redis duy nhất.**
+If an abstraction/pool does not guarantee connection affinity, `WAIT` can run on a different connection. **Never treat two independent template calls as a single Redis session.**
 
-Giải pháp:
+Solutions:
 
-- Sử dụng một `RedisCallback` và **một RedisConnection** trong phạm vi callback.
-- Hoặc dùng một connection Lettuce/Jedis được giữ tường minh cho cả ghi và WAIT.
-- Với Redis Cluster, phải bảo đảm cả lệnh ghi và WAIT hướng đến **đúng primary/node và cùng connection** cho shard liên quan.
+- Use a `RedisCallback` and **a single `RedisConnection`** scoped within the callback.
+- Or explicitly hold one Lettuce/Jedis connection for both writes and `WAIT`.
+- With Redis Cluster, ensure both write commands and `WAIT` target **the exact primary/node and same connection** for the relevant shard.
 
-### 5.3. Không chuyển sang connection mới rồi nghĩ có thể "WAIT tiếp"
+### 5.3. Never Switch to a New Connection Thinking You Can "Continue WAITing"
 
-Nếu kết nối gửi ghi đã bị mất, kết nối mới không có **per-client write offset** của kết nối cũ theo cách ứng dụng có thể tự động nối tiếp. `WAIT` trên kết nối mới **không phải công cụ truy vấn lại tình trạng nhân bản của operation cũ**.
+If the connection that sent the write dropped, a new connection does not carry the old connection's **per-client write offset** for the app to automatically resume. Calling `WAIT` on a fresh connection **is not a tool to query replication status of an old operation**.
 
-Trong trường hợp write outcome không chắc chắn, cần đối soát trạng thái/idempotency từ dữ liệu nguồn thay vì chờ một offset mà client mới không định danh đúng.
+When write outcome is uncertain, reconcile state/idempotency from authoritative data rather than waiting on an offset a new client cannot reference.
 
-## 6. Timeline: write, replica ACK và failover
+## 6. Timeline: Write, Replica ACK, and Failover
 
-Ví dụ có hai replica R1/R2:
+Example with two replicas R1 and R2:
 
 ```mermaid
 sequenceDiagram
@@ -239,165 +239,165 @@ sequenceDiagram
     C->>P: INCR counter
     P-->>C: 11
     C->>P: WAIT 1 500
-    P-->>R1: Replication stream tới offset X
+    P-->>R1: Replication stream to offset X
     R1-->>P: ACK X
     P-->>C: 1
-    Note over P,R2: R2 có thể vẫn chậm
-    P-xP: Giả định primary gặp sự cố
-    Note over R1,R2: Failover không tự được ràng buộc bởi WAIT
+    Note over P,R2: R2 may still lag
+    P-xP: Suppose primary fails
+    Note over R1,R2: Failover is not automatically bound by WAIT
 ```
 
-Phản hồi `1` chứng minh Redis đã nhìn thấy ACK của **một** replica ở thời điểm xử lý `WAIT`; nó không chỉ ra **replica nào** sẽ được chọn làm primary mới và không hứa rằng dữ liệu đã fsync.
+Returning `1` proves Redis observed **one** replica ACK when `WAIT` ran; it does not indicate **which replica** will be elected primary or promise that data was fsynced.
 
-Nếu một kịch bản mất điện làm primary và replica đã ACK cùng mất dữ liệu chưa ghi bền vững, hoặc cơ chế failover chọn một bản sao chưa có phần cuối, ghi từng được `WAIT` xác nhận vẫn có thể không xuất hiện ở hệ thống phục vụ sau sự cố.
+If a power outage wipes unpersisted data on both primary and the ACKed replica, or failover promotes a lagging copy, a write previously confirmed by `WAIT` can still vanish after recovery.
 
-**WAIT tăng cường tính an toàn theo xác suất/hoàn cảnh, không biến Redis replication bất đồng bộ thành consensus.**
+**`WAIT` improves probabilistic/situational safety; it does not turn asynchronous Redis replication into consensus.**
 
-## 7. Tính nhất quán khi đọc replica sau WAIT
+## 7. Read Consistency on Replicas After WAIT
 
-Ứng dụng có thể muốn:
+An application might attempt:
 
 ```text
 SET user:42:profile v2
 WAIT 1 1000
-GET user:42:profile từ replica
+GET user:42:profile from replica
 ```
 
-Nếu `WAIT` trả `1`, **ít nhất một replica** đã ACK mốc tương ứng. Nhưng WAIT **không trả ID của replica**, vì vậy nếu ứng dụng chọn ngẫu nhiên một replica đọc, replica được chọn có thể **không phải replica đã ACK**.
+If `WAIT` returns `1`, **at least one replica** ACKed that position. However, `WAIT` **does not return the ID of the replica**, so if the app picks a random replica to read, the chosen replica might **not be the one that ACKed**.
 
-### 7.1. Chiến lược read-after-write
+### 7.1. Read-After-Write Strategies
 
-| Yêu cầu | Phương án đáng cân nhắc |
+| Requirement | Approach to Consider |
 | --- | --- |
-| Read-your-write ngay sau ghi | Đọc lại từ **primary** trên tuyến phù hợp |
-| Chấp nhận stale read ngắn | Đọc replica thông thường và hiểu replication lag |
-| Muốn tăng khả năng có dữ liệu trên replica | Dùng `WAIT` với target phù hợp, **không suy ra replica bất kỳ đã cập nhật** |
-| Cần xác nhận một replica cụ thể | Kiểm tra state/offset của replica đó bằng cơ chế được kiểm thử; WAIT không trả ID |
-| Tính nhất quán mạnh qua failover | Xem xét nguồn dữ liệu/kiến trúc có bảo đảm phù hợp, không chỉ WAIT |
+| Read-your-writes right after writing | Read back from **primary** on appropriate path |
+| Tolerate brief stale reads | Normal replica read, accounting for replication lag |
+| Increase odds data reached a replica | Use `WAIT` with suitable target; **do not assume any arbitrary replica updated** |
+| Confirm a specific replica | Check that replica's state/offset via tested mechanisms; WAIT returns no ID |
+| Strong consistency across failover | Consider a data store/architecture with matching guarantees, not WAIT alone |
 
-Kể cả sau WAIT, một read từ replica đang lag hoặc một node vừa restart có thể thấy trạng thái cũ. Đặc biệt khi topology thay đổi, "ít nhất một replica đã ACK" không phải bảo đảm đọc nhất quán trên mọi endpoint.
+Even after `WAIT`, reading from a lagging replica or a recently restarted node can return stale state. Especially during topology changes, "at least one replica ACKed" is not a consistent-read guarantee across all endpoints.
 
-### 7.2. Read-only replica không tự trở thành strongly consistent
+### 7.2. Read-Only Replicas Do Not Automatically Become Strongly Consistent
 
-Redis replicas có thể phục vụ read-only traffic theo cấu hình, nhưng replica reads về cơ bản gắn với replication lag. WAIT không thay đổi bản chất đó trên tất cả replica. Hãy đánh giá tính nhất quán theo **đường đọc thực tế**, không chỉ đường ghi.
+Redis replicas can serve read-only traffic per configuration, yet replica reads inherently involve replication lag. `WAIT` does not alter that nature across all replicas. Evaluate consistency along the **actual read path**, not just the write path.
 
-## 8. WAIT không đồng nghĩa fsync của AOF hoặc RDB
+## 8. WAIT Is Not Equivalent to AOF or RDB fsync
 
-Redis cung cấp persistence thông qua RDB và AOF; ACK replication là một mốc **khác** với ghi bền vững lên ổ đĩa.
+Redis provides persistence via RDB and AOF; a replication ACK is a **different milestone** from durable disk persistence.
 
 ```text
 Primary:
-  xử lý SET -> truyền replication stream -> trả OK
+  processes SET -> emits replication stream -> returns OK
 
 Replica:
-  nhận/áp dụng thay đổi -> gửi ACK replication offset
-  [có thể còn chờ ghi/fdatasync/fsync tùy AOF và OS]
+  receives/applies change -> sends replication offset ACK
+  [may still be waiting for write/fdatasync/fsync per AOF and OS]
 ```
 
-Vì vậy `WAIT 2 1000` có thể đạt hai ACK dù:
+Thus `WAIT 2 1000` can achieve two ACKs even when:
 
-- Các replica đang dùng AOF `appendfsync everysec`, chưa fsync phần ghi cuối.
-- Replica không bật AOF/RDB phù hợp cho recovery mong muốn.
-- Ổ đĩa hoặc node bị mất dữ liệu sau ACK.
-- Failover chưa chọn replica đã xác nhận.
+- Replicas use AOF `appendfsync everysec` and haven't fsynced the latest writes.
+- Replicas lack AOF/RDB configured for desired recovery.
+- Disk or node loses data after the ACK.
+- Failover fails to elect an ACKed replica.
 
-| Mốc | Bằng chứng nhận được | Không tự bảo đảm |
+| Milestone | Evidence Obtained | Not Automatically Guaranteed |
 | --- | --- | --- |
-| `SET` trả `OK` | Primary đã báo ghi thành công | Replica đã áp dụng, fsync, failover giữ lại |
-| `WAIT` trả đủ | Đủ replica ACK mốc replication của client | fsync trên replica, consensus, transaction xuyên node |
-| AOF fsync | Một mốc bền vững trên storage của node theo cấu hình/cơ chế | Mọi replica có dữ liệu, bảo đảm phần cứng tuyệt đối |
-| Backup/restore test | Có bằng chứng phục hồi một bộ dữ liệu theo quy trình | Zero RPO cho mọi sự cố tương lai |
+| `SET` returns `OK` | Primary reported write success | Replica applied, fsynced, or failover preserves it |
+| `WAIT` meets count | Enough replicas ACKed client's replication offset | Replica fsync, consensus, cross-node transactions |
+| AOF fsync | Storage durability milestone on node per config/mechanics | All replicas have data, absolute hardware immunity |
+| Backup/restore test | Proof of restoring a dataset per procedure | Zero RPO across all future incidents |
 
-### 8.1. Ví dụ rủi ro mất điện
+### 8.1. Power Outage Risk Example
 
 ```text
 T0: SET order:42 paid -> OK
-T1: R1 nhận write và ACK -> WAIT 1 trả 1
-T2: R1 chưa fsync thay đổi (AOF everysec)
-T3: Primary và R1 đều mất điện đột ngột
-T4: Khôi phục có thể chỉ còn dữ liệu cũ
+T1: R1 receives write and ACKs -> WAIT 1 returns 1
+T2: R1 has not yet fsynced change (AOF everysec)
+T3: Both Primary and R1 lose power abruptly
+T4: Recovery may hold only stale data
 ```
 
-Trường hợp minh họa không có nghĩa Redis chắc chắn mất dữ liệu ở mỗi lần mất điện; nó chứng minh **ACK trong RAM khác ACK bền vững trên ổ đĩa**.
+This illustrative case does not mean Redis loses data on every power loss; it demonstrates that **in-RAM ACKs differ from durable on-disk ACKs**.
 
-## 9. WAITAOF: công cụ khác dành cho xác nhận fsync
+## 9. WAITAOF: A Separate Tool for fsync Confirmation
 
-Trong những phiên bản Redis có hỗ trợ, đặc biệt từ **Redis 7.2**, lệnh **`WAITAOF`** cung cấp khả năng chờ các ghi AOF liên quan được đồng bộ trên **local primary** và/hoặc số replica yêu cầu.
+In supported Redis versions, notably since **Redis 7.2**, the **`WAITAOF`** command waits for related AOF writes to sync on the **local primary** and/or the requested number of replicas.
 
-Cú pháp:
+Syntax:
 
 ```text
 WAITAOF numlocal numreplicas timeout
 ```
 
-Trong đó:
+Where:
 
-- `numlocal`: yêu cầu trạng thái AOF fsync ở node local, thường là `0` hoặc `1`.
-- `numreplicas`: số replica cần xác nhận đã fsync thay đổi tương ứng qua AOF.
-- `timeout`: mili giây.
-- Reply cung cấp **hai con số** về mức fsync local và replica đã đạt, không đơn thuần là integer một phần tử như WAIT.
+- `numlocal`: requires local node AOF fsync status, usually `0` or `1`.
+- `numreplicas`: number of replicas required to confirm AOF fsyncing the change.
+- `timeout`: milliseconds.
+- Reply provides **two counts** for achieved local and replica fsyncs, not a single integer like `WAIT`.
 
-Ví dụ **chỉ minh họa**, phụ thuộc phiên bản, cấu hình AOF và quyền:
+**Illustrative** example depending on version, AOF config, and permissions:
 
 ```redis
 SET lab:repl:006:durable yes
 WAITAOF 1 1 1000
 ```
 
-Khi hệ thống và storage đáp ứng điều kiện, kết quả có thể tương đương hai số `1` cho local và `1` cho replicas. Nhưng nếu AOF chưa được bật hoặc endpoint không hỗ trợ, lệnh có thể báo lỗi hay không đạt chỉ tiêu.
+When system and storage meet criteria, output can resemble two `1`s for local and replicas. If AOF is disabled or the endpoint lacks support, the command may error or fall short of target.
 
-### 9.1. WAIT và WAITAOF khác nhau thế nào?
+### 9.1. How Do WAIT and WAITAOF Differ?
 
-| Tiêu chí | `WAIT` | `WAITAOF` |
+| Criterion | `WAIT` | `WAITAOF` |
 | --- | --- | --- |
-| Mục tiêu | ACK **replication offset** | ACK **AOF fsync** theo khả năng hỗ trợ |
-| Tham số | `numreplicas timeout` | `numlocal numreplicas timeout` |
-| Reply | Một số replica ACK | Số local và số replica fsync được ghi nhận |
-| Phụ thuộc AOF bật? | Không trực tiếp | Có liên quan đến AOF và hỗ trợ phiên bản |
-| Kiểm soát failover đồng thuận? | Không | **Không** |
-| Có tự tạo distributed transaction? | Không | Không |
-| Tính sẵn có | Từ nhiều phiên bản Redis trước đây | Redis 7.2+ khi được triển khai hỗ trợ |
+| Goal | **Replication offset** ACK | **AOF fsync** ACK where supported |
+| Arguments | `numreplicas timeout` | `numlocal numreplicas timeout` |
+| Reply | Single ACKed replica count | Local and replica fsync counts observed |
+| Depends on AOF enabled? | Not directly | Relies on AOF and version support |
+| Controls consensus failover? | No | **No** |
+| Creates distributed transactions? | No | No |
+| Availability | Many earlier Redis versions | Redis 7.2+ when deployed with support |
 
-**WAITAOF cũng không biến Redis thành cơ sở dữ liệu đồng thuận hoặc bảo đảm “không bao giờ mất dữ liệu”.** Fsync có giới hạn do hệ điều hành, thiết bị lưu trữ, lỗi đồng thời và quy trình failover/restore. Hãy kiểm chứng khả năng endpoint thực tế, đừng chỉ dựa vào tên phiên bản.
+**`WAITAOF` also does not turn Redis into a consensus database or guarantee "never lose data."** Fsync has limits from OS, storage hardware, simultaneous failures, and failover/restore procedures. Verify actual endpoint support rather than relying solely on version numbers.
 
-### 9.2. Không gọi WAITAOF như một bản thay thế mặc định
+### 9.2. Do Not Call WAITAOF as a Default Replacement
 
-Nếu workload chỉ cần cache có thể xây lại, tăng số lần chờ fsync trên mỗi request thường không đáng chi phí. Nếu workload là sổ thanh toán cần độ bền và giao dịch mạnh, ngay cả `WAITAOF` cũng chưa đủ thay thế một hệ thống lưu trữ có transaction/consensus phù hợp.
+If a workload is just a rebuildable cache, waiting for disk fsync on every request is rarely worth the cost. If a workload is a payment ledger needing strong durability and transactions, even `WAITAOF` cannot replace a storage engine with proper transactions/consensus.
 
-## 10. WAIT và cấu hình min-replicas-to-write
+## 10. WAIT and min-replicas-to-write
 
-Redis có một cơ chế khác:
+Redis has another setting pair:
 
 ```text
 min-replicas-to-write 1
 min-replicas-max-lag 10
 ```
 
-Những cấu hình này cho phép primary **từ chối ghi khi không có đủ số replica được xem là tương đối cập nhật** theo tiêu chí lag, tùy phiên bản và trạng thái hệ thống.
+These settings let the primary **reject writes when fewer than N replicas are deemed relatively up-to-date** per lag criteria, depending on version and system state.
 
-**Điều quan trọng:** đây là một điều kiện về **tình trạng kết nối/lag replica trước khi cho phép các ghi**, không phải bằng chứng rằng **mỗi ghi cụ thể** đã được những replica đó ACK.
+**Key distinction:** this is a prerequisite on **replica link/lag status before accepting writes**, not proof that **each specific write** was ACKed by those replicas.
 
-| Cơ chế | Câu hỏi được trả lời |
+| Mechanism | Question Answered |
 | --- | --- |
-| `min-replicas-to-write` + `min-replicas-max-lag` | Có đủ replica tương đối khỏe để primary **tiếp tục nhận write** không? |
-| `WAIT N T` | Những write trước đó của **kết nối này** đã được ít nhất N replica ACK tới offset tương ứng chưa? |
-| `WAITAOF` | Mốc fsync AOF local/replica tương ứng đã đạt chưa theo cơ chế hỗ trợ? |
+| `min-replicas-to-write` + `min-replicas-max-lag` | Are enough relatively healthy replicas connected for the primary to **keep accepting writes**? |
+| `WAIT N T` | Have prior writes on **this connection** been ACKed by at least N replicas up to their offset? |
+| `WAITAOF` | Have local/replica AOF fsync milestones been reached per supported mechanics? |
 
-### 10.1. Không coi min-replicas là quorum consensus
+### 10.1. Do Not Treat min-replicas as Quorum Consensus
 
-Cấu hình này hữu ích để hạn chế primary tiếp tục nhận ghi khi cluster bị cô lập với replica, nhưng không có thuật toán commit đa số bảo đảm mọi ghi đã được replicate trước khi primary báo thành công.
+This setting helps prevent an isolated primary from accepting writes indefinitely, yet includes no majority commit algorithm guaranteeing every write is replicated before the primary returns success.
 
-Thời điểm cập nhật lag và trạng thái mạng có thể tạo cửa sổ sai khác. Nếu ứng dụng cần kiểm chứng riêng một lần ghi, dùng cơ chế tương ứng và xử lý kết quả trên mỗi operation, không chỉ đọc cấu hình Redis.
+Lag update intervals and network state create discrepancy windows. When an app must verify a specific write, use the appropriate mechanism and check per-operation results rather than just reading Redis config.
 
-### 10.2. Cẩn trọng khi điều chỉnh cấu hình
+### 10.2. Caution When Adjusting Configuration
 
-Các dòng trên là **ví dụ nội dung redis.conf**. Không thay đổi runtime configuration của production để thực hành nếu chưa có quyền và kế hoạch giảm thiểu rủi ro. Việc đặt min-replicas quá cao có thể làm Redis **từ chối write khi replica gặp sự cố**, tác động trực tiếp đến availability.
+The lines above are **example redis.conf contents**. Never alter production runtime config for practice without authorization and a risk-mitigation plan. Setting min-replicas too high can make Redis **reject writes during replica issues**, directly impacting availability.
 
-## 11. WAIT sau MULTI/EXEC, pipeline và Lua
+## 11. WAIT After MULTI/EXEC, Pipelining, and Lua
 
-Nhiều thao tác có thể được gom bằng transaction hoặc script, nhưng vẫn cần xác định rõ nơi đặt `WAIT` để đạt mục tiêu.
+Multiple operations can be grouped in transactions or scripts, yet you still must place `WAIT` properly to achieve your goal.
 
-### 11.1. Sau EXEC trên cùng kết nối
+### 11.1. After EXEC on the Same Connection
 
 ```redis
 MULTI
@@ -407,15 +407,15 @@ EXEC
 WAIT 1 1000
 ```
 
-Với cùng một client connection trên primary, `WAIT` **sau `EXEC`** là mẫu dễ hiểu: nó quan sát replication offset gắn với những ghi đã chạy trong transaction đó (và các ghi trước đó thuộc cùng kết nối cần được theo dõi).
+With one client connection to the primary, `WAIT` **after `EXEC`** is the clear pattern: it tracks the replication offset of writes executed inside that transaction (along with any earlier writes on the same connection).
 
-**Không có rollback:** nếu `WAIT` trả `0`, các lệnh trong `EXEC` không tự được hủy. Nếu một lệnh trong `EXEC` trả lỗi runtime, transaction Redis cũng không tự undo các lệnh thành công khác.
+**No rollback:** if `WAIT` returns `0`, commands in `EXEC` are not undone. If one command in `EXEC` fails at runtime, Redis transactions do not automatically undo the other succeeded commands either.
 
-### 11.2. WAIT nằm bên trong MULTI/Lua không có ý nghĩa chờ như kỳ vọng
+### 11.2. WAIT Inside MULTI/Lua Does Not Block as Expected
 
-Trên những phiên bản Redis hiện đại có hỗ trợ gọi `WAIT` trong ngữ cảnh không được phép blocking (như transaction hoặc script), `WAIT` có thể **trả ngay số ACK đã hiện có** thay vì chờ đủ thời gian `timeout`.
+In modern Redis versions supporting `WAIT` inside non-blocking contexts (like transactions or scripts), `WAIT` can **return the already known ACK count immediately** instead of waiting up to `timeout`.
 
-Vì vậy không nên thiết kế:
+Therefore avoid designing:
 
 ```redis
 MULTI
@@ -424,13 +424,13 @@ WAIT 1 1000
 EXEC
 ```
 
-và giả định `WAIT` trong transaction sẽ thật sự trì hoãn commit cho tới khi một replica bắt kịp. Mẫu đúng hướng là **thực hiện ghi/EXEC, rồi gọi WAIT bên ngoài** trên cùng kết nối.
+and assuming `WAIT` inside the transaction delays commit until a replica catches up. The right pattern is **execute writes/`EXEC`, then call `WAIT` outside** on the same connection.
 
-Với Lua/Redis Functions cũng vậy: để quan sát ACK của những write từ script, hãy gọi `WAIT` **sau khi `EVAL`/`FCALL` trả kết quả**, trên session/connection phù hợp, thay vì cố tạo một lời chờ đồng bộ bên trong script.
+The same applies to Lua/Redis Functions: to observe ACKs for writes from a script, call `WAIT` **after `EVAL`/`FCALL` returns**, on the appropriate session/connection, rather than attempting a synchronous wait inside the script.
 
-### 11.3. Pipeline không phải transaction
+### 11.3. Pipelining Is Not a Transaction
 
-Nếu Java queue:
+If Java pipelines:
 
 ```text
 SET key1 v1
@@ -438,72 +438,72 @@ SET key2 v2
 WAIT 2 1000
 ```
 
-trên **cùng connection**, được gửi đúng thứ tự và lệnh WAIT thực sự chạy sau hai write, nó có thể chờ các offset liên quan. Tuy nhiên cần phân biệt:
+over **the same connection**, sent in order so `WAIT` runs after both writes, it can wait for the associated offsets. However, note:
 
-- Pipeline **không** bảo đảm hai lệnh ghi là một transaction.
-- Nếu một write báo lỗi, không nên giả định toàn batch thành công chỉ vì WAIT sau đó đạt mục tiêu.
-- Java client có thể dùng nhiều node/connection trong Redis Cluster; bảo đảm **cùng connection/primary** phải được kiểm tra.
-- Nếu timeout/mất kết nối trước khi nhận reply của từng lệnh, trạng thái của các lệnh có thể **UNKNOWN**; WAIT không biến chúng thành đã xử lý thành công.
+- Pipelining **does not** make two writes an atomic transaction.
+- If one write fails, never assume the whole batch succeeded just because `WAIT` later met its target.
+- A Java client may use multiple nodes/connections in Redis Cluster; **same connection/primary** affinity must be verified.
+- If a timeout/disconnect occurs before receiving each command's reply, their status may be **UNKNOWN**; `WAIT` does not prove they succeeded.
 
-## 12. Redis Cluster: WAIT chỉ có phạm vi theo primary của shard
+## 12. Redis Cluster: WAIT Is Scoped to a Shard's Primary
 
-Redis Cluster chia 16.384 hash slots giữa các primary. Mỗi primary có luồng replication riêng cho các replica thuộc shard của nó.
+Redis Cluster partitions 16,384 hash slots across primaries. Each primary has its own replication stream for its shard's replicas.
 
-Giả sử:
+Suppose:
 
 ```text
-Shard A: Primary A -> Replica A1, A2
-Shard B: Primary B -> Replica B1, B2
+Shard A: Primary A -> Replicas A1, A2
+Shard B: Primary B -> Replicas B1, B2
 ```
 
-Lệnh `SET order:{tenant42:order7}:state paid` được route tới primary sở hữu hash slot của key đó. `WAIT 1 1000` muốn chờ ghi này phải chạy **đúng kết nối/primary tương ứng**, không phải trên một node ngẫu nhiên khác trong cluster.
+`SET order:{tenant42:order7}:state paid` routes to the primary owning that key's hash slot. A `WAIT 1 1000` intended to wait for this write must run on **that exact primary connection**, not some other random node in the cluster.
 
-### 12.1. WAIT trên node khác có thể gây hiểu nhầm
+### 12.1. WAIT on Another Node Causes False Confidence
 
 ```text
 Java client:
-  SET key ở Primary A
-  WAIT 1 1000 ở Primary B
+  SET key on Primary A
+  WAIT 1 1000 on Primary B
 ```
 
-Kết quả WAIT trên B **không chứng minh** write của A đã nhân bản. Hai primary có replication offset và danh sách replica khác nhau.
+`WAIT`'s result on B **proves nothing** about A's write replicating. Two primaries have independent replication offsets and replica lists.
 
-### 12.2. Một batch nhiều slot
+### 12.2. Multi-Slot Batch
 
-Nếu ứng dụng ghi hai key thuộc hai primary khác nhau:
+If an app writes two keys belonging to two different primaries:
 
 ```text
 SET keyA -> Primary A
 SET keyB -> Primary B
 ```
 
-Không có một lệnh `WAIT` duy nhất trên một node bất kỳ cung cấp **quorum ACK toàn cluster** cho cả hai write. Cần:
+No single `WAIT` on any node provides a **cluster-wide quorum ACK** for both writes. You must:
 
-1. Xác định từng primary/slot có write.
-2. Giữ connection/session tương ứng với các write trên từng node.
-3. Chờ/đánh giá ACK **riêng từng primary** theo yêu cầu.
-4. Chấp nhận rằng đây **không phải transaction nguyên tử giữa hai shard**.
+1. Identify each primary/slot receiving writes.
+2. Maintain connections/sessions matching the writes on each node.
+3. Wait for/evaluate ACKs **separately per primary** as required.
+4. Accept that this is **not an atomic cross-shard transaction**.
 
-### 12.3. Hash tag không phải giải pháp cho mọi bài toán
+### 12.3. Hash Tags Are Not a Cure-All
 
-Key cùng hash tag:
+Keys sharing a hash tag:
 
 ```text
 order:{tenant42:order7}:status
 order:{tenant42:order7}:counter
 ```
 
-thường vào cùng slot, thuận tiện cho transaction hoặc script multi-key trong Cluster. Nhưng gom quá nhiều dữ liệu vào cùng một slot có thể tạo **hot slot**. Đừng thay thiết kế sharding chỉ để mọi write dùng một `WAIT` nếu nghiệp vụ không thật sự cần cùng phạm vi.
+land in the same slot, convenient for multi-key transactions or scripts in Cluster. Yet co-locating too much data under one slot creates a **hot slot**. Do not distort sharding design solely to cover everything with one `WAIT` when business logic does not genuinely share scope.
 
-## 13. Demo nhanh trên Redis có sẵn replica
+## 13. Quick Demo on an Existing Primary–Replica Setup
 
-Giả sử đã có một primary và tối thiểu một replica đang hoạt động. Trên primary, kiểm tra topology:
+Suppose a primary and at least one replica are already running. On the primary, inspect topology:
 
 ```bash
 redis-cli INFO replication
 ```
 
-Các thông tin thường gặp:
+Typical details:
 
 ```text
 role:master
@@ -513,15 +513,15 @@ slave0:ip=...,port=...,state=online,offset=...,lag=...
 slave1:ip=...,port=...,state=online,offset=...,lag=...
 ```
 
-Đây là **mẫu đầu ra minh họa**. Redis có thể dùng tên trường `master/slave` lịch sử trong `INFO` dù bài học dùng khái niệm primary/replica; số trường thay đổi theo phiên bản.
+This is **illustrative sample output**. Redis may use legacy `master/slave` field names in `INFO` even though the lesson uses primary/replica; exact fields vary by version.
 
-### 13.1. Dùng cùng kết nối tương tác
+### 13.1. Using a Single Interactive Connection
 
 ```bash
 redis-cli
 ```
 
-Trong phiên:
+In the session:
 
 ```redis
 SET lab:repl:006:status updated
@@ -529,23 +529,23 @@ WAIT 1 1000
 GET lab:repl:006:status
 ```
 
-Nếu replica đang online và bắt kịp, `WAIT` có thể trả `1` hoặc lớn hơn nếu có nhiều replica ACK. **Đừng viết test bắt buộc kết quả bằng đúng `1`** nếu topology có nhiều replica; điều kiện cần là `ackCount >= target`.
+When replicas are online and caught up, `WAIT` can return `1` or higher if multiple replicas ACK. **Do not write tests asserting the result equals exactly `1`** when multiple replicas exist; the proper assertion is `ackCount >= target`.
 
-### 13.2. Số ACK không phải số replica được cấu hình
+### 13.2. ACK Count Is Not Configured Replica Count
 
-Nếu `INFO replication` có `connected_slaves:2`, `WAIT 2 500` vẫn có thể trả `1` khi một replica chậm, hoặc `0` khi không ACK kịp. Phân biệt:
+Even if `INFO replication` shows `connected_slaves:2`, `WAIT 2 500` can still return `1` when one replica lags, or `0` if neither ACKs in time. Distinguish:
 
-- Replica đang được primary liệt kê.
-- Replica thực sự online/bắt kịp.
-- Replica đã ACK offset cần thiết **trong cửa sổ WAIT**.
+- Replicas listed by the primary.
+- Replicas actually online/caught up.
+- Replicas that ACKed the needed offset **within the WAIT window**.
 
-Không coi `connected_slaves` là một chỉ số đủ để đánh giá durability của một operation.
+Never use `connected_slaves` as sufficient evidence of an operation's durability.
 
-## 14. Docker lab: dựng một primary và hai replica
+## 14. Docker Lab: Running One Primary and Two Replicas
 
-Lab này **chỉ là hướng dẫn thực hành**; không cần chạy công cụ hoặc tạo file trong workspace bài học. Các lệnh Docker phải được thực hiện trên máy thử nghiệm được phép, với tên container/network riêng biệt.
+This lab is a **practice guide only**; there is no need to run tools or create files inside the lesson workspace. Docker commands must run on an authorized test machine with distinct container/network names.
 
-### 14.1. Tạo network và primary
+### 14.1. Create Network and Primary
 
 ```bash
 docker network create redis-wait-lab
@@ -555,9 +555,9 @@ docker run -d --name redis-wait-primary \
   redis:7.4 redis-server --appendonly yes
 ```
 
-`redis:7.4` chỉ là tag minh họa cho lab Redis 7.x, không phải yêu cầu sử dụng bản mới nhất. Không dùng image hoặc cổng mà môi trường của bạn không cho phép.
+`redis:7.4` is merely an illustrative tag for Redis 7.x lab use, not a requirement to use that exact latest tag. Do not use images or ports disallowed in your environment.
 
-### 14.2. Tạo hai replica
+### 14.2. Create Two Replicas
 
 ```bash
 docker run -d --name redis-wait-r1 \
@@ -569,9 +569,9 @@ docker run -d --name redis-wait-r2 \
   redis:7.4 redis-server --replicaof redis-wait-primary 6379
 ```
 
-Các container cùng mạng Docker nên có thể phân giải tên `redis-wait-primary` qua DNS mạng đó. Nếu một replica chưa online, đợi replication hoàn thành **trước khi kiểm tra phản hồi WAIT**, thay vì suy lỗi từ một replica còn đang full sync.
+Containers on the same Docker network should resolve `redis-wait-primary` via internal DNS. If a replica is not online yet, wait for replication to finish **before testing `WAIT` replies**, rather than misreading an active full sync as failure.
 
-### 14.3. Kiểm tra trạng thái
+### 14.3. Inspect Status
 
 ```bash
 docker exec redis-wait-primary redis-cli INFO replication
@@ -579,17 +579,17 @@ docker exec redis-wait-r1 redis-cli INFO replication
 docker exec redis-wait-r2 redis-cli INFO replication
 ```
 
-Trên primary mong đợi `connected_slaves:2` và các replica báo trạng thái online khi đã đồng bộ xong. Trên replica có thể thấy `role:slave`, `master_link_status:up`, offset liên quan.
+On the primary expect `connected_slaves:2` and replicas showing online once synced. On replicas expect `role:slave`, `master_link_status:up`, and relevant offsets.
 
-### 14.4. Thực hành WAIT đúng connection
+### 14.4. Practice WAIT on the Same Connection
 
-Mở phiên redis-cli **tương tác** trên primary:
+Open an **interactive** `redis-cli` session on the primary:
 
 ```bash
 docker exec -it redis-wait-primary redis-cli
 ```
 
-Gõ trong phiên đó:
+Type inside that session:
 
 ```redis
 SET lab:repl:006:counter 1
@@ -597,18 +597,18 @@ WAIT 2 1000
 GET lab:repl:006:counter
 ```
 
-Khi cả hai replica khỏe, kết quả WAIT có thể đạt `2`. Nếu không, hãy kiểm tra `INFO replication` và replication lag. Không ép kết quả bằng cách gửi lại `INCR` nhiều lần.
+When both replicas are healthy, `WAIT` can return `2`. If not, inspect `INFO replication` and replication lag. Do not force results by repeating `INCR` multiple times.
 
-### 14.5. Thử thiếu replica
+### 14.5. Test Insufficient Replicas
 
-**Trong lab riêng**, dừng replica thứ hai:
+**In your isolated lab**, stop the second replica:
 
 ```bash
 docker stop redis-wait-r2
 docker exec redis-wait-primary redis-cli INFO replication
 ```
 
-Trên phiên primary còn hoạt động, thử:
+Inside the still-open primary session, try:
 
 ```redis
 SET lab:repl:006:counter 2
@@ -616,18 +616,18 @@ WAIT 2 500
 GET lab:repl:006:counter
 ```
 
-Trong điều kiện chỉ còn một replica online/bắt kịp, WAIT thường trả `1` sau khoảng timeout; key trên primary vẫn là `2`. **Kết quả thực tế phụ thuộc trạng thái kết nối và thời điểm lab**, nên ghi nhận con số thật và giải thích thay vì khẳng định mọi lần chạy đều trả cùng số.
+With only one replica online/caught up, `WAIT` normally returns `1` after the timeout; the key on primary remains `2`. **Actual results depend on link state and lab timing**, so record the real number and explain it rather than asserting every run returns the identical value.
 
-### 14.6. Khởi động lại replica và kiểm tra
+### 14.6. Restart Replica and Verify
 
 ```bash
 docker start redis-wait-r2
 docker exec redis-wait-primary redis-cli INFO replication
 ```
 
-Sau khi replica thứ hai đồng bộ lại, thử một lần ghi mới và `WAIT 2 1000` trên **cùng phiên redis-cli** với ghi đó. Không dùng kết quả WAIT trong một session mới để suy chính xác tình trạng ghi cũ từ session trước.
+After the second replica re-syncs, try a new write and `WAIT 2 1000` on **the same `redis-cli` session** as that write. Never use `WAIT` in a fresh session to infer the exact replication state of a write from a previous session.
 
-### 14.7. Dọn tài nguyên lab
+### 14.7. Clean Up Lab Resources
 
 ```bash
 docker stop redis-wait-r2 redis-wait-r1 redis-wait-primary
@@ -635,11 +635,11 @@ docker rm redis-wait-r2 redis-wait-r1 redis-wait-primary
 docker network rm redis-wait-lab
 ```
 
-Chỉ chạy sau khi xác minh các tên Docker trên thuộc **lab của bạn**. Không chạy xóa container/network production; không dùng `FLUSHDB`/`FLUSHALL` trên Redis dùng chung.
+Run only after confirming these Docker names belong to **your lab**. Never delete production containers/networks, and never run `FLUSHDB`/`FLUSHALL` on shared Redis instances.
 
-## 15. Spring Data Redis: ghi và WAIT trên cùng RedisConnection
+## 15. Spring Data Redis: Writing and WAITing on the Same RedisConnection
 
-Ví dụ sau dùng một `RedisCallback` để giữ cùng `RedisConnection` trong phạm vi thao tác. Nó áp dụng tốt nhất cho **Redis standalone hoặc một primary endpoint cụ thể**; với Redis Cluster cần thêm adapter/routing có khả năng ghim đúng primary.
+The following example uses a `RedisCallback` to hold the same `RedisConnection` for the operation's scope. It works best for **standalone Redis or a specific primary endpoint**; Redis Cluster requires an adapter/routing capable of pinning the exact primary.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -667,8 +667,8 @@ public final class ReplicationWaitService {
             throw new IllegalArgumentException("Invalid WAIT parameters");
         }
         return redis.execute((RedisCallback<WriteAck>) connection -> {
-            // Cùng connection cho SET và WAIT; không dùng template calls
-            // riêng lẻ có thể lấy connection khác từ pool.
+            // Same connection for SET and WAIT; avoid separate template calls
+            // that might borrow different connections from the pool.
             Boolean written = connection.stringCommands().set(
                 bytes(key), bytes(value));
 
@@ -695,34 +695,34 @@ public final class ReplicationWaitService {
 }
 ```
 
-**Điều kiện và giới hạn của code:**
+**Code prerequisites and limitations:**
 
-- Dùng Java hỗ trợ `record` và pattern matching `instanceof`; cần điều chỉnh nếu dự án dùng Java cũ.
-- `connection.stringCommands().set` và raw `execute("WAIT", ...)` phải được xác minh với **phiên bản Spring Data Redis/Lettuce/Jedis** thực tế; không bảo đảm proxy hoặc cluster client bất kỳ định tuyến đúng.
-- `RedisCallback` sử dụng connection trong callback; điều quan trọng là không tách `SET` và `WAIT` thành hai callback trên pool.
-- Ví dụ chỉ xử lý đường **đã nhận phản hồi thành công**. Trong production phải phân loại exception ghi/WAIT, mất kết nối, timeout và outcome UNKNOWN.
-- `replicationTargetMet=false` **không xóa lại key** vừa ghi. Nó cho biết mục tiêu replica ACK chưa đạt.
-- Không suy `writeSucceeded=true` là dữ liệu đã fsync hoặc sẽ tồn tại qua mọi failover.
+- Uses Java supporting `record` and pattern matching `instanceof`; adapt if targeting older Java.
+- `connection.stringCommands().set` and raw `execute("WAIT", ...)` must be verified with your **actual Spring Data Redis/Lettuce/Jedis version**; proxies or cluster clients are not automatically guaranteed to route properly.
+- `RedisCallback` uses one connection within the callback; crucially, do not split `SET` and `WAIT` across two separate pooled callbacks.
+- This example only handles the **successful reply** path. Production code must classify write/`WAIT` exceptions, disconnects, timeouts, and `UNKNOWN` outcomes.
+- `replicationTargetMet=false` **does not delete the key** just written. It simply indicates the replica ACK target was unmet.
+- Do not interpret `writeSucceeded=true` as data being fsynced or surviving every failover.
 
-### 15.1. Điều chỉnh cho Redis Cluster
+### 15.1. Adapting for Redis Cluster
 
-`SET` trên một key trong Cluster có thể được client route đến primary của slot tương ứng. `WAIT` không có tên key, nên việc gửi nó qua một connection abstraction chung **không chắc** đi tới chính primary ấy.
+In Cluster, `SET` on a key is routed by the client to that slot's primary. `WAIT` has no key name, so sending it via a generic connection abstraction is **not guaranteed** to hit that exact primary.
 
-Nếu dùng Cluster:
+When using Cluster:
 
-1. Tính slot từ key.
-2. Chọn primary đang sở hữu slot.
-3. Dùng connection cụ thể tới primary đó để ghi và WAIT.
-4. Khi gặp `MOVED`/`ASK`, topology change hoặc failover, xử lý lại toàn bộ khả năng commit/ACK của operation.
-5. Không nối response của `WAIT` trên node khác với write ở node ban đầu.
+1. Compute the slot from the key.
+2. Select the primary owning that slot.
+3. Use a specific connection to that primary for both write and `WAIT`.
+4. Upon `MOVED`/`ASK`, topology changes, or failover, re-evaluate overall commit/ACK status of the operation.
+5. Never pair a `WAIT` response from another node with a write on the original node.
 
-**Không mặc định** ví dụ `RedisCallback` ở trên là triển khai Cluster-safe chỉ vì `RedisTemplate` có Cluster support. Cần integration test với topology và client thực tế.
+**Never assume** the `RedisCallback` above is Cluster-safe merely because `RedisTemplate` supports Cluster. Write integration tests against your real topology and client.
 
-## 16. Mô hình kết quả cho nghiệp vụ: không dùng một boolean
+## 16. Business Outcome Modeling: Do Not Use a Single Boolean
 
-Một API ghi trả `true`/`false` không đủ diễn đạt tất cả các tình huống khi có `WAIT`.
+A write API returning `true`/`false` cannot express all outcomes when `WAIT` is involved.
 
-Đề xuất:
+Suggested statuses:
 
 ```text
 WRITE_FAILED_CONFIRMED
@@ -732,21 +732,21 @@ WRITE_OUTCOME_UNKNOWN
 ACK_OUTCOME_UNKNOWN_AFTER_WRITE
 ```
 
-| Trạng thái | Khi nào dùng? | Cách ứng xử |
+| Status | When Used | Handling |
 | --- | --- | --- |
-| `WRITE_FAILED_CONFIRMED` | Redis trả lỗi ghi rõ ràng, không có write từ lệnh đó | Sửa lỗi hoặc xử lý theo chính sách |
-| `WRITE_APPLIED_ACK_TARGET_MET` | Có reply ghi thành công và WAIT đủ ACK | Báo mức ACK đạt, không hứa fsync |
-| `WRITE_APPLIED_ACK_TARGET_NOT_MET` | Ghi thành công, WAIT trả số thấp hơn target | Không rollback; lưu kết quả và đối soát nếu cần |
-| `WRITE_OUTCOME_UNKNOWN` | Mất reply của write hoặc kết nối khi ghi | Reconcile/idempotency trước retry |
-| `ACK_OUTCOME_UNKNOWN_AFTER_WRITE` | Đã biết write thành công nhưng mất reply WAIT | Không rõ ACK của WAIT, nhưng ghi không tự bị undo |
+| `WRITE_FAILED_CONFIRMED` | Redis returned a clear write error; no write occurred | Fix error or handle per policy |
+| `WRITE_APPLIED_ACK_TARGET_MET` | Write reply succeeded and WAIT reached enough ACKs | Report ACK level met; do not promise fsync |
+| `WRITE_APPLIED_ACK_TARGET_NOT_MET` | Write succeeded, WAIT returned fewer than target | Do not roll back; record state and reconcile if needed |
+| `WRITE_OUTCOME_UNKNOWN` | Write reply or connection lost during write | Reconcile/check idempotency before retrying |
+| `ACK_OUTCOME_UNKNOWN_AFTER_WRITE` | Write confirmed succeeded, yet WAIT reply lost | WAIT ACK unknown, though write was not undone |
 
-### 16.1. Ví dụ trạng thái HTTP/API
+### 16.1. HTTP/API Status Example
 
-Một API cập nhật cache có thể chấp nhận `WAIT` thấp hơn target và ghi metric cảnh báo. Một API nghiệp vụ quan trọng có thể yêu cầu độ bền cao hơn và **không công bố “durable committed”** cho tới khi các điều kiện khác được xác minh.
+A cache-update API might accept `WAIT` falling below target and log a warning metric. A critical business API might require higher durability and **refrain from claiming "durably committed"** until further checks pass.
 
-Không có mã HTTP duy nhất đúng cho mọi domain. Điều quan trọng là **định nghĩa rõ hợp đồng phản hồi** và tránh trả “thất bại hoàn toàn, hãy thử lại” khi write thật ra đã áp dụng.
+There is no single HTTP status code right for every domain. What matters is **explicitly defining response contracts** and avoiding returning "completely failed, please retry" when the write actually applied.
 
-### 16.2. Idempotency khi thử lại
+### 16.2. Idempotency on Retry
 
 ```text
 operationId = payment-123
@@ -755,38 +755,38 @@ SET payment:123 status=completed
 WAIT 1 500 -> 0
 ```
 
-Nếu retry toàn bộ thao tác mà không kiểm tra operation ID/phiên bản, có thể ghi đè trạng thái mới hoặc lặp tác động. Với `INCR`/`XADD`/`LPUSH`, rủi ro duplicate rõ hơn.
+Retrying the whole operation without checking operation IDs or versions can overwrite newer state or duplicate side effects. With `INCR`/`XADD`/`LPUSH`, duplication risk is even clearer.
 
-Thiết kế an toàn hơn dùng:
+Safer design employs:
 
-- Operation ID duy nhất và marker/trạng thái idempotency.
-- Lệnh cập nhật có điều kiện hoặc Lua/Function khi cần kiểm tra và ghi nguyên tử.
-- Nguồn sự thật nghiệp vụ có transaction/unique constraint khi dữ liệu quan trọng.
-- Reconciliation định kỳ khi phát hiện write ACK chưa đạt hoặc client mất phản hồi.
+- Unique operation ID and idempotency marker/state.
+- Conditional updates or Lua/Functions when atomic check-and-write is needed.
+- Authoritative business source with transactions/unique constraints for critical data.
+- Periodic reconciliation when write ACKs fall short or client replies are lost.
 
-## 17. WAIT không tạo exactly-once và không thay thế transaction
+## 17. WAIT Does Not Create Exactly-Once or Replace Transactions
 
-Ba khái niệm cần tách:
+Three concepts to separate:
 
-1. **Atomicity của thao tác**: một lệnh `INCR` hoặc một Lua script có thể thực thi nguyên tử trong phạm vi Redis primary.
-2. **Replication acknowledgement**: `WAIT` nói bao nhiêu replica đã ACK một vị trí trong replication stream.
-3. **Exactly-once nghiệp vụ**: một yêu cầu như “trừ tiền đúng một lần” cần xử lý idempotency, duplicate requests, DB transactions và lỗi đa hệ thống.
+1. **Operation atomicity**: a single `INCR` or Lua script can execute atomically on a Redis primary.
+2. **Replication acknowledgement**: `WAIT` reports how many replicas ACKed a position in the replication stream.
+3. **Business exactly-once**: a requirement like "charge once" requires idempotency, deduplication, DB transactions, and cross-system error handling.
 
-`WAIT` chỉ nằm ở tầng thứ hai.
+`WAIT` lives strictly in the second layer.
 
-### 17.1. Ví dụ sai
+### 17.1. Wrong Pattern
 
 ```text
 INCR orders:processed
 WAIT 2 1000 -> 1
-HTTP 500 -> client retry
+HTTP 500 -> client retries
 INCR orders:processed
 WAIT 2 1000 -> 2
 ```
 
-Counter có thể đã tăng **hai lần** mặc dù ứng dụng nghĩ đã “đợi replication” sau mỗi lần. `WAIT` không giúp nhận ra hai lệnh `INCR` thuộc cùng operation nghiệp vụ.
+The counter incremented **twice** even though the app thought it "waited for replication" each time. `WAIT` cannot recognize that two `INCR` commands belong to the same business operation.
 
-### 17.2. Ví dụ đúng hướng
+### 17.2. Better-Directed Pattern
 
 ```text
 requestId = "evt-42"
@@ -800,39 +800,39 @@ EVAL -> result
 WAIT target timeout
 ```
 
-Script vẫn phải tuân thủ key declaration/Cluster same-slot, retention marker và xử lý lỗi runtime. `WAIT` chỉ là bước quan sát ACK **sau** thao tác đã được thực thi, không giải quyết idempotency một mình.
+The script still must obey key declarations/Cluster same-slot rules, retention markers, and runtime error handling. `WAIT` is only an ACK observation step **after** execution, not a standalone idempotency solution.
 
-## 18. Hiệu năng: WAIT tăng độ trễ và giảm throughput ra sao?
+## 18. Performance: How WAIT Increases Latency and Reduces Throughput
 
-Redis pipelining thường làm giảm thời gian chờ RTT theo lô. `WAIT` lại cố ý thêm một rào chờ để các replica bắt kịp một mốc replication.
+Redis pipelining typically cuts RTT overhead in batches. `WAIT` intentionally introduces a barrier waiting for replicas to catch up to a replication point.
 
-Thời gian phục vụ một request có thể bao gồm:
+Request service time may include:
 
 ```text
 request latency
-  = thời gian xử lý ghi trên primary
-  + thời gian truyền/áp dụng tới replica
-  + thời gian ACK quay lại primary
-  + chi phí client/queue/scheduler
+  = primary write processing time
+  + replica propagation/application time
+  + ACK return time to primary
+  + client/queue/scheduler overhead
 ```
 
-Mô hình này chỉ là khái niệm; các bước có thể chồng lấp theo thứ tự mạng, buffering và tải server.
+This model is conceptual; stages can overlap based on networking, buffering, and server load.
 
-### 18.1. Target càng cao, càng dễ chờ lâu
+### 18.1. Higher Targets Increase Wait Times
 
-| Thiết kế | Ưu điểm | Đánh đổi |
+| Design | Advantage | Trade-Off |
 | --- | --- | --- |
-| Không WAIT | Latency ghi thấp, đơn giản | Replica có thể chưa bắt kịp khi client nhận OK |
-| `WAIT 1 100` | Tăng khả năng ít nhất 1 replica nhận ghi | Có thêm tail latency và nguy cơ không đủ ACK |
-| `WAIT 2 1000` | Yêu cầu 2 replica ACK, nếu có đủ replica | Chậm hơn khi replica yếu/thiếu |
-| `WAIT 2 0` | Không đặt timeout chờ trong ngữ cảnh block | Có thể chờ vô hạn và gây cạn pool |
-| `WAITAOF` | Xác nhận thêm mốc AOF fsync theo khả năng hỗ trợ | I/O/latency, không miễn nhiễm lỗi |
+| No WAIT | Low write latency, simple | Replicas may lag when client sees OK |
+| `WAIT 1 100` | Increases odds >=1 replica received write | Adds tail latency and insufficient-ACK risk |
+| `WAIT 2 1000` | Demands 2 replica ACKs if enough replicas exist | Slower when replicas are weak/missing |
+| `WAIT 2 0` | No wait timeout in blocking context | Can hang indefinitely and exhaust pools |
+| `WAITAOF` | Additionally confirms AOF fsync where supported | I/O/latency cost, not failure-proof |
 
-**Đừng chọn timeout chỉ bằng cảm giác.** Cần benchmark RTT đến replica, độ trễ p50/p95/p99, tốc độ ghi, khả năng replica bị gián đoạn và mức RPO chấp nhận được.
+**Never pick timeouts by guesswork.** Benchmark RTT to replicas, p50/p95/p99 latency, write rate, replica outage likelihood, and acceptable RPO.
 
-### 18.2. Chờ theo batch khi nghiệp vụ cho phép
+### 18.2. Batch Waiting When Business Logic Permits
 
-Nếu một client connection gửi nhiều write tuần tự rồi mới `WAIT`, nó có thể chờ replication tới offset cuối, qua đó bao hàm các write trước đó của cùng kết nối.
+If one client connection sends several sequential writes and then calls `WAIT`, it waits for replication up to the final offset, covering prior writes on that same connection.
 
 ```text
 Connection A:
@@ -842,15 +842,15 @@ Connection A:
   WAIT 1 500
 ```
 
-Điều này có thể tiết kiệm chi phí chờ so với WAIT sau từng lệnh. Tuy nhiên:
+This saves waiting overhead compared to calling `WAIT` after every command. However:
 
-- Không tạo transaction nguyên tử cho batch.
-- Nếu một lệnh lỗi, phải xử lý kết quả riêng.
-- Khi kết nối mất trước WAIT, outcome một số write có thể không rõ.
-- Trong Cluster, phải tách batch theo primary/connection.
-- Một ACK ở offset cuối không chứng minh từng write là nghiệp vụ thành công, chỉ nói về replication stream đã xử lý.
+- Does not make the batch an atomic transaction.
+- If one command errors, handle its result individually.
+- If the connection drops before `WAIT`, some writes' outcomes are unknown.
+- In Cluster, batches must be split by primary/connection.
+- An ACK at the end offset does not prove each write succeeded business-wise—only that the replication stream was processed.
 
-## 19. Quan sát và chẩn đoán replica ACK
+## 19. Observing and Diagnosing Replica ACKs
 
 ### 19.1. INFO replication
 
@@ -858,15 +858,15 @@ Connection A:
 redis-cli INFO replication
 ```
 
-Thông tin hữu ích:
+Useful details:
 
-- Role của node: primary/replica.
-- Số replica được primary biết tới (`connected_slaves` ở các phiên bản thường gặp).
-- Trạng thái `online` hoặc syncing của từng replica.
+- Node role: primary/replica.
+- Connected replica count known to primary (`connected_slaves` in common versions).
+- `online` or syncing state of each replica.
 - Primary replication offset (`master_repl_offset`).
-- Offset/lag và liên kết tới primary của replica.
+- Replica offsets/lag and upstream link status.
 
-Một số trường hiển thị có tên lịch sử `master`/`slave`. Không sử dụng tên trường như bằng chứng phiên bản cụ thể nếu chưa kiểm tra server đang chạy.
+Some displayed fields use legacy `master`/`slave` names. Never rely on field naming as proof of exact Redis version without checking the running server.
 
 ### 19.2. INFO persistence
 
@@ -874,65 +874,65 @@ Một số trường hiển thị có tên lịch sử `master`/`slave`. Không 
 redis-cli INFO persistence
 ```
 
-Thông tin này giúp xem AOF/RDB trạng thái nào đang bật/đang lỗi, hỗ trợ phân biệt:
+Helps inspect which AOF/RDB features are active/failing, distinguishing between:
 
-- `WAIT` thiếu ACK vì replication lag.
-- Ghi/khôi phục bị ảnh hưởng bởi lỗi storage.
-- AOF fsync chưa ổn hoặc rewrite đang gây tải I/O.
+- `WAIT` lacking ACKs due to replication lag.
+- Writes/recovery hindered by storage errors.
+- Unstable AOF fsync or rewrites creating I/O load.
 
-**Không coi `INFO persistence` là bằng chứng mỗi write cụ thể đã fsync**. Với yêu cầu đó phải sử dụng cơ chế được hỗ trợ và kết quả per-operation tương ứng.
+**Never treat `INFO persistence` as proof that a specific write was fsynced.** That requires supported per-operation mechanisms and checks.
 
-### 19.3. Những metric ứng dụng cần đo
+### 19.3. Application Metrics to Measure
 
-| Metric gợi ý | Vì sao cần |
+| Suggested Metric | Why Needed |
 | --- | --- |
-| `redis_wait_requests_total` | Tần suất WAIT được dùng |
-| `redis_wait_target_replicas` | Mục tiêu ACK từng request |
-| `redis_wait_ack_count` | Số ACK thật nhận được |
-| `redis_wait_below_target_total` | Tỷ lệ không đạt chỉ tiêu |
-| `redis_wait_latency_ms` | p50/p95/p99 latency WAIT |
-| `redis_write_unknown_total` | Ghi mất phản hồi |
-| `redis_ack_unknown_total` | WAIT mất phản hồi sau ghi thành công |
-| `replication_lag_bytes` | Khoảng cách offset giữa primary/replica |
-| `replication_link_down_total` | Mất liên kết replication |
-| `reconciliation_pending` | Các operation cần đối soát |
+| `redis_wait_requests_total` | How often WAIT is used |
+| `redis_wait_target_replicas` | ACK target per request |
+| `redis_wait_ack_count` | Actual ACKs received |
+| `redis_wait_below_target_total` | Rate of unmet targets |
+| `redis_wait_latency_ms` | p50/p95/p99 WAIT latency |
+| `redis_write_unknown_total` | Writes with lost replies |
+| `redis_ack_unknown_total` | WAITs with lost replies after write succeeded |
+| `replication_lag_bytes` | Offset gap between primary and replica |
+| `replication_link_down_total` | Replication link disconnects |
+| `reconciliation_pending` | Operations awaiting reconciliation |
 
-Các tên trên là **đề xuất metric của ứng dụng**, không phải field mặc định có sẵn trong Redis. Không log mật khẩu, token, nội dung PII hoặc toàn bộ key chứa thông tin nhạy cảm khi ghi metric.
+These names are **application metric suggestions**, not built-in Redis fields. Never log passwords, tokens, PII, or full sensitive keys in metric labels.
 
-## 20. Runbook khi WAIT liên tục trả ít replica
+## 20. Runbook When WAIT Consistently Returns Few Replicas
 
-Giả sử ứng dụng yêu cầu `WAIT 2 500` nhưng nhiều lần nhận `1` hoặc `0`:
+Suppose an app requests `WAIT 2 500` and repeatedly gets `1` or `0`:
 
-1. **Xác nhận topology**: primary có bao nhiêu replica đang online? Có replica nào đang full sync/restart?
-2. **Đúng connection không?** Ghi và WAIT có đi qua cùng kết nối tới đúng primary không?
-3. **Đúng cluster shard không?** WAIT có bị gửi sang node khác do routing trong client Java không?
-4. **Đúng timeout không?** `500` là mili giây; có quá ngắn so với RTT/lag thực tế?
-5. **Kiểm tra network**: packet loss, jitter, sự cố DNS/proxy/TLS, giới hạn băng thông.
-6. **Kiểm tra replica CPU/I/O**: node có bận loading/persistence, swap hoặc bị giới hạn tài nguyên không?
-7. **Đọc INFO replication**: offset, lag, trạng thái link, sync; kiểm tra các replica được primary biết.
-8. **Kiểm tra tải Redis**: spike write throughput, write amplification, backlog, large values.
-9. **Phân loại ảnh hưởng nghiệp vụ**: viết thành công nhưng ACK thấp khác với command ghi lỗi.
-10. **Đối soát và điều chỉnh**: xử lý operation chưa đạt ACK, cập nhật alert và capacity plan.
+1. **Verify topology:** how many online replicas does the primary have? Are any full-syncing/restarting?
+2. **Same connection?** Did write and `WAIT` share the exact connection to the right primary?
+3. **Right cluster shard?** Was `WAIT` routed to a different node by Java client routing?
+4. **Right timeout?** `500` is milliseconds; is it shorter than real RTT/lag?
+5. **Check network:** packet loss, jitter, DNS/proxy/TLS issues, bandwidth caps.
+6. **Check replica CPU/I/O:** is the node busy loading/persisting, swapping, or throttled?
+7. **Read INFO replication:** offsets, lag, link status, sync; check replicas known to primary.
+8. **Check Redis load:** write throughput spikes, write amplification, backlog, large values.
+9. **Classify business impact:** write succeeded with low ACK differs from a failed write command.
+10. **Reconcile and adjust:** handle operations with unmet ACKs, update alerts and capacity plans.
 
-### 20.1. Không chữa bằng tăng timeout vô hạn
+### 20.1. Do Not Fix by Increasing Timeout Indefinitely
 
-Nếu chỉ có 1 replica mà ứng dụng chờ 2, `WAIT 2 0` có thể chờ mãi. Hãy sửa topology hoặc chính sách mục tiêu; tăng timeout không tạo thêm replica.
+If only 1 replica exists and the app asks for 2, `WAIT 2 0` can block forever. Fix the topology or target policy; raising timeouts does not create extra replicas.
 
-### 20.2. Kiểm tra auto-reconnect của client
+### 20.2. Check Client Auto-Reconnect
 
-Driver có thể reconnect rồi gửi command mới trên một connection khác. Nếu dùng offset của session cũ mà không có bảo đảm đúng, `WAIT` mới không mang ý nghĩa của write cũ. Cần nhận diện rõ connection lifecycle và trạng thái commit UNKNOWN.
+Drivers can reconnect and send subsequent commands over a different connection. Without proper guarantees, a `WAIT` on a new session does not cover an old connection's writes. Explicitly track connection lifecycles and `UNKNOWN` commit states.
 
-### 20.3. Giới hạn quyền trên managed Redis
+### 20.3. Permission Limits on Managed Redis
 
-`INFO replication`, `CONFIG GET` hoặc các command quản trị có thể bị ACL/nhà cung cấp hạn chế. Lỗi `NOPERM` không chứng minh Redis không có replica; dùng metric/provider API chính thức hoặc tài khoản quan sát được cấp quyền.
+`INFO replication`, `CONFIG GET`, or admin commands may be restricted by ACLs/managed providers. `NOPERM` does not prove Redis has no replicas; use official provider metrics/APIs or an authorized monitoring account.
 
-## 21. Các bài thực hành kiểm chứng
+## 21. Verification Exercises
 
-Những bài dưới đây dùng Redis lab có primary và replica được phép tạo/ngắt. **Không chủ động shutdown replica hay failover production** chỉ để xem phản hồi WAIT.
+Exercises below use a lab Redis with primary and replicas you are permitted to start/stop. **Never intentionally shut down replicas or trigger failovers in production** just to observe `WAIT` replies.
 
-### Bài A — So sánh ghi không WAIT và có WAIT
+### Exercise A — Compare Writes Without WAIT vs. With WAIT
 
-Trên một kết nối redis-cli tương tác:
+On an interactive `redis-cli` connection:
 
 ```redis
 SET lab:repl:006:a A
@@ -940,11 +940,11 @@ WAIT 1 1000
 GET lab:repl:006:a
 ```
 
-Giải thích hai mốc: phản hồi của `SET` và phản hồi của `WAIT`; xác nhận nào mô tả replica, xác nhận nào mô tả primary?
+Explain the two milestones: the `SET` reply and the `WAIT` reply; which confirms the replica and which confirms the primary?
 
-### Bài B — WAIT với target cao hơn số replica
+### Exercise B — WAIT with Target Higher Than Replica Count
 
-Trong lab có một replica online:
+In a lab with one online replica:
 
 ```redis
 SET lab:repl:006:b B
@@ -952,24 +952,24 @@ WAIT 2 300
 GET lab:repl:006:b
 ```
 
-Kỳ vọng thường thấy: WAIT trả ít hơn `2`, còn key trên primary đã ghi thành công. Không đánh dấu toàn bộ thao tác “chưa từng xảy ra”.
+Typical expectation: `WAIT` returns less than `2`, while the key on primary is written. Never mark the entire operation as "never happened."
 
-### Bài C — So sánh WAIT sau cùng kết nối và hai kết nối
+### Exercise C — Compare WAIT on Same Connection vs. Two Connections
 
-Chạy:
+Run:
 
 ```bash
 redis-cli SET lab:repl:006:c C
 redis-cli WAIT 1 1000
 ```
 
-Giải thích **vì sao đây không phải phép kiểm chứng đúng cho cặp ghi vừa làm**, bất kể reply WAIT là bao nhiêu. Sau đó dùng một phiên tương tác và đối chiếu.
+Explain **why this is not a valid check for the write just performed**, regardless of `WAIT`'s reply. Then use one interactive session and compare.
 
-### Bài D — Đọc từ hai replica
+### Exercise D — Read from Two Replicas
 
-Sau một `SET` + `WAIT 1 1000` trên primary, đọc cùng key từ **cả R1 và R2**. Nếu hai replica khác nhau hoặc một replica offline, giải thích vì sao `WAIT 1` không hứa replica bất kỳ đều có dữ liệu tại thời điểm đọc.
+After `SET` + `WAIT 1 1000` on primary, read the same key from **both R1 and R2**. If the replicas differ or one is offline, explain why `WAIT 1` does not promise every arbitrary replica has the data at read time.
 
-### Bài E — WAIT sau MULTI/EXEC
+### Exercise E — WAIT After MULTI/EXEC
 
 ```redis
 MULTI
@@ -979,119 +979,119 @@ EXEC
 WAIT 1 1000
 ```
 
-Đặt câu hỏi: `WAIT` thấp hơn target có rollback `EXEC` không? Có thể biết các lệnh trong `EXEC` đều thành công chỉ từ reply WAIT không?
+Questions: does `WAIT` falling below target roll back `EXEC`? Can you tell from `WAIT`'s reply alone that every command inside `EXEC` succeeded?
 
-### Bài F — Tình huống INCR và retry nguy hiểm
+### Exercise F — INCR and Dangerous Retry Scenario
 
 ```text
 INCR processed:orders -> 11
 WAIT 2 500 -> 1
-Java retry INCR -> 12
+Java retries INCR -> 12
 ```
 
-Viết một thiết kế có operation ID để không tăng hai lần khi business request giống nhau, và một cơ chế reconcile nếu ACK chưa đạt.
+Design an operation ID mechanism so identical business requests never increment twice, plus a reconciliation flow when ACKs fall short.
 
-### Bài G — Cluster và hai primary
+### Exercise G — Cluster and Two Primaries
 
-Trong Redis Cluster lab, xác định slot của:
+In a Redis Cluster lab, check the slots of:
 
 ```bash
 redis-cli CLUSTER KEYSLOT 'order:{tenant42:order7}:state'
 redis-cli CLUSTER KEYSLOT 'order:{tenant42:order8}:state'
 ```
 
-Giả sử chúng nằm ở hai primary. Vẽ luồng connection/write/WAIT riêng cho hai shard và giải thích vì sao một WAIT ở primary A không xác nhận write ở B.
+Suppose they reside on two different primaries. Sketch separate connection/write/`WAIT` flows for both shards and explain why a `WAIT` on primary A does not confirm writes on B.
 
-### Bài H — Phân tích durability khi mất điện
+### Exercise H — Power-Loss Durability Analysis
 
-Cho hai cấu hình:
+Compare two setups:
 
 ```text
 Scenario 1: WAIT 2 1000, replica AOF appendfsync everysec
-Scenario 2: WAITAOF 1 1 1000, Redis hỗ trợ và AOF bật
+Scenario 2: WAITAOF 1 1 1000, supported Redis and AOF enabled
 ```
 
-So sánh mức xác nhận, chi phí I/O/latency và lý do không thể gọi cả hai là “zero data loss tuyệt đối”. Không cố tình mất điện trên máy dùng chung để kiểm tra.
+Compare confirmation scopes, I/O/latency costs, and why neither can be called "absolute zero data loss." Do not deliberately pull power on shared machines to test.
 
-### Bài I — Đọc INFO replication và metric
+### Exercise I — Reading INFO replication and Metrics
 
 ```bash
 redis-cli INFO replication
 redis-cli INFO persistence
 ```
 
-Ghi số replica online, offsets và trạng thái AOF/RDB. Đối chiếu với kết quả `WAIT 2 500` trong session phù hợp. Vì sao `connected_slaves=2` vẫn có thể nhận `WAIT=1`?
+Record online replica count, offsets, and AOF/RDB state. Compare against `WAIT 2 500` in an appropriate session. Why can `connected_slaves=2` still return `WAIT=1`?
 
-### Bài J — Cleanup đúng namespace lab
+### Exercise J — Clean Up Within Lab Namespace
 
-Chỉ xóa những key chắc chắn thuộc lab và do bạn tạo:
+Delete only keys definitely belonging to the lab that you created:
 
 ```bash
 redis-cli DEL lab:repl:006:demo lab:repl:006:status lab:repl:006:counter lab:repl:006:a lab:repl:006:b lab:repl:006:c lab:repl:006:txn lab:repl:006:txn-count
 ```
 
-Không dùng `FLUSHDB`/`FLUSHALL` hay thay đổi replica production để cleanup. Nếu đã tạo Docker lab ở mục 14, dọn đúng các container/network của lab theo bước đã mô tả.
+Never run `FLUSHDB`/`FLUSHALL` or alter production replicas for cleanup. If you created the Docker lab in Section 14, clean up only those lab containers/network as described.
 
-## 22. Những lỗi hiểu sai thường gặp
+## 22. Common Misconceptions
 
-| Nhận định sai | Điều đúng |
+| Wrong Claim | Accurate Fact |
 | --- | --- |
-| “SET trả OK tức là các replica đã lưu dữ liệu.” | Replication thường bất đồng bộ |
-| “WAIT trả OK hoặc FAILED.” | WAIT trả **số replica ACK thực tế** |
-| “WAIT 2 500 trả 1 tức là SET thất bại.” | Ghi có thể đã thành công; chỉ mục tiêu ACK chưa đạt |
-| “WAIT thấp hơn mục tiêu sẽ rollback write.” | WAIT **không rollback** |
-| “WAIT đảm bảo các replica đã fsync AOF.” | Nó kiểm tra **replication ACK**, không phải disk fsync |
-| “Có 2 replica online thì WAIT 2 luôn trả 2.” | Replica có thể chưa ACK tới offset cần thiết |
-| “timeout=0 nghĩa là không chờ.” | Trong ngữ cảnh blocking, nó nghĩa là có thể **chờ vô hạn** |
-| “WAIT dùng key name để tìm write cần đợi.” | WAIT dùng trạng thái offset của **client connection** |
-| “Hai lời gọi redis-cli riêng vẫn là cùng connection.” | Mỗi tiến trình thường mở kết nối mới |
-| “RedisTemplate.set rồi RedisTemplate.WAIT riêng luôn đúng.” | Pool có thể dùng connection khác |
-| “WAIT trả 1 thì đọc replica bất kỳ cũng chắc chắn mới.” | WAIT không trả ID của replica đã ACK |
-| “WAIT 1 là đủ bảo vệ mọi tình huống failover.” | Failover có thể chọn replica khác, ACK không fsync |
-| “WAIT là distributed consensus/quorum commit.” | Không có các bảo đảm đó |
-| “WAITAOF giống WAIT nhưng chỉ đổi tên.” | WAITAOF liên quan **fsync local/replica** |
-| “min-replicas-to-write xác nhận từng write đã tới replica.” | Đây là điều kiện nhận write dựa trên trạng thái replica |
-| “WAIT bên trong MULTI chắc chắn block đúng timeout.” | Trong ngữ cảnh không blocking có thể trả ngay |
-| “WAIT sau EXEC làm MULTI rollback nếu thiếu replica.” | EXEC đã chạy; WAIT chỉ chờ ACK |
-| “WAIT ở primary A xác nhận write trên primary B.” | Replication offsets tách theo shard |
-| “WAIT đạt target là mỗi write nghiệp vụ thành công.” | Phải kiểm tra reply của các write riêng |
-| “Driver reconnect rồi WAIT được cho write của connection cũ.” | Mốc offset theo connection không được tự suy nối tiếp |
-| “WAIT giải quyết exactly-once.” | Cần idempotency/operation ID riêng |
-| “Tăng timeout sẽ giải quyết khi thiếu số replica vật lý.” | Không thể tạo thêm replica bằng timeout |
-| “WAIT đủ ACK chứng minh dữ liệu trên mọi replica đã backup.” | ACK không phải backup/restore proof |
-| “WAIT không ảnh hưởng latency.” | Nó có thể chờ network/replica, ảnh hưởng p99 |
+| "`SET` returning OK means replicas saved the data." | Replication is normally asynchronous |
+| "`WAIT` returns OK or FAILED." | `WAIT` returns the **actual ACKed replica count** |
+| "`WAIT 2 500` returning 1 means `SET` failed." | Write may have succeeded; only ACK target unmet |
+| "`WAIT` below target rolls back the write." | `WAIT` **does not roll back** |
+| "`WAIT` guarantees replicas fsynced AOF." | It checks **replication ACKs**, not disk fsync |
+| "With 2 online replicas, `WAIT 2` always returns 2." | Replicas may not have ACKed the needed offset yet |
+| "`timeout=0` means do not wait." | In blocking contexts, it means **wait indefinitely** |
+| "`WAIT` uses key name to locate the write." | `WAIT` uses the **client connection's** offset state |
+| "Two separate `redis-cli` calls share one connection." | Each process normally opens a new connection |
+| "Separate `RedisTemplate.set` and `RedisTemplate.WAIT` always work." | Pool may hand out a different connection |
+| "`WAIT` returning 1 means any replica read is fresh." | `WAIT` does not identify which replica ACKed |
+| "`WAIT 1` protects across all failover scenarios." | Failover may promote another replica; ACKs aren't fsync |
+| "`WAIT` is distributed consensus / quorum commit." | Provides none of those guarantees |
+| "`WAITAOF` is just `WAIT` renamed." | `WAITAOF` tracks **local/replica fsync** |
+| "`min-replicas-to-write` confirms every write reached replicas." | It gates write acceptance based on general replica health |
+| "`WAIT` inside `MULTI` always blocks for timeout." | In non-blocking contexts it can return immediately |
+| "`WAIT` after `EXEC` rolls back `MULTI` if replicas lack." | `EXEC` already ran; `WAIT` only checks ACKs |
+| "`WAIT` on primary A confirms writes on primary B." | Replication offsets are independent per shard |
+| "`WAIT` meeting target means every business write succeeded." | Must check individual write replies |
+| "Driver reconnects and `WAIT` covers the old connection's write." | Connection write offset does not carry over |
+| "`WAIT` solves exactly-once." | Requires separate idempotency/operation IDs |
+| "Increasing timeout fixes missing physical replicas." | Timeouts cannot conjure more replicas |
+| "`WAIT` ACKs prove data is backed up on replicas." | ACKs are not backup/restore proof |
+| "`WAIT` has zero latency impact." | It waits on network/replicas, impacting p99 |
 
-## 23. Câu hỏi tự kiểm tra và tình huống thiết kế
+## 23. Self-Check Questions and Design Scenarios
 
-1. Redis primary trả `OK` cho `SET` trước khi replica nhận thay đổi có thể xảy ra không? Vì sao?
-2. Viết cú pháp `WAIT` và giải thích đơn vị của `timeout`.
-3. `WAIT 2 500` trả `1`: ứng dụng biết chắc điều gì và chưa biết điều gì?
-4. Vì sao `WAIT` cần được gọi trên cùng client connection đã thực hiện ghi?
-5. Hai lệnh `redis-cli SET...` và `redis-cli WAIT...` trong hai tiến trình có phải một mẫu kiểm thử hợp lệ cho replication offset của ghi đầu không?
-6. `timeout=0` có nghĩa gì trong ngữ cảnh WAIT có thể block? Rủi ro đối với Java connection pool là gì?
-7. Primary có 3 replica online nhưng `WAIT 2 100` trả 1. Có phải Redis bị lỗi logic không?
-8. ACK replication offset của replica có phải chứng cứ dữ liệu đã fsync trên ổ đĩa không?
-9. Phân biệt `WAIT` và `WAITAOF` về phạm vi, phiên bản và reply.
-10. `min-replicas-to-write 1` khác `WAIT 1 1000` ở điểm nào?
-11. WAIT trả đủ 2 nhưng primary và cả hai replica cùng mất điện trước fsync. Dữ liệu có thể mất không?
-12. WAIT trả 1, sau đó failover promote một replica khác chưa theo kịp. Điều gì có thể xảy ra?
-13. Sau `WAIT 1`, ứng dụng đọc từ một replica bất kỳ: có bảo đảm read-your-write không?
-14. Tại sao gọi `WAIT` sau `EXEC` trên cùng connection thường hợp lý hơn đặt WAIT trong transaction?
-15. Nếu một lệnh trong `EXEC` lỗi runtime nhưng WAIT đạt 2, có được báo toàn bộ transaction nghiệp vụ thành công không?
-16. Với pipeline gửi 100 write và một WAIT, những rủi ro nào còn tồn tại về lỗi từng lệnh và mất connection?
-17. Redis Cluster có 3 primary; một WAIT trên primary A có xác nhận ghi của shard B/C không?
-18. Mô tả cách dùng Redis Cluster-aware Java client để chờ ACK của write trên đúng primary/connection.
-19. Trong Spring Data Redis, vì sao một `RedisCallback` bao gồm cả ghi và WAIT dễ kiểm soát hơn hai lời gọi độc lập?
-20. Nếu kết nối mất sau khi primary thực hiện `INCR` nhưng trước reply WAIT, ứng dụng nên phân loại outcome và retry thế nào?
-21. Nêu một thiết kế idempotency để không tăng bộ đếm xử lý đơn hai lần khi WAIT timeout.
-22. Khi nào nên dùng WAIT theo batch thay vì từng lệnh? Mức rủi ro nào thay đổi?
-23. Những metric nào thể hiện cả tỉ lệ WAIT thấp hơn target lẫn tình trạng replication lag?
-24. Một API thanh toán có yêu cầu không mất dữ liệu: vì sao WAIT 2 chưa đủ thay thế DB transaction/consensus?
-25. Bạn sẽ điều tra những gì nếu WAIT trên production bắt đầu trả 0 sau một đợt deploy Java?
-26. Vì sao thay đổi số replica mục tiêu có thể làm tăng tail latency khi một replica chậm?
-27. Làm thế nào kiểm thử an toàn phản hồi WAIT khi tắt một replica trong Docker lab?
-28. Viết bảng trạng thái trả về API phân biệt **write đã áp dụng nhưng chưa đủ ACK** với **write chưa biết kết quả**.
-29. Cấu hình AOF `appendfsync everysec` ảnh hưởng gì tới ý nghĩa của ACK replication khi mất điện?
-30. Hãy đề xuất ngưỡng alert cho ACK thiếu và phản ứng vận hành nhưng không tự động retry các lệnh có tác dụng phụ.
+1. Can a Redis primary return `OK` for `SET` before replicas receive the change? Why?
+2. Write the syntax of `WAIT` and explain the unit of `timeout`.
+3. `WAIT 2 500` returns `1`: what does the application know for sure, and what does it not know?
+4. Why must `WAIT` be called on the exact client connection that performed the write?
+5. Are `redis-cli SET...` and `redis-cli WAIT...` in two separate processes a valid test for the first write's replication offset?
+6. What does `timeout=0` mean in a blocking-capable `WAIT` context? What is the risk to Java connection pools?
+7. Primary has 3 online replicas, yet `WAIT 2 100` returns 1. Is Redis broken?
+8. Is a replica's replication offset ACK proof that data was fsynced to disk?
+9. Distinguish `WAIT` and `WAITAOF` in scope, Redis version, and return value.
+10. How does `min-replicas-to-write 1` differ from `WAIT 1 1000`?
+11. `WAIT` returns 2, then primary and both replicas lose power before fsync. Can data be lost?
+12. `WAIT` returns 1, then failover promotes a different lagging replica. What can happen?
+13. After `WAIT 1`, the app reads from an arbitrary replica: is read-your-writes guaranteed?
+14. Why is calling `WAIT` after `EXEC` on the same connection generally preferable to placing `WAIT` inside the transaction?
+15. If one command in `EXEC` fails at runtime while `WAIT` returns 2, should you report the whole business transaction succeeded?
+16. With a pipeline of 100 writes and one `WAIT`, what risks remain around per-command errors and connection drops?
+17. A Redis Cluster has 3 primaries; does `WAIT` on primary A confirm writes on shards B and C?
+18. Describe how a Cluster-aware Java client should wait for write ACKs on the right primary/connection.
+19. In Spring Data Redis, why is a `RedisCallback` wrapping both write and `WAIT` easier to control than two separate calls?
+20. If a connection drops after the primary runs `INCR` but before the `WAIT` reply arrives, how should the app classify the outcome and handle retries?
+21. Propose an idempotency design so an order counter is never incremented twice when `WAIT` times out.
+22. When should you use batch `WAIT` instead of per-command `WAIT`? How does risk change?
+23. Which metrics reveal both `WAIT`-below-target rates and replication lag?
+24. A payment API forbids data loss: why is `WAIT 2` insufficient to replace DB transactions/consensus?
+25. What would you investigate if `WAIT` in production started returning 0 after a Java deployment?
+26. Why can raising the target replica count increase tail latency when one replica lags?
+27. How do you safely test `WAIT` replies when stopping one replica in a Docker lab?
+28. Draft an API return-status table distinguishing **write applied with insufficient ACKs** from **write outcome unknown**.
+29. How does AOF `appendfsync everysec` affect the meaning of replication ACKs during a power outage?
+30. Propose alert thresholds and operational actions for insufficient ACKs without auto-retrying commands that have side effects.
 
-**Ghi nhớ:** `WAIT numreplicas timeout` **không thực hiện ghi** và **không rollback**: nó đợi **số replica xác nhận replication offset liên quan đến những write trước đó của cùng client connection**, rồi trả về **số ACK thực tế**, có thể thấp hơn mục tiêu. ACK **không đồng nghĩa fsync, backup hay bảo đảm failover giữ dữ liệu**. Phải phân biệt `WAIT` với `WAITAOF`, các cấu hình giới hạn ghi theo replica và transaction nghiệp vụ. Trong Java dùng **cùng connection/primary** cho write và WAIT, kiểm tra từng reply, quản lý timeout/UNKNOWN và idempotency; với Redis Cluster phải xét từng shard riêng. `WAIT` là công cụ tăng độ tin cậy của replication, **không biến Redis replication bất đồng bộ thành consensus hoặc exactly-once**.
+**Key takeaway:** `WAIT numreplicas timeout` **neither writes nor rolls back**: it waits for **the specified number of replicas to acknowledge the replication offset covering prior writes on that same client connection**, returning the **actual ACK count**, which can be below target. An ACK **does not mean fsync, backup, or failover retention guarantees**. Distinguish `WAIT` from `WAITAOF`, replica-count write gates, and business transactions. In Java, use **the exact same connection/primary** for writes and `WAIT`, check every reply, handle timeouts/`UNKNOWN` outcomes and idempotency; in Redis Cluster, handle each shard separately. `WAIT` is a tool to improve replication confidence, **not a way to turn asynchronous Redis replication into consensus or exactly-once**.

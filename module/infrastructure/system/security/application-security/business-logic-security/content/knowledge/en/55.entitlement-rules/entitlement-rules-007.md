@@ -1,116 +1,116 @@
-# Entitlement decision audit: lưu bằng chứng cho quyết định quyền sử dụng
+# Entitlement decision audit: preserving evidence for usage-right decisions
 
-## 1. Audit cần giải thích được quyết định, không chỉ ghi một dòng log
+## 1. Audits must explain decisions, not just log a line
 
-Trong chương **Entitlement Rules**, entitlement decision audit là việc lưu bằng chứng về cách hệ thống quyết định một chủ thể có được dùng một năng lực sản phẩm hay không. Bằng chứng phải giúp trả lời: **ai yêu cầu, trên đối tượng nào, dựa vào nguồn quyền và điều kiện nào, kết quả là gì, rồi hệ thống thực sự đã làm gì**.
+In the **Entitlement Rules** chapter, entitlement decision auditing is the recording of evidence showing how the system decided whether a subject was allowed to use a product capability. That evidence must answer: **who requested, on which object, based on which entitlement sources and conditions, what the outcome was, and what the system actually did afterward**.
 
-Ví dụ, dòng log `premium check passed` không đủ để giải thích vì sao U17 được xuất báo cáo P1. Nó không cho biết tenant, phiên bản entitlement, phạm vi tài nguyên, thời hạn, quota hoặc việc file cuối cùng có được công bố hay không.
+For instance, a log line `premium check passed` is insufficient to explain why U17 was allowed to export report P1. It reveals nothing about tenant, entitlement version, resource scope, validity period, quota, or whether the final file was ever published.
 
-Bài học thuộc module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, tập trung bảo vệ quy tắc nghiệp vụ khỏi bỏ bước kiểm tra, thao tác sai quyền và gửi yêu cầu trùng. Audit hỗ trợ phát hiện, điều tra và kiểm chứng các cơ chế đó; bản thân audit không thay thế kiểm tra quyền hoặc transaction bảo vệ nghiệp vụ.
+This lesson belongs to the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module, focusing on protecting business rules from skipped checks, unauthorized operations, and duplicate requests. Audits support detecting, investigating, and verifying those controls; auditing itself does not replace authorization checks or business-protecting transactions.
 
-Sau bài học, bạn cần:
+After this lesson, you need to:
 
-- Phân biệt quyết định cho phép với việc tiếp nhận lệnh và hiệu lực đã hoàn tất.
-- Thiết kế bản ghi audit đủ để giải thích một quyết định entitlement.
-- Giữ đúng bằng chứng khi có rollback, retry, cache cũ và tác vụ nền.
-- Bảo vệ dữ liệu audit khỏi sửa, lộ thông tin hoặc bị dùng để vượt ranh giới tenant.
-- Kiểm thử được tính đầy đủ và nhất quán của chuỗi quyết định đến hiệu lực.
+- Distinguish an allow decision from command acceptance and completed effect.
+- Design audit records sufficient to explain an entitlement decision.
+- Preserve accurate evidence amidst rollbacks, retries, stale caches, and background jobs.
+- Protect audit data from tampering, information leakage, or cross-tenant abuse.
+- Test completeness and consistency across the chain from decision to effect.
 
-## 2. Ba loại sự thật cần được tách biệt
+## 2. Three distinct kinds of truth to separate
 
-Một entitlement có thể cho phép người dùng xuất báo cáo, nhưng một lần xuất cụ thể còn có thể bị chặn vì tài nguyên không thuộc phạm vi hoặc quota đã hết. Sau khi cho phép, worker vẫn có thể thất bại khi tạo file.
+An entitlement may permit a user to export reports, yet a specific export may still be blocked because the resource lies outside scope or quota is exhausted. Even after allowing, the worker can still fail while generating the file.
 
-| Lớp thông tin | Câu hỏi | Ví dụ |
+| Information layer | Question | Example |
 | --- | --- | --- |
-| Nguồn cấp quyền | Chủ thể được cấp những gì? | Grant G21 phiên bản 4 cho U17 xuất báo cáo trong P1 |
-| Quyết định | Yêu cầu này có được phép ở thời điểm đánh giá không? | D301 cho phép xuất R8 vì grant phù hợp, chưa hết hạn và còn quota |
-| Hiệu lực thực tế | Hệ thống đã tiếp nhận hoặc hoàn tất việc gì? | Operation O91 đã giữ quota; sau đó file F7 được công bố |
+| Grant source | What was the subject granted? | Grant G21 version 4 for U17 to export reports in P1 |
+| Decision | Was this request permitted at evaluation time? | D301 allowed exporting R8 because grant matched, unexpired, and quota remained |
+| Actual effect | What did the system accept or complete? | Operation O91 reserved quota; later file F7 was published |
 
-Thay đổi grant là một sự kiện quản trị quyền. Nó không thay thế bản ghi đánh giá từng yêu cầu. Ngược lại, một quyết định `ALLOW` cũng không chứng minh rằng file đã được tạo hoặc người dùng đã tải file.
+Grant changes are entitlement-administration events. They do not replace per-request evaluation records. Conversely, an `ALLOW` decision does not prove a file was generated or downloaded by the user.
 
-Cần phân biệt audit nghiệp vụ với các loại dữ liệu gần nhau:
+Distinguish business audits from adjacent data types:
 
-- Log ứng dụng hỗ trợ chẩn đoán lỗi, thường có mức chi tiết và thời gian lưu khác nhau.
-- Trace mô tả đường đi qua các dịch vụ, nhưng không tự cung cấp đủ căn cứ cấp quyền.
-- Metric cho biết tổng số cho phép, từ chối hoặc lỗi, nhưng không giải thích một trường hợp cụ thể.
-- Bản ghi nguồn như grant, membership và seat mô tả trạng thái, có thể đã thay đổi sau quyết định.
+- Application logs assist troubleshooting and typically vary in detail and retention.
+- Traces describe call paths across services without providing complete authorization grounds.
+- Metrics report aggregate allows, denials, or errors without explaining a specific case.
+- Source records like grants, memberships, and seats describe state that may have changed after the decision.
 
-Có thể liên kết các loại dữ liệu qua định danh phù hợp, nhưng không coi một trace ID hoặc một dòng log bất kỳ là bằng chứng đầy đủ về entitlement.
+These data types can be linked via appropriate identifiers, yet an arbitrary trace ID or log line is not complete entitlement evidence.
 
-## 3. Tình huống xuyên suốt
+## 3. Running scenario
 
-Giả sử nền tảng phân tích dữ liệu có tình huống sau:
+Suppose a data analytics platform has the following scenario:
 
-| Thành phần | Giá trị minh họa |
+| Component | Illustrative value |
 | --- | --- |
-| Tenant | Tổ chức A |
-| Người gọi | U17, đang là thành viên A |
-| Hành động | `REPORT_EXPORT / EXPORT_CSV` |
-| Tài nguyên | Báo cáo R8 thuộc dự án P1 |
-| Nguồn quyền | Grant G21 phiên bản 4, cấp qua seat S5 |
-| Thời hạn | Đang có hiệu lực tại lúc nhận lệnh |
-| Quota | Cho giữ thêm tối đa 200 dòng trong cửa sổ Q12 |
-| Operation | O91, đại diện cho một ý định xuất |
+| Tenant | Organization A |
+| Caller | U17, active member of A |
+| Action | `REPORT_EXPORT / EXPORT_CSV` |
+| Resource | Report R8 belonging to project P1 |
+| Entitlement source | Grant G21 version 4, issued via seat S5 |
+| Validity | Currently valid at command acceptance |
+| Quota | Allowed to reserve up to 200 rows in window Q12 |
+| Operation | O91, representing one export intent |
 
-Chuỗi xử lý có thể diễn ra:
+The execution sequence may proceed as:
 
 ```text
-T1: D301 cho phép tiếp nhận O91; giữ quota và lưu lệnh.
-T2: Quản trị viên thu hồi grant G21, tạo phiên bản trạng thái mới.
-T3: Worker đánh giá lại trước khi chạy O91, tạo D302.
-T4: D302 từ chối vì quyền đã bị thu hồi; O91 không được công bố file.
+T1: D301 allows accepting O91; reserves quota and persists command.
+T2: Admin revokes grant G21, producing a new state version.
+T3: Worker re-evaluates before running O91, producing D302.
+T4: D302 denies because rights were revoked; O91 does not publish a file.
 ```
 
-Hai quyết định khác nhau không nhất thiết là mâu thuẫn. Chúng được đánh giá ở hai thời điểm với dữ liệu khác nhau. Audit cần chứng minh được sự khác biệt đó thay vì chỉ lưu trạng thái grant hiện tại rồi kết luận quyết định cũ sai.
+Two differing decisions are not necessarily contradictory. They were evaluated at different times using different data. Audits must prove that difference rather than storing only current grant state and assuming the old decision was wrong.
 
-Mô hình bài này yêu cầu quyền còn phù hợp khi nhận lệnh, trước thực thi và trước công bố hoặc truy cập kết quả theo từng điểm kiểm soát. Nếu một sản phẩm bảo lưu quyền cho lệnh đã được chấp nhận trước khi thu hồi, cần ghi rõ phiên bản chính sách và lý do ngoại lệ; không để hành vi đó xuất hiện chỉ vì worker bỏ kiểm tra.
+This lesson's model requires entitlements to remain eligible at command acceptance, prior to execution, and prior to result publication or access at each checkpoint. If a product grandfathers commands accepted prior to revocation, record the policy version and exception reason explicitly rather than letting that behavior happen simply because workers skipped checks.
 
-## 4. Các bất biến cần bảo vệ trong audit
+## 4. Audit invariants to protect
 
-Những bất biến dưới đây giúp biến audit thành bằng chứng có thể đối chiếu:
+These invariants turn audits into verifiable evidence:
 
-1. Mọi hiệu lực được bảo vệ phải liên kết được với quyết định cho phép phù hợp tại điểm thực thi mà chính sách yêu cầu.
-2. Quyết định gắn với đúng tenant, actor, chủ thể hưởng quyền, hành động, tài nguyên và nội dung lệnh; không được dùng lại cho yêu cầu khác.
-3. Bản ghi phân biệt rõ dữ kiện đã xác minh, dữ liệu do client khai và dữ liệu chưa xác định.
-4. Audit không tuyên bố nghiệp vụ đã commit nếu transaction tương ứng rollback.
-5. Retry cùng một lần truyền audit không tạo thêm một quyết định nghiệp vụ giả.
-6. Một lần đánh giá lại thực sự tạo quyết định mới, có liên kết đến cùng operation và quyết định trước khi cần.
-7. Bản ghi đã chốt không bị sửa để che lỗi; bổ sung hoặc đính chính bằng sự kiện có quan hệ rõ ràng.
-8. Người đọc audit không được vượt quyền xem dữ liệu của tenant hoặc chủ thể khác.
+1. Every protected effect must link to an appropriate allow decision at the enforcement point required by policy.
+2. Decisions bind to exact tenant, actor, beneficiary, action, resource, and command content; they cannot be reused for another request.
+3. Records clearly distinguish verified facts, client-claimed inputs, and indeterminate facts.
+4. Audits never claim business state committed if the corresponding transaction rolled back.
+5. Retrying the same audit delivery never creates a duplicate fake business decision.
+6. A genuine re-evaluation creates a new decision linked to the same operation and prior decision when needed.
+7. Finalized records are never altered to hide bugs; append or clarify via explicitly linked events.
+8. Audit readers cannot exceed permissions to view data of other tenants or subjects.
 
-Bất biến thứ nhất phải có ranh giới cụ thể. Trong một cơ sở dữ liệu, có thể ràng buộc việc tiếp nhận lệnh và audit trong cùng transaction. Với nhiều dịch vụ hoặc tác động bên ngoài, cần chuỗi liên kết bền vững và đối soát; một lệnh ghi log qua mạng không tự tạo nguyên tử với hiệu lực ở dịch vụ khác.
+The first invariant requires a concrete boundary. Within one database, command acceptance and audit can be bound in the same transaction. Across multiple services or external effects, durable correlation chains and reconciliation are needed; an over-the-network log call does not create atomicity with an effect in another service.
 
-Không cần giả vờ mọi phép tính tạm thời trong một transaction đều là quyết định đã có hiệu lực. Có thể tách **đánh giá tạm thời**, **quyết định được dùng để xử lý** và **kết quả thực thi**. Nếu sản phẩm yêu cầu lưu cả đánh giá bị hủy do rollback, phải thiết kế đường ghi riêng và đánh dấu đúng là chưa được áp dụng.
+There is no need to pretend every intermediate calculation inside a transaction is an effective decision. Separate **tentative evaluation**, **decision used for processing**, and **execution outcome**. If policy requires keeping evaluations aborted by rollback, design a dedicated write path and mark them clearly as unapplied.
 
-## 5. Mô hình bản ghi quyết định
+## 5. Decision record model
 
-Một bản ghi có thể gồm các nhóm thông tin sau:
+A record may consist of the following information groups:
 
-| Nhóm | Trường minh họa | Mục đích |
+| Group | Illustrative fields | Purpose |
 | --- | --- | --- |
-| Định danh | `event_id`, `decision_id`, `operation_id`, `request_id` | Phân biệt lần truyền, lần đánh giá và ý định nghiệp vụ |
-| Ngữ cảnh tin cậy | Tenant đã xác minh, actor, loại xác thực, chủ thể đại diện | Giải thích ai thực sự gọi và thay mặt ai |
-| Mục tiêu | Tính năng, hành động, loại và ID tài nguyên, dự án thực tế | Ràng buộc quyết định với đúng đối tượng |
-| Căn cứ | Grant, nguồn cấp, seat, nhóm, phiên bản và policy | Giải thích quyền đến từ đâu |
-| Dữ kiện | Trạng thái, thời hạn, quota, quan hệ đối tượng và phiên bản | Giải thích các điều kiện đã được kiểm tra |
-| Kết quả | `ALLOW`, `DENY`, `INDETERMINATE`, mã lý do | Phân biệt được cho phép, bị chặn và thiếu căn cứ kết luận |
-| Thực thi | Điểm kiểm soát, kết quả tiếp nhận, commit, rollback hoặc hiệu lực liên quan | Tránh đồng nhất cho phép với hoàn tất |
-| Độ mới | Thời điểm đánh giá, phiên bản nguồn, cache age hoặc snapshot reference | Đánh giá nguy cơ dùng dữ liệu cũ |
-| Lược đồ | `schema_version`, phiên bản bộ đánh giá | Giải mã và đối chiếu về sau |
+| Identifiers | `event_id`, `decision_id`, `operation_id`, `request_id` | Separate delivery attempt, evaluation, and business intent |
+| Trusted context | Verified tenant, actor, auth type, represented subject | Explain who truly called and on whose behalf |
+| Target | Feature, action, resource type and ID, actual project | Bind decision to exact target |
+| Grounds | Grant, source, seat, group, versions, and policy | Explain where the right came from |
+| Facts | States, validity bounds, quota, object relationships, versions | Explain conditions evaluated |
+| Outcome | `ALLOW`, `DENY`, `INDETERMINATE`, reason codes | Separate permitted, blocked, and lacking grounds to conclude |
+| Enforcement | Checkpoint, acceptance outcome, commit, rollback, or related effect | Avoid equating allow with completion |
+| Freshness | Evaluation time, source versions, cache age, or snapshot reference | Assess stale-data exposure |
+| Schema | `schema_version`, evaluator version | Decode and reconcile in the future |
 
-### 5.1. Phân biệt actor và beneficiary
+### 5.1. Separating actor and beneficiary
 
-Actor là người hoặc tiến trình thực hiện yêu cầu. Beneficiary là chủ thể hưởng entitlement. Chúng có thể khác nhau khi một service account chạy tác vụ cho người dùng hoặc một người có ủy nhiệm thao tác thay tổ chức.
+Actor is the person or process making the request. Beneficiary is the subject receiving the entitlement. They differ when a service account runs a task for a user or a delegate acts for an organization.
 
-Bản ghi cần giữ được cả hai và căn cứ đại diện. Nếu chỉ lưu `userId`, sẽ khó biết worker đang dùng quyền riêng hay thực thi một lệnh của người khác.
+Records must preserve both and the delegation basis. Storing only `userId` obscures whether a worker used its own privileges or executed someone else's command.
 
-Tenant trong bản ghi có thẩm quyền phải đến từ ngữ cảnh đã xác minh. Nếu client cố gửi ID tenant B trong lúc chỉ có quyền ở A, ghi nhận đó là giá trị mục tiêu được yêu cầu hoặc dữ liệu chưa tin cậy, không tự ghi sự kiện dưới tenant B như thể người gọi đã có quyền ở đó.
+Authoritative tenant fields in records must come from verified context. If a client tries sending tenant B's ID while having access only in A, record that as the requested target or untrusted input—never log the event under tenant B as if the caller had rights there.
 
-Đối với yêu cầu chưa xác thực hoặc không xác định được tenant, dùng luồng sự kiện ingress hoặc an ninh phù hợp. Không gán tùy tiện một tenant hợp lệ chỉ để điền đủ trường.
+For unauthenticated requests or indeterminate tenants, use appropriate ingress or security event streams. Never arbitrarily assign a valid tenant just to fill required fields.
 
-### 5.2. Mã lý do phải diễn tả được nguyên nhân
+### 5.2. Reason codes must express root causes
 
-Một tập mã lý do có thể gồm:
+A set of reason codes might include:
 
 ```text
 MATCHING_GRANT
@@ -126,19 +126,19 @@ STALE_EVIDENCE
 IDEMPOTENCY_CONFLICT
 ```
 
-Mã máy đọc được giúp thống kê và kiểm thử; phần giải thích có cấu trúc giúp điều tra. Không chỉ lưu một chuỗi tự do dài như `not allowed` hoặc `premium false`.
+Machine-readable codes aid aggregation and testing; structured explanations aid investigation. Never store just an unstructured string like `not allowed` or `premium false`.
 
-Nếu có nhiều nguyên nhân, quy định cách chọn lý do chính và cách lưu các điều kiện liên quan. Một bộ đánh giá dừng ở lỗi đầu tiên không được tuyên bố rằng những điều kiện chưa chạy đều đã đạt.
+When multiple causes exist, define primary reason selection and how related conditions are stored. A short-circuiting evaluator failing on the first error must not claim unexecuted checks passed.
 
-Thông tin chi tiết nội bộ không nhất thiết được trả cho người gọi. Một thông báo từ chối bên ngoài có thể hạn chế chi tiết để tránh tiết lộ tài nguyên khác tenant, trong khi audit dành cho người có quyền điều tra lưu được bằng chứng cần thiết.
+Internal details need not be returned to callers. External denial messages can limit detail to avoid disclosing cross-tenant resources, while audits for authorized investigators retain necessary evidence.
 
-## 6. Lưu bằng chứng nào để giải thích được quyết định cũ?
+## 6. What evidence is needed to explain historical decisions?
 
-### 6.1. Chỉ lưu ID đến dữ liệu có thể sửa là chưa đủ
+### 6.1. Storing only IDs to mutable data is insufficient
 
-Nếu bản ghi chỉ chứa `grant_id = G21`, nhưng G21 đã bị thay đổi ba lần sau đó, việc mở G21 hiện tại không chứng minh dữ liệu tại T1. Cần lưu phiên bản bất biến hoặc một ảnh chụp tối thiểu của các dữ kiện đã dùng.
+If a record contains only `grant_id = G21`, yet G21 changed three times afterward, opening current G21 does not prove the state at T1. Store immutable versions or a minimal snapshot of used facts.
 
-Ví dụ tập bằng chứng cho D301:
+Example evidence set for D301:
 
 ```text
 grant G21 version 4: ACTIVE, EXPORT_CSV, PROJECT P1
@@ -146,36 +146,36 @@ seat S5 version 2: assigned to U17
 membership M8 version 7: ACTIVE in tenant A
 resource R8 version 11: belongs to project P1
 policy entitlement-export version 6
-evaluated_at: thời điểm máy chủ đã dùng để kiểm tra thời hạn
+evaluated_at: server timestamp used for validity checks
 quota window Q12: reservation 200 accepted
 ```
 
-Có thể lưu các nội dung trong kho bằng chứng riêng rồi tham chiếu bằng ID và digest. Digest giúp kiểm tra nội dung có thay đổi hay không khi vẫn còn nội dung để đối chiếu; digest không tự khôi phục một snapshot đã mất.
+Contents can live in a dedicated evidence store referenced by ID and digest. Digests detect tampering when content remains available to verify; digests do not reconstruct a lost snapshot.
 
-Lưu một tham chiếu bất biến cũng chỉ có ích nếu tham chiếu còn truy xuất được trong khoảng thời gian cần điều tra. Thời gian lưu policy, snapshot và các khóa hoặc cơ chế xác minh liên quan phải tương thích với vòng đời bằng chứng.
+Storing an immutable reference also helps only while the reference remains retrievable over the investigation window. Retention of policies, snapshots, and related verification keys/mechanisms must align with evidence lifecycles.
 
-### 6.2. Ghi đúng phép kết hợp quyền
+### 6.2. Recording exact permission combinations
 
-Nếu có nhiều grant, bằng chứng cần cho biết grant nào thực sự tạo ra quyết định và quy tắc kết hợp nào được dùng. Không lưu riêng `feature=true` và `resource=true` rồi làm mất quan hệ giữa chúng.
+If multiple grants exist, evidence must show which grant produced the decision and which combination rule applied. Never store `feature=true` and `resource=true` separately while losing their link.
 
-Ví dụ, G1 cho xuất ở P1 và G2 chỉ cho xem ở P2 không tạo ra quyền xuất ở P2. Audit tốt cần đủ dữ kiện để phát hiện lỗi ghép hai mảnh quyền này, thay vì chỉ ghi rằng đã tìm thấy hai điều kiện đúng ở đâu đó.
+For instance, G1 permitting export on P1 and G2 permitting view on P2 do not yield export rights on P2. Good audits preserve enough facts to catch this splicing bug, rather than merely logging that two conditions held true somewhere.
 
-Không nhất thiết lưu toàn bộ mọi grant trong hệ thống cho một request. Có thể lưu tập được chọn, các điều kiện bắt buộc và bằng chứng giới hạn của tìm kiếm, tùy khả năng tái hiện cần thiết. Nếu không lưu đủ để chứng minh đã xét toàn bộ tập ứng viên, không tuyên bố có thể tái dựng chính xác mọi lý do của kết quả `NO_MATCHING_ENTITLEMENT`.
+You need not snapshot every grant in the system per request. Store the selected set, mandatory conditions, and search-scope evidence matching required reproducibility. Without proving the entire candidate set was inspected, do not claim exact reconstruction of every reason behind `NO_MATCHING_ENTITLEMENT`.
 
-### 6.3. Tái hiện quá khứ khác với đánh giá hiện tại
+### 6.3. Replaying history differs from evaluating current state
 
-Có hai câu hỏi điều tra khác nhau:
+There are two distinct investigative questions:
 
-1. Với policy và dữ kiện tại T1, kết quả D301 có đúng không?
-2. Với policy và dữ kiện hiện tại, cùng ý định đó còn được phép không?
+1. Given policy and facts at T1, was outcome D301 right?
+2. Given current policy and facts, is that same intent still permitted?
 
-Câu hỏi thứ nhất dùng bộ đánh giá, thời điểm và bằng chứng lịch sử phù hợp. Câu hỏi thứ hai tạo một đánh giá mới. Không chạy policy mới lên dữ liệu mới rồi kết luận đó là bằng chứng về quyết định cũ.
+The first question uses the historical evaluator, timestamp, and evidence. The second produces a new evaluation. Never run current policy against current data and treat that as evidence about an old decision.
 
-Nếu một điều kiện phụ thuộc vào nguồn ngoài nhưng không có snapshot hoặc câu trả lời có thể kiểm chứng, audit chỉ nên nêu giới hạn bằng chứng. Không mô tả việc tái hiện là hoàn toàn xác định khi còn thiếu đầu vào.
+If a condition depended on an external source lacking a verifiable snapshot or response, the audit should state evidence limits rather than claiming fully deterministic replay with missing inputs.
 
-## 7. Ví dụ sự kiện có cấu trúc
+## 7. Structured event example
 
-Dưới đây là một sự kiện minh họa tại điểm tiếp nhận lệnh. Các ID và giá trị đều là dữ liệu giả định:
+Below is an illustrative event at command acceptance. All IDs and values are hypothetical:
 
 ```json
 {
@@ -233,33 +233,33 @@ Dưới đây là một sự kiện minh họa tại điểm tiếp nhận lện
 }
 ```
 
-`COMMAND_ACCEPTED` chỉ đúng khi sự kiện và việc tiếp nhận lệnh đã được commit theo thiết kế. Không phát nội dung đó ra ngoài trước commit rồi để transaction rollback sau đó.
+`COMMAND_ACCEPTED` is accurate only once the event and command acceptance have committed per design. Never publish that externally before commit and let the transaction roll back later.
 
-`command_fingerprint` phải được tính trên nội dung nghiệp vụ đã chuẩn hóa ở máy chủ, chẳng hạn tenant, chủ thể, hành động, tài nguyên, bộ lọc và giới hạn dòng. Không dùng một digest do client tự gửi làm bằng chứng nội dung đã được ràng buộc.
+`command_fingerprint` must be computed server-side from canonicalized business contents such as tenant, subject, action, resource, filter, and row limit. Never accept a client-supplied digest as proof of bound content.
 
-Nếu sau đó worker bị chặn do thu hồi quyền, tạo D302 ở checkpoint tương ứng và liên kết O91. Không sửa D301 từ `ALLOW` thành `DENY` để làm lịch sử trông nhất quán với trạng thái hiện tại.
+If the worker is later blocked due to revocation, emit D302 at the corresponding checkpoint linked to O91. Never mutate D301 from `ALLOW` to `DENY` to make history look consistent with current state.
 
-## 8. Ranh giới transaction: không ghi sai về commit và rollback
+## 8. Transaction boundaries: never lie about commits and rollbacks
 
-### 8.1. Cho phép và tiếp nhận lệnh trong cùng cơ sở dữ liệu
+### 8.1. Allowing and accepting commands within the same database
 
-Với một thao tác được bảo vệ, transaction có thể cùng lưu:
+For a protected operation, a single transaction can persist together:
 
 ```text
-quyết định cuối cùng tại checkpoint
-+ operation hoặc thay đổi nghiệp vụ
-+ reservation quota nếu có
-+ audit event cục bộ
-+ outbox để chuyển audit và lệnh xử lý sang hệ thống khác
+final decision at checkpoint
++ operation or business mutation
++ quota reservation if applicable
++ local audit event
++ outbox to forward audit and processing commands externally
 ```
 
-Nếu một bước bắt buộc thất bại, toàn bộ transaction rollback. Nhờ vậy, không có operation đã commit nhưng thiếu bằng chứng tiếp nhận bắt buộc, và không có sự kiện đã chốt nói rằng operation được tiếp nhận trong khi nó chưa tồn tại.
+If any mandatory step fails, the entire transaction rolls back. Thus, no committed operation lacks mandatory acceptance evidence, and no finalized event claims an operation was accepted when it does not exist.
 
-Điều này yêu cầu mọi đường tạo hiệu lực đều đi qua cơ chế tương ứng. Một endpoint quản trị hoặc công cụ sửa dữ liệu đi vòng transaction sẽ làm mất bảo đảm; cần kiểm soát các đường đó bằng quyền, quy trình và đối soát thích hợp.
+This requires every effect-producing path to use the same mechanism. An admin endpoint or data-fix tool bypassing the transaction breaks guarantees; govern those paths with appropriate permissions, workflows, and reconciliation.
 
-### 8.2. Từ chối không được vô tình rollback luôn audit
+### 8.2. Denials must not accidentally roll back audits
 
-Một lỗi phổ biến là:
+A common mistake:
 
 ```java
 @Transactional
@@ -269,15 +269,15 @@ public void exportReport(...) {
 }
 ```
 
-Nếu ngoại lệ làm transaction rollback, bản ghi từ chối cũng mất. API có thể trả lỗi đúng nhưng audit không còn bằng chứng.
+If the exception triggers transaction rollback, the denial record vanishes too. The API may return the right error while audits lose all evidence.
 
-Một cách xử lý là trả một kết quả miền như `DeniedResult`, commit transaction chỉ chứa bằng chứng từ chối, rồi để tầng HTTP chuyển kết quả thành response sau khi transaction hoàn tất. Không phát sinh thay đổi nghiệp vụ trong nhánh này.
+One approach is returning a domain result like `DeniedResult`, committing a transaction holding only denial evidence, and letting the HTTP layer map the result to a response after transaction completion. No business mutation occurs in this branch.
 
-Một cách khác là đường ghi bền vững độc lập cho sự kiện từ chối, nhưng phải hiểu ranh giới commit và tránh giữ khóa nghiệp vụ không cần thiết khi chờ ghi. Không chỉ thêm một annotation transaction mới rồi giả định mọi rủi ro kết nối, khóa và lỗi ghi đã được giải quyết.
+Another approach is a separate durable write path for denial events, provided commit boundaries are understood and unnecessary business locks are avoided while writing. Do not simply slap on a new transaction annotation and assume connection, locking, and write-failure risks are solved.
 
-### 8.3. Lỗi hạ tầng khác với từ chối do policy
+### 8.3. Infrastructure failures differ from policy denials
 
-Nếu nguồn entitlement không truy cập được, hệ thống không biết chắc người dùng thiếu quyền. Có thể ghi:
+If the entitlement source is unreachable, the system does not know for sure whether the user lacks rights. It can record:
 
 ```text
 policy_decision = INDETERMINATE
@@ -285,23 +285,23 @@ reason = POLICY_SOURCE_UNAVAILABLE
 enforcement_outcome = REQUEST_BLOCKED
 ```
 
-Trong mô hình xuất dữ liệu nhạy cảm của bài, không có bằng chứng đủ mới thì không tạo hiệu lực được bảo vệ. Nhưng audit vẫn phải phân biệt lỗi thiếu dữ kiện với kết quả `DENY` đã xác định. Nếu gộp chúng, một sự cố hạ tầng dễ bị hiểu nhầm là hành vi lạm dụng hoặc cấu hình quyền sai.
+In this lesson's sensitive data export model, lacking sufficiently fresh evidence prevents protected effects. Yet audits must distinguish missing-fact errors from confirmed `DENY` outcomes. Conflating them makes an infrastructure outage look like abuse or misconfigured permissions.
 
-Nếu cả nơi lưu audit bắt buộc cũng không ghi được, không thể vừa cho phép hiệu lực vừa tuyên bố có bằng chứng đầy đủ. Với checkpoint yêu cầu audit nguyên tử, transaction phải không commit hiệu lực; dùng kênh giám sát sự cố phù hợp và không báo rằng audit đã lưu thành công khi chưa có xác nhận.
+If mandatory audit storage itself cannot be written, you cannot both allow the effect and claim complete evidence. At checkpoints requiring atomic auditing, the transaction must not commit the effect; use incident monitoring channels and never report audit persistence succeeded without confirmation.
 
-### 8.4. Đánh giá cho phép nhưng transaction bị hủy
+### 8.4. Evaluation returns allow, yet transaction aborts
 
-Một phép đánh giá có thể trả `ALLOW` trong bộ nhớ, sau đó ghi quota hoặc operation thất bại. Khi đó chưa có một quyết định tiếp nhận đã commit.
+An evaluation may return `ALLOW` in memory, after which writing quota or operation fails. No committed acceptance decision exists yet.
 
-Nếu cần ghi lại diễn biến này, tầng điều phối sau khi transaction đã rollback có thể lưu sự kiện `EVALUATION_ABORTED` hoặc `ENFORCEMENT_FAILED`, gắn với request hoặc operation dự kiến. Sự kiện phải nói rõ không có hiệu lực nghiệp vụ được xác nhận, thay vì ghi `COMMAND_ACCEPTED`.
+If recording that sequence is required, an outer coordinator after rollback can persist `EVALUATION_ABORTED` or `ENFORCEMENT_FAILED` linked to the request or intended operation. The event must clarify no business effect was confirmed rather than recording `COMMAND_ACCEPTED`.
 
-Không giữ một bản ghi cho phép trước transaction nghiệp vụ rồi coi đó là chứng cứ nghiệp vụ đã hoàn tất. Hai commit độc lập có thể nằm ở hai phía của một sự cố process.
+Do not persist an allow record prior to the business transaction and treat it as evidence of a completed business action. Two separate commits can sit on opposite sides of a process crash.
 
-## 9. Mã giả Java cho quyết định và audit cục bộ
+## 9. Java pseudocode for local decisions and auditing
 
-Ví dụ sau nhận một lệnh xuất, đánh giá quyền và lưu kết quả trong cùng cơ sở dữ liệu. Tenant và actor đã được xác thực trước khi vào hàm. Mô hình dùng khóa điều phối quyền theo tenant; các đường sửa dữ liệu ảnh hưởng đến quyết định phải tuân thủ cùng giao thức hoặc một cơ chế phiên bản tương đương.
+The example below accepts an export command, evaluates permissions, and persists outcomes within one database. Tenant and actor are already authenticated prior to entry. The model uses a tenant-level authorization coordination lock; paths modifying decision-affecting data must adhere to the same protocol or an equivalent versioning mechanism.
 
-Đây là mã giả mô tả ranh giới nghiệp vụ, không phải lớp Java hoàn chỉnh:
+This is pseudocode illustrating business boundaries, not a complete Java class:
 
 ```java
 @Transactional
@@ -311,8 +311,8 @@ public ExportStartResult decideAndAccept(
     authorizationGuard.lockTenant(ctx.tenantId());
 
     var facts = evidence.captureWithinTenant(ctx, command);
-    // Có phiên bản grant, membership, seat, tài nguyên và policy.
-    // Không tìm thấy hoặc không đủ dữ kiện cũng là đầu vào có cấu trúc.
+    // Includes grant, membership, seat, resource, and policy versions.
+    // Missing or insufficient facts are also structured inputs.
     var candidate = policy.evaluate(
         facts, command.action(), clock.instant()
     );
@@ -326,7 +326,7 @@ public ExportStartResult decideAndAccept(
             "REQUEST_BLOCKED", null
         );
         auditOutbox.appendDecisionRecorded(decisionId);
-        return result; // Không ném lỗi làm mất audit từ chối.
+        return result; // Do not throw to avoid rolling back denial audit.
     }
 
     var existing = operations.findByKeyForUpdate(
@@ -380,197 +380,197 @@ public ExportStartResult decideAndAccept(
 }
 ```
 
-Những giả định cần thực hiện trong hệ thống thật:
+Assumptions required in production systems:
 
-- Kết quả trả về chỉ được chuyển thành response sau khi transaction commit thành công.
-- `candidate` chưa phải quyết định tiếp nhận đã chốt. Các hàm ghi audit lưu kết quả cuối ở checkpoint; nhánh hết quota phải thể hiện việc entitlement phù hợp nhưng điều kiện ngân sách đã chặn lệnh.
-- `facts` giữ được phiên bản và dữ kiện đã dùng. Nó không chỉ là các ID trỏ đến hàng có thể sửa tùy ý.
-- Các thao tác có điều kiện và unique constraint bảo vệ idempotency, reservation và liên kết operation. Việc `find` trước khi `create` không tự chống được tranh chấp.
-- Quyền xem operation cũ vẫn được kiểm tra. Nếu nhánh này từ chối, triển khai cần đưa kết quả về cùng cơ chế audit có cấu trúc, thay vì để một ngoại lệ chưa được xử lý làm mất bằng chứng.
-- Không ghi raw token, toàn bộ dữ liệu báo cáo hoặc request body không kiểm soát vào `decisionAudit`.
-- Outbox chỉ được phát sau commit. Consumer nhận lại cùng event không tạo một decision mới.
-- Mã ví dụ chỉ xử lý checkpoint tiếp nhận. Worker phải tạo quyết định của checkpoint riêng theo chính sách.
+- Returned results are mapped to HTTP responses only after the transaction commits cleanly.
+- `candidate` is not yet a finalized acceptance decision. Audit writers record final checkpoint outcomes; quota-exhausted branches must show entitlement matched yet budget constraints blocked the command.
+- `facts` capture used versions and facts, not merely IDs pointing to freely mutable rows.
+- Conditional updates and unique constraints protect idempotency, reservations, and operation links. Doing `find` before `create` does not by itself prevent contention.
+- Permission to view old operations is still checked. If this branch denies, route the outcome through the same structured audit mechanism rather than letting an unhandled exception lose evidence.
+- Never write raw tokens, full report contents, or unconstrained request bodies into `decisionAudit`.
+- Outbox publishes only after commit. Consumers receiving duplicate events do not mint new decisions.
+- Example code covers only the acceptance checkpoint. Workers must create decisions at their own checkpoints per policy.
 
-Nếu dùng ngoại lệ cho lỗi nội bộ làm rollback, tầng ngoài có thể ghi sự kiện xử lý bị hủy qua đường riêng. Nó không được sửa một sự kiện đã commit để giả định đã rollback, hoặc ngược lại.
+If internal error exceptions trigger rollback, an outer layer can record an aborted-processing event via a separate path. It must never edit a committed event to pretend it rolled back, or vice versa.
 
-## 10. Retry, idempotency và chuỗi quyết định trong tác vụ nền
+## 10. Retries, idempotency, and decision chains in background tasks
 
-### 10.1. Mỗi định danh có một nhiệm vụ
+### 10.1. Each identifier has one job
 
-| Định danh | Ý nghĩa | Điều không nên làm |
+| Identifier | Meaning | What not to do |
 | --- | --- | --- |
-| `request_id` | Một lần vào hệ thống | Dùng nó làm định danh duy nhất của ý định qua mọi retry |
-| `operation_id` | Ý định nghiệp vụ bền vững | Tạo mới chỉ vì worker nhận lại thông điệp |
-| `decision_id` | Một lần đánh giá có nội dung xác định | Dùng lại ID khi đã đánh giá bằng dữ kiện mới |
-| `event_id` | Một sự kiện audit đã được hình thành | Đổi ID mỗi lần phát lại cùng sự kiện |
-| `delivery_attempt_id` | Một lần vận chuyển sự kiện nếu cần theo dõi | Coi mỗi lần vận chuyển là một quyết định mới |
+| `request_id` | A single entry into the system | Use as the unique intent ID across all retries |
+| `operation_id` | Durable business intent | Mint a new one simply because a worker re-received a message |
+| `decision_id` | One evaluation with specific inputs | Reuse the ID when re-evaluating with new facts |
+| `event_id` | One formed audit event | Change the ID on each replay of the same event |
+| `delivery_attempt_id` | One transport attempt if tracking is needed | Treat every delivery attempt as a new decision |
 
-Cùng một operation có thể có nhiều decision hợp lệ: khi nhận lệnh, trước chạy, trước công bố và khi tải. Cùng một decision có thể được vận chuyển nhiều lần đến kho audit, nhưng đó vẫn là một sự kiện nguồn.
+The same operation can legitimately have multiple decisions: at acceptance, before execution, before publishing, and on download. The same decision can be transported multiple times to the audit store, yet remains one source event.
 
-Một retry HTTP có thể cần kiểm tra quyền hiện tại trước khi trả operation cũ. Nếu thực sự đánh giá lại, ghi decision mới với outcome `EXISTING_OPERATION_RETURNED` hoặc kết quả bị chặn tương ứng; không ghi rằng operation vừa được tạo lần nữa.
+An HTTP retry may need to check current permissions before returning an old operation. If actually re-evaluating, write a new decision with outcome `EXISTING_OPERATION_RETURNED` or the corresponding blocked outcome; never record that the operation was just newly created again.
 
-### 10.2. Ràng buộc quyết định với ý định và checkpoint
+### 10.2. Binding decisions to intents and checkpoints
 
-Không cho worker nhận một `decision_id` có kết quả `ALLOW` rồi dùng cho mọi việc. Cần kiểm tra nó liên quan đến đúng operation, tài nguyên, chủ thể, hành động và checkpoint.
+Never let a worker accept any `decision_id` with `ALLOW` and use it for anything. Verify it relates to the exact operation, resource, subject, action, and checkpoint.
 
-Một quyết định cho phép tiếp nhận không tự là quyết định cho phép công bố file sau ba giờ. Một quyết định cho export giới hạn 200 dòng cũng không cho phép worker đổi bộ lọc để xuất toàn bộ tenant.
+An acceptance-time allow decision is not a decision allowing file publication three hours later. A decision permitting a 200-row export also does not allow the worker to change filters and export the whole tenant.
 
-Thông điệp hàng đợi nên tham chiếu operation bền vững. Worker đọc binding từ nguồn máy chủ, tạo đánh giá mới nếu chính sách yêu cầu và liên kết quyết định trước bằng các trường quan hệ thích hợp.
+Queue messages should reference the durable operation. Workers read bindings from server sources, create new evaluations if policy demands, and link prior decisions via appropriate relational fields.
 
-### 10.3. Không dùng thời điểm nhận sự kiện làm toàn bộ thứ tự nghiệp vụ
+### 10.3. Do not use event arrival time as total business ordering
 
-Trong hệ thống phân tán, sự kiện có thể đến kho audit sai thứ tự. Có thể nhận sự kiện hoàn tất trước sự kiện tiếp nhận do độ trễ vận chuyển.
+In distributed systems, events can reach the audit store out of order. A completion event may arrive before an acceptance event due to transport lag.
 
-Cần phân biệt `evaluated_at`, `recorded_at`, thời điểm hiệu lực và `ingested_at`. Sử dụng phiên bản nguồn, trình tự theo operation hoặc quan hệ nhân quả để ghép chuỗi. Đồng hồ của hai dịch vụ không tạo một thứ tự tổng tuyệt đối chỉ vì cùng lưu timestamp UTC.
+Separate `evaluated_at`, `recorded_at`, effective time, and `ingested_at`. Use source versions, per-operation sequences, or causal links to assemble chains. Clocks of two services do not create a strict total order merely by storing UTC timestamps.
 
-Một trường sequence chỉ có ý nghĩa khi biết phạm vi và cơ chế cấp nó. Sequence theo từng operation không chứng minh thứ tự toàn hệ thống; sequence trong kho nhận chỉ cho biết thứ tự nhận.
+A sequence field is meaningful only when its scope and issuer are known. Per-operation sequences do not prove system-wide ordering; sequences in the receiving store indicate only ingestion order.
 
-### 10.4. Liên kết với hiệu lực bên ngoài
+### 10.4. Linking to external effects
 
-Nếu worker tạo file trong kho đối tượng hoặc một dịch vụ khác cấp quyền sử dụng, transaction cục bộ không bao trùm các hệ thống đó. Audit cần liên kết lệnh đã commit, định danh thực thi bên ngoài, kết quả đã xác minh và quyết định tại điểm công bố.
+If a worker creates files in object storage or another service provisions access, local transactions do not cover those external systems. Audits need to link committed commands, external execution identifiers, verified results, and publish-point decisions.
 
-Timeout nghĩa là chưa biết kết quả trong nhiều tình huống. Ghi `OUTCOME_UNKNOWN` hoặc trạng thái tương đương khi phù hợp, tiếp tục đối soát theo cùng định danh và không tự biến thành “không có hiệu lực” để tạo thao tác mới.
+Timeouts mean unknown outcomes in many scenarios. Record `OUTCOME_UNKNOWN` or equivalent state when appropriate, keep reconciling under the same identifier, and never assume "no effect occurred" to spawn a new operation.
 
-Đối với file, nội dung trung gian cần được giữ riêng tư cho đến khi có quyết định công bố hợp lệ. Audit nói “không công bố” sẽ không có giá trị bảo vệ nếu một URL công khai đã được phát trước đó.
+For files, intermediate contents must stay private until a valid publish decision occurs. An audit saying "not published" offers zero protection if a public URL was already emitted beforehand.
 
-## 11. Bảo vệ tính toàn vẹn và quyền truy cập audit
+## 11. Protecting audit integrity and access permissions
 
-### 11.1. Append-only cần được bảo đảm bằng nhiều lớp
+### 11.1. Append-only requires layered enforcement
 
-Thiết kế ứng dụng có thể chỉ cho thêm sự kiện, không cho sửa hoặc xóa qua API thông thường. Tài khoản ghi của ứng dụng nên được giới hạn phù hợp và tách khỏi quyền quản trị dữ liệu audit.
+Application design can permit only appending events, disallowing updates or deletes via regular APIs. Application writer accounts should be appropriately restricted and separated from audit data administration privileges.
 
-Tuy nhiên, gọi một bảng là append-only không tự ngăn quản trị viên cơ sở dữ liệu sửa dữ liệu. Mức bảo đảm cao hơn có thể cần kho lưu trữ có cơ chế bảo vệ bất biến, tách miền quản trị, bản sao độc lập và khả năng phát hiện thay đổi.
+However, calling a table append-only does not stop database administrators from altering data. Higher assurance may require storage with immutability protections, separation of admin domains, independent replicas, and tamper-detection capabilities.
 
-Digest, chuỗi liên kết hoặc chữ ký có thể hỗ trợ phát hiện sửa nội dung nếu cơ chế tạo, khóa và điểm kiểm chứng được bảo vệ. Chúng không tự chứng minh dữ liệu đầu vào là thật, không ngăn một dịch vụ có quyền ký ghi bằng chứng giả và không tự phát hiện mọi sự kiện bị bỏ sót.
+Digests, hash chains, or signatures help detect content tampering if generation, keys, and verification anchors are protected. They do not prove input data was truthful, stop an authorized signing service from writing false evidence, or automatically detect omitted trailing events.
 
-Muốn phát hiện xóa đuôi một chuỗi sự kiện, cần điểm kiểm chứng hoặc bản sao nằm ngoài phạm vi mà bên có thể sửa chuỗi kiểm soát. Không chỉ lưu cả chuỗi và mọi bằng chứng kiểm chứng trong cùng một nơi có thể bị sửa tùy ý rồi tuyên bố chống sửa tuyệt đối.
+Detecting truncation of an event chain requires verification checkpoints or replicas outside the control of parties able to edit the chain. Never store both the chain and all verification proofs in one arbitrarily editable place and claim absolute tamper-proofing.
 
-### 11.2. Nguồn gửi phải được xác minh
+### 11.2. Event emitters must be verified
 
-Kho audit không nên tin `actor_id`, `tenant_id` hoặc `decision = ALLOW` chỉ vì chúng có đúng định dạng JSON. Cần xác thực dịch vụ gửi, giới hạn loại sự kiện nó được phát và giữ được provenance của sự kiện.
+The audit store must not trust `actor_id`, `tenant_id`, or `decision = ALLOW` merely because JSON syntax is valid. Authenticate emitting services, restrict event types they may emit, and retain event provenance.
 
-Những dữ kiện đến từ request như lý do tự khai hoặc target ID cần có giới hạn độ dài và xử lý an toàn. Dùng trường dữ liệu có cấu trúc, không nối chuỗi thiếu kiểm soát thành dòng log để tránh giả mạo hình thức sự kiện hoặc chèn thêm dòng.
+Request-derived inputs such as self-reported reasons or target IDs need length limits and safe handling. Use structured data fields rather than concatenating unchecked strings into log lines, preventing event-format spoofing or line injection.
 
-### 11.3. Đọc audit cũng cần quyền theo đối tượng
+### 11.3. Reading audits also requires object-level authorization
 
-Audit thường chứa định danh người dùng, tài nguyên, quan hệ nhóm và thông tin sử dụng. Người hỗ trợ một tenant không tự có quyền tìm kiếm mọi tenant hoặc mọi lịch sử thanh toán và giấy phép.
+Audits often contain user identifiers, resources, group relationships, and usage details. Support staff for one tenant do not automatically get permission to search all tenants or all billing and license histories.
 
-Các chức năng tìm kiếm, xuất audit, xem snapshot và theo liên kết event cần kiểm tra phạm vi nhất quán. Không chỉ lọc danh sách chính rồi cho mở `event_id` bất kỳ bằng một endpoint khác.
+Search, audit export, snapshot viewing, and event-link traversal must all enforce consistent scope checks. Do not filter only the main list while letting another endpoint open any arbitrary `event_id`.
 
-Với quyền điều tra đặc biệt, xác định phạm vi, mục đích, thời hạn và dấu vết sử dụng thích hợp. Đặc quyền đọc audit không tự cho phép sửa grant hoặc ghi đè kết quả nghiệp vụ.
+For special investigation roles, define scope, purpose, expiration, and appropriate access trails. Audit-read privileges must not automatically permit editing grants or overriding business outcomes.
 
-## 12. Giữ bằng chứng hữu ích mà không thu thập quá mức
+## 12. Retaining useful evidence without over-collecting
 
-Không cần lưu nội dung báo cáo, toàn bộ hồ sơ cá nhân hay bí mật xác thực để chứng minh một quyết định entitlement. Ưu tiên định danh ổn định, các thuộc tính thật sự tham gia quyết định và snapshot tối thiểu phù hợp.
+There is no need to store report contents, full personal profiles, or authentication secrets to prove an entitlement decision. Favor stable identifiers, attributes genuinely participating in decisions, and minimal appropriate snapshots.
 
-Không ghi vào audit:
+Never log into audits:
 
 ```text
-access token hoặc refresh token nguyên vẹn
-mật khẩu và khóa bí mật
-toàn bộ nội dung file chỉ để chứng minh quyền xuất
-dữ liệu phương tiện thanh toán không cần cho quyết định
-request body không giới hạn do client tự cung cấp
+raw access tokens or refresh tokens
+passwords and secret keys
+entire file contents just to prove export permissions
+payment instrument details unnecessary for the decision
+unbounded client-supplied request bodies
 ```
 
-Nếu dùng mã hóa định danh hoặc mã giả danh, cơ chế đối chiếu phải được kiểm soát để người có thẩm quyền vẫn điều tra được. Một hash đơn giản của dữ liệu dễ đoán không tự biến dữ liệu thành vô danh.
+If using encrypted identifiers or pseudonyms, lookup mechanisms must remain controlled so authorized investigators can still investigate. Simply hashing predictable data does not automatically anonymize it.
 
-Thời gian lưu cần được xác định theo mục đích điều tra và yêu cầu thực tế của hệ thống. Policy, snapshot, mapping định danh và sự kiện cần có vòng đời tương thích; giữ event mười năm nhưng xóa bằng chứng sau một ngày sẽ làm giảm khả năng giải thích.
+Retention periods must match investigative goals and real system needs. Policies, snapshots, identifier mappings, and events need compatible lifecycles; keeping events for ten years while deleting evidence after one day degrades explainability.
 
-Không sửa sự kiện cũ để thêm một cách hiểu mới mà không để lại dấu vết. Có thể thêm sự kiện đính chính hoặc bổ sung, tham chiếu sự kiện gốc và nêu rõ ai thực hiện, vì sao và nội dung nào được làm rõ.
+Never alter old events to insert a new interpretation without leaving a trace. Append correction or supplemental events referencing the original event and stating who did it, why, and what was clarified.
 
-## 13. Chống mất sự kiện và đối soát tính đầy đủ
+## 13. Preventing event loss and reconciling completeness
 
-### 13.1. Outbox giúp bền vững, không tự tạo xử lý đúng một lần
+### 13.1. Outbox provides durability, not automatic exactly-once processing
 
-Trong mô hình cục bộ, outbox commit cùng audit event và operation. Một tiến trình chuyển tiếp có thể gửi nhiều lần; kho nhận cần chống trùng bằng định danh sự kiện nguồn trong phạm vi nguồn phù hợp.
+In a local model, the outbox commits alongside the audit event and operation. A forwarder may send multiple times; the receiving store must deduplicate by source event ID within the appropriate source scope.
 
-Nếu consumer đã ghi sự kiện rồi bị ngắt trước khi xác nhận, lần nhận lại phải tìm về sự kiện đó. Không tạo event mới chỉ để tránh lỗi unique, vì như vậy số liệu quyết định sẽ bị phóng đại.
+If a consumer persists an event and disconnects before acknowledging, re-deliveries must resolve to that same event. Never generate a new event ID just to dodge unique errors, or decision metrics will be inflated.
 
-Cần theo dõi trạng thái chưa chuyển, số lần thử, độ trễ và sự kiện không xử lý được. Một hàng outbox tồn tại chưa có nghĩa đội điều tra đã thấy nó ở kho tập trung.
+Monitor pending backlogs, retry counts, lag, and dead-lettered events. An outbox row existing does not mean investigators can already see it in the central store.
 
-### 13.2. Đối soát hai chiều
+### 13.2. Bidirectional reconciliation
 
-Có thể kiểm tra các quan hệ sau:
+Check relationships like:
 
 ```text
-Operation đã tiếp nhận
-  → có decision chấp nhận tương ứng đã commit
-  → có scope binding và quota reservation phù hợp nếu cần
+Accepted operation
+  → has a matching committed acceptance decision
+  → has matching scope binding and quota reservation if needed
 
-Hiệu lực đã công bố
-  → có decision hợp lệ ở checkpoint công bố
-  → liên kết đúng operation và dữ liệu thực thi
+Published effect
+  → has a valid decision at the publish checkpoint
+  → links to the exact operation and execution data
 
-Decision có outcome COMMAND_ACCEPTED
-  → tìm được operation tương ứng
+Decision with outcome COMMAND_ACCEPTED
+  → locates a matching operation
 
-Audit event cục bộ
-  → được chuyển đến kho nhận hoặc có trạng thái chờ, lỗi rõ ràng
+Local audit event
+  → delivered to central store or in clear pending/failed state
 ```
 
-Một sự kiện thiếu ở kho tập trung có thể là chậm vận chuyển, không phải chưa được tạo. Ngược lại, có outbox nhưng dữ liệu nguồn sai vẫn không phải audit đúng. Đối soát phải phân biệt các lớp này.
+An event missing from the central store may mean delivery lag rather than never created. Conversely, having an outbox row with wrong source data is still not a valid audit. Reconciliation must separate these layers.
 
-Không chỉ đối soát các sự kiện `ALLOW`. Việc mất nhiều sự kiện từ chối có thể che quá trình dò ID, thử phạm vi hoặc tấn công quota. Vì không có một operation thành công để đối chiếu, cần cơ chế theo dõi đường ghi từ chối và các tín hiệu tiếp nhận độc lập phù hợp.
+Do not reconcile only `ALLOW` events. Dropping many denial events can hide ID enumeration, scope probing, or quota attacks. Because there is no successful operation to cross-check against, monitor denial write paths and independent ingress signals appropriately.
 
-### 13.3. Không để audit bị quá tải bởi đầu vào tùy ý
+### 13.3. Prevent audits from being overwhelmed by arbitrary inputs
 
-Kẻ lạm dụng có thể gửi nhiều yêu cầu sai để làm đầy kho audit hoặc gây tranh chấp tài nguyên. Cần giới hạn kích thước sự kiện, kiểm soát tốc độ ở điểm phù hợp, phân bổ tài nguyên và theo dõi độ trễ.
+Abusers can flood invalid requests to fill audit storage or cause resource contention. Bound event sizes, rate-limit at appropriate points, allocate resources, and track latency.
 
-Không âm thầm lấy mẫu những sự kiện quyết định bắt buộc rồi vẫn tuyên bố đã lưu đầy đủ. Có thể lấy mẫu log chẩn đoán hoặc gộp tín hiệu lưu lượng theo một chính sách riêng, nhưng phải phân biệt với bằng chứng nghiệp vụ cần giữ cho từng quyết định.
+Never silently sample mandatory decision events while claiming complete retention. Diagnostic logs or traffic signals may be sampled under a separate policy, yet must stay distinct from business evidence required for every decision.
 
-Metric không nên dùng các giá trị tùy ý như toàn bộ `resource_id` do client gửi làm nhãn không giới hạn. Giữ thông tin chi tiết trong sự kiện có kiểm soát và dùng các chiều tổng hợp phù hợp để phát hiện xu hướng.
+Metrics should not use arbitrary values like raw client-sent `resource_id` as unbounded labels. Keep granular details in controlled events and use appropriate aggregate dimensions to spot trends.
 
-## 14. Kiểm thử audit bằng tình huống tấn công và lỗi
+## 14. Testing audits with attack and failure scenarios
 
-Kiểm thử cần kiểm tra cả bản ghi nguồn, vận chuyển và liên kết đến hiệu lực, thay vì chỉ tìm xem có một dòng log xuất hiện hay không.
+Tests must inspect source records, transport, and links to effects, rather than merely checking whether a log line appeared.
 
-| Tình huống | Cách tạo tình huống | Bằng chứng cần có |
+| Scenario | Setup | Evidence required |
 | --- | --- | --- |
-| Cho phép bình thường | U17 xuất R8 trong phạm vi G21 | Đúng tenant, actor, grant version, policy, operation và quota |
-| Vượt phạm vi | Đổi R8 sang báo cáo P2 | `DENY` có căn cứ phù hợp; không tạo hiệu lực hoặc lộ tài nguyên ngoài quyền |
-| Giả tenant | Gửi tenant B khi chỉ có quyền ở A | Không ghi tenant B như ngữ cảnh đã được xác minh |
-| Giả dữ liệu quyền | Gửi `isPremium=true` hoặc grant version tự khai | Dữ kiện được quyết định từ nguồn máy chủ; đầu vào tự khai không trở thành chứng cứ tin cậy |
-| Thu hồi sau tiếp nhận | D301 cho phép rồi G21 bị thu hồi trước worker | D302 mới, liên kết cùng operation và nêu dữ kiện thay đổi |
-| Nguồn policy lỗi | Làm nguồn entitlement không truy cập được | Phân biệt `INDETERMINATE` với thiếu entitlement đã được xác định |
-| Audit ghi lỗi | Gây lỗi ghi audit trong transaction tiếp nhận | Không commit hiệu lực yêu cầu audit bắt buộc; không báo ghi thành công |
-| Từ chối có rollback | Chạy nhánh bị chặn của service | Sự kiện từ chối vẫn tồn tại theo thiết kế, không mất do ngoại lệ |
-| Lỗi sau đánh giá allow | Gây lỗi trước commit operation | Không có sự kiện đã chốt tuyên bố tiếp nhận thành công |
-| Gửi lại HTTP | Cùng key và nội dung sau timeout | Cùng operation; audit nói đúng là trả kết quả cũ hoặc đánh giá lại |
-| Đổi nội dung giữ key | Đổi report hoặc giới hạn dòng | Có kết quả xung đột, không dùng decision cũ cho ý định mới |
-| Outbox phát lại | Gửi cùng event nhiều lần | Một event nguồn trong kho nhận, không tăng số decision giả |
-| Đánh giá lại thật | Dùng policy hoặc facts mới cho cùng operation | Decision ID mới, có phiên bản và quan hệ rõ ràng |
-| Sự kiện sai thứ tự | Chuyển hoàn tất trước tiếp nhận | Ghép được theo quan hệ, không kết luận chỉ từ thứ tự nhận |
-| Rò rỉ dữ liệu audit | Người tenant A mở event của B | Bị chặn ở cả API danh sách, chi tiết, snapshot và xuất |
-| Sửa bằng chứng | Thay snapshot hoặc sự kiện trong môi trường thử | Cơ chế kiểm chứng phát hiện trong phạm vi bảo đảm đã thiết kế |
-| Log injection | Gửi trường lý do có xuống dòng và nội dung giống event | Dữ liệu được giới hạn và biểu diễn có cấu trúc, không tạo sự kiện giả |
-| Đọc sau khi đổi grant | Sửa G21 rồi điều tra D301 | Vẫn truy xuất được phiên bản hoặc snapshot tại lúc quyết định |
-| Bằng chứng hết hạn | Mô phỏng snapshot đã bị xóa | Công cụ nêu giới hạn, không tuyên bố tái hiện đầy đủ |
+| Normal allow | U17 exports R8 under G21 scope | Exact tenant, actor, grant version, policy, operation, and quota |
+| Out of scope | Switch R8 to a P2 report | `DENY` with matching grounds; no effect created or out-of-scope resource leaked |
+| Spoofed tenant | Send tenant B while having rights only in A | Tenant B not recorded as verified context |
+| Spoofed entitlement data | Send `isPremium=true` or self-declared grant version | Facts determined from server sources; self-declared inputs never become trusted evidence |
+| Revoked after acceptance | D301 allows then G21 revoked before worker runs | New D302 linked to same operation citing changed facts |
+| Policy source failure | Make entitlement source unreachable | Distinguishes `INDETERMINATE` from confirmed missing entitlement |
+| Audit write failure | Inject audit write failure in acceptance transaction | Does not commit effects needing mandatory audit; does not report write success |
+| Denial with rollback | Execute blocked service branch | Denial event persists per design, not lost to exceptions |
+| Failure after allow evaluation | Inject failure before operation commit | No finalized event claiming successful acceptance |
+| HTTP retry | Same key and payload after timeout | Same operation; audit accurately says old result returned or re-evaluated |
+| Changed payload same key | Change report or row limit | Conflict outcome; old decision not used for new intent |
+| Outbox replay | Send same event multiple times | One source event in receiving store; no inflated decision counts |
+| Genuine re-evaluation | Use new policy or facts for same operation | New decision ID with clear versions and links |
+| Out-of-order events | Deliver completion before acceptance | Correlates by links rather than concluding solely from arrival order |
+| Audit data leak | Tenant A user opens tenant B event | Blocked across list, detail, snapshot, and export APIs |
+| Evidence tampering | Alter snapshot or event in test environment | Verification catches tampering within designed guarantees |
+| Log injection | Send reason field with newlines resembling an event | Input bounded and structured; no forged event created |
+| Reading after grant edits | Edit G21 then investigate D301 | Version or snapshot at decision time remains retrievable |
+| Expired evidence | Simulate deleted snapshot | Tool states limits rather than claiming full replay |
 
-### 14.1. Kiểm thử đồng thời và điểm commit
+### 14.1. Testing concurrency and commit points
 
-Với thao tác thu hồi cạnh tranh nhận lệnh, dùng các transaction độc lập và điểm đồng bộ. Kiểm tra cả hai thứ tự:
+For revocation racing with command acceptance, use independent transactions and synchronization barriers. Test both orders:
 
-- Thu hồi commit trước: quyết định tiếp nhận phải dùng phiên bản phù hợp và không cho phép dựa trên nguồn cũ ngoài chính sách độ mới.
-- Tiếp nhận commit trước: audit giữ đúng phiên bản đã cho phép; checkpoint sau đánh giá theo trạng thái mới nếu chính sách yêu cầu.
+- Revocation commits first: acceptance decision must use the right version and disallow relying on stale sources beyond freshness policy.
+- Acceptance commits first: audit preserves exact allowed version; subsequent checkpoints evaluate against new state if policy requires.
 
-Đồng thời kiểm tra rằng operation, audit cục bộ, reservation và outbox cùng xuất hiện hoặc cùng không tồn tại sau commit hoặc rollback. Một test chỉ xác nhận code đã gọi `audit.append()` không chứng minh được tính bền vững này.
+Simultaneously verify that operation, local audit, reservation, and outbox either all appear or all disappear after commit or rollback. A test checking only that code called `audit.append()` does not prove this durability.
 
-### 14.2. Kiểm thử phục hồi
+### 14.2. Recovery testing
 
-Ngắt process ở các vị trí: sau commit nhưng trước phát outbox, sau consumer ghi nhưng trước xác nhận, và sau hiệu lực bên ngoài nhưng trước ghi nhận kết quả. Sau khi khôi phục, cần giữ được cùng định danh, không nhân bản quyết định và biểu diễn đúng phần kết quả chưa xác định.
+Kill processes at these points: after commit yet before outbox emission, after consumer persistence yet before acknowledgment, and after external effects yet before recording outcome. After recovery, preserve the same identifiers, avoid duplicating decisions, and represent indeterminate outcomes accurately.
 
-Có thể chạy các truy vấn đối soát để phát hiện operation không có decision, decision chấp nhận không có operation hoặc hiệu lực không có checkpoint phù hợp. Các kiểm tra này bổ sung cho test từng endpoint và phát hiện được đường xử lý bỏ quên audit.
+Run reconciliation queries to find operations lacking decisions, accepted decisions lacking operations, or effects lacking matching checkpoints. Such checks complement per-endpoint tests and uncover paths that forgot auditing.
 
-## 15. Tự đánh giá thiết kế
+## 15. Design self-review
 
-1. Một bản ghi `ALLOW` đang nói được phép, đã tiếp nhận hay đã hoàn tất, và các nghĩa đó có bị trộn không?
-2. Có thể xác định đúng actor, beneficiary, tenant, hành động và tài nguyên mà không tin dữ liệu tự khai không?
-3. Có thể tìm lại policy và dữ kiện ở đúng phiên bản đã dùng, hay chỉ còn trạng thái hiện tại?
-4. Nhánh từ chối có làm rollback luôn bằng chứng không?
-5. Nếu audit bắt buộc không ghi được, hệ thống có còn tạo hiệu lực được bảo vệ không?
-6. Khi retry, ID nào giữ nguyên cho sự kiện cũ và ID nào đổi cho lần đánh giá mới?
-7. Có chuỗi kiểm chứng từ operation đến decision, hiệu lực và kết quả đối soát không?
-8. Người đọc audit có bị giới hạn tenant, dữ liệu và mục đích truy cập phù hợp không?
+1. Does an `ALLOW` record mean permitted, accepted, or completed, and are those meanings ever conflated?
+2. Can true actor, beneficiary, tenant, action, and resource be determined without trusting self-declared inputs?
+3. Can policies and facts be retrieved at the exact versions used, or does only current state remain?
+4. Do denial branches accidentally roll back evidence?
+5. If mandatory auditing fails to write, does the system still produce protected effects?
+6. On retries, which IDs stay fixed for old events and which IDs change for new evaluations?
+7. Is there an end-to-end verification chain from operation to decision, effect, and reconciliation?
+8. Are audit readers properly restricted by tenant, data sensitivity, and access purpose?
 
-Entitlement decision audit có giá trị khi giữ được căn cứ của từng quyết định và liên kết nó với hiệu lực đã xảy ra. Một thiết kế đáng tin cậy cần bằng chứng có phiên bản, ngữ nghĩa kết quả rõ ràng, ranh giới commit đúng và cơ chế phục hồi không làm mất hoặc nhân bản lịch sử.
+Entitlement decision auditing adds value when preserving the grounds of every decision and linking them to actual effects. A reliable design requires versioned evidence, clear outcome semantics, accurate commit boundaries, and recovery mechanisms that neither drop nor duplicate history.

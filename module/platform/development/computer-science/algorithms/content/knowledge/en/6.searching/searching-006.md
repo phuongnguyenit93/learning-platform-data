@@ -1,47 +1,47 @@
-# Cận dưới (lower bound) và cận trên (upper bound)
+# Lower Bound and Upper Bound
 
-Khi tìm kiếm trong **dãy đã sắp xếp**, câu hỏi không phải lúc nào cũng là “giá trị `x` có tồn tại không?”. Ta thường cần biết **vị trí xuất hiện đầu tiên**, **vị trí ngay sau lần xuất hiện cuối**, **số phần tử bằng một giá trị**, hoặc **bao nhiêu phần tử nằm trong một khoảng**. Hai thao tác **lower bound** và **upper bound** là nền tảng giải các câu hỏi này bằng tìm kiếm nhị phân, kể cả khi dãy chứa nhiều giá trị trùng nhau.
+When searching in a **sorted sequence**, the question is not always "does the value `x` exist?". We often need the **first occurrence position**, the **position right after the last occurrence**, the **number of elements equal to a value**, or **how many elements lie within a range**. The two operations **lower bound** and **upper bound** form the foundation for answering these questions via binary search, even when the sequence contains many duplicate values.
 
-Bài học tập trung vào **ý nghĩa vị trí**, **điều kiện đã sắp xếp**, **bất biến vòng lặp**, **chứng minh không lệch một đơn vị**, **cách áp dụng**, **độ phức tạp** và ví dụ Java 17+ chạy độc lập. Trong ngữ cảnh này, “lower bound” và “upper bound” là tên **hai phép tìm vị trí**, không phải khái niệm cận dưới `Ω(f(n))` hay cận trên `O(f(n))` trong phân tích độ phức tạp thuật toán.
+This lesson focuses on **positional meaning**, **the sortedness requirement**, **loop invariants**, **off-by-one-free proofs**, **applications**, **complexity**, and a standalone Java 17+ example. In this context, "lower bound" and "upper bound" name **two position-finding operations**, not the asymptotic complexity bounds `Ω(f(n))` or `O(f(n))` in algorithm analysis.
 
-## 1. Định nghĩa chính xác trên mảng tăng dần
+## 1. Exact definitions on an ascending array
 
-Cho mảng `a` dài `n`, được **sắp xếp tăng không giảm**: `a[0] ≤ a[1] ≤ ... ≤ a[n−1]`. Chỉ số bắt đầu từ `0`.
+Given an array `a` of length `n`, **sorted nondecreasingly**: `a[0] ≤ a[1] ≤ ... ≤ a[n−1]`. Indexing starts at `0`.
 
-- **`lowerBound(a, x)`:** Chỉ số nhỏ nhất `i` sao cho `a[i] ≥ x`.
-- **`upperBound(a, x)`:** Chỉ số nhỏ nhất `i` sao cho `a[i] > x`.
+- **`lowerBound(a, x)`:** The smallest index `i` such that `a[i] ≥ x`.
+- **`upperBound(a, x)`:** The smallest index `i` such that `a[i] > x`.
 
-Nếu không có chỉ số thỏa điều kiện, cả hai hàm trả về **`n`**, tức vị trí ngay sau phần tử cuối. Với mảng rỗng, `n=0` nên cả hai đều trả `0`.
+If no index satisfies the condition, both functions return **`n`**, the position immediately after the last element. For an empty array, `n=0` so both return `0`.
 
-Hãy hiểu chúng như **hai điểm chia** trong một dãy đã sắp xếp:
+Think of them as **two split points** in a sorted sequence:
 
-- Trước `lowerBound(x)`, mọi phần tử **nhỏ hơn** `x`.
-- Từ `lowerBound(x)` trở đi, mọi phần tử **lớn hơn hoặc bằng** `x`.
-- Trước `upperBound(x)`, mọi phần tử **nhỏ hơn hoặc bằng** `x`.
-- Từ `upperBound(x)` trở đi, mọi phần tử **lớn hơn** `x`.
+- Before `lowerBound(x)`, every element is **less than** `x`.
+- From `lowerBound(x)` onward, every element is **greater than or equal to** `x`.
+- Before `upperBound(x)`, every element is **less than or equal to** `x`.
+- From `upperBound(x)` onward, every element is **greater than** `x`.
 
-Vì vậy dãy được chia thành ba đoạn **nửa mở**:
-
-```text
-[0, lowerBound(x))             : các giá trị < x
-[lowerBound(x), upperBound(x)) : các giá trị = x
-[upperBound(x), n)             : các giá trị > x
-```
-
-Ký hiệu `[l, r)` nghĩa là **bao gồm chỉ số `l` và loại trừ chỉ số `r`**. Đây là quy ước giúp xử lý được cả khoảng rỗng, khoảng kết thúc ở `n` và phép đếm bằng phép trừ hai đầu mút.
-
-**Cần nhớ:** “upper bound” trả chỉ số **đầu tiên lớn hơn `x`**, không phải chỉ số cuối cùng bằng `x`. Chỉ số cuối cùng bằng `x` là `upperBound(x)−1` **nếu và chỉ nếu `x` thực sự tồn tại**.
-
-## 2. Ví dụ trực quan với giá trị trùng nhau
-
-Cho:
+Thus the sequence is partitioned into three **half-open** segments:
 
 ```text
-Chỉ số:  0  1  2  3  4  5
-Giá trị: 1  2  2  2  4  7
+[0, lowerBound(x))             : values < x
+[lowerBound(x), upperBound(x)) : values = x
+[upperBound(x), n)             : values > x
 ```
 
-| Giá trị `x` | `lowerBound(x)`: đầu tiên `≥x` | `upperBound(x)`: đầu tiên `>x` | Số phần tử `=x` |
+The notation `[l, r)` means **inclusive of index `l` and exclusive of index `r`**. This convention handles empty intervals, intervals ending at `n`, and counting via endpoint subtraction cleanly.
+
+**Remember:** "upper bound" returns the **first index greater than `x`**, not the last index equal to `x`. The last index equal to `x` is `upperBound(x)−1` **if and only if `x` actually exists**.
+
+## 2. Visual example with duplicate values
+
+Given:
+
+```text
+Index:  0  1  2  3  4  5
+Value:  1  2  2  2  4  7
+```
+
+| Value `x` | `lowerBound(x)`: first `≥x` | `upperBound(x)`: first `>x` | Count `=x` |
 | --- | ---: | ---: | ---: |
 | `0` | `0` | `0` | `0` |
 | `1` | `0` | `1` | `1` |
@@ -51,15 +51,15 @@ Giá trị: 1  2  2  2  4  7
 | `7` | `5` | `6` | `1` |
 | `9` | `6` | `6` | `0` |
 
-Ví dụ `x=2`: phần tử `2` đầu tiên ở chỉ số `1`, cuối cùng ở chỉ số `3`. Do đó `lowerBound(2)=1` và `upperBound(2)=4`. Khoảng các phần tử bằng `2` là `[1,4)`, chứa đúng `4−1=3` phần tử.
+Example `x=2`: the first `2` is at index `1`, and the last is at index `3`. Thus `lowerBound(2)=1` and `upperBound(2)=4`. The interval of elements equal to `2` is `[1,4)`, containing exactly `4−1=3` elements.
 
-Ví dụ `x=3`: không có phần tử bằng `3`. Vị trí đầu tiên chứa giá trị **ít nhất là `3`** nằm tại `4`, và vị trí đầu tiên chứa giá trị **lớn hơn `3`** cũng nằm tại `4`. Hai cận bằng nhau không có nghĩa là lỗi; nó chính là **vị trí có thể chèn `3`** để duy trì thứ tự.
+Example `x=3`: no element equals `3`. The first position containing a value **at least `3`** is `4`, and the first position containing a value **greater than `3`** is also `4`. Equal bounds are not an error; that index is the **insertion point for `3`** that preserves order.
 
-Ví dụ `x=9`: không có phần tử nào `≥9` hoặc `>9`. Cả hai hàm trả `n=6`; đây là chỉ số chèn ở cuối, **không được truy cập `a[6]`**.
+Example `x=9`: no element is `≥9` or `>9`. Both functions return `n=6`; this is the insertion index at the end, and **you must not access `a[6]`**.
 
-## 3. Tại sao có thể dùng tìm kiếm nhị phân?
+## 3. Why can binary search be used?
 
-Tìm kiếm nhị phân không đơn giản là “so sánh giá trị ở giữa”. Nó cần một **mệnh đề đơn điệu theo chỉ số**, có dạng:
+Binary search is not merely "comparing the middle value". It requires a **predicate monotonic with respect to index**, having the shape:
 
 ```text
 false false false ... false true true ... true
@@ -67,22 +67,22 @@ false false false ... false true true ... true
                     first true
 ```
 
-Với mảng tăng không giảm:
+On a nondecreasing array:
 
-- `P_lower(i) = (a[i] >= x)` là `false` ở phần đầu và `true` ở phần sau. Vị trí `true` đầu tiên là lower bound.
-- `P_upper(i) = (a[i] > x)` cũng có dạng `false ... true`. Vị trí `true` đầu tiên là upper bound.
+- `P_lower(i) = (a[i] >= x)` is `false` in the prefix and `true` in the suffix. The first `true` position is the lower bound.
+- `P_upper(i) = (a[i] > x)` also has the form `false ... true`. The first `true` position is the upper bound.
 
-Nếu tất cả điều kiện đều `false`, đáp án là `n`. Nếu điều kiện đúng ngay từ phần tử đầu, đáp án là `0`.
+If all evaluations are `false`, the answer is `n`. If the condition is true right at the first element, the answer is `0`.
 
-**Tiền điều kiện bắt buộc:** Mảng phải được sắp theo **cùng quan hệ thứ tự dùng để so sánh trong tìm kiếm**. Nếu mảng chưa sắp xếp, tính chất `false ... true` không được bảo đảm, và thuật toán có thể bỏ sót vị trí đúng. Với mảng giảm dần phải **đổi điều kiện so sánh** hoặc định nghĩa cận theo comparator tương ứng.
+**Mandatory precondition:** The array must be sorted by the **same ordering relation used in the search comparisons**. If the array is unsorted, the `false ... true` pattern is not guaranteed, and the algorithm may skip valid positions. For descending arrays, **change the comparison condition** or define bounds via the corresponding comparator.
 
-Không được lấy mệnh đề `a[i] == x` làm điều kiện “first true” một cách máy móc: trong dãy `[1,2,2,3]`, nó có dạng `false, true, true, false`, **không đơn điệu**. Cần dùng `>=` hoặc `>` để tìm **biên** của nhóm giá trị bằng nhau.
+Do not mechanically use `a[i] == x` as a "first true" condition: in `[1,2,2,3]`, it produces `false, true, true, false`, which is **not monotonic**. Use `>=` or `>` to locate the **boundaries** of the group of equal values.
 
-## 4. Mẫu tìm kiếm nhị phân với khoảng nửa mở
+## 4. Binary search template with a half-open interval
 
-Dùng hai biến `lo` và `hi` để giữ **khoảng ứng viên `[lo, hi)`**. Khởi đầu `lo=0` và `hi=n`. Mỗi bước chọn `mid = lo + (hi−lo)/2` (chia nguyên), rồi loại một nửa không thể chứa biên cần tìm.
+Use two variables `lo` and `hi` to hold the **candidate interval `[lo, hi)`**. Start with `lo=0` and `hi=n`. Each step picks `mid = lo + (hi−lo)/2` (integer division), then discards one half that cannot hold the desired boundary.
 
-### Lower bound — phần tử đầu tiên `≥x`
+### Lower bound — first element `≥x`
 
 ```java
 static int lowerBound(int[] a, int x) {
@@ -100,11 +100,11 @@ static int lowerBound(int[] a, int x) {
 }
 ```
 
-Nếu `a[mid] < x`, theo thứ tự tăng dần, **mọi chỉ số từ `lo` đến `mid` đều có giá trị nhỏ hơn `x`**, nên không thể là lower bound; loại cả `mid` và tiếp tục ở `mid+1`.
+If `a[mid] < x`, by ascending order **all indices from `lo` through `mid` have values less than `x`**, so none can be the lower bound; discard `mid` and continue at `mid+1`.
 
-Ngược lại, nếu `a[mid] >= x`, `mid` **có thể chính là kết quả**. Ta giữ `mid` trong khoảng ứng viên bằng cách đặt `hi=mid`; không được dùng `hi=mid−1` trong mẫu nửa mở này.
+Conversely, if `a[mid] >= x`, `mid` **could be the answer itself**. Keep `mid` in the candidate interval by setting `hi=mid`; never use `hi=mid−1` in this half-open template.
 
-### Upper bound — phần tử đầu tiên `>x`
+### Upper bound — first element `>x`
 
 ```java
 static int upperBound(int[] a, int x) {
@@ -122,86 +122,86 @@ static int upperBound(int[] a, int x) {
 }
 ```
 
-Chỉ thay điều kiện nhánh trái từ `a[mid] < x` thành `a[mid] <= x`. Các phần tử **bằng** `x` cũng bị loại khỏi miền tìm upper bound, nên kết quả luôn nằm **sau toàn bộ nhóm bằng `x`**.
+Only change the left-branch condition from `a[mid] < x` to `a[mid] <= x`. Elements **equal to** `x` are also excluded from the upper bound target region, so the result always lands **after the entire group equal to `x`**.
 
-**Vì sao tính `mid` như vậy?** Công thức `(lo+hi)/2` có thể làm tràn kiểu số nguyên nếu tổng lớn. `lo+(hi−lo)/2` tránh phép cộng hai chỉ số lớn; ở đây `0≤lo≤hi≤n` nên `hi−lo` không âm và không vượt kích thước mảng.
+**Why compute `mid` this way?** `(lo+hi)/2` can overflow the integer type if the sum is large. `lo+(hi−lo)/2` avoids adding two large indices; here `0≤lo≤hi≤n`, so `hi−lo` is nonnegative and never exceeds the array length.
 
-**Khi nào dừng?** Khi `lo==hi`, khoảng `[lo,hi)` rỗng; biên đã được xác định. Vòng lặp dùng `lo<hi`, vì thế không có truy cập `a[n]` khi `n` là kết quả hợp lệ.
+**When does it stop?** When `lo==hi`, the interval `[lo,hi)` is empty; the boundary is determined. Because the loop uses `lo<hi`, `a[n]` is never accessed even when `n` is a valid answer.
 
-## 5. Chứng minh tính đúng cho lower bound
+## 5. Correctness proof for lower bound
 
-Gọi `b` là vị trí lower bound cần tìm. Để chứng minh thuật toán không chỉ “có vẻ đúng”, ta chứng minh bất biến sau mỗi vòng:
+Let `b` be the desired lower-bound position. To prove the algorithm does not merely "seem right", we prove the invariant across every iteration:
 
 1. `0 ≤ lo ≤ hi ≤ n`.
-2. Với mọi `i<lo`, có `a[i] < x`: những vị trí phía trái **chắc chắn không thỏa** điều kiện.
-3. Với mọi `i≥hi` và `i<n`, có `a[i] ≥ x`: những vị trí phía phải **chắc chắn thỏa** điều kiện.
-4. Biên chuyển tiếp `b` luôn nằm trong **đoạn đóng `[lo,hi]`**; `hi=n` là đáp án hợp lệ khi không có phần tử thỏa.
+2. For all `i<lo`, `a[i] < x`: positions on the left **definitely fail** the condition.
+3. For all `i≥hi` and `i<n`, `a[i] ≥ x`: positions on the right **definitely satisfy** the condition.
+4. The transition boundary `b` always lies in the **closed interval `[lo,hi]`**; `hi=n` is valid when no element qualifies.
 
-**Khởi tạo.** `lo=0` và `hi=n`. Hai miền đã loại ở ngoài rỗng, nên các mệnh đề về chúng đúng; `b` chắc chắn thuộc `[0,n]`.
+**Initialization.** `lo=0` and `hi=n`. Both excluded outer regions are empty, so their claims hold; `b` certainly lies in `[0,n]`.
 
-**Duy trì.** Lấy `mid` thuộc `[lo,hi)`:
+**Maintenance.** Pick `mid` in `[lo,hi)`:
 
-- Nếu `a[mid]<x`, do mảng tăng dần nên mọi `i≤mid` đều có `a[i]<x`. Đặt `lo=mid+1` không loại `b`; toàn bộ tiền tố mới bị loại là không thỏa.
-- Nếu `a[mid]≥x`, mọi `i≥mid` đều có `a[i]≥x`. Đặt `hi=mid` giữ lại `mid`, không loại `b`; mọi vị trí từ `hi` mới về bên phải đều thỏa.
+- If `a[mid]<x`, since the array is ascending, every `i≤mid` satisfies `a[i]<x`. Setting `lo=mid+1` does not exclude `b`; the entire newly discarded prefix fails the condition.
+- If `a[mid]≥x`, every `i≥mid` satisfies `a[i]≥x`. Setting `hi=mid` retains `mid` without excluding `b`; every position from the new `hi` rightward satisfies the condition.
 
-**Kết thúc.** Nếu `lo<hi`, ta có `lo≤mid<hi`. Nhánh trái tăng `lo` ít nhất một; nhánh phải giảm `hi` ít nhất một. Độ dài `hi−lo` là số nguyên không âm giảm nghiêm ngặt, nên vòng lặp dừng.
+**Termination.** Whenever `lo<hi`, we have `lo≤mid<hi`. The left branch increases `lo` by at least one; the right branch decreases `hi` by at least one. The width `hi−lo` is a strictly decreasing nonnegative integer, so the loop terminates.
 
-**Đúng kết quả.** Tại điểm dừng `lo=hi=p`. Mọi chỉ số trước `p` đều nhỏ hơn `x` và mọi chỉ số từ `p` đến cuối đều lớn hơn hoặc bằng `x`. Do đó `p` là **chỉ số đầu tiên thỏa `a[i]≥x`**, hoặc `p=n` nếu không có.
+**Correct result.** At termination, `lo=hi=p`. Every index before `p` is less than `x` and every index from `p` to the end is greater than or equal to `x`. Thus `p` is the **first index satisfying `a[i]≥x`**, or `p=n` if none exists.
 
-Chứng minh upper bound **hoàn toàn tương tự**, thay các mệnh đề thành: mọi `i<lo` có `a[i]≤x` và mọi `i≥hi` có `a[i]>x`. Kết quả là biên đầu tiên có giá trị `>x`.
+The upper bound proof is **completely analogous**, changing the clauses to: every `i<lo` has `a[i]≤x` and every `i≥hi` has `a[i]>x`. The result is the first boundary with value `>x`.
 
-Điểm then chốt là **không bỏ ứng viên `mid` ở nhánh “đã thỏa điều kiện”**. Lỗi `hi=mid−1` trong mẫu này có thể bỏ qua chính vị trí đầu tiên cần tìm.
+The crucial point is **not discarding candidate `mid` in the "condition already met" branch**. The bug `hi=mid−1` in this template can skip over the very first qualifying position.
 
-## 6. Các bài toán suy ra trực tiếp từ hai cận
+## 6. Problems derived directly from the two bounds
 
-Với mảng tăng không giảm dài `n`, đặt `L=lowerBound(a,x)` và `U=upperBound(a,x)`:
+Given a nondecreasing array of length `n`, let `L=lowerBound(a,x)` and `U=upperBound(a,x)`:
 
-| Câu hỏi | Công thức/điều kiện | Lưu ý |
+| Question | Formula / condition | Note |
 | --- | --- | --- |
-| Giá trị `x` có xuất hiện không? | `L<n && a[L]==x` | Kiểm tra `L<n` trước khi truy cập |
-| Vị trí đầu tiên bằng `x` | `L` nếu tồn tại | Nếu không có, không thể coi `L` là vị trí xuất hiện |
-| Vị trí cuối cùng bằng `x` | `U−1` nếu tồn tại | Trả chỉ số không tồn tại nếu `L==U` |
-| Số phần tử nhỏ hơn `x` | `L` | Vì có đúng `L` phần tử ở chỉ số `0..L−1` |
-| Số phần tử nhỏ hơn hoặc bằng `x` | `U` | Vì đoạn `[0,U)` chứa đúng các giá trị `≤x` |
-| Số phần tử bằng `x` | `U−L` | Bằng 0 nếu không tồn tại |
-| Số phần tử lớn hơn `x` | `n−U` | Có thể bằng 0 |
-| Số phần tử lớn hơn hoặc bằng `x` | `n−L` | Có thể bằng `n` |
-| Chỉ số cuối cùng có giá trị `<x` | `L−1` | Giá trị `−1` biểu thị không tồn tại |
-| Chỉ số cuối cùng có giá trị `≤x` | `U−1` | Giá trị `−1` biểu thị không tồn tại |
-| Vị trí chèn `x` **trước** các giá trị bằng `x` | `L` | Chèn tại `L` vẫn giữ thứ tự tăng không giảm |
-| Vị trí chèn `x` **sau** các giá trị bằng `x` | `U` | Chèn tại `U` cũng giữ thứ tự tăng không giảm |
+| Does value `x` appear? | `L<n && a[L]==x` | Check `L<n` before accessing |
+| First position equal to `x` | `L` if present | If absent, do not treat `L` as an occurrence |
+| Last position equal to `x` | `U−1` if present | Return not-found sentinel if `L==U` |
+| Number of elements less than `x` | `L` | Exactly `L` elements sit at `0..L−1` |
+| Number of elements ≤ `x` | `U` | `[0,U)` holds exactly the values `≤x` |
+| Number of elements equal to `x` | `U−L` | Equals 0 if absent |
+| Number of elements greater than `x` | `n−U` | Can be 0 |
+| Number of elements ≥ `x` | `n−L` | Can be `n` |
+| Last index with value `<x` | `L−1` | `−1` indicates none exists |
+| Last index with value `≤x` | `U−1` | `−1` indicates none exists |
+| Insertion position for `x` **before** equal values | `L` | Inserting at `L` preserves nondecreasing order |
+| Insertion position for `x` **after** equal values | `U` | Inserting at `U` also preserves nondecreasing order |
 
-### Đếm phần tử trong một đoạn giá trị
+### Counting elements in a value range
 
-Muốn đếm số phần tử thuộc **đoạn đóng `[low,high]`**, với `low≤high`:
+To count elements in the **closed interval `[low,high]`**, with `low≤high`:
 
 ```text
 count(low <= a[i] <= high)
   = upperBound(a, high) - lowerBound(a, low)
 ```
 
-Lý do: `lowerBound(low)` là biên đầu tiên của các giá trị có thể thuộc đoạn; `upperBound(high)` là biên ngay sau các giá trị cuối cùng có thể thuộc đoạn. Hiệu của hai vị trí chính là độ dài miền chỉ số chứa các giá trị thuộc đoạn.
+Reason: `lowerBound(low)` is the first boundary of values that can belong to the range; `upperBound(high)` is the boundary right after the last values that can belong to the range. Their difference is the length of the index span holding values inside the range.
 
-Ví dụ `a=[1,2,2,2,4,7]`, `[low,high]=[2,4]`: `lowerBound(2)=1` và `upperBound(4)=5`, nên có `5−1=4` phần tử thuộc đoạn (`2,2,2,4`).
+Example `a=[1,2,2,2,4,7]`, `[low,high]=[2,4]`: `lowerBound(2)=1` and `upperBound(4)=5`, so `5−1=4` elements fall in the range (`2,2,2,4`).
 
-Nếu `low>high`, đoạn giá trị rỗng và đáp án quy ước là `0`; nên kiểm tra điều này trước khi trừ cận. Tránh mẹo `lowerBound(high+1)` khi `high` là `int`: `high+1` có thể **tràn số** tại `Integer.MAX_VALUE`. Dùng trực tiếp `upperBound(high)` an toàn hơn.
+If `low>high`, the value range is empty and the convention is `0`; check this before subtracting bounds. Avoid the trick `lowerBound(high+1)` when `high` is an `int`: `high+1` can **overflow** at `Integer.MAX_VALUE`. Using `upperBound(high)` directly is safer.
 
-### Tìm khoảng tất cả các bản sao
+### Finding the span of all duplicates
 
-Khoảng chỉ số **`[L,U)`** chính là các phần tử bằng `x`. Muốn xử lý từng bản sao, lặp `i` từ `L` đến `U−1`. Muốn biết chỉ có một bản sao không, kiểm tra `U−L==1`. Muốn biết có ít nhất hai bản sao không, kiểm tra `U−L>=2`.
+The index interval **`[L,U)`** consists precisely of the elements equal to `x`. To process each copy, iterate `i` from `L` to `U−1`. To check if there is only one copy, check `U−L==1`. To check if there are at least two copies, check `U−L>=2`.
 
-Ví dụ trong bảng giá trị trùng, `x=2` có `L=1`, `U=4`, nên đúng ba lần xuất hiện tại `1,2,3`. Đây là một cách xử lý trùng rõ nghĩa hơn việc tìm thấy **một** vị trí bất kỳ.
+For example, in the duplicate table above, `x=2` has `L=1`, `U=4`, giving exactly three occurrences at `1,2,3`. This is a much clearer way to handle duplicates than finding **one** arbitrary position.
 
-## 7. Mẫu tổng quát: first true trên điều kiện đơn điệu
+## 7. General pattern: first true on a monotonic condition
 
-Hai cận là hai trường hợp của bài toán:
+Both bounds are instances of the problem:
 
-> Cho predicate `P(i)` đổi từ `false` sang `true` tối đa một lần theo chiều chỉ số, tìm chỉ số `i` nhỏ nhất sao cho `P(i)` đúng; nếu không có, trả `n`.
+> Given a predicate `P(i)` that transitions from `false` to `true` at most once as the index increases, find the smallest index `i` where `P(i)` is true; if none exists, return `n`.
 
-Mẫu Java tổng quát:
+General Java template:
 
 ```java
-// Đoạn minh họa: predicate.test(i) phải có dạng false...true.
+// Illustrative snippet: predicate.test(i) must have shape false...true.
 static int firstTrue(int n, java.util.function.IntPredicate predicate) {
     int lo = 0;
     int hi = n;
@@ -217,33 +217,33 @@ static int firstTrue(int n, java.util.function.IntPredicate predicate) {
 }
 ```
 
-Áp dụng:
+Applications:
 
 - Lower bound: `P(i) = (a[i] >= x)`.
 - Upper bound: `P(i) = (a[i] > x)`.
-- Tìm vị trí đầu tiên có tổng tiền tố đạt ngưỡng `T`: `P(i) = (prefix[i] >= T)` **chỉ khi** dãy tổng tiền tố không giảm, chẳng hạn khi các số hạng đều không âm.
-- Tìm dung lượng hoặc thời gian nhỏ nhất để hoàn thành một công việc: đặt `P(k) = "có thể hoàn thành trong ngưỡng k"`; chỉ dùng binary search khi chứng minh được tính đơn điệu: nếu ngưỡng `k` đủ thì mọi ngưỡng lớn hơn cũng đủ.
+- First index where prefix sum reaches threshold `T`: `P(i) = (prefix[i] >= T)` **only when** prefix sums are nondecreasing, e.g., when all terms are nonnegative.
+- Minimum capacity or time to finish a job: define `P(k) = "completable within threshold k"`; use binary search only after proving monotonicity: if threshold `k` suffices, every larger threshold also suffices.
 
-Không được tùy tiện áp dụng binary search cho một predicate có dạng `false,true,false`, hoặc khi tính kết quả ở ngưỡng lớn hơn có thể đảo từ đúng sang sai. **Chứng minh tính đơn điệu** là điều kiện kỹ thuật của cách tìm “đáp án nhỏ nhất thỏa”.
+Never blindly apply binary search to a predicate shaped `false,true,false`, or where higher thresholds can flip from true back to false. **Proving monotonicity** is the engineering prerequisite for searching the "minimum feasible answer".
 
-### Nếu mảng đã sắp giảm dần?
+### What if the array is sorted descending?
 
-Với `a=[9,7,7,4,1]`, không dùng nguyên xi điều kiện tăng dần. Nếu cần **vị trí đầu tiên có giá trị `≤7`** trong mảng giảm dần, predicate là `a[i]≤7` và biên là `1`. Vị trí đầu tiên có giá trị `<7` là `3`.
+With `a=[9,7,7,4,1]`, do not reuse the ascending condition verbatim. If you need the **first index with value `≤7`** in a descending array, the predicate is `a[i]≤7` and the boundary is `1`. The first index with value `<7` is `3`.
 
-Tổng quát với các đối tượng có comparator `cmp`, ý nghĩa lower bound theo **thứ tự mà comparator định nghĩa** là “vị trí đầu tiên `cmp(a[i],x) >= 0`”, upper bound là “vị trí đầu tiên `cmp(a[i],x) > 0`”. Mảng phải được sắp bằng **chính comparator đó**; với comparator đảo chiều, từ “nhỏ hơn” ở đây được hiểu **theo comparator**, không nhất thiết theo giá trị số học thông thường.
+In general, for objects with comparator `cmp`, lower bound under the **order defined by `cmp`** means "first index with `cmp(a[i],x) >= 0`", and upper bound means "first index with `cmp(a[i],x) > 0`". The array must be sorted with **that exact comparator**; with a reversed comparator, "less than" here means **according to the comparator**, not necessarily ordinary numerical value.
 
-## 8. Java 17+: triển khai, tình huống biên và phép đối chiếu
+## 8. Java 17+: implementation, edge cases, and reference checks
 
-Chương trình sau sử dụng mảng `int[]` **đã sắp tăng không giảm**, trả chỉ số theo quy ước `[0,n]`. Nó **không sửa mảng** trong hai phép tìm biên. Hàm kiểm thử cuối tạo mọi mảng độ dài `0..5` từ `−1,0,1`, sắp xếp từng mảng rồi đối chiếu lower/upper bound với cách quét tuyến tính trên năm giá trị đích `−2..2`.
+The following program uses an `int[]` array **sorted nondecreasingly**, returning indices under the `[0,n]` convention. It **does not mutate the array** during boundary searches. The final check function generates all arrays of length `0..5` from `−1,0,1`, sorts each array, and compares `lowerBound`/`upperBound` against linear scanning across five targets `−2..2`.
 
-Lưu toàn bộ mã trong tệp **BoundSearchDemo.java**:
+Save the entire code in **`BoundSearchDemo.java`**:
 
 ```java
 import java.util.Arrays;
 
 public class BoundSearchDemo {
-    // Mảng phải được sắp xếp tăng không giảm.
-    // Trả chỉ số đầu tiên có a[i] >= x; nếu không có, trả a.length.
+    // Array must be sorted nondecreasingly.
+    // Returns first index with a[i] >= x; if none, returns a.length.
     static int lowerBound(int[] a, int x) {
         int lo = 0;
         int hi = a.length;
@@ -258,7 +258,7 @@ public class BoundSearchDemo {
         return lo;
     }
 
-    // Trả chỉ số đầu tiên có a[i] > x; nếu không có, trả a.length.
+    // Returns first index with a[i] > x; if none, returns a.length.
     static int upperBound(int[] a, int x) {
         int lo = 0;
         int hi = a.length;
@@ -282,7 +282,7 @@ public class BoundSearchDemo {
         return upperBound(a, x) - lowerBound(a, x);
     }
 
-    // Đếm trong đoạn giá trị đóng [low, high].
+    // Count within closed value range [low, high].
     static int countInClosedRange(int[] a, int low, int high) {
         if (low > high) {
             return 0;
@@ -290,7 +290,7 @@ public class BoundSearchDemo {
         return upperBound(a, high) - lowerBound(a, low);
     }
 
-    // Đối chiếu exhaustive trên input nhỏ.
+    // Exhaustive cross-check on small inputs.
     static int checkSmallCases() {
         int representations = 1;
         int checked = 0;
@@ -373,7 +373,7 @@ public class BoundSearchDemo {
 }
 ```
 
-Biên dịch, chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac -encoding UTF-8 BoundSearchDemo.java
@@ -398,91 +398,91 @@ Input unchanged: true
 Exhaustive small check: OK (1820 queries)
 ```
 
-**Giải thích phép kiểm thử nhỏ:** Có `1+3+9+27+81+243=364` mảng được sinh (trước khi sort, các chuỗi giá trị có thể khác nhau dù sau sort giống nhau). Mỗi mảng được kiểm với `5` giá trị đích nên có `364×5=1.820` truy vấn. Baseline quét từ trái sang phải tìm lần đầu `≥x` và lần đầu `>x`. Hai phương pháp phải trả cùng chỉ số trong mọi truy vấn nhỏ.
+**Explanation of the small test:** `1+3+9+27+81+243=364` arrays are generated (before sorting, sequences may differ even if they match after sorting). Each array is tested with `5` target values, yielding `364×5=1,820` queries. The baseline scans left to right to find the first `≥x` and first `>x`. Both methods must return the exact same indices across all small queries.
 
-Kiểm thử này giúp phát hiện lỗi lệch biên, đặc biệt khi input trống hoặc trùng nhau, nhưng **không thay thế chứng minh bất biến vòng lặp** ở phần trước. Code dùng `int` để tính `mid` an toàn theo hiệu chỉ số, và không thực hiện phép `x+1` nên xử lý được `Integer.MAX_VALUE`.
+This testing catches off-by-one errors, especially on empty or duplicate inputs, yet **does not replace the loop-invariant proof** above. The code uses `int` to compute `mid` safely via index difference and never performs `x+1`, so it handles `Integer.MAX_VALUE`.
 
-## 9. So sánh với tìm kiếm nhị phân trả một chỉ số bất kỳ
+## 9. Comparison with binary search returning an arbitrary index
 
-Java có `Arrays.binarySearch(a, x)` trên mảng đã sắp tăng dần. Với giá trị tồn tại nhiều lần, kết quả là **một chỉ số khớp**, không cam kết là lần xuất hiện đầu tiên hay cuối cùng. Vì thế không thể dùng chỉ số trả về trực tiếp để đếm số bản sao hoặc xác định cả đoạn bằng `x`.
+Java provides `Arrays.binarySearch(a, x)` on ascending arrays. When a value appears multiple times, the result is **one matching index**, with no guarantee of being the first or last occurrence. Therefore you cannot directly use the positive return value in place of `lowerBound` or `upperBound` to count copies or locate the entire run equal to `x`.
 
-Nếu giá trị không tồn tại, `Arrays.binarySearch` trả `-(insertionPoint)-1`, trong đó `insertionPoint` là chỉ số chèn duy trì thứ tự (vị trí đầu tiên lớn hơn giá trị cần tìm trong trường hợp không có giá trị bằng). Nhưng cách mã hóa số âm này **khác** với API lower/upper bound ở bài này: hai hàm tự viết luôn trả số nguyên từ `0` đến `n`, kể cả khi không tìm thấy `x`.
+If the value does not exist, `Arrays.binarySearch` returns `-(insertionPoint)-1`, where `insertionPoint` is the insertion index preserving order (the first position greater than the target when no element equals it). However, this negative encoding **differs** from the lower/upper bound API in this lesson: our functions always return an integer from `0` to `n`, even when `x` is absent.
 
-Điều quan trọng không phải tên hàm mà là **hợp đồng trả về**. Nếu API chỉ trả “có hay không”, không tự suy ra vị trí cận. Nếu API trả “một vị trí tìm thấy”, không tự suy ra đó là vị trí **đầu/cuối** trong nhóm trùng.
+What matters is not the function name, but the **return contract**. If an API only returns "present or not", do not infer bound positions. If an API returns "one found position", do not assume it is the **first/last** position in a duplicate group.
 
-### Trong thư viện Java Collection
+### In the Java Collections library
 
-`Collections.binarySearch(list, key)` cũng tập trung vào tìm kiếm một vị trí khớp và mã hóa vị trí chèn khi không tìm thấy; nó không cung cấp trực tiếp hai cận cho các phần tử trùng. Với `List` không hỗ trợ truy cập ngẫu nhiên hiệu quả (như một linked list), việc gọi `get(mid)` lặp đi lặp lại có thể làm tổng thời gian tệ hơn so với mảng hoặc `ArrayList`. Khi đánh giá `O(log n)` cho binary search, cần cả **dữ liệu sắp xếp** và **truy cập vị trí giữa đủ rẻ**.
+`Collections.binarySearch(list, key)` also focuses on finding one matching position and encoding the insertion point when missing; it does not directly provide both bounds for duplicates. For a `List` without efficient random access (like a linked list), repeated calls to `get(mid)` can make total time worse than on an array or `ArrayList`. When claiming `O(log n)` for binary search, both **sorted data** and **cheap middle-element access** are required.
 
-## 10. Chi phí, tiền xử lý và nhiều truy vấn
+## 10. Cost, preprocessing, and multiple queries
 
-Trên một mảng đã sắp xếp và truy cập phần tử theo chỉ số trong `O(1)`:
+On a sorted array with `O(1)` indexed access:
 
-- Mỗi lần tìm lower bound hoặc upper bound giảm ít nhất một nửa khoảng ứng viên, nên dùng **`O(log(n+1))` thời gian**, **`O(1)` bộ nhớ phụ** với triển khai vòng lặp.
-- Đếm số phần tử bằng `x` cần **hai lần** tìm kiếm nhị phân; tổng vẫn là `O(log n)`.
-- Đếm phần tử trong đoạn giá trị `[low,high]` cũng cần hai cận; tổng vẫn là `O(log n)`.
-- Nếu cần liệt kê đủ `k` phần tử bằng `x`, bước tìm biên là `O(log n)`, nhưng **xuất `k` phần tử tốn thêm `Ω(k)` thời gian**.
+- Each lower bound or upper bound call shrinks the candidate interval by at least half, thus using **`O(log(n+1))` time** and **`O(1)` auxiliary space** in an iterative implementation.
+- Counting elements equal to `x` takes **two** binary searches; the total remains `O(log n)`.
+- Counting elements in value range `[low,high]` also needs two bounds; the total remains `O(log n)`.
+- If all `k` elements equal to `x` must be listed, finding the bounds is `O(log n)`, but **outputting `k` elements costs an additional `Ω(k)` time**.
 
-Nếu input **chưa sắp xếp**, phải tính chi phí tạo bản sao (nếu cần giữ nguyên) và sắp xếp trước: thường `O(n log n)` thời gian và ít nhất `O(n)` bộ nhớ cho bản sao, cộng `O(q log n)` cho `q` truy vấn. Với chỉ một truy vấn và mảng nhỏ, quét tuyến tính `O(n)` có thể đơn giản hơn và không phải trả chi phí sort. Nếu có hàng nghìn truy vấn trên dữ liệu tĩnh, sort một lần rồi tìm hai cận nhiều lần thường đáng cân nhắc.
+If the input is **unsorted**, you must account for copying (if the original must stay intact) and sorting upfront: typically `O(n log n)` time and at least `O(n)` space for a copy, plus `O(q log n)` for `q` queries. With a single query and a small array, an `O(n)` linear scan may be simpler and avoid sort overhead. With thousands of queries on static data, sorting once and querying both bounds many times is often worthwhile.
 
-Các cận chỉ có ý nghĩa nếu thứ tự dữ liệu **còn hợp lệ**. Thêm/xóa/sửa phần tử có thể làm mất tính sắp xếp; phải duy trì cấu trúc dữ liệu có thứ tự hoặc sắp xếp lại trước truy vấn. Nếu phải chèn/xóa thường xuyên, mảng có thể mất `O(n)` chi phí dịch phần tử cho mỗi cập nhật dù tìm vị trí chèn là `O(log n)`. Khi đó cần xem xét cấu trúc có thứ tự hỗ trợ cập nhật và truy vấn theo mục tiêu cụ thể.
+Bounds remain meaningful only while the data order **stays valid**. Adding, deleting, or modifying elements can break sortedness; you must maintain an ordered data structure or re-sort before querying. If insertions/deletions happen frequently, an array may incur `O(n)` shifting cost per update even though finding the insertion point is `O(log n)`. In such cases, consider an ordered structure tailored to the update and query profile.
 
-**Không nhầm với cận độ phức tạp.** Trong phân tích thuật toán, `O(f(n))` là cận trên của tốc độ tăng chi phí, `Ω(f(n))` là cận dưới, và `Θ(f(n))` mô tả cận chặt. Còn `lowerBound` và `upperBound` ở đây là **chỉ số chia dãy theo quan hệ so sánh**. Một thao tác tên “lower bound” bản thân nó có thể có độ phức tạp thời gian `O(log n)`.
+**Do not confuse with complexity bounds.** In algorithm analysis, `O(f(n))` is an upper bound on cost growth, `Ω(f(n))` is a lower bound, and `Θ(f(n))` describes a tight bound. Here, `lowerBound` and `upperBound` are **indices partitioning a sequence under a comparison relation**. An operation named "lower bound" can itself have `O(log n)` time complexity.
 
-## 11. Các lỗi thường gặp
+## 11. Common pitfalls
 
-**1. Nhầm dấu so sánh `<` và `<=`.** Lower bound loại các giá trị **nhỏ hơn** `x`; upper bound loại cả các giá trị **bằng** `x`. Chỉ một ký tự khác nhau nhưng ảnh hưởng trực tiếp đến số lượng phần tử trùng.
+**1. Confusing `<` and `<=`.** Lower bound skips values **less than** `x`; upper bound also skips values **equal to** `x`. A single-character difference directly impacts duplicate counts.
 
-**2. Trả chỉ số cuối thay vì vị trí ngay sau cuối.** Upper bound trả `U`; nếu cần chỉ số cuối bằng `x` thì dùng `U−1` **sau khi kiểm tra tồn tại**. Nếu `x` không có, phép `U−1` có thể là chỉ số của một phần tử khác.
+**2. Returning the last index instead of the position past the end.** Upper bound returns `U`; to get the last index equal to `x`, use `U−1` **after verifying existence**. If `x` is absent, `U−1` may point to a different element.
 
-**3. Truy cập `a[n]` khi kết quả bằng `n`.** `n` là **sentinel hợp lệ** cho “không tìm thấy phần tử thỏa”, không phải chỉ số truy cập mảng. Muốn kiểm tra tồn tại, dùng `L<n && a[L]==x`.
+**3. Accessing `a[n]` when the result equals `n`.** `n` is a **valid sentinel** for "no qualifying element found", not a valid array index. Check `L<n && a[L]==x` to verify presence.
 
-**4. Trộn quy ước khoảng đóng và nửa mở.** Mẫu `[lo,hi)` đi cùng `hi=n`, `while(lo<hi)`, `hi=mid`. Mẫu `[lo,hi]` dùng bộ quy tắc khác. Không được lấy một dòng của mẫu này chèn vào mẫu kia mà không chứng minh lại.
+**4. Mixing closed and half-open interval conventions.** `[lo,hi)` goes with `hi=n`, `while(lo<hi)`, `hi=mid`. `[lo,hi]` uses a different rule set. Never drop a line from one template into the other without re-proving it.
 
-**5. Bỏ `mid` khi nó có thể là đáp án.** Ở nhánh `a[mid]>=x` của lower bound, `mid` có thể là vị trí đầu tiên thỏa; dùng `hi=mid−1` trong mẫu nửa mở có thể loại đáp án.
+**5. Discarding `mid` when it might be the answer.** In the `a[mid]>=x` branch of lower bound, `mid` may be the very first qualifying position; using `hi=mid−1` in the half-open template can drop the answer.
 
-**6. Không chứng minh mảng đã sắp xếp.** Một lần test đúng với input ngẫu nhiên không bảo đảm predicate đơn điệu. Mảng giảm dần hoặc comparator khác phải có định nghĩa và điều kiện so sánh tương ứng.
+**6. Failing to verify the array is sorted.** Passing one random test does not guarantee the predicate is monotonic. Descending arrays or custom comparators require matching definitions and comparison conditions.
 
-**7. Dùng `x+1` để thay upper bound.** Nếu `x=Integer.MAX_VALUE`, `x+1` tràn về `Integer.MIN_VALUE` với `int`; đồng thời không có “giá trị kế tiếp” rõ ràng cho nhiều kiểu dữ liệu. Tìm trực tiếp điều kiện `a[mid]>x`.
+**7. Using `x+1` instead of upper bound.** When `x=Integer.MAX_VALUE`, `x+1` wraps around to `Integer.MIN_VALUE` for `int`; moreover, there is no clear "next value" for many data types. Search directly using `a[mid]>x`.
 
-**8. Quên mảng rỗng, một phần tử, toàn phần tử bằng nhau.** Các trường hợp này bộc lộ lỗi `hi=n−1`, vòng lặp không tiến hoặc phép truy cập ngoài vùng.
+**8. Forgetting empty, single-element, and all-equal arrays.** These cases expose `hi=n−1` mistakes, non-progressing loops, or out-of-bounds accesses.
 
-**9. Nghĩ tìm kiếm nhị phân luôn nhanh hơn quét.** Với dữ liệu chưa sắp xếp, chỉ một truy vấn hoặc cấu trúc truy cập giữa chậm, chi phí tạo điều kiện sử dụng binary search có thể lớn hơn lợi ích.
+**9. Assuming binary search is always faster than scanning.** On unsorted data, single queries, or slow random-access structures, the setup cost for binary search can outweigh its benefits.
 
-**10. Dùng một kết quả từ `Arrays.binarySearch` để suy ra cả đoạn trùng.** Thư viện không cam kết chọn lần xuất hiện đầu hoặc cuối. Hãy gọi đúng hai phép tìm cận nếu bài cần ranh giới.
+**10. Using one result from `Arrays.binarySearch` to infer the whole duplicate span.** The library does not promise the first or last occurrence. Call both bound searches when boundaries are required.
 
-## 12. Bài tập rèn tư duy
+## 12. Practice exercises
 
-**Bài 1 — Tự tính bằng tay.** Với `a=[-3,-1,-1,0,0,0,5]`, hãy tính lower/upper bound của `−4,−1,0,1,5,6`. Từ đó xác định số lần xuất hiện của `−1` và `0`.
+**Exercise 1 — Hand trace.** With `a=[-3,-1,-1,0,0,0,5]`, compute lower/upper bound for `−4,−1,0,1,5,6`. From these, determine the occurrence counts of `−1` and `0`.
 
-*Gợi ý:* `lowerBound(0)=3`, `upperBound(0)=6`, số phần tử `0` là `3`.
+*Hint:* `lowerBound(0)=3`, `upperBound(0)=6`, count of `0` is `3`.
 
-**Bài 2 — Đếm đoạn giá trị.** Với mảng trên, đếm số phần tử thuộc `[-1,0]`, `[1,4]` và `[5,Integer.MAX_VALUE]`. Giải thích vì sao nên dùng `upperBound(high)−lowerBound(low)` thay vì `lowerBound(high+1)−lowerBound(low)`.
+**Exercise 2 — Range counting.** On the array above, count elements in `[-1,0]`, `[1,4]`, and `[5,Integer.MAX_VALUE]`. Explain why `upperBound(high)−lowerBound(low)` should be used instead of `lowerBound(high+1)−lowerBound(low)`.
 
-*Gợi ý:* Ba kết quả lần lượt là `5`, `0`, `1`.
+*Hint:* The three results are `5`, `0`, `1` respectively.
 
-**Bài 3 — Chứng minh bất biến.** Viết ba mệnh đề bất biến của lower bound: các vị trí phía trái không thỏa, các vị trí phía phải thỏa, đáp án nằm giữa. Chứng minh từng nhánh cập nhật và điều kiện dừng.
+**Exercise 3 — Invariant proof.** Write the three invariant clauses of lower bound: left positions fail, right positions satisfy, answer lies between. Prove each update branch and termination.
 
-**Bài 4 — Tìm phía ngược.** Cho `a=[9,7,7,4,1]` đã sắp giảm dần, định nghĩa “cận đầu tiên `≤x`” và “cận đầu tiên `<x`” cho `x=7`. Viết điều kiện tương ứng trong mẫu first true, rồi tính hai kết quả.
+**Exercise 4 — Reverse direction.** Given `a=[9,7,7,4,1]` sorted descending, define "first position `≤x`" and "first position `<x`" for `x=7`. Write the corresponding condition in the `firstTrue` template and compute both results.
 
-*Gợi ý:* `1` và `3`; dấu so sánh khác bản tăng dần.
+*Hint:* `1` and `3`; comparison direction differs from ascending.
 
-**Bài 5 — Sinh test đối chiếu.** Dùng quét tuyến tính làm oracle cho hai cận. Sinh các mảng có nhiều phần tử trùng, cả input rỗng; so sánh kết quả với binary search ở `x` nhỏ hơn min, bằng min, nằm giữa, bằng max và lớn hơn max. Phân tích tại sao test hữu ích nhưng không thay thế chứng minh tổng quát.
+**Exercise 5 — Differential test generation.** Use a linear scan as an oracle for both bounds. Generate arrays with many duplicates, plus empty inputs; compare results with binary search for `x` less than min, equal to min, in between, equal to max, and greater than max. Discuss why tests are helpful yet cannot replace a general proof.
 
-**Bài 6 — Quy mô truy vấn.** Có `n=100.000` giá trị chưa sắp và `q=10.000` truy vấn số lượng phần tử bằng `x`. So sánh chi phí một lần sort rồi `q` lần dùng hai cận với quét toàn mảng cho từng truy vấn. Nêu giả định dữ liệu không đổi trong các truy vấn.
+**Exercise 6 — Query scale.** Given `n=100,000` unsorted values and `q=10,000` queries counting elements equal to `x`. Compare the cost of sorting once plus `q` dual-bound lookups against scanning the whole array per query. State the assumption that data does not mutate across queries.
 
-**Bài 7 — Tìm đáp án bằng predicate.** Một bài có ngưỡng thời gian `T`. Nếu hoàn thành được trong `T` thì mọi ngưỡng lớn hơn đều hoàn thành được. Hãy định nghĩa predicate `feasible(T)` và nêu cách tìm thời gian nguyên nhỏ nhất khả thi bằng mẫu first true, kể cả trường hợp không có ngưỡng khả thi trong miền được cho.
+**Exercise 7 — Searching an answer via predicate.** A problem has a time threshold `T`. If completable within `T`, every larger threshold is also completable. Define predicate `feasible(T)` and explain how to find the smallest feasible integer time using the `firstTrue` template, including when no feasible threshold exists in the given domain.
 
-## 13. Checklist áp dụng đúng
+## 13. Checklist for correct application
 
-Trước khi viết lower/upper bound trong bài mới, kiểm tra:
+Before writing lower/upper bound in a new problem, verify:
 
-1. Dữ liệu **đã sắp xếp theo đúng comparator** chưa? Nếu chưa, chi phí chuẩn bị là gì?
-2. Cần vị trí đầu tiên `>=x` hay `>x`? Hay bài hỏi vị trí cuối `<x` / `<=x` để suy ra từ hai cận?
-3. Khi không tồn tại phần tử thỏa, API trả `n` và caller có kiểm tra biên trước khi truy cập mảng không?
-4. Khoảng tìm kiếm dùng `[lo,hi)` và các bước cập nhật có nhất quán với `hi=n`, `while(lo<hi)`, `hi=mid` không?
-5. Điều kiện trên chỉ số có **đơn điệu false→true** không? Nếu không, binary search theo mẫu này không có cơ sở.
-6. Có giá trị lặp, input rỗng, giá trị tại biên kiểu số, hoặc đoạn giá trị `low>high` không?
-7. Đã chứng minh bất biến, kết thúc, tính đúng; tính cả sort, nhiều truy vấn, cập nhật và lượng output khi so sánh hiệu năng chưa?
+1. Is the data **already sorted under the right comparator**? If not, what is the preparation cost?
+2. Do you need the first position `>=x` or `>x`? Or the last position `<x` / `<=x` derived from the two bounds?
+3. When no qualifying element exists, does the API return `n` and does the caller check bounds before accessing the array?
+4. Does the search interval use `[lo,hi)` consistently with `hi=n`, `while(lo<hi)`, `hi=mid`?
+5. Is the index condition **monotonic false→true**? If not, binary search with this template is unfounded.
+6. Are duplicates, empty inputs, extreme numeric values, or inverted value ranges `low>high` accounted for?
+7. Have you verified invariant, termination, correctness, and accounted for sorting, multiple queries, updates, and output volume in performance comparisons?
 
-**Tiêu chí hoàn thành:** Bạn có thể phát biểu bằng lời và ký hiệu `lowerBound(x)=first i with a[i]>=x`, `upperBound(x)=first i with a[i]>x`, tự tính ví dụ có trùng, chứng minh vòng lặp nửa mở, viết mã Java 17+ không lệch biên và dùng hai cận để tìm, đếm hoặc chèn với chi phí chính xác.
+**Completion criteria:** You can state in words and notation `lowerBound(x)=first i with a[i]>=x`, `upperBound(x)=first i with a[i]>x`, trace duplicate examples by hand, prove the half-open loop, write off-by-one-free Java 17+ code, and use both bounds to search, count, or insert with accurate cost analysis.

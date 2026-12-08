@@ -1,105 +1,105 @@
-# Mô hình so sánh, mô hình RAM và giả định về kích thước từ máy
+# Comparison Model, RAM Model, and Machine Word-Size Assumptions
 
-Khi nói “sắp xếp cần `O(n log n)`” hay “tra cứu bảng băm trung bình `O(1)`”, ta đang ngầm giả định những phép toán nào được thực hiện trong thời gian hằng số. Hai thuật toán xử lý cùng một dữ liệu có thể có độ phức tạp khác nhau khi **mô hình tính toán** hoặc **kích thước đối tượng dữ liệu** thay đổi. Vì thế, trước khi phân tích chi phí, cần xác định **đơn vị công việc được đếm**.
+When we say "sorting takes `O(n log n)`" or "hash table lookup averages `O(1)`," we are implicitly assuming which operations execute in constant time. Two algorithms processing the exact same data can have different complexities when the **computation model** or **data item size** changes. Therefore, before analyzing costs, we must specify **which units of work are being counted**.
 
-Bài học thuộc chương **Đặc tả và chi phí** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**, nơi ta học mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; xem xét bất biến và thao tác; đồng thời phân tích thời gian và bộ nhớ để chọn cấu trúc dữ liệu phù hợp. Chủ đề này cung cấp nền tảng để những phát biểu về độ phức tạp trong các bài tiếp theo có ý nghĩa chính xác.
+This lesson belongs to the **Specifications and Costs** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, where we study arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; inspect invariants and operations; and analyze time and memory to choose appropriate structures. This topic lays the groundwork so complexity claims in subsequent lessons have exact meaning.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích mô hình so sánh cho phép thuật toán biết gì về khóa và vì sao có giới hạn dưới `Ω(n log n)` cho sắp xếp dựa trên so sánh.
-- Phân biệt mô hình RAM chi phí đơn vị với **word-RAM** có từ máy (*machine word*) rộng `w` bit.
-- Xác định điều kiện để phép truy cập mảng, so sánh khóa, phép số học và thao tác con trỏ được tính là `O(1)`.
-- Nhận diện khi nào counting sort, radix sort hoặc bảng băm dùng được những phép toán nằm ngoài mô hình so sánh.
-- Ghi rõ giả định về `n`, `w`, miền khóa `U`, độ dài khóa và kích thước dữ liệu đầu vào trước khi đưa ra kết luận hiệu năng.
+- Explain what the comparison model lets an algorithm learn about keys and why comparison-based sorting has an `Ω(n log n)` lower bound.
+- Distinguish the unit-cost RAM model from the **word-RAM** model with machine words of width `w` bits.
+- Identify conditions under which array access, key comparison, arithmetic, and pointer operations count as `O(1)`.
+- Recognize when counting sort, radix sort, or hash tables rely on operations outside the comparison model.
+- State assumptions on `n`, `w`, key universe `U`, key length, and input data size before drawing performance conclusions.
 
-## 1. Phát biểu độ phức tạp phải đi kèm mô hình
+## 1. Complexity claims must be paired with a model
 
-Mệnh đề “thuật toán chạy trong `O(n)`” có nghĩa là số **bước tính toán theo mô hình đã chọn** tăng không quá tuyến tính theo `n`, tính đến hằng số và các giá trị `n` đủ lớn. Mệnh đề ấy không tự trả lời:
+Saying "the algorithm runs in `O(n)`" means the number of **computation steps under the chosen model** grows at most linearly in `n`, up to constant factors for large enough `n`. That statement alone leaves unanswered:
 
-1. `n` là số bản ghi, số đỉnh, số bit, hay tổng kích thước đầu vào?
-2. Một phép so sánh khóa gồm một phép toán máy hay phải duyệt hàng nghìn ký tự?
-3. Một ô nhớ chứa một từ máy 64 bit hay một số nguyên dài tùy ý?
-4. Có được dùng giá trị khóa để chỉ mục mảng hoặc để tính hàm băm không?
-5. Phân tích là **trường hợp xấu**, **trung bình theo phân bố đầu vào**, **kỳ vọng do ngẫu nhiên của thuật toán**, hay **khấu hao** qua nhiều thao tác?
+1. Is `n` the number of records, vertices, bits, or total input size?
+2. Is a key comparison one machine instruction, or must it scan thousands of characters?
+3. Does a memory cell hold one 64-bit word or an arbitrarily large integer?
+4. May the algorithm use key values directly to index an array or compute a hash?
+5. Is the analysis **worst-case**, **average-case over an input distribution**, **expected due to algorithmic randomness**, or **amortized** across operations?
 
-Ví dụ, duyệt `n` số nguyên 32 bit và duyệt `n` chuỗi, mỗi chuỗi dài một triệu ký tự, đều là “duyệt `n` phần tử”. Nhưng nếu phép xử lý mỗi phần tử phải đọc hết khóa, tổng chi phí của trường hợp sau phụ thuộc cả độ dài chuỗi.
+For instance, scanning `n` 32-bit integers and scanning `n` strings of one million characters each are both "scanning `n` items." Yet if processing each item reads the whole key, total cost in the second case also depends on string length.
 
-| Mô hình | Ta thường đếm gì? | Những gì được cho phép | Ứng dụng điển hình |
+| Model | What do we typically count? | What is permitted? | Typical applications |
 | --- | --- | --- | --- |
-| **Mô hình so sánh** (*comparison model*) | Số lần hỏi thứ tự giữa hai khóa | So sánh hai khóa theo quan hệ thứ tự; không khai thác trực tiếp bit/chữ số để quyết định thứ tự | Sắp xếp dựa trên so sánh, tìm kiếm theo thứ tự |
-| **RAM chi phí đơn vị** (*unit-cost RAM*) | Số lệnh sơ cấp | Đọc/ghi ô nhớ theo địa chỉ; các phép số học, logic và nhánh được quy định là sơ cấp | Mô tả thuật toán tuần tự ở mức lý tưởng hóa |
-| **Word-RAM** | Số phép toán trên từ có độ rộng `w` bit | Truy cập bộ nhớ và phép toán sơ cấp trên từ máy; số lớn hơn một từ cần nhiều thao tác | Phân tích mảng, bảng băm, cây, cấu trúc bit và thuật toán trên số nguyên |
+| **Comparison model** | Number of order queries between two keys | Comparing two keys by order relation; cannot inspect bits/digits directly to decide order | Comparison-based sorting, order-based searching |
+| **Unit-cost RAM** | Number of elementary instructions | Addressable memory reads/writes; arithmetic, logic, and branches designated as elementary | Idealized description of sequential algorithms |
+| **Word-RAM** | Operations on words of width `w` bits | Memory accesses and elementary word operations; numbers exceeding one word take multiple operations | Analyzing arrays, hash tables, trees, bit structures, and integer algorithms |
 
-**Chú ý:** Mô hình so sánh thường là một **hạn chế về loại thông tin** được dùng, còn RAM là một **mô hình thực thi**. Ta có thể phân tích một thuật toán so sánh trên RAM: vừa đếm số phép so sánh, vừa tính chi phí truy cập bộ nhớ và di chuyển dữ liệu.
+**Note:** The comparison model is typically a **restriction on what information** may be used, whereas RAM is an **execution model**. We can analyze a comparison algorithm on RAM by counting both key comparisons and memory accesses/data moves.
 
-## 2. Mô hình so sánh: chỉ hỏi quan hệ thứ tự giữa các khóa
+## 2. Comparison model: querying only relative order among keys
 
-Trong mô hình sắp xếp bằng so sánh, quyết định về thứ tự các phần tử dựa vào những câu hỏi như:
+In comparison-based sorting, element ordering decisions rely on questions such as:
 
-- “Khóa `a` nhỏ hơn khóa `b` hay không?”
-- “Hai khóa bằng nhau hay không?”
-- “`a` đứng trước hay sau `b` theo bộ so sánh đã định nghĩa?”
+- "Is key `a` less than key `b`?"
+- "Are the two keys equal?"
+- "Does `a` come before or after `b` under the defined comparator?"
 
-Thuật toán có thể hoán đổi, sao chép và lưu phần tử; điều bị hạn chế là **không dùng trực tiếp biểu diễn số của khóa** để suy ra vị trí. Ví dụ, không thể lấy một số nguyên `k` làm chỉ số trực tiếp vào mảng đếm rồi vẫn gọi đó là thuật toán thuần so sánh.
+An algorithm may swap, copy, and store elements; the restriction is that it **cannot directly use a key's numeric representation** to deduce positions. For example, you cannot use an integer key `k` as a direct index into a counting array and still call it a pure comparison algorithm.
 
-Phân tích này thường giả định mỗi lần so sánh có chi phí hằng số hoặc tách số phép so sánh ra khỏi chi phí thực tế của mỗi lần so sánh. Một bộ so sánh cần cho kết quả nhất quán; đối với khóa có quan hệ thứ tự toàn phần, tính bắc cầu và sự phù hợp giữa bằng/nhỏ hơn là cơ sở để sắp xếp đúng. Với dữ liệu đặc biệt như số thực có `NaN`, phải xác định quy tắc sắp thứ tự phù hợp trước khi sử dụng.
+Analysis typically assumes each comparison costs constant time, or separates comparison count from per-comparison cost. A comparator must behave consistently; for keys with a total order, transitivity and consistency between equality and less-than underpin correct sorting. For special data like floating-point numbers containing `NaN`, define a valid ordering rule before use.
 
-### 2.1. Cây quyết định của thuật toán sắp xếp
+### 2.1. Decision tree of a sorting algorithm
 
-Xét `n` phần tử có **khóa đôi một phân biệt** và không có thông tin bổ sung về thứ tự. Có `n!` thứ tự đầu vào khả dĩ. Mỗi phép so sánh giữa hai khóa phân biệt cho hai khả năng: nhỏ hơn hoặc lớn hơn. Ta biểu diễn các chuỗi quyết định bằng một **cây nhị phân**:
+Consider `n` elements with **pairwise distinct keys** and no prior ordering information. There are `n!` possible input orderings. Each comparison between two distinct keys yields two outcomes: less than or greater than. We represent decision sequences as a **binary tree**:
 
 ```text
-                  so sánh a ? b
-                   /         \
-                a < b       a > b
-                /             \
-          so sánh tiếp    so sánh tiếp
-              ...             ...
-        lá: xác định một hoán vị đầu vào
+                  compare a ? b
+                    /        \
+                 a < b      a > b
+                 /            \
+           next compare   next compare
+               ...            ...
+         leaf: identifies one input permutation
 ```
 
-Muốn luôn sắp xếp đúng, thuật toán phải phân biệt được tất cả `n!` thứ tự khả dĩ; mỗi lá của cây quyết định ứng với ít nhất một kết quả phân biệt được. Một cây nhị phân có độ cao `h` chứa tối đa `2^h` lá, nên:
+To always sort correctly, the algorithm must distinguish all `n!` possible input orderings; each leaf of the decision tree corresponds to at least one distinguishable outcome. A binary tree of height `h` has at most `2^h` leaves, so:
 
 ```text
 2^h >= n!
 h   >= log₂(n!)
 log₂(n!) = Θ(n log n)
 
-Suy ra: ít nhất Ω(n log n) phép so sánh trong trường hợp xấu.
+Hence: at least Ω(n log n) comparisons in the worst case.
 ```
 
-Vì một thuật toán như **merge sort** dùng `O(n log n)` phép so sánh trong trường hợp xấu, giới hạn trên và giới hạn dưới khớp nhau: bài toán sắp xếp tổng quát bằng so sánh có độ phức tạp so sánh **`Θ(n log n)` trong trường hợp xấu đối với thuật toán tối ưu theo mô hình này**.
+Because algorithms like **merge sort** use `O(n log n)` comparisons in the worst case, upper and lower bounds match: general comparison sorting has **`Θ(n log n)` worst-case comparison complexity for optimal algorithms in this model**.
 
-Có thể thấy trực giác của `log₂(n!) = Θ(n log n)`: trong tích `1 × 2 × ... × n`, ít nhất khoảng một nửa số thừa số có giá trị từ `n/2` trở lên. Vì thế, logarit của tích tăng theo bậc `n log n`; mặt khác `n! <= n^n` cho giới hạn trên cùng bậc.
+Intuition for `log₂(n!) = Θ(n log n)`: in the product `1 × 2 × ... × n`, roughly half the factors are at least `n/2`. Thus the logarithm of the product grows at order `n log n`; meanwhile `n! <= n^n` gives the matching upper order.
 
-### 2.2. Giới hạn này áp dụng đến đâu?
+### 2.2. Where does this bound apply?
 
-Giới hạn `Ω(n log n)` nói về **sắp xếp mọi hoán vị của `n` khóa phân biệt bằng thông tin so sánh**. Nó **không** khẳng định:
+The `Ω(n log n)` bound applies to **sorting all permutations of `n` distinct keys using only order comparisons**. It does **not** claim:
 
-- Mọi thuật toán sắp xếp đều phải tốn `Ω(n log n)`: counting sort và radix sort có thể tận dụng miền số nguyên hoặc chữ số của khóa.
-- Mọi đầu vào đều tốn `Ω(n log n)`: một thuật toán thích nghi có thể xử lý một số lớp đầu vào đặc biệt, chẳng hạn dãy đã có thứ tự, nhanh hơn.
-- Số lần so sánh bằng thời gian thực thi: nếu mỗi khóa là chuỗi dài, một phép so sánh có thể đọc nhiều ký tự; truy cập bộ nhớ cũng tạo chi phí.
-- Đếm số phép so sánh là đủ để kết luận về bộ nhớ: merge sort, heap sort và các phương án khác có nhu cầu bộ nhớ phụ khác nhau.
+- Every sorting algorithm must take `Ω(n log n)`: counting sort and radix sort exploit integer domains or digits of keys.
+- Every input must take `Ω(n log n)`: adaptive algorithms can handle special input classes, such as already sorted sequences, faster.
+- Comparison count equals actual runtime: if keys are long strings, one comparison may inspect many characters; memory accesses also incur cost.
+- Counting comparisons suffices for memory analysis: merge sort, heap sort, and other methods differ in auxiliary space needs.
 
-**Tìm kiếm** cũng minh họa điểm này. Tìm tuyến tính trong dãy chưa sắp xếp có thể cần `Θ(n)` lần so sánh trong trường hợp xấu; tìm nhị phân trên **mảng đã sắp xếp, có truy cập chỉ số `O(1)`** cần `Θ(log n)` lần so sánh. Nhưng chi phí sắp xếp ban đầu chưa nằm trong giá của một lần tìm; cũng không thể áp dụng ngay chi phí truy cập ngẫu nhiên của mảng cho một danh sách liên kết.
+**Searching** illustrates this as well. Linear search in an unsorted sequence can need `Θ(n)` comparisons in the worst case; binary search on a **sorted array with `O(1)` indexed access** needs `Θ(log n)` comparisons. Yet initial sorting cost is excluded from one search, and array random-access cost cannot be transferred directly to a linked list.
 
-## 3. Mô hình RAM: đếm các lệnh sơ cấp trên bộ nhớ truy cập ngẫu nhiên
+## 3. RAM model: counting elementary instructions on random-access memory
 
-**RAM** là viết tắt của *Random Access Machine*. Đây là mô hình máy tính tuần tự trừu tượng: các ô nhớ có địa chỉ, bộ xử lý thực hiện lần lượt các lệnh sơ cấp và có thể đọc/ghi một ô khi biết địa chỉ của nó.
+**RAM** stands for *Random Access Machine*. It is an idealized sequential computer: memory cells have addresses, and the processor executes elementary instructions sequentially, reading or writing any cell once its address is known.
 
-Trong mô hình RAM chi phí đơn vị thường gặp, mỗi thao tác sau được quy ước có chi phí `O(1)` khi đối số thuộc phạm vi mà mô hình cho phép:
+In the common unit-cost RAM model, each of the following counts as `O(1)` when operands lie within the model's permitted range:
 
-- Đọc hoặc ghi một ô nhớ tại địa chỉ được tính ra.
-- Gán giá trị cho thanh ghi hoặc biến.
-- So sánh hai giá trị thuộc loại nguyên thủy được hỗ trợ.
-- Cộng, trừ và các phép toán số học được **định nghĩa là sơ cấp trong phiên bản RAM đang dùng**.
-- Phép toán logic, rẽ nhánh và cập nhật bộ đếm.
+- Reading or writing a memory cell at a computed address.
+- Assigning a value to a register or variable.
+- Comparing two values of supported primitive types.
+- Addition, subtraction, and arithmetic operations **defined as elementary in the chosen RAM variant**.
+- Logical operations, branching, and counter updates.
 
-Không có một danh sách lệnh RAM duy nhất được mọi tài liệu sử dụng: chẳng hạn việc coi phép nhân, chia hoặc phép dịch bit là `O(1)` phải được ghi rõ nếu kết luận phụ thuộc vào chúng. Mô hình RAM cũng thường bỏ qua cache, truy cập đĩa, tranh chấp luồng và sự khác biệt độ trễ giữa các địa chỉ nhớ.
+There is no single universal RAM instruction set across all literature: for example, treating multiplication, division, or bit shifts as `O(1)` must be stated explicitly if bounds depend on them. The RAM model also omits caches, disk I/O, thread contention, and non-uniform memory latency.
 
-### 3.1. Đếm lệnh RAM qua một vòng lặp
+### 3.1. Counting RAM instructions in a loop
 
-Giả sử mảng `A` chứa `n` số nguyên, mỗi số vừa một từ máy:
+Suppose array `A` holds `n` integers, each fitting in one machine word:
 
 ```text
 sum = 0
@@ -108,78 +108,78 @@ for i = 0 to n - 1:
 return sum
 ```
 
-Mỗi vòng lặp thực hiện số lượng hữu hạn lệnh: kiểm tra điều kiện, tính địa chỉ, đọc `A[i]`, cộng, gán và tăng `i`. Nếu các phép toán đều có giá hằng số theo mô hình, tổng thời gian là **`Θ(n)`**. Nếu đã có mảng đầu vào, vùng nhớ phụ cho biến `sum` và `i` là **`O(1)` từ máy**.
+Each iteration runs a bounded number of instructions: loop check, address calculation, reading `A[i]`, addition, assignment, and incrementing `i`. If those operations have constant model cost, total time is **`Θ(n)`**. Given the input array already exists, auxiliary space for `sum` and `i` is **`O(1)` machine words**.
 
-Hai giả định quan trọng đang được dùng:
+Two key assumptions are at work:
 
-1. Địa chỉ `A[i]` có thể tính và truy cập trực tiếp trong `O(1)`; giả định này đúng với mảng theo chỉ số trong RAM, không đúng cho thao tác đi tới phần tử thứ `i` bằng cách lần qua `i` nút của danh sách liên kết.
-2. Phép cộng của `sum` là hằng số thời gian **nếu kết quả luôn nằm trong số từ máy cố định được phép**. Nếu yêu cầu tổng chính xác vượt khỏi một từ máy và sử dụng số nguyên độ dài tùy ý, phải tính thêm chi phí số học trên nhiều từ.
+1. The address of `A[i]` can be computed and accessed directly in `O(1)`; this holds for indexed arrays in RAM, not for walking `i` nodes in a linked list.
+2. Adding into `sum` takes constant time **as long as the running sum stays within the allowed fixed number of machine words**. If exact sums outgrow one word and require arbitrary-precision integers, multi-word arithmetic costs must be added.
 
-### 3.2. RAM chi phí đơn vị có thể quá mạnh nếu không giới hạn số
+### 3.2. Unit-cost RAM can be overly powerful without number bounds
 
-Một phiên bản RAM lý tưởng hóa cho phép một ô chứa số nguyên lớn tùy ý và vẫn cộng, nhân hoặc truy cập nó trong một bước. Nếu không kiểm soát độ lớn toán hạng, phân tích có thể che giấu việc xử lý hàng triệu bit sau chữ “`O(1)`”.
+An idealized RAM allowing a single cell to hold arbitrarily huge integers and still add, multiply, or access them in one step hides millions of bit operations behind "`O(1)`."
 
-Hai cách thường dùng để diễn đạt chặt hơn là:
+Two standard ways to tighten the model:
 
-- **RAM chi phí theo độ dài biểu diễn:** phí của một phép toán phụ thuộc số bit cần xử lý; cách tính cụ thể thay đổi theo phép toán.
-- **Word-RAM:** mỗi ô/thanh ghi chứa đúng một từ rộng `w` bit; chỉ các phép toán sơ cấp trên một số lượng hằng từ máy mới được tính `O(1)`.
+- **Log-cost RAM:** operation cost depends on bit length of operands; exact rules vary by operation.
+- **Word-RAM:** each cell/register holds a single word of width `w` bits; only elementary operations on a constant number of machine words count as `O(1)`.
 
-Trong phân tích cấu trúc dữ liệu hiện đại, word-RAM thường gần trực giác về phần cứng thực tế hơn, nhưng vẫn là mô hình đơn giản hóa.
+In modern data structures analysis, word-RAM aligns better with real hardware intuition, though it remains a simplified model.
 
-## 4. Word-RAM và giả định về kích thước từ máy `w`
+## 4. Word-RAM and machine word-size assumptions `w`
 
-Một **từ máy** là khối `w` bit có thể được đọc, ghi hoặc xử lý bởi một phép toán sơ cấp của mô hình. Số nguyên không dấu nằm trong khoảng `0` đến `2^w - 1` nếu dùng toàn bộ `w` bit để biểu diễn; kiểu số có dấu có phạm vi khác tùy quy ước biểu diễn.
+A **machine word** is a `w`-bit block read, written, or processed by one elementary model instruction. Unsigned integers span `0` to `2^w - 1` using all `w` bits; signed integers have ranges determined by representation convention.
 
-Trong phân tích tiệm cận, `w` là một **tham số**, không nhất thiết luôn là hằng số 32 hoặc 64. CPU thực tế thường có từ 32/64 bit, nhưng mô hình lý thuyết cần xác định cách `w` liên hệ với kích thước đầu vào khi `n` tăng không giới hạn.
+In asymptotic analysis, `w` is a **parameter**, not permanently fixed at 32 or 64. Real CPUs commonly use 32- or 64-bit words, whereas theoretical analysis specifies how `w` relates to input size as `n` grows without bound.
 
-### 4.1. Địa chỉ ô nhớ cần đủ số bit
+### 4.1. Memory addresses need enough bits
 
-Nếu thuật toán phải đánh địa chỉ trực tiếp `M` ô nhớ phân biệt bằng một từ, phải có đủ mã địa chỉ:
+If an algorithm must directly address `M` distinct memory cells using a single word, there must be enough address codes:
 
 ```text
 2^w >= M
-hay w >= ⌈log₂ M⌉.
+or w >= ⌈log₂ M⌉.
 ```
 
-Nếu thuật toán sử dụng ít nhất `n` ô nhớ có địa chỉ phân biệt, thông thường cần **`w = Ω(log n)`**. Một giả định hay gặp là `w = Θ(log n)`, khi ta nghiên cứu đầu vào có kích thước đa thức theo `n`, số ô nhớ được đánh địa chỉ bằng một từ, và các khóa/địa chỉ cần thao tác cũng vừa trong số bit ấy. Không phải bài toán nào cũng cho phép chọn `w = Θ(log n)`: khóa có thể dài hơn đáng kể và phải lưu trên nhiều từ.
+If an algorithm uses at least `n` distinct addressable cells, we typically require **`w = Ω(log n)`**. A common assumption is `w = Θ(log n)`, appropriate when studying inputs polynomial in `n` where pointers fit in one word and manipulated keys/addresses fit in that bit width. Not every problem permits `w = Θ(log n)`: keys may be far wider and span multiple words.
 
-**Ví dụ:** để phân biệt một triệu địa chỉ, cần ít nhất `⌈log₂(1.000.000)⌉ = 20` bit. Một từ 64 bit đủ cho nhiều hơn số địa chỉ đó; nhưng không vì thế mà một bản ghi dài hàng nghìn bit tự nhiên trở thành dữ liệu “một từ”.
+**Example:** distinguishing one million addresses requires at least `⌈log₂(1,000,000)⌉ = 20` bits. A 64-bit word easily covers those addresses, yet that does not magically shrink a thousand-bit record into "one word" of data.
 
-### 4.2. Khóa dài hơn một từ không còn chi phí nguyên thủy
+### 4.2. Keys wider than one word lose primitive cost
 
-Giả sử một số nguyên cần `B` bit và một từ có `w` bit. Chỉ để lưu hoặc đọc toàn bộ biểu diễn của số ấy đã cần **`Θ(⌈B/w⌉)` từ máy** trong biểu diễn thông thường. Phép cộng hai số `B` bit bằng cách truyền nhớ theo từng từ có chi phí `O(⌈B/w⌉)`. Phép nhân, chia hoặc so sánh có chi phí tùy thuật toán và đặc tính đầu vào; không nên mặc định mọi phép toán số lớn đều có giá một bước.
+Suppose an integer needs `B` bits and a word has `w` bits. Simply storing or reading its representation requires **`Θ(⌈B/w⌉)` machine words** under standard layouts. Adding two `B`-bit numbers with carry propagation across words costs `O(⌈B/w⌉)`. Multiplication, division, or comparison costs depend on the algorithm and input traits; never assume every big-integer operation takes one step.
 
-Tương tự:
+Similarly:
 
-- So sánh hai khóa nguyên nằm trọn trong một từ: `O(1)` theo word-RAM, nếu so sánh từ được mô hình hỗ trợ.
-- So sánh từ điển hai chuỗi dài tối đa `L` ký tự: có thể phải kiểm tra `Θ(L)` ký tự trong trường hợp xấu với biểu diễn và bộ so sánh theo từng ký tự; không thể tự động thay bằng `O(1)`.
-- Bản ghi gồm nhiều trường có thể có **khóa sắp xếp ngắn**: chi phí so sánh khóa và chi phí sao chép toàn bộ bản ghi là hai khoản khác nhau.
-- Cấp phát hoặc sao chép `k` từ máy nói chung tốn `Ω(k)` thao tác nếu phải khởi tạo/di chuyển thực sự cả `k` từ; một lệnh “copy” ở mức thư viện không làm chi phí ấy biến mất.
+- Comparing two integer keys fitting in one word: `O(1)` in word-RAM, assuming word comparison is primitive.
+- Lexicographically comparing two strings up to `L` characters: can inspect `Θ(L)` characters in the worst case under character-by-character comparison; cannot automatically be replaced with `O(1)`.
+- Multi-field records can have **short sort keys**: key comparison cost and full-record copying cost are two separate expenses.
+- Allocating or copying `k` words generally takes `Ω(k)` operations when all `k` words must actually be initialized or moved; calling a library `copy` does not erase that work.
 
-### 4.3. Phạm vi khóa và phép toán số học
+### 4.3. Key range and arithmetic operations
 
-Giả sử khóa là số nguyên trong miền `{0, 1, ..., U-1}`:
+Suppose keys are integers in `{0, 1, ..., U-1}`:
 
-- Muốn chứa mỗi khóa trong **một từ** cần `w >= ⌈log₂ U⌉`, nếu `U >= 2`.
-- Muốn dùng khóa làm chỉ số mảng kích thước `U` phải đủ bộ nhớ và phải quy định tính địa chỉ hợp lệ.
-- Nếu sử dụng số nguyên có thể vượt `w` bit, cần mô tả phép toán đa từ hoặc cơ chế kiểm tra tràn.
-- Các phép nhân, dịch bit hay thao tác trên `w` bit chỉ được tính `O(1)` nếu thuộc tập lệnh sơ cấp đã giả định; dịch vượt phạm vi hoặc thao tác tạo kết quả nhiều từ cần được xử lý nhất quán.
+- Fitting each key in **one word** requires `w >= ⌈log₂ U⌉` for `U >= 2`.
+- Using keys as indices into a size-`U` array requires sufficient memory and valid addressing rules.
+- If integers can exceed `w` bits, specify multi-word operations or overflow checks.
+- Multiplication, bit shifts, or `w`-bit operations count as `O(1)` only if included in the assumed elementary instruction set; over-width shifts or multi-word products must be accounted for consistently.
 
-**Không đồng nhất `U` với `n`:** `n` là số phần tử hiện có, còn `U` là kích thước miền khóa. Dữ liệu chứa 1.000 phần tử có thể dùng khóa 64 bit, tức miền tiềm năng cực lớn, nên một mảng đếm có `U` ô không khả thi chỉ vì `n` nhỏ.
+**Do not equate `U` with `n`:** `n` is the current element count, whereas `U` is the key universe size. A dataset of 1,000 elements can use 64-bit keys—a vast potential universe—making a `U`-slot counting array infeasible despite small `n`.
 
-### 4.4. Bộ nhớ theo từ máy và bộ nhớ theo byte
+### 4.4. Memory in machine words vs. bytes
 
-Một cấu trúc dùng `O(n)` từ máy cần khoảng `O(nw)` bit ở mức mô hình, với phần hệ số phụ thuộc cách mã hóa và con trỏ. Nếu `w` cố định trong một môi trường cụ thể, số byte có thể vẫn tỉ lệ tuyến tính với `n`; nhưng không được bỏ qua `w` khi nó là tham số tăng theo `n`.
+A structure using `O(n)` machine words uses about `O(nw)` bits at the model level, with constant factors depending on encoding and pointers. If `w` is fixed on a concrete architecture, bytes still scale linearly in `n`, yet `w` must not be dropped when treated as a parameter growing with `n`.
 
-Ví dụ, mảng một triệu số nguyên 64 bit cần **8.000.000 byte** (xấp xỉ 7,63 MiB) chỉ cho vùng chứa giá trị. Một cấu trúc danh sách liên kết còn cần ít nhất vùng lưu liên kết, và trong ứng dụng thật có thể phát sinh metadata cấp phát, căn chỉnh bộ nhớ hoặc phần dung lượng dự trữ.
+For instance, an array of one million 64-bit integers uses **8,000,000 bytes** (roughly 7.63 MiB) just for values. A linked list needs link storage on top, and real applications incur allocator metadata, alignment padding, or reserved capacity.
 
-## 5. Vì sao thuật toán số nguyên có thể vượt giới hạn so sánh?
+## 5. Why integer algorithms can beat the comparison lower bound
 
-Xét bài toán sắp tăng `n` khóa nguyên. Mô hình so sánh chỉ biết thứ tự giữa hai khóa, nhưng word-RAM có thể truy cập chữ số, thực hiện số học và dùng khóa/chữ số làm chỉ số trong mảng.
+Consider sorting `n` integer keys ascending. The comparison model observes only order between key pairs, whereas word-RAM can extract digits, do arithmetic, and index arrays by keys or digits.
 
-### 5.1. Counting sort: tận dụng miền khóa nhỏ
+### 5.1. Counting sort: exploiting a small key universe
 
-Nếu mọi khóa đều thuộc `0..U-1`, counting sort đếm số lần xuất hiện của từng giá trị, rồi dựng kết quả theo thứ tự:
+When all keys lie in `0..U-1`, counting sort tallies frequencies of each value and builds the sorted output:
 
 ```text
 Input: [3, 0, 3, 1, 2], U = 4
@@ -189,114 +189,114 @@ Count:
 Output: [0, 1, 2, 3, 3]
 ```
 
-Với mảng đếm đủ lớn và cập nhật mỗi bộ đếm bằng phép toán một từ, thời gian **`O(n + U)`**, bộ nhớ phụ điển hình **`O(n + U)`** đối với biến thể tạo mảng đầu ra ổn định, hoặc **`O(U)`** cho biến thể chỉ sinh dãy khóa đã sắp mà không cần giữ các bản ghi. Nếu `U = O(n)`, thời gian là `O(n)`.
+With a sufficiently large counting array and single-word counter updates, time is **`O(n + U)`**, and typical auxiliary space is **`O(n + U)`** for a stable variant outputting a new array, or **`O(U)`** for a variant emitting only sorted keys without satellite records. If `U = O(n)`, time is `O(n)`.
 
-Không có mâu thuẫn với giới hạn `Ω(n log n)` của sắp xếp bằng so sánh: counting sort **đọc trực tiếp giá trị khóa để chỉ mục**, là thao tác mô hình so sánh không cho phép. Nếu `U` quá lớn, bộ nhớ và thời gian khởi tạo mảng đếm có thể khiến phương án này tệ hơn sắp xếp so sánh.
+There is no contradiction with the `Ω(n log n)` comparison lower bound: counting sort **uses key values directly as array indices**, which the comparison model forbids. When `U` is huge, counting-array memory and initialization time can make it worse than comparison sorting.
 
-### 5.2. Radix sort: khai thác các chữ số của khóa
+### 5.2. Radix sort: exploiting key digits
 
-Radix sort phân tách khóa thành `d` chữ số trong cơ số `b`, xử lý theo từng chữ số bằng một phép sắp xếp ổn định như counting sort (đối với biến thể LSD). Khi một lượt tốn `O(n+b)`, tổng thời gian là:
+Radix sort breaks keys into `d` digits in base `b`, sorting digit by digit with a stable sort such as counting sort (in the LSD variant). When each pass costs `O(n+b)`, total time is:
 
 ```text
 T(n, b, d) = O(d(n + b)).
 
-Với khóa w bit, chọn mỗi chữ số r bit:
+For w-bit keys, choosing r-bit digits:
   b = 2^r
   d = ⌈w/r⌉
 T = O(⌈w/r⌉ (n + 2^r)).
 ```
 
-Chẳng hạn với khóa 32 bit và mỗi chữ số 8 bit, ta có `d = 4` lượt, `b = 256` giá trị chữ số. Công thức cho thấy thuận lợi khi số lượt và kích thước bảng đếm đều nhỏ. Với giả định word-RAM `w = Θ(log n)` và có thể chọn `b = Θ(n)` một cách phù hợp, số lượt có thể là hằng số, cho thời gian `O(n)` trên khóa nguyên nằm trong một từ và bộ nhớ phụ `O(n)`.
+For example, with 32-bit keys and 8-bit digits, `d = 4` passes and `b = 256` digit values. The formula favors cases where pass count and digit table size remain modest. Under word-RAM with `w = Θ(log n)` and picking `b = Θ(n)` appropriately, pass count can be constant, achieving `O(n)` time on single-word integer keys and `O(n)` auxiliary space.
 
-Điều kiện về `w`, biểu diễn khóa, phép truy cập chữ số và bộ nhớ phụ là thiết yếu. Không được diễn giải công thức thành “radix sort luôn tuyến tính với mọi số nguyên có độ dài bất kỳ”.
+Conditions on `w`, key representation, digit extraction, and auxiliary memory are essential. Never misread the formula as "radix sort is always linear for integers of arbitrary length."
 
-### 5.3. So sánh ba lựa chọn
+### 5.3. Comparing three options
 
-| Thuật toán | Hành động quyết định thứ tự | Thời gian tiêu biểu | Điều kiện đáng chú ý |
+| Algorithm | Action determining order | Typical time | Notable conditions |
 | --- | --- | --- | --- |
-| Merge sort | So sánh hai khóa | `O(n log n)` lần so sánh trong trường hợp xấu | Cần bộ so sánh nhất quán; khi so sánh khóa tốn `C`, thời gian so sánh có thể thành `O(Cn log n)` |
-| Counting sort | Đọc giá trị khóa làm chỉ số đếm | `O(n+U)` | Miền nguyên hữu hạn nhỏ, có bộ nhớ `Θ(U)` cho đếm |
-| Radix sort | Đọc chữ số của khóa qua nhiều lượt | `O(d(n+b))` | Cần xác định số chữ số `d`, cơ số `b` và cách sắp xếp mỗi lượt |
+| Merge sort | Compare two keys | `O(n log n)` comparisons worst case | Requires consistent comparator; if key comparison costs `C`, comparison time can become `O(Cn log n)` |
+| Counting sort | Use key value as count index | `O(n+U)` | Small finite integer universe, `Θ(U)` memory for counts |
+| Radix sort | Inspect key digits across passes | `O(d(n+b))` | Must specify digit count `d`, base `b`, and per-pass stable sort |
 
-Những giới hạn trên là theo thao tác và giả định được nêu; cùng thuật toán có thể có chi phí khác khi biểu diễn khóa hoặc mô hình máy khác đi.
+These bounds reflect the stated operations and assumptions; the same algorithm can exhibit different costs under altered key representations or machine models.
 
-## 6. Tác động đến phân tích cấu trúc dữ liệu
+## 6. Impact on data structures analysis
 
-Các mệnh đề quen thuộc về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap hay đồ thị thường được trình bày trong word-RAM với con trỏ/chỉ số và khóa nguyên thủy vừa một từ, cùng các điều kiện bổ sung theo cấu trúc.
+Familiar claims for arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs are typically presented under word-RAM with single-word pointers/indices and primitive keys, plus structure-specific assumptions.
 
-| Cấu trúc / thao tác | Chi phí thường được nêu | Giả định phải kiểm tra |
+| Structure / operation | Commonly stated cost | Assumptions to verify |
 | --- | --- | --- |
-| Mảng: `A[i]` | `O(1)` | Tính và truy cập địa chỉ bằng số thao tác từ máy hằng số; `i` hợp lệ và địa chỉ không tràn |
-| Danh sách liên kết: tìm nút thứ `i` | `O(i)` | Mỗi lần đi theo liên kết tốn `O(1)`; không có chỉ mục truy cập trực tiếp |
-| Stack dùng mảng động: `push` | `O(1)` **khấu hao** | Mảng tăng dung lượng theo chính sách phù hợp; một lần cấp phát lại có thể tốn `O(n)` |
-| Queue dùng mảng vòng: `enqueue/dequeue` | `O(1)`, thường khấu hao nếu có mở rộng | Chỉ số đầu/cuối và phép tính modulo hoặc cách xử lý vòng là hằng số trên từ máy |
-| Map/Set dùng bảng băm: tìm/thêm/xóa | Thường `O(1)` **kỳ vọng hoặc trung bình** | Hàm băm có chi phí phù hợp; phân bố băm và hệ số tải được kiểm soát; va chạm xấu có thể tốn `O(n)` |
-| Map/Set dùng cây tìm kiếm cân bằng | `O(log n)` phép so sánh | Cây giữ cân bằng; mỗi bước cập nhật con trỏ `O(1)`; khóa so sánh được với chi phí đã giả định |
-| Priority queue dùng heap nhị phân: thêm/lấy min | `O(log n)` lần so sánh và hoán đổi | Heap được giữ bất biến; truy cập mảng và so sánh ưu tiên là hằng số |
-| Đồ thị dùng danh sách kề: duyệt toàn bộ | `O(V+E)` | Danh sách kề có thể duyệt tuần tự; mỗi đỉnh/cạnh là đơn vị biểu diễn kích thước phù hợp |
-| Đồ thị dùng ma trận kề: kiểm tra cạnh | `O(1)` | Biểu diễn trực tiếp ma trận `V × V`; tính địa chỉ ô trong thời gian hằng số; bộ nhớ `Θ(V²)` ô |
+| Array: `A[i]` | `O(1)` | Computing and accessing address takes constant word operations; `i` valid and address does not overflow |
+| Linked list: find `i`-th node | `O(i)` | Following each link takes `O(1)`; no direct-access index |
+| Dynamic-array stack: `push` | `O(1)` **amortized** | Array grows under an appropriate policy; a single reallocation can cost `O(n)` |
+| Circular-array queue: `enqueue/dequeue` | `O(1)`, often amortized if resizable | Head/tail indices and modulo or wrap logic take constant word ops |
+| Hash-table Map/Set: search/insert/delete | Typically `O(1)` **expected or average** | Hash function cost is suitable; hash distribution and load factor controlled; heavy collisions can cost `O(n)` |
+| Balanced-tree Map/Set | `O(log n)` comparisons | Tree maintains balance; pointer updates `O(1)`; keys comparable at assumed cost |
+| Binary-heap Priority queue: insert/extract min | `O(log n)` comparisons and swaps | Heap invariant preserved; array access and priority comparison constant |
+| Adjacency-list graph: full traversal | `O(V+E)` | Neighbor lists iterate sequentially; each vertex/edge represents a suitably sized unit |
+| Adjacency-matrix graph: edge check | `O(1)` | Direct `V × V` matrix; cell address computed in constant time; `Θ(V²)` memory cells |
 
-**Ví dụ với khóa chuỗi:** một cây tìm kiếm cân bằng có chiều cao `O(log n)` nên thao tác tìm thực hiện `O(log n)` phép so sánh khóa. Nếu một so sánh từ điển có chi phí trường hợp xấu `O(L)` với chuỗi dài tối đa `L` ký tự, thời gian tìm theo cách triển khai so sánh từng ký tự có thể là **`O(L log n)`**. Gọi trực tiếp thời gian là `O(log n)` mà không nói đơn vị đang đếm sẽ che giấu chi phí xử lý chuỗi.
+**Example with string keys:** a balanced search tree has `O(log n)` height, so search performs `O(log n)` key comparisons. If lexicographic comparison has `O(L)` worst-case cost for strings up to `L` characters, search time under character-by-character comparison can be **`O(L log n)`**. Calling time `O(log n)` without specifying what is counted hides string-processing cost.
 
-**Ví dụ với bảng băm:** nếu khóa là chuỗi dài `L`, riêng việc tính mã băm từ đầu có thể cần `Θ(L)` ký tự (trong thiết kế thông thường). Kể cả khi số lần tra ô là hằng số kỳ vọng, thời gian tra cứu còn chịu chi phí băm và so sánh khóa; một giá trị băm đã lưu sẵn có thể thay đổi khoản chi phí ấy.
+**Example with hash tables:** if keys are strings of length `L`, computing a hash from scratch typically takes `Θ(L)` characters (in standard designs). Even when bucket probes are constant expected, total lookup still incurs hashing and key comparison costs; caching precomputed hashes can alter that cost breakdown.
 
-**Ví dụ với đồ thị:** biểu diễn ma trận kề cho phép truy vấn có cạnh giữa hai đỉnh trong `O(1)`, nhưng dùng `Θ(V²)` ô. Khi `E` nhỏ hơn nhiều so với `V²`, danh sách kề có thể tiết kiệm bộ nhớ rõ rệt. So sánh này dùng `V`, `E` làm số đỉnh và cạnh; nếu mỗi trọng số cạnh là số nguyên dài tùy ý, cần bổ sung chi phí lưu và xử lý trọng số.
+**Example with graphs:** an adjacency matrix checks whether an edge exists between two vertices in `O(1)`, yet consumes `Θ(V²)` cells. When `E` is far smaller than `V²`, adjacency lists save significant memory. This comparison uses `V` and `E` for vertex and edge counts; if edge weights are arbitrary-precision integers, add weight storage and processing costs.
 
-## 7. Cách viết một tuyên bố chi phí không mơ hồ
+## 7. Writing an unambiguous cost claim
 
-Khi đặc tả hoặc đánh giá một cấu trúc dữ liệu, nên ghi được đầy đủ:
+When specifying or evaluating a data structure, clearly record:
 
-1. **Kích thước đầu vào:** ví dụ `n` phần tử, `V` đỉnh, `E` cạnh, `L` ký tự/khóa, `U` giá trị trong miền khóa.
-2. **Mô hình:** mô hình so sánh, unit-cost RAM hay word-RAM; phép nào được tính một bước.
-3. **Độ rộng từ `w`:** một khóa và địa chỉ có vừa trong một từ hay không; nếu không, biểu diễn và chi phí đa từ là gì.
-4. **Kiểu bảo đảm:** worst-case, expected, average-case hay amortized; nếu kỳ vọng thì theo nguồn ngẫu nhiên nào, nếu trung bình thì theo phân bố nào.
-5. **Chi phí thời gian và bộ nhớ:** tính bộ nhớ phụ hay tổng bộ nhớ, tính theo số từ, bit hay byte; dữ liệu đầu vào có được tính không.
+1. **Input sizes:** e.g., `n` elements, `V` vertices, `E` edges, `L` characters/key, `U` universe size.
+2. **Model:** comparison model, unit-cost RAM, or word-RAM; which operations count as one step.
+3. **Word width `w`:** do keys and addresses fit in one word; if not, what are multi-word representation and costs?
+4. **Guarantee type:** worst-case, expected, average-case, or amortized; if expected, over what randomness; if average, under what distribution?
+5. **Time and memory costs:** auxiliary or total memory, measured in words, bits, or bytes; whether input storage is included.
 
-Thay vì chỉ viết “bảng băm tìm kiếm `O(1)`”, một phát biểu hữu ích hơn là:
+Rather than writing "hash table lookup is `O(1)`," a more informative claim is:
 
-> Với `n` khóa vừa một từ máy, hàm băm có chi phí `O(1)`, chiến lược giải quyết va chạm và duy trì hệ số tải phù hợp, một phép tra cứu có thể đạt `O(1)` thời gian kỳ vọng theo mô hình word-RAM. Trong tình huống va chạm bất lợi, chi phí có thể tăng đến `O(n)`, tùy cách cài đặt.
+> Given `n` keys fitting in a machine word, an `O(1)`-cost hash function, and appropriate collision resolution and load-factor control, lookup achieves `O(1)` expected time in the word-RAM model. Under adversarial collisions, cost can grow to `O(n)`, depending on implementation.
 
-Thay vì “sắp xếp không thể nhanh hơn `n log n`”, hãy viết:
+Rather than "sorting cannot beat `n log n`," write:
 
-> Với `n` khóa đôi một phân biệt mà thuật toán chỉ được xác định thứ tự bằng so sánh giữa cặp khóa, mọi thuật toán sắp xếp đúng trên mọi hoán vị cần `Ω(n log n)` phép so sánh trong trường hợp xấu.
+> Given `n` pairwise distinct keys where an algorithm can only query relative order via pairwise comparisons, every valid comparison sort on all permutations requires `Ω(n log n)` comparisons in the worst case.
 
-### 7.1. Sai lầm phổ biến và cách sửa
+### 7.1. Common incomplete claims and fixes
 
-| Phát biểu thiếu điều kiện | Bổ sung cần thiết |
+| Incomplete statement | Required qualification |
 | --- | --- |
-| “Một phép toán số học luôn `O(1)`.” | Chỉ khi toán hạng vừa số từ hằng và phép toán thuộc tập lệnh sơ cấp; số lớn cần xét số bit. |
-| “Cứ có `n` phần tử thì đầu vào dài `n`.” | Mỗi phần tử có thể dài `L` bit/ký tự; tổng dữ liệu có thể tăng theo `nL`. |
-| “Sắp xếp `Ω(n log n)` trong mọi trường hợp.” | Đó là giới hạn dưới của mô hình so sánh cho bài toán tổng quát, không cấm counting/radix sort. |
-| “Tìm nhị phân trên danh sách liên kết là `O(log n)` thời gian.” | `O(log n)` lần so sánh không bảo đảm `O(log n)` thời gian nếu tìm vị trí giữa cần lần theo liên kết. |
-| “Bảng băm luôn `O(1)`.” | Cần nêu kỳ vọng/trung bình, chi phí băm và trường hợp va chạm xấu. |
-| “`O(n)` từ máy nghĩa là `O(n)` bit.” | Khi `w` thay đổi, `n` từ tương ứng `Θ(nw)` bit với biểu diễn chuẩn. |
-| “Máy 64 bit làm được mọi phép tính một bước.” | Chỉ đúng cho một tập phép toán với đối số đủ nhỏ; số nguyên/khóa nhiều từ có chi phí khác. |
+| "An arithmetic operation is always `O(1)`." | Only when operands fit in a constant number of words and the op is elementary; big integers depend on bit count. |
+| "`n` elements means input length is `n`." | Each element can span `L` bits/characters; total input can scale as `nL`. |
+| "Sorting is `Ω(n log n)` in all cases." | That is the comparison-model lower bound for general inputs; it does not rule out counting/radix sort. |
+| "Binary search on a linked list takes `O(log n)` time." | `O(log n)` comparisons do not yield `O(log n)` time if finding the middle node walks links. |
+| "Hash tables are always `O(1)`." | State expected/average, hashing cost, and worst-case collision behavior. |
+| "`O(n)` machine words means `O(n)` bits." | When `w` varies, `n` words correspond to `Θ(nw)` bits in standard layouts. |
+| "A 64-bit machine executes every operation in one step." | True only for a subset of ops on small-enough operands; multi-word numbers/keys cost more. |
 
-## 8. Bài tập vận dụng
+## 8. Applied exercises
 
-**Bài 1 — Giới hạn dưới.** Có `n` bản ghi mang khóa phân biệt, bạn chỉ được gọi bộ so sánh `compare(a,b)` để xác định thứ tự. Vì sao không thể bảo đảm sắp xếp mọi đầu vào trong `O(n)` phép so sánh? Nếu mỗi lần so sánh tốn `Θ(L)` trong trường hợp xấu, cần bổ sung biến gì khi ước lượng thời gian?
+**Exercise 1 — Lower bound.** Given `n` records with distinct keys, you may only call `compare(a,b)` to determine order. Why can't you guarantee sorting every input in `O(n)` comparisons? If each comparison takes `Θ(L)` in the worst case, which variable must be added when estimating time?
 
-**Bài 2 — Địa chỉ và từ máy.** Một chương trình cần đánh địa chỉ trực tiếp khoảng `2²⁴` ô nhớ. Độ rộng từ tối thiểu để mã hóa mọi địa chỉ là bao nhiêu bit? Nếu mỗi khóa cần `256` bit và từ rộng `64` bit, một khóa cần ít nhất bao nhiêu từ để lưu đủ bit?
+**Exercise 2 — Addresses and machine words.** A program must directly address roughly `2²⁴` memory cells. What is the minimum word width in bits to encode every address? If each key needs `256` bits and words are `64` bits wide, how many words at minimum are needed to store a key?
 
-**Bài 3 — Chọn thuật toán sắp xếp.** Bạn có `n = 100.000` số nguyên trong miền `0..999`. So sánh điều kiện áp dụng và độ phức tạp của merge sort với counting sort. Nếu thay miền thành `0..2⁶⁴-1`, nhận xét nào thay đổi?
+**Exercise 3 — Choosing a sorting algorithm.** You have `n = 100,000` integers in `0..999`. Compare applicability and complexity of merge sort vs. counting sort. If the range becomes `0..2⁶⁴-1`, what changes?
 
-**Bài 4 — Tìm kiếm khóa chuỗi.** Cây cân bằng chứa `n` khóa; mỗi phép so sánh chuỗi dài tối đa `L` có thể cần `O(L)` bước. Hãy nêu giới hạn trên theo `n` và `L` cho một lần tìm theo triển khai so sánh từng ký tự. Vì sao số lần so sánh và thời gian không đồng nhất?
+**Exercise 4 — Searching string keys.** A balanced tree stores `n` keys; each string comparison up to length `L` can take `O(L)` steps. State an upper bound in `n` and `L` for a single search under character-by-character comparison. Why aren't comparison count and runtime identical?
 
-**Bài 5 — Kiểm tra giả định.** Phân tích sau có gì thiếu: “`sum` lần lượt cộng `n` số nguyên dài tùy ý, mỗi phép cộng `O(1)` nên tổng `O(n)`”? Hãy nêu một mô hình mà cách đếm này cần sửa.
+**Exercise 5 — Checking assumptions.** What is missing from the analysis: "`sum` adds `n` arbitrary-length integers sequentially, each addition is `O(1)` so total is `O(n)`"? Name a model where this counting must be revised.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer hints</summary>
 
-1. Với `n` khóa phân biệt có `n!` thứ tự khả dĩ; cây quyết định nhị phân của thuật toán cần ít nhất `n!` lá, dẫn đến chiều cao `Ω(log(n!)) = Ω(n log n)`. Cần nêu độ dài khóa `L`; chi phí một lần so sánh không nhất thiết hằng số.
-2. Cần ít nhất `24` bit cho các địa chỉ `0..2²⁴-1`. Mỗi khóa 256 bit cần ít nhất `⌈256/64⌉ = 4` từ để lưu đầy đủ bit.
-3. Merge sort tốn `O(n log n)` phép so sánh. Counting sort dùng `O(n+1000) = O(n)` thời gian nếu chỉ mục mảng và bộ đếm có chi phí hằng số, với bộ nhớ mảng đếm kích thước 1000. Miền `2⁶⁴` giá trị làm mảng đếm trực tiếp quá lớn trong thực tế; tính khả thi của counting sort thay đổi, dù khóa vẫn có thể vừa trong từ 64 bit.
-4. Có `O(log n)` lần so sánh nên chi phí thời gian trường hợp xấu theo cận trên là `O(L log n)` trong triển khai đã mô tả. Mỗi lần so sánh có thể phải quét nhiều ký tự.
-5. Nếu phép cộng chính xác trên số nguyên có độ dài thay đổi, tổng trung gian có thể cần nhiều từ. Trong word-RAM, cộng hai số dài `B` bit thường cần `O(⌈B/w⌉)` thao tác theo cách truyền nhớ; không được đếm mọi phép cộng số lớn là một bước.
+1. For `n` distinct keys there are `n!` possible orderings; the algorithm's binary decision tree needs at least `n!` leaves, yielding height `Ω(log(n!)) = Ω(n log n)`. Key length `L` must be stated; a single comparison is not necessarily constant-time.
+2. At least `24` bits are needed for addresses `0..2²⁴-1`. Each 256-bit key needs at least `⌈256/64⌉ = 4` words to store all bits.
+3. Merge sort takes `O(n log n)` comparisons. Counting sort takes `O(n+1000) = O(n)` time if array indexing and counter updates are constant cost, with a size-1000 counting array. A universe of `2⁶⁴` values makes a direct counting array infeasible in practice; counting sort's practicality changes even though keys still fit in 64-bit words.
+4. There are `O(log n)` comparisons, giving an `O(L log n)` worst-case time upper bound under the described implementation. Each comparison may scan many characters.
+5. With exact addition on arbitrary-length integers, intermediate sums can span multiple words. In word-RAM, adding two `B`-bit integers via carry propagation typically takes `O(⌈B/w⌉)` operations; big-integer addition cannot all be counted as one step.
 
 </details>
 
-## 9. Ghi nhớ
+## 9. Key takeaways
 
-**Độ phức tạp chỉ có ý nghĩa sau khi chỉ rõ mô hình và đơn vị chi phí.** Mô hình so sánh giới hạn thông tin về thứ tự khóa, từ đó dẫn đến giới hạn dưới `Ω(n log n)` cho sắp xếp tổng quát bằng so sánh. RAM đếm lệnh sơ cấp và truy cập bộ nhớ theo địa chỉ; word-RAM bổ sung giới hạn từ máy `w` bit, giúp làm rõ lúc nào phép toán là `O(1)` và khi nào phải xử lý nhiều từ.
+**Complexity has meaning only after stating the model and cost unit.** The comparison model restricts information to key order, yielding the `Ω(n log n)` lower bound for general comparison sorting. RAM counts elementary instructions and addressable memory accesses; word-RAM adds a `w`-bit word bound, clarifying when operations are `O(1)` versus multi-word.
 
-Khi lựa chọn mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap hoặc biểu diễn đồ thị, hãy luôn hỏi: **phép toán nào được đếm, khóa dài bao nhiêu, địa chỉ có vừa trong một từ, và kết luận thời gian/bộ nhớ đúng theo kiểu bảo đảm nào?** Các giả định ấy là một phần của đặc tả chi phí, không phải chú thích tùy ý.
+When choosing arrays, linked lists, stacks, queues, hash tables, trees, heaps, or graph representations, always ask: **which operations are counted, how long are keys, do addresses fit in one word, and under which guarantee type do time and memory bounds hold?** Those assumptions are part of the cost specification, not optional footnotes.

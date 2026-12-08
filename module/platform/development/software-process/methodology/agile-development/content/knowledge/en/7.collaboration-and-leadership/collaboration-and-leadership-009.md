@@ -1,509 +1,509 @@
-# Thiết lập thỏa thuận cộng tác cùng nhịp làm việc bền vững
+# Establishing Working Agreements and a Sustainable Pace
 
-## 1. Vì sao nhóm Agile cần thỏa thuận cách làm việc?
+## 1. Why Do Agile Teams Need Working Agreements?
 
-Agile đề cao **con người và tương tác**, cộng tác với khách hàng, phản hồi sớm, giao sản phẩm tăng dần và cải tiến liên tục. Nhưng những giá trị đó không tự biến thành hành vi thống nhất. Khi nhóm cùng xây dựng một sản phẩm, mỗi người có thể hiểu khác nhau về việc nào cần ưu tiên, khi nào nên nhắn tin, bao lâu thì phản hồi, thế nào là một hạng mục hoàn tất và xử lý thế nào khi phát sinh việc khẩn cấp.
+Agile prizes **individuals and interactions**, customer collaboration, early feedback, incremental product delivery, and continuous improvement. Yet those values do not automatically turn into consistent daily habits. When a team builds a product together, members may hold different assumptions about what takes priority, when to message, how fast to reply, what "done" means, and how to handle urgent interruptions.
 
-Ví dụ, một nhóm xây dựng nền tảng học trực tuyến gặp những tình huống sau:
+For example, a team building an online learning platform runs into these situations:
 
-- Lập trình viên A cần làm rõ quy tắc hoàn tiền nhưng không biết hỏi ai; câu hỏi nằm trong kênh chat hai ngày.
-- Lập trình viên B làm việc tập trung buổi sáng, trong khi đồng nghiệp mong được trả lời mọi tin nhắn ngay lập tức.
-- Người kiểm thử thường nhận một loạt chức năng vào cuối Sprint, khiến nhóm làm thêm buổi tối để kịp ngày báo cáo.
-- Product Owner muốn thay đổi thứ tự backlog khi có phản hồi người học, nhưng cả nhóm chưa thống nhất cách trao đổi tác động và thời điểm quyết định.
+- Developer A needs clarity on refund rules yet doesn't know who to ask; the question sits in chat for two days.
+- Developer B blocks mornings for deep work, while peers expect instant replies to every message.
+- Testers routinely receive batches of features late in the Sprint, forcing evening overtime to hit review dates.
+- The Product Owner wants to reorder the backlog upon learner feedback, yet the team lacks agreement on how to discuss impact and finalize timing.
 
-Các vấn đề này không nhất thiết xuất phát từ thiếu trách nhiệm cá nhân. Chúng thường phản ánh **kỳ vọng cộng tác chưa rõ** hoặc **nhịp làm việc thiếu khả năng duy trì**.
+These issues do not necessarily stem from personal irresponsibility. They usually reflect **unclear collaboration expectations** or an **unsustainable pace**.
 
-**Thỏa thuận cộng tác** (*working agreement*) là tập hợp những quy ước được nhóm cùng thảo luận, chấp nhận và thường xuyên điều chỉnh để phối hợp hiệu quả. **Nhịp làm việc bền vững** (*sustainable pace*) là khả năng tạo ra giá trị và duy trì chất lượng trong thời gian dài, với tải công việc, thời gian nghỉ ngơi và mức căng thẳng có thể chấp nhận được.
+A **working agreement** is a set of conventions co-designed, accepted, and regularly refined by the team to collaborate effectively. **Sustainable pace** is the ability to create value and maintain quality over the long run with manageable workload, rest, and stress levels.
 
-Hai nội dung liên kết trực tiếp: thỏa thuận tốt giúp giảm chờ đợi, chuyển ngữ cảnh và hiểu nhầm; nhịp bền vững cho phép con người tiếp tục học hỏi, kiểm tra chất lượng và cộng tác ổn định. Đây là năng lực quan trọng trong module **AGILE_DEVELOPMENT**, bên cạnh user story, product backlog, Scrum, Kanban, XP và việc đo lường dòng công việc.
+These two elements connect directly: sound agreements cut waiting, context switching, and misunderstandings; sustainable pace keeps people able to learn, verify quality, and collaborate steadily. This is a core capability in the **AGILE_DEVELOPMENT** module alongside user stories, product backlogs, Scrum, Kanban, XP, and workflow measurement.
 
-## 2. Phân biệt thỏa thuận cộng tác với quy định và tiêu chuẩn sản phẩm
+## 2. Distinguishing Working Agreements from Policies and Product Standards
 
-Thỏa thuận cộng tác cần đủ rõ để áp dụng, nhưng không nên biến thành một tập mệnh lệnh cứng nhắc do một người áp đặt.
+A working agreement must be clear enough to apply, yet never harden into rigid commands handed down by one person.
 
-| Khái niệm | Mục đích | Ví dụ |
+| Concept | Purpose | Example |
 | --- | --- | --- |
-| **Working agreement** | Làm rõ cách các thành viên tương tác và phối hợp | “Câu hỏi bị chặn được ghi trên bảng công việc, gắn người liên hệ và đưa ra trao đổi trong ngày làm việc tiếp theo.” |
-| **Quy định tổ chức / hợp đồng** | Xác định yêu cầu mang tính bắt buộc hoặc cam kết chính thức | Quy định bảo mật, giờ làm theo hợp đồng, quy trình phê duyệt |
-| **Definition of Done (DoD)** | Xác định tiêu chuẩn chất lượng để công việc trở thành phần sản phẩm hoàn tất | Kiểm thử phù hợp đã chạy, mã được tích hợp, tài liệu vận hành cần thiết đã cập nhật |
-| **Tiêu chí chấp nhận (acceptance criteria)** | Mô tả hành vi và điều kiện cần đúng của một hạng mục | “Không được tạo hai đăng ký cho cùng người học và cùng khóa khi gửi lại yêu cầu.” |
-| **Chính sách luồng công việc** | Làm rõ điều kiện di chuyển và xử lý công việc qua từng trạng thái | “Khi cột Review đạt giới hạn WIP, nhóm ưu tiên gỡ nghẽn trước khi kéo việc mới.” |
-| **Nguyên tắc lãnh đạo** | Định hướng cách hỗ trợ, ra quyết định và giải quyết trở ngại | Người lãnh đạo tạo điều kiện để nhóm tự tổ chức và nêu vấn đề an toàn |
+| **Working agreement** | Clarifies how team members interact and coordinate | "Blocked questions are logged on the work board, tagged with a contact, and discussed by the next workday." |
+| **Organizational policy / contract** | Defines mandatory rules or formal obligations | Security rules, contractual hours, approval workflows |
+| **Definition of Done (DoD)** | Defines quality standards for work to become a finished product part | Relevant tests run, code integrated, required ops docs updated |
+| **Acceptance criteria** | Describes behavior and correctness rules for one item | "Never create two enrollments for the same learner and course on retry." |
+| **Workflow policies** | Clarifies rules for moving and handling items across states | "When Review hits its WIP limit, the team clears bottlenecks before pulling new work." |
+| **Leadership principles** | Guides how support, decisions, and impediment removal happen | Leaders create conditions for teams to self-organize and raise issues safely |
 
-Một số mục có thể liên quan hoặc được liên kết trong cùng tài liệu nhóm. Dù vậy, **working agreement không thay thế luật, hợp đồng lao động, quy tắc bảo mật hoặc Definition of Done**. Nhóm có thể thỏa thuận cách phối hợp kiểm thử, nhưng không được dùng thỏa thuận đó để tự ý bỏ các yêu cầu chất lượng bắt buộc.
+Items may cross-reference within shared team docs. Even so, **a working agreement never replaces laws, labor contracts, security rules, or the Definition of Done**. A team can agree on how to coordinate testing, yet cannot use an agreement to waive mandatory quality bars.
 
-Một thỏa thuận hữu ích nên có bốn đặc tính:
+A useful agreement holds four traits:
 
-1. **Cùng xây dựng:** Các thành viên chịu ảnh hưởng được nói rõ nhu cầu và ràng buộc của mình.
-2. **Quan sát được:** Diễn đạt hành vi cụ thể thay cho khẩu hiệu mơ hồ.
-3. **Khả thi:** Có tính đến người làm việc từ xa, lịch cá nhân, công việc hỗ trợ và phụ thuộc bên ngoài.
-4. **Có thể sửa đổi:** Nhóm có thời điểm nhìn lại hiệu quả của thỏa thuận.
+1. **Co-created:** affected members voice real needs and constraints.
+2. **Observable:** states concrete behaviors instead of vague slogans.
+3. **Practical:** accounts for remote staff, personal schedules, support load, and external dependencies.
+4. **Revisable:** the team sets checkpoints to inspect whether it helps.
 
-So sánh:
+Compare:
 
-| Câu quá chung | Thỏa thuận có thể thực hiện |
+| Too Vague | Actionable Agreement |
 | --- | --- |
-| “Mọi người phải giao tiếp tốt hơn.” | “Khi một hạng mục bị chặn, cập nhật lý do và người có thể hỗ trợ trên bảng trong ngày làm việc.” |
-| “Review code thật nhanh.” | “Mỗi ngày làm việc, nhóm bố trí thời điểm xem các pull request đang chờ; việc khẩn được báo theo kênh đã thống nhất.” |
-| “Tôn trọng đồng đội.” | “Trong thảo luận, mô tả hành vi và tác động; cho người khác trình bày hết ý trước khi phản biện.” |
-| “Không làm thêm giờ.” | “Lập kế hoạch dựa trên năng lực thực tế; phát hiện sớm rủi ro trễ hạn, báo và điều chỉnh phạm vi thay vì mặc định bù bằng làm ngoài giờ.” |
+| "Everyone must communicate better." | "When an item is blocked, update the reason and potential helper on the board within the workday." |
+| "Review code fast." | "Every workday, the team reserves time for waiting pull requests; urgent items use the agreed escalation channel." |
+| "Respect teammates." | "In discussions, describe behavior and impact; let speakers finish before critiquing." |
+| "No overtime." | "Plan to realistic capacity; flag deadline risks early and adjust scope rather than defaulting to overtime." |
 
-Thỏa thuận mang tính tự nguyện của nhóm không có nghĩa mọi cá nhân được quyền đơn phương thay đổi cam kết thương mại hoặc điều kiện vận hành. Quyền quyết định phải được xác định rõ.
+Voluntary team agreements do not grant individuals unilateral power to alter commercial commitments or operational terms. Decision authority must stay explicit.
 
-## 3. Những nội dung nên có trong thỏa thuận cộng tác
+## 3. What Should a Working Agreement Cover?
 
-Không cần sao chép một mẫu dài để “đủ Agile”. Hãy chọn các vấn đề đang ảnh hưởng thực tế tới nhóm rồi thống nhất quy ước rõ ràng.
+Do not copy a huge template just to "look Agile." Pick real issues currently slowing the team and agree on crisp rules.
 
-### 3.1. Mục tiêu chung và cách xử lý ưu tiên
+### 3.1. Shared Goals and How Priorities Are Handled
 
-Nhóm cần hiểu vì sao mình làm sản phẩm và điều gì đang tạo giá trị. Khi backlog thay đổi, thỏa thuận nên giúp tránh việc nhiều người cùng giao những yêu cầu mâu thuẫn.
+The team needs to understand why the product matters and what creates value. When the backlog shifts, agreements prevent multiple people from pushing conflicting demands simultaneously.
 
-Ví dụ:
+Example:
 
-> “Mục tiêu hiện tại là giúp người học tìm và đăng ký đúng khóa. Product Owner chịu trách nhiệm sắp xếp Product Backlog trong Scrum; nhóm phát triển trao đổi độ phức tạp, rủi ro và phương án chia nhỏ. Yêu cầu mới được ghi nhận và làm rõ tác động trước khi thay đổi kế hoạch thực hiện.”
+> "Our current goal is helping learners find and enroll in the right course. The Product Owner owns ordering the Product Backlog in Scrum; the dev team shares complexity, risk, and slicing options. New asks are logged and assessed for impact before altering active execution plans."
 
-Nếu thỏa thuận ảnh hưởng đến ngân sách, mốc giao hoặc phạm vi cam kết bên ngoài, việc phê duyệt phải đi theo thẩm quyền hiện hành. Không mặc định Product Owner có quyền sửa hợp đồng.
+If an agreement touches budget, delivery milestones, or external commitments, approvals follow existing authority. Never assume the Product Owner can unilaterally rewrite contracts.
 
-### 3.2. Kênh giao tiếp và thời gian phản hồi
+### 3.2. Communication Channels and Response Times
 
-Nên phân biệt thông tin cần xử lý ngay với nội dung có thể phản hồi bất đồng bộ:
+Distinguish urgent matters from async items:
 
-| Tình huống | Cách phối hợp gợi ý | Vì sao? |
+| Situation | Suggested Coordination | Why? |
 | --- | --- | --- |
-| Câu hỏi về tiêu chí chấp nhận | Ghi ngay trong hạng mục backlog, gắn người giải đáp; trao đổi ngắn nếu câu chữ chưa đủ | Giữ quyết định gần ngữ cảnh công việc |
-| Góp ý giải pháp kỹ thuật | Review tài liệu hoặc pull request; trao đổi trực tiếp khi có bất đồng cần giải quyết nhanh | Có dấu vết và tránh tranh luận kéo dài trong chat |
-| Cập nhật tiến độ thông thường | Bảng công việc và ghi chú ngắn bất đồng bộ | Hạn chế họp chỉ để đọc lại trạng thái |
-| Sự cố dịch vụ nghiêm trọng | Kênh sự cố và cơ chế trực/leo thang đã được phê duyệt | Phân biệt việc thực sự khẩn cấp với tin nhắn thông thường |
-| Quyết định ảnh hưởng nhiều vai trò | Mời đúng người có thẩm quyền; ghi quyết định vào hạng mục hoặc nhật ký quyết định | Tránh mỗi bên nhớ một kết luận khác nhau |
+| Acceptance-criteria questions | Log inside the backlog item, tag owner; quick chat if prose falls short | Keeps decisions tied to work context |
+| Technical design feedback | Document or PR review; quick live call if disagreement drags | Preserves trail and avoids endless chat threads |
+| Routine status updates | Work board and brief async notes | Cuts status-reading meetings |
+| Severe service incidents | Approved incident channel and on-call/escalation flow | Separates true emergencies from routine pings |
+| Decisions spanning multiple roles | Invite authorized owners; log decision in item or decision log | Prevents parties remembering different outcomes |
 
-**Không nên cam kết “trả lời tin nhắn trong năm phút” cho mọi trường hợp** nếu điều đó buộc mọi người liên tục ngắt công việc. Thay vào đó, thỏa thuận khung thời gian phản hồi hợp lý trong giờ làm và cơ chế liên hệ khi xảy ra sự cố cần xử lý ngay.
+**Never promise "reply to every message within five minutes"** if doing so shreds everyone's focus. Agree instead on sensible workday response windows and dedicated channels for genuine emergencies.
 
-Ví dụ có thể thử: “Với câu hỏi không khẩn, người được gắn tên phản hồi trước cuối ngày làm việc tiếp theo; nếu câu hỏi đang chặn việc quan trọng, người hỏi gắn trạng thái Blocked và báo trong lần phối hợp gần nhất.” Đây chỉ là **mức kỳ vọng mẫu**; nhóm cần điều chỉnh theo múi giờ, tải công việc và cam kết vận hành thực tế.
+Illustrative experiment: "For non-urgent pings, tagged owners reply by end of next workday; if blocking critical work, mark the item Blocked and raise it at the nearest sync." This is only a **sample expectation**; tune to time zones, load, and operational commitments.
 
-### 3.3. Cuộc họp và thời gian tập trung
+### 3.3. Meetings and Focus Time
 
-Họp có ích khi cần cùng ra quyết định, khám phá vấn đề hoặc giải quyết bất đồng. Họp gây hại khi lặp lại thông tin đã có, không rõ đầu ra hoặc liên tục làm vỡ thời gian tập trung.
+Meetings help when co-deciding, exploring problems, or resolving disagreements. Meetings harm when rehashing known info, lacking clear outputs, or constantly shattering deep work.
 
-Một thỏa thuận có thể quy định:
+An agreement can specify:
 
-- Buổi họp có **mục đích, người cần tham gia và quyết định mong đợi**.
-- Thông tin chỉ để cập nhật có thể gửi trước qua bảng hoặc tài liệu chung.
-- Người tham dự có quyền đề nghị rút ngắn hoặc kết thúc khi mục đích đã đạt.
-- Dành các khoảng thời gian đủ dài để lập trình, kiểm thử, nghiên cứu và review.
-- Không tự suy diễn trạng thái trực tuyến là sẵn sàng trả lời ngay.
-- Khi làm việc khác múi giờ, quyết định giờ họp theo khoảng giao nhau hợp lý và luân phiên thời điểm bất tiện nếu cần.
+- Meetings state **purpose, required attendees, and expected decisions**.
+- Pure status updates move ahead of time onto boards or shared docs.
+- Attendees may propose shortening or ending early once goals are met.
+- Long enough uninterrupted blocks are protected for coding, testing, research, and reviews.
+- Online green-dot status never implies instant availability.
+- Across time zones, schedule within reasonable overlap windows and rotate inconvenient slots if needed.
 
-Daily Scrum trong Scrum có mục đích kiểm tra tiến độ hướng tới Sprint Goal và điều chỉnh Sprint Backlog của Developers; không nên biến thành buổi từng người báo cáo thành tích cho người quản lý. Nhóm vẫn có thể cập nhật thông tin bất đồng bộ ngoài sự kiện chính thức.
+Daily Scrum in Scrum checks progress toward the Sprint Goal and adapts the Developers' Sprint Backlog; never turn it into individual status reporting to managers. Teams can share async updates outside formal events.
 
-### 3.4. Cách yêu cầu trợ giúp và xử lý công việc bị chặn
+### 3.4. Asking for Help and Handling Blocked Work
 
-Một hạng mục bị chặn nên có thông tin giúp người khác hành động, thay vì chỉ có nhãn màu đỏ.
+A blocked item needs actionable info, not just a red tag.
 
-Ví dụ một bản ghi:
+Example note:
 
-> **Hạng mục:** Đăng ký khóa học — xử lý hoàn tiền.  
-> **Vướng mắc:** Chưa rõ có hoàn tiền khi học viên đã xem 20% nội dung hay không.  
-> **Tác động:** Chưa thể chốt quy tắc nghiệp vụ và viết kiểm thử chấp nhận.  
-> **Cần từ ai:** Product Owner phối hợp với đại diện vận hành.  
-> **Bước tiếp theo:** Thống nhất hai tình huống ví dụ và cập nhật tiêu chí chấp nhận trước khi phát triển phần liên quan.
+> **Item:** Course enrollment — refund handling.  
+> **Blocker:** Unclear whether refunds apply after a learner views 20% of content.  
+> **Impact:** Cannot lock business rules or write acceptance tests.  
+> **Needed from:** Product Owner coordinating with ops lead.  
+> **Next step:** Agree on two example scenarios and update acceptance criteria before building that slice.
 
-Thỏa thuận nên định rõ **khi nào thông báo**, **ai hỗ trợ**, **cách ưu tiên gỡ chặn** và **khi nào chuyển lên cấp có thẩm quyền**. Người cần trợ giúp không phải chứng minh mình đã “tự xoay xở đủ lâu” mới được hỏi.
+Agreements should clarify **when to flag**, **who helps**, **how unblocking gets prioritized**, and **when to escalate**. Someone needing help should never have to prove they "struggled alone long enough" before asking.
 
-### 3.5. Review, tích hợp và chất lượng
+### 3.5. Review, Integration, and Quality
 
-Quy định cách cộng tác quanh mã nguồn cần giúp phát hiện lỗi sớm nhưng không tạo hàng đợi:
+Code collaboration norms should catch bugs early without forming queues:
 
-- Ưu tiên pull request nhỏ có mục đích rõ; cung cấp ngữ cảnh và cách kiểm tra.
-- Nhóm thống nhất cách yêu cầu review, xử lý góp ý và giải quyết bất đồng chuyên môn.
-- Thực hành kiểm thử tự động, tích hợp liên tục và kiểm tra bảo mật theo tiêu chuẩn áp dụng.
-- Tránh “xong phần mình” rồi chuyển một lượng việc lớn sang người kiểm thử ở cuối đợt.
-- Nếu review nghẽn, cùng giảm tồn đọng thay vì mỗi người tiếp tục mở việc mới.
+- Prefer small, focused pull requests with context and verification notes.
+- Align on requesting reviews, addressing comments, and resolving technical disagreements.
+- Practice automated testing, continuous integration, and security checks per applicable standards.
+- Avoid "I'm done with my part" dumps onto testers at cycle end.
+- When review queues jam, clear backlogs together instead of opening more work.
 
-Các nội dung này hỗ trợ Definition of Done, nhưng yêu cầu chất lượng cụ thể vẫn phải được xác định độc lập và nhất quán.
+These support the Definition of Done, while specific quality standards must remain independently defined and consistent.
 
-### 3.6. Xử lý bất đồng và quyết định
+### 3.6. Handling Disagreements and Decisions
 
-Bất đồng không phải thất bại cộng tác. Thỏa thuận nên cho phép các phương án được phản biện dựa trên rủi ro, bằng chứng và mục tiêu chung:
+Disagreement is not collaboration failure. Agreements should invite evidence- and risk-based critique aligned on shared goals:
 
-1. Mô tả vấn đề và những giới hạn không thể bỏ qua.
-2. Nêu các lựa chọn, điểm được/mất và giả định cần kiểm chứng.
-3. Xác định ai chịu trách nhiệm quyết định trong phạm vi này.
-4. Chốt quyết định, lý do và thời điểm xem lại nếu cần.
-5. Nếu chưa thống nhất hoặc vượt thẩm quyền, chuyển đến đúng người thay vì im lặng hoặc tranh luận vô hạn.
+1. Describe the issue and non-negotiable limits.
+2. List options, trade-offs, and assumptions needing checks.
+3. Identify who holds decision accountability in this scope.
+4. Lock the decision, rationale, and revisit date if needed.
+5. If deadlocked or beyond authority, escalate to the proper owner rather than staying silent or debating endlessly.
 
-Trong môi trường có văn hóa góp ý an toàn, mỗi thành viên có thể nói “Tôi thấy rủi ro” mà không sợ bị nhạo báng. Điều đó vẫn đi cùng trách nhiệm đưa thông tin rõ ràng, phản hồi đúng hẹn và thực hiện quyết định đã thống nhất.
+In a safe feedback culture, any member can say "I see a risk" without fear of mockery. That pairs with supplying clear info, responding on time, and executing agreed decisions.
 
-## 4. Nhịp làm việc bền vững thực sự nghĩa là gì?
+## 4. What Does Sustainable Pace Really Mean?
 
-Một nguyên tắc của Agile nhấn mạnh việc **nhà tài trợ, người phát triển và người sử dụng phải có thể duy trì nhịp phát triển ổn định lâu dài**. Tinh thần ở đây là không xây kế hoạch thành công bằng cách đòi hỏi con người thường xuyên làm quá khả năng hồi phục.
+An Agile principle stresses that **sponsors, developers, and users should be able to maintain a constant pace indefinitely**. The core spirit is never planning success around regularly overworking people past recovery.
 
-**Bền vững không đồng nghĩa với năng suất ngày nào cũng giống nhau.** Nhu cầu biến đổi, có ngày giải quyết được nhiều việc, có ngày phải điều tra sự cố hoặc học một công nghệ mới. Nhịp bền vững nói về khả năng duy trì hiệu quả và chất lượng theo thời gian, không phải ép đường biểu đồ số story hoàn thành luôn đi ngang.
+**Sustainable does not mean identical daily output.** Demand shifts—some days close lots of tasks, others investigate incidents or learn new tech. Sustainable pace means sustaining effectiveness and quality over time, not forcing flat completed-story graphs.
 
-| Dấu hiệu nhịp thiếu bền vững | Hệ quả có thể xảy ra | Điều nên xem lại |
+| Signs of Unsustainable Pace | Possible Consequences | What to Revisit |
 | --- | --- | --- |
-| Làm ngoài giờ trở thành cách mặc định để đạt kế hoạch | Mệt mỏi, sai sót, giảm năng lực học hỏi | Lập kế hoạch, phạm vi, phụ thuộc, năng lực và thời hạn |
-| Mỗi người làm quá nhiều hạng mục song song | Chuyển ngữ cảnh, việc gần hoàn tất vẫn chưa xong | Giới hạn WIP và ưu tiên hoàn tất trước |
-| Liên tục bị kéo vào các “việc khẩn” không phân loại | Mất thời gian tập trung, dự báo khó tin cậy | Chính sách xử lý sự cố và yêu cầu phát sinh |
-| Kiểm thử, review và tích hợp đều dồn cuối Sprint | Lỗi phát hiện muộn, dồn áp lực vào cuối đợt | Chia story nhỏ và đưa chất lượng vào suốt luồng |
-| Không có thời gian cho sửa lỗi nền tảng và học hỏi | Nợ kỹ thuật tăng, thay đổi ngày càng tốn công | Dành năng lực cho bảo trì, cải tiến và kỹ thuật thiết yếu |
-| Người dùng và bên nghiệp vụ không kịp phản hồi | Chờ quyết định rồi làm gấp vào phút cuối | Nhịp cộng tác và quyền ra quyết định |
+| Overtime becomes default to hit plans | Fatigue, mistakes, falling learning capacity | Planning, scope, dependencies, capacity, and deadlines |
+| Everyone juggles too many parallel items | Context switching; almost-done work never finishes | WIP limits and finish-first priorities |
+| Constant interruptions by untriaged "urgent" asks | Lost focus; unreliable forecasts | Incident triage and intake policies |
+| Testing, review, integration pile up late in Sprint | Late bug discovery; crunch at cycle end | Slicing stories smaller and baking quality throughout |
+| Zero time for core bug fixes and learning | Rising tech debt; changes grow costlier | Allocate capacity for maintenance, improvement, core engineering |
+| Users and business respond too late | Waiting on decisions then rushing last minute | Collaboration cadence and decision authority |
 
-Làm thêm giờ có thể xuất hiện trong tình huống bất thường và được xử lý theo thỏa thuận, chính sách, pháp luật phù hợp. Nhưng **nếu mọi đợt bàn giao đều cần làm thêm**, đó là tín hiệu hệ thống cần điều chỉnh, không nên được coi là bằng chứng nhóm “nhiệt huyết”.
+Overtime may happen in rare anomalies and must follow fair agreements, policies, and labor laws. Yet **if every release requires overtime**, that is a systemic warning needing repair—never proof of a "passionate team."
 
-Nhịp bền vững cũng áp dụng cho **người dùng, bộ phận vận hành và người phê duyệt**, không chỉ lập trình viên. Một sản phẩm liên tục giao thay đổi mà người hỗ trợ khách hàng không kịp cập nhật hoặc người dùng không thể học cách sử dụng sẽ tạo ra gánh nặng vận hành và giảm giá trị.
+Sustainable pace also applies to **users, operations, and approvers**, not only developers. Shipping changes faster than support can learn or users can adapt creates operational drag and erodes value.
 
-## 5. Thiết kế năng lực và luồng công việc phù hợp
+## 5. Designing Capacity and Sensible Workflows
 
-### 5.1. Lập kế hoạch theo năng lực thực tế
+### 5.1. Planning to Realistic Capacity
 
-Không nên lấy số thành viên nhân với số ngày làm việc rồi xem toàn bộ là thời gian viết tính năng. Nhóm còn phải review, kiểm thử, họp cần thiết, hỗ trợ vận hành, sửa lỗi, học hỏi, làm rõ yêu cầu và nghỉ phép.
+Never multiply headcount by workdays and treat 100% as feature-coding time. Teams also review, test, attend needed meetings, support ops, fix bugs, learn, refine stories, and take leave.
 
-Ví dụ giả định: một nhóm có năm người làm việc trong giai đoạn mười ngày.
+Hypothetical example: a five-person team over ten workdays.
 
-| Thành phần | Quy mô minh họa |
+| Component | Illustrative Capacity |
 | --- | ---: |
-| Tổng ngày công theo lịch: 5 người × 10 ngày | 50 người-ngày |
-| Nghỉ phép và ngày không sẵn sàng đã biết | −6 người-ngày |
-| Công việc hỗ trợ, vận hành, trao đổi cố định dự kiến | −8 người-ngày |
-| Khoảng dự phòng cho gián đoạn khó đoán, cải tiến | −6 người-ngày |
-| **Năng lực còn lại để cân nhắc khi chọn phạm vi** | **30 người-ngày** |
+| Total calendar days: 5 people x 10 days | 50 person-days |
+| Known leave and unavailability | −6 person-days |
+| Planned support, ops, recurring syncs | −8 person-days |
+| Buffer for unplanned interruptions and improvements | −6 person-days |
+| **Remaining capacity for selecting scope** | **30 person-days** |
 
-Các con số trên chỉ minh họa cách **nhìn rõ ràng buộc năng lực**. Không có tỷ lệ dự phòng cố định cho mọi nhóm, và 30 người-ngày không bảo đảm có thể giao chính xác 30 “đơn vị giá trị”: kỹ năng không hoán đổi hoàn toàn, công việc có phụ thuộc và ước lượng còn bất định.
+These numbers merely illustrate **seeing capacity limits clearly**. No universal buffer percentage fits all teams, and 30 person-days never guarantees 30 "value units"—skills aren't fully interchangeable, dependencies exist, and estimates carry uncertainty.
 
-Nhóm cần sử dụng dữ liệu giao hàng trước đó, độ phức tạp và rủi ro của hạng mục để trao đổi phạm vi. Khi phát hiện khả năng vượt năng lực, hãy **thương lượng ưu tiên, giảm phạm vi, chia nhỏ, thay đổi thời điểm giao hoặc bổ sung hỗ trợ phù hợp**, thay vì mặc định kéo dài giờ làm.
+Use historical delivery data, complexity, and risk when negotiating scope. When capacity looks overloaded, **renegotiate priority, trim scope, slice smaller, adjust dates, or add targeted support** instead of lengthening work hours by default.
 
-Trong Scrum, lập kế hoạch Sprint cần xét năng lực dự kiến của Developers và dữ liệu hiệu suất trước đây khi chọn các Product Backlog Item; Sprint Goal giúp định hướng đánh đổi khi thông tin thay đổi. Trong cách làm dòng chảy liên tục, dữ liệu throughput, cycle time và số việc đang làm có thể hỗ trợ dự báo; không nên dùng các con số đó để ép mỗi cá nhân phải hoàn thành một lượng cố định.
+In Scrum, Sprint planning considers Developers' projected capacity and past performance when selecting Product Backlog Items; the Sprint Goal guides trade-offs as facts shift. In continuous-flow setups, throughput, cycle time, and WIP inform forecasts—never use them to quota individuals.
 
-### 5.2. Giới hạn WIP để giảm việc dở dang
+### 5.2. Limiting WIP to Cut Unfinished Work
 
-**Work in Progress (WIP)** là lượng công việc đang thực hiện trong một phạm vi luồng đã định nghĩa. Khi mở nhiều hạng mục cùng lúc, mỗi người có thể cảm thấy bận rộn, nhưng người dùng chưa nhận được phần tăng dần nào hoàn tất.
+**Work in Progress (WIP)** is active work inside a defined flow scope. Starting many items at once keeps everyone feeling busy while users receive zero finished increments.
 
 ~~~mermaid
 flowchart LR
-    A["Sẵn sàng"] --> B["Đang phát triển"]
-    B --> C["Review / kiểm thử"]
-    C --> D["Hoàn tất theo DoD"]
-    C -->|"Cần sửa"| B
+    A["Ready"] --> B["In Development"]
+    B --> C["Review / Testing"]
+    C --> D["Done per DoD"]
+    C -->|"Needs fix"| B
 ~~~
 
-Giả sử nhóm thường có sáu hạng mục đang phát triển nhưng bước Review chỉ xử lý được hai hạng mục mỗi lần. Thêm ba hạng mục mới vào cột phát triển không giải quyết điểm nghẽn; nó có thể tăng thời gian chờ. Một thử nghiệm hợp lý là:
+Suppose a team keeps six items in development while Review handles two at a time. Adding three more items to development fixes nothing—it lengthens wait times. A sensible experiment:
 
-1. Thống nhất giới hạn WIP ban đầu phù hợp cho các cột có nghẽn; giới hạn là **giả thuyết cần điều chỉnh**, không phải con số phổ quát.
-2. Khi đạt giới hạn, ưu tiên review, kiểm thử, gỡ chặn hoặc cùng hoàn tất việc cũ.
-3. Quan sát số việc bị chặn, tuổi công việc, cycle time và chất lượng trước/sau.
-4. Điều chỉnh giới hạn hoặc chính sách nếu một nhóm người đang quá tải hoặc nhu cầu dịch vụ thay đổi.
+1. Agree on initial WIP limits for bottleneck steps; limits are **hypotheses to tune**, not universal constants.
+2. When limits fill, swarm on reviews, tests, unblocking, or finishing old items.
+3. Inspect blocked counts, item age, cycle time, and before/after quality.
+4. Tune limits or policies if roles overload or service demand changes.
 
-Giới hạn WIP không có nghĩa “ai xong phần mình phải ngồi chờ”. Họ có thể giúp review, kiểm thử, làm rõ yêu cầu, cải thiện công cụ hoặc hỗ trợ đồng đội để cả nhóm **hoàn tất giá trị**.
+WIP limits never mean "I finished my part so I sit idle." People help review, test, clarify stories, improve tooling, or unblock peers so the whole team **finishes value**.
 
-### 5.3. Quản lý gián đoạn và việc khẩn cấp
+### 5.3. Managing Interruptions and Urgent Work
 
-Một nhóm hỗ trợ hệ thống thật thường khó tránh sự cố. Thỏa thuận nên phân loại công việc:
+Teams supporting live systems face incidents. Agreements should classify work:
 
-| Loại công việc | Ví dụ | Cách phối hợp |
+| Work Type | Example | How to Coordinate |
 | --- | --- | --- |
-| **Khẩn cấp thực sự** | Dịch vụ thanh toán ngừng hoạt động, rò rỉ dữ liệu | Theo quy trình ứng cứu và quyền ưu tiên đã công bố |
-| **Vấn đề quan trọng nhưng chưa khẩn** | Lỗi hiển thị gây khó chịu cho một phân khúc | Đánh giá tác động, ghi backlog, ưu tiên minh bạch |
-| **Yêu cầu thông thường** | Bổ sung bộ lọc khóa học mới | Làm rõ giá trị, xếp ưu tiên với các hạng mục khác |
-| **Cải tiến nền tảng** | Giảm thời gian chạy kiểm thử, sửa pipeline hay lỗi tích hợp lặp lại | Đưa vào kế hoạch với năng lực phù hợp, không để kéo dài vô hạn |
+| **True emergency** | Payment service down, data breach | Follow published incident playbook and priority authority |
+| **Important, non-urgent** | Display bug annoying one segment | Assess impact, log in backlog, prioritize transparently |
+| **Routine request** | Add new course filter | Clarify value, rank against other items |
+| **Foundational improvement** | Cut test runtime, fix flaky pipeline/integration | Schedule with real capacity; don't defer forever |
 
-Khi phải xử lý sự cố, nhóm cần ghi nhận tác động đến phần việc đã hứa, thống nhất lại ưu tiên và truyền thông đúng nơi. Không thể coi việc khẩn là “phần cộng thêm miễn phí” mà không ảnh hưởng kế hoạch.
+When incidents strike, log impact on committed work, re-align priorities, and inform stakeholders. Urgent work is never a "free add-on" leaving old plans untouched.
 
-### 5.4. Chia công việc để nhận phản hồi sớm
+### 5.4. Slicing Work for Early Feedback
 
-Nhịp bền vững trở nên dễ duy trì hơn khi nhóm hoàn thành các **lát cắt giá trị nhỏ**, tích hợp và kiểm thử ngay thay vì dồn đến cuối giai đoạn.
+Sustainable pace holds easier when teams finish **small value slices**, integrating and testing immediately rather than cramming at cycle end.
 
-Chẳng hạn, thay vì mở đồng thời “làm toàn bộ giao diện đăng ký”, “làm toàn bộ API” và “làm toàn bộ cơ sở dữ liệu”, nhóm có thể ưu tiên lát cắt **người học xem một khóa và đăng ký thành công theo quy tắc cơ bản**, rồi tiếp tục bổ sung hoàn tiền hoặc nhắc lịch. Một phần tăng dần dùng được cho phép khách hàng phản hồi trước khi nhóm đầu tư nhiều hơn.
+For instance, instead of opening "all registration UI," "all APIs," and "full database" simultaneously, prioritize a slice where **a learner views one course and enrolls cleanly under core rules**, then layer refunds or reminders later. A usable increment invites user feedback before heavier investment.
 
-Đây là nơi **user story, product backlog và kỹ thuật chất lượng của XP** hỗ trợ trực tiếp cho nhịp bền vững: công việc rõ hơn, nhỏ hơn, kiểm chứng được và ít tích tụ rủi ro.
+This is where **user stories, product backlogs, and XP quality practices** directly protect sustainable pace: clearer, smaller, verifiable work with less accumulated risk.
 
-## 6. Cùng xây dựng thỏa thuận: quy trình sáu bước
+## 6. Co-Creating Agreements: A Six-Step Process
 
-Đưa một tài liệu mẫu cho nhóm ký nhận thường tạo cảm giác “tuân thủ”. Để thỏa thuận thực sự được dùng, nên tổ chức một buổi trao đổi có sự tham gia của những người chịu ảnh hưởng.
+Handing a pre-written template for signatures feels like compliance theater. For real adoption, run a working session with everyone impacted.
 
-### Bước 1 — Làm rõ mục tiêu cộng tác
+### Step 1 — Clarify the Collaboration Goal
 
-Nêu một hoặc hai vấn đề cụ thể: “pull request thường chờ quá lâu” hoặc “câu hỏi nghiệp vụ không có người trả lời rõ”. Tránh yêu cầu chung chung như “hãy tuân thủ Agile”.
+Pick one or two concrete issues: "pull requests wait too long" or "business questions lack clear owners." Avoid broad slogans like "follow Agile."
 
-### Bước 2 — Mời mọi người nêu kỳ vọng và ràng buộc
+### Step 2 — Invite Everyone's Expectations and Constraints
 
-Có thể để từng người ghi ý kiến độc lập trước khi thảo luận: thời gian tập trung, kênh liên hệ, hỗ trợ cần có, khó khăn khi làm từ xa, vấn đề trong kiểm thử hoặc vận hành. Người điều phối tạo điều kiện để thành viên ít nói cũng được tham gia.
+Have individuals jot thoughts privately before group talk: focus hours, communication channels, support needs, remote friction, testing or ops pain. Facilitators ensure quieter members participate too.
 
-### Bước 3 — Phân loại việc nhóm tự quyết và việc cần phối hợp
+### Step 3 — Separate Team-Owned Rules from Coordinated Rules
 
-Những nội dung như cách review pull request, ghi trạng thái bị chặn hoặc cách tổng hợp ghi chú có thể thuộc quyền điều chỉnh của nhóm. Những nội dung như trực ngoài giờ, bảo mật, hợp đồng với khách hàng hoặc mức dịch vụ bắt buộc có thể cần ý kiến và phê duyệt khác.
+Things like PR review norms, flagging blockers, or summarizing notes usually sit inside team authority. On-call rotations, security, customer contracts, or mandatory SLAs need wider input and approval.
 
-### Bước 4 — Viết quy tắc thành hành vi quan sát được
+### Step 4 — Write Rules as Observable Behaviors
 
-Mỗi quy tắc nên trả lời: **Khi nào áp dụng? Ai làm gì? Dùng kênh hoặc công cụ nào? Điều gì xảy ra nếu ngoại lệ?**
+Every rule answers: **When does it apply? Who does what? Which tool/channel? What happens on exceptions?**
 
-Ví dụ:
+Example:
 
-> “Khi phát hiện câu hỏi nghiệp vụ chặn việc trong Sprint, người thực hiện ghi câu hỏi và tác động vào backlog item, gắn Product Owner, đồng thời nêu tại lần trao đổi gần nhất. Nếu ảnh hưởng đến Sprint Goal, Developers và Product Owner trao đổi các phương án điều chỉnh phạm vi theo đúng trách nhiệm của mình.”
+> "When a business question blocks Sprint work, the implementer logs the question and impact in the backlog item, tags the Product Owner, and raises it at the nearest sync. If the Sprint Goal is threatened, Developers and Product Owner negotiate scope options within their accountabilities."
 
-### Bước 5 — Chọn ít quy tắc để thử
+### Step 5 — Pick a Few Rules to Pilot
 
-Mỗi lần nên tập trung vào các quy ước có khả năng cải thiện vấn đề đang gặp. Nếu thỏa thuận dài đến mức không ai nhớ, hãy tinh gọn và liên kết tới tài liệu khác khi cần.
+Focus on conventions most likely to ease current pain. If an agreement grows too long to remember, trim it and link supporting docs where needed.
 
-Có thể thử trong một Sprint hoặc một khoảng thời gian đủ để quan sát, sau đó xem các tín hiệu: thời gian chờ review, số việc bị chặn, số lần phải làm ngoài giờ, chất lượng bàn giao hoặc cảm nhận về sự rõ ràng của phối hợp.
+Test for one Sprint or enough time to observe, checking signals: review waits, blocked items, overtime frequency, handoff quality, and perceived clarity.
 
-### Bước 6 — Công bố, thực hiện và nhìn lại
+### Step 6 — Publish, Practice, and Inspect
 
-Đặt thỏa thuận ở vị trí dễ tìm, gắn với không gian làm việc thật. Tại retrospective hoặc buổi cải tiến luồng, nhóm đánh giá: quy tắc nào có ích, quy tắc nào không phù hợp, ai đang chịu tác động ngoài ý muốn? Ghi phiên bản hoặc ngày cập nhật để tránh mỗi người nhớ một thỏa thuận.
+Keep the agreement visible inside daily workspaces. At retrospectives or flow reviews, check: what worked, what backfired, who felt unintended friction? Version or date updates so nobody recalls outdated norms.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận diện vấn đề phối hợp"] --> B["Cùng thu thập kỳ vọng và ràng buộc"]
-    B --> C["Viết quy tắc hành vi rõ ràng"]
-    C --> D["Thử trong công việc thật"]
-    D --> E["Quan sát tác động và phản hồi"]
-    E --> F{"Có giúp nhóm làm việc bền vững hơn?"}
-    F -->|"Có"| G["Giữ và chia sẻ cách làm"]
-    F -->|"Chưa"| H["Điều chỉnh hoặc bỏ quy tắc"]
+    A["Spot collaboration problem"] --> B["Gather expectations and constraints together"]
+    B --> C["Write clear behavioral rules"]
+    C --> D["Test in real work"]
+    D --> E["Observe impact and feedback"]
+    E --> F{"Helping the team work more sustainably?"}
+    F -->|"Yes"| G["Keep and share practice"]
+    F -->|"Not yet"| H["Adjust or drop rule"]
     G --> A
     H --> A
 ~~~
 
-## 7. Mẫu thỏa thuận cộng tác có thể điều chỉnh
+## 7. Adaptable Working Agreement Template
 
-Dưới đây là **mẫu tham khảo**, không phải bộ quy tắc chuẩn áp dụng cho mọi nhóm. Những khoảng thời gian và cam kết cần được nhóm thảo luận lại theo tính chất công việc.
+Below is a **reference sample**, not a universal rulebook. Timeframes and commitments must be re-negotiated to fit real work.
 
-| Mảng | Thỏa thuận mẫu | Cách kiểm tra hiệu quả |
+| Area | Sample Agreement | How to Verify Effectiveness |
 | --- | --- | --- |
-| **Mục tiêu** | Ưu tiên công việc hỗ trợ mục tiêu sản phẩm và Sprint Goal nếu dùng Scrum; trao đổi rõ khi có xung đột | Cả nhóm có thể giải thích điều gì quan trọng nhất trong đợt |
-| **Câu hỏi nghiệp vụ** | Ghi trong backlog item, gắn đúng người, nói rõ tác động khi bị chặn | Giảm thời gian chờ làm rõ và số lần làm lại |
-| **Giao tiếp thường ngày** | Dùng kênh chung cho thông tin cần lưu; phản hồi không khẩn trong thời gian làm việc đã thống nhất | Không mất thông tin khi một thành viên vắng mặt |
-| **Việc khẩn cấp** | Dùng kênh sự cố và quy trình leo thang được phê duyệt | Sự cố được xử lý đúng mức, ít báo động giả |
-| **Cuộc họp** | Có mục tiêu và đầu ra; tránh mời người không cần thiết; ghi quyết định | Họp giúp gỡ vướng và ra quyết định |
-| **Thời gian tập trung** | Dành khối thời gian đủ dài cho công việc sâu; không yêu cầu phản hồi tức thì mọi thông báo | Giảm gián đoạn và chuyển ngữ cảnh |
-| **Chia việc** | Ưu tiên lát cắt nhỏ hoàn tất được; không mở quá nhiều việc cùng lúc | Số việc đang làm và thời gian hoàn tất có xu hướng phù hợp |
-| **Review và kiểm thử** | Review sớm, tích hợp liên tục, hỗ trợ gỡ nghẽn; không đẩy việc qua vai trò khác vào phút cuối | Thời gian chờ và lỗi phát hiện muộn giảm |
-| **Giới hạn năng lực** | Lập kế hoạch có tính đến nghỉ phép, hỗ trợ, học hỏi, sự cố và việc duy trì chất lượng | Làm ngoài giờ không trở thành cách vận hành mặc định |
-| **Bất đồng** | Nêu phương án, bằng chứng và rủi ro; chuyển người có quyền quyết định khi cần | Quyết định được ghi nhận, không lặp tranh luận vô hạn |
-| **Cải tiến** | Trong buổi nhìn lại, xem điều gì có tác dụng và chọn tối đa vài thay đổi khả thi tiếp theo | Hành động cải tiến được áp dụng và kiểm chứng |
+| **Goals** | Prioritize work serving product goals and Sprint Goal in Scrum; discuss conflicts openly | Whole team can explain top priority this cycle |
+| **Business questions** | Log in backlog item, tag owner, state impact when blocked | Wait time for clarity and rework drop |
+| **Routine comms** | Use shared channels for persistent info; reply non-urgently within agreed work hours | Info isn't lost when someone is away |
+| **Emergencies** | Use official incident channel and approved escalation flow | Real incidents handled proportionally; few false alarms |
+| **Meetings** | Clear goal and output; omit unneeded attendees; log decisions | Meetings unblock work and finalize choices |
+| **Focus time** | Protect long blocks for deep work; no instant reply expected on every ping | Less interruption and context switching |
+| **Work slicing** | Favor small finishable slices; avoid opening too many parallel items | Open WIP and completion times stay healthy |
+| **Review & testing** | Review early, integrate continuously, swarm bottlenecks; no late role dumps | Wait times and late bugs decline |
+| **Capacity limits** | Plan accounting for leave, support, learning, incidents, and quality upkeep | Overtime does not become routine operation |
+| **Disagreements** | Present options, evidence, and risks; escalate to decision owners when needed | Decisions get recorded; endless debates stop |
+| **Improvement** | In reviews, inspect what worked and pick at most a few feasible tweaks next | Action items actually get tried and verified |
 
-**Mẫu ghi nhận thỏa thuận ngắn trong wiki hoặc bảng nhóm:**
+**Short agreement note template for a wiki or board:**
 
-> **Mục tiêu cộng tác:** Giảm thời gian chờ review để giao những phần tăng dần nhỏ, có chất lượng.  
-> **Thời điểm bắt đầu áp dụng:** [ngày do nhóm chọn].  
-> **Quy tắc 1:** Khi pull request sẵn sàng, người tạo gắn người review và đưa mô tả mục đích, kiểm tra đã chạy.  
-> **Quy tắc 2:** Nếu bước Review tích tụ công việc, nhóm ưu tiên giải quyết việc đang chờ trước khi kéo thêm story.  
-> **Quy tắc 3:** Việc không khẩn được trao đổi trong giờ làm đã thống nhất; sự cố dùng kênh ứng cứu chính thức.  
-> **Dữ liệu xem lại:** Thời gian chờ review, số hạng mục bị chặn, lỗi phát hiện muộn, phản hồi về gián đoạn.  
-> **Ngày xem lại:** [buổi retrospective hoặc kỳ cải tiến tiếp theo].  
-> **Người hỗ trợ theo dõi:** [thành viên nhóm cùng thống nhất].
+> **Collaboration goal:** Cut review wait times to deliver small, quality increments.  
+> **Start date:** [team-chosen date].  
+> **Rule 1:** When a PR is ready, author tags reviewers and includes purpose and tests run.  
+> **Rule 2:** If Review accumulates items, team prioritizes clearing waiting work before pulling new stories.  
+> **Rule 3:** Non-urgent topics stay within agreed work hours; incidents use official response channels.  
+> **Signals to review:** Review wait time, blocked items, late defects, interruption feedback.  
+> **Review date:** [next retrospective or improvement cycle].  
+> **Facilitating steward:** [agreed team member].
 
-Nên tránh biến bảng này thành công cụ chấm điểm từng cá nhân. Mục tiêu là **thay đổi hệ thống phối hợp của nhóm**.
+Never turn this into individual scorecards. The aim is **improving the team's coordination system**.
 
-## 8. Vai trò của lãnh đạo và khả năng tự quản của nhóm
+## 8. Leadership's Role and Team Self-Management
 
-Trong môi trường Agile, lãnh đạo hiệu quả không chỉ là phân việc và kiểm tra từng người. Họ tạo điều kiện cho nhóm hiểu mục tiêu, có quyền hành động trong phạm vi rõ ràng, tiếp cận thông tin và loại bỏ trở ngại mà nhóm không tự xử lý được.
+In Agile, effective leadership goes beyond assigning tasks and checking up on people. Leaders equip teams to understand goals, act within clear bounds, access information, and clear obstacles teams cannot solve alone.
 
-### 8.1. Lãnh đạo hỗ trợ, không áp đặt mọi quy tắc
+### 8.1. Leaders Enable Rather Than Dictate Every Rule
 
-Người quản lý hoặc người dẫn dắt có thể:
+Managers or leads can:
 
-- Làm rõ mục tiêu, ràng buộc và ưu tiên khi nhiều bên đưa yêu cầu khác nhau.
-- Bảo vệ thời gian tập trung trước những cuộc họp hoặc thay đổi thiếu cân nhắc.
-- Hỗ trợ xử lý phụ thuộc liên nhóm, quyền truy cập, năng lực vận hành và các trở ngại vượt khả năng nhóm.
-- Tạo điều kiện để thành viên nói về tải công việc và rủi ro mà không bị quy chụp yếu kém.
-- Cùng nhóm nhìn lại chỉ số để cải thiện hệ thống, thay vì dùng chỉ số sản lượng làm thước đo giá trị của cá nhân.
-- Can thiệp khi xảy ra hành vi thiếu tôn trọng, phân biệt đối xử hoặc xung đột không thể tự giải quyết an toàn.
+- Clarify goals, constraints, and priorities when stakeholders push competing demands.
+- Guard focus time against thoughtless meetings or churn.
+- Clear cross-team dependencies, access rights, ops capacity, and systemic hurdles.
+- Make it safe to speak honestly about workload and risks without competence shaming.
+- Review metrics together to fix systems rather than grading individuals by output counts.
+- Intervene on disrespectful behavior, discrimination, or conflicts unsafe for self-resolution.
 
-**Tự quản không đồng nghĩa với thiếu trách nhiệm.** Nhóm vẫn cần cam kết giao tiếp rõ, thực hiện các chuẩn chất lượng và thông báo sớm khi có rủi ro. Người có thẩm quyền vẫn quyết định các vấn đề vượt phạm vi tự quản của nhóm.
+**Self-management never means zero accountability.** Teams commit to clear comms, uphold quality bars, and flag risks early. Authorized roles still decide matters outside team bounds.
 
-### 8.2. Trách nhiệm trong Scrum
+### 8.2. Accountabilities in Scrum
 
-Trong Scrum:
+In Scrum:
 
-- **Product Owner** chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý hiệu quả Product Backlog.
-- **Developers** tự quản cách tạo Increment đáp ứng Definition of Done và điều chỉnh kế hoạch hướng tới Sprint Goal.
-- **Scrum Master** chịu trách nhiệm thiết lập Scrum và hiệu quả của Scrum Team, hỗ trợ nhóm cải thiện cách áp dụng.
+- **Product Owner** is accountable for maximizing product value and effective Product Backlog management.
+- **Developers** self-manage building Increments meeting the Definition of Done and adapting plans toward the Sprint Goal.
+- **Scrum Master** is accountable for establishing Scrum and the Scrum Team's effectiveness, helping improve adoption.
 
-Các trách nhiệm này không biến Scrum Master thành người điều hành nhân sự hay Product Owner thành người phân chia từng tác vụ kỹ thuật. Nhóm có thể cùng lập working agreement để làm rõ cách phối hợp mà vẫn tôn trọng trách nhiệm chính thức của Scrum.
+These do not turn the Scrum Master into HR manager or the Product Owner into a micro-tasker. Teams co-author working agreements clarifying daily coordination while honoring official Scrum accountabilities.
 
-### 8.3. Khi có bất cân xứng quyền lực
+### 8.3. Handling Power Asymmetry
 
-Nếu người quản lý có quyền đánh giá nhân sự trực tiếp điều phối buổi lấy ý kiến, thành viên có thể ngại đề cập việc quá tải hoặc yêu cầu thiếu hợp lý. Nhóm nên cân nhắc cách thu thập phản hồi riêng tư hoặc người điều phối phù hợp. Cam kết an toàn tâm lý cần đi cùng hành vi thực tế, bảo mật thông tin cá nhân và cách xử lý vấn đề nghiêm túc.
+If a manager holding performance-review power directly facilitates feedback sessions, members may stay quiet about overload or unreasonable demands. Consider confidential feedback channels or neutral facilitators. Psychological safety promises require matching deeds, privacy protection, and serious follow-through.
 
-## 9. Thực hành với Scrum, Kanban và Extreme Programming
+## 9. Practicing with Scrum, Kanban, and Extreme Programming
 
-| Cách tiếp cận | Cơ chế hỗ trợ cộng tác | Cơ chế hỗ trợ nhịp bền vững |
+| Approach | Collaboration Mechanisms | Sustainable Pace Mechanisms |
 | --- | --- | --- |
-| **Scrum** | Sprint Goal, Daily Scrum, Sprint Review, Sprint Retrospective, Product Backlog minh bạch | Lập kế hoạch theo năng lực, điều chỉnh phạm vi trong Sprint phù hợp trách nhiệm, cải tiến liên tục |
-| **Kanban** | Bảng trực quan, chính sách luồng rõ ràng, điểm trao đổi bổ sung công việc và đánh giá dịch vụ | Giới hạn WIP, nhìn thấy tắc nghẽn, theo dõi tuổi công việc, cycle time và throughput |
-| **XP** | Lập trình cặp, trao đổi thường xuyên với đại diện khách hàng, kiểm thử chấp nhận, phản hồi nhanh | Kiểm thử tự động, tích hợp liên tục, tái cấu trúc mã, các đợt giao nhỏ, nhấn mạnh nhịp làm việc có thể duy trì |
+| **Scrum** | Sprint Goal, Daily Scrum, Sprint Review, Sprint Retrospective, transparent Product Backlog | Capacity-aware planning, accountable Sprint scope adaptation, continuous improvement |
+| **Kanban** | Visual boards, explicit flow policies, replenishment and service-delivery reviews | WIP limits, spotting bottlenecks, tracking item age, cycle time, and throughput |
+| **XP** | Pair programming, frequent customer-proxy dialogue, acceptance testing, fast feedback | Automated tests, continuous integration, refactoring, small releases, explicit sustainable pace |
 
-Không cần áp dụng mọi thực hành của ba cách tiếp cận cùng lúc. Nhóm nên chọn theo vấn đề thật: nếu hàng chờ review dài, ưu tiên chính sách luồng và giảm WIP; nếu lỗi tích hợp nhiều, đầu tư kiểm thử và tích hợp liên tục; nếu yêu cầu thường bị hiểu sai, cải thiện cuộc trao đổi user story và tiêu chí chấp nhận.
+No need to adopt every practice from all three at once. Pick by real pain: if review queues pile up, tune flow policies and cut WIP; if integration breaks often, invest in tests and CI; if requirements miss the mark, improve story dialogue and acceptance criteria.
 
-### Scrum: không biến Sprint thành chu kỳ “chạy nước rút” kéo dài
+### Scrum: Don't Turn Sprints into Endless Sprinting
 
-Tên **Sprint** không mang ý nghĩa phải làm việc ở cường độ cực đại liên tục. Sprint là khoảng thời gian cố định để nhóm hướng tới Sprint Goal, tạo cơ hội kiểm tra và thích ứng. Việc dồn khối lượng quá lớn vào Sprint rồi liên tục làm thêm cuối kỳ có thể che giấu vấn đề chia nhỏ công việc, nợ kỹ thuật hoặc kỳ vọng thiếu thực tế.
+The name **Sprint** never implies running at maximum exhaustion nonstop. A Sprint is a fixed timebox toward a Sprint Goal enabling inspection and adaptation. Cramming overloaded scope and working late every cycle end hides poor slicing, tech debt, or unrealistic expectations.
 
-Sprint Retrospective là thời điểm thích hợp để xem lại working agreement, nhưng nhóm có thể điều chỉnh sớm hơn khi có lý do cần thiết.
+Sprint Retrospectives offer natural moments to revisit working agreements, though teams can adjust earlier when needed.
 
-### Kanban: minh bạch chính sách và giới hạn năng lực
+### Kanban: Explicit Policies and Capacity Limits
 
-Kanban giúp nhóm nhận diện các hàng đợi và điều chỉnh cách nhận việc. Nếu nhiều người đang “bận” trong khi không có gì được hoàn tất, nhóm có thể cùng review hoặc kiểm thử để giảm WIP. Một working agreement tốt mô tả **khi nào được kéo việc mới**, **khi nào ưu tiên giúp giải quyết hàng đợi** và **cách thông báo việc khẩn**.
+Kanban exposes queues and tunes intake. When everyone is "busy" yet nothing finishes, the team swarms on reviews or testing to drop WIP. Good agreements state **when new work may enter**, **when clearing queues takes priority**, and **how urgent asks are signaled**.
 
-### XP: chất lượng kỹ thuật hỗ trợ nhịp bền vững
+### XP: Technical Quality Protects Sustainable Pace
 
-XP nhấn mạnh các đợt giao nhỏ và thực hành giúp thay đổi an toàn. Nếu nhóm cứ bỏ kiểm thử để kịp tiến độ, lỗi sẽ tích tụ và làm tốc độ về sau giảm. Pair programming, TDD, refactoring và CI có thể hỗ trợ phản hồi sớm; cần lựa chọn cách áp dụng phù hợp ngữ cảnh và đánh giá tác động thật.
+XP stresses small releases and safe-change disciplines. Skipping tests to hit dates builds defect debt that slows future velocity. Pairing, TDD, refactoring, and CI speed feedback; tailor them to context and measure real effects.
 
-## 10. Theo dõi nhịp làm việc mà không gây áp lực sai
+## 10. Monitoring Pace Without Toxic Pressure
 
-Không có một con số duy nhất đo “nhóm có đang bền vững hay không”. Nên xem kết hợp **luồng công việc, chất lượng, giá trị sản phẩm và trải nghiệm của con người**.
+No single metric measures "sustainability." Watch **workflow, quality, product value, and human experience** together.
 
-| Tín hiệu | Câu hỏi gợi mở | Lưu ý diễn giải |
+| Signal | Guiding Question | Interpretation Caution |
 | --- | --- | --- |
-| **Work in Progress (WIP)** | Nhóm có mở quá nhiều việc cùng lúc không? | Cần xác định rõ những trạng thái được tính |
-| **Cycle time** | Công việc bắt đầu rồi mất bao lâu mới hoàn tất? | Xem xu hướng và phân bố, không chỉ trung bình |
-| **Work item age** | Hạng mục đang làm đã tồn tại bao lâu, có dấu hiệu bị nghẽn? | Tuổi tăng có thể liên quan độ phức tạp hoặc phụ thuộc |
-| **Throughput** | Trong một khoảng thời gian nhóm hoàn tất bao nhiêu hạng mục? | Kích thước hạng mục khác nhau; không xếp hạng cá nhân |
-| **Lỗi và làm lại** | Đã giảm lỗi sau giao, sửa đi sửa lại hoặc sự cố tích hợp chưa? | Chú ý mức nghiêm trọng, thay đổi độ bao phủ kiểm thử |
-| **Thời gian chờ** | Việc bị chặn ở đâu: review, quyết định, môi trường, kiểm thử? | Dùng để tìm điểm nghẽn hệ thống |
-| **Giờ làm thêm ngoài kế hoạch** | Làm thêm có trở thành cách đạt kế hoạch thường xuyên? | Bảo vệ quyền riêng tư; dùng để xem tải công việc tổng thể |
-| **Phản hồi của nhóm** | Mọi người có thể tập trung, yêu cầu hỗ trợ và nói về rủi ro không? | Thu thập an toàn, không biến khảo sát thành đánh giá cá nhân |
-| **Kết quả người dùng** | Các phần tăng dần có giúp người dùng đạt mục tiêu tốt hơn? | Không tối ưu tốc độ giao hàng mà bỏ qua giá trị |
+| **Work in Progress (WIP)** | Is the team juggling too many open items? | Define clearly which states count |
+| **Cycle time** | Once started, how long until items finish? | Inspect distributions and trends, not averages alone |
+| **Work item age** | How long have active items lingered—are they stuck? | Rising age may stem from size or dependencies |
+| **Throughput** | How many items finish per period? | Item sizes vary; never rank individuals |
+| **Defects & rework** | Are escaped bugs, bounce-backs, or integration breaks dropping? | Track severity and test-coverage shifts |
+| **Wait times** | Where does work sit: review, decisions, environments, QA? | Use to locate systemic bottlenecks |
+| **Unplanned overtime** | Is overtime becoming routine to meet plans? | Protect privacy; assess aggregate workload |
+| **Team feedback** | Can people focus, ask for help, and flag risks? | Collect safely; never turn surveys into grading |
+| **User outcomes** | Do increments help users succeed better? | Never optimize delivery speed while ignoring value |
 
-### Ví dụ một thử nghiệm cải tiến có thể đo
+### Example of a Measurable Improvement Trial
 
-Giả sử nhóm ghi nhận **thời gian chờ review dài và thường phải làm thêm cuối Sprint**. Một thử nghiệm là cùng giới hạn WIP và phân bổ thời gian review sớm.
+Suppose a team notes **long review waits and frequent late-Sprint overtime**. They pilot limiting WIP and reserving early review time.
 
-| Thành phần | Nội dung giả định |
+| Element | Hypothetical Content |
 | --- | --- |
-| Vấn đề | Pull request tích tụ cuối Sprint, người kiểm thử không đủ thời gian |
-| Giả thuyết | Nếu tích hợp và review theo lát cắt nhỏ, công việc hoàn tất đều hơn |
-| Thử nghiệm | Trong hai Sprint, nhóm chia nhỏ story, ưu tiên review công việc chờ trước khi mở việc mới |
-| Người theo dõi | Nhóm chọn một người tổng hợp dữ liệu luồng và phản hồi |
-| Tín hiệu | WIP, tuổi hạng mục đang làm, thời gian chờ review, lỗi tích hợp, giờ làm thêm ngoài kế hoạch |
-| Quyết định sau thử | Giữ, điều chỉnh hoặc bỏ chính sách dựa trên bằng chứng và phản hồi |
+| Problem | PRs pile up late in Sprint; testers run out of time |
+| Hypothesis | Integrating and reviewing small slices steadily smooths completion |
+| Experiment | Over two Sprints, slice stories smaller and clear waiting reviews before starting new items |
+| Steward | One volunteer aggregates flow data and feedback |
+| Signals | WIP, open item age, review wait time, integration bugs, unplanned overtime |
+| Post-trial call | Keep, tune, or drop policy based on evidence and feedback |
 
-Nếu thời gian chờ giảm nhưng lỗi tăng, đó chưa chắc là cải tiến thành công. Nếu throughput giảm tạm thời vì nhóm xử lý nợ kỹ thuật nghiêm trọng, cũng không nên kết luận tức thì rằng nhịp làm việc xấu đi. Cần diễn giải với mục tiêu, rủi ro và bối cảnh.
+If review waits drop while bugs spike, that is no clean win. If throughput dips briefly while paying down critical tech debt, do not panic that pace worsened. Interpret alongside goals, risks, and context.
 
-**Velocity trong Scrum** có thể là dữ liệu nội bộ để hỗ trợ dự báo khi nhóm dùng ước lượng, nhưng không phải KPI bắt buộc, không nên dùng để so sánh giữa các nhóm và không đo trực tiếp giá trị cho người dùng hay sức khỏe làm việc.
+**Scrum velocity** can aid internal forecasting when estimating, yet is never a mandatory KPI, unfit for cross-team comparisons, and measures neither user value nor team health.
 
-## 11. Tình huống thực tế: nhóm làm việc phân tán
+## 11. Real-World Scenario: A Distributed Team
 
-Một nhóm phát triển phần mềm quản lý khóa học có sáu thành viên: bốn người ở Việt Nam, hai người ở múi giờ khác. Nhóm có Product Owner làm việc cùng các bên nghiệp vụ và một người hỗ trợ vận hành. Trong ba đợt gần nhất:
+A six-person course-management software team spans four members in Vietnam and two in another time zone, alongside a Product Owner working with business stakeholders and an ops supporter. Over the last three cycles:
 
-- Tin nhắn không khẩn gửi sau giờ làm thường được hiểu là yêu cầu phản hồi ngay.
-- Nhiều cuộc họp được đặt vào thời gian bất tiện với một nhóm thành viên.
-- Các câu hỏi nghiệp vụ bị gửi qua tin nhắn riêng nên người khác không thấy quyết định.
-- Review pull request thường muộn, kiểm thử dồn vào cuối kỳ.
-- Nhóm vẫn giao được tính năng nhưng người tham gia liên tục mệt mỏi và khó dự báo tiến độ.
+- Non-urgent after-hours messages are treated as needing instant replies.
+- Many meetings land at awkward hours for one subgroup.
+- Business questions travel via private DMs, hiding decisions from peers.
+- PR reviews drag late, cramming testing into cycle ends.
+- Features still ship, yet members feel chronically drained and forecasts wobble.
 
-### Các bước xây dựng thỏa thuận
+### Steps to Craft an Agreement
 
-**Bước A — Cùng thống nhất vấn đề ưu tiên.** Nhóm muốn giữ tiến độ giao phần tăng dần nhưng giảm gián đoạn ngoài giờ và giảm thời gian chờ công việc.
+**Step A — Align on priority goals.** Maintain incremental delivery pace while cutting off-hours disruptions and work wait times.
 
-**Bước B — Làm rõ ràng buộc.** Liệt kê giờ làm được thỏa thuận của mỗi thành viên, khoảng thời gian chung, cơ chế ứng cứu sự cố đã được phê duyệt và vai trò trả lời câu hỏi nghiệp vụ.
+**Step B — Clarify constraints.** Map agreed work hours per person, shared overlap windows, approved incident on-call rotations, and who answers business questions.
 
-**Bước C — Đề xuất quy tắc cụ thể.** Ví dụ:
+**Step C — Propose concrete rules.** Example:
 
-1. **Thông tin thường:** Đăng trên kênh chung hoặc trong backlog item; phản hồi trong khung giờ làm việc phù hợp, không mong trả lời ngay ngoài giờ.
-2. **Sự cố:** Dùng kênh trực theo lịch và quy trình đã thống nhất; không nhắn riêng tùy tiện tới người không trực.
-3. **Quyết định nghiệp vụ:** Câu hỏi, người quyết định và kết luận được ghi ở hạng mục công việc; tóm tắt những lựa chọn bị loại nếu quan trọng.
-4. **Họp:** Sử dụng khoảng giao nhau hợp lý của múi giờ; nội dung chỉ cập nhật chuyển sang bất đồng bộ; luân phiên lịch bất tiện khi không thể tránh.
-5. **Review:** Người có khả năng review ưu tiên giảm hàng chờ; pull request được chia nhỏ, có thông tin kiểm thử.
-6. **Tải công việc:** Trước mỗi đợt, ghi nhận sự vắng mặt, phần hỗ trợ vận hành và lượng việc đang dở; báo sớm nếu dự báo không đạt mục tiêu.
+1. **Routine info:** Post in shared channels or backlog items; reply inside agreed work hours without expecting off-hours responses.
+2. **Incidents:** Use the scheduled on-call channel and protocol; never DM off-duty staff randomly.
+3. **Business decisions:** Record questions, decision owners, and conclusions on work items; summarize major rejected options.
+4. **Meetings:** Use sensible overlap hours; move pure status updates async; rotate awkward slots when unavoidable.
+5. **Reviews:** Qualified reviewers prioritize shrinking wait queues; keep PRs small with test notes.
+6. **Workload:** Before each cycle, account for leave, ops support, and active WIP; flag forecast risks early.
 
-**Bước D — Thử trong một khoảng thời gian.** Nhóm không cần cam kết mọi quy tắc sẽ hoàn hảo từ đầu. Thử trong hai Sprint hoặc thời gian tương đương rồi nhìn lại.
+**Step D — Pilot for a window.** Agreements need not be perfect day one. Test for two Sprints or comparable duration, then inspect.
 
-**Bước E — Đánh giá bằng cả số liệu và trải nghiệm.** Ví dụ, theo dõi số câu hỏi bị chặn, thời gian chờ review, giờ họp ngoài khoảng giao nhau, số tình huống bị gián đoạn và phản hồi ẩn danh của thành viên nếu phù hợp.
+**Step E — Evaluate with both data and experience.** Watch blocked question counts, review wait times, out-of-overlap meetings, interruption incidents, and anonymous member feedback if appropriate.
 
-**Bước F — Điều chỉnh.** Nếu quy tắc “phải viết tài liệu đầy đủ trước mọi trao đổi” khiến câu hỏi đơn giản mất nhiều thời gian, nhóm có thể cho phép trao đổi ngắn trước rồi chỉ ghi **quyết định và ngữ cảnh cần thiết**. Mục tiêu là phối hợp tốt hơn, không phải tạo nhiều giấy tờ.
+**Step F — Refine.** If a rule requiring "full docs before any chat" slows simple questions, allow quick chats first and log only **key decisions and context**. Goal is smoother collaboration, not paperwork.
 
-## 12. Xử lý xung đột giữa thời hạn và nhịp bền vững
+## 12. Handling Clashes Between Deadlines and Sustainable Pace
 
-Giả sử khách hàng muốn phát hành tính năng mua khóa học trong hai tuần, trong khi đánh giá của nhóm cho thấy việc tích hợp cổng thanh toán, kiểm thử và xử lý hoàn tiền khó hoàn tất an toàn theo phạm vi hiện tại.
+Suppose a client demands course-purchase launch in two weeks, while team assessment shows payment gateway integration, testing, and refund edge cases cannot finish safely at current scope.
 
-Có ít nhất bốn phương án để cùng thảo luận:
+At least four options warrant discussion:
 
-| Phương án | Giá trị và rủi ro cần cân nhắc |
+| Option | Value and Risks to Weigh |
 | --- | --- |
-| **Giảm phạm vi, giữ tiêu chuẩn chất lượng** | Có thể giao luồng mua khóa cơ bản đã kiểm chứng, hoãn những tùy chọn ít quan trọng theo thỏa thuận phù hợp |
-| **Dịch thời điểm giao** | Có thêm thời gian kiểm thử, phối hợp nhưng ảnh hưởng cam kết thời hạn |
-| **Bổ sung hỗ trợ có mục tiêu** | Hữu ích nếu giải quyết đúng nút nghẽn; việc thêm người mới không luôn giúp nhanh hơn ngay |
-| **Thay đổi cách chia và thứ tự công việc** | Có thể giảm phụ thuộc, giao tăng dần nhưng không loại bỏ mọi rủi ro kỹ thuật |
+| **Trim scope, protect quality** | Ships a verified core checkout flow; defers secondary options by agreement |
+| **Shift delivery date** | Buys testing and coordination time, yet impacts deadline commitments |
+| **Add targeted support** | Helps if addressing the true bottleneck; adding newcomers rarely speeds things instantly |
+| **Re-sequence and re-slice** | Cuts dependencies and delivers incrementally, though cannot erase all technical risk |
 
-Làm thêm giờ liên tục và bỏ kiểm thử không nên trở thành giả định mặc định để hợp thức hóa phạm vi vượt năng lực. Nhóm phải nêu rõ bất định, ràng buộc chất lượng, tác động đến vận hành và quyền phê duyệt để các bên đưa ra quyết định có trách nhiệm.
+Chronic overtime and skipped testing must never act as silent defaults justifying impossible scope. Teams must surface uncertainty, quality limits, ops impact, and approval paths so stakeholders make responsible calls.
 
-Một cách trao đổi chuyên nghiệp:
+A professional framing:
 
-> “Với phạm vi hiện tại, phần hoàn tiền và kiểm tra tình huống thanh toán trùng có rủi ro chưa đủ thời gian xác minh. Nhóm đề xuất ưu tiên luồng thanh toán cơ bản đáp ứng tiêu chí bắt buộc, chuyển phần ít cấp thiết sang đợt sau hoặc thảo luận điều chỉnh lịch giao. Chúng tôi sẽ ghi rõ tác động của từng lựa chọn để người có thẩm quyền quyết định.”
+> "At current scope, refunds and duplicate-payment edge cases risk lacking verification time. We propose prioritizing the core payment flow meeting mandatory quality gates, moving lower-urgency parts next cycle, or discussing schedule shifts. We'll lay out impacts for each option so authorized roles can decide."
 
-Thông điệp này không trốn tránh trách nhiệm; nó đưa bằng chứng và phương án vào cuộc thảo luận, đồng thời bảo vệ chất lượng và năng lực lâu dài.
+This never ducks accountability; it brings evidence and choices to the table while guarding quality and long-term capacity.
 
-## 13. Các sai lầm thường gặp
+## 13. Common Pitfalls
 
-**1. Một người tự viết thỏa thuận rồi yêu cầu mọi người tuân thủ.** Khi không được tham gia, thành viên khó nêu ràng buộc thực tế. Nên cùng xây dựng và thử nghiệm.
+**1. One person writes the agreement and demands compliance.** Without participation, real constraints stay hidden. Co-create and test instead.
 
-**2. Thỏa thuận toàn khẩu hiệu.** “Luôn tôn trọng”, “luôn hỗ trợ”, “phản hồi nhanh” quá mơ hồ. Nên diễn đạt hành vi, kênh và cách xử lý ngoại lệ.
+**2. Agreements full of slogans.** "Always respect," "always support," "reply fast" stay too fuzzy. State behaviors, channels, and exception rules.
 
-**3. Đặt thời gian phản hồi tức thì cho mọi tin nhắn.** Điều này phá vỡ thời gian tập trung và có thể khiến nhóm phải trực ngoài giờ. Cần phân loại mức độ khẩn cấp và cơ chế tương ứng.
+**3. Demanding instant replies to every message.** Shreds deep work and drives silent on-call stress. Separate urgency tiers and channels.
 
-**4. Mọi khó khăn đều giải quyết bằng thêm cuộc họp.** Nếu nguyên nhân là thiếu người quyết định hoặc lượng công việc quá lớn, thêm họp có thể khiến tình hình tệ hơn.
+**4. Solving every snag by adding meetings.** When missing decision owners or excess WIP causes trouble, extra meetings worsen it.
 
-**5. Coi việc bận rộn là bằng chứng có tiến độ.** Nhiều việc đang làm không có nghĩa nhiều giá trị đã hoàn tất. Quan sát hàng đợi, thời gian hoàn thành và phần tăng dần có thể dùng được.
+**5. Treating busyness as progress.** Lots of open work does not equal finished value. Watch queues, completion times, and usable increments.
 
-**6. Dùng overtime để sửa kế hoạch sai.** Khi thời hạn lặp lại quá gấp, cần trao đổi phạm vi, năng lực và phụ thuộc thay vì tạo kỳ vọng làm ngoài giờ thường xuyên.
+**6. Using overtime to patch bad planning.** Recurring tight crunches call for revisiting scope, capacity, and dependencies rather than normalizing extra hours.
 
-**7. Dùng chỉ số để so sánh và gây sức ép cá nhân.** Throughput hoặc velocity dễ bị méo nếu trở thành thước đo thưởng phạt. Dùng dữ liệu để nhận diện nút nghẽn và học hỏi ở cấp luồng công việc.
+**7. Using metrics to compare and pressure individuals.** Throughput or velocity distorts quickly if weaponized. Use data to spot bottlenecks and learn at workflow level.
 
-**8. Thỏa thuận không có cách xem lại.** Khi nhóm thay đổi quy mô, sản phẩm hoặc múi giờ, các quy tắc cũ có thể không còn phù hợp. Đưa việc xem lại vào nhịp cải tiến.
+**8. Agreements with no review cadence.** As team size, product, or time zones shift, old rules stale. Fold reviews into improvement cadences.
 
-**9. Hiểu nhầm an toàn tâm lý là không cần trách nhiệm.** Mọi người cần được lên tiếng và thừa nhận sai sót an toàn, đồng thời phải nêu rõ tác động, hỗ trợ khắc phục và giữ cam kết hợp lý.
+**9. Confusing psychological safety with zero accountability.** People must feel safe speaking up and admitting errors, while clearly stating impact, helping fix harm, and keeping reasonable commitments.
 
-**10. Lẫn lộn working agreement với quyền thay đổi hợp đồng hoặc tiêu chuẩn an toàn.** Nhóm có thể tự cải thiện phối hợp trong phạm vi được giao; ràng buộc pháp lý, bảo mật, vận hành và chất lượng bắt buộc phải được tôn trọng.
+**10. Confusing working agreements with power to waive contracts or safety bars.** Teams tune daily coordination inside delegated bounds; legal, security, operational, and mandatory quality obligations stay intact.
 
-## 14. Bài tập tình huống
+## 14. Scenario Exercise
 
-Một nhóm gồm bốn Developers, một Product Owner và một Scrum Master đang xây dựng chức năng đăng ký khóa học. Trong Sprint vừa qua, nhóm:
+A team of four Developers, one Product Owner, and one Scrum Master builds course enrollment. Last Sprint, the team:
 
-- Mở tám user story nhưng chỉ ba hạng mục đạt Definition of Done.
-- Có năm pull request chờ review vào ngày cuối.
-- Nhận bốn câu hỏi nghiệp vụ nhưng hai câu chưa được giải đáp kịp thời.
-- Hai thành viên thường xuyên làm thêm buổi tối.
-- Kết thúc Sprint Retrospective với ghi chú: “Cần phối hợp tốt hơn và tăng tốc.”
+- Opened eight user stories yet only three met the Definition of Done.
+- Had five pull requests awaiting review on the final day.
+- Logged four business questions, two left unanswered in time.
+- Had two members regularly working late evenings.
+- Ended Sprint Retrospective with the note: "Need better collaboration and speed up."
 
-### Câu hỏi
+### Questions
 
-1. Vấn đề nào thuộc **thỏa thuận cộng tác**, vấn đề nào thuộc **năng lực/nhịp bền vững**, và vấn đề nào có thể liên quan cả hai?
-2. Đề xuất **ba quy tắc có thể quan sát** thay cho câu “cần phối hợp tốt hơn”.
-3. Chọn **một thay đổi nhỏ** để thử trong Sprint tiếp theo: ai thúc đẩy, dữ liệu gì cần theo dõi và khi nào xem lại?
-4. Nếu Product Owner muốn bổ sung một hạng mục mới giữa Sprint, nhóm nên trao đổi điều gì về mục tiêu, phạm vi và năng lực?
-5. Khi nào nhóm cần chuyển một vướng mắc cho quản lý hoặc người có thẩm quyền khác?
+1. Which issues belong to **working agreements**, which to **capacity / sustainable pace**, and which span both?
+2. Propose **three observable rules** replacing "need better collaboration."
+3. Pick **one small change** to pilot next Sprint: who champions it, what data to watch, and when to inspect?
+4. If the Product Owner asks to add a new item mid-Sprint, what should the team discuss regarding goal, scope, and capacity?
+5. When must the team escalate a blocker to management or other authorized roles?
 
-### Gợi ý lời giải
+### Suggested Solution Approach
 
-**Câu 1:** Thiếu người giải đáp câu hỏi và pull request chờ lâu gợi ý vấn đề phối hợp; nhiều story cùng mở và làm thêm thường xuyên gợi ý vấn đề WIP/năng lực. Việc review dồn cuối Sprint có thể xuất phát từ cả cách chia story, cách cộng tác và khối lượng vượt năng lực.
+**Q1:** Unanswered questions and slow PR reviews point to collaboration; too many open stories and routine overtime point to WIP/capacity. Late-Sprint review pileups stem from story slicing, coordination habits, and overloaded scope combined.
 
-**Câu 2:** Có thể thử những thỏa thuận như:
+**Q2:** Example rules to test:
 
-- “Câu hỏi nghiệp vụ có ảnh hưởng đến story được ghi trong backlog item, gắn Product Owner, nêu rõ tác động khi bị chặn.”
-- “Khi cột Review đang nghẽn, Developers ưu tiên giúp review và tích hợp trước khi bắt đầu story mới.”
-- “Các hạng mục được chia thành lát cắt có thể tích hợp và kiểm thử sớm; người phụ trách trao đổi với kiểm thử về trường hợp quan trọng trước khi đẩy việc sang bước cuối.”
+- "Business questions affecting active stories are logged on the backlog item, tagged to the Product Owner, with blocker impact stated."
+- "When Review backs up, Developers prioritize reviewing and integrating before starting new stories."
+- "Items are sliced for early integration and testing; implementers review key scenarios with testing before pushing to the final step."
 
-**Câu 3:** Ví dụ thử giới hạn WIP của luồng phát triển trong một Sprint. Cả nhóm thực hiện, một thành viên tình nguyện tổng hợp số việc đang làm, thời gian chờ review và số hạng mục đạt Definition of Done. Sprint Retrospective tiếp theo cùng kiểm tra thay đổi, các yếu tố khác tác động và quyết định có duy trì hay chỉnh giới hạn.
+**Q3:** Pilot limiting development WIP for one Sprint. The whole team practices it; one volunteer tracks open items, review waits, and DoD-compliant completions. Next Sprint Retrospective checks the shift, confounding factors, and whether to keep or adjust limits.
 
-**Câu 4:** Trao đổi giá trị và mức khẩn của yêu cầu mới, tác động tới Sprint Goal, năng lực còn lại và việc nào có thể điều chỉnh. Trong Scrum, phạm vi có thể được làm rõ và thương lượng lại với Product Owner khi nhóm học thêm, với điều kiện không gây nguy hiểm cho Sprint Goal và không hạ chất lượng.
+**Q4:** Discuss value and urgency of the new ask, impact on Sprint Goal, remaining capacity, and what trades off. In Scrum, scope can be clarified and renegotiated with the Product Owner upon learning, provided the Sprint Goal and quality stay protected.
 
-**Câu 5:** Khi trở ngại vượt quyền xử lý của nhóm, chẳng hạn cần phê duyệt ngân sách, thay đổi cam kết bên ngoài, chính sách trực sự cố, quyền truy cập hoặc can thiệp một vấn đề nhân sự nghiêm trọng, cần chuyển đúng kênh và người có thẩm quyền, cung cấp bằng chứng và tác động.
+**Q5:** Escalate whenever hurdles cross team authority—e.g., budget sign-off, external commitments, incident policies, access permissions, or severe personnel issues—to the proper owner with evidence and impact.
 
-## 15. Tự kiểm tra thỏa thuận và nhịp làm việc của nhóm
+## 15. Team Self-Check on Agreements and Pace
 
-Hãy tự trả lời các câu hỏi sau trong buổi nhìn lại định kỳ:
+Answer these periodically during reviews:
 
-1. Cả nhóm có hiểu **mục tiêu quan trọng nhất** và cách trao đổi khi ưu tiên thay đổi không?
-2. Câu hỏi bị chặn có **kênh ghi nhận, người giải đáp và cơ chế chuyển tiếp** rõ ràng không?
-3. Thời gian phản hồi có phân biệt **khẩn cấp thực sự và việc thông thường** không?
-4. Các cuộc họp có mục đích rõ và còn đủ thời gian tập trung cho công việc sâu không?
-5. Nhóm có chủ động **kéo việc về hoàn tất** trước khi mở thêm nhiều hạng mục không?
-6. Review, tích hợp và kiểm thử có diễn ra xuyên suốt thay vì chỉ tập trung cuối đợt không?
-7. Kế hoạch có tính đến nghỉ phép, hỗ trợ vận hành, sự cố, học hỏi và chất lượng không?
-8. Khi dự báo trễ hạn, nhóm có chủ động đưa ra **phương án và đánh đổi** để thảo luận không?
-9. Mọi người có thể nói về tải công việc, rủi ro và lỗi mà không bị đổ lỗi tùy tiện không?
-10. Có bằng chứng nào cho thấy thỏa thuận đã **cải thiện luồng công việc và giá trị sản phẩm** không?
-11. Lần cuối nhóm sửa một quy tắc không còn phù hợp là khi nào?
+1. Does everyone understand the **top goal** and how priority shifts are discussed?
+2. Do blocked questions have a clear **logging place, responder, and escalation path**?
+3. Do response expectations separate **real emergencies from routine work**?
+4. Do meetings hold crisp purposes while leaving enough deep-work focus time?
+5. Does the team proactively **pull work to completion** before opening more items?
+6. Do reviews, integration, and testing flow continuously instead of piling at cycle ends?
+7. Does planning account for leave, ops support, incidents, learning, and quality?
+8. When deadlines look threatened, does the team proactively bring **options and trade-offs**?
+9. Can everyone speak honestly about workload, risks, and mistakes without arbitrary blame?
+10. Is there evidence that agreements actually **improved workflow and product value**?
+11. When did the team last revise a rule that stopped working?
 
-**Ghi nhớ:** Một nhóm Agile cộng tác tốt không phải nhóm trả lời mọi tin nhắn ngay, họp thật nhiều hay luôn giao hết những gì được giao. Đó là nhóm có **kỳ vọng rõ, quyền quyết định minh bạch, cách hỗ trợ nhau khi bị chặn, chất lượng được duy trì và khả năng điều chỉnh công việc theo năng lực thực tế**. Thỏa thuận cộng tác là cơ chế để mọi người cùng làm việc; nhịp bền vững là điều kiện để nhóm tiếp tục tạo giá trị, nhận phản hồi sớm và cải tiến qua nhiều vòng phát triển.
+**Takeaway:** A high-collaborating Agile team isn't one that replies to every ping instantly, holds endless meetings, or blindly takes every task dumped on it. It is a team with **clear expectations, transparent decision rights, mutual support when blocked, upheld quality, and capacity-aligned planning**. Working agreements align how people team up; sustainable pace lets teams keep creating value, gathering early feedback, and improving across many cycles.

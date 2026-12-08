@@ -1,314 +1,314 @@
-# Post-incident review và cập nhật control
+# Post-Incident Review and Control Updates
 
-Sau khi một sự cố bảo mật API được khống chế và dịch vụ đã phục hồi, tổ chức cần xem lại toàn bộ diễn biến để hiểu điều gì đã xảy ra, vì sao các lớp bảo vệ không ngăn hoặc phát hiện sớm hơn, dữ liệu và khách hàng nào bị ảnh hưởng, và cần thay đổi control nào để giảm khả năng tái diễn. Hoạt động này thường được gọi là post-incident review hoặc postmortem.
+After an API security incident is contained and service is restored, the organization must examine the entire sequence of events to understand what happened, why defenses did not prevent or detect it sooner, which data and customers were affected, and which controls must change to reduce recurrence. This activity is commonly called a post-incident review or postmortem.
 
-Post-incident review không chỉ là viết báo cáo sự cố hay tìm người chịu trách nhiệm. Mục tiêu là chuyển bằng chứng và bài học từ một incident cụ thể thành thay đổi có thể kiểm chứng trong thiết kế API, cấu hình, quy trình vận hành, kiểm thử và giám sát. Một review có giá trị phải dẫn tới action item có owner, thời hạn, mức ưu tiên và tiêu chí xác nhận hoàn thành.
+A post-incident review is not merely writing an incident report or assigning blame. The goal is to turn evidence and lessons from a specific incident into verifiable improvements in API design, configuration, operational procedures, testing, and monitoring. A valuable review must produce action items with owners, due dates, priorities, and completion verification criteria.
 
-Trong API security, review cần xem xét cả endpoint, principal, object, tenant, business flow, gateway, dependency, message consumer và các đường truy cập nội bộ. Một request có thể vượt qua authentication nhưng vẫn khai thác lỗi object-level authorization; một webhook hợp lệ về chữ ký vẫn có thể bị replay; một service đã phục hồi nhưng secret cũ chưa bị revoke vẫn để lại nguy cơ.
+In API security, reviews must cover endpoints, principals, objects, tenants, business flows, gateways, dependencies, message consumers, and internal access paths. A request may pass authentication yet exploit an object-level authorization flaw; a webhook with a valid signature may still be replayed; a restored service with an unrevoked old secret still leaves exposure behind.
 
-## 1. Mục tiêu của post-incident review
+## 1. Objectives of a Post-Incident Review
 
-Một review tốt cần trả lời được các câu hỏi:
+A strong review answers:
 
-- Điều gì đã xảy ra, trong khoảng thời gian nào và qua những thành phần nào?
-- Kẻ tấn công hoặc nguyên nhân sự cố đã khai thác điều kiện nào?
-- Endpoint, account, token, tenant, resource và business flow nào bị ảnh hưởng?
-- Dữ liệu nào đã bị xem, sửa, xóa, xuất hoặc gửi tới bên thứ ba?
-- Control nào đã hoạt động đúng, control nào thiếu, sai cấu hình hoặc không được giám sát?
-- Vì sao detection, triage, containment và recovery mất khoảng thời gian như vậy?
-- Những thay đổi nào giúp ngăn ngừa, phát hiện, giới hạn tác động hoặc phục hồi nhanh hơn?
-- Làm thế nào chứng minh các thay đổi đã có hiệu lực và không tạo regression?
+- What happened, over what timeframe, and across which components?
+- What conditions did the attacker or root fault exploit?
+- Which endpoints, accounts, tokens, tenants, resources, and business flows were affected?
+- Which data was viewed, modified, deleted, exported, or sent to third parties?
+- Which controls worked properly, and which were missing, misconfigured, or unmonitored?
+- Why did detection, triage, containment, and recovery take as long as they did?
+- What changes will prevent, detect faster, limit impact of, or accelerate recovery from recurrence?
+- How will we prove those changes work and introduce no regressions?
 
-Review nên hướng tới cải thiện hệ thống và quy trình. Tránh quy kết một cá nhân chỉ vì họ là người cuối cùng thao tác; cần phân tích cả thiết kế, quyền hạn, hướng dẫn, tooling, tải công việc và điều kiện khiến hành động đó trở nên khả thi.
+Reviews should focus on improving systems and processes. Avoid blaming an individual merely for being the last person to touch a system; analyze design, permissions, documentation, tooling, workload pressures, and conditions that made the action possible.
 
-### 1.1. Phân biệt các hoạt động sau sự cố
+### 1.1. Distinguishing Post-Incident Activities
 
-| Hoạt động | Mục tiêu | Đầu ra |
+| Activity | Goal | Output |
 |---|---|---|
-| Incident response | Phát hiện, phân loại, containment và xử lý sự cố đang diễn ra | Incident được khống chế, evidence được bảo toàn |
-| Recovery | Khôi phục dịch vụ và kiểm tra trạng thái an toàn | Service hoạt động lại với control cần thiết |
-| Post-incident review | Phân tích diễn biến, nguyên nhân, tác động và bài học | Review report, control gap và action item |
-| Remediation | Thực hiện thay đổi kỹ thuật/vận hành đã thống nhất | Code, policy, cấu hình, runbook hoặc training được cập nhật |
-| Validation/assurance | Xác minh remediation có hiệu quả | Test evidence, metric, audit hoặc sign-off |
+| Incident response | Detect, triage, contain, and handle active incident | Incident contained, evidence preserved |
+| Recovery | Restore service and verify safe operating state | Service running again with required controls |
+| Post-incident review | Analyze timeline, root causes, impact, and lessons | Review report, control gaps, and action items |
+| Remediation | Implement agreed technical/operational changes | Updated code, policies, configs, runbooks, or training |
+| Validation/assurance | Verify remediation effectiveness | Test evidence, metrics, audits, or sign-off |
 
-Không nên coi incident đã đóng là mọi action item đã hoàn tất. Incident có thể được đóng khi nguy cơ tức thời đã được kiểm soát; các remediation dài hạn vẫn cần owner và theo dõi riêng.
+Closing an incident does not mean all action items are finished. An incident can close once immediate risk is controlled; longer-term remediations still require owners and separate tracking.
 
-## 2. Khi nào tổ chức cần thực hiện review?
+## 2. When Should an Organization Conduct a Review?
 
-Nên có review chính thức cho các sự cố có ảnh hưởng đáng kể hoặc có bài học liên quan tới control, ví dụ:
+Conduct a formal review for incidents with significant impact or control lessons, such as:
 
-- Truy cập trái phép dữ liệu hoặc hành động của tenant khác.
-- Token, API key, signing key hoặc secret bị lộ, sử dụng sai hoặc không thể thu hồi đúng hạn.
-- Authentication/authorization bypass, BOLA/IDOR hoặc privilege escalation.
-- SSRF, injection, unsafe deserialization hoặc lạm dụng endpoint gây ảnh hưởng hệ thống.
-- Abuse rate, credential stuffing, scraping hoặc chiếm dụng tài nguyên quy mô lớn.
-- Webhook/event bị giả mạo, replay hoặc xử lý sai tenant context.
-- API gateway, WAF, identity provider hoặc authorization service cấu hình sai gây exposure hoặc outage.
-- Logging, alerting hoặc incident workflow không phát hiện/không phản ứng đúng như thiết kế.
-- Sự cố lặp lại dù remediation trước đó đã được đánh dấu hoàn thành.
+- Unauthorized access to another tenant's data or actions.
+- Exposed, misused, or unrevoked (past deadline) tokens, API keys, signing keys, or secrets.
+- Authentication/authorization bypasses, BOLA/IDOR, or privilege escalation.
+- SSRF, injection, unsafe deserialization, or endpoint abuse causing system impact.
+- Large-scale rate abuse, credential stuffing, scraping, or resource exhaustion.
+- Forged, replayed, or wrong-tenant-context webhooks/events.
+- Misconfigured API gateways, WAFs, identity providers, or authorization services causing exposure or outages.
+- Logging, alerting, or incident workflows failing to detect or respond as designed.
+- Recurrent incidents despite prior remediations being marked complete.
 
-Có thể áp dụng review nhẹ cho sự cố nhỏ hoặc near miss. Near miss cũng có giá trị: một request độc hại bị chặn bởi rule tạm thời có thể cho thấy một control chính thức đang thiếu.
+Lighter reviews can apply to minor incidents or near misses. Near misses are also instructive: a malicious request blocked only by a temporary rule reveals that a formal control is missing.
 
-## 3. Bảo toàn bằng chứng trước khi phân tích
+## 3. Preserving Evidence Before Analysis
 
-Review chỉ đáng tin khi dựa trên bằng chứng có nguồn gốc và thời gian rõ ràng. Khi thu thập evidence, cần tuân theo quy trình incident response, privacy policy và yêu cầu pháp lý của tổ chức.
+A review is reliable only when grounded in evidence with clear provenance and timestamps. Follow incident response workflows, privacy policies, and legal requirements when collecting evidence.
 
-Nguồn evidence liên quan API có thể gồm:
+Relevant API evidence sources may include:
 
-- Gateway, WAF, load balancer và reverse proxy access/security logs.
-- Application logs, authentication events, authorization decisions và audit records.
-- Identity provider logs, token issuance/revocation events và MFA events.
-- Database audit/query logs, transaction history, change records và backup metadata.
-- Cloud control-plane events, IAM changes, secret manager audit và key rotation history.
-- Distributed traces, metrics, alert history và deployment/configuration timeline.
-- Message broker logs, queue/DLQ records, webhook delivery history và consumer offsets.
-- Client, partner hoặc provider reports; support tickets và incident communications.
-- Git commit, CI/CD pipeline, release artifact và infrastructure-as-code history.
+- Gateway, WAF, load balancer, and reverse proxy access/security logs.
+- Application logs, authentication events, authorization decisions, and audit records.
+- Identity provider logs, token issuance/revocation events, and MFA events.
+- Database audit/query logs, transaction histories, change records, and backup metadata.
+- Cloud control-plane events, IAM changes, secret manager audits, and key rotation histories.
+- Distributed traces, metrics, alert histories, and deployment/configuration timelines.
+- Message broker logs, queue/DLQ records, webhook delivery histories, and consumer offsets.
+- Client, partner, or provider reports; support tickets and incident communications.
+- Git commits, CI/CD pipelines, release artifacts, and infrastructure-as-code histories.
 
-### 3.1. Ghi nhận nguồn gốc và tính toàn vẹn
+### 3.1. Recording Provenance and Integrity
 
-Với mỗi evidence item, ghi tối thiểu:
+For each evidence item, record at minimum:
 
-- Evidence ID và mô tả ngắn.
-- Nguồn hệ thống, account/project/region và người thu thập.
-- Thời điểm thu thập, timezone và khoảng thời gian dữ liệu bao phủ.
-- Cách export, query hoặc snapshot; phiên bản tool nếu có ý nghĩa.
-- Hash/checksum hoặc cơ chế integrity phù hợp.
-- Vị trí lưu trữ, quyền truy cập và retention.
-- Những giới hạn đã biết như log sampling, clock drift hoặc thiếu dữ liệu.
+- Evidence ID and brief description.
+- Source system, account/project/region, and collector.
+- Collection timestamp, timezone, and covered data time range.
+- Export, query, or snapshot method; tool version where meaningful.
+- Hash/checksum or appropriate integrity mechanism.
+- Storage location, access permissions, and retention.
+- Known limitations such as log sampling, clock drift, or missing data.
 
-Không chỉnh sửa bản evidence gốc để tiện phân tích. Tạo bản làm việc riêng, ghi lại transformation và giữ liên kết về nguồn. Nếu cần redact dữ liệu cá nhân hoặc secret, bảo vệ bản gốc theo quy trình được phép và chỉ chia sẻ bản đã xử lý cho người không cần xem dữ liệu đầy đủ.
+Never alter original evidence for convenience during analysis. Create a separate working copy, log transformations, and maintain links to the source. If personal data or secrets must be redacted, protect originals under approved procedures and share only processed copies with those not needing full access.
 
-### 3.2. Đồng bộ thời gian và correlation
+### 3.2. Time Synchronization and Correlation
 
-Các hệ thống có thể ghi timestamp theo timezone hoặc clock khác nhau. Chuẩn hóa timeline về UTC nhưng giữ timestamp gốc và offset nếu cần. Ghi nhận clock skew, log ingestion delay và thời gian sự kiện được phát hiện so với thời gian thực tế.
+Systems may log timestamps in different timezones or under skewed clocks. Normalize timelines to UTC while keeping original timestamps and offsets if needed. Record clock skew, log ingestion delays, and detection time versus actual event occurrence.
 
-Correlation ID và trace ID giúp nối request qua gateway, API và downstream, nhưng không phải bằng chứng độc lập về danh tính. Đối chiếu với authenticated principal, token/session reference, broker identity và audit event. Không tin request ID do client tự gửi nếu hệ thống không validate hoặc thay bằng ID nội bộ.
+Correlation IDs and trace IDs connect requests across gateways, APIs, and downstreams, yet do not prove identity independently. Correlate against authenticated principals, token/session references, broker identities, and audit events. Never trust client-supplied request IDs unless the system validates or replaces them with internal IDs.
 
-### 3.3. Bảo vệ evidence nhạy cảm
+### 3.3. Protecting Sensitive Evidence
 
-Evidence có thể chứa token, API key, cookie, PII, payload thanh toán hoặc dữ liệu tenant. Không dán secret thô vào báo cáo, chat hoặc ticket thông thường. Dùng reference, fingerprint hoặc bản đã redact. Chỉ nhóm được ủy quyền mới truy cập evidence đầy đủ; ghi audit khi export hoặc chia sẻ.
+Evidence may contain tokens, API keys, cookies, PII, payment payloads, or tenant data. Never paste raw secrets into reports, chats, or ordinary tickets. Use references, fingerprints, or redacted copies. Only authorized groups should access full evidence; audit exports and shares.
 
-## 4. Xây dựng timeline có thể kiểm chứng
+## 4. Building a Verifiable Timeline
 
-Timeline nên phân biệt thời điểm hoạt động tấn công, thời điểm control ghi nhận, thời điểm con người nhận alert và thời điểm hành động được thực hiện.
+Timelines should distinguish when attacker activity occurred, when controls recorded it, when humans received alerts, and when actions were taken.
 
-| Mốc | Ý nghĩa | Ví dụ |
+| Milestone | Meaning | Example |
 |---|---|---|
-| `T0` | Hoạt động đầu tiên được xác nhận | Token bị sử dụng từ client bất thường |
-| `T1` | Control đầu tiên ghi nhận | Gateway log xuất hiện access pattern lạ |
-| `T2` | Detection/alert | SIEM tạo alert hoặc khách hàng báo cáo |
-| `T3` | Triage bắt đầu | On-call xác nhận mức độ và phạm vi |
-| `T4` | Containment | API key bị revoke, route bị khóa hoặc traffic bị chặn |
-| `T5` | Eradication | Xóa persistence, sửa policy hoặc triển khai bản vá |
-| `T6` | Recovery | Dịch vụ hoạt động lại sau validation |
-| `T7` | Review/remediation | Action item được thống nhất và giao owner |
+| `T0` | First confirmed activity | Token used from abnormal client |
+| `T1` | First recorded by control | Gateway logs show unusual access pattern |
+| `T2` | Detection/alert | SIEM fires alert or customer reports |
+| `T3` | Triage begins | On-call confirms severity and scope |
+| `T4` | Containment | API key revoked, route blocked, or traffic stopped |
+| `T5` | Eradication | Persistence removed, policy fixed, or patch deployed |
+| `T6` | Recovery | Service resumes after validation |
+| `T7` | Review/remediation | Action items agreed and assigned to owners |
 
-Đừng ghi một mốc như sự thật nếu chỉ là suy đoán. Dùng nhãn `confirmed`, `estimated` hoặc `unknown`; trích dẫn evidence ID hỗ trợ mỗi kết luận. Nếu log chỉ cho thấy lần đầu phát hiện chứ không chứng minh lần đầu bị khai thác, phải ghi rõ giới hạn đó.
+Never present speculative milestones as fact. Tag entries as `confirmed`, `estimated`, or `unknown`, citing supporting evidence IDs. If logs only prove first detection rather than first exploitation, state that limitation explicitly.
 
-### 4.1. Đo thời gian phản ứng
+### 4.1. Measuring Response Times
 
-Một số chỉ số có thể dùng:
+Useful metrics include:
 
-- **Time to detect (TTD):** khoảng từ hoạt động đầu tiên được xác nhận hoặc ước tính tới lúc hệ thống/người vận hành phát hiện.
-- **Time to acknowledge:** từ alert tới lúc có người chịu trách nhiệm xác nhận.
-- **Time to contain (TTC):** từ detection tới lúc đường khai thác hoặc tác động tức thời bị chặn.
-- **Time to recover:** từ containment tới lúc dịch vụ được khôi phục và xác minh an toàn.
-- **Time to revoke:** thời gian từ quyết định tới lúc token/credential thực sự mất hiệu lực trên các hệ thống liên quan.
+- **Time to detect (TTD):** duration from first confirmed or estimated activity to detection by system or operator.
+- **Time to acknowledge:** from alert to an accountable responder acknowledging.
+- **Time to contain (TTC):** from detection to blocking the exploit path or immediate impact.
+- **Time to recover:** from containment to safe, verified service restoration.
+- **Time to revoke:** time from decision until tokens/credentials actually cease working across relevant systems.
 
-Định nghĩa cách đo nhất quán. Nếu không biết chính xác thời điểm bắt đầu, không đưa ra con số TTD giả chính xác; ghi khoảng ước tính và độ tin cậy.
+Define measurements consistently. If exact start time is unknown, do not invent falsely precise TTD figures; state an estimated range and confidence level.
 
-## 5. Phân tích phạm vi ảnh hưởng của API
+## 5. Analyzing API Impact Scope
 
-Phạm vi không chỉ là endpoint bị khai thác. Cần truy vết các danh tính, resource, tenant và dependency mà endpoint có thể tác động.
+Scope is not limited to the exploited endpoint. Trace all identities, resources, tenants, and dependencies the endpoint could affect.
 
-### 5.1. Phạm vi kỹ thuật
+### 5.1. Technical Scope
 
-- Host, route template, method, API version và gateway/ingress path.
-- Service, pod/instance, region và deployment version.
-- Authentication mechanism, issuer, audience, client ID và token type.
-- Scope, role, policy version và authorization decision.
-- Database, cache, object storage, search index và message topic.
-- Dependency/upstream, webhook target và network egress.
-- Secret, certificate, signing key hoặc API key liên quan.
-- Feature flag, configuration change và infrastructure policy.
+- Host, route template, method, API version, and gateway/ingress path.
+- Service, pod/instance, region, and deployment version.
+- Authentication mechanism, issuer, audience, client ID, and token type.
+- Scopes, roles, policy versions, and authorization decisions.
+- Databases, caches, object storage, search indexes, and message topics.
+- Dependencies/upstreams, webhook targets, and network egress.
+- Related secrets, certificates, signing keys, or API keys.
+- Feature flags, configuration changes, and infrastructure policies.
 
-### 5.2. Phạm vi dữ liệu và tenant
+### 5.2. Data and Tenant Scope
 
-Xác định dữ liệu nào có thể đã bị đọc, sửa, xóa, export hoặc gửi ra ngoài. Với hệ thống đa tenant, cần xác định tenant nguồn, tenant bị ảnh hưởng và liệu có cross-tenant access hay không.
+Determine which data may have been read, modified, deleted, exported, or sent externally. For multi-tenant systems, identify source tenants, affected tenants, and whether cross-tenant access occurred.
 
-Không kết luận “không có exfiltration” chỉ vì không tìm thấy log tải dữ liệu. Có thể log bị thiếu, response body không được ghi hoặc attacker dùng endpoint khác. Phân biệt:
+Never conclude "no exfiltration" simply because no data download log exists. Logs may be missing, response bodies unlogged, or attackers may have used another endpoint. Distinguish:
 
-- Đã xác nhận có truy cập.
-- Có khả năng truy cập dựa trên quyền/đường đi.
-- Có bằng chứng dữ liệu đã được đọc hoặc truyền ra ngoài.
-- Không tìm thấy bằng chứng trong telemetry hiện có.
+- Confirmed access.
+- Potential access based on permissions/paths.
+- Evidence data was read or transmitted externally.
+- No evidence found in available telemetry.
 
-Đây là các mức kết luận khác nhau. Ghi rõ dữ liệu còn thiếu và cách nó ảnh hưởng tới confidence của assessment.
+These are distinct conclusion levels. Document missing data and how it affects assessment confidence.
 
-### 5.3. Tác động nghiệp vụ
+### 5.3. Business Impact
 
-Đánh giá ảnh hưởng tới:
+Assess impact on:
 
-- Tính bảo mật, toàn vẹn và sẵn sàng của dữ liệu/API.
-- Giao dịch tài chính, trạng thái đơn hàng hoặc workflow phê duyệt.
-- Khả năng đăng nhập, cấp quyền hoặc tích hợp của khách hàng.
-- SLA, hoạt động vận hành, đối tác và downstream service.
-- Nghĩa vụ thông báo, điều tra hoặc báo cáo theo hợp đồng/pháp luật.
+- Confidentiality, integrity, and availability of data/APIs.
+- Financial transactions, order states, or approval workflows.
+- Customer login, authorization, or integration availability.
+- SLAs, operations, partners, and downstream services.
+- Contractual or regulatory notification, investigation, or reporting duties.
 
-Không đưa kết luận pháp lý hoặc cam kết thông báo chỉ dựa trên suy đoán kỹ thuật. Chuyển thông tin cho bộ phận privacy/legal/compliance theo quy trình tổ chức.
+Never make legal conclusions or notification commitments based solely on technical assumptions. Route findings to privacy/legal/compliance per organizational procedure.
 
-## 6. Phân tích nguyên nhân gốc và yếu tố góp phần
+## 6. Analyzing Root Causes and Contributing Factors
 
-Root cause không nên chỉ là nhãn như “developer forgot authorization” hoặc “user clicked phishing link”. Cần giải thích chuỗi điều kiện kỹ thuật và tổ chức khiến sự cố xảy ra và kéo dài.
+Root causes should not stop at labels like "developer forgot authorization" or "user clicked phishing link." Explain the chain of technical and organizational conditions that allowed the incident to happen and persist.
 
-Một phân tích đầy đủ có thể tách:
+A thorough analysis can separate:
 
-- **Trigger:** sự kiện trực tiếp khởi phát incident, ví dụ attacker gửi request với object ID của tenant khác.
-- **Vulnerability/control gap:** điều kiện cho phép hành vi, ví dụ endpoint chỉ kiểm tra scope nhưng không kiểm tra owner/tenant.
-- **Contributing factors:** yếu tố làm tăng khả năng hoặc tác động, ví dụ ID tuần tự, quyền service account quá rộng, thiếu rate limit.
-- **Detection gap:** lý do hoạt động không được phát hiện sớm, ví dụ audit log không ghi resource tenant hoặc alert không theo dõi deny/allow pattern.
-- **Response gap:** lý do containment chậm, ví dụ không có quy trình revoke token hàng loạt hoặc owner của gateway policy không rõ.
-- **Recovery gap:** lý do khôi phục chưa an toàn, ví dụ secret cũ còn hiệu lực ở một consumer.
+- **Trigger:** immediate event initiating the incident, e.g., attacker sending requests with another tenant's object ID.
+- **Vulnerability/control gap:** condition permitting the behavior, e.g., endpoint checked scope without checking owner/tenant.
+- **Contributing factors:** factors increasing likelihood or impact, e.g., sequential IDs, overly broad service account privileges, missing rate limits.
+- **Detection gap:** why activity was not detected sooner, e.g., audit logs omitted resource tenant or alerts ignored allow/deny patterns.
+- **Response gap:** why containment was slow, e.g., no bulk token revocation workflow or unclear gateway policy owner.
+- **Recovery gap:** why recovery was unsafe, e.g., old secret remained active on one consumer.
 
-### 6.1. Dùng chuỗi “vì sao” có bằng chứng
+### 6.1. Using an Evidence-Backed "Why" Chain
 
-Ví dụ incident BOLA:
+BOLA incident example:
 
-1. Vì sao user đọc được đơn hàng tenant khác? Endpoint tải order theo `orderId` mà không lọc tenant và không gọi object authorization.
-2. Vì sao endpoint thiếu object authorization? Controller mới chỉ kiểm tra scope `orders:read`; service dùng repository method toàn cục.
-3. Vì sao code review không phát hiện? Checklist review chỉ yêu cầu authentication và function permission, không có test cross-tenant.
-4. Vì sao test không có case cross-tenant? Test fixture chỉ tạo một tenant và mọi resource đều thuộc cùng actor.
-5. Vì sao control không phát hiện sau release? Audit không ghi tenant context và monitoring không cảnh báo truy cập chéo.
+1. Why could a user read another tenant's orders? The endpoint loaded orders by `orderId` without tenant filtering or object authorization.
+2. Why did the endpoint lack object authorization? The controller checked only the `orders:read` scope; the service called a global repository method.
+3. Why did code review miss it? The review checklist required authentication and function permissions, omitting cross-tenant checks.
+4. Why did tests lack cross-tenant cases? Test fixtures created only one tenant and all resources belonged to the same actor.
+5. Why did post-release controls miss it? Audits omitted tenant context and monitoring did not alert on cross-tenant access.
 
-Kết luận không dừng ở “thiếu kiểm tra quyền”. Các yếu tố hệ thống gồm policy checklist, repository API, test fixture, audit schema và detection đều góp phần. Mỗi yếu tố có thể cần remediation riêng.
+The conclusion does not stop at "missing permission check." Systemic factors—policy checklists, repository APIs, test fixtures, audit schemas, and detections—all contributed, and each may require separate remediation.
 
-### 6.2. Tránh kết luận vượt quá bằng chứng
+### 6.2. Avoid Concluding Beyond the Evidence
 
-Không suy ra động cơ attacker nếu telemetry không chứng minh. Không khẳng định một deployment gây incident chỉ vì thời gian gần nhau; cần đối chiếu commit, config diff, request trace và reproduction. Nếu có nhiều giả thuyết, ghi từng giả thuyết, evidence ủng hộ/phản bác và bước xác minh còn thiếu.
+Do not infer attacker motives unless telemetry proves them. Do not blame a deployment merely due to temporal proximity; correlate commits, config diffs, request traces, and reproductions. When multiple hypotheses exist, document each with supporting/refuting evidence and remaining verification steps.
 
-## 7. Đánh giá control theo vòng đời bảo mật
+## 7. Evaluating Controls Across the Security Lifecycle
 
-Phân loại control theo mục tiêu giúp tìm ra khoảng trống thay vì chỉ vá endpoint đã bị khai thác.
+Classifying controls by purpose reveals gaps instead of merely patching the exploited endpoint.
 
-| Nhóm control | Câu hỏi review | Ví dụ API security |
+| Control Group | Review Questions | API Security Examples |
 |---|---|---|
-| Prevent | Điều gì lẽ ra ngăn hành vi? | Authentication, object/function authorization, tenant isolation, schema validation, SSRF egress policy |
-| Detect | Điều gì lẽ ra phát hiện? | Audit event, anomaly detection, rate-limit alert, secret-use monitoring |
-| Contain | Làm sao giới hạn tác động nhanh? | Revoke token/key, disable route, isolate tenant, block egress |
-| Eradicate | Làm sao loại bỏ nguyên nhân? | Patch code, sửa IAM/policy, xóa persistence, rotate secret |
-| Recover | Làm sao trở lại trạng thái tin cậy? | Restore service, validate data, re-enable route theo canary |
-| Learn | Làm sao giảm tái diễn? | Regression test, runbook, threat model và training |
+| Prevent | What should have stopped the behavior? | Authentication, object/function authorization, tenant isolation, schema validation, SSRF egress policies |
+| Detect | What should have spotted it? | Audit events, anomaly detection, rate-limit alerts, secret-usage monitoring |
+| Contain | How to limit impact rapidly? | Token/key revocation, route disabling, tenant isolation, egress blocking |
+| Eradicate | How to eliminate the root cause? | Code patches, IAM/policy fixes, persistence removal, secret rotation |
+| Recover | How to return to a trusted state? | Service restoration, data validation, canary route re-enabling |
+| Learn | How to reduce recurrence? | Regression tests, runbooks, threat models, and training |
 
-Với mỗi control, đánh giá:
+For each control, evaluate:
 
-- Có tồn tại trong thiết kế và production không?
-- Có bao phủ tất cả endpoint/version/tenant/service liên quan không?
-- Có được cấu hình đúng và bật ở môi trường bị ảnh hưởng không?
-- Có hoạt động như mong đợi dưới concurrency, failure và bypass path không?
-- Có telemetry để chứng minh nó đã chạy không?
-- Có owner, test và quy trình duy trì không?
+- Does it exist in design and in production?
+- Does it cover all relevant endpoints, versions, tenants, and services?
+- Was it configured properly and enabled in the affected environment?
+- Does it work as expected under concurrency, failures, and bypass paths?
+- Is telemetry present to prove it executed?
+- Does it have an owner, tests, and maintenance processes?
 
-Một control được khai báo trong tài liệu nhưng không được triển khai hoặc không được giám sát không thể coi là control hiệu quả.
+A control written in documentation yet undeployed or unmonitored cannot be considered an effective control.
 
-## 8. Chuyển bài học thành control update cụ thể
+## 8. Turning Lessons into Concrete Control Updates
 
-Action item cần mô tả thay đổi có thể review và kiểm chứng. “Tăng cường bảo mật API” hoặc “cải thiện monitoring” quá mơ hồ để theo dõi.
+Action items must describe reviewable, verifiable changes. "Strengthen API security" or "improve monitoring" is too vague to track.
 
-Một action item nên có:
+An action item should specify:
 
-- Finding hoặc control gap liên quan.
-- Thay đổi cụ thể và phạm vi áp dụng.
-- Owner chịu trách nhiệm và reviewer/approver nếu cần.
-- Priority/severity và lý do.
-- Due date hoặc milestone.
-- Dependency và rủi ro triển khai.
-- Test/metric/evidence dùng để xác nhận.
-- Cách rollback hoặc xử lý nếu remediation gây regression.
-- Trạng thái và liên kết tới PR/change/ticket.
+- Related finding or control gap.
+- Specific change and scope of application.
+- Accountable owner and reviewer/approver if needed.
+- Priority/severity and rationale.
+- Due date or milestone.
+- Dependencies and rollout risks.
+- Tests, metrics, or evidence required for verification.
+- Rollback plan or handling if remediation causes regressions.
+- Status and links to PRs, changes, or tickets.
 
-### 8.1. Ví dụ mapping từ finding sang control
+### 8.1. Example Mapping from Findings to Controls
 
-| Finding | Control update | Cách xác minh |
+| Finding | Control Update | Verification Method |
 |---|---|---|
-| BOLA trên `GET /orders/{id}` | Scoped repository query và object authorization ở service | Integration test tenant A không đọc được order tenant B |
-| Token bị lộ trong log | Redaction tại appender/APM/gateway và secret scanning | Secret fixture không xuất hiện trong mọi log sink |
-| API key cũ còn hiệu lực sau rotation | Credential inventory, overlap window và revoke verification | Test key cũ bị từ chối ở mọi instance/consumer |
-| SSRF qua URL callback | Destination allowlist, DNS/IP validation và egress restriction | Test loopback/private/link-local/redirect bị chặn |
-| Webhook replay | Timestamp/nonce/event dedup và idempotent consumer | Replay cùng event không tạo side effect thứ hai |
-| Abuse export endpoint | Tenant/client quota, concurrency cap và alert | Load/security test xác nhận limit và alert |
-| Validation bypass | Schema/property test và fail-closed parsing | Fuzz regression corpus không vượt validator |
-| Thiếu detection khi permission bị deny hàng loạt | Structured audit, metric và threshold alert | Synthetic event kích hoạt alert trong thời gian mục tiêu |
-| Break-glass grant không tự hết hạn | TTL bắt buộc, revoke propagation và audit | Test expiry/revoke ở mọi API instance |
+| BOLA on `GET /orders/{id}` | Scoped repository queries and service-layer object authorization | Integration tests confirm Tenant A cannot read Tenant B orders |
+| Token leaked in logs | Redaction at appenders/APM/gateway and secret scanning | Sentinel secrets never appear in any log sink |
+| Old API key still active post-rotation | Credential inventory, overlap windows, revocation verification | Tests confirm old keys are rejected at all instances/consumers |
+| SSRF via callback URL | Destination allowlists, DNS/IP validation, egress restrictions | Tests confirm loopback/private/link-local/redirects are blocked |
+| Webhook replay | Timestamp/nonce/event dedup and idempotent consumers | Replaying the same event causes no second side effect |
+| Export endpoint abuse | Tenant/client quotas, concurrency caps, and alerts | Load/security tests verify limits and alerts fire |
+| Validation bypass | Schema/property tests and fail-closed parsing | Fuzz regression corpus fails to bypass validator |
+| Missing detection on mass permission denials | Structured audits, metrics, and threshold alerts | Synthetic events trigger alerts within target SLA |
+| Break-glass grant does not auto-expire | Mandatory TTL, revocation propagation, and audits | Expiry/revocation tested across all API instances |
 
-### 8.2. Ưu tiên remediation theo rủi ro
+### 8.2. Prioritizing Remediation by Risk
 
-Có thể phân loại:
+Classify as:
 
-- **Immediate containment:** cần làm ngay để chặn khai thác hoặc thu hồi credential.
-- **Short-term corrective:** sửa code/config/control gap có rủi ro cao trong thời gian ngắn.
-- **Systemic improvement:** cải thiện platform, shared library, policy-as-code, testing hoặc monitoring.
-- **Long-term resilience:** thay đổi kiến trúc, giảm blast radius, tăng khả năng phục hồi.
+- **Immediate containment:** required immediately to stop exploitation or revoke credentials.
+- **Short-term corrective:** fix high-risk code, config, or control gaps quickly.
+- **Systemic improvement:** upgrade platforms, shared libraries, policy-as-code, testing, or monitoring.
+- **Long-term resilience:** architectural changes reducing blast radius and improving recoverability.
 
-Ưu tiên dựa trên khả năng khai thác, dữ liệu/tài sản bị ảnh hưởng, mức độ truy cập, exposure, khả năng tái diễn và thời gian tồn tại của control gap. Không ưu tiên chỉ theo mức độ dễ làm hoặc người yêu cầu có quyền cao.
+Prioritize by exploitability, affected data/assets, reachability, exposure, recurrence likelihood, and duration the gap existed—not merely by ease of implementation or stakeholder seniority.
 
-## 9. Cập nhật control theo từng lớp API
+## 9. Updating Controls Across Each API Layer
 
-Sau incident, rà soát các lớp liên quan thay vì chỉ sửa dòng code nơi lỗi được phát hiện.
+After an incident, audit related layers rather than fixing only the line of code where the bug appeared.
 
-### 9.1. Authentication và credential lifecycle
+### 9.1. Authentication and Credential Lifecycle
 
-- Rà soát issuer, audience, token type, expiry, signing algorithm và key rotation.
-- Thu hồi session, refresh token, API key hoặc certificate có nguy cơ bị lộ.
-- Kiểm tra token revocation/denylist propagation và cache.
-- Giới hạn credential theo client, environment, tenant và scope.
-- Thêm test cho replay, token confusion, expired token và key rotation.
+- Review issuers, audiences, token types, expiries, signing algorithms, and key rotation.
+- Revoke potentially exposed sessions, refresh tokens, API keys, or certificates.
+- Verify token revocation/denylist propagation and caching.
+- Scope credentials by client, environment, tenant, and permissions.
+- Add tests for replay, token confusion, expired tokens, and key rotation.
 
-### 9.2. Function, object và property authorization
+### 9.2. Function, Object, and Property Authorization
 
-- Kiểm tra quyền theo endpoint + method + action.
-- Thêm object-level authorization và tenant-scoped repository access.
-- Giới hạn field được đọc/ghi; tránh mass assignment và overexposure.
-- Xác minh state transition trước side effect.
-- Test cross-user, cross-tenant, role boundary và negative permission.
+- Check permissions by endpoint + method + action.
+- Enforce object-level authorization and tenant-scoped repository access.
+- Restrict readable/writable fields; prevent mass assignment and overexposure.
+- Verify state transitions before side effects.
+- Test cross-user, cross-tenant, role boundaries, and negative permissions.
 
-### 9.3. Input validation, output filtering và SSRF
+### 9.3. Input Validation, Output Filtering, and SSRF
 
-- Chuẩn hóa parser, schema version và giới hạn body/depth/array.
-- Từ chối input nhập nhằng hoặc sai encoding.
-- Áp dụng output DTO allowlist và error response không lộ nội bộ.
-- Kiểm tra URL scheme, hostname, resolved IP, redirect và egress policy.
-- Bổ sung fuzzing/property-based regression test cho payload và parser differential.
+- Standardize parsers, schema versions, and body/depth/array limits.
+- Reject ambiguous inputs or malformed encodings.
+- Enforce output DTO allowlists and non-leaking error responses.
+- Validate URL schemes, hostnames, resolved IPs, redirects, and egress policies.
+- Add fuzzing/property-based regression tests for payloads and parser differentials.
 
-### 9.4. Abuse, quota và dependency resilience
+### 9.4. Abuse, Quotas, and Dependency Resilience
 
-- Điều chỉnh rate limit theo principal, tenant, route và chi phí operation.
-- Thêm concurrency/bulkhead limit, timeout budget và retry policy có giới hạn.
-- Đánh giá circuit breaker và fallback không được fail-open authorization.
-- Theo dõi outbound quota và dependency failure.
-- Xác minh limit nhất quán giữa gateway, service và nhiều instance.
+- Tune rate limits by principal, tenant, route, and operation cost.
+- Add concurrency/bulkhead limits, timeout budgets, and bounded retry policies.
+- Review circuit breakers and ensure fallbacks never fail open on authorization.
+- Monitor outbound quotas and dependency failures.
+- Verify limits apply consistently across gateways, services, and multiple instances.
 
-### 9.5. Webhook, async message và gateway
+### 9.5. Webhooks, Async Messages, and Gateways
 
-- Ràng buộc producer identity, signature, audience và tenant context.
-- Chống replay bằng timestamp/nonce/deduplication và idempotency.
-- Kiểm tra gateway/backend route, method, version và policy nhất quán.
-- Không tin identity header do client gửi; xác thực service-to-service.
-- Giữ tenant context qua retry, DLQ, redrive và event chain.
+- Bind producer identities, signatures, audiences, and tenant context.
+- Prevent replay via timestamps, nonces, deduplication, and idempotency.
+- Verify gateway and backend routes, methods, versions, and policies match.
+- Never trust client-supplied identity headers; authenticate service-to-service traffic.
+- Preserve tenant context across retries, DLQs, redrives, and event chains.
 
-### 9.6. Logging, alert và incident readiness
+### 9.6. Logging, Alerting, and Incident Readiness
 
-- Ghi decision có cấu trúc với route, principal reference, tenant reference và policy version.
-- Không log token, API key, secret hoặc payload nhạy cảm.
-- Bổ sung alert cho hành vi bất thường và control failure.
-- Xác định owner, severity, escalation path và on-call contact.
-- Diễn tập revoke credential, disable endpoint, isolate tenant và restore service.
+- Log structured decisions with routes, principal references, tenant references, and policy versions.
+- Never log tokens, API keys, secrets, or sensitive payloads.
+- Add alerts for anomalous behavior and control failures.
+- Define owners, severities, escalation paths, and on-call contacts.
+- Rehearse revoking credentials, disabling endpoints, isolating tenants, and restoring services.
 
-## 10. Quản lý action item và tránh remediation hình thức
+## 10. Managing Action Items and Avoiding Paperwork Remediations
 
-Action item cần được theo dõi như công việc kỹ thuật có tiêu chí nghiệm thu, không chỉ là một dòng trong báo cáo.
+Track action items as engineering work with acceptance criteria, not just lines in a document.
 
-### 10.1. Mẫu action item
+### 10.1. Action Item Template
 
 ```yaml
 id: SEC-API-142
@@ -327,109 +327,109 @@ rollback: revert behind a feature flag while keeping endpoint deny-by-default
 status: OPEN
 ```
 
-Đây là ví dụ cấu trúc. Không đưa secret hoặc dữ liệu khách hàng vào ticket/action item. Owner và due date phải là giá trị được nhóm chịu trách nhiệm xác nhận.
+This is a structural example. Never place secrets or customer data in tickets/action items. Owners and due dates must be confirmed by the accountable team.
 
-### 10.2. Definition of done
+### 10.2. Definition of Done
 
-Không đánh dấu remediation hoàn thành chỉ vì PR đã merge hoặc cấu hình đã deploy. Tùy loại control, cần:
+Never mark a remediation complete solely because a PR merged or a config deployed. Depending on the control, require:
 
-- Code/config được review và triển khai đúng môi trường.
-- Test âm/dương chứng minh policy hoạt động.
-- Test qua gateway và direct backend path nếu có.
-- Metric/log/alert đã được cập nhật và kiểm tra.
-- Rollback/operational runbook được cập nhật.
-- Owner vận hành xác nhận control có thể duy trì.
-- Không còn secret/credential cũ hoặc permission tạm thời chưa thu hồi.
-- Risk acceptance được ghi rõ nếu một phần remediation chưa thực hiện.
+- Code/config reviewed and deployed to the proper environments.
+- Negative and positive tests proving the policy works.
+- Tests covering both gateway and direct backend paths if present.
+- Metrics, logs, and alerts updated and verified.
+- Rollback and operational runbooks updated.
+- Operational owner confirms maintainability.
+- No unrevoked old secrets/credentials or temporary privileges remain.
+- Explicit risk acceptance recorded if any portion remains undone.
 
-Nếu chỉ hoàn thành một phần, giữ action ở trạng thái `PARTIAL` hoặc `BLOCKED` và ghi rủi ro còn lại. Không đóng finding bằng cách đổi tên hoặc chuyển sang backlog mà không có quyết định risk acceptance có thẩm quyền.
+If partially complete, keep the action in `PARTIAL` or `BLOCKED` status with residual risk noted. Never close findings by renaming them or moving them to a backlog without authorized risk-acceptance sign-off.
 
-## 11. Xác minh remediation và kiểm tra regression
+## 11. Verifying Remediations and Regression Testing
 
-Mỗi control update cần có bằng chứng rằng nó thực sự giải quyết finding và không phá chức năng hợp lệ.
+Each control update needs proof it resolves the finding without breaking legitimate functionality.
 
-Các hình thức xác minh:
+Verification methods include:
 
-- Unit/integration test cho authorization, validation và business rule.
-- Negative security test với token thiếu quyền, tenant khác và resource không hợp lệ.
-- Fuzzing/property-based test và regression corpus.
-- Contract test cho gateway, webhook và message schema.
-- Configuration/IaC policy test và drift detection.
-- Synthetic monitoring hoặc controlled exercise để xác nhận alert.
-- Review log/audit để chứng minh decision được ghi nhận.
-- Canary rollout, observation window và rollback criteria.
-- Independent security review hoặc penetration test khi rủi ro yêu cầu.
+- Unit/integration tests for authorization, validation, and business rules.
+- Negative security tests with under-privileged tokens, foreign tenants, and invalid resources.
+- Fuzzing/property-based tests and regression corpora.
+- Contract tests for gateways, webhooks, and message schemas.
+- Configuration/IaC policy tests and drift detection.
+- Synthetic monitoring or controlled drills confirming alerts fire.
+- Log/audit reviews proving decisions are recorded.
+- Canary rollouts, observation windows, and rollback criteria.
+- Independent security reviews or penetration tests when risk warrants.
 
-### 11.1. Kiểm tra cả bypass path
+### 11.1. Testing Bypass Paths
 
-Nếu sửa authorization ở gateway, kiểm tra backend có thể bị gọi trực tiếp hay qua ingress khác không. Nếu sửa một controller, kiểm tra các API version, nested endpoint, export, GraphQL resolver và worker có dùng cùng service/policy không.
+If authorization was fixed at the gateway, verify whether backends can be reached directly or via another ingress. If one controller was patched, check whether other API versions, nested endpoints, exports, GraphQL resolvers, or workers share the same service/policy.
 
-Nếu rotate secret, kiểm tra tất cả consumer, background worker, deployment và region. Nếu thêm rate limit, kiểm tra nhiều instance, IPv6/proxy path và key spoofing. Nếu cập nhật webhook verification, kiểm tra retry và DLQ redrive.
+If secrets were rotated, verify all consumers, background workers, deployments, and regions. If rate limits were added, test across multiple instances, IPv6/proxy paths, and key spoofing. If webhook verification was updated, test retries and DLQ redrives.
 
-### 11.2. Quan sát sau khi deploy
+### 11.2. Post-Deployment Observation
 
-Theo dõi error rate, latency, deny rate, quota rejection, dependency failure, support tickets và hành vi khách hàng trong một khoảng thời gian phù hợp. Một control có thể đúng về bảo mật nhưng làm block nhầm traffic hợp lệ; cần có rollback/adjustment được kiểm soát và không vô hiệu hóa bảo vệ chỉ để giảm alert.
+Monitor error rates, latency, deny rates, quota rejections, dependency failures, support tickets, and customer behavior over an adequate window. A control may be security-correct yet block legitimate traffic; maintain controlled rollback/adjustment options without disabling protections just to silence alerts.
 
-## 12. Cập nhật threat model và tài liệu vận hành
+## 12. Updating Threat Models and Operational Documentation
 
-Incident có thể cho thấy threat model trước đó bỏ sót actor, trust boundary hoặc đường dữ liệu. Cập nhật:
+An incident may reveal that prior threat models missed an actor, trust boundary, or data path. Update:
 
-- Data flow và trust boundary giữa client, gateway, service, database và dependency.
-- Threat scenario, abuse case và attacker capability.
-- Asset inventory, secret inventory và service ownership.
-- Endpoint inventory, permission matrix và tenant boundary.
-- Security requirement, API contract và schema.
-- Runbook detection, containment, revoke, recovery và escalation.
-- Dashboard, alert threshold và SLO/security indicator.
-- Checklist code review, release và architecture review.
+- Data flows and trust boundaries across clients, gateways, services, databases, and dependencies.
+- Threat scenarios, abuse cases, and attacker capabilities.
+- Asset inventories, secret inventories, and service ownership.
+- Endpoint inventories, permission matrices, and tenant boundaries.
+- Security requirements, API contracts, and schemas.
+- Detection, containment, revocation, recovery, and escalation runbooks.
+- Dashboards, alert thresholds, and SLO/security indicators.
+- Code review, release, and architecture review checklists.
 
-Không chỉ thêm một đoạn vào runbook. Hãy liên kết thay đổi với owner, phiên bản và quy trình review để tài liệu không nhanh chóng lỗi thời.
+Do not merely append a paragraph to a runbook. Tie updates to owners, versions, and review cycles so documentation does not quickly go stale.
 
-## 13. Đánh giá hiệu quả sau remediation
+## 13. Evaluating Post-Remediation Effectiveness
 
-Sau một thời gian, đánh giá liệu control mới có giảm rủi ro thực tế:
+Over time, measure whether new controls actually reduced risk:
 
-- Số lần tái diễn cùng pattern hoặc cùng root cause.
-- Tỷ lệ endpoint có authorization test và tenant isolation test.
-- Thời gian revoke token/key và propagation tới consumer.
-- Tỷ lệ alert đúng, false positive và thời gian acknowledge.
-- Thời gian containment/recovery trong diễn tập hoặc incident tiếp theo.
-- Số action item quá hạn và số risk acceptance còn hiệu lực.
-- Số lần bypass control hoặc emergency exception được sử dụng.
+- Recurrence counts for the same pattern or root cause.
+- Percentage of endpoints covered by authorization and tenant isolation tests.
+- Token/key revocation and consumer propagation times.
+- True-positive alert rates, false-positive rates, and acknowledgement times.
+- Containment/recovery durations in subsequent drills or incidents.
+- Overdue action item counts and active risk acceptances.
+- Frequency of control bypasses or emergency exceptions.
 
-Không dùng số lượng log hoặc số lượng test đơn thuần làm thước đo thành công. Metric cần phản ánh hiệu quả của control và được diễn giải cùng traffic, coverage và mức độ phơi nhiễm.
+Never treat raw log volume or test counts alone as success metrics. Metrics must reflect control effectiveness and be interpreted alongside traffic, coverage, and exposure.
 
-### 13.1. Kiểm tra control drift
+### 13.1. Monitoring for Control Drift
 
-Control có thể suy giảm theo thời gian do endpoint mới, API version mới, service mới, policy copy-paste hoặc cấu hình thủ công. Thiết lập kiểm tra định kỳ:
+Controls degrade over time due to new endpoints, new API versions, new services, copy-pasted policies, or manual config edits. Establish periodic checks:
 
-- Route inventory so với gateway và backend endpoint thực tế.
-- Endpoint có authentication/function/object authorization.
-- Secret inventory so với credential đang được workload sử dụng.
-- Expiry/rotation policy và credential còn hiệu lực.
-- Log/alert coverage của route nhạy cảm.
-- Rate-limit, timeout và egress policy theo environment.
-- Break-glass grant và quyền tạm thời còn active.
+- Route inventory vs. actual gateway and backend endpoints.
+- Endpoints enforcing authentication, function, and object authorization.
+- Secret inventory vs. credentials actively used by workloads.
+- Expiry/rotation policies and still-active credentials.
+- Log/alert coverage on sensitive routes.
+- Rate limits, timeouts, and egress policies across environments.
+- Active break-glass grants and temporary permissions.
 
-Control update chỉ bền vững khi có owner và cơ chế phát hiện drift.
+Control updates remain durable only when paired with owners and drift detection.
 
-## 14. Cấu trúc một post-incident review report
+## 14. Structure of a Post-Incident Review Report
 
-Một báo cáo có thể theo cấu trúc:
+A report can follow this structure:
 
-1. **Executive summary:** điều gì xảy ra, mức độ, ảnh hưởng và trạng thái hiện tại.
-2. **Scope:** service, endpoint, tenant, dữ liệu và khách hàng liên quan.
-3. **Timeline:** mốc confirmed/estimated, evidence reference và độ tin cậy.
-4. **Attack/Failure narrative:** chuỗi request, identity, policy và dependency.
-5. **Impact assessment:** confidentiality, integrity, availability và business impact.
-6. **Root cause:** trigger, vulnerability/control gap và contributing factors.
-7. **Detection/response analysis:** điều gì hoạt động, điều gì chậm hoặc thiếu.
-8. **Control assessment:** prevent, detect, contain, eradicate, recover.
-9. **Remediation plan:** action, owner, priority, due date và verification.
-10. **Residual risk:** phần chưa xử lý, risk owner và thời hạn chấp nhận.
-11. **Appendix:** evidence index, query/method, glossary và liên kết change.
+1. **Executive summary:** what occurred, severity, impact, and current state.
+2. **Scope:** involved services, endpoints, tenants, data, and customers.
+3. **Timeline:** confirmed/estimated milestones, evidence references, and confidence levels.
+4. **Attack/Failure narrative:** sequence of requests, identities, policies, and dependencies.
+5. **Impact assessment:** confidentiality, integrity, availability, and business impact.
+6. **Root cause:** triggers, vulnerabilities/control gaps, and contributing factors.
+7. **Detection/response analysis:** what worked well and what was slow or missing.
+8. **Control assessment:** prevent, detect, contain, eradicate, and recover.
+9. **Remediation plan:** actions, owners, priorities, due dates, and verification.
+10. **Residual risk:** unaddressed gaps, risk owners, and acceptance deadlines.
+11. **Appendix:** evidence index, queries/methods, glossary, and change links.
 
-### 14.1. Mẫu review rút gọn
+### 14.1. Concise Review Template
 
 ```markdown
 # Post-incident review: <incident-id>
@@ -472,42 +472,42 @@ Một báo cáo có thể theo cấu trúc:
 - Next review date:
 ```
 
-## 15. Ma trận ví dụ: từ incident API tới control update
+## 15. Example Matrix: From API Incident to Control Update
 
-| Incident pattern | Câu hỏi review | Control update tiêu biểu |
+| Incident Pattern | Review Questions | Typical Control Update |
 |---|---|---|
-| BOLA/cross-tenant read | Endpoint nào thiếu object check? Query có tenant predicate không? | Shared authorization service, scoped repository, cross-tenant tests |
-| Token theft/replay | Token phát sinh ở đâu, audience/scope/TTL ra sao? | Phishing-resistant MFA, short-lived token, revoke propagation, replay detection |
-| API key exposure | Secret xuất hiện ở log, code, CI hay client? | Secret scanning, vault, rotation automation, log redaction |
-| SSRF | URL nào được caller kiểm soát? Redirect/DNS/egress ra sao? | Destination allowlist, DNS/IP validation, egress firewall, safe HTTP client |
-| Rate abuse | Quota theo principal/tenant có đúng không? | Distributed limiter, concurrency budget, abuse alert |
-| Webhook replay | Signature bao phủ thành phần nào? Dedup key có tenant scope không? | Signed envelope, timestamp/nonce, idempotent consumer |
-| Gateway policy drift | Gateway và backend có match cùng route/method/version không? | Route inventory, policy-as-code, drift tests |
-| Error enumeration | 403/404, body/header/timing có phân biệt resource không? | Concealment policy, scoped lookup, response regression tests |
-| Dependency outage | Timeout/retry/fallback có khuếch đại tải hoặc fail-open không? | Timeout budget, circuit breaker, bounded retry, safe fallback |
-| Break-glass misuse | Ai yêu cầu/phê duyệt, scope và TTL ra sao? | Dual control, JIT grant, immutable audit, automatic revoke |
+| BOLA/cross-tenant read | Which endpoint lacked object checks? Did queries include a tenant predicate? | Shared authorization service, scoped repositories, cross-tenant tests |
+| Token theft/replay | Where did tokens originate, and what were audience/scope/TTL? | Phishing-resistant MFA, short-lived tokens, revocation propagation, replay detection |
+| API key exposure | Did secrets appear in logs, code, CI, or clients? | Secret scanning, vaulting, automated rotation, log redaction |
+| SSRF | Which URLs were caller-controlled? How were redirects/DNS/egress handled? | Destination allowlists, DNS/IP validation, egress firewalls, safe HTTP clients |
+| Rate abuse | Were quotas scoped accurately by principal/tenant? | Distributed limiters, concurrency budgets, abuse alerts |
+| Webhook replay | What did signatures cover? Were dedup keys tenant-scoped? | Signed envelopes, timestamps/nonces, idempotent consumers |
+| Gateway policy drift | Did gateway and backend match the same routes/methods/versions? | Route inventories, policy-as-code, drift tests |
+| Error enumeration | Did 403/404, bodies, headers, or timing distinguish resources? | Concealment policies, scoped lookups, response regression tests |
+| Dependency outage | Did timeouts/retries/fallbacks amplify load or fail open? | Timeout budgets, circuit breakers, bounded retries, safe fallbacks |
+| Break-glass misuse | Who requested/approved, and what were scope and TTL? | Dual control, JIT grants, immutable audits, automatic revocation |
 
-## 16. Checklist post-incident review và control update
+## 16. Post-Incident Review and Control Update Checklist
 
-- [ ] Có review owner và phạm vi rõ ràng.
-- [ ] Evidence được bảo toàn, có nguồn gốc, timestamp và integrity phù hợp.
-- [ ] Timeline phân biệt confirmed, estimated và unknown.
-- [ ] Correlation được đối chiếu với identity/audit, không chỉ dựa vào trace ID.
-- [ ] Scope bao gồm endpoint, method, version, principal, tenant, resource và dependency.
-- [ ] Impact assessment phân biệt confirmed access, possible access và confirmed exfiltration.
-- [ ] Root cause giải thích chuỗi điều kiện; không dừng ở lỗi cá nhân hoặc trigger.
-- [ ] Control được đánh giá theo prevent, detect, contain, eradicate, recover và learn.
-- [ ] Finding được chuyển thành action cụ thể có owner, priority và due date.
-- [ ] Mỗi action có verification criteria và evidence cần thu thập.
-- [ ] Regression test bao phủ endpoint, tenant, version và bypass path liên quan.
-- [ ] Secret/token/permission tạm thời đã được revoke hoặc rotate khi cần.
-- [ ] Runbook, threat model, API contract và monitoring được cập nhật.
-- [ ] Residual risk có risk owner, approval và expiry/review date.
-- [ ] Post-deploy observation xác nhận control hoạt động và không gây regression.
-- [ ] Có cơ chế kiểm tra control drift và theo dõi action quá hạn.
+- [ ] Clear review owner and scope assigned.
+- [ ] Evidence preserved with provenance, timestamps, and integrity.
+- [ ] Timeline distinguishes confirmed, estimated, and unknown milestones.
+- [ ] Correlation cross-checked with identity/audits rather than trace IDs alone.
+- [ ] Scope covers endpoints, methods, versions, principals, tenants, resources, and dependencies.
+- [ ] Impact assessment distinguishes confirmed access, potential access, and confirmed exfiltration.
+- [ ] Root cause explains the chain of conditions rather than stopping at individual error or trigger.
+- [ ] Controls evaluated across prevent, detect, contain, eradicate, recover, and learn.
+- [ ] Findings converted into concrete actions with owners, priorities, and due dates.
+- [ ] Each action specifies verification criteria and required evidence.
+- [ ] Regression tests cover related endpoints, tenants, versions, and bypass paths.
+- [ ] Temporary secrets, tokens, and permissions revoked or rotated where needed.
+- [ ] Runbooks, threat models, API contracts, and monitoring updated.
+- [ ] Residual risks have risk owners, approvals, and expiry/review dates.
+- [ ] Post-deploy observation confirms controls work without regressions.
+- [ ] Mechanisms exist to detect control drift and track overdue actions.
 
-## 17. Nguyên tắc thiết kế
+## 17. Design Principles
 
-Post-incident review biến một sự cố cụ thể thành cải thiện lâu dài cho API security. Bắt đầu từ evidence có nguồn gốc, dựng timeline có độ tin cậy, xác định phạm vi principal/tenant/resource/dependency và phân tích trigger, control gap cùng các yếu tố góp phần. Đánh giá riêng prevention, detection, containment, eradication và recovery để không bỏ sót những lớp đã thất bại hoặc cần cải thiện.
+Post-incident reviews turn specific incidents into lasting API security improvements. Start from provenance-backed evidence, build a confidence-tagged timeline, define principal/tenant/resource/dependency scope, and analyze triggers, control gaps, and contributing factors. Evaluate prevention, detection, containment, eradication, and recovery separately so no failed or improvable layers are missed.
 
-Chuyển mỗi finding thành control update cụ thể, có owner, priority, deadline và cách xác minh. Kiểm tra cả đường gateway lẫn backend, mọi API version, worker và dependency liên quan; cập nhật test, alert, runbook và threat model. Không đóng remediation chỉ vì code đã merge: cần bằng chứng control đã triển khai, có hiệu lực và được duy trì. **Một post-incident review hoàn tất khi bài học đã trở thành thay đổi có thể kiểm chứng và rủi ro còn lại có người chịu trách nhiệm.**
+Convert every finding into a concrete control update with an owner, priority, deadline, and verification method. Check both gateway and backend paths, all API versions, workers, and related dependencies; update tests, alerts, runbooks, and threat models. Never close remediations just because code merged: require proof that controls are deployed, effective, and maintained. **A post-incident review is complete when lessons have become verifiable changes and remaining risks have accountable owners.**

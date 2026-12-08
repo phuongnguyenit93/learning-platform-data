@@ -1,62 +1,62 @@
-# Xác thực workload gọi API nội bộ
+# Authenticating Workloads Calling Internal APIs
 
-Các service trong cùng một private network vẫn cần xác minh danh tính khi gọi API của nhau. Một request đến từ subnet nội bộ, Kubernetes cluster hoặc service mesh không tự chứng minh caller là workload hợp lệ. Nếu một service bị chiếm quyền, kẻ tấn công có thể dùng vị trí mạng đó để dò endpoint, giả mạo header hoặc gọi các API nội bộ bằng quyền quá rộng.
+Services within the same private network still need to verify identity when calling each other's APIs. A request originating from an internal subnet, Kubernetes cluster, or service mesh does not automatically prove that the caller is a legitimate workload. If a service is compromised, an attacker can use that network position to probe endpoints, spoof headers, or invoke internal APIs with overly broad privileges.
 
-Trong module `SECURITY_API_SECURITY`, bảo mật API được thiết kế theo từng endpoint, đối tượng dữ liệu và luồng nghiệp vụ. Vì vậy, service nhận cần xác minh workload nào đang gọi, credential có hợp lệ và dành cho đúng service đích hay không, rồi mới quyết định workload đó được thực hiện operation nào trên resource nào. Xác thực workload là nền tảng của service-to-service security; nó không thay thế authorization.
+In the `SECURITY_API_SECURITY` module, API security is designed per endpoint, data object, and business flow. Therefore, the receiving service must verify which workload is calling, whether the credential is valid and intended for the right target service, and only then decide which operations that workload may perform on which resources. Workload authentication is the foundation of service-to-service security; it does not replace authorization.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt workload identity với user identity và application/client identity.
-- Giải thích vì sao private network, IP allowlist hoặc header tự khai báo không đủ để xác thực service.
-- Chọn và triển khai mTLS, OAuth 2.0 Client Credentials hoặc workload identity federation phù hợp.
-- Xác minh certificate, token, issuer, audience, thời hạn và scope tại service nhận.
-- Quản lý vòng đời certificate, token và trust bundle; thu hồi credential khi workload bị xâm phạm.
-- Phân quyền theo workload, endpoint, action, tenant và resource sau khi xác thực thành công.
-- Kiểm thử giả mạo danh tính, token sai audience, lateral movement, replay và lỗi cấu hình.
+- Distinguish workload identity from user identity and application/client identity.
+- Explain why private networks, IP allowlists, or self-declared headers are insufficient to authenticate a service.
+- Select and implement mTLS, OAuth 2.0 Client Credentials, or workload identity federation as appropriate.
+- Verify certificates, tokens, issuer, audience, expiration, and scopes at the receiving service.
+- Manage the lifecycle of certificates, tokens, and trust bundles; revoke credentials when a workload is compromised.
+- Enforce authorization by workload, endpoint, action, tenant, and resource after successful authentication.
+- Test for identity spoofing, wrong-audience tokens, lateral movement, replay, and misconfigurations.
 
-## 1. Workload identity là gì?
+## 1. What Is Workload Identity?
 
-Workload là một thành phần phần mềm đang chạy và thực hiện công việc thay cho hệ thống, ví dụ một Kubernetes pod, container, VM, serverless function, batch worker hoặc service chạy trên máy chủ. Workload identity là danh tính được cấp cho thành phần đó để các hệ thống khác có thể xác minh nó.
+A workload is a running software component performing work on behalf of the system, such as a Kubernetes pod, container, VM, serverless function, batch worker, or host-based service. Workload identity is the identity issued to that component so other systems can verify it.
 
-Ví dụ, `order-service` cần gọi `inventory-service` để giữ hàng. `order-service` phải chứng minh mình là workload đã được cấp danh tính. Sau khi xác minh, `inventory-service` mới kiểm tra danh tính đó có quyền gọi operation `inventory:reserve` hay không.
+For example, `order-service` needs to call `inventory-service` to reserve stock. `order-service` must prove that it is an identified workload. Only after verification does `inventory-service` check whether that identity is authorized to call the `inventory:reserve` operation.
 
-Workload identity khác với các danh tính sau:
+Workload identity differs from the following identities:
 
-| Loại danh tính | Đại diện cho | Ví dụ | Câu hỏi cần trả lời |
+| Identity Type | Represents | Example | Question to Answer |
 |---|---|---|---|
-| Workload identity | Service hoặc process đang thực hiện request | `spiffe://prod.example/ns/orders/sa/order-service` | Workload nào đang kết nối? |
-| User identity | Người dùng khởi tạo nghiệp vụ | `user-1842` | Người dùng nào yêu cầu hành động? |
-| Application/client identity | Ứng dụng hoặc đối tác tích hợp | `partner-reporting-prod` | Ứng dụng nào đang sử dụng API? |
-| Tenant context | Phạm vi tổ chức hoặc khách hàng | `tenant-42` | Request đang hoạt động trong phạm vi dữ liệu nào? |
+| Workload identity | Service or process making the request | `spiffe://prod.example/ns/orders/sa/order-service` | Which workload is connecting? |
+| User identity | End user initiating the business action | `user-1842` | Which user requested the action? |
+| Application/client identity | Integrating application or partner | `partner-reporting-prod` | Which application is using the API? |
+| Tenant context | Organization or customer scope | `tenant-42` | Within which data scope is the request operating? |
 
-Một request có thể có cả workload identity và user context. Ví dụ `order-service` gọi `payment-service` thay mặt cho user `user-1842`. Service đích cần biết cả workload gọi lẫn người dùng gốc nếu nghiệp vụ yêu cầu delegation. Không biến workload identity thành user identity và không tin một `X-User-Id` hoặc `X-Service-Name` do caller tự gửi.
+A request can carry both a workload identity and a user context. For example, `order-service` calls `payment-service` on behalf of user `user-1842`. The target service needs to know both the calling workload and the originating user if the business logic requires delegation. Do not turn a workload identity into a user identity, and do not trust a self-asserted `X-User-Id` or `X-Service-Name` sent by the caller.
 
-## 2. Vì sao mạng nội bộ không phải bằng chứng xác thực?
+## 2. Why Is an Internal Network Not Proof of Authentication?
 
-Private network giúp giảm khả năng truy cập trực tiếp từ Internet, nhưng không chứng minh process gửi request là đúng service. Những rủi ro thường gặp gồm:
+A private network helps reduce direct exposure from the Internet, but it does not prove that the process sending a request is the legitimate service. Common risks include:
 
-- Một workload public bị khai thác rồi dùng quyền mạng nội bộ để gọi service khác.
-- Nhiều service dùng chung service account, API key hoặc certificate nên không thể phân biệt caller.
-- Một endpoint quản trị chỉ kiểm tra IP hoặc subnet, cho phép mọi workload trong vùng mạng truy cập.
-- Proxy hoặc gateway chuyển tiếp header định danh do client bên ngoài kiểm soát.
-- Token được phát cho service A nhưng service B cũng chấp nhận vì không kiểm tra audience.
-- Credential dài hạn bị lộ trong image, environment variable, log, file cấu hình hoặc pipeline.
-- Service bị xâm phạm dùng quyền của chính nó để di chuyển ngang sang các service khác.
+- A public workload is exploited and uses internal network access to call other services.
+- Multiple services share the same service account, API key, or certificate, making it impossible to distinguish callers.
+- An administrative endpoint only checks IP or subnet, allowing any workload in that network zone to access it.
+- A proxy or gateway forwards identity headers controlled by an external client.
+- A token issued for service A is also accepted by service B because audience validation is missing.
+- Long-lived credentials are leaked in container images, environment variables, logs, configuration files, or pipelines.
+- A compromised service uses its own privileges to move laterally to other services.
 
-IP allowlist, network policy và service mesh là các lớp giảm bề mặt tấn công. Chúng không thay thế việc xác minh danh tính ở phía nhận. Một request có IP nội bộ vẫn có thể mang credential giả, token bị đánh cắp hoặc quyền không phù hợp.
+IP allowlists, network policies, and service meshes are layers that reduce the attack surface. They do not replace identity verification on the receiving side. A request from an internal IP can still carry spoofed credentials, stolen tokens, or inappropriate permissions.
 
-## 3. Luồng xác thực workload-to-workload
+## 3. Workload-to-Workload Authentication Flow
 
-Một luồng gọi nội bộ nên có các bước rõ ràng:
+An internal call flow should have clear steps:
 
-1. Workload nguồn lấy credential hoặc identity assertion từ nền tảng tin cậy.
-2. Workload gửi request qua kênh bảo vệ, thường là TLS; có thể dùng mTLS để xác thực hai phía.
-3. Service nhận xác minh certificate hoặc access token, bao gồm issuer, audience, thời hạn và các điều kiện bắt buộc.
-4. Service nhận ánh xạ credential sang workload principal ổn định.
-5. Authorization kiểm tra principal có quyền gọi endpoint và thực hiện action trên resource hay không.
-6. Request được validate, thực thi trong giới hạn tài nguyên và ghi audit.
+1. The source workload obtains a credential or identity assertion from a trusted platform.
+2. The workload sends the request over a protected channel, typically TLS; mTLS can be used for mutual authentication.
+3. The receiving service verifies the certificate or access token, including issuer, audience, expiration, and required conditions.
+4. The receiving service maps the credential to a stable workload principal.
+5. Authorization checks whether the principal is permitted to call the endpoint and perform the action on the resource.
+6. The request is validated, executed within resource limits, and audited.
 
 ```mermaid
 sequenceDiagram
@@ -64,55 +64,55 @@ sequenceDiagram
     participant I as Identity Provider / CA
     participant V as inventory-service
 
-    O->>I: Lấy workload credential
-    I-->>O: Certificate hoặc access token có thời hạn
+    O->>I: Obtain workload credential
+    I-->>O: Short-lived certificate or access token
     O->>V: HTTPS request + credential
-    V->>V: Xác minh peer/token, issuer, audience, expiry
-    V->>V: Ánh xạ thành workload principal
-    V->>V: Kiểm tra scope, endpoint, resource và context
-    alt Được phép
-        V-->>O: Response đã được lọc
-    else Không được phép
-        V-->>O: 403 hoặc lỗi theo policy
+    V->>V: Verify peer/token, issuer, audience, expiry
+    V->>V: Map to workload principal
+    V->>V: Check scope, endpoint, resource, and context
+    alt Allowed
+        V-->>O: Filtered response
+    else Denied
+        V-->>O: 403 or policy error
     end
 ```
 
-Điểm quan trọng là service nhận phải tự xác minh credential. Không dựa vào việc một gateway trước đó đã xác thực nếu request có thể đi đường khác, gateway không chuyển tiếp bằng chứng đáng tin hoặc service nhận không ràng buộc request với danh tính đã xác minh.
+The key point is that the receiving service must verify the credential itself. Do not rely on an upstream gateway having already authenticated the request if traffic can take another path, the gateway does not forward trustworthy proof, or the receiving service does not bind the request to the verified identity.
 
-## 4. Các cơ chế xác thực workload phổ biến
+## 4. Common Workload Authentication Mechanisms
 
-Không có một cơ chế duy nhất phù hợp với mọi môi trường. Có thể dùng một cơ chế hoặc kết hợp nhiều lớp, miễn là trách nhiệm và trust boundary được xác định rõ.
+There is no single mechanism suited to every environment. You can use one mechanism or combine multiple layers, provided responsibilities and trust boundaries are clearly defined.
 
-| Cơ chế | Cách xác minh | Phù hợp khi | Điểm cần chú ý |
+| Mechanism | How It Verifies | Suitable When | Key Considerations |
 |---|---|---|---|
-| Mutual TLS (mTLS) | Hai bên xác minh certificate trong TLS handshake | Service có kết nối trực tiếp hoặc service mesh quản lý certificate | Quản lý CA, SAN, rotation, trust bundle và thu hồi |
-| OAuth 2.0 Client Credentials | Client workload xác thực với authorization server để lấy access token | Cần scope, audience, policy tập trung và token cho API | Xác thực client, token lifetime, audience và key rotation |
-| Workload identity federation | Nền tảng tin cậy phát assertion để đổi lấy credential của hệ thống đích | Kubernetes/cloud/serverless cần tránh secret tĩnh | Ràng buộc issuer, subject, audience và trust policy chặt |
-| Signed request (ví dụ HMAC) | Service nhận kiểm tra chữ ký, timestamp và nonce | Tích hợp đặc thù hoặc giao thức có yêu cầu ký request | Canonicalization, chống replay, quản lý shared secret |
-| API key/service secret | Service nhận tra cứu credential được cấp | Hệ thống đơn giản hoặc tích hợp cũ có phạm vi hẹp | Secret tĩnh dễ lộ, khó phân biệt instance, cần scope và rotation |
+| Mutual TLS (mTLS) | Both parties verify certificates during the TLS handshake | Services connect directly or a service mesh manages certificates | CA management, SAN, rotation, trust bundle, and revocation |
+| OAuth 2.0 Client Credentials | Client workload authenticates to an authorization server to obtain an access token | Scopes, audience, centralized policy, and API tokens are needed | Client authentication, token lifetime, audience, and key rotation |
+| Workload identity federation | Trusted platform issues an assertion to exchange for target-system credentials | Kubernetes/cloud/serverless environments avoiding static secrets | Tight binding of issuer, subject, audience, and trust policy |
+| Signed request (e.g., HMAC) | Receiving service verifies signature, timestamp, and nonce | Specialized integrations or protocols requiring request signing | Canonicalization, replay protection, shared secret management |
+| API key/service secret | Receiving service looks up the issued credential | Simple systems or legacy integrations with narrow scope | Static secrets leak easily, hard to distinguish instances, requires scoping and rotation |
 
-Với workload production, ưu tiên danh tính riêng và credential ngắn hạn được cấp tự động. Tránh một API key tĩnh dùng chung cho cả cluster hoặc nhiều service.
+For production workloads, prefer dedicated identities and automatically provisioned short-lived credentials. Avoid a static API key shared across an entire cluster or multiple services.
 
-## 5. Xác thực bằng mutual TLS (mTLS)
+## 5. Authenticating with Mutual TLS (mTLS)
 
-### 5.1. mTLS hoạt động như thế nào?
+### 5.1. How Does mTLS Work?
 
-TLS thông thường giúp client xác minh server và mã hóa kết nối. Với mTLS, server cũng yêu cầu client trình certificate để xác minh danh tính phía gọi. Hai phía thiết lập kênh TLS sau khi kiểm tra certificate theo trust configuration.
+Standard TLS lets the client verify the server and encrypts the connection. With mTLS, the server also requires the client to present a certificate to verify the caller's identity. Both sides establish the TLS channel after validating certificates against their trust configuration.
 
-Khi `order-service` gọi `inventory-service`:
+When `order-service` calls `inventory-service`:
 
-1. `order-service` kết nối tới endpoint TLS của `inventory-service`.
-2. `inventory-service` trình server certificate; client xác minh certificate chain, hostname/SAN và thời hạn.
-3. Server yêu cầu client certificate.
-4. `order-service` trình certificate workload của mình.
-5. Server xác minh chain, trust anchor, thời hạn, key usage/EKU và danh tính trong SAN theo policy.
-6. Nếu hợp lệ, TLS handshake hoàn tất và server gắn request với workload principal đã xác minh.
+1. `order-service` connects to the TLS endpoint of `inventory-service`.
+2. `inventory-service` presents its server certificate; the client verifies the certificate chain, hostname/SAN, and validity period.
+3. The server requests a client certificate.
+4. `order-service` presents its workload certificate.
+5. The server verifies the chain, trust anchor, validity period, key usage/EKU, and identity in the SAN according to policy.
+6. If valid, the TLS handshake completes and the server binds the request to the verified workload principal.
 
-Certificate cần có danh tính đủ cụ thể để phân biệt workload, thường dùng URI SAN hoặc DNS SAN theo trust model. Không nên chỉ dựa vào Common Name cũ hoặc một chuỗi tên tùy ý do caller gửi. Nếu dùng SPIFFE, workload identity thường được biểu diễn bằng SPIFFE ID trong URI SAN, ví dụ `spiffe://prod.example/ns/orders/sa/order-service`.
+Certificates need an identity specific enough to distinguish workloads, typically using a URI SAN or DNS SAN per the trust model. Do not rely solely on a legacy Common Name or an arbitrary name string sent by the caller. When using SPIFFE, workload identity is commonly represented as a SPIFFE ID in the URI SAN, such as `spiffe://prod.example/ns/orders/sa/order-service`.
 
-### 5.2. Certificate không tự quyết định quyền nghiệp vụ
+### 5.2. A Certificate Does Not Automatically Grant Business Permissions
 
-mTLS chứng minh peer giữ private key tương ứng với certificate được CA tin cậy cấp. Điều này không tự cấp quyền đọc mọi bảng dữ liệu hoặc gọi mọi endpoint. Sau khi xác minh certificate, service nhận cần ánh xạ danh tính sang policy:
+mTLS proves that the peer holds the private key corresponding to a certificate issued by a trusted CA. That does not automatically grant permission to read every database table or call every endpoint. After verifying the certificate, the receiving service must map the identity to a policy:
 
 ```text
 principal = verifyClientCertificate(tlsPeer)
@@ -120,41 +120,41 @@ require(principal == "spiffe://prod.example/ns/orders/sa/order-service")
 require(policy.allows(principal, "inventory:reserve", inventoryItem))
 ```
 
-Ví dụ trên chỉ minh họa. Trong hệ thống lớn, policy có thể lưu ở authorization service hoặc cấu hình được quản lý; không nên hardcode danh sách workload vào nhiều controller khác nhau.
+The example above is illustrative only. In large systems, policies can live in an authorization service or managed configuration; do not hardcode workload lists across multiple controllers.
 
-### 5.3. Quản lý certificate lifecycle
+### 5.3. Certificate Lifecycle Management
 
-Certificate cần được cấp, gia hạn, xoay vòng và thu hồi theo quy trình tự động:
+Certificates must be issued, renewed, rotated, and revoked through automated processes:
 
-- Cấp certificate riêng cho từng workload hoặc identity unit; tránh chia sẻ private key giữa nhiều service.
-- Private key cần được tạo và giữ trong môi trường phù hợp, hạn chế export nếu nền tảng hỗ trợ.
-- Dùng thời hạn ngắn và tự động renew trước khi hết hạn.
-- Trust bundle/CA root được phân phối và cập nhật có kiểm soát; hỗ trợ giai đoạn overlap khi thay CA.
-- Xác minh certificate mới đã được các service nhận tin cậy trước khi ngừng certificate cũ.
-- Khi workload bị xâm phạm, thu hồi identity/credential và giới hạn thời gian cache hoặc trạng thái thu hồi.
+- Issue dedicated certificates per workload or identity unit; avoid sharing private keys across multiple services.
+- Generate and store private keys in an appropriate environment, restricting export if the platform supports it.
+- Use short lifetimes and renew automatically before expiration.
+- Distribute and update trust bundles/CA roots in a controlled manner; support an overlap period when rotating CAs.
+- Verify that new certificates are trusted by receiving services before retiring old certificates.
+- When a workload is compromised, revoke the identity/credential and bound cache lifetimes or revocation status checks.
 
-Không dùng certificate hết hạn hoặc sai SAN chỉ vì request đến từ subnet nội bộ. Không tắt client certificate validation để khắc phục lỗi triển khai.
+Do not accept expired certificates or mismatched SANs simply because a request comes from an internal subnet. Do not disable client certificate validation to work around deployment issues.
 
-### 5.4. Service mesh có ích ở đâu?
+### 5.4. Where Does a Service Mesh Help?
 
-Service mesh có thể tự động cấp certificate, thực hiện mTLS giữa sidecar/proxy, áp dụng policy giao tiếp và tạo telemetry. Điều này giảm việc mỗi service tự viết TLS plumbing. Tuy nhiên, mesh policy vẫn cần được thiết kế theo danh tính và endpoint; cấu hình allow toàn namespace hoặc toàn cluster có thể tạo quyền quá rộng.
+A service mesh can automatically issue certificates, enforce mTLS between sidecars/proxies, apply communication policies, and emit telemetry. This reduces the need for each service to implement its own TLS plumbing. However, mesh policies still need to be designed per identity and endpoint; namespace-wide or cluster-wide allow rules can create overly broad access.
 
-Ứng dụng cần hiểu trust boundary của mesh. Nếu proxy kết thúc mTLS rồi chuyển request vào ứng dụng qua HTTP nội bộ, chỉ tin header identity do proxy đặt khi:
+Applications must understand the mesh's trust boundary. If a proxy terminates mTLS and forwards requests to the application over internal HTTP, only trust identity headers set by the proxy when:
 
-- Ứng dụng chỉ nhận traffic từ proxy được tin cậy.
-- Proxy xóa header identity do client gửi trước khi đặt giá trị đã xác minh.
-- Kênh proxy-to-application được bảo vệ và không thể bị workload khác giả mạo.
-- Cấu hình bypass proxy hoặc direct pod access đã bị chặn theo thiết kế.
+- The application only accepts traffic from trusted proxies.
+- The proxy strips client-supplied identity headers before setting the verified value.
+- The proxy-to-application channel is protected and cannot be spoofed by other workloads.
+- Proxy bypass or direct pod access is blocked by design.
 
-Nếu các điều kiện đó không được bảo đảm, ứng dụng không nên coi header như `X-Forwarded-Client-Cert` là bằng chứng độc lập.
+If those conditions are not guaranteed, the application should not treat headers like `X-Forwarded-Client-Cert` as independent proof.
 
-## 6. Xác thực bằng OAuth 2.0 Client Credentials
+## 6. Authenticating with OAuth 2.0 Client Credentials
 
-### 6.1. Khi nào dùng Client Credentials?
+### 6.1. When to Use Client Credentials?
 
-OAuth 2.0 Client Credentials phù hợp khi một workload gọi API thay mặt chính nó, không có người dùng cuối trực tiếp tham gia vào grant. Workload là confidential client và phải xác thực với authorization server bằng phương thức được hỗ trợ, chẳng hạn private key JWT, mTLS client authentication hoặc client secret được quản lý an toàn.
+OAuth 2.0 Client Credentials is appropriate when a workload calls an API on its own behalf, with no end user directly involved in the grant. The workload is a confidential client and must authenticate to the authorization server using a supported method, such as private key JWT, mTLS client authentication, or a securely managed client secret.
 
-Luồng khái quát:
+High-level flow:
 
 ```mermaid
 sequenceDiagram
@@ -163,35 +163,35 @@ sequenceDiagram
     participant I as inventory-service
 
     O->>A: Token request (client authentication, grant_type=client_credentials, scope)
-    A->>A: Xác minh client và policy cấp quyền
+    A->>A: Verify client and issuance policy
     A-->>O: Access token, audience=inventory-service
     O->>I: Request + Authorization: Bearer token
-    I->>I: Xác minh chữ ký/introspection, iss, aud, exp, scope
-    I->>I: Authorization theo endpoint và resource
-    I-->>O: Response hoặc lỗi
+    I->>I: Verify signature/introspection, iss, aud, exp, scope
+    I->>I: Authorize by endpoint and resource
+    I-->>O: Response or error
 ```
 
-Client Credentials token đại diện cho client/workload, không đại diện cho một người dùng. Không thêm `userId` vào claim rồi xem đó là delegation nếu không có quy trình ủy quyền và kiểm chứng nguồn claim rõ ràng.
+A Client Credentials token represents the client/workload, not a user. Do not add a `userId` claim and treat it as delegation without a clear authorization flow and verified claim provenance.
 
-### 6.2. Access token cần ràng buộc với service đích
+### 6.2. Access Tokens Must Be Bound to the Target Service
 
-Một token dành cho `inventory-service` không nên được chấp nhận ở `admin-service`. Service nhận cần xác minh ít nhất:
+A token intended for `inventory-service` should not be accepted by `admin-service`. The receiving service must verify at least:
 
-- `iss` (issuer) là authorization server được tin cậy.
-- `aud` (audience) bao gồm đúng API/service nhận.
-- `exp` chưa hết hạn; kiểm tra `nbf` nếu có và xử lý clock skew trong giới hạn nhỏ.
-- Chữ ký hợp lệ với thuật toán được cho phép và key thuộc issuer đã cấu hình.
-- `scope`, `roles` hoặc claims quyền đáp ứng operation, nếu hệ thống dùng các claim đó.
-- `client_id`/`azp` hoặc claim tương đương xác định workload theo contract token.
-- Token type và profile phù hợp; không chấp nhận ID token thay cho access token.
+- `iss` (issuer) is a trusted authorization server.
+- `aud` (audience) includes the exact receiving API/service.
+- `exp` has not expired; check `nbf` if present and handle clock skew within a small bound.
+- Valid signature using an allowed algorithm and a key belonging to the configured issuer.
+- `scope`, `roles`, or permission claims satisfy the operation, if the system uses those claims.
+- `client_id`/`azp` or an equivalent claim identifies the workload per the token contract.
+- Appropriate token type and profile; do not accept an ID token in place of an access token.
 
-Không chỉ decode JWT rồi tin claim. Phải xác minh chữ ký và các claim bắt buộc. Nếu dùng opaque token, resource server có thể introspect với authorization server và cần xử lý timeout/cache theo policy. Token validation không nên tự động tải key từ URL do token hoặc request cung cấp; chỉ dùng issuer/JWKS endpoint đã cấu hình và kiểm tra `kid` theo key set tin cậy.
+Do not merely decode a JWT and trust its claims. You must verify the signature and required claims. If using opaque tokens, the resource server can introspect them with the authorization server and must handle timeouts/caching according to policy. Token validation must not dynamically fetch keys from a URL supplied by the token or request; only use the configured issuer/JWKS endpoint and validate `kid` against the trusted key set.
 
-### 6.3. Scope cần nhỏ và gắn với API
+### 6.3. Scopes Should Be Narrow and API-Aligned
 
-Scope nên mô tả quyền ở mức operation, ví dụ `inventory:read` hoặc `inventory:reserve`. Không cấp `admin:*` chỉ vì workload cần một thao tác. Service nhận vẫn phải kiểm tra resource và ngữ cảnh; scope `inventory:read` không có nghĩa được đọc tồn kho của mọi tenant nếu policy còn giới hạn theo tenant.
+Scopes should describe permissions at the operation level, such as `inventory:read` or `inventory:reserve`. Do not grant `admin:*` just because a workload needs one operation. The receiving service must still check the resource and context; a scope of `inventory:read` does not mean reading inventory across all tenants if policy also restricts by tenant.
 
-Ví dụ payload JWT minh họa:
+Illustrative JWT payload example:
 
 ```json
 {
@@ -205,118 +205,118 @@ Ví dụ payload JWT minh họa:
 }
 ```
 
-Payload trên chỉ là ví dụ về claims. Nó không có giá trị xác thực nếu chữ ký không hợp lệ và không thay thế kiểm tra authorization trên item, tenant hoặc trạng thái kho.
+The payload above is only an example of claims. It has no authentication value if the signature is invalid and does not replace authorization checks on the item, tenant, or inventory state.
 
-### 6.4. Bảo vệ token
+### 6.4. Protecting Tokens
 
-Access token là bearer credential nếu ai sở hữu token có thể sử dụng nó. Vì vậy:
+An access token is a bearer credential if anyone possessing it can use it. Therefore:
 
-- Truyền token qua TLS và không ghi token đầy đủ vào log, trace hoặc exception.
-- Giữ token trong bộ nhớ cần thiết và tránh lưu vào file hoặc cache dùng chung không an toàn.
-- Dùng thời hạn ngắn phù hợp với rủi ro và chi phí cấp token.
-- Không gửi token tới service khác audience.
-- Hạn chế token forwarding; mỗi service nên lấy token dành cho downstream bằng client credentials hoặc token exchange theo thiết kế.
-- Có quy trình rotate signing key, xử lý key compromise và invalidation theo khả năng của hệ thống.
+- Transmit tokens over TLS and do not log full tokens in logs, traces, or exceptions.
+- Keep tokens in memory only as needed and avoid storing them in files or insecure shared caches.
+- Use short lifetimes appropriate to the risk and issuance cost.
+- Do not send tokens to services outside their audience.
+- Limit token forwarding; each service should obtain downstream-targeted tokens using client credentials or token exchange by design.
+- Have procedures to rotate signing keys, handle key compromise, and perform invalidation within system capabilities.
 
-## 7. Workload identity federation
+## 7. Workload Identity Federation
 
-Workload identity federation cho phép workload chứng minh danh tính với một identity provider dựa trên nền tảng đang chạy, sau đó đổi assertion lấy credential cho API đích. Mục tiêu là tránh lưu client secret dài hạn trong pod, VM hoặc pipeline.
+Workload identity federation allows a workload to prove its identity to an identity provider based on the platform it runs on, and then exchange that assertion for credentials for the target API. The goal is to avoid storing long-lived client secrets in pods, VMs, or pipelines.
 
-Ví dụ, Kubernetes workload có service account token được ký bởi cluster issuer. Cloud identity provider hoặc broker xác minh issuer, subject và audience của token, rồi cấp access token ngắn hạn cho API. Tương tự, workload trên cloud có thể dùng instance identity hoặc managed identity để lấy credential.
+For example, a Kubernetes workload has a service account token signed by the cluster issuer. A cloud identity provider or broker verifies the token's issuer, subject, and audience, and then issues a short-lived access token for the API. Similarly, cloud workloads can use instance identity or managed identity to obtain credentials.
 
-Một trust policy cần ràng buộc:
+A trust policy must bind:
 
-- Issuer cụ thể của cluster/platform.
-- Subject chính xác, ví dụ namespace và service account được phép.
-- Audience dành riêng cho federation target.
-- Điều kiện môi trường, project/account hoặc workload pool nếu có.
-- Thời hạn assertion và cách xử lý token bị thu hồi hoặc cluster bị xâm phạm.
+- Specific issuer of the cluster/platform.
+- Exact subject, such as allowed namespace and service account.
+- Dedicated audience for the federation target.
+- Environment, project/account, or workload pool conditions where applicable.
+- Assertion lifetime and how revoked tokens or compromised clusters are handled.
 
-Không tin mọi service account trong cluster chỉ vì token được ký bởi cùng cluster issuer. Nếu federation policy chỉ kiểm tra issuer mà không kiểm tra subject và audience, workload bất kỳ có thể đổi assertion lấy quyền của service khác.
+Do not trust every service account in a cluster simply because tokens are signed by the same cluster issuer. If a federation policy checks only the issuer without checking subject and audience, any workload could exchange assertions for another service's privileges.
 
-## 8. Signed request và API key trong tích hợp nội bộ
+## 8. Signed Requests and API Keys in Internal Integrations
 
-Một số giao thức dùng HMAC hoặc chữ ký số trên request. Cơ chế này có thể xác minh request được tạo bởi bên giữ khóa và nội dung không bị sửa theo quy tắc canonicalization. Để giảm replay, chữ ký thường gắn với timestamp, nonce hoặc request ID; server phải lưu/truy vấn trạng thái nonce trong cửa sổ thời gian cho phép.
+Some protocols use HMAC or digital signatures on requests. This mechanism can verify that a request was created by the key holder and that the content was not altered according to canonicalization rules. To mitigate replay, signatures are typically bound to a timestamp, nonce, or request ID; the server must store/query nonce state within the allowed time window.
 
-HMAC yêu cầu hai phía chia sẻ secret. Nếu nhiều service dùng chung secret, việc xác định nguồn và thu hồi trở nên khó khăn. Chữ ký bất đối xứng giúp bên xác minh chỉ cần public key, nhưng vẫn cần quản lý private key, key ID và trust registry. Cả hai cách đều cần scope và authorization riêng.
+HMAC requires both parties to share a secret. If multiple services share a secret, source attribution and revocation become difficult. Asymmetric signatures require only the public key on the verifying side, but still require private key, key ID, and trust registry management. Both approaches still require separate scoping and authorization.
 
-API key tĩnh có thể nhận diện client đơn giản, nhưng không nên dùng như credential toàn cluster. Nếu buộc phải hỗ trợ hệ thống cũ:
+Static API keys can identify simple clients, but should not be used as cluster-wide credentials. If forced to support legacy systems:
 
-- Cấp key riêng cho từng workload và môi trường.
-- Sinh key ngẫu nhiên với entropy cao, lưu giá trị dẫn xuất ở server khi chỉ cần xác minh.
-- Đặt scope và expiry; có owner và lịch rotate/revoke.
-- Không truyền key trong URL hoặc log.
-- Có kế hoạch chuyển sang mTLS, workload identity hoặc OAuth client credentials.
+- Issue distinct keys per workload and environment.
+- Generate high-entropy random keys and store derived hashes on the server when only verification is needed.
+- Set scopes and expiration; assign an owner and a rotation/revocation schedule.
+- Do not pass keys in URLs or log them.
+- Plan a migration to mTLS, workload identity, or OAuth client credentials.
 
-## 9. Authorization sau khi workload đã được xác thực
+## 9. Authorization After Workload Authentication
 
-Xác thực trả lời “caller là workload nào?”. Authorization trả lời “workload đó được làm gì?”. Hai bước cần tách biệt.
+Authentication answers "which workload is the caller?". Authorization answers "what is that workload allowed to do?". The two steps must remain separate.
 
-Ví dụ `order-service` có thể được phép gọi `inventory-service`, nhưng chỉ được:
+For example, `order-service` may be allowed to call `inventory-service`, but only to:
 
-- Đọc số lượng tồn khả dụng cho một order flow hợp lệ.
-- Tạo reservation trong giới hạn và tenant được ủy quyền.
-- Không được sửa mức tồn thực tế, cấu hình kho hoặc đọc dữ liệu quản trị.
+- Read available stock quantities for a valid order flow.
+- Create reservations within authorized limits and tenants.
+- Not modify actual stock levels, warehouse configuration, or read administrative data.
 
-Service nhận cần kiểm tra:
+The receiving service must check:
 
-| Lớp policy | Ví dụ kiểm tra |
+| Policy Layer | Example Check |
 |---|---|
-| Workload identity | Caller có đúng là `order-service` production không? |
-| Endpoint/action | Có scope/quyền `inventory:reserve` và endpoint có cho phép action này không? |
-| Resource | Item/warehouse được yêu cầu có nằm trong phạm vi workload được phép không? |
-| Tenant/context | Request có tenant context được ủy quyền và nhất quán với resource không? |
-| Business state | Đơn hàng còn ở trạng thái được phép giữ hàng không? |
-| Resource limits | Số lượng, batch size, timeout và concurrency có nằm trong giới hạn không? |
+| Workload identity | Is the caller actually production `order-service`? |
+| Endpoint/action | Does it have the `inventory:reserve` scope/permission and does the endpoint allow this action? |
+| Resource | Are the requested item/warehouse within the workload's permitted scope? |
+| Tenant/context | Does the request have an authorized tenant context consistent with the resource? |
+| Business state | Is the order still in a state eligible to reserve inventory? |
+| Resource limits | Are quantity, batch size, timeout, and concurrency within limits? |
 
-Không dùng role chung `INTERNAL_SERVICE` để cấp mọi quyền cho tất cả workload. Cần danh tính riêng và policy theo từng cặp caller-callee, endpoint và operation. Một workload hợp lệ nhưng không có rule cho operation cụ thể phải bị từ chối.
+Do not use a generic `INTERNAL_SERVICE` role to grant all permissions to all workloads. Require distinct identities and policies per caller-callee pair, endpoint, and operation. A valid workload without a rule for a specific operation must be denied.
 
-### 9.1. Request thay mặt người dùng
+### 9.1. Requests on Behalf of a User
 
-Nếu một service gọi downstream để hoàn tất yêu cầu do user khởi tạo, hãy giữ hai principal:
+If a service calls downstream to complete a user-initiated request, preserve both principals:
 
-- Workload principal xác định service thực hiện kết nối.
-- User/delegated principal xác định người khởi tạo và phạm vi được ủy quyền.
+- Workload principal identifying the service making the connection.
+- User/delegated principal identifying the initiator and the authorized scope.
 
-Có thể dùng OAuth Token Exchange hoặc cơ chế delegation được ký và xác minh. Token cho service đích nên có audience và scope tối thiểu. Service đích cần kiểm tra cả quyền của workload lẫn quyền của user trên object. Không chuyển tiếp token gốc tới mọi service một cách mặc định.
+You can use OAuth Token Exchange or a signed, verified delegation mechanism. Tokens for the target service should have minimal audience and scope. The target service must check both the workload's permissions and the user's permissions on the object. Do not forward the original token to every service by default.
 
-Nếu tác vụ nền được hệ thống khởi tạo, dùng system principal riêng với quyền và mục đích rõ ràng; không tạo một user giả để bỏ qua policy.
+If a background task is system-initiated, use a dedicated system principal with clear permissions and purpose; do not create a fake user to bypass policy.
 
-## 10. Những kiểu tấn công và lỗi cấu hình thường gặp
+## 10. Common Attacks and Misconfigurations
 
-### 10.1. Giả mạo identity bằng header
+### 10.1. Header-Based Identity Spoofing
 
-Một ứng dụng tin `X-Service-Name: order-service` hoặc `X-Internal-Caller: trusted` mà không xác minh nguồn header sẽ cho phép caller tự nhận danh tính. Header định danh chỉ đáng tin khi được một proxy xác thực đặt lại trong trust boundary được bảo vệ, hoặc được ký/xác minh theo giao thức đã định nghĩa.
+An application that trusts `X-Service-Name: order-service` or `X-Internal-Caller: trusted` without verifying the header's origin allows callers to self-assert identities. Identity headers are trustworthy only when overwritten by an authenticating proxy inside a protected trust boundary, or when signed/verified under a defined protocol.
 
-### 10.2. Token sai audience hoặc issuer
+### 10.2. Wrong-Audience or Wrong-Issuer Tokens
 
-Nếu service chấp nhận mọi JWT có chữ ký hợp lệ từ một issuer mà không kiểm tra `aud`, token dành cho service khác có thể bị dùng lại. Luôn kiểm tra issuer, audience, thời hạn, thuật toán, key và token type theo profile của API.
+If a service accepts any validly signed JWT from an issuer without checking `aud`, tokens intended for other services can be reused. Always verify issuer, audience, expiration, algorithm, key, and token type according to the API's profile.
 
-### 10.3. Lateral movement sau khi một workload bị chiếm
+### 10.3. Lateral Movement After Workload Compromise
 
-Nếu mọi workload có thể gọi mọi service và dùng chung credential, attacker có thể di chuyển ngang. Giảm rủi ro bằng identity riêng, allowlist caller-callee, scope tối thiểu, network policy, egress control, authorization tại service nhận và giám sát đường gọi bất thường.
+If every workload can call every service and shares credentials, attackers can move laterally. Reduce risk through dedicated identities, caller-callee allowlists, least-privilege scopes, network policies, egress control, authorization at the receiving service, and monitoring anomalous call paths.
 
-### 10.4. Credential theft và replay
+### 10.4. Credential Theft and Replay
 
-Token hoặc private key bị lấy cắp có thể được sử dụng từ workload khác. Giảm thời gian sử dụng bằng credential ngắn hạn, private key được bảo vệ, token audience hẹp, mTLS hoặc cơ chế sender-constrained phù hợp, rotation và phát hiện hành vi bất thường. Với signed request, chống replay bằng timestamp/nonce và lưu dấu nonce đã dùng.
+Stolen tokens or private keys can be used from another workload. Reduce the window of exposure with short-lived credentials, protected private keys, narrow token audiences, mTLS or appropriate sender-constrained mechanisms, rotation, and anomaly detection. For signed requests, prevent replay with timestamps/nonces and tracking used nonces.
 
-### 10.5. SSRF tạo đường gọi nội bộ
+### 10.5. SSRF Creating Internal Call Paths
 
-Một endpoint nhận URL tùy ý có thể khiến backend gọi tới service nội bộ hoặc endpoint metadata bằng quyền mạng của chính workload. Không để người dùng điều khiển host/port cho HTTP client nội bộ; dùng destination allowlist, kiểm tra DNS/IP, chặn loopback/private/link-local và kiểm soát redirect/egress. Xác thực workload ở service đích vẫn cần thiết vì SSRF có thể phát sinh request từ mạng nội bộ.
+An endpoint accepting arbitrary URLs can cause the backend to call internal services or metadata endpoints using the workload's own network privileges. Do not let users control the host/port of internal HTTP clients; enforce destination allowlists, validate DNS/IPs, block loopback/private/link-local addresses, and control redirects/egress. Workload authentication at the target service remains necessary because SSRF can originate requests from within the internal network.
 
-### 10.6. Trust bundle hoặc CA policy quá rộng
+### 10.6. Overly Broad Trust Bundles or CA Policies
 
-Nếu một CA cấp certificate cho nhiều loại workload nhưng service nhận chỉ tin bất kỳ certificate nào từ CA đó, danh tính có thể bị chấp nhận quá rộng. Ràng buộc SAN/SPIFFE ID, trust domain, namespace và workload attributes; tách CA/trust domain khi ranh giới bảo mật yêu cầu.
+If a CA issues certificates for many workload types and a receiving service trusts any certificate from that CA, identities may be accepted too broadly. Bind SAN/SPIFFE ID, trust domain, namespace, and workload attributes; separate CAs/trust domains where security boundaries require.
 
-### 10.7. Fail-open khi identity provider lỗi
+### 10.7. Fail-Open When the Identity Provider Fails
 
-Nếu không lấy được token hoặc không kiểm tra được certificate mà ứng dụng vẫn cho request chạy, attacker có thể lợi dụng lỗi dependency để bỏ qua authentication. Với API nhạy cảm, không xác minh được identity phải từ chối request. Có thể cache credential đã xác minh trong giới hạn thời gian rõ ràng, nhưng không dùng cache để duy trì quyền vô thời hạn.
+If the application lets requests proceed when it cannot fetch tokens or validate certificates, attackers can exploit dependency failures to bypass authentication. For sensitive APIs, failure to verify identity must deny the request. Verified credentials may be cached for a clearly bounded duration, but never use cache to sustain access indefinitely.
 
-## 11. Ví dụ cấu hình và triển khai
+## 11. Configuration and Implementation Examples
 
-### 11.1. Spring Security Resource Server với JWT
+### 11.1. Spring Security Resource Server with JWT
 
-Ví dụ cấu hình rút gọn cho service nhận access token JWT:
+Abbreviated configuration example for a service receiving JWT access tokens:
 
 ```java
 @Configuration
@@ -334,7 +334,7 @@ class SecurityConfig {
 }
 ```
 
-Resource server cần được cấu hình issuer/JWK set tin cậy và audience validator phù hợp với `inventory-service`; cấu hình chỉ bật JWT decoder mà thiếu audience validation là chưa đủ. Không lấy `jwk-set-uri` hoặc issuer từ request. Endpoint cụ thể tiếp tục kiểm tra scope và resource:
+The resource server must be configured with a trusted issuer/JWK set and an audience validator suited to `inventory-service`; a configuration that only enables a JWT decoder without audience validation is insufficient. Never derive `jwk-set-uri` or issuer from the request. Specific endpoints continue checking scopes and resources:
 
 ```java
 @PostMapping("/inventory/{itemId}/reservations")
@@ -348,83 +348,83 @@ ReservationResponse reserve(
 }
 ```
 
-Trong service, kiểm tra workload principal có đúng cặp caller-callee và resource scope được cấp. Annotation scope là kiểm tra chức năng; nó không tự kiểm tra item, tenant, số lượng hoặc trạng thái reservation.
+Inside the service, verify that the workload principal matches the authorized caller-callee pair and granted resource scope. Scope annotations are functional checks; they do not automatically validate the item, tenant, quantity, or reservation state.
 
-### 11.2. mTLS ở ingress hoặc service mesh
+### 11.2. mTLS at Ingress or Service Mesh
 
-Nếu mTLS được terminate ở proxy/mesh, cấu hình cần:
+If mTLS is terminated at a proxy/mesh, the configuration must:
 
-- Yêu cầu client certificate ở listener dành cho service nội bộ.
-- Xác minh certificate chain và danh tính SAN theo trust domain.
-- Chỉ cho workload identity được phép kết nối tới service đích.
-- Xóa header identity do client tự gửi rồi mới tạo metadata đã xác minh.
-- Bảo vệ kết nối từ proxy tới ứng dụng và chặn bypass proxy.
-- Đồng bộ certificate rotation và trust bundle.
+- Require client certificates on listeners dedicated to internal services.
+- Verify the certificate chain and SAN identity against the trust domain.
+- Allow only authorized workload identities to connect to the target service.
+- Strip client-supplied identity headers before generating verified metadata.
+- Protect the connection from proxy to application and block proxy bypass.
+- Synchronize certificate rotation and trust bundles.
 
-Không coi ví dụ cấu hình mesh hoặc annotation là policy hoàn chỉnh. Cần kiểm tra hành vi thực tế của dataplane, gateway và service khi có request trực tiếp tới pod/VM.
+Do not treat a sample mesh configuration or annotation as a complete policy. Verify the actual runtime behavior of the dataplane, gateway, and service when requests hit pods/VMs directly.
 
-## 12. Kiểm thử xác thực workload
+## 12. Testing Workload Authentication
 
-Kiểm thử cần có cả trường hợp hợp lệ, không hợp lệ và đường đi ngoài dự kiến:
+Testing must include valid, invalid, and unexpected paths:
 
-| Nhóm kiểm thử | Tình huống | Kết quả mong đợi |
+| Test Category | Scenario | Expected Result |
 |---|---|---|
-| Identity | Workload hợp lệ gọi đúng service đích | Xác thực thành công, principal được ghi nhận |
-| Unknown workload | Certificate/token không được cấp hoặc subject không được tin cậy | Bị từ chối |
-| mTLS | Certificate hết hạn, sai SAN, sai EKU hoặc chain không tin cậy | TLS handshake hoặc policy validation thất bại |
-| JWT | Sai chữ ký, issuer, audience, token type, `exp` hoặc `nbf` | Bị từ chối |
-| Scope | `order-service` có token nhưng thiếu `inventory:reserve` | Bị từ chối ở endpoint |
-| Resource authorization | Workload hợp lệ yêu cầu warehouse ngoài phạm vi | Không truy cập resource ngoài scope |
-| Header spoofing | Client tự gửi `X-Service-Name` giả | Header bị bỏ qua/xóa; principal lấy từ credential đã xác minh |
-| Lateral movement | Workload A gọi API chỉ dành cho workload B | Bị từ chối và có audit |
-| Federation | Assertion đúng issuer nhưng sai subject hoặc audience | Không đổi được credential |
-| Replay | Signed request dùng lại nonce hoặc timestamp quá cũ | Bị từ chối |
-| Revocation | Certificate/key/token bị thu hồi | Credential không còn được chấp nhận trong giới hạn đã thiết kế |
-| IdP outage | Authorization server hoặc identity provider không sẵn sàng | API nhạy cảm fail closed; lỗi được quan sát |
-| Direct path | Gọi thẳng pod/instance bỏ qua gateway/mesh | Không bypass được authentication và authorization |
-| Delegation | Workload hợp lệ nhưng user gốc không có quyền trên object | Bị từ chối theo user/object policy |
+| Identity | Valid workload calls intended target service | Authentication succeeds; principal is recorded |
+| Unknown workload | Unissued certificate/token or untrusted subject | Rejected |
+| mTLS | Expired certificate, wrong SAN, wrong EKU, or untrusted chain | TLS handshake or policy validation fails |
+| JWT | Invalid signature, issuer, audience, token type, `exp`, or `nbf` | Rejected |
+| Scope | `order-service` has a token but lacks `inventory:reserve` | Rejected at the endpoint |
+| Resource authorization | Valid workload requests a warehouse outside its scope | Cannot access out-of-scope resource |
+| Header spoofing | Client sends spoofed `X-Service-Name` | Header ignored/stripped; principal taken from verified credential |
+| Lateral movement | Workload A calls an API meant only for workload B | Rejected and audited |
+| Federation | Assertion has valid issuer but wrong subject or audience | Cannot exchange for credentials |
+| Replay | Signed request reuses nonce or has stale timestamp | Rejected |
+| Revocation | Certificate/key/token is revoked | Credential is no longer accepted within designed bounds |
+| IdP outage | Authorization server or identity provider is unavailable | Sensitive APIs fail closed; failure is observable |
+| Direct path | Calling pod/instance directly bypassing gateway/mesh | Cannot bypass authentication and authorization |
+| Delegation | Valid workload but originating user lacks permission on object | Rejected per user/object policy |
 
-Kiểm tra cả response và side effect. Request bị từ chối không được tạo reservation, ghi dữ liệu, phát message hoặc gọi downstream. Test cần chạy qua đường mạng và proxy gần với production để phát hiện trust boundary bị cấu hình sai.
+Check both responses and side effects. Rejected requests must not create reservations, write data, emit messages, or call downstream services. Tests should run across network paths and proxies close to production to uncover misconfigured trust boundaries.
 
-## 13. Logging, monitoring và phản ứng sự cố
+## 13. Logging, Monitoring, and Incident Response
 
-Log và trace nên cho biết workload nào gọi service nào, bằng identity nào, tới endpoint/action nào và kết quả ra sao. Các trường hữu ích gồm:
+Logs and traces should show which workload called which service, using which identity, for which endpoint/action, and with what outcome. Useful fields include:
 
-- Workload principal/SPIFFE ID hoặc client ID đã xác minh.
-- Service đích, endpoint, action và resource ID ở mức cần thiết.
-- Issuer, audience hoặc key ID ở dạng metadata không bí mật.
-- Kết quả authentication và authorization, mã lý do an toàn.
-- Correlation ID/trace ID, latency, response status và số lần retry.
-- Sự kiện cấp mới, rotate, revoke certificate/token hoặc thay đổi trust policy.
+- Verified workload principal/SPIFFE ID or client ID.
+- Target service, endpoint, action, and resource ID as appropriate.
+- Issuer, audience, or key ID as non-secret metadata.
+- Authentication and authorization outcome, with safe reason codes.
+- Correlation ID/trace ID, latency, response status, and retry count.
+- Events for issuance, rotation, revocation of certificates/tokens, or trust policy changes.
 
-Không log private key, client secret, access token đầy đủ hoặc raw authorization header. Nếu cần đối chiếu token, dùng token ID hoặc fingerprint không thể dùng lại làm credential.
+Do not log private keys, client secrets, full access tokens, or raw authorization headers. If token correlation is needed, use a token ID or fingerprint that cannot be reused as a credential.
 
-Theo dõi các tín hiệu:
+Monitor these signals:
 
-- Workload mới gọi một service hoặc endpoint nhạy cảm lần đầu.
-- Tăng đột biến authentication failure, token sai audience hoặc certificate không hợp lệ.
-- Một workload gọi service ngoài allowlist hoặc hoạt động ở tenant/resource bất thường.
-- Credential được sử dụng sau thời điểm rotate/revoke.
-- Tăng egress tới host/port nội bộ không dự kiến, retry, timeout hoặc request fan-out.
-- Một service account hoặc workload identity được dùng từ nhiều nơi không phù hợp với deployment model.
+- A new workload calling a sensitive service or endpoint for the first time.
+- Spikes in authentication failures, wrong-audience tokens, or invalid certificates.
+- A workload calling services outside its allowlist or operating on unusual tenants/resources.
+- Credentials used after rotation/revocation time.
+- Increases in egress to unexpected internal hosts/ports, retries, timeouts, or request fan-out.
+- A service account or workload identity used from locations inconsistent with its deployment model.
 
-Khi nghi ngờ workload bị xâm phạm, xác định identity và credential liên quan, thu hồi hoặc rotate, cô lập đường gọi, rà soát các service mà workload có thể truy cập, kiểm tra dữ liệu và side effect, rồi khôi phục policy theo allowlist tối thiểu. Cập nhật trust policy và threat model sau sự cố.
+When workload compromise is suspected, identify affected identities and credentials, revoke or rotate them, isolate call paths, review services the workload could reach, inspect data and side effects, and restore policies to a minimal allowlist. Update trust policies and threat models after the incident.
 
-## 14. Checklist trước khi phát hành
+## 14. Pre-Release Checklist
 
-- [ ] Mỗi workload có identity riêng, owner rõ ràng và mục đích sử dụng được ghi nhận.
-- [ ] Service nhận xác minh credential; private network hoặc IP không được coi là bằng chứng duy nhất.
-- [ ] mTLS kiểm tra chain, SAN/SPIFFE ID, thời hạn và trust domain; hoặc token kiểm tra chữ ký, issuer, audience, expiry và scope.
-- [ ] Credential được cấp tự động, ngắn hạn khi có thể, và có quy trình rotate/revoke.
-- [ ] Workload federation ràng buộc issuer, subject và audience chính xác.
-- [ ] Service-to-service authorization được giới hạn theo caller-callee, endpoint, action và resource.
-- [ ] User context được delegation có kiểm soát khi service gọi thay mặt người dùng.
-- [ ] Header định danh tự khai báo bị xóa hoặc không được tin cậy qua trust boundary.
-- [ ] Network policy và egress control giới hạn đường đi; direct path không bypass xác thực.
-- [ ] API nội bộ có timeout, quota, giới hạn payload và chống retry storm phù hợp.
-- [ ] Có test token sai audience, certificate sai SAN, header spoofing, lateral movement, replay và revocation.
-- [ ] Log/trace truy vết được workload và action mà không làm lộ credential.
+- [ ] Every workload has a dedicated identity, clear owner, and documented purpose.
+- [ ] Receiving services verify credentials; private networks or IPs are never treated as sole proof.
+- [ ] mTLS verifies chain, SAN/SPIFFE ID, validity period, and trust domain; or tokens verify signature, issuer, audience, expiry, and scope.
+- [ ] Credentials are automatically provisioned, short-lived where possible, and have rotation/revocation processes.
+- [ ] Workload federation binds exact issuer, subject, and audience.
+- [ ] Service-to-service authorization is restricted by caller-callee, endpoint, action, and resource.
+- [ ] User context is delegated in a controlled manner when services call on behalf of users.
+- [ ] Self-declared identity headers are stripped or untrusted across trust boundaries.
+- [ ] Network policies and egress controls restrict paths; direct paths cannot bypass authentication.
+- [ ] Internal APIs enforce appropriate timeouts, quotas, payload limits, and retry storm protections.
+- [ ] Tests cover wrong-audience tokens, wrong-SAN certificates, header spoofing, lateral movement, replay, and revocation.
+- [ ] Logs/traces track workloads and actions without exposing credentials.
 
-## Kết luận
+## Conclusion
 
-Xác thực workload giúp service nhận biết chính xác thành phần nào đang gọi API nội bộ. mTLS, OAuth 2.0 Client Credentials và workload identity federation cung cấp những cách thiết lập danh tính khác nhau; lựa chọn phụ thuộc nền tảng, trust boundary và yêu cầu vận hành. Sau khi xác minh credential, service nhận vẫn phải phân quyền theo endpoint, action, resource và ngữ cảnh nghiệp vụ. Danh tính riêng, credential ngắn hạn, kiểm tra audience/SAN, policy least privilege, rotation và giám sát giúp giới hạn tác động khi một workload bị xâm phạm.
+Workload authentication enables services to know accurately which component is calling an internal API. mTLS, OAuth 2.0 Client Credentials, and workload identity federation offer different ways to establish identity; the choice depends on platform, trust boundaries, and operational requirements. After verifying credentials, the receiving service must still authorize by endpoint, action, resource, and business context. Dedicated identities, short-lived credentials, audience/SAN verification, least-privilege policies, rotation, and monitoring limit blast radius when a workload is compromised.

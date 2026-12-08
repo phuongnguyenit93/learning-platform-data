@@ -1,44 +1,44 @@
-# Significant Terms và phát hiện giá trị nổi bật trong Elasticsearch
+# Significant Terms and Detecting Notable Values in Elasticsearch
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and context
 
-Bài thuộc chương **Aggregation nâng cao** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Elasticsearch lập chỉ mục document để tìm kiếm toàn văn, phân tích dữ liệu và hỗ trợ các ứng dụng Java/Spring. Khi làm báo cáo, một câu hỏi thường gặp là: *những giá trị nào xuất hiện nổi bật trong một nhóm document so với toàn bộ tập dữ liệu?*
+This lesson belongs to the **Advanced Aggregations** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. Elasticsearch indexes documents for full-text search, data analytics, and powering Java/Spring applications. When building reports, a common question is: *which values appear notably more often in a subset of documents compared to the entire dataset?*
 
-Ví dụ:
+Examples:
 
-- Trong nhóm sản phẩm audio, những tag nào đặc trưng hơn so với toàn bộ catalog?
-- Trong phản hồi của khách hàng vừa đánh giá thấp, chủ đề nào xuất hiện nhiều bất thường so với tất cả phản hồi?
-- Trong đơn hàng của một chiến dịch, nhãn sản phẩm nào nổi bật hơn nền dữ liệu thông thường?
-- Trong một nhóm sự kiện lỗi, những mã hoặc loại lỗi nào tập trung nhiều hơn so với traffic bình thường?
+- Among audio products, which tags are more characteristic compared to the entire catalog?
+- Among low-rated customer feedback, which topics appear unusually often compared to all feedback?
+- In orders from a campaign, which product labels stand out compared to normal baseline data?
+- In a group of error events, which error codes or types are more concentrated than in normal traffic?
 
-**Terms aggregation** trả về các term có số document cao. **Significant Terms** đi xa hơn: nó so sánh tần suất term trong **foreground set** (tập document đang quan tâm) với tần suất trong **background set** (tập tham chiếu), rồi xếp hạng các term có mức độ nổi bật thống kê cao.
+A **terms aggregation** returns terms with high document counts. **Significant Terms** goes further: it compares term frequency in the **foreground set** (the document group of interest) with frequency in the **background set** (the reference corpus), then ranks terms with high statistical significance.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích foreground set, background set và ý nghĩa của significance.
-2. Phân biệt significant_terms với terms aggregation.
-3. Chọn field có mapping phù hợp và thiết kế query xác định foreground.
-4. Dùng background_filter để chọn tập tham chiếu đúng ngữ cảnh.
-5. Hiểu vai trò của heuristic như JLH, chi-square và mutual information.
-6. Điều chỉnh size, shard_size, min_doc_count và shard_min_doc_count.
-7. Đọc doc_count, bg_count, score và diễn giải kết quả có trách nhiệm.
-8. Dùng sub-aggregation để phân tích thêm các term nổi bật.
-9. Phân biệt significant_terms với significant_text.
-10. Tích hợp aggregation vào Java/Spring, tối ưu hiệu năng và bảo vệ dữ liệu.
+1. Explain the foreground set, background set, and the meaning of significance.
+2. Distinguish `significant_terms` from `terms` aggregation.
+3. Choose fields with suitable mappings and design queries defining the foreground.
+4. Use `background_filter` to select the right reference corpus for the context.
+5. Understand the role of heuristics such as JLH, chi-square, and mutual information.
+6. Tune `size`, `shard_size`, `min_doc_count`, and `shard_min_doc_count`.
+7. Read `doc_count`, `bg_count`, and `score`, and interpret results responsibly.
+8. Use sub-aggregations to further analyze notable terms.
+9. Distinguish `significant_terms` from `significant_text`.
+10. Integrate the aggregation into Java/Spring, optimize performance, and protect data.
 
-> **Nguyên tắc:** Significant Terms tìm những term có mức độ đại diện khác thường cho tập foreground so với background. Một term xuất hiện nhiều chưa chắc nổi bật; một term nổi bật cũng không chứng minh quan hệ nhân quả hay ý nghĩa thống kê theo nghĩa p-value.
+> **Principle:** Significant Terms finds terms that are unusually representative of the foreground set compared to the background. A frequent term is not necessarily significant; and a significant term does not prove causation or statistical significance in the sense of a p-value.
 
-## 2. Từ tần suất đến mức độ nổi bật
+## 2. From frequency to significance
 
-Giả sử catalog có 100.000 sản phẩm, trong đó 8.000 sản phẩm thuộc danh mục audio. Tag **bluetooth** xuất hiện ở 5.000 sản phẩm audio, nhưng cũng xuất hiện ở 40.000 sản phẩm trong toàn catalog. Tag **noise_cancelling** xuất hiện ở 2.500 sản phẩm audio và chỉ 3.000 sản phẩm trong toàn catalog.
+Suppose a catalog has 100,000 products, of which 8,000 are in the `audio` category. The tag **bluetooth** appears in 5,000 audio products, but also appears in 40,000 products across the entire catalog. The tag **noise_cancelling** appears in 2,500 audio products and only 3,000 products across the entire catalog.
 
-Nếu chỉ nhìn số lượng trong nhóm audio, bluetooth có nhiều document hơn. Nhưng noise_cancelling có tính đặc trưng cho nhóm audio cao hơn vì nó tập trung mạnh trong foreground so với background.
+Looking purely at counts within `audio`, `bluetooth` has more documents. However, `noise_cancelling` is much more characteristic of the `audio` group because it is heavily concentrated in the foreground relative to the background.
 
 ### 2.1. Foreground set
 
-Foreground set là tập document đang được phân tích. Với aggregation trên Search API, nó thường được xác định bởi query ở cấp cao nhất.
+The foreground set is the group of documents being analyzed. For aggregations on the Search API, it is usually defined by the top-level query.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /catalog-products/_search
@@ -63,49 +63,49 @@ GET /catalog-products/_search
 }
 ~~~
 
-Trong ví dụ, foreground là các document thỏa category=audio và status=active. Aggregation tìm tag nổi bật trong nhóm đó.
+In this example, the foreground consists of documents matching `category=audio` and `status=active`. The aggregation finds notable tags within that group.
 
 ### 2.2. Background set
 
-Background set là tập tham chiếu để so sánh. Mặc định, nó là toàn bộ document trong index được aggregation xét. Có thể giới hạn tập này bằng background_filter.
+The background set is the reference corpus for comparison. By default, it is all documents in the index evaluated by the aggregation. You can narrow this set using `background_filter`.
 
-Background cần đại diện cho bối cảnh mà ta muốn so sánh. Ví dụ:
+The background should represent the context you want to compare against. For example:
 
-- So sánh sản phẩm audio với toàn catalog: background là toàn catalog.
-- So sánh sản phẩm audio đang hoạt động với mọi sản phẩm đang hoạt động: background nên lọc status=active.
-- So sánh phản hồi thấp điểm trong một tenant với mọi phản hồi của tenant đó: background nên giới hạn cùng tenant.
-- So sánh lỗi của một phiên bản ứng dụng với traffic của cùng môi trường: background nên giới hạn cùng môi trường.
+- Comparing audio products against the entire catalog: background is the whole catalog.
+- Comparing active audio products against all active products: background should filter `status=active`.
+- Comparing low-rated feedback within one tenant against all feedback of that tenant: background should be scoped to the same tenant.
+- Comparing errors of one app version against traffic in the same environment: background should be scoped to the same environment.
 
-Foreground và background nên có quan hệ hợp lý. Thông thường foreground là một tập con của background. Nếu foreground có document không nằm trong background, tỷ lệ so sánh có thể khó diễn giải.
+Foreground and background should have a sensible relationship. Typically, the foreground is a subset of the background. If the foreground contains documents outside the background, the comparison ratios can be difficult to interpret.
 
-### 2.3. Hình dung hai tập
+### 2.3. Visualizing the two sets
 
 ~~~mermaid
 flowchart TD
-    ALL["Background set: toàn bộ sản phẩm đang hoạt động"] --> SUB["Foreground set: sản phẩm audio đang hoạt động"]
-    SUB --> TERMS["Đếm tag trong foreground"]
-    ALL --> BASE["Đếm tag trong background"]
-    TERMS --> COMPARE["So sánh tỷ lệ và heuristic"]
+    ALL["Background set: all active products"] --> SUB["Foreground set: active audio products"]
+    SUB --> TERMS["Count tags in foreground"]
+    ALL --> BASE["Count tags in background"]
+    TERMS --> COMPARE["Compare ratios and heuristic"]
     BASE --> COMPARE
-    COMPARE --> RESULT["Các tag nổi bật"]
+    COMPARE --> RESULT["Notable tags"]
 ~~~
 
-Background không phải lúc nào cũng là “mọi document trong cluster”. Nó là corpus tham chiếu của phép phân tích, và cần được chọn theo câu hỏi nghiệp vụ.
+The background is not always "every document in the cluster." It is the reference corpus for the analysis and must be chosen according to the business question.
 
-## 3. Significant Terms khác Terms như thế nào?
+## 3. How does Significant Terms differ from Terms?
 
-Hai aggregation đều tạo bucket theo term nhưng trả lời hai câu hỏi khác nhau.
+Both aggregations create buckets by term, but they answer two different questions.
 
-| Tiêu chí | terms | significant_terms |
+| Criterion | `terms` | `significant_terms` |
 |---|---|---|
-| Câu hỏi | Term nào xuất hiện nhiều nhất? | Term nào nổi bật hơn trong foreground so với background? |
-| Căn cứ xếp hạng | Count hoặc metric được chỉ định | Significance heuristic |
-| Tập tham chiếu | Không cần background corpus riêng | So sánh foreground với background |
-| Kết quả | Bucket và doc_count | Bucket, doc_count, bg_count, score |
-| Trường hợp dùng | Top category, top brand, top tag | Đặc trưng của nhóm, chủ đề khác thường |
-| Diễn giải | Độ phổ biến | Mức độ nổi bật tương đối |
+| Question | Which terms appear most often? | Which terms stand out more in the foreground relative to the background? |
+| Ranking basis | Count or specified metric | Significance heuristic |
+| Reference set | No separate background corpus needed | Compares foreground with background |
+| Output | Buckets and `doc_count` | Buckets, `doc_count`, `bg_count`, `score` |
+| Use case | Top categories, top brands, top tags | Group characteristics, unusual topics |
+| Interpretation | Popularity | Relative significance |
 
-Ví dụ terms aggregation:
+Example `terms` aggregation:
 
 ~~~http
 GET /catalog-products/_search
@@ -130,9 +130,9 @@ GET /catalog-products/_search
 }
 ~~~
 
-Query này tìm 10 tag có nhiều document nhất trong nhóm audio. Một tag phổ biến trên toàn catalog vẫn có thể đứng đầu.
+This query finds the 10 tags with the most documents in `audio`. A tag popular across the entire catalog can still top the list.
 
-Đổi sang significant_terms:
+Switching to `significant_terms`:
 
 ~~~http
 GET /catalog-products/_search
@@ -154,17 +154,17 @@ GET /catalog-products/_search
 }
 ~~~
 
-Aggregation sẽ cân nhắc mức phổ biến trong foreground so với background. Một tag ít hơn về số lượng tuyệt đối vẫn có thể đứng cao nếu nó tập trung đặc biệt trong nhóm audio.
+The aggregation weighs popularity in the foreground against the background. A tag with a smaller absolute count can rank higher if it is particularly concentrated in the `audio` group.
 
-### 3.1. Không thay thế nhau
+### 3.1. Not replacements for each other
 
-Dùng terms khi cần top value phổ biến. Dùng significant_terms khi câu hỏi có dạng “điều gì đặc trưng cho nhóm này so với nền chung?”. Trong dashboard thực tế, có thể hiển thị cả hai: top tags để biết độ phổ biến và significant tags để biết đặc trưng.
+Use `terms` when you need the most popular top values. Use `significant_terms` when the question is "what characterizes this group compared to the general baseline?". In a real dashboard, you can display both: top tags for popularity and significant tags for distinctiveness.
 
-## 4. Field mapping và dữ liệu đầu vào
+## 4. Field mapping and input data
 
-significant_terms cần field có các giá trị term mà Elasticsearch có thể phân nhóm. Với tag, category, brand hoặc mã phân loại, keyword thường là lựa chọn phù hợp.
+`significant_terms` requires a field whose term values Elasticsearch can group. For tags, categories, brands, or classification codes, `keyword` is typically the right choice.
 
-Ví dụ mapping:
+Example mapping:
 
 ~~~http
 PUT /catalog-significance-lab
@@ -190,9 +190,9 @@ PUT /catalog-significance-lab
 }
 ~~~
 
-### 4.1. Vì sao tags dùng keyword?
+### 4.1. Why do tags use keyword?
 
-Một sản phẩm có thể có nhiều tag:
+A product can have multiple tags:
 
 ~~~json
 {
@@ -202,19 +202,19 @@ Một sản phẩm có thể có nhiều tag:
 }
 ~~~
 
-Field keyword giữ mỗi giá trị như một term chính xác. Điều này phù hợp với phân nhóm tag, category và mã.
+A `keyword` field preserves each value as an exact term. This fits grouping by tags, categories, and codes.
 
-Nếu field là text, analyzer sẽ tách nội dung thành token. Khi muốn phân tích các token từ mô tả tự nhiên, hãy cân nhắc significant_text (phần 12) thay vì coi nguyên câu mô tả là một giá trị keyword.
+If the field is `text`, an analyzer splits the content into tokens. When you want to analyze tokens from natural-language descriptions, consider `significant_text` (Section 12) rather than treating an entire description sentence as a single keyword value.
 
-### 4.2. Multi-valued field
+### 4.2. Multi-valued fields
 
-Một document có thể chứa nhiều giá trị trong cùng field tags. Bucket doc_count biểu thị số document có chứa term đó, không phải tổng số lần chuỗi được lặp trong _source.
+A document can contain multiple values in the same `tags` field. Bucket `doc_count` represents the number of documents containing that term, not the total number of times the string is repeated in `_source`.
 
-Nếu một document chứa cùng tag lặp nhiều lần trong mảng, hãy chuẩn hóa dữ liệu ở tầng ingest để tránh cách hiểu sai về số lượng và giảm dữ liệu dư thừa.
+If a document contains the same tag repeated multiple times in an array, normalize the data at ingestion time to avoid misinterpreting counts and reduce redundant data.
 
-### 4.3. Field không phù hợp
+### 4.3. Unsuitable fields
 
-Không dùng text field có fielddata bị bật một cách tùy tiện chỉ để aggregation chạy. Fielddata có thể tiêu tốn heap lớn. Với tag, hãy tạo multi-field keyword khi cần cả full-text search lẫn phân nhóm chính xác:
+Do not casually enable `fielddata` on a `text` field just to run aggregations. Fielddata can consume large amounts of heap. For tags, create a `keyword` multi-field when you need both full-text search and exact grouping:
 
 ~~~json
 {
@@ -229,13 +229,13 @@ Không dùng text field có fielddata bị bật một cách tùy tiện chỉ �
 }
 ~~~
 
-Sau đó dùng name.keyword nếu mục tiêu là phân tích giá trị tên chính xác. Đối với từ trong nội dung mô tả, significant_text là aggregation chuyên dụng.
+Then use `name.keyword` if the goal is analyzing exact name values. For words in descriptive text, `significant_text` is the dedicated aggregation.
 
-## 5. Lab: catalog và tag nổi bật
+## 5. Lab: catalog and notable tags
 
-Ta tạo một tập dữ liệu nhỏ để hiểu cách xây dựng query. Dataset lab chỉ minh họa cấu trúc; số lượng nhỏ không đủ để đánh giá chất lượng heuristic như trên dữ liệu production.
+We create a small dataset to understand query construction. The lab dataset only illustrates structure; a small count is not sufficient to evaluate heuristic quality as on production data.
 
-### 5.1. Tạo index
+### 5.1. Create the index
 
 ~~~http
 PUT /catalog-significance-lab
@@ -259,7 +259,7 @@ PUT /catalog-significance-lab
 }
 ~~~
 
-### 5.2. Nạp sản phẩm mẫu
+### 5.2. Index sample products
 
 ~~~http
 POST /catalog-significance-lab/_bulk?refresh=wait_for
@@ -287,9 +287,9 @@ POST /catalog-significance-lab/_bulk?refresh=wait_for
 {"product_id":"X001","name":"Tai nghe cũ","category":"audio","status":"inactive","brand":"OldBrand","tags":["bluetooth","noise_cancelling"],"rating":3.2,"price_minor":490000}
 ~~~
 
-Bulk request dùng NDJSON: mỗi action line theo sau bởi một source line. Trong production, không ghép JSON nhiều dòng thành một object duy nhất; giữ đúng định dạng newline-delimited và kiểm tra errors cùng từng item trong response.
+Bulk requests use NDJSON: each action line is followed by a source line. In production, never combine multiple JSON lines into a single object; maintain proper newline-delimited formatting and check `errors` along with every item in the response.
 
-### 5.3. Foreground audio đang hoạt động
+### 5.3. Active audio foreground
 
 ~~~http
 GET /catalog-significance-lab/_search
@@ -315,11 +315,11 @@ GET /catalog-significance-lab/_search
 }
 ~~~
 
-Foreground là các sản phẩm audio active. Background mặc định là corpus của index. Trong dataset nhỏ, các tag như noise_cancelling, studio, sport có thể được nhận diện là đặc trưng hơn so với tag rất phổ biến trên toàn catalog. Kết quả cụ thể phụ thuộc số liệu, heuristic và shard; không nên ghi cứng thứ hạng giả định.
+The foreground consists of active `audio` products. The default background is the index corpus. In this small dataset, tags such as `noise_cancelling`, `studio`, and `sport` may be identified as more characteristic than tags very common across the entire catalog. Exact results depend on counts, heuristics, and shards; do not hard-code assumed rankings.
 
-### 5.4. Giới hạn background bằng background_filter
+### 5.4. Restricting the background with background_filter
 
-Giả sử ta chỉ muốn so sánh các sản phẩm active. Query foreground vẫn là audio active, còn background filter loại sản phẩm inactive khỏi tập tham chiếu:
+Suppose we only want to compare active products. The foreground query remains active audio products, while the background filter excludes inactive products from the reference set:
 
 ~~~http
 GET /catalog-significance-lab/_search
@@ -350,27 +350,27 @@ GET /catalog-significance-lab/_search
 }
 ~~~
 
-background_filter thay đổi corpus tham chiếu cho phép so sánh. Nó không phải filter bổ sung cho hits và không thay thế query foreground. Nếu foreground bao gồm document không thỏa background filter, kết quả có thể khó diễn giải; hãy đồng bộ điều kiện chung trong query và background.
+`background_filter` changes the reference corpus for the comparison. It is not an extra filter for hits and does not replace the foreground query. If the foreground includes documents that do not satisfy the background filter, the results can be hard to interpret; keep shared conditions aligned between the query and the background.
 
-### 5.5. So sánh hai corpus
+### 5.5. Comparing two corpora
 
-Chạy cùng query hai lần:
+Run the same query twice:
 
-1. Không có background_filter: foreground audio active so với toàn bộ index.
-2. Có background_filter status=active: foreground audio active so với toàn bộ sản phẩm active.
+1. Without `background_filter`: active audio foreground versus the entire index.
+2. With `background_filter` `status=active`: active audio foreground versus all active products.
 
-Một term có thể thay đổi score vì tỷ lệ nền đã thay đổi. Điều này không có nghĩa dữ liệu term trong foreground đổi; chỉ có corpus tham chiếu khác.
+A term's score can change because the background baseline ratio changed. This does not mean the term data in the foreground changed; only the reference corpus is different.
 
-## 6. Đọc response của Significant Terms
+## 6. Reading the Significant Terms response
 
-Response bucket thường có các trường:
+Response buckets typically include these fields:
 
-- key: term được phân tích.
-- doc_count: số document foreground chứa term.
-- bg_count: số document background chứa term.
-- score: điểm significance theo heuristic đã chọn.
+- `key`: the analyzed term.
+- `doc_count`: number of foreground documents containing the term.
+- `bg_count`: number of background documents containing the term.
+- `score`: significance score according to the selected heuristic.
 
-Ví dụ response rút gọn minh họa:
+Illustrative abbreviated response:
 
 ~~~json
 {
@@ -396,52 +396,52 @@ Ví dụ response rút gọn minh họa:
 }
 ~~~
 
-Các con số score trong ví dụ chỉ là dữ liệu minh họa để giải thích hình dạng response, không phải kết quả được tính từ lab hay cam kết về thứ hạng. Hãy gọi API trên cluster để lấy số liệu thực.
+The score figures above are illustrative data to explain the response shape, not computed lab results or ranking guarantees. Call the API on a cluster to obtain real numbers.
 
-### 6.1. doc_count và bg_count
+### 6.1. doc_count and bg_count
 
-doc_count là số document trong foreground có term. bg_count là số document trong background có term. Cần đọc hai giá trị cùng kích thước foreground/background để hiểu mức độ tập trung.
+`doc_count` is the number of documents in the foreground containing the term. `bg_count` is the number of documents in the background containing the term. Read both values alongside the foreground and background sizes to understand concentration.
 
-Ví dụ giả sử foreground có 1.000 document và background có 10.000 document:
+For example, suppose the foreground has 1,000 documents and the background has 10,000 documents:
 
-- Term A có 500 document foreground và 5.000 document background: tỷ lệ lần lượt là 50% và 50%.
-- Term B có 200 document foreground và 250 document background: tỷ lệ lần lượt là 20% và 2,5%.
+- Term A appears in 500 foreground documents and 5,000 background documents: rates are 50% and 50%, respectively.
+- Term B appears in 200 foreground documents and 250 background documents: rates are 20% and 2.5%, respectively.
 
-A phổ biến hơn về count tuyệt đối trong foreground, nhưng B tập trung trong foreground mạnh hơn so với nền. Đây là lý do cần xét tỷ lệ trên cả hai corpus thay vì chỉ so sánh doc_count và bg_count riêng lẻ.
+Term A is more common by absolute foreground count, but Term B is much more concentrated in the foreground relative to the background. That is why you must consider rates across both corpora rather than comparing `doc_count` and `bg_count` in isolation.
 
-### 6.2. score không phải xác suất
+### 6.2. score is not a probability
 
-Significance score:
+A significance score:
 
-- Không phải xác suất một term “thuộc về” nhóm.
-- Không phải p-value mặc định.
-- Không phải confidence interval.
-- Không phải xác suất một sự kiện gây ra sự kiện khác.
-- Không thể so sánh tùy tiện giữa các heuristic hoặc giữa các corpus có quy mô khác nhau.
+- Is not the probability that a term "belongs to" a group.
+- Is not a default p-value.
+- Is not a confidence interval.
+- Is not the probability that one event causes another.
+- Cannot be arbitrarily compared across different heuristics or corpora of different scales.
 
-Dùng score để xếp hạng candidate term trong cùng ngữ cảnh và heuristic. Nếu cần kiểm định thống kê nghiêm ngặt, thiết kế quy trình thống kê chuyên biệt ngoài aggregation và hiệu chỉnh multiple testing phù hợp.
+Use `score` to rank candidate terms within the same context and heuristic. If rigorous statistical hypothesis testing is needed, design a dedicated statistical pipeline outside aggregations and apply appropriate multiple-testing correction.
 
-## 7. Heuristic: Elasticsearch đánh giá mức độ nổi bật như thế nào?
+## 7. Heuristics: how Elasticsearch evaluates significance
 
-significant_terms dùng một significance heuristic để so sánh tần suất foreground với background. Heuristic khác nhau có thể tạo thứ hạng khác nhau vì chúng nhấn mạnh những đặc tính thống kê khác nhau.
+`significant_terms` uses a significance heuristic to compare foreground frequency with background frequency. Different heuristics can produce different rankings because they emphasize different statistical properties.
 
 ### 7.1. JLH heuristic
 
-JLH là heuristic mặc định phổ biến của significant_terms. Nó ưu tiên các term có tỷ lệ xuất hiện trong foreground tăng rõ so với background, đồng thời xét mức độ phổ biến của term trong foreground.
+JLH is the common default heuristic for `significant_terms`. It favors terms whose occurrence rate increases sharply in the foreground compared to the background, while also factoring in the term's prevalence in the foreground.
 
-Dễ hiểu theo trực giác:
+Intuitively:
 
-- Term xuất hiện nhiều ở foreground nhưng cũng rất phổ biến ở background có thể không nổi bật.
-- Term hiếm ở cả hai corpus nhưng chỉ có một hit foreground thường không đủ bằng chứng thực tế.
-- Term có mức tập trung tăng rõ trong foreground và đủ số document hỗ trợ có thể được xếp cao.
+- A term that is frequent in the foreground but also very common in the background may not be significant.
+- A term rare in both corpora with only a single foreground hit typically lacks practical evidence.
+- A term with a clear concentration spike in the foreground and enough supporting documents will rank high.
 
-Không diễn giải score JLH như phần trăm tăng trưởng hay xác suất. Nó là điểm của heuristic để xếp hạng term.
+Do not interpret a JLH score as a percentage growth or probability. It is a heuristic score for ranking terms.
 
 ### 7.2. Chi-square
 
-Chi-square đánh giá mức độ khác biệt giữa phân bố quan sát được và phân bố kỳ vọng dưới giả định độc lập. Nó có thể hữu ích khi muốn đo mức liên hệ giữa việc xuất hiện term và membership của foreground/background.
+Chi-square evaluates how much the observed distribution differs from the expected distribution under an independence assumption. It can be useful when measuring association between term occurrence and foreground/background membership.
 
-Cấu hình minh họa:
+Illustrative configuration:
 
 ~~~http
 GET /catalog-significance-lab/_search
@@ -468,15 +468,15 @@ GET /catalog-significance-lab/_search
 }
 ~~~
 
-include_negatives kiểm soát việc có xét các liên hệ âm theo heuristic được hỗ trợ hay không. Với mục tiêu tìm term đặc trưng xuất hiện nhiều hơn trong foreground, thường chỉ quan tâm positive association. Hãy kiểm tra phiên bản và schema heuristic trước khi dùng tham số cụ thể.
+`include_negatives` controls whether negative associations are considered where supported by the heuristic. When aiming to find characteristic terms appearing more often in the foreground, you usually only care about positive associations. Check your Elasticsearch version and heuristic schema before using specific parameters.
 
-Chi-square nhạy với kích thước mẫu. Một chênh lệch nhỏ có thể có ý nghĩa thống kê ở tập rất lớn nhưng không nhất thiết có giá trị nghiệp vụ.
+Chi-square is sensitive to sample size. A small difference can be statistically significant in a very large dataset without having practical business value.
 
 ### 7.3. Mutual information
 
-Mutual information đo mức độ thông tin mà sự xuất hiện của term cung cấp về việc document thuộc foreground hay background. Nó hữu ích khi muốn xem term nào gắn với membership của nhóm.
+Mutual information measures how much information the occurrence of a term provides about whether a document belongs to the foreground or background. It is useful for examining which terms are tied to group membership.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -488,42 +488,42 @@ Ví dụ:
 }
 ~~~
 
-Không nhầm mutual information với “term quan trọng nhất” theo mọi mục tiêu. Kết quả vẫn phụ thuộc corpus, sample size, cách lọc và lựa chọn positive/negative association.
+Do not confuse mutual information with "the most important term" for every goal. Results still depend on corpus, sample size, filtering, and positive/negative association choices.
 
-### 7.4. Các heuristic khác
+### 7.4. Other heuristics
 
-Elasticsearch có thể cung cấp thêm heuristic như gnd, percentage và script_heuristic tùy phiên bản. Chúng dựa trên cách tính và giả định khác nhau. Nếu sử dụng heuristic khác JLH:
+Elasticsearch may provide additional heuristics such as `gnd`, `percentage`, and `script_heuristic` depending on version. They rely on different formulas and assumptions. If using a heuristic other than JLH:
 
-1. Đọc tài liệu đúng phiên bản Elasticsearch.
-2. Chạy cùng foreground/background và cùng min_doc_count.
-3. So sánh top terms và độ ổn định qua các sample.
-4. Đánh giá bằng người hiểu nghiệp vụ hoặc nhãn kiểm chứng.
-5. Không chuyển ngưỡng score từ heuristic này sang heuristic khác.
+1. Consult the documentation for your exact Elasticsearch version.
+2. Run with the same foreground/background and `min_doc_count`.
+3. Compare top terms and stability across samples.
+4. Evaluate with domain experts or labeled validation sets.
+5. Do not transfer score thresholds from one heuristic to another.
 
-### 7.5. Chọn heuristic theo câu hỏi
+### 7.5. Choosing a heuristic by question
 
-| Mục tiêu | Cách tiếp cận |
+| Goal | Approach |
 |---|---|
-| Tìm term nổi bật theo hành vi mặc định | Bắt đầu với JLH |
-| Phân tích liên hệ theo bảng tần suất | Thử chi-square |
-| Đo thông tin về membership của nhóm | Thử mutual information |
-| Muốn công thức chuyên biệt | Chỉ dùng script heuristic khi có lý do và kiểm soát hiệu năng |
+| Find notable terms using default behavior | Start with JLH |
+| Analyze association via contingency tables | Try chi-square |
+| Measure information about group membership | Try mutual information |
+| Need a specialized custom formula | Use `script_heuristic` only with justification and performance checks |
 
-Không có heuristic tốt nhất cho mọi dữ liệu. Hãy coi heuristic là một lựa chọn mô hình thống kê cần được đánh giá, không phải một tham số trang trí.
+There is no single best heuristic for all data. Treat the heuristic as a statistical modeling choice to be evaluated, not a decorative parameter.
 
-## 8. Điều chỉnh size, shard_size và ngưỡng đếm
+## 8. Tuning size, shard_size, and count thresholds
 
-significant_terms là distributed aggregation. Mỗi shard tìm các term candidate cục bộ, gửi candidate lên coordinator, sau đó coordinator tổng hợp và chọn bucket cuối.
+`significant_terms` is a distributed aggregation. Each shard finds local candidate terms, sends candidates to the coordinating node, and the coordinator merges them and selects the final buckets.
 
 ### 8.1. size
 
-size là số bucket tối đa trả về cuối cùng. Ví dụ size: 10 yêu cầu 10 term nổi bật nhất theo heuristic.
+`size` is the maximum number of final buckets returned. For example, `size: 10` requests the top 10 most significant terms according to the heuristic.
 
-Không đặt size quá lớn nếu dashboard chỉ hiển thị top 10 hoặc top 20. Nhiều bucket làm tăng response, memory và công việc tổng hợp.
+Do not set `size` excessively large if the dashboard only displays the top 10 or top 20. More buckets increase response size, memory, and merging work.
 
 ### 8.2. shard_size
 
-shard_size điều khiển số candidate term mỗi shard gửi lên coordinator. Nó thường được đặt lớn hơn size để giảm nguy cơ term quan trọng bị loại ở giai đoạn shard-local.
+`shard_size` controls how many candidate terms each shard sends to the coordinator. It is usually set larger than `size` to reduce the risk of important terms being pruned during the shard-local phase.
 
 ~~~http
 GET /catalog-products/_search
@@ -546,13 +546,13 @@ GET /catalog-products/_search
 }
 ~~~
 
-Tăng shard_size có thể cải thiện khả năng thu thập candidate nhưng tăng dữ liệu trung gian và memory ở coordinator. Không có giá trị tối ưu chung; đo theo số shard, cardinality và phân bố term.
+Increasing `shard_size` can improve candidate recall, at the cost of more intermediate data and coordinator memory. There is no universal optimal value; measure based on shard count, cardinality, and term distribution.
 
 ### 8.3. min_doc_count
 
-min_doc_count là số document tối thiểu trong foreground để bucket được xem xét/trả về. Nó giúp loại term quá hiếm hoặc nhiễu.
+`min_doc_count` is the minimum number of foreground documents required for a bucket to be considered/returned. It helps filter out overly rare terms or noise.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -564,31 +564,31 @@ Ví dụ:
 }
 ~~~
 
-Đặt ngưỡng quá cao có thể bỏ lỡ term đặc trưng trong nhóm nhỏ. Đặt quá thấp có thể làm kết quả bị chi phối bởi term chỉ xuất hiện một vài lần.
+Setting the threshold too high can miss characteristic terms in small groups. Setting it too low can let results be dominated by terms appearing only a couple of times.
 
 ### 8.4. shard_min_doc_count
 
-shard_min_doc_count đặt ngưỡng candidate ở cấp shard. Nếu quá cao, một term hiếm trong từng shard có thể bị loại trước khi coordinator cộng gộp số liệu, dù tổng count trên toàn cluster đáng kể.
+`shard_min_doc_count` sets the candidate threshold at the shard level. If set too high, a term that is rare on each individual shard can be dropped before the coordinator sums counts, even if its cluster-wide count is substantial.
 
-Với dữ liệu phân bố không đều, hãy bắt đầu thận trọng và chỉ tăng sau khi quan sát cardinality, shard distribution và chất lượng kết quả. Đừng nhầm tham số này với min_doc_count áp dụng trên kết quả đã tổng hợp.
+With unevenly distributed data, start conservatively and only increase it after observing cardinality, shard distribution, and result quality. Do not confuse this parameter with `min_doc_count`, which applies to merged results.
 
-### 8.5. Quy trình tuning
+### 8.5. Tuning workflow
 
-1. Chọn foreground/background có ý nghĩa.
-2. Bắt đầu với size nhỏ theo nhu cầu giao diện.
-3. Đặt min_doc_count đủ loại nhiễu nhưng không loại term hiếm quan trọng.
-4. Benchmark với shard_size tăng dần.
-5. Kiểm tra term có bị mất do shard-local pruning không.
-6. Đo latency, heap, response size và độ ổn định top terms.
-7. Lưu cấu hình cùng phiên bản Elasticsearch và corpus dùng để đánh giá.
+1. Choose a meaningful foreground and background.
+2. Start with a small `size` matching UI requirements.
+3. Set `min_doc_count` high enough to drop noise without dropping important rare terms.
+4. Benchmark with progressively larger `shard_size`.
+5. Check whether terms are lost due to shard-local pruning.
+6. Measure latency, heap, response size, and top-term stability.
+7. Record the configuration alongside the Elasticsearch version and evaluation corpus.
 
-## 9. background_filter: chọn đúng corpus tham chiếu
+## 9. background_filter: choosing the right reference corpus
 
-Một trong các lỗi phân tích thường gặp là dùng background không phù hợp.
+One of the most common analytical mistakes is using an inappropriate background.
 
-Ví dụ ta phân tích phản hồi tiêu cực trong tenant tenant-a. Nếu foreground chỉ gồm phản hồi của tenant A nhưng background là mọi tenant, kết quả có thể phản ánh khác biệt giữa tenant hơn là chủ đề của phản hồi tiêu cực.
+Suppose you analyze negative feedback in `tenant-a`. If the foreground contains only feedback from tenant A, while the background includes all tenants, results may reflect differences between tenants rather than topics specific to negative feedback.
 
-Thiết kế:
+Design:
 
 ~~~http
 GET /customer-feedback/_search
@@ -618,27 +618,27 @@ GET /customer-feedback/_search
 }
 ~~~
 
-Foreground là phản hồi điểm thấp của tenant A. Background là mọi document tenant A. Như vậy ta hỏi “chủ đề nào nổi bật trong phản hồi điểm thấp so với toàn bộ phản hồi của tenant A?”.
+The foreground is low-rated feedback for tenant A. The background is all documents for tenant A. Thus we ask: "Which topics stand out in low-rated feedback compared to all feedback of tenant A?"
 
-### 9.1. Background filter không thay thế query filter
+### 9.1. Background filter does not replace query filter
 
-- Query filter xác định foreground và cũng giới hạn hits.
-- background_filter xác định corpus tham chiếu cho significance calculation.
-- post_filter chỉ lọc hits sau khi aggregation đã chạy.
+- Query filter defines the foreground and also restricts hits.
+- `background_filter` defines the reference corpus for the significance calculation.
+- `post_filter` only filters hits after aggregations have run.
 
-Ba cơ chế có mục tiêu khác nhau. Không dùng background filter để giới hạn dữ liệu được trả trong hits hoặc để thực hiện authorization.
+The three mechanisms have different purposes. Never use `background_filter` to restrict data returned in hits or to enforce authorization.
 
-### 9.2. Chọn corpus có thể làm thay đổi kết luận
+### 9.2. Corpus selection can change conclusions
 
-Một tag nổi bật khi so với toàn catalog có thể không còn nổi bật khi so với riêng nhóm active products. Cả hai kết quả đều có thể đúng, vì chúng trả lời hai câu hỏi khác nhau.
+A tag that is notable relative to the entire catalog may no longer be notable relative to active products alone. Both results can be valid because they answer two different questions.
 
-Trong dashboard, hãy ghi rõ nhãn corpus: “nổi bật so với toàn catalog”, “nổi bật so với sản phẩm active” hoặc “nổi bật so với phản hồi cùng tenant”. Đừng hiển thị score mà không giải thích tập tham chiếu.
+In dashboards, explicitly label the corpus: "notable vs. entire catalog", "notable vs. active products", or "notable vs. same-tenant feedback". Never show scores without explaining the reference set.
 
-## 10. Nested aggregation: phân tích sâu các term nổi bật
+## 10. Nested sub-aggregations: deeper analysis of notable terms
 
-Có thể đặt sub-aggregation dưới bucket significant term để phân tích thêm document chứa từng term.
+You can place sub-aggregations under `significant_terms` buckets to further analyze the documents containing each term.
 
-Ví dụ, tìm tag nổi bật trong audio rồi tính giá trung bình và phân bố category:
+For example, find notable tags in `audio`, then compute average price and brand distribution:
 
 ~~~http
 GET /catalog-significance-lab/_search
@@ -682,21 +682,21 @@ GET /catalog-significance-lab/_search
 }
 ~~~
 
-Mỗi significant term tạo một bucket chứa document có term đó. Sub-aggregation tính metric và top brand trên tập document tương ứng.
+Each significant term creates a bucket containing documents with that term. Sub-aggregations compute metrics and top brands over that document subset.
 
-Lưu ý: các sub-aggregation này mô tả document trong bucket; chúng không tự động tính significance lần thứ hai. average_price cũng không có nghĩa term gây ra mức giá đó. Đây là mô tả tương quan của tập document.
+Note: these sub-aggregations describe documents inside the bucket; they do not automatically compute a second-level significance. `average_price` also does not imply the term causes that price level. It is a correlational description of the document subset.
 
-### 10.1. Nested document và nested field
+### 10.1. Nested documents and nested fields
 
-Không giả định significant_terms có thể chạy trực tiếp trên mọi field bên trong nested document. Khả năng hỗ trợ phụ thuộc loại aggregation và phiên bản Elasticsearch; hãy kiểm tra compatibility trước khi thiết kế query. Nếu cần phân tích chủ đề của từng review, một lựa chọn dễ kiểm soát là lập chỉ mục mỗi review thành document độc lập với product_id/tenant_id làm field liên kết. Khi đó foreground/background được xác định rõ ở cấp review và significant_terms có thể phân tích field keyword của review.
+Do not assume `significant_terms` can run directly on every field inside a nested document. Support depends on the aggregation type and Elasticsearch version; check compatibility before designing the query. If you need to analyze topics of individual reviews, a more controllable option is indexing each review as an independent document with `product_id`/`tenant_id` as linking fields. Then foreground/background are cleanly defined at the review level, and `significant_terms` can analyze the review's keyword field.
 
-Object array thông thường cũng không tự động có semantics nested. Chỉ khai báo mapping type nested khi cần bảo toàn quan hệ giữa các field trong từng phần tử. Nếu mô hình hiện tại dùng nested, cân nhắc transform/denormalize dữ liệu phân tích sang index riêng thay vì mặc định lồng significant_terms vào nested aggregation.
+Regular object arrays also do not automatically have nested semantics. Only declare `nested` mapping when element-level correlation must be preserved. If your current model uses `nested`, consider transforming or denormalizing analytics data into a separate index instead of automatically nesting `significant_terms` inside a `nested` aggregation.
 
-## 11. Include, exclude và kiểm soát candidate terms
+## 11. Include, exclude, and controlling candidate terms
 
-Có thể giới hạn các term được xem xét bằng include hoặc exclude theo khả năng hỗ trợ của phiên bản và kiểu field.
+You can restrict considered terms using `include` or `exclude` depending on version and field type support.
 
-Ví dụ chỉ xét một nhóm tag đã được định nghĩa:
+Example considering only a predefined set of tags:
 
 ~~~http
 GET /catalog-significance-lab/_search
@@ -725,23 +725,23 @@ GET /catalog-significance-lab/_search
 }
 ~~~
 
-include/exclude giới hạn candidate term của aggregation. Chúng không phải authorization và không thay thế filter trên document. Nếu cần cách ly tenant, phải lọc document ở query/backend và xác định background corpus an toàn.
+`include`/`exclude` restrict aggregation candidate terms. They are not authorization and do not replace document-level filters. If tenant isolation is required, filter documents in the query/backend and ensure a safe background corpus.
 
-Có thể dùng regex include/exclude trong những trường hợp phù hợp, nhưng regex rộng trên field cardinality cao có thể làm tăng chi phí. Chỉ thêm sau khi benchmark.
+Regex `include`/`exclude` can be used in appropriate cases, though broad regexes on high-cardinality fields can raise costs. Add them only after benchmarking.
 
-## 12. significant_terms và significant_text
+## 12. significant_terms and significant_text
 
-Hai aggregation liên quan nhưng dành cho dạng dữ liệu khác nhau.
+Two related aggregations designed for different data types:
 
-| Tiêu chí | significant_terms | significant_text |
+| Criterion | `significant_terms` | `significant_text` |
 |---|---|---|
-| Field | Field chứa term/value có thể phân nhóm, thường là keyword | Field text đã được phân tích token |
-| Mục tiêu | Tag, category, mã, nhãn | Từ/chủ đề nổi bật trong nội dung tự nhiên |
-| Tokenization | Dùng term đã được index | Phân tích text thành token |
-| Duplicate text | Không tự giải quyết vấn đề nội dung lặp theo cùng cách significant_text | Có filter_duplicate_text trong các phiên bản hỗ trợ |
-| Chi phí | Thường phù hợp field có cardinality kiểm soát | Có thể tốn CPU/memory hơn do xử lý text |
+| Field | Groupable term/value field, typically `keyword` | Tokenized `text` field |
+| Purpose | Tags, categories, codes, labels | Notable words/topics in free-form text |
+| Tokenization | Uses indexed terms | Analyzes text into tokens |
+| Duplicate text | Does not handle repeated content the same way as `significant_text` | Offers `filter_duplicate_text` in supported versions |
+| Cost | Typically suited to controlled-cardinality fields | Can consume more CPU/memory due to text processing |
 
-Ví dụ significant text:
+Example `significant_text`:
 
 ~~~http
 GET /customer-feedback/_search
@@ -766,19 +766,19 @@ GET /customer-feedback/_search
 }
 ~~~
 
-significant_text có thể hữu ích khi muốn tìm từ xuất hiện nổi bật trong phản hồi điểm thấp so với các phản hồi khác. Vì nó phải xử lý nội dung text, chi phí có thể cao. Cần giới hạn foreground, chọn field hợp lý và đánh giá memory/latency.
+`significant_text` is helpful when looking for notable words in low-rated feedback compared to other feedback. Because it processes text content, its cost can be high. Limit the foreground, choose fields carefully, and evaluate memory/latency.
 
-### 12.1. Duplicate text và nội dung template
+### 12.1. Duplicate text and boilerplate templates
 
-Nếu hàng nghìn document có cùng một đoạn template như “Cảm ơn bạn đã mua hàng”, từ trong template có thể chi phối thống kê. filter_duplicate_text giúp giảm ảnh hưởng của nội dung trùng lặp trong significant_text theo semantics của phiên bản.
+If thousands of documents contain the same boilerplate phrase such as "Thank you for your purchase", words from the template can dominate statistics. `filter_duplicate_text` helps reduce the impact of duplicate content in `significant_text` according to version semantics.
 
-Nó không thay thế chuẩn hóa dữ liệu. Nếu nội dung template có thể tách khỏi nội dung người dùng, tốt hơn nên lưu field riêng và chỉ phân tích phần văn bản có giá trị.
+It does not replace data normalization. If template text can be separated from user-written content, it is better to store it in a separate field and analyze only the meaningful text field.
 
-## 13. post_filter, query scope và aggregation scope
+## 13. post_filter, query scope, and aggregation scope
 
-Aggregation xử lý document phù hợp với query cấp cao nhất. post_filter chỉ lọc hits sau khi aggregation được tính.
+Aggregations process documents matching the top-level query. `post_filter` only filters hits after aggregations have been computed.
 
-Ví dụ muốn hiển thị tag nổi bật của tất cả sản phẩm active, nhưng hits chỉ hiện category audio:
+Suppose you want notable tags across all active products, while hits only show the `audio` category:
 
 ~~~http
 GET /catalog-significance-lab/_search
@@ -805,97 +805,97 @@ GET /catalog-significance-lab/_search
 }
 ~~~
 
-Ở đây significant terms được tính trên sản phẩm active thuộc mọi category. Hits mới bị lọc thành audio.
+Here `significant_terms` is computed over active products across all categories. Only hits are filtered to `audio`.
 
-Nếu mục tiêu là tìm tag nổi bật trong audio, phải đưa category vào query. Nếu muốn aggregation so sánh audio với toàn active catalog, query foreground là audio active và background set có thể là toàn active catalog qua background_filter hoặc default phù hợp.
+If the goal is finding notable tags within `audio`, place `category` in the `query`. If you want the aggregation to compare `audio` against the entire active catalog, put active `audio` in the foreground query and set the background to the active catalog via `background_filter` or an appropriate default.
 
-Không dùng post_filter hay background_filter như ranh giới bảo mật. Authorization phải được áp dụng server-side cho cả document foreground, corpus background và dữ liệu aggregation có thể tiết lộ.
+Never use `post_filter` or `background_filter` as security boundaries. Authorization must be enforced server-side for foreground documents, the background corpus, and any data aggregations might expose.
 
-## 14. Diễn giải kết quả: significance không phải causal inference
+## 14. Interpreting results: significance is not causal inference
 
-Significant terms có thể phát hiện mối liên hệ giữa term và một tập document. Nó không chứng minh term gây ra đặc tính của tập.
+`significant_terms` can uncover associations between a term and a document set. It does not prove the term causes the set's characteristics.
 
-Ví dụ:
+Examples:
 
-- Tag noise_cancelling nổi bật trong nhóm audio không chứng minh tag đó làm sản phẩm bán chạy.
-- Từ “lỗi thanh toán” nổi bật trong ticket chưa chứng minh một release cụ thể gây lỗi.
-- Chủ đề “giao hàng chậm” nổi bật trong review điểm thấp chưa chứng minh toàn bộ đơn hàng giao chậm.
+- The tag `noise_cancelling` standing out in `audio` does not prove that tag makes products sell well.
+- The phrase "payment error" standing out in tickets does not prove a specific release caused the error.
+- The topic "slow delivery" standing out in low-rated reviews does not prove all orders are delivered slowly.
 
-Cần xem xét:
+Consider:
 
-1. **Sample size:** foreground có đủ document không?
-2. **Base rate:** term có phổ biến trong background không?
-3. **Selection bias:** query foreground có vô tình chọn nhóm đặc biệt?
-4. **Confounders:** category, tenant, region, thời gian hoặc campaign có ảnh hưởng?
-5. **Duplicate data:** nội dung lặp có làm term nổi bật giả tạo?
-6. **Multiple comparisons:** thử quá nhiều term/segment có thể tạo kết quả nổi bật tình cờ.
-7. **Stability:** term có còn nổi bật khi thay đổi thời gian hoặc sample không?
+1. **Sample size:** does the foreground have enough documents?
+2. **Base rate:** how common is the term in the background?
+3. **Selection bias:** did the foreground query accidentally select a special subset?
+4. **Confounders:** do category, tenant, region, time, or campaigns influence the result?
+5. **Duplicate data:** is repeated content artificially inflating a term's significance?
+6. **Multiple comparisons:** testing too many terms/segments can yield notable terms by chance.
+7. **Stability:** does the term remain notable when varying time windows or samples?
 
-Dùng significant terms để tạo giả thuyết và khám phá dữ liệu. Xác nhận bằng phân tích bổ sung, dashboard, cohort hoặc thí nghiệm khi cần kết luận nhân quả.
+Use `significant_terms` for hypothesis generation and data exploration. Validate with additional analysis, dashboards, cohorts, or experiments when causal conclusions are needed.
 
-## 15. Hiệu năng và vận hành
+## 15. Performance and operations
 
-### 15.1. Giới hạn foreground
+### 15.1. Bounding the foreground
 
-Foreground quá rộng làm phép so sánh ít ý nghĩa và có thể tốn tài nguyên. Hãy lọc theo category, status, tenant, thời gian hoặc loại sự kiện sao cho phù hợp câu hỏi.
+An overly broad foreground makes comparisons less meaningful and can be expensive. Filter by category, status, tenant, time range, or event type to match the question.
 
-Không lọc quá chặt đến mức sample còn vài document. Một nhóm rất nhỏ có thể tạo term nổi bật không ổn định.
+Do not filter so tightly that the sample drops to just a few documents. A tiny group can produce unstable notable terms.
 
-### 15.2. Chọn field và cardinality
+### 15.2. Field selection and cardinality
 
-- Dùng keyword cho tag/category/brand đã chuẩn hóa.
-- Tránh field có cardinality quá cao nếu không có mục tiêu rõ.
-- Dùng significant_text khi thực sự cần phân tích text đã token hóa.
-- Dùng include/exclude để giới hạn miền term khi có danh sách nghiệp vụ.
-- Tránh bật fielddata cho text chỉ để chạy aggregation.
+- Use `keyword` for standardized tags, categories, and brands.
+- Avoid very high-cardinality fields without a clear purpose.
+- Use `significant_text` when tokenized text analysis is truly needed.
+- Use `include`/`exclude` to constrain the term domain when a business list exists.
+- Avoid enabling `fielddata` on `text` just to run aggregations.
 
-### 15.3. Distributed execution và shard size
+### 15.3. Distributed execution and shard size
 
-Mỗi shard tạo candidate cục bộ. Nếu term phân bố rải rác và không đứng đầu ở shard nào, shard_size quá nhỏ có thể khiến nó không được gửi lên coordinator.
+Each shard generates local candidates. If a term is spread thinly and does not top any individual shard, too small a `shard_size` can keep it from reaching the coordinator.
 
-Điều chỉnh shard_size cần cân bằng recall của candidate term với dữ liệu trung gian. shard_min_doc_count cao có thể loại term hiếm ở từng shard. Hãy benchmark trên dữ liệu phân bố giống production.
+Tuning `shard_size` balances candidate term recall against intermediate data transfer. A high `shard_min_doc_count` can drop rare terms on each shard. Benchmark on data distributed similarly to production.
 
-### 15.4. Cache và request
+### 15.4. Caching and requests
 
-Không giả định significant terms luôn được cache. Cache phụ thuộc query, segment, request và cơ chế cache của Elasticsearch. Query có corpus background khác nhau, thời gian thay đổi hoặc filter khác nhau có thể có hành vi cache khác.
+Do not assume `significant_terms` is always cached. Caching depends on queries, segments, request structure, and Elasticsearch cache mechanisms. Queries with changing background corpora, moving time windows, or varying filters can exhibit different caching behavior.
 
-Theo dõi:
+Monitor:
 
 - Search latency P50/P95/P99.
-- CPU, heap, GC và search thread pool.
-- Số shard tham gia.
-- Cardinality của field và số candidate term.
-- size, shard_size, min_doc_count.
-- Foreground/background document count.
-- Timeout, shard failures và kích thước response.
+- CPU, heap, GC, and search thread pools.
+- Number of shards involved.
+- Field cardinality and candidate term counts.
+- `size`, `shard_size`, `min_doc_count`.
+- Foreground and background document counts.
+- Timeouts, shard failures, and response sizes.
 
-Dùng Profile API có kiểm soát để điều tra query; profiling có overhead và không thay thế benchmark end-to-end.
+Use the Profile API sparingly to investigate queries; profiling incurs overhead and does not replace end-to-end benchmarks.
 
-### 15.5. Giới hạn số bucket
+### 15.5. Limiting bucket counts
 
-Giữ size vừa đủ với giao diện. Sub-aggregation nhiều tầng có thể nhân số bucket và tăng memory. Nếu cần duyệt một số lượng lớn term theo trang, đánh giá composite aggregation hoặc một pipeline phân tích offline thay vì trả hàng chục nghìn significant buckets trong một request.
+Keep `size` aligned with UI needs. Multi-level sub-aggregations multiply bucket counts and memory usage. If you need to paginate through a large number of terms, evaluate `composite` aggregation or an offline analytics pipeline instead of returning tens of thousands of significant buckets in one request.
 
-## 16. Bảo mật và đa tenant
+## 16. Security and multi-tenancy
 
-Significant terms có thể tiết lộ nội dung hoặc xu hướng của nhóm document, ngay cả khi không trả _source. Ví dụ một term rất hiếm trong foreground có thể làm lộ một chiến dịch, sản phẩm hoặc sự kiện nội bộ.
+Significant terms can reveal the content or trends of a document group even without returning `_source`. For example, a very rare foreground term can expose an internal campaign, product, or incident.
 
-Với multi-tenant:
+For multi-tenant systems:
 
-- Backend lấy tenant từ security context đã xác thực.
-- Foreground query luôn giới hạn đúng tenant.
-- Background corpus cũng phải được giới hạn theo cùng tenant nếu mục tiêu là so sánh trong tenant.
-- Không cho client tự truyền background_filter tùy ý để mở rộng corpus.
-- Kiểm tra quyền trên endpoint aggregation giống endpoint search.
-- Cân nhắc ngưỡng sample tối thiểu trước khi hiển thị term hiếm.
-- Không log nội dung nhạy cảm hoặc query có dữ liệu cá nhân.
+- The backend retrieves the tenant from an authenticated security context.
+- The foreground query always restricts to the right tenant.
+- The background corpus must also be restricted to the same tenant when comparing within a tenant.
+- Never allow clients to pass arbitrary `background_filter` clauses to broaden the corpus.
+- Enforce permissions on aggregation endpoints just like search endpoints.
+- Consider a minimum sample threshold before surfacing rare terms.
+- Do not log sensitive contents or queries containing personal data.
 
-Một aggregation không trả document cụ thể vẫn có thể tiết lộ thông tin qua số lượng hoặc term hiếm. Cần đánh giá rủi ro suy luận theo ngữ cảnh dữ liệu và quyền truy cập.
+An aggregation that returns no specific documents can still leak information through counts or rare terms. Assess inference risk based on data sensitivity and access controls.
 
-## 17. Java và Spring Boot
+## 17. Java and Spring Boot
 
-### 17.1. Gửi aggregation bằng Java HttpClient và Jackson
+### 17.1. Sending aggregations with Java HttpClient and Jackson
 
-Ví dụ dùng Jackson để serialize Query DSL, tránh nối chuỗi JSON thủ công:
+Example using Jackson to serialize Query DSL, avoiding manual JSON string concatenation:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -972,9 +972,9 @@ public class SignificantTermsClient {
 }
 ~~~
 
-Trong production, thêm TLS, timeout, credential từ secret manager, giới hạn query, xử lý timeout/shard failures và metrics. Tenant filter phải được tạo từ security context phía server, không lấy trực tiếp từ body của người dùng.
+In production, add TLS, timeouts, credentials from a secret manager, query limits, timeout/shard-failure handling, and metrics. Tenant filters must be constructed from the server-side security context, not taken directly from a user request body.
 
-### 17.2. Đọc bucket bằng Jackson
+### 17.2. Reading buckets with Jackson
 
 ~~~java
 JsonNode root = mapper.readTree(responseBody);
@@ -989,15 +989,15 @@ for (JsonNode bucket : buckets) {
     long backgroundCount = bucket.path("bg_count").asLong();
     double significance = bucket.path("score").asDouble();
 
-    // Map vào DTO phục vụ dashboard hoặc bước phân tích tiếp theo.
+    // Map into a DTO for dashboards or downstream analysis.
 }
 ~~~
 
-Không đặt tên trường DTO là probability cho score. Dùng tên như significanceScore để tránh người đọc hiểu nhầm đây là xác suất.
+Do not name the DTO field `probability` for the score. Use a name like `significanceScore` so readers do not mistake it for a probability.
 
 ### 17.3. Spring Data Elasticsearch
 
-Spring Data Elasticsearch hỗ trợ native aggregation thông qua NativeQuery và ElasticsearchOperations. Ví dụ cấu trúc builder minh họa:
+Spring Data Elasticsearch supports native aggregations via `NativeQuery` and `ElasticsearchOperations`. Illustrative builder structure:
 
 ~~~java
 NativeQuery query = NativeQuery.builder()
@@ -1034,94 +1034,94 @@ SearchHits<ProductDocument> result =
     operations.search(query, ProductDocument.class);
 ~~~
 
-Tên builder và cách truy xuất aggregation response phụ thuộc phiên bản Spring Data Elasticsearch và Elasticsearch Java API Client. Kiểm tra dependency thực tế; nếu DSL cần background_filter hoặc heuristic nâng cao mà builder chưa thuận tiện, có thể dùng raw JSON/Java API Client tương ứng với phiên bản.
+Builder names and how aggregation responses are accessed depend on the Spring Data Elasticsearch and Elasticsearch Java API Client versions. Check your actual dependencies; if the DSL needs `background_filter` or advanced heuristics that the builder does not expose cleanly, use raw JSON or the corresponding Java API Client version.
 
-## 18. Lỗi thường gặp và cách khắc phục
+## 18. Common mistakes and fixes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng terms nhưng mong tìm term nổi bật tương đối | Chỉ thấy term có count lớn | Dùng significant_terms |
-| Không hiểu foreground/background | Diễn giải score sai corpus | Ghi rõ hai tập document |
-| Background không cùng ngữ cảnh | Kết quả phản ánh khác biệt tenant/status thay vì nhóm cần phân tích | Dùng background_filter hợp lý |
-| Foreground không nằm trong background | So sánh khó diễn giải | Đồng bộ điều kiện chung |
-| Dùng doc_count như số lần xuất hiện chuỗi | Đếm sai multi-valued documents | Hiểu count theo document |
-| Coi score là xác suất hoặc p-value | Kết luận thống kê sai | Gọi đúng là significance score |
-| Chỉ nhìn score mà bỏ qua sample size | Term hiếm có thể bị thổi phồng | Dùng min_doc_count và đánh giá ổn định |
-| Đặt min_doc_count quá cao | Mất term đặc trưng ít gặp | Tuning theo kích thước foreground |
-| Đặt shard_min_doc_count quá cao | Candidate bị loại tại shard | Đặt thận trọng, kiểm tra shard distribution |
-| shard_size quá nhỏ | Bỏ lỡ candidate quan trọng | Tăng có kiểm soát và benchmark |
-| Dùng field text trực tiếp cho tag aggregation | Tokenization/fielddata không phù hợp | Dùng keyword hoặc significant_text |
-| Bật fielddata tùy tiện | Tăng heap | Dùng multi-field keyword |
-| Dùng significant_text trên corpus quá lớn | CPU/memory tăng mạnh | Giới hạn foreground và kiểm soát duplicate |
-| Không hiểu background_filter | Thay corpus tham chiếu ngoài ý muốn | Ghi rõ phạm vi so sánh |
-| Dùng post_filter để lọc aggregation | Aggregation vẫn tính trên tập rộng | Đặt điều kiện vào query |
-| Dùng aggregation thay authorization | Có thể lộ term/số liệu tenant khác | Backend áp dụng quyền cho cả foreground/background |
-| Suy ra quan hệ nhân quả từ significant term | Quyết định nghiệp vụ thiếu căn cứ | Kiểm chứng bằng phân tích/thí nghiệm khác |
+| Using `terms` when looking for relatively notable terms | Only surfaces high-count terms | Use `significant_terms` |
+| Not understanding foreground/background | Misinterpreting scores against the wrong corpus | Explicitly define both document sets |
+| Mismatched background context | Results reflect tenant/status differences instead of the target group | Apply an appropriate `background_filter` |
+| Foreground not a subset of background | Hard-to-interpret comparisons | Align shared conditions |
+| Treating `doc_count` as string occurrence count | Miscounts multi-valued documents | Interpret count per document |
+| Treating `score` as a probability or p-value | Invalid statistical conclusions | Call it a significance score |
+| Looking only at `score` and ignoring sample size | Rare terms get inflated | Use `min_doc_count` and assess stability |
+| Setting `min_doc_count` too high | Loses characteristic low-frequency terms | Tune relative to foreground size |
+| Setting `shard_min_doc_count` too high | Candidates pruned at the shard level | Set conservatively and check shard distribution |
+| `shard_size` too small | Misses important candidates | Increase carefully and benchmark |
+| Using a `text` field directly for tag aggregation | Inappropriate tokenization/fielddata | Use `keyword` or `significant_text` |
+| Enabling `fielddata` casually | High heap consumption | Use a `keyword` multi-field |
+| Running `significant_text` on an overly large corpus | High CPU/memory spike | Bound foreground and control duplicates |
+| Misunderstanding `background_filter` | Changes reference corpus unintentionally | Document the comparison scope |
+| Using `post_filter` to filter aggregations | Aggregations still run on the broader set | Put conditions in `query` |
+| Using aggregations instead of authorization | Can leak terms/counts from other tenants | Enforce backend permissions on both foreground and background |
+| Inferring causality from a significant term | Unfounded business decisions | Verify with separate analysis or experiments |
 
-## 19. Bài tập thực hành
+## 19. Practice exercises
 
-### Bài 1 — terms và significant_terms
+### Exercise 1 — terms and significant_terms
 
-Trên catalog có ít nhất 10.000 sản phẩm, chạy hai aggregation với foreground category audio. So sánh top 10 tag theo count và top 10 tag theo significance. Giải thích tại sao hai danh sách khác nhau.
+On a catalog with at least 10,000 products, run both aggregations with foreground `category=audio`. Compare the top 10 tags by count and top 10 tags by significance. Explain why the two lists differ.
 
-### Bài 2 — Thay đổi background
+### Exercise 2 — Changing the background
 
-Chạy foreground audio active với ba corpus:
-- Toàn bộ index.
-- Chỉ sản phẩm active.
-- Chỉ sản phẩm thuộc cùng tenant.
+Run the active audio foreground against three corpora:
+- The entire index.
+- Active products only.
+- Products belonging to the same tenant only.
 
-Ghi lại term, doc_count, bg_count, score và giải thích thay đổi.
+Record `term`, `doc_count`, `bg_count`, and `score`, and explain the changes.
 
-### Bài 3 — Heuristic
+### Exercise 3 — Heuristics
 
-So sánh JLH mặc định, chi-square và mutual information trên cùng dataset. Quan sát term nào ổn định, term nào thay đổi thứ hạng. Không diễn giải score của heuristic khác nhau trên cùng một thang đo.
+Compare default JLH, chi-square, and mutual information on the same dataset. Observe which terms stay stable and which change rank. Do not interpret scores from different heuristics on the same scale.
 
-### Bài 4 — Sample size và ngưỡng
+### Exercise 4 — Sample size and thresholds
 
-Chạy foreground có 20, 100, 1.000 và 10.000 document. Thử min_doc_count 1, 2, 5 và 10. Xác định lúc nào kết quả trở nên ổn định hơn và term hiếm nào bị loại.
+Run foregrounds of 20, 100, 1,000, and 10,000 documents. Try `min_doc_count` values of 1, 2, 5, and 10. Identify when results stabilize and which rare terms are filtered out.
 
-### Bài 5 — Shard candidate
+### Exercise 5 — Shard candidates
 
-Tạo index 1, 3 và 5 primary shard với dữ liệu phân bố đều và lệch. Thử shard_size khác nhau. Đo latency, memory và mức ổn định của top terms.
+Create indices with 1, 3, and 5 primary shards with uniform and skewed data distributions. Test different `shard_size` values. Measure latency, memory, and top-term stability.
 
-### Bài 6 — Sub-aggregation
+### Exercise 6 — Sub-aggregations
 
-Tìm tag nổi bật trong audio, sau đó tính giá trung bình, rating trung bình và top brand của từng tag. Giải thích vì sao metric trong bucket không chứng minh tag gây ra giá/rating.
+Find notable tags in `audio`, then compute average price, average rating, and top brands for each tag. Explain why metrics inside a bucket do not prove the tag causes the price or rating.
 
-### Bài 7 — Significant text
+### Exercise 7 — Significant text
 
-Tạo tập feedback có comment text, rating và tenant. Dùng significant_text trên comment để tìm từ nổi bật trong phản hồi rating thấp. So sánh filter_duplicate_text bật/tắt và đo chi phí.
+Create a feedback dataset with comment text, rating, and tenant. Use `significant_text` on comments to find notable words in low-rated feedback. Compare `filter_duplicate_text` enabled vs. disabled and measure cost.
 
-### Bài 8 — Multi-tenant
+### Exercise 8 — Multi-tenant
 
-Thiết kế endpoint significant terms cho tenant hiện tại. Đảm bảo backend tạo foreground query và background filter từ security context; thử sửa tenant ID ở request client và xác nhận không thể đọc dữ liệu tenant khác.
+Design a significant terms endpoint for the current tenant. Ensure the backend builds both the foreground query and background filter from the security context; test tampering with the tenant ID in the client request and confirm no other tenant's data can be read.
 
-### Bài 9 — Dashboard và diễn giải
+### Exercise 9 — Dashboard and interpretation
 
-Xây dựng dashboard hiển thị:
+Build a dashboard displaying:
 - Foreground document count.
 - Background document count.
-- Term, doc_count, bg_count, score.
-- Corpus tham chiếu và heuristic.
-- Ngưỡng min_doc_count.
+- Term, `doc_count`, `bg_count`, `score`.
+- Reference corpus and heuristic.
+- `min_doc_count` threshold.
 
-Viết ghi chú cho người dùng rằng significance score không phải xác suất hay bằng chứng nhân quả.
+Write a user note explaining that significance score is neither a probability nor proof of causation.
 
-## 20. Kiến thức cần ghi nhớ
+## 20. Key takeaways
 
-- significant_terms tìm term nổi bật trong foreground so với background; nó không đơn thuần chọn term có count cao.
-- Foreground thường do query cấp cao nhất xác định; background mặc định là corpus của index và có thể giới hạn bằng background_filter.
-- Foreground nên là tập con hợp lý của background để phép so sánh dễ diễn giải.
-- terms trả top value phổ biến; significant_terms trả term có mức độ nổi bật tương đối.
-- Bucket thường có key, doc_count, bg_count và score.
-- score phụ thuộc heuristic, không phải xác suất, p-value hay bằng chứng nhân quả.
-- JLH là heuristic mặc định phổ biến; chi-square và mutual information là các lựa chọn khác cần đánh giá theo câu hỏi và dữ liệu.
-- size giới hạn bucket cuối; shard_size điều khiển candidate từ shard; min_doc_count và shard_min_doc_count có vai trò ở các giai đoạn khác nhau.
-- Dùng keyword cho tag/category/mã; cân nhắc significant_text cho nội dung text đã token hóa.
-- Sub-aggregation mô tả document trong từng bucket, không tự chứng minh quan hệ nhân quả.
-- post_filter chỉ lọc hits sau aggregation; không dùng thay query filter hay authorization.
-- Chọn background cùng tenant/status/thời gian khi câu hỏi yêu cầu so sánh trong cùng ngữ cảnh.
-- Benchmark theo shard count, cardinality, sample size và workload; bảo vệ cả dữ liệu foreground lẫn background trong hệ thống multi-tenant.
+- `significant_terms` finds terms that are notable in the foreground relative to the background; it does not simply pick terms with high counts.
+- The foreground is usually defined by the top-level query; the default background is the index corpus and can be narrowed using `background_filter`.
+- The foreground should be a reasonable subset of the background so comparisons remain interpretable.
+- `terms` returns popular top values; `significant_terms` returns terms with relative significance.
+- Buckets typically contain `key`, `doc_count`, `bg_count`, and `score`.
+- `score` depends on the heuristic and is not a probability, p-value, or proof of causation.
+- JLH is the common default heuristic; chi-square and mutual information are alternatives to evaluate based on your question and data.
+- `size` limits final buckets; `shard_size` controls shard candidates; `min_doc_count` and `shard_min_doc_count` act at different stages.
+- Use `keyword` for tags/categories/codes; consider `significant_text` for tokenized text content.
+- Sub-aggregations describe documents inside each bucket and do not establish causality.
+- `post_filter` only filters hits after aggregations; do not use it in place of query filters or authorization.
+- Scope the background to the same tenant, status, or time range when the question asks for a comparison within that context.
+- Benchmark across shard counts, cardinality, sample sizes, and workloads; protect both foreground and background data in multi-tenant systems.
 
-Trong Elasticsearch, Significant Terms là công cụ khám phá những giá trị đặc trưng của một nhóm document. Muốn kết quả hữu ích, hãy đặt đúng câu hỏi, chọn đúng corpus tham chiếu, kiểm soát sample size và diễn giải significance như một tín hiệu khám phá cần được kiểm chứng.
+In Elasticsearch, Significant Terms is a tool for discovering characteristic values in a group of documents. To get useful results, ask the right question, choose the right reference corpus, control sample size, and interpret significance as an exploratory signal to be verified.

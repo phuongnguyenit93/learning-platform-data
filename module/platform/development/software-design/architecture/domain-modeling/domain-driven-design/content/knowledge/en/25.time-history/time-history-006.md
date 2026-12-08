@@ -1,57 +1,57 @@
-# Quy tắc hồi tố và cách điều chỉnh sự kiện hoặc giao dịch đã hoàn tất
+# Retroactive Rules and How to Adjust Completed Events or Transactions
 
-Trong Domain-Driven Design (DDD), một sự kiện hoặc giao dịch đã hoàn tất thường là một phần của lịch sử nghiệp vụ. Ví dụ: đơn hàng đã được xác nhận, hóa đơn đã phát hành, khoản thanh toán đã ghi nhận, quyền lợi thành viên đã được cấp hoặc một kỳ lương đã chốt. Sau đó doanh nghiệp có thể phát hiện dữ liệu sai, nhận được thông tin đến muộn hoặc ban hành chính sách có hiệu lực từ một thời điểm trong quá khứ.
+In Domain-Driven Design (DDD), a completed event or transaction is usually part of business history. For example: an order has been confirmed, an invoice has been issued, a payment has been recorded, membership benefits have been granted, or a payroll period has been closed. Later, the business may discover incorrect data, receive late-arriving information, or issue a policy that takes effect from a point in the past.
 
-Khi đó, hệ thống cần xử lý **quy tắc hồi tố (retroactive rule)** và điều chỉnh kết quả đã hoàn tất. Vấn đề cốt lõi là phân biệt một sự kiện đã thực sự xảy ra với thông tin được ghi nhận về sự kiện đó, xác định quy tắc có hiệu lực tại thời điểm liên quan, rồi ghi nhận thay đổi theo cách có thể giải thích và kiểm toán.
+When that happens, the system must handle **retroactive rules** and adjust completed outcomes. The core challenge is distinguishing an event that genuinely occurred from recorded information about that event, determining which rule was effective at the relevant point in time, and recording the change in an explainable and auditable way.
 
-Một nguyên tắc hữu ích là giữ lại dấu vết của điều đã xảy ra và ghi nhận việc sửa chữa hoặc điều chỉnh như một hành động nghiệp vụ mới. Hệ thống có thể cập nhật trạng thái hiện hành hoặc tạo ra kết quả mới, nhưng cần giữ được ai đã thay đổi điều gì, vì sao, có hiệu lực từ khi nào và tác động đến giao dịch nào.
+A helpful principle is preserving the trail of what happened and recording fixes or adjustments as new business actions. The system may update active state or produce new outcomes, yet it must retain who changed what, why, from when it takes effect, and which transactions are affected.
 
-## 1. Quy tắc hồi tố là gì?
+## 1. What Is a Retroactive Rule?
 
-Một quy tắc hồi tố là quy tắc được áp dụng cho một khoảng thời gian hoặc sự kiện trong quá khứ, dù quyết định hoặc thông tin làm phát sinh quy tắc chỉ được biết ở thời điểm hiện tại.
+A retroactive rule is a rule applied to a past period or past event, even though the decision or information giving rise to the rule only becomes known in the present.
 
-Ví dụ:
+Examples:
 
-- Cơ quan thuế công bố mức thuế mới có hiệu lực từ đầu tháng trước.
-- Doanh nghiệp phát hiện một khách hàng đã đủ điều kiện thành viên từ ngày trước đó nhưng hệ thống cập nhật muộn.
-- Một hóa đơn đã phát hành bị sai đơn giá do dữ liệu đầu vào không chính xác.
-- Nhân viên được điều chỉnh ngày bắt đầu làm việc, ảnh hưởng đến phép năm đã tính.
-- Một khoản thanh toán được báo thành công sau khi hệ thống đã timeout và đánh dấu thất bại.
-- Một chính sách bảo hành được sửa đổi với hiệu lực áp dụng cho những sản phẩm đã bán trong một khoảng thời gian xác định.
+- Tax authorities announce a new tax rate effective from the start of last month.
+- A business discovers a customer already qualified for a membership tier earlier, yet the system updated late.
+- An already issued invoice had the wrong unit price due to inaccurate input data.
+- An employee's start date is adjusted, affecting already accrued annual leave.
+- A payment is reported successful after the system had timed out and marked it failed.
+- A warranty policy is amended to apply to products sold during a defined past period.
 
-Điểm chung là kết quả đã được ghi nhận trước đó có thể cần được đánh giá lại hoặc điều chỉnh.
+The common thread is that previously recorded outcomes may need to be re-evaluated or adjusted.
 
-### Hồi tố không có nghĩa là sửa lịch sử tùy ý
+### Retroactivity does not mean rewriting history arbitrarily
 
-Cần phân biệt:
+Distinguish:
 
-- **Thay đổi hiện tại:** quy tắc hoặc dữ liệu mới chỉ áp dụng từ bây giờ.
-- **Thông tin đến muộn:** sự kiện đã xảy ra trước đó nhưng hệ thống nhận được thông tin sau.
-- **Sửa sai dữ liệu:** bản ghi trước đó không phản ánh đúng sự thật đã xảy ra.
-- **Điều chỉnh hồi tố:** một quyết định mới có hiệu lực với một khoảng thời gian trong quá khứ.
-- **Bù trừ nghiệp vụ:** tạo giao dịch mới để đảo hoặc cân bằng tác động của giao dịch trước.
+- **Prospective/current change:** new rule or data applies only from now on.
+- **Late-arriving fact:** the event happened earlier, yet the system received the information later.
+- **Data correction:** the prior record did not accurately reflect the truth that occurred.
+- **Retroactive adjustment:** a new decision takes effect for a past time period.
+- **Business compensation:** creating a new transaction to reverse or offset a previous transaction's effect.
 
-Những trường hợp này có thể dẫn đến kết quả số học giống nhau nhưng có ý nghĩa nghiệp vụ và yêu cầu audit khác nhau. Hệ thống cần biết đang xử lý loại nào.
+These cases can produce identical arithmetic results yet carry different business meanings and audit requirements. The system must know which kind it is handling.
 
-## 2. Phân biệt thời điểm hiệu lực và thời điểm ghi nhận
+## 2. Distinguishing Effective Time from Recorded Time
 
-Một nền tảng quan trọng để xử lý dữ liệu hồi tố là phân biệt hai trục thời gian.
+A vital foundation for handling retroactive data is distinguishing two time axes.
 
-**Valid time / Effective time** là thời điểm hoặc khoảng thời gian mà một sự kiện hay dữ kiện có hiệu lực trong thế giới nghiệp vụ.
+**Valid time / Effective time** is the point in time or interval during which an event or fact is effective in the business world.
 
-**Transaction time / Recorded time** là thời điểm hệ thống ghi nhận hoặc biết đến dữ kiện đó.
+**Transaction time / Recorded time** is when the system records or becomes aware of that fact.
 
-Ví dụ, nhân viên thực tế bắt đầu làm việc ngày 1 tháng 3, nhưng bộ phận nhân sự nhập thông tin vào hệ thống ngày 10 tháng 3:
+For example, an employee actually started work on March 1, yet HR enters the information into the system on March 10:
 
-| Thuộc tính | Giá trị |
+| Attribute | Value |
 |---|---|
 | Effective date | 01/03 |
 | Recorded at | 10/03 |
-| Ý nghĩa | Ngày làm việc có hiệu lực là 01/03, hệ thống chỉ biết từ 10/03 |
+| Meaning | Employment effective date is 01/03; system only knew from 10/03 |
 
-Nếu chỉ có một field createdAt hoặc updatedAt, hệ thống khó phân biệt thời điểm sự việc có hiệu lực với thời điểm thông tin được ghi vào database.
+With only a single `createdAt` or `updatedAt` field, the system struggles to distinguish when the fact took effect from when the information was written to the database.
 
-### Ví dụ mô hình dữ liệu
+### Data model example
 
     EmploymentPeriod
       employeeId
@@ -62,167 +62,167 @@ Nếu chỉ có một field createdAt hoặc updatedAt, hệ thống khó phân 
       source
       reason
 
-validFrom và validTo biểu diễn khoảng thời gian nghiệp vụ. recordedFrom và recordedTo biểu diễn khoảng thời gian hệ thống xem một phiên bản dữ liệu là thông tin đã biết.
+`validFrom` and `validTo` represent the business time interval. `recordedFrom` and `recordedTo` represent the period during which the system treats a data version as known information.
 
-Đây là ý tưởng của mô hình dữ liệu hai thời gian (bitemporal data). Không phải mọi domain đều cần đầy đủ bốn field này, nhưng các nghiệp vụ cần trả lời cả “điều gì đúng vào thời điểm đó?” và “lúc đó hệ thống đã biết gì?” thường cần một cách lưu tương đương.
+This is the idea behind bitemporal data models. Not every domain needs all four fields, yet businesses needing to answer both "what was true at that time?" and "what did the system know at that time?" usually need an equivalent storage structure.
 
-### OccurredAt, effectiveAt và recordedAt
+### OccurredAt, effectiveAt, and recordedAt
 
-Với event, có thể gặp nhiều timestamp:
+With events, multiple timestamps may appear:
 
-- occurredAt: sự kiện được cho là đã xảy ra lúc nào.
-- effectiveAt: thay đổi có hiệu lực nghiệp vụ từ lúc nào.
-- recordedAt: hệ thống nhận hoặc lưu thông tin lúc nào.
-- processedAt: consumer xử lý thông tin lúc nào.
+- `occurredAt`: when the event is deemed to have occurred.
+- `effectiveAt`: from when the change takes business effect.
+- `recordedAt`: when the system received or stored the information.
+- `processedAt`: when a consumer processed the information.
 
-Các timestamp này không nhất thiết bằng nhau. Cần định nghĩa rõ ngữ nghĩa từng field thay vì dùng một timestamp chung cho mọi mục đích.
+These timestamps are not necessarily equal. Clearly define the semantics of each field instead of using one generic timestamp for every purpose.
 
-## 3. Thông tin đến muộn khác với thay đổi hồi tố
+## 3. Late-Arriving Information Differs from Retroactive Changes
 
-Một event đến muộn không nhất thiết là một quyết định hồi tố. Có thể sự kiện đã xảy ra đúng hạn nhưng mạng, batch hoặc hệ thống nguồn khiến thông báo tới trễ.
+A late-arriving event is not necessarily a retroactive decision. The event may have occurred on time, while network, batch, or source-system delays caused the notification to arrive late.
 
-Ví dụ:
+Example:
 
-- Payment provider đã chấp nhận thanh toán lúc 10:00.
-- Callback bị trì hoãn và tới hệ thống lúc 10:07.
-- Order Service đã timeout ở 10:02 và hiển thị trạng thái đang chờ hoặc thất bại tạm thời.
+- The payment provider approved the payment at 10:00.
+- The callback was delayed and reached the system at 10:07.
+- Order Service timed out at 10:02 and displayed pending or temporarily failed.
 
-Khi callback đến, hệ thống cần cập nhật theo sự thật đã xảy ra lúc 10:00. Đây là late-arriving fact. Không nên coi nó là một giao dịch thanh toán mới ở 10:07.
+When the callback arrives, the system must update according to the fact that happened at 10:00. This is a late-arriving fact. It should not be treated as a brand-new payment transaction at 10:07.
 
-Ngược lại, nếu doanh nghiệp ra quyết định ngày 10 rằng một chính sách mới sẽ được áp dụng từ ngày 1, đó là thay đổi quy tắc có hiệu lực hồi tố.
+Conversely, if the business decides on the 10th that a new policy applies starting on the 1st, that is a retroactively effective rule change.
 
-| Tình huống | Effective time | Recorded time | Bản chất |
+| Situation | Effective time | Recorded time | Nature |
 |---|---|---|---|
-| Callback thanh toán đến trễ | Thời điểm provider xử lý | Thời điểm callback được nhận | Late-arriving fact |
-| Nhập ngày bắt đầu làm việc muộn | Ngày nhân viên thực tế bắt đầu | Ngày HR nhập | Late-arriving fact hoặc correction |
-| Chính sách thuế ban hành ngày 10, hiệu lực ngày 1 | Ngày 1 | Ngày 10 | Retroactive policy |
-| Sửa đơn giá bị nhập sai | Thời điểm giao dịch gốc hoặc thời điểm hiệu lực được xác định | Thời điểm sửa | Correction |
-| Hoàn tiền sau khi thu tiền | Thời điểm hoàn tiền | Thời điểm ghi nhận hoàn tiền | New compensating transaction |
+| Delayed payment callback | When provider processed it | When callback was received | Late-arriving fact |
+| Entering start date late | Actual employee start date | Date HR entered it | Late-arriving fact or correction |
+| Tax policy issued on 10th, effective 1st | 1st | 10th | Retroactive policy |
+| Fixing mistyped unit price | Original transaction time or defined effective time | Time of correction | Correction |
+| Refunding after capturing payment | Time of refund | Time refund was recorded | New compensating transaction |
 
-Phân biệt đúng giúp hệ thống giữ timestamp nghiệp vụ và không vô tình làm sai báo cáo thời gian.
+Distinguishing properly helps the system preserve business timestamps and avoid accidentally skewing temporal reports.
 
-## 4. Sự kiện đã hoàn tất cần được bảo toàn như thế nào?
+## 4. How Should Completed Events Be Preserved?
 
-Một giao dịch đã hoàn tất có thể đã tạo ra nhiều hệ quả:
+A completed transaction may already have produced several consequences:
 
-- Hóa đơn đã gửi cho khách hàng.
-- Tiền đã được chuyển hoặc ghi sổ.
-- Hàng đã được giao.
-- Điểm thành viên đã được cộng.
-- Báo cáo kỳ đã được chốt.
-- Một context khác đã nhận integration event và cập nhật dữ liệu.
+- An invoice was sent to the customer.
+- Funds were transferred or booked.
+- Goods were delivered.
+- Loyalty points were awarded.
+- Period reports were closed.
+- Another context received an integration event and updated its data.
 
-Nếu sửa trực tiếp bản ghi cũ, hệ thống có thể mất bằng chứng về điều đã xảy ra và không giải thích được vì sao báo cáo trước đó khác báo cáo hiện tại.
+Mutating old records directly can destroy evidence of what happened and make it impossible to explain why an earlier report differs from the current report.
 
-Một thiết kế có khả năng audit thường giữ:
+An auditable design typically keeps:
 
-1. Sự kiện hoặc giao dịch gốc.
-2. Thông tin xác định bản ghi nào cần sửa.
-3. Giá trị cũ và giá trị mới hoặc phần chênh lệch.
-4. Lý do và căn cứ điều chỉnh.
-5. Người hoặc quy trình khởi tạo.
-6. Thời điểm hiệu lực và thời điểm ghi nhận.
-7. Liên kết tới giao dịch gốc.
-8. Kết quả và các event phát sinh từ việc điều chỉnh.
+1. The original event or transaction.
+2. Identification of which record needs fixing.
+3. Old value and new value, or the delta.
+4. Reason and justification for the adjustment.
+5. Initiating user or workflow.
+6. Effective time and recorded time.
+7. Link to the original transaction.
+8. Outcomes and events emitted from the adjustment.
 
-Điều này không bắt buộc mọi bảng phải append-only. Một số dữ liệu hiện hành vẫn có thể được cập nhật. Nhưng đối với các sự kiện có ý nghĩa lịch sử hoặc tài chính, cần có lịch sử thay đổi hoặc bản ghi điều chỉnh đủ để tái dựng và giải thích.
+This does not force every table to be append-only. Certain active data can still be updated. However, for events with historical or financial significance, there must be sufficient change history or adjustment records to reconstruct and explain them.
 
-## 5. Phân biệt Correction, Adjustment và Compensation
+## 5. Distinguishing Correction, Adjustment, and Compensation
 
-Ba cách xử lý thường gặp có mục đích khác nhau.
+Three common handling approaches serve different purposes.
 
-### Correction — sửa thông tin sai
+### Correction — fixing incorrect information
 
-Correction được dùng khi dữ liệu đã ghi nhận không đúng với sự thật hoặc thông tin có thẩm quyền.
+Correction is used when recorded data does not match reality or authoritative information.
 
-Ví dụ: hóa đơn ghi nhầm mã số thuế khách hàng; ngày bắt đầu hợp đồng nhập sai; địa chỉ được ghi sai do lỗi mapping.
+Examples: an invoice had the wrong customer tax ID; a contract start date was mistyped; an address was wrong due to a mapping bug.
 
-Correction cần chỉ ra bản ghi nào sai và giá trị đúng là gì. Tùy domain, hệ thống có thể tạo phiên bản mới, ghi correction record hoặc phát hành chứng từ sửa đổi.
+Correction must identify which record was wrong and what the accurate value is. Depending on the domain, the system may create a new version, write a correction record, or issue an amended document.
 
-### Adjustment — điều chỉnh kết quả
+### Adjustment — adjusting an outcome
 
-Adjustment được dùng khi cần ghi nhận phần chênh lệch hoặc một thay đổi nghiệp vụ bổ sung sau giao dịch gốc.
+Adjustment is used when recording a delta or a supplementary business change after the original transaction.
 
-Ví dụ:
+Examples:
 
-- Hóa đơn bổ sung khoản phí còn thiếu.
-- Tính thêm hoặc hoàn lại chênh lệch giá.
-- Điều chỉnh số dư do chính sách có hiệu lực hồi tố.
-- Ghi nhận phần lương chênh lệch cho kỳ đã chốt.
+- An invoice adding an omitted service fee.
+- Charging or refunding a price difference.
+- Adjusting a balance due to a retroactively effective policy.
+- Recording payroll differences for an already closed period.
 
-Giao dịch gốc vẫn giữ nguyên; adjustment liên kết với giao dịch gốc và biểu diễn phần thay đổi.
+The original transaction remains intact; the adjustment links to the original transaction and represents the delta.
 
-### Compensation — hành động bù trừ
+### Compensation — offsetting action
 
-Compensation là một hành động nghiệp vụ mới để đảo hoặc cân bằng tác động của hành động trước đó.
+Compensation is a new business action to reverse or balance the impact of an earlier action.
 
-Ví dụ:
+Examples:
 
-- Refund để hoàn lại khoản đã thu.
-- Release reservation để giải phóng hàng đã giữ.
-- Credit note để giảm nghĩa vụ thanh toán.
-- Reversal entry để đảo một bút toán.
+- Refunding a captured payment.
+- Releasing a reservation to free held stock.
+- Issuing a credit note to reduce payment obligation.
+- Posting a reversal entry to offset an accounting entry.
 
-Compensation không xóa việc hành động trước đã xảy ra. Nó ghi nhận một hành động khác có quan hệ với hành động ban đầu.
+Compensation does not erase the fact that the earlier action took place. It records another action related to the original one.
 
-| Câu hỏi | Correction | Adjustment | Compensation |
+| Aspect | Correction | Adjustment | Compensation |
 |---|---|---|---|
-| Vấn đề | Dữ liệu hoặc ghi nhận sai | Kết quả cần thay đổi/bổ sung | Tác động trước cần được đảo hoặc cân bằng |
-| Bản ghi gốc | Giữ lịch sử và đánh dấu đã được sửa/thay thế theo domain | Giữ nguyên | Giữ nguyên |
-| Bản ghi mới | Correction/version record | Adjustment transaction | Reversal/refund/compensation transaction |
-| Ví dụ | Sửa ngày hiệu lực nhập sai | Ghi khoản chênh lệch phí | Hoàn tiền đã thu |
-| Ý nghĩa | Xác lập thông tin đúng | Ghi phần điều chỉnh | Ghi hành động bù trừ |
+| Problem | Misrecorded data or fact | Outcome needs change/addition | Prior effect needs reversal or balancing |
+| Original record | Keep history and mark corrected/superseded per domain | Keep intact | Keep intact |
+| New record | Correction/version record | Adjustment transaction | Reversal/refund/compensation transaction |
+| Example | Fixing a mistyped effective date | Recording a fee difference | Refunding collected payment |
+| Meaning | Establishes accurate information | Records the adjustment portion | Records an offsetting action |
 
-Không nên chọn cách xử lý chỉ dựa trên kỹ thuật dễ làm. Ngữ nghĩa nghiệp vụ và yêu cầu pháp lý/kế toán quyết định loại bản ghi cần tạo.
+Do not pick an approach solely on technical convenience. Business semantics and legal/accounting rules determine which record type to create.
 
-## 6. Khi nào được cập nhật bản ghi, khi nào cần ghi thêm sự kiện?
+## 6. When Can a Record Be Updated vs. When Should Additional Events Be Recorded?
 
-Không phải mọi dữ liệu đều cần append-only. Một hồ sơ khách hàng có thể cho phép cập nhật tên hiển thị hiện tại, trong khi hóa đơn đã phát hành cần giữ dấu vết và tuân thủ quy trình điều chỉnh riêng.
+Not all data must be append-only. A customer profile may allow updating the current display name, whereas an issued invoice must preserve a trail and follow a dedicated adjustment workflow.
 
-Có thể dùng các tiêu chí sau:
+Consider these criteria:
 
-- Dữ liệu có đại diện cho một sự kiện đã xảy ra không?
-- Có nghĩa vụ audit hoặc đối soát không?
-- Có hệ thống khác đã tiêu thụ dữ liệu đó không?
-- Việc sửa có làm thay đổi ý nghĩa của báo cáo lịch sử không?
-- Có chứng từ hoặc bút toán liên quan không?
-- Có cần tái dựng trạng thái tại một thời điểm quá khứ không?
+- Does the data represent an event that already occurred?
+- Is there an auditing or reconciliation obligation?
+- Have other systems already consumed that data?
+- Does editing alter the meaning of historical reports?
+- Are there related documents or accounting entries?
+- Is reconstructing state at a past point in time required?
 
-Nếu đó là một fact lịch sử quan trọng, hãy cân nhắc ghi thêm correction/adjustment event và giữ fact gốc. Nếu đó là dữ liệu mô tả hiện hành, cập nhật phiên bản mới có thể phù hợp miễn là lịch sử cần thiết vẫn được lưu.
+If it is an important historical fact, consider appending correction/adjustment events and keeping the original fact. If it is current descriptive data, updating a new version may work as long as needed history is retained.
 
-### Ví dụ: hồ sơ khách hàng và hóa đơn
+### Example: customer profile and invoice
 
-- Customer Profile: tên hiển thị có thể được cập nhật; nếu cần audit, lưu lịch sử phiên bản.
-- Issued Invoice: không nên âm thầm sửa số tiền hoặc thông tin đã phát hành; domain có thể cần credit note, debit note hoặc chứng từ thay thế theo quy trình.
-- Order Draft: có thể sửa trực tiếp khi đơn chưa được xác nhận.
-- Completed Order: thay đổi có thể cần một use case điều chỉnh hoặc hủy riêng.
+- Customer Profile: display name may be updated; if auditing is needed, keep version history.
+- Issued Invoice: do not silently modify issued amounts or details; the domain may require a credit note, debit note, or replacement document per workflow.
+- Order Draft: can be edited directly while unconfirmed.
+- Completed Order: changes may require a dedicated adjustment or cancellation use case.
 
-Ranh giới này cần được xác định trong domain model và policy, không nên để một endpoint generic update quyết định.
+This boundary must be defined in the domain model and policies, not left to a generic update endpoint.
 
-## 7. Xác định quy tắc nào có hiệu lực tại thời điểm nào
+## 7. Determining Which Rule Is Effective at Which Point in Time
 
-Khi chính sách thay đổi, hệ thống phải xác định quy tắc áp dụng cho một sự kiện quá khứ.
+When a policy changes, the system must determine which rule applies to a past event.
 
-Ví dụ, chính sách phí giao hàng:
+Example, shipping fee policy:
 
-- Policy version 1 có hiệu lực từ ngày 1 đến ngày 14.
-- Policy version 2 được ban hành ngày 10 nhưng có hiệu lực từ ngày 8.
-- Đơn đặt ngày 6 đã được tính theo version 1.
-- Đơn đặt ngày 9 có thể cần được đánh giá lại theo version 2 nếu chính sách quy định áp dụng hồi tố.
+- Policy version 1 is effective from day 1 to day 14.
+- Policy version 2 is issued on day 10 yet takes effect from day 8.
+- Orders placed on day 6 were calculated under version 1.
+- Orders placed on day 9 may need re-evaluation under version 2 if policy specifies retroactive application.
 
-Cần phân biệt:
+Distinguish:
 
-- ngày chính sách được công bố;
-- ngày chính sách có hiệu lực;
-- ngày hệ thống cập nhật policy;
-- giao dịch nào nằm trong phạm vi áp dụng;
-- có điều khoản chuyển tiếp hay ngoại lệ không.
+- date the policy was published;
+- date the policy takes effect;
+- date the system updated the policy;
+- which transactions fall within scope;
+- whether transitional clauses or exceptions exist.
 
-Không nên mặc định mọi policy mới đều áp dụng cho mọi giao dịch cũ. Domain expert phải xác định phạm vi, ngày hiệu lực, ngoại lệ và cách xử lý giao dịch đã hoàn tất.
+Do not assume every new policy applies to every past transaction. Domain experts must define scope, effective dates, exceptions, and how completed transactions are handled.
 
-### Lưu policy version khi ra quyết định
+### Store the policy version when making decisions
 
-Một quyết định quan trọng nên lưu dấu vết quy tắc đã dùng:
+Important decisions should store a trace of the rule used:
 
     PricingDecision
       orderId
@@ -233,92 +233,92 @@ Một quyết định quan trọng nên lưu dấu vết quy tắc đã dùng:
       effectiveAt
       decidedAt
 
-Khi cần kiểm toán, hệ thống có thể giải thích giá ban đầu được tính theo policy version nào và quyết định điều chỉnh sau này dựa trên policy nào.
+When auditing is needed, the system can explain which policy version calculated the initial price and which policy governed later adjustments.
 
-Nếu policy được lưu dưới dạng cấu hình mutable mà không có version, việc tái dựng quyết định cũ có thể không còn chính xác.
+If policies are stored as mutable configuration without versions, reconstructing old decisions may no longer be accurate.
 
-## 8. Mô hình hóa thời gian hai chiều (Bitemporal)
+## 8. Bitemporal Modeling
 
-Trong một số domain, chỉ lưu effectiveAt và recordedAt chưa đủ. Cần biết một fact có hiệu lực trong khoảng nào và hệ thống xem phiên bản fact đó là đúng trong khoảng thời gian nào.
+In some domains, storing just `effectiveAt` and `recordedAt` is not enough. You need to know the interval during which a fact was effective and the interval during which the system considered that version of the fact to be true.
 
-Ví dụ:
+Example:
 
-| Phiên bản | Valid from | Valid to | Recorded from | Recorded to |
+| Version | Valid from | Valid to | Recorded from | Recorded to |
 |---|---|---|---|---|
-| Địa chỉ A | 01/01 | 01/04 | 01/01 | vô hạn |
-| Địa chỉ B | 01/04 | vô hạn | 12/04 | 20/04 |
-| Địa chỉ C (sửa hồi tố) | 01/04 | vô hạn | 20/04 | vô hạn |
+| Address A | 01/01 | 01/04 | 01/01 | infinity |
+| Address B | 01/04 | infinity | 12/04 | 20/04 |
+| Address C (retroactive fix) | 01/04 | infinity | 20/04 | infinity |
 
-Ví dụ này cần được hiểu như các phiên bản temporal của cùng một fact: ngày 12/04 hệ thống tin địa chỉ B có hiệu lực từ 01/04; đến 20/04 phát hiện thông tin đó sai và sửa thành địa chỉ C, cũng có hiệu lực từ 01/04.
+This example should be understood as temporal versions of the same fact: on 12/04 the system believed Address B was effective from 01/04; on 20/04 that information was found wrong and corrected to Address C, also effective from 01/04.
 
-Truy vấn hai thời gian có thể trả lời:
+Bitemporal queries can answer:
 
-- Địa chỉ nào có hiệu lực vào ngày 05/04 theo hiểu biết hiện tại?
-- Vào ngày 15/04, hệ thống đã tin địa chỉ nào có hiệu lực ngày 05/04?
-- Ngày nào hệ thống nhận được correction?
-- Correction thay thế phiên bản nào?
+- Which address is effective on 05/04 according to current understanding?
+- On 15/04, which address did the system believe was effective on 05/04?
+- On what date did the system receive the correction?
+- Which version did the correction supersede?
 
-Bitemporal modeling hữu ích trong bảo hiểm, nhân sự, thuế, hợp đồng, tín dụng và các domain cần giải thích lịch sử tri thức của hệ thống. Nó làm tăng độ phức tạp nên không cần áp dụng cho mọi bảng.
+Bitemporal modeling is useful in insurance, HR, tax, contracts, credit, and domains needing to explain the system's knowledge history. It increases complexity, so it does not need to be applied to every table.
 
-## 9. Quy tắc hiệu lực theo khoảng thời gian
+## 9. Interval-Based Validity Rules
 
-Nhiều chính sách không áp dụng tại một thời điểm đơn lẻ mà áp dụng cho một khoảng:
+Many policies apply over an interval rather than at a single point in time:
 
-- hợp đồng có hiệu lực từ ngày A đến ngày B;
-- thành viên thuộc hạng Gold trong một giai đoạn;
-- mức thuế áp dụng cho các hóa đơn trong kỳ;
-- phí bảo hiểm thay đổi theo ngày bắt đầu hiệu lực;
-- quyền lợi được tính theo thời gian làm việc.
+- a contract effective from date A to date B;
+- a member holding Gold tier during a period;
+- tax rates applying to invoices within a period;
+- insurance premiums changing by effective start date;
+- benefits calculated by tenure duration.
 
-Cần xác định quy ước biên rõ ràng. Một cách phổ biến là dùng khoảng nửa mở [validFrom, validTo), nghĩa là validFrom được tính nhưng validTo không được tính. Hai khoảng liên tiếp có thể nối nhau mà không chồng lấn.
+Clear boundary conventions must be established. A common approach is half-open `[validFrom, validTo)`, meaning `validFrom` is included while `validTo` is excluded. Two consecutive intervals can connect without overlapping.
 
-Ví dụ:
+Example:
 
     Period A: [2026-01-01, 2026-04-01)
     Period B: [2026-04-01, 2026-07-01)
 
-Ngày 01/04 thuộc Period B. Quy ước này giúp tránh khoảng trống hoặc chồng lấn do hai đầu đều inclusive.
+01/04 belongs to Period B. This convention avoids gaps or overlaps caused by making both ends inclusive.
 
-Nếu domain dùng ngày lịch, cần thống nhất timezone nghiệp vụ. Nếu dùng Instant, phải xác định chính xác thời điểm UTC. Không tự chuyển LocalDate thành Instant khi chưa có timezone.
+If the domain uses calendar dates, standardize on the business timezone. If using `Instant`, resolve the exact UTC point in time. Do not convert `LocalDate` to `Instant` without a timezone.
 
-## 10. Quy trình xử lý một yêu cầu hồi tố
+## 10. Workflow for Handling a Retroactive Request
 
-Một yêu cầu điều chỉnh nên đi qua một use case riêng, thay vì một lệnh update tổng quát.
+An adjustment request should go through a dedicated use case rather than a generic update command.
 
-Quy trình gợi ý:
+Suggested workflow:
 
-1. Nhận yêu cầu điều chỉnh và định danh giao dịch gốc.
-2. Xác thực người hoặc vai trò được phép yêu cầu.
-3. Xác định loại xử lý: correction, adjustment hay compensation.
-4. Xác định effective date hoặc khoảng thời gian bị ảnh hưởng.
-5. Thu thập căn cứ, lý do và tài liệu tham chiếu.
-6. Xác định policy version và phạm vi giao dịch cần đánh giá.
-7. Tính lại kết quả hoặc phần chênh lệch.
-8. Kiểm tra trạng thái hiện tại và concurrency.
-9. Ghi adjustment/correction transaction liên kết với bản gốc.
-10. Phát event và cập nhật các projection liên quan.
-11. Trả kết quả, mã tham chiếu và trạng thái xử lý.
+1. Receive the adjustment request and identify the original transaction.
+2. Authenticate the requesting user or authorized role.
+3. Determine processing type: correction, adjustment, or compensation.
+4. Identify the effective date or affected time interval.
+5. Collect justification, reason, and supporting reference documents.
+6. Resolve applicable policy version and transaction scope to evaluate.
+7. Recalculate outcomes or deltas.
+8. Check current state and concurrency.
+9. Write the adjustment/correction transaction linked to the original record.
+10. Emit events and update relevant projections.
+11. Return the result, reference ID, and processing status.
 
-Không phải yêu cầu nào cũng được tự động chấp thuận. Một số điều chỉnh có thể cần phê duyệt, hai người kiểm soát hoặc quy trình thủ công.
+Not every request is automatically approved. Some adjustments may require approval, dual control, or manual workflows.
 
-### Command riêng cho nghiệp vụ điều chỉnh
+### Dedicated commands for adjustment operations
 
-Ví dụ:
+Examples:
 
     CorrectEmploymentStartDateCommand
     AdjustInvoiceAmountCommand
     RefundPaymentCommand
     RecalculateMembershipBenefitsCommand
 
-Tên command thể hiện ý định và loại thay đổi. Nó giúp authorization, audit và workflow có thể khác nhau theo từng loại.
+Command names express intent and change type. They allow authorization, auditing, and workflows to vary by type.
 
-## 11. Ví dụ: điều chỉnh hóa đơn đã phát hành
+## 11. Example: Adjusting an Issued Invoice
 
-Giả sử một hóa đơn đã phát hành với tổng tiền 1.000.000 VND. Sau đó phát hiện phí dịch vụ bị tính thiếu 100.000 VND.
+Suppose an invoice was issued for a total of 1,000,000 VND. Later, a service fee of 100,000 VND is discovered to have been omitted.
 
-Không nên âm thầm đổi tổng tiền hóa đơn cũ thành 1.100.000 nếu hóa đơn đã phát hành và cần giữ lịch sử. Tùy quy định và quy trình doanh nghiệp, hệ thống có thể tạo chứng từ điều chỉnh tăng 100.000 hoặc phát hành hóa đơn thay thế.
+Do not silently change the old invoice total to 1,100,000 if the invoice has already been issued and history must be preserved. Depending on regulations and business procedures, the system can create an adjustment document increasing it by 100,000 or issue a replacement invoice.
 
-Mô hình khái niệm:
+Conceptual model:
 
     Invoice
       invoiceId
@@ -335,32 +335,32 @@ Mô hình khái niệm:
       recordedAt
       approvedBy
 
-Lịch sử cho phép giải thích:
+History enables explaining:
 
-- Hóa đơn ban đầu được phát hành với số tiền nào.
-- Điều chỉnh phát sinh vì lý do gì.
-- Số tiền tăng thêm là bao nhiêu.
-- Ai phê duyệt và khi nào.
-- Số tiền phải thu hiện tại được tính như thế nào.
+- For what amount the original invoice was issued.
+- Why the adjustment arose.
+- How much was added.
+- Who approved it and when.
+- How the current amount receivable is computed.
 
-Cách phát hành chứng từ cụ thể phải tuân theo quy định tài chính và chính sách của doanh nghiệp. Mô hình DDD cần biểu diễn đúng các khái niệm chứng từ mà nghiệp vụ yêu cầu.
+Exact document issuance procedures must follow financial regulations and company policies. The DDD model must faithfully represent the document concepts the business requires.
 
-### Không sửa tổng tiền gốc để làm báo cáo hiện tại đúng
+### Do not edit the original total to make current reports right
 
-Một báo cáo có thể tính số tiền phải thu hiện tại bằng tổng hóa đơn gốc cộng các adjustment hợp lệ:
+A report can calculate the current amount receivable as the original invoice total plus valid adjustments:
 
     outstandingAmount =
         invoice.originalTotal
         + sum(approvedAdjustments)
         - sum(allocatedPayments)
 
-Báo cáo lịch sử tại thời điểm trước adjustment vẫn có thể tái dựng được.
+Historical reports at a time prior to the adjustment remain reproducible.
 
-## 12. Ví dụ: hoàn tiền và bù trừ thanh toán
+## 12. Example: Payment Refunds and Offsetting
 
-Một khoản thanh toán đã được provider xác nhận thành công. Sau đó khách hàng được duyệt hoàn 200.000 VND.
+A payment was confirmed successful by the provider. Later, the customer is approved for a 200,000 VND refund.
 
-Refund là một hành động mới, không phải xóa payment gốc:
+A refund is a new action, not deleting the original payment:
 
     PaymentCaptured
       paymentId
@@ -374,96 +374,96 @@ Refund là một hành động mới, không phải xóa payment gốc:
       reason
       issuedAt
 
-Số tiền đã hoàn có thể được tính từ các refund đã thành công. Payment gốc vẫn là bằng chứng rằng 500.000 VND từng được thu.
+The refunded amount can be computed from successful refunds. The original payment remains evidence that 500,000 VND was collected.
 
-Nếu provider timeout trong lúc refund, hệ thống cần idempotency key và đối soát trạng thái với provider. Không được tạo refund mới chỉ vì client không nhận được response.
+If the provider times out during refunding, the system needs an idempotency key and status reconciliation with the provider. Never create a new refund merely because the client missed a response.
 
-Nếu refund bị từ chối, đó là một kết quả của quy trình refund; không được ghi như thể tiền đã hoàn.
+If the refund is declined, that is an outcome of the refund workflow; do not record it as if funds were refunded.
 
-## 13. Event Sourcing và sự kiện điều chỉnh
+## 13. Event Sourcing and Adjustment Events
 
-Trong Event Sourcing, trạng thái Aggregate được dựng từ chuỗi event. Lịch sử event là nguồn để tái dựng state, vì vậy sửa event cũ trực tiếp thường phá vỡ ý nghĩa append-only và khả năng audit.
+In Event Sourcing, Aggregate state is built from a sequence of events. Event history is the source for rebuilding state, so directly editing old events usually breaks append-only semantics and auditability.
 
-Có thể ghi thêm event thể hiện correction hoặc compensation:
+You can append events representing corrections or compensations:
 
     InvoiceIssued
     InvoiceAmountCorrected
     InvoiceAdjustmentApproved
     RefundIssued
 
-Hoặc với event sourcing, event mới có thể biểu diễn việc một fact trước đó bị thay thế:
+Or with event sourcing, a new event can represent a prior fact being superseded:
 
     EmploymentStartDateRecorded
     EmploymentStartDateCorrected
 
-Projection cần hiểu semantics của event correction để cập nhật state hiện hành. Khi replay, cùng một chuỗi event phải tái dựng được trạng thái theo quy tắc đã định.
+Projections must understand correction event semantics to update current state. Upon replay, the exact same event sequence must reconstruct state according to defined rules.
 
-### Correction event cần tham chiếu điều gì?
+### What must a correction event reference?
 
-Một correction event nên có đủ thông tin:
+A correction event should carry sufficient details:
 
-- Identity của fact hoặc event bị sửa.
-- Giá trị cũ hoặc version bị thay thế.
-- Giá trị mới.
+- Identity of the corrected fact or event.
+- Old value or superseded version.
+- New value.
 - Effective time.
 - Recorded time.
 - Reason code.
-- Actor hoặc workflow thực hiện.
-- Correlation/causation ID.
+- Executing actor or workflow.
+- Correlation/causation IDs.
 
-Không phải lúc nào cũng cần nhúng toàn bộ payload cũ và mới. Cần cân bằng khả năng audit với bảo vệ dữ liệu nhạy cảm.
+Embedding full old and new payloads is not always necessary. Balance auditability with protecting sensitive data.
 
-### Projection và báo cáo lịch sử
+### Projections and historical reporting
 
-Có thể cần nhiều projection:
+Multiple projections may be needed:
 
-- Current state: trạng thái hiện hành sau tất cả correction.
-- As-of valid time: dữ liệu có hiệu lực tại một ngày.
-- As-known-at time: dữ liệu mà hệ thống đã biết tại một thời điểm.
-- Financial ledger: các bút toán gốc và điều chỉnh.
-- Audit view: ai đã sửa, vì sao và khi nào.
+- Current state: active state after all corrections.
+- As-of valid time: data effective on a given date.
+- As-known-at time: data the system knew at a point in time.
+- Financial ledger: original and adjustment entries.
+- Audit view: who corrected what, why, and when.
 
-Không nên giả định một bảng trạng thái hiện tại đủ đáp ứng mọi câu hỏi lịch sử.
+Do not assume a single current-state table answers every historical question.
 
-## 14. Điều chỉnh trong sổ cái và nghiệp vụ tài chính
+## 14. Adjustments in Ledgers and Financial Operations
 
-Trong accounting, bút toán đã ghi sổ thường không được xóa hoặc sửa âm thầm. Sai sót được xử lý bằng bút toán điều chỉnh hoặc bút toán đảo, tuân theo nguyên tắc và quy định kế toán áp dụng.
+In accounting, posted ledger entries are typically not deleted or silently edited. Mistakes are handled via adjusting entries or reversing entries, obeying applicable accounting principles and regulations.
 
-Ví dụ:
+Example:
 
-- Bút toán gốc ghi nhận doanh thu 1.000.000.
-- Phát hiện doanh thu cần giảm 100.000.
-- Ghi bút toán điều chỉnh giảm 100.000, liên kết với bút toán gốc và kỳ có liên quan.
+- Original entry records 1,000,000 revenue.
+- Revenue is discovered to need a 100,000 reduction.
+- Record an adjusting entry reducing by 100,000, linked to the original entry and relevant period.
 
-Mô hình ledger nên giữ:
+A ledger model should preserve:
 
 - Journal entry ID.
 - Account.
 - Debit/credit.
 - Currency.
-- Effective date hoặc accounting date.
-- PostedAt.
+- Effective date or accounting date.
+- `PostedAt`.
 - Source transaction reference.
 - Adjustment/reversal reference.
-- Reason và approval reference.
+- Reason and approval reference.
 
-Tổng debit và credit phải cân bằng theo quy tắc ledger. Điều chỉnh một bút toán không có nghĩa sửa lại lịch sử giao dịch gốc.
+Total debits and credits must balance per ledger rules. Adjusting an entry does not mean altering original transaction history.
 
-Đây là ví dụ khái niệm, không thay thế hướng dẫn kế toán hoặc quy định pháp lý cho từng loại chứng từ.
+This is a conceptual example and does not replace accounting guidelines or legal regulations for specific document types.
 
-## 15. Khi điều chỉnh ảnh hưởng đến nhiều Bounded Context
+## 15. When an Adjustment Affects Multiple Bounded Contexts
 
-Một correction có thể tác động đến nhiều context.
+A correction can impact several contexts.
 
-Ví dụ, ngày bắt đầu hợp đồng của khách hàng được sửa hồi tố:
+For example, a customer's contract start date is corrected retroactively:
 
-- Customer Management cập nhật lịch sử hợp đồng.
-- Billing tính lại phí.
-- Entitlement cập nhật quyền lợi.
-- Reporting cập nhật số liệu.
-- Notification có thể cần thông báo cho người liên quan.
+- Customer Management updates contract history.
+- Billing recalculates fees.
+- Entitlement updates benefits.
+- Reporting updates figures.
+- Notification may need to inform relevant parties.
 
-Không nên cố gắng giữ một database transaction mở qua tất cả context. Mỗi context xử lý một local transaction và phát event hoặc kết quả cho process manager.
+Do not try to hold one database transaction open across all contexts. Each context processes a local transaction and emits events or results to a process manager.
 
     ContractEffectiveDateCorrected
               |
@@ -479,11 +479,11 @@ Không nên cố gắng giữ một database transaction mở qua tất cả con
            v      v       v
           Adjustment Completed / Needs Review
 
-Process Manager theo dõi các bước, retry, deadline và kết quả. Nếu một bước thất bại, quy trình có thể tiếp tục sau hoặc chuyển sang xử lý thủ công. Compensation chỉ được thực hiện nếu nghiệp vụ xác định cần và có hành động bù trừ tương ứng.
+The Process Manager tracks steps, retries, deadlines, and outcomes. If a step fails, the workflow can resume later or escalate to manual handling. Compensation is executed only if the business specifies it is needed and a corresponding offsetting action exists.
 
-### Trạng thái của quy trình điều chỉnh
+### Adjustment workflow states
 
-Một workflow có thể có các trạng thái:
+A workflow can have states:
 
     REQUESTED
        -> VALIDATING
@@ -491,41 +491,41 @@ Một workflow có thể có các trạng thái:
        -> APPLYING
        -> COMPLETED
 
-Các nhánh khác:
+Other branches:
 
     VALIDATING -> REJECTED
     APPLYING -> PARTIALLY_APPLIED
     PARTIALLY_APPLIED -> RETRYING
     PARTIALLY_APPLIED -> MANUAL_REVIEW
 
-Không nên đánh dấu hoàn tất khi chỉ một context đã cập nhật. Cần xác định rõ điều kiện hoàn tất của toàn bộ adjustment process.
+Do not mark the workflow completed when only one context has updated. Define clear completion criteria for the entire adjustment process.
 
-## 16. Tính toán lại kết quả đã hoàn tất
+## 16. Recalculating Completed Results
 
-Một thay đổi hồi tố có thể yêu cầu tính lại nhiều kết quả phụ thuộc.
+A retroactive change may require recalculating multiple dependent results.
 
-Ví dụ, điều chỉnh ngày bắt đầu làm việc có thể ảnh hưởng:
+For example, adjusting an employment start date can affect:
 
-- Số ngày phép được tích lũy.
-- Thâm niên.
-- Mức thưởng.
-- Phụ cấp.
-- Quyền lợi bảo hiểm.
+- Accrued leave days.
+- Tenure.
+- Bonus levels.
+- Allowances.
+- Insurance benefits.
 
-Cần xác định các kết quả nào là derived data có thể tái tính, và kết quả nào là quyết định hoặc giao dịch đã được chốt cần adjustment riêng.
+Identify which outcomes are derived data that can be recomputed, and which outcomes are finalized decisions or transactions requiring dedicated adjustments.
 
-### Phân biệt dữ liệu dẫn xuất và giao dịch đã ghi nhận
+### Distinguishing derived data from recorded transactions
 
-- Projection hoặc report total thường có thể được rebuild từ facts và adjustment.
-- Invoice đã phát hành thường cần chứng từ điều chỉnh theo nghiệp vụ.
-- Payment đã capture cần refund/reversal qua provider.
-- Entitlement hiện tại có thể được tính lại nhưng quyền lợi đã sử dụng có thể cần xử lý riêng.
+- Projections or report totals can usually be rebuilt from facts and adjustments.
+- Issued invoices usually require adjustment documents per business rules.
+- Captured payments require refunds/reversals via the provider.
+- Current entitlements can be recomputed, yet already consumed benefits may need separate handling.
 
-Không nên xóa mọi kết quả cũ rồi tính lại nếu điều đó làm mất bằng chứng về quyết định đã từng được thực hiện.
+Do not delete all old results and recalculate if doing so destroys evidence of decisions that were actually executed.
 
 ### Dependency graph
 
-Khi tính lại, cần biết dữ liệu nào phụ thuộc vào fact được sửa:
+When recalculating, know which data depends on the corrected fact:
 
     Employment Start Date
           |
@@ -536,63 +536,63 @@ Khi tính lại, cần biết dữ liệu nào phụ thuộc vào fact được 
           |
           +--> Insurance coverage
 
-Dependency graph giúp xác định phạm vi ảnh hưởng và thứ tự xử lý. Với hệ thống lớn, có thể dùng event hoặc workflow để lan truyền thay đổi và theo dõi kết quả từng bước.
+A dependency graph clarifies impact scope and processing order. In large systems, events or workflows can propagate changes and track per-step outcomes.
 
-## 17. Quyền hạn, phê duyệt và kiểm soát điều chỉnh
+## 17. Permissions, Approvals, and Adjustment Controls
 
-Điều chỉnh hồi tố có thể ảnh hưởng tiền, quyền lợi hoặc báo cáo pháp lý. Không phải mọi người dùng đều được quyền thực hiện.
+Retroactive adjustments can impact money, entitlements, or statutory reports. Not every user should be permitted to perform them.
 
-Một policy có thể yêu cầu:
+A policy may require:
 
-- Người yêu cầu có quyền trên loại giao dịch.
-- Lý do điều chỉnh là bắt buộc.
-- Tài liệu chứng minh phải được đính kèm hoặc tham chiếu.
-- Mức điều chỉnh vượt ngưỡng cần người thứ hai phê duyệt.
-- Không cho phép người tạo tự phê duyệt.
-- Ghi nhận actor, approver và thời điểm.
-- Không cho sửa lại adjustment đã hoàn tất nếu chưa tạo quy trình correction tiếp theo.
+- The requester holds permission for the transaction type.
+- An adjustment reason is mandatory.
+- Supporting evidence documents are attached or referenced.
+- Adjustment amounts exceeding a threshold require second-person approval.
+- Self-approval by the creator is disallowed.
+- Actor, approver, and timestamps are recorded.
+- Completed adjustments cannot be edited without creating a subsequent correction workflow.
 
-Các quy tắc này có thể nằm trong Application Policy hoặc domain policy tùy ngữ nghĩa. Aggregate cần bảo vệ các chuyển trạng thái quan trọng như approve, reject, apply và complete.
+These rules can sit in Application Policies or domain policies depending on semantics. The Aggregate must guard critical state transitions such as approve, reject, apply, and complete.
 
-### Phân biệt người yêu cầu, người phê duyệt và người thực thi
+### Distinguishing requester, approver, and executor
 
-Một adjustment có thể do người dùng yêu cầu, người quản lý phê duyệt và một worker tự động thực thi. Audit cần giữ riêng các danh tính đó thay vì chỉ có một field updatedBy.
+An adjustment may be requested by a user, approved by a manager, and executed by an automated worker. Auditing must retain those identities separately rather than having a single `updatedBy` field.
 
-## 18. Concurrency và idempotency khi điều chỉnh
+## 18. Concurrency and Idempotency in Adjustments
 
-Hai yêu cầu điều chỉnh có thể cùng nhắm vào một giao dịch gốc. Nếu cả hai đọc cùng state và áp dụng đồng thời, hệ thống có thể tính sai số chênh lệch hoặc vượt giới hạn.
+Two adjustment requests may target the same original transaction simultaneously. If both read the same state and apply concurrently, the system can miscalculate deltas or exceed limits.
 
-Cần cân nhắc:
+Consider:
 
-- Optimistic locking trên Aggregate hoặc adjustment target.
-- Unique constraint cho external reference hoặc idempotency key.
-- Quy tắc một adjustment loại nào được áp dụng một lần.
-- Re-evaluation khi version thay đổi.
-- Khóa hoặc serialize theo invoice/payment/contract nếu cần.
-- Không retry trên dữ liệu cũ.
+- Optimistic locking on the Aggregate or adjustment target.
+- Unique constraints for external references or idempotency keys.
+- Rules limiting single application of certain adjustment types.
+- Re-evaluation when versions change.
+- Locking or serializing per invoice/payment/contract when necessary.
+- Avoiding retries against stale data.
 
-Ví dụ, hai request cùng hoàn 200.000 VND từ một payment 300.000 VND. Nếu không kiểm tra tổng refund đã thành công, hệ thống có thể chấp nhận hoàn 400.000 VND.
+For example, two requests simultaneously refund 200,000 VND from a 300,000 VND payment. Without checking total successful refunds, the system might allow refunding 400,000 VND.
 
-Một invariant có thể là:
+An invariant can be:
 
     totalSuccessfulRefunds(paymentId) <= capturedAmount(paymentId)
 
-Invariant cần được bảo vệ tại nơi sở hữu Payment hoặc Refund aggregate bằng transaction/concurrency control phù hợp.
+The invariant must be enforced where the `Payment` or `Refund` aggregate is owned via appropriate transaction/concurrency control.
 
-Idempotency key ngăn cùng một yêu cầu bị thực hiện lặp do timeout. Nó không tự giải quyết hai yêu cầu khác nhau nhưng cùng vượt quá giới hạn; domain vẫn phải kiểm tra invariant.
+An idempotency key prevents the same request from executing twice due to timeouts. It does not by itself resolve two distinct requests that together exceed a limit; the domain must still check invariants.
 
-## 19. Phát event và cập nhật projection sau điều chỉnh
+## 19. Publishing Events and Updating Projections After Adjustments
 
-Khi correction hoặc adjustment được commit, các context khác có thể cần nhận thông tin.
+When a correction or adjustment commits, other contexts may need notification.
 
-Một event nên diễn đạt điều đã xảy ra:
+An event should express what occurred:
 
     InvoiceAdjusted
     PaymentRefunded
     ContractEffectiveDateCorrected
     MembershipEligibilityRecalculated
 
-Event có thể mang:
+Events may carry:
 
 - Event ID.
 - Aggregate ID.
@@ -601,29 +601,29 @@ Event có thể mang:
 - Effective time.
 - Recorded time.
 - Adjustment type.
-- Amount delta hoặc state version.
-- Reason code nếu được phép chia sẻ.
+- Amount delta or state version.
+- Reason code if permitted to share.
 
-Ghi event vào outbox cùng transaction với adjustment để tránh trạng thái đã commit nhưng không có thông điệp cần phát.
+Write events to an outbox in the same transaction as the adjustment to avoid committed state with missing messages.
 
-Consumer cần idempotency, version và cơ chế xử lý event đến trễ. Nếu event chỉ là thông báo thay đổi, consumer có thể tải lại trạng thái hiện hành. Nếu event mang delta, consumer cần xử lý sequence/gap đúng cách.
+Consumers need idempotency, versioning, and handling for late-arriving events. If the event is only a change notification, consumers can reload current state. If the event carries deltas, consumers must handle sequences/gaps properly.
 
-## 20. Bảo toàn khả năng giải thích và kiểm toán
+## 20. Preserving Explainability and Auditability
 
-Một điều chỉnh hoàn tất cần trả lời được:
+A completed adjustment must be able to answer:
 
-- Giao dịch nào bị ảnh hưởng?
-- Thông tin nào được xem là sai hoặc đã thay đổi?
-- Điều gì có hiệu lực từ ngày nào?
-- Hệ thống ghi nhận điều chỉnh lúc nào?
-- Quy tắc hoặc policy version nào được áp dụng?
-- Ai yêu cầu và ai phê duyệt?
-- Phần chênh lệch được tính như thế nào?
-- Context nào đã xử lý xong?
-- Có bước nào thất bại hoặc đang chờ?
-- Bản ghi gốc và điều chỉnh liên kết ra sao?
+- Which transaction was affected?
+- Which information was deemed wrong or changed?
+- What took effect from which date?
+- When did the system record the adjustment?
+- Which rule or policy version was applied?
+- Who requested and who approved it?
+- How was the delta calculated?
+- Which contexts have finished processing?
+- Are any steps failed or pending?
+- How are the original record and the adjustment linked?
 
-Một audit record có thể gồm:
+An audit record can include:
 
     AdjustmentAudit
       adjustmentId
@@ -638,13 +638,13 @@ Một audit record có thể gồm:
       approvedBy
       correlationId
 
-Không nên chỉ ghi một chuỗi tự do như “sửa dữ liệu” mà không có target, lý do và tham chiếu. Reason code ổn định giúp báo cáo và kiểm soát, còn phần diễn giải có thể bổ sung chi tiết.
+Do not log just a free-text string like "fix data" without target, reason, and reference. Stable reason codes support reporting and controls, while narrative descriptions can add detail.
 
-## 21. API và giao diện cho yêu cầu hồi tố
+## 21. APIs and UI for Retroactive Requests
 
-Một API điều chỉnh nên thể hiện rõ đây là use case đặc biệt. Tránh dùng endpoint generic PUT để thay thế toàn bộ trạng thái giao dịch đã hoàn tất.
+An adjustment API should clearly signify that it is a dedicated use case. Avoid generic `PUT` endpoints that replace the entire state of a completed transaction.
 
-Ví dụ:
+Example:
 
     POST /api/invoices/{invoiceId}/adjustments
 
@@ -657,136 +657,136 @@ Ví dụ:
       "reference": "CASE-4821"
     }
 
-API cần:
+The API should:
 
-- Xác thực actor và quyền điều chỉnh.
-- Validate cấu trúc request.
-- Chuẩn hóa amount, currency và effective date.
-- Tạo command riêng.
-- Xác định transaction gốc và policy áp dụng.
-- Yêu cầu phê duyệt nếu cần.
-- Trả adjustment ID và trạng thái workflow.
-- Cung cấp endpoint tra cứu lịch sử và trạng thái xử lý.
+- Authenticate the actor and adjustment permissions.
+- Validate request structure.
+- Normalize amount, currency, and effective date.
+- Create a dedicated command.
+- Resolve the original transaction and applicable policy.
+- Require approval if needed.
+- Return the adjustment ID and workflow status.
+- Provide endpoints to look up history and processing status.
 
-Với quy trình nhiều context, API có thể trả 202 Accepted cùng adjustment ID nếu yêu cầu đã được tiếp nhận nhưng chưa hoàn tất. Client có thể truy vấn trạng thái workflow thay vì giả định mọi context đã cập nhật đồng bộ.
+For multi-context workflows, the API can return `202 Accepted` with the adjustment ID if the request was accepted but not yet finished. Clients can poll workflow status rather than assuming every context updated synchronously.
 
-## 22. Kiểm thử quy tắc hồi tố
+## 22. Testing Retroactive Rules
 
-Kiểm thử cần bao phủ cả thời gian, lịch sử và tác động của adjustment.
+Testing must cover time, history, and adjustment impacts.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Fact được ghi nhận đúng thời điểm | Effective time và recorded time phù hợp |
-| Fact có hiệu lực quá khứ nhưng được nhập muộn | Giữ cả hai thời điểm |
-| Correction thay thế một phiên bản fact | Lịch sử phiên bản cũ vẫn truy vấn được |
-| Adjustment tăng/giảm giá trị | Giao dịch gốc không bị mất |
-| Refund vượt số tiền đã capture | Bị từ chối |
-| Hai adjustment cạnh tranh | Concurrency control ngăn áp dụng vượt giới hạn |
-| Request lặp cùng idempotency key | Không tạo adjustment trùng |
-| Policy mới có hiệu lực hồi tố | Chỉ giao dịch thuộc phạm vi được đánh giá |
-| Event adjustment được giao lặp | Consumer không áp dụng hai lần |
-| Một context xử lý thất bại | Workflow ghi nhận trạng thái chưa hoàn tất và có thể retry |
-| Query as-of | Trả kết quả theo đúng valid time và recorded time |
+| Fact recorded on time | Effective time and recorded time align |
+| Fact effective in past, entered late | Both timestamps are preserved |
+| Correction supersedes a fact version | Old version history remains queryable |
+| Adjustment increasing/decreasing value | Original transaction is not lost |
+| Refund exceeding captured amount | Rejected |
+| Two competing adjustments | Concurrency control prevents exceeding limits |
+| Duplicate request with same idempotency key | No duplicate adjustment created |
+| New policy with retroactive effect | Only in-scope transactions are evaluated |
+| Adjustment event delivered twice | Consumer does not apply twice |
+| One context fails processing | Workflow records incomplete state and supports retry |
+| As-of query | Returns results accurate to both valid time and recorded time |
 
-### Test thời điểm biên
+### Testing boundary points
 
-Nếu policy có hiệu lực từ 01/04, cần test:
+If a policy takes effect from `01/04`, test:
 
-- 31/03 23:59:59 theo timezone nghiệp vụ.
-- 01/04 00:00:00.
-- Thời điểm kết thúc policy.
-- Giao dịch được ghi muộn nhưng effectiveAt nằm trong khoảng.
+- `31/03 23:59:59` in the business timezone.
+- `01/04 00:00:00`.
+- Policy end point.
+- Transactions recorded late whose `effectiveAt` falls inside the period.
 
-Không dùng clock hệ thống trực tiếp trong domain test. Truyền thời điểm đánh giá hoặc dùng Clock abstraction để test có thể lặp lại.
+Do not use the system clock directly in domain tests. Pass evaluation timestamps or use a `Clock` abstraction so tests are repeatable.
 
-## 23. Những sai lầm thường gặp
+## 23. Common Mistakes
 
-### Sửa trực tiếp giao dịch đã hoàn tất
+### Directly mutating completed transactions
 
-Làm mất dấu vết về điều đã xảy ra và khó đối soát với chứng từ hoặc hệ thống ngoài.
+Destroys traces of what happened and makes reconciliation with documents or external systems difficult.
 
-### Dùng updatedAt thay cho effectiveAt
+### Using updatedAt instead of effectiveAt
 
-Không thể phân biệt sự kiện có hiệu lực từ khi nào với lúc hệ thống cập nhật dữ liệu.
+Cannot distinguish when an event took effect from when the system updated data.
 
-### Áp dụng policy mới cho toàn bộ quá khứ
+### Applying a new policy to the entire past
 
-Không kiểm tra phạm vi, ngày hiệu lực, điều khoản chuyển tiếp hoặc ngoại lệ.
+Failing to check scope, effective dates, transitional clauses, or exceptions.
 
-### Nhầm late-arriving event với retroactive decision
+### Confusing late-arriving events with retroactive decisions
 
-Event đến trễ có thể chỉ là thông tin về sự kiện đã xảy ra. Không nên tạo giao dịch mới ở thời điểm nhận event.
+A late event may simply be information about an event that already happened. Do not create a new transaction at the event receipt time.
 
-### Dùng compensation để che lỗi dữ liệu
+### Using compensation to cover up data errors
 
-Refund hoặc reversal không thay thế việc correction fact sai. Chọn loại hành động theo nguyên nhân và ngữ nghĩa nghiệp vụ.
+Refunds or reversals do not replace correcting erroneous facts. Choose the action type based on root cause and business semantics.
 
-### Rebuild projection rồi coi lịch sử đã được sửa
+### Rebuilding projections and treating history as fixed
 
-Projection hiện tại có thể được dựng lại, nhưng hóa đơn, payment hoặc quyết định đã phát hành vẫn cần adjustment theo quy trình riêng.
+Current projections can be rebuilt, yet issued invoices, payments, or decisions still need dedicated adjustment workflows.
 
-### Không lưu policy version
+### Not storing policy versions
 
-Sau khi cấu hình thay đổi, hệ thống không thể giải thích vì sao quyết định cũ được đưa ra.
+After configuration changes, the system cannot explain why old decisions were made.
 
-### Cho phép adjustment không có lý do hoặc phê duyệt
+### Allowing adjustments without reasons or approvals
 
-Khó kiểm soát gian lận, audit và trách nhiệm.
+Makes fraud detection, auditing, and accountability difficult.
 
-### Không xử lý adjustment trùng hoặc đồng thời
+### Not handling duplicate or concurrent adjustments
 
-Có thể hoàn tiền quá mức, ghi nhận chênh lệch nhiều lần hoặc tạo số dư sai.
+Can over-refund, double-record deltas, or corrupt balances.
 
-### Đánh dấu workflow hoàn tất quá sớm
+### Marking workflows complete too early
 
-Một context đã xử lý không có nghĩa toàn bộ các context liên quan đã cập nhật.
+One context finishing does not mean all related contexts have updated.
 
-### Xem rollback như cách đảo giao dịch bên ngoài
+### Treating rollbacks as reversals of external transactions
 
-Rollback database không thu hồi payment, email, shipment hoặc message đã phát. Cần hành động bù trừ có ý nghĩa nghiệp vụ.
+Database rollbacks do not claw back payments, emails, shipments, or published messages. Meaningful compensating actions are needed.
 
-## 24. Quy trình thiết kế một cơ chế điều chỉnh
+## 24. Process for Designing an Adjustment Mechanism
 
-Khi thiết kế một use case hồi tố, có thể đi theo trình tự:
+When designing a retroactive use case, follow this sequence:
 
-1. **Xác định sự thật gốc:** sự kiện nào đã xảy ra và giao dịch nào đã hoàn tất?
-2. **Phân loại yêu cầu:** late-arriving fact, correction, policy change, adjustment hay compensation?
-3. **Xác định thời gian:** occurredAt, effectiveAt, recordedAt và khoảng thời gian bị ảnh hưởng.
-4. **Xác định ownership:** Bounded Context nào sở hữu fact hoặc invariant?
-5. **Xác định policy:** version nào áp dụng, có ngoại lệ hoặc approval không?
-6. **Xác định phạm vi:** một Aggregate, nhiều Aggregate hay nhiều context?
-7. **Tính phần thay đổi:** kết quả mới, delta hoặc hành động bù trừ.
-8. **Bảo vệ concurrency:** version, idempotency key và invariant.
-9. **Ghi lịch sử:** liên kết bản gốc, adjustment, reason, actor và approver.
-10. **Điều phối tác động:** outbox, event, process manager hoặc saga.
-11. **Theo dõi hoàn tất:** trạng thái từng bước và kết quả cuối.
-12. **Đối soát và kiểm thử:** báo cáo as-of, audit, duplicate, retry và lỗi một phần.
+1. **Identify the original fact:** which event happened and which transaction completed?
+2. **Classify the request:** late-arriving fact, correction, policy change, adjustment, or compensation?
+3. **Define time:** `occurredAt`, `effectiveAt`, `recordedAt`, and affected time interval.
+4. **Identify ownership:** which Bounded Context owns the fact or invariant?
+5. **Identify policy:** which version applies, and are there exceptions or approvals?
+6. **Determine scope:** one Aggregate, multiple Aggregates, or multiple contexts?
+7. **Compute the change:** new outcome, delta, or compensating action.
+8. **Protect concurrency:** versioning, idempotency keys, and invariants.
+9. **Record history:** link original record, adjustment, reason, actor, and approver.
+10. **Coordinate impacts:** outbox, events, process manager, or saga.
+11. **Track completion:** per-step status and final outcome.
+12. **Reconcile and test:** as-of reports, audits, duplicates, retries, and partial failures.
 
-## 25. Checklist quy tắc hồi tố
+## 25. Retroactive Rules Checklist
 
-Trước khi cho phép điều chỉnh một giao dịch đã hoàn tất, hãy kiểm tra:
+Before permitting adjustments to a completed transaction, verify:
 
-- Sự kiện gốc và identity của nó đã được xác định chưa?
-- Đây là thông tin đến muộn, correction, adjustment hay compensation?
-- Effective time có tách khỏi recorded time không?
-- Khoảng thời gian và quy tắc biên đã rõ chưa?
-- Policy version và phạm vi áp dụng đã xác định chưa?
-- Giao dịch gốc có được bảo toàn và liên kết với adjustment không?
-- Có lý do, căn cứ và actor rõ ràng không?
-- Có cần approval hoặc kiểm soát hai người không?
-- Adjustment có thể vượt giới hạn do request lặp hoặc cạnh tranh không?
-- Idempotency và optimistic/pessimistic concurrency đã được thiết kế chưa?
-- Có external side effect cần compensation hoặc đối soát không?
-- Các context phụ thuộc có nhận được event sau commit không?
-- Workflow có theo dõi trạng thái xử lý từng context không?
-- Projection và báo cáo có thể tái dựng theo thời điểm không?
-- Có retention, privacy và audit policy phù hợp không?
-- Có test thời điểm biên, late event, correction và partial failure không?
+- Are the original event and its identity clearly identified?
+- Is this a late-arriving fact, correction, adjustment, or compensation?
+- Is effective time separated from recorded time?
+- Are time intervals and boundary rules clear?
+- Are the policy version and applicable scope determined?
+- Is the original transaction preserved and linked to the adjustment?
+- Are reason, justification, and actor explicit?
+- Is approval or dual control required?
+- Could an adjustment exceed limits via duplicate or competing requests?
+- Are idempotency and optimistic/pessimistic concurrency designed?
+- Are there external side effects requiring compensation or reconciliation?
+- Do dependent contexts receive events after commit?
+- Does the workflow track per-context processing status?
+- Can projections and reports be reconstructed as of a point in time?
+- Are appropriate retention, privacy, and audit policies in place?
+- Are there tests for boundary times, late events, corrections, and partial failures?
 
-## 26. Kết luận
+## 26. Conclusion
 
-Quy tắc hồi tố cho phép doanh nghiệp áp dụng thông tin hoặc chính sách mới cho một khoảng thời gian trong quá khứ, nhưng không nên làm mất dấu vết của những gì đã thực sự xảy ra. Muốn xử lý đúng, hệ thống cần phân biệt thời điểm hiệu lực với thời điểm ghi nhận, thông tin đến muộn với quyết định hồi tố, và correction với adjustment hoặc compensation.
+Retroactive rules allow a business to apply new information or policies to a past period without erasing the trail of what actually happened. To handle them properly, a system must distinguish effective time from recorded time, late-arriving information from retroactive decisions, and corrections from adjustments or compensations.
 
-Trong DDD, hãy biểu diễn điều chỉnh thành use case có tên, có quyền hạn và có quy tắc riêng. Giữ liên kết tới giao dịch gốc, lưu lý do và policy version, bảo vệ concurrency và idempotency, rồi điều phối các tác động tới context khác bằng event hoặc workflow phù hợp. Với dữ liệu cần giải thích lịch sử tri thức, mô hình hai thời gian có thể giúp truy vấn cả điều gì có hiệu lực và hệ thống đã biết gì ở từng thời điểm.
+In DDD, express adjustments as named, authorized, rule-governed use cases. Maintain links to original transactions, store reasons and policy versions, protect concurrency and idempotency, and coordinate effects across contexts using appropriate events or workflows. For data needing to explain knowledge history, bitemporal modeling enables querying both what was effective and what the system knew at each point in time.
 
-Cách tiếp cận này giúp lịch sử nghiệp vụ có thể kiểm toán, kết quả hiện tại có thể được điều chỉnh có kiểm soát và các bounded context vẫn giữ quyền sở hữu đối với dữ liệu cùng invariant của mình.
+This approach keeps business history auditable, allows current outcomes to be adjusted under control, and ensures bounded contexts retain ownership over their own data and invariants.

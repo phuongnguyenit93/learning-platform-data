@@ -1,36 +1,36 @@
-# Phản ví dụ và cách bác bỏ một khẳng định tổng quát
+# Counterexamples and How to Refute a Universal Claim
 
-Giả sử một bạn lập trình viên phát biểu: “Thuật toán tìm kiếm này luôn trả về kết quả đúng”. Chạy thử với 10, 100 hay 10.000 đầu vào và đều nhận kết quả đúng có thể làm ta tin tưởng hơn, nhưng **chưa chứng minh được từ “luôn”**. Chỉ cần tìm một đầu vào nằm trong phạm vi bài toán mà thuật toán cho kết quả sai là đủ bác bỏ phát biểu đó.
+Suppose a developer claims: "This search algorithm always returns the right result." Testing it on 10, 100, or 10,000 inputs and getting the right result every time may increase our confidence, yet **still does not prove the word "always"**. Finding just one input within the problem's scope where the algorithm produces the wrong result suffices to refute that claim.
 
-Đầu vào như vậy được gọi là **phản ví dụ (counterexample)**. Phản ví dụ là công cụ rất mạnh trong *logic và suy luận*: thay vì phải khảo sát vô số trường hợp để bác bỏ một khẳng định có dạng “mọi”, đôi khi ta chỉ cần một trường hợp được xác định rõ, kiểm tra được và thực sự làm phát biểu sai.
+Such an input is called a **counterexample**. Counterexamples are a very powerful tool in *logic and reasoning*: instead of having to inspect infinitely many cases to refute a "for all" claim, we sometimes need only a single well-defined, verifiable case that actually makes the statement false.
 
-Trong nền tảng khoa học máy tính, cách suy luận bằng phản ví dụ xuất hiện khi đánh giá thuật toán, tìm lỗi chương trình, kiểm tra đặc tả, phát hiện vấn đề với cấu trúc dữ liệu, truy vấn cơ sở dữ liệu hoặc hành vi khi có nhiều yêu cầu mạng xảy ra cùng lúc. Bài học này đi từ ngôn ngữ tự nhiên đến ký hiệu logic, rồi thực hành xây dựng, kiểm chứng và thu nhỏ phản ví dụ.
+In computer science fundamentals, counterexample reasoning appears when evaluating algorithms, finding program bugs, checking specifications, uncovering issues in data structures, database queries, or behavior when multiple network requests occur concurrently. This lesson moves from natural language to logical notation, then practices constructing, verifying, and minimizing counterexamples.
 
-## 1. Phân biệt khẳng định tổng quát với một ví dụ riêng
+## 1. Distinguishing a Universal Claim from an Individual Example
 
-Xét các phát biểu:
+Consider these statements:
 
-1. “Mọi số nguyên chẵn đều chia hết cho 2.”
-2. “Mọi số nguyên tố đều là số lẻ.”
-3. “Có một số nguyên tố là số chẵn.”
-4. “Thuật toán sắp xếp này hoạt động đúng với mọi mảng số nguyên.”
+1. "Every even integer is divisible by 2."
+2. "Every prime number is odd."
+3. "There is a prime number that is even."
+4. "This sorting algorithm works correctly on every integer array."
 
-Phát biểu 1 đúng theo định nghĩa số chẵn. Phát biểu 2 **sai**, vì số 2 là số nguyên tố chẵn. Phát biểu 3 **đúng**, cũng với nhân chứng là số 2. Phát biểu 4 là một tuyên bố rộng: nếu muốn kết luận đúng, phải làm rõ “hoạt động đúng” và dùng lập luận phù hợp, không thể dựa vào vài ca chạy thành công.
+Statement 1 is true by the definition of even numbers. Statement 2 is **false**, because 2 is an even prime. Statement 3 is **true**, also witnessed by 2. Statement 4 is a broad claim: to conclude it is true, we must clarify what "works correctly" means and use appropriate reasoning, rather than relying on a few successful runs.
 
-Ta cần phân biệt hai kiểu khẳng định:
+We must distinguish two types of claims:
 
-| Kiểu phát biểu | Dạng logic | Điều cần làm để chứng minh | Điều đủ để bác bỏ |
+| Statement Type | Logical Form | What Is Needed to Prove | What Suffices to Refute |
 | --- | --- | --- | --- |
-| **Toàn thể**: “mọi”, “luôn”, “bất kỳ” | `\forall x\in D,\ P(x)` | Chứng minh `P(x)` cho một `x` bất kỳ trong miền `D` | Tìm một `a\in D` sao cho `P(a)` sai |
-| **Tồn tại**: “có ít nhất một”, “đôi khi” | `\exists x\in D,\ P(x)` | Chỉ ra một `a\in D` sao cho `P(a)` đúng | Chứng minh `P(x)` sai với mọi `x\in D` |
+| **Universal**: "every", "always", "any" | `\forall x\in D,\ P(x)` | Prove `P(x)` for an arbitrary `x` in domain `D` | Find one `a\in D` such that `P(a)` is false |
+| **Existential**: "at least one", "sometimes" | `\exists x\in D,\ P(x)` | Exhibit one `a\in D` such that `P(a)` is true | Prove `P(x)` is false for every `x\in D` |
 
-**Miền xét (domain) `D` quyết định phản ví dụ có hợp lệ không.** Nếu phát biểu là “mọi số nguyên tố lớn hơn 2 đều lẻ”, số 2 **không** phải phản ví dụ vì không thuộc miền “nguyên tố lớn hơn 2”.
+**The domain of discourse `D` determines whether a counterexample is valid.** If the statement is "every prime number greater than 2 is odd", the number 2 is **not** a counterexample because it does not belong to the domain "primes greater than 2".
 
-Khi đọc một câu có vẻ hiển nhiên, hãy hỏi: “Cụm từ **mọi**, **luôn**, **không bao giờ**, **tồn tại**, **ít nhất một** đang ẩn ở đâu? Miền các đối tượng được nói đến là gì?”.
+When reading a statement that looks obvious, ask: "Where are words like **every**, **always**, **never**, **there exists**, **at least one** hiding? What is the domain of objects being discussed?"
 
-## 2. Quy tắc logic: phủ định một khẳng định tổng quát
+## 2. Logical Rule: Negating a Universal Claim
 
-Phản ví dụ không phải một mẹo đoán mò; nó xuất phát từ quy tắc phủ định lượng từ:
+A counterexample is not a guessing trick; it stems from the quantifier negation rule:
 
 \[
 \neg(\forall x\in D,\ P(x))
@@ -38,9 +38,9 @@ Phản ví dụ không phải một mẹo đoán mò; nó xuất phát từ quy 
 \exists x\in D,\ \neg P(x).
 \]
 
-Đọc bằng lời: “Không phải tất cả các `x` đều có tính chất `P`” tương đương “Tồn tại ít nhất một `x` không có tính chất `P`”.
+Read in words: "Not all `x` have property `P`" is equivalent to "There exists at least one `x` that does not have property `P`".
 
-Với lượng từ tồn tại:
+For the existential quantifier:
 
 \[
 \neg(\exists x\in D,\ P(x))
@@ -48,107 +48,107 @@ Với lượng từ tồn tại:
 \forall x\in D,\ \neg P(x).
 \]
 
-Đọc bằng lời: “Không tồn tại một `x` nào có tính chất `P`” tương đương “Mọi `x` đều không có tính chất `P`”.
+Read in words: "There exists no `x` having property `P`" is equivalent to "Every `x` does not have property `P`".
 
-### Ví dụ toán học
+### Mathematical Example
 
-**Khẳng định:** “Mọi số nguyên `n` đều có `n^2>n`.”
+**Claim:** "Every integer `n` satisfies `n^2>n`."
 
-**Phủ định đúng:** “Tồn tại một số nguyên `n` sao cho `n^2\le n`.”
+**Correct negation:** "There exists an integer `n` such that `n^2\le n`."
 
-**Phản ví dụ:** `n=0`, vì `0^2=0` và `0\not>0`. `n=1` cũng là một phản ví dụ: `1^2=1`.
+**Counterexample:** `n=0`, because `0^2=0` and `0\not>0`. `n=1` is also a counterexample: `1^2=1`.
 
-Chỉ một trong hai số là đủ để bác bỏ. Liệt kê thêm phản ví dụ có thể giúp hiểu mẫu sai, nhưng không phải điều kiện logic bắt buộc.
+Just one of the two numbers suffices for refutation. Listing more counterexamples may help understand the failure pattern, yet is not a logical requirement.
 
-### Đừng phủ định sai
+### Do Not Negate Wrongly
 
-Một lỗi phổ biến:
+A common mistake:
 
-- Khẳng định: “Mọi sinh viên đều đã nộp bài”.
-- Phủ định **sai**: “Không sinh viên nào đã nộp bài”.
-- Phủ định **đúng**: “Có ít nhất một sinh viên chưa nộp bài”.
+- Claim: "Every student has submitted the assignment."
+- **Wrong** negation: "No student has submitted the assignment."
+- **Correct** negation: "At least one student has not submitted the assignment."
 
-Hai câu “có người chưa nộp” và “không ai nộp” khác nhau rất lớn. Phản ví dụ nhằm chứng minh **có một trường hợp sai**, không nhằm khẳng định toàn bộ các trường hợp còn lại cũng sai.
+"Someone has not submitted" and "nobody submitted" differ vastly. A counterexample aims to prove **there is one failing case**, not to assert that all remaining cases fail too.
 
-## 3. Phản ví dụ phải thỏa những yêu cầu nào?
+## 3. What Requirements Must a Counterexample Satisfy?
 
-Một phản ví dụ thuyết phục thường có đủ bốn phần:
+A convincing counterexample usually has four parts:
 
-1. **Khẳng định đích:** ghi chính xác phát biểu đang xét, bao gồm phạm vi và các giả định.
-2. **Đối tượng cụ thể:** cung cấp số, cấu trúc, đầu vào hoặc chuỗi sự kiện cụ thể.
-3. **Kiểm tra tính hợp lệ:** chứng minh đối tượng nằm trong miền xét và thỏa các tiền điều kiện của phát biểu.
-4. **Chứng minh vi phạm:** tính toán, thực thi hoặc lập luận để chỉ ra kết luận bắt buộc **không đúng**.
+1. **Target claim:** record the exact statement under review, including scope and assumptions.
+2. **Concrete object:** supply a specific number, structure, input, or event sequence.
+3. **Validity check:** verify the object lies in the domain and satisfies the statement's preconditions.
+4. **Proof of violation:** compute, execute, or reason to show that the required conclusion **does not hold**.
 
-Ví dụ:
+Example:
 
-> **Khẳng định:** Với mọi số tự nhiên `n`, nếu `n` chia hết cho 4 thì `n` là số lẻ.
+> **Claim:** For every natural number `n`, if `n` is divisible by 4 then `n` is odd.
 >
-> **Phản ví dụ:** Chọn `n=4`. Đây là số tự nhiên và chia hết cho 4 (điều kiện đúng), nhưng 4 là số chẵn (kết luận sai). Do đó khẳng định sai.
+> **Counterexample:** Choose `n=4`. It is a natural number and divisible by 4 (condition holds), yet 4 is even (conclusion fails). Thus the claim is false.
 
-Đặc biệt, một phản ví dụ không hợp lệ nếu nó **vi phạm chính giả định của phát biểu**. Chẳng hạn, không thể dùng danh sách chưa sắp xếp để bác bỏ tính đúng của tìm kiếm nhị phân khi thuật toán chỉ cam kết đúng trên danh sách đã sắp.
+In particular, a counterexample is invalid if it **violates the claim's own assumptions**. For instance, you cannot use an unsorted list to refute the correctness of binary search when the algorithm commits to correctness only on sorted lists.
 
-### Bộ kiểm tra ba câu
+### Three-Question Checklist
 
-Khi bạn có một ứng viên phản ví dụ, hãy kiểm tra:
+When you have a candidate counterexample, check:
 
-- **Nằm trong miền không?** Kiểu dữ liệu, độ dài, giới hạn, định dạng và hoàn cảnh đã đúng chưa?
-- **Tiền đề đúng không?** Nếu phát biểu dạng “nếu `A` thì `B`”, ví dụ phải làm `A` đúng.
-- **Kết luận sai không?** Phải chỉ ra chỗ sai bằng phép tính, kết quả quan sát hoặc suy luận đủ cụ thể.
+- **Is it in the domain?** Are data type, length, bounds, format, and context right?
+- **Does the antecedent hold?** If the statement has the form "if `A` then `B`", the example must make `A` true.
+- **Does the conclusion fail?** Show the failure via concrete calculation, observed output, or reasoning.
 
-Nếu một trong ba câu chưa được xác nhận, ta có thể chỉ mới có **nghi ngờ** hoặc **trường hợp ngoài đặc tả**, chưa có phản ví dụ hợp lệ.
+If any of the three questions is unconfirmed, you may only have a **suspicion** or an **out-of-spec case**, not yet a valid counterexample.
 
-## 4. Khẳng định điều kiện “nếu A thì B” bị bác bỏ thế nào?
+## 4. How Is a Conditional Claim "If A Then B" Refuted?
 
-Rất nhiều quy tắc trong phần mềm có dạng mệnh đề kéo theo:
+Many software rules take the form of an implication:
 
 \[
 A\Rightarrow B.
 \]
 
-Theo logic mệnh đề, nó chỉ sai khi **`A` đúng nhưng `B` sai**.
+In propositional logic, it is false only when **`A` is true yet `B` is false**.
 
-| `A` | `B` | `A\Rightarrow B` | Có thể bác bỏ phát biểu không? |
+| `A` | `B` | `A\Rightarrow B` | Can it refute the claim? |
 | --- | --- | --- | --- |
-| Đúng | Đúng | Đúng | Không |
-| Đúng | Sai | **Sai** | **Có** |
-| Sai | Đúng | Đúng | Không |
-| Sai | Sai | Đúng | Không |
+| True | True | True | No |
+| True | False | **False** | **Yes** |
+| False | True | True | No |
+| False | False | True | No |
 
-Phủ định của một kéo theo:
+Negation of an implication:
 
 \[
 \neg(A\Rightarrow B)\quad\Longleftrightarrow\quad A\land\neg B.
 \]
 
-**Ví dụ:** “Nếu một số nguyên chia hết cho 6 thì nó chia hết cho 3.”
+**Example:** "If an integer is divisible by 6, then it is divisible by 3."
 
-Phát biểu này đúng. Dùng số 4, vốn không chia hết cho 6, không thể làm phản ví dụ dù 4 cũng không chia hết cho 3. Vì **tiền đề sai**, trường hợp đó không bác bỏ được quy tắc.
+This statement is true. Using 4, which is not divisible by 6, cannot serve as a counterexample even though 4 is not divisible by 3 either. Because **the antecedent is false**, that case does not refute the rule.
 
-**Ví dụ khác:** “Nếu mảng có ít nhất hai phần tử, phần tử đầu chắc chắn nhỏ hơn phần tử cuối.” Chọn `a=[5,1]`. Mảng có hai phần tử nên tiền đề đúng; `5<1` sai. Đây là phản ví dụ hợp lệ.
+**Another example:** "If an array has at least two elements, the first element is always smaller than the last element." Choose `a=[5,1]`. The array has two elements so the antecedent is true; `5<1` is false. This is a valid counterexample.
 
-Trong đặc tả phần mềm, quy tắc thường được viết dưới dạng:
+In software specifications, rules are commonly written as:
 
 \[
 \forall x\in D,\quad
 \mathrm{Pre}(x)\Rightarrow\mathrm{Post}(x,\mathrm{result}(x)).
 \]
 
-Ta phải tìm `x\in D` sao cho `\mathrm{Pre}(x)` đúng và `\mathrm{Post}` sai. Thử dữ liệu ngoài tiền điều kiện có thể hữu ích để đánh giá **xử lý lỗi**, nhưng không tự bác bỏ cam kết đã được giới hạn rõ ràng.
+We must find `x\in D` such that `\mathrm{Pre}(x)` is true and `\mathrm{Post}` is false. Testing inputs outside the precondition can be useful to evaluate **error handling**, yet does not by itself refute a clearly scoped guarantee.
 
-## 5. Một phản ví dụ không phải là chứng minh tổng quát
+## 5. A Counterexample Is Not a Universal Proof
 
-Có một sự bất đối xứng cơ bản:
+There is a fundamental asymmetry:
 
-- Một trường hợp hợp lệ **sai** có thể bác bỏ khẳng định “mọi trường hợp đều đúng”.
-- Rất nhiều trường hợp **đúng** vẫn chưa chứng minh khẳng định “mọi trường hợp đều đúng”, nếu miền quá lớn hoặc vô hạn.
+- One valid **failing** case can refute "all cases hold".
+- Many **passing** cases still do not prove "all cases hold", if the domain is too large or infinite.
 
-Ví dụ, xét phỏng đoán:
+For example, consider the conjecture:
 
 \[
-\forall n\in\mathbb N,\quad n^2+n+41\ \text{là số nguyên tố}.
+\forall n\in\mathbb N,\quad n^2+n+41\ \text{is prime}.
 \]
 
-Khi thử các giá trị nhỏ `n=0,1,2,\ldots`, biểu thức sinh ra nhiều số nguyên tố. Tuy nhiên, với `n=41`:
+Testing small values `n=0,1,2,\ldots` produces many prime numbers. However, for `n=41`:
 
 \[
 41^2+41+41
@@ -156,157 +156,157 @@ Khi thử các giá trị nhỏ `n=0,1,2,\ldots`, biểu thức sinh ra nhiều 
 =41\times43,
 \]
 
-đây là **hợp số**. Chỉ một giá trị `n=41` đủ bác bỏ phỏng đoán.
+which is **composite**. Just one value `n=41` suffices to refute the conjecture.
 
-Điều đáng học không chỉ là tìm được giá trị 41, mà là nhận ra rằng **quy luật đúng trên nhiều ví dụ đầu tiên không nhất thiết đúng trên toàn miền**.
+The lesson is not merely finding 41, but recognizing that **a pattern holding for many initial examples does not necessarily hold across the entire domain**.
 
-### Bảng so sánh bằng chứng
+### Evidence Comparison Table
 
-| Loại bằng chứng | Kết luận có thể rút ra |
+| Type of Evidence | Conclusion That Can Be Drawn |
 | --- | --- |
-| Một ví dụ thỏa phát biểu tổng quát | Phát biểu đúng **ở ví dụ đó** |
-| Nhiều nghìn ví dụ thỏa phát biểu | Tăng độ tin cậy thực nghiệm, **chưa** là chứng minh cho toàn miền |
-| Một phản ví dụ hợp lệ | Phát biểu tổng quát **sai** |
-| Chứng minh toán học hợp lệ | Phát biểu **đúng trong phạm vi giả định được chứng minh** |
-| Kết quả kiểm thử lỗi chương trình | Chứng minh chương trình **sai trên đầu vào cụ thể** theo tiêu chí đã kiểm tra |
+| One example satisfying the universal statement | Statement holds **on that example** |
+| Thousands of examples satisfying the statement | Increases empirical confidence, **not** a proof for the whole domain |
+| One valid counterexample | Universal statement is **false** |
+| Valid mathematical proof | Statement **holds within the proven assumptions** |
+| Failing program test result | Proves the program **fails on that concrete input** under the checked criterion |
 
-Với miền hữu hạn, có thể **kiểm tra vét cạn** tất cả phần tử nếu đủ tài nguyên, từ đó kết luận cho miền đó. Với miền rất lớn hoặc vô hạn, thường cần lập luận cấu trúc như quy nạp, bất biến, phản chứng hoặc suy diễn từ tiền điều kiện và định nghĩa.
+For finite domains, **exhaustive checking** of all elements is possible given enough resources, yielding a conclusion for that domain. For very large or infinite domains, structural arguments such as induction, invariants, contradiction, or deduction from preconditions and definitions are usually needed.
 
-## 6. Chiến lược tìm phản ví dụ có hệ thống
+## 6. Systematic Strategies for Finding Counterexamples
 
-Thay vì thử ngẫu nhiên vô hạn, có thể tìm bằng những hướng sau:
+Rather than trying randomly forever, search along these directions:
 
-### 6.1. Thử trường hợp biên
+### 6.1. Try Boundary Cases
 
-Các mệnh đề về số, tập hợp và thuật toán thường sai ở **ranh giới**:
+Propositions about numbers, sets, and algorithms often fail at **boundaries**:
 
-- `0`, `1`, `-1` và các giá trị cực đại/cực tiểu theo kiểu dữ liệu.
-- Danh sách rỗng, một phần tử, hai phần tử.
-- Giá trị bằng đúng ngưỡng so sánh `<`, `<=` hoặc `==`.
-- Giá trị có độ lớn gần giới hạn lưu trữ; ví dụ `2^{31}-1` với số nguyên 32 bit có dấu.
-- Dữ liệu chỉ gồm phần tử trùng nhau.
+- `0`, `1`, `-1`, and minimum/maximum values of a data type.
+- Empty list, one-element list, two-element list.
+- Values sitting right on comparison thresholds `<`, `<=`, or `==`.
+- Values near storage limits; e.g., `2^{31}-1` for 32-bit signed integers.
+- Inputs consisting solely of duplicate elements.
 
-Nếu người viết code có giả định ngầm “ít nhất một phần tử” hoặc “luôn có giá trị khác nhau”, các trường hợp này dễ làm lộ sai sót.
+If the code author implicitly assumed "at least one element" or "values are always distinct", these cases quickly expose bugs.
 
-### 6.2. Thử trường hợp đơn giản nhất có cấu trúc gây lỗi
+### 6.2. Try the Simplest Case with a Fault-Inducing Structure
 
-Để bác bỏ phát biểu “một thao tác luôn giữ nguyên thứ tự”, đôi khi chỉ cần hai phần tử. Để bác bỏ “không có chu trình”, có thể chỉ cần hai hoặc ba đỉnh với các cạnh thích hợp. **Phản ví dụ nhỏ** thường dễ kiểm tra và giải thích hơn phản ví dụ có hàng nghìn bản ghi.
+To refute "an operation always preserves order", sometimes only two elements are needed. To refute "no cycles exist", two or three vertices with appropriate edges may suffice. **Small counterexamples** are usually much easier to verify and explain than counterexamples with thousands of records.
 
-### 6.3. Thay đổi một giả định tưởng như hiển nhiên
+### 6.3. Violate an Assumption Taken for Granted
 
-Ví dụ, một thuật toán tìm đường hoạt động tốt trên đồ thị không trọng số nhưng cho kết quả sai khi trọng số khác nhau. Khi nghi ngờ, hỏi:
+For example, a pathfinding algorithm works well on unweighted graphs yet returns wrong answers when weights differ. When suspicious, ask:
 
-> Có tính chất nào người lập trình đang *mặc định* là đúng, nhưng đặc tả không hề yêu cầu?
+> What property is the programmer *assuming* holds, even though the specification never required it?
 
-Những tính chất hay bị ngầm coi là đúng gồm: dữ liệu đã sắp, các phần tử phân biệt, phép cộng không tràn, có kết nối mạng, phản hồi đến đúng thứ tự hoặc các thao tác không chạy đồng thời.
+Commonly assumed properties include: sorted data, distinct elements, non-overflowing addition, reliable network connectivity, in-order responses, or non-concurrent operations.
 
-### 6.4. Dùng kết quả đối nghịch với điều muốn chứng minh
+### 6.4. Construct Cases Against What Is Claimed
 
-Nếu khẳng định “mọi thuật toán tham lam đều cho lời giải tối ưu” thì thử tạo trường hợp mà **lựa chọn tốt nhất trước mắt** chặn một phương án tốt hơn về tổng thể. Nếu khẳng định “mọi chuỗi có cùng số ký tự đều có cùng entropy”, thử hai chuỗi có mức lặp rất khác nhau.
+If claiming "every greedy algorithm produces an optimal solution", try building a case where **the locally best immediate choice** blocks a globally better option. If claiming "all strings with the same character count have the same entropy", test two strings with vastly different repetition patterns.
 
-### 6.5. Thu hẹp miền và thử các tổ hợp nhỏ
+### 6.5. Narrow the Domain and Test Small Combinations
 
-Trong một hệ thống, ta có thể sinh tất cả mảng độ dài tối đa 3 với phần tử thuộc `\{-1,0,1\}` rồi so kết quả với cách giải tham chiếu. Nếu phát hiện sai, ta giữ lại đúng đầu vào làm sai và phân tích nguyên nhân.
+In a system, we can generate all arrays up to length 3 with elements in `\{-1,0,1\}` and compare outputs against a reference solution. If a mismatch appears, keep the exact failing input and analyze the cause.
 
-Đây là **tìm kiếm phản ví dụ trên một miền nhỏ**. Nếu không tìm thấy trường hợp sai, ta mới biết phát biểu đúng trên miền đã thử; muốn suy ra phạm vi rộng hơn vẫn cần chứng minh hoặc lý lẽ bổ sung.
+This is **counterexample search on a small domain**. If no failure is found, we know only that the claim holds on the tested domain; generalizing to a broader scope still requires proof or additional justification.
 
-## 7. Ví dụ thuật toán: vì sao “cứ chọn đồng lớn nhất” có thể sai?
+## 7. Algorithm Example: Why "Always Pick the Largest Coin" Can Fail
 
-Xét bài toán đổi một số tiền thành **ít đồng xu nhất**. Có một cách giải tham lam (greedy): ở mỗi bước chọn đồng lớn nhất không vượt quá số tiền còn lại.
+Consider making change for an amount using **as few coins as possible**. There is a greedy approach: at each step, pick the largest coin not exceeding the remaining amount.
 
-Khẳng định tổng quát:
+Universal claim:
 
-> “Với mọi hệ mệnh giá tiền xu dương và mọi số tiền có thể đổi được, việc luôn chọn đồng xu lớn nhất có thể dùng sẽ cho **ít đồng nhất**.”
+> "For every system of positive coin denominations and every changeable amount, always picking the largest usable coin yields the **fewest coins**."
 
-Khẳng định này **sai**.
+This claim is **false**.
 
-### Phản ví dụ
+### Counterexample
 
-Cho hệ mệnh giá `\{1,3,4\}` và cần đổi `6`.
+Take denominations `\{1,3,4\}` and target amount `6`.
 
-**Thuật toán tham lam:**
+**Greedy algorithm:**
 
-1. Chọn đồng 4, còn 2.
-2. Chọn đồng 1, còn 1.
-3. Chọn đồng 1, còn 0.
+1. Pick coin 4, remaining 2.
+2. Pick coin 1, remaining 1.
+3. Pick coin 1, remaining 0.
 
-Kết quả tham lam: **3 đồng** `(4+1+1)`.
+Greedy result: **3 coins** `(4+1+1)`.
 
-**Lời giải tốt hơn:** Chọn `3+3=6`, chỉ **2 đồng**.
+**Better solution:** Pick `3+3=6`, only **2 coins**.
 
-Ta đã kiểm tra được:
+We have verified:
 
-- Dữ liệu `\{1,3,4\}` và số tiền 6 thuộc miền các mệnh giá dương, đổi được nhờ có mệnh giá 1.
-- Tham lam trả 3 đồng.
-- Tồn tại lời giải hợp lệ với 2 đồng.
-- Vì có lời giải **ít hơn 3 đồng**, kết quả tham lam **không tối ưu**; không nhất thiết phải chứng minh 2 là tối ưu mới đủ bác bỏ tính tối ưu của kết quả 3 (dù ở đây rõ ràng không thể dùng một đồng để tạo 6).
+- Data `\{1,3,4\}` and amount 6 belong to positive denominations, changeable thanks to coin 1.
+- Greedy returns 3 coins.
+- A valid solution with 2 coins exists.
+- Because a solution with **fewer than 3 coins** exists, the greedy result is **suboptimal**; we do not even need to prove 2 is optimal to refute the optimality of 3 (though clearly one coin cannot make 6 here).
 
-Đây là một phản ví dụ **nhỏ, tự chứa**. Nó bác bỏ lời khẳng định cho *mọi hệ mệnh giá*. Nó **không** chứng minh thuật toán tham lam sai với mọi hệ mệnh giá hoặc mọi số tiền.
+This is a **small, self-contained** counterexample. It refutes the claim for *all denomination systems*. It **does not** prove the greedy algorithm fails for every denomination system or every amount.
 
-### Bài học về điều kiện áp dụng thuật toán
+### Lesson on Algorithm Applicability Conditions
 
-Trong một số hệ mệnh giá, tham lam có thể đúng cho mọi số tiền phù hợp. Vì thế một hướng sửa phát biểu là **giới hạn điều kiện**: “Trong hệ mệnh giá có tính chất X đã được chứng minh, thuật toán tham lam luôn tối ưu”. Muốn khẳng định như vậy, ta phải xác định tính chất X và chứng minh, chứ không chỉ nêu vài ví dụ thành công.
+In certain coin systems, greedy can be optimal for all valid amounts. Thus one way to fix the claim is **restricting conditions**: "In a denomination system satisfying proven property X, the greedy algorithm is always optimal." To make that claim, property X must be identified and proven, not merely supported by a few passing examples.
 
-Nếu cần lời giải chính xác cho hệ mệnh giá bất kỳ có đồng 1, có thể dùng quy hoạch động:
+If an exact solution is needed for any denomination system containing 1, dynamic programming can be used:
 
 \[
 dp[0]=0,\qquad
 dp[a]=1+\min_{\substack{c\in C\\c\le a}}dp[a-c].
 \]
 
-Với `C=\{1,3,4\}`, công thức cho `dp[6]=2`. Trong các bài toán giới hạn bộ nhớ hoặc số tiền rất lớn, việc chọn thuật toán còn phải cân nhắc độ phức tạp và miền dữ liệu.
+With `C=\{1,3,4\}`, the recurrence gives `dp[6]=2`. In problems with tight memory limits or huge amounts, algorithm choice must also weigh complexity and data bounds.
 
-## 8. Ví dụ thuật toán khác: tìm đường ngắn nhất
+## 8. Another Algorithm Example: Shortest Path
 
-Giả sử đồ thị có các cạnh có hướng và trọng số không âm:
+Suppose a directed graph has non-negative edge weights:
 
-| Cạnh | Trọng số |
+| Edge | Weight |
 | --- | ---: |
 | A → C | 10 |
 | A → B | 2 |
 | B → C | 2 |
 
-Khẳng định: “BFS luôn tìm được đường có **tổng trọng số nhỏ nhất** giữa hai đỉnh”.
+Claim: "BFS always finds the path with the **smallest total weight** between two vertices."
 
-BFS (tìm kiếm theo chiều rộng) trên đồ thị thông thường tối ưu **số cạnh** khi xem mỗi cạnh có cùng chi phí; nó không tự tối ưu tổng trọng số bất kỳ.
+Standard BFS (breadth-first search) minimizes **edge count** when every edge is treated as having equal cost; it does not automatically minimize arbitrary total weights.
 
-Với ví dụ này:
+In this example:
 
-- Đường `A\to C` có **1 cạnh**, tổng trọng số **10**.
-- Đường `A\to B\to C` có **2 cạnh**, tổng trọng số **4**.
+- Path `A\to C` has **1 edge**, total weight **10**.
+- Path `A\to B\to C` has **2 edges**, total weight **4**.
 
-BFS tìm đường ít cạnh nhất có thể chọn `A\to C`, nhưng đường này đắt hơn đường qua B. Vì vậy khẳng định tổng quát sai. Phản ví dụ cho thấy **phải nêu rõ tiêu chí “ngắn nhất”**: ít cạnh, ít thời gian hay ít chi phí?
+BFS looking for fewest edges picks `A\to C`, yet that path is costlier than going via B. Thus the universal claim is false. The counterexample shows we **must specify what "shortest" means**: fewest edges, least time, or lowest cost?
 
-Đối với cạnh trọng số không âm, thuật toán Dijkstra có thể giải bài toán đường đi ngắn nhất theo **tổng trọng số**, trong các giả định tiêu chuẩn. Nếu cạnh âm xuất hiện, một số tính chất mà Dijkstra dựa vào không còn đúng; muốn kiểm tra bất kỳ thuật toán nào, cần nhìn lại **tiền điều kiện của chính thuật toán đó**.
+For non-negative edge weights, Dijkstra's algorithm solves shortest paths by **total weight**, under standard assumptions. If negative edges appear, properties Dijkstra relies on no longer hold; to validate any algorithm, revisit **the preconditions of that algorithm itself**.
 
-## 9. Phản ví dụ trong logic vị từ và thứ tự lượng từ
+## 9. Counterexamples in Predicate Logic and Quantifier Order
 
-Một trong những lỗi suy luận tinh vi nhất là **đổi thứ tự lượng từ**.
+One of the subtlest reasoning errors is **swapping quantifier order**.
 
-So sánh:
+Compare:
 
 \[
 \forall x\in D,\ \exists y\in E:\ R(x,y)
 \]
 
-và
+and
 
 \[
 \exists y\in E,\ \forall x\in D:\ R(x,y).
 \]
 
-Câu thứ nhất có nghĩa: **với mỗi `x`, có thể chọn một `y` phù hợp**, và `y` có thể khác nhau theo `x`. Câu thứ hai mạnh hơn: **có một `y` duy nhất phù hợp cho mọi `x`**.
+The first means: **for each `x`, one can choose a matching `y`**, and `y` may vary with `x`. The second is stronger: **there is a single `y` matching every `x`**.
 
-Ví dụ đặt `D=E=\mathbb Z` và `R(x,y)` là `y>x`:
+Example with `D=E=\mathbb Z` and `R(x,y)` being `y>x`:
 
-- `\forall x\in\mathbb Z,\ \exists y\in\mathbb Z:\ y>x` là **đúng**, vì có thể chọn `y=x+1`.
-- `\exists y\in\mathbb Z,\ \forall x\in\mathbb Z:\ y>x` là **sai**, vì với bất kỳ `y` được chọn, lấy `x=y+1` thì `y>x` không còn đúng.
+- `\forall x\in\mathbb Z,\ \exists y\in\mathbb Z:\ y>x` is **true**, because we can choose `y=x+1`.
+- `\exists y\in\mathbb Z,\ \forall x\in\mathbb Z:\ y>x` is **false**, because for any chosen `y`, taking `x=y+1` makes `y>x` false.
 
-Đây là một **cách xây dựng phản ví dụ phụ thuộc vào ứng viên**: người kia chọn `y` nào, ta cũng chỉ ra `x=y+1` làm hỏng phát biểu.
+This is a **candidate-dependent counterexample construction**: whichever `y` the other party proposes, we point to `x=y+1` to break the statement.
 
-### Phủ định câu có nhiều lượng từ
+### Negating Multi-Quantifier Sentences
 
-Ví dụ:
+Example:
 
 \[
 \neg\left(\forall x\ \exists y:\ R(x,y)\right)
@@ -314,45 +314,45 @@ Ví dụ:
 \exists x\ \forall y:\ \neg R(x,y).
 \]
 
-Nói bằng lời: để bác bỏ “mọi người dùng đều có ít nhất một quyền hợp lệ”, cần tìm **một người dùng** mà **không quyền nào** là hợp lệ; chỉ tìm một quyền không hợp lệ của người dùng bất kỳ là chưa đủ.
+In words: to refute "every user has at least one valid permission", we must find **one user** for whom **no permission** is valid; finding a single invalid permission for an arbitrary user is not enough.
 
-Khi đọc yêu cầu phần mềm chứa các cụm “mỗi”, “có ít nhất một”, “tất cả”, “cho cùng một”, hãy viết lượng từ ra để tránh lẫn lộn.
+When reading software requirements containing "each", "at least one", "all", "for the same", write out the quantifiers to avoid confusion.
 
-## 10. Phản ví dụ trong kiểm thử chương trình
+## 10. Counterexamples in Program Testing
 
-Trong phát triển phần mềm, một khẳng định tổng quát thường được chuyển thành **thuộc tính (property)**:
+In software development, a universal claim is often translated into a **property**:
 
-> “Với mọi đầu vào hợp lệ, chương trình phải bảo toàn một quan hệ hoặc bất biến cụ thể.”
+> "For every valid input, the program must preserve a specific relation or invariant."
 
-Thay vì chỉ kiểm tra các giá trị mẫu, ta kiểm tra **quan hệ chung**. Ví dụ, hàm sắp xếp đúng cần:
+Instead of checking only sample values, we check the **general relation**. For example, a correct sort function must satisfy:
 
-1. Kết quả có thứ tự không giảm.
-2. Kết quả chứa **đúng số lần xuất hiện của từng phần tử** như đầu vào (không mất, thêm hoặc nhân bản phần tử).
+1. Output is in non-decreasing order.
+2. Output contains **the exact same occurrence counts for each element** as the input (no lost, added, or duplicated elements).
 
-Chỉ kiểm tra `result == sorted(result)` hoặc mỗi cặp liền kề có thứ tự là **chưa đủ**: hàm luôn trả mảng rỗng cũng có kết quả “đã sắp”, nhưng làm mất toàn bộ dữ liệu.
+Checking only `result == sorted(result)` or adjacent ordering is **insufficient**: a function always returning an empty array also produces a "sorted" output, while dropping all data.
 
-### Ví dụ mã Python: bắt lỗi mất phần tử trùng
+### Python Example: Catching Lost Duplicates
 
-Xét một hàm sắp xếp sai:
+Consider a buggy sort function:
 
 ```python
 def bad_sort(values: list[int]) -> list[int]:
-    return sorted(set(values))  # Làm mất phần tử trùng nhau
+    return sorted(set(values))  # Drops duplicate elements
 
 
-assert bad_sort([3, 1, 2]) == [1, 2, 3]       # Ví dụ này đi qua
+assert bad_sort([3, 1, 2]) == [1, 2, 3]       # This example passes
 
-# Phản ví dụ: [2, 1, 2] phải giữ cả hai số 2.
+# Counterexample: [2, 1, 2] must keep both 2s.
 assert bad_sort([2, 1, 2]) == [1, 2, 2]       # AssertionError
 ```
 
-Phản ví dụ `[2,1,2]` đủ bác bỏ câu “hàm này là một thuật toán sắp xếp đúng cho mọi danh sách số nguyên” theo hợp đồng bảo toàn số lần xuất hiện.
+Counterexample `[2,1,2]` suffices to refute "this function is a valid sorting algorithm for all integer lists" under the element-multiplicity preservation contract.
 
-Đoạn test trên **cố ý thất bại** để minh họa một phản ví dụ. Khi xây bộ kiểm thử tự động, ta sẽ ghi test này như một ca hồi quy (regression test), rồi sửa `bad_sort` và bảo đảm nó vượt qua test.
+The test above **intentionally fails** to demonstrate a counterexample. When building automated test suites, we record this test as a regression test, fix `bad_sort`, and ensure it passes.
 
-### Kiểm thử dựa trên thuộc tính
+### Property-Based Testing
 
-Ta có thể tạo nhiều danh sách nhỏ bằng phương pháp vét cạn để tìm phản ví dụ cho một khẳng định:
+We can exhaustively generate small lists to search for a counterexample to a claim:
 
 ```python
 from collections import Counter
@@ -367,53 +367,53 @@ def satisfies_sort_contract(original: list[int], result: list[int]) -> bool:
 
 alphabet = [-1, 0, 1]
 
-for size in range(5):  # Các danh sách dài từ 0 tới 4
+for size in range(5):  # Lists of length 0 to 4
     for values in product(alphabet, repeat=size):
         data = list(values)
         output = bad_sort(data)
         if not satisfies_sort_contract(data, output):
-            print("Phản ví dụ:", data, "->", output)
+            print("Counterexample:", data, "->", output)
             raise SystemExit
 ```
 
-Đoạn mã này duyệt một miền **hữu hạn nhỏ**. Nó sẽ tìm được phản ví dụ khi có phần tử trùng. Nhưng nếu không tìm thấy, không được tuyên bố một chương trình khác đúng trên **mọi** số nguyên và mọi độ dài mảng chỉ vì bộ thử hữu hạn đã chạy hết.
+This snippet searches a **small finite** domain. It will catch a counterexample involving duplicate elements. Yet if none is found, one must not declare another program correct across **all** integers and all array lengths simply because the finite test run completed.
 
-Trong công cụ **property-based testing** chuyên dụng, người viết đặc tả thuộc tính, còn công cụ sinh nhiều đầu vào, tìm ca thất bại và thường cố **thu nhỏ (shrink)** đầu vào để dễ hiểu. Ta vẫn phải đánh giá liệu thuộc tính được viết có đúng ý nghĩa nghiệp vụ không.
+In dedicated **property-based testing** tools, the developer specifies properties while the tool generates many inputs, finds failing cases, and usually attempts to **shrink** the input for readability. One must still judge whether the written property captures the true business intent.
 
-## 11. Thu nhỏ phản ví dụ: từ lỗi phức tạp về nguyên nhân cốt lõi
+## 11. Shrinking Counterexamples: From Complex Failures to Root Causes
 
-Đôi khi kiểm thử ngẫu nhiên tìm được một mảng dài hàng nghìn phần tử làm chương trình sai. Một ví dụ như thế khó dùng để suy luận vì có quá nhiều yếu tố. Khi đó, **thu nhỏ phản ví dụ (counterexample minimization/shrinking)** giúp tìm trường hợp đơn giản hơn mà vẫn tái tạo lỗi.
+Sometimes random testing uncovers a thousand-element array that makes a program fail. Such an example is hard to reason about because too many factors are involved. **Counterexample minimization / shrinking** helps find a simpler case that still reproduces the bug.
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. **Giữ lại ca lỗi ban đầu** để có thể tái hiện.
-2. **Giảm kích thước**: thử xóa bớt phần tử, rút ngắn chuỗi, bớt đỉnh/cạnh hoặc giản lược chuỗi sự kiện.
-3. **Giảm độ lớn giá trị**: đưa các số về 0, 1, -1 hoặc về những ngưỡng quan trọng.
-4. **Thử lại điều kiện lỗi** sau mỗi lần giảm.
-5. **Giữ lại phiên bản nhỏ hơn** nếu nó vẫn hợp lệ và còn làm sai khẳng định.
+1. **Preserve the original failing case** so it stays reproducible.
+2. **Reduce size**: try removing elements, shortening strings, dropping vertices/edges, or trimming event sequences.
+3. **Reduce value magnitudes**: push numbers toward 0, 1, -1, or critical thresholds.
+4. **Re-test the failure condition** after each reduction.
+5. **Keep the smaller version** if it remains valid and still violates the claim.
 
-Ví dụ, một ca sắp xếp sai:
+Example of a sorting failure:
 
 ```text
-Đầu vào lớn:
+Large input:
 [12, 7, 12, -3, 0, 7, 4, 12]
 
-Rút gọn:
+Minimized:
 [7, 7]
 
 bad_sort([7, 7]) -> [7]
-Đúng phải bảo toàn hai phần tử: [7, 7].
+Correct behavior must preserve both elements: [7, 7].
 ```
 
-Phản ví dụ nhỏ nhất trong kiểu lỗi này cần tối thiểu **hai phần tử bằng nhau**. Điều đó cho thấy vấn đề là **dùng tập hợp làm mất số lần xuất hiện**, chứ không phải do độ dài mảng, dấu của số hay một cách sắp xếp phức tạp.
+The smallest counterexample for this class of bug requires at least **two equal elements**. That reveals the issue is **using a set that loses element counts**, rather than array length, sign of numbers, or complex ordering.
 
-Lưu ý: quá trình thu nhỏ phải **giữ tiền điều kiện**. Nếu ta thu nhỏ một bài toán đồ thị có yêu cầu “đồ thị liên thông” thành đồ thị không liên thông, ca lỗi mới có thể mất giá trị chứng minh.
+Note: shrinking must **preserve preconditions**. If you shrink a graph problem requiring "connected graph" into a disconnected graph, the new failing case loses its proof value.
 
-## 12. Phản ví dụ từ cơ sở dữ liệu: dữ liệu trùng và giá trị thiếu
+## 12. Counterexamples from Databases: Duplicates and Missing Values
 
-### 12.1. “Đếm số dòng luôn bằng số người dùng”
+### 12.1. "Row Count Always Equals User Count"
 
-Giả sử một bảng `logins` ghi **mỗi lần đăng nhập**:
+Suppose a `logins` table records **each login event**:
 
 | row_id | user_id |
 | ---: | --- |
@@ -421,199 +421,199 @@ Giả sử một bảng `logins` ghi **mỗi lần đăng nhập**:
 | 2 | U1 |
 | 3 | U2 |
 
-Khẳng định: “`COUNT(*)` trên bảng đăng nhập cho số người dùng đã đăng nhập”.
+Claim: "`COUNT(*)` on the logins table returns the number of users who have logged in."
 
-Truy vấn `SELECT COUNT(*) FROM logins` trả **3**, nhưng chỉ có **2** người dùng phân biệt (`U1` và `U2`). Phản ví dụ này chỉ cần ba dòng. Nếu mục tiêu là số người dùng có ít nhất một lượt đăng nhập, cần tính số `user_id` phân biệt, ví dụ `COUNT(DISTINCT user_id)` với quy tắc xử lý `NULL` rõ ràng.
+The query `SELECT COUNT(*) FROM logins` returns **3**, yet there are only **2** distinct users (`U1` and `U2`). This counterexample needs just three rows. If the goal is the number of users with at least one login, count distinct `user_id` values, e.g., `COUNT(DISTINCT user_id)` with clear `NULL`-handling rules.
 
-Điểm quan trọng: **đếm dòng sự kiện** và **đếm thực thể phân biệt** là hai câu hỏi khác nhau. Phản ví dụ làm lộ sự nhầm lẫn về **đơn vị được đếm**.
+Key point: **counting event rows** and **counting distinct entities** are two different questions. The counterexample exposes confusion about **the unit being counted**.
 
-### 12.2. “So sánh bằng SQL luôn trả đúng hoặc sai”
+### 12.2. "SQL Equality Always Returns True or False"
 
-Trong SQL thông dụng, giá trị `NULL` biểu diễn thông tin không có/không xác định, và các phép so sánh như `NULL = 5` thường cho kết quả **UNKNOWN** trong logic ba giá trị, không phải `FALSE` như logic Boolean hai giá trị thông thường.
+In standard SQL, `NULL` represents absent/unknown information, and comparisons such as `NULL = 5` normally yield **UNKNOWN** in three-valued logic, not `FALSE` as in standard two-valued Boolean logic.
 
-Vì vậy, phát biểu “biểu thức `column = 5` luôn là TRUE hoặc FALSE với mọi dòng” là sai nếu cột có thể `NULL`. Một dòng có `column = NULL` là ứng viên phản ví dụ. Nếu yêu cầu là lấy dòng có giá trị chưa được cung cấp, cần dùng `IS NULL` theo ngữ nghĩa SQL phù hợp.
+Therefore, the statement "the expression `column = 5` is always TRUE or FALSE for every row" is false if the column is nullable. A row with `column = NULL` is a candidate counterexample. If the goal is finding rows with unprovided values, use `IS NULL` per appropriate SQL semantics.
 
-Trước khi chọn phản ví dụ trong cơ sở dữ liệu, hãy kiểm tra **schema**, ràng buộc `NOT NULL`, khóa duy nhất, kiểu dữ liệu và ngữ nghĩa của hệ quản trị. Một dòng vi phạm ràng buộc thật sự của bảng sẽ không phải phản ví dụ hợp lệ cho phát biểu đã giới hạn bởi schema đó.
+Before picking a counterexample in a database, check the **schema**, `NOT NULL` constraints, unique keys, data types, and DBMS semantics. A row violating an actual table constraint is not a valid counterexample to a claim scoped by that schema.
 
-## 13. Phản ví dụ trong hệ thống đồng thời và mạng
+## 13. Counterexamples in Concurrent and Networked Systems
 
-Không phải phản ví dụ nào cũng là một số hoặc danh sách. Trong hệ điều hành và hệ thống phân tán, phản ví dụ có thể là **một lịch xen kẽ thao tác (interleaving)** hoặc **chuỗi sự kiện theo thời gian**.
+Not every counterexample is a number or a list. In operating systems and distributed systems, a counterexample can be **an operation interleaving** or a **temporal sequence of events**.
 
-### 13.1. Hai tiến trình cập nhật cùng một bộ đếm
+### 13.1. Two Processes Updating the Same Counter
 
-Khẳng định: “Nếu hai tiến trình cùng thực hiện `counter = counter + 1`, bộ đếm cuối cùng luôn tăng 2”.
+Claim: "If two processes both execute `counter = counter + 1`, the final counter always increases by 2."
 
-Giả sử `counter` ban đầu bằng 0 và phép tăng được cài đặt dưới dạng **đọc giá trị → cộng 1 → ghi giá trị**, không có đồng bộ bảo vệ. Có thể xảy ra lịch:
+Suppose `counter` starts at 0 and the increment is implemented as **read value → add 1 → write value**, without synchronization protection. The following schedule can occur:
 
-| Thứ tự | Tiến trình A | Tiến trình B | Giá trị lưu |
+| Step | Process A | Process B | Stored Value |
 | ---: | --- | --- | ---: |
 | 0 | — | — | 0 |
-| 1 | Đọc `counter=0` | — | 0 |
-| 2 | — | Đọc `counter=0` | 0 |
-| 3 | Tính `0+1=1` | — | 0 |
-| 4 | — | Tính `0+1=1` | 0 |
-| 5 | Ghi `1` | — | 1 |
-| 6 | — | Ghi `1` | **1** |
+| 1 | Read `counter=0` | — | 0 |
+| 2 | — | Read `counter=0` | 0 |
+| 3 | Compute `0+1=1` | — | 0 |
+| 4 | — | Compute `0+1=1` | 0 |
+| 5 | Write `1` | — | 1 |
+| 6 | — | Write `1` | **1** |
 
-Kết quả chỉ tăng **1**, trong khi khẳng định “luôn tăng 2” yêu cầu kết quả **2**. Đây là phản ví dụ về **lost update (mất cập nhật)**.
+The result increases by only **1**, whereas "always increases by 2" demands **2**. This is a counterexample demonstrating a **lost update**.
 
-Phản ví dụ có giá trị khi ngữ cảnh cho phép các bước đọc–ghi **xen kẽ** và phép tăng **không nguyên tử**. Nếu `counter` là biến nguyên tử với thao tác tăng thích hợp, lịch xen kẽ trên không còn mô tả cùng cơ chế. Do đó **môi trường thực thi là một phần của miền xét**.
+The counterexample is valid when the context allows read–write steps to **interleave** and increments are **non-atomic**. If `counter` is an atomic variable with a proper atomic increment operation, the interleaving above no longer describes the mechanism. Hence **the execution environment is part of the domain of discourse**.
 
-### 13.2. Gửi yêu cầu một lần không đồng nghĩa hiệu ứng chỉ xảy ra một lần
+### 13.2. Sending One Request Does Not Mean the Effect Happens Once
 
-Khẳng định: “Nếu người dùng bấm nút thanh toán một lần, máy chủ không bao giờ tạo hai đơn hàng”.
+Claim: "If a user clicks the checkout button once, the server never creates two orders."
 
-Giả sử:
+Suppose:
 
-1. Ứng dụng gửi yêu cầu tạo đơn.
-2. Máy chủ tạo đơn thành công nhưng phản hồi bị mất.
-3. Ứng dụng tự thử lại cùng nội dung vì không nhận được xác nhận.
-4. Máy chủ xem lần thử lại là yêu cầu mới và tạo thêm một đơn.
+1. The app sends a create-order request.
+2. The server creates the order successfully, yet the response is lost.
+3. The app automatically retries the same payload because it received no confirmation.
+4. The server treats the retry as a new request and creates another order.
 
-Nếu hệ thống không có cơ chế chống lặp, chuỗi sự kiện này làm phát biểu “không bao giờ tạo hai đơn” sai. Để khắc phục, có thể cần **khóa idempotency**, ràng buộc duy nhất hoặc cách truy vấn trạng thái thao tác. Chỉ giải thích “mạng đôi khi lỗi” chưa đủ; phản ví dụ phải chỉ rõ **diễn biến hợp lệ dẫn tới hai hiệu ứng**.
+Without deduplication mechanisms, this event sequence falsifies "never creates two orders". Fixing it may require an **idempotency key**, unique constraints, or querying operation status. Merely explaining "the network sometimes fails" is insufficient; a counterexample must specify a **valid sequence of events leading to two effects**.
 
-Những phản ví dụ dạng lịch sự kiện thường được dùng trong **kiểm thử đồng thời, mô hình hóa giao thức và kiểm chứng hệ thống**. Ta có thể mô hình hóa số trạng thái nhỏ rồi duyệt các thứ tự khả thi nhằm tìm một đường thực thi vi phạm bất biến, như “không được trừ tiền hai lần cho cùng một định danh yêu cầu”.
+Event-schedule counterexamples are widely used in **concurrency testing, protocol modeling, and system verification**. One can model a small state space and explore feasible orderings to find an execution trace violating an invariant, such as "never charge twice for the same request ID".
 
-## 14. Phản ví dụ, phản chứng và chứng minh bằng phản chứng
+## 14. Counterexample, Proof by Contradiction, and Proof by Contrapositive
 
-Ba khái niệm dễ bị nhầm lẫn:
+Three easily confused concepts:
 
-| Thuật ngữ | Mục tiêu | Cách làm |
+| Term | Goal | Method |
 | --- | --- | --- |
-| **Phản ví dụ** | Bác bỏ một phát biểu tổng quát | Chỉ ra một đối tượng hợp lệ làm phát biểu sai |
-| **Chứng minh bằng phản chứng (proof by contradiction)** | Chứng minh một phát biểu đúng | Giả sử phủ định của điều cần chứng minh đúng; suy ra mâu thuẫn |
-| **Chứng minh phản đảo (contrapositive)** | Chứng minh `A\Rightarrow B` | Chứng minh mệnh đề tương đương `\neg B\Rightarrow\neg A` |
+| **Counterexample** | Refute a universal statement | Exhibit one valid object making the statement false |
+| **Proof by contradiction** | Prove a statement true | Assume the negation of what is to be proven is true; derive a contradiction |
+| **Proof by contrapositive** | Prove `A\Rightarrow B` | Prove the equivalent proposition `\neg B\Rightarrow\neg A` |
 
-Ví dụ, để chứng minh “nếu `n^2` chẵn thì `n` chẵn”, có thể chứng minh phản đảo: “nếu `n` lẻ thì `n^2` lẻ”. Nếu `n=2k+1`, ta có `n^2=4k^2+4k+1` là số lẻ. Vậy mệnh đề ban đầu đúng.
+For example, to prove "if `n^2` is even then `n` is even", one can prove the contrapositive: "if `n` is odd then `n^2` is odd". If `n=2k+1`, then `n^2=4k^2+4k+1`, which is odd. Thus the original proposition holds.
 
-Trong lập luận đó, số `n` lẻ **không phải phản ví dụ** cho mệnh đề ban đầu; nó là trường hợp được dùng để chứng minh phản đảo.
+In that argument, an odd `n` is **not a counterexample** to the original statement; it is a case used to prove the contrapositive.
 
-Một khẳng định đã bị phản ví dụ bác bỏ thì không thể “cứu” bằng cách đưa ra một chứng minh mâu thuẫn với tính toán chính xác của phản ví dụ. Khi thấy điều đó, phải kiểm tra lại **các tiền đề, miền xét hoặc bước suy luận** trong bài chứng minh.
+A claim refuted by a valid counterexample cannot be "rescued" by presenting a proof contradicting the counterexample's exact calculation. When that happens, recheck **the premises, domain, or reasoning steps** in the proof.
 
-## 15. Khi không tìm ra phản ví dụ, ta biết được gì?
+## 15. When No Counterexample Is Found, What Do We Know?
 
-Việc chưa tìm thấy phản ví dụ có thể có nhiều nguyên nhân:
+Failing to find a counterexample can have several causes:
 
-- Khẳng định thực sự đúng, nhưng ta chưa chứng minh được.
-- Khẳng định sai, nhưng phản ví dụ nằm ngoài tập giá trị đã thử.
-- Bộ sinh dữ liệu bỏ qua trường hợp biên quan trọng.
-- Bộ kiểm thử đang dùng một **bộ kiểm tra kết quả (oracle)** sai hoặc quá yếu.
-- Lỗi chỉ xuất hiện khi có điều kiện thời gian, bộ nhớ, cạnh tranh hoặc môi trường đặc biệt.
+- The claim is genuinely true, though we have not proven it yet.
+- The claim is false, yet the counterexample lies outside the tested value set.
+- The data generator skipped key boundary cases.
+- The test suite uses a faulty or overly weak **result checker (oracle)**.
+- The bug manifests only under specific timing, memory, contention, or environmental conditions.
 
-Vì vậy, với một chương trình chưa tìm ra lỗi, kết luận nên là: “Chưa thấy phản ví dụ trên **những trường hợp đã kiểm tra**”, kèm phạm vi kiểm thử, thay vì “đã chứng minh đúng”.
+Therefore, for a program where no bug has been found yet, the right conclusion is: "No counterexample observed across **the tested cases**", along with test scope, rather than "proven correct".
 
-### Khi nào nên chứng minh thay vì tiếp tục thử?
+### When to Prove Instead of Continuing to Test?
 
-Nếu phát biểu liên quan đến một thuật toán xác định, có thể cần:
+If a statement concerns a deterministic algorithm, one may need to:
 
-1. Xác định **tiền điều kiện** và **hậu điều kiện** rõ ràng.
-2. Tìm **bất biến vòng lặp**: tính chất đúng trước/sau mỗi vòng lặp.
-3. Chứng minh bất biến đúng lúc khởi tạo, được duy trì và suy ra hậu điều kiện khi dừng.
-4. Nếu yêu cầu tính đúng hoàn toàn, chứng minh thuật toán **kết thúc**.
-5. Với hệ thống có trạng thái, kiểm tra việc ghép các thao tác và các trường hợp lỗi/đồng thời.
+1. Define clear **preconditions** and **postconditions**.
+2. Find a **loop invariant**: a property holding before and after each iteration.
+3. Prove the invariant holds at initialization, is maintained, and entails the postcondition on exit.
+4. If total correctness is required, prove the algorithm **terminates**.
+5. For stateful systems, verify composition of operations and failure/concurrency cases.
 
-Phản ví dụ vẫn hữu ích trong quá trình xây chứng minh. Khi một bất biến được đề xuất nhưng không duy trì qua một bước, ta có thể tìm một **trạng thái phản ví dụ** để biết bất biến quá mạnh, quá yếu hoặc sai.
+Counterexamples remain useful while building proofs. When a candidate invariant fails to hold across one step, finding a **counterexample state** reveals whether the invariant is too strong, too weak, or wrong.
 
-### Ranh giới giữa thử nghiệm và kiểm chứng hình thức
+### Boundary Between Testing and Formal Verification
 
-Trong **model checking**, một mô hình hữu hạn của hệ thống được duyệt theo các trạng thái hoặc lộ trình thực thi theo những giả định đã xác định. Nếu công cụ tìm được một lộ trình vi phạm thuộc tính, lộ trình đó là phản ví dụ **trong mô hình**. Nếu không tìm thấy, kết quả có thể chứng minh thuộc tính đúng trong phạm vi mô hình đã kiểm tra, nhưng không tự bảo đảm mô hình bao phủ mọi tình huống của triển khai thực tế.
+In **model checking**, a finite model of a system is explored across states or execution paths under specified assumptions. If the tool finds a path violating a property, that path is a counterexample **in the model**. If none is found, the result can prove the property holds within the checked model, though it does not by itself guarantee the model covers every aspect of real deployment.
 
-Trong **phân tích tĩnh**, công cụ có thể suy ra lỗi tiềm năng hoặc không chứng minh được một thuộc tính. Một cảnh báo “có thể có lỗi” chưa chắc là phản ví dụ thực thi được; cần xác minh giả định của công cụ và khả năng xảy ra thực tế.
+In **static analysis**, a tool may deduce potential bugs or fail to prove a property. A "possible bug" warning is not necessarily an executable counterexample; tool assumptions and real-world feasibility must be verified.
 
-## 16. Quy trình thực hành bác bỏ một khẳng định
+## 16. Practical Workflow for Refuting a Claim
 
-Có thể dùng quy trình sau cho bài toán toán học hoặc lập trình:
+Use the following workflow for mathematical or programming problems:
 
 ```mermaid
 flowchart TD
-    A["Phát biểu khẳng định cần kiểm tra"] --> B["Xác định miền, tiền điều kiện và kết luận"]
-    B --> C["Viết phủ định bằng logic"]
-    C --> D["Tìm ứng viên: biên, đơn giản, trùng, bất thường"]
-    D --> E{"Ứng viên có hợp lệ và làm kết luận sai?"}
-    E -- Không --> F["Điều chỉnh hoặc tìm ứng viên khác"]
+    A["State the claim to verify"] --> B["Identify domain, preconditions, and conclusion"]
+    B --> C["Write the logical negation"]
+    C --> D["Search candidates: boundaries, minimal, duplicates, anomalies"]
+    D --> E{"Is candidate valid and falsifies conclusion?"}
+    E -- No --> F["Adjust or seek another candidate"]
     F --> D
-    E -- Có --> G["Thu nhỏ phản ví dụ nếu cần"]
-    G --> H["Kiểm chứng lại và ghi rõ phép tính/diễn biến"]
-    H --> I["Bác bỏ khẳng định trong phạm vi đã nêu"]
+    E -- Yes --> G["Shrink counterexample if needed"]
+    G --> H["Re-verify and record exact calculations/steps"]
+    H --> I["Refute the claim within the stated scope"]
 ```
 
-Khuôn mẫu trình bày:
+Presentation template:
 
 ```text
-Khẳng định:
-    Với mọi x thuộc D, nếu Pre(x) thì Q(x).
+Claim:
+    For all x in D, if Pre(x) then Q(x).
 
-Phủ định cần chứng minh:
-    Tồn tại x thuộc D sao cho Pre(x) đúng và Q(x) sai.
+Negation to prove:
+    There exists x in D such that Pre(x) is true and Q(x) is false.
 
-Chọn phản ví dụ:
+Choose counterexample:
     x = ...
 
-Kiểm tra miền và tiền điều kiện:
-    x thuộc D vì ...
-    Pre(x) đúng vì ...
+Verify domain and preconditions:
+    x is in D because ...
+    Pre(x) is true because ...
 
-Kiểm tra kết luận:
-    Q(x) sai vì ...
+Verify conclusion fails:
+    Q(x) is false because ...
 
-Kết luận:
-    Khẳng định tổng quát là sai.
+Conclusion:
+    The universal claim is false.
 ```
 
-Khuôn mẫu khiến người viết **không bỏ qua tiền điều kiện**, đặc biệt khi bài toán có dữ liệu đầu vào hợp lệ, ngữ nghĩa API hoặc tình huống chạy đồng thời.
+This template forces the author **not to skip preconditions**, especially when problems involve valid input ranges, API semantics, or concurrency scenarios.
 
-## 17. Bài tập tự đánh giá
+## 17. Self-Assessment Exercises
 
-Hãy cố tìm phản ví dụ **nhỏ nhất hoặc đơn giản nhất** và ghi đủ miền, tiền đề, phép tính hoặc diễn biến.
+Try to find the **smallest or simplest** counterexample and state the full domain, antecedent, calculations, or event sequence.
 
-**Bài 1 — Phủ định logic.** Viết phủ định của “Mọi số nguyên dương đều lớn hơn bình phương của chính nó”. Tìm phản ví dụ.
+**Exercise 1 — Logical negation.** Write the negation of "Every positive integer is greater than its own square". Find a counterexample.
 
-**Bài 2 — Số học.** Bác bỏ: “Nếu số nguyên `n` chia hết cho 4 thì `n` chia hết cho 8”.
+**Exercise 2 — Arithmetic.** Refute: "If integer `n` is divisible by 4, then `n` is divisible by 8".
 
-**Bài 3 — Danh sách.** Bác bỏ: “Với mọi mảng có ít nhất hai phần tử, phần tử đầu tiên luôn là phần tử nhỏ nhất”.
+**Exercise 3 — Lists.** Refute: "For every array with at least two elements, the first element is always the smallest".
 
-**Bài 4 — Tập hợp.** Bác bỏ: “Nếu `A\subseteq B` thì `A=B`”. Nêu rõ hai tập `A` và `B`. (Ở đây `\subseteq` cho phép bằng nhau.)
+**Exercise 4 — Sets.** Refute: "If `A\subseteq B` then `A=B`". Specify two sets `A` and `B`. (Here `\subseteq` allows equality.)
 
-**Bài 5 — Thuật toán.** Với mệnh giá `\{1,3,4\}`, tìm số tiền nhỏ nhất dương mà chiến lược đổi tiền tham lam “luôn chọn đồng lớn nhất có thể” không cho ít đồng nhất. Giải thích kết quả.
+**Exercise 5 — Algorithms.** Given denominations `\{1,3,4\}`, find the smallest positive amount where the greedy change-making strategy "always pick the largest possible coin" fails to give the fewest coins. Explain the result.
 
-**Bài 6 — Lượng từ.** Phát biểu “Với mọi người dùng, tồn tại ít nhất một bài học mà người đó hoàn thành” có tương đương với “Tồn tại một bài học mà mọi người dùng đều hoàn thành” không? Hãy xây mô hình có hai người dùng và hai bài học để minh họa.
+**Exercise 6 — Quantifiers.** Is "For every user, there exists at least one lesson that user completed" equivalent to "There exists a lesson that every user completed"? Build a model with two users and two lessons to illustrate.
 
-**Bài 7 — Kiểm thử dữ liệu.** Có người tuyên bố: “Truy vấn `COUNT(*)` trên bảng đơn hàng cho số khách hàng duy nhất đã đặt hàng”. Hãy tạo bảng tối thiểu để bác bỏ và viết truy vấn phù hợp với mục tiêu.
+**Exercise 7 — Data testing.** Someone claims: "Querying `COUNT(*)` on the orders table returns the number of unique customers who placed orders." Create a minimal table to refute this and write an appropriate query for the goal.
 
-**Bài 8 — Lỗi đồng thời.** Bộ đếm dùng thao tác đọc–cộng–ghi không nguyên tử. Nêu lịch xen kẽ nhỏ nhất (hai luồng, một lần tăng mỗi luồng) cho thấy kết quả không tăng 2.
+**Exercise 8 — Concurrency bug.** A counter uses a non-atomic read–add–write operation. Give the minimal interleaving (two threads, one increment each) showing the result does not increase by 2.
 
-**Bài 9 — Phạm vi giả định.** Một hàm tìm kiếm nhị phân nhận danh sách **đã sắp không giảm**. Bạn đưa `[8,1,3]` vào hàm và thu kết quả sai. Trường hợp này đã bác bỏ hợp đồng chưa? Nếu không, hãy nói rõ cần tìm loại phản ví dụ nào.
+**Exercise 9 — Assumption scope.** A binary search function expects a **non-decreasingly sorted** list. You pass `[8,1,3]` to the function and get a wrong answer. Has this case refuted the contract? If not, state what kind of counterexample is needed.
 
-### Đáp án và gợi ý
+### Answers and Hints
 
-**Bài 1.** Phủ định là “Có ít nhất một số nguyên dương `n` sao cho `n\le n^2`”. Chọn `n=1`: `1\le1`, nên phát biểu ban đầu sai. Thực tế `n^2\ge n` với mọi số nguyên dương.
+**Exercise 1.** Negation is "There exists at least one positive integer `n` such that `n\le n^2`". Choose `n=1`: `1\le1`, so the original statement is false. In fact, `n^2\ge n` for all positive integers.
 
-**Bài 2.** Chọn `n=4`. Số 4 chia hết cho 4, nhưng không chia hết cho 8. Tiền đề đúng, kết luận sai.
+**Exercise 2.** Choose `n=4`. 4 is divisible by 4, yet not divisible by 8. Antecedent is true, conclusion is false.
 
-**Bài 3.** Mảng `[2,1]` có hai phần tử, nhưng `2` không nhỏ nhất vì `1<2`.
+**Exercise 3.** Array `[2,1]` has two elements, yet `2` is not the smallest because `1<2`.
 
-**Bài 4.** Chọn `A=\{1\}` và `B=\{1,2\}`. Có `A\subseteq B` nhưng `A\ne B`.
+**Exercise 4.** Choose `A=\{1\}` and `B=\{1,2\}`. We have `A\subseteq B` yet `A\ne B`.
 
-**Bài 5.** Số tiền **6**: tham lam `4+1+1` cần 3 đồng, trong khi `3+3` chỉ 2 đồng. Với các số tiền dương nhỏ hơn 6, chiến lược tham lam đều có thể cho số đồng ít nhất trong hệ mệnh giá này.
+**Exercise 5.** Amount **6**: greedy `4+1+1` uses 3 coins, whereas `3+3` uses only 2 coins. For positive amounts smaller than 6, the greedy strategy achieves the minimum coin count in this denomination system.
 
-**Bài 6.** Không tương đương. Người dùng U1 hoàn thành bài L1, U2 hoàn thành bài L2, và không ai hoàn thành bài của người kia. Mỗi người có một bài đã hoàn thành, nhưng **không có cùng một bài** mà cả hai đều hoàn thành.
+**Exercise 6.** Not equivalent. User U1 completed lesson L1, U2 completed lesson L2, and neither completed the other's lesson. Each user has a completed lesson, yet **there is no single lesson** completed by both.
 
-**Bài 7.** Hai dòng đơn hàng cùng `customer_id=U1` đủ làm `COUNT(*)=2` trong khi có 1 khách hàng. Nếu `customer_id` không `NULL`, có thể dùng `COUNT(DISTINCT customer_id)` để đếm khách hàng phân biệt.
+**Exercise 7.** Two order rows with the same `customer_id=U1` suffice to make `COUNT(*)=2` while there is 1 customer. If `customer_id` is non-`NULL`, `COUNT(DISTINCT customer_id)` can count distinct customers.
 
-**Bài 8.** Cả A và B cùng đọc giá trị ban đầu 0; A ghi 1 rồi B ghi 1; cuối cùng bộ đếm là 1 thay vì 2. Ví dụ chỉ áp dụng khi phép tăng không được thực thi nguyên tử/không có đồng bộ thích hợp.
+**Exercise 8.** Both A and B read initial value 0; A writes 1 and then B writes 1; the final counter is 1 instead of 2. The example applies only when the increment is not executed atomically or without proper synchronization.
 
-**Bài 9.** Chưa. `[8,1,3]` không sắp, nên nằm **ngoài tiền điều kiện**. Cần tìm một danh sách đã sắp (có thể rỗng, trùng hoặc chứa số âm nếu hợp đồng cho phép) mà hàm trả về kết quả vi phạm hậu điều kiện.
+**Exercise 9.** Not yet. `[8,1,3]` is unsorted, so it lies **outside the precondition**. One must find a sorted list (possibly empty, with duplicates, or with negative numbers if allowed by the contract) where the function returns an output violating the postcondition.
 
-## 18. Câu hỏi tự kiểm trước khi chấp nhận một phản ví dụ
+## 18. Self-Check Questions Before Accepting a Counterexample
 
-1. Tôi đã viết đúng khẳng định có lượng từ và phạm vi rõ ràng chưa?
-2. Tôi đã phủ định đúng: “mọi” thành “tồn tại ít nhất một” chưa?
-3. Ứng viên phản ví dụ có thật sự thuộc miền được nhắc đến không?
-4. Với phát biểu “nếu A thì B”, tôi có **A đúng và B sai** không?
-5. Tôi có đang nhầm một ví dụ thành công với chứng minh tổng quát không?
-6. Có thể thu nhỏ đầu vào hoặc chuỗi sự kiện để thấy nguyên nhân rõ hơn không?
-7. Tiêu chí đánh giá kết quả có đủ mạnh, gồm cả bảo toàn dữ liệu và các trường hợp biên không?
-8. Kết luận của tôi chỉ bác bỏ khẳng định hiện tại hay còn đang suy rộng sai sang những phát biểu khác?
-9. Nếu không tìm thấy phản ví dụ, tôi có nêu đúng giới hạn của miền đã kiểm tra không?
+1. Have I written the quantified claim and its scope clearly?
+2. Did I negate accurately: "for all" into "there exists at least one"?
+3. Does the candidate counterexample genuinely belong to the stated domain?
+4. For an "if A then B" statement, do I have **A true and B false**?
+5. Am I confusing a passing example with a universal proof?
+6. Can the input or event sequence be shrunk to reveal the root cause more clearly?
+7. Are result-checking criteria strong enough, including data preservation and boundary cases?
+8. Does my conclusion refute only the current claim, or am I overgeneralizing wrongly to other statements?
+9. If no counterexample is found, did I state the exact scope of the tested domain?
 
-Phản ví dụ là **một trường hợp hợp lệ làm sai một khẳng định tổng quát**. Sức mạnh của nó đến từ cấu trúc logic: chỉ cần một nhân chứng cho phủ định của “mọi”, còn chứng minh “mọi” đòi hỏi bao quát toàn bộ miền theo giả định được nêu. Khi biết viết đúng lượng từ, kiểm tra tiền điều kiện, chọn ca biên và thu nhỏ tình huống thất bại, ta có thể phát hiện những lỗi quan trọng trong suy luận, thuật toán và hệ thống phần mềm mà hàng nghìn ví dụ chạy thành công vẫn có thể bỏ sót.
+A counterexample is **one valid case that falsifies a universal claim**. Its strength comes from logical structure: only one witness is needed for the negation of "all", whereas proving "all" requires covering the entire domain under the stated assumptions. By writing quantifiers accurately, checking preconditions, targeting boundaries, and shrinking failing cases, we can uncover critical flaws in reasoning, algorithms, and software systems that thousands of passing examples might still miss.

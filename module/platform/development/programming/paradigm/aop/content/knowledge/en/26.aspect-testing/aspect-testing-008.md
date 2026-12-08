@@ -1,77 +1,77 @@
-# Kiểm thử tác vụ bất đồng bộ và ngữ cảnh được truyền trong Aspect (AOP)
+# Testing Asynchronous Tasks and Propagated Context in Aspects (AOP)
 
-## 1. Vì sao kiểm thử bất đồng bộ khác kiểm thử advice đồng bộ?
+## 1. Why does asynchronous testing differ from synchronous advice testing?
 
-Trong **Aspect-Oriented Programming (AOP)**, aspect mô-đun hóa những hành vi cắt ngang như tracing, audit, metric, kiểm soát quyền và một số chính sách thời gian thực thi. Pointcut chọn join point; advice được kích hoạt ở thời điểm mà cơ chế AOP thực sự chặn được, chẳng hạn **method execution** hay **method call**.
+In **Aspect-Oriented Programming (AOP)**, aspects modularize cross-cutting concerns such as tracing, audit logging, metrics, authorization, and execution-time policies. Pointcuts select join points; advice fires wherever the AOP mechanism genuinely intercepts, such as **method execution** or **method call**.
 
-Với một phương thức đồng bộ, lời gọi có thể kết thúc khi kết quả trả về hoặc exception được ném. Nhưng một phương thức bất đồng bộ có thể **trả một handle trước khi tác vụ hoàn thành**:
+With a synchronous method, the call finishes when a value returns or an exception is thrown. However, an asynchronous method can **return a handle before the task completes**:
 
 ~~~text
 Caller thread                  Worker thread
      |                               |
      |-- processAsync() ------------>|
      |<-- CompletionStage ---------- |
-     |                               |-- thực thi nghiệp vụ
-     |                               |-- trả giá trị / phát lỗi
+     |                               |-- execute business logic
+     |                               |-- return value / emit error
      |<------ completion signal -----|
 ~~~
 
-Nếu around advice chỉ bao quanh `processAsync()`, thời điểm `after returning` có thể chỉ là lúc **trả stage/future**, không phải lúc công việc nền đã thành công. Một lời gọi trả handle nhanh rồi xử lý lỗi sau 5 giây **không phải thao tác nghiệp vụ thành công** chỉ vì method đã return bình thường.
+If around advice only wraps `processAsync()`, `after returning` may reflect only **returning the stage/future**, not background work succeeding. Returning a handle quickly and failing 5 seconds later **is not a successful business operation** simply because the method returned normally.
 
-Ngoài thời gian, **ngữ cảnh** (context) như trace ID, correlation ID, principal đã xác thực, tenant, locale, deadline hoặc policy snapshot có thể bị mất, dùng nhầm hoặc rò khi chuyển giữa các thread. Một aspect dùng `ThreadLocal` trên caller thread không mặc nhiên có dữ liệu ấy trên worker thread.
+Beyond timing, **context**—such as trace ID, correlation ID, authenticated principal, tenant, locale, deadline, or policy snapshot—can be lost, misapplied, or leaked when crossing threads. An aspect storing `ThreadLocal` on the caller thread does not automatically have that data on worker threads.
 
-**Mục tiêu kiểm thử**: xác nhận aspect chọn đúng join point; bảo toàn ngữ nghĩa nghiệp vụ khi có success/error/cancel/timeout; context được capture/propagate/restore/cleanup đúng ranh giới; metric/log/trace gắn đúng operation; không phát hai sự kiện kết thúc, không chặn worker và không rò context giữa những request tái sử dụng thread.
+**Testing goal:** confirm the aspect selects the right join points; preserve business semantics across success/error/cancel/timeout; capture/propagate/restore/clean up context at exact boundaries; bind metrics/logs/traces to the right operations; avoid duplicate terminal events; never block workers; and never leak context across reused pool threads.
 
-Bài này tập trung **AOP tổng quát từ cơ bản đến nâng cao**, không phụ thuộc một framework AOP cụ thể. Ví dụ Java 17+ dùng JDK dynamic proxy làm điểm chặn minh họa around advice; các nguyên tắc kiểm thử vẫn cần áp dụng với weaving/interceptor/decorator theo đúng tập join point thực tế của công cụ.
+This lesson covers **general AOP from fundamentals to advanced topics**, independent of any specific AOP framework. Java 17+ examples use JDK dynamic proxies as illustrative around-advice interception; testing principles must still be applied with weaving/interceptors/decorators per your tool's actual join point capabilities.
 
-## 2. Bốn vòng đời cần phân biệt
+## 2. Four distinct lifecycles to separate
 
-Không nên gom mọi mốc thời gian thành một biến `finished`.
+Never collapse all timestamps into one `finished` flag.
 
-| Vòng đời | Bắt đầu | Mốc kết thúc | Điều cần đo |
+| Lifecycle | Start | End milestone | What to measure |
 | --- | --- | --- | --- |
-| **Method invocation** | Caller đi vào join point | Method trả về stage/handle hoặc ném lỗi ngay | Thời gian chuẩn bị/schedule, lỗi đồng bộ |
-| **Logical operation** | API nhận yêu cầu xử lý | Kết quả logic được xác định: success, failed, cancelled, timed-out, unknown | Trạng thái mà caller thấy |
-| **Physical worker** | Task thực sự được worker nhận/chạy | Worker dừng và dọn tài nguyên | CPU/I/O/resource, cooperative cancellation |
-| **Observation/export** | Advice ghi nhận event | Telemetry được xác nhận theo hợp đồng | Độ trễ xuất metric/span, dropped/export failures |
+| **Method invocation** | Caller enters join point | Method returns stage/handle or throws immediately | Prep/scheduling time, synchronous errors |
+| **Logical operation** | API accepts processing request | Logical result decided: success, failed, cancelled, timed-out, unknown | Status observed by the caller |
+| **Physical worker** | Worker actually picks up/runs task | Worker stops and cleans up resources | CPU/I/O/resources, cooperative cancellation |
+| **Observation/export** | Advice records event | Telemetry confirmed per contract | Metric/span export latency, drops/export failures |
 
-Ví dụ, caller hết hạn chờ ở `t=100 ms` nhưng worker gọi API từ xa vẫn tiếp tục đến `t=900 ms`. Nếu advice gắn nhãn “worker cancelled” tại `t=100 ms` thì sai: **hết hạn chờ** có thể chỉ là quyền chờ của caller, không chứng minh side effect đã dừng.
+For instance, a caller times out at `t=100 ms` while a worker calling a remote API continues until `t=900 ms`. If advice labels "worker cancelled" at `t=100 ms`, it lies: **caller timeout** may only end caller waiting, without proving side effects stopped.
 
-Một stage có thể kết thúc bằng `CompletionException` bao một nguyên nhân nghiệp vụ; một lần cancel có thể là exceptional completion của handle, trong khi cơ chế hủy vật lý được quản lý ở nơi khác. Hợp đồng phải nêu rõ **đang kiểm thử lớp nào** và **đếm terminal event của lớp nào**.
+A stage may complete with `CompletionException` wrapping a business cause; cancellation can complete the handle exceptionally while physical cancellation is managed elsewhere. Contracts must specify **which layer is tested** and **which layer's terminal events are counted**.
 
-### 2.1. Những câu hỏi test phải trả lời
+### 2.1. Questions tests must answer
 
-1. Aspect nhìn thấy điểm bắt đầu nào: invocation, submit, worker-start hay completion?
-2. Khi method trả `CompletionStage`, advice có quan sát **kết quả cuối** hay chỉ quan sát object handle?
-3. Context được lấy từ đâu, tại thời điểm nào, và có phải nguồn tin cậy không?
-4. Callback completion chạy trên thread nào? Nếu chạy ngay trên thread gọi thì có kết quả khác không?
-5. Có đường error synchronous trước khi tạo future, và đường error asynchronous sau khi future được trả?
-6. Nếu timeout/cancel xảy ra, ai sở hữu resource, worker và cleanup?
-7. Khi completion đua với timeout, điểm xác nhận terminal outcome có được thực hiện đúng một lần không?
-8. Nếu exporter lỗi, result/exception gốc có bị thay đổi không?
-9. Thread pool tái sử dụng thread có mang nhầm context của request trước không?
-10. Tập join point được lựa chọn có bao trùm callback/worker thật hay chỉ API submit?
+1. Which start point does the aspect observe: invocation, submit, worker-start, or completion?
+2. When a method returns `CompletionStage`, does advice observe the **final outcome** or merely the handle object?
+3. Where and when is context captured, and does it come from a trusted source?
+4. Which thread runs completion callbacks? Does running immediately on the calling thread change behavior?
+5. Are both synchronous error paths (before returning a future) and asynchronous error paths (after returning a future) handled?
+6. When timeout/cancel occurs, who owns resources, workers, and cleanup?
+7. When completion races with timeout, is terminal outcome finalization performed exactly once?
+8. If the exporter throws, do original results/exceptions remain intact?
+9. Do reused thread-pool threads carry stale context from earlier requests?
+10. Does the selected join point set cover real callbacks/workers or only the submit API?
 
-## 3. Context propagation là gì?
+## 3. What is context propagation?
 
-Một **context** là tập metadata có ý nghĩa đối với một logical operation. Thường gặp:
+A **context** is the set of metadata meaningful for a logical operation. Common items:
 
-- **Trace ID / span context:** liên kết những đoạn công việc có quan hệ nhân quả.
-- **Correlation / operation ID:** đối chiếu một request xuyên qua các bước.
-- **Principal và tenant:** danh tính/scope đã được xác thực, nếu policy cho phép truyền.
-- **Deadline/budget:** mốc hết hạn hoặc ngân sách thời gian còn lại.
-- **Locale/time zone:** quy tắc biểu diễn nội dung.
-- **Audit metadata:** nguồn lệnh và thông tin cần thiết để chứng minh hành vi.
+- **Trace ID / span context:** links causally related units of work.
+- **Correlation / operation ID:** tracks one request across steps.
+- **Principal and tenant:** authenticated identity/scope, if policy allows propagation.
+- **Deadline/budget:** expiration timestamp or remaining time budget.
+- **Locale/time zone:** formatting rules.
+- **Audit metadata:** command origin and attribution details.
 
-Context **không phải** tập toàn bộ request body, access token, password hay đối tượng nghiệp vụ. Chỉ capture trường tối thiểu cần thiết, có quy tắc bảo mật và vòng đời rõ; tránh giữ reference lớn trong closure.
+Context is **not** the entire request body, access tokens, passwords, or large domain objects. Capture only minimal required fields with clear security rules and lifecycles; avoid holding large references inside closures.
 
-### 3.1. Ba thao tác không được thiếu
+### 3.1. Three essential operations
 
-**Capture:** chụp đúng snapshot context tại ranh giới submit, khi caller còn nắm context hợp lệ.
+**Capture:** take an exact context snapshot at the submit boundary while the caller still holds valid context.
 
-**Install/propagate:** thiết lập context cho worker/callback trong phạm vi tác vụ; nếu caller không có context, chính sách phải là xóa/thiết lập rỗng hoặc báo lỗi rõ, **không kế thừa giá trị của request trước**.
+**Install/propagate:** establish context on the worker/callback for the task's scope; if the caller had no context, policy must clear/leave empty or fail explicitly, **never inherit a prior request's value**.
 
-**Restore/cleanup:** luôn phục hồi context trước đó bằng `finally`, kể cả task ném exception. Với executor dùng lại thread, bỏ qua bước này có thể gây **rò correlation ID hoặc tenant giữa hai tác vụ**.
+**Restore/cleanup:** always restore the previous context in `finally`, even when the task throws. With thread-reusing executors, skipping this causes **correlation ID or tenant leaks across tasks**.
 
 ~~~text
 caller: ctx=A
@@ -87,98 +87,98 @@ caller: ctx=A
                                   restore(X)
 ~~~
 
-Việc restore giá trị cũ, không chỉ `remove()` vô điều kiện, giúp giữ hành vi đúng khi một tác vụ chạy lồng trong một context hiện có. Nếu old context là `null`, việc `ThreadLocal.remove()` phù hợp hơn `set(null)` ở nhiều cấu trúc lưu context.
+Restoring the previous value rather than calling `remove()` unconditionally preserves behavior when a task runs nested inside an existing context. When old context was `null`, `ThreadLocal.remove()` is cleaner than `set(null)` in many context stores.
 
-### 3.2. `ThreadLocal` không tự vượt thread
+### 3.2. `ThreadLocal` does not cross threads automatically
 
-Trong Java, `ThreadLocal` lưu dữ liệu theo thread. Gán giá trị trên caller thread không khiến thread pool worker nhìn thấy cùng giá trị. `InheritableThreadLocal` không phải một giải pháp tổng quát cho pool: thread thường được tạo một lần rồi tái sử dụng, nên dữ liệu được thừa hưởng khi tạo thread có thể lỗi thời hoặc lộ sang request khác.
+In Java, `ThreadLocal` stores data per thread. Setting it on the caller thread does not expose it to pool workers. `InheritableThreadLocal` is not a general pool solution: pool threads are usually created once and reused, leaving creation-time inherited values stale or leaking across requests.
 
-Callback của `CompletableFuture` cũng có thể chạy trên thread hoàn tất stage, thread đăng ký callback (khi stage đã hoàn tất), hoặc executor được chỉ định với biến thể `Async`. **Không kiểm thử bằng giả định một callback nhất định luôn chạy trên một thread xác định** nếu API không cam kết.
+`CompletableFuture` callbacks may also run on the completing thread, the registering thread (if already completed), or a specified executor for `*Async` variants. **Never write tests assuming a callback always runs on a particular thread** unless the API explicitly guarantees it.
 
-### 3.3. Context cần được định nghĩa theo hợp đồng
+### 3.3. Defining context by contract
 
-| Thuộc tính | Điều phải công bố | Ví dụ test |
+| Property | What must be specified | Test example |
 | --- | --- | --- |
-| Nguồn | Caller identity tin cậy hay header tùy ý? | Header giả không đổi principal xác thực |
-| Snapshot | Capture ở submit hay lúc worker bắt đầu? | Caller đổi ctx sau submit, worker vẫn thấy snapshot |
-| Truyền | Qua executor wrapper, callback hay tham số tường minh? | Nested async task nhận đúng trace |
-| Isolation | Giữa request và tenant | A kết thúc, B không thấy context A |
-| Restoration | Cleanup cuối tác vụ | Thread pool tái sử dụng có ctx rỗng |
-| Retention | Context có giữ dữ liệu nhạy cảm không? | Không log token/secret; closure không giữ full request |
-| Deadline | Mốc tuyệt đối hay duration mới? | Không vô tình reset timeout khi qua tầng |
-| Error semantics | Không có context sẽ ra sao? | Theo contract, không âm thầm gán identity giả |
+| Source | Trusted caller identity or arbitrary header? | Spoofed header cannot alter authenticated principal |
+| Snapshot | Captured at submit or worker start? | Caller mutates ctx after submit; worker sees snapshot |
+| Propagation | Via executor wrapper, callback, or explicit param? | Nested async tasks receive right trace |
+| Isolation | Between requests and tenants | After A finishes, B never sees A's context |
+| Restoration | End-of-task cleanup | Reused thread pool starts with empty ctx |
+| Retention | Does context hold sensitive data? | No tokens/secrets logged; closures do not pin full requests |
+| Deadline | Absolute timestamp or fresh duration? | Does not accidentally reset timeouts across hops |
+| Error semantics | What happens when context is missing? | Per contract, never silently assign a fake identity |
 
-Đặc biệt với **principal/authorization**, propagation không tự đồng nghĩa “được phép”. Quyền có thể bị thu hồi trong lúc queue chờ; chính sách phải quy định kiểm tra ở submit, execution hay cả hai, và những nguồn dữ liệu tin cậy cần kiểm tra lại.
+Especially for **principal/authorization**, propagation does not automatically imply "authorized". Permissions can be revoked while queued; policy must state whether checks run at submit, execution, or both, and which trusted sources require revalidation.
 
-## 4. Thiết kế một ma trận kiểm thử bất đồng bộ
+## 4. Designing an asynchronous test matrix
 
-| Kịch bản | Context kỳ vọng | Outcome kỳ vọng | Điều không được xảy ra |
+| Scenario | Expected context | Expected outcome | What must not happen |
 | --- | --- | --- | --- |
-| Submit và hoàn tất bình thường | Snapshot của caller tại lúc submit | Một success event | Log success trước khi task thực sự xong |
-| Tác vụ ném exception | Context vẫn đúng khi chạy/callback | Một failure event và lỗi gốc | Nuốt lỗi thành success |
-| Method ném trước khi trả future | Context caller còn đúng | Failure đồng bộ theo API | Chờ một callback sẽ không bao giờ đến |
-| Callback chạy trên thread khác | Context được truyền tường minh | Event đúng trace/operation | Dùng `ThreadLocal` trống hay từ request khác |
-| Future đã hoàn tất trước khi gắn callback | Snapshot/metadata vẫn tồn tại | Callback quan sát đúng một lần | Giả định callback luôn chạy async |
-| Caller timeout nhưng worker chưa dừng | Đúng context cho mỗi vòng đời | Caller timeout và worker còn có thể đang chạy | Ghi “worker stopped” giả |
-| Hủy future | Theo contract propagation | Handle biểu thị cancelled | Tự cho rằng `cancel(true)` chắc chắn interrupt mọi worker |
-| Completion đua timeout | Tính một terminal outcome cho logical operation | Một winner theo atomic state | Hai lần đóng span/metric |
-| Executor từ chối submit | Caller context nguyên vẹn | Rejection đồng bộ/exceptional theo API | Rò context hoặc bỏ sót counter |
-| Thread được tái sử dụng | Request B thấy B hoặc rỗng | Mỗi tác vụ độc lập | Request B thấy principal/tenant A |
-| Async fan-out/fan-in | Context con đúng và có parent | Tổng hợp kết quả theo policy | Một nhánh lỗi làm mất cleanup nhánh khác |
-| Exporter telemetry ném lỗi | Business outcome giữ nguyên theo contract | Lỗi quan sát được thống kê riêng | Thay lỗi nghiệp vụ bằng lỗi exporter |
+| Submit and complete normally | Caller snapshot at submit | One success event | Logging success before task actually finishes |
+| Task throws exception | Context intact during run/callback | One failure event and original error | Swallowing error into success |
+| Method throws before returning future | Caller context intact | Synchronous failure per API | Waiting for a callback that will never arrive |
+| Callback runs on another thread | Context explicitly propagated | Event carries right trace/operation | Reading empty or foreign `ThreadLocal` |
+| Future already completed before attaching callback | Snapshot/metadata still intact | Callback observes once | Assuming callbacks always run asynchronously |
+| Caller times out while worker still runs | Separate context per lifecycle | Caller timed out; worker may still run | Falsely logging "worker stopped" |
+| Future cancelled | Per propagation contract | Handle reflects cancelled | Assuming `cancel(true)` always interrupts workers |
+| Completion races timeout | One terminal outcome for logical op | Single winner via atomic state | Closing span/metric twice |
+| Executor rejects submit | Caller context intact | Synchronous/exceptional rejection per API | Context leak or missed counter |
+| Thread reused | Request B sees B or empty | Each task isolated | Request B sees A's principal/tenant |
+| Async fan-out/fan-in | Children carry parent trace | Aggregates per policy | One branch failing skips cleanup on others |
+| Telemetry exporter throws | Business outcome preserved per contract | Observation error counted separately | Replacing business error with exporter error |
 
-Với mọi hàng, nêu **join point được advice chặn** và **đơn vị đo**. Việc test chỉ đếm số dòng log có thể bị nhiễu bởi sampling hoặc queue exporter: dùng một recorder không loại bỏ sự kiện trong môi trường kiểm thử.
+For every row, state **which join point advice intercepts** and **the unit of measurement**. Counting raw log lines can be distorted by sampling or async queues: use an unsampled recorder in tests.
 
-## 5. Tách ba tầng test
+## 5. Separating three test layers
 
-### 5.1. Unit test logic advice
+### 5.1. Advice logic unit tests
 
-Cho một target giả trả future điều khiển được:
+Give a fake target returning a controllable future:
 
-- Counter invocation tăng ngay tại method call.
-- Counter terminal success/failure chỉ tăng khi stage hoàn tất.
-- `proceed`/lời gọi mục tiêu chỉ diễn ra một lần trừ khi có policy retry tường minh.
-- Giá trị trả về và nguyên nhân lỗi không bị đổi ngoài hợp đồng.
-- Callback observer chỉ tác động telemetry và cleanup.
-- Khi future chưa hoàn tất, không được báo success sớm.
+- Invocation counter increments right at the method call.
+- Terminal success/failure counters increment only when the stage completes.
+- `proceed`/target call happens once unless an explicit retry policy exists.
+- Return values and error causes stay unaltered per contract.
+- Observer callbacks touch only telemetry and cleanup.
+- While future is pending, no premature success is reported.
 
-Không cần thread thật cho mọi test. Một `CompletableFuture` tạo thủ công rồi gọi `complete`/`completeExceptionally` giúp điều khiển chính xác từng trạng thái.
+Real threads are unnecessary for every test. A manually created `CompletableFuture` driven by `complete`/`completeExceptionally` tests each state deterministically.
 
-### 5.2. Integration test executor và context
+### 5.2. Executor and context integration tests
 
-Dùng một executor thực có thread tái sử dụng; chụp context A, chạy request A, dọn context; tiếp tục context B, chạy B. Kiểm tra:
+Use a real thread-reusing executor; capture context A, run request A, clean up; set context B, run B. Check:
 
-- B không thấy A.
-- Dù A ném lỗi, thread được restore.
-- Callback sau completion mang đúng correlation ID nhờ capture tường minh.
-- Nếu tầng giữa tiếp tục `supplyAsync` hoặc `thenApplyAsync`, mỗi ranh giới cần propagation thích hợp.
-- Shutdown hoặc rejection không làm task bị mất dấu mà không có trạng thái.
+- B never sees A.
+- Even when A throws, the thread is restored.
+- Post-completion callbacks carry the right correlation ID via explicit capture.
+- When intermediate steps invoke `supplyAsync` or `thenApplyAsync`, every boundary propagates properly.
+- Shutdown or rejection does not leave tasks unrecorded without status.
 
-### 5.3. Integration test weaving/interception
+### 5.3. Weaving/interception integration tests
 
-Chạy với chính cơ chế AOP của ứng dụng:
+Run using the application's real AOP mechanism:
 
-- Pointcut chặn đúng **method execution/call** mong muốn.
-- Với proxy, self-call có thể không đi qua wrapper; với execution weaving, nếu method được weave, self-call có thể vẫn được chặn.
-- Nếu advice chỉ chạy quanh method trả future, test phải chứng minh callback quan sát terminal completion.
-- Các lời gọi được tạo trong worker/executor có được chặn hay không phụ thuộc phạm vi weave và class loader.
-- Cấu hình load-time weaving hoặc compiler khác có thể làm method không được chặn, dù logic unit advice vẫn xanh.
+- Pointcuts intercept the expected **method execution/call**.
+- With proxies, self-calls may skip wrappers; with execution weaving, woven methods still intercept self-calls.
+- When advice wraps only future-returning methods, tests prove callbacks observe terminal completion.
+- Whether calls inside workers/executors get intercepted depends on weaving scope and classloaders.
+- Load-time weaving or compiler mismatches can leave methods unintercepted even when advice unit tests pass.
 
-**Đừng lấy một bài test unit thành bằng chứng rằng mọi thread, mọi class và mọi class loader trong production đều đi qua aspect.**
+**Never take a passing unit test as proof that every thread, class, and classloader in production passes through the aspect.**
 
-## 6. Ví dụ Java 17+: truyền context và quan sát completion thật
+## 6. Java 17+ example: propagating context and observing real completion
 
-Ví dụ chạy độc lập dùng:
+This standalone example uses:
 
-1. `ThreadLocal<RequestContext>` để biểu diễn context theo thread.
-2. `ContextExecutor` để capture tại `execute`, install khi worker chạy, restore bằng `finally`.
-3. `TaskApi` trả `CompletionStage<String>` và thực thi nghiệp vụ bất đồng bộ trên worker.
-4. `ObservingAdvice` dùng JDK dynamic proxy để chặn invocation, ghi completion callback và phân biệt success/error.
-5. Một thread pool một worker được tái sử dụng để kiểm tra không rò context.
+1. `ThreadLocal<RequestContext>` to model per-thread context.
+2. `ContextExecutor` to capture on `execute`, install on worker start, and restore in `finally`.
+3. `TaskApi` returning `CompletionStage<String>` and running business logic asynchronously on a worker.
+4. `ObservingAdvice` using JDK dynamic proxy to intercept invocations, attach completion callbacks, and separate success/error.
+5. A reused single-worker pool to verify zero context leaks.
 
-**Giới hạn của demo:** principal/trace ID là giá trị giả dùng trong test; hệ thống thật phải lấy từ nguồn xác thực tin cậy. Đây là một mô hình around advice cơ bản, không phải thư viện truyền context cho mọi loại scheduler/executor.
+**Demo limitations:** principals/trace IDs are test stubs; production systems must obtain them from trusted authentication sources. This models a basic around advice, not a universal propagation library for all schedulers/executors.
 
-### 6.1. Mã hoàn chỉnh: `AsyncContextAspectDemo.java`
+### 6.1. Complete code: `AsyncContextAspectDemo.java`
 
 ~~~java
 import java.lang.reflect.InvocationHandler;
@@ -278,14 +278,14 @@ public class AsyncContextAspectDemo {
             try {
                 value = method.invoke(target, args);
             } catch (InvocationTargetException ex) {
-                // Loi xay ra truoc khi target tra future.
+                // Error occurred before target returned a future.
                 throw ex.getCause();
             }
 
             @SuppressWarnings("unchecked")
             CompletionStage<String> stage = (CompletionStage<String>) value;
 
-            // Tra stage sau callback: join cua stage nay doi observer xong.
+            // Return stage after callback: joining this stage waits for observer.
             return stage.whenComplete((result, error) -> {
                 try {
                     String trace = snapshot == null
@@ -300,7 +300,7 @@ public class AsyncContextAspectDemo {
                                 + " outcome=error");
                     }
                 } catch (RuntimeException observationFailure) {
-                    // Loi telemetry khong duoc thay doi ket qua nghiep vu.
+                    // Telemetry errors must not alter business outcome.
                 }
             });
         }
@@ -315,7 +315,7 @@ public class AsyncContextAspectDemo {
         ExecutorService raw = Executors.newSingleThreadExecutor();
 
         try {
-            // Khoi tao worker va chung minh ThreadLocal khong tu truyen.
+            // Initialize worker and prove ThreadLocal does not propagate by itself.
             CONTEXT.set(new RequestContext("t-0", "setup"));
             RequestContext unwrapped = raw.submit(CONTEXT::get).get();
             System.out.println("unwrapped context=" + unwrapped);
@@ -355,14 +355,14 @@ public class AsyncContextAspectDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 AsyncContextAspectDemo.java
 java AsyncContextAspectDemo
 ~~~
 
-**Stdout chính xác** của chương trình:
+**Exact stdout** of the program:
 
 ~~~text
 unwrapped context=null
@@ -376,101 +376,101 @@ worker context cleared=true
 observed successes=1 failures=1
 ~~~
 
-Tại sao output có tính xác định trong demo:
+Why output is deterministic in this demo:
 
-- `raw` là pool một worker; từng lời gọi được `join` trước khi gửi lời gọi tiếp.
-- Callback `whenComplete` nằm trong stage được trả cho caller, nên khi `join` của stage dẫn xuất hoàn tất, callback đã chạy.
-- Dù stage nghiệp vụ hoàn tất cực nhanh trước khi advice đăng ký callback, `whenComplete` vẫn chạy khi đăng ký; callback dùng **snapshot tường minh** thay vì đọc `ThreadLocal` của thread bất kỳ.
-- Test `raw.submit(() -> CONTEXT.get() == null)` chạy trên cùng worker sau hai tác vụ, xác minh bước restore đã dọn context.
-- Với đường lỗi, `CompletionException` là wrapper phát sinh khi `join`; test kiểm tra nguyên nhân `IllegalArgumentException`, không đổi lỗi nghiệp vụ thành success.
+- `raw` is a single-worker pool; each call is joined before submitting the next.
+- The `whenComplete` callback lives on the stage returned to the caller, so when `join` on the derived stage completes, the callback has already executed.
+- Even if the business stage finishes rapidly before advice registers the callback, `whenComplete` runs on registration; the callback uses the **explicit snapshot** rather than reading an arbitrary thread's `ThreadLocal`.
+- `raw.submit(() -> CONTEXT.get() == null)` runs on the same worker after both tasks, confirming cleanup restored context.
+- On the error path, `CompletionException` is the wrapper from `join`; the test checks the underlying `IllegalArgumentException`, without turning business errors into success.
 
-**Hai lưu ý production rất quan trọng:**
+**Two crucial production caveats:**
 
-1. Advice đang trả một **stage dẫn xuất** từ `whenComplete`, không trả cùng object handle gốc. Cách này giúp xác nhận callback đã chạy trước khi caller thấy completion, nhưng có thể thay đổi semantics của **cancellation**, identity và propagation. Muốn bảo toàn chính xác hợp đồng `Future`/`CompletionStage`, phải quyết định rõ có được bọc stage hay chỉ gắn observer lên stage gốc. Không ngầm giả định `cancel(true)` trên stage dẫn xuất sẽ dừng upstream worker.
-2. Callback trong `whenComplete` có thể chạy trên worker thread hoặc ngay trên thread gọi nếu stage đã hoàn tất. Callback làm I/O/serialize nặng sẽ ảnh hưởng latency. Demo chỉ dùng `println`; trong hệ thống thật nên có sink/queue hữu hạn và kiểm soát lỗi telemetry. `catch RuntimeException` chỉ bao vùng quan sát, không nuốt lỗi nghiệp vụ.
+1. Advice returns a **derived stage** from `whenComplete`, not the exact original handle object. This ensures the callback runs before the caller sees completion, yet can alter **cancellation** semantics, object identity, and propagation. To preserve exact `Future`/`CompletionStage` contracts, decide explicitly whether wrapping is allowed or if observers attach only as side listeners on the original stage. Never assume `cancel(true)` on a derived stage stops upstream workers.
+2. Callbacks inside `whenComplete` may run on a worker thread or synchronously on the registering thread if already complete. Heavy I/O or serialization inside callbacks impacts latency. The demo uses `println` only; production systems need bounded sinks/queues and controlled telemetry failure handling. `catch RuntimeException` wraps only observation logic, never swallowing business errors.
 
-Demo `TaskService` chỉ minh họa **một bước submit**. Nếu worker tạo một nhiệm vụ mới ở executor khác, context cần được capture/propagate tại **ranh giới mới**; wrapper ở executor đầu không làm `ThreadLocal` tự lan truyền qua mọi scheduler.
+Demo `TaskService` illustrates **a single submit step**. If the worker spawns another task on a different executor, context must be captured/propagated at **the new boundary**; wrapping the first executor does not carry `ThreadLocal` across every downstream scheduler.
 
-## 7. Kiểm thử không truyền context và truyền sai context
+## 7. Testing missing context and wrong context propagation
 
-Một bài test chỉ thấy request A chạy đúng chưa bảo đảm không rò dữ liệu.
+A test seeing request A succeed does not guarantee absence of leaks.
 
-### 7.1. Negative test: bỏ wrapper
+### 7.1. Negative test: remove the wrapper
 
-Nếu thay `new ContextExecutor(raw)` bằng `raw` khi tạo `TaskService`, worker thường đọc `CONTEXT.get() == null`, dẫn đến exception “context missing”. Hành vi ấy cho thấy context không tự vượt ranh giới thread.
+Replacing `new ContextExecutor(raw)` with `raw` when constructing `TaskService` causes workers to read `CONTEXT.get() == null`, throwing "context missing". This proves context does not cross thread boundaries automatically.
 
-Không viết production code tự động thay `null` bằng principal mặc định có quyền cao. Nếu context là bắt buộc, hệ thống phải fail theo contract hoặc nhận context đúng từ một đường tin cậy.
+Never write production code replacing `null` with a high-privilege default principal. When context is mandatory, fail per contract or receive valid context from a trusted path.
 
 ### 7.2. Two-request isolation test
 
-Một phép kiểm chứng mạnh cho thread pool tái sử dụng:
+A strong verification for thread-reusing pools:
 
 ~~~text
 A: caller ctx trace-A, tenant-A
-  -> worker nhận trace-A/tenant-A
+  -> worker receives trace-A/tenant-A
   -> task throws
-  -> finally restore previous context
+  -> finally restores previous context
 
 B: caller ctx trace-B, tenant-B
-  -> worker nhận trace-B/tenant-B
+  -> worker receives trace-B/tenant-B
   -> task succeeds
-  -> finally restore previous context
+  -> finally restores previous context
 
-C: task không có context
-  -> worker không được thấy A hay B
+C: task without context
+  -> worker must see neither A nor B
 ~~~
 
-Case A phải cố ý ném lỗi **bên trong worker**, vì leak thường xảy ra khi logic exception bỏ qua cleanup. Cần chạy tất cả case trên cùng một worker hoặc điều phối pool để chắc chắn thread cũ thực sự được dùng lại. Với pool nhiều thread, một test ngẫu nhiên chưa chắc chạy đúng thread từng giữ context cũ.
+Case A must deliberately throw **inside the worker**, because leaks often occur when exception paths bypass cleanup. Run all cases on the same worker or configure the pool so the exact same thread is reused. On multi-thread pools, random submissions might not hit the thread holding stale context.
 
-### 7.3. Capture theo snapshot chứ không tham chiếu mutable request
+### 7.3. Capture by snapshot, not mutable request reference
 
-Nếu closure giữ tham chiếu tới một object context mutable, caller sửa tenant/trace ID sau submit có thể thay đổi ý nghĩa operation đang queue. Ưu tiên immutable record/value object; nếu metadata phức tạp, snapshot phải thật sự tách khỏi dữ liệu mutable.
+If a closure holds a reference to a mutable context object, mutating tenant/trace ID after submit alters the meaning of queued work. Prefer immutable records/value objects; for complex metadata, decouple snapshots cleanly from mutable inputs.
 
-Nếu contract đòi context sống và tự cập nhật (chẳng hạn quyền bị thu hồi), đó là một vấn đề khác: cần **policy revalidation**, không giải quyết bằng cách chia sẻ mutable context không đồng bộ giữa thread.
+If the contract demands live updates (such as permission revocation), that is a separate problem: use **policy revalidation**, never unsynchronized mutable shared context across threads.
 
-## 8. Callback đã hoàn tất trước khi được gắn
+## 8. Callbacks on stages already completed before attachment
 
-Một race phổ biến:
+A common race:
 
 ~~~text
-Thread A: method trả CompletionStage
-Thread B: stage complete ngay lập tức
-Thread A: advice gắn whenComplete(...)
+Thread A: method returns CompletionStage
+Thread B: stage completes immediately
+Thread A: advice attaches whenComplete(...)
 ~~~
 
-Các toán tử `CompletionStage.whenComplete` vẫn quan sát stage đã hoàn tất; callback có thể chạy đồng bộ trên thread đang đăng ký. Vì vậy test phải bao phủ cả:
+`CompletionStage.whenComplete` still observes an already-completed stage; the callback may run synchronously on the registering thread. Tests must cover:
 
-- **Pending stage:** advice đăng ký trước, test sau đó gọi `complete(...)`.
-- **Already completed:** target trả `CompletableFuture.completedFuture(value)`.
-- **Already exceptionally completed:** target trả stage đã lỗi.
-- **Completion đồng thời với registration:** callback được tính đúng một lần bất kể bên nào thắng race.
+- **Pending stage:** advice registers first, test calls `complete(...)` afterward.
+- **Already completed:** target returns `CompletableFuture.completedFuture(value)`.
+- **Already exceptionally completed:** target returns a failed stage.
+- **Concurrent completion racing registration:** callback runs exactly once regardless of who wins the race.
 
-Điều không được làm là kiểm tra `if (!stage.isDone())` rồi mới đăng ký callback; stage có thể hoàn tất ngay sau bước kiểm tra và trước đăng ký. Đăng ký callback trực tiếp qua API đã có cơ chế xử lý race phù hợp.
+Never check `if (!stage.isDone())` before registering callbacks; the stage can complete right after the check and before registration. Register callbacks directly through APIs built to handle that race safely.
 
-Nếu callback mở span mới từ `ThreadLocal`, test sẽ lộ việc context không tồn tại khi callback chạy trên thread không mong muốn. Một cách ổn định là **capture metadata cần thiết ngay trong advice** và truyền vào callback; nếu cần thiết lập ThreadLocal cho code trong callback, thực hiện scoped install/restore bằng `try/finally`.
+If callbacks open new spans from `ThreadLocal`, tests will catch missing context when callbacks run on unexpected threads. A robust approach **captures required metadata directly in advice** and passes it to callbacks; if code inside a callback needs a ThreadLocal, install/restore it locally with `try/finally`.
 
-## 9. Timeout, cancellation và completion là các sự kiện khác nhau
+## 9. Timeout, cancellation, and completion are distinct events
 
-### 9.1. Timeout của caller không chứng minh worker dừng
+### 9.1. Caller timeout does not prove worker stopped
 
-Giả sử một lệnh gọi thanh toán đã được gửi tới hệ thống bên ngoài. Caller timeout có thể xảy ra sau khi bên ngoài đã thực hiện side effect nhưng trước khi phản hồi quay lại. Một aspect ghi “giao dịch chắc chắn thất bại và được rollback” ở mốc timeout có thể làm caller retry sai và nhân đôi side effect.
+Suppose a payment call was dispatched externally. Caller timeout can trigger after the remote system already executed the side effect but before the reply arrived. An aspect logging "transaction definitely failed and rolled back" at timeout could trigger unsafe retries and duplicate side effects.
 
-Kiểm thử phải phân biệt:
+Tests must separate:
 
-- **Deadline reached:** ngân sách chờ đã hết.
-- **Logical operation timed out:** API đánh dấu kết quả là timeout.
-- **Cancellation requested:** có tín hiệu yêu cầu hủy.
-- **Worker observed cancellation:** worker đã đọc tín hiệu.
-- **Worker physically stopped:** mã chạy nền thực sự ngừng và cleanup xong.
-- **Outcome unknown:** chưa đủ bằng chứng để khẳng định side effect thành công/thất bại.
+- **Deadline reached:** waiting budget expired.
+- **Logical operation timed out:** API marks result as timed out.
+- **Cancellation requested:** a cancel signal was issued.
+- **Worker observed cancellation:** worker saw the signal.
+- **Worker physically stopped:** background code genuinely halted and finished cleanup.
+- **Outcome unknown:** insufficient evidence to assert whether side effects succeeded or failed.
 
-`CompletableFuture.cancel(boolean)` là một cơ chế biểu diễn cancellation của future. Với `CompletableFuture` chuẩn, tham số `mayInterruptIfRunning` **không biến cancellation thành bảo đảm interrupt worker**. Hành vi ngắt/dừng tùy cơ chế thực thi và chính sách hợp tác của task.
+`CompletableFuture.cancel(boolean)` is a future-level cancellation representation. For standard `CompletableFuture`, `mayInterruptIfRunning` **does not turn cancellation into a guarantee to interrupt workers**. Interruption/stopping depends on execution mechanisms and cooperative task policies.
 
-### 9.2. Ví dụ Java 17+ thứ hai: kiểm thử terminal winner có kiểm soát
+### 9.2. Second Java 17+ example: controlled terminal-winner testing
 
-Ví dụ tiếp theo **không giả lập một thread worker thực đang chạy**. Nó dùng hai future độc lập làm mô hình cho “kết quả mà caller quan sát” và “kết quả công việc vật lý” để kiểm chứng sự khác biệt và bảo đảm chỉ một lần hoàn tất logical handle.
+This example **does not simulate a live worker thread**. It uses two independent futures to model "caller-observed outcome" and "physical work outcome", highlighting the difference and ensuring only one logical handle completion occurs.
 
-Tạo file `AsyncTerminalStateDemo.java`:
+Create `AsyncTerminalStateDemo.java`:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -506,14 +506,14 @@ public class AsyncTerminalStateDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 AsyncTerminalStateDemo.java
 java AsyncTerminalStateDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 timeout won=true
@@ -525,18 +525,18 @@ cancel accepted=true
 cancelled flag=true
 ~~~
 
-Điểm cần rút ra:
+Key takeaways:
 
-- `completeExceptionally` thắng trạng thái của future caller; `complete("too late")` không thể ghi đè một completion đã quyết định.
-- `whenComplete` ghi nhận **một terminal completion** ở caller future.
-- Worker future riêng vẫn chưa hoàn tất tại mốc caller timeout, sau đó có thể hoàn tất với kết quả muộn. Đây là mô hình hóa trạng thái, **không phải bằng chứng có worker thread hay I/O đã chạy**.
-- `cancel(true)` thay đổi trạng thái của handle trong ví dụ; không chứng minh worker thực tế đã bị ngắt.
+- `completeExceptionally` wins the caller future's state; `complete("too late")` cannot overwrite an already-decided completion.
+- `whenComplete` records **one terminal completion** on the caller future.
+- The separate worker future remains incomplete at caller timeout and later finishes with a late result. This is state modeling, **not proof that a worker thread or I/O ran**.
+- `cancel(true)` flips handle state in this example; it does not prove a real worker was interrupted.
 
-Đối với một implementation thực, phải kiểm thử riêng **cầu nối giữa logical timeout/cancel và tín hiệu hủy vật lý** bằng executor, cancellation token, interrupt handling, tài nguyên I/O và cleanup được quản lý.
+For real implementations, test **the bridge between logical timeout/cancel and physical cancellation signals** using executors, cancellation tokens, interrupt handling, I/O resources, and managed cleanup.
 
-## 10. Xử lý race giữa success, failure, timeout và cancellation
+## 10. Handling races between success, failure, timeout, and cancellation
 
-Khi nhiều nguồn có thể báo terminal outcome, test nên kiểm tra quy tắc **single-winner**:
+When multiple sources can report terminal outcomes, tests should enforce the **single-winner** rule:
 
 ~~~text
           PENDING
@@ -548,58 +548,58 @@ Khi nhiều nguồn có thể báo terminal outcome, test nên kiểm tra quy t�
        close metrics/span ONCE
 ~~~
 
-Sơ đồ giản lược không khẳng định mọi hệ thống chỉ có ba trạng thái; có thể có `CANCELLED`, `REJECTED` hoặc `UNKNOWN`. Một triển khai thường dùng **state machine** và thao tác atomic như `compareAndSet` để chọn đúng một lần kết thúc logical operation.
+This simplified diagram does not imply systems only have three states; `CANCELLED`, `REJECTED`, or `UNKNOWN` may also exist. Implementations typically use a **state machine** and atomic operations such as `compareAndSet` to pick exactly one logical operation completion.
 
-Mã giả minh họa:
+Illustrative pseudocode:
 
 ~~~java
-// Đoạn minh họa, không phải chương trình độc lập.
+// Illustrative snippet, not a standalone program.
 if (state.compareAndSet(PENDING, TERMINAL)) {
     publishLogicalOutcome(outcome);
     closeLogicalSpan();
 }
 ~~~
 
-Nếu timeout đã được công nhận, một success đến muộn không được tạo một logical terminal event thứ hai. Tuy vậy, hệ thống vẫn cần theo dõi **physical late completion** hoặc reconciliation riêng nếu side effect có ý nghĩa.
+If timeout won, a late success must not emit a second logical terminal event. However, systems may still track **physical late completion** or run separate reconciliation when side effects matter.
 
-Kiểm thử nên điều phối hai nhánh đua có chủ đích bằng `CountDownLatch`/`Phaser`, chạy nhiều vòng và assert: chỉ một winner, một event logical, không leak resource. Đừng dùng `Thread.sleep` rồi cho rằng hai thread chắc chắn chạy theo thứ tự dự đoán.
+Tests should force competing branches using `CountDownLatch`/`Phaser`, run multiple rounds, and assert: single winner, one logical event, zero resource leaks. Never use `Thread.sleep` assuming two threads run in a predictable order.
 
-### 10.1. Những case race quan trọng
+### 10.1. Critical race cases
 
-| Race | Kỳ vọng cần xác minh |
+| Race | Expectation to verify |
 | --- | --- |
-| Success và timeout cùng lúc | Một logical terminal outcome; late outcome xử lý theo policy |
-| Failure và cancellation cùng lúc | Không xuất cả “success” lẫn “cancelled” cho cùng logical operation |
-| Cancellation trước submit | Không cấp context/resource khi không còn việc cần chạy |
-| Cancellation sau submit, trước worker-start | Tác vụ được bỏ hoặc nhận cancel theo executor contract |
-| Cancellation khi worker đang cleanup | Không đóng tài nguyên hai lần; cleanup an toàn và idempotent |
-| Timeout rồi caller retry | Idempotency/budget không cho nhân side effect ngoài hợp đồng |
-| Completion rồi callback đăng ký muộn | Observer vẫn nhìn thấy terminal outcome một lần |
-| Callback telemetry bị lỗi | Không làm thay đổi outcome nghiệp vụ theo hợp đồng |
+| Success vs timeout simultaneously | One logical terminal outcome; late outcome handled per policy |
+| Failure vs cancellation simultaneously | Cannot emit both "success" and "cancelled" for one logical operation |
+| Cancellation before submit | Do not allocate context/resources when work will not run |
+| Cancellation after submit, before worker-start | Task skipped or receives cancellation per executor contract |
+| Cancellation while worker cleans up | Do not close resources twice; cleanup is safe and idempotent |
+| Timeout followed by caller retry | Idempotency/budgets prevent extra side effects outside contract |
+| Completion before late callback registration | Observer still sees terminal outcome once |
+| Telemetry callback fails | Does not change business outcome per contract |
 
-Nếu API cung cấp `orTimeout` hoặc `completeOnTimeout`, phải kiểm tra **future nào được sửa/hoàn tất** và **worker có còn chạy không**. Không suy luận trực tiếp về rollback hay interrupt từ tên một toán tử thời gian.
+If APIs provide `orTimeout` or `completeOnTimeout`, check **which future gets modified/completed** and **whether workers keep running**. Never infer rollback or interruption directly from an operator's name.
 
-## 11. Context propagation khi có chuỗi stage và fan-out/fan-in
+## 11. Context propagation across stage chains and fan-out/fan-in
 
 ### 11.1. Stage chains
 
-Xét:
+Consider:
 
 ~~~java
-// Đoạn minh họa, không phải chương trình độc lập.
+// Illustrative snippet, not a standalone program.
 CompletionStage<Result> stage = loadAsync(id)
     .thenApply(this::validate)
     .thenApplyAsync(this::enrich, anotherExecutor)
     .thenCompose(this::writeAsync);
 ~~~
 
-Các bước có thể chạy trên nhiều thread hoặc executor. Nếu `validate` dựa vào `ThreadLocal` của worker trước đó, còn `enrich` chuyển qua executor mới, context có thể mất. Kiểm thử phải đánh dấu từng bước bằng trace ID và caller context snapshot, rồi xác nhận ranh giới nào có trách nhiệm capture/restore.
+Steps can run on different threads or executors. If `validate` relies on the prior worker's `ThreadLocal` while `enrich` switches to a new executor, context can vanish. Tests must tag each step with trace IDs and caller snapshots, verifying which boundaries own capture/restore.
 
-Đừng gọi `ThreadLocal.get()` ở callback và cho rằng nó luôn thấy context của request khi callback được đăng ký. Với `thenApply` không có `Async`, callback có thể chạy ở thread hoàn tất stage trước; nếu stage đã hoàn tất, callback có thể được thực thi ngay khi đăng ký. Hợp đồng context của callback phải độc lập với giả định lịch chạy.
+Never call `ThreadLocal.get()` inside callbacks expecting it always sees the registration-time request context. Non-Async `thenApply` may execute on the thread finishing the prior stage, or immediately on the registering thread if already complete. Callback context contracts must hold regardless of scheduling.
 
 ### 11.2. Fan-out / fan-in
 
-Một operation có thể gửi hai tác vụ con và đợi tổng hợp:
+An operation can dispatch two child tasks and aggregate them:
 
 ~~~text
               parent trace
@@ -613,73 +613,73 @@ Một operation có thể gửi hai tác vụ con và đợi tổng hợp:
               terminal result
 ~~~
 
-Test cần:
+Tests need to verify:
 
-- Cả child A/B nhận đúng parent trace nhưng có identity/span con riêng nếu chính sách tracing yêu cầu.
-- B có lỗi không làm dọn resource của A sai, kể cả khi policy cancel các nhánh còn lại.
-- Parent hoàn tất theo chính sách tập hợp (all-success, partial-success, fail-fast, quorum...); không giả định một policy mặc định cho mọi use case.
-- Quá hạn của parent không tự động chứng minh cả child đã dừng.
-- Khi một child chậm hoặc bị hủy, context của nó phải được restore khi worker thực sự hoàn tất.
-- Event của child được liên kết đúng correlation ID mà không dùng mutable global context.
+- Both children A/B receive the right parent trace while maintaining separate child identities/spans if tracing policy demands it.
+- B failing does not corrupt A's cleanup, even if policy cancels remaining branches.
+- Parent completes per aggregation policy (all-success, partial-success, fail-fast, quorum...); never assume one default policy fits every case.
+- Parent timing out does not prove both children stopped.
+- When a child finishes slowly or cancels, its context is restored when its worker actually finishes.
+- Child events link via exact correlation IDs without mutable global state.
 
-Nếu dùng `CompletableFuture.allOf`, phải hiểu rằng aggregate future chỉ cung cấp thông tin tổng hợp theo semantics API; không tự hủy mọi child còn lại. Muốn cooperative cancellation, cần thiết kế và test đường truyền yêu cầu hủy riêng.
+With `CompletableFuture.allOf`, understand that the aggregate future summarizes completion per API semantics without cancelling remaining children. Cooperative cancellation requires designing and testing explicit cancellation propagation paths.
 
-## 12. Kiểm thử lỗi đồng bộ và lỗi bất đồng bộ
+## 12. Testing synchronous vs asynchronous errors
 
-Hai đường lỗi khác nhau:
+Two distinct error paths exist:
 
-**Lỗi đồng bộ khi tạo stage:** `TaskApi.handle()` ném ngay do input không hợp lệ, thiếu executor hoặc lỗi submit. Around advice nhìn thấy exception tại method execution. Nếu advice chỉ xử lý `stage.whenComplete` sau khi method return, đường này sẽ không có stage để gắn callback.
+**Synchronous error creating the stage:** `TaskApi.handle()` throws immediately due to invalid input, missing executor, or submission failure. Around advice sees the exception directly at method execution. Advice inspecting only `stage.whenComplete` after method return has no stage to attach callbacks to on this path.
 
-**Lỗi bất đồng bộ khi worker hoàn tất:** method đã trả stage; worker ném, future hoàn tất exceptionally. Advice không thể dựa vào `catch` quanh riêng lời gọi method để thấy lỗi này. Nó phải quan sát stage completion hoặc ranh giới worker thực.
+**Asynchronous error on worker completion:** method returned a stage; worker throws and future completes exceptionally. Advice cannot rely solely on `catch` around the method call to see this error—it must observe stage completion or actual worker boundaries.
 
-Test phải xác minh counters phân biệt:
+Tests must verify counters distinguish:
 
-- `invocations_total`: mọi lời gọi đi vào pointcut.
-- `submission_failures_total`: lỗi ngay lúc chuẩn bị/submit (nếu API phân biệt).
-- `operations_succeeded_total`: logical operation thành công.
-- `operations_failed_total`: logical operation lỗi.
-- `operations_timed_out_total` và `operations_cancelled_total`: theo state machine có semantics riêng.
-- `physical_workers_stopped_total`: chỉ tăng khi worker thực sự dừng nếu cần đo.
+- `invocations_total`: every call entering the pointcut.
+- `submission_failures_total`: errors right at prep/submit (if distinguished by API).
+- `operations_succeeded_total`: logical operations succeeding.
+- `operations_failed_total`: logical operations failing.
+- `operations_timed_out_total` and `operations_cancelled_total`: per state machine semantics.
+- `physical_workers_stopped_total`: increments only when workers actually stop, if tracked.
 
-Không cộng các counter trên như thể tất cả đều là tập rời nhau nếu có thao tác đồng thời vừa timeout logical vừa worker kết thúc muộn. Hãy chọn đơn vị đo, định nghĩa mutually-exclusive terminal labels và dùng nhãn/cardinality thấp.
+Do not sum these counters as if mutually exclusive when an operation can both logically time out and have its worker finish late. Pick clear measurement units, define mutually exclusive terminal labels, and keep label cardinality low.
 
-### 12.1. Truyền exception đúng nghĩa
+### 12.1. Preserving meaningful exceptions
 
-`CompletableFuture.join()` thường ném `CompletionException` khi future hoàn tất exceptionally; `get()` có thể dùng `ExecutionException`. Advice/metric cần phân biệt wrapper với **root cause** để ghi mã lỗi có ý nghĩa, nhưng không được làm mất stack/cause khi truyền lỗi cho caller.
+`CompletableFuture.join()` typically throws `CompletionException` when a future fails; `get()` throws `ExecutionException`. Advice/metrics should unwrap wrappers to inspect **root causes** for meaningful error codes, without stripping stacks/causes returned to callers.
 
-Không chuyển `CancellationException` thành lỗi nghiệp vụ “invalid input”. Không ghi exception message không kiểm soát vì nó có thể chứa secret. Với `whenComplete`, một observer ném exception có thể làm stage dẫn xuất hoàn tất khác với điều mong muốn; hãy test việc exporter hỏng và bảo toàn outcome theo thiết kế.
+Never translate `CancellationException` into a business "invalid input" error. Never log unredacted exception messages that might leak secrets. With `whenComplete`, an observer throwing exceptions can affect derived stages unexpectedly; test faulty exporters and preserve outcomes per design.
 
-## 13. Ownership, cleanup và chống rò context
+## 13. Ownership, cleanup, and preventing context leaks
 
-Khi một aspect thêm callback, context wrapper hoặc deadline scheduler, nó cũng có trách nhiệm quản lý tài nguyên **do chính nó tạo ra**.
+When an aspect adds callbacks, context wrappers, or deadline schedulers, it owns cleanup for resources **it created**.
 
-| Tài nguyên | Chủ sở hữu khả dĩ | Cách test cleanup |
+| Resource | Likely owner | How to test cleanup |
 | --- | --- | --- |
-| ThreadLocal context được install bởi wrapper | Wrapper/scope helper | Sau success/error/cancel, worker thấy giá trị cũ hoặc null |
-| Span logical operation | Observer lifecycle | Span đóng một lần đúng terminal outcome |
-| Scheduled timeout handle | Deadline owner | Hủy timer khi operation đã kết thúc, không tích tụ |
-| CompletableFuture listener/closure | Stage/observer | Không giữ full request/payload lớn vô hạn |
-| Database connection | Worker/transaction boundary | Chỉ đóng khi resource không còn được dùng, không ở caller timeout giả |
-| Executor/task queue | Service runtime | Shutdown/reject/bounded queue theo chính sách |
-| Physical cancellation token | Worker owner | Signal được nhận, task cleanup hoàn tất hoặc bị đánh dấu còn chạy |
+| ThreadLocal context installed by wrapper | Wrapper/scope helper | After success/error/cancel, worker sees prior value or null |
+| Logical operation span | Observer lifecycle | Span closes once at terminal outcome |
+| Scheduled timeout handle | Deadline owner | Cancel timer on completion; no accumulation |
+| CompletableFuture listener/closure | Stage/observer | Does not retain full large requests/payloads indefinitely |
+| Database connection | Worker/transaction boundary | Closed only when unused, not at caller pseudo-timeout |
+| Executor/task queue | Service runtime | Shutdown/rejection/bounded queues per policy |
+| Physical cancellation token | Worker owner | Signal received, task cleanup finishes or flagged active |
 
-Không được đóng connection tại `finally` của advice bao quanh method trả stage nếu worker vẫn đang sử dụng connection đó. Tương tự, một callback chạy khi caller timeout không thể tùy tiện giải phóng buffer mà worker vẫn đọc.
+Never close a database connection in the `finally` block of advice wrapping a stage-returning method while workers still use it. Similarly, a caller-timeout callback must not prematurely free buffers still being read by a worker.
 
-### 13.1. Bẫy restore context
+### 13.1. Context restoration traps
 
-Sai:
+Wrong:
 
 ~~~java
-// Minh họa anti-pattern, không phải chương trình độc lập.
+// Anti-pattern illustration, not a standalone program.
 CONTEXT.set(captured);
 command.run();
-CONTEXT.remove(); // Bỏ qua nếu command ném exception.
+CONTEXT.remove(); // Skipped if command throws.
 ~~~
 
-Đúng về cấu trúc:
+Structurally right:
 
 ~~~java
-// Minh họa cấu trúc, cần khai báo CONTEXT/captured/command.
+// Structural illustration; requires declaring CONTEXT/captured/command.
 Context previous = CONTEXT.get();
 try {
     CONTEXT.set(captured);
@@ -690,179 +690,179 @@ try {
 }
 ~~~
 
-Khi `captured == null`, một helper tổng quát có thể dùng `remove()` thay vì `set(null)`. Test cả trường hợp `previous` có giá trị khi tác vụ chạy lồng nhau, không chỉ thread trống.
+When `captured == null`, a general helper can call `remove()` instead of `set(null)`. Test cases where `previous` is non-null during nested runs, not only blank threads.
 
-## 14. Kiểm thử bằng fake clock, latch và recorder
+## 14. Testing with fake clocks, latches, and recorders
 
-Các test phụ thuộc `sleep(50)`, timeout 100 ms và “hy vọng callback đã chạy” thường flaky trong CI. Một phương án tốt hơn:
+Tests relying on `sleep(50)`, 100 ms timeouts, and "hoping callbacks ran" flake in CI. Better tools:
 
-1. **Fake clock / injected ticker:** điều khiển deadline mà không chờ thời gian thật. Với thời lượng trong một tiến trình, dùng nguồn đồng hồ đơn điệu như `System.nanoTime()` hoặc ticker trừu tượng.
-2. **Manual executor:** gom `Runnable` vào queue, cho test quyết định khi nào chạy; hữu ích để kiểm tra capture-at-submit, cleanup và rejection.
-3. **Controllable future:** giữ `CompletableFuture` pending, rồi chủ động `complete`/`completeExceptionally`/`cancel` ở đúng thời điểm.
-4. **Latch/barrier:** với integration test có thread thật, dừng worker ở một mốc xác định để tạo race.
-5. **Deterministic recorder:** ghi event (operation ID, thread, lifecycle, outcome), không lọc/sampling.
-6. **Fake telemetry sink:** cố ý ném lỗi, chặn, trả chậm hoặc đầy queue để kiểm tra isolation với nghiệp vụ.
-7. **Constrained executor:** dùng một worker để xác minh tái sử dụng thread, nhiều worker để kiểm tra concurrent isolation.
+1. **Fake clock / injected ticker:** drive deadlines without waiting in real time. Within a process, use a monotonic clock like `System.nanoTime()` or an abstract ticker.
+2. **Manual executor:** queue `Runnable` tasks and let tests decide when they run; great for checking capture-at-submit, cleanup, and rejection.
+3. **Controllable future:** keep `CompletableFuture` pending, then explicitly call `complete`/`completeExceptionally`/`cancel` at exact steps.
+4. **Latches/barriers:** in integration tests with real threads, pause workers at chosen points to force races.
+5. **Deterministic recorder:** capture events (operation ID, thread, lifecycle, outcome) without filtering/sampling.
+6. **Fake telemetry sink:** intentionally throw, block, slow down, or fill queues to verify business isolation.
+7. **Constrained executor:** one worker to verify thread reuse; multiple workers to test concurrent isolation.
 
-Một trình tự test capture-at-submit không dùng sleep:
-
-~~~text
-1. Khóa manual executor ở trạng thái chưa chạy task.
-2. Caller thiết lập context A và submit.
-3. Caller đổi sang context B hoặc xóa context.
-4. Cho manual executor chạy task đã xếp.
-5. Assert task thấy snapshot A.
-6. Assert context caller và executor được restore đúng.
-~~~
-
-Một trình tự test timeout-vs-success:
+A sleep-free capture-at-submit test sequence:
 
 ~~~text
-1. Tạo pending operation và recorder đếm terminal events.
-2. Dùng barrier giữ worker trước điểm complete.
-3. Kích hoạt timeout bằng fake scheduler.
-4. Thả worker để complete success muộn.
-5. Assert chỉ một logical terminal event, nhưng physical event
-   có thể xảy ra sau; không rò resource.
-6. Đảo thứ tự: success trước, timeout đến muộn.
-7. Lặp dưới nhiều interleaving, không dựa vào sleep.
+1. Hold manual executor so queued tasks do not start yet.
+2. Caller sets context A and submits.
+3. Caller switches to context B or clears context.
+4. Release manual executor to run the queued task.
+5. Assert task observes snapshot A.
+6. Assert caller and executor contexts restore properly.
 ~~~
 
-**Chú ý:** các mô hình trên là kế hoạch test, không phải code chạy độc lập. Các API như fake scheduler/manual executor là abstraction bạn cần tự cung cấp hoặc chọn từ bộ công cụ test; JDK không tự có một fake clock dùng chung cho mọi scheduler.
+A timeout-vs-success test sequence:
 
-## 15. Khía cạnh bảo mật của context propagation
+~~~text
+1. Create pending operation and recorder counting terminal events.
+2. Hold worker on a barrier right before completion.
+3. Trigger timeout via fake scheduler.
+4. Release worker to complete late with success.
+5. Assert only one logical terminal event, while physical event
+   may follow later; zero resource leaks.
+6. Flip order: success first, timeout arrives late.
+7. Repeat across interleavings without sleeping.
+~~~
 
-### 15.1. Context không phải giấy ủy quyền vĩnh viễn
+**Note:** these are test plans, not standalone runnable code. Abstractions like fake schedulers/manual executors must be supplied or selected from your test toolkit; the JDK lacks a single built-in fake clock for all schedulers.
 
-Nếu một background task được submit khi principal có quyền, nhưng quyền bị thu hồi trước khi worker thực thi, quyết định nào có hiệu lực? Không có đáp án chung cho mọi nghiệp vụ.
+## 15. Security aspects of context propagation
 
-Hợp đồng có thể chọn:
+### 15.1. Context is not permanent authorization
 
-- **Authorization tại submit:** cho phép task thực thi với quyền được xác nhận ở thời điểm chấp nhận lệnh, nếu mô hình nghiệp vụ cho phép.
-- **Authorization tại execution:** kiểm tra lại quyền tại lúc worker thực sự truy cập tài nguyên.
-- **Hai tầng kiểm tra:** lọc từ sớm rồi xác thực resource/tenant và trạng thái hiện tại ở operation boundary.
+If a background task is submitted while a principal holds permission, yet permission is revoked before the worker runs, which decision applies? There is no single answer across all domains.
 
-Aspect propagation chỉ chuyển context; **authorization policy** và nguồn quyền tin cậy phải được kiểm thử riêng. Không tự cấp default admin khi worker không có principal.
+Contracts may choose:
 
-### 15.2. Không rò tenant qua thread pool
+- **Authorization at submit:** allow tasks using permissions verified at submission, if business semantics permit.
+- **Authorization at execution:** recheck permissions when the worker actually accesses resources.
+- **Two-tier checks:** fail fast upfront, then revalidate resource/tenant and current state at the operation boundary.
 
-Một worker xử lý dữ liệu tenant A rồi tenant B là tình huống nhạy cảm hơn mất trace ID. Nếu `ThreadLocal<TenantContext>` không được reset, câu truy vấn tiếp theo có thể thực thi dưới tenant sai.
+Propagation aspects only carry context; **authorization policies** and trusted permission sources must be tested separately. Never grant default admin rights when workers lack a principal.
 
-Test phải ép **A -> B -> request không context** trên cùng thread, bao gồm A thất bại. Đối với dữ liệu thực, thêm kiểm tra quyền ở tầng tin cậy/datastore; chỉ dựa vào ThreadLocal ở aspect dễ bị bypass bởi code không qua wrapper.
+### 15.2. Preventing tenant leaks across thread pools
 
-### 15.3. Tránh context chứa secret
+A worker serving tenant A followed by tenant B is far more severe than dropping a trace ID. If `ThreadLocal<TenantContext>` is not reset, the next query can run under the wrong tenant.
 
-Không đẩy access token thô hoặc toàn bộ request object vào closure/future sống lâu chỉ để log correlation ID. Context nên nhỏ, bất biến, chỉ chứa metadata cần thiết với chính sách retention và logging rõ ràng. Nếu principal được truyền, bảo đảm người đọc telemetry không nhận thông tin quá phạm vi.
+Tests must force **A -> B -> contextless request** on the exact same thread, including A throwing. For real data, enforce checks at trusted/datastore layers as well; relying solely on aspect-level ThreadLocals is easily bypassed if code skips wrappers.
 
-## 16. Advice order, retry và context trong một logical operation
+### 15.3. Keeping secrets out of context
 
-Một hệ thống có thể áp nhiều aspect:
+Never capture raw access tokens or whole request objects in long-lived closures/futures merely to log correlation IDs. Context should be small and immutable, containing only needed metadata with explicit retention and logging rules. When propagating principals, ensure telemetry consumers cannot read privileged fields beyond scope.
+
+## 16. Advice order, retry, and context in one logical operation
+
+A system may stack multiple aspects:
 
 ~~~text
 Tracing -> Retry -> Context -> Task
 ~~~
 
-hoặc:
+or:
 
 ~~~text
 Retry -> Tracing -> Context -> Task
 ~~~
 
-Thứ tự quyết định:
+Ordering determines:
 
-- Trace đại diện **một logical operation** hay **mỗi attempt**.
-- Deadline bị reset trên mỗi attempt hay là một ngân sách tuyệt đối chung.
-- Context được capture một lần hay từng attempt.
-- Metrics đếm logical calls, attempts, failures hay cancellations.
-- Callback ở nhánh nào có quyền kết thúc span và khi nào.
+- Whether traces represent **one logical operation** or **each attempt**.
+- Whether deadlines reset per attempt or share one absolute budget.
+- Whether context is captured once or per attempt.
+- Whether metrics count logical calls, attempts, failures, or cancellations.
+- Which branch's callbacks close spans and when.
 
-Với retry của tác vụ bất đồng bộ, **mỗi attempt có thể hoàn tất ở thời điểm khác nhau**. Nếu attempt 1 bị timeout nhưng worker vẫn chạy, attempt 2 có thể nhân side effect. Việc dùng context giống nhau không tự bảo đảm idempotency; cần idempotency key và contract operation phù hợp.
+With asynchronous retries, **attempts can finish at different times**. If attempt 1 times out while its worker keeps running, attempt 2 can duplicate side effects. Propagating the same context does not provide idempotency; pair it with idempotency keys and matching operation contracts.
 
-Một integration test cần chủ động làm attempt 1 chậm, khởi chạy attempt 2 theo policy, rồi hoàn tất attempt 1 muộn. Kiểm tra rằng chỉ một logical terminal outcome được công bố, metric attempts phản ánh số lần chạy thật và side effect không bị lặp trái hợp đồng.
+An integration test should deliberately stall attempt 1, fire attempt 2 per policy, then let attempt 1 complete late. Verify only one logical terminal outcome publishes, attempt metrics reflect true runs, and side effects never duplicate against contract.
 
-## 17. Kiểm tra tính đúng của pointcut bất đồng bộ
+## 17. Verifying asynchronous pointcut accuracy
 
-Một pointcut có thể chọn method `enqueue(...)`, `submit(...)` hoặc `process(...)`; chúng có semantics khác nhau. Nếu aspect “đo toàn bộ xử lý” nhưng pointcut chỉ chặn `enqueue`, nó sẽ chỉ đo thời gian đưa task vào queue.
+A pointcut might target `enqueue(...)`, `submit(...)`, or `process(...)`; each carries different semantics. If an aspect intends to "measure total processing" yet only intercepts `enqueue`, it measures only queue-submission time.
 
-Hãy lập bảng cho từng boundary:
+Build a boundary table:
 
-| Join point / method | Mục đích | Kỳ vọng |
+| Join point / method | Purpose | Expectation |
 | --- | --- | --- |
-| `submitTask` | Đo thời gian tiếp nhận | Trả handle được ghi nhận, không ghi business success |
-| `worker.executeTask` | Đo thời gian physical execution | Worker-start/worker-stop đúng thread |
-| `CompletionStage` terminal callback | Đo logical outcome | Success/error/cancel theo contract |
-| `executor.execute` | Capture/install context khi submit | Không giữ nhầm context |
-| `thenApplyAsync`/nested submit | Propagate sang executor mới | Context đúng tại callback tiếp theo |
-| `timeout watcher` | Phát deadline state | Không đóng tài nguyên vật lý quá sớm |
+| `submitTask` | Measure intake latency | Handle return recorded; no business success emitted |
+| `worker.executeTask` | Measure physical execution | Worker-start/worker-stop on actual worker thread |
+| `CompletionStage` terminal callback | Measure logical outcome | Success/error/cancel per contract |
+| `executor.execute` | Capture/install context on submit | Never leaks stale context |
+| `thenApplyAsync`/nested submit | Propagate across new executor | Context intact in downstream callbacks |
+| `timeout watcher` | Signal deadline state | Does not free physical resources prematurely |
 
-Với AOP dựa trên proxy, lời gọi nội bộ trực tiếp có thể bypass. Với weaving tại method execution, self-call vào method đã weave vẫn có thể kích hoạt advice. Nhưng cả hai **không tự chặn một callback của thư viện khác** nếu điểm đó ngoài phạm vi instrumentation. Kiểm thử theo cơ chế thực tế, không giả định advice có mặt ở mọi đường chạy.
+With proxy AOP, direct internal calls bypass interception. With method-execution weaving, self-calls to woven methods still trigger advice. Neither automatically intercepts third-party library callbacks outside instrumentation scope. Test against the real mechanism without assuming advice covers every execution path.
 
-Một câu hỏi quan trọng: “Sau khi `processAsync` trả future, aspect còn giữ được context để quan sát completion không?” Nếu không, callback có thể không gắn được đúng operation. Test bằng cách xóa context caller ngay sau submit và hoàn tất task về sau.
+Key question: "After `processAsync` returns a future, does the aspect still retain context to observe completion?" If not, callbacks may fail to correlate operations. Test by clearing caller context immediately after submit and completing the task later.
 
-## 18. Metric, tracing và audit phải có định nghĩa riêng
+## 18. Metrics, tracing, and audit require distinct definitions
 
-Đối với một trace:
+For traces:
 
-- **Span invocation:** bắt đầu tại method entry, kết thúc lúc trả handle.
-- **Span logical operation:** bắt đầu tại yêu cầu và kết thúc theo logical terminal outcome.
-- **Span worker:** theo vòng đời vật lý của task.
-- **Span attempt:** một lần thử của retry policy.
+- **Invocation span:** starts at method entry, ends when returning the handle.
+- **Logical operation span:** starts at request intake, ends at logical terminal outcome.
+- **Worker span:** tracks physical task execution lifecycle.
+- **Attempt span:** tracks one retry policy attempt.
 
-Không nên tạo một span duy nhất rồi đánh dấu success tại mọi mốc. Nếu span logic đã đóng do timeout, worker muộn có thể phát span/metric **physical late completion** riêng, không mở lại span đã đóng.
+Do not create a single span and mark it successful at every milestone. Once a logical span closes on timeout, a late worker should emit a separate **physical late completion** span/metric rather than reopening the closed span.
 
-Đối với metric:
+For metrics:
 
 ~~~text
-async_calls_total               -> số lời gọi nhận được
-async_submit_failures_total     -> lỗi ở bước submit
-async_logical_completed_total   -> logical outcome theo nhãn
-async_worker_finished_total     -> worker thực sự hoàn tất
-async_context_missing_total     -> thiếu context tại boundary cần có
-async_observer_failures_total   -> lỗi telemetry/export riêng
+async_calls_total               -> invocations received
+async_submit_failures_total     -> errors at submit step
+async_logical_completed_total   -> logical outcomes by label
+async_worker_finished_total     -> workers actually finishing
+async_context_missing_total     -> missing context at required boundaries
+async_observer_failures_total   -> telemetry/export failures
 ~~~
 
-Không có nghĩa tất cả metric đều cần thiết; chọn những metric giúp trả lời câu hỏi vận hành cụ thể và có cardinality thấp. Đừng gắn trace ID hay principal vào labels metric có thể bùng nổ số chuỗi thời gian.
+Not every metric is required everywhere; pick low-cardinality metrics answering concrete operational questions. Never put trace IDs or principals in metric labels, which explodes time-series counts.
 
-Nếu **audit event** có yêu cầu bảo đảm đầy đủ và bền vững, không thay bằng log debug có sampling hoặc callback dễ bị bỏ khi tiến trình chết. Việc audit thành công hay thất bại có thể ảnh hưởng hợp đồng nghiệp vụ theo chính sách riêng; đừng áp cùng quy tắc “telemetry error bị bỏ” một cách mù quáng.
+When **audit events** require guaranteed completeness and durability, never substitute sampled debug logs or callbacks dropped on process exit. Audit success/failure may affect business contracts under their own policy; never blindly apply "drop telemetry errors".
 
-## 19. Sai lầm thường gặp
+## 19. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa/test |
+| Mistake | Consequence | Fix/test |
 | --- | --- | --- |
-| `after returning` đồng nghĩa nghiệp vụ xong | Báo success trước async failure | Test stage pending và completion |
-| `ThreadLocal` tự lan qua executor | Worker thiếu/mang sai context | Test raw executor vs context wrapper |
-| Không restore trong `finally` | Leak tenant/trace khi tái sử dụng thread | Test A lỗi rồi B chạy cùng worker |
-| Callback luôn chạy trên worker | Flaky hoặc mất context nếu stage đã complete | Test pending/already-completed stage |
-| Future timeout nghĩa worker dừng | Giải phóng resource sớm, side effect muộn | Test logical vs physical lifecycle |
-| `cancel(true)` chắc chắn interrupt worker | Báo hủy sai | Kiểm tra cơ chế cancellation thực |
-| Dùng `sleep` để tạo race | Test không ổn định | Manual executor, latch, fake scheduler |
-| Dùng một boolean không atomic cho terminal state | Double metric/span close khi đua | Atomic transition và test interleavings |
-| Advice trả stage dẫn xuất mà không xét cancel | Khác contract Future gốc | Test identity/cancel propagation |
-| Callback observer ném lỗi | Có thể thay outcome stage dẫn xuất | Bắt lỗi telemetry trong vùng hẹp |
-| Dùng context mutable chia sẻ | Request đổi context sau submit ảnh hưởng worker | Immutable snapshot và test thay sau submit |
-| Mọi async step dùng cùng executor ngầm | Mất context ở nested stage | Test từng submit/thenApplyAsync boundary |
-| Log toàn bộ context | Rò principal/token/secret | Allowlist/redaction, test negative |
-| Retry lệnh ghi sau timeout không rõ trạng thái | Nhân đôi side effect | Test idempotency và late completion |
-| Chỉ test advice nhưng không test weaving | Worker/callback không được chặn ngoài ý định | Integration test artifact/runtime thật |
-| Counter lỗi đồng bộ = lỗi async | Sai error rate và thời gian | Tách submission failure và terminal failure |
+| Treating `after returning` as business completion | Logs success before async failure | Test pending and completion stages |
+| Expecting `ThreadLocal` to cross executors | Workers lack or carry wrong context | Test raw executor vs context wrapper |
+| Missing restore in `finally` | Tenant/trace leak on thread reuse | Test A fails then B runs on same worker |
+| Assuming callbacks always run on workers | Flaky or lost context on completed stages | Test pending and already-completed stages |
+| Treating future timeout as worker stopped | Premature resource cleanup, late side effects | Test logical vs physical lifecycles |
+| Assuming `cancel(true)` interrupts workers | Misreported cancellation | Test real cancellation mechanism |
+| Using `sleep` to force races | Flaky tests | Manual executors, latches, fake schedulers |
+| Using non-atomic boolean for terminal state | Double metric/span close on race | Atomic transitions and interleaving tests |
+| Returning derived stage without checking cancel | Breaks original Future contract | Test identity and cancel propagation |
+| Telemetry callback throwing | Can fail derived stage | Catch telemetry errors in narrow blocks |
+| Sharing mutable context | Post-submit edits corrupt queued work | Immutable snapshots and post-submit edit tests |
+| Assuming all async steps share one executor | Context lost in nested stages | Test every submit/thenApplyAsync boundary |
+| Logging whole context | Leaks principals/tokens/secrets | Allowlist/redaction and negative tests |
+| Retrying writes after ambiguous timeout | Duplicate side effects | Test idempotency and late completion |
+| Testing advice without testing weaving | Workers/callbacks unintentionally unwoven | Integration tests on real artifacts/runtime |
+| Equating sync errors with async errors | Skewed error rates and durations | Separate submission failures from terminal failures |
 
-## 20. Checklist kiểm thử trước khi phát hành
+## 20. Pre-release testing checklist
 
-1. **Chọn join point đúng:** đang chặn method entry/return, task start, hay terminal completion? Có đường bypass không?
-2. **Nêu rõ completion contract:** result, exception, timeout, cancellation và unknown outcome được định nghĩa thế nào?
-3. **Capture-at-submit:** context được chụp đúng lúc và bất biến trong lúc queue chờ?
-4. **Propagation đủ mọi boundary:** executor đầu, nested executor, callback async, scheduled job và fan-out/fan-in?
-5. **Cleanup bảo đảm:** có `finally`, restore previous, test reuse thread cả success/error/cancel?
-6. **Context bảo mật:** principal/tenant đáng tin, không có default privilege và không ghi dữ liệu nhạy cảm?
-7. **Observer đúng mốc:** counter logical outcome chỉ tăng khi completion, không phải lúc trả handle?
-8. **Already-completed stage:** callback gắn muộn vẫn chạy đúng một lần và không lệ thuộc thread cụ thể?
-9. **Race được kiểm soát:** completion vs timeout/cancel có single-winner, không double-close?
-10. **Timeout khác dừng vật lý:** tài nguyên chỉ dọn khi owner/worker không còn dùng, có kiểm thử late completion?
-11. **Exception nguyên vẹn:** synchronous rejection, asynchronous failure, CompletionException/cancellation phân loại rõ?
-12. **Result stage semantics:** nếu thay stage gốc bằng derived stage, cancellation/identity và propagation có phù hợp API contract?
-13. **Tải và lỗi telemetry:** exporter chậm/hỏng không làm phá business outcome, queue có giới hạn?
-14. **Composition:** retry, transaction, tracing và context advice có thứ tự đã được kiểm thử?
-15. **CI ổn định:** fake clock, manual executor, latch và recorder; không dùng sleep ngẫu nhiên?
-16. **Kiểm thử runtime thực:** đúng classpath, weaving/proxy, class loader, async executor và cấu hình deploy?
+1. **Right join points:** intercepting method entry/return, task start, or terminal completion? Any bypass paths?
+2. **Clear completion contract:** how are result, exception, timeout, cancellation, and unknown outcomes defined?
+3. **Capture-at-submit:** is context captured at the right instant and immutable while queued?
+4. **Full boundary propagation:** initial executor, nested executors, async callbacks, scheduled jobs, and fan-out/fan-in?
+5. **Guaranteed cleanup:** `finally`, previous restoration, and thread-reuse tests across success/error/cancel?
+6. **Context security:** trusted principal/tenant, no default privileges, no sensitive data logged?
+7. **Right observer milestone:** logical outcome counters increment only at completion, never at handle return?
+8. **Already-completed stages:** late callbacks fire once regardless of execution thread?
+9. **Controlled races:** completion vs timeout/cancel enforces single-winner without double close?
+10. **Timeout vs physical stop:** resources freed only when owners/workers finish; late completion tested?
+11. **Intact exceptions:** synchronous rejections, asynchronous failures, and CompletionException/cancellation categorized clearly?
+12. **Result stage semantics:** if wrapping original stages, do cancellation/identity/propagation match API contracts?
+13. **Telemetry load and faults:** slow/broken exporters do not alter business outcomes; queues bounded?
+14. **Composition:** ordering of retry, transaction, tracing, and context advice tested?
+15. **Stable CI:** fake clocks, manual executors, latches, and recorders; no arbitrary sleeps?
+16. **Real runtime tests:** accurate classpath, weaving/proxies, classloaders, async executors, and deployment config?
 
-**Kết luận:** kiểm thử aspect bất đồng bộ không chỉ là xác nhận “advice có chạy”. Phải chứng minh **điểm bắt đầu/hoàn tất được hiểu đúng, context được capture và restore qua mọi ranh giới thực thi, lỗi/hủy/timeout không bị đánh đồng, và nhiều sự kiện đua nhau không gây mất dữ liệu hay đóng tài nguyên hai lần**. Một bộ test có điều khiển state/future/executor sẽ phát hiện các lỗi ấy đáng tin hơn các test chỉ dựa vào log và thời gian ngủ.
+**Conclusion:** testing asynchronous aspects means more than confirming "advice ran". You must prove **start and completion milestones are interpreted accurately, context is captured and restored across all execution boundaries, errors/cancellations/timeouts are never conflated, and concurrent races never corrupt data or double-close resources**. Tests that actively drive state, futures, and executors catch these defects far more reliably than log- and sleep-based tests.

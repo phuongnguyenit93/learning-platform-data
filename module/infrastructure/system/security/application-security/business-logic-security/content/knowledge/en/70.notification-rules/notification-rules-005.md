@@ -1,90 +1,90 @@
-# Notification suppression — Kiểm soát việc bỏ gửi thông báo
+# Notification suppression — Controlling notification suppression
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Notification Rules**, notification suppression là việc có chủ đích không gửi một thông báo hoặc một bản gửi qua kênh cụ thể khi một quy tắc cho phép được áp dụng. Ví dụ: không gửi bản tin mà người dùng đã tắt, không gửi lại cùng một thông báo do queue phát trùng, hoặc không gửi email đến địa chỉ đang bị chặn vì phản hồi của nhà cung cấp.
+In the **Notification Rules** chapter, notification suppression is the intentional decision not to send a notification or a specific channel delivery when a permitted rule applies. For example: not sending a newsletter the user opted out of, not resending the same notification due to duplicate queue delivery, or not emailing an address blocked by provider feedback.
 
-Đây là một quyết định nghiệp vụ có ảnh hưởng bảo mật. Nếu người gọi có thể tự gắn `silent=true`, đổi loại thông báo hoặc làm cạn quota chung, họ có thể che giấu việc thay đổi tài khoản thụ hưởng, sửa quyền hoặc thực hiện giao dịch bất thường.
+This is a business decision with security impact. If callers can set `silent=true`, change the notification category, or exhaust a shared quota, they can conceal payout-beneficiary changes, permission edits, or anomalous transactions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt bỏ gửi, hoãn, gộp, giới hạn tần suất và chống gửi trùng.
-- Phân loại thông báo, xác định phạm vi người dùng được phép tắt và bảo vệ các sự kiện quan trọng.
-- Thiết kế quyết định suppression có lý do, thời hạn, quyền theo đối tượng và khả năng truy vết.
-- Kết hợp outbox, state machine, transaction và idempotency để tránh mất thông báo hoặc gửi sai người.
-- Kiểm thử các tình huống lợi dụng cấu hình, retry và cạnh tranh để làm thông báo biến mất.
+- Distinguish suppression, deferral, aggregation, throttling, and deduplication.
+- Classify notifications, define what users may turn off, and protect critical events.
+- Design suppression decisions with reasons, expirations, object-level authorization, and traceability.
+- Combine outbox, state machines, transactions, and idempotency to avoid lost notifications or misdirected sends.
+- Test scenarios that abuse configuration, retries, and races to make notifications disappear.
 
-Các nhóm thông báo, hạn mức và thời hạn trong bài là **policy minh họa của một sản phẩm**, không phải quy tắc áp dụng chung cho mọi dịch vụ. Nhãn “được bảo vệ” không tự cho phép gửi qua kênh bị cấm, địa chỉ không hợp lệ hoặc ngoài phạm vi được phép liên hệ.
+The notification groups, limits, and expirations in this lesson are **illustrative policies of one product**, not universal rules for every service. A "protected" label does not itself authorize sending over a forbidden channel, an invalid address, or outside permitted contact scopes.
 
-## 2. Phân biệt các quyết định thường bị gộp vào “không gửi”
+## 2. Distinguishing decisions often lumped into "do not send"
 
-| Khái niệm | Ý nghĩa | Ví dụ | Dữ liệu cần giữ |
+| Concept | Meaning | Example | Data to retain |
 | --- | --- | --- | --- |
-| Suppression | Bỏ một bản gửi theo quy tắc cho phép | Người dùng đã tắt bản tin tùy chọn | Intent và lý do không gửi |
-| Deduplication | Không tạo thêm bản gửi cho cùng một ý định | Outbox phát lại cùng event | Định danh gốc và kết quả xử lý trước |
-| Deferral | Hoãn đến thời điểm đủ điều kiện | Quiet hours của thông báo tùy chọn | Thời điểm thử lại và hạn cuối |
-| Aggregation | Gộp nhiều sự kiện thành bản tổng hợp | Tổng hợp cập nhật sản phẩm theo ngày | Quan hệ từ từng sự kiện đến bản tổng hợp |
-| Throttling | Điều tiết tốc độ hoặc số lượng | Giới hạn SMS trong một khoảng thời gian | Bộ đếm, phạm vi quota và hành động khi vượt |
-| Inhibition | Tạm ngừng thông báo phụ khi có cảnh báo bao trùm | Không lặp hàng trăm cảnh báo thành phần trong cùng sự cố | Điều kiện phụ thuộc và phạm vi tương quan |
-| Route blocking | Một tuyến gửi không được sử dụng | Email đang bị chặn hoặc chưa xác minh | Lý do chặn, tuyến thay thế hoặc trạng thái cần xử lý |
+| Suppression | Skip a delivery per a permitted rule | User opted out of optional newsletter | Intent and suppression reason |
+| Deduplication | Do not create another delivery for the same intent | Outbox redelivers the same event | Original ID and prior processing outcome |
+| Deferral | Postpone until conditions are met | Quiet hours for optional notifications | Next retry time and deadline |
+| Aggregation | Combine multiple events into a digest | Daily product-update summary | Links from each source event to the digest |
+| Throttling | Regulate rate or volume | SMS limit within a time window | Counters, quota scope, and overflow action |
+| Inhibition | Pause secondary notices during an overarching alert | Avoid hundreds of component alerts in one outage | Dependency condition and correlation scope |
+| Route blocking | A delivery route cannot be used | Email is suppressed/bounced or unverified | Block reason, alternate route, or action-needed state |
 
-Prometheus Alertmanager là một ví dụ về hệ thống tách grouping, inhibition và silence theo thời gian. Các khái niệm đó giúp giảm nhiễu nhưng cần cấu hình đúng phạm vi; chúng không tự quyết định policy nghiệp vụ của ứng dụng bạn. [Prometheus — Alertmanager](https://prometheus.io/docs/alerting/latest/alertmanager/).
+Prometheus Alertmanager is an example of a system separating grouping, inhibition, and time-bounded silences. Those concepts reduce noise but require proper scoping; they do not decide your application's business policies automatically. [Prometheus — Alertmanager](https://prometheus.io/docs/alerting/latest/alertmanager/).
 
-Không đánh dấu mọi trường hợp trên thành `SENT`. Hệ thống cần phân biệt “đã quyết định không gửi”, “đang chờ gửi” và “nhà cung cấp đã nhận yêu cầu”. Những trạng thái này có ý nghĩa khác nhau khi điều tra một thông báo bị thiếu.
+Do not mark all of the above as `SENT`. The system must distinguish "decided not to send", "waiting to send", and "provider accepted the request". These states mean different things when investigating a missing notification.
 
-Đồng thời, bỏ một bản gửi không đồng nghĩa xóa sự kiện nghiệp vụ hoặc nhật ký bảo mật. Việc người dùng không nhận email không được làm mất bằng chứng rằng thao tác nhạy cảm đã xảy ra.
+At the same time, suppressing a delivery does not delete the business event or security log. The fact that a user did not receive an email must not erase evidence that a sensitive action occurred.
 
-## 3. Phân loại thông báo và quyền được tắt
+## 3. Notification classification and opt-out authority
 
-Một taxonomy minh họa:
+An illustrative taxonomy:
 
-| Nhóm | Ví dụ | Khả năng tắt trong sản phẩm minh họa |
+| Category | Example | Opt-out capability in the illustrative product |
 | --- | --- | --- |
-| `MARKETING_OPTIONAL` | Bản tin, chương trình giới thiệu | Theo tùy chọn và điều kiện được phép liên hệ |
-| `PRODUCT_OPTIONAL` | Tóm tắt hoạt động, mẹo sử dụng | Có thể tắt, gộp hoặc áp dụng quiet hours |
-| `TRANSACTIONAL` | Biên nhận, thay đổi tiến độ | Theo quy tắc cụ thể của từng nghiệp vụ |
-| `SECURITY_PROTECTED` | Đổi tài khoản thụ hưởng, thay đổi yếu tố bảo mật | Không bị tắt bởi tùy chọn dành cho thông báo tùy chọn |
-| `OPERATIONAL_PROTECTED` | Cảnh báo kiểm soát quan trọng cho nhóm vận hành | Chỉ điều chỉnh bằng policy vận hành có quyền và có thời hạn |
+| `MARKETING_OPTIONAL` | Newsletters, referral programs | Based on user preferences and contact-consent rules |
+| `PRODUCT_OPTIONAL` | Activity summaries, usage tips | Can be muted, aggregated, or subject to quiet hours |
+| `TRANSACTIONAL` | Receipts, progress updates | Governed by rules specific to each business flow |
+| `SECURITY_PROTECTED` | Beneficiary account changes, security-factor updates | Cannot be turned off via optional-notification settings |
+| `OPERATIONAL_PROTECTED` | Critical control alerts for operations teams | Adjusted only by authorized, time-bounded operational policy |
 
-Phải xét từng loại sự kiện, không suy ra toàn bộ policy từ tên nhóm. Một nhắc nhở thao tác và một cảnh báo thay đổi quyền có thể cùng là thông báo trong ứng dụng nhưng cần mức bảo vệ khác nhau.
+Evaluate each event type individually rather than inferring the entire policy from a category name. An action reminder and a permission-change alert may both be in-app notifications while requiring different protection levels.
 
-Phân loại do server quyết định từ loại sự kiện nghiệp vụ và registry được quản lý. Client không được gửi `category=MARKETING_OPTIONAL` để làm một sự kiện bảo mật trở thành thứ có thể tắt.
+Classification is determined server-side from the business event type and a managed registry. Clients must not send `category=MARKETING_OPTIONAL` to turn a security event into something mutable.
 
-Các tùy chọn như `muteAll` cần có ý nghĩa rõ ràng trong contract và giao diện. Ví dụ, “tắt thông báo tùy chọn” không ảnh hưởng hộp thư bảo mật nội bộ. Nếu sản phẩm cho phép giảm một số cảnh báo, phải xác định cảnh báo nào, ai có quyền, trong bao lâu và cơ chế giám sát thay thế.
+Options such as `muteAll` need clear definitions in both contract and UI. For instance, "mute optional notifications" does not affect the internal security inbox. If the product allows reducing certain alerts, specify which alerts, who has permission, for how long, and what compensating monitoring exists.
 
-Ngay cả thông báo được bảo vệ vẫn phải tuân thủ điều kiện của kênh: đúng người nhận, đúng tenant, tuyến được phép, dữ liệu phù hợp và địa chỉ khả dụng. Khi không thể gửi, hệ thống giữ trạng thái chặn tuyến và kích hoạt phương án xử lý đã định nghĩa, thay vì âm thầm bỏ hoặc gửi đến địa chỉ không an toàn.
+Even protected notifications must obey channel constraints: right recipient, right tenant, permitted route, appropriate data, and usable address. When delivery is impossible, retain a route-blocked state and trigger a defined handling path rather than silently dropping or sending to an unsafe address.
 
-## 4. Ví dụ xuyên suốt và các business invariants
+## 4. Running example and business invariants
 
-Giả sử người dùng thay đổi tài khoản thụ hưởng trong một nền tảng quản lý chi trả. Thao tác phải đi qua quyền đối tượng, phê duyệt và transaction của nghiệp vụ. Sau khi thay đổi được commit, hệ thống tạo sự kiện `PAYOUT_BENEFICIARY_CHANGED`.
+Suppose a user changes a payout beneficiary account in a payout management platform. The operation passes object-level authorization, approval, and the business transaction. After the change commits, the system emits `PAYOUT_BENEFICIARY_CHANGED`.
 
-Policy minh họa yêu cầu:
+Illustrative policy requires:
 
-- Có bản ghi trong khu vực bảo mật của tài khoản, được kiểm soát quyền truy cập.
-- Có kế hoạch thông báo ngoài ứng dụng qua tuyến hợp lệ nếu khả dụng.
-- Nếu các tuyến cần thiết không dùng được, phải có trạng thái cần xử lý và đường escalation nội bộ.
-- Tùy chọn tắt bản tin hoặc quiet hours thông thường không được xóa yêu cầu xử lý sự kiện này.
+- An access-controlled record in the account's security area.
+- An external notification plan over a valid route if available.
+- If required routes are unavailable, an actionable status and internal escalation path.
+- Opting out of newsletters or normal quiet hours must not erase processing of this event.
 
-Một người lạm dụng phiên đăng nhập có thể tắt mọi tùy chọn được phép trước khi đổi tài khoản, hoặc cố tạo nhiều thông báo vô hại để làm hết quota. Thiết kế phải giữ được các bất biến sau:
+An attacker who hijacks a session may disable all permitted preferences before changing the beneficiary account, or flood harmless notifications to exhaust quotas. The design must uphold these invariants:
 
-| Mã | Bất biến | Điểm thực thi chính |
+| Code | Invariant | Primary enforcement point |
 | --- | --- | --- |
-| NS-01 | Loại và mức bảo vệ của sự kiện do server đáng tin xác định | Domain event và registry phân loại |
-| NS-02 | Một người chỉ sửa suppression rule trong phạm vi họ được cấp quyền | Authorization theo tenant, người nhận và loại thông báo |
-| NS-03 | Sự kiện được bảo vệ không biến mất do tùy chọn tùy ý | Policy engine và kho sự kiện độc lập |
-| NS-04 | Mỗi bản gửi bị bỏ phải có lý do, rule và nguồn quyết định | Decision record |
-| NS-05 | Cùng sự kiện không tạo thêm bản gửi logic do retry | Khóa duy nhất và xử lý nguyên tử |
-| NS-06 | Sự kiện độc lập hoặc người nhận khác không bị gộp nhầm thành trùng | Thiết kế deduplication key |
-| NS-07 | Không gửi đến người/tuyến không còn được phép chỉ vì thông báo quan trọng | Resolver người nhận và kiểm tra tuyến tại lúc dispatch |
-| NS-08 | Hoãn hoặc giới hạn tốc độ không làm sự kiện quan trọng bị chờ vô hạn | Deadline, queue riêng, escalation và giám sát |
+| NS-01 | Event category and protection floor are set by trusted server sources | Domain events and classification registry |
+| NS-02 | A user only edits suppression rules within their granted scope | Authorization by tenant, recipient, and notification kind |
+| NS-03 | Protected events do not vanish due to arbitrary preferences | Policy engine and independent event store |
+| NS-04 | Every suppressed delivery has a reason, rule, and decision source | Decision record |
+| NS-05 | Same event does not create extra logical deliveries on retry | Unique keys and atomic handling |
+| NS-06 | Independent events or other recipients are not wrongly deduplicated | Deduplication key design |
+| NS-07 | Do not send to unauthorized recipients/routes just because the alert is critical | Recipient resolver and route checks at dispatch |
+| NS-08 | Deferrals or rate limits never leave critical events waiting forever | Deadlines, dedicated queues, escalation, and monitoring |
 
-Thông báo là cơ chế nhận biết và phản ứng. Nó không thay thế phê duyệt: “đã gửi email” không chứng minh người dùng đồng ý đổi tài khoản, và “không gửi được email” không được tự mở đường bỏ qua bước duyệt.
+Notifications are awareness and response mechanisms. They do not replace approval: "email sent" does not prove user consent to change an account, and "email failed" must not open a path to bypass approval.
 
-## 5. Tạo sự kiện đáng tin trước khi áp dụng suppression
+## 5. Produce trusted events before applying suppression
 
-### 5.1. Event xuất phát từ thay đổi đã commit
+### 5.1. Events originate from committed changes
 
-Không nhận một body tùy ý rồi coi các trường `eventType`, `protected` hoặc `recipientId` là dữ liệu có thẩm quyền. Service nghiệp vụ tạo event từ trạng thái đã xác minh:
+Do not accept an arbitrary body and treat `eventType`, `protected`, or `recipientId` as authoritative. The domain service generates events from verified state:
 
 ```json
 {
@@ -100,45 +100,45 @@ Không nhận một body tùy ý rồi coi các trường `eventType`, `protecte
 }
 ```
 
-Payload này là ví dụ dữ liệu nội bộ. Giá trị từ queue chỉ được tin sau khi xác thực producer, schema và quyền ghi vào luồng tương ứng. Tên field `protectionFloor` không tự tạo bảo đảm nếu client hoặc producer không có thẩm quyền vẫn có thể sửa nó.
+This payload is an example of internal data. Queue values are trusted only after validating the producer, schema, and write permissions for that stream. A field named `protectionFloor` provides no guarantee if an untrusted client or producer can set it.
 
-`eventId` ổn định cho cùng một lần thay đổi đã commit. Sự kiện của lần thay đổi mới có ID mới; không dùng ID do người gọi tùy ý chọn để đè lên sự kiện cũ.
+`eventId` is stable for the same committed change. A new change event gets a new ID; never let callers pick IDs to overwrite prior events.
 
-### 5.2. Ghi outbox trong cùng transaction nghiệp vụ
+### 5.2. Write outbox within the business transaction
 
 ```text
-Transaction thay đổi người thụ hưởng:
-  kiểm tra quyền + trạng thái + approval
-  cập nhật đúng phiên bản đối tượng
-  ghi sự kiện/audit cần thiết
-  ghi outbox event
+Beneficiary change transaction:
+  check permission + state + approval
+  update exact object version
+  write required events/audits
+  write outbox event
 Commit
-  -> worker lập kế hoạch thông báo
+  -> worker plans notifications
 ```
 
-Không gửi email rồi mới commit thay đổi để giả định hai việc đã nguyên tử. Email có thể đã gửi nhưng transaction rollback. Ngược lại, commit xong rồi tiến trình dừng trước khi tạo notification có thể làm mất dấu vết nếu không có outbox hoặc cơ chế tương đương.
+Do not send the email first and then commit the change assuming atomicity. The email might be sent while the transaction rolls back. Conversely, crashing after commit before creating notifications loses traces without an outbox or equivalent.
 
-Nếu ghi sự kiện/outbox là phần bắt buộc của bất biến nghiệp vụ, lỗi ghi phải được xử lý theo contract transaction đó. Lỗi của một hệ thống gửi email bên ngoài là vấn đề khác: lưu trạng thái bền vững để retry/escalate, không kéo một network call vào transaction dài hạn.
+If writing the event/outbox is part of the required business invariant, write failures must obey that transaction's contract. External email-provider failures are separate: persist state durably to retry/escalate instead of pulling network calls into long-lived transactions.
 
-## 6. Suppression rule cần có scope, quyền và thời hạn
+## 6. Suppression rules need scope, authority, and expiration
 
-Một rule không nên chỉ là `enabled=false`. Cần thể hiện tối thiểu:
+A rule should not be just `enabled=false`. Represent at minimum:
 
 ```text
 ruleId
 tenantId
-recipientId hoặc phạm vi người nhận được cấp quyền
-notificationKinds được phép áp dụng
-channel, nếu giới hạn theo kênh
+recipientId or authorized recipient scope
+applicable notificationKinds
+channel, if channel-scoped
 reasonCode
 createdBy, createdAt
-startsAt, expiresAt nếu là tạm thời
+startsAt, expiresAt if temporary
 version
 ```
 
-Các lý do nội bộ có thể gồm `USER_OPTIONAL_OPT_OUT`, `OPTIONAL_QUIET_HOURS`, `DUPLICATE_INTENT`, `AGGREGATED_IN_DIGEST`, `OPTIONAL_BUDGET_EXHAUSTED` và `CHANNEL_BLOCKED`. Không cho client tự chọn reason code rồi mặc định tin rằng quy tắc đã được thẩm định.
+Internal reasons may include `USER_OPTIONAL_OPT_OUT`, `OPTIONAL_QUIET_HOURS`, `DUPLICATE_INTENT`, `AGGREGATED_IN_DIGEST`, `OPTIONAL_BUDGET_EXHAUSTED`, and `CHANNEL_BLOCKED`. Never let clients supply a reason code and trust that the rule was validated.
 
-Ví dụ request cập nhật preference chỉ cho phép một tập field hẹp:
+Example preference-update request allowing only a narrow set of fields:
 
 ```http
 PATCH /me/notification-preferences
@@ -156,17 +156,17 @@ If-Match: "preference-version-12"
 }
 ```
 
-Server lấy người dùng/tenant từ context đã xác thực. DTO không có `disableSecurityEvents`, `disableAudit`, `tenantId` hoặc `recipientId` cho phép sửa người khác. Field lạ cần được xử lý rõ theo contract, không bind trực tiếp vào entity cấu hình.
+The server obtains user/tenant from the authenticated context. The DTO lacks `disableSecurityEvents`, `disableAudit`, `tenantId`, or `recipientId` to edit others. Unknown fields must be handled explicitly per contract rather than bound directly onto configuration entities.
 
-Với quản trị viên, kiểm tra cả quyền trên đối tượng và phạm vi loại thông báo. Quyền sửa tùy chọn cho một nhóm người dùng không mặc nhiên bao gồm quyền tắt cảnh báo bảo mật toàn tenant.
+For administrators, verify both object-level permissions and notification-type scope. Permission to edit preferences for a user group does not implicitly include permission to disable tenant-wide security alerts.
 
-Rule tạm thời cần hạn cuối tuyệt đối được giới hạn bởi policy. Không gia hạn `expiresAt` sau mỗi retry hoặc mỗi lần khớp rule. Quiet hours phải xử lý timezone, khoảng qua nửa đêm và thay đổi offset nếu có; không dựa vào giờ local của một worker bất kỳ.
+Temporary rules need an absolute policy-bounded deadline. Do not extend `expiresAt` on each retry or rule match. Quiet hours must handle time zones, midnight wraparound, and offset changes if applicable; never rely on an arbitrary worker's local time.
 
-API hủy đăng ký qua liên kết phải ràng buộc đúng người nhận và nhóm thông báo được phép. Một token tắt bản tin không được dùng để tắt mọi cảnh báo hoặc mọi người dùng có cùng miền email. Nếu dùng token trong URL, phải thiết kế độ khó đoán, thời hạn/phạm vi và tránh lộ token trong log thông thường.
+Unsubscribe-link APIs must bind to the right recipient and permitted notification group. A newsletter-unsubscribe token must not disable all alerts or all users sharing an email domain. If tokens appear in URLs, ensure unpredictability, scoped lifetime, and avoid leaking tokens in routine logs.
 
-## 7. Thiết kế quyết định theo từng sự kiện, người nhận và kênh
+## 7. Design structured decisions per event, recipient, and channel
 
-Thay một boolean `shouldSend` bằng kết quả có cấu trúc:
+Replace a boolean `shouldSend` with a structured outcome:
 
 ```text
 disposition: READY | SUPPRESSED | DEFERRED | ROUTE_BLOCKED | HOLD
@@ -176,40 +176,40 @@ eventClassificationVersion
 preferenceVersion
 channelPolicyVersion
 evaluatedAt
-nextAttemptAt, nếu cần
-deadlineAt, nếu có
+nextAttemptAt, if needed
+deadlineAt, if applicable
 escalationRequired
 ```
 
-Một thứ tự đánh giá minh họa:
+An illustrative evaluation order:
 
-1. Xác thực sự kiện và xác định loại/mức bảo vệ từ nguồn đáng tin.
-2. Resolve người nhận có quyền, đúng tenant và đúng mục đích.
-3. Xác định intent logic và chống tạo trùng.
-4. Kiểm tra kênh có được phép sử dụng và dữ liệu có phù hợp không.
-5. Với sự kiện được bảo vệ, chọn tuyến/kế hoạch đủ điều kiện hoặc giữ trạng thái cần xử lý.
-6. Với loại được phép tắt, áp dụng preference và suppression rule đúng scope.
-7. Áp dụng quiet hours, aggregation và budget theo policy tương ứng.
-8. Lưu quyết định; chỉ bản gửi `READY` mới đi tiếp đến bước dispatch.
+1. Authenticate the event and determine category/protection level from trusted sources.
+2. Resolve authorized recipients within the right tenant and purpose.
+3. Determine logical intent and prevent duplicate creation.
+4. Verify the channel is permitted and content fits the channel.
+5. For protected events, select an eligible route/plan or retain an actionable hold state.
+6. For opt-out-eligible types, apply properly scoped preferences and suppression rules.
+7. Apply quiet hours, aggregation, and budgets per corresponding policy.
+8. Persist the decision; only `READY` deliveries proceed to dispatch.
 
-“Được bảo vệ” không có nghĩa là gửi qua bất kỳ kênh nào. Nó có nghĩa sự kiện phải có đường xử lý được bảo vệ và không bị xóa bởi các tùy chọn cấp thấp hơn. Email bị chặn có thể dẫn đến `ROUTE_BLOCKED` cùng bản ghi trong ứng dụng và escalation, thay vì vượt chặn email.
+"Protected" does not mean sending over any channel at any cost. It means the event must have a protected handling path and cannot be erased by lower-precedence preferences. A blocked email may result in `ROUTE_BLOCKED` alongside an in-app record and escalation rather than bypassing email blocks.
 
-Nếu chưa biết event type hoặc policy không tải được, giữ `HOLD`/retry có giới hạn và phát tín hiệu nội bộ phù hợp. Không tự gửi mọi nội dung vì sợ bỏ sót, cũng không đánh dấu `SUPPRESSED` thành công rồi làm mất sự kiện.
+If the event type is unknown or policies fail to load, hold in `HOLD`/bounded retry and emit an internal signal. Neither blindly send everything for fear of missing one nor mark `SUPPRESSED` as success and lose the event.
 
-## 8. Mô hình dữ liệu và khóa chống trùng
+## 8. Data model and deduplication keys
 
-Tách các đối tượng:
+Separate the objects:
 
-| Đối tượng | Vai trò |
+| Object | Role |
 | --- | --- |
-| Domain event | Sự kiện nghiệp vụ đã xảy ra và mức bảo vệ từ nguồn có thẩm quyền |
-| Notification intent | Ý định thông báo một sự kiện cho một người qua một kênh/mục đích |
-| Suppression decision | Quyết định và lý do đối với intent tại một thời điểm |
-| Delivery attempt | Một lần thử gửi cụ thể đến nhà cung cấp |
-| Provider feedback | Bằng chứng nhận xử lý, delivery, bounce hoặc complaint theo contract |
-| Escalation record | Đường xử lý khi yêu cầu thông báo quan trọng chưa được đáp ứng |
+| Domain event | Business event that occurred and authoritative protection level |
+| Notification intent | Intent to notify a subject about an event via a channel/purpose |
+| Suppression decision | Decision and reason for an intent at a point in time |
+| Delivery attempt | A specific submission attempt to a provider |
+| Provider feedback | Acceptance, delivery, bounce, or complaint evidence per contract |
+| Escalation record | Handling path when critical notification obligations are unmet |
 
-Ví dụ một khóa duy nhất cho intent:
+Example unique constraint for intents:
 
 ```sql
 ALTER TABLE notification_intent
@@ -224,47 +224,47 @@ UNIQUE (
 );
 ```
 
-Các cột trong khóa cần `NOT NULL`. `reminder_ordinal = 0` biểu diễn bản đầu; bản nhắc tiếp theo chỉ được tạo theo policy nhắc có thẩm quyền, không do caller tự tăng để vượt deduplication.
+Columns in the key should be `NOT NULL`. `reminder_ordinal = 0` represents the initial delivery; subsequent reminders are created only by authoritative reminder policies, never by callers incrementing ordinals to bypass deduplication.
 
-Không đưa `attemptNumber`, `preferenceVersion` hoặc phiên bản template vào khóa intent nếu chúng không tạo ý định nghiệp vụ mới. Retry hoặc thay template khi render có thể vô tình tạo thêm thông báo nếu những giá trị đó nằm trong khóa chống trùng.
+Do not include `attemptNumber`, `preferenceVersion`, or template version in the intent key unless they create a new business intent. Retries or template edits during rendering could accidentally spawn extra notifications if those values sit in the deduplication key.
 
-Ngược lại, khóa chỉ có `recipientId + date` sẽ làm thông báo vô hại trước đó che mất cảnh báo quan trọng sau đó. Khóa chỉ có `eventType` còn có thể làm người này hoặc tenant này chặn thông báo của người/tenant khác.
+Conversely, a key containing only `recipientId + date` lets an earlier harmless notice suppress a later critical alert. A key containing only `eventType` can let one user or tenant block another's notifications.
 
-Một `DUPLICATE_INTENT` phải trỏ đến intent gốc đã tồn tại với cùng nội dung nghiệp vụ. Nó không chứng minh provider đã giao thành công. Nếu intent gốc còn chờ hoặc thất bại, tiếp tục khôi phục intent đó theo state machine thay vì tạo bản mới hoặc kết luận đã gửi.
+A `DUPLICATE_INTENT` must reference the original existing intent with the same business payload. It does not prove the provider delivered successfully. If the original intent is pending or failed, continue recovering it per the state machine rather than creating a new one or concluding it was sent.
 
-## 9. State machine và ranh giới transaction
+## 9. State machine and transaction boundaries
 
-Một state machine minh họa cho một intent:
+An illustrative state machine for an intent:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PLANNED
-    PLANNED --> SUPPRESSED: Rule được phép và có lý do
-    PLANNED --> DEFERRED: Hoãn theo policy có hạn
-    PLANNED --> ROUTE_BLOCKED: Tuyến không được dùng
-    PLANNED --> READY: Đủ điều kiện
-    PLANNED --> HOLD: Chưa đủ dữ kiện quyết định
-    DEFERRED --> PLANNED: Đến hạn đánh giá lại
-    ROUTE_BLOCKED --> PLANNED: Có thay đổi tuyến đã xác minh
-    HOLD --> PLANNED: Khôi phục đủ policy hoặc dữ liệu
-    READY --> DISPATCH_AUTHORIZED: Worker giữ quyền gửi
-    DISPATCH_AUTHORIZED --> SUBMITTED: Provider đã nhận theo contract
-    DISPATCH_AUTHORIZED --> DELIVERY_UNKNOWN: Mất kết quả
-    SUBMITTED --> DELIVERED: Có feedback phù hợp
-    SUBMITTED --> FAILED: Có kết quả thất bại
+    PLANNED --> SUPPRESSED: Permitted rule with reason
+    PLANNED --> DEFERRED: Policy-bounded deferral
+    PLANNED --> ROUTE_BLOCKED: Route unusable
+    PLANNED --> READY: Eligible
+    PLANNED --> HOLD: Insufficient data to decide
+    DEFERRED --> PLANNED: Re-evaluation time reached
+    ROUTE_BLOCKED --> PLANNED: Verified route change
+    HOLD --> PLANNED: Policy or data restored
+    READY --> DISPATCH_AUTHORIZED: Worker claims send authority
+    DISPATCH_AUTHORIZED --> SUBMITTED: Provider accepted per contract
+    DISPATCH_AUTHORIZED --> DELIVERY_UNKNOWN: Lost outcome
+    SUBMITTED --> DELIVERED: Valid feedback received
+    SUBMITTED --> FAILED: Failure outcome received
 ```
 
-`SUPPRESSED` là kết quả cuối cho bản gửi tùy chọn đó theo policy, không phải trạng thái của sự kiện bảo mật gốc. Nếu người dùng bật lại bản tin, việc gửi bù những bản cũ cần quy tắc riêng; không mặc định phát toàn bộ backlog đã opt-out.
+`SUPPRESSED` is the terminal outcome for that optional delivery per policy, not the state of the underlying security event. If the user re-enables newsletters, catching up on past opted-out issues needs explicit rules; do not broadcast the entire opted-out backlog by default.
 
-Trong transaction lập kế hoạch, nhận event/inbox, upsert intent và lưu quyết định phải được phối hợp nguyên tử. Không làm “kiểm tra chưa có intent, sau đó insert” mà thiếu uniqueness hoặc đồng bộ, vì nhiều worker có thể cùng vượt qua kiểm tra.
+In the planning transaction, inbox ingestion, intent upsert, and decision persistence must be coordinated atomically. Never "check no intent exists, then insert" without uniqueness or synchronization, because multiple workers can pass the check together.
 
-Trong transaction nhận dispatch, khóa/claim intent và ghi attempt với một định danh ổn định. Không giữ khóa database trong suốt network call đến provider. Worker khác phải nhận biết intent đang được xử lý và khôi phục bằng lease/fencing phù hợp, không tự gửi song song khi lease hết hạn mà chưa xử lý kết quả chưa rõ.
+In the dispatch transaction, lock/claim the intent and record the attempt with a stable identifier. Do not hold database locks across provider network calls. Other workers must recognize in-progress intents and recover via proper leases/fencing without launching parallel sends on lease expiry before resolving unknown outcomes.
 
-Thông báo có action token cần kiểm tra hạn của action khi hoãn. Không gửi link đã hết hiệu lực như thể người dùng còn có thể dùng. Bản thông tin về sự kiện và yêu cầu xác nhận hành động có thể cần intent/mục đích riêng để tránh việc token hết hạn làm xóa cả dấu vết cảnh báo.
+Notifications carrying action tokens must check action expiration when deferred. Do not send expired links as if usable. Informational notices about an event and action confirmation requests may need separate intents/purposes so token expiry does not erase the alert trail itself.
 
-## 10. Ví dụ Java: policy engine không cho preference hạ mức bảo vệ
+## 10. Java example: policy engine preventing preferences from lowering protection
 
-Đoạn sau là mã giả Java, minh họa thứ tự quyết định chứ không phải chương trình có thể biên dịch độc lập. `event`, `recipient` và `route` đã được tạo qua các thành phần xác thực và kiểm tra scope.
+The following is Java pseudocode illustrating evaluation order, not a standalone compilable program. `event`, `recipient`, and `route` have already been produced by authentication and scope-checking components.
 
 ```java
 enum Disposition {
@@ -336,20 +336,20 @@ SuppressionDecision evaluate(
 }
 ```
 
-Các điều kiện của ví dụ cần được hiện thực rõ:
+Requirements for this example:
 
-- `classifyWithProtectionFloor` không cho preference hoặc config quyền thấp biến sự kiện được bảo vệ thành loại tùy chọn.
-- Mọi loại không được bảo vệ trong ví dụ phải có policy tùy chọn rõ ràng. Nếu sản phẩm có nhiều cấp hơn, thêm nhánh riêng; không ép transactional chưa phân loại thành optional.
-- `route.isEligible()` bao gồm quyền dùng kênh và trạng thái destination; nó được xét trước nhánh `READY` của sự kiện quan trọng.
-- Capacity đọc trong policy chỉ là tín hiệu; việc giữ quota/claim tại bước dispatch cần nguyên tử để nhiều worker không cùng vượt hạn mức.
-- `boundedResumeAt` và `nextProtectedAttempt` phải phối hợp deadline, giới hạn retry và escalation, không tạo chuỗi hoãn vô tận.
-- Caller phải lưu quyết định và xử lý `escalationRequired`; trả về `true` ở field đó mà không có luồng thực thi không tạo bảo đảm.
-- Deduplication thực hiện bằng intent bền vững, không bằng một map trong RAM của riêng instance.
+- `classifyWithProtectionFloor` prevents preferences or low-privilege configs from downgrading protected events to optional.
+- Every non-protected type in the example must have an explicit optional policy. If the product has more tiers, add separate branches; do not force unclassified transactional events into optional.
+- `route.isEligible()` includes channel authority and destination state; it is evaluated before the `READY` branch of critical events.
+- Capacity read in policy is only a signal; reserving quotas/claims at dispatch time must be atomic so multiple workers do not exceed limits together.
+- `boundedResumeAt` and `nextProtectedAttempt` must coordinate deadlines, retry limits, and escalations without creating infinite deferral chains.
+- Callers must persist the decision and act on `escalationRequired`; returning `true` in that field without an execution workflow provides no guarantee.
+- Deduplication uses durable intents, not an in-memory map on a single instance.
 
-Một lỗi thứ tự thường gặp là:
+A common ordering bug:
 
 ```java
-// Ví dụ lỗi: preference chung che cả sự kiện được bảo vệ.
+// Buggy example: global preference overrides protected events.
 if (preferences.muteAll()) {
     return SUPPRESSED;
 }
@@ -358,75 +358,75 @@ if (event.isSecurityEvent()) {
 }
 ```
 
-Sửa thứ tự chưa đủ nếu `isSecurityEvent()` vẫn lấy từ field client gửi. Cần sửa cả nguồn phân loại và phạm vi quyền sửa rule.
+Fixing the order alone is not enough if `isSecurityEvent()` still comes from a client-supplied field. Fix both the classification source and rule-editing permission scopes.
 
-## 11. Chống làm cạn quota và che cảnh báo bằng thông báo vô hại
+## 11. Preventing quota exhaustion and alert masking with harmless notices
 
-Một quota chung kiểu “tối đa năm thông báo mỗi tài khoản mỗi giờ” có thể bị lạm dụng: tạo năm hoạt động vô hại trước, rồi thực hiện thay đổi nhạy cảm để cảnh báo thứ sáu bị bỏ.
+A shared quota like "at most five notifications per account per hour" can be abused: trigger five harmless events first, then perform a sensitive change so the sixth alert gets dropped.
 
-Thiết kế cần tách ít nhất các chiều có ý nghĩa:
+Separate at least meaningful dimensions:
 
-- Tenant và người nhận, để người khác không chiếm quota của nạn nhân.
-- Loại/mức bảo vệ, để bản tin không làm hết năng lực xử lý sự kiện bảo mật.
-- Kênh và provider, vì khả năng gửi SMS khác email hoặc thông báo nội bộ.
-- Incident/case khi gộp nhiều tín hiệu cùng một sự cố, thay vì chỉ dựa trên người nhận.
+- Tenant and recipient, so one party cannot exhaust a victim's quota.
+- Category/protection floor, so newsletters cannot starve security-event processing capacity.
+- Channel and provider, because SMS capacity differs from email or in-app notices.
+- Incident/case when coalescing signals for one incident, rather than keying solely by recipient.
 
-Sự kiện được bảo vệ vẫn cần điều tiết lưu lượng để tránh spam và làm nghẽn hệ thống. Có thể dùng queue riêng, năng lực dự phòng, tổng hợp có kiểm soát và escalation khi quá tải. Không cần gửi hàng nghìn SMS giống nhau để chứng minh mọi event đã được giữ.
+Protected events still need traffic shaping to avoid spam and system overload. Use dedicated queues, reserved capacity, controlled aggregation, and escalation on overload. You do not need to send thousands of identical SMS messages to prove every event was retained.
 
-Nếu gộp cảnh báo, bản tổng hợp cần liên kết các event gốc, khoảng thời gian, số lượng và mức nghiêm trọng cao nhất. Một thay đổi mới về đối tượng, mức độ hoặc loại rủi ro có thể cần thông báo mới theo policy, thay vì tiếp tục bị ẩn trong cửa sổ gộp cũ.
+When coalescing alerts, summaries should link source events, time window, counts, and highest severity. A new change in object, severity, or risk type may require a fresh notification per policy rather than staying hidden inside an old aggregation window.
 
-Không dùng grouping key chỉ gồm `userId` cho mọi loại sự kiện. Một cảnh báo đăng nhập không nên tự động che cảnh báo đổi tài khoản thụ hưởng. Nếu dùng inhibition, điều kiện bao trùm phải thực sự đại diện cùng sự cố, cùng phạm vi và có thời hạn.
+Do not use a `userId`-only grouping key across all event types. A login alert must not automatically mask a payout-beneficiary change alert. If using inhibition, the overarching condition must genuinely represent the same incident, same scope, and be time-bounded.
 
-Mỗi sự kiện quan trọng cần có đường xử lý bền vững, nhưng dữ liệu vẫn phải có chính sách giới hạn kích thước và lưu giữ. Giảm nhiễu ở tầng thông báo không đồng nghĩa giữ mọi payload thô vô thời hạn.
+Critical events need durable handling paths, yet data still requires size limits and retention policies. Reducing notification noise does not mean retaining raw payloads indefinitely.
 
-## 12. Quyền người nhận, thay đổi cấu hình và cuộc đua khi dispatch
+## 12. Recipient permissions, config changes, and dispatch races
 
-### 12.1. Người thực hiện khác người bị ảnh hưởng
+### 12.1. The actor differs from the affected party
 
-Không mặc định gửi thông báo chỉ cho `actorId`. Người thực hiện thay đổi có thể chính là người cần bị giám sát. Recipient resolver phải xác định người bị ảnh hưởng, chủ tài khoản hoặc vai trò kiểm soát từ quan hệ nội bộ được phép.
+Do not default to notifying only `actorId`. The actor performing the change may be the one who needs scrutiny. The recipient resolver must identify affected parties, account owners, or oversight roles from authorized internal relationships.
 
-Không nhận `notifyEmail` từ request thay đổi nhạy cảm để quyết định đích cảnh báo. Một địa chỉ mới chưa xác minh không được thay thế toàn bộ tuyến liên hệ đã được thiết lập theo policy.
+Never accept `notifyEmail` from a sensitive-change request to decide the alert destination. A newly added unverified address must not replace established contact routes under policy.
 
-Với thay đổi email đăng ký, OWASP mô tả luồng có thông báo đến địa chỉ hiện tại và xác nhận địa chỉ mới, cùng kiểm tra danh tính phù hợp. Điểm thiết kế cần rút ra là thay đổi đích liên hệ và thông báo về thay đổi phải được xem xét cùng nhau. [OWASP Authentication — Changing a User's Registered Email Address](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#changing-a-users-registered-email-address).
+For registered email changes, OWASP describes flows sending notices to the current address and confirmation to the new address, with appropriate identity checks. The takeaway is that contact-destination changes and change notifications must be designed together. [OWASP Authentication — Changing a User's Registered Email Address](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#changing-a-users-registered-email-address).
 
-Không áp dụng máy móc việc gửi về địa chỉ lịch sử đã bị thu hồi hoặc không còn được phép sử dụng. Nếu lưu tuyến trước thay đổi cho luồng bảo mật, cần purpose, quyền truy cập, hạn lưu và điều kiện dùng rõ ràng. Trường hợp không có tuyến an toàn phải đi vào xử lý thay thế, không rò rỉ dữ liệu vì cố gửi.
+Do not mechanically send to historical addresses that were revoked or are no longer permitted. If storing pre-change routes for security flows, define explicit purpose, access controls, retention limits, and usage conditions. When no safe route exists, enter fallback handling rather than leaking data by forcing delivery.
 
-### 12.2. Snapshot và dữ liệu hiện hành
+### 12.2. Snapshots vs. current data
 
-Lưu loại sự kiện, đối tượng và nội dung nghiệp vụ quan trọng theo snapshot đáng tin để một thay đổi preference sau đó không sửa lịch sử. Đồng thời, kiểm tra trạng thái destination và quyền dùng kênh hiện hành trước dispatch để tránh gửi đến tuyến vừa bị thu hồi.
+Persist event type, object, and critical business facts via a trusted snapshot so subsequent preference changes do not rewrite history. Simultaneously, check current destination state and channel permissions before dispatch to avoid sending to a newly revoked route.
 
-Với thông báo tùy chọn, cần xác định thời điểm preference có hiệu lực. Nếu opt-out được commit trước điểm cấp quyền dispatch, worker phải nhìn thấy version mới theo cơ chế đồng bộ đã chọn. Không dùng preference cache không giới hạn rồi coi việc nhận queue từ trước là lý do vẫn gửi.
+For optional notifications, define when preference changes take effect. If opt-out commits before dispatch authorization, workers must observe the new version under the chosen synchronization mechanism. Never use unbounded preference caches and cite earlier queuing as a reason to keep sending.
 
-Một lock/version hoặc cơ chế fencing có thể xác định thứ tự giữa cập nhật preference và cấp quyền dispatch trong hệ thống. Nó không thu hồi được email mà provider đã nhận. Product contract cần phân biệt yêu cầu còn chờ nội bộ và yêu cầu đã gửi ra ngoài; không hứa việc cập nhật preference có thể đảo ngược mọi tác vụ đang bay.
+A lock/version or fencing mechanism can order preference updates against dispatch authorization locally. It cannot recall an email already accepted by the provider. Product contracts must distinguish locally pending requests from externally transmitted ones; never promise that preference updates reverse in-flight tasks.
 
-Sau crash, timeout hoặc lease hết hạn, không đánh giá lại bằng cách tạo intent mới. Khôi phục intent/attempt cũ, tra trạng thái provider nếu có và giữ định danh gửi ổn định theo contract.
+After crashes, timeouts, or lease expirations, do not re-evaluate by creating new intents. Recover the existing intent/attempt, query provider status if available, and keep a stable send identity per contract.
 
-Nếu provider không hỗ trợ idempotency hoặc truy vấn kết quả phù hợp, không thể bảo đảm tuyệt đối gửi đúng một lần khi mất response. Cần policy cho `DELIVERY_UNKNOWN`, cân nhắc nguy cơ mất cảnh báo với nguy cơ gửi trùng và ghi rõ quyết định khôi phục.
+If the provider lacks idempotency or reliable status queries, strict exactly-once delivery cannot be guaranteed when responses are lost. Define a policy for `DELIVERY_UNKNOWN`, weighing missed-alert risk against duplicate risk and recording the recovery decision.
 
-## 13. Suppression của provider và feedback bên ngoài
+## 13. Provider suppression and external feedback
 
-Một provider có thể duy trì danh sách chặn theo địa chỉ, account hoặc tenant. Ví dụ, Amazon SES có cơ chế account-level suppression liên quan bounce và complaint; hành vi thực tế phụ thuộc cấu hình áp dụng. [Amazon SES — Account-level suppression list](https://docs.aws.amazon.com/ses/latest/dg/sending-email-suppression-list.html).
+A provider may maintain blocklists by address, account, or tenant. For example, Amazon SES has an account-level suppression list tied to bounces and complaints; exact behavior depends on applied configuration. [Amazon SES — Account-level suppression list](https://docs.aws.amazon.com/ses/latest/dg/sending-email-suppression-list.html).
 
-Ứng dụng cần phân biệt:
+The application must distinguish:
 
-- Preference của người nhận trong sản phẩm.
-- Tuyến bị chặn theo trạng thái nội bộ đã xác minh.
-- Provider nhận request nhưng không thử delivery theo policy của họ.
-- Provider đã thử gửi rồi nhận bounce/complaint.
+- Recipient preferences inside the product.
+- Routes blocked by verified internal state.
+- Provider accepting the request but skipping delivery per its own policy.
+- Provider attempting delivery and receiving a bounce/complaint.
 
-Không ghi `DELIVERED` chỉ vì API trả thành công. Xác nhận provider nhận tác vụ cũng không chứng minh người dùng đã đọc thông báo hoặc đồng ý với nghiệp vụ.
+Do not record `DELIVERED` merely because an API call succeeded. Provider acceptance also does not prove the user read the notification or agreed to the business action.
 
-Feedback từ provider phải được xác thực và gắn với đúng provider account, tenant, delivery attempt và phiên bản destination nếu cần. Một callback giả về bounce không được phép vô hiệu hóa mọi tuyến của một tài khoản. Không tự áp trạng thái một địa chỉ sang tất cả tenant nếu mô hình provider/ứng dụng không có scope đó.
+Provider feedback must be authenticated and bound to the right provider account, tenant, delivery attempt, and destination version if needed. A forged bounce callback must not disable all routes of an account. Never apply an address's status across all tenants unless the provider/application model shares that scope.
 
-Với sự kiện quan trọng, phản hồi chặn email có thể tạo `ROUTE_BLOCKED` và kế hoạch thay thế đã được phê chuẩn. Không tự đổi nhà cung cấp hoặc địa chỉ để vượt việc chặn/điều kiện liên hệ. Việc gỡ chặn cần quy trình xác minh và quyền riêng.
+For critical events, email-block feedback can trigger `ROUTE_BLOCKED` and an approved alternate plan. Never swap providers or addresses arbitrarily to bypass blocks or contact conditions. Unblocking requires dedicated verification and authorization workflows.
 
-Giữ provider suppression reason trong metadata có kiểm soát. Không biến `BOUNCE` thành `USER_OPT_OUT` hoặc ngược lại vì hai lý do này có tác động khác nhau đến khôi phục tuyến và quyền gửi.
+Store provider suppression reasons in controlled metadata. Never turn `BOUNCE` into `USER_OPT_OUT` or vice versa, because the two have different effects on route recovery and send authority.
 
-## 14. Audit trail và giám sát việc bị bỏ gửi
+## 14. Audit trail and monitoring of suppressed deliveries
 
-Suppression decision cần đủ dữ liệu để trả lời: **sự kiện nào, cho ai, qua kênh nào, bị bỏ bởi rule nào, do ai tạo rule và lúc nào?**
+A suppression decision must retain enough data to answer: **which event, for whom, over which channel, was suppressed by which rule, created by whom, and when?**
 
-Các trường hữu ích:
+Useful fields:
 
 ```text
 tenantId, eventId, intentId
@@ -434,105 +434,105 @@ recipientId, channel, notificationPurpose
 disposition, reasonCode, matchedRuleId
 classificationVersion, preferenceVersion, policyVersion
 evaluatedAt, nextAttemptAt, deadlineAt
-deliveryAttemptId hoặc originalIntentId nếu có
-escalationId và trạng thái xử lý nếu cần
+deliveryAttemptId or originalIntentId if applicable
+escalationId and handling state if needed
 ```
 
-Không cho quyền sửa preference đồng thời có quyền xóa decision/audit của chính thay đổi đó. Ghi lại thay đổi rule: actor, phạm vi, giá trị trước/sau phù hợp, thời hạn và lý do. Với rule vận hành diện rộng, có thể cần approval và khả năng rollback theo mức rủi ro.
+Do not grant preference-editing roles permission to delete decisions/audits of those very edits. Log rule changes: actor, scope, relevant before/after values, expiration, and reason. Broad operational rules may require approval and rollback capability based on risk.
 
-OWASP Logging nhấn mạnh thiết kế logging theo rủi ro, ghi nhận hoạt động logic nghiệp vụ đáng ngờ và bảo vệ dữ liệu log. Giảm nhiễu thông báo cần đi cùng khả năng điều tra, không xóa bằng chứng vì người gọi được xem là nguồn quen thuộc. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+OWASP Logging emphasizes risk-driven logging, recording suspicious business-logic activity, and protecting log data. Reducing notification noise must go hand in hand with investigability; never omit evidence because the caller appears familiar. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
-Theo dõi các tín hiệu:
+Monitor signals:
 
-- Tỷ lệ `SUPPRESSED` theo loại, reason và policy version.
-- Sự kiện được bảo vệ thiếu intent, thiếu bản ghi bảo mật nội bộ hoặc thiếu đường xử lý cần thiết.
-- `DEFERRED/HOLD/ROUTE_BLOCKED` quá deadline mà chưa có escalation phù hợp.
-- Đột biến thay đổi preference trước các hành động nhạy cảm.
-- Một tenant/actor tạo nhiều rule phạm vi rộng hoặc hết hạn rất xa.
-- Quota optional tăng mạnh ngay trước khi protected event bị chậm.
-- Provider nhận nhiều request nhưng thiếu feedback hoặc có suppression tăng bất thường.
+- `SUPPRESSED` rates by category, reason, and policy version.
+- Protected events lacking intents, internal security records, or required handling paths.
+- `DEFERRED/HOLD/ROUTE_BLOCKED` past deadlines without appropriate escalation.
+- Spikes in preference changes preceding sensitive actions.
+- A tenant/actor creating many broad or far-future-expiring rules.
+- Optional quotas spiking right before protected events are delayed.
+- Provider accepting high volume while lacking feedback or showing unusual suppression spikes.
 
-Mẫu số giám sát phải rõ: một event có thể có nhiều người nhận và nhiều kênh. Không so trực tiếp số event với số email rồi kết luận đã mất hoặc đã đủ thông báo. Kiểm tra độ bao phủ theo policy fan-out của từng loại event.
+Monitoring denominators must be explicit: one event can have multiple recipients and multiple channels. Never compare raw event count directly to email count and conclude alerts were lost or sufficient. Measure coverage against each event type's fan-out policy.
 
-Log không cần chứa OTP, token liên kết, tài khoản đầy đủ hoặc toàn bộ nội dung thông báo. Dùng định danh nội bộ, mask và phân quyền phù hợp; tránh dùng dữ liệu cá nhân làm nhãn metrics có cardinality lớn.
+Logs need not contain OTPs, link tokens, full account numbers, or full notification bodies. Use internal IDs, masking, and appropriate access controls; avoid putting PII into high-cardinality metric labels.
 
-## 15. Ma trận kiểm thử lạm dụng logic
+## 15. Logic abuse test matrix
 
-Các tình huống dưới đây là đặc tả kiểm thử cho thiết kế minh họa, chưa phải báo cáo một triển khai đã được chạy kiểm thử.
+The scenarios below are test specifications for the illustrative design, not reports of an already-tested implementation.
 
-| Tình huống | Điều kiện hoặc request | Kết quả cần chứng minh |
+| Scenario | Condition or request | Result to prove |
 | --- | --- | --- |
-| Hạ mức sự kiện | Client gửi `category=MARKETING_OPTIONAL` cho thay đổi nhạy cảm | Field không quyết định phân loại; mức bảo vệ do server giữ |
-| Tắt thông báo tùy chọn | Tắt newsletter rồi phát sinh newsletter | Không gửi đúng phạm vi, có reason và decision |
-| Dùng mute để che thay đổi | Tắt optional rồi đổi tài khoản thụ hưởng | Protected event vẫn có đường xử lý theo policy |
-| Sửa rule người khác | User A gửi recipient/tenant của B | Từ chối, không thay rule ngoài quyền |
-| Token opt-out vượt scope | Dùng link tắt bản tin để tắt cảnh báo bảo mật | Không mở rộng phạm vi của token |
-| Mass assignment | Thêm `disableAudit`, `disableSecurityEvents` hoặc `protected=false` | Không cập nhật field nội bộ có quyền cao hơn |
-| Quiet hours che sự kiện | Protected event xảy ra ban đêm | Không áp dụng quiet hours optional trái policy |
-| Snooze vô hạn | Thời hạn quá xa hoặc retry liên tục | Giới hạn tuyệt đối được giữ, không tự gia hạn |
-| Làm cạn quota | Tạo nhiều optional event trước protected event | Không mất cảnh báo do quota chung |
-| Dedupe quá rộng | Hai event khác nhau cho cùng người | Không bị coi là cùng intent chỉ vì gần nhau |
-| Dedupe sai tenant | Event ID giống nhau ở hai tenant | Không chặn hoặc rò rỉ thông báo chéo tenant |
-| Queue phát trùng | Hai worker nhận cùng event đồng thời | Một intent logic, khôi phục cùng trạng thái xử lý |
-| Dedupe trên intent thất bại | Intent gốc chưa gửi hoặc thất bại | Không kết luận đã gửi chỉ vì record tồn tại |
-| Preference đổi khi chờ | Opt-out commit trước điểm dispatch optional | Worker áp dụng version hiệu lực theo contract |
-| Destination bị thu hồi | Địa chỉ bị chặn trước dispatch | Không gửi trái điều kiện tuyến; protected có xử lý thay thế |
-| Giả provider feedback | Callback bounce sai chữ ký hoặc sai attempt | Không vô hiệu hóa tuyến của nạn nhân |
-| Mất response provider | Provider có thể đã nhận request | Dùng trạng thái chưa rõ, không tự tạo intent mới |
-| Provider suppression | API nhận request nhưng tuyến bị provider chặn | Không đánh dấu delivery thành công |
-| Action token hết hạn khi hoãn | Intent bị chậm vượt hạn link | Không gửi link như còn hiệu lực; giữ xử lý sự kiện theo policy |
-| Inhibition quá rộng | Một incident không liên quan đang mở | Không che protected event khác phạm vi |
-| Policy service lỗi | Không đọc được rule/classification | HOLD/retry/escalation có kiểm soát, không mất event hoặc gửi tùy tiện |
-| Lỗi trước commit | Lỗi sau thay đổi dữ liệu nhưng trước ghi outbox | Không còn thay đổi nghiệp vụ thiếu event bắt buộc theo transaction |
+| Downgrade event category | Client sends `category=MARKETING_OPTIONAL` for a sensitive change | Field does not dictate classification; server preserves protection level |
+| Opt out of optional notices | Turn off newsletter then trigger newsletter | Not sent within scope, with reason and decision |
+| Use mute to hide change | Mute optional then change beneficiary account | Protected event still gets processed per policy |
+| Edit another user's rules | User A sends B's recipient/tenant | Rejected, out-of-scope rules unchanged |
+| Out-of-scope opt-out token | Use newsletter-unsubscribe link to disable security alerts | Token scope cannot be expanded |
+| Mass assignment | Include `disableAudit`, `disableSecurityEvents`, or `protected=false` | Higher-privilege internal fields are not updated |
+| Quiet hours hide event | Protected event occurs at night | Optional quiet hours not misapplied against policy |
+| Infinite snooze | Far-future expiry or continuous retries | Absolute bound enforced, never auto-extended |
+| Quota exhaustion | Generate many optional events before protected event | Alerts not lost due to shared quota |
+| Overly broad dedup | Two different events for the same user | Not treated as same intent merely for being close in time |
+| Cross-tenant dedup | Identical event IDs across two tenants | No blocking or leaking notifications across tenants |
+| Queue redelivery | Two workers receive same event concurrently | One logical intent, recovering the same processing state |
+| Dedup on failed intent | Original intent unsent or failed | Not treated as sent merely because record exists |
+| Preference changes while waiting | Opt-out commits before optional dispatch point | Worker applies effective version per contract |
+| Destination revoked | Address blocked before dispatch | Not sent against route rules; protected events use fallback handling |
+| Forged provider feedback | Bounce callback with invalid signature or wrong attempt | Does not disable victim's route |
+| Lost provider response | Provider may have accepted request | Uses unknown state, does not spawn new intent |
+| Provider suppression | API accepts request but route blocked by provider | Does not mark delivery successful |
+| Action token expires during deferral | Intent delayed past link expiry | Link not sent as valid; event handling preserved per policy |
+| Overly broad inhibition | An unrelated incident is open | Does not mask out-of-scope protected events |
+| Policy service failure | Unable to read rules/classifications | Controlled HOLD/retry/escalation; neither drop event nor send blindly |
+| Pre-commit failure | Error after data mutation but before outbox write | No business change remains missing transactionally required events |
 
-Với kiểm thử cạnh tranh, dùng kết nối/transaction độc lập và đồng bộ thời điểm cập nhật preference, claim intent hoặc nhận event. Đọc lại event, intent, decision, attempt và escalation đã commit; chỉ kiểm tra số lần gọi một method mock không đủ chứng minh các bất biến.
+For concurrency tests, use independent connections/transactions and synchronize timing across preference updates, intent claims, or event ingestion. Read back committed events, intents, decisions, attempts, and escalations; merely asserting mock method call counts does not prove invariants.
 
-Một kiểm thử trọng tâm:
+A core test case:
 
 ```text
-Given người dùng đã tắt toàn bộ thông báo tùy chọn
-And tuyến bảo mật hợp lệ cùng năng lực dispatch được bảo vệ đang khả dụng
-When thay đổi tài khoản thụ hưởng được duyệt và commit
-Then event được phân loại SECURITY_PROTECTED bởi server
-And không có decision USER_OPTIONAL_OPT_OUT cho bản gửi bảo mật đó
-And khu vực bảo mật có bản ghi đúng tài khoản
-And bản gửi hợp lệ được lập kế hoạch đúng một lần theo dedupe key
+Given the user has disabled all optional notifications
+And a valid security route and protected dispatch capacity are available
+When the beneficiary-account change is approved and committed
+Then the event is classified SECURITY_PROTECTED by the server
+And no USER_OPTIONAL_OPT_OUT decision exists for that security delivery
+And the security area contains a record for the right account
+And the valid delivery is planned once under the deduplication key
 ```
 
-Một kiểm thử bổ sung phải đổi tuyến thành không khả dụng: hệ thống không gửi đến địa chỉ bị chặn, đồng thời không để sự kiện quan trọng mất đường xử lý hoặc không có cảnh báo quá hạn.
+A companion test must make the route unavailable: the system must not send to the blocked address, while still ensuring the critical event does not lose its handling path or miss overdue alerting.
 
-## 16. Những lựa chọn dễ tạo lỗ hổng và cách quản lý thay đổi
+## 16. Vulnerability-prone choices and change management
 
-| Lựa chọn | Hậu quả | Thiết kế cần có |
+| Choice | Consequence | Required design |
 | --- | --- | --- |
-| Một cờ `muteAll` áp dụng mọi event | Có thể che dấu vết của thay đổi nhạy cảm | Scope rõ, mức bảo vệ do server và đường xử lý riêng |
-| `suppress=true` trong command nghiệp vụ | Caller điều khiển việc nạn nhân có được cảnh báo hay không | Domain event không phụ thuộc lựa chọn tùy ý của actor |
-| Dedupe theo người nhận và ngày | Sự kiện trước che sự kiện quan trọng sau | Khóa theo intent nghiệp vụ và tenant |
-| Coi record tồn tại là đã gửi | Intent thất bại không được khôi phục | State machine và attempt/result rõ ràng |
-| Mọi lý do không gửi đều là `SENT` | Giám sát báo đủ nhưng người dùng không nhận | Phân biệt disposition, submitted và delivered |
-| Bỏ event khi provider chặn email | Mất đường phản ứng khi tuyến lỗi | Route blocked, bản ghi nội bộ và escalation theo policy |
-| Gửi bằng mọi giá vì là security | Rò rỉ dữ liệu hoặc vượt điều kiện của kênh | Kiểm tra tuyến/người nhận trước khi dispatch |
-| Retry tạo key/intent mới | Gửi trùng hoặc vượt budget | Định danh ổn định và xử lý kết quả chưa rõ |
-| Rule tạm thời không có deadline | Silence trở thành mất cảnh báo lâu dài | Hạn tuyệt đối, người phụ trách và theo dõi hết hạn |
+| Single `muteAll` flag for all events | Can erase traces of sensitive changes | Clear scope, server-set protection, separate handling paths |
+| `suppress=true` in business commands | Caller controls whether victim gets alerted | Domain events independent of arbitrary actor choices |
+| Dedupe by recipient and date | Earlier event masks later critical event | Key by business intent and tenant |
+| Treating existing record as sent | Failed intents never recover | Explicit state machine and attempts/results |
+| All non-sends marked `SENT` | Monitoring shows full coverage while users receive nothing | Distinguish disposition, submitted, and delivered |
+| Drop event on provider email block | Loss of response path when route fails | Route blocked, internal record, and policy escalation |
+| Send at all costs because it is security | Data leak or violating channel rules | Check route/recipient before dispatch |
+| Retries create new keys/intents | Duplicate sends or budget bypass | Stable identity and unknown-outcome handling |
+| Temporary rules without deadlines | Silences become permanent blind spots | Absolute deadlines, owners, and expiration monitoring |
 
-Thay đổi registry loại thông báo, precedence, quota hoặc matcher inhibition cần được review theo tác động. Một rule mới có thể được đánh giá ở chế độ quan sát để thấy intent nào sẽ bị ảnh hưởng, nhưng kết quả quan sát chưa được phép tự bỏ gửi trước khi policy được phê chuẩn.
+Changes to notification-type registries, precedence, quotas, or inhibition matchers should undergo impact review. A new rule can be evaluated in observation mode to see which intents it would affect, without suppressing deliveries before policy approval.
 
-Đối với cấu hình diện rộng, chuẩn bị khả năng rollback và tiêu chí phát hiện sớm: protected coverage giảm, suppression tăng đột biến hoặc backlog quá hạn. Phân biệt việc rollback rule với việc phát lại notification cũ; phát lại cần kiểm tra quyền người nhận, độ mới và nguy cơ gửi trùng.
+For broad configurations, prepare rollback capabilities and early-detection criteria: protected coverage drops, suppression spikes, or overdue backlogs. Distinguish rolling back a rule from replaying old notifications; replays must check recipient authority, freshness, and duplicate risk.
 
-Khi có sự cố suppression, giữ event/decision để xác định khoảng ảnh hưởng, khôi phục những intent còn phù hợp và xử lý riêng các action đã hết hạn. Không sửa lịch sử thành “đã gửi” để làm chỉ số trở lại bình thường.
+During suppression incidents, preserve events/decisions to scope impact, recover still-eligible intents, and handle expired actions separately. Never rewrite history to "sent" just to make dashboards look normal.
 
-## 17. Bài tập thiết kế
+## 17. Design exercise
 
-Thiết kế notification suppression cho một sản phẩm có bản tin, cập nhật đơn hàng và cảnh báo đổi tài khoản thụ hưởng. Viết:
+Design notification suppression for a product with newsletters, order updates, and beneficiary-account change alerts. Write:
 
-1. Bảng phân loại, quyền được tắt và điều kiện kênh cho từng loại.
-2. Tám bất biến có thể kiểm thử, bao gồm quyền theo đối tượng và chống mất sự kiện được bảo vệ.
-3. Decision table cho optional opt-out, quiet hours, duplicate, quota, channel blocked và policy chưa rõ.
-4. Dedupe key và state machine cho event, intent, attempt và escalation.
-5. Một timeline cạnh tranh giữa opt-out và dispatch, cùng điểm có hiệu lực được công bố.
-6. Ba trường hợp dùng rule hợp lệ để cố che một sự kiện khác phạm vi.
-7. Kế hoạch phát hiện, giới hạn ảnh hưởng và khôi phục khi một suppression rule bị cấu hình sai.
+1. A classification table, opt-out permissions, and channel conditions for each category.
+2. Eight testable invariants, including object-level authorization and preventing loss of protected events.
+3. A decision table for optional opt-out, quiet hours, duplicates, quotas, blocked routes, and unknown policies.
+4. Deduplication keys and state machines for events, intents, attempts, and escalations.
+5. A concurrency timeline between opt-out and dispatch, stating the effective cutoff point.
+6. Three cases using a valid rule to attempt masking an out-of-scope event.
+7. A detection, blast-radius containment, and recovery plan when a suppression rule is misconfigured.
 
-Sau đó trả lời: nếu không có email nào được giao, bạn có thể chỉ ra từng sự kiện quan trọng đã đi vào bản ghi nội bộ, tuyến chờ, tuyến bị chặn hoặc escalation nào không? Nếu câu trả lời chỉ là “hệ thống đã chạy worker”, mô hình quyết định và bằng chứng còn thiếu.
+Then answer: if zero emails were delivered, can you point to the exact internal record, pending route, blocked route, or escalation each critical event entered? If the answer is only "the worker ran", your decision model and evidence are still incomplete.
 
-Một cơ chế suppression an toàn phải giải thích được từng lần không gửi, giữ đúng quyền người nhận và bảo toàn đường xử lý của sự kiện nghiệp vụ quan trọng.
+A safe suppression mechanism must explain every skipped send, uphold recipient permissions, and preserve handling paths for critical business events.

@@ -1,207 +1,207 @@
-# Bối cảnh hình thành Tuyên ngôn Agile năm 2001
+# Context Behind the 2001 Agile Manifesto
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao sự biến động của yêu cầu và phản hồi đến muộn khiến nhiều dự án phần mềm gặp khó khăn vào cuối thế kỷ XX.
-- Mô tả sự xuất hiện của các phương pháp phát triển linh hoạt trước năm 2001 và sự kiện dẫn đến **Tuyên ngôn về phát triển phần mềm Agile** (Manifesto for Agile Software Development).
-- Diễn giải bốn giá trị Agile như những lựa chọn ưu tiên có chủ đích, không phải lời kêu gọi loại bỏ quy trình, tài liệu, hợp đồng hay kế hoạch.
-- Liên hệ bối cảnh lịch sử với cách làm hiện nay: giao sản phẩm tăng dần, nhận phản hồi sớm, phối hợp liên chức năng và cải tiến liên tục.
+- Explain why changing requirements and late feedback caused difficulties for many software projects in the late twentieth century.
+- Describe the emergence of lightweight development methods prior to 2001 and the event that led to the **Manifesto for Agile Software Development**.
+- Interpret the four Agile values as deliberate priority choices, rather than a call to eliminate processes, documentation, contracts, or plans.
+- Connect the historical context to modern practices: delivering products incrementally, getting early feedback, cross-functional collaboration, and continuous improvement.
 
-## 1. Vấn đề mà ngành phần mềm phải giải quyết
+## 1. The Problem the Software Industry Needed to Solve
 
-Phần mềm thường được xây dựng trong điều kiện chưa thể biết hết nhu cầu ngay từ đầu. Người dùng có thể chỉ nhận ra điều họ thực sự cần khi nhìn thấy một phiên bản chạy được. Công nghệ, thị trường, luật lệ và ưu tiên kinh doanh cũng có thể thay đổi trong lúc nhóm đang phát triển sản phẩm.
+Software is often built under conditions where all needs cannot be fully known upfront. Users may only recognize what they truly need when they see a working version. Technology, markets, regulations, and business priorities can also change while a team is developing the product.
 
-Tuy nhiên, nhiều tổ chức từng quản lý dự án phần mềm bằng cách **cố định phạm vi từ sớm, lập kế hoạch chi tiết cho cả chặng đường rồi triển khai theo các giai đoạn lớn**. Một dự án điển hình có thể trải qua khảo sát yêu cầu, phân tích, thiết kế, lập trình, kiểm thử và bàn giao. Cách tiếp cận thiên về kế hoạch này có ưu điểm: tạo mốc quản trị rõ ràng, hỗ trợ dự toán, lưu vết quyết định và phối hợp trong những môi trường có nhiều ràng buộc.
+However, many organizations used to manage software projects by **fixing the scope early, creating a detailed plan for the entire journey, and then executing in large phases**. A typical project might go through requirements gathering, analysis, design, coding, testing, and handover. This plan-driven approach has advantages: it creates clear governance milestones, supports budgeting, preserves decision trails, and facilitates coordination in environments with many constraints.
 
-Vấn đề xuất hiện khi tổ chức coi các giả định ban đầu là chắc chắn, dù thực tế vẫn còn nhiều điều chưa biết. Khi đó, chi phí phát hiện sai lầm có xu hướng tăng theo thời gian:
+Problems arise when an organization treats initial assumptions as certainties, even when much remains unknown. In that situation, the cost of discovering mistakes tends to increase over time:
 
-1. **Yêu cầu được chốt quá sớm:** nhóm ghi nhận điều khách hàng *nghĩ* rằng họ cần, trước khi khách hàng trải nghiệm phần mềm.
-2. **Phản hồi đến quá muộn:** khách hàng chỉ nhìn thấy hệ thống gần hoàn chỉnh, khi việc đổi hướng đã tốn kém.
-3. **Kiểm thử và tích hợp dồn về cuối:** các vấn đề kỹ thuật, hiểu sai nghiệp vụ hoặc phụ thuộc giữa các thành phần có thể tích tụ.
-4. **Đo tiến độ qua tài liệu và hạng mục hoàn thành:** báo cáo có thể cho thấy dự án “đúng kế hoạch” dù giá trị thực tế chưa được kiểm chứng.
-5. **Thay đổi bị xem là ngoại lệ:** mọi điều chỉnh cần nhiều vòng phê duyệt hoặc đàm phán, khiến tổ chức phản ứng chậm với kiến thức mới.
+1. **Requirements are locked in too early:** the team records what customers *think* they need before customers ever experience the software.
+2. **Feedback arrives too late:** customers only see the system when it is nearly complete, when changing direction has already become expensive.
+3. **Testing and integration are pushed to the end:** technical issues, misunderstood business rules, or dependencies between components can accumulate.
+4. **Progress is measured through documents and completed tasks:** reports may show the project is “on plan” even though actual value has not been validated.
+5. **Change is treated as an exception:** every adjustment requires multiple rounds of approval or negotiation, making the organization slow to respond to new knowledge.
 
-Đây là **rủi ro của việc áp dụng cách quản lý quá cứng nhắc trong môi trường nhiều bất định**, không có nghĩa mọi quy trình theo giai đoạn đều thất bại. Dự án có yêu cầu ổn định, ràng buộc pháp lý nghiêm ngặt hoặc mốc bàn giao cố định vẫn cần lập kế hoạch và tài liệu thích hợp. Agile đặt câu hỏi: *Làm thế nào để giữ được kỷ luật phát triển mà vẫn học hỏi và điều chỉnh kịp thời?*
+This is the **risk of applying overly rigid management in a high-uncertainty environment**, not a claim that every phased process fails. Projects with stable requirements, strict regulatory constraints, or fixed delivery milestones still need appropriate planning and documentation. Agile asks the question: *How can we maintain development discipline while still learning and adjusting in time?*
 
-### Ví dụ: một hệ thống đào tạo được giao quá muộn
+### Example: A Training System Delivered Too Late
 
-Giả sử một tổ chức đặt hàng nền tảng học trực tuyến. Nhóm dành nhiều tháng viết đặc tả cho toàn bộ hệ thống: danh mục khóa học, đăng ký, thanh toán, bài kiểm tra và báo cáo. Sau đó, họ phát triển các chức năng theo kế hoạch và chỉ mời giảng viên dùng thử gần ngày bàn giao.
+Suppose an organization commissions an online learning platform. The team spends months writing specifications for the entire system: course catalog, registration, payments, quizzes, and reporting. Afterward, they develop the features according to plan and only invite instructors to try it out near the delivery date.
 
-Lúc ấy, giảng viên mới phát hiện quy trình tạo khóa học quá nhiều bước, còn học viên khó tìm nội dung phù hợp. Dù phần mềm có thể đáp ứng phần lớn đặc tả ban đầu, **giá trị sử dụng vẫn chưa đạt kỳ vọng**. Việc sửa luồng học tập khi nhiều thành phần đã phụ thuộc vào thiết kế cũ thường khó hơn nhiều so với sửa một bản thử nghiệm nhỏ.
+At that point, instructors discover that the course creation workflow has too many steps, while learners struggle to find suitable content. Although the software may satisfy most of the initial specification, **its usability and delivered value still fall short of expectations**. Fixing the learning flow when many components already depend on the old design is usually far harder than revising a small prototype.
 
-Ngược lại, nếu nhóm đưa ra sớm một luồng tối thiểu “xem danh mục → chọn khóa học → ghi danh”, họ có thể quan sát thao tác thật, sửa thiết kế và dùng hiểu biết đó để quyết định phần việc tiếp theo. Tư duy này là một trong những động lực dẫn tới Agile.
+Conversely, if the team releases an early minimal flow of “view catalog → select course → enroll,” they can observe real interactions, refine the design, and use that insight to decide what to build next. This mindset was one of the driving forces that led to Agile.
 
-## 2. Trước năm 2001: các cách làm linh hoạt đã tồn tại
+## 2. Before 2001: Flexible Practices Already Existed
 
-**Agile không xuất hiện từ con số không vào năm 2001.** Trong thập niên 1990, nhiều nhóm và tác giả đã thử các cách phát triển phần mềm theo vòng lặp, tạo bản chạy được thường xuyên và đưa khách hàng đến gần quá trình xây dựng sản phẩm hơn.
+**Agile did not appear out of thin air in 2001.** During the 1990s, many teams and authors experimented with iterative software development, delivering working versions regularly and bringing customers closer to the product-building process.
 
-| Phương pháp hoặc trường phái | Ý tưởng nổi bật trước khi có Tuyên ngôn Agile |
+| Method or School of Thought | Key Ideas Prior to the Agile Manifesto |
 | --- | --- |
-| **Scrum** | Tổ chức công việc trong các chu kỳ ngắn; nhóm phối hợp, xem xét kết quả và thích nghi thường xuyên. |
-| **Extreme Programming (XP)** | Duy trì chất lượng kỹ thuật qua kiểm thử, tích hợp thường xuyên, thiết kế đơn giản và phản hồi nhanh. |
-| **Crystal** | Điều chỉnh cách làm theo con người, mức độ quan trọng và bối cảnh của từng dự án. |
-| **Dynamic Systems Development Method (DSDM)** | Phát triển lặp, có sự tham gia của người dùng và ưu tiên giá trị trong giới hạn thời gian, nguồn lực. |
-| **Adaptive Software Development (ASD)** | Nhấn mạnh học hỏi, cộng tác và thích nghi trong điều kiện nhiều thay đổi. |
-| **Feature-Driven Development (FDD)** | Tổ chức tiến độ quanh các tính năng nhỏ có giá trị và được hoàn thành liên tục. |
+| **Scrum** | Organizes work in short cycles; the team coordinates, inspects results, and adapts regularly. |
+| **Extreme Programming (XP)** | Maintains technical quality through testing, frequent integration, simple design, and rapid feedback. |
+| **Crystal** | Tailors ways of working to the people, criticality, and context of each project. |
+| **Dynamic Systems Development Method (DSDM)** | Iterative development with user involvement and prioritizing value within time and resource constraints. |
+| **Adaptive Software Development (ASD)** | Emphasizes learning, collaboration, and adaptation in conditions of high change. |
+| **Feature-Driven Development (FDD)** | Organizes progress around small, valuable features completed continuously. |
 
-Các phương pháp trên không giống nhau về vai trò, nghi thức hoặc kỹ thuật. Điểm chung đáng chú ý là chúng **xem phát triển phần mềm như quá trình học hỏi**, thay vì chỉ thực thi tuần tự một bản thiết kế bất biến.
+These methods differ in roles, ceremonies, and techniques. Their notable commonality is that they **treat software development as a learning process**, rather than merely executing an immutable blueprint sequentially.
 
-Vì vậy, có hai mốc cần phân biệt:
+Therefore, two milestones should be distinguished:
 
-- **Trước 2001:** những thực hành phát triển lặp, tăng dần và lấy phản hồi làm trọng tâm đã hình thành, được sử dụng và cải tiến ở nhiều nơi.
-- **Năm 2001:** các tác giả của nhiều trường phái gặp nhau và thống nhất một tuyên bố ngắn về **những giá trị chung**; họ không tạo ra toàn bộ thực hành từ đầu.
+- **Before 2001:** iterative, incremental, and feedback-centered development practices had already emerged, been used, and been refined in many places.
+- **In 2001:** authors from multiple approaches met and agreed on a brief statement of **shared values**; they did not invent all those practices from scratch.
 
-## 3. Tháng 2 năm 2001: cuộc gặp tại Snowbird
+## 3. February 2001: The Meeting at Snowbird
 
-Tháng 2 năm 2001, **17 nhà thực hành và tác giả phương pháp phát triển phần mềm** gặp nhau tại khu nghỉ dưỡng Snowbird, bang Utah, Hoa Kỳ. Họ đến từ những nền tảng và quan điểm kỹ thuật khác nhau, trong đó có những người gắn với XP, Scrum, Crystal và các cách làm thích nghi khác.
+In February 2001, **17 software development practitioners and method authors** met at the Snowbird resort in Utah, USA. They came from diverse backgrounds and technical perspectives, including people associated with XP, Scrum, Crystal, and other adaptive approaches.
 
-Những người tham dự không định viết một quy trình duy nhất bắt mọi nhóm làm theo. Họ tìm một cách diễn đạt ngắn gọn cho điều mà các phương pháp đang chia sẻ: **đặt con người, sản phẩm chạy được, sự cộng tác và khả năng thích ứng vào trung tâm**. Kết quả là *Manifesto for Agile Software Development*, thường được gọi là **Tuyên ngôn Agile**.
+The attendees did not intend to write a single process forcing every team to follow it. They sought a concise way to express what their methods shared: **putting people, working software, collaboration, and adaptability at the center**. The result was the *Manifesto for Agile Software Development*, commonly known as the **Agile Manifesto**.
 
-Một số người ký tên gồm Kent Beck, Ward Cunningham, Martin Fowler, Jim Highsmith, Ken Schwaber và Jeff Sutherland. Điểm đáng nhớ không nằm ở việc ghi nhớ từng tên, mà ở tính chất **đồng thuận giữa nhiều phương pháp vốn độc lập**: từ các thực hành cụ thể, họ rút ra các ưu tiên có thể áp dụng trong nhiều hoàn cảnh.
+Some of the signatories included Kent Beck, Ward Cunningham, Martin Fowler, Jim Highsmith, Ken Schwaber, and Jeff Sutherland. What matters most is not memorizing every name, but the **consensus across previously independent methods**: from concrete practices, they distilled priorities applicable across many contexts.
 
-| Giai đoạn | Ý nghĩa đối với sự hình thành Agile |
+| Period | Significance for the Formation of Agile |
 | --- | --- |
-| Các thập niên trước 2001 | Dự án phần mềm bộc lộ giới hạn của việc dự đoán chính xác mọi yêu cầu từ đầu; nhiều nhóm thực nghiệm vòng lặp và phát hành tăng dần. |
-| Thập niên 1990 | Scrum, XP, Crystal, DSDM và các hướng tiếp cận khác phát triển những cách thực hành có phản hồi sớm. |
-| **Tháng 2/2001** | 17 người gặp tại Snowbird và thống nhất Tuyên ngôn Agile với bốn giá trị cốt lõi. |
-| Sau 2001 | Tuyên ngôn trở thành điểm tham chiếu chung; các khung làm việc và kỹ thuật tiếp tục phát triển, được điều chỉnh theo từng tổ chức. |
+| Decades before 2001 | Software projects revealed the limits of predicting every requirement accurately upfront; many teams experimented with iterations and incremental releases. |
+| The 1990s | Scrum, XP, Crystal, DSDM, and other approaches developed practices with early feedback. |
+| **February 2001** | 17 people met at Snowbird and agreed on the Agile Manifesto with four core values. |
+| After 2001 | The Manifesto became a shared reference point; frameworks and techniques continued to evolve and be adapted to each organization. |
 
-### Tuyên ngôn là gì, và không phải là gì?
+### What Is the Manifesto, and What Is It Not?
 
-Tuyên ngôn là một **tập hợp giá trị định hướng các quyết định** khi xây dựng phần mềm. Bên cạnh bốn giá trị, những người ký tên còn công bố **12 nguyên tắc** diễn giải cách đưa các giá trị đó vào thực hành.
+The Manifesto is a **set of values that guide decisions** when building software. Alongside the four values, the signatories also published **12 principles** explaining how to put those values into practice.
 
-Tuyên ngôn **không phải** tài liệu đặc tả Scrum, một danh sách công cụ bắt buộc, một quy trình chứng nhận hay một cam kết rằng mọi dự án phải dùng cùng độ dài chu kỳ. Scrum, Kanban hoặc XP là những cách tổ chức và thực hành có thể hỗ trợ tư duy Agile ở những mức độ khác nhau; không cách nào đồng nghĩa với toàn bộ Agile.
+The Manifesto is **not** a Scrum specification document, a mandatory tool checklist, a certification process, or a promise that every project must use the same cycle length. Scrum, Kanban, or XP are ways of organizing and practicing work that can support an Agile mindset to varying degrees; none of them is synonymous with the entirety of Agile.
 
-## 4. Bốn giá trị ra đời để thay đổi điều được ưu tiên
+## 4. Four Values Created to Shift What Is Prioritized
 
-Nguyên văn Tuyên ngôn nêu bốn cặp giá trị. Mỗi cặp thể hiện rằng **vế bên trái được coi trọng hơn vế bên phải**, đồng thời **vế bên phải vẫn có giá trị**. Đây là điểm then chốt để hiểu đúng Agile.
+The original Manifesto states four pairs of values. Each pair expresses that **the items on the left are valued more than the items on the right**, while **there is still value in the items on the right**. This is the key point to understanding Agile properly.
 
-| Ưu tiên theo tinh thần Agile | Điều vẫn cần thiết | Vấn đề lịch sử mà lựa chọn ưu tiên muốn giải quyết |
+| Prioritized in the Agile Spirit | Still Necessary | Historical Problem the Priority Choice Aims to Solve |
 | --- | --- | --- |
-| **Con người và sự tương tác** | Quy trình và công cụ | Một quy trình hoàn chỉnh không tự bảo đảm người làm nghiệp vụ và người viết phần mềm hiểu nhau. |
-| **Phần mềm hoạt động được** | Tài liệu đầy đủ | Tài liệu và báo cáo không thể thay thế việc kiểm chứng sản phẩm thực sự chạy và giải quyết nhu cầu. |
-| **Cộng tác với khách hàng** | Đàm phán hợp đồng | Quan hệ chỉ dựa vào bàn giao theo điều khoản dễ làm chậm phản hồi và việc xác định lại ưu tiên. |
-| **Phản ứng với thay đổi** | Tuân thủ kế hoạch | Kế hoạch được lập từ dữ liệu chưa đầy đủ cần được cập nhật khi nhóm có hiểu biết mới. |
+| **Individuals and interactions** | Processes and tools | A complete process does not automatically guarantee that business stakeholders and software developers understand each other. |
+| **Working software** | Comprehensive documentation | Documentation and reports cannot replace verifying that the product actually runs and solves real needs. |
+| **Customer collaboration** | Contract negotiation | A relationship based solely on deliverables per contract terms easily slows down feedback and reprioritization. |
+| **Responding to change** | Following a plan | A plan made from incomplete data needs to be updated when the team gains new understanding. |
 
-### 4.1. Con người và sự tương tác hơn quy trình và công cụ
+### 4.1. Individuals and Interactions Over Processes and Tools
 
-Quy trình và công cụ hỗ trợ phối hợp, đặc biệt khi đội ngũ lớn hoặc phân tán. Nhưng một bảng quản lý công việc được cập nhật đầy đủ không đảm bảo lập trình viên hiểu đúng một quy tắc nghiệp vụ. Một cuộc trao đổi trực tiếp giữa những người liên quan có thể phát hiện hiểu lầm sớm hơn nhiều vòng chuyển giao tài liệu.
+Processes and tools support coordination, especially in large or distributed teams. However, a thoroughly updated task board does not guarantee that developers understand a business rule correctly. A direct conversation among the people involved can uncover misunderstandings earlier than multiple rounds of document handoffs.
 
-**Hành vi phù hợp:** khi yêu cầu “học viên phải hoàn thành khóa học” chưa rõ, lập trình viên và người phụ trách đào tạo cùng làm rõ thế nào là “hoàn thành”, rồi mới chốt tiêu chí nghiệm thu. Quy trình ghi nhận kết quả vẫn hữu ích, nhưng không thay thế cuộc trao đổi.
+**Appropriate behavior:** when the requirement “learners must complete the course” is unclear, developers and training coordinators clarify together what “complete” means before locking in acceptance criteria. A process to record the outcome remains useful, but it does not replace the conversation.
 
-### 4.2. Phần mềm hoạt động được hơn tài liệu toàn diện
+### 4.2. Working Software Over Comprehensive Documentation
 
-Một thiết kế đẹp trên giấy chưa chứng minh được sản phẩm có thể dùng. Những phiên bản nhỏ, chạy được và được kiểm thử tạo bằng chứng thực tế về mức tiến bộ. Tuy vậy, Agile **không đồng nghĩa bỏ tài liệu**: hướng dẫn vận hành, quyết định kiến trúc, yêu cầu tuân thủ, API và thông tin bàn giao vẫn cần được duy trì tương xứng với rủi ro.
+A polished design on paper does not prove that a product is usable. Small, working, and tested versions provide concrete evidence of progress. Nevertheless, Agile **does not mean abandoning documentation**: operational guides, architecture decisions, compliance requirements, APIs, and handover information still need to be maintained proportionally to risk.
 
-**Hành vi phù hợp:** thay vì báo “chức năng ghi danh hoàn thành 90%” dựa trên số tác vụ đã đóng, nhóm trình diễn luồng ghi danh thật trên bản chạy được và cùng khách hàng kiểm tra trường hợp lỗi.
+**Appropriate behavior:** instead of reporting “the enrollment feature is 90% complete” based on the number of closed tasks, the team demonstrates the real enrollment flow on a working build and tests error cases together with the customer.
 
-### 4.3. Cộng tác với khách hàng hơn đàm phán hợp đồng
+### 4.3. Customer Collaboration Over Contract Negotiation
 
-Hợp đồng làm rõ phạm vi trách nhiệm, chi phí và quyền lợi. Nhưng trong công việc nhiều bất định, chỉ đối chiếu với bản yêu cầu ký từ nhiều tháng trước có thể khiến cả hai phía bỏ lỡ giá trị mới. Agile đề cao việc khách hàng hoặc người đại diện nghiệp vụ **tham gia thường xuyên** để giải thích nhu cầu, kiểm tra sản phẩm và sắp xếp lại ưu tiên.
+Contracts clarify scope of responsibility, cost, and rights. Yet in work with high uncertainty, only checking against a requirements document signed months earlier can cause both sides to miss emerging value. Agile emphasizes **regular involvement** of the customer or business representative to explain needs, inspect the product, and reprioritize.
 
-**Hành vi phù hợp:** sau khi xem bản thử nghiệm, bộ phận đào tạo phát hiện tìm kiếm khóa học quan trọng hơn một biểu đồ báo cáo phức tạp. Nhóm cùng họ đánh giá giá trị và quyết định thứ tự thực hiện, trong phạm vi cam kết đã được quản lý.
+**Appropriate behavior:** after seeing a prototype, the training department discovers that course search is more important than a complex reporting chart. The team works with them to evaluate value and decide execution order within managed commitments.
 
-### 4.4. Phản ứng với thay đổi hơn bám cứng vào kế hoạch
+### 4.4. Responding to Change Over Following a Plan
 
-Một kế hoạch là giả thuyết tốt nhất dựa trên thông tin hiện có. Khi thông tin thay đổi, tiếp tục thực hiện nguyên trạng chỉ để chứng tỏ “đúng kế hoạch” có thể làm giảm giá trị sản phẩm. Agile khuyến khích cập nhật ưu tiên bằng phản hồi và dữ liệu mới. Điều này **không có nghĩa đổi yêu cầu tùy tiện mỗi ngày**; thay đổi cần được đánh giá về lợi ích, chi phí, phụ thuộc và rủi ro.
+A plan is the best hypothesis based on currently available information. When information changes, continuing to execute unchanged just to prove “we followed the plan” can reduce product value. Agile encourages updating priorities using feedback and new data. This **does not mean changing requirements arbitrarily every day**; changes must be evaluated for benefit, cost, dependencies, and risk.
 
-**Hành vi phù hợp:** nhóm vẫn có mục tiêu phát hành, ngân sách và kế hoạch gần hạn; sau mỗi lần đánh giá phần mềm, họ điều chỉnh những hạng mục tương lai ít giá trị hơn.
+**Appropriate behavior:** the team still maintains release goals, budgets, and near-term plans; after each software review, they adjust lower-value future items.
 
-## 5. Mười hai nguyên tắc giúp biến giá trị thành hành động
+## 5. Twelve Principles That Turn Values into Action
 
-Bốn giá trị có tính định hướng cao. **12 nguyên tắc đi kèm** làm rõ các thói quen cần có. Có thể nhìn chúng qua những nhóm vấn đề mà Tuyên ngôn tìm cách giải quyết:
+The four values provide high-level direction. The **accompanying 12 principles** clarify the habits required. They can be viewed through the problem areas the Manifesto seeks to address:
 
-| Nguyên tắc | Nội dung diễn giải ngắn | Vấn đề được giải quyết |
+| Principle | Brief Interpretation | Problem Addressed |
 | --- | --- | --- |
-| **1** | Làm hài lòng khách hàng bằng việc giao phần mềm có giá trị sớm và liên tục. | Giá trị chỉ được thấy ở cuối dự án. |
-| **2** | Chấp nhận thay đổi yêu cầu, kể cả giai đoạn muộn, khi chúng đem lại lợi ích. | Coi mọi thay đổi là thất bại của kế hoạch. |
-| **3** | Giao phần mềm hoạt động được thường xuyên, ưu tiên khoảng thời gian ngắn. | Khoảng cách giữa hai lần kiểm chứng quá dài. |
-| **4** | Người làm nghiệp vụ và người phát triển phối hợp hằng ngày. | Hiểu sai yêu cầu qua nhiều tầng chuyển giao. |
-| **5** | Xây dựng công việc quanh người có động lực; cung cấp điều kiện, hỗ trợ và niềm tin. | Quản lý vi mô cản trở năng lực đội ngũ. |
-| **6** | Ưu tiên trao đổi trực tiếp, giàu ngữ cảnh để truyền đạt thông tin hiệu quả. | Trễ và sai lệch thông tin qua giao tiếp gián tiếp. |
-| **7** | Lấy phần mềm hoạt động được làm thước đo chính của tiến độ. | Đánh đồng giấy tờ hoặc tỷ lệ tác vụ với kết quả. |
-| **8** | Duy trì nhịp phát triển bền vững cho các bên liên quan. | Làm việc quá sức để chạy theo mốc bàn giao. |
-| **9** | Liên tục chú ý chất lượng kỹ thuật và thiết kế tốt. | Nợ kỹ thuật khiến mỗi lần thay đổi khó hơn. |
-| **10** | Giữ sự đơn giản, tối đa hóa phần việc không cần làm. | Xây nhiều tính năng chưa tạo ra giá trị. |
-| **11** | Để kiến trúc, yêu cầu và thiết kế tốt hình thành từ nhóm có khả năng tự tổ chức. | Quyết định xa người trực tiếp thực hiện. |
-| **12** | Định kỳ nhìn lại cách làm và điều chỉnh để hiệu quả hơn. | Lặp lại cùng vấn đề mà không học hỏi. |
+| **1** | Satisfy the customer through early and continuous delivery of valuable software. | Value is only seen at the end of the project. |
+| **2** | Welcome changing requirements, even late in development, when they provide benefit. | Treating every change as a failure of planning. |
+| **3** | Deliver working software frequently, preferring shorter timescales. | The gap between two validation points is too long. |
+| **4** | Business people and developers work together daily. | Requirements are misunderstood across multiple handoff layers. |
+| **5** | Build work around motivated individuals; give them the environment, support, and trust they need. | Micromanagement hinders team capability. |
+| **6** | Prioritize direct, context-rich conversation to convey information effectively. | Delays and distortion of information through indirect communication. |
+| **7** | Use working software as the primary measure of progress. | Equating paperwork or task completion rates with outcomes. |
+| **8** | Maintain a sustainable development pace for all stakeholders. | Overworking to chase delivery milestones. |
+| **9** | Pay continuous attention to technical excellence and good design. | Technical debt makes every subsequent change harder. |
+| **10** | Keep things simple, maximizing the amount of work not done. | Building many features that do not yet create value. |
+| **11** | Let the best architectures, requirements, and designs emerge from self-organizing teams. | Decisions made far away from the people doing the work. |
+| **12** | Regularly reflect on how to work and adjust to become more effective. | Repeating the same problems without learning. |
 
-Các dòng trên là **bản diễn giải để học**, không phải bản dịch pháp lý hoặc trích nguyên văn toàn bộ 12 nguyên tắc. Khi cần đối chiếu từng câu, hãy xem nguồn gốc ở cuối bài.
+The rows above are **paraphrased interpretations for learning**, not a legal translation or verbatim quote of all 12 principles. When you need to check exact wording, refer to the original source at the end of this lesson.
 
-Điểm liên kết giữa các nguyên tắc là một **vòng học hỏi liên tục**: giao một phần nhỏ có thể dùng, kiểm tra với người liên quan, điều chỉnh sản phẩm và cải thiện cách nhóm làm việc. Chất lượng kỹ thuật, giao tiếp và nhịp làm việc bền vững không tách rời khả năng thích ứng; chúng giúp nhóm *có thể* thay đổi mà không làm hệ thống mất ổn định.
+The thread connecting these principles is a **continuous learning loop**: deliver a small usable piece, inspect it with stakeholders, adjust the product, and improve how the team works. Technical quality, communication, and a sustainable pace are not separate from adaptability; they are what make a team *able* to change without destabilizing the system.
 
-## 6. Từ bối cảnh lịch sử đến cách làm thực tế
+## 6. From Historical Context to Practical Application
 
-Hãy trở lại ví dụ nền tảng học trực tuyến. Thay vì thiết kế mọi tính năng đến mức chi tiết rồi mới cho người dùng xem, nhóm có thể dùng cách tiếp cận tăng dần.
+Let us return to the online learning platform example. Instead of designing every feature in full detail before letting users see anything, the team can use an incremental approach.
 
-**Mục tiêu kinh doanh:** giúp học viên tìm và ghi danh khóa học phù hợp nhanh hơn.
+**Business goal:** help learners find and enroll in suitable courses faster.
 
-**Giả định cần kiểm chứng:** học viên hiểu danh mục khóa học, nhận biết các điều kiện tham gia và có thể tự ghi danh mà không cần nhân viên hỗ trợ.
+**Assumption to validate:** learners understand the course catalog, recognize enrollment prerequisites, and can self-enroll without staff assistance.
 
-Một *user story* ban đầu có thể là:
+An initial *user story* might be:
 
-> Là một học viên, tôi muốn xem thông tin cơ bản và ghi danh một khóa học để bắt đầu học mà không phải gửi yêu cầu thủ công.
+> As a learner, I want to view basic information and enroll in a course so that I can start learning without submitting a manual request.
 
-Nhóm chọn một phần phạm vi đủ nhỏ nhưng dùng được: hiển thị danh sách khóa học, chi tiết cần thiết, thao tác ghi danh và phản hồi khi ghi danh thành công hoặc thất bại. Sau khi hoàn thành, nhóm cho một số người dùng đại diện trải nghiệm, quan sát khó khăn và trao đổi với bộ phận đào tạo.
+The team selects a scope small enough yet usable: displaying the course list, essential details, the enrollment action, and feedback when enrollment succeeds or fails. After completion, the team lets representative users try it out, observes friction points, and discusses findings with the training department.
 
 ```mermaid
 flowchart LR
-    A[Chọn nhu cầu ưu tiên] --> B[Xây dựng phần nhỏ]
-    B --> C[Kiểm thử và tạo bản chạy được]
-    C --> D[Cho người dùng trải nghiệm]
-    D --> E[Nhận phản hồi và dữ liệu]
-    E --> F[Điều chỉnh backlog và cách làm]
+    A[Select priority need] --> B[Build small increment]
+    B --> C[Test and produce working software]
+    C --> D[Let users try it]
+    D --> E[Gather feedback and data]
+    E --> F[Adjust backlog and ways of working]
     F --> A
 ```
 
-Giả sử phản hồi đầu tiên cho thấy học viên không biết khóa học có yêu cầu kiến thức đầu vào. Nhóm thêm thông tin tiên quyết vào ưu tiên tiếp theo. Sau lần đánh giá sau, nếu việc ghi danh thuận tiện nhưng người học khó tiếp tục bài đang học dở, nhóm có căn cứ để ưu tiên tính năng “tiếp tục học”. Kết quả là **quyết định xuất phát từ điều đã học**, không chỉ từ danh sách dự kiến ban đầu.
+Suppose the initial feedback reveals that learners do not know whether a course requires prerequisite knowledge. The team adds prerequisite information as the next priority. After the next review, if enrollment is smooth but learners struggle to resume unfinished lessons, the team has evidence to prioritize a “continue learning” feature. As a result, **decisions stem from what has been learned**, not solely from an initial speculative list.
 
-Những hoạt động trên có thể được hỗ trợ bởi các công cụ và phương pháp khác nhau:
+These activities can be supported by different tools and methods:
 
-- **Product backlog và user story:** làm rõ giá trị cần tạo, ưu tiên công việc và tiêu chí chấp nhận.
-- **Scrum:** tạo nhịp làm việc và các thời điểm kiểm tra, thích nghi thông qua những sự kiện được định nghĩa rõ.
-- **Kanban:** trực quan hóa luồng công việc, quản lý lượng việc đang làm và cải thiện khả năng hoàn thành.
-- **XP:** tăng độ tin cậy khi thay đổi thông qua kiểm thử, tích hợp và các thực hành kỹ thuật có kỷ luật.
+- **Product backlog and user stories:** clarify value to create, work priorities, and acceptance criteria.
+- **Scrum:** establishes a work cadence and points for inspection and adaptation through well-defined events.
+- **Kanban:** visualizes workflow, manages work in progress, and improves completion capability.
+- **XP:** increases confidence when making changes through testing, integration, and disciplined engineering practices.
 
-Các ví dụ này giúp thấy vì sao Tuyên ngôn Agile có ảnh hưởng lâu dài: **nó cho biết điều gì cần được ưu tiên**, còn đội ngũ phải chọn thực hành cụ thể phù hợp với sản phẩm, quy mô, năng lực và ràng buộc của mình.
+These examples show why the Agile Manifesto has had lasting influence: **it tells you what to prioritize**, while teams must choose concrete practices suited to their product, scale, capabilities, and constraints.
 
-### Phản hồi sớm khác gì thay đổi liên tục thiếu kiểm soát?
+### How Does Early Feedback Differ from Uncontrolled Constant Change?
 
-Thích nghi có trách nhiệm cần một nhịp quyết định rõ ràng. Với mỗi đề xuất thay đổi, nhóm nên làm rõ: ai gặp vấn đề; bằng chứng hoặc phản hồi nào cho thấy vấn đề đó tồn tại; giá trị kỳ vọng; mức độ cấp thiết; chi phí và rủi ro; những hạng mục nào sẽ được đẩy lùi nếu ưu tiên mới được đưa lên.
+Responsible adaptation requires a clear decision cadence. For each proposed change, the team should clarify: who has the problem; what evidence or feedback shows the problem exists; expected value; urgency; cost and risk; and which items will be deferred if the new priority moves up.
 
-Nhóm vẫn phải kiểm thử, quản lý phiên bản, lưu vết những quyết định quan trọng và bảo đảm tiêu chí chất lượng. **Không có chất lượng nền tảng, việc giao sản phẩm liên tục chỉ làm lỗi đến với người dùng nhanh hơn.**
+The team still must test, manage versions, trace important decisions, and ensure quality criteria. **Without foundational quality, delivering software continuously only brings bugs to users faster.**
 
-## 7. Những cách hiểu sai thường bắt nguồn từ việc quên bối cảnh
+## 7. Common Misunderstandings That Stem from Forgetting the Context
 
-| Nhận định sai | Cách hiểu phù hợp với Tuyên ngôn |
+| Misconception | Understanding Aligned with the Manifesto |
 | --- | --- |
-| “Agile nghĩa là không lập kế hoạch.” | Nhóm vẫn lập kế hoạch, nhưng xem đó là thứ có thể điều chỉnh dựa trên phản hồi. |
-| “Agile không cần tài liệu.” | Tài liệu có ích vẫn cần được tạo và cập nhật; sản phẩm chạy được là bằng chứng tiến độ quan trọng hơn số trang đã viết. |
-| “Agile nghĩa là khách hàng muốn đổi gì cũng phải làm ngay.” | Cộng tác bao gồm cùng đánh giá giá trị, chi phí, phụ thuộc và thứ tự ưu tiên. |
-| “Dùng Scrum là chắc chắn đã Agile.” | Làm đúng nghi thức chưa đủ nếu nhóm không giao được giá trị, không nhận phản hồi và không thích nghi. |
-| “Agile chỉ phù hợp dự án nhỏ và không cần kiểm soát.” | Nguyên tắc Agile có thể được điều chỉnh cho nhiều bối cảnh; yêu cầu về an toàn, bảo mật, kiểm toán và phối hợp vẫn phải được đáp ứng. |
-| “Cứ làm nhanh là Agile.” | Agile hướng tới học hỏi và tạo giá trị bền vững, có nền tảng chất lượng kỹ thuật và nhịp làm việc ổn định. |
+| “Agile means no planning.” | Teams still plan, but treat the plan as something adjustable based on feedback. |
+| “Agile needs no documentation.” | Useful documentation still needs to be created and updated; working software is more important evidence of progress than the number of pages written. |
+| “Agile means whatever the customer wants to change must be done immediately.” | Collaboration includes jointly evaluating value, cost, dependencies, and priority order. |
+| “Using Scrum guarantees you are Agile.” | Going through ceremonies is not enough if the team fails to deliver value, gather feedback, and adapt. |
+| “Agile only fits small projects and needs no controls.” | Agile principles can be adapted to many contexts; safety, security, audit, and coordination requirements must still be met. |
+| “Working fast is Agile.” | Agile aims for learning and sustainable value creation, backed by technical quality and a steady work pace. |
 
-Đặc biệt, không nên đánh đồng **phát triển tăng dần** với **khả năng thích ứng**. Nhóm có thể chia một kế hoạch cố định thành nhiều đợt giao hàng nhưng vẫn phớt lờ phản hồi. Khi đó, họ có các lần bàn giao nhỏ mà chưa thực sự thay đổi cách ra quyết định. Tinh thần Agile đòi hỏi thông tin mới **có khả năng ảnh hưởng đến ưu tiên và giải pháp**.
+In particular, **incremental delivery** should not be equated with **adaptability**. A team can split a fixed plan into multiple delivery batches while still ignoring feedback. In that case, they have small handoffs without actually changing how decisions are made. The Agile spirit requires that new information **be able to influence priorities and solutions**.
 
-## 8. Khi nào bài học lịch sử này hữu ích?
+## 8. When Is This Historical Lesson Useful?
 
-Trước khi chọn Scrum, Kanban, XP hay một cách kết hợp, hãy nhận diện **vấn đề thật của nhóm**. Nếu người dùng chỉ thấy kết quả sau nhiều tháng, hãy tạo cơ hội giao và kiểm chứng phần nhỏ sớm hơn. Nếu yêu cầu bị hiểu sai, hãy tăng chất lượng trao đổi giữa nghiệp vụ và kỹ thuật. Nếu mỗi thay đổi gây lỗi dây chuyền, hãy đầu tư kiểm thử tự động, thiết kế tốt và tích hợp thường xuyên. Nếu công việc bị tắc ở nhiều bước chờ, hãy nhìn vào luồng công việc và giới hạn việc đang làm.
+Before choosing Scrum, Kanban, XP, or a hybrid approach, identify the **team's real problem**. If users only see results after many months, create opportunities to deliver and validate small pieces earlier. If requirements are misunderstood, improve communication quality between business and engineering. If every change triggers cascading bugs, invest in automated testing, good design, and frequent integration. If work stalls at multiple waiting stages, look at the workflow and limit work in progress.
 
-Trong sản phẩm có kiểm soát nghiêm ngặt, chẳng hạn hệ thống tài chính hoặc phần mềm có yêu cầu an toàn cao, nhóm vẫn có thể học hỏi qua bản mẫu, thử nghiệm có kiểm soát và đánh giá thường xuyên, đồng thời duy trì chứng cứ kiểm thử, phê duyệt và tài liệu bắt buộc. **Thích ứng và kiểm soát có thể cùng tồn tại** khi được thiết kế có chủ đích.
+In tightly regulated products, such as financial systems or safety-critical software, teams can still learn through prototypes, controlled experiments, and regular reviews, while maintaining test evidence, approvals, and mandatory documentation. **Adaptability and control can coexist** when designed intentionally.
 
-## 9. Ghi nhớ cốt lõi
+## 9. Key Takeaways
 
-Tuyên ngôn Agile năm 2001 ra đời trong bối cảnh ngành phần mềm cần cách ứng phó tốt hơn với yêu cầu biến động, phản hồi muộn và khoảng cách giữa kế hoạch với giá trị thực tế. Cuộc gặp của 17 người tại Snowbird đã kết nối các phương pháp linh hoạt có trước đó thành một **hệ giá trị chung**.
+The 2001 Agile Manifesto emerged when the software industry needed better ways to handle changing requirements, late feedback, and the gap between plans and actual value. The meeting of 17 practitioners at Snowbird connected existing lightweight methods into a **shared value system**.
 
-Bốn giá trị không phủ nhận quy trình, tài liệu, hợp đồng hay kế hoạch. Chúng nhắc nhóm ưu tiên **tương tác có chất lượng, phần mềm chạy được, cộng tác thực chất và khả năng phản ứng trước kiến thức mới**. Mười hai nguyên tắc đưa ưu tiên ấy vào việc giao sản phẩm, duy trì kỹ thuật tốt, phối hợp liên tục và cải tiến cách làm.
+The four values do not reject processes, documentation, contracts, or plans. They remind teams to prioritize **quality interactions, working software, genuine collaboration, and responsiveness to new knowledge**. The twelve principles translate those priorities into product delivery, sound engineering, continuous coordination, and process improvement.
 
-Khi học tiếp về backlog, user story, Scrum, Kanban, XP hay đo lường dòng công việc, hãy trở lại câu hỏi gốc của năm 2001: **Cách làm này có giúp nhóm tạo ra giá trị thật, học sớm và điều chỉnh tốt hơn hay không?**
+As you continue studying backlogs, user stories, Scrum, Kanban, XP, or flow metrics, return to the original 2001 question: **Does this way of working help the team create real value, learn early, and adapt better?**
 
-## Nguồn tham khảo chính
+## Primary References
 
-- [Manifesto for Agile Software Development — Tuyên ngôn gốc (2001)](https://agilemanifesto.org/): bốn giá trị và danh sách những người ký tên.
-- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html): nguyên bản 12 nguyên tắc.
-- [History: The Agile Manifesto](https://agilemanifesto.org/history.html): bài viết của Jim Highsmith về cuộc gặp tại Snowbird và bối cảnh hình thành Tuyên ngôn.
+- [Manifesto for Agile Software Development — Original Manifesto (2001)](https://agilemanifesto.org/): the four values and list of signatories.
+- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html): original text of the 12 principles.
+- [History: The Agile Manifesto](https://agilemanifesto.org/history.html): Jim Highsmith's article on the Snowbird meeting and the context behind the Manifesto.

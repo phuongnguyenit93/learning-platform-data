@@ -1,38 +1,38 @@
-# Đọc dữ liệu theo lô và xử lý một bên tiêu thụ chậm
+# Reading Data in Batches and Handling a Slow Consumer
 
-Trong một tác vụ đồng bộ dữ liệu, nguồn có thể đọc hàng nghìn bản ghi nhanh hơn dịch vụ đích có thể ghi. Nếu gửi từng bản ghi bằng một request riêng, chi phí network và round trip tăng cao. Nếu gom toàn bộ dữ liệu vào một danh sách, bộ nhớ có thể tăng đến mức không kiểm soát. Nếu gọi xử lý đồng thời không giới hạn, dịch vụ đích hoặc connection pool có thể bị quá tải.
+In a data synchronization task, a source may read thousands of records faster than a target service can write them. Sending each record in a separate request drives up network and round-trip overhead. Collecting all data into a single list can grow memory usage uncontrollably. Processing everything concurrently without limits can overload the target service or exhaust connection pools.
 
-Bài thực hành này xây dựng một pipeline Reactor đọc các đơn hàng đang chờ, gom chúng thành batch có kích thước và thời gian tối đa, rồi gửi lần lượt đến một consumer cố ý xử lý chậm. Bạn sẽ dùng `Flux`, `bufferTimeout`, `limitRate`, `concatMap` và `StepVerifier` để điều khiển nhịp đọc, giới hạn công việc đang chạy và kiểm tra hành vi khi downstream chậm.
+This exercise builds a Reactor pipeline that reads pending orders, groups them into batches bounded by size and maximum wait time, and sends them one by one to an intentionally slow consumer. You will use `Flux`, `bufferTimeout`, `limitRate`, `concatMap`, and `StepVerifier` to regulate read pacing, bound in-flight work, and verify behavior when downstream is slow.
 
-## 1. Kịch bản và yêu cầu
+## 1. Scenario and Requirements
 
-Một hệ thống cần lưu trữ các đơn hàng cũ sang một dịch vụ archive. Repository có thể phát một `Flux<Order>` từ database. Dịch vụ archive nhận một danh sách đơn hàng trong mỗi request và mất khoảng 200 ms để xử lý một batch.
+A system needs to archive old orders to an archive service. The repository can emit a `Flux<Order>` from the database. The archive service accepts a list of orders per request and takes around 200 ms to process a batch.
 
-Thiết kế cần đáp ứng:
+The design must satisfy:
 
-- Mỗi batch có tối đa 100 đơn hàng.
-- Nếu chưa đủ 100 đơn, phát batch sau tối đa 500 ms để không giữ các bản ghi đầu tiên quá lâu.
-- Chỉ xử lý một batch tại một thời điểm để giữ thứ tự và giới hạn tải lên archive service.
-- Đọc theo demand của pipeline, tránh gom toàn bộ kết quả vào bộ nhớ.
-- Nếu một lần ghi batch vượt quá 3 giây, phát timeout để xử lý lỗi.
-- Chỉ đánh dấu batch đã hoàn tất sau khi archive service xác nhận thành công.
+- Each batch contains at most 100 orders.
+- If 100 orders have not yet accumulated, flush the batch after at most 500 ms so the first records are not held too long.
+- Process only one batch at a time to preserve order and limit load on the archive service.
+- Read according to pipeline demand, avoiding loading the entire result set into memory.
+- If writing a batch exceeds 3 seconds, emit a timeout for error handling.
+- Mark a batch as completed only after the archive service confirms success.
 
-Luồng tổng quát:
+Overall flow:
 
 ~~~mermaid
 flowchart LR
     A[Database Flux<Order>] --> B[limitRate]
     B --> C[bufferTimeout]
-    C --> D[concatMap: một batch đang xử lý]
-    D --> E[Archive service chậm]
+    C --> D[concatMap: one active batch]
+    D --> E[Slow archive service]
     E --> F[Receipt]
 ~~~
 
-`bufferTimeout` giải quyết việc gom dữ liệu; `concatMap` điều khiển số publisher con đang hoạt động; demand được truyền ngược từ consumer về nguồn. Ba cơ chế này bổ sung cho nhau.
+`bufferTimeout` handles batching; `concatMap` limits active inner publishers; demand propagates upstream from the consumer to the source. These three mechanisms complement one another.
 
-## 2. Chuẩn bị kiểu dữ liệu và hợp đồng
+## 2. Preparing Data Types and Contracts
 
-Bắt đầu với các kiểu dữ liệu tối thiểu:
+Start with minimal data types:
 
 ~~~java
 import java.math.BigDecimal;
@@ -55,40 +55,40 @@ interface ArchiveClient {
 }
 ~~~
 
-Repository trả về `Flux<Order>` để database adapter có thể phát các hàng theo demand. Archive client trả về `Mono<ArchiveReceipt>` vì mỗi lần gửi một batch chỉ có một kết quả xác nhận hoặc một lỗi.
+The repository returns `Flux<Order>` so the database adapter can emit rows according to demand. The archive client returns `Mono<ArchiveReceipt>` because each batch submission produces a single confirmation receipt or an error.
 
-Trong ứng dụng thực tế, `findPendingOrders()` nên dùng một truy vấn có thứ tự ổn định, ví dụ theo khóa chính. Nếu dữ liệu lớn, cấu hình fetch size của driver hoặc dùng keyset pagination. `limitRate` ở Reactor điều tiết request giữa các publisher; nó không tự cấu hình kích thước fetch của database driver.
+In a real application, `findPendingOrders()` should use a query with a stable ordering, such as by primary key. For large datasets, configure the driver fetch size or use keyset pagination. Reactor's `limitRate` throttles requests between publishers; it does not automatically configure the database driver's fetch size.
 
-## 3. Tạo pipeline đọc và gom batch
+## 3. Creating the Read and Batching Pipeline
 
-Đầu tiên, viết một pipeline chỉ gom dữ liệu:
+First, write a pipeline that only groups data:
 
 ~~~java
 Flux<List<Order>> batches = repository.findPendingOrders()
     .bufferTimeout(100, Duration.ofMillis(500));
 ~~~
 
-`bufferTimeout(100, Duration.ofMillis(500))` phát batch khi một trong hai điều kiện xảy ra:
+`bufferTimeout(100, Duration.ofMillis(500))` emits a batch when either condition occurs:
 
-- Batch đã có 100 đơn hàng.
-- Đã trôi qua 500 ms kể từ khi batch bắt đầu chờ dữ liệu.
+- The batch already holds 100 orders.
+- 500 ms have elapsed since the batch began waiting for data.
 
-Nếu nguồn complete khi batch cuối chưa đủ 100 phần tử, các phần tử còn lại vẫn được phát thành batch cuối. Vì vậy, consumer cần chấp nhận batch có kích thước nhỏ hơn giới hạn.
+If the source completes while the final batch has fewer than 100 elements, the remaining elements are still emitted as a final batch. Therefore, the consumer must accept batches smaller than the maximum size.
 
-Để nhìn rõ dữ liệu đầu ra, có thể thử với nguồn hữu hạn:
+To inspect the output clearly, try a finite source:
 
 ~~~java
 Flux<List<Integer>> batches = Flux.range(1, 7)
     .buffer(3);
 ~~~
 
-Nguồn trên tạo ba batch: [1, 2, 3], [4, 5, 6] và [7]. `buffer(3)` chỉ gom theo kích thước; `bufferTimeout` còn có điều kiện thời gian để batch không phải chờ mãi khi nguồn phát chậm.
+This source produces three batches: `[1, 2, 3]`, `[4, 5, 6]`, and `[7]`. `buffer(3)` groups purely by size; `bufferTimeout` adds a time condition so a batch does not wait indefinitely when the source emits slowly.
 
-Không dùng `collectList()` cho toàn bộ nguồn lớn. `collectList()` chỉ phát một danh sách khi upstream complete và giữ toàn bộ phần tử trong bộ nhớ. `bufferTimeout` giữ dữ liệu theo từng nhóm nhỏ hơn, phù hợp với pipeline xử lý liên tục.
+Do not use `collectList()` on a large source. `collectList()` emits a single list only when upstream completes and holds all elements in memory. `bufferTimeout` retains data in smaller chunks, suited for continuous processing pipelines.
 
-## 4. Điều tiết request từ nguồn
+## 4. Throttling Requests from the Source
 
-Thêm `limitRate` trước bước gom batch:
+Add `limitRate` before the batching step:
 
 ~~~java
 Flux<List<Order>> batches = repository.findPendingOrders()
@@ -96,15 +96,15 @@ Flux<List<Order>> batches = repository.findPendingOrders()
     .bufferTimeout(100, Duration.ofMillis(500));
 ~~~
 
-`limitRate(128)` chia các request lớn từ downstream thành các đợt request upstream nhỏ hơn theo chính sách replenishment của Reactor. Nó không giới hạn tổng số đơn hàng được đọc. Nó cũng không thay thế fetch size hoặc pagination ở database.
+`limitRate(128)` splits large downstream requests into smaller upstream request batches according to Reactor's replenishment policy. It does not limit the total number of orders read. Nor does it replace database fetch size or pagination.
 
-Khi nguồn là một publisher tuân thủ Reactive Streams, request được truyền ngược để nguồn chỉ phát lượng dữ liệu mà pipeline có thể tiêu thụ. Nếu nguồn là callback API hoặc hot source không thể giảm tốc, cần một chính sách riêng cho dữ liệu đến khi downstream chưa có demand: buffer có giới hạn và overflow rõ ràng, drop nếu nghiệp vụ cho phép, hoặc ghi vào durable queue.
+When the source is a Reactive Streams–compliant publisher, requests propagate upstream so the source emits only as much data as the pipeline can consume. If the source is a callback API or hot source that cannot slow down, you need a dedicated policy for data arriving while downstream lacks demand: a bounded buffer with explicit overflow handling, dropping if business rules allow, or writing to a durable queue.
 
-Không thêm `onBackpressureBuffer()` không giới hạn để che một consumer chậm. Buffer không giới hạn chỉ trì hoãn thời điểm quá tải xuất hiện và có thể làm heap tăng liên tục.
+Do not add an unbounded `onBackpressureBuffer()` to hide a slow consumer. An unbounded buffer merely delays when overload appears and can cause heap usage to grow continuously.
 
-## 5. Xử lý một batch tại một thời điểm
+## 5. Processing One Batch at a Time
 
-Giả sử archive service mất 200 ms để ghi mỗi batch. `concatMap` chỉ chuyển sang batch tiếp theo khi publisher con của batch hiện tại hoàn tất:
+Suppose the archive service takes 200 ms to write each batch. `concatMap` advances to the next batch only after the current batch's inner publisher completes:
 
 ~~~java
 Flux<ArchiveReceipt> receipts = repository.findPendingOrders()
@@ -113,9 +113,9 @@ Flux<ArchiveReceipt> receipts = repository.findPendingOrders()
     .concatMap(batch -> archiveClient.archive(batch), 1);
 ~~~
 
-Tham số `1` đặt prefetch của `concatMap` ở mức nhỏ. `concatMap` giữ thứ tự batch và chỉ có một publisher con đang được xử lý tại một thời điểm. Khi archive service chậm, downstream chưa yêu cầu xử lý batch kế tiếp; demand được truyền ngược qua operator về nguồn.
+The parameter `1` sets `concatMap`'s prefetch to a small value. `concatMap` preserves batch order and keeps only one inner publisher active at a time. When the archive service is slow, downstream does not yet request the next batch; demand propagates upstream through the operators to the source.
 
-Không thay `concatMap` bằng `flatMap` không giới hạn. `flatMap` có thể subscribe nhiều request archive cùng lúc và phát receipt theo thứ tự hoàn tất. Nếu các batch độc lập và dịch vụ đích chịu được concurrency, có thể dùng `flatMap` với giới hạn rõ ràng, chẳng hạn:
+Do not replace `concatMap` with unbounded `flatMap`. `flatMap` can subscribe to many archive requests simultaneously and emit receipts in completion order. If batches are independent and the target service tolerates concurrency, you may use `flatMap` with an explicit limit, such as:
 
 ~~~java
 Flux<ArchiveReceipt> receipts = batches.flatMap(
@@ -124,11 +124,11 @@ Flux<ArchiveReceipt> receipts = batches.flatMap(
 );
 ~~~
 
-Concurrency bằng 4 cho phép tối đa bốn publisher con hoạt động đồng thời theo hợp đồng của operator. Hãy đo connection pool, giới hạn rate và khả năng của dịch vụ đích trước khi tăng con số. Nếu cần giữ thứ tự receipt, `concatMap` là lựa chọn đơn giản hơn.
+A concurrency of 4 allows at most four inner publishers to be active simultaneously per the operator's contract. Measure connection pools, rate limits, and target service capacity before increasing the number. If receipt order must be preserved, `concatMap` is the simpler choice.
 
-## 6. Hoàn thiện service có timeout và quan sát
+## 6. Completing the Service with Timeout and Observability
 
-Đóng gói các hằng số và pipeline vào service:
+Encapsulate constants and the pipeline inside a service:
 
 ~~~java
 import java.time.Duration;
@@ -182,33 +182,33 @@ class OrderArchiveService {
 }
 ~~~
 
-`List.copyOf(batch)` chuyển batch thành danh sách không thể sửa trước khi giao cho client. Điều này giúp tránh một consumer vô tình thay đổi collection do pipeline tạo ra.
+`List.copyOf(batch)` converts the batch into an unmodifiable list before passing it to the client. This prevents a consumer from accidentally mutating a collection created by the pipeline.
 
-Service yêu cầu receipt và xác minh số bản ghi được chấp nhận bằng đúng kích thước batch trước khi phát receipt cho downstream. Một `Mono.empty()` hoặc receipt chỉ xác nhận một phần batch sẽ trở thành lỗi, nên caller không thể nhầm completion rỗng với xác nhận lưu trữ thành công.
+The service requires a receipt and verifies that the accepted count matches the batch size before emitting the receipt downstream. A `Mono.empty()` or a receipt confirming only part of the batch becomes an error, so the caller cannot mistake empty completion for successful archival.
 
-`timeout` giới hạn thời gian chờ phản hồi archive. Khi timeout, downstream nhận `TimeoutException` và subscription của publisher con bị hủy. Điều đó không bảo đảm archive server đã dừng xử lý request; nếu request đã tới server, thao tác có thể vẫn được thực hiện. Vì vậy, endpoint archive nên hỗ trợ idempotency key, ví dụ khóa theo khoảng ID hoặc mã batch, để retry không tạo bản ghi trùng.
+`timeout` bounds the wait time for an archive response. On timeout, downstream receives `TimeoutException` and the inner publisher's subscription is cancelled. That does not guarantee the archive server has stopped processing the request; if the request already reached the server, the operation may still run. Therefore, the archive endpoint should support an idempotency key—such as an ID range key or batch ID—so retries do not create duplicate records.
 
-`checkpoint` thêm một dấu mốc có tên vào assembly traceback để hỗ trợ chẩn đoán khi pipeline lỗi. Chỉ đặt checkpoint ở ranh giới có ý nghĩa; không cần thêm vào mọi toán tử.
+`checkpoint` adds a named marker to the assembly traceback to aid diagnostics when the pipeline fails. Place checkpoints only at meaningful boundaries; there is no need to add them to every operator.
 
-## 7. Vì sao pipeline không để consumer chậm làm cạn bộ nhớ?
+## 7. Why Does the Pipeline Prevent a Slow Consumer from Exhausting Memory?
 
-Khi `archiveBatch` đang chạy, `concatMap` chưa chuyển sang publisher con kế tiếp. Nếu repository hỗ trợ backpressure, yêu cầu dữ liệu upstream được điều tiết theo lượng mà pipeline có thể xử lý. Các operator có thể giữ một lượng dữ liệu nội bộ để tạo batch hoặc chuẩn bị phần tử tiếp theo, nên cần kiểm soát cả batch size, prefetch và driver fetch size.
+While `archiveBatch` is running, `concatMap` does not advance to the next inner publisher. If the repository supports backpressure, upstream data requests are throttled according to what the pipeline can process. Operators can still retain a bounded amount of internal data to form batches or stage upcoming elements, so you need to control batch size, prefetch, and driver fetch size together.
 
-Hãy phân biệt các giới hạn:
+Distinguish the limits:
 
-| Cơ chế | Giới hạn điều gì? | Không bảo đảm điều gì? |
+| Mechanism | What does it limit? | What does it NOT guarantee? |
 | --- | --- | --- |
-| `bufferTimeout(100, 500 ms)` | Tối đa 100 phần tử trong một batch; flush theo thời gian | Không giới hạn mọi queue bên trong driver hoặc ứng dụng |
-| `concatMap(..., 1)` | Xử lý publisher con tuần tự với prefetch nhỏ | Không điều khiển fetch size của database |
-| `limitRate(128)` | Chia request upstream thành các đợt | Không giới hạn tổng số phần tử |
-| Database fetch size | Số hàng driver lấy mỗi lượt, tùy driver | Không giới hạn queue ở archive client |
-| Pagination | Kích thước một trang truy vấn | Không tự điều tiết tốc độ ghi của consumer |
+| `bufferTimeout(100, 500 ms)` | Up to 100 elements per batch; time-based flush | Does not bound all queues inside drivers or the application |
+| `concatMap(..., 1)` | Sequential inner publisher execution with small prefetch | Does not control database fetch size |
+| `limitRate(128)` | Splits upstream requests into batches | Does not limit total element count |
+| Database fetch size | Rows fetched by driver per round trip, driver-dependent | Does not limit queues at the archive client |
+| Pagination | Size of one query page | Does not automatically throttle consumer write speed |
 
-Một pipeline có backpressure không đồng nghĩa mọi thành phần bên dưới đều có thể dừng hoặc điều tiết. Hãy kiểm tra từng adapter và cấu hình driver.
+A backpressure-capable pipeline does not mean every underlying component can pause or throttle. Check each adapter and driver configuration.
 
-## 8. Thử nghiệm hành vi batch với StepVerifier
+## 8. Testing Batch Behavior with StepVerifier
 
-Kiểm tra rằng nguồn hữu hạn tạo các batch đúng kích thước và giữ phần dư:
+Verify that a finite source produces batches of the expected sizes and retains the remainder:
 
 ~~~java
 import java.time.Duration;
@@ -236,9 +236,9 @@ class BatchPipelineTest {
 }
 ~~~
 
-Nguồn `range` phát đồng bộ và complete nhanh, nên batch cuối được flush khi nguồn hoàn tất. Test không cần chờ một giây.
+The `range` source emits synchronously and completes quickly, so the final batch is flushed on source completion. The test does not need to wait one second.
 
-Thêm một test để xác minh batch được flush theo thời gian ngay cả khi nguồn chưa complete:
+Add a test verifying that a batch is flushed by time even before the source completes:
 
 ~~~java
 StepVerifier.withVirtualTime(() ->
@@ -256,11 +256,11 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ~~~
 
-Hai phần tử đầu được phát thành batch sau 500 ms, trước khi phần tử thứ ba đến ở mốc 600 ms. Phần tử cuối được flush khi nguồn complete. Test dùng virtual time nên không phải chờ thời gian thực.
+The first two elements are emitted as a batch after 500 ms, before the third element arrives at 600 ms. The last element is flushed when the source completes. The test uses virtual time so there is no real-time waiting.
 
-## 9. Mô phỏng consumer chậm và xác minh concurrency
+## 9. Simulating a Slow Consumer and Verifying Concurrency
 
-Tạo một consumer mất 100 ms cho mỗi batch. Dùng `concatMap` để bảo đảm chỉ một batch đang được xử lý:
+Create a consumer that takes 100 ms per batch. Use `concatMap` to ensure only one batch is processed at a time:
 
 ~~~java
 import java.time.Duration;
@@ -303,13 +303,13 @@ class SlowConsumerTest {
 }
 ~~~
 
-`Mono.defer` tăng bộ đếm khi publisher con thực sự được subscribe. `doFinally` giảm bộ đếm ở mọi đường kết thúc của publisher con. Virtual time giúp ba batch hoàn tất mà không cần chờ 300 ms ngoài đời. Assertion `maxInFlight == 1` xác nhận không có hai batch cùng chạy.
+`Mono.defer` increments the counter when the inner publisher is actually subscribed. `doFinally` decrements the counter on every termination path of the inner publisher. Virtual time lets three batches finish without waiting 300 ms in real time. The `maxInFlight == 1` assertion confirms that no two batches run simultaneously.
 
-Nếu đổi `concatMap` sang `flatMap` với concurrency lớn hơn một, test có thể quan sát nhiều batch cùng hoạt động. Khi đó, cần cập nhật kỳ vọng theo giới hạn concurrency mới thay vì giả định xử lý tuần tự.
+If you switch `concatMap` to `flatMap` with concurrency greater than one, the test can observe multiple concurrent batches. In that case, update assertions to match the new concurrency limit rather than assuming sequential execution.
 
-## 10. Thử nghiệm timeout và lỗi archive
+## 10. Testing Archive Timeout and Errors
 
-Một batch có thể thất bại vì timeout hoặc lỗi từ archive service. Hãy xác minh lỗi được truyền ra ngoài pipeline:
+A batch can fail due to a timeout or an error from the archive service. Verify that errors propagate out of the pipeline:
 
 ~~~java
 StepVerifier.withVirtualTime(() ->
@@ -321,58 +321,58 @@ StepVerifier.withVirtualTime(() ->
     .verify();
 ~~~
 
-Trong service thật, nếu một batch lỗi thì `concatMap` mặc định kết thúc pipeline bằng lỗi và không tiếp tục các batch sau. Đây thường là hành vi an toàn khi cần biết chính xác batch nào chưa được xác nhận. Nếu nghiệp vụ cho phép tiếp tục, hãy xử lý lỗi bên trong mapper với một chính sách rõ ràng, đồng thời ghi nhận batch thất bại để retry hoặc đối soát.
+In the real service, if one batch fails, `concatMap` terminates the pipeline with an error by default and does not proceed to subsequent batches. This is usually safe when you need to know exactly which batch has not been acknowledged. If business rules allow continuing, handle errors inside the mapper with an explicit policy while recording failed batches for retry or reconciliation.
 
-Không dùng `onErrorResume(error -> Mono.empty())` để âm thầm bỏ batch lỗi. Consumer có thể thấy pipeline hoàn tất bình thường dù dữ liệu chưa được archive.
+Do not use `onErrorResume(error -> Mono.empty())` to silently drop failed batches. Consumers would observe normal completion even though data was never archived.
 
-## 11. Nguồn không hỗ trợ backpressure
+## 11. Sources That Do Not Support Backpressure
 
-Không phải nguồn nào cũng là publisher có thể điều tiết. Một callback API có thể đẩy event vào ứng dụng theo tốc độ riêng. Với loại nguồn này, `limitRate` ở downstream không làm callback producer chậm lại.
+Not every source is a throttleable publisher. A callback API can push events into the application at its own pace. For such sources, downstream `limitRate` does not slow down the callback producer.
 
-Trước khi nối một nguồn push vào pipeline, chọn chính sách rõ ràng:
+Before connecting a push source into a pipeline, choose an explicit policy:
 
-- **Bounded buffer:** giữ tối đa N event và phát lỗi hoặc kích hoạt overflow handler khi đầy.
-- **Drop:** bỏ event khi không có capacity, chỉ khi nghiệp vụ cho phép mất dữ liệu.
-- **Latest:** giữ trạng thái mới nhất, phù hợp với telemetry trạng thái chứ không phải lịch sử giao dịch.
-- **Durable queue/broker:** chuyển áp lực sang một hàng đợi có lưu trữ và chính sách retention.
+- **Bounded buffer:** hold at most N events and emit an error or trigger an overflow handler when full.
+- **Drop:** discard events when capacity is unavailable, only when business rules allow data loss.
+- **Latest:** keep only the newest state, suited for state telemetry rather than transaction history.
+- **Durable queue/broker:** offload pressure to a persistent queue with a retention policy.
 
-Với event nghiệp vụ không được mất, không dùng drop/latest. Hãy đưa dữ liệu vào một hàng đợi bền vững hoặc yêu cầu producer hỗ trợ acknowledgement và flow control.
+For business events that must not be lost, do not use drop or latest. Place data into a durable queue or require the producer to support acknowledgements and flow control.
 
-## 12. Bài tập mở rộng
+## 12. Extension Exercises
 
-Sau khi hoàn thành pipeline cơ bản, hãy thử các thay đổi sau:
+After completing the basic pipeline, try these changes:
 
-1. Đổi batch size từ 100 xuống 20 và đo số request archive tăng bao nhiêu.
-2. Đổi `MAX_BATCH_WAIT` từ 500 ms xuống 100 ms; quan sát số batch nhỏ khi nguồn phát chậm.
-3. Thay `concatMap` bằng `flatMap` có concurrency bằng 2; xác minh số batch đang chạy đồng thời không vượt giới hạn.
-4. Làm archive service chậm gấp đôi; quan sát thời gian hoàn tất và lượng dữ liệu chờ.
-5. Làm archive service lỗi ở batch thứ hai; xác định batch nào đã được xác nhận và batch nào cần retry.
-6. Thêm idempotency key cho mỗi batch và kiểm thử gửi lại cùng batch hai lần.
-7. Thay nguồn repository bằng callback push không thể backpressure; chọn overflow policy có giới hạn.
-8. Nếu dùng database lớn, thử keyset pagination và lưu checkpoint ID sau mỗi batch được xác nhận.
+1. Reduce batch size from 100 to 20 and measure how much archive request count increases.
+2. Reduce `MAX_BATCH_WAIT` from 500 ms to 100 ms; observe the count of small batches when the source emits slowly.
+3. Replace `concatMap` with `flatMap` using concurrency 2; verify concurrent batches do not exceed the limit.
+4. Make the archive service twice as slow; observe total completion time and waiting data volume.
+5. Make the archive service fail on the second batch; determine which batch was acknowledged and which needs retry.
+6. Add an idempotency key per batch and test sending the same batch twice.
+7. Replace the repository source with a non-backpressured push callback; choose a bounded overflow policy.
+8. If querying a large database, try keyset pagination and persist a checkpoint ID after each acknowledged batch.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Batch không vượt quá kích thước cấu hình.
-- Batch cuối hoặc batch hết thời gian vẫn được phát khi có phần tử.
-- Số batch đang xử lý đồng thời không vượt giới hạn đã chọn.
-- Pipeline không dùng `collectList()` để giữ toàn bộ nguồn.
-- Timeout và lỗi archive được thể hiện rõ cho caller hoặc được ghi vào cơ chế retry có thể đối soát.
-- Cancellation và lỗi không làm batch chưa xác nhận bị đánh dấu hoàn tất.
-- Test dùng `StepVerifier`, không dùng `Thread.sleep` để đồng bộ thời gian.
+- Batches do not exceed the configured size.
+- Final batches or timed-out batches are still emitted when they contain elements.
+- Concurrent in-flight batches do not exceed the chosen limit.
+- The pipeline does not use `collectList()` to hold the entire source.
+- Archive timeouts and errors are exposed to the caller or recorded in a reconcilable retry mechanism.
+- Cancellation and errors do not cause unacknowledged batches to be marked complete.
+- Tests use `StepVerifier`, without `Thread.sleep` for time synchronization.
 
-## 13. Lỗi thường gặp khi đọc batch với consumer chậm
+## 13. Common Pitfalls When Reading Batches with a Slow Consumer
 
-- **Gom tất cả vào `collectList()`:** giữ toàn bộ dữ liệu trong heap và chỉ phát khi nguồn complete.
-- **Dùng buffer không giới hạn:** tốc độ producer cao hơn consumer làm queue tăng mãi.
-- **Gửi mọi batch bằng `flatMap` không giới hạn:** tạo quá nhiều request đồng thời và có thể làm cạn pool.
-- **Nhầm `limitRate` với fetch size:** request window của Reactor và fetch của database driver là hai tầng khác nhau.
-- **Chỉ dùng `buffer(n)` cho nguồn phát thưa:** batch cuối có thể phải chờ nguồn complete mới được phát; dùng `bufferTimeout` nếu cần flush theo thời gian.
-- **Cho rằng timeout chắc chắn dừng server:** timeout hủy subscription upstream nhưng server có thể đã nhận và thực hiện request.
-- **Retry batch ghi mà không có idempotency:** có thể ghi trùng khi lần trước đã thành công nhưng response bị mất.
-- **Nuốt lỗi để pipeline tiếp tục:** dữ liệu chưa archive có thể bị bỏ qua mà không có trạng thái phục hồi.
-- **Giữ một transaction cho toàn bộ quá trình dài:** connection và lock có thể bị giữ lâu; ưu tiên transaction ngắn theo batch khi nghiệp vụ cho phép.
+- **Collecting everything into `collectList()`:** holds all data in heap and emits only when the source completes.
+- **Using an unbounded buffer:** a producer faster than the consumer causes the queue to grow endlessly.
+- **Sending every batch with unbounded `flatMap`:** generates too many concurrent requests and can exhaust pools.
+- **Confusing `limitRate` with fetch size:** Reactor's request window and database driver fetching are two different layers.
+- **Using only `buffer(n)` on sparse sources:** the final batch may wait until source completion to emit; use `bufferTimeout` if time-based flushing is needed.
+- **Assuming timeouts definitely stop the server:** timeout cancels the upstream subscription, but the server may already have received and executed the request.
+- **Retrying write batches without idempotency:** can write duplicates if an earlier attempt succeeded while the response was lost.
+- **Swallowing errors so the pipeline continues:** unarchived data may be skipped with no recovery state.
+- **Holding a single transaction for the whole long-running process:** connections and locks can be held too long; prefer short per-batch transactions when business rules allow.
 
-## 14. Tổng kết bài thực hành
+## 14. Exercise Summary
 
-Pipeline đọc theo lô cần cân bằng kích thước batch, thời gian chờ và tốc độ consumer. `bufferTimeout` tạo batch có giới hạn theo số phần tử hoặc thời gian; `limitRate` điều tiết request đến nguồn; `concatMap` xử lý tuần tự và giới hạn publisher con đang hoạt động; `StepVerifier` xác minh batch, concurrency, timeout và terminal signal. Khi consumer chậm, hãy để backpressure truyền về nguồn nếu adapter hỗ trợ; nếu nguồn chỉ push, phải đặt một giới hạn buffer hoặc dùng durable queue với chính sách overflow cụ thể. Với thao tác ghi có side effect, dùng idempotency và chỉ ghi nhận tiến độ sau khi nhận xác nhận thành công. Những lựa chọn đó giúp tác vụ xử lý dữ liệu lớn giữ được bộ nhớ, tải dịch vụ đích và trạng thái dữ liệu trong giới hạn dự đoán được.
+A batched reading pipeline must balance batch size, wait time, and consumer speed. `bufferTimeout` forms batches bounded by element count or time; `limitRate` throttles requests to the source; `concatMap` processes sequentially and bounds active inner publishers; `StepVerifier` verifies batching, concurrency, timeouts, and terminal signals. When the consumer is slow, allow backpressure to propagate to the source if the adapter supports it; if the source is push-only, set a buffer bound or use a durable queue with a concrete overflow policy. For writes with side effects, use idempotency and record progress only after receiving a successful acknowledgement. These choices keep memory usage, target service load, and data state within predictable bounds for large-data workloads.

@@ -1,241 +1,241 @@
-# Lấy mẫu, giới hạn tần suất và giảm khối lượng đầu ra khi quan sát chương trình bằng Aspect (AOP)
+# Sampling, Rate Limiting, and Output Reduction When Observing Programs with Aspects (AOP)
 
-## 1. Vì sao cần kiểm soát dữ liệu quan sát?
+## 1. Why Control Observation Data Volume?
 
-Một aspect quan sát có thể can thiệp nhiều lượt gọi và tạo log, trace hoặc metric tại các join point đã chọn. Tính tập trung của AOP hữu ích cho mã nguồn, nhưng khiến lượng dữ liệu phát ra tăng nhanh nếu mỗi lần gọi đều ghi chi tiết.
+An observational aspect can intercept many invocations and emit logs, traces, or metrics at selected join points. AOP's centralization benefits source code, yet it rapidly inflates emitted data volume if every call logs full details.
 
-Nhưng “quan sát tất cả, xuất tất cả” thường gây phản tác dụng. Nếu một phương thức được gọi 100.000 lần mỗi giây và mỗi lời gọi phát log 1 KiB, một bản sao ứng dụng có thể tạo xấp xỉ 100 MiB log mỗi giây, **chưa tính** metadata, serialization, đường truyền và bộ thu thập. Khi giám sát tạo thêm áp lực CPU, bộ nhớ, đĩa hoặc mạng, chính cơ chế quan sát có thể làm hệ thống chậm hay mất ổn định.
+"Observe everything, emit everything" usually backfires. If a method is called 100,000 times per second and each call emits a 1 KiB log, a single application replica can produce roughly 100 MiB of logs per second, **not counting** metadata, serialization, network transport, and collectors. When monitoring adds pressure on CPU, memory, disk, or network, observation itself can slow down or destabilize the system.
 
-Ba cơ chế giải quyết các vấn đề khác nhau:
+Three mechanisms address distinct problems:
 
-| Cơ chế | Câu hỏi chính | Quyết định tại thời điểm nào? | Ví dụ |
+| Mechanism | Key Question | Decision Timing | Example |
 | --- | --- | --- | --- |
-| **Lấy mẫu (sampling)** | Sự kiện/truy vết nào được chọn để quan sát chi tiết? | Theo xác suất, khóa ổn định, điều kiện hoặc kết quả thao tác | Giữ khoảng 1% trace thành công |
-| **Giới hạn tần suất (rate limiting)** | Được phép phát tối đa bao nhiêu sự kiện trong một khoảng thời gian? | Theo ngân sách/token và thời gian | Không quá 100 log chi tiết/giây cho một nhóm lỗi |
-| **Giảm khối lượng đầu ra (output reduction)** | Nếu đã chọn phát, mỗi bản ghi chứa những gì và lớn đến đâu? | Khi xây dựng/chuẩn hóa dữ liệu đầu ra | Chỉ giữ mã lỗi, nhãn thao tác, thời lượng; rút gọn stack trace lặp |
+| **Sampling** | Which events/traces are chosen for detailed observation? | By probability, stable key, condition, or operation outcome | Keep roughly 1% of successful traces |
+| **Rate limiting** | How many events at most may be emitted in a time interval? | By budget/tokens and time | No more than 100 detailed logs/second for an error group |
+| **Output reduction** | Once selected for emission, what does each record contain and how large is it? | When constructing/normalizing output data | Keep only error code, operation label, duration; collapse repeated stack traces |
 
-**Sampling không bảo đảm giới hạn tuyệt đối** vì tải đầu vào có thể tăng đột biến. **Rate limiting không bảo đảm mẫu đại diện** vì những sự kiện đến sau có thể bị bỏ có hệ thống. **Truncation không giảm số sự kiện** nếu vẫn phát một dòng log cho mỗi lần gọi. Một Aspect quan sát tốt thường phối hợp cả ba, đồng thời bảo đảm các số đo quan trọng vẫn phản ánh đầy đủ lưu lượng.
+**Sampling does not guarantee an absolute cap** because incoming load can spike suddenly. **Rate limiting does not guarantee a representative sample** because later events may be dropped systematically. **Truncation does not reduce event count** if a log line is still emitted per call. A well-designed observational Aspect typically combines all three while ensuring key measurements still reflect total traffic accurately.
 
-Bài này tập trung vào **AOP tổng quát**, từ cơ chế cơ bản đến thiết kế nâng cao. Ví dụ Java 17+ dùng interface proxy tiêu chuẩn như một cách cụ thể để minh họa around advice; các nguyên tắc không phụ thuộc một framework AOP cụ thể.
+This lesson focuses on **general AOP**, from basic mechanics to advanced design. The Java 17+ example uses a standard interface proxy as a concrete way to illustrate around advice; the principles do not depend on a specific AOP framework.
 
-## 2. Xác định đúng nơi Aspect quan sát
+## 2. Identifying Exactly Where the Aspect Observes
 
-Giả sử có thao tác nghiệp vụ `lookup(key)`. Một advice quanh lời gọi có thể:
+Suppose there is a business operation `lookup(key)`. Around advice on the call can:
 
-1. **Trước khi chạy:** ghi nhận thời điểm bắt đầu bằng `System.nanoTime()`, lấy trace/request context và nhãn nghiệp vụ cho phép.
-2. **Gọi phương thức gốc đúng một lần:** giữ nguyên tham số, kiểu trả về và hành vi lỗi; hạn chế sinh telemetry trước khi biết thao tác có thực sự chạy.
-3. **Sau khi trả về hoặc ném lỗi:** cập nhật số đếm/độ trễ; quyết định chọn log/trace chi tiết dựa trên sampling, quota và trạng thái.
-4. **Cuối cùng:** dọn context, hoàn trả tài nguyên telemetry và không thay đổi kết quả nghiệp vụ.
+1. **Before execution:** capture start time via `System.nanoTime()`, retrieve trace/request context, and collect permitted business labels.
+2. **Call the target method once:** preserve arguments, return type, and error behavior; avoid generating telemetry before knowing whether the operation actually ran.
+3. **After returning or throwing:** update counts/latency; decide whether to emit detailed logs/traces based on sampling, quotas, and status.
+4. **Finally:** clean up context, release telemetry resources, and leave the business outcome unchanged.
 
-Trong ví dụ đồng bộ, around advice bao trùm toàn bộ công việc. Nhưng nếu phương thức trả `Future`, `CompletionStage` hoặc một luồng sự kiện, thời điểm advice kết thúc có thể chỉ là **thời điểm trả handle**. Muốn ghi thời gian hoàn tất thật hoặc lỗi bất đồng bộ, phải gắn callback hay chặn đúng ranh giới hoàn tất; không mặc định `finally` quanh lời gọi phản ánh cả vòng đời tác vụ.
+In a synchronous example, around advice wraps the entire work. However, if the method returns a `Future`, `CompletionStage`, or an event stream, when advice ends may only be **handle-return time**. To record true completion duration or async failures, attach callbacks or intercept the completion boundary; never assume `finally` around the call spans the task's full lifecycle.
 
-Một sơ đồ điều phối hữu ích:
+A helpful orchestration flow:
 
 ~~~text
                   Invocation / completion
                             |
-                   Ghi counter tối thiểu
+                   Record minimal counters
                             |
-                Lấy context và nhãn an toàn
+               Gather context and safe labels
                             |
-               Chọn mẫu theo policy / trace
+               Sample according to policy / trace
                             |
-                    Qua rate limiter?
+                    Pass rate limiter?
                        /         \
-                     Có          Không
+                     Yes          No
                      |             |
-              Giới hạn trường      Ghi nhận số bị bỏ
-              và dung lượng        (dạng metric/báo cáo gộp)
+              Bound fields       Record drop count
+              and payload size   (metric/aggregate report)
                      |
-               Phát tới sink/queue
+               Emit to sink/queue
                      |
-           Quan sát độ trễ và lỗi của sink
+           Observe sink latency and errors
 ~~~
 
-Thực tế có thể tính quyết định **head sampling** ngay khi bắt đầu để tránh tạo span/tải dữ liệu dư thừa. Với **tail sampling**, phải quan sát hoặc giữ bộ đệm hữu hạn đến khi biết kết quả, rồi mới chọn phát. Sơ đồ chỉ mô tả thứ tự quyết định chung, không yêu cầu mọi phương thức phải tạo sẵn toàn bộ log trước khi lọc.
+In practice, **head sampling** decisions can be computed at the start to avoid creating unnecessary spans/data loads. With **tail sampling**, you must observe or retain a bounded buffer until the outcome is known before deciding to emit. The diagram describes general decision order, not a requirement that every method pre-build full logs prior to filtering.
 
-### 2.1. Phân biệt telemetry không thể đánh đồng
+### 2.1. Distinguishing Telemetry Types That Cannot Be Equated
 
-- **Metric tổng hợp:** số yêu cầu, số lỗi, histogram thời lượng, độ dài queue; thông thường cập nhật cho **mọi sự kiện** với nhãn có cardinality kiểm soát.
-- **Log chi tiết:** mô tả một biến cố cụ thể; có thể lấy mẫu, giới hạn tốc độ và cắt nội dung, ngoại trừ những nghĩa vụ lưu trữ/kiểm toán bắt buộc.
-- **Trace/span:** ghi quan hệ nhân quả và thời gian theo một trace; lựa chọn toàn trace hay từng sự kiện phải bảo toàn context, tránh các đoạn không nối được.
-- **Audit/security event:** có thể yêu cầu tính đầy đủ, thứ tự hoặc độ bền khác log chẩn đoán. Không đưa các sự kiện bắt buộc này vào chính sách sampling/drop thông thường mà chưa có hợp đồng cho phép.
+- **Aggregate metrics:** request counts, error counts, duration histograms, queue length; normally updated for **every event** using cardinality-controlled labels.
+- **Detailed logs:** describe a specific occurrence; can be sampled, rate-limited, and trimmed, excluding mandatory retention/audit obligations.
+- **Traces/spans:** record causality and timing across a trace; choosing whole traces or individual events must preserve context to avoid disconnected fragments.
+- **Audit/security events:** may have completeness, ordering, or durability requirements different from diagnostic logs. Never subject mandatory events to regular sampling/drop policies without an explicit contract permitting it.
 
-Nếu bỏ 99% request log, `requests_total` vẫn phải tăng cho mọi request nếu mục đích metric là đếm tải thực. Nếu chỉ đếm các bản ghi đã phát, số liệu sẽ bị lệch và không còn là tổng số lời gọi.
+If 99% of request logs are dropped, `requests_total` must still increment for every request if the metric's purpose is counting real load. Counting only emitted records skews numbers so they no longer reflect total calls.
 
-## 3. Sampling: giảm số lượng nhưng giữ thông tin có ích
+## 3. Sampling: Reducing Volume While Retaining Useful Signal
 
-### 3.1. Head sampling — quyết định sớm
+### 3.1. Head Sampling — Deciding Early
 
-**Head sampling** quyết định có quan sát chi tiết ở hoặc gần thời điểm bắt đầu thao tác. Một số lựa chọn:
+**Head sampling** decides whether to observe in detail at or near the start of an operation. Several options exist:
 
-- **Xác suất Bernoulli:** mỗi yêu cầu được chọn độc lập với xác suất `p`, ví dụ `p = 0,01` cho khoảng 1%. Số bản ghi thực tế biến động theo thời gian; 1% không đồng nghĩa đúng một bản ghi trong mỗi 100 yêu cầu.
-- **Bộ đếm mỗi N yêu cầu:** chọn một trong mỗi N lượt gọi. Dễ giải thích/kiểm thử nhưng nhạy với thứ tự và những chu kỳ trong lưu lượng, thường không thích hợp để bảo đảm mẫu thống kê đại diện.
-- **Hash theo trace ID hoặc operation ID ổn định:** quyết định lặp lại nhất quán cho cùng một trace. Phù hợp khi nhiều thành phần cần dùng chung quyết định; thuật toán/hash, tỷ lệ và quy tắc kế thừa phải thống nhất.
-- **Parent-based:** nếu nhận một trace context hợp lệ đã có quyết định sampled, các span con kế thừa chính sách theo quy ước; cần thiết kế rõ trường hợp không có parent hoặc parent chưa sampled.
+- **Bernoulli probability:** each request is selected independently with probability `p`, e.g., `p = 0.01` for roughly 1%. Actual record counts fluctuate over time; 1% does not mean exactly one record per 100 requests.
+- **Every-Nth-request counter:** select one in every N calls. Easy to explain/test, yet sensitive to ordering and periodic traffic patterns, and usually unsuitable for guaranteeing statistically representative samples.
+- **Hashing by trace ID or stable operation ID:** yields repeatable, consistent decisions for the same trace. Fits when multiple components must share the same decision; hash algorithm, rate, and inheritance rules must align.
+- **Parent-based:** if a valid incoming trace context already carries a sampled decision, child spans inherit the policy by convention; explicitly design cases with no parent or an unsampled parent.
 
-Với hash ổn định, một ý tưởng là:
+With stable hashing, one idea is:
 
 ~~~text
 sample(traceId, p):
-    nếu traceId rỗng hoặc không tin cậy: dùng chính sách mặc định
+    if traceId is empty or untrusted: apply default policy
     h = stable_uniform_hash(traceId)
     return h < threshold(p)
 ~~~
 
-Đây là **giả mã**, không phải API Java. Hash cần phân phối tương đối đều trên miền ID hợp lệ và quy tắc chung ở mọi nơi. Không dùng trực tiếp hash của dữ liệu nhạy cảm như mật khẩu hoặc thông tin nhận dạng; log không nên giữ raw ID nếu không cần.
+This is **pseudocode**, not a Java API. The hash must distribute fairly uniformly over the valid ID space with consistent rules everywhere. Never hash sensitive data such as passwords or personal identifiers directly; logs should not retain raw IDs unnecessarily.
 
-Sampling theo `traceId` giúp một trace không bị quyết định độc lập tại từng span, tránh trace bị đứt đoạn. Tuy vậy, nó vẫn cần xử lý khi một bên thay đổi xác suất, thiếu context hoặc khi trace đi qua thành phần không hỗ trợ policy.
+Sampling by `traceId` prevents spans within a single trace from deciding independently and fracturing traces. Even so, handle cases where one side changes probabilities, lacks context, or crosses components that do not support the policy.
 
-### 3.2. Tail sampling — chọn theo kết quả
+### 3.2. Tail Sampling — Selecting by Outcome
 
-**Tail sampling** cân nhắc sau khi biết kết quả: giữ trace lỗi, thao tác quá chậm, hoặc một số dấu hiệu bất thường; còn trace thành công ngắn thì lấy mẫu thưa. Ưu điểm là giữ được ca hiếm nhưng quan trọng. Đổi lại, nó phải:
+**Tail sampling** decides after knowing the outcome: keep error traces, overly slow operations, or anomalous signals, while sparsely sampling short healthy traces. Its strength is capturing rare yet critical cases. In return, it must:
 
-- Giữ hoặc chuyển đủ thông tin tạm thời cho đến khi biết trace kết thúc.
-- Có giới hạn số trace chờ, kích thước buffer và thời gian giữ; trace dài/mồ côi cần chính sách hết hạn.
-- Có cách gom các span cùng trace, đôi khi phải chuyển chúng về cùng điểm ra quyết định.
-- Xử lý thiếu span, span đến muộn, worker chết, áp lực bộ nhớ và quota đầu ra.
+- Buffer or forward enough temporary data until the trace is known to have ended.
+- Bound pending traces, buffer size, and retention time; long-lived or orphaned traces need expiration policies.
+- Group spans sharing the same trace, sometimes routing them to the same decision point.
+- Handle missing spans, late spans, worker crashes, memory pressure, and output quotas.
 
-Một điều cần tránh: lời quảng cáo “giữ toàn bộ lỗi” chỉ đúng nếu hệ thống có đủ dung lượng từ đường thu thập đến sink, và nếu lỗi được nhận diện trước khi sự kiện bị loại. Nếu quota đầu ra đã cạn, chính sách ưu tiên lỗi có thể phải bảo đảm một kênh dự phòng/đường ưu tiên khác, hoặc chấp nhận mất chi tiết và báo rõ tỷ lệ bị bỏ.
+One caveat: claims of "keep all errors" hold only if the system has sufficient capacity from collection through sink, and errors are identified before events get dropped. When output quotas saturate, error-priority policies may need a separate fallback/priority channel, or else accept detail loss and report the drop rate clearly.
 
-### 3.3. Sampling thích nghi và thiên lệch
+### 3.3. Adaptive Sampling and Bias
 
-Có thể điều chỉnh xác suất theo tải, nhóm thao tác hoặc loại sự kiện. Ví dụ, giữ tỷ lệ cao cho giao dịch hiếm và thấp cho health-check. Nhưng phải hiểu hệ quả:
+Probabilities can be tuned by load, operation group, or event type—for example, keeping higher rates for rare transactions and lower rates for health checks. Understand the consequences:
 
-- Mẫu ưu tiên lỗi **không đại diện cho tỷ lệ lỗi thực**. Đừng lấy số log lỗi chia cho tổng log để suy ra error rate.
-- Nếu muốn ước lượng tổng từ mẫu Bernoulli độc lập với xác suất biết trước `p`, có thể cân nhắc trọng số `1/p`; chỉ áp dụng khi giả định lấy mẫu phù hợp, không tự suy diễn cho dữ liệu đã bị rate limit theo thứ tự hoặc tail sampling có điều kiện.
-- Điều chỉnh tỷ lệ giữa các tenant hoặc operation có thể che khuất nhóm ít lưu lượng nếu một ngân sách chung bị nhóm tải cao chiếm hết.
-- Nếu thu mẫu liên tục từ một tập request đặc biệt (ví dụ mọi request lỗi), cần gắn metadata về lý do chọn mẫu để người phân tích không nhầm đó là traffic ngẫu nhiên.
+- Error-biased samples **do not represent the true error rate**. Never divide logged errors by total logged entries to infer an error rate.
+- To estimate totals from independent Bernoulli samples with known probability `p`, weighting by `1/p` can be considered; apply this only when sampling assumptions hold, never extrapolating onto order-dependent rate-limited or conditional tail-sampled data.
+- Adjusting rates across tenants or operations can starve low-volume groups if high-volume groups consume a shared budget.
+- When continuously sampling a special subset of requests (e.g., all failing requests), attach metadata explaining why the sample was chosen so analysts do not mistake it for random traffic.
 
-Thay vì xem sampling là công tắc “có/không”, một Aspect nên coi nó là **chính sách chọn dữ liệu có mục đích**, với xác suất/điều kiện được cấu hình, giám sát và kiểm thử.
+Rather than treating sampling as an "on/off" toggle, an Aspect should treat it as a **purposeful data-selection policy** whose probabilities/conditions are configured, monitored, and tested.
 
-## 4. Rate limiting: đặt ngân sách phát dữ liệu
+## 4. Rate Limiting: Setting an Emission Budget
 
-Sau khi một sự kiện được chọn, lượng sự kiện thực tế vẫn có thể quá lớn khi tải đột biến. **Rate limiter** kiểm soát tốc độ cấp quyền phát.
+Even after an event is selected, actual emission volume can still overwhelm capacity during traffic spikes. A **rate limiter** controls emission throughput.
 
-### 4.1. Các thuật toán phổ biến
+### 4.1. Common Algorithms
 
-| Cơ chế | Nguyên tắc | Điểm cần chú ý |
+| Mechanism | Principle | Caveats |
 | --- | --- | --- |
-| **Token bucket** | Một bucket có sức chứa `B`, bổ sung token với tốc độ `r`; mỗi sự kiện tiêu một hoặc nhiều token | Cho phép burst ngắn đến `B`, sau đó giới hạn theo tốc độ bổ sung |
-| **Leaky bucket / queue drain** | Đưa vào hàng đợi hữu hạn và rút ra với tốc độ cố định | Làm mượt đầu ra nhưng tăng độ trễ; cần chiến lược khi queue đầy |
-| **Fixed window counter** | Đếm số phát trong cửa sổ thời gian cố định | Đơn giản nhưng có thể cho burst dồn ở ranh giới hai cửa sổ |
-| **Sliding window** | Tính trên khoảng thời gian trượt, có thể dùng log/tập bucket nhỏ | Mượt hơn nhưng cần thêm trạng thái và đồng bộ |
-| **Concurrency cap** | Giới hạn số sự kiện/worker đồng thời đang xử lý | Kiểm soát số việc đang thực thi, **không phải** tốc độ sự kiện/giây |
+| **Token bucket** | A bucket with capacity `B` refills tokens at rate `r`; each event consumes one or more tokens | Allows short bursts up to `B`, then caps at refill rate |
+| **Leaky bucket / queue drain** | Enqueue into a bounded queue and drain at a steady rate | Smooths output yet adds latency; needs a full-queue strategy |
+| **Fixed window counter** | Counts emissions within fixed time windows | Simple, yet can allow double bursts across window boundaries |
+| **Sliding window** | Computes over a rolling interval using logs/small sub-buckets | Smoother, yet requires extra state and synchronization |
+| **Concurrency cap** | Caps concurrent in-flight events/workers | Controls simultaneous work, **not** events-per-second rate |
 
-Với token bucket, để **tốc độ trung bình** khoảng `r` sự kiện/giây và burst tối đa `B`, ta đặt sức chứa `B` và bổ sung token theo thời gian. Nếu bản ghi có kích thước rất khác nhau, limiter theo **byte** hoặc weighted token thường phù hợp hơn limiter mỗi sự kiện một token. Không thể suy ra bandwidth chỉ từ số dòng log.
+With a token bucket, to achieve an **average rate** of `r` events/second and max burst `B`, set capacity `B` and refill tokens over time. When records vary widely in size, a **byte-based** or weighted-token limiter fits better than one token per event. Bandwidth cannot be inferred from log line counts alone.
 
-### 4.2. Phạm vi ngân sách
+### 4.2. Budget Scopes
 
-Một limiter có thể áp dụng cho:
+A limiter can be applied per:
 
-- **Mỗi phương thức/join point:** ngăn một thao tác chatty chiếm toàn bộ quota.
-- **Mỗi loại lỗi:** gộp lỗi lặp, bảo vệ những nhóm lỗi quan trọng khác.
-- **Mỗi service/instance:** dễ triển khai, nhưng tổng nhiều instance có thể vượt ngân sách hệ thống.
-- **Mỗi tenant:** tránh một tenant chiếm tài nguyên; lưu ý số lượng tenant lớn cũng làm phình trạng thái quota.
-- **Toàn hệ thống:** cần bộ điều phối phân tán hoặc chia ngân sách; phải xét độ trễ, sự cố mạng, clock và phân vùng.
+- **Method / join point:** stops a chatty operation from exhausting the entire quota.
+- **Error category:** collapses repetitive errors while protecting other critical error groups.
+- **Service / instance:** easy to implement, though the sum across many instances can exceed system-wide budgets.
+- **Tenant:** prevents one tenant from monopolizing resources; note that large tenant counts inflate quota state.
+- **System-wide:** requires distributed coordination or quota partitioning; must account for latency, network failures, clocks, and partitions.
 
-Nếu mỗi trong 10 instance có quota 100 sự kiện/giây, tổng có thể đến khoảng 1.000 sự kiện/giây. Đó là **giới hạn theo từng instance**, không phải quota toàn hệ thống. Kể cả ở một instance, quota theo bộ đếm thread-local có thể vô tình nhân lên theo số thread.
+If each of 10 instances has a quota of 100 events/second, the aggregate can reach around 1,000 events/second. That is a **per-instance limit**, not a global quota. Even within one instance, thread-local counters can inadvertently multiply quotas by thread count.
 
-### 4.3. Chặn, xếp hàng hay bỏ?
+### 4.3. Block, Queue, or Drop?
 
-Trong đường chạy nghiệp vụ, logging/telemetry thường cần **không chặn** hoặc có chặn trong một ngân sách rất nhỏ. Khi hết quota:
+On business paths, logging/telemetry usually needs to be **non-blocking** or block only within a tiny budget. When quota runs out:
 
-- Bỏ sự kiện chi tiết và tăng counter `telemetry_suppressed_total`.
-- Gộp thành báo cáo kiểu “đã bỏ N sự kiện tương tự trong kỳ”.
-- Nếu cần giữ thông tin, dùng bounded queue với backpressure hoặc chính sách ưu tiên rõ ràng; không biến queue thành bộ nhớ vô hạn.
-- Với sự kiện buộc phải lưu bền, dùng đường ghi có hợp đồng độ bền/khả năng chịu tải riêng và xử lý thất bại theo yêu cầu nghiệp vụ.
+- Drop detailed events and increment `telemetry_suppressed_total`.
+- Summarize into reports like "suppressed N similar events in period".
+- If information must be kept, use bounded queues with explicit backpressure or priority policies; never let queues grow unboundedly in memory.
+- For events that must be durably stored, use a separate write path with durability/capacity contracts and handle failures per business requirements.
 
-Đừng ngầm để một lời gọi nghiệp vụ thông thường đứng chờ hàng giây chỉ vì sink log chậm. Cũng đừng âm thầm coi “ghi log thất bại” là “nghiệp vụ thất bại” khi hợp đồng không cho phép.
+Never silently stall normal business calls for seconds just because a log sink is slow. Likewise, never silently turn "log write failed" into "business failed" when the contract forbids it.
 
-### 4.4. Thời gian và đồng thời
+### 4.4. Time and Concurrency
 
-Limiter đo khoảng thời gian trong một tiến trình nên dùng **đồng hồ đơn điệu** như `System.nanoTime()`; `System.currentTimeMillis()` là wall clock và có thể nhảy khi chỉnh giờ. Với nhiều thread, quyền tiêu token phải được đồng bộ/atomic để tránh cấp quá mức. Với limiter phân tán, cần một hợp đồng thời gian và điều phối toàn cục phù hợp; dùng `nanoTime()` của hai máy để so trực tiếp là sai.
+In-process interval limiters should use a **monotonic clock** such as `System.nanoTime()`; `System.currentTimeMillis()` is wall-clock time and can jump on clock adjustments. Across multiple threads, token consumption must be synchronized/atomic to avoid over-issuing. Distributed limiters require an appropriate time contract and global coordination; comparing `nanoTime()` across two machines directly is invalid.
 
-Khi bổ sung token, xử lý tràn số, thời gian dài bị treo/sleep, clock không tiến và burst sau khi không hoạt động. Một quota “100 sự kiện/giây” cũng phải định nghĩa có cho phép burst bao nhiêu và cách tính trọng lượng bản ghi.
+When refilling tokens, handle integer overflow, long sleep/pause intervals, stalled clocks, and post-idle bursts. A "100 events/sec" quota must also specify allowed burst size and how record weights are calculated.
 
-## 5. Giảm khối lượng đầu ra: mỗi sự kiện có ý nghĩa hơn
+## 5. Output Reduction: Making Every Event More Meaningful
 
-Ngay cả sau sampling và rate limiting, một bản ghi có thể rất lớn. **Output reduction** thiết kế lại payload để giữ giá trị chẩn đoán với ít byte hơn.
+Even after sampling and rate limiting, a single record can be huge. **Output reduction** redesigns payloads to preserve diagnostic value in fewer bytes.
 
-### 5.1. Chỉ ghi những trường cần thiết
+### 5.1. Record Only Necessary Fields
 
-Thay vì:
+Instead of:
 
 ~~~text
 DEBUG request=... fullHttpHeaders=... fullBody=... fullObjectGraph=... allStackFrames=...
 ~~~
 
-Một sự kiện cấu trúc tối giản có thể là:
+A minimal structured event can look like:
 
 ~~~json
 {"event":"lookup.completed","operation":"lookup","outcome":"error","error_type":"TimeoutException","latency_bucket":"100-500ms","trace_id":"<opaque-id>"}
 ~~~
 
-Ví dụ JSON chỉ minh họa schema; giá trị `trace_id` trong hệ thống thật phải lấy từ context được cho phép, và có chính sách bảo vệ riêng. Trường như access token, session secret, mật khẩu, dữ liệu cá nhân, nội dung request nhạy cảm và đối tượng chứa bí mật **không được đưa vào log** chỉ để rồi cắt ngắn sau đó. Cần **allowlist trường và redaction trước khi phát**, áp dụng tới cả exception message, argument `toString()` và URL/query string.
+This JSON example illustrates schema only; in a real system, `trace_id` must come from an approved context with dedicated protection policies. Fields like access tokens, session secrets, passwords, personal data, sensitive request bodies, and secret-bearing objects **must never enter logs** just to be truncated afterward. Apply **field allowlists and pre-emission redaction**, covering exception messages, argument `toString()`, and URLs/query strings.
 
-Thông tin tối thiểu thường gồm mã thao tác, kết quả, loại lỗi đã chuẩn hóa, nhãn môi trường có cardinality thấp và một correlation ID hợp lệ. Chỉ thêm dữ liệu bổ sung khi có trường hợp sử dụng rõ ràng và quyền truy cập phù hợp.
+Minimal information usually includes operation code, outcome, normalized error category, low-cardinality environment labels, and a valid correlation ID. Add extra fields only with a clear use case and appropriate access permissions.
 
-### 5.2. Rút gọn thông tin có kiểm soát
+### 5.2. Controlled Condensation
 
-Một số kỹ thuật:
+Several techniques:
 
-- **Truncation:** giới hạn số code point/byte cho chuỗi người dùng; để ý UTF-8 và surrogate pair, tránh cắt hỏng ký tự Unicode. Giữ thêm cờ `truncated=true` để không nhầm dữ liệu với bản gốc.
-- **Stack trace grouping:** gom cùng exception type và nhóm frame liên quan, có số đếm các lần lặp; vẫn giữ nơi thu đủ thông tin cho việc điều tra khi thực sự cần.
-- **Aggregation:** đếm theo operation, error code và cửa sổ thời gian; phát một summary thay vì hàng nghìn thông điệp y hệt.
-- **Deduplication:** dùng fingerprint đã chuẩn hóa, TTL và số lần xuất hiện; tránh dùng toàn bộ message biến động để tạo vô số nhóm giả.
-- **Cardinality reduction:** không gắn user ID, full URL path với ID động hoặc request ID vào nhãn metric. Dùng route template hoặc error code hữu hạn.
-- **Batch/compact encoding/compression:** tối ưu truyền và lưu trữ ở collector/sink khi phù hợp; cần kiểm soát queue, latency và khả năng mất dữ liệu.
-- **Lazy formatting:** chỉ tạo chuỗi log/serialize object sau khi sampling và quota đã cho phép. Có thể thiết kế `Supplier<String>` hoặc callback formatter để tránh tính toán tốn kém cho bản ghi sẽ bị bỏ.
+- **Truncation:** cap code points/bytes for user strings; mind UTF-8 and surrogate pairs so Unicode characters are never broken. Include a `truncated=true` flag so data is not mistaken for the original.
+- **Stack trace grouping:** group identical exception types and relevant frame clusters with occurrence counts, while keeping a path to capture full details when truly needed for investigation.
+- **Aggregation:** count by operation, error code, and time window; emit one summary instead of thousands of identical messages.
+- **Deduplication:** use normalized fingerprints, TTLs, and occurrence counts; avoid keying on full variable messages that explode into endless fake groups.
+- **Cardinality reduction:** keep user IDs, full URL paths with dynamic IDs, and request IDs out of metric labels. Use route templates or finite error codes.
+- **Batching / compact encoding / compression:** optimize collector/sink transport and storage where appropriate; monitor queues, latency, and data loss risks.
+- **Lazy formatting:** build log strings or serialize objects only after sampling and quotas approve emission. Use a `Supplier<String>` or formatter callback to avoid expensive work for events that will be dropped.
 
-Không được rút gọn đến mức mất sự phân biệt cần thiết giữa lỗi timeout, lỗi validation và lỗi hệ thống. Nên đánh giá mức độ hữu dụng dựa trên câu hỏi điều tra thực tế, chứ không chỉ phần trăm byte tiết kiệm.
+Do not condense so aggressively that you lose essential distinctions between timeouts, validation errors, and system failures. Judge utility by real investigative questions, not merely percentage of bytes saved.
 
-### 5.3. Cẩn thận với output của chương trình và sink
+### 5.3. Be Careful with Program Outputs and Sinks
 
-“Giảm khối lượng đầu ra” trong quan sát bằng Aspect có thể bao gồm **log, span attribute, event payload và metric labels**. Nó không đồng nghĩa tự ý cắt **giá trị trả về nghiệp vụ** của phương thức. Around advice phải tôn trọng hợp đồng của API: chỉ thay đổi kết quả nghiệp vụ nếu đó là yêu cầu riêng được định nghĩa rõ.
+"Output reduction" in Aspect observation can apply to **logs, span attributes, event payloads, and metric labels**. It does not mean arbitrarily truncating **business return values** of methods. Around advice must respect the API contract: alter business results only if explicitly required by specification.
 
-Nếu telemetry được đưa vào hàng đợi nền, Aspect cần giới hạn kích thước queue và số byte đang chờ. Hệ thống không thể coi dữ liệu đã “xuất thành công” chỉ vì đã thêm nó vào queue; phải phân biệt accepted, exported, retried và dropped.
+If telemetry enters a background queue, the Aspect must bound queue length and pending bytes. The system cannot treat data as "successfully exported" merely because it was enqueued; distinguish accepted, exported, retried, and dropped.
 
-## 6. Kết hợp chính sách trong một Aspect
+## 6. Combining Policies Inside One Aspect
 
-Một luồng hợp lý cho phương thức đồng bộ:
+A sound flow for a synchronous method:
 
-1. Thu **metadata tối thiểu**: operation, timestamp đơn điệu, trace context hợp lệ. Không serialize toàn bộ tham số.
-2. Thực thi nghiệp vụ theo đúng semantics, đo kết quả và lỗi; tăng các metric cốt lõi cho **mọi invocation**.
-3. Xác định event có thuộc nhóm bắt buộc, ưu tiên cao, hay nhóm được phép lấy mẫu.
-4. Quyết định sampling theo context và policy. Nếu không chọn, chỉ cập nhật counter “not sampled” phù hợp.
-5. Kiểm tra rate limiter ở đúng scope; nếu hết quota, ghi counter “suppressed by quota” mà không tạo payload chi tiết.
-6. Với sự kiện được phép phát, chọn các trường an toàn, chuẩn hóa, redact, cắt gọn đúng giới hạn byte; sau đó đưa vào sink một cách có kiểm soát.
-7. Ghi nhận lỗi telemetry ở kênh dự phòng phù hợp, không làm thay đổi thành công/thất bại của nghiệp vụ trừ khi hợp đồng yêu cầu.
+1. Collect **minimal metadata**: operation, monotonic timestamp, valid trace context. Do not serialize all arguments.
+2. Execute business logic with exact semantics, capturing outcome and error; increment core metrics for **every invocation**.
+3. Determine whether the event is mandatory, high-priority, or eligible for sampling.
+4. Make the sampling decision per context and policy. If not sampled, update only the appropriate "not sampled" counter.
+5. Check the rate limiter at the right scope; if out of quota, record "suppressed by quota" without building the detailed payload.
+6. For permitted events, select safe fields, normalize, redact, and truncate within byte limits; then dispatch to the sink in a controlled manner.
+7. Report telemetry failures to an appropriate secondary channel without changing business success/failure unless contracted.
 
-Thứ tự giữa **lấy mẫu và ghi counter tổng** rất quan trọng: nếu đặt counter trong nhánh “được chọn”, metric sẽ báo số request theo mẫu chứ không còn là tổng thật. Đặt serialization trước sampling/quota cũng triệt tiêu một phần lợi ích tiết kiệm CPU.
+The ordering between **sampling and total counters** is critical: placing total counters inside the "sampled" branch causes metrics to report sampled counts rather than true totals. Placing serialization before sampling/quotas also wastes much of the CPU savings.
 
-### 6.1. Các phép đếm nên tách riêng
+### 6.1. Counters to Keep Separate
 
-Gợi ý dùng các counter với nhãn cardinality thấp:
+Recommended counters with low-cardinality labels:
 
-| Counter | Tăng khi nào? | Mục đích |
+| Counter | When Incremented? | Purpose |
 | --- | --- | --- |
-| `invocations_total` | Mọi lời gọi được chặn | Số lượt chạy thật |
-| `invocation_failures_total` | Nghiệp vụ ném lỗi | Tỷ lệ lỗi nghiệp vụ |
-| `sample_candidates_total` | Được chính sách sampling chọn | Hiểu chính sách chọn mẫu |
-| `telemetry_emitted_total` | Sink xác nhận theo hợp đồng | Số sự kiện thực sự xuất |
-| `telemetry_throttled_total` | Đã chọn nhưng hết quota | Mức độ mất chi tiết do limiter |
-| `telemetry_export_failures_total` | Gửi sang sink thất bại | Đánh giá độ tin cậy đường quan sát |
+| `invocations_total` | Every intercepted call | True execution volume |
+| `invocation_failures_total` | Business logic throws error | Business error rate |
+| `sample_candidates_total` | Selected by sampling policy | Understand sample selection |
+| `telemetry_emitted_total` | Confirmed by sink per contract | Events actually emitted |
+| `telemetry_throttled_total` | Sampled yet out of quota | Detail loss due to limiter |
+| `telemetry_export_failures_total` | Export to sink fails | Evaluate observation pipeline reliability |
 
-Trong một bản demo ghi trực tiếp `System.out`, có thể coi “đã gọi println thành công” là số emitted ở mức minh họa. Trong hệ thống bất đồng bộ, “accepted into queue” chưa phải “exported”; telemetry adapter phải cung cấp semantic chính xác cho từng counter.
+In a demo printing directly to `System.out`, "called println successfully" can serve illustratively as emitted count. In asynchronous systems, "accepted into queue" is not "exported"; the telemetry adapter must give exact semantics to each counter.
 
-## 7. Ví dụ Java 17+: một around advice kết hợp cả ba cơ chế
+## 7. Java 17+ Example: Around Advice Combining All Three Mechanisms
 
-Chương trình hoàn chỉnh dưới đây dùng **JDK dynamic proxy** để chặn lời gọi qua interface. Aspect:
+The complete program below uses a **JDK dynamic proxy** to intercept interface calls. The Aspect:
 
-- Tăng tổng lượt gọi và tổng lỗi cho **mọi** invocation, dù không in log.
-- Lấy mẫu có chủ đích **một trong mỗi hai lượt gọi** để đầu ra chạy mẫu dễ kiểm chứng. Chính sách tuần tự này dùng cho demo; trong hệ thống thật, nên cân nhắc xác suất hoặc hash ổn định theo trace ID.
-- Dùng token bucket đồng bộ, capacity một sự kiện và refill một token sau mỗi 1.000 tick của **đồng hồ giả lập**. Nhờ clock do demo điều khiển, stdout hoàn toàn xác định.
-- Chỉ in request ID đã được làm sạch, kết quả thành công/thất bại; **không in secret payload** và không định dạng các trường không được chọn.
-- Phân biệt số “không được chọn mẫu” với số “được chọn nhưng bị giới hạn quota”.
+- Increments total calls and total errors for **every** invocation, even when no log is printed.
+- Deterministically samples **one in every two calls** so sample output is easy to verify. This sequential policy is for demo purposes; real systems should consider probabilities or stable hashing by trace ID.
+- Uses a synchronized token bucket with capacity 1 event, refilling 1 token every 1,000 ticks of a **simulated clock**. Because the demo controls the clock, stdout is completely deterministic.
+- Prints only the sanitized request ID and ok/error outcome; **never prints `secretPayload`** and skips formatting unselected fields.
+- Distinguishes "not sampled" from "sampled but throttled by quota".
 
-Tạo file `ObservationAspectDemo.java`:
+Create the file `ObservationAspectDemo.java`:
 
 ~~~java
 import java.lang.reflect.InvocationHandler;
@@ -329,7 +329,7 @@ public class ObservationAspectDemo {
                     errors++;
                 }
 
-                // Sampling minh hoa: lay moi invocation thu hai.
+                // Illustrative sampling: pick every second invocation.
                 if (ordinal % 2 == 0) {
                     candidates++;
                     if (limiter.tryAcquire()) {
@@ -370,13 +370,13 @@ public class ObservationAspectDemo {
 
         for (int i = 1; i <= 8; i++) {
             if (i == 5) {
-                demoClock.set(1_000); // Refill truoc invocation thu nam.
+                demoClock.set(1_000); // Refill before the fifth invocation.
             }
             String id = String.format("r%02d", i);
             try {
                 service.execute(id, "PRIVATE-SECRET");
             } catch (IllegalArgumentException expected) {
-                // Nghiep vu co mot loi co chu y o invocation r07.
+                // One intentional business error on invocation r07.
             }
         }
         System.out.println(aspect.summary());
@@ -384,14 +384,14 @@ public class ObservationAspectDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac ObservationAspectDemo.java
 java ObservationAspectDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 observe id=r02 outcome=ok
@@ -399,151 +399,151 @@ observe id=r06 outcome=ok
 total=8 errors=1 sampled=4 emitted=2 throttled=2
 ~~~
 
-Giải thích theo đúng thứ tự thực thi:
+Step-by-step execution explanation:
 
-| Lời gọi | Lấy mẫu (mỗi 2 lượt) | Còn token? | Kết quả |
+| Call | Sampled (every 2nd) | Token Available? | Outcome |
 | --- | --- | --- | --- |
-| r01 | Không | Không cần kiểm tra | Không có log |
-| r02 | Có | Có (token đầu tiên) | Phát log r02 |
-| r03 | Không | Không cần kiểm tra | Không có log |
-| r04 | Có | Không | Tăng throttled |
-| r05 | Không | Không cần kiểm tra; clock tăng lên 1.000 | Không có log |
-| r06 | Có | Có (token mới) | Phát log r06 |
-| r07 | Không | Không cần kiểm tra | Lỗi nghiệp vụ; vẫn tăng errors |
-| r08 | Có | Không | Tăng throttled |
+| r01 | No | Not checked | No log |
+| r02 | Yes | Yes (initial token) | Emits log r02 |
+| r03 | No | Not checked | No log |
+| r04 | Yes | No | Increments throttled |
+| r05 | No | Not checked; clock advances to 1,000 | No log |
+| r06 | Yes | Yes (new token) | Emits log r06 |
+| r07 | No | Not checked | Business error; still increments errors |
+| r08 | Yes | No | Increments throttled |
 
-Đồng hồ giả lập dùng đơn vị nanosecond **nhằm kiểm thử thuật toán**, không đại diện cho tải thực tế. Khi triển khai, truyền `System::nanoTime` và thiết kế xử lý số học/thời gian dài, độ trễ và burst phù hợp. Trong ví dụ, `synchronized` đơn giản hóa đồng thời để dễ đọc; một Aspect production cần xác định scope và tránh khóa toàn bộ lời gọi nghiệp vụ bằng monitor của advice như mã demo. Có thể tách phần lấy số thứ tự, counter và limiter sang `AtomicLong`/`LongAdder` cùng bucket thread-safe, chỉ khóa trạng thái limiter nếu cần.
+The simulated clock uses nanosecond units **to test the algorithm**, not to represent real traffic load. In production, pass `System::nanoTime` and handle arithmetic/long durations, latency, and bursts appropriately. In the example, `synchronized` simplifies concurrency for readability; a production Aspect must scope locking carefully and avoid holding the advice monitor across the entire business invocation as in the demo. Sequence generation, counters, and limiter updates can be separated into `AtomicLong`/`LongAdder` plus a thread-safe bucket, locking only limiter state if needed.
 
-Điểm cần quan sát là **r07 bị lỗi nhưng không được log chi tiết vì không được lấy mẫu; `errors=1` vẫn đúng**. Điều này minh họa khác biệt giữa số đo tổng và số log. Nếu lỗi luôn cần được ghi chi tiết, hãy thiết kế thêm policy ưu tiên lỗi với quota/kênh dự phòng thay vì chỉ tăng xác suất chung.
+Notice that **r07 failed yet was not logged in detail because it was not sampled; `errors=1` is still accurate**. This illustrates the difference between aggregate counts and log counts. If errors must always be logged in detail, design an error-priority policy with dedicated quota/fallback channels rather than simply raising the general sampling rate.
 
-Ví dụ cũng cho thấy **output reduction bằng allowlist**: không hề log `secretPayload`; request ID được chuẩn hóa và giới hạn tám ký tự. Trong hệ thống thật, request ID có thể là dữ liệu nhạy cảm theo chính sách dữ liệu; nên dùng định danh tương quan được cấp phép thay vì nhận bất cứ chuỗi nào từ client rồi đưa vào log.
+The example also demonstrates **output reduction via allowlist**: `secretPayload` is never logged; the request ID is normalized and capped at eight characters. In a real system, request IDs might still be sensitive under data policies; use an authorized correlation identifier rather than logging arbitrary client-supplied strings.
 
-## 8. Thứ tự advice và khả năng bị quan sát trùng
+## 8. Advice Ordering and Duplicate Observation Risk
 
-Một hệ thống có thể dùng nhiều Aspect: một Aspect đo thời gian, một Aspect truy vết, một Aspect log lỗi. Thứ tự áp dụng advice ảnh hưởng đến số lần đo:
+A system may employ multiple Aspects: a timing Aspect, a tracing Aspect, and an error-logging Aspect. Advice ordering affects counts:
 
 ~~~text
-Aspect quan sat tong
-  -> Aspect retry
-      -> Nghiep vu (co the chay 3 lan)
+Overall observation Aspect
+  -> Retry Aspect
+      -> Business logic (may run 3 times)
 ~~~
 
-Nếu Aspect tổng nằm ngoài retry, nó ghi **một operation logic**; Aspect nằm trong retry có thể ghi **ba lần thử**. Không có cách đếm nào mặc nhiên đúng: phải đặt tên metric rõ `operations_total` và `attempts_total`. Không nên để sampling của outer Aspect vô tình ngăn ghi metrics ở inner Aspect nếu cần thống kê từng attempt.
+If the overall Aspect sits outside retries, it records **one logical operation**; an Aspect inside retries may record **three attempts**. Neither counting style is inherently wrong: distinguish metric names clearly as `operations_total` and `attempts_total`. Avoid letting an outer Aspect's sampling accidentally suppress metrics inside an inner Aspect when per-attempt statistics are required.
 
-Tương tự, một lời gọi chạy qua hai interception boundary có thể tạo hai span/log cho cùng event. Dùng operation ID, context đã gắn dấu hoặc thiết kế điểm chặn nhất quán để tránh đếm trùng. Khi dùng proxy, việc chặn phương thức trên interface phụ thuộc lời gọi đi qua proxy; lời gọi nội bộ trực tiếp không nhất thiết bị chặn. Cơ chế weaving khác có tập join point khác; cần xác định rõ nơi advice thực sự chạy.
+Similarly, a call crossing two interception boundaries can produce two spans/logs for the same event. Use operation IDs, context flags, or consistent interception point design to avoid double counting. With proxies, interface method interception depends on calls traversing the proxy; direct internal calls are not necessarily intercepted. Other weaving mechanisms have different join-point sets; verify where advice actually runs.
 
-Sampling head nên thường được xác định ở cấp **trace/operation**, sau đó truyền quyết định qua các nhánh. Nếu mỗi Aspect ở mỗi tầng tung đồng xu độc lập, một trace có thể mất các span quan trọng, trong khi số event phát vẫn nhiều bất ngờ.
+Head sampling should normally be decided at the **trace/operation** level and propagated across branches. If every Aspect at every layer flips a coin independently, a trace can lose critical spans while still emitting surprisingly many events.
 
-## 9. Quan sát bất đồng bộ, context và callback
+## 9. Asynchronous Observation, Context, and Callbacks
 
-Khi phương thức trả `CompletionStage<T>`, một around advice nhìn thấy **stage được trả về**, không tự động thấy hoàn tất thực tế. Nếu muốn quan sát terminal outcome, có thể đăng ký callback:
+When a method returns `CompletionStage<T>`, around advice sees **the returned stage**, not automatically actual completion. To observe terminal outcomes, register a callback:
 
 ~~~java
-// Doan minh hoa trong advice; stage co kieu CompletionStage<T>.
+// Illustrative snippet in advice; stage has type CompletionStage<T>.
 CompletionStage<T> observed = stage.whenComplete((value, error) -> {
-    // Tang counters tong cho terminal outcome.
-    // Sau do ap sampling, limiter va xuat metadata an toan.
+    // Increment total counters for the terminal outcome.
+    // Then apply sampling, limiter, and emit safe metadata.
 });
 return observed;
 ~~~
 
-Đây là **đoạn minh họa**, không phải chương trình độc lập. Chú ý:
+This is an **illustrative snippet**, not a standalone program. Note:
 
-- `whenComplete` có thể chạy trên thread hoàn tất stage, không có bảo đảm mặc định chạy trên thread gọi. Nếu callback làm serialize/IO lâu hoặc có limiter chặn, nó có thể kéo chậm cả pipeline.
-- Callback không nhất thiết giữ `ThreadLocal` từ lúc gọi. Truyền context/sampling decision tường minh qua stage hoặc context propagation được thiết kế rõ.
-- Nếu `whenComplete` ném exception, nó có thể ảnh hưởng stage được trả về. Cần bắt lỗi không quan trọng của telemetry và giữ nguyên hợp đồng kết quả, hoặc dùng một kênh observer độc lập theo thiết kế.
-- Một stage có thể bị timeout/hủy ở mức handle trong khi worker còn chạy; phân biệt **logical completion** với **physical completion** trước khi tính độ trễ tác vụ thực hoặc giải phóng resource.
-- Nếu tạo thêm callback chỉ để log, tránh giữ payload lớn trong closure hoặc làm tăng thời gian sống của dữ liệu nhạy cảm.
-- Tại nhánh streaming, số item và số request là hai đơn vị quan sát khác nhau; sampling theo subscription/request hoặc từng item cần hợp đồng rõ. Không tạo một log cho mỗi item theo mặc định khi lưu lượng cực lớn.
+- `whenComplete` may execute on the thread completing the stage, with no default guarantee of running on the calling thread. If the callback performs slow serialization/I/O or uses a blocking limiter, it can stall the entire pipeline.
+- Callbacks do not necessarily retain `ThreadLocal` from call time. Propagate context/sampling decisions explicitly via the stage or a well-designed context propagation mechanism.
+- If `whenComplete` throws an exception, it can affect the returned stage. Catch non-critical telemetry errors and preserve the result contract, or use an independent observer channel by design.
+- A stage may time out or be cancelled at the handle level while the worker continues running; distinguish **logical completion** from **physical completion** before computing real task latency or releasing resources.
+- If adding callbacks solely for logging, avoid capturing large payloads in closures or extending the lifetime of sensitive data.
+- On streaming paths, item counts and request counts are different units of observation; sampling per subscription/request or per item requires an explicit contract. Never emit one log per item by default under very high throughput.
 
-Một thiết kế an toàn thường ghi counter tổng thật sớm hoặc tại mốc hoàn tất phù hợp, còn việc chọn/sắp xếp/publish log được chuyển sang adapter/queue có tài nguyên và quota độc lập. Đảm bảo trình xử lý async khi kết thúc không phát hai lần terminal event chỉ vì có cả callback success và callback timeout.
+A safe design typically increments total counters early or at the appropriate completion milestone, while log selection, formatting, and publishing go through an adapter/queue with independent resources and quotas. Ensure async completion handlers do not emit terminal events twice when both a success callback and a timeout callback exist.
 
-## 10. Bảo mật, độ tin cậy và tác động đến nghiệp vụ
+## 10. Security, Reliability, and Business Impact
 
-### 10.1. Không rò dữ liệu qua telemetry
+### 10.1. Never Leak Data Through Telemetry
 
-Aspect quan sát có thể truy cập nhiều tham số hơn log thủ công trong nghiệp vụ, nên dễ vô tình in dữ liệu nhạy cảm. Không dùng `Arrays.toString(args)`, phản chiếu toàn bộ field hoặc serialize object graph theo mặc định. Thực hiện theo thứ tự: **allowlist trường → chuẩn hóa/redact → giới hạn kích thước → phát**. Với exception, chỉ phát loại lỗi hoặc mã lỗi phù hợp; message có thể chứa secret, SQL, URL hay nội dung request.
+Observational aspects can access more arguments than manual business logging, making accidental exposure easy. Never use `Arrays.toString(args)`, full-field reflection, or default object-graph serialization. Follow the order: **field allowlist -> normalization/redaction -> size bounding -> emission**. For exceptions, emit only appropriate error types or error codes; messages may contain secrets, SQL, URLs, or request contents.
 
-Một hash của thông tin cá nhân không tự động vô danh nếu miền giá trị nhỏ hoặc dễ dò. Ưu tiên correlation ID ngẫu nhiên được cấp hợp lệ, và có chính sách retention/phân quyền cho log.
+A hash of personal information is not automatically anonymous if the value domain is small or guessable. Prefer properly issued random correlation IDs, and enforce log retention and access controls.
 
-### 10.2. Không làm telemetry trở thành điểm nghẽn
+### 10.2. Never Let Telemetry Become a Bottleneck
 
-Ở hot path, việc tạo stack trace, format chuỗi, lấy thời gian lặp lại, ghi file đồng bộ hoặc gọi network có thể đắt hơn nghiệp vụ. Khi sink thất bại, một Aspect quan sát thông thường nên ưu tiên giữ semantics nghiệp vụ, báo lỗi qua metric và bộ lọc circuit breaker hoặc cơ chế queue hữu hạn.
+On hot paths, capturing stack traces, formatting strings, repeated clock reads, synchronous file writes, or network calls can cost more than the business logic itself. When a sink fails, a standard observational Aspect should prioritize preserving business semantics, reporting errors via metrics, circuit breakers, or bounded queues.
 
-Không dùng `catch (Throwable)` một cách tùy tiện quanh logic nghiệp vụ rồi bỏ lỗi, cũng không nuốt `InterruptedException` của tác vụ. Nếu chỉ cần bắt lỗi ở đoạn telemetry tự quản lý, hãy bao phạm vi try/catch hẹp quanh emitter và định nghĩa lỗi nào được phép bỏ.
+Never wrap business logic in an arbitrary `catch (Throwable)` that discards errors, and never swallow a task's `InterruptedException`. If catching errors inside self-managed telemetry code, keep `try`/`catch` tightly scoped around the emitter and specify which errors may be suppressed.
 
-### 10.3. Trường hợp khẩn cấp và ưu tiên dữ liệu
+### 10.3. Emergencies and Data Prioritization
 
-Khi quá tải, cần phân cấp ưu tiên: lỗi hệ thống hiếm, cảnh báo mất dữ liệu, sự kiện bảo mật bắt buộc và log thông thường có giá trị khác nhau. Có thể dành quota riêng cho nhóm ưu tiên cao, giữ những counter cốt lõi và giảm log debug theo tải. Nhưng nếu một chính sách đòi hỏi **lưu mọi sự kiện kiểm toán**, không được dùng sampling/drop mà phải dự trù đường lưu bền và xử lý tắc nghẽn theo hợp đồng.
+Under overload, prioritize: rare system errors, data-loss alerts, mandatory security events, and routine logs have different value. Reserve dedicated quotas for high-priority groups, keep core counters intact, and shed debug logs under load. However, if a policy requires **retaining every audit event**, never use sampling/dropping; provision durable write paths and handle congestion per contract.
 
-Nếu báo cáo “đã loại bỏ 12.000 bản ghi”, cần nói rõ **vì lấy mẫu**, **vì hết quota**, **vì queue đầy** hay **vì sink xuất thất bại**. Những nguyên nhân này có giải pháp khác nhau và không nên cộng bừa thành một chỉ số không giải thích được.
+If reporting "dropped 12,000 records", specify **due to sampling**, **due to quota exhaustion**, **due to full queue**, or **due to sink export failure**. Each cause has a different remediation and must not be lumped into an unexplained single number.
 
-## 11. Thiết kế policy thực tế
+## 11. Designing a Practical Policy
 
-Một tài liệu policy cho Aspect nên quy định ít nhất:
+An Aspect policy document should specify at least:
 
-| Thành phần | Điều cần quyết định | Ví dụ minh họa |
+| Component | Decisions Needed | Illustrative Example |
 | --- | --- | --- |
-| Join point | Lời gọi logic hay từng attempt? Đồng bộ hay bất đồng bộ? | Bao quanh API truy vấn, đo terminal completion |
-| Dữ liệu cốt lõi | Counter/histogram nào không lấy mẫu? | requests_total, failures_total, latency histogram |
-| Sampling | Head/tail, xác suất, trace key, ngoại lệ theo kết quả | 1% trace bình thường; ưu tiên lỗi |
-| Rate limiter | Scope, tốc độ, burst, trọng lượng bản ghi | 100 events/s, burst 200 cho mỗi instance |
-| Reduction | Allowlist, schema, byte cap, redaction, fingerprints | <=2 KiB/event, bỏ body, gộp stack lặp |
-| Overflow | Bỏ, gộp, queue hữu hạn hay kênh ưu tiên? | Đếm suppressed, gộp theo mỗi cửa sổ |
-| Reliability | Khi emitter thất bại thì nghiệp vụ ra sao? | Ghi nhận export failure; không đổi kết quả |
-| Governance | Quyền xem, lưu giữ, xóa và kiểm tra rò rỉ | Hạn lưu trữ và access theo loại dữ liệu |
+| Join point | Logical call or per attempt? Sync or async? | Wrap query API, measure terminal completion |
+| Core data | Which counters/histograms are unsampled? | `requests_total`, `failures_total`, latency histogram |
+| Sampling | Head/tail, probability, trace key, outcome overrides | 1% normal traces; prioritize errors |
+| Rate limiter | Scope, rate, burst, record weights | 100 events/s, burst 200 per instance |
+| Reduction | Allowlist, schema, byte cap, redaction, fingerprints | <=2 KiB/event, drop body, group repeated stacks |
+| Overflow | Drop, summarize, bounded queue, or priority lane? | Count suppressed, summarize per window |
+| Reliability | What happens to business logic if emitter fails? | Record export failure; leave outcome unchanged |
+| Governance | Access permissions, retention, deletion, leak checks | Retention and access rules by data class |
 
-Các con số trên **chỉ minh họa**, cần hiệu chỉnh từ tải, yêu cầu chẩn đoán, giới hạn sink và đặc tính thời gian của hệ thống cụ thể.
+These numbers **are illustrative only**, requiring tuning for the specific system's load, diagnostic needs, sink limits, and timing characteristics.
 
-### 11.1. Tính ngân sách đầu ra sơ bộ
+### 11.1. Rough Output Budget Calculation
 
-Giả sử một instance nhận 50.000 request/giây; một log chi tiết trung bình 1 KiB:
+Suppose one instance receives 50,000 requests/second, with an average detailed log of 1 KiB:
 
-- Ghi mọi request: khoảng 50.000 KiB/giây, chưa tính overhead.
-- Head sampling 1%: **kỳ vọng** khoảng 500 log/giây, tức 500 KiB/giây, nhưng số thực tế có biến động.
-- Nếu limiter tiếp tục chỉ cho tối đa trung bình 100 log/giây (sau burst), đầu ra dài hạn khoảng 100 KiB/giây với giả định kích thước log giữ 1 KiB.
-- Nếu rút payload trung bình xuống 300 byte, đầu ra dài hạn khoảng 30.000 byte/giây, chưa tính overhead, bất kỳ burst nào và queue đang tích lại.
+- Logging every request: about 50,000 KiB/second, excluding overhead.
+- 1% head sampling: **expected** roughly 500 logs/second, or 500 KiB/second, though actual counts fluctuate.
+- If a limiter further caps long-term average at 100 logs/second (after bursts), long-term output is about 100 KiB/second assuming 1 KiB per log.
+- Reducing average payload to 300 bytes yields about 30,000 bytes/second long-term, excluding overhead, bursts, and queued backlogs.
 
-Đây là ước lượng **dung lượng log chi tiết**, không phải tổng chi phí telemetry: counters, trace context, buffer, mạng, CPU serialization và metadata vẫn tiêu tốn tài nguyên. Cũng không thể dùng các số trên để kết luận chất lượng quan sát vẫn đủ: phải đo khả năng tìm lỗi sau khi giảm dữ liệu.
+This estimates **detailed log volume**, not total telemetry cost: counters, trace contexts, buffers, network, serialization CPU, and metadata still consume resources. Nor can these numbers alone prove diagnostic adequacy: verify error-investigation capability after data reduction.
 
-### 11.2. Chọn thứ tự ưu tiên phù hợp
+### 11.2. Choosing the Right Priority Order
 
-Có thể chia dữ liệu thành một tầng **định lượng đầy đủ** (counter và histogram cardinality thấp) và một tầng **chẩn đoán chi tiết chọn lọc** (log/trace). Các sự kiện lỗi hiếm hoặc cảnh báo bắt buộc có thể đi qua kênh riêng với quota độc lập. Một sampler toàn cục cộng một limiter toàn cục rất dễ khiến một nhóm có tải lớn chiếm hết quyền phát của những nhóm nhỏ nhưng quan trọng.
+Split data into a **full quantitative tier** (low-cardinality counters and histograms) and a **selective detailed diagnostic tier** (logs/traces). Rare errors or mandatory alerts can route through a separate channel with an independent quota. A single global sampler plus a single global limiter easily allows one high-volume group to starve smaller yet critical groups.
 
-Nếu đổi chính sách lúc chạy, phải quan sát hiệu lực và tỷ lệ mới. Việc đổi `p` từ 1% thành 0,1% làm lượng log giảm nhưng cũng làm tần suất thấy lỗi hiếm giảm khoảng 10 lần nếu lỗi cũng được lấy mẫu độc lập, cho nên cần đánh giá trên dữ liệu thực.
+When changing policies at runtime, monitor effectiveness and actual rates. Lowering `p` from 1% to 0.1% cuts log volume, yet also cuts the likelihood of seeing rare errors roughly tenfold if errors are sampled independently—so evaluate against real traffic.
 
-## 12. Kiểm thử và xác minh Aspect quan sát
+## 12. Testing and Verifying Observational Aspects
 
-Các phép kiểm thử cần tập trung vào **hành vi có thể chứng minh**, không chỉ thấy một số dòng log xuất hiện:
+Tests should focus on **provable behavior**, not merely seeing a few log lines appear:
 
-1. **Correctness của nghiệp vụ:** khi sampling từ chối hoặc limiter hết quota, kết quả/exception từ phương thức gốc phải giữ nguyên; phương thức gốc được gọi đúng một lần.
-2. **Counter tổng:** gọi N lần, trong đó M lần lỗi; `invocations_total = N` và `failures_total = M` dù mọi log đều bị bỏ.
-3. **Sampling xác định:** với fake sampler, kiểm tra các invocation nào được chọn; với hash theo trace ID, cùng ID phải cho quyết định nhất quán.
-4. **Quota:** dùng clock giả để kiểm tra hết token, refill, burst, biên cửa sổ, clock bất thường và sự kiện trọng lượng lớn.
-5. **Concurrency:** nhiều thread xin token đồng thời không vượt quota; counters thread-safe; không deadlock giữa advice với emitter/queue.
-6. **Reduction & privacy:** secret không xuất hiện trong output kể cả lỗi, object có `toString()` nguy hiểm, dữ liệu Unicode dài, newline injection hoặc exception message nhạy cảm.
-7. **Async:** phân biệt thời điểm trả stage và terminal completion; đo đúng một lần khi success/error/cancel/timeout; callback telemetry không làm hỏng future nghiệp vụ.
-8. **Overload & failure:** queue đầy, exporter chậm, collector từ chối, shutdown; kiểm tra số suppressed/export failure và giới hạn bộ nhớ.
-9. **Chất lượng phân tích:** với các ca lỗi hiếm, xác minh policy vẫn để lại bằng chứng đủ điều tra và metric không bị bias bởi sampling.
-10. **Phạm vi interception:** nested calls, retry và self-call không tạo telemetry trùng/thiếu ngoài ý muốn.
+1. **Business correctness:** when sampling rejects or the limiter runs out of quota, the original return value/exception must remain intact; the target method runs exactly once.
+2. **Total counters:** invoke N times with M errors; `invocations_total = N` and `failures_total = M` even if every log is dropped.
+3. **Deterministic sampling:** with a fake sampler, verify which invocations are selected; with trace-ID hashing, the same ID must produce consistent decisions.
+4. **Quota:** use a fake clock to test token exhaustion, refills, bursts, window edges, clock anomalies, and heavy-weight events.
+5. **Concurrency:** concurrent threads acquiring tokens never exceed quota; counters are thread-safe; no deadlocks between advice and emitter/queue.
+6. **Reduction & privacy:** secrets never appear in output even on errors, objects with dangerous `toString()`, long Unicode strings, newline injection, or sensitive exception messages.
+7. **Async:** separate handle return from terminal completion; measure exactly once across success/error/cancel/timeout; telemetry callbacks never break business futures.
+8. **Overload & failure:** full queue, slow exporter, collector rejection, shutdown; verify suppressed/export-failure counts and memory bounds.
+9. **Diagnostic quality:** for rare failure cases, verify policy still leaves enough evidence for investigation and metrics are not biased by sampling.
+10. **Interception scope:** nested calls, retries, and self-calls do not create unintended duplicate or missing telemetry.
 
-Một bài kiểm tra tốt dùng fake clock, fake sink, sampler có kết quả kiểm soát được và bộ đếm độc lập. Đừng chỉ dựa trên `Thread.sleep` rồi so thứ tự log vì kết quả dễ dao động theo lịch chạy.
+A good test uses a fake clock, a fake sink, a controllable sampler, and independent counters. Avoid relying solely on `Thread.sleep` and asserting log line order, as results fluctuate with thread scheduling.
 
-## 13. Sai lầm thường gặp và cách khắc phục
+## 13. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| In toàn bộ arguments và return values bằng reflection | Rò dữ liệu, chuỗi log rất lớn | Dùng allowlist và schema an toàn; lazy serialization |
-| Sampling xong mới tăng requests_total | Metric tổng bị thiếu | Tách counter tổng khỏi nhánh log chi tiết |
-| Mỗi span tự quyết định sample độc lập | Trace đứt đoạn, khó ghép | Truyền và kế thừa sampling context ở cấp trace |
-| Dùng fixed window rồi cho rằng không bao giờ có burst | Có thể dồn burst tại ranh giới | Chọn token bucket/sliding window, khai báo burst |
-| Một limiter cho mọi loại sự kiện | Event bình thường lấn át lỗi hiếm | Quota theo mức ưu tiên/nhóm có giới hạn |
-| Ghi log đồng bộ trong monitor của advice | Tăng tail latency, nghẽn thread | Chặn tối thiểu, queue hữu hạn, emitter độc lập |
-| Coi đã enqueue là đã export | Báo sai độ tin cậy | Phân biệt accepted, exported, dropped |
-| Cắt chuỗi theo byte tùy tiện | Hỏng UTF-8, mất ngữ nghĩa | Cắt đúng ranh giới ký tự; gắn cờ truncated |
-| Bỏ lỗi telemetry mà không đo đếm | Mù quan sát ngay khi quá tải | Counter/signal dự phòng, giám sát loss |
-| Coi sampling “lấy 1%” là quota cứng | Log vẫn bùng nổ khi traffic tăng | Kết hợp limiter theo tốc độ/byte |
-| Tự ý cắt kết quả trả về của nghiệp vụ | Thay đổi hợp đồng API | Giảm **telemetry output**, giữ nguyên business result |
-| Đếm cả retry là request mới mà không ghi rõ | Error rate/success rate sai nghĩa | Tách operation và attempt với tên metric khác nhau |
+| Printing all arguments and return values via reflection | Data leaks, huge log lines | Use allowlists and safe schemas; lazy serialization |
+| Incrementing `requests_total` only after sampling | Total metrics undercounted | Separate total counters from detailed logging branch |
+| Letting each span decide sampling independently | Broken traces, hard to stitch | Propagate and inherit sampling context at trace level |
+| Using fixed window and assuming bursts never occur | Double bursts across boundaries | Choose token bucket/sliding window, declare burst limits |
+| Sharing one limiter across all event types | Routine events crowd out rare errors | Partition quotas by priority/bounded group |
+| Synchronous logging inside advice's monitor | Higher tail latency, thread contention | Minimal locking, bounded queues, independent emitter |
+| Treating enqueue as exported | Misstates reliability | Distinguish accepted, exported, and dropped |
+| Slicing strings at arbitrary byte offsets | Broken UTF-8, lost semantics | Cut on character boundaries; attach `truncated` flag |
+| Dropping telemetry errors without counting them | Blindness right during overload | Fallback counter/signal, monitor loss |
+| Treating "1% sampling" as a hard rate cap | Logs still explode during traffic spikes | Combine with rate/byte limiters |
+| Arbitrarily truncating business return values | Alters API contract | Reduce **telemetry output**, preserve business results |
+| Counting retries as new requests without distinction | Misleading error/success rates | Separate operations and attempts with distinct metric names |
 
-Ba cơ chế có quan hệ bổ sung: **sampling quyết định giữ sự kiện nào**, **rate limiting kiểm soát tốc độ hoặc ngân sách phát**, còn **output reduction tối thiểu hóa chi phí mỗi sự kiện**. Khi cài bằng Aspect, thiết kế tốt nhất đồng thời giữ đúng semantics nghiệp vụ, bảo đảm dữ liệu quan trọng không mất âm thầm, và giảm chi phí quan sát đến mức có thể kiểm chứng.
+The three mechanisms complement one another: **sampling decides which events to keep**, **rate limiting controls emission speed or budget**, and **output reduction minimizes per-event cost**. When implemented in an Aspect, the best design simultaneously preserves business semantics, prevents silent loss of critical data, and reduces observation overhead to verifiable levels.

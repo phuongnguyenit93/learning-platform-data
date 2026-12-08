@@ -1,142 +1,142 @@
-# Impersonation scope — Giới hạn phạm vi thao tác khi dùng danh nghĩa người khác
+# Impersonation scope — Limiting action scope when acting on another's behalf
 
-## 1. Impersonation không có nghĩa là sử dụng toàn bộ tài khoản đích
+## 1. Impersonation does not mean using the entire target account
 
-Trong chương **Impersonation**, một tình huống thường gặp là nhân viên hỗ trợ mở ứng dụng dưới ngữ cảnh của người dùng để điều tra sự cố. Người dùng đích cung cấp ngữ cảnh nghiệp vụ, nhưng người trực tiếp thực hiện thao tác vẫn là nhân viên hỗ trợ.
+In the **Impersonation** chapter, a common situation is a support agent opening the application in a user's context to investigate an issue. The target user provides the business context, yet the person directly performing actions remains the support agent.
 
-**Impersonation scope** là tập giới hạn xác định phiên đó được làm gì, trên dữ liệu nào, trong tenant nào, bằng kênh nào và trong điều kiện nào. Một cờ `isImpersonating = true` hoặc một trường `effectiveUserId` không biểu diễn đủ các giới hạn này.
+**Impersonation scope** is the set of constraints defining what that session may do, on which data, in which tenant, through which channels, and under what conditions. A single `isImpersonating = true` flag or an `effectiveUserId` field cannot express all of these constraints.
 
-RFC 8693 mô tả impersonation là việc một bên được nhìn nhận như chủ thể khác trong một ngữ cảnh quyền nhất định; ngữ cảnh đó có thể bị giới hạn theo phạm vi và thời gian. Điều này không đòi hỏi mọi triển khai phải cho toàn bộ quyền của tài khoản đích. [RFC 8693, mục 1.1](https://www.rfc-editor.org/rfc/rfc8693#section-1.1).
+RFC 8693 describes impersonation as one party being perceived as another principal within a given authorization context; that context can be restricted in scope and lifetime. This does not require every implementation to grant all permissions of the target account. [RFC 8693, Section 1.1](https://www.rfc-editor.org/rfc/rfc8693#section-1.1).
 
-Bài này chọn mô hình hỗ trợ có kiểm soát: các quyết định nghiệp vụ dùng ngữ cảnh người dùng đích trong phạm vi được cấp, đồng thời hệ thống giữ riêng danh tính người thực hiện để kiểm tra tư cách và audit. Đây là lựa chọn của ứng dụng, không phải khẳng định mọi giao thức impersonation đều truyền cùng một tập trường.
+This lesson chooses a controlled support model: business decisions evaluate the target user's context within the granted scope, while the system separately retains the real actor's identity for eligibility checks and auditing. This is an application design choice, not an assertion that every impersonation protocol transmits the exact same set of fields.
 
-Mục tiêu bảo mật là ngăn một phiên hỗ trợ có giới hạn trở thành đường duyệt chi, sửa giá, đổi chủ sở hữu, mở quyền hoặc lấy dữ liệu ngoài vụ việc đang xử lý.
+The security objective is to prevent a scoped support session from becoming an avenue to approve payouts, edit prices, change ownership, escalate permissions, or extract data outside the active case.
 
-### Ba khái niệm phải giữ riêng
+### Three concepts to keep separate
 
-| Khái niệm | Câu hỏi nó trả lời |
+| Concept | Question it answers |
 |---|---|
-| Real actor | Ai đang trực tiếp sử dụng chức năng hỗ trợ? |
-| Effective subject | Ứng dụng đang đánh giá ngữ cảnh người dùng nào? |
-| Impersonation session và scope | Actor được sử dụng ngữ cảnh đó đến mức nào, cho mục đích gì và đến khi nào? |
+| Real actor | Who is directly using the support feature? |
+| Effective subject | Which user context is the application evaluating? |
+| Impersonation session and scope | To what extent, for what purpose, and until when is the actor permitted to use that context? |
 
-Không ghi đè real actor bằng effective subject rồi làm mất nguồn gốc thao tác. Cũng không nhập quyền quản trị của actor vào quyền người dùng đích để tạo một tập quyền lớn hơn cả phạm vi được cấp.
+Never overwrite the real actor with the effective subject and lose action provenance. Also never merge the actor's administrative permissions with the target user's permissions to form a permission set broader than the granted scope.
 
-## 2. Ví dụ xuyên suốt: điều tra trạng thái hóa đơn
+## 2. Running example: investigating invoice statuses
 
-Hà là nhân viên hỗ trợ được phân công ticket `case-017` của tenant A. Minh là người dùng đích. Minh có quyền xem một số hóa đơn của mình trong ứng dụng.
+Ha is a support agent assigned to ticket `case-017` in tenant A. Minh is the target user. Minh has permission to view several of their invoices in the application.
 
-Hà cần kiểm tra vì sao hai hóa đơn `inv-731` và `inv-732` hiển thị trạng thái khác nhau. Hệ thống cấp một phiên với profile nghiệp vụ `INVOICE_DIAGNOSIS`:
+Ha needs to investigate why two invoices, `inv-731` and `inv-732`, display different statuses. The system issues a session with the business profile `INVOICE_DIAGNOSIS`:
 
-- Chỉ dùng ngữ cảnh Minh trong tenant A và cho ticket đã xác minh.
-- Chỉ xem hai hóa đơn được gắn với vụ việc.
-- Chỉ thực hiện `invoice.view` và `invoice.payment_status.view`.
-- Chỉ đọc các trường phục vụ chẩn đoán như số hóa đơn, số tiền, currency, trạng thái và mốc xử lý cần thiết.
-- Không sửa giá, hoàn tiền, đổi người nhận thanh toán, phê duyệt khoản chi hoặc xuất hàng loạt.
-- Không mở phiên impersonation khác, tạo API key, cấp quyền hay thay đổi thông tin xác thực.
-- Có thời hạn hữu hạn và có thể bị kết thúc hoặc thu hồi.
+- Uses Minh's context only within tenant A and for the verified ticket.
+- Views only the two invoices linked to the case.
+- Performs only `invoice.view` and `invoice.payment_status.view`.
+- Reads only diagnostic fields such as invoice number, amount, currency, status, and necessary processing timestamps.
+- Cannot edit prices, issue refunds, change payout recipients, approve disbursements, or run bulk exports.
+- Cannot open another impersonation session, create API keys, grant permissions, or alter authentication credentials.
+- Has a finite lifetime and can be ended or revoked.
 
-Các tên profile và action trong bài là mô hình minh họa, không phải tên scope chuẩn của một giao thức.
+Profile and action names in this lesson are illustrative models, not standard scope names of a specific protocol.
 
-### Các kết quả mong muốn
+### Expected outcomes
 
-| Yêu cầu trong phiên | Kết quả |
+| Request in session | Outcome |
 |---|---|
-| Xem trạng thái `inv-731` nếu Minh hiện vẫn được xem | Cho phép các trường đã được cấp |
-| Xem `inv-999`, dù Minh có quyền xem hóa đơn đó bằng phiên thường | Từ chối vì ngoài tập hóa đơn của phiên hỗ trợ |
-| Xem một hóa đơn ở tenant B | Từ chối vì ngoài tenant |
-| Gọi API hoàn tiền cho `inv-731` | Từ chối vì action không được cấp |
-| Yêu cầu thêm trường thông tin thanh toán nhạy cảm | Không trả trường ngoài phạm vi dữ liệu |
-| Tạo bản xuất toàn bộ hóa đơn của Minh | Từ chối vì khác hành động và phạm vi khối lượng |
-| Dùng quyền quản trị riêng của Hà để bỏ qua giới hạn phiên | Từ chối trong chế độ impersonation này |
+| View status of `inv-731` if Minh is still permitted to view it | Permitted for the granted fields |
+| View `inv-999`, even though Minh can view it in a normal session | Denied because it is outside the support session's invoice set |
+| View an invoice in tenant B | Denied because it is outside the tenant |
+| Call refund API for `inv-731` | Denied because the action is not granted |
+| Request additional sensitive payment fields | Do not return fields outside the data scope |
+| Generate an export of all of Minh's invoices | Denied due to different action and volume scope |
+| Use Ha's own admin permissions to bypass session limits | Denied in this impersonation mode |
 
-Nếu nhân viên hỗ trợ thật sự cần một thao tác quản trị như khôi phục truy cập, ứng dụng nên đưa nó qua hành động quản trị được cấp riêng, có guard và audit rõ. Không âm thầm biến một phiên chẩn đoán thành phiên toàn quyền.
+If a support agent truly needs an administrative operation like restoring access, the application should route it through a separately authorized admin action with clear guards and audit logs. Never silently turn a diagnostic session into a full-privilege session.
 
-## 3. Scope là nhiều chiều ràng buộc
+## 3. Scope consists of multiple constraint dimensions
 
-Chỉ có chuỗi `read` hoặc `support` thường không đủ. Phạm vi hiệu lực là một tổ hợp ràng buộc:
+A bare `read` or `support` string is usually insufficient. Effective scope is a combination of constraints:
 
-| Chiều phạm vi | Ví dụ | Lỗi khi bỏ sót |
+| Scope dimension | Example | Failure when omitted |
 |---|---|---|
-| Actor | Hà và phiên đăng nhập hỗ trợ đã được xác minh | Người khác tái sử dụng session ID hoặc credential của phiên |
-| Subject | Minh | Client thay người dùng đích giữa các request |
-| Tenant | Tenant A | Đổi tenant trong URL/header để đọc dữ liệu khác |
-| Hành động nghiệp vụ | `invoice.view` | Một endpoint cùng nhóm hóa đơn nhưng có hiệu ứng hoàn tiền |
-| Đối tượng | `inv-731`, `inv-732` | Dò ID hoặc truy cập mọi hóa đơn subject có thể xem |
-| Trường dữ liệu | Số tiền, currency, trạng thái | Trả thêm thông tin tài chính, token hoặc dữ liệu riêng tư không cần thiết |
-| Khối lượng và dạng truy cập | Xem chi tiết, không bulk export | Biến quyền xem một đối tượng thành quyền tải cả tập dữ liệu |
-| Mục đích | Ticket `case-017` | Dùng quyền hỗ trợ ngoài vụ việc được phép |
-| Thời gian và trạng thái | Phiên `ACTIVE`, chưa hết hạn | Token còn hạn nhưng phiên đã kết thúc vẫn được dùng |
-| Kênh và service | Billing API và các luồng đã được cấp | Tái sử dụng ngữ cảnh ở một service có kiểm tra yếu hơn |
-| Guard nghiệp vụ | Phiên bản, trạng thái, phê duyệt và quy tắc độc lập nếu có | Dùng impersonation để bỏ qua quy trình bình thường |
+| Actor | Ha and a verified support login session | Someone else reuses the session ID or session credentials |
+| Subject | Minh | Client swaps the target user between requests |
+| Tenant | Tenant A | Changing tenant in URL/header to read other data |
+| Business action | `invoice.view` | An endpoint in the same invoice group has a refund side effect |
+| Object | `inv-731`, `inv-732` | Guessing IDs or accessing every invoice the subject can view |
+| Data fields | Amount, currency, status | Returning extra financial details, tokens, or unnecessary private data |
+| Volume and access pattern | Detail view, no bulk export | Turning single-object view access into downloading the entire dataset |
+| Purpose | Ticket `case-017` | Using support privileges outside the authorized case |
+| Time and state | `ACTIVE` session, not expired | Token still within expiry while session has already ended |
+| Channel and service | Billing API and granted flows | Reusing context at a service with weaker checks |
+| Business guards | Version, state, approvals, and independence rules if any | Using impersonation to bypass normal workflows |
 
-Không phải mọi hệ thống đều cần một trường cấu hình riêng cho mọi hàng. Tuy nhiên, mỗi chiều có thể ảnh hưởng đến quyết định phải có quy tắc cụ thể và nơi cưỡng chế rõ ràng.
+Not every system needs a separate configuration field for every row. However, every dimension that can affect a decision must have a specific rule and clear enforcement point.
 
-### Quyền theo hành động, không chỉ theo HTTP method
+### Permission by action, not just HTTP method
 
-`GET` không tự chứng minh không có hiệu ứng nghiệp vụ. Một endpoint có thể đánh dấu đã đọc, phát thông báo hoặc tạo tài liệu khi được gọi. Ngược lại, một API tìm kiếm dùng `POST` vẫn có thể chỉ đọc.
+`GET` does not prove there are no business side effects. An endpoint can mark records read, trigger notifications, or generate documents when called. Conversely, a search API using `POST` can still be read-only.
 
-Gắn scope với hành động có ý nghĩa như `invoice.view`, `invoice.export` hoặc `refund.create`, rồi ánh xạ từng đường gọi đến hành động đó. “Cho mọi GET dưới `/billing`” không thay thế được mô hình này.
+Bind scope to meaningful actions like `invoice.view`, `invoice.export`, or `refund.create`, and map each route to its action. "Allow all GETs under `/billing`" cannot replace this model.
 
-### Phạm vi cố định và phạm vi động
+### Fixed scope vs. dynamic scope
 
-Phiên ví dụ gắn với hai invoice ID cố định. Nếu một hóa đơn mới được tạo sau đó, nó không tự được thêm vào phiên chỉ vì subject có quyền đọc.
+The example session binds to two fixed invoice IDs. If a new invoice is created later, it is not automatically added to the session just because the subject has read permission.
 
-Một profile khác có thể dùng điều kiện động như “các đơn hàng của subject trong dự án X”. Khi đó phải xác định rõ quan hệ được đánh giá tại lúc nào, ai có thể thay đổi quan hệ và phạm vi có được phép mở rộng khi dữ liệu thay đổi hay không.
+Another profile might use a dynamic condition such as "orders of the subject in project X". In that case, define clearly when the relationship is evaluated, who can modify that relationship, and whether the scope may expand as data changes.
 
-Không trộn hai ngữ nghĩa. Một danh sách hóa đơn được phê duyệt cho ticket không nên bị chuyển thành “mọi hóa đơn hiện tại và tương lai” chỉ vì backend đổi cách truy vấn.
+Do not mix the two semantics. An invoice list approved for a ticket should not turn into "all current and future invoices" simply because the backend changes its query.
 
-## 4. Tính quyền hiệu lực bằng cách thu hẹp
+## 4. Computing effective permissions by narrowing
 
-Trong mô hình mô phỏng quyền của subject có giới hạn, một quyết định được cho phép khi đồng thời đạt:
+In a model simulating restricted subject permissions, a decision is permitted when all of the following hold:
 
 ```text
 allow(real_actor, subject, session, action, object) =
-    actor đã được xác thực và còn đủ tư cách hỗ trợ ngữ cảnh này
-    AND session được cấp cho đúng actor và ngữ cảnh đăng nhập được phép
-    AND session ACTIVE, còn hạn và đúng phiên bản quyền hiện hành
-    AND subject và tenant đúng với ràng buộc của session
-    AND action thuộc tập được cấp
-    AND object thuộc phạm vi tài nguyên của session
-    AND subject hiện có quyền thực hiện action trên object
-    AND trường dữ liệu, khối lượng, service và mục đích đều phù hợp
-    AND các guard nghiệp vụ hiện hành đều đạt
+    actor is authenticated and still eligible to support this context
+    AND session was issued to the right actor and permitted login context
+    AND session is ACTIVE, not expired, and matches current permission version
+    AND subject and tenant match session bindings
+    AND action belongs to the granted set
+    AND object belongs to the session's resource scope
+    AND subject currently has permission to perform action on object
+    AND data fields, volume, service, and purpose all match
+    AND applicable business guards pass
 ```
 
-Mô hình này không lấy hợp quyền của actor và subject. Hà có quyền quản trị kỹ thuật riêng cũng không được dùng quyền đó để hoàn tiền trong phiên `INVOICE_DIAGNOSIS`.
+This model does not take the union of actor and subject permissions. Even with separate technical admin privileges, Ha must not use them to issue refunds inside an `INVOICE_DIAGNOSIS` session.
 
-Cũng không bắt buộc Hà đã có quyền trực tiếp xem hóa đơn cá nhân của Minh bằng tài khoản thường. Chính quyền sử dụng chức năng hỗ trợ có giới hạn cho phép Hà bước vào ngữ cảnh đó. Điều cần kiểm tra là tư cách sử dụng impersonation và scope được cấp, không phải buộc actor vốn đã có mọi quyền dữ liệu giống subject.
+Nor is it required that Ha already hold direct permission to view Minh's personal invoices on a regular account. Authority to use the scoped support feature is what lets Ha enter that context. What must be checked is eligibility to use impersonation and the granted scope, rather than requiring the actor to already possess all the same data permissions as the subject.
 
-### Không vượt quyền của subject trong mô hình này
+### Do not exceed subject permissions in this model
 
-Nếu Minh mất quyền đọc `inv-731`, phiên không tiếp tục đọc chỉ vì lúc tạo phiên Minh từng được phép. Kiểm tra quyền subject hiện hành phải được thực hiện theo yêu cầu nhất quán của ứng dụng.
+If Minh loses read access to `inv-731`, the session does not keep reading just because Minh was permitted at session creation time. Current subject permission checks must follow the application's consistency requirements.
 
-Nếu subject là quản trị viên, phiên hỗ trợ cũng không tự có mọi quyền quản trị. Trần scope của phiên vẫn giới hạn hành động và đối tượng.
+If the subject is an administrator, the support session still does not inherit all administrative permissions. The session's scope ceiling continues to bound actions and objects.
 
-Một ứng dụng có thể có công cụ điều tra nội bộ được phép đọc dữ liệu mà subject không xem được. Đó là một loại quyền quản trị riêng với chính sách khác, không nên được ngụy trang như mô phỏng quyền của subject trong bài này.
+An application may have internal investigation tools permitted to read data the subject cannot view. That is a separate type of administrative privilege with a different policy, and should not be disguised as simulating the subject's permissions in this lesson.
 
-### Mặc định từ chối và kiểm tra mọi đường gọi
+### Default deny and verify every call path
 
-Nếu action, loại đối tượng hoặc trường dữ liệu chưa được cấp rõ, từ chối hoặc không trả dữ liệu đó theo hợp đồng. OWASP khuyến nghị mặc định từ chối và kiểm tra quyền ở mọi request, bao gồm các nguồn gọi khác nhau; điều này đặc biệt quan trọng khi một ngữ cảnh impersonation có nhiều đường truy cập. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#validate-the-permissions-on-every-request).
+If an action, object type, or data field has not been explicitly granted, deny or omit that data per contract. OWASP recommends denying by default and validating permissions on every request, across all invocation paths; this is especially critical when an impersonation context has multiple entry points. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#validate-the-permissions-on-every-request).
 
-Ẩn nút trên giao diện chỉ giúp người vận hành hiểu giới hạn; server vẫn phải chặn khi action bị gọi trực tiếp.
+Hiding buttons in the UI only helps operators understand boundaries; the server must still block direct calls to the action.
 
-## 5. Cấp phiên với trần quyền rõ ràng
+## 5. Issuing sessions with a clear permission ceiling
 
-Việc được phép bắt đầu impersonation không đồng nghĩa được tự chọn scope không giới hạn. Luồng tạo phiên phải kiểm tra actor được hỗ trợ tenant và subject nào, cho mục đích nào, trong phạm vi phê duyệt nào.
+Being allowed to initiate impersonation does not mean freely choosing an unbounded scope. The session creation flow must verify which tenants and subjects the actor may support, for what purpose, and within what approved bounds.
 
-Một quy trình minh họa:
+An illustrative workflow:
 
-1. Xác thực actor, kiểm tra trạng thái tài khoản và mức xác thực tăng cường nếu policy yêu cầu.
-2. Xác minh actor được phân công hoặc có thẩm quyền trên ticket và tenant đích.
-3. Xác minh subject, các tài nguyên liên quan và các điều kiện như chấp thuận hoặc phê duyệt nếu quy trình yêu cầu.
-4. Đối chiếu scope yêu cầu với profile được phép, trần quyền của actor và các giới hạn nghiệp vụ.
-5. Lưu phiên cùng các ràng buộc, phiên bản, thời hạn và bằng chứng quyết định.
-6. Phát ngữ cảnh truy cập có thể xác minh và không làm mất real actor.
+1. Authenticate the actor, check account status, and verify step-up authentication if required by policy.
+2. Verify the actor is assigned or authorized for the target ticket and tenant.
+3. Verify the subject, related resources, and prerequisites like consent or approval if required by the workflow.
+4. Compare requested scope against permitted profiles, the actor's permission ceiling, and business constraints.
+5. Persist the session with bindings, version, expiration, and decision evidence.
+6. Issue a verifiable access context that preserves the real actor.
 
-Các điều kiện về chấp thuận, người duyệt hoặc xác thực tăng cường là lựa chọn chính sách theo loại hệ thống, không phải yêu cầu giống nhau cho mọi phiên.
+Requirements around consent, approvers, or step-up authentication are policy choices depending on system type, not identical across all sessions.
 
-### Dữ liệu phiên minh họa
+### Illustrative session data
 
 ```json
 {
@@ -162,23 +162,23 @@ Các điều kiện về chấp thuận, người duyệt hoặc xác thực tă
 }
 ```
 
-Đây là cấu trúc nghiệp vụ phía server, không phải một định dạng token chuẩn. Định danh phiên không tự tạo quyền; request vẫn phải chứng minh được ngữ cảnh truy cập đúng actor và phiên.
+This is a server-side business structure, not a standard token format. A session identifier does not confer permission on its own; requests must still prove an access context matching the actor and session.
 
-`operator_login_session_id` minh họa một cách gắn phiên hỗ trợ với phiên đăng nhập người vận hành. Nếu cho phép sử dụng qua nhiều phiên đăng nhập hoặc thiết bị, phải thiết kế quy tắc đó rõ ràng thay vì bỏ qua việc ràng buộc.
+`operator_login_session_id` illustrates one way to bind a support session to an operator's login session. If usage across multiple login sessions or devices is allowed, design that rule explicitly rather than omitting the binding.
 
-### Không tự nới scope khi cấu hình thay đổi
+### Do not silently widen scope when configuration changes
 
-Giữ trần quyền đã được cấp và các bằng chứng phê duyệt tương ứng. Policy hiện hành có thể siết chặt quyền sử dụng; việc cập nhật một profile dùng chung không nên tự mở rộng mọi phiên cũ.
+Preserve the granted permission ceiling and corresponding approval evidence. Current policy may tighten usage; updating a shared profile must not automatically widen existing sessions.
 
-Muốn thêm action hoàn tiền, mở thêm tài nguyên hoặc đổi subject/tenant, cần một quyết định cấp quyền mới với các điều kiện phù hợp. Có thể là phiên mới hoặc cơ chế mở rộng có phiên bản và phê duyệt riêng, nhưng credential cũ không được tự hưởng phần mở rộng.
+To add a refund action, add more resources, or change subject/tenant, a new authorization decision with appropriate prerequisites is required. This can be a new session or a separately versioned and approved expansion mechanism, but old credentials must not automatically inherit the expansion.
 
-Thiếu `resource_ids` không được tự hiểu là mọi tài nguyên. Thiếu `allowed_actions` không được trở thành chế độ toàn quyền. Tên profile không nhận diện được phải được xử lý như cấu hình không hợp lệ, không rơi về một profile rộng hơn.
+Missing `resource_ids` must never default to all resources. Missing `allowed_actions` must never turn into full-access mode. An unrecognized profile name must be handled as an invalid configuration rather than falling back to a broader profile.
 
-## 6. Giới hạn đối tượng và trường dữ liệu ở lớp truy cập
+## 6. Enforcing object and field limits at the data access layer
 
-Quyền `invoice.view` chỉ xác định loại hành động. Nó chưa trả lời hóa đơn nào và trường nào được đọc.
+The `invoice.view` permission only defines the action type. It does not answer which invoices and which fields may be read.
 
-Với mô hình đơn giản mà mỗi hóa đơn có một `owner_user_id`, truy vấn có thể gắn đồng thời tenant, subject và tập tài nguyên phiên:
+In a simple model where each invoice has a single `owner_user_id`, queries can join tenant, subject, and session resource set simultaneously:
 
 ```sql
 SELECT i.id, i.currency, i.total_amount, i.status
@@ -192,123 +192,123 @@ WHERE s.session_id = :verified_session_id
   AND i.id = :requested_invoice_id;
 ```
 
-Các giá trị `verified_session_id`, `bound_tenant_id` và `bound_subject_id` lấy từ ngữ cảnh server đã xác minh, không lấy độc lập từ các trường client tùy ý gửi. Bảng scope cần ràng buộc tenant/đối tượng phù hợp và không được người dùng tự thêm hàng.
+`verified_session_id`, `bound_tenant_id`, and `bound_subject_id` come from the verified server context, never independently from arbitrary client-submitted fields. The scope table needs appropriate tenant/object constraints and must not be user-writable.
 
-Truy vấn minh họa giả định quyền đọc subject dựa vào quan hệ sở hữu trực tiếp. Nếu ứng dụng dùng thành viên dự án, chia sẻ hóa đơn hoặc quyền theo nhóm, phải thay bằng điều kiện truy cập thực tế, không coi `owner_user_id` là giải pháp chung.
+The illustrative query assumes subject read permission is based on direct ownership. If the application uses project membership, invoice sharing, or group permissions, replace it with the actual access condition rather than treating `owner_user_id` as a universal solution.
 
-### Không chỉ lọc sau khi đã truy xuất toàn bộ
+### Do not filter only after retrieving everything
 
-Lấy toàn bộ hóa đơn của tenant rồi lọc một phần ở giao diện có thể làm lộ dữ liệu qua response, tổng số bản ghi, phân trang, cache hoặc log. Cần áp dụng cùng phạm vi cho truy vấn danh sách, truy vấn count, tổng hợp và tải tệp liên quan.
+Fetching all invoices of a tenant and filtering partially in the UI can leak data through responses, total counts, pagination, caches, or logs. Apply the exact same scope to list queries, count queries, aggregations, and related file downloads.
 
-Nếu một API batch nhận nhiều ID, xác định rõ chính sách với phần tử ngoài scope: từ chối toàn bộ hoặc trả kết quả đã phân quyền theo từng phần tử. Không để phần tử đầu hợp lệ làm cả batch được cho phép.
+If a batch API accepts multiple IDs, define an explicit policy for out-of-scope items: reject the whole batch or return per-item authorized results. Never let a valid first item cause the entire batch to be allowed.
 
-### Projection và che dữ liệu
+### Projection and data masking
 
-Không serialize entity đầy đủ rồi hy vọng frontend không hiển thị trường nhạy cảm. Tạo response projection theo field profile đã được cấp. Một trường không được phép không được xuất hiện trong JSON, tệp tải về hoặc lỗi trả về.
+Do not serialize a full entity and hope the frontend hides sensitive fields. Build response projections according to the granted field profile. Disallowed fields must never appear in JSON, downloaded files, or error payloads.
 
-Che một phần dữ liệu không tự thay thế quyền đọc. Ví dụ, số tiền và tên người thụ hưởng dù không phải credential vẫn có thể ngoài phạm vi vụ việc. Trường dữ liệu mới thêm vào entity không được tự chảy vào profile chẩn đoán chỉ vì serializer dùng mặc định.
+Masking partial data does not substitute for read authorization. For instance, amounts and beneficiary names, though not credentials, may still fall outside the case's scope. Newly added fields on an entity must not automatically flow into a diagnostic profile simply because a serializer uses defaults.
 
-Không sửa dữ liệu gốc để tạo chế độ xem hạn chế. Field profile là chính sách trình bày kết quả được phép, không phải thao tác xóa hoặc thay giá trị của hóa đơn.
+Never mutate underlying source data to create a restricted view. A field profile is a presentation policy for permitted results, not an operation to erase or alter invoice values.
 
-## 7. Scope không bỏ qua state machine và quy tắc nghiệp vụ
+## 7. Scope does not bypass state machines and business rules
 
-Phiên `INVOICE_DIAGNOSIS` trong ví dụ không được ghi dữ liệu. Nếu một quy trình hỗ trợ khác cho phép ghi, phải cấp từng hành động cụ thể và kiểm soát cả trường được sửa lẫn trạng thái cho phép.
+The `INVOICE_DIAGNOSIS` session in the example cannot write data. If another support flow permits writes, grant each specific action and constrain both the editable fields and permitted states.
 
-Giả sử có một profile riêng `ORDER_NOTE_ASSIST` chỉ cho cập nhật ghi chú giao hàng của một đơn ở trạng thái cho phép. Quyền đó không bao gồm đổi địa chỉ nhận, số lượng, giá, người thụ hưởng hoặc trạng thái thanh toán.
+Suppose a separate profile `ORDER_NOTE_ASSIST` allows only updating the delivery note of an order in an eligible state. That permission does not include changing the shipping address, quantity, price, beneficiary, or payment status.
 
-| Lớp kiểm tra | Câu hỏi cần trả lời |
+| Check layer | Question to answer |
 |---|---|
-| Action scope | Phiên có được thực hiện `order.delivery_note.update` không? |
-| Object scope | Có đúng đơn đã được cấp không, trong tenant và ngữ cảnh subject nào? |
-| Field scope | Request chỉ được sửa `delivery_note`, hay đang chèn cả `price`/`owner_id`? |
-| State machine | Đơn còn ở trạng thái được sửa ghi chú không? |
-| Object version | Nội dung hiện tại có còn khớp phiên bản người thao tác đã xem không? |
-| Guard khác | Có yêu cầu phê duyệt, giới hạn độ dài hoặc điều kiện liên quan không? |
+| Action scope | Is the session allowed to perform `order.delivery_note.update`? |
+| Object scope | Is it the granted order, under which tenant and subject context? |
+| Field scope | Is the request editing only `delivery_note`, or injecting `price`/`owner_id` too? |
+| State machine | Is the order still in a state where delivery notes may be edited? |
+| Object version | Does the current content match the version the operator viewed? |
+| Other guards | Are approvals, length limits, or related conditions required? |
 
-Không bind một request hỗ trợ vào entity đầy đủ rồi lưu tất cả trường. Dùng DTO hoặc lệnh nghiệp vụ chỉ nhận những thuộc tính được sửa và từ chối trường không hợp lệ theo hợp đồng API.
+Never bind a support request into a full entity and save all fields. Use DTOs or business commands accepting only editable attributes and reject invalid fields per API contract.
 
-### Đặt kiểm tra trong phạm vi nhất quán với thay đổi
+### Place checks within a consistency boundary with mutations
 
-Một lần kiểm tra session và scope trước khi chờ khóa không đủ nếu session có thể kết thúc hoặc đối tượng có thể đổi trạng thái trong lúc chờ. Luồng ghi cần bảo vệ cổng quyền và đối tượng bằng transaction, khóa hoặc phiên bản có điều kiện phù hợp.
+Checking session and scope once before waiting on locks is insufficient if the session can end or the object can change state while waiting. Write flows must protect the authorization gate and the object using appropriate transactions, locks, or conditional versioning.
 
 ```text
 BEGIN
-  Giành quyền xử lý session/cổng quyền và đối tượng theo thứ tự thống nhất.
-  Đọc thời gian quyết định mới sau các bước chờ cần thiết.
-  Kiểm tra actor, subject, session, action, object, field và guard hiện hành.
-  Cập nhật đúng các trường đã được phép trên đúng phiên bản.
-  Ghi kết quả idempotency, audit và outbox nếu có.
+  Acquire processing control of session/authorization gate and object in a consistent order.
+  Read fresh decision time after necessary waiting steps.
+  Verify current actor, subject, session, action, object, field, and guards.
+  Update only permitted fields on the exact version.
+  Record idempotency result, audit, and outbox if applicable.
 COMMIT
 ```
 
-Nếu session, quyền subject hoặc trạng thái liên quan nằm ở hệ thống khác, transaction cục bộ không tự đồng bộ chúng. Cần cơ chế về phiên bản quyền, độ mới, điểm quyết định và hành vi khi không đủ tin cậy theo hợp đồng của ứng dụng.
+If the session, subject permissions, or related state live in another system, a local transaction does not automatically synchronize them. A contract covering permission versions, freshness, decision points, and behavior under insufficient trust is required per the application's guarantees.
 
-### Không biến hỗ trợ thành cách vượt phân tách nhiệm vụ
+### Do not turn support into a separation-of-duties bypass
 
-Nếu actor đã tạo đề nghị trong vai trò khác, đổi effective subject không được tự làm actor trở thành người duyệt độc lập. Quy tắc chống tự duyệt hoặc yêu cầu hai người phải xét những danh tính và nguồn thẩm quyền mà nghiệp vụ thực sự quan tâm.
+If an actor created a proposal in another role, switching the effective subject must not turn that actor into an independent approver. Self-approval prohibitions or two-person rules must inspect the identities and authority sources the business genuinely cares about.
 
-Trong mô hình của bài, một phiên chẩn đoán không được tạo approval. Với quy trình khác, nếu cho phép một hành động cần xác nhận cá nhân của khách hàng, phải xác định loại xác nhận nào có thể do người hỗ trợ thực hiện. Một lần bấm dưới impersonation không mặc nhiên là bằng chứng khách hàng đã tự xác nhận.
+In this lesson's model, a diagnostic session cannot produce approvals. In another flow, if an action requiring the customer's personal confirmation is permitted, specify which confirmations a support agent may perform. A click under impersonation is not automatically proof of the customer's self-confirmation.
 
-### Idempotency không mở thêm quyền
+### Idempotency does not expand permissions
 
-Với hành động ghi được phép, nhận diện ý định bằng phạm vi phù hợp, chẳng hạn actor, session, action và key; dấu vân tay còn phải gắn object cùng nội dung yêu cầu. Cùng key nhưng khác subject, đối tượng hoặc lệnh không được âm thầm dùng lại kết quả.
+For authorized write actions, identify intent with an appropriate scope, such as actor, session, action, and key; the fingerprint must also bind the object and request contents. Same key with a different subject, object, or command must not silently reuse a result.
 
-Nếu thao tác đã commit, retry không được lặp hiệu ứng. Sau khi session kết thúc, việc đọc lại kết quả lịch sử cần một chính sách quyền đọc hiện tại; key cũ không cho thực hiện ý định chưa từng được chấp nhận hoặc kéo dài session.
+If the operation already committed, retries must not repeat effects. After the session ends, re-reading historical results requires a current read-permission policy; old keys do not allow executing previously unaccepted intents or extending the session.
 
-## 8. Giữ scope qua mọi kênh và ranh giới service
+## 8. Preserving scope across all channels and service boundaries
 
-Scope chỉ có hiệu lực khi các nơi tạo kết quả hoặc áp dụng hiệu ứng đều hiểu và cưỡng chế nó. Controller web được kiểm tra đúng nhưng GraphQL, API mobile hoặc worker bỏ qua ngữ cảnh vẫn tạo đường vượt quyền.
+Scope is only effective when every component producing results or applying effects understands and enforces it. Properly checking a web controller while GraphQL, mobile APIs, or workers ignore context still leaves a privilege-bypass path.
 
-### Ngữ cảnh phải được xác minh, không chỉ được truyền
+### Context must be verified, not merely forwarded
 
-Ngữ cảnh nội bộ có thể chứa session ID, real actor, effective subject, tenant, scope version, mục đích và service đích. Các trường đó phải đến từ cơ chế tin cậy đã được kiểm tra; một header `X-Impersonated-User` do internet gửi không đủ.
+Internal context may contain session ID, real actor, effective subject, tenant, scope version, purpose, and target service. Those fields must come from a verified trusted mechanism; an `X-Impersonated-User` header sent from the internet is insufficient.
 
-Ở biên hệ thống, xử lý header do client tự khai và chỉ tạo ngữ cảnh nội bộ sau xác thực. Service phía sau phải xác minh bên gọi và ngữ cảnh phù hợp với chính nó; không mặc nhiên tin mọi request đi từ mạng nội bộ.
+At the system edge, sanitize client-supplied headers and build internal context only after authentication. Downstream services must verify the caller and ensure the context fits their own expectations; never implicitly trust every request coming from an internal network.
 
-Credential dùng trong impersonation không được trở thành credential toàn quyền thông thường của subject khi chuyển sang service sau. Nếu service sau không thể cưỡng chế các ràng buộc cần thiết, không chuyển dữ liệu hoặc cho phép hành động đó qua service ấy chỉ để quy trình chạy được.
+Credentials used during impersonation must not become the subject's ordinary full-access credentials when passed to downstream services. If a downstream service cannot enforce necessary constraints, do not forward data or permit that action through it just to make the workflow run.
 
 ```mermaid
 flowchart LR
-    A[Actor đã xác thực] --> B[Resolver xác minh phiên hỗ trợ]
-    B --> C[Kiểm tra scope và quyền subject]
-    C --> D[Service nghiệp vụ cưỡng chế đối tượng và guard]
-    D --> E[Projection dữ liệu được phép]
-    D --> F[Audit giữ actor và subject]
+    A[Authenticated actor] --> B[Resolver verifies support session]
+    B --> C[Check scope and subject permissions]
+    C --> D[Business service enforces object and guards]
+    D --> E[Permitted data projection]
+    D --> F[Audit preserves actor and subject]
 ```
 
-Sơ đồ là cấu trúc trách nhiệm, không yêu cầu mỗi ô phải là một service độc lập.
+The diagram shows a responsibility structure, not a requirement that every box be an independent service.
 
-### Không rơi về phiên thường khi thiếu ngữ cảnh
+### Do not fall back to a normal session when context is missing
 
-Nếu request đang dùng credential hoặc phiên impersonation nhưng thiếu scope, không tìm thấy session, sai version hoặc không xác minh được subject, phải xử lý lỗi theo policy. Không rơi về kiểm tra quyền quản trị của actor hoặc quyền đầy đủ của subject như một nhánh dự phòng.
+If a request uses an impersonation credential or session but lacks scope, cannot find the session, mismatches version, or cannot verify the subject, handle it as an error per policy. Never fall back to checking the actor's admin permissions or the subject's full permissions as a fallback branch.
 
-Đặc biệt, không cho một request chọn real actor của phiên A, subject của phiên B và scope của phiên C. Các ràng buộc phải cùng thuộc một ngữ cảnh đã được cấp và được đối chiếu nhất quán.
+In particular, never allow one request to pick the real actor from session A, the subject from session B, and the scope from session C. Bindings must belong to the same issued context and be verified consistently.
 
-### Những đường truy cập dễ bị bỏ sót
+### Access paths easily overlooked
 
-| Kênh hoặc cơ chế | Điều phải giữ |
+| Channel or mechanism | What must hold |
 |---|---|
-| REST, GraphQL, mobile API | Cùng ngữ nghĩa action/object/field dù cấu trúc request khác nhau |
-| API batch và resolver lồng nhau | Quyền trên từng đối tượng và từng phần dữ liệu |
-| WebSocket hoặc stream | Scope lúc bắt đầu và điều kiện tiếp tục theo hợp đồng, kể cả khi phiên kết thúc |
-| Tệp đính kèm và URL tải | Quyền trên tệp liên quan, thời hạn và khả năng sử dụng sau khi kết thúc phiên |
-| Export hoặc báo cáo nền | Scope lúc tiếp nhận, lúc xử lý và lúc tải kết quả theo chính sách |
-| Notification hoặc callback | Không phát sinh hành động ngoài phạm vi chỉ vì một bước đọc đã gọi chúng |
-| Cache | Kết quả không bị dùng lại cho ngữ cảnh rộng/hẹp khác một cách sai quyền |
+| REST, GraphQL, mobile API | Identical action/object/field semantics despite different request shapes |
+| Batch APIs and nested resolvers | Authorization on every object and every data fragment |
+| WebSocket or stream | Initial scope and continuation rules per contract, even when session ends |
+| Attachments and download URLs | Permissions on related files, expiration, and usability after session ends |
+| Background exports or reports | Scope at intake, during processing, and at result download per policy |
+| Notifications or callbacks | Must not trigger out-of-scope actions simply because a read step invoked them |
+| Cache | Results must not be reused across broader/narrower contexts with wrong permissions |
 
-### Cache và đường dẫn tải là kết quả có thể mang quyền
+### Caches and download links carry authorization risk
 
-Không cache một response đầy đủ của subject rồi trả nó cho phiên chỉ được xem projection hẹp. Cache key hoặc quy trình tạo projection phải xét các yếu tố quyết định phạm vi: tenant, subject, object, field profile và phiên bản policy liên quan.
+Do not cache a subject's full response and serve it to a session limited to a narrow projection. Cache keys or projection pipelines must consider scope-determining factors: tenant, subject, object, field profile, and relevant policy version.
 
-Cache quyết định cho phép còn phụ thuộc trạng thái phiên, quyền subject và các dữ kiện động. Thời hạn cache phải phù hợp hợp đồng thu hồi hoặc kết thúc; không phục vụ quyền cũ vô thời hạn khi nguồn kiểm tra lỗi.
+Permission-decision caches also depend on session state, subject permissions, and dynamic facts. Cache TTLs must match revocation or termination contracts; never serve stale permissions indefinitely when the verification source errors out.
 
-Một URL tải đã được phát có thể tiếp tục dùng độc lập sau khi session kết thúc nếu bên phục vụ tệp chỉ kiểm tra chữ ký và hạn URL. Nếu policy cần chặn ngay tại lúc tải, dùng đường tải có kiểm tra hiện hành hoặc cơ chế thu hồi tương ứng. Việc xóa nút tải không vô hiệu hóa URL đã được sao chép.
+An issued download URL can continue working independently after a session ends if the file server checks only URL signature and expiration. If policy requires blocking immediately upon download, use a download route that checks current status or an appropriate revocation mechanism. Removing the download button does not invalidate a copied URL.
 
-## 9. Phác thảo kiểm tra tập trung trong Java
+## 9. Centralized check sketch in Java
 
-Tách real actor, session và subject thành các thành phần có kiểu rõ giúp giảm lỗi dùng nhầm user ID. Ngữ cảnh xác minh không nên được tạo bằng cách deserialize trực tiếp body request.
+Separating real actor, session, and subject into strongly typed components reduces user-ID mixup errors. Verified context should not be constructed by directly deserializing request bodies.
 
-Phác thảo sau đọc hóa đơn trong profile chẩn đoán; các lớp và repository là giao diện minh họa:
+The following sketch reads an invoice under the diagnostic profile; classes and repositories are illustrative interfaces:
 
 ```java
 @Transactional
@@ -349,155 +349,155 @@ public InvoiceDiagnosticView viewInvoice(
 }
 ```
 
-`lockForActor` minh họa một cổng đồng bộ với thay đổi trạng thái phiên. Nó không tự bảo vệ mọi quyền subject hoặc quan hệ mục đích nằm ở bảng/hệ thống khác. Triển khai phải bảo đảm các dữ kiện cần nhất quán được đọc, khóa hoặc đối chiếu phiên bản theo cùng hợp đồng quyết định.
+`lockForActor` illustrates a synchronization gate with session state changes. It does not automatically protect subject permissions or purpose relationships stored in other tables or systems. Implementations must ensure facts requiring consistency are read, locked, or version-checked under the same decision contract.
 
-`findVisibleInImpersonationScope` phải thực sự áp dụng tenant và tập đối tượng phiên, không chỉ tìm theo invoice ID rồi tin tên phương thức. `project` phải chỉ xuất các trường được phép, không trả entity đầy đủ trong một wrapper.
+`findVisibleInImpersonationScope` must genuinely enforce tenant and session object sets, not merely search by invoice ID and trust the method name. `project` must output only allowed fields, never returning a full entity inside a wrapper.
 
-Mốc thời gian được lấy sau các bước có thể chờ trước điểm quyết định. Nếu còn bước chờ quan trọng sau đó, cần xem lại vị trí đo thời gian và ngữ nghĩa session còn hiệu lực. Nguồn giờ phải đáp ứng chính sách tin cậy của ứng dụng.
+The timestamp is captured after steps that might wait before the decision point. If significant waits remain afterward, revisit timestamp placement and live-session semantics. The clock source must meet the application's trust policy.
 
-### Kiểm toán trước khi tiết lộ dữ liệu
+### Auditing before disclosing data
 
-Nếu loại truy cập này bắt buộc có audit bền vững, chỉ trả nội dung cho client sau khi đường ghi bắt buộc thành công theo thiết kế. Một transaction bọc service có thể hỗ trợ ghi cùng kết quả cục bộ, nhưng phải kiểm tra thời điểm response thực sự được gửi.
+If this access type mandates durable auditing, return content to the client only after the required write path succeeds per design. A service-wrapping transaction can assist local co-writes, but check when the response is actually flushed.
 
-Không bắt đầu stream dữ liệu nhạy cảm trước rồi hy vọng ghi audit cuối stream sẽ luôn thành công. Với stream dài, cần thiết kế riêng các mốc chấp nhận, kiểm tra tiếp tục và ghi nhận phần dữ liệu đã phục vụ.
+Do not start streaming sensitive data first and hope writing an audit entry at the end of the stream always succeeds. For long streams, explicitly design acceptance checkpoints, continuation checks, and recording of served portions.
 
-## 10. Vòng đời phiên và phạm vi khi chính sách thay đổi
+## 10. Session lifecycle and scope when policy changes
 
-Một vòng đời đơn giản có thể gồm `REQUESTED`, `ACTIVE`, `ENDED`, `REVOKED` và `EXPIRED`. Có cần trạng thái chờ duyệt hay không tùy loại phiên và chính sách.
+A simple lifecycle may include `REQUESTED`, `ACTIVE`, `ENDED`, `REVOKED`, and `EXPIRED`. Whether pending-approval states are needed depends on session type and policy.
 
-Các ràng buộc quan trọng:
+Key constraints:
 
-- Actor, subject, tenant và trần scope được gắn rõ tại lúc cấp.
-- Mở rộng scope hoặc đổi subject/tenant cần quyết định mới, không sửa âm thầm một phiên đang dùng.
-- Siết scope phải tạo version mới hoặc cơ chế vô hiệu hóa ngữ cảnh cũ phù hợp.
-- Phiên kết thúc không tự hoạt động lại do retry hoặc một sự kiện `ACTIVE` cũ đến muộn.
-- Không tự gia hạn thời gian chỉ vì có hoạt động hoặc token được làm mới, trừ khi policy cho phép gia hạn rõ ràng.
+- Actor, subject, tenant, and scope ceiling are explicitly bound at issuance.
+- Expanding scope or switching subject/tenant requires a new decision, never silently mutating an active session.
+- Tightening scope must create a new version or an appropriate mechanism to invalidate stale contexts.
+- Ended sessions must not reactivate from retries or a stale `ACTIVE` event arriving late.
+- Do not auto-extend duration merely because of activity or token refresh, unless policy explicitly permits renewal.
 
-Với quyền subject hoặc tư cách actor thay đổi, kiểm tra hiện hành có thể giảm quyền sử dụng so với trần lúc cấp. Nó không nên mở thêm action đã bị loại khỏi phiên cũ.
+When subject permissions or actor eligibility change, current checks can reduce usable rights below the ceiling set at issuance. They should not unlock actions that were excluded from the original session.
 
-### Kết thúc phiên và quay lại ngữ cảnh actor
+### Ending the session and returning to actor context
 
-Khi thoát impersonation, ứng dụng quay về ngữ cảnh người vận hành đã được xác minh, đồng thời ngừng dùng ngữ cảnh subject. Không lấy một user ID tùy ý từ client để xác định tài khoản sẽ được khôi phục.
+Upon exiting impersonation, the application returns to the verified operator context while stopping use of the subject context. Never take an arbitrary user ID from the client to identify the account to restore.
 
-Nhiều tab cần có ngữ nghĩa rõ: phiên nào đang dùng subject nào, thao tác thoát áp dụng cho phiên nào và credential cũ còn được xử lý ra sao. Tránh một biến toàn cục làm tab đang xem tenant A vô tình gửi request dưới subject của tenant B.
+Multiple tabs require clear semantics: which session uses which subject, which session an exit action applies to, and how old credentials are handled. Avoid a global variable causing a tab viewing tenant A to accidentally send requests under a subject from tenant B.
 
-Giao diện nên hiển thị actor đang ở chế độ hỗ trợ, subject/tenant hiện tại, phạm vi chính và cách kết thúc. Đây là cách giảm nhầm lẫn vận hành; các kiểm tra server vẫn là nơi cưỡng chế.
+The UI should display that the actor is in support mode, the current subject/tenant, primary scope, and how to exit. This reduces operational confusion; server checks remain the enforcement layer.
 
-### Không mở phiên lồng nhau theo mặc định
+### Disallow nested sessions by default
 
-Trong profile ví dụ, mọi hành động tạo impersonation mới bị cấm. Nếu subject là quản trị viên, không cho dùng chức năng “view as” của subject để chuyển tiếp sang một người khác và thoát khỏi scope ban đầu.
+In the example profile, all actions creating new impersonation are prohibited. If the subject is an administrator, do not allow using the subject's "view as" feature to pivot to another user and break out of the initial scope.
 
-Nếu một sản phẩm thật sự hỗ trợ chuỗi như vậy, cần chính sách riêng cho chuỗi actor, trần quyền ở từng bước, độ sâu và truy nguyên. Không nên để việc đặt lại `effectiveUserId` làm biến mất actor gốc hoặc phạm vi đã được cấp.
+If a product genuinely supports such chaining, a dedicated policy is needed for the actor chain, per-step permission ceilings, depth limits, and traceability. Resetting `effectiveUserId` must never erase the original actor or granted scope.
 
-### Hiệu lực của thu hồi phải được nói đúng
+### Revocation guarantees must be stated accurately
 
-Kết thúc session tại nguồn không tự đóng mọi stream, hủy mọi job hoặc vô hiệu hóa mọi URL đã phát. Chọn ranh giới cần cưỡng chế và bảo đảm các bên liên quan áp dụng nó.
+Ending a session at the source does not automatically close every stream, cancel every job, or invalidate every issued URL. Choose the boundaries to enforce and ensure participating components uphold them.
 
-Nếu chỉ cam kết chặn quyết định mới, mô tả đúng điều đó. Nếu cam kết chặn cả tải tệp hoặc hiệu ứng đang chờ, cần kiểm tra tại các ranh giới đó. Một version trong token không có tác dụng thu hồi nếu bên thực thi chỉ so với một bản cache cũ.
+If the guarantee is only blocking new decisions, state that accurately. If the guarantee covers blocking file downloads or pending effects as well, checks are needed at those boundaries. A version inside a token provides no revocation effect if the enforcer compares it only against a stale cache.
 
-## 11. Audit phục vụ chứng minh phạm vi đã dùng
+## 11. Auditing to prove the scope used
 
-Audit phải giữ được cả actor và subject. Dòng “Minh đã xem hóa đơn” không đủ nếu thực tế Hà đang thao tác qua phiên hỗ trợ.
+Audit logs must retain both actor and subject. A line reading "Minh viewed invoice" is insufficient if Ha was actually operating through a support session.
 
-Các dữ kiện hữu ích gồm:
+Useful facts include:
 
-- Session ID, real actor, ngữ cảnh đăng nhập người vận hành và effective subject.
-- Tenant, ticket hoặc purpose reference đã xác minh.
-- Action, loại đối tượng, object ID, scope version và policy version.
-- Field profile hoặc loại projection đã trả, không nhất thiết sao chép toàn bộ dữ liệu được xem.
-- Thời điểm quyết định, trạng thái phiên và kết quả cho phép/từ chối.
-- Operation ID cùng version đối tượng khi có thay đổi nghiệp vụ.
-- Lý do kết thúc, thu hồi hoặc thay đổi phạm vi và actor có thẩm quyền thực hiện.
+- Session ID, real actor, operator login context, and effective subject.
+- Verified tenant, ticket, or purpose reference.
+- Action, object type, object ID, scope version, and policy version.
+- Field profile or projection type returned, without necessarily copying all viewed data.
+- Decision timestamp, session state, and allow/deny outcome.
+- Operation ID along with object version when business mutations occur.
+- Reason for termination, revocation, or scope change, and the authorized actor who performed it.
 
-Phân biệt request đã được nhận với dữ liệu đã được phục vụ hoặc thay đổi đã commit. Một lời gọi bị từ chối không được ghi thành khách hàng đã thực hiện thành công thao tác đó.
+Distinguish requests received from data served or changes committed. A denied call must never be recorded as the customer successfully performing that operation.
 
-Không đưa thao tác hỗ trợ vào dữ liệu xác nhận cá nhân của subject như thể subject tự bấm duyệt hoặc tự chấp thuận. Khi nghiệp vụ cần các bằng chứng ấy, phải giữ loại actor và nguồn xác nhận riêng.
+Do not place support actions into the subject's personal confirmation history as if the subject clicked approve or consented themselves. When business logic requires such evidence, maintain separate actor types and confirmation sources.
 
-### Tín hiệu cần điều tra
+### Signals to investigate
 
-| Tín hiệu | Khả năng cần kiểm tra |
+| Signal | Possibility to inspect |
 |---|---|
-| Nhiều request đổi invoice ID ngoài danh sách của phiên | Dò đối tượng hoặc cấu hình scope sai |
-| Phiên chẩn đoán gọi endpoint refund hoặc cấp quyền | Cố mở rộng action hoặc client gắn sai chế độ |
-| Một actor chuyển qua nhiều subject/tenant không gắn ticket phù hợp | Lạm dụng chức năng hỗ trợ hoặc sai quy trình cấp phiên |
-| Dữ liệu trả về nhiều hơn field profile | Projection hoặc cache làm lộ trường ngoài phạm vi |
-| Request vẫn có hiệu ứng mới sau kết thúc theo hợp đồng | Đường gọi bỏ sót kiểm tra hoặc thông tin quyền cũ |
-| Có bản xuất lớn từ profile chỉ xem chi tiết | Một đường truy cập hàng loạt chưa được kiểm soát |
+| Multiple requests changing invoice IDs outside the session list | Object enumeration or misconfigured scope |
+| Diagnostic session calling refund or role-grant endpoints | Attempted action escalation or client applying wrong mode |
+| One actor switching across many subjects/tenants without matching tickets | Support feature abuse or flawed session issuance workflow |
+| Returned data exceeds field profile | Projection or cache leaking out-of-scope fields |
+| Requests still producing new effects after termination per contract | Call path missing checks or stale authorization info |
+| Large exports originating from a detail-view-only profile | Uncontrolled bulk access path |
 
-Các tín hiệu là đầu mối, cần đối chiếu client, policy và vụ việc trước khi kết luận. Không ghi bearer token, cookie hoặc nội dung bí mật vào audit. Quyền tìm kiếm và xuất lịch sử hỗ trợ cũng phải được giới hạn vì nó có thể chứa thông tin nhạy cảm về khách hàng và nhân sự.
+Signals are leads; correlate client behavior, policy, and case records before drawing conclusions. Never log bearer tokens, cookies, or secret content in audits. Permissions to search and export support history must also be restricted since it may contain sensitive customer and staff details.
 
-## 12. Kiểm thử tình huống vượt scope
+## 12. Testing out-of-scope scenarios
 
-Kiểm thử cần xác minh dữ liệu thực sự được trả, hiệu ứng thực sự được commit và provenance trong audit. Chỉ nhìn các nút giao diện bị ẩn không chứng minh backend an toàn.
+Tests must verify data actually returned, effects actually committed, and audit provenance. Checking only that UI buttons are hidden does not prove backend security.
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | What must be proven |
 |---|---|
-| Actor khác dùng session ID của Hà | Bị từ chối do không khớp ràng buộc actor/ngữ cảnh |
-| Sửa subject hoặc tenant trong body, URL hay header | Không đổi được binding của phiên |
-| Xem `inv-999` ngoài hai ID đã cấp | Không lộ dữ liệu, kể cả subject có quyền xem bằng phiên thường |
-| Subject mất quyền đọc một invoice đã nằm trong scope | Không tiếp tục đọc bằng quyền cũ ngoài hợp đồng |
-| Subject được tăng role sau lúc cấp phiên | Không mở thêm action ngoài trần scope |
-| Hà dùng quyền quản trị riêng khi request đang impersonation | Không cộng quyền để bỏ qua scope |
-| Gọi trực tiếp API refund khi nút bị ẩn | Bị từ chối và không có outbox/hiệu ứng hoàn tiền |
-| Gọi một GET có hiệu ứng nghiệp vụ ngoài profile | Không được cho phép chỉ vì HTTP method là GET |
-| GraphQL yêu cầu trường hoặc resolver ngoài phạm vi | Không trả trường hoặc đối tượng ngoài quyền |
-| Batch có một ID hợp lệ và một ID ngoài phạm vi | Hành vi theo hợp đồng từng phần/toàn bộ, không lộ phần không được phép |
-| Danh sách bị lọc nhưng endpoint count/aggregate không bị lọc | Test phải phát hiện và chặn rò rỉ qua thống kê |
-| Request thêm trường nhạy cảm vào tùy chọn projection | Không làm response rộng hơn field profile |
-| Entity có trường mới sau một lần cập nhật ứng dụng | Không tự xuất hiện trong response chẩn đoán |
-| Cache đã chứa response rộng của phiên thường | Không trả nhầm cho phiên impersonation hẹp |
-| Thiếu scope hoặc sai version nhưng subject có role mạnh | Không rơi về quyền đầy đủ của subject |
-| Thiếu ngữ cảnh impersonation nhưng actor có quyền quản trị | Không rơi về quyền actor trong cùng request lỗi |
-| Scope rỗng hoặc profile không nhận diện được | Không trở thành wildcard/toàn quyền |
-| Tạo credential, cấp quyền hoặc mở impersonation lồng nhau | Bị chặn theo profile ví dụ |
-| Gửi patch chứa cả ghi chú và giá/owner | Chỉ xử lý theo DTO và policy cho phép; không ghi trường ngoài quyền |
-| Đối tượng đổi trạng thái hoặc version khi request chờ khóa | Kiểm tra trên trạng thái được bảo vệ, không dùng guard cũ |
-| Retry lệnh ghi với cùng key | Không lặp hiệu ứng; key không miễn kiểm tra quyền đọc kết quả |
-| Đổi nội dung/subject với cùng key | Từ chối xung đột ý định |
-| Phiên hết hạn nhưng token chưa hết hạn | Quyết định mới vẫn kiểm tra trạng thái và thời hạn phiên |
-| Kết thúc phiên trong khi export/stream đang chạy | Hành vi đúng ranh giới tiếp tục/hủy đã cam kết |
-| Tái sử dụng URL tải sau khi phiên kết thúc | Hành vi đúng policy tải, không chỉ dựa vào việc nút đã biến mất |
-| Thay đổi scope đồng thời với một thao tác | Kết quả phù hợp điểm quyết định và version có thẩm quyền |
-| Hai tab dùng hai phiên/subject khác nhau | Không trộn actor, subject, tenant hoặc scope |
-| Audit được ghi cho một thao tác impersonation | Có actor thật, subject, session và scope version đúng |
+| Another actor uses Ha's session ID | Denied due to actor/context binding mismatch |
+| Modifying subject or tenant in body, URL, or header | Does not alter session binding |
+| Viewing `inv-999` outside the two granted IDs | No data leaked, even though subject can view it in normal mode |
+| Subject loses read access to an invoice already in scope | Does not continue reading on stale rights outside contract |
+| Subject receives higher role after session issuance | Does not unlock actions beyond scope ceiling |
+| Ha uses separate admin permissions while request is in impersonation | Does not combine permissions to bypass scope |
+| Direct call to refund API while button is hidden | Denied with no refund outbox/effect |
+| Calling a GET with business side effects outside profile | Not allowed merely because HTTP method is GET |
+| GraphQL requesting out-of-scope fields or resolvers | Does not return unauthorized fields or objects |
+| Batch with one valid ID and one out-of-scope ID | Behaves per partial/all-or-nothing contract without leaking unauthorized items |
+| List filtered while count/aggregate endpoint is unfiltered | Test detects and blocks statistical leakage |
+| Request adds sensitive fields to projection options | Does not widen response beyond field profile |
+| Entity gains a new field after an application update | Does not automatically appear in diagnostic responses |
+| Cache holds broad response from normal session | Not erroneously served to narrow impersonation session |
+| Missing scope or wrong version while subject holds strong role | Does not fall back to full subject permissions |
+| Missing impersonation context while actor holds admin role | Does not fall back to actor permissions within the failed request |
+| Empty scope or unrecognized profile | Never turns into wildcard/full access |
+| Creating credentials, granting roles, or nested impersonation | Blocked per illustrative profile |
+| Submitting patch containing both note and price/owner | Processes only per allowed DTO and policy; writes no unauthorized fields |
+| Object changes state or version while request waits on lock | Checks protected state, never uses stale guards |
+| Retrying write command with same key | Does not repeat effect; key does not exempt current read-permission check |
+| Changing content/subject with same key | Rejects intent conflict |
+| Session expired while token still unexpired | New decisions still check session state and expiration |
+| Ending session while export/stream runs | Behavior matches committed continuation/cancellation boundaries |
+| Reusing download URL after session ends | Behavior matches download policy, not merely relying on button disappearance |
+| Scope changes concurrently with an action | Outcome matches decision point and authoritative version |
+| Two tabs using two different sessions/subjects | No mixing of actor, subject, tenant, or scope |
+| Audit written for an impersonation operation | Contains real actor, subject, session, and accurate scope version |
 
-### Kịch bản định lượng về dữ liệu trả về
+### Quantitative scenario on returned data
 
-Khởi tạo ba hóa đơn Minh được xem trong phiên thường: `inv-731`, `inv-732`, `inv-999`. Tạo session chỉ cấp hai ID đầu và field profile gồm `id`, `currency`, `total_amount`, `status`.
+Seed three invoices Minh can view in a normal session: `inv-731`, `inv-732`, `inv-999`. Create a session granting only the first two IDs and a field profile containing `id`, `currency`, `total_amount`, `status`.
 
-Khi gọi danh sách, chi tiết, count và batch qua các đường được hỗ trợ:
+When calling list, detail, count, and batch endpoints across supported paths:
 
 ```text
-Không có bản ghi inv-999 trong bất kỳ kết quả được phép nào.
-Danh sách và count cùng phản ánh tập hai hóa đơn trong phạm vi.
-Mỗi bản ghi chỉ chứa các trường thuộc projection đã được cấp.
-Không có mutation hoặc sự kiện refund được tạo từ các lần đọc này.
-Audit nhận diện Hà là actor, Minh là subject và session imp-083.
+No inv-999 record appears in any permitted output.
+List and count consistently reflect the set of two in-scope invoices.
+Each record contains only fields in the granted projection.
+No mutations or refund events are produced from these reads.
+Audit identifies Ha as actor, Minh as subject, and session imp-083.
 ```
 
-Nếu một endpoint chi tiết chặn đúng nhưng endpoint export vẫn trả cả ba hóa đơn, test phải thất bại. Scope là thuộc tính của hành động và dữ liệu, không chỉ của một route đã được chọn để kiểm tra.
+If a detail endpoint blocks properly while an export endpoint still returns all three invoices, the test must fail. Scope is a property of actions and data, not merely of one selected route under test.
 
-### Kiểm thử thay đổi đồng thời
+### Testing concurrent changes
 
-Giữ một request ngay trước cổng kiểm tra phiên bằng điểm đồng bộ trong test, kết thúc hoặc siết scope bằng transaction khác, rồi cho request tiếp tục. Kiểm tra kết quả theo hợp đồng đã định nghĩa, đồng thời xác minh không có response hoặc hiệu ứng được tạo bằng ngữ cảnh đã mất hiệu lực.
+Hold a request right before the session check gate using a synchronization point in tests, end or tighten scope via another transaction, and let the request proceed. Verify outcomes against the defined contract while ensuring no response or effect is produced using the invalidated context.
 
-Kiểm tra cả lúc policy thay đổi, subject mất quyền, worker xử lý muộn và service không nhận được cập nhật cache. Mock một hàm trả `true` không chứng minh các ranh giới này; những kiểm thử liên quan transaction và truyền ngữ cảnh cần chạy qua các thành phần thực sự tham gia cưỡng chế.
+Also test policy changes, subject permission loss, delayed workers, and services missing cache updates. Mocking a function to return `true` proves none of these boundaries; tests involving transactions and context propagation must exercise the real enforcing components.
 
-## 13. Câu hỏi tự kiểm tra thiết kế
+## 13. Design self-check questions
 
-Trước khi triển khai impersonation scope, nhóm phát triển cần trả lời được:
+Before implementing impersonation scope, the engineering team must be able to answer:
 
-1. Ai là real actor, ai là effective subject và hai danh tính được giữ riêng ở đâu?
-2. Actor được phép hỗ trợ tenant/subject này bằng thẩm quyền và mục đích nào?
-3. Scope giới hạn hành động, đối tượng, trường dữ liệu, khối lượng và service ra sao?
-4. Tập đối tượng cố định hay động; dữ liệu mới có được tự gia nhập phạm vi không?
-5. Quyền hiệu lực có thể bị nới vì hợp quyền actor với subject hoặc vì một profile thay đổi không?
-6. Subject mất quyền, actor bị đình chỉ hoặc session kết thúc được cưỡng chế ở những điểm nào?
-7. Mỗi endpoint, resolver, job, stream, file download và cache có giữ cùng giới hạn không?
-8. Khi ngữ cảnh thiếu hoặc không xác minh được, hệ thống có từ chối thay vì rơi về quyền rộng hơn không?
-9. Với hành động ghi, scope có đi cùng field allowlist, state machine, version và idempotency không?
-10. Phiên có thể bị dùng để tự duyệt, mở phiên lồng nhau, tạo credential hoặc phát quyền tồn tại lâu hơn không?
-11. Audit có chứng minh được actor đã dùng phạm vi nào trên dữ liệu nào mà không giả thành hành động cá nhân của subject không?
-12. Kiểm thử nào chứng minh không thể vượt scope bằng cách đổi ID, đổi kênh gọi, yêu cầu thêm trường hoặc chạy đồng thời?
+1. Who is the real actor, who is the effective subject, and where are both identities kept separate?
+2. Under what authority and purpose is the actor permitted to support this tenant/subject?
+3. How does scope constrain actions, objects, data fields, volume, and services?
+4. Is the object set fixed or dynamic; can new data automatically join the scope?
+5. Could effective permissions widen by merging actor and subject rights or by modifying a profile?
+6. At what points are subject permission loss, actor suspension, or session termination enforced?
+7. Do every endpoint, resolver, job, stream, file download, and cache maintain the exact same limits?
+8. When context is missing or unverifiable, does the system deny instead of falling back to broader rights?
+9. For write actions, is scope paired with field allowlists, state machines, versions, and idempotency?
+10. Could the session be used to self-approve, open nested sessions, create credentials, or issue longer-lived access?
+11. Can the audit log prove which scope the actor used on which data without pretending to be the subject's personal action?
+12. Which tests prove scope cannot be bypassed by swapping IDs, changing channels, requesting extra fields, or running concurrently?
 
-Impersonation scope đạt yêu cầu khi phiên chỉ mở đúng ngữ cảnh cần cho mục đích đã được phép, mọi đường truy cập cùng cưỡng chế giới hạn và danh tính người thực hiện luôn được giữ rõ. Quyền của subject, trần quyền của phiên và các quy tắc nghiệp vụ phải cùng đúng trước khi dữ liệu hoặc hiệu ứng được tạo ra.
+Impersonation scope succeeds when a session opens only the exact context needed for an authorized purpose, all access paths enforce the boundaries together, and the real actor's identity is always preserved. Subject permissions, session ceilings, and business rules must all pass before data or side effects are produced.

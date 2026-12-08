@@ -1,109 +1,109 @@
-# Radix sort từ chữ số thấp đến cao (LSD Radix Sort)
+# LSD Radix Sort (Least Significant Digit First)
 
-## 1. Bản chất của sắp xếp phân phối theo chữ số
+## 1. Essence of Digit-Based Distribution Sorting
 
-**Radix sort** thuộc nhóm thuật toán **sắp xếp phân phối**: thay vì chỉ so sánh từng cặp khóa, thuật toán khai thác cấu trúc của khóa (chữ số, byte hoặc ký tự) để phân phối các phần tử vào nhóm. Với **LSD radix sort (Least Significant Digit first)**, ta xử lý các vị trí từ **chữ số thấp nhất** tới **chữ số cao nhất**: hàng đơn vị, hàng chục, hàng trăm... nếu chọn cơ số 10.
+**Radix sort** belongs to the **distribution sorting** family: rather than merely comparing pairs of keys, the algorithm exploits key structure (digits, bytes, or characters) to distribute elements into groups. In **LSD radix sort (Least Significant Digit first)**, we process positions from the **least significant digit** to the **most significant digit**: ones place, tens place, hundreds place, and so on if base 10 is chosen.
 
-Mỗi lượt sắp xếp các phần tử theo **một chữ số**. Điều kiện quyết định sự đúng đắn là: **mỗi lượt phân phối phải ổn định (stable)**, nghĩa là các phần tử có cùng chữ số của lượt đó giữ nguyên thứ tự tương đối từ lượt trước. Nhờ vậy, khi lên chữ số cao hơn, thứ tự đã thiết lập ở các chữ số thấp không mất đi.
+Each pass sorts elements by **one digit**. The critical condition for correctness is: **every distribution pass must be stable**, meaning elements sharing the same digit in that pass preserve their relative order from the previous pass. Consequently, as we move to higher digits, the order established on lower digits is not lost.
 
-Đây là khác biệt quan trọng giữa LSD và việc “sắp xếp theo hàng trăm trước, rồi sắp theo hàng đơn vị”: xử lý chữ số cao trước theo một lượt sắp toàn dãy có thể phá hủy những kết quả trước. LSD thực hiện theo thứ tự thấp → cao và **bảo toàn các lượt trước** bằng stable sort.
+This is a key distinction between LSD and “sorting by hundreds first, then sorting by ones”: sorting the whole sequence by higher digits first in a global pass can destroy earlier work. LSD proceeds from low to high and **preserves prior passes** via stable sorting.
 
-Radix sort không làm mất phần tử, không tự loại trùng và không cần mọi phần tử có cùng số chữ số. Các chữ số còn thiếu ở phía trái được hiểu bằng **0 dẫn đầu**: số 7 có thể xem là 007 khi số lớn nhất có ba chữ số.
+Radix sort does not drop elements, does not automatically deduplicate, and does not require all elements to have the same number of digits. Missing digits on the left are treated as **leading zeros**: `7` can be viewed as `007` when the largest number has three digits.
 
-## 2. Cơ số và chữ số của khóa
+## 2. Base and Digits of a Key
 
-Giả sử dãy có n số nguyên **không âm**. Chọn cơ số b=10; khóa nguyên x có dạng:
+Suppose a sequence has `n` **non-negative** integers. Choosing base `b=10`, an integer key `x` has the form:
 
 \[
 x=\sum_{k=0}^{d-1}x_k b^k,\qquad 0\le x_k<b.
 \]
 
-Chữ số \(x_0\) là chữ số thấp nhất. Với b=10, chữ số ở vị trí k (đếm từ 0) được tính:
+Digit \(x_0\) is the least significant digit. With `b=10`, the digit at position `k` (0-indexed) is computed as:
 
 \[
 digit_k(x)=\left\lfloor\frac{x}{10^k}\right\rfloor\bmod10.
 \]
 
-Trong Java, với x không âm, có thể lấy exp=1,10,100,... và viết phép chia nguyên **(x / exp) % 10**. Mỗi chữ số nằm trong khoảng 0..9.
+In Java, for non-negative `x`, we can take `exp=1,10,100,...` and write integer division **(x / exp) % 10**. Each digit lies in `0..9`.
 
-Số lượt d là số chữ số cần để biểu diễn **khóa lớn nhất** theo cơ số đã chọn. Khi khóa lớn nhất chỉ là 0, có thể bỏ qua mọi lượt vì dãy toàn các số 0 đã được sắp đúng.
+The number of passes `d` is the number of digits needed to represent the **largest key** in the chosen base. When the largest key is simply `0`, all passes can be skipped because an array of all zeros is already sorted.
 
-**Không sử dụng công thức tách chữ số này một cách ngây thơ cho int âm:** phép chia và lấy phần dư số âm trong Java không tạo ra một chữ số 0..9 theo cùng cách. Nếu cần sắp cả số âm, phải có một ánh xạ khóa bảo toàn thứ tự hoặc xử lý phần dấu một cách có chứng minh.
+**Do not naively apply this digit-extraction formula to negative `int` values:** division and remainder on negative numbers in Java do not produce a `0..9` digit in the same way. If negative numbers must be sorted, use an order-preserving key mapping or handle the sign with a proper proof.
 
-## 3. Ví dụ qua từng lượt
+## 3. Pass-by-Pass Example
 
-Đầu vào:
+Input:
 
 ~~~text
 [170, 45, 75, 90, 802, 24, 2, 66, 45, 0]
 ~~~
 
-Số lớn nhất 802 có ba chữ số, nên ta chạy ba lượt:
+The largest value `802` has three digits, so we run three passes:
 
-| Lượt | Chữ số | Thứ tự sau khi phân phối ổn định |
+| Pass | Digit | Order After Stable Distribution |
 |---|---|---|
-| Ban đầu | Chưa xử lý | [170, 45, 75, 90, 802, 24, 2, 66, 45, 0] |
-| 1 | Hàng đơn vị, exp=1 | [170, 90, 0, 802, 2, 24, 45, 75, 45, 66] |
-| 2 | Hàng chục, exp=10 | [0, 802, 2, 24, 45, 45, 66, 170, 75, 90] |
-| 3 | Hàng trăm, exp=100 | [0, 2, 24, 45, 45, 66, 75, 90, 170, 802] |
+| Initial | Unprocessed | `[170, 45, 75, 90, 802, 24, 2, 66, 45, 0]` |
+| 1 | Ones place, `exp=1` | `[170, 90, 0, 802, 2, 24, 45, 75, 45, 66]` |
+| 2 | Tens place, `exp=10` | `[0, 802, 2, 24, 45, 45, 66, 170, 75, 90]` |
+| 3 | Hundreds place, `exp=100` | `[0, 2, 24, 45, 45, 66, 75, 90, 170, 802]` |
 
-Phân tích một vài nhóm:
-- Sau lượt 1, 170, 90 và 0 cùng có chữ số đơn vị 0, nên xuất hiện theo đúng thứ tự cũ 170 → 90 → 0.
-- Ở lượt 2, các số 0, 802 và 2 có chữ số hàng chục bằng 0 và giữ thứ tự của lượt 1. Hai số 170, 75 cùng có hàng chục bằng 7; chúng giữ thứ tự 170 → 75 đã tạo theo chữ số đơn vị.
-- Ở lượt 3, những số nhỏ hơn 100 có hàng trăm bằng 0, 170 có hàng trăm 1, 802 có hàng trăm 8. Những chữ số thấp đã được giải quyết ở lượt trước nên dãy cuối tăng dần.
+Analyzing a few groups:
+- After pass 1, `170`, `90`, and `0` share ones digit `0`, so they appear in their original order `170 → 90 → 0`.
+- In pass 2, `0`, `802`, and `2` have tens digit `0` and keep pass 1's order. `170` and `75` share tens digit `7`; they retain `170 → 75` established by their ones digits.
+- In pass 3, numbers under `100` have hundreds digit `0`, `170` has hundreds digit `1`, `802` has `8`. Lower digits were already resolved in prior passes, so the final sequence is ascending.
 
-Hai bản sao số 45 vẫn tồn tại; radix sort không phải thuật toán loại trùng. Nếu đây là các **bản ghi** có cùng khóa số nhưng thông tin khác nhau, tính ổn định còn yêu cầu bảo toàn thứ tự tương đối của chính các bản ghi ấy.
+Both copies of `45` remain present; radix sort is not a deduplication algorithm. If these were **records** sharing the same numeric key but carrying different payloads, stability would also require preserving the relative order of those records.
 
-## 4. Một lượt ổn định bằng Counting Sort
+## 4. One Stable Pass Using Counting Sort
 
-Với cơ số b=10, một lượt LSD có thể dùng **counting sort ổn định trên chữ số hiện tại**, không phải counting sort theo toàn bộ giá trị x.
+With base `b=10`, each LSD pass can use **stable counting sort on the current digit**, not counting sort on the entire value `x`.
 
-Các bước của một lượt:
-1. Tạo count[0..9] ban đầu toàn 0. Với mỗi phần tử x, tính chữ số d=(x/exp)%10 và tăng count[d].
-2. Tính tổng tích lũy từ trái sang phải: count[d] += count[d−1] với d=1..9. Sau bước này count[d] là **số phần tử có chữ số ≤ d**.
-3. Duyệt **từ phải sang trái** của dãy hiện tại. Với phần tử x thuộc nhóm chữ số d, ghi vào output[--count[d]], rồi chuyển sang phần tử trước.
-4. Chép output về dãy nguồn để làm đầu vào cho lượt chữ số tiếp theo.
+Steps of one pass:
+1. Initialize `count[0..9]` to `0`. For each element `x`, compute digit `d=(x/exp)%10` and increment `count[d]`.
+2. Compute prefix sums from left to right: `count[d] += count[d−1]` for `d=1..9`. After this step, `count[d]` is the **number of elements with digit ≤ d**.
+3. Traverse the current sequence **from right to left**. For element `x` in digit group `d`, write to `output[--count[d]]`, then move to the preceding element.
+4. Copy `output` back into the source array as input for the next digit pass.
 
-### Tại sao phải duyệt từ phải sang trái?
+### Why Traverse from Right to Left?
 
-Giả sử trong dãy trước lượt có hai bản ghi A rồi B có cùng chữ số d. Vì count[d] ban đầu chỉ vị trí **ngay sau cuối nhóm**, khi duyệt ngược, B chiếm vị trí cuối trước, rồi A được đặt ở vị trí trước B. Do đó **A vẫn đứng trước B** ở kết quả.
+Suppose before the pass the sequence has two records `A` then `B` sharing digit `d`. Because `count[d]` initially points **immediately after the end of the group**, scanning backwards places `B` in the last slot first, and then `A` in the slot before `B`. Hence **`A` remains before `B`** in the result.
 
-Nếu duyệt xuôi nhưng vẫn dùng biểu thức output[--count[d]], A sẽ chiếm vị trí cuối nhóm trước, B đứng trước A, phá tính ổn định. Có thể viết counting sort ổn định duyệt xuôi bằng **vị trí bắt đầu nhóm và tăng dần**, nhưng không được trộn lẫn hai công thức.
+If you scan forward while still using `output[--count[d]]`, `A` takes the last slot first and `B` lands before `A`, breaking stability. You can write a forward-scanning stable counting sort using **group start positions and incrementing**, but the two formulas must never be mixed.
 
-Bất biến của một lượt: output tăng theo chữ số được xét, và giữa các phần tử có chữ số bằng nhau, output giữ nguyên thứ tự của đầu vào lượt đó.
+Invariant of one pass: `output` is non-decreasing by the considered digit, and among elements with equal digits, `output` preserves their order from that pass's input.
 
-Chi phí một lượt: đếm n phần tử O(n), tính tổng tích lũy O(b), phân phối n phần tử O(n), sao chép n phần tử O(n). Tổng **\(\Theta(n+b)\)** thời gian, bộ nhớ phụ trợ **\(\Theta(n+b)\)** gồm output và count.
+Cost of one pass: counting `n` elements `O(n)`, prefix sums `O(b)`, distributing `n` elements `O(n)`, copying `n` elements `O(n)`. Total **\(\Theta(n+b)\)** time, auxiliary space **\(\Theta(n+b)\)** for `output` and `count`.
 
-## 5. Chứng minh LSD Radix Sort bằng quy nạp
+## 5. Proof of LSD Radix Sort by Induction
 
-Gọi \(D_k(x)=x\bmod b^k\) là phần khóa gồm k chữ số thấp nhất. Ta chứng minh:
+Let \(D_k(x)=x\bmod b^k\) be the key portion consisting of the `k` least significant digits. We prove:
 
-> Sau khi xử lý k chữ số thấp nhất bằng k lượt **ổn định**, dãy tăng theo \(D_k(x)\).
+> After processing the `k` least significant digits via `k` **stable** passes, the sequence is non-decreasing by \(D_k(x)\).
 
-**Cơ sở k=1:** counting sort theo hàng đơn vị tạo thứ tự tăng theo \(x_0=D_1(x)\).
+**Base case `k=1`:** counting sort on the ones digit yields ascending order by \(x_0=D_1(x)\).
 
-**Bước quy nạp:** giả sử sau k lượt, dãy tăng theo \(D_k(x)\). Ở lượt k+1 ta phân phối ổn định theo chữ số \(x_k\):
-- Nếu hai phần tử có \(x_k\) khác nhau, chữ số này quyết định thứ tự theo k+1 chữ số thấp.
-- Nếu chúng có cùng \(x_k\), tính ổn định giữ thứ tự theo k chữ số thấp đã thiết lập ở những lượt trước.
+**Inductive step:** assume after `k` passes, the sequence is non-decreasing by \(D_k(x)\). In pass `k+1`, we stably distribute by digit \(x_k\):
+- If two elements differ in \(x_k\), that digit determines their order on the `k+1` least significant digits.
+- If they share the same \(x_k\), stability preserves their order on the `k` lower digits established in prior passes.
 
-Vì vậy sau lượt k+1, dãy tăng theo \(D_{k+1}(x)\). Sau d lượt, mọi khóa đều được biểu diễn bằng d chữ số (có thể có 0 dẫn đầu), nên \(D_d(x)=x\), và dãy tăng theo **toàn bộ khóa**.
+Thus after pass `k+1`, the sequence is non-decreasing by \(D_{k+1}(x)\). After `d` passes, every key is represented in `d` digits (possibly with leading zeros), so \(D_d(x)=x\), and the sequence is sorted by the **entire key**.
 
-Lập luận nêu đúng lý do stable sort là bắt buộc. Một thuật toán phân phối không ổn định ở lượt chữ số cao có thể đảo các phần tử cùng chữ số cao, xóa đi thứ tự chữ số thấp đã đúng.
+This argument shows exactly why stable sorting is mandatory. An unstable distribution in a higher-digit pass can reorder elements with the same high digit, erasing the already-correct lower-digit ordering.
 
-### Phân biệt LSD và MSD
+### Distinguishing LSD and MSD
 
-- **LSD:** sắp toàn dãy theo chữ số thấp, rồi cao dần; tính ổn định của mỗi lượt là cơ sở chứng minh.
-- **MSD (Most Significant Digit first):** xét chữ số cao trước, thường chia dữ liệu thành các nhóm rồi tiếp tục xử lý những chữ số thấp **bên trong mỗi nhóm**. Chiến lược phân nhóm/đệ quy không giống LSD.
+- **LSD:** sorts the whole sequence from low digits to high digits; per-pass stability is the basis of the proof.
+- **MSD (Most Significant Digit first):** inspects high digits first, typically partitioning data into groups and processing lower digits **inside each group**. Its grouping/recursion strategy differs from LSD.
 
-## 6. Cài đặt Java 17+ hoàn chỉnh
+## 6. Complete Java 17+ Implementation
 
-Chương trình dưới đây dùng counting sort ổn định cơ số 10. Có hai giao diện:
-- **sortNonNegative** nhận số nguyên không âm, báo lỗi nếu có số âm.
-- **sortSigned** nhận mọi int, kể cả Integer.MIN_VALUE. Để xử lý dấu chính xác, ánh xạ x sang khóa không âm \(key(x)=(long)x-(long)Integer.MIN_VALUE\). Khóa ở miền [0,4294967295] và **bảo toàn thứ tự**: x<y khi và chỉ khi key(x)<key(y).
+The program below uses base-10 stable counting sort. It provides two interfaces:
+- **`sortNonNegative`** accepts non-negative integers and throws on negative values.
+- **`sortSigned`** accepts any `int`, including `Integer.MIN_VALUE`. To handle signs properly, it maps `x` to a non-negative key \(key(x)=(long)x-(long)Integer.MIN_VALUE\). Keys lie in `[0,4294967295]` and **preserve order**: `x<y` if and only if `key(x)<key(y)`.
 
-Hàm lõi tính chữ số từ khóa kiểu long, nhưng **sao chép giá trị int gốc** qua các lượt. Biến exp cũng dùng long để tránh tràn số trong phạm vi dữ liệu int.
+The core routine extracts digits from the `long` key, while **copying original `int` values** across passes. The `exp` variable also uses `long` to avoid overflow across the `int` range.
 
-Lưu thành tệp **LsdRadixSortDemo.java**:
+Save as **LsdRadixSortDemo.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -146,23 +146,23 @@ public final class LsdRadixSortDemo {
 
         int[] output = new int[values.length];
 
-        // maxKey == 0: mọi khóa bằng 0, không cần thực hiện lượt.
+        // maxKey == 0: all keys are 0, no passes needed.
         for (long exp = 1; maxKey / exp > 0; exp *= BASE) {
             int[] count = new int[BASE];
 
-            // Đếm tần suất chữ số.
+            // Count digit frequencies.
             for (int x : values) {
                 long key = (long) x - offset;
                 int digit = (int) ((key / exp) % BASE);
                 count[digit]++;
             }
 
-            // Vị trí kết thúc (1-based) của mỗi nhóm.
+            // Exclusive end position (1-based count) of each group.
             for (int d = 1; d < BASE; d++) {
                 count[d] += count[d - 1];
             }
 
-            // Duyệt ngược để giữ thứ tự phần tử đồng chữ số.
+            // Reverse scan to preserve order of elements sharing the same digit.
             for (int i = values.length - 1; i >= 0; i--) {
                 int x = values[i];
                 long key = (long) x - offset;
@@ -203,14 +203,14 @@ public final class LsdRadixSortDemo {
 }
 ~~~
 
-Lệnh biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac LsdRadixSortDemo.java
 java LsdRadixSortDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 Buoc 1: [170, 90, 0, 802, 2, 24, 45, 75, 45, 66]
@@ -222,109 +222,109 @@ Toan 0: [0, 0, 0]
 Loi: Only nonnegative integers are supported
 ~~~
 
-**Đọc kết quả:**
-- Đối với dãy không âm, khóa lớn nhất 802 nên chương trình chạy exp=1,10,100 và dừng khi 802/1000=0.
-- Dãy có dấu được chuyển sang khóa long không âm. Giá trị Integer.MIN_VALUE trở thành khóa 0, còn Integer.MAX_VALUE trở thành 4294967295; quy tắc này đặt mọi số âm trước 0 rồi số dương theo đúng thứ tự int.
-- Dãy toàn 0 và dãy rỗng không cần lượt nào: maxKey ban đầu bằng 0 và thứ tự đã đúng.
-- Phép kiểm tra số âm của sortNonNegative thực hiện **trước** khi sửa dãy. Nếu có số âm, hàm ném IllegalArgumentException với thông báo rõ.
-- output được dùng lại qua các lượt; count được tạo lại ở mỗi lượt. Mỗi lượt ghi đúng n phần tử vào output rồi mới sao chép, không để lại phần tử cũ trong kết quả.
+**Reading the output:**
+- For the non-negative sequence, the largest key is `802`, so the program runs `exp=1,10,100` and stops when `802/1000=0`.
+- The signed sequence is shifted to non-negative `long` keys. `Integer.MIN_VALUE` becomes key `0`, while `Integer.MAX_VALUE` becomes `4294967295`; this places all negatives before `0` and positives in exact `int` order.
+- The all-zeros array and empty arrays require zero passes: `maxKey` starts at `0` and the order is already valid.
+- `sortNonNegative`'s negative-value check runs **before** mutating the array. If a negative exists, the method throws `IllegalArgumentException` with a clear message.
+- `output` is reused across passes; `count` is recreated on each pass. Each pass writes exactly `n` elements to `output` before copying back, leaving no stale elements in the result.
 
-Đối với mảng **int**, hai số 45 trùng nhau không có thông tin để phân biệt danh tính. Nếu chuyển sang sắp xếp bản ghi có khóa số, phải chuyển **cả bản ghi** trong output và tính chữ số từ khóa của bản ghi; nhờ duyệt ngược, các bản ghi có cùng khóa giữ được thứ tự đầu vào.
+For an **`int` array**, two duplicate `45`s have no distinguishing identity. If adapting this to sort records with numeric keys, move **the whole record** through `output` and extract digits from each record's key; thanks to backward scanning, equal-key records keep their input order.
 
-## 7. Cẩn thận với số âm và các giá trị biên
+## 7. Watch Out for Negatives and Boundary Values
 
-Cách thông thường tách chữ số của số nguyên không âm sẽ sai với khóa âm. Không nên áp dụng Math.abs tùy tiện: Math.abs(Integer.MIN_VALUE) vẫn trả về một số âm do tràn kiểu int. Cũng không nên đảo ngược mọi bản ghi âm sau khi sắp độ lớn tuyệt đối mà không xét tác động lên tính ổn định.
+The usual digit-extraction method for non-negative integers fails on negative keys. Do not apply `Math.abs` carelessly: `Math.abs(Integer.MIN_VALUE)` still returns a negative number due to `int` overflow. Nor should you simply reverse negative values after sorting by magnitude without analyzing stability.
 
-Cách dịch miền trong chương trình có ba ưu điểm:
-1. **Bảo toàn thứ tự:** trừ cùng hằng số trên kiểu long, nên x<y tương đương key(x)<key(y).
-2. **Không tràn khi tạo khóa:** miền số nguyên int được biến thành khóa long trong [0,4294967295].
-3. **Không cần quy tắc riêng ở mỗi lượt:** stable counting sort trên chữ số 0..9 hoạt động nhất quán cho cả hai loại dấu.
+The domain-shifting approach in the program has three advantages:
+1. **Order-preserving:** subtracting the same constant in `long` ensures `x<y` is equivalent to `key(x)<key(y)`.
+2. **No overflow when creating keys:** the `int` domain maps cleanly into `long` keys in `[0,4294967295]`.
+3. **No special per-pass rules:** stable counting sort on digits `0..9` works uniformly for both signs.
 
-Một lựa chọn khác với cơ số 256 là làm việc trên bốn byte của int 32 bit, có xử lý byte dấu đúng (hoặc biến đổi khóa theo kiểu XOR với bit dấu rồi so theo quy tắc unsigned). **Không được** sắp bốn byte như khóa không dấu thông thường rồi giả định kết quả tự đúng cho số nguyên có dấu.
+Another base-256 alternative is to operate on the four bytes of a 32-bit `int`, handling the sign byte properly (or transforming the key via XOR with the sign bit and sorting as unsigned). **Never** sort the four bytes as ordinary unsigned keys and assume the result is automatically right for signed integers.
 
-Nếu đối tượng cần sắp theo khóa String, khóa nhiều phần, số nguyên độ dài tùy ý hoặc số thực, phải định nghĩa ánh xạ chữ số hoặc ký tự và quy tắc thứ tự cụ thể. Radix sort không tự hiểu mọi kiểu dữ liệu.
+If objects must be sorted by `String` keys, composite keys, arbitrary-precision integers, or floating-point numbers, you must define an explicit digit/character mapping and ordering rule. Radix sort does not automatically understand every data type.
 
-## 8. Độ phức tạp
+## 8. Complexity
 
-Gọi n là số phần tử, b là cơ số và d là số chữ số của khóa lớn nhất ở cơ số b. Một lượt stable counting sort tốn:
-- O(n) để đếm.
-- O(b) để tính cộng dồn.
-- O(n) để phân phối và chép lại.
+Let `n` be the number of elements, `b` the base, and `d` the number of digits of the largest key in base `b`. One stable counting sort pass takes:
+- `O(n)` to count.
+- `O(b)` to compute prefix sums.
+- `O(n)` to distribute and copy back.
 
-Với d lượt, cộng thêm O(n) tìm khóa lớn nhất:
+With `d` passes, plus `O(n)` to find the largest key:
 
 \[
 T(n,b,d)=O(n+d(n+b)).
 \]
 
-Với n≥1 và d≥1, có thể ghi **\(\Theta(d(n+b))\)** cho cài đặt sử dụng đúng d lượt counting sort, vì mỗi lượt thực hiện các phép quét n và b. Bộ nhớ phụ trợ **\(\Theta(n+b)\)**: output có n ô, count có b ô.
+For `n≥1` and `d≥1`, we can write **\(\Theta(d(n+b))\)** for an implementation performing `d` counting sort passes, because each pass scans `n` and `b`. Auxiliary space is **\(\Theta(n+b)\)**: `output` has `n` slots and `count` has `b` slots.
 
-Khi b=10 cố định, thời gian **O(dn)** và bộ nhớ phụ trợ O(n). Với các khóa **int 32 bit** và phép dịch miền ở trên, d≤10, nên trong mô hình thao tác số nguyên máy độ rộng cố định, có thể coi thời gian **O(n)**. Điều đó không mở rộng tự động sang khóa có d chữ số tăng không bị chặn, chẳng hạn chuỗi hoặc số nguyên tùy ý.
+When `b=10` is fixed, time is **O(dn)** and auxiliary space is `O(n)`. For **32-bit `int`** keys with the shift above, `d≤10`, so under a fixed-width machine-word integer operation model, time can be regarded as **O(n)**. That does not automatically extend to keys whose digit count `d` grows unboundedly, such as strings or arbitrary-precision integers.
 
-Chặn dưới Ω(n log n) của sắp xếp **dựa hoàn toàn vào phép so sánh** không áp dụng trực tiếp cho radix sort: radix sort khai thác chữ số và phân phối vào các nhóm, sử dụng thông tin mạnh hơn phép so sánh hai khóa. Tuy nhiên nó cần thêm bộ nhớ và nhiều lượt đọc/ghi, nên không nhất thiết nhanh hơn một thuật toán so sánh trong mọi trường hợp thực tế.
+The `Ω(n log n)` lower bound for **purely comparison-based** sorting does not apply directly to radix sort: radix sort exploits digits and group distribution, using stronger information than pairwise key comparisons. However, it needs extra memory and multiple read/write passes, so it is not necessarily faster than a comparison sort in every practical scenario.
 
-Nếu chọn \(b=2^r\) cho khóa w bit, số lượt xấp xỉ \(\lceil w/r\rceil\). Tăng b có thể giảm lượt nhưng làm mảng count lớn hơn; cần cân nhắc bộ nhớ, cache và chi phí trích chữ số.
+If choosing \(b=2^r\) for `w`-bit keys, the number of passes is approximately \(\lceil w/r\rceil\). Increasing `b` can reduce passes at the cost of a larger `count` array; weigh memory, cache behavior, and digit-extraction cost.
 
-## 9. Khi nào nên dùng LSD radix sort?
+## 9. When Should LSD Radix Sort Be Used?
 
-Phù hợp khi:
-- Có nhiều khóa số hoặc khóa gồm các vị trí chữ số/bản ghi cố định dễ trích xuất.
-- Biết trước miền hoặc độ rộng khóa, có thể chọn cơ số hợp lý.
-- Cần sắp ổn định các bản ghi mang khóa và chấp nhận bộ nhớ phụ O(n+b).
-- Có đủ dữ liệu để chi phí nhiều lượt phân phối có ý nghĩa.
+Suitable when:
+- There are many numeric keys or fixed-position digits/records that are easy to extract.
+- The key domain or width is known upfront so an appropriate base can be chosen.
+- Stable sorting of keyed records is needed and `O(n+b)` auxiliary space is acceptable.
+- There is enough data for multi-pass distribution overhead to pay off.
 
-Cần cân nhắc thuật toán khác khi:
-- Bộ nhớ bổ sung rất hạn chế.
-- Khóa cần một Comparator phức tạp mà không có ánh xạ chữ số bảo toàn đúng thứ tự.
-- n nhỏ và chi phí khởi tạo count/output qua nhiều lượt lớn hơn lợi ích.
-- Khóa biến độ dài, chính sách sắp chữ/sắp dấu/ngôn ngữ chưa được xác định.
+Consider another algorithm when:
+- Extra memory is very tight.
+- Keys require a complex `Comparator` with no order-preserving digit mapping.
+- `n` is small and initializing `count`/`output` across multiple passes outweighs the benefit.
+- Keys have variable lengths, or alphabet/diacritic/locale collation rules are undefined.
 
-**LSD so với counting sort trực tiếp:** counting sort trực tiếp trên toàn giá trị cần một mảng đếm kích thước bằng **miền giá trị**, có thể quá lớn nếu khóa tới hàng tỷ. LSD chỉ đếm b chữ số mỗi lượt, đổi lại cần d lượt. Đây là đánh đổi giữa số nhóm và số lần phân phối.
+**LSD vs. direct counting sort:** direct counting sort over full values needs a counting array sized to the **value domain**, which can be huge if keys reach billions. LSD counts only `b` digits per pass, in exchange for `d` passes. This is a trade-off between bucket count and number of distribution passes.
 
-## 10. Lỗi thường gặp
+## 10. Common Mistakes
 
-1. **Phân phối không ổn định:** lượt chữ số cao có thể đảo thứ tự đã đúng theo chữ số thấp, phá chứng minh LSD.
-2. **Duyệt xuôi mà vẫn dùng output[--count[digit]]:** cấp vị trí từ cuối nhóm khiến các phần tử đồng chữ số bị đảo.
-3. **Quên cộng dồn count:** tần suất thuần không phải vị trí cuối nhóm; các phần tử có thể ghi sai chỗ.
-4. **Không sao chép output về dãy giữa các lượt:** lượt sau không nhìn thấy kết quả sắp của lượt trước.
-5. **Không thêm các số 0 ở đầu khóa:** số 7 phải được hiểu có hàng chục/hàng trăm bằng 0 nếu dãy có số ba chữ số.
-6. **Đếm thiếu số 0 hoặc số trùng:** kết quả phải giữ nguyên n phần tử, kể cả các bản sao số 0/45.
-7. **Quên quy tắc cho số âm:** không thể coi dấu âm là chữ số thập phân thông thường. Dùng ánh xạ có chứng minh hoặc thuật toán xử lý dấu riêng.
-8. **Dùng int cho exp khi có nguy cơ tràn:** cần long hoặc một điều kiện dừng tránh phép nhân vượt giới hạn.
-9. **Chỉ tính không gian O(b):** còn output n phần tử, nên bộ nhớ phụ trợ O(n+b).
-10. **Nhầm ổn định với loại trùng:** stable giữ thứ tự bản ghi đồng khóa, không xóa các bản ghi đó.
-11. **Tuyên bố O(n) với mọi độ dài khóa:** số lượt d vẫn là tham số và có thể tăng theo dữ liệu.
-12. **Lẫn LSD với MSD:** xử lý chữ số cao trước mà sắp toàn dãy ở các lượt sau là một thuật toán khác và không có cùng bất biến.
+1. **Unstable distribution:** a higher-digit pass can scramble order already established on lower digits, invalidating the LSD proof.
+2. **Scanning forward while still using `output[--count[digit]]`:** assigns slots from the end of each group, reversing equal-digit elements.
+3. **Forgetting to prefix-sum `count`:** raw frequencies are not group end positions; elements overwrite wrong locations.
+4. **Failing to copy `output` back between passes:** the next pass does not see the previous pass's sorted result.
+5. **Omitting conceptual leading zeros:** `7` must be treated as having tens/hundreds digits equal to `0` if the array has three-digit numbers.
+6. **Dropping zeros or duplicates:** the output must retain all `n` elements, including copies of `0` or `45`.
+7. **Forgetting a rule for negative numbers:** the minus sign cannot be treated as an ordinary decimal digit. Use a proven mapping or dedicated sign handling.
+8. **Using `int` for `exp` when overflow is possible:** use `long` or a stopping condition that avoids multiplication overflow.
+9. **Counting only `O(b)` space:** there is also the `n`-element `output` array, so auxiliary memory is `O(n+b)`.
+10. **Confusing stability with deduplication:** stability preserves the order of equal-key records rather than deleting them.
+11. **Claiming `O(n)` for arbitrary key lengths:** the pass count `d` remains a parameter and can grow with the data.
+12. **Confusing LSD with MSD:** processing the highest digit first while sorting the entire array on later passes is a different algorithm without the same invariant.
 
-## 11. Kiểm thử
+## 11. Testing
 
-Nên thử:
-- **Rỗng, một phần tử, toàn số 0:** không truy cập vị trí sai.
-- **Dãy đã tăng, đã giảm, nhiều phần tử bằng nhau:** kết quả đúng và giữ đủ số lượng phần tử.
-- **Độ dài chữ số khác nhau:** [2,24,802,0,170], kiểm tra chữ số 0 dẫn đầu.
-- **Số nguyên có dấu:** Integer.MIN_VALUE, -9, -1, 0, 3, Integer.MAX_VALUE.
-- **Sai phạm vi:** số âm đi vào sortNonNegative phải bị từ chối.
-- **Ngẫu nhiên:** đối chiếu với Arrays.sort trên bản sao của mảng đầu vào để phát hiện lỗi góc.
+Test cases should cover:
+- **Empty, single-element, all zeros:** no invalid index accesses.
+- **Already ascending, descending, many equal elements:** accurate result preserving element counts.
+- **Varying digit lengths:** `[2,24,802,0,170]`, testing leading zeros.
+- **Signed integers:** `Integer.MIN_VALUE`, `-9`, `-1`, `0`, `3`, `Integer.MAX_VALUE`.
+- **Invalid range:** negative numbers passed to `sortNonNegative` must be rejected.
+- **Randomized:** compare against `Arrays.sort` on a copy of the input array to catch corner bugs.
 
-Với đối tượng có **khóa** nhưng các trường thông tin khác nhau, gắn thứ tự gốc vào từng bản ghi; sau sort, mọi nhóm đồng khóa phải giữ thứ tự gốc nếu yêu cầu stable. Quan sát mảng số nguyên có giá trị trùng thôi chưa kiểm chứng được tính ổn định vì chúng không có danh tính phân biệt.
+For objects carrying a **key** plus distinct payload fields, attach the original index to each record; after sorting, every equal-key group must keep its original order if stability is required. Inspecting only integer arrays with duplicate values cannot verify stability because identical ints have no distinct identity.
 
-Có thể kiểm thử bất biến từng lượt: sau lượt k, các phần tử tăng theo **key(x) mod b^k**. Nếu bất biến sai từ một lượt, kiểm tra lại count, chiều duyệt và việc sao chép output.
+You can also assert the per-pass invariant: after pass `k`, elements are non-decreasing by **`key(x) mod b^k`**. If the invariant breaks at some pass, inspect `count`, traversal direction, and `output` copying.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-**Câu 1.** Tại sao lượt sắp theo chữ số cao phải giữ thứ tự cũ giữa các phần tử có chữ số hiện tại bằng nhau?  
-**Đáp án:** Vì thứ tự cũ đã phản ánh đúng các chữ số thấp. Đảo thứ tự giữa những phần tử đồng chữ số cao sẽ làm mất kết quả của các lượt trước.
+**Question 1.** Why must a higher-digit pass preserve the previous order among elements sharing the current digit?  
+**Answer:** Because the previous order reflects the lower digits correctly. Reordering elements with equal higher digits loses the results of earlier passes.
 
-**Câu 2.** Với [21,13,11,2], sau lượt hàng đơn vị thu được gì?  
-**Đáp án:** [21,11,2,13]. Nhóm có chữ số đơn vị 1 giữ 21 trước 11; sau lượt hàng chục kết quả [2,11,13,21].
+**Question 2.** Given `[21,13,11,2]`, what is obtained after the ones-digit pass?  
+**Answer:** `[21,11,2,13]`. The ones-digit `1` group keeps `21` before `11`; after the tens-digit pass, the result is `[2,11,13,21]`.
 
-**Câu 3.** Nếu n số nguyên có khóa dài d chữ số ở cơ số b, thời gian LSD bằng counting sort ổn định là bao nhiêu?  
-**Đáp án:** O(n+d(n+b)), thường viết Θ(d(n+b)) với d≥1 cho cài đặt quét đủ d lượt. Bộ nhớ phụ trợ Θ(n+b).
+**Question 3.** If `n` integers have `d`-digit keys in base `b`, what is the time complexity of LSD using stable counting sort?  
+**Answer:** `O(n+d(n+b))`, commonly written `Θ(d(n+b))` for `d≥1` when running all `d` passes. Auxiliary space is `Θ(n+b)`.
 
-**Câu 4.** Vì sao không thể dùng số lượng chữ số của phần tử đầu tiên làm d?  
-**Đáp án:** Các phần tử sau có thể có nhiều chữ số hơn; phải xét khóa lớn nhất hoặc có quy tắc chiều dài khóa phù hợp để mọi chữ số quan trọng đều được xử lý.
+**Question 4.** Why can't we use the digit count of the first element as `d`?  
+**Answer:** Later elements may have more digits; we must inspect the maximum key or apply an appropriate key-length rule so all significant digits are processed.
 
-**Câu 5.** Vì sao ánh xạ \(key(x)=(long)x-(long)Integer.MIN_VALUE\) cho phép LSD sắp đúng cả số âm?  
-**Đáp án:** Phép trừ cùng hằng số bằng long bảo toàn thứ tự của int, biến mọi khóa về miền không âm; stable radix sort theo khóa đó trả thứ tự số nguyên gốc.
+**Question 5.** Why does the mapping \(key(x)=(long)x-(long)Integer.MIN_VALUE\) let LSD sort negative numbers correctly?  
+**Answer:** Subtracting the same constant in `long` preserves `int` ordering while shifting all keys into a non-negative domain; stable radix sort on those keys yields the original signed integer order.
 
-**Ghi nhớ:** LSD radix sort xử lý **thấp đến cao**, và **ổn định ở mỗi lượt** là điều kiện làm các kết quả chữ số thấp được giữ lại. Chọn đúng miền khóa, cơ số, kiểu số và số lượt trước khi tối ưu.
+**Key takeaway:** LSD radix sort processes **from low to high**, and **stability on every pass** is what keeps lower-digit results intact. Choose the key domain, base, numeric type, and pass count carefully before optimizing.

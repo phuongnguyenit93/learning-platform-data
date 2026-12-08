@@ -1,54 +1,54 @@
-# Cấu hình Spring Boot theo môi trường và tài khoản cloud trên Alibaba Cloud
+# Configuring Spring Boot by Environment and Cloud Account on Alibaba Cloud
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and goals
 
-Một nền tảng học trực tuyến sử dụng Spring Boot để quản lý khóa học, đơn hàng và tệp media. Developer chạy ứng dụng trên máy cá nhân, QA kiểm thử ở dev/staging, còn production triển khai lên **Elastic Compute Service (ECS)** hoặc **Container Service for Kubernetes (ACK)** trên Alibaba Cloud. Ứng dụng sử dụng **ApsaraDB RDS**, **Object Storage Service (OSS)**, **ApsaraMQ for RocketMQ**, **Microservices Engine (MSE)** và các API quản trị.
+An online learning platform uses Spring Boot to manage courses, orders, and media files. Developers run the application on local laptops, QA tests in dev/staging, and production deploys to **Elastic Compute Service (ECS)** or **Container Service for Kubernetes (ACK)** on Alibaba Cloud. The application uses **ApsaraDB RDS**, **Object Storage Service (OSS)**, **ApsaraMQ for RocketMQ**, **Microservices Engine (MSE)**, and management APIs.
 
-Yêu cầu cốt lõi: **một bản JAR/container image chạy trên nhiều môi trường và tài khoản cloud mà không sửa mã nguồn, không lưu khóa truy cập trong repository và không vô tình gọi tài nguyên production từ dev**.
+Core requirement: **one JAR/container image runs across multiple environments and cloud accounts without modifying source code, without storing access keys in the repository, and without accidentally calling production resources from dev**.
 
-Bài **“Cấu hình Spring Boot theo môi trường và tài khoản cloud”** thuộc chương **Tích hợp dịch vụ trong Java** của mô-đun **CLOUD_PROVIDERS_ALIBABA**. Nội dung gắn với kiến trúc tài khoản, RAM, VPC, ECS, OSS, cơ sở dữ liệu, container, serverless, sự kiện, bảo mật, mở rộng, quan sát và chi phí.
+The lesson **"Configuring Spring Boot by Environment and Cloud Account"** belongs to the **Service Integration in Java** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. The content connects with account architecture, RAM, VPC, ECS, OSS, databases, containers, serverless, events, security, scaling, observability, and cost.
 
-### 1.1. Kết quả học tập
+### 1.1. Learning outcomes
 
-Sau khi học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **Spring profile, tài khoản Alibaba Cloud, region, VPC, runtime identity và resource identity**.
-2. Thiết kế **build once, deploy many**: same artifact, environment-specific config.
-3. Hiểu thứ tự ưu tiên của **Spring Boot externalized configuration**, profile-specific files, env vars, config import và command-line overrides.
-4. Dùng **@ConfigurationProperties** và Bean Validation để kiểm tra cấu hình cloud fail-fast.
-5. Sử dụng **ECS instance RAM Role, ACK RRSA/OIDC, STS** và Credentials provider mà không hardcode AccessKey.
-6. Cấu hình RDS/JDBC, OSS, RocketMQ và MSE Nacos theo account/region/VPC.
-7. Quản **KMS Secrets Manager**, Kubernetes Secret, ConfigMap và config tree với lifecycle/rotation.
-8. Triển khai Spring Boot lên ECS/ACK/Function Compute phù hợp, kiểm tra readiness/liveness.
-9. Thiết kế cấu hình cho đa tài khoản, cross-account role, disaster recovery và environment promotion.
-10. Bảo vệ Actuator, logs, metrics và tránh lộ secrets/PII.
-11. Test cả positive/negative cases và chẩn đoán cấu hình sai trước production.
-12. Lập budget cho RDS pools, cross-region egress, OSS/MQ, retries và observability.
+1. Distinguish **Spring profile, Alibaba Cloud account, region, VPC, runtime identity, and resource identity**.
+2. Design **build once, deploy many**: same artifact, environment-specific config.
+3. Understand the precedence order of **Spring Boot externalized configuration**, profile-specific files, env vars, config imports, and command-line overrides.
+4. Use **@ConfigurationProperties** and Bean Validation to validate cloud configuration fail-fast.
+5. Use **ECS instance RAM Role, ACK RRSA/OIDC, STS**, and Credentials providers without hardcoding AccessKeys.
+6. Configure RDS/JDBC, OSS, RocketMQ, and MSE Nacos per account/region/VPC.
+7. Manage **KMS Secrets Manager**, Kubernetes Secrets, ConfigMaps, and config trees with lifecycle/rotation.
+8. Deploy Spring Boot to ECS/ACK/Function Compute appropriately and verify readiness/liveness.
+9. Design configurations for multi-account setups, cross-account roles, disaster recovery, and environment promotion.
+10. Protect Actuator, logs, and metrics, and prevent leaking secrets/PII.
+11. Test both positive and negative cases and diagnose misconfigurations before production.
+12. Budget for RDS pools, cross-region egress, OSS/MQ, retries, and observability.
 
-### 1.2. Phiên bản và phạm vi
+### 1.2. Versions and scope
 
-- Ví dụ ưu tiên **Spring Boot 3.5.x** trên **Java 17+**. Với Spring Boot 4.x hoặc Spring Cloud Alibaba khác, cần kiểm tra compatibility matrix tại thời điểm triển khai.
-- **Spring Cloud Alibaba 2025.1.x** yêu cầu dùng **spring.config.import** khi kết nối Nacos Config; cơ chế **bootstrap.yml** đời cũ không còn được hỗ trợ trong dòng này.
-- **Alibaba Cloud Java SDK V2.0 Credentials tool** hỗ trợ ECS instance role và ACK RRSA/OIDC; data-plane OSS/MQ/JDBC có client/permission riêng.
-- Không có account, region, ARN, endpoint hoặc secret production nào được mặc định. Ví dụ dùng tên giả và phải thay theo sandbox.
-- Một số manifest là khung tham khảo; cần kết nối hạ tầng, image, RAM policies, Secrets và versions hợp lệ mới chạy được.
+- Examples prioritize **Spring Boot 3.5.x** on **Java 17+**. For Spring Boot 4.x or other Spring Cloud Alibaba versions, check the compatibility matrix at deployment time.
+- **Spring Cloud Alibaba 2025.1.x** requires **spring.config.import** when connecting to Nacos Config; the legacy **bootstrap.yml** mechanism is no longer supported in this release line.
+- **Alibaba Cloud Java SDK V2.0 Credentials tool** supports ECS instance roles and ACK RRSA/OIDC; data-plane OSS/MQ/JDBC have their own clients and permissions.
+- No production account, region, ARN, endpoint, or secret is assumed. Examples use dummy names and must be replaced per sandbox.
+- Some manifests are reference skeletons; they require valid infrastructure, images, RAM policies, Secrets, and versions to run.
 
-## 2. Tách môi trường ứng dụng khỏi tài khoản và vùng cloud
+## 2. Separating application environment from cloud account and region
 
-| Trục | Ví dụ | Quyết định |
+| Axis | Examples | What it governs |
 |---|---|---|
-| Spring profile | local, dev, staging, prod | Feature flags, logging, timeout, mock/real adapter |
-| Alibaba Cloud account | sandbox, nonprod, prod | Billing, quota, RAM/resource boundary |
-| Region | cn-hangzhou, ap-southeast-1 | Data residency, availability, endpoint |
+| Spring profile | local, dev, staging, prod | Feature flags, logging, timeouts, mock/real adapters |
+| Alibaba Cloud account | sandbox, nonprod, prod | Billing, quotas, RAM/resource boundaries |
+| Region | cn-hangzhou, ap-southeast-1 | Data residency, availability, endpoints |
 | VPC/vSwitch | dev-vpc, prod-vpc | Routing, private RDS/OSS/MQ access |
 | Runtime principal | ECS RAM Role, ACK RRSA, STS | Alibaba Cloud OpenAPI permissions |
-| Resource identity | RDS instance ID, OSS bucket, MQ topic | Nơi dữ liệu được đọc/ghi |
-| Build artifact | JAR checksum/image digest | Version code chạy |
-| Config revision | Git SHA, ConfigMap revision, Nacos DataId | Version cấu hình được deploy |
+| Resource identity | RDS instance ID, OSS bucket, MQ topic | Where data is read/written |
+| Build artifact | JAR checksum/image digest | Running code version |
+| Config revision | Git SHA, ConfigMap revision, Nacos DataId | Deployed configuration version |
 
-**Spring profile prod không chứng minh app đang dùng tài khoản prod.** Một laptop có thể chạy profile prod nhưng default credentials vẫn thuộc account dev; ngược lại, pod ở staging có thể gắn nhầm RAM role production. Phải kiểm tra **cả config lẫn identity/network** trước khi cho phép side effects.
+**Spring profile `prod` does not prove the app is using the prod account.** A laptop can run with profile `prod` while default credentials still belong to the `dev` account; conversely, a staging pod might accidentally have the production RAM role attached. Verify **both config and identity/network** before allowing side effects.
 
-### 2.1. Kiến trúc build một lần, deploy nhiều môi trường
+### 2.1. Build-once, deploy-many architecture
 
 ~~~mermaid
 flowchart TD
@@ -63,43 +63,43 @@ flowchart TD
   PI --> OBS["SLS/ARMS/CloudMonitor"]
 ~~~
 
-### 2.2. Phân loại thuộc tính
+### 2.2. Property classification
 
-| Nhóm | Ví dụ | Nơi lưu |
+| Group | Examples | Where stored |
 |---|---|---|
-| Defaults | app name, HTTP port, health policy | application.yml trong Git |
-| Environment | service endpoint, region, RDS hostname, OSS bucket | ConfigMap/env/Nacos có access control |
+| Defaults | app name, HTTP port, health policy | `application.yml` in Git |
+| Environment | service endpoint, region, RDS hostname, OSS bucket | Access-controlled ConfigMap/env/Nacos |
 | Runtime identity | RAM Role, OIDC ServiceAccount | ECS/ACK/FC infrastructure/IAM |
 | Secrets | RDS password, MQ ACL credentials | KMS/Secrets Manager/controlled secret volume |
 | Build versions | JDK, SDK, Boot version | Maven BOM/container image |
-| Dynamic toggles | Feature flag, throttling policy | Nacos/ConfigMap với change approval |
-| Observability | Metric namespace, log sampling | Config per environment |
+| Dynamic toggles | Feature flag, throttling policy | Nacos/ConfigMap with change approval |
+| Observability | Metric namespace, log sampling | Per-environment config |
 | Resource protection | Allowed account/region/bucket/topic | IaC + startup checks + RAM/ACL |
 
-Một hostname RDS nội bộ hoặc VPC ID tuy không phải mật khẩu vẫn là **metadata nhạy cảm**; không phát tán ra public logs, issue trackers hay client HTTP responses.
+Even though an internal RDS hostname or VPC ID is not a password, it is still **sensitive metadata**; do not expose it in public logs, issue trackers, or client HTTP responses.
 
 ## 3. Spring Boot externalized configuration
 
-Spring Boot 3.5 cho phép cùng code sử dụng các nguồn: packaged application.yml, profile-specific YAML, external files, operating-system environment, Java system properties, command-line arguments, test properties và **spring.config.import**.
+Spring Boot 3.5 lets the same code consume multiple sources: packaged `application.yml`, profile-specific YAML, external files, operating-system environment variables, Java system properties, command-line arguments, test properties, and **spring.config.import**.
 
-### 3.1. Thứ tự ưu tiên tổng quát
+### 3.1. General precedence order
 
-Đối với các property sources phổ biến, ưu tiên tăng dần theo thứ tự:
+For common property sources, priority increases in this order:
 
-1. Application default properties do SpringApplication thiết lập.
-2. @PropertySource (nạp ở giai đoạn context refresh, có thể quá muộn cho logging/main).
+1. Application default properties set on `SpringApplication`.
+2. `@PropertySource` (loaded during context refresh, which may be too late for logging/main).
 3. **Config Data**: packaged application files, packaged profile files, external application files, external profile files.
-4. RandomValuePropertySource.
+4. `RandomValuePropertySource`.
 5. **Operating-system environment variables**.
 6. **Java system properties**.
-7. JNDI/Servlet sources nếu có.
-8. SPRING_APPLICATION_JSON.
+7. JNDI/Servlet sources if present.
+8. `SPRING_APPLICATION_JSON`.
 9. **Command-line args**.
-10. Test-level property sources và devtools settings trong bối cảnh tương ứng.
+10. Test-level property sources and devtools settings in their respective contexts.
 
-**Nguồn về sau thường ghi đè nguồn trước**. Còn có chi tiết về **config location groups**, thứ tự profiles/imports và các source bổ sung; phải đọc nguồn và test khi kết hợp nhiều nguồn thay vì tưởng mỗi YAML là một môi trường cô lập.
+**Later sources typically override earlier ones.** There are additional nuances regarding **config location groups**, profile/import ordering, and extra sources; read the docs and test when combining multiple sources rather than assuming each YAML file is an isolated environment.
 
-### 3.2. Quy tắc override
+### 3.2. Override rules
 
 ~~~yaml
 # application.yml - defaults
@@ -124,32 +124,33 @@ app:
     region: ap-southeast-1
 ~~~
 
-Khi **SPRING_PROFILES_ACTIVE=prod**, profile prod áp dụng các giá trị trên. Nếu deployment truyền **APP_CLOUD_REGION=ap-southeast-5**, env có thể override region. Điều này **không đổi account/permission** của SDK credentials và có thể tạo region mismatch với RDS/OSS.
+When **SPRING_PROFILES_ACTIVE=prod**, the prod profile applies the values above. If the deployment passes **APP_CLOUD_REGION=ap-southeast-5**, the env var overrides the region. This **does not change the account/permissions** of SDK credentials and can create a region mismatch with RDS/OSS.
 
-### 3.3. Relaxed binding cho environment variables
+### 3.3. Relaxed binding for environment variables
 
-Spring Boot chuẩn hóa property name bằng cách: **thay dấu chấm thành underscore, bỏ dấu gạch ngang và đổi thành uppercase**.
+Spring Boot normalizes property names by: **replacing dots with underscores, removing hyphens, and converting to uppercase**.
 
 | Canonical property | Environment variable |
 |---|---|
-| spring.profiles.active | SPRING_PROFILES_ACTIVE |
-| server.port | SERVER_PORT |
-| spring.datasource.url | SPRING_DATASOURCE_URL |
-| app.cloud.region | APP_CLOUD_REGION |
-| app.cloud.region-id | APP_CLOUD_REGIONID |
-| app.oss.bucket-name | APP_OSS_BUCKETNAME |
-| management.server.port | MANAGEMENT_SERVER_PORT |
+| `spring.profiles.active` | `SPRING_PROFILES_ACTIVE` |
+| `server.port` | `SERVER_PORT` |
+| `spring.datasource.url` | `SPRING_DATASOURCE_URL` |
+| `app.cloud.region` | `APP_CLOUD_REGION` |
+| `app.cloud.region-id` | `APP_CLOUD_REGIONID` |
+| `app.oss.bucket-name` | `APP_OSS_BUCKETNAME` |
+| `management.server.port` | `MANAGEMENT_SERVER_PORT` |
 
-Đừng mặc định app.cloud.region-id sẽ đọc **APP_CLOUD_REGION_ID**: tên chuẩn là **APP_CLOUD_REGIONID**. Khi có nested maps/lists, relaxed binding có quy tắc khác nữa; hãy kiểm chứng bằng test.
+Do not assume `app.cloud.region-id` reads **APP_CLOUD_REGION_ID**: the canonical name is **APP_CLOUD_REGIONID**. Nested maps/lists have additional relaxed binding rules; verify them with tests.
 
-### 3.4. Profile và config import
+### 3.4. Profiles and config import
 
-Spring Boot tự nạp **application-{profile}.yml** khi profile active. Có thể dùng **spring.config.import** để tải file hoặc directory như **configtree:/etc/config/**. Với Nacos 2025.1.x, dùng import theo scheme **nacos:** được starter hỗ trợ.
+Spring Boot automatically loads **application-{profile}.yml** when a profile is active. You can use **spring.config.import** to load files or directories such as **configtree:/etc/config/**. For Nacos 2025.1.x, use the **nacos:** scheme supported by the starter.
 
-**Không** dùng profile để mang toàn bộ AccessKey/bucket-secret; hãy để **credentials provider và secret store** hoạt động tại runtime.
-## 4. Cấu trúc application.yml và profile-specific files
+**Do not** use profiles to carry full AccessKeys or bucket secrets; let the **credentials provider and secret store** supply them at runtime.
 
-### 4.1. Cấu trúc nguồn đề xuất
+## 4. Structure of `application.yml` and profile-specific files
+
+### 4.1. Recommended source layout
 
 ~~~text
 src/main/resources/
@@ -166,9 +167,9 @@ deployment/
   prod/
 ~~~
 
-Đây là **sơ đồ tham khảo**, không phải các tệp được tạo bởi worker. Với tổ chức có security policy chặt, có thể chỉ đóng gói defaults vào JAR, còn mọi endpoint/bucket/topic nằm trong GitOps manifest riêng với quyền truy cập phù hợp.
+This is a **reference layout**, not files generated by a worker. Organizations with strict security policies may package only defaults in the JAR while keeping all endpoints/buckets/topics in separate GitOps manifests with proper access control.
 
-### 4.2. application.yml chung: không có bí mật
+### 4.2. Shared `application.yml`: no secrets
 
 ~~~yaml
 spring:
@@ -211,9 +212,9 @@ app:
     read-timeout: 10s
 ~~~
 
-**Không bật public Actuator env/configprops**, kể cả show-values đang never; một số metadata như property names/structure vẫn có thể bị lộ. Endpoint prometheus chỉ xuất hiện khi đã thêm registry dependency; không liệt kê nó mặc định nếu chưa cấu hình metrics.
+**Do not expose Actuator `env`/`configprops` publicly**, even with `show-values: never`; metadata like property names and structure can still leak. The `prometheus` endpoint only appears when the registry dependency is added; do not list it by default if metrics are not configured.
 
-### 4.3. application-local.yml: mock và cô lập
+### 4.3. `application-local.yml`: mock and isolated
 
 ~~~yaml
 app:
@@ -238,9 +239,9 @@ logging:
     com.example.learning: DEBUG
 ~~~
 
-Ví dụ H2 cần test dependency tương ứng. H2 không có đầy đủ semantics MySQL; với transaction/index/JSON/locking hãy dùng **Testcontainers MySQL** hoặc RDS sandbox, không kết luận production chạy đúng chỉ từ H2.
+The H2 example requires the corresponding test/runtime dependency. H2 does not have full MySQL semantics; for transactions, indexes, JSON, and locking, use **Testcontainers MySQL** or a sandbox RDS rather than concluding production works based solely on H2.
 
-### 4.4. Dev và staging: real adapters, nonprod identity
+### 4.4. Dev and staging: real adapters, nonprod identity
 
 ~~~yaml
 # application-dev.yml
@@ -279,9 +280,9 @@ app:
     read-timeout: 8s
 ~~~
 
-Các bucket/topic là **giả định**, không khẳng định có thật. Quyền RAM/ACL/DB của staging tách biệt khỏi production; không dùng chung dữ liệu thật để giảm chi phí.
+These buckets/topics are **hypothetical**, not claimed to exist. Staging RAM/ACL/DB permissions are isolated from production; never share real production data to save cost.
 
-### 4.5. application-prod.yml: chính sách production
+### 4.5. `application-prod.yml`: production policy
 
 ~~~yaml
 # application-prod.yml
@@ -309,11 +310,11 @@ logging:
     org.springframework.security: WARN
 ~~~
 
-Cần cấm profile local/mock trong production bằng **deployment policy/startup validation**, bởi một default local tiện lợi cho developer không phải control đủ mạnh cho sản xuất.
+Forbid local/mock profiles in production via **deployment policy/startup validation**, because a developer-friendly local default is not a strong enough control for production.
 
-### 4.6. Cấu hình JDBC qua environment
+### 4.6. Configuring JDBC via environment
 
-Không ghi password trong YAML. Spring Boot datasource auto-config có thể nhận các environment vars:
+Do not write passwords in YAML. Spring Boot datasource auto-configuration can accept these environment variables:
 
 ~~~text
 SPRING_DATASOURCE_URL=jdbc:mysql://private-rds-host:3306/learning?sslMode=VERIFY_IDENTITY
@@ -322,13 +323,13 @@ SPRING_DATASOURCE_PASSWORD=<value-from-secret>
 SPRING_PROFILES_ACTIVE=staging
 ~~~
 
-Đây là ví dụ **tên biến, không phải lệnh shell**: dấu <value-from-secret> phải do secret injector cung cấp. Chỉ nên dùng TLS VERIFY_IDENTITY khi certificate/hostname hợp lệ; nếu CA private, cấu hình truststore theo hướng dẫn MySQL driver. Việc truyền mật khẩu qua env có thể lộ cho người có quyền đọc process/pod spec; xem mục configtree và KMS để giảm phơi bày.
+These are **variable name examples, not shell commands**: `<value-from-secret>` must be supplied by a secret injector. Only use TLS `VERIFY_IDENTITY` when the certificate and hostname are valid; if using a private CA, configure the truststore per MySQL driver instructions. Passing passwords via env vars can expose them to anyone able to read the process/pod spec; see the configtree and KMS sections to reduce exposure.
 
-## 5. @ConfigurationProperties và fail-fast validation
+## 5. `@ConfigurationProperties` and fail-fast validation
 
-### 5.1. Cấu hình như hợp đồng có kiểu
+### 5.1. Configuration as a typed contract
 
-Sử dụng record với Bean Validation trên Java 17:
+Use a record with Bean Validation on Java 17:
 
 ~~~java
 package com.example.learning.config;
@@ -361,9 +362,9 @@ public record ApplicationCloudProperties(
 }
 ~~~
 
-Cần dependency **spring-boot-starter-validation** và sử dụng Jakarta Validation đúng dòng Spring Boot 3.x. Record constructor binding được Spring Boot 3.5 hỗ trợ. **@NotBlank** chỉ bảo đảm field không rỗng, không kiểm tra tài nguyên AWS/Alibaba Cloud thực sự tồn tại.
+Requires the **spring-boot-starter-validation** dependency and Jakarta Validation matching Spring Boot 3.x. Record constructor binding is supported in Spring Boot 3.5. **@NotBlank** only ensures the field is non-empty; it does not verify that the AWS/Alibaba Cloud resource actually exists.
 
-### 5.2. Registration và injection
+### 5.2. Registration and injection
 
 ~~~java
 package com.example.learning;
@@ -402,24 +403,24 @@ public class DeploymentInfoService {
 }
 ~~~
 
-Không serialize toàn config record ra public REST endpoint. Trong production, một số metadata về VPC/endpoint có thể nhạy cảm dù không chứa mật khẩu.
+Do not serialize the entire config record to a public REST endpoint. In production, VPC/endpoint metadata can be sensitive even without passwords.
 
-### 5.3. Startup checks liên thuộc tính
+### 5.3. Cross-property startup checks
 
-Khi cloud integration thật được bật:
+When real cloud integration is enabled:
 
-1. Region không được là UNCONFIGURED/local.
-2. Account alias hợp lệ và khớp deployment inventory; nhưng **alias không chứng minh cloud principal**.
-3. OSS enabled → bucket đúng format, nằm trong allowlist môi trường.
-4. Event messaging enabled → topic namespace đúng, không publish sang prod từ dev.
-5. Datasource bắt buộc → URL VPC/RDS phù hợp, username/password có thật qua secret provider.
-6. Timeouts và connection pools có giới hạn SLO.
-7. Profile production không dùng mock adapters.
-8. Các SDK clients nhận đúng region/endpoints và workload role.
+1. Region must not be `UNCONFIGURED`/`local`.
+2. Account alias must be valid and match deployment inventory; however, **an alias does not prove cloud principal**.
+3. OSS enabled → bucket matches expected format and environment allowlist.
+4. Event messaging enabled → topic namespace is valid; never publish from dev to prod.
+5. Required datasource → URL matches VPC/RDS, username/password come from a real secret provider.
+6. Timeouts and connection pools fall within SLO bounds.
+7. Production profile does not use mock adapters.
+8. SDK clients receive the right region/endpoints and workload role.
 
-Dùng **custom Bean Validation** hoặc ApplicationRunner validator, chỉ đọc trạng thái và không tạo resource trong preflight. Thực hiện một API Describe kiểm tra identity nếu cần, với timeout và least privilege; không in credentials.
+Use **custom Bean Validation** or an `ApplicationRunner` validator that only reads state and never creates resources during preflight. Run a read-only `Describe` API identity check if needed, with a timeout and least privilege; never print credentials.
 
-### 5.4. Điều kiện kích hoạt mock/real adapters
+### 5.4. Conditional activation of mock/real adapters
 
 ~~~java
 @Configuration
@@ -440,9 +441,9 @@ class MediaIntegrationConfiguration {
 }
 ~~~
 
-Đây chỉ là **trích đoạn**: interfaces/imports/adapter implementation không được khai báo. Production startup guard cần cấm mock mode nếu deployment dự kiến dùng OSS real; tránh trường hợp typo làm “upload thành công” nhưng chỉ tồn tại trong memory của pod.
+This is only an **excerpt**: interfaces/imports/adapter implementations are omitted. A production startup guard should forbid mock mode if the deployment is expected to use real OSS, preventing a typo from making uploads "succeed" only inside a Pod's memory.
 
-## 6. Tách cấu hình ứng dụng và cloud identity
+## 6. Separating application configuration and cloud identity
 
 ~~~mermaid
 flowchart LR
@@ -455,34 +456,35 @@ flowchart LR
   APP --> MQ["RocketMQ gRPC\nACL and topic"]
 ~~~
 
-Cấu hình có hai khả năng sai độc lập:
+Configuration can fail in two independent ways:
 
-- **Config đúng, quyền sai:** region/bucket khớp, nhưng RAM role thiếu quyền hoặc MQ ACL bị từ chối.
-- **Quyền đúng, config sai:** role có quyền rộng trên account production nhưng profile staging chỉ sai một bucket name, dẫn tới rò dữ liệu cross-environment.
+- **Right config, wrong permissions:** region/bucket match, but the RAM role lacks permissions or the MQ ACL rejects the client.
+- **Right permissions, wrong config:** the role has broad permissions in the production account, while a staging profile has one misconfigured bucket name, leading to cross-environment data leakage.
 
-**Không sửa bằng cách cấp FullAccess**, hãy kiểm tra identity, endpoint và resource scope. SDK OpenAPI credentials, SQL database user, RocketMQ client ACL và Kubernetes RBAC là các permission planes khác nhau.
-## 7. Alibaba Cloud Credentials Provider và Spring Boot
+**Do not fix this by granting FullAccess**; verify identity, endpoint, and resource scope. SDK OpenAPI credentials, SQL database users, RocketMQ client ACLs, and Kubernetes RBAC are distinct permission planes.
 
-### 7.1. Chọn identity theo runtime
+## 7. Alibaba Cloud Credentials Provider and Spring Boot
 
-| Runtime | Nguồn credential | Người chịu trách nhiệm |
+### 7.1. Choosing identity by runtime
+
+| Runtime | Credential source | Owner |
 |---|---|---|
-| Local | Approved STS/profile hoặc mock | Developer/IAM |
-| ECS | **Instance RAM Role**, metadata IMDSv2 | Platform/IAM |
-| ACK | **RRSA/OIDC** theo ServiceAccount | Cluster platform/IAM |
-| Function Compute | Execution role, STS theo runtime | FC/Platform |
-| Cross-account | AssumeRole có trust policy, ExternalId nếu cần | Chủ hai accounts |
-| CI/CD | Federated identity hoặc short-lived STS | DevOps/Security |
-| RocketMQ message client | ACL riêng theo instance/protocol | Messaging owner |
+| Local | Approved STS/profile or mock | Developer/IAM |
+| ECS | **Instance RAM Role**, IMDSv2 metadata | Platform/IAM |
+| ACK | **RRSA/OIDC** per ServiceAccount | Cluster platform/IAM |
+| Function Compute | Execution role, runtime STS | FC/Platform |
+| Cross-account | AssumeRole with trust policy, ExternalId if required | Both account owners |
+| CI/CD | Federated identity or short-lived STS | DevOps/Security |
+| RocketMQ message client | Separate ACL per instance/protocol | Messaging owner |
 | RDS SQL | Database user, credential manager | DBA |
 
-**Không dùng root AccessKey** trong Spring Boot. Nếu local cần credentials thực, dùng approved profile/STS ngắn hạn; không commit secrets vào application.yml hoặc Docker image.
+**Never use a root AccessKey** in Spring Boot. If local work requires real credentials, use an approved profile or short-lived STS; never commit secrets to `application.yml` or Docker images.
 
-### 7.2. Default credential chain cho SDK V2
+### 7.2. Default credential chain for SDK V2
 
-Theo tài liệu Credentials for Java của Alibaba Cloud (2026), provider chain có thể tìm **Java system properties, OS env, OIDC role, shared profile/config, ECS RAM role metadata và CredentialsURI** theo thứ tự của phiên bản đang sử dụng. Nếu môi trường có **ALIBABA_CLOUD_ACCESS_KEY_ID/ALIBABA_CLOUD_ACCESS_KEY_SECRET**, những giá trị ấy có thể được chọn trước role trên ECS/ACK. Vì vậy cần kiểm **nguồn credential** chứ không bao giờ in token.
+Per Alibaba Cloud's Credentials for Java documentation (2026), the provider chain searches **Java system properties, OS env, OIDC role, shared profile/config, ECS RAM role metadata, and CredentialsURI** in the order defined by the installed version. If **ALIBABA_CLOUD_ACCESS_KEY_ID/ALIBABA_CLOUD_ACCESS_KEY_SECRET** exist in the environment, they may take precedence over the ECS/ACK role. Always verify the **credential source**, and never print tokens.
 
-### 7.3. Java Bean OpenAPI client
+### 7.3. Java Bean for OpenAPI client
 
 ~~~java
 package com.example.learning.config;
@@ -510,21 +512,21 @@ public class AlibabaOpenApiConfiguration {
 }
 ~~~
 
-Ví dụ cần dependency **com.aliyun:ecs20140526** và **credentials-java/tea-openapi** phiên bản tương thích. Product SDK có thể resolve endpoint từ RegionId khi hỗ trợ; production cần xác nhận endpoint và VPC network, hoặc cung cấp endpoint tường minh qua config có kiểm soát. **Không dùng Bean ECS** để SELECT dữ liệu trong RDS hoặc produce RocketMQ message.
+This example requires compatible versions of **com.aliyun:ecs20140526** and **credentials-java/tea-openapi**. Product SDKs can resolve endpoints from `RegionId` when supported; in production, verify the endpoint and VPC network, or configure an explicit endpoint through controlled config. **Do not use the ECS Bean** to `SELECT` data in RDS or produce RocketMQ messages.
 
-### 7.4. Config không thay cho permission
+### 7.4. Config does not replace permissions
 
-- RegionId/Endpoint là **địa chỉ và vùng** gọi API.
-- Credential provider là **danh tính** ký request.
-- RAM policies là **quyền cho action/resource**.
-- VPC/SG/network là **khả năng kết nối**.
-- OSS bucket/DB user/RocketMQ ACL là **quyền data-plane** riêng.
+- `RegionId`/Endpoint is the **address and region** of the API call.
+- Credential provider is the **identity** signing the request.
+- RAM policies are the **permissions for actions/resources**.
+- VPC/SG/network is **reachability**.
+- OSS bucket/DB user/RocketMQ ACL are separate **data-plane permissions**.
 
-Client khởi tạo thành công chưa chứng minh role có ecs:DescribeInstances; một lệnh read-only sandbox mới là test hợp lệ.
+Successful client initialization does not prove the role has `ecs:DescribeInstances`; only a read-only sandbox call is a valid test.
 
-## 8. Spring Boot trên ECS: RAM Role và systemd
+## 8. Spring Boot on ECS: RAM Role and systemd
 
-### 8.1. Dòng nhận credentials
+### 8.1. Credential retrieval flow
 
 ~~~mermaid
 sequenceDiagram
@@ -540,21 +542,21 @@ sequenceDiagram
   API-->>A: Response or permission denied
 ~~~
 
-Tránh viết custom IMDS crawler hoặc lưu STS token vào file plaintext nếu SDK đã có provider hỗ trợ refresh. Nên vô hiệu fallback IMDSv1 khi tương thích, bảo vệ metadata khỏi SSRF và untrusted processes.
+Avoid writing a custom IMDS crawler or saving STS tokens to plaintext files when the SDK already provides auto-refreshing providers. Disable IMDSv1 fallback where compatible, and protect metadata from SSRF and untrusted processes.
 
-### 8.2. Runbook cấp cấu hình trên ECS
+### 8.2. ECS configuration runbook
 
-1. IAM owner tạo ECS RAM Role với trust phù hợp.
-2. Cấp chính xác actions cần thiết, ví dụ ecs:DescribeInstances.
-3. Gắn role vào ECS instance của account/môi trường phù hợp.
-4. Truyền SPRING_PROFILES_ACTIVE, APP_CLOUD_REGION, resource identifiers qua deployment mechanism.
-5. Cấu hình VPC/private DNS và HTTPS endpoint được product hỗ trợ.
-6. Cấp RDS credentials riêng qua secret manager/mounted files.
-7. Khởi chạy JAR không chạy dưới root.
-8. Kiểm tra read-only API call, private DB connection và quyền âm tính.
-9. Theo dõi STS refresh/expiration và on-call logs; không log credentials.
+1. IAM owner creates an ECS RAM Role with the proper trust policy.
+2. Grant only the exact actions needed, e.g., `ecs:DescribeInstances`.
+3. Attach the role to the ECS instance in the appropriate account/environment.
+4. Pass `SPRING_PROFILES_ACTIVE`, `APP_CLOUD_REGION`, and resource identifiers through the deployment mechanism.
+5. Configure VPC/private DNS and product-supported HTTPS endpoints.
+6. Provide RDS credentials separately via secret manager/mounted files.
+7. Run the JAR as a non-root user.
+8. Verify a read-only API call, private DB connection, and negative permissions.
+9. Monitor STS refresh/expiration and on-call logs; never log credentials.
 
-### 8.3. systemd unit minh họa
+### 8.3. Illustrative systemd unit
 
 ~~~ini
 [Unit]
@@ -578,12 +580,13 @@ NoNewPrivileges=true
 WantedBy=multi-user.target
 ~~~
 
-Đây chỉ là **ví dụ cấu hình** không có file/unit thật được tạo. APP_CLOUD_ACCOUNTALIAS là env key theo relaxed binding cho app.cloud.account-alias. systemd unit tuyệt đối không lưu AccessKey, DB password hoặc RocketMQ ACL secret. Service account OS có quyền tối thiểu và filesystem permissions thích hợp.
-## 9. Spring Boot trên ACK: ServiceAccount, RRSA và config injection
+This is only a **configuration example**; no real file/unit is created. `APP_CLOUD_ACCOUNTALIAS` is the env key for `app.cloud.account-alias` under relaxed binding. A systemd unit must never store AccessKeys, DB passwords, or RocketMQ ACL secrets. The OS service account should have least privilege and proper filesystem permissions.
 
-### 9.1. RRSA/OIDC thay cho AccessKey tĩnh
+## 9. Spring Boot on ACK: ServiceAccount, RRSA, and config injection
 
-**RAM Roles for Service Accounts (RRSA)** cho phép pod dùng OIDC token được mount theo Kubernetes ServiceAccount. Alibaba Cloud Credentials tool trao đổi OIDC token qua **STS AssumeRoleWithOIDC** để lấy credentials tạm với RAM role riêng theo workload. Cơ chế này yêu cầu **cluster/ServiceAccount/RAM trust** được thiết lập bởi platform team.
+### 9.1. RRSA/OIDC instead of static AccessKeys
+
+**RAM Roles for Service Accounts (RRSA)** lets a pod use a projected OIDC token mounted for its Kubernetes ServiceAccount. The Alibaba Cloud Credentials tool exchanges the OIDC token via **STS AssumeRoleWithOIDC** for temporary credentials scoped to a workload-specific RAM role. This mechanism requires **cluster/ServiceAccount/RAM trust** configured by the platform team.
 
 ~~~mermaid
 flowchart LR
@@ -594,7 +597,7 @@ flowchart LR
   ROLE --> ECS["ECS/OpenAPI and compatible product SDKs"]
 ~~~
 
-Các tên biến thông dụng:
+Common variable names:
 
 ~~~text
 ALIBABA_CLOUD_ROLE_ARN
@@ -602,9 +605,9 @@ ALIBABA_CLOUD_OIDC_PROVIDER_ARN
 ALIBABA_CLOUD_OIDC_TOKEN_FILE
 ~~~
 
-**Không hardcode hoặc tự tạo token OIDC**. Token được cấp/phân phối bởi Kubernetes và RRSA; trust policy phải giới hạn OIDC issuer, namespace, ServiceAccount, audience/subject claims thích hợp. Đừng dùng chung RAM role full-access cho toàn namespace.
+**Never hardcode or hand-craft OIDC tokens.** Tokens are issued/projected by Kubernetes and RRSA; the trust policy must restrict the OIDC issuer, namespace, ServiceAccount, and appropriate audience/subject claims. Never share one full-access RAM role across an entire namespace.
 
-### 9.2. Kubernetes ServiceAccount tối giản
+### 9.2. Minimal Kubernetes ServiceAccount
 
 ~~~yaml
 apiVersion: v1
@@ -614,49 +617,49 @@ metadata:
   namespace: learning-prod
 ~~~
 
-**Đây chưa phải một thiết lập RRSA hoàn chỉnh.** Admin phải bật RRSA cho ACK cluster, khai báo OIDC trust, liên kết RAM Role với ServiceAccount theo cơ chế phiên bản ACK và xác nhận projected token/envs; không copy một annotation tùy đoán. Phần Deployment sẽ tham chiếu ServiceAccount đã được cấu hình đúng.
+**This is not yet a complete RRSA setup.** An administrator must enable RRSA on the ACK cluster, configure OIDC trust, bind the RAM Role to the ServiceAccount per the ACK version's mechanism, and verify projected tokens/envs; never copy guessed annotations. The Deployment will reference the properly configured ServiceAccount.
 
-### 9.3. Kubernetes RBAC khác RAM/SQL/MQ
+### 9.3. Kubernetes RBAC differs from RAM/SQL/MQ
 
-- Kubernetes RBAC quyết định API calls với Kubernetes resources.
-- RAM Role/STS quyết định Alibaba Cloud OpenAPI permissions.
-- RDS user quyết định SQL grants.
-- OSS bucket policies/STS quyết định object access.
-- RocketMQ instance ACL quyết định publish/subscribe.
-- KMS secret permission quyết định secret nào được giải mã.
+- Kubernetes RBAC governs API calls against Kubernetes resources.
+- RAM Role/STS governs Alibaba Cloud OpenAPI permissions.
+- RDS users govern SQL grants.
+- OSS bucket policies/STS govern object access.
+- RocketMQ instance ACLs govern publish/subscribe.
+- KMS secret permissions govern which secrets can be decrypted.
 
-Cấp Kubernetes cluster-admin cho pod **không giải quyết** OSS 403; nó chỉ làm tăng nguy cơ bảo mật.
+Granting Kubernetes `cluster-admin` to a pod **will not fix** OSS 403 errors; it only increases security risk.
 
-### 9.4. Cấu hình đa tài khoản trong một Pod
+### 9.4. Multi-account configuration in a single Pod
 
-Không đổi process-wide ALIBABA_CLOUD_ROLE_ARN giữa các threads. Nếu ứng dụng thật sự phải gọi hai accounts, dùng **các provider/clients riêng** với explicit cross-account AssumeRole, hoặc tách service gateway. Ghi account target trong operation ledger, giới hạn role trust theo account/workload, không dùng một wildcard policy.
+Never mutate process-wide `ALIBABA_CLOUD_ROLE_ARN` across threads. If an application genuinely must call two accounts, use **separate providers/clients** with explicit cross-account `AssumeRole`, or split out a service gateway. Record the target account in the operation ledger, scope role trust per account/workload, and avoid wildcard policies.
 
-## 10. Function Compute, local dev và CI/CD
+## 10. Function Compute, local dev, and CI/CD
 
 ### 10.1. Function Compute
 
-Spring Boot có thể chạy trên **Function Compute** khi runtime/container phù hợp, với **function execution role** và env settings. Cần kiểm startup/cold start, timeout, memory, concurrent invocations, VPC ENI/network path, RDS connection pool và secret injection. Dùng STS/role runtime thay vì copy metadata flow của ECS hoặc nhúng root AccessKey.
+Spring Boot can run on **Function Compute** with a suitable runtime/container, using a **function execution role** and env settings. Evaluate startup/cold start, timeouts, memory, concurrent invocations, VPC ENI/network paths, RDS connection pools, and secret injection. Use the runtime STS/role instead of copying ECS metadata flows or embedding root AccessKeys.
 
 ### 10.2. Local laptop
 
-- Mặc định profile local dùng mock adapters/test DB.
-- Nếu cần cloud thật, dùng sandbox account và session STS hoặc approved shared profile.
-- Không lưu secret trong application-local.yml hoặc scripts commit.
-- Không kết nối RDS production trực tiếp từ máy developer.
-- Dùng MySQL Testcontainers cho integration test về transaction và charset, không chỉ H2.
-- Vùng/endpoint sandbox phải được xác minh bằng portal/API docs.
+- Default the `local` profile to mock adapters/test DBs.
+- If real cloud access is needed, use a sandbox account with STS sessions or an approved shared profile.
+- Never store secrets in `application-local.yml` or committed scripts.
+- Never connect directly to production RDS from a developer machine.
+- Use MySQL Testcontainers for transaction and charset integration tests, not just H2.
+- Verify sandbox regions/endpoints against the portal/API docs.
 
 ### 10.3. CI/CD pipelines
 
-**Build identity** không nhất thiết cần quyền cloud. **Deploy identity** có quyền cập nhật đúng environment resources. **Runtime identity** chỉ có quyền app cần sau khi deploy. Tách ba roles này để một lỗ hổng runtime không tự cho phép thay deployment hoặc IAM.
+The **build identity** does not necessarily need cloud permissions. The **deploy identity** has permissions to update the target environment's resources. The **runtime identity** has only the permissions the app needs after deployment. Separate these three roles so a runtime vulnerability cannot modify deployments or IAM.
 
-Nếu CI dùng OIDC federation/AssumeRole, giới hạn repo, branch, environment, role session duration và audit; tránh lưu long-term AK trong pipeline variables. Đưa **image digest, config revision, RAM role ARN, region và approval ID** vào release record, không đưa secret values.
+If CI uses OIDC federation/AssumeRole, scope by repo, branch, environment, role session duration, and auditing; avoid storing long-term AKs in pipeline variables. Record **image digest, config revision, RAM role ARN, region, and approval ID** in release records—never secret values.
 
-## 11. Đa account và đa region: client configuration strategy
+## 11. Multi-account and multi-region: client configuration strategy
 
-### 11.1. Đừng coi account alias là chứng thực
+### 11.1. Never treat account alias as authentication
 
-Ví dụ app có:
+Suppose the app has:
 
 ~~~yaml
 app:
@@ -665,9 +668,9 @@ app:
     region: ap-southeast-1
 ~~~
 
-Điều này chỉ là **metadata của ứng dụng**. Nó không thay đổi principal mà Credentials tool đang dùng. Để enforce account boundary, platform thiết lập IAM trust/resource policies, có thể kiểm identity read-only theo API đã cấp quyền hoặc đối chiếu role binding từ deployment metadata.
+This is only **application metadata**. It does not change the principal used by the Credentials tool. To enforce account boundaries, the platform configures IAM trust/resource policies, and can perform an authorized read-only identity check or cross-check role bindings from deployment metadata.
 
-### 11.2. Tách client theo product, region và principal
+### 11.2. Separating clients by product, region, and principal
 
 ~~~mermaid
 flowchart TD
@@ -680,77 +683,78 @@ flowchart TD
   C --> AUDIT
 ~~~
 
-Với ứng dụng đa region, một singleton ECS Client cấu hình region A không tự chuyển sang region B khi một method nhận resource ID của B. Tạo client theo key **product/region/credential provider/endpoint** và có bounded cache/lifecycle; không chia sẻ mutable Config/Request giữa threads.
+In multi-region apps, a singleton ECS Client configured for region A will not automatically switch to region B when a method receives a resource ID from B. Key clients by **product/region/credential provider/endpoint** with bounded caching/lifecycle; never share mutable Config/Request objects across threads.
 
-### 11.3. Kịch bản cross-account
+### 11.3. Cross-account scenario
 
-**Account A** chứa API ứng dụng, **Account B** chứa bucket OSS được chia sẻ. Cách tiếp cận:
+**Account A** runs the application API; **Account B** owns a shared OSS bucket. Approach:
 
-1. Chủ B tạo role chỉ được đọc prefix cần thiết của bucket (hoặc bucket policy phù hợp).
-2. Trust policy cho principal/role của A được AssumeRole trong phạm vi được duyệt.
-3. A sử dụng **STS AssumeRole** có session duration ngắn, external ID khi business yêu cầu.
-4. OSS client dành riêng B sử dụng temporary credentials và endpoint đúng bucket region.
-5. Ghi audit role sessions, object operations, errors; không lưu long-term key của B trong A.
-6. Cấm fallback sang role production-wide nếu AssumeRole thất bại.
-7. Thử deny đối với bucket/prefix không được phép.
+1. Owner B creates a role permitted to read only the required bucket prefix (or sets an appropriate bucket policy).
+2. Trust policy allows A's principal/role to `AssumeRole` within approved scope.
+3. A uses **STS AssumeRole** with short session duration and an external ID when required by business rules.
+4. The dedicated OSS client for B uses temporary credentials and the endpoint matching the bucket's region.
+5. Audit role sessions, object operations, and errors; never store B's long-term keys in A.
+6. Forbid falling back to a production-wide role if `AssumeRole` fails.
+7. Test denial against unauthorized buckets/prefixes.
 
-Tránh một cross-account role vừa có OSS FullAccess vừa có RAM FullAccess, vì rủi ro lan từ một ứng dụng sang toàn account.
+Avoid a cross-account role holding both OSS FullAccess and RAM FullAccess, because a compromise in one app can spread across the entire account.
 
-### 11.4. DR/failover phải đổi nhiều thành phần, không chỉ RegionId
+### 11.4. DR/failover must switch multiple components, not just RegionId
 
-Nếu region A mất khả dụng, không đơn giản đặt APP_CLOUD_REGION=region-B. Cần đối chiếu:
+If region A becomes unavailable, you cannot simply set `APP_CLOUD_REGION=region-B`. You must coordinate:
 
-- RDS replica promotion và quyền ghi.
-- OSS replication/synchronization, object versions, bucket names.
-- RocketMQ topic/consumer group progress và duplicate delivery.
+- RDS replica promotion and write permissions.
+- OSS replication/synchronization, object versions, and bucket names.
+- RocketMQ topic/consumer group progress and duplicate delivery.
 - DNS/MSE service discovery, API Gateway/ALB.
-- STS role trust/resource permissions, KMS key region.
-- Data residency, billing, cross-region egress và failover SLO.
-- Trạng thái các Saga/workflows chưa hoàn tất.
+- STS role trust/resource permissions and KMS key regions.
+- Data residency, billing, cross-region egress, and failover SLOs.
+- State of in-flight Sagas/workflows.
 
-Một cấu hình sai có thể ghi traffic mới sang region B trong khi app vẫn query RDS của A, tạo split brain. Failover phải là **runbook có kiểm tra dữ liệu và rollback**, không phải chỉnh profile ngẫu nhiên.
+A misconfiguration can route new traffic to region B while the app still queries RDS in A, creating split brain. Failover must follow a **runbook with data verification and rollback**, not an ad-hoc profile edit.
 
-## 12. Region, endpoint, TLS và VPC cho Spring Cloud adapters
+## 12. Region, endpoint, TLS, and VPC for Spring Cloud adapters
 
-### 12.1. Cấu hình product region khác endpoint
+### 12.1. Product region vs endpoint configuration
 
-| Giá trị | Ví dụ | Chức năng |
+| Value | Example | Role |
 |---|---|---|
-| Region | ap-southeast-1 | Vị trí logic resource |
-| ECS OpenAPI endpoint | Xác minh trên API portal | API management host |
+| Region | `ap-southeast-1` | Logical resource location |
+| ECS OpenAPI endpoint | Verify on API portal | API management host |
 | OSS endpoint | Region/bucket-specific OSS host | Object data operations |
 | RDS endpoint | Private MySQL connection string | SQL connection |
-| RocketMQ endpoint | gRPC/Remoting theo instance | Broker transport |
+| RocketMQ endpoint | gRPC/Remoting per instance | Broker transport |
 | MSE Nacos endpoint | Private namespace/instance endpoint | Discovery/config data |
-| KMS endpoint | Theo secret's region | Secret reads |
+| KMS endpoint | Matches the secret's region | Secret reads |
 | VPC/vSwitch | Account+region scoped | Routing and SG |
 
-Không lấy endpoint ECS để gọi OSS data plane hoặc MySQL. Nếu SDK có automatic resolver theo RegionId, chỉ dùng khi product/region hỗ trợ; với private endpoint cần kiểm network mode.
+Do not reuse an ECS endpoint to call the OSS data plane or MySQL. If an SDK offers automatic resolution from `RegionId`, use it only where supported for that product/region; for private endpoints, verify the network mode.
 
-### 12.2. Tại sao kết nối từ ECS được nhưng từ ACK thất bại?
+### 12.2. Why does connecting from ECS succeed while ACK fails?
 
-- Pod chạy ở namespace/cluster/network policy không cho egress.
-- DNS resolver khác VPC ECS.
-- ACK cluster/vSwitch không đủ IP hoặc wrong Security Group.
-- RDS whitelist cho ECS SG nhưng chưa cho ACK node/pod path.
-- NAT/proxy thiếu route hoặc blocked TLS.
-- Credentials trên ECS lấy được qua IMDS nhưng pod RRSA chưa có OIDC trust.
-- Endpoint chọn public trong khi app chỉ có private VPC route.
+- The Pod runs in a namespace/cluster/network policy blocking egress.
+- DNS resolver differs from the ECS VPC.
+- ACK cluster/vSwitch lacks available IPs or uses the wrong Security Group.
+- RDS whitelist allows the ECS SG but not the ACK node/pod path.
+- NAT/proxy is missing routes or blocks TLS.
+- ECS obtains credentials via IMDS while the ACK pod's RRSA lacks OIDC trust.
+- A public endpoint was chosen when the app only has a private VPC route.
 
-**Không sửa bằng cách mở 0.0.0.0/0, tắt TLS verification hoặc cấp Admin role**. Debug theo tầng DNS → TCP/TLS → authentication → authorization → operation/region.
+**Do not fix by opening `0.0.0.0/0`, disabling TLS verification, or granting an Admin role.** Debug layer by layer: DNS → TCP/TLS → authentication → authorization → operation/region.
 
-### 12.3. Connection pool và client lifecycle
+### 12.3. Connection pools and client lifecycles
 
-Tạo Alibaba OpenAPI Client theo region/identity và reuse. Datasource HikariCP của Spring cần được cấu hình theo **DB max connections và số replicas**, không dựa vào số CPU đơn lẻ. Ví dụ 10 replicas × pool 20 = tối đa **200 DB connections**, chưa tính jobs/other services. ACK HPA scale lên 50 replicas có thể tạo **1.000 connections**, gây quá tải RDS dù code không đổi.
+Create Alibaba OpenAPI Clients per region/identity and reuse them. Spring's HikariCP datasource must be sized against **DB max connections and replica count**, not CPU count alone. For example, 10 replicas × pool 20 = up to **200 DB connections**, excluding jobs and other services. If ACK HPA scales to 50 replicas, it can open **1,000 connections**, overloading RDS without any code changes.
 
-Các SDK OSS, RocketMQ có lifecycle riêng: OSSClient đóng theo contract, RocketMQ producer/consumer phải close khi shutdown; không tạo mới mỗi HTTP request.
-## 13. Cấu hình RDS/MySQL theo môi trường
+OSS and RocketMQ SDKs have their own lifecycles: close `OSSClient` per its contract, and close RocketMQ producers/consumers on shutdown; never instantiate new ones per HTTP request.
 
-### 13.1. Không nhầm management API và SQL data plane
+## 13. Configuring RDS/MySQL by environment
 
-Alibaba Cloud RDS OpenAPI dùng để quản instance, backup, whitelist, parameters; **Spring JDBC/JPA/MyBatis** dùng **database user/password và JDBC URL** để SELECT/INSERT/UPDATE business tables. RAM role được quyền DescribeDBInstances không cấp quyền SQL SELECT.
+### 13.1. Do not confuse management APIs with the SQL data plane
 
-### 13.2. Cấu hình connection pool
+Alibaba Cloud RDS OpenAPI manages instances, backups, whitelists, and parameters; **Spring JDBC/JPA/MyBatis** uses a **database user/password and JDBC URL** to `SELECT`/`INSERT`/`UPDATE` business tables. A RAM role granted `DescribeDBInstances` does not grant SQL `SELECT` access.
+
+### 13.2. Connection pool configuration
 
 ~~~yaml
 spring:
@@ -765,35 +769,35 @@ spring:
     open-in-view: false
 ~~~
 
-**Connection pool values là ví dụ**: phải tính từ max_connections thực của RDS, tổng replicas, số workers và transaction duration. MySQL driver TLS phải xác minh server certificate/hostname theo account truststore; không đặt useSSL=false cho production chỉ vì handshake fail. **RDS password không nằm trong YAML**; cung cấp bằng secret provider hoặc file mount được application binding.
+**Connection pool values are examples**: calculate them from the real RDS `max_connections`, total replicas, worker count, and transaction duration. MySQL driver TLS must verify the server certificate/hostname using the account truststore; never set `useSSL=false` in production just because a handshake failed. **RDS passwords never go in YAML**; provide them via a secret provider or mounted files bound by the application.
 
-### 13.3. Cấu hình môi trường cho DB
+### 13.3. Database configuration by environment
 
 | Environment | Host | User | Policy |
 |---|---|---|---|
-| Local | Testcontainers hoặc local MySQL | local lab account | No production network |
-| Dev | Private RDS dev | DB user read/write trong schema dev | TTL/lab cleanup |
+| Local | Testcontainers or local MySQL | local lab account | No production network |
+| Dev | Private RDS dev | DB user read/write in dev schema | TTL/lab cleanup |
 | Staging | Private RDS staging | Separate DB role | Sanitized data |
 | Prod | Private RDS production | Least-privileged DB principal | TLS, backup, rotation, audit |
 
-RDS username/password có thể được **KMS Secrets Manager** quản lý. Đối với secrets đổi định kỳ, cần hiểu **Spring Boot có tải lại giá trị hay không**. Mount secret volume được cập nhật không tự bắt Hikari tạo kết nối mới với password mới; phải tích hợp refresh/connection recreation hoặc rolling restart theo runbook. Luôn chuẩn bị overlap window và retry khi chuyển credential.
+RDS usernames/passwords can be managed by **KMS Secrets Manager**. For periodically rotated secrets, understand **whether Spring Boot reloads values**. Updating a mounted secret volume does not automatically force Hikari to open new connections with the new password; integrate refresh/connection recreation or rolling restarts per runbook. Always plan an overlap window and retries during credential transitions.
 
-### 13.4. Database schema và migrations
+### 13.4. Database schemas and migrations
 
-**Flyway/Liquibase** có thể dùng để quản schema, nhưng **migration identity** nên khác runtime DML user; một app service không cần quyền DROP toàn schema. Khi nhiều replicas khởi động đồng thời, migrate theo release job có khóa/approval; không tăng startup timeout vô hạn để chữa deadlock migration. Dùng staging có schema tương ứng để thử changes trước.
+**Flyway/Liquibase** can manage schemas, but the **migration identity** should be separate from the runtime DML user; an app service does not need schema-wide `DROP` privileges. When multiple replicas start simultaneously, run migrations via a locked/approved release job; never increase startup timeouts indefinitely to work around migration deadlocks. Test changes on staging with a matching schema first.
 
-### 13.5. Dấu hiệu lỗi quan trọng
+### 13.5. Key error symptoms
 
-- **Access denied for user**: DB grants/password sai, không phải RAM ECS permission.
+- **Access denied for user**: wrong DB grants/password, not an ECS RAM permission issue.
 - **Communications link failure**: DNS/VPC/SG/port/TLS.
-- **Too many connections**: pool × replicas vượt DB limit.
-- **Unknown database/table**: schema/migration/connection URL sai.
+- **Too many connections**: pool × replicas exceeds DB limit.
+- **Unknown database/table**: wrong schema/migration/connection URL.
 - **Data truncation/charset**: DB collation/driver mismatch.
-- **Rotated password, old connections working**: credential reload chưa được xử lý.
+- **Rotated password, old connections still working**: credential reload has not been handled yet.
 
-## 14. OSS: bucket, endpoint, policy và SDK config
+## 14. OSS: buckets, endpoints, policies, and SDK config
 
-### 14.1. Những gì profile nên chọn
+### 14.1. What the profile should choose
 
 ~~~yaml
 app:
@@ -804,26 +808,26 @@ app:
     endpoint-type: private
 ~~~
 
-**Bucket là định danh global trong phạm vi OSS naming rules**, có region cố định và policy riêng; không nên suy bucket region từ Spring profile nếu bucket do team khác sở hữu. OSS data-plane **OSS Java SDK V2** có client/config riêng, không nhận mọi Tea OpenAPI config như ECS.
+**A bucket is a globally named resource within OSS naming rules**, tied to a fixed region and its own policy; do not infer bucket region from the Spring profile if another team owns the bucket. The OSS data-plane **OSS Java SDK V2** has its own client/config and does not accept all Tea OpenAPI configs like ECS does.
 
-### 14.2. Cấu hình OSS adapter
+### 14.2. OSS adapter configuration
 
-Một adapter nên được xây dựng từ:
+An adapter should be built from:
 
-1. **Bucket/RegionId** trong strongly typed ApplicationCloudProperties.
-2. **Credentials provider** được OSS V2 support (workload role/STS khi tương thích), không hardcode AK.
-3. **Endpoint mode** (public/intranet/accelerate) được tài liệu OSS cho bucket đó hỗ trợ.
-4. **Upload prefix**, content type validation, size limits và encryption policy.
-5. **Timeout/retry** phù hợp PutObject/Multipart semantics.
-6. **Private ACL** và signed URL TTL/method constraints nếu có download.
-7. Object key chứa **business ID hoặc unique upload ID**, chống ghi đè do môi trường khác.
-8. ETag/checksum/version ID nếu muốn đối chiếu sau retry.
+1. **Bucket/RegionId** in strongly typed `ApplicationCloudProperties`.
+2. A **credentials provider** supported by OSS V2 (workload role/STS where compatible), never hardcoded AKs.
+3. **Endpoint mode** (public/intranet/accelerate) supported by OSS docs for that bucket.
+4. **Upload prefix**, content type validation, size limits, and encryption policy.
+5. **Timeouts/retries** aligned with `PutObject`/Multipart semantics.
+6. **Private ACL** and signed URL TTL/method constraints for downloads.
+7. Object keys containing a **business ID or unique upload ID** to prevent cross-environment overwrites.
+8. ETag/checksum/version ID for post-retry verification.
 
-### 14.3. Cross-account OSS và risk
+### 14.3. Cross-account OSS and risks
 
-Không dùng role production FullAccess để “đọc bucket từ account khác”. Chủ bucket cấp resource policy hoặc AssumeRole đúng prefix, có kiểm tra principal/tenant. Không dùng public-read bucket để giải quyết lỗi permission từ ECS/ACK. Nếu sử dụng **signed URL**, URL là một bearer capability có thời hạn; không lưu nguyên URL vào logs/SLS hoặc trả qua endpoint thiếu authorization.
+Never use a production `FullAccess` role to "read a bucket from another account". The bucket owner grants a resource policy or `AssumeRole` scoped to the exact prefix, checking principal/tenant. Never make a bucket `public-read` to work around ECS/ACK permission errors. When using **signed URLs**, the URL is a time-limited bearer capability; never log raw URLs to SLS or return them from unauthorized endpoints.
 
-### 14.4. Ví dụ quy ước object key
+### 14.4. Object key conventions
 
 ~~~text
 learning-media-dev-example:
@@ -833,23 +837,23 @@ learning-media-prod-example:
   prod/course-991/upload-uuid-987/source.mp4
 ~~~
 
-Không nên trông chờ tiền tố dev/prod trong **cùng bucket production** thay thế isolation account/bucket policies. Nếu cần dùng chung account vì lý do tài chính, ít nhất phải tách bucket/prefix, RAM identities và có audit chặt; risk acceptance phải được phê duyệt.
+Do not rely on `dev/` and `prod/` prefixes in **the same production bucket** to replace account/bucket isolation. If financial constraints require sharing an account, at minimum separate buckets/prefixes, RAM identities, and enforce strict auditing with approved risk acceptance.
 
-## 15. ApsaraMQ và Spring Boot: data-plane khác control-plane
+## 15. ApsaraMQ and Spring Boot: data plane differs from control plane
 
-### 15.1. Chọn client theo giao thức
+### 15.1. Choosing clients by protocol
 
-| Mục tiêu | Client Java | Phân quyền |
+| Goal | Java client | Authorization |
 |---|---|---|
-| RocketMQ 5.x gửi/nhận message | rocketmq-client-java gRPC hoặc Spring starter đúng version | Instance ACL user, topic/group |
-| RocketMQ tạo topic/group | Alibaba Cloud OpenAPI SDK đúng product API version | RAM management actions |
+| RocketMQ 5.x send/receive messages | `rocketmq-client-java` gRPC or matching Spring starter | Instance ACL user, topic/group |
+| RocketMQ create topic/group | Alibaba Cloud OpenAPI SDK matching product API version | RAM management actions |
 | ApsaraMQ Kafka publish/consume | Apache Kafka client | SASL/TLS, Kafka topic/group |
 | ApsaraMQ RabbitMQ publish/consume | AMQP Java client | vhost/exchange/queue |
 | EventBridge publish event | EventBridge API/SDK | RAM/EventBus rule permissions |
 
-**Spring Cloud Alibaba starter version không đồng nghĩa SDK RocketMQ protocol version.** Chọn dependency/version từ compatibility guide của instance và Spring Boot/Spring Cloud đang dùng; không trộn gRPC client sample với Remoting endpoint.
+**Spring Cloud Alibaba starter versions are not the same as RocketMQ SDK protocol versions.** Pick dependencies/versions from the instance and Spring Boot/Spring Cloud compatibility guide; do not mix gRPC client samples with Remoting endpoints.
 
-### 15.2. Cấu hình tách biệt topic và secrets
+### 15.2. Separating topic config and secrets
 
 ~~~yaml
 app:
@@ -861,51 +865,51 @@ app:
     max-in-flight: 200
 ~~~
 
-Topic/group không phải credentials. RocketMQ 5.x có thể có RAM OpenAPI permission cho quản trị instance và **instance-level client ACL** cho app messaging; phải cấp riêng. Secret client ACL thuộc **KMS/secret mount**, không thuộc application-prod.yml.
+Topics and groups are not credentials. RocketMQ 5.x may use RAM OpenAPI permissions for instance administration and **instance-level client ACLs** for app messaging; grant them separately. Client ACL secrets belong in **KMS/secret mounts**, not `application-prod.yml`.
 
-### 15.3. Vì sao profile sai làm mất hoặc trùng event?
+### 15.3. Why a wrong profile loses or duplicates events
 
-Nếu profile staging vô tình publish vào topic prod:
+If the staging profile accidentally publishes to the prod topic:
 
-- Consumer production có thể xử lý event giả như đơn hàng thật.
-- Dedupe theo event ID không cứu được event có ID mới hợp lệ nhưng sai tenant.
-- Retention/DLQ có thể lưu dữ liệu staging chứa test PII.
-- Bill và metrics production sai.
+- Production consumers may process fake events as real orders.
+- Event ID deduplication cannot save you from a valid new event ID targeting the wrong tenant.
+- Retention/DLQ may store staging payloads containing test PII.
+- Production billing and metrics become skewed.
 
-Biện pháp: **account isolation, topic naming allowlist, producer ACL, validation tenant/environment trong envelope và automated negative tests**. Không coi prefix topic là hàng rào bảo mật duy nhất.
+Mitigations: **account isolation, topic naming allowlists, producer ACLs, envelope tenant/environment validation, and automated negative tests**. Never treat a topic prefix as the sole security barrier.
 
-### 15.4. Retry, DLQ và graceful shutdown
+### 15.4. Retries, DLQ, and graceful shutdown
 
-- Producer ACK không chứng minh mọi downstream consumers đã xử lý.
-- Consumer ACK/commit chỉ sau khi business side effect đã **COMMIT**.
-- Retry phải bounded/backoff, có idempotency key.
-- RocketMQ 5.x DLQ retention phải được cấu hình theo consumer group và đúng protocol.
-- Spring Boot shutdown phải close producer/consumer, dừng nhận events mới và drain tasks trong deadline.
-- Khi scale ACK, theo dõi consumer group rebalancing, message lag, in-flight và DB pool.
-- Tránh “sửa” lag bằng cách reset consumer offset tới latest trong topic thanh toán/đơn hàng.
+- Producer ACK does not prove all downstream consumers have processed the message.
+- Consumer ACK/commit only after the business side effect has **COMMITTED**.
+- Retries must be bounded with backoff and idempotency keys.
+- RocketMQ 5.x DLQ retention must be configured per consumer group and protocol.
+- Spring Boot shutdown must close producers/consumers, stop accepting new events, and drain tasks within a deadline.
+- When scaling ACK, monitor consumer group rebalancing, message lag, in-flight count, and DB pool usage.
+- Never "fix" lag by resetting consumer offsets to latest on payment/order topics.
 
-### 15.5. Config thay đổi có cần restart message client?
+### 15.5. Does changing config require restarting the message client?
 
-Có. Nhiều SDK tạo connection/subscription tại startup. Nếu Nacos cập nhật topic/consumer group trong runtime mà client không được rebuild an toàn, app có thể giữ subscription cũ hoặc tạo consumer trùng. Đối với **topic/group/credentials/endpoint**, ưu tiên **immutable config + rolling restart** theo playbook; chỉ hot refresh khi implementation được test atomic swap và khả năng drain.
+Yes. Many SDKs establish connections/subscriptions at startup. If Nacos updates a topic or consumer group at runtime without safely rebuilding the client, the app may keep the old subscription or spawn duplicate consumers. For **topics/groups/credentials/endpoints**, prefer **immutable config + rolling restarts** per playbook; only hot-refresh when atomic swap and draining have been thoroughly tested.
 
-## 16. MSE Nacos và Spring Cloud Alibaba Config
+## 16. MSE Nacos and Spring Cloud Alibaba Config
 
-### 16.1. Khi nào cần config server?
+### 16.1. When is a config server needed?
 
-Khi nhiều services/cụm cần quản cấu hình tập trung (service discovery, namespace/group, nonsecret feature flags, một số settings thay đổi thường xuyên), **MSE Nacos** có thể giúp. Nhưng không bắt buộc mọi ứng dụng Spring Boot phải có Nacos; với số ít services, **GitOps + Kubernetes ConfigMap + KMS** có thể đơn giản hơn.
+When many services/clusters need centralized configuration (service discovery, namespaces/groups, non-secret feature flags, frequently adjusted settings), **MSE Nacos** helps. However, not every Spring Boot app needs Nacos; for a handful of services, **GitOps + Kubernetes ConfigMaps + KMS** can be simpler.
 
-### 16.2. Lưu ý phiên bản 2025.x
+### 16.2. Notes on the 2025.x release line
 
-Theo **Spring Cloud Alibaba Nacos Advanced Guide 2025.x**:
+Per the **Spring Cloud Alibaba Nacos Advanced Guide 2025.x**:
 
-- 2025.1.x **không còn hỗ trợ bootstrap.yml/bootstrap.properties** để tích hợp Nacos.
-- Dùng **spring.config.import** để nạp Nacos Config.
-- Nếu có starter Nacos Config mà thiếu import entry, có thể nhận lỗi **The spring.config.import property is missing a nacos: entry**.
-- Với 2025.x, compatibility của Spring Boot/Spring Cloud/Nacos server cần kiểm trong **release train matrix**.
-- Public/default namespace và version Nacos Server có ràng buộc; tài liệu 2025.0.x yêu cầu nâng Nacos Server 3.x cho trường hợp namespace public/empty.
-- Nacos health indicators có thể disabled mặc định; không tự giả định endpoint health bao gồm Nacos.
+- 2025.1.x **no longer supports `bootstrap.yml`/`bootstrap.properties`** for Nacos integration.
+- Use **spring.config.import** to load Nacos Config.
+- If the Nacos Config starter is present without an import entry, you may see: **The spring.config.import property is missing a nacos: entry**.
+- For 2025.x, check Spring Boot/Spring Cloud/Nacos server compatibility in the **release train matrix**.
+- Public/default namespaces and Nacos Server versions have constraints; 2025.0.x docs require upgrading to Nacos Server 3.x for public/empty namespaces.
+- Nacos health indicators may be disabled by default; do not assume `/health` includes Nacos automatically.
 
-### 16.3. Ví dụ import từ Nacos
+### 16.3. Example Nacos import
 
 ~~~yaml
 spring:
@@ -921,31 +925,32 @@ spring:
       - nacos:course-service.yml?group=COURSE_SERVICE
 ~~~
 
-**example.invalid** là tên giả không thể kết nối. Thay bằng **private MSE Nacos endpoint** được cấp trong region/VPC. Nếu muốn optional ở local, dùng riêng local profile với **optional:nacos:...** hoặc không thêm Nacos starter; không để prod lặng lẽ bỏ qua config server lỗi mà dùng cấu hình thiếu.
+**example.invalid** is an unreachable dummy name. Replace it with the **private MSE Nacos endpoint** provisioned in your region/VPC. To make it optional locally, use **optional:nacos:...** only in the local profile or omit the Nacos starter; never let prod silently ignore a failed config server and run with missing configuration.
 
-### 16.4. Namespace/Group/DataId và account boundary
+### 16.4. Namespace/Group/DataId and account boundaries
 
-- **Namespace:** cách phân tách bộ config trong Nacos, không thay IAM account isolation.
-- **Group:** phân loại/ownership config, ví dụ COURSE_SERVICE.
-- **DataId:** tài liệu cấu hình được import.
-- **MSE instance:** dịch vụ/endpoint thật, phải nằm trong network/role policy.
-- **RBAC/auth:** giới hạn ai đọc/sửa DataId.
-- **Config revision:** lưu trong change/audit record và rollback.
+- **Namespace:** isolates config sets within Nacos, does not replace IAM account isolation.
+- **Group:** categorizes/assigns config ownership, e.g., `COURSE_SERVICE`.
+- **DataId:** the configuration document being imported.
+- **MSE instance:** the actual service/endpoint, governed by network/role policies.
+- **RBAC/auth:** restricts who can read/edit DataIds.
+- **Config revision:** recorded in change/audit logs and rollbacks.
 
-Không dùng namespace prod chung với dev rồi chỉ hy vọng DataId có chữ prod. Config editing permissions phải tách; nếu key thay đổi khi production đang chạy, cần có approval/rollout control.
+Never share a namespace between prod and dev hoping a `prod` label in DataId protects you. Separate config editing permissions; if keys change in running production, enforce approval/rollout controls.
 
-### 16.5. Dynamic refresh có giới hạn
+### 16.5. Dynamic refresh has limits
 
-Có thể dùng Nacos config refresh cho flag và timeout ít rủi ro, nhưng **DB password, RocketMQ endpoint/group, cloud region và RAM role** có lifecycle bên ngoài Spring bean. Không tự giả định thay giá trị trong Nacos làm tất cả clients, pools, producer/consumer và STS provider thay đổi đúng. Với settings nhạy cảm, dùng **rollout/rolling restart** hoặc code hot-swap đã kiểm thử, audit thay đổi và rollback.
+Nacos config refresh works well for low-risk flags and timeouts, but **DB passwords, RocketMQ endpoints/groups, cloud regions, and RAM roles** have lifecycles outside Spring beans. Do not assume updating Nacos updates all clients, pools, producers/consumers, and STS providers correctly. For sensitive settings, use **rollouts/rolling restarts** or tested hot-swap code with change audits and rollback.
 
-### 16.6. Xác thực MSE Nacos
+### 16.6. MSE Nacos authentication
 
-MSE Nacos có các cách auth/encryption theo edition/client extension. Cần chọn client và extension theo docs hiện hành, áp least privilege; không dùng default admin username/password trong repository. Không mở public Nacos endpoint chỉ để local kết nối; ưu tiên VPN/bastion/private routes và temporary credentials.
-## 17. KMS Secrets Manager, Kubernetes Secrets và Spring configtree
+MSE Nacos offers authentication/encryption mechanisms by edition and client extension. Choose clients and extensions per current docs and apply least privilege; never keep default admin usernames/passwords in repositories. Do not expose a public Nacos endpoint just for local access; use VPN/bastion/private routes and temporary credentials.
 
-### 17.1. Đâu là nguồn sự thật cho secret?
+## 17. KMS Secrets Manager, Kubernetes Secrets, and Spring configtree
 
-**KMS Secrets Manager** quản các secrets như database password, API tokens và client credentials. Trong ACK, plugin **ack-secret-manager** có thể đồng bộ từ KMS thành **Kubernetes Secret**, sau đó pod mount thành tệp hoặc expose biến môi trường. Điều này không đồng nghĩa K8s Secret hoàn toàn vô hình: người có quyền đọc Secret tại cluster vẫn có khả năng lấy plaintext. Cần RBAC, KMS encryption-at-rest, audit và namespace isolation.
+### 17.1. Where is the source of truth for secrets?
+
+**KMS Secrets Manager** manages secrets such as database passwords, API tokens, and client credentials. In ACK, the **ack-secret-manager** plugin can sync from KMS into **Kubernetes Secrets**, which pods mount as files or expose as environment variables. This does not make K8s Secrets invisible: anyone with cluster permissions to read Secrets can still obtain plaintext. Enforce RBAC, KMS encryption-at-rest, auditing, and namespace isolation.
 
 ~~~mermaid
 flowchart TD
@@ -959,11 +964,11 @@ flowchart TD
     ROLL --> SPRING
 ~~~
 
-### 17.2. ConfigTree import trong Spring Boot
+### 17.2. ConfigTree import in Spring Boot
 
-Spring Boot 3.5 hỗ trợ **spring.config.import=configtree:/path/**. Mỗi file trong directory trở thành một property với tên bằng filename và giá trị là nội dung file.
+Spring Boot 3.5 supports **spring.config.import=configtree:/path/**. Each file in the directory becomes a property whose name is the filename and whose value is the file contents.
 
-Giả sử pod mount:
+Suppose the pod mounts:
 
 ~~~text
 /etc/learning/secrets/
@@ -971,23 +976,23 @@ Giả sử pod mount:
   spring.datasource.password
 ~~~
 
-Cấu hình:
+Configuration:
 
 ~~~yaml
-# Ví dụ đặt trong application-prod.yml
+# Example placed in application-prod.yml
 spring:
   config:
     import:
       - configtree:/etc/learning/secrets/
 ~~~
 
-Không dùng **optional:** cho bắt buộc có secrets ở production; thiếu volume phải **fail startup** thay vì vô tình fallback sang local credentials. Nếu app còn dùng Nacos và configtree, cần **khai báo cả hai imports có chủ đích** theo thứ tự/precedence test được, tránh environment SPRING_CONFIG_IMPORT vô tình ghi đè toàn bộ danh sách.
+Do not use **optional:** for required production secrets; a missing volume must **fail startup** rather than silently falling back to local credentials. If the app uses both Nacos and configtree, **declare both imports intentionally** in a tested precedence order, preventing `SPRING_CONFIG_IMPORT` env overrides from wiping out the list.
 
-### 17.3. ConfigMap không phải Secret
+### 17.3. ConfigMap is not a Secret
 
-ConfigMap thường chứa region, bucket, topic, feature flags, timeouts, client endpoint type. Secret chứa DB password, MQ credentials, external API tokens. **Không encode Base64 password trong ConfigMap** và gọi đó là mã hóa; Kubernetes Secret values ở manifest cũng là Base64 representation, không phải bí mật được bảo vệ nếu ai đọc được manifest.
+ConfigMaps typically hold region, bucket, topic, feature flags, timeouts, and client endpoint types. Secrets hold DB passwords, MQ credentials, and external API tokens. **Do not Base64-encode a password in a ConfigMap** and call it encryption; Kubernetes Secret values in manifests are also just Base64 representations, offering no protection if someone can read the manifest.
 
-### 17.4. Ví dụ ConfigMap nonsecret
+### 17.4. Non-secret ConfigMap example
 
 ~~~yaml
 apiVersion: v1
@@ -1004,35 +1009,35 @@ data:
   SPRING_DATASOURCE_URL: jdbc:mysql://rds-private.example.invalid:3306/learning?sslMode=VERIFY_IDENTITY
 ~~~
 
-**Tên private.example.invalid là placeholder**, không trỏ RDS thật. ConfigMap chứa URL database nhưng không có password. Nếu hostname nội bộ thuộc thông tin hạn chế thì quyền read ConfigMap/Deployment phải phù hợp.
+**private.example.invalid is a placeholder**, pointing to no real RDS. The ConfigMap holds the database URL without any password. If internal hostnames are restricted info, restrict read permissions on ConfigMaps/Deployments accordingly.
 
-### 17.5. Secret đã có, được KMS sync hoặc admin tạo an toàn
+### 17.5. Existing Secrets synced by KMS or safely provisioned by admins
 
-Khi plugin KMS sync thành Secret **course-db-credentials**, các key có thể là:
+When the KMS plugin syncs into Secret **course-db-credentials**, the keys can be:
 
 ~~~text
 spring.datasource.username
 spring.datasource.password
 ~~~
 
-Kubernetes Secret này cần được provision bởi **ack-secret-manager/ExternalSecret** hoặc quy trình IAM được phê duyệt. Không tạo một YAML chứa secret value thật trong source repository. Plugin có thể đồng bộ theo polling interval, nhưng **Spring Boot configtree đọc khi khởi động không tự tạo lại Hikari pool** nếu file đổi; với password rotation cần rollout/reload policy.
+This Kubernetes Secret must be provisioned by **ack-secret-manager/ExternalSecret** or an approved IAM workflow. Never put real secret values into YAML in source control. The plugin can sync on a polling interval, but **Spring Boot configtree reads at startup and does not recreate the Hikari pool** when files change; password rotation requires a rollout/reload policy.
 
 ### 17.6. Rotation runbook
 
-1. DBA/Security tạo credential mới hoặc dùng dual-user window nếu DB hỗ trợ.
-2. Xác nhận KMS secret version và IAM access, không ghi plaintext vào ticket.
-3. Đồng bộ secret xuống namespace đúng, kiểm Secret resource version/age, không dump body.
-4. Rolling restart pod hoặc kích hoạt refresh/pool recreation đã kiểm thử.
-5. Kiểm thử new JDBC connections có quyền đúng, không gián đoạn giao dịch.
-6. Thu hồi secret cũ sau grace period và xác nhận không còn clients cũ.
-7. Theo dõi RDS access-denied/errors, Hikari pool reconnect, request error budget.
-8. Audit, update runbook và rollback khi cần.
+1. DBA/Security creates a new credential or uses a dual-user window if supported by the DB.
+2. Verify the KMS secret version and IAM access without writing plaintext to tickets.
+3. Sync the secret into the right namespace and check Secret resource version/age without dumping its body.
+4. Perform a rolling restart of pods or trigger a tested refresh/pool recreation.
+5. Verify new JDBC connections authenticate properly with no transaction disruption.
+6. Revoke the old secret after a grace period and confirm no old clients remain.
+7. Monitor RDS access-denied errors, Hikari pool reconnects, and request error budgets.
+8. Audit, update the runbook, and roll back if needed.
 
-**Không đổi DB password một nhát rồi giả định mọi long-lived connection đã dùng credential mới**; một số connection đang mở vẫn hoạt động cho tới khi reconnect, sau đó có thể lỗi hàng loạt.
+**Do not change a DB password abruptly assuming all long-lived connections switch to the new credential**; existing open connections can keep working until they reconnect, at which point they fail en masse.
 
-## 18. ACK Deployment: inject cấu hình mà không rebuild image
+## 18. ACK Deployment: inject configuration without rebuilding the image
 
-### 18.1. Manifest minh họa
+### 18.1. Illustrative manifest
 
 ~~~yaml
 apiVersion: apps/v1
@@ -1098,39 +1103,39 @@ spec:
             secretName: course-db-credentials
 ~~~
 
-**Đây không phải manifest apply-ready:** image digest là placeholder không hợp lệ, role RRSA phải được cấu hình riêng, các resources/ConfigMap/Secret phải tồn tại, actuator dependency và health endpoints phải được bật. Secret file keys phải tương thích **Spring configtree**. VPC/SG/NetworkPolicy/DNS cũng phải sẵn sàng.
+**This is not an apply-ready manifest:** the image digest is an invalid placeholder, the RRSA role must be configured separately, the resources/ConfigMap/Secret must exist, and Actuator dependencies and health endpoints must be enabled. Secret file keys must match **Spring configtree**. VPC/SG/NetworkPolicy/DNS must also be ready.
 
-### 18.2. Tại sao mount Secret thay vì environment variables?
+### 18.2. Why mount Secrets instead of environment variables?
 
-- Với **Secret volume**, operator có thể cập nhật file trên node sau sync; nhưng **ứng dụng vẫn cần reload/restart** để đọc lại theo lifecycle.
-- Với **secretKeyRef env**, giá trị được inject khi process start và không tự thay đổi khi K8s Secret được cập nhật.
-- Environment variables có thể bị lộ qua debug process, crash dumps hoặc người có quyền đọc pod metadata/exec.
-- Volume permissions, runAsUser, fsGroup, readOnlyRootFilesystem và K8s RBAC giúp hạn chế truy cập.
+- With a **Secret volume**, the operator can update files on the node after sync; however, **the app still needs a reload/restart** to re-read them per its lifecycle.
+- With **`secretKeyRef` env**, values are injected at process start and never update when the K8s Secret changes.
+- Environment variables can leak through debug endpoints, crash dumps, or anyone with permissions to read pod metadata/exec.
+- Volume permissions, `runAsUser`, `fsGroup`, `readOnlyRootFilesystem`, and K8s RBAC help restrict access.
 
-Không nên quảng bá Secret volume là hoàn toàn an toàn hơn trong mọi điều kiện: pod bị compromise vẫn có thể đọc secrets mà pod được phép dùng.
+Do not promote Secret volumes as universally immune: a compromised pod can still read any secrets the pod is authorized to access.
 
-### 18.3. Rollout khi ConfigMap thay đổi
+### 18.3. Rollout when ConfigMap changes
 
-**ConfigMap envFrom** được đọc khi container start; sửa ConfigMap không làm JVM tự nhận giá trị mới. Dùng GitOps controller/Helm checksum annotation hoặc rollout restart có kiểm soát để tạo Pod mới. Khi chạy 3 replicas, giữ rolling strategy, readiness và maxUnavailable phù hợp để không cắt toàn bộ traffic. **Đừng dùng restart pod hàng loạt** nếu RocketMQ consumers đang có inflight business messages.
+**ConfigMap `envFrom`** is read at container startup; editing the ConfigMap does not make the JVM pick up new values. Use a GitOps controller/Helm checksum annotation or a controlled rollout restart to launch new Pods. With 3 replicas, keep rolling strategy, readiness, and `maxUnavailable` tuned so traffic is not completely cut off. **Do not bulk-restart pods** while RocketMQ consumers hold in-flight business messages.
 
-### 18.4. Cấu hình port/probes nhất quán
+### 18.4. Consistent port/probe configuration
 
-Nếu đặt MANAGEMENT_SERVER_PORT riêng, Kubernetes probes phải trỏ đúng management port. Nếu liveness phụ thuộc trực tiếp RDS, một outage RDS có thể làm **toàn bộ pods restart đồng loạt**, tạo storm; readiness có thể phản ánh khả năng phục vụ traffic, còn liveness chỉ nên phản ánh app process không thể phục hồi. Với Spring Boot Actuator probes, kiểm tra health groups và security exposure.
+If setting a separate `MANAGEMENT_SERVER_PORT`, Kubernetes probes must target that management port. If liveness directly checks RDS, an RDS outage can cause **all pods to restart simultaneously**, triggering a storm; readiness can reflect ability to serve traffic, while liveness should only reflect an unrecoverable app process. With Spring Boot Actuator probes, verify health groups and security exposure.
 
-### 18.5. Server-side policy và resource isolation
+### 18.5. Server-side policies and resource isolation
 
-- Chỉ những namespace/service accounts được phép mới đọc Secret.
-- OIDC role trust giới hạn namespace/SA và policy.
-- Container không privileged, root filesystem read-only khi có thể.
-- Secret volume mount readOnly, files không được log.
-- NetworkPolicy/SG chỉ cho pod kết nối những RDS/MQ/OSS endpoints cần.
-- Image pin digest thay vì latest để rollout/rollback tái lập.
-- HPA không làm RDS connection pool vượt max_connections.
-- Pod graceful shutdown đóng MQ consumer/publisher và DB connections.
+- Only authorized namespaces/service accounts may read Secrets.
+- OIDC role trust restricts namespace/SA and policies.
+- Containers are non-privileged, with read-only root filesystems where possible.
+- Secret volumes are mounted `readOnly`, and files are never logged.
+- NetworkPolicy/SG only allows pods to reach required RDS/MQ/OSS endpoints.
+- Images are pinned by digest rather than `latest` for reproducible rollouts/rollbacks.
+- HPA must not push RDS connection pools past `max_connections`.
+- Pod graceful shutdown closes MQ consumers/publishers and DB connections.
 
-## 19. Tự động hóa release: kiểm soát config promotion và rollback
+## 19. Release automation: controlling config promotion and rollback
 
-### 19.1. Build once, promote artifact
+### 19.1. Build once, promote the artifact
 
 ~~~mermaid
 flowchart LR
@@ -1143,93 +1148,94 @@ flowchart LR
   PROD --> OBS["SLO monitoring\nrollback decision"]
 ~~~
 
-Code và config có version riêng. Báo cáo release nên chứa:
+Code and config are versioned independently. A release record should capture:
 
-| Thành phần | Ví dụ |
+| Item | Example |
 |---|---|
 | Source commit | git SHA |
 | JAR/image | SHA-256 digest |
-| Spring Boot version | Đã pin và test |
-| Active profile | prod |
+| Spring Boot version | Pinned and tested |
+| Active profile | `prod` |
 | ConfigMap revision | GitOps commit |
 | Nacos DataId/version | Release artifact/digest |
-| RAM role binding | ARN hoặc logical role ref, không secret |
+| RAM role binding | ARN or logical role ref, no secret |
 | Account/region | Approved inventory mapping |
 | KMS secret name/version | Reference only |
 | DB migration version | Flyway/Liquibase record |
 | Approval ticket | Change ID |
 | Rollback plan | Previous image/config/DB compat |
 
-### 19.2. CI gate cần có
+### 19.2. Essential CI gates
 
 1. Maven dependency and vulnerability scanning.
-2. Unit tests cho @ConfigurationProperties.
-3. YAML/Kubernetes schema validation trong CI pipeline.
-4. Không có keys/passwords trong Git/image/logs.
-5. Account/region/bucket/topic allowlist check.
-6. Cloud role least-privilege policies và RRSA trust check.
-7. Dry-run/Kubernetes diff trên đúng cluster.
-8. Negative tests bảo đảm dev không dùng prod resources.
-9. Deployment strategy, drain, readiness và timeout rollback.
-10. Monitoring/rollback conditions bằng business SLO.
+2. Unit tests for `@ConfigurationProperties`.
+3. YAML/Kubernetes schema validation in the CI pipeline.
+4. No keys/passwords in Git/images/logs.
+5. Account/region/bucket/topic allowlist checks.
+6. Cloud role least-privilege policies and RRSA trust checks.
+7. Dry-run/Kubernetes diff against the target cluster.
+8. Negative tests ensuring dev never uses prod resources.
+9. Deployment strategy, drain, readiness, and timeout rollback verification.
+10. Monitoring/rollback conditions tied to business SLOs.
 
-### 19.3. Đổi config cũng có thể là deploy nguy hiểm
+### 19.3. Changing config can be a risky deployment
 
-Thay **APP_OSS_BUCKET**, **APP_EVENTS_TOPIC**, **SPRING_DATASOURCE_URL** hoặc Nacos DataId có thể định tuyến business data sang tài nguyên khác dù không đổi code. Vì vậy config changes nên được review giống code changes, có owner, diff, deployment gate, audit và rollback. Không dùng auto-refresh ở các properties nhạy cảm khi chưa có state migration plan.
-## 20. Bảo mật cấu hình đa môi trường
+Changing **APP_OSS_BUCKET**, **APP_EVENTS_TOPIC**, **SPRING_DATASOURCE_URL**, or Nacos DataId can route business data to different resources without touching code. Therefore, config changes must be reviewed just like code changes, with an owner, diff, deployment gate, audit trail, and rollback. Do not use auto-refresh on sensitive properties without a state migration plan.
 
-### 20.1. Mười lớp kiểm soát
+## 20. Multi-environment configuration security
 
-| Lớp | Cơ chế | Rủi ro khi cấu hình sai |
+### 20.1. Ten layers of control
+
+| Layer | Mechanism | Risk when misconfigured |
 |---|---|---|
-| Alibaba account | RAM/Resource Directory | Dev truy resource prod |
-| Network/VPC | SG, routing, DNS/TLS | RDS bị public hoặc sai zone |
-| ECS/ACK/FC identity | RAM Role/STS/OIDC | Lộ AK hoặc role escalation |
-| Kubernetes access | RBAC/Namespace | Đọc Secret môi trường khác |
-| KMS | Secret version, key grants | Rò mật khẩu hoặc không rotate |
-| Database | SQL GRANT/connection policy | App sửa dữ liệu ngoài schema |
-| OSS | Bucket/prefix policies | Rò object hoặc xóa nhầm |
-| ApsaraMQ | Instance ACL/topic/group | Event giả hoặc đọc DLQ |
-| Nacos | Namespace/Group/DataId RBAC | Config prod bị sửa trái phép |
-| CI/CD/Observability | Approval/Actuator/SLS | Artifact giả, log chứa secret |
+| Alibaba account | RAM/Resource Directory | Dev accesses prod resources |
+| Network/VPC | SG, routing, DNS/TLS | RDS exposed publicly or wrong zone |
+| ECS/ACK/FC identity | RAM Role/STS/OIDC | Leaked AK or role escalation |
+| Kubernetes access | RBAC/Namespace | Reading another environment's Secrets |
+| KMS | Secret versions, key grants | Leaked passwords or failed rotation |
+| Database | SQL GRANT/connection policy | App modifies data outside its schema |
+| OSS | Bucket/prefix policies | Object leakage or accidental deletion |
+| ApsaraMQ | Instance ACL/topic/group | Spoofed events or unauthorized DLQ reads |
+| Nacos | Namespace/Group/DataId RBAC | Unauthorized prod config edits |
+| CI/CD/Observability | Approvals/Actuator/SLS | Forged artifacts, logs containing secrets |
 
-### 20.2. Secrets không xuất hiện trong những nơi nào?
+### 20.2. Where must secrets NEVER appear?
 
-- Application YAML và Spring properties trong Git.
-- Dockerfile, image layers và Helm values được commit.
-- Logs/stack traces/request dumps và cloud SDK lastRequest.
-- ConfigMaps, public Kubernetes manifests, CI artifacts.
-- Actuator env/configprops/heapdump được mở ngoài phạm vi kiểm soát.
-- Nacos config exports, message payloads/DLQ và SLS traces.
-- Support tickets hoặc screenshots của Pod environment.
+- Application YAML and Spring properties in Git.
+- Dockerfiles, image layers, and committed Helm values.
+- Logs/stack traces/request dumps and cloud SDK `lastRequest`.
+- ConfigMaps, public Kubernetes manifests, and CI artifacts.
+- Actuator `env`/`configprops`/`heapdump` exposed beyond controlled boundaries.
+- Nacos config exports, message payloads/DLQs, and SLS traces.
+- Support tickets or screenshots of Pod environments.
 
-**Không in toàn bộ Spring Environment hoặc OS env để debug.** Những nguồn này có thể chứa database password, STS token, signed URL, PII hoặc private VPC metadata.
+**Never print the entire Spring Environment or OS env for debugging.** Those sources may contain database passwords, STS tokens, signed URLs, PII, or private VPC metadata.
 
-### 20.3. Fail-closed ở production
+### 20.3. Fail-closed in production
 
-Một production deployment phải từ chối khởi động nếu profile không phải production hợp lệ, account/region chưa khai báo, bucket/topic còn UNCONFIGURED, DB Secret thiếu, TLS verification bị tắt, hoặc mock adapter đang được bật trái chính sách. Đồng thời IAM/NetworkPolicy phải chặn truy tài nguyên ngoài allowlist.
+A production deployment must refuse to start if the profile is not valid for production, account/region is undeclared, bucket/topic is still `UNCONFIGURED`, DB Secret is missing, TLS verification is disabled, or a mock adapter is enabled against policy. Simultaneously, IAM/NetworkPolicy must block access outside the allowlist.
 
-Startup validator **không chứng minh principal thật** chỉ vì account-alias đúng. Kết hợp role binding ở IaC, read-only authorization check và kiểm soát policy. Không chạy hàng trăm remote Describe APIs mỗi lần HPA tạo Pod.
+A startup validator **does not prove the real principal** merely because `account-alias` matches. Combine IaC role bindings, read-only authorization checks, and policy enforcement. Never run hundreds of remote `Describe` API calls every time HPA spawns a Pod.
 
-## 21. Actuator, health probes và quan sát cấu hình
+## 21. Actuator, health probes, and configuration observability
 
-### 21.1. Phân biệt readiness và liveness
+### 21.1. Distinguishing readiness and liveness
 
-| Endpoint | Ý nghĩa | Quyền |
+| Endpoint | Meaning | Access |
 |---|---|---|
-| /actuator/health/liveness | JVM/app có thể tiếp tục hoạt động | Nội bộ |
-| /actuator/health/readiness | Sẵn sàng nhận traffic | Nội bộ |
-| /actuator/health | Tổng hợp health | Hạn chế |
-| /actuator/info | Metadata không nhạy cảm | Kiểm soát |
-| /actuator/prometheus | Metrics scrape | Nội bộ/authorized |
-| /actuator/env | Property sources | **Không public** |
-| /actuator/configprops | Bound configuration | **Không public** |
-| /actuator/heapdump | Heap có thể chứa secrets | **Không public** |
-| /actuator/loggers | Có thể thay logging levels | RBAC rất chặt |
+| `/actuator/health/liveness` | JVM/app can continue running | Internal |
+| `/actuator/health/readiness` | Ready to accept traffic | Internal |
+| `/actuator/health` | Aggregate health | Restricted |
+| `/actuator/info` | Non-sensitive metadata | Controlled |
+| `/actuator/prometheus` | Metrics scrape | Internal/authorized |
+| `/actuator/env` | Property sources | **Never public** |
+| `/actuator/configprops` | Bound configuration | **Never public** |
+| `/actuator/heapdump` | Heap may contain secrets | **Never public** |
+| `/actuator/loggers` | Can alter logging levels | Very strict RBAC |
 
-Nếu **liveness** kiểm tra RDS và RDS outage, cả cluster có thể restart hàng loạt. Liveness chỉ nên phản ánh trạng thái JVM không thể tự phục hồi; readiness có thể phản ánh khả năng xử lý request, nhưng tránh overly strict dependencies không bắt buộc.
+If **liveness** checks RDS and RDS suffers an outage, the entire cluster can enter a restart storm. Liveness should only reflect unrecoverable JVM state; readiness can reflect request-serving capability, but avoid overly strict non-essential dependencies.
 
-### 21.2. YAML Actuator an toàn
+### 21.2. Safe Actuator YAML
 
 ~~~yaml
 management:
@@ -1248,80 +1254,81 @@ management:
         include: health,info
 ~~~
 
-Spring Boot 3.5 đã sanitize sensitive values ở env/configprops theo mặc định, nhưng **không nên expose các endpoints đó**. Nếu scrape Prometheus, thêm micrometer-registry-prometheus và private management Service/NetworkPolicy, không bật tất cả endpoints ra Internet.
+Spring Boot 3.5 sanitizes sensitive values in `env`/`configprops` by default, yet **those endpoints should still not be exposed**. If scraping Prometheus, add `micrometer-registry-prometheus` and a private management Service/NetworkPolicy rather than exposing all endpoints to the Internet.
 
-### 21.3. Logging có thể truy vết thay đổi config
+### 21.3. Logging that traces config changes
 
-Nên ghi **service, release version/image digest, environment, account alias, region, config revision, operation, provider requestId, traceId, error code, latency và retryAttempts** đã được sanitize. Không log AccessKey, token, password, raw customer data, SQL credentials, OSS signed URLs hoặc full exception request dump.
+Log sanitized **service, release version/image digest, environment, account alias, region, config revision, operation, provider requestId, traceId, error code, latency, and retryAttempts**. Never log AccessKeys, tokens, passwords, raw customer data, SQL credentials, OSS signed URLs, or full exception request dumps.
 
-Một trace cần phân biệt **config failure**, **authentication failure**, **authorization denial**, **network/TLS failure**, **resource not found**, **quota** và **business error**. HTTP 200 từ một SDK call không chứng minh workflow dữ liệu phía sau đã hoàn tất.
+A trace should distinguish **config failure**, **authentication failure**, **authorization denial**, **network/TLS failure**, **resource not found**, **quota**, and **business error**. An HTTP 200 from an SDK call does not prove the underlying data workflow completed.
 
-### 21.4. Metrics quan trọng
+### 21.4. Key metrics
 
-- Startup và **ConfigurationProperties validation failures** theo release/profile.
-- Alibaba Cloud SDK 401/403 theo product/operation, không theo secret.
-- STS/OIDC refresh/AssumeRole failure.
-- RDS Hikari active/idle/pending connections, connection timeouts.
-- OSS Put/Get failures, ACL denied và egress.
-- RocketMQ lag/retry/DLQ oldest message age.
-- Nacos config fetch/refresh error và DataId revision mismatch.
-- ACK readiness flaps/restarts, FC cold starts/timeout.
-- Cost per account/region/environment, resource owner tags.
+- Startup and **`ConfigurationProperties` validation failures** by release/profile.
+- Alibaba Cloud SDK 401/403 by product/operation, never by secret.
+- STS/OIDC refresh/AssumeRole failures.
+- RDS Hikari active/idle/pending connections and connection timeouts.
+- OSS Put/Get failures, ACL denials, and egress.
+- RocketMQ lag/retries/DLQ oldest message age.
+- Nacos config fetch/refresh errors and DataId revision mismatches.
+- ACK readiness flaps/restarts and FC cold starts/timeouts.
+- Cost per account/region/environment and resource owner tags.
 
-Không đưa orderId, userId, instanceId hoặc raw ARN làm metric labels cardinality cao; lưu references trong logs/traces có retention, audit và quyền hạn.
-## 22. Ma trận chẩn đoán lỗi cấu hình
+Never put `orderId`, `userId`, `instanceId`, or raw ARNs in high-cardinality metric labels; store references in logs/traces with proper retention, auditing, and access control.
 
-| Triệu chứng | Nguyên nhân khả dĩ | Bước xác minh |
+## 22. Configuration troubleshooting matrix
+
+| Symptom | Likely cause | Verification step |
 |---|---|---|
-| App dùng bucket prod ở dev | Env override sai, RAM role quá rộng | Property source, IAM, bucket |
-| App không load application-prod.yml | SPRING_PROFILES_ACTIVE thiếu | Startup active profiles |
-| APP_CLOUD_REGION_ID override không hiệu lực | Sai relaxed binding | APP_CLOUD_REGIONID hoặc APP_CLOUD_REGION |
-| Nacos import check failed | Starter SCA 2025.1.x thiếu import | spring.config.import |
-| File configtree thiếu password | Mount path/key không khớp | Secret volume, filenames |
-| DB Access denied sau rotate | Secret đã đổi, pool còn password cũ | KMS revision/restart |
-| RDS quá nhiều connections | Pool × HPA replicas vượt quota | Hikari + DB metrics |
-| OSS AccessDenied | RAM/bucket policy/region sai | Principal/resource prefix |
-| SDK không lấy được credentials | STS/OIDC/IMDS env/trust | Role/chain/metadata |
-| ACK RRSA AssumeRoleWithOIDC fail | OIDC issuer/audience/SA trust | STS error, trust conditions |
-| ECS IMDS fail | Metadata mode/role/network | IMDSv2 và credentials SDK |
-| API InvalidRegionId | Resource/endpoint/region mismatch | OpenAPI region |
-| TLS handshake fail | CA/SNI/hostname/proxy | Truststore/certificate |
+| App uses prod bucket in dev | Wrong env override, overly broad RAM role | Property source, IAM, bucket |
+| App does not load `application-prod.yml` | Missing `SPRING_PROFILES_ACTIVE` | Startup active profiles |
+| `APP_CLOUD_REGION_ID` override has no effect | Wrong relaxed binding | `APP_CLOUD_REGIONID` or `APP_CLOUD_REGION` |
+| Nacos import check failed | SCA 2025.1.x starter missing import | `spring.config.import` |
+| Configtree file missing password | Mismatched mount path/key | Secret volume, filenames |
+| DB Access denied after rotation | Secret rotated, pool still uses old password | KMS revision/restart |
+| RDS too many connections | Pool × HPA replicas exceeds quota | Hikari + DB metrics |
+| OSS AccessDenied | Wrong RAM/bucket policy/region | Principal/resource prefix |
+| SDK cannot obtain credentials | STS/OIDC/IMDS env/trust | Role/chain/metadata |
+| ACK RRSA AssumeRoleWithOIDC fails | OIDC issuer/audience/SA trust | STS error, trust conditions |
+| ECS IMDS fails | Metadata mode/role/network | IMDSv2 and credentials SDK |
+| API `InvalidRegionId` | Resource/endpoint/region mismatch | OpenAPI region |
+| TLS handshake fails | CA/SNI/hostname/proxy | Truststore/certificate |
 | RocketMQ connection refused | gRPC/Remoting endpoint mismatch | SDK protocol matrix |
-| MQ gửi vào topic sai | ConfigMap/Nacos/ACL sai | Topic/event environment |
-| Staging chạy, prod fail | Secret/IAM/VPC khác | Release diff/permissions |
-| ConfigMap đổi nhưng pod không nhận | EnvFrom chỉ nạp lúc startup | Rollout restart |
-| KMS Secret sync nhưng app lỗi | Configtree không tự rebind Hikari | Pool restart plan |
-| Actuator env lộ config | Wrong endpoint exposure/show-values | Security policy |
-| Pod restart khi RDS outage | Liveness phụ thuộc DB | Health groups |
-| ACK DNS sai, ECS đúng | VPC/DNS/NetworkPolicy/NAT | In-pod DNS test |
-| Cross-account 403 | AssumeRole/resource trust chưa đủ | IAM source/target |
-| Chi phí tăng dù code không đổi | Config HPA/retry/cross-region/egress | Billing per account |
-| Boot không bind property | Typo/nested field naming | Validation/Environment debug |
+| MQ sends to wrong topic | Wrong ConfigMap/Nacos/ACL | Topic/event environment |
+| Staging works, prod fails | Secret/IAM/VPC differs | Release diff/permissions |
+| ConfigMap updated but pod unaware | `envFrom` only loads at startup | Rollout restart |
+| KMS Secret synced but app errors | Configtree does not auto-rebind Hikari | Pool restart plan |
+| Actuator env leaks config | Wrong endpoint exposure/`show-values` | Security policy |
+| Pods restart during RDS outage | Liveness depends on DB | Health groups |
+| ACK DNS fails, ECS works | VPC/DNS/NetworkPolicy/NAT | In-pod DNS test |
+| Cross-account 403 | Incomplete AssumeRole/resource trust | IAM source/target |
+| Cost rises despite unchanged code | HPA/retry/cross-region/egress config | Billing per account |
+| Boot fails to bind property | Typo/nested field naming | Validation/Environment debug |
 
-### 22.1. Quy trình điều tra giảm rủi ro
+### 22.1. Risk-reducing investigation workflow
 
-1. Ghi **image digest, active profile, config revision và deployment owner**.
-2. Kiểm property sources theo Spring Boot precedence, **chỉ hiển thị giá trị đã mask**.
-3. Xác minh RAM/OIDC principal và resource scope.
-4. Kiểm DNS → TCP/TLS → authentication → authorization → business action.
-5. So account/region/resource theo IaC inventory.
-6. Kiểm KMS/Secret revision và trạng thái rollout/restart.
-7. Đọc downstream RDS/OSS/MQ/Nacos health metrics.
-8. Dùng **read-only sandbox checks**, không gọi Create/Delete để thử.
-9. Rollback config/image thay vì cấp thêm Admin.
-10. Ghi RCA và thêm negative test cụ thể.
+1. Record **image digest, active profile, config revision, and deployment owner**.
+2. Inspect property sources per Spring Boot precedence, **showing only masked values**.
+3. Verify the RAM/OIDC principal and resource scope.
+4. Check DNS → TCP/TLS → authentication → authorization → business action.
+5. Cross-check account/region/resources against the IaC inventory.
+6. Check KMS/Secret revision and rollout/restart status.
+7. Read downstream RDS/OSS/MQ/Nacos health metrics.
+8. Use **read-only sandbox checks**; never call Create/Delete to test.
+9. Roll back config/image rather than granting extra Admin rights.
+10. Document the RCA and add a targeted negative test.
 
-## 23. Chi phí, quotas và capacity theo môi trường
+## 23. Cost, quotas, and capacity by environment
 
-### 23.1. Những giá trị cấu hình làm thay đổi hóa đơn
+### 23.1. Configuration values that change the bill
 
-| Setting | Tác động chi phí |
+| Setting | Cost impact |
 |---|---|
-| APP_CLOUD_REGION | Giá, availability, data residency |
-| APP_OSS_BUCKET | Storage/requests/egress, owner account |
-| SPRING_DATASOURCE_URL | RDS instance/edition/backup costs |
-| Hikari pool | DB connection count và query pressure |
-| MQ topic/group | Message traffic, retention, retry/DLQ |
+| `APP_CLOUD_REGION` | Pricing, availability, data residency |
+| `APP_OSS_BUCKET` | Storage/requests/egress, owner account |
+| `SPRING_DATASOURCE_URL` | RDS instance/edition/backup costs |
+| Hikari pool | DB connection count and query pressure |
+| MQ topic/group | Message traffic, retention, retries/DLQ |
 | Request retry/timeout | Extra SDK/FC/DB calls |
 | ACK replicas/HPA | ECS/ACS/ECI CPU/RAM |
 | SLS/ARMS sampling | Ingest/log/trace storage |
@@ -1329,11 +1336,11 @@ Không đưa orderId, userId, instanceId hoặc raw ARN làm metric labels cardi
 | Cross-region RDS/OSS endpoints | Transfer fees, latency |
 | FC memory/concurrency | Compute per invocation |
 
-### 23.2. Ước lượng kết nối RDS
+### 23.2. Estimating RDS connections
 
-Giả sử dev chạy **2 replicas × 8 connections = 16 connections**. Prod chạy **20 replicas × 20 connections = 400**. Nếu RDS hỗ trợ tối đa 300 kết nối hiệu dụng và còn các ứng dụng khác, production có thể lỗi ngay khi rollout dù test dev hoàn toàn tốt.
+Suppose dev runs **2 replicas × 8 connections = 16 connections**. Prod runs **20 replicas × 20 connections = 400**. If RDS supports at most 300 effective connections and other apps share it, production can fail immediately upon rollout even though dev tests passed completely.
 
-Một ước lượng:
+An estimate:
 
 \[
 C_{\mathrm{potential}}=
@@ -1341,50 +1348,51 @@ C_{\mathrm{potential}}=
 + C_{\mathrm{batch}} + C_{\mathrm{admin}}
 \]
 
-Đặt pool max với headroom và theo dõi active/pending. Khi HPA scale lên 50 pods, poolMax=20 nghĩa là **1.000 connections tiềm năng**. Tăng HPA vô hạn không thay thế tối ưu database.
+Set max pool size with headroom and monitor active/pending counts. When HPA scales to 50 pods, `poolMax=20` means **1,000 potential connections**. Scaling HPA indefinitely does not replace database optimization.
 
-### 23.3. Nested retries làm tăng tải
+### 23.3. Nested retries amplify load
 
-Một business operation có thể qua API Gateway Retry, Spring Retry, Java SDK Retry và RocketMQ retry. Nếu mỗi tầng retry độc lập 3 lần, worst-case **3⁴ = 81 attempts** (minh họa). Các mutation có tác động (ECS provisioning/payment/OSS object upload) cần **ClientToken/idempotency key** và reconciliation; với RDS outage, retries vô hạn tạo thundering herd.
+A business operation may pass through API Gateway Retry, Spring Retry, Java SDK Retry, and RocketMQ retry. If each layer retries 3 times independently, the worst case is **3⁴ = 81 attempts** (illustrative). State-mutating operations (ECS provisioning/payment/OSS object upload) require **ClientToken/idempotency keys** and reconciliation; during an RDS outage, unbounded retries trigger a thundering herd.
 
-### 23.4. Môi trường idle vẫn có thể phát sinh phí
+### 23.4. Idle environments can still incur charges
 
-Một RDS/MSE/RocketMQ instance hoặc ECS node vẫn tính phí theo gói dù traffic bằng 0. Với sandbox, ghi **owner, budget, tags, TTL/cleanup policy**. Không auto-delete shared resources hoặc RDS chứa dữ liệu còn cần; cleanup phải được phê duyệt. Cần xem storage/SLS/KMS charges sau khi dừng app.
+An RDS/MSE/RocketMQ instance or ECS node still incurs subscription/hourly charges even at zero traffic. For sandboxes, record **owner, budget, tags, and TTL/cleanup policy**. Never auto-delete shared resources or RDS instances holding needed data; cleanup must be approved. Review storage/SLS/KMS charges after stopping apps.
 
-### 23.5. Lựa chọn network ảnh hưởng phí
+### 23.5. Network choices affect charges
 
-Cross-region calls có thêm latency và egress/transfer costs; NAT Gateway/public endpoint có mô hình phí riêng. Nếu private endpoint được service hỗ trợ, ưu tiên VPC route sau khi kiểm TLS/IAM và residency. **Không chuyển vùng chỉ để tiết kiệm một khoản nhỏ** nếu business yêu cầu dữ liệu ở vùng xác định.
-## 24. Kiểm thử cấu hình: positive, negative, cross-env và rotation
+Cross-region calls add latency and egress/transfer fees; NAT Gateways and public endpoints have their own pricing models. When private endpoints are supported by the service, prefer VPC routes after verifying TLS/IAM and residency. **Never move regions just to save a minor fee** if business rules require specific data residency.
 
-### 24.1. Ma trận kiểm thử
+## 24. Testing configuration: positive, negative, cross-env, and rotation
 
-| Case | Kích hoạt | Kỳ vọng |
+### 24.1. Test matrix
+
+| Case | Trigger | Expectation |
 |---|---|---|
-| Local mock | Profile local | Không tạo cloud SDK side effects |
-| Dev đúng | Dev profile + dev role/bucket/topic | API read-only và app health thành công |
-| Staging đúng | Staging profile + staging resources | RDS/OSS/MQ sandbox truy cập đúng |
-| Prod thiếu region | UNCONFIGURED/empty | Fail startup |
-| Prod thiếu Secret | Không có configtree mounted files | Fail startup, không fallback |
-| Prod với mock adapter | app.oss.enabled=false trái policy | Fail startup, không upload in-memory |
-| Prod role chỉ đọc ECS | Thử DescribeInstances | Success nếu có scope |
-| Prod role chỉ đọc ECS | Thử mutation denied trong mock policy test | Bị từ chối, không tạo resource |
-| Dev trỏ prod bucket | APP_OSS_BUCKET bị override | Startup/Policy gate fail |
-| Role A trỏ account B | Cross-account không có trust | AccessDenied |
-| Endpoint sai region | RDS/OSS/ECS endpoint mismatch | Fail rõ, không auto-route sang prod |
-| OIDC token hết hạn | RRSA STS refresh | Auto refresh hoặc fail có metric; không leak |
-| Secret rotate | KMS sync + rolling restart | New JDBC auth success, no broad outage |
-| ConfigMap changed | envFrom không restart pod | App giữ value cũ, rollout cần thiết |
-| Nacos unavailable | Required nacos import | Fail-start hoặc controlled policy đã định |
-| Nacos dynamic flag | RefreshEnabled đúng với bean | Chỉ flag safe thay đổi |
-| Pod DB outage | Readiness fail theo policy | Liveness không restart storm |
-| RDS pool capacity | Replicas tăng | Connection budget không vượt |
-| RocketMQ duplicate | Redelivery sau DB COMMIT | Inbox/idempotent consumer không double write |
-| CI credential exposure | Secret scanning | Build bị block |
-| Config rollback | Deploy revision cũ | App trở lại endpoint/flags đúng và không mất dữ liệu |
+| Local mock | Profile `local` | No cloud SDK side effects |
+| Valid dev | Dev profile + dev role/bucket/topic | Read-only API and app health succeed |
+| Valid staging | Staging profile + staging resources | Sandbox RDS/OSS/MQ accessible properly |
+| Prod missing region | `UNCONFIGURED`/empty | Startup fails |
+| Prod missing Secret | Missing configtree mounted files | Startup fails, no fallback |
+| Prod with mock adapter | `app.oss.enabled=false` violates policy | Startup fails, no in-memory upload |
+| Prod read-only ECS role | Attempts `DescribeInstances` | Succeeds if in scope |
+| Prod read-only ECS role | Attempts mutation in mock policy test | Denied, no resource created |
+| Dev points to prod bucket | `APP_OSS_BUCKET` overridden | Startup/Policy gate fails |
+| Role A points to account B | Cross-account without trust | `AccessDenied` |
+| Endpoint wrong region | RDS/OSS/ECS endpoint mismatch | Clear failure, no auto-routing to prod |
+| OIDC token expired | RRSA STS refresh | Auto refreshes or fails with metric; no leak |
+| Secret rotated | KMS sync + rolling restart | New JDBC auth succeeds, no broad outage |
+| ConfigMap changed | `envFrom` does not restart pod | App keeps old value, rollout required |
+| Nacos unavailable | Required `nacos` import | Fails startup or follows defined policy |
+| Nacos dynamic flag | `refreshEnabled` with proper bean | Only safe flags change |
+| Pod DB outage | Readiness fails per policy | Liveness does not cause restart storm |
+| RDS pool capacity | Replicas scale up | Connection budget not exceeded |
+| RocketMQ duplicate | Redelivery after DB COMMIT | Inbox/idempotent consumer avoids double write |
+| CI credential exposure | Secret scanning | Build blocked |
+| Config rollback | Deploy previous revision | App reverts to right endpoints/flags with no data loss |
 
-### 24.2. Unit test ConfigurationProperties bằng ApplicationContextRunner
+### 24.2. Unit testing `ConfigurationProperties` with `ApplicationContextRunner`
 
-Đây là excerpt định hướng cho Spring Boot 3.x, tập trung cấu hình, **không cần gọi Alibaba Cloud**:
+This is a Spring Boot 3.x oriented excerpt focused on configuration, **requiring no Alibaba Cloud calls**:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1423,73 +1431,73 @@ class CloudPropertiesTest {
 }
 ~~~
 
-**Tiền đề:** ApplicationCloudProperties class như mục 5, Spring Boot test dependencies, AssertJ. Để test validation fail-fast, cần **Bean Validation provider** ở classpath và thử property thiếu/sai; với ApplicationContextRunner, cấu hình thêm ValidationAutoConfiguration nếu môi trường test không tự tạo Validator. Không dùng một test có compile thành công để kết luận IAM/region thật đã hoạt động.
+**Prerequisites:** the `ApplicationCloudProperties` class from section 5, Spring Boot test dependencies, and AssertJ. To test fail-fast validation, include a **Bean Validation provider** on the classpath and supply missing/invalid properties; with `ApplicationContextRunner`, also register `ValidationAutoConfiguration` if the test context does not auto-create a `Validator`. Do not infer from a compiling test that real IAM/region setup works.
 
-### 24.3. Negative tests cần ưu tiên
+### 24.3. Priority negative tests
 
-- **Missing profile**: xem service khởi động với safe local default hay production phải fail.
-- **Wrong binding**: APP_CLOUD_REGIONID so với APP_CLOUD_REGION_ID cho property region-id.
-- **Nacos import missing**: starter 2025.1.x cảnh báo, có startup failure đúng.
-- **Wrong KMS secret mapping**: file username/password sai tên, Spring configtree không bind.
-- **Extra static AK env**: default provider chain chọn sai identity, security test phải phát hiện.
-- **Role without OSS PutObject**: upload bị từ chối, không mở ACL.
-- **Wrong JDBC URL**: app fail readiness/connection, không thay password vô lý.
-- **Public Actuator env**: security scan xác nhận không thể truy từ bên ngoài.
-- **HPA scale**: connection budget giới hạn DB và consumer quotas.
+- **Missing profile**: verify whether the service boots with a safe local default or fails as required in production.
+- **Wrong binding**: `APP_CLOUD_REGIONID` vs `APP_CLOUD_REGION_ID` for property `region-id`.
+- **Nacos import missing**: 2025.1.x starter warns and fails startup properly.
+- **Wrong KMS secret mapping**: misnamed username/password files fail Spring configtree binding.
+- **Extra static AK env**: default provider chain picks the wrong identity; security test must catch it.
+- **Role without OSS PutObject**: upload is denied without opening ACLs.
+- **Wrong JDBC URL**: app fails readiness/connection rather than silently altering passwords.
+- **Public Actuator env**: security scan confirms external access is blocked.
+- **HPA scale**: connection budget caps DB and consumer quotas.
 
-### 24.4. Integration tests với Testcontainers và môi trường cloud
+### 24.4. Integration tests with Testcontainers and cloud environments
 
-MySQL Testcontainers giúp kiểm SQL transaction/inbox/outbox, Flyway migrations, connection pool và charset. Nhưng không kiểm được **ECS IAM role, VPC route, OSS bucket policy hoặc RocketMQ instance ACL** thực. Các kiểm tra đó cần sandbox cloud đã được phê duyệt, với credentials tạm và resource riêng.
+MySQL Testcontainers verifies SQL transactions, inbox/outbox, Flyway migrations, connection pools, and charsets. However, it cannot verify real **ECS IAM roles, VPC routes, OSS bucket policies, or RocketMQ instance ACLs**. Those checks require an approved cloud sandbox with temporary credentials and isolated resources.
 
-**Không chạy provision/deletion API trong unit test**; nếu cần end-to-end infrastructure test, tạo tài nguyên theo IaC test fixture có TTL/cost limit và cleanup thuộc quyền sở hữu.
+**Do not run provisioning/deletion APIs in unit tests**; if end-to-end infrastructure tests are needed, manage resources via IaC test fixtures with TTL/cost limits and owned cleanup.
 
-### 24.5. GitOps/config diff test
+### 24.5. GitOps/config diff check
 
-Trước promotion staging→prod:
+Before promoting staging → prod:
 
-1. So image digest (same artifact) và configuration revision.
-2. So account, role ARN trust, VPC, region, bucket, topic, RDS hostname.
-3. Verify KMS secret references chứ không hiển thị values.
-4. Kiểm replicas, Hikari pool budget và FC/MQ quotas.
-5. Diff ConfigMaps/Deployments với expected manifests.
-6. Kiểm TLS certificates/CA/hostnames có thể resolve trong target network.
-7. Review approved change ticket.
-8. Chạy smoke read-only trước traffic migration.
-9. Theo dõi canary metrics và rollback threshold.
-10. Lưu evidence redacted để audit.
+1. Compare image digest (same artifact) and configuration revision.
+2. Compare account, role ARN trust, VPC, region, bucket, topic, and RDS hostname.
+3. Verify KMS secret references without displaying values.
+4. Check replicas, Hikari pool budget, and FC/MQ quotas.
+5. Diff ConfigMaps/Deployments against expected manifests.
+6. Verify TLS certificates/CA/hostnames resolve in the target network.
+7. Review the approved change ticket.
+8. Run read-only smoke checks before shifting traffic.
+9. Monitor canary metrics and rollback thresholds.
+10. Store redacted evidence for auditing.
 
-## 25. Lab: một Spring Boot service chạy local, staging và prod giả lập
+## 25. Lab: running one Spring Boot service across simulated local, staging, and prod
 
-**Mục tiêu:** người học chứng minh cùng một source/JAR (hoặc image) có thể đổi hành vi theo profile và deployment config, đồng thời cloud identity được quản độc lập. Lab dùng tài nguyên giả/sandbox; **không yêu cầu tạo ECS/RDS/OSS thật**.
+**Goal:** Learners prove that the same source/JAR (or image) changes behavior via profiles and deployment config while cloud identity is managed independently. The lab uses mock/sandbox resources; **creating real ECS/RDS/OSS is not required**.
 
-### 25.1. Chuẩn bị
+### 25.1. Preparation
 
-| Hạng mục | Yêu cầu |
+| Item | Requirement |
 |---|---|
 | Java runtime | Java 17 |
-| Spring Boot | Dòng 3.5.x, dependencies đã pin |
-| Java project | Web, Actuator, Validation, Test; JDBC tùy chọn |
-| Cloud sandbox | Không bắt buộc cho phần cấu hình |
-| Credentials | Mặc định không có; optional RAM read-only/STS |
-| Kubernetes | Có thể đọc manifests trên giấy nếu không có ACK |
-| KMS/MSE | Optional, chỉ khi được cấp account/permissions |
-| Secret values | Hoàn toàn giả trong local tests, không cần secret thật |
-| Chi phí | Không tạo ECS/RDS/MQ nếu không có budget |
-| Quyền | Không chạm tài nguyên production |
+| Spring Boot | 3.5.x line, pinned dependencies |
+| Java project | Web, Actuator, Validation, Test; JDBC optional |
+| Cloud sandbox | Not required for the configuration portion |
+| Credentials | None by default; optional read-only RAM/STS |
+| Kubernetes | Manifests can be reviewed on paper if ACK is unavailable |
+| KMS/MSE | Optional, only if account/permissions are granted |
+| Secret values | Completely fake in local tests, no real secrets needed |
+| Cost | Do not provision ECS/RDS/MQ without a budget |
+| Permissions | Do not touch production resources |
 
-### 25.2. Bước A — Thiết kế configuration DTO
+### 25.2. Step A — Design the configuration DTO
 
-1. Tạo Spring Boot project với @EnableConfigurationProperties.
-2. Cài record ApplicationCloudProperties ở mục 5.
-3. Đưa default application.yml và file profiles từ mục 4 vào resources.
-4. Tạo một service chỉ trả **region, profile, mode và boolean featureEnabled**, không trả credentials hoặc bucket nội bộ ra Internet.
-5. Thêm **validation** cấm UNCONFIGURED khi mode real.
-6. Tạo tests cho local/dev/staging/prod với expected values.
-7. Nếu thêm Actuator, chỉ expose health/info trên loopback/internal network.
+1. Create a Spring Boot project with `@EnableConfigurationProperties`.
+2. Implement the `ApplicationCloudProperties` record from section 5.
+3. Add default `application.yml` and profile files from section 4 into `resources`.
+4. Build a service returning only **region, profile, mode, and boolean `featureEnabled`**, never exposing credentials or internal buckets to the Internet.
+5. Add **validation** forbidding `UNCONFIGURED` in `real` mode.
+6. Write tests for local/dev/staging/prod with expected values.
+7. If adding Actuator, expose only `health`/`info` on loopback/internal network.
 
-### 25.3. Bước B — Local safe mode
+### 25.3. Step B — Local safe mode
 
-Cấu hình:
+Configuration:
 
 ~~~text
 SPRING_PROFILES_ACTIVE=local
@@ -1499,45 +1507,45 @@ datasource=H2 or Testcontainers
 cloud_calls=disabled
 ~~~
 
-Kỳ vọng:
+Expectations:
 
-- Startup thành công.
-- Không gọi STS/OpenAPI khi chưa cần.
-- InMemoryMediaStore/mock EventsPublisher được chọn.
-- Health liveness/readiness phục vụ trên local.
-- Không có AccessKey trong app config hoặc logs.
+- Startup succeeds.
+- No calls to STS/OpenAPI when unneeded.
+- `InMemoryMediaStore`/mock `EventsPublisher` are selected.
+- Local liveness/readiness health endpoints respond.
+- No AccessKeys in app config or logs.
 
-Nếu app fail vì Credentials tool không tìm được credential dù cloud adapters đã disabled, đó là dấu hiệu **eager Bean creation hoặc condition sai**. Cần cấu hình chỉ tạo Alibaba SDK client khi integration real được bật và test lại.
+If the app fails because the Credentials tool cannot find credentials even though cloud adapters are disabled, that indicates **eager Bean creation or faulty conditions**. Configure Alibaba SDK clients to instantiate only when real integration is enabled, and retest.
 
-### 25.4. Bước C — Dev/staging config khác mà JAR giống
+### 25.4. Step C — Different dev/staging configs with the same JAR
 
-Chạy local dry-run với profile dev và staging, dùng **fake cloud adapters** để chỉ ghi logical target đã mask, không tạo resource:
+Run a local dry-run with `dev` and `staging` profiles using **fake cloud adapters** that log only masked logical targets without creating resources:
 
 | Test | Dev | Staging |
 |---|---|---|
-| Profile | dev | staging |
-| Region config | cn-hangzhou | ap-southeast-1 |
-| Account alias | account-dev | account-staging |
-| OSS bucket | learning-media-dev-example | learning-media-stage-example |
-| Events topic | learning.dev.course-events | learning.stage.course-events |
+| Profile | `dev` | `staging` |
+| Region config | `cn-hangzhou` | `ap-southeast-1` |
+| Account alias | `account-dev` | `account-staging` |
+| OSS bucket | `learning-media-dev-example` | `learning-media-stage-example` |
+| Events topic | `learning.dev.course-events` | `learning.stage.course-events` |
 | Client timeout | 2s/5s | 3s/8s |
 | Active cloud calls | Off in dry-run | Off in dry-run |
 
-Kết quả xác minh qua **in-memory ConfigurationProperties bean**, không in raw full environment. Nếu bật real adapters, phải có sandbox account, private endpoints và IAM đã kiểm thử.
+Verify results via the **in-memory `ConfigurationProperties` bean**, never by printing the full raw environment. When enabling real adapters, use a sandbox account, private endpoints, and tested IAM.
 
-### 25.5. Bước D — Kiểm thứ tự override
+### 25.5. Step D — Verify override precedence
 
-1. Default application.yml chọn region UNCONFIGURED.
-2. Profile dev chọn cn-hangzhou.
-3. Env **APP_CLOUD_REGION=ap-southeast-1** override profile dev.
-4. Command-line argument **--app.cloud.region=ap-southeast-5** (nếu không bị process policy chặn) override env theo Spring Boot property order.
-5. Startup guard đánh dấu mismatch giữa active profile/target region nếu policy có allowlist.
+1. Default `application.yml` sets region to `UNCONFIGURED`.
+2. Profile `dev` sets `cn-hangzhou`.
+3. Env **`APP_CLOUD_REGION=ap-southeast-1`** overrides profile `dev`.
+4. Command-line argument **`--app.cloud.region=ap-southeast-5`** (unless blocked by process policy) overrides env per Spring Boot property order.
+5. Startup guard flags the mismatch between active profile and target region if an allowlist policy exists.
 
-**Mục tiêu học:** biết property nào thắng, nhưng **không** dùng quyền override bất kỳ để bypass account policy. Negative case phải fail khi một staging deployment vô tình trỏ prod bucket.
+**Learning objective:** know which property wins, but **never** use override privileges to bypass account policies. Negative cases must fail when a staging deployment accidentally targets a prod bucket.
 
-### 25.6. Bước E — ConfigTree và Secret giả
+### 25.6. Step E — ConfigTree and fake Secrets
 
-Trên môi trường lab có quyền, mount thư mục:
+In an authorized lab environment, mount the directory:
 
 ~~~text
 /etc/learning/secrets/
@@ -1545,245 +1553,247 @@ Trên môi trường lab có quyền, mount thư mục:
   spring.datasource.password -> fakepassword
 ~~~
 
-Thêm configtree import như mục 17; xác minh bean Datasource nhận giá trị mà **không xuất ra log/Actuator**. Tháo/missing file phải fail startup khi source required. Với local laptop, có thể thực hiện bằng temporary directory ngoài repo; **không commit tệp password**.
+Add the `configtree` import as in section 17; verify the Datasource bean receives the values without **printing them to logs/Actuator**. Removing/missing a file must fail startup when the source is required. On a local laptop, test with a temporary directory outside the repo; **never commit password files**.
 
-### 25.7. Bước F — ACK deployment trên giấy hoặc sandbox
+### 25.7. Step F — ACK deployment on paper or in sandbox
 
-1. Review ConfigMap và Deployment ở mục 17–18.
-2. Xác minh names/namespace/ServiceAccount khớp.
-3. Xác minh RRSA/role trust đã có, không dùng placeholder ServiceAccount làm chứng minh.
-4. Xác minh Secret volume keys đúng property names và file mount path.
-5. Thay image digest bằng image sandbox được phê duyệt.
-6. Kiểm liveness/readiness paths và Actuator dependency.
-7. Tính resource requests/limits và RDS pool×replicas.
-8. Rolling deployment trên sandbox (nếu có) và xem rollout status.
-9. Chỉnh ConfigMap revision; kiểm envFrom **không hot-update JVM** cho tới restart.
-10. Thử secret rotation giả: app cần restart/pool refresh, kiểm rollback.
+1. Review the ConfigMap and Deployment in sections 17–18.
+2. Verify names/namespace/ServiceAccount match.
+3. Confirm RRSA/role trust is configured; never treat a placeholder ServiceAccount as proof.
+4. Verify Secret volume keys match property names and mount path.
+5. Replace the image digest with an approved sandbox image.
+6. Check liveness/readiness paths and Actuator dependency.
+7. Calculate resource requests/limits and RDS `pool × replicas`.
+8. Run a rolling deployment in sandbox (if available) and inspect rollout status.
+9. Update the ConfigMap revision; verify `envFrom` **does not hot-update the JVM** until restart.
+10. Simulate secret rotation: the app requires a restart/pool refresh; verify rollback.
 
-### 25.8. Bước G — Negative IAM/region tests
+### 25.8. Step G — Negative IAM/region tests
 
-- Với role chỉ có DescribeInstances, đọc metadata thành công, mutation khác bị deny.
-- Gửi request từ role dev tới bucket prod (nếu sandbox policy cho phép kiểm deny) phải bị từ chối.
-- Nếu OIDC trust sai, app phải báo auth failure mà không log token.
-- Endpoint sai region phải fail/timeout rõ; không tự fallback sang account prod.
-- Missing Secret hoặc app.oss.enabled=false khi production guard yêu cầu true phải fail startup.
-- Không nâng role lên FullAccess để “hoàn thành lab”.
+- With a role having only `DescribeInstances`, reading metadata succeeds while mutations are denied.
+- Sending a request from the dev role to the prod bucket (if sandbox policy permits testing denial) must be rejected.
+- If OIDC trust is misconfigured, the app must report an auth failure without logging the token.
+- A wrong-region endpoint must clearly fail/time out; never fall back to the prod account.
+- Missing Secrets or `app.oss.enabled=false` when the production guard requires `true` must fail startup.
+- Never escalate the role to `FullAccess` just to "complete the lab".
 
-### 25.9. Bước H — Evidence và cleanup
+### 25.9. Step H — Evidence and cleanup
 
-Nộp bản ghi:
+Submit records for:
 
-| Tiêu chí | Evidence |
+| Criterion | Evidence |
 |---|---|
 | One artifact, three profiles | Same checksum, env-specific config values |
-| Precedence | Default→profile→env→command-line |
-| Typed binding | @ConfigurationProperties tests |
-| Local safe mode | No cloud calls, mock selected |
+| Precedence | Default → profile → env → command-line |
+| Typed binding | `@ConfigurationProperties` tests |
+| Local safe mode | No cloud calls, mocks selected |
 | Cloud identity | Role/STS source documented, no AK logs |
-| Secrets | ConfigTree mapping, missing-secret fail |
+| Secrets | ConfigTree mapping, missing-secret failure |
 | ACK policy | ServiceAccount/RRSA ready, private VPC |
 | Health | Liveness/readiness and endpoint restrictions |
-| Wrong environment | Dev→prod resources denied |
+| Wrong environment | Dev → prod resources denied |
 | Rotation | Restart/refresh and connection recovery |
 | Cost | Resource count, RDS pool budget, cleanup |
 | Rollback | Config revision/image digest restored |
 
-Cleanup chỉ các **resources lab sở hữu**: dừng app, xóa temporary fake secrets ngoài repo, thu hồi temporary STS grants/roles theo owner, dọn test OSS objects nếu có approval, release sandbox RDS/MQ theo policy. Không xóa bucket/shared DB/Secret production.
+Clean up only **lab-owned resources**: stop the app, delete temporary fake secrets outside the repo, revoke temporary STS grants/roles via the owner, clean up test OSS objects if approved, and release sandbox RDS/MQ per policy. Never delete production buckets, shared DBs, or Secrets.
 
-**Tiêu chí đạt:** cùng artifact có config khác đúng profile, startup guard phát hiện sai environment, app không hardcode AccessKey, user giải thích được riêng RAM/SQL/MQ/Kubernetes permissions, và mọi secret/release change có quy trình rollback.
-## 26. Tình huống kiến trúc và quyết định cấu hình
+**Pass criteria:** the same artifact receives different configs by profile, the startup guard catches wrong environments, the app hardcodes no AccessKeys, the learner can distinguish RAM/SQL/MQ/Kubernetes permissions, and every secret/release change has a rollback procedure.
 
-### 26.1. Cùng image, hai tài khoản cloud
+## 26. Architectural scenarios and configuration decisions
 
-**Bối cảnh:** container image được build từ cùng một Git SHA; môi trường dev và production sử dụng hai Alibaba Cloud accounts.
+### 26.1. Same image, two cloud accounts
 
-- Build artifact giữ nguyên image digest.
-- Dev có profile dev, ConfigMap riêng, RRSA role chỉ thuộc dev.
-- Prod có profile prod, ConfigMap riêng, role trust production.
-- OSS bucket/topic/RDS endpoint tách biệt hoàn toàn.
-- CI kiểm tra resource/account allowlist và không dùng cùng AccessKey.
-- Audit bằng ActionTrail, GitOps revision và per-environment business metrics.
+**Context:** a container image is built from a single Git SHA; dev and production run in two Alibaba Cloud accounts.
 
-**Bẫy:** account-alias=prod không có tác dụng đổi principal nếu default credential chain vẫn chọn dev AK. Cần enforce ở RAM/OIDC.
+- The build artifact keeps the exact same image digest.
+- Dev uses profile `dev`, its own ConfigMap, and an RRSA role scoped only to dev.
+- Prod uses profile `prod`, its own ConfigMap, and a role trusting production.
+- OSS buckets, topics, and RDS endpoints are completely separated.
+- CI checks resource/account allowlists and never shares AccessKeys.
+- Audit via ActionTrail, GitOps revisions, and per-environment business metrics.
 
-### 26.2. Spring Boot trên ECS chuyển sang ACK
+**Trap:** `account-alias=prod` does not switch the principal if the default credential chain still picks up a dev AK. Enforce boundaries in RAM/OIDC.
 
-**Bối cảnh:** Course Service đang chạy systemd trên ECS với instance RAM Role; muốn chuyển sang ACK để HPA.
+### 26.2. Migrating Spring Boot from ECS to ACK
 
-- Chuyển identity từ **ECS instance role** sang **ACK RRSA/OIDC ServiceAccount**.
-- Không mount root AK để nhanh chóng thay ECS role.
-- Chuyển nonsecret config từ unit Environment sang ConfigMap/envFrom.
-- Chuyển DB password từ file server sang KMS→K8s Secret/configtree hoặc service adapter.
-- Kiểm probes và graceful shutdown.
-- Tính Hikari pool × max pods, giới hạn connection storm.
-- Test private RDS/MQ/OSS DNS và VPC endpoints từ **trong pod**.
-- Đối chiếu RAM policies/owner/region, không giả định ECS SG bằng ACK network.
+**Context:** Course Service runs under systemd on ECS with an instance RAM Role; the team wants to migrate to ACK for HPA.
 
-### 26.3. MSE Nacos thêm vào ứng dụng Spring Boot mới
+- Migrate identity from **ECS instance role** to **ACK RRSA/OIDC ServiceAccount**.
+- Do not mount a root AK as a shortcut for replacing the ECS role.
+- Move non-secret config from unit `Environment` to ConfigMap/`envFrom`.
+- Move DB passwords from server files to KMS → K8s Secret/configtree or a service adapter.
+- Verify probes and graceful shutdown.
+- Calculate `Hikari pool × max pods` to prevent connection storms.
+- Test private RDS/MQ/OSS DNS and VPC endpoints from **inside the pod**.
+- Audit RAM policies/owner/region; do not assume ECS SGs match ACK networking.
 
-**Bối cảnh:** team muốn config tập trung và dynamic refresh.
+### 26.3. Adding MSE Nacos to a new Spring Boot app
 
-- Chọn Spring Boot/Spring Cloud/Spring Cloud Alibaba version tương thích, BOM được pin.
-- Với SCA 2025.1.x, dùng **spring.config.import: nacos:**, không bootstrap.yml cũ.
-- MSE Nacos instance/namespace/group/DataId được cấp riêng cho dev/prod.
-- Dùng private endpoint và xác thực phù hợp.
-- Dynamic refresh chỉ cho flags và timeout an toàn; DB credentials/role/region cần controlled rollout.
-- Xác nhận khi Nacos outage, bắt buộc config fail-start hay optional fallback đúng policy.
+**Context:** the team wants centralized config and dynamic refresh.
 
-### 26.4. Secret rotate khiến prod 403 và JDBC Access denied
+- Choose compatible Spring Boot/Spring Cloud/Spring Cloud Alibaba versions with a pinned BOM.
+- With SCA 2025.1.x, use **`spring.config.import: nacos:`**, not legacy `bootstrap.yml`.
+- Provision separate MSE Nacos instances/namespaces/groups/DataIds for dev and prod.
+- Use private endpoints and proper authentication.
+- Limit dynamic refresh to safe flags and timeouts; DB credentials/roles/regions require controlled rollouts.
+- Decide policy during Nacos outages: fail-start on mandatory config vs optional fallback.
 
-**Bối cảnh:** Security đã rotate STS/DB password, KMS sync thành công nhưng app lỗi.
+### 26.4. Secret rotation triggers prod 403s and JDBC Access Denied
 
-- Với **Alibaba OpenAPI 403**, điều tra credentials provider chain, RAM role/STS refresh và action policy; không trộn với DB password.
-- Với **JDBC Access denied**, kiểm DB secret version, mounted file và Hikari connection recreation.
-- Tách metrics theo authentication API/SQL, rollback nếu cần.
-- Không in secret cũ/mới để so sánh; dùng version reference/hashes trong audit.
+**Context:** Security rotated STS/DB passwords, KMS sync succeeded, yet the app fails.
 
-### 26.5. Upload media OSS từ staging sang production ngoài ý muốn
+- For **Alibaba OpenAPI 403**, investigate the credentials provider chain, RAM role/STS refresh, and action policies; do not confuse with DB passwords.
+- For **JDBC Access denied**, check DB secret version, mounted files, and Hikari connection recreation.
+- Separate metrics for API vs SQL authentication, and roll back if needed.
+- Never print old/new secrets to compare them; use version references/hashes in audits.
 
-**Bối cảnh:** app staging đang ghi object vào bucket production do ConfigMap copy-paste.
+### 26.5. Accidental OSS media upload from staging to production
 
-- Boundary tốt nhất là **RAM role staging không có PutObject vào bucket prod**.
-- Startup guard kiểm bucket allowlist theo environment.
-- Namespace/prefix chỉ là lớp hỗ trợ, không thay bucket policy.
-- Sau incident, tra OSS request IDs, object ownership/versioning, đối soát data, thu hồi quyền.
-- Điều chỉnh GitOps template để không copy nguyên config resource của production.
+**Context:** the staging app wrote objects into the production bucket due to a copy-pasted ConfigMap.
 
-### 26.6. Region failover do outage
+- The strongest boundary is **ensuring the staging RAM role has no `PutObject` permission on the prod bucket**.
+- Startup guards verify bucket allowlists per environment.
+- Namespaces/prefixes are supporting layers, not replacements for bucket policies.
+- Post-incident, inspect OSS request IDs, object ownership/versioning, reconcile data, and revoke permissions.
+- Update GitOps templates so production resource names are never copied verbatim.
 
-**Bối cảnh:** Region A lỗi, team đổi APP_CLOUD_REGION sang B.
+### 26.6. Regional failover during an outage
 
-**Không đủ.** Cần RDS replication/cutover, OSS replication, MQ message/consumer progress, KMS key/secret replica, IAM role trust và DNS. Nếu chỉ đổi region, app có thể đọc DB A, ghi OSS B và publish MQ C. Thử DR trước production, giữ **single writer/fencing** và business reconciliation.
+**Context:** Region A fails; the team changes `APP_CLOUD_REGION` to B.
 
-### 26.7. Spring Boot trên Function Compute
+**Not enough.** You need RDS replication/cutover, OSS replication, MQ message/consumer progress, KMS key/secret replicas, IAM role trust, and DNS. Changing only the region can leave the app reading DB A, writing OSS B, and publishing to MQ C. Rehearse DR before production, preserving **single-writer/fencing** and business reconciliation.
 
-**Bối cảnh:** chạy API nhẹ bằng FC.
+### 26.7. Spring Boot on Function Compute
 
-- Chọn runtime/container hỗ trợ Java/Spring Boot.
-- Function env vars thay đổi config mà không sửa code.
-- Function execution role cấp STS credentials tạm; không hardcode secret.
-- **FC environment variables có tổng kích thước giới hạn** (tài liệu 2026 nêu 4 KB); không dùng env làm kho cấu hình quá lớn.
-- RDS connections, cold start, concurrency và VPC access cần được tính.
-- Nếu có Secret Manager, quản rotation và tránh log env.
-- Phân quyền CI deployer và FC runtime role riêng.
+**Context:** running a lightweight API on FC.
 
-### 26.8. Profile staging dùng real API nhưng không có sandbox
+- Choose a runtime/container supporting Java/Spring Boot.
+- Function env vars alter config without modifying code.
+- Function execution roles supply temporary STS credentials; never hardcode secrets.
+- **FC environment variables have a total size limit** (2026 docs specify 4 KB); do not use env vars as a huge config store.
+- Account for RDS connections, cold starts, concurrency, and VPC access.
+- If using Secrets Manager, manage rotation and avoid logging env vars.
+- Separate the CI deployer role from the FC runtime role.
 
-**Bối cảnh:** muốn kiểm thử release trước production mà không có đủ cloud resources.
+### 26.8. Staging profile uses real APIs without a sandbox
 
-- Tách tests về cấu hình và contract bằng mocks/Testcontainers.
-- Chạy read-only smoke tests với resources tối thiểu đã được cấp.
-- Nếu không có RocketMQ/RDS/OSS sandbox, mô phỏng side effects, ghi rõ **chưa chứng minh cloud integration**.
-- Không chuyển thử nghiệm sang production và gọi Create/Delete để “test nhanh”.
-- Xin budget cho sandbox nhỏ hoặc dùng account preprod được quản lý.
+**Context:** the team wants to test a release before production without sufficient cloud resources.
 
-## 27. Câu hỏi tự đánh giá
+- Isolate configuration and contract tests using mocks/Testcontainers.
+- Run read-only smoke tests against minimal provisioned resources.
+- If no RocketMQ/RDS/OSS sandbox exists, simulate side effects and clearly state **cloud integration is unverified**.
+- Never pivot testing to production and call Create/Delete for a "quick test".
+- Request budget for a small sandbox or an isolated preprod account.
 
-1. Spring profile có phải Alibaba Cloud account không?
-2. Tại sao ứng dụng dùng profile prod vẫn có thể gọi account dev?
-3. RegionId, endpoint và VPC khác nhau thế nào?
-4. Tại sao bucket name phải được kiểm chứng theo region/account?
-5. Build once, deploy many có ý nghĩa gì?
-6. Vì sao AccessKey không được đóng gói trong JAR/Docker image?
-7. Thứ tự ưu tiên giữa application.yml, profile YAML và environment variables là gì?
-8. Java system property và command-line argument thường override nguồn nào?
-9. spring.config.import dùng để giải quyết vấn đề gì?
-10. ConfigTree khác file YAML import như thế nào?
-11. Relaxed binding đổi dấu chấm và dấu gạch ngang theo quy tắc gì?
-12. APP_CLOUD_REGIONID khác APP_CLOUD_REGION_ID ở property nào?
-13. @ConfigurationProperties có lợi gì so với nhiều @Value?
-14. Khi nào Bean Validation fail-fast?
-15. Vì sao @NotBlank region không chứng minh region tồn tại?
-16. Tại sao không trả toàn bộ config record qua REST API?
-17. Điều gì xảy ra nếu production vô tình bật mock OSS adapter?
-18. Spring profile có tự đổi RAM role của Alibaba Cloud SDK không?
-19. Default credential chain có thể chọn sai static AK như thế nào?
-20. ECS RAM Role có lợi gì so với AccessKey tĩnh?
-21. IMDSv2 bảo vệ điều gì?
-22. ACK RRSA/OIDC sử dụng STS AssumeRoleWithOIDC ra sao?
-23. ServiceAccount RBAC có tự cấp OSS PutObject không?
-24. Alibaba OpenAPI RAM policy và RocketMQ client ACL khác nhau thế nào?
-25. RDS database user có tự kế thừa RAM Role của ECS không?
-26. Khi chạy cross-account, cần trust/resource policy gì?
-27. Vì sao không mutate credentials provider toàn process khi đổi account?
-28. FC execution role khác deploy role ra sao?
-29. ConfigMap và Secret phân biệt ở đâu?
-30. Kubernetes Secret Base64 có phải encryption không?
-31. KMS ack-secret-manager giúp gì trong ACK?
-32. Spring Boot configtree có tự reload password khi file đổi không?
-33. Khi secret rotate, HikariCP có cần restart/pool renewal không?
-34. Vì sao envFrom ConfigMap không hot-update JVM?
-35. Nacos 2025.1.x còn hỗ trợ bootstrap.yml để import Config không?
-36. Nacos namespace có thay account IAM isolation không?
-37. Những properties nào có thể dynamic refresh và properties nào nên rolling restart?
-38. Liveness phụ thuộc RDS có rủi ro gì?
-39. Vì sao không public Actuator env/configprops/heapdump?
-40. Metrics nào giúp phát hiện role/STS/DB config lỗi?
-41. HPA tăng replicas có thể làm RDS quá tải ra sao?
-42. Retry nhiều tầng có thể tạo bao nhiêu attempts khi mỗi tầng 3 lần?
-43. Vì sao dùng public endpoint cross-region có thể tăng chi phí?
-44. Khi staging upload nhầm OSS prod, lớp kiểm soát nào phải chặn?
-45. Đổi RegionId có đủ để disaster recovery không?
-46. Vì sao CI role và runtime role phải khác?
-47. Một config change có cần change review và rollback như code change không?
-48. Lab muốn kiểm tra config mà không có account cloud thì làm sao?
-49. Negative tests nào chứng minh dev không truy production?
-50. Tiêu chí nghiệm thu một Spring Boot deployment đa môi trường an toàn là gì?
+## 27. Self-assessment questions
 
-### 27.1. Gợi ý trả lời
+1. Is a Spring profile an Alibaba Cloud account?
+2. Why can an app running the `prod` profile still call the `dev` account?
+3. How do `RegionId`, endpoint, and VPC differ?
+4. Why must bucket names be validated against region and account?
+5. What does "build once, deploy many" mean?
+6. Why must AccessKeys never be packaged in a JAR or Docker image?
+7. What is the precedence order among `application.yml`, profile YAML, and environment variables?
+8. Which sources do Java system properties and command-line arguments normally override?
+9. What problem does `spring.config.import` solve?
+10. How does ConfigTree differ from importing a YAML file?
+11. By what rules does relaxed binding transform dots and hyphens?
+12. Which property corresponds to `APP_CLOUD_REGIONID` vs `APP_CLOUD_REGION_ID`?
+13. What advantages does `@ConfigurationProperties` have over scattered `@Value` annotations?
+14. When does Bean Validation fail fast?
+15. Why does `@NotBlank` on `region` not prove the region exists?
+16. Why should you not return the entire config record through a REST API?
+17. What happens if production accidentally enables the mock OSS adapter?
+18. Does changing the Spring profile automatically change the Alibaba Cloud SDK's RAM role?
+19. How can the default credential chain accidentally select a static AK?
+20. What advantages does an ECS RAM Role have over static AccessKeys?
+21. What does IMDSv2 protect against?
+22. How does ACK RRSA/OIDC use `STS AssumeRoleWithOIDC`?
+23. Does ServiceAccount RBAC automatically grant `oss:PutObject`?
+24. How do Alibaba OpenAPI RAM policies differ from RocketMQ client ACLs?
+25. Does an RDS database user automatically inherit an ECS RAM Role?
+26. What trust/resource policies are needed in a cross-account setup?
+27. Why should you not mutate a process-wide credentials provider when switching accounts?
+28. How does an FC execution role differ from a deploy role?
+29. How are ConfigMaps and Secrets distinguished?
+30. Is Base64 in a Kubernetes Secret encryption?
+31. What does KMS `ack-secret-manager` provide in ACK?
+32. Does Spring Boot `configtree` automatically reload passwords when files change?
+33. When a secret rotates, does HikariCP need a restart or pool renewal?
+34. Why does `envFrom` on a ConfigMap not hot-update the JVM?
+35. Does Nacos 2025.1.x still support `bootstrap.yml` for importing Config?
+36. Does a Nacos namespace replace IAM account isolation?
+37. Which properties are safe for dynamic refresh and which should trigger rolling restarts?
+38. What risk does making liveness depend on RDS introduce?
+39. Why shouldn't Actuator `env`/`configprops`/`heapdump` be public?
+40. Which metrics help detect misconfigured roles/STS/DB settings?
+41. How can HPA scaling replicas overload RDS?
+42. How many attempts can multi-layer retries generate if each layer retries 3 times?
+43. Why can cross-region public endpoints increase costs?
+44. When staging accidentally uploads to prod OSS, which control layer must block it?
+45. Is changing `RegionId` sufficient for disaster recovery?
+46. Why must the CI role and runtime role be separate?
+47. Does a config change need change review and rollback like a code change?
+48. How can you test config in a lab without a cloud account?
+49. Which negative tests prove dev cannot access production?
+50. What are the acceptance criteria for a secure multi-environment Spring Boot deployment?
 
-| Câu | Ý chính |
+### 27.1. Answer hints
+
+| Questions | Key points |
 |---|---|
-| 1–6 | Profile chỉ chọn behavior; account/role/network nằm ở hạ tầng; artifact một bản, config khác |
+| 1–6 | Profile selects behavior only; account/role/network live in infrastructure; one artifact, varying config |
 | 7–12 | Externalized Config precedence; ConfigTree; relaxed binding |
-| 13–18 | Typed properties, validation, mock/real guards; profile không thay IAM |
-| 19–23 | Default Credentials provider, ECS instance role/IMDSv2, ACK RRSA/OIDC, Kubernetes RBAC khác RAM |
-| 24–28 | SQL/MQ/API permissions khác nhau, cross-account AssumeRole, FC roles |
-| 29–34 | ConfigMap vs Secret/KMS, configtree không tự hot-reload, rolling restart |
-| 35–40 | Nacos import, namespace/RBAC, refresh policy, Actuator và health |
-| 41–45 | HPA×pool, retries, egress, policy boundary và DR state |
-| 46–50 | CI/runtime separation, config approvals, test mocks + sandbox, negative permissions |
-## 28. Tài liệu chính thức và các bước kiểm chứng trước production
+| 13–18 | Typed properties, validation, mock/real guards; profiles do not change IAM |
+| 19–23 | Default Credentials provider, ECS instance role/IMDSv2, ACK RRSA/OIDC, Kubernetes RBAC vs RAM |
+| 24–28 | SQL/MQ/API permissions differ, cross-account `AssumeRole`, FC roles |
+| 29–34 | ConfigMap vs Secret/KMS, configtree does not auto-hot-reload, rolling restart |
+| 35–40 | Nacos import, namespace/RBAC, refresh policy, Actuator and health |
+| 41–45 | HPA×pool, retries, egress, policy boundaries, and DR state |
+| 46–50 | CI/runtime separation, config approvals, mock + sandbox tests, negative permissions |
 
-Nguồn được đối chiếu khi soạn bài **29/11/2026**. Vì Alibaba Cloud, Spring Boot và Spring Cloud Alibaba tiếp tục phát hành phiên bản mới, **bản SDK/Boot/Nacos/ACK thực tế phải được đối chiếu theo compatibility matrix tại thời điểm triển khai**. Các giá trị bucket/topic/region, secrets và IAM trong ví dụ là placeholders, không phải cấu hình tồn tại của bất kỳ account nào.
+## 28. Official documentation and pre-production verification steps
 
-### 28.1. Spring Boot config và Actuator
+Sources were cross-referenced as of **2026-11-29**. Because Alibaba Cloud, Spring Boot, and Spring Cloud Alibaba continue releasing new versions, **actual SDK/Boot/Nacos/ACK versions must be checked against the compatibility matrix at deployment time**. Buckets/topics/regions, secrets, and IAM values in examples are placeholders, not existing configurations of any real account.
+
+### 28.1. Spring Boot config and Actuator
 
 - [Spring Boot 3.5 — Externalized Configuration](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html) — property sources, override precedence, profile-specific files, relaxed binding, config import, configtree.
-- [Spring Boot — Externalized Configuration, current reference](https://docs.spring.io/spring-boot/reference/features/external-config.html) — cập nhật chính sách tài liệu cho bản Spring Boot mới, cách mount secrets/config.
-- [Spring Boot 3.5 — Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html) — health endpoints, quyền truy cập, sanitizer env/configprops, show-values.
-- [Spring Boot — Production-ready Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) — cấu hình endpoint mới, kiểm tra security exposure.
+- [Spring Boot — Externalized Configuration, current reference](https://docs.spring.io/spring-boot/reference/features/external-config.html) — documentation policy updates for newer Spring Boot releases, mounting secrets/config.
+- [Spring Boot 3.5 — Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html) — health endpoints, access control, `env`/`configprops` sanitizer, `show-values`.
+- [Spring Boot — Production-ready Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) — newer endpoint configurations, security exposure checks.
 
-### 28.2. Alibaba Cloud credentials, ECS và ACK RRSA
+### 28.2. Alibaba Cloud credentials, ECS, and ACK RRSA
 
-- [Alibaba Cloud Java SDK V2 — Manage Credentials](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-manage-access-credentials) — Credentials tool, default provider chain, ECS role, OIDC role và STS.
-- [Alibaba Cloud — Access credential best practices](https://www.alibabacloud.com/help/en/sdk/developer-reference/best-practices-for-using-access-credentials-to-access-alibaba-cloud-openapi) — RAM role ECS, RRSA ACK, STS local/FC và tránh hardcoded AK.
+- [Alibaba Cloud Java SDK V2 — Manage Credentials](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-manage-access-credentials) — Credentials tool, default provider chain, ECS role, OIDC role, and STS.
+- [Alibaba Cloud — Access credential best practices](https://www.alibabacloud.com/help/en/sdk/developer-reference/best-practices-for-using-access-credentials-to-access-alibaba-cloud-openapi) — ECS RAM role, ACK RRSA, local/FC STS, and avoiding hardcoded AKs.
 - [Alibaba ECS — Attach an instance RAM role](https://www.alibabacloud.com/help/en/ecs/user-guide/attach-an-instance-ram-role-to-an-ecs-instance) — ECS trust/role, IMDSv2, temporary credentials.
-- [Alibaba ECS — Instance metadata](https://www.alibabacloud.com/help/en/ecs/user-guide/view-instance-metadata/) — region, instance identity và metadata security.
-- [Alibaba Cloud CLI — Credential configuration](https://www.alibabacloud.com/help/en/cli/configure-credentials) — STS/OIDC/Role authentication phù hợp CI/dev workflows.
+- [Alibaba ECS — Instance metadata](https://www.alibabacloud.com/help/en/ecs/user-guide/view-instance-metadata/) — region, instance identity, and metadata security.
+- [Alibaba Cloud CLI — Credential configuration](https://www.alibabacloud.com/help/en/cli/configure-credentials) — STS/OIDC/Role authentication suited for CI/dev workflows.
 
-### 28.3. Nacos và Spring Cloud Alibaba
+### 28.3. Nacos and Spring Cloud Alibaba
 
-- [Spring Cloud Alibaba 2025.x — Nacos Quick Start](https://sca.aliyun.com/en/docs/2025.x/user-guide/nacos/quick-start/) — Nacos Config/Discovery và breaking changes.
-- [Spring Cloud Alibaba 2025.x — Nacos Advanced Guide](https://sca.aliyun.com/en/docs/2025.x/user-guide/nacos/advanced-guide/) — spring.config.import, Group/DataId, refreshEnabled, 2025.1.x không hỗ trợ bootstrap.yml.
-- [Alibaba MSE — Connect Spring Cloud to Nacos](https://www.alibabacloud.com/help/en/mse/use-cases/create-a-service-registry-on-mse-for-spring-cloud-applications) — network access, service registry, namespace. **Một số snippet trong trang dùng Spring Boot/Spring Cloud đời cũ**; dùng version matrix hiện hành thay vì sao chép BOM cũ.
-- [Alibaba MSE — Nacos authentication](https://www.alibabacloud.com/help/en/mse/user-guide/access-authentication-by-nacos) — MSE Nacos client auth/extensions và credentials.
+- [Spring Cloud Alibaba 2025.x — Nacos Quick Start](https://sca.aliyun.com/en/docs/2025.x/user-guide/nacos/quick-start/) — Nacos Config/Discovery and breaking changes.
+- [Spring Cloud Alibaba 2025.x — Nacos Advanced Guide](https://sca.aliyun.com/en/docs/2025.x/user-guide/nacos/advanced-guide/) — `spring.config.import`, Group/DataId, `refreshEnabled`, 2025.1.x drops `bootstrap.yml`.
+- [Alibaba MSE — Connect Spring Cloud to Nacos](https://www.alibabacloud.com/help/en/mse/use-cases/create-a-service-registry-on-mse-for-spring-cloud-applications) — network access, service registry, namespaces. **Some snippets on that page use older Spring Boot/Spring Cloud versions**; consult the current version matrix instead of copying old BOMs.
+- [Alibaba MSE — Nacos authentication](https://www.alibabacloud.com/help/en/mse/user-guide/access-authentication-by-nacos) — MSE Nacos client auth/extensions and credentials.
 
-### 28.4. KMS Secrets và Function Compute
+### 28.4. KMS Secrets and Function Compute
 
-- [Alibaba KMS — Integrate KMS Secrets into ACK](https://www.alibabacloud.com/help/en/kms/key-management-service/integrate-kms-secrets-into-ack) — ack-secret-manager, secret syncing, polling policy.
-- [Alibaba ACK — Import KMS Secrets via ack-secret-manager](https://www.alibabacloud.com/help/en/ack/serverless-kubernetes/security-and-compliance/use-ack-secret-manager-to-import-alibaba-cloud-kms-service-credentials) — SecretStore/ExternalSecret và Kubernetes Secret synchronization.
-- [Alibaba KMS — Secrets Manager Client](https://www.alibabacloud.com/help/en/kms/key-management-service/developer-reference/secrets-manager-client) — đọc secrets an toàn và client setup.
-- [Alibaba Function Compute — Environment variables](https://www.alibabacloud.com/help/en/functioncompute/environment-variables) — function env, bảo vệ AES at rest, giới hạn tổng kích thước env và role-provided runtime credentials.
+- [Alibaba KMS — Integrate KMS Secrets into ACK](https://www.alibabacloud.com/help/en/kms/key-management-service/integrate-kms-secrets-into-ack) — `ack-secret-manager`, secret syncing, polling policy.
+- [Alibaba ACK — Import KMS Secrets via ack-secret-manager](https://www.alibabacloud.com/help/en/ack/serverless-kubernetes/security-and-compliance/use-ack-secret-manager-to-import-alibaba-cloud-kms-service-credentials) — SecretStore/ExternalSecret and Kubernetes Secret synchronization.
+- [Alibaba KMS — Secrets Manager Client](https://www.alibabacloud.com/help/en/kms/key-management-service/developer-reference/secrets-manager-client) — reading secrets securely and client setup.
+- [Alibaba Function Compute — Environment variables](https://www.alibabacloud.com/help/en/functioncompute/environment-variables) — function env, AES at-rest protection, total env size limits, and role-provided runtime credentials.
 
-### 28.5. Bảy nguyên tắc kết luận
+### 28.5. Seven concluding principles
 
-1. **Spring profile không phải cloud account hay cloud principal**: tách identity và account boundary tại RAM/IaC.
-2. **Một immutable artifact chạy đa môi trường**, chỉ thay cấu hình ngoài binary và workload role.
-3. **Không đưa secrets vào Git, image, raw logs hoặc Actuator**, dùng KMS/STS/RRSA và least privilege.
-4. **Typed, validated config fail-fast**: thiếu region/secret hoặc sai bucket/topic phải được chặn trước traffic.
-5. **ConfigMap, KMS sync và Nacos refresh không bảo đảm Java clients/pools tự cập nhật**; cần lifecycle/rollout có kiểm chứng.
-6. **Health, retry, HPA và DB pools phải cùng capacity budget**; tránh restart storms và chi phí phát sinh khi cấu hình sai.
-7. **Change config là một thay đổi production thật**: version, approval, smoke tests, metrics, rollback và đối soát dữ liệu.
+1. **A Spring profile is not a cloud account or cloud principal**: enforce identity and account boundaries in RAM/IaC.
+2. **One immutable artifact runs across environments**, varying only external config and workload roles.
+3. **Never place secrets in Git, images, raw logs, or Actuator**; use KMS/STS/RRSA and least privilege.
+4. **Typed, validated config fails fast**: missing regions/secrets or invalid buckets/topics must be rejected before serving traffic.
+5. **ConfigMaps, KMS sync, and Nacos refresh do not guarantee Java clients/pools auto-update**; use verified lifecycle/rollout procedures.
+6. **Health, retries, HPA, and DB pools must share a capacity budget** to avoid restart storms and unexpected costs from misconfiguration.
+7. **A config change is a real production change**: version, approve, smoke-test, monitor metrics, roll back, and reconcile data.
 
-**Kết luận:** Cấu hình Spring Boot theo môi trường trên Alibaba Cloud là công việc thiết kế **tính đúng đắn, identity, network, lifecycle và observability**, không phải chỉ tạo vài file application-dev.yml/application-prod.yml. Một hệ thống đáng tin cậy phải phân biệt account/role/region với Spring profile, dùng **@ConfigurationProperties và externalized configuration**, triển khai trên ECS/ACK/FC với **temporary credentials**, giữ bí mật bằng KMS, dùng đúng RDS/OSS/MQ/MSE endpoints, có **negative tests**, quản rolling restarts khi secrets đổi và kiểm chi phí ở từng account. Khi có audit và rollback cho cả artifact lẫn configuration revision, nhóm phát triển mới có thể triển khai nhanh mà không vô tình ghi dữ liệu sang môi trường hoặc tài khoản sai.
+**Conclusion:** Configuring Spring Boot by environment on Alibaba Cloud is an exercise in designing **correctness, identity, networking, lifecycles, and observability**, not merely creating a few `application-dev.yml`/`application-prod.yml` files. A reliable system distinguishes accounts/roles/regions from Spring profiles, uses **`@ConfigurationProperties` and externalized configuration**, deploys to ECS/ACK/FC with **temporary credentials**, protects secrets with KMS, uses proper RDS/OSS/MQ/MSE endpoints, runs **negative tests**, manages rolling restarts when secrets rotate, and monitors costs per account. Only with auditing and rollback for both artifacts and configuration revisions can teams ship rapidly without accidentally writing data to the wrong environment or account.

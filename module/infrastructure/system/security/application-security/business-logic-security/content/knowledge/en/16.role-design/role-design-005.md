@@ -1,80 +1,80 @@
-# Khoảng thời gian kích hoạt vai trò (Role activation period)
+# Role activation period
 
-Một người được gán vai trò không nhất thiết được sử dụng mọi quyền của vai trò đó vào mọi thời điểm. Nhân viên có thể được gán vai trò phê duyệt dài hạn, nhưng chỉ được kích hoạt nó trong một phiên cụ thể, sau khi đáp ứng điều kiện và trong một khoảng thời gian giới hạn.
+A person assigned a role is not necessarily permitted to use every permission of that role at all times. An employee may hold a long-term approval role assignment, yet be allowed to activate it only within a specific session, after meeting prerequisites, and for a bounded time window.
 
-Nếu hệ thống chỉ kiểm tra lúc đăng nhập rồi giữ danh sách role trong phiên nhiều giờ, người dùng có thể tiếp tục duyệt sau khi khoảng kích hoạt đã hết. Một tác vụ nền, token cũ hoặc kết quả cache cũng có thể kéo dài quyền ngoài phạm vi được cấp nếu không giữ đúng ngữ nghĩa thời gian.
+If the system checks only at login and keeps the role list in the session for hours, the user can keep approving after the activation period expires. A background task, stale token, or cached result can also extend permissions beyond the granted boundary if temporal semantics are not preserved.
 
-Bài học thuộc chương **Role Design** trong bảo mật logic nghiệp vụ. Trọng tâm là định nghĩa, cấp và thực thi khoảng kích hoạt vai trò; bảo vệ quyền theo đối tượng, trạng thái và các bất biến nghiệp vụ khi có hết hạn, thu hồi, cạnh tranh hoặc retry.
+This lesson belongs to the **Role Design** chapter of business logic security. The focus is on defining, granting, and enforcing role activation periods; protecting object-level permissions, state, and business invariants across expiration, revocation, concurrency, and retries.
 
-## 1. Phân biệt các loại thời hạn
+## 1. Distinguishing types of time boundaries
 
-Những mốc sau có thể cùng tồn tại nhưng không thay thế nhau:
+The following boundaries may coexist, yet they do not replace one another:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Thời hạn gán vai trò | Người dùng được gán hoặc đủ điều kiện sử dụng vai trò trong khoảng nào |
-| Khoảng kích hoạt vai trò | Vai trò được đưa vào tập quyền có thể dùng trong phiên hoặc ngữ cảnh nào, từ lúc nào đến lúc nào |
-| Thời hạn phiên | Phiên xác thực còn được chấp nhận trong bao lâu |
-| Thời hạn token | Token có thể được chấp nhận theo hợp đồng xác thực trong khoảng nào |
-| Lịch hoạt động | Vai trò hoặc hành động chỉ được dùng trong các ca, ngày hoặc khoảng lịch được định nghĩa |
-| Deadline của thao tác | Lệnh đã được chấp nhận phải bắt đầu hoặc hoàn tất trước mốc nào |
+| Role assignment period | During which window the user is assigned or eligible to use the role |
+| Role activation period | During which window the role is brought into the usable permission set in a session or context |
+| Session lifetime | How long an authenticated session remains accepted |
+| Token lifetime | During which window a token can be accepted under the authentication contract |
+| Operating schedule | Role or action may only be used during defined shifts, days, or schedule windows |
+| Execution deadline | Before which milestone an accepted command must start or complete |
 
-Ví dụ:
+For example:
 
 ```text
-Gán vai trò APPROVER:        09:00 → 17:00
-Kích hoạt trong phiên S:     10:15 → 10:30
-Phiên S:                    08:00 → 18:00
-Token đang dùng:            10:10 → 10:25
+APPROVER role assignment:   09:00 → 17:00
+Activation in session S:    10:15 → 10:30
+Session S:                  08:00 → 18:00
+Active token:               10:10 → 10:25
 
-Khoảng có thể dùng quyền qua token này:
+Window usable via this token:
                             10:15 → 10:25
 ```
 
-Token còn hiệu lực không kéo dài activation. Activation còn hiệu lực cũng không làm token đã hết hạn trở nên hợp lệ.
+A still-valid token does not extend an activation. A still-valid activation also does not make an expired token valid.
 
-### 1.1. Vai trò hợp lệ chưa phải quyền trên mọi đối tượng
+### 1.1. An active role is not permission on every object
 
-Vai trò `APPROVER` đang hoạt động có thể cho một khả năng nền. Khi duyệt đơn cụ thể, vẫn phải kiểm tra:
+An active `APPROVER` role can provide a baseline capability. When approving a specific order, checks are still required for:
 
-- Đúng tenant, đơn vị hoặc phạm vi được cấp.
-- Đúng đối tượng và loại hành động.
-- Người duyệt đủ hạn mức.
-- Nội dung và trạng thái cho phép quyết định.
-- Không tự duyệt hoặc vi phạm phân tách nhiệm vụ.
-- Không tạo quyết định hoặc tác dụng nghiệp vụ trùng.
+- Matching granted tenant, unit, or scope.
+- Matching target object and action type.
+- Sufficient approver limit.
+- Content and state permitting a decision.
+- No self-approval or separation-of-duties violation.
+- No duplicate decision or business side effect.
 
-Khoảng kích hoạt là một ranh giới bổ sung. Nó không làm mất các điều kiện còn lại.
+The activation period is an additional boundary. It does not remove the remaining conditions.
 
-### 1.2. Vai trò hết hạn không nhất thiết khóa mọi quyền khác
+### 1.2. An expired role does not necessarily lock all other permissions
 
-Một người có thể vừa là nhân viên thông thường vừa có khả năng kích hoạt vai trò phê duyệt. Khi activation phê duyệt hết hạn, họ có thể vẫn được sửa bản nháp của mình bằng một grant khác hợp lệ.
+A person may be both a regular employee and able to activate an approval role. When the approval activation expires, they may still edit their own drafts using another valid grant.
 
-Hệ thống cần loại bỏ các grant không còn đủ điều kiện cho hành động đang xét, rồi kết hợp những grant còn lại theo chính sách. Không mặc định một activation hết hạn sẽ cấm mọi thao tác không liên quan.
+The system must filter out grants that are no longer eligible for the evaluated action, then combine remaining grants per policy. Do not assume an expired activation forbids unrelated operations.
 
-Ngược lại, action cần vai trò phê duyệt đang kích hoạt không được dự phòng bằng một role khác không có thẩm quyền tương ứng.
+Conversely, an action requiring an active approval role must never fall back to another role lacking equivalent authority.
 
-## 2. Định nghĩa hợp đồng kích hoạt trước khi triển khai
+## 2. Defining the activation contract before implementation
 
-Một chính sách kích hoạt cần trả lời rõ:
+An activation policy must clearly answer:
 
-| Câu hỏi | Ví dụ về quyết định cần có |
+| Question | Example decision needed |
 |---|---|
-| Ai được kích hoạt? | Người có assignment còn hiệu lực trong tenant |
-| Kích hoạt ở đâu? | Một phiên, một thiết bị hoặc ngữ cảnh được định danh theo mô hình |
-| Cần điều kiện gì? | Xác nhận bổ sung, lý do, phê duyệt hoặc điều kiện rủi ro theo chính sách |
-| Bắt đầu khi nào? | Ngay khi cấp hoặc một thời điểm tương lai được phép |
-| Tối đa bao lâu? | Thời lượng do policy quy định và bị giới hạn bởi các thời hạn liên quan |
-| Có tự gia hạn không? | Chỉ nếu có chính sách rõ; hoạt động của người dùng không mặc nhiên kéo dài quyền |
-| Thu hồi ảnh hưởng gì? | Lệnh mới, phiên khác, token cũ và execution đang chờ |
-| Mốc kiểm tra quyền là gì? | Khi chấp nhận lệnh, khi bắt đầu tác dụng hay nhiều mốc |
-| Có được kích hoạt đồng thời role xung đột không? | Theo ràng buộc phân tách nhiệm vụ |
+| Who may activate? | Users with an active assignment in the tenant |
+| Where is it activated? | A session, device, or identified context per model |
+| What prerequisites are needed? | Step-up confirmation, reason, approval, or risk conditions per policy |
+| When does it start? | Immediately upon grant or an allowed future timestamp |
+| What is the maximum duration? | Duration defined by policy and bounded by related deadlines |
+| Does it auto-extend? | Only if explicit policy exists; user activity does not implicitly extend permissions |
+| What does revocation affect? | New commands, other sessions, old tokens, and pending executions |
+| What is the check milestone? | At command acceptance, before external effect, or multiple milestones |
+| May conflicting roles be active together? | According to separation-of-duties constraints |
 
-Các con số như 10 hoặc 30 phút chỉ có ý nghĩa khi gắn với nhu cầu và rủi ro đã được xác định. Không có một thời lượng chung phù hợp cho mọi vai trò.
+Numbers like 10 or 30 minutes are meaningful only when tied to defined needs and risk. There is no universal duration suitable for every role.
 
-### 2.1. Phạm vi activation cần được lưu rõ
+### 2.1. Activation scope must be stored explicitly
 
-Một bản ghi có thể gồm:
+A record might include:
 
 ```text
 activationId
@@ -82,47 +82,47 @@ tenantId
 subjectId
 roleId
 assignmentId
-sessionId hoặc executionContextId
+sessionId or executionContextId
 notBefore
 expiresAt
-status hoặc dấu mốc thu hồi
+status or revocation timestamp
 assignmentVersion
 activationVersion
 policyVersion
-căn cứ xác nhận hoặc phê chuẩn nếu có
+supporting confirmation or approval basis if any
 ```
 
-Không chỉ lưu `user.activeRole = APPROVER` nếu mục tiêu là giới hạn riêng một phiên. Cờ toàn cục có thể làm vai trò được kích hoạt ngoài ý muốn ở trình duyệt khác hoặc một ứng dụng khác của cùng người.
+Do not store just `user.activeRole = APPROVER` if the goal is scoping to a single session. A global flag can leave the role unintentionally active in another browser or another application used by the same person.
 
-Client có thể gửi activationId để chọn ngữ cảnh. Máy chủ vẫn phải tải và kiểm tra rằng bản ghi thuộc đúng người, tenant, role và phiên hiện tại.
+The client may send `activationId` to select context. The server must still load and verify that the record belongs to the exact user, tenant, role, and current session.
 
-### 2.2. Thời lượng đề nghị là đầu vào chưa có thẩm quyền
+### 2.2. Requested duration is unauthoritative input
 
-Người dùng có thể đề nghị một khoảng thời gian, nhưng máy chủ phải giới hạn theo policy và assignment hiện tại.
+A user can propose a duration, but the server must cap it against policy and the current assignment.
 
-Ví dụ, người dùng đề nghị kích hoạt đến 10:45 trong khi assignment hết lúc 10:20. API có thể từ chối hoặc cấp một khoảng ngắn hơn theo hợp đồng; không được kéo assignment dài thêm để đáp ứng đề nghị.
+For example, the user requests activation until 10:45 while the assignment ends at 10:20. The API may reject or grant a shorter window per contract; it must never extend the assignment to satisfy the request.
 
-Nếu hệ thống thu hẹp khoảng, phản hồi phải cho biết mốc thực sự được cấp. Giao diện không được tiếp tục hiển thị thời lượng người dùng đã xin như thể đó là quyền đã có.
+If the system narrows the window, the response must state the timestamps actually granted. The UI must not keep displaying the requested duration as if it were granted permission.
 
-## 3. Mô hình thời gian và trạng thái
+## 3. Time and state model
 
-### 3.1. Dùng khoảng nửa mở
+### 3.1. Use half-open intervals
 
-Một quy ước dễ kiểm chứng:
+An easily verifiable convention:
 
 ```text
 notBefore <= decisionTime < expiresAt
 ```
 
-Tại đúng `notBefore`, activation có thể bắt đầu dùng. Tại đúng `expiresAt`, một lần sử dụng mới không còn hợp lệ.
+At exact `notBefore`, activation becomes usable. At exact `expiresAt`, a new usage is no longer valid.
 
-Quy ước phải nhất quán giữa API, cơ sở dữ liệu, cache, worker và kiểm thử. Tránh một tầng dùng `<= expiresAt` còn tầng khác dùng `< expiresAt`.
+The convention must be consistent across API, database, cache, workers, and tests. Avoid one layer using `<= expiresAt` while another uses `< expiresAt`.
 
-Khoảng có đầu bằng cuối hoặc đầu sau cuối không phải một activation có thời lượng hợp lệ.
+An interval where start equals end or start is after end is not a valid-duration activation.
 
-### 3.2. Giao các khoảng bắt buộc
+### 3.2. Intersect mandatory intervals
 
-Với các khoảng liên tục có cùng ngữ nghĩa:
+For continuous intervals sharing the same semantics:
 
 ```text
 effectiveStart = max(
@@ -142,71 +142,71 @@ effectiveEnd = min(
 )
 ```
 
-Chỉ có khoảng dùng được nếu `effectiveStart < effectiveEnd` và thời điểm kiểm tra nằm trong khoảng đó.
+A usable window exists only if `effectiveStart < effectiveEnd` and the check timestamp falls inside that window.
 
-Các lớp không áp dụng phải do policy xác định tường minh. Thiếu dữ liệu thời hạn vì không tải được không tự có nghĩa vô hạn.
+Non-applicable layers must be explicitly determined by policy. Missing time-limit data due to a load failure never implicitly means infinite.
 
-Nếu lịch cho phép nhiều khoảng rời nhau, cần giữ tập các khoảng đó. Không lấy mốc đầu sớm nhất và mốc cuối muộn nhất rồi vô tình cho phép cả khoảng nghỉ giữa ca.
+If a schedule permits multiple disjoint intervals, retain the set of intervals. Never take the earliest start and latest end and accidentally allow the break between shifts.
 
-### 3.3. Nhãn trạng thái không thay thế điều kiện thời gian
+### 3.3. Status labels do not replace time checks
 
-Một mô hình có thể có:
+A model might include:
 
-| Nhãn | Ý nghĩa |
+| Label | Meaning |
 |---|---|
-| REQUESTED | Đang xin, chưa được dùng |
-| SCHEDULED | Đã cấp nhưng chưa đến mốc bắt đầu |
-| ACTIVE | Được cấp để sử dụng, vẫn phải kiểm tra thời gian và các ranh giới |
-| REVOKED | Đã bị thu hồi |
-| EXPIRED | Đã hết hiệu lực thời gian theo mô hình |
+| REQUESTED | Requested, not yet usable |
+| SCHEDULED | Granted, start timestamp not yet reached |
+| ACTIVE | Granted for use; time and boundaries must still be checked |
+| REVOKED | Revoked |
+| EXPIRED | Time validity expired per model |
 
-Một số nhãn có thể được tính từ dữ liệu thay vì cập nhật bằng job. Dù chọn cách nào, request đến sau `expiresAt` phải bị chặn ngay cả khi cột status vẫn là `ACTIVE`.
+Some labels can be derived from data rather than updated by a job. Either way, requests arriving after `expiresAt` must be blocked even if the status column still says `ACTIVE`.
 
-Job nền có thể dọn dữ liệu hoặc cập nhật giao diện. Nó không nên là nguồn duy nhất quyết định quyền đã hết hay chưa.
+A background job can clean up data or update UI state. It should not be the sole source deciding whether permissions have expired.
 
-## 4. Cấp và gia hạn activation có kiểm soát
+## 4. Granting and extending activations under control
 
-Một luồng kích hoạt có thể gồm:
+An activation flow might include:
 
-1. Xác thực người gọi, phiên và tenant.
-2. Tải assignment có thẩm quyền cho đúng role.
-3. Kiểm tra người gọi có đủ điều kiện kích hoạt và đã đáp ứng yêu cầu bổ sung.
-4. Kiểm tra các role đang hoạt động có xung đột theo policy không.
-5. Tính khoảng thực sự được cấp từ đề nghị và mọi giới hạn liên quan.
-6. Ghi activation, căn cứ, audit và kết quả idempotency trong ranh giới nhất quán.
-7. Trả activationId và các mốc thực sự được cấp sau commit.
+1. Authenticate caller, session, and tenant.
+2. Load authoritative assignment for the exact role.
+3. Verify caller eligibility to activate and satisfaction of additional requirements.
+4. Check whether currently active roles conflict per policy.
+5. Compute actual granted window from request and all relevant bounds.
+6. Persist activation, basis, audit, and idempotency result within a consistency boundary.
+7. Return `activationId` and actual granted timestamps after commit.
 
-Quyền gửi lệnh kích hoạt cần được định nghĩa riêng. Không yêu cầu người dùng phải đang dùng chính role đặc quyền đó mới có thể xin kích hoạt, nhưng cũng không cho một người bất kỳ chọn roleId rồi tự cấp assignment.
+Authority to submit an activation command must be defined separately. Do not require users to already hold the active privileged role in order to request activating it, yet never let an arbitrary user pick a `roleId` and self-grant an assignment.
 
-### 4.1. Gán vai trò và kích hoạt là hai quyết định khác nhau
+### 4.1. Role assignment and activation are two distinct decisions
 
-Nếu assignment đã bị thu hồi hoặc hết hạn, endpoint kích hoạt không được tự cấp lại assignment.
+If the assignment was revoked or expired, the activation endpoint must never re-grant the assignment.
 
-Nếu policy yêu cầu phê chuẩn trước, việc tạo một đề nghị kích hoạt chưa cấp quyền. Phải phân biệt trạng thái đang xin với activation đã được phát hành hợp lệ.
+If policy requires prior approval, creating an activation request does not grant permissions yet. Distinguish requested state from a validly issued activation.
 
-Vai trò và giới hạn lấy từ policy phía máy chủ. Những trường như `approved=true`, `role=SUPER_ADMIN` hoặc `expiresAt` do client gửi không tự trở thành dữ kiện có thẩm quyền.
+Roles and limits come from server-side policy. Client-sent fields such as `approved=true`, `role=SUPER_ADMIN`, or `expiresAt` never become authoritative facts.
 
-### 4.2. Kích hoạt đồng thời các role xung đột
+### 4.2. Concurrent activation of conflicting roles
 
-Nếu policy cấm đồng thời hai role trong một phiên, hai lệnh kích hoạt cần phối hợp trên cùng phạm vi session để không cùng thấy “chưa có role xung đột”.
+If policy forbids two roles concurrently in one session, two activation commands must coordinate over the same session scope so both do not observe “no conflicting role yet.”
 
-Nếu cấm theo một con người trên mọi phiên, chỉ khóa từng session là chưa đủ. Cơ chế phối hợp phải bao phủ đúng chủ thể và phạm vi mà quy tắc định nghĩa.
+If forbidden per person across all sessions, locking only a single session is insufficient. Coordination must cover the exact subject and scope defined by the rule.
 
-Dù có thể tắt role lập lệnh rồi bật role duyệt, lịch sử hành động trên giao dịch vẫn phải được xét. Chuyển activation không xóa việc người đó đã lập nội dung và không tự cho phép họ duyệt chính giao dịch của mình.
+Even if an order-preparation role can be turned off and an approval role turned on, action history on the transaction must still be evaluated. Switching activations does not erase that the person prepared the content and does not allow self-approving their own transaction.
 
-### 4.3. Gia hạn không phải một request thông thường
+### 4.3. Renewal is not an ordinary request
 
-Một request dùng quyền không nên tự kéo dài `expiresAt` nếu chính sách không cho phép.
+A permission-using request must not auto-extend `expiresAt` unless policy allows it.
 
-Nếu hỗ trợ gia hạn, cần kiểm tra lại assignment, phiên, điều kiện bổ sung, xung đột và giới hạn thời gian. Một cơ chế thời hạn trượt còn cần quy định giới hạn tuyệt đối nếu không muốn hoạt động liên tục giữ quyền vô hạn.
+If renewal is supported, re-check assignment, session, additional conditions, conflicts, and time limits. A sliding-expiration mechanism also needs an absolute cap if continuous activity must not hold permissions indefinitely.
 
-Có thể tạo activation mới hoặc ghi thay đổi có version và audit theo mô hình. Không để hai request gia hạn cạnh tranh làm thời hạn vượt quá giới hạn mà mỗi request riêng lẻ đã được kiểm tra.
+A new activation can be created or a versioned, audited change recorded per model. Never let two concurrent renewal requests push the deadline past the limit each request checked individually.
 
-Retry cùng lệnh kích hoạt hoặc gia hạn phải trả kết quả đã lưu, không tính lại điểm kết thúc từ thời gian retry rồi cấp thêm thời lượng.
+Retrying the same activation or renewal command must return the stored result, rather than recomputing the end time from retry time and granting extra duration.
 
-## 5. Ví dụ Java: kiểm tra khoảng hiệu lực
+## 5. Java example: checking the effective window
 
-Các đoạn mã dùng kiểu thời gian của Java để minh họa quy tắc, chưa phải một ứng dụng đầy đủ.
+The snippets use Java time types to illustrate rules and do not form a complete application.
 
 ```java
 record TimeWindow(
@@ -255,15 +255,15 @@ record TimeWindow(
 }
 ```
 
-Các lớp cần dùng nằm trong `java.time` và `java.util`. Logic không phụ thuộc múi giờ hiển thị vì các mốc đã được quy về thời điểm xác định.
+Required classes live in `java.time` and `java.util`. Logic does not depend on display timezones because timestamps are normalized to exact instants.
 
-Hàm chỉ nhận những khoảng liên tục bắt buộc đã được chọn đúng. Nó không tự quyết định lớp nào được bỏ, xử lý lịch nhiều ca hay xác minh dữ liệu đầu vào có thẩm quyền.
+The function accepts only properly selected mandatory continuous intervals. It does not decide which layers to skip, handle multi-shift schedules, or verify authoritative input data.
 
-Một assignment không giới hạn thời gian cần cách biểu diễn được policy cho phép rõ ràng. Không đổi mọi trường null hoặc lỗi tải dữ liệu thành một khoảng vô hạn.
+An assignment with no time limit needs a representation explicitly permitted by policy. Never turn any null field or data-loading error into an infinite window.
 
-### 5.1. Kiểm tra activation trong đúng ngữ cảnh
+### 5.1. Checking activation in the right context
 
-Mã giả ở ranh giới phân quyền:
+Pseudocode at the authorization boundary:
 
 ```java
 ActivatedRoleEvidence requireActiveRole(
@@ -280,7 +280,7 @@ ActivatedRoleEvidence requireActiveRole(
     rolePolicy.requireAcceptedPolicyContext(
             assignment, activation, context);
 
-    // Builder xác nhận đủ từng ranh giới cần có cho luồng này.
+    // Builder confirms all required boundaries for this flow are present.
     List<TimeWindow> windows = timeBoundaries.requiredFor(
             context, assignment, activation);
 
@@ -303,347 +303,347 @@ ActivatedRoleEvidence requireActiveRole(
 }
 ```
 
-Hợp đồng triển khai:
+Implementation contract:
 
-- `bindings` kiểm tra tenant, subject, role, assignment, session hoặc context và các quan hệ đại diện phù hợp.
-- Danh tính, phiên và token trong context đã được xác minh; body không tự chọn một người khác để kiểm tra.
-- “Issued and not revoked” xác nhận quyền đã được cấp hợp lệ và chưa bị thu hồi. Thời gian vẫn được kiểm tra riêng, không phụ thuộc job chuyển nhãn.
-- `requiredFor` xác nhận đủ các lớp cần thiết, không chỉ trả một danh sách khác rỗng bất kỳ.
-- `authoritativeClock` là nguồn thời gian phía hệ thống được chọn theo yêu cầu nhất quán, không lấy từ giờ trình duyệt hay header client.
-- Dữ liệu đã tải phải được bảo vệ hoặc kiểm chứng theo ranh giới nhất quán yêu cầu. Hàm thuần không tự giải quyết thu hồi đồng thời.
-- Evidence gắn với context và mốc đánh giá; không phải một quyền mới để client sửa rồi dùng vô thời hạn.
+- `bindings` verifies tenant, subject, role, assignment, session or context, and appropriate representation relationships.
+- Identity, session, and token in `context` are already verified; request body cannot select another person to check.
+- “Issued and not revoked” confirms the permission was validly issued and has not been revoked. Time is still checked separately, independent of any label-transition job.
+- `requiredFor` confirms all necessary layers are included, not merely returning any non-empty list.
+- `authoritativeClock` is the system time source chosen for consistency requirements, never taken from browser time or client headers.
+- Loaded data must be protected or verified under required consistency boundaries. Pure functions do not solve concurrent revocation.
+- Evidence binds to context and evaluation timestamp; it is not a new client-modifiable permission usable indefinitely.
 
-Với lịch rời rạc, lớp chọn lịch cần xác định khoảng cho phép chứa thời điểm đang xét hoặc từ chối nếu không có. Nếu việc chọn lịch và kiểm tra cách nhau đủ lâu để qua một biên, phải đánh giá lại phù hợp thay vì giữ một kết luận cũ.
+For disjoint schedules, the schedule selector must identify an allowed interval containing the evaluated instant or reject if none matches. If schedule selection and verification occur far enough apart to cross a boundary, re-evaluate appropriately rather than keeping a stale conclusion.
 
-## 6. Kiểm tra ở mốc sử dụng quyền
+## 6. Checking at the point of permission use
 
-Chỉ kiểm tra lúc login hoặc lúc tạo activation sẽ bỏ sót những request đến sau khi hết hạn.
+Checking only at login or activation creation misses requests arriving after expiration.
 
-Một lệnh phê duyệt có thể đi theo luồng:
+An approval command might follow this flow:
 
 ```text
-Xác thực request và phạm vi
-    → tải hồ sơ cùng dữ kiện quyền cần thiết
-    → kiểm tra role đang kích hoạt trong context
-    → kiểm tra quyền trên đối tượng, hạn mức và phân tách nhiệm vụ
-    → kiểm tra trạng thái, revision và điều kiện nghiệp vụ
-    → ghi quyết định cùng audit, outbox nếu có
+Authenticate request and scope
+    → load record alongside required authorization facts
+    → check role currently active in context
+    → check object-level permissions, limits, and separation of duties
+    → check state, revision, and business conditions
+    → write decision with audit and outbox if any
     → commit
 ```
 
-Mọi đường có thể ghi quyết định, gồm HTTP, consumer, công cụ quản trị và job, đều cần một mô hình thẩm quyền phù hợp. Không để consumer chỉ thấy tên role trong message rồi coi quyền còn hiệu lực.
+Every path that can record a decision—including HTTP, consumers, admin tools, and jobs—needs an appropriate authority model. Never let a consumer see a role name in a message and assume permissions are still valid.
 
-### 6.1. Chọn rõ mốc đánh giá
+### 6.1. Choosing explicit evaluation milestones
 
-Một request có thể đi qua nhiều thời điểm:
+A request may pass through multiple timestamps:
 
 ```text
-nhận request
-    → chờ khóa
-    → đánh giá quyền
-    → ghi dữ liệu
+receive request
+    → wait for lock
+    → evaluate permissions
+    → write data
     → commit
-    → worker bắt đầu tác dụng bên ngoài
+    → worker starts external side effect
 ```
 
-Role có thể hết hạn giữa những mốc này. Cần định nghĩa mốc nào có ý nghĩa với từng hành động.
+The role can expire between these milestones. Define which milestone matters for each action.
 
-Trong ví dụ hàm Java, hiệu lực được kiểm tra tại thời điểm quyết định quyền sau khi đã chuẩn bị dữ kiện. Nếu transaction còn chờ hoặc tác dụng xảy ra muộn hơn, không được diễn giải rằng hàm đã chứng minh quyền hợp lệ ở mọi mốc tương lai.
+In the Java function example, validity is checked at decision time after facts are prepared. If the transaction waits further or effects occur later, do not interpret the function as proving permissions remain valid at every future milestone.
 
-Nếu policy yêu cầu quyền còn hiệu lực trước điểm thực thi quan trọng, cần một cổng kiểm tra hoặc cơ chế cấp phép có deadline phù hợp tại điểm đó. Chỉ thêm một lần so sánh ở đầu request không tạo ra bảo đảm “còn quyền tại commit” hay “còn quyền khi dịch vụ ngoài thực hiện”.
+If policy requires permissions to remain valid before a critical execution point, an enforcement gate or deadline-bounded authorization mechanism is needed at that point. Adding one check at request start does not guarantee “permission still valid at commit” or “permission still valid when external service executes.”
 
-### 6.2. Request bắt đầu sớm nhưng dùng quyền muộn
+### 6.2. Request starts early but uses permissions late
 
-Giả sử activation hết lúc 10:30. Request đến 10:29:59 nhưng chờ khóa đến 10:30:05.
+Suppose activation expires at 10:30. A request arrives at 10:29:59 but waits on a lock until 10:30:05.
 
-Nếu policy kiểm tra tại mốc quyết định sau khi lấy khóa, request phải bị chặn. Không dùng thời điểm nhận request để kéo dài quyền, trừ khi hợp đồng thực sự đã chọn mốc đó và bảo vệ các hệ quả tương ứng.
+If policy checks at decision time after acquiring the lock, the request must be blocked. Do not use request-arrival time to extend permissions unless the contract explicitly chose that milestone and protects its consequences.
 
-Nguồn thời gian cũng cần đúng ngữ nghĩa: thời điểm bắt đầu transaction và thời điểm thực tế khi đánh giá có thể không giống nhau tùy công nghệ. Adapter thời gian phải cung cấp mốc mà policy yêu cầu.
+The time source must also match semantics: transaction start time and actual evaluation time may differ depending on technology. The time adapter must provide the milestone required by policy.
 
-### 6.3. Hết hạn không tự xóa quyết định lịch sử
+### 6.3. Expiration does not erase historical decisions
 
-Một quyết định được chấp nhận hợp lệ trong khoảng được phép vẫn có lịch sử của nó sau khi role hết hạn. Không tự đổi quyết định đó thành “chưa từng được duyệt”.
+A decision validly accepted within the permitted window retains its history after the role expires. Never turn that decision into “never approved.”
 
-Hành động tiếp theo có thể cần một quyền hoặc activation hiện tại khác. Việc một người đã duyệt lúc trước không cho phép họ thực hiện mọi bước về sau.
+Subsequent actions may require a different active permission or activation. Having approved earlier does not authorize performing every subsequent step.
 
-Nếu có quy trình hủy hoặc vô hiệu quyết định, cần thực hiện qua hành động có thẩm quyền và audit tương ứng.
+If a cancellation or invalidation workflow exists, execute it through an authorized action with corresponding audit.
 
-## 7. Cạnh tranh, thu hồi và idempotency
+## 7. Concurrency, revocation, and idempotency
 
-### 7.1. Thu hồi có thể xảy ra trước mốc hết hạn
+### 7.1. Revocation can occur before expiration
 
-Role chưa đến `expiresAt` vẫn có thể mất khả năng sử dụng vì:
+A role before `expiresAt` can still lose usability because:
 
-- Assignment bị thu hồi.
-- Activation bị tắt hoặc thu hồi.
-- Phiên bị kết thúc.
-- Người dùng mất membership cần thiết.
-- Chính sách thay đổi làm activation cũ không còn được chấp nhận.
+- The assignment is revoked.
+- The activation is deactivated or revoked.
+- The session is terminated.
+- The user loses required membership.
+- Policy changes make the old activation unacceptable.
 
-Do đó, phép so thời gian chỉ là một phần kiểm tra. Mốc kết thúc trong tương lai không chứng minh quyền hiện vẫn được cấp.
+Therefore, time comparison is only part of the check. A future end timestamp does not prove the permission is still granted right now.
 
-Cần xác định bảo đảm thu hồi: có hiệu lực tại nguồn quyền, tại mọi request mới hay sau một độ trễ được chấp nhận. Không hứa thu hồi tức thì nếu kiến trúc chỉ kiểm tra token tự chứa hoặc cache có thời gian sống.
+Define the revocation guarantee: effective at the permission source, on every new request, or after an acceptable delay. Never promise immediate revocation if the architecture only checks self-contained tokens or TTL caches.
 
-### 7.2. Phối hợp đúng phạm vi dữ liệu
+### 7.2. Coordinating over the right data scope
 
-Các lệnh kích hoạt, gia hạn, thu hồi và sử dụng có thể cạnh tranh. Nếu việc dùng quyền cần được chặn sau khi thu hồi đã có hiệu lực, chúng phải phối hợp qua khóa, version, thế hệ quyền hoặc cơ chế tương ứng.
+Activate, extend, revoke, and usage commands can race. If usage must be blocked once revocation takes effect, they must coordinate via locks, versions, authority generations, or an equivalent mechanism.
 
-Khóa riêng đối tượng nghiệp vụ không tự khóa activation hoặc assignment. Khóa riêng activation cũng không ngăn một đường khác sửa assignment mà không tuân thủ giao thức.
+Locking only the business object does not lock the activation or assignment. Locking only the activation also does not prevent another path from modifying the assignment without following the protocol.
 
-Nếu chạm nhiều aggregate, cần thứ tự khóa nhất quán và mô hình rõ cho nguồn quyền ngoài cơ sở dữ liệu cục bộ. Một transaction không tự làm mọi dữ kiện từ hệ thống danh tính bên ngoài trở nên nguyên tử.
+When touching multiple aggregates, use a consistent lock ordering and an explicit model for permission sources outside the local database. One transaction does not make external identity-system facts atomic.
 
-Khi có version, một thay đổi thu hồi hoặc gia hạn phải làm version hoặc generation liên quan thay đổi theo hợp đồng. Không để một lần gia hạn dựa trên bản cũ ghi đè việc thu hồi đã được chấp nhận.
+When versioned, a revocation or renewal change must advance the relevant version or generation per contract. Never let a renewal based on stale state overwrite an already-accepted revocation.
 
-### 7.3. Cấp lại và gia hạn cùng lúc
+### 7.3. Concurrent re-issuance and renewal
 
-Hai lệnh gia hạn đều có thể đọc cùng một điểm kết thúc rồi tính thời lượng theo những cách khác nhau. Nếu chỉ cộng thời gian tùy ý, kết quả có thể vượt giới hạn.
+Two renewal commands can read the same end timestamp and compute durations differently. Arbitrarily adding time can push the result past the limit.
 
-Policy nên xác định điểm neo, khoảng tối đa và điều kiện gia hạn; phép ghi cần kiểm tra version cùng các trạng thái liên quan. Cấp lại sau khi hết hạn có thể là một activation mới với căn cứ mới, không phải âm thầm sửa lịch sử.
+Policy should define the anchor point, maximum window, and renewal conditions; writes must verify versions and related states. Re-granting after expiration can be a new activation with a new basis rather than silently rewriting history.
 
-Một assignment sắp hết hạn vẫn là giới hạn trên nếu chính sách không cho phép giữ activation vượt assignment. Không tự kéo dài cả hai bản ghi từ lệnh gia hạn activation.
+An assignment about to expire remains an upper bound if policy forbids keeping an activation beyond the assignment. Do not auto-extend both records from an activation-renewal command.
 
-### 7.4. Retry không gia tăng thời hạn hoặc tác dụng
+### 7.4. Retries do not extend duration or effects
 
-Với cùng lệnh kích hoạt và cùng fingerprint, retry cần trả lại activationId cùng khoảng đã cấp. Nó không được tạo activation mới bắt đầu từ thời điểm gửi lại.
+For the same activation command and fingerprint, a retry must return the existing `activationId` and granted window. It must not create a new activation starting from retry time.
 
-Với lệnh nghiệp vụ đã được chấp nhận khi role hợp lệ, replay không phải một lần sử dụng mới để tạo thêm quyết định. Quyền xem kết quả cũ phải được kiểm tra theo action đọc kết quả và trạng thái xác thực hiện tại.
+For a business command already accepted while the role was valid, a replay is not a new usage creating another decision. Permission to read the old result must be checked under read-result actions and current authentication state.
 
-Nếu lệnh trước có kết quả commit chưa rõ, cần đối soát bằng định danh ổn định. Không vừa báo quyền hết hạn vừa tự thực hiện lại tác dụng bằng một danh tính kỹ thuật rộng quyền.
+If a prior command has an ambiguous commit outcome, reconcile using a stable identifier. Never both report an expired role and re-execute the effect under a broadly privileged technical identity.
 
-## 8. Token, phiên và cache không được kéo dài activation
+## 8. Tokens, sessions, and caches must not extend activations
 
-### 8.1. Token còn hạn nhưng role đã hết khoảng dùng
+### 8.1. Token still valid while role usage window has ended
 
-Một token có thể sống lâu hơn activation. Nếu ứng dụng chỉ kiểm tra token và thấy claim `APPROVER`, nó có thể chấp nhận thao tác sau khi role không còn hoạt động.
+A token may outlive an activation. If the application only inspects the token and sees an `APPROVER` claim, it can accept operations after the role is no longer active.
 
-Các cách thiết kế có thể gồm:
+Design options may include:
 
-- Kiểm tra activation và assignment tại nguồn có thẩm quyền khi dùng quyền.
-- Liên kết token với activationId và giới hạn quyền đặc biệt bằng mốc kết thúc tương ứng.
-- Kiểm tra thế hệ quyền hoặc cơ chế thu hồi theo bảo đảm của hệ thống.
-- Dùng thời hạn và cache phù hợp với mức lỗi thời được chấp nhận.
+- Checking activation and assignment at the authoritative source upon permission use.
+- Binding the token to `activationId` and bounding privileged claims by the corresponding end timestamp.
+- Checking authority generations or revocation mechanisms per system guarantees.
+- Using lifetimes and caches aligned with acceptable staleness.
 
-Những cách này có bảo đảm khác nhau. Token ký đúng chứng minh một số dữ kiện về nguồn phát hành; nó không tự phản ánh mọi thay đổi đã xảy ra sau khi phát hành.
+These options carry different guarantees. A properly signed token proves facts about issuance; it does not automatically reflect changes occurring after issuance.
 
-Nếu cần thu hồi trước hạn, chỉ rút ngắn thời hạn token không tự tạo hiệu lực ngay lập tức. Thiết kế phải có cơ chế đáp ứng đúng yêu cầu đó hoặc công bố giới hạn tương ứng.
+If early revocation is required, shortening token lifetime alone does not create immediate effect. The design must have a mechanism meeting that requirement or document the corresponding limitation.
 
-### 8.2. Refresh phiên không tự refresh vai trò đặc quyền
+### 8.2. Session refresh does not auto-refresh privileged roles
 
-Gia hạn token hoặc duy trì phiên có thể phục vụ quyền thông thường. Nó không nên tự đẩy `expiresAt` của activation ra xa hơn.
+Refreshing tokens or maintaining sessions can serve regular permissions. It should not push an activation's `expiresAt` further out.
 
-Khi phát token mới, cần xét activation hiện tại và chỉ đưa vào những khả năng còn được phép theo hợp đồng. Không chép nguyên danh sách role đặc quyền từ token cũ mà bỏ qua mốc đã hết.
+When issuing a new token, inspect the current activation and include only capabilities still permitted per contract. Never copy the privileged role list verbatim from the old token ignoring expired windows.
 
-Ngược lại, nếu người dùng xin một activation mới hợp lệ, việc cấp cần đi qua luồng kiểm tra, version và audit tương ứng. Không coi thao tác refresh thông thường là đã đáp ứng mọi yêu cầu kích hoạt.
+Conversely, if the user requests a valid new activation, issuance must go through the corresponding check, versioning, and audit flow. Do not treat routine refresh as satisfying all activation requirements.
 
-### 8.3. Giới hạn cache theo mốc gần nhất
+### 8.3. Bounding cache TTL by the nearest milestone
 
-Giả sử một quyết định ALLOW được cache. Thời gian sống của nó không nên vượt mốc hiệu lực đã biết:
+Suppose an `ALLOW` decision is cached. Its lifetime should not exceed the known validity boundary:
 
 ```text
 remaining = effectiveEnd - currentAuthoritativeTime
 
-nếu remaining <= 0:
-    không dùng quyết định như một quyền còn hiệu lực
+if remaining <= 0:
+    do not use decision as an active permission
 
-ngược lại:
+else:
     cacheTtl <= min(configuredTtl, remaining)
 ```
 
-`effectiveEnd` là giới hạn gần nhất trong những boundary áp dụng, không chỉ riêng activationEnd.
+`effectiveEnd` is the nearest limit among applicable boundaries, not solely `activationEnd`.
 
-Khóa cache cần giữ đúng tenant, subject, session, role, action và những phiên bản hoặc thuộc tính mà quyết định phụ thuộc. Một activation của phiên S1 không được tự dùng để mở quyền ở S2 nếu policy giới hạn theo phiên.
+Cache keys must preserve tenant, subject, session, role, action, and any versions or attributes on which the decision depends. An activation in session S1 must never unlock permissions in S2 if policy scopes by session.
 
-TTL vẫn chưa giải quyết thu hồi sớm. Cần phối hợp invalidation hoặc kiểm chứng phiên bản theo mức nhất quán đã chọn. Khi một nguồn kiểm tra lỗi, không đổi sang coi role hoạt động vô thời hạn.
+TTL alone still does not solve early revocation. Coordinate invalidation or version verification per chosen consistency level. When a verification source fails, never fall back to treating the role as indefinitely active.
 
-## 9. Tác vụ nền và hành động kéo dài
+## 9. Background tasks and long-running actions
 
-### 9.1. Chọn mô hình thẩm quyền cho execution
+### 9.1. Choosing an execution authority model
 
-Hai mô hình sau có ý nghĩa khác nhau:
+The following two models have different meanings:
 
-| Mô hình | Điều cần bảo vệ |
+| Model | What must be protected |
 |---|---|
-| Quyền được kiểm tra khi chấp nhận một execution có phạm vi xác định | Lưu căn cứ, đối tượng, nội dung, định danh thao tác, deadline và quy tắc hủy nếu có |
-| Quyền người dùng phải còn hiệu lực trước tác dụng quan trọng | Worker phải kiểm tra lại theo chính sách tại mốc đó; hết hạn dẫn tới chờ hoặc từ chối phù hợp |
+| Permissions checked when accepting a bounded execution | Persist basis, object, content, operation ID, deadline, and cancellation rules if any |
+| User permissions must remain active before critical effect | Worker must re-check per policy at that milestone; expiration leads to waiting or appropriate rejection |
 
-Không vô tình đổi từ mô hình thứ hai sang thứ nhất chỉ vì công việc đi qua message queue.
+Do not accidentally switch from the second model to the first merely because work passes through a message queue.
 
-Worker cũng cần danh tính và quyền kỹ thuật phù hợp. Một message có `roleActive=true` không tự chứng minh nó được tạo bởi nguồn có thẩm quyền hay còn đáp ứng điều kiện hiện tại.
+Workers also need appropriate identities and technical permissions. A message carrying `roleActive=true` does not prove it came from an authoritative source or still satisfies current conditions.
 
-### 9.2. Vai trò hết hạn khi công việc đang chờ
+### 9.2. Role expires while work is queued
 
-Nếu policy yêu cầu role còn hoạt động khi worker bắt đầu, một execution chờ quá lâu phải được xử lý theo hợp đồng: dừng, cần cấp phép lại hoặc chuyển xử lý có thẩm quyền.
+If policy requires the role to remain active when the worker starts, an execution waiting too long must be handled per contract: halt, require re-authorization, or route to authorized handling.
 
-Nếu policy cho phép execution đã được chấp nhận tiếp tục, phải giữ đúng phạm vi đã cấp. Không cho nó lấy thêm đối tượng mới, tăng số tiền hoặc mở thêm một action sau khi activation của người dùng đã hết.
+If policy allows an accepted execution to continue, preserve the exact granted scope. Never let it pick up new objects, increase amounts, or add another action after the user's activation ends.
 
-Thu hồi có chặn execution đang chờ hay không cũng cần được quy định riêng. Thu hồi không tự đảo ngược một tác dụng bên ngoài đã xảy ra.
+Whether revocation blocks queued executions must also be specified separately. Revocation does not automatically undo an external effect that already occurred.
 
-### 9.3. Batch không có nghĩa được dùng quyền mãi
+### 9.3. Batch jobs do not mean using permissions forever
 
-Một batch lớn có thể kéo dài qua mốc hết activation. Nếu mỗi phần tử là một hành động mới cần quyền hiện tại, cần kiểm tra theo mốc tương ứng cho từng hành động.
+A large batch may span past activation expiration. If each item is a new action requiring active permissions, check at the corresponding milestone for each action.
 
-Nếu batch là một lệnh hữu hạn đã được cấp phép ở mốc tiếp nhận, cần chốt phạm vi và giới hạn của batch. Không để worker tiếp tục thêm ID hoặc dữ liệu mới từ một danh sách có thể sửa sau đó.
+If the batch is a single bounded command authorized at intake, lock the batch scope and limits. Never let the worker keep pulling new IDs or data from a list that can be modified later.
 
-Retry kỹ thuật cần giữ executionId và cơ chế idempotency. Không dùng mỗi lần retry để xin hoặc ngầm tạo một activation mới.
+Technical retries must preserve `executionId` and idempotency. Do not use each retry to request or implicitly create a new activation.
 
-## 10. Múi giờ, lịch làm việc và đồng hồ
+## 10. Timezones, work schedules, and clocks
 
-### 10.1. Lưu thời điểm rõ ràng, hiển thị theo ngữ cảnh
+### 10.1. Store unambiguous instants, display per context
 
-Một mốc tuyệt đối nên có biểu diễn không mơ hồ. Ví dụ:
+An absolute milestone should have an unambiguous representation. For example:
 
 ```text
-09:00 với offset +07:00
-    tương ứng
-02:00Z cùng ngày
+09:00 with offset +07:00
+    corresponds to
+02:00Z on the same day
 ```
 
-Trong Java, `Instant` phù hợp để biểu diễn một thời điểm tuyệt đối. Múi giờ cần được xử lý khi nhận lịch địa phương hoặc hiển thị cho người dùng.
+In Java, `Instant` fits representing an absolute point in time. Timezones should be handled when parsing local schedules or rendering for users.
 
-Không để việc đổi timezone của trình duyệt hoặc profile cá nhân tự làm thay đổi khoảng được policy cấp.
+Never let changing a browser timezone or personal profile alter the window granted by policy.
 
-### 10.2. Lịch lặp cần thêm quy tắc
+### 10.2. Recurring schedules need extra rules
 
-Một lịch “08:00 đến 17:00 theo giờ địa phương” cần xác định vùng thời gian và lịch áp dụng. Ca 22:00 đến 06:00 đi qua ngày kế tiếp; nhiều ca trong ngày tạo các khoảng rời nhau.
+A schedule “08:00 to 17:00 local time” requires specifying the timezone and applicable calendar. A 22:00 to 06:00 shift crosses midnight; multiple shifts per day create disjoint intervals.
 
-Ở vùng có thay đổi giờ theo mùa, một giờ địa phương có thể không tồn tại hoặc xuất hiện hai lần. Policy và lớp chuyển đổi phải có cách xử lý rõ; không để lựa chọn mặc định của một thư viện vô tình quyết định ai có quyền.
+In regions with seasonal clock changes, a local hour may not exist or may occur twice. Policy and conversion layers must define explicit handling; never let a library default silently decide who has permissions.
 
-Có thể chuyển từng lần xuất hiện thành các khoảng thời điểm xác định theo phiên bản lịch cần dùng. Cần lưu đủ ngữ cảnh để giải thích activation đã được giới hạn theo lịch nào.
+Each occurrence can be converted into exact instant intervals per the applicable schedule version. Retain enough context to explain which schedule bounded the activation.
 
-### 10.3. Chọn nguồn thời gian và khả năng kiểm thử
+### 10.3. Choosing time sources and testability
 
-Không dùng giờ do client gửi làm nguồn quyết định hiệu lực. Các node cần nguồn thời gian và quy tắc độ lệch phù hợp yêu cầu; những bất thường đồng hồ cần có khả năng quan sát.
+Never use client-supplied time as the source deciding validity. Nodes need a time source and skew bounds fitting requirements; clock anomalies must be observable.
 
-Thời gian đo độ trễ trong một tiến trình và thời điểm lịch có mục đích khác nhau. Một bộ đếm elapsed không tự biểu diễn được mốc hết hạn dùng chung qua nhiều dịch vụ.
+In-process elapsed timers and calendar instants serve different purposes. An elapsed counter cannot represent a shared expiration milestone across multiple services.
 
-Trong mã, nên truyền một clock hoặc cổng thời gian để test có thể điều khiển mốc bắt đầu, sát hạn và sau hạn. Đồng hồ giả là công cụ kiểm thử, không phải một trường đầu vào công khai cho người gọi chọn giờ họ muốn.
+In code, pass a clock or time port so tests can control start, boundary, and post-expiration instants. A mock clock is a testing tool, not a public input field for callers to pick whatever time they want.
 
-## 11. Audit và phản hồi cho người dùng
+## 11. Audit and user feedback
 
-Lịch sử cần cho biết:
+History should show:
 
-- Ai được gán role, ai kích hoạt và trong tenant nào.
-- Activation gắn với phiên hoặc ngữ cảnh nào.
-- Khoảng đề nghị và khoảng thực sự được cấp.
-- AssignmentVersion, policyVersion và căn cứ bổ sung có liên quan.
-- Ai gia hạn, thu hồi hoặc tắt activation.
-- Lệnh nhạy cảm đã dùng activation nào và tại mốc đánh giá nào.
+- Who received the assignment, who activated, and in which tenant.
+- Which session or context the activation binds to.
+- Requested window and actual granted window.
+- `AssignmentVersion`, `policyVersion`, and relevant supporting basis.
+- Who extended, revoked, or deactivated the activation.
+- Which sensitive command used which activation and at what evaluation timestamp.
 
-Không ghi nguyên token, cookie phiên hoặc khóa bí mật. Nếu cần liên kết phiên trong audit, dùng tham chiếu không phải thông tin xác thực có thể bị dùng lại.
+Do not log raw tokens, session cookies, or secret keys. If linking sessions in audit is needed, use a reference that is not reusable authentication material.
 
-Sự kiện hết hạn do job ghi muộn cần phân biệt mốc hiệu lực kết thúc với mốc hệ thống ghi nhận sự kiện. Không diễn giải rằng quyền vẫn hợp lệ đến lúc job chạy.
+Expiration events recorded late by a job must distinguish the end of validity from the timestamp the system logged the event. Do not imply permissions remained valid until the job ran.
 
-Giao diện có thể hiển thị role đang dùng, countdown và nút xin kích hoạt lại. Countdown hỗ trợ trải nghiệm, còn máy chủ vẫn kiểm tra trên mỗi hành động cần quyền.
+The UI may display active roles, a countdown, and a reactivate button. The countdown aids UX, while the server still checks on every privileged action.
 
-Khi role hết hạn, phản hồi nên chỉ rõ cần kích hoạt lại hoặc xác thực phù hợp nếu người gọi được biết. Không tự gửi lại một quyết định nhạy cảm sau khi người dùng kích hoạt lại mà bỏ qua việc họ cần xác nhận nội dung đã thay đổi.
+When a role expires, responses should indicate reactivation or step-up authentication is needed if the caller is permitted to know. Never auto-resubmit a sensitive decision after the user reactivates while skipping their confirmation of changed content.
 
-Thành công trong quá khứ không nên bị hiển thị thành thất bại chỉ vì role hiện đã hết hạn. Cần phân biệt kết quả lệnh đã commit, trạng thái quyền hiện tại và quyền thực hiện lệnh mới.
+Past successes should not be displayed as failures merely because the role is now expired. Distinguish committed command results, current permission state, and authority to execute new commands.
 
-## 12. Kiểm thử khoảng kích hoạt vai trò
+## 12. Testing role activation periods
 
-### 12.1. Kiểm thử các biên thời gian
+### 12.1. Testing time boundaries
 
-Với khoảng `[10:15, 10:30)` theo quy ước đã chọn:
+For `[10:15, 10:30)` under the chosen convention:
 
-| Thời điểm đánh giá | Kết quả đối với điều kiện thời gian |
+| Evaluation timestamp | Result for time condition |
 |---|---|
-| Trước 10:15 | Chưa được dùng |
-| Đúng 10:15 | Có thể dùng nếu các điều kiện khác đạt |
-| Giữa khoảng | Có thể dùng nếu các điều kiện khác đạt |
-| Ngay trước 10:30 theo độ phân giải được hỗ trợ | Vẫn trong khoảng |
-| Đúng 10:30 | Không còn cho phép lần dùng mới |
-| Sau 10:30 dù status còn ACTIVE | Không còn cho phép lần dùng mới |
+| Before 10:15 | Not yet usable |
+| Exact 10:15 | Usable if other conditions hold |
+| Mid-window | Usable if other conditions hold |
+| Immediately before 10:30 at supported resolution | Still within window |
+| Exact 10:30 | No longer permits new usage |
+| After 10:30 even if status still ACTIVE | No longer permits new usage |
 
-Kiểm thử độ phân giải cần phù hợp cách lưu và so sánh thời gian giữa ứng dụng với cơ sở dữ liệu. Tránh test dùng một độ chính xác mà tầng lưu trữ không giữ được.
+Resolution tests must match how timestamps are stored and compared between application and database. Avoid tests relying on precision the storage layer drops.
 
-Với nhiều boundary, lần lượt cho từng lớp kết thúc sớm nhất để kiểm tra hệ thống lấy đúng giới hạn. Cần có cả các khoảng không giao nhau và các khoảng chỉ chạm tại một mốc.
+With multiple boundaries, make each layer expire earliest in turn to verify the system takes the true minimum. Include both disjoint intervals and intervals touching at a single instant.
 
-### 12.2. Ma trận tình huống lạm dụng
+### 12.2. Abuse-scenario matrix
 
-| Tình huống | Kết quả cần kiểm chứng |
+| Scenario | Outcome to verify |
 |---|---|
-| Có assignment nhưng chưa có activation bắt buộc | Không dùng quyền của role |
-| Activation còn hạn nhưng assignment đã hết | Bị giới hạn bởi assignment |
-| Token còn hạn nhưng activation đã hết | Không dùng tên role cũ để tiếp tục |
-| Activation còn hạn nhưng token hoặc phiên không được chấp nhận | Không cho phép bằng activation riêng lẻ |
-| Client gửi expiresAt xa hơn mốc được cấp | Không mở rộng quyền |
-| Client sửa giờ máy hoặc header thời gian | Không thay đổi nguồn thời gian có thẩm quyền |
-| Dùng activation của subject hoặc tenant khác | Từ chối theo binding |
-| Dùng activation của phiên S1 ở S2 | Áp dụng đúng giới hạn theo phiên đã định nghĩa |
-| Gọi refresh sau khi activation hết | Không tự kích hoạt lại role đặc quyền |
-| Retry cùng lệnh kích hoạt | Trả cùng activation và khoảng đã cấp, không cộng thời lượng |
-| Hai lệnh gia hạn cùng lúc | Không vượt trần hoặc ghi đè thu hồi |
-| Hai role xung đột được kích hoạt đồng thời | Chỉ chấp nhận tổ hợp mà policy cho phép |
-| Người lập tắt role rồi bật role duyệt | Lịch sử phân tách nhiệm vụ trên giao dịch vẫn được kiểm tra |
-| Cache ALLOW tồn tại sau effectiveEnd | Không tiếp tục dùng như quyền còn hiệu lực |
-| Job nền đến sau mốc bắt buộc phải còn quyền | Dừng hoặc xin cấp phép lại theo hợp đồng |
-| Batch kéo dài qua hạn | Giữ đúng ngữ nghĩa mỗi hành động hoặc phạm vi batch đã được cấp |
-| Một role đặc quyền hết hạn nhưng role thường còn hợp lệ | Không khóa nhầm quyền không liên quan |
-| Không tải được dữ liệu activation hoặc policy cần thiết | Không mặc định quyền vô hạn |
-| Lịch có khoảng nghỉ giữa ca | Không gộp thành một khoảng dài bao trùm cả giờ nghỉ |
-| Activation bị thu hồi trước hạn | Cơ chế kiểm chứng đáp ứng đúng bảo đảm thu hồi đã công bố |
+| Assignment exists without required activation | Cannot use role permissions |
+| Activation still valid but assignment expired | Bounded by assignment |
+| Token still valid but activation expired | Cannot use stale role claim to continue |
+| Activation valid but token or session rejected | Not allowed by activation alone |
+| Client sends `expiresAt` later than granted milestone | Does not expand permissions |
+| Client alters machine clock or time header | Does not alter authoritative time source |
+| Using activation of another subject or tenant | Rejected per binding |
+| Using session S1 activation in S2 | Enforces defined per-session boundary |
+| Calling refresh after activation expires | Does not auto-reactivate privileged role |
+| Retrying same activation command | Returns same activation and granted window, adds no duration |
+| Two concurrent renewal commands | Does not exceed ceiling or overwrite revocation |
+| Two conflicting roles activated concurrently | Accepts only combinations permitted by policy |
+| Preparer disables role then enables approval role | Transaction separation-of-duties history still checked |
+| Cached `ALLOW` remains past `effectiveEnd` | No longer used as active permission |
+| Background job arrives past milestone requiring active permission | Halts or requests re-authorization per contract |
+| Batch spans past expiration | Preserves per-action or granted-batch-scope semantics |
+| Privileged role expires while regular role remains valid | Does not wrongly block unrelated permissions |
+| Fails to load required activation or policy data | Does not default to infinite permissions |
+| Schedule has break between shifts | Not merged into one long window covering break hours |
+| Activation revoked before expiration | Verification mechanism meets published revocation guarantee |
 
-### 12.3. Cạnh tranh và điểm chèn lỗi
+### 12.3. Concurrency and fault-injection points
 
-Các ca tích hợp có giá trị:
+Valuable integration cases:
 
-1. Request đến trước hạn nhưng chỉ lấy được khóa sau hạn.
-2. Thu hồi activation đồng thời với lệnh nhạy cảm.
-3. Thu hồi assignment đồng thời với một lần kích hoạt mới.
-4. Gia hạn đồng thời với thu hồi.
-5. Hai lệnh kích hoạt role xung đột trong cùng phạm vi kiểm soát.
-6. Lỗi sau lưu activation nhưng trước ghi audit hoặc kết quả idempotency.
-7. Commit thành công rồi mất phản hồi kích hoạt.
-8. Cache chưa nhận thông báo thu hồi.
-9. Worker chờ qua deadline rồi mới tới điểm thực thi.
+1. Request arrives before expiration but acquires lock only after expiration.
+2. Activation revocation concurrent with sensitive command.
+3. Assignment revocation concurrent with a new activation.
+4. Renewal concurrent with revocation.
+5. Two commands activating conflicting roles within the same control scope.
+6. Failure after saving activation but before writing audit or idempotency result.
+7. Commit succeeds then activation response is lost.
+8. Cache has not received revocation notification.
+9. Worker waits past deadline before reaching execution point.
 
-Với mỗi trường hợp, phải xác định thứ tự hoặc mốc nào quyết định kết quả. Nếu chính sách chỉ bảo đảm quyền tại mốc chấp nhận cục bộ, test không nên giả định nó đã bảo đảm tới mọi tác dụng bên ngoài.
+For each case, determine which ordering or milestone governs the outcome. If policy guarantees permissions only at local acceptance, tests should not assume it guarantees through every external effect.
 
-Dùng cơ sở dữ liệu và cơ chế phối hợp có đặc tính phù hợp môi trường triển khai khi kiểm thử khóa và transaction. Hàm `contains` đúng không chứng minh toàn bộ luồng thu hồi đồng thời đúng.
+Use a database and coordination mechanism matching deployment characteristics when testing locks and transactions. A correct `contains` function does not prove the entire concurrent-revocation flow is sound.
 
-### 12.4. Kiểm tra điều không được xảy ra khi bị chặn
+### 12.4. Verifying what must not happen when blocked
 
-Với một lần sử dụng mới không đủ quyền thời gian:
+For a new usage lacking temporal authority:
 
 ```text
-không ghi quyết định phê duyệt thành công
-không thay trạng thái nghiệp vụ dở dang
-không tạo execution hoặc outbox được chấp nhận trái quyền
-không gia hạn activation như tác dụng phụ của request
-không cấp lại assignment đã hết hoặc bị thu hồi
-không chuyển sang tài khoản kỹ thuật để bỏ qua điều kiện
-không ghi audit thành công giả
-không xóa quyết định hợp lệ đã tồn tại từ trước
+do not record a successful approval decision
+do not leave partial business state changes
+do not create an unauthorized accepted execution or outbox entry
+do not extend activation as a side effect of the request
+do not re-grant an expired or revoked assignment
+do not switch to a technical account to bypass conditions
+do not write a false success audit entry
+do not erase previously valid committed decisions
 ```
 
-Lần từ chối có thể được ghi vào luồng quan sát phù hợp. Nếu transaction rollback, dấu vết thành công tương ứng không được tồn tại như một kết quả đã commit.
+Denials can be recorded to the appropriate observability stream. If a transaction rolls back, corresponding success traces must not persist as committed results.
 
-Với lệnh kích hoạt thất bại, kiểm tra không có activation hiệu lực mới và không có quyền bị mở ở các phiên khác.
+For failed activation commands, verify no new active activation exists and no permissions opened in other sessions.
 
-### 12.5. Kiểm thử bằng clock điều khiển được
+### 12.5. Testing with a controllable clock
 
-Tách các kiểm thử theo mục đích:
+Separate tests by purpose:
 
-- Kiểm thử khoảng: đầu, cuối, không giao và nhiều boundary.
-- Kiểm thử binding: đúng người, tenant, role, assignment và session.
-- Kiểm thử policy: thời lượng tối đa, điều kiện bổ sung và role xung đột.
-- Kiểm thử tích hợp: khóa, commit, thu hồi, token và cache.
-- Kiểm thử execution: hàng đợi, deadline, retry và kết quả chưa rõ.
+- Window tests: start, end, empty intersections, and multiple boundaries.
+- Binding tests: right person, tenant, role, assignment, and session.
+- Policy tests: maximum duration, extra conditions, and conflicting roles.
+- Integration tests: locks, commits, revocations, tokens, and caches.
+- Execution tests: queues, deadlines, retries, and ambiguous outcomes.
 
-Không dùng chờ thật nhiều phút để kiểm tra một mốc hết hạn đơn giản. Clock điều khiển được giúp test ổn định, còn các kiểm thử tích hợp vẫn cần xác nhận adapter và nguồn thời gian thực tế tuân thủ ngữ nghĩa đã chọn.
+Do not sleep for real minutes just to test a simple expiration timestamp. Controllable clocks make tests deterministic, while integration tests still confirm real adapters and time sources obey the chosen semantics.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Thiết kế vai trò phê duyệt chỉ được dùng sau khi kích hoạt trong một phiên cụ thể.
+Design an approval role usable only after activation within a specific session.
 
-1. Phân biệt assignment, activation, phiên, token và deadline của execution.
-2. Chọn quy ước đầu khoảng, cuối khoảng và nguồn thời gian có thẩm quyền.
-3. Tính khoảng hiệu lực khi mỗi boundary có một mốc kết thúc khác nhau.
-4. Thiết kế lệnh kích hoạt, gia hạn và thu hồi; xác định dữ liệu nào máy chủ phải tự quyết định.
-5. Mô tả cách xử lý hai role xung đột và việc đổi role để thử tự duyệt.
-6. Định nghĩa mốc kiểm tra khi request chờ khóa và khi worker xử lý muộn.
-7. Chỉ ra cách token refresh, cache và phiên khác chịu ảnh hưởng của activation.
-8. Chọn transaction, version và dữ liệu audit để giải thích một lần dùng quyền.
-9. Viết ca kiểm thử đúng mốc expiresAt, retry sau mất phản hồi và gia hạn đồng thời với thu hồi.
+1. Distinguish assignment, activation, session, token, and execution deadline.
+2. Choose interval start/end conventions and authoritative time source.
+3. Compute the effective window when each boundary has a different end milestone.
+4. Design activation, renewal, and revocation commands; identify which fields the server must decide itself.
+5. Describe how to handle two conflicting roles and role-switching attempts to self-approve.
+6. Define check milestones when a request waits for a lock and when a worker processes late.
+7. Explain how token refresh, caches, and other sessions are affected by activation.
+8. Choose transactions, versions, and audit data to explain a single permission usage.
+9. Write test cases for exact `expiresAt`, retry after lost response, and renewal concurrent with revocation.
 
-Một khoảng kích hoạt có ý nghĩa khi hệ thống giữ được giới hạn đó từ lúc cấp tới đúng điểm sử dụng mà chính sách quy định. Thời hạn cần gắn với đúng chủ thể, phiên và vai trò, đồng thời tiếp tục chịu mọi ràng buộc về đối tượng, trạng thái, phân tách nhiệm vụ và tính nhất quán của hành động nghiệp vụ.
+An activation period is meaningful when the system maintains that boundary from grant through the exact point of use defined by policy. Duration must bind to the right subject, session, and role, while remaining subject to all object, state, separation-of-duties, and action-consistency constraints.

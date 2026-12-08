@@ -1,75 +1,75 @@
-# Khởi tạo máy chủ bằng user data và cloud-init trên Alibaba Cloud ECS
+# Initializing Servers with User Data and cloud-init on Alibaba Cloud ECS
 
-> **Chương:** Máy chủ ảo ECS  
-> **Mô-đun:** `CLOUD_PROVIDERS_ALIBABA`  
-> **Bối cảnh học tập:** Xây dựng và vận hành ứng dụng Java/Spring Boot trên Alibaba Cloud, từ tài khoản, RAM, VPC, ECS, OSS và RDS đến container, serverless, giám sát và chi phí. Bài này tập trung vào cách tự động cấu hình một máy chủ **Elastic Compute Service (ECS)** trong quá trình tạo instance, để những máy mới có cấu hình nhất quán, an toàn và dễ kiểm chứng.
+> **Chapter:** ECS Virtual Machines  
+> **Module:** `CLOUD_PROVIDERS_ALIBABA`  
+> **Learning Context:** Building and operating Java/Spring Boot applications on Alibaba Cloud, from accounts, RAM, VPC, ECS, OSS, and RDS to containers, serverless, monitoring, and cost. This lesson focuses on automatically configuring an **Elastic Compute Service (ECS)** server during instance creation so new machines have consistent, secure, and verifiable configurations.
 
-## 1. Vấn đề: một máy chủ mới cần tự chuẩn bị như thế nào?
+## 1. The Problem: How Should a New Server Prepare Itself?
 
-Khi tạo một ECS instance bằng tay, người phát triển thường thực hiện nhiều bước: đăng nhập Linux, cập nhật package, cài JDK, tạo user chạy dịch vụ, tạo thư mục, chép JAR, cấu hình systemd và bật giám sát. Nếu cần 10 instance cho các môi trường development, staging và production, quy trình lặp thủ công dễ tạo ra khác biệt khó phát hiện.
+When creating an ECS instance manually, developers often perform many steps: logging into Linux, updating packages, installing the JDK, creating a service user, creating directories, copying the JAR, configuring systemd, and enabling monitoring. If 10 instances are needed across development, staging, and production, repeating manual steps easily introduces subtle, hard-to-detect differences.
 
-**User data** là dữ liệu cấu hình/khởi tạo được cung cấp cho instance khi triển khai hoặc theo những cơ chế cập nhật mà ECS hỗ trợ. Trên nhiều Linux image đã tích hợp **cloud-init**, instance có thể đọc user data và thực hiện các bước bootstrap trong quá trình khởi động ban đầu. Nhờ đó, những việc đơn giản và lặp lại có thể được tự động hóa.
+**User data** is configuration/initialization data supplied to an instance during deployment or via supported ECS update mechanisms. On many Linux images integrated with **cloud-init**, the instance reads user data and executes bootstrap steps during initial startup. As a result, simple and repetitive tasks can be automated.
 
-Ví dụ, khi tạo một instance mới cho ứng dụng `order-service`, ta muốn:
+For example, when creating a new instance for the `order-service` application, we want:
 
-1. Có Java runtime tương thích với ứng dụng Spring Boot.
-2. Có user riêng để chạy process, không sử dụng `root`.
-3. Có thư mục và systemd unit cho dịch vụ.
-4. Có log/bootstrap marker để biết chuẩn bị thành công hay thất bại.
-5. Không nhúng mật khẩu RDS, AccessKey hay token vào user data.
-6. Sẵn sàng nhận một JAR/image đã build từ pipeline triển khai sau khi bootstrap hoàn tất.
-7. Có thể tạo instance thứ hai theo cùng bản khai báo với kết quả tương đương.
+1. A Java runtime compatible with the Spring Boot application.
+2. A dedicated user to run the process, rather than `root`.
+3. A directory and systemd unit for the service.
+4. Logs/bootstrap markers indicating whether preparation succeeded or failed.
+5. No RDS passwords, AccessKeys, or tokens embedded in user data.
+6. Readiness to receive a built JAR/image from the deployment pipeline once bootstrap completes.
+7. Ability to create a second instance from the same declaration with equivalent results.
 
-Đây là bài toán **bootstrap máy chủ**. User data và cloud-init không thay thế toàn bộ quản lý cấu hình dài hạn, CI/CD hoặc hạ tầng khai báo, nhưng là một nền tảng quan trọng khi triển khai ứng dụng bằng ECS.
+This is the **server bootstrap** problem. User data and cloud-init do not replace long-term configuration management, CI/CD, or declarative infrastructure, but they form an important foundation when deploying applications on ECS.
 
-Sau bài học, người học có thể giải thích cách user data đi vào cloud-init; phân biệt shell script với `#cloud-config`; soạn cấu hình bootstrap phù hợp một máy Java; kiểm tra trạng thái và log; thiết kế idempotency, quản lý credential, mạng và chi phí; xử lý tình huống bootstrap lỗi; và hiểu khi nào nên chuyển sang custom image hoặc công cụ quản lý cấu hình.
+After this lesson, learners can explain how user data reaches cloud-init; distinguish shell scripts from `#cloud-config`; author bootstrap configurations suitable for a Java server; check status and logs; design idempotency, credential handling, networking, and cost controls; troubleshoot bootstrap failures; and understand when to transition to custom images or configuration management tools.
 
-**Lưu ý áp dụng:** cách ECS nhận dữ liệu, API/Console hỗ trợ, dung lượng tối đa, chính sách mã hóa Base64, cơ chế sửa user data, phiên bản cloud-init và danh sách module khả dụng có thể thay đổi theo image, hệ điều hành và sản phẩm. Luôn xác nhận các điều kiện của image/Region đang sử dụng trong tài liệu ECS chính thức trước khi triển khai sản xuất.
+**Applicability note:** How ECS ingests data, API/Console support, maximum payload size, Base64 encoding policies, user-data update mechanisms, cloud-init versions, and available modules may vary by image, operating system, and product. Always verify the exact requirements of your target image/Region in official ECS documentation before production rollout.
 
-## 2. User data, cloud-init, image và cloud assistant khác nhau thế nào?
+## 2. How Do User Data, cloud-init, Images, and Cloud Assistant Differ?
 
-| Thành phần | Vai trò | Dùng cho việc gì? | Giới hạn cần nhớ |
+| Component | Role | What Is It Used For? | Limits to Remember |
 | --- | --- | --- | --- |
-| **ECS user data** | Payload được ECS cung cấp cho instance | Truyền script hoặc cấu hình khởi tạo | Không nên chứa bí mật; không tự bảo đảm được thực thi |
-| **cloud-init** | Agent trên hệ điều hành guest đọc datasource/user data và chạy module | Tạo user, ghi file, cài package, chạy lệnh theo stage | Phải có và được cấu hình đúng trong image |
-| **Public/custom image** | Bản ảnh hệ điều hành và phần mềm đã chuẩn bị | Đóng gói baseline/JDK/agent cần khởi động nhanh | Cần quy trình bảo trì, patch và version image |
-| **Cloud Assistant** | Công cụ chạy command/automation trên instance theo tính năng ECS | Tác vụ sau khi máy đã chạy, kiểm tra hoặc sửa lỗi | Khác cơ chế bootstrap lần đầu và cần quyền truy cập |
-| **IaC** (Terraform/ROS, ...) | Khai báo và tạo hạ tầng | Tạo VPC, Security Group, ECS và tham chiếu user data | Không tự sửa nội dung user data hoặc lỗi ứng dụng |
-| **CI/CD / configuration management** | Phân phối ứng dụng và thay đổi sau bootstrap | Triển khai JAR, rollback, cấu hình theo môi trường | Cần quản lý artifact, secret và trạng thái đích |
+| **ECS user data** | Payload supplied by ECS to the instance | Passing initialization scripts or configurations | Should not contain secrets; execution is not automatically guaranteed |
+| **cloud-init** | Agent inside the guest OS that reads datasource/user data and runs modules | Creating users, writing files, installing packages, running stage commands | Must be installed and properly configured in the image |
+| **Public/custom image** | Prepared OS and software disk image | Packaging baseline/JDK/agents for fast startup | Requires maintenance, patching, and image versioning workflows |
+| **Cloud Assistant** | Tool for running commands/automation on instances via ECS features | Post-boot tasks, diagnostics, or remediation | Differs from initial bootstrap and requires access permissions |
+| **IaC** (Terraform/ROS, etc.) | Declaring and provisioning infrastructure | Creating VPC, Security Groups, ECS, and referencing user data | Does not fix broken user data content or application bugs |
+| **CI/CD / configuration management** | Delivering applications and post-bootstrap changes | Deploying JARs, rollbacks, environment-specific configurations | Requires artifact, secret, and target-state management |
 
-Một ECS instance được tạo bằng Terraform có thể truyền nội dung cloud-init vào thuộc tính user data. Terraform tạo tài nguyên; **cloud-init bên trong Linux** mới là thành phần chạy cấu hình đó. Nếu image thiếu cloud-init hoặc datasource không hoạt động, Terraform vẫn có thể tạo instance thành công nhưng phần bootstrap không chạy.
+An ECS instance created with Terraform can pass cloud-init content into its user data attribute. Terraform creates the resource; **cloud-init inside Linux** is what executes that configuration. If the image lacks cloud-init or the datasource fails, Terraform may still report instance creation success even though bootstrap never ran.
 
-Cloud-init thích hợp cho những thao tác có thể lặp lại, ngắn gọn và được xác định từ trước. Với môi trường có hàng chục bản phát hành Java mỗi tuần, không nên buộc toàn bộ quá trình deploy JAR diễn ra trong một lần bootstrap duy nhất: hãy tách **provisioning instance** khỏi **delivery artifact**.
+Cloud-init is suited for repeatable, concise, predefined tasks. In environments with dozens of Java releases per week, do not force the entire JAR deployment into a single bootstrap pass: separate **instance provisioning** from **artifact delivery**.
 
-### 2.1. Cơ chế tổng quan
+### 2.1. High-Level Mechanism
 
 ```mermaid
 sequenceDiagram
     actor Dev as Developer / CI
     participant ECS as Alibaba Cloud ECS Control Plane
-    participant VM as Instance Linux
+    participant VM as Linux Instance
     participant CI as cloud-init
     participant Repo as Package/Artifact Origin
-    Dev->>ECS: Tạo ECS + image + user data
-    ECS->>VM: Khởi tạo VM và cung cấp metadata/user data
-    VM->>CI: Khởi chạy cloud-init theo các stage
-    CI->>CI: Đọc datasource và xác định instance ID
-    CI->>Repo: Lấy package nếu có đường mạng
-    Repo-->>CI: Package/artifact được phép truy cập
-    CI->>VM: Tạo user, file cấu hình, systemd unit
-    CI-->>VM: Ghi trạng thái và log bootstrap
-    VM-->>Dev: Instance sẵn sàng cho deploy/health check
+    Dev->>ECS: Create ECS + image + user data
+    ECS->>VM: Provision VM and expose metadata/user data
+    VM->>CI: Run cloud-init across stages
+    CI->>CI: Read datasource and identify instance ID
+    CI->>Repo: Fetch packages if network path exists
+    Repo-->>CI: Accessible packages/artifacts
+    CI->>VM: Create user, config files, systemd unit
+    CI-->>VM: Write bootstrap status and logs
+    VM-->>Dev: Instance ready for deploy/health check
 ```
 
-Việc ECS báo trạng thái instance là **Running** chỉ có nghĩa máy ảo đã được bật theo control plane. Nó **không đủ để kết luận cloud-init đã hoàn tất**, JDK đã cài thành công hoặc API Spring Boot sẵn sàng nhận request.
+ECS reporting an instance status of **Running** only means the virtual machine is powered on in the control plane. It **is not sufficient to conclude that cloud-init has finished**, the JDK installed successfully, or the Spring Boot API is ready to accept requests.
 
-## 3. Cloud-init nhận loại user data nào?
+## 3. What User Data Formats Does cloud-init Accept?
 
-Hai kiểu thường gặp trên Linux:
+Two formats are commonly used on Linux:
 
-### 3.1. Shell script với shebang
+### 3.1. Shell Script with Shebang
 
-Một payload bắt đầu bằng `#!/bin/bash` có thể được cloud-init nhận là user-data script:
+A payload starting with `#!/bin/bash` can be interpreted by cloud-init as a user-data script:
 
 ```bash
 #!/bin/bash
@@ -83,18 +83,18 @@ printf '%s\n' "initialized" > /var/lib/order-service-bootstrap.marker
 logger -t ecs-bootstrap "Bootstrap script completed"
 ```
 
-Đây là ví dụ thao tác file tối giản, giả định shell Bash và quyền root của giai đoạn thực thi script theo image. Nó không cài Java, không mở cổng 8080 và không chạy ứng dụng. Sau khởi động, kiểm tra marker/log để biết bước này đã chạy.
+This is a minimal file-operation example assuming Bash and root privileges during the image's script execution stage. It does not install Java, open port 8080, or start the application. After startup, check the marker/logs to confirm this step ran.
 
-Các điểm cần hiểu:
+Key points:
 
-- `#!/bin/bash` ở **đầu payload** giúp xác định đây là shell script; tránh thêm dòng trống/ký tự trước shebang.
-- `set -Eeuo pipefail` giúp phát hiện nhiều loại lỗi shell. Một bước thất bại có thể làm script dừng; cần chủ đích về xử lý lỗi/retry.
-- Không in secret, token hoặc nội dung metadata chứa credential ra stdout/stderr vì có thể xuất hiện trong log của cloud-init.
-- File marker chứng minh script đã tới dòng cuối, **không tự chứng minh mọi dịch vụ sau đó khỏe**.
+- `#!/bin/bash` at the **very start of the payload** identifies it as a shell script; avoid blank lines or characters before the shebang.
+- `set -Eeuo pipefail` catches many shell errors. A failing step halts the script; design error handling and retries intentionally.
+- Never print secrets, tokens, or metadata containing credentials to stdout/stderr because they may end up in cloud-init logs.
+- A marker file proves the script reached its final line, **not that every subsequent service is healthy**.
 
-### 3.2. Cloud-config dạng YAML
+### 3.2. YAML-Formatted Cloud-Config
 
-Payload bắt đầu bằng `#cloud-config` có thể dùng các directive/module của cloud-init để quản lý user, package và file. Ví dụ đơn giản:
+A payload beginning with `#cloud-config` can use cloud-init directives/modules to manage users, packages, and files. Simple example:
 
 ```yaml
 #cloud-config
@@ -112,75 +112,75 @@ runcmd:
   - [ sh, -c, 'echo ready > /var/lib/order-service-bootstrap.marker' ]
 ```
 
-Cấu hình này yêu cầu cloud-init xử lý cập nhật metadata package, cài `curl`, ghi file và tạo marker. Nó chỉ chạy khi image và cloud-init hỗ trợ các directive đó; tên package và package manager phải phù hợp distro. Nếu không có đường đến repository, bước package có thể thất bại.
+This configuration instructs cloud-init to refresh package metadata, install `curl`, write a file, and create a marker. It runs only if the image and cloud-init support those directives; package names and the package manager must match the distro. Without a route to the repository, the package step will fail.
 
-**Đừng nhầm cloud-config YAML với YAML ứng dụng Spring Boot.** `#cloud-config` mô tả công việc hệ điều hành; `application.yml` là cấu hình của Java application. Hai file có mục đích khác nhau và được xử lý bởi thành phần khác nhau.
+**Do not confuse cloud-config YAML with Spring Boot application YAML.** `#cloud-config` describes OS-level tasks; `application.yml` configures the Java application. The two files serve different purposes and are processed by different components.
 
-### 3.3. Các kiểu user data khác
+### 3.3. Other User Data Types
 
-Cloud-init còn có thể hỗ trợ MIME multipart, include directives, boothook hoặc các dạng cấu hình khác tùy phiên bản. Những loại này hữu ích khi cần kết hợp nhiều phần, nhưng làm tăng độ phức tạp. Với một lab ECS Java, bắt đầu bằng một shell script hoặc một `#cloud-config` rõ ràng sẽ dễ kiểm thử và khắc phục lỗi hơn.
+Depending on the version, cloud-init may also support MIME multipart, include directives, boothooks, or other formats. These are useful when combining multiple parts, though they add complexity. For an ECS Java lab, starting with a clear shell script or a `#cloud-config` file makes testing and troubleshooting easier.
 
-Không suy rằng mọi image đều có cùng cloud-init version, cùng tập module hoặc cùng đường dẫn cấu hình; custom image có thể đã tắt cloud-init hoặc điều chỉnh tần suất chạy.
+Do not assume every image ships the same cloud-init version, module set, or configuration paths; a custom image might have disabled cloud-init or altered execution frequencies.
 
-## 4. Cloud-init chạy ở giai đoạn nào?
+## 4. Which Stages Does cloud-init Run In?
 
-Trên Linux có cloud-init, quá trình thường được mô tả bằng các stage:
+On Linux with cloud-init, execution is typically described in stages:
 
-| Stage | Vai trò chính | Ví dụ |
+| Stage | Primary Role | Example |
 | --- | --- | --- |
-| **Local** (`cloud-init-local`) | Phát hiện datasource và các thao tác sớm trước khi mạng được cấu hình hoàn chỉnh | Nhận diện metadata/datasource |
-| **Network / Init** (`cloud-init`) | Phần khởi tạo cần mạng/datasource và cấu hình nền | Thiết lập môi trường/cloud-init context |
-| **Config** (`cloud-config`) | Chạy nhiều module cloud-config | Xử lý user, package, write_files theo stage của bản cài |
-| **Final** (`cloud-final`) | Chạy tác vụ muộn, user scripts và hoàn thiện bootstrap | Thực thi runcmd/script, thông báo hoàn tất |
+| **Local** (`cloud-init-local`) | Discover datasource and perform early actions before networking is fully configured | Identify metadata/datasource |
+| **Network / Init** (`cloud-init`) | Initialization requiring network/datasource and base configuration | Set up environment/cloud-init context |
+| **Config** (`cloud-config`) | Execute most cloud-config modules | Handle users, packages, `write_files` per distro stage |
+| **Final** (`cloud-final`) | Run late tasks, user scripts, and finish bootstrap | Execute `runcmd`/scripts, signal completion |
 
-Các stage có thể được ánh xạ tới systemd units. Thứ tự **module cụ thể** phụ thuộc cấu hình cloud-init trên image. Ví dụ:
+Stages may map to systemd units. The exact order of **specific modules** depends on the image's cloud-init configuration. For example:
 
-- `write_files` thường chạy để file có sẵn trước khi script của người dùng cần tới nó.
-- `runcmd` là directive ghi nhận lệnh; các lệnh được thực thi khi module scripts-user chạy ở giai đoạn tương ứng, thường là final.
-- User-data script thông thường được thực hiện theo tần suất **mỗi instance** theo cơ chế mặc định, thường trong lần khởi tạo đầu.
+- `write_files` typically runs so files exist before user scripts reference them.
+- `runcmd` registers commands; execution occurs when the `scripts-user` module runs in its stage, typically final.
+- Standard user-data scripts run at an **once-per-instance** frequency by default, typically during initial provisioning.
 
-**Quan trọng:** user data **không phải “startup script chạy mỗi reboot” theo mặc định**. Nhiều module cloud-init được thiết kế chạy một lần cho instance ID mới; reboot máy cũ có thể không chạy lại. Nếu yêu cầu tác vụ phải chạy mỗi lần hệ điều hành khởi động, hãy dùng systemd service/timer phù hợp hoặc module cloud-init có frequency được hỗ trợ, rồi kiểm chứng trong image thực tế.
+**Important:** user data **is not a "startup script that runs on every reboot" by default**. Many cloud-init modules are designed to run once per new instance ID; rebooting an existing machine may not re-run them. If a task must run on every OS boot, use an appropriate systemd service/timer or a supported cloud-init module frequency, and verify on the actual image.
 
-### 4.1. Instance ID và state của cloud-init
+### 4.1. Instance ID and cloud-init State
 
-Cloud-init lưu state/semantics trong các đường dẫn như `/var/lib/cloud/`. Datasource và instance ID được dùng để xác định module nào đã chạy. Khi tạo custom image từ một instance đã từng chạy cloud-init, **state cũ không được làm ô nhiễm image**: có thể khiến instance mới bỏ qua một số tác vụ nếu cache không được chuẩn bị đúng.
+Cloud-init stores state/semantics in paths such as `/var/lib/cloud/`. The datasource and instance ID determine which modules have already executed. When capturing a custom image from an instance that has run cloud-init, **old state must not pollute the image**: otherwise, new instances may skip tasks if caches are not properly prepared.
 
-Việc xây dựng golden image cần quy trình riêng để dọn state cloud-init theo hướng dẫn của image builder, **trước khi capture image** và theo yêu cầu bảo mật. Không chạy các lệnh dọn state/re-run cloud-init trên production đang hoạt động chỉ để thử.
+Building golden images requires a dedicated step to clean cloud-init state per image builder guidelines **before capturing the image** and in accordance with security requirements. Never run state-cleaning or cloud-init re-run commands on live production instances just to test.
 
-### 4.2. Cập nhật user data sau khi đã tạo instance
+### 4.2. Updating User Data After Instance Creation
 
-Một số cơ chế ECS/API có thể cho phép xem hoặc thay đổi user data theo trạng thái instance và giới hạn hiện hành. Nhưng thay payload **không đồng nghĩa cloud-init tự động chạy lại** nội dung trên instance đang hoạt động. Phải kiểm tra ý nghĩa thao tác và cơ chế re-run cụ thể của ECS/image trước khi sử dụng nó cho rollout.
+Some ECS mechanisms/APIs allow viewing or modifying user data depending on instance state and current limits. However, changing the payload **does not mean cloud-init automatically re-runs** the new content on a running instance. Check the exact semantics and re-run mechanisms of ECS/the image before relying on it for rollouts.
 
-Với cập nhật ứng dụng hoặc thay cấu hình nhiều lần, dùng CI/CD, systemd deployment, Cloud Assistant hoặc công cụ quản lý cấu hình thay vì kỳ vọng “sửa user data rồi reboot là đủ”.
+For frequent application updates or configuration changes, use CI/CD, systemd deployments, Cloud Assistant, or configuration management instead of expecting "edit user data and reboot" to suffice.
 
-## 5. Điều kiện để user data chạy thành công trên ECS
+## 5. Prerequisites for User Data to Succeed on ECS
 
-Trước khi tạo instance, kiểm tra các yếu tố:
+Before creating an instance, verify:
 
-1. **Image:** hệ điều hành Linux hỗ trợ cloud-init và datasource tương thích Alibaba Cloud ECS; version hiện hành đáp ứng cloud-config định dùng.
-2. **Cách nhập payload:** Console, API hoặc IaC có thể xử lý encoding khác nhau. Một số API yêu cầu nội dung user data được **Base64-encode**, trong khi giao diện có thể nhận văn bản và xử lý hộ; xem đúng tài liệu, tránh encode hai lần.
-3. **Kích thước:** user data thường có giới hạn dung lượng và định dạng, nên giữ ngắn gọn; tránh nhúng JAR, certificate/private key lớn hoặc toàn bộ source code.
-4. **Quyền và môi trường:** script có quyền thực thi thích hợp và biết đường dẫn hệ điều hành; không mặc định có user, package manager hoặc service name giống distro khác.
-5. **Mạng:** nếu bootstrap tải package từ repository, lấy artifact từ OSS hoặc gọi API, VPC/Security Group/NAT/EIP/endpoint và DNS phải cho phép outbound đúng đích.
-6. **Repository và phiên bản:** package cần tồn tại trong repo của image; các tên `java-17-openjdk-headless` hoặc `openjdk-17-jre-headless` có thể khác giữa RPM và Debian.
-7. **Tài nguyên máy:** đĩa hệ thống còn dung lượng; ECS có đủ CPU/RAM để cài package và khởi động Java.
-8. **Observability:** có cách truy cập console/serial/log hoặc Cloud Assistant phù hợp khi SSH không được; có tiêu chí xác nhận bootstrap hoàn thành.
+1. **Image:** Linux OS supports cloud-init and an Alibaba Cloud ECS-compatible datasource; the installed version supports your cloud-config syntax.
+2. **Payload input method:** Console, API, or IaC may handle encoding differently. Some APIs require user data to be **Base64-encoded**, while the console may accept plain text and encode it for you; consult the exact documentation to avoid double encoding.
+3. **Size:** user data usually has size and format limits, so keep it concise; avoid embedding JARs, large certificates/private keys, or full source trees.
+4. **Permissions and environment:** scripts must have appropriate execution context and valid OS paths; do not assume identical users, package managers, or service names across distros.
+5. **Networking:** if bootstrap downloads packages from repositories, pulls artifacts from OSS, or calls APIs, the VPC/Security Group/NAT/EIP/endpoints and DNS must allow outbound traffic to the proper destinations.
+6. **Repositories and versions:** packages must exist in the image's repositories; names like `java-17-openjdk-headless` vs. `openjdk-17-jre-headless` differ between RPM and Debian families.
+7. **Compute and storage resources:** the system disk has sufficient space; ECS has enough CPU/RAM to install packages and start Java.
+8. **Observability:** console/serial/log access or Cloud Assistant is available if SSH fails; clear criteria exist to verify bootstrap completion.
 
-Không nhầm lỗi mạng với lỗi cloud-init. Cloud-init có thể nhận payload đúng nhưng thất bại ở bước `dnf install` do máy private không có egress hoặc DNS repository không phân giải được.
+Do not mistake a network failure for a cloud-init bug. Cloud-init may receive the payload intact and fail at `dnf install` because a private VM lacks egress or repository DNS cannot resolve.
 
-### 5.1. Chọn image cho bài thực hành
+### 5.1. Choosing an Image for the Lab
 
-Để học trên Alibaba Cloud, có thể chọn một **Alibaba Cloud Linux** image hoặc distro Linux khác được ECS hỗ trợ và có cloud-init. Bài lab này dùng **dòng Linux tương thích RPM/systemd** làm ví dụ. Với Ubuntu/Debian, đổi package names và package manager tương ứng; với Windows, sử dụng cơ chế khởi tạo được ECS/Windows image hỗ trợ, không giả định cloud-init Linux áp dụng nguyên vẹn.
+For learning on Alibaba Cloud, choose an **Alibaba Cloud Linux** image or another ECS-supported Linux distro with cloud-init. This lab uses an **RPM/systemd-compatible Linux** as its example. On Ubuntu/Debian, adjust package names and the package manager accordingly; on Windows, use initialization mechanisms supported by ECS/Windows images rather than assuming Linux cloud-init applies directly.
 
-Hãy xem image có `cloud-init` bằng các lệnh kiểm tra sau khi instance khởi động; không tự cài thêm một bản cloud-init vào image sản xuất mà chưa xem datasource và công cụ quản lý image.
+Verify `cloud-init` on the image using inspection commands after startup; do not manually install another cloud-init package into a production image without checking the datasource and image build tooling.
 
-## 6. Ví dụ chính: chuẩn bị ECS để nhận JAR Spring Boot
+## 6. Main Example: Preparing an ECS to Receive a Spring Boot JAR
 
-**Bài toán:** team có ứng dụng `order-service` đã build bằng Maven/Gradle thành `order-service.jar`. Ta muốn instance mới sẵn sàng cho pipeline chép JAR và khởi chạy sau khi bootstrap. Đối với production, runtime nên tách biệt quyền cloud và credential database; user data chỉ làm phần hệ điều hành cơ bản.
+**Problem:** A team has built `order-service` with Maven/Gradle into `order-service.jar`. We want a new instance ready for the pipeline to copy the JAR and start it after bootstrap. For production, separate cloud permissions and database credentials; user data handles only OS-level setup.
 
-### 6.1. Cloud-config bootstrap tham khảo
+### 6.1. Reference Bootstrap Cloud-Config
 
-Ví dụ sử dụng syntax cloud-init thông dụng và package `java-17-openjdk-headless` theo một image RPM có repository cung cấp package đó. **Phải kiểm tra tên package/đường dẫn Java trên image thật trước khi áp dụng.**
+This example uses standard cloud-init syntax and the `java-17-openjdk-headless` package assuming an RPM image whose repository provides that package. **Verify the exact package name and Java path on the target image before applying.**
 
 ```yaml
 #cloud-config
@@ -232,59 +232,59 @@ runcmd:
   - [ touch, /var/lib/order-service-bootstrap.ready ]
 ```
 
-**Những gì cấu hình làm:**
+**What this configuration does:**
 
-- Cài Java runtime từ package repository của image.
-- Tạo user hệ thống `orderapp`, khóa password login và dùng shell nologin.
-- Tạo file môi trường chỉ có **cấu hình công khai** (profile và port).
-- Ghi systemd unit chạy JAR dưới quyền `orderapp`; process sẽ được restart khi gặp lỗi theo `Restart=on-failure`.
-- Chuẩn bị thư mục cho artifact và tạo marker sau khi các lệnh trong `runcmd` thành công.
-- Reload systemd để unit mới được nhận diện.
+- Installs the Java runtime from the image's package repository.
+- Creates system user `orderapp` with password login locked and a nologin shell.
+- Creates an environment file containing only **non-sensitive configuration** (profile and port).
+- Writes a systemd unit to run the JAR as `orderapp`; the process restarts on failure per `Restart=on-failure`.
+- Prepares the artifact directory and creates a marker once `runcmd` commands succeed.
+- Reloads systemd so the new unit is recognized.
 
-**Những gì cấu hình chưa làm:** không tạo database, không tải JAR, không cấp RAM role, không lấy bí mật từ secret manager, không bật service và không mở Security Group. Điều này có chủ đích: JAR được phân phối riêng bởi quy trình triển khai, sau khi các dependency được chuẩn bị.
+**What this configuration intentionally does NOT do:** it does not create a database, download the JAR, assign a RAM role, fetch secrets from a secrets manager, start the service, or open Security Groups. This is deliberate: the JAR is delivered separately by the deployment pipeline once dependencies are ready.
 
-Cần lưu ý chính xác thứ tự module cloud-init của image và phiên bản package thực tế. Nếu môi trường không có package tên như ví dụ hoặc `/usr/bin/java` không tồn tại sau cài đặt, bootstrap phải báo lỗi và cần chỉnh cấu hình; không đánh dấu instance đạt chuẩn chỉ vì systemd unit đã được ghi.
+Pay attention to the exact cloud-init module order of the image and actual package versions. If the environment lacks a package with that name or `/usr/bin/java` does not exist after installation, bootstrap must report failure and be fixed; never mark an instance compliant solely because the systemd unit file was written.
 
-### 6.2. Phát hành artifact sau bootstrap
+### 6.2. Deploying the Artifact After Bootstrap
 
-Khi instance đã qua kiểm tra cloud-init, pipeline deploy hoặc nhân sự được cấp quyền có thể đưa JAR đã build lên máy qua kênh an toàn. Ví dụ các thao tác **chạy trên instance** sau khi JAR đã được truyền đến một thư mục tạm:
+Once the instance passes cloud-init verification, the deployment pipeline or authorized personnel can copy the built JAR onto the machine through a secure channel. Example commands **run on the instance** after the JAR has been transferred to a temporary directory:
 
 ```bash
-# Giả định file /tmp/order-service.jar đã được phân phối an toàn.
+# Assumes /tmp/order-service.jar was securely delivered.
 sudo install -o orderapp -g orderapp -m 0640 \
   /tmp/order-service.jar /opt/order-service/order-service.jar
 
-# Kiểm tra runtime và unit đã được cloud-init tạo.
+# Verify runtime and unit created by cloud-init.
 java -version
 sudo systemctl daemon-reload
 sudo systemctl enable --now order-service
 sudo systemctl status order-service --no-pager
 
-# Quan sát output và health.
+# Inspect output and health.
 sudo journalctl -u order-service -n 80 --no-pager
 curl -fsS http://127.0.0.1:8080/actuator/health
 ```
 
-Các lệnh chỉ minh họa **bước deployment sau provisioning**, không phải nội dung cần nhét hết vào user data. URL health yêu cầu dự án đã bật Spring Boot Actuator. Nếu `order-service` bắt buộc kết nối RDS ngay khi startup, phải cấp cấu hình kết nối/bí mật theo phương án an toàn **trước** khi bật service; nếu không, service có thể crash/restart liên tục.
+These commands illustrate **post-provisioning deployment steps**, not content to cram into user data. The health URL requires Spring Boot Actuator to be enabled in the project. If `order-service` requires an RDS connection at startup, provide connection settings/credentials securely **before** starting the service; otherwise, it may crash-loop.
 
-### 6.3. Khi muốn instance tự chạy ứng dụng ngay
+### 6.3. When You Want the Instance to Self-Start Immediately
 
-Có thể thiết kế bootstrapping để tải artifact từ kho đáng tin cậy rồi bật service. Khi đó cần thêm:
+Bootstrapping can be designed to fetch an artifact from a trusted store and start the service. That additionally requires:
 
-- Nguồn artifact **bất biến** có version/checksum; ví dụ object trong OSS được version hóa hoặc kho artifact nội bộ.
-- RAM role instance với quyền tối thiểu, credential provider hoặc cơ chế lấy token tạm được hỗ trợ.
-- Xác minh checksum/chữ ký artifact trước khi chạy.
-- Retry có backoff và timeout nếu mạng chưa sẵn sàng.
-- Chỉ `systemctl enable --now` khi file đã tải và kiểm tra thành công.
-- Cơ chế báo thất bại cho pipeline/Auto Scaling, không coi instance `Running` là `healthy`.
+- An **immutable** artifact source with version/checksum, such as a versioned object in OSS or an internal artifact repository.
+- An instance RAM role with least-privilege permissions, credential provider, or supported temporary-token retrieval.
+- Verifying artifact checksum/signature before execution.
+- Bounded retries with backoff and timeouts if networking is not ready yet.
+- Running `systemctl enable --now` only after the file downloads and validates cleanly.
+- A failure reporting mechanism to the pipeline/Auto Scaling, never treating a `Running` instance as `healthy`.
 
-Đây là mức nâng cao. Với hệ thống production cập nhật thường xuyên, custom image được kiểm soát phiên bản hoặc pipeline rollout có thể ổn định và dễ rollback hơn việc luôn tải mọi dependency bằng user data trong lần khởi động.
+This is an advanced pattern. For production systems updated frequently, versioned custom images or pipeline rollouts are often more reliable and easier to roll back than downloading every dependency via user data on every boot.
 
-## 7. Viết shell user data an toàn và dễ lặp
+## 7. Writing Safe, Repeatable Shell User Data
 
-Script dài nên chia thành các thao tác **idempotent**, nghĩa là chạy lại không phá hủy trạng thái hoặc tạo resource trùng ngoài ý muốn. Cloud-init user script thường chỉ chạy một lần trên mỗi instance, nhưng idempotency vẫn cần cho test, retry hoặc khi xây dựng image.
+Long scripts should be broken into **idempotent** operations, meaning re-running them does not corrupt state or create duplicate resources. Cloud-init user scripts usually run once per instance, yet idempotency remains vital for testing, retries, and image building.
 
-Ví dụ dưới đây không đụng tới secret và tránh overwrite file ứng dụng:
+The example below touches no secrets and avoids overwriting application files:
 
 ```bash
 #!/usr/bin/env bash
@@ -305,74 +305,74 @@ fi
 
 install -d -o "$APP_USER" -g "$APP_USER" -m 0755 "$APP_DIR"
 
-# Chỉ ghi marker khi các thao tác bắt buộc đã thành công.
+# Write marker only after mandatory steps succeed.
 touch "$MARKER"
 logger -t order-bootstrap "Baseline initialized"
 ```
 
-**Giới hạn của marker:** file marker là công cụ kiểm soát đơn giản, không thay thế xác minh version/configuration. Nếu bootstrap một phần thành công rồi lỗi trước khi tạo marker, lần chạy lại phải xử lý được các bước đã hoàn tất; nếu có thay đổi yêu cầu (ví dụ JDK nâng cấp), marker cũ không tự áp cấu hình mới.
+**Limitations of markers:** a marker file is a simple control flag, not a substitute for version/configuration verification. If bootstrap partially succeeds and fails before creating the marker, retries must handle already-completed steps; if requirements change (e.g., a JDK upgrade), an old marker will not apply the new configuration.
 
-Với script được quản lý trong Git, nên ghi **bootstrap version** vào log/marker và có test trên image mới. Một script boot dài gồm quá nhiều lệnh shell rời rạc sẽ khó biết giai đoạn nào thất bại; cân nhắc tách thành các phần/command với log và failure handling.
+For Git-managed scripts, log the **bootstrap version** to logs/markers and test against fresh images. A long boot script packed with unrelated shell commands makes failure diagnosis difficult; consider splitting into modular steps/commands with logging and failure handling.
 
-### 7.1. Tránh những thao tác nguy hiểm trong bootstrap
+### 7.1. Avoiding Dangerous Operations in Bootstrap
 
-- Không xóa dữ liệu trên volume hoặc format disk chỉ dựa vào giả định tên thiết bị. Khả năng gắn data disk và filesystem cần được xác minh riêng.
-- Không ghi `chmod 777` cho thư mục application, thư mục log hoặc secret.
-- Không mở toàn bộ cổng SSH/DB ra `0.0.0.0/0` cho tiện truy cập.
-- Không đưa mật khẩu, private key, AccessKey vào user data, cloud-init logs hoặc image.
-- Không tự ý chạy lệnh tải script rồi pipe trực tiếp vào root shell từ nguồn chưa kiểm chứng.
-- Không tắt firewall/audit/SSH hardening để tránh lỗi cài đặt.
-- Không để lỗi package installation bị bỏ qua rồi đánh dấu bootstrap thành công.
-- Không sử dụng `cloud-init clean` trên môi trường đang chạy chỉ để thử “chạy lại user data”.
+- Never wipe volumes or format disks based solely on assumed device names. Data disk attachment and filesystems must be verified separately.
+- Never run `chmod 777` on application, log, or secret directories.
+- Never open all SSH/DB ports to `0.0.0.0/0` for convenience.
+- Never place passwords, private keys, or AccessKeys into user data, cloud-init logs, or images.
+- Never download scripts from unverified sources and pipe them straight into a root shell.
+- Never disable firewalls, auditing, or SSH hardening to bypass installation issues.
+- Never ignore package installation failures and mark bootstrap successful anyway.
+- Never run `cloud-init clean` on a live environment just to test "re-running user data."
 
-## 8. Dùng cloud-init để thiết lập user và SSH an toàn
+## 8. Using cloud-init to Configure Users and SSH Safely
 
-Cloud-init có thể tạo user và cấu hình public SSH keys khi datasource và image cho phép. Ví dụ mục `users` trong cloud-config có thể mô tả người dùng triển khai và quyền sudo theo chính sách tổ chức.
+Cloud-init can create users and configure public SSH keys when supported by the datasource and image. For instance, the `users` section in cloud-config can define deployment users and sudo rules per organizational policy.
 
-Tuy nhiên, **user cài ứng dụng** không nhất thiết là **user quản trị SSH**. Với `orderapp`:
+However, the **application service user** does not need to be an **SSH admin user**. For `orderapp`:
 
-- Dùng system user, shell `/sbin/nologin`, không có mật khẩu đăng nhập.
-- Chỉ cấp quyền đọc/chạy JAR và thư mục ứng dụng cần thiết.
-- Không thêm vào nhóm sudo hoặc docker nếu không có nhu cầu.
-- Không dùng user này để tạo/xóa ECS, RAM role hoặc bucket OSS.
+- Use a system user with `/sbin/nologin` shell and no login password.
+- Grant read/execute permissions only for the JAR and required application directories.
+- Do not add it to `sudo` or `docker` groups unless explicitly required.
+- Do not use this user to create/delete ECS instances, RAM roles, or OSS buckets.
 
-Danh tính con người/pipeline cần quyền riêng, có kiểm soát SSH/Cloud Assistant hoặc truy cập qua kênh quản trị an toàn. Một số image có default user và SSH key behavior riêng; khi khai báo `users`, giữ `- default` nếu cần bảo toàn default user theo cơ chế cloud-init. Trước production, xác minh việc tạo user/SSH key để tránh khóa mình khỏi instance.
+Human/pipeline identities need separate accounts with controlled SSH/Cloud Assistant or secure management channel access. Some images have specific default user and SSH key behaviors; when declaring `users`, keep `- default` if you need to preserve the default user per cloud-init mechanics. Before production, verify user/SSH key creation to avoid locking yourself out of the instance.
 
-### 8.1. RAM role cho workload Java
+### 8.1. RAM Role for Java Workloads
 
-Ứng dụng có thể cần gọi OSS SDK hoặc API Alibaba Cloud khác. Trên ECS, nên gán **RAM role** phù hợp cho instance/workload theo cơ chế được hỗ trợ thay vì đặt `ALIYUN_ACCESS_KEY_ID` và `ALIYUN_ACCESS_KEY_SECRET` tĩnh trong user data.
+Applications may need to call the OSS SDK or other Alibaba Cloud APIs. On ECS, assign an appropriate **RAM role** to the instance/workload via supported mechanisms instead of placing static `ALIYUN_ACCESS_KEY_ID` and `ALIYUN_ACCESS_KEY_SECRET` values in user data.
 
-Luồng thiết kế:
+Design flow:
 
 ```mermaid
 flowchart LR
     ECS["ECS / Spring Boot"] --> Provider["Alibaba Cloud credential provider"]
-    Provider --> IAM["Thông tin đăng nhập tạm\nqua cơ chế role/metadata"]
+    Provider --> IAM["Temporary credentials\nvia role/metadata mechanism"]
     IAM --> OSS["OSS API"]
-    ECS --> DB["RDS private\nDB user/secret riêng"]
+    ECS --> DB["RDS private\nseparate DB user/secret"]
 ```
 
-RAM role quyết định quyền gọi API cloud; database có danh tính và cơ chế credential riêng. Với OSS, giới hạn policy tới bucket/prefix và action ứng dụng cần. Với RDS, sử dụng endpoint private, TLS và quản lý credential theo yêu cầu. Bootstrap không được in thông tin metadata nhạy cảm, token hoặc tệp cấu hình secret ra log.
+The RAM role governs cloud API permissions; the database has its own identity and credential mechanism. For OSS, scope the policy to the specific bucket/prefix and actions the app needs. For RDS, use private endpoints, TLS, and compliant credential management. Bootstrap must never print sensitive metadata, tokens, or secret config files to logs.
 
-### 8.2. Metadata service và dữ liệu nhạy cảm
+### 8.2. Metadata Service and Sensitive Data
 
-ECS cung cấp cơ chế **instance metadata** để guest xác định một số thông tin và lấy credential tạm theo cấu hình. Quyền truy cập metadata từ process trong instance cần được coi là ranh giới an toàn. Khi hỗ trợ, ưu tiên phiên bản/cơ chế metadata với token và các biện pháp giảm rủi ro SSRF phù hợp; không mở metadata cho ứng dụng không được tin cậy.
+ECS provides an **instance metadata** mechanism so the guest can inspect instance attributes and retrieve temporary credentials as configured. Metadata access from processes inside the instance must be treated as a security boundary. Where supported, prefer the token-based metadata version/mode and appropriate SSRF mitigations; do not expose metadata to untrusted applications.
 
-**User data thường có thể được lưu/đọc lại bởi các thành phần quản trị hoặc guest theo cơ chế của image và ECS.** Vì vậy, giả định user data *không phải kho bí mật*. Mọi token, private key hoặc password đặt trong payload đều có nguy cơ xuất hiện trong metadata, state hoặc log. Nếu cần secret, dùng hệ thống quản lý bí mật với kiểm soát RAM/KMS và tải trong runtime bằng cơ chế được hỗ trợ.
+**User data can often be stored or queried by administrative components or inside the guest depending on image and ECS mechanics.** Therefore, assume user data is *not a secret vault*. Any token, private key, or password placed in the payload risks appearing in metadata, state files, or logs. For secrets, use a managed secrets system with RAM/KMS controls and load them at runtime via supported methods.
 
-## 9. Quản lý cấu hình, secret và file hệ thống
+## 9. Managing Configuration, Secrets, and the Filesystem
 
-Chia cấu hình thành ba loại:
+Divide configuration into three categories:
 
-| Loại dữ liệu | Ví dụ | Nơi quản lý hợp lý |
+| Data Category | Examples | Appropriate Management Place |
 | --- | --- | --- |
-| Baseline không nhạy cảm | App name, port, environment label, đường dẫn service | User data/cloud-config hoặc custom image |
-| Artifact/version | JAR checksum, container image tag, build ID | CI/CD, artifact repository, manifest phiên bản |
-| Secret | Password RDS, API token, private key | Secret manager/vault được kiểm soát; cấp phát qua role |
+| Non-sensitive baseline | App name, port, environment label, service paths | User data/cloud-config or custom image |
+| Artifact/version | JAR checksum, container image tag, build ID | CI/CD, artifact repository, version manifests |
+| Secrets | RDS password, API tokens, private keys | Controlled secrets manager/vault; issued via roles |
 
-Nếu `/etc/order-service/runtime.env` chỉ chứa `SPRING_PROFILES_ACTIVE=lab` và `SERVER_PORT=8080`, quyền file `0644` có thể đủ trong lab. Nếu cùng file chứa secret thật, phải xem lại thiết kế: dùng quyền chặt hơn (ví dụ `0600`), hạn chế nhóm đọc, bảo vệ backup/log và ưu tiên không viết secret dạng plaintext lâu dài lên đĩa.
+If `/etc/order-service/runtime.env` contains only `SPRING_PROFILES_ACTIVE=lab` and `SERVER_PORT=8080`, file permissions `0644` may suffice in a lab. If the same file ever holds real secrets, revisit the design: use stricter permissions (e.g., `0600`), restrict group reads, protect backups/logs, and prefer avoiding long-lived plaintext secrets on disk.
 
-### 9.1. Thí dụ file môi trường cho Spring Boot
+### 9.1. Example Environment File for Spring Boot
 
 ```properties
 SPRING_PROFILES_ACTIVE=staging
@@ -380,130 +380,130 @@ SERVER_PORT=8080
 JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=70.0
 ```
 
-Nội dung trên chỉ là biến không nhạy cảm. Trong systemd, cú pháp `EnvironmentFile` có quy tắc parsing riêng; không tự coi mọi cú pháp `.env` của Docker Compose là tương thích với systemd. Cũng cần kiểm thử `JAVA_TOOL_OPTIONS` với version JDK và giới hạn bộ nhớ instance được cấp.
+The content above consists only of non-sensitive variables. In systemd, `EnvironmentFile` has its own parsing rules; do not assume every Docker Compose `.env` syntax is compatible with systemd. Also test `JAVA_TOOL_OPTIONS` against your JDK version and allocated instance memory limits.
 
-### 9.2. Spring Boot cần sẵn sàng sau bootstrap
+### 9.2. Spring Boot Readiness After Bootstrap
 
-Để load balancer hoặc Auto Scaling xác định ứng dụng có thể nhận traffic, cần health/readiness endpoint phù hợp. Spring Boot Actuator có thể cung cấp `/actuator/health` cùng các nhóm health theo cấu hình. Không mở toàn bộ Actuator public nếu có endpoint quản trị nhạy cảm.
+For load balancers or Auto Scaling to know the application can accept traffic, a proper health/readiness endpoint is needed. Spring Boot Actuator can expose `/actuator/health` and configured health groups. Do not expose all Actuator endpoints publicly if sensitive management endpoints are enabled.
 
-Một lần cloud-init hoàn tất chỉ chứng minh tác vụ bootstrap đã chạy theo kết quả log. Nó không đồng nghĩa:
+Cloud-init completing only proves bootstrap tasks ran according to log output. It does not mean:
 
-- App JAR đã tồn tại.
-- DB credential đã được cấp.
-- Spring Boot kết nối được RDS.
-- ALB target health check đã pass.
-- Traffic thực tế qua HTTPS đã thành công.
+- The app JAR exists.
+- DB credentials were provisioned.
+- Spring Boot can connect to RDS.
+- The ALB target health check has passed.
+- Real HTTPS traffic succeeds.
 
-Cần có **hai loại kiểm tra riêng**: bootstrap hoàn tất và application readiness đạt.
+**Two separate checks** are needed: bootstrap completion and application readiness.
 
-## 10. Những phụ thuộc mạng trong quá trình bootstrap
+## 10. Network Dependencies During Bootstrap
 
-User data thường chạy **rất sớm**. Một số bước có thể đòi hỏi mạng dù ứng dụng chưa khởi động:
+User data runs **very early**. Several steps may require networking even before the application starts:
 
-| Bước | Phụ thuộc | Lỗi thường thấy |
+| Step | Dependency | Common Error |
 | --- | --- | --- |
-| Cài JDK bằng package manager | DNS, repository, route Internet hoặc mirror nội bộ | Timeout/không resolve được host |
-| Tải JAR từ OSS | OSS endpoint, RAM role, quyền bucket/object, network | 403 hoặc connection timeout |
-| Lấy cấu hình từ service discovery | DNS, API service, TLS/auth | Connection refused/timeout |
-| Gọi Secret Manager/KMS | Endpoint và RAM policy hợp lệ | AccessDenied/timeout |
-| Đẩy log lên dịch vụ quản lý | Agent, endpoint, quyền và mạng | Log không xuất hiện dù bootstrap chạy |
-| Kết nối RDS khi startup | VPC, SG/allowlist, endpoint, DB user | JDBC connection failure |
+| Install JDK via package manager | DNS, repository, Internet route or internal mirror | Timeout / host resolution failure |
+| Download JAR from OSS | OSS endpoint, RAM role, bucket/object permissions, network | 403 or connection timeout |
+| Fetch config from service discovery | DNS, API service, TLS/auth | Connection refused / timeout |
+| Call Secrets Manager/KMS | Endpoint and valid RAM policy | AccessDenied / timeout |
+| Ship logs to managed service | Agent, endpoint, permissions, and network | Logs missing despite bootstrap running |
+| Connect to RDS on startup | VPC, SG/allowlist, endpoint, DB user | JDBC connection failure |
 
-Một ECS private không có EIP có thể cần **Internet NAT Gateway + EIP/SNAT** để tải package từ Internet, hoặc sử dụng repository/endpoint nội bộ được Alibaba Cloud hỗ trợ. Tạo route `0.0.0.0/0` chưa bảo đảm Internet egress nếu NAT/SNAT/SG/DNS sai.
+A private ECS without an EIP may require an **Internet NAT Gateway + EIP/SNAT** to download packages from the Internet, or use Alibaba Cloud-supported internal repositories/endpoints. Creating a `0.0.0.0/0` route does not guarantee Internet egress if NAT/SNAT/SG/DNS are misconfigured.
 
-**Không dùng user data để “sửa mạng” bằng cách mở toàn bộ cổng**. Người tạo ECS phải cấu hình VPC, vSwitch, Security Group và các đường egress phù hợp; user data chỉ triển khai phần hệ điều hành trong giới hạn đó.
+**Do not use user data to "fix networking" by opening all ports.** The person provisioning ECS must configure the VPC, vSwitch, Security Group, and egress paths properly; user data only sets up the OS within those boundaries.
 
-### 10.1. Tránh phụ thuộc mạng khiến Auto Scaling khởi tạo chậm
+### 10.1. Avoiding Network Dependencies That Slow Down Auto Scaling
 
-Nếu mỗi instance mới cần tải vài gigabyte package, build Java source, tải nhiều dependency rồi mới khởi động, **thời gian scale-out** có thể trở nên khó dự đoán và origin repository có thể bị quá tải khi nhiều instance khởi động cùng lúc.
+If every new instance must download gigabytes of packages, compile Java source, and fetch many dependencies before starting, **scale-out time** becomes unpredictable and origin repositories can overload when multiple instances boot simultaneously.
 
-Các giải pháp thực tế:
+Practical solutions:
 
-- Dùng **custom image đã có JDK/agent và baseline** nếu thời gian boot quan trọng.
-- Chỉ tải artifact cần thiết theo version, tận dụng object storage/repository gần Region.
-- Có timeout/retry/backoff giới hạn, tránh vòng lặp vô hạn khi origin thất bại.
-- Cấp health check grace period theo thời gian bootstrap và application readiness đã đo.
-- Không đặt việc biên dịch/migration schema phá vỡ dữ liệu trong mỗi instance boot.
-- Đo boot time p50/p95 và error rate cho instance mới.
+- Use a **custom image preloaded with JDK/agents and baseline** when boot speed matters.
+- Download only versioned required artifacts, leveraging nearby object storage/repositories in the same Region.
+- Use bounded timeouts/retries/backoff to prevent infinite loops when an origin fails.
+- Set health check grace periods matching measured bootstrap and application readiness times.
+- Never run destructive schema compilation/migrations inside every instance boot.
+- Measure p50/p95 boot time and error rates for new instances.
 
-## 11. Quan sát cloud-init: trạng thái, log và lỗi
+## 11. Observing cloud-init: Status, Logs, and Errors
 
-Trên image có cloud-init, các lệnh thường dùng:
+On images with cloud-init, common inspection commands include:
 
 ```bash
-# Xem version và trạng thái; --wait tùy phiên bản.
+# View version and status; --wait availability depends on version.
 cloud-init --version
 sudo cloud-init status
 sudo cloud-init status --long
 
-# Kiểm tra log theo giai đoạn và output script.
+# Inspect per-stage logs and script output.
 sudo tail -n 100 /var/log/cloud-init.log
 sudo tail -n 100 /var/log/cloud-init-output.log
 
-# Quan sát các service systemd (nếu image dùng systemd).
+# Observe systemd services (if image uses systemd).
 sudo systemctl status cloud-init-local --no-pager
 sudo systemctl status cloud-init --no-pager
 sudo systemctl status cloud-config --no-pager
 sudo systemctl status cloud-final --no-pager
 
-# Kiểm tra các artifact từ bootstrap.
+# Verify artifacts produced by bootstrap.
 getent passwd orderapp
 ls -ld /opt/order-service
 ls -l /etc/systemd/system/order-service.service
 test -f /var/lib/order-service-bootstrap.ready && echo bootstrap-ready
 ```
 
-Tùy image và phiên bản cloud-init, tên unit hoặc lựa chọn dòng lệnh có thể khác; kiểm tra log và các service thực tế. `cloud-init status` có thể trả `running`, `done` hoặc trạng thái lỗi; không được coi `done` là app-ready mà không kiểm tra marker, package, service và health.
+Depending on the image and cloud-init version, unit names or CLI options may differ; inspect actual logs and services. `cloud-init status` may return `running`, `done`, or an error state; never treat `done` as app-ready without checking markers, packages, services, and health.
 
-### 11.1. Đọc log theo nguyên nhân
+### 11.1. Interpreting Logs by Root Cause
 
-| Triệu chứng | Khả năng | Cách kiểm tra |
+| Symptom | Likely Cause | How to Check |
 | --- | --- | --- |
-| User data không chạy | Image thiếu cloud-init, user data sai định dạng, datasource không được nhận | Version/service/datasource và log đầu boot |
-| Cloud-config bị parse lỗi | Sai YAML, sai indentation, dấu nháy hoặc key | `cloud-init schema` nếu phiên bản hỗ trợ; log |
-| Script chạy một phần rồi dừng | Lệnh trả non-zero, `set -e` hoặc thiếu file | Output log và dòng lệnh lỗi |
-| `packages` thất bại | Không có repo, tên package sai, mạng/DNS lỗi | Package manager log, `getent hosts`, route |
-| User/systemd unit không tồn tại | Cloud-init module chưa chạy/không áp dụng | Module logs, `write_files`, `runcmd` |
-| Unit tồn tại nhưng app không chạy | JAR chưa phân phối, Java sai version, env/DB thiếu | `systemctl status` và `journalctl -u` |
-| Service chạy nhưng ALB unhealthy | SG, port, health check, app readiness | ALB target health, `curl localhost` |
-| Reboot mà script không chạy lại | Module theo tần suất once-per-instance | Xem cloud-init state/frequency |
-| Tạo instance từ custom image và bị bỏ qua | State cloud-init còn trong image hoặc datasource sai | Image build workflow và instance ID |
-| Lệnh đọc OSS báo 403 | Role/policy hoặc bucket policy sai | Principal thực, action/resource và request ID |
+| User data did not run | Image lacks cloud-init, wrong user data format, datasource unrecognized | Version/service/datasource and early boot logs |
+| Cloud-config failed to parse | Invalid YAML, bad indentation, quotes, or keys | `cloud-init schema` if supported; logs |
+| Script ran partway then stopped | Non-zero exit code, `set -e`, or missing file | Output log and failing command line |
+| `packages` failed | Missing repo, wrong package name, network/DNS issue | Package manager logs, `getent hosts`, routes |
+| User/systemd unit missing | Cloud-init module did not run/apply | Module logs, `write_files`, `runcmd` |
+| Unit exists, app not running | JAR not deployed, wrong Java version, missing env/DB | `systemctl status` and `journalctl -u` |
+| Service runs, ALB unhealthy | SG, port, health check, app readiness | ALB target health, `curl localhost` |
+| Script does not re-run on reboot | Module runs at once-per-instance frequency | Check cloud-init state/frequency |
+| Instance from custom image skips bootstrap | Stale cloud-init state left in image or wrong datasource | Image build workflow and instance ID |
+| OSS read returns 403 | Wrong role/policy or bucket policy | Actual principal, action/resource, and request ID |
 
-### 11.2. Điều tra theo thứ tự
+### 11.2. Ordered Investigation
 
 ```mermaid
 flowchart TD
-    Start["ECS Running nhưng bootstrap/app lỗi"] --> Img{"Image có cloud-init hoạt động?"}
-    Img -->|Không| FixImg["Kiểm tra image/datasource"]
-    Img -->|Có| Data{"User data đúng format/encoding?"}
-    Data -->|Không| FixData["Sửa payload khi tạo instance mới"]
-    Data -->|Có| Logs{"Cloud-init logs có lỗi?"}
-    Logs -->|Có| Reason{"Package, quyền, YAML hay mạng?"}
-    Reason --> FixStep["Sửa bước lỗi, thử trên instance lab mới"]
-    Logs -->|Không| App{"Marker, Java, JAR, systemd OK?"}
-    App -->|Không| FixApp["Kiểm tra artifact/config/unit"]
-    App -->|Có| Health{"Spring Boot health/ALB pass?"}
-    Health -->|Không| FixHealth["Điều tra VPC/SG/RDS/app"]
-    Health -->|Có| Good["Bootstrap và ứng dụng sẵn sàng"]
+    Start["ECS Running but bootstrap/app fails"] --> Img{"Does image have working cloud-init?"}
+    Img -->|No| FixImg["Check image/datasource"]
+    Img -->|Yes| Data{"Is user data format/encoding valid?"}
+    Data -->|No| FixData["Fix payload on a new instance launch"]
+    Data -->|Yes| Logs{"Are there errors in cloud-init logs?"}
+    Logs -->|Yes| Reason{"Package, permissions, YAML, or network?"}
+    Reason --> FixStep["Fix failing step, test on fresh lab instance"]
+    Logs -->|No| App{"Marker, Java, JAR, systemd OK?"}
+    App -->|No| FixApp["Check artifact/config/unit"]
+    App -->|Yes| Health{"Spring Boot health/ALB pass?"}
+    Health -->|No| FixHealth["Investigate VPC/SG/RDS/app"]
+    Health -->|Yes| Good["Bootstrap and application ready"]
 ```
 
-Đừng xóa log hoặc chạy lại toàn bộ bootstrap trên instance production chưa đánh giá ảnh hưởng. Với lỗi preflight, tạo **instance lab mới** bằng payload đã sửa thường cho kết quả dễ tái hiện hơn.
+Do not delete logs or re-run the entire bootstrap on a production instance without assessing impact. For preflight failures, launching a **fresh lab instance** with the corrected payload usually gives cleaner, reproducible results.
 
-### 11.3. Cloud-init schema và lỗi YAML
+### 11.3. Cloud-init Schema and YAML Errors
 
-Một số phiên bản cloud-init cung cấp công cụ kiểm tra cú pháp:
+Some cloud-init versions provide a syntax validation tool:
 
 ```bash
-# Chạy trên image có hỗ trợ câu lệnh này.
+# Run on an image that supports this command.
 cloud-init schema --config-file /path/to/cloud-config.yml
 ```
 
-Đây là kiểm tra cấu trúc theo phiên bản cloud-init đang có; không chứng minh package tồn tại, quyền mạng đúng, hoặc cloud-config sẽ hoàn tất ở production. Kết hợp kiểm tra schema với một lần boot thật trên image đích.
+This checks structure against the installed cloud-init version; it does not prove packages exist, network permissions work, or cloud-config will succeed in production. Combine schema checks with a real boot test on the target image.
 
-## 12. User data và quy trình thay đổi không gián đoạn
+## 12. User Data and Zero-Downtime Change Processes
 
-Bootstrap hoạt động ở **thời điểm instance được khởi tạo**, trong khi ứng dụng có thể deploy nhiều lần trong vòng đời máy. Nên phân tách ba pha:
+Bootstrap executes at **instance initialization time**, whereas the application may deploy many times during the machine's lifecycle. Separate into three phases:
 
 ```mermaid
 flowchart LR
@@ -513,211 +513,211 @@ flowchart LR
     Check --> Roll["Roll forward / rollback"]
 ```
 
-**Lợi ích:** người kiểm tra biết lỗi ở pha nào; CI/CD rollback JAR không cần phá máy; Auto Scaling tạo instance mới bằng một baseline nhất quán; và secrets không nằm cố định trong user data.
+**Benefits:** engineers know which phase failed; CI/CD rolls back JARs without destroying VMs; Auto Scaling launches new instances from a consistent baseline; and secrets stay out of user data.
 
-### 12.1. Khi nào dùng user data đơn lẻ?
+### 12.1. When Is User Data Alone Sufficient?
 
-Phù hợp khi:
+Appropriate when:
 
-- Cần thực hiện vài lệnh baseline nhỏ, tạo thư mục/file và agent cấu hình.
-- Không có nhiều tác vụ phụ thuộc mạng.
-- Hệ thống có quy trình tạo mới instance để áp dụng thay đổi.
-- Nội dung bootstrap được version hóa và có cơ chế đọc log/health rõ ràng.
+- Only a few small baseline commands, directory/file creations, and agent configurations are needed.
+- There are few network-dependent tasks.
+- The system replaces instances to apply baseline changes.
+- Bootstrap content is versioned with clear log/health verification.
 
-### 12.2. Khi nào cần custom image?
+### 12.2. When Is a Custom Image Needed?
 
-Nên cân nhắc khi:
+Consider a custom image when:
 
-- Cài nhiều package/JDK/agent nặng, boot mất nhiều phút.
-- Auto Scaling cần instance mới sẵn sàng nhanh, ổn định.
-- Package repository không luôn sẵn hoặc phụ thuộc bên ngoài quá nhiều.
-- Cần baseline bảo mật/kiểm thử đã chuẩn hóa.
+- Heavy packages/JDK/agents take several minutes to install at boot.
+- Auto Scaling needs new instances ready quickly and reliably.
+- Package repositories are not always available or involve too many external dependencies.
+- A standardized, pre-tested security baseline is required.
 
-Custom image vẫn cần cập nhật bản vá và quản trị vòng đời. Không dùng image chứa credential hoặc state của instance gốc.
+Custom images still require patching and lifecycle management. Never use an image containing credentials or source instance state.
 
-### 12.3. Khi nào dùng container/SAE/ACK?
+### 12.3. When to Use Containers / SAE / ACK?
 
-Nếu mục tiêu là triển khai Spring Boot theo image và scaling nhanh, nền tảng container/ứng dụng được quản lý có thể giảm việc tự cấu hình Linux và systemd. Tuy nhiên, hiểu user data/cloud-init vẫn hữu ích khi vận hành ECS truyền thống hoặc node/hạ tầng nền dưới các hệ thống khác. Quyết định dựa trên mức kiểm soát mong muốn, chi phí, độ phức tạp và mục tiêu vận hành.
+If your goal is deploying Spring Boot via images with fast scaling, managed container/application platforms can eliminate manual Linux and systemd configuration. Still, understanding user data/cloud-init remains useful when operating traditional ECS instances or underlying nodes/infrastructure beneath other platforms. Choose based on desired control, cost, complexity, and operational goals.
 
-## 13. Hạ tầng khai báo và kiểm soát phiên bản bootstrap
+## 13. Declarative Infrastructure and Bootstrap Version Control
 
-Khi tạo ECS bằng **Terraform, Alibaba Cloud Resource Orchestration Service (ROS)** hoặc công cụ IaC tương thích, user data nên là template có version được review trong Git. Kế hoạch triển khai:
+When provisioning ECS with **Terraform, Alibaba Cloud Resource Orchestration Service (ROS)**, or compatible IaC tools, user data should be a versioned template reviewed in Git. Rollout plan:
 
-1. Xác định image ID/version, ECS instance type, VPC/vSwitch, SG, disk và RAM role.
-2. Đưa nội dung cloud-config/script vào source có review.
-3. Nếu API/provider yêu cầu Base64, encode **đúng một lần** theo contract của công cụ; đừng double encode.
-4. Không inject secret thô qua template variables hoặc đưa vào plan/log/state không được bảo vệ.
-5. Tạo instance trong môi trường staging/lab, kiểm tra cloud-init + app readiness.
-6. Ghi bootstrap version/image version theo instance tags hoặc inventory.
-7. Triển khai sang production qua cơ chế thay thế instance có kiểm soát nếu cần thay baseline.
-8. Giữ kế hoạch rollback image và artifact; loại bỏ instance cũ khi lưu lượng đã chuyển và không còn phụ thuộc.
+1. Specify Image ID/version, ECS instance type, VPC/vSwitch, SG, disks, and RAM role.
+2. Put cloud-config/script contents into reviewed source control.
+3. If the API/provider expects Base64, encode **exactly once** per the tool's contract; never double-encode.
+4. Do not inject raw secrets via template variables or expose them in unprotected plans/logs/state files.
+5. Provision in staging/lab and verify cloud-init + app readiness.
+6. Record bootstrap version/image version in instance tags or inventory.
+7. Roll out to production via controlled instance replacement when updating baselines.
+8. Keep image and artifact rollback plans; decommission old instances only after traffic shifts and dependencies clear.
 
-**Lưu ý về Terraform:** cách diễn đạt thuộc tính `user_data` hoặc cách mã hóa có thể khác theo provider version. Ví dụ trong một provider có thể nhận plaintext và tự encode, provider khác có thể yêu cầu Base64. Hãy xem schema của **đúng provider Alibaba Cloud** được sử dụng. Không ghép cứng một ví dụ từ nền tảng cloud khác.
+**Terraform note:** how the `user_data` attribute or encoding behaves can differ across provider versions. For example, one provider may accept plaintext and encode internally while another requires Base64. Check the schema of the **exact Alibaba Cloud provider** in use. Do not blindly copy examples from another cloud platform.
 
-### 13.1. User data có được đổi mà không tạo lại instance không?
+### 13.1. Can User Data Be Changed Without Recreating the Instance?
 
-Đây là hành vi phụ thuộc ECS/API/provider/image và tần suất module cloud-init. Với nhiều hệ thống, thay đổi user data trong IaC có thể khiến instance được cập nhật/recreated theo quy tắc provider, nhưng không nên giả định payload mới sẽ chạy trên máy đã boot. Kiểm tra **plan thực tế** và cơ chế cloud-init khi thay đổi, nhất là với instance chứa dữ liệu.
+Behavior depends on ECS/API/provider and cloud-init module frequency. On many platforms, changing user data in IaC may update or recreate the instance per provider rules, and you should not assume the new payload executes on an already-booted machine. Inspect the **actual plan** and cloud-init mechanics before changing, especially on stateful instances.
 
-Các thay đổi baseline nên ưu tiên **immutable rollout** khi có thể: tạo instance mới với image/user data mới, đợi health pass, chuyển traffic ALB, rồi thu hồi instance cũ. Dữ liệu nghiệp vụ nằm ở RDS/OSS, không bị phụ thuộc vào disk tạm của một ECS.
+Baseline changes should favor **immutable rollouts** when possible: create new instances with the updated image/user data, wait for health checks to pass, shift ALB traffic, and terminate old instances. Business data lives in RDS/OSS rather than relying on an ephemeral ECS disk.
 
-## 14. Auto Scaling và bootstrap nhiều instance
+## 14. Auto Scaling and Multi-Instance Bootstrap
 
-Khi ECS Auto Scaling tạo nhiều máy, user data có thể phục vụ việc khởi tạo đồng nhất cho từng instance. Nhưng có các rủi ro:
+When ECS Auto Scaling provisions multiple servers, user data can provide uniform initialization per instance. Risks include:
 
-- **Bootstrap storm:** hàng chục instance cùng tải package/JAR gây quá tải repository hoặc gateway.
-- **Race condition:** nhiều instance cùng chạy migration DB, tạo queue hoặc thao tác schema phá vỡ ứng dụng.
-- **Artifact drift:** script luôn tải `latest.jar` làm các máy trong cùng nhóm chạy bản khác nhau.
-- **Khác biệt thời gian:** instance bật `Running` trước khi JDK/app đã sẵn sàng.
-- **Điểm lỗi chung:** tất cả instance phụ thuộc một file server hoặc NAT route duy nhất khi boot.
-- **Giới hạn chi phí:** số instance, outbound traffic, disk snapshot và log tăng theo số lượng được tạo.
+- **Bootstrap storm:** dozens of instances downloading packages/JARs simultaneously overwhelm repositories or gateways.
+- **Race conditions:** multiple instances running DB migrations, creating queues, or performing destructive schema operations concurrently.
+- **Artifact drift:** scripts always pulling `latest.jar` cause servers in the same group to run different versions.
+- **Timing mismatch:** instances report `Running` before the JDK/app is ready.
+- **Single point of failure:** every instance relies on a single file server or NAT route at boot.
+- **Cost spikes:** instance count, outbound traffic, disk snapshots, and logs grow with scaled instances.
 
-Biện pháp phù hợp:
+Appropriate safeguards:
 
-1. Pin version image, JAR/container image và checksum.
-2. Chạy schema migration **một lần** trong pipeline kiểm soát, không chạy trên mỗi instance bootstrap.
-3. Dùng health check grace period theo thời gian boot thực đo.
-4. Chỉ cho ALB nhận traffic khi readiness đã pass.
-5. Dùng repository/OSS endpoint phù hợp với mạng và giảm tải bằng image đã chuẩn bị.
-6. Đặt timeout/retry có backoff cho tác vụ mạng, không chạy vô hạn.
-7. Ghi metric `time-to-ready` và tỷ lệ lỗi boot; đặt cảnh báo nếu instance mới không healthy.
+1. Pin image versions, JAR/container image versions, and checksums.
+2. Run schema migrations **once** in a controlled pipeline, not inside every instance's bootstrap.
+3. Configure health check grace periods based on measured boot times.
+4. Allow ALB to send traffic only after readiness passes.
+5. Use network-appropriate repositories/OSS endpoints and reduce download load with pre-baked images.
+6. Set bounded timeouts and retries with backoff for network tasks; avoid infinite loops.
+7. Track `time-to-ready` metrics and boot error rates; alert when new instances fail health checks.
 
-Nếu cloud-init bị lỗi trên nhiều instance cùng lúc, xem lại **payload/image/dependency chung** trước khi tăng số lượng máy.
+If cloud-init fails across multiple instances simultaneously, inspect **shared payloads/images/dependencies** before scaling out more machines.
 
-## 15. Hiệu năng, bảo mật và chi phí
+## 15. Performance, Security, and Cost
 
-### 15.1. Đo thời gian từ tạo ECS tới ứng dụng sẵn sàng
+### 15.1. Measuring Time from ECS Creation to Application Readiness
 
-Một thước đo hữu ích:
+A useful breakdown:
 
 ```text
-Tổng thời gian sẵn sàng =
-  thời gian cấp phát ECS
-+ thời gian khởi động OS/cloud-init
-+ thời gian tải/cài package và artifact
-+ thời gian khởi động JVM
-+ thời gian readiness/ALB health
+Total time-to-ready =
+  ECS provisioning time
++ OS/cloud-init boot time
++ package and artifact download/install time
++ JVM startup time
++ readiness/ALB health time
 ```
 
-Nếu ứng dụng cần mở rộng trong vài chục giây nhưng cloud-init phải cài hàng loạt package mỗi lần, kiến trúc sẽ khó đạt mục tiêu dù ECS có thể cấp phát nhanh. Hãy đo từng phần thay vì quy toàn bộ chậm cho JVM hoặc cloud.
+If an application needs to scale within tens of seconds while cloud-init installs numerous packages each time, the architecture will struggle to meet targets even if ECS provisions rapidly. Measure each phase instead of blaming everything on the JVM or the cloud.
 
-### 15.2. Checklist bảo mật trước production
+### 15.2. Pre-Production Security Checklist
 
-- [ ] Image nguồn được tin cậy, có quy trình vá OS/JDK và kiểm tra cloud-init.
-- [ ] User data **không** chứa AccessKey, DB password, private key hoặc token thật.
-- [ ] App chạy bằng user riêng; file/dir/systemd có quyền phù hợp.
-- [ ] RAM role giới hạn quyền OSS/API đúng nhu cầu, metadata access được kiểm soát.
-- [ ] Package/artifact tải từ nguồn tin cậy, version/checksum được pin và kiểm tra.
-- [ ] VPC/SG/NACL chỉ mở cổng cần thiết; SSH/management có nguồn hạn chế.
-- [ ] Secret được cấp bằng dịch vụ/quy trình an toàn, không hiện trong cloud-init logs.
-- [ ] Bootstrap có log, error handling, marker/version và điều kiện sẵn sàng rõ.
-- [ ] Không chạy migration DB phá vỡ dữ liệu từ từng instance khi scale-out.
-- [ ] Có kế hoạch thay thế máy và rollback khi image/user data mới lỗi.
-- [ ] Bảo vệ disk/snapshot/log, retention và audit đúng chính sách tổ chức.
+- [ ] Source image is trusted, with OS/JDK patching and cloud-init verification processes.
+- [ ] User data contains **no** real AccessKeys, DB passwords, private keys, or tokens.
+- [ ] Application runs under a dedicated user; files/directories/systemd units have least-privilege permissions.
+- [ ] RAM role scopes OSS/API permissions strictly to requirements, and metadata access is controlled.
+- [ ] Packages/artifacts are fetched from trusted sources with pinned versions and verified checksums.
+- [ ] VPC/SG/NACL allow only necessary ports; SSH/management access is source-restricted.
+- [ ] Secrets are provisioned via secure services/workflows and never appear in cloud-init logs.
+- [ ] Bootstrap includes logging, error handling, markers/versions, and explicit readiness criteria.
+- [ ] No destructive DB migrations run per instance during scale-out.
+- [ ] Instance replacement and rollback plans exist if a new image/user data fails.
+- [ ] Disks/snapshots/logs, retention, and auditing align with organizational policy.
 
-### 15.3. Các loại chi phí liên quan
+### 15.3. Associated Cost Factors
 
-| Thành phần | Tác động chi phí |
+| Component | Cost Impact |
 | --- | --- |
-| ECS instance và thời gian chờ bootstrap | Máy tính phí trong khi chưa phục vụ request, tùy model billing |
-| System/data disk, snapshot, image | Dung lượng và snapshot có thể tính phí |
-| NAT Gateway, EIP, outbound traffic | Download package/artifact và gọi API ngoài Internet |
-| OSS và request | Lưu/tải artifact, log và dữ liệu ứng dụng |
-| Log/monitoring | Agent, ingest, retention và dashboard |
-| Auto Scaling | Nhiều máy boot đồng thời có thể tạo đỉnh chi phí |
-| Package repository/private artifact server | Băng thông, số request hoặc dịch vụ trung gian |
+| ECS instance and bootstrap wait time | Instance accrues billing while not yet serving traffic, depending on billing model |
+| System/data disks, snapshots, images | Capacity and snapshots may incur fees |
+| NAT Gateway, EIP, outbound traffic | Downloading packages/artifacts and calling external Internet APIs |
+| OSS and requests | Storing/downloading artifacts, logs, and application data |
+| Logs/monitoring | Agents, ingestion, retention, and dashboards |
+| Auto Scaling | Many instances booting simultaneously can create cost spikes |
+| Package repositories/private artifact servers | Bandwidth, request counts, or intermediary services |
 
-Giá, tính phí theo giờ/giây, quota và dữ liệu truyền phụ thuộc Region/sản phẩm/gói. Đặt budget/cảnh báo chi phí trước lab và xóa instance, EIP/NAT, snapshot/volume/endpoint thử nghiệm sau khi hoàn tất nếu không còn cần.
+Pricing, hourly/per-second billing, quotas, and data transfer depend on Region, product, and plan. Set budgets/cost alerts before starting labs and delete test instances, EIPs/NATs, and temporary snapshots/volumes/endpoints when no longer needed.
 
-## 16. Lab: từ tạo ECS tới health endpoint Spring Boot
+## 16. Lab: From Creating ECS to a Spring Boot Health Endpoint
 
-**Mục tiêu:** tạo một ECS bằng user data dạng cloud-config, xác minh cloud-init đã chuẩn bị Java, user `orderapp`, thư mục và systemd unit; sau đó triển khai JAR và kiểm tra health.
+**Objective:** Create an ECS using cloud-config user data, verify cloud-init prepared Java, the `orderapp` user, directories, and the systemd unit; then deploy a JAR and verify health.
 
-### 16.1. Chuẩn bị
+### 16.1. Prerequisites
 
-- Tài khoản Alibaba Cloud lab với quyền RAM được cấp hợp lệ, ngân sách hữu hạn.
-- Region/Zone hỗ trợ ECS image phù hợp; một Linux image có cloud-init.
-- VPC/vSwitch/Security Group có luồng quản trị an toàn và outbound cần thiết cho package repository.
-- JAR Spring Boot đã build trong môi trường development/staging, có actuator `/actuator/health`.
-- Công cụ truy cập ECS được phép; không dựa vào đăng nhập root công khai.
-- Nội dung `#cloud-config` ở mục 6.1 được lưu thành payload trong thao tác tạo instance; không nhúng bí mật.
+- Lab Alibaba Cloud account with valid RAM permissions and a bounded budget.
+- Region/Zone supporting suitable ECS images; a Linux image with cloud-init.
+- VPC/vSwitch/Security Group with secure admin access and required outbound connectivity for package repositories.
+- Built Spring Boot JAR in development/staging with `/actuator/health` enabled.
+- Authorized ECS access tools; do not rely on public root login.
+- The `#cloud-config` payload from Section 6.1 saved for instance creation; no embedded secrets.
 
-**Trước khi cấp phát:** kiểm tra tên package `java-17-openjdk-headless`, vị trí java binary, version cloud-init và cơ chế nhập user data của image/Console/API. Nếu image sử dụng Ubuntu, hãy điều chỉnh tên package và những chi tiết phụ thuộc distro.
+**Before provisioning:** verify the package name `java-17-openjdk-headless`, Java binary location, cloud-init version, and how your image/Console/API accepts user data. If using Ubuntu, adjust package names and distro-specific details.
 
-### 16.2. Quy trình thực hành
+### 16.2. Practice Procedure
 
-1. Tạo ECS trong VPC và chọn image đã kiểm tra. Truyền user data theo đúng chế độ của Console/API.
-2. Đợi máy boot, kiểm tra `cloud-init status` và log `cloud-init-output.log`. Nếu bootstrap lỗi, ghi lại lỗi thay vì tiếp tục deploy như đã thành công.
-3. Xác minh `java -version`, user `orderapp`, thư mục `/opt/order-service`, unit file và marker.
-4. Kiểm tra file `/etc/order-service/runtime.env` chỉ chứa thông tin không nhạy cảm.
-5. Đưa `order-service.jar` tới ECS bằng kênh triển khai an toàn và kiểm tra checksum/artifact version.
-6. Cấp các cấu hình/runtime secret cần thiết theo chính sách của môi trường.
-7. Chạy `systemctl enable --now order-service` và kiểm tra `journalctl -u order-service`.
-8. Gọi `curl http://127.0.0.1:8080/actuator/health` từ instance và thử qua ALB/kênh quản trị được phép.
-9. Reboot instance lab có kiểm soát, xác minh systemd tự khởi động ứng dụng trong khi bootstrap user script không bị thực thi thêm ngoài dự kiến.
-10. Tạo **instance mới** cùng image/user data; so sánh user, Java version, unit và thời gian sẵn sàng.
-11. Ghi lại lỗi/chi phí và dọn dẹp tài nguyên sau khi lưu kết quả cần thiết.
+1. Launch an ECS in the VPC with the verified image. Supply user data in the mode expected by the Console/API.
+2. Wait for boot, inspect `cloud-init status` and `cloud-init-output.log`. If bootstrap fails, record the failure rather than continuing deployment as if it succeeded.
+3. Verify `java -version`, user `orderapp`, `/opt/order-service`, unit file, and marker.
+4. Confirm `/etc/order-service/runtime.env` contains only non-sensitive settings.
+5. Deliver `order-service.jar` to ECS via a secure deployment channel and verify checksum/artifact version.
+6. Provide required runtime configs/secrets per environment policy.
+7. Run `systemctl enable --now order-service` and inspect `journalctl -u order-service`.
+8. Call `curl http://127.0.0.1:8080/actuator/health` from the instance and test via ALB/approved management path.
+9. Perform a controlled reboot of the lab instance; confirm systemd starts the application automatically while the bootstrap user script does not unexpectedly re-execute.
+10. Provision a **new instance** from the same image/user data; compare user, Java version, unit, and time-to-ready.
+11. Record errors/costs and clean up resources after saving needed outputs.
 
-### 16.3. Ma trận kiểm thử
+### 16.3. Test Matrix
 
-| Kiểm thử | Kỳ vọng |
+| Test | Expected Result |
 | --- | --- |
-| Cloud-init đã nhận user data | Log và trạng thái phản ánh bootstrap được xử lý |
-| Java runtime | `java -version` khớp yêu cầu ứng dụng |
-| User không đặc quyền | `orderapp` tồn tại, không phải root và không đăng nhập bằng password |
-| File cấu hình | Runtime env và systemd unit hiện diện đúng quyền |
-| Marker bootstrap | Có sau khi các lệnh bắt buộc thành công |
-| Chưa deploy JAR | Service chưa bị coi là ready chỉ vì ECS Running |
-| Deploy JAR và bật service | `systemctl status` active, health endpoint trả OK |
-| Không có EIP/egress cần thiết | Bootstrap có thể thất bại khi tải package; logs nêu nguyên nhân |
-| Reboot | systemd điều khiển app, cloud-init không tự chạy lại toàn bộ user script theo mặc định |
-| Instance mới cùng template | Cấu hình baseline nhất quán trong giới hạn phiên bản và repo đã pin |
-| Secret exposure | Không có credential thật trong user data/log/artifact |
-| Cleanup | Tài nguyên lab không còn phát sinh chi phí ngoài dự kiến |
+| cloud-init received user data | Logs and status reflect bootstrap was processed |
+| Java runtime | `java -version` matches application requirement |
+| Unprivileged user | `orderapp` exists, is non-root, and has no password login |
+| Configuration files | Runtime env and systemd unit present with proper permissions |
+| Bootstrap marker | Present only after mandatory commands succeed |
+| Before JAR deployment | Service is not treated as ready solely because ECS is Running |
+| Deploy JAR and enable service | `systemctl status` active, health endpoint returns OK |
+| Missing required EIP/egress | Bootstrap may fail downloading packages; logs indicate root cause |
+| Reboot | systemd manages the app; cloud-init does not re-run the entire user script by default |
+| Fresh instance from same template | Consistent baseline configuration within pinned versions and repos |
+| Secret exposure | No real credentials in user data, logs, or artifacts |
+| Cleanup | Lab resources no longer incur unexpected charges |
 
-### 16.4. Bài tập lỗi có kiểm soát
+### 16.4. Controlled Fault-Injection Exercises
 
-Chỉ làm trên **instance lab**:
+Perform only on **lab instances**:
 
-- Thay package thành tên không tồn tại, quan sát lỗi package manager/cloud-init. Sửa template và tạo máy lab mới.
-- Cắt egress outbound cho repository, phân biệt lỗi DNS/mạng với lỗi syntax cloud-config.
-- Đưa vào cloud-config một lỗi indentation, dùng schema/log để nhận diện.
-- Triển khai JAR không tương thích JDK, quan sát `UnsupportedClassVersionError` và sửa runtime/artifact.
-- Giữ JAR đúng nhưng cấu hình RDS sai, so sánh app readiness với cloud-init success.
-- Reboot sau khi bootstrap xong, quan sát cái gì được systemd khởi chạy và cái gì chỉ chạy once-per-instance.
+- Change a package name to a non-existent package; observe package manager/cloud-init errors. Fix the template and launch a new lab machine.
+- Cut outbound egress to the repository; distinguish DNS/network errors from cloud-config syntax errors.
+- Introduce an indentation error into cloud-config; identify it using schema/logs.
+- Deploy a JAR built for an incompatible JDK; observe `UnsupportedClassVersionError` and fix runtime/artifact.
+- Keep the valid JAR but misconfigure RDS settings; compare app readiness with cloud-init success.
+- Reboot after bootstrap completes; observe what systemd starts versus what runs once-per-instance.
 
-Mỗi lỗi cần ghi: **triệu chứng → log chứng minh → nguyên nhân → cách sửa → lần xác minh sau**. Không cần tạo test tự động chỉ để xác nhận YAML chứa đúng chuỗi ban đầu; giá trị của bài kiểm tra nằm ở hành vi thực của ECS/JVM/OS.
+For each fault, document: **symptom → log evidence → root cause → fix → post-fix verification**. There is no need to write automated tests merely asserting YAML contains an initial string; the test's value lies in real ECS/JVM/OS behavior.
 
-## 17. Câu hỏi tự kiểm tra và hướng mở rộng
+## 17. Self-Assessment Questions and Further Extension
 
-1. User data là gì và cloud-init làm vai trò gì trong ECS?
-2. Vì sao ECS `Running` không chứng minh Spring Boot đã ready?
-3. Điểm khác nhau giữa payload `#!/bin/bash` và `#cloud-config`?
-4. `runcmd` chạy ở giai đoạn nào, và vì sao không nên mặc định nó chạy lại mỗi lần reboot?
-5. Nếu bootstrap cần tải Java package mà ECS không có Internet egress, bước nào thất bại? Cách cấp đường mạng an toàn?
-6. Vì sao không được đặt AccessKey/DB password trong user data, dù payload chỉ được dùng lúc tạo máy?
-7. Khi dùng RAM role cho ECS, role giải quyết quyền gì? Còn database password và SQL authorization thuộc lớp nào?
-8. Vì sao tạo custom image từ một máy đã chạy cloud-init cần quản lý state của cloud-init?
-9. Tại sao pipeline phát hành JAR nên tách khỏi bootstrap máy chủ trong ứng dụng có nhiều bản release?
-10. Auto Scaling tạo 20 ECS cùng lúc có thể khiến package repository hoặc RDS chịu tác động gì?
-11. Nếu cloud-init báo done nhưng systemd service crash, phải kiểm tra log nào và quy trình phân loại ra sao?
-12. Khi thay `user_data` bằng Terraform/provider, điều gì cần xác minh về update/recreate và việc chạy lại script?
-13. Tại sao marker file không đủ để kết luận service thực sự healthy?
-14. Để rút ngắn time-to-ready, khi nào nên chuyển từ user data dài sang custom image?
-15. Những khoản chi phí phát sinh nào có thể tồn tại dù instance chỉ phục vụ cho lab?
+1. What is user data and what role does cloud-init play in ECS?
+2. Why does ECS `Running` not prove Spring Boot is ready?
+3. What is the difference between a `#!/bin/bash` payload and `#cloud-config`?
+4. Which stage does `runcmd` execute in, and why shouldn't you assume it re-runs on every reboot?
+5. If bootstrap needs to install Java packages but the ECS lacks Internet egress, which step fails? How do you provide a safe network path?
+6. Why must AccessKeys/DB passwords never be placed in user data, even if the payload is only used at creation time?
+7. When using a RAM role on ECS, what permissions does the role govern? Which layer governs database passwords and SQL authorization?
+8. Why does creating a custom image from a machine that ran cloud-init require managing cloud-init state?
+9. Why should the JAR delivery pipeline be separated from server bootstrap in frequently released applications?
+10. What impact can Auto Scaling launching 20 ECS instances simultaneously have on package repositories or RDS?
+11. If cloud-init reports `done` but the systemd service crashes, which logs should you inspect and how do you classify the failure?
+12. When changing `user_data` via Terraform/provider, what must you verify regarding update/recreate behavior and script re-execution?
+13. Why is a marker file insufficient to conclude a service is truly healthy?
+14. To shorten time-to-ready, when should you move from long user data scripts to a custom image?
+15. Which charges can still exist even when an instance is only used for a lab?
 
-**Bài tập mở rộng:** thiết kế một pipeline `IaC → ECS + RAM role → cloud-init baseline → lấy artifact phiên bản cụ thể → systemd → ALB health check` cho ứng dụng Java. Đề xuất cơ chế rollback khi bootstrap lỗi, artifact lỗi và DB chưa sẵn sàng. Ghi rõ thành phần nào có quyền thay VPC/ECS, thành phần nào chỉ có quyền tải OSS, và cách chứng minh credential không nằm trong user data.
+**Extension exercise:** design an `IaC → ECS + RAM role → cloud-init baseline → fetch versioned artifact → systemd → ALB health check` pipeline for a Java application. Propose rollback mechanisms for bootstrap failure, faulty artifacts, and unavailable DBs. Specify which component holds permissions to modify VPC/ECS, which holds only OSS download permissions, and how to verify no credentials exist in user data.
 
-## 18. Tài liệu chính thức cần đối chiếu khi triển khai
+## 18. Official Documentation to Cross-Check During Implementation
 
-Ưu tiên kiểm tra hướng dẫn chính thức theo image, Region và phiên bản:
+Prioritize checking official documentation for your exact image, Region, and version:
 
-- **Alibaba Cloud ECS — Use instance user data:** định dạng payload, yêu cầu Base64, kích thước, thao tác tại Console/API và hỗ trợ từng hệ điều hành.
-- **Alibaba Cloud ECS — Linux instance initialization/cloud-init:** cách image nhận user data, datasource, cloud-init version, module/stage và trạng thái chạy.
-- **Alibaba Cloud ECS — Instance metadata / RAM roles:** cách nhận temporary credentials, bảo vệ metadata service, giới hạn truy cập.
-- **Alibaba Cloud VPC / Security Groups / NAT Gateway:** mạng outbound cho package, OSS endpoint và kết nối private RDS.
-- **Alibaba Cloud ECS Images / Custom Images / Auto Scaling:** image baseline, state cloud-init khi chụp image, quy trình thay instance và health checking.
-- **Alibaba Cloud Cloud Assistant / monitoring/logging:** công cụ chạy lệnh quản trị, giám sát bootstrap và thu thập log.
-- **Spring Boot / systemd / Java runtime:** endpoint health, runtime configuration, memory, shutdown và cách chạy JAR ổn định.
-- **Alibaba Cloud Terraform provider hoặc ROS:** schema hiện hành của user data và cách tài nguyên thay đổi khi cập nhật template.
+- **Alibaba Cloud ECS — Use instance user data:** payload formats, Base64 requirements, size limits, Console/API usage, and per-OS support.
+- **Alibaba Cloud ECS — Linux instance initialization/cloud-init:** how images ingest user data, datasources, cloud-init versions, modules/stages, and runtime status.
+- **Alibaba Cloud ECS — Instance metadata / RAM roles:** obtaining temporary credentials, protecting the metadata service, and restricting access.
+- **Alibaba Cloud VPC / Security Groups / NAT Gateway:** outbound networking for packages, OSS endpoints, and private RDS connectivity.
+- **Alibaba Cloud ECS Images / Custom Images / Auto Scaling:** baseline images, cloud-init state during image capture, instance replacement workflows, and health checks.
+- **Alibaba Cloud Cloud Assistant / monitoring/logging:** running administrative commands, monitoring bootstrap, and collecting logs.
+- **Spring Boot / systemd / Java runtime:** health endpoints, runtime configuration, memory, graceful shutdown, and reliable JAR execution.
+- **Alibaba Cloud Terraform provider or ROS:** current `user_data` schema and how resources behave when templates are updated.
 
-**Nguyên tắc cần nhớ:** Hãy coi **ECS user data** là chỉ dẫn đầu vào, **cloud-init** là bộ thực thi bên trong máy, **image** là baseline có version, còn **health check** là bằng chứng ứng dụng đã phục vụ được. Kết hợp các thành phần này với RAM role, mạng an toàn, artifact bất biến và CI/CD sẽ giúp triển khai Java/Spring Boot có thể lặp lại, mở rộng và kiểm soát được.
+**Core principle:** Treat **ECS user data** as input instructions, **cloud-init** as the in-guest executor, **images** as versioned baselines, and **health checks** as proof the application can serve requests. Combining these with RAM roles, secure networking, immutable artifacts, and CI/CD makes Java/Spring Boot deployments repeatable, scalable, and controllable.

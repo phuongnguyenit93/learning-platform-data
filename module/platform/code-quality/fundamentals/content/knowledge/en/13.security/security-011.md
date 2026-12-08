@@ -1,173 +1,173 @@
-# Kết hợp rà soát thiết kế, phân tích và kiểm thử theo mô hình đe dọa
+# Combining Design Review, Analysis, and Threat-Model-Driven Testing
 
-Một chức năng tải báo cáo có thể vượt qua tất cả unit test về đường dẫn thành công, dùng truy vấn SQL an toàn và không chứa mật khẩu trong mã nguồn nhưng vẫn làm lộ báo cáo của khách hàng khác. Chỉ cần người dùng thay một mã báo cáo trong yêu cầu, hệ thống có thể trả về tài liệu không thuộc quyền của họ nếu **kiểm tra quyền trên từng tài nguyên** bị bỏ sót.
+A report-download feature may pass every happy-path unit test, use injection-safe SQL queries, and contain zero hardcoded passwords yet still expose another customer's reports. Simply swapping a report ID in the request can let a user retrieve documents they do not own if **per-resource authorization checks** are omitted.
 
-Vấn đề không được giải quyết bằng cách “chạy thêm thật nhiều test” một cách ngẫu nhiên. Nhóm phải biết **tài sản nào cần bảo vệ, ai có thể tác động lên đầu vào, ranh giới tin cậy nằm ở đâu và điều gì có thể xảy ra khi một giả định bị phá vỡ**. Từ đó mới chọn đúng điểm rà soát thiết kế, loại phân tích và bài kiểm thử.
+This problem is not solved by "running way more random tests." Teams must know **which assets need protection, who can influence inputs, where trust boundaries lie, and what happens when an assumption breaks**. Only then can they choose the right design reviews, analyses, and tests.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, mục tiêu là hiểu những thuộc tính quyết định mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Ở chương **Bảo mật**, bài này tập trung vào cách phối hợp **mô hình đe dọa (threat modeling)**, **rà soát thiết kế (design review)**, **phân tích mã và phụ thuộc (analysis)** cùng **kiểm thử bảo mật (security testing)** để tạo bằng chứng có ý nghĩa về hành vi bảo vệ hệ thống.
+In the **CODE_QUALITY_FUNDAMENTALS** module, the goal is understanding what makes source code **reliable, understandable, and maintainable**. In the **Security** chapter, this lesson focuses on coordinating **threat modeling**, **design review**, **code and dependency analysis**, and **security testing** to produce meaningful evidence of protective behavior.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định tài sản, chủ thể, luồng dữ liệu, điểm vào, giả định và **ranh giới tin cậy** của một chức năng.
-- Viết kịch bản đe dọa cụ thể dựa trên khả năng của tác nhân, thay vì chỉ ghi chung chung “có rủi ro bảo mật”.
-- Sử dụng STRIDE như **bộ gợi ý câu hỏi** và ưu tiên xử lý theo tác động, khả năng xảy ra cùng điều kiện hệ thống thực tế.
-- Phân biệt những lỗi có thể được phát hiện qua **design review**, **SAST**, **SCA**, **kiểm thử động**, **kiểm thử quyền truy cập** và quan sát khi vận hành.
-- Liên kết **đe dọa → biện pháp kiểm soát → bằng chứng kiểm chứng → rủi ro còn lại**, để không nhầm “test xanh” với “hệ thống đã an toàn”.
+- Identify assets, principals, data flows, entry points, assumptions, and **trust boundaries** of a feature.
+- Write concrete threat scenarios grounded in actor capabilities rather than vague notes like "security risk exists."
+- Use STRIDE as a **question-prompting checklist** and prioritize fixes by impact, likelihood, and real system conditions.
+- Distinguish flaws caught by **design review**, **SAST**, **SCA**, **dynamic testing**, **authorization testing**, and operational observability.
+- Link **threats → controls → verification evidence → residual risks**, so "green tests" are never confused with "proven secure."
 
-## 1. Vì sao cần mô hình đe dọa trước khi chọn công cụ?
+## 1. Why Threat-Model Before Choosing Tools?
 
-Độ an toàn không chỉ là việc mã có ít lỗi cú pháp hay tránh một số mẫu hàm nguy hiểm. Bảo mật là thuộc tính của **hệ thống đang thực thi trong bối cảnh cụ thể**: ai được phép xem dữ liệu, ai có thể sửa dữ liệu, hệ thống nào được tin cậy, những ràng buộc nào phải đúng và hậu quả khi chúng bị vi phạm.
+Security is not merely having few syntax bugs or avoiding a handful of risky functions. Security is a property of a **running system in a concrete context**: who may read data, who may alter data, which components are trusted, what constraints must hold, and what happens when they fail.
 
-Ví dụ, công cụ phân tích tĩnh có thể phát hiện nguy cơ ghép chuỗi vào SQL, nhưng nó khó tự suy ra rằng người dùng A **không được tải báo cáo do người dùng B sở hữu**, nếu luật sở hữu này chưa được biểu diễn trong mã và chưa có kiểm thử phù hợp.
+For example, static analysis can warn about SQL string concatenation, yet struggles to deduce on its own that user A **must not download reports owned by user B**, if that ownership rule is never expressed in code or verified by tests.
 
-Ngược lại, một test xác nhận người A không tải được báo cáo B vẫn chưa chứng minh không tồn tại lỗ hổng ở các đường khác, như endpoint tải hàng loạt, bản xem trước, URL tải tạm thời hoặc tác vụ nền.
+Conversely, a single test confirming user A cannot download user B's report still does not prove other paths are safe—such as bulk-export endpoints, previews, temporary download URLs, or background jobs.
 
-Một **mô hình đe dọa** có ích nên trả lời:
+A useful **threat model** answers:
 
-1. **Đang bảo vệ điều gì?** Dữ liệu cá nhân, thông tin thanh toán, bí mật hệ thống, tính đúng đắn của nghiệp vụ, khả năng phục vụ.
-2. **Ai tác động được vào đâu?** Người dùng đã đăng nhập, người dùng chưa đăng nhập, hệ thống đối tác, người vận hành, tác vụ tự động.
-3. **Dữ liệu đi qua những thành phần và ranh giới nào?** Thiết bị khách, API, service, database, object storage, queue.
-4. **Điều gì có thể bị lợi dụng hoặc sai lệch?** Giả mạo danh tính, vượt quyền, làm lộ dữ liệu, thay đổi nội dung, gây cạn tài nguyên.
-5. **Biện pháp nào dự định ngăn chặn, phát hiện hoặc giảm tác hại?** Kiểm tra danh tính/quyền, ràng buộc dữ liệu, giới hạn tài nguyên, ghi nhận sự kiện, phân vùng.
-6. **Làm sao chứng minh biện pháp có hiệu quả trong những tình huống quan trọng?** Review, phân tích, test ở ranh giới thích hợp, thử lỗi và giám sát.
+1. **What are we protecting?** Personal data, payment info, system secrets, business correctness, availability.
+2. **Who can affect what?** Logged-in users, unauthenticated users, partner systems, operators, automated tasks.
+3. **Through which components and boundaries does data flow?** Client devices, APIs, services, databases, object storage, queues.
+4. **What could go wrong or be abused?** Identity spoofing, privilege escalation, data disclosure, tampering, resource exhaustion.
+5. **Which controls prevent, detect, or limit harm?** Authn/authz checks, data constraints, resource bounds, event logging, isolation.
+6. **How do we prove controls work in key scenarios?** Reviews, analyses, boundary tests, fault injection, and monitoring.
 
-Mục đích không phải dự đoán toàn bộ hành vi của mọi tác nhân trong mọi thời điểm, mà là **đưa các giả định bảo mật quan trọng ra ánh sáng** để thiết kế và kiểm chứng có định hướng.
+The goal is not predicting every actor's behavior at all times, but **bringing critical security assumptions into the open** so design and verification become targeted.
 
-## 2. Phân biệt tài sản, luồng dữ liệu và ranh giới tin cậy
+## 2. Identifying Assets, Data Flows, and Trust Boundaries
 
-Giả sử hệ thống có API giả định:
+Suppose a system exposes a hypothetical API:
 
 ~~~http
 GET /api/reports/{reportId}/download
 Authorization: Bearer <access-token>
 ~~~
 
-Nghiệp vụ đã xác nhận: một người dùng chỉ được tải báo cáo thuộc quyền của mình; báo cáo không tồn tại hoặc không được phép xem đều không được trả dữ liệu. Báo cáo được lưu ở object storage, còn thông tin sở hữu được quản lý trong cơ sở dữ liệu.
+Business rules state: a user may only download reports they own; missing or unauthorized reports must never return content. Reports reside in object storage, while ownership metadata lives in a database.
 
-Đây là một tình huống minh họa cho bài học, **không phải một giao thức sản phẩm đang được triển khai**.
+This is an illustrative teaching scenario, **not a deployed production protocol**.
 
-### Luồng dữ liệu rút gọn
+### Simplified Data Flow
 
 ~~~text
- [Trình duyệt / ứng dụng khách]
+ [Browser / client app]
        |
-       | reportId (không tin cậy), access token
+       | reportId (untrusted), access token
        v
  +--------------------------+
- | API / lớp xác thực       |
- | Xác minh danh tính       |
+ | API / auth layer         |
+ | Verify identity          |
  +--------------------------+
-       | principal đã được xác thực
-       | reportId do người gọi chọn
+       | authenticated principal
+       | caller-chosen reportId
        v
  +--------------------------+
  | ReportService            |
- | Kiểm tra quyền theo      |
- | chủ sở hữu tài nguyên    |
+ | Enforce resource-owner   |
+ | permission check         |
  +--------------------------+
        |                      |
        v                      v
- [Database metadata]    [Object storage]
-  ownerId, storageKey     nội dung báo cáo
+ [Metadata database]    [Object storage]
+  ownerId, storageKey     report contents
        |                      |
        +-----------+----------+
                    |
                    v
-             Kết quả tải
+             Download result
 ~~~
 
-**Ranh giới tin cậy (trust boundary)** là nơi dữ liệu hoặc quyền được diễn giải khác đi. Ví dụ:
+**Trust boundaries** are where data or authority gets interpreted differently. For example:
 
-- `reportId` đến từ URL do người gọi kiểm soát: **không được tin rằng người gửi có quyền với mã đó**.
-- Access token là đầu vào do client gửi: chỉ sau khi được xác minh theo cơ chế xác thực, hệ thống mới tạo được **principal đáng tin cậy** cho request.
-- Một service nội bộ vẫn phải kiểm tra **quyền theo tài nguyên**, không được suy ra “đã qua lớp API thì tất cả mã báo cáo đều hợp lệ”.
-- Object storage có thể sử dụng thông tin định vị nội bộ; không được dùng một khóa lưu trữ do client đưa vào mà không có ràng buộc quyền phù hợp.
+- `reportId` from the URL is caller-controlled: **never trust that the sender owns that ID**.
+- The access token arrives from the client: only after verification by the auth mechanism does the system establish a **trusted principal** for the request.
+- Even an internal service must check **resource-level permissions**, rather than assuming "passing the API layer means all report IDs are authorized."
+- Object storage uses internal location keys; never let a client supply an unrestricted storage key without proper permission binding.
 
-### Những tài sản và thuộc tính cần bảo vệ
+### Assets and Properties to Protect
 
-| Tài sản / hoạt động | Thuộc tính cần bảo vệ | Ví dụ vi phạm |
+| Asset / Activity | Property to Protect | Example Violation |
 | --- | --- | --- |
-| Nội dung báo cáo | **Bí mật (confidentiality)** | Người A tải được báo cáo của B |
-| Thông tin sở hữu báo cáo | **Toàn vẹn (integrity)** | Người dùng thường tự đổi chủ sở hữu |
-| Danh tính người yêu cầu | **Tính xác thực (authenticity)** | API nhận `userId` từ query và coi đó là chủ thể đã đăng nhập |
-| Sự kiện tải tài liệu | **Khả năng truy vết (accountability)** | Không xác định được thao tác nào dẫn tới truy cập bất thường |
-| Dịch vụ tải báo cáo | **Khả dụng (availability)** | Nhiều yêu cầu tải quá lớn khiến dịch vụ cạn tài nguyên |
+| Report content | **Confidentiality** | User A downloads user B's report |
+| Report ownership metadata | **Integrity** | Regular user alters ownership to themselves |
+| Requester identity | **Authenticity** | API accepts `userId` from query string and treats it as logged-in user |
+| Document download events | **Accountability** | Cannot trace which actions led to anomalous access |
+| Report download service | **Availability** | Repeated or oversized downloads exhaust system resources |
 
-Xác định tài sản giúp nhóm biết **hậu quả của một lỗi**. Thứ tự ưu tiên của hệ thống báo cáo tài chính có thể khác với ứng dụng chia sẻ tài liệu công khai; không có danh sách rủi ro phù hợp cho mọi sản phẩm.
+Identifying assets clarifies **the cost of a failure**. A financial reporting system's priorities differ from a public document-sharing app; no single risk list fits every product.
 
-## 3. Dùng STRIDE để khơi gợi kịch bản
+## 3. Using STRIDE to Elicit Scenarios
 
-**STRIDE** là một phương pháp phân nhóm đe dọa. Nó hữu ích như một **checklist đặt câu hỏi**, không phải bộ chứng nhận bảo mật hay máy tự động tìm ra tất cả lỗ hổng.
+**STRIDE** is a threat categorization method. It works well as a **checklist for asking questions**, not a security certification or automated bug finder.
 
-| Nhóm STRIDE | Câu hỏi trong API tải báo cáo | Ví dụ kiểm soát cần xem xét |
+| STRIDE Category | Question for Report Download API | Example Control to Consider |
 | --- | --- | --- |
-| **S — Spoofing** (giả mạo danh tính) | Có thể dùng danh tính người khác để gửi yêu cầu không? | Xác minh token, quản lý phiên, chỉ lấy principal từ nguồn đã xác thực |
-| **T — Tampering** (can thiệp dữ liệu) | Có thể sửa `reportId` hoặc khóa lưu trữ để đổi tài nguyên được tải không? | Kiểm tra quyền theo tài nguyên, không tin tham số client, bảo vệ metadata |
-| **R — Repudiation** (phủ nhận thao tác) | Có truy vết được yêu cầu nhạy cảm và quyết định cho phép/từ chối không? | Audit log đủ ngữ cảnh và bảo vệ log khỏi sửa trái phép |
-| **I — Information disclosure** (lộ thông tin) | Có thể tải hoặc suy ra dữ liệu của người khác không? | Kiểm soát quyền từng đối tượng, hạn chế dữ liệu trả về, thông điệp lỗi không tiết lộ dư thừa |
-| **D — Denial of service** (từ chối dịch vụ) | Có thể yêu cầu tải lặp lại hoặc kích thước quá lớn làm cạn tài nguyên không? | Giới hạn tải, timeout, kiểm soát số kết nối, giới hạn tài nguyên |
-| **E — Elevation of privilege** (leo thang đặc quyền) | Có thể vượt từ người dùng thường lên quyền quản trị hoặc vượt tenant không? | Kiểm tra quyền ở server, giới hạn đặc quyền và phạm vi dữ liệu |
+| **S — Spoofing** | Can someone send requests using another user's identity? | Token verification, session management, deriving principal solely from verified auth |
+| **T — Tampering** | Can someone alter `reportId` or storage keys to swap downloaded files? | Resource-scoped permission checks, distrusting client parameters, protecting metadata |
+| **R — Repudiation** | Are sensitive requests and allow/deny decisions traceable? | Contextual audit logs protected against unauthorized edits |
+| **I — Information disclosure** | Can someone download or infer another user's data? | Per-object access control, minimal returned fields, non-leaking error messages |
+| **D — Denial of service** | Can repeated or huge download requests exhaust resources? | Load limits, timeouts, connection caps, resource bounds |
+| **E — Elevation of privilege** | Can a regular user gain admin rights or cross tenants? | Server-side authorization, least privilege, scoped data queries |
 
-Một đe dọa có thể liên quan nhiều nhóm STRIDE. Ví dụ **truy cập trực tiếp một tài nguyên không thuộc quyền** (thường được gọi là BOLA/IDOR trong ngữ cảnh API) vừa là vấn đề **kiểm soát quyền**, vừa có thể dẫn đến **lộ thông tin**. Không cần cố gán mỗi lỗi vào đúng một nhãn.
+One threat often spans multiple STRIDE categories. For instance, **direct access to an unowned resource** (often called BOLA/IDOR in APIs) is both an **access-control** issue and an **information disclosure** path. There is no need to force each flaw into a single rigid label.
 
-### Viết kịch bản đe dọa có thể kiểm tra
+### Writing Testable Threat Scenarios
 
-Một mô tả mơ hồ:
+A vague description:
 
-> “Có nguy cơ lộ dữ liệu.”
+> "Risk of data leak."
 
-Một kịch bản cụ thể hơn:
+A concrete scenario:
 
-> **Tác nhân:** Người dùng A đã đăng nhập, không có quyền xem báo cáo B. **Điểm vào:** `GET /api/reports/{reportId}/download`. **Khả năng kiểm soát:** A có thể thay `reportId` trong đường dẫn. **Điều kiện gây lỗi:** Service truy xuất báo cáo theo ID mà không ràng buộc với principal. **Tác động:** Trả bytes của báo cáo B cho A. **Biện pháp kỳ vọng:** Truy vấn báo cáo phải ràng buộc ID với chủ sở hữu được xác thực; không đọc nội dung khi không có quyền.
+> **Actor:** Logged-in user A lacking permission on report B. **Entry point:** `GET /api/reports/{reportId}/download`. **Control:** A can change `reportId` in the path. **Failure condition:** Service fetches the report by ID without binding to the principal. **Impact:** Returns report B's bytes to A. **Expected control:** Report lookup must constrain ID to the authenticated owner; never read content without permission.
 
-Kịch bản này đủ cụ thể để viết **tiêu chí review**, **mã phòng vệ** và **bài kiểm thử phủ định**: thử truy cập báo cáo B với principal A và xác minh hệ thống không trả dữ liệu.
+This scenario is concrete enough to drive **review criteria**, **defensive code**, and **negative tests**: attempt accessing report B as principal A and verify no content is returned.
 
-## 4. Đánh giá rủi ro để biết cần kiểm chứng điều gì trước
+## 4. Assessing Risk to Know What to Verify First
 
-Không phải mọi kịch bản đều có cùng mức ưu tiên. Trước khi xếp hạng, cần xác nhận **giả định và phạm vi**. Một phương pháp thực tế là đánh giá theo:
+Not all scenarios share equal priority. Before ranking, confirm **assumptions and scope**. A practical evaluation weighs:
 
-- **Tác động:** Mức thiệt hại nếu xảy ra, ví dụ dữ liệu nhạy cảm bị lộ, quyền bị chiếm, nghiệp vụ ngừng hoạt động.
-- **Khả năng xảy ra / khả năng khai thác:** Điều kiện tiếp cận bề mặt tấn công, độ khó và biện pháp đang tồn tại.
-- **Mức phơi lộ:** API công khai hay nội bộ, số người có thể truy cập, dữ liệu nào có mặt.
-- **Khả năng phát hiện và khôi phục:** Có giám sát, thu hồi quyền, giới hạn tác động, rollback hay không.
+- **Impact:** harm if realized, e.g., sensitive data exposed, privileges hijacked, business halted.
+- **Likelihood / exploitability:** attack-surface reachability, difficulty, and active mitigations.
+- **Exposure:** public-facing vs. internal API, accessible user base, data present.
+- **Detection and recovery:** monitoring, revocation, blast-radius limits, rollbacks.
 
-Ví dụ ưu tiên **minh họa**, không phải kết quả đánh giá chính thức:
+**Illustrative** priority table (not a formal risk assessment):
 
-| Kịch bản | Điều kiện giả định | Ưu tiên tương đối |
+| Scenario | Assumed Conditions | Relative Priority |
 | --- | --- | --- |
-| Người dùng thường tải dữ liệu nhạy cảm của người khác | Endpoint Internet-facing, dữ liệu riêng tư | **Cao** |
-| Một request tải dữ liệu rất lớn làm cạn bộ nhớ | Chưa giới hạn kích thước/đồng thời | **Cao hoặc trung bình**, tùy quy mô/tác động |
-| Log thiếu mã tương quan | Đã có các cơ chế giám sát khác | **Trung bình hoặc thấp**, tùy yêu cầu truy vết |
-| Thông điệp lỗi tiết lộ tên lớp nội bộ | Không chứa thông tin nhạy cảm khác | **Cần đánh giá**, không mặc định tương đương lộ dữ liệu người dùng |
+| Regular user downloads others' sensitive reports | Internet-facing endpoint, private data | **High** |
+| Single huge download exhausts memory | No size/concurrency caps yet | **High or medium**, depending on scale/impact |
+| Logs missing correlation IDs | Other monitoring already exists | **Medium or low**, depending on traceability needs |
+| Error message exposes internal class name | Contains no other sensitive data | **Needs assessment**, not automatically equivalent to user data leak |
 
-Điều quan trọng không phải gắn nhãn “cao” cho thật nhiều dòng, mà là ghi được **lý do lựa chọn**, người chịu trách nhiệm và bằng chứng cần có trước khi chấp nhận rủi ro còn lại.
+What matters is not labeling everything "high," but documenting **reasoning, accountable owners, and required evidence** before accepting residual risk.
 
-## 5. Rà soát thiết kế: kiểm tra những quyết định mà công cụ khó hiểu
+## 5. Design Review: Checking Decisions Tools Struggle to Understand
 
-**Design review** xem xét cách các thành phần phối hợp, ai có quyền quyết định và ranh giới nào bảo vệ tài sản. Trong ví dụ API tải báo cáo, những câu hỏi quan trọng gồm:
+**Design review** examines how components collaborate, who holds authority, and which boundaries protect assets. In the report-download API example, essential questions include:
 
-1. `principalId` được tạo từ quá trình xác thực đáng tin cậy hay lấy từ tham số request?
-2. Mọi đường lấy báo cáo (tải, xem trước, xuất hàng loạt, gửi qua email) có dùng cùng một quy tắc sở hữu không?
-3. Repository có buộc điều kiện **ID + owner/tenant** không, hay tải đối tượng trước rồi hy vọng nơi gọi kiểm tra?
-4. Khóa object storage do database đáng tin cậy cung cấp hay do client tự chọn?
-5. Có đường nào trực tiếp lấy tệp bằng URL mà bỏ qua service kiểm tra quyền không?
-6. Khi quyền bị thay đổi giữa lúc kiểm tra và lúc đọc, hợp đồng nhất quán được xử lý thế nào?
-7. Có giới hạn kích thước, thời gian, số kết nối, số lần tải và cách xử lý thất bại không?
-8. Log có đủ thông tin điều tra mà không ghi token hay nội dung riêng tư không?
+1. Is `principalId` produced by trusted authentication or taken from request parameters?
+2. Do all report-retrieval paths (download, preview, batch export, email delivery) enforce the same ownership rule?
+3. Does the repository enforce **ID + owner/tenant**, or load the object first and hope callers check?
+4. Do object storage keys come from a trusted database or client selection?
+5. Does any direct URL fetch files while bypassing the permission-checking service?
+6. If permissions change between check and read, how is the consistency contract handled?
+7. Are limits set on size, duration, connections, download counts, and failure handling?
+8. Do logs preserve enough investigation context without recording tokens or private content?
 
-Những câu hỏi này phát hiện **thiếu ràng buộc nghiệp vụ** mà một công cụ chỉ nhìn mẫu cú pháp có thể không kết luận được.
+These questions catch **missing business constraints** that syntax-scanning tools often cannot infer.
 
-### Một lựa chọn thiết kế giúp quyền hiển thị trong hợp đồng
+### A Design Choice That Makes Permissions Visible in the Contract
 
-Thay vì một repository cung cấp:
+Instead of a repository exposing only:
 
 ~~~java
 Optional<ReportMetadata> findById(ReportId id);
 ~~~
 
-có thể thiết kế một truy vấn dành cho thao tác cần quyền sở hữu:
+design a query tailored to ownership-required operations:
 
 ~~~java
 Optional<ReportMetadata> findOwnedById(
@@ -176,11 +176,11 @@ Optional<ReportMetadata> findOwnedById(
 );
 ~~~
 
-Ý nghĩa của phương thức thứ hai là **chỉ trả kết quả nếu báo cáo thuộc chủ thể đã được xác thực**. Tên và hợp đồng làm rõ ý định ngay tại vị trí gọi. Tuy nhiên, **đặt tên đúng không bảo đảm implementation đúng**. Adapter thật vẫn phải dùng điều kiện sở hữu/tenant đúng trong truy vấn và được kiểm chứng bằng integration test với nhiều chủ thể.
+The second method's contract means **return a result only if the report belongs to the authenticated principal**. Both name and signature clarify intent right at the call site. Still, **naming it well does not guarantee the implementation is right**. The real adapter must enforce owner/tenant filters in the query and be verified by multi-user integration tests.
 
-## 6. Ví dụ Java: đưa kiểm tra quyền vào đường tải báo cáo
+## 6. Java Example: Enforcing Permission Checks in the Report Download Path
 
-Giả sử hệ thống có các kiểu dữ liệu và giao diện sau, viết bằng Java 17. Các khai báo `public` cần được đặt trong tệp Java tương ứng khi triển khai thực tế.
+Suppose the system defines the following types and interfaces in Java 17. In a real project, place `public` declarations in their matching `.java` files.
 
 ~~~java
 public record UserId(String value) {
@@ -235,7 +235,7 @@ public interface ReportStorage {
 }
 ~~~
 
-Service chỉ đọc nội dung sau khi repository trả về metadata thuộc quyền:
+The service reads file bytes only after the repository returns authorized metadata:
 
 ~~~java
 import java.util.Objects;
@@ -268,22 +268,22 @@ final class ReportNotFoundException extends RuntimeException {
 }
 ~~~
 
-### Các giả định bảo mật bắt buộc hiểu rõ
+### Security Assumptions That Must Be Understood
 
-- `principalId` **phải do lớp xác thực tạo ra sau khi xác minh danh tính**, không lấy trực tiếp từ `?userId=...` hoặc JSON do client gửi. Ở ví dụ này, `ReportService` tin vào lời gọi từ adapter đáng tin cậy; bản thân kiểu `UserId` không chứng minh danh tính.
-- `findOwnedById` phải **thực sự ràng buộc tài nguyên với người dùng/tenant được phép xem**. Nếu adapter trả metadata bất kỳ chỉ theo `reportId`, service vẫn có thể làm lộ dữ liệu.
-- `storageKey` phải được lấy từ metadata đã qua kiểm tra quyền, không nhận một khóa tùy ý từ request. Object storage cũng cần có quyền truy cập giới hạn phù hợp.
-- `ReportNotFoundException` có thể được ánh xạ ra HTTP `404` cho cả “không tồn tại” và “không thuộc quyền” để tránh tiết lộ quá mức. Tuy vậy, chỉ dùng cùng mã trạng thái **không bảo đảm** mọi kênh phụ như độ trễ hoặc log đều không tiết lộ sự tồn tại.
-- Đọc toàn bộ tệp vào `byte[]` chỉ phù hợp khi có **giới hạn kích thước phù hợp**. Với báo cáo lớn, cần cân nhắc streaming, kiểm soát timeout và hạn mức tài nguyên; đây là trách nhiệm bảo vệ khả dụng không được thể hiện đầy đủ trong ví dụ.
-- Nếu quyền sở hữu có thể thay đổi đồng thời với thao tác tải, cần xác định **mốc hiệu lực của quyền**, transaction hoặc thiết kế bảo đảm nhất quán phù hợp. Một lần kiểm tra trước khi đọc chưa tự giải quyết mọi tình huống thu hồi quyền.
+- `principalId` **must be created by the authentication layer after verifying identity**, never taken straight from `?userId=...` or client JSON. Here `ReportService` trusts calls from a trusted adapter; the `UserId` type itself proves nothing about authentication.
+- `findOwnedById` must **genuinely constrain the resource to authorized users/tenants**. If the adapter returns arbitrary metadata by `reportId` alone, the service will still leak data.
+- `storageKey` must come from permission-checked metadata, never an arbitrary request key. Object storage itself also needs properly scoped access rights.
+- `ReportNotFoundException` may map to HTTP `404` for both "missing" and "unauthorized" to limit information disclosure. Even so, sharing a status code **does not guarantee** side channels like timing or logs won't reveal existence.
+- Reading an entire file into `byte[]` suits only **suitably bounded sizes**. Larger reports require streaming, timeouts, and resource quotas—availability protections not fully shown in this snippet.
+- If ownership can change concurrently with downloads, define **permission validity points**, transactions, or consistency mechanisms. A single check prior to reading does not solve every revocation scenario on its own.
 
-Ví dụ này chủ yếu chứng minh **đường quyết định quyền** và cách biểu diễn phụ thuộc. Nó không phải một server hoàn chỉnh, cũng không thay thế các cơ chế xác thực, TLS, quản lý phiên, cấu hình storage hoặc quy tắc multi-tenant thực tế.
+This example mainly demonstrates **the permission-decision path** and dependency boundaries. It is not a full server, nor does it replace real authentication, TLS, session management, storage hardening, or multi-tenant rules.
 
-## 7. Kiểm thử theo đe dọa, không chỉ theo đường thành công
+## 7. Testing Driven by Threats, Not Only Happy Paths
 
-Với kịch bản người A cố tải báo cáo của B, bài kiểm thử cần xác minh **không chỉ exception**, mà còn **không có thao tác đọc nội dung từ storage**.
+For the threat where user A tries downloading B's report, tests should verify **not just the exception**, but also **zero content reads from storage**.
 
-Một bộ test tối giản có thể dùng repository in-memory thực thi hợp đồng sở hữu và storage ghi nhận số lần đọc:
+A minimal test suite can use an in-memory repository enforcing the ownership contract and a storage stub counting reads:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -370,165 +370,165 @@ class ReportServiceTest {
 }
 ~~~
 
-Các test này chứng minh **cách service xử lý kết quả trả về từ hợp đồng `ReportRepository`**, gồm đường thành công và đường không có quyền. Nhưng chúng **chưa chứng minh repository thật tuân thủ hợp đồng**: fake trong test đã tự lọc quyền, còn adapter database có thể vô tình thiếu điều kiện `ownerId`.
+These tests prove **how the service handles outcomes from `ReportRepository`'s contract**, covering both authorized and unauthorized paths. Yet they **do not prove the real repository honors the contract**: the test fake implements ownership filtering itself, whereas a real database adapter could accidentally omit `ownerId`.
 
-Vì vậy cần thêm **integration test** chạy qua adapter thật với ít nhất hai người dùng và nhiều bản ghi thuộc các chủ sở hữu khác nhau. Cần kiểm tra cả điều kiện tenant nếu hệ thống đa tenant. Test qua HTTP phải xác minh principal thực sự xuất phát từ token/phiên đã được xác thực, không phải từ `userId` do người gọi cung cấp.
+Therefore, add **integration tests** running through the real adapter with at least two users and multiple records owned by different principals. Also test tenant isolation if multi-tenant. HTTP-level tests must verify principals derive from verified tokens/sessions, never from caller-supplied `userId` parameters.
 
-### Từ kịch bản sang trường hợp kiểm thử
+### From Scenarios to Test Cases
 
-| Mã | Điều kiện đầu vào | Hành vi kỳ vọng | Ranh giới nên kiểm tra |
+| ID | Input Condition | Expected Behavior | Boundaries to Test |
 | --- | --- | --- | --- |
-| AUTH-01 | Không có danh tính hợp lệ | Không truy cập nội dung; lỗi xác thực đúng hợp đồng | HTTP/authentication integration |
-| AUTH-02 | B sở hữu báo cáo B | Tải được đúng báo cáo B | Service + storage integration |
-| AUTH-03 | A yêu cầu mã báo cáo của B | Không trả nội dung; không đọc nội dung trái quyền | Service, repository, HTTP |
-| AUTH-04 | Báo cáo không tồn tại | Không trả nội dung; thông tin lỗi không tiết lộ dư thừa | Service + HTTP |
-| AUTH-05 | Client tự truyền `userId=B` khi đang đăng nhập A | Không được dùng tham số đó để đổi principal | HTTP/authentication integration |
-| AUTH-06 | Người dùng yêu cầu nhiều báo cáo đồng thời | Không vượt giới hạn tài nguyên đã cam kết | Load/abuse tests + quan sát |
-| AUTH-07 | Quyền bị thu hồi trong lúc xử lý | Hành vi theo chính sách hiệu lực quyền đã xác nhận | Integration/concurrency tests |
+| AUTH-01 | No valid identity | No content accessed; auth error per contract | HTTP/authentication integration |
+| AUTH-02 | B owns report B | Successfully downloads report B | Service + storage integration |
+| AUTH-03 | A requests B's report ID | No content returned; no unauthorized storage read | Service, repository, HTTP |
+| AUTH-04 | Report does not exist | No content returned; error reveals no excess info | Service + HTTP |
+| AUTH-05 | Client sends `userId=B` while logged in as A | Parameter ignored for principal resolution | HTTP/authentication integration |
+| AUTH-06 | User requests many concurrent downloads | Stays within committed resource bounds | Controlled load/abuse tests + observability |
+| AUTH-07 | Permission revoked mid-processing | Matches confirmed permission-validity policy | Integration/concurrency tests |
 
-Điểm quan trọng là test phải xuất phát từ **mô hình đe dọa và hợp đồng bảo vệ**, không chỉ từ từng nhánh `if` được thấy trong mã.
+Tests must stem from **threat models and protective contracts**, not solely from branches seen inside code.
 
-## 8. Phối hợp các hình thức phân tích và kiểm thử
+## 8. Coordinating Analysis and Testing Techniques
 
-Không có một công cụ nào nhìn thấy đủ mọi khía cạnh. Chúng bổ sung cho nhau nếu được đặt đúng câu hỏi.
+No single tool sees every dimension. Together they complement one another when asked the right questions.
 
-| Hoạt động | Điểm mạnh | Giới hạn tiêu biểu | Cách dùng trong ví dụ |
+| Activity | Strengths | Typical Limitations | Role in Example |
 | --- | --- | --- | --- |
-| **Rà soát thiết kế** | Phát hiện thiếu ranh giới quyền, luồng dữ liệu và giả định sai | Phụ thuộc chất lượng mô hình và kiến thức người review | Kiểm tra mọi đường tải đều ràng buộc principal–report |
-| **Code review có định hướng bảo mật** | Xem cách quy tắc được thực thi ở đoạn mã cụ thể | Khó bao phủ mọi tổ hợp khi hệ thống lớn | Review adapter `findOwnedById` và nơi tạo principal |
-| **SAST** (phân tích tĩnh mã nguồn) | Tìm một số mẫu nguy hiểm, luồng dữ liệu và API dễ dùng sai | Có false positive/false negative; không tự hiểu mọi luật sở hữu | Tìm nguồn đầu vào không tin cậy đi đến truy vấn/đọc tệp |
-| **SCA** (phân tích thành phần/phụ thuộc) | Nhận diện thư viện, phiên bản và rủi ro đã biết trong chuỗi cung ứng | Không chứng minh ứng dụng không có bug logic; mức ảnh hưởng cần đánh giá | Xem dependency auth, parser, HTTP client |
-| **Unit test theo yêu cầu bảo mật** | Nhanh, tái hiện tốt các điều kiện được mô hình hóa | Fake không bảo đảm adapter thật hoạt động đúng | A không đọc được báo cáo B qua service |
-| **Integration/contract test** | Kiểm tra kết nối thật giữa các tầng và hợp đồng adapter | Tốn chi phí thiết lập, phụ thuộc môi trường | Truy vấn database phải lọc đúng owner/tenant |
-| **Dynamic security testing / DAST** | Quan sát hành vi của ứng dụng đang chạy từ phía giao diện | Có thể không thấy logic bên trong, cần môi trường và dữ liệu phù hợp | Kiểm tra authn/authz và phản hồi HTTP thực |
-| **Fuzzing / property-based testing** | Khám phá trường hợp biên, dữ liệu bất thường, tương tác khó dự đoán | Cần oracle/bất biến rõ; không thay thế chính sách quyền | Tạo ID không hợp lệ, kiểm tra không làm lộ dữ liệu/treo |
-| **Kiểm thử thủ công chuyên sâu** | Khảo sát luồng nhiều bước và giả định phức tạp | Chất lượng phụ thuộc phạm vi, kỹ năng, thời điểm | Đánh giá thay đổi quyền, luồng download khác nhau |
-| **Giám sát khi vận hành** | Phát hiện bất thường sau triển khai và hỗ trợ điều tra | Mang tính quan sát sau thực tế, không thay thế phòng ngừa | Tăng đột biến yêu cầu bị từ chối, tải lớn bất thường |
+| **Design review** | Spots missing permission boundaries, flawed flows, bad assumptions | Depends on model quality and reviewer expertise | Confirm every download path binds principal–report |
+| **Security-focused code review** | Inspects concrete rule enforcement in code | Hard to cover all combinations in large systems | Review `findOwnedById` adapter and principal construction |
+| **SAST** (Static Application Security Testing) | Finds dangerous patterns, data flows, risky API calls | Has false positives/negatives; misses business ownership rules | Trace untrusted inputs reaching queries/file reads |
+| **SCA** (Software Composition Analysis) | Identifies libraries, versions, known supply-chain risks | Does not catch logic bugs; requires impact evaluation | Inspect auth, parser, and HTTP client dependencies |
+| **Security-driven unit tests** | Fast, reproducible checks on modeled conditions | Fakes do not prove real adapters behave right | Verify A cannot read B's report through service |
+| **Integration/contract tests** | Verifies real wiring across layers and adapter contracts | Higher setup cost, environment-dependent | Confirm DB query filters by owner/tenant |
+| **Dynamic security testing / DAST** | Observes running app behavior from external interfaces | Lacks internal visibility; needs seeded states | Verify authn/authz and actual HTTP responses |
+| **Fuzzing / property-based testing** | Discovers edge cases, malformed inputs, unexpected interactions | Needs clear oracles/invariants; does not replace policies | Generate invalid IDs, verify no leaks or hangs |
+| **Focused manual testing** | Explores multi-step flows and subtle assumptions | Depends on scope, skill, and point in time | Probe permission revocation, alternate download paths |
+| **Operational monitoring** | Detects runtime anomalies and aids investigation | Post-facto observation, not prevention | Watch spikes in denied requests or abnormal download volume |
 
-### Điểm cần nhớ về SAST và SCA
+### Key Reminders on SAST and SCA
 
-SAST có thể cảnh báo cách xây SQL bằng chuỗi hoặc đường dẫn tệp từ input, nhưng một dòng `repository.findById(id)` **không thể tự chứng minh** đó là truy cập trái quyền nếu công cụ không biết chính sách chủ sở hữu. Cần kiểm tra kịch bản nghiệp vụ bằng review và test.
+SAST can flag SQL string concatenation or input-derived file paths, yet a `repository.findById(id)` call **cannot prove unauthorized access** if the tool has no knowledge of ownership rules. Business scenarios still need review and testing.
 
-SCA phát hiện dependency có cảnh báo bảo mật hoặc không còn được hỗ trợ trong các nguồn dữ liệu có sẵn, nhưng kết quả cần được **đánh giá mức ảnh hưởng đối với cấu hình và đường chạy thật**. Một dependency không có cảnh báo tại thời điểm quét không có nghĩa không có lỗi bảo mật.
+SCA flags dependencies with security advisories or discontinued support in available databases, yet findings need **impact evaluation against real configs and execution paths**. Zero alerts at scan time does not prove a dependency is bug-free.
 
-Tương tự, DAST có thể tìm nhiều vấn đề tại giao diện đang chạy, nhưng kết quả “không phát hiện” chỉ áp dụng cho **phạm vi và tình huống đã thử**, không phải chứng nhận toàn hệ thống.
+Likewise, DAST finds real issues against running interfaces, yet "no issues found" applies only to **tested scope and cases**, never certifying the whole system.
 
-## 9. Ma trận truy vết: từ đe dọa đến bằng chứng
+## 9. Traceability Matrix: From Threats to Evidence
 
-Để tránh triển khai biện pháp mà không kiểm chứng, có thể quản lý bằng một bảng đơn giản:
+To prevent deploying controls without verifying them, track them in a simple matrix:
 
-| ID đe dọa | Kịch bản | Biện pháp dự kiến | Bằng chứng cần có | Rủi ro cần theo dõi |
+| Threat ID | Scenario | Planned Control | Required Evidence | Risks to Monitor |
 | --- | --- | --- | --- | --- |
-| TH-01 | Client giả principal của người khác | Principal lấy từ xác thực đã kiểm tra | Review adapter + HTTP test với userId giả | Lỗi cấu hình xác thực, token bị sử dụng sai |
-| TH-02 | A tải báo cáo B | Truy vấn có điều kiện quyền theo owner/tenant | Unit test, repository integration, HTTP test nhiều chủ thể | Đường tải khác bỏ qua kiểm tra |
-| TH-03 | Client thao túng khóa storage | Khóa nội bộ chỉ lấy từ metadata đã cho phép | Review data flow + negative tests | URL tải trực tiếp hoặc quyền storage quá rộng |
-| TH-04 | Ghi log lộ token/dữ liệu riêng tư | Logging giới hạn và che thông tin nhạy cảm | Review log + kiểm thử log giả lập | Đường lỗi chưa bao phủ |
-| TH-05 | Yêu cầu tải lớn/lặp nhiều lần | Giới hạn kích thước, tải đồng thời, timeout | Load/abuse tests có giới hạn an toàn | Mẫu tải khác với thực tế, phụ thuộc hạ tầng |
-| TH-06 | Quyền thu hồi trong lúc tải | Chính sách mốc quyền rõ và ràng buộc nhất quán | Review transaction + concurrency test | Chênh lệch giữa DB, cache và storage |
+| TH-01 | Client spoofs another principal | Principal derived from verified auth | Adapter review + HTTP test with spoofed `userId` | Auth misconfiguration, token misuse |
+| TH-02 | A downloads B's report | Query filters by owner/tenant | Unit test, repository integration, multi-user HTTP test | Alternate download path bypassing checks |
+| TH-03 | Client manipulates storage key | Internal keys taken strictly from authorized metadata | Data-flow review + negative tests | Direct storage URLs or overly broad storage rights |
+| TH-04 | Logs leak tokens/private data | Restricted logging and sensitive-data scrubbing | Log review + tests with fake canary data | Uncovered error paths |
+| TH-05 | Large/repeated download requests | Size caps, concurrency caps, timeouts | Safe bounded load/abuse tests | Real traffic patterns differing, infra limits |
+| TH-06 | Permissions revoked during download | Clear validity point and consistency constraints | Transaction review + concurrency tests | Drift between DB, cache, and storage |
 
-**Ma trận truy vết không cần chỉ gồm test tự động.** Một quyết định thiết kế được xác nhận, cấu hình bảo vệ đã kiểm tra, quy trình phát hành dependency và quan sát khi vận hành cũng là bằng chứng. Tuy nhiên, bằng chứng phải ghi rõ **phạm vi**, **người xác minh**, **kết quả** và **thời điểm**. Một ô “đã kiểm tra” thiếu thông tin gần như không giúp điều tra về sau.
+**A traceability matrix need not list only automated tests.** Confirmed design decisions, verified protective configs, dependency release controls, and runtime monitoring are also evidence. However, evidence records must include **scope, verifier, outcome, and date**. A bare "checked" cell helps almost nobody in later audits.
 
-### Bằng chứng dương và bằng chứng âm
+### Positive and Negative Evidence
 
-Đối với chức năng tải báo cáo:
+For report downloads:
 
-- **Bằng chứng dương:** chủ sở hữu hợp lệ tải được báo cáo đúng.
-- **Bằng chứng âm:** người không có quyền **không tải được**, và không có thao tác đọc nội dung trái quyền.
-- **Bằng chứng tương tác:** kiểm tra principal, repository, HTTP adapter và storage hoạt động nhất quán theo hợp đồng.
-- **Bằng chứng khôi phục/khả dụng:** khi backend lỗi hoặc quá tải, hệ thống không tự chuyển sang bỏ kiểm tra quyền, và báo lỗi theo chính sách.
+- **Positive evidence:** legitimate owner successfully downloads the right report.
+- **Negative evidence:** unauthorized user **cannot download**, and zero unauthorized content reads occur.
+- **Integration evidence:** principal resolution, repository, HTTP adapter, and storage interact consistently per contract.
+- **Resilience/availability evidence:** when backends fail or overload, the system never falls back to skipping permission checks and fails per policy.
 
-Một test dương đạt không tự chứng minh test âm. Trong bảo mật, **điều hệ thống phải từ chối** thường quan trọng ngang với điều hệ thống được phép làm.
+Passing positive tests does not prove negative invariants. In security, **what the system must refuse** is often as critical as what it allows.
 
-## 10. Rà soát thay đổi và bảo vệ chống hồi quy
+## 10. Reviewing Changes and Preventing Regressions
 
-Mô hình đe dọa không nên chỉ được viết một lần lúc khởi tạo dự án. Những thay đổi sau có thể tạo **đường truy cập mới** hoặc làm sai giả định trước đây:
+Threat models should not be written once at project kickoff and forgotten. Changes like these can open **new access paths** or invalidate prior assumptions:
 
-| Thay đổi | Câu hỏi mô hình đe dọa cần cập nhật |
+| Change | Threat-Model Question to Revisit |
 | --- | --- |
-| Thêm endpoint xuất nhiều báo cáo | Có kiểm tra quyền cho **từng** báo cáo được xuất không? |
-| Thêm cache metadata | Cache có phân biệt người dùng/tenant và xử lý thu hồi quyền đúng không? |
-| Đổi storage sang URL tải tạm thời | Ai được cấp URL, giới hạn thời gian/quyền và khả năng chia sẻ lại là gì? |
-| Thêm xử lý bất đồng bộ/queue | Worker có giữ đúng principal hoặc ngữ cảnh ủy quyền đã được xác nhận không? |
-| Thêm tài khoản quản trị hỗ trợ khách hàng | Có giới hạn đặc quyền, lý do truy cập và audit không? |
-| Đổi cơ chế đăng nhập | Principal và quyền được truyền qua các ranh giới theo cách nào? |
-| Đổi ORM, framework hoặc dependency | Giả định về truy vấn, lọc tenant, serialization và quyền mặc định có thay đổi không? |
+| Adding a bulk-report export endpoint | Are permissions verified for **each** exported report? |
+| Adding metadata caching | Does cache separate users/tenants and invalidate properly on revocation? |
+| Switching storage to presigned temporary URLs | Who receives URLs, what are time/scope bounds, and can they be reshared? |
+| Adding async workers/queues | Do workers carry verified principals or authorized context properly? |
+| Adding customer-support admin accounts | Are privileges bounded, access reasons required, and actions audited? |
+| Changing login mechanisms | How are principals and permissions propagated across boundaries? |
+| Changing ORMs, frameworks, or dependencies | Have query, tenant filtering, serialization, or default permissions shifted? |
 
-Với thay đổi nhỏ chỉ chỉnh giao diện, có thể rà soát phần liên quan. Với thay đổi ảnh hưởng luồng xác thực, phân quyền hoặc dữ liệu nhạy cảm, cần xem lại mô hình đe dọa rộng hơn và bổ sung test ở những ranh giới mới.
+Small UI-only tweaks may need only local review. Changes affecting authentication, authorization, or sensitive data require revisiting the broader threat model and adding tests at newly introduced boundaries.
 
-**Chạy lại các security tests sau mỗi lần refactor** giúp bảo vệ quy tắc đã được kiểm tra, nhưng không đủ để phát hiện mối đe dọa mới nếu phạm vi hoặc kiến trúc thay đổi. Vì vậy mô hình đe dọa phải sống cùng mã và quá trình phát hành.
+**Re-running security tests on every refactor** protects previously tested invariants, yet cannot catch brand-new threats introduced by architectural or scope changes. Keep threat models living alongside code and releases.
 
-## 11. Quy trình nhóm phát triển có thể áp dụng
+## 11. Practical Workflow for Development Teams
 
-Một vòng làm việc thực tế không cần quá nhiều biểu mẫu, nhưng phải có trình tự và đầu ra rõ:
+A practical loop needs little bureaucracy, just clear sequence and outputs:
 
-**Bước 1 — Chọn phạm vi và tài sản.** Xác định chức năng, dữ liệu nhạy cảm, người dùng liên quan và những yêu cầu bảo mật đã được xác nhận. Tránh mô hình hóa “cả hệ thống” khi không có phạm vi đủ rõ.
+**Step 1 — Pick scope and assets.** Identify the feature, sensitive data, involved users, and confirmed security requirements. Avoid modeling "the entire company" without bounded scope.
 
-**Bước 2 — Vẽ luồng và ranh giới tin cậy.** Ghi dữ liệu đi từ đâu tới đâu, nơi xác thực và phân quyền, nguồn cấu hình, storage, queue và hệ thống bên ngoài. Đánh dấu dữ liệu do người gọi kiểm soát.
+**Step 2 — Map flows and trust boundaries.** Trace where data travels, where authn/authz happen, config sources, storage, queues, and external systems. Mark caller-controlled inputs.
 
-**Bước 3 — Liệt kê kịch bản theo đe dọa.** Dùng STRIDE để đặt câu hỏi, sau đó viết kịch bản với tác nhân, điểm vào, khả năng kiểm soát, điều kiện gây lỗi và tác động. Tránh chỉ ghi tên loại tấn công.
+**Step 3 — List threat-driven scenarios.** Use STRIDE to ask questions, then write scenarios detailing actor, entry point, control, failure condition, and impact—not just attack buzzwords.
 
-**Bước 4 — Ưu tiên theo rủi ro.** Đánh giá tác động và điều kiện khai thác trong bối cảnh thực, xác định chủ sở hữu và lựa chọn cách xử lý: giảm thiểu, thay đổi thiết kế, tránh rủi ro hoặc chấp nhận có lý do.
+**Step 4 — Prioritize by risk.** Weigh impact and exploitability in real context, assign owners, and choose responses: mitigate, redesign, avoid, or justify acceptance.
 
-**Bước 5 — Rà soát thiết kế trước khi viết test.** Xác định biện pháp ở đúng ranh giới và kiểm tra **mọi đường đi** có thể chạm tài sản. Thiết kế API khó bị dùng sai: principal đáng tin cậy, quyền theo tài nguyên, hạn chế tác dụng phụ.
+**Step 5 — Review design before writing tests.** Place controls at the right boundaries and verify **every path** reaching the asset. Design hard-to-misuse APIs: trusted principals, resource-scoped lookups, bounded side effects.
 
-**Bước 6 — Chọn kỹ thuật kiểm chứng.** Dùng code review/SAST để xem luồng dữ liệu và mẫu sử dụng nguy hiểm; SCA cho dependency; unit test cho logic; integration/contract test cho adapter; dynamic test cho hành vi thực; kiểm thử tải/race khi mô hình đe dọa yêu cầu.
+**Step 6 — Select verification techniques.** Use code review/SAST for data flows and risky patterns; SCA for dependencies; unit tests for logic; integration/contract tests for adapters; dynamic tests for live behavior; load/race tests when threatened.
 
-**Bước 7 — Lưu bằng chứng và rủi ro còn lại.** Ghi rõ điều kiện kiểm thử, kết quả, giới hạn công cụ, ngoại lệ và người chấp nhận quyết định. Không nên chỉ lưu ảnh chụp bảng màu xanh.
+**Step 7 — Record evidence and residual risk.** Document test conditions, outcomes, tool limits, exceptions, and risk acceptors—not just screenshots of green dashboards.
 
-**Bước 8 — Theo dõi sau triển khai và cập nhật khi thay đổi.** Quan sát hành vi bất thường, xem xét cảnh báo phụ thuộc, cập nhật kịch bản khi xuất hiện đường tải, quyền hoặc thành phần mới.
+**Step 8 — Monitor post-deploy and update on change.** Watch anomalies, track dependency advisories, and refresh scenarios when new routes, permissions, or components appear.
 
-Một vòng kiểm chứng có giá trị khi nhóm có thể trả lời câu hỏi: **“Đe dọa quan trọng nào được kiểm soát bằng cơ chế nào, và chúng ta có bằng chứng gì rằng cơ chế đó hoạt động đúng trong những trường hợp đã xét?”**
+A verification cycle pays off when the team can answer: **"Which key threats are mitigated by which controls, and what evidence proves those controls hold in the examined cases?"**
 
-## 12. Những ngộ nhận thường gặp
+## 12. Common Misconceptions
 
-| Ngộ nhận | Vì sao chưa đúng | Hướng tiếp cận tốt hơn |
+| Misconception | Why Inaccurate | Better Approach |
 | --- | --- | --- |
-| “Có đăng nhập rồi thì API an toàn.” | Đăng nhập chứng minh danh tính, không tự chứng minh quyền trên từng tài nguyên | Kiểm tra authorization theo object và hành động |
-| “SAST xanh nghĩa là không có lỗ hổng.” | Công cụ không nhìn thấy mọi luật nghiệp vụ và có giới hạn phân tích | Kết hợp design review, test theo threat scenario |
-| “Nhiều test nghĩa là bảo mật cao.” | Test có thể bỏ qua những điều hệ thống **phải từ chối** | Truy vết các đe dọa và kiểm thử đường âm |
-| “Unit test với fake đã chứng minh database lọc quyền.” | Fake có thể đúng nhưng truy vấn thật sai | Integration test với dữ liệu nhiều người/tenant |
-| “Đã trả 404 thì chắc chắn không tiết lộ gì.” | Có thể còn khác biệt ở dữ liệu trả về, thời gian, log hoặc endpoint khác | Review toàn bộ kênh quan sát phù hợp |
-| “Đã kiểm tra quyền một lần thì không cần nữa.” | Quyền và trạng thái có thể thay đổi giữa các bước | Xác định mốc hiệu lực và kiểm tra ở ranh giới nhất quán |
-| “Không có cảnh báo thư viện thì dependency an toàn.” | Cảnh báo có thể chưa tồn tại hoặc không bao phủ bug logic | Quản lý phiên bản, review và đánh giá mức ảnh hưởng |
-| “Threat model xong thì không cần cập nhật.” | Endpoint, data flow và tác nhân thay đổi theo sản phẩm | Xem lại mô hình cùng mỗi thay đổi có ý nghĩa |
+| "Adding login makes the API secure." | Login proves identity, not per-resource permissions | Enforce object- and action-level authorization |
+| "Green SAST means zero vulnerabilities." | Tools miss business rules and have analysis limits | Pair design review with threat-scenario tests |
+| "Lots of tests means high security." | Tests may omit what the system **must refuse** | Trace threats and test negative paths |
+| "Unit tests with fakes prove DB permission filtering." | Fakes may pass while real queries omit filters | Multi-user/tenant database integration tests |
+| "Returning 404 guarantees zero information leaks." | Differences may remain in bodies, timing, logs, or sibling endpoints | Review all relevant observable channels |
+| "Checking permissions once is enough forever." | Permissions and state can change mid-flow | Define validity points and enforce at consistent boundaries |
+| "No library CVEs means dependencies are safe." | Advisories may not exist yet or cover logic flaws | Manage versions, review code, and assess blast radius |
+| "Threat models never need updates." | Endpoints, data flows, and actors evolve with the product | Revisit the model with every meaningful change |
 
-## 13. Bài tập tình huống
+## 13. Case Study Exercise
 
-Đội phát triển bổ sung tính năng **gửi báo cáo qua email**:
+A team adds an **email report** feature:
 
 ~~~text
 POST /api/reports/{reportId}/email
 Body: { "recipientEmail": "..." }
 ~~~
 
-Người gọi đã đăng nhập. Hệ thống lấy báo cáo từ object storage và gửi tệp đính kèm tới địa chỉ email được cung cấp.
+The caller is logged in. The system fetches the report from object storage and emails it as an attachment to the provided address.
 
-Giả sử chính sách đã xác nhận: **chỉ chủ sở hữu báo cáo mới được yêu cầu gửi**, và người sở hữu được phép gửi tới địa chỉ mà họ nhập (không có yêu cầu giới hạn trong danh bạ). Hệ thống phải ghi nhận yêu cầu gửi có thể truy vết, không để gửi trùng ngoài ý muốn khi retry.
+Assume confirmed policy: **only the report owner may request delivery**, and owners may send to any email address they enter (no address-book restriction required). The system must keep delivery requests traceable and avoid duplicate sends on retries.
 
-**Câu hỏi A.** Chỉ ra ít nhất bốn đe dọa cần thêm vào mô hình so với API tải báo cáo cũ.
+**Question A.** Name at least four threats to add to the model beyond the original download API.
 
-**Câu hỏi B.** Với mỗi đe dọa, đề xuất một biện pháp kiểm soát và một bằng chứng phù hợp. Không chỉ ghi “thêm unit test”.
+**Question B.** For each threat, propose one control and one matching piece of evidence. Do not merely write "add unit test."
 
-**Câu hỏi C.** Vì sao test thành công khi chủ sở hữu gửi một báo cáo tới email của mình **không đủ** chứng minh tính bảo mật của tính năng?
+**Question C.** Why is a passing test where an owner sends a report to their own email **insufficient** to prove the feature is secure?
 
-### Gợi ý đáp án
+### Solution Hints
 
-**A.** Có thể xét: người A gửi báo cáo của B; địa chỉ email bị sửa hoặc bị dùng để phát tán nội dung nhạy cảm ngoài ý muốn; lỗi queue/retry làm gửi trùng; dữ liệu đính kèm bị ghi vào log; số lượng hoặc kích thước email gây cạn tài nguyên; tác vụ nền gửi khi quyền đã bị thu hồi nếu chính sách yêu cầu kiểm tra lại.
+**A.** Consider: user A sends B's report; recipient email modified or abused to distribute sensitive content unintendedly; queue/retry glitches causing duplicate sends; attachment contents or emails leaked into logs; excessive email counts/sizes exhausting resources; background job sending after permissions were revoked if policy requires re-checking.
 
-**B.** Ví dụ ma trận:
+**B.** Example matrix:
 
-| Đe dọa | Kiểm soát | Bằng chứng |
+| Threat | Control | Evidence |
 | --- | --- | --- |
-| A gửi báo cáo của B | Kiểm tra quyền theo reportId + principal trước khi tạo tác vụ | HTTP integration test giữa hai người dùng; queue không nhận tác vụ trái quyền |
-| Gửi trùng khi retry | Idempotency key và cơ chế ghi nhận trạng thái phù hợp | Integration test mô phỏng cùng request được nhận lại |
-| Nội dung hoặc token lọt vào log | Quy tắc logging chỉ giữ metadata cần thiết | Review mã + kiểm thử log với dữ liệu giả |
-| Cạn tài nguyên | Giới hạn tệp, số lượt gửi và hàng đợi | Test tải an toàn trong môi trường cô lập, quan sát metric |
-| Quyền thay đổi trong khi tác vụ chờ | Quy định rõ thời điểm có hiệu lực của ủy quyền | Review luồng queue + test thay đổi quyền trước lúc worker gửi |
+| A sends B's report | Check `reportId` + `principal` before enqueueing job | Multi-user HTTP integration test; queue receives no unauthorized job |
+| Duplicate sends on retry | Idempotency keys and consistent state tracking | Integration test replaying identical requests |
+| Contents or tokens logged | Logging rules keeping only needed metadata | Code review + log tests with fake canary data |
+| Resource exhaustion | Limits on file size, send counts, and queues | Safe bounded load test in isolation observing metrics |
+| Permissions change while queued | Explicit policy on authorization validity time | Queue flow review + test revoking access before worker sends |
 
-**C.** Đường thành công chỉ chứng minh chủ sở hữu có thể yêu cầu gửi trong một điều kiện. Cần kiểm tra **đường bị từ chối, đường lỗi, sự kiện gửi trùng, môi trường thực và những ranh giới mới**. Khi gửi qua email, ranh giới tin cậy được mở rộng tới người nhận và nhà cung cấp gửi thư; cần xem xét dữ liệu có thể rời hệ thống theo chính sách đã xác nhận.
+**C.** The happy path only shows an owner can request delivery under one condition. Teams must verify **denied paths, error paths, duplicate-send prevention, real environments, and newly introduced boundaries**. Emailing extends the trust boundary to recipients and mail providers; ensure data leaves the system only under confirmed policy.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Bảo mật cần sự phối hợp giữa thiết kế, phân tích và kiểm thử có định hướng theo đe dọa.** Mô hình đe dọa xác định **tài sản, tác nhân, ranh giới và tình huống sai có thể xảy ra**; rà soát thiết kế kiểm tra **biện pháp bảo vệ nằm đúng chỗ**; phân tích giúp phát hiện một số mẫu lỗi và rủi ro phụ thuộc; kiểm thử xác minh **hành vi được cho phép và bị từ chối** trong những điều kiện có ý nghĩa.
+**Security requires coordinating threat-guided design, analysis, and testing.** Threat modeling identifies **assets, actors, boundaries, and failure scenarios**; design review checks **controls sit at the right places**; analysis flags dangerous patterns and supply-chain risks; testing verifies **allowed and denied behaviors** under meaningful conditions.
 
-Không có một con số coverage, công cụ quét hay danh sách test xanh nào tự chứng minh hệ thống hoàn toàn an toàn. Bằng chứng có giá trị nhất là sự liên kết rõ ràng **đe dọa → biện pháp kiểm soát → kiểm chứng → rủi ro còn lại**, được duy trì khi mã nguồn, kiến trúc và yêu cầu nghiệp vụ thay đổi.
+No single coverage metric, scanner report, or green test suite proves total security. The strongest evidence is a clear chain linking **threat → control → verification → residual risk**, maintained as code, architecture, and business requirements evolve.

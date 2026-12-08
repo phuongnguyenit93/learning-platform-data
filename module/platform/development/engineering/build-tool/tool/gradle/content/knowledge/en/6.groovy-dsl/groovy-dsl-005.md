@@ -1,21 +1,21 @@
-# Groovy DSL: Truy cập thuộc tính, gọi phương thức và các dạng cú pháp rút gọn
+# Groovy DSL: Property Access, Method Calls, and Shorthand Syntax Forms
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi đọc **build.gradle** hay **settings.gradle**, ta thường gặp **version = '1.0'**, **id 'java'**, **implementation 'g:m:v'** và **repositories { mavenCentral() }**. Những câu này kết hợp cú pháp của **ngôn ngữ Groovy** với các phương thức, thuộc tính và quy ước do **Gradle API** cung cấp. Hiểu được sự kết hợp đó sẽ giúp bạn đọc script, đoán đúng đối tượng đang được cấu hình và xử lý lỗi nhanh hơn.
+When reading **build.gradle** or **settings.gradle**, you often encounter **version = '1.0'**, **id 'java'**, **implementation 'g:m:v'**, and **repositories { mavenCentral() }**. These statements combine **Groovy language** syntax with methods, properties, and conventions provided by **the Gradle API**. Understanding that combination helps you read scripts, identify the object being configured, and troubleshoot errors faster.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **truy cập property**, **gọi phương thức** và **truy cập field**.
-2. Hiểu quan hệ giữa **obj.name**, **getName()**, **setName(...)** và **obj.name = ...**.
-3. Đọc đúng **Map**, **named arguments**, **closure** và các block cấu hình Gradle.
-4. Dùng hợp lý cú pháp bỏ ngoặc, bỏ chấm phẩy, bỏ return, **GString**, **?.**, **?:**, **[]**, ***.** và tham số ngầm **it**.
-5. Xác định object đích trong nested closures, biết sự khác nhau giữa code cấu hình project với **task action**.
-6. Biến một dòng Groovy DSL ngắn thành câu gọi API tường minh khi cần tìm nguyên nhân lỗi.
+1. Distinguish **property access**, **method calls**, and **field access**.
+2. Understand the relationship between **obj.name**, **getName()**, **setName(...)**, and **obj.name = ...**.
+3. Accurately read **Map**, **named arguments**, **closures**, and Gradle configuration blocks.
+4. Appropriately use omitted parentheses, omitted semicolons, implicit return, **GString**, **?.**, **?:**, **[]**, ***.**, and the implicit parameter **it**.
+5. Identify the target object in nested closures and recognize the difference between project configuration code and **task actions**.
+6. Expand a concise Groovy DSL line into an explicit API call when diagnosing errors.
 
-Bài này nói về **Groovy DSL** (file **.gradle**). File **.gradle.kts** sử dụng **Kotlin DSL**: dù Gradle API có liên quan, cú pháp ngôn ngữ không thể trao đổi bằng cách đổi đuôi file.
+This lesson covers **Groovy DSL** (**.gradle** files). **.gradle.kts** files use **Kotlin DSL**: even though the Gradle API is related, language syntax cannot be swapped merely by renaming the file extension.
 
-## 1. Nhìn một build.gradle dưới góc độ Groovy
+## 1. Looking at a build.gradle from a Groovy Perspective
 
 ~~~groovy
 plugins {
@@ -34,33 +34,33 @@ dependencies {
 }
 ~~~
 
-Có thể đọc theo các thao tác:
+It can be read in terms of operations:
 
-- **plugins { ... }** là một block đặc biệt của Gradle. **id 'java-library'** có dạng lời gọi phương thức với một đối số và không ghi dấu ngoặc.
-- **group = ...**, **version = ...** là phép **gán thuộc tính** của Project tại cấp build script này.
-- **repositories { ... }** là cách gọi method nhận một **closure** để cấu hình nơi tìm dependency.
-- **mavenCentral()** là lời gọi **method không có đối số** trong đối tượng cấu hình repository.
-- **dependencies { ... }** là closure cấu hình dependency.
-- **implementation '...'** thêm dependency vào configuration **implementation** khi plugin tương ứng đã tạo configuration này.
+- **plugins { ... }** is a special Gradle block. **id 'java-library'** takes the form of a single-argument method call without parentheses.
+- **group = ...** and **version = ...** are **property assignments** on the Project at this build script level.
+- **repositories { ... }** is a method call receiving a **closure** to configure where dependencies are looked up.
+- **mavenCentral()** is a **zero-argument method** call on the repository configuration object.
+- **dependencies { ... }** is a dependency configuration closure.
+- **implementation '...'** adds a dependency to the **implementation** configuration once the corresponding plugin has created that configuration.
 
-Phiên bản thư viện ở đây chỉ là ví dụ cú pháp, không phải gợi ý cập nhật.
+The library version here is only a syntax example, not an upgrade recommendation.
 
-| Thành phần | Groovy chịu trách nhiệm | Gradle chịu trách nhiệm |
+| Component | Groovy handles | Gradle handles |
 | --- | --- | --- |
-| **version = '1.0'** | Cú pháp gán property | Project có property **version** |
-| **id 'java'** | Cách gọi có thể bỏ ngoặc | Plugins DSL xử lý yêu cầu plugin **java** |
-| **repositories { }** | Truyền closure | Cấu hình repository handler |
-| **implementation 'g:m:v'** | Gọi method dạng ngắn | Thêm dependency vào configuration đã tồn tại |
+| **version = '1.0'** | Property assignment syntax | Project has the **version** property |
+| **id 'java'** | Call syntax allowing omitted parentheses | Plugins DSL processes the **java** plugin request |
+| **repositories { }** | Passing a closure | Configuring the repository handler |
+| **implementation 'g:m:v'** | Short method call form | Adding a dependency to an existing configuration |
 
-**Nguyên tắc:** Groovy quyết định một câu **được viết như thế nào**; Gradle/plugin quyết định **câu ấy thao tác lên đối tượng gì và có được phép hay không**.
+**Principle:** Groovy determines **how** a statement is written; Gradle/plugins determine **which object it operates on and whether it is allowed**.
 
-## 2. Property: dấu chấm, getter và setter
+## 2. Properties: Dot Notation, Getters, and Setters
 
-### 2.1. Property Groovy thường
+### 2.1. Regular Groovy Properties
 
-Một object có property **name** thường hỗ trợ đọc bằng **object.name** và gán bằng **object.name = value**. Đối với property theo quy ước JavaBeans, cách đọc/ghi tương ứng với **getName()** và **setName(value)**.
+An object with a **name** property typically supports reading via **object.name** and assigning via **object.name = value**. For JavaBeans-style properties, reading/writing corresponds to **getName()** and **setName(value)**.
 
-Ví dụ **Groovy độc lập**, file **PersonDemo.groovy**:
+**Standalone Groovy** example, file **PersonDemo.groovy**:
 
 ~~~groovy
 class Person {
@@ -76,7 +76,7 @@ person.name = 'Minh'
 println person.getName()
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 Lan
@@ -84,71 +84,71 @@ Lan
 Minh
 ~~~
 
-Giải thích:
+Explanation:
 
-- **String name** trong lớp Groovy tạo property thông thường với getter/setter.
-- **new Person(name: 'Lan')** sử dụng cách khởi tạo theo tên property mà lớp Groovy phù hợp có thể hỗ trợ.
-- **person.name** là cách đọc property ngắn; **person.getName()** gọi getter tường minh.
-- **person.name = 'Minh'** gán property, cho kết quả phù hợp khi đọc lại.
+- **String name** in a Groovy class generates a standard property with getter/setter.
+- **new Person(name: 'Lan')** uses property-name initialization supported by compatible Groovy classes.
+- **person.name** is shorthand property reading; **person.getName()** invokes the getter explicitly.
+- **person.name = 'Minh'** assigns the property, yielding the updated value when read back.
 
-**Không hiểu object.name là luôn đọc field vật lý**: getter có thể tính toán kết quả hoặc áp dụng logic. Groovy có toán tử **object.@name** để truy cập field trực tiếp, nếu field tồn tại và có thể truy cập. Dạng **.@** chủ yếu dùng trong mã chuyên biệt, không phải cách thông thường để đọc property Gradle.
+**Do not assume object.name always reads a physical field**: a getter can compute a result or apply logic. Groovy provides the **object.@name** operator for direct field access if the field exists and is accessible. The **.@** form is mainly for specialized code, not the normal way to read Gradle properties.
 
-### 2.2. Property của Gradle Project
+### 2.2. Gradle Project Properties
 
-Trong **build.gradle**:
+In **build.gradle**:
 
 ~~~groovy
 version = '1.2.0'
 println project.version
 ~~~
 
-Ở cấp script project, **version** là property của Project. Dạng API tường minh:
+At the project script level, **version** is a property of Project. Explicit API form:
 
 ~~~groovy
 project.setVersion('1.2.0')
 println project.getVersion()
 ~~~
 
-Cả hai cách thể hiện cùng ý định gán và đọc version trong ví dụ.
+Both forms express the same intent of setting and reading version in this example.
 
-| Property | Ý nghĩa thường gặp |
+| Property | Common meaning |
 | --- | --- |
-| **project.name** | Tên Project |
-| **project.path** | Đường dẫn project, ví dụ **:app** |
-| **project.version** | Version của Project |
-| **project.group** | Group của Project |
-| **project.description** | Mô tả Project |
-| **project.projectDir** | Thư mục vật lý của Project |
-| **task.name** | Tên của Task khi biến **task** thực sự tham chiếu một Task |
+| **project.name** | Project name |
+| **project.path** | Project path, e.g., **:app** |
+| **project.version** | Project version |
+| **project.group** | Project group |
+| **project.description** | Project description |
+| **project.projectDir** | Physical directory of the Project |
+| **task.name** | Name of the Task when **task** actually references a Task |
 
-**Cẩn thận:** có thể tồn tại property trùng tên trên các object khác nhau. Ví dụ **Project.group** dùng cho metadata, **Task.group** dùng phân loại task. Dấu chấm giúp xác định đúng object.
+**Be careful:** properties with the same name can exist on different objects. For instance, **Project.group** is for metadata, whereas **Task.group** categorizes tasks. Dot qualification specifies the intended object.
 
-### 2.3. Biến cục bộ và property Gradle khác nhau
+### 2.3. Local Variables and Gradle Properties Are Different
 
 ~~~groovy
-def label = 'demo'                // Biến Groovy
-ext.releaseChannel = 'dev'       // Extra property của Project
+def label = 'demo'                // Groovy variable
+ext.releaseChannel = 'dev'       // Project extra property
 
 println label
 println project.ext.releaseChannel
 ~~~
 
-- **def** khai báo biến trong phạm vi Groovy phù hợp.
-- **ext.releaseChannel** tạo/thay đổi extra property thông qua cơ chế Gradle.
-- **project.findProperty('releaseChannel')** tìm property theo cơ chế Project; không tự động đọc một biến **def** trùng tên.
-- Không gán một tên tùy ý ở mọi chỗ rồi cho rằng Gradle sẽ tự tạo property.
+- **def** declares a variable in the appropriate Groovy scope.
+- **ext.releaseChannel** creates/updates an extra property via Gradle's mechanism.
+- **project.findProperty('releaseChannel')** looks up a property via Project's resolution rules; it does not automatically read a **def** variable of the same name.
+- Do not assign arbitrary names anywhere and expect Gradle to automatically create properties.
 
-Với giá trị cấu hình từ **gradle.properties**, Gradle có Provider API:
+For configuration values from **gradle.properties**, Gradle provides the Provider API:
 
 ~~~groovy
 def labelProvider = providers.gradleProperty('courseLabel')
 ~~~
 
-Khi cần giá trị mặc định, có thể dùng **labelProvider.getOrElse('Gradle')**. Không gọi **get()** quá sớm nếu build cần giữ lazy configuration.
+When a default value is needed, you can use **labelProvider.getOrElse('Gradle')**. Do not call **get()** too early if the build needs to preserve lazy configuration.
 
-## 3. Map: dấu chấm có thể đọc key
+## 3. Map: Dot Notation Can Read Keys
 
-Groovy hỗ trợ Map literal và cú pháp truy cập key gọn:
+Groovy supports Map literals and concise key-access syntax:
 
 ~~~groovy
 def options = [host: 'localhost', port: 8080, enabled: true]
@@ -158,7 +158,7 @@ println options['port']
 println options.missing
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 localhost
@@ -166,11 +166,11 @@ localhost
 null
 ~~~
 
-- **options.host** đọc entry có key **host**.
-- **options['port']** đọc entry bằng chỉ số.
-- **options.missing** trả null khi Map không có entry đó; object Groovy khác có thể ném **MissingPropertyException** nếu không tồn tại property.
+- **options.host** reads the entry with key **host**.
+- **options['port']** reads the entry by subscript.
+- **options.missing** returns null when the Map has no such entry; other Groovy objects may throw **MissingPropertyException** if no property exists.
 
-Một cạm bẫy là key trùng tên method:
+One pitfall is a key sharing a name with a method:
 
 ~~~groovy
 def config = [size: 99, module: 'api']
@@ -180,26 +180,26 @@ assert config.size() == 2
 assert config['module'] == 'api'
 ~~~
 
-**config.size** đọc key **size**; **config.size()** gọi method của Map, trả về **2** entry. Đối với key như **size** hoặc **class**, viết **config['size']** / **config.get('size')** để tránh nhầm lẫn.
+**config.size** reads key **size**; **config.size()** invokes Map's method, returning **2** entries. For keys like **size** or **class**, write **config['size']** / **config.get('size')** to avoid confusion.
 
-Nhiều DSL plugin nhận Map tùy chọn, nhưng cũng có block cấu hình object cụ thể. Không suy ra mọi dấu chấm bên trong Gradle đều là Map lookup.
+Many plugin DSLs accept option Maps, while others have blocks configuring specific objects. Do not infer that every dot inside Gradle is a Map lookup.
 
-## 4. Gọi phương thức với ngoặc
+## 4. Method Calls with Parentheses
 
-Lời gọi tường minh trong Groovy:
+Explicit calls in Groovy:
 
 ~~~groovy
-println('Xin chào')
+println('Hello')
 def highest = Math.max(4, 9)
 def upper = 'gradle'.toUpperCase()
 ~~~
 
-- **obj.method(a, b)** gọi method trên object.
-- **method(a)** gọi method có thể được giải quyết trong phạm vi hiện tại.
-- **method()** là lời gọi rõ ràng cho method **không có đối số**.
-- Method có thể có nhiều overload; chữ ký thực tế (số/kiểu đối số) vẫn quan trọng.
+- **obj.method(a, b)** invokes a method on an object.
+- **method(a)** invokes a method resolvable in the current scope.
+- **method()** is an explicit call to a **zero-argument** method.
+- Methods can have multiple overloads; the actual signature (argument count/types) still matters.
 
-Ví dụ Groovy độc lập:
+Standalone Groovy example:
 
 ~~~groovy
 String greeting(String who) {
@@ -210,27 +210,27 @@ println greeting('An')
 println Math.max(4, 9)
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 Hello, An!
 9
 ~~~
 
-Ở đây method **greeting** trả về kết quả của biểu thức cuối, vì Groovy cho phép **implicit return**. Viết **return** tường minh cũng hợp lệ.
+Here the **greeting** method returns the value of its final expression because Groovy allows **implicit return**. Writing an explicit **return** is also valid.
 
-## 5. Bỏ ngoặc khi gọi method: command expressions
+## 5. Omitting Parentheses in Method Calls: Command Expressions
 
-Groovy có thể bỏ **(...)** trong nhiều method call có đối số, khi câu không mơ hồ:
+Groovy can omit **(...)** in many method calls with arguments when the statement is unambiguous:
 
 ~~~groovy
 println('Hi')
 println 'Hi'
 ~~~
 
-Hai dòng cùng in **Hi**.
+Both lines print **Hi**.
 
-Một ví dụ khác:
+Another example:
 
 ~~~groovy
 def a = Math.max(4, 9)
@@ -240,31 +240,31 @@ assert a == 9
 assert b == 9
 ~~~
 
-Trong Gradle, khả năng này dẫn đến cú pháp ngắn:
+In Gradle, this capability leads to concise syntax:
 
-| Viết tường minh | Viết ngắn | Điều cần nhớ |
+| Explicit form | Shorthand form | Things to remember |
 | --- | --- | --- |
-| **println('Ready')** | **println 'Ready'** | Dạng Groovy có một đối số |
-| **id('java')** | **id 'java'** | Theo quy tắc riêng của **plugins { }** |
-| **implementation('g:m:v')** | **implementation 'g:m:v'** | Configuration cần tồn tại |
-| **from('src')** | **from 'src'** | Đối tượng hiện tại phải có method **from** |
-| **mavenCentral()** | **không xóa ngoặc** | Method không có tham số |
-| **project.getVersion()** | **project.version** | Đây là **cú pháp property**, không chỉ là bỏ ngoặc |
+| **println('Ready')** | **println 'Ready'** | Groovy single-argument form |
+| **id('java')** | **id 'java'** | Follows special rules of **plugins { }** |
+| **implementation('g:m:v')** | **implementation 'g:m:v'** | The configuration must exist |
+| **from('src')** | **from 'src'** | The current object must have a **from** method |
+| **mavenCentral()** | **do not drop parentheses** | Zero-parameter method |
+| **project.getVersion()** | **project.version** | This is **property syntax**, not just dropped parentheses |
 
-**Phương thức không đối số:** nếu bạn viết **mavenCentral** thay cho **mavenCentral()**, Groovy có thể coi đó là biến/property thay vì thực hiện lời gọi method. Hãy giữ **()** khi method không có đối số.
+**Zero-argument methods:** if you write **mavenCentral** instead of **mavenCentral()**, Groovy may treat it as a variable/property rather than invoking the method. Keep **()** when a method takes no arguments.
 
-**Biểu thức lồng nhau:** với nhiều method, toán tử hoặc cách ghép lời gọi, lược bỏ ngoặc có thể làm cách phân tích câu trở nên mơ hồ. Khi debug, trở về **object.method(arg1, arg2)**. Groovy còn hỗ trợ **command chains** phức tạp; điều đó không có nghĩa ta cần viết Gradle script theo cách khó đọc.
+**Nested expressions:** with multiple methods, operators, or chained calls, omitting parentheses can make parsing ambiguous. When debugging, return to **object.method(arg1, arg2)**. Groovy also supports complex **command chains**; that does not mean Gradle scripts should be written in hard-to-read styles.
 
-Ví dụ giữ ngoặc để rõ thứ tự:
+Example keeping parentheses for clear precedence:
 
 ~~~groovy
 println(Math.max(4, 9))
 println(config.size())
 ~~~
 
-## 6. Named arguments thường là Map
+## 6. Named Arguments Are Usually a Map
 
-Cách gọi sau trông như truyền tham số theo tên:
+The following call looks like passing parameters by name:
 
 ~~~groovy
 def describe(Map settings) {
@@ -275,28 +275,28 @@ println describe(language: 'groovy', level: 'basic')
 println describe([language: 'groovy', level: 'basic'])
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 groovy/basic
 groovy/basic
 ~~~
 
-Trong ví dụ, cả hai lần gọi đều truyền Map cho method **describe**.
+In the example, both calls pass a Map to the **describe** method.
 
-Phân biệt:
+Distinguish:
 
-1. **[language: 'groovy', level: 'basic']** là Map literal.
-2. **describe(language: 'groovy', level: 'basic')** là cách gọi **named arguments** của Groovy; thường được chuyển thành **Map làm đối số đầu tiên**.
-3. Đây không phải tính năng cho phép gọi mọi Java method theo tên tham số như Kotlin. Method phải có chữ ký hoặc cách xử lý Map phù hợp.
-4. **new Person(name: 'Lan')** là cách khởi tạo property của những lớp Groovy phù hợp, không chứng minh rằng mọi constructor Java đều nhận named arguments.
-5. Khi đọc Gradle/plugin DSL, cần xem tài liệu method cụ thể để biết nó nhận **Map**, **Closure**, **Action** hay những đối số khác.
+1. **[language: 'groovy', level: 'basic']** is a Map literal.
+2. **describe(language: 'groovy', level: 'basic')** is Groovy **named-arguments** syntax; typically bundled into a **Map as the first argument**.
+3. This is not a feature allowing any Java method to be called by parameter name like Kotlin. The method must have a Map signature or appropriate handling.
+4. **new Person(name: 'Lan')** is property-based initialization for compatible Groovy classes; it does not prove that every Java constructor accepts named arguments.
+5. When reading Gradle/plugin DSLs, check the specific method's documentation to see whether it takes a **Map**, **Closure**, **Action**, or other arguments.
 
-Named arguments và closure đều có thể làm cấu hình ngắn gọn, nhưng chúng là **hai cơ chế khác nhau**.
+Named arguments and closures both make configuration concise, but they are **two distinct mechanisms**.
 
-## 7. Closure: đối số là một khối mã
+## 7. Closures: Passing a Code Block as an Argument
 
-**Closure** là khối mã Groovy có thể được truyền cho method và gọi khi cần:
+A **Closure** is a Groovy block of code that can be passed to a method and invoked when needed:
 
 ~~~groovy
 def doubleValue = { int x ->
@@ -306,15 +306,15 @@ def doubleValue = { int x ->
 println doubleValue(5)
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 10
 ~~~
 
-### 7.1. Truyền closure ở cuối lời gọi
+### 7.1. Passing a Closure at the End of a Call
 
-Hai cách viết cùng ý nghĩa:
+Two notations with the same meaning:
 
 ~~~groovy
 def a = [1, 2, 3].collect({ number ->
@@ -329,33 +329,33 @@ assert a == b
 assert b == [2, 4, 6]
 ~~~
 
-Groovy cho phép đặt closure cuối ở ngoài dấu ngoặc, nên cấu hình Gradle thường có dạng **method { ... }**.
+Groovy allows placing a trailing closure outside the parentheses, so Gradle configuration commonly takes the form **method { ... }**.
 
-### 7.2. it là tham số ngầm
+### 7.2. `it` as the Implicit Parameter
 
 ~~~groovy
 def doubled = [1, 2, 3].collect { it * 2 }
 println doubled
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 [2, 4, 6]
 ~~~
 
-**{ it * 2 }** có vai trò tương tự **{ number -> number * 2 }** trong ví dụ. Dùng **it** cho closure ngắn, nhưng nên khai báo tên **{ item -> ... }** khi closure dài hoặc lồng nhau để không nhầm **it** của từng cấp.
+**{ it * 2 }** serves the same role as **{ number -> number * 2 }** in the example. Use **it** for short closures, but declare named parameters **{ item -> ... }** when closures are long or nested so you do not confuse **it** across nesting levels.
 
-### 7.3. this, owner, delegate và Gradle DSL
+### 7.3. `this`, `owner`, `delegate`, and Gradle DSL
 
-Closure có một số thành phần ảnh hưởng cách phân giải tên:
+Closures have components that affect name resolution:
 
-- **this**: đối tượng theo ngữ cảnh lexical nơi closure được định nghĩa.
-- **owner**: object hoặc closure chứa nơi khai báo closure.
-- **delegate**: object mà closure có thể dùng để tìm method/property.
-- **resolveStrategy**: quy tắc ưu tiên giải quyết tên qua owner hay delegate khi phù hợp.
+- **this**: the object in the lexical context where the closure was defined.
+- **owner**: the enclosing object or closure containing the closure declaration.
+- **delegate**: an object the closure can use to resolve methods/properties.
+- **resolveStrategy**: the priority rule for resolving names via owner or delegate as appropriate.
 
-Gradle sử dụng closure để cấu hình object đích:
+Gradle uses closures to configure target objects:
 
 ~~~groovy
 repositories {
@@ -363,23 +363,23 @@ repositories {
 }
 ~~~
 
-Block **repositories** cấu hình đối tượng **RepositoryHandler**; bên trong, **mavenCentral()** là method trên object thích hợp nên không cần nêu lại object ở mỗi dòng.
+The **repositories** block configures the **RepositoryHandler** object; inside it, **mavenCentral()** is a method on the appropriate object, so you do not need to repeat the target object on every line.
 
-Tương tự:
+Similarly:
 
 ~~~groovy
 tasks.register('sayHello') {
     group = 'help'
-    description = 'Ví dụ cấu hình task'
+    description = 'Task configuration example'
     doLast {
         println 'Hello'
     }
 }
 ~~~
 
-**group** và **description** trong block task thuộc **Task** được cấu hình, không phải mặc định thuộc Project. Tuy nhiên không phải closure nào cũng có cùng delegate. **collect { }**, **repositories { }** và **doLast { }** không được giả định có cùng ngữ cảnh.
+**group** and **description** inside the task block belong to the configured **Task**, not by default to the Project. However, not all closures share the same delegate. **collect { }**, **repositories { }**, and **doLast { }** must not be assumed to share the same context.
 
-### 7.4. Closure cấu hình và action chạy khác thời điểm
+### 7.4. Configuration Closures and Actions Run at Different Times
 
 ~~~groovy
 println 'Configuring'
@@ -391,15 +391,15 @@ tasks.register('hello') {
 }
 ~~~
 
-- Dòng **Configuring** ở top-level chạy khi project được cấu hình.
-- Closure truyền cho **tasks.register** cấu hình task theo cơ chế đăng ký/hiện thực hóa lazy.
-- Closure truyền cho **doLast** là **task action**, được chạy trong giai đoạn execution nếu task thực sự chạy.
+- The top-level **Configuring** line runs when the project is configured.
+- The closure passed to **tasks.register** configures the task under lazy registration/realization.
+- The closure passed to **doLast** is a **task action**, run during the execution phase if the task actually executes.
 
-Đừng hiểu mọi dấu **{ ... }** trong Gradle là khối thực thi ngay tại thời điểm dòng xuất hiện. Cần xem API nào nhận closure và **vòng đời Gradle**.
+Do not read every **{ ... }** in Gradle as a block executing immediately when that line is encountered. Check which API receives the closure and **the Gradle lifecycle**.
 
-## 8. Ví dụ build.gradle chạy được
+## 8. Runnable build.gradle Example
 
-Ví dụ sau chỉ cần Gradle Wrapper hợp lệ của một dự án thực hành; không yêu cầu thư viện ngoài.
+The following example only requires a valid Gradle Wrapper in a practice project; no external libraries are needed.
 
 **settings.gradle**:
 
@@ -419,7 +419,7 @@ version = '1.0.0'
 
 tasks.register('showDsl') {
     group = 'help'
-    description = 'Minh họa Groovy DSL'
+    description = 'Demonstrate Groovy DSL'
 
     doLast {
         println "Project group: ${project.group}"
@@ -429,7 +429,7 @@ tasks.register('showDsl') {
 }
 ~~~
 
-Từ thư mục root đã có Wrapper, chạy:
+From the root directory containing the Wrapper, run:
 
 ~~~bash
 # Linux/macOS
@@ -441,7 +441,7 @@ Từ thư mục root đã có Wrapper, chạy:
 .\gradlew.bat showDsl
 ~~~
 
-Các dòng do **task action** in ra:
+Lines printed by the **task action**:
 
 ~~~text
 Project group: com.example
@@ -449,19 +449,19 @@ Project version: 1.0.0
 Task name: showDsl
 ~~~
 
-Gradle còn có dòng tên task, thông báo trạng thái và log khác; ba dòng trên chỉ là stdout do code ví dụ tự in.
+Gradle also prints task headers, status lines, and other logs; the three lines above are solely the stdout printed by the example code.
 
-Đọc script theo cách tường minh:
+Reading the script explicitly:
 
-1. **plugins { id 'base' }**: block plugin và cách gọi **id** không ngoặc.
-2. **group = 'com.example'**: thuộc tính **Project.group**.
-3. **version = '1.0.0'**: thuộc tính **Project.version**.
-4. **tasks.register('showDsl')**: gọi method **register** trên **TaskContainer**.
-5. Closure sau **register** cấu hình Task, nên **group = 'help'** là **Task.group**.
-6. **doLast { ... }** thêm action chạy khi task thực thi.
-7. **println "Project group: ${project.group}"**: lời gọi **println** dạng ngắn, truyền GString chứa biểu thức property.
+1. **plugins { id 'base' }**: plugin block and parenthesis-free **id** call.
+2. **group = 'com.example'**: **Project.group** property.
+3. **version = '1.0.0'**: **Project.version** property.
+4. **tasks.register('showDsl')**: calls **register** on **TaskContainer**.
+5. The closure after **register** configures the Task, so **group = 'help'** is **Task.group**.
+6. **doLast { ... }** adds an action to run when the task executes.
+7. **println "Project group: ${project.group}"**: shorthand **println** call passing a GString containing a property expression.
 
-Khi tên **name** hoặc **group** có thể gây nhầm, có thể đặt tham số closure:
+When names like **name** or **group** could cause confusion, you can name the closure parameter:
 
 ~~~groovy
 tasks.register('showName') { task ->
@@ -471,9 +471,9 @@ tasks.register('showName') { task ->
 }
 ~~~
 
-Lúc này **task.name** nêu rõ object đích, không cần dựa vào cách resolve tên trần trong nested closure.
+Here **task.name** explicitly specifies the target object without relying on bare name resolution inside nested closures.
 
-### 8.1. Cách đọc dependencies
+### 8.1. How to Read `dependencies`
 
 ~~~groovy
 plugins {
@@ -489,7 +489,7 @@ dependencies {
 }
 ~~~
 
-Lời gọi cuối có thể trình bày tường minh:
+The last call can be written explicitly:
 
 ~~~groovy
 dependencies {
@@ -497,9 +497,9 @@ dependencies {
 }
 ~~~
 
-Hai dạng có cùng mục đích trong ngữ cảnh DependencyHandler có configuration **implementation**. **implementation** không phải lời gọi Groovy có sẵn ở mọi đối tượng; plugin như **java-library** cung cấp configuration này. **mavenCentral()** phải được gọi trong vùng repositories phù hợp và giữ ngoặc vì không có đối số.
+Both forms serve the same purpose within a `DependencyHandler` that has an **implementation** configuration. **implementation** is not a built-in Groovy call on every object; a plugin such as **java-library** provides this configuration. **mavenCentral()** must be called in the proper `repositories` scope and keeps parentheses because it takes no arguments.
 
-### 8.2. plugins block có quy tắc đặc thù
+### 8.2. The `plugins` Block Has Special Rules
 
 ~~~groovy
 plugins {
@@ -507,11 +507,11 @@ plugins {
 }
 ~~~
 
-**plugins { ... }** là block đặc biệt của Gradle với các ràng buộc về cú pháp và plugin request. Khả năng gọi phương thức động của Groovy không cho phép viết tùy ý mọi biểu thức bên trong block này. Khi cần logic chọn plugin phức tạp, xem **pluginManagement**, convention plugins và tài liệu Gradle tương ứng.
+**plugins { ... }** is a special Gradle block with constraints on syntax and plugin requests. Groovy's dynamic method-calling capability does not allow writing arbitrary expressions inside this block. When complex plugin selection logic is needed, consult **pluginManagement**, convention plugins, and the relevant Gradle documentation.
 
-## 9. Các cú pháp Groovy ngắn khác nên biết
+## 9. Other Useful Groovy Shorthand Features
 
-### 9.1. Bỏ dấu chấm phẩy cuối dòng
+### 9.1. Omitting Trailing Semicolons
 
 ~~~groovy
 def a = 2
@@ -519,21 +519,21 @@ def b = 3
 println a + b
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 5
 ~~~
 
-Dấu **;** thường không cần nếu mỗi dòng một câu lệnh. Nếu viết nhiều câu cùng dòng, cần dấu phân cách:
+**;** is usually unnecessary when each line has one statement. If placing multiple statements on one line, a separator is required:
 
 ~~~groovy
 def a = 2; def b = 3; println a + b
 ~~~
 
-Thực tế nên dùng mỗi dòng một ý để dễ đọc.
+In practice, keep one statement per line for readability.
 
-### 9.2. Bỏ return ở biểu thức cuối
+### 9.2. Omitting `return` on the Final Expression
 
 ~~~groovy
 int add(int a, int b) {
@@ -543,15 +543,15 @@ int add(int a, int b) {
 println add(2, 3)
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 5
 ~~~
 
-Biểu thức cuối của method/closure Groovy có thể là giá trị trả về. Với cấu hình Gradle, **closure** còn có semantics do API Gradle cung cấp; đừng coi mọi block cấu hình là method đang trả về một giá trị nghiệp vụ.
+The final expression of a Groovy method/closure can be its return value. For Gradle configurations, **closures** also carry semantics defined by the Gradle API; do not assume every configuration block is a method returning a business value.
 
-### 9.3. Chuỗi đơn và GString nội suy
+### 9.3. Single-Quoted Strings vs. Interpolated `GString`s
 
 ~~~groovy
 def module = 'core'
@@ -560,66 +560,66 @@ println "Module: ${module}"
 println 'Module: ${module}'
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 Module: core
 Module: ${module}
 ~~~
 
-- **'...'** là chuỗi đơn, **không nội suy**.
-- **"..."** có thể nội suy **$name** hoặc **${expression}**.
-- Dùng **${...}** khi cần biểu thức/property/method rõ ràng.
-- Dùng chuỗi đơn cho tên plugin/dependency cố định nếu không cần nội suy.
+- **'...'** is a plain string, **no interpolation**.
+- **"..."** can interpolate **$name** or **${expression}**.
+- Use **${...}** when expressions/properties/methods need clear boundaries.
+- Use single-quoted strings for fixed plugin/dependency names when interpolation is not needed.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 def number = 12
 println "${number.toString()}"
 ~~~
 
-Dạng **"${number.toString()}"** rõ ràng hơn **"$number.toString()"**, vì nội suy bằng **$name** có quy tắc riêng với dấu chấm và có thể bị hiểu là đọc property **toString**, rồi nối chuỗi **()**.
+The **"${number.toString()}"** form is clearer than **"$number.toString()"**, because **$name** interpolation has special dot rules and may be parsed as reading property **toString** followed by literal text **()**.
 
-### 9.4. ?. — truy cập an toàn khi null
+### 9.4. `?.` — Null-Safe Navigation
 
 ~~~groovy
 def user = null
 println user?.name
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 null
 ~~~
 
-**?.** không dereference đối tượng nếu bên trái null. Nó **không** làm hợp lệ một property/method thực sự không tồn tại trên object khác null.
+**?.** avoids dereferencing the object if the left-hand side is null. It does **not** make an actually nonexistent property/method valid on a non-null object.
 
-### 9.5. ?: — Elvis, giá trị dự phòng
+### 9.5. `?:` — Elvis Operator for Fallback Values
 
 ~~~groovy
 def label = null
 println label ?: 'default'
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 default
 ~~~
 
-Elvis dùng **Groovy Truth**. Không chỉ null, mà **false**, số **0**, chuỗi rỗng và collection rỗng cũng có thể chọn nhánh dự phòng. Khi mục tiêu chỉ là phân biệt null, nên kiểm tra rõ ràng.
+Elvis uses **Groovy Truth**. Not only null, but also **false**, **0**, empty strings, and empty collections can trigger the fallback branch. When the goal is solely distinguishing null, write an explicit check.
 
-Ví dụ Gradle:
+Gradle example:
 
 ~~~groovy
 def label = project.findProperty('courseLabel') ?: 'Gradle'
 ~~~
 
-Dòng này dùng fallback nếu property không có hoặc là giá trị false-like. Đừng dùng cách này để im lặng che mất cấu hình bắt buộc.
+This line uses the fallback if the property is missing or false-like. Do not use this pattern to silently mask required configuration.
 
-### 9.6. [] — List và Map
+### 9.6. `[]` — List and Map Indexing
 
 ~~~groovy
 def modules = ['app', 'core']
@@ -629,48 +629,48 @@ println modules[0]
 println config['mode']
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 app
 debug
 ~~~
 
-Dấu **[]** là cú pháp chỉ số, có semantics tùy loại object. Không đồng nhất nó với property access cho mọi trường hợp.
+**[]** is subscript syntax, whose semantics depend on the object type. Do not equate it with property access in every situation.
 
-### 9.7. *. — spread-dot
+### 9.7. `*.` — Spread-Dot
 
 ~~~groovy
 def modules = [[name: 'app'], [name: 'core']]
 println modules*.name
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 [app, core]
 ~~~
 
-Spread-dot lấy property trên từng phần tử. Nó hữu ích với collection Groovy; không nên dùng để suy luận cơ chế lazy của **TaskProvider** hay **Provider** trong Gradle.
+Spread-dot extracts a property from each element. It is handy for Groovy collections; do not use it to reason about the lazy mechanisms of **TaskProvider** or **Provider** in Gradle.
 
-### 9.8. .& — method pointer
+### 9.8. `.&` — Method Pointer
 
 ~~~groovy
 def upper = 'abc'.&toUpperCase
 println upper()
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 ABC
 ~~~
 
-**.&** tạo method pointer/closure để gọi sau; nó khác **.@** truy cập field trực tiếp. Các dạng này ít cần trong Gradle script cơ bản nhưng có thể xuất hiện trong build logic nâng cao.
+**.&** creates a method pointer/closure to invoke later; it differs from **.@** direct field access. These forms are rarely needed in basic Gradle scripts, though they may appear in advanced build logic.
 
-## 10. Property API của Gradle không phải property Groovy thuần
+## 10. Gradle's Property API Is Not Plain Groovy Properties
 
-Gradle có **Provider<T>**, **Property<T>** và những đối tượng cấu hình hỗ trợ tính lazy. Ví dụ:
+Gradle has **Provider<T>**, **Property<T>**, and configuration objects supporting laziness. Example:
 
 ~~~groovy
 def courseName = providers.gradleProperty('courseName')
@@ -682,21 +682,21 @@ tasks.register('showCourse') {
 }
 ~~~
 
-Nếu property **courseName** không được cấu hình, action in **Gradle**; nếu có thì lấy giá trị tương ứng.
+If **courseName** is not configured, the action prints **Gradle**; if it is, it prints the configured value.
 
-Một vài lưu ý:
+A few notes:
 
-- **Provider.get()** lấy giá trị hiện có, có thể lỗi nếu chưa có giá trị.
-- **getOrElse(default)** cung cấp fallback.
-- **Property.set(value)** là method API của Gradle; không phải mọi trường hợp **x = value** và **x.set(value)** đều tương đương ở mọi kiểu hoặc mọi phiên bản plugin.
-- Việc gọi **get()** ngay tại configuration có thể làm mất lợi ích lazy hoặc khiến build cần giá trị sớm.
-- Với credentials/token, không in giá trị ra log để “debug property”.
+- **Provider.get()** fetches the current value and can fail if no value is present.
+- **getOrElse(default)** provides a fallback.
+- **Property.set(value)** is a Gradle API method; **x = value** and **x.set(value)** are not guaranteed identical across every type or plugin version.
+- Calling **get()** immediately during configuration can defeat lazy benefits or force early value resolution.
+- For credentials/tokens, never print values to logs to "debug properties."
 
-Đọc API của đúng object trước khi chọn cú pháp; cú pháp Groovy ngắn không thay đổi semantics của Gradle Provider.
+Read the API of the exact object before picking syntax; concise Groovy syntax does not change Gradle Provider semantics.
 
-## 11. Tránh nhầm phạm vi ở nested closures
+## 11. Avoiding Scope Confusion in Nested Closures
 
-Xem:
+Look at:
 
 ~~~groovy
 group = 'com.example'
@@ -711,16 +711,16 @@ tasks.register('inspect') { task ->
 }
 ~~~
 
-Hai dòng do action in ra:
+Two lines printed by the action:
 
 ~~~text
 Project group: com.example
 Task group: help
 ~~~
 
-Cùng tên **group** nhưng thuộc hai object khác nhau. Đặt tên tham số **task ->** và dùng **task.group** làm sự khác biệt hiện rõ.
+Same name **group**, but belonging to two different objects. Naming the parameter **task ->** and using **task.group** makes the distinction explicit.
 
-Một ví dụ khác:
+Another example:
 
 ~~~groovy
 def label = 'outer'
@@ -732,33 +732,33 @@ tasks.register('printLabel') {
 }
 ~~~
 
-**label** là biến cục bộ được closure giữ lại, không tự động trở thành Project property. Nếu cần cấu hình từ Gradle, hãy chọn API rõ ràng như **project.findProperty('label')** hoặc **providers.gradleProperty('label')**.
+**label** is a local variable captured by the closure; it does not automatically become a Project property. If configuration should come from Gradle, choose an explicit API such as **project.findProperty('label')** or **providers.gradleProperty('label')**.
 
-Khi lỗi liên quan đến scope, thử viết rõ **project.**, **task.**, **ext.** hoặc dùng biến task tường minh; không nên chỉ thay đổi dấu ngoặc ngẫu nhiên.
+When scope errors occur, try writing **project.**, **task.**, **ext.** explicitly or using a named task variable; do not randomly tweak braces.
 
-## 12. Những lỗi thường gặp
+## 12. Common Errors
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| **Could not get unknown property 'x'** | Property chưa tồn tại hoặc closure resolve sai object | Kiểm tra scope, object, plugin/extension; viết object tường minh |
-| **Could not find method implementation()** | Chưa có configuration **implementation**, hoặc lời gọi sai block | Kiểm tra plugin Java/Java Library và **dependencies** |
-| **Could not find method mavenCentral()** | Gọi trên object sai | Kiểm tra vị trí **repositories { mavenCentral() }** và policy repository của build |
-| **MissingMethodException** | Method không có chữ ký tương ứng hoặc cách bỏ ngoặc làm cú pháp khó hiểu | Viết lại **object.method(args)**, xem chữ ký thật |
-| **MissingPropertyException** | Property không tồn tại trên object thường | Kiểm tra getter/field và phân biệt Map key |
-| Viết **mavenCentral** mà không gọi | Bỏ ngoặc method không đối số | Viết **mavenCentral()** |
-| Gán nhầm **group**, **name**, **version** | Đang ở closure cấu hình object khác | Dùng **project.group** / **task.group** hoặc biến rõ |
-| GString không nội suy | Dùng chuỗi đơn hoặc nhầm cách viết **${...}** | Dùng chuỗi kép và ngoặc nhọn nội suy |
-| **NullPointerException** | Có object trung gian null | Kiểm tra null hoặc dùng **?.** đúng chỗ |
-| Named arguments không được method chấp nhận | Method không nhận Map hoặc kiểu phù hợp | Tra API, truyền đúng kiểu |
-| **plugins { }** từ chối biểu thức | Block plugins có cú pháp riêng | Theo tài liệu plugins DSL và pluginManagement |
-| **println** chạy lúc cấu hình, không phải khi task chạy | Code ở top-level thay vì trong task action | Di chuyển hành vi chủ đích vào **doLast { ... }** |
-| Script Groovy sao chép sang **.gradle.kts** lỗi | Groovy DSL và Kotlin DSL dùng ngôn ngữ khác | Viết lại theo cú pháp Kotlin, không chỉ đổi phần mở rộng |
+| **Could not get unknown property 'x'** | Property does not exist or closure resolved against wrong object | Check scope, object, plugin/extension; qualify object explicitly |
+| **Could not find method implementation()** | No **implementation** configuration yet, or call is in the wrong block | Check Java/Java Library plugin and **dependencies** |
+| **Could not find method mavenCentral()** | Called on wrong object | Check **repositories { mavenCentral() }** placement and build repository policy |
+| **MissingMethodException** | Method lacks matching signature or dropped parentheses caused parse ambiguity | Rewrite as **object.method(args)** and check actual signature |
+| **MissingPropertyException** | Property does not exist on a regular object | Check getter/field and distinguish Map keys |
+| Writing **mavenCentral** without calling it | Omitted parentheses on zero-argument method | Write **mavenCentral()** |
+| Accidentally assigning **group**, **name**, **version** | Inside a closure configuring a different object | Use **project.group** / **task.group** or distinct variable names |
+| GString does not interpolate | Used single quotes or mistyped **${...}** | Use double quotes and interpolation braces |
+| **NullPointerException** | Intermediate object is null | Check for null or use **?.** appropriately |
+| Named arguments rejected by method | Method does not accept a Map or expected type | Check API docs, pass expected type |
+| **plugins { }** rejects expression | Plugins block has special syntax rules | Follow plugins DSL and `pluginManagement` docs |
+| **println** runs during configuration instead of when task runs | Code is at top level rather than in a task action | Move intentional runtime behavior into **doLast { ... }** |
+| Copying Groovy script to **.gradle.kts** fails | Groovy DSL and Kotlin DSL use different languages | Rewrite in Kotlin syntax, not just rename extension |
 
-**Cách debug:** đọc vị trí lỗi → nhận diện object đang được cấu hình → viết dạng tường minh **object.property** / **object.method(args)** → kiểm tra method/property do plugin nào cung cấp → chỉ rút gọn lại sau khi đã hiểu.
+**Debugging workflow:** read error location → identify the object being configured → write explicit **object.property** / **object.method(args)** → check which plugin provides the method/property → shorten again only after understanding it.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Bài 1: Nhận diện lời gọi rút gọn
+### Exercise 1: Identify shorthand calls
 
 ~~~groovy
 println 'Learning Gradle'
@@ -766,9 +766,9 @@ def items = ['a', 'b']
 println items.size()
 ~~~
 
-**Đáp án:** **println 'Learning Gradle'** tương đương **println('Learning Gradle')**; **items.size()** giữ ngoặc vì **size** không nhận đối số.
+**Answer:** **println 'Learning Gradle'** is equivalent to **println('Learning Gradle')**; **items.size()** keeps parentheses because **size** takes no arguments.
 
-### Bài 2: Đọc Map
+### Exercise 2: Read a Map
 
 ~~~groovy
 def data = [name: 'An', age: 20]
@@ -777,7 +777,7 @@ println data['age']
 println data.missing
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 An
@@ -785,9 +785,9 @@ An
 null
 ~~~
 
-**Vì sao?** **data** là Map, phép truy cập property-like đọc key.
+**Why?** **data** is a Map, and property-like access reads its keys.
 
-### Bài 3: Đọc hai group khác nhau
+### Exercise 3: Read two different `group`s
 
 ~~~groovy
 group = 'com.example'
@@ -799,9 +799,9 @@ tasks.register('verify') {
 }
 ~~~
 
-**Đáp án:** in **com.example**. Group trong closure cấu hình task là **Task.group**; **project.group** vẫn giữ group cấp Project.
+**Answer:** prints **com.example**. `group` inside the task configuration closure is **Task.group**; **project.group** retains the Project-level group.
 
-### Bài 4: Phân biệt configuration và execution
+### Exercise 4: Distinguish configuration and execution
 
 ~~~groovy
 println 'Configuring'
@@ -810,11 +810,11 @@ tasks.register('hello') {
 }
 ~~~
 
-**Đáp án:** **Configuring** chạy trong giai đoạn cấu hình Project; **Executing** chạy khi task **hello** được thực thi.
+**Answer:** **Configuring** runs during the Project configuration phase; **Executing** runs when the **hello** task executes.
 
-### Bài 5: Làm rõ object cho closure
+### Exercise 5: Make the closure's target object explicit
 
-Từ:
+From:
 
 ~~~groovy
 tasks.register('greet') {
@@ -822,7 +822,7 @@ tasks.register('greet') {
 }
 ~~~
 
-Viết rõ hơn:
+More explicit form:
 
 ~~~groovy
 tasks.register('greet') { task ->
@@ -832,9 +832,9 @@ tasks.register('greet') { task ->
 }
 ~~~
 
-Hai cách thể hiện cùng ý định đăng ký task in **Hello**; cách thứ hai giúp thấy **task** là object nhận method **doLast**.
+Both express the same intent to register a task printing **Hello**; the second makes it clear that **task** is the object receiving **doLast**.
 
-### Bài 6: Vì sao gọi implementation có thể lỗi?
+### Exercise 6: Why can calling `implementation` fail?
 
 ~~~groovy
 dependencies {
@@ -842,29 +842,29 @@ dependencies {
 }
 ~~~
 
-**Đáp án:** nếu module không áp dụng plugin tạo configuration **implementation**, lời gọi DSL tương ứng có thể không tồn tại. Hãy kiểm tra **plugins**, configuration và chữ ký API trước khi kết luận rằng lỗi do dấu ngoặc.
+**Answer:** if the module does not apply a plugin that creates the **implementation** configuration, the corresponding DSL call may not exist. Check **plugins**, configurations, and API signatures before concluding the error is caused by parentheses.
 
-## 14. Checklist cuối bài
+## 14. End-of-Lesson Checklist
 
-- **obj.name**: đọc property hay key Map? Ai sở hữu object đó?
-- **obj.name = value**: property có setter/cơ chế gán nào?
-- **f 'x'**: method nào đang được gọi? Dạng **f('x')** có hợp lệ?
-- **f()**: method không đối số; không tự ý bỏ **()**.
-- **f(key: value)**: method có nhận Map/named args không?
-- **f { ... }**: closure là đối số; delegate và giai đoạn chạy là gì?
-- **${...}**: nội suy GString với chuỗi kép; chuỗi đơn không nội suy.
-- **?.**, **?:**, **[]**, ***.**: nhớ đúng semantics và kiểu dữ liệu.
-- **Property/Provider Gradle**: theo API, xét tính lazy, tránh gọi **get()** sớm.
-- Khi không chắc, **viết tường minh** rồi mới chọn cú pháp rút gọn để dễ đọc.
+- **obj.name**: reading a property or a Map key? Who owns that object?
+- **obj.name = value**: what setter/assignment mechanism does the property have?
+- **f 'x'**: which method is called? Is **f('x')** valid?
+- **f()**: zero-argument method; do not drop **()**.
+- **f(key: value)**: does the method accept a Map / named args?
+- **f { ... }**: closure is an argument; what are its delegate and execution phase?
+- **${...}**: GString interpolation in double quotes; single quotes do not interpolate.
+- **?.**, **?:**, **[]**, ***.**: remember exact semantics and data types.
+- **Gradle Property/Provider**: follow API docs, preserve laziness, avoid early **get()**.
+- When unsure, **write explicitly** first, then adopt shorthand syntax for readability.
 
-## Nguồn tham khảo chính thức
+## Official References
 
-- [Gradle — A Groovy Build Script Primer](https://docs.gradle.org/current/userguide/groovy_build_script_primer.html): property và method trong Gradle Groovy DSL.
-- [Gradle — Writing Build Scripts](https://docs.gradle.org/current/userguide/writing_build_scripts_intermediate.html): closure và delegate của Gradle.
-- [Gradle — Groovy DSL Reference](https://docs.gradle.org/current/dsl/): method/property và cấu trúc build script.
-- [Apache Groovy — Language Semantics](https://www.groovy-lang.org/semantics.html): optional parentheses, semicolons và return.
-- [Apache Groovy — Operators](https://docs.groovy-lang.org/latest/html/documentation/core-operators.html): safe navigation, field, spread-dot và method pointer.
+- [Gradle — A Groovy Build Script Primer](https://docs.gradle.org/current/userguide/groovy_build_script_primer.html): properties and methods in Gradle Groovy DSL.
+- [Gradle — Writing Build Scripts](https://docs.gradle.org/current/userguide/writing_build_scripts_intermediate.html): Gradle closures and delegates.
+- [Gradle — Groovy DSL Reference](https://docs.gradle.org/current/dsl/): methods/properties and build script structure.
+- [Apache Groovy — Language Semantics](https://www.groovy-lang.org/semantics.html): optional parentheses, semicolons, and return.
+- [Apache Groovy — Operators](https://docs.groovy-lang.org/latest/html/documentation/core-operators.html): safe navigation, field, spread-dot, and method pointer.
 - [Apache Groovy — Domain-Specific Languages](https://www.groovy-lang.org/dsls.html): command expression/chain.
-- [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): đăng ký và cấu hình task theo cách lazy.
+- [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): lazy task registration and configuration.
 
-**Ghi nhớ:** khi đọc một dòng Gradle Groovy DSL, hãy lần lượt hỏi **đối tượng nào**, **property hay method nào**, **truyền đối số/closure nào**, và **thực thi vào lúc nào**. Trả lời bốn câu hỏi đó là cách biến cú pháp rút gọn thành kiến thức Gradle rõ ràng, kiểm chứng được.
+**Takeaway:** when reading a Gradle Groovy DSL line, ask in order: **which object**, **which property or method**, **which arguments/closure are passed**, and **when does it execute**. Answering those four questions turns shorthand syntax into clear, verifiable Gradle knowledge.

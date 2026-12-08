@@ -1,93 +1,93 @@
-# Kiểm thử hồi quy khi cấu trúc mã thay đổi trong AOP
+# Regression Testing When Code Structure Changes in AOP
 
-## 1. Vì sao refactor có thể làm aspect hỏng mà nghiệp vụ vẫn chạy đúng?
+## 1. Why can refactoring break aspects while business logic still passes?
 
-Trong lập trình hướng khía cạnh (Aspect-Oriented Programming, **AOP**), một **aspect** áp dụng lời khuyên (**advice**) tại các **join point** được một **pointcut** lựa chọn. Khi cấu trúc mã thay đổi — chuyển lớp sang package khác, đổi tên phương thức, thêm overload, tách helper, thay interface, thay cơ chế tạo đối tượng hoặc chuyển xử lý sang tác vụ bất đồng bộ — tập join point thực tế có thể thay đổi dù chức năng nghiệp vụ nhìn từ ngoài gần như giữ nguyên.
+In Aspect-Oriented Programming (**AOP**), an **aspect** applies **advice** at **join points** selected by a **pointcut**. When code structure changes—moving classes to another package, renaming methods, adding overloads, extracting helpers, swapping interfaces, changing object instantiation, or switching to asynchronous tasks—the actual set of join points can shift even while external business behavior appears unchanged.
 
-Ví dụ trước khi refactor, một pointcut chọn mọi lần thực thi phương thức public của kiểu OrderService. Sau khi tách logic đặt hàng sang OrderCoordinator và một helper khác, advice có thể:
+For instance, before refactoring, a pointcut matches all public method executions of OrderService. After extracting order logic into OrderCoordinator and another helper, advice may:
 
-1. **Không chạy ở chỗ cần chạy:** operation mới bị bỏ khỏi pointcut.
-2. **Chạy thêm ở chỗ không được phép:** wildcard chọn cả helper, exporter hoặc phương thức mới, làm ghi log hai lần hoặc mở transaction thừa.
-3. **Đổi số lần chạy:** một lời gọi nghiệp vụ trở thành hai lời gọi con cùng match pointcut.
-4. **Đổi thứ tự thực thi:** thay mô hình ủy quyền hoặc precedence làm retry, transaction và recorder lồng nhau khác trước.
-5. **Đổi thời điểm kết thúc:** trước đây method chạy đồng bộ, sau refactor method trả Future nên advice ghi thành công quá sớm.
-6. **Bỏ sót đường gọi mới:** một entry point, callback hoặc đối tượng tạo trực tiếp không đi qua cơ chế interception.
-7. **Làm đổi ngoại lệ, tác dụng phụ hoặc context:** advice vô tình retry thao tác không idempotent, nuốt lỗi hoặc giữ dữ liệu của lời gọi trước.
+1. **Fail to run where needed:** the new operation falls outside the pointcut.
+2. **Run where forbidden:** wildcards match helpers, exporters, or new methods, causing double logging or extra transactions.
+3. **Change invocation counts:** one business call splits into two nested calls both matching the pointcut.
+4. **Change execution order:** altered delegation or precedence nests retry, transaction, and recorders differently than before.
+5. **Change completion timing:** a previously synchronous method now returns a Future, causing advice to log success prematurely.
+6. **Miss new call paths:** a new entry point, callback, or directly instantiated object skips interception.
+7. **Alter exceptions, side effects, or context:** advice accidentally retries a non-idempotent operation, swallows errors, or leaks prior call data.
 
-**Kiểm thử hồi quy aspect** nhằm phát hiện những thay đổi ngoài ý định này bằng cách xác nhận *hợp đồng quan sát và thực thi* vẫn đúng sau refactor. Nó khác với việc chỉ kiểm tra rằng phương thức nghiệp vụ vẫn trả giá trị mong đợi.
+**Aspect regression testing** catches these unintended shifts by verifying *observation and execution contracts* stay intact after refactoring. It goes beyond checking that business methods still return expected values.
 
-Bài này tập trung vào nguyên tắc AOP cơ bản và nâng cao, độc lập với một hệ sinh thái ứng dụng cụ thể. Ví dụ Java 17+ mô phỏng interception qua Java Dynamic Proxy; khi dùng kỹ thuật weaving khác cần chạy thêm kiểm thử tích hợp trên công cụ thực tế.
+This lesson covers foundational and advanced AOP principles, independent of any single application ecosystem. Java 17+ examples simulate interception with Java Dynamic Proxy; when using other weaving techniques, add integration tests on the real tool.
 
-## 2. Hợp đồng của aspect phải được mô tả trước khi sửa mã
+## 2. Aspect contracts must be documented before changing code
 
-Không thể làm regression testing tốt nếu kỳ vọng chỉ là “có vẻ vẫn chạy”. Trước khi refactor, hãy ghi lại **hợp đồng AOP** ở các cấp sau:
+Effective regression testing is impossible if expectations are merely "looks like it still runs". Before refactoring, write down the **AOP contract** at these levels:
 
-| Cấp | Câu hỏi | Ví dụ tiêu chí |
+| Level | Question | Example criterion |
 | --- | --- | --- |
-| Business operation | Một thao tác logic là gì? | Một yêu cầu đặt hàng được xem là một operation |
-| Join point được chọn | Method-call, method-execution hay vị trí khác nào? | Thực thi entry point của nghiệp vụ |
-| Advice bắt buộc | Tại điểm nào advice phải kích hoạt? | Tracing quanh submitOrder |
-| Advice bị cấm | Tại điểm nào advice tuyệt đối không được kích hoạt? | Không instrument chính exporter |
-| Thứ tự | Các advice bao nhau như thế nào? | RecordFinal(Retry(Transaction(operation))) |
-| Số lần | proceed() và advice chạy bao nhiêu lần? | Một final record cho mỗi operation |
-| Kết quả/lỗi | Advice được phép biến đổi return/throw không? | Observer không che ngoại lệ gốc |
-| Ngữ cảnh | Correlation và principal sống trong scope nào? | Khôi phục context sau khi kết thúc |
-| Tác dụng phụ | Effect nào có thể lặp hoặc bị rollback? | Gửi thanh toán không bị retry trùng |
-| Bất đồng bộ | Khi nào operation hoàn tất về mặt logic? | Completion của task, không chỉ return handle |
+| Business operation | What counts as one logical operation? | One order placement request counts as one operation |
+| Selected join points | Method-call, method-execution, or another point? | Execution of the business entry point |
+| Mandatory advice | Where must advice trigger? | Tracing around submitOrder |
+| Forbidden advice | Where must advice strictly never trigger? | Never instrument the exporter itself |
+| Ordering | How do advice layers wrap each other? | RecordFinal(Retry(Transaction(operation))) |
+| Multiplicity | How many times do proceed() and advice run? | One final record per operation |
+| Result/errors | May advice alter returns or throws? | Observer never masks original exceptions |
+| Context | What scope owns correlation and principal? | Context restored upon completion |
+| Side effects | Which effects may repeat or roll back? | Payment dispatch never retried twice |
+| Asynchrony | When does the operation logically finish? | Task completion, not merely handle return |
 
-Mỗi refactor nên xác định trước điều gì **được phép thay đổi**. Chẳng hạn chuyển method sang một lớp triển khai khác có thể làm tên class thay đổi, nhưng mục tiêu “một tracing event cho mỗi business operation” vẫn giữ nguyên. Khi đó test không nên đóng băng tên của lớp cũ nếu tên lớp không phải một phần hợp đồng, nhưng vẫn phải giữ số event và đường đi bắt buộc.
+Before each refactor, define what **is allowed to change**. Moving a method to another implementation class changes the class name, while the goal "one tracing event per business operation" stays constant. Tests should not freeze old class names when class names are outside the contract, yet must preserve event counts and required paths.
 
-Ngược lại, nếu chuyển một method sang lớp khác cũng chủ đích thay đổi ranh giới giao dịch hoặc đơn vị ghi log, hãy cập nhật hợp đồng bằng một quyết định thiết kế được review, không im lặng cập nhật expected output chỉ để test xanh.
+Conversely, if moving a method intentionally changes transaction boundaries or logging granularity, update the contract through a reviewed design decision rather than silently patching expected outputs just to make tests pass.
 
-## 3. Hai loại hồi quy: mất bao phủ và can thiệp thừa
+## 3. Two regression classes: lost coverage and excess interception
 
-Gọi tập join point phải được aspect X can thiệp là **R**, tập không được aspect X can thiệp là **F**, và tập điểm mà X thực sự chạy trong bài test là **A**.
+Let **R** be the set of join points aspect X must intercept, **F** the set X must never intercept, and **A** the set X actually intercepts during tests.
 
 ~~~text
-Phải có:         R ⊆ A
-Không được có:   F ∩ A = ∅
+Must hold:       R ⊆ A
+Must never hold: F ∩ A = ∅
 ~~~
 
-Đây là hai điều kiện độc lập:
+These are independent conditions:
 
-- **Positive regression test:** lời gọi mới hoặc đã đổi chỗ vẫn đi qua advice bắt buộc.
-- **Negative regression test:** một helper, logger hoặc API mới không bị pointcut vô tình chọn thêm.
+- **Positive regression test:** moved or new calls still trigger mandatory advice.
+- **Negative regression test:** new helpers, loggers, or APIs are not accidentally picked up by pointcuts.
 
-Một test dương có thể tiếp tục pass dù pointcut được mở rộng bừa bãi. Một test âm có thể pass giả nếu AOP bị vô hiệu hoàn toàn. Vì vậy, mỗi test suite phải có **cả kiểm soát dương và kiểm soát âm** trên cùng build/runtime.
+Positive tests can keep passing when pointcuts widen recklessly. Negative tests can false-pass if AOP is disabled altogether. Hence every suite needs **both positive controls and negative controls** on the same build/runtime.
 
-Ví dụ bảng hợp đồng cho advice OperationTrace:
+Example contract table for OperationTrace advice:
 
-| Phần chương trình | Trước refactor | Sau refactor mong muốn | Kỳ vọng |
+| Program element | Before refactor | Intended post-refactor | Expectation |
 | --- | --- | --- | --- |
-| Entry point submit | OrderService.submit | OrderFacade.submit | Một lần advice tại ranh giới operation |
-| Hàm trợ giúp tính phí | OrderService.calculate | PricingEngine.calculate | Không phát thêm final-operation advice |
-| Exporter ghi trace | Telemetry.publish | TelemetryWriter.publish | Không bị chính OperationTrace instrument |
-| Xử lý hoàn tất tác vụ | Đồng bộ trong submit | Callback sau khi submit trả Future | Final outcome phải theo completion nếu hợp đồng yêu cầu |
-| Entry point batch mới | Chưa tồn tại | BatchHandler.submit | Vẫn kiểm tra quyền trước effect nếu cùng loại thao tác nhạy cảm |
+| Submit entry point | OrderService.submit | OrderFacade.submit | One advice activation at operation boundary |
+| Fee calculation helper | OrderService.calculate | PricingEngine.calculate | Emit no extra final-operation advice |
+| Trace exporter | Telemetry.publish | TelemetryWriter.publish | Not instrumented by OperationTrace itself |
+| Task completion handling | Synchronous inside submit | Callback after submit returns Future | Final outcome follows completion per contract |
+| New batch entry point | Did not exist | BatchHandler.submit | Still enforces access checks before sensitive effects |
 
-Hợp đồng phải nói rõ cấp **method execution** hay **business operation**: một operation có thể bao gồm nhiều method execution, nhất là sau khi chia nhỏ thành các thành phần.
+Contracts must specify **method execution** vs **business operation** level: one logical operation can span multiple method executions, especially after decomposing into components.
 
-## 4. Các thay đổi cấu trúc dễ gây hồi quy AOP
+## 4. Structural changes prone to causing AOP regressions
 
-### 4.1. Đổi tên package hoặc chuyển class
+### 4.1. Renaming packages or moving classes
 
-Một pointcut chọn theo tên package/type có thể không còn match khi chuyển implementation sang module khác:
+A pointcut matching package/type names can stop matching when implementations move to another module:
 
 ~~~text
-Trước:
+Before:
   app.orders.OrderService.submit()
 
-Sau:
+After:
   app.checkout.OrderCoordinator.submit()
 ~~~
 
-Nếu expression chỉ bao phủ app.orders, advice sẽ biến mất ở implementation mới. Mặt khác, việc dời một utility vào package đang bị wildcard chọn có thể khiến advice chạy ở utility đó dù trước đây không chạy.
+If the expression covers only app.orders, advice vanishes from the new implementation. On the flip side, moving a utility into a wildcard-matched package can cause advice to run on that utility when it previously did not.
 
-**Regression cần kiểm tra:** entry point mới vẫn được bảo vệ, class đã chuyển khỏi scope không còn nhận advice thừa, và các điểm bị loại trừ vẫn không match.
+**Regressions to check:** new entry points remain protected, classes moved out of scope no longer receive stray advice, and excluded points remain unmatched.
 
-### 4.2. Đổi tên method, chữ ký hoặc overload
+### 4.2. Renaming methods, signatures, or overloads
 
-Ví dụ:
+For example:
 
 ~~~text
 submit(Order)
@@ -95,13 +95,13 @@ submit(Order, Options)
 submit(String)
 ~~~
 
-Một biểu thức dựa trên tên và danh sách tham số có thể match một overload nhưng bỏ sót overload mới. Refactor đổi return type hoặc modifier cũng có thể làm signature pattern không còn đúng.
+An expression matching by name and parameter list may match one overload and miss a newly added one. Refactors changing return types or modifiers can likewise break signature patterns.
 
-**Regression cần kiểm tra:** từng overload có kỳ vọng riêng; không chỉ gọi một overload bất kỳ rồi kết luận toàn bộ operation được bao phủ.
+**Regressions to check:** each overload has explicit expectations; never invoke one arbitrary overload and assume all variants are covered.
 
-### 4.3. Tách phương thức thành helper
+### 4.3. Extracting methods into helpers
 
-Trước refactor, một method làm toàn bộ công việc. Sau refactor, nó ủy quyền:
+Before refactoring, one method did all the work. Afterward, it delegates:
 
 ~~~text
 OrderFacade.submit()
@@ -110,80 +110,80 @@ OrderFacade.submit()
     -> Storage.save()
 ~~~
 
-Nếu pointcut chọn wildcard mọi method dưới một package, bốn method có thể đều bị aspect nhìn thấy. Với recorder “một event cuối cho một operation”, đây là **đếm trùng**. Với transaction, scope giao dịch có thể bị tạo nhiều lần hoặc tương tác với transaction có sẵn. Với retry, hiệu ứng còn đáng ngại hơn: proceed() có thể chạy lặp trên một helper vốn không an toàn để lặp.
+If a pointcut wildcards all methods under a package, all four methods become visible to the aspect. For a "one final event per operation" recorder, this causes **double counting**. For transactions, scopes may nest unexpectedly or interact with existing transactions. For retries, the risk is worse: proceed() can repeat helpers unsafe for retry.
 
-**Regression cần kiểm tra:** số lượt advice và loại advice tại từng ranh giới, không chỉ tổng số dòng log.
+**Regressions to check:** advice counts and kinds at each boundary, not merely total log lines.
 
-### 4.4. Trộn hoặc gộp method
+### 4.4. Merging or consolidating methods
 
-Nếu nhiều operation riêng được gộp thành một method tổng quát với tham số mode, một pointcut trước đó phân biệt nghiệp vụ qua tên method có thể mất khả năng chọn chính xác.
+When distinct operations merge into one generic method taking a mode parameter, a pointcut that previously distinguished operations by method name loses granularity.
 
-**Regression cần kiểm tra:** mỗi loại operation vẫn có đúng quyền, tracing và outcome; không gán cùng transaction/retry policy cho các mode có tác dụng phụ khác nhau.
+**Regressions to check:** each operation mode retains appropriate authorization, tracing, and outcome behavior without applying the same transaction/retry policy to modes with incompatible side effects.
 
-### 4.5. Chuyển interface hoặc thay đường tạo đối tượng
+### 4.5. Changing interfaces or object instantiation paths
 
-Một proxy dựa trên interface có thể nhìn thấy lời gọi qua interface nhưng không intercept lời gọi trực tiếp tới target. Sau refactor, nếu code lưu raw target hoặc tự gọi phương thức trên this, đường gọi có thể không đi qua interception tương tự trước.
+Interface-based proxies intercept calls through the interface, not direct calls to the raw target. After refactoring, if code stores raw targets or calls methods on `this`, calls may no longer traverse the same interception path.
 
-Một cơ chế weaving tại method-execution có thể khác proxy ở chính tình huống self-invocation. Không được sao chép kỳ vọng của một cơ chế sang mọi dạng AOP.
+Method-execution weaving differs from proxies on self-invocation. Never copy expectations from one mechanism blindly to every AOP style.
 
-**Regression cần kiểm tra:** receiver thực sự là proxy hay target, class nào được weave, và những entry point mới nào tiếp cận được sensitive effect.
+**Regressions to check:** whether receivers are proxies or targets, which classes are woven, and which new entry points reach sensitive effects.
 
-### 4.6. Thêm inheritance, generic hoặc bridge method
+### 4.6. Introducing inheritance, generics, or bridge methods
 
-Khi đổi từ một lớp cụ thể sang interface/generic base class, method có thể bị override hoặc compiler tạo bridge method. Một pointcut quá rộng có thể tạo thêm event; một type pattern quá hẹp có thể bỏ implementation mới.
+Switching from concrete classes to generic interfaces or base classes can introduce overrides or compiler-generated bridge methods. Broad pointcuts may emit extra events; narrow type patterns may miss new implementations.
 
-**Regression cần kiểm tra:** signature ở các lớp runtime thật, số event trên một lần gọi và thứ tự advice; không suy đoán chỉ theo tên lớp/interface.
+**Regressions to check:** signatures on real runtime classes, event counts per call, and advice order—never guess solely from class/interface names.
 
-### 4.7. Chuyển từ đồng bộ sang bất đồng bộ
+### 4.7. Converting synchronous APIs to asynchronous
 
-Một method trước đây trả kết quả cuối, sau refactor trả CompletionStage/Future hoặc Publisher. Nếu advice chỉ quan sát return đồng bộ, nó có thể báo success trước khi task fail.
+A method that used to return a final result now returns CompletionStage/Future or Publisher. Advice observing only synchronous returns can report success before the background task fails.
 
-**Regression cần kiểm tra:** định nghĩa completion của operation, thời gian đóng transaction/resource, propagation context và outcome cuối khi task async lỗi hoặc hủy.
+**Regressions to check:** operation completion definition, transaction/resource closing timing, context propagation, and final outcomes on async failure or cancellation.
 
-### 4.8. Thêm callback, job hoặc event consumer
+### 4.8. Adding callbacks, background jobs, or event consumers
 
-Cùng hành vi nghiệp vụ có thể được kích hoạt từ nhiều điểm vào. Một advice ở controller không đảm bảo job/callback mới cũng bị kiểm soát.
+The same business logic can be triggered from multiple entry points. Advice at a controller does not guarantee new jobs or callbacks are controlled.
 
-**Regression cần kiểm tra:** mọi đường tới effect nhạy cảm, kể cả entry point mới; dùng principal đáng tin cậy và kiểm tra quyền tại ranh giới thực sự có thể ngăn effect.
+**Regressions to check:** all paths to sensitive effects, including new entry points; use trusted principals and check permissions at boundaries that genuinely block effects.
 
-## 5. Những phép đo có giá trị hơn việc chỉ assert output
+## 5. Measurements more valuable than output assertions alone
 
-Một test chỉ xác nhận submit() trả OK chưa chứng minh AOP đúng. Cần thêm dấu vết:
+A test checking only that submit() returned OK fails to prove AOP is right. Capture traces covering:
 
-| Quan sát | Phát hiện vấn đề gì? |
+| Observation | What defects it catches |
 | --- | --- |
-| Danh tính join point và loại call/execution | Chọn nhầm vị trí can thiệp |
-| Advice enter/return/throw | Mất bao phủ hoặc advice chạy ngoài phạm vi |
-| Số lần proceed() | Retry hoặc around advice gọi nhiều/ít lần |
-| Thứ tự event | Đổi thứ tự transaction, retry và recorder |
-| Return value và exception | Aspect nuốt/bọc lỗi hoặc thay giá trị trái hợp đồng |
-| Transaction begin/commit/rollback | Scope giao dịch bị tách/gộp sau refactor |
-| Số external effects | Thao tác ngoài transaction bị nhân đôi |
-| Scope correlation/principal | Ngữ cảnh rò giữa lời gọi hoặc mất qua thread |
-| Async terminal signal | Ghi outcome trước khi công việc thực sự hoàn tất |
-| Latency và overhead theo ranh giới | Instrumentation rộng hơn gây suy giảm |
-| Trạng thái resource sau khi rời scope | Lock/connection/transaction bị rò |
+| Join point identity and call/execution kind | Intercepting the wrong point kind |
+| Advice enter/return/throw | Missing coverage or out-of-scope activation |
+| proceed() invocation count | Retries or around advice calling too often/never |
+| Event ordering | Shifted transaction, retry, and recorder nesting |
+| Return values and exceptions | Aspects swallowing/wrapping errors or mutating values |
+| Transaction begin/commit/rollback | Transaction scopes split or merged after refactoring |
+| External effect counts | External actions outside transactions duplicated |
+| Correlation/principal scopes | Context leaking across calls or dropped across threads |
+| Async terminal signals | Recording outcomes before background work finishes |
+| Latency and per-boundary overhead | Expanded instrumentation causing regressions |
+| Post-exit resource state | Leaked locks, connections, or transactions |
 
-**Oracle của regression** phải định nghĩa cho từng phép đo:
+**Regression oracle** should specify each measurement:
 
 ~~~text
-given một yêu cầu submit hợp lệ
-when chạy qua đường gọi mới sau refactor
+given a valid submit request
+when executed through the post-refactor call path
 then:
-    đúng một business operation được hoàn tất
-    advice tracing operation chạy đúng một lần
-    authorization kiểm tra trước effect nhạy cảm
-    helper và exporter không bị final recorder can thiệp
-    kết quả/ngoại lệ giữ đúng hợp đồng
-    không có external effect thừa
-    context và tài nguyên được khôi phục
+    exactly one business operation completes
+    operation tracing advice runs exactly once
+    authorization checks occur before sensitive effects
+    helpers and exporters are untouched by final recorders
+    results/exceptions preserve contract
+    zero extra external effects occur
+    context and resources are restored
 ~~~
 
-Trong các phép thử bất đồng bộ, phải chờ hoặc điều khiển được terminal event. Không assert “không có thêm event” ngay sau khi nhận future nếu callback vẫn chưa chạy.
+In asynchronous tests, wait for or drive terminal events. Never assert "no further events" right after receiving a future if callbacks have not yet executed.
 
-## 6. Thiết kế test theo hợp đồng, không đóng băng chi tiết refactor hợp lệ
+## 6. Designing contract-driven tests without freezing valid refactoring details
 
-Giả sử một nghiệp vụ trước đây in các bước:
+Suppose a business flow previously emitted steps:
 
 ~~~text
 OrderService.validate
@@ -191,20 +191,20 @@ OrderService.calculate
 OrderService.save
 ~~~
 
-Sau refactor được gộp và đổi lớp:
+After refactoring, they merge and move into:
 
 ~~~text
 CheckoutEngine.process
 ~~~
 
-Nếu metric đúng cần là **một operation completed**, test bám cứng ba method cũ sẽ fail dù hành vi AOP tổng thể có thể đúng. Hãy tách:
+If the true metric is **one operation completed**, tests hardcoded to the three old method names fail even though overall AOP behavior is intact. Separate:
 
-- **Contract-level assertions:** số event nghiệp vụ, thứ tự chính sách, dữ liệu an toàn, outcome và scope.
-- **Implementation-level assertions:** chữ ký, class/package cụ thể chỉ khi chúng thực sự là một phần pointcut cần kiểm tra.
+- **Contract-level assertions:** business event counts, policy ordering, data safety, outcomes, and scopes.
+- **Implementation-level assertions:** specific signatures, classes, or packages only when they are explicitly part of the tested pointcut.
 
-Với pointcut dùng tên package cụ thể, vẫn cần kiểm tra ở tầng implementation vì nó là cấu hình có thể hỏng sau khi đổi cấu trúc. Nhưng expected baseline của hợp đồng nghiệp vụ nên được quản lý độc lập.
+Where pointcuts depend on package names, implementation-level checks are still needed because structural moves can break configuration. Yet business contract baselines should be managed independently.
 
-Một chiến lược tốt là tạo **bản đồ expectation**:
+A strong strategy builds an **expectation map**:
 
 ~~~text
 OperationContract:
@@ -223,24 +223,24 @@ OperationContract:
     onlyIfOperationIsAsync: terminal-signal
 ~~~
 
-Đây là YAML minh họa cho ý tưởng, không phải cấu hình mặc định của một công cụ AOP. Nó cho thấy **cần mô tả điều gì**, không áp đặt schema cụ thể.
+This illustrative YAML conveys the concept, not a mandatory schema for any AOP tool. It highlights **what to describe**, without prescribing a fixed format.
 
-## 7. Ví dụ Java 17+ có thể chạy: kiểm tra hồi quy trước và sau khi tách lớp
+## 7. Runnable Java 17+ example: regression checks before and after class extraction
 
-Ví dụ sau dùng **Java Dynamic Proxy** để minh họa việc chọn method bằng một metadata hợp đồng ổn định, thay vì dựa vào tên lớp triển khai.
+The following example uses **Java Dynamic Proxy** to illustrate selecting methods via stable contract metadata instead of implementation class names.
 
-Bối cảnh:
+Context:
 
-- Interface Api định nghĩa các operation và đánh dấu những operation được quan sát bằng annotation Observed.
-- LegacyApi thực thi nghiệp vụ trực tiếp.
-- RefactoredApi chuyển logic sang Engine, nhưng giữ nguyên hợp đồng công khai.
-- Interceptor bao quanh các lời gọi qua proxy, ghi advice.before, advice.return, advice.throw.
-- Bộ test xác minh cùng kết quả, thứ tự event và phương thức health() vẫn ngoài phạm vi sau khi refactor.
-- Hai mutation được tiêm riêng: pointcut quá hẹp bỏ sót cancel() và pointcut quá rộng vô tình chọn health(). Bộ test phải phát hiện được cả hai.
+- Interface Api defines operations and marks observed ones with the Observed annotation.
+- LegacyApi implements business logic directly.
+- RefactoredApi delegates logic to Engine while preserving the public contract.
+- The interceptor wraps calls through the proxy, logging advice.before, advice.return, and advice.throw.
+- Tests verify identical results, event order, and that health() stays out of scope after refactoring.
+- Two mutations are injected separately: a pointcut too narrow (missing cancel()) and a pointcut too broad (accidentally matching health()). Tests must detect both.
 
-Đây là phép mô phỏng nguyên lý của AOP, **không phải** một cơ chế bytecode weaving. Khi dùng AOP thật cần kiểm tra runtime pointcut và phạm vi can thiệp tương ứng.
+This simulates AOP principles, **not** bytecode weaving. With real AOP, also test runtime pointcuts and actual interception scope.
 
-Tạo tệp **AspectRefactorRegressionDemo.java**:
+Create **AspectRefactorRegressionDemo.java**:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -292,7 +292,7 @@ public final class AspectRefactorRegressionDemo {
         }
     }
 
-    // Sau refactor, logic được dời từ lớp triển khai sang helper.
+    // After refactoring, logic moves from the implementation class into a helper.
     static final class Engine {
         private final List<String> events;
 
@@ -430,7 +430,7 @@ public final class AspectRefactorRegressionDemo {
         List<String> events = new ArrayList<>();
         Api raw = new RefactoredApi(events);
 
-        // Lỗi quá hẹp: chỉ chọn save, bỏ mất cancel.
+        // Bug too narrow: selects save only, drops cancel.
         Api tooNarrow = instrument(raw, events,
                 method -> method.getName().equals("save"));
         tooNarrow.cancel("C");
@@ -448,7 +448,7 @@ public final class AspectRefactorRegressionDemo {
 
         events.clear();
 
-        // Lỗi quá rộng: health không được chọn nhưng vẫn bị can thiệp.
+        // Bug too broad: health must not be selected yet gets intercepted.
         Api tooBroad = instrument(raw, events, method -> true);
         tooBroad.health();
         boolean extraDetected = false;
@@ -469,7 +469,7 @@ public final class AspectRefactorRegressionDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng JDK 17 trở lên:
+Compile/run with JDK 17 or newer:
 
 ~~~bash
 javac AspectRefactorRegressionDemo.java
@@ -485,73 +485,73 @@ PASS: missing coverage detected
 PASS: overbroad selection detected
 ~~~
 
-### Vì sao chương trình này đáng dùng để học regression?
+### Why is this program useful for learning regression testing?
 
-**Hai implementation khác nhau, một hợp đồng:** LegacyApi và RefactoredApi tạo cùng return value/exception và chuỗi event ở ranh giới Api. Sau khi logic được dời vào Engine, test vẫn bảo toàn các điều kiện quan trọng của aspect.
+**Two implementations, one contract:** LegacyApi and RefactoredApi produce identical return values/exceptions and boundary event sequences at Api. After moving logic into Engine, tests still preserve all critical aspect invariants.
 
-**Chính sách gắn ở ranh giới interface:** Dynamic Proxy nhận một Method của interface Api, nên annotation Observed đặt ở interface được đọc bởi selected predicate. Không nên suy ra rằng annotation trên interface luôn tự được kế thừa vào mọi method implementation của mọi cơ chế weaving; với cơ chế khác, cần kiểm tra khả năng match annotation trên method khai báo/implement thực tế.
+**Policy anchored at the interface boundary:** Dynamic Proxy receives the Api interface Method, so Observed placed on the interface is read by the selection predicate. Never assume interface annotations automatically carry onto implementation methods in every weaving mechanism; for other tools, test annotation matching on actual declared/implemented methods.
 
-**Exception được quan sát và truyền ra:** invokeTarget bỏ lớp InvocationTargetException do reflection tạo, nên người gọi tiếp tục nhận IllegalArgumentException từ nghiệp vụ theo hợp đồng. Advice ghi advice.throw nhưng không nuốt lỗi.
+**Exceptions observed and propagated:** invokeTarget strips reflection's InvocationTargetException, so callers still receive IllegalArgumentException per contract. Advice logs advice.throw without swallowing the error.
 
-**Thử nghiệm mutation có ý nghĩa:** quá hẹp bỏ mất advice trên cancel; quá rộng áp cả vào health. Regression suite chỉ được xem là có giá trị nếu nhận ra hai loại sai lệch đó.
+**Meaningful mutation checks:** too-narrow misses advice on cancel; too-broad intercepts health. A regression suite is trustworthy only if it detects both classes of drift.
 
-**Không áp dụng proxy cho method gọi nội bộ:** ví dụ chỉ gọi qua Api proxy ở test. Nếu Engine gọi một phương thức nội bộ có yêu cầu bảo vệ riêng, phải kiểm thử thêm đường gọi thật. Cơ chế proxy theo interface không tự biến các lời gọi bên trong Engine thành join point trên proxy.
+**Proxy does not intercept internal calls:** the test calls only through the Api proxy. If Engine calls internal methods needing separate protection, test those real paths explicitly. Interface proxies do not turn internal calls inside Engine into proxy join points.
 
-**Không đánh đồng với security:** dù advice về observability có thể đặt ở proxy, một bất biến bảo mật quan trọng phải được cưỡng chế ở ranh giới đáng tin cậy. Một caller lấy raw target có thể bỏ proxy; với chính sách authorization, đó có thể là security coverage failure.
+**Never equate with security:** while observability advice can sit on a proxy, critical security invariants must be enforced at trusted boundaries. Callers holding raw targets bypass proxies; for authorization, that constitutes a security coverage failure.
 
-## 8. Regression theo loại pointcut: tránh chuyển refactor thành mất match
+## 8. Regression by pointcut kind: keeping refactors from breaking matches
 
-Các hình thức pointcut cần kiểm thử theo ngữ nghĩa riêng:
+Each pointcut form requires testing under its own semantics:
 
 ### 8.1. Method execution
 
-Một execution pointcut chọn thân phương thức đích. Sau khi dời logic sang lớp khác, cần xác định **điểm thực thi nào** nay đại diện đúng business operation. Nếu pointcut chọn theo tên kiểu/phương thức cũ, advice có thể không còn chạy.
+An execution pointcut selects the target method body. After moving logic to another class, confirm **which execution point** now represents the business operation. Pointcuts tied to old type/method names can stop firing.
 
-Nếu giữ method façade mỏng nhưng đẩy toàn bộ công việc sang helper, execution advice tại façade có thể vẫn chạy **đúng một lần**; điều này có thể đáp ứng hợp đồng “quan sát operation tại API boundary”. Nhưng nếu mục tiêu là đo execution time của phần xử lý thực tế, façade chỉ trả future hoặc delegate có thể làm giá trị đo trở nên khác.
+If a thin façade delegates all work to a helper, execution advice at the façade still runs **once**, which may satisfy "observe operation at API boundary". Yet if the goal is timing the real computation, a façade merely returning a future or delegating can skew measurements.
 
 ### 8.2. Method call
 
-Một call pointcut chọn **vị trí phát sinh lời gọi**. Di chuyển câu lệnh gọi sang một helper trong package khác có thể làm điều kiện theo vùng mã chứa call site không còn match.
+A call pointcut selects **the call site**. Moving the call statement into a helper in another package can cause lexical call-site filters to stop matching.
 
-Ví dụ:
+Example:
 
 ~~~text
-Trước: Client.submit() gọi RemoteApi.send()
-Sau:   Client.submit() gọi NetworkHelper.dispatch()
-       NetworkHelper.dispatch() gọi RemoteApi.send()
+Before: Client.submit() calls RemoteApi.send()
+After:  Client.submit() calls NetworkHelper.dispatch()
+        NetworkHelper.dispatch() calls RemoteApi.send()
 ~~~
 
-Nếu pointcut chọn call(RemoteApi.send) **chỉ tại mã Client**, call site mới ở NetworkHelper có thể không được can thiệp. Regression cần bao phủ đường caller mới theo mục đích kiến trúc, không chỉ method đích.
+If the pointcut selects call(RemoteApi.send) **only inside Client**, the new call site inside NetworkHelper skips interception. Regressions must cover new caller paths per architectural intent, not just target methods.
 
-### 8.3. Vùng mã chứa join point
+### 8.3. Enclosing code region
 
-Một điều kiện lexical theo type/package có thể bị thay đổi khi dời code. Nếu aspect chỉ dành cho mã trong một tầng, việc move class sang tầng khác có thể chủ ý khiến advice không áp; nếu không chủ ý, đó là lỗi.
+Lexical constraints by type/package shift when code moves. If an aspect is meant only for one layer, moving a class to another layer may intentionally drop advice; if unintentional, it is a bug.
 
-Hãy ghi rõ “được phép theo kiểu **vị trí mã hiện tại**” hay “được phép theo **vai trò nghiệp vụ**”. Hai cách định nghĩa dẫn đến cách update pointcut khác nhau sau refactor.
+Document whether selection is based on "**current code location**" or "**business role**". Those two definitions lead to completely different pointcut updates after refactoring.
 
 ### 8.4. Annotation-based selection
 
-Metadata có thể ổn định khi implementation đổi lớp, như ví dụ Java trên. Nhưng cũng có các rủi ro:
+Metadata often survives class extraction, as in the Java example above. Risks remain:
 
-- Annotation bị mất khi đổi method hoặc tách interface.
-- Annotation đặt ở interface nhưng cơ chế instrument đọc trực tiếp method triển khai và không thấy nó theo cùng cách.
-- Một annotation được copy vào helper ngoài dự kiến, khiến advice chạy hai nơi.
-- Retention hoặc target của annotation không phù hợp cho runtime selection.
-- Một overload mới không được đánh dấu.
+- Annotations get dropped when splitting methods or interfaces.
+- Annotations live on interfaces while the instrumentation tool inspects implementation methods and misses them.
+- Annotations get copied onto helpers unintentionally, firing advice twice.
+- Annotation retention or target is incompatible with runtime selection.
+- New overloads omit the annotation.
 
-Kiểm thử contract và runtime điểm cắt phải phân biệt được các trường hợp này.
+Contract and pointcut runtime tests must distinguish these failures.
 
-### 8.5. Type hierarchy, inheritance và bridge method
+### 8.5. Type hierarchies, inheritance, and bridge methods
 
-Sau refactor về generic interface hoặc subclass, compiler có thể sinh bridge method; dynamic dispatch có thể chuyển từ method khai báo ở base sang override. Một pointcut có thể match nhiều hoặc ít điểm hơn trước tùy cơ chế.
+Refactoring toward generic interfaces or subclasses can introduce overrides or compiler-generated bridge methods. Dynamic dispatch can shift execution from base declarations to overrides. Depending on mechanism, pointcuts may match more or fewer points than before.
 
-Cần test trên lớp thực tế, không chỉ mock theo tên method. Đo đúng số event nghiệp vụ để tránh việc một lời gọi bị quan sát hai lần do hai join point mà không có chủ ý.
+Test on real concrete classes rather than mocking method names. Measure exact business event counts to catch accidental double instrumentation across two join points.
 
-## 9. Regression đối với thứ tự advice và control flow
+## 9. Regression for advice ordering and control flow
 
-Một refactor có thể không đổi tập method match nhưng đổi **thứ tự bao quanh advice**. Ví dụ một cơ chế registration thay đổi priority hoặc classpath load order.
+A refactor can leave the matched method set unchanged while altering **advice wrapping order**. For example, a registration change alters priority or classpath load order.
 
-Ký pháp:
+Notation:
 
 ~~~text
 RecordFinal(
@@ -563,7 +563,7 @@ RecordFinal(
 )
 ~~~
 
-trong đó Retry bao transaction, mỗi attempt có thể có ranh giới transaction độc lập theo chính sách thực tế. So sánh:
+Here Retry wraps Transaction, allowing each attempt an independent transaction boundary per real policy. Compare:
 
 ~~~text
 Transaction(
@@ -573,9 +573,9 @@ Transaction(
 )
 ~~~
 
-attempt có thể dùng chung transaction, không an toàn khi lỗi đầu khiến transaction bị rollback-only.
+Attempts share a single transaction, which breaks if the first failure marks the transaction rollback-only.
 
-Regression nên ghi event theo thứ tự:
+Regressions should trace ordered events:
 
 ~~~text
 retry attempt=1
@@ -589,363 +589,363 @@ transaction commit T2
 operation final success
 ~~~
 
-Những event trên là ví dụ cho **mô hình thử lại toàn giao dịch**, không phải trình tự bắt buộc của mọi AOP. Test thật cần khớp transaction manager và chính sách retry.
+These events illustrate a **retry-around-transaction model**, not a universal mandatory sequence across all AOP. Real tests must match your transaction manager and retry policy.
 
-Nếu recorder được dời vào bên trong transaction, nó có thể ghi success **trước commit**. Nếu recorder ở ngoài retry bị chuyển vào mỗi attempt, một operation có thể có nhiều final records. Các thay đổi này khó phát hiện nếu test chỉ nhìn vào return value.
+Moving a recorder inside a transaction can log success **before commit**. Moving a final recorder inside retry causes one operation to emit multiple final records. Neither shift shows up if tests assert only final return values.
 
-Với fallback, một advice ở ngoài retry có thể chỉ trả fallback sau khi hết attempts; nếu nằm bên trong, nó có thể che lỗi ngay và khiến retry không chạy. Test nên assert cả số attempt, loại lỗi và outcome cuối.
+With fallback, fallback outside retry returns fallback only after attempts exhaust; placed inside retry, it masks errors immediately and prevents retries. Assert attempt counts, error types, and final outcomes.
 
-## 10. Regression kiểm soát quyền khi đường gọi thay đổi
+## 10. Regression for access control when call paths shift
 
-Refactor có thể tạo đường vào mới tới một thao tác nhạy cảm:
+Refactoring can open a new path to a sensitive operation:
 
 ~~~text
 UI request --> proxy --> resource operation
 Batch job -----------------------> raw resource operation
 ~~~
 
-Nếu authorization chỉ nằm trên proxy, job có thể bỏ qua kiểm tra quyền. Không được coi hiện tượng này là test âm “đúng vì không có advice”; đó là **lỗi thiếu bảo vệ** nếu resource operation bắt buộc được kiểm soát.
+If authorization sits only on the proxy, the job bypasses access checks. Never treat this as a passing negative test ("expected no advice"); when resource operations require protection, it is a **missing-protection defect**.
 
-Các test bảo mật sau refactor nên:
+Post-refactor security tests should:
 
-1. Xác định principal, action, resource và trust boundary.
-2. Liệt kê mọi entry point mới và cũ có thể tạo sensitive effect.
-3. Gọi từng đường với principal có và không có quyền.
-4. Xác nhận **không có tác dụng phụ nhạy cảm xảy ra với principal không được phép**.
-5. Kiểm tra chính sách fail-closed khi thiếu dữ liệu danh tính hoặc quyền.
-6. Không tin rằng tên annotation/aspect chứng minh mọi đường gọi được instrument.
+1. Identify principal, action, resource, and trust boundary.
+2. Inventory all old and new entry points capable of triggering sensitive effects.
+3. Exercise each path with both authorized and unauthorized principals.
+4. Assert **zero sensitive side effects occur for unauthorized principals**.
+5. Verify fail-closed behavior when identity or permissions are missing.
+6. Never assume annotation/aspect names prove every call path is instrumented.
 
-Nếu chuyển từ xử lý đồng bộ sang job, principal có thể là danh tính hệ thống thay vì người dùng tương tác. Phải định nghĩa quyền theo vai trò tác vụ, không tự cho rằng mọi background job đều có toàn quyền.
+When moving synchronous flows into background jobs, the principal may shift to a system identity rather than an interactive user. Define scoped task permissions explicitly rather than giving all background jobs blanket privileges.
 
-## 11. Regression khi chuyển sang API bất đồng bộ
+## 11. Regression when migrating to asynchronous APIs
 
-Một thay đổi API như:
+An API change like:
 
 ~~~text
-Trước:
-    Receipt submit(Order)          // trả kết quả cuối
+Before:
+    Receipt submit(Order)          // returns final result
 
-Sau:
+After:
     CompletionStage<Receipt> submit(Order)
-                                   // trả handle
+                                   // returns handle
 ~~~
 
-có thể khiến advice theo before/after-returning quan sát sai **mốc hoàn tất**. Nếu transaction advice mở transaction ở method submit rồi đóng khi trả future, worker tiếp tục xử lý có thể chạy ngoài transaction dự kiến.
+can make before/after-returning advice observe the wrong **completion point**. If transaction advice opens a transaction at submit and closes it upon returning the future, the worker keeps running outside the intended transaction.
 
-Cần xác định riêng:
+Separately check:
 
-- **Invocation start/return:** khi method được gọi và khi nó trả handle.
-- **Logical completion:** future hoàn tất thành công, lỗi hoặc bị hủy.
-- **Transaction ownership:** nơi resource được tạo/dùng/đóng, thread nào tham gia.
-- **Retry boundary:** gọi lại function tạo future hay chỉ chờ lại future cũ?
-- **Context propagation:** correlation/principal được capture/bind/restore đúng thời điểm.
-- **Timeout/cancellation:** caller hết thời gian chờ không có nghĩa task hoặc side effect đã dừng.
+- **Invocation start/return:** when the method is called and returns the handle.
+- **Logical completion:** when the future succeeds, fails, or cancels.
+- **Transaction ownership:** where resources open, run, and close, and on which threads.
+- **Retry boundary:** does retry re-invoke the future-creating method or await the same stale future?
+- **Context propagation:** correlation/principal captured, installed, and restored at the right moments.
+- **Timeout/cancellation:** caller timing out does not guarantee tasks or side effects stopped.
 
-Test hồi quy cần tiêm các kết quả: hoàn tất bình thường, completion exceptional, cancellation, timeout, callback trên thread khác và kết quả commit chưa rõ. Nếu mỗi method return thành công nhưng task lỗi sau đó, recorder final phải nhìn thấy thất bại **theo completion contract**, không báo thành công quá sớm.
+Regression suites should inject normal completions, exceptional completions, cancellations, timeouts, cross-thread callbacks, and ambiguous commit outcomes. If the method returns normally yet the task fails later, final recorders must observe failure **per completion contract**, never reporting premature success.
 
-Với publisher/reactive API, method tạo publisher có thể kết thúc trước subscription; nhiều subscriptions có thể tạo nhiều executions. Cần đo ở đúng lifecycle thay vì sao chép test cho method đồng bộ.
+For publisher/reactive APIs, publisher creation completes before subscription; multiple subscriptions trigger multiple executions. Measure at the right lifecycle instead of copying synchronous method tests.
 
-## 12. Regression đối với lỗi và tác dụng phụ
+## 12. Regression for errors and side effects
 
-Một aspect có thể thay đổi hành vi dù refactor không làm đổi return cuối:
+An aspect can alter behavior even when refactors preserve final return values:
 
-**Retry và idempotency.** Nếu pointcut vô tình mở rộng để bao một lệnh gửi email/thanh toán, một lỗi tạm thời có thể tạo effect lặp. Test đếm số lần effect dưới fault injection; không chỉ kiểm tra rằng retry cuối cùng thành công.
+**Retry and idempotency.** If a pointcut widens to include an email/payment call, transient errors can duplicate effects. Count effects under fault injection rather than checking only that retry eventually succeeded.
 
-**Transaction và commit.** Một method có thể return bình thường trước khi commit thất bại. Test ghi committed-success phải đặt observer sau ranh giới commit thực và xét trạng thái commit không chắc chắn.
+**Transactions and commits.** A method can return normally before commit fails. Tests asserting committed-success must observe after the real commit boundary and consider uncertain commit states.
 
-**Logging/metric best effort.** Nếu recorder bị ném lỗi trong một advice nằm dưới retry, hệ thống có thể gọi lại nghiệp vụ đã commit. Test tiêm lỗi vào exporter rồi assert số business invocations không tăng ngoài hợp đồng.
+**Best-effort logging/metrics.** If a recorder throws inside advice nested beneath retry, the system might re-execute already-committed business work. Inject exporter faults and assert business invocation counts do not rise against contract.
 
-**Exception mapping.** Advice có thể bọc, nuốt hoặc thay lỗi gốc. Test xác nhận caller vẫn phân biệt lỗi nghiệp vụ, lỗi retryable, timeout và cancellation theo contract.
+**Exception mapping.** Advice may wrap, swallow, or replace original errors. Assert callers still distinguish business errors, retryable errors, timeouts, and cancellations per contract.
 
-**Side effect ngoài transaction.** Rollback cơ sở dữ liệu không tự thu hồi email, HTTP request hoặc message đã gửi. Nếu refactor chuyển effect vào vùng retry, cần thiết kế idempotency/outbox/deduplication/compensation phù hợp.
+**Non-transactional side effects.** Database rollbacks do not undo sent emails, HTTP requests, or emitted messages. If refactoring places an effect inside retry scope, add idempotency keys, outboxes, deduplication, or compensation.
 
-**Context/thread-local state.** Một scope kết thúc mà không restore có thể làm request sau mang correlation ID của request trước. Test worker xử lý liên tiếp hai operation và đối chiếu context trước/sau.
+**Context/thread-local state.** Failing to restore a scope lets subsequent requests inherit the prior request's correlation ID. Run two sequential operations on a worker and compare context before and after.
 
-Hãy đưa các failure point quan trọng vào bài kiểm thử, không chỉ happy path.
+Include critical failure points in tests rather than happy paths alone.
 
-## 13. Xây test matrix cho một lần refactor thực tế
+## 13. Building a test matrix for a real refactor
 
-Ví dụ tình huống thay đổi cấu trúc:
+Example structural change scenario:
 
-- Chuyển OrderService sang CheckoutCoordinator.
-- Tách PricingEngine ra một package khác.
-- Thêm overload submit(Order, Flags).
-- Thay lời gọi trực tiếp remote client bằng NetworkHelper.
-- Chuyển một bước hậu xử lý sang executor.
+- Rename/move OrderService to CheckoutCoordinator.
+- Extract PricingEngine into another package.
+- Add overload submit(Order, Flags).
+- Replace direct remote client calls with NetworkHelper.
+- Offload a post-processing step to an executor.
 
-Bảng regression:
+Regression table:
 
-| Hạng mục thay đổi | Positive test | Negative test | Thứ phải đo |
+| Change item | Positive test | Negative test | What to measure |
 | --- | --- | --- | --- |
-| Chuyển class nghiệp vụ | Advice chính vẫn chạy | Không chạy trên class cũ/utility nếu không còn được chọn | Join point identity, advice count |
-| Tách helper | Operation vẫn có một final record | Helper không phát final record thừa | Event count, operation scope |
-| Thêm overload | Overload được phê duyệt vẫn được kiểm soát | Overload không thuộc policy không bị áp nhầm | Signature, return/throw |
-| Dời call site | Call advice được cập nhật nếu cần | Call site ở package không được phép không bị chọn | Call/execution distinction |
-| Đổi interface/proxy | Đường hợp lệ đi qua interception | Raw target không vô tình trở thành đường bypass security | Receiver, target state |
-| Thêm worker async | Logical completion được quan sát | Không ghi success ngay khi trả handle | Completion, context, resource |
-| Đổi precedence | Transaction/retry/record đúng thứ tự | Không retry ngoài policy | Event order, transaction outcomes |
-| Thêm exporter | Trace pipeline hoạt động | Exporter không bị cùng tracer intercept | Recursion, event count |
-| Đổi kết cấu exception | Lỗi gốc bảo toàn | Observer không che lỗi | Exception class/cause |
-| Thêm cache | Cache hit/miss có chính sách rõ | Cache không bỏ qua authorization | Resource visibility, guard events |
+| Moved business class | Primary advice still runs | No longer runs on deprecated class/utilities if unselected | Join point identity, advice count |
+| Extracted helper | Operation still records one final event | Helper emits no extra final records | Event count, operation scope |
+| Added overload | Approved overload remains guarded | Excluded overload not matched mistakenly | Signature, return/throw |
+| Moved call site | Call advice updated if needed | Call sites in excluded packages stay unmatched | Call/execution distinction |
+| Changed interface/proxy | Valid paths go through interception | Raw targets do not become security bypasses | Receiver, target state |
+| Added async worker | Logical completion observed | Success not recorded upon handle return | Completion, context, resources |
+| Changed precedence | Transaction/retry/record ordered right | No retries outside policy | Event order, transaction outcomes |
+| Added exporter | Trace pipeline works | Exporter not intercepted by same tracer | Recursion, event count |
+| Changed exception structure | Original errors preserved | Observers do not mask errors | Exception class/cause |
+| Added cache | Cache hit/miss follows policy | Cache never bypasses authorization | Resource visibility, guard events |
 
-Sau refactor, chạy cả test dương, âm và integration test. Nếu pointcut dựa vào wildcard của package, các test phải đủ đại diện cho **những kiểu mới có thể vô tình bị match**.
+After refactoring, run positive, negative, and integration tests. When pointcuts use package wildcards, include representative **new types that could accidentally match**.
 
-## 14. Regression bằng cặp baseline và phiên bản đã sửa
+## 14. Regression via baseline vs refactored pairs
 
-Một chiến thuật hiệu quả:
+An effective workflow:
 
-1. **Chụp baseline có ý nghĩa:** tập join point mong đợi, event order, counts, outcome, resource state trên phiên bản trước.
-2. **Tách stable contract:** phần nào bắt buộc giữ nguyên sau refactor, phần nào được phép đổi.
-3. **Chạy cùng bộ scenario** trên implementation cũ và mới nếu có thể.
-4. **So sánh những thuộc tính ổn định:** không cần snapshot từng tên helper, nhưng phải giữ chính sách và ranh giới operation.
-5. **Đánh giá chênh lệch có chủ ý:** thay đổi event name hoặc join point do thiết kế mới phải được review và thêm test.
-6. **Đưa thành regression suite chạy định kỳ:** không chỉ kiểm tra một lần vào ngày refactor.
+1. **Capture a meaningful baseline:** expected join point sets, event order, counts, outcomes, and resource states from the prior version.
+2. **Separate stable contracts:** distinguish what must stay invariant after refactoring from what is allowed to vary.
+3. **Run identical scenarios** against old and new implementations when feasible.
+4. **Compare stable properties:** avoid snapshotting internal helper names while preserving policies and operation boundaries.
+5. **Review intentional diffs:** event name or join point changes driven by new design must be reviewed and covered by new tests.
+6. **Keep as recurring CI regressions:** do not run merely once on refactor day.
 
-Không nhất thiết cần giữ cả hai implementation trong production. Có thể duy trì một fake hoặc một bộ test contract độc lập để kiểm tra implementation mới. Với điểm cắt phụ thuộc cấu trúc thực, vẫn cần integration test trên artifact mới.
+You do not need to keep both implementations in production. Maintain test doubles or an independent contract test suite for the new implementation. For structurally dependent pointcuts, keep integration tests running on the real new artifact.
 
-### Snapshot testing có giới hạn
+### Limits of snapshot testing
 
-Snapshot một danh sách join point/event có thể hữu ích để phát hiện thay đổi bất ngờ, nhưng không nên tự động chấp nhận snapshot mới khi test fail. Cần xem:
+Snapshotting join point/event lists helps catch unexpected shifts, yet never auto-accept updated snapshots when tests fail. Check:
 
-- Event mới có phải instrument thừa không?
-- Event biến mất có phải mất authorization/tracing không?
-- Thứ tự thay đổi có ảnh hưởng tới commit/retry không?
-- Tên helper thay đổi có phải biến động hợp lệ, còn business contract vẫn nguyên?
-- Thay đổi classloader/build có khiến runtime không còn weave?
+- Is a new event accidental over-instrumentation?
+- Is a vanished event lost authorization/tracing?
+- Does reordered output affect commit/retry semantics?
+- Is a changed helper name harmless while the business contract holds?
+- Did classloader/build changes disable runtime weaving?
 
-Snapshot là tín hiệu để review, không phải bằng chứng tự động rằng một thay đổi đúng.
+Snapshots are a review signal, not automatic proof of correctness.
 
-## 15. Mutation testing để chứng minh regression suite nhạy với lỗi
+## 15. Mutation testing to prove the regression suite catches bugs
 
-Một bộ test xanh chưa đủ nếu nó không thể phát hiện thay đổi pointcut. Hãy chủ động tạo các mutation **trong môi trường test**:
+A green suite means little if it misses pointcut breakage. Intentionally inject **test-environment** mutations:
 
-- Thu hẹp pointcut làm thiếu một method bắt buộc.
-- Nới rộng pointcut để bắt helper hoặc exporter.
-- Bỏ điều kiện exclusion cho logging internals.
-- Đổi thứ tự advice để recorder nằm trước commit.
-- Thay một around advice gọi proceed() một lần thành hai lần.
-- Xóa logic khôi phục context trong finally.
-- Thay async completion observer bằng after-returning observer.
-- Đổi matcher theo interface thành matcher quá phụ thuộc tên lớp triển khai.
+- Narrow a pointcut so a mandatory method drops out.
+- Widen a pointcut to match helpers or exporters.
+- Drop the exclusion clause for logging internals.
+- Swap advice precedence so recorders run before commit.
+- Change an around advice calling proceed() once to twice.
+- Delete context restoration in finally.
+- Swap an async completion observer with an after-returning observer.
+- Replace interface matching with brittle implementation-class matching.
 
-Test phù hợp phải fail. Nếu vẫn pass, có thể nó chỉ kiểm tra output nghiệp vụ, không đo advice, hoặc chỉ thử một đường gọi không đại diện.
+Corresponding tests must fail. If they stay green, tests may only check business outputs without measuring advice, or may exercise non-representative paths.
 
-Ví dụ Java trong bài dùng hai mutation đối nghịch: **tooNarrow** bỏ sót cancel và **tooBroad** chọn cả health. Đây là kiểm chứng rằng bộ test thực sự phát hiện lỗi phạm vi, không chỉ in pass khi chức năng nghiệp vụ vẫn đúng.
+The Java example in this lesson uses two opposing mutations: **tooNarrow** dropping cancel and **tooBroad** matching health. This validates that the suite detects scope drift rather than merely passing whenever business logic still works.
 
-Mutation không thay thế việc kiểm tra cơ chế AOP thật; nó giúp đánh giá chất lượng test oracle.
+Mutation does not replace real AOP mechanism tests; it evaluates test oracle quality.
 
-## 16. Kiểm thử trên cơ chế AOP đang triển khai
+## 16. Testing on the deployed AOP mechanism
 
-Java Dynamic Proxy, subclass proxy và bytecode weaving có các ranh giới khác nhau. Sau refactor, phải test theo cơ chế production:
+Java Dynamic Proxy, subclass proxies, and bytecode weaving have distinct boundaries. After refactoring, test on the mechanism used in production:
 
 ### Proxy interception
 
-- Caller có dùng proxy hay raw target?
-- Method còn thuộc interface được proxy cung cấp không?
-- Có tự gọi trên this hoặc delegate tới target mà bỏ qua proxy không?
-- Proxy có được tạo trước khi khởi tạo xong các phụ thuộc cần thiết không?
-- Refactor có làm thay đổi scope hoặc vòng đời của proxy không?
+- Do callers hold proxies or raw targets?
+- Do methods still belong to the proxied interface?
+- Do internal calls on `this` or target delegations bypass the proxy?
+- Is the proxy built before dependencies finish initializing?
+- Did refactoring alter proxy scope or lifecycle?
 
 ### Subclass interception
 
-- Method có thể override không?
-- Có final/private method hoặc constructor được kỳ vọng can thiệp sai cách không?
-- Đường gọi nào sử dụng subclass instrumented và đường nào dùng lớp gốc?
-- Có thay đổi class hierarchy hoặc generic bridge method không?
+- Can the method be overridden?
+- Are final/private methods or constructors expected to be intercepted improperly?
+- Which call paths hit the instrumented subclass vs the raw class?
+- Did class hierarchies or generic bridge methods change?
 
-### Weaving tại build/load time
+### Build/load-time weaving
 
-- Class/method mới có nằm trong phạm vi weave không?
-- Cấu hình build và runtime có đồng nhất không?
-- Module, classloader, class nạp động và thư viện bên thứ ba có được instrument như mong muốn không?
-- Các loại call/execution join point có được chọn đúng sau khi di chuyển mã không?
-- Thứ tự advice trên cùng join point có còn như thiết kế không?
+- Are new classes/methods within weaving scope?
+- Do build and runtime configurations match?
+- Are modules, classloaders, dynamically loaded classes, and third-party libraries instrumented as intended?
+- Are call/execution join points still matched properly after moving code?
+- Does advice precedence at shared join points match design?
 
-Không suy ra “self-invocation luôn bypass AOP” từ đặc điểm của một proxy; ở một cơ chế method-execution weaving đã cấu hình đúng, lời gọi nội bộ có thể vẫn kích hoạt advice. Tương tự, một file chứa aspect được biên dịch thành công không chứng minh join point mới đã được weave trong production.
+Never conclude "self-invocation always bypasses AOP" from one proxy's traits; under properly configured method-execution weaving, internal calls can still trigger advice. Conversely, compiling an aspect file cleanly does not prove new join points were woven in production.
 
-### Unit test và integration test làm hai việc khác nhau
+### Unit tests and integration tests serve different jobs
 
-**Unit test** xác minh logic selection, policy, return/error handling bằng fake/spy nhỏ, nhanh và có oracle rõ. **Integration test** xác minh chính runtime interception chọn và chạy advice đúng trên build thực, kể cả classloader, method pattern và thứ tự weaving.
+**Unit tests** validate selection logic, policy, and return/error handling via fast fakes/spies with crisp oracles. **Integration tests** verify the real runtime interception layer picks and executes advice properly on real builds, including classloaders, method patterns, and weaving order.
 
-Regression suite tốt có cả hai: unit test bắt lỗi logic, integration test bắt lỗi thay đổi cấu trúc và cấu hình.
+Strong regression suites combine both: unit tests catch logic bugs, integration tests catch structural and configuration drift.
 
-## 17. Tránh test pass giả vì AOP bị tắt hoặc recorder không hoạt động
+## 17. Avoiding false passes from disabled AOP or broken recorders
 
-Một negative test thấy **không có event** có thể pass giả nếu:
+A negative test seeing **zero events** can false-pass if:
 
-- Không chạy qua đối tượng được instrument.
-- Bộ weaving chưa được bật trong môi trường test.
-- Advice vẫn chạy nhưng logger sampling/drop event.
-- Test kết thúc trước khi callback async phát event.
-- Event list bị reset sai lúc.
-- Một outer advice short-circuit và không gọi inner advice.
-- Spy đo sai instance hoặc chỉ đo một lớp cũ sau refactor.
+- Execution bypassed instrumented objects.
+- Weaving was disabled in the test environment.
+- Advice ran, yet loggers sampled/dropped events.
+- Tests finished before async callbacks emitted events.
+- Event lists were reset at the wrong time.
+- Outer advice short-circuited and skipped inner advice.
+- Spies measured the wrong instance or only a deprecated class post-refactor.
 
-Để tránh:
+Prevent false passes by:
 
-1. Dùng **positive control** trên cùng runtime: một điểm bắt buộc có advice và xuất hiện event.
-2. Gọi thật đường bị loại trừ và assert target/call site đã chạy.
-3. Dùng probe trực tiếp tại advice, không chỉ dựa vào log phát ra ngoài.
-4. Gắn operation ID/correlation ID cho event của test concurrent.
-5. Chờ completion hoặc dùng scheduler điều khiển được cho async.
-6. Quan sát số event **theo loại advice và join point**, không chỉ tổng số.
-7. Kiểm tra fixture thực sự tạo đúng proxy/đối tượng đã được weave.
+1. Including a **positive control** in the same runtime: a mandatory point producing advice events.
+2. Actually invoking excluded paths and asserting targets/call sites executed.
+3. Using direct advice probes rather than relying solely on external logs.
+4. Tagging concurrent test events with operation/correlation IDs.
+5. Waiting for completion or using deterministic schedulers for async.
+6. Observing event counts **by advice kind and join point**, not only grand totals.
+7. Verifying fixtures genuinely instantiate the expected proxies/woven classes.
 
-Với một pointcut rất rộng, negative test phải cố tình gọi những hàm nằm trong vùng nguy hiểm như logger, exporter, equals/hashCode/toString hoặc helper, nếu chúng đã được khai báo là điểm cấm của aspect đó.
+For broad pointcuts, negative tests should explicitly invoke risky utilities like loggers, exporters, equals/hashCode/toString, or helpers when declared excluded for that aspect.
 
-## 18. Test đồng thời và dữ liệu ngữ cảnh sau refactor
+## 18. Concurrency and context tests after refactoring
 
-Khi di chuyển code sang executor hoặc chia một operation thành nhiều task, ThreadLocal và state được aspect giữ có thể hoạt động khác.
+Moving code into executors or splitting operations across tasks alters ThreadLocal and aspect state behavior.
 
-Các tình huống:
+Scenarios:
 
-**Cùng thread, hai yêu cầu nối tiếp.** Request A hoàn tất; request B chạy trên thread được tái sử dụng. Nếu advice không restore/remove context của A, log của B có thể mang correlation ID của A.
+**Same thread, two sequential requests.** Request A completes; request B runs on the reused thread. If advice fails to restore/remove A's context, B's logs carry A's correlation ID.
 
-**Hai task song song.** Nếu aspect giữ per-call state trong một trường mutable trên instance dùng chung, task này có thể ghi đè context của task kia. Dùng snapshot/context bất biến và scope propagation phù hợp.
+**Two parallel tasks.** If an aspect stores per-call state in a mutable field on a shared instance, tasks overwrite each other's context. Use immutable snapshots and explicit scope propagation.
 
-**Callback hoàn tất sau khi caller return.** Advice theo method execution đã kết thúc nhưng task mới báo lỗi. Final recorder phải gắn với logical completion nếu hợp đồng yêu cầu.
+**Callback completing after caller returns.** Method-execution advice has exited when the task throws. Final recorders must bind to logical completion if contracted.
 
-**Cancellation và timeout.** Tác vụ có thể vẫn chạy sau khi caller bỏ chờ. Một refactor chuyển đoạn mã gửi message sang worker có thể tạo message sau một lỗi timeout ở caller. Regression nên xác nhận policy idempotency và cách đối soát.
+**Cancellation and timeouts.** Background work may continue after callers stop waiting. Moving message dispatch into a worker can emit messages after caller timeout. Regressions should check idempotency policies and reconciliation.
 
-Test concurrent cần synchronization primitives hoặc scheduler deterministic; tránh sleep ngẫu nhiên rồi assert thiếu event. Điều kiện cleanup phải kiểm tra sau **mọi** đường return, throw và completion.
+Concurrent tests require synchronization primitives or deterministic schedulers; avoid arbitrary sleeps before asserting absent events. Verify cleanup across **all** return, throw, and completion paths.
 
-## 19. Rủi ro khi refactor telemetry và aspect infrastructure
+## 19. Risks when refactoring telemetry and aspect infrastructure
 
-Aspect có thể dùng một Logger, MetricsExporter hoặc PolicyEvaluator. Nếu refactor chuyển các lớp này vào package đang được pointcut chọn, advice có thể tự intercept chính hạ tầng của nó.
+Aspects often call a Logger, MetricsExporter, or PolicyEvaluator. Moving those infrastructure classes into a pointcut-matched package causes advice to intercept its own infrastructure.
 
-Ví dụ:
+Example:
 
 ~~~text
 before any selected method:
     MetricsExporter.publish("start")
-        -> method bị pointcut chọn
-            -> advice lại gọi MetricsExporter.publish
+        -> method matched by pointcut
+            -> advice calls MetricsExporter.publish again
                 -> ...
 ~~~
 
-Kết quả có thể là recursion, log storm hoặc lỗi hiệu năng nghiêm trọng. Negative regression test cần xác minh:
+Consequences include recursion, log storms, or severe performance degradation. Negative regressions should confirm:
 
-- Exporter và logger internals không bị aspect cùng loại can thiệp.
-- Gọi trực tiếp các phương thức của infrastructure không tạo thêm business-operation event.
-- Một event nghiệp vụ không khuếch đại thành chuỗi event vô hạn.
-- Nếu recorder gặp lỗi, best effort telemetry không làm thay đổi kết quả nghiệp vụ ngoài hợp đồng.
+- Exporter and logger internals are never intercepted by aspects of the same kind.
+- Calling infrastructure methods directly generates zero business-operation events.
+- One business event never amplifies into an infinite event loop.
+- When recorders fail, best-effort telemetry leaves business results intact per contract.
 
-Loại trừ ở pointcut là hàng rào chính; reentrancy guard theo scope chỉ là lớp phòng vệ bổ sung và phải được restore trong finally. Nếu code chuyển thread, ThreadLocal guard không tự lan truyền sang thread khác.
+Pointcut exclusions form the primary barrier; scoped reentrancy guards are secondary defense requiring restoration in finally. Across thread hops, ThreadLocal guards do not follow tasks to new threads automatically.
 
-## 20. Đo lường hiệu năng như một regression riêng
+## 20. Measuring performance as a separate regression check
 
-Một refactor có thể tạo nhiều method nhỏ hơn, khiến pointcut wildcard bắt thêm hàng nghìn lượt gọi. Kết quả nghiệp vụ không thay đổi nhưng độ trễ tăng.
+Refactoring can split logic into many small methods, causing wildcard pointcuts to intercept thousands more calls. Business outputs stay unchanged while latency spikes.
 
-Cần đo:
+Measure:
 
 - Advice invocations per operation.
-- Số event/span/log phát ra trên một request.
-- Số lần tạo context hoặc đo thời gian.
-- Tỷ lệ CPU/memory/allocations do instrumentation.
-- Số time series do nhãn metric sinh ra.
-- Latency ở các phân vị phù hợp, không chỉ trung bình.
-- Thời gian chờ hoặc mức sử dụng resource do transaction/retry.
+- Events/spans/logs emitted per request.
+- Context creations or timing reads per request.
+- CPU/memory/allocation overhead from instrumentation.
+- Time-series cardinality generated by metric labels.
+- Latency percentiles rather than averages alone.
+- Wait time or resource usage added by transactions/retries.
 
-Đặc biệt không dùng correlation ID hoặc attempt ID làm metric label có cardinality gần như vô hạn. Nếu trước refactor mỗi operation tạo một span mà sau tạo hàng chục span, cần xem đó là instrumentation chi tiết được phê duyệt hay một sự nới pointcut ngoài ý muốn.
+Never put correlation IDs or attempt IDs into metric labels, creating near-infinite cardinality. If one operation previously created one span and post-refactor creates dozens, verify whether granular spans were approved or a wildcard widened unexpectedly.
 
-Test hiệu năng có nhiễu nên không cần ép so một con số cứng thiếu căn cứ. Đặt ngân sách/độ lệch theo thực nghiệm và kết hợp event counts mang tính quyết định để xác định nguyên nhân.
+Because performance metrics carry noise, avoid brittle single-number assertions. Set empirically grounded budgets/deltas alongside deterministic event counts to pinpoint root causes.
 
-## 21. Checklist cho pull request có thay đổi cấu trúc
+## 21. Checklist for pull requests with structural changes
 
-| Câu hỏi | Bằng chứng cần bổ sung |
+| Question | Evidence to provide |
 | --- | --- |
-| Có chuyển class/package không? | Danh sách pointcut phụ thuộc kiểu hoặc vùng mã, test match mới |
-| Có đổi tên/signature/overload không? | Contract test cho từng method cần được chọn/loại |
-| Có tách/gộp helper không? | Advice cardinality và final-operation count |
-| Có đổi interface/proxy/delegation không? | Đường qua proxy và raw target, test self-call |
-| Có đổi generic/hierarchy không? | Test override/bridge và số lượt instrument |
-| Có thêm entry point không? | Test mọi đường tới sensitive effect |
-| Có đổi sync thành async không? | Completion, cancellation, timeout, context |
-| Có thay thứ tự advice không? | Event order và transaction/retry semantics |
-| Có chuyển code hạ tầng quan sát không? | Negative test chống recursion/instrument thừa |
-| Có đổi lỗi/return không? | Exception mapping, result contract |
-| Có đổi effect được retry không? | Idempotency, số external effects, in-doubt commit |
-| Có đổi weaving/classloader/build không? | Integration test trên cấu hình runtime tương ứng |
-| Negative test có positive control không? | Chống pass giả do aspect không hoạt động |
-| Test có phát hiện pointcut mutation không? | Thu hẹp và nới rộng đều được phát hiện |
-| Có quyền cập nhật golden snapshot không? | Review thay đổi hợp đồng, không auto-accept |
+| Were classes/packages moved? | Inventory of type/region-dependent pointcuts and updated match tests |
+| Were names/signatures/overloads changed? | Contract tests for each method to include/exclude |
+| Were helpers extracted or merged? | Advice cardinality and final-operation counts |
+| Were interfaces/proxies/delegations changed? | Paths via proxy and raw targets, self-call tests |
+| Were generics/hierarchies changed? | Override/bridge tests and instrumentation counts |
+| Were new entry points added? | Tests covering all paths to sensitive effects |
+| Was sync converted to async? | Completion, cancellation, timeout, context tests |
+| Was advice ordering changed? | Event order and transaction/retry semantics |
+| Was observability infrastructure moved? | Negative tests against recursion/self-instrumentation |
+| Were errors/returns altered? | Exception mapping, result contract checks |
+| Were retried side effects changed? | Idempotency, external effect counts, in-doubt commits |
+| Were weaving/classloaders/builds changed? | Integration tests on matching runtime config |
+| Do negative tests have positive controls? | Guards against false passes from inactive aspects |
+| Do tests catch pointcut mutations? | Both narrowing and widening caught |
+| Is updating golden snapshots reviewed? | Contract changes reviewed, never auto-accepted |
 
-## 22. Các lỗi phổ biến và cách sửa
+## 22. Common bugs and fixes
 
-**Lỗi 1 — Chỉ rerun unit test nghiệp vụ.** Logic vẫn đúng nhưng advice không chạy hoặc chạy hai lần. Cần event/assertions riêng cho AOP contract.
+**Bug 1 — Rerunning only business unit tests.** Business logic passes while advice stops running or runs twice. Add dedicated assertions for the AOP contract.
 
-**Lỗi 2 — Bám cứng tên helper cũ.** Refactor hợp lệ làm test fail giả, trong khi hợp đồng operation không đổi. Tách kiểm thử business boundary khỏi kiểm thử cấu trúc thực sự thuộc pointcut.
+**Bug 2 — Hardcoding old helper names.** Valid refactors fail tests needlessly while operation contracts hold. Separate business-boundary assertions from pointcut-structure checks.
 
-**Lỗi 3 — Chỉ test dương tính.** Pointcut rộng thêm khiến exporter cũng bị instrument mà mọi positive test vẫn pass. Cần negative test cho từng vùng loại trừ quan trọng.
+**Bug 3 — Testing only positive cases.** Pointcuts widen to capture exporters while all positive tests stay green. Add negative tests for every major exclusion group.
 
-**Lỗi 4 — Chỉ test âm tính.** AOP bị tắt làm mọi excluded case pass. Thêm positive control trên cùng build.
+**Bug 4 — Testing only negative cases.** Disabled AOP makes every exclusion pass vacuously. Add positive controls on the same build.
 
-**Lỗi 5 — Dựa vào vắng log.** Log có thể bị sampling/drop; dùng probe đếm trực tiếp lượt advice và join point.
+**Bug 5 — Relying on absent logs.** Logs can be sampled or dropped; use direct probes counting advice and join points.
 
-**Lỗi 6 — Bỏ qua self-invocation sau khi tách lớp.** Với một số proxy, lời gọi nội bộ không quay qua interceptor. Test đường gọi thực tế; không áp dụng giả định ấy cho mọi dạng weaving.
+**Bug 6 — Overlooking self-invocation after extracting classes.** With some proxies, internal calls skip interceptors. Test real call paths without generalizing proxy quirks to all weaving.
 
-**Lỗi 7 — Quên overload mới.** Một chữ ký mới không được bảo vệ vì pointcut quá hẹp; test mỗi public path có yêu cầu policy.
+**Bug 7 — Missing new overloads.** New signatures go unprotected due to narrow pointcuts; test every public path requiring policy.
 
-**Lỗi 8 — Không kiểm tra thứ tự retry/transaction.** Exception ở attempt đầu có thể làm transaction không còn dùng được; recorder có thể ghi success trước commit. Kiểm tra chuỗi event và số transaction.
+**Bug 8 — Skipping retry/transaction ordering checks.** First-attempt failures can poison shared transactions; recorders can log success pre-commit. Check event order and transaction counts.
 
-**Lỗi 9 — Ghi success ở method-return sau khi đổi sang async.** Future vẫn có thể hoàn tất lỗi. Kiểm tra terminal outcome.
+**Bug 9 — Recording success at method return after async migration.** Futures can still fail later. Observe terminal outcomes.
 
-**Lỗi 10 — Coi timeout là rollback chắc chắn.** Task hoặc remote effect có thể tiếp tục. Cần idempotency/reconciliation, test trạng thái sau timeout.
+**Bug 10 — Treating timeout as guaranteed rollback.** Tasks or remote effects can proceed. Implement idempotency/reconciliation and test post-timeout state.
 
-**Lỗi 11 — Bỏ qua tác dụng phụ ngoài database.** Retry có thể gửi email hoặc thanh toán trùng. Test count và khóa chống lặp.
+**Bug 11 — Ignoring non-DB side effects.** Retries can duplicate emails or charges. Assert effect counts and deduplication keys.
 
-**Lỗi 12 — Cập nhật expected output theo implementation mà không review.** Có thể vô tình hợp thức hóa pointcut sai. Mỗi thay đổi hợp đồng phải có lý do rõ ràng và được đánh giá lại.
+**Bug 12 — Updating expected outputs to match code without review.** Can silently legitimize broken pointcuts. Every contract change requires explicit justification and review.
 
-## 23. Bài tập tự kiểm tra
+## 23. Self-check exercises
 
-**Bài 1.** Một pointcut chọn execution của OrderService.submit(). Sau refactor toàn bộ logic chuyển vào CheckoutCoordinator.execute(), OrderService.submit() chỉ delegate. Có nhất thiết phải chuyển pointcut không?
+**Exercise 1.** A pointcut selects execution of OrderService.submit(). After refactoring, logic moves to CheckoutCoordinator.execute(), and OrderService.submit() merely delegates. Must the pointcut move?
 
-**Đáp án:** Không nhất thiết. Nếu hợp đồng là quan sát một lần gọi API submit(), giữ pointcut tại façade có thể đúng. Nếu muốn đo chính phần tính toán hoặc bảo vệ effect ở implementation mới, phải đánh giá lại ranh giới và cập nhật pointcut/test tương ứng.
+**Answer:** Not necessarily. If the contract is observing API submit() calls once, keeping the pointcut at the façade may be right. If measuring core computation or guarding effects in the new implementation, re-evaluate boundaries and update pointcuts/tests accordingly.
 
-**Bài 2.** Method đặt hàng được tách thành bốn helper; metric operation_total tăng từ 1 lên 5 cho mỗi yêu cầu. Chức năng nghiệp vụ vẫn đúng. Đây có phải regression AOP không?
+**Exercise 2.** An ordering method is split into four helpers; metric operation_total jumps from 1 to 5 per request. Business logic still passes. Is this an AOP regression?
 
-**Đáp án:** Có nếu hợp đồng yêu cầu một event cuối cho mỗi operation. Pointcut có thể mở rộng sang helper; cần negative tests và tách số liệu operation khỏi span/attempt cấp con.
+**Answer:** Yes if the contract mandates one final event per operation. The pointcut likely widened onto helpers; add negative tests and separate operation metrics from child spans/attempts.
 
-**Bài 3.** Một test âm xác nhận MetricsExporter.publish không phát tracing event, nhưng cũng không có tracing event ở Business.submit. Có kết luận loại trừ exporter đúng không?
+**Exercise 3.** A negative test confirms MetricsExporter.publish emits no tracing events, yet Business.submit also emits none. Does that prove exporter exclusion works?
 
-**Đáp án:** Chưa. AOP có thể không được bật. Cần positive control chứng minh Business.submit được trace trên cùng runtime.
+**Answer:** Not yet. AOP may be disabled altogether. Add a positive control proving Business.submit is traced on the same runtime.
 
-**Bài 4.** Sau khi dời lời gọi RemoteApi.send từ Client sang NetworkHelper, call advice chỉ áp trong Client không còn chạy. Vì sao?
+**Exercise 4.** Moving RemoteApi.send calls from Client to NetworkHelper stops call advice scoped to Client from firing. Why?
 
-**Đáp án:** Call site mới nằm trong mã của NetworkHelper. Nếu pointcut ràng buộc vị trí từ vựng của caller, tập match đã đổi; phải đánh giá mục đích và cập nhật test/pointcut.
+**Answer:** The new call site resides in NetworkHelper. When pointcuts constrain caller lexical scope, the matched set changes; review architectural intent and update tests/pointcuts.
 
-**Bài 5.** Một retry advice sau refactor cũng chọn sendPayment() chưa có idempotency. Một lỗi kết nối có thể gây hậu quả gì?
+**Exercise 5.** After refactoring, retry advice also matches non-idempotent sendPayment(). What can a network error cause?
 
-**Đáp án:** Có thể thực hiện thanh toán lặp dù attempt đầu đã có effect. Cần loại operation khỏi retry hoặc thiết kế idempotency key bền và đối soát trạng thái.
+**Answer:** Duplicate payments if the first attempt succeeded remotely before failing. Exclude non-idempotent operations from retry or add durable idempotency keys and state reconciliation.
 
-**Bài 6.** Trước đây method trả Receipt, nay trả CompletionStage<Receipt>. Advice after-returning báo success ngay. Điều gì sai?
+**Exercise 6.** A method used to return Receipt and now returns CompletionStage<Receipt>. After-returning advice reports success immediately. What is wrong?
 
-**Đáp án:** Return handle không đồng nghĩa logical completion; future có thể hoàn tất lỗi. Cần observer completion đúng hợp đồng, transaction/context phù hợp.
+**Answer:** Returning a handle does not equal logical completion; the future may still fail. Add completion-boundary observation with matching transaction/context handling.
 
-**Bài 7.** Một bộ test unit chọn method qua annotation trên interface và luôn pass. Có chứng minh weaving thực ở implementation sau refactor sẽ nhìn thấy annotation đó không?
+**Exercise 7.** Unit tests select methods by interface annotation and pass. Does this prove real weaving on refactored implementations will see that annotation?
 
-**Đáp án:** Không. Dynamic Proxy có thể cung cấp Method từ interface, trong khi cơ chế weaving khác có cách xử lý annotation trên method implementation khác. Phải kiểm thử trên runtime AOP thật và chữ ký runtime cụ thể.
+**Answer:** No. Dynamic Proxies inspect interface Methods, whereas other weaving mechanisms resolve annotations on implementation methods differently. Test against the real AOP runtime and concrete runtime signatures.
 
-**Bài 8.** Sau refactor, recorder và transaction đổi thứ tự. Test chỉ thấy operation cuối trả OK. Cần bổ sung gì?
+**Exercise 8.** After refactoring, recorder and transaction swap order. Tests see only that the operation returns OK. What checks are missing?
 
-**Đáp án:** Chuỗi begin/commit/rollback, thời điểm recorder, số attempt và kết quả khi commit thất bại. Return cuối thành công không chứng minh recorder đã nhìn thấy commit.
+**Answer:** Begin/commit/rollback ordering, recorder timing, attempt counts, and commit-failure behavior. Final return success does not prove the recorder observed an actual commit.
 
-**Bài 9.** Một method được chuyển sang classloader khác và execution advice biến mất. Đây là lỗi gì?
+**Exercise 9.** Moving a class to a different classloader causes execution advice to disappear. What kind of failure is this?
 
-**Đáp án:** Có thể do phạm vi weaving/classloader không còn bao phủ lớp mới, hoặc do type pattern không match. Kiểm tra build/load-time config và integration test runtime.
+**Answer:** Likely weaving/classloader scope no longer covers the class, or type patterns no longer match. Inspect build/load-time config and runtime integration tests.
 
-**Bài 10.** Mutation đổi selector chỉ nhận save() khiến cancel() mất advice; test mới vẫn pass. Điều này nói gì?
+**Exercise 10.** A mutation restricting selection to save() drops advice on cancel(), yet new tests still pass. What does this reveal?
 
-**Đáp án:** Regression suite không đủ nhạy với lỗi mất độ bao phủ. Cần case assert advice count/join point cho cancel() và kiểm tra target thực sự chạy.
+**Answer:** The regression suite lacks sensitivity to lost coverage. Add assertions checking advice counts/join points for cancel() and verify the target actually ran.
 
-## 24. Kết luận
+## 24. Conclusion
 
-Refactor là thay đổi cấu trúc, nhưng **tập join point và vòng đời advice có thể thay đổi theo cấu trúc**. Vì vậy, hồi quy AOP phải kiểm tra cả ba lớp:
+Refactoring changes structure, and **join point sets and advice lifecycles shift with structure**. Therefore, AOP regressions must test all three layers:
 
-1. **Selection:** điểm cần có advice vẫn có; điểm cấm không bị advice chọn thêm.
-2. **Semantics:** thứ tự, số lượt proceed(), return/throw, transaction, retry, authorization và lifecycle async vẫn theo hợp đồng.
-3. **Effects:** không lặp tác dụng phụ, không lộ dữ liệu, không rò context/tài nguyên, không tạo thêm telemetry ngoài phạm vi.
+1. **Selection:** required points retain advice; forbidden points stay untouched.
+2. **Semantics:** ordering, proceed() counts, returns/throws, transactions, retries, authorization, and async lifecycles obey contracts.
+3. **Effects:** zero duplicated side effects, zero data leaks, zero context/resource leaks, and zero stray telemetry.
 
-Một bộ regression đáng tin có expected contract độc lập với chi tiết refactor hợp lệ, positive/negative tests trên cùng runtime, kiểm thử ngoại lệ và tác dụng phụ, mutation để chứng minh phát hiện lỗi, cùng integration test của cơ chế proxy/weaving thực sự được triển khai.
+A reliable regression suite keeps expected contracts independent of valid structural refactoring details, pairs positive and negative tests on the same runtime, covers exceptions and side effects, uses mutations to validate detection power, and runs integration tests on the real deployed proxy/weaving mechanism.
 
-**Điều phải bảo toàn sau mỗi lần đổi cấu trúc không phải là tên lớp cũ, mà là hành vi và ranh giới can thiệp đã được phê duyệt.**
+**What must survive every structural refactor is not old class names, but the approved behavioral and interception boundaries.**

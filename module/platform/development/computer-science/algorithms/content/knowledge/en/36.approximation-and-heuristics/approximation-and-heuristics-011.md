@@ -1,128 +1,128 @@
-# Đối chiếu nghiệm với cận để đánh giá chất lượng
+# Comparing Solutions Against Bounds to Evaluate Quality
 
-**Chủ đề:** Computer Science Algorithms · Xấp xỉ và kinh nghiệm
+**Topic:** Computer Science Algorithms · Approximation and Heuristics
 
-## 1. Vấn đề: “nghiệm tốt” có nghĩa là tốt đến đâu?
+## 1. The Problem: How Good Is a “Good Solution”?
 
-Với bài toán tối ưu khó, ta thường tìm được một nghiệm khả thi rất nhanh nhờ tham lam, tìm kiếm cục bộ hoặc solver bị giới hạn thời gian. Nhưng nhìn riêng **giá trị của nghiệm** không đủ để kết luận chất lượng:
+On hard optimization problems, we often find a feasible solution very quickly using greedy methods, local search, or time-bounded solvers. Yet **looking at the solution's value alone** is not enough to judge quality:
 
-- Giá trị 100 có thể là tối ưu nếu không có nghiệm nào vượt 100.
-- Giá trị 100 có thể rất kém nếu tồn tại nghiệm giá trị 1.000.
-- Heuristic tốt nhất trong 1.000 lần chạy chưa chắc gần nghiệm tối ưu.
+- Value 100 could be optimal if no solution exceeds 100.
+- Value 100 could be terrible if a solution of value 1,000 exists.
+- The best heuristic run out of 1,000 trials may still be far from optimal.
 
-Để đánh giá có căn cứ, cần đối chiếu **nghiệm khả thi** với một **cận toán học hợp lệ** của nghiệm tối ưu, ký hiệu OPT. Hai hướng tối ưu hóa có **chiều bất đẳng thức ngược nhau**:
+To evaluate quality rigorously, compare a **feasible solution** against a **valid mathematical bound** on the optimal value, denoted OPT. Both optimization directions have **opposite inequality orientations**:
 
-- **Tối đa hóa:** nghiệm khả thi cung cấp **cận dưới** L; một nới lỏng hoặc chứng minh độc lập cung cấp **cận trên** U.
-- **Tối thiểu hóa:** nghiệm khả thi cung cấp **cận trên** U; một nới lỏng hoặc chứng minh độc lập cung cấp **cận dưới** L.
+- **Maximization:** a feasible solution provides a **lower bound** L; a relaxation or independent proof provides an **upper bound** U.
+- **Minimization:** a feasible solution provides an **upper bound** U; a relaxation or independent proof provides a **lower bound** L.
 
-Cả hai cùng có khuôn:
+Both share the template:
 
 \[
 \boxed{L\le OPT\le U}.
 \]
 
-Nhưng **L và U lấy từ đâu** và **giá trị nào là một nghiệm khả thi** tùy thuộc bài tối đa hóa hay tối thiểu hóa.
+Yet **where L and U come from** and **which value comes from a feasible solution** depend on whether the problem is maximization or minimization.
 
-Bài học này đi từ bản chất cận đến cách xây **chứng nhận chất lượng (quality certificate)**, tính **khoảng tối ưu (optimality gap)**, suy ra **tỷ lệ xấp xỉ được chứng nhận**, xử lý nghiệm nguyên, đánh giá thuật toán anytime và những cạm bẫy khiến một báo cáo chất lượng sai. Hai ví dụ được dùng xuyên suốt:
+This lesson moves from the nature of bounds to building **quality certificates**, computing the **optimality gap**, deriving **certified approximation ratios**, handling integer objectives, evaluating anytime algorithms, and avoiding pitfalls that corrupt quality reports. Two running examples are used throughout:
 
-1. **0/1 Knapsack** — bài **tối đa hóa**, với cận trên từ ba lô phân số.
-2. **Minimum Vertex Cover** — bài **tối thiểu hóa**, với cận dưới từ matching.
+1. **0/1 Knapsack** — a **maximization** problem, with upper bound from fractional knapsack.
+2. **Minimum Vertex Cover** — a **minimization** problem, with lower bound from matching.
 
-Có một chương trình **Java 17 hoàn chỉnh** cho cả hai chiều cận và các trường hợp biên.
+A complete **Java 17 program** demonstrates both bound directions and edge cases.
 
-## 2. Phát biểu toán học trước khi đo chất lượng
+## 2. Mathematical Formulation Before Measuring Quality
 
-Gọi F là tập những phương án **khả thi**, f(x) là hàm mục tiêu và OPT là giá trị tốt nhất có thể.
+Let F be the set of **feasible** solutions, f(x) the objective function, and OPT the best possible value.
 
-Nếu tối đa hóa:
+For maximization:
 
 \[
 OPT=\max_{x\in F}f(x).
 \]
 
-Với bất kỳ x khả thi nào:
+For any feasible x:
 
 \[
 f(x)\le OPT.
 \]
 
-Nếu tối thiểu hóa:
+For minimization:
 
 \[
 OPT=\min_{x\in F}f(x).
 \]
 
-Với bất kỳ x khả thi nào:
+For any feasible x:
 
 \[
 OPT\le f(x).
 \]
 
-Điều này giải thích vì sao **nghiệm khả thi** và **cận do toán học cung cấp** đóng vai trò khác nhau.
+This explains why a **feasible solution** and a **mathematically derived bound** play opposite roles.
 
-| Bài toán | Từ một nghiệm khả thi x | Cần tìm thêm | Khoảng chứng nhận |
+| Problem | From a Feasible Solution x | Also Needed | Certificate Interval |
 |---|---|---|---|
-| **Tối đa hóa** | L=f(x), cận dưới | U≥OPT, cận trên | L≤OPT≤U |
-| **Tối thiểu hóa** | U=f(x), cận trên | L≤OPT, cận dưới | L≤OPT≤U |
+| **Maximization** | L=f(x), lower bound | U≥OPT, upper bound | L≤OPT≤U |
+| **Minimization** | U=f(x), upper bound | L≤OPT, lower bound | L≤OPT≤U |
 
-Khi cận khép kín:
+When the bounds meet:
 
 \[
 \boxed{L=U\Rightarrow OPT=L=U},
 \]
 
-ta có thể **chứng minh tối ưu** mà không nhất thiết duyệt vét cạn mọi phương án.
+we can **prove optimality** without necessarily enumerating all possibilities.
 
-### 2.1. Tính khả thi là điều kiện bắt buộc
+### 2.1. Feasibility Is Mandatory
 
-Không thể dùng một phương án vi phạm ràng buộc làm chứng nhận tối ưu. Ví dụ trong ba lô, nếu W=10 mà chọn vật tổng trọng lượng 11 thì dù tổng giá trị cao, đó **không phải cận dưới** của OPT.
+A constraint-violating plan can never certify optimality. For example, in knapsack with W=10, picking items totaling weight 11 yields **no lower bound** on OPT regardless of how high its value is.
 
-Trước khi báo cáo nghiệm nên kiểm:
-- Index/định danh thuộc tập đầu vào.
-- Không chọn trùng những vật chỉ được chọn một lần.
-- Thỏa ngân sách, sức chứa, phân công, khả năng kết nối và ràng buộc cụ thể.
-- Giá trị mục tiêu được tính lại từ dữ liệu, không tin một con số tự khai.
-- Phiên bản dữ liệu của nghiệm và cận **trùng nhau**.
+Before reporting a solution, verify:
+- Indices/IDs belong to the input set.
+- Single-use items are not picked twice.
+- Budget, capacity, assignments, connectivity, and problem-specific constraints hold.
+- Objective value is recomputed from input data rather than trusting a self-reported number.
+- Solution and bound correspond to the **exact same data version**.
 
-Chỉ sau đó mới dùng f(x) làm cận theo chiều thích hợp.
+Only then can f(x) serve as a bound on the appropriate side.
 
-### 2.2. Cận hợp lệ không đồng nghĩa cận chặt
+### 2.2. A Valid Bound Need Not Be Tight
 
-Với bài tối đa hóa có L=60, U=1.000, khoảng L≤OPT≤U hoàn toàn có thể đúng nhưng **quá rộng** để nói nghiệm gần tối ưu.
+In a maximization problem with L=60, U=1,000, the interval L≤OPT≤U can be completely valid yet **too wide** to prove near-optimality.
 
-Một cận U tốt nên càng **nhỏ** càng tốt mà vẫn U≥OPT. Một cận L tốt nên càng **lớn** càng tốt mà vẫn L≤OPT. Đối với minimization cũng vậy: muốn **nâng L** và **hạ U**.
+A good upper bound U should be as **small** as possible while keeping U≥OPT. A good lower bound L should be as **large** as possible while keeping L≤OPT. The same holds for minimization: **raise L** and **lower U**.
 
-Không được đánh đổi độ chặt bằng cách phá tính đúng. Cận trên sai ước lượng U<OPT nguy hiểm hơn cận trên đúng nhưng lỏng: nó có thể cấp một “chứng chỉ tối ưu giả”.
+Never trade correctness for tightness. An invalid upper bound underestimating OPT (U<OPT) is far worse than a loose valid bound: it can emit a “false optimality certificate”.
 
-## 3. Absolute gap, relative gap và tỷ lệ chứng nhận
+## 3. Absolute Gap, Relative Gap, and Certified Ratios
 
-Giả sử biết khoảng **L≤OPT≤U**.
+Suppose we know **L≤OPT≤U**.
 
-### 3.1. Khoảng cách cộng: absolute certificate gap
+### 3.1. Additive Distance: Absolute Certificate Gap
 
 \[
 \boxed{G_{\rm abs}=U-L\ge0}.
 \]
 
-Với tối đa hóa, nếu nghiệm hiện tại có giá trị L thì:
+For maximization, if the current solution has value L:
 
 \[
 0\le OPT-L\le U-L.
 \]
 
-Với tối thiểu hóa, nếu nghiệm hiện tại có giá trị U thì:
+For minimization, if the current solution has value U:
 
 \[
 0\le U-OPT\le U-L.
 \]
 
-Do đó G_abs là **cận trên của sai số cộng**, không phải nhất thiết **sai số thực**.
+Thus `G_abs` is an **upper bound on additive error**, not necessarily the **true error**.
 
-Nếu một solver trả nghiệm 160 và cận trên 240 cho bài tối đa hóa, ta chỉ kết luận **sai số thực không quá 80**. Có thể OPT=160, 200, 220 hoặc 240, nếu không có thêm chứng cứ.
+If a solver returns solution 160 and upper bound 240 in maximization, we only know **the true error is at most 80**. OPT might be 160, 200, 220, or 240 without extra evidence.
 
-### 3.2. Bài tối đa hóa: tỷ lệ nghiệm trên cận trên
+### 3.2. Maximization: Solution-to-Upper-Bound Ratio
 
-Với mục tiêu không âm, U>0 và nghiệm giá trị L≥0:
+With nonnegative objectives, U>0, and solution value L≥0:
 
 \[
 L\le OPT\le U
@@ -130,9 +130,9 @@ L\le OPT\le U
 \frac{L}{OPT}\ge\frac{L}{U}.
 \]
 
-Vậy **L/U** là một **cận dưới được chứng nhận** của tỷ lệ chất lượng nghiệm hiện tại so với OPT.
+Thus **L/U** is a **certified lower bound** on the current solution's quality ratio relative to OPT.
 
-Mặt khác:
+Furthermore:
 
 \[
 \frac{OPT-L}{OPT}
@@ -141,13 +141,13 @@ Mặt khác:
 =\frac{U-L}{U}.
 \]
 
-Vì vậy **(U−L)/U** là một cận trên của tỷ lệ mất mát so với tối ưu, nếu OPT>0.
+Hence **(U−L)/U** is an upper bound on the relative loss vs. optimum, assuming OPT>0.
 
-Không nên viết “độ lệch thực là (U−L)/U”: đây là **độ lệch tối đa được chứng nhận**, có thể lớn hơn độ lệch thực nhiều lần.
+Do not write “the true deviation is (U−L)/U”: this is the **maximum certified deviation**, which can be much larger than the actual error.
 
-### 3.3. Bài tối thiểu hóa: tỷ lệ nghiệm trên cận dưới
+### 3.3. Minimization: Solution-to-Lower-Bound Ratio
 
-Với mục tiêu không âm và L>0, nghiệm hiện tại có giá trị U:
+With nonnegative objectives, L>0, and current solution value U:
 
 \[
 L\le OPT\le U
@@ -155,9 +155,9 @@ L\le OPT\le U
 \frac{U}{OPT}\le\frac{U}{L}.
 \]
 
-Do đó **U/L** là **cận trên của tỷ lệ nghiệm/OPT**.
+Hence **U/L** is an **upper bound on the solution/OPT ratio**.
 
-Và:
+And:
 
 \[
 \frac{U-OPT}{OPT}
@@ -166,49 +166,49 @@ Và:
 =\frac{U-L}{L}.
 \]
 
-Đây là **cận trên của phần trăm vượt tối ưu**, nếu OPT>0.
+This is an **upper bound on percentage excess above optimum**, assuming OPT>0.
 
-### 3.4. Vì sao không dùng cùng một tỷ lệ cho mọi hướng?
+### 3.4. Why Not Use the Same Ratio Formula for Both Directions?
 
-Giả sử hai khoảng đều L=10, U=20:
-- Với **maximization**, một nghiệm giá trị 10 có tỷ lệ được chứng nhận **ít nhất 1/2** so với OPT.
-- Với **minimization**, một nghiệm giá trị 20 có tỷ lệ được chứng nhận **không quá 2** lần OPT.
+Suppose both intervals have L=10, U=20:
+- For **maximization**, a solution of value 10 has a certified ratio of **at least 1/2** of OPT.
+- For **minimization**, a solution of value 20 has a certified ratio of **at most 2** times OPT.
 
-Việc đưa L/U vào công thức đánh giá minimization và kết luận “ít nhất 50%” thường không đúng với khái niệm approximation ratio của minimization.
+Plugging L/U into minimization and claiming “at least 50%” does not match the standard minimization approximation ratio.
 
-### 3.5. Những trường hợp mục tiêu bằng 0 hoặc âm
+### 3.5. Zero or Negative Objective Cases
 
-Nếu U=0 ở tối đa hóa với mục tiêu không âm thì OPT=0 và nghiệm giá trị 0 là tối ưu, nhưng tỷ lệ **0/0 không định nghĩa**. Không cần tạo tỷ lệ giả 100%.
+If U=0 in nonnegative maximization, then OPT=0 and a 0-value solution is optimal, yet **0/0 is undefined**. Do not fabricate a 100% ratio.
 
-Nếu L=0 ở tối thiểu hóa và có nghiệm giá trị U>0, tỷ lệ U/L **không xác định**; khi ấy dùng **additive gap** U−L hoặc tìm cận dưới dương mạnh hơn.
+If L=0 in minimization with U>0, ratio U/L is **undefined**; report the **additive gap** U−L or seek a stronger positive lower bound.
 
-Với giá trị mục tiêu **âm** hoặc không có một mốc 0 tự nhiên, tỷ lệ nhân có thể mất ý nghĩa: cộng cùng một hằng số vào toàn bộ giá trị mục tiêu không đổi thứ tự tối ưu nhưng làm thay đổi tỷ lệ. Cần quy ước metric theo bài toán, ưu tiên chứng nhận **sai số cộng**, cận phù hợp hoặc dịch mục tiêu có giải thích.
+With **negative** objective values or no natural zero baseline, multiplicative ratios lose meaning: adding a constant to all objective values preserves solution ordering while altering ratios. Define a problem-appropriate metric, preferring **additive error**, suitable bounds, or justified objective shifts.
 
-## 4. Cận tiên nghiệm và cận hậu nghiệm
+## 4. A Priori Guarantees vs. A Posteriori Certificates
 
-Hai kiểu chứng nhận thường bị trộn lẫn.
+Two kinds of certification are frequently confused.
 
-**A priori guarantee (bảo đảm tiên nghiệm):** một định lý của thuật toán áp dụng cho **mọi đầu vào thuộc miền đã nêu**. Ví dụ thuật toán lấy cả hai đầu mút của một maximal matching làm vertex cover cho tỷ lệ không quá 2 lần OPT.
+**A priori guarantee:** an algorithmic theorem applying to **all inputs in a stated domain**. For instance, taking both endpoints of a maximal matching gives a vertex cover of size at most 2 times OPT.
 
-**A posteriori certificate (chứng nhận hậu nghiệm):** dựa trên **nghiệm và cận của instance hiện tại**. Ví dụ một phương án ba lô cụ thể có giá trị 15 trong khi cận trên nguyên chứng minh là 16, vậy tỷ lệ chất lượng ≥15/16, dù thuật toán sinh phương án có thể chỉ là một heuristic.
+**A posteriori certificate:** based on **the current instance's solution and bound**. For instance, a specific knapsack plan scores 15 while an integer upper bound proves OPT≤16, certifying ratio ≥15/16 even if the plan came from an unguaranteed heuristic.
 
-| Nguồn đảm bảo | Câu hỏi nó trả lời | Giới hạn |
+| Source of Assurance | Question Answered | Limitation |
 |---|---|---|
-| Định lý approximation toàn cục | Thuật toán này kém OPT nhiều nhất bao nhiêu trong mọi instance? | Có thể bi quan với instance cụ thể |
-| Cận L/U cho instance | Phương án đang có kém OPT nhiều nhất bao nhiêu ở đầu vào này? | Chỉ mạnh nếu cận U/L đủ chặt |
-| Oracle exact nhỏ | Kết quả có thật sự tối ưu trên các ca kiểm thử nhỏ không? | Không chứng minh tất cả input lớn |
-| Benchmark thực nghiệm | Trung bình và tail latency/chất lượng ra sao trong phân phối thử? | Không thay thế bảo đảm xấu nhất |
-| Solver chứng minh OPTIMAL | Đã đóng toàn bộ khoảng tối ưu chưa? | Tốn tài nguyên và phụ thuộc chứng nhận đúng |
+| Global approximation theorem | How bad can this algorithm get across all valid instances? | May be pessimistic on a given instance |
+| Instance L/U bounds | How far can this current solution be from OPT on this input? | Strong only if U/L bounds are tight |
+| Small exact oracle | Is the code truly optimal on small test cases? | Does not prove large inputs |
+| Empirical benchmark | What are average and tail quality/latency on test distributions? | Does not replace worst-case bounds |
+| Exact solver OPTIMAL | Has the optimality gap closed completely? | Resource-heavy and relies on valid certificates |
 
-Một heuristic không có định lý xấp xỉ toàn cục **vẫn có thể báo chất lượng đáng tin** trên một instance, nếu đi kèm cận toán học hợp lệ cho instance đó.
+A heuristic with no global approximation theorem **can still report trustworthy quality** on an instance when paired with a valid mathematical bound for that instance.
 
-## 5. Bài tối đa hóa: 0/1 Knapsack
+## 5. Maximization Problem: 0/1 Knapsack
 
-Có n vật, vật i có:
-- Trọng lượng nguyên dương w[i].
-- Giá trị nguyên không âm v[i].
+Given n items, item i has:
+- Positive integer weight `w[i]`.
+- Nonnegative integer value `v[i]`.
 
-Sức chứa nguyên W≥0. Mỗi vật lấy 0 hoặc 1 lần:
+Integer capacity W≥0. Each item is taken 0 or 1 time:
 
 \[
 \max\sum_i v_i x_i,\quad
@@ -216,120 +216,120 @@ Sức chứa nguyên W≥0. Mỗi vật lấy 0 hoặc 1 lần:
 x_i\in\{0,1\}.
 \]
 
-Một phương án gồm danh sách index đã chọn. Ta phải tính đúng tổng trọng lượng và giá trị của nó; phương án rỗng luôn hợp lệ với giá trị 0.
+A plan consists of a list of selected indices. Its total weight and value must be computed accurately; the empty plan is always valid with value 0.
 
-### 5.1. Ví dụ cho cận trên phân số không nguyên
+### 5.1. Example Producing a Non-Integer Fractional Upper Bound
 
-Chọn W=10 và ba vật:
+Pick W=10 and three items:
 
-| Index | Trọng lượng w | Giá trị v | Mật độ v/w |
+| Index | Weight w | Value v | Density v/w |
 |---:|---:|---:|---:|
-| 0 | 4 | 7 | 7/4 = 1,75 |
-| 1 | 5 | 8 | 8/5 = 1,60 |
-| 2 | 6 | 9 | 9/6 = 1,50 |
+| 0 | 4 | 7 | 7/4 = 1.75 |
+| 1 | 5 | 8 | 8/5 = 1.60 |
+| 2 | 6 | 9 | 9/6 = 1.50 |
 
-Một heuristic tham lam theo v/w giảm dần sẽ lấy:
-- Vật 0: trọng lượng 4, giá trị 7.
-- Vật 1: thêm trọng lượng 5, giá trị 8.
-- Tổng trọng lượng 9 và giá trị **15**.
-- Vật 2 trọng lượng 6 không vừa sức chứa còn 1.
+A greedy heuristic sorted by v/w descending takes:
+- Item 0: weight 4, value 7.
+- Item 1: weight 5, value 8.
+- Total weight 9 and value **15**.
+- Item 2 (weight 6) does not fit in the remaining capacity 1.
 
-Vậy phương án **[0,1]** là khả thi, cung cấp:
+Thus plan **[0,1]** is feasible, providing:
 
 \[
 \boxed{L=15}.
 \]
 
-Nhưng chọn vật 0 và 2 có tổng trọng lượng 4+6=10, giá trị 7+9=**16**. Nghiệm [0,2] tốt hơn heuristic.
+Yet choosing items 0 and 2 gives weight 4+6=10 and value 7+9=**16**. Plan `[0,2]` beats the heuristic.
 
-### 5.2. Cận trên từ bài ba lô phân số
+### 5.2. Upper Bound from Fractional Knapsack
 
-Giảm ràng buộc x_i∈{0,1} thành x_i∈[0,1], tức cho phép lấy **một phần vật**. Không gian nghiệm phân số chứa mọi nghiệm nguyên khả thi, nên:
+Relax `x_i∈{0,1}` to `x_i∈[0,1]`, allowing **fractional items**. The fractional feasible set contains all feasible integer solutions, so:
 
 \[
 OPT_{\rm integer}\le OPT_{\rm fractional}.
 \]
 
-Với bài fractional knapsack, sắp theo mật độ v/w giảm dần là tối ưu:
-- Lấy toàn bộ vật 0 và 1: giá trị 7+8=15, trọng lượng 9.
-- Còn 1 đơn vị sức chứa.
-- Lấy 1/6 của vật 2: thêm 9×(1/6)=3/2.
+For fractional knapsack, sorting by density v/w descending is optimal:
+- Take whole items 0 and 1: value 7+8=15, weight 9.
+- 1 unit of capacity remains.
+- Take 1/6 of item 2: adding 9×(1/6)=3/2.
 
-Cận trên:
-
-\[
-\boxed{U_{\rm fractional}=15+\frac32=\frac{33}{2}=16,5}.
-\]
-
-Do đó:
+Upper bound:
 
 \[
-15\le OPT_{\rm integer}\le16,5.
+\boxed{U_{\rm fractional}=15+\frac32=\frac{33}{2}=16.5}.
 \]
 
-### 5.3. Làm chặt cận khi mục tiêu tối ưu là số nguyên
+Hence:
 
-Vì mọi giá trị vật là nguyên nên tổng giá trị của mọi nghiệm cũng **nguyên**. Nếu OPT≤33/2 thì:
+\[
+15\le OPT_{\rm integer}\le16.5.
+\]
+
+### 5.3. Tightening Bounds When the Optimum Must Be Integral
+
+Since all item values are integers, any solution's total value is **integral**. If OPT≤33/2 then:
 
 \[
 OPT\le\left\lfloor\frac{33}{2}\right\rfloor=16.
 \]
 
-Vậy có chứng nhận chặt hơn:
+This yields a tighter certificate:
 
 \[
 \boxed{15\le OPT\le16}.
 \]
 
-Khoảng sai số cộng lớn nhất:
+Maximum additive gap:
 
 \[
 G_{\rm abs}=16-15=1.
 \]
 
-Tỷ lệ chất lượng được chứng nhận cho nghiệm hiện tại:
+Certified quality ratio for the current solution:
 
 \[
-\boxed{\frac{15}{OPT}\ge\frac{15}{16}=93,75\%}.
+\boxed{\frac{15}{OPT}\ge\frac{15}{16}=93.75\%}.
 \]
 
-Nếu chưa dùng tính nguyên của mục tiêu, tỷ lệ từ cận phân số chỉ là:
+Without exploiting integrality of the objective, the fractional bound only certifies:
 
 \[
-\frac{15}{33/2}=\frac{10}{11}\approx90,91\%.
+\frac{15}{33/2}=\frac{10}{11}\approx90.91\%.
 \]
 
-**Làm tròn cận nguyên có chứng minh** nâng mức bảo đảm lên 93,75% mà không phải chạy lại heuristic.
+**Provable integer tightening** raises the certified assurance to 93.75% without re-running the heuristic.
 
-### 5.4. Khi có nghiệm giá trị 16
+### 5.4. When a Value-16 Solution Is Found
 
-Nghiệm [0,2] có giá trị **16** và trọng lượng 10≤W. Ta đã có:
-- Nghiệm khả thi giá trị 16 ⇒ OPT≥16.
-- Cận trên nguyên U=16 ⇒ OPT≤16.
+Plan `[0,2]` has value **16** and weight 10≤W. We now have:
+- Feasible solution of value 16 ⇒ OPT≥16.
+- Integer upper bound U=16 ⇒ OPT≤16.
 
-Do đó:
+Hence:
 
 \[
 \boxed{OPT=16}.
 \]
 
-Một lời giải tìm được từ DP, nhánh và cận hoặc một heuristic bất kỳ đều có thể trở thành **nghiệm được chứng minh tối ưu** khi giá trị của nó đóng đúng cận trên hợp lệ. Không nhất thiết phải biết thuật toán sinh ra lời giải có tên “exact” hay không; quan trọng là **chứng nhận L=U**.
+Any solution—whether produced by DP, branch-and-bound, or an arbitrary heuristic—becomes **provably optimal** once its value closes a valid upper bound. It does not matter whether the generating algorithm is labeled “exact”; what matters is the **L=U certificate**.
 
-### 5.5. Sai số thực và sai số được chứng nhận có thể khác nhau
+### 5.5. True Error vs. Certified Error Can Differ
 
-Giả sử mới biết:
-- Nghiệm hiện tại L=15.
-- Cận trên U=16.
+Suppose so far we only know:
+- Current solution L=15.
+- Upper bound U=16.
 
-Ta có thể báo sai số tối đa 1, nhưng chưa thể khẳng định sai số thực đúng bằng 1 nếu chưa thấy nghiệm 16 hoặc một chứng nhận khác cho OPT.
+We can report error is at most 1, yet cannot claim true error equals 1 before seeing solution 16 or another OPT certificate.
 
-Sau khi tìm được nghiệm 16, L tăng thành 16 và chứng nhận đóng lại. Đây chính là ý nghĩa của việc **cập nhật cận dưới** trong các solver anytime cho bài maximization.
+Once solution 16 is found, L rises to 16 and the gap closes. That is how **raising the lower bound** works in anytime solvers for maximization.
 
-## 6. Xây cận trên bằng relaxation: vì sao phải đúng hướng?
+## 6. Building Upper Bounds via Relaxation: Why Direction Matters
 
-Một **relaxation** nới lỏng bớt ràng buộc, tạo tập khả thi lớn hơn hoặc bằng tập gốc.
+A **relaxation** loosens constraints, yielding a feasible set containing the original feasible set.
 
-Với bài **tối đa hóa**, cực đại trên tập lớn hơn không thể nhỏ hơn cực đại trên tập nhỏ:
+For **maximization**, the maximum over a larger set cannot be smaller than the maximum over a smaller set:
 
 \[
 \max_{x\in F}f(x)
@@ -337,385 +337,385 @@ Với bài **tối đa hóa**, cực đại trên tập lớn hơn không thể 
 \quad (F\subseteq R).
 \]
 
-Nên optimum của relaxation là **upper bound** của optimum gốc.
+So the relaxation optimum is an **upper bound** on the original optimum.
 
-Với bài **tối thiểu hóa**, cực tiểu trên tập lớn hơn không thể lớn hơn cực tiểu trên tập nhỏ:
+For **minimization**, the minimum over a larger set cannot be larger than the minimum over a smaller set:
 
 \[
 \min_{x\in R}f(x)
 \le\min_{x\in F}f(x).
 \]
 
-Nên optimum của relaxation là **lower bound** cho bài minimization.
+So the relaxation optimum is a **lower bound** for minimization.
 
-Quy tắc nhớ:
+Rule of thumb:
 
-| Phép nới lỏng | Bài tối đa hóa | Bài tối thiểu hóa |
+| Relaxation | Maximization | Minimization |
 |---|---|---|
-| Tập khả thi được mở rộng | Optimum có thể tăng | Optimum có thể giảm |
-| Giá trị relaxation cung cấp | **Cận trên U** | **Cận dưới L** |
+| Feasible set enlarged | Optimum can increase | Optimum can decrease |
+| Value provided by relaxation | **Upper bound U** | **Lower bound L** |
 
-Nếu dùng một giá trị từ relaxation mà không chứng minh giải đúng optimum relaxation hoặc chỉ lấy một nghiệm bất kỳ của relaxation, có thể không thu được đúng loại cận. Ví dụ **một nghiệm khả thi của bài fractional maximization** thường chỉ là cận dưới của optimum fractional, **không tự động là cận trên của optimum integer**; cần tính hoặc chặn trên *optimum fractional* thật sự.
+Using a value from a relaxation without proving the relaxation was solved to optimality—or picking an arbitrary feasible solution of the relaxation—may fail to yield a valid bound. For instance, **an arbitrary feasible solution to fractional maximization** is only a lower bound on the fractional optimum, **not automatically an upper bound on the integer optimum**; one must compute or upper-bound the true *fractional optimum*.
 
-### 6.1. Tính cận trên ba lô chính xác
+### 6.1. Computing the Knapsack Upper Bound Exactly
 
-Một cài đặt dùng double để tính 16,5 rồi làm tròn xuống vì “chắc gần 16” có thể mất tính đúng nếu có lỗi floating-point. Cách an toàn trên trọng lượng/giá trị nguyên:
-- So mật độ bằng **nhân chéo BigInteger**, không so hai phép chia double.
-- Tính phần cuối dưới dạng phân số **tử/mẫu BigInteger**.
-- Rút gọn bằng gcd để biểu diễn đẹp.
-- Tính floor của cận hữu tỉ **sau khi đã có chứng minh OPT nguyên**, không phải tùy tiện làm tròn một số thực.
+Computing 16.5 via `double` and flooring because “it looks close to 16” risks losing correctness under floating-point error. Safe approach on integer weights/values:
+- Compare densities using **`BigInteger` cross multiplication**, not `double` division.
+- Compute the fractional remainder as an exact **`BigInteger` numerator/denominator fraction**.
+- Reduce by gcd for clean display.
+- Floor the rational bound **only after proving OPT is integral**, never arbitrarily rounding floats.
 
-Với các giá trị dương, Fraction(99,6) được chuẩn hóa thành **33/2**. Floor(33/2)=16.
+With positive values, `Fraction(99,6)` reduces to **33/2**. `Floor(33/2)=16`.
 
-### 6.2. Lọc vật không thể chọn
+### 6.2. Filtering Unselectable Items
 
-Nếu w[i]>W, vật ấy không thể thuộc bất kỳ lời giải 0/1 hợp lệ. Có thể loại nó khỏi bài tối ưu nguyên trước khi lập relaxation. Fractional knapsack của **tập vật còn lại** vẫn là một nới lỏng hợp lệ của bài 0/1 đã lọc.
+If `w[i]>W`, that item cannot appear in any valid 0/1 solution. We can drop it from the integer problem before forming the relaxation. Fractional knapsack on the **remaining items** remains a valid relaxation of the filtered 0/1 problem.
 
-Nếu để vật w>W tham gia bài phân số, cận trên có thể vẫn hợp lệ nhưng thường lỏng hơn; nếu lọc sai một vật có thể chọn thì cận trên có thể **không còn hợp lệ**.
+Leaving `w>W` items in the fractional relaxation leaves the bound valid yet often looser; accidentally filtering out a selectable item can make the bound **invalid**.
 
-### 6.3. Một đối chiếu số học để phân biệt cận
+### 6.3. Numerical Comparison to Distinguish Bounds
 
-Dưới cận 15≤OPT≤33/2:
-- Cận trên phân số **16,5** không phải một phương án 0/1 có thể chọn.
-- Giá trị nghiệm 15 là một **lower bound**.
-- **Không** được so trực tiếp 15/16,5 rồi gọi “độ chính xác thực của heuristic”.
-- Có thể chứng nhận 15/16,5=10/11 là **tỷ lệ tối thiểu**.
-- Vì OPT nguyên, làm chặt thành U=16, được tỷ lệ tối thiểu **15/16**.
+Under `15≤OPT≤33/2`:
+- Fractional upper bound **16.5** is not an achievable 0/1 plan.
+- Solution value 15 is a **lower bound**.
+- **Never** divide 15/16.5 and call it “the heuristic's true accuracy”.
+- We can certify 15/16.5=10/11 as a **minimum guaranteed ratio**.
+- Since OPT is integral, tightening to U=16 certifies a minimum ratio of **15/16**.
 
-Những thuật ngữ này cần xuất hiện minh bạch trên báo cáo.
+These distinctions should be stated transparently in reports.
 
-## 7. Bài tối thiểu hóa: Minimum Vertex Cover
+## 7. Minimization Problem: Minimum Vertex Cover
 
-Cho đồ thị vô hướng G=(V,E). Một **vertex cover** là tập đỉnh C sao cho mỗi cạnh (u,v) có ít nhất một trong hai đầu mút nằm trong C. Mục tiêu:
+Given an undirected graph G=(V,E). A **vertex cover** is a vertex set C such that every edge (u,v) has at least one endpoint in C. Objective:
 
 \[
 \min |C|.
 \]
 
-Ở đây một cover hợp lệ có kích thước k là **cận trên U=k** của optimum, không phải cận dưới.
+Here a valid cover of size k is an **upper bound U=k** on the optimum, not a lower bound.
 
-### 7.1. Matching tạo cận dưới thế nào?
+### 7.1. How Does a Matching Create a Lower Bound?
 
-Một **matching** M là tập cạnh đôi một không chung đỉnh. Với m=|M| cạnh rời nhau, bất kỳ vertex cover nào cũng phải chọn **ít nhất một đỉnh trên mỗi cạnh matching**.
+A **matching** M is a set of pairwise vertex-disjoint edges. With m=|M| disjoint edges, any vertex cover must select **at least one vertex on each matching edge**.
 
-Vì các cạnh matching rời nhau, một đỉnh không thể đồng thời bao phủ hai cạnh thuộc M. Do đó:
+Because matching edges share no vertices, no single vertex can cover two edges of M. Hence:
 
 \[
 \boxed{|M|\le OPT_{\rm VC}}.
 \]
 
-Matching cung cấp một **lower bound L=|M|** cho bài minimization.
+Matching provides a **lower bound L=|M|** for this minimization problem.
 
-Không cần matching phải là maximum matching để cận dưới đúng; bất kỳ matching nào cũng được. Tuy nhiên matching có nhiều cạnh hơn cho cận dưới mạnh hơn.
+The matching need not be a maximum matching for the lower bound to be valid; any matching works. Larger matchings yield stronger lower bounds.
 
-### 7.2. Dùng maximal matching tạo nghiệm 2-approximation
+### 7.2. Using Maximal Matching for a 2-Approximation
 
-Một **maximal matching** là matching không thể thêm cạnh mới nào mà vẫn giữ tính rời đỉnh.
+A **maximal matching** is a matching to which no edge can be added while staying vertex-disjoint.
 
-Có thể tạo bằng greedy:
-1. Ban đầu mọi đỉnh chưa được ghép.
-2. Duyệt từng cạnh (u,v).
-3. Nếu cả u và v chưa ghép, chọn cạnh đó vào matching và đánh dấu u,v đã ghép.
-4. Kết thúc, lấy **cả hai đầu mút** của mọi cạnh matching để làm vertex cover C.
+Built greedily:
+1. Initially all vertices are unmatched.
+2. Scan each edge (u,v).
+3. If both u and v are unmatched, add the edge to the matching and mark u, v matched.
+4. Return **both endpoints** of all matching edges as vertex cover C.
 
-**Vì sao C là vertex cover?** Nếu có cạnh (a,b) mà cả hai đầu mút không nằm trong C, thì cả a,b đều chưa được ghép. Ta có thể thêm (a,b) vào matching, trái với tính maximal. Vậy không tồn tại cạnh nào chưa được cover.
+**Why is C a vertex cover?** If any edge (a,b) had neither endpoint in C, both a and b would be unmatched, allowing (a,b) to enter the matching—contradicting maximality. Thus no edge goes uncovered.
 
-Vì matching có m cạnh rời nhau, C có đúng 2m đỉnh:
+Because the matching has m disjoint edges, C has exactly 2m vertices:
 
 \[
 |C|=2m.
 \]
 
-Với cận dưới m≤OPT:
+With lower bound `m≤OPT`:
 
 \[
 \boxed{|C|\le2OPT}.
 \]
 
-Đây là một **2-approximation** cho Minimum Vertex Cover, đồng thời là một cặp nghiệm/cận có thể kiểm tra được:
+This is a **2-approximation** for Minimum Vertex Cover, as well as a verifiable solution/bound pair:
 
 \[
 m\le OPT\le2m.
 \]
 
-Lưu ý **maximal** không đồng nghĩa **maximum** matching. Chứng minh 2-approximation chỉ cần maximal matching, không cần giải maximum matching.
+Note **maximal** does not mean **maximum** matching. The 2-approximation proof needs only maximal matching, not solving maximum matching.
 
-## 8. Ví dụ minimization: đồ thị hình sao
+## 8. Minimization Example: Star Graph
 
-Xét đồ thị có 5 đỉnh V={0,1,2,3,4} và bốn cạnh:
+Consider 5 vertices V={0,1,2,3,4} and four edges:
 
 ~~~text
 (0,1), (0,2), (0,3), (0,4)
 ~~~
 
-Đỉnh 0 là tâm; các đỉnh 1,2,3,4 là lá.
+Vertex 0 is the center; vertices 1, 2, 3, 4 are leaves.
 
-Greedy maximal matching theo thứ tự cạnh chọn (0,1). Các cạnh còn lại đều chạm đỉnh 0 đã ghép, nên không thể chọn thêm. Ta có:
+Greedy maximal matching in edge order picks (0,1). All remaining edges touch matched vertex 0, so none can be added. We have:
 
 \[
 m=1.
 \]
 
-**Cận dưới từ matching:**
+**Lower bound from matching:**
 
 \[
 \boxed{L=1}.
 \]
 
-Thuật toán lấy hai đầu mút của matching tạo cover:
+Taking both matching endpoints yields cover:
 
 ~~~text
 C = {0,1}
 size(C) = 2
 ~~~
 
-Mọi cạnh đều có đầu mút 0, nên C khả thi. Nó cung cấp:
+Every edge touches vertex 0, so C is feasible. It gives:
 
 \[
 \boxed{U=2}.
 \]
 
-Cặp cận:
+Bound pair:
 
 \[
 1\le OPT\le2.
 \]
 
-Cận tỷ lệ cho nghiệm hiện tại:
+Certified ratio for the current solution:
 
 \[
 \boxed{\frac{U}{OPT}\le\frac{U}{L}=2}.
 \]
 
-### 8.1. Cải thiện nghiệm mà không sửa cận dưới
+### 8.1. Improving the Solution Without Changing the Lower Bound
 
-Một heuristic đơn giản phát hiện đỉnh 0 bao phủ toàn bộ các cạnh và trả:
+A simple heuristic notices vertex 0 covers all edges and returns:
 
 ~~~text
 C' = {0}
 size(C') = 1
 ~~~
 
-Đây là cover hợp lệ, nên cận trên mới U=1. Cận dưới matching vẫn L=1. Ta có:
+This is a valid cover, giving new upper bound U=1. Matching lower bound remains L=1. Thus:
 
 \[
 \boxed{1\le OPT\le1\Rightarrow OPT=1}.
 \]
 
-Nghiệm {0} được **chứng minh tối ưu** bằng việc đóng cận, dù chưa phải chạy thuật toán vét cạn toàn bộ \(2^5\) tập đỉnh.
+Solution `{0}` is **provably optimal** by closing the bounds, without running brute force over all \(2^5\) vertex subsets.
 
-### 8.2. Vì sao tỉ lệ 2 của thuật toán không phải tỉ lệ thực của mọi lần chạy?
+### 8.2. Why the Algorithm's Factor 2 Is Not the Actual Ratio of Every Run
 
-Ví dụ hình sao, kết quả matching-cover có kích thước 2 còn optimum là 1, nên tỷ lệ thực bằng 2 — đạt trường hợp xấu nhất của bảo đảm.
+On the star graph, matching-cover has size 2 while optimum is 1, hitting the worst-case ratio 2.
 
-Nhưng trên đồ thị khác, matching-cover có thể trùng optimum hoặc đạt tỷ lệ thấp hơn 2. Định lý \(|C|\le2OPT\) chỉ là **cận xấu nhất**, không khẳng định mọi output có chất lượng đúng 2×OPT.
+On other graphs, matching-cover can equal OPT or have a ratio below 2. The theorem \(|C|\le2OPT\) is only a **worst-case bound**, never claiming every output equals 2×OPT.
 
-Nếu có một lower bound tốt hơn từ cấu trúc riêng của đồ thị hoặc giải relaxation chặt hơn, tỷ lệ theo instance cũng có thể được làm chặt.
+If a stronger lower bound comes from specific graph structure or a tighter relaxation, the instance-specific ratio can also be tightened.
 
-## 9. Chứng chỉ chất lượng phải mang những gì?
+## 9. What Should a Quality Certificate Contain?
 
-Một báo cáo tốt không chỉ ghi “98% optimal”. Với mỗi lần giải bài tối ưu cần:
-- **Phiên bản input:** định danh, hash hoặc phiên bản dữ liệu; tránh cận cũ so với nghiệm mới.
-- **Loại bài toán:** minimize hay maximize.
-- **Cách tính giá trị mục tiêu** và đơn vị.
-- **Nghiệm cụ thể:** danh sách vật/đỉnh/cạnh/lịch trình và checker tính khả thi.
-- **L và U:** giá trị chính xác, nguồn gốc và điều kiện áp dụng.
-- **Loại cận:** relaxation, matching, dual feasibility, exact subtree bound, hay một định lý xấp xỉ.
-- **Absolute gap** và tỷ lệ chứng nhận khi phép chia hợp lệ.
-- **Trạng thái:** OPTIMAL, GUARANTEED, PARTIAL, UNKNOWN hoặc HEURISTIC_ONLY; định nghĩa nhất quán trong hệ thống.
-- **Ngân sách:** giới hạn thời gian, RAM, số nút, epsilon hoặc số lượt thử.
-- **Ngày/phiên bản thuật toán:** đặc biệt khi kết quả phục vụ kiểm toán.
+A good report does not just say “98% optimal”. For each optimization solve include:
+- **Input version:** ID, hash, or data version; never mix stale bounds with a new solution.
+- **Problem type:** minimize or maximize.
+- **Objective formula** and units.
+- **Concrete solution:** list of items/vertices/edges/schedule and a feasibility check.
+- **L and U:** exact values, provenance, and applicability conditions.
+- **Bound type:** relaxation, matching, dual feasibility, exact subtree bound, or an approximation theorem.
+- **Absolute gap** and certified ratio when division is valid.
+- **Status:** OPTIMAL, GUARANTEED, PARTIAL, UNKNOWN, or HEURISTIC_ONLY; defined consistently across the system.
+- **Budget:** time limit, RAM, node count, epsilon, or trial count.
+- **Timestamp / algorithm version:** especially when results support audits.
 
-Không có cận hợp lệ thì có thể báo **nghiệm khả thi và benchmark**, nhưng **không** được báo một khoảng tối ưu chắc chắn chỉ từ trực giác.
+Without valid bounds, report **feasible solution and benchmarks**, never a claimed optimality gap from intuition.
 
-### 9.1. Cận đóng và chứng minh tối ưu
+### 9.1. Closed Bounds and Optimality Proof
 
-Nếu L=U với cùng bài toán và cùng bộ dữ liệu, một nghiệm khả thi đạt cận thích hợp là optimal.
+If L=U for the same problem and dataset, a feasible solution achieving the matching bound is optimal.
 
-Ví dụ:
-- Maximization: có nghiệm 16 và chứng minh OPT≤16.
-- Minimization: có cover 1 và matching chứng minh OPT≥1.
+Examples:
+- Maximization: solution 16 and proof OPT≤16.
+- Minimization: cover 1 and matching proof OPT≥1.
 
-Điều này không đồng nghĩa mọi tình huống công bố L≈U theo số thực dấu phẩy động đều chứng minh tối ưu: phải xét **sai số số học, rounding và tolerance**.
+This does not mean any floating-point `L≈U` proves optimality: account for **arithmetic error, rounding, and tolerances**.
 
-### 9.2. Khi cận không đóng
+### 9.2. When Bounds Do Not Close
 
-Nếu maximization có L=15,U=16, chỉ chắc nghiệm cách OPT không quá 1; nếu minimization có L=1,U=2, chỉ chắc nghiệm cách OPT không quá 1.
+If maximization has L=15, U=16, we know the solution is within 1 of OPT; if minimization has L=1, U=2, we know the solution is within 1 of OPT.
 
-Hai khoảng nhìn giống nhau nhưng:
-- Maximization: tỷ lệ chất lượng ≥15/16.
-- Minimization: tỷ lệ hao phí ≤2/1=2.
+Both gaps look equal in absolute size, yet:
+- Maximization: quality ratio ≥15/16.
+- Minimization: cost ratio ≤2/1=2.
 
-Báo một phần trăm “gap” duy nhất mà không ghi **công thức và hướng tối ưu hóa** rất dễ gây hiểu nhầm.
+Reporting a single “gap percentage” without **formula and optimization direction** invites misinterpretation.
 
-## 10. Cận cho bài toán nguyên: floor và ceil
+## 10. Bounds for Integer Problems: Floor and Ceil
 
-Khi tối ưu f(x) luôn là số nguyên:
+When f(x) is always integral:
 
-- Với **maximization**, nếu U là cận trên hữu tỉ thì:
+- For **maximization**, if U is a rational upper bound then:
   
   \[
   OPT\le\lfloor U\rfloor.
   \]
 
-- Với **minimization**, nếu L là cận dưới hữu tỉ thì:
+- For **minimization**, if L is a rational lower bound then:
   
   \[
   OPT\ge\lceil L\rceil.
   \]
 
-Đây là **làm chặt hợp lệ** dựa trên tính nguyên của OPT.
+This is **valid tightening** based on integrality of OPT.
 
-Ví dụ:
-- Knapsack có upper bound 33/2 ⇒ OPT≤16.
-- Một bài min có lower bound 7/2 ⇒ OPT≥4, **nếu** giá trị mục tiêu mọi nghiệm đều nguyên.
+Examples:
+- Knapsack has upper bound 33/2 ⇒ OPT≤16.
+- A min problem has lower bound 7/2 ⇒ OPT≥4, **provided** every feasible solution has integer objective.
 
-Nếu mục tiêu là số thực, việc tự lấy floor/ceil có thể làm mất tính đúng.
+If the objective can be non-integer, applying floor/ceil breaks correctness.
 
-### 10.1. Không được làm tròn theo hướng sai
+### 10.1. Never Round in the Wrong Direction
 
-- Maximization: lấy **ceil(U)** vẫn là cận trên nhưng lỏng hơn; lấy **floor(U)** chỉ đúng nếu OPT nguyên.
-- Minimization: lấy **floor(L)** vẫn là cận dưới nhưng lỏng hơn; lấy **ceil(L)** chỉ đúng nếu OPT nguyên.
-- Maximization mà lấy **ceil(L)** đối với lower bound từ một nghiệm có mục tiêu không nguyên có thể tạo lower bound sai.
-- Minimization mà lấy **floor(U)** đối với một nghiệm mục tiêu không nguyên có thể tạo upper bound sai.
+- Maximization: `ceil(U)` remains a valid upper bound (just looser); `floor(U)` is valid only when OPT is integral.
+- Minimization: `floor(L)` remains a valid lower bound (just looser); `ceil(L)` is valid only when OPT is integral.
+- Maximization taking `ceil(L)` on a non-integer solution's lower bound can create a false lower bound.
+- Minimization taking `floor(U)` on a non-integer solution's upper bound can create a false upper bound.
 
-Với floating-point, hướng làm tròn phải được quản lý để không vô tình chứng nhận một bất đẳng thức sai. Số học phân số BigInteger giúp tránh vấn đề này trên dữ liệu nguyên.
+With floating point, rounding direction must be controlled so no false inequality is certified. Rational `BigInteger` arithmetic avoids this on integer data.
 
-## 11. Lựa chọn cận khi không thể giải optimum
+## 11. Choosing Bounds When OPT Cannot Be Solved
 
 ### 11.1. Relaxation
 
-Nới lỏng ràng buộc của bài gốc để có một bài dễ hơn:
-- Maximization: optimum relaxation cung cấp cận trên.
-- Minimization: optimum relaxation cung cấp cận dưới.
+Relax constraints to obtain an easier problem:
+- Maximization: relaxation optimum yields an upper bound.
+- Minimization: relaxation optimum yields a lower bound.
 
-Ví dụ fractional knapsack, LP relaxation, bài toán bỏ một số ràng buộc khó. Chất lượng cận phụ thuộc mức độ gần của relaxation với bài toán nguyên.
+Examples: fractional knapsack, LP relaxation, dropping hard constraints. Bound quality depends on how closely the relaxation approximates the integer problem.
 
-### 11.2. Bất đẳng thức tổ hợp
+### 11.2. Combinatorial Inequalities
 
-Không cần giải relaxation:
-- Vertex Cover: kích thước matching là lower bound.
-- Với nhiều bài scheduling: tổng thời lượng chia cho số máy có thể là một lower bound, sau khi xét đúng mô hình máy/ràng buộc.
-- Với các bài đường đi: một đường đi cụ thể là upper bound cho bài tìm đường đi ngắn nhất; một heuristic admissible hoặc bài toán nới lỏng có thể cung cấp lower bound.
+Without solving a relaxation:
+- Vertex Cover: matching size is a lower bound.
+- Many scheduling problems: total duration divided by machine count can be a lower bound after checking machine/constraint models.
+- Path problems: a concrete path is an upper bound for shortest path; an admissible heuristic or relaxed problem can provide a lower bound.
 
-Không nên áp dụng một công thức bound quen thuộc nếu bài thực tế có ràng buộc khác, chẳng hạn cạnh âm, lịch trình có thứ tự bắt buộc hoặc máy chạy tốc độ khác nhau.
+Never reuse a familiar bound formula when real constraints differ, e.g., negative edges, precedence constraints, or heterogeneous machine speeds.
 
-### 11.3. Dual bound
+### 11.3. Dual Bounds
 
-Với bài toán tuyến tính có đối ngẫu, **nghiệm đối ngẫu khả thi** có thể cung cấp cận theo hướng do **weak duality** quy định:
-- Trong dạng LP minimization chuẩn, nghiệm dual maximization khả thi cho cận dưới.
-- Trong dạng LP maximization chuẩn, nghiệm dual minimization khả thi cho cận trên.
+For linear problems with a dual, **feasible dual solutions** provide bounds by **weak duality**:
+- In standard minimization LP, a feasible dual maximization point gives a lower bound.
+- In standard maximization LP, a feasible dual minimization point gives an upper bound.
 
-Để dùng cận dual làm certificate, phải kiểm cả **dual feasibility**; một vector dual bất kỳ chưa chắc cấp cận đúng.
+To use a dual bound as a certificate, verify **dual feasibility**; an arbitrary dual vector need not bound OPT.
 
-### 11.4. Bound trên cây tìm kiếm
+### 11.4. Search-Tree Bounds
 
-Trong branch-and-bound:
-- Giữ incumbent khả thi toàn cục.
-- Mỗi nút chưa xử lý có một upper bound (max) hoặc lower bound (min).
-- Gộp cận từ mọi nhánh còn mở để thu cận toàn cục hợp lệ.
-- Chỉ loại nhánh nếu cận của nhánh chứng minh nó không thể cải thiện incumbent.
+In branch-and-bound:
+- Maintain the global feasible incumbent.
+- Each open node has an upper bound (max) or lower bound (min).
+- Aggregate bounds over all remaining open branches for a valid global bound.
+- Prune a branch only if its bound proves it cannot improve the incumbent.
 
-Một cận chỉ tính cho nhánh đang xét **không tự động** là cận toàn cục nếu còn nhánh mở khác.
+A bound computed for the current branch **is not** a global bound while other open branches remain.
 
-## 12. Đánh giá anytime, timeout và stopping rule
+## 12. Anytime Evaluation, Timeouts, and Stopping Rules
 
-Một thuật toán anytime cung cấp nghiệm hiện tại trước khi kết thúc, sau đó có thể cải thiện khi có thêm thời gian.
+An anytime algorithm provides a current solution before finishing and improves it with more time.
 
-### 12.1. Cập nhật cận an toàn
+### 12.1. Safe Bound Updates
 
-Đối với **maximization**:
-- Incumbent L chỉ **tăng** khi tìm được nghiệm khả thi tốt hơn.
-- Upper bound toàn cục U có thể **giảm** khi chứng minh loại bớt khả năng.
-- Luôn giữ L≤U; nếu L=U, chứng nhận optimum.
+For **maximization**:
+- Incumbent L only **increases** when a better feasible solution is found.
+- Global upper bound U can **decrease** as proofs rule out higher values.
+- Always maintain L≤U; if L=U, certify optimum.
 
-Đối với **minimization**:
-- Incumbent U chỉ **giảm** khi tìm được nghiệm khả thi tốt hơn.
-- Lower bound toàn cục L có thể **tăng** theo quá trình chứng minh.
-- Luôn giữ L≤U.
+For **minimization**:
+- Incumbent U only **decreases** when a better feasible solution is found.
+- Global lower bound L can **increase** as proofs tighten.
+- Always maintain L≤U.
 
-Nếu một phần mềm báo **bound bị đảo** (L>U) thì ít nhất một thành phần của chứng nhận, số học hoặc phiên bản dữ liệu đang sai. Không được âm thầm hoán đổi hai số để che lỗi.
+If software ever reports **inverted bounds** (L>U), at least one part of the certificate, arithmetic, or data version is broken. Never silently swap the two numbers to hide the bug.
 
-### 12.2. Dừng theo chất lượng, không nhất thiết theo optimum
+### 12.2. Stopping by Quality, Not Necessarily Optimum
 
-Một hệ thống có thể dừng khi:
-- G_abs≤ngưỡng sai số cộng.
-- Maximization: L/U≥alpha, với U>0.
-- Minimization: U/L≤rho, với L>0.
-- Có chứng nhận L=U.
-- Hết deadline, trả PARTIAL và khoảng cận hiện có.
+A system may stop when:
+- `G_abs ≤ additive tolerance`.
+- Maximization: `L/U ≥ alpha`, with U>0.
+- Minimization: `U/L ≤ rho`, with L>0.
+- Certificate `L=U` is reached.
+- Deadline expires, returning PARTIAL along with current bounds.
 
-Cần phân biệt **đạt mục tiêu chất lượng** với **đã chứng minh tối ưu**. Ví dụ L/U≥0,99 không suy ra L=OPT; nó chỉ cho biết nghiệm đạt ít nhất 99% OPT dưới những giả thiết ratio.
+Distinguish **meeting a quality target** from **proving optimality**. For instance, `L/U≥0.99` does not imply `L=OPT`; it only certifies at least 99% of OPT under ratio assumptions.
 
-### 12.3. Khi bound bị lỏng
+### 12.3. When Bounds Are Loose
 
-Một nghiệm có thể thực sự tối ưu nhưng cận chưa chặt. Ví dụ một solver tìm được optimum 16 nhưng chỉ chứng minh U=17; nó chưa có **certificate tối ưu** từ cặp L/U, dù một oracle bên ngoài có thể biết đó là optimum.
+A solution may actually be optimal while bounds are not yet tight. For instance, a solver finds optimum 16 yet proves only U=17; it lacks an **optimality certificate** from `(L,U)` even if an external oracle knows 16 is optimal.
 
-Không nên kết luận thuật toán “chất lượng thấp” chỉ vì **certified gap lớn**: gap có thể lớn do bound lỏng, không nhất thiết do nghiệm kém.
+Never call an algorithm “low quality” merely because the **certified gap is large**: the gap may reflect a loose bound rather than a weak solution.
 
-Có hai hướng cải thiện khác nhau:
-1. **Cải thiện nghiệm (incumbent):** nâng L trong bài max, hạ U trong bài min.
-2. **Cải thiện chứng minh (bound):** hạ U trong bài max, nâng L trong bài min.
+There are two distinct improvement avenues:
+1. **Improve the solution (incumbent):** raise L in max, lower U in min.
+2. **Improve the proof (bound):** lower U in max, raise L in min.
 
-Một heuristic giỏi chủ yếu giúp hướng thứ nhất; các kỹ thuật relaxations, cuts và branching có thể giúp hướng thứ hai.
+Good heuristics mainly advance the first; relaxations, cutting planes, and branching advance the second.
 
-## 13. Bộ kiểm chứng độc lập trên dữ liệu nhỏ
+## 13. Independent Verification on Small Data
 
-Để tin bộ đánh giá, cần kiểm định **cả nghiệm và cận** bằng một oracle đơn giản trên instance nhỏ.
+To trust an evaluation system, test **both solutions and bounds** against a simple oracle on small instances.
 
-### 13.1. Kiểm thử Knapsack
+### 13.1. Knapsack Testing
 
-Sinh n≤10 vật, trọng lượng dương, giá trị không âm, sức chứa nhỏ:
-1. Liệt kê tất cả 2ⁿ tập con để tìm OPT thật.
-2. Sinh phương án tham lam theo mật độ và kiểm tra khả thi.
-3. Tính fractional upper U bằng phân số.
-4. Kiểm tra \(f(\text{greedy})\le OPT\le U\).
-5. Vì OPT nguyên, kiểm tra \(OPT\le\lfloor U\rfloor\).
-6. Chạy DP chính xác và so giá trị với oracle.
-7. Kiểm tra danh sách vật của DP khả thi, tổng trọng lượng/giá trị đúng.
-8. Nếu nghiệm hiện tại bằng floor(U), công nhận chứng nhận tối ưu.
+Generate n≤10 items, positive weights, nonnegative values, small capacity:
+1. Enumerate all 2ⁿ subsets to find true OPT.
+2. Build the density-greedy plan and verify feasibility.
+3. Compute rational fractional upper U.
+4. Verify \(f(\text{greedy})\le OPT\le U\).
+5. Since OPT is integral, verify \(OPT\le\lfloor U\rfloor\).
+6. Run exact DP and compare its value with the oracle.
+7. Verify DP's item list is feasible and weight/value match.
+8. When a solution equals `floor(U)`, confirm the optimality certificate.
 
-Đặc biệt thử W=0, vật quá nặng, vật có giá trị 0, mật độ bằng nhau, một vật, nhiều vật và tổng giá trị gần giới hạn long.
+Specifically test W=0, overweight items, zero-value items, tied densities, single item, many items, and totals near `long` limits.
 
-### 13.2. Kiểm thử Vertex Cover
+### 13.2. Vertex Cover Testing
 
-Sinh đồ thị vô hướng đơn n≤9:
-1. Liệt kê tất cả 2ⁿ tập đỉnh để tìm cover nhỏ nhất OPT.
-2. Duyệt cạnh tạo maximal matching M.
-3. Lấy hai đầu mút của các cạnh M làm cover C.
-4. Kiểm tra **mọi cạnh đều được cover**.
-5. Kiểm tra \(|M|\le OPT\le|C|=2|M|\).
-6. Nếu cover mới có size=|M|, chứng nhận optimum ngay.
+Generate simple undirected graphs n≤9:
+1. Enumerate all 2ⁿ vertex subsets to find minimum cover OPT.
+2. Scan edges to build maximal matching M.
+3. Take both endpoints of edges in M as cover C.
+4. Verify **every edge is covered**.
+5. Verify \(|M|\le OPT\le|C|=2|M|\).
+6. If an improved cover has size `|M|`, certify optimum immediately.
 
-Thử đồ thị rỗng, một cạnh, hình sao, chu trình, clique nhỏ, đồ thị nhiều thành phần và đỉnh cô lập. Với đồ thị rỗng, L=U=0 là optimum nhưng **ratio U/L=0/0 không xác định**.
+Test empty graphs, single edge, stars, cycles, small cliques, multi-component graphs, and isolated vertices. On empty graphs, `L=U=0` is optimal while **ratio U/L=0/0 is undefined**.
 
-### 13.3. Test có phản ví dụ
+### 13.3. Counterexample Tests
 
-Một hệ thống kiểm định tốt nên cố ý cho:
-- Một candidate **vi phạm sức chứa**.
-- Một cover bỏ sót cạnh.
-- Một **upper bound nhỏ hơn candidate lower** trong bài max.
-- Một **lower bound lớn hơn candidate upper** trong bài min.
-- Một fractional bound bị **làm tròn sai hướng**.
-- Một certificate dùng dữ liệu cũ.
+A strong verification suite intentionally supplies:
+- A candidate **violating capacity**.
+- A cover missing an edge.
+- An **upper bound smaller than candidate lower** in max.
+- A **lower bound larger than candidate upper** in min.
+- A fractional bound **rounded the wrong way**.
+- A certificate from stale data.
 
-Checker phải từ chối, không tự “sửa cho hợp lý”.
+The checker must reject them rather than silently “fixing them up”.
 
-## 14. Java 17 hoàn chỉnh: nghiệm, cận và chứng nhận
+## 14. Complete Java 17 Code: Solutions, Bounds, and Certificates
 
-Lưu tệp **BoundQualityDemo.java**. Mã gồm:
-- Bài Knapsack tối đa hóa: tham lam theo mật độ, fractional upper chính xác bằng BigInteger Fraction, exact DP và truy vết, kiểm tra phương án.
-- Bài Minimum Vertex Cover tối thiểu hóa: matching lower bound, cover từ maximal matching, kiểm tra cover và oracle vét cạn cho n nhỏ.
-- Công thức absolute gap, ratio và điều kiện chứng nhận optimum.
-- Kiểm tra đầu vào/đầu ra hỏng để tránh một báo cáo cận sai.
-- Ví dụ có **cận phân số 33/2**, làm chặt thành **cận nguyên 16**, sau đó đóng cận với nghiệm 16.
+Save as **BoundQualityDemo.java**. Includes:
+- Maximization Knapsack: density greedy, exact `BigInteger` `Fraction` fractional upper bound, exact DP with backtracking, plan verification.
+- Minimization Vertex Cover: matching lower bound, cover from maximal matching, cover verification, and small-n brute-force oracle.
+- Absolute gap, ratio, and optimality certificate checks.
+- Corrupted input/output rejection to prevent false bound reports.
+- Example with **fractional bound 33/2**, tightened to **integer bound 16**, then closed by value-16 solution.
 
-Hợp đồng chương trình:
-- Knapsack: trọng lượng int dương, giá trị long không âm, W≥0; tổng giá trị các vật phải vừa long để dùng DP long.
-- Graph: đồ thị vô hướng không chứa self-loop, các đỉnh 0..V−1; cạnh trùng nếu có vẫn không làm mất tính đúng của maximal matching.
-- Các giới hạn demo cho exact DP/brute chỉ để tránh cấp phát hoặc duyệt quá lớn, không thay đổi định nghĩa toán học.
-- BigInteger cho mọi phép nhân chéo mật độ và phân số cận.
-- Không dùng double để **chứng minh** cận.
+Program contracts:
+- Knapsack: positive `int` weights, nonnegative `long` values, W≥0; total item value must fit in `long` for `long` DP.
+- Graph: undirected loop-free graph with vertices 0..V−1; duplicate edges if present do not break maximal matching correctness.
+- Demo limits on exact DP/brute force merely prevent excessive allocation/search and do not alter mathematical definitions.
+- `BigInteger` for all density cross-multiplications and fractional bounds.
+- No `double` used to **certify** bounds.
 
 ~~~java
 import java.math.BigInteger;
@@ -744,7 +744,7 @@ public final class BoundQualityDemo {
         }
     }
 
-    // Tử/mẫu chính xác; toàn bộ upper bound trong demo không âm.
+    // Exact numerator/denominator; all upper bounds in demo are nonnegative.
     public record Fraction(
             BigInteger numerator, BigInteger denominator) {
         public Fraction {
@@ -768,7 +768,7 @@ public final class BoundQualityDemo {
                     BigInteger.valueOf(x), BigInteger.ONE);
         }
 
-        // Chỉ được áp dụng cho một upper bound của mục tiêu nguyên.
+        // Valid only for an upper bound of an integer objective.
         public BigInteger floorNonnegative() {
             if (numerator.signum() < 0) {
                 throw new IllegalArgumentException(
@@ -806,7 +806,7 @@ public final class BoundQualityDemo {
             Item[] items, int capacity) {
         List<Integer> order = new ArrayList<>();
         for (int i = 0; i < items.length; i++) {
-            // Bỏ vật không thể chọn ngay cả khi đứng một mình.
+            // Skip items that cannot fit even alone.
             if (items[i].weight() <= capacity) {
                 order.add(i);
             }
@@ -824,8 +824,8 @@ public final class BoundQualityDemo {
         return order;
     }
 
-    // Một heuristic khả thi; bản thân thuật toán này không có
-    // bảo đảm tỷ lệ xấu nhất với 0/1 Knapsack.
+    // A feasible heuristic; by itself it has no
+    // worst-case ratio guarantee for 0/1 Knapsack.
     public static Plan densityGreedy(Item[] items, int capacity) {
         validateItems(items, capacity);
         List<Integer> indices = new ArrayList<>();
@@ -844,7 +844,7 @@ public final class BoundQualityDemo {
         return new Plan(value, used, indices);
     }
 
-    // Relaxation 0<=x_i<=1: upper bound của 0/1 Knapsack.
+    // Relaxation 0<=x_i<=1: upper bound for 0/1 Knapsack.
     public static Fraction fractionalUpper(
             Item[] items, int capacity) {
         validateItems(items, capacity);
@@ -892,7 +892,7 @@ public final class BoundQualityDemo {
                 && totalValue == plan.value();
     }
 
-    // Exact DP, giữ bảng để truy vết. Chỉ chạy khi RAM đủ.
+    // Exact DP keeping table for backtracking. Only run when RAM permits.
     public static Plan exactKnapsack(
             Item[] items, int capacity) {
         validateItems(items, capacity);
@@ -938,8 +938,8 @@ public final class BoundQualityDemo {
                 indices);
     }
 
-    // Cần caller cung cấp một upper đã được chứng minh đúng.
-    // Từ chối ít nhất những certificate mâu thuẫn L>U.
+    // Caller must supply a proven valid upper bound.
+    // Rejects at least contradictory certificates L>U.
     public static BigInteger certifiedMaxGap(
             long feasibleValue, Fraction upper) {
         Objects.requireNonNull(upper, "upper");
@@ -985,8 +985,8 @@ public final class BoundQualityDemo {
         }
     }
 
-    // Matching được tạo bằng greedy, maximal theo thứ tự cạnh.
-    // Các đầu mút của matching tạo một vertex cover hợp lệ.
+    // Matching built greedily, maximal in edge order.
+    // Endpoints of matching form a valid vertex cover.
     public static CoverResult matchingCover(
             int vertexCount, List<Edge> edges) {
         validateGraph(vertexCount, edges);
@@ -1034,7 +1034,7 @@ public final class BoundQualityDemo {
         return true;
     }
 
-    // Brute oracle cho đồ thị rất nhỏ; không dùng để tạo matching.
+    // Brute oracle for tiny graphs; not used to build the matching.
     public static int bruteMinCover(
             int vertexCount, List<Edge> edges) {
         validateGraph(vertexCount, edges);
@@ -1187,16 +1187,16 @@ public final class BoundQualityDemo {
 }
 ~~~
 
-### 14.1. Biên dịch và chạy
+### 14.1. Compiling and Running
 
-Dùng JDK 17 hoặc mới hơn. Lưu đúng tên **BoundQualityDemo.java**, sau đó:
+Use JDK 17 or newer. Save as **BoundQualityDemo.java**, then:
 
 ~~~bash
 javac -encoding UTF-8 BoundQualityDemo.java
 java BoundQualityDemo
 ~~~
 
-**Stdout dự kiến:**
+**Expected stdout:**
 
 ~~~text
 Knapsack greedy items: [0, 1]
@@ -1227,194 +1227,194 @@ Reject self loop: true
 Reject invalid candidate: true
 ~~~
 
-### 14.2. Vì sao chương trình báo các kết quả đó?
+### 14.2. Why Does the Program Report Those Results?
 
-**Knapsack greedy [0,1], value=15:** các vật đã sắp theo mật độ 7/4, 8/5, 9/6. Hai vật đầu chiếm trọng lượng 9 và giá trị 15, còn 1 đơn vị sức chứa.
+**Knapsack greedy [0,1], value=15:** items are sorted by densities 7/4, 8/5, 9/6. The first two take weight 9 and value 15, leaving 1 unit of capacity.
 
-**Fractional upper 33/2:** có thể lấy một phần 1/6 vật cuối trong relaxation, cộng giá trị 3/2 vào 15. Fraction chuẩn hóa 99/6 thành 33/2.
+**Fractional upper 33/2:** 1/6 of the last item fits in the relaxation, adding 3/2 to 15. `Fraction` reduces 99/6 to 33/2.
 
-**Integer upper 16:** vì optimum 0/1 là nguyên, floor(33/2)=16.
+**Integer upper 16:** since 0/1 optimum is integral, `floor(33/2)=16`.
 
-**Certificate gap 1:** cận trên 16 trừ nghiệm hiện tại 15.
+**Certificate gap 1:** upper bound 16 minus current value 15.
 
-**Certified ratio 15/16:** dù heuristic không có bảo đảm xấu nhất đủ mạnh riêng, với cận trên của **instance này** nó được chứng nhận đạt tối thiểu 93,75% OPT.
+**Certified ratio 15/16:** even though the heuristic lacks a strong standalone worst-case guarantee, against **this instance's** upper bound it is certified to achieve at least 93.75% of OPT.
 
-**Exact DP [0,2], value=16:** lấy vật trọng lượng 4 và 6, đạt sức chứa 10 và giá trị 7+9=16. Cùng cận trên nguyên 16, chứng minh OPT=16.
+**Exact DP [0,2], value=16:** picks items of weight 4 and 6, filling capacity 10 for value 7+9=16. Together with integer upper bound 16, this proves OPT=16.
 
-**Vertex matching edges=1:** hình sao chỉ chọn được một cạnh matching; đó là cận dưới 1 của optimum cover.
+**Vertex matching edges=1:** the star graph admits only one matching edge; that is a lower bound of 1 on optimal cover size.
 
-**Matching cover [0,1], candidate upper=2:** lấy hai đầu mút cạnh (0,1) có tập cover hai đỉnh; mọi cạnh đều chạm đỉnh 0. Tỷ lệ được chứng nhận **2/1=2**.
+**Matching cover [0,1], candidate upper=2:** taking both endpoints of edge (0,1) yields a 2-vertex cover; every edge touches vertex 0. Certified ratio is **2/1=2**.
 
-**Improved cover [0]:** tập một đỉnh 0 bao phủ mọi cạnh. Vì lower bound vẫn 1, ta có **L=U=1**, chứng minh tối ưu.
+**Improved cover [0]:** single-vertex set `{0}` covers all edges. Since lower bound remains 1, we have **L=U=1**, proving optimality.
 
-**Empty graph:** không có cạnh nên matching=0 và cover rỗng là hợp lệ, optimum=0. Không chia 0/0 để tạo tỷ lệ.
+**Empty graph:** no edges, so matching=0 and empty cover is valid, optimum=0. Do not divide 0/0 for a ratio.
 
-**Zero capacity Knapsack upper 0:** mọi trọng lượng đều dương, W=0 nên không vật nào khả thi; fractional upper sau khi lọc cũng bằng 0.
+**Zero capacity Knapsack upper 0:** all weights are positive and W=0, so no item is feasible; fractional upper after filtering is also 0.
 
-**Reject bad bound:** đưa upper=14 khi đã có nghiệm khả thi giá trị 15 tạo mâu thuẫn L>U, nên certifiedMaxGap ném IllegalArgumentException. Nhưng lưu ý checker **không thể chứng minh mọi upper bound được cung cấp là đúng**: nó chỉ bắt một lớp lỗi tự mâu thuẫn. Cần chứng minh nguồn cận riêng biệt.
+**Reject bad bound:** passing upper=14 alongside feasible solution 15 produces contradictory `L>U`, so `certifiedMaxGap` throws `IllegalArgumentException`. Note the checker **cannot prove an arbitrary provided upper bound is valid**: it catches self-contradictions. The bound's source must be proved separately.
 
-**Reject self loop:** bản demo chỉ nhận cạnh nối hai đỉnh phân biệt. Self-loop đòi xử lý riêng trong vertex cover và matching; cấm nó để giữ chính xác chứng minh đang dùng.
+**Reject self loop:** the demo accepts only edges between distinct vertices. Self-loops require special handling in vertex cover and matching; rejecting them keeps our proof exact.
 
-**Reject invalid candidate:** danh sách [0,0] chọn cùng một đỉnh hai lần, không được chấp nhận làm một tập đỉnh hợp lệ.
+**Reject invalid candidate:** list `[0,0]` picks the same vertex twice, rejected as an invalid vertex set.
 
-### 14.3. Độ phức tạp
+### 14.3. Complexity
 
-| Phần | Thời gian | Bộ nhớ phụ | Vai trò |
+| Component | Time | Auxiliary Space | Role |
 |---|---|---|---|
-| densityOrder | O(n log n) phép so | O(n) | Thứ tự mật độ |
-| densityGreedy | O(n log n) phép so | O(n) | Nghiệm khả thi, không cận tỷ lệ chung |
-| fractionalUpper | O(n log n) phép so | O(n) | Cận trên chính xác |
-| exactKnapsack | O(nW) | O(nW) | Giải exact, có truy vết |
-| feasibleKnapsack | O(n) + số index | O(n) | Kiểm chứng nghiệm |
-| matchingCover | O(V+E) | O(V) | Nghiệm 2-approx, lower matching |
-| feasibleCover | O(V+E) | O(V) | Kiểm chứng cover |
-| bruteMinCover | O(2^V(V+E)) theo triển khai kiểm đếm/thử | O(1) ngoài dữ liệu | Oracle nhỏ |
+| densityOrder | O(n log n) comparisons | O(n) | Density ordering |
+| densityGreedy | O(n log n) comparisons | O(n) | Feasible solution, no general ratio bound |
+| fractionalUpper | O(n log n) comparisons | O(n) | Exact upper bound |
+| exactKnapsack | O(nW) | O(nW) | Exact solver with backtracking |
+| feasibleKnapsack | O(n) + index count | O(n) | Solution verification |
+| matchingCover | O(V+E) | O(V) | 2-approx solution, matching lower bound |
+| feasibleCover | O(V+E) | O(V) | Cover verification |
+| bruteMinCover | O(2^V(V+E)) by test loop | O(1) beyond input | Small oracle |
 
-Những cận này đếm thao tác số học trong mô hình đơn vị. BigInteger comparator, nhân chéo và gcd có chi phí phụ thuộc số bit. Trọng lượng, sức chứa là int; giá trị vật là long, code kiểm tra tổng giá trị vừa long trước khi dùng DP.
+These bounds count arithmetic operations in the unit-cost model. `BigInteger` comparisons, cross multiplications, and gcd depend on bit widths. Weights and capacity are `int`; item values are `long`, and the code checks total value fits in `long` before DP.
 
-## 15. Quy trình ra quyết định dựa trên certificate
+## 15. Certificate-Driven Decision Workflow
 
-Một quy trình ổn định:
+A robust workflow:
 
-1. **Xác định hướng mục tiêu** và miền dữ liệu; không lấy công thức ratio của bài max dùng cho min.
-2. **Tạo nghiệm khả thi** nhanh, xác minh lại toàn bộ ràng buộc.
-3. **Tạo bound toán học hợp lệ**: từ relaxation, matching, dual, hoặc một kỹ thuật thích hợp.
-4. **Kiểm tra hướng bound:** max cần U≥OPT; min cần L≤OPT.
-5. **Chuẩn hóa số học**: phân số, BigInteger, floor/ceil hợp lệ cho mục tiêu nguyên.
-6. **Tính certificate**: L,U, gap cộng, ratio nếu mẫu số>0.
-7. **So với SLA chất lượng**: ratio đạt ngưỡng chưa? gap có đủ nhỏ không?
-8. **Nếu chưa đạt**, dùng thêm tài nguyên cho nghiệm tốt hơn hoặc cận chặt hơn.
-9. **Nếu hết deadline**, trả trạng thái PARTIAL cùng certificate đã có, không tự gắn OPTIMAL.
-10. **Nếu L=U**, trả OPTIMAL và giữ cách tái kiểm chứng cho người dùng/hệ thống.
+1. **Identify objective direction** and data domain; never reuse max ratio formulas for min.
+2. **Build a fast feasible solution** and re-verify all constraints.
+3. **Construct a valid mathematical bound**: from relaxation, matching, duality, or an appropriate technique.
+4. **Verify bound direction:** max needs U≥OPT; min needs L≤OPT.
+5. **Normalize arithmetic:** fractions, `BigInteger`, valid floor/ceil for integer objectives.
+6. **Compute certificate:** L, U, additive gap, and ratio when denominator>0.
+7. **Compare against quality SLA:** does the ratio meet the threshold? Is the gap small enough?
+8. **If not yet met**, spend more compute improving the solution or tightening the bound.
+9. **If deadline expires**, return `PARTIAL` with the current certificate; never fake `OPTIMAL`.
+10. **If L=U**, return `OPTIMAL` and preserve verification data for users/systems.
 
-Quy trình này tách **tìm nghiệm** khỏi **đánh giá/chứng nhận nghiệm**. Vì thế có thể thay heuristic mà vẫn dùng cùng bộ kiểm chứng tính khả thi và bound, hoặc giữ nguyên heuristic nhưng nâng chất lượng báo cáo bằng cận mạnh hơn.
+This workflow decouples **finding solutions** from **evaluating/certifying solutions**. Thus one can swap heuristics while keeping the same feasibility and bound verifiers, or keep the heuristic and sharpen reporting via stronger bounds.
 
-## 16. Sai lầm phổ biến
+## 16. Common Mistakes
 
-1. **Nhầm cận trên với cận dưới giữa maximization và minimization.**
-2. **Dùng phương án không khả thi làm certificate**, khiến L/U sai từ gốc.
-3. **Tin giá trị mục tiêu mà solver tự trả** nhưng không tính lại từ lời giải cụ thể.
-4. **Nhầm absolute gap với sai số thực**, trong khi gap thường chỉ là cận trên của sai số.
-5. **Báo phần trăm tối ưu thực tế** từ L/U hoặc U/L dù chưa biết OPT.
-6. **Dùng cùng công thức ratio cho cả hai chiều tối ưu.**
-7. **Chia cho 0** ở trường hợp OPT hoặc bound bằng 0.
-8. **Dùng ratio nhân khi mục tiêu có thể âm** mà không xác định lại metric.
-9. **Lấy một nghiệm bất kỳ của relaxation max làm upper bound** mà không chứng minh nó là optimum hoặc có upper hợp lệ.
-10. **Dùng dữ liệu phiên bản khác nhau** để tính nghiệm và cận.
-11. **Làm tròn fractional upper của bài max không nguyên mục tiêu xuống tùy ý**.
-12. **Làm tròn lower của bài min sai hướng**, có thể biến nó thành cận không đúng.
-13. **So mật độ bằng double** gây lỗi thứ tự ở những phân số rất gần nhau.
-14. **Nhân chéo bằng long nhưng không kiểm overflow**, làm sai mật độ.
-15. **Dùng Fraction bị chia cho mẫu âm hoặc mẫu 0** mà không chuẩn hóa.
-16. **Không lọc vật quá sức chứa**, hoặc lọc sai các vật có thể chọn.
-17. **Lấy fractional optimum làm nghiệm 0/1 hợp lệ**, dù có vật chỉ được chọn một phần.
-18. **Gọi heuristic tham lam là exact** vì chạy nhanh và thấy nghiệm có vẻ đẹp.
-19. **Gắn nhãn OPTIMAL khi solver bị timeout** dù vẫn còn gap.
-20. **Coi bound lỏng là chứng cứ nghiệm kém**, trong khi nghiệm có thể đã tối ưu.
-21. **Coi matching bất kỳ là maximum matching**, dù chỉ cần maximal để tạo cover hai đầu mút.
-22. **Gán cận dưới cover bằng kích thước tập cover**, sai chiều của minimization.
-23. **Gọi cặp đầu mút của matching là cover hợp lệ mà không kiểm maximal matching**, bỏ điều kiện cần.
-24. **Quên chứng minh mọi cạnh được cover**, chỉ kiểm kích thước tập đỉnh.
-25. **Coi ratio 2 của matching cover là chất lượng thực trong mọi instance**, nhầm bảo đảm tệ nhất với thực tế.
-26. **Dùng cận của một nhánh DFS làm cận toàn cục** dù có nhánh khác chưa xét.
-27. **Cắt nhánh theo upper/lower không hợp lệ** trong branch-and-bound, loại mất optimum.
-28. **Bỏ yếu tố số học chính xác** khi chứng nhận L=U.
-29. **Dùng một vài benchmark để tuyên bố bảo đảm toàn cục**.
-30. **Không kiểm thử bằng oracle vét cạn trên các instance nhỏ**.
-31. **Không trả lời giải cụ thể kèm index/đỉnh**, khiến người khác không thể kiểm lại tính khả thi.
-32. **Quên kích thước bộ nhớ và bit complexity** khi thêm bước chứng nhận.
-33. **Không định nghĩa rõ tiêu chí dừng** theo gap/ratio/budget.
-34. **Không xử lý bài toán không có nghiệm khả thi**, trong đó không thể dùng trực tiếp công thức giả định F không rỗng.
-35. **Không phân biệt kết quả xác suất với cận tất định** nếu bound được sinh bằng thuật toán ngẫu nhiên.
+1. **Confusing upper and lower bounds between maximization and minimization.**
+2. **Using an infeasible plan in a certificate**, corrupting L/U from the root.
+3. **Trusting a solver's self-reported objective** without recomputing from the concrete solution.
+4. **Confusing absolute gap with true error**, when gap is usually only an upper bound on error.
+5. **Reporting actual optimality percentage** from L/U or U/L when OPT is unknown.
+6. **Using the same ratio formula for both optimization directions.**
+7. **Dividing by 0** when OPT or a bound is 0.
+8. **Using multiplicative ratios on potentially negative objectives** without redefining the metric.
+9. **Taking an arbitrary feasible solution of a max relaxation as an upper bound** without proving it is optimal or valid.
+10. **Using different data versions** for solution and bound.
+11. **Arbitrarily flooring fractional upper bounds in non-integer max problems**.
+12. **Rounding min lower bounds in the wrong direction**, potentially creating an invalid bound.
+13. **Comparing densities via `double`**, causing ordering bugs on close fractions.
+14. **Cross-multiplying with `long` without overflow checks**, corrupting density order.
+15. **Using unnormalized `Fraction` with negative or zero denominator**.
+16. **Failing to filter overweight items**, or wrongly filtering selectable items.
+17. **Treating a fractional optimum as a valid 0/1 solution**, even though an item is split.
+18. **Calling a greedy heuristic exact** because it is fast and looks good.
+19. **Labeling `OPTIMAL` on timeout** while a gap remains.
+20. **Treating a loose bound as proof of a bad solution**, when the solution may already be optimal.
+21. **Thinking matching must be maximum**, when maximal suffices for the endpoint cover.
+22. **Setting cover lower bound to cover size**, flipping minimization direction.
+23. **Calling matching endpoints a valid cover without checking maximality**, omitting the covering requirement.
+24. **Forgetting to check all edges are covered**, checking only vertex set size.
+25. **Treating matching cover's factor 2 as the actual ratio on every instance**, confusing worst-case with typical behavior.
+26. **Using one DFS branch's bound as a global bound** while other branches remain open.
+27. **Pruning branches using invalid upper/lower bounds** in branch-and-bound, discarding OPT.
+28. **Ignoring exact arithmetic** when certifying L=U.
+29. **Using a few benchmarks to claim a global guarantee**.
+30. **Skipping small-instance brute-force oracle checks**.
+31. **Not returning the concrete solution (indices/vertices)**, preventing independent feasibility re-verification.
+32. **Ignoring memory and bit complexity** when adding certification.
+33. **Failing to define clear stopping criteria** by gap/ratio/budget.
+34. **Failing to handle infeasible problems**, where formulas assuming nonempty F do not apply.
+35. **Failing to distinguish probabilistic results from deterministic bounds** when bounds come from randomized algorithms.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1.** Với bài tối đa hóa, một nghiệm khả thi giá trị 15 cung cấp loại cận nào?
+**Question 1.** In maximization, what bound does a feasible solution of value 15 provide?
 
-**Đáp án:** Cận dưới L=15, vì OPT≥15.
+**Answer:** Lower bound L=15, since OPT≥15.
 
-**Câu 2.** Với bài tối thiểu hóa, một nghiệm khả thi giá trị 2 cung cấp loại cận nào?
+**Question 2.** In minimization, what bound does a feasible solution of value 2 provide?
 
-**Đáp án:** Cận trên U=2, vì OPT≤2.
+**Answer:** Upper bound U=2, since OPT≤2.
 
-**Câu 3.** Absolute certificate gap có công thức gì?
+**Question 3.** What is the formula for absolute certificate gap?
 
-**Đáp án:** U−L, không âm khi cận đúng.
+**Answer:** U−L, nonnegative when bounds are valid.
 
-**Câu 4.** Tại sao gap không nhất thiết là sai số thực?
+**Question 4.** Why is the gap not necessarily the true error?
 
-**Đáp án:** Vì OPT chưa biết nằm đâu trong khoảng [L,U]; sai số thực có thể nhỏ hơn U−L.
+**Answer:** Because OPT can lie anywhere in `[L,U]`; true error may be smaller than U−L.
 
-**Câu 5.** Với maximization, ratio nào là bảo đảm trên instance khi U>0?
+**Question 5.** In maximization, what ratio is guaranteed on the instance when U>0?
 
-**Đáp án:** L/OPT≥L/U.
+**Answer:** L/OPT≥L/U.
 
-**Câu 6.** Với minimization, ratio nào là bảo đảm khi L>0?
+**Question 6.** In minimization, what ratio is guaranteed when L>0?
 
-**Đáp án:** U/OPT≤U/L.
+**Answer:** U/OPT≤U/L.
 
-**Câu 7.** Vì sao fractional knapsack tạo upper bound cho 0/1 Knapsack?
+**Question 7.** Why does fractional knapsack yield an upper bound for 0/1 Knapsack?
 
-**Đáp án:** Vì cho phép lấy một phần vật làm tập khả thi rộng hơn, nên optimum fractional không thể thấp hơn optimum 0/1.
+**Answer:** Allowing fractional items enlarges the feasible set, so fractional optimum cannot be lower than 0/1 optimum.
 
-**Câu 8.** Với W=10, ba vật (4,7),(5,8),(6,9), heuristic chọn gì?
+**Question 8.** With W=10 and three items (4,7), (5,8), (6,9), what does greedy pick?
 
-**Đáp án:** Vật 0 và 1, trọng lượng 9 và giá trị 15.
+**Answer:** Items 0 and 1, weight 9 and value 15.
 
-**Câu 9.** Fractional upper trong ví dụ ấy bằng bao nhiêu?
+**Question 9.** What is the fractional upper bound in that example?
 
-**Đáp án:** 33/2=16,5.
+**Answer:** 33/2=16.5.
 
-**Câu 10.** Vì sao được hạ upper 16,5 xuống 16?
+**Question 10.** Why can upper bound 16.5 be tightened to 16?
 
-**Đáp án:** Vì optimum 0/1 là số nguyên, nên OPT≤floor(16,5)=16.
+**Answer:** Because 0/1 OPT is an integer, so OPT≤floor(16.5)=16.
 
-**Câu 11.** Nếu có nghiệm giá trị 16 và upper đã chứng minh là 16, kết luận gì?
+**Question 11.** Given a solution of value 16 and a proven upper bound of 16, what do we conclude?
 
-**Đáp án:** OPT=16; nghiệm được chứng minh tối ưu.
+**Answer:** OPT=16; the solution is provably optimal.
 
-**Câu 12.** Matching kích thước m cung cấp loại cận nào cho Minimum Vertex Cover?
+**Question 12.** What bound does a matching of size m give for Minimum Vertex Cover?
 
-**Đáp án:** Cận dưới m≤OPT, vì mỗi cạnh matching phải được cover bởi một đỉnh riêng.
+**Answer:** Lower bound m≤OPT, since each matching edge must be covered by its own vertex.
 
-**Câu 13.** Tại sao lấy hai đầu mút của maximal matching tạo cover?
+**Question 13.** Why do both endpoints of a maximal matching form a cover?
 
-**Đáp án:** Nếu tồn tại cạnh có cả hai đầu mút không được chọn thì cạnh ấy có thể thêm vào matching, trái tính maximal.
+**Answer:** If an edge had both endpoints unchosen, it could enter the matching, contradicting maximality.
 
-**Câu 14.** Trong đồ thị hình sao, lower và upper ban đầu bằng bao nhiêu?
+**Question 14.** In the star graph, what are the initial lower and upper bounds?
 
-**Đáp án:** Lower=1 từ matching; upper=2 từ hai đầu mút của cạnh matching.
+**Answer:** Lower=1 from matching; upper=2 from both endpoints of the matching edge.
 
-**Câu 15.** Khi cải thiện cover thành {0}, chứng nhận thế nào?
+**Question 15.** When improving the cover to `{0}`, how is optimality certified?
 
-**Đáp án:** Upper=1, lower vẫn 1, vậy OPT=1.
+**Answer:** Upper=1, lower remains 1, hence OPT=1.
 
-**Câu 16.** Nếu minimization có L=0 và U>0, tỷ lệ U/L có hợp lệ không?
+**Question 16.** If minimization has L=0 and U>0, is U/L valid?
 
-**Đáp án:** Không; mẫu bằng 0, phải dùng gap cộng hoặc tìm cận dưới dương.
+**Answer:** No; denominator is 0, so use additive gap or seek a positive lower bound.
 
-**Câu 17.** Một bound từ relaxation có thể sai khi nào?
+**Question 17.** When can a relaxation bound become invalid?
 
-**Đáp án:** Khi giải relaxation sai, dùng một nghiệm không tối ưu sai chiều cận, bỏ ràng buộc/đối tượng sai hoặc làm tròn không hợp lệ.
+**Answer:** When the relaxation is solved wrong, uses a suboptimal solution on the wrong bound side, drops constraints/items improperly, or rounds illegally.
 
-**Câu 18.** Vì sao một heuristic không có định lý vẫn có thể được chứng nhận tốt trên một instance?
+**Question 18.** Why can a heuristic without a global theorem still be certified good on a specific instance?
 
-**Đáp án:** Vì có thể so nghiệm khả thi của heuristic với một cận toán học hợp lệ độc lập của riêng instance đó.
+**Answer:** Because its feasible solution can be compared against an independent valid mathematical bound for that specific instance.
 
-**Câu 19.** Dùng cận của một nhánh còn mở làm upper bound toàn cục của bài max có đủ không?
+**Question 19.** Is one open branch's bound enough for a global maximization upper bound?
 
-**Đáp án:** Không; phải xét tất cả nhánh còn có khả năng chứa optimum và gộp cận hợp lệ.
+**Answer:** No; all remaining branches capable of containing OPT must be accounted for and aggregated properly.
 
-**Câu 20.** Chọn dừng khi ratio đạt 99% có đồng nghĩa OPTIMAL không?
+**Question 20.** Does stopping at ratio 99% mean OPTIMAL?
 
-**Đáp án:** Không; đó chỉ là bảo đảm chất lượng, trừ khi hai cận đã đóng hoặc có một chứng minh tối ưu khác.
+**Answer:** No; that is only a quality assurance unless the bounds close or another optimality proof exists.
 
-**Câu 21.** Tại sao cần dùng BigInteger trong so mật độ và cận phân số?
+**Question 21.** Why use `BigInteger` in density comparison and fractional bounds?
 
-**Đáp án:** Để tránh overflow/tổn thất chính xác khi chứng minh upper bound, nhất là khi tích v_i w_j vượt long.
+**Answer:** To avoid overflow and precision loss when certifying upper bounds, especially when `v_i w_j` products exceed `long`.
 
-**Câu 22.** Một bộ kiểm thử nào kiểm chứng cả nghiệm và cận tốt nhất?
+**Question 22.** What test suite best verifies both solutions and bounds?
 
-**Đáp án:** Với instance nhỏ, dùng oracle vét cạn tìm OPT, kiểm tra nghiệm khả thi và xác nhận L≤OPT≤U; thêm phản ví dụ chủ động cho bound sai.
+**Answer:** On small instances, use a brute-force oracle for OPT, verify solution feasibility, and assert L≤OPT≤U; add deliberate counterexamples for invalid bounds.
 
-**Tóm tắt:** Để đánh giá một nghiệm tối ưu hóa khi chưa biết OPT, hãy tạo **chứng nhận L≤OPT≤U** từ phương án khả thi và cận toán học hợp lệ. Với bài **max**, nghiệm là L, relaxation thường cung cấp U, ratio được chứng nhận **L/U**. Với bài **min**, nghiệm là U, lower bound từ relaxation/matching là L, ratio được chứng nhận **U/L**. **Gap U−L là cận sai số, không nhất thiết là sai số thực**. Với mục tiêu nguyên, floor upper cho max và ceil lower cho min có thể làm chặt chứng nhận. **L=U chứng minh tối ưu**; nếu chưa đóng cận, báo trung thực mức chất lượng, điều kiện của cận và ngân sách còn lại.
+**Summary:** To evaluate an optimization solution when OPT is unknown, build a **certificate `L≤OPT≤U`** from a feasible solution and a valid mathematical bound. In **max**, the solution gives L, a relaxation typically gives U, and certified ratio is **L/U**. In **min**, the solution gives U, a relaxation/matching lower bound gives L, and certified ratio is **U/L**. **Gap U−L bounds error, not necessarily equaling true error**. For integer objectives, flooring max uppers and ceiling min lowers tightens certificates. **L=U proves optimality**; before bounds close, honestly report quality level, bound assumptions, and remaining budget.

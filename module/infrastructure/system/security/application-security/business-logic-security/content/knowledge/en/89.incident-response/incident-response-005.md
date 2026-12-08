@@ -1,144 +1,144 @@
 # Affected user identification
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong ứng phó sự cố bảo mật logic nghiệp vụ, **affected user identification** là quá trình xác định người dùng nào đã hoặc có thể đã chịu tác động khi một quy tắc nghiệp vụ bị vi phạm. Kết quả phải trả lời được: ai bị ảnh hưởng, qua đối tượng nào, vào thời điểm nào, với tác động gì, dựa trên bằng chứng nào và còn điều gì chưa biết.
+In business logic security incident response, **affected user identification** is the process of determining which users were or may have been impacted when a business rule is violated. The output must answer: who was affected, through which objects, at what time, with what impact, based on what evidence, and what remains unknown.
 
-Một danh sách tài khoản xuất hiện trong access log chưa đủ để trả lời các câu hỏi đó. Người gửi request có thể đang tác động vào đơn hàng của người khác. Một request trả lỗi có thể đã commit dữ liệu. Một request thành công có thể chỉ tạo tác vụ chờ, chưa làm thay đổi hàng hóa hoặc tiền. Ngược lại, dữ liệu nhạy cảm có thể đã được trả ra dù không có thay đổi trong cơ sở dữ liệu.
+A list of accounts appearing in access logs is insufficient to answer those questions. The request sender may have acted on someone else's order. A request returning an error may still have committed data. A successful request may only have created a pending task without altering goods or funds. Conversely, sensitive data may have been disclosed even with zero database mutations.
 
-Bài học đặt việc xác định người bị ảnh hưởng trong phạm vi **business logic security**: kiểm tra business invariants, trạng thái nghiệp vụ, quyền theo đối tượng, transaction, idempotency và hiệu ứng bên ngoài hệ thống. Mục tiêu thực hành là tạo một tập kết quả có thể giải thích, kiểm tra lại và cập nhật khi bằng chứng mới xuất hiện.
+This lesson situates affected user identification within **business logic security**: checking business invariants, business state, object-level authorization, transactions, idempotency, and external system effects. The practical goal is producing an explainable, verifiable list that can be updated as new evidence emerges.
 
-Ví dụ xuyên suốt: endpoint thay đổi địa chỉ giao hàng đã kiểm tra đăng nhập nhưng thiếu kiểm tra quyền sửa **từng đơn hàng**. Một tài khoản có thể thay `orderId` để thao tác đơn thuộc người khác. Nhóm ứng phó cần xác định chủ đơn nào bị ảnh hưởng, thông tin người nhận nào có thể bị lộ và kiện hàng nào đã sử dụng địa chỉ bị sửa.
+End-to-end example: an endpoint for changing delivery addresses verified authentication but lacked **per-order** authorization checks. An account can swap `orderId` to modify orders belonging to other users. Responders must identify which order owners were affected, which recipient details may have been exposed, and which shipments used the altered address.
 
-## 2. Bắt đầu từ invariant bị phá vỡ
+## 2. Start from the broken invariant
 
-Trước khi viết truy vấn, mô tả rõ hành vi đúng mà hệ thống phải bảo vệ:
+Before writing queries, clearly state the correct behavior the system must protect:
 
-> Một yêu cầu đổi địa chỉ chỉ được áp dụng khi người gọi có quyền thao tác đơn hàng tại thời điểm yêu cầu, thông tin thay đổi hợp lệ và trạng thái đơn còn cho phép đổi địa chỉ. Snapshot được gửi cho hệ thống giao hàng phải xuất phát từ một thay đổi đã được phép.
+> An address-change request may be applied only when the caller is authorized to act on the order at request time, the updated information is valid, and the order state still permits address changes. The snapshot sent to the shipping system must originate from an authorized change.
 
-Invariant này dẫn tới các câu hỏi điều tra khác nhau:
+This invariant leads to distinct investigative questions:
 
-| Câu hỏi | Bằng chứng cần tìm | Người có thể bị ảnh hưởng |
+| Question | Evidence to look for | Who may be affected |
 | --- | --- | --- |
-| Có thao tác vượt quyền trên đối tượng không? | Người gọi đã xác thực, đơn được máy chủ thực sự truy cập, chính sách quyền tại thời điểm đó | Chủ đơn và các chủ thể dữ liệu liên quan |
-| Thay đổi có commit không? | Audit hoặc lịch sử thay đổi gắn với transaction và đối tượng | Chủ đơn có địa chỉ bị đổi trái phép |
-| Dữ liệu có bị trả ra ngoài quyền không? | Bằng chứng về các trường thực sự được đưa ra trong phản hồi | Người có tên, địa chỉ, số điện thoại hoặc dữ liệu khác trong phản hồi |
-| Hệ thống giao hàng có dùng dữ liệu bị sửa không? | Phiên bản địa chỉ trong shipment snapshot, outbox và xác nhận bên giao hàng | Chủ đơn, người nhận dự kiến và người chịu trách nhiệm vận hành |
-| Việc sửa đã được hoàn tác trước khi giao chưa? | Lịch sử phiên bản, thời điểm sửa lại và snapshot bên giao hàng | Người có thay đổi trái phép nhưng mức hậu quả có thể đã được giảm |
+| Were there unauthorized object operations? | Authenticated caller, order actually accessed by server, authorization policy at that time | Order owners and related data subjects |
+| Did the change commit? | Audit or change history bound to transaction and object | Order owners whose addresses were altered without authorization |
+| Was data returned outside authorization? | Evidence of which fields were actually included in responses | Individuals whose name, address, phone number, or other fields appeared in responses |
+| Did the shipping system use the altered data? | Address version in shipment snapshot, outbox, and carrier confirmation | Order owners, intended recipients, and operational owners |
+| Was the edit reverted before shipping? | Version history, revert timing, and carrier-side snapshot | Users who experienced unauthorized modification, though final impact may be reduced |
 
-Không dùng hậu quả cuối cùng để xóa sự kiện vi phạm trước đó. Địa chỉ bị sửa trái phép rồi được khôi phục vẫn là một trường hợp đã bị ảnh hưởng về tính toàn vẹn. Nếu dữ liệu đã bị lộ, hoàn tác địa chỉ không thể làm mất đi sự phơi nhiễm đó.
+Never use the final outcome to erase an earlier violation event. An address modified without authorization and later restored is still an integrity impact case. If data was already disclosed, reverting the address cannot undo that exposure.
 
-Đối với sự cố khác, hãy thay invariant tương ứng: giới hạn sử dụng coupon, tổng tiền hoàn không vượt khoản đã thu, chỉ người có quyền mới được phê duyệt, hay mỗi yêu cầu idempotent chỉ tạo một hiệu ứng. Cách lập luận vẫn bắt đầu từ điều kiện nghiệp vụ bị phá vỡ rồi lần theo người chịu tác động.
+For other incidents, substitute the corresponding invariant: coupon usage limits, total refunded not exceeding captured amount, only authorized principals approving, or each idempotent request producing one effect. Reasoning still begins from the broken business rule and traces outward to the affected individuals.
 
-## 3. Phân biệt vai trò trước khi đếm người
+## 3. Distinguish roles before counting people
 
-Một sự kiện có thể liên quan nhiều danh tính với vai trò khác nhau:
+A single event can involve multiple identities in different roles:
 
-| Vai trò | Ý nghĩa | Sai lầm thường gặp |
+| Role | Meaning | Common mistake |
 | --- | --- | --- |
-| Actor | Tài khoản hoặc service principal thực hiện thao tác | Coi mọi actor là nạn nhân hoặc kết luận ngay đó là con người tấn công |
-| Object owner | Người hoặc tổ chức sở hữu đối tượng tại thời điểm liên quan | Dùng chủ sở hữu hiện tại cho một đối tượng đã đổi chủ |
-| Data subject | Người có dữ liệu xuất hiện trong đối tượng hoặc phản hồi | Chỉ tìm user ID, bỏ sót người nhận hàng không có tài khoản |
-| Intended recipient | Người nhận hợp lệ theo giao dịch | Cho rằng luôn trùng với người mua hàng |
-| Beneficiary | Bên thực tế nhận lợi ích từ hành vi | Coi địa chỉ do actor nhập là bằng chứng đã nhận hàng |
-| Tenant | Phạm vi tổ chức hoặc khách hàng chứa dữ liệu | Gộp các user ID giống nhau từ nhiều tenant |
+| Actor | Account or service principal executing the operation | Treating every actor as a victim or immediately concluding it is a human attacker |
+| Object owner | Person or organization owning the object at the relevant time | Using current owner for an object whose ownership changed |
+| Data subject | Individual whose data appears in the object or response | Searching only by user ID, missing recipients without accounts |
+| Intended recipient | Legitimate recipient per transaction | Assuming it always matches the buyer |
+| Beneficiary | Party actually receiving the benefit of the action | Treating an actor-entered address as proof goods were received |
+| Tenant | Organizational or customer scope containing data | Merging identical user IDs across multiple tenants |
 
-Tài khoản thực hiện request có thể đã bị chiếm quyền. Nhãn `actor` chỉ mô tả vai trò quan sát được, không kết luận danh tính người đứng sau. IP, thiết bị, email gần giống hoặc địa chỉ giao hàng chung là đầu mối điều tra; chúng không tự chứng minh hai tài khoản thuộc cùng một người.
+The account making requests may have been compromised. The `actor` label describes only the observed role, not attribution of the human behind it. Shared IP addresses, devices, similar emails, or common delivery addresses are investigative leads; they do not by themselves prove two accounts belong to the same person.
 
-Ví dụ, actor `U-A` sửa đơn của `U-B`, trong đơn có thông tin người nhận `R-C`. Tập người bị ảnh hưởng có thể bao gồm `U-B` và `R-C`; `U-A` cần nằm trong tập actor để điều tra. Chỉ đưa `U-A` vào tập người bị ảnh hưởng nếu có bằng chứng riêng, chẳng hạn tài khoản này bị chiếm quyền hoặc có đơn của chính họ bị tác động.
+For example, actor `U-A` modifies `U-B`'s order containing recipient details `R-C`. The affected set may include `U-B` and `R-C`; `U-A` belongs in the actor set for investigation. Include `U-A` in the affected set only with separate evidence, such as account takeover or their own orders being impacted.
 
-Trong hệ thống nhiều tenant, định danh chuẩn thường là cặp `(tenant_id, user_id)`, trừ khi kiến trúc bảo đảm `user_id` duy nhất toàn cục. Không dùng email hiện tại làm khóa duy nhất: email có thể đổi, được tái sử dụng hoặc khác với thông tin lịch sử.
+In multi-tenant systems, the canonical identifier is usually `(tenant_id, user_id)`, unless architecture guarantees globally unique `user_id` values. Never use current email as the unique key: emails can change, be recycled, or differ from historical records.
 
-## 4. Chọn cửa sổ điều tra và nguồn bằng chứng
+## 4. Select investigation windows and evidence sources
 
-### 4.1. Cửa sổ điều tra có nhiều mốc
+### 4.1. Investigation windows have multiple milestones
 
-Không mặc định thời điểm cảnh báo đầu tiên là thời điểm bắt đầu sự cố. Cũng không mặc định thời điểm deploy bản vá là thời điểm mọi hậu quả kết thúc.
+Do not assume the first alert timestamp is when the incident began. Nor assume the patch deployment timestamp is when all consequences ended.
 
-Cần xác định ít nhất:
+Determine at minimum:
 
-- **Cửa sổ tồn tại lỗ hổng:** phiên bản hoặc cấu hình dễ tổn thương bắt đầu phục vụ request từ lúc nào, trên instance, vùng và luồng xử lý nào.
-- **Cửa sổ hành vi quan sát được:** request hoặc hành động nghi vấn sớm nhất và muộn nhất đã có bằng chứng.
-- **Cửa sổ hiệu ứng:** job, outbox, cache hoặc dịch vụ giao hàng còn tiếp tục xử lý dữ liệu phát sinh trước khi chặn lỗi trong bao lâu.
-- **Cửa sổ dữ liệu sẵn có:** nguồn nào còn log đầy đủ, nguồn nào bị sampling, đã hết thời hạn lưu hoặc có khoảng mất dữ liệu.
+- **Vulnerability window:** when the vulnerable version or configuration began serving requests, on which instances, regions, and paths.
+- **Observed behavior window:** earliest and latest suspicious requests or actions with evidence.
+- **Effect window:** how long jobs, outboxes, caches, or shipping services continued processing pre-containment data.
+- **Data availability window:** which sources have complete logs, which are sampled, expired past retention, or have data gaps.
 
-Ví dụ, API được vá lúc 10:00 nhưng lệnh đổi địa chỉ trong queue vẫn được worker cũ xử lý lúc 10:12. Phạm vi hậu quả phải theo cả các lệnh đó. Một lệnh khôi phục địa chỉ trong ứng dụng lúc 10:15 cũng chưa chứng minh bên giao hàng đã thay snapshot cũ.
+For instance, the API is patched at 10:00, yet an address-change command sitting in a queue is processed by an old worker at 10:12. Consequence scope must follow those commands too. An address restoration inside the app at 10:15 likewise does not prove the carrier replaced its old snapshot.
 
-Chuẩn hóa thời gian về UTC và giữ timestamp gốc cùng múi giờ khi cần đối chiếu. Phân biệt `event_time` với `ingested_at`: sự kiện xảy ra lúc 09:55 có thể chỉ được đưa vào kho phân tích lúc 10:20. Với nguồn có lệch đồng hồ, ghi nhận khoảng bất định thay vì ép ra một thứ tự chính xác giả tạo.
+Normalize timestamps to UTC and retain original timestamps plus time zones when cross-checking is needed. Distinguish `event_time` from `ingested_at`: an event occurring at 09:55 might reach the analytics store at 10:20. For clock-skewed sources, record uncertainty intervals rather than forcing artificial precision.
 
-Dùng khoảng thời gian nửa mở `[from, to)` cho mỗi lần truy vấn để giảm trùng lặp ở ranh giới. Chạy bù cho dữ liệu đến muộn bằng watermark và hợp nhất theo khóa sự kiện ổn định; không chỉ tăng `from` rồi bỏ qua toàn bộ quá khứ.
+Use half-open intervals `[from, to)` per query to reduce boundary duplication. Run backfills for late-arriving data using watermarks and merge on stable event keys rather than simply advancing `from` and ignoring the past.
 
-### 4.2. Mỗi nguồn chứng minh một phần khác nhau
+### 4.2. Each source proves a different piece
 
-| Nguồn | Giá trị chính | Giới hạn cần ghi nhận |
+| Source | Primary value | Limitations to note |
 | --- | --- | --- |
-| Gateway hoặc application request log | Người gọi, route, phiên bản dịch vụ, thời gian và tương quan request | HTTP 200 không chứng minh commit; HTTP 500 không chứng minh rollback |
-| Authentication và session audit | Principal thực sự được xác thực, phiên đăng nhập, tenant | Không tự chứng minh người thật đang điều khiển tài khoản |
-| Authorization decision hoặc lịch sử quyền | Quyền được cấp, bị thu hồi, phạm vi ủy quyền | Log từ chính bộ kiểm tra bị lỗi có thể ghi allow sai |
-| Database audit, CDC hoặc lịch sử nghiệp vụ | Thay đổi trước/sau, phiên bản đối tượng, liên kết transaction | Dữ liệu hiện tại không thể hiện đầy đủ lịch sử; phải hiểu transaction đã commit hay chưa |
-| Outbox và inbox | Ý định gửi đi, tiếp nhận, retry, khóa idempotency | Có outbox chưa đồng nghĩa dịch vụ bên ngoài đã thực hiện |
-| Dịch vụ giao hàng hoặc thanh toán | Snapshot đã nhận, hiệu ứng thực tế và trạng thái xác nhận | Có thể trả dữ liệu trễ hoặc không giữ lịch sử đủ chi tiết |
-| Ticket và phản ánh người dùng | Dấu hiệu hậu quả, thông tin bổ sung | Chỉ phản ánh người đã phát hiện và chủ động báo |
+| Gateway or application request logs | Caller, route, service version, time, and request correlation | HTTP 200 does not prove commit; HTTP 500 does not prove rollback |
+| Authentication and session audits | Actually authenticated principal, login session, tenant | Does not prove a human was controlling the account |
+| Authorization decisions or permission history | Granted permissions, revocations, delegation scope | Logs from a buggy checker itself may record false allows |
+| Database audits, CDC, or business history | Before/after changes, object versions, transaction links | Current data does not show full history; must know commit status |
+| Outbox and inbox | Outbound intent, ingestion, retries, idempotency keys | An outbox entry does not mean the external service executed |
+| Shipping or payment services | Received snapshot, actual effects, and confirmation status | May return data late or lack granular history |
+| User tickets and complaints | Impact signals and supplementary details | Reflects only users who noticed and actively reported |
 
-Trong ví dụ, việc tái dựng quyền phải dựa vào chính sách **đáng lẽ phải áp dụng**, cùng chủ đơn và ủy quyền lịch sử. Không coi dòng log `authorization=ALLOW` của phiên bản có lỗi là bằng chứng thao tác hợp lệ.
+In the example, reconstructing permissions must use the policy that **should have applied**, together with historical order ownership and delegations. Never treat an `authorization=ALLOW` log from the buggy build as proof an operation was valid.
 
-Lưu tham chiếu tới bằng chứng gốc, nguồn, thời gian thu thập và người hoặc job tạo bản trích xuất. Hash giúp phát hiện bản trích xuất thay đổi sau khi lưu, nhưng tự nó không chứng minh nguồn ban đầu đúng hoặc đầy đủ. Tránh sao chép toàn bộ dữ liệu cá nhân vào bảng phân tích nếu chỉ cần định danh và tham chiếu kiểm chứng.
+Store references to original evidence, source, collection time, and the person or job producing the extract. Hashing detects post-storage modification of an extract, yet does not itself prove the original source was accurate or complete. Avoid copying full personal data into analysis tables when verifiable identifiers and references suffice.
 
-## 5. Xây dựng tập ứng viên trước, phân loại sau
+## 5. Build the candidate set first, classify second
 
-Một quy trình có thể kiểm tra lại gồm các bước sau:
+A repeatable process consists of these steps:
 
 ```mermaid
 flowchart TD
-    A[Xác định invariant và phiên bản lỗi] --> B[Thu thập request và hiệu ứng liên quan]
-    B --> C[Ánh xạ đối tượng cùng danh tính lịch sử]
-    C --> D[Tái dựng quyền và trạng thái tại thời điểm sự kiện]
-    D --> E[Đối chiếu commit và hiệu ứng bên ngoài]
-    E --> F[Phân loại tác động cùng khoảng chưa biết]
-    F --> G[Hợp nhất danh sách người dùng và bằng chứng]
-    G --> H[Cập nhật theo watermark và rà soát sai lệch]
+    A[Identify violated invariant and buggy version] --> B[Collect related requests and effects]
+    B --> C[Map objects and historical identities]
+    C --> D[Reconstruct permissions and state at event time]
+    D --> E[Cross-check commits and external effects]
+    E --> F[Classify impacts and unknown gaps]
+    F --> G[Consolidate user list and evidence]
+    G --> H[Update via watermarks and review discrepancies]
 ```
 
-### 5.1. Tạo tập ứng viên đủ rộng
+### 5.1. Build a sufficiently broad candidate set
 
-Điểm xuất phát có thể là các request đi vào route dễ tổn thương trên build và cấu hình liên quan. Sau đó mở rộng theo `order_id`, transaction, outbox, shipment và các route thay thế có cùng lỗi. Nếu có xử lý theo lô, một request có thể tác động nhiều đơn; phải mở rộng xuống từng đối tượng.
+A starting point can be requests hitting the vulnerable route on relevant builds and configurations. Expand outward by `order_id`, transactions, outboxes, shipments, and alternative routes sharing the same flaw. If batch processing exists, one request may affect multiple orders; expand down to individual objects.
 
-Không chỉ lấy request trả 2xx, request từ IP đã biết hoặc người dùng đã gửi ticket. Các bộ lọc đó có thể làm mất trường hợp thành công một phần, actor khác hoặc nạn nhân chưa nhận ra hậu quả.
+Do not filter solely to 2xx responses, known IPs, or users who filed tickets. Those filters drop partial successes, other actors, or victims unaware of the impact.
 
-Với lỗi quyền theo đối tượng, phân biệt **tenant của actor** và **tenant thực sự của đối tượng bị truy cập**. Nếu truy vấn log chỉ trong tenant của actor, sự cố vượt tenant có thể bị bỏ sót ngay từ bước lập ứng viên.
+For object-level authorization flaws, separate the **actor's tenant** from the **accessed object's actual tenant**. Querying logs scoped solely to the actor's tenant can miss cross-tenant incidents right at candidate discovery.
 
-### 5.2. Ánh xạ qua định danh đáng tin cậy
+### 5.2. Map through trusted identifiers
 
-Ưu tiên đối tượng mà máy chủ đã thực sự resolve hoặc sửa trong transaction, không chỉ `orderId` do client khai báo. Dùng khóa gồm tenant và đối tượng theo mô hình dữ liệu. Ánh xạ chủ sở hữu, người nhận và quyền ủy nhiệm tại thời điểm liên quan.
+Prefer the object the server actually resolved or mutated inside the transaction, not just the client-declared `orderId`. Use keys combining tenant and object per the data model. Map owners, recipients, and delegations at the relevant time.
 
-Nếu chỉ còn địa chỉ email, tên hoặc số điện thoại chưa xác minh, lưu trường hợp vào nhóm chưa ánh xạ chắc chắn. Không tự gộp các tài khoản theo độ giống chuỗi. Một data subject không có tài khoản vẫn cần được giữ trong danh sách chủ thể liên quan, tách khỏi số lượng tài khoản người dùng đã xác định.
+If only unverified emails, names, or phone numbers exist, place cases in an unmapped-with-certainty group. Never auto-merge accounts by string similarity. A data subject without an account must still remain on the affected-subjects list, separate from identified user-account counts.
 
-### 5.3. Tái dựng quyền, trạng thái và hiệu ứng
+### 5.3. Reconstruct permissions, state, and effects
 
-Đối với từng ứng viên, trả lời theo thứ tự:
+For each candidate, answer in order:
 
-1. Danh tính actor có được xác thực và gắn chắc với request không?
-2. Đối tượng đích và chủ thể liên quan có được xác định chắc không?
-3. Theo chính sách đúng và dữ liệu lịch sử, actor có quyền thực hiện thao tác không? Có ủy quyền, vai trò hỗ trợ hoặc service principal hợp lệ không?
-4. Tại thời điểm thao tác có hiệu lực, trạng thái nghiệp vụ có cho phép thay đổi không?
-5. Thay đổi có commit, có đưa dữ liệu ra ngoài hoặc có phát sinh hiệu ứng bên ngoài không?
-6. Có bước khôi phục nào đã hoàn tất, và bước đó khôi phục được loại tác động nào?
+1. Was the actor identity authenticated and reliably bound to the request?
+2. Are the target object and related subjects clearly identified?
+3. Under the right policy and historical data, did the actor hold permission to perform the operation? Were there valid delegations, support roles, or service principals?
+4. At the time the operation took effect, did business state allow the change?
+5. Did the change commit, expose data externally, or trigger external effects?
+6. Were any remediation steps completed, and which impact types did they remediate?
 
-Không suy luận vượt quyền chỉ bằng `actor_user_id != owner_user_id`. Nhân viên hỗ trợ hoặc người được ủy quyền có thể có quyền hợp lệ. Ngược lại, actor là chủ đơn cũng không tự làm cho một thao tác bỏ qua phê duyệt hoặc sửa đơn sau trạng thái khóa trở nên hợp lệ.
+Do not infer privilege escalation solely from `actor_user_id != owner_user_id`. Support staff or delegates may hold legitimate access. Conversely, an actor being the order owner does not legitimize skipping approvals or editing an order past a locked state.
 
-## 6. Phân loại ảnh hưởng và biểu diễn điều chưa biết
+## 6. Classify impacts and represent unknowns
 
-Cần công bố định nghĩa phân loại trước khi tổng hợp số lượng:
+Publish classification definitions before summing counts:
 
-| Nhãn | Điều kiện sử dụng | Ví dụ |
+| Label | Usage condition | Example |
 | --- | --- | --- |
-| `CONFIRMED` | Có bằng chứng đủ để liên kết chủ thể với ít nhất một tác động của vi phạm | Thay đổi trái quyền đã commit trên đơn của người đó |
-| `POTENTIAL` | Có đường phơi nhiễm liên quan nhưng còn thiếu bằng chứng để xác nhận tác động | Request vào đường lỗi nhưng lịch sử commit hoặc phản hồi bị thiếu |
-| `EXCLUDED_WITH_EVIDENCE` | Có bằng chứng giải thích ứng viên không vi phạm điều kiện đang xét | Quyền ủy nhiệm lịch sử hợp lệ và trạng thái thay đổi cũng hợp lệ |
+| `CONFIRMED` | Sufficient evidence links the subject to at least one violation effect | Unauthorized change committed on that user's order |
+| `POTENTIAL` | Relevant exposure path exists, but evidence is lacking to confirm effect | Request hit buggy path, yet commit or response history is missing |
+| `EXCLUDED_WITH_EVIDENCE` | Evidence explains why candidate did not violate the evaluated condition | Valid historical delegation and valid state transition |
 
-Nhãn loại trừ luôn gắn với **phạm vi kiểm tra cụ thể**. Chứng minh một thao tác không vượt quyền không tự loại trừ tác động do bỏ qua state machine trong cùng sự cố. Một người có nhiều sự kiện chỉ cần có một tác động đã xác nhận để thuộc tập `CONFIRMED` ở cấp người dùng.
+Exclusion labels always bind to a **specific inspection scope**. Proving an operation did not violate authorization does not exclude state-machine bypass impacts in the same incident. A user with multiple events needs only one confirmed effect to belong to the user-level `CONFIRMED` set.
 
-Tách nhãn ảnh hưởng khỏi **loại tác động**, **mức nghiêm trọng** và **độ tin cậy**. Ví dụ:
+Separate impact labels from **impact types**, **severity**, and **confidence**. For example:
 
 ```text
 subject: (tenant-T2, user-U17)
@@ -149,22 +149,22 @@ evidence_quality: HIGH_FOR_DB_CHANGE
 remediation_status: ADDRESS_RESTORED_IN_APP
 ```
 
-Bản ghi này xác nhận thay đổi trái phép trong ứng dụng, nhưng chưa khẳng định kiện hàng đã bị chuyển hướng hay đã được khôi phục ở bên giao hàng. Không nén tất cả ý nghĩa đó thành một cột `affected=true`.
+This record confirms an unauthorized change inside the app, without claiming whether the shipment was diverted or restored at the carrier. Never compress all that meaning into a single `affected=true` column.
 
-Một người có nhiều loại tác động có thể xuất hiện trong nhiều thống kê theo loại. Tổng các nhóm tác động vì vậy có thể lớn hơn tổng số người duy nhất. Khi báo cáo, ghi rõ đơn vị đếm là người dùng, chủ thể dữ liệu, đơn hàng, request, shipment hay giao dịch tiền.
+One person experiencing multiple impact types may appear in multiple per-type breakdowns. Per-type totals can therefore exceed unique user counts. When reporting, state clearly whether the counting unit is users, data subjects, orders, requests, shipments, or financial transactions.
 
-Không có bản ghi trong một nguồn bị thiếu log phải được hiểu là **không biết**, không phải **không xảy ra**. Nếu thời hạn lưu không bao phủ toàn bộ cửa sổ lỗ hổng, báo số đã xác nhận như một giới hạn dưới kèm khoảng thiếu dữ liệu; không biến nó thành tổng số nạn nhân chắc chắn của toàn sự cố.
+Absent records in a log-deficient source must be interpreted as **unknown**, not **did not happen**. If retention does not span the full vulnerability window, report confirmed counts as a lower bound alongside the data-gap window; never present it as the definitive total victims of the whole incident.
 
-## 7. Ví dụ truy vấn tạo bằng chứng cho nhóm vượt quyền
+## 7. Query example for generating unauthorized-access evidence
 
-Đoạn SQL sau minh họa bằng PostgreSQL và các view điều tra giả định. Đây là mẫu thiết kế, không phải truy vấn để chạy nguyên trạng trên hệ thống thật.
+The SQL snippet below illustrates using PostgreSQL and hypothetical investigative views. It is a design pattern, not a ready-to-run query against production.
 
-Các view cần có hợp đồng rõ ràng:
+Views require clear contracts:
 
-- `incident_request_evidence`: một hàng cho mỗi sự kiện request đã chuẩn hóa; `target_tenant_id` và `target_order_id` lấy từ đối tượng máy chủ đã resolve, tách khỏi tenant của actor.
-- `reconstructed_order_authorization`: tối đa một kết luận trên mỗi sự kiện, tái dựng từ chính sách đúng và quyền lịch sử; `decision` là `ALLOWED`, `DENIED` hoặc `UNKNOWN`. `DENIED` chỉ được dùng khi đã đủ dữ liệu cần thiết.
-- `order_effect_evidence`: tối đa một hàng tổng hợp trên mỗi sự kiện, thể hiện bằng chứng commit và việc trả trường nhạy cảm. Bằng chứng không xác định được để `NULL` hoặc `UNKNOWN`, không ép thành `false`.
-- `order_owner_at_event`: ánh xạ chủ đơn tại thời điểm sự kiện, có kiểm tra khoảng hiệu lực không chồng lấn. Thiếu ánh xạ phải được giữ lại để điều tra.
+- `incident_request_evidence`: one row per normalized request event; `target_tenant_id` and `target_order_id` come from the server-resolved object, separate from the actor's tenant.
+- `reconstructed_order_authorization`: at most one conclusion per event, reconstructed from the right policy and historical permissions; `decision` is `ALLOWED`, `DENIED`, or `UNKNOWN`. `DENIED` is used only when required data is complete.
+- `order_effect_evidence`: at most one summary row per event reflecting commit evidence and verified return of sensitive fields. Unconfirmed evidence remains `NULL` or `UNKNOWN`, never coerced to `false`.
+- `order_owner_at_event`: maps order owner at event time, checking non-overlapping validity intervals. Missing mappings must be retained for investigation.
 
 ```sql
 WITH candidates AS (
@@ -215,125 +215,125 @@ FROM assessed
 WHERE authorization_result <> 'ALLOWED';
 ```
 
-Truy vấn cố ý dùng `LEFT JOIN` để không làm biến mất ứng viên thiếu quyền lịch sử, hiệu ứng hoặc chủ sở hữu. Các hàng thiếu `owner_user_id` vẫn nằm trong tập sự kiện cần điều tra; chúng chưa được tính thành người dùng cụ thể đã xác nhận. Khi ánh xạ bổ sung người nhận hoặc data subject, cần kiểm chứng mối liên hệ trước khi gán tác động cho họ.
+The query intentionally uses `LEFT JOIN` so candidates lacking historical permissions, effects, or owners do not vanish. Rows missing `owner_user_id` remain in the investigation set; they are not yet counted as confirmed specific users. When additionally mapping recipients or data subjects, verify the link before attributing impact to them.
 
-Những request được tái dựng là `ALLOWED` bị loại khỏi **cohort vượt quyền** của truy vấn này, nhưng vẫn cần đi qua phép kiểm tra invariant về trạng thái nếu sự cố bao gồm đổi địa chỉ sai bước. Truy vấn cũng chưa bao phủ route khác, request không xác định được build hay dữ liệu mất log; các khoảng đó phải có cohort và báo cáo riêng.
+Requests reconstructed as `ALLOWED` are excluded from this query's **unauthorized-access cohort**, yet still must undergo state-invariant checks if the incident includes out-of-step address changes. The query also does not cover other routes, requests with unknown builds, or log-loss gaps; those gaps require separate cohorts and reporting.
 
-Trước khi đếm người dùng, xác minh các view thật sự có quan hệ tối đa một-một như mô tả. Join request với nhiều audit record và nhiều shipment có thể nhân số hàng. Hãy tổng hợp ở cấp sự kiện hoặc đối tượng trước, rồi mới đếm danh tính đã kiểm chứng; không dùng `COUNT(*)` trên kết quả join để báo số người bị ảnh hưởng.
+Before counting users, verify the views genuinely maintain at most a one-to-one relationship as described. Joining requests with multiple audit records and multiple shipments multiplies rows. Aggregate at the event or object level first before counting verified identities; never use `COUNT(*)` over join results to report affected user counts.
 
-## 8. Đối chiếu transaction, idempotency và hệ thống bên ngoài
+## 8. Reconcile transactions, idempotency, and external systems
 
-### 8.1. Request không phải đơn vị duy nhất của tác động
+### 8.1. A request is not the sole unit of impact
 
-Một request có thể không tạo hiệu ứng, tạo một hiệu ứng hoặc tạo nhiều hiệu ứng nếu có lỗi lặp. Một hiệu ứng cũng có thể có nhiều dấu vết vì retry, webhook hoặc giao lại message. Để không đếm sai:
+One request may produce zero effects, one effect, or multiple effects if duplicate-prevention fails. One effect may also leave multiple traces due to retries, webhooks, or message redeliveries. To avoid miscounting:
 
-- Giữ `request_event_id` cho bằng chứng về từng lần gọi.
-- Giữ định danh transaction hoặc thay đổi đã commit cho tác động dữ liệu.
-- Giữ operation ID hoặc idempotency key có scope cho ý định nghiệp vụ.
-- Giữ shipment ID, provider transaction ID hoặc entitlement ID cho hiệu ứng thực tế.
+- Keep `request_event_id` for evidence of each invocation.
+- Keep transaction or committed-change IDs for data impacts.
+- Keep operation IDs or scoped idempotency keys for business intents.
+- Keep shipment IDs, provider transaction IDs, or entitlement IDs for real effects.
 
-Nếu một operation có ba request retry và chỉ một địa chỉ được cập nhật, có thể có ba lần gọi nhưng một thay đổi nghiệp vụ. Nếu lỗi idempotency khiến cùng operation tạo hai shipment độc lập, không được gộp hai shipment thành một chỉ vì chúng dùng cùng khóa yêu cầu.
+If one operation has three retry requests and only one address updated, there may be three calls but one business mutation. If an idempotency bug causes the same operation to generate two independent shipments, do not merge both shipments into one merely because they share a request key.
 
-Không xem một trường idempotency key do client tùy ý truyền là định danh duy nhất toàn hệ thống. Cần hiểu phạm vi tenant, principal, loại thao tác, thời hạn giữ và fingerprint của khóa. Khóa giống nhau ở hai tài khoản không tự chứng minh đó là cùng nghiệp vụ.
+Never treat an arbitrary client-supplied idempotency key as a globally unique identifier. Understand tenant, principal, operation type, retention, and key fingerprint scopes. Identical keys across two accounts do not imply the same business action.
 
-### 8.2. Phân biệt ý định, commit và hiệu ứng bên ngoài
+### 8.2. Distinguish intent, commit, and external effect
 
-Trong ví dụ đổi địa chỉ, chuỗi bằng chứng có thể là:
+In the address-change example, the evidence chain might look like:
 
 ```text
 request R101
-  -> transaction TX55 đã commit address version V8
-  -> outbox O77 mang version V8
-  -> shipment S9 tiếp nhận snapshot V8
-  -> carrier xác nhận đã dùng snapshot V8
+  -> transaction TX55 committed address version V8
+  -> outbox O77 carrying version V8
+  -> shipment S9 ingested snapshot V8
+  -> carrier confirmed using snapshot V8
 ```
 
-Nếu chỉ có `O77`, chỉ có thể xác nhận ý định đồng bộ. Nếu ứng dụng đã quay về `V7` nhưng `S9` vẫn dùng `V8`, dữ liệu hiện tại của đơn không phản ánh đầy đủ hậu quả. Nếu không còn lịch sử carrier, trạng thái hiệu ứng bên ngoài phải được ghi là chưa rõ.
+Having only `O77` confirms sync intent at most. If the app rolled back to `V7` while `S9` still uses `V8`, current order data does not reflect full consequences. If carrier history is missing, external effect status must be recorded as unknown.
 
-Với sự cố thanh toán hoặc hoàn tiền, đối chiếu thêm sổ giao dịch và trạng thái provider. Không suy ra tiền đã chuyển từ một dòng log “refund requested”, và không coi timeout là bằng chứng không có khoản hoàn. Các khoản đang xử lý hoặc chưa rõ kết quả cần được giữ riêng khỏi khoản đã xác nhận.
+For payment or refund incidents, cross-check ledgers and provider statuses. Never infer money moved from a "refund requested" log line, and never treat a timeout as proof no refund occurred. In-flight or unknown-outcome items must stay separate from confirmed items.
 
-### 8.3. Tách sửa chữa khỏi bằng chứng gốc
+### 8.3. Separate remediation from raw evidence
 
-Trước khi khôi phục dữ liệu, giữ phiên bản, liên kết và dấu thời gian cần thiết để xác định phạm vi. Nếu tác vụ sửa chữa ghi đè lịch sử, nhóm ứng phó có thể mất khả năng phân biệt dữ liệu do tấn công với dữ liệu hợp lệ.
+Before restoring data, preserve versions, links, and timestamps needed to establish scope. If repair tasks overwrite history, responders may lose the ability to distinguish attacker-modified data from valid data.
 
-Lệnh khôi phục cũng cần kiểm tra quyền, trạng thái và idempotency. Không phát lại request nghi vấn vào production để “xem có bị ảnh hưởng không”, vì thao tác đó có thể tạo tác động mới và làm nhiễu bằng chứng.
+Restoration commands must also check permissions, state, and idempotency. Never replay suspicious requests in production to "see if it's affected," as doing so can create fresh effects and pollute evidence.
 
-## 9. Tạo danh sách có thể bàn giao và cập nhật
+## 9. Create a handoff-ready, updatable list
 
-Nên giữ hai lớp kết quả:
+Maintain two output layers:
 
-1. **Bảng sự kiện và bằng chứng:** mỗi sự kiện/đối tượng có một bản ghi phân tích, liên kết nguồn, điều kiện phân loại và khoảng chưa biết.
-2. **Bảng người hoặc chủ thể bị ảnh hưởng:** tổng hợp từ các quan hệ đã kiểm chứng, giữ khả năng truy ngược xuống từng sự kiện.
+1. **Events and evidence table:** one analysis record per event/object with source links, classification criteria, and unknown gaps.
+2. **Affected users or subjects table:** aggregated from verified links, retaining traceability back to individual events.
 
-Một cấu trúc tối thiểu cho bảng tổng hợp gồm:
+A minimum schema for the summary table includes:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `incident_id`, `analysis_run_id` | Biết kết quả thuộc sự cố và lần phân tích nào |
-| `subject_type`, `tenant_id`, `subject_id` | Định danh user, tổ chức hoặc data subject theo cách được kiểm soát |
-| `affected_status`, `impact_types` | Tách đã xác nhận, tiềm năng và loại tác động |
-| `first_event_at`, `last_event_at` | Khoảng sự kiện liên quan đã quan sát được |
-| `object_refs`, `evidence_refs` | Truy ngược về đơn, giao dịch hoặc bằng chứng |
-| `external_effect_status` | Không nhầm thay đổi nội bộ với hậu quả bên ngoài |
-| `uncertainty_reasons` | Nêu rõ thiếu log, thiếu quyền lịch sử hoặc chưa ánh xạ được danh tính |
-| `remediation_status` | Theo dõi khôi phục, hoàn tiền hoặc biện pháp khác riêng với trạng thái ảnh hưởng |
-| `classification_rule_version` | Giải thích kết luận được tạo bằng tiêu chí nào |
+| `incident_id`, `analysis_run_id` | Identifies which incident and analysis run produced the output |
+| `subject_type`, `tenant_id`, `subject_id` | Controlled identifier for user, organization, or data subject |
+| `affected_status`, `impact_types` | Separates confirmed vs. potential and lists impact types |
+| `first_event_at`, `last_event_at` | Observed range of related events |
+| `object_refs`, `evidence_refs` | Traceability back to orders, transactions, or evidence |
+| `external_effect_status` | Prevents confusing internal changes with external consequences |
+| `uncertainty_reasons` | States missing logs, missing historical permissions, or unmapped identities |
+| `remediation_status` | Tracks restoration, refunds, or other measures separately from impact status |
+| `classification_rule_version` | Explains which criteria produced the conclusion |
 
-Manifest của một lần phân tích nên ghi cửa sổ truy vấn, nguồn và watermark, phiên bản truy vấn, thời điểm chạy, giới hạn dữ liệu và người rà soát. Snapshot nhất quán trong một cơ sở dữ liệu giúp giảm sai lệch do đọc giữa chừng; nó không tạo snapshot chung cho database, carrier và kho log. Với nhiều nguồn, phải ghi độ mới của từng nguồn và các khoảng chưa đồng bộ.
+An analysis run manifest should record query windows, sources and watermarks, query version, run timestamp, data limitations, and reviewer. A consistent snapshot within one database reduces mid-read skew; it does not create a joint snapshot across database, carrier, and log store. Across multiple sources, record each source's freshness and unsynchronized gaps.
 
-Khi dữ liệu đến muộn hoặc tiêu chí được sửa, tạo lần phân tích mới và xuất chênh lệch: thêm chủ thể nào, đổi nhãn nào, vì bằng chứng gì. Không âm thầm xóa người đã từng nằm trong danh sách. Chuyển từ `CONFIRMED` sang nhãn khác cần lý do và rà soát vì có thể ảnh hưởng các hành động đã thực hiện.
+When late data arrives or criteria change, create a new analysis run and emit a diff: which subjects were added, which labels changed, and based on what evidence. Never silently drop someone previously listed. Moving from `CONFIRMED` to another label requires justification and review because it may impact actions already taken.
 
-Danh sách này là đầu vào để quyết định khắc phục, hỗ trợ và thông báo. Thông tin liên hệ nên được lấy trong bước bàn giao có kiểm soát và kiểm tra tính phù hợp; không tự gộp việc lập danh sách với việc gửi email hàng loạt.
+This list feeds remediation, support, and notification decisions. Contact information should be pulled during a controlled handoff step with appropriateness checks; never conflate list compilation with bulk email sending.
 
-## 10. Kiểm chứng độ bao phủ và sai số
+## 10. Validate coverage and error rates
 
-Một truy vấn chạy không lỗi chưa chứng minh danh sách đúng. Cần kiểm tra cả **false positive** và **false negative** bằng các tình huống có kết quả kỳ vọng rõ ràng.
+A query running without errors does not prove the list is accurate. Test both **false positives** and **false negatives** using scenarios with clear expected outcomes.
 
-| Tình huống kiểm chứng | Kết quả kỳ vọng |
+| Validation scenario | Expected outcome |
 | --- | --- |
-| Chủ đơn tự đổi địa chỉ trong trạng thái cho phép | Không đưa vào cohort vượt quyền |
-| Nhân viên có ủy quyền hợp lệ tại thời điểm thao tác | Không kết luận vượt quyền chỉ vì actor khác owner |
-| Ủy quyền đã bị thu hồi trước request | Đánh giá theo thời điểm request, không theo vai trò hiện tại |
-| Actor tenant A sửa đơn tenant B | Tìm đúng tenant đích và chủ đơn B |
-| HTTP 500 nhưng transaction đã commit | Vẫn xác nhận tác động về tính toàn vẹn nếu chứng minh thao tác trái quyền |
-| HTTP 200 nhưng không đổi dữ liệu và phản hồi không lộ dữ liệu | Không dùng mã HTTP để kết luận có tác động; cần bằng chứng đầy đủ trước khi loại trừ |
-| Không commit nhưng trả thông tin nhạy cảm vượt quyền | Xác nhận loại tác động lộ dữ liệu nếu có bằng chứng phản hồi phù hợp |
-| Một operation có nhiều request retry | Đếm đúng số request, thay đổi và người dùng theo từng đơn vị |
-| Một request xử lý theo lô nhiều đơn | Mở rộng đầy đủ từng đối tượng và người bị ảnh hưởng |
-| Đơn hiện tại đã được khôi phục | Giữ lịch sử tác động; kiểm tra riêng snapshot bên giao hàng |
-| Người nhận không có tài khoản | Giữ data subject riêng, không tạo user ID giả |
-| Người dùng đã bị xóa mềm hoặc đổi email | Ánh xạ bằng định danh và lịch sử còn được phép sử dụng |
-| Log đến muộn hoặc nằm đúng ranh giới thời gian | Lần chạy bù thu nhận được, không bỏ sót hoặc đếm lặp |
-| Thiếu dữ liệu lịch sử quyền hoặc thiếu object mapping | Giữ trạng thái chưa rõ, không tự loại trừ |
+| Order owner edits own address in an allowed state | Excluded from unauthorized-access cohort |
+| Staff with valid delegation at operation time | Not flagged as unauthorized merely because actor differs from owner |
+| Delegation revoked prior to request | Evaluated as of request time, not current role |
+| Tenant A actor edits tenant B order | Identifies exact target tenant and owner B |
+| HTTP 500 yet transaction committed | Still confirms integrity impact if unauthorized action is proven |
+| HTTP 200 yet no data mutated and no data disclosed | Do not use HTTP status to prove impact; require full evidence before excluding |
+| No commit yet returned unauthorized sensitive fields | Confirms data-exposure impact type given suitable response evidence |
+| One operation with multiple retry requests | Counts requests, mutations, and users accurately per unit |
+| One batch request affecting multiple orders | Expands completely to every target object and affected person |
+| Order currently restored | Preserves impact history; inspects carrier-side snapshot separately |
+| Recipient without an account | Tracks data subject separately without fabricating user IDs |
+| Soft-deleted user or changed email | Maps via historical identifiers permitted for use |
+| Late-arriving logs or exact window boundaries | Captured by backfill runs without gaps or double-counting |
+| Missing permission history or object mappings | Retains unknown status rather than auto-excluding |
 
-Lấy mẫu có chủ đích ở từng nhóm và đối chiếu bằng chứng gốc, đặc biệt các nhóm đã xác nhận, bị loại trừ và chưa rõ. Kiểm tra các số đối ứng như tổng đối tượng thay đổi, số shipment nhận snapshot và số chủ thể duy nhất. Chênh lệch không nhất thiết là lỗi, nhưng phải giải thích được bằng mô hình quan hệ hoặc khoảng dữ liệu thiếu.
+Purposefully sample from each group and verify against raw evidence, especially confirmed, excluded, and unknown groups. Check balancing totals such as changed objects, shipments receiving snapshots, and unique subjects. Discrepancies are not necessarily bugs, yet must be explainable via relationship cardinality or data gaps.
 
-Trong tình huống thực tế, một người thứ hai nên rà soát tiêu chí phân loại và các kết luận có tác động lớn. Mục đích là kiểm tra lập luận và bằng chứng, không chỉ xem lại cú pháp SQL.
+In real incidents, a second reviewer should audit classification criteria and high-impact conclusions. The aim is verifying logic and evidence, not merely reviewing SQL syntax.
 
-## 11. Bảo vệ dữ liệu trong quá trình ứng phó
+## 11. Protect data during incident response
 
-Danh sách người bị ảnh hưởng có thể tập trung nhiều thông tin nhạy cảm hơn từng hệ thống ban đầu. Chỉ cấp quyền cho người cần dùng; tách báo cáo tổng hợp khỏi bảng định danh; ghi nhận truy cập và sử dụng thời hạn lưu phù hợp với quy trình của tổ chức.
+An affected-user list can concentrate more sensitive information than individual source systems. Grant access strictly on a need-to-know basis; separate summary reports from identity tables; log access and enforce retention per organizational policy.
 
-Trong báo cáo điều phối, ưu tiên subject ID và evidence reference thay cho địa chỉ, số điện thoại hoặc nội dung phản hồi đầy đủ. Không đưa token đăng nhập, mật khẩu, secret, dữ liệu thẻ hoặc payload nhạy cảm vào bảng tổng hợp. Khi cần kiểm tra bằng chứng chi tiết, truy cập qua nguồn được bảo vệ thay vì sao chép sang nhiều file hoặc công cụ trò chuyện.
+In coordination reports, prefer subject IDs and evidence references over addresses, phone numbers, or full response payloads. Never put login tokens, passwords, secrets, card data, or sensitive payloads in summary tables. When inspecting detailed evidence, access through protected stores instead of copying into multiple files or chat tools.
 
-Thông tin liên hệ chưa được xác minh, địa chỉ mới do actor nhập hoặc email trong payload tấn công không nên tự trở thành đích nhận thông báo. Việc chọn kênh liên hệ cần dựa vào dữ liệu tài khoản đáng tin cậy và tình trạng an toàn của tài khoản.
+Unverified contact details, attacker-entered addresses, or emails inside attack payloads must not become notification destinations automatically. Choose contact channels based on trusted account data and account security posture.
 
-## 12. Mẫu diễn giải kết quả và tiêu chí hoàn tất
+## 12. Result presentation template and completion criteria
 
-Một báo cáo hữu ích có thể viết như sau; các con số chỉ là ví dụ minh họa:
+A useful report can be written as follows (figures are illustrative only):
 
-> Với dữ liệu thu thập đến 12:00 UTC, lần phân tích IR-07 xác định 18 tài khoản thuộc 2 tenant có thay đổi địa chỉ trái quyền đã commit trên 23 đơn. Trong số này, 4 tài khoản có shipment được xác nhận sử dụng phiên bản địa chỉ bị sửa. Có thêm 7 tài khoản thuộc nhóm tiềm năng do thiếu lịch sử commit hoặc phản hồi. Bốn tài khoản có shipment bị tác động là tập con của 18 tài khoản đã xác nhận. Ngoài ra còn 3 sự kiện chưa ánh xạ được chủ đơn và 2 người nhận không có tài khoản, được theo dõi riêng. Kho log thiếu dữ liệu trong 20 phút đầu cửa sổ lỗ hổng nên số đã xác nhận chưa đại diện đầy đủ cho toàn sự cố.
+> Based on data collected through 12:00 UTC, analysis run IR-07 identified 18 accounts across 2 tenants with committed unauthorized address changes on 23 orders. Among these, 4 accounts had shipments confirmed using the altered address version. An additional 7 accounts fall in the potential group due to missing commit or response history. The 4 accounts with affected shipments are a subset of the 18 confirmed accounts. Additionally, 3 events lack mapped order owners and 2 non-account recipients are tracked separately. The log store lost data during the first 20 minutes of the vulnerability window, so confirmed counts do not fully represent the entire incident.
 
-Mẫu này phân biệt số người, số đơn, tác động bên ngoài và khoảng chưa biết. Nếu một người nhận cũng là một trong 18 tài khoản, cần liên kết danh tính đã xác minh trước khi cộng hoặc gộp; không cộng cơ học mọi bảng thành tổng người.
+This template separates user counts, order counts, external impacts, and unknown gaps. If one recipient is also among the 18 accounts, link verified identities before summing or merging; never mechanically add tables together into total people.
 
-Trước khi bàn giao danh sách, kiểm tra:
+Before handing off the list, check:
 
-1. Invariant bị vi phạm, đường xử lý và cửa sổ điều tra đã được mô tả rõ.
-2. Actor, chủ đối tượng, data subject và tenant được tách đúng vai trò, có xét lịch sử.
-3. Mỗi trường hợp đã xác nhận có bằng chứng tác động; mỗi trường hợp bị loại trừ có lý do trong đúng phạm vi kiểm tra.
-4. Thiếu dữ liệu, tác động bên ngoài chưa rõ và danh tính chưa ánh xạ được vẫn được giữ trong báo cáo.
-5. Retry, idempotency, xử lý theo lô và join nhiều nguồn không làm mất hoặc nhân sai số người.
-6. Có manifest đủ để kiểm tra lại kết quả và quy trình cập nhật khi nguồn đến muộn.
-7. Thông tin bàn giao đủ để khắc phục nhưng được giới hạn theo nhu cầu truy cập.
+1. Violated invariant, processing path, and investigation windows are clearly described.
+2. Actor, object owner, data subject, and tenant roles are cleanly separated with historical context.
+3. Every confirmed case has effect evidence; every excluded case has rationale within the exact inspection scope.
+4. Missing data, unknown external effects, and unmapped identities remain visible in the report.
+5. Retries, idempotency, batching, and multi-source joins neither drop nor inflate user counts.
+6. A manifest exists enabling reproducibility and updates as late sources arrive.
+7. Handoff data suffices for remediation while respecting access minimization.
 
-Kết quả xác định người bị ảnh hưởng là một tập kết luận gắn với thời điểm và mức bằng chứng. Khi đối soát bổ sung hoàn tất, nhóm ứng phó cần cập nhật tập kết quả và giải thích được vì sao phạm vi thay đổi.
+An affected-user identification output is a set of conclusions tied to a point in time and evidence level. Once supplementary reconciliation completes, responders must update the result set and explain why the scope changed.

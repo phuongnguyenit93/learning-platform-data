@@ -1,62 +1,62 @@
-# Sự kiện nghiệp vụ: diễn đạt điều đã xảy ra bằng ngôn ngữ quá khứ
+# Domain Events: Expressing What Has Happened in Past-Tense Language
 
-Khi phân tích một quy trình nghiệp vụ, đội phát triển thường nghe những câu như “khách đặt hàng”, “hệ thống thu tiền”, “kho giữ hàng” hoặc “đơn đã được giao”. Những câu này có thể mô tả hành động đang được yêu cầu, một việc đang diễn ra hoặc một kết quả đã xảy ra. Nếu không phân biệt rõ, mô hình domain dễ trộn lẫn ý định với sự thật, khiến tên gọi và luồng xử lý khó hiểu.
+When analyzing a business process, development teams often hear statements like "the customer places an order", "the system collects payment", "the warehouse reserves stock", or "the order has been delivered". These statements may describe a requested action, work in progress, or an outcome that has already occurred. Without a clear distinction, the domain model easily mixes intent with fact, making names and processing flows confusing.
 
-Trong Domain-Driven Design (DDD), **sự kiện nghiệp vụ** (*Domain Event*) diễn đạt một điều có ý nghĩa đối với domain và đã xảy ra. Vì sự kiện ghi nhận một sự việc đã xảy ra, tên sự kiện thường được đặt ở thì quá khứ: `OrderPlaced`, `PaymentAuthorized`, `StockReserved`, `ShipmentDelivered`. Khi đọc tên, người tham gia có thể hiểu rằng một kết quả đã được ghi nhận, chứ không phải một yêu cầu đang chờ thực hiện.
+In Domain-Driven Design (DDD), a **Domain Event** expresses something meaningful to the domain that has already happened. Because an event records an occurrence in the past, event names are typically phrased in the past tense: `OrderPlaced`, `PaymentAuthorized`, `StockReserved`, `ShipmentDelivered`. Reading the name, participants understand that an outcome has been recorded, rather than a pending request waiting to be executed.
 
-Trong EventStorming, sự kiện nghiệp vụ thường được ghi trên giấy ghi chú màu cam và sắp xếp theo dòng thời gian. Chúng giúp chuyên gia nghiệp vụ và đội phát triển nhìn thấy điều gì đã xảy ra, những quyết định nào dẫn đến sự kiện và phần nào của quy trình cần được khám phá thêm.
+In EventStorming, domain events are typically written on orange sticky notes and arranged along a timeline. They help domain experts and the development team see what happened, what decisions led to each event, and which parts of the process need further exploration.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sự kiện nghiệp vụ là gì và vì sao thường được đặt tên ở thì quá khứ.
-- Phân biệt event với command, trạng thái, hành động và thông báo kỹ thuật.
-- Viết tên sự kiện rõ nghĩa, gắn với ngôn ngữ của domain.
-- Xác định nội dung tối thiểu cần có trong một sự kiện và thời điểm sự kiện được phát ra.
-- Sử dụng sự kiện để đọc và phân tích một dòng thời gian trong EventStorming.
+- Explain what a domain event is and why it is usually named in the past tense.
+- Distinguish events from commands, state, actions, and technical notifications.
+- Write clear event names anchored in the domain language.
+- Identify the minimum content needed in an event and when the event should be emitted.
+- Use events to read and analyze a timeline in EventStorming.
 
-## 1. Sự kiện nghiệp vụ là gì?
+## 1. What Is a Domain Event?
 
-Sự kiện nghiệp vụ là một sự việc đã xảy ra trong domain và có ý nghĩa đối với một hoặc nhiều bên liên quan. Nó có thể làm thay đổi cách doanh nghiệp hiểu về một đối tượng, kích hoạt một quy trình tiếp theo hoặc cung cấp thông tin để một bộ phận khác đưa ra quyết định.
+A domain event is an occurrence that has happened in the domain and is meaningful to one or more stakeholders. It can change how the business understands an object, trigger a subsequent process, or provide information for another department to make a decision.
 
-Ví dụ trong hệ thống bán hàng:
+Examples in a sales system:
 
-- `OrderPlaced`: khách đã đặt đơn và hệ thống đã ghi nhận đơn theo quy tắc bán hàng.
-- `OrderAccepted`: yêu cầu mua đã được chấp nhận.
-- `PaymentAuthorized`: khoản thanh toán đã được nhà cung cấp hoặc quy trình thanh toán cho phép.
-- `StockReserved`: số lượng hàng đã được giữ cho một mục đích cụ thể.
-- `ShipmentDispatched`: lô hàng đã được bàn giao để vận chuyển.
-- `ShipmentDelivered`: việc giao hàng đã được xác nhận thành công theo bằng chứng được chấp nhận.
+- `OrderPlaced`: the customer placed an order and the system recorded it according to sales rules.
+- `OrderAccepted`: the purchase request has been accepted.
+- `PaymentAuthorized`: the payment has been authorized by the provider or payment process.
+- `StockReserved`: stock quantity has been reserved for a specific purpose.
+- `ShipmentDispatched`: the shipment has been handed over for transportation.
+- `ShipmentDelivered`: delivery has been successfully confirmed according to accepted evidence.
 
-Các sự kiện này không chỉ là những dòng log. Chúng mô tả những mốc có ý nghĩa trong hoạt động kinh doanh. Ví dụ, `PaymentAuthorized` có thể cho phép quy trình tiếp tục, nhưng không nhất thiết có nghĩa tiền đã được thu hoặc quyết toán. `ShipmentDispatched` không đồng nghĩa với `ShipmentDelivered`. Việc dùng tên cụ thể giúp giữ đúng sự khác biệt nghiệp vụ.
+These events are not merely log lines. They describe meaningful milestones in business operations. For example, `PaymentAuthorized` may allow the process to continue, yet does not necessarily mean funds have been captured or settled. `ShipmentDispatched` is not synonymous with `ShipmentDelivered`. Using specific names preserves the exact business distinction.
 
-Một sự kiện thường có ba đặc điểm:
+An event typically has three characteristics:
 
-1. **Đã xảy ra:** sự kiện mô tả một sự việc được xem là đã diễn ra, không phải yêu cầu thực hiện trong tương lai.
-2. **Có ý nghĩa trong domain:** chuyên gia nghiệp vụ có thể giải thích vì sao sự việc quan trọng và nó ảnh hưởng đến quy trình hoặc quyết định nào.
-3. **Có thời điểm và ngữ cảnh:** ta có thể xác định sự kiện xảy ra khi nào, thuộc đối tượng hoặc giao dịch nào và trong phạm vi nghiệp vụ nào.
+1. **It has happened:** the event describes an occurrence regarded as having taken place, not a request to perform something in the future.
+2. **It is meaningful in the domain:** domain experts can explain why the occurrence matters and which processes or decisions it affects.
+3. **It has a time and context:** it is possible to determine when the event occurred, which object or transaction it belongs to, and within which business scope.
 
-Không phải mọi thay đổi kỹ thuật đều là Domain Event. Một bản ghi được ghi vào bảng, một cache bị xóa hoặc một request HTTP kết thúc có thể quan trọng với vận hành, nhưng chỉ nên trở thành sự kiện domain nếu nó diễn đạt một sự việc có ý nghĩa nghiệp vụ.
+Not every technical change is a Domain Event. A record written to a table, an evicted cache entry, or a completed HTTP request may matter operationally, but should only become a domain event if it expresses an occurrence with business meaning.
 
-## 2. Vì sao tên sự kiện dùng thì quá khứ?
+## 2. Why Are Event Names in the Past Tense?
 
-Tên sự kiện ở thì quá khứ thể hiện rằng sự việc đã hoàn thành hoặc đã được xác nhận. Đây là cách đặt tên giúp người đọc phân biệt kết quả với ý định.
+An event name in the past tense indicates that the occurrence is complete or confirmed. This naming convention helps readers separate outcome from intent.
 
-Hãy so sánh:
+Compare:
 
-| Cách gọi | Nó diễn đạt điều gì? | Có phải event đã xảy ra? |
+| Name | What does it express? | Is it an event that has happened? |
 |---|---|---|
-| `PlaceOrder` | Yêu cầu đặt đơn | Không, đây thường là command |
-| `OrderPlaced` | Đơn hàng đã được đặt và ghi nhận | Có |
-| `AuthorizePayment` | Yêu cầu cho phép thanh toán | Không, đây thường là command |
-| `PaymentAuthorized` | Thanh toán đã được cho phép | Có |
-| `ReserveStock` | Yêu cầu giữ hàng | Không, đây thường là command |
-| `StockReserved` | Hàng đã được giữ | Có |
-| `DeliverShipment` | Yêu cầu giao lô hàng | Không, đây có thể là command hoặc hành động được yêu cầu |
-| `ShipmentDelivered` | Lô hàng đã được giao | Có |
+| `PlaceOrder` | A request to place an order | No, this is usually a command |
+| `OrderPlaced` | The order has been placed and recorded | Yes |
+| `AuthorizePayment` | A request to authorize payment | No, this is usually a command |
+| `PaymentAuthorized` | The payment has been authorized | Yes |
+| `ReserveStock` | A request to reserve stock | No, this is usually a command |
+| `StockReserved` | The stock has been reserved | Yes |
+| `DeliverShipment` | A request to deliver a shipment | No, this may be a command or requested action |
+| `ShipmentDelivered` | The shipment has been delivered | Yes |
 
-Khi tên sự kiện bắt đầu bằng động từ ở dạng mệnh lệnh như `CreateOrder`, `SendInvoice` hoặc `CancelSubscription`, người đọc thường hiểu đó là yêu cầu. Nếu muốn mô tả kết quả, hãy dùng `OrderCreated`, `InvoiceSent` hoặc `SubscriptionCancelled` khi những sự việc đó thực sự đã xảy ra.
+When an event name begins with an imperative verb such as `CreateOrder`, `SendInvoice`, or `CancelSubscription`, readers usually interpret it as a request. To describe an outcome, use `OrderCreated`, `InvoiceSent`, or `SubscriptionCancelled` once those occurrences have actually happened.
 
-Thì quá khứ cũng giúp kể lại quy trình. Ta có thể đọc một chuỗi như sau:
+The past tense also helps tell the story of a process. A sequence can be read as follows:
 
 ```text
 OrderPlaced
@@ -66,179 +66,179 @@ OrderPlaced
   -> ShipmentDelivered
 ```
 
-Chuỗi này mô tả các mốc đã diễn ra trong một hành trình. Nếu một bước thất bại, dòng thời gian có thể có `PaymentAuthorizationFailed` hoặc `StockReservationRejected`. Sự kiện thất bại vẫn là sự kiện vì lần thử hoặc quyết định từ chối đã thực sự xảy ra.
+This sequence describes the milestones that occurred along a journey. If a step fails, the timeline might include `PaymentAuthorizationFailed` or `StockReservationRejected`. A failure event is still an event because the attempt or rejection decision actually occurred.
 
-## 3. Phân biệt event, command, state và action
+## 3. Distinguishing Event, Command, State, and Action
 
-Đây là một trong những khác biệt quan trọng nhất khi làm EventStorming và thiết kế domain model.
+This is one of the most important distinctions when conducting EventStorming and designing a domain model.
 
-### Command: yêu cầu điều gì đó xảy ra
+### Command: Requesting Something to Happen
 
-Command diễn đạt ý định hoặc yêu cầu một hành vi. Nó thường được đặt bằng động từ mệnh lệnh, chẳng hạn:
+A Command expresses an intent or request for a behavior. It is usually named with an imperative verb, such as:
 
 - `PlaceOrder`
 - `AuthorizePayment`
 - `ReserveStock`
 - `CancelSubscription`
 
-Command có thể được chấp nhận hoặc từ chối. Việc gửi command không chứng minh hành vi đã hoàn thành.
+A Command can be accepted or rejected. Sending a command does not prove the behavior completed.
 
-Ví dụ, khách gửi `PlaceOrder`. Hệ thống có thể chấp nhận và phát `OrderPlaced`, hoặc từ chối vì giỏ hàng không hợp lệ. Nếu command bị từ chối, không có `OrderPlaced` tương ứng.
+For example, a customer sends `PlaceOrder`. The system may accept it and emit `OrderPlaced`, or reject it because the cart is invalid. If the command is rejected, there is no corresponding `OrderPlaced`.
 
-### Event: thông báo điều gì đã xảy ra
+### Event: Announcing What Has Happened
 
-Event ghi nhận kết quả hoặc sự việc trong domain:
+An Event records an outcome or occurrence in the domain:
 
 - `OrderPlaced`
 - `PaymentAuthorized`
 - `StockReserved`
 - `SubscriptionCancelled`
 
-Event không yêu cầu consumer phải làm một hành động cụ thể. Consumer có thể phản ứng với event, nhưng event tự nó mô tả một sự thật đã được ghi nhận.
+An Event does not instruct consumers to perform a specific action. Consumers may react to the event, but the event itself describes a recorded fact.
 
-### State: tình trạng hiện tại của một đối tượng
+### State: Current Condition of an Object
 
-State mô tả đối tượng đang ở tình trạng nào tại một thời điểm. Ví dụ, Order có thể ở trạng thái `PendingPayment`, `Confirmed`, `Cancelled` hoặc `Fulfilled`.
+State describes what condition an object is in at a given point in time. For example, an Order can be in `PendingPayment`, `Confirmed`, `Cancelled`, or `Fulfilled`.
 
-State thường là kết quả của một hoặc nhiều event, nhưng state và event không phải cùng một khái niệm:
+State is often the result of one or more events, yet state and event are not the same concept:
 
-| Event | State có thể có sau khi xử lý |
+| Event | Possible State After Handling |
 |---|---|
 | `OrderPlaced` | `PendingPayment` |
-| `PaymentAuthorized` | `ReadyForReservation` hoặc `Confirmed`, tùy policy |
+| `PaymentAuthorized` | `ReadyForReservation` or `Confirmed`, depending on policy |
 | `OrderCancelled` | `Cancelled` |
-| `ShipmentDelivered` | `Delivered` hoặc `FulfillmentCompleted` |
+| `ShipmentDelivered` | `Delivered` or `FulfillmentCompleted` |
 
-Một trạng thái có thể tồn tại trong một khoảng thời gian; một sự kiện là mốc xảy ra tại một thời điểm. `Cancelled` là trạng thái. `OrderCancelled` là sự kiện ghi nhận việc đơn đã bị hủy.
+A state can persist over a duration; an event is a milestone occurring at a point in time. `Cancelled` is a state. `OrderCancelled` is the event recording that the order was cancelled.
 
-### Action: hành động được thực hiện
+### Action: Act Performed
 
-Action là cách nói chung về việc một actor hoặc hệ thống làm điều gì đó. Một action có thể dẫn đến command, rồi command có thể tạo ra event. Không phải action nào cũng tạo thành event domain.
+Action is a general term for an actor or system doing something. An action can lead to a command, and the command can produce an event. Not every action constitutes a domain event.
 
-Ví dụ:
+Example:
 
 ```text
-Khách bấm nút "Đặt hàng"
+Customer clicks the "Place Order" button
        |
        v
 Command: PlaceOrder
        |
        v
-Sales kiểm tra chính sách
+Sales checks policy
        |
-       +---- bị từ chối: không phát OrderPlaced
+       +---- rejected: OrderPlaced is not emitted
        |
-       +---- được chấp nhận
+       +---- accepted
                  |
                  v
 Event: OrderPlaced
 ```
 
-Sơ đồ cho thấy thao tác bấm nút, command và event là ba thứ khác nhau. Tên nút giao diện có thể thay đổi mà không làm thay đổi ý nghĩa của event.
+The diagram shows that clicking a button, issuing a command, and emitting an event are three different things. The UI button label can change without changing the meaning of the event.
 
-## 4. Một sự kiện phải nói rõ điều gì đã xảy ra
+## 4. An Event Must Clearly State What Happened
 
-Tên sự kiện tốt giúp người đọc hình dung được sự việc mà không cần mở mã nguồn để đoán. Hãy ưu tiên động từ cụ thể và đối tượng nghiệp vụ cụ thể.
+Good event names help readers visualize the occurrence without opening source code to guess. Prefer specific verbs and specific business objects.
 
-| Tên quá chung hoặc mơ hồ | Tên cụ thể hơn | Lý do |
+| Overly Generic or Ambiguous Name | More Specific Name | Reason |
 |---|---|---|
-| `OrderUpdated` | `ShippingAddressChanged` | Chỉ rõ phần nghiệp vụ đã thay đổi |
-| `PaymentProcessed` | `PaymentAuthorized` hoặc `PaymentCaptured` | Phân biệt cho phép thanh toán và thu tiền |
-| `StatusChanged` | `SubscriptionSuspended` | Nêu rõ trạng thái và đối tượng |
-| `RequestCompleted` | `RefundIssued` | Nêu kết quả nghiệp vụ thực tế |
-| `DataSaved` | `CustomerEmailChanged` | Tránh mô tả thao tác lưu dữ liệu kỹ thuật |
-| `TaskFinished` | `ShipmentDelivered` | Dùng ngôn ngữ domain thay cho trạng thái công việc chung |
+| `OrderUpdated` | `ShippingAddressChanged` | Pinpoints which business part changed |
+| `PaymentProcessed` | `PaymentAuthorized` or `PaymentCaptured` | Distinguishes authorization from fund capture |
+| `StatusChanged` | `SubscriptionSuspended` | States the exact status and object |
+| `RequestCompleted` | `RefundIssued` | States the actual business outcome |
+| `DataSaved` | `CustomerEmailChanged` | Avoids describing technical persistence |
+| `TaskFinished` | `ShipmentDelivered` | Uses domain language instead of generic job status |
 
-Không phải lúc nào cũng cần tên thật dài. Tên cần đủ cụ thể trong ngữ cảnh đang dùng. Nếu `Order` đã được hiểu rõ trong Bounded Context, `OrderPlaced` có thể là đủ. Trong một context khác, có thể cần tên đầy đủ hơn để tránh nhầm lẫn.
+Names do not always need to be long. A name just needs to be specific enough within its context. If `Order` is already well understood inside the Bounded Context, `OrderPlaced` may suffice. In another context, a fuller name may be needed to prevent ambiguity.
 
-### Tránh dùng “đã xử lý” khi chưa biết kết quả
+### Avoid "Processed" When the Outcome Is Unknown
 
-Các từ như `Processed`, `Completed`, `Handled` hoặc `Succeeded` thường che giấu câu hỏi: chính xác điều gì đã xảy ra?
+Words like `Processed`, `Completed`, `Handled`, or `Succeeded` often hide the real question: what exactly happened?
 
-Ví dụ, `PaymentProcessed` không cho biết:
+For instance, `PaymentProcessed` does not tell you whether:
 
-- yêu cầu đã được gửi đến nhà cung cấp chưa,
-- thanh toán đã được authorize chưa,
-- tiền đã được capture chưa,
-- giao dịch đã được settle chưa,
-- hay chỉ có một worker xử lý xong message.
+- the request was sent to the provider,
+- the payment was authorized,
+- the funds were captured,
+- the transaction was settled,
+- or a worker merely finished processing a message.
 
-Hãy hỏi chuyên gia nghiệp vụ về mốc mà họ cần phân biệt, sau đó chọn tên phản ánh đúng mốc đó. Nếu một event chỉ mô tả consumer đã xử lý message thành công, đó có thể là thông tin vận hành hoặc kỹ thuật, không phải event domain.
+Ask domain experts which milestone they need to distinguish, then pick a name that reflects that exact milestone. If an event only describes that a consumer processed a message successfully, that may be operational or technical information, not a domain event.
 
-## 5. Cách đặt tên event trong ngôn ngữ chung
+## 5. Naming Events in the Ubiquitous Language
 
-Tên event nên xuất phát từ cách chuyên gia nghiệp vụ mô tả sự việc. Đội phát triển có thể đề xuất từ ngữ, nhưng cần kiểm tra xem tên đó có đúng với ý nghĩa nghiệp vụ hay không.
+Event names should originate from how domain experts describe occurrences. The development team may suggest wording, but must verify whether the name matches the business meaning.
 
-Một số nguyên tắc thực hành:
+Practical guidelines:
 
-**Dùng dạng quá khứ.** `InvoiceIssued`, `CustomerRegistered`, `ContractSigned` cho biết sự việc đã xảy ra.
+**Use the past tense.** `InvoiceIssued`, `CustomerRegistered`, `ContractSigned` show the occurrence has happened.
 
-**Nêu rõ đối tượng hoặc chủ thể.** `AddressChanged` có thể đủ trong context quản lý khách hàng; `CustomerAddressChanged` rõ hơn khi hệ thống có nhiều loại địa chỉ.
+**Specify the object or subject.** `AddressChanged` may be enough inside a customer-management context; `CustomerAddressChanged` is clearer when the system has multiple address types.
 
-**Chọn động từ có ý nghĩa nghiệp vụ.** `Approved`, `Rejected`, `Captured`, `Dispatched`, `Delivered` thường rõ hơn `Updated` hoặc `Processed`.
+**Choose business-meaningful verbs.** `Approved`, `Rejected`, `Captured`, `Dispatched`, `Delivered` are usually clearer than `Updated` or `Processed`.
 
-**Không đưa tên công nghệ vào event domain.** Tránh các tên như `KafkaMessagePublished`, `DatabaseRowInserted` hoặc `HttpRequestSucceeded` nếu điều cần mô tả là sự kiện nghiệp vụ.
+**Do not put technology names into domain events.** Avoid names like `KafkaMessagePublished`, `DatabaseRowInserted`, or `HttpRequestSucceeded` when describing a business occurrence.
 
-**Giữ một thuật ngữ cho một ý nghĩa trong cùng context.** Nếu nhóm dùng `OrderAccepted`, đừng lúc khác gọi cùng sự việc là `OrderApproved` trừ khi hai khái niệm có ý nghĩa khác nhau.
+**Keep one term for one meaning within the same context.** If the team uses `OrderAccepted`, do not call the same occurrence `OrderApproved` elsewhere unless the two concepts carry different meanings.
 
-**Không khẳng định nhiều hơn sự thật.** Nếu nhà cung cấp chỉ xác nhận authorize, không đặt tên `PaymentCompleted` hoặc `PaymentSettled`.
+**Do not assert more than is true.** If the provider only confirms authorization, do not name the event `PaymentCompleted` or `PaymentSettled`.
 
-### Một số nhóm động từ hữu ích
+### Useful Verb Groups
 
-| Ý nghĩa | Ví dụ tên event |
+| Meaning | Example Event Names |
 |---|---|
-| Hình thành hoặc ghi nhận | `OrderPlaced`, `CustomerRegistered`, `InvoiceIssued` |
-| Chấp thuận hoặc từ chối | `OrderAccepted`, `LoanApplicationRejected` |
-| Thay đổi thông tin | `ShippingAddressChanged`, `CreditLimitAdjusted` |
-| Thu hoặc hoàn tiền | `PaymentCaptured`, `RefundIssued` |
-| Giữ hoặc giải phóng tài nguyên | `StockReserved`, `ReservationReleased` |
-| Bàn giao hoặc hoàn tất | `ShipmentDispatched`, `ShipmentDelivered` |
-| Tạm dừng hoặc kết thúc | `SubscriptionSuspended`, `ContractTerminated` |
+| Creation or recording | `OrderPlaced`, `CustomerRegistered`, `InvoiceIssued` |
+| Approval or rejection | `OrderAccepted`, `LoanApplicationRejected` |
+| Information change | `ShippingAddressChanged`, `CreditLimitAdjusted` |
+| Collection or refund | `PaymentCaptured`, `RefundIssued` |
+| Resource reservation or release | `StockReserved`, `ReservationReleased` |
+| Handover or completion | `ShipmentDispatched`, `ShipmentDelivered` |
+| Suspension or termination | `SubscriptionSuspended`, `ContractTerminated` |
 
-Những ví dụ này chỉ là gợi ý. Tên chính thức cần theo ngôn ngữ và quy tắc của domain cụ thể.
+These examples are only suggestions. Official names must follow the language and rules of the specific domain.
 
-## 6. Sự kiện phải gắn với thời điểm và điều kiện phát ra
+## 6. Events Must Be Tied to Emission Time and Conditions
 
-Một event chỉ nên được phát khi điều được mô tả đã thực sự xảy ra theo quy tắc domain. Việc xác định thời điểm phát là rất quan trọng vì event có thể kích hoạt các quy trình khác.
+An event should only be emitted when what it describes has actually occurred according to domain rules. Determining emission timing is critical because events can trigger other processes.
 
-Ví dụ, một hệ thống có các mốc thanh toán:
+For example, a system has payment milestones:
 
-1. Khách gửi yêu cầu thanh toán.
-2. Nhà cung cấp xác nhận có thể thu tiền sau này (*authorization*).
-3. Doanh nghiệp yêu cầu capture khoản tiền.
-4. Nhà cung cấp xác nhận capture thành công.
-5. Giao dịch được đối soát hoặc settle theo quy trình tài chính.
+1. Customer submits a payment request.
+2. Provider confirms funds can be collected later (*authorization*).
+3. Business requests capturing the funds.
+4. Provider confirms capture succeeded.
+5. Transaction is reconciled or settled per financial procedures.
 
-Không nên phát `PaymentCaptured` ở bước 2 chỉ vì authorization thành công. Nếu Fulfillment dựa vào `PaymentCaptured` để bắt đầu giao hàng, tên sự kiện sai sẽ dẫn đến quyết định sai.
+Do not emit `PaymentCaptured` at step 2 just because authorization succeeded. If Fulfillment relies on `PaymentCaptured` to begin shipping, the wrong event name will lead to wrong decisions.
 
-Hãy ghi rõ điều kiện phát event:
+Explicitly document event emission conditions:
 
-| Event | Điều kiện phát ví dụ |
+| Event | Example Emission Condition |
 |---|---|
-| `OrderPlaced` | Sales đã chấp nhận yêu cầu đặt mua và ghi nhận Order |
-| `PaymentAuthorized` | Kết quả authorization đã được xác nhận theo quy tắc Payment |
-| `PaymentCaptured` | Việc capture đã được xác nhận thành công |
-| `StockReserved` | Inventory đã giữ thành công số lượng được yêu cầu |
-| `ShipmentDispatched` | Lô hàng đã được bàn giao cho đơn vị vận chuyển |
-| `ShipmentDelivered` | Có bằng chứng giao hàng hợp lệ theo policy |
+| `OrderPlaced` | Sales has accepted the purchase request and recorded the Order |
+| `PaymentAuthorized` | Authorization result has been confirmed per Payment rules |
+| `PaymentCaptured` | Capture has been confirmed successful |
+| `StockReserved` | Inventory has successfully reserved the requested quantity |
+| `ShipmentDispatched` | Shipment has been handed over to the carrier |
+| `ShipmentDelivered` | Valid proof of delivery exists per policy |
 
-Nếu chưa đủ căn cứ để xác nhận một việc đã xảy ra, hãy dùng trạng thái chờ hoặc event phản ánh đúng sự việc đã biết. Ví dụ `PaymentAuthorizationRequested` có thể là event tích hợp ghi nhận việc yêu cầu đã được gửi, nhưng cần phân biệt nó với `PaymentAuthorized`.
+If there is not yet sufficient basis to confirm an occurrence happened, use a pending state or an event reflecting the known fact. For instance, `PaymentAuthorizationRequested` can be an integration event recording that a request was sent, but must be distinguished from `PaymentAuthorized`.
 
-## 7. Nội dung của một Domain Event
+## 7. Contents of a Domain Event
 
-Một event thường có tên, dữ liệu nghiệp vụ cần thiết và thông tin giúp nhận diện ngữ cảnh của sự kiện. Không phải mọi event đều cần cùng một cấu trúc, nhưng có thể bắt đầu bằng các trường sau:
+An event usually has a name, necessary business data, and information identifying the event's context. Not every event needs the exact same structure, though starting with the following fields works well:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Element | Meaning | Example |
 |---|---|---|
-| Event name | Sự việc đã xảy ra | `OrderPlaced` |
-| Event ID | Định danh duy nhất của event | `evt-1042` |
-| Aggregate/entity ID | Đối tượng liên quan | `orderId = ORD-1042` |
-| Occurred at | Thời điểm sự kiện xảy ra | `2026-11-18T09:30:00Z` |
-| Business data | Dữ liệu cần để hiểu hoặc xử lý sự kiện | dòng hàng, số lượng, currency, giá đã chốt |
-| Correlation/causation reference | Liên hệ với flow hoặc nguyên nhân trước đó | `correlationId`, `causationId` |
-| Schema version (nếu cần) | Phiên bản hợp đồng event | `1` |
+| Event name | What happened | `OrderPlaced` |
+| Event ID | Unique identifier of the event | `evt-1042` |
+| Aggregate/entity ID | Related object | `orderId = ORD-1042` |
+| Occurred at | Timestamp when the event occurred | `2026-11-18T09:30:00Z` |
+| Business data | Data needed to understand or handle the event | line items, quantities, currency, locked prices |
+| Correlation/causation reference | Link to prior flow or cause | `correlationId`, `causationId` |
+| Schema version (if needed) | Event contract version | `1` |
 
-Ví dụ payload minh họa:
+Illustrative payload example:
 
 ```json
 {
@@ -257,31 +257,31 @@ Ví dụ payload minh họa:
 }
 ```
 
-Payload này là ví dụ để giải thích cấu trúc, không phải một schema bắt buộc. Chỉ đưa dữ liệu mà consumer cần để phản ứng với sự kiện hoặc hiểu sự kiện. Tránh gửi toàn bộ aggregate, dữ liệu nhạy cảm không cần thiết hoặc các trường chỉ phản ánh chi tiết implementation.
+This payload is an example to explain structure, not a mandatory schema. Include only the data consumers need to react to or understand the event. Avoid sending the entire aggregate, unnecessary sensitive data, or fields reflecting purely implementation details.
 
-### Event là một sự thật đã ghi nhận
+### An Event Is a Recorded Fact
 
-Về mặt ngữ nghĩa, event đã xảy ra không nên bị sửa để biến thành một sự việc khác. Nếu địa chỉ giao hàng thay đổi sau khi đặt đơn, hãy ghi nhận `ShippingAddressChanged` thay vì sửa lại event `OrderPlaced` để giả vờ rằng đơn ban đầu được đặt với địa chỉ mới.
+Semantically, an event that has occurred should not be edited to turn it into a different occurrence. If the shipping address changes after placing an order, record `ShippingAddressChanged` rather than editing the `OrderPlaced` event to pretend the order was originally placed with the new address.
 
-Điều này không có nghĩa hệ thống không bao giờ được sửa dữ liệu event do lỗi vận hành hoặc yêu cầu pháp lý. Những thao tác sửa chữa cần được quản lý riêng, có dấu vết và không làm mất lịch sử sự thật đã được ghi nhận.
+This does not mean a system can never correct event data due to operational errors or legal requirements. Any corrective operations must be managed separately, leave an audit trail, and preserve the history of recorded facts.
 
-## 8. Domain Event và Integration Event
+## 8. Domain Event vs. Integration Event
 
-Hai khái niệm này liên quan nhưng không hoàn toàn giống nhau.
+These two concepts are related but not identical.
 
-**Domain Event** diễn đạt sự việc có ý nghĩa bên trong mô hình domain. Nó phục vụ logic và ngôn ngữ của Bounded Context phát sinh sự kiện.
+**Domain Event** expresses an occurrence meaningful inside the domain model. It serves the logic and language of the Bounded Context that produces it.
 
-**Integration Event** là thông điệp được công bố qua ranh giới để context hoặc hệ thống khác có thể phản ứng. Integration Event cần có hợp đồng ổn định, dữ liệu được chọn lọc và quy tắc tương thích phiên bản.
+**Integration Event** is a message published across boundaries so other contexts or systems can react. An Integration Event needs a stable contract, curated data, and version compatibility rules.
 
-Một Domain Event có thể được chuyển thành Integration Event, nhưng không nhất thiết phải công bố mọi Domain Event ra bên ngoài.
+A Domain Event can be translated into an Integration Event, though not every Domain Event needs to be published externally.
 
-Ví dụ, trong Sales Context:
+For example, in the Sales Context:
 
 ```text
-Domain Event nội bộ:
+Internal Domain Event:
   OrderAccepted
 
-Integration Event công bố:
+Published Integration Event:
   SalesOrderAccepted
   - orderId
   - acceptedAt
@@ -289,23 +289,23 @@ Integration Event công bố:
   - deliveryAddressSnapshot
 ```
 
-Tên và payload công bố có thể khác event nội bộ vì mục đích và người nhận khác nhau. Sales có thể cần nhiều event nội bộ để quản lý mô hình, trong khi Fulfillment chỉ cần thông tin tối thiểu để tạo yêu cầu thực hiện.
+The published name and payload may differ from the internal event because the purpose and audience differ. Sales may need many internal events to manage its model, while Fulfillment only needs the minimum data required to create a fulfillment request.
 
-| Tiêu chí | Domain Event | Integration Event |
+| Criterion | Domain Event | Integration Event |
 |---|---|---|
-| Phạm vi | Bên trong một domain model/context | Qua ranh giới context hoặc hệ thống |
-| Mục đích | Diễn đạt sự việc trong domain | Phối hợp và chia sẻ thông tin đã công bố |
-| Người tiêu thụ | Domain/application logic liên quan | Consumer ở context hoặc hệ thống khác |
-| Hợp đồng | Gắn với mô hình nội bộ | Cần được quản lý tương thích và versioning |
-| Dữ liệu | Theo nhu cầu mô hình domain | Theo nhu cầu tích hợp, tránh lộ chi tiết nội bộ |
+| Scope | Inside a domain model/context | Across context or system boundaries |
+| Purpose | Express occurrences inside the domain | Coordinate and share published information |
+| Consumers | Relevant domain/application logic | Consumers in other contexts or systems |
+| Contract | Coupled to the internal model | Requires compatibility management and versioning |
+| Data | Shaped for domain model needs | Shaped for integration needs, avoiding leaking internal details |
 
-## 9. Domain Event không đồng nghĩa với Event Sourcing
+## 9. Domain Events Do Not Equal Event Sourcing
 
-Domain Event thường được dùng trong kiến trúc hướng sự kiện, nhưng việc có event không có nghĩa hệ thống đang dùng *Event Sourcing*.
+Domain Events are often used in event-driven architectures, yet having events does not mean the system uses *Event Sourcing*.
 
-Trong cách lưu trữ thông thường, ứng dụng có thể cập nhật trạng thái hiện tại của Order trong database và đồng thời phát event `OrderPlaced` để thông báo cho các thành phần khác. Database vẫn lưu state hiện tại làm nguồn truy vấn chính.
+In conventional storage, an application can update the current state of an Order in the database while simultaneously emitting `OrderPlaced` to notify other components. The database still stores current state as the primary query source.
 
-Trong Event Sourcing, các event được lưu như nguồn dữ liệu chính để tái dựng trạng thái của đối tượng. State hiện tại có thể được tính bằng cách áp dụng lần lượt các event đã ghi nhận. Ví dụ:
+In Event Sourcing, events are stored as the primary source of truth to reconstruct an object's state. Current state can be computed by sequentially applying recorded events. For example:
 
 ```text
 OrderPlaced
@@ -314,37 +314,37 @@ OrderPlaced
   -> OrderAccepted
 ```
 
-Từ chuỗi event này, hệ thống có thể dựng lại trạng thái Order tại thời điểm hiện tại hoặc tại một mốc trong quá khứ.
+From this sequence of events, the system can reconstruct the Order's state at the present time or at a historical point.
 
 | Domain Event | Event Sourcing |
 |---|---|
-| Là mô hình hóa một sự việc có ý nghĩa trong domain | Là một cách tổ chức lưu trữ và dựng lại trạng thái từ event |
-| Có thể được dùng dù database chỉ lưu state hiện tại | Dựa vào event store làm nguồn dữ liệu chính |
-| Có thể chỉ phát để consumer phản ứng | Cần quản lý thứ tự, version, replay, snapshot và schema event |
+| Models a meaningful occurrence in the domain | A way of organizing storage and reconstructing state from events |
+| Can be used even if the database only stores current state | Relies on an event store as the primary data source |
+| Can be emitted purely for consumers to react | Requires managing ordering, versions, replay, snapshots, and event schemas |
 
-Bạn có thể dùng Domain Event trong một ứng dụng CRUD hoặc modular monolith mà không áp dụng Event Sourcing. Chọn Event Sourcing khi có lý do nghiệp vụ và kỹ thuật đủ rõ, chẳng hạn cần lịch sử đầy đủ, tái dựng trạng thái hoặc audit theo chuỗi sự kiện.
+You can use Domain Events in a CRUD application or modular monolith without adopting Event Sourcing. Choose Event Sourcing when there are clear business and technical reasons, such as needing full history, state reconstruction, or event-sequence auditing.
 
-## 10. Sự kiện trong EventStorming
+## 10. Events in EventStorming
 
-EventStorming là workshop cộng tác để khám phá domain bằng cách đưa các sự kiện lên một dòng thời gian. Người tham gia thường bắt đầu bằng việc ghi lại những gì đã xảy ra theo ngôn ngữ nghiệp vụ, sau đó bổ sung command, actor, policy, aggregate, hệ thống bên ngoài và các câu hỏi cần làm rõ.
+EventStorming is a collaborative workshop for exploring a domain by placing events on a timeline. Participants typically start by writing down what happened in business language, then add commands, actors, policies, aggregates, external systems, and questions requiring clarification.
 
-Trong cách dùng phổ biến:
+In common usage:
 
-- Giấy ghi chú **màu cam**: Domain Event.
-- Giấy ghi chú **màu xanh dương**: Command.
-- Giấy ghi chú **màu vàng**: Actor hoặc người thực hiện.
-- Giấy ghi chú **màu tím**: Policy hoặc phản ứng tự động.
-- Giấy ghi chú **màu hồng**: Hotspot, câu hỏi hoặc điểm chưa thống nhất.
-- Giấy ghi chú **màu xanh lá**: Read model hoặc thông tin được đọc, tùy biến thể workshop.
+- **Orange** sticky notes: Domain Event.
+- **Blue** sticky notes: Command.
+- **Yellow** sticky notes: Actor or performer.
+- **Purple** sticky notes: Policy or automated reaction.
+- **Pink** sticky notes: Hotspot, question, or point of disagreement.
+- **Green** sticky notes: Read model or information read, depending on workshop variant.
 
-Màu sắc là quy ước hỗ trợ trực quan và có thể được điều chỉnh theo workshop. Điều quan trọng là cả nhóm hiểu mỗi loại giấy ghi chú đang biểu diễn điều gì.
+Colors are a visual convention and can be adjusted per workshop. What matters is that the whole team understands what each sticky note type represents.
 
-### Đọc một đoạn dòng thời gian
+### Reading a Timeline Segment
 
-Ví dụ quy trình đặt hàng:
+Order placement flow example:
 
 ```text
-Khách hàng
+Customer
    |
    v
 [PlaceOrder]  Command
@@ -365,97 +365,97 @@ Khách hàng
 [StockReserved]  Domain Event
 ```
 
-Khi nhìn dòng thời gian, nhóm có thể hỏi:
+Looking at the timeline, the team can ask:
 
-- `OrderPlaced` xảy ra trước hay sau khi thanh toán?
-- Nếu thanh toán thất bại thì có event nào được ghi nhận?
-- `StockReserved` có thể xảy ra một phần không?
-- Ai sở hữu quyết định chấp nhận Order?
-- Có chính sách nào tự động phản ứng sau `PaymentAuthorized` không?
+- Does `OrderPlaced` happen before or after payment?
+- If payment fails, which event is recorded?
+- Can `StockReserved` happen partially?
+- Who owns the decision to accept an Order?
+- Is there any policy that reacts automatically after `PaymentAuthorized`?
 
-Những câu hỏi này giúp khám phá quy tắc và ngoại lệ. Đừng cố biến workshop thành việc liệt kê thật nhiều tên event. Một event hữu ích phải phản ánh một mốc mà chuyên gia nghiệp vụ nhận ra và có thể xác nhận.
+These questions help uncover rules and exceptions. Do not turn the workshop into listing as many event names as possible. A useful event must reflect a milestone that domain experts recognize and can confirm.
 
-## 11. Cách tìm sự kiện từ câu chuyện nghiệp vụ
+## 11. Finding Events from Business Stories
 
-Khi chuyên gia kể một quy trình, hãy lắng nghe những câu ở dạng “đã xảy ra”, “được chấp nhận”, “bị từ chối”, “được bàn giao”, “đã thay đổi” hoặc “đã hết hạn”. Đây thường là manh mối để tìm event.
+When an expert tells a process story, listen for phrases like "happened", "was accepted", "was rejected", "was handed over", "changed", or "expired". These are often clues for finding events.
 
-Có thể thực hiện theo các bước:
+You can follow these steps:
 
-1. Chọn một giao dịch hoặc tình huống thực tế.
-2. Hỏi người tham gia: “Điều gì đã xảy ra tiếp theo?”
-3. Ghi lại câu trả lời bằng ngôn ngữ của họ, ở dạng quá khứ.
-4. Hỏi sự kiện đó có ý nghĩa gì và ai quan tâm đến nó.
-5. Xác định điều kiện khiến sự kiện được xem là đã xảy ra.
-6. Tìm ngoại lệ, trường hợp thất bại và những sự kiện có thể xảy ra trước hoặc sau nó.
+1. Pick a real transaction or scenario.
+2. Ask participants: "What happened next?"
+3. Write down the answer in their language, in the past tense.
+4. Ask what that event means and who cares about it.
+5. Identify the conditions under which the event is considered to have happened.
+6. Look for exceptions, failure cases, and events that could happen before or after it.
 
-Ví dụ, thay vì hỏi “Hệ thống có những trạng thái nào?”, hãy hỏi “Khi đơn chuyển từ chờ xử lý sang được chấp nhận, điều gì đã xảy ra và ai đưa ra quyết định?”. Câu hỏi này thường giúp nhóm tìm ra `OrderAccepted` và quy tắc đi kèm.
+For example, instead of asking "What statuses does the system have?", ask "When an order moves from pending to accepted, what happened and who made the decision?". This question often helps the team uncover `OrderAccepted` and its accompanying rules.
 
-### Dùng động từ quá khứ làm manh mối
+### Using Past-Tense Verbs as Clues
 
-Các cụm sau có thể gợi ý event:
+The following phrases can suggest events:
 
-- “Khách đã gửi yêu cầu” → `RequestSubmitted`.
-- “Hồ sơ đã được duyệt” → `ApplicationApproved`.
-- “Kho đã giữ đủ hàng” → `StockReserved`.
-- “Hợp đồng đã được ký” → `ContractSigned`.
-- “Giao dịch đã bị từ chối” → `TransactionDeclined`.
-- “Thời hạn đã hết” → `PaymentWindowExpired`.
+- "The customer submitted a request" → `RequestSubmitted`.
+- "The application was approved" → `ApplicationApproved`.
+- "The warehouse reserved enough stock" → `StockReserved`.
+- "The contract was signed" → `ContractSigned`.
+- "The transaction was declined" → `TransactionDeclined`.
+- "The deadline expired" → `PaymentWindowExpired`.
 
-Đây chỉ là bản nháp ban đầu. Hãy xác nhận thuật ngữ, chủ thể và điều kiện với chuyên gia. Ví dụ “hồ sơ đã được duyệt” có thể cần phân biệt `ApplicationApproved` với `ApplicationVerified` nếu xác minh và phê duyệt là hai bước khác nhau.
+This is only an initial draft. Confirm terminology, subjects, and conditions with domain experts. For instance, "the application was approved" may require distinguishing `ApplicationApproved` from `ApplicationVerified` if verification and approval are two distinct steps.
 
-## 12. Phân biệt sự kiện nghiệp vụ với log và notification
+## 12. Distinguishing Domain Events from Logs and Notifications
 
-Log ghi lại hoạt động của phần mềm để hỗ trợ gỡ lỗi, giám sát và điều tra sự cố. Notification là thông báo gửi đến người hoặc hệ thống. Domain Event mô tả sự việc có ý nghĩa trong nghiệp vụ. Một sự kiện domain có thể dẫn đến log hoặc notification, nhưng ba khái niệm không thay thế nhau.
+Logs record software activity to support debugging, monitoring, and incident investigation. Notifications are messages sent to people or systems. Domain Events describe occurrences meaningful in the business. A domain event can lead to logs or notifications, but the three concepts do not replace one another.
 
-| Ví dụ | Phân loại | Vì sao? |
+| Example | Classification | Why? |
 |---|---|---|
-| `OrderPlaced` | Domain Event | Ghi nhận đơn hàng đã được đặt |
-| `HTTP 200 returned` | Thông tin kỹ thuật/log | Mô tả kết quả giao tiếp HTTP |
-| `EmailSent` | Có thể là event kỹ thuật hoặc nghiệp vụ tùy domain | Cần xác định việc gửi email có ý nghĩa nghiệp vụ hay chỉ là chi tiết thông báo |
-| `InvoiceIssued` | Domain Event | Ghi nhận hóa đơn đã được phát hành |
-| `CacheEvicted` | Log hoặc event kỹ thuật | Thường là chi tiết vận hành, không phải sự kiện domain |
-| `CustomerNotifiedOfShipment` | Có thể là Domain Event nếu doanh nghiệp quan tâm việc thông báo đã được ghi nhận | Cần xác định ý nghĩa nghiệp vụ và bằng chứng gửi |
+| `OrderPlaced` | Domain Event | Records that an order has been placed |
+| `HTTP 200 returned` | Technical info / log | Describes the outcome of an HTTP interaction |
+| `EmailSent` | Could be a technical or business event depending on domain | Must determine whether sending email has business meaning or is merely notification detail |
+| `InvoiceIssued` | Domain Event | Records that an invoice has been issued |
+| `CacheEvicted` | Log or technical event | Usually an operational detail, not a domain event |
+| `CustomerNotifiedOfShipment` | Can be a Domain Event if the business cares that notification was recorded | Must define business meaning and delivery evidence |
 
-Không nên tạo Domain Event cho mọi thao tác trong code. Nếu event chỉ giúp ghi log, hãy dùng hệ thống logging hoặc telemetry phù hợp. Nếu việc thông báo có cam kết nghiệp vụ, hãy diễn đạt chính xác kết quả, chẳng hạn `PaymentReceiptEmailSent`, khi hệ thống thực sự có xác nhận gửi thành công.
+Do not create Domain Events for every operation in code. If an event only serves logging, use an appropriate logging or telemetry system. If a notification carries a business commitment, express the outcome precisely, such as `PaymentReceiptEmailSent`, when the system actually has confirmation of successful delivery.
 
-## 13. Event có thể diễn đạt thất bại hoặc ngoại lệ
+## 13. Events Can Express Failures or Exceptions
 
-Sự kiện không chỉ ghi nhận kết quả thành công. Một sự việc bị từ chối hoặc thất bại cũng có thể có ý nghĩa nghiệp vụ.
+Events do not only record successful outcomes. A rejected or failed occurrence can also carry business meaning.
 
-Ví dụ:
+Examples:
 
-- `LoanApplicationRejected`: hồ sơ vay đã bị từ chối theo một quyết định cụ thể.
-- `PaymentAuthorizationFailed`: lần authorize thanh toán đã thất bại.
-- `StockReservationRejected`: yêu cầu giữ hàng đã bị từ chối.
-- `SubscriptionSuspended`: thuê bao đã bị tạm ngưng.
-- `DeliveryAttemptFailed`: lần giao hàng đã thất bại.
+- `LoanApplicationRejected`: the loan application was rejected by a specific decision.
+- `PaymentAuthorizationFailed`: the payment authorization attempt failed.
+- `StockReservationRejected`: the stock reservation request was rejected.
+- `SubscriptionSuspended`: the subscription was suspended.
+- `DeliveryAttemptFailed`: the delivery attempt failed.
 
-Hãy phân biệt thất bại của một lần thử với trạng thái cuối cùng của toàn bộ quy trình. `PaymentAuthorizationFailed` không nhất thiết có nghĩa Payment đã thất bại vĩnh viễn; khách có thể thử phương thức khác. `DeliveryAttemptFailed` không nhất thiết có nghĩa Shipment đã bị hủy.
+Distinguish the failure of a single attempt from the final state of the entire process. `PaymentAuthorizationFailed` does not necessarily mean Payment has permanently failed; the customer may try another method. `DeliveryAttemptFailed` does not necessarily mean the Shipment was cancelled.
 
-Nếu domain cần theo dõi nguyên nhân, event có thể chứa mã lý do hoặc thông tin phân loại đã được thống nhất. Không nên nhúng thông tin lỗi hạ tầng chi tiết vào event nghiệp vụ nếu consumer không cần hiểu nó.
+If the domain needs to track reasons, the event can include an agreed reason code or classification info. Do not embed detailed infrastructure error information in a business event if consumers do not need to understand it.
 
-## 14. Thời gian, thứ tự và ngữ cảnh của event
+## 14. Time, Ordering, and Event Context
 
-Event thường được sắp xếp theo dòng thời gian, nhưng hệ thống phân tán có thể nhận event không đúng thứ tự phát sinh. Cần phân biệt:
+Events are normally ordered along a timeline, yet distributed systems may receive events out of the order in which they occurred. Distinguish:
 
-- **Occurred time:** thời điểm sự việc thực sự xảy ra theo nguồn nghiệp vụ.
-- **Recorded time:** thời điểm hệ thống ghi nhận event.
-- **Published time:** thời điểm event được công bố ra kênh tích hợp.
-- **Consumed time:** thời điểm consumer nhận hoặc xử lý event.
+- **Occurred time:** when the occurrence actually happened according to the business source.
+- **Recorded time:** when the system recorded the event.
+- **Published time:** when the event was published to an integration channel.
+- **Consumed time:** when a consumer received or processed the event.
 
-Các mốc này có thể khác nhau. Ví dụ, hãng vận chuyển xác nhận giao hàng lúc 10:00 nhưng webhook chỉ đến hệ thống lúc 10:05. `occurredAt` có thể là 10:00, còn `recordedAt` là 10:05.
+These timestamps can differ. For example, a carrier confirms delivery at 10:00, but the webhook only arrives at the system at 10:05. `occurredAt` may be 10:00 while `recordedAt` is 10:05.
 
-Đừng mặc định timestamp nhận message là thời điểm sự kiện xảy ra. Nếu thứ tự có ý nghĩa, cần xác định thứ tự theo aggregate, version hoặc một cơ chế nghiệp vụ phù hợp; không chỉ dựa vào đồng hồ của nhiều máy.
+Do not assume message receipt timestamp equals the time the event occurred. If ordering matters, establish order per aggregate, version, or a suitable business mechanism; do not rely solely on clocks across multiple machines.
 
-Một event cũng nên có định danh đối tượng và ngữ cảnh đủ để consumer biết nó liên quan đến điều gì. Ví dụ `orderId`, `paymentId`, `shipmentId`, `correlationId` hoặc `causationId` có thể hữu ích tùy flow.
+An event should also carry sufficient object identifiers and context so consumers know what it relates to. For example, `orderId`, `paymentId`, `shipmentId`, `correlationId`, or `causationId` can be useful depending on the flow.
 
-## 15. Event gắn với Aggregate và Domain Model như thế nào?
+## 15. How Events Relate to Aggregates and the Domain Model
 
-Trong tactical DDD, một Aggregate bảo vệ các invariant của một nhóm đối tượng. Khi một hành vi hợp lệ làm thay đổi domain, Aggregate có thể ghi nhận Domain Event để diễn đạt kết quả.
+In tactical DDD, an Aggregate protects the invariants of a group of objects. When a valid behavior modifies the domain, the Aggregate can record a Domain Event to express the outcome.
 
-Ví dụ, `Order` có hành vi `place()` hoặc một application use case yêu cầu đặt đơn. Nếu các điều kiện được đáp ứng, domain model có thể ghi nhận `OrderPlaced`. Nếu điều kiện không đáp ứng, hành vi trả về lỗi hoặc kết quả từ chối và không ghi nhận event thành công.
+For example, `Order` has a `place()` behavior or an application use case requests placing an order. If conditions are met, the domain model can record `OrderPlaced`. If conditions are not met, the behavior returns an error or rejection result and records no success event.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 public class Order {
@@ -473,60 +473,60 @@ public class Order {
         }
 
         status = OrderStatus.PLACED;
-        // Ghi nhận Domain Event OrderPlaced để application layer công bố sau commit.
+        // Record Domain Event OrderPlaced for the application layer to publish after commit.
     }
 }
 ```
 
-Đoạn code chỉ minh họa vị trí ghi nhận sự kiện. Trong một thiết kế thực tế, domain model có thể lưu event vào collection nội bộ, còn application/infrastructure layer chịu trách nhiệm lưu trạng thái và công bố event theo cơ chế đáng tin cậy.
+This snippet only illustrates where an event is recorded. In a real design, the domain model may store events in an internal collection while the application/infrastructure layer handles persisting state and reliably publishing the events.
 
-### Khi nào phát event?
+### When Should Events Be Emitted?
 
-Event phải phản ánh một kết quả đã được xác nhận. Nếu trạng thái domain và event được lưu trong database, cần tránh trường hợp database commit thành công nhưng event bị mất hoặc event được gửi ra ngoài trong khi transaction cuối cùng rollback.
+An event must reflect a confirmed outcome. If domain state and events are stored in a database, avoid cases where the database commit succeeds yet the event is lost, or the event is sent externally while the transaction ultimately rolls back.
 
-Một giải pháp phổ biến là *Transactional Outbox*: ghi thay đổi domain và bản ghi outbox trong cùng transaction; một publisher riêng đọc outbox và công bố message. Cơ chế này giải quyết một vấn đề giao nhận, nhưng không thay thế việc chọn đúng event và đúng thời điểm nghiệp vụ.
+A common solution is the *Transactional Outbox*: write domain changes and an outbox record within the same transaction; a separate publisher reads the outbox and publishes messages. This mechanism solves a delivery reliability problem, but does not replace choosing the right event and the right business timing.
 
-## 16. Những sai lầm thường gặp khi đặt tên sự kiện
+## 16. Common Mistakes When Naming Events
 
-**Dùng command làm event.** `CreateInvoice` là yêu cầu tạo hóa đơn; `InvoiceIssued` là việc hóa đơn đã được phát hành.
+**Using a command as an event.** `CreateInvoice` is a request to create an invoice; `InvoiceIssued` is the fact that the invoice has been issued.
 
-**Dùng tên trạng thái thay cho event.** `Paid` có thể là state; `PaymentCaptured` mô tả mốc sự việc đã xảy ra.
+**Using a state name instead of an event.** `Paid` can be a state; `PaymentCaptured` describes the milestone occurrence that happened.
 
-**Dùng tên quá chung.** `Updated`, `Processed` hoặc `Completed` không cho biết sự việc nào có ý nghĩa trong domain.
+**Using overly generic names.** `Updated`, `Processed`, or `Completed` do not state what meaningful occurrence happened in the domain.
 
-**Dùng tên kỹ thuật.** `RecordInserted` hoặc `KafkaPublished` mô tả implementation, không diễn đạt domain.
+**Using technical names.** `RecordInserted` or `KafkaPublished` describes implementation, not the domain.
 
-**Đặt tên thành công trước khi có bằng chứng.** `PaymentCaptured` không nên được phát khi chỉ mới gửi request capture.
+**Naming success before evidence exists.** `PaymentCaptured` should not be emitted when only a capture request has been sent.
 
-**Gộp nhiều sự kiện vào một tên.** `OrderPaidAndShipped` gộp hai mốc có thể xảy ra ở thời điểm khác nhau và do hai context sở hữu. Nên tách thành `PaymentCaptured` và `ShipmentDispatched`.
+**Bundling multiple events into one name.** `OrderPaidAndShipped` merges two milestones that can occur at different times and be owned by two contexts. Split them into `PaymentCaptured` and `ShipmentDispatched`.
 
-**Dùng cùng một từ cho nhiều nghĩa trong cùng context.** Nếu `Approved` lúc thì là duyệt hồ sơ, lúc là chấp nhận giao dịch, cần tên rõ hơn.
+**Using the same word for multiple meanings in the same context.** If `Approved` sometimes means approving a loan application and other times means accepting a transaction, clearer names are needed.
 
-**Đưa mọi thay đổi field thành event domain.** `CustomerRowUpdated` không giúp hiểu điều gì đã thay đổi về mặt nghiệp vụ. Hãy xác định sự kiện như `CustomerEmailChanged` nếu đó là điều domain quan tâm.
+**Turning every field change into a domain event.** `CustomerRowUpdated` does not help understand what changed from a business perspective. Identify events such as `CustomerEmailChanged` if that is what the domain cares about.
 
-## 17. Quy trình chuyển câu nói thành Domain Event
+## 17. Process for Turning a Statement into a Domain Event
 
-Khi workshop hoặc thiết kế một use case, có thể dùng quy trình sau:
+During a workshop or when designing a use case, you can apply the following process:
 
-**Bước 1: Ghi câu nói tự nhiên.** Ví dụ: “Nhân viên đã xác nhận khách nhận hàng”.
+**Step 1: Write down the natural statement.** Example: "Staff confirmed the customer received the goods."
 
-**Bước 2: Xác định đối tượng và kết quả.** Đối tượng là Shipment; kết quả là đã được giao và xác nhận.
+**Step 2: Identify the object and outcome.** The object is Shipment; the outcome is delivered and confirmed.
 
-**Bước 3: Đặt tên ở thì quá khứ.** `ShipmentDelivered`.
+**Step 3: Name it in the past tense.** `ShipmentDelivered`.
 
-**Bước 4: Làm rõ điều kiện.** Ai được quyền xác nhận? Bằng chứng nào được chấp nhận? Giao một phần có tạo event riêng không?
+**Step 4: Clarify conditions.** Who has authority to confirm? What evidence is accepted? Does partial delivery generate a separate event?
 
-**Bước 5: Phân biệt với command và state.** Command có thể là `ConfirmDelivery`; state có thể là `DELIVERED`; event là `ShipmentDelivered`.
+**Step 5: Distinguish from command and state.** The command may be `ConfirmDelivery`; the state may be `DELIVERED`; the event is `ShipmentDelivered`.
 
-**Bước 6: Xác định consumer và ý nghĩa.** Sales có cần cập nhật tiến trình Order? Khách có cần được thông báo? Kế toán có cần ghi nhận doanh thu? Mỗi nhu cầu cần được đánh giá theo domain và context.
+**Step 6: Identify consumers and meaning.** Does Sales need to update Order progress? Does the customer need to be notified? Does Accounting need to recognize revenue? Each need must be evaluated by domain and context.
 
-**Bước 7: Chọn payload tối thiểu.** Có thể cần `shipmentId`, `orderId`, `deliveredAt`, `recipientReference` và mã bằng chứng giao hàng. Chỉ đưa dữ liệu thực sự cần.
+**Step 7: Select the minimum payload.** May need `shipmentId`, `orderId`, `deliveredAt`, `recipientReference`, and a delivery proof code. Include only data truly needed.
 
-**Bước 8: Xác nhận với chuyên gia nghiệp vụ.** Đọc lại tên và ví dụ. Nếu chuyên gia nói “chưa, khách mới xác nhận đã nhận một phần”, event `ShipmentDelivered` có thể không đúng.
+**Step 8: Validate with domain experts.** Review the name and examples. If the expert says "no, the customer only confirmed receiving part of it", the event `ShipmentDelivered` may be inaccurate.
 
-## 18. Ví dụ thực hành: quy trình hoàn tiền
+## 18. Practical Example: Refund Process
 
-Giả sử khách yêu cầu hoàn tiền cho một sản phẩm đã trả lại. Nhóm ghi nhận các sự kiện:
+Suppose a customer requests a refund for a returned item. The team records the events:
 
 ```text
 ReturnRequested
@@ -537,56 +537,56 @@ RefundIssued
 RefundFailed
 ```
 
-Không phải mọi quy trình đều phải đi qua tất cả sự kiện này. Tùy policy, một số bước có thể không cần, hoặc một sự kiện có thể có tên khác.
+Not every process must go through all these events. Depending on policy, some steps may be unnecessary, or an event may have a different name.
 
-Hãy phân biệt:
+Distinguish:
 
-| Command | Event | Ý nghĩa |
+| Command | Event | Meaning |
 |---|---|---|
-| `RequestReturn` | `ReturnRequested` | Yêu cầu trả hàng đã được ghi nhận |
-| `ApproveReturn` | `ReturnApproved` | Yêu cầu trả hàng đã được chấp thuận |
-| `ReceiveReturnedItem` | `ItemReceivedForReturn` | Hàng trả đã được tiếp nhận |
-| `AuthorizeRefund` | `RefundAuthorized` | Khoản hoàn đã được cho phép theo quy trình |
-| `IssueRefund` | `RefundIssued` | Giao dịch hoàn tiền đã được xác nhận phát hành |
+| `RequestReturn` | `ReturnRequested` | Return request has been recorded |
+| `ApproveReturn` | `ReturnApproved` | Return request has been approved |
+| `ReceiveReturnedItem` | `ItemReceivedForReturn` | Returned item has been received |
+| `AuthorizeRefund` | `RefundAuthorized` | Refund has been authorized per process |
+| `IssueRefund` | `RefundIssued` | Refund transaction has been confirmed issued |
 
-Nếu `IssueRefund` được gửi nhưng nhà cung cấp timeout, hệ thống chưa thể kết luận `RefundIssued`. Có thể ghi nhận `RefundSubmissionTimedOut` như một sự kiện vận hành hoặc nghiệp vụ nếu domain quan tâm đến việc không xác định được kết quả, sau đó truy vấn/đối soát để xác định sự thật cuối cùng. Không nên phát một event thành công chỉ vì request đã được gửi.
+If `IssueRefund` is sent but the provider times out, the system cannot conclude `RefundIssued` yet. It may record `RefundSubmissionTimedOut` as an operational or business event if the domain cares about the indeterminate outcome, then query/reconcile to establish the final truth. Do not emit a success event merely because a request was sent.
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-Check Exercise
 
-Một hệ thống đặt lịch khám có các câu sau:
+A clinic appointment booking system has the following statements:
 
-1. Bệnh nhân gửi yêu cầu đặt lịch.
-2. Lịch hẹn được xác nhận.
-3. Nhân viên tiếp nhận bệnh nhân.
-4. Bác sĩ bắt đầu khám.
-5. Kết quả xét nghiệm được trả về.
-6. Bệnh nhân thanh toán phí khám.
-7. Hệ thống gửi email nhắc lịch.
+1. The patient submits an appointment request.
+2. The appointment is confirmed.
+3. Staff checks in the patient.
+4. The doctor starts the consultation.
+5. Lab results are returned.
+6. The patient pays the consultation fee.
+7. The system sends a reminder email.
 
-Hãy thực hiện:
+Do the following:
 
-- Viết command tương ứng cho từng hành động có thể được yêu cầu.
-- Đặt tên event ở thì quá khứ cho những sự việc đã xảy ra.
-- Chỉ ra state có thể tồn tại sau từng event.
-- Xác định sự kiện nào chắc chắn là domain event, sự kiện nào có thể chỉ là thông tin kỹ thuật hoặc notification tùy domain.
-- Viết điều kiện phát cho hai event bất kỳ.
+- Write the corresponding command for each action that can be requested.
+- Name the events in the past tense for occurrences that have happened.
+- Indicate possible states existing after each event.
+- Determine which events are definitely domain events and which may be purely technical information or notifications depending on the domain.
+- Write emission conditions for any two events.
 
-Gợi ý:
+Hints:
 
-| Câu mô tả | Command có thể có | Event có thể có | State liên quan |
+| Description | Possible Command | Possible Event | Related State |
 |---|---|---|---|
-| Bệnh nhân gửi yêu cầu | `RequestAppointment` | `AppointmentRequested` | `PENDING` |
-| Lịch hẹn được xác nhận | `ConfirmAppointment` | `AppointmentConfirmed` | `CONFIRMED` |
-| Nhân viên tiếp nhận bệnh nhân | `CheckInPatient` | `PatientCheckedIn` | `CHECKED_IN` |
-| Bác sĩ bắt đầu khám | `StartConsultation` | `ConsultationStarted` | `IN_PROGRESS` |
-| Kết quả xét nghiệm được trả về | `RecordLabResult` | `LabResultRecorded` | `RESULT_AVAILABLE` |
-| Bệnh nhân thanh toán phí khám | `CollectConsultationFee` | `ConsultationFeePaid` | `PAID` |
-| Email nhắc lịch được gửi | `SendAppointmentReminder` | `AppointmentReminderSent` nếu domain quan tâm kết quả gửi | Có thể không có state domain |
+| Patient submits request | `RequestAppointment` | `AppointmentRequested` | `PENDING` |
+| Appointment is confirmed | `ConfirmAppointment` | `AppointmentConfirmed` | `CONFIRMED` |
+| Staff checks in patient | `CheckInPatient` | `PatientCheckedIn` | `CHECKED_IN` |
+| Doctor starts consultation | `StartConsultation` | `ConsultationStarted` | `IN_PROGRESS` |
+| Lab results are returned | `RecordLabResult` | `LabResultRecorded` | `RESULT_AVAILABLE` |
+| Patient pays consultation fee | `CollectConsultationFee` | `ConsultationFeePaid` | `PAID` |
+| Reminder email is sent | `SendAppointmentReminder` | `AppointmentReminderSent` if domain cares about delivery result | May have no domain state |
 
-Tên event cuối cùng cần theo ngôn ngữ của tổ chức. Ví dụ, “thanh toán” có thể cần phân biệt khoản tiền đã authorize, capture hay settle. “Kết quả xét nghiệm được trả về” cũng có thể cần phân biệt kết quả đã được máy xét nghiệm tạo, đã được bác sĩ xác nhận hay đã được công bố cho bệnh nhân.
+The final event names must follow the organization's language. For example, "payment" might require distinguishing whether funds were authorized, captured, or settled. "Lab results are returned" might also require distinguishing results generated by the lab machine, verified by the doctor, or released to the patient.
 
-## Kết luận
+## Conclusion
 
-Sự kiện nghiệp vụ diễn đạt một sự việc có ý nghĩa đã xảy ra trong domain. Tên sự kiện thường dùng thì quá khứ để phân biệt nó với command là yêu cầu, state là tình trạng hiện tại và action là hành động được thực hiện. Tên tốt phải cụ thể, đúng với ngôn ngữ nghiệp vụ và không khẳng định nhiều hơn điều đã được xác nhận.
+A domain event expresses a meaningful occurrence that has happened in the domain. Event names usually use the past tense to distinguish them from commands (requests), state (current condition), and actions (acts performed). Good names must be specific, faithful to the business language, and assert no more than what has been confirmed.
 
-Trong EventStorming, các sự kiện được đặt trên dòng thời gian để cả nhóm cùng nhìn thấy những mốc quan trọng, khám phá quyết định và ngoại lệ. Khi xác định đúng event, đội phát triển có cơ sở tốt hơn để thiết kế domain model, giao tiếp giữa Bounded Context và những luồng xử lý tiếp theo. Hãy luôn hỏi: “Điều gì thực sự đã xảy ra, và domain gọi sự việc đó là gì?”
+In EventStorming, events are placed on a timeline so the whole group can see key milestones, uncover decisions, and discover exceptions. Identifying the right events gives the development team a stronger foundation for designing the domain model, inter-Bounded-Context communication, and downstream processing flows. Always ask: "What actually happened, and what does the domain call that occurrence?"

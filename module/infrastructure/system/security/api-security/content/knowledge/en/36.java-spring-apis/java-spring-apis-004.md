@@ -1,23 +1,23 @@
-# Bean Validation và request size limit
+# Bean Validation and Request Size Limits
 
-## 1. Vì sao validation và giới hạn request phải đi cùng nhau?
+## 1. Why Validation and Request Limits Must Work Together
 
-API nhận dữ liệu từ client, partner hoặc service khác. Dữ liệu có thể thiếu field, sai kiểu, vượt miền giá trị, chứa cấu trúc lồng nhau quá lớn hoặc có kích thước đủ để làm cạn bộ nhớ và CPU. Một request được xác thực thành công vẫn có thể gây lỗi nghiệp vụ, làm hỏng dữ liệu hoặc tiêu tốn tài nguyên nếu server không kiểm tra đầu vào.
+APIs receive data from clients, partners, and other services. Incoming data may miss fields, have wrong types, exceed valid ranges, contain overly large nested structures, or be large enough to exhaust memory and CPU. Even a successfully authenticated request can cause business logic errors, corrupt data, or exhaust resources if the server does not validate inputs.
 
-Trong Java và Spring, Bean Validation giúp diễn đạt các ràng buộc trên DTO, method parameter và object graph. Các annotation như `@NotBlank`, `@Size`, `@Positive` hoặc custom constraint giúp phát hiện dữ liệu không hợp lệ sớm và nhất quán.
+In Java and Spring, Bean Validation expresses constraints on DTOs, method parameters, and object graphs. Annotations such as `@NotBlank`, `@Size`, `@Positive`, or custom constraints catch invalid data early and consistently.
 
-Tuy nhiên, validation ở DTO thường chạy sau khi HTTP body đã được đọc và deserialize thành object. Vì vậy, `@Size(max = 100)` trên một `String` không ngăn một client gửi body JSON hàng trăm megabyte trước khi validator được gọi. Cần có giới hạn kích thước ở gateway/proxy, servlet container và tầng xử lý ứng dụng phù hợp với từng loại endpoint.
+However, DTO validation typically runs after the HTTP body has already been read and deserialized into objects. Therefore, `@Size(max = 100)` on a `String` does not stop a client from sending hundreds of megabytes of JSON before the validator runs. Size limits are needed at the gateway/proxy, servlet container, and application processing layers tailored to each endpoint type.
 
-Hai lớp kiểm soát giải quyết hai vấn đề khác nhau:
+These two controls solve different problems:
 
-- **Bean Validation:** dữ liệu đã parse có đúng cấu trúc, miền giá trị và quy tắc nghiệp vụ đầu vào không?
-- **Request size/resource limits:** server có chấp nhận đọc, parse và xử lý lượng dữ liệu này không?
+- **Bean Validation:** Does the parsed data conform to structure, value range, and input business rules?
+- **Request size/resource limits:** Should the server accept reading, parsing, and processing this volume of data?
 
-Đừng dùng validation thay authorization, sanitization hoặc rate limiting. Một request hợp lệ về kiểu dữ liệu vẫn có thể không được phép thực hiện; một request nhỏ vẫn có thể gây lạm dụng nếu được gửi liên tục.
+Never use validation as a substitute for authorization, sanitization, or rate limiting. A structurally valid request may still be unauthorized; a small request can still be abusive if sent repeatedly.
 
-## 2. Thêm Bean Validation vào Spring Boot
+## 2. Adding Bean Validation to Spring Boot
 
-Với Spring Boot, thêm starter validation vào build để có provider triển khai Jakarta Bean Validation:
+In Spring Boot, add the validation starter to bring in a Jakarta Bean Validation provider:
 
 ```gradle
 dependencies {
@@ -25,7 +25,7 @@ dependencies {
 }
 ```
 
-Với Maven:
+With Maven:
 
 ```xml
 <dependency>
@@ -34,27 +34,27 @@ Với Maven:
 </dependency>
 ```
 
-Spring MVC kích hoạt validation trên request DTO khi parameter được đánh dấu `@Valid` hoặc `@Validated` theo cách dùng phù hợp. Hãy validate request DTO riêng thay vì bind trực tiếp request vào JPA entity/domain entity; DTO cho phép xác định chính xác field nào client được gửi.
+Spring MVC triggers validation on request DTOs when parameters are annotated with `@Valid` or `@Validated` as appropriate. Validate dedicated request DTOs instead of binding requests directly to JPA/domain entities; DTOs specify the exact fields clients may send.
 
-## 3. Các constraint cơ bản thường dùng
+## 3. Common Core Constraints
 
-| Constraint | Mục đích | Lưu ý |
+| Constraint | Purpose | Notes |
 |---|---|---|
-| `@NotNull` | Giá trị không được là `null`. | Không cấm chuỗi rỗng hoặc list rỗng. |
-| `@NotBlank` | Chuỗi phải có ít nhất một ký tự không phải whitespace. | Chỉ dùng cho `CharSequence`. |
-| `@NotEmpty` | Chuỗi, collection, map hoặc array không được rỗng. | Chuỗi toàn dấu cách vẫn có thể qua; dùng `@NotBlank` nếu cần. |
-| `@Size(min, max)` | Giới hạn độ dài/kích thước chuỗi, collection, map hoặc array. | Không giới hạn số byte của toàn HTTP body. |
-| `@Positive`, `@PositiveOrZero` | Giới hạn số dương hoặc không âm. | Chọn theo miền giá trị nghiệp vụ. |
-| `@Min`, `@Max`, `@DecimalMin`, `@DecimalMax` | Giới hạn miền số. | Với tiền, dùng `BigDecimal` và scale/precision phù hợp. |
-| `@Email` | Kiểm tra định dạng email cơ bản. | Không chứng minh địa chỉ tồn tại hoặc người gửi sở hữu địa chỉ. |
-| `@Pattern` | Kiểm tra chuỗi theo regular expression. | Tránh regex có backtracking quá lớn gây ReDoS. |
-| `@Past`, `@Future` | Kiểm tra quan hệ thời gian. | Cần cân nhắc timezone và clock source. |
+| `@NotNull` | Value must not be `null`. | Does not forbid empty strings or empty lists. |
+| `@NotBlank` | String must contain at least one non-whitespace character. | Applies only to `CharSequence`. |
+| `@NotEmpty` | String, collection, map, or array must not be empty. | Whitespace-only strings can pass; use `@NotBlank` when needed. |
+| `@Size(min, max)` | Limits length/size of strings, collections, maps, or arrays. | Does not limit total HTTP body bytes. |
+| `@Positive`, `@PositiveOrZero` | Requires strictly positive or non-negative numbers. | Choose according to business domain bounds. |
+| `@Min`, `@Max`, `@DecimalMin`, `@DecimalMax` | Constrains numeric ranges. | For money, use `BigDecimal` with explicit scale/precision. |
+| `@Email` | Checks basic email syntax. | Does not prove the address exists or belongs to the sender. |
+| `@Pattern` | Matches a string against a regular expression. | Avoid regexes with catastrophic backtracking (ReDoS). |
+| `@Past`, `@Future` | Checks temporal ordering. | Account for timezones and clock sources. |
 
-Các constraint phải phù hợp với kiểu dữ liệu. Ví dụ `@NotBlank` không thay thế `@NotNull` cho mọi loại field; `@Size` trên chuỗi không giới hạn byte sau UTF-8 encoding; `@Email` không phải xác minh danh tính.
+Constraints must match the data type. For instance, `@NotBlank` does not replace `@NotNull` for non-string fields; `@Size` on strings does not limit UTF-8 encoded byte length; `@Email` is not identity verification.
 
-## 4. Validate request bằng DTO
+## 4. Validating Requests with DTOs
 
-Ví dụ API tạo đơn hàng chỉ nhận những field client được phép cung cấp:
+Example order-creation API accepting only client-permitted fields:
 
 ```java
 public record CreateOrderRequest(
@@ -84,7 +84,7 @@ public record CreateOrderLineRequest(
 ) {}
 ```
 
-Controller kích hoạt validation:
+Controller triggering validation:
 
 ```java
 @RestController
@@ -105,13 +105,13 @@ public class OrderController {
 }
 ```
 
-`@Valid` trên list element khiến từng line item được kiểm tra, không chỉ kiểm tra list có rỗng hay không. Nếu thiếu `@Valid`, các constraint bên trong `CreateOrderLineRequest` có thể không chạy theo object graph như mong đợi.
+`@Valid` on the list element type ensures every line item is validated, not just whether the list is empty. Without `@Valid`, constraints inside `CreateOrderLineRequest` may not execute across the object graph as expected.
 
-DTO không có các field như `tenantId`, `ownerId`, `role`, `paymentStatus` hoặc `approvedBy` nếu caller không được phép đặt chúng. Những giá trị đó phải lấy từ principal, policy hoặc workflow server-side. Validation kiểm tra dữ liệu được phép gửi; nó không biến field đặc quyền thành field hợp lệ chỉ vì giá trị đúng kiểu.
+DTOs must omit fields like `tenantId`, `ownerId`, `role`, `paymentStatus`, or `approvedBy` when callers are not allowed to set them. Those values must come from the principal, policies, or server-side workflows. Validation verifies permitted input data; it does not make a privileged field legitimate merely because its value has the right type.
 
-## 5. Validate object lồng nhau và collection
+## 5. Validating Nested Objects and Collections
 
-Request có thể chứa object nhiều cấp hoặc collection lớn. Cần kiểm tra từng phần tử và giới hạn số phần tử tối đa.
+Requests may contain deeply nested objects or large collections. Validate every element and cap maximum counts.
 
 ```java
 public record CreateBatchRequest(
@@ -130,21 +130,21 @@ public record BatchItemRequest(
 ) {}
 ```
 
-`@Size(max = 100)` giới hạn số item sau khi collection được tạo. Nó không thay thế body byte limit vì một item có thể chứa chuỗi rất lớn, JSON lồng sâu hoặc field dư trước khi object được validate. Đặt giới hạn đồng thời cho:
+`@Size(max = 100)` caps the item count after the collection is constructed. It does not replace a body byte limit because a single item could carry huge strings, deep JSON nesting, or extra unused fields before validation runs. Enforce limits simultaneously for:
 
-- Tổng số byte của HTTP body.
-- Số phần tử trong mỗi collection/batch.
-- Độ dài từng chuỗi và số field được phép.
-- Độ sâu JSON hoặc cấu trúc lồng nhau nếu parser hỗ trợ giới hạn.
-- Tổng chi phí xử lý, query và downstream call của một batch.
+- Total HTTP body bytes.
+- Element counts in each collection/batch.
+- Individual string lengths and allowed field counts.
+- JSON nesting depth or structural limits where supported by the parser.
+- Total processing cost, query count, and downstream calls per batch.
 
-Không nhận `Map<String, Object>` hoặc JSON động không giới hạn nếu nghiệp vụ không cần. Cấu trúc linh hoạt cần schema allowlist, giới hạn số key, key length, value type và nesting depth.
+Do not accept `Map<String, Object>` or unbounded dynamic JSON unless business needs demand it. Flexible structures require schema allowlists, key-count limits, key-length limits, value-type checks, and nesting depth caps.
 
-## 6. Cross-field validation và quy tắc nghiệp vụ
+## 6. Cross-Field Validation and Business Rules
 
-Một số điều kiện không thể kiểm tra bằng constraint trên một field, ví dụ `startDate` phải trước `endDate`, hoặc `discount` không được lớn hơn `subtotal`.
+Some invariants cannot be expressed on a single field—for instance, `startDate` must precede `endDate`, or `discount` must not exceed `subtotal`.
 
-Có thể tạo class-level constraint:
+You can define a class-level constraint:
 
 ```java
 @ValidDateRange
@@ -154,7 +154,7 @@ public record BookingRequest(
 ) {}
 ```
 
-Annotation và validator minh họa:
+Illustrative annotation and validator:
 
 ```java
 @Target(ElementType.TYPE)
@@ -180,15 +180,15 @@ public class DateRangeValidator
 }
 ```
 
-Validator trả `true` khi field bắt buộc còn thiếu để lỗi `@NotNull` được báo đúng vị trí; nếu trả false đồng thời, response có thể có lỗi trùng lặp. Có thể dùng `ConstraintValidatorContext` để gắn violation vào property cụ thể nếu cần.
+The validator returns `true` when required fields are missing so `@NotNull` reports the exact missing property; returning `false` at the same time would produce duplicate errors. You can use `ConstraintValidatorContext` to attach violations to a specific property when needed.
 
-Các quy tắc phụ thuộc dữ liệu hiện tại, ví dụ tồn kho đủ hay user còn thuộc tenant, thường cần kiểm tra trong service/domain layer và transaction. Không truy vấn database trong mọi annotation một cách tùy tiện vì có thể gây N+1 query, race condition hoặc làm validator khó kiểm thử. Ràng buộc cuối cùng phải được bảo vệ ở domain/database khi có concurrency.
+Rules depending on live data—such as sufficient inventory or whether the user still belongs to the tenant—usually belong in the service/domain layer within a transaction. Avoid querying the database inside every validation annotation indiscriminately, as doing so causes N+1 queries, race conditions, or hard-to-test validators. Final invariants under concurrency must be enforced at the domain/database layer.
 
-## 7. Method validation trong service layer
+## 7. Method Validation in the Service Layer
 
-Validation tại controller bảo vệ HTTP boundary. Service có thể được gọi từ queue consumer, scheduler hoặc service khác, vì vậy các invariant quan trọng không nên chỉ phụ thuộc controller.
+Controller validation protects the HTTP boundary. Services may also be called from queue consumers, schedulers, or other services, so critical invariants should not rely solely on controllers.
 
-Ví dụ dùng method validation:
+Method validation example:
 
 ```java
 @Service
@@ -207,11 +207,11 @@ public class TransferService {
 }
 ```
 
-Method validation cần được kích hoạt qua Spring proxy và cấu hình phù hợp; self-invocation trong cùng bean có thể không đi qua proxy. Hãy kiểm tra hành vi thực tế với test. `@NotNull`/`@Positive` không thay thế authorization: service vẫn phải xác minh caller được chuyển tiền từ account đó và nghiệp vụ có đủ điều kiện.
+Method validation requires activation via a Spring proxy and proper configuration; self-invocation within the same bean may bypass the proxy. Verify actual behavior with tests. `@NotNull`/`@Positive` do not replace authorization: the service must still verify the caller is allowed to transfer from the source account and business conditions are met.
 
-## 8. Validation groups cho create và update
+## 8. Validation Groups for Create vs. Update
 
-Một DTO có thể có yêu cầu khác nhau giữa create và update. Bean Validation groups cho phép chọn tập constraint theo operation, nhưng nên dùng có chủ đích để tránh policy khó đọc.
+A DTO may have different requirements between create and update operations. Bean Validation groups let you select constraint sets per operation, though they should be used intentionally to keep policies readable.
 
 ```java
 public interface Create {}
@@ -228,37 +228,37 @@ public record ProfileRequest(
 ) {}
 ```
 
-Controller có thể kích hoạt group tương ứng bằng `@Validated(Create.class)` hoặc `@Validated(Update.class)` theo cách Spring MVC được cấu hình. Với PATCH, cần định nghĩa rõ khác biệt giữa field bị bỏ qua, field `null` và field rỗng; Bean Validation đơn thuần không quyết định semantics của partial update.
+Controllers can activate the corresponding group with `@Validated(Create.class)` or `@Validated(Update.class)` per Spring MVC configuration. For PATCH, explicitly define the distinction between omitted fields, `null` fields, and empty fields; Bean Validation alone does not define partial-update semantics.
 
-Không dùng validation group để biểu diễn role hoặc quyền truy cập. Role là authorization concern; validation group chỉ chọn tập ràng buộc dữ liệu. Cùng một DTO không nên cho phép caller tự chọn group qua request field.
+Never use validation groups to model roles or access permissions. Roles are an authorization concern; validation groups only select data constraint sets. Never allow a caller to choose the validation group via a request field on the same DTO.
 
-## 9. Kiểm tra enum, identifier và format
+## 9. Validating Enums, Identifiers, and Formats
 
-Với enum, nên dùng kiểu Java enum hoặc custom parser từ allowlist. Không nhận chuỗi tùy ý rồi dùng reflection/class name để tạo type.
+For enums, use Java enum types or an explicit allowlist parser. Never accept arbitrary strings and use reflection/class names to instantiate types.
 
-Với identifier:
+For identifiers:
 
-- Kiểm tra format/length trước khi truy vấn.
-- Không coi UUID khó đoán là authorization.
-- Không cho client tự đặt tenant/owner identity nếu policy yêu cầu server xác định.
-- Không log raw identifier nhạy cảm nếu không cần.
+- Check format/length before querying.
+- Never treat an unpredictable UUID as authorization.
+- Never let clients assign tenant/owner identity when policy requires server assignment.
+- Avoid logging sensitive raw identifiers unnecessarily.
 
-Với regex:
+For regular expressions:
 
-- Dùng pattern đơn giản, có giới hạn input length.
-- Tránh nested quantifier hoặc cấu trúc backtracking có thể gây ReDoS.
-- Test với chuỗi dài và input bất thường.
-- Nếu có thư viện parser chuyên biệt cho format phức tạp, ưu tiên parser đó.
+- Use simple patterns with bounded input lengths.
+- Avoid nested quantifiers or backtracking constructs that can cause ReDoS.
+- Test against long strings and pathological inputs.
+- When a dedicated parser library exists for complex formats, prefer the parser.
 
-`@Email` chỉ kiểm tra cú pháp theo provider, không xác minh mailbox. `@Pattern` chỉ xác nhận chuỗi khớp biểu thức, không làm HTML/SQL/shell trở nên an toàn. Encode theo output context và dùng parameterized query/allowlist ở đúng tầng.
+`@Email` only checks syntax per the provider; it does not verify mailbox ownership. `@Pattern` only confirms string matching; it does not make HTML/SQL/shell output safe. Encode per output context and use parameterized queries/allowlists at the proper layer.
 
-## 10. Trả lỗi validation an toàn và nhất quán
+## 10. Returning Safe and Consistent Validation Errors
 
-Spring MVC thường ném `MethodArgumentNotValidException` khi `@Valid @RequestBody` không đạt constraint. Tùy phiên bản Spring Framework và cách khai báo parameter, method validation có thể dùng `HandlerMethodValidationException` hoặc `ConstraintViolationException`.
+Spring MVC typically throws `MethodArgumentNotValidException` when `@Valid @RequestBody` fails constraints. Depending on Spring Framework version and parameter declarations, method validation may throw `HandlerMethodValidationException` or `ConstraintViolationException`.
 
-Response nên cho client biết field nào không hợp lệ và mã lỗi ổn định, nhưng không trả rejected value, stack trace, class name, SQL hoặc dữ liệu nội bộ.
+Responses should tell the client which fields failed and provide stable error codes, without exposing rejected values, stack traces, class names, SQL, or internal data.
 
-Ví dụ với `ProblemDetail`:
+Example using `ProblemDetail`:
 
 ```java
 @RestControllerAdvice
@@ -295,24 +295,24 @@ public class ApiValidationAdvice {
 }
 ```
 
-`ProblemDetail` có trong các phiên bản Spring Framework hiện đại. Với phiên bản cũ hơn, dùng error response DTO theo contract. Không đưa `FieldError.getRejectedValue()` vào response hoặc log vì nó có thể chứa password, token, PII hay nội dung lớn. `getDefaultMessage()` cũng nên được kiểm soát để tránh lộ chi tiết implementation.
+`ProblemDetail` is included in modern Spring Framework releases. For older versions, use a contract-defined error response DTO. Never include `FieldError.getRejectedValue()` in responses or logs, as it may contain passwords, tokens, PII, or huge payloads. `getDefaultMessage()` should also be controlled to avoid leaking implementation details.
 
-Quy ước status thường gặp:
+Common status conventions:
 
-| Tình huống | Status thường dùng |
+| Situation | Typical Status |
 |---|---:|
-| JSON/field không hợp lệ | `400 Bad Request` |
-| Request body vượt giới hạn | `413 Content Too Large` (còn được gọi là Payload Too Large) |
-| Content-Type không được endpoint hỗ trợ | `415 Unsupported Media Type` |
-| Thiếu/sai authentication | `401 Unauthorized` |
-| Đã xác thực nhưng không đủ quyền | `403 Forbidden` hoặc `404` theo policy che giấu resource |
-| Vượt rate limit | `429 Too Many Requests` |
+| Invalid JSON/fields | `400 Bad Request` |
+| Request body exceeds limit | `413 Content Too Large` (also known as Payload Too Large) |
+| Endpoint does not support Content-Type | `415 Unsupported Media Type` |
+| Missing/invalid authentication | `401 Unauthorized` |
+| Authenticated but insufficient permission | `403 Forbidden` or `404` per resource-hiding policy |
+| Rate limit exceeded | `429 Too Many Requests` |
 
-Không dùng `400` cho mọi loại lỗi vì client và monitoring cần phân biệt validation với body size, authentication và rate limit.
+Do not return `400` for every failure, because clients and monitoring need to distinguish validation errors from body size limits, authentication failures, and rate limits.
 
-## 11. Vì sao `@Size` không phải request body size limit?
+## 11. Why `@Size` Is Not a Request Body Size Limit
 
-Giả sử DTO có:
+Suppose a DTO has:
 
 ```java
 public record SearchRequest(
@@ -320,27 +320,27 @@ public record SearchRequest(
 ) {}
 ```
 
-Constraint này kiểm tra độ dài `query` sau khi JSON đã được đọc và deserialize. Nó không giới hạn:
+This constraint checks the length of `query` after JSON has been read and deserialized. It does not limit:
 
-- Tổng số byte HTTP body.
-- Số field dư mà DTO không dùng.
-- JSON nesting depth hoặc cấu trúc parser phải duyệt.
-- Số phần tử trong một collection khác nếu không có constraint tương ứng.
-- Số byte đã được giải nén khi request dùng content encoding.
-- Thời gian CPU hoặc số truy vấn database phát sinh từ dữ liệu hợp lệ.
+- Total HTTP body bytes.
+- Extra unused fields omitted from the DTO.
+- JSON nesting depth or structural tokens traversed by the parser.
+- Element counts in another collection lacking its own constraint.
+- Decompressed byte count when the request uses content encoding.
+- CPU time or database queries triggered by valid-looking data.
 
-Độ dài chuỗi Java cũng không đồng nghĩa với số byte UTF-8 truyền qua mạng. Ví dụ ký tự Unicode có thể chiếm nhiều byte. Vì vậy cần kiểm tra ở cả tầng transport và tầng DTO/domain.
+Java string length also differs from UTF-8 byte length over the wire—for instance, Unicode characters can span multiple bytes. Checks are therefore required at both transport and DTO/domain layers.
 
-## 12. Đặt giới hạn request theo nhiều lớp
+## 12. Layering Request Limits
 
-Không có một property Spring duy nhất áp dụng đồng nhất cho mọi HTTP body và mọi servlet container. Hãy đặt giới hạn ở các lớp có thể từ chối request sớm:
+No single Spring property applies uniformly across all HTTP bodies and servlet containers. Place limits where oversized requests can be rejected early:
 
-1. **CDN/WAF/API gateway/reverse proxy:** giới hạn body trước khi request vào application, áp theo route/content type và chặn traffic quá lớn.
-2. **Servlet container:** cấu hình giới hạn header, form parsing, multipart và connection theo container đang dùng.
-3. **Application:** kiểm tra `Content-Length` khi có, giới hạn bytes thực tế khi streaming, giới hạn collection/parser và số phần tử.
-4. **Business/service:** giới hạn cost, số operation, số downstream calls, thời gian và concurrency.
+1. **CDN/WAF/API gateway/reverse proxy:** limit body sizes before requests reach the application, tailored by route/content type to block oversized traffic early.
+2. **Servlet container:** configure header, form-parsing, multipart, and connection limits for your container.
+3. **Application:** inspect `Content-Length` when present, enforce actual byte limits while streaming, and cap collection/parser limits and item counts.
+4. **Business/service:** cap cost, operation counts, downstream calls, duration, and concurrency.
 
-Ví dụ Nginx ở reverse proxy:
+Nginx reverse proxy example:
 
 ```nginx
 server {
@@ -357,13 +357,13 @@ server {
 }
 ```
 
-Ví dụ chỉ minh họa cách đặt limit theo location. Nginx có thể trả `413` trước khi request tới Spring. Cần cấu hình tương ứng trên mọi ingress path; nếu một route có thể đi vòng qua proxy hoặc gọi thẳng backend, giới hạn ở edge không đủ.
+This example only illustrates per-location limits. Nginx can return `413` before the request reaches Spring. Configure consistent limits across every ingress path; if a route can bypass the proxy or reach the backend directly, edge limits alone are insufficient.
 
-Chọn mức giới hạn dựa trên contract. Endpoint tìm kiếm JSON có thể chỉ cần vài trăm KB; endpoint upload có thể cần lớn hơn nhưng phải có quota, streaming và file scanning. Không tăng limit toàn hệ thống chỉ để hỗ trợ một endpoint đặc biệt.
+Choose limits based on the API contract. A JSON search endpoint may only need a few hundred KB; an upload endpoint may need more, backed by quotas, streaming, and file scanning. Never raise a global limit just to accommodate one specialized endpoint.
 
-## 13. Giới hạn ở Spring Boot và servlet container
+## 13. Limits in Spring Boot and the Servlet Container
 
-Với multipart, Spring Boot cung cấp các cấu hình thường dùng:
+For multipart uploads, Spring Boot provides common settings:
 
 ```properties
 spring.servlet.multipart.max-file-size=10MB
@@ -371,21 +371,21 @@ spring.servlet.multipart.max-request-size=12MB
 spring.servlet.multipart.file-size-threshold=0B
 ```
 
-- `max-file-size` giới hạn kích thước một file multipart.
-- `max-request-size` giới hạn tổng request multipart.
-- `file-size-threshold` xác định ngưỡng nội dung được giữ trong memory trước khi ghi ra disk theo cách triển khai container/framework.
+- `max-file-size` limits the size of a single multipart file.
+- `max-request-size` limits the total multipart request size.
+- `file-size-threshold` sets the threshold kept in memory before spilling to disk per container/framework behavior.
 
-Đặt multipart temp directory ở vùng riêng có permission hạn chế nếu cần cấu hình `spring.servlet.multipart.location`. Theo dõi dung lượng disk, dọn file tạm và giới hạn số part/field theo khả năng của container và application.
+Place the multipart temp directory in an isolated location with restricted permissions if configuring `spring.servlet.multipart.location`. Monitor disk space, clean up temporary files, and cap part/field counts per container and application capabilities.
 
-Một số cấu hình Tomcat như `server.tomcat.max-http-form-post-size` liên quan tới kích thước dữ liệu form được parse thành request parameters; không được mặc định coi đây là giới hạn tổng byte cho mọi JSON body. `server.max-http-request-header-size` giới hạn header, không phải body. Đọc tài liệu đúng phiên bản container đang chạy và kiểm thử bằng request thật.
+Some Tomcat settings such as `server.tomcat.max-http-form-post-size` apply to form data parsed into request parameters; do not assume they cap total bytes for arbitrary JSON bodies. `server.max-http-request-header-size` limits headers, not bodies. Check documentation for your exact container version and verify with real requests.
 
-Đối với JSON body, cần một giới hạn tổng thể ở proxy/container hoặc request-reading layer có thể đếm bytes thực tế. Chỉ kiểm tra `Content-Length` là chưa đủ vì request có thể dùng chunked transfer và không khai báo độ dài trước. Nếu ứng dụng dùng custom servlet filter/wrapper để giới hạn stream, phải bảo đảm wrapper tương thích với async/non-blocking I/O, error handling và cách converter đọc body; kiểm thử vượt ngưỡng khi body được stream từng phần.
+For JSON bodies, enforce an overall limit at the proxy/container or request-reading layer that counts actual bytes read. Checking `Content-Length` alone is insufficient because requests can use chunked transfer encoding without declaring a length upfront. If using a custom servlet filter/wrapper to cap the stream, ensure compatibility with async/non-blocking I/O, error handling, and message converters; test threshold enforcement when bodies arrive in chunks.
 
-Không dùng `ContentCachingRequestWrapper` như một body-size limiter. Wrapper này phục vụ cache body để logging/inspection và có thể giữ dữ liệu trong bộ nhớ; bản thân nó không phải cơ chế từ chối body vượt giới hạn.
+Never use `ContentCachingRequestWrapper` as a body-size limiter. This wrapper buffers bodies for logging/inspection and can retain data in memory; it is not a mechanism for rejecting oversized bodies.
 
-## 14. Fast-fail theo Content-Length và giới hạn bytes thực tế
+## 14. Fail-Fast on Content-Length and Counting Actual Bytes
 
-Có thể từ chối sớm khi header `Content-Length` cho biết body lớn hơn giới hạn:
+You can reject early when the `Content-Length` header declares a body above the limit:
 
 ```java
 @Component
@@ -409,63 +409,63 @@ public class DeclaredContentLengthFilter extends OncePerRequestFilter {
 }
 ```
 
-Đây chỉ là fast-fail minh họa, không phải biện pháp đầy đủ cho mọi request. `getContentLengthLong()` có thể trả `-1` khi độ dài không biết; filter này không đếm bytes thực tế của chunked body. Phải kết hợp với gateway/container limit và bounded stream reader có khả năng dừng khi tổng bytes vượt ngưỡng. Không đọc toàn bộ body vào `byte[]` chỉ để đếm vì cách đó có thể tạo đúng memory exhaustion mà ta muốn ngăn.
+This is only an illustrative fail-fast check, not complete protection for all requests. `getContentLengthLong()` returns `-1` when length is unknown; this filter does not count actual bytes in chunked bodies. Combine it with gateway/container limits and a bounded stream reader that halts as soon as total bytes cross the threshold. Never read the entire body into a `byte[]` just to measure length, as that triggers the very memory exhaustion you are trying to prevent.
 
-Một bounded reader cần đếm bytes trong khi đọc, dừng ngay khi vượt giới hạn, không buffer toàn bộ không cần thiết và trả lỗi `413` nhất quán. Với upload, dùng streaming sang file tạm/object storage có quota thay vì nạp toàn bộ file vào heap. Cần tính cả decompressed bytes nếu ứng dụng chấp nhận compressed request body.
+A bounded reader should count bytes while reading, abort immediately upon exceeding the limit, avoid unnecessary full buffering, and return a consistent `413` error. For uploads, stream to temp files or object storage with quotas instead of loading whole files into the heap. Account for decompressed bytes if the application accepts compressed request bodies.
 
-## 15. Multipart và file upload limits
+## 15. Multipart and File Upload Limits
 
-Multipart có nhiều thành phần: tổng body, kích thước từng file, số part, field text, filename metadata và dung lượng tạm. Chỉ đặt `max-file-size` không đủ nếu request có hàng nghìn part nhỏ hoặc nhiều field text lớn.
+Multipart requests involve multiple dimensions: total body size, individual file size, part count, text fields, filename metadata, and temp storage. Setting `max-file-size` alone is not enough if a request contains thousands of tiny parts or huge text fields.
 
-Hãy xác định:
+Specify limits for:
 
-- Tổng request bytes tối đa.
-- Kích thước mỗi file tối đa.
-- Số file và số multipart part tối đa.
-- Độ dài tên field, filename và text field.
-- Dung lượng quota theo user/tenant/ngày.
-- Thời gian upload và tốc độ tối thiểu nếu gateway hỗ trợ.
-- Vùng quarantine, scan và lifecycle cleanup.
+- Maximum total request bytes.
+- Maximum size per file.
+- Maximum number of files and total multipart parts.
+- Maximum lengths for field names, filenames, and text fields.
+- Storage quotas per user/tenant/day.
+- Upload duration and minimum transfer rate if supported by the gateway.
+- Quarantine area, scanning, and cleanup lifecycle.
 
-Không tin MIME type, extension hoặc filename do client gửi. Sau khi nhận file, phát hiện loại nội dung từ bytes, quét malware theo policy và giữ trạng thái quarantine cho tới khi xử lý xong. Giới hạn archive expansion, số entry, nesting và decompression ratio để chống zip bomb.
+Never trust client-supplied MIME types, extensions, or filenames. After receiving a file, detect content type from bytes, scan for malware per policy, and keep files quarantined until processing succeeds. Limit archive expansion, entry counts, nesting, and decompression ratios to prevent zip bombs.
 
-Với upload rất lớn, cân nhắc upload trực tiếp tới private object storage bằng pre-signed URL có key do server tạo, giới hạn method/size/expiry, sau đó backend xác minh object và quyền trước khi chuyển sang trạng thái khả dụng.
+For very large uploads, consider direct uploads to private object storage using server-generated pre-signed URLs with enforced method/size/expiry constraints, followed by backend verification of the object and permissions before marking it available.
 
-## 16. Giới hạn header, query và content encoding
+## 16. Limiting Headers, Query Strings, and Content Encoding
 
-Body không phải phần duy nhất có thể gây lạm dụng tài nguyên:
+The body is not the only part capable of exhausting resources:
 
-- **Headers:** giới hạn tổng kích thước header và số lượng header; tránh Authorization/Cookie quá lớn.
-- **Query string:** giới hạn URL length, số parameter, độ dài mỗi value và độ phức tạp filter.
-- **Path:** giới hạn số segment và độ dài identifier; không log raw path nếu chứa dữ liệu nhạy cảm.
-- **JSON:** giới hạn nesting depth, string length, number length, token count và collection size nếu parser hỗ trợ.
-- **Content encoding:** nếu nhận gzip/br hoặc encoding khác, giới hạn cả compressed bytes và expanded bytes; kiểm tra ratio và thời gian giải nén.
-- **Multipart:** giới hạn file, part, field và tổng dung lượng.
+- **Headers:** cap total header size and header count; avoid oversized `Authorization`/`Cookie` headers.
+- **Query string:** cap URL length, parameter count, value lengths, and filter complexity.
+- **Path:** cap segment count and identifier lengths; do not log raw paths if they contain sensitive data.
+- **JSON:** cap nesting depth, string length, number length, token count, and collection size if supported by the parser.
+- **Content encoding:** if accepting `gzip`/`br` or other encodings, cap both compressed bytes and expanded bytes; enforce decompression ratios and time limits.
+- **Multipart:** cap files, parts, fields, and total size.
 
-Không bật request compression chỉ vì tiết kiệm băng thông mà không có decompression limit. Một payload nhỏ sau nén có thể mở rộng rất lớn trong memory/CPU. Nếu không cần compressed request, có thể từ chối content encoding không hỗ trợ.
+Do not enable request compression just to save bandwidth without decompression limits. A tiny compressed payload can expand massively in memory/CPU. If compressed requests are unnecessary, reject unsupported content encodings.
 
-## 17. Giới hạn chi phí xử lý sau validation
+## 17. Limiting Post-Validation Processing Costs
 
-Một request nhỏ và hợp lệ vẫn có thể gây chi phí lớn. Ví dụ batch 100 item, mỗi item kích hoạt 20 query và 5 downstream calls có thể tạo tải lớn dù body chỉ vài KB.
+A small, valid request can still trigger heavy work. For example, a batch of 100 items where each item runs 20 queries and 5 downstream calls can overload services despite a tiny payload.
 
-Áp dụng thêm:
+Also enforce:
 
-- Max page size và max batch item count.
-- Query complexity/depth limit cho GraphQL hoặc filter DSL.
-- Timeout và cancellation cho truy vấn, parser và downstream call.
-- Concurrency limit cho export, report, upload và tác vụ tốn tài nguyên.
-- Rate limit theo principal, client, tenant và route.
-- Quota theo chu kỳ cho storage, API calls hoặc compute.
-- Idempotency cho operation có side effect để retry không nhân đôi tác động.
-- Circuit breaker/bulkhead để một dependency hoặc tenant không chiếm toàn bộ worker pool.
+- Max page sizes and max batch item counts.
+- Query complexity/depth limits for GraphQL or filter DSLs.
+- Timeouts and cancellation for queries, parsers, and downstream calls.
+- Concurrency limits for exports, reports, uploads, and resource-intensive tasks.
+- Rate limits per principal, client, tenant, and route.
+- Periodic quotas for storage, API calls, or compute.
+- Idempotency for operations with side effects so retries do not multiply impact.
+- Circuit breakers/bulkheads so one dependency or tenant cannot starve the entire worker pool.
 
-Validation kiểm tra một request có đúng contract hay không; resource budget kiểm tra request đó có được phép tiêu thụ mức tài nguyên hiện tại hay không. Hai quyết định cần được thiết kế riêng.
+Validation checks whether a request matches the contract; resource budgets check whether the request is allowed to consume the requested resources right now. Both decisions must be designed separately.
 
-## 18. Chọn response khi request vượt giới hạn
+## 18. Choosing Responses for Oversized Requests
 
-Khi body vượt giới hạn, trả `413` và response ngắn, ổn định. Không trả giới hạn nội bộ chi tiết nếu điều đó làm lộ cấu hình không cần thiết; có thể công bố mức tối đa theo API contract.
+When a body exceeds limits, return `413` with a short, consistent response. Avoid revealing detailed internal limits if doing so unnecessarily exposes configuration; published maximums may be documented in the API contract.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 413 Content Too Large
@@ -479,13 +479,13 @@ Content-Type: application/problem+json
 }
 ```
 
-Validation error có thể trả danh sách field và code, nhưng không trả rejected value. Không phản chiếu nguyên nội dung input vào response. Nếu proxy từ chối request trước application, response có thể khác format; hãy cấu hình error mapping ở edge nếu contract yêu cầu thống nhất.
+Validation errors can return field names and codes, but never rejected values. Never echo raw input back into the response. If a proxy rejects a request before it reaches the application, its response format may differ; configure edge error mapping if the contract requires uniformity.
 
-Ghi log event có route, declared/observed size nếu có, status, request ID và policy limit ID. Không log body hoặc filename/field content nhạy cảm. Có metric cho số request bị `413` để phân biệt client gửi nhầm với hành vi abuse.
+Log events with route, declared/observed size where available, status, request ID, and policy limit ID. Never log bodies or sensitive filenames/field contents. Emit metrics on `413` responses to distinguish misconfigured clients from abuse.
 
-## 19. Ví dụ cấu hình tổng hợp
+## 19. Combined Configuration Example
 
-Một cấu hình minh họa có thể chia giới hạn theo endpoint:
+An illustrative configuration splitting limits by endpoint:
 
 ```yaml
 api-limits:
@@ -505,53 +505,53 @@ api-limits:
       concurrency-per-tenant: 2
 ```
 
-Đây là schema ví dụ cho policy của ứng dụng, không phải property mặc định của Spring Boot. Cần map các giá trị này vào gateway, servlet container, multipart resolver và service limit tương ứng. Kiểm tra rằng limit thấp nhất có chủ đích và các tầng không mâu thuẫn khiến một endpoint bị từ chối bất ngờ.
+This is an example application policy schema, not default Spring Boot properties. Map these values to the corresponding gateway, servlet container, multipart resolver, and service limits. Ensure the lowest limit is intentional and layers do not conflict in ways that reject valid endpoints unexpectedly.
 
-## 20. Kiểm thử Bean Validation
+## 20. Testing Bean Validation
 
-Kiểm thử constraint ở cấp DTO và API:
+Test constraints at both DTO and API levels:
 
-| Ca kiểm thử | Input | Kết quả mong đợi |
+| Test Case | Input | Expected Result |
 |---|---|---|
-| Required string | `null`, `""`, chỉ whitespace. | `@NotBlank` từ chối. |
-| String length | Đúng max và vượt max. | Biên hợp lệ được chấp nhận; vượt ngưỡng bị từ chối. |
-| Numeric range | 0, số âm, min/max và vượt max. | Khớp miền nghiệp vụ đã định nghĩa. |
-| Decimal precision | Quá số chữ số hoặc scale. | Bị từ chối theo `@Digits`/domain rule. |
-| Nested object | Một line item thiếu field bắt buộc. | `@Valid` kích hoạt lỗi ở item đó. |
-| Collection size | 0, max item và max + 1. | Đúng giới hạn `@NotEmpty`/`@Size`. |
-| Cross-field | Start sau end hoặc hai field mâu thuẫn. | Class-level constraint từ chối. |
-| Enum/format | Giá trị ngoài allowlist hoặc identifier sai format. | Bị từ chối trước business operation. |
-| Validation group | Create thiếu field bắt buộc; update bỏ qua field theo contract. | Constraint group chạy đúng operation. |
-| Unknown property | Client gửi field không nằm trong DTO. | Hành vi strict/ignore được định nghĩa; không mass-assign. |
-| Error response | Trigger nhiều lỗi validation. | Có field/code ổn định; không chứa rejected value/stack trace. |
+| Required string | `null`, `""`, whitespace-only | Rejected by `@NotBlank` |
+| String length | Exact max and max + 1 | Boundary accepted; over-limit rejected |
+| Numeric range | 0, negatives, min/max, and out-of-bounds | Matches defined business bounds |
+| Decimal precision | Too many digits or excessive scale | Rejected per `@Digits`/domain rules |
+| Nested object | Child line item missing required field | `@Valid` reports error on that item |
+| Collection size | 0, max items, and max + 1 | Matches `@NotEmpty`/`@Size` limits |
+| Cross-field | Start after end or conflicting fields | Rejected by class-level constraint |
+| Enum/format | Off-allowlist value or malformed identifier | Rejected prior to business operation |
+| Validation group | Create missing required field; update omits field per contract | Group constraints execute per operation |
+| Unknown property | Client sends field absent from DTO | Strict/ignore policy enforced; no mass assignment |
+| Error response | Trigger multiple validation errors | Stable field/code list; no rejected values or stack traces |
 
-Test cả unit validator lẫn API integration. Một validator unit test pass không chứng minh Spring MVC đã kích hoạt `@Valid` trên endpoint thật.
+Test both unit validators and API integration. A passing validator unit test does not prove Spring MVC actually invokes `@Valid` on the real endpoint.
 
-## 21. Kiểm thử request size và resource limits
+## 21. Testing Request Size and Resource Limits
 
-Test body size ở ngay dưới, đúng bằng và vượt giới hạn. Dùng nhiều cách truyền body để phát hiện giới hạn chỉ dựa vào header:
+Test body sizes just below, at, and above limits. Vary how bodies are transmitted to catch header-only enforcement:
 
-- Có `Content-Length` nhỏ, bằng và lớn hơn limit.
-- Chunked transfer hoặc stream không khai báo length trước.
-- JSON body có một string rất lớn.
-- JSON có nhiều field dư hoặc nesting sâu.
-- Multipart có một file lớn, nhiều file nhỏ hoặc nhiều part/field.
-- Gzip body có compressed size nhỏ nhưng expanded size lớn.
-- Upload chậm, client ngắt giữa chừng và request đồng thời.
-- Batch đúng max item và vượt max item.
+- Explicit `Content-Length` below, equal to, and above the limit.
+- Chunked transfer or streams without declared length.
+- JSON body containing one huge string.
+- JSON with many extra fields or deep nesting.
+- Multipart with one large file, many small files, or excessive parts/fields.
+- Gzip body with small compressed size but large expanded size.
+- Slow uploads, mid-stream client disconnects, and concurrent requests.
+- Batches at max items and max + 1 items.
 
-Kết quả cần xác minh:
+Verify outcomes:
 
-- Request vượt ngưỡng bị dừng trước khi gây memory/CPU exhaustion.
-- Status `413` được trả nhất quán theo contract.
-- Không có partial business side effect hoặc file `AVAILABLE` khi upload thất bại.
-- Temporary file, multipart part và object tạm được cleanup.
-- Metric/log có request ID và size metadata cần thiết nhưng không chứa payload.
-- Một tenant gửi request lớn không làm cạn tài nguyên của tenant khác.
+- Oversized requests abort before exhausting memory or CPU.
+- `413` is returned consistently per contract.
+- No partial business side effects or `AVAILABLE` files remain when uploads fail.
+- Temporary files, multipart parts, and staging objects are cleaned up.
+- Metrics/logs capture request ID and size metadata without payloads.
+- One tenant sending large requests does not starve other tenants' resources.
 
-Không chỉ test qua MockMvc nếu giới hạn nằm ở reverse proxy hoặc servlet container. Cần integration test qua ingress/container thật trong môi trường test vì MockMvc thường không tái hiện đầy đủ HTTP chunking, proxy buffering và container parser limits.
+Do not rely solely on MockMvc if limits live in a reverse proxy or servlet container. Run integration tests through real ingress/containers in test environments, since MockMvc does not fully replicate HTTP chunking, proxy buffering, or container parser limits.
 
-## 22. Ví dụ MockMvc cho validation và request error
+## 22. MockMvc Example for Validation and Request Errors
 
 ```java
 @SpringBootTest
@@ -579,7 +579,7 @@ class OrderValidationTest {
 
     @Test
     void rejectsTooManyItems() throws Exception {
-        // Fixture tạo max + 1 items; không cần hard-code body lớn.
+        // Fixture generates max + 1 items; no need to hardcode a large body.
         String body = requestWithItemCount(51);
 
         mvc.perform(post("/api/orders")
@@ -590,43 +590,43 @@ class OrderValidationTest {
 }
 ```
 
-Ví dụ dùng `jsonPath` và helper minh họa; cần khớp response schema của ứng dụng. Đối với `413`, tạo integration test qua gateway/container đã cấu hình giới hạn thay vì giả định MockMvc sẽ thực thi limit ở hạ tầng.
+This example uses `jsonPath` and an illustrative helper; match your application's response schema. For `413`, add integration tests hitting the configured gateway/container rather than assuming MockMvc enforces infrastructure limits.
 
-## 23. Những anti-pattern thường gặp
+## 23. Common Anti-Patterns
 
-| Anti-pattern | Rủi ro | Cách khắc phục |
+| Anti-Pattern | Risk | Fix |
 |---|---|---|
-| Chỉ dùng `@Size` để giới hạn request | Validation chạy sau khi body được parse; không ngăn body quá lớn. | Giới hạn bytes ở edge/container và bounded streaming. |
-| Chỉ kiểm tra `Content-Length` | Chunked/unknown-length body có thể vượt ngưỡng. | Đếm bytes thực tế khi đọc và enforce ở proxy/container. |
-| Dùng `ContentCachingRequestWrapper` như limiter | Có thể cache body lớn trong memory mà không từ chối đúng ngưỡng. | Dùng request-size enforcement chuyên biệt. |
-| Dùng JPA entity làm `@RequestBody` | Client có thể bind field server-owned/mass assignment. | DTO riêng với allowlist field. |
-| Quên `@Valid` ở nested list | Constraint của từng item không chạy như mong đợi. | Dùng container element constraint và `@Valid`. |
-| Dùng regex phức tạp không giới hạn input | Có thể tạo ReDoS. | Regex đơn giản, giới hạn độ dài và test worst-case. |
-| Trả rejected value trong lỗi | Có thể phản chiếu password, token, PII hoặc body lớn. | Chỉ trả field và error code đã chuẩn hóa. |
-| Một body limit cho mọi route | Upload bị chặn hoặc JSON endpoint nhận quá nhiều dữ liệu. | Limit theo route/content type/use case. |
-| Chỉ giới hạn một file multipart | Nhiều part nhỏ hoặc field lớn vẫn gây cạn tài nguyên. | Giới hạn tổng request, file count, part count và field size. |
-| Bỏ qua decompression size | Payload nén nhỏ mở rộng rất lớn. | Giới hạn compressed và expanded bytes/ratio. |
-| Không giới hạn batch/query cost | Body nhỏ vẫn tạo nhiều query/downstream work. | Max items, complexity, timeout, concurrency và quota. |
-| Chỉ test bằng MockMvc | Không kiểm tra ingress/container thực tế. | Integration test qua proxy và servlet container. |
+| Relying only on `@Size` for request limits | Validation runs after parsing; fails to stop huge bodies | Limit bytes at edge/container and via bounded streaming |
+| Checking only `Content-Length` | Chunked/unknown-length bodies bypass check | Count actual bytes read and enforce at proxy/container |
+| Using `ContentCachingRequestWrapper` as a limiter | Buffers large bodies in memory without enforcing rejection | Use dedicated request-size enforcement |
+| Using JPA entities as `@RequestBody` | Clients bind server-owned fields / mass assignment | Use dedicated DTOs with field allowlists |
+| Forgetting `@Valid` on nested lists | Element constraints fail to run as expected | Use container element constraints and `@Valid` |
+| Complex regexes with unbounded input | Can cause ReDoS | Keep regexes simple, bound length, and test worst cases |
+| Returning rejected values in errors | Can echo passwords, tokens, PII, or huge bodies | Return only field paths and standardized error codes |
+| Single body limit across all routes | Blocks uploads or lets JSON endpoints accept excessive data | Configure limits per route/content type/use case |
+| Limiting only individual multipart files | Many tiny parts or large fields still exhaust resources | Limit total request size, file count, part count, and field size |
+| Ignoring decompressed size | Small compressed payloads expand massively | Cap compressed and expanded bytes/ratios |
+| Unbounded batch/query cost | Small bodies still trigger excessive queries/downstream work | Cap max items, complexity, timeouts, concurrency, and quotas |
+| Testing only with MockMvc | Misses real ingress/container limits | Run integration tests through proxy and servlet container |
 
-## 24. Checklist triển khai
+## 24. Implementation Checklist
 
-- [ ] Có `spring-boot-starter-validation` và DTO riêng cho request?
-- [ ] Required, length, range, format và nested collection constraints được khai báo?
-- [ ] `@Valid` được áp dụng cho object lồng nhau và từng collection element?
-- [ ] Cross-field/domain invariants được kiểm tra ở đúng tầng?
-- [ ] Method validation được kích hoạt và có test qua Spring proxy?
-- [ ] Validation groups chỉ dùng cho create/update semantics, không dùng thay authorization?
-- [ ] Client không thể bind `tenantId`, `ownerId`, role hoặc field server-owned?
-- [ ] Error response không lộ rejected value, stack trace hoặc dữ liệu nhạy cảm?
-- [ ] Có body byte limit ở gateway/proxy và enforcement phù hợp ở application/container?
-- [ ] Chunked/unknown-length body được giới hạn bằng bytes thực tế?
-- [ ] Multipart có max file, total request, file count/part count và temp storage policy?
-- [ ] Header, query, JSON depth, compressed/expanded bytes được giới hạn?
-- [ ] Có page/batch/query complexity, timeout, concurrency, rate limit và quota?
-- [ ] Request vượt ngưỡng trả `413` và không tạo partial side effect?
-- [ ] Có test ngay dưới/đúng/vượt limit, chunked, multipart, gzip và concurrent requests?
-- [ ] Có integration test qua reverse proxy và servlet container thực tế?
-- [ ] Log/metric chỉ ghi metadata cần thiết, không ghi body hoặc secret?
+- [ ] `spring-boot-starter-validation` is present and separate DTOs are used for requests?
+- [ ] Required, length, range, format, and nested collection constraints are declared?
+- [ ] `@Valid` is applied to nested objects and every collection element?
+- [ ] Cross-field/domain invariants are enforced at the right layer?
+- [ ] Method validation is enabled and tested through Spring proxies?
+- [ ] Validation groups are used only for create/update semantics, never instead of authorization?
+- [ ] Clients cannot bind `tenantId`, `ownerId`, roles, or server-owned fields?
+- [ ] Error responses never expose rejected values, stack traces, or sensitive data?
+- [ ] Body byte limits are enforced at the gateway/proxy and appropriately at application/container?
+- [ ] Chunked/unknown-length bodies are bounded by actual bytes read?
+- [ ] Multipart has max file, total request, file/part count limits, and temp storage policies?
+- [ ] Headers, queries, JSON depth, and compressed/expanded bytes are bounded?
+- [ ] Page/batch/query complexity, timeout, concurrency, rate limit, and quota controls are in place?
+- [ ] Oversized requests return `413` with zero partial side effects?
+- [ ] Tests cover just-under/at/over limits, chunked, multipart, gzip, and concurrent requests?
+- [ ] Integration tests run through the actual reverse proxy and servlet container?
+- [ ] Logs/metrics record only required metadata without logging bodies or secrets?
 
-Bean Validation giúp Spring API từ chối dữ liệu sai contract và giảm lỗi ở tầng nghiệp vụ, còn request size limit bảo vệ tài nguyên trước khi dữ liệu được parse hoặc xử lý. Thiết kế tốt kết hợp DTO allowlist, nested/cross-field constraints, validation ở service boundary, giới hạn bytes thực tế tại edge/container/application và budget cho batch/downstream work. Luôn kiểm tra cả response lẫn trạng thái dữ liệu sau request bị từ chối; một lỗi validation hoặc `413` chỉ có ý nghĩa khi request không để lại side effect ngoài ý muốn.
+Bean Validation enables Spring APIs to reject malformed contracts and reduce business-layer failures, while request size limits protect resources before data is parsed or processed. Sound designs combine DTO allowlists, nested/cross-field constraints, service-boundary validation, actual byte limits at edge/container/application layers, and budgets for batch/downstream work. Always verify both the response and underlying data state after a rejected request; a validation error or `413` only holds value when the rejected request leaves zero unintended side effects.

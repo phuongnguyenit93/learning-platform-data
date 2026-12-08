@@ -1,51 +1,51 @@
-# Chọn JVM, working directory và tham số cho tiến trình kiểm thử
+# Choosing JVM, Working Directory, and Arguments for Test Processes
 
-Khi chạy kiểm thử bằng Apache Ant, đôi khi cần một tiến trình Java riêng với JDK, thư mục làm việc, tham số dòng lệnh và biến môi trường được kiểm soát. Ví dụ, bộ kiểm thử có thể cần chạy bằng JDK 17 trong khi Ant đang chạy bằng JDK 21, cần đọc fixture tương đối với một thư mục test riêng hoặc cần nhận các tùy chọn như `--profile integration`.
+When running tests with Apache Ant, you sometimes need a separate Java process with a controlled JDK, working directory, command-line arguments, and environment variables. For example, a test suite might need to run on JDK 17 while Ant runs on JDK 21, need to read fixtures relative to a dedicated test directory, or need to receive options like `--profile integration`.
 
-Task `<java>` của Ant có thể khởi chạy một lớp Java hoặc một JAR. Khi bật `fork="true"`, Ant tạo JVM con và cung cấp các thuộc tính để chọn executable, working directory, JVM arguments, application arguments, system properties và environment variables. Đây là cách phù hợp khi muốn kiểm soát tiến trình kiểm thử độc lập với JVM đang chạy Ant.
+Ant's `<java>` task can launch a Java class or a JAR. When `fork="true"` is enabled, Ant spawns a child JVM and provides attributes to choose the executable, working directory, JVM arguments, application arguments, system properties, and environment variables. This is the appropriate approach when you want to control the test process independently of the JVM running Ant.
 
-## 1. Phân biệt JVM của Ant và JVM chạy kiểm thử
+## 1. Distinguishing Ant's JVM and the test-running JVM
 
-Ant là một chương trình Java, nên bản thân tiến trình Ant đã chạy bên trong một JVM. Khi task `<java>` được cấu hình `fork="true"`, task khởi chạy một tiến trình Java khác để chạy test launcher hoặc chương trình kiểm thử.
+Ant is a Java program, so the Ant process itself already runs inside a JVM. When the `<java>` task is configured with `fork="true"`, the task launches another Java process to run the test launcher or test program.
 
 ```text
 Terminal / CI job
       |
       v
    Ant process
-   JVM A (JDK dùng để chạy Ant)
+   JVM A (JDK used to run Ant)
       |
       |  <java fork="true">
       v
    Test process
-   JVM B (JDK dùng để chạy kiểm thử)
+   JVM B (JDK used to run tests)
       |
       v
    Test runner / test suite
 ```
 
-Hai JVM có thể dùng cùng một JDK hoặc hai JDK khác nhau. Chẳng hạn, Ant có thể chạy bằng JDK 21 nhưng test integration cần xác nhận ứng dụng tương thích với JDK 17. Khi đó, chọn executable Java 17 cho tiến trình kiểm thử.
+The two JVMs can use the same JDK or two different JDKs. For example, Ant can run on JDK 21 while integration tests need to confirm the application is compatible with JDK 17. In that case, choose the Java 17 executable for the test process.
 
-Nếu không fork, task `<java>` chạy lớp được chỉ định trong JVM của Ant. Khi ấy không thể chọn một executable JVM khác cho lần chạy đó, và các thiết lập riêng của một tiến trình như working directory hay environment không có cùng ý nghĩa như khi fork.
+Without forking, the `<java>` task runs the specified class inside Ant's JVM. In that case, you cannot select a different JVM executable for that run, and per-process settings such as working directory or environment do not carry the same meaning as when forked.
 
-### 1.1. Khi nào cần fork?
+### 1.1. When is forking needed?
 
-Nên dùng `fork="true"` khi:
+Use `fork="true"` when:
 
-- Cần chạy test bằng một JDK khác với JDK đang chạy Ant.
-- Cần truyền JVM arguments như `-Xmx`, `-ea`, `-D...` hoặc tùy chọn module.
-- Cần đặt working directory riêng cho test process.
-- Cần kiểm soát environment variables của tiến trình con.
-- Muốn cô lập lỗi hoặc trạng thái static của test khỏi JVM Ant.
-- Cần timeout cho một tiến trình kiểm thử độc lập.
+- Tests need to run on a different JDK than the one running Ant.
+- You need to pass JVM arguments such as `-Xmx`, `-ea`, `-D...`, or module options.
+- You need to set a dedicated working directory for the test process.
+- You need to control environment variables of the child process.
+- You want to isolate test errors or static state from Ant's JVM.
+- A timeout is needed for an independent test process.
 
-Không fork có thể tiết kiệm thời gian khởi động và phù hợp với một số task chạy nhanh, nhưng dùng chung JVM có thể làm trạng thái hệ thống hoặc classloader ảnh hưởng giữa các lần thực thi. Với kiểm thử cần xác nhận môi trường runtime thực tế, fork thường rõ ràng hơn.
+Not forking can save startup overhead and fits some fast tasks, but sharing a JVM can cause system state or classloaders to affect subsequent executions. For tests that need to verify an actual runtime environment, forking is usually cleaner.
 
-## 2. Chọn executable JVM bằng thuộc tính `jvm`
+## 2. Selecting the JVM executable with the `jvm` attribute
 
-Khi `fork="true"`, thuộc tính `jvm` của task `<java>` chỉ định đường dẫn đến chương trình Java dùng để khởi chạy tiến trình con. Nếu không chỉ định, Ant sử dụng Java executable tương ứng với môi trường Java đang chạy Ant.
+When `fork="true"`, the `jvm` attribute of the `<java>` task specifies the path to the Java executable used to launch the child process. If omitted, Ant uses the Java executable corresponding to the Java environment running Ant.
 
-Ví dụ:
+Example:
 
 ```xml
 <property name="test.java" value="/opt/jdk-17/bin/java"/>
@@ -60,25 +60,25 @@ Ví dụ:
 </target>
 ```
 
-Đường dẫn trong ví dụ là Linux. Trên Windows, executable thường có tên `java.exe`, ví dụ `C:\Program Files\Java\jdk-17\bin\java.exe`.
+The path in the example is for Linux. On Windows, the executable is typically named `java.exe`, for example `C:\Program Files\Java\jdk-17\bin\java.exe`.
 
-### 2.1. Đặt JVM theo môi trường
+### 2.1. Setting the JVM per environment
 
-Có thể truyền đường dẫn JVM từ dòng lệnh để cùng một build file chạy trên nhiều máy:
+You can pass the JVM path from the command line so the same build file runs across multiple machines:
 
 ```bash
 ant -Dtest.java=/opt/jdk-17/bin/java test-integration
 ```
 
-PowerShell trên Windows:
+PowerShell on Windows:
 
 ```powershell
 ant "-Dtest.java=C:\Program Files\Java\jdk-17\bin\java.exe" test-integration
 ```
 
-Trong build file, nên có giá trị mặc định phù hợp với môi trường hoặc yêu cầu CI cung cấp `test.java` rõ ràng. Nếu dùng một đường dẫn mặc định, hãy đảm bảo nó tồn tại trên mọi máy chạy target đó.
+In the build file, provide a default suitable for the environment or require CI to supply `test.java` explicitly. If using a default path, make sure it exists on every machine running that target.
 
-Ví dụ khai báo theo biến môi trường `JAVA17_HOME`:
+Example declaring from the `JAVA17_HOME` environment variable:
 
 ```xml
 <property environment="env"/>
@@ -91,23 +91,23 @@ Ví dụ khai báo theo biến môi trường `JAVA17_HOME`:
 </target>
 ```
 
-Trên Windows, cần cấu hình đường dẫn đến `java.exe` tương ứng, chẳng hạn dùng một property riêng theo môi trường. Không giả định rằng đường dẫn `/bin/java` trên mọi hệ điều hành đều trỏ đến executable hợp lệ.
+On Windows, configure the path to the corresponding `java.exe`, such as using a separate environment-specific property. Do not assume that `/bin/java` resolves to a valid executable on every operating system.
 
-### 2.2. Kiểm tra JVM đã chọn
+### 2.2. Checking the selected JVM
 
-Trước khi chạy test, có thể in cấu hình executable mà build định dùng:
+Before running tests, you can print the executable configuration the build intends to use:
 
 ```xml
 <echo message="Test JVM: ${test.java}"/>
 ```
 
-Để xác nhận runtime thực tế, có thể gọi một launcher nhỏ in `java.version`, `java.vendor` và `java.home`, hoặc chạy một target chẩn đoán riêng. Không nên chỉ dựa vào `java -version` trong terminal nếu target sử dụng một executable khác thông qua thuộc tính `jvm`. Đoạn `<echo>` ở trên cần nằm bên trong một target.
+To verify the actual runtime, invoke a small launcher that prints `java.version`, `java.vendor`, and `java.home`, or run a dedicated diagnostic target. Do not rely solely on `java -version` in the terminal if the target uses a different executable via the `jvm` attribute. The `<echo>` snippet above must reside inside a target.
 
-## 3. Working directory của tiến trình kiểm thử
+## 3. Working directory of the test process
 
-Thuộc tính `dir` của task `<java>` chỉ định thư mục làm việc hiện tại cho tiến trình Java được fork. Đây là thư mục mà chương trình con nhìn thấy như working directory khi mở các đường dẫn tương đối.
+The `dir` attribute of the `<java>` task specifies the current working directory for the forked Java process. This is the directory the child program sees as its working directory when opening relative paths.
 
-Ví dụ:
+Example:
 
 ```xml
 <property name="test.work.dir" location="${basedir}/build/test-work"/>
@@ -126,11 +126,11 @@ Ví dụ:
 </target>
 ```
 
-Nếu launcher đọc tệp `fixtures/request.json` bằng đường dẫn tương đối, chương trình sẽ tìm đường dẫn đó bên dưới `build/test-work`, không phải mặc nhiên bên dưới thư mục chứa `build.xml`.
+If the launcher reads `fixtures/request.json` using a relative path, the program searches for that path under `build/test-work`, not implicitly under the directory containing `build.xml`.
 
-### 3.1. Tách working directory khỏi thư mục dự án
+### 3.1. Separating the working directory from the project directory
 
-Một cấu trúc thường dùng:
+A common structure:
 
 ```text
 sample-project/
@@ -146,9 +146,9 @@ sample-project/
         └── reports/
 ```
 
-Thư mục `test-work` có thể được tạo lại trước mỗi lần test. Test process có thể ghi file tạm và log vào đây mà không làm bẩn thư mục source.
+The `test-work` directory can be recreated before each test run. The test process can write temporary files and logs here without polluting the source directory.
 
-Nếu test cần đọc dữ liệu gốc ở `test-data/integration`, hãy truyền đường dẫn tuyệt đối qua system property hoặc application argument thay vì giả định working directory luôn giống nhau:
+If tests need to read original data in `test-data/integration`, pass the absolute path via a system property or application argument instead of assuming the working directory is always the same:
 
 ```xml
 <java classname="com.example.tests.IntegrationTestLauncher"
@@ -161,17 +161,17 @@ Nếu test cần đọc dữ liệu gốc ở `test-data/integration`, hãy truy
 </java>
 ```
 
-Trong mã Java, test có thể đọc `System.getProperty("test.data.dir")` để tìm fixture. Cách này giữ rõ hai vai trò: `dir` xác định nơi tiến trình bắt đầu làm việc; `test.data.dir` xác định vị trí dữ liệu đầu vào của test.
+In Java code, tests can read `System.getProperty("test.data.dir")` to locate fixtures. This keeps the two roles clear: `dir` determines where the process starts working; `test.data.dir` specifies the location of test input data.
 
-### 3.2. Phân biệt `dir` và `user.dir`
+### 3.2. Distinguishing `dir` and `user.dir`
 
-Khi tiến trình được fork với `dir`, Ant đặt working directory của tiến trình theo thư mục đã chỉ định. Không nên dùng `-Duser.dir=...` như cách thay thế cho `dir`: thay đổi property `user.dir` không tương đương với việc thay đổi current working directory của hệ điều hành cho tiến trình.
+When a process is forked with `dir`, Ant sets the process's working directory to the specified directory. Do not use `-Duser.dir=...` as a replacement for `dir`: changing the `user.dir` property is not equivalent to changing the operating system's current working directory for the process.
 
-Nếu cần một thư mục làm việc cụ thể, hãy dùng `dir` của `<java fork="true">`. Nếu test chỉ cần một đường dẫn dữ liệu, truyền một system property hoặc argument chứa đường dẫn rõ ràng.
+If a specific working directory is needed, use `dir` on `<java fork="true">`. If tests only need a data path, pass a system property or argument containing an explicit path.
 
-### 3.3. Working directory phải tồn tại
+### 3.3. The working directory must exist
 
-Hãy tạo thư mục làm việc trước khi khởi chạy tiến trình. Nếu thư mục chưa tồn tại, task có thể không khởi chạy được.
+Create the working directory before launching the process. If the directory does not exist, the task may fail to launch.
 
 ```xml
 <target name="prepare-test-work">
@@ -180,18 +180,18 @@ Hãy tạo thư mục làm việc trước khi khởi chạy tiến trình. Nế
 </target>
 ```
 
-Chỉ xóa thư mục mà build sở hữu, chẳng hạn một thư mục con riêng dưới `build/`. Không dùng một đường dẫn quá rộng như thư mục home hoặc thư mục dự án làm đích cho thao tác xóa.
+Delete only directories owned by the build, such as a dedicated subdirectory under `build/`. Never use a broad path such as the home directory or project directory as the target for a delete operation.
 
-Nếu cần giữ log hoặc dữ liệu sau test để điều tra lỗi, không xóa thư mục làm việc trước khi thu thập artifact. Có thể dọn nó trong target `clean` hoặc trong bước cleanup của CI sau khi đã lưu báo cáo.
+If logs or data must be kept after tests to investigate failures, do not delete the working directory before collecting artifacts. It can be cleaned in the `clean` target or in a CI cleanup step after reports have been archived.
 
-## 4. Phân biệt JVM arguments và application arguments
+## 4. Distinguishing JVM arguments and application arguments
 
-Một tiến trình Java nhận hai nhóm tham số chính:
+A Java process receives two main groups of parameters:
 
-1. JVM arguments: được xử lý bởi chương trình `java` trước khi lớp main chạy.
-2. Application arguments: được truyền cho phương thức `main(String[] args)` của chương trình.
+1. JVM arguments: processed by the `java` executable before the main class runs.
+2. Application arguments: passed to the program's `main(String[] args)` method.
 
-Trong Ant, dùng `<jvmarg>` cho nhóm thứ nhất và `<arg>` cho nhóm thứ hai.
+In Ant, use `<jvmarg>` for the first group and `<arg>` for the second.
 
 ```xml
 <java classname="com.example.tests.IntegrationTestLauncher"
@@ -210,40 +210,40 @@ Trong Ant, dùng `<jvmarg>` cho nhóm thứ nhất và `<arg>` cho nhóm thứ h
 </java>
 ```
 
-JVM nhận `-Xms`, `-Xmx`, `-ea` và `-Duser.timezone=UTC`. Lớp main nhận bốn application arguments theo đúng thứ tự: `--profile`, `integration`, `--config` và đường dẫn file cấu hình.
+The JVM receives `-Xms`, `-Xmx`, `-ea`, and `-Duser.timezone=UTC`. The main class receives four application arguments in exact order: `--profile`, `integration`, `--config`, and the configuration file path.
 
-### 4.1. Dùng một `<arg>` cho mỗi phần tử
+### 4.1. Use one `<arg>` per element
 
-Nên khai báo từng argument riêng để tránh lỗi phân tích dấu cách và dấu nháy:
+Declare each argument separately to avoid whitespace and quoting parsing errors:
 
 ```xml
 <arg value="--output-dir"/>
 <arg value="${test.work.dir}/reports with spaces"/>
 ```
 
-Đối số thứ hai là một chuỗi duy nhất, kể cả khi đường dẫn có dấu cách. Tránh tự thêm dấu nháy vào giá trị:
+The second argument is a single string, even when the path contains spaces. Avoid manually adding quotes into the value:
 
 ```xml
-<!-- Không nên: dấu nháy có thể trở thành một phần của argument. -->
+<!-- Avoid: quotes may become a literal part of the argument. -->
 <arg value="&quot;${test.work.dir}/reports with spaces&quot;"/>
 ```
 
-Nếu dùng `line` để truyền một chuỗi nhiều argument, Ant phải phân tích lại chuỗi đó thành từng phần. Với đường dẫn chứa dấu cách hoặc ký tự đặc biệt, `value` hoặc `file` thường dễ kiểm soát hơn.
+If using `line` to pass a multi-argument string, Ant has to parse that string back into parts. For paths containing spaces or special characters, `value` or `file` is usually easier to control.
 
-### 4.2. Truyền tham số dạng file hoặc path
+### 4.2. Passing file or path arguments
 
-Nested `<arg>` hỗ trợ các cách truyền giá trị khác nhau, trong đó `file` và `path` giúp Ant chuyển đổi đường dẫn theo hệ điều hành:
+Nested `<arg>` supports different ways to pass values, where `file` and `path` help Ant convert paths according to the operating system:
 
 ```xml
 <arg file="${basedir}/test-data/input.json"/>
 <arg value="${basedir}/test-data"/>
 ```
 
-Với nhiều thành phần đường dẫn, có thể tạo một Ant Path rồi chuyển thành chuỗi theo quy ước hệ điều hành bằng `<pathconvert>`, sau đó truyền chuỗi đó bằng `<arg value="..."/>`. Không tự nối dấu phân cách classpath của Windows và Unix bằng chuỗi cố định nếu Ant có thể tạo Path cho bạn.
+With multiple path components, you can create an Ant Path and convert it into an OS-convention string with `<pathconvert>`, then pass that string with `<arg value="..."/>`. Do not manually concatenate Windows and Unix classpath separators with hardcoded strings when Ant can construct the Path for you.
 
-### 4.3. Không nhầm argument của JVM với argument của test
+### 4.3. Do not confuse JVM arguments with test arguments
 
-Ví dụ sai về ý nghĩa:
+Semantically wrong example:
 
 ```xml
 <java classname="com.example.tests.IntegrationTestLauncher" fork="true">
@@ -251,18 +251,18 @@ Ví dụ sai về ý nghĩa:
 </java>
 ```
 
-`--profile integration` ở đây được đưa cho JVM executable, không phải cho chương trình kiểm thử. Nếu đây là tùy chọn của launcher, hãy dùng:
+Here `--profile integration` is passed to the JVM executable, not to the test program. If this is a launcher option, use:
 
 ```xml
 <arg value="--profile"/>
 <arg value="integration"/>
 ```
 
-Tương tự, `-Xmx1g` là tùy chọn JVM, không phải argument của phương thức `main`.
+Similarly, `-Xmx1g` is a JVM option, not an argument to the `main` method.
 
-## 5. Truyền system properties cho test process
+## 5. Passing system properties to the test process
 
-System property là cặp tên/giá trị mà mã Java đọc qua `System.getProperty`. Dùng nested `<sysproperty>` để truyền chúng cho tiến trình kiểm thử:
+A system property is a name/value pair that Java code reads via `System.getProperty`. Use nested `<sysproperty>` to pass them to the test process:
 
 ```xml
 <java classname="com.example.tests.IntegrationTestLauncher"
@@ -275,35 +275,35 @@ System property là cặp tên/giá trị mà mã Java đọc qua `System.getPro
 </java>
 ```
 
-Trong Java:
+In Java:
 
 ```java
 String profile = System.getProperty("test.profile");
 String dataDir = System.getProperty("test.data.dir");
 ```
 
-`<sysproperty>` khác `<jvmarg value="-Dkey=value"/>` ở cách biểu diễn. Cả hai có thể tạo system property cho JVM con; nested `<sysproperty>` thường dễ đọc, nhất là khi giá trị chứa đường dẫn hoặc được lấy từ Ant property.
+`<sysproperty>` differs from `<jvmarg value="-Dkey=value"/>` in syntax. Both can set system properties for the child JVM; nested `<sysproperty>` is usually easier to read, especially when values contain paths or come from Ant properties.
 
-### 5.1. Truyền property từ dòng lệnh Ant
+### 5.1. Passing properties from the Ant command line
 
-Có thể đặt giá trị thay đổi theo môi trường bằng `-D`:
+Environment-dependent values can be set with `-D`:
 
 ```bash
 ant -Dtest.profile=staging -Dtest.timeout=120 test-integration
 ```
 
-Sau đó dùng các property trong build file:
+Then use those properties in the build file:
 
 ```xml
 <sysproperty key="test.profile" value="${test.profile}"/>
 <sysproperty key="test.timeout" value="${test.timeout}"/>
 ```
 
-Hãy khai báo giá trị mặc định nếu target có thể chạy mà không truyền `-D`, hoặc kiểm tra property bắt buộc trước khi gọi test. Ant property có quy tắc first definition wins, nên cần chú ý thứ tự và nguồn khai báo.
+Declare default values if the target can run without `-D`, or check required properties before invoking tests. Ant properties follow a first-definition-wins rule, so pay attention to declaration order and sources.
 
-## 6. Truyền environment variables cho tiến trình con
+## 6. Passing environment variables to the child process
 
-Environment variables được đọc qua `System.getenv` hoặc các API hệ điều hành. Dùng nested `<env>` để truyền biến cho tiến trình Java được fork:
+Environment variables are read via `System.getenv` or OS APIs. Use nested `<env>` to pass variables to a forked Java process:
 
 ```xml
 <java classname="com.example.tests.IntegrationTestLauncher"
@@ -315,28 +315,28 @@ Environment variables được đọc qua `System.getenv` hoặc các API hệ �
 </java>
 ```
 
-Trong Java, có thể đọc:
+In Java, you can read:
 
 ```java
 String mode = System.getenv("APP_MODE");
 String dataDir = System.getenv("TEST_DATA_DIR");
 ```
 
-Environment variable và system property là hai cơ chế khác nhau. `APP_MODE` được đọc bằng `System.getenv("APP_MODE")`; property `test.profile` được đọc bằng `System.getProperty("test.profile")`.
+Environment variables and system properties are two different mechanisms. `APP_MODE` is read with `System.getenv("APP_MODE")`; the property `test.profile` is read with `System.getProperty("test.profile")`.
 
-### 6.1. Không vô tình ghi đè `PATH`
+### 6.1. Do not accidentally overwrite `PATH`
 
-Nếu cần thêm thư mục công cụ vào `PATH`, hãy giữ giá trị hiện tại và dùng cách nối đường dẫn phù hợp với hệ điều hành. Tránh thay toàn bộ `PATH` bằng một thư mục duy nhất, vì tiến trình test có thể không tìm được các chương trình hệ thống cần thiết.
+If you need to add a tools directory to `PATH`, preserve the current value and use an OS-appropriate path joining method. Avoid replacing the entire `PATH` with a single directory, because the test process may fail to find necessary system programs.
 
-Khi có thể, dùng `<env key="..." path="..."/>` cho biến dạng đường dẫn để Ant xử lý dấu phân cách theo nền tảng. Nếu cần giữ giá trị `PATH` hiện có, hãy nạp biến môi trường vào Ant và ghép thêm thư mục theo cách có kiểm soát, hoặc để CI chuẩn bị environment trước khi gọi Ant.
+When possible, use `<env key="..." path="..."/>` for path-style variables so Ant handles platform separators. If keeping the existing `PATH`, load environment variables into Ant and append directories in a controlled manner, or let CI prepare the environment before calling Ant.
 
-### 6.2. Không truyền secret qua log
+### 6.2. Do not leak secrets into logs
 
-Không in token, password hoặc khóa truy cập vào `<echo>`, application arguments hoặc lệnh có thể được ghi lại trong log CI. Nếu test cần secret, cấp qua cơ chế secret của CI hoặc môi trường được bảo vệ, giới hạn quyền truy cập và tránh echo giá trị đó.
+Do not print tokens, passwords, or access keys into `<echo>`, application arguments, or commands that might be recorded in CI logs. If tests need secrets, supply them via CI secret mechanisms or a protected environment, restrict access, and avoid echoing those values.
 
-## 7. Classpath của tiến trình kiểm thử
+## 7. Classpath of the test process
 
-JVM có thể khởi động đúng nhưng test vẫn thất bại nếu classpath thiếu test runner, class của ứng dụng hoặc dependency. Với `<java>`, dùng nested `<classpath>`:
+The JVM may start properly, yet tests still fail if the classpath is missing the test runner, application classes, or dependencies. With `<java>`, use nested `<classpath>`:
 
 ```xml
 <path id="test.classpath">
@@ -354,13 +354,13 @@ JVM có thể khởi động đúng nhưng test vẫn thất bại nếu classpa
 </java>
 ```
 
-Classpath thường cần test classes, application classes và các thư viện kiểm thử/runtime. Nếu dùng Ivy, có thể tạo Ant Path từ configuration `test` rồi kết hợp với output directories của dự án.
+The classpath typically needs test classes, application classes, and test/runtime libraries. If using Ivy, you can construct an Ant Path from the `test` configuration and combine it with the project's output directories.
 
-Classpath là đường dẫn tìm lớp; working directory là thư mục hiện tại của tiến trình. Thêm một thư mục vào classpath không làm nó trở thành working directory và đặt `dir` không tự thêm thư mục đó vào classpath.
+Classpath is the class search path; working directory is the current directory of the process. Adding a directory to the classpath does not make it the working directory, and setting `dir` does not automatically add that directory to the classpath.
 
-## 8. Giới hạn thời gian và xử lý mã thoát
+## 8. Timeouts and exit code handling
 
-Một tiến trình kiểm thử có thể treo do deadlock, chờ mạng hoặc chờ tài nguyên. Thuộc tính `timeout` của `<java fork="true">` giới hạn thời gian chạy theo mili giây.
+A test process can hang due to a deadlock, waiting on the network, or waiting for resources. The `timeout` attribute of `<java fork="true">` limits execution time in milliseconds.
 
 ```xml
 <java classname="com.example.tests.IntegrationTestLauncher"
@@ -371,9 +371,9 @@ Một tiến trình kiểm thử có thể treo do deadlock, chờ mạng hoặc
 </java>
 ```
 
-Ví dụ giới hạn năm phút. Chọn timeout dựa trên thời lượng test bình thường và tài nguyên của CI; timeout quá thấp có thể làm test hợp lệ thất bại trên máy chậm.
+The example sets a five-minute limit. Choose a timeout based on normal test duration and CI resources; too low a timeout can cause valid tests to fail on slow machines.
 
-`failonerror="true"` làm build thất bại nếu chương trình con kết thúc với mã thoát khác 0. Nếu cần tự xử lý mã thoát, có thể đặt `resultproperty` và để `failonerror="false"`:
+`failonerror="true"` fails the build if the child program exits with a non-zero exit code. If you need to handle the exit code yourself, you can set `resultproperty` and leave `failonerror="false"`:
 
 ```xml
 <target name="run-integration-tests">
@@ -393,13 +393,13 @@ Ví dụ giới hạn năm phút. Chọn timeout dựa trên thời lượng tes
 </target>
 ```
 
-Nếu không cần xử lý riêng mã thoát, dùng `failonerror="true"` đơn giản và dễ hiểu hơn. `resultproperty` hữu ích khi muốn phân biệt nhiều loại kết quả hoặc tạo thông báo lỗi tùy chỉnh.
+If custom exit code handling is not needed, using `failonerror="true"` is simpler and easier to read. `resultproperty` is useful when wanting to distinguish multiple outcome types or craft a custom error message.
 
-## 9. Dùng task `<junit>` khi chạy JUnit
+## 9. Using the `<junit>` task when running JUnit
 
-Nếu dự án sử dụng JUnit, Ant có task `<junit>` để khám phá và thực thi test theo cấu hình JUnit, đồng thời tạo formatter và báo cáo. Task này khác với việc dùng `<java>` để gọi một lớp launcher tự viết.
+If a project uses JUnit, Ant has the `<junit>` task to discover and execute tests according to JUnit configuration, as well as produce formatters and reports. This task differs from using `<java>` to invoke a custom-written launcher class.
 
-Ví dụ:
+Example:
 
 ```xml
 <junit fork="true"
@@ -430,20 +430,20 @@ Ví dụ:
 </junit>
 ```
 
-Các điểm cần chú ý:
+Key points to note:
 
-- `fork="true"` chạy test trong JVM con.
-- `forkmode` điều khiển cách tái sử dụng JVM giữa các test; `once` dùng một tiến trình cho batch, còn các chế độ khác có thể tạo tiến trình theo test hoặc nhóm test.
-- `jvm` có thể chỉ định executable JVM cho tiến trình fork.
-- Nested `<jvmarg>`, `<sysproperty>` và `<env>` cấu hình JVM và môi trường test.
-- `timeout` đặt giới hạn thời gian cho test process.
-- `formatter` và `batchtest` cấu hình đầu ra báo cáo và tập test.
+- `fork="true"` runs tests in a child JVM.
+- `forkmode` controls JVM reuse across tests; `once` uses one process for the batch, while other modes may spawn processes per test or test group.
+- `jvm` can specify the JVM executable for the forked process.
+- Nested `<jvmarg>`, `<sysproperty>`, and `<env>` configure the JVM and test environment.
+- `timeout` sets the time limit for the test process.
+- `formatter` and `batchtest` configure report output and the test set.
 
-Task `<junit>` có các thuộc tính và nested element riêng theo phiên bản Ant/JUnit. Không nhầm `tempdir` của task với working directory của tiến trình. Khi cần đặt working directory một cách tường minh cho một launcher Java, task `<java fork="true" dir="...">` cung cấp thuộc tính `dir`. Nếu dùng `<junit>`, hãy kiểm tra tài liệu phiên bản đang cài về working directory và cách task khởi chạy fork; có thể dùng đường dẫn fixture tuyệt đối để tránh phụ thuộc vào thư mục hiện tại.
+The `<junit>` task has its own attributes and nested elements depending on the Ant/JUnit version. Do not confuse the task's `tempdir` with the process working directory. When needing to explicitly set the working directory for a Java launcher, `<java fork="true" dir="...">` provides the `dir` attribute. If using `<junit>`, check the documentation for the installed version regarding working directory and how the task spawns forks; absolute fixture paths can be used to avoid relying on the current directory.
 
-## 10. Ví dụ hoàn chỉnh: chạy test launcher trong JVM riêng
+## 10. Complete example: running a test launcher in a separate JVM
 
-Build file sau kết hợp lựa chọn JVM, working directory, classpath, JVM arguments, application arguments, system properties, environment variables và timeout:
+The following build file combines JVM selection, working directory, classpath, JVM arguments, application arguments, system properties, environment variables, and timeout:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -454,7 +454,7 @@ Build file sau kết hợp lựa chọn JVM, working directory, classpath, JVM a
     <property name="test.report.dir" location="${build.dir}/test-reports"/>
     <property name="test.data.dir" location="${basedir}/test-data/integration"/>
 
-    <!-- CI có thể truyền -Dtest.java=/absolute/path/to/java -->
+    <!-- CI can pass -Dtest.java=/absolute/path/to/java -->
     <property name="test.java" value="${java.home}/bin/java"/>
 
     <path id="test.classpath">
@@ -503,68 +503,68 @@ Build file sau kết hợp lựa chọn JVM, working directory, classpath, JVM a
 </project>
 ```
 
-Trong môi trường Linux, nếu muốn dùng JDK 17:
+On Linux, if you want to use JDK 17:
 
 ```bash
 ant -Dtest.java=/opt/jdk-17/bin/java test-integration
 ```
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 ant "-Dtest.java=C:\Program Files\Java\jdk-17\bin\java.exe" test-integration
 ```
 
-Giá trị mặc định `${java.home}/bin/java` phù hợp với nhiều môi trường Unix-like, nhưng trên Windows cần cấu hình đường dẫn `java.exe` phù hợp. Build CI nên truyền `test.java` rõ ràng nếu cần kiểm thử trên JDK khác với JDK đang chạy Ant.
+The default `${java.home}/bin/java` suits many Unix-like environments, whereas on Windows an appropriate `java.exe` path needs to be configured. CI builds should pass `test.java` explicitly when testing on a different JDK than the one running Ant.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common errors and troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Test vẫn chạy bằng JDK của Ant | `fork` chưa bật hoặc `jvm` chưa được chỉ định đúng | Dùng `fork="true"`, đặt `jvm` đến executable Java cần dùng và in thông tin runtime từ test process |
-| Không tìm thấy executable Java | Đường dẫn `jvm` sai hoặc không có quyền thực thi | Kiểm tra file `java`/`java.exe`, quyền truy cập và cấu hình JDK |
-| Test không tìm thấy fixture | Working directory khác với giả định của test | Đặt `dir` rõ ràng hoặc truyền đường dẫn tuyệt đối qua system property/argument |
-| Test nhận thiếu tham số | Dùng nhầm `<jvmarg>` thay cho `<arg>` hoặc ngược lại | Đặt JVM option trong `jvmarg`, application option trong `arg` |
-| Đường dẫn có dấu cách bị tách thành nhiều argument | Ghép tham số bằng chuỗi `line` hoặc tự thêm dấu nháy sai | Dùng một `<arg value="..."/>` hoặc `<arg file="..."/>` cho mỗi argument |
-| JVM hết bộ nhớ | Heap mặc định không đủ cho test | Tăng `-Xmx` bằng `<jvmarg>` sau khi xem mức tiêu thụ thực tế |
-| Test không nhận system property | Đặt biến bằng `<env>` nhưng code đọc `System.getProperty`, hoặc ngược lại | Dùng `<sysproperty>` cho `System.getProperty`; `<env>` cho `System.getenv` |
-| Test bị treo làm CI chờ vô hạn | Không đặt timeout hoặc timeout quá dài | Đặt `timeout` phù hợp và điều tra thread dump/log khi hết thời gian |
-| Build vẫn thành công dù test trả mã lỗi | Không bật `failonerror` và không kiểm tra `resultproperty` | Dùng `failonerror="true"` hoặc kiểm tra mã thoát tường minh |
-| Test phụ thuộc trạng thái của lần chạy trước | Dùng chung working directory hoặc không dọn dữ liệu tạm | Tạo thư mục làm việc riêng, chuẩn bị fixture và cleanup có kiểm soát |
-| Máy local chạy được nhưng CI thất bại | JVM, environment, working directory hoặc classpath khác nhau | In thông tin runtime không nhạy cảm, cố định cấu hình và dùng đường dẫn tường minh |
+| Tests still run on Ant's JDK | `fork` not enabled or `jvm` not specified properly | Use `fork="true"`, point `jvm` to the target Java executable, and print runtime info from the test process |
+| Java executable not found | Wrong `jvm` path or missing execute permission | Check `java`/`java.exe` file, permissions, and JDK installation |
+| Tests cannot find fixtures | Working directory differs from test assumptions | Set `dir` explicitly or pass absolute paths via system property/argument |
+| Tests receive missing arguments | Used `<jvmarg>` instead of `<arg>` or vice versa | Put JVM options in `jvmarg`, application options in `arg` |
+| Path with spaces split into multiple arguments | Concatenated arguments in a `line` string or added incorrect quotes | Use one `<arg value="..."/>` or `<arg file="..."/>` per argument |
+| JVM runs out of memory | Default heap is insufficient for tests | Increase `-Xmx` via `<jvmarg>` after inspecting actual consumption |
+| Tests do not receive system property | Set variable with `<env>` while code reads `System.getProperty`, or vice versa | Use `<sysproperty>` for `System.getProperty`; `<env>` for `System.getenv` |
+| Hung test makes CI wait indefinitely | Timeout not set or set too high | Set an appropriate `timeout` and investigate thread dumps/logs on timeout |
+| Build still succeeds despite test returning error code | `failonerror` not enabled and `resultproperty` not checked | Use `failonerror="true"` or check the exit code explicitly |
+| Tests depend on state from previous run | Shared working directory or temporary data not cleaned | Create a dedicated working directory, prepare fixtures, and clean up controllably |
+| Works locally but fails on CI | Different JVM, environment, working directory, or classpath | Print non-sensitive runtime info, pin configuration, and use explicit paths |
 
-## 12. Nguyên tắc tổ chức test process
+## 12. Principles for organizing test processes
 
-Khi thiết kế target kiểm thử, nên tách các nhóm cấu hình để dễ đọc và thay đổi:
+When designing a test target, separate configuration groups for readability and maintainability:
 
-- JVM: executable, heap, assertion và system properties của runtime.
-- Working directory: thư mục riêng để test đọc/ghi đường dẫn tương đối.
-- Application arguments: tham số điều khiển test launcher hoặc suite.
-- Environment: biến môi trường mà tiến trình con cần nhận.
-- Classpath: test classes, application classes và dependency test/runtime.
-- Kết quả: timeout, mã thoát, log và report.
+- JVM: executable, heap, assertions, and runtime system properties.
+- Working directory: dedicated directory for tests to read/write relative paths.
+- Application arguments: parameters controlling the test launcher or suite.
+- Environment: environment variables the child process needs to receive.
+- Classpath: test classes, application classes, and test/runtime dependencies.
+- Results: timeout, exit code, logs, and reports.
 
-Đặt các giá trị thay đổi theo máy hoặc CI thành Ant property, chẳng hạn `test.java`, `test.work.dir` và `test.data.dir`. Tránh ghi cứng đường dẫn máy cá nhân trong build file. Dùng `location` để tạo đường dẫn tuyệt đối từ `${basedir}` khi cần đường dẫn ổn định.
+Make values that vary by machine or CI into Ant properties, such as `test.java`, `test.work.dir`, and `test.data.dir`. Avoid hardcoding personal machine paths in the build file. Use `location` to produce absolute paths from `${basedir}` when stable paths are needed.
 
-Không dùng working directory để thay thế classpath, không dùng system property thay cho environment variable nếu ứng dụng đọc một cơ chế cụ thể, và không đặt application argument thành JVM argument. Mỗi cấu hình điều khiển một phần khác nhau của tiến trình.
+Do not use the working directory as a substitute for the classpath, do not use a system property instead of an environment variable if the application reads a specific mechanism, and do not pass an application argument as a JVM argument. Each setting controls a different aspect of the process.
 
-## 13. Checklist cấu hình tiến trình kiểm thử
+## 13. Test process configuration checklist
 
-- [ ] Đã quyết định test chạy trong JVM Ant hay JVM con.
-- [ ] Nếu cần chọn JDK riêng, đã bật `fork="true"` và chỉ định `jvm` chính xác.
-- [ ] Đường dẫn `java`/`java.exe` tồn tại và tương thích với ứng dụng.
-- [ ] Đã tạo working directory trước khi khởi chạy test process.
-- [ ] `dir` trỏ đến thư mục riêng mà build có quyền quản lý.
-- [ ] Fixture và report có đường dẫn rõ ràng, không phụ thuộc ngầm vào current directory.
-- [ ] JVM options được khai báo bằng `<jvmarg>`.
-- [ ] Application arguments được khai báo bằng `<arg>` và giữ đúng ranh giới từng tham số.
-- [ ] System properties được truyền bằng `<sysproperty>` khi test đọc `System.getProperty`.
-- [ ] Environment variables được truyền bằng `<env>` khi test đọc `System.getenv`.
-- [ ] Classpath có test classes, application classes và dependency cần thiết.
-- [ ] Đã đặt timeout phù hợp và xác định cách xử lý mã thoát.
-- [ ] Log không làm lộ secret hoặc thông tin xác thực.
-- [ ] Working directory và dữ liệu tạm được dọn sau khi đã lưu artifact cần thiết.
+- [ ] Decided whether tests run in Ant's JVM or a child JVM.
+- [ ] If a separate JDK is needed, enabled `fork="true"` and specified `jvm` accurately.
+- [ ] Path to `java`/`java.exe` exists and is compatible with the application.
+- [ ] Created the working directory before launching the test process.
+- [ ] `dir` points to a dedicated directory managed by the build.
+- [ ] Fixtures and reports have explicit paths and do not implicitly rely on the current directory.
+- [ ] JVM options are declared using `<jvmarg>`.
+- [ ] Application arguments are declared using `<arg>` preserving per-argument boundaries.
+- [ ] System properties are passed using `<sysproperty>` when tests read `System.getProperty`.
+- [ ] Environment variables are passed using `<env>` when tests read `System.getenv`.
+- [ ] Classpath includes test classes, application classes, and required dependencies.
+- [ ] Configured an appropriate timeout and defined exit code handling.
+- [ ] Logs do not expose secrets or credentials.
+- [ ] Working directory and temporary data are cleaned after required artifacts are saved.
 
-Khi chọn đúng JVM, đặt working directory rõ ràng và phân biệt JVM arguments với application arguments, tiến trình kiểm thử của Ant sẽ có môi trường chạy nhất quán hơn giữa máy phát triển và CI. Task `<java fork="true">` cung cấp quyền kiểm soát trực tiếp cho một test launcher; task `<junit>` phù hợp khi cần tích hợp quy trình chạy và báo cáo JUnit.
+When choosing the right JVM, setting an explicit working directory, and distinguishing JVM arguments from application arguments, Ant's test process has a more consistent execution environment between developer machines and CI. The `<java fork="true">` task gives direct control for a test launcher; the `<junit>` task is appropriate when integrating JUnit execution and reporting workflows.
 
-Tài liệu tham khảo: [Apache Ant Manual — Java Task](https://ant.apache.org/manual/Tasks/java.html) và [Apache Ant Manual — JUnit Task](https://ant.apache.org/manual/Tasks/junit.html).
+References: [Apache Ant Manual — Java Task](https://ant.apache.org/manual/Tasks/java.html) and [Apache Ant Manual — JUnit Task](https://ant.apache.org/manual/Tasks/junit.html).

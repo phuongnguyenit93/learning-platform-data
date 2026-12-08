@@ -1,131 +1,131 @@
-# Đĩa ảo, snapshot máy ảo và tính nhất quán của dữ liệu
+# Virtual Disks, VM Snapshots, and Data Consistency
 
-Máy ảo (virtual machine, VM) nhìn thấy ổ đĩa như một thiết bị block thông thường, nhưng dữ liệu của ổ đĩa đó thường được lưu trong một file image hoặc volume do hypervisor quản lý. Khi cần thử nâng cấp hệ điều hành, thay đổi cấu hình hoặc phục hồi sau lỗi, quản trị viên có thể tạo **snapshot** để giữ lại trạng thái tại một thời điểm và quay lại khi cần.
+A virtual machine (VM) sees a disk as an ordinary block device, yet that disk's data is typically stored inside an image file or volume managed by the hypervisor. When needing to test an operating system upgrade, change configurations, or recover from errors, administrators can take a **snapshot** to preserve state at a point in time and revert when needed.
 
-Snapshot giúp tạo điểm khôi phục nhanh, nhưng việc có một snapshot không tự chứng minh dữ liệu bên trong VM nhất quán. Một snapshot có thể chỉ bảo đảm trạng thái đĩa giống như máy vừa mất điện; ứng dụng đang ghi dở có thể cần tự phục hồi. Muốn có bản chụp nhất quán với filesystem hoặc database, cần phối hợp flush dữ liệu, tạm dừng ghi (quiesce) và chụp các đĩa liên quan tại cùng một mốc.
+Snapshots provide quick restore points, yet having a snapshot does not automatically prove the data inside the VM is consistent. A snapshot may only guarantee disk state equivalent to a sudden power loss; applications with in-flight writes may still need recovery. To obtain a point-in-time copy consistent with the filesystem or database, writes must be flushed, paused (quiesced), and all related disks snapped at the same point.
 
-Bài học này kết nối ba lớp: **virtual disk** (đĩa ảo), **snapshot/checkpoint** (điểm chụp trạng thái) và **data consistency** (tính nhất quán dữ liệu). Các ví dụ dùng QEMU/KVM và libvirt để minh họa; nguyên tắc tương tự xuất hiện trong VMware, Hyper-V và các nền tảng cloud, dù tên gọi và semantics cụ thể khác nhau.
+This lesson connects three layers: **virtual disks**, **snapshots/checkpoints**, and **data consistency**. Examples use QEMU/KVM and libvirt for illustration; similar principles apply across VMware, Hyper-V, and cloud platforms, even though specific names and semantics differ.
 
-## 1. Đĩa ảo là gì?
+## 1. What Is a Virtual Disk?
 
-Đĩa ảo là thiết bị lưu trữ block được hypervisor trình bày cho hệ điều hành khách (guest OS). Guest có thể phân vùng, tạo filesystem, cài hệ điều hành và ghi dữ liệu như trên ổ đĩa vật lý. Hypervisor ánh xạ các thao tác đọc/ghi block đó tới một file image, logical volume hoặc thiết bị lưu trữ ở host.
+A virtual disk is a block storage device presented by the hypervisor to the guest operating system (guest OS). The guest can partition it, create filesystems, install an OS, and write data just like on a physical drive. The hypervisor maps those block read/write operations to an image file, logical volume, or storage device on the host.
 
 ```mermaid
 flowchart TD
-    A[Application trong guest] --> B[Guest filesystem]
+    A[Application in guest] --> B[Guest filesystem]
     B --> C[Virtual block device]
     C --> D[Hypervisor / virtual storage controller]
-    D --> E[Virtual disk image hoặc host volume]
+    D --> E[Virtual disk image or host volume]
     E --> F[Host filesystem / storage pool]
-    F --> G[SSD, HDD, SAN hoặc distributed storage]
+    F --> G[SSD, HDD, SAN, or distributed storage]
 ```
 
-Đĩa ảo tạo một lớp trừu tượng giữa guest và phần cứng lưu trữ. Guest thường không cần biết dữ liệu thực nằm trong file qcow2, VMDK, VHDX hay một volume trên storage array.
+A virtual disk forms an abstraction layer between the guest and storage hardware. The guest generally does not need to know whether real data resides in a `qcow2` file, VMDK, VHDX, or a volume on a storage array.
 
-## 2. Các định dạng virtual disk phổ biến
+## 2. Common Virtual Disk Formats
 
-| Định dạng | Nền tảng thường gặp | Đặc điểm khái quát |
-| --- | --- | --- |
-| RAW | QEMU/KVM và nhiều hypervisor | Ánh xạ block đơn giản, ít metadata; có thể dùng file sparse tùy filesystem host. |
-| QCOW2 | QEMU/KVM | Có metadata, hỗ trợ backing file, thin allocation và internal snapshot theo khả năng định dạng/phiên bản. |
-| VMDK | VMware và một số nền tảng khác | Có nhiều biến thể và cách tổ chức extent; thường gặp trong VM VMware. |
-| VHD/VHDX | Microsoft Hyper-V và công cụ liên quan | Hỗ trợ disk image; VHDX là định dạng mới hơn VHD, có khả năng mở rộng và metadata tốt hơn. |
-| VDI | VirtualBox | Định dạng đĩa ảo riêng của VirtualBox, có thể hỗ trợ dynamic allocation. |
+| Format | Common Platform | General Characteristics |
+|---|---|---|
+| RAW | QEMU/KVM and many hypervisors | Simple block mapping, minimal metadata; can use sparse files depending on host filesystem. |
+| QCOW2 | QEMU/KVM | Has metadata, supports backing files, thin allocation, and internal snapshots per format/version support. |
+| VMDK | VMware and several other platforms | Has multiple variants and extent layouts; commonly seen in VMware VMs. |
+| VHD/VHDX | Microsoft Hyper-V and related tools | Supports disk images; VHDX is newer than VHD with better scalability and metadata. |
+| VDI | VirtualBox | VirtualBox's native virtual disk format, supporting dynamic allocation. |
 
-Không nên đánh giá định dạng chỉ bằng phần mở rộng. Cần biết image thực sự là loại nào, có backing file hay không, có mã hóa hay không và hypervisor nào đang quản lý nó.
+Do not judge a format solely by its file extension. Know what type the image actually is, whether it has backing files, whether it is encrypted, and which hypervisor manages it.
 
-### RAW và image có metadata
+### RAW and Metadata-Backed Images
 
-RAW biểu diễn nội dung block theo cách trực tiếp, nên dễ chuyển đổi và thường có ít overhead định dạng. Tuy vậy, khả năng snapshot, sparse allocation hoặc metadata phụ thuộc storage bên dưới và công cụ quản lý.
+RAW represents block contents directly, making it easy to convert and keeping format overhead low. However, snapshot, sparse allocation, or metadata capabilities depend on the underlying storage and management tools.
 
-QCOW2 lưu metadata để ánh xạ guest block tới cluster dữ liệu trong file. Nó có thể hỗ trợ backing file để tạo overlay, giúp snapshot theo cơ chế copy-on-write. Đổi lại, việc tra cứu qua nhiều lớp metadata hoặc backing chain sâu có thể ảnh hưởng hiệu năng.
+QCOW2 stores metadata to map guest blocks to data clusters inside the file. It supports backing files to build overlays, enabling copy-on-write snapshots. In return, looking up across multiple metadata layers or deep backing chains can affect performance.
 
-### Kiểm tra image
+### Inspecting Images
 
-Với QEMU, có thể xem định dạng, virtual size, actual size và backing file bằng:
+With QEMU, inspect format, virtual size, actual size, and backing files using:
 
 ```bash
 qemu-img info vm-disk.qcow2
 qemu-img info --backing-chain vm-overlay.qcow2
 ```
 
-`virtual size` là dung lượng mà guest nhìn thấy; `disk size` hoặc actual allocation là lượng dung lượng host đang dùng tại thời điểm kiểm tra. Hai giá trị có thể rất khác nhau với thin-provisioned image.
+`virtual size` is the capacity seen by the guest; `disk size` or actual allocation is the host space currently consumed at inspection time. These two values can differ sharply for thin-provisioned images.
 
-## 3. Thin provisioning và thick provisioning
+## 3. Thin Provisioning and Thick Provisioning
 
-**Provisioning** mô tả cách dung lượng của đĩa ảo được cấp trên storage vật lý.
+**Provisioning** describes how virtual disk capacity is allocated on physical storage.
 
-- **Thick provisioned:** storage dành trước dung lượng cho đĩa theo cách triển khai của hypervisor/storage. Guest có thể nhìn thấy toàn bộ dung lượng đã cấu hình và host đã cam kết phần lớn hoặc toàn bộ dung lượng đó.
-- **Thin provisioned:** guest nhìn thấy dung lượng logic lớn, nhưng host chỉ cấp block vật lý khi dữ liệu được ghi hoặc theo cơ chế cấp phát của storage.
+- **Thick provisioned:** storage reserves capacity upfront for the disk according to the hypervisor/storage implementation. The guest sees the full configured capacity, and the host has already committed most or all of that space.
+- **Thin provisioned:** the guest sees a large logical capacity, while the host allocates physical blocks only as data is written or according to the storage allocation mechanism.
 
-Ví dụ, một VM có đĩa ảo 500 GB nhưng mới ghi 80 GB. Thin image có thể chỉ chiếm gần 80 GB cộng metadata và overhead; thick image có thể đã dành trước gần 500 GB.
+For example, a VM has a 500 GB virtual disk but has written only 80 GB. A thin image may occupy roughly 80 GB plus metadata and overhead; a thick image may already reserve nearly 500 GB.
 
-| Tiêu chí | Thin | Thick |
-| --- | --- | --- |
-| Dung lượng host ban đầu | Thường thấp hơn | Thường được dành trước nhiều hơn |
-| Hiệu quả sử dụng storage | Cao khi guest dùng ít hơn dung lượng logic | Dễ dự báo mức dung lượng đã cấp |
-| Rủi ro vận hành | Overcommit; host có thể hết chỗ khi VM tiếp tục ghi | Ít bất ngờ hơn về allocation nếu đã reserve đúng |
-| Snapshot/delta | Có thể tăng nhanh theo lượng block thay đổi | Snapshot vẫn có thể cần dung lượng bổ sung |
+| Criterion | Thin | Thick |
+|---|---|---|
+| Initial host capacity | Typically lower | Typically pre-reserved in greater proportion |
+| Storage efficiency | High when guest uses less than logical capacity | Easier to predict allocated space |
+| Operational risk | Overcommit; host can run out of space as VMs keep writing | Fewer surprises in allocation if properly reserved |
+| Snapshots/deltas | Can grow quickly with modified blocks | Snapshots can still require additional space |
 
-Thin provisioning không tạo ra dung lượng vật lý. Nếu tổng dung lượng logic cấp cho VM vượt xa dung lượng thực, host hoặc datastore có thể hết chỗ. Khi đó, nhiều VM có thể bị pause, lỗi ghi hoặc hỏng dữ liệu cùng lúc.
+Thin provisioning does not create physical storage capacity. If total logical space assigned to VMs far exceeds real capacity, the host or datastore can run out of space. When that occurs, multiple VMs may pause, hit write errors, or suffer data corruption simultaneously.
 
-## 4. Luồng ghi dữ liệu qua các lớp
+## 4. Write Data Flow Across Layers
 
-Một thao tác ghi từ ứng dụng trong guest có thể đi qua nhiều bộ đệm:
+A write operation from an application inside a guest can traverse multiple buffers:
 
-1. Ứng dụng ghi dữ liệu.
-2. Guest filesystem cập nhật page cache, journal hoặc metadata.
-3. Guest block layer gửi request qua virtual storage controller.
-4. Hypervisor xử lý request và có thể dùng cache của host.
-5. Host filesystem hoặc storage layer ghi dữ liệu xuống thiết bị.
-6. Controller/drive có thể có write cache riêng.
+1. The application writes data.
+2. The guest filesystem updates page cache, journal, or metadata.
+3. The guest block layer submits the request through the virtual storage controller.
+4. The hypervisor processes the request and may use a host cache.
+5. The host filesystem or storage layer writes data down to the device.
+6. The controller/drive may have its own write cache.
 
-Do đó, một lần `write()` thành công trong ứng dụng không nhất thiết có nghĩa dữ liệu đã nằm bền vững trên media. Để bảo vệ dữ liệu trước mất điện hoặc crash, filesystem và ứng dụng dựa vào flush, barrier, FUA hoặc cơ chế đồng bộ tương ứng; hypervisor và storage phải truyền đúng semantics đó xuống lớp dưới.
+Thus, a successful `write()` in an application does not automatically mean data is durably stored on physical media. To protect data against power loss or crashes, filesystems and applications rely on flushes, barriers, FUA, or equivalent sync mechanisms; the hypervisor and storage must propagate those semantics faithfully down to lower layers.
 
-### Write cache và flush
+### Write Cache and Flush
 
-Guest có thể yêu cầu flush để bảo đảm các ghi trước đó được đẩy tới một mốc bền vững. Nếu một lớp ở giữa báo đã hoàn tất khi dữ liệu vẫn chỉ nằm trong volatile cache, snapshot hoặc recovery sau sự cố có thể thiếu những ghi mà guest tin rằng đã commit.
+A guest can issue a flush to ensure prior writes reach a durable point. If an intermediate layer reports completion while data remains only in volatile cache, snapshots or crash recovery may miss writes the guest believed were committed.
 
-Chất lượng durability phụ thuộc cấu hình cache của guest, hypervisor, host filesystem, storage controller và thiết bị. Không nên tắt flush hoặc bật write-back cache chỉ để tăng benchmark nếu không có bảo vệ nguồn điện hoặc cơ chế bảo đảm dữ liệu tương ứng.
+Durability quality depends on cache settings across the guest, hypervisor, host filesystem, storage controller, and device. Never disable flushes or enable write-back caching just to boost benchmarks without power-loss protection or equivalent data safety guarantees.
 
-## 5. Snapshot máy ảo là gì?
+## 5. What Is a VM Snapshot?
 
-**Snapshot** giữ lại một góc nhìn về trạng thái của VM hoặc một hay nhiều virtual disk tại một thời điểm. Hypervisor thường dùng copy-on-write (COW) hoặc cơ chế storage snapshot tương đương để tránh phải sao chép toàn bộ đĩa ngay khi tạo snapshot.
+A **snapshot** preserves a view of a VM's state—or one or more virtual disks' state—at a point in time. Hypervisors typically use copy-on-write (COW) or equivalent storage snapshots to avoid copying the entire disk immediately upon snapshot creation.
 
-Snapshot có thể bao gồm:
+A snapshot may include:
 
-- Trạng thái một hoặc nhiều virtual disk.
-- Cấu hình VM tại thời điểm chụp, tùy nền tảng.
-- Trạng thái RAM và thiết bị ảo nếu tạo checkpoint có memory state.
-- Metadata để quản lý quan hệ giữa snapshot và disk image.
+- State of one or more virtual disks.
+- VM configuration at capture time, depending on the platform.
+- RAM and virtual device state if creating a checkpoint with memory state.
+- Metadata managing relationships between snapshots and disk images.
 
-Một snapshot chỉ chụp disk state không tự chứa RAM của guest. Một checkpoint có memory state có thể lưu thêm trạng thái RAM/CPU/device để tiếp tục từ trạng thái đang chạy hoặc tạm dừng, nếu hypervisor hỗ trợ và cấu hình phù hợp.
+A disk-only snapshot does not automatically capture guest RAM. A checkpoint with memory state can additionally save RAM/CPU/device state to resume from a running or paused state, if supported by the hypervisor and appropriately configured.
 
-### Snapshot khác backup
+### Snapshots Differ from Backups
 
-Snapshot thường được tạo nhanh và hữu ích cho rollback ngắn hạn. Nhưng snapshot có thể vẫn phụ thuộc vào cùng datastore, host hoặc backing chain với VM gốc. Nếu storage đó hỏng hoặc bị mã hóa bởi ransomware, VM và snapshot có thể cùng mất.
+Snapshots are quick to create and helpful for short-term rollbacks. However, snapshots may still depend on the same datastore, host, or backing chain as the original VM. If that storage fails or is encrypted by ransomware, both the VM and its snapshots can be lost together.
 
-Backup cần có bản sao độc lập, retention và quy trình restore đã kiểm thử. Snapshot có thể là một bước trong quy trình backup, nhưng một snapshot đơn lẻ không thay thế backup.
+A backup requires an independent copy, retention policies, and tested restore procedures. Snapshots can serve as a step in a backup workflow, yet a single snapshot does not replace a backup.
 
-## 6. Copy-on-write và snapshot chain
+## 6. Copy-on-Write and Snapshot Chains
 
-Với cơ chế external snapshot dựa trên backing file, image gốc được giữ làm lớp nền và các lần ghi mới chuyển sang một overlay/delta file. Khi guest đọc block:
+With external snapshots based on backing files, the original image is kept as a base layer and new writes go to an overlay/delta file. When the guest reads a block:
 
-1. Hypervisor kiểm tra block trong lớp mới nhất.
-2. Nếu block đã được ghi ở overlay, đọc từ overlay.
-3. Nếu chưa có, lần lượt tìm trong backing file cho tới lớp chứa block.
+1. The hypervisor checks the latest layer for the block.
+2. If the block was written in the overlay, read from the overlay.
+3. If not present, search backward through backing files until reaching the layer containing the block.
 
-Khi guest ghi block sau snapshot, dữ liệu mới được ghi vào lớp delta hiện hành. Bản dữ liệu cũ vẫn có thể được đọc từ lớp cha khi cần khôi phục snapshot trước đó.
+When the guest writes a block after a snapshot, new data goes to the active delta layer. Old data remains readable from parent layers if reverting to an earlier snapshot.
 
 ```mermaid
 flowchart TD
     VM[Guest virtual disk] --> D2[Current overlay: delta-02]
-    D2 -->|Block chưa có| D1[Previous overlay: delta-01]
-    D1 -->|Block chưa có| B[Base image]
+    D2 -->|Block not present| D1[Previous overlay: delta-01]
+    D1 -->|Block not present| B[Base image]
     D2 --> W[New writes go to current overlay]
 ```
 
-Một chain có thể trông như sau:
+A chain can look like:
 
 ```text
 base.qcow2
@@ -134,72 +134,72 @@ base.qcow2
                  └── active.qcow2
 ```
 
-Các lớp phụ thuộc lẫn nhau. Nếu xóa hoặc di chuyển một backing file mà không cập nhật chain, image phía trên có thể không đọc được dữ liệu.
+Layers depend on one another. Deleting or moving a backing file without updating the chain can render upper images unreadable.
 
-### Internal và external snapshot
+### Internal and External Snapshots
 
-- **Internal snapshot:** metadata và trạng thái snapshot được lưu bên trong một disk image có hỗ trợ tính năng này, ví dụ một số image QCOW2.
-- **External snapshot:** tạo image/delta mới bên ngoài; VM tiếp tục ghi vào lớp mới, còn image cũ trở thành backing layer.
+- **Internal snapshot:** snapshot metadata and state are stored inside a single disk image supporting the feature, such as some QCOW2 images.
+- **External snapshot:** creates a new external overlay/delta image; the VM continues writing to the new layer, while the older image becomes a read-only backing layer.
 
-Hypervisor có thể dùng snapshot của storage array hoặc cơ chế riêng khác. Không phải mọi snapshot đều được biểu diễn thành chuỗi file QCOW2.
+Hypervisors may also use storage-array snapshots or other proprietary mechanisms. Not every snapshot is represented as a chain of QCOW2 files.
 
-## 7. Snapshot đĩa và checkpoint có memory state
+## 7. Disk Snapshots vs. Memory-State Checkpoints
 
-| Loại | Thành phần được lưu | Khi restore |
-| --- | --- | --- |
-| Disk-only snapshot | Trạng thái virtual disk tại mốc chụp | VM thường khởi động lại từ disk state đã chụp; RAM đang chạy không được khôi phục. |
-| Snapshot có memory state | Disk state cùng RAM/CPU/device state theo hỗ trợ hypervisor | Có thể tiếp tục VM từ trạng thái đang chạy hoặc paused tại thời điểm chụp. |
-| VM configuration checkpoint | Có thể lưu cấu hình thiết bị/VM cùng disk hoặc memory tùy nền tảng | Khôi phục một tập trạng thái rộng hơn; semantics phụ thuộc sản phẩm. |
+| Type | Saved Components | On Restore |
+|---|---|---|
+| Disk-only snapshot | Virtual disk state at capture point | VM typically boots fresh from the captured disk state; running RAM is not restored. |
+| Memory-state snapshot | Disk state plus RAM/CPU/device state per hypervisor support | Can resume the VM from its running or paused state at capture time. |
+| VM configuration checkpoint | May save VM/device configuration alongside disk or memory depending on platform | Restores a broader state set; semantics vary by product. |
 
-Snapshot có memory state hữu ích khi cần quay lại trạng thái đang chạy, nhưng nó không tự làm ứng dụng bên trong nhất quán. Nếu RAM chứa dữ liệu chưa flush, snapshot có thể giữ cả dữ liệu trong RAM và trạng thái đĩa tương ứng; việc restore phải khôi phục đúng cặp trạng thái đó.
+A memory-state snapshot is helpful when needing to return to a live running state, yet it does not automatically make applications inside consistent. If RAM holds unflushed data, the snapshot captures both RAM data and matching disk state; restoring must recover the matching pair of states.
 
-Disk-only snapshot thường phù hợp cho điểm khôi phục sau nâng cấp hoặc thay đổi cấu hình, miễn là dữ liệu trên disk đã được quiesce hoặc ứng dụng chấp nhận crash recovery.
+Disk-only snapshots typically fit rollback points after upgrades or configuration edits, provided disk data was quiesced or applications tolerate crash recovery.
 
-Tên gọi của vendor khác nhau: “snapshot”, “checkpoint”, “standard checkpoint” hoặc “production checkpoint” có thể có semantics riêng. Luôn xác định rõ snapshot có bao gồm RAM không và guest được quiesce theo cách nào.
+Vendor terminology varies: "snapshot," "checkpoint," "standard checkpoint," or "production checkpoint" can carry distinct semantics. Always confirm whether RAM is included and how the guest is quiesced.
 
-## 8. Ba mức tính nhất quán của snapshot
+## 8. Three Levels of Snapshot Consistency
 
-Không phải snapshot nào cũng có cùng mức bảo đảm. Có thể phân biệt ba mức khái quát:
+Not all snapshots provide the same guarantees. Three general levels can be distinguished:
 
-### Crash-consistent
+### Crash-Consistent
 
-Snapshot crash-consistent tương tự trạng thái đĩa tại thời điểm máy bị mất điện đột ngột. Các block đã được ghi tới storage theo semantics của hypervisor có thể được giữ, nhưng dữ liệu còn trong RAM hoặc cache chưa flush có thể mất.
+A crash-consistent snapshot resembles disk state at the instant of sudden power loss. Blocks written to storage per hypervisor semantics are preserved, while data remaining in RAM or unflushed caches may be lost.
 
-Filesystem có journal thường có thể replay journal khi boot lại. Tuy vậy, ứng dụng có thể cần phục hồi transaction chưa hoàn tất. Crash-consistent thường là mức cơ bản khi snapshot disk mà không phối hợp với guest.
+Journaling filesystems can usually replay their journal on reboot. However, applications may need to recover incomplete transactions. Crash-consistent is generally the baseline when taking disk snapshots without guest coordination.
 
-### Filesystem-consistent
+### Filesystem-Consistent
 
-Snapshot filesystem-consistent cố gắng đưa filesystem về trạng thái có thể mount và phục hồi sạch hơn bằng cách flush dữ liệu/metadata và tạm dừng ghi trong lúc chụp. Trên Linux, cơ chế `fsfreeze` có thể đóng băng filesystem để các ghi mới bị chặn trong thời gian snapshot. Guest agent của hypervisor có thể điều phối freeze/thaw.
+A filesystem-consistent snapshot aims to leave filesystems in a cleanly mountable, recoverable state by flushing data/metadata and pausing writes during capture. On Linux, `fsfreeze` can freeze filesystems so new writes block during the snapshot window. A hypervisor guest agent can coordinate freeze/thaw.
 
-Filesystem-consistent không đồng nghĩa database hoặc ứng dụng đã hoàn tất transaction. Một database có thể đang có nhiều buffer nội bộ trong RAM mà filesystem không hiểu.
+Filesystem-consistent does not mean databases or applications have completed transactions. A database may hold internal buffers in RAM that the filesystem does not understand.
 
-### Application-consistent
+### Application-Consistent
 
-Snapshot application-consistent phối hợp với ứng dụng để flush/checkpoint hoặc tạm dừng hoạt động ghi theo giao thức riêng. Ví dụ:
+An application-consistent snapshot coordinates with applications to flush/checkpoint or quiesce writes according to application-specific protocols. Examples:
 
-- Database tạo checkpoint hoặc dùng online backup API.
-- Dịch vụ ghi file hoàn tất transaction và flush dữ liệu.
-- Windows dùng Volume Shadow Copy Service (VSS) cùng các VSS writer để quiesce ứng dụng hỗ trợ.
-- Ứng dụng phân tán dừng nhận lệnh ghi hoặc tạo checkpoint logic trước khi chụp.
+- Databases issue checkpoints or use online backup APIs.
+- File-writing services complete transactions and flush buffers.
+- Windows uses Volume Shadow Copy Service (VSS) with VSS writers to quiesce supported applications.
+- Distributed applications pause incoming writes or take logical checkpoints before capture.
 
-Application-consistent là mức phù hợp khi cần khôi phục trạng thái nghiệp vụ, nhưng phải được ứng dụng hoặc agent hỗ trợ; hypervisor không thể tự hiểu mọi định dạng dữ liệu.
+Application-consistent is the right level when business state must recover cleanly, though it requires application or agent support; the hypervisor cannot understand every data format on its own.
 
-| Mức | Điều được phối hợp | Điều vẫn cần lưu ý |
-| --- | --- | --- |
-| Crash-consistent | Điểm chụp block theo semantics storage | Ứng dụng có thể phải crash recovery; cache chưa flush có thể mất. |
-| Filesystem-consistent | Flush/freeze filesystem trong lúc chụp | Database/app có thể chưa ở application checkpoint. |
-| Application-consistent | Ứng dụng flush/checkpoint/quiesce theo giao thức | Cần kiểm tra tất cả dịch vụ và volume liên quan cùng được phối hợp. |
+| Level | What Is Coordinated | Remaining Considerations |
+|---|---|---|
+| Crash-consistent | Block capture point per storage semantics | Applications may require crash recovery; unflushed caches can be lost. |
+| Filesystem-consistent | Filesystem flush/freeze during capture | Databases/apps may not be at an application checkpoint. |
+| Application-consistent | Application flush/checkpoint/quiesce per protocol | Verify all related services and volumes are coordinated together. |
 
-## 9. Quiescing guest trước khi snapshot
+## 9. Quiescing a Guest Before Snapshot
 
-**Quiesce** là tạm dừng hoặc điều phối ghi để tạo một điểm chụp nhất quán. Một quy trình điển hình:
+**Quiesce** means pausing or coordinating writes to produce a consistent snapshot point. A typical workflow:
 
-1. Hypervisor yêu cầu guest agent bắt đầu chuẩn bị snapshot.
-2. Ứng dụng/database flush hoặc tạo checkpoint nếu có tích hợp.
-3. Guest filesystem flush dữ liệu và được freeze.
-4. Hypervisor tạo snapshot cho các disk cần thiết.
-5. Guest filesystem được thaw và ứng dụng tiếp tục ghi.
-6. Hypervisor/guest agent báo kết quả và log lại trạng thái.
+1. Hypervisor asks the guest agent to prepare for snapshot.
+2. Applications/databases flush or checkpoint if integrated.
+3. Guest filesystems flush data and are frozen.
+4. Hypervisor creates snapshots for required disks.
+5. Guest filesystems are thawed and applications resume writing.
+6. Hypervisor/guest agent reports completion and logs status.
 
 ```mermaid
 sequenceDiagram
@@ -208,7 +208,7 @@ sequenceDiagram
     participant A as Application / DB
     participant F as Guest filesystem
     H->>G: Request quiesce
-    G->>A: Flush / checkpoint (nếu tích hợp)
+    G->>A: Flush / checkpoint (if integrated)
     A-->>G: Ready
     G->>F: Freeze filesystems
     F-->>G: Frozen
@@ -220,62 +220,62 @@ sequenceDiagram
     G-->>H: Guest resumed
 ```
 
-Nếu guest agent không chạy, thiếu quyền hoặc filesystem không hỗ trợ freeze, thao tác quiesce có thể thất bại. Hypervisor có thể từ chối snapshot hoặc tạo snapshot không quiesced tùy cấu hình; không được mặc định kết quả là application-consistent.
+If the guest agent is not running, lacks permissions, or a filesystem does not support freezing, quiesce can fail. Depending on settings, the hypervisor may abort the snapshot or fall back to an unquiesced snapshot; never assume the result is application-consistent without verification.
 
-Không nên freeze filesystem thủ công rồi quên thaw. Nếu tiến trình snapshot bị lỗi giữa chừng, guest có thể bị treo ghi. Dùng orchestration/guest agent có timeout và cơ chế thaw khi lỗi.
+Do not freeze filesystems manually and forget to thaw. If the snapshot job errors mid-flight, writes inside the guest can hang. Use orchestration/guest agents with timeouts and failure thaw handling.
 
-## 10. Ví dụ quiesce bằng guest agent
+## 10. Example: Quiescing with the Guest Agent
 
-Với QEMU guest agent trên Linux, libvirt có thể yêu cầu freeze filesystem trong lúc tạo disk-only snapshot:
+With the QEMU guest agent on Linux, libvirt can request filesystem freeze during a disk-only snapshot:
 
 ```bash
 virsh snapshot-create-as vm01 before-maintenance \
   --disk-only --atomic --quiesce
 ```
 
-Đây là ví dụ cho môi trường libvirt hỗ trợ các tùy chọn đó. `--quiesce` cần QEMU guest agent đang hoạt động trong guest và guest phải hỗ trợ thao tác freeze/thaw. `--atomic` yêu cầu thao tác snapshot disk được thực hiện theo semantics atomic mà driver hỗ trợ. Hãy kiểm tra cấu hình VM, loại disk và phiên bản libvirt trước khi dùng trong production.
+This is an example for libvirt environments supporting those flags. `--quiesce` requires an active QEMU guest agent inside the guest and guest support for freeze/thaw. `--atomic` requests disk snapshots to be executed with atomic semantics supported by the driver. Verify VM configuration, disk types, and libvirt version before using in production.
 
-Có thể xem snapshot do libvirt quản lý bằng:
+List and inspect libvirt-managed snapshots using:
 
 ```bash
 virsh snapshot-list vm01
 virsh snapshot-info vm01 before-maintenance
 ```
 
-Trên Windows guest, guest integration có thể phối hợp VSS để yêu cầu các ứng dụng hỗ trợ VSS writer tạo trạng thái nhất quán. Chỉ có VSS service hoặc guest tools được cài đặt chưa chắc mọi ứng dụng đều có writer hoạt động; cần kiểm tra trạng thái writer và kết quả snapshot.
+On Windows guests, guest integration can coordinate with VSS to ask VSS-aware applications to produce a consistent state. Merely having the VSS service or guest tools installed does not guarantee every application has an active writer; verify writer status and snapshot results.
 
-## 11. Database và tính nhất quán application-level
+## 11. Databases and Application-Level Consistency
 
-Database thường dùng write-ahead log (WAL), transaction log hoặc cơ chế tương đương để phục hồi transaction. Nếu database lưu data file và log trên các virtual disk khác nhau, snapshot riêng từng đĩa tại hai thời điểm khác nhau có thể tạo ra một tổ hợp không hợp lệ.
+Databases typically use write-ahead logs (WAL), transaction logs, or equivalent mechanisms for transaction recovery. If a database stores data files and logs on separate virtual disks, snapping each disk independently at two different moments can create an invalid combination.
 
-Ví dụ:
+For example:
 
-- Data volume được snapshot lúc 10:00:00.
-- WAL volume được snapshot lúc 10:00:05.
-- Transaction commit diễn ra giữa hai mốc.
+- The data volume is snapped at `10:00:00`.
+- The WAL volume is snapped at `10:00:05`.
+- Transaction commits occurred between those two timestamps.
 
-Khi restore, data file và WAL có thể không phản ánh cùng một thời điểm. Database có thể từ chối khởi động, cần recovery đặc biệt hoặc mất transaction đã commit tùy thứ tự ghi và semantics của storage.
+Upon restore, data files and WAL may not reflect the same point in time. The database may refuse to start, require special recovery, or lose committed transactions depending on write ordering and storage semantics.
 
-Các cách giảm rủi ro:
+Ways to mitigate this risk:
 
-- Dùng database-native backup hoặc snapshot integration.
-- Tạo checkpoint và flush theo hướng dẫn của database.
-- Đặt data, WAL và các volume liên quan trong cùng một consistency group snapshot nếu storage/hypervisor hỗ trợ.
-- Dùng backup tool hiểu database và log chain.
-- Kiểm tra restore bằng cách khởi động database trên bản phục hồi và chạy integrity check phù hợp.
+- Use database-native backup or snapshot integrations.
+- Trigger checkpoints and flushes per database documentation.
+- Place data, WAL, and related volumes into the same consistency group snapshot if supported by storage/hypervisor.
+- Use backup tools that understand the database and log chain.
+- Verify restores by starting the database on the restored copy and running integrity checks.
 
-Không nên tự suy ra rằng `fsfreeze` đủ để tạo database-consistent snapshot. Nó có thể bảo vệ filesystem state nhưng không thay thế giao thức backup/checkpoint của database.
+Do not assume `fsfreeze` alone is enough for database-consistent snapshots. It protects filesystem state, but does not replace database backup/checkpoint protocols.
 
-## 12. Snapshot nhiều đĩa và consistency group
+## 12. Multi-Disk Snapshots and Consistency Groups
 
-Một VM có thể có nhiều virtual disk:
+A VM may have multiple virtual disks:
 
-- Disk 0: hệ điều hành.
+- Disk 0: operating system.
 - Disk 1: database data.
 - Disk 2: transaction log/WAL.
-- Disk 3: dữ liệu ứng dụng.
+- Disk 3: application data.
 
-Nếu mỗi disk được snapshot độc lập, thời điểm chụp có thể lệch nhau. Khi ứng dụng cần các disk nhất quán với nhau, cần **atomic multi-disk snapshot** hoặc **consistency group** được hypervisor/storage hỗ trợ.
+If each disk is snapped independently, capture timestamps can drift apart. When an application requires disks to be mutually consistent, use an **atomic multi-disk snapshot** or **consistency group** supported by the hypervisor/storage.
 
 ```mermaid
 flowchart TD
@@ -290,11 +290,11 @@ flowchart TD
     G --> H[Thaw and resume guest]
 ```
 
-Atomic ở tầng hypervisor chỉ nói về cách tạo các snapshot theo thao tác được hỗ trợ; nó không tự đảm bảo ứng dụng đã quiesce đúng. Muốn application consistency, phải phối hợp cả application quiesce lẫn nhóm disk snapshot.
+Atomicity at the hypervisor layer only describes how disk snapshots are created as a supported group operation; it does not ensure the application itself was properly quiesced. Achieving application consistency requires both application quiesce and coordinated disk snapshots.
 
-## 13. Tạo overlay và xem backing chain với QEMU
+## 13. Creating Overlays and Inspecting Backing Chains with QEMU
 
-Với VM đã tắt và image QCOW2 nền `base.qcow2`, có thể tạo một overlay mới để minh họa copy-on-write:
+With a powered-off VM and base QCOW2 image `base.qcow2`, you can create a new overlay to illustrate copy-on-write:
 
 ```bash
 qemu-img create -f qcow2 -F qcow2 \
@@ -303,302 +303,302 @@ qemu-img create -f qcow2 -F qcow2 \
 qemu-img info --backing-chain overlay-01.qcow2
 ```
 
-Lệnh đầu tạo image mới tham chiếu backing file. Khi VM dùng overlay, các ghi mới đi vào overlay; dữ liệu chưa được ghi ở overlay được đọc từ base. Đây là ví dụ thao tác image offline, không phải hướng dẫn thay thế snapshot manager cho VM đang chạy.
+The first command creates a new image referencing the backing file. When the VM uses the overlay, new writes go to the overlay; unwritten blocks are read from the base. This is an offline image operation example, not a substitute for managing snapshots on a running VM.
 
-Không chạy `qemu-img` để sửa hoặc chuyển đổi image đang được VM sử dụng đồng thời nếu hypervisor không bảo đảm thao tác đó an toàn. Với VM đang chạy, dùng API/CLI của hypervisor hoặc storage platform để quản lý snapshot và block job.
+Never run `qemu-img` to modify or convert an image concurrently in use by a running VM unless the hypervisor explicitly guarantees safety. For running VMs, use hypervisor or storage platform APIs/CLIs to manage snapshots and block jobs.
 
-## 14. Restore hoặc revert snapshot
+## 14. Restoring or Reverting a Snapshot
 
-**Revert** đưa VM hoặc disk về trạng thái của snapshot đã chọn. Các ghi phát sinh sau snapshot có thể bị bỏ khỏi trạng thái đang hoạt động, tùy cách hypervisor tổ chức chain và thao tác revert.
+**Reverting** returns a VM or disk to the state of a chosen snapshot. Writes made after that snapshot may be discarded from active state, depending on how the hypervisor manages chains and revert operations.
 
-Trước khi revert:
+Before reverting:
 
-1. Xác định snapshot nào chứa trạng thái cần khôi phục.
-2. Kiểm tra snapshot có gồm RAM hay chỉ disk.
-3. Kiểm tra snapshot bao gồm đủ mọi disk và cấu hình VM cần thiết.
-4. Xác nhận dữ liệu phát sinh sau snapshot có thể bị mất hoặc đã được sao lưu.
-5. Nếu cần, tắt VM hoặc dùng quy trình revert online được hypervisor hỗ trợ.
-6. Restore trong môi trường cô lập trước nếu có nguy cơ ghi đè dữ liệu production.
-7. Boot guest, kiểm tra filesystem, database và dịch vụ trước khi đưa trở lại phục vụ.
+1. Identify which snapshot contains the desired state.
+2. Check whether the snapshot includes RAM or is disk-only.
+3. Verify the snapshot covers all required disks and VM configuration.
+4. Confirm post-snapshot data can be discarded or has been backed up.
+5. Shut down the VM or use a hypervisor-supported online revert workflow if needed.
+6. Test restores in an isolated environment first if there is risk of overwriting production data.
+7. Boot the guest and verify filesystems, databases, and services before returning to production.
 
-Revert snapshot không giống khôi phục một file riêng lẻ. Nó có thể đưa toàn bộ disk về trạng thái cũ và làm mất các thay đổi hợp lệ được tạo sau thời điểm snapshot.
+Reverting a snapshot is not like restoring an individual file. It can roll back the entire disk and discard valid changes made after the snapshot timestamp.
 
-## 15. Xóa snapshot và consolidate/merge
+## 15. Deleting Snapshots and Consolidating/Merging
 
-Xóa một snapshot khỏi giao diện không phải lúc nào cũng đồng nghĩa xóa một file delta ngay lập tức. Hypervisor có thể cần **merge/consolidate** dữ liệu của delta vào parent hoặc chuyển chain để giữ lại trạng thái hiện tại.
+Deleting a snapshot from the UI does not always mean immediately deleting a delta file. The hypervisor may need to **merge/consolidate** delta data into a parent or rewrite the chain to preserve current active state.
 
-Ví dụ chain:
+Example chain:
 
 ```text
 base.qcow2 <- snap-01.qcow2 <- snap-02.qcow2 <- active.qcow2
 ```
 
-Khi xóa `snap-01`, hệ thống phải bảo toàn dữ liệu mà `snap-02` và `active` đang phụ thuộc. Công việc có thể cần đọc/ghi lượng dữ liệu lớn, tiêu thụ I/O và dung lượng tạm.
+When deleting `snap-01`, the system must preserve data that `snap-02` and `active` still depend on. This job can require reading/writing large amounts of data, consuming I/O and temporary space.
 
-Quy tắc an toàn:
+Safety rules:
 
-- Dùng snapshot manager của hypervisor để xóa hoặc consolidate.
-- Không tự xóa file delta/backing file bằng `rm` khi chưa hiểu chain.
-- Kiểm tra dung lượng datastore và thời gian cần cho merge.
-- Không ngắt host hoặc storage trong lúc consolidation nếu không có quy trình recovery được hỗ trợ.
-- Xác minh chain sau thao tác và kiểm tra VM đọc/ghi bình thường.
+- Always use the hypervisor's snapshot manager to delete or consolidate.
+- Never manually delete delta/backing files with `rm` without understanding the chain.
+- Check datastore free space and time required for merging.
+- Do not interrupt the host or storage during consolidation unless following a supported recovery procedure.
+- Verify the chain afterward and confirm the VM reads/writes normally.
 
-Trong QEMU/libvirt, external snapshot có thể cần block commit hoặc block pull để hợp nhất chain. Chọn thao tác nào phụ thuộc lớp dữ liệu cần giữ và trạng thái active image; cần kiểm tra tài liệu đúng phiên bản trước khi thực hiện.
+In QEMU/libvirt, external snapshots may require `blockcommit` or `blockpull` to merge chains. Which operation to choose depends on which layer's data to keep and active image state; consult exact version documentation before executing.
 
-## 16. Snapshot chain ảnh hưởng hiệu năng và dung lượng
+## 16. How Snapshot Chains Affect Performance and Capacity
 
-Snapshot chain sâu có thể làm tăng số lớp phải kiểm tra khi đọc block chưa có ở lớp mới nhất. Nhiều delta cũng làm metadata phức tạp và tăng chi phí quản lý.
+Deep snapshot chains increase the number of layers checked when reading blocks absent from the top layer. Many deltas also complicate metadata and increase management overhead.
 
-Các tác động thường gặp:
+Common impacts:
 
-- Read latency tăng khi phải tra cứu nhiều backing layer.
-- Write amplification và metadata update tăng.
-- Delta file tăng nhanh khi workload ghi nhiều block khác nhau.
-- Consolidation tạo I/O lớn và cạnh tranh với workload VM.
-- Backup/replication phải hiểu chain để lấy đủ dữ liệu.
-- Mất một backing file có thể làm các lớp phía trên không đọc được.
+- Read latency increases when traversing multiple backing layers.
+- Write amplification and metadata updates increase.
+- Delta files grow rapidly when workloads overwrite many distinct blocks.
+- Consolidation generates heavy I/O competing with VM workloads.
+- Backup/replication tools must understand chains to capture complete data.
+- Losing one backing file can make upper layers unreadable.
 
-Không có một độ sâu chain tối đa đúng cho mọi hypervisor. Nên đặt giới hạn vận hành, theo dõi tuổi snapshot và consolidate theo lịch thay vì để chain tăng vô hạn.
+There is no single maximum chain depth valid for all hypervisors. Set operational limits, monitor snapshot age, and consolidate on schedule rather than letting chains grow indefinitely.
 
-## 17. Snapshot, thin provisioning và nguy cơ hết dung lượng
+## 17. Snapshots, Thin Provisioning, and Space Exhaustion Risks
 
-Snapshot COW thường tăng dung lượng theo lượng block bị thay đổi sau snapshot. Một VM có đĩa logic 1 TB nhưng đang dùng 200 GB vẫn có thể tạo delta lớn nếu workload liên tục ghi và thay thế nhiều block.
+COW snapshots generally grow according to blocks modified after the snapshot. A VM with a 1 TB logical disk using only 200 GB can still produce massive deltas if workloads continuously overwrite blocks.
 
-Trong môi trường thin-provisioned, có thể xảy ra hai mức overcommit:
+In thin-provisioned environments, two layers of overcommit can occur:
 
-- Dung lượng logic cấp cho tất cả VM lớn hơn dung lượng vật lý của datastore.
-- Snapshot/delta tăng nhanh hơn dự báo, làm datastore đầy dù guest vẫn báo còn nhiều dung lượng.
+- Logical capacity assigned to all VMs exceeds physical datastore capacity.
+- Snapshots/deltas grow faster than forecast, filling the datastore even while guests report plenty of free space.
 
-Khi datastore gần đầy, hypervisor có thể không ghi được delta mới. Điều này có thể làm VM pause, I/O error hoặc gây rủi ro dữ liệu. Vì vậy cần theo dõi:
+When a datastore nears full, the hypervisor may fail to write new delta blocks. This can pause VMs, raise I/O errors, or risk data integrity. Monitor:
 
-- Dung lượng thực còn trống ở datastore/volume.
-- Tốc độ tăng của snapshot delta.
-- Tổng dung lượng logical provisioned so với physical capacity.
-- Snapshot tồn tại lâu và chain sâu.
-- Cảnh báo write latency và storage queue.
+- Actual free physical space on datastores/volumes.
+- Growth rate of snapshot deltas.
+- Total logically provisioned capacity vs. physical capacity.
+- Long-lived snapshots and deep chains.
+- Write latency and storage queue alerts.
 
-Đừng chỉ dựa vào `df` bên trong guest. Guest thấy filesystem riêng; host cần quan sát datastore thực sự chứa virtual disk và delta.
+Do not rely solely on `df` inside the guest. The guest sees its own filesystem; the host must monitor the actual datastore holding virtual disks and deltas.
 
-## 18. TRIM/discard và thu hồi block trống
+## 18. TRIM/Discard and Reclaiming Unused Blocks
 
-Khi guest xóa file, filesystem đánh dấu block là trống nhưng hypervisor không nhất thiết biết block đó không còn cần. Với hỗ trợ **TRIM/discard/UNMAP**, guest có thể thông báo các block không dùng để tầng ảo hóa/storage thu hồi hoặc tái sử dụng.
+When a guest deletes a file, its filesystem marks blocks free, yet the hypervisor does not necessarily know those blocks are no longer needed. With **TRIM/discard/UNMAP** support, the guest can notify virtualization/storage layers about unused blocks so they can be reclaimed or reused.
 
-Luồng khái quát:
+General flow:
 
-1. Guest filesystem xóa file và đánh dấu block trống.
-2. Guest phát discard/TRIM qua block device.
-3. Virtual controller/hypervisor nhận yêu cầu nếu được cấu hình hỗ trợ.
-4. Virtual disk/storage pool đánh dấu block có thể thu hồi.
-5. Host storage có thể giảm allocation thực tế hoặc dùng lại block.
+1. Guest filesystem deletes a file and marks blocks free.
+2. Guest issues discard/TRIM through the block device.
+3. Virtual controller/hypervisor receives the request if configured to pass it through.
+4. Virtual disk/storage pool marks blocks reclaimable.
+5. Host storage may shrink actual allocation or reuse blocks.
 
-Discard không phải lúc nào cũng làm file image nhỏ đi ngay. Kết quả phụ thuộc format, storage pool, backing chain, snapshot và cách hypervisor thực hiện reclaim. Khi snapshot còn giữ bản cũ của block, block đó vẫn có thể cần thiết cho việc revert.
+Discard does not always shrink an image file immediately. Results depend on format, storage pool, backing chain, snapshots, and hypervisor reclaim implementation. When a snapshot still references old versions of blocks, those blocks may remain needed for reverting.
 
-Không bật discard một cách máy móc nếu storage backend hoặc workload không hỗ trợ đúng; cần kiểm tra semantics, hiệu năng và yêu cầu bảo mật của nền tảng.
+Do not enable discard mechanically if the storage backend or workload does not support it properly; check platform semantics, performance impact, and security requirements.
 
-## 19. Snapshot và bảo mật dữ liệu
+## 19. Snapshots and Data Security
 
-Snapshot có thể chứa toàn bộ dữ liệu guest tại thời điểm chụp, bao gồm:
+A snapshot can contain all guest data at capture time, including:
 
-- File đã xóa khỏi filesystem nhưng block cũ còn trong snapshot.
-- Password hash, token, SSH key, certificate và secret trong RAM hoặc disk.
-- Database record hoặc dữ liệu cá nhân.
-- Thông tin cấu hình mạng và hệ thống.
+- Files deleted from the filesystem whose old blocks remain in the snapshot.
+- Password hashes, tokens, SSH keys, certificates, and secrets in RAM or on disk.
+- Database records or personal data.
+- Network and system configuration details.
 
-Do đó:
+Therefore:
 
-- Áp dụng quyền truy cập tối thiểu cho snapshot và datastore.
-- Mã hóa snapshot/backup khi yêu cầu bảo vệ dữ liệu.
-- Quản lý vòng đời khóa mã hóa; mất key có thể làm snapshot không thể phục hồi.
-- Không chia sẻ snapshot với người không có quyền truy cập VM gốc.
-- Có retention và quy trình xóa an toàn theo chính sách dữ liệu.
-- Xem xét snapshot memory như dữ liệu nhạy cảm vì RAM có thể chứa secret đang hoạt động.
+- Apply least-privilege access controls to snapshots and datastores.
+- Encrypt snapshots/backups when data protection requires it.
+- Manage encryption key lifecycles; losing keys can render snapshots unrecoverable.
+- Do not share snapshots with users lacking access to the source VM.
+- Enforce retention policies and secure deletion workflows per data governance.
+- Treat memory snapshots as highly sensitive since RAM can contain active secrets.
 
-Xóa snapshot khỏi danh sách không nhất thiết ghi đè vật lý mọi block cũ trên storage. Nếu cần đáp ứng yêu cầu xóa dữ liệu, phải theo quy trình secure deletion của storage/backend và chính sách mã hóa/khóa.
+Removing a snapshot from inventory does not necessarily physically overwrite all old storage blocks. If secure data erasure is required, follow the storage/backend's secure deletion and encryption/key-destruction procedures.
 
-## 20. Snapshot không thay thế backup
+## 20. Snapshots Do Not Replace Backups
 
-| Đặc điểm | Snapshot | Backup |
-| --- | --- | --- |
-| Mục tiêu | Điểm rollback nhanh hoặc trạng thái tức thời | Khôi phục dữ liệu/VM sau sự cố dài hạn |
-| Vị trí | Thường cùng datastore hoặc cùng hệ thống storage | Nên có bản sao độc lập/failure domain khác |
-| Phụ thuộc | Có thể phụ thuộc base image và delta chain | Backup tốt cần tự mô tả đủ dữ liệu hoặc có chain được quản lý |
-| Retention | Thường ngắn hạn để phục vụ thay đổi/rollback | Có chính sách ngày/tuần/tháng hoặc theo yêu cầu tuân thủ |
-| Rủi ro | Hỏng datastore có thể làm mất VM và snapshot cùng lúc | Bản sao độc lập giúp giảm rủi ro sự cố storage/host |
-| Kiểm thử | Cần thử revert và kiểm tra ứng dụng | Cần thử restore toàn bộ quy trình, không chỉ xác nhận job thành công |
+| Aspect | Snapshot | Backup |
+|---|---|---|
+| Goal | Quick rollback point or point-in-time state | Long-term data/VM recovery after incidents |
+| Location | Usually same datastore or storage system | Should have an independent copy / separate failure domain |
+| Dependencies | Often depends on base image and delta chain | Good backups are self-contained or have managed chains |
+| Retention | Typically short-term for changes/rollbacks | Daily/weekly/monthly retention or compliance policies |
+| Risk | Datastore failure can destroy VM and snapshots together | Independent copy reduces storage/host failure risk |
+| Testing | Test revert and verify applications | Test full restore workflows, not just job completion status |
 
-Một chiến lược tốt có thể dùng snapshot ngắn hạn trước bảo trì, sau đó backup độc lập theo lịch. Snapshot giúp rollback nhanh; backup giúp phục hồi khi snapshot hoặc datastore không còn.
+A sound strategy uses short-term snapshots before maintenance alongside scheduled independent backups. Snapshots enable fast rollback; backups enable recovery when snapshots or datastores are gone.
 
-## 21. Quy trình snapshot nhất quán cho VM có database
+## 21. Consistent Snapshot Workflow for a Database VM
 
-Giả sử VM có một disk hệ điều hành, một disk data và một disk WAL. Một quy trình có kiểm soát có thể là:
+Suppose a VM has an OS disk, a data disk, and a WAL disk. A controlled workflow:
 
-1. Xác định tất cả disk và volume mà database phụ thuộc.
-2. Kiểm tra backup gần nhất và dung lượng datastore còn trống.
-3. Dùng database-native checkpoint/backup integration để đưa database tới trạng thái có thể chụp.
-4. Yêu cầu guest agent freeze các filesystem liên quan.
-5. Tạo atomic snapshot/consistency group cho cả OS, data và WAL disk.
-6. Thaw guest ngay sau khi snapshot hoàn tất.
-7. Xác minh snapshot metadata, disk chain và trạng thái database.
-8. Sao chép dữ liệu snapshot/backup tới failure domain độc lập nếu cần retention dài hạn.
-9. Thử restore trên VM cô lập, kiểm tra database recovery và tính toàn vẹn nghiệp vụ.
-10. Sau khi điểm khôi phục đã được xác nhận, quản lý snapshot ngắn hạn và consolidate theo chính sách.
+1. Identify all disks and volumes the database depends on.
+2. Verify the latest independent backup and datastore free capacity.
+3. Use database-native checkpoint/backup integration to put the database into a capturable state.
+4. Ask the guest agent to freeze relevant filesystems.
+5. Create an atomic snapshot/consistency group covering OS, data, and WAL disks.
+6. Thaw the guest immediately after snapshot creation completes.
+7. Verify snapshot metadata, disk chains, and database status.
+8. Copy snapshot/backup data to an independent failure domain if long-term retention is needed.
+9. Test restoring into an isolated VM, verifying database recovery and business integrity.
+10. Once the recovery point is verified, manage short-term snapshots and consolidate per policy.
 
-Nếu database hỗ trợ online backup API hoặc backup tool riêng, ưu tiên làm theo hướng dẫn chính thức của database. Snapshot VM chỉ là một lớp phối hợp với backup ứng dụng, không thay thế semantics của nó.
+If the database supports an online backup API or dedicated backup tool, prefer following the database's official guidance. VM snapshots are a coordination layer alongside application backups, not a replacement for database semantics.
 
-## 22. Ví dụ: snapshot trước khi nâng cấp hệ điều hành
+## 22. Example: Snapshot Before an Operating System Upgrade
 
-Một VM chạy dịch vụ nội bộ cần nâng cấp package và kernel. Mục tiêu là có thể quay lại nếu VM không boot hoặc service lỗi.
+A VM running an internal service needs package and kernel upgrades. The goal is to roll back if the VM fails to boot or the service malfunctions.
 
-Quy trình:
+Workflow:
 
-1. Kiểm tra backup độc lập gần nhất và khả năng restore.
-2. Xác nhận snapshot sẽ bao gồm mọi disk chứa dữ liệu cần rollback.
-3. Dừng hoặc quiesce ứng dụng nếu cần tính nhất quán application-level.
-4. Tạo snapshot có tên và mô tả rõ thời điểm, lý do, người thực hiện.
-5. Thực hiện nâng cấp.
-6. Kiểm tra boot, service, log, database và kết nối mạng.
-7. Nếu thành công, xóa snapshot qua hypervisor và consolidate theo quy trình.
-8. Nếu thất bại, đánh giá dữ liệu phát sinh sau snapshot; revert có thể làm mất các thay đổi đó.
-9. Sau revert, kiểm tra filesystem và ứng dụng trước khi đưa VM trở lại production.
+1. Verify the latest independent backup and restore capability.
+2. Confirm the snapshot will cover all disks containing data needing rollback.
+3. Stop or quiesce applications if application-level consistency is required.
+4. Create a snapshot clearly labeled with timestamp, reason, and owner.
+5. Perform the upgrade.
+6. Verify boot, services, logs, database, and network connectivity.
+7. If successful, delete the snapshot via the hypervisor and consolidate per procedure.
+8. If failed, evaluate data written after the snapshot; reverting may discard those changes.
+9. After reverting, check filesystems and applications before returning the VM to production.
 
-Snapshot trước nâng cấp không bảo vệ khỏi lỗi phần cứng của datastore. Không bỏ qua backup độc lập chỉ vì snapshot đã tạo thành công.
+A pre-upgrade snapshot does not protect against datastore hardware failure. Never skip independent backups just because a snapshot succeeded.
 
-## 23. Kiểm tra snapshot và backing chain
+## 23. Verifying Snapshots and Backing Chains
 
-Trước và sau snapshot, cần xác minh:
+Before and after snapshots, verify:
 
-- VM đang dùng đúng virtual disk và backing file.
-- Tất cả disk dự kiến đều có snapshot tương ứng.
-- Snapshot có memory state hay disk-only.
-- Guest quiesce thành công hay chỉ tạo crash-consistent snapshot.
-- Chain không có backing file bị thiếu.
-- Dung lượng datastore còn đủ cho delta và consolidation.
-- Snapshot metadata và mô tả phù hợp với thay đổi thực tế.
+- The VM uses the expected virtual disks and backing files.
+- All intended disks have matching snapshots.
+- Whether the snapshot includes memory state or is disk-only.
+- Whether guest quiesce succeeded or only produced a crash-consistent snapshot.
+- Chains have no missing backing files.
+- Datastore free capacity is sufficient for deltas and consolidation.
+- Snapshot metadata and descriptions match actual changes.
 
-Với QEMU image offline:
+For offline QEMU images:
 
 ```bash
 qemu-img info --backing-chain active.qcow2
 ```
 
-Với libvirt:
+With libvirt:
 
 ```bash
 virsh snapshot-list vm01
 virsh domblklist vm01 --details
 ```
 
-Các lệnh trên chỉ giúp quan sát một phần trạng thái; cần dùng công cụ quản trị của hypervisor/storage để xác nhận mọi disk, checkpoint và consistency group.
+These commands inspect only part of the state; use hypervisor/storage management tools to verify all disks, checkpoints, and consistency groups.
 
-## 24. Khắc phục sự cố snapshot
+## 24. Troubleshooting Snapshots
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
-| --- | --- | --- |
-| Snapshot quiesce thất bại | Guest agent không chạy, VSS writer lỗi, filesystem freeze không thành công | Kiểm tra guest agent/tools, log guest, writer và quyền. |
-| Snapshot tạo được nhưng app recovery lỗi | Chỉ crash-consistent hoặc thiếu app checkpoint | Kiểm tra mức consistency, database log và quy trình quiesce. |
-| VM chậm sau nhiều snapshot | Backing chain sâu, metadata/I/O tăng | Kiểm tra chain, latency và kế hoạch consolidate. |
-| Datastore gần đầy | Delta tăng nhanh, thin overcommit, snapshot giữ block cũ | Xem actual allocation, snapshot age và capacity. |
-| VM không mở được image | Thiếu backing file hoặc path chain sai | Dùng công cụ info/backing-chain, khôi phục đúng dependency. |
-| Restore boot được nhưng dữ liệu thiếu | Snapshot disk không đồng bộ, bỏ sót volume hoặc commit chưa flush | Kiểm tra consistency group, disk list, application recovery. |
-| Xóa snapshot lâu | Cần merge/consolidate lượng delta lớn | Theo dõi block job, I/O và dung lượng tạm; không xóa file thủ công. |
+| Symptom | Possible Cause | Troubleshooting Direction |
+|---|---|---|
+| Snapshot quiesce fails | Guest agent not running, VSS writer error, filesystem freeze failure | Check guest agent/tools, guest logs, writers, and permissions. |
+| Snapshot succeeds but app recovery fails | Only crash-consistent or missing app checkpoint | Check consistency level, database logs, and quiesce workflow. |
+| VM slows down after many snapshots | Deep backing chain, rising metadata/I/O overhead | Inspect chain, latency, and consolidation plan. |
+| Datastore nearly full | Rapid delta growth, thin overcommit, snapshots retaining old blocks | Check actual allocation, snapshot age, and capacity. |
+| VM fails to open image | Missing backing file or broken chain path | Use info/backing-chain tools; restore exact missing dependency. |
+| Restore boots but data is missing | Unsynchronized disk snapshots, omitted volume, or unflushed commits | Check consistency group, disk list, and application recovery. |
+| Snapshot deletion takes very long | Large deltas need merging/consolidating | Monitor block job, I/O, and temporary space; do not delete files manually. |
 
-### Datastore đầy khi VM đang chạy
+### Datastore Full While VM Is Running
 
-Ưu tiên giữ lại bằng chứng và xác định file/volume nào tăng nhanh. Không xóa delta đang được VM sử dụng. Dùng công cụ hypervisor để đánh giá snapshot chain và kế hoạch giải phóng dung lượng an toàn. Nếu cần thêm storage, thực hiện theo quy trình mở rộng datastore/volume của nền tảng.
+Prioritize preserving evidence and identifying which files/volumes grew rapidly. Never delete active deltas used by a running VM. Use hypervisor tools to inspect snapshot chains and safely reclaim space. If adding storage, follow the platform's datastore/volume expansion procedure.
 
-### Snapshot chain bị đứt
+### Broken Snapshot Chain
 
-Không tạo một file backing rỗng cùng tên để làm VM mở được. Việc đó có thể làm mất khả năng đọc dữ liệu thật. Xác định backing file đúng từ metadata, backup hoặc inventory; phục hồi file còn thiếu từ bản sao phù hợp rồi xác minh chain trước khi bật VM.
+Do not create an empty dummy backing file with the same name just to get the VM to open. Doing so can corrupt or prevent reading real data. Identify the exact backing file from metadata, backups, or inventory; restore the missing file from an appropriate copy and verify the chain before starting the VM.
 
-## 25. Checklist vận hành
+## 25. Operational Checklist
 
-Trước khi tạo snapshot:
+Before creating a snapshot:
 
-- Xác định mục tiêu rollback và thời gian giữ snapshot.
-- Liệt kê đủ disk, data volume, WAL và dependency liên quan.
-- Kiểm tra guest agent, VSS writer hoặc database integration nếu cần quiesce.
-- Chọn disk-only hay checkpoint có memory state.
-- Chọn mức crash-, filesystem- hay application-consistent.
-- Kiểm tra datastore capacity, thin overcommit và chain hiện tại.
-- Kiểm tra backup độc lập và quyền truy cập snapshot.
+- Define rollback purpose and snapshot retention window.
+- List all relevant disks, data volumes, WALs, and dependencies.
+- Verify guest agent, VSS writers, or database integration if quiesce is needed.
+- Choose disk-only vs. memory-state checkpoint.
+- Choose crash-, filesystem-, or application-consistent level.
+- Check datastore capacity, thin overcommit, and current chain depth.
+- Verify independent backups and snapshot access permissions.
 
-Sau khi tạo snapshot:
+After creating a snapshot:
 
-- Xác minh snapshot đã được tạo cho đúng VM và tất cả disk cần thiết.
-- Kiểm tra guest đã thaw và tiếp tục I/O.
-- Kiểm tra log hypervisor/guest và tình trạng ứng dụng.
-- Ghi nhận owner, thời điểm, mục đích và hạn xóa snapshot.
-- Theo dõi delta growth và datastore free space.
-- Nếu snapshot là thành phần backup, xác minh bản sao đã ra storage độc lập và thử restore.
+- Confirm the snapshot was created for the right VM and all required disks.
+- Verify the guest thawed and resumed I/O.
+- Check hypervisor/guest logs and application health.
+- Record owner, timestamp, purpose, and expiration deadline.
+- Monitor delta growth and datastore free space.
+- If the snapshot is part of a backup pipeline, verify the copy reached independent storage and test restoring.
 
-Khi kết thúc:
+When finished:
 
-- Xác nhận có thể xóa snapshot mà không cần rollback nữa.
-- Dùng hypervisor để delete/consolidate/merge.
-- Theo dõi quá trình hoàn tất và kiểm tra backing chain.
-- Xác minh VM hoạt động ổn định sau consolidation.
-- Cập nhật inventory và retention record.
+- Confirm the snapshot is no longer needed for rollback.
+- Use the hypervisor to delete/consolidate/merge.
+- Monitor completion and inspect the resulting backing chain.
+- Verify stable VM operation after consolidation.
+- Update inventory and retention records.
 
-## 26. Những hiểu nhầm thường gặp
+## 26. Common Misconceptions
 
-- **“Snapshot là backup.”** Snapshot thường phụ thuộc cùng datastore và backing chain; backup cần bản sao độc lập và restore test.
-- **“Snapshot disk-only luôn application-consistent.”** Disk-only không tự phối hợp với database hoặc flush mọi buffer trong guest.
-- **“Filesystem-consistent đồng nghĩa database-consistent.”** Freeze filesystem không thay thế checkpoint/backup API của database.
-- **“Snapshot có memory state luôn tốt hơn.”** Memory checkpoint có thể hữu ích để resume, nhưng tăng dung lượng và vẫn cần phối hợp trạng thái ứng dụng.
-- **“Thin disk ảo 1 TB đã có 1 TB vật lý.”** Guest virtual size có thể lớn hơn nhiều actual allocation; datastore vẫn có thể hết chỗ.
-- **“Xóa snapshot chỉ cần xóa file delta.”** Hypervisor cần giữ dữ liệu trong chain và có thể phải merge/consolidate.
-- **“Có snapshot cho disk data là đủ.”** Database có thể còn phụ thuộc WAL, config hoặc disk khác; cần consistency group.
-- **“Guest đã freeze thì snapshot chắc chắn thành công.”** Freeze chỉ là một bước; cần xác minh snapshot hoàn tất và guest được thaw.
-- **“Snapshot chain sâu không ảnh hưởng.”** Nhiều lớp có thể tăng latency, metadata overhead và rủi ro quản lý.
-- **“Revert không làm mất dữ liệu.”** Revert thường bỏ các thay đổi sau snapshot; cần đánh giá dữ liệu mới trước khi thực hiện.
+- **"Snapshots are backups."** Snapshots usually share the same datastore and backing chain; backups require independent copies and restore testing.
+- **"Disk-only snapshots are always application-consistent."** Disk-only does not automatically coordinate with databases or flush all guest buffers.
+- **"Filesystem-consistent means database-consistent."** Freezing a filesystem does not replace database checkpoint/backup APIs.
+- **"Memory-state snapshots are always better."** Memory checkpoints help resume running state, yet consume more space and still need application state coordination.
+- **"A 1 TB thin virtual disk already has 1 TB physically reserved."** Guest virtual size can greatly exceed actual allocation; datastores can still run out of space.
+- **"Deleting a snapshot just means deleting the delta file."** The hypervisor must preserve data in the chain and may need to merge/consolidate.
+- **"Snapping the data disk is enough."** Databases may also depend on WALs, configs, or other disks; use consistency groups.
+- **"If the guest froze, the snapshot is guaranteed to succeed."** Freezing is only one step; verify snapshot completion and guest thaw.
+- **"Deep snapshot chains have no impact."** Multiple layers can increase latency, metadata overhead, and management risk.
+- **"Reverting loses no data."** Reverting typically discards changes written after the snapshot; evaluate new data before proceeding.
 
-## 27. Bài tập tự kiểm tra
+## 27. Self-Check Exercises
 
-### Bài 1: Virtual size và actual size
+### Exercise 1: Virtual Size vs. Actual Size
 
-Một guest nhìn thấy disk 400 GB nhưng file QCOW2 trên host chỉ chiếm 65 GB. Điều đó có thể giải thích thế nào?
+A guest sees a 400 GB disk, yet the QCOW2 file on the host uses only 65 GB. How can this be explained?
 
-**Lời giải:** Đây có thể là thin/sparse image. `virtual size` là dung lượng guest nhìn thấy; actual allocation phản ánh block host đã cấp tại thời điểm kiểm tra.
+**Solution:** It can be a thin/sparse image. `virtual size` is the capacity exposed to the guest; actual allocation reflects host blocks allocated at inspection time.
 
-### Bài 2: Snapshot chain
+### Exercise 2: Snapshot Chains
 
-Sau khi tạo external snapshot, guest tiếp tục ghi dữ liệu. Dữ liệu mới thường được ghi vào đâu?
+After creating an external snapshot, the guest continues writing data. Where is new data usually written?
 
-**Lời giải:** Ghi vào overlay/delta hiện hành. Block chưa có trong overlay được đọc từ backing layer.
+**Solution:** Written to the active overlay/delta. Blocks absent from the overlay are read from backing layers.
 
-### Bài 3: Mức consistency
+### Exercise 3: Consistency Levels
 
-Một snapshot được tạo khi guest vẫn ghi, không có guest agent hay application quiesce. Mức consistency nên giả định là gì?
+A snapshot is taken while the guest is actively writing, with no guest agent or application quiesce. What consistency level should be assumed?
 
-**Lời giải:** Nên coi là crash-consistent theo semantics snapshot/storage, không tự khẳng định filesystem- hoặc application-consistent.
+**Solution:** Treat it as crash-consistent per snapshot/storage semantics; do not assume filesystem- or application-consistent.
 
-### Bài 4: Database nhiều disk
+### Exercise 4: Multi-Disk Databases
 
-Database lưu data file và WAL trên hai virtual disk. Nếu snapshot hai disk tại hai thời điểm khác nhau, rủi ro là gì?
+A database stores data files and WAL on two virtual disks. If both disks are snapped at different timestamps, what is the risk?
 
-**Lời giải:** Hai volume có thể phản ánh các thời điểm khác nhau, khiến data và WAL không tạo thành một recovery point hợp lệ. Cần application checkpoint và coordinated/atomic multi-disk snapshot hoặc backup database-native.
+**Solution:** The two volumes may reflect different points in time, preventing data and WAL from forming a valid recovery point. Use application checkpoints and coordinated/atomic multi-disk snapshots or database-native backups.
 
-### Bài 5: Snapshot và backup
+### Exercise 5: Snapshots vs. Backups
 
-VM và snapshot cùng nằm trên một datastore. Datastore bị hỏng hoàn toàn. Snapshot có giúp phục hồi không?
+A VM and its snapshots reside on the same datastore. The datastore suffers total failure. Can the snapshots recover the VM?
 
-**Lời giải:** Có thể không; VM và snapshot cùng failure domain. Cần backup độc lập ở storage hoặc failure domain khác.
+**Solution:** Likely not; the VM and snapshots share the same failure domain. Independent backups on separate storage or failure domains are needed.
 
-### Bài 6: Hết dung lượng khi snapshot
+### Exercise 6: Out of Space During Snapshots
 
-Datastore gần đầy và một VM có delta file tăng nhanh. Có nên xóa trực tiếp file delta đang hoạt động không?
+A datastore is nearly full and a VM has a rapidly growing delta file. Should you directly delete the active delta file?
 
-**Lời giải:** Không. Dùng hypervisor để xác định chain và consolidate/delete snapshot đúng quy trình; xóa thủ công có thể làm mất dữ liệu hoặc khiến VM không mở được disk.
+**Solution:** No. Use the hypervisor to inspect the chain and consolidate/delete snapshots properly; manual deletion can cause data loss or leave the VM unable to open its disk.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Virtual disk là thiết bị block ảo được ánh xạ tới image hoặc volume trên host; virtual size khác actual allocation.
-- Thin provisioning tiết kiệm dung lượng ban đầu nhưng có nguy cơ overcommit và datastore đầy; snapshot delta cũng tiêu thụ storage.
-- Snapshot COW giữ block cũ ở lớp nền và ghi block mới vào overlay; backing chain phải được quản lý nguyên vẹn.
-- Disk-only snapshot không chứa RAM; checkpoint có memory state giữ thêm trạng thái VM theo khả năng hypervisor.
-- Crash-consistent, filesystem-consistent và application-consistent là ba mức bảo đảm khác nhau.
-- Guest agent, filesystem freeze và application/database checkpoint giúp quiesce guest; phải xác minh cả snapshot lẫn thao tác thaw.
-- VM nhiều disk cần coordinated/atomic snapshot hoặc consistency group khi dữ liệu phụ thuộc lẫn nhau.
-- Snapshot không thay thế backup độc lập; phải thử restore và kiểm tra ứng dụng.
-- Revert có thể làm mất mọi thay đổi sau mốc snapshot; delete snapshot có thể cần merge/consolidate.
-- Theo dõi chain depth, delta growth, datastore capacity, flush semantics và quyền truy cập để duy trì tính nhất quán và khả năng phục hồi.
+- A virtual disk is a virtual block device mapped to an image or volume on the host; virtual size differs from actual allocation.
+- Thin provisioning saves initial space but carries overcommit and datastore-full risks; snapshot deltas also consume storage.
+- COW snapshots retain older blocks in base layers and write new blocks to overlays; backing chains must be kept intact.
+- Disk-only snapshots do not include RAM; memory-state checkpoints additionally preserve VM execution state per hypervisor capabilities.
+- Crash-consistent, filesystem-consistent, and application-consistent represent three distinct levels of guarantee.
+- Guest agents, filesystem freezes, and application/database checkpoints enable quiescing; verify both snapshot completion and guest thaw.
+- Multi-disk VMs require coordinated/atomic snapshots or consistency groups when data spans interdependent disks.
+- Snapshots do not replace independent backups; test restores and verify applications.
+- Reverting can discard all post-snapshot changes; deleting snapshots may require merging/consolidating.
+- Monitor chain depth, delta growth, datastore capacity, flush semantics, and access controls to maintain consistency and recoverability.

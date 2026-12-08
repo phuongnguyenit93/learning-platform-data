@@ -1,152 +1,152 @@
-# Window reference: tham chiếu cửa sổ và ranh giới giao tiếp giữa các browsing context
+# Window Reference: Window References and Communication Boundaries Between Browsing Contexts
 
-Trong trình duyệt, JavaScript có thể giữ tham chiếu đến cửa sổ hiện tại, cửa sổ cha, cửa sổ mở bằng popup hoặc tài liệu đang nằm trong iframe. Những tham chiếu này thường được dùng để điều hướng, kiểm tra trạng thái cửa sổ và trao đổi dữ liệu qua `postMessage`.
+In the browser, JavaScript can hold references to the current window, a parent window, a window opened as a popup, or a document inside an iframe. These references are commonly used for navigation, checking window state, and exchanging data via `postMessage`.
 
-Tuy nhiên, một tham chiếu đến cửa sổ không đồng nghĩa với quyền đọc toàn bộ tài liệu của cửa sổ đó. Same-Origin Policy (SOP) giới hạn những thuộc tính và thao tác mà một trang có thể truy cập khi cửa sổ đích ở origin khác. Cần hiểu loại tham chiếu mà trình duyệt trả về, vòng đời của nó khi điều hướng, và cách kết hợp nó với kiểm tra origin khi nhận thông điệp.
+However, holding a reference to a window does not equate to permission to read that window's entire document. The Same-Origin Policy (SOP) restricts which properties and operations a page can access when the target window is on a different origin. It is necessary to understand the type of reference the browser returns, its lifecycle across navigation, and how to combine it with origin checks when receiving messages.
 
-Bài học này tập trung vào `Window`, `WindowProxy`, các thuộc tính `parent`, `top`, `opener`, `frames`, `contentWindow` và giá trị trả về của `window.open()`. Đây là nền tảng để thiết kế giao tiếp an toàn giữa trang cha, iframe và popup.
+This lesson focuses on `Window`, `WindowProxy`, the `parent`, `top`, `opener`, `frames`, and `contentWindow` properties, and the return value of `window.open()`. This forms the foundation for designing secure communication between parent pages, iframes, and popups.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt browsing context, đối tượng Window và WindowProxy.
-- Lấy tham chiếu đến cửa sổ cha, cửa sổ trên cùng, iframe và popup.
-- Giải thích vì sao tham chiếu cửa sổ khác origin vẫn tồn tại nhưng không cho phép đọc DOM tùy ý.
-- Hiểu tham chiếu WindowProxy thay đổi hành vi thế nào khi tài liệu điều hướng.
-- Dùng `event.source` kết hợp `event.origin` để xác minh nguồn gửi `postMessage`.
-- Ngăn reverse tabnabbing bằng `noopener` và hiểu vai trò của COOP.
-- Quản lý vòng đời popup/iframe, trạng thái đóng và lỗi điều hướng.
-- Kiểm thử các trường hợp cùng origin, khác origin và opaque origin.
+- Distinguish between a browsing context, a `Window` object, and a `WindowProxy`.
+- Obtain references to the parent window, top window, iframes, and popups.
+- Explain why cross-origin window references exist yet do not allow arbitrary DOM reading.
+- Understand how a `WindowProxy` reference behaves when a document navigates.
+- Use `event.source` combined with `event.origin` to verify the sender of `postMessage`.
+- Prevent reverse tabnabbing with `noopener` and understand the role of COOP.
+- Manage popup/iframe lifecycles, closed states, and navigation failures.
+- Test same-origin, cross-origin, and opaque-origin cases.
 
-## 1. Browsing context, Window và WindowProxy
+## 1. Browsing Context, Window, and WindowProxy
 
-### 1.1 Browsing context là gì?
+### 1.1 What Is a Browsing Context?
 
-Browsing context là môi trường trình duyệt dùng để hiển thị một tài liệu. Tab chính, popup và mỗi iframe đều có browsing context riêng. Một browsing context có thể điều hướng qua nhiều tài liệu trong suốt vòng đời của nó.
+A browsing context is a browser environment used to display a document. The main tab, a popup, and each iframe each have their own browsing context. A browsing context can navigate through multiple documents over its lifetime.
 
-Ví dụ:
+Example:
 
 ~~~text
-Tab trình duyệt
+Browser tab
   |
-  +-- Trang ứng dụng (top-level browsing context)
+  +-- Application page (top-level browsing context)
         |
-        +-- Iframe tài liệu (nested browsing context)
+        +-- Document iframe (nested browsing context)
         |
-        +-- Iframe thanh toán (nested browsing context)
+        +-- Payment iframe (nested browsing context)
 
-Popup được mở từ trang ứng dụng
+Popup opened from application page
   |
-  +-- Cửa sổ báo cáo (top-level browsing context riêng)
+  +-- Report window (separate top-level browsing context)
 ~~~
 
-Mỗi browsing context có một cửa sổ và một tài liệu hiện tại. Khi browsing context điều hướng, tài liệu hiện tại có thể bị thay thế bằng tài liệu mới.
+Each browsing context has a window and a current document. When the browsing context navigates, the current document can be replaced by a new document.
 
-### 1.2 Window là đối tượng của môi trường trang
+### 1.2 Window Is the Page Environment Object
 
-Trong JavaScript chạy trong tài liệu, `window` là đối tượng toàn cục của môi trường đó. Nó cung cấp các API như `document`, `location`, `history`, `postMessage()` và các sự kiện của cửa sổ.
+In JavaScript executing inside a document, `window` is the global object of that environment. It provides APIs such as `document`, `location`, `history`, `postMessage()`, and window events.
 
-Ví dụ:
+Example:
 
 ~~~js
 console.log(window.document === document);
 console.log(window.location.href);
 ~~~
 
-`window` đại diện cho môi trường cửa sổ hiện tại từ góc nhìn của tài liệu đang chạy. Tuy nhiên, khi một trang giữ tham chiếu đến cửa sổ khác, đối tượng mà nó quan sát được thường là `WindowProxy`.
+`window` represents the current window environment from the perspective of the running document. However, when a page holds a reference to another window, the object it observes is typically a `WindowProxy`.
 
-### 1.3 WindowProxy là lớp đại diện cho browsing context
+### 1.3 WindowProxy Is the Representation Layer for a Browsing Context
 
-`WindowProxy` là đối tượng proxy mà trình duyệt dùng để đại diện cho browsing context. Nó chuyển tiếp thao tác đến Window của tài liệu hiện đang được hiển thị trong browsing context đó, theo các quy tắc truy cập của nền tảng.
+`WindowProxy` is the proxy object the browser uses to represent a browsing context. It forwards operations to the `Window` of the document currently displayed in that browsing context, subject to the platform's access rules.
 
-Điểm quan trọng:
+Key points:
 
-- Trang cha có thể giữ `iframe.contentWindow` để tham chiếu browsing context của iframe.
-- Trang mở popup có thể nhận một tham chiếu WindowProxy từ `window.open()` nếu popup được tạo theo cách giữ quan hệ opener.
-- Khi tài liệu trong browsing context điều hướng, tham chiếu WindowProxy thường vẫn đại diện cho browsing context đó và trỏ đến Window của tài liệu hiện tại.
-- Quyền truy cập vào thuộc tính của cửa sổ đích vẫn chịu SOP và các cơ chế cô lập khác.
+- A parent page can hold `iframe.contentWindow` to reference an iframe's browsing context.
+- A page opening a popup can receive a `WindowProxy` reference from `window.open()` if the popup is created in a way that retains the opener relationship.
+- When the document inside a browsing context navigates, the `WindowProxy` reference typically continues to represent that browsing context and points to the current document's `Window`.
+- Access to the target window's properties remains subject to SOP and other isolation mechanisms.
 
-Vì vậy, đừng coi một tham chiếu WindowProxy như bản sao cố định của một đối tượng Window hoặc như quyền truy cập trực tiếp vào toàn bộ DOM.
+Therefore, do not treat a `WindowProxy` reference as a fixed snapshot of a `Window` object or as direct access to the entire DOM.
 
-## 2. Những cách lấy Window reference
+## 2. Ways to Obtain a Window Reference
 
-Trình duyệt cung cấp nhiều thuộc tính và API để lấy tham chiếu đến browsing context khác nhau.
+Browsers provide several properties and APIs to obtain references to different browsing contexts.
 
-| API hoặc thuộc tính | Tham chiếu đến | Trường hợp thường dùng |
+| API or Property | References | Common Use Case |
 |---|---|---|
-| `window` hoặc `self` | Cửa sổ hiện tại | Dùng API của môi trường hiện tại |
-| `window.parent` | Cửa sổ cha của tài liệu hiện tại | Iframe liên hệ trang chứa nó |
-| `window.top` | Cửa sổ top-level ở trên cùng | Nhận diện quan hệ lồng nhau hoặc yêu cầu điều hướng có kiểm soát |
-| `window.opener` | Cửa sổ đã mở popup hiện tại | Popup trao đổi với trang đã mở nó |
-| `window.frames` | Tập hợp các frame con của cửa sổ | Duyệt các browsing context con |
-| `iframe.contentWindow` | Cửa sổ của iframe cụ thể | Trang cha giao tiếp với một iframe xác định |
-| `window.open()` | Cửa sổ được mở nếu quan hệ được giữ | Trang mở popup và lưu tham chiếu |
+| `window` or `self` | Current window | Using APIs of the current environment |
+| `window.parent` | Parent window of the current document | Iframe contacting the page containing it |
+| `window.top` | Topmost top-level window | Detecting nested framing or requesting controlled navigation |
+| `window.opener` | Window that opened the current popup | Popup communicating with the page that opened it |
+| `window.frames` | Collection of child frames of the window | Iterating through child browsing contexts |
+| `iframe.contentWindow` | Window of a specific iframe | Parent page communicating with an identified iframe |
+| `window.open()` | Opened window if relationship is retained | Opener page launching a popup and storing its reference |
 
-### 2.1 window, self và globalThis
+### 2.1 window, self, and globalThis
 
-Trong môi trường Window của trình duyệt, `window` và `self` thường tham chiếu cùng môi trường cửa sổ. `globalThis` là cách truy cập global object theo chuẩn JavaScript và cũng trỏ đến global object của môi trường trang.
+In the browser `Window` environment, `window` and `self` usually refer to the same window environment. `globalThis` is the standard JavaScript way to access the global object and also points to the page environment's global object.
 
 ~~~js
 console.log(window === self);
 console.log(self === globalThis);
 ~~~
 
-Trong code dùng chung giữa trình duyệt và các môi trường khác, `globalThis` có thể giúp tránh giả định rằng môi trường luôn là Window. Tuy nhiên, để thao tác với browsing context, các thuộc tính như `parent`, `top` và `opener` thuộc API Window.
+In code shared between browsers and other environments, `globalThis` helps avoid assuming the environment is always a `Window`. However, to interact with browsing contexts, properties such as `parent`, `top`, and `opener` belong to the `Window` API.
 
-### 2.2 window.parent và window.top
+### 2.2 window.parent and window.top
 
-`window.parent` trả về cửa sổ cha của tài liệu hiện tại. Nếu tài liệu không nằm trong iframe, `parent` chính là cửa sổ hiện tại.
+`window.parent` returns the parent window of the current document. If the document is not inside an iframe, `parent` is the current window itself.
 
-`window.top` trả về cửa sổ top-level trong cây browsing context. Một iframe lồng trong iframe khác vẫn có thể tham chiếu top-level context thông qua `top`, nhưng việc truy cập dữ liệu của nó vẫn chịu SOP.
+`window.top` returns the top-level window in the browsing context tree. An iframe nested inside another iframe can still reference the top-level context via `top`, though accessing its data remains governed by SOP.
 
-Ví dụ:
+Example:
 
 ~~~js
 const isEmbedded = window.self !== window.top;
 
 if (isEmbedded) {
-  console.log("Tài liệu đang chạy bên trong một frame");
+  console.log("Document is running inside a frame");
 }
 ~~~
 
-Phép so sánh trên có thể cho biết tài liệu có đang ở trong frame hay không trong các trường hợp thông thường. Nó không xác thực danh tính trang cha và không phải biện pháp chống clickjacking. Để ngăn website khác nhúng trang, dùng CSP `frame-ancestors` hoặc X-Frame-Options phù hợp.
+This comparison can indicate whether a document is inside a frame in normal cases. It does not authenticate the parent page's identity and is not a clickjacking defense. To prevent other websites from embedding a page, use CSP `frame-ancestors` or `X-Frame-Options` appropriately.
 
-Không đọc dữ liệu từ `parent.document` hoặc `top.document` nếu chưa xác định quan hệ origin và quyền truy cập. Khi khác origin, thao tác đọc DOM sẽ bị SOP chặn.
+Do not read data from `parent.document` or `top.document` without confirming origin relationship and access permissions. When cross-origin, DOM reading is blocked by SOP.
 
 ### 2.3 window.opener
 
-`window.opener` là tham chiếu đến cửa sổ đã mở cửa sổ hiện tại bằng một thao tác như `window.open()` hoặc liên kết có target thích hợp.
+`window.opener` is a reference to the window that opened the current window via an operation such as `window.open()` or a link with an appropriate target.
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~js
-// Trang cha
+// Parent page
 const reportWindow = window.open(
   "https://reports.example.test/view",
   "report-window"
 );
 ~~~
 
-Trong popup:
+Inside the popup:
 
 ~~~js
 if (window.opener) {
-  console.log("Popup được mở từ một cửa sổ khác");
+  console.log("Popup was opened from another window");
 }
 ~~~
 
-`opener` có thể là `null` nếu popup được mở với `noopener`, nếu quan hệ opener bị cắt bởi chính sách cô lập hoặc nếu không có cửa sổ mở nó. Không giả định popup luôn có opener.
+`opener` can be `null` if the popup was opened with `noopener`, if the opener relationship was severed by isolation policies, or if no window opened it. Never assume a popup always has an opener.
 
 ### 2.4 iframe.contentWindow
 
-Trang cha có thể lấy tham chiếu đến browsing context của một iframe cụ thể:
+The parent page can obtain a reference to a specific iframe's browsing context:
 
 ~~~html
 <iframe
   id="help-frame"
   src="https://help.example.test/embed"
-  title="Trợ giúp">
+  title="Help">
 </iframe>
 ~~~
 
@@ -155,99 +155,99 @@ const frame = document.querySelector("#help-frame");
 const childWindow = frame.contentWindow;
 ~~~
 
-`contentWindow` trả về WindowProxy của browsing context trong iframe. Tham chiếu này hữu ích khi gửi `postMessage` hoặc xác nhận `event.source` đến từ đúng iframe.
+`contentWindow` returns the `WindowProxy` of the iframe's browsing context. This reference is useful when sending `postMessage` or verifying that `event.source` came from the right iframe.
 
-Nó không đồng nghĩa với quyền đọc `frame.contentWindow.document`. Nếu iframe khác origin hoặc bị sandbox thành opaque origin, việc đọc DOM có thể bị SOP chặn.
+It does not grant permission to read `frame.contentWindow.document`. If the iframe is cross-origin or sandboxed into an opaque origin, DOM access may be blocked by SOP.
 
-### 2.5 window.frames và chỉ số frame
+### 2.5 window.frames and Frame Indices
 
-`window.frames` cung cấp tập hợp các browsing context con của cửa sổ. Có thể truy cập frame theo chỉ số hoặc tên trong một số trường hợp:
+`window.frames` provides the collection of child browsing contexts of a window. Frames can be accessed by index or name in some cases:
 
 ~~~js
 const firstFrame = window.frames[0];
 console.log(window.frames.length);
 ~~~
 
-Trong ứng dụng thực tế, ưu tiên truy vấn phần tử iframe bằng selector và lấy `contentWindow` thay vì dựa vào thứ tự frame. Thứ tự có thể thay đổi khi giao diện thêm, xóa hoặc sắp xếp iframe.
+In real applications, prefer querying the iframe element by selector and taking `contentWindow` rather than relying on frame order. Order can change as the UI adds, removes, or reorders iframes.
 
-Tên frame cũng không phải danh tính bảo mật. Một trang có thể thay đổi cấu trúc frame hoặc điều hướng browsing context; hãy kiểm tra origin và source khi nhận thông điệp.
+Frame names are also not a security identity. A page can change its frame structure or navigate a browsing context; check origin and source when receiving messages.
 
-## 3. Window reference không đồng nghĩa với quyền truy cập DOM
+## 3. Window Reference Does Not Mean DOM Access Permission
 
-### 3.1 Same-Origin Policy giới hạn thao tác cross-origin
+### 3.1 Same-Origin Policy Restricts Cross-Origin Operations
 
-Giả sử trang cha ở:
+Suppose the parent page is at:
 
 `https://app.example.test`
 
-và iframe ở:
+and the iframe is at:
 
 `https://docs.example.test`
 
-Hai URL khác hostname nên khác origin. Trang cha có thể giữ `iframe.contentWindow`, nhưng không được đọc tùy ý:
+The two URLs have different hostnames and therefore different origins. The parent page can hold `iframe.contentWindow`, but cannot arbitrarily read it:
 
 ~~~js
 const frame = document.querySelector("#docs-frame");
 
-// Tham chiếu cửa sổ có thể lấy được.
+// Window reference can be obtained.
 const childWindow = frame.contentWindow;
 
-// Đọc DOM khác origin sẽ bị SOP chặn.
+// Reading cross-origin DOM will be blocked by SOP.
 console.log(childWindow.document.body.textContent);
 ~~~
 
-Thao tác đọc DOM có thể ném SecurityError. Đây là hành vi bảo vệ của trình duyệt, không phải lỗi cú pháp JavaScript.
+The DOM read operation can throw a `SecurityError`. This is browser protection behavior, not a JavaScript syntax error.
 
-### 3.2 Một số thao tác cross-origin được cho phép
+### 3.2 Some Cross-Origin Operations Are Permitted
 
-Trình duyệt cho phép một tập thao tác hạn chế giữa các WindowProxy khác origin. Các ví dụ quan trọng:
+Browsers allow a limited set of operations between cross-origin `WindowProxy` objects. Key examples:
 
-- Gửi thông điệp bằng `postMessage()`.
-- Kiểm tra một số trạng thái như `closed`.
-- Gọi một số thao tác cửa sổ như `focus()` hoặc `blur()` trong giới hạn của trình duyệt.
-- Đóng cửa sổ bằng `close()` khi điều kiện cho phép.
-- Điều hướng một số cửa sổ bằng cách gán vào `location`, chịu các quy tắc bảo vệ riêng.
+- Sending messages with `postMessage()`.
+- Checking certain states such as `closed`.
+- Calling certain window operations such as `focus()` or `blur()` within browser limits.
+- Closing the window with `close()` when conditions permit.
+- Navigating certain windows by assigning to `location`, subject to separate protection rules.
 
-Không nên dựa vào danh sách này như hợp đồng đầy đủ cho mọi trình duyệt và mọi loại browsing context. Quyền truy cập cụ thể được định nghĩa bởi nền tảng web và có thể khác theo sandbox, COOP và trạng thái cửa sổ.
+Do not rely on this list as an exhaustive contract for every browser and every type of browsing context. Specific access rights are defined by the web platform and can vary by sandbox, COOP, and window state.
 
-### 3.3 location là trường hợp đặc biệt
+### 3.3 location Is a Special Case
 
-Với một cửa sổ khác origin, trang có thể được phép điều hướng nó bằng cách gán location trong một số ngữ cảnh:
+For a cross-origin window, a page may be allowed to navigate it by assigning `location` in certain contexts:
 
 ~~~js
 childWindow.location = "https://app.example.test/next";
 ~~~
 
-Nhưng việc đọc URL hiện tại của cửa sổ khác origin thường bị chặn:
+However, reading the current URL of a cross-origin window is usually blocked:
 
 ~~~js
-console.log(childWindow.location.href); // Có thể ném SecurityError
+console.log(childWindow.location.href); // May throw SecurityError
 ~~~
 
-Đây là lý do SOP không nên được mô tả đơn giản là “không thể làm gì với cửa sổ khác origin”. Trình duyệt cho phép một số hành động có chủ đích, trong khi hạn chế việc đọc dữ liệu.
+This is why SOP should not be oversimplified as "nothing can be done with a cross-origin window." The browser allows certain intentional actions while restricting data reads.
 
-Điều hướng một cửa sổ khác origin cũng có thể gây tác động bảo mật. Đừng để dữ liệu không tin cậy quyết định URL điều hướng của popup hoặc trang cha.
+Navigating a cross-origin window can also have security implications. Do not let untrusted data dictate the navigation URL of a popup or parent page.
 
-## 4. WindowProxy tồn tại qua điều hướng như thế nào?
+## 4. How WindowProxy Persists Across Navigation
 
-Một browsing context có thể tải nhiều tài liệu trong suốt vòng đời của nó. Ví dụ, iframe ban đầu tải trang A, sau đó điều hướng sang trang B. Tham chiếu WindowProxy lấy từ `contentWindow` thường vẫn đại diện cho browsing context của iframe đó.
+A browsing context can load many documents over its lifetime. For example, an iframe initially loads page A, then navigates to page B. The `WindowProxy` reference obtained from `contentWindow` usually continues to represent that iframe's browsing context.
 
 ~~~js
 const frame = document.querySelector("#child-frame");
 const childWindow = frame.contentWindow;
 
-// Sau đó iframe điều hướng sang một tài liệu khác.
+// Later the iframe navigates to another document.
 frame.src = "https://next.example.test/page";
 
-// childWindow vẫn là tham chiếu đến browsing context của iframe.
+// childWindow is still a reference to the iframe's browsing context.
 ~~~
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-1. Tham chiếu không tự chứng minh tài liệu hiện tại vẫn là trang ban đầu.
-2. Một thông điệp gửi sau khi iframe điều hướng có thể đến tài liệu mới nếu target origin không được giới hạn đúng.
+1. Holding the reference does not by itself prove the current document is still the initial page.
+2. A message sent after the iframe navigates can reach the new document if `targetOrigin` is not properly restricted.
 
-Nếu gửi dữ liệu nhạy cảm, dùng `targetOrigin` chính xác:
+When sending sensitive data, use an exact `targetOrigin`:
 
 ~~~js
 childWindow.postMessage(
@@ -256,15 +256,15 @@ childWindow.postMessage(
 );
 ~~~
 
-Nếu iframe đã điều hướng sang origin khác, trình duyệt không gửi thông điệp đến tài liệu mới vì origin đích không còn khớp.
+If the iframe navigated to a different origin, the browser does not deliver the message to the new document because the target origin no longer matches.
 
-Không dùng `"*"` cho dữ liệu nhạy cảm chỉ vì WindowProxy đã được lấy từ một iframe mà ứng dụng tin cậy lúc ban đầu.
+Do not use `"*"` for sensitive data simply because the `WindowProxy` was obtained from an iframe the application initially trusted.
 
-## 5. Dùng Window reference với postMessage
+## 5. Using Window References with postMessage
 
-`postMessage` là cơ chế chuẩn để trao đổi dữ liệu giữa các browsing context khi SOP ngăn truy cập trực tiếp vào DOM.
+`postMessage` is the standard mechanism for exchanging data between browsing contexts when SOP prevents direct DOM access.
 
-### 5.1 Trang cha gửi thông điệp đến iframe
+### 5.1 Parent Page Sends a Message to an Iframe
 
 ~~~js
 const frame = document.querySelector("#payment-frame");
@@ -281,11 +281,11 @@ paymentWindow.postMessage(
 );
 ~~~
 
-Tham số target origin là một lớp bảo vệ quan trọng. Trình duyệt chỉ chuyển thông điệp nếu origin của tài liệu nhận tại thời điểm giao thông điệp phù hợp với giá trị này.
+The `targetOrigin` parameter is an important protection layer. The browser delivers the message only if the receiving document's origin at delivery time matches this value.
 
-### 5.2 Iframe xác minh cửa sổ cha
+### 5.2 Iframe Verifies the Parent Window
 
-Trong tài liệu con:
+In the child document:
 
 ~~~js
 const PARENT_ORIGIN = "https://app.example.test";
@@ -310,13 +310,13 @@ window.addEventListener("message", event => {
 });
 ~~~
 
-`event.source` là tham chiếu đến cửa sổ đã gửi thông điệp trong trường hợp thông điệp đến từ một Window. So sánh với `window.parent` giúp xác nhận thông điệp đến từ browsing context cha dự kiến.
+`event.source` is a reference to the window that sent the message when the message originates from a `Window`. Comparing against `window.parent` confirms the message came from the expected parent browsing context.
 
-`event.origin` cho biết origin của bên gửi tại thời điểm gửi thông điệp. Cần kiểm tra origin chính xác, bao gồm scheme, hostname và port.
+`event.origin` indicates the sender's origin at the time the message was sent. Exact origin verification is required, including scheme, hostname, and port.
 
-### 5.3 Trang cha xác minh iframe cụ thể
+### 5.3 Parent Page Verifies a Specific Iframe
 
-Trong trang cha:
+In the parent page:
 
 ~~~js
 const frame = document.querySelector("#payment-frame");
@@ -342,21 +342,21 @@ window.addEventListener("message", event => {
 });
 ~~~
 
-Chỉ kiểm tra origin có thể chưa đủ nếu trang có nhiều iframe cùng origin. So sánh `event.source` với `contentWindow` của iframe cụ thể giúp phân biệt browsing context gửi thông điệp.
+Checking only origin may be insufficient if a page has multiple iframes sharing the same origin. Comparing `event.source` with a specific iframe's `contentWindow` distinguishes which browsing context sent the message.
 
-Dù vậy, source và origin không thay thế xác thực nghiệp vụ. Ví dụ, trang cha vẫn cần kiểm tra trạng thái giao dịch từ máy chủ trước khi đánh dấu đơn hàng đã thanh toán. Không tin một thông điệp từ iframe như bằng chứng duy nhất cho hành động có giá trị.
+Even so, source and origin do not replace business verification. For example, the parent page still needs to check the transaction status from the server before marking an order as paid. Do not trust a message from an iframe as the sole proof for a high-value action.
 
-## 6. Phân biệt origin, source và targetOrigin
+## 6. Distinguishing origin, source, and targetOrigin
 
-Ba khái niệm này giải quyết ba câu hỏi khác nhau:
+These three concepts answer three different questions:
 
-| Giá trị | Câu hỏi | Cách dùng |
+| Value | Question | Usage |
 |---|---|---|
-| `event.origin` | Thông điệp được gửi từ origin nào? | So sánh với origin dự kiến |
-| `event.source` | Browsing context nào gửi thông điệp? | So sánh với WindowProxy đã biết |
-| `targetOrigin` | Origin nào được phép nhận thông điệp? | Truyền origin đích chính xác khi gửi |
+| `event.origin` | Which origin was the message sent from? | Compare with expected origin |
+| `event.source` | Which browsing context sent the message? | Compare with known `WindowProxy` |
+| `targetOrigin` | Which origin is allowed to receive the message? | Pass exact target origin when sending |
 
-Ví dụ:
+Example:
 
 ~~~js
 const expectedOrigin = "https://widget.example.test";
@@ -370,38 +370,38 @@ window.addEventListener("message", event => {
 });
 ~~~
 
-Không dùng `event.origin` như một chuỗi chứa tên miền. So sánh origin chính xác:
+Do not treat `event.origin` as a string simply containing a domain name. Compare exact origins:
 
 ~~~js
-// Không an toàn: so khớp chuỗi con.
+// Insecure: substring matching.
 if (event.origin.includes("example.test")) {
   processWidgetMessage(event.data);
 }
 ~~~
 
-Điều kiện trên có thể chấp nhận origin giả có hostname khác nhưng chứa chuỗi mong muốn ở phần khác. Hãy dùng giá trị origin cố định hoặc allowlist origin đã phân tích.
+The condition above can accept a spoofed origin with a different hostname that contains the desired string elsewhere. Use a fixed origin value or a parsed origin allowlist.
 
-## 7. Popup và reverse tabnabbing
+## 7. Popups and Reverse Tabnabbing
 
-### 7.1 Popup có thể giữ tham chiếu opener
+### 7.1 Popups Can Retain an opener Reference
 
-Khi trang A mở trang B bằng `window.open()` mà không dùng `noopener`, trang B có thể nhận tham chiếu đến A qua `window.opener`.
+When page A opens page B using `window.open()` without `noopener`, page B can obtain a reference to A via `window.opener`.
 
 ~~~js
-// Trang A
+// Page A
 const popup = window.open(
   "https://external.example.test",
   "_blank"
 );
 ~~~
 
-Trang B có thể dùng `window.opener` để truy cập một số khả năng hạn chế của cửa sổ mở nó. Dù khác origin, một số thao tác điều hướng vẫn có thể được cho phép.
+Page B can use `window.opener` to access certain limited capabilities of the window that opened it. Even across origins, some navigation operations may still be permitted.
 
-### 7.2 Reverse tabnabbing
+### 7.2 Reverse Tabnabbing
 
-Reverse tabnabbing xảy ra khi trang được mở dùng quan hệ opener để điều hướng tab gốc đến một trang giả mạo. Trang mở có thể không hề biết tab của mình đã bị thay đổi.
+Reverse tabnabbing occurs when an opened page uses the opener relationship to navigate the original tab to a spoofed page. The opener page may not notice at all that its tab has been replaced.
 
-Ví dụ minh họa nguy cơ trong trang popup:
+Illustrative example of the risk inside the popup page:
 
 ~~~js
 if (window.opener) {
@@ -409,35 +409,35 @@ if (window.opener) {
 }
 ~~~
 
-SOP có thể ngăn popup đọc DOM của trang cha, nhưng không nên giả định nó chặn mọi hành động điều hướng được cho phép. Vì vậy, nếu không cần opener, hãy cắt quan hệ này ngay khi mở cửa sổ.
+SOP may prevent the popup from reading the parent page's DOM, but do not assume it blocks all permitted navigation actions. Therefore, if an opener is not needed, sever this relationship immediately when opening the window.
 
-### 7.3 Dùng rel=noopener cho liên kết mở tab mới
+### 7.3 Using rel=noopener for Links Opening New Tabs
 
 ~~~html
 <a
   href="https://external.example.test"
   target="_blank"
   rel="noopener">
-  Mở trang bên ngoài
+  Open external page
 </a>
 ~~~
 
-`noopener` ngăn trang đích nhận tham chiếu opener. Các trình duyệt hiện đại cũng áp dụng hành vi noopener mặc định trong nhiều trường hợp với `target="_blank"`, nhưng khai báo tường minh vẫn giúp thể hiện ý định và hỗ trợ các môi trường cũ hơn.
+`noopener` prevents the target page from receiving an opener reference. Modern browsers also apply `noopener` behavior by default in many cases for `target="_blank"`, but declaring it explicitly expresses intent and supports older environments.
 
-Nếu không muốn gửi cả referrer, có thể dùng:
+If you also want to omit the referrer, use:
 
 ~~~html
 <a
   href="https://external.example.test"
   target="_blank"
   rel="noopener noreferrer">
-  Mở trang bên ngoài
+  Open external page
 </a>
 ~~~
 
-`noreferrer` cũng làm mất referrer và có tác dụng như noopener.
+`noreferrer` also omits the referrer and acts like `noopener`.
 
-### 7.4 Dùng noopener với window.open
+### 7.4 Using noopener with window.open
 
 ~~~js
 const popup = window.open(
@@ -447,45 +447,45 @@ const popup = window.open(
 );
 ~~~
 
-Khi dùng tính năng noopener, giá trị trả về của `window.open()` có thể là `null` dù cửa sổ đã được mở thành công. Không dùng việc giá trị trả về là null để kết luận chắc chắn popup bị chặn.
+When using the `noopener` feature, the return value of `window.open()` can be `null` even if the window opened successfully. Do not use a `null` return value to conclusively assume the popup was blocked.
 
-Nếu ứng dụng cần tham chiếu popup để trao đổi dữ liệu, hãy cân nhắc kiến trúc giao tiếp trước khi bỏ noopener. Chỉ giữ opener khi có nhu cầu rõ ràng, xác minh origin/source, giới hạn thông điệp và đánh giá khả năng điều hướng. Không mở opener chỉ để tiện gọi một hàm.
+If the application needs a popup reference to exchange data, evaluate the communication architecture before dropping `noopener`. Keep `opener` only when there is a clear requirement, verify origin/source, restrict messages, and assess navigation possibilities. Do not leave `opener` enabled just for the convenience of calling a function.
 
-## 8. COOP và việc cắt quan hệ giữa các cửa sổ
+## 8. COOP and Severing Relationships Between Windows
 
-Cross-Origin-Opener-Policy (COOP) là response header giúp kiểm soát việc tài liệu top-level chia sẻ browsing context group với cửa sổ khác. Nó có thể cô lập trang khỏi các cửa sổ cross-origin và làm thay đổi quan hệ opener.
+Cross-Origin-Opener-Policy (COOP) is a response header that controls whether a top-level document shares a browsing context group with other windows. It can isolate a page from cross-origin windows and alter opener relationships.
 
-Một số giá trị thường gặp:
+Common values:
 
-| Giá trị | Ý nghĩa khái quát |
+| Value | General Meaning |
 |---|---|
-| `unsafe-none` | Hành vi mặc định phổ biến, cho phép nhóm browsing context được chia sẻ theo quy tắc nền tảng |
-| `same-origin` | Cô lập tài liệu top-level khỏi các tài liệu khác origin trong browsing context group |
-| `same-origin-allow-popups` | Cho phép tài liệu cùng origin giữ quan hệ với một số popup có chính sách `unsafe-none`, hữu ích cho luồng popup như OAuth hoặc thanh toán |
+| `unsafe-none` | Common default behavior, allowing the browsing context group to be shared per platform rules |
+| `same-origin` | Isolates the top-level document from cross-origin documents in the browsing context group |
+| `same-origin-allow-popups` | Allows same-origin documents to retain relationships with certain popups having `unsafe-none` policy, useful for popup flows like OAuth or payments |
 
-Ví dụ:
+Example:
 
 ~~~http
 Cross-Origin-Opener-Policy: same-origin
 ~~~
 
-COOP có thể khiến quan hệ opener giữa các trang bị cắt khi chúng không thỏa điều kiện cùng nhóm. Trong một số tình huống, tham chiếu popup mà trang mở giữ được có thể biểu hiện như đã đóng hoặc không còn truy cập được như trước.
+COOP can cause opener relationships between pages to be severed when they do not satisfy same-group conditions. In some situations, the popup reference held by the opener page may behave as if closed or become inaccessible as before.
 
-Với `same-origin`, popup khác origin thường được đặt vào browsing context group khác và quan hệ opener bị cắt. `same-origin-allow-popups` được thiết kế để giữ một số quan hệ với popup không áp dụng COOP nghiêm ngặt, nhưng vẫn cần kiểm thử với nhà cung cấp và luồng điều hướng thực tế.
+With `same-origin`, cross-origin popups are typically placed into a separate browsing context group and the opener relationship is severed. `same-origin-allow-popups` is designed to preserve certain relationships with popups not enforcing strict COOP, but still requires testing with real providers and navigation flows.
 
-COOP thường được dùng cùng các header bảo mật khác để tạo môi trường cô lập mạnh hơn. Tuy nhiên, cần kiểm thử luồng đăng nhập liên kết, popup thanh toán, OAuth và các tích hợp cần quay lại cửa sổ mở.
+COOP is often used alongside other security headers to create a stronger isolation environment. However, federated login flows, payment popups, OAuth, and integrations needing to return to the opener window must be tested.
 
-### 8.1 COOP khác noopener thế nào?
+### 8.1 How Does COOP Differ from noopener?
 
-- `noopener` là lựa chọn tại thời điểm mở liên kết hoặc cửa sổ để ngăn quan hệ opener cho lần mở đó.
-- COOP là chính sách response của tài liệu top-level, ảnh hưởng cách trình duyệt nhóm các browsing context.
-- Cả hai có thể làm mất khả năng truy cập opener, nhưng phạm vi và tác động đến ứng dụng khác nhau.
+- `noopener` is an option at link or window opening time to prevent an opener relationship for that specific open action.
+- COOP is a top-level document response policy affecting how the browser groups browsing contexts.
+- Both can remove opener accessibility, but their scope and application impact differ.
 
-Không dùng COOP như một cách sửa nhanh mà chưa kiểm tra luồng popup. Ngược lại, nếu ứng dụng không cần quan hệ opener, hãy dùng noopener ở điểm mở cửa sổ và đánh giá COOP ở cấp ứng dụng.
+Do not use COOP as a quick fix without testing popup flows. Conversely, if the application does not need an opener relationship, use `noopener` at the window-opening point and evaluate COOP at the application level.
 
-## 9. Window reference có thể bị đóng hoặc mất hiệu lực
+## 9. Window References Can Be Closed or Invalidated
 
-Một cửa sổ có thể bị người dùng đóng, ứng dụng đóng hoặc trình duyệt tách khỏi quan hệ ban đầu. Trước khi gửi thông điệp hoặc thao tác, có thể kiểm tra trạng thái:
+A window can be closed by the user, closed by the application, or detached from its initial relationship by the browser. Before sending a message or performing an operation, state can be checked:
 
 ~~~js
 if (popup && !popup.closed) {
@@ -496,103 +496,103 @@ if (popup && !popup.closed) {
 }
 ~~~
 
-Một số lưu ý:
+Notes:
 
-- `window.open()` có thể trả `null` nếu popup bị chặn hoặc nếu dùng noopener.
-- `closed` cho biết browsing context đã đóng theo góc nhìn của tham chiếu.
-- Gọi `close()` chỉ thành công trong những trường hợp được trình duyệt cho phép, thường là cửa sổ do script mở.
-- Popup có thể điều hướng sang tài liệu khác trong cùng browsing context.
-- Iframe có thể được thay src hoặc bị gỡ khỏi DOM.
-- COOP có thể cắt quan hệ giữa các browsing context.
+- `window.open()` can return `null` if the popup is blocked or if `noopener` is used.
+- `closed` indicates whether the browsing context has closed from the reference's perspective.
+- Calling `close()` succeeds only under browser-permitted conditions, typically windows opened by script.
+- A popup can navigate to another document in the same browsing context.
+- An iframe can have its `src` changed or be removed from the DOM.
+- COOP can sever relationships between browsing contexts.
 
-Không dùng trạng thái `closed` để xác thực danh tính hoặc quyền. Nó chỉ hữu ích để tránh thao tác trên cửa sổ đã đóng.
+Do not use the `closed` state to authenticate identity or permissions. It is only useful to avoid operating on an already-closed window.
 
-## 10. Sự kiện load không chứng minh tài liệu đáng tin
+## 10. The load Event Does Not Prove a Document Is Trustworthy
 
-Iframe phát sự kiện `load` khi tài liệu được tải hoặc điều hướng hoàn tất theo cách trình duyệt báo. Tuy nhiên, sự kiện này không chứng minh tài liệu đến từ origin dự kiến, không chứng minh ứng dụng con đã sẵn sàng xử lý giao thức và không chứng minh nội dung là an toàn.
+An iframe fires a `load` event when a document finishes loading or navigating as reported by the browser. However, this event does not prove the document came from the expected origin, does not prove the child application is ready to handle the protocol, and does not prove the content is safe.
 
-Ví dụ:
+Example:
 
 ~~~js
 const frame = document.querySelector("#widget-frame");
 
 frame.addEventListener("load", () => {
-  console.log("Iframe vừa tải hoặc điều hướng");
+  console.log("Iframe just loaded or navigated");
 });
 ~~~
 
-Nếu cần biết ứng dụng con đã khởi tạo xong, hãy thiết kế handshake bằng `postMessage`:
+If you need to know the child application has finished initializing, design a handshake with `postMessage`:
 
-1. Trang con gửi `READY` sau khi hoàn tất khởi tạo.
-2. Trang cha kiểm tra `event.origin` và `event.source`.
-3. Trang cha xác minh phiên bản giao thức và các trường bắt buộc.
-4. Hai bên mới bắt đầu trao đổi thông điệp nghiệp vụ.
+1. Child page sends `READY` after completing initialization.
+2. Parent page verifies `event.origin` and `event.source`.
+3. Parent page validates protocol version and required fields.
+4. Only then do both sides begin exchanging business messages.
 
-Không coi `load` hoặc việc iframe có tồn tại là bằng chứng xác thực. Nếu iframe điều hướng nhiều lần, mỗi lần cần tuân theo quy trình xác minh phù hợp.
+Do not treat `load` or the mere existence of an iframe as proof of authentication. If the iframe navigates multiple times, each navigation must follow the appropriate verification process.
 
-## 11. Opaque origin và Window reference
+## 11. Opaque Origins and Window References
 
-Một số tài liệu có opaque origin, ví dụ iframe sandbox không có `allow-same-origin`. Origin của tài liệu như vậy thường được biểu diễn trong MessageEvent bằng chuỗi `"null"`.
+Some documents have an opaque origin, such as sandboxed iframes without `allow-same-origin`. The origin of such documents is typically represented in `MessageEvent` by the string `"null"`.
 
-Không coi `event.origin === "null"` là xác thực người gửi. Nhiều tài liệu opaque origin khác nhau có thể có giá trị origin này.
+Do not treat `event.origin === "null"` as authenticating the sender. Many different opaque-origin documents can have this origin value.
 
-Nếu ứng dụng cần giao tiếp với iframe opaque origin:
+If the application needs to communicate with an opaque-origin iframe:
 
-- So sánh `event.source` với đúng `iframe.contentWindow` đã tạo.
-- Dùng schema thông điệp hẹp, kiểm tra mọi trường.
-- Không gửi bí mật nếu không có cơ chế xác thực bổ sung.
-- Có thể dùng capability ngẫu nhiên, khó đoán, thời hạn ngắn và giới hạn hành động.
-- Tránh cấp cho iframe quyền hoặc dữ liệu vượt quá chức năng cần thiết.
+- Compare `event.source` against the exact created `iframe.contentWindow`.
+- Use a narrow message schema, validating every field.
+- Do not send secrets without additional verification mechanisms.
+- Use random, unpredictable, short-lived capabilities restricted to specific actions where appropriate.
+- Avoid granting the iframe permissions or data beyond its required functionality.
 
-Khi có thể, dùng một origin riêng ổn định cho nội dung con. Điều đó giúp xác minh origin rõ ràng hơn và dễ giới hạn nguồn qua CSP.
+Whenever possible, use a dedicated, stable origin for child content. That makes origin verification clearer and source restriction via CSP easier.
 
-## 12. Các lỗi thường gặp khi dùng Window reference
+## 12. Common Mistakes When Using Window References
 
-### 12.1 Nghĩ rằng lấy được reference là đọc được DOM
+### 12.1 Assuming Obtaining a Reference Means Reading the DOM
 
-`iframe.contentWindow` có thể lấy được ngay cả khi iframe khác origin. Điều đó không cấp quyền đọc `document` hoặc DOM con.
+`iframe.contentWindow` can be obtained even when the iframe is cross-origin. That does not grant permission to read `document` or the child DOM.
 
-### 12.2 Chỉ kiểm tra event.source
+### 12.2 Checking Only event.source
 
-Một browsing context có thể điều hướng sau khi tham chiếu được lưu. Hãy kiểm tra cả `event.source` và `event.origin`, đồng thời dùng targetOrigin chính xác khi gửi dữ liệu.
+A browsing context can navigate after the reference is saved. Check both `event.source` and `event.origin`, and use an exact `targetOrigin` when sending data.
 
-### 12.3 Chỉ kiểm tra event.origin
+### 12.3 Checking Only event.origin
 
-Một trang có thể có nhiều iframe cùng origin. So sánh source với `contentWindow` của iframe cụ thể giúp xác nhận đúng browsing context.
+A page can contain multiple iframes on the same origin. Comparing `source` against a specific iframe's `contentWindow` helps confirm the exact browsing context.
 
-### 12.4 Dùng targetOrigin là dấu sao
+### 12.4 Using Asterisk as targetOrigin
 
-Nếu iframe hoặc popup điều hướng trước khi thông điệp được gửi, dữ liệu có thể đến tài liệu khác. Dùng origin đích chính xác khi có thể.
+If the iframe or popup navigates before the message is delivered, data can reach another document. Use an exact target origin whenever possible.
 
-### 12.5 Tin window.opener từ trang bên ngoài
+### 12.5 Trusting window.opener from External Pages
 
-Trang được mở có thể dùng opener để điều hướng cửa sổ gốc. Dùng noopener khi không cần quan hệ opener.
+An opened page can use `opener` to navigate the original window. Use `noopener` when an opener relationship is not needed.
 
-### 12.6 Dùng tên hoặc chỉ số frame như danh tính
+### 12.6 Using Frame Name or Index as Identity
 
-Tên frame và thứ tự trong `window.frames` có thể thay đổi. Dùng tham chiếu từ phần tử iframe cụ thể và kiểm tra origin.
+Frame names and positions in `window.frames` can change. Use references from specific iframe elements and verify origins.
 
-### 12.7 Dựa vào load để xác nhận ứng dụng con sẵn sàng
+### 12.7 Relying on load to Confirm the Child App Is Ready
 
-Sự kiện load không xác thực origin hoặc giao thức. Dùng handshake postMessage có xác minh.
+The `load` event does not authenticate origin or protocol. Use a verified `postMessage` handshake.
 
-### 12.8 Xem window reference như token quyền
+### 12.8 Treating a Window Reference as a Permission Token
 
-Tham chiếu cửa sổ chỉ định browsing context. Nó không tự cấp quyền nghiệp vụ như xem đơn hàng, xác nhận thanh toán hoặc thay đổi tài khoản. Máy chủ vẫn phải xác thực và kiểm tra quyền cho hành động nhạy cảm.
+A window reference identifies a browsing context. It does not grant business permissions such as viewing orders, confirming payments, or modifying accounts. The server must still authenticate and check permissions for sensitive actions.
 
-## 13. Ví dụ hoàn chỉnh: giao tiếp với một iframe xác định
+## 13. Complete Example: Communicating with an Identified Iframe
 
-Trang cha có iframe:
+Parent page has an iframe:
 
 ~~~html
 <iframe
   id="support-frame"
   src="https://support.example.test/embed"
-  title="Trợ giúp">
+  title="Support">
 </iframe>
 ~~~
 
-Mã trang cha:
+Parent page code:
 
 ~~~js
 const frame = document.querySelector("#support-frame");
@@ -643,13 +643,13 @@ window.addEventListener("message", event => {
 });
 
 frame.addEventListener("load", () => {
-  // Load chỉ báo rằng frame vừa điều hướng/tải.
-  // Handshake READY mới xác nhận giao thức ứng dụng đã sẵn sàng.
+  // Load only indicates that the frame just navigated/loaded.
+  // Only the READY handshake confirms the application protocol is ready.
   sendInit();
 });
 ~~~
 
-Trong iframe:
+Inside the iframe:
 
 ~~~js
 const PARENT_ORIGIN = "https://app.example.test";
@@ -680,21 +680,21 @@ window.addEventListener("message", event => {
 });
 ~~~
 
-Ví dụ này minh họa:
+This example illustrates:
 
-- Trang cha giữ tham chiếu đến đúng iframe.
-- Hai bên dùng origin cụ thể làm targetOrigin.
-- Bên nhận kiểm tra origin và source.
-- Dữ liệu được kiểm tra type và version trước khi xử lý.
-- Sự kiện load chỉ kích hoạt việc gửi INIT; thông điệp READY là handshake ở tầng ứng dụng.
+- The parent page keeps a reference to the exact iframe.
+- Both sides use a specific origin as `targetOrigin`.
+- The receiver verifies origin and source.
+- Data is checked for type and version before processing.
+- The `load` event only triggers sending `INIT`; the `READY` message is the application-layer handshake.
 
-Trong sản phẩm thực tế, cần xử lý việc iframe tải lại, timeout, nhiều lần READY và trạng thái kết nối. Hành động nhạy cảm như xác nhận thanh toán hoặc cấp quyền phải được kiểm tra lại ở máy chủ.
+In production systems, handle iframe reloads, timeouts, multiple `READY` events, and connection state. Sensitive actions such as confirming payments or granting permissions must be re-verified on the server.
 
-## 14. Kiểm thử Window reference trong DevTools
+## 14. Testing Window References in DevTools
 
-### 14.1 Kiểm tra các loại reference
+### 14.1 Inspect Reference Types
 
-Trong Console, thử:
+In the Console, try:
 
 ~~~js
 ({
@@ -706,113 +706,113 @@ Trong Console, thử:
 });
 ~~~
 
-Ghi lại kết quả khi trang chạy trong tab chính, iframe và popup.
+Record the results when the page runs in a main tab, an iframe, and a popup.
 
-### 14.2 Kiểm tra cross-origin access
+### 14.2 Test Cross-Origin Access
 
-Tạo một iframe ở origin khác. Thử lấy `contentWindow`, sau đó thử đọc `contentDocument` hoặc `document`. Quan sát việc lấy reference thành công và thao tác đọc DOM bị chặn.
+Create an iframe on a different origin. Try retrieving `contentWindow`, then try reading `contentDocument` or `document`. Observe that obtaining the reference succeeds while DOM reading is blocked.
 
-### 14.3 Kiểm tra WindowProxy sau điều hướng
+### 14.3 Test WindowProxy After Navigation
 
-Lưu `iframe.contentWindow` vào biến, thay đổi `iframe.src` và kiểm tra lại so sánh tham chiếu. Quan sát rằng tham chiếu đại diện cho browsing context, trong khi tài liệu hiện tại đã thay đổi.
+Save `iframe.contentWindow` in a variable, change `iframe.src`, and re-test reference comparison. Observe that the reference continues to represent the browsing context while the current document has changed.
 
-### 14.4 Kiểm tra postMessage
+### 14.4 Test postMessage
 
-Gửi thông điệp từ đúng iframe và từ một iframe khác cùng origin. Xác nhận kiểm tra origin đơn lẻ có thể không phân biệt hai frame, còn so sánh `event.source` giúp nhận diện browsing context dự kiến.
+Send a message from the expected iframe and from another iframe on the same origin. Confirm that an origin-only check cannot distinguish the two frames, whereas comparing `event.source` identifies the expected browsing context.
 
-### 14.5 Kiểm tra noopener
+### 14.5 Test noopener
 
-Mở một liên kết lab với `target="_blank"` và `rel="noopener"`. Trong trang đích, kiểm tra `window.opener`. Giá trị cần là `null` khi quan hệ opener đã bị cắt.
+Open a lab link with `target="_blank"` and `rel="noopener"`. In the target page, inspect `window.opener`. The value should be `null` when the opener relationship has been severed.
 
-Không thử reverse tabnabbing trên website thật. Chỉ dùng trang lab do bạn kiểm soát.
+Do not test reverse tabnabbing on real websites. Use only lab pages you control.
 
-## 15. Bài thực hành
+## 15. Practice Exercises
 
-Thực hiện với các trang lab do bạn kiểm soát, không dùng thông tin đăng nhập hoặc dữ liệu thật.
+Perform with lab pages you control; do not use real credentials or real data.
 
-### Bài 1: Bản đồ browsing context
+### Exercise 1: Browsing Context Map
 
-Tạo trang cha có hai iframe và một popup. In ra các giá trị `parent`, `top`, `opener`, `frames.length` và `contentWindow`. Vẽ sơ đồ browsing context và ghi lại reference nào trỏ đến đâu.
+Create a parent page with two iframes and one popup. Print the values of `parent`, `top`, `opener`, `frames.length`, and `contentWindow`. Draw a browsing context diagram and note where each reference points.
 
-### Bài 2: So sánh cùng origin và khác origin
+### Exercise 2: Comparing Same-Origin and Cross-Origin
 
-Đặt trang cha và iframe lần lượt cùng origin rồi khác origin. Kiểm tra việc lấy reference, đọc DOM và gửi postMessage. Ghi lại thao tác nào được phép và thao tác nào bị SOP chặn.
+Place the parent page and iframe first on the same origin and then on different origins. Test obtaining references, reading the DOM, and sending `postMessage`. Record which operations are permitted and which are blocked by SOP.
 
-### Bài 3: Điều hướng trong khi giữ reference
+### Exercise 3: Navigating While Holding a Reference
 
-Lưu `iframe.contentWindow`, điều hướng iframe sang một trang lab khác và gửi thông điệp với targetOrigin ban đầu. Xác nhận thông điệp không được chuyển đến tài liệu mới nếu origin không còn khớp.
+Save `iframe.contentWindow`, navigate the iframe to another lab page, and send a message with the original `targetOrigin`. Confirm the message is not delivered to the new document if the origin no longer matches.
 
-### Bài 4: Phòng chống reverse tabnabbing
+### Exercise 4: Preventing Reverse Tabnabbing
 
-Mở trang lab bằng liên kết target blank có và không có noopener. Quan sát `window.opener` trong trang đích. Giải thích vì sao SOP không nên được coi là biện pháp thay thế noopener.
+Open a lab page using a `target="_blank"` link with and without `noopener`. Observe `window.opener` in the target page. Explain why SOP should not be considered a replacement for `noopener`.
 
-### Bài 5: Kiểm tra source và origin
+### Exercise 5: Checking Source and Origin
 
-Tạo hai iframe cùng origin. Gửi thông điệp từ cả hai đến trang cha. Chỉ chấp nhận thông điệp từ iframe được chỉ định bằng cách kiểm tra cả `event.origin` và `event.source`.
+Create two iframes on the same origin. Send messages from both to the parent page. Accept messages only from the designated iframe by checking both `event.origin` and `event.source`.
 
-### Bài 6: Kiểm tra COOP
+### Exercise 6: Testing COOP
 
-Dựng hai trang lab với các response header COOP khác nhau. Mở popup từ trang chính và quan sát quan hệ opener cùng trạng thái tham chiếu. Ghi lại tác động đến luồng ứng dụng cần popup.
+Set up two lab pages with different COOP response headers. Open a popup from the main page and observe the opener relationship and reference status. Note the impact on application flows requiring popups.
 
-## 16. Checklist review Window reference
+## 16. Window Reference Review Checklist
 
-- [ ] Đã xác định browsing context mà mỗi reference đại diện.
-- [ ] Không nhầm WindowProxy với quyền đọc toàn bộ Window hoặc Document.
-- [ ] Đã hiểu giới hạn SOP khi cửa sổ khác origin.
-- [ ] Không dùng tên frame hoặc chỉ số frame làm danh tính bảo mật.
-- [ ] Với postMessage, đã kiểm tra event.origin và event.source.
-- [ ] Khi gửi thông điệp, dùng targetOrigin chính xác nếu biết origin đích.
-- [ ] Không gửi dữ liệu nhạy cảm bằng targetOrigin là dấu sao.
-- [ ] Đã xem xét khả năng browsing context điều hướng sau khi reference được lưu.
-- [ ] Đã kiểm tra popup có thể bị chặn, đóng hoặc bị cắt quan hệ opener.
-- [ ] Liên kết mở tab mới dùng noopener khi không cần opener.
-- [ ] Đã đánh giá COOP và ảnh hưởng đến popup/SSO.
-- [ ] Không dùng load event làm bằng chứng xác thực tài liệu con.
-- [ ] Không coi Window reference là quyền nghiệp vụ.
-- [ ] Hành động nhạy cảm vẫn được xác thực và phân quyền ở máy chủ.
+- [ ] Identified the browsing context represented by each reference.
+- [ ] Do not confuse `WindowProxy` with permission to read the entire `Window` or `Document`.
+- [ ] Understood SOP limits when windows have different origins.
+- [ ] Do not use frame names or frame indices as security identities.
+- [ ] For `postMessage`, verified `event.origin` and `event.source`.
+- [ ] When sending messages, used exact `targetOrigin` if target origin is known.
+- [ ] Did not send sensitive data using asterisk as `targetOrigin`.
+- [ ] Considered the possibility of the browsing context navigating after the reference was stored.
+- [ ] Checked that popups may be blocked, closed, or have their opener relationship severed.
+- [ ] Links opening new tabs use `noopener` when an opener is not needed.
+- [ ] Evaluated COOP and its impact on popups/SSO.
+- [ ] Did not use the `load` event as proof of authenticating the child document.
+- [ ] Did not treat Window references as business permissions.
+- [ ] Sensitive actions remain authenticated and authorized on the server.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**1. Browsing context là gì?**
+**1. What is a browsing context?**
 
-Đó là môi trường trình duyệt hiển thị một tài liệu, ví dụ tab chính, popup hoặc iframe.
+It is a browser environment displaying a document, such as a main tab, popup, or iframe.
 
-**2. WindowProxy dùng để làm gì?**
+**2. What is WindowProxy used for?**
 
-Nó đại diện cho browsing context và chuyển tiếp thao tác đến Window của tài liệu hiện tại theo các quy tắc truy cập của trình duyệt.
+It represents a browsing context and forwards operations to the current document's `Window` according to browser access rules.
 
-**3. Vì sao có thể lấy iframe.contentWindow nhưng không đọc được contentWindow.document?**
+**3. Why can you retrieve iframe.contentWindow yet not read contentWindow.document?**
 
-Vì việc lấy tham chiếu browsing context được cho phép, còn đọc DOM của tài liệu khác origin bị SOP hạn chế.
+Because obtaining a browsing context reference is permitted, whereas reading the DOM of a cross-origin document is restricted by SOP.
 
-**4. window.parent và window.top khác nhau thế nào?**
+**4. How do window.parent and window.top differ?**
 
-parent là cửa sổ cha trực tiếp; top là cửa sổ top-level ở trên cùng của cây browsing context.
+`parent` is the immediate parent window; `top` is the top-level window at the root of the browsing context tree.
 
-**5. event.source và event.origin khác nhau thế nào?**
+**5. How do event.source and event.origin differ?**
 
-source chỉ browsing context gửi thông điệp; origin cho biết origin của tài liệu gửi tại thời điểm gửi.
+`source` indicates the browsing context that sent the message; `origin` indicates the origin of the sending document at send time.
 
-**6. Vì sao cần targetOrigin chính xác?**
+**6. Why is an exact targetOrigin needed?**
 
-Để trình duyệt chỉ chuyển thông điệp đến tài liệu có origin dự kiến, kể cả khi browsing context đã điều hướng.
+So the browser delivers the message only to a document with the expected origin, even if the browsing context has navigated.
 
-**7. Reverse tabnabbing là gì?**
+**7. What is reverse tabnabbing?**
 
-Là tình huống trang được mở dùng quan hệ opener để điều hướng tab gốc đến trang giả mạo.
+It is a scenario where an opened page uses the opener relationship to navigate the original tab to a spoofed page.
 
-**8. noopener có tác dụng gì?**
+**8. What does noopener do?**
 
-Nó ngăn trang đích nhận tham chiếu opener, giảm nguy cơ trang đích điều hướng cửa sổ mở nó.
+It prevents the target page from receiving an opener reference, reducing the risk of the target page navigating the window that opened it.
 
-**9. COOP có thể ảnh hưởng popup như thế nào?**
+**9. How can COOP affect popups?**
 
-COOP có thể tách các browsing context vào nhóm khác nhau và cắt quan hệ opener, làm thay đổi khả năng giao tiếp giữa popup và trang mở.
+COOP can isolate browsing contexts into separate groups and sever opener relationships, altering communication capability between popups and openers.
 
-**10. Window reference có chứng minh người gửi được quyền thực hiện hành động nghiệp vụ không?**
+**10. Does a Window reference prove the sender is authorized to perform a business action?**
 
-Không. Reference chỉ nhận diện browsing context. Máy chủ vẫn phải xác thực người dùng và kiểm tra quyền đối với hành động nhạy cảm.
+No. A reference only identifies a browsing context. The server must still authenticate the user and check permissions for sensitive actions.
 
-## Ghi nhớ
+## Key Takeaway
 
-Window reference cho phép một trang nhận diện browsing context khác, nhưng quyền truy cập vào tài liệu vẫn do SOP, sandbox và chính sách cô lập quyết định. Với giao tiếp giữa iframe hoặc popup, hãy kết hợp tham chiếu source với kiểm tra origin và giao thức thông điệp. Nếu không cần quan hệ opener, hãy dùng noopener; với hành động nghiệp vụ, luôn xác thực và phân quyền ở máy chủ.
+A Window reference allows a page to identify another browsing context, but access to the document remains governed by SOP, sandboxing, and isolation policies. For communication between iframes or popups, combine source references with origin checks and a message protocol. When an opener relationship is unnecessary, use `noopener`; for business actions, always authenticate and authorize on the server.

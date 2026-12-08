@@ -1,8 +1,8 @@
-# Vị trí lỗi
+# Error Location
 
-Trong một ngôn ngữ miền đặc thù (Domain-Specific Language — DSL), **vị trí lỗi** là thông tin cho biết vấn đề được phát hiện ở đâu trong chương trình hoặc tài liệu nguồn. Một chẩn đoán hữu ích không chỉ nói rằng chương trình sai; nó cần chỉ ra tệp hoặc tài liệu liên quan, đoạn văn bản cần chú ý, vị trí bắt đầu và kết thúc, cùng ngữ cảnh đủ để người dùng hiểu và sửa vấn đề.
+In a Domain-Specific Language (DSL), **error location** is the information indicating where an issue was detected in a program or source document. A helpful diagnostic does not merely say the program is wrong; it must identify the relevant file or document, the text span of interest, start and end positions, and enough context for the user to understand and fix the issue.
 
-Ví dụ, người dùng viết:
+For example, suppose a user writes:
 
 ~~~text
 policy OrderPolicy {
@@ -10,25 +10,25 @@ policy OrderPolicy {
 }
 ~~~
 
-Nếu kiểu `Order` không có thuộc tính `totla`, thông báo “Unknown property” chỉ thực sự hữu ích khi trỏ đúng vào `totla`, đồng thời có thể dẫn đến khai báo `Order` hoặc gợi ý tên `total`. Nếu chỉ đánh dấu cả tệp hoặc cả dòng, người dùng phải tự tìm vị trí sai. Nếu đánh dấu nhầm sang dấu `>` hoặc một ký tự phía trước, họ có thể sửa nhầm phần chương trình.
+If the `Order` type lacks a `totla` property, an "Unknown property" message is only truly useful when it points straight at `totla`, while optionally linking to the `Order` declaration or suggesting `total`. Highlighting the entire file or entire line forces the user to hunt for the mistake. Pointing mistakenly at `>` or a preceding character can cause them to edit the wrong part of the program.
 
-Vị trí lỗi được sử dụng xuyên suốt quá trình xử lý DSL: lexer phát hiện ký tự không hợp lệ, parser phát hiện cấu trúc sai, bộ phân giải tên phát hiện tham chiếu không tồn tại, bộ kiểm tra kiểu phát hiện phép toán không tương thích, bộ kiểm tra quy tắc miền phát hiện vi phạm nghiệp vụ và runtime ghi nhận lỗi khi thực thi. IDE, Language Server, formatter, quick fix và hệ thống log đều cần một mô hình vị trí thống nhất.
+Error location is used throughout DSL processing: the lexer detects invalid characters, the parser detects malformed structure, the name resolver detects missing references, the type checker detects incompatible operations, the domain rule checker detects business violations, and the runtime records execution errors. IDEs, Language Servers, formatters, quick fixes, and logging systems all need a unified location model.
 
-## 1. Vị trí lỗi là gì?
+## 1. What is an error location?
 
-Vị trí lỗi (*error location* hoặc *diagnostic location*) là vị trí nguồn gắn với một vấn đề được phát hiện trong chương trình. Tùy loại lỗi, vị trí có thể là một điểm, một đoạn văn bản hoặc nhiều vị trí liên quan.
+An *error location* (or *diagnostic location*) is the source location attached to an issue detected in a program. Depending on the error kind, the location can be a point, a text span, or multiple related positions.
 
-Các dạng phổ biến:
+Common forms:
 
-- **Vị trí đơn (point location):** một điểm trong nguồn, thường dùng khi thiếu token tại cuối câu lệnh hoặc cần chèn nội dung ở một vị trí.
-- **Đoạn nguồn (source range/span):** một khoảng bắt đầu và kết thúc, thường dùng để tô sáng token, biểu thức hoặc câu lệnh có vấn đề.
-- **Vị trí liên quan (related location):** một hoặc nhiều đoạn nguồn giúp giải thích nguyên nhân, chẳng hạn nơi khai báo đầu tiên của một tên bị khai báo trùng.
-- **Vị trí nguồn gốc (origin location):** vị trí của macro, template, include hoặc cấu trúc DSL đã tạo ra nút gây lỗi.
-- **Vị trí lúc chạy (runtime location):** vị trí của quy tắc hoặc hành động DSL đang được thực thi khi xảy ra lỗi.
+- **Point location:** a single point in source, often used when a token is missing at the end of a statement or content needs to be inserted at a position.
+- **Source range/span:** a start-to-end interval, typically used to highlight an offending token, expression, or statement.
+- **Related location:** one or more source spans that help explain the cause, such as the first declaration of a duplicate name.
+- **Origin location:** the location of a macro, template, include, or DSL construct that generated the offending node.
+- **Runtime location:** the location of the DSL rule or action executing when an error occurred.
 
-Một diagnostic có thể có vị trí chính và nhiều vị trí liên quan. Không phải mọi lỗi đều có vị trí chính xác: lỗi đọc tệp, lỗi cấu hình môi trường hoặc lỗi kết nối dịch vụ có thể chỉ gắn với tài liệu hay thành phần cấu hình, không gắn với một span trong DSL.
+A diagnostic can have a primary location and multiple related locations. Not every error has a precise source location: file-reading errors, environment config errors, or service connection failures may only attach to a document or config component, without a span inside DSL text.
 
-### Ví dụ vị trí chính và vị trí liên quan
+### Example of primary and related locations
 
 ~~~text
 entity Customer {
@@ -40,26 +40,26 @@ entity Customer {
 }
 ~~~
 
-Nếu DSL cấm khai báo trùng tên `Customer` trong cùng namespace, vị trí chính có thể là tên ở khai báo thứ hai. Vị trí liên quan trỏ đến tên ở khai báo đầu tiên. Diagnostic khi đó giải thích được cả nơi xung đột lẫn nơi đã chiếm tên.
+If the DSL forbids duplicate `Customer` declarations in the same namespace, the primary location can be the name in the second declaration. The related location points to the name in the first declaration. The diagnostic then explains both where the conflict occurred and where the name was already taken.
 
-## 2. Phân biệt vị trí lỗi với các khái niệm liên quan
+## 2. Distinguishing error location from related concepts
 
-Vị trí lỗi có liên quan đến source position, source span và diagnostic, nhưng các khái niệm này không hoàn toàn đồng nhất.
+Error location relates to source position, source span, and diagnostic, though the concepts are not identical.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Source position | Một điểm trong tài liệu nguồn. | Vị trí con trỏ ngay sau `then`. |
-| Source range/span | Một đoạn nguồn có điểm bắt đầu và kết thúc. | Toàn bộ tên `totla`. |
-| Diagnostic | Bản ghi mô tả một vấn đề. | Lỗi `Unknown property`. |
-| Error location | Vị trí chính hoặc các vị trí liên quan của diagnostic. | Span của `totla` và span khai báo `Order`. |
-| Stack trace | Chuỗi lời gọi dẫn đến lỗi lúc chạy. | Hàm runtime gọi từ rule `ApproveOrder`. |
-| Source map | Ánh xạ vị trí giữa mã được sinh và nguồn DSL. | Dòng Java được ánh xạ về câu lệnh DSL. |
+| Source position | A point in a source document. | Cursor position right after `then`. |
+| Source range/span | A source slice with start and end points. | The entire identifier `totla`. |
+| Diagnostic | A record describing an issue. | Error `Unknown property`. |
+| Error location | Primary or related locations of a diagnostic. | Span of `totla` and span of `Order` declaration. |
+| Stack trace | Call chain leading to a runtime error. | Runtime function called from rule `ApproveOrder`. |
+| Source map | Position mapping between generated code and DSL source. | Java line mapped back to a DSL statement. |
 
-Một diagnostic có thể tồn tại mà không có source span, ví dụ lỗi không thể mở file cấu hình. Một source span cũng có thể được dùng cho tính năng không phải lỗi, chẳng hạn Go to Definition hoặc semantic highlighting.
+A diagnostic can exist without a source span, e.g., failing to open a config file. A source span can also be used for non-error features such as Go to Definition or semantic highlighting.
 
-## 3. Mô hình dữ liệu của vị trí lỗi
+## 3. Data model for error location
 
-Một mô hình diagnostic thường cần nhiều thông tin hơn hai con số offset.
+A diagnostic model usually needs more information than two offset numbers.
 
 ~~~text
 Diagnostic
@@ -82,22 +82,22 @@ SourceRange
   endOffset
 ~~~
 
-Các trường này có thể được đặt tên khác nhau trong API, nhưng cần có hợp đồng rõ ràng.
+These fields may be named differently in an API, but need a clear contract.
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| `code` | Mã ổn định để tra tài liệu, lọc lỗi hoặc viết kiểm thử. |
-| `severity` | Mức độ như error, warning, information hoặc hint. |
-| `message` | Mô tả vấn đề theo ngôn ngữ người dùng. |
-| `primaryLocation` | Đoạn nguồn chính cần được làm nổi bật. |
-| `relatedLocations` | Các vị trí khác giúp giải thích vấn đề. |
-| `notes` | Thông tin bổ sung hoặc nguyên nhân có thể có. |
-| `suggestedFixes` | Các thao tác sửa có thể áp dụng. |
-| `sourceVersion` | Phiên bản tài liệu mà vị trí đang tham chiếu đến. |
+| `code` | Stable code for looking up docs, filtering errors, or writing tests. |
+| `severity` | Level such as error, warning, information, or hint. |
+| `message` | User-facing description of the issue. |
+| `primaryLocation` | Primary source span to highlight. |
+| `relatedLocations` | Other locations helping explain the issue. |
+| `notes` | Supplemental info or possible causes. |
+| `suggestedFixes` | Applicable repair edits. |
+| `sourceVersion` | Document version the locations refer to. |
 
-`sourceId` xác định tệp hoặc tài liệu. Không nên giả định offset 50 của `orders.dsl` có cùng ý nghĩa với offset 50 của `customers.dsl`. Mọi range phải thuộc về một nguồn xác định.
+`sourceId` identifies the file or document. One must never assume offset 50 in `orders.dsl` means the same as offset 50 in `customers.dsl`. Every range must belong to an identified source.
 
-### Mô hình bằng Java
+### Model in Java
 
 ~~~java
 record SourceId(String value) {}
@@ -129,42 +129,42 @@ record Diagnostic(
 ) {}
 ~~~
 
-Đây là mô hình minh họa. Trong hệ thống thực tế, cần quy định đơn vị offset, phiên bản tài liệu, khả năng không có primary span, cách lưu notes và cấu trúc code fix. Nếu `SourceSpan` có thể thiếu nguồn hoặc range, nên biểu diễn rõ bằng kiểu tùy chọn thay vì dùng giá trị giả như `0`.
+This is an illustrative model. In production systems, offset units, document version, optional primary spans, notes storage, and code fix structures must be defined. If `SourceSpan` can lack a source or range, represent that explicitly with an optional type rather than using dummy values like `0`.
 
-## 4. Khoảng nguồn nửa mở
+## 4. Half-open source intervals
 
-Một quy ước phổ biến là biểu diễn range bằng khoảng nửa mở `[start, end)`: bắt đầu tại `start` và kết thúc ngay trước `end`.
+A common convention represents ranges as half-open intervals `[start, end)`: starting at `start` and ending just before `end`.
 
-Ví dụ, với chuỗi:
+For example, with the string:
 
 ~~~text
 totla
 ~~~
 
-nếu token bắt đầu ở offset 0 và có 5 đơn vị theo hệ đếm đang dùng, span là `[0, 5)`. Độ dài bằng `end - start`.
+if the token begins at offset 0 and has length 5 in the chosen counting unit, the span is `[0, 5)`. The length equals `end - start`.
 
-Ưu điểm của khoảng nửa mở:
+Advantages of half-open intervals:
 
-- Độ dài được tính trực tiếp bằng `end - start`.
-- Span rỗng được biểu diễn bằng `start == end`.
-- Hai đoạn liền nhau có thể là `[0, 5)` và `[5, 9)` mà không chồng lấn.
-- Phù hợp với nhiều API cắt chuỗi có chỉ số kết thúc loại trừ.
+- Length is computed directly as `end - start`.
+- An empty span is represented by `start == end`.
+- Adjacent spans can be `[0, 5)` and `[5, 9)` without overlapping.
+- Fits many string-slicing APIs with exclusive end indices.
 
-### Lỗi có span rỗng
+### Zero-width span errors
 
-Một lỗi cú pháp có thể phát sinh vì thiếu token:
+A syntax error can arise from a missing token:
 
 ~~~text
 when order.total > 1000
 ~~~
 
-Nếu DSL yêu cầu `then Action;`, parser có thể báo thiếu `then` tại cuối biểu thức. Không có ký tự sai để tô sáng, nên vị trí có thể là span rỗng `[n, n)` ngay sau token cuối cùng. Editor có thể hiển thị dấu chèn tại đó và thông báo “Expected `then`”.
+If the DSL requires `then Action;`, the parser can report missing `then` at the end of the expression. There is no erroneous character to highlight, so the position can be an empty span `[n, n)` right after the last token. The editor can display a caret marker there with the message "Expected `then`".
 
-Không nên mở rộng span sang ký tự trước đó chỉ để tránh range rỗng. Vị trí logic nên chính xác; giao diện có thể quyết định cách trình bày.
+Do not expand the span onto the preceding character just to avoid an empty range. The logical position should be accurate; the UI can decide how to render it.
 
-### Lỗi có span bao trùm
+### Enclosing span errors
 
-Đôi khi lỗi không nằm ở một token riêng mà ở toàn cấu trúc:
+Sometimes an error does not lie in a single token but across an entire construct:
 
 ~~~text
 transaction {
@@ -172,187 +172,187 @@ transaction {
     capturePayment(order);
 ~~~
 
-Nếu khối chưa đóng khi đến EOF, diagnostic có thể trỏ đến điểm EOF và thêm related location tại dấu `{` mở khối. Cách này cho người dùng biết nơi cần chèn dấu `}` và cấu trúc nào đang chưa hoàn tất.
+If the block remains unclosed at EOF, the diagnostic can point to EOF and add a related location at the opening `{`. This tells the user where to insert `}` and which construct is incomplete.
 
-## 5. Đơn vị tọa độ: byte, Unicode và UTF-16
+## 5. Coordinate units: bytes, Unicode, and UTF-16
 
-Một trong những nguyên nhân phổ biến làm vị trí lỗi lệch là các thành phần sử dụng đơn vị tọa độ khác nhau. “Offset 10” có thể là byte thứ 10, code point thứ 10 hoặc UTF-16 code unit thứ 10.
+One common cause of shifted error locations is different components using different coordinate units. "Offset 10" might mean the 10th byte, 10th code point, or 10th UTF-16 code unit.
 
 ### Byte offset
 
-Byte offset đếm số byte từ đầu dữ liệu đã mã hóa. Với UTF-8, một code point có thể chiếm từ một đến bốn byte. Byte offset phù hợp với parser làm việc trực tiếp trên buffer UTF-8, nhưng không thể dùng trực tiếp làm chỉ số ký tự trong một API UTF-16.
+Byte offset counts bytes from the start of encoded data. In UTF-8, a single code point can take one to four bytes. Byte offsets suit parsers operating directly on UTF-8 buffers, yet cannot be used directly as character indices in a UTF-16 API.
 
 ### Unicode code point offset
 
-Code point offset đếm các giá trị mã Unicode. Một ký tự người dùng nhìn thấy có thể gồm nhiều code point, ví dụ chữ cái và dấu kết hợp. Do đó, số code point không nhất thiết bằng số ký tự hiển thị.
+Code point offset counts Unicode code values. A single visible character to a user may comprise multiple code points, e.g., a base letter and a combining mark. Thus, code point count does not necessarily equal visible character count.
 
 ### UTF-16 code unit offset
 
-Java và JavaScript biểu diễn chuỗi theo UTF-16 code unit. Một code point ngoài Basic Multilingual Plane (BMP) được biểu diễn bằng cặp surrogate và chiếm hai code unit. Nhiều API editor và giao thức ngôn ngữ cũng dùng UTF-16 cho trường vị trí ký tự.
+Java and JavaScript represent strings in UTF-16 code units. A code point outside the Basic Multilingual Plane (BMP) is represented by a surrogate pair taking two code units. Many editor APIs and language protocols also use UTF-16 for character position fields.
 
-### Line và column
+### Line and column
 
-Vị trí dòng/cột dễ đọc hơn offset, nhưng cần quy định:
+Line/column coordinates are easier to read than offsets, yet require defining:
 
-- Dòng và cột bắt đầu từ 0 hay 1?
-- Cột được đếm bằng byte, code point, UTF-16 code unit hay ô hiển thị?
-- Tab được tính là một ký tự hay mở rộng theo tab width?
-- CRLF được xem là một newline logic hay hai ký tự điều khiển riêng?
-- Ký tự kết hợp được hiển thị và tính cột ra sao?
+- Are lines and columns 0-based or 1-based?
+- Are columns counted in bytes, code points, UTF-16 code units, or visual cells?
+- Does a tab count as one character or expand to tab width?
+- Is CRLF treated as one logical newline or two separate control characters?
+- How are combining characters displayed and counted?
 
-Không có một quy ước duy nhất phù hợp với mọi lớp. Cần chọn hệ tọa độ nội bộ và chuyển đổi chính xác tại ranh giới API.
+No single convention suits every layer. Choose an internal coordinate system and convert accurately at API boundaries.
 
-| Hệ tọa độ | Đơn vị | Lưu ý |
+| Coordinate system | Unit | Notes |
 |---|---|---|
-| Byte offset | Byte | UTF-8 có ký tự nhiều byte. |
-| Code point offset | Unicode code point | Một ký tự hiển thị có thể gồm nhiều code point. |
-| UTF-16 offset | UTF-16 code unit | Code point ngoài BMP chiếm hai đơn vị. |
-| Line/column | Dòng và đơn vị cột được quy định | Phải xác định base và cách tính cột. |
-| Visual column | Ô hiển thị | Phụ thuộc tab width, font và Unicode. |
+| Byte offset | Byte | UTF-8 has multibyte characters. |
+| Code point offset | Unicode code point | One visible character may have multiple code points. |
+| UTF-16 offset | UTF-16 code unit | Non-BMP code points take two units. |
+| Line/column | Line and defined column unit | Must define base and column counting. |
+| Visual column | Display cell | Depends on tab width, font, and Unicode. |
 
-## 6. Chuyển offset thành dòng và cột
+## 6. Converting offsets to lines and columns
 
-Compiler thường lưu offset vì nó ổn định và dễ gắn với token. Khi hiển thị diagnostic, công cụ chuyển offset thành dòng và cột.
+Compilers typically store offsets because they are stable and easy to attach to tokens. When displaying diagnostics, tooling converts offsets into lines and columns.
 
-### Bảng bắt đầu dòng
+### Line start table
 
-Một `SourceText` có thể lưu danh sách offset bắt đầu từng dòng:
+A `SourceText` can store a list of line-start offsets:
 
 ~~~text
 lineStarts = [0, 21, 68, 104, ...]
 ~~~
 
-Với một offset, tìm phần tử lớn nhất trong `lineStarts` không vượt quá offset đó. Chỉ số phần tử cho biết dòng; cột tương đối được tính từ offset trừ vị trí bắt đầu dòng, sau đó chuyển sang đơn vị mà editor yêu cầu.
+Given an offset, find the largest element in `lineStarts` not exceeding that offset. The element's index gives the line; relative column is computed from the offset minus the line start, then converted to the unit required by the editor.
 
-Nếu dùng tìm kiếm nhị phân, việc tìm dòng có thể thực hiện trong (O(\log n)), với `n` là số dòng. Với tài liệu lớn và nhiều diagnostic, line index giúp chuyển đổi hiệu quả hơn việc quét từ đầu tệp cho mỗi lỗi.
+Using binary search, line lookup runs in \(O(\log n)\), where `n` is the number of lines. For large documents and many diagnostics, a line index converts much faster than scanning from the start of the file per error.
 
-### LF, CRLF và CR
+### LF, CRLF, and CR
 
-Tệp văn bản có thể dùng `LF` (`\n`), `CRLF` (`\r\n`) hoặc `CR` (`\r`). Bộ quản lý nguồn cần xử lý đúng các dạng newline. Nếu `CRLF` bị tính thành hai lần xuống dòng, tất cả vị trí phía sau có thể bị lệch. Nếu chỉ nhận diện `LF`, một tệp dùng `CR` đơn có thể cho số dòng sai.
+Text files may use `LF` (`\n`), `CRLF` (`\r\n`), or `CR` (`\r`). The source manager must handle all newline forms properly. If `CRLF` is counted as two line breaks, all subsequent positions will be off. If only `LF` is recognized, a file using bare `CR` will report wrong line numbers.
 
-### Tab và cột hiển thị
+### Tabs and display columns
 
-Tab là một ký tự nhưng có thể chiếm nhiều ô trên màn hình. Nếu tab width là 4, vị trí hiển thị sau tab phụ thuộc cột trước tab. Do đó, cột offset không nên bị đồng nhất với visual column. Parser lưu tọa độ ổn định; editor chịu trách nhiệm tính vị trí hiển thị.
+A tab is one character yet can occupy multiple screen cells. If tab width is 4, the display position after a tab depends on the column before the tab. Therefore, column offsets should not be conflated with visual columns. The parser stores stable coordinates; the editor computes visual placement.
 
-### Unicode kết hợp
+### Combining Unicode
 
-Chữ `é` có thể được biểu diễn bằng một code point dựng sẵn hoặc bằng `e` cộng dấu sắc kết hợp. Hai chuỗi nhìn giống nhau nhưng có số đơn vị mã khác nhau. Nếu DSL chuẩn hóa Unicode, cần giữ ánh xạ về văn bản gốc để diagnostic không trỏ sai. Nếu không chuẩn hóa, tất cả thành phần phải dùng cùng chuỗi nguồn và cùng quy ước offset.
+The letter `é` can be represented by one precomposed code point or by `e` plus a combining acute accent. Both strings look identical yet have different numbers of code units. If the DSL normalizes Unicode, it must preserve a mapping back to the original text so diagnostics do not point inaccurately. If it does not normalize, all components must use the same source string and offset convention.
 
-## 7. Vị trí lỗi trong từng giai đoạn xử lý DSL
+## 7. Error locations across DSL processing phases
 
-Mỗi giai đoạn phát hiện một loại vấn đề và thường có một cách chọn span phù hợp.
+Each phase detects different issues and typically has an appropriate way to select spans.
 
-| Giai đoạn | Loại lỗi | Vị trí nên trỏ đến |
+| Phase | Error kind | Where location should point |
 |---|---|---|
-| Đọc/giải mã nguồn | Encoding không hợp lệ, không đọc được tệp | Byte offset hoặc định danh tài liệu; có thể không có span văn bản. |
-| Lexer | Ký tự không hợp lệ, chuỗi escape sai | Ký tự hoặc lexeme gây lỗi. |
-| Parser | Thiếu token, token sai vị trí, cấu trúc chưa đóng | Token không hợp lệ, vị trí chèn hoặc cấu trúc bao quanh. |
-| Kiểm tra AST | Thiếu trường bắt buộc, sai bội số quan hệ | Nút hoặc khai báo không thỏa cấu trúc. |
-| Name resolution | Tên chưa khai báo, trùng tên, tham chiếu mơ hồ | Tham chiếu hoặc khai báo xung đột. |
-| Type checking | Sai kiểu, sai số lượng đối số | Biểu thức, toán hạng hoặc đối số không tương thích. |
-| Kiểm tra ngữ nghĩa miền | Vi phạm bất biến hoặc chính sách | Cấu trúc hoặc giá trị DSL liên quan đến vi phạm. |
-| Runtime | Lỗi khi thực hiện hành động hoặc truy cập dữ liệu | Câu lệnh/rule DSL đã kích hoạt thao tác. |
-| Code generation | Không thể sinh cấu trúc đích | Nút AST/IR không được backend hỗ trợ. |
+| Source reading/decoding | Invalid encoding, unreadable file | Byte offset or document ID; may lack a text span. |
+| Lexer | Invalid character, bad escape sequence | Offending character or lexeme. |
+| Parser | Missing token, misplaced token, unclosed construct | Unexpected token, insertion point, or enclosing construct. |
+| AST validation | Missing required field, invalid multiplicity | Node or declaration violating structure. |
+| Name resolution | Undeclared name, duplicate name, ambiguous reference | Reference or conflicting declaration. |
+| Type checking | Type mismatch, wrong argument count | Incompatible expression, operand, or argument. |
+| Domain semantic check | Invariant or policy violation | DSL construct or value involved in violation. |
+| Runtime | Failure executing action or accessing data | DSL statement/rule that triggered the operation. |
+| Code generation | Cannot emit target construct | AST/IR node unsupported by backend. |
 
-### Lỗi từ vựng
+### Lexical errors
 
-Ví dụ:
+Example:
 
 ~~~text
 let amount = 100 @ 5;
 ~~~
 
-Nếu `@` không phải token hợp lệ trong ngữ cảnh này, lexer nên trỏ đến `@`. Nếu lexer có thể phục hồi và tiếp tục, nó có thể phát token lỗi cùng diagnostic.
+If `@` is not a valid token in this context, the lexer should point to `@`. If the lexer can recover and continue, it can emit an error token alongside the diagnostic.
 
-### Lỗi cú pháp
+### Syntax errors
 
 ~~~text
 when order.total > 1000 approveOrder;
 ~~~
 
-Nếu ngữ pháp yêu cầu `then` giữa điều kiện và hành động, parser có thể trỏ đến `approveOrder` là token xuất hiện khi đang chờ `then`, hoặc dùng span rỗng trước `approveOrder` để chỉ nơi cần chèn từ khóa. Diagnostic nên nói rõ token mong đợi.
+If the grammar requires `then` between condition and action, the parser can point to `approveOrder`—the token encountered while expecting `then`—or use an empty span before `approveOrder` to show where to insert the keyword. The diagnostic should state the expected token.
 
-### Lỗi phân giải tên
+### Name resolution errors
 
 ~~~text
 when order.totla > 1000 then approveOrder;
 ~~~
 
-Nếu `totla` không tồn tại trên kiểu `Order`, span chính nên bao trùm `totla`. Có thể thêm gợi ý `total` và related location đến khai báo kiểu `Order`.
+If `totla` does not exist on `Order`, the primary span should cover `totla`. A hint `total` and a related location pointing to the `Order` type declaration can be added.
 
-### Lỗi kiểu
+### Type errors
 
 ~~~text
 when order.createdAt > 100 then approveOrder;
 ~~~
 
-Nếu `createdAt` có kiểu `DateTime` còn `100` là `Integer`, diagnostic có thể trỏ đến toán hạng `100` hoặc toàn biểu thức so sánh, tùy cách giải thích lỗi. Một related location có thể trỏ đến khai báo `createdAt` để người dùng thấy kiểu thực tế.
+If `createdAt` has type `DateTime` and `100` is `Integer`, the diagnostic can point to the `100` operand or the entire comparison expression, depending on how the error is explained. A related location can point to `createdAt`'s declaration so the user sees its actual type.
 
-### Vi phạm quy tắc miền
+### Domain rule violations
 
 ~~~text
 approveOrder(order) when order.paymentStatus == PENDING;
 ~~~
 
-Nếu chính sách miền cấm phê duyệt đơn chưa thanh toán, diagnostic cần trỏ đến điều kiện hoặc hành động gây vi phạm. Nếu vi phạm chỉ xuất hiện với dữ liệu lúc chạy, runtime cần gắn lỗi với rule nguồn và dữ liệu liên quan theo chính sách bảo mật.
+If domain policy forbids approving unpaid orders, the diagnostic should point to the violating condition or action. If the violation only emerges with runtime data, the runtime must attach the error to the source rule and relevant data per security policy.
 
-## 8. Chọn span chính xác
+## 8. Choosing precise spans
 
-Vị trí chính nên làm nổi bật phần nhỏ nhất đủ để người dùng hiểu và sửa lỗi. Span quá rộng làm nhiễu; span quá hẹp có thể không giải thích được vấn đề.
+The primary location should highlight the smallest portion sufficient for the user to understand and fix the error. Too wide a span creates noise; too narrow a span may fail to explain the problem.
 
-### Trỏ đến token sai
+### Pointing to an invalid token
 
-Nếu một token không được phép ở vị trí hiện tại, trỏ đến token đó.
+If a token is disallowed at the current position, point to that token.
 
 ~~~text
 let total = ) 100;
              ^
 ~~~
 
-### Trỏ đến vị trí thiếu token
+### Pointing to a missing-token position
 
-Nếu parser chờ một token nhưng gặp EOF hoặc token kế tiếp, dùng point location hoặc zero-width span ở nơi cần chèn.
+If the parser expects a token but hits EOF or the next token, use a point location or zero-width span where it should be inserted.
 
 ~~~text
 when order.total > 1000
                         ^ expected `then`
 ~~~
 
-### Trỏ đến toàn biểu thức
+### Pointing to the whole expression
 
-Nếu lỗi thuộc cấu trúc tổng thể, ví dụ toán tử không hợp lệ giữa hai biểu thức hoặc điều kiện không trả về boolean, span của cả biểu thức có thể phù hợp hơn.
+If the error belongs to the composite construct, e.g., an invalid operator between two expressions or a condition not returning boolean, the span of the entire expression may be more appropriate.
 
-### Trỏ đến tên khai báo
+### Pointing to the declaration name
 
-Khi có khai báo trùng, vị trí chính thường là tên ở khai báo mới; related location trỏ đến khai báo trước. Khi một tên chưa được khai báo, span chính là tên được tham chiếu.
+On duplicate declarations, the primary location is typically the name in the new declaration; the related location points to the earlier declaration. When a name is undeclared, the primary span is the referenced name.
 
-### Trỏ đến cấu trúc cha khi lỗi không có token cụ thể
+### Pointing to the parent construct when no specific token applies
 
-Một số lỗi là vi phạm bất biến của toàn khai báo. Ví dụ, một `Policy` bắt buộc phải có ít nhất một rule nhưng danh sách rule rỗng. Span của khai báo policy hoặc vị trí nơi nội dung cần được thêm có thể phù hợp.
+Some errors violate an invariant of an entire declaration. For instance, a `Policy` must have at least one rule, yet its rule list is empty. The span of the policy declaration or the location where content should be added may be appropriate.
 
-## 9. Vị trí chính và vị trí liên quan
+## 9. Primary and related locations
 
-Diagnostic nhiều vị trí giúp giải thích các quan hệ giữa những đoạn nguồn.
+Multi-location diagnostics help explain relationships between source fragments.
 
-### Khai báo trùng
+### Duplicate declarations
 
 ~~~text
 entity Order { ... }
 entity Order { ... }
 ~~~
 
-Vị trí chính: tên `Order` ở khai báo thứ hai. Vị trí liên quan: tên `Order` ở khai báo đầu tiên, kèm nhãn “First declaration is here”.
+Primary location: the `Order` name in the second declaration. Related location: the `Order` name in the first declaration, labeled "First declaration is here".
 
-### Tham chiếu sai kiểu
+### Type-mismatched reference
 
 ~~~text
 let createdAt: DateTime;
 let age: Integer = createdAt;
 ~~~
 
-Vị trí chính: biểu thức `createdAt` ở phép gán. Vị trí liên quan: khai báo `createdAt`, nơi kiểu `DateTime` được xác định.
+Primary location: the `createdAt` expression in the assignment. Related location: the declaration of `createdAt`, where type `DateTime` is established.
 
-### Gọi hàm sai số lượng đối số
+### Wrong number of arguments in a function call
 
 ~~~text
 function send(to: Email, subject: Text, body: Text);
@@ -360,74 +360,74 @@ function send(to: Email, subject: Text, body: Text);
 send("ops@example.test", "Alert");
 ~~~
 
-Vị trí chính có thể là toàn lời gọi `send(...)`, vì lỗi liên quan đến số lượng đối số. Related location trỏ đến khai báo hàm để người dùng xem chữ ký mong đợi.
+The primary location can be the entire `send(...)` call, since the error concerns argument count. The related location points to the function declaration so the user sees the expected signature.
 
-### Chu kỳ phụ thuộc
+### Dependency cycles
 
-Nếu hai module import lẫn nhau và DSL cấm chu kỳ, diagnostic có thể liệt kê nhiều vị trí import tạo thành chu kỳ. Vị trí chính có thể là cạnh import phát hiện chu kỳ; related locations ghi các cạnh còn lại trong đường đi.
+If two modules import each other and the DSL forbids cycles, the diagnostic can list the multiple import sites forming the cycle. The primary location can be the import edge where the cycle was detected; related locations record the remaining edges in the path.
 
-Không nên gửi quá nhiều related locations không cần thiết. Chọn các vị trí giúp người dùng hiểu nguyên nhân hoặc điều hướng đến khai báo liên quan.
+Do not send too many unnecessary related locations. Pick positions that help the user understand the cause or navigate to related declarations.
 
-## 10. Vị trí lỗi ở EOF và cấu trúc chưa hoàn chỉnh
+## 10. Error locations at EOF and incomplete constructs
 
-Trong IDE, người dùng thường dừng giữa chừng khi gõ. Lexer và parser phải báo lỗi hữu ích dù tài liệu chưa hoàn chỉnh.
+In IDEs, users often pause mid-typing. The lexer and parser must report useful errors even on incomplete documents.
 
-Ví dụ:
+Example:
 
 ~~~text
 policy OrderPolicy {
     when order.total > 1000 then
 ~~~
 
-Parser có thể đang chờ một `Action` sau `then`. Vị trí lỗi là EOF. Diagnostic nên nói “Expected an action after `then`”, thay vì chỉ nói “Unexpected end of file”.
+The parser may be expecting an `Action` after `then`. The error location is EOF. The diagnostic should say "Expected an action after `then`", rather than merely "Unexpected end of file".
 
-Với dấu ngoặc chưa đóng:
+With an unclosed brace:
 
 ~~~text
 transaction {
     reserveInventory(order);
 ~~~
 
-Diagnostic có thể đặt primary location tại EOF và related location ở dấu `{` mở khối. Cách này giải thích rằng dấu đóng còn thiếu thuộc khối bắt đầu ở đâu.
+The diagnostic can place the primary location at EOF and a related location at the opening `{`. This explains where the block missing its closing brace began.
 
-### Token tổng hợp và vị trí chèn
+### Synthetic tokens and insertion points
 
-Parser có thể tạo token tổng hợp (*missing token*) để tiếp tục phân tích. Token tổng hợp không có lexeme thực trong nguồn, vì vậy nên mang zero-width span tại vị trí chèn. Không nên giả vờ token đó có một đoạn văn bản thật.
+A parser may fabricate a synthetic (*missing*) token to continue parsing. A synthetic token has no actual lexeme in source, so it should carry a zero-width span at the insertion site. Do not pretend that token occupies real source text.
 
-### Tránh nhiều lỗi dây chuyền
+### Avoiding cascading errors
 
-Một lỗi cú pháp đầu tiên có thể khiến parser phát sinh nhiều lỗi thứ cấp. Vị trí của lỗi thứ cấp có thể gây nhiễu nếu parser chưa phục hồi được cấu trúc. Parser nên dùng chiến lược recovery phù hợp và có thể giảm hoặc đánh dấu diagnostic suy diễn từ lỗi gốc.
+A first syntax error can cause the parser to emit many secondary errors. Secondary error locations can be noisy if the parser has not recovered structure. The parser should use a suitable recovery strategy and can suppress or mark diagnostics derived from a root error.
 
-## 11. Vị trí lỗi và phục hồi cú pháp
+## 11. Error location and syntax recovery
 
-Parser có thể phục hồi sau lỗi bằng cách bỏ token, chèn token giả hoặc đồng bộ tại một token mốc như `;`, `}` hoặc từ khóa bắt đầu câu lệnh tiếp theo.
+A parser can recover from an error by skipping tokens, inserting dummy tokens, or synchronizing at milestone tokens such as `;`, `}`, or keywords starting the next statement.
 
-Ví dụ:
+Example:
 
 ~~~text
 when order.total > then approveOrder;
 when order.isPaid then capturePayment;
 ~~~
 
-Parser có thể phát hiện thiếu biểu thức sau `>` và đồng bộ tại `then`, sau đó tiếp tục phân tích rule tiếp theo. Diagnostic đầu tiên nên trỏ đến vị trí `then` hoặc vị trí trống trước nó, tùy chính sách. Lỗi ở rule thứ hai không nên bị gán nhầm về vị trí của lỗi đầu tiên.
+The parser can detect the missing expression after `>`, synchronize at `then`, and continue parsing the next rule. The first diagnostic should point to `then` or the empty position before it, depending on policy. Any error in the second rule must not mistakenly inherit the location of the first error.
 
 ### Recovery span
 
-Một số parser giữ span của vùng token đã bỏ qua để thông báo “Unexpected tokens in this statement”. Span này có thể bao trùm nhiều token. Khi recovery kết thúc, parser cần xác định lại vị trí của cấu trúc tiếp theo.
+Some parsers preserve the span of skipped tokens to report "Unexpected tokens in this statement". This span may cover multiple tokens. Once recovery completes, the parser must re-establish the location of the subsequent construct.
 
-### Diagnostic gốc và diagnostic phụ
+### Root diagnostics and secondary diagnostics
 
-Nếu một dấu `)` thiếu khiến nhiều biểu thức sau bị phân tích sai, có thể phát một lỗi chính tại vị trí thiếu dấu đóng và hạn chế các lỗi phụ do recovery. Điều này giúp người dùng sửa nguyên nhân gốc trước.
+If a missing `)` causes several following expressions to misparse, one primary error can be emitted at the missing closing parenthesis while secondary recovery errors are curtailed. This helps users fix the root cause first.
 
-## 12. Vị trí lỗi trong AST và kiểm tra ngữ nghĩa
+## 12. Error locations in AST and semantic checks
 
-Parser thường gắn span vào token hoặc nút CST/AST. Bộ kiểm tra ngữ nghĩa dùng các span này khi phát hiện vấn đề.
+Parsers usually attach spans to tokens or CST/AST nodes. Semantic checkers use these spans when detecting issues.
 
-### Span của nút AST
+### AST node spans
 
-Một nút AST có thể lưu span bao trùm toàn bộ cấu trúc nguồn tạo ra nó. Các nút con giữ span riêng để diagnostic có thể trỏ chính xác hơn.
+An AST node can store a span enclosing the entire source construct that produced it. Child nodes keep their own spans so diagnostics can point more precisely.
 
-Ví dụ:
+Example:
 
 ~~~text
 GreaterThan
@@ -435,21 +435,21 @@ GreaterThan
 └── right: NumberLiteral(1000)
 ~~~
 
-Span của `GreaterThan` bao trùm toàn biểu thức; span của `PropertyAccess` bao trùm `order.total`; span của tên thuộc tính có thể riêng là `total`. Khi thuộc tính không tồn tại, dùng span tên thuộc tính thường hữu ích hơn span cả phép so sánh.
+The span of `GreaterThan` covers the whole expression; the span of `PropertyAccess` covers `order.total`; the span of the property name itself can be `total`. When the property does not exist, using the property-name span is usually better than spanning the whole comparison.
 
-### Nút tổng hợp
+### Synthetic nodes
 
-Một số nút AST được tạo trong quá trình desugaring hoặc normalization không có đoạn nguồn trực tiếp. Nút có thể kế thừa span của cú pháp gốc hoặc lưu origin riêng. Nếu lỗi phát sinh từ nút tổng hợp, diagnostic cần ánh xạ về cú pháp mà người dùng đã viết.
+Some AST nodes created during desugaring or normalization lack a direct source slice. A node can inherit the span of the original syntax or store a separate origin. If an error arises from a synthetic node, the diagnostic must map back to the syntax the user wrote.
 
-### Kiểu và tham chiếu đã phân giải
+### Resolved types and references
 
-Khi AST được gắn kiểu hoặc liên kết symbol, metadata này giúp diagnostic trỏ đến cả nơi dùng lẫn nơi khai báo. Ví dụ, lỗi “Cannot compare DateTime with Integer” có thể có primary span tại toán hạng không tương thích và related location tại khai báo kiểu của toán hạng còn lại.
+Once an AST carries type annotations or symbol links, this metadata lets diagnostics point to both usage sites and declaration sites. For instance, a "Cannot compare DateTime with Integer" error can place its primary span on the incompatible operand and a related location on the other operand's type declaration.
 
-## 13. Vị trí lỗi trong macro, template và include
+## 13. Error locations in macros, templates, and includes
 
-Macro và template có thể sinh ra cấu trúc không xuất hiện trực tiếp trong văn bản gọi. Một diagnostic cần phân biệt nơi người dùng gọi, nơi định nghĩa và nơi lỗi được tạo ra sau expansion.
+Macros and templates can generate constructs that do not appear literally in the calling text. A diagnostic needs to distinguish where the user invoked it, where it was defined, and where the error arose after expansion.
 
-### Call site và definition site
+### Call site and definition site
 
 ~~~text
 // macros/order.dsl
@@ -461,15 +461,15 @@ macro approveIfPaid(order) {
 approveIfPaid(order);
 ~~~
 
-Nếu macro expansion tạo ra lỗi, công cụ có thể cung cấp:
+If macro expansion produces an error, tooling can provide:
 
-- Primary location tại lời gọi macro trong `main.dsl`.
-- Related location tại phần biểu thức trong định nghĩa macro ở `order.dsl`.
-- Vị trí đối số nếu lỗi liên quan đến `order` được truyền vào.
+- Primary location at the macro call in `main.dsl`.
+- Related location at the expression inside the macro definition in `order.dsl`.
+- Argument location if the error involves the `order` passed in.
 
 ### Origin chain
 
-Khi một cấu trúc trải qua nhiều lần biến đổi, có thể giữ chuỗi nguồn gốc:
+When a construct undergoes multiple transformations, an origin chain can be preserved:
 
 ~~~text
 Generated node
@@ -478,19 +478,19 @@ Generated node
   <- argument supplied at policies/main.dsl:8
 ~~~
 
-Diagnostic có thể chọn vị trí phù hợp nhất làm primary location và cung cấp các bước còn lại dưới dạng related locations hoặc notes.
+The diagnostic can choose the most appropriate position as the primary location and provide remaining steps as related locations or notes.
 
-### Include và import
+### Includes and imports
 
-Mỗi nút từ tệp được include nên giữ source identity của tệp đó. Không nên chuyển tất cả span về tệp gốc chỉ vì tệp gốc đã include nó. Nếu lỗi nằm trong `common/rules.dsl`, người dùng cần được dẫn đến đúng tệp này.
+Every node from an included file must retain the source identity of that file. Do not rewrite all spans to the root file simply because the root file included it. If an error is in `common/rules.dsl`, the user needs to be taken to that exact file.
 
-## 14. Vị trí lỗi trong mã được sinh
+## 14. Error locations in generated code
 
-DSL có thể được biên dịch thành Java, SQL, JavaScript, cấu hình workflow hoặc một định dạng đích khác. Khi lỗi xảy ra trong mã đích, người dùng thường cần biết câu lệnh DSL nào đã tạo ra nó.
+A DSL may be compiled into Java, SQL, JavaScript, workflow configurations, or another target format. When an error occurs in target code, users usually need to know which DSL statement produced it.
 
-### Source map
+### Source maps
 
-Source map ánh xạ vị trí trong artifact được sinh về vị trí nguồn DSL. Ví dụ:
+A source map maps positions in a generated artifact back to DSL source locations. Example:
 
 DSL:
 
@@ -498,7 +498,7 @@ DSL:
 when order.total > 1000 then approveOrder;
 ~~~
 
-Java được sinh:
+Generated Java:
 
 ~~~java
 if (order.getTotal().compareTo(new BigDecimal("1000")) > 0) {
@@ -506,29 +506,29 @@ if (order.getTotal().compareTo(new BigDecimal("1000")) > 0) {
 }
 ~~~
 
-Nếu `orderService.approve` ném exception, stack trace Java có thể trỏ đến dòng mã sinh. Source map cho phép IDE hoặc runtime liên kết lỗi với câu lệnh DSL ban đầu.
+If `orderService.approve` throws an exception, the Java stack trace points to a generated line. A source map lets the IDE or runtime link the error back to the original DSL statement.
 
-### Ánh xạ một-nhiều và nhiều-một
+### One-to-many and many-to-one mappings
 
-Một câu lệnh DSL có thể sinh nhiều dòng mã; nhiều câu lệnh DSL có thể được gộp thành một đoạn mã đích. Vì vậy, source map không nhất thiết là ánh xạ một-một. Một đoạn mã sinh có thể cần liên kết đến toàn bộ khai báo nguồn hoặc đến một nút cha.
+One DSL statement can generate many target lines; many DSL statements can be merged into one target snippet. Hence, a source map is not necessarily a one-to-one mapping. A generated snippet may need to link to an entire source declaration or a parent node.
 
-### Mã hỗ trợ không có nguồn trực tiếp
+### Support code with no direct source
 
-Compiler có thể sinh hàm khởi tạo, helper hoặc mã kiểm tra không tương ứng với một dòng DSL cụ thể. Các phần này nên được đánh dấu generated hoặc liên kết đến khai báo bao quanh, không nên gán một vị trí nguồn giả.
+The compiler may generate constructors, helpers, or validation code with no specific corresponding DSL line. These parts should be marked generated or linked to the enclosing declaration, rather than assigned a bogus source location.
 
-## 15. Vị trí lỗi lúc chạy
+## 15. Runtime error locations
 
-Lỗi lúc chạy xuất hiện sau khi chương trình đã qua một phần hoặc toàn bộ kiểm tra tĩnh. Ví dụ: dịch vụ kho không phản hồi, dữ liệu thực tế vi phạm giả định, phép chia cho 0 hoặc một hành động nghiệp vụ bị từ chối.
+Runtime errors appear after a program has passed partial or full static checks. Examples: inventory service unresponsive, live data violates assumptions, division by zero, or a business action is rejected.
 
-### Gắn runtime failure với câu lệnh DSL
+### Attaching runtime failures to DSL statements
 
-Nếu interpreter đang thực thi:
+If an interpreter is executing:
 
 ~~~text
 reserveInventory(order);
 ~~~
 
-và dịch vụ kho trả lỗi, runtime nên ghi nhận span của `reserveInventory(order)` cùng mã lỗi từ dịch vụ. Diagnostic hoặc log có thể hiển thị:
+and the inventory service returns an error, the runtime should record the span of `reserveInventory(order)` along with the error code from the service. Diagnostics or logs can display:
 
 ~~~text
 policies/order.dsl:18:5: error DSL-R401: Inventory reservation failed.
@@ -536,11 +536,11 @@ policies/order.dsl:18:5: error DSL-R401: Inventory reservation failed.
   Cause: inventory service rejected the reservation.
 ~~~
 
-Vị trí nguồn giúp người vận hành tìm rule gây ra thao tác. Nguyên nhân bên ngoài có thể được hiển thị riêng, tránh nhầm lẫn giữa lỗi cú pháp DSL và lỗi của dịch vụ.
+The source location helps operators find the rule that triggered the operation. The external cause can be displayed separately, avoiding confusion between DSL syntax errors and service errors.
 
-### Call stack DSL
+### DSL call stack
 
-Nếu một rule gọi một action, action gọi workflow con, workflow con gọi hàm DSL khác, runtime có thể lưu call stack ở mức DSL. Điều này hữu ích hơn stack trace nội bộ của interpreter vì nó thể hiện các bước người dùng đã khai báo.
+If a rule calls an action, the action calls a sub-workflow, and the sub-workflow calls another DSL function, the runtime can maintain a DSL-level call stack. This is more useful than internal interpreter stack traces because it shows the steps the user declared.
 
 ~~~text
 DSL execution trace:
@@ -549,15 +549,15 @@ DSL execution trace:
   -> reserveInventory at actions/inventory.dsl:7
 ~~~
 
-### Lỗi bất đồng bộ
+### Asynchronous errors
 
-Một action có thể khởi chạy tác vụ bất đồng bộ và lỗi chỉ xuất hiện sau khi luồng thực thi ban đầu đã kết thúc. Runtime cần giữ correlation ID hoặc execution context để liên kết lỗi về rule và span đã khởi chạy tác vụ. Không nên dựa vào stack frame của thread hiện tại nếu tác vụ đã chuyển sang thread khác.
+An action may launch an async task, and an error may occur after the original execution thread finishes. The runtime needs to retain a correlation ID or execution context to link the error back to the rule and span that started the task. Do not rely on the current thread's stack frames if execution moved to another thread.
 
-## 16. Lỗi ở nhiều tệp và nhiều nguồn
+## 16. Errors across multiple files and sources
 
-Một dự án DSL thường gồm nhiều tệp. Vị trí lỗi phải gắn với source identity, không chỉ với offset.
+A DSL project typically spans multiple files. Error locations must attach to a source identity, not just an offset.
 
-Ví dụ:
+Example:
 
 ~~~text
 project/
@@ -567,60 +567,60 @@ project/
   workflows/shipping.dsl
 ~~~
 
-`approval.dsl` có thể tham chiếu đến kiểu `Order` được khai báo trong `models/order.dsl`. Nếu thuộc tính không tồn tại, vị trí chính thường ở tham chiếu trong `approval.dsl`; related location có thể trỏ đến khai báo `Order` trong `order.dsl`.
+`approval.dsl` may reference type `Order` declared in `models/order.dsl`. If a property does not exist, the primary location is typically the reference in `approval.dsl`; a related location can point to the `Order` declaration in `order.dsl`.
 
-### Diagnostic xuyên module
+### Cross-module diagnostics
 
-Một lỗi có thể liên quan đến nhiều nguồn:
+An error can involve multiple sources:
 
-- Nơi sử dụng tên.
-- Nơi khai báo tên.
-- Nơi import hoặc alias tên.
-- Nơi định nghĩa kiểu hoặc quy tắc bị vi phạm.
+- Where the name is used.
+- Where the name is declared.
+- Where the name is imported or aliased.
+- Where the violated type or rule is defined.
 
-Diagnostic nên phân biệt vai trò từng vị trí bằng label như “Referenced here”, “Declared here”, “Imported here” hoặc “Conflicting declaration”.
+Diagnostics should differentiate each location's role with labels such as "Referenced here", "Declared here", "Imported here", or "Conflicting declaration".
 
-### Nguồn ảo
+### Virtual sources
 
-Không phải mọi tài liệu đều có đường dẫn tệp. DSL có thể được viết trong một biểu mẫu, editor nhúng, cấu hình lấy từ database hoặc tài liệu sinh trong bộ nhớ. Khi đó, source ID có thể là URI ảo hoặc ID tài liệu do ứng dụng cấp. Diagnostic vẫn cần định danh đủ để giao diện đưa người dùng đến đúng vùng nhập liệu.
+Not every document has a file path. A DSL may be written inside a form, an embedded editor, configuration loaded from a database, or an in-memory document. In such cases, the source ID can be a virtual URI or an application-assigned document ID. Diagnostics still need sufficient identification for the UI to navigate the user to the right input area.
 
-## 17. Vị trí lỗi trong IDE và Language Server
+## 17. Error locations in IDEs and Language Servers
 
-IDE sử dụng vị trí lỗi để tô sáng, hiển thị tooltip, điều hướng và áp dụng quick fix. Language Server Protocol (LSP) là giao thức phổ biến để cung cấp các dịch vụ này.
+IDEs use error locations to highlight spans, show tooltips, navigate, and apply quick fixes. The Language Server Protocol (LSP) is a common protocol for providing these services.
 
-Trong LSP, tài liệu được xác định bằng URI. Diagnostic chứa range với `start` và `end`; mỗi position có `line` và `character` bắt đầu từ 0. Theo quy ước UTF-16 của LSP, `character` được tính bằng UTF-16 code unit.
+In LSP, a document is identified by URI. Diagnostics contain a range with `start` and `end`; each position has 0-based `line` and `character`. Under LSP's UTF-16 convention, `character` is measured in UTF-16 code units.
 
-Nếu lexer nội bộ dùng byte offset UTF-8, server phải chuyển đổi byte offset sang line và UTF-16 column trước khi gửi diagnostic. Không được gửi byte offset trực tiếp vào trường `character`.
+If an internal lexer uses UTF-8 byte offsets, the server must convert byte offsets to lines and UTF-16 columns before sending diagnostics. Never send raw byte offsets directly in the `character` field.
 
-### Tính năng IDE dựa trên vị trí lỗi
+### IDE features built on error locations
 
-| Tính năng | Sử dụng vị trí |
+| Feature | Location usage |
 |---|---|
-| Diagnostics | Tô sáng range và hiển thị thông điệp. |
-| Problems panel | Liệt kê lỗi cùng file, dòng và cột. |
-| Go to Location | Đưa con trỏ đến đoạn nguồn. |
-| Related Information | Hiển thị vị trí khai báo hoặc nguyên nhân liên quan. |
-| Quick Fix | Thay thế hoặc chèn văn bản tại range. |
-| Hover | Hiển thị chi tiết diagnostic khi rê chuột. |
-| Code Lens | Hiển thị thông tin bổ sung gắn với khai báo hoặc dòng nguồn. |
+| Diagnostics | Highlighting ranges and showing messages. |
+| Problems panel | Listing errors with file, line, and column. |
+| Go to Location | Moving cursor to the source slice. |
+| Related Information | Displaying related declarations or causes. |
+| Quick Fix | Replacing or inserting text at a range. |
+| Hover | Showing diagnostic details on mouse hover. |
+| Code Lens | Showing extra info attached to declarations or source lines. |
 
-### Phiên bản tài liệu
+### Document versions
 
-Trong editor, người dùng có thể sửa văn bản trong khi server đang phân tích. Diagnostic từ version cũ có thể trỏ nhầm sau khi chèn hoặc xóa ký tự ở phía trước. Server cần gắn kết quả phân tích với version đầu vào và bỏ qua kết quả đã lỗi thời khi công bố.
+In an editor, users may edit text while the server is analyzing. Diagnostics from an older version can point to wrong places after insertions or deletions earlier in the file. The server must tag analysis results with the input version and discard stale results when publishing.
 
-Nếu một quick fix được tạo từ version cũ, client cần kiểm tra range và ngữ cảnh trước khi áp dụng. Không nên dùng span cũ trên văn bản mới mà không có mapping.
+If a quick fix was created from an old version, the client must verify the range and context before applying. Do not apply old spans to new text without mapping.
 
-## 18. Vị trí lỗi và code action
+## 18. Error locations and code actions
 
-Một code action hoặc quick fix là thao tác sửa có thể áp dụng dựa trên diagnostic. Vị trí lỗi chính xác là điều kiện để thao tác chỉ sửa đúng phần cần thiết.
+A code action or quick fix is an applicable edit based on a diagnostic. Accurate error locations are a prerequisite so the action modifies only what is needed.
 
-Ví dụ:
+Example:
 
 ~~~text
 when order.totla > 1000 then approveOrder;
 ~~~
 
-Diagnostic có primary span của `totla` và đề xuất thay bằng `total`.
+The diagnostic has a primary span on `totla` and proposes replacing it with `total`.
 
 ~~~text
 CodeAction
@@ -630,42 +630,42 @@ CodeAction
     newText: "total"
 ~~~
 
-Một quick fix có thể:
+A quick fix can:
 
-- Thay thế một token.
-- Chèn token còn thiếu tại zero-width range.
-- Xóa token thừa.
-- Thêm import hoặc qualified name.
-- Đổi tên một khai báo và các tham chiếu theo symbol identity.
-- Tạo nhiều text edit trên một hoặc nhiều tệp.
+- Replace a token.
+- Insert a missing token at a zero-width range.
+- Delete an extra token.
+- Add an import or qualified name.
+- Rename a declaration and its references by symbol identity.
+- Create multiple text edits across one or more files.
 
-### Phân biệt quick fix và refactoring
+### Distinguishing quick fixes and refactoring
 
-Quick fix thường giải quyết một diagnostic cụ thể. Refactoring có thể thay đổi nhiều vị trí và nhiều tệp dựa trên mô hình ngữ nghĩa. Cả hai cần range và source identity chính xác; refactoring còn cần bảo đảm các tham chiếu được cập nhật theo symbol, không phải thay chuỗi văn bản đơn thuần.
+A quick fix typically resolves a specific diagnostic. Refactoring may change multiple locations and files based on the semantic model. Both require accurate ranges and source identities; refactoring also must ensure references are updated by symbol rather than plain text replacement.
 
-## 19. Vị trí lỗi trong cú pháp đồ họa và biểu mẫu
+## 19. Error locations in graphical and form-based syntaxes
 
-Không phải DSL nào cũng được viết bằng văn bản. Một DSL đồ họa có thể dùng hộp, nút, đường nối và thuộc tính; DSL biểu mẫu có thể dùng trường nhập liệu hoặc hàng trong bảng.
+Not all DSLs are text-based. A graphical DSL may use boxes, nodes, connectors, and properties; a form-based DSL may use input fields or table rows.
 
-### DSL đồ họa
+### Graphical DSLs
 
-Một lỗi có thể gắn với:
+An error can attach to:
 
-- ID của node hoặc edge.
-- Vùng hình học trên canvas.
-- Thuộc tính của node.
-- Đường nối không hợp lệ.
-- Cạnh hoặc nút tạo chu kỳ không được phép.
+- A node or edge ID.
+- A geometric region on the canvas.
+- A property of a node.
+- An invalid connector.
+- Edges or nodes forming a disallowed cycle.
 
-Ví dụ, một workflow có node `ApproveOrder` nhưng không có nhánh xử lý khi điều kiện thất bại. Diagnostic có thể gắn với node quyết định hoặc cổng đầu ra còn thiếu.
+For example, a workflow has an `ApproveOrder` node yet lacks a failure-handling branch. The diagnostic can attach to the decision node or the missing output port.
 
-### DSL dạng biểu mẫu
+### Form-based DSLs
 
-Một lỗi có thể trỏ đến trường `ShippingMethod`, hàng dữ liệu số 4 hoặc ô chứa giá trị không hợp lệ. Source identity khi đó có thể là ID form, ID row hoặc ID cell thay vì tệp văn bản.
+An error can point to field `ShippingMethod`, data row 4, or a cell holding an invalid value. Source identity can then be form ID, row ID, or cell ID instead of a text file.
 
-### Mô hình chẩn đoán thống nhất
+### Unified diagnostic model
 
-Có thể dùng một mô hình location tổng quát với các loại locator khác nhau:
+A generalized location model with distinct locator kinds can be used:
 
 ~~~text
 TextLocation(sourceId, range)
@@ -673,67 +673,67 @@ GraphLocation(documentId, elementId, propertyId)
 FormLocation(formId, rowId, fieldId)
 ~~~
 
-Lớp giao diện chuyển loại location tương ứng thành cách điều hướng và tô sáng phù hợp.
+The UI layer translates each location kind into appropriate navigation and highlighting.
 
-## 20. Vị trí lỗi và dữ liệu nhạy cảm
+## 20. Error locations and sensitive data
 
-Diagnostic cần đủ thông tin để sửa lỗi nhưng không nên vô tình tiết lộ dữ liệu nhạy cảm. Ví dụ, một lỗi xảy ra khi xử lý một đơn hàng có thể liên quan đến email, địa chỉ hoặc mã khách hàng. Thông điệp hiển thị cho người dùng không nhất thiết phải chứa toàn bộ giá trị dữ liệu.
+Diagnostics need enough detail to fix errors yet must not inadvertently disclose sensitive data. For instance, an error occurring while processing an order might involve an email, address, or customer ID. Messages shown to users do not necessarily need to embed full data values.
 
-Một số nguyên tắc:
+Key principles:
 
-- Ưu tiên trỏ đến biểu thức DSL hoặc khai báo gây lỗi thay vì nhúng dữ liệu thực tế vào message.
-- Che hoặc loại bỏ token, giá trị bí mật và thông tin định danh khỏi log không dành cho người có quyền.
-- Phân biệt diagnostic dành cho người viết DSL với log vận hành dành cho người được cấp quyền.
-- Giữ correlation ID để tra cứu chi tiết trong hệ thống kiểm soát truy cập.
-- Không đưa secret hoặc nội dung nhạy cảm vào quick fix hay related location.
+- Prefer pointing to the offending DSL expression or declaration rather than embedding live data into messages.
+- Mask or strip tokens, secrets, and identifying data from logs not intended for authorized personnel.
+- Separate author-facing diagnostics from operational logs for authorized staff.
+- Keep a correlation ID to look up details in an access-controlled system.
+- Do not place secrets or sensitive content into quick fixes or related locations.
 
-Ví dụ, thay vì hiển thị “Payment failed for card 4111…”, diagnostic có thể nói “Payment authorization failed for this action” và cung cấp mã tham chiếu có thể tra cứu theo quyền.
+For example, instead of showing "Payment failed for card 4111…", a diagnostic can say "Payment authorization failed for this action" and provide an authorized lookup reference ID.
 
-## 21. Vị trí lỗi và nguồn gốc sau biến đổi
+## 21. Error locations and origin after transformations
 
-Một chương trình DSL có thể trải qua desugaring, normalization, lowering và code generation. Nút gây lỗi ở giai đoạn sau có thể không còn tương ứng trực tiếp với đoạn văn bản ban đầu.
+A DSL program may undergo desugaring, normalization, lowering, and code generation. A node failing at a later stage may no longer correspond directly to an original text slice.
 
-### Kế thừa span
+### Span inheritance
 
-Khi một nút được thay bằng nút tương đương, nút mới có thể kế thừa span của nút nguồn. Ví dụ `UnlessRule` được chuyển thành `ConditionalRule` với điều kiện `Not(...)`; toàn bộ cấu trúc mới có thể giữ span của câu lệnh `unless`.
+When a node is replaced by an equivalent node, the new node can inherit the source node's span. For example, `UnlessRule` is lowered into `ConditionalRule` with condition `Not(...)`; the new structure can retain the span of the `unless` statement.
 
-### Nút tổng hợp
+### Synthetic nodes
 
-Một phép biến đổi có thể tạo nhiều nút mới từ một cú pháp rút gọn. Các nút có thể cùng trỏ về span gốc hoặc lưu origin riêng để phân biệt nguồn tạo ra chúng.
+A transformation can create multiple new nodes from a shorthand syntax. Those nodes can share a pointer to the original span or retain separate origins distinguishing what generated them.
 
-### Không có vị trí trực tiếp
+### No direct location
 
-Một số nút được tạo bởi tối ưu hóa, chẳng hạn temporary variable hoặc helper call, không có đoạn nguồn riêng. Có thể gắn origin của nút cha, đánh dấu generated hoặc lưu liên kết đến các nút đầu vào. Không nên tùy tiện gán offset 0 hoặc một dòng bất kỳ.
+Some nodes generated by optimization, such as temporary variables or helper calls, lack a dedicated source slice. They can attach the parent node's origin, be marked generated, or link to input nodes. Do not arbitrarily assign offset 0 or a random line.
 
-### Mapping qua nhiều pass
+### Mapping across multiple passes
 
-Nếu AST trải qua nhiều pass, thông tin origin phải được truyền hoặc cập nhật xuyên suốt. Nếu một pass tạo nút mới nhưng bỏ metadata nguồn, diagnostic của pass sau có thể chỉ còn vị trí IR hoặc mã đích mà người dùng không hiểu.
+If the AST goes through multiple passes, origin info must be propagated or updated throughout. If one pass constructs new nodes while dropping source metadata, later pass diagnostics may retain only IR or target code positions that users cannot understand.
 
-## 22. Vị trí lỗi trong dự án nhiều phiên bản
+## 22. Error locations in multi-version projects
 
-Vị trí nguồn luôn gắn với một snapshot tài liệu cụ thể. Khi tài liệu thay đổi, range cũ có thể không còn đúng.
+Source locations always belong to a specific document snapshot. When a document changes, old ranges can become stale.
 
 ### Versioned diagnostics
 
-Mỗi kết quả phân tích nên ghi nhận document version. Nếu version hiện tại của editor khác version diagnostic, client hoặc server cần bỏ qua, tính lại hoặc ánh xạ vị trí theo một cơ chế được xác định.
+Every analysis result should record the document version. If the editor's current version differs from the diagnostic's version, the client or server must discard, recompute, or remap positions using a defined mechanism.
 
 ### Incremental edits
 
-Khi người dùng chèn ký tự ở đầu tệp, offset của mọi đoạn phía sau có thể tăng. Khi xóa một đoạn, offset có thể giảm. Một span cũ không thể được dùng nguyên trạng trên văn bản mới.
+When a user inserts characters near the top of a file, offsets of all following spans increase. When deleting a slice, offsets decrease. An old span cannot be used verbatim on the new text.
 
-### Snapshot bất biến
+### Immutable snapshots
 
-Một cách thiết kế là tạo snapshot nguồn bất biến cho mỗi lần phân tích. Token và AST tham chiếu đến snapshot tương ứng. Khi có version mới, hệ thống tạo snapshot mới và kết quả cũ không bị diễn giải lại trên văn bản mới.
+One design pattern creates an immutable source snapshot for each analysis run. Tokens and AST reference that snapshot. When a new version arrives, a new snapshot is created, and old results are never re-interpreted against the new text.
 
-### Điều hướng đến vị trí cũ
+### Navigating to historical locations
 
-Với log lịch sử hoặc báo cáo build, vị trí có thể tham chiếu đến commit hoặc version cụ thể. Giao diện cần mở đúng revision hoặc nói rõ rằng vị trí thuộc phiên bản cũ, thay vì mở file hiện tại rồi nhảy đến offset không còn tương ứng.
+For historical logs or build reports, locations may reference a specific commit or version. The UI should open that exact revision or indicate the location belongs to an older version, rather than opening the current file and jumping to a mismatched offset.
 
-## 23. Định dạng diagnostic cho người dùng
+## 23. Formatting diagnostics for users
 
-Một thông báo lỗi tốt cần trả lời nhanh ba câu hỏi: vấn đề gì, ở đâu và nên xem xét điều gì tiếp theo.
+A good error message quickly answers three questions: what is wrong, where is it, and what to check next.
 
-Ví dụ:
+Example:
 
 ~~~text
 policies/order.dsl:2:20: error DSL2003: Unknown property 'totla' on type 'Order'.
@@ -743,101 +743,101 @@ policies/order.dsl:2:20: error DSL2003: Unknown property 'totla' on type 'Order'
   note: 'Order' is declared in models/order.dsl:4.
 ~~~
 
-Một định dạng hữu ích thường có:
+A helpful format typically includes:
 
-- Đường dẫn hoặc tên tài liệu.
-- Dòng và cột dễ đọc.
-- Severity và mã lỗi.
-- Message ngắn, nói rõ vấn đề.
-- Đoạn nguồn có dấu chỉ vị trí.
-- Gợi ý sửa nếu có căn cứ.
-- Related location khi cần giải thích thêm.
+- Document path or name.
+- Readable line and column.
+- Severity and error code.
+- Short message clearly stating the problem.
+- Source snippet with a position marker.
+- Fix hint if justified.
+- Related location when extra explanation helps.
 
-### Độ dài span và cách hiển thị
+### Span length and presentation
 
-Với lỗi token, dấu chỉ có thể bao trùm token. Với lỗi thiếu token, dấu chỉ có thể đặt tại vị trí chèn. Với lỗi cả câu lệnh, giao diện có thể dùng underline hoặc highlight nhẹ thay vì vẽ caret dài khó đọc.
+For token errors, markers can underline the token. For missing-token errors, markers can sit at the insertion point. For whole-statement errors, the UI can use a subtle underline or highlight instead of drawing a long, hard-to-read caret line.
 
-### Ngôn ngữ thông báo
+### Message language
 
-Message nên dùng thuật ngữ nhất quán với tài liệu DSL. Mã lỗi ổn định có thể dùng để tra cứu ngay cả khi message được dịch sang nhiều ngôn ngữ. Không nên để logic chương trình phụ thuộc vào việc so sánh chuỗi message.
+Messages should use terminology consistent with DSL documentation. Stable error codes enable lookups even when messages are translated into multiple languages. Program logic should never depend on matching message text.
 
-## 24. Chẩn đoán nhiều lỗi và thứ tự hiển thị
+## 24. Multiple diagnostics and display order
 
-Một tệp có thể có nhiều lỗi. Compiler hoặc IDE cần quyết định cách sắp xếp và nhóm diagnostic.
+A file can have many errors. The compiler or IDE must decide how to order and group diagnostics.
 
-### Sắp xếp theo vị trí nguồn
+### Sorting by source location
 
-Một lựa chọn phổ biến là sắp xếp theo source URI, start offset và severity. Cách này giúp người dùng đọc lỗi theo thứ tự xuất hiện trong tài liệu.
+A common choice sorts by source URI, start offset, and severity. This lets users read errors in order of appearance in the document.
 
-### Nhóm lỗi liên quan
+### Grouping related errors
 
-Nhiều diagnostic có thể xuất phát từ một nguyên nhân gốc. Ví dụ thiếu dấu `}` có thể tạo nhiều lỗi parser ở các dòng sau. Có thể nhóm chúng dưới một lỗi gốc hoặc đánh dấu lỗi suy diễn để giảm nhiễu.
+Multiple diagnostics may stem from one root cause. For example, a missing `}` can produce many parser errors on later lines. They can be grouped under a root error or marked as derived errors to reduce noise.
 
-### Giới hạn số lượng
+### Capping counts
 
-Với tài liệu lỗi nặng, parser có thể tạo hàng nghìn diagnostic. IDE có thể giới hạn số lỗi hiển thị hoặc ưu tiên lỗi gần con trỏ. Tuy nhiên, giới hạn giao diện không nên làm mất dữ liệu diagnostic cần cho báo cáo build hoặc kiểm thử.
+On severely broken documents, a parser might emit thousands of diagnostics. An IDE can limit displayed errors or prioritize errors near the cursor. However, UI limits should not discard diagnostic data needed for build reports or tests.
 
-### Vị trí trùng nhau
+### Overlapping locations
 
-Hai lỗi khác nhau có thể cùng trỏ đến một span. Giao diện cần hiển thị cả hai hoặc gộp thông tin mà không làm mất mã và severity. Không nên tự ý thay diagnostic có severity cao bằng diagnostic có severity thấp.
+Two distinct errors may point to the same span. The UI must display both or merge info without losing codes and severities. Do not arbitrarily overwrite a high-severity diagnostic with a low-severity one.
 
-## 25. Kiểm thử vị trí lỗi
+## 25. Testing error locations
 
-Một chương trình có thể được phân tích đúng nhưng diagnostic trỏ sai vị trí. Vì vậy, kiểm thử nên xác nhận cả loại lỗi, message hoặc code và range.
+A program may be analyzed correctly while diagnostics point to the wrong place. Therefore, tests should assert error kind, message or code, and range.
 
-### Kiểm thử lexer
+### Lexer tests
 
-Đầu vào:
+Input:
 
 ~~~text
 let amount = 10 @ 2;
 ~~~
 
-Kỳ vọng diagnostic lexer trỏ đúng ký tự `@`, không bao trùm `10` hoặc `2`.
+Expect the lexer diagnostic to point strictly to `@`, without covering `10` or `2`.
 
-### Kiểm thử parser
+### Parser tests
 
-Đầu vào:
+Input:
 
 ~~~text
 when order.total > 1000
 ~~~
 
-Kỳ vọng diagnostic chỉ ra vị trí cần `then` hoặc EOF theo quy ước của parser.
+Expect the diagnostic to indicate the position needing `then` or EOF per the parser's convention.
 
-### Kiểm thử name resolution
+### Name resolution tests
 
-Đầu vào:
+Input:
 
 ~~~text
 when order.totla > 1000 then approveOrder;
 ~~~
 
-Kỳ vọng primary span là `totla`; related location có thể trỏ đến khai báo `Order`.
+Expect the primary span to be `totla`; related location can point to the `Order` declaration.
 
-### Kiểm thử khai báo trùng
+### Duplicate declaration tests
 
-Đầu vào có hai khai báo cùng tên. Xác nhận primary location là khai báo gây xung đột và related location là khai báo trước.
+Input contains two declarations with the same name. Verify primary location is the conflicting declaration and related location is the prior declaration.
 
-### Kiểm thử Unicode
+### Unicode tests
 
-Đặt ký tự tiếng Việt hoặc ký tự ngoài BMP trước token gây lỗi. Xác nhận offset nội bộ, dòng/cột và vị trí editor trỏ cùng một token. Chỉ kiểm thử ASCII là chưa đủ vì các hệ tọa độ thường trùng nhau trong trường hợp ASCII.
+Place Vietnamese characters or non-BMP characters before the offending token. Verify internal offsets, line/column, and editor positions point to the exact same token. Testing ASCII alone is insufficient because coordinate systems coincide for ASCII.
 
-### Kiểm thử newline và tab
+### Newline and tab tests
 
-Chạy cùng bộ kiểm thử với LF, CRLF, CR, tab và không có newline cuối tệp. Xác nhận dòng/cột không bị lệch.
+Run the same test suite with LF, CRLF, CR, tabs, and no trailing newline. Verify lines/columns do not drift.
 
-### Kiểm thử source map
+### Source map tests
 
-Sinh mã từ DSL, cố ý tạo lỗi lúc chạy trong một hành động được sinh và xác nhận vị trí được ánh xạ về câu lệnh DSL tương ứng.
+Generate code from the DSL, intentionally trigger a runtime error in a generated action, and verify the location maps back to the corresponding DSL statement.
 
-### Kiểm thử version
+### Version tests
 
-Tạo diagnostic trên version cũ, chèn văn bản trước span rồi gửi kết quả cũ. Xác nhận hệ thống không hiển thị diagnostic tại vị trí sai của version mới.
+Produce diagnostics on an old version, insert text before the span, then deliver the stale result. Verify the system does not display diagnostics at wrong positions in the new version.
 
-## 26. Ví dụ kiểm thử range trong Java
+## 26. Example range test in Java
 
-Một kiểm thử đơn giản có thể xác nhận span của token:
+A simple test can assert a token's span:
 
 ~~~java
 @Test
@@ -856,78 +856,78 @@ void unknownPropertyDiagnosticPointsToPropertyName() {
 }
 ~~~
 
-Đoạn mã minh họa giả định offset dùng cùng đơn vị với `String.substring` của Java, tức UTF-16 code unit. Nếu parser dùng byte offset UTF-8, cần chuyển đổi trước khi cắt chuỗi Java.
+This illustrative snippet assumes offsets use the same unit as Java's `String.substring`, i.e., UTF-16 code units. If the parser uses UTF-8 byte offsets, conversion is needed before slicing a Java string.
 
-Một bộ kiểm thử đầy đủ có thể kiểm tra thêm source ID, version, severity, related locations và nội dung code action.
+A thorough test suite can also verify source ID, version, severity, related locations, and code action content.
 
-## 27. Những lỗi thiết kế thường gặp
+## 27. Common design mistakes
 
-**Chỉ lưu dòng và cột.** Việc cập nhật vị trí sau edit và ánh xạ giữa encoding trở nên khó khăn. Offset và source identity thường là nền tảng tốt hơn; dòng/cột có thể được tính khi cần.
+**Storing only line and column.** Updating positions after edits and mapping across encodings becomes difficult. Offsets and source identity usually make a better foundation; lines/columns can be computed as needed.
 
-**Không định nghĩa đơn vị offset.** Lexer dùng byte nhưng IDE dùng UTF-16 có thể làm diagnostic lệch khi gặp Unicode.
+**Not defining the offset unit.** A lexer using bytes while the IDE uses UTF-16 causes diagnostics to drift on Unicode.
 
-**Nhầm base 0 và base 1.** API nội bộ thường dùng chỉ số bắt đầu từ 0, còn thông báo cho người dùng thường hiển thị dòng/cột bắt đầu từ 1. Chuyển đổi phải được thực hiện ở ranh giới.
+**Confusing 0-based and 1-based indexing.** Internal APIs often use 0-based indices, whereas user-facing messages typically display 1-based lines/columns. Conversion must happen at the boundary.
 
-**Dùng span quá rộng hoặc quá hẹp.** Tô sáng cả tệp cho một lỗi token gây nhiễu; tô sáng một ký tự không liên quan có thể khiến người dùng sửa sai.
+**Using spans that are too wide or too narrow.** Highlighting a whole file for a token error adds noise; highlighting an unrelated character can mislead the user into fixing the wrong spot.
 
-**Không có source identity.** Offset không gắn với tệp hoặc tài liệu cụ thể không đủ để điều hướng.
+**Lacking source identity.** An offset without an associated file or document is insufficient for navigation.
 
-**Không giữ related locations.** Các lỗi khai báo trùng, sai kiểu hoặc chu kỳ phụ thuộc khó giải thích nếu chỉ trỏ một vị trí.
+**Omitting related locations.** Duplicate declarations, type mismatches, or dependency cycles are hard to explain when pointing to only one place.
 
-**Gán vị trí giả cho nút tổng hợp.** Nút sinh tự động cần origin hoặc trạng thái generated, không nên trỏ tùy tiện về đầu tệp.
+**Assigning fake locations to synthetic nodes.** Auto-generated nodes need an origin or generated status, not arbitrary pointers to the top of the file.
 
-**Dùng diagnostic cũ sau khi tài liệu đổi.** Version cũ có thể làm editor tô sáng sai vùng.
+**Using stale diagnostics after document changes.** Old versions cause the editor to underline wrong regions.
 
-**Bỏ qua newline và Unicode.** Chương trình chạy đúng với ASCII/LF có thể báo lỗi sai trong tệp tiếng Việt hoặc tệp CRLF.
+**Ignoring newlines and Unicode.** Programs working on ASCII/LF can report wrong locations on Vietnamese or CRLF files.
 
-**Để message chứa dữ liệu nhạy cảm.** Vị trí lỗi và log cần đủ hữu ích nhưng phải tuân theo quyền truy cập và chính sách bảo vệ dữ liệu.
+**Embedding sensitive data in messages.** Error locations and logs need to be helpful yet obey access rights and data protection policies.
 
-**So sánh message thay vì mã lỗi.** Message có thể được dịch hoặc cải thiện; code ổn định hơn cho kiểm thử và công cụ.
+**Matching messages instead of error codes.** Messages can be translated or refined; codes are far more stable for tests and tooling.
 
-## 28. Quy trình thiết kế vị trí lỗi cho DSL
+## 28. Workflow for designing DSL error locations
 
-Một quy trình thực tế có thể gồm:
+A practical workflow may include:
 
-1. **Định nghĩa source identity:** tệp, URI, tài liệu ảo hoặc ID của mô hình đồ họa.
-2. **Chọn hệ tọa độ nội bộ:** byte, code point hoặc UTF-16; xác định rõ đơn vị và khoảng nửa mở.
-3. **Xây dựng source manager:** lưu snapshot, encoding, line index và version.
-4. **Gắn span vào token và AST:** lexer ghi span token; parser lan truyền span đến nút; pass biến đổi giữ source origin.
-5. **Chuẩn hóa diagnostic:** code, severity, message, primary location, related locations và fixes.
-6. **Xác định quy tắc chọn span:** token sai, vị trí thiếu, biểu thức, khai báo hoặc cấu trúc cha.
-7. **Xử lý nhiều nguồn:** import, include, macro, template và mã sinh.
-8. **Tích hợp IDE/LSP:** chuyển đổi đúng sang range của giao thức và điều hướng theo URI.
-9. **Quản lý version:** bỏ diagnostic lỗi thời và bảo đảm quick fix áp dụng trên snapshot phù hợp.
-10. **Bảo vệ dữ liệu:** kiểm soát nội dung message, related information và log.
-11. **Kiểm thử tọa độ:** Unicode, newline, tab, EOF, nhiều tệp, source map và edit liên tục.
+1. **Define source identity:** file, URI, virtual document, or graphical model ID.
+2. **Choose internal coordinate system:** bytes, code points, or UTF-16; define unit and half-open intervals clearly.
+3. **Build a source manager:** store snapshots, encoding, line index, and versions.
+4. **Attach spans to tokens and AST:** lexer records token spans; parser propagates spans to nodes; transformation passes retain source origins.
+5. **Standardize diagnostics:** code, severity, message, primary location, related locations, and fixes.
+6. **Define span selection rules:** invalid token, missing position, expression, declaration, or enclosing construct.
+7. **Handle multiple sources:** imports, includes, macros, templates, and generated code.
+8. **Integrate IDE/LSP:** convert accurately to protocol ranges and navigate by URI.
+9. **Manage versions:** discard stale diagnostics and ensure quick fixes apply to matching snapshots.
+10. **Protect data:** control message content, related info, and logs.
+11. **Test coordinates:** Unicode, newlines, tabs, EOF, multiple files, source maps, and continuous edits.
 
-## 29. Mẫu checklist cho một diagnostic
+## 29. Checklist template for a diagnostic
 
-Khi một thành phần DSL phát hiện lỗi, có thể xem xét các câu hỏi:
+When a DSL component detects an error, consider these questions:
 
-- Diagnostic có mã ổn định và severity phù hợp không?
-- Có source identity rõ ràng không?
-- Primary location có trỏ đúng phần người dùng cần xem không?
-- Range có dùng đúng đơn vị và quy ước start/end không?
-- Nếu thiếu token, vị trí chèn có được biểu diễn đúng không?
-- Có khai báo hoặc vị trí liên quan nào giúp giải thích nguyên nhân không?
-- Message có nói rõ điều kiện sai và dùng thuật ngữ miền nhất quán không?
-- Có quick fix an toàn và đủ thông tin để áp dụng không?
-- Vị trí có thuộc đúng version của tài liệu không?
-- Nếu lỗi phát sinh từ macro hoặc mã sinh, source origin có được giữ không?
-- Message và related locations có tránh tiết lộ dữ liệu nhạy cảm không?
-- Kiểm thử có xác nhận range với Unicode, newline và tab không?
+- Does the diagnostic have a stable code and appropriate severity?
+- Is there a clear source identity?
+- Does the primary location point to the exact part the user needs to inspect?
+- Does the range use the right unit and start/end convention?
+- For missing tokens, is the insertion point properly represented?
+- Is there a related declaration or location that helps explain the cause?
+- Does the message clearly state the violated condition using consistent domain terms?
+- Is there a safe quick fix with sufficient info to apply?
+- Does the location belong to the current document version?
+- If the error originates from macros or generated code, is source origin preserved?
+- Do messages and related locations avoid exposing sensitive data?
+- Do tests verify ranges with Unicode, newlines, and tabs?
 
-## 30. Kết quả cần có sau khi thiết kế vị trí lỗi
+## 30. Deliverables after designing error locations
 
-Một thiết kế chẩn đoán vị trí đầy đủ thường tạo ra:
+A complete location diagnostic design usually produces:
 
-- **Mô hình nguồn:** source ID, snapshot, version, encoding và line index.
-- **Quy ước tọa độ:** offset, range nửa mở, base dòng/cột và đơn vị ký tự.
-- **Thông tin vị trí:** span của token, CST/AST, nút tổng hợp và runtime action.
-- **Mô hình diagnostic:** mã, severity, message, primary location, related locations và code fixes.
-- **Cơ chế ánh xạ:** Unicode, LSP/editor, macro/include và source map của mã sinh.
-- **Quy tắc recovery:** vị trí lỗi cú pháp, EOF, token tổng hợp và lỗi dây chuyền.
-- **Chính sách version:** cách xử lý diagnostic và quick fix khi tài liệu thay đổi.
-- **Bộ kiểm thử:** lỗi từ mọi giai đoạn, nhiều nguồn, Unicode, newline, source map và vị trí version cũ.
+- **Source model:** source ID, snapshot, version, encoding, and line index.
+- **Coordinate conventions:** offset, half-open ranges, line/column base, and character unit.
+- **Location metadata:** spans on tokens, CST/AST, synthetic nodes, and runtime actions.
+- **Diagnostic model:** code, severity, message, primary location, related locations, and code fixes.
+- **Mapping mechanisms:** Unicode, LSP/editor, macros/includes, and generated-code source maps.
+- **Recovery rules:** syntax error positions, EOF, synthetic tokens, and cascading errors.
+- **Version policy:** handling diagnostics and quick fixes as documents change.
+- **Test suite:** errors from every phase, multiple sources, Unicode, newlines, source maps, and stale-version positions.
 
-Vị trí lỗi là cầu nối giữa phân tích nội bộ của DSL và người đang viết hoặc vận hành chương trình. Khi source identity, range, đơn vị tọa độ, version và nguồn gốc được định nghĩa rõ, compiler có thể đưa ra chẩn đoán chính xác, IDE có thể điều hướng và sửa đúng đoạn, còn runtime có thể liên kết sự cố với quy tắc đã kích hoạt nó. Một diagnostic tốt không chỉ nói điều gì sai; nó giúp người dùng tìm đúng nơi, hiểu quan hệ liên quan và biết bước tiếp theo cần thực hiện.
+Error location is the bridge between internal DSL analysis and the person authoring or operating the program. When source identity, ranges, coordinate units, versions, and origins are clearly defined, the compiler can emit accurate diagnostics, the IDE can navigate and edit the exact span, and the runtime can tie failures back to the rule that triggered them. A good diagnostic does not merely say what went wrong; it helps users find the exact spot, understand related context, and know what step to take next.

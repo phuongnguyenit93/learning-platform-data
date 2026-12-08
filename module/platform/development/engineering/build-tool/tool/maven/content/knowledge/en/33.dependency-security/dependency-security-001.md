@@ -1,37 +1,37 @@
-# Rủi ro từ mã thực thi trong plugin, extension và script build của Maven
+# Risks from Executable Code in Maven Plugins, Extensions, and Build Scripts
 
-## 1. Vì sao “chỉ chạy build” cũng là một quyết định bảo mật?
+## 1. Why is "just running a build" also a security decision?
 
-Khi nhận một repository Java từ đồng nghiệp, một pull request chưa được duyệt hoặc một dự án tải từ Internet, nhiều người có thói quen lập tức chạy:
+When receiving a Java repository from a colleague, an unreviewed pull request, or a project downloaded from the Internet, many people have the habit of immediately running:
 
 ~~~bash
 mvn clean verify
 ~~~
 
-Lệnh này không đơn thuần “đọc XML và biên dịch Java”. Maven có thể **tải và thực thi mã của các plugin**, nạp **extensions**, gọi **script hoặc chương trình bên ngoài**, chạy **annotation processors**, khởi động tests, hoặc dùng logic được cấu hình ở parent POM và profiles. Một số thành phần chạy **trước cả phase `validate`**.
+This command does not simply "read XML and compile Java". Maven can **download and execute plugin code**, load **extensions**, invoke **external scripts or programs**, run **annotation processors**, start tests, or use logic configured in parent POMs and profiles. Some components run **even before the `validate` phase**.
 
-Vì thế, khi input chưa tin cậy, build là một hoạt động có rủi ro supply chain: mã thực thi trong build process có thể được cấp quyền đọc file của tài khoản đang chạy, truy cập mạng, sửa workspace, nhìn thấy environment variables và tác động tới cache hoặc artifacts. Mức quyền cụ thể còn phụ thuộc hệ điều hành, container, runner và các biện pháp cô lập.
+Therefore, when inputs are untrusted, a build is a supply-chain risk activity: executable code in the build process may be granted the permissions of the running account to read files, access the network, modify the workspace, inspect environment variables, and affect caches or artifacts. The exact level of privilege depends on the operating system, container, runner, and isolation measures.
 
-Bài Knowledge thuộc chủ đề **An toàn phụ thuộc**, tập trung vào **rủi ro từ mã thực thi trong plugin, extension và script build** — tức không chỉ quan tâm dependency của ứng dụng khi chạy production, mà còn kiểm tra **mã được phép chạy để tạo ra ứng dụng**.
+This Knowledge article belongs to the **Dependency Security** topic, focusing on **risks from executable code in Maven plugins, extensions, and build scripts** — that is, caring not only about application dependencies running in production, but also inspecting **the code permitted to run to produce the application**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt runtime dependency, Maven build plugin, plugin dependency, core/build extension, scripts, wrapper và test/annotation processor.
-2. Xác định các điểm trong quy trình Maven có khả năng thực thi mã, đặc biệt những điểm chạy rất sớm.
-3. Hiểu cơ chế plugin resolution, `pluginRepositories`, parent inheritance, profile activation và Maven lifecycle.
-4. Rà soát một POM hoặc pull request **bằng phương pháp tĩnh trước khi chạy Maven**.
-5. Phân biệt plugin version pinning, checksum, chữ ký, repository allowlist, sandbox và CI permissions.
-6. Biết giới hạn token, secrets, network, filesystem và cache trên CI dành cho mã chưa tin cậy.
-7. Thực hành Maven + Java 17 có **plugin chỉ in thông điệp vô hại** tại phase `validate`; quan sát điều gì thực sự chạy.
-8. Viết policy cho việc bổ sung plugin, extension, wrapper hoặc build script mới.
-9. Xử lý sự cố khả nghi mà không tự động chạy thử plugin nghi ngờ trên máy có quyền cao.
-10. Biết giới hạn: Enforcer, `-o`, `-DskipTests` hay “BUILD SUCCESS” **không phải** hộp cát bảo mật.
+1. Distinguish between runtime dependencies, Maven build plugins, plugin dependencies, core/build extensions, scripts, wrappers, and tests/annotation processors.
+2. Identify points in the Maven workflow capable of executing code, especially those running very early.
+3. Understand plugin resolution, `pluginRepositories`, parent inheritance, profile activation, and the Maven lifecycle.
+4. Review a POM or pull request **statically before running Maven**.
+5. Distinguish plugin version pinning, checksums, signatures, repository allowlists, sandboxing, and CI permissions.
+6. Know how to restrict tokens, secrets, network, filesystem, and caches in CI for untrusted code.
+7. Practice with Maven + Java 17 using a **plugin that only prints a harmless message** at the `validate` phase; observe what actually runs.
+8. Write a policy for adding new plugins, extensions, wrappers, or build scripts.
+9. Handle suspicious incidents without automatically test-running a suspect plugin on a high-privilege machine.
+10. Know the limitations: Enforcer, `-o`, `-DskipTests`, or "BUILD SUCCESS" are **not** security sandboxes.
 
-**Phạm vi:** Maven 3.x, Java 17+, repository Java dùng POM 4.0.0. Các ví dụ phiên bản plugin được ghim để minh họa, không mặc nhiên là bản mới nhất hoặc không còn lỗ hổng. Phần thí nghiệm chỉ thực hiện thao tác vô hại; không dùng payload đánh cắp thông tin hay gọi server bên ngoài.
+**Scope:** Maven 3.x, Java 17+, Java repositories using POM 4.0.0. Example plugin versions are pinned for illustration and are not assumed to be the latest or free of vulnerabilities. The lab section only performs harmless operations; it does not use payloads that steal information or call external servers.
 
-## 2. Threat model: ai điều khiển được đầu vào build?
+## 2. Threat model: who controls the build inputs?
 
-Một phép build Maven có thể nhận input từ nhiều ranh giới tin cậy:
+A Maven build can receive inputs from multiple trust boundaries:
 
 ~~~text
 Git repository
@@ -47,9 +47,9 @@ Maven executable + JVM + settings.xml
  │
  ├── repositories → Maven plugins + plugin dependencies
  ├── repositories → ordinary dependencies + annotation processors
- ├── core/build extensions → bổ sung hoặc thay đổi Maven runtime
- ├── lifecycle/goal executions → chạy logic build
- ├── tests / spawned tools → chạy mã khác
+ ├── core/build extensions → extend or alter the Maven runtime
+ ├── lifecycle/goal executions → run build logic
+ ├── tests / spawned tools → run other code
  │
  ▼
 Build output (JAR/WAR/POM/SBOM/reports)
@@ -58,24 +58,24 @@ Build output (JAR/WAR/POM/SBOM/reports)
 Cache / artifact repository / release pipeline
 ~~~
 
-Không phải mọi thành phần đều nguy hiểm; vấn đề là **mức quyền của mã**, nguồn gốc của nó và liệu một actor không đáng tin có thể thay đổi thứ được thực thi.
+Not every component is dangerous; the issue is **the privilege level of the code**, its provenance, and whether an untrusted actor can alter what gets executed.
 
-Một số đối tượng tấn công hoặc nguồn lỗi:
+Some threat actors or error sources:
 
-- Kẻ sửa pull request để thêm plugin execution không được duyệt.
-- Tài khoản có quyền thay đổi parent POM dùng chung.
-- Plugin/extension từ repository bị compromise hoặc bị phát hành bản độc hại.
-- Plugin có dependency transitive bị compromise.
-- Repository mirror không được kiểm soát hoặc cache bị thay artifact.
-- Script `mvnw`, CI workflow hoặc file cấu hình JVM bị thay.
-- Pipeline privileged checkout mã của pull request không tin cậy và cấp secrets.
-- Developer chạy project lạ trên máy có SSH keys, cloud credentials, tokens, cấu hình ký phát hành.
+- Someone modifying a pull request to add an unapproved plugin execution.
+- An account with permissions to modify a shared parent POM.
+- A plugin/extension from a compromised repository or with a malicious version published.
+- A plugin with a compromised transitive dependency.
+- An uncontrolled repository mirror or a cache with substituted artifacts.
+- Modified `mvnw` script, CI workflow, or JVM configuration file.
+- A privileged pipeline checking out code from an untrusted pull request and providing secrets.
+- A developer running an unfamiliar project on a machine containing SSH keys, cloud credentials, tokens, or release signing configurations.
 
-**Nguy cơ điển hình:** đọc secrets, truy cập mạng ra ngoài, thay artifacts, ghi vào cache, sửa source hoặc generated code, thực thi process khác và tạo một release không phản ánh source đã được review. Những khả năng này đến từ quyền chung của process/build runner, không phải “Maven có chức năng đánh cắp dữ liệu” theo mặc định.
+**Typical risks:** reading secrets, making outbound network requests, replacing artifacts, writing to caches, modifying source or generated code, executing other processes, and producing a release that does not reflect the reviewed source. These capabilities stem from the general privileges of the process/build runner, not because "Maven has a built-in data-stealing feature" by default.
 
-## 3. Plugin khác dependency thông thường thế nào?
+## 3. How does a plugin differ from an ordinary dependency?
 
-### 3.1. Dependency của ứng dụng
+### 3.1. Application dependency
 
 ~~~xml
 <dependencies>
@@ -87,7 +87,7 @@ Một số đối tượng tấn công hoặc nguồn lỗi:
 </dependencies>
 ~~~
 
-Dependency này thường được compiler/runtime/test classpath sử dụng theo scope. Maven không nhất thiết gọi trực tiếp method của thư viện đó trong JVM của Maven chỉ vì nó nằm dưới `<dependencies>`. Tuy vậy, mã của dependency có thể được **chạy khi unit/integration tests sử dụng nó**, hoặc các công cụ khác xử lý nó.
+This dependency is typically used on the compiler/runtime/test classpath according to its scope. Maven does not necessarily invoke methods of that library directly inside Maven's JVM just because it appears under `<dependencies>`. However, dependency code can be **executed when unit/integration tests use it**, or when other tools process it.
 
 ### 3.2. Maven build plugin
 
@@ -103,13 +103,13 @@ Dependency này thường được compiler/runtime/test classpath sử dụng t
 </build>
 ~~~
 
-Đây là **mảnh cấu hình**, chưa có execution. Maven plugin chứa Java classes/Mojos thực thi các build goals. Khi một goal được gọi trực tiếp hoặc bind vào lifecycle, mã plugin có thể chạy trong Maven process hoặc tạo process riêng, tùy plugin.
+This is a **configuration snippet**, without an execution yet. A Maven plugin contains Java classes/Mojos that execute build goals. When a goal is invoked directly or bound to the lifecycle, plugin code can run inside the Maven process or spawn a separate process, depending on the plugin.
 
-**Sự khác biệt bảo mật:** một plugin không chỉ là “library nằm trong JAR ứng dụng”; nó là **mã công cụ xây ứng dụng**, thường có quyền filesystem/network của build process.
+**Security difference:** a plugin is not just a "library sitting inside the application JAR"; it is **build-tooling code**, typically carrying the filesystem/network permissions of the build process.
 
 ### 3.3. Plugin dependency
 
-Một plugin còn có dependencies của chính nó:
+A plugin also has its own dependencies:
 
 ~~~xml
 <plugin>
@@ -126,26 +126,26 @@ Một plugin còn có dependencies của chính nó:
 </plugin>
 ~~~
 
-Đây là **mảnh minh họa việc plugin có classpath dependencies riêng**, không phải một thay đổi được yêu cầu trong lab runnable ở mục 10. Việc override plugin dependencies có thể thay mã mà goal thực thi, ngay cả khi `artifactId`/`version` của plugin chính không đổi.
+This is a **snippet illustrating that a plugin has its own classpath dependencies**, not a change required in the runnable lab in section 10. Overriding plugin dependencies can alter the code a goal executes, even when the main plugin's `artifactId`/`version` remains unchanged.
 
-Đừng chỉ review `<dependencies>` cấp project rồi bỏ qua `<build><plugins><plugin><dependencies>`. Công cụ quét runtime dependencies không nhất thiết bao phủ plugin dependencies; cần kiểm kê build-time supply chain riêng.
+Do not only review project-level `<dependencies>` and ignore `<build><plugins><plugin><dependencies>`. Scanners for runtime dependencies do not necessarily cover plugin dependencies; the build-time supply chain must be inventoried separately.
 
-### 3.4. Plugin code có thể làm gì?
+### 3.4. What can plugin code do?
 
-Tùy plugin, goals có thể:
+Depending on the plugin, goals can:
 
-- Biên dịch Java, sinh code, tạo resources, đọc/ghi file.
-- Chạy Ant tasks, Groovy/other scripting engines hoặc chương trình hệ điều hành.
-- Tải tools/binaries để build frontend/native artifacts.
-- Khởi động container, service hoặc integration test environment.
-- Gọi API hay repository server.
-- Ký hoặc upload artifacts khi được cấp quyền và configuration.
+- Compile Java, generate code, create resources, and read/write files.
+- Run Ant tasks, Groovy/other scripting engines, or operating system programs.
+- Download tools/binaries to build frontend/native artifacts.
+- Start containers, services, or integration test environments.
+- Call APIs or repository servers.
+- Sign or upload artifacts when granted permissions and configuration.
 
-Không suy luận plugin độc hại chỉ vì nó có khả năng chạy process hoặc network; các công cụ hợp pháp cũng cần điều đó. Điểm cần review là **mã nguồn/nhà phát hành, phiên bản, lý do sử dụng, execution, cấu hình, phạm vi quyền và hành vi quan sát được**.
+Do not infer a plugin is malicious simply because it can run processes or access the network; legitimate tools need those capabilities too. What must be reviewed are **source/publisher, version, rationale for use, execution, configuration, privilege scope, and observable behavior**.
 
-## 4. Những nơi Maven có thể nạp code thực thi
+## 4. Where can Maven load executable code?
 
-### 4.1. Plugin goal gắn vào lifecycle
+### 4.1. Plugin goal bound to the lifecycle
 
 ~~~xml
 <executions>
@@ -159,46 +159,46 @@ Không suy luận plugin độc hại chỉ vì nó có khả năng chạy proce
 </executions>
 ~~~
 
-Nếu goal `run` thuộc một plugin được khai báo và execution có configuration hợp lệ, gọi `mvn validate` **có thể thực thi goal đó**. Các phase sau như `test`, `package`, `verify` cũng đi qua `validate` trong default lifecycle.
+If the `run` goal belongs to a declared plugin and the execution has a valid configuration, invoking `mvn validate` **can execute that goal**. Later phases such as `test`, `package`, and `verify` also pass through `validate` in the default lifecycle.
 
-Không được tin rằng chỉ `mvn package` mới chạy script. Một execution ở `validate` có thể chạy **trước compile/test**.
+Do not assume that only `mvn package` runs scripts. An execution in `validate` can run **before compile/test**.
 
-### 4.2. Goal chạy trực tiếp, ngoài lifecycle mặc định
+### 4.2. Goal invoked directly, outside the default lifecycle
 
-Ví dụ:
+For example:
 
 ~~~bash
 mvn org.apache.maven.plugins:maven-antrun-plugin:3.1.0:run
 ~~~
 
-Đây là ví dụ về cú pháp goal trực tiếp; nó cần configuration phù hợp mới có nhiệm vụ hữu ích. Một plugin goal không nhất thiết phải xuất hiện ở `<executions>` để được gọi từ CLI, Maven Wrapper, CI pipeline hoặc script.
+This is an example of direct goal syntax; it requires an appropriate configuration to perform a useful task. A plugin goal does not need to appear in `<executions>` to be invoked from the CLI, Maven Wrapper, CI pipeline, or scripts.
 
-### 4.3. Plugin được kế thừa từ parent
+### 4.3. Plugins inherited from a parent
 
-Một module con có thể không thấy plugin lạ trong POM của chính nó, nhưng vẫn **inherit `build/plugins` hoặc executions** từ parent POM. Nếu parent do nhóm khác phát hành, việc đổi parent version có thể thay mã/plugin logic của nhiều modules.
+A child module might not show an unfamiliar plugin in its own POM, yet still **inherit `build/plugins` or executions** from a parent POM. If the parent is published by another team, changing the parent version can alter the code/plugin logic across many modules.
 
-Lưu ý:
+Note:
 
-- `pluginManagement` thường quản lý versions/configurations, không tự kích hoạt một execution chưa được dùng.
-- `build/plugins` có plugin/execution và có thể được child kế thừa.
-- Một plugin mặc định của lifecycle cũng được gọi vì `packaging`/phase bindings.
-- Profiles từ POM hoặc settings có thể đổi plugins và repositories khi active.
+- `pluginManagement` typically manages versions/configurations and does not automatically trigger an unused execution.
+- `build/plugins` contains plugins/executions and can be inherited by child modules.
+- Default lifecycle plugins are also invoked based on `packaging`/phase bindings.
+- Profiles from POMs or settings can change plugins and repositories when activated.
 
-Sau **review tĩnh và thiết lập môi trường an toàn**, dùng effective POM để xem cấu hình kế thừa. Đừng chạy `mvn help:effective-pom` trên project chưa tin cậy chỉ vì tên lệnh có chữ “help”.
+After **static review and setting up a safe environment**, use the effective POM to inspect inherited configuration. Do not run `mvn help:effective-pom` on an untrusted project simply because the command name contains the word "help".
 
-## 5. Core extension là ranh giới nguy hiểm hơn plugin thông thường
+## 5. Core extensions are a more dangerous boundary than ordinary plugins
 
-Theo tài liệu Maven, extensions cung cấp khả năng thêm hoặc thay thế components của Maven runtime, classloader, transport hoặc lifecycle behavior.
+According to Maven documentation, extensions provide the ability to add or replace components of the Maven runtime, classloader, transport, or lifecycle behavior.
 
-**Core extensions** được nạp sớm, trước phần lớn logic project build thông thường.
+**Core extensions** are loaded early, before most ordinary project build logic.
 
-Những cách đăng ký thường gặp:
+Common registration methods:
 
-- File `.mvn/extensions.xml` trong project.
-- CLI JVM/Maven property `maven.ext.class.path` trỏ đến extension JAR.
-- Extensions cài tại Maven distribution theo cơ chế phiên bản tương ứng.
+- The `.mvn/extensions.xml` file in the project.
+- The CLI JVM/Maven property `maven.ext.class.path` pointing to an extension JAR.
+- Extensions installed in the Maven distribution according to the corresponding version mechanism.
 
-File `.mvn/extensions.xml` sử dụng cấu trúc chứa GAV của các core extensions:
+The `.mvn/extensions.xml` file uses a structure containing the GAVs of core extensions:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -206,11 +206,11 @@ File `.mvn/extensions.xml` sử dụng cấu trúc chứa GAV của các core ex
 </extensions>
 ~~~
 
-Đây là **file rỗng hợp lệ để minh họa hình dạng XML**, không đăng ký extension nào. Một file thực tế sẽ có các phần tử `<extension>` chứa `groupId`, `artifactId` và `version` của extension artifact; mỗi tọa độ cần được đánh giá theo nguồn phát hành và quyền thực thi.
+This is a **valid empty file to illustrate the XML shape**, registering no extensions. An actual file contains `<extension>` elements holding the `groupId`, `artifactId`, and `version` of the extension artifact; each coordinate must be evaluated based on its publisher and execution privileges.
 
 ### Build extensions
 
-Ngoài core extension, Maven có các **build extensions** được khai báo trong POM, chẳng hạn `<build><extensions>` hoặc plugin với:
+In addition to core extensions, Maven has **build extensions** declared in the POM, such as `<build><extensions>` or a plugin with:
 
 ~~~xml
 <plugin>
@@ -221,112 +221,112 @@ Ngoài core extension, Maven có các **build extensions** được khai báo tr
 </plugin>
 ~~~
 
-**Đây là mảnh minh họa trường `<extensions>true</extensions>`, KHÔNG phải cấu hình lab hay khuyến nghị biến AntRun thành extension.** Muốn dùng build extension thật phải chọn plugin được thiết kế hỗ trợ extension, không bật flag tùy tiện.
+**This is a snippet illustrating the `<extensions>true</extensions>` field, NOT a lab configuration or a recommendation to turn AntRun into an extension.** To use a real build extension, choose a plugin designed to support extensions rather than enabling the flag arbitrarily.
 
-Build extension và core extension khác thời điểm nạp/cơ chế classloader; không gộp mọi trường hợp thành "plugin sẽ chỉ chạy lúc `package`".
+Build extensions and core extensions differ in load timing/classloader mechanism; do not lump all cases together under "plugins will only run at `package`".
 
-### Vì sao Enforcer không chặn hết core extension?
+### Why can't Enforcer block all core extensions?
 
-Maven Enforcer Plugin bản thân là một plugin/goal chạy trong lifecycle. **Nếu extension đã được nạp trước khi Enforcer bắt đầu**, Enforcer không thể được xem là biện pháp sandbox ngăn extension chạy mã từ đầu. Vì vậy:
+The Maven Enforcer Plugin is itself a plugin/goal that runs during the lifecycle. **If an extension has already been loaded before Enforcer starts**, Enforcer cannot be treated as a sandbox preventing the extension from executing code from the beginning. Therefore:
 
-1. Review file extension tĩnh trước.
-2. Đảm bảo repository/extension artifact được phép và có provenance.
-3. Chạy build trong môi trường không có secrets/đặc quyền nếu chưa tin.
-4. Sau đó mới dùng Enforcer như một guardrail bổ sung.
+1. Statically review extension files first.
+2. Ensure the repository/extension artifact is allowed and has provenance.
+3. Run the build in an environment without secrets/privileges if untrusted.
+4. Only then use Enforcer as an additional guardrail.
 
-### Maven runtime và cấu hình machine-wide
+### Maven runtime and machine-wide configuration
 
-Một extension cũng có thể được cài qua Maven installation hoặc môi trường người dùng. Vì vậy trust boundary không chỉ là Git repository; cần biết Maven distribution, `MAVEN_HOME`, biến môi trường, user settings và CI runner image.
+An extension can also be installed via the Maven installation or user environment. Therefore, the trust boundary is not just the Git repository; you must know the Maven distribution, `MAVEN_HOME`, environment variables, user settings, and the CI runner image.
 
-**Không kết luận “POM sạch thì Maven chắc chắn sạch”** nếu JVM/Maven runtime và user-level extensions bị quản trị sai.
+**Do not conclude "a clean POM guarantees a clean Maven run"** if the JVM/Maven runtime and user-level extensions are misgoverned.
 
-## 6. `.mvn/maven.config`, `.mvn/jvm.config` và Maven Wrapper
+## 6. `.mvn/maven.config`, `.mvn/jvm.config`, and Maven Wrapper
 
-Project directory `.mvn` có thể chứa cấu hình được commit cùng source:
+The project `.mvn` directory can contain configuration committed alongside source code:
 
-- `.mvn/maven.config`: các CLI options được đưa vào khi chạy Maven.
-- `.mvn/jvm.config`: JVM arguments khi Maven launcher khởi động.
+- `.mvn/maven.config`: CLI options passed when running Maven.
+- `.mvn/jvm.config`: JVM arguments when the Maven launcher starts.
 - `.mvn/extensions.xml`: core extension declarations.
 - `.mvn/wrapper/maven-wrapper.properties`: Maven Wrapper distribution/wrapper settings.
-- `mvnw` và `mvnw.cmd`: shell/Windows scripts dùng khởi động Maven.
+- `mvnw` and `mvnw.cmd`: shell/Windows scripts used to launch Maven.
 
-### `maven.config` không chỉ là ghi chú
+### `maven.config` is not just notes
 
-Ví dụ cấu hình lành tính:
+Example of a benign configuration:
 
 ~~~text
 --batch-mode
 --no-transfer-progress
 ~~~
 
-Maven 3.9+ có cách parse theo từng argument trên mỗi dòng. Những flags này chỉ ảnh hưởng output/interaction. Tuy nhiên một commit có thể thay file để thêm **properties, profiles hoặc lựa chọn Maven command behavior** khác. Cần so diff trước khi tin.
+Maven 3.9+ parses each argument per line. These flags only affect output/interaction. However, a commit can modify the file to add **properties, profiles, or other Maven command behavior choices**. Inspect the diff before trusting.
 
-Không giả định cách parse comments/multiple args y hệt trên mọi Maven 3 minor: theo tài liệu Maven, Maven 3.9.0 thay đổi yêu cầu tách arguments, Maven 3.9.3 mới hỗ trợ comments trong `maven.config`.
+Do not assume identical parsing of comments/multiple args across all Maven 3 minor releases: according to Maven documentation, Maven 3.9.0 changed the argument-splitting requirement, and Maven 3.9.3 added support for comments in `maven.config`.
 
-### `jvm.config` ảnh hưởng JVM trước khi plugin lifecycle bắt đầu
+### `jvm.config` affects the JVM before the plugin lifecycle starts
 
-JVM flags có thể điều chỉnh memory, system properties và **khả năng nạp thành phần JVM bổ sung**. Nếu một thay đổi thêm JVM agent hoặc custom classpath behavior, đó là thay đổi security boundary, không chỉ tuning.
+JVM flags can adjust memory, system properties, and **the ability to load additional JVM components**. If a change adds a JVM agent or custom classpath behavior, that is a security boundary change, not mere tuning.
 
-Maven Enforcer ở `validate` chạy **sau khi JVM được khởi động**; nó không kiểm soát mã đã được nạp từ JVM startup configuration.
+Maven Enforcer at `validate` runs **after the JVM has already started**; it does not control code loaded from JVM startup configuration.
 
-### Maven Wrapper cũng là code của repository
+### Maven Wrapper is also repository code
 
-Lệnh:
+The command:
 
 ~~~bash
 ./mvnw clean verify
 ~~~
 
-trên Linux/macOS, hoặc:
+on Linux/macOS, or:
 
 ~~~powershell
 .\mvnw.cmd clean verify
 ~~~
 
-trên Windows có thể thực thi **script thuộc repository** trước khi Maven runtime chính hoạt động. Wrapper có thể tải Maven distribution và, tùy wrapper distribution type, wrapper JAR/source code.
+on Windows can execute **repository-owned scripts** before the main Maven runtime operates. The wrapper can download a Maven distribution and, depending on the wrapper distribution type, wrapper JAR/source code.
 
-Vì vậy trước khi chạy project chưa được review, hãy kiểm tra:
+Therefore, before running an unreviewed project, check:
 
-- Diff của `mvnw`, `mvnw.cmd` và wrapper properties.
-- `distributionUrl` trỏ đúng nguồn Maven được tổ chức cho phép.
-- Khi hỗ trợ, `distributionSha256Sum` để kiểm integrity bản Maven distribution.
-- `wrapperSha256Sum` khi project dùng wrapper JAR type phù hợp.
-- Không có download URL/redirect/script changes không được phê duyệt.
-- CI image sử dụng wrapper chính thức, không tự chạy một shell script từ nguồn không biết.
+- The diff of `mvnw`, `mvnw.cmd`, and wrapper properties.
+- That `distributionUrl` points to a Maven source approved by the organization.
+- When supported, `distributionSha256Sum` to verify the integrity of the Maven distribution.
+- `wrapperSha256Sum` when the project uses the corresponding wrapper JAR type.
+- That there are no unapproved download URL/redirect/script changes.
+- That the CI image uses an official wrapper rather than blindly running a shell script from an unknown source.
 
-**Checksum chỉ có giá trị khi expected digest đến từ một kênh đáng tin.** Nếu attacker thay cả distribution URL và checksum trong cùng PR, sự khớp của hai giá trị không chứng minh publisher được tin cậy.
+**A checksum is only meaningful when the expected digest comes from a trusted channel.** If an attacker alters both the distribution URL and the checksum in the same PR, the two values matching does not prove the publisher is trusted.
 
-## 7. Script build và external tools
+## 7. Build scripts and external tools
 
-Không phải mọi tác vụ chạy mã đều thuộc JVM plugin do Maven quản lý.
+Not every task that executes code belongs to a JVM plugin managed by Maven.
 
-Một số plugin hợp pháp có chức năng:
+Some legitimate plugins perform functions such as:
 
-- Maven AntRun Plugin thực thi Ant tasks.
-- Exec Maven Plugin chạy Java class hoặc executable theo configuration.
-- Plugins build frontend gọi Node/npm/yarn/pnpm.
-- Docker/container build plugins khởi động external process.
-- Code generation plugins hoặc annotation processors sinh Java sources.
-- Maven Invoker Plugin khởi động builds khác để integration test.
-- Test runners chạy JUnit/test fixtures và các binary/container phụ trợ.
+- Maven AntRun Plugin executing Ant tasks.
+- Exec Maven Plugin running a Java class or executable as configured.
+- Frontend build plugins invoking Node/npm/yarn/pnpm.
+- Docker/container build plugins starting external processes.
+- Code generation plugins or annotation processors generating Java sources.
+- Maven Invoker Plugin launching other builds for integration testing.
+- Test runners running JUnit/test fixtures and auxiliary binaries/containers.
 
-Một POM thay đổi từ "plugin tạo file" thành "plugin gọi external tool" có thể làm tăng đáng kể phạm vi quyền. Review cần xem:
+A POM change from "a plugin that generates files" to "a plugin that invokes an external tool" can significantly expand the privilege scope. Review should examine:
 
-- Executable path/command và source của binary.
-- Arguments được nối từ property, branch name, PR title hoặc environment variables hay không.
-- Working directory và files có thể được sửa.
-- Environment variables được truyền sang child process.
-- Network egress và credentials của build runner.
-- Process lifetime/cleanup khi build fail.
-- Chạy trên máy dev, shared CI hay release runner.
+- Executable path/command and source of the binary.
+- Whether arguments are concatenated from properties, branch names, PR titles, or environment variables.
+- Working directory and files that can be modified.
+- Environment variables passed to child processes.
+- Network egress and build runner credentials.
+- Process lifetime/cleanup when a build fails.
+- Whether it runs on a dev machine, shared CI, or release runner.
 
-**Không phải chỉ plugin có tên `exec` mới nguy hiểm.** Plugin bất kỳ chạy Java trong build process cũng cần được tin; tên plugin/goal không thay thế kiểm tra provenance.
+**Plugins named `exec` are not the only dangerous ones.** Any plugin running Java inside the build process must be trusted; the plugin/goal name does not replace provenance checking.
 
-### Scripts ngoài POM
+### Scripts outside the POM
 
-Tệp như `build.sh`, `build.ps1`, pipeline YAML và các script mà CI gọi có thể chạy trước/sau `mvn`. Chúng có thể tự thêm flags, thay `settings.xml`, cấp env secrets, đổi plugin repository hoặc gọi upload tool.
+Files such as `build.sh`, `build.ps1`, pipeline YAML, and scripts invoked by CI can run before/after `mvn`. They can add flags, swap `settings.xml`, supply env secrets, change plugin repositories, or call upload tools.
 
-Cần review **cả call chain**:
+You must review **the entire call chain**:
 
 ~~~text
 CI workflow
@@ -338,56 +338,56 @@ CI workflow
   -> publish/cleanup scripts
 ~~~
 
-Chỉ pin versions trong `pom.xml` chưa đủ nếu script bên ngoài tải và chạy một binary theo URL không cố định.
+Pinning versions in `pom.xml` alone is insufficient if an external script downloads and executes a binary from an unpinned URL.
 
-## 8. Phân biệt ba thời điểm có thể thực thi
+## 8. Distinguishing three execution stages
 
-| Thời điểm | Ví dụ | Vì sao quan trọng |
+| Stage | Examples | Why it matters |
 | --- | --- | --- |
-| **Trước Maven lifecycle** | Wrapper scripts, JVM options/agents, core extensions. | Enforcer và test gate chưa chạy. |
-| **Trong lifecycle** | Plugin goals tại `validate`, `generate-sources`, `compile`, `test`, `package`, `verify`, `deploy`. | “Chỉ build” vẫn thực thi code, có thể có filesystem/network access. |
-| **Sau hoặc ngoài Maven** | CI scripts, artifact upload hooks, container promotion, reports parser. | Có thể dùng credentials hoặc sửa artifacts sau build. |
+| **Before Maven lifecycle** | Wrapper scripts, JVM options/agents, core extensions. | Enforcer and test gates have not run yet. |
+| **During lifecycle** | Plugin goals at `validate`, `generate-sources`, `compile`, `test`, `package`, `verify`, `deploy`. | "Just building" still executes code, potentially with filesystem/network access. |
+| **After or outside Maven** | CI scripts, artifact upload hooks, container promotion, report parsers. | Can use credentials or alter artifacts post-build. |
 
-Maven lifecycle là cơ chế sắp xếp tasks, **không** là ranh giới sandbox bảo vệ máy.
+The Maven lifecycle is a task-orchestration mechanism, **not** a sandbox boundary protecting the machine.
 
-### `help:effective-pom` có phải lệnh an toàn với mã lạ?
+### Is `help:effective-pom` a safe command for unfamiliar code?
 
-Không coi là chắc chắn an toàn. Để tạo effective model Maven vẫn có thể cần bootstrap project, nạp extensions hoặc thực thi Help Plugin itself. Các operations liên quan dependency/plugin resolution cũng có thể tiếp xúc mã/metadata chưa tin.
+Do not consider it guaranteed safe. To construct the effective model, Maven may still need to bootstrap the project, load extensions, or execute the Help Plugin itself. Operations related to dependency/plugin resolution may also touch untrusted code/metadata.
 
-**Thứ tự đúng với project chưa tin: static diff/review trước; Maven commands chỉ chạy sau khi có môi trường cô lập phù hợp.**
+**The right order for untrusted projects: static diff/review first; run Maven commands only after an appropriate isolated environment is in place.**
 
-### `mvn -o` có giúp không?
+### Does `mvn -o` help?
 
-`-o`/`--offline` hạn chế Maven truy cập remote repositories theo resolver, nhưng **không ngăn plugins/extensions đã cache thực thi**, cũng không phải firewall cho mọi external process mà plugin tự khởi động. Offline mode không thay network isolation và không bảo vệ filesystem secrets.
+`-o`/`--offline` restricts Maven's resolver from accessing remote repositories, but it **does not prevent already-cached plugins/extensions from executing**, nor does it act as a firewall for any external process a plugin spawns itself. Offline mode does not replace network isolation and does not protect filesystem secrets.
 
-### `-DskipTests` thì sao?
+### What about `-DskipTests`?
 
-Skip unit tests không chặn các plugin goals trước `test`, extensions, build scripts hoặc annotation processors. Nó cũng có thể làm build kém tin cậy hơn về mặt chất lượng. Không dùng skip tests như security boundary.
+Skipping unit tests does not block plugin goals before `test`, extensions, build scripts, or annotation processors. It can also make the build less reliable in quality. Do not use skipping tests as a security boundary.
 
-## 9. Tấn công supply chain từ plugin artifact và repository
+## 9. Supply-chain attacks from plugin artifacts and repositories
 
-Maven tải plugin binaries theo tọa độ GAV. Đối với plugins, nguồn quan trọng là `pluginRepositories` và các mirrors/settings tương ứng; project library dependencies thường dùng `repositories`. Không nên dùng `<repositories>` như cách duy nhất để quản trị nơi plugin được tải.
+Maven downloads plugin binaries by GAV coordinates. For plugins, the important sources are `pluginRepositories` and the corresponding mirrors/settings; project library dependencies normally use `repositories`. Do not rely on `<repositories>` as the sole mechanism to govern where plugins are downloaded from.
 
-Một thay đổi có thể:
+A change might:
 
-1. Thêm plugin mới.
-2. Nâng plugin lên version khác.
-3. Thay plugin groupId/artifactId sang nguồn ít được kiểm soát.
-4. Thêm `pluginRepositories` trỏ endpoint ngoài allowlist.
-5. Thêm plugin dependency override.
-6. Đưa plugin version vào property dễ bị profile/CI override.
-7. Chuyển plugin sang SNAPSHOT/dynamic version.
-8. Đổi repository mirror hoặc settings của CI.
-9. Thay Maven distribution trong Wrapper.
-10. Thêm core/build extension từ source chưa duyệt.
+1. Add a new plugin.
+2. Upgrade a plugin to a different version.
+3. Change a plugin's groupId/artifactId to a less controlled source.
+4. Add `pluginRepositories` pointing to an endpoint outside the allowlist.
+5. Add a plugin dependency override.
+6. Put a plugin version in a property easily overridden by a profile/CI.
+7. Switch a plugin to a SNAPSHOT/dynamic version.
+8. Alter repository mirrors or CI settings.
+9. Replace the Maven distribution in the Wrapper.
+10. Add a core/build extension from an unapproved source.
 
-Điều này có thể xảy ra ngay cả khi phần `<dependencies>` cấp project **không đổi**.
+This can happen even when the project-level `<dependencies>` section is **unchanged**.
 
-### Vì sao pin plugin version quan trọng?
+### Why is pinning plugin versions important?
 
-Nếu version của plugin không khai báo rõ, Maven có thể sử dụng phiên bản từ default bindings/Super POM hoặc resolver metadata tùy cấu hình. Điều đó làm khó tái lập build và review security updates. Pin version trong `<build><plugins>` hoặc `<pluginManagement>` của parent giúp ổn định input.
+If a plugin's version is not explicitly declared, Maven may use a version from default bindings/Super POM or resolver metadata depending on configuration. This makes reproducible builds and security update reviews difficult. Pinning versions in `<build><plugins>` or a parent's `<pluginManagement>` stabilizes inputs.
 
-Ví dụ:
+For example:
 
 ~~~xml
 <pluginManagement>
@@ -406,25 +406,25 @@ Ví dụ:
 </pluginManagement>
 ~~~
 
-Đây là **mảnh parent POM**, không phải POM runnable riêng. Nó giữ versions rõ nhưng **không chứng minh mã plugin đã được audit**.
+This is a **parent POM snippet**, not a standalone runnable POM. It keeps versions explicit, **but does not prove the plugin code has been audited**.
 
 ### Enforcer `requirePluginVersions`
 
-Maven Enforcer có rule `requirePluginVersions`, giúp fail nếu plugins cần phiên bản tường minh theo policy. Có thể cấm `LATEST`, `RELEASE` và SNAPSHOT plugin versions; tùy tham số `banMavenDefaults` mà rule có kiểm tra tất cả các lifecycle plugins mặc định không.
+Maven Enforcer has the `requirePluginVersions` rule, which fails builds if plugins require explicit versions per policy. It can ban `LATEST`, `RELEASE`, and SNAPSHOT plugin versions; depending on the `banMavenDefaults` parameter, the rule checks all default lifecycle plugins as well.
 
-**Giới hạn bảo mật:** Enforcer itself là plugin, chạy khi lifecycle đã bắt đầu. Nó có thể phát hiện cấu hình version sai ở giai đoạn kiểm tra, nhưng không sandbox extension đã nạp trước, không verify trust of plugin author và không loại bỏ nguy cơ một phiên bản đã pin bị compromise.
+**Security limitation:** Enforcer itself is a plugin, running once the lifecycle has started. It can catch misconfigured versions during the check phase, but it does not sandbox already-loaded extensions, verify the trustworthiness of a plugin author, or eliminate the risk of a pinned version being compromised.
 
-### Tại sao không dùng `LATEST` hoặc version ranges bừa bãi?
+### Why avoid `LATEST` or arbitrary version ranges?
 
-Một build có thể lấy code plugin khác vào những ngày khác nhau dù source commit không đổi. Với build tools được thực thi ở quyền CI, đó là rủi ro lớn hơn việc tự động nâng dependency runtime đơn thuần. Nên pin versions, đánh giá upgrades qua PR và test trên runner giới hạn quyền trước khi dùng trong release pipeline.
+A build can pull different plugin code on different days even when the source commit has not changed. For build tools executed with CI privileges, that is a greater risk than merely auto-upgrading a runtime dependency. Pin versions, review upgrades via PRs, and test on restricted-privilege runners before using them in a release pipeline.
 
-## 10. Ví dụ runnable, vô hại: plugin chạy ngay ở `validate`
+## 10. Runnable, harmless example: plugin executing right at `validate`
 
-Chúng ta xây một project Java 17 có một **plugin AntRun hợp pháp**. Goal trong profile `safe-execution-demo` chỉ in một dòng thông báo. Nó không đọc secrets, không kết nối mạng, không gọi process nguy hiểm, không sửa file hệ thống.
+We will build a Java 17 project containing a **legitimate AntRun plugin**. The goal in the `safe-execution-demo` profile only prints a message. It does not read secrets, make network connections, invoke dangerous processes, or modify system files.
 
-Mục đích là trực tiếp quan sát rằng **một plugin có thể chạy trước compile/test, chỉ bởi POM configuration**.
+The goal is to directly observe that **a plugin can execute before compile/test, purely via POM configuration**.
 
-Cây thư mục:
+Directory tree:
 
 ~~~text
 maven-build-execution-lab/
@@ -434,9 +434,9 @@ maven-build-execution-lab/
     └── test/java/demo/supplychain/AppTest.java
 ~~~
 
-Điều kiện: Maven 3.8+, JDK 17+, dependencies/plugins có thể resolve từ repositories được phép. Chỉ chạy demo này **trên môi trường học tập do bạn kiểm soát**; không đem ví dụ làm bằng chứng rằng mọi plugin AntRun hoặc mọi repository lạ đều an toàn.
+Prerequisites: Maven 3.8+, JDK 17+, dependencies/plugins resolvable from approved repositories. Run this demo only **in a learning environment you control**; do not treat the example as proof that every AntRun plugin or every unfamiliar repository is safe.
 
-### 10.1. Root `pom.xml` đầy đủ
+### 10.1. Complete root `pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -539,19 +539,19 @@ maven-build-execution-lab/
 </project>
 ~~~
 
-**Phân tích bảo mật của demo:**
+**Security analysis of the demo:**
 
-- Compiler/Surefire/JAR Plugin versions được ghim.
-- Enforcer được bind `validate` và yêu cầu Maven runtime ít nhất 3.8, Java runtime ít nhất 17. Nó chứng minh environment baseline, **không phải sandbox**.
-- AntRun Plugin là code thực thi; chỉ có trong **profile chưa active mặc định**.
-- `<target><echo .../></target>` là Ant task **chỉ in thông báo**, không làm việc nguy hiểm.
-- Khi bật `-Psafe-execution-demo`, Maven sẽ chạy AntRun goal `run` ở phase `validate` trước compile/test.
-- Khi không bật profile, Maven **không chạy execution AntRun này**, nhưng các default lifecycle plugins và Enforcer vẫn chạy.
-- Một attacker có thể lợi dụng cơ chế execution tương tự nếu được sửa POM/script mà không có review. Bài không hướng dẫn tạo payload khai thác.
+- Compiler/Surefire/JAR Plugin versions are pinned.
+- Enforcer is bound to `validate` and requires a Maven runtime of at least 3.8 and a Java runtime of at least 17. It verifies an environment baseline, **not a sandbox**.
+- AntRun Plugin is executable code; it exists only inside a **profile that is inactive by default**.
+- `<target><echo .../></target>` is an Ant task that **only prints a message**, doing nothing dangerous.
+- When enabling `-Psafe-execution-demo`, Maven runs AntRun goal `run` at the `validate` phase before compile/test.
+- Without the profile enabled, Maven **does not run this AntRun execution**, though the default lifecycle plugins and Enforcer still run.
+- An attacker could abuse a similar execution mechanism if allowed to edit POMs/scripts without review. This lesson does not instruct how to create exploit payloads.
 
-### 10.2. `App.java` đầy đủ
+### 10.2. Complete `App.java`
 
-Tạo `src/main/java/demo/supplychain/App.java`:
+Create `src/main/java/demo/supplychain/App.java`:
 
 ~~~java
 package demo.supplychain;
@@ -570,11 +570,11 @@ public final class App {
 }
 ~~~
 
-Class này không đọc environment variables, files hoặc network. Với JDK 17, nó compile và chạy bằng `java -cp`.
+This class does not read environment variables, files, or the network. With JDK 17, it compiles and runs via `java -cp`.
 
-### 10.3. `AppTest.java` đầy đủ
+### 10.3. Complete `AppTest.java`
 
-Tạo `src/test/java/demo/supplychain/AppTest.java`:
+Create `src/test/java/demo/supplychain/AppTest.java`:
 
 ~~~java
 package demo.supplychain;
@@ -593,11 +593,11 @@ class AppTest {
 }
 ~~~
 
-Surefire `3.5.4` nhận class tên `*Test` và chạy JUnit Jupiter test. Kết quả kỳ vọng: **1 test, 0 failures, 0 errors, 0 skipped** nếu môi trường/plugin repositories hợp lệ.
+Surefire `3.5.4` detects classes named `*Test` and runs the JUnit Jupiter test. Expected result: **1 test, 0 failures, 0 errors, 0 skipped** if the environment and plugin repositories are valid.
 
-### 10.4. Thực hành 1 — build bình thường
+### 10.4. Practice 1 — normal build
 
-Trong thư mục chứa `pom.xml` của **demo do bạn tự tạo**, chạy:
+In the directory containing the `pom.xml` of **the demo you created**, run:
 
 ~~~bash
 mvn --version
@@ -605,37 +605,37 @@ java -version
 mvn -B -ntp clean verify
 ~~~
 
-Kỳ vọng:
+Expected:
 
-- Enforcer chạy `environment-baseline` ở `validate`.
-- Không có execution `safe-echo` vì profile chưa active.
-- Compiler biên dịch `App.java`, Surefire chạy `AppTest`.
-- JAR Plugin tạo `target/maven-build-execution-lab-1.0.0-SNAPSHOT.jar`.
-- Build kết thúc `BUILD SUCCESS` nếu toolchain và dependencies hợp lệ.
+- Enforcer runs `environment-baseline` at `validate`.
+- No `safe-echo` execution runs because the profile is inactive.
+- Compiler compiles `App.java`, Surefire runs `AppTest`.
+- JAR Plugin produces `target/maven-build-execution-lab-1.0.0-SNAPSHOT.jar`.
+- Build ends with `BUILD SUCCESS` if toolchain and dependencies are valid.
 
-Đây là **kết quả mong đợi theo cấu hình**, không phải bản ghi từ một lần build thực trên máy của người học.
+This is the **expected result according to the configuration**, not a transcript from an actual build on the learner's machine.
 
-Kiểm tra Java stdout:
+Check Java stdout:
 
 ~~~bash
 java -cp target/classes demo.supplychain.App
 ~~~
 
-**Stdout chính xác của chương trình:**
+**Exact program stdout:**
 
 ~~~text
 Hello from reviewed Maven build
 ~~~
 
-Trên Windows PowerShell, câu lệnh `java -cp target/classes demo.supplychain.App` cũng dùng được vì chỉ có một classpath entry; có thể dùng `target\classes` tương đương.
+On Windows PowerShell, `java -cp target/classes demo.supplychain.App` also works because there is only one classpath entry; `target\classes` can be used equivalently.
 
-### 10.5. Thực hành 2 — bật plugin và chỉ chạy `validate`
+### 10.5. Practice 2 — enable the plugin and run only `validate`
 
 ~~~bash
 mvn -B -ntp -Psafe-execution-demo validate
 ~~~
 
-Trong log Maven, tìm đoạn tương đương:
+In the Maven log, look for output equivalent to:
 
 ~~~text
 maven-antrun-plugin:3.1.0:run (safe-echo)
@@ -643,41 +643,41 @@ maven-antrun-plugin:3.1.0:run (safe-echo)
 BUILD SUCCESS
 ~~~
 
-Dòng log có thể khác về prefix, spacing, thời gian và phiên bản Maven. **Thông điệp xác định ở Ant task** là:
+Log lines may vary in prefixes, spacing, timing, and Maven version. **The message defined in the Ant task** is:
 
 ~~~text
 SAFE-LAB: AntRun plugin executed during validate
 ~~~
 
-Đây là minh chứng quan trọng: Maven chưa cần chạy `compile` hoặc `test` mà một plugin đã được thực thi ở `validate`.
+This is an important demonstration: Maven did not even need to run `compile` or `test` before a plugin executed during `validate`.
 
-### 10.6. Thực hành 3 — full build với profile
+### 10.6. Practice 3 — full build with profile
 
 ~~~bash
 mvn -B -ntp -Psafe-execution-demo clean verify
 ~~~
 
-Kỳ vọng cùng một lần chạy:
+Expected in the same run:
 
-1. Enforcer environment baseline ở `validate`.
-2. AntRun `safe-echo` in thông điệp.
-3. Compiler và Surefire build/test Java.
-4. JAR được tạo.
-5. Build success.
+1. Enforcer environment baseline at `validate`.
+2. AntRun `safe-echo` prints the message.
+3. Compiler and Surefire build/test the Java code.
+4. JAR is created.
+5. Build succeeds.
 
-Sau đó bỏ `-Psafe-execution-demo` và chạy `mvn validate` trên chính demo: không thấy AntRun execution này. **Không suy ra build không có plugin khác:** Enforcer và các default bindings vẫn tồn tại.
+Afterward, omit `-Psafe-execution-demo` and run `mvn validate` on the same demo: this AntRun execution will not appear. **Do not infer that the build has no other plugins:** Enforcer and the default bindings are still present.
 
-### 10.7. Ý nghĩa của minh họa
+### 10.7. Significance of the demonstration
 
-Một dòng Ant `echo` được phép vì bạn hiểu rõ nội dung và kiểm soát cấu hình. Nhưng nếu một plugin/script khác có quyền đọc filesystem hoặc network, nó có thể thực hiện hành động vượt xa in log. Trong thực tế, cần kiểm tra **mã plugin, source repository, version, cấu hình và quyền runner** chứ không chỉ tên execution `safe-echo`.
+A single Ant `echo` line is acceptable because you understand its content and control the configuration. However, if another plugin/script has permissions to read the filesystem or network, it can perform actions far beyond printing logs. In practice, you must inspect **the plugin code, source repository, version, configuration, and runner privileges**, not just an execution name like `safe-echo`.
 
-**Không thử khai thác bằng cách thêm các command đọc token/SSH keys** vào AntRun. Có thể học cơ chế thực thi đầy đủ chỉ với thông điệp vô hại ở trên.
+**Do not experiment with exploitation by adding commands that read tokens/SSH keys** to AntRun. You can learn the execution mechanism thoroughly using only the harmless message above.
 
-## 11. Static review trước khi chạy một repository chưa tin cậy
+## 11. Static review before running an untrusted repository
 
-**Quy trình an toàn bắt đầu từ việc đọc file và diff**, không bắt đầu bằng Maven goals.
+**A safe workflow starts by reading files and diffs**, not by running Maven goals.
 
-Một bộ lệnh Git có tính chất xem xét, chạy ở checkout để phát hiện các file đáng rà soát:
+A set of Git inspection commands, run in a checkout to spot files worth reviewing:
 
 ~~~bash
 git status --short
@@ -686,267 +686,267 @@ git diff -- pom.xml .mvn mvnw mvnw.cmd .github/workflows
 git ls-files -- pom.xml .mvn mvnw mvnw.cmd .github/workflows
 ~~~
 
-Nếu thay đổi đã stage:
+If changes are already staged:
 
 ~~~bash
 git diff --cached -- pom.xml .mvn mvnw mvnw.cmd .github/workflows
 ~~~
 
-Nếu review so với branch gốc, xác định baseline commit/branch đúng theo quy trình Git của nhóm. Các lệnh trên không tự chạy Maven; tuy vậy Git configuration và các công cụ bạn gọi xung quanh Git cũng thuộc ranh giới tin cậy của máy — trên môi trường nguy cơ cao nên dùng viewer hoặc môi trường cô lập chỉ đọc.
+If reviewing against a base branch, identify the proper baseline commit/branch per your team's Git workflow. The commands above do not run Maven themselves; nevertheless, Git configuration and the tools you invoke around Git are also part of the machine's trust boundary — in high-risk environments, use a viewer or a read-only isolated environment.
 
-**Danh sách file không thay thế review nội dung.** Nếu POM con/parent nằm trong thư mục module, phải xem từng POM đó nữa; ví dụ `git diff -- pom.xml` ở root **không** tự bao phủ toàn bộ `**/pom.xml`.
+**Listing files does not replace reviewing their contents.** If child/parent POMs reside in module directories, each of those POMs must be inspected as well; for instance, `git diff -- pom.xml` at the root does **not** automatically cover all `**/pom.xml` files.
 
-### 11.1. Các điểm trong POM cần rà soát
+### 11.1. Points in the POM to review
 
-| Khu vực | Câu hỏi bảo mật |
+| Area | Security questions |
 | --- | --- |
-| `build/plugins` | Plugin nào, GAV/version, goal/execution/phase nào chạy? |
-| `build/pluginManagement` | Các plugin defaults/version nào thay đổi? |
-| `build/extensions` | Có nạp extension code mới không? |
-| `plugin><extensions>true</extensions>` | Plugin nào được bật extension behavior? |
-| `plugin><dependencies>` | Plugin classpath bị override hoặc thêm artifact nào? |
-| `pluginRepositories` | Plugin binaries được lấy từ đâu, có ngoài allowlist không? |
-| `repositories` | Runtime/test dependencies lấy từ đâu, có mirror lạ không? |
-| `parent` | Parent version/repository có đổi, kéo theo executable plugins không? |
-| `profiles` | Profile nào active bằng default/property/JDK/OS/file; có script ẩn trong đó không? |
-| `properties` | Có property thay command path, plugin version, URL hoặc skip flags không? |
-| `distributionManagement` | Đích publish có bị đổi không? |
-| `modules` | Có thêm module mới chứa plugin/execution lạ không? |
+| `build/plugins` | Which plugins, GAV/versions, and which goals/executions/phases run? |
+| `build/pluginManagement` | Which plugin defaults/versions changed? |
+| `build/extensions` | Is new extension code being loaded? |
+| `plugin><extensions>true</extensions>` | Which plugins have extension behavior enabled? |
+| `plugin><dependencies>` | Which artifacts are added to or overriding the plugin classpath? |
+| `pluginRepositories` | Where are plugin binaries fetched from; are any outside the allowlist? |
+| `repositories` | Where are runtime/test dependencies fetched from; are there unfamiliar mirrors? |
+| `parent` | Did the parent version/repository change, pulling in executable plugins? |
+| `profiles` | Which profiles activate by default/property/JDK/OS/file; are scripts hidden inside? |
+| `properties` | Do properties alter command paths, plugin versions, URLs, or skip flags? |
+| `distributionManagement` | Was the publish destination changed? |
+| `modules` | Was a new module added containing unfamiliar plugins/executions? |
 
-### 11.2. Các file ngoài POM cần rà soát
+### 11.2. Files outside the POM to review
 
-- `.mvn/extensions.xml` và user/Maven-installation extensions khi áp dụng.
+- `.mvn/extensions.xml` and user/Maven-installation extensions where applicable.
 - `.mvn/maven.config`, `.mvn/jvm.config`.
-- `mvnw`, `mvnw.cmd` và `.mvn/wrapper/*`.
-- CI workflow YAML, build scripts shell/PowerShell/batch.
-- Dockerfile, container entrypoint scripts và package manager scripts được Maven gọi.
-- Test setup, test resources, annotation processors và code generation configuration.
+- `mvnw`, `mvnw.cmd`, and `.mvn/wrapper/*`.
+- CI workflow YAML, shell/PowerShell/batch build scripts.
+- Dockerfiles, container entrypoint scripts, and package manager scripts invoked by Maven.
+- Test setup, test resources, annotation processors, and code generation configuration.
 
-Một đổi nhỏ trong `.mvn/jvm.config` có thể chạy sớm hơn tất cả plugins. Một đổi trong CI workflow có thể cấp token cho code mà reviewer không thấy trong `pom.xml`.
+A small change in `.mvn/jvm.config` can run earlier than all plugins. A change in a CI workflow can grant a token to code that a reviewer does not see in `pom.xml`.
 
-### 11.3. Ba tầng review
+### 11.3. Three layers of review
 
-1. **Nguồn thay đổi:** actor nào đề xuất, thay file nào, có review approval không?
-2. **Mã sẽ chạy:** extension/plugin/script nào, version/digest/trust/behavior ra sao?
-3. **Quyền khi chạy:** process có secrets, network, host filesystem, cloud metadata, Docker socket hoặc quyền publish không?
+1. **Source of change:** which actor proposed it, which files changed, and is there review approval?
+2. **Code that will run:** which extension/plugin/script, and what are its version/digest/trust/behavior?
+3. **Privileges when running:** does the process have secrets, network, host filesystem, cloud metadata, Docker socket, or publish rights?
 
-Chỉ khi cả ba tầng được xem xét phù hợp mới chuyển sang chạy build hoặc thử plugin trong môi trường được kiểm soát.
+Only when all three layers have been appropriately reviewed should you move on to running the build or testing the plugin in a controlled environment.
 
-## 12. Kiểm soát repositories và dependency provenance
+## 12. Controlling repositories and dependency provenance
 
-Một plugin có thể được resolve từ `pluginRepositories`, Maven Central hoặc mirror/repository manager. Các repository configs trong POM, parent và `settings.xml` ảnh hưởng đường đi tải binary.
+A plugin can be resolved from `pluginRepositories`, Maven Central, or a mirror/repository manager. Repository configurations in POMs, parents, and `settings.xml` affect binary download paths.
 
-### Chính sách khuyến nghị
+### Recommended policies
 
-- Ưu tiên plugin versions cố định, được phê duyệt theo allowlist.
-- Chỉ dùng repository manager/mirrors được tổ chức kiểm soát.
-- Phân biệt read proxy repositories với hosted publish repositories.
-- Yêu cầu HTTPS/TLS, chính sách checksums và audit download.
-- Hạn chế trực tiếp truy cập plugin repositories lạ trong CI.
-- Không cho pull request tự thêm repository endpoint rồi chạy bằng credentials có quyền cao.
-- Ghi nhận plugin + plugin dependencies + core/build extensions trong inventory/SBOM quy trình build nếu công cụ hỗ trợ.
-- Tách caches của untrusted builds khỏi caches được dùng cho privileged release.
-- Theo dõi security advisories/changelog của build tool plugins và các runtime quan trọng.
+- Prefer fixed plugin versions approved via an allowlist.
+- Use only repository managers/mirrors controlled by the organization.
+- Separate read proxy repositories from hosted publish repositories.
+- Require HTTPS/TLS, checksum policies, and download auditing.
+- Restrict direct access to unfamiliar plugin repositories in CI.
+- Do not let pull requests add repository endpoints and then run with high-privilege credentials.
+- Record plugins + plugin dependencies + core/build extensions in the build process inventory/SBOM if tooling supports it.
+- Separate caches of untrusted builds from caches used for privileged releases.
+- Monitor security advisories/changelogs of build tool plugins and critical runtimes.
 
-### Checksum/chữ ký có giới hạn gì?
+### What are the limitations of checksums/signatures?
 
-Một SHA-256 checksum khớp giúp kiểm tra bytes so với digest được mong đợi. Nhưng nếu attacker kiểm soát **cả artifact và digest ở cùng một nguồn**, checksum không tự chứng minh tác giả. Chữ ký OpenPGP cũng chỉ có giá trị trust khi public key/fingerprint được xác minh qua kênh độc lập.
+A matching SHA-256 checksum verifies bytes against an expected digest. However, if an attacker controls **both the artifact and the digest at the same source**, a checksum alone does not prove authorship. OpenPGP signatures also provide trust value only when the public key/fingerprint is verified through an independent channel.
 
-Không mặc định Maven 3 **tự xác minh đầy đủ chữ ký nhà phát hành cho mọi plugin** chỉ vì repository cung cấp file `.asc`. Cần chính sách verification/provenance hoặc tooling riêng nếu muốn bảo đảm đó.
+Do not assume Maven 3 **automatically verifies publisher signatures in full for every plugin** simply because a repository provides `.asc` files. Dedicated verification/provenance policies or tooling are needed to enforce that guarantee.
 
 ### Wrapper checksum
 
-Với Maven Wrapper, tài liệu chính thức mô tả `distributionSha256Sum` và, với wrapper JAR phù hợp, `wrapperSha256Sum` trong `.mvn/wrapper/maven-wrapper.properties`. Các giá trị này giúp phát hiện binary bị đổi so với expected digest, nhưng phải lấy digest từ nguồn tin cậy.
+For Maven Wrapper, the official documentation describes `distributionSha256Sum` and, for applicable wrapper JARs, `wrapperSha256Sum` in `.mvn/wrapper/maven-wrapper.properties`. These values help detect whether a binary has been altered compared to the expected digest, provided the digest comes from a trusted source.
 
 ### Cache poisoning
 
-Cache local Maven repository hoặc CI dependency cache có thể chứa artifacts từ lần build trước. Một pipeline dùng cache chung với untrusted job có thể làm mất sự độc lập của privileged job.
+A local Maven repository cache or CI dependency cache can hold artifacts from previous builds. A pipeline sharing a cache with untrusted jobs can compromise the independence of privileged jobs.
 
-Biện pháp:
+Countermeasures:
 
-- Dùng ephemeral runners/containers cho untrusted jobs.
-- Tách cache keys/scope/permissions; không cho untrusted job sửa cache privileged.
-- Kiểm soát repository artifact immutability.
-- Hạn chế tác vụ upload artifacts/cache từ pull request chưa duyệt.
-- Rebuild release từ commit đã duyệt với trusted toolchain và plugin resolution.
+- Use ephemeral runners/containers for untrusted jobs.
+- Isolate cache keys/scopes/permissions; prevent untrusted jobs from modifying privileged caches.
+- Enforce repository artifact immutability.
+- Restrict uploading artifacts/caches from unapproved pull requests.
+- Rebuild releases from approved commits using a trusted toolchain and plugin resolution.
 
-`mvn -U` kiểm tra updates trong phạm vi Maven, **không chứng minh artifact đáng tin**. `mvn -o` cũng không sandbox một binary đã có trong cache.
+`mvn -U` checks for updates within Maven's scope; it **does not prove an artifact is trustworthy**. `mvn -o` also does not sandbox a binary already present in the cache.
 
-## 13. CI chạy pull request không tin cậy: tách quyền
+## 13. CI running untrusted pull requests: privilege separation
 
-Một CI workflow chạy Maven từ pull request của người ngoài là trường hợp rủi ro cao. Họ có thể thay POM, extension declarations hoặc source tests. Nếu runner đồng thời có repository upload token, cloud credential hoặc GPG signing key, quyền đó có thể bị lạm dụng bởi **bất kỳ build code nào được thực thi**.
+A CI workflow running Maven on a pull request from an external contributor is a high-risk scenario. They can alter POMs, extension declarations, or source tests. If the runner simultaneously holds repository upload tokens, cloud credentials, or GPG signing keys, those privileges can be abused by **any executed build code**.
 
-### Quy tắc kiến trúc
+### Architectural rules
 
-**PR validation (không tin cậy):**
+**PR validation (untrusted):**
 
-- Token ở mức read-only khi hệ thống CI hỗ trợ.
-- Không cấp release/signing/cloud production secrets.
-- Dùng ephemeral runner hoặc container cô lập.
-- Giới hạn network egress và filesystem mounts theo nhu cầu.
-- Không cho PR thay CI reusable workflow được chạy với quyền elevated mà không review.
-- Không publish release, không upload ghi vào hosted repo quan trọng.
-- Audit logs và xóa ephemeral environment sau job.
+- Read-only tokens where the CI system supports them.
+- Do not provide release/signing/cloud production secrets.
+- Use ephemeral runners or isolated containers.
+- Restrict network egress and filesystem mounts as needed.
+- Do not allow PRs to modify CI reusable workflows run with elevated privileges without review.
+- Do not publish releases or upload writes to critical hosted repositories.
+- Audit logs and destroy the ephemeral environment after the job.
 
-**Release/publish (tin cậy):**
+**Release/publish (trusted):**
 
-- Chạy từ protected branch/tag hoặc commit đã được phê duyệt.
-- Dùng toolchain và plugin versions đã được review.
-- Cấp secrets chỉ cho job thực sự cần.
-- Có environment approval/staging khi thích hợp.
-- Tách signing key và repository publish credential.
-- Kiểm tra GAV, artifacts, checksums, provenance và kết quả tests.
-- Không dùng build output/cache từ PR chưa tin cậy làm input đặc quyền mà không kiểm chứng.
+- Run from protected branches/tags or approved commits.
+- Use reviewed toolchain and plugin versions.
+- Supply secrets only to jobs that genuinely need them.
+- Enforce environment approvals/staging where appropriate.
+- Separate signing keys from repository publish credentials.
+- Verify GAVs, artifacts, checksums, provenance, and test results.
+- Do not use build outputs/caches from untrusted PRs as privileged inputs without verification.
 
-### Ví dụ permission snippet GitHub Actions
+### GitHub Actions permission snippet example
 
 ~~~yaml
 permissions:
   contents: read
 ~~~
 
-Đây là **mảnh YAML để minh họa nguyên tắc token read-only**, không phải một workflow chạy được độc lập. Với GitHub Actions, các event/permissions khác nhau có quy tắc cấp secrets khác nhau; phải kiểm tra settings của tổ chức và repository cụ thể.
+This is a **YAML snippet illustrating the read-only token principle**, not a standalone runnable workflow. In GitHub Actions, different events/permissions have different rules for supplying secrets; check your specific organization and repository settings.
 
-GitHub cảnh báo đặc biệt về `pull_request_target`: **không checkout và chạy code của pull request không tin cậy trong job có secrets hoặc token quyền cao**. Với workflows cần quyền elevated, tách việc đọc metadata (trusted workflow) với việc chạy code PR (untrusted job), không nối trực tiếp hai trust boundaries.
+GitHub specifically warns about `pull_request_target`: **do not check out and run code from an untrusted pull request in a job that has secrets or high-privilege tokens**. For workflows needing elevated privileges, separate reading metadata (trusted workflow) from running PR code (untrusted job), without directly bridging the two trust boundaries.
 
-### Vì sao `pull_request_target` nguy hiểm trong trường hợp này?
+### Why is `pull_request_target` dangerous in this case?
 
-Một workflow có thể được định nghĩa từ base branch đáng tin nhưng lại checkout PR head rồi gọi `./mvnw verify`. Từ đó POM/extensions/scripts của PR **được thực thi** trong privileged context. Đây là đường đi rủi ro dù step name chỉ là "Build and test".
+A workflow may be defined on a trusted base branch yet check out the PR head and invoke `./mvnw verify`. From that point, the PR's POM/extensions/scripts **execute** in a privileged context. This is a risky path even if the step is simply named "Build and test".
 
-Không khẳng định mọi workflow `pull_request_target` đều bị khai thác; điều kiện nguy hiểm là **thực thi nội dung chưa tin cậy cùng quyền/secret không thích hợp**.
+Do not claim every `pull_request_target` workflow is exploited; the dangerous condition is **executing untrusted content alongside inappropriate privileges/secrets**.
 
-### Runner tự quản trị
+### Self-hosted runners
 
-Self-hosted runner có thể giữ state, tool caches, Docker socket, SSH keys, service accounts hoặc mạng nội bộ. Đối với untrusted PR, ưu tiên runner tạm thời/cô lập; không cho phép container không tin cậy mount Docker socket của host hoặc thư mục secret.
+Self-hosted runners may retain state, tool caches, a Docker socket, SSH keys, service accounts, or internal network access. For untrusted PRs, prefer ephemeral/isolated runners; never allow untrusted containers to mount the host's Docker socket or secret directories.
 
-**Container đơn thuần không bảo đảm an toàn** nếu runner cấp host network, privileged mode hoặc shared volumes chứa secrets.
+**A container alone does not guarantee safety** if the runner grants host networking, privileged mode, or shared volumes containing secrets.
 
-## 14. Enforcer và policy guardrails: hữu ích nhưng không phải “tường lửa”
+## 14. Enforcer and policy guardrails: useful but not a "firewall"
 
-Maven Enforcer Plugin có các rules hữu ích:
+Maven Enforcer Plugin offers useful rules:
 
-- `requireMavenVersion` và `requireJavaVersion`: runtime baselines.
-- `requirePluginVersions`: kiểm soát plugin versions khai báo, cấm dynamic/snapshot versions theo lựa chọn.
-- `bannedDependencies`: ngăn dependencies theo policy trong graph được rule xử lý.
-- Các rules khác cho dependency convergence và kiến trúc tùy plugin.
+- `requireMavenVersion` and `requireJavaVersion`: runtime baselines.
+- `requirePluginVersions`: controls declared plugin versions, optionally banning dynamic/snapshot versions.
+- `bannedDependencies`: blocks dependencies per policy within the graph processed by the rule.
+- Other rules for dependency convergence and architecture depending on plugins.
 
-### Ba giới hạn bắt buộc nhớ
+### Three mandatory limitations to remember
 
-1. Enforcer là một **plugin**: nếu extension đã chạy ở Maven bootstrap, nó không chặn lại lịch sử đó.
-2. Version pinning là điều kiện cần cho reproducibility, **không tự chứng minh binary an toàn**.
-3. Rule chỉ có hiệu lực nếu execution được bind/active và không bị skip; chạy `mvn validate` chỉ có ý nghĩa **sau khi đã qua static review và cô lập môi trường**.
+1. Enforcer is a **plugin**: if an extension already ran during Maven bootstrap, Enforcer cannot undo that history.
+2. Version pinning is a necessary condition for reproducibility, **not proof that a binary is safe**.
+3. Rules only take effect if the execution is bound/active and not skipped; running `mvn validate` is only meaningful **after static review and environment isolation**.
 
-Ví dụ một project có thể pass Enforcer mà vẫn chạy một plugin được version-pin nhưng chứa bug hoặc bị compromise. Cần nhiều lớp bảo vệ: reviews, repository controls, signature/provenance, runner isolation, least privilege và audit.
+For example, a project can pass Enforcer while still running a version-pinned plugin that contains a bug or has been compromised. Defense in depth is required: reviews, repository controls, signatures/provenance, runner isolation, least privilege, and auditing.
 
-### Cấm bypass trong release
+### Prohibit bypasses in releases
 
-Các flags như `-Denforcer.skip=true` hoặc `-DskipTests` có thể bỏ quality checks nhưng không làm code execution an toàn hơn. Release job không nên cho actor chưa tin cậy tùy ý thay profiles/skip flags để vượt policy.
+Flags like `-Denforcer.skip=true` or `-DskipTests` can bypass quality checks without making code execution any safer. Release jobs should not allow untrusted actors to arbitrarily alter profiles/skip flags to circumvent policy.
 
-`-D...skip` là property tùy plugin, không có một “global secure mode” bảo vệ mọi plugins/extensions của Maven.
+`-D...skip` is a plugin-specific property; there is no "global secure mode" protecting all Maven plugins and extensions.
 
-## 15. Review thay đổi phiên bản plugin như thay đổi mã chạy quyền CI
+## 15. Review plugin version changes like changes to code running with CI privileges
 
-Một PR bump plugin version từ A sang B nên được xem như **đổi một executable component**:
+A PR bumping a plugin version from A to B should be treated like **changing an executable component**:
 
-- Ai duy trì plugin? Source/repository và release history rõ không?
-- GAV có đúng groupId/artifactId chính thức không?
-- Plugin version mới yêu cầu Java/Maven minimum khác không?
-- Plugin dependencies nào đã đổi?
-- Changelog có sửa security issues hoặc đổi network/process behavior?
-- Plugin có thêm goals hoặc executions mặc định nào không?
-- Goal đang bind ở phase nào, có nạp extension không?
-- Có thay configuration values, env, command path hay repo URL không?
-- Build có dùng cùng version ở local và CI không?
-- Đã chạy trên runner không có secrets trước khi áp dụng release chưa?
+- Who maintains the plugin? Are its source/repository and release history clear?
+- Does the GAV match the official groupId/artifactId?
+- Does the new plugin version require a different minimum Java/Maven version?
+- Which plugin dependencies changed?
+- Does the changelog fix security issues or alter network/process behavior?
+- Does the plugin add new default goals or executions?
+- Which phase is the goal bound to, and does it load extensions?
+- Did configuration values, env, command paths, or repo URLs change?
+- Does the build use the same version locally and in CI?
+- Has it been run on a runner without secrets before being used in releases?
 
-### Plugin name không phải sự bảo đảm
+### Plugin names are not guarantees
 
-Tên như `maven-something-plugin`, groupId tương tự một plugin phổ biến hoặc một số lượt download cao không đủ xác nhận provenance. **Namespace lookalikes** có thể gây nhầm; review full coordinates và distribution source.
+A name like `maven-something-plugin`, a groupId similar to a popular plugin, or high download counts are not sufficient to verify provenance. **Namespace lookalikes** can mislead; review full coordinates and distribution sources.
 
-### Kiểm thử trên môi trường cô lập
+### Testing in an isolated environment
 
-Sau static review, có thể chạy CI validation trong môi trường không có secrets, network allowlist, disposable filesystem và cache tách biệt. Quan sát process/network/file changes để đánh giá plugin behavior theo policy. **Đừng cấp quyền publish chỉ để xem một plugin lạ có chạy không**.
+After static review, CI validation can be run in an environment with no secrets, an allowlisted network, a disposable filesystem, and an isolated cache. Observe process/network/file changes to assess plugin behavior against policy. **Do not grant publish permissions just to see if an unfamiliar plugin runs**.
 
-## 16. Tình huống minh họa: đổi một file, mở rộng quyền không ngờ
+## 16. Illustrative scenarios: changing one file, unexpectedly expanding privileges
 
-### Tình huống A — thêm plugin vào parent
+### Scenario A — adding a plugin to the parent
 
-Parent `pom.xml` có plugin execution mới ở `validate`. Mọi module kế thừa parent có thể chạy goal này trong `mvn verify`, kể cả module không sửa source code.
+The parent `pom.xml` gets a new plugin execution in `validate`. Every child module inheriting the parent can execute this goal during `mvn verify`, even modules whose source code did not change.
 
-**Điều tra:** so parent diff, dependencyManagement/pluginManagement vs build/plugins, execution ID, profiles, active modules, effective POM sau khi cách ly.
+**Investigation:** compare the parent diff, `dependencyManagement`/`pluginManagement` vs. `build/plugins`, execution IDs, profiles, active modules, and the effective POM after isolation.
 
-### Tình huống B — thêm core extension
+### Scenario B — adding a core extension
 
-Một PR thêm `.mvn/extensions.xml`. Kể cả root `pom.xml` không đổi, Maven có thể nạp extension **sớm**. Đánh giá GAV/plugin repository và quyền runner trước khi chạy `mvn validate`.
+A PR adds `.mvn/extensions.xml`. Even if the root `pom.xml` is unchanged, Maven can load the extension **early**. Evaluate the GAV/plugin repository and runner privileges before running `mvn validate`.
 
-**Điều tra:** đối chiếu extension publisher/coordinate/version, artifact provenance, thay đổi .mvn/jvm.config, Maven runtime và settings.
+**Investigation:** cross-check the extension publisher/coordinate/version, artifact provenance, changes to `.mvn/jvm.config`, Maven runtime, and settings.
 
-### Tình huống C — wrapper thay URL
+### Scenario C — wrapper changing its URL
 
-Một PR chỉ sửa `.mvn/wrapper/maven-wrapper.properties` để wrapper tải Maven distribution từ URL khác. Nếu review chỉ `pom.xml`, bạn sẽ bỏ sót thay đổi ảnh hưởng Maven executable.
+A PR modifies only `.mvn/wrapper/maven-wrapper.properties` so the wrapper downloads the Maven distribution from a different URL. If you only review `pom.xml`, you will miss a change affecting the Maven executable.
 
-**Điều tra:** URL có nằm trong allowlist? Digest được lấy từ đâu? Script `mvnw` có đổi không? CI có enforce trusted wrapper không?
+**Investigation:** is the URL in the allowlist? Where was the digest obtained? Did the `mvnw` script change? Does CI enforce a trusted wrapper?
 
-### Tình huống D — build script cần secret mới
+### Scenario D — build script needing a new secret
 
-CI step thêm environment variable chứa publish token vào job vốn chạy `./mvnw test` trên PR. Ngay cả POM không đổi, build logic/test từ PR giờ có thể tiếp xúc secret.
+A CI step adds an environment variable containing a publish token to a job running `./mvnw test` on PRs. Even if the POM did not change, build logic/tests from the PR can now access the secret.
 
-**Điều tra:** người đề xuất quyền mới, có tách privileged publish job khỏi PR validation không, token scope ra sao và có runner isolation không.
+**Investigation:** who requested the new privilege, is the privileged publish job separated from PR validation, what is the token scope, and is there runner isolation?
 
-### Tình huống E — plugin dependency override
+### Scenario E — plugin dependency override
 
-Plugin version chính được giữ nguyên nhưng child POM thêm `<plugin><dependencies>` với version khác. Classpath plugin thay đổi; báo cáo “không upgrade plugin” có thể che đi sự thay đổi thực của mã được chạy.
+The main plugin version stays the same, but a child POM adds `<plugin><dependencies>` with a different version. The plugin classpath changes; a report saying "no plugin upgrade" can mask an actual change in executed code.
 
-**Điều tra:** plugin dependency graph, nguồn GAV, changelog, các lệnh và permissions của plugin.
+**Investigation:** plugin dependency graph, GAV source, changelog, and the plugin's commands and permissions.
 
-### Tình huống F — chạy `help:effective-pom` quá sớm
+### Scenario F — running `help:effective-pom` too early
 
-Developer mới checkout repo lạ rồi chạy `mvn help:effective-pom` để "chỉ xem config". Nhưng Maven có thể nạp extensions/project context và chạy code plugin của Help Plugin. Đó không phải điểm bắt đầu static audit.
+A developer checks out an unfamiliar repo and runs `mvn help:effective-pom` to "just inspect the config". However, Maven can load extensions/project context and run Help Plugin code. That is not the starting point for a static audit.
 
-**Điều tra:** dùng text viewer/Git diff trước. Nếu cần effective POM, chỉ chạy sau khi cô lập và kiểm soát repo/plugin sources.
+**Investigation:** use a text viewer/Git diff first. If the effective POM is needed, run it only after isolating and controlling the repo/plugin sources.
 
-## 17. Khi phát hiện thay đổi nghi vấn, xử lý ra sao?
+## 17. When suspicious changes are detected, how should you respond?
 
-Một quy trình ứng phó an toàn:
+A safe response workflow:
 
-1. **Không chạy** build/extension/script chưa được review trên developer workstation hoặc release runner có secrets.
-2. Ghi rõ commit/PR, file thay đổi, full plugin/extension GAV, command/pipeline sẽ gọi và repository URLs.
-3. Tách nội dung đáng ngờ để static review, không cố "kích hoạt thử" trên máy privileged.
-4. Nếu đã chạy trên runner có quyền cao, báo incident theo quy trình nhóm; coi credentials đã tiếp xúc có nguy cơ cần rotate/revoke.
-5. Kiểm tra audit logs của repository manager, CI, secret manager và các downstream artifacts bị publish trong khoảng thời gian liên quan.
-6. Quarantine cache/artifacts hoặc ngừng promotion của build nghi vấn theo policy.
-7. Tạo build mới từ commit được duyệt trên ephemeral runner sạch, toolchain/repository pinned.
-8. Xác minh artifacts/provenance/chữ ký và consumer behavior trước khi phát hành lại.
-9. Ghi root cause và cải thiện CI review gates (plugin allowlist, PR restrictions, wrapper checksum).
-10. Không xóa audit evidence hoặc tự chạy script “cleanup” chưa được review.
+1. **Do not run** unreviewed builds/extensions/scripts on a developer workstation or a release runner holding secrets.
+2. Record the commit/PR, changed files, full plugin/extension GAVs, commands/pipelines that would invoke them, and repository URLs.
+3. Isolate the suspicious content for static review; do not try to "test-trigger" it on a privileged machine.
+4. If it already ran on a high-privilege runner, report an incident per team process; treat exposed credentials as at risk and needing rotation/revocation.
+5. Check audit logs of the repository manager, CI, secret manager, and downstream artifacts published during the relevant timeframe.
+6. Quarantine caches/artifacts or halt promotion of the suspect build per policy.
+7. Create a fresh build from an approved commit on a clean ephemeral runner with pinned toolchain/repositories.
+8. Verify artifacts/provenance/signatures and consumer behavior before re-releasing.
+9. Document the root cause and strengthen CI review gates (plugin allowlists, PR restrictions, wrapper checksums).
+10. Do not delete audit evidence or run unreviewed "cleanup" scripts.
 
-**Nếu chỉ thấy một plugin chưa biết tên**, đó không tự động là sự cố; trước tiên xác định nguồn, chức năng và lý do nó xuất hiện. Nhưng khi chưa tin, đừng trao quyền secrets chỉ để giảm thời gian review.
+**Simply seeing an unfamiliar plugin name** does not automatically mean an incident; first identify its source, function, and reason for appearing. But until trusted, never grant secrets just to save review time.
 
-## 18. Bài tập thực hành
+## 18. Practice exercises
 
-### Bài A — xác định thứ tự thực thi
+### Exercise A — identify execution order
 
-Với lab mục 10, hãy dự đoán:
+Using the lab from section 10, predict:
 
-1. `mvn clean verify` không profile: có log `SAFE-LAB` không?
-2. `mvn -Psafe-execution-demo validate`: có compile Java không?
-3. `mvn -Psafe-execution-demo clean verify`: plugin AntRun chạy ở phase nào?
-4. Test `AppTest` chạy tại phase nào?
-5. Khi gọi `mvn package` không profile, Enforcer có chạy không?
-6. Nếu Enforcer PASS, có chứng minh mọi core extensions đều an toàn không?
+1. `mvn clean verify` without a profile: is there a `SAFE-LAB` log?
+2. `mvn -Psafe-execution-demo validate`: does Java compile?
+3. `mvn -Psafe-execution-demo clean verify`: in which phase does the AntRun plugin run?
+4. In which phase does `AppTest` run?
+5. When invoking `mvn package` without a profile, does Enforcer run?
+6. If Enforcer PASSES, does that prove all core extensions are safe?
 
-**Đáp án:**
+**Answers:**
 
-- (1) Không có thông điệp từ AntRun execution của profile.
-- (2) AntRun có thể chạy tại `validate`, nhưng phase compile chưa được gọi.
-- (3) `safe-echo` tại `validate`, trước compile/test.
-- (4) Surefire tại `test`.
-- (5) Có, vì `package` đi qua `validate` và execution baseline bind ở đó.
-- (6) Không. Enforcer chạy sau Maven bootstrap và không phải sandbox.
+- (1) No message from the profile's AntRun execution.
+- (2) AntRun can run at `validate`, but the `compile` phase has not been invoked yet.
+- (3) `safe-echo` runs at `validate`, before compile/test.
+- (4) Surefire runs at `test`.
+- (5) Yes, because `package` passes through `validate` where the baseline execution is bound.
+- (6) No. Enforcer runs after Maven bootstrap and is not a sandbox.
 
-### Bài B — static review không chạy Maven
+### Exercise B — static review without running Maven
 
-Cho một PR làm các thay đổi:
+Given a PR making the following changes:
 
 ~~~text
 M pom.xml
@@ -956,139 +956,139 @@ M .github/workflows/build.yml
 M src/test/java/demo/supplychain/AppTest.java
 ~~~
 
-Hãy:
+Do the following:
 
-1. Xếp hạng các thay đổi cần xem **trước khi chạy Maven**.
-2. Chỉ ra nơi có thể nạp code sớm nhất.
-3. Ghi rõ những plugin/extension GAV/versions/repos cần xác minh.
-4. Kiểm tra build workflow có cấp secrets cho untrusted PR không.
-5. Xác định cache và runner privileges.
-6. Chọn nơi thực hiện dynamic verification an toàn.
+1. Rank the changes to inspect **before running Maven**.
+2. Point out where code can be loaded earliest.
+3. Specify which plugin/extension GAVs/versions/repos need verification.
+4. Check whether the build workflow grants secrets to untrusted PRs.
+5. Identify cache and runner privileges.
+6. Choose where to perform safe dynamic verification.
 
-**Gợi ý:** cả năm file đều có thể liên quan. `extensions.xml` và wrapper properties ảnh hưởng bootstrap, CI workflow ảnh hưởng quyền, POM ảnh hưởng plugin/lifecycle, test source được chạy ở `test`. Không chỉ đọc test source rồi bỏ qua build infrastructure.
+**Hints:** all five files can be relevant. `extensions.xml` and wrapper properties affect bootstrap, the CI workflow affects privileges, the POM affects plugins/lifecycle, and test source runs at `test`. Do not read only the test source and skip the build infrastructure.
 
-### Bài C — phân biệt mitigations
+### Exercise C — distinguish mitigations
 
-Mỗi đề xuất dưới đây có đủ để biến một repo lạ thành an toàn không?
+Is each proposal below sufficient to make an unfamiliar repo safe?
 
-- Chạy `mvn -o verify`.
-- Chạy `mvn -DskipTests verify`.
-- Chỉ pin plugin versions.
-- Chạy Enforcer ở `validate`.
-- Chạy trong container có mounted Docker socket và cloud credentials.
-- Chạy trong ephemeral runner không secrets, network hạn chế, cache tách biệt **sau khi** static review.
+- Running `mvn -o verify`.
+- Running `mvn -DskipTests verify`.
+- Only pinning plugin versions.
+- Running Enforcer at `validate`.
+- Running in a container with a mounted Docker socket and cloud credentials.
+- Running in an ephemeral runner with no secrets, restricted network, and isolated cache **after** static review.
 
-**Đáp án:** năm đề xuất đầu **không đủ** làm ranh giới an toàn. Đề xuất cuối là lớp bảo vệ tốt hơn nhưng cũng không bảo đảm tuyệt đối; phải xem cấu hình isolation và artifacts/repositories có được tin cậy không.
+**Answers:** the first five proposals are **not sufficient** as security boundaries. The last proposal is a much stronger layer of defense, though still not an absolute guarantee; you must verify the isolation configuration and whether the artifacts/repositories are trusted.
 
-### Bài D — thiết kế CI hai tầng
+### Exercise D — design a two-tier CI
 
-Tổ chức có job kiểm tra pull request từ fork và job phát hành artifact lên private Maven repository.
+An organization has a job checking pull requests from forks and a job publishing artifacts to a private Maven repository.
 
-Hãy định nghĩa:
+Define:
 
-1. Job nào nhận repository write token?
-2. Job nào được nạp private signing key?
-3. Khi nào được phép checkout và chạy PR code?
-4. Runner/cache nào được reuse, loại nào không?
-5. Làm sao xác minh plugin source và Maven Wrapper distribution?
-6. Release job dựa trên branch/tag/commit nào đã được review?
-7. Tại sao không dùng `pull_request_target` với untrusted PR checkout và privileged secrets?
+1. Which job receives the repository write token?
+2. Which job is allowed to load the private signing key?
+3. When is checking out and running PR code permitted?
+4. Which runners/caches can be reused, and which cannot?
+5. How are plugin sources and the Maven Wrapper distribution verified?
+6. Which reviewed branch/tag/commit does the release job build from?
+7. Why should `pull_request_target` not be used with untrusted PR checkout and privileged secrets?
 
-**Gợi ý:** PR job không có publish secrets; release job trusted và được approval; publisher chạy từ commit đã được bảo vệ; plugin allowlist/repository proxy và digest verification là các lớp bổ sung.
+**Hints:** the PR job has no publish secrets; the release job is trusted and approved; publishing runs from a protected commit; plugin allowlists/repository proxies and digest verification are additional layers.
 
-### Bài E — xử lý phát hiện extension lạ
+### Exercise E — handling an unfamiliar extension discovery
 
-Một developer thấy thêm một core extension chưa được duyệt, trong khi người đóng góp nói đó chỉ là "build optimization".
+A developer notices an unapproved core extension was added, while the contributor claims it is just a "build optimization".
 
-Hãy lập checklist:
+Create a checklist:
 
-- Đọc mô tả/changelog/source/publisher và lý do cần extension.
-- So toàn bộ Git diff, không chỉ `pom.xml`.
-- Kiểm tra scope là core extension hay build extension.
-- Xác minh exact coordinates, repository URL và version.
-- Dùng ephemeral no-secret runner để quan sát sau static review.
-- Không chạy thử trên máy có SSH/cloud/signing credentials.
-- Yêu cầu code-owner/security review nếu cần; quyết định allowlist/denylist.
-- Ghi và theo dõi quyết định trong PR/issue.
+- Read the description/changelog/source/publisher and rationale for needing the extension.
+- Inspect the entire Git diff, not just `pom.xml`.
+- Check whether the scope is a core extension or a build extension.
+- Verify exact coordinates, repository URL, and version.
+- Use an ephemeral no-secret runner to observe behavior after static review.
+- Do not test-run on a machine with SSH/cloud/signing credentials.
+- Require code-owner/security review if needed; decide allowlist/denylist.
+- Record and track the decision in the PR/issue.
 
-## 19. Checklist review trước khi nhận plugin/extension/script mới
+## 19. Review checklist before accepting a new plugin/extension/script
 
-**Nguồn gốc và versions:**
+**Origin and versions:**
 
-- [ ] GAV/plugin version/extension version đầy đủ, không dùng `LATEST`/`RELEASE` tùy tiện.
-- [ ] Publisher và source/release history đủ tin cậy cho mức quyền yêu cầu.
-- [ ] Plugin dependency overrides đã được xem.
-- [ ] Repository/mirror URLs nằm trong allowlist.
-- [ ] Maven Wrapper distribution URL và checksums được review.
-- [ ] Có phương pháp cập nhật patches và theo dõi advisories.
+- [ ] Full GAV/plugin version/extension version specified, without arbitrary `LATEST`/`RELEASE`.
+- [ ] Publisher and source/release history are trustworthy enough for the requested privilege level.
+- [ ] Plugin dependency overrides have been reviewed.
+- [ ] Repository/mirror URLs are on the allowlist.
+- [ ] Maven Wrapper distribution URL and checksums are reviewed.
+- [ ] A process exists for applying patches and tracking advisories.
 
-**Execution và cấu hình:**
+**Execution and configuration:**
 
-- [ ] Goal/execution ID/phase và inherited parent behavior được hiểu.
-- [ ] Core/build extensions và JVM startup options được xem.
-- [ ] `.mvn/maven.config` và active profiles được kiểm tra.
-- [ ] Các external executable/script paths được xác minh.
-- [ ] Test, annotation processing và generated source stages được đánh giá.
-- [ ] Không có process/network/file side effects ngoài phạm vi đã duyệt.
+- [ ] Goal/execution ID/phase and inherited parent behavior are understood.
+- [ ] Core/build extensions and JVM startup options are reviewed.
+- [ ] `.mvn/maven.config` and active profiles are checked.
+- [ ] External executable/script paths are verified.
+- [ ] Test, annotation processing, and generated source stages are evaluated.
+- [ ] No process/network/file side effects outside the approved scope.
 
-**CI và bảo vệ secrets:**
+**CI and secret protection:**
 
-- [ ] Untrusted PR không được cấp publish/signing/cloud production secrets.
-- [ ] Token permissions tuân thủ least privilege.
-- [ ] Runner ephemeral/cô lập, không mount Docker socket hoặc host secrets.
-- [ ] Network egress giới hạn theo nhu cầu.
-- [ ] Cache privileged tách khỏi untrusted jobs; artifacts provenance có kiểm tra.
-- [ ] Release only từ commit/tag đã review/approved.
-- [ ] Pipeline lưu audit trail và có quy trình xử lý bất thường.
+- [ ] Untrusted PRs are not granted publish/signing/cloud production secrets.
+- [ ] Token permissions follow least privilege.
+- [ ] Runners are ephemeral/isolated, with no mounted Docker socket or host secrets.
+- [ ] Network egress is restricted as needed.
+- [ ] Privileged caches are separated from untrusted jobs; artifact provenance is checked.
+- [ ] Releases run only from reviewed/approved commits/tags.
+- [ ] Pipeline retains audit trails and has an anomaly response procedure.
 
 **Verification:**
 
-- [ ] Static review xong **trước** khi chạy Maven trên code chưa tin.
-- [ ] Dynamic test chạy trên môi trường cô lập phù hợp.
-- [ ] Plugin versions và effective model được kiểm tra sau khi trust boundary được thiết lập.
-- [ ] Build/test outputs được xem cùng process/network behavior khi cần.
-- [ ] Không nhầm Enforcer/`-o`/`skipTests` với sandbox.
-- [ ] Không tin BUILD SUCCESS là bằng chứng build code không có hành vi ngoài ý muốn.
+- [ ] Static review completed **before** running Maven on untrusted code.
+- [ ] Dynamic tests run in an appropriately isolated environment.
+- [ ] Plugin versions and effective model are checked after trust boundaries are established.
+- [ ] Build/test outputs are reviewed alongside process/network behavior when needed.
+- [ ] Do not mistake Enforcer/`-o`/`skipTests` for a sandbox.
+- [ ] Do not treat BUILD SUCCESS as proof that build code has no unintended behavior.
 
-## 20. Kết luận
+## 20. Conclusion
 
-**An toàn phụ thuộc của Maven không chỉ là phiên bản JAR của ứng dụng; nó bao gồm toàn bộ mã được phép chạy để tạo ra artifact.** Maven plugins, plugin dependencies, core/build extensions, wrapper, JVM/Maven configs, tests và scripts có thể mang rủi ro supply chain.
+**Maven dependency security is not only about application JAR versions; it encompasses all code permitted to run to produce the artifact.** Maven plugins, plugin dependencies, core/build extensions, wrappers, JVM/Maven configs, tests, and scripts can all carry supply-chain risks.
 
-Quy trình đáng tin cậy:
+A reliable workflow:
 
 ~~~text
-Repo/PR chưa tin cậy
+Untrusted repo/PR
         │
         ▼
 Static review: POM + .mvn + wrapper + CI scripts
         │
         ▼
-Xác minh full GAV, version, publisher, repository, digest
+Verify full GAV, version, publisher, repository, digest
         │
         ▼
-Đánh giá execution phase + capabilities + permissions
+Evaluate execution phase + capabilities + permissions
         │
         ▼
-Sandbox/ephemeral runner không secrets + hạn chế network/cache
+Sandbox/ephemeral runner with no secrets + restricted network/cache
         │
         ▼
-Maven verify + Enforcer + tests + quan sát side effects
+Maven verify + Enforcer + tests + observe side effects
         │
         ▼
-Approval, release toolchain và artifact provenance
+Approval, release toolchain, and artifact provenance
 ~~~
 
-Những ý quan trọng nhất:
+Key takeaways:
 
-- **Plugin/extension là executable build input**, không phải metadata thụ động.
-- **Core extension/Wrapper/JVM configs có thể chạy trước `validate`**, nên Enforcer không phải cơ chế phòng thủ duy nhất.
-- `mvn help:effective-pom`, `mvn validate`, `mvn -o` hay `-DskipTests` **không được mặc định xem là an toàn** với repository chưa tin.
-- **Pin versions** giúp reproducibility nhưng không xác thực provenance hay ngăn mã độc trong một phiên bản đã pin.
-- **Cô lập quyền và secrets** quan trọng bằng review source: mã chưa tin không được chạy chung với publish token, signing key, Docker socket hoặc cache privileged.
-- **Rà soát từ CI workflow đến plugin dependencies** trước khi chấp nhận một thay đổi build tool.
-- Tài liệu và bài lab chứng minh cơ chế bằng Ant `echo` vô hại; không cần dùng hành vi xâm hại để học cách phòng vệ.
+- **Plugins/extensions are executable build inputs**, not passive metadata.
+- **Core extensions/Wrappers/JVM configs can run before `validate`**, so Enforcer is not the sole defense mechanism.
+- `mvn help:effective-pom`, `mvn validate`, `mvn -o`, and `-DskipTests` **must not be assumed safe** for untrusted repositories.
+- **Pinning versions** aids reproducibility but does not verify provenance or prevent malicious code inside a pinned version.
+- **Isolating privileges and secrets** is as important as source review: untrusted code must never run alongside publish tokens, signing keys, Docker sockets, or privileged caches.
+- **Inspect everything from CI workflows to plugin dependencies** before accepting a build-tool change.
+- The lesson and lab demonstrate the mechanism using a harmless Ant `echo`; intrusive behavior is unnecessary to learn how to defend.
 
-## Tài liệu chính thức
+## Official documentation
 
 - Apache Maven — Using Extensions: https://maven.apache.org/guides/mini/guide-using-extensions.html
 - Apache Maven — Configuring Apache Maven (`.mvn/extensions.xml`, `maven.config`, `jvm.config`): https://maven.apache.org/configure

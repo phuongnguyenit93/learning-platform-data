@@ -1,62 +1,62 @@
-# Ranh giới bất đồng bộ trong AOP: không giữ tài nguyên của lời gọi ngắn cho công việc kéo dài
+# Asynchronous Boundaries in AOP: Do Not Hold Short-Lived Call Resources for Long-Running Work
 
-## 1. Vấn đề cốt lõi
+## 1. The Core Problem
 
-Trong lập trình hướng khía cạnh (Aspect-Oriented Programming, AOP), một advice có thể bao quanh lời gọi hoặc lần thực thi phương thức để bổ sung logging, đo thời gian, tracing, kiểm tra quyền hoặc quản lý tài nguyên. Với phương thức đồng bộ, thời điểm phương thức kết thúc thường gần với thời điểm công việc kết thúc. Với phương thức bất đồng bộ, hai mốc này tách rời:
+In Aspect-Oriented Programming (AOP), an advice can wrap a method call or execution to add logging, timing, tracing, authorization checks, or resource management. With synchronous methods, when the method ends is usually close to when the work ends. With asynchronous methods, these two points diverge:
 
-1. **Lời gọi ngắn:** phương thức tạo, đăng ký hoặc gửi một công việc rồi trả về rất nhanh (chẳng hạn trả về CompletionStage, Future, một đối tượng phát luồng dữ liệu, hoặc chỉ trả về void).
-2. **Công việc kéo dài:** phần xử lý thực tế tiếp tục chạy ở executor, luồng khác, bộ lập lịch hoặc sau một sự kiện bên ngoài; có thể thành công, thất bại, timeout hoặc bị hủy.
+1. **Short-lived call:** the method creates, registers, or submits work and returns very quickly (for instance returning a `CompletionStage`, `Future`, a stream publisher, or just `void`).
+2. **Long-running work:** the actual processing continues on an executor, another thread, a scheduler, or after an external event; it may succeed, fail, time out, or be cancelled.
 
-**Quy tắc thiết kế:** tài nguyên có vòng đời gắn với lời gọi ngắn phải được đóng khi lời gọi đó kết thúc. Tài nguyên cần cho công việc kéo dài phải được sở hữu, mở và giải phóng theo vòng đời của chính công việc. Không kéo dài một scope chỉ vì muốn advice nhìn thấy kết quả cuối cùng.
+**Design rule:** resources whose lifecycle is tied to the short-lived call must be closed when that call ends. Resources needed for the long-running work must be owned, opened, and released according to the lifecycle of the work itself. Never extend a scope solely so the advice can see the final outcome.
 
-Ví dụ tài nguyên của lời gọi ngắn: một scope ngữ cảnh đang gắn với luồng hiện tại, một guard/lock cục bộ, trạng thái đếm thời gian cho invocation, một đối tượng đại diện request chỉ hợp lệ khi lời gọi còn sống. Ví dụ tài nguyên của công việc: kết nối tới hệ thống ngoài, file handle, giao dịch riêng của tác vụ, tài nguyên dành riêng cho từng subscription. Mỗi loại có chủ sở hữu và quy tắc đóng khác nhau; không suy luận thời gian sống từ tên lớp.
+Examples of short-lived call resources: a context scope bound to the current thread, a local guard/lock, timing state for the invocation, or a request proxy object valid only while the call is alive. Examples of task resources: connections to external systems, file handles, task-scoped transactions, or per-subscription resources. Each category has a different owner and closing rule; do not infer lifetime from class names.
 
-## 2. Vì sao around advice thông thường dễ bị hiểu sai?
+## 2. Why Ordinary Around Advice Is Easily Misunderstood
 
-Giả sử một phương thức khởi động xử lý và lập tức trả về CompletionStage:
+Suppose a method initiates processing and immediately returns a `CompletionStage`:
 
 ~~~java
 CompletionStage<Report> generateReportAsync(ReportRequest request);
 ~~~
 
-Đây là khai báo API minh họa; không phải một chương trình độc lập. Một bộ chặn kiểu around có thể thực hiện:
+This is an illustrative API declaration, not a standalone program. An around-style interceptor might execute as:
 
 ~~~text
-Vào advice
-  -> trước proceed(): bắt đầu lời gọi
-  -> proceed(): phương thức trả về CompletionStage
-  -> sau proceed(): lời gọi đã quay lại, công việc có thể chưa xong
-Rời advice
-  -> sau đó: CompletionStage mới hoàn thành, thất bại hoặc bị hủy
+Enter advice
+  -> before proceed(): call starts
+  -> proceed(): method returns CompletionStage
+  -> after proceed(): call has returned, work may not be done
+Leave advice
+  -> later: CompletionStage completes, fails, or is cancelled
 ~~~
 
-Hệ quả đối với các kiểu advice phổ biến:
+Consequences for common advice kinds:
 
-| Điểm chặn AOP | Điều có thể kết luận | Điều không thể kết luận |
+| AOP interception point | What can be concluded | What cannot be concluded |
 | --- | --- | --- |
-| Before | Phương thức sắp được gọi/thực thi | Công việc bất đồng bộ đã bắt đầu hay chắc chắn sẽ hoàn thành |
-| After returning | Phương thức đã trả về bình thường một giá trị, có thể là handle của công việc | Handle đó đã thành công |
-| After throwing | Phương thức ném lỗi đồng bộ trong lúc được gọi/thực thi | Mọi lỗi sẽ xuất hiện sau đó trong công việc |
-| After/finally | Lần thực thi được chặn đã rời khỏi phương thức | Toàn bộ tác vụ bất đồng bộ đã kết thúc |
-| Around kết hợp callback hoàn tất | Có thể quan sát mốc trả về lẫn mốc hoàn tất, nếu API hỗ trợ | Callback tự động sở hữu quyền đóng mọi tài nguyên liên quan |
+| Before | Method is about to be called/executed | Async work has started or will definitely complete |
+| After returning | Method returned a value normally, possibly a work handle | That handle has succeeded |
+| After throwing | Method threw a synchronous error during invocation/execution | All errors that will occur later in the work |
+| After/finally | Intercepted execution has exited the method | The entire asynchronous task has finished |
+| Around combined with completion callback | Can observe both return milestone and completion milestone, if API supports it | Callback automatically owns permission to close all related resources |
 
-AOP cần xác định đúng **join point** và **vòng đời được quan sát**. Tùy kiểu weaving/proxy/interception, bộ chặn có thể áp dụng tại lời gọi, lần thực thi hoặc một điểm trong chuỗi xử lý; không phải mọi lệnh chạy bất đồng bộ đều tự động đi qua cùng join point.
+AOP must identify the right **join point** and **observed lifecycle**. Depending on weaving/proxy/interception style, an interceptor may apply at a call site, an execution, or a point inside a processing chain; not every asynchronous instruction automatically passes through the same join point.
 
-## 3. Phân biệt bốn vòng đời
+## 3. Distinguishing Four Lifecycles
 
-**Vòng đời invocation:** bắt đầu ngay khi đi vào join point, kết thúc khi phương thức trả về hoặc ném lỗi đồng bộ. Các thao tác trước/sau proceed(), lock bảo vệ đoạn gọi ngắn và scope gắn với lời gọi thuộc vòng đời này.
+**Invocation lifecycle:** starts upon entering the join point and ends when the method returns or throws a synchronous error. Pre/post `proceed()` operations, short-call locks, and invocation-bound scopes belong to this lifecycle.
 
-**Vòng đời task:** từ khi công việc được lên lịch hoặc bắt đầu thực thi cho tới lúc công việc thực tế dừng. Tài nguyên chỉ dùng trong task nên được cấp phát tại chỗ thực thi và đóng trong finally/try-with-resources của task.
+**Task lifecycle:** from when the work is scheduled or starts executing until the work actually stops. Resources used only within the task should be allocated at the execution site and closed in the task's `finally`/try-with-resources.
 
-**Vòng đời kết quả bất đồng bộ:** một CompletionStage hoàn tất bằng giá trị hoặc lỗi. Mốc này hữu ích cho metric và trace kết quả. Nhưng stage có thể bị hoàn tất cưỡng bức vì timeout/hủy trong khi mã nền vẫn đang chạy; hoàn tất của handle không luôn chứng minh tài nguyên nền đã được thu hồi.
+**Asynchronous result lifecycle:** a `CompletionStage` completes with a value or an error. This milestone is useful for outcome metrics and tracing. However, a stage can be forcibly completed due to timeout/cancellation while underlying code is still running; handle completion does not always prove underlying resources have been reclaimed.
 
-**Vòng đời ngữ cảnh truyền qua ranh giới:** trace ID, correlation ID, identity tối thiểu hoặc metadata bất biến có thể được chụp tại lúc gửi việc, rồi được tái gắn một cách kiểm soát khi task thực chạy. Không được giả định ThreadLocal, transaction context, request object hay lock của luồng gọi sẽ tự đi theo task.
+**Cross-boundary propagated context lifecycle:** trace ID, correlation ID, minimal identity, or immutable metadata can be captured at submission time, then reattached in a controlled manner when the task actually runs. Never assume the calling thread's `ThreadLocal`, transaction context, request object, or locks travel automatically with the task.
 
-Đặt câu hỏi cho mỗi tài nguyên: **Ai mở? Ai dùng? Ai đóng? Đóng ở mốc nào kể cả khi có lỗi, hủy hoặc timeout?** Một tài nguyên không có câu trả lời rõ ràng là dấu hiệu cần xem lại ownership.
+Ask for every resource: **Who opens it? Who uses it? Who closes it? At which milestone does it close even on error, cancellation, or timeout?** Any resource without clear answers is a sign that ownership must be revisited.
 
-## 4. Sai lầm: kéo scope invocation qua công việc bất đồng bộ
+## 4. The Mistake: Stretching the Invocation Scope Across Asynchronous Work
 
-Một thiết kế dễ mắc lỗi là mở tài nguyên trước proceed(), rồi giữ nó cho đến khi CompletionStage hoàn tất:
+An error-prone design is opening a resource before `proceed()`, then holding it until the `CompletionStage` completes:
 
 ~~~text
 around:
@@ -66,25 +66,25 @@ around:
     return stage
 ~~~
 
-Đây là giả mã mô tả **phản ví dụ**, không phải một lời khuyên triển khai. Nó có thể gây ra:
+This pseudocode depicts an **anti-pattern**, not implementation advice. It can cause:
 
-- **Giữ tài nguyên quá lâu:** connection, lock, permit hoặc object của request bị giữ cả trong thời gian tác vụ đang đợi hàng đợi hoặc I/O.
-- **Sai luồng:** scope đang gắn với thread A được đóng trong callback ở thread B; những abstraction có thread affinity có thể lỗi hoặc làm hỏng trạng thái.
-- **Rò rỉ:** task không hoàn tất, không có callback, hoặc đường đi synchronous exception không đóng đúng tài nguyên.
-- **Nghẽn hệ thống:** một request ngắn tiêu tốn tài nguyên giới hạn trong suốt công việc nhiều phút, gây cạn pool và tăng tail latency.
-- **Sai ranh giới giao dịch:** tài nguyên/giao dịch của invocation bị dùng ngoài phạm vi mà nó được bảo đảm còn hợp lệ.
+- **Holding resources too long:** connections, locks, permits, or request objects remain held while the task sits in a queue or waits on I/O.
+- **Wrong thread:** a scope bound to thread A is closed inside a callback on thread B; abstractions with thread affinity may fail or corrupt state.
+- **Leaks:** the task never completes, there is no callback, or the synchronous exception path fails to close the resource properly.
+- **System exhaustion:** a short request consumes a limited resource for the duration of a multi-minute job, exhausting pools and inflating tail latency.
+- **Broken transaction boundaries:** an invocation resource/transaction is used outside the span in which it is guaranteed valid.
 
-Chính xác hơn, **không phải mọi tài nguyên đều bắt buộc đóng ngay khi phương thức trả về**: một tài nguyên được thiết kế riêng cho task có thể sống dài. Lỗi nằm ở việc lấy tài nguyên thuộc scope ngắn và mặc nhiên biến nó thành tài nguyên thuộc scope dài.
+More precisely, **not every resource must close the moment the method returns**: a resource designed specifically for the task may live longer. The mistake lies in taking a short-scoped resource and turning it into a long-scoped one by default.
 
-## 5. Mẫu đúng: tách scope gọi và scope thực thi
+## 5. The Right Pattern: Separate Call Scope and Execution Scope
 
-Một thiết kế có thể có ba lớp trách nhiệm:
+A sound design can have three layers of responsibility:
 
-1. **Advice tại invocation:** chụp timestamp và metadata đủ nhỏ, xác định operation, gọi proceed() đúng một lần, xử lý lỗi đồng bộ, giải phóng mọi scope ngắn trước khi return.
-2. **Chủ sở hữu task:** khi mã xử lý thực sự chạy, tự lấy tài nguyên cần dùng và đóng trong finally/try-with-resources của chính task; truyền qua ranh giới chỉ dữ liệu cần thiết, có vòng đời độc lập.
-3. **Bộ quan sát completion:** nếu kiểu trả về có tín hiệu hoàn tất, đăng ký callback nhẹ để cập nhật outcome và duration. Callback không được giữ lock/connection của invocation và không được nuốt hoặc sửa lỗi nghiệp vụ ngoài ý muốn.
+1. **Advice at invocation:** capture timestamps and minimal metadata, identify the operation, call `proceed()` exactly once, handle synchronous errors, and release all short-lived scopes before returning.
+2. **Task owner:** when the processing code actually executes, acquire needed resources and close them in the task's own `finally`/try-with-resources; pass across the boundary only necessary data with an independent lifecycle.
+3. **Completion observer:** if the return type exposes a completion signal, register a lightweight callback to update outcome and duration. The callback must not hold invocation locks/connections and must not swallow or alter business errors unintentionally.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~text
 Caller / advice            Executor / task                  Completion observer
@@ -102,13 +102,13 @@ return stage                 start task
                              finish stage ----------------> record outcome/duration
 ~~~
 
-Ở đây lời gọi ngắn có thể đã kết thúc trước khi task bắt đầu. Nếu task không thể chạy hoặc bị từ chối lên lịch, đường báo lỗi của thao tác submit/proceed cần được xử lý riêng.
+Here the short call may already have finished before the task starts. If the task cannot run or is rejected from scheduling, the error path of the submit/`proceed` operation must be handled separately.
 
-## 6. Ví dụ Java 17 chạy được: around-style wrapper quan sát CompletionStage
+## 6. Runnable Java 17 Example: Around-Style Wrapper Observing CompletionStage
 
-Ví dụ sau mô phỏng trách nhiệm của around advice bằng một hàm Java thuần để có thể biên dịch và thử nghiệm trực tiếp, không phụ thuộc vào một thư viện weaving cụ thể. Nó minh họa đúng thời điểm đóng tài nguyên của task và đúng thời điểm quan sát completion.
+The following example simulates the responsibilities of around advice with a plain Java function so it can be compiled and tested directly without depending on a specific weaving library. It demonstrates closing the task resource at the right time and observing completion at the right time.
 
-Tạo tệp **AsyncBoundaryDemo.java**:
+Create **`AsyncBoundaryDemo.java`**:
 
 ~~~java
 import java.util.Objects;
@@ -144,7 +144,7 @@ public final class AsyncBoundaryDemo {
         final CompletionStage<T> original;
 
         try {
-            // Tương đương proceed(): lời gọi này chỉ trả về handle.
+            // Equivalent to proceed(): this call only returns a handle.
             original = Objects.requireNonNull(proceed.get(), "stage");
         } catch (RuntimeException | Error failure) {
             System.out.println("SYNC_FAILURE");
@@ -153,10 +153,10 @@ public final class AsyncBoundaryDemo {
 
         System.out.println("METHOD_RETURNED");
 
-        // Đo kết quả của stage, không kéo TaskResource ra khỏi task.
+        // Measure stage result without pulling TaskResource outside the task.
         return original.whenComplete((value, failure) -> {
             long elapsedNanos = System.nanoTime() - startedNanos;
-            // Trong hệ thống thật, đưa elapsedNanos vào metric.
+            // In a real system, record elapsedNanos into metrics.
             if (failure == null) {
                 System.out.println("ASYNC_SUCCESS");
             } else {
@@ -182,8 +182,8 @@ public final class AsyncBoundaryDemo {
             CompletionStage<String> result = observeAround(
                     () -> CompletableFuture.supplyAsync(() -> {
                         await(mayStart);
-                        // Resource thuộc task: mở khi chạy, đóng trước
-                        // khi supplier hoàn thành, kể cả khi process() lỗi.
+                        // Task-owned resource: opened when running, closed before
+                        // the supplier finishes, even if process() throws.
                         try (TaskResource resource = new TaskResource()) {
                             return resource.process();
                         }
@@ -192,7 +192,7 @@ public final class AsyncBoundaryDemo {
             System.out.println("CALLER_CONTINUES");
             mayStart.countDown();
 
-            // join() chỉ để chương trình demo đợi và in kết quả.
+            // join() is only for the demo program to wait and print the result.
             System.out.println(
                     "RESULT=" + result.toCompletableFuture().join());
         } finally {
@@ -203,14 +203,14 @@ public final class AsyncBoundaryDemo {
 }
 ~~~
 
-Biên dịch và chạy trong thư mục chứa tệp:
+Compile and run in the directory containing the file:
 
 ~~~bash
 javac AsyncBoundaryDemo.java
 java AsyncBoundaryDemo
 ~~~
 
-Đầu ra xác định bởi CountDownLatch và chuỗi hoàn tất:
+Output deterministic due to `CountDownLatch` and completion chaining:
 
 ~~~text
 METHOD_RETURNED
@@ -221,21 +221,21 @@ ASYNC_SUCCESS
 RESULT=done
 ~~~
 
-**Giải thích:** mayStart khiến công việc chưa thể mở TaskResource khi đoạn gọi ngắn vẫn đang chạy; sau khi người gọi tiếp tục, resource mới được tạo bên trong supplier. Try-with-resources đóng resource trước khi stage của supplier hoàn tất. Callback whenComplete quan sát kết quả của stage; nó không giữ resource nào. Không nên đặt join()/get() vào around advice ở luồng request vì như vậy vô tình biến API bất đồng bộ thành chờ đồng bộ.
+**Explanation:** `mayStart` prevents the work from opening `TaskResource` while the short call is still running; after the caller continues, the resource is created inside the supplier. Try-with-resources closes the resource before the supplier's stage completes. The `whenComplete` callback observes the stage outcome; it holds no resource. You must not place `join()`/`get()` into around advice on a request thread because doing so accidentally turns an asynchronous API into a synchronous wait.
 
-Lưu ý khi vận dụng mẫu này:
+Notes when applying this pattern:
 
-- whenComplete() tạo **một stage phụ thuộc mới**. Nếu callback quan sát tự ném lỗi, stage trả về có thể bị ảnh hưởng (đặc biệt khi upstream thành công). Vì vậy callback phải nhẹ, an toàn, không ném exception ra ngoài; nếu yêu cầu giữ nguyên identity/semantics của stage gốc, cần lựa chọn kỹ cách đăng ký side effect rồi trả chính stage gốc.
-- Nếu upstream đã thất bại, callback nhận Throwable biểu diễn failure; tùy đường đi có thể có CompletionException bọc nguyên nhân. Logging có thể unwrap để phân loại nhưng không được vô tình nuốt lỗi.
-- Callback không nhất thiết chạy trên luồng của người gọi và có thể chạy ngay lúc đăng ký nếu stage đã hoàn tất. Không dựa vào ThreadLocal hiện tại; callback chậm có thể làm chậm luồng hoàn tất.
-- Stage phụ thuộc trả về bởi whenComplete không tự động truyền hủy ngược đến tác vụ gốc. Chính sách cancellation cần được định nghĩa tại nơi sở hữu công việc.
+- `whenComplete()` creates **a new dependent stage**. If the observation callback itself throws an error, the returned stage can be affected (especially when upstream succeeded). Therefore, the callback must be lightweight, safe, and never throw exceptions outward; if preserving the exact identity/semantics of the original stage is required, carefully choose how to register the side effect and return the original stage itself.
+- If upstream failed, the callback receives a `Throwable` representing the failure; depending on the path, a `CompletionException` may wrap the cause. Logging may unwrap to classify, but must not accidentally swallow the error.
+- The callback does not necessarily run on the caller's thread and may run immediately upon registration if the stage is already completed. Do not rely on the current `ThreadLocal`; a slow callback can stall the completing thread.
+- The dependent stage returned by `whenComplete` does not automatically propagate cancellation backward to the original task. Cancellation policy must be defined where the work is owned.
 
-## 7. Tách quan sát kết quả khỏi sở hữu tài nguyên
+## 7. Separating Result Observation from Resource Ownership
 
-**Quan sát** và **sở hữu** là hai trách nhiệm khác nhau. Aspect quan sát completion để ghi metric không đồng nghĩa Aspect phải mở/đóng file, transaction hay network connection của task. Đặt cleanup ở đơn vị sở hữu tài nguyên sẽ giúp xử lý đầy đủ các đường thoát:
+**Observation** and **ownership** are two distinct responsibilities. An aspect observing completion to record metrics does not mean the aspect should open/close the task's files, transactions, or network connections. Placing cleanup on the unit that owns the resource ensures all exit paths are covered:
 
 ~~~java
-// Đoạn minh họa đặt BÊN TRONG chính thân task.
+// Illustrative snippet placed INSIDE the task body itself.
 try (InputStream input = openInput()) {
     process(input);
 } finally {
@@ -243,9 +243,9 @@ try (InputStream input = openInput()) {
 }
 ~~~
 
-Đoạn trên chỉ là mảnh mã, cần định nghĩa openInput(), process() và releaseTaskPermit() trong ứng dụng. Nếu releaseTaskPermit() có thể được gọi mà permit chưa được cấp, cần theo dõi quyền sở hữu bằng trạng thái cục bộ; finally không tự sửa lỗi cấp phát thất bại một phần.
+The snippet above is only a fragment, requiring `openInput()`, `process()`, and `releaseTaskPermit()` to be defined by the application. If `releaseTaskPermit()` could be called when the permit was never acquired, track ownership with local state; `finally` does not automatically fix partial allocation failures.
 
-Với một scope theo thread:
+For a thread-scoped context:
 
 ~~~text
 invoke thread:
@@ -259,105 +259,105 @@ worker thread:
     finally: detach worker context
 ~~~
 
-Không truyền trực tiếp một scope đang mở để thread khác đóng hộ. Với tác vụ chạy lại hoặc chia nhánh, mỗi nhánh cần ngữ cảnh/scope tương ứng, tránh cùng đóng một đối tượng nhiều lần trừ khi hợp đồng API công khai cho phép.
+Do not directly pass an open scope for another thread to close on your behalf. For retried or forked tasks, each branch needs its own context/scope, avoiding closing the same object multiple times unless the public API contract permits it.
 
-## 8. Lựa chọn điểm hoàn tất theo kiểu API
+## 8. Choosing Completion Points by API Type
 
-| Kiểu API | Mốc kết thúc invocation | Cách quan sát kết quả dài hạn | Rủi ro cần xử lý |
+| API Type | Invocation end milestone | How to observe long-lived outcome | Risks to handle |
 | --- | --- | --- | --- |
-| CompletionStage / CompletableFuture | Khi trả về stage | whenComplete hoặc completion hook tương đương | Lỗi callback, dependent stage, cancellation và timeout |
-| Future thông thường | Khi trả về Future | Chủ sở hữu task/executor báo kết quả; có thể dùng adapter có quản lý phù hợp | Không có callback completion chuẩn; không chặn advice bằng get() |
-| Publisher/lazy stream | Khi trả về đối tượng mô tả stream | Tín hiệu subscribe/onNext/onError/onComplete/cancel tại lifecycle subscription | Có thể chưa chạy cho đến lúc subscribe; nhiều subscription và hủy |
-| void submit / fire-and-forget | Sau khi gửi việc | Job ID, event, task wrapper hoặc hệ thống theo dõi riêng | Không có handle để advice suy ra trạng thái cuối |
-| Callback-based API | Sau khi đăng ký callback | Wrapper trên callback kết quả, tuân hợp đồng callback | Callback nhiều lần, gọi đồng bộ hay bất đồng bộ, thay đổi thứ tự |
-| Chuỗi task phân nhánh | Sau khi gửi nhánh ban đầu | Quan sát stage tổng hợp/join chính thức của nghiệp vụ | Hoàn thành một nhánh không phải toàn bộ workflow hoàn thành |
+| `CompletionStage` / `CompletableFuture` | When the stage is returned | `whenComplete` or equivalent completion hook | Callback errors, dependent stage, cancellation, and timeouts |
+| Plain `Future` | When the `Future` is returned | Task/executor owner reports result; a properly managed adapter can be used | No standard completion callback; do not block advice with `get()` |
+| Publisher/lazy stream | When the stream descriptor is returned | `subscribe`/`onNext`/`onError`/`onComplete`/`cancel` signals in subscription lifecycle | May not run until subscribed; multiple subscriptions and cancellations |
+| `void submit` / fire-and-forget | After submitting work | Job ID, event, task wrapper, or dedicated tracking system | No handle for advice to infer final state |
+| Callback-based API | After registering callback | Wrapper on result callback, obeying callback contract | Multiple callbacks, sync vs. async invocation, altered ordering |
+| Branched task chains | After submitting initial branch | Observe the official business aggregation/join stage | One branch finishing is not the entire workflow finishing |
 
-Với Publisher, **không tự subscribe chỉ để đo**: hành động đó có thể kích hoạt công việc thêm một lần. Công cụ AOP phải hiểu tín hiệu kết thúc hoặc hủy của từng subscription. Với Future đơn giản, cố gọi get() trong advice vừa blocking vừa có thể gây deadlock nếu đang chiếm tài nguyên mà worker cần.
+With `Publisher`, **never subscribe on your own just to measure**: doing so can trigger the work an extra time. AOP tooling must understand the terminal or cancellation signals of each subscription. With plain `Future`, calling `get()` inside advice both blocks and risks deadlock if it holds a resource that the worker needs.
 
-## 9. Các lỗi đồng bộ và bất đồng bộ phải có đường xử lý riêng
+## 9. Synchronous and Asynchronous Errors Must Have Separate Handling Paths
 
-Một around advice có thể gặp ít nhất các tình huống sau:
+An around advice can encounter at least the following scenarios:
 
-- **proceed() ném trực tiếp:** hoàn trả/lan truyền lỗi đồng bộ và đóng scope invocation ngay tại đó. Không có stage hợp lệ để đăng ký observer.
-- **proceed() trả stage đã thất bại:** bản thân lời gọi đã trả bình thường; observer completion nhìn thấy lỗi. Không được coi là thành công chỉ vì after-returning đã chạy.
-- **Task thất bại sau khi return:** task đóng resource của mình trong finally; completion observer ghi nhận failure; lỗi nghiệp vụ phải tiếp tục tới người dùng stage theo hợp đồng API.
-- **Task không được executor nhận:** việc submit có thể ném RejectedExecutionException ngay trong proceed(), tức lỗi đồng bộ; không tạo ra một workflow tưởng tượng chưa được lên lịch.
-- **Task bị hủy/timeout:** biết chính xác tín hiệu nào hoàn tất handle và tín hiệu nào xác nhận mã nền thật sự dừng. Cơ chế hoàn tất exceptionally hoặc timeout trên CompletableFuture không bảo đảm code đang chạy bị ngắt hay đã cleanup.
-- **Observer tự lỗi:** bảo vệ đường ghi metric/logging, tránh observer biến một tác vụ thành công thành thất bại giả hoặc che dấu nguyên nhân gốc.
+- **`proceed()` throws directly:** return/propagate the synchronous error and close the invocation scope right there. There is no valid stage on which to register an observer.
+- **`proceed()` returns an already-failed stage:** the call itself returned normally; the completion observer sees the error. Do not treat it as a success merely because after-returning ran.
+- **Task fails after return:** the task closes its own resources in `finally`; the completion observer records failure; the business error must continue to the stage's consumer per the API contract.
+- **Task rejected by executor:** submission can throw `RejectedExecutionException` right inside `proceed()`, which is a synchronous error; do not fabricate a mythical workflow that was never scheduled.
+- **Task cancelled/timed out:** know exactly which signal completes the handle and which confirms the background code actually stopped. Exceptional completion or timeout on a `CompletableFuture` does not guarantee running code was interrupted or cleaned up.
+- **Observer itself fails:** guard the metric/logging recording path to avoid turning a successful task into a spurious failure or masking the root cause.
 
-Thường nên ghi riêng các trường trạng thái **INVOCATION_RETURNED**, **SCHEDULED/REJECTED**, **TASK_STARTED**, **COMPLETED/FAILED/CANCELLED**, và **RESOURCE_RELEASED** khi chúng thực sự có ý nghĩa trong kiến trúc. Không ghi trạng thái không thể chứng minh.
+It is often helpful to record distinct state fields such as **INVOCATION_RETURNED**, **SCHEDULED/REJECTED**, **TASK_STARTED**, **COMPLETED/FAILED/CANCELLED**, and **RESOURCE_RELEASED** when they carry real architectural meaning. Do not emit unprovable states.
 
-## 10. Timeout, cancellation và cleanup: ba sự kiện không đồng nhất
+## 10. Timeout, Cancellation, and Cleanup: Three Non-Identical Events
 
-Giả sử một job xử lý I/O kéo dài. Người dùng timeout sau 2 giây, nhưng task nền cần thêm thời gian để ngừng hoặc không hỗ trợ ngắt.
+Suppose a job performs long-running I/O. The caller times out after 2 seconds, while the background task needs more time to stop or does not support interruption.
 
-- **Timeout của người chờ** nghĩa là không chờ thêm kết quả; nó không chứng minh I/O đã kết thúc.
-- **Cancel của handle** có thể chỉ chuyển trạng thái của đại diện kết quả. Việc có gửi tín hiệu ngắt và có ngừng thực tế hay không tùy API/implementation.
-- **Cleanup của tài nguyên thực** phải chạy tại owner/task khi mã xử lý rời phạm vi sử dụng tài nguyên.
+- **Waiter timeout** means stopping waiting for the result; it does not prove I/O has finished.
+- **Handle cancellation** may only transition the state of the result proxy. Whether an interrupt signal is sent and whether execution actually stops depends on the API/implementation.
+- **Actual resource cleanup** must run in the owner/task when processing code leaves the scope using the resource.
 
-Vì vậy không được gắn việc đóng một connection còn đang được task sử dụng vào callback timeout ở bên ngoài mà không có giao thức dừng an toàn. Nên thiết kế cooperative cancellation: task kiểm tra tín hiệu hủy, đặt timeout ở thao tác I/O thích hợp, giải phóng trong finally, rồi phát tín hiệu kết thúc thực sự. Nếu có close sớm để buộc thao tác nền dừng, đó phải là hành vi được API tài nguyên cho phép và được đồng bộ hóa.
+Therefore, do not attach closing a connection still actively used by a task to an external timeout callback without a safe stopping protocol. Design cooperative cancellation: the task checks the cancel signal, sets timeouts on appropriate I/O operations, releases resources in `finally`, and then emits the real termination signal. If early close is used to force a background operation to stop, that must be allowed by the resource's API and properly synchronized.
 
-Đặc biệt, completion của một dependent stage không nhất thiết đồng nhất với lifecycle của original task; phải đo đúng cấp độ mình đang báo cáo.
+In particular, completion of a dependent stage is not necessarily identical to the lifecycle of the original task; measure at the exact level you are reporting.
 
-## 11. Context propagation qua ranh giới
+## 11. Context Propagation Across Boundaries
 
-Một Aspect thường chụp correlation ID hoặc thông tin trace ở điểm vào phương thức. Khi chuyển việc qua executor, chỉ nên chuyển **snapshot dữ liệu bất biến, tối thiểu và được phép sử dụng**. Ở worker, tạo scope mới và đóng nó tại chính worker.
+An Aspect commonly captures a correlation ID or trace information at method entry. When handing off work via an executor, transfer only **a minimal, permitted, immutable data snapshot**. On the worker, create a new scope and close it on the worker itself.
 
-**Không nên:**
+**Do not:**
 
-- Dựa vào ThreadLocal tự được truyền từ caller sang pool thread.
-- Mang đối tượng mutable request/session hoặc một transaction đang mở của caller vào background task.
-- Giữ một active tracing scope thuộc thread caller và đóng tại completion callback chạy ở thread khác.
-- Lưu dữ liệu nhạy cảm trong nhãn metric có cardinality lớn hoặc thông tin không cần thiết.
+- Rely on `ThreadLocal` propagating automatically from caller to pool thread.
+- Pass mutable request/session objects or an open caller transaction into a background task.
+- Hold an active tracing scope belonging to the caller thread and close it in a completion callback running on another thread.
+- Store sensitive data in high-cardinality metric labels or unnecessary attributes.
 
-**Nên:**
+**Do:**
 
-- Chụp trace ID/correlation ID, deadline và thông tin cần thiết theo dạng rõ ràng.
-- Phân biệt span của việc submit và span của task nếu hai vòng đời khác nhau; biểu diễn quan hệ cha/con hoặc liên kết theo hệ thống tracing.
-- Tái gắn rồi tháo ngữ cảnh bên worker trong try/finally, ngay cả khi executor tái sử dụng thread.
-- Truyền deadline như một giá trị; để task tự quản lý timeout và cleanup của nó.
+- Capture trace ID/correlation ID, deadline, and necessary data in explicit form.
+- Separate the submission span from the task span if the two lifecycles differ; represent parent/child or link relationships according to your tracing system.
+- Reattach and detach context on the worker in `try/finally`, even when the executor reuses threads.
+- Pass the deadline as a value; let the task manage its own timeout and cleanup.
 
-## 12. Thiết kế pointcut và advice ở mức nâng cao
+## 12. Advanced Pointcut and Advice Design
 
-Để áp dụng nguyên tắc một cách nhất quán, cần xác định:
+To apply these principles consistently, establish:
 
-**Phạm vi pointcut.** Chọn đúng các method công khai có hợp đồng async hoặc các điểm submit/execute cần quan sát. Không quét tràn lan mọi phương thức trả về CompletionStage: chúng có thể là wrapper, helper hoặc internal callback, dẫn đến đo trùng và khiến observer kích hoạt lại chính advice.
+**Pointcut scope.** Select the right public methods with async contracts or submit/execute points requiring observation. Do not indiscriminately scan every method returning `CompletionStage`: they could be wrappers, helpers, or internal callbacks, causing duplicate measurements and causing the observer to re-trigger the advice itself.
 
-**Loại giá trị trả về.** Không ép kiểu ngầm mọi kết quả sang CompletionStage. Nếu API có thể trả null, hãy có chính sách rõ ràng (xem null là vi phạm hợp đồng hay xử lý như trả về bình thường). Nếu phương thức trả void hoặc Future đơn giản, chọn kỹ thuật hook thích hợp từ bảng ở trên.
+**Return value types.** Do not implicitly cast every result to `CompletionStage`. If the API can return `null`, have a clear policy (treat `null` as a contract violation or handle as a normal return). If a method returns `void` or a plain `Future`, select the appropriate hook technique from the table above.
 
-**Chỉ gọi proceed() một lần.** Gọi hai lần có thể submit hai task hoặc gây side effect lặp. Nếu advice chủ ý hỗ trợ retry, đó là chính sách nghiệp vụ riêng, cần bảo đảm idempotency và sở hữu resource cho từng attempt.
+**Call `proceed()` only once.** Calling it twice can submit two tasks or cause duplicate side effects. If the advice intentionally supports retry, that is a separate business policy requiring idempotency and per-attempt resource ownership.
 
-**Tính đúng đắn khi nested advice.** Nếu nhiều Aspect cùng gắn callback, định nghĩa rõ thứ tự và mốc thời gian đo; tránh đóng cùng resource hai lần, đếm success lặp hoặc coi hoàn tất của wrapper stage là hoàn tất của task gốc.
+**Correctness under nested advice.** If multiple Aspects attach callbacks, clearly define ordering and timing milestones; avoid closing the same resource twice, double-counting successes, or mistaking a wrapper stage's completion for the original task's completion.
 
-**Reentrancy và recursion.** Metric logger hoặc callback có thể gọi phương thức cũng khớp pointcut; cần loại trừ các điểm nội bộ hoặc dùng guard có cleanup chắc chắn. Cẩn thận với guard ThreadLocal khi callback chạy ở thread khác.
+**Reentrancy and recursion.** Metric loggers or callbacks may invoke methods that also match the pointcut; exclude internal calls or use a guard with guaranteed cleanup. Be careful with `ThreadLocal` guards when callbacks run on another thread.
 
-**Chi phí thực thi.** Mỗi callback tạo thêm allocation và có thể giữ tham chiếu tới object được capture tới khi stage hoàn tất. Không capture toàn bộ request, resource, đối tượng lớn hoặc closure phụ thuộc scope đã đóng. Giới hạn label metric và kích thước log.
+**Execution overhead.** Every callback adds allocations and may retain references to captured objects until the stage completes. Never capture entire requests, resources, large objects, or closures tied to a closed scope. Bound metric labels and log sizes.
 
-**Tách synchronous duration và end-to-end duration.** Duration của proceed() là thời gian lời gọi trả về; duration của completion là thời gian đến tín hiệu hoàn tất. Nếu task nằm trong queue, chỉ số end-to-end còn bao gồm thời gian chờ; cần thêm dấu mốc task start nếu muốn đo thời gian xử lý thuần.
+**Separate synchronous duration from end-to-end duration.** Duration of `proceed()` is method return time; duration of completion is time until the completion signal. If the task sits in a queue, the end-to-end figure also includes wait time; add a task-start milestone if you want pure processing duration.
 
-## 13. Kịch bản kiểm thử cần có
+## 13. Essential Test Scenarios
 
-Nên kiểm thử với latch/barrier để điều khiển thời điểm, tránh dùng sleep() mong đợi thread scheduler ngẫu nhiên:
+Test with latches/barriers to control timing rather than using `sleep()` and hoping on random thread scheduling:
 
-1. **Trả về trước khi task bắt đầu:** lời gọi thoát và scope invocation đã đóng; task chỉ mở tài nguyên của nó sau khi được phép chạy.
-2. **Hoàn tất thành công:** observer nhìn thấy đúng một success; task resource đã được đóng; không có blocking ở advice.
-3. **Lỗi đồng bộ khi submit:** scope invocation đóng; lỗi được ném tiếp; không tạo callback cho stage không tồn tại.
-4. **Lỗi bất đồng bộ:** completion được ghi failure, exception còn quan sát được ở phía caller, task resource đóng qua finally.
-5. **Cancel và timeout:** kiểm chứng riêng trạng thái handle, task thực dừng và mốc resource closed; không suy diễn một mốc thay cho mốc khác.
-6. **Thread pool tái sử dụng thread:** context của task trước không rò sang task sau; scope attach/detach chạy đúng thread.
-7. **Nested/recursive pointcut:** không đo trùng ngoài chủ ý, không gọi proceed() nhiều lần, không có vòng lặp instrumentation.
-8. **Observer thất bại:** logic metric/logging không phá hỏng kết quả nghiệp vụ theo chính sách đã chọn.
+1. **Return before task starts:** the call exits and the invocation scope is already closed; the task only opens its resources after being permitted to run.
+2. **Successful completion:** observer sees exactly one success; task resource has been closed; no blocking in advice.
+3. **Synchronous error on submit:** invocation scope closes; error propagates; no callback created for a non-existent stage.
+4. **Asynchronous error:** completion is recorded as failure, exception remains observable by the caller, task resource closes via `finally`.
+5. **Cancellation and timeout:** verify handle state, actual task stopping, and resource-closed milestones separately; do not infer one milestone from another.
+6. **Thread pool thread reuse:** previous task's context does not leak to the next task; scope attach/detach runs on the right thread.
+7. **Nested/recursive pointcuts:** no unintended duplicate measurements, no multiple `proceed()` calls, no instrumentation loops.
+8. **Observer failure:** metric/logging logic does not corrupt business results per the chosen policy.
 
-Một assertion đặc biệt có giá trị: tại thời điểm method đã return nhưng task còn bị giữ bởi latch, **số invocation scope đang mở phải bằng 0**, trong khi task resource có thể chưa mở. Sau khi task thực kết thúc, **số task resource còn mở cũng phải bằng 0**.
+One especially valuable assertion: at the moment the method has returned while the task is still held by a latch, **the number of open invocation scopes must be 0**, whereas the task resource may not yet be open. After the real task finishes, **the number of open task resources must also be 0**.
 
-## 14. Checklist áp dụng trong thiết kế thực tế
+## 14. Practical Design Checklist
 
-- Xác định ranh giới invocation, task, completion và context thay vì gộp chúng.
-- Gắn open/close vào đúng owner; sử dụng finally hoặc try-with-resources tại nơi tài nguyên thật sự được sử dụng.
-- Chỉ đưa qua async boundary dữ liệu đủ nhỏ, hợp lệ và độc lập về vòng đời.
-- Quan sát completion qua cơ chế do chính loại API cung cấp; không blocking trong advice.
-- Giữ nguyên hành vi lan truyền lỗi, cancel và semantics của return value.
-- Phân biệt timeout của handle với việc task đã dừng và tài nguyên đã được đóng.
-- Kiểm thử đường thành công, lỗi, timeout, cancel, từ chối submit, callback lỗi và thread reuse.
+- Identify invocation, task, completion, and context boundaries rather than lumping them together.
+- Bind open/close to the true owner; use `finally` or try-with-resources where the resource is actually used.
+- Pass across the async boundary only small, valid data with an independent lifecycle.
+- Observe completion through the mechanism provided by the API type itself; never block inside advice.
+- Preserve error propagation behavior, cancellation, and return value semantics.
+- Distinguish handle timeout from the task having stopped and resources having closed.
+- Test success, error, timeout, cancel, rejected submission, callback error, and thread reuse paths.
 
-**Nguyên tắc nhớ lâu:** lời gọi trả về chỉ cho biết *lời gọi* đã kết thúc. Công việc dài hạn phải tự sở hữu tài nguyên và tự giải phóng đúng lúc; Aspect có thể quan sát mốc hoàn tất mà không buộc tài nguyên ngắn hạn sống theo nó.
+**Enduring principle:** a method returning only tells you that *the call* ended. Long-lived work must own its own resources and release them at the right time; an Aspect can observe the completion milestone without forcing short-lived resources to live along with it.

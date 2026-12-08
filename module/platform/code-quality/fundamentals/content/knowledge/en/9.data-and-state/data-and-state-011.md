@@ -1,128 +1,128 @@
-# Truy nguyên nguồn gốc và biến đổi của dữ liệu
+# Tracing Data Lineage and Transformations
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **truy nguyên dữ liệu (data lineage)** và **nguồn gốc dữ liệu (data provenance)** có vai trò gì đối với tính đúng đắn, độ tin cậy và khả năng bảo trì mã nguồn.
-2. Mô tả hành trình từ **nguồn đầu vào**, qua các bước **kiểm tra, chuẩn hóa, tính toán, kết hợp**, đến **đầu ra và nơi lưu trữ**.
-3. Phân biệt nguồn dữ liệu, phiên bản quy tắc biến đổi, lịch sử thay đổi, log ứng dụng và trace của một yêu cầu.
-4. Thiết kế một đoạn Java có khả năng truy từ kết quả tính toán về dữ liệu nguồn và quy tắc đã áp dụng.
-5. Đặt câu hỏi, viết kiểm thử và lựa chọn metadata phù hợp để tìm được nguyên nhân khi giá trị ở đầu ra bị sai.
+1. Explain what roles **data lineage** and **data provenance** play in correctness, reliability, and maintainability of source code.
+2. Describe the journey from **input sources**, through **validation, normalization, calculation, and combination**, to **outputs and storage**.
+3. Distinguish data sources, transformation rule versions, change history, application logs, and request traces.
+4. Design Java code capable of tracing a computed result back to its source data and applied rules.
+5. Ask diagnostic questions, write tests, and select appropriate metadata to pinpoint root causes when output values are wrong.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Khả năng truy nguyên dữ liệu liên quan trực tiếp đến các thuộc tính ấy: khi một kết quả bất ngờ xuất hiện, người bảo trì cần biết **giá trị đến từ đâu, đã đi qua những bước nào và quy tắc nào khiến nó có hình dạng hiện tại**.
+In the **CODE_QUALITY_FUNDAMENTALS** module, we study the properties determining whether source code is **reliable, understandable, and easy to change**. Data traceability relates directly to those properties: when an unexpected outcome appears, maintainers need to know **where the value came from, which steps it passed through, and which rules gave it its current shape**.
 
-Một chương trình có thể trả về một con số đúng trong vài bài kiểm thử nhưng vẫn khó tin cậy nếu không giải thích được con số đó khi dữ liệu thật thay đổi. Mục tiêu của bài này là xây dựng thói quen thiết kế các đường đi của dữ liệu **có thể hiểu, kiểm chứng và điều tra**.
+A program can return the right number in a few tests and still be hard to trust if it cannot explain that number when real data changes. This lesson aims to build the habit of designing data paths that are **understandable, verifiable, and investigable**.
 
-## 1. Vì sao cần truy nguyên dữ liệu?
+## 1. Why Is Data Traceability Needed?
 
-Giả sử trang quản trị hiển thị **tổng tiền đơn hàng là 480.000 đồng**, nhưng khách hàng khẳng định đã mua hai sản phẩm, mỗi sản phẩm 250.000 đồng. Một câu hỏi đơn giản “Vì sao tổng tiền khác 500.000 đồng?” có thể đòi hỏi kiểm tra nhiều khả năng:
+Suppose an admin dashboard displays **an order total of 480,000 VND**, while the customer insists they bought two items priced at 250,000 VND each. A simple question—"Why does the total differ from 500,000 VND?"—may require checking many possibilities:
 
-- Giá từ màn hình đặt hàng là giá đã giảm hay giá gốc?
-- Số lượng từ client có được đọc và kiểm tra đúng không?
-- Đơn giá đã được đổi từ chuỗi sang kiểu số theo quy ước nào?
-- Hệ thống có áp dụng khuyến mại, thuế hoặc phí vận chuyển không?
-- Dữ liệu được lấy từ bảng giá hiện tại hay bảng giá tại thời điểm đặt hàng?
-- Có chương trình nền nào sửa đơn hàng sau khi tạo không?
-- API lấy kết quả từ bản ghi gốc, bảng tổng hợp hay cache chưa được cập nhật?
+- Was the price on the order screen already discounted or the base price?
+- Was the quantity from the client read and validated properly?
+- By what convention was the unit price parsed from text to a number?
+- Did the system apply a promotion, tax, or shipping fee?
+- Was data fetched from the current price list or the price list at order time?
+- Did any background job modify the order after creation?
+- Did the API pull the result from the primary record, an aggregation table, or a stale cache?
 
-Nếu chỉ nhìn một phương thức **calculateTotal()**, ta không chắc trả lời được. Cần nhìn **đường đi của dữ liệu** xuyên qua những bước tạo, chuyển đổi, lưu trữ và sử dụng.
+Looking solely at a **calculateTotal()** method cannot answer with certainty. You must examine **the data's journey** across creation, transformation, storage, and consumption.
 
 ~~~mermaid
 flowchart LR
-    A[Nguồn đơn hàng] --> B[Kiểm tra đầu vào]
-    B --> C[Chuẩn hóa dữ liệu]
-    C --> D[Tra cứu bảng giá]
-    D --> E[Áp dụng quy tắc tính tiền]
-    E --> F[Lưu kết quả]
-    F --> G[API báo cáo]
-    G --> H[Giao diện người dùng]
+    A[Order source] --> B[Input validation]
+    B --> C[Data normalization]
+    C --> D[Price list lookup]
+    D --> E[Apply pricing rules]
+    E --> F[Persist result]
+    F --> G[Reporting API]
+    G --> H[User interface]
 ~~~
 
-Mỗi mũi tên là một giả định cần kiểm chứng: **dữ liệu nào được truyền đi, thuộc phiên bản nào, có thể bị đổi nghĩa hay mất thông tin ở đâu**. Khi hệ thống có nhiều lớp hoặc dịch vụ, những giả định ngầm thường là nguồn lỗi khó phát hiện.
+Every arrow is an assumption requiring verification: **which data is passed along, which version it belongs to, and where meaning might change or information be lost**. When systems span multiple layers or services, implicit assumptions are frequent sources of hard-to-spot bugs.
 
-### Truy nguyên dữ liệu giúp được gì?
+### What Does Data Traceability Help With?
 
-| Nhu cầu | Câu hỏi cần trả lời | Lợi ích đối với mã nguồn |
+| Need | Question to answer | Benefit to codebase |
 | --- | --- | --- |
-| Điều tra lỗi | Giá trị sai được tạo ra ở bước nào? | Thu hẹp phạm vi debug, tránh sửa mò |
-| Đánh giá thay đổi | Quy tắc mới sẽ ảnh hưởng những đầu ra nào? | Dự đoán tác động và chọn test hồi quy |
-| Kiểm tra nghiệp vụ | Kết quả có dùng đúng dữ liệu và phiên bản chính sách? | Tăng tính đúng đắn và khả năng giải thích |
-| Phát hiện dữ liệu bất thường | Giá trị nào thiếu, trùng, đổi đơn vị hoặc sai định dạng? | Phát hiện sai lệch sớm ở ranh giới |
-| Vận hành và hỗ trợ | Kết quả nào liên quan đến sự kiện nguồn hoặc lần xử lý nào? | Rút ngắn thời gian xác định nguyên nhân |
-| Kiểm toán hoặc đối soát | Có bằng chứng về nguồn và cách tạo kết quả không? | Hỗ trợ truy vết theo yêu cầu nghiệp vụ và chính sách dữ liệu |
+| Bug investigation | At which step was the bad value produced? | Narrows debugging scope; avoids guesswork fixes |
+| Impact analysis | Which outputs will a new rule affect? | Predicts impact and guides regression test selection |
+| Business verification | Did the result use the right data and policy version? | Improves correctness and explainability |
+| Anomaly detection | Which values are missing, duplicated, unit-shifted, or malformed? | Catches discrepancies early at boundaries |
+| Operations and support | Which output ties to which source event or run? | Shortens root-cause identification time |
+| Auditing or reconciliation | Is there evidence of source and calculation method? | Supports tracing per business rules and data policies |
 
-**Truy nguyên không tự bảo đảm dữ liệu đúng.** Nếu dữ liệu nguồn đã sai hoặc quy tắc nghiệp vụ được mô tả sai, một chuỗi xử lý được ghi nhận đầy đủ vẫn có thể tạo kết quả sai. Điểm mạnh của truy nguyên là làm cho lỗi **có thể giải thích và kiểm tra**.
+**Traceability does not guarantee data is right.** If source data is already wrong or business rules were specified inaccurately, a fully logged pipeline still produces wrong answers. Traceability's strength is making bugs **explainable and verifiable**.
 
-## 2. Phân biệt các khái niệm gần nhau
+## 2. Distinguishing Related Concepts
 
-### 2.1. Data lineage: đường đi và các phép biến đổi
+### 2.1. Data Lineage: Paths and Transformations
 
-**Data lineage** là thông tin cho biết một dữ liệu đầu ra được tạo nên từ những nguồn nào, đã đi qua những hệ thống hay bước biến đổi nào và phụ thuộc vào những quy tắc nào.
+**Data lineage** is information showing which sources produced an output, which systems or transformation steps it passed through, and which rules it depends on.
 
-Ví dụ: cột **total_amount** ở báo cáo doanh thu được tạo từ **order_items.unit_price**, **order_items.quantity**, bảng chiết khấu tại thời điểm giao dịch và quy tắc tổng hợp theo ngày. Đây là quan hệ **nguồn → biến đổi → đích**.
+For example: the **total_amount** column in a revenue report derives from **order_items.unit_price**, **order_items.quantity**, the discount table at transaction time, and daily aggregation rules. This is a **source → transformation → target** relationship.
 
-Có nhiều mức chi tiết:
+There are multiple levels of granularity:
 
-- **Mức hệ thống:** thông tin đi từ dịch vụ đơn hàng sang kho dữ liệu và báo cáo.
-- **Mức bảng hoặc tập dữ liệu:** báo cáo doanh thu phụ thuộc vào những bảng hoặc topic nào.
-- **Mức cột:** cột tổng tiền đến từ đơn giá, số lượng và các điều chỉnh nào.
-- **Mức bản ghi hoặc giá trị:** kết quả cụ thể của đơn hàng **O-123** được tính từ những dòng hàng nào.
+- **System level:** data flows from the order service to the data warehouse and reports.
+- **Table or dataset level:** which tables or topics the revenue report depends on.
+- **Column level:** which unit prices, quantities, and adjustments feed the total column.
+- **Record or value level:** which exact order lines produced the result for order **O-123**.
 
-Không phải hệ thống nào cũng cần mức chi tiết cao nhất. Càng chi tiết, chi phí ghi nhận, lưu trữ và bảo vệ thông tin càng lớn.
+Not every system needs the finest granularity. Greater detail increases the cost of recording, storing, and securing that metadata.
 
-### 2.2. Data provenance: căn cứ về nguồn gốc
+### 2.2. Data Provenance: Evidence of Origin
 
-**Data provenance** nhấn mạnh **nguồn tạo hoặc cung cấp dữ liệu và những bằng chứng liên quan**: sự kiện nguồn, mã bản ghi, nguồn tích hợp, thời điểm tiếp nhận hoặc phiên bản tập dữ liệu.
+**Data provenance** emphasizes **the source that created or supplied the data and supporting evidence**: source event, record ID, integration source, ingestion timestamp, or dataset version.
 
-Ví dụ, một dòng đơn hàng có thể mang thông tin: “đến từ hệ thống POS, bản ghi ngoài số 9821, nhận lúc 10:15 UTC, theo schema v2”. Những metadata này giúp xác định nguồn cần kiểm tra khi kết quả bất thường.
+For example, an order line might carry: "came from POS system, external record #9821, received at 10:15 UTC, schema v2." Such metadata identifies which source to inspect when results look unusual.
 
-Trong thực tế hai thuật ngữ *lineage* và *provenance* có vùng giao nhau và được dùng khác nhau giữa các công cụ. Trong bài này, dùng cách phân biệt thực dụng: **provenance nói nhiều hơn về căn cứ nguồn**, còn **lineage mô tả thêm đường đi và phép biến đổi**.
+In practice, *lineage* and *provenance* overlap and vary across tools. Here we use a practical distinction: **provenance focuses more on origin evidence**, while **lineage describes paths and transformations**.
 
-### 2.3. Audit trail, log và distributed tracing không hoàn toàn giống lineage
+### 2.3. Audit Trails, Logs, and Distributed Tracing Are Not Identical to Lineage
 
-| Khái niệm | Ghi nhận chủ yếu | Ví dụ | Giới hạn |
+| Concept | Primary record | Example | Limitation |
 | --- | --- | --- | --- |
-| **Data lineage** | Phụ thuộc từ nguồn tới kết quả, các bước biến đổi | Cột báo cáo sinh từ hai bảng và công thức nào | Không nhất thiết ghi danh tính người sửa |
-| **Data provenance** | Nguồn và căn cứ xuất xứ | Event ID, nguồn POS, phiên bản dữ liệu | Không tự mô tả đầy đủ mọi phép biến đổi |
-| **Audit trail** | Ai hoặc thành phần nào thực hiện thay đổi, khi nào, trước/sau theo chính sách | Nhân viên cập nhật địa chỉ lúc 14:20 | Có thể không ghi đủ nguồn của giá trị tính toán |
-| **Application log** | Sự kiện vận hành và chẩn đoán | “parse price failed” | Có thể bị thiếu, bị lấy mẫu và không phải sổ cái tin cậy |
-| **Distributed trace** | Chuỗi lời gọi và thời gian giữa các service trong một lần xử lý | Request X đi qua gateway, order và pricing | Không nhất thiết chứa phụ thuộc giá trị hoặc lịch sử dữ liệu lâu dài |
+| **Data lineage** | Dependencies from sources to outputs and transformation steps | Which two tables and formula produced a report column | Does not necessarily record who edited something |
+| **Data provenance** | Origin and source evidence | Event ID, POS source, data version | Does not automatically describe every transformation |
+| **Audit trail** | Who or which component made a change, when, before/after per policy | Staff member updated address at 14:20 | May not record full inputs of computed values |
+| **Application log** | Operational and diagnostic events | "parse price failed" | May be dropped, sampled, and is not a trusted ledger |
+| **Distributed trace** | Call chain and timings across services in one execution | Request X passed through gateway, order, and pricing | Does not necessarily hold value dependencies or long-term data history |
 
-Một **traceId** giúp tìm luồng xử lý; **sourceRecordId** giúp tìm bản ghi gốc; **ruleVersion** giúp hiểu logic đã áp dụng. Kết hợp các mã này có thể rất hữu ích, nhưng chúng có **ý nghĩa khác nhau** và không thay thế cho nhau.
+A **traceId** locates an execution flow; **sourceRecordId** locates the original record; **ruleVersion** explains which logic applied. Combining these identifiers is very helpful, yet they carry **different meanings** and do not replace one another.
 
-## 3. Một hành trình dữ liệu điển hình
+## 3. A Typical Data Journey
 
-Hãy xét một đơn hàng từ hệ thống bên ngoài. Đường đi hợp lý thường gồm:
+Consider an order arriving from an external system. A clean path typically includes:
 
-1. **Tiếp nhận:** đọc payload từ API, hàng đợi hoặc file. Xác định nguồn tích hợp và mã sự kiện/bản ghi theo hợp đồng.
-2. **Kiểm tra:** xác định trường bắt buộc, kiểu dữ liệu, giới hạn miền giá trị, đơn vị, định dạng và quyền của nguồn gửi.
-3. **Chuẩn hóa:** chuyển dữ liệu sang biểu diễn nội bộ có hợp đồng thống nhất, chẳng hạn mã SKU, mã tiền tệ, thời gian và kiểu số.
-4. **Làm giàu:** ghép với dữ liệu tham chiếu như bảng giá, thông tin sản phẩm hoặc chính sách khách hàng.
-5. **Biến đổi nghiệp vụ:** tính tổng, thuế, giảm giá, phí hoặc trạng thái theo phiên bản quy tắc.
-6. **Lưu và phát hành:** ghi dữ liệu, tạo sự kiện hoặc cập nhật bảng tổng hợp mà các thành phần khác sẽ sử dụng.
-7. **Trình bày:** định dạng giá trị cho API, báo cáo, giao diện hoặc hệ thống downstream.
+1. **Ingestion:** read payload from API, queue, or file. Identify integration source and event/record ID per contract.
+2. **Validation:** check required fields, types, domain bounds, units, formats, and sender authorization.
+3. **Normalization:** convert data to a unified internal contract, such as SKU codes, currency codes, timestamps, and numeric types.
+4. **Enrichment:** join with reference data like price lists, product info, or customer policies.
+5. **Business transformation:** calculate totals, taxes, discounts, fees, or state transitions per rule version.
+6. **Storage and publishing:** persist records, emit events, or update summary tables consumed downstream.
+7. **Presentation:** format values for APIs, reports, UIs, or downstream systems.
 
-### Những thông tin nên biết ở từng bước
+### What Should Be Known at Each Step
 
-| Bước | Đầu vào cần biết | Đầu ra nên được xác định | Lỗi thường gặp |
+| Step | Inputs to know | Outputs to establish | Common bugs |
 | --- | --- | --- | --- |
-| Tiếp nhận | Nguồn, ID sự kiện, thời điểm phát/nhận | Bản ghi thô được nhận diện | Nhầm nguồn, xử lý trùng sự kiện |
-| Kiểm tra | Schema, đơn vị, trường bắt buộc | Dữ liệu hợp lệ hoặc lỗi có lý do | Chấp nhận giá âm, định dạng không rõ |
-| Chuẩn hóa | Quy ước mã, ngày giờ, tiền tệ | Mô hình nội bộ nhất quán | Cắt mất ký tự có ý nghĩa; đổi đơn vị sai |
-| Làm giàu | Khóa tra cứu, phiên bản dữ liệu tham chiếu | Kết quả ghép và căn cứ tra cứu | Join sai khóa, tra giá hiện tại thay giá lịch sử |
-| Tính toán | Quy tắc, tham số, phiên bản chính sách | Giá trị kết quả có đơn vị và ý nghĩa rõ | Điều kiện biên, làm tròn, thứ tự phép tính |
-| Lưu trữ | ID nghiệp vụ, trạng thái, quy định đồng thời | Bản ghi tồn tại và có thể tra cứu | Ghi đè, mất lịch sử, retry tạo trùng |
-| Báo cáo | Định nghĩa chỉ số, khoảng thời gian | Giá trị và phạm vi báo cáo | Dùng sai múi giờ hoặc lọc thiếu trạng thái |
+| Ingestion | Source, event ID, emitted/received timestamps | Identified raw record | Wrong source attribution, duplicate event processing |
+| Validation | Schema, units, required fields | Valid data or reasoned error | Accepting negative prices, ambiguous formats |
+| Normalization | Code, date-time, currency conventions | Consistent internal model | Stripping meaningful characters; wrong unit conversion |
+| Enrichment | Lookup keys, reference data version | Joined output and lookup basis | Wrong join key, using current price instead of historical price |
+| Calculation | Rules, parameters, policy version | Output value with clear unit and meaning | Boundary cases, rounding, operation order |
+| Storage | Business ID, status, concurrency rules | Durable, queryable record | Overwrites, lost history, retry duplicates |
+| Reporting | Metric definitions, time windows | Reported value and scope | Wrong time zone or missing status filters |
 
-Điểm quan trọng là mỗi bước nên có **ranh giới ý nghĩa**: người đọc nhận ra bước nào chỉ diễn giải dữ liệu đầu vào và bước nào thực sự thay đổi giá trị theo nghiệp vụ.
+Crucially, each step should have a **semantic boundary**: readers can tell which step merely interprets input data and which step genuinely alters business values.
 
-## 4. Dữ liệu thô, dữ liệu chuẩn hóa và kết quả không phải cùng một thứ
+## 4. Raw Data, Normalized Data, and Outputs Are Not the Same Thing
 
-Một lỗi thiết kế hay gặp là dùng một đối tượng mutable duy nhất xuyên qua nhiều giai đoạn:
+A common design flaw is passing a single mutable object across multiple stages:
 
 ~~~java
-// Minh họa kiểu thiết kế dễ làm mất thông tin.
+// Illustrating a design prone to losing information.
 class OrderLineData {
     String sku;
     String price;
@@ -130,19 +130,19 @@ class OrderLineData {
     String source;
 }
 
-// Bước A: gán sku = trim(sku)
-// Bước B: đổi price sang một chuỗi đã làm tròn
-// Bước C: ghi đè source bằng tên hệ thống hiện tại
+// Step A: assign sku = trim(sku)
+// Step B: replace price with a rounded string
+// Step C: overwrite source with the current system name
 ~~~
 
-Sau các bước trên, rất khó xác định:
+After those steps, it becomes hard to determine:
 
-- **sku** ban đầu có khoảng trắng hoặc chữ thường không?
-- **price** được gửi ở định dạng và đơn vị nào?
-- **source** nói tới bên gửi dữ liệu hay thành phần vừa biến đổi?
-- Sự thay đổi nào là **chuẩn hóa hợp lệ**, sự thay đổi nào là **mất dữ liệu**?
+- Did **sku** originally have whitespace or lowercase letters?
+- What format and unit was **price** sent in?
+- Does **source** refer to the sender or the component that transformed it?
+- Which change was **valid normalization**, and which was **data loss**?
 
-Để tránh trộn các ý nghĩa, có thể dùng những kiểu dữ liệu riêng ở từng giai đoạn:
+To avoid mixing meanings, use distinct data types at different stages:
 
 ~~~text
 RawLine
@@ -151,28 +151,28 @@ RawLine
                                                    └── persist ──> StoredLine
 ~~~
 
-Các kiểu này không nhất thiết phải tồn tại ở mọi hệ thống. Nếu phép biến đổi rất đơn giản, tạo quá nhiều DTO có thể làm mã rườm rà. Nhưng khi dữ liệu có **hợp đồng hoặc đơn vị khác nhau trước và sau biến đổi**, dùng kiểu riêng giúp người đọc tránh nhầm lẫn và giúp test đúng giai đoạn.
+These types do not have to exist in every system. If transformations are trivial, too many DTOs can make code verbose. However, when data has **different contracts or units before and after transformation**, separate types keep readers from getting confused and help test each stage accurately.
 
-### Mẫu hình có ích
+### Useful Patterns
 
-- **Đầu vào không tin cậy:** dữ liệu ngoài hệ thống cần kiểm tra trước khi vào mô hình nghiệp vụ.
-- **Biến đổi thuần:** hàm nhận dữ liệu, tạo kết quả mới, không tự gọi I/O hay âm thầm thay đổi dữ liệu đầu vào.
-- **Đối tượng bất biến:** lưu thông tin giá trị và căn cứ nguồn tại thời điểm tạo, hạn chế bị sửa không chủ đích.
-- **Quy tắc có phiên bản:** biết kết quả được tính theo phiên bản nào khi chính sách thay đổi.
-- **Nơi sở hữu rõ ràng:** tránh cùng một phép chuẩn hóa hoặc tính toán bị triển khai khác nhau ở nhiều nơi.
+- **Untrusted input:** external data must be validated before entering the domain model.
+- **Pure transformations:** functions accept data and produce new results without hidden I/O or silently mutating inputs.
+- **Immutable objects:** preserve value info and source evidence at creation time, limiting accidental mutation.
+- **Versioned rules:** know which policy version produced a result when rules evolve.
+- **Clear ownership:** prevent the same normalization or calculation from being implemented differently in multiple places.
 
-## 5. Ví dụ Java: theo dõi một dòng hàng từ nguồn tới thành tiền
+## 5. Java Example: Tracing an Order Line from Source to Line Total
 
-Giả sử hệ thống nhập dòng hàng từ một nguồn tích hợp đáng tin cậy. Payload bên ngoài chứa:
+Suppose a system ingests order lines from a trusted integration source. The external payload contains:
 
-- Hệ thống nguồn và ID của dòng hàng ở hệ thống đó.
-- Mã sản phẩm có thể có khoảng trắng hoặc chữ thường.
-- Đơn giá dưới dạng chuỗi ký tự, đơn vị **VND**.
-- Số lượng nguyên dương.
+- Source system and that system's line ID.
+- Product SKU that may have whitespace or lowercase letters.
+- Unit price as a text string in **VND**.
+- Positive integer quantity.
 
-Quy tắc minh họa: **SKU không phân biệt chữ hoa/thường, được chuẩn hóa thành chữ hoa; đơn giá VND không có phần lẻ; thành tiền = đơn giá × số lượng**. Các quy tắc này là giả định học tập, phải được xác nhận theo hợp đồng của hệ thống thật. Đặc biệt, không nên tự động chuyển chữ hoa khi mã sản phẩm thực tế có phân biệt hoa/thường.
+Illustrative rules: **SKUs are case-insensitive and normalized to uppercase; VND unit prices have no fractional part; line total = unit price × quantity**. These rules are learning assumptions and must be confirmed against a real system's contract. In particular, never automatically uppercase SKUs if product codes are actually case-sensitive.
 
-### 5.1. Mô hình dữ liệu và hàm biến đổi
+### 5.1. Data Model and Transformation Functions
 
 ~~~java
 import java.math.BigDecimal;
@@ -195,7 +195,7 @@ public final class OrderLineLineage {
         }
     }
 
-    // Giữ nguyên cách bên gửi biểu diễn giá và mã hàng.
+    // Preserves how the sender represented price and item code.
     public record RawLine(
             SourceRef source,
             String rawSku,
@@ -206,7 +206,7 @@ public final class OrderLineLineage {
         }
     }
 
-    // Mô hình nội bộ sau khi đã xác minh và chuẩn hóa.
+    // Internal model after validation and normalization.
     public record NormalizedLine(
             SourceRef source,
             String sku,
@@ -225,7 +225,7 @@ public final class OrderLineLineage {
         }
     }
 
-    // Kết quả có căn cứ nguồn và phiên bản công thức.
+    // Result carrying source evidence and formula version.
     public record PricedLine(
             SourceRef source,
             String sku,
@@ -286,37 +286,37 @@ public final class OrderLineLineage {
 }
 ~~~
 
-Ví dụ sử dụng **record** của Java 17. Dữ liệu **SourceRef** trong ví dụ được giả định do **thành phần tiếp nhận tin cậy** gán sau khi xác minh nguồn tích hợp; không nên coi tên nguồn tự khai báo trong payload không xác thực là bằng chứng xuất xứ đáng tin.
+This example uses Java 17 **records**. **SourceRef** here is assumed to be assigned by a **trusted ingestion component** after authenticating the integration source; never treat a self-reported source name inside an unauthenticated payload as reliable provenance evidence.
 
-Mô hình trên mang một thông tin có ích từ đầu tới cuối: **PricedLine** biết mình bắt nguồn từ dòng nào. Nó cũng biết kết quả áp dụng **LINE_TOTAL_V1**. Người điều tra có thể dùng mã dòng nguồn để tìm payload đã nhận, rồi tái kiểm tra phép chuẩn hóa và tính toán.
+This model carries useful context from start to finish: **PricedLine** knows which line it originated from, and that it applied **LINE_TOTAL_V1**. An investigator can use the source line ID to look up the received payload and re-verify normalization and calculation.
 
-### 5.2. Điều gì đã cải thiện?
+### 5.2. What Improved?
 
-- **Nguồn được mang theo qua phép biến đổi:** không đánh mất tham chiếu khi chuyển từ RawLine sang NormalizedLine và PricedLine.
-- **Mỗi giai đoạn có hợp đồng riêng:** RawLine là dữ liệu bên ngoài; NormalizedLine bảo đảm các bất biến về mã, số lượng và giá; PricedLine bảo đảm giá trị kết quả không âm.
-- **Chuẩn hóa có tên rõ:** người đọc biết mã được cắt khoảng trắng và chuyển chữ hoa tại bước nào.
-- **Quy tắc tính toán có phiên bản:** khi nâng chính sách, có thể phân biệt kết quả lịch sử với kết quả mới.
-- **Hàm dễ kiểm thử:** normalize và calculate không tự đọc database hay gọi mạng.
+- **Provenance travels across transformations:** references are not lost moving from `RawLine` to `NormalizedLine` and `PricedLine`.
+- **Each stage has its own contract:** `RawLine` holds external data; `NormalizedLine` enforces code, quantity, and price invariants; `PricedLine` ensures non-negative output.
+- **Normalization is explicitly named:** readers see at which step codes are trimmed and uppercased.
+- **Calculation rules are versioned:** when upgrading policy, historical results remain distinguishable from new ones.
+- **Functions are easy to test:** `normalize` and `calculate` do not read databases or make network calls.
 
-Cần lưu ý **record không bảo đảm bất biến sâu** nếu bên trong chứa danh sách hoặc đối tượng mutable. Ở ví dụ, các trường được dùng là chuỗi, số, BigDecimal và record khác có các trường bất biến nên phù hợp để minh họa. Với danh sách, bản đồ hoặc đối tượng thay đổi được, cần sao chép phòng vệ hoặc định nghĩa quyền sở hữu dữ liệu.
+Note that **records do not guarantee deep immutability** if they contain mutable lists or objects. Here fields are strings, numbers, `BigDecimal`, and records with immutable fields, making them suitable for illustration. For lists, maps, or mutable objects, apply defensive copying or define data ownership.
 
-### 5.3. Giới hạn của ví dụ
+### 5.3. Limitations of This Example
 
-Đoạn mã chỉ xử lý **một dòng hàng** và **một công thức đơn giản**. Nó chưa giải quyết:
+The code processes only **one order line** and **one simple formula**. It does not yet address:
 
-- Dữ liệu nguồn được lưu bền vững thế nào và trong bao lâu.
-- Hệ thống nhận lại cùng sự kiện nhiều lần có tạo bản ghi trùng không.
-- Một SKU đã chuẩn hóa được ánh xạ tới sản phẩm nội bộ nào.
-- Giá lấy từ nguồn có đúng theo chính sách giá tại thời điểm đặt hàng không.
-- Thuế, khuyến mại, phí vận chuyển, làm tròn và nhiều loại tiền tệ.
-- Các trường hợp nhiều dòng hàng cùng tham gia tạo một kết quả tổng hợp.
-- Quy tắc bảo mật và lưu giữ dữ liệu của nguồn.
+- How source data is persisted and for how long.
+- Whether receiving the same event multiple times creates duplicate records.
+- How a normalized SKU maps to an internal product.
+- Whether the source price matched the pricing policy at order time.
+- Taxes, promotions, shipping fees, rounding, and multiple currencies.
+- Cases where multiple order lines combine into an aggregated result.
+- Security and data-retention rules for source payloads.
 
-Những vấn đề này thuộc bối cảnh nghiệp vụ và hạ tầng; cần được thiết kế khi triển khai thật. **Mang theo source ID và ruleVersion là một điểm khởi đầu**, không tự tạo nên hệ thống truy nguyên hoàn chỉnh.
+These belong to business and infrastructure context and must be designed in real implementations. **Carrying `source` ID and `ruleVersion` is a starting point**, not a complete lineage system by itself.
 
-## 6. Kiểm thử khả năng truy nguyên và biến đổi
+## 6. Testing Traceability and Transformations
 
-Test không chỉ xác nhận số tiền cuối cùng; cần kiểm tra những thuộc tính giúp chứng minh kết quả được tạo đúng cách.
+Tests should verify not just the final amount, but also properties proving the result was constructed properly.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -374,111 +374,111 @@ class OrderLineLineageTest {
 }
 ~~~
 
-Ở ví dụ này, test không chỉ kiểm tra giá trị **100000**, mà còn kiểm tra **nguồn còn được giữ**, **quy tắc có phiên bản**, **dữ liệu đầu vào không bị sửa** và **lỗi được báo rõ**. Đây là các bảo đảm quan trọng khi cần tìm nguyên nhân một kết quả sai.
+In this example, tests check not only **100000**, but also that **the source is preserved**, **the rule is versioned**, **input data is unmodified**, and **errors are surfaced clearly**. These guarantees matter when tracking down the cause of a wrong result.
 
-Một số tình huống nên thêm vào trong hệ thống thật: giá âm, số lượng bằng 0, giá trị quá lớn, mã sản phẩm rỗng, nguồn sự kiện thiếu ID, xử lý sự kiện lặp, phiên bản schema thay đổi, quy tắc mới tạo khác biệt trên dữ liệu lịch sử.
+Additional cases to cover in real systems: negative prices, zero quantity, huge numbers, blank SKUs, missing event source IDs, duplicate event handling, schema version changes, and new rules producing differences on historical data.
 
-**Không nên thay dữ liệu lỗi bằng giá trị mặc định vô hại một cách im lặng.** Ví dụ, bắt lỗi parse giá rồi đặt **price = 0** có thể khiến đơn hàng hợp lệ giả xuất hiện, còn người điều tra không biết dữ liệu gốc đã sai. Nếu nghiệp vụ thật sự có chính sách thay thế mặc định, chính sách đó phải rõ và kết quả cần thể hiện đã áp dụng fallback.
+**Never silently replace bad data with harmless-looking defaults.** For example, catching a price parse failure and setting **price = 0** can let a fake valid order slip through while investigators remain unaware the source data was corrupt. If business rules genuinely specify a default fallback policy, that policy must be explicit and the output should indicate a fallback applied.
 
-## 7. Khi một giá trị đến từ nhiều nguồn
+## 7. When a Value Comes from Multiple Sources
 
-Trong báo cáo và tính toán tổng hợp, một đầu ra thường không ứng với một bản ghi nguồn duy nhất.
+In reports and aggregations, a single output rarely corresponds to one single source record.
 
-Giả sử doanh thu ngày được tính bằng:
+Suppose daily revenue is computed as:
 
 ~~~text
-doanhThuNgay =
-    tổng tiền các đơn PAID trong ngày
-    - tổng tiền các khoản REFUND được tính vào ngày
+dailyRevenue =
+    sum of PAID orders for the day
+    - sum of REFUND amounts attributed to the day
 ~~~
 
-Một giá trị **doanhThuNgay** có thể phụ thuộc vào hàng nghìn đơn và hàng trăm khoản hoàn tiền. Muốn truy nguyên, ít nhất phải xác định:
+A single **dailyRevenue** figure can depend on thousands of orders and hundreds of refunds. To trace it, you must at least define:
 
-1. Định nghĩa chỉ số: lấy trạng thái nào, có bao gồm thuế hay vận chuyển không, dùng ngày giao dịch hay ngày ghi nhận.
-2. Các tập dữ liệu nguồn: bảng đơn hàng, giao dịch hoàn tiền và bảng liên quan.
-3. Điều kiện lọc: trạng thái, khoảng ngày, múi giờ, loại giao dịch.
-4. Phép ghép và tổng hợp: khóa join, cách tránh nhân đôi bản ghi, công thức.
-5. Phiên bản hoặc thời điểm dữ liệu được chụp: báo cáo tính với snapshot nào.
-6. Mốc xử lý: job/run ID, thời gian sinh báo cáo, phiên bản code hoặc quy tắc.
+1. Metric definition: which statuses count, whether tax or shipping is included, transaction date vs. posting date.
+2. Source datasets: orders table, refund transactions, and related tables.
+3. Filter criteria: status, date window, time zone, transaction types.
+4. Joins and aggregations: join keys, how duplicate records are avoided, formula.
+5. Data version or snapshot timestamp: which snapshot the report ran against.
+6. Execution marker: job/run ID, report generation timestamp, code or rule version.
 
-### Một ví dụ lineage ở mức cột
+### Column-Level Lineage Example
 
-| Trường đầu ra | Nguồn | Biến đổi | Thông tin cần lưu hoặc mô tả |
+| Output field | Source | Transformation | Metadata to store or document |
 | --- | --- | --- | --- |
-| **report_date** | Thời điểm giao dịch | Chuyển sang ngày theo múi giờ báo cáo | Múi giờ và định nghĩa ranh giới ngày |
-| **gross_amount** | Đơn hàng đã thanh toán | Lọc trạng thái rồi tổng hợp | Điều kiện lọc, đơn vị tiền và snapshot |
-| **refund_amount** | Bản ghi hoàn tiền | Tổng theo ngày ghi nhận | Quy tắc loại trùng, trạng thái hoàn tiền |
-| **net_amount** | gross_amount và refund_amount | Lấy gross trừ refund | Phiên bản công thức và quy tắc làm tròn |
+| **report_date** | Transaction timestamp | Convert to date in reporting time zone | Time zone and day-boundary definition |
+| **gross_amount** | Paid orders | Filter status then sum | Filter condition, currency unit, and snapshot |
+| **refund_amount** | Refund records | Sum by posting date | Deduplication rule, refund status |
+| **net_amount** | gross_amount and refund_amount | Subtract refund from gross | Formula version and rounding rule |
 
-Nếu thay công thức mà không lưu **phiên bản định nghĩa chỉ số**, hai báo cáo cùng tên được sinh ở hai thời điểm có thể không còn so sánh được. Đó là rủi ro về **ngữ nghĩa dữ liệu**, không chỉ về cách viết code.
+If a formula changes without recording **the metric definition version**, two identically named reports generated at different times may no longer be comparable. That is a **data semantics** risk, not just a coding detail.
 
-### Truy nguyên tập hợp: một tập kết quả có nhiều đóng góp
+### Set-Based Lineage: One Result with Many Contributors
 
-Khi dữ liệu được **join**, **group by** hoặc **aggregate**, việc giữ một **sourceRecordId** duy nhất không đủ. Có thể cần:
+When data is **joined**, **grouped**, or **aggregated**, keeping one **sourceRecordId** is not enough. You may need:
 
-- Tập ID bản ghi đóng góp, hoặc một đường dẫn truy vấn để tìm lại chúng.
-- ID của lần xử lý và phiên bản snapshot.
-- Công thức tổng hợp và cấu hình lọc.
-- Thông tin nguồn của các bảng tham chiếu.
-- Cơ chế truy vấn ngược từ kết quả tới tập bản ghi phù hợp.
+- The set of contributing record IDs, or a query path to reconstruct them.
+- The run ID and snapshot version.
+- Aggregation formulas and filter configurations.
+- Source metadata for reference tables.
+- A way to drill down from an aggregated result to the matching source records.
 
-Không nhất thiết sao chép tất cả ID vào mỗi dòng báo cáo; với dữ liệu lớn, điều đó có thể quá tốn kém. Có thể lưu một **run ID** liên kết tới metadata và tập dữ liệu có phiên bản, rồi tái thực hiện truy vấn khi nguồn lịch sử còn khả dụng.
+You do not always need to copy every ID onto every report row; for large data, that can be too costly. You can store a **run ID** linked to metadata and versioned datasets, then rerun the query when historical sources remain available.
 
-## 8. Phép biến đổi có thể làm mất thông tin
+## 8. Transformations Can Lose Information
 
-Không phải mọi phép biến đổi đều có thể đảo ngược:
+Not every transformation is reversible:
 
-| Phép biến đổi | Dữ liệu có thể mất | Hệ quả khi truy nguyên |
+| Transformation | Data that can be lost | Consequence for tracing |
 | --- | --- | --- |
-| **trim / uppercase** | Khoảng trắng và kiểu chữ ban đầu | Không thể khôi phục chính xác chuỗi gốc từ chuỗi chuẩn hóa |
-| **Làm tròn số tiền** | Phần thập phân trước làm tròn | Muốn giải thích chênh lệch phải biết giá trị trước và quy tắc làm tròn |
-| **Ẩn thông tin nhạy cảm** | Nội dung đầy đủ của dữ liệu | Cần nguồn lưu trữ có kiểm soát nếu nghiệp vụ cho phép truy hồi |
-| **Tổng hợp theo ngày** | Đóng góp của từng bản ghi nếu không giữ quan hệ nguồn | Khó lần ngược lỗi nếu không lưu snapshot hoặc khóa tra cứu |
-| **Lọc bản ghi** | Những dòng bị loại khỏi kết quả | Cần biết tiêu chí và số lượng bản ghi bị loại |
-| **Join** | Ý nghĩa quan hệ và số lần nhân bản bản ghi nếu khóa không duy nhất | Tổng có thể bị phóng đại, cần kiểm tra cardinality |
-| **Ghi đè trạng thái** | Giá trị cũ và thời điểm thay đổi | Không đủ bằng chứng để điều tra lịch sử |
+| **trim / uppercase** | Original whitespace and casing | Cannot reconstruct exact raw string from normalized string |
+| **Rounding money** | Fractional digits before rounding | Explaining differences requires knowing pre-rounded value and rounding rule |
+| **Masking sensitive data** | Full data contents | Requires controlled access to protected source storage if business permits lookup |
+| **Daily aggregation** | Individual record contributions if source links aren't kept | Hard to trace errors backward without snapshots or lookup keys |
+| **Filtering records** | Rows excluded from output | Need to know filter criteria and excluded record counts |
+| **Joins** | Relationship semantics and row multiplication if keys aren't unique | Totals can inflate; must check cardinality |
+| **Overwriting state** | Previous value and change timestamp | Insufficient evidence to investigate history |
 
-Điều này không có nghĩa phải lưu **mọi bản dữ liệu thô mãi mãi**. Quyết định lưu giữ cần cân nhắc nhu cầu kiểm toán, tái tính, chi phí, an toàn và chính sách bảo vệ dữ liệu. Có trường hợp chỉ cần lưu **tham chiếu an toàn**, **hash phù hợp với mục tiêu**, **phiên bản dữ liệu** hoặc **metadata tổng hợp**. Một hash đơn thuần không chứng minh dữ liệu nguồn là đúng hay đáng tin; nó chỉ có thể hỗ trợ đối chiếu tính toàn vẹn trong những điều kiện nhất định.
+This does not mean storing **all raw data forever**. Retention decisions must balance audit needs, recomputation, cost, security, and data protection policies. Sometimes storing only a **safe reference**, a **purpose-appropriate hash**, a **data version**, or **summary metadata** suffices. A hash alone does not prove source data was right or trustworthy; it only verifies integrity under specific conditions.
 
-Với các phép biến đổi mất thông tin, điều quan trọng là **biết sự mất mát đó có chủ đích**, có hợp đồng rõ ràng và không phá khả năng giải thích đã cam kết.
+For lossy transformations, what matters is **knowing the loss is intentional**, having a clear contract, and preserving committed explainability.
 
-## 9. Phiên bản và thời điểm: hai yếu tố dễ gây hiểu nhầm
+## 9. Versions and Timestamps: Two Frequently Confused Factors
 
-Một kết quả được sinh hôm nay không nhất thiết dùng cùng dữ liệu, cùng quy tắc và cùng bối cảnh như kết quả được sinh tháng trước.
+A result generated today does not necessarily use the same data, rules, or context as a result generated last month.
 
-### 9.1. Phiên bản quy tắc
+### 9.1. Rule Versions
 
-Giả sử chính sách khuyến mại trước đây dùng ngưỡng **500.000 đồng**, sau đó đổi thành **700.000 đồng**. Nếu hệ thống chỉ lưu mức chiết khấu cuối cùng mà không có **policyVersion**, người điều tra khó biết chính sách nào đã áp dụng.
+Suppose a promotion policy previously used a threshold of **500,000 VND**, and later changed to **700,000 VND**. If the system stores only the final discount without **policyVersion**, investigators struggle to tell which policy applied.
 
-Những thông tin hữu ích có thể là:
-- **ruleId / policyVersion**: định danh chính sách nghiệp vụ.
-- **schemaVersion**: cấu trúc dữ liệu của sự kiện hoặc bản ghi.
-- **applicationVersion** hoặc build identifier: phiên bản hiện thực đã chạy, khi cần chẩn đoán lỗi code.
-- **referenceDataVersion**: phiên bản bảng giá, tỷ giá hay danh mục sản phẩm.
-- **calculationTime**: thời điểm phép tính được thực hiện.
+Useful metadata includes:
+- **ruleId / policyVersion**: business policy identifier.
+- **schemaVersion**: event or record data structure.
+- **applicationVersion** or build identifier: running implementation version when diagnosing code bugs.
+- **referenceDataVersion**: version of price lists, exchange rates, or product catalogs.
+- **calculationTime**: timestamp when the calculation ran.
 
-Cần phân biệt **phiên bản chính sách** với **phiên bản phần mềm**. Một bản triển khai có thể chứa nhiều chính sách, hoặc một chính sách giữ nguyên trong nhiều bản phát hành.
+Distinguish **policy version** from **software version**. One deployment can host multiple policies, or one policy can stay unchanged across many releases.
 
-### 9.2. Thời điểm sự kiện và thời điểm xử lý
+### 9.2. Event Time and Processing Time
 
-Trong hệ thống nhận sự kiện bất đồng bộ, có ít nhất hai mốc:
+In asynchronous event-driven systems, there are at least two timestamps:
 
-- **Event time:** khi sự kiện được tạo hoặc xảy ra ở nguồn, theo định nghĩa hợp đồng nguồn.
-- **Processing time:** khi hệ thống hiện tại tiếp nhận hoặc xử lý sự kiện.
+- **Event time:** when the event was created or occurred at the source, per source contract.
+- **Processing time:** when the current system received or processed the event.
 
-Ví dụ, một giao dịch xảy ra lúc 23:58 nhưng đến hệ thống lúc 00:03 ngày hôm sau. Báo cáo phân nhóm theo ngày **giao dịch** có thể khác báo cáo phân nhóm theo ngày **tiếp nhận**. Cả hai có thể hợp lệ nếu tên chỉ số nói rõ ý nghĩa; sẽ gây lỗi nếu dùng lẫn mà không nhận ra.
+For example, a transaction occurs at 23:58 yet arrives at 00:03 the next day. A report grouped by **transaction** date will differ from one grouped by **ingestion** date. Both can be valid if metric names state their meaning clearly; mixing them unknowingly causes bugs.
 
-Thời gian nên có đơn vị và múi giờ xác định. Trong Java, **Instant** phù hợp để biểu diễn một mốc thời gian trên trục UTC, còn **LocalDate** có thể dùng cho ngày nghiệp vụ khi đã xác định **ZoneId**. Tránh coi một chuỗi ngày giờ không có múi giờ là một thời điểm tuyệt đối.
+Timestamps should have explicit units and time zones. In Java, **Instant** suits representing a point on the UTC timeline, while **LocalDate** fits business calendar dates once a **ZoneId** is specified. Avoid treating a date-time string without a time zone as an absolute instant.
 
-### 9.3. Dữ liệu “hiện tại” có thể thay đổi
+### 9.3. "Current" Data Can Change
 
-Giả sử tra bảng giá hiện tại để giải thích một đơn hàng cũ. Bảng giá đã đổi, nên việc tính lại hôm nay không tái tạo kết quả đã tính lúc đặt hàng. Muốn **reproducibility** (tái tạo kết quả), có thể cần snapshot giá tại thời điểm giao dịch, phiên bản bảng giá hoặc nguồn dữ liệu lịch sử.
+Suppose you query today's price list to explain an old order. Because the price list changed, recalculating today will not reproduce the result computed at order time. For **reproducibility**, you may need price snapshots at transaction time, price list versions, or historical data sources.
 
-Không nên giả định rằng “có source ID” thì chắc chắn tính lại được. ID chỉ hữu ích khi dữ liệu tương ứng còn tồn tại và được diễn giải theo đúng schema, quy tắc và thời điểm.
+Never assume "having a source ID" guarantees exact recomputation. An ID helps only when the corresponding data still exists and is interpreted with the right schema, rules, and point in time.
 
-## 10. Theo dõi biến đổi qua nhiều dịch vụ
+## 10. Tracing Transformations Across Multiple Services
 
-Trong hệ thống nhiều service, thông tin có thể đi qua các bước:
+In multi-service systems, data may pass through steps like:
 
 ~~~mermaid
 flowchart LR
@@ -490,45 +490,45 @@ flowchart LR
     F --> G[Dashboard]
 ~~~
 
-Vấn đề không chỉ là tìm *service nào* đã được gọi. Ta còn cần biết **mã thực thể nghiệp vụ** nào tương ứng qua các ranh giới.
+The question is not only *which service* was called. We also need to know which **business entity IDs** correspond across boundaries.
 
-Một bộ nhận diện có thể gồm:
+A set of identifiers may include:
 
-| Nhận diện | Vai trò |
+| Identifier | Role |
 | --- | --- |
-| **sourceSystem + sourceRecordId** | Tìm bản ghi bên ngoài đã cung cấp dữ liệu |
-| **eventId** | Xác định sự kiện cụ thể; hỗ trợ kiểm tra xử lý trùng |
-| **orderId** | Xác định thực thể nghiệp vụ trong hệ thống |
-| **traceId / correlationId** | Tìm chuỗi lời gọi hoặc sự kiện vận hành liên quan |
-| **jobRunId** | Xác định một lượt xử lý batch hoặc báo cáo |
-| **ruleVersion** | Biết quy tắc tính toán nào đã áp dụng |
+| **sourceSystem + sourceRecordId** | Locate the external record that supplied the data |
+| **eventId** | Identify a specific event; supports deduplication |
+| **orderId** | Identify the internal business entity |
+| **traceId / correlationId** | Locate the call chain or related operational events |
+| **jobRunId** | Identify a single batch or reporting execution |
+| **ruleVersion** | Identify which calculation rules applied |
 
-Không nên dùng một mã duy nhất cho mọi mục đích. Chẳng hạn, cùng **orderId** có thể được cập nhật nhiều lần, qua nhiều trace và được đưa vào nhiều job báo cáo. Ngược lại, một trace có thể xử lý nhiều bản ghi. Các mối quan hệ cần được mô tả đúng.
+Do not use one single ID for every purpose. For example, the same **orderId** can be updated multiple times across many traces and included in many reporting jobs. Conversely, one trace can process many records. Relationships must be modeled accurately.
 
-### Ràng buộc đáng chú ý
+### Notable Constraints
 
-**Nguồn đáng tin:** nếu client bên ngoài tự gửi **sourceSystem = "ERP"**, chuỗi đó không thể tự chứng minh dữ liệu đến từ ERP. Hệ thống tiếp nhận phải gắn nguồn dựa trên kênh xác thực hoặc hợp đồng tích hợp đáng tin cậy.
+**Trusted source:** if an external client sends **sourceSystem = "ERP"**, that string alone does not prove the data came from ERP. Ingestion must tag the source based on authenticated channels or trusted integration contracts.
 
-**Idempotency:** cùng một sự kiện có thể đến nhiều lần vì retry hoặc cơ chế giao hàng của message broker. Việc ghi lineage đầy đủ không tự ngăn cộng doanh thu hai lần. Cần cơ chế nhận diện/khử trùng và transaction tương ứng với ngữ nghĩa xử lý.
+**Idempotency:** the same event can arrive multiple times due to retries or broker delivery semantics. Recording complete lineage does not prevent double-counting revenue. Deduplication/identification and transactions aligned with processing semantics are required.
 
-**Tính nhất quán giữa dữ liệu và sự kiện:** nếu lưu đơn hàng thành công nhưng phát sự kiện thất bại, downstream có thể không thấy thay đổi. Khi cần cập nhật dữ liệu và phát sự kiện một cách đáng tin cậy, có thể cân nhắc **transactional outbox** hoặc cơ chế phối hợp phù hợp. Chọn theo hệ thống lưu trữ và bảo đảm cần đạt.
+**Data–event consistency:** if saving an order succeeds while publishing the event fails, downstream systems may miss the update. When reliable data updates and event emission are needed together, consider a **transactional outbox** or suitable coordination mechanism, chosen according to storage and guarantee requirements.
 
-**Truy nguyên xuyên hệ thống:** một service có thể đổi khóa, ẩn bớt trường hoặc tổng hợp nhiều bản ghi. Cần tài liệu hoặc metadata ánh xạ; chỉ nối trace ID chưa mô tả được logic giá trị.
+**Cross-system lineage:** a service may remap keys, drop fields, or aggregate multiple records. Mapping documentation or metadata is needed; connecting trace IDs alone does not explain value logic.
 
-## 11. Quan sát mà không làm lộ dữ liệu
+## 11. Observing Without Leaking Data
 
-Nhu cầu debug không đồng nghĩa được ghi toàn bộ payload, token, thông tin cá nhân hoặc dữ liệu thanh toán vào log.
+Debugging needs do not permit logging full payloads, tokens, personal information, or payment details.
 
-Một chiến lược phù hợp có thể gồm:
+A suitable strategy can include:
 
-1. Ghi **mã tương quan**, tên bước, phiên bản quy tắc, loại kết quả, thời gian xử lý và nhóm lỗi.
-2. Chỉ ghi giá trị nghiệp vụ thật sự cần cho chẩn đoán nếu được chính sách dữ liệu cho phép.
-3. Hạn chế việc đưa **định danh duy nhất có cardinality cao** vào nhãn metrics; dùng trace hoặc log có kiểm soát cho truy vết từng yêu cầu.
-4. Giới hạn truy cập và thời gian lưu trữ log/audit theo mức độ nhạy cảm.
-5. Làm sạch hoặc che các trường nhạy cảm và bảo đảm bản ghi gốc, nếu cần giữ, được bảo vệ riêng.
-6. Không trả lại thông tin nội bộ hoặc stack trace có thể tiết lộ dữ liệu trong thông báo lỗi cho client.
+1. Log **correlation IDs**, step names, rule versions, outcome types, processing durations, and error categories.
+2. Log only business values genuinely required for diagnostics when permitted by data policy.
+3. Avoid putting **high-cardinality unique identifiers** into metric labels; use controlled traces or logs for per-request tracing.
+4. Restrict access and retention periods of logs/audits by sensitivity level.
+5. Sanitize or mask sensitive fields and ensure raw source records, if retained, are protected separately.
+6. Never return internal details or stack traces that could leak data in client error responses.
 
-Ví dụ log mức khái niệm:
+Conceptual log example:
 
 ~~~text
 event=order_line_priced
@@ -540,111 +540,111 @@ result=SUCCESS
 traceId=...
 ~~~
 
-Ví dụ không ghi số thẻ, token, địa chỉ hay nội dung payload. Trong hệ thống thật, **orderId** và **sourceRecordId** vẫn có thể là dữ liệu nhạy cảm tùy bối cảnh và phải được bảo vệ tương ứng.
+The example omits card numbers, tokens, addresses, and payload bodies. In real systems, **orderId** and **sourceRecordId** can still be sensitive depending on context and must be protected accordingly.
 
-## 12. Những lỗi thiết kế khiến khó truy nguyên
+## 12. Design Flaws That Make Lineage Difficult
 
-| Dấu hiệu | Vì sao gây khó khăn? | Hướng cải thiện |
+| Symptom | Why does it hurt? | How to improve |
 | --- | --- | --- |
-| Truyền **Map<String, Object>** xuyên nhiều tầng mà không có schema | Không biết trường nào tồn tại và mang ý nghĩa gì | Định nghĩa kiểu hoặc hợp đồng đầu vào/đầu ra rõ |
-| Ghi đè biến nguồn trong quá trình chuẩn hóa | Mất giá trị và định dạng ban đầu | Tách dữ liệu nguồn với dữ liệu đã chuẩn hóa |
-| Bắt lỗi rồi trả 0, rỗng hoặc null mà không có chính sách | Kết quả sai trông giống dữ liệu hợp lệ | Trả lỗi có ngữ nghĩa hoặc kết quả fallback được đánh dấu |
-| Sao chép quy tắc tính toán ở nhiều nơi | Cùng đầu vào có thể tạo đầu ra khác nhau | Xác định nơi sở hữu quy tắc, test hợp đồng |
-| Không lưu phiên bản quy tắc hoặc dữ liệu tham chiếu | Không giải thích được khác biệt giữa các lần chạy | Mang theo metadata phiên bản phù hợp |
-| Mã nguồn được lấy trực tiếp từ trường client tự khai | Không chứng minh được xuất xứ thật | Xác định nguồn dựa trên tích hợp được xác thực |
-| Dùng thời điểm xử lý như thời điểm nghiệp vụ | Tổng hợp hoặc phân loại sai khoảng thời gian | Phân biệt event time, processing time và múi giờ |
-| Join trên khóa không duy nhất rồi tổng hợp | Đếm trùng bản ghi và phóng đại số tiền | Kiểm tra cardinality, khóa và điều kiện join |
-| Chỉ dựa vào log debug có thể bị xóa/lấy mẫu | Không có bằng chứng truy nguyên bền vững | Lưu metadata hoặc dữ liệu kiểm toán theo yêu cầu |
-| Lưu mọi payload vô thời hạn | Tăng rủi ro lộ dữ liệu, chi phí và nghĩa vụ lưu giữ | Thiết kế giữ dữ liệu theo mục tiêu và chính sách |
+| Passing **Map<String, Object>** across many layers without a schema | Unknown which fields exist and what they mean | Define clear input/output types or contracts |
+| Overwriting source variables during normalization | Loses original value and format | Separate source data from normalized data |
+| Catching errors and returning 0, empty, or null without policy | Bad outputs look like valid data | Return semantic errors or explicitly marked fallbacks |
+| Duplicating calculation rules in multiple places | Same input can produce different outputs | Establish rule ownership and test contracts |
+| Not storing rule or reference-data versions | Cannot explain differences across runs | Carry appropriate version metadata |
+| Taking source ID directly from client-declared fields | Cannot prove true origin | Determine source via authenticated integration |
+| Treating processing time as business event time | Aggregates or classifies into wrong time windows | Distinguish event time, processing time, and time zones |
+| Joining on non-unique keys before aggregating | Double-counts records and inflates totals | Verify cardinality, keys, and join predicates |
+| Relying solely on debug logs that may be deleted/sampled | No durable lineage evidence | Persist metadata or audit records as required |
+| Storing all payloads indefinitely | Increases breach risk, storage cost, and retention liability | Design data retention around purpose and policy |
 
-Một mẫu chung của nhiều lỗi là **ý nghĩa của dữ liệu chỉ tồn tại trong đầu người viết code**. Khi quy tắc, đơn vị, khóa và phạm vi thời gian được thể hiện trong kiểu dữ liệu, hợp đồng và test, việc sửa hoặc kiểm tra trở nên đáng tin cậy hơn.
+A recurring pattern behind many flaws is **data meaning existing only in the author's head**. When rules, units, keys, and time scopes are expressed in types, contracts, and tests, changes and checks become much more reliable.
 
-## 13. Cách thiết kế khả năng truy nguyên theo rủi ro
+## 13. Designing Traceability Proportional to Risk
 
-Không phải mọi phương thức đều cần một hệ thống lineage phức tạp. Một phép tính nhỏ trong bộ nhớ có thể được kiểm chứng bằng kiểu dữ liệu rõ ràng, test và tên biến tốt. Khi kết quả ảnh hưởng tiền bạc, quyền truy cập, báo cáo hoặc nhiều hệ thống, nhu cầu truy nguyên thường cao hơn.
+Not every method needs an elaborate lineage system. A small in-memory calculation can be verified with clear types, tests, and good variable names. When results affect money, access control, reporting, or multiple systems, traceability needs rise.
 
-### Bước 1 — Xác định câu hỏi cần trả lời
+### Step 1 — Define the Questions to Answer
 
-Ví dụ: “Vì sao dòng đơn hàng này có thành tiền 100.000 đồng?”, “Nguồn nào đóng góp vào doanh thu ngày 12/11?”, “Sau khi đổi bảng giá, báo cáo nào bị ảnh hưởng?”.
+For example: "Why does this order line total 100,000 VND?", "Which sources contributed to November 12 revenue?", "After updating the price list, which reports are affected?"
 
-Câu hỏi cụ thể giúp biết có cần truy nguyên **mức trường, mức bản ghi, mức tập dữ liệu** hay chỉ cần thông tin về dịch vụ.
+Concrete questions reveal whether you need **field-level, record-level, dataset-level**, or only service-level tracing.
 
-### Bước 2 — Xác định các nguồn và điểm đổi nghĩa
+### Step 2 — Identify Sources and Meaning Changes
 
-Vẽ đường dữ liệu từ đầu vào đến kết quả. Đánh dấu nơi diễn ra: parse, chuẩn hóa, ánh xạ ID, chuyển đổi đơn vị, join, tính toán, lọc, gộp, lưu và phát hành.
+Map the data path from input to output. Mark where parsing, normalization, ID mapping, unit conversion, joins, calculations, filtering, grouping, persistence, and publishing occur.
 
-Đặc biệt chú ý **phép biến đổi mất thông tin** và **bước sử dụng dữ liệu tham chiếu thay đổi theo thời gian**.
+Pay special attention to **lossy transformations** and **steps reading time-varying reference data**.
 
-### Bước 3 — Xác định hợp đồng dữ liệu
+### Step 3 — Define Data Contracts
 
-Với mỗi bước, làm rõ:
+For each step, clarify:
 
-- Dữ liệu nào bắt buộc, có được null không?
-- Giá trị thuộc đơn vị hoặc múi giờ nào?
-- Dữ liệu lỗi được từ chối hay có fallback?
-- Có trạng thái nào không hợp lệ cần ngăn?
-- Nếu xử lý lại, kết quả có giống nhau không?
-- Nếu sự kiện lặp, có gây tác dụng phụ trùng không?
+- Which fields are required, and can any be null?
+- Which units or time zones apply?
+- Is malformed data rejected or given a fallback?
+- Which invalid states must be prevented?
+- If reprocessed, is the outcome identical?
+- If an event arrives twice, does it duplicate side effects?
 
-### Bước 4 — Chọn metadata tối thiểu nhưng đủ
+### Step 4 — Pick Minimal Yet Sufficient Metadata
 
-Một API tính toán đơn giản có thể chỉ cần nguồn bản ghi và phiên bản quy tắc. Một báo cáo tài chính có thể cần snapshot, chính sách thời gian, điều kiện lọc, danh sách nguồn và job run. Không nên ghi metadata tràn lan không có người dùng, vì nó sẽ tạo chi phí lưu trữ và rủi ro bảo mật.
+A simple pricing API may need only the source record reference and rule version. A financial report may require snapshots, time policies, filter criteria, source lists, and job run IDs. Avoid recording excessive metadata with no consumer, as it adds storage cost and security risk.
 
-### Bước 5 — Viết test cho cả giá trị và đường biến đổi
+### Step 5 — Test Both Values and Transformation Paths
 
-Kiểm tra đầu ra, điều kiện biên, dữ liệu lỗi, nguồn không bị mất, quy tắc áp dụng đúng phiên bản và dữ liệu đầu vào không bị sửa trái hợp đồng. Với pipeline, thêm integration test cho mapping, join, transaction và xử lý lại sự kiện.
+Check outputs, boundary cases, bad inputs, source preservation, correct rule version application, and ensuring inputs are not mutated against contract. For pipelines, add integration tests covering mapping, joins, transactions, and event replays.
 
-### Bước 6 — Đánh giá khả năng điều tra thực tế
+### Step 6 — Test Real Investigability
 
-Cho một kết quả giả định bị sai, thử trả lời: “Nguồn nào? Bước nào? Quy tắc nào? Thời điểm nào? Có dữ liệu để xác minh không?” Nếu vẫn không trả lời được, đánh giá thêm metadata hoặc cơ chế lưu giữ cần thiết.
+Pick a hypothetical wrong output and try answering: "Which source? Which step? Which rule? Which time? Is data available to verify?" If you still cannot answer, evaluate adding metadata or retention mechanisms as needed.
 
-### Bước 7 — Kiểm soát chi phí và quyền truy cập
+### Step 7 — Control Cost and Access
 
-Lineage có thể chứa định danh nghiệp vụ và liên kết tới dữ liệu nhạy cảm. Cần xác định ai được xem, lưu bao lâu, dữ liệu nào phải ẩn, cách xử lý xóa dữ liệu theo yêu cầu và cách giữ tính hữu ích của các tham chiếu mà không lưu quá mức.
+Lineage may hold business identifiers and links to sensitive data. Define who can view it, how long it is kept, which fields must be masked, how deletion requests are handled, and how to keep references useful without over-retaining.
 
-## 14. Tình huống tổng hợp: báo cáo doanh thu sai sau một đợt cập nhật
+## 14. Synthesis Scenario: Wrong Revenue Report After a Release
 
-Một đội phát triển nhận thông báo: **doanh thu ngày hôm qua tăng bất thường 15%** sau khi hệ thống nâng phiên bản. Họ phát hiện:
+A team receives an alert: **yesterday's revenue jumped unusually by 15%** after a system upgrade. They discover:
 
-- Dịch vụ đơn hàng gửi sự kiện **ORDER_PAID**.
-- Job đồng bộ mới nhận cùng event từ broker và ghi vào bảng staging.
-- Một retry xảy ra sau timeout, khiến một số event được xử lý lần hai.
-- Job báo cáo join staging với bảng chiết khấu bằng khóa không duy nhất.
-- Report chỉ lưu tổng doanh thu cuối cùng, không lưu run ID hay phiên bản truy vấn.
+- The order service emits **ORDER_PAID** events.
+- A new sync job consumes the same events from the broker and writes to a staging table.
+- A retry occurred after a timeout, causing some events to be processed twice.
+- The reporting job joins staging with a discount table on a non-unique key.
+- The report stores only the final total revenue, with no run ID or query version.
 
-### Phân tích
+### Analysis
 
-Có ít nhất hai nguyên nhân có thể làm số liệu bị nhân:
+At least two causes could multiply the figures:
 
-1. **Dữ liệu trùng do retry hoặc cơ chế giao nhận sự kiện.** Nếu không có cơ chế chống trùng phù hợp, cùng một đơn có thể được tính nhiều lần.
-2. **Join nhiều dòng với nhiều dòng ngoài dự kiến.** Nếu một đơn khớp nhiều bản ghi chiết khấu, tổng tiền có thể bị nhân lên ngay cả khi staging không trùng.
+1. **Duplicate records from retries or event delivery semantics.** Without proper deduplication, one order can be counted multiple times.
+2. **Unexpected many-to-many join.** If one order matches multiple discount rows, totals inflate even when staging has no duplicates.
 
-Không nên chọn một nguyên nhân chỉ bằng trực giác. Cần kiểm tra **eventId, orderId, số bản ghi staging theo khóa, số dòng trước/sau join**, phiên bản SQL và thời điểm chạy.
+Do not pick one cause by gut feeling. Inspect **eventId, orderId, staging record counts per key, pre-/post-join row counts**, SQL version, and execution timestamps.
 
-### Hướng xử lý có thể kiểm chứng
+### Verifiable Remediation Path
 
-- Xác định hợp đồng **một sự kiện hay một đơn** được tính bao nhiêu lần trong báo cáo.
-- Kiểm tra cơ chế xử lý trùng dựa trên khóa và transaction phù hợp.
-- Xác định khóa join và cardinality được kỳ vọng; viết test với trường hợp có nhiều dòng tham chiếu.
-- Ghi **jobRunId**, phiên bản truy vấn hoặc quy tắc, snapshot đầu vào và thống kê số lượng trước/sau biến đổi.
-- Thực hiện đối soát tổng và số bản ghi cho một khoảng thời gian xác định.
-- Nếu cần tính lại, sử dụng đúng tập dữ liệu và định nghĩa thời gian của kỳ báo cáo.
+- Confirm the contract for how many times **one event or one order** counts in the report.
+- Verify key-based deduplication and appropriate transaction handling.
+- Define join keys and expected cardinality; write tests with multiple reference rows.
+- Record **jobRunId**, query or rule version, input snapshots, and pre-/post-transformation row counts.
+- Reconcile totals and record counts over a fixed time window.
+- If recomputing, use the exact dataset and time definitions of the reporting period.
 
-Bài học của tình huống là **trace một request thành công không đủ để giải thích một giá trị tổng hợp sai**. Cần kết hợp thông tin **nguồn**, **biến đổi**, **định danh bản ghi**, **phiên bản** và **điều kiện tổng hợp**.
+The lesson from this scenario is that **a single successful request trace is not enough to explain a wrong aggregated number**. You need **source**, **transformations**, **record identifiers**, **versions**, and **aggregation criteria** together.
 
-## 15. Bài tập tự luyện
+## 15. Practice Exercises
 
-### Bài tập 1 — Vẽ đường đi của giá tiền
+### Exercise 1 — Map a Price's Journey
 
-Một ứng dụng nhận **unitPriceText**, **quantity** và **productCode** từ API, chuẩn hóa mã sản phẩm, lấy mức thuế từ bảng chính sách rồi tạo **payableAmount**.
+An application receives **unitPriceText**, **quantity**, and **productCode** from an API, normalizes the product code, looks up tax rates from a policy table, and produces **payableAmount**.
 
-Hãy vẽ chuỗi nguồn → kiểm tra → chuẩn hóa → tra cứu → tính toán → lưu. Với mỗi bước, chỉ ra **đầu vào, đầu ra, phiên bản hoặc thời điểm nào có thể cần lưu** để giải thích số tiền trong tương lai.
+Draw the chain source → validate → normalize → enrich → calculate → persist. At each step, indicate **inputs, outputs, and any version or timestamp that might need saving** to explain the amount in the future.
 
-*Gợi ý:* Hãy phân biệt giá do client gửi với giá được hệ thống xác nhận, chính sách thuế tại thời điểm giao dịch, quy tắc làm tròn và giá trị được lưu trong đơn.
+*Hint:* Distinguish client-submitted price from system-confirmed price, tax policy at transaction time, rounding rules, and the value persisted on the order.
 
-### Bài tập 2 — Tìm thông tin bị mất
+### Exercise 2 — Find Lost Information
 
-Cho đoạn mã:
+Given the snippet:
 
 ~~~java
 String code = request.productCode().trim().toUpperCase();
@@ -653,69 +653,69 @@ order.setProductCode(code);
 order.setUnitPrice(price);
 ~~~
 
-Hãy trả lời:
+Answer:
 
-1. Những thông tin nào đã bị mất nếu chỉ lưu **order**?
-2. Khi nào việc chuyển chữ hoa có thể làm sai dữ liệu?
-3. Có nên giữ toàn bộ request gốc vô thời hạn chỉ để debug?
-4. Bạn sẽ ghi nhận nguồn, phiên bản quy tắc và quyền truy cập như thế nào?
+1. What information is lost if only **order** is persisted?
+2. When could uppercasing corrupt data?
+3. Should the entire raw request be retained indefinitely just for debugging?
+4. How would you record provenance, rule version, and access controls?
 
-*Gợi ý:* Giá trị nhập ban đầu, định dạng chuỗi, nguồn gửi và thời điểm có thể không còn. Việc giữ payload phải theo nhu cầu truy nguyên và chính sách dữ liệu; bản ghi nguồn có thể được thay bằng tham chiếu phù hợp.
+*Hint:* Original raw input, string formatting, sender source, and timestamps may vanish. Payload retention must follow traceability needs and data policies; raw records can often be replaced by appropriate references.
 
-### Bài tập 3 — Phân biệt trace và lineage
+### Exercise 3 — Distinguish Trace and Lineage
 
-Một yêu cầu tính phí vận chuyển có **traceId** cho thấy lời gọi đi qua API Gateway → Order Service → Pricing Service. Kết quả là **30.000 đồng**.
+A shipping fee request has a **traceId** showing the call went through API Gateway → Order Service → Pricing Service. The result is **30,000 VND**.
 
-**TraceId đã đủ để biết vì sao phí bằng 30.000 đồng chưa?** Hãy nêu ít nhất ba thông tin bổ sung.
+**Is `traceId` enough to know why the fee was 30,000 VND?** Name at least three additional pieces of information.
 
-*Gợi ý:* Dữ liệu đầu vào, khu vực giao hàng, chính sách phí và phiên bản áp dụng, nguồn dữ liệu tham chiếu, thời điểm có hiệu lực.
+*Hint:* Input values, delivery zone, fee policy and applied version, reference data sources, effective timestamp.
 
-### Bài tập 4 — Xây dựng test về nguồn gốc
+### Exercise 4 — Build Provenance Tests
 
-Hãy mở rộng ví dụ **OrderLineLineage** để kiểm tra:
+Extend the **OrderLineLineage** example to verify:
 
-1. Cùng một source ID được giữ từ đầu đến cuối.
-2. Dữ liệu thiếu hoặc sai định dạng không bị thay thành 0.
-3. Công thức sử dụng đúng số lượng đã được kiểm tra.
-4. Việc cập nhật phiên bản quy tắc không làm biến mất tham chiếu tới nguồn.
+1. The exact same source ID is preserved end-to-end.
+2. Missing or malformed data is not turned into 0.
+3. The formula uses the validated quantity.
+4. Updating the rule version does not drop the source reference.
 
-*Gợi ý:* Test nên có assertion về **giá trị**, **metadata** và **trường hợp bị từ chối**. Không chỉ kiểm tra phương thức không ném exception.
+*Hint:* Tests should assert on **values**, **metadata**, and **rejected cases**, not merely that a method throws no exception.
 
-### Bài tập 5 — Chọn mức độ truy nguyên
+### Exercise 5 — Choose Traceability Depth
 
-So sánh ba tính năng:
-- Tính độ dài chuỗi cho giao diện.
-- Tính số tiền phải thanh toán.
-- Tổng hợp doanh thu theo ngày từ nhiều nguồn.
+Compare three features:
+- Calculating string length for a UI label.
+- Calculating the payable amount.
+- Aggregating daily revenue from multiple sources.
 
-Với mỗi tính năng, đề xuất mức metadata phù hợp và giải thích chi phí/lợi ích. Không nhất thiết dùng cùng một hệ thống audit và lineage cho cả ba.
+For each feature, propose an appropriate metadata level and explain cost vs. benefit. Do not force the same audit and lineage system onto all three.
 
-## 16. Tự kiểm tra kiến thức
+## 16. Knowledge Self-Check
 
-**Câu 1.** Một kết quả có **sourceRecordId** thì chắc chắn có thể tái tính chính xác không?
+**Question 1.** If a result has a **sourceRecordId**, is exact recomputation guaranteed?
 
-*Trả lời:* Không. Còn cần dữ liệu nguồn còn truy cập được, phiên bản quy tắc, các bảng tham chiếu, đơn vị và những bối cảnh liên quan tới thời điểm tính toán.
+*Answer:* No. You also need the source data to remain accessible, rule versions, reference tables, units, and context tied to calculation time.
 
-**Câu 2.** Log có **traceId** và tên phương thức đã đủ thay data lineage chưa?
+**Question 2.** Are logs containing **traceId** and method names enough to replace data lineage?
 
-*Trả lời:* Chưa. Nó giúp theo dõi lời gọi, nhưng không nhất thiết cho biết trường đầu ra phụ thuộc trường đầu vào nào hay qua phép biến đổi gì.
+*Answer:* No. They help follow execution calls, yet do not necessarily reveal which output fields depend on which input fields or through what transformations.
 
-**Câu 3.** Tại sao cần phân biệt dữ liệu thô và dữ liệu chuẩn hóa?
+**Question 3.** Why separate raw data from normalized data?
 
-*Trả lời:* Hai giai đoạn có hợp đồng khác nhau. Tách chúng giúp không vô tình ghi đè giá trị nguồn, cho biết điểm kiểm tra dữ liệu và dễ xác minh phép biến đổi.
+*Answer:* The two stages have different contracts. Separating them prevents accidentally overwriting source values, marks validation points, and makes transformations easier to verify.
 
-**Câu 4.** Một job báo cáo đúng công thức nhưng join sai khóa có thể tạo số liệu sai không?
+**Question 4.** Can a reporting job with the right formula still produce wrong numbers due to a wrong join key?
 
-*Trả lời:* Có. Quan hệ dữ liệu và cardinality của phép join quyết định tập bản ghi tham gia phép tính; công thức đúng trên tập dữ liệu sai vẫn tạo kết quả sai.
+*Answer:* Yes. Data relationships and join cardinality determine which records enter the calculation; a right formula on the wrong joined dataset still produces wrong results.
 
-**Câu 5.** Có nên ghi toàn bộ payload của mọi request để bảo đảm truy nguyên?
+**Question 5.** Should full payloads of every request be logged to guarantee traceability?
 
-*Trả lời:* Không mặc định. Cần thiết kế metadata, tham chiếu, lưu trữ và quyền truy cập theo nhu cầu, thời hạn giữ và mức nhạy cảm của dữ liệu.
+*Answer:* Not by default. Design metadata, references, storage, and access permissions according to need, retention windows, and data sensitivity.
 
-**Câu 6.** Một phép tổng hợp mất khả năng xác định từng bản ghi nguồn có luôn là lỗi không?
+**Question 6.** Is an aggregation that loses individual source record attribution always a bug?
 
-*Trả lời:* Không nhất thiết. Đó có thể là đánh đổi có chủ đích theo chi phí và yêu cầu. Tuy nhiên, cần biết giới hạn truy nguyên và có cơ chế đối soát hoặc tái tính đủ cho mục tiêu nghiệp vụ.
+*Answer:* Not necessarily. It can be a deliberate trade-off based on cost and requirements. However, know the tracing limits and maintain reconciliation or recomputation sufficient for business goals.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Truy nguyên nguồn gốc và biến đổi dữ liệu** giúp trả lời ba câu hỏi: **dữ liệu từ đâu đến, đã thay đổi như thế nào và kết quả hiện tại dựa trên bằng chứng nào**. Trong mã nguồn dễ bảo trì, những điều này được hỗ trợ bằng hợp đồng dữ liệu rõ ràng, ranh giới kiểm tra và chuẩn hóa, phép biến đổi có thể kiểm thử, định danh nguồn, phiên bản quy tắc và metadata được chọn theo rủi ro. Truy nguyên tốt không chỉ giúp tìm lỗi nhanh hơn; nó còn giúp đánh giá tác động thay đổi, đối soát kết quả và tăng độ tin cậy của hệ thống mà vẫn cân nhắc chi phí lưu trữ và bảo vệ dữ liệu.
+**Tracing data lineage and transformations** answers three questions: **where did the data come from, how did it change, and what evidence supports the current result?** In maintainable codebases, this is supported by clear data contracts, validation and normalization boundaries, testable transformations, source identifiers, rule versions, and risk-proportional metadata. Good lineage does more than speed up debugging; it supports impact analysis, result reconciliation, and system reliability while balancing storage cost and data protection.

@@ -1,259 +1,259 @@
-# Ký tự và văn bản: ASCII, Unicode, điểm mã và UTF-8, UTF-16
+# Characters and Text: ASCII, Unicode, Code Points, UTF-8, and UTF-16
 
-## 1. Vì sao máy tính cần quy ước biểu diễn văn bản?
+## 1. Why Do Computers Need Text Representation Conventions?
 
-CPU và bộ nhớ làm việc với bit và byte. Trong khi đó, con người đọc chữ cái, chữ số, dấu câu, ký hiệu toán học, chữ viết của nhiều ngôn ngữ và emoji. Muốn lưu hoặc truyền văn bản, hệ thống cần một quy ước ánh xạ giữa ký tự và dãy bit.
+CPUs and memory operate on bits and bytes. Meanwhile, humans read letters, digits, punctuation, mathematical symbols, scripts of many languages, and emoji. To store or transmit text, a system needs a convention mapping characters to bit sequences.
 
-Quy ước đó có hai lớp cần phân biệt:
+That convention has two distinct layers:
 
-- **Character repertoire** xác định những ký tự hoặc giá trị ký tự mà một hệ thống có thể biểu diễn.
-- **Character encoding** quy định cách biểu diễn các giá trị đó thành byte để lưu trữ hoặc truyền qua mạng.
+- **Character repertoire:** defines the characters or character values a system can represent.
+- **Character encoding:** specifies how those values are represented as bytes for storage or network transmission.
 
-ASCII là một bộ ký tự và cách mã hóa đơn giản cho tiếng Anh cơ bản. Unicode mở rộng phạm vi để biểu diễn văn bản của nhiều hệ chữ viết. UTF-8 và UTF-16 là các cách mã hóa những giá trị Unicode thành chuỗi code unit và byte.
+ASCII is a simple character set and encoding for basic English. Unicode expands the scope to represent text from many writing systems. UTF-8 and UTF-16 are encodings that map Unicode values into sequences of code units and bytes.
 
-Chủ đề thuộc chương Biểu diễn dữ liệu của Computer Science System Foundations. Nó kết nối biểu diễn nhị phân, bộ nhớ, file, giao thức mạng, compiler và runtime để giải thích vì sao cùng một văn bản có thể có nhiều dạng byte, vì sao độ dài chuỗi không đồng nghĩa số ký tự người dùng nhìn thấy, và cách tránh lỗi khi chuyển đổi dữ liệu.
+This topic belongs to the Data Representation chapter of Computer Science System Foundations. It connects binary representation, memory, files, network protocols, compilers, and runtimes to explain why the same text can have different byte forms, why string length does not equal the number of user-perceived characters, and how to avoid bugs during data conversion.
 
-## 2. Ký tự, glyph và byte không phải một khái niệm
+## 2. Characters, Glyphs, and Bytes Are Not the Same Concept
 
-Trong giao tiếp thông thường, ta thường gọi mọi đơn vị chữ hiển thị là “ký tự”. Trong xử lý dữ liệu, cần phân biệt:
+In everyday speech, we often call every visible textual symbol a "character". In data processing, we must distinguish:
 
-- **Byte**: đơn vị dữ liệu 8 bit trong các hệ thống thông dụng, dùng để lưu hoặc truyền dữ liệu.
-- **Code unit**: đơn vị có độ rộng cố định của một encoding. UTF-8 dùng code unit 8 bit; UTF-16 dùng code unit 16 bit.
-- **Code point (điểm mã)**: giá trị số xác định một vị trí trong không gian mã Unicode, viết như `U+0041`.
-- **Grapheme cluster**: một hoặc nhiều code point kết hợp thành đơn vị mà người dùng thường cảm nhận như một ký tự.
-- **Glyph**: hình dạng đồ họa mà font và bộ máy dựng chữ hiển thị trên màn hình hoặc bản in.
+- **Byte:** an 8-bit unit of data in common systems, used to store or transmit data.
+- **Code unit:** the fixed-width unit of an encoding. UTF-8 uses 8-bit code units; UTF-16 uses 16-bit code units.
+- **Code point:** a numeric value identifying a position in the Unicode codespace, written like `U+0041`.
+- **Grapheme cluster:** one or more code points combined into a unit that users typically perceive as a single character.
+- **Glyph:** the graphical shape that a font and text-rendering engine display on screen or in print.
 
-Ví dụ, chữ `é` có thể được biểu diễn bằng một code point U+00E9 hoặc bằng hai code point U+0065 và U+0301 (chữ `e` cộng dấu sắc kết hợp). Hai cách có thể hiển thị giống nhau nhưng số code point và byte khác nhau.
+For example, the letter `é` can be represented by a single code point U+00E9 or by two code points U+0065 and U+0301 (the letter `e` plus a combining acute accent). Both may render identically, yet their code point and byte counts differ.
 
-Một emoji gia đình có thể gồm nhiều code point nối với nhau bằng ký tự điều khiển zero-width joiner (ZWJ), nhưng người dùng nhìn thấy một hình tượng duy nhất. Do đó, không thể dùng số byte hoặc số code point làm số ký tự hiển thị trong mọi tình huống.
+A family emoji can consist of multiple code points joined by zero-width joiner (ZWJ) control characters, while users see a single icon. Therefore, neither byte count nor code point count can be used as the visible character count in all cases.
 
-### 2.1. Encoding không phải font
+### 2.1. Encoding Is Not a Font
 
-Encoding quyết định dãy byte tương ứng với văn bản. Font và shaping engine quyết định cách vẽ các ký tự, dấu kết hợp, chữ ghép và chữ viết theo ngữ cảnh.
+Encoding determines the byte sequence corresponding to text. Fonts and shaping engines determine how characters, combining marks, ligatures, and contextual letterforms are drawn.
 
-Một tệp UTF-8 hợp lệ vẫn có thể hiển thị ô vuông nếu máy không có font hỗ trợ glyph tương ứng. Ngược lại, cài font không thể sửa một tệp bị giải mã sai encoding.
+A valid UTF-8 file can still display boxes if the machine lacks a font supporting the corresponding glyphs. Conversely, installing fonts cannot fix a file decoded with the wrong encoding.
 
 ## 3. ASCII
 
-**ASCII (American Standard Code for Information Interchange)** là bộ mã ký tự 7 bit, có 128 giá trị từ 0 đến 127.
+**ASCII (American Standard Code for Information Interchange)** is a 7-bit character set containing 128 values from 0 to 127.
 
-- `0x00` đến `0x1F`: các ký tự điều khiển như NUL, TAB, LF, CR.
-- `0x20` đến `0x7E`: ký tự in được, gồm chữ cái tiếng Anh, chữ số, dấu câu và khoảng trắng.
+- `0x00` to `0x1F`: control characters such as NUL, TAB, LF, CR.
+- `0x20` to `0x7E`: printable characters, including English letters, digits, punctuation, and space.
 - `0x7F`: DEL.
 
-Một số ví dụ:
+Examples:
 
-| Ký tự | Giá trị thập phân | Mã hex | Nhị phân 8 bit thường lưu |
+| Character | Decimal value | Hex code | Common 8-bit binary storage |
 |---|---:|---:|---|
 | `A` | 65 | `0x41` | `01000001` |
 | `a` | 97 | `0x61` | `01100001` |
 | `0` | 48 | `0x30` | `00110000` |
-| khoảng trắng | 32 | `0x20` | `00100000` |
+| space | 32 | `0x20` | `00100000` |
 | LF | 10 | `0x0A` | `00001010` |
 | CR | 13 | `0x0D` | `00001101` |
 
-ASCII dùng 7 bit nhưng thường được lưu trong một byte, với bit cao nhất bằng 0. Điều này giúp ASCII tương thích trực tiếp với phần đầu của UTF-8.
+ASCII uses 7 bits but is typically stored in an 8-bit byte with the highest bit set to 0. This makes ASCII directly compatible with the single-byte range of UTF-8.
 
-### 3.1. ASCII phù hợp với phạm vi nào?
+### 3.1. What Scope Does ASCII Fit?
 
-ASCII đủ dùng cho văn bản tiếng Anh cơ bản, một số giao thức cũ, lệnh điều khiển và định dạng dữ liệu đơn giản. Nó không có các chữ cái có dấu tiếng Việt, phần lớn chữ viết ngoài Latin cơ bản, nhiều ký hiệu toán học hoặc emoji.
+ASCII suffices for basic English text, some legacy protocols, control commands, and simple data formats. It lacks accented Vietnamese letters, most non-basic-Latin scripts, many mathematical symbols, and emoji.
 
-Ví dụ, `A` có trong ASCII, nhưng `ă`, `ế`, `đ` và `😀` không thuộc ASCII.
+For example, `A` is in ASCII, whereas `ă`, `ế`, `đ`, and `😀` are not in ASCII.
 
-### 3.2. “Extended ASCII” không phải một bảng mã duy nhất
+### 3.2. "Extended ASCII" Is Not a Single Character Map
 
-Các hệ thống cũ từng dùng byte có bit cao bằng 1 để mở rộng ASCII. Có nhiều code page khác nhau như Windows-1252, ISO-8859-1 và các bảng mã dành cho ngôn ngữ cụ thể.
+Older systems used bytes with the high bit set to 1 to extend ASCII. Many different code pages existed, such as Windows-1252, ISO-8859-1, and language-specific tables.
 
-Một byte như `0xE9` có thể đại diện cho `é` trong một số code page, nhưng có ý nghĩa khác trong code page khác. Vì vậy, nói “extended ASCII” mà không nêu bảng mã cụ thể là mơ hồ.
+A byte like `0xE9` can represent `é` in some code pages, yet have a completely different meaning in another code page. Thus, saying "extended ASCII" without naming a specific table is ambiguous.
 
-## 4. Code page và lỗi không tương thích
+## 4. Code Pages and Mismatch Errors
 
-Trước khi Unicode được sử dụng rộng rãi, hệ thống thường chọn code page theo ngôn ngữ hoặc nền tảng. Cùng một dãy byte có thể được giải mã thành các ký tự khác nhau nếu dùng sai code page.
+Before Unicode gained widespread adoption, systems typically selected a code page by language or platform. The exact same byte sequence could be decoded into different characters if the wrong code page was used.
 
-Ví dụ, một byte ngoài phạm vi ASCII có thể được diễn giải là chữ có dấu trong Windows-1252 nhưng lại có ý nghĩa khác trong ISO-8859-1 hoặc một bảng mã khác.
+For instance, a byte outside the ASCII range might be interpreted as an accented letter in Windows-1252, yet carry a different meaning in ISO-8859-1 or another encoding table.
 
-Khi một ứng dụng ghi dữ liệu bằng encoding A nhưng ứng dụng khác đọc bằng encoding B, kết quả có thể là:
+When one application writes data using encoding A and another reads it using encoding B, the result can be:
 
-- Ký tự hiển thị sai (mojibake).
-- Ký tự bị thay bằng dấu `�` (replacement character).
-- Quá trình giải mã thất bại.
-- Dữ liệu bị mất khi chuyển đổi sang bảng mã không thể biểu diễn ký tự gốc.
+- Garbled characters (mojibake).
+- Characters replaced by `` (replacement character).
+- Decoding failure.
+- Data loss when converting to a code page unable to represent the original character.
 
-Ví dụ, byte UTF-8 `C3 A9` biểu diễn `é`. Nếu hai byte đó bị giải mã như Windows-1252, kết quả thường thành `Ã©`. Byte gốc vẫn còn nhưng người đọc thấy văn bản sai vì hai phía dùng encoding khác nhau.
+For example, the UTF-8 bytes `C3 A9` represent `é`. If those two bytes are decoded as Windows-1252, the result typically turns into `Ã©`. The original bytes remain intact, yet the reader sees corrupted text because the two sides used different encodings.
 
-Giải pháp là khai báo encoding rõ ràng tại ranh giới file, mạng, database và API, thay vì đoán từ nội dung.
+The solution is to explicitly declare encoding at file, network, database, and API boundaries rather than guessing from content.
 
-## 5. Unicode là gì?
+## 5. What Is Unicode?
 
-**Unicode** là tiêu chuẩn gán mã cho các ký tự của nhiều hệ chữ viết, ký hiệu, dấu kết hợp, ký tự điều khiển và nhiều loại ký tự khác. Unicode xác định code point và các quy tắc liên quan; UTF-8 và UTF-16 là những encoding dùng để biểu diễn các code point đó.
+**Unicode** is a standard assigning codes to characters across many writing systems, symbols, combining marks, control characters, and more. Unicode defines code points and related rules; UTF-8 and UTF-16 are encodings used to represent those code points.
 
-Không nên đồng nhất Unicode với UTF-8:
+Do not equate Unicode with UTF-8:
 
-- Unicode xác định không gian mã và ý nghĩa của code point.
-- UTF-8 mã hóa code point thành các byte có độ dài biến đổi.
-- UTF-16 mã hóa code point thành một hoặc hai code unit 16 bit.
-- UTF-32 dùng một code unit 32 bit cho mỗi Unicode scalar value.
+- Unicode defines the codespace and the meaning of code points.
+- UTF-8 encodes code points as variable-length byte sequences.
+- UTF-16 encodes code points as one or two 16-bit code units.
+- UTF-32 uses one 32-bit code unit per Unicode scalar value.
 
-Unicode được chia thành các vùng (plane). Basic Multilingual Plane (BMP) bao gồm code point từ U+0000 đến U+FFFF. Các plane bổ sung chứa những code point lớn hơn, bao gồm nhiều ký hiệu lịch sử và emoji.
+Unicode is divided into planes. The Basic Multilingual Plane (BMP) spans code points from U+0000 to U+FFFF. Supplementary planes hold higher code points, including many historical scripts and emoji.
 
-## 6. Code point và Unicode scalar value
+## 6. Code Points and Unicode Scalar Values
 
-Một **code point** là giá trị trong khoảng U+0000 đến U+10FFFF. Tuy nhiên, không phải mọi giá trị trong khoảng đó đều là Unicode scalar value.
+A **code point** is a value in the range U+0000 to U+10FFFF. However, not every value in that range is a Unicode scalar value.
 
-Khoảng U+D800 đến U+DFFF được dành riêng cho surrogate code point của UTF-16. Các giá trị này không đại diện cho ký tự Unicode độc lập và không được mã hóa trực tiếp thành UTF-8 hợp lệ.
+The range U+D800 to U+DFFF is reserved for UTF-16 surrogate code points. These values do not represent standalone Unicode characters and must not be directly encoded into valid UTF-8.
 
-**Unicode scalar value** là code point nằm ngoài vùng surrogate. UTF-8 và UTF-16 mã hóa các scalar value theo quy tắc của từng encoding.
+A **Unicode scalar value** is any code point outside the surrogate range. UTF-8 and UTF-16 encode scalar values according to each encoding's rules.
 
-Một số ví dụ:
+Examples:
 
-| Ký hiệu | Code point | Ghi chú |
+| Symbol | Code point | Note |
 |---|---|---|
-| `A` | U+0041 | Chữ Latin A |
-| `é` | U+00E9 | Chữ e có dấu sắc dạng dựng sẵn |
-| `ă` | U+0103 | Chữ a có dấu breve |
-| `đ` | U+0111 | Chữ d gạch ngang |
-| dấu sắc kết hợp | U+0301 | Combining acute accent |
+| `A` | U+0041 | Latin letter A |
+| `é` | U+00E9 | Precomposed letter e with acute accent |
+| `ă` | U+0103 | Letter a with breve |
+| `đ` | U+0111 | Letter d with stroke |
+| combining acute | U+0301 | Combining acute accent |
 | `€` | U+20AC | Euro sign |
 | `😀` | U+1F600 | Grinning face |
 
-Code point không đồng nghĩa với glyph hoặc ký tự người dùng nhìn thấy. Một code point có thể không có glyph riêng, có thể là dấu kết hợp, hoặc có thể tham gia một grapheme cluster với các code point khác.
+A code point is not synonymous with a glyph or a user-perceived character. A code point may have no standalone glyph, may be a combining mark, or may participate in a grapheme cluster with other code points.
 
-## 7. Grapheme cluster và ký tự người dùng nhìn thấy
+## 7. Grapheme Clusters and User-Perceived Characters
 
-Unicode text segmentation định nghĩa cách chia văn bản thành grapheme cluster, word và sentence boundary. Grapheme cluster gần với khái niệm “ký tự mà người dùng cảm nhận”, nhưng cách hiển thị cuối cùng vẫn phụ thuộc font, shaping và ứng dụng.
+Unicode text segmentation defines how to divide text into grapheme cluster, word, and sentence boundaries. A grapheme cluster corresponds closely to a "user-perceived character," though final rendering still depends on fonts, shaping, and applications.
 
-Ví dụ:
+Examples:
 
-- `e` + U+0301 có hai code point nhưng thường hiển thị thành một grapheme `é`.
-- Một emoji có thể được theo sau bởi skin-tone modifier.
-- Cờ quốc gia có thể được biểu diễn bằng hai regional indicator code point.
-- Emoji gia đình có thể dùng nhiều emoji cùng ZWJ.
+- `e` + U+0301 has two code points, yet typically displays as one grapheme `é`.
+- An emoji can be followed by a skin-tone modifier.
+- A national flag can be represented by two regional indicator code points.
+- A family emoji can combine multiple emoji using ZWJ.
 
 ~~~text
 "A"                  -> 1 code point, 1 grapheme
 "é" (U+00E9)         -> 1 code point, 1 grapheme
-"e" + U+0301         -> 2 code point, thường 1 grapheme
+"e" + U+0301         -> 2 code points, usually 1 grapheme
 "😀"                 -> 1 code point, 1 grapheme
-"👨‍👩‍👧‍👦"            -> nhiều code point, thường 1 grapheme
+"👨‍👩‍👧‍👦"            -> multiple code points, usually 1 grapheme
 ~~~
 
-Nếu giao diện giới hạn người dùng nhập tối đa 20 ký tự, đếm byte hoặc code point có thể không phù hợp. Cần xác định giới hạn áp dụng cho byte lưu trữ, code point, grapheme cluster hay đơn vị nghiệp vụ.
+If a UI limits users to at most 20 characters, counting bytes or code points may be inappropriate. Specify whether the limit applies to storage bytes, code points, grapheme clusters, or a domain unit.
 
 ## 8. UTF-8
 
-**UTF-8** là encoding có độ dài biến đổi, dùng từ 1 đến 4 byte cho mỗi Unicode scalar value.
+**UTF-8** is a variable-length encoding using 1 to 4 bytes per Unicode scalar value.
 
-UTF-8 được thiết kế để:
+UTF-8 is designed to:
 
-- Tương thích ASCII: code point U+0000 đến U+007F có cùng byte như ASCII.
-- Không phụ thuộc byte order của CPU.
-- Không dùng byte continuation như byte mở đầu của một ký tự.
-- Mã hóa Unicode scalar value thành chuỗi byte có thể kiểm tra tính hợp lệ.
-- Tiết kiệm byte cho văn bản chủ yếu dùng ký tự ASCII.
+- Be ASCII-compatible: code points U+0000 to U+007F have the exact same bytes as ASCII.
+- Be independent of CPU byte order.
+- Never use a continuation byte as the leading byte of a character.
+- Encode Unicode scalar values into byte sequences whose validity can be checked.
+- Save bytes for predominantly ASCII text.
 
-### 8.1. Cấu trúc byte UTF-8
+### 8.1. UTF-8 Byte Structure
 
-Các mẫu bit tổng quát:
+General bit patterns:
 
-| Số byte | Mẫu bit |
+| Byte count | Bit pattern |
 |---:|---|
 | 1 | `0xxxxxxx` |
 | 2 | `110xxxxx 10xxxxxx` |
 | 3 | `1110xxxx 10xxxxxx 10xxxxxx` |
 | 4 | `11110xxx 10xxxxxx 10xxxxxx 10xxxxxx` |
 
-Byte bắt đầu cho biết số byte của chuỗi mã hóa. Các byte tiếp theo trong chuỗi nhiều byte có dạng `10xxxxxx`, gọi là continuation byte.
+The leading byte indicates the byte length of the encoded sequence. Subsequent bytes in a multi-byte sequence have the form `10xxxxxx`, called continuation bytes.
 
-### 8.2. Ví dụ UTF-8
+### 8.2. UTF-8 Examples
 
-| Ký tự | Code point | Byte UTF-8 | Số byte |
+| Character | Code point | UTF-8 bytes | Byte count |
 |---|---|---|---:|
 | `A` | U+0041 | `41` | 1 |
 | `é` | U+00E9 | `C3 A9` | 2 |
 | `€` | U+20AC | `E2 82 AC` | 3 |
 | `😀` | U+1F600 | `F0 9F 98 80` | 4 |
 
-Ví dụ, `A` có code point U+0041, tức số hex `0x41`. Vì nó nằm trong ASCII, UTF-8 biểu diễn bằng byte `0x41`.
+For example, `A` has code point U+0041, or hex `0x41`. Because it falls within ASCII, UTF-8 represents it as the single byte `0x41`.
 
-Với U+1F600, UTF-8 cần bốn byte `F0 9F 98 80`. Một byte không đủ chứa toàn bộ giá trị code point này.
+For U+1F600, UTF-8 requires four bytes `F0 9F 98 80`. A single byte cannot hold the full value of this code point.
 
-### 8.3. UTF-8 không phụ thuộc endianness
+### 8.3. UTF-8 Is Endian-Independent
 
-UTF-8 là chuỗi byte được xác định theo thứ tự của encoding. Không có khái niệm UTF-8 little-endian hoặc big-endian. Endianness chỉ là vấn đề khi một code unit nhiều byte được lưu thành các byte trong bộ nhớ hoặc tệp, như UTF-16 và UTF-32.
+UTF-8 is a sequence of bytes ordered by the encoding definition. There is no such thing as UTF-8 little-endian or big-endian. Endianness only arises when multi-byte code units are stored as bytes in memory or files, as in UTF-16 and UTF-32.
 
-## 9. Kiểm tra chuỗi UTF-8 hợp lệ
+## 9. Validating UTF-8 Sequences
 
-Không phải dãy byte bất kỳ nào cũng là UTF-8 hợp lệ. Decoder phải kiểm tra:
+Not every arbitrary byte sequence is valid UTF-8. A decoder must check:
 
-- Byte mở đầu có mẫu hợp lệ.
-- Số continuation byte đúng với độ dài chuỗi.
-- Continuation byte có mẫu `10xxxxxx`.
-- Giá trị được mã hóa không phải dạng overlong.
-- Code point không nằm trong vùng surrogate U+D800–U+DFFF.
-- Code point không vượt U+10FFFF.
+- The leading byte matches a valid pattern.
+- The number of continuation bytes matches the sequence length.
+- Continuation bytes match `10xxxxxx`.
+- The encoded value is not an overlong form.
+- The code point does not fall in the surrogate range U+D800–U+DFFF.
+- The code point does not exceed U+10FFFF.
 
-Một số ràng buộc byte đầu:
+Some leading-byte constraints:
 
-| Byte đầu | Byte thứ hai có ràng buộc | Mục đích |
+| Leading byte | Constrained second byte | Purpose |
 |---|---|---|
-| `C2`–`DF` | `80`–`BF` | Tránh mã hóa overlong của ASCII |
-| `E0` | `A0`–`BF` | Tránh dạng 3 byte overlong |
-| `ED` | `80`–`9F` | Loại vùng surrogate |
-| `F0` | `90`–`BF` | Tránh dạng 4 byte overlong |
-| `F4` | `80`–`8F` | Không vượt U+10FFFF |
+| `C2`–`DF` | `80`–`BF` | Prevent overlong ASCII encodings |
+| `E0` | `A0`–`BF` | Prevent 3-byte overlong forms |
+| `ED` | `80`–`9F` | Exclude surrogate range |
+| `F0` | `90`–`BF` | Prevent 4-byte overlong forms |
+| `F4` | `80`–`8F` | Do not exceed U+10FFFF |
 
-Các byte đầu `C0`, `C1`, `F5`–`FF` không hợp lệ trong UTF-8 hiện đại.
+Leading bytes `C0`, `C1`, and `F5`–`FF` are invalid in modern UTF-8.
 
-### 9.1. Overlong encoding
+### 9.1. Overlong Encoding
 
-Một code point phải có biểu diễn UTF-8 ngắn nhất theo quy tắc. Ví dụ, ký tự ASCII `/` chỉ được mã hóa bằng byte `2F`; một chuỗi nhiều byte cố biểu diễn cùng giá trị là overlong và không hợp lệ.
+A code point must have the shortest valid UTF-8 representation by rule. For instance, the ASCII character `/` may only be encoded as byte `2F`; a multi-byte sequence attempting to encode the same value is overlong and invalid.
 
-Decoder hiện đại phải từ chối dạng overlong. Nếu proxy, ứng dụng và filesystem xử lý chuỗi byte không hợp lệ khác nhau, kẻ tấn công có thể lợi dụng sự khác biệt để vượt qua bộ lọc đường dẫn hoặc kiểm tra bảo mật.
+Modern decoders must reject overlong forms. If a proxy, application, and filesystem handle invalid byte sequences differently, an attacker may exploit the discrepancy to bypass path filters or security checks.
 
-### 9.2. Chính sách khi gặp byte không hợp lệ
+### 9.2. Policy Upon Encountering Invalid Bytes
 
-Thư viện có thể:
+A library can:
 
-- Báo lỗi và dừng giải mã.
-- Thay chuỗi byte lỗi bằng U+FFFD (replacement character).
-- Dùng một chính sách phục hồi riêng.
+- Report an error and stop decoding.
+- Replace invalid byte sequences with U+FFFD (replacement character).
+- Apply a custom recovery policy.
 
-Với dữ liệu giao thức, tên định danh hoặc dữ liệu cần kiểm tra bảo mật, thường nên dùng chế độ strict và từ chối đầu vào không hợp lệ. Thay thế âm thầm có thể làm hai thành phần hiểu cùng dữ liệu theo cách khác nhau.
+For protocol data, identifiers, or security-sensitive inputs, strict mode rejecting invalid input is generally preferred. Silent replacement can cause two components to interpret the same input differently.
 
 ## 10. UTF-16
 
-**UTF-16** dùng code unit 16 bit. Một Unicode scalar value được biểu diễn:
+**UTF-16** uses 16-bit code units. A Unicode scalar value is represented:
 
-- Bằng một code unit nếu nằm trong BMP và không thuộc vùng surrogate.
-- Bằng một cặp surrogate nếu nằm ngoài BMP.
+- By a single code unit if it lies in the BMP and outside the surrogate range.
+- By a surrogate pair if it lies outside the BMP.
 
-Vì vậy, UTF-16 không phải encoding có độ dài cố định một code unit cho mọi ký tự.
+Thus, UTF-16 is not a fixed-width encoding of one code unit per character.
 
-### 10.1. BMP và supplementary plane
+### 10.1. BMP and Supplementary Planes
 
-Ví dụ:
+Examples:
 
-| Ký tự | Code point | Code unit UTF-16 |
+| Character | Code point | UTF-16 code units |
 |---|---|---|
 | `A` | U+0041 | `0041` |
 | `é` | U+00E9 | `00E9` |
 | `€` | U+20AC | `20AC` |
 | `😀` | U+1F600 | `D83D DE00` |
 
-`😀` có code point U+1F600 nằm ngoài BMP nên cần hai code unit: high surrogate `D83D` và low surrogate `DE00`.
+`😀` has code point U+1F600 outside the BMP, so it requires two code units: high surrogate `D83D` and low surrogate `DE00`.
 
-Hai code unit này khi lưu thành byte có thứ tự khác nhau tùy encoding:
+When stored as bytes, these two code units take different byte orders depending on the encoding variant:
 
-| Encoding | Byte cho U+1F600 |
+| Encoding | Bytes for U+1F600 |
 |---|---|
 | UTF-16BE | `D8 3D DE 00` |
 | UTF-16LE | `3D D8 00 DE` |
 
-### 10.2. Tính surrogate pair
+### 10.2. Computing a Surrogate Pair
 
-Với code point \(U\) trong khoảng U+10000 đến U+10FFFF:
+For a code point \(U\) in the range U+10000 to U+10FFFF:
 
-1. Tính \(U' = U - 0x10000\).
+1. Compute \(U' = U - 0x10000\).
 2. High surrogate:
 
 \[
@@ -266,150 +266,150 @@ H = 0xD800 + (U' \gg 10)
 L = 0xDC00 + (U' \mathbin{\&} 0x3FF)
 \]
 
-Với U+1F600:
+For U+1F600:
 
 - \(U' = 0xF600\).
 - \(H = 0xD83D\).
 - \(L = 0xDE00\).
 
-Khi giải mã, một high surrogate phải đi cùng low surrogate hợp lệ. Surrogate đứng riêng không tạo thành một cặp UTF-16 hợp lệ.
+During decoding, a high surrogate must be paired with a valid low surrogate. An unpaired surrogate does not form a valid UTF-16 sequence.
 
-### 10.3. UTF-16 code unit không phải code point
+### 10.3. UTF-16 Code Units Are Not Code Points
 
-Một chuỗi UTF-16 chứa emoji ngoài BMP có hai code unit nhưng chỉ một code point. Nếu chương trình lặp từng code unit như thể mỗi phần tử là một ký tự hoàn chỉnh, nó có thể tách đôi surrogate pair và tạo chuỗi không hợp lệ.
+A UTF-16 string containing a non-BMP emoji has two code units yet only one code point. If a program iterates over code units as though each element were a complete character, it can split a surrogate pair and produce an invalid string.
 
-## 11. UTF-8 và UTF-16 khác nhau như thế nào?
+## 11. How Do UTF-8 and UTF-16 Differ?
 
-| Tiêu chí | UTF-8 | UTF-16 |
+| Criterion | UTF-8 | UTF-16 |
 |---|---|---|
-| Đơn vị code unit | 8 bit | 16 bit |
-| Độ dài cho một scalar value | 1–4 byte | 1 hoặc 2 code unit |
-| ASCII | 1 byte, tương thích trực tiếp | 1 code unit 16 bit |
-| Ký tự BMP phổ biến ngoài ASCII | Thường 2 hoặc 3 byte | Thường 1 code unit |
-| Ký tự ngoài BMP | 4 byte | 2 code unit |
-| Endianness | Không áp dụng | Cần quy định byte order khi lưu byte |
-| Phổ biến | Web, file, giao thức và Unix-like systems | Một số API/runtime, gồm JavaScript và Java string representation |
+| Code unit | 8 bits | 16 bits |
+| Length per scalar value | 1–4 bytes | 1 or 2 code units |
+| ASCII | 1 byte, directly compatible | 1 16-bit code unit |
+| Common non-ASCII BMP characters | Typically 2 or 3 bytes | Typically 1 code unit |
+| Non-BMP characters | 4 bytes | 2 code units |
+| Endianness | Not applicable | Requires byte-order specification when stored as bytes |
+| Prevalence | Web, files, protocols, and Unix-like systems | Certain APIs/runtimes, including JavaScript and Java string representation |
 
-Không có encoding nào luôn chiếm ít byte hơn cho mọi ngôn ngữ. Văn bản chủ yếu ASCII thường gọn hơn với UTF-8; một số văn bản dùng nhiều ký tự BMP có thể có kích thước khác khi lưu UTF-16.
+Neither encoding always uses fewer bytes for every language. Mostly ASCII text is typically more compact in UTF-8; some texts heavy in BMP characters can have different sizes in UTF-16.
 
-Trong thực tế, UTF-8 là lựa chọn mặc định tốt cho nhiều định dạng file và giao thức mới vì tương thích rộng và không phụ thuộc endianness. UTF-16 vẫn xuất hiện trong một số API và runtime; cần chuyển đổi rõ ràng tại ranh giới.
+In practice, UTF-8 is a strong default for most new file formats and protocols because of broad compatibility and endian-independence. UTF-16 still appears in some APIs and runtimes; convert explicitly at boundaries.
 
-## 12. Endianness và BOM
+## 12. Endianness and BOM
 
-UTF-16 code unit có 16 bit. Khi lưu thành byte, cần xác định thứ tự byte:
+UTF-16 code units are 16 bits wide. When storing as bytes, byte order must be specified:
 
-- **UTF-16BE**: byte có trọng số cao đứng trước.
-- **UTF-16LE**: byte có trọng số thấp đứng trước.
+- **UTF-16BE:** most significant byte first.
+- **UTF-16LE:** least significant byte first.
 
-Ví dụ code unit U+0041 có giá trị `0x0041`:
+Example code unit U+0041 with value `0x0041`:
 
-| Encoding | Byte |
+| Encoding | Bytes |
 |---|---|
 | UTF-16BE | `00 41` |
 | UTF-16LE | `41 00` |
 
 ### 12.1. Byte Order Mark
 
-Byte Order Mark (BOM) là dấu hiệu ở đầu luồng có thể giúp nhận diện encoding hoặc byte order:
+A Byte Order Mark (BOM) is a marker at the beginning of a stream that can help identify encoding or byte order:
 
-| Encoding | Byte signature thường gặp |
+| Encoding | Common byte signature |
 |---|---|
 | UTF-8 BOM | `EF BB BF` |
 | UTF-16BE BOM | `FE FF` |
 | UTF-16LE BOM | `FF FE` |
 
-Trong UTF-16, BOM có thể cho biết byte order nếu định dạng cho phép. Một số giao thức hoặc định dạng quy định byte order sẵn nên không cần BOM.
+In UTF-16, a BOM can indicate byte order if permitted by the format. Some protocols or formats fix byte order beforehand and do not need a BOM.
 
-UTF-8 không có vấn đề endianness và không cần BOM. Một số công cụ vẫn ghi UTF-8 BOM để hỗ trợ nhận diện, nhưng một số parser hoặc chương trình cũ có thể coi ba byte đó là nội dung đầu tệp. Vì vậy, chỉ thêm BOM khi định dạng hoặc môi trường đích yêu cầu.
+UTF-8 has no endianness issue and does not need a BOM. Some tools still write a UTF-8 BOM to aid detection, yet older parsers or programs may treat those three bytes as file content at the beginning. Therefore, add a BOM only when required by the target format or environment.
 
-## 13. Unicode normalization
+## 13. Unicode Normalization
 
-Cùng một văn bản có thể có nhiều chuỗi code point tương đương về mặt văn bản. Ví dụ chữ `é`:
+The same text can have multiple textually equivalent code point sequences. For example, the letter `é`:
 
-- Dạng dựng sẵn: U+00E9.
-- Dạng phân rã: U+0065 U+0301.
+- Precomposed form: U+00E9.
+- Decomposed form: U+0065 U+0301.
 
-Hai dạng thường hiển thị giống nhau nhưng có byte và độ dài khác nhau. **Unicode normalization** chuẩn hóa các chuỗi tương đương theo quy tắc Unicode.
+Both typically render identically yet have different bytes and lengths. **Unicode normalization** standardizes equivalent sequences according to Unicode rules.
 
-### 13.1. Bốn dạng normalization
+### 13.1. Four Normalization Forms
 
-| Dạng | Ý nghĩa |
+| Form | Meaning |
 |---|---|
-| NFC | Canonical decomposition rồi canonical composition |
+| NFC | Canonical decomposition followed by canonical composition |
 | NFD | Canonical decomposition |
-| NFKC | Compatibility decomposition rồi canonical composition |
+| NFKC | Compatibility decomposition followed by canonical composition |
 | NFKD | Compatibility decomposition |
 
-NFC thường được dùng khi muốn biểu diễn văn bản theo dạng chuẩn có composition. NFD dùng dạng phân rã. NFKC/NFKD còn áp dụng tương đương compatibility, có thể làm mất một số khác biệt định dạng hoặc ý nghĩa trình bày.
+NFC is commonly used when a canonical composed form is desired. NFD produces decomposed forms. NFKC/NFKD also apply compatibility equivalences, which may erase certain formatting distinctions or presentational meanings.
 
-Các thuộc tính ký tự, quy tắc phân đoạn và dữ liệu normalization được định nghĩa theo phiên bản Unicode. Khi nhiều dịch vụ cùng xử lý định danh hoặc dữ liệu cần so sánh nhất quán, nên kiểm soát phiên bản thư viện Unicode và chính sách nâng cấp để tránh kết quả khác nhau giữa các thành phần.
+Character properties, segmentation rules, and normalization data are defined per Unicode version. When multiple services process identifiers or data requiring consistent comparison, control Unicode library versions and upgrade policies to avoid diverging results across components.
 
-### 13.2. Khi nào cần normalization?
+### 13.2. When Is Normalization Needed?
 
-Normalization hữu ích khi:
+Normalization is useful when:
 
-- So sánh chuỗi có thể được nhập theo nhiều dạng Unicode tương đương.
-- Tạo khóa tra cứu hoặc định danh cần biểu diễn nhất quán.
-- Tránh lưu cùng một nội dung ở nhiều dạng code point không cần thiết.
-- Chuẩn hóa dữ liệu trước khi lập chỉ mục tìm kiếm, theo chính sách ứng dụng.
+- Comparing strings that may be entered in multiple Unicode-equivalent forms.
+- Creating lookup keys or identifiers requiring consistent representation.
+- Avoiding storing identical content in unnecessarily varying code point forms.
+- Standardizing data before search indexing, per application policy.
 
-Normalization không phải transliteration. Nó không tự chuyển chữ Việt thành không dấu, không dịch ngôn ngữ và không giải quyết mọi ký tự nhìn giống nhau.
+Normalization is not transliteration. It does not automatically strip Vietnamese diacritics, translate languages, or resolve all visually similar characters.
 
-### 13.3. NFKC có thể làm mất khác biệt
+### 13.3. NFKC Can Discard Distinctions
 
-Một số ký tự có dạng compatibility như ký tự full-width hoặc ligature có thể được biến đổi về dạng tương thích thông thường. Điều này hữu ích cho một số tác vụ tìm kiếm hoặc định danh, nhưng không nên áp dụng tùy tiện lên văn bản gốc nếu cần bảo toàn cách viết chính xác.
+Characters with compatibility forms, such as full-width characters or ligatures, may be mapped to ordinary compatible equivalents. This helps in certain search or identifier workflows, yet should not be applied indiscriminately to original text when exact spelling must be preserved.
 
-### 13.4. Normalization không giải quyết confusable
+### 13.4. Normalization Does Not Resolve Confusables
 
-Hai ký tự từ các hệ chữ viết khác nhau có thể trông gần giống nhau nhưng có code point khác nhau. Ví dụ chữ Latin `a` và chữ Cyrillic `а` có hình dạng tương tự trong nhiều font nhưng là hai ký tự khác nhau.
+Two characters from different scripts can look nearly identical while having distinct code points. For example, Latin `a` and Cyrillic `а` look similar in many fonts yet are two different characters.
 
-Normalization không nhất thiết biến chúng thành một. Hệ thống xử lý username, domain hoặc mã định danh cần chính sách phát hiện confusable và script mixing riêng nếu threat model yêu cầu.
+Normalization does not necessarily collapse them into one. Systems handling usernames, domains, or identifiers need dedicated confusable and script-mixing detection policies if required by the threat model.
 
-## 14. Case conversion và case folding
+## 14. Case Conversion and Case Folding
 
-Chuyển chữ hoa/chữ thường không phải chỉ là cộng hoặc trừ một hằng số trong mã ký tự. Quy tắc phụ thuộc ngôn ngữ và Unicode properties.
+Upper/lowercase conversion is not simply adding or subtracting a constant in character codes. Rules depend on language and Unicode properties.
 
-- **Lowercase/uppercase conversion** chuyển dạng chữ theo quy tắc Unicode và locale phù hợp.
-- **Case folding** tạo dạng phục vụ so sánh không phân biệt hoa thường, thường dùng trong tìm kiếm hoặc matching.
+- **Lowercase/uppercase conversion:** changes letter casing per Unicode and appropriate locale rules.
+- **Case folding:** produces a form suited for case-insensitive comparison, commonly used in search or matching.
 
-Một số ngôn ngữ có quy tắc đặc biệt. Ví dụ chữ `I` trong tiếng Thổ Nhĩ Kỳ có các dạng hoa/thường khác với quy tắc đơn giản của tiếng Anh.
+Some languages have special rules. For example, the letter `I` in Turkish has uppercase/lowercase mappings different from simple English rules.
 
-Không nên tự chuyển toàn bộ văn bản sang lowercase để làm khóa định danh nếu chưa xác định chính sách locale, normalization và case folding. Đối với mật khẩu, không tự ý lowercase hoặc case-fold vì việc đó thay đổi bí mật mà người dùng nhập.
+Do not blindly lowercase all text to form identifier keys without defining locale, normalization, and case-folding policies. For passwords, never silently lowercase or case-fold, because doing so alters the secret entered by the user.
 
-## 15. Độ dài chuỗi: byte, code unit, code point và grapheme
+## 15. String Length: Bytes, Code Units, Code Points, and Graphemes
 
-Một chuỗi có thể có nhiều độ dài khác nhau tùy đơn vị đo.
+A string can have multiple different lengths depending on the unit measured.
 
-| Văn bản | UTF-8 bytes | UTF-16 code units | Code points | Grapheme clusters thường gặp |
+| Text | UTF-8 bytes | UTF-16 code units | Code points | Typical grapheme clusters |
 |---|---:|---:|---:|---:|
 | `A` | 1 | 1 | 1 | 1 |
 | `é` (U+00E9) | 2 | 1 | 1 | 1 |
 | `e` + U+0301 | 3 | 2 | 2 | 1 |
 | `😀` | 4 | 2 | 1 | 1 |
-| `👨‍👩‍👧‍👦` | Nhiều byte | Nhiều code unit | Nhiều code point | Thường 1 |
+| `👨‍👩‍👧‍👦` | Many bytes | Many code units | Many code points | Usually 1 |
 
-Do đó:
+Therefore:
 
-- Độ dài byte dùng để tính kích thước lưu trữ hoặc giới hạn gói tin.
-- Độ dài code unit phản ánh đơn vị nội bộ của một số runtime.
-- Độ dài code point đếm các giá trị Unicode trong chuỗi hợp lệ.
-- Độ dài grapheme cluster gần với số ký tự người dùng nhìn thấy.
+- Byte length is used for storage sizing or packet limits.
+- Code unit length reflects internal units of certain runtimes.
+- Code point length counts Unicode values in a valid string.
+- Grapheme cluster length approximates user-perceived characters.
 
-Trước khi viết hàm `length`, `truncate` hoặc validation, cần xác định yêu cầu đang nói đến đơn vị nào.
+Before writing a `length`, `truncate`, or validation function, verify which unit the requirement specifies.
 
-## 16. Chỉ số chuỗi trong các ngôn ngữ lập trình
+## 16. String Indexing Across Programming Languages
 
-Các runtime có mô hình chuỗi khác nhau:
+Runtimes use different string models:
 
-| Môi trường | Cách hiểu thường gặp |
+| Environment | Common interpretation |
 |---|---|
-| C với `char *` | Dãy byte kết thúc bằng NUL; UTF-8 cần xử lý nhiều byte cho một scalar value |
-| Python `str` | Chuỗi Unicode; `len()` đếm code point, không đếm grapheme cluster |
-| Java `String` | UTF-16 code unit; `length()` đếm code unit |
-| JavaScript `String` | UTF-16 code unit; `length` đếm code unit |
-| Rust `str` | UTF-8 hợp lệ; `len()` trả số byte, không phải số code point |
+| C with `char *` | NUL-terminated byte sequence; UTF-8 requires handling multiple bytes per scalar value |
+| Python `str` | Unicode string; `len()` counts code points, not grapheme clusters |
+| Java `String` | UTF-16 code units; `length()` counts code units |
+| JavaScript `String` | UTF-16 code units; `length` counts code units |
+| Rust `str` | Valid UTF-8; `len()` returns byte count, not code point count |
 
-### 16.1. Ví dụ JavaScript
+### 16.1. JavaScript Example
 
 ~~~javascript
 const s = "😀";
@@ -424,28 +424,28 @@ const parts = [...new Intl.Segmenter("vi", {
 console.log(parts.length);    // 1 grapheme cluster
 ~~~
 
-`[...s]` lặp theo code point đối với chuỗi hợp lệ, nhưng không tự phân đoạn grapheme cluster. `Intl.Segmenter` hỗ trợ phân đoạn theo quy tắc Unicode trong runtime có triển khai API này.
+`[...s]` iterates by code point for valid strings, yet does not segment grapheme clusters. `Intl.Segmenter` supports segmentation according to Unicode rules in runtimes implementing this API.
 
-### 16.2. Ví dụ Python
+### 16.2. Python Example
 
 ~~~python
 import unicodedata
 
-s1 = "\u00e9"       # é: một code point
-s2 = "e\u0301"      # e + combining acute: hai code point
+s1 = "\u00e9"       # é: one code point
+s2 = "e\u0301"      # e + combining acute: two code points
 
 print(len(s1))      # 1
 print(len(s2))      # 2
-print(s1 == s2)     # False trước normalization
+print(s1 == s2)     # False before normalization
 
 n1 = unicodedata.normalize("NFC", s1)
 n2 = unicodedata.normalize("NFC", s2)
 print(n1 == n2)     # True
 ~~~
 
-`len()` của Python không phải số grapheme cluster. Nếu giao diện cần giới hạn theo ký tự người dùng cảm nhận, cần dùng thư viện phân đoạn Unicode phù hợp.
+Python's `len()` is not the grapheme cluster count. If a UI requires limiting by user-perceived characters, use an appropriate Unicode segmentation library.
 
-### 16.3. Ví dụ C với UTF-8
+### 16.3. C Example with UTF-8
 
 ~~~c
 #include <stdio.h>
@@ -459,23 +459,23 @@ int main(void) {
 }
 ~~~
 
-Trên hệ thống dùng byte 8 bit, chuỗi UTF-8 của emoji này có bốn byte. `strlen()` đếm byte đến byte NUL kết thúc chuỗi, không đếm code point hoặc grapheme cluster. Trong C, `char` không mặc nhiên là một Unicode character.
+On systems with 8-bit bytes, the UTF-8 string for this emoji has four bytes. `strlen()` counts bytes up to the terminating NUL byte, not code points or grapheme clusters. In C, `char` is not inherently a Unicode character.
 
-## 17. Mã hóa và giải mã dữ liệu
+## 17. Encoding and Decoding Data
 
-**Encoding** chuyển chuỗi Unicode thành byte theo một quy tắc. **Decoding** chuyển byte thành chuỗi Unicode theo encoding được chỉ định.
+**Encoding** converts a Unicode string into bytes according to a rule. **Decoding** converts bytes into a Unicode string under a specified encoding.
 
 ~~~mermaid
 flowchart LR
-    A["Unicode string trong ứng dụng"] --> B["Encoder: UTF-8 hoặc UTF-16"]
+    A["Unicode string in application"] --> B["Encoder: UTF-8 or UTF-16"]
     B --> C["Byte sequence"]
     C --> D["File / network / database"]
-    D --> E["Byte sequence nhận được"]
-    E --> F["Decoder đúng encoding"]
+    D --> E["Received byte sequence"]
+    E --> F["Decoder with matching encoding"]
     F --> G["Unicode string"]
 ~~~
 
-Ví dụ Python:
+Python example:
 
 ~~~python
 text = "Xin chào 😀"
@@ -487,214 +487,214 @@ assert restored == text
 print(data.hex())
 ~~~
 
-Nếu dùng sai encoding khi decode, chương trình có thể tạo ra chuỗi sai hoặc báo lỗi. Không nên đoán encoding chỉ dựa trên một vài byte nếu định dạng đã có metadata hoặc quy tắc khai báo.
+If the wrong encoding is used when decoding, the program can produce garbled text or raise an error. Never guess encoding from just a few bytes when the format already provides metadata or declaration rules.
 
-### 17.1. Strict và replacement
+### 17.1. Strict vs. Replacement
 
-Python cho phép chọn chính sách lỗi:
+Python allows selecting an error policy:
 
 ~~~python
 raw = b"\xff"
 
 raw.decode("utf-8", errors="strict")      # UnicodeDecodeError
-raw.decode("utf-8", errors="replace")     # chứa U+FFFD
+raw.decode("utf-8", errors="replace")     # contains U+FFFD
 ~~~
 
-`strict` giúp phát hiện dữ liệu không hợp lệ. `replace` hữu ích khi hiển thị nội dung không tin cậy hoặc phục hồi log, nhưng có thể làm mất thông tin byte gốc. Nếu cần forensic hoặc round-trip chính xác, phải lưu lại byte gốc.
+`strict` helps catch invalid data. `replace` is useful when displaying untrusted content or recovering logs, though it can lose original byte information. If forensics or exact round-trip is required, retain the original bytes.
 
-### 17.2. Round-trip
+### 17.2. Round-Trip
 
-Một chuỗi có thể encode rồi decode trở lại giống ban đầu khi dùng đúng encoding, cùng chính sách và dữ liệu đầu vào hợp lệ:
+A string can be encoded and decoded back to the original when using the correct encoding, consistent policy, and valid input:
 
 \[
 \operatorname{decode}(\operatorname{encode}(s)) = s
 \]
 
-Với các code page giới hạn, một số ký tự không biểu diễn được. Quá trình chuyển sang code page đó có thể báo lỗi, thay bằng `?` hoặc làm mất dữ liệu tùy chính sách.
+With limited code pages, some characters cannot be represented. Converting to such a code page may fail, substitute `?`, or lose data depending on policy.
 
-## 18. Văn bản trong file, mạng và database
+## 18. Text in Files, Networks, and Databases
 
-### 18.1. File
+### 18.1. Files
 
-Định dạng file nên xác định encoding bằng quy ước hoặc metadata rõ ràng. UTF-8 thường là lựa chọn thuận tiện cho văn bản đa ngôn ngữ. Nếu file dùng UTF-16, cần biết byte order và cách xử lý BOM.
+File formats should specify encoding via explicit convention or metadata. UTF-8 is typically a convenient choice for multilingual text. If a file uses UTF-16, byte order and BOM handling must be known.
 
-Tên file trên filesystem có thể được xử lý theo quy tắc riêng của hệ điều hành và filesystem. Không nên giả định mọi filesystem chuẩn hóa tên theo cùng một dạng Unicode.
+Filenames on a filesystem may be processed under OS- and filesystem-specific rules. Never assume all filesystems normalize filenames to the same Unicode form.
 
-### 18.2. Giao thức mạng
+### 18.2. Network Protocols
 
-Giao thức nên chỉ rõ encoding của trường văn bản. Với dữ liệu JSON trao đổi qua mạng, UTF-8 là cách mã hóa phổ biến và được các hệ thống hiện đại hỗ trợ rộng.
+Protocols should explicitly specify the encoding of text fields. For JSON exchanged over a network, UTF-8 is the standard encoding widely supported across modern systems.
 
-Không nên để client gửi UTF-8 còn server tự đoán Windows-1252 hoặc encoding theo locale. Cùng một byte phải được diễn giải nhất quán ở các thành phần trung gian và backend.
+Never let a client send UTF-8 while the server guesses Windows-1252 or a locale-dependent encoding. The exact same bytes must be interpreted consistently across intermediaries and backends.
 
-### 18.3. Database
+### 18.3. Databases
 
-Database cần cấu hình character set và collation phù hợp. Character set quyết định cách lưu và biểu diễn ký tự; collation quyết định quy tắc so sánh, sắp xếp và đôi khi matching.
+Databases need appropriate character set and collation configurations. Character sets determine how characters are stored and represented; collations determine comparison, sorting, and sometimes matching rules.
 
-Hai chuỗi có thể có byte khác nhau nhưng được collation xem là tương đương; ngược lại, cùng cách hiển thị không bảo đảm có cùng byte hoặc code point. Unique index cần dùng đúng quy tắc nghiệp vụ để tránh trùng hoặc phân biệt sai dữ liệu.
+Two strings may have different bytes yet be considered equal by a collation; conversely, identical appearance does not guarantee identical bytes or code points. Unique indexes must follow proper business rules to avoid false duplicates or mismatched keys.
 
-### 18.4. Line ending
+### 18.4. Line Endings
 
-Các hệ thống có thể biểu diễn kết thúc dòng bằng:
+Systems may represent line endings with:
 
-- LF (`0x0A`), phổ biến trên Unix-like systems.
-- CRLF (`0x0D 0x0A`), phổ biến trong định dạng văn bản Windows.
-- CR (`0x0D`), dùng trong một số định dạng cũ.
+- LF (`0x0A`), common on Unix-like systems.
+- CRLF (`0x0D 0x0A`), common in Windows text formats.
+- CR (`0x0D`), used in some legacy formats.
 
-Line ending không phải khác biệt giữa UTF-8 và UTF-16. Đây là quy ước nội dung văn bản ở cấp cao hơn encoding.
+Line endings are not a difference between UTF-8 and UTF-16. They are a text-content convention at a layer above encoding.
 
-## 19. Sorting, searching và collation
+## 19. Sorting, Searching, and Collation
 
-So sánh byte không tương đương sắp xếp theo ngôn ngữ tự nhiên.
+Byte comparison is not equivalent to natural-language sorting.
 
-- Thứ tự code point không luôn trùng thứ tự từ điển của một ngôn ngữ.
-- Hai chuỗi tương đương sau normalization có thể có byte khác nhau.
-- Quy tắc sắp xếp tiếng Việt có thể khác tiếng Anh hoặc tiếng Thổ Nhĩ Kỳ.
-- Case-insensitive search cần quy tắc case folding và locale phù hợp.
+- Code point order does not always match dictionary order for a language.
+- Two strings equivalent after normalization may still have different bytes.
+- Vietnamese sorting rules can differ from English or Turkish.
+- Case-insensitive search needs proper case folding and locale rules.
 
-Nếu cần sắp xếp tên người, địa danh hoặc nội dung ngôn ngữ tự nhiên, dùng collation/locale-aware library thay vì so sánh byte UTF-8 đơn thuần.
+When sorting personal names, place names, or natural-language text, use a collation/locale-aware library instead of raw UTF-8 byte comparison.
 
-Tìm kiếm không dấu hoặc tìm kiếm gần đúng là một chính sách riêng. Có thể cần tách dấu, case folding hoặc transliteration, nhưng phải giữ nguyên văn bản gốc để hiển thị và tránh làm mất ý nghĩa.
+Accent-insensitive or fuzzy search is a separate policy. It may involve stripping diacritics, case folding, or transliteration, while keeping the original text intact for display and preserving meaning.
 
-## 20. Lỗi bảo mật và tính nhất quán Unicode
+## 20. Security Pitfalls and Unicode Consistency
 
-Unicode hỗ trợ nhiều hệ chữ viết nhưng cũng tạo ra các trường hợp cần xử lý cẩn thận.
+Unicode supports many writing systems, yet also introduces edge cases needing careful handling.
 
-### 20.1. Truncation giữa chuỗi mã hóa
+### 20.1. Truncation Mid-Sequence
 
-Nếu cắt UTF-8 theo số byte tùy ý, điểm cắt có thể nằm giữa một chuỗi nhiều byte. Kết quả là byte sequence không còn hợp lệ.
+Truncating UTF-8 at an arbitrary byte count can slice inside a multi-byte sequence, leaving an invalid byte sequence.
 
-Ngay cả khi cắt đúng ranh giới code point, vẫn có thể tách grapheme cluster, ví dụ để lại chữ cái nhưng mất dấu kết hợp hoặc tách emoji ZWJ.
+Even cutting on a code point boundary can still split a grapheme cluster—for instance, keeping a base letter while dropping a combining mark or splitting a ZWJ emoji.
 
-Giải pháp:
+Solutions:
 
-- Nếu giới hạn storage/protocol theo byte, cắt tại ranh giới UTF-8 hợp lệ.
-- Nếu giới hạn nội dung hiển thị, cắt theo grapheme cluster.
-- Không cắt UTF-16 giữa surrogate pair.
+- If enforcing storage/protocol byte limits, truncate at a valid UTF-8 boundary.
+- If limiting displayed content, truncate by grapheme cluster.
+- Never split UTF-16 in the middle of a surrogate pair.
 
-### 20.2. Unicode confusables
+### 20.2. Unicode Confusables
 
-Một số ký tự từ hệ chữ khác nhau có thể trông gần giống nhau. Kẻ tấn công có thể tạo username, domain hoặc tên file trông giống định danh đáng tin cậy.
+Characters from different scripts can look nearly identical. An attacker can craft usernames, domains, or filenames that mimic trusted identifiers.
 
-Với định danh nhạy cảm, cân nhắc:
+For sensitive identifiers, consider:
 
-- Chính sách script được phép.
-- Phát hiện trộn nhiều hệ chữ bất thường.
-- Unicode confusable detection theo dữ liệu chuẩn phù hợp.
-- Hiển thị dạng escaped hoặc thông tin bổ sung khi cần.
-- Chuẩn hóa nhất quán trước khi so sánh.
+- Allowed script policies.
+- Detecting suspicious mixed-script strings.
+- Unicode confusable detection using appropriate standard data.
+- Displaying escaped forms or supplementary info when needed.
+- Consistent normalization before comparison.
 
-### 20.3. Bidi control và ký tự vô hình
+### 20.3. Bidi Controls and Invisible Characters
 
-Các ký tự điều khiển hướng chữ (bidirectional controls), zero-width characters và combining marks có thể làm nội dung hiển thị khác thứ tự hoặc khác cách người đọc kỳ vọng.
+Bidirectional control characters, zero-width characters, and combining marks can make content render in a different order or appearance than readers expect.
 
-Trong mã nguồn, log, tên tệp và định danh, nên cân nhắc hiển thị hoặc từ chối các ký tự điều khiển không cần thiết. Không xóa mọi ký tự vô hình một cách mù quáng vì một số ký tự là thành phần hợp lệ của văn bản và emoji.
+In source code, logs, filenames, and identifiers, consider flagging or rejecting unnecessary control characters. Never strip all invisible characters blindly, because some are valid components of text and emoji.
 
-### 20.4. Decoder khác nhau giữa các tầng
+### 20.4. Differing Decoders Across Layers
 
-Nếu reverse proxy, application server và backend giải mã byte sequence không hợp lệ theo các quy tắc khác nhau, cùng một request có thể được hiểu thành hai chuỗi khác nhau.
+If a reverse proxy, application server, and backend decode invalid byte sequences using different rules, the exact same request can be interpreted as two different strings.
 
-Hãy thống nhất:
+Align on:
 
-- Encoding được chấp nhận.
-- Chế độ lỗi strict hoặc replacement.
-- Quy tắc normalization.
-- Quy tắc canonicalization trước authorization và path validation.
-- Giới hạn byte/code point/grapheme ở cùng một tầng logic.
+- Accepted encodings.
+- Strict vs. replacement error mode.
+- Normalization rules.
+- Canonicalization rules before authorization and path validation.
+- Byte/code point/grapheme limits at the same logical layer.
 
-Không xác thực một dạng chuỗi rồi dùng một dạng đã được decode/normalize khác để truy cập tài nguyên.
+Never validate one form of a string and then use a differently decoded/normalized form to access resources.
 
-### 20.5. Mật khẩu và normalization
+### 20.5. Passwords and Normalization
 
-Không tự ý trim, lowercase, case-fold hoặc normalize mật khẩu nếu chính sách xác thực không quy định. Việc thay đổi chuỗi có thể làm mật khẩu người dùng nhập khác với bí mật ban đầu.
+Do not silently trim, lowercase, case-fold, or normalize passwords unless specified by the authentication policy. Altering the string can make the user's input diverge from the original secret.
 
-Nếu hệ thống có chính sách Unicode normalization cho mật khẩu, cần áp dụng thống nhất ở cả lúc tạo và lúc xác thực, công bố rõ hành vi và không thay đổi âm thầm đối với dữ liệu cũ.
+If a system defines a Unicode normalization policy for passwords, apply it consistently at both creation and verification, document the behavior clearly, and avoid silently changing legacy credentials.
 
-## 21. Quy trình xử lý văn bản an toàn
+## 21. Safe Text-Processing Pipeline
 
-Một pipeline đáng tin cậy:
+A reliable pipeline:
 
-1. Nhận byte từ file, socket hoặc database.
-2. Xác định encoding theo hợp đồng của nguồn dữ liệu.
-3. Decode bằng decoder strict nếu dữ liệu cần hợp lệ.
-4. Áp dụng normalization theo mục đích và chính sách của ứng dụng.
-5. Kiểm tra ký tự điều khiển, script, độ dài và quy tắc nghiệp vụ.
-6. So sánh hoặc tra cứu bằng collation/case folding phù hợp.
-7. Lưu nội bộ dưới dạng chuỗi Unicode của runtime hoặc encoding chuẩn của database.
-8. Encode rõ ràng khi xuất ra file, mạng hoặc API.
+1. Receive bytes from file, socket, or database.
+2. Identify encoding according to the data source contract.
+3. Decode with a strict decoder when validity is required.
+4. Apply normalization per application purpose and policy.
+5. Validate control characters, scripts, length, and business rules.
+6. Compare or look up using appropriate collation/case folding.
+7. Store internally as runtime Unicode strings or standard database encoding.
+8. Encode explicitly when outputting to file, network, or API.
 
-Không chuyển đổi qua nhiều code page không cần thiết. Mỗi lần chuyển đổi có thể làm mất dữ liệu nếu đích không biểu diễn được ký tự nguồn.
+Avoid converting through multiple unnecessary code pages. Each conversion can lose data if the target cannot represent a source character.
 
-### 21.1. Ví dụ: nhận tên người dùng
+### 21.1. Example: Accepting a Username
 
-Giả sử API nhận username:
+Suppose an API accepts a username:
 
-- Quy định dữ liệu đầu vào là UTF-8.
-- Từ chối byte sequence UTF-8 không hợp lệ.
-- Áp dụng NFC nếu chính sách định danh yêu cầu.
-- Áp dụng case folding theo quy tắc được chọn nếu username không phân biệt hoa thường.
-- Kiểm tra số grapheme hoặc code point theo yêu cầu sản phẩm.
-- Kiểm tra ký tự điều khiển, script và confusable theo threat model.
-- Lưu giá trị chuẩn hóa cùng giá trị hiển thị gốc nếu nghiệp vụ cần bảo toàn cách người dùng nhập.
+- Require UTF-8 input.
+- Reject invalid UTF-8 byte sequences.
+- Apply NFC if required by the identifier policy.
+- Apply case folding under chosen rules if usernames are case-insensitive.
+- Check grapheme or code point count per product requirements.
+- Check control characters, scripts, and confusables per threat model.
+- Store the normalized key alongside the original display form if business logic preserves user casing/input.
 
-Chính sách này cần được áp dụng nhất quán khi đăng ký, đăng nhập, tìm kiếm và kiểm tra trùng username.
+Apply this policy consistently during registration, login, search, and duplicate-username checks.
 
-## 22. Những lỗi thường gặp
+## 22. Common Mistakes
 
-| Lỗi | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Correct approach |
 |---|---|---|
-| Coi ASCII mở rộng là một bảng mã duy nhất | Byte được diễn giải khác giữa hệ thống | Ghi rõ code page hoặc dùng Unicode |
-| Coi Unicode và UTF-8 là một | Nhầm không gian mã với encoding | Phân biệt code point và cách mã hóa |
-| Coi một code point là một ký tự hiển thị | Đếm sai dấu kết hợp và emoji | Dùng grapheme segmentation khi cần |
-| Coi UTF-16 luôn một code unit cho mỗi ký tự | Tách đôi surrogate pair | Xử lý supplementary code point |
-| Cắt UTF-8 ở vị trí byte bất kỳ | Tạo chuỗi byte không hợp lệ | Cắt tại ranh giới encoding |
-| Đo `length` mà không xác định đơn vị | Giới hạn dữ liệu sai | Chọn byte, code unit, code point hoặc grapheme |
-| Dùng sai encoding khi decode | Mojibake hoặc mất dữ liệu | Khai báo encoding rõ ràng |
-| Tự bỏ BOM ở mọi định dạng | Có thể làm sai byte order UTF-16 | Tuân thủ định dạng và API |
-| Dùng NFKC cho mọi văn bản | Mất khác biệt compatibility | Chọn normalization theo mục đích |
-| So sánh byte để sắp xếp ngôn ngữ tự nhiên | Thứ tự không đúng locale | Dùng collation phù hợp |
-| Chỉ kiểm tra hình thức hiển thị | Bỏ sót confusable hoặc ký tự điều khiển | Kiểm tra code point và chính sách Unicode |
-| Normalize mật khẩu tùy tiện | Thay đổi bí mật người dùng nhập | Định nghĩa chính sách xác thực rõ ràng |
+| Treating extended ASCII as a single map | Bytes are interpreted differently across systems | Specify the code page or use Unicode |
+| Equating Unicode and UTF-8 | Confusing codespace with encoding | Distinguish code points from encoding scheme |
+| Treating one code point as one visible character | Miscounting combining marks and emoji | Use grapheme segmentation when needed |
+| Assuming UTF-16 is always one code unit per character | Splitting surrogate pairs | Handle supplementary code points |
+| Cutting UTF-8 at arbitrary byte positions | Producing invalid byte sequences | Truncate at encoding boundaries |
+| Measuring `length` without specifying units | Incorrect data limits | Specify bytes, code units, code points, or graphemes |
+| Decoding with the wrong encoding | Mojibake or data loss | Declare encoding explicitly |
+| Stripping BOM unconditionally in all formats | Can break UTF-16 byte order | Follow format and API specifications |
+| Applying NFKC to all text | Losing compatibility distinctions | Choose normalization based on purpose |
+| Comparing raw bytes for natural-language sorting | Non-locale ordering | Use appropriate collation |
+| Checking only visual appearance | Missing confusables or control characters | Check code points and Unicode policy |
+| Normalizing passwords arbitrarily | Altering user-entered secrets | Define an explicit authentication policy |
 
-## 23. Checklist khi thiết kế hệ thống văn bản
+## 23. Checklist for Designing a Text System
 
-Trước khi lưu hoặc truyền văn bản, hãy xác định:
+Before storing or transmitting text, determine:
 
-1. Encoding đầu vào là gì?
-2. Dữ liệu có được kiểm tra UTF-8/UTF-16 hợp lệ không?
-3. Hệ thống đo giới hạn theo byte, code unit, code point hay grapheme cluster?
-4. Có cần normalization không? Dùng NFC, NFD, NFKC hay NFKD?
-5. Có cần case folding hoặc collation theo locale không?
-6. Byte Order Mark có được định dạng cho phép hoặc yêu cầu không?
-7. Các thành phần proxy, server, database và client có cùng quy tắc decode không?
-8. Có cần phát hiện ký tự vô hình, bidi control hoặc confusable không?
-9. Dữ liệu có được cắt ở ranh giới hợp lệ không?
-10. Có bảo toàn byte gốc khi cần điều tra hoặc round-trip không?
+1. What is the input encoding?
+2. Is data validated as valid UTF-8/UTF-16?
+3. Does the system measure limits in bytes, code units, code points, or grapheme clusters?
+4. Is normalization needed? NFC, NFD, NFKC, or NFKD?
+5. Is locale-aware case folding or collation needed?
+6. Is a Byte Order Mark permitted or required by the format?
+7. Do proxy, server, database, and client share the same decoding rules?
+8. Is detection of invisible characters, bidi controls, or confusables needed?
+9. Is truncation performed on valid boundaries?
+10. Are original bytes preserved when needed for forensics or round-trip?
 
-## 24. Tự kiểm tra
+## 24. Self-Check
 
-1. ASCII biểu diễn được bao nhiêu giá trị và dùng bao nhiêu bit?
-2. Vì sao “extended ASCII” là cách gọi mơ hồ?
-3. Unicode và UTF-8 khác nhau như thế nào?
-4. Code point khác Unicode scalar value ra sao?
-5. Grapheme cluster khác code point như thế nào?
-6. Vì sao chữ `é` có thể có hai biểu diễn Unicode?
-7. UTF-8 dùng bao nhiêu byte cho một scalar value?
-8. Vì sao UTF-8 không có little-endian hoặc big-endian?
-9. Byte nào là continuation byte trong UTF-8?
-10. Overlong encoding là gì và vì sao decoder phải từ chối?
-11. UTF-16 biểu diễn code point ngoài BMP như thế nào?
-12. U+1F600 được biểu diễn bằng surrogate pair nào?
-13. UTF-16BE và UTF-16LE khác nhau ra sao?
-14. BOM có vai trò gì và UTF-8 có bắt buộc BOM không?
-15. NFC khác NFKC như thế nào?
-16. Vì sao `length` trong JavaScript có thể khác số code point?
-17. Vì sao `strlen()` không đếm ký tự UTF-8?
-18. Vì sao cần strict decoding ở ranh giới giao thức?
-19. Unicode normalization có loại bỏ mọi confusable không?
-20. Khi cắt chuỗi cho giao diện, nên cân nhắc đơn vị nào?
+1. How many values does ASCII represent, and how many bits does it use?
+2. Why is "extended ASCII" an ambiguous term?
+3. How do Unicode and UTF-8 differ?
+4. How does a code point differ from a Unicode scalar value?
+5. How does a grapheme cluster differ from a code point?
+6. Why can the letter `é` have two Unicode representations?
+7. How many bytes does UTF-8 use per scalar value?
+8. Why does UTF-8 have no little-endian or big-endian variant?
+9. Which byte pattern marks a continuation byte in UTF-8?
+10. What is an overlong encoding, and why must decoders reject it?
+11. How does UTF-16 represent code points outside the BMP?
+12. Which surrogate pair represents U+1F600?
+13. How do UTF-16BE and UTF-16LE differ?
+14. What role does a BOM serve, and does UTF-8 require one?
+15. How does NFC differ from NFKC?
+16. Why can `length` in JavaScript differ from code point count?
+17. Why does `strlen()` not count UTF-8 characters?
+18. Why is strict decoding important at protocol boundaries?
+19. Does Unicode normalization eliminate all confusables?
+20. Which unit should be considered when truncating text for UI display?
 
-**Gợi ý trả lời:** ASCII có 128 giá trị 7 bit; extended ASCII gồm nhiều code page; Unicode xác định code point còn UTF-8 mã hóa chúng thành byte; scalar value loại trừ surrogate range; grapheme cluster gom một hoặc nhiều code point thành đơn vị người dùng cảm nhận; `é` có thể là U+00E9 hoặc U+0065 U+0301; UTF-8 dùng 1–4 byte; UTF-8 là chuỗi byte không phụ thuộc endianness; continuation byte có mẫu `10xxxxxx`; overlong là cách mã hóa dài hơn mức cần thiết và có thể gây khác biệt khi kiểm tra; UTF-16 dùng cặp high/low surrogate ngoài BMP; U+1F600 là D83D DE00; BE ghi byte cao trước còn LE ghi byte thấp trước; BOM có thể báo byte order/encoding nhưng UTF-8 không cần; NFKC còn áp dụng compatibility mapping; JavaScript length đếm UTF-16 code unit; strlen đếm byte đến NUL; strict decoding tránh các tầng diễn giải khác nhau; normalization không xử lý hết confusable; giao diện thường cần grapheme cluster.
+**Answer hints:** ASCII has 128 7-bit values; extended ASCII spans multiple code pages; Unicode defines code points while UTF-8 encodes them as bytes; scalar values exclude the surrogate range; grapheme clusters group one or more code points into a user-perceived unit; `é` can be U+00E9 or U+0065 U+0301; UTF-8 uses 1–4 bytes; UTF-8 is an endian-independent byte sequence; continuation bytes match `10xxxxxx`; overlong encodings use more bytes than necessary and can cause validation discrepancies; UTF-16 uses high/low surrogate pairs outside the BMP; U+1F600 is D83D DE00; BE writes the high byte first while LE writes the low byte first; a BOM can signal byte order/encoding while UTF-8 does not need one; NFKC also applies compatibility mappings; JavaScript length counts UTF-16 code units; strlen counts bytes up to NUL; strict decoding prevents differing interpretations across layers; normalization does not resolve all confusables; UIs usually need grapheme clusters.
 
-## 25. Kết luận
+## 25. Conclusion
 
-Văn bản trong máy tính cần một quy ước biến giá trị ký tự thành byte. ASCII chỉ bao phủ 128 giá trị cơ bản; Unicode cung cấp không gian mã rộng hơn, còn UTF-8 và UTF-16 quy định cách mã hóa Unicode scalar value. UTF-8 dùng từ một đến bốn byte và tương thích ASCII; UTF-16 dùng một hoặc hai code unit 16 bit, với surrogate pair cho code point ngoài BMP. Byte, code unit, code point và grapheme cluster là các đơn vị khác nhau nên không thể dùng thay thế khi đếm, cắt hoặc xác thực chuỗi. Hệ thống xử lý văn bản đáng tin cậy cần khai báo encoding rõ ràng, decode nghiêm ngặt, normalization và collation theo mục đích, đồng thời kiểm tra các trường hợp Unicode đặc biệt ở ranh giới file, mạng, database và giao diện.
+Text in computers requires a convention mapping character values to bytes. ASCII covers only 128 basic values; Unicode provides a broader codespace, while UTF-8 and UTF-16 specify how to encode Unicode scalar values. UTF-8 uses one to four bytes and is ASCII-compatible; UTF-16 uses one or two 16-bit code units, with surrogate pairs for non-BMP code points. Bytes, code units, code points, and grapheme clusters are distinct units and cannot be used interchangeably when counting, truncating, or validating strings. Reliable text-processing systems declare encodings explicitly, decode strictly, normalize and collate purposefully, and check Unicode edge cases at file, network, database, and UI boundaries.

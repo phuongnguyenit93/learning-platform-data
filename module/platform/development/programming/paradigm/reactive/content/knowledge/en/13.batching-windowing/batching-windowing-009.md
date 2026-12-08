@@ -1,76 +1,76 @@
-# Nguồn vô hạn và các phép tổng hợp không thể kết thúc
+# Unbounded Sources and Non-Terminating Aggregations
 
-Trong ứng dụng reactive, nhiều nguồn dữ liệu không có điểm kết thúc tự nhiên. Một luồng có thể nhận sự kiện từ cảm biến, message broker, WebSocket hoặc bộ đếm thời gian trong suốt vòng đời của ứng dụng. Với những nguồn như vậy, một số phép tổng hợp quen thuộc như đếm toàn bộ phần tử, thu thập thành danh sách hoặc tính kết quả cuối cùng sẽ không thể phát kết quả nếu nguồn không hoàn tất.
+In reactive applications, many data sources have no natural endpoint. A stream may receive events from sensors, message brokers, WebSockets, or timers throughout the lifetime of the application. For such sources, familiar aggregations like counting all elements, collecting into a list, or computing a final result cannot emit a result if the source never completes.
 
-Để thiết kế pipeline đúng, cần phân biệt phép tổng hợp chờ kết thúc với phép tổng hợp phát kết quả tăng dần, đồng thời chọn cách chia luồng thành các batch hoặc window có ranh giới hữu hạn. Project Reactor cung cấp các toán tử như reduce, collectList, scan, bufferTimeout và windowTimeout để biểu đạt các chiến lược này.
+To design pipelines properly, you must distinguish aggregations that wait for completion from aggregations that emit incremental results, and choose how to split the stream into finitely bounded batches or windows. Project Reactor provides operators such as `reduce`, `collectList`, `scan`, `bufferTimeout`, and `windowTimeout` to express these strategies.
 
-Bài học thuộc chương **Gom và chia luồng** của module **REACTIVE_PROGRAMMING**. Module hướng dẫn tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; các ví dụ trong bài kết nối cách gom/chia luồng với Mono, Flux, toán tử, scheduler, xử lý lỗi và kiểm thử pipeline Java.
+This lesson belongs to the **Batching and Windowing** chapter of the **REACTIVE_PROGRAMMING** module. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; the examples here connect batching/windowing with `Mono`, `Flux`, operators, schedulers, error handling, and Java pipeline testing.
 
-Các đoạn mã sử dụng Project Reactor. Những tên như eventSource, metrics hoặc Order đại diện cho thành phần của ứng dụng; cần bổ sung import và kiểu miền tương ứng khi đưa vào dự án.
+The code snippets use Project Reactor. Names like `eventSource`, `metrics`, or `Order` represent application components; add the corresponding imports and domain types when bringing them into a project.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao một phép tổng hợp chờ tín hiệu hoàn tất sẽ không phát kết quả trên nguồn vô hạn.
-- Phân biệt reduce, count, collectList với scan và các phép tổng hợp theo từng cửa sổ.
-- Nhận diện nguy cơ giữ bộ nhớ không giới hạn khi thu thập dữ liệu từ luồng dài hạn.
-- Chia nguồn vô hạn thành batch hoặc window bằng giới hạn số lượng và thời gian.
-- Giới hạn nguồn bằng take hoặc điều kiện dừng khi cần kết quả tổng hợp cuối cùng.
-- Kiểm thử nguồn vô hạn, batch theo thời gian và phép tổng hợp tăng dần bằng StepVerifier.
+- Explain why an aggregation waiting for a completion signal will not emit a result on an unbounded source.
+- Distinguish `reduce`, `count`, and `collectList` from `scan` and per-window aggregations.
+- Recognize the risk of unbounded memory retention when collecting data from long-lived streams.
+- Split an unbounded source into batches or windows using count and time limits.
+- Bound a source with `take` or a stopping condition when a final aggregated result is needed.
+- Test unbounded sources, timed batches, and incremental aggregations using `StepVerifier`.
 
-## 1. Nguồn vô hạn có nghĩa gì trong Reactive Streams?
+## 1. What does an unbounded source mean in Reactive Streams?
 
-Một Publisher được xem là vô hạn trong ngữ cảnh xử lý khi nó không có tín hiệu onComplete trong thời gian hoạt động mà ứng dụng quan tâm. Nguồn vẫn có thể phát dữ liệu liên tục, phát theo nhịp hoặc thỉnh thoảng mới có sự kiện.
+A Publisher is considered unbounded in a processing context when it has no `onComplete` signal during the operational period the application cares about. The source may emit data continuously, periodically, or only sporadically.
 
-Ví dụ phổ biến:
+Common example:
 
 ~~~java
 Flux<Long> ticks =
     Flux.interval(Duration.ofSeconds(1));
 ~~~
 
-Flux.interval tạo một giá trị theo chu kỳ và tiếp tục cho đến khi subscription bị hủy hoặc có lỗi. Một số nguồn thực tế khác:
+`Flux.interval` generates a value periodically and continues until the subscription is cancelled or an error occurs. Some other real-world sources:
 
-Flux.interval là nguồn theo đồng hồ: nó không tự dời nhịp phát để chờ consumer. Nếu một tick đến khi subscriber chưa có demand tương ứng, Reactor có thể báo lỗi overflow thay vì tích lũy tick vô hạn. Vì vậy, khi dùng nguồn theo thời gian trong pipeline thật, hãy bảo đảm consumer theo kịp hoặc chọn chính sách buffer/drop phù hợp với nghiệp vụ.
+`Flux.interval` is a clock-driven source: it does not automatically shift its emission cadence to wait for a consumer. If a tick arrives when the subscriber has no corresponding demand, Reactor may signal an overflow error instead of buffering ticks indefinitely. Therefore, when using time-driven sources in real pipelines, ensure consumers keep up or choose a buffer/drop policy suitable for the business rules.
 
-- Consumer nhận thông điệp từ topic có lưu lượng liên tục.
-- WebSocket chuyển tiếp dữ liệu trạng thái hoặc sự kiện người dùng.
-- Cảm biến phát mẫu trong suốt thời gian thiết bị hoạt động.
-- Nguồn cập nhật giá, telemetry hoặc log sự kiện.
-- Một luồng theo dõi trạng thái hệ thống chạy suốt vòng đời ứng dụng.
+- A consumer receiving messages from a topic with continuous traffic.
+- A WebSocket forwarding state updates or user events.
+- Sensors emitting samples throughout a device's uptime.
+- Feeds of price updates, telemetry, or event logs.
+- A system-health monitoring stream running for the entire application lifetime.
 
-Nguồn vô hạn không nhất thiết phát dữ liệu liên tục từng mili giây. Nó có thể tạm ngừng phát trong một khoảng thời gian rồi tiếp tục. Điểm quan trọng là ứng dụng không thể dựa vào việc nguồn sẽ tự hoàn tất để kết thúc công việc.
+An unbounded source does not have to emit data every millisecond. It may pause for a while and then resume. The key point is that the application cannot rely on the source completing on its own to finish work.
 
-Reactive Streams vẫn áp dụng cùng hợp đồng: Publisher phát onNext theo demand, rồi có thể phát onError hoặc onComplete. Với nguồn vô hạn, onComplete có thể không bao giờ xảy ra trong vòng đời subscription. Subscriber vẫn có thể hủy subscription để dừng việc tiêu thụ.
+Reactive Streams still applies the same contract: the Publisher emits `onNext` according to demand, and may then emit `onError` or `onComplete`. For an unbounded source, `onComplete` may never occur within the subscription's lifetime. The Subscriber can still cancel the subscription to stop consuming.
 
-## 2. Vì sao phép tổng hợp chờ hoàn tất không phát kết quả?
+## 2. Why do completion-waiting aggregations not emit results?
 
-Nhiều phép tổng hợp cần biết đã nhận hết dữ liệu trước khi xác định kết quả cuối. Chúng thường giữ trạng thái trong lúc nguồn phát, nhưng chỉ phát kết quả khi nhận onComplete.
+Many aggregations need to know they have received all data before determining the final result. They typically retain state while the source emits, but only emit the result upon receiving `onComplete`.
 
-### count: đếm toàn bộ phần tử
+### count: counting all elements
 
 ~~~java
 Mono<Long> total =
     eventSource().count();
 ~~~
 
-count tăng bộ đếm khi nhận từng phần tử. Với nguồn hữu hạn, nó phát tổng số phần tử khi nguồn hoàn tất. Với nguồn vô hạn, bộ đếm vẫn tiếp tục tăng nhưng Mono không phát kết quả vì chưa có onComplete.
+`count` increments a counter as it receives each element. On a finite source, it emits the total count when the source completes. On an unbounded source, the counter keeps increasing, yet the `Mono` emits no result because `onComplete` has not arrived.
 
-Bản thân bộ đếm có kích thước cố định, nên trạng thái tích lũy không nhất thiết tăng theo số phần tử. Tuy nhiên, việc không có kết quả cuối vẫn có thể khiến tầng gọi chờ vô thời hạn nếu nó mong đợi Mono hoàn tất.
+The counter itself has fixed size, so accumulated state does not necessarily grow with the number of elements. However, the absence of a final result can still leave callers waiting indefinitely if they expect the `Mono` to complete.
 
-### collectList: giữ tất cả phần tử rồi mới phát
+### collectList: holding all elements before emitting
 
 ~~~java
 Mono<List<Event>> allEvents =
     eventSource().collectList();
 ~~~
 
-collectList giữ các phần tử trong một danh sách và chỉ phát danh sách sau khi nguồn hoàn tất. Nếu nguồn vô hạn, danh sách tiếp tục tăng và Mono không phát kết quả. Đây vừa là vấn đề không kết thúc, vừa là nguy cơ cạn heap.
+`collectList` keeps elements in a list and only emits the list after the source completes. If the source is unbounded, the list keeps growing and the `Mono` never emits a result. This is both a non-termination issue and an out-of-memory (heap exhaustion) risk.
 
-Tương tự, collectMap, collectMultimap và collectSortedList cũng cần thu thập dữ liệu trước khi tạo kết quả cuối. Nếu số phần tử hoặc số khóa không bị giới hạn, bộ nhớ có thể tăng theo thời gian.
+Similarly, `collectMap`, `collectMultimap`, and `collectSortedList` must also gather data before producing a final result. If the number of elements or keys is unbounded, memory can grow over time.
 
-### reduce: giữ accumulator nhưng chờ kết thúc
+### reduce: keeping an accumulator while waiting for completion
 
 ~~~java
 Mono<Long> totalValue =
@@ -79,42 +79,42 @@ Mono<Long> totalValue =
         .reduce(0L, Long::sum);
 ~~~
 
-reduce cập nhật accumulator khi mỗi phần tử đến. Trong ví dụ, accumulator chỉ là một số long nên trạng thái tích lũy có kích thước cố định. Dù vậy, reduce vẫn chỉ phát tổng cuối cùng khi nguồn hoàn tất.
+`reduce` updates an accumulator as each element arrives. In this example, the accumulator is just a `long`, so the accumulated state has fixed size. Even so, `reduce` still emits the final sum only when the source completes.
 
-Điểm cần phân biệt là **bộ nhớ tích lũy** và **thời điểm phát kết quả**. reduce với accumulator nhỏ có thể dùng bộ nhớ ổn định nhưng vẫn không bao giờ phát Mono nếu nguồn không hoàn tất. Nếu accumulator là một List hoặc Map tăng dần, nó còn có nguy cơ tăng bộ nhớ không giới hạn.
+The distinction to keep in mind is **accumulated memory** vs. **result emission timing**. `reduce` with a small accumulator can use constant memory yet still never emit a `Mono` if the source does not complete. If the accumulator is a growing `List` or `Map`, it also carries the risk of unbounded memory growth.
 
-### sort và các phép cần nhìn thấy toàn bộ nguồn
+### sort and operations requiring visibility of the whole source
 
 ~~~java
 Flux<Event> sorted =
     eventSource().sort(Comparator.comparing(Event::timestamp));
 ~~~
 
-Để sắp xếp toàn bộ nguồn, toán tử phải thu thập các phần tử trước khi biết thứ tự cuối cùng. Với nguồn vô hạn, nó không thể phát một dãy đã sắp xếp hoàn chỉnh và có thể giữ lượng dữ liệu ngày càng lớn.
+To sort the entire source, the operator must collect elements before knowing the final order. On an unbounded source, it cannot emit a completely sorted sequence and can hold an ever-growing amount of data.
 
-Các phép như last hoặc collectSortedList cũng cần tín hiệu hoàn tất để xác định kết quả cuối. Khi gặp nguồn dài hạn, hãy xem xét liệu yêu cầu có thật sự cần kết quả trên toàn bộ lịch sử hay chỉ cần kết quả trong một khoảng hữu hạn.
+Operations such as `last` or `collectSortedList` likewise require a completion signal to determine the final result. When dealing with long-lived sources, examine whether the requirement truly needs a result over the entire history or only over a finite interval.
 
-## 3. Bảng phân biệt phép tổng hợp theo kiểu terminal và streaming
+## 3. Comparison table: terminal vs. streaming aggregations
 
-| Toán tử | Cách hoạt động | Trên nguồn vô hạn |
+| Operator | How it works | On an unbounded source |
 |---|---|---|
-| count | Đếm mọi phần tử, phát một số khi nguồn hoàn tất | Không phát kết quả cuối |
-| collectList | Giữ mọi phần tử rồi phát một List | Không phát và bộ nhớ tăng theo dữ liệu |
-| collectMap / collectMultimap | Gom dữ liệu vào Map | Không phát; Map có thể tăng không giới hạn |
-| reduce | Cập nhật một accumulator, phát kết quả khi hoàn tất | Có thể giữ bộ nhớ cố định nhưng không phát kết quả |
-| collectSortedList / sort | Thu thập toàn bộ rồi sắp xếp | Không thể phát kết quả hoàn chỉnh; bộ nhớ tăng |
-| last | Chỉ biết phần tử cuối khi nguồn hoàn tất | Không phát phần tử cuối |
-| scan | Phát trạng thái tích lũy sau mỗi phần tử | Có thể phát liên tục nếu nguồn và downstream tiếp tục hoạt động |
-| bufferTimeout | Phát batch khi đủ số lượng hoặc hết thời gian | Có thể phát batch lặp lại |
-| windowTimeout | Phát Publisher con theo ranh giới số lượng hoặc thời gian | Có thể phát window lặp lại |
+| count | Counts every element, emits one number when the source completes | Does not emit a final result |
+| collectList | Holds every element and then emits a List | Does not emit, and memory grows with data |
+| collectMap / collectMultimap | Groups data into a Map | Does not emit; Map can grow unboundedly |
+| reduce | Updates an accumulator, emits result on completion | Can keep fixed memory, yet does not emit a result |
+| collectSortedList / sort | Collects everything and then sorts | Cannot emit a complete result; memory grows |
+| last | Only knows the last element when the source completes | Does not emit the last element |
+| scan | Emits accumulated state after each element | Can emit continuously while source and downstream run |
+| bufferTimeout | Emits a batch when count or timeout is reached | Can emit batches repeatedly |
+| windowTimeout | Emits inner Publishers on count or time boundaries | Can emit windows repeatedly |
 
-Các toán tử như count, collectList và reduce thường được gọi là phép tổng hợp terminal vì kết quả của chúng được phát khi nguồn kết thúc. scan và các phép gom theo cửa sổ cho phép ứng dụng quan sát kết quả từng phần trong khi nguồn vẫn hoạt động.
+Operators like `count`, `collectList`, and `reduce` are often called terminal aggregations because their results are emitted when the source ends. `scan` and windowed aggregations let the application observe partial results while the source is still running.
 
-Không nên kết luận rằng mọi toán tử có tên tổng hợp đều không dùng được với nguồn vô hạn. Cần xem toán tử có đòi hỏi onComplete để phát kết quả hay có thể phát từng phần theo ranh giới khác.
+Do not conclude that every operator with "aggregate" in its concept is unusable with unbounded sources. Check whether the operator requires `onComplete` to emit a result or can emit incrementally along other boundaries.
 
-## 4. scan: phát kết quả tích lũy sau mỗi phần tử
+## 4. scan: emitting accumulated results after each element
 
-scan khác reduce ở thời điểm phát kết quả. scan phát trạng thái tích lũy sau mỗi phần tử, nên có thể tạo luồng kết quả liên tục từ nguồn dài hạn:
+`scan` differs from `reduce` in when it emits results. `scan` emits the accumulated state after each element, so it can produce a continuous result stream from a long-lived source:
 
 ~~~java
 Flux<Long> runningTotals =
@@ -124,30 +124,30 @@ Flux<Long> runningTotals =
         .skip(1);
 ~~~
 
-scan với seed phát giá trị khởi tạo trước, sau đó phát accumulator sau mỗi phần tử. skip(1) loại bỏ seed nếu downstream chỉ cần các tổng sau khi đã nhận dữ liệu.
+`scan` with a seed emits the initial value first, and then emits the accumulator after each element. `skip(1)` removes the seed if downstream only wants totals after data has arrived.
 
-Ví dụ nguồn phát các giá trị 2, 3, 5:
+Example with source emitting values `2`, `3`, `5`:
 
-| Phần tử đến | Tổng tích lũy được phát |
+| Incoming element | Emitted running total |
 |---:|---:|
 | 2 | 2 |
 | 3 | 5 |
 | 5 | 10 |
 
-Với nguồn vô hạn, scan có thể tiếp tục phát tổng mới sau mỗi phần tử mà không cần chờ nguồn hoàn tất. Tuy nhiên, trạng thái accumulator vẫn phải được thiết kế cẩn thận:
+With an unbounded source, `scan` can keep emitting new totals after each element without waiting for source completion. Still, the accumulator state must be designed carefully:
 
-- Accumulator có kích thước cố định như số đếm, tổng hoặc một vài thống kê có giới hạn thường có bộ nhớ ổn định.
-- Accumulator chứa toàn bộ lịch sử, chẳng hạn nối thêm mọi phần tử vào List, vẫn tăng bộ nhớ không giới hạn.
-- Một giá trị số có kích thước cố định vẫn có thể tràn số sau thời gian dài; cần chọn kiểu số và chính sách overflow phù hợp.
-- scan không tự làm chậm nguồn bên ngoài. Demand và tốc độ tiêu thụ vẫn cần được quản lý theo hợp đồng và năng lực hệ thống.
+- Fixed-size accumulators such as a count, a sum, or a few bounded stats typically maintain stable memory.
+- Accumulators storing full history, such as appending every element to a `List`, still grow memory without bound.
+- A fixed-width numeric value can still overflow over a long period; choose the numeric type and overflow policy carefully.
+- `scan` does not automatically slow down an external source. Demand and consumption speed still need to be managed per the contract and system capacity.
 
-scan phù hợp khi cần cập nhật trạng thái liên tục như tổng doanh số trong phiên, số sự kiện đã nhận hoặc bộ đếm lỗi. Nếu cần thống kê trên từng phút hoặc từng nhóm sự kiện, windowing thường giúp giới hạn phạm vi accumulator rõ ràng hơn.
+`scan` fits when continuous state updates are needed, such as session revenue, received event count, or error counters. If statistics per minute or per event group are needed, windowing usually bounds accumulator scope more clearly.
 
-## 5. Giới hạn nguồn trước khi dùng phép tổng hợp terminal
+## 5. Bounding a source before using a terminal aggregation
 
-Nếu nghiệp vụ thực sự cần một kết quả cuối, hãy tạo ranh giới hữu hạn trước phép tổng hợp. Có thể giới hạn theo số lượng, thời gian hoặc điều kiện nghiệp vụ.
+If business logic genuinely needs a single final result, establish a finite boundary before the aggregation. You can bound by count, time, or business condition.
 
-### take(n): tổng hợp một số phần tử đầu
+### take(n): aggregating the first N elements
 
 ~~~java
 Mono<List<Long>> firstHundred =
@@ -156,9 +156,9 @@ Mono<List<Long>> firstHundred =
         .collectList();
 ~~~
 
-take(100) cho phép tối đa một trăm phần tử đi qua rồi hủy subscription upstream và hoàn tất downstream. collectList vì thế có thể phát danh sách hữu hạn.
+`take(100)` lets at most one hundred elements through, then cancels the upstream subscription and completes downstream. `collectList` can therefore emit a finite list.
 
-### take(Duration): tổng hợp trong một khoảng thời gian
+### take(Duration): aggregating within a time span
 
 ~~~java
 Mono<Long> countForFiveSeconds =
@@ -167,9 +167,9 @@ Mono<Long> countForFiveSeconds =
         .count();
 ~~~
 
-Sau khoảng thời gian được giới hạn, take kết thúc luồng và count phát số phần tử đã nhận. Đây là một cửa sổ tổng hợp hữu hạn tính từ lúc subscription bắt đầu, không phải phép đếm toàn bộ vòng đời của nguồn.
+After the bounded duration, `take` terminates the stream and `count` emits the number of received elements. This is a finite aggregation window measured from subscription start, not a count of the source's entire lifetime.
 
-### takeUntil(predicate): kết thúc tại sự kiện ranh giới
+### takeUntil(predicate): terminating at a boundary event
 
 ~~~java
 Mono<List<SessionEvent>> session =
@@ -178,15 +178,15 @@ Mono<List<SessionEvent>> session =
         .collectList();
 ~~~
 
-Khi gặp sự kiện SESSION_CLOSED, takeUntil phát cả phần tử ranh giới rồi hoàn tất. collectList có thể phát toàn bộ sự kiện trong phiên sau khi ranh giới xuất hiện.
+Upon encountering a `SESSION_CLOSED` event, `takeUntil` emits that boundary element as well and then completes. `collectList` can emit all events in the session once the boundary appears.
 
-Cách này chỉ kết thúc nếu sự kiện ranh giới thực sự đến hoặc nguồn tự hoàn tất. Nếu không có ranh giới, phép tổng hợp vẫn chờ. Trong hệ thống thực tế, cần có timeout hoặc chính sách hủy để xử lý phiên bị bỏ dở.
+This only terminates if the boundary event actually arrives or the source completes on its own. If no boundary arrives, the aggregation keeps waiting. In production systems, add a timeout or cancellation policy to handle abandoned sessions.
 
-Giới hạn nguồn không chỉ là thủ thuật kỹ thuật. Nó cần phản ánh phạm vi nghiệp vụ: một trang kết quả, một phiên giao dịch, một khoảng quan sát hay một đợt xử lý.
+Bounding a source is not merely a technical trick. It should reflect business scope: a page of results, a transaction session, an observation window, or a processing run.
 
-## 6. bufferTimeout: chia nguồn vô hạn thành batch hữu hạn
+## 6. bufferTimeout: splitting an unbounded source into finite batches
 
-Khi cần xử lý dữ liệu theo nhóm, bufferTimeout(maxSize, maxTime) tạo một List mới và phát batch khi đạt số lượng tối đa hoặc khi hết thời gian chờ.
+When data needs to be processed in groups, `bufferTimeout(maxSize, maxTime)` creates a new `List` and emits a batch when the maximum count is reached or the wait time expires.
 
 ~~~java
 Flux<List<Long>> batches =
@@ -194,30 +194,30 @@ Flux<List<Long>> batches =
         .bufferTimeout(10, Duration.ofSeconds(1));
 ~~~
 
-Trong ví dụ, batch được phát khi đủ mười phần tử hoặc khi cửa sổ một giây kết thúc. Vì nguồn tiếp tục chạy, toán tử có thể phát nhiều batch trong suốt vòng đời subscription.
+In this example, a batch is emitted when ten elements accumulate or when a one-second window ends. Because the source keeps running, the operator can emit many batches throughout the subscription's lifetime.
 
-Hai điều kiện đóng batch có ý nghĩa khác nhau:
+The two batch-closing conditions serve different purposes:
 
-- **maxSize:** tránh một batch chứa quá nhiều phần tử khi nguồn phát nhanh.
-- **maxTime:** tránh giữ batch quá lâu khi nguồn phát chậm hoặc thưa.
+- **maxSize:** prevents a single batch from containing too many elements when the source emits quickly.
+- **maxTime:** prevents holding a batch too long when the source emits slowly or sparsely.
 
-Nếu nguồn hoàn tất trước khi batch đầy, batch cuối chưa đủ phần tử có thể được phát khi kết thúc. Với nguồn vô hạn không hoàn tất, batch vẫn được phát theo điều kiện số lượng hoặc thời gian.
+If the source completes before a batch is full, the partial final batch can be emitted at termination. With a non-completing unbounded source, batches continue to be emitted based on count or time conditions.
 
-### Chọn kích thước batch
+### Choosing batch size
 
-Batch lớn có thể giảm chi phí gọi dịch vụ hoặc ghi cơ sở dữ liệu nhiều lần, nhưng làm tăng độ trễ chờ đủ phần tử và lượng bộ nhớ giữ trong mỗi batch. Batch nhỏ phản hồi nhanh hơn nhưng có thể làm tăng overhead.
+Large batches can reduce the overhead of repeated service calls or database writes, but increase the latency of waiting for enough elements and the memory held per batch. Small batches respond faster but can increase overhead.
 
-Có thể ước lượng payload của một batch:
+You can estimate a batch's payload:
 
 \[
-\text{Payload batch} \approx
-\text{số phần tử tối đa} \times
-\text{kích thước trung bình mỗi phần tử}
+\text{Batch payload} \approx
+\text{max element count} \times
+\text{average size per element}
 \]
 
-Ví dụ, nếu batch có tối đa 100 sự kiện và mỗi sự kiện chiếm khoảng 2 KB, payload của batch vào khoảng 200 KB, chưa tính chi phí object và cấu trúc List. Khi có nhiều subscription hoặc nhiều batch đang chờ xử lý, hãy tính tổng lượng bộ nhớ có thể được giữ đồng thời.
+For example, if a batch holds at most 100 events and each event takes around 2 KB, the batch payload is roughly 200 KB, excluding object and `List` overhead. When multiple subscriptions or multiple pending batches exist, calculate the total memory that may be held concurrently.
 
-### Xử lý từng batch
+### Processing each batch
 
 ~~~java
 Flux<WriteResult> writes =
@@ -226,15 +226,15 @@ Flux<WriteResult> writes =
         .concatMap(batch -> repository.saveAll(batch));
 ~~~
 
-Ví dụ gom tối đa 50 sự kiện hoặc chờ tối đa 500 ms rồi gọi lưu theo batch. concatMap xử lý từng batch theo thứ tự, chỉ đăng ký xử lý batch tiếp theo sau khi Publisher của batch trước hoàn tất. Nếu dùng flatMap để xử lý nhiều batch song song, cần giới hạn concurrency và cân nhắc số batch đang chờ.
+This example collects up to 50 events or waits up to 500 ms before saving by batch. `concatMap` processes batches sequentially, subscribing to process the next batch only after the previous batch's Publisher completes. If using `flatMap` to process multiple batches in parallel, bound concurrency and account for queued batches.
 
-bufferTimeout tạo danh sách trong bộ nhớ. Nếu repository chậm hơn tốc độ tạo batch, các batch có thể chờ phía downstream. Cần quan sát demand, hàng đợi, độ trễ và giới hạn concurrency; việc chia batch không tự giải quyết mất cân bằng tốc độ.
+`bufferTimeout` builds lists in memory. If the repository is slower than batch creation, batches can queue up downstream. Monitor demand, queues, latency, and bound concurrency; splitting into batches does not by itself resolve rate mismatches.
 
-maxSize giới hạn số phần tử trong từng List, không phải giới hạn tổng số batch đang chờ ở mọi tầng của pipeline. Nếu downstream liên tục chậm hơn upstream, vẫn cần giới hạn concurrency, prefetch và lượng công việc được xếp hàng.
+`maxSize` bounds the number of elements in each `List`, not the total number of batches waiting across all pipeline stages. If downstream is persistently slower than upstream, you still need to bound concurrency, prefetch, and queued work.
 
-## 7. windowTimeout: chia luồng thành các Publisher con
+## 7. windowTimeout: splitting a stream into inner Publishers
 
-bufferTimeout phát từng List. windowTimeout phát các Publisher con, mỗi Publisher đại diện cho một phần của luồng. Ranh giới được đóng khi đạt số lượng hoặc thời gian tối đa:
+`bufferTimeout` emits `List`s. `windowTimeout` emits inner Publishers, each representing a segment of the stream. Boundaries close when the maximum count or maximum time is reached:
 
 ~~~java
 Flux<Flux<Long>> windows =
@@ -242,9 +242,9 @@ Flux<Flux<Long>> windows =
         .windowTimeout(10, Duration.ofSeconds(1));
 ~~~
 
-Mỗi inner Flux có vòng đời riêng. Khi window đóng, inner Publisher hoàn tất; outer Flux tiếp tục phát window tiếp theo nếu nguồn vẫn chạy.
+Each inner `Flux` has its own lifecycle. When a window closes, the inner Publisher completes; the outer `Flux` continues emitting the next window as long as the source keeps running.
 
-Có thể tổng hợp riêng từng window:
+Each window can be aggregated individually:
 
 ~~~java
 Flux<Long> sumsPerWindow =
@@ -255,37 +255,37 @@ Flux<Long> sumsPerWindow =
         );
 ~~~
 
-reduce trong mỗi window chỉ cần chờ inner Publisher hữu hạn hoàn tất. Vì window được đóng theo số lượng hoặc thời gian, mỗi phép reduce có thể phát một tổng riêng trong khi outer source vẫn vô hạn.
+`reduce` inside each window only needs to wait for the finite inner Publisher to complete. Because windows close by count or time, each `reduce` can emit a separate sum while the outer source remains unbounded.
 
-Điều này khác với reduce trên toàn bộ nguồn: phép reduce toàn cục chờ nguồn vô hạn hoàn tất, còn reduce bên trong từng window chỉ chờ một phần hữu hạn của nguồn.
+This differs from `reduce` across the whole source: a global `reduce` waits for the unbounded source to complete, whereas `reduce` inside each window only waits for a finite slice of the source.
 
-### buffer hay window?
+### buffer or window?
 
-| Tiêu chí | bufferTimeout | windowTimeout |
+| Criterion | bufferTimeout | windowTimeout |
 |---|---|---|
-| Giá trị đầu ra | List<T> | Flux<T> |
-| Cách tiêu thụ | Nhận cả batch đã gom | Đăng ký và xử lý inner Flux |
-| Bộ nhớ | Giữ phần tử trong List cho đến lúc phát | Chuyển phần tử qua inner Publisher; vẫn có thể có queue khi consumer chậm |
-| Phù hợp | Gọi API batch, ghi nhiều bản ghi cùng lúc | Xây pipeline reactive riêng cho từng nhóm |
-| Xử lý song song | Kết hợp flatMap trên List | Kết hợp flatMap/concatMap trên inner Flux |
+| Emitted value | List<T> | Flux<T> |
+| How consumed | Receives the entire collected batch | Subscribes to and processes the inner Flux |
+| Memory | Holds elements in a List until emitted | Passes elements through inner Publisher; can still queue if consumer is slow |
+| Best suited for | Calling batch APIs, writing multiple records at once | Building a dedicated reactive pipeline per group |
+| Concurrent processing | Combine with flatMap on the List | Combine with flatMap/concatMap on the inner Flux |
 
-Chọn buffer khi bước tiếp theo cần một collection hoàn chỉnh. Chọn window khi muốn giữ cách xử lý reactive cho từng nhóm, chẳng hạn lọc, biến đổi hoặc tổng hợp ngay trong từng cửa sổ.
+Choose `buffer` when the next step needs a complete collection. Choose `window` when you want to preserve reactive processing for each group, such as filtering, transforming, or aggregating directly within each window.
 
-Không nên tạo window rồi bỏ mặc inner Flux. Hãy tiêu thụ hoặc hủy các inner Publisher theo chính sách rõ ràng; nếu không, việc quản lý demand và hàng đợi ở các window có thể trở nên khó kiểm soát.
+Do not create windows and leave inner `Flux` streams unhandled. Consume or cancel inner Publishers according to an explicit policy; otherwise, managing demand and queues across windows can become hard to control.
 
-## 8. Cửa sổ theo số lượng và theo thời gian
+## 8. Count-based vs. time-based windows
 
-Có hai cách phổ biến để xác định ranh giới:
+There are two common ways to define boundaries:
 
-- **Theo số lượng:** đóng batch/window khi nhận đủ n phần tử.
-- **Theo thời gian:** đóng batch/window sau một khoảng thời gian nhất định.
-- **Kết hợp:** đóng khi một trong hai giới hạn đạt trước.
+- **By count:** close the batch/window after receiving `n` elements.
+- **By time:** close the batch/window after a specific time interval.
+- **Combined:** close when whichever limit is reached first.
 
-Nếu chỉ dùng buffer(n) trên nguồn vô hạn, batch chỉ phát khi đủ n phần tử. Khi nguồn chậm hoặc ngừng phát tạm thời, batch chưa đầy có thể nằm chờ lâu. Nếu dùng bufferTimeout, giới hạn thời gian giúp phát batch chưa đầy để giảm độ trễ.
+If you only use `buffer(n)` on an unbounded source, a batch only emits when `n` elements arrive. When the source slows down or pauses temporarily, a partial batch can sit waiting for a long time. With `bufferTimeout`, the time limit emits partial batches to reduce latency.
 
-Nếu chỉ dùng window(n), inner Flux đóng khi đủ số phần tử. Với nguồn thưa, inner window có thể tồn tại lâu. windowTimeout đặt thêm giới hạn thời gian để mỗi window có ranh giới hữu hạn theo chính sách thời gian.
+If you only use `window(n)`, the inner `Flux` closes once enough elements arrive. With sparse sources, an inner window can stay open long. `windowTimeout` adds a time limit so each window has a finite boundary under a time policy.
 
-Ví dụ so sánh:
+Comparison example:
 
 ~~~java
 Flux<List<Event>> byCount =
@@ -295,20 +295,20 @@ Flux<List<Event>> byCountOrTime =
     eventSource().bufferTimeout(100, Duration.ofSeconds(2));
 ~~~
 
-byCount phù hợp khi ưu tiên batch đủ kích thước và nguồn luôn có lưu lượng ổn định. byCountOrTime phù hợp khi cần giới hạn thời gian chờ ngay cả khi lưu lượng thấp.
+`byCount` fits when full-size batches are prioritized and the source has steady traffic. `byCountOrTime` fits when waiting time must be bounded even under low traffic.
 
-Ranh giới thời gian dựa trên scheduler và thời điểm subscription. Nếu cần nhóm theo timestamp nghiệp vụ, chẳng hạn phút được xác định theo đồng hồ UTC hoặc múi giờ của thị trường, hãy cân nhắc xử lý timestamp và ranh giới lịch ở tầng phù hợp thay vì giả định mọi window thời gian tương đối đều khớp với phút trên đồng hồ.
+Time boundaries are based on the scheduler and subscription start time. If you need to group by business timestamps, such as calendar minutes in UTC or a market time zone, consider handling timestamps and calendar boundaries at the appropriate layer rather than assuming every relative time window aligns with clock minutes.
 
-## 9. Các phép kiểm tra có thể kết thúc sớm
+## 9. Checks that can terminate early
 
-Không phải mọi phép tổng hợp đều bắt buộc đợi nguồn hoàn tất. Một số phép có thể dừng ngay khi đã tìm thấy kết quả quyết định:
+Not every aggregation must wait for the source to complete. Some checks can stop as soon as a decisive result is found:
 
-- any(predicate) có thể phát true và kết thúc khi tìm thấy phần tử đầu tiên thỏa điều kiện.
-- all(predicate) có thể phát false và kết thúc khi tìm thấy phần tử đầu tiên không thỏa điều kiện.
-- hasElements có thể phát true ngay khi nhận phần tử đầu tiên.
-- next có thể lấy phần tử đầu tiên rồi hủy upstream.
+- `any(predicate)` can emit `true` and terminate when the first matching element is found.
+- `all(predicate)` can emit `false` and terminate when the first non-matching element is found.
+- `hasElements` can emit `true` immediately upon receiving the first element.
+- `next` can take the first element and cancel upstream.
 
-Ví dụ:
+Example:
 
 ~~~java
 Mono<Boolean> hasCriticalEvent =
@@ -316,11 +316,11 @@ Mono<Boolean> hasCriticalEvent =
         .any(event -> event.severity() == Severity.CRITICAL);
 ~~~
 
-Nếu một sự kiện nghiêm trọng xuất hiện, any có thể phát true và kết thúc mà không cần đợi nguồn vô hạn hoàn tất. Nếu không bao giờ có sự kiện thỏa điều kiện, Mono không thể phát false vì chưa biết liệu một sự kiện phù hợp có xuất hiện về sau hay không.
+If a critical event appears, `any` can emit `true` and terminate without waiting for the unbounded source to complete. If no matching event ever appears, the `Mono` cannot emit `false` because it cannot know whether a matching event will appear later.
 
-Tương tự, all trên nguồn vô hạn chỉ kết thúc sớm khi tìm thấy phần tử vi phạm điều kiện. Nếu mọi phần tử đã thấy đều thỏa điều kiện nhưng nguồn không hoàn tất, all vẫn không phát true.
+Similarly, `all` on an unbounded source only terminates early when it finds an element violating the condition. If every element seen so far matches the condition while the source does not complete, `all` still does not emit `true`.
 
-Có thể kiểm thử trường hợp any tìm thấy phần tử phù hợp trên một nguồn không hoàn tất:
+You can test the case where `any` finds a matching element on a non-completing source:
 
 ~~~java
 StepVerifier.withVirtualTime(() ->
@@ -333,13 +333,13 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ~~~
 
-Nguồn phát 0, 1 rồi 2 theo từng giây. Khi nhận 2, any phát true và kết thúc subscription mà không cần chờ Flux.interval hoàn tất.
+The source emits `0`, `1`, and then `2` every second. Upon receiving `2`, `any` emits `true` and ends the subscription without waiting for `Flux.interval` to complete.
 
-Điểm này rất quan trọng khi thiết kế cảnh báo và giám sát: một điều kiện phủ định có thể được xác nhận bằng một phản ví dụ, còn khẳng định rằng mọi phần tử trong toàn bộ nguồn vô hạn đều thỏa điều kiện là điều không thể kết luận trong thời gian hữu hạn.
+This point is important when designing alerts and monitoring: a negated universal condition can be confirmed by a single counterexample, whereas asserting that every element in an entire unbounded source satisfies a condition cannot be concluded in finite time.
 
-## 10. groupBy và nguy cơ số nhóm tăng không giới hạn
+## 10. groupBy and the risk of unbounded group growth
 
-groupBy tạo một Flux con cho mỗi khóa mới xuất hiện:
+`groupBy` creates an inner `Flux` for each newly seen key:
 
 ~~~java
 Flux<GroupedFlux<String, Event>> byDevice =
@@ -347,27 +347,27 @@ Flux<GroupedFlux<String, Event>> byDevice =
         .groupBy(Event::deviceId);
 ~~~
 
-Nếu nguồn chỉ có một số lượng thiết bị hữu hạn và ổn định, groupBy có thể giúp xử lý riêng dữ liệu theo từng thiết bị. Nhưng nếu khóa có cardinality không giới hạn, chẳng hạn mỗi sự kiện mang một ID duy nhất, số nhóm có thể tiếp tục tăng.
+If the source only has a finite, stable number of devices, `groupBy` can help process data separately per device. However, if keys have unbounded cardinality, such as every event carrying a unique ID, the number of groups can keep growing.
 
-Mỗi nhóm cũng cần được tiêu thụ. Nếu outer Flux phát các GroupedFlux nhưng downstream không đăng ký và đọc chúng phù hợp, dữ liệu có thể bị giữ lại và tạo áp lực lên queue. Với nguồn vô hạn, cần kiểm soát số khóa, vòng đời nhóm và cách tiêu thụ inner Flux.
+Each group also needs to be consumed. If the outer `Flux` emits `GroupedFlux` instances but downstream does not subscribe to and read them properly, data can be retained and create queue pressure. With unbounded sources, control key count, group lifecycle, and how inner `Flux` streams are consumed.
 
-Nếu chỉ cần thống kê theo từng khoảng thời gian, windowTimeout có thể phù hợp hơn groupBy theo khóa không giới hạn. Nếu cần nhóm theo khóa nghiệp vụ, hãy có chính sách giới hạn hoặc hết hạn cho khóa và theo dõi số nhóm đang hoạt động.
+If you only need statistics per time interval, `windowTimeout` may fit better than `groupBy` on unbounded keys. If grouping by business keys is required, enforce key bounds or expiration policies and monitor active group counts.
 
-## 11. Backpressure và giới hạn công việc đang chờ
+## 11. Backpressure and bounding pending work
 
-Batching và windowing tạo ranh giới hữu ích, nhưng không tự động bảo đảm bộ nhớ luôn ổn định. Một pipeline có thể tạo batch nhanh hơn tốc độ lưu trữ hoặc tạo window nhanh hơn tốc độ xử lý inner Publisher.
+Batching and windowing create useful boundaries, but do not automatically guarantee stable memory. A pipeline can produce batches faster than storage persists them, or open windows faster than inner Publishers process them.
 
-Hãy phối hợp các cơ chế:
+Coordinate these mechanisms:
 
-- Dùng request/backpressure để điều tiết nguồn hỗ trợ Reactive Streams.
-- Giới hạn kích thước batch bằng maxSize.
-- Giới hạn thời gian chờ bằng maxTime.
-- Giới hạn số batch hoặc window được xử lý đồng thời.
-- Chọn concatMap nếu cần xử lý tuần tự; chọn flatMap với concurrency hữu hạn khi có thể xử lý song song.
-- Đặt chính sách timeout, retry và xử lý lỗi cho từng batch.
-- Theo dõi độ sâu queue, thời gian xử lý batch, số window đang hoạt động và bộ nhớ heap.
+- Use `request`/backpressure to regulate sources supporting Reactive Streams.
+- Bound batch size with `maxSize`.
+- Bound wait time with `maxTime`.
+- Bound the number of batches or windows processed concurrently.
+- Choose `concatMap` if sequential processing is required; choose `flatMap` with finite concurrency when parallel processing is possible.
+- Set timeout, retry, and error-handling policies per batch.
+- Monitor queue depth, batch processing time, active window count, and heap memory.
 
-Ví dụ giới hạn số batch được xử lý đồng thời:
+Example limiting the number of batches processed concurrently:
 
 ~~~java
 Flux<WriteResult> results =
@@ -376,15 +376,15 @@ Flux<WriteResult> results =
         .flatMap(batch -> repository.saveAll(batch), 4);
 ~~~
 
-flatMap ở đây cho phép tối đa bốn Publisher lưu batch hoạt động đồng thời. Con số bốn chỉ là ví dụ; giá trị thực tế cần dựa trên connection pool, giới hạn dịch vụ và thời gian xử lý. Tăng concurrency quá cao có thể làm quá tải hệ thống phụ thuộc và tăng số batch đang chờ.
+Here `flatMap` allows at most four batch-saving Publishers to run concurrently. Four is just an example; actual values should be based on connection pools, service limits, and processing times. Setting concurrency too high can overload dependent systems and increase pending batches.
 
-Nếu mỗi batch có thể thất bại độc lập, cần xác định chính sách lỗi: một batch lỗi có làm dừng toàn bộ pipeline hay được ghi nhận và chuyển sang xử lý khác. Không nên nuốt lỗi chỉ để luồng tiếp tục vì có thể làm mất dữ liệu mà không có dấu hiệu vận hành.
+If each batch can fail independently, define the error policy: whether one failing batch stops the whole pipeline or is recorded and routed elsewhere. Do not swallow errors merely to keep the stream running, as that can drop data without operational visibility.
 
-## 12. Kiểm thử nguồn vô hạn và window hữu hạn
+## 12. Testing unbounded sources and finite windows
 
-StepVerifier hỗ trợ virtual time để kiểm thử nguồn thời gian mà không cần chờ đồng hồ thật.
+`StepVerifier` supports virtual time to test time-driven sources without waiting on wall-clock time.
 
-### Kiểm thử phép tổng hợp toàn nguồn không phát kết quả
+### Testing a stream-wide aggregation that emits no result
 
 ~~~java
 StepVerifier.withVirtualTime(() ->
@@ -398,9 +398,9 @@ StepVerifier.withVirtualTime(() ->
     .verify();
 ~~~
 
-Nguồn interval vẫn phát trong suốt thời gian kiểm thử. count chưa nhận onComplete nên không phát kết quả. StepVerifier xác nhận không có tín hiệu trong khoảng quan sát rồi hủy subscription.
+The interval source keeps emitting throughout the test. `count` has not received `onComplete`, so it emits no result. `StepVerifier` asserts no signal arrives during the observation window and then cancels the subscription.
 
-### Giới hạn nguồn rồi mới count
+### Bounding the source before count
 
 ~~~java
 StepVerifier.withVirtualTime(() ->
@@ -414,9 +414,9 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ~~~
 
-take(5) làm nguồn trở nên hữu hạn đối với pipeline này. Khi năm phần tử đã được phát, count nhận hoàn tất và phát 5L.
+`take(5)` makes the source finite for this pipeline. Once five elements are emitted, `count` receives completion and emits `5L`.
 
-### Kiểm thử batch theo số lượng và thời gian
+### Testing count- and time-bounded batches
 
 ~~~java
 StepVerifier.withVirtualTime(() ->
@@ -431,9 +431,9 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ~~~
 
-Batch đầu phát khi đủ ba phần tử. Batch thứ hai chỉ có hai phần tử và được phát khi nguồn hữu hạn hoàn tất. Ví dụ này kiểm tra cả batch đủ kích thước lẫn batch cuối chưa đầy.
+The first batch emits when three elements accumulate. The second batch has only two elements and is emitted when the finite source completes. This test checks both a full batch and a partial final batch.
 
-### Kiểm thử tổng hợp riêng từng window
+### Testing per-window aggregation
 
 ~~~java
 StepVerifier.withVirtualTime(() ->
@@ -449,9 +449,9 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ~~~
 
-Mỗi window được thu thập riêng sau khi đóng. Window đầu đóng khi đủ ba phần tử; window thứ hai chứa hai phần tử còn lại và hoàn tất khi nguồn bị take(5) kết thúc.
+Each window is collected separately after closing. The first window closes upon reaching three elements; the second contains the remaining two elements and completes when `take(5)` ends the source.
 
-### Kiểm thử scan phát tổng tăng dần
+### Testing scan emitting running totals
 
 ~~~java
 StepVerifier.withVirtualTime(() ->
@@ -466,45 +466,45 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ~~~
 
-scan phát tổng sau từng phần tử. take(3) giới hạn số kết quả để kiểm thử kết thúc trong thời gian hữu hạn.
+`scan` emits totals after each element. `take(3)` limits the number of results so the test completes in finite time.
 
-Khi dùng virtual time, hãy tạo pipeline bên trong supplier của withVirtualTime để scheduler ảo được cài đặt trước khi các toán tử thời gian khởi tạo timer. Không dùng Thread.sleep để đồng bộ kiểm thử vì cách đó làm test chậm và dễ dao động theo tải máy.
+When using virtual time, construct the pipeline inside the `withVirtualTime` supplier so the virtual scheduler is installed before timing operators create timers. Do not use `Thread.sleep` to synchronize tests, as that makes tests slow and sensitive to machine load.
 
-## 13. Quy trình thiết kế phép tổng hợp cho nguồn dài hạn
+## 13. Design workflow for aggregations on long-lived sources
 
-Khi nhận một yêu cầu tổng hợp, hãy trả lời lần lượt:
+When given an aggregation requirement, answer in order:
 
-1. **Nguồn có kết thúc không?** Xác định Publisher hữu hạn, vô hạn hay chỉ kết thúc khi kết nối bị đóng.
-2. **Kết quả cần khi nào?** Cần một kết quả cuối, trạng thái cập nhật liên tục hay kết quả theo từng batch/window?
-3. **Accumulator có tăng theo dữ liệu không?** Đếm hoặc tổng có thể dùng trạng thái cố định; danh sách và map có thể tăng không giới hạn.
-4. **Ranh giới nhóm là gì?** Chọn số lượng, thời gian, sự kiện nghiệp vụ hoặc kết hợp các điều kiện.
-5. **Consumer xử lý nhanh đến đâu?** Giới hạn concurrency và lượng batch/window đang chờ.
-6. **Nếu không có ranh giới thì sao?** Đặt timeout, cancellation hoặc chính sách vận hành cho phiên kéo dài.
-7. **Lỗi ở một nhóm ảnh hưởng thế nào?** Quyết định retry, bỏ qua có ghi nhận, lưu vào dead-letter hoặc kết thúc pipeline.
+1. **Does the source terminate?** Determine whether the Publisher is finite, unbounded, or terminates only when a connection closes.
+2. **When are results needed?** Do you need one final result, continuously updated state, or results per batch/window?
+3. **Does the accumulator grow with data?** Counts or sums can use fixed state; lists and maps can grow without bound.
+4. **What are the group boundaries?** Choose count, time, business events, or a combination of conditions.
+5. **How fast does the consumer process?** Limit concurrency and pending batches/windows.
+6. **What if no boundary arrives?** Set timeouts, cancellation, or operational policies for long-running sessions.
+7. **How does a group failure affect things?** Decide on retry, logged skip, dead-letter storage, or terminating the pipeline.
 
-Một thiết kế tốt phải làm rõ lúc nào một kết quả được phát, bao nhiêu dữ liệu có thể được giữ trong bộ nhớ và điều gì xảy ra nếu nguồn không bao giờ hoàn tất.
+A sound design clarifies when a result is emitted, how much data can be held in memory, and what happens if the source never completes.
 
-## 14. Bài tập vận dụng
+## 14. Practice exercise
 
-Một dịch vụ theo dõi giao dịch nhận sự kiện liên tục từ message broker. Mỗi giao dịch có số tiền, mã tài khoản và timestamp. Dashboard cần hiển thị tổng số tiền trong từng khoảng một phút; dịch vụ lưu trữ cần ghi mọi giao dịch theo batch tối đa 200 phần tử hoặc chờ tối đa hai giây; một cảnh báo cần phát ngay khi xuất hiện giao dịch vượt ngưỡng.
+A transaction monitoring service receives continuous events from a message broker. Each transaction has an amount, an account ID, and a timestamp. A dashboard needs to display the total amount for each one-minute interval; a persistence service needs to write all transactions in batches of up to 200 elements or waiting at most two seconds; an alert needs to fire immediately when a transaction exceeds a threshold.
 
-Hãy thiết kế ba nhánh xử lý:
+Design three processing branches:
 
-- Nhánh dashboard dùng window theo thời gian và reduce để tính tổng từng phút.
-- Nhánh lưu trữ dùng bufferTimeout và giới hạn concurrency khi ghi batch.
-- Nhánh cảnh báo dùng any hoặc filter kết hợp để phản ứng ngay khi gặp giao dịch vượt ngưỡng.
+- A dashboard branch using time-based `window` and `reduce` to compute per-minute totals.
+- A persistence branch using `bufferTimeout` and bounded concurrency when writing batches.
+- An alert branch using `any` or `filter` composition to react immediately when an over-threshold transaction appears.
 
-Sau đó trả lời:
+Then answer:
 
-1. Vì sao reduce trên toàn bộ nguồn giao dịch không phát tổng cuối nếu broker không gửi tín hiệu hoàn tất?
-2. Vì sao reduce bên trong từng window một phút có thể phát kết quả dù nguồn bên ngoài vẫn tiếp tục?
-3. Nếu dùng collectList trên toàn bộ nguồn, bộ nhớ thay đổi ra sao theo thời gian?
-4. Khi lưu batch chậm hơn tốc độ đến, những giới hạn nào cần được áp dụng?
-5. Nếu một phút không có giao dịch, dashboard cần biểu diễn khoảng đó như thế nào?
-6. Nếu cảnh báo đã tìm thấy giao dịch vượt ngưỡng, vì sao nhánh cảnh báo có thể kết thúc sớm mà nhánh lưu trữ vẫn tiếp tục?
+1. Why does `reduce` over the entire transaction source not emit a final total if the broker sends no completion signal?
+2. Why can `reduce` inside each one-minute window emit a result even while the outer source continues?
+3. If `collectList` is used over the entire source, how does memory change over time?
+4. When batch persistence is slower than arrival rate, what bounds need to be applied?
+5. If a minute has no transactions, how should the dashboard represent that interval?
+6. Once the alert finds an over-threshold transaction, why can the alert branch terminate early while the persistence branch continues?
 
-Hãy viết kiểm thử StepVerifier cho ít nhất một window, một batch chưa đầy được phát khi nguồn hoàn tất và một điều kiện cảnh báo được thỏa trước khi nguồn vô hạn kết thúc.
+Write `StepVerifier` tests for at least one window, one partial batch emitted when the source completes, and one alert condition satisfied before the unbounded source ends.
 
-## Kết luận
+## Conclusion
 
-Các phép tổng hợp như count, collectList và reduce thường cần onComplete để phát kết quả cuối, nên không thể hoàn tất trên nguồn vô hạn nếu không có ranh giới dừng. scan phát trạng thái tích lũy theo từng phần tử, còn bufferTimeout và windowTimeout chia luồng thành các nhóm hữu hạn để tổng hợp riêng. Khi thiết kế pipeline dài hạn, hãy kiểm soát kích thước accumulator, batch, window và concurrency; giới hạn nguồn khi cần kết quả cuối, đồng thời kiểm thử cả demand, cancellation và hành vi khi nguồn không bao giờ hoàn tất.
+Aggregations such as `count`, `collectList`, and `reduce` typically require `onComplete` to emit a final result, so they cannot complete on an unbounded source without a stopping boundary. `scan` emits accumulated state after each element, while `bufferTimeout` and `windowTimeout` split the stream into finite groups for separate aggregation. When designing long-lived pipelines, control the size of accumulators, batches, windows, and concurrency; bound the source when a final result is needed; and test demand, cancellation, and behavior when the source never completes.

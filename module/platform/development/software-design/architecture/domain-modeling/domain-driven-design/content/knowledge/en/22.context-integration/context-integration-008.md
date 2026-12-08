@@ -1,27 +1,27 @@
-# Quyết định thông tin nào cần đồng bộ và mức độ trễ chấp nhận được
+# Deciding Which Information to Sync and Acceptable Latency
 
-Khi các Bounded Context trao đổi dữ liệu, một quyết định quan trọng là **thông tin nào cần được chuyển sang context khác, chuyển vào thời điểm nào và consumer có thể sử dụng dữ liệu cũ đến mức nào**. Đồng bộ quá nhiều làm các context phụ thuộc chặt vào nhau và phải xử lý lượng dữ liệu lớn. Đồng bộ quá ít hoặc quá chậm có thể khiến một quyết định nghiệp vụ dựa trên dữ liệu lỗi thời.
+When Bounded Contexts exchange data, a key design decision is **which information needs to move to another context, when it should move, and how stale a consumer can tolerate that data being**. Syncing too much tightly couples contexts together and forces processing large volumes of data. Syncing too little or too slowly can cause business decisions to rely on outdated facts.
 
-Domain-Driven Design (DDD) khuyến khích mỗi Bounded Context sở hữu mô hình và dữ liệu mà nó chịu trách nhiệm. Consumer có thể giữ bản sao phục vụ đọc, nhưng bản sao không tự trở thành nguồn dữ liệu có thẩm quyền. Khi thiết kế đồng bộ, cần phân biệt dữ liệu tham khảo, dữ liệu snapshot tại thời điểm giao dịch và dữ liệu phải được xác nhận mới ngay lúc ra quyết định.
+Domain-Driven Design (DDD) encourages each Bounded Context to own the model and data it is responsible for. Consumers may keep copies for reading, yet copies do not automatically become authoritative sources. When designing synchronization, distinguish reference data, point-in-time transaction snapshots, and data that must be freshly confirmed at decision time.
 
-Bài học này giúp trả lời bốn câu hỏi:
+This lesson helps answer four questions:
 
-1. Context nào là nguồn có thẩm quyền cho từng thông tin?
-2. Consumer thực sự cần thuộc tính nào và cần dùng vào việc gì?
-3. Thông tin phải mới đến mức nào tại thời điểm sử dụng?
-4. Hệ thống xử lý ra sao khi dữ liệu đến chậm, bị lặp, sai thứ tự hoặc không đến?
+1. Which context is the authoritative source for each piece of information?
+2. Which attributes does the consumer truly need and for what purpose?
+3. How fresh must the information be at the moment of use?
+4. How does the system behave when data arrives late, duplicated, out of order, or fails to arrive?
 
-## 1. Đồng bộ dữ liệu không đồng nghĩa với chia sẻ quyền sở hữu
+## 1. Syncing Data Does Not Mean Sharing Ownership
 
-Giả sử hệ thống thương mại điện tử có các context:
+Suppose an e-commerce system has these contexts:
 
-- **Customer Context** sở hữu hồ sơ khách hàng, thông tin liên hệ và phân hạng thành viên.
-- **Catalog Context** sở hữu thông tin sản phẩm, mô tả và phân loại.
-- **Pricing Context** sở hữu bảng giá, chương trình giảm giá và quy tắc tính giá.
-- **Inventory Context** sở hữu số lượng có thể bán, lượng hàng giữ chỗ và vị trí kho.
-- **Order Context** sở hữu đơn hàng và snapshot những điều kiện đã được chấp nhận khi đặt đơn.
+- **Customer Context** owns customer profiles, contact details, and membership tiers.
+- **Catalog Context** owns product details, descriptions, and categories.
+- **Pricing Context** owns price lists, promotions, and pricing rules.
+- **Inventory Context** owns sellable stock quantities, reservations, and warehouse locations.
+- **Order Context** owns orders and snapshots of terms accepted at order placement.
 
-Order Context có thể cần dữ liệu khách hàng, sản phẩm, giá và tồn kho. Điều đó không có nghĩa Order Context được quyền sửa hồ sơ khách hàng, thay giá catalog hoặc tự ghi giảm tồn kho. Nó chỉ cần dữ liệu hoặc kết quả từ context sở hữu tương ứng để hoàn thành use case.
+Order Context may need customer, product, pricing, and inventory data. That does not mean Order Context is allowed to edit customer profiles, change catalog prices, or deduct stock directly. It only needs the data or decision outcomes from the corresponding owning context to fulfill its use case.
 
 ~~~mermaid
 flowchart LR
@@ -32,108 +32,108 @@ flowchart LR
     Order -->|Order placed event| Billing[Billing Context]
 ~~~
 
-Sơ đồ minh họa các luồng có thể có. Quan hệ thực tế cần được xác định theo nghiệp vụ, đặc biệt là bên nào sở hữu quyết định và dữ liệu. Không phải mọi mũi tên đều cần là một bản sao dữ liệu liên tục.
+This diagram illustrates possible flows. Actual relationships must be defined by business rules, especially regarding who owns decisions and data. Not every arrow requires continuous data replication.
 
-### Xác định nguồn có thẩm quyền theo từng thuộc tính
+### Identify the Authoritative Source per Attribute
 
-Không nên chỉ hỏi “context nào sở hữu Customer?” mà cần hỏi cụ thể “context nào có quyền quyết định email đã xác minh?”, “context nào sở hữu địa chỉ giao hàng đã chọn cho đơn?” hoặc “context nào có quyền xác nhận khoản tín dụng còn khả dụng?”.
+Do not merely ask "which context owns Customer?"—ask specifically "which context decides whether an email is verified?", "which context owns the shipping address selected for an order?", or "which context confirms available credit?"
 
-| Thông tin | Nguồn có thẩm quyền thường gặp | Consumer có thể lưu gì? |
+| Information | Typical Authoritative Source | What Consumers May Store |
 |---|---|---|
-| Tên và hồ sơ liên hệ khách hàng | Customer Context | Bản sao đọc để hiển thị hoặc tìm kiếm |
-| Trạng thái xác minh email | Customer/Identity Context theo phân chia hệ thống | Trạng thái gần nhất kèm thời điểm hoặc phiên bản |
-| Mô tả và hình ảnh sản phẩm | Catalog Context | Projection cho danh sách sản phẩm |
-| Giá bán đang áp dụng | Pricing Context | Cache có thời hạn hoặc quote được xác nhận |
-| Giá đã chấp thuận trên đơn | Order Context sau khi đặt | Snapshot bất biến của giao dịch |
-| Tồn kho có thể giữ | Inventory Context | Projection để tham khảo; quyết định giữ hàng vẫn do Inventory xác nhận |
-| Trạng thái đơn hàng | Order Context | Bản sao trạng thái cho Billing, Shipping hoặc màn hình |
-| Số tiền đã thu | Payment Context | Thông tin thanh toán được công bố; consumer không tự sửa ledger |
+| Customer name and contact profile | Customer Context | Read copy for display or search |
+| Email verification status | Customer/Identity Context per system split | Latest status with timestamp or version |
+| Product description and images | Catalog Context | Projection for product listings |
+| Active selling price | Pricing Context | Time-bounded cache or confirmed quote |
+| Approved price on an order | Order Context after placement | Immutable transaction snapshot |
+| Reservable inventory | Inventory Context | Reference projection; reservation decisions stay with Inventory |
+| Order status | Order Context | Status copy for Billing, Shipping, or UI |
+| Captured payment amount | Payment Context | Published payment facts; consumers never modify the ledger |
 
-Nguồn có thẩm quyền có thể khác nhau theo bounded context và quy trình. Ví dụ, Customer Context sở hữu địa chỉ mặc định của khách hàng, nhưng khi khách chọn một địa chỉ giao hàng cho đơn, Order Context cần lưu snapshot địa chỉ đã được xác nhận cho đơn đó. Nếu khách đổi địa chỉ hồ sơ sau này, đơn đã đặt không nên tự thay đổi theo.
+The authoritative source can vary by bounded context and workflow. For instance, Customer Context owns a customer's default profile address, yet when a customer picks a shipping address for an order, Order Context stores a snapshot of the confirmed address for that order. If the customer later changes their profile address, already-placed orders should not change automatically.
 
-### Không tạo hai nguồn ghi cho cùng một sự thật
+### Do Not Create Two Write Sources for the Same Fact
 
-Nếu cả Order Context và Customer Context đều được phép chỉnh sửa cùng một email khách hàng, hệ thống không còn một nơi rõ ràng để phân xử khi hai giá trị khác nhau. Một bản sao ở consumer nên được cập nhật từ nguồn có thẩm quyền, hoặc được đánh dấu là snapshot theo thời điểm.
+If both Order Context and Customer Context are allowed to edit the same customer email, the system lacks a clear arbiter when the two values diverge. A consumer copy should be updated from the authoritative source or marked as a point-in-time snapshot.
 
-Một quy tắc thực hành:
+A practical rule:
 
-- Một thuộc tính nghiệp vụ có một owner chịu trách nhiệm cho quyết định ghi.
-- Consumer chỉ giữ bản sao phục vụ mục đích đã xác định.
-- Nếu consumer cần yêu cầu thay đổi, nó gửi command hoặc gọi hợp đồng của owner.
-- Không dùng đồng bộ hai chiều tùy tiện để “cập nhật cho giống nhau”.
+- A business attribute has one owner responsible for write decisions.
+- Consumers keep copies only for clearly defined purposes.
+- If a consumer needs to request a change, it sends a command or calls the owner's contract.
+- Never use ad-hoc bidirectional sync merely to "keep things looking identical."
 
-## 2. Bắt đầu từ use case, không bắt đầu từ danh sách bảng
+## 2. Start from Use Cases, Not a List of Tables
 
-Cùng một thông tin có thể cần mức độ mới khác nhau tùy use case.
+The same information may require different freshness levels depending on the use case.
 
-Ví dụ, số lượng tồn kho:
+For example, inventory quantities:
 
-- Trang danh mục cần con số gần đúng để khách tham khảo.
-- Giỏ hàng có thể cần cảnh báo nếu hàng đang khan hiếm.
-- Bước xác nhận đơn cần biết có thể giữ đủ số lượng hay không.
-- Báo cáo cuối ngày có thể chấp nhận dữ liệu chậm hơn nhiều.
+- The catalog listing page needs an approximate count for browsing.
+- The shopping cart may need a low-stock warning.
+- Order confirmation needs to know whether sufficient stock can actually be reserved.
+- End-of-day reporting can tolerate much older data.
 
-Không thể đặt một SLA duy nhất cho “tồn kho” mà bỏ qua mục đích sử dụng.
+You cannot assign one universal SLA to "inventory" while ignoring usage context.
 
-### Xác định quyết định mà dữ liệu hỗ trợ
+### Identify the Decision Supported by the Data
 
-Với mỗi thông tin cần đồng bộ, hãy viết thành câu:
+For each piece of information to sync, write the statement:
 
-> Consumer dùng thông tin X để đưa ra quyết định Y tại thời điểm Z. Nếu thông tin cũ hơn ngưỡng T, hậu quả nghiệp vụ là gì?
+> The consumer uses information X to make decision Y at time Z. If the information is older than threshold T, what is the business consequence?
 
-Ví dụ:
+Example:
 
-> Order Context dùng trạng thái xác minh địa chỉ để quyết định có cho phép tạo nhãn giao hàng hay không. Nếu trạng thái cũ, đơn có thể bị gửi đến địa chỉ không còn hợp lệ.
+> Order Context uses address verification status to decide whether generating a shipping label is permitted. If the status is stale, the order could ship to an address that is no longer valid.
 
-Câu hỏi này giúp xác định liệu một bản sao cập nhật định kỳ có đủ hay cần xác nhận mới từ nguồn có thẩm quyền.
+This question clarifies whether a periodically updated copy suffices or fresh confirmation from the authoritative source is needed.
 
-### Phân loại theo tác động khi dữ liệu cũ
+### Classify by Impact of Stale Data
 
-| Tình huống | Tác động của dữ liệu cũ | Hướng thiết kế thường phù hợp |
+| Scenario | Impact of Stale Data | Typical Suitable Design |
 |---|---|---|
-| Tên sản phẩm trên trang danh mục | Thường chỉ ảnh hưởng hiển thị | Projection/cache cập nhật bất đồng bộ |
-| Số lượt xem sản phẩm | Báo cáo có thể trễ | Batch hoặc stream aggregation |
-| Giá hiển thị trong kết quả tìm kiếm | Có thể hiển thị giá chưa cập nhật | Projection có timestamp; xác nhận quote khi checkout |
-| Giá đã chốt trong đơn | Không được tự đổi theo giá hiện tại | Snapshot trong Order |
-| Tồn kho hiển thị | Có thể sai trong thời gian ngắn | Projection gần thời gian thực và thông báo còn hàng mang tính tham khảo |
-| Giữ hàng khi đặt đơn | Có thể bán vượt tồn kho nếu chỉ dựa vào bản sao | Command tới Inventory để reserve nguyên tử |
-| Hạn mức tín dụng khi phê duyệt giao dịch | Có thể gây rủi ro tài chính | Kiểm tra có thẩm quyền hoặc cơ chế reservation/ledger |
-| Số liệu doanh thu phân tích | Thường không cần đồng bộ tức thời | Pipeline bất đồng bộ và đối soát |
+| Product name on catalog page | Usually display-only impact | Asynchronously updated projection/cache |
+| Product view counts | Reporting may lag | Batch or stream aggregation |
+| Displayed price in search results | May briefly show outdated price | Timestamped projection; confirm quote at checkout |
+| Locked price inside an order | Must never drift with current prices | Snapshot in Order |
+| Displayed inventory count | Briefly inaccurate | Near-real-time projection with advisory stock indicator |
+| Reserving stock on order placement | Risks overselling if relying on a copy | Command to Inventory for atomic reservation |
+| Credit limit on transaction approval | Financial risk | Authoritative check or reservation/ledger mechanism |
+| Analytical revenue figures | Rarely needs immediate sync | Asynchronous pipeline and reconciliation |
 
-Bảng chỉ đưa ra hướng thiết kế phổ biến. Mức độ rủi ro và quy định của từng doanh nghiệp quyết định lựa chọn cuối cùng.
+This table outlines common design directions. Business risk tolerance and regulatory requirements determine the final choice.
 
-## 3. Freshness và latency là hai khái niệm liên quan nhưng khác nhau
+## 3. Freshness and Latency Are Related but Distinct Concepts
 
-### Latency: mất bao lâu để thông tin đến consumer?
+### Latency: How Long Does Information Take to Reach the Consumer?
 
-Latency là khoảng thời gian từ một mốc phát sinh ở producer đến một mốc quan sát ở consumer. Cần xác định rõ hai mốc:
+Latency is the elapsed time from a milestone at the producer to an observation point at the consumer. Clarify the exact milestones:
 
-- Thời điểm nghiệp vụ xảy ra.
-- Thời điểm producer ghi nhận hoặc commit sự kiện.
-- Thời điểm event được publish.
-- Thời điểm consumer nhận.
-- Thời điểm projection được cập nhật và sẵn sàng đọc.
+- Time the business event occurred.
+- Time the producer recorded or committed the event.
+- Time the event was published.
+- Time the consumer received it.
+- Time the projection finished updating and became readable.
 
-Ví dụ, một sản phẩm được đổi giá lúc 10:00. Producer commit lúc 10:00:01, outbox relay publish lúc 10:00:02, consumer nhận lúc 10:00:03 và projection cập nhật lúc 10:00:04. End-to-end propagation latency tới projection là khoảng 3 giây nếu tính từ commit.
+For example, a product price changes at 10:00. The producer commits at 10:00:01, outbox relay publishes at 10:00:02, consumer receives at 10:00:03, and projection updates at 10:00:04. End-to-end propagation latency to the projection is roughly 3 seconds from commit.
 
-### Freshness: dữ liệu consumer đang dùng cũ đến mức nào?
+### Freshness: How Old Is the Data the Consumer Is Actually Using?
 
-Freshness mô tả độ mới của dữ liệu tại thời điểm consumer sử dụng. Một projection được cập nhật cách đây 2 giây có thể vẫn cũ nếu producer đã có một thay đổi mới hơn nhưng event đó đang bị kẹt.
+Freshness describes the recency of data at the moment the consumer acts on it. A projection updated 2 seconds ago may still be stale if the producer already made a newer change whose event is stuck.
 
-Một cách định nghĩa đơn giản:
+A straightforward definition:
 
 **Staleness = decision time − source effective time**
 
-Trong đó:
+Where:
 
-- **Decision time** là thời điểm consumer dùng dữ liệu để quyết định.
-- **Source effective time** là thời điểm phiên bản dữ liệu đang dùng có hiệu lực tại nguồn theo quy ước nghiệp vụ.
+- **Decision time** is when the consumer uses the data to decide.
+- **Source effective time** is when the version of data being used took effect at the source by business convention.
 
-Nếu consumer cần dữ liệu có độ cũ tối đa 10 giây, điều kiện là staleness không vượt quá 10 giây tại thời điểm quyết định. Chỉ đo thời gian message đi qua broker là chưa đủ; cần biết projection có đang bắt kịp nguồn hay không.
+If a consumer requires data no older than 10 seconds, staleness must not exceed 10 seconds at decision time. Measuring message transit time across a broker alone is insufficient; you must verify whether projections are keeping up with the source.
 
-### Phân biệt các mốc thời gian trong event
+### Distinguish Timestamps Inside Events
 
-Một envelope có thể ghi:
+An envelope might record:
 
 ~~~json
 {
@@ -144,55 +144,55 @@ Một envelope có thể ghi:
 }
 ~~~
 
-- **occurredAt**: sự việc xảy ra theo thời gian nghiệp vụ.
-- **recordedAt**: producer ghi nhận hoặc commit sự kiện.
-- **publishedAt**: relay hoặc producer đưa message ra kênh tích hợp.
+- **occurredAt**: when the business event happened.
+- **recordedAt**: when the producer recorded or committed the event.
+- **publishedAt**: when the relay or producer sent the message onto the integration channel.
 
-Consumer có thể bổ sung receivedAt và processedAt trong telemetry riêng. Không nên lấy thời gian nhận message làm thời gian nghiệp vụ xảy ra.
+Consumers can add `receivedAt` and `processedAt` in their own telemetry. Never treat message receipt time as business occurrence time.
 
-Đồng hồ giữa các máy có thể lệch. Nếu đo latency giữa nhiều service, cần đồng bộ thời gian hệ thống và ưu tiên sequence/version của aggregate để xác định thứ tự thay đổi. Timestamp hữu ích cho quan sát, nhưng không phải lúc nào cũng đủ để phân xử thứ tự.
+Clocks across machines can drift. When measuring latency across multiple services, synchronize system clocks and rely primarily on aggregate sequences/versions to determine change order. Timestamps aid observability, yet are not always sufficient to arbitrate ordering.
 
-## 4. Xác định Freshness Budget cho từng use case
+## 4. Defining a Freshness Budget per Use Case
 
-**Freshness budget** là mức độ cũ tối đa mà nghiệp vụ có thể chấp nhận cho một thông tin trong một quyết định cụ thể. Budget cần xuất phát từ hậu quả khi dữ liệu cũ, không chỉ từ khả năng kỹ thuật của broker.
+A **freshness budget** is the maximum staleness the business tolerates for a piece of information in a specific decision. Budgets should derive from the business impact of stale data, not solely from broker throughput.
 
-Ví dụ minh họa:
+Illustrative examples:
 
-| Use case | Thông tin | Freshness budget minh họa | Cách xử lý khi vượt budget |
+| Use Case | Information | Illustrative Freshness Budget | Handling When Budget Exceeded |
 |---|---|---:|---|
-| Trang tìm kiếm sản phẩm | Mô tả, ảnh | 5 phút | Tiếp tục hiển thị và cập nhật nền |
-| Trang sản phẩm | Giá tham khảo | 30 giây | Hiển thị thời điểm cập nhật; xác nhận lại khi checkout |
-| Checkout | Giá quote | Theo thời hạn quote | Yêu cầu quote mới nếu hết hạn |
-| Checkout | Tồn kho | Không dựa vào projection cũ để giữ hàng | Gửi reserve command đến Inventory |
-| Dashboard vận hành | Trạng thái đơn | 1 phút | Hiển thị dấu hiệu dữ liệu đang cập nhật |
-| Báo cáo tài chính | Giao dịch đã quyết toán | Theo lịch chốt và đối soát | Đánh dấu kỳ chưa hoàn tất, không coi dữ liệu tạm là cuối cùng |
+| Product search page | Descriptions, images | 5 minutes | Continue displaying and update in background |
+| Product detail page | Reference price | 30 seconds | Display last-updated timestamp; reconfirm at checkout |
+| Checkout | Price quote | Per quote validity window | Request a new quote if expired |
+| Checkout | Inventory | Never rely on stale projection to hold stock | Send reserve command to Inventory |
+| Operations dashboard | Order status | 1 minute | Display indicator that data is updating |
+| Financial reports | Settled transactions | Per close and reconciliation schedule | Mark period incomplete; never treat provisional data as final |
 
-Các con số chỉ là ví dụ để minh họa cách thảo luận. Đội nghiệp vụ phải xác nhận budget thực tế theo loại sản phẩm, rủi ro, SLA khách hàng và nghĩa vụ tài chính.
+Numbers are illustrative only to frame discussion. Business teams must confirm real budgets based on product type, risk, customer SLAs, and financial obligations.
 
-### Tách latency mục tiêu và freshness tối đa
+### Separate Target Latency from Maximum Freshness
 
-Có thể đặt hai loại mục tiêu:
+Two separate targets can be set:
 
-- **Propagation SLO:** ví dụ 99% sự kiện cập nhật projection trong vòng 5 giây kể từ khi producer commit.
-- **Decision freshness limit:** dữ liệu không được quá 30 giây khi dùng để hiển thị giá tham khảo.
+- **Propagation SLO:** e.g., 99% of events update projections within 5 seconds of producer commit.
+- **Decision freshness limit:** data must not exceed 30 seconds old when displaying reference prices.
 
-Hai con số không nhất thiết bằng nhau. Một hệ thống có thể thường xuyên cập nhật trong 2 giây nhưng khi broker lỗi, projection cũ đến 10 phút. Consumer cần biết giới hạn và hành vi khi vượt giới hạn.
+These two numbers do not have to be equal. A system might normally update in 2 seconds yet suffer a 10-minute stale projection during a broker outage. Consumers must know the limit and behavior when that limit is breached.
 
-Nên đo percentile như p50, p95 và p99 thay vì chỉ nhìn trung bình. Một trung bình 2 giây có thể che giấu một nhóm event bị trễ nhiều phút.
+Measure percentiles like p50, p95, and p99 instead of averages alone. A 2-second average can hide a tail of events delayed by several minutes.
 
-### Ngân sách trễ end-to-end
+### End-to-End Latency Budget
 
-Tổng độ trễ có thể đến từ nhiều bước:
+Total latency accumulates across stages:
 
 **L_total = L_commit-to-outbox + L_relay + L_broker + L_consumer + L_projection**
 
-Đây là cách phân rã để quan sát. Thực tế có thể có retry, batch window, network và backpressure. Nếu budget là 5 giây, không thể dành 5 giây cho riêng broker rồi bỏ qua thời gian xử lý ở consumer.
+This breakdown aids observability. In reality, retries, batch windows, network latency, and backpressure also contribute. With a 5-second budget, you cannot allocate all 5 seconds to the broker while ignoring consumer processing time.
 
-## 5. Chọn đồng bộ đồng bộ hay bất đồng bộ
+## 5. Choosing Synchronous vs. Asynchronous
 
-### Synchronous request/response
+### Synchronous Request/Response
 
-Consumer gọi provider và chờ kết quả trước khi tiếp tục.
+The consumer calls the provider and waits for the result before proceeding.
 
 ~~~mermaid
 sequenceDiagram
@@ -203,25 +203,25 @@ sequenceDiagram
     O->>O: Validate quote and create order
 ~~~
 
-Phù hợp khi:
+Fits when:
 
-- Use case cần câu trả lời có thẩm quyền ngay lúc ra quyết định.
-- Kết quả không thể suy ra an toàn từ một bản sao cũ.
-- Độ trễ và khả năng sẵn sàng của provider đáp ứng yêu cầu của luồng gọi.
-- Số lượng dependency đồng bộ được giới hạn và có timeout rõ.
+- The use case needs an authoritative answer right at decision time.
+- The outcome cannot be safely inferred from a stale copy.
+- Provider latency and availability meet the call flow's requirements.
+- Synchronous dependencies are bounded with clear timeouts.
 
-Rủi ro:
+Risks:
 
-- Provider chậm làm consumer chậm.
-- Provider lỗi có thể làm use case không hoàn thành.
-- Gọi nhiều provider nối tiếp hoặc song song tạo fan-out và tăng xác suất thất bại.
-- Nếu provider thực hiện side effect, retry có thể gây hành động trùng nếu không có idempotency.
+- A slow provider slows down the consumer.
+- A failing provider can block use-case completion.
+- Calling multiple providers sequentially or in parallel creates fan-out and raises failure probability.
+- If the provider performs side effects, retries can duplicate actions without idempotency.
 
-Khi gọi API, cần timeout, retry có giới hạn, circuit breaker hoặc fallback theo mức rủi ro. Fallback không phải lúc nào cũng được phép: nếu không thể xác nhận hạn mức tín dụng, hệ thống có thể phải từ chối hoặc chuyển sang xử lý thủ công thay vì mặc định cho phép.
+API calls require timeouts, bounded retries, circuit breakers, or risk-appropriate fallbacks. Fallbacks are not always permitted: if credit limits cannot be verified, the system may have to reject or route to manual handling rather than defaulting to approval.
 
-### Asynchronous event/message
+### Asynchronous Events/Messages
 
-Producer ghi nhận sự kiện, consumer xử lý sau.
+The producer records an event; consumers process it later.
 
 ~~~mermaid
 sequenceDiagram
@@ -234,109 +234,109 @@ sequenceDiagram
     S->>S: Update search projection
 ~~~
 
-Phù hợp khi:
+Fits when:
 
-- Consumer chỉ cần cập nhật bản sao hoặc phản ứng sau sự kiện.
-- Có thể chấp nhận eventual consistency.
-- Muốn tách thời gian hoạt động và tải giữa các context.
-- Consumer cần xử lý độc lập, retry hoặc mở rộng theo tải.
+- Consumers only need to update copies or react after the event.
+- Eventual consistency is acceptable.
+- Uptime and load should be decoupled across contexts.
+- Consumers need independent processing, retries, or horizontal scaling.
 
-Rủi ro:
+Risks:
 
-- Dữ liệu không cập nhật ngay.
-- Message có thể đến lặp hoặc sai thứ tự.
-- Consumer có thể ngừng hoạt động và tích lũy backlog.
-- Cần theo dõi dead-letter, replay và reconciliation.
+- Data does not update immediately.
+- Messages can arrive duplicated or out of order.
+- Consumers can stall and accumulate backlogs.
+- Dead-letter handling, replay, and reconciliation require monitoring.
 
-### Kết hợp hai cách
+### Combining Both Approaches
 
-Một use case thường dùng cả hai:
+A single use case often uses both:
 
-1. Checkout gọi Pricing để lấy quote có hiệu lực.
-2. Checkout gửi command tới Inventory để giữ hàng.
-3. Order Context lưu đơn và snapshot giá đã chấp thuận.
-4. Sau commit, OrderPlaced được phát qua outbox.
-5. Billing và Shipping cập nhật quy trình của chúng bất đồng bộ.
+1. Checkout calls Pricing to obtain a valid quote.
+2. Checkout sends a command to Inventory to reserve stock.
+3. Order Context persists the order and snapshot of approved prices.
+4. After commit, `OrderPlaced` is emitted via an outbox.
+5. Billing and Shipping update their processes asynchronously.
 
-Đồng bộ ở bước cần xác nhận quyết định; bất đồng bộ cho các phản ứng có thể hoàn thành sau. Đây là một cách phân chia phổ biến, không phải quy tắc cứng.
+Use synchronous communication where decisions need immediate confirmation; use asynchronous communication for reactions that can complete later. This is a common split, not a rigid rule.
 
-## 6. Phân loại dữ liệu trước khi đồng bộ
+## 6. Classifying Data Before Syncing
 
-### Reference data
+### Reference Data
 
-Reference data là dữ liệu dùng để nhận diện hoặc diễn giải khái niệm, ví dụ danh mục quốc gia, loại sản phẩm hoặc mã đơn vị đo. Nó có thể được đồng bộ theo lịch hoặc qua event khi thay đổi.
+Reference data identifies or interprets concepts, such as country catalogs, product categories, or unit-of-measure codes. It can sync on a schedule or via change events.
 
-Cần xác định:
+Define:
 
-- Mã nào là ổn định và có ý nghĩa trong phạm vi nào.
-- Bên nào quản lý việc thêm, đổi tên hoặc ngừng sử dụng mã.
-- Consumer xử lý mã mới chưa biết ra sao.
-- Có cần giữ bản dịch hoặc nhãn hiển thị theo ngôn ngữ không.
+- Which codes are stable and in what scope they apply.
+- Who manages adding, renaming, or retiring codes.
+- How consumers handle unknown new codes.
+- Whether localized display labels or translations are needed.
 
-Nếu một mã đã được dùng trong giao dịch lịch sử, không nên xóa hoặc tái sử dụng mã đó cho ý nghĩa khác.
+If a code has been used in historical transactions, never delete or repurpose that code with a different meaning.
 
-### Master/reference profile data
+### Master/Reference Profile Data
 
-Dữ liệu hồ sơ như tên, địa chỉ liên hệ hoặc phân hạng khách hàng thường có một context sở hữu. Consumer có thể giữ projection để đọc nhanh, nhưng phải biết projection có thể trễ và cần lấy lại dữ liệu khi quyết định đòi hỏi thông tin mới.
+Profile data such as names, contact addresses, or customer tiers generally has one owning context. Consumers can keep projections for fast reads, while recognizing projections may lag and fetching fresh data when decisions demand it.
 
-Không nên phát mọi field của hồ sơ đến mọi context. Hãy giới hạn theo mục đích và quyền truy cập. Dữ liệu cá nhân cần được bảo vệ, chỉ chia sẻ thuộc tính cần thiết và có quy trình cập nhật/xóa theo chính sách lưu giữ.
+Do not broadcast every profile field to every context. Scope by purpose and access permissions. Protect personal data, share only needed attributes, and maintain update/deletion workflows matching retention policies.
 
-### Transaction snapshot
+### Transaction Snapshots
 
-Snapshot là các giá trị cần giữ nguyên theo thời điểm một giao dịch được xác nhận. Ví dụ:
+Snapshots are values preserved as of the moment a transaction is confirmed. Examples:
 
-- Tên và mã sản phẩm đã bán.
-- Đơn giá và loại tiền đã chấp thuận.
-- Địa chỉ giao hàng đã chọn.
-- Thuế suất hoặc điều kiện giảm giá được áp dụng.
-- Tên pháp lý hoặc thông tin xuất hóa đơn đã được xác nhận.
+- Sold product names and SKUs.
+- Approved unit prices and currencies.
+- Selected shipping addresses.
+- Applied tax rates or discount terms.
+- Legal names or confirmed billing details.
 
-Snapshot không có nghĩa là copy toàn bộ hồ sơ nguồn. Chỉ lưu những giá trị cần thiết để giải thích giao dịch về sau. Khi nguồn thay đổi, snapshot lịch sử không tự cập nhật.
+A snapshot does not mean copying the entire source profile. Store only values required to explain the transaction later. When the source changes, historical snapshots do not automatically update.
 
-### Operational state
+### Operational State
 
-Operational state là trạng thái thay đổi thường xuyên và có thể ảnh hưởng đến quyết định vận hành, ví dụ tồn kho, trạng thái giữ chỗ, hạn mức còn lại hoặc trạng thái giao hàng.
+Operational state changes frequently and can affect operational decisions—such as inventory levels, reservation statuses, remaining limits, or shipment progress.
 
-Với loại dữ liệu này, phải xác định rõ consumer cần bản sao để quan sát hay cần một quyết định có thẩm quyền. Một projection tồn kho có thể phục vụ hiển thị, nhưng lệnh giữ hàng vẫn cần được Inventory xử lý theo cơ chế nguyên tử.
+For this data, clarify whether consumers need a copy for observation or an authoritative decision. An inventory projection can power display, yet stock reservation still needs atomic processing by Inventory.
 
-### Analytical data
+### Analytical Data
 
-Dữ liệu phân tích thường tổng hợp từ nhiều context. Pipeline có thể dùng event stream, CDC hoặc batch ETL. Mức trễ chấp nhận được phụ thuộc vào câu hỏi kinh doanh: dashboard vận hành có thể cần gần thời gian thực, trong khi báo cáo tài chính chỉ được chốt sau đối soát.
+Analytical data is typically aggregated across contexts. Pipelines may use event streams, CDC, or batch ETL. Acceptable latency depends on the business question: operational dashboards may need near real-time data, whereas financial reports finalize only after reconciliation.
 
-Không dùng số liệu phân tích chưa hoàn tất như số liệu đã quyết toán. Hãy thể hiện kỳ dữ liệu, thời điểm cập nhật và trạng thái hoàn tất của pipeline.
+Do not treat incomplete analytical figures as settled accounting totals. Indicate data periods, refresh timestamps, and pipeline completion status.
 
-## 7. Chọn cách đồng bộ phù hợp
+## 7. Choosing an Appropriate Sync Mechanism
 
-| Cơ chế | Cách hoạt động | Phù hợp khi | Điểm cần lưu ý |
+| Mechanism | How It Works | Best When | Watchouts |
 |---|---|---|---|
-| API request/response | Consumer truy vấn provider | Cần câu trả lời mới hoặc có thẩm quyền | Timeout, availability, fan-out |
-| Domain/Integration Event | Producer phát sự kiện sau thay đổi | Consumer cần phản ứng hoặc cập nhật projection | Duplicate, ordering, eventual consistency |
-| Polling | Consumer định kỳ hỏi thay đổi | Nguồn không hỗ trợ push hoặc tải thấp | Độ trễ phụ thuộc chu kỳ, truy vấn lặp |
-| Change Data Capture (CDC) | Đọc thay đổi từ log database | Đồng bộ dữ liệu kỹ thuật hoặc pipeline dữ liệu | Gắn với schema/storage, không tự mang đủ ngữ nghĩa miền |
-| Batch/ETL | Chuyển dữ liệu theo lô | Báo cáo, đối soát, reference data ít đổi | Có cửa sổ dữ liệu cũ và cần kiểm soát lần chạy |
-| Shared database | Nhiều context truy cập cùng kho dữ liệu | Chỉ trong trường hợp ràng buộc kiến trúc được chấp nhận rõ | Dễ phá ownership và tạo phụ thuộc schema |
+| API request/response | Consumer queries provider | Need fresh or authoritative answers | Timeouts, availability, fan-out |
+| Domain/Integration Event | Producer emits events after change | Consumers need to react or update projections | Duplicates, ordering, eventual consistency |
+| Polling | Consumer periodically checks for changes | Source lacks push support or traffic is low | Latency tied to poll interval; repeated queries |
+| Change Data Capture (CDC) | Reads changes from database logs | Technical data sync or data pipelines | Coupled to schema/storage; lacks domain semantics |
+| Batch/ETL | Transfers data in batches | Reporting, reconciliation, rarely changing reference data | Staleness windows and job monitoring required |
+| Shared database | Multiple contexts access one data store | Only under explicitly accepted architectural constraints | Easily erodes ownership and creates schema coupling |
 
-### API không nên trở thành cách đọc mọi thứ
+### APIs Should Not Become the Way Everything Is Read
 
-Nếu mỗi request của Order Context gọi Customer, Catalog, Pricing, Inventory, Tax và Shipping để dựng màn hình, một dependency chậm có thể làm toàn bộ màn hình chậm. Cần xem xét projection/read model hoặc API tổng hợp có trách nhiệm rõ ràng.
+If every Order Context request calls Customer, Catalog, Pricing, Inventory, Tax, and Shipping just to render a screen, a single slow dependency slows the entire screen. Consider projections/read models or dedicated composite APIs with clear responsibilities.
 
-Tuy nhiên, projection chỉ là bản sao. Khi cần xác nhận giá hoặc giữ hàng, use case vẫn gọi owner có thẩm quyền.
+Still, a projection is only a copy. When confirming prices or reserving stock, use cases still call the authoritative owner.
 
-### Event không phải là đồng bộ mọi field
+### Events Do Not Mean Syncing Every Field
 
-Một event như ProductUpdated không nhất thiết phải mang toàn bộ Product. Có thể phát các sự kiện cụ thể như ProductDescriptionChanged, ProductDiscontinued hoặc ProductCategoryAssigned. Consumer chỉ nhận những gì nó cần và có thể xây projection riêng.
+An event like `ProductUpdated` does not have to carry the entire `Product`. Specific events such as `ProductDescriptionChanged`, `ProductDiscontinued`, or `ProductCategoryAssigned` can be emitted instead. Consumers receive only what they need and build local projections.
 
-Nếu một consumer cần trạng thái hiện tại đầy đủ sau khi nhận event, có thể dùng event để biết thay đổi rồi gọi API đọc, hoặc phát một snapshot event được thiết kế có chủ đích. Chọn cách nào tùy volume, latency và khả năng sẵn sàng.
+If a consumer needs full current state upon receiving an event, it can use the event as a change signal to call a read API, or consume a deliberately designed snapshot event. The choice depends on volume, latency, and availability.
 
-### CDC là cơ chế kỹ thuật, không tự thay thế hợp đồng miền
+### CDC Is a Technical Mechanism, Not a Domain Contract Replacement
 
-CDC có thể đọc row change từ database log và đưa sang hệ thống khác. Nó hữu ích cho data warehouse hoặc đồng bộ kỹ thuật, nhưng một row update không nhất thiết biểu đạt ý nghĩa nghiệp vụ.
+CDC captures row changes from database logs and forwards them elsewhere. It works well for data warehouses or technical replication, yet a row update does not inherently express business meaning.
 
-Ví dụ, một transaction có thể cập nhật ba bảng cho cùng một hành động đặt đơn. Consumer đọc từng row change có thể thấy trạng thái trung gian hoặc phụ thuộc vào schema nội bộ. Nếu context khác cần hiểu “đơn đã được đặt”, integration event có ngữ nghĩa rõ thường phù hợp hơn.
+For instance, one transaction might update three tables for a single order placement. Consumers reading individual row changes could observe intermediate states or couple to internal schemas. When other contexts need to understand "an order was placed," an integration event with explicit semantics is usually far better suited.
 
-## 8. Thiết kế projection và bản sao có kiểm soát
+## 8. Designing Controlled Projections and Copies
 
-Một consumer có thể duy trì read model riêng:
+A consumer can maintain its own read model:
 
 ~~~text
 Catalog Context
@@ -355,22 +355,22 @@ SearchProductProjection
   - updatedAt
 ~~~
 
-Projection được tối ưu theo truy vấn của Search Context. Nó không có quyền sửa catalog. Nếu event bị mất hoặc consumer lỗi, projection có thể được rebuild từ snapshot/API hoặc từ event history nếu hệ thống có lưu giữ phù hợp.
+The projection is optimized for Search Context's queries. It has no authority to modify the catalog. If events are lost or consumers fail, the projection can be rebuilt from snapshots/APIs or from event history if retained appropriately.
 
-### Lưu dấu freshness trong projection
+### Store Freshness Markers in Projections
 
-Một projection có thể giữ:
+A projection can store:
 
-- sourceVersion: phiên bản nguồn cuối cùng đã áp dụng.
-- sourceUpdatedAt: thời điểm dữ liệu có hiệu lực ở nguồn.
-- processedAt: thời điểm consumer cập nhật projection.
-- eventId: event cuối cùng được áp dụng nếu cần truy vết.
+- `sourceVersion`: latest source version applied.
+- `sourceUpdatedAt`: effective timestamp at the source.
+- `processedAt`: timestamp when the consumer updated the projection.
+- `eventId`: last applied event if needed for tracing.
 
-Những trường này hỗ trợ trả lời “dữ liệu đang hiển thị được cập nhật từ nguồn nào và khi nào?”. Chúng không thay thế cơ chế version/sequence để xử lý thứ tự.
+These fields help answer "from which source version and when was the displayed data updated?" They do not replace version/sequence mechanisms for ordering.
 
-### Không dùng thời điểm nhận làm thứ tự duy nhất
+### Do Not Rely Solely on Receipt Time for Ordering
 
-Hai event có thể đến sai thứ tự do retry hoặc partition. Nếu Product version 12 đến trước version 11, consumer không nên ghi đè projection mới bằng dữ liệu cũ.
+Two events can arrive out of order due to retries or partitions. If Product version 12 arrives before version 11, the consumer must not overwrite newer projection state with older data.
 
 ~~~java
 public void apply(ProductUpdated event) {
@@ -378,90 +378,90 @@ public void apply(ProductUpdated event) {
             .orElse(null);
 
     if (current != null && event.aggregateVersion() <= current.sourceVersion()) {
-        return; // Bỏ qua event cũ hoặc đã áp dụng.
+        return; // Skip stale or already-applied event.
     }
 
     repository.save(ProductProjection.from(event));
 }
 ~~~
 
-Đoạn code giả định version tăng đơn điệu trong phạm vi một Product và việc kiểm tra/cập nhật được thực hiện nguyên tử. Nếu nhiều consumer xử lý đồng thời cùng product, cần optimistic locking hoặc upsert có điều kiện ở database để tránh race giữa bước đọc và ghi.
+This snippet assumes versions increase monotonically per Product and the check-and-update executes atomically. If multiple consumers process the same product concurrently, use optimistic locking or database conditional upserts to prevent read-then-write races.
 
-## 9. Snapshot và dữ liệu tham chiếu cần được phân biệt
+## 9. Snapshots and Reference Data Must Be Distinguished
 
-Một đơn hàng đã đặt thường cần giữ snapshot giá, mô tả sản phẩm hoặc địa chỉ đã xác nhận. Nếu chỉ giữ ProductId và mỗi lần hiển thị lại truy vấn catalog hiện tại, hóa đơn cũ có thể hiển thị giá hoặc tên mới không đúng với giao dịch lúc đặt.
+A placed order typically needs snapshots of locked prices, product descriptions, or confirmed shipping addresses. Storing only `ProductId` and querying the current catalog on every view would cause old invoices to show updated prices or names that do not match the original purchase.
 
-| Nhu cầu | Lưu ID | Lưu snapshot | Truy vấn nguồn khi đọc |
+| Need | Store ID | Store Snapshot | Query Source on Read |
 |---|---:|---:|---:|
-| Biết sản phẩm nguồn nào được đặt | Có | Không bắt buộc | Không |
-| Hiển thị tên sản phẩm tại thời điểm mua | Có thể | Có | Không |
-| Hiển thị mô tả mới nhất của sản phẩm | Có | Không | Có hoặc dùng projection |
-| Tính lại giá hiện tại cho một báo giá mới | Có | Không dùng snapshot cũ làm giá hiện hành | Có quote mới |
-| Giải thích giá đã chốt trong đơn cũ | Có | Có | Không cần thay đổi snapshot |
-| Biết trạng thái hiện tại của sản phẩm | Có | Snapshot cũ không đủ | Có hoặc projection có freshness |
+| Know which source product was ordered | Yes | Optional | No |
+| Display product name at purchase time | Optional | Yes | No |
+| Display product's latest description | Yes | No | Yes, or use projection |
+| Recalculate current price for a new quote | Yes | Never use old snapshot as current price | Fetch new quote |
+| Explain locked price in an old order | Yes | Yes | No need to alter snapshot |
+| Know current product availability status | Yes | Old snapshot insufficient | Yes, or projection with freshness |
 
-Đừng snapshot tất cả chỉ để tránh gọi API. Snapshot có chi phí lưu trữ, cập nhật và bảo vệ dữ liệu. Hãy lưu khi nghiệp vụ cần bảo toàn sự thật tại thời điểm giao dịch.
+Do not snapshot everything merely to avoid API calls. Snapshots carry storage, maintenance, and data protection costs. Store snapshots when the business must preserve facts as of a transaction moment.
 
-## 10. Eventual Consistency và cách giải thích cho nghiệp vụ
+## 10. Eventual Consistency and Explaining It to the Business
 
-Khi một context cập nhật và context khác nhận thay đổi sau, hệ thống có thể ở trạng thái chưa đồng nhất trong một khoảng thời gian. Đây là **eventual consistency**: nếu không còn thay đổi mới và thông điệp được xử lý thành công, bản sao sẽ hội tụ về trạng thái nguồn.
+When one context updates and another receives the change later, the system sits in a temporarily inconsistent state. This is **eventual consistency**: once no further changes occur and messages process successfully, copies converge toward source state.
 
-Eventual consistency không có nghĩa “dữ liệu sẽ tự đúng ngay”. Hệ thống cần:
+Eventual consistency does not mean "data fixes itself automatically." The system must:
 
-- Đảm bảo thay đổi được ghi nhận để có thể phát lại.
-- Retry khi lỗi tạm thời.
-- Theo dõi backlog và thời gian xử lý.
-- Xử lý message lặp an toàn.
-- Phát hiện event bị bỏ sót hoặc sai thứ tự.
-- Có quy trình đối soát và sửa projection.
+- Ensure changes are durably recorded for replay.
+- Retry on transient errors.
+- Monitor backlogs and processing durations.
+- Handle duplicate messages safely.
+- Detect missed or out-of-order events.
+- Maintain reconciliation and projection repair workflows.
 
-### Ví dụ: trạng thái đơn và trạng thái thanh toán
+### Example: Order Status and Payment Status
 
-Order Context phát OrderPlaced. Billing nhận event sau vài giây và tạo invoice. Trong khoảng chờ, Order đã ở trạng thái PLACED nhưng Billing chưa có invoice.
+Order Context emits `OrderPlaced`. Billing receives the event seconds later and creates an invoice. During that window, the Order is `PLACED` while Billing does not yet have an invoice.
 
-Đây không nhất thiết là lỗi nếu nghiệp vụ chấp nhận độ trễ. Giao diện có thể hiển thị “Đang khởi tạo hóa đơn”. Nếu khách cần tải hóa đơn ngay lập tức, yêu cầu đó có thể buộc hệ thống dùng đồng bộ hoặc trả trạng thái chờ rõ ràng.
+This is not necessarily a bug if the business accepts the lag. The UI can display "Generating invoice." If customers must download an invoice immediately, that requirement may dictate synchronous execution or returning an explicit pending state.
 
-### Trạng thái trung gian phải được mô hình hóa
+### Intermediate States Must Be Modeled
 
-Thay vì giả định mọi thao tác hoàn tất tức thì, có thể có trạng thái:
+Rather than assuming every operation finishes instantaneously, states can include:
 
-- PENDING: đã yêu cầu nhưng chưa có kết quả.
-- PROCESSING: consumer đang xử lý.
-- CONFIRMED: kết quả đã được xác nhận.
-- REJECTED: bị từ chối.
-- FAILED_RETRYABLE: lỗi có thể thử lại.
-- FAILED_FINAL: lỗi không thể tự phục hồi.
+- `PENDING`: requested, result not yet available.
+- `PROCESSING`: consumer is actively processing.
+- `CONFIRMED`: outcome confirmed.
+- `REJECTED`: rejected.
+- `FAILED_RETRYABLE`: error eligible for retry.
+- `FAILED_FINAL`: unrecoverable error.
 
-Tên và số lượng trạng thái cần phản ánh nghiệp vụ. Không nên để trạng thái kỹ thuật tràn vào domain model nếu nó chỉ là chi tiết vận hành của consumer.
+State names and counts should reflect business concepts. Keep technical consumer retry details from leaking into the domain model if they belong solely to operational mechanics.
 
-## 11. Quyết định khi dữ liệu vượt freshness budget
+## 11. Deciding When Data Exceeds Its Freshness Budget
 
-Consumer cần hành vi rõ khi dữ liệu quá cũ. Có thể chọn một trong các cách sau:
+Consumers need explicit behavior when data becomes too stale. Options include:
 
-| Cách xử lý | Mô tả | Khi phù hợp |
+| Strategy | Description | When Suitable |
 |---|---|---|
-| Continue with stale data | Tiếp tục nhưng ghi rõ thời điểm dữ liệu | Nội dung tham khảo, dashboard |
-| Refresh before use | Gọi nguồn có thẩm quyền để lấy mới | Giá quote, trạng thái xác minh |
-| Reject/defer decision | Từ chối hoặc chuyển sang pending | Quyết định rủi ro cao, chưa xác nhận được |
-| Use a reservation/lease | Owner cấp quyền tạm thời có thời hạn | Tồn kho, hạn mức hoặc tài nguyên khan hiếm |
-| Manual review | Chuyển cho người có thẩm quyền | Rủi ro cao hoặc hệ thống nguồn đang lỗi |
+| Continue with stale data | Proceed while surfacing data timestamp | Reference content, dashboards |
+| Refresh before use | Call authoritative source for latest data | Price quotes, verification status |
+| Reject/defer decision | Reject or transition to pending | High-risk decisions lacking confirmation |
+| Use a reservation/lease | Owner grants temporary time-bound rights | Inventory, quotas, contended resources |
+| Manual review | Route to an authorized operator | High risk or source outage |
 
-Không có fallback chung cho mọi loại dữ liệu. Ví dụ, hiển thị tên sản phẩm cũ thường chấp nhận được; cho phép giao dịch tín dụng khi không xác nhận được hạn mức có thể không được phép.
+No single fallback fits every data type. Displaying a slightly stale product name is generally acceptable; approving a credit transaction without verifying credit limits may be forbidden.
 
-### Quote và reservation có thời hạn
+### Time-Bounded Quotes and Reservations
 
-Thay vì sao chép giá hoặc tồn kho rồi tin vào bản sao, owner có thể cấp một quyền sử dụng có thời hạn:
+Instead of copying prices or stock and trusting a stale replica, the owner can grant a time-limited entitlement:
 
-- Pricing cấp PriceQuote với quoteId, giá, currency và validUntil.
-- Inventory cấp StockReservation với reservationId, số lượng và expiresAt.
+- Pricing issues a `PriceQuote` with `quoteId`, price, currency, and `validUntil`.
+- Inventory issues a `StockReservation` with `reservationId`, quantity, and `expiresAt`.
 
-Consumer có thể sử dụng kết quả trong thời hạn đã cam kết. Sau thời hạn, cần xác nhận hoặc tạo reservation/quote mới. Đây là cách chuyển câu hỏi “bản sao cũ bao lâu?” thành một hợp đồng có thời hạn rõ ràng.
+The consumer can rely on the result within the committed window. Once expired, a fresh confirmation or new reservation/quote is required. This turns "how old is the copy?" into an explicit time-bounded contract.
 
-## 12. Đồng bộ không đảm bảo tính nhất quán xuyên nhiều Aggregate
+## 12. Synchronization Does Not Guarantee Cross-Aggregate Consistency
 
-Một hệ thống có thể đồng bộ dữ liệu rất nhanh nhưng vẫn không có một giao dịch nguyên tử giữa nhiều context. Event đến sau vài mili giây vẫn là bất đồng bộ; consumer có thể lỗi sau khi producer đã commit.
+A system may synchronize data rapidly yet still lack an atomic transaction across contexts. An event arriving within milliseconds is still asynchronous; the consumer can fail after the producer already committed.
 
-Nếu quy trình gồm nhiều bước như đặt đơn, giữ hàng, thu tiền và giao hàng, hãy thiết kế quy trình phối hợp:
+When a workflow spans multiple steps—placing an order, reserving stock, capturing payment, shipping—design an explicit coordination flow:
 
 ~~~mermaid
 flowchart TD
@@ -475,19 +475,19 @@ flowchart TD
     G --> X
 ~~~
 
-Một Process Manager hoặc Saga theo dõi tiến trình và hành động bù trừ. Việc giữ hàng, thu tiền và hủy đơn là các quyết định ở các context có ownership riêng. Không nên giả định một transaction phân tán sẽ làm mọi thứ cùng commit trừ khi kiến trúc thực sự hỗ trợ và doanh nghiệp chấp nhận chi phí đó.
+A Process Manager or Saga tracks progress and compensating actions. Reserving stock, capturing payment, and cancelling orders are decisions owned by separate contexts. Never assume a distributed transaction will commit everything together unless the architecture truly supports it and the business accepts the cost.
 
-### Phân biệt consistency requirement với propagation speed
+### Distinguish Consistency Requirements from Propagation Speed
 
-Nếu nghiệp vụ yêu cầu “không bán vượt tồn kho”, điều quan trọng là thao tác reserve phải được Inventory bảo vệ nguyên tử. Làm projection cập nhật trong 100 ms không thay thế được cơ chế reserve. Tốc độ đồng bộ cao không tự tạo ra consistency guarantee.
+If the business requires "never oversell inventory," what matters is atomic protection of the reservation inside Inventory. Making projections update in 100 ms does not replace reservation mechanics. High propagation speed does not automatically create a consistency guarantee.
 
-Ngược lại, nếu nghiệp vụ chỉ cần “trang tìm kiếm hiển thị số lượng gần đúng”, projection cập nhật sau 10 giây có thể đủ. Đừng dùng distributed lock hoặc synchronous fan-out cho một màn hình không cần mức bảo đảm đó.
+Conversely, if the business only needs "search page shows approximate quantity," a projection updating every 10 seconds may suffice. Do not impose distributed locks or synchronous fan-out for a screen that does not need that guarantee.
 
-## 13. Xử lý message lặp, sai thứ tự và mất message
+## 13. Handling Duplicate, Out-of-Order, and Lost Messages
 
 ### Idempotency
 
-Broker thường có thể giao message nhiều lần. Consumer cần thiết kế thao tác sao cho xử lý lại cùng một event không tạo thêm tác dụng phụ.
+Brokers can frequently deliver messages more than once. Consumers must ensure reprocessing the same event creates no additional side effects.
 
 ~~~java
 @Transactional
@@ -501,91 +501,91 @@ public void handle(OrderPlaced event) {
 }
 ~~~
 
-Đoạn code minh họa ý tưởng. Việc kiểm tra event đã xử lý, tạo invoice và ghi dấu phải được bảo vệ bởi transaction/unique constraint phù hợp. Nếu tác dụng phụ nằm ở hệ thống ngoài, cần idempotency key ở API đích hoặc một quy trình đối soát; chỉ ghi event ID trong DB local không đủ bảo đảm side effect bên ngoài không bị lặp.
+This snippet illustrates the concept. Checking processed status, creating the invoice, and recording the marker must be protected by appropriate transactions and unique constraints. If side effects occur in external systems, the target API needs an idempotency key or reconciliation; merely storing the event ID in a local DB cannot prevent duplicate external side effects.
 
 ### Ordering
 
-Nếu các event của cùng aggregate cần đúng thứ tự, có thể dùng aggregate ID làm partition key và mang theo aggregate version/sequence. Consumer cần xác định:
+If events for the same aggregate require ordering, use the aggregate ID as the partition key and carry `aggregateVersion`/sequence. Consumers must decide:
 
-- Có bỏ qua event cũ không?
-- Nếu thiếu sequence ở giữa thì chờ, retry hay tải snapshot mới?
-- Event đến muộn có thể được xử lý độc lập không?
-- Có cần xử lý tuần tự cho từng aggregate không?
+- Discard stale events?
+- If an intermediate sequence is missing, wait, retry, or fetch a fresh snapshot?
+- Can late events be processed independently?
+- Is sequential processing per aggregate required?
 
-Không nên yêu cầu thứ tự toàn cục nếu nghiệp vụ chỉ cần thứ tự trong phạm vi một aggregate.
+Do not demand global ordering if the business only needs per-aggregate ordering.
 
-### Outbox, retry và dead-letter
+### Outbox, Retries, and Dead-Lettering
 
-Producer nên ghi thay đổi aggregate và outbox record trong cùng transaction. Relay gửi outbox đến broker và có thể retry. Consumer lỗi tạm thời có thể retry với backoff; lỗi không thể xử lý sau số lần cho phép có thể chuyển dead-letter để điều tra.
+Producers should persist aggregate changes and outbox records in the same transaction. A relay sends outbox entries to the broker with retries. Consumers hitting transient errors retry with backoff; messages failing past retry limits route to a dead-letter queue for investigation.
 
-Dead-letter không phải nơi kết thúc trách nhiệm. Cần có owner, cảnh báo, công cụ xem payload an toàn và quy trình replay sau khi sửa lỗi. Trước khi replay, phải hiểu liệu một phần tác dụng phụ đã xảy ra hay chưa.
+Dead-lettering is not the end of responsibility. Assign an owner, alerts, safe payload inspection tools, and a replay procedure after bug fixes. Before replaying, verify whether partial side effects have already occurred.
 
-## 14. Reconciliation: kiểm tra bản sao có hội tụ không
+## 14. Reconciliation: Checking Whether Copies Converge
 
-Event-driven synchronization cần một cách phát hiện sai lệch ngoài luồng event thông thường. Reconciliation so sánh dữ liệu consumer với nguồn có thẩm quyền hoặc với một checkpoint được tin cậy.
+Event-driven synchronization needs an out-of-band way to spot drift. Reconciliation compares consumer data against the authoritative source or a trusted checkpoint.
 
-Ví dụ:
+Examples:
 
-- Mỗi ngày so sánh số đơn Order Context đã đặt với số invoice Billing đã tạo.
-- Kiểm tra projection của Catalog có sourceVersion thấp hơn version hiện tại quá lâu.
-- Đối soát reservation đã hết hạn nhưng Order vẫn ở trạng thái chờ.
-- Phát hiện message nằm trong dead-letter queue quá thời hạn.
+- Daily comparison of orders placed in Order Context against invoices created in Billing.
+- Checking whether Catalog projections have `sourceVersion` lagging behind current versions for too long.
+- Reconciling expired reservations where Orders remain pending.
+- Detecting messages sitting in dead-letter queues past SLAs.
 
-Reconciliation có thể thực hiện bằng API, batch export, CDC hoặc báo cáo đối soát. Kết quả cần phân loại:
+Reconciliation can run via APIs, batch exports, CDC, or reconciliation reports. Findings should classify:
 
-- Thiếu dữ liệu ở consumer.
-- Dữ liệu consumer cũ hơn nguồn.
-- Dữ liệu không khớp semantics hoặc mapping.
-- Sự kiện bị xử lý lặp.
-- Quy trình nghiệp vụ đang ở trạng thái trung gian hợp lệ.
+- Missing records at the consumer.
+- Consumer data older than the source.
+- Data mismatched in semantics or mapping.
+- Duplicate-processed events.
+- Business workflows legitimately sitting in intermediate states.
 
-Không phải mọi chênh lệch đều là lỗi. Ví dụ Order đã đặt nhưng Billing chưa tạo invoice trong khoảng thời gian xử lý cho phép có thể là trạng thái pending hợp lệ. Reconciliation phải hiểu trạng thái và freshness budget để tránh báo động giả.
+Not every discrepancy is an error. An Order placed seconds ago without a Billing invoice yet may be a valid pending state within allowed processing latency. Reconciliation must understand states and freshness budgets to avoid false alarms.
 
-## 15. Quan sát freshness và độ trễ trong vận hành
+## 15. Observing Freshness and Latency in Operations
 
-Để biết đồng bộ có đáp ứng cam kết hay không, nên theo dõi:
+To verify whether sync meets commitments, track:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Event propagation latency | Thời gian từ producer commit đến consumer xử lý xong |
-| Projection freshness age | Tuổi dữ liệu nguồn cuối cùng đã áp dụng |
-| Consumer lag/backlog | Số message hoặc thời gian consumer đang tụt lại |
-| Retry count | Số lần xử lý lại |
-| Dead-letter count | Số event không thể xử lý tự động |
-| Reconciliation mismatch | Số bản ghi hoặc tổng hợp không khớp |
-| Outbox oldest age | Tuổi bản ghi outbox chưa gửi lâu nhất |
+| Event propagation latency | Time from producer commit to consumer completion |
+| Projection freshness age | Age of the latest source data applied |
+| Consumer lag/backlog | Unprocessed messages or time consumer trails behind |
+| Retry count | Number of retry attempts |
+| Dead-letter count | Events unprocessable automatically |
+| Reconciliation mismatch | Count of mismatched records or totals |
+| Outbox oldest age | Age of oldest unsent outbox record |
 
-Nên gắn correlation ID, event ID, aggregate ID và source version vào trace/log theo chính sách dữ liệu. Tránh ghi payload chứa thông tin cá nhân hoặc bí mật vào log chỉ để tiện debug.
+Attach correlation IDs, event IDs, aggregate IDs, and source versions to traces/logs per data policies. Avoid logging payloads with personal data or secrets merely for debugging convenience.
 
-Đặt cảnh báo theo ngưỡng nghiệp vụ, ví dụ projection giá tham khảo trễ hơn budget, hoặc invoice chưa được tạo sau SLA. Không nên chỉ cảnh báo khi broker CPU cao; broker khỏe không có nghĩa dữ liệu đã hội tụ.
+Configure alerts against business thresholds—such as reference price projections lagging past budget, or invoices uncreated past SLA. Do not alert solely on high broker CPU; a healthy broker does not guarantee data convergence.
 
-## 16. Ví dụ thiết kế end-to-end: đặt hàng với giá và tồn kho
+## 16. End-to-End Design Example: Ordering with Pricing and Inventory
 
-### Yêu cầu nghiệp vụ
+### Business Requirements
 
-Khách đặt 2 sản phẩm. Hệ thống cần:
+A customer orders 2 products. The system must:
 
-- Giá có hiệu lực tại thời điểm checkout.
-- Không bán vượt số lượng có thể giữ.
-- Lưu giá và mô tả đã chấp thuận trong đơn.
-- Cho Billing và Shipping biết đơn đã được đặt.
-- Cho phép các context xử lý tiếp sau khi Order commit.
+- Use prices valid at checkout time.
+- Never sell beyond reservable quantities.
+- Store approved prices and descriptions on the order.
+- Inform Billing and Shipping that the order was placed.
+- Let downstream contexts process asynchronously after Order commits.
 
-### Luồng xử lý đề xuất
+### Proposed Flow
 
-1. Search projection hiển thị sản phẩm, giá tham khảo và tồn kho gần nhất.
-2. Khi checkout, Order application service yêu cầu Pricing cấp quote mới.
-3. Order gửi command ReserveStock tới Inventory.
-4. Inventory kiểm tra và giữ số lượng trong transaction của chính nó, trả reservation ID và thời hạn.
-5. Order tạo aggregate với ProductId, snapshot tên, quote giá, reservation reference và địa chỉ giao hàng đã chọn.
-6. Order đặt đơn và lưu aggregate cùng outbox record trong một transaction.
-7. Relay phát OrderPlaced integration event.
-8. Billing tạo invoice; Shipping bắt đầu chuẩn bị giao hàng.
-9. Nếu bước sau thất bại, Process Manager/Saga áp dụng chính sách bù trừ, ví dụ giải phóng reservation hoặc yêu cầu hoàn tiền.
+1. Search projection displays products, reference prices, and near-real-time inventory.
+2. At checkout, Order application service asks Pricing for a fresh quote.
+3. Order sends a `ReserveStock` command to Inventory.
+4. Inventory checks and holds stock within its own transaction, returning a reservation ID and expiry.
+5. Order builds the aggregate with `ProductId`, name snapshot, price quote, reservation reference, and selected shipping address.
+6. Order places the order, saving the aggregate and outbox record in one transaction.
+7. Relay publishes the `OrderPlaced` integration event.
+8. Billing creates an invoice; Shipping begins fulfillment preparation.
+9. If a later step fails, a Process Manager/Saga applies compensating policies such as releasing the reservation or issuing a refund.
 
 ~~~mermaid
 sequenceDiagram
-    actor Buyer as Khách hàng
+    actor Buyer as Customer
     participant O as Order Context
     participant P as Pricing Context
     participant I as Inventory Context
@@ -606,89 +606,88 @@ sequenceDiagram
     F->>F: Process independently
 ~~~
 
-Luồng này không tạo một transaction duy nhất giữa Pricing, Inventory, Order, Billing và Shipping. Mỗi context bảo vệ quyết định và dữ liệu thuộc quyền sở hữu của mình. Quy trình tổng thể được phối hợp qua quote, reservation, event và các hành động bù trừ.
+This flow does not create a single transaction across Pricing, Inventory, Order, Billing, and Shipping. Each context protects its own decisions and owned data. The end-to-end process coordinates via quotes, reservations, events, and compensating actions.
 
-### Quyết định freshness cho từng loại thông tin
+### Freshness Decisions per Piece of Information
 
-| Thông tin | Dùng ở bước nào? | Cách bảo đảm |
+| Information | Step Used | Assurance Mechanism |
 |---|---|---|
-| Tên và ảnh sản phẩm | Tìm kiếm/xem chi tiết | Projection có thể trễ |
-| Giá tham khảo | Trước checkout | Projection, hiển thị thời điểm cập nhật |
-| Giá được chấp thuận | Checkout | Quote có hiệu lực và snapshot vào Order |
-| Số lượng tồn kho tham khảo | Xem sản phẩm | Projection gần thời gian thực |
-| Số lượng được giữ | Checkout | Inventory xác nhận reservation |
-| Địa chỉ giao hàng đã chọn | Đặt đơn | Snapshot vào Order |
-| Trạng thái invoice | Sau khi đặt | Event từ Billing và projection trong Order/read model nếu cần |
+| Product name and images | Search/details view | Lag-tolerant projection |
+| Reference price | Pre-checkout | Projection showing last-updated time |
+| Approved price | Checkout | Valid quote and snapshot on Order |
+| Reference stock count | Product browsing | Near-real-time projection |
+| Reserved quantity | Checkout | Inventory confirms reservation |
+| Selected delivery address | Order placement | Snapshot on Order |
+| Invoice status | Post-order | Events from Billing and projection in Order/read model if needed |
 
-Bảng cho thấy cùng một domain có thể dùng nhiều chiến lược đồng bộ. Giá tham khảo không cần bảo đảm giống giá đã chốt; tồn kho hiển thị không có quyền thay thế reservation; địa chỉ lịch sử cần snapshot để giữ nguyên nội dung giao dịch.
+This table shows how one domain can combine multiple sync strategies. Reference prices do not need identical guarantees to locked prices; displayed stock cannot replace reservations; historical addresses require snapshots to preserve transaction terms.
 
-## 17. Quy trình quyết định thông tin cần đồng bộ
+## 17. Process for Deciding What Information to Sync
 
-Với mỗi thuộc tính hoặc sự kiện, có thể dùng quy trình sau:
+For each attribute or event, follow this workflow:
 
-1. **Xác định owner:** context nào có quyền tạo, sửa và xác nhận sự thật?
-2. **Xác định consumer:** context nào cần thông tin và use case cụ thể là gì?
-3. **Xác định mục đích:** hiển thị, tìm kiếm, quyết định, snapshot, vận hành hay phân tích?
-4. **Tối thiểu hóa dữ liệu:** consumer cần field nào, có thể dùng ID hay cần snapshot?
-5. **Đánh giá hậu quả của dữ liệu cũ:** điều gì xảy ra nếu dữ liệu chậm 1 giây, 30 giây hoặc 10 phút?
-6. **Đặt freshness budget:** xác định giới hạn và tỷ lệ đáp ứng mong muốn theo use case.
-7. **Chọn cơ chế:** API, event, polling, CDC hoặc batch.
-8. **Chọn hành vi khi vượt budget:** tiếp tục, refresh, chờ, từ chối, reservation hoặc manual review.
-9. **Thiết kế lỗi phân tán:** retry, idempotency, ordering, outbox, dead-letter và reconciliation.
-10. **Đo lường:** metric, trace, cảnh báo và owner vận hành.
+1. **Identify the owner:** which context holds authority to create, modify, and confirm the fact?
+2. **Identify consumers:** which contexts need the info and for which concrete use cases?
+3. **Define purpose:** display, search, decision, snapshot, operations, or analytics?
+4. **Minimize data:** which fields do consumers need; can an ID suffice or is a snapshot required?
+5. **Assess stale-data impact:** what happens if data lags by 1 second, 30 seconds, or 10 minutes?
+6. **Set freshness budgets:** specify limits and target compliance per use case.
+7. **Select mechanism:** API, events, polling, CDC, or batch.
+8. **Define budget-breach behavior:** continue, refresh, wait, reject, reserve, or manual review.
+9. **Design for distributed failures:** retries, idempotency, ordering, outbox, dead-lettering, and reconciliation.
+10. **Measure:** metrics, traces, alerts, and operational owners.
 
-Một record quyết định đồng bộ có thể ghi:
+A sync decision record can capture:
 
-| Trường | Nội dung cần ghi |
+| Field | Content to Document |
 |---|---|
-| Data item | Tên thuộc tính hoặc sự kiện |
-| Source owner | Bounded Context có thẩm quyền |
-| Consumer | Context nhận dữ liệu |
-| Use case | Mục đích sử dụng |
-| Data shape | ID, snapshot hoặc projection fields |
+| Data item | Attribute or event name |
+| Source owner | Authoritative Bounded Context |
+| Consumer | Receiving context |
+| Use case | Purpose of usage |
+| Data shape | ID, snapshot, or projection fields |
 | Mechanism | API, event, polling, CDC, batch |
-| Freshness budget | Độ cũ tối đa được chấp nhận |
-| Failure behavior | Khi stale, unavailable hoặc message lỗi |
-| Reconciliation | Cách phát hiện và sửa sai lệch |
-| Contract owner | Người/nhóm chịu trách nhiệm hợp đồng |
+| Freshness budget | Maximum tolerated staleness |
+| Failure behavior | When stale, unavailable, or message fails |
+| Reconciliation | How discrepancies are detected and repaired |
+| Contract owner | Person/team owning the contract |
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đồng bộ mọi field của mọi context | Tăng coupling, volume và rủi ro dữ liệu | Chỉ chuyển dữ liệu cần cho use case |
-| Không xác định source of truth | Nhiều nơi ghi cùng một sự thật | Chỉ định owner theo từng thuộc tính |
-| Dùng projection cũ để ra quyết định quan trọng | Chấp nhận giao dịch dựa trên dữ liệu lỗi thời | Gọi owner hoặc dùng reservation/quote |
-| Đặt một SLA cho cả domain | Mức trễ không phù hợp với từng use case | Đặt freshness budget theo quyết định |
-| Chỉ đo broker latency | Bỏ qua consumer lag và projection processing | Đo end-to-end tới thời điểm dữ liệu sẵn sàng |
-| Cho rằng event delivery là exactly-once | Side effect có thể lặp | Consumer idempotent và có đối soát |
-| Dùng timestamp làm thứ tự tuyệt đối | Clock skew và event đến muộn làm sai kết quả | Dùng aggregate version/sequence |
-| Dùng CDC như business event | Consumer phụ thuộc schema và thay đổi bảng nội bộ | Công bố integration event có ngữ nghĩa |
-| Không có dead-letter owner | Message lỗi nằm lại vô thời hạn | Cảnh báo, điều tra và replay có kiểm soát |
-| Không có reconciliation | Projection sai lệch kéo dài mà không ai phát hiện | Đối soát theo nghiệp vụ và freshness budget |
-| Dùng synchronous fan-out cho mọi dữ liệu | Tăng latency và giảm availability | Projection cho đọc; gọi owner chỉ khi cần xác nhận |
-| Snapshot mọi dữ liệu nguồn | Dữ liệu trùng lặp và nghĩa vụ bảo vệ tăng | Chỉ snapshot giá trị cần giữ theo thời điểm |
+| Syncing every field of every context | Increases coupling, volume, and data risk | Transfer only data needed for use cases |
+| Failing to define a source of truth | Multiple writers for the same fact | Assign an owner per attribute |
+| Using stale projections for critical decisions | Approves transactions on outdated data | Call the owner or use reservations/quotes |
+| Setting one SLA for the whole domain | Lag tolerance mismatches use cases | Set freshness budgets per decision |
+| Measuring only broker latency | Ignores consumer lag and projection processing | Measure end-to-end until data is query-ready |
+| Assuming event delivery is exactly-once | Side effects can duplicate | Idempotent consumers and reconciliation |
+| Using timestamps for absolute ordering | Clock skew and late events corrupt state | Use aggregate versions/sequences |
+| Using CDC as business events | Consumers couple to schemas and table changes | Publish semantic integration events |
+| No dead-letter owner | Failed messages remain stuck indefinitely | Alerts, investigation, and controlled replay |
+| No reconciliation | Projections drift silently over long periods | Reconcile per business rules and freshness budgets |
+| Using synchronous fan-out for all data | Increases latency and lowers availability | Projections for reads; call owner only for confirmation |
+| Snapshotting all source data | Duplicated data and higher protection burden | Snapshot only point-in-time transaction values |
 
-## 19. Checklist rà soát đồng bộ
+## 19. Sync Review Checklist
 
-- [ ] Mỗi thuộc tính có source owner và quyền ghi rõ ràng.
-- [ ] Consumer và use case sử dụng thông tin được xác định cụ thể.
-- [ ] Đã phân biệt dữ liệu tham khảo, snapshot, operational state và analytical data.
-- [ ] Payload chỉ chứa dữ liệu cần thiết, không sao chép toàn bộ aggregate.
-- [ ] Đã xác định freshness budget theo hậu quả nghiệp vụ.
-- [ ] Đã phân biệt propagation latency với freshness age.
-- [ ] Đã chọn synchronous/asynchronous theo yêu cầu quyết định.
-- [ ] Dữ liệu cũ vượt budget có hành vi rõ ràng.
-- [ ] Quote/reservation có ID và thời hạn nếu nghiệp vụ cần.
-- [ ] Producer ghi outbox cùng transaction khi cần phát event bền vững.
-- [ ] Consumer idempotent và xử lý event sai thứ tự.
-- [ ] Có retry, dead-letter, replay và owner vận hành.
-- [ ] Có reconciliation để phát hiện sai lệch kéo dài.
-- [ ] Metric đo end-to-end tới projection hoặc điểm sử dụng.
-- [ ] Dữ liệu cá nhân được tối thiểu hóa và có chính sách lưu giữ.
-- [ ] Mọi trạng thái pending/eventual consistency đều được diễn đạt rõ cho nghiệp vụ và người dùng.
+- [ ] Every attribute has a clear source owner and write authority.
+- [ ] Consumers and specific consuming use cases are identified.
+- [ ] Reference data, snapshots, operational state, and analytical data are distinguished.
+- [ ] Payloads contain only needed data, never dumping full aggregates.
+- [ ] Freshness budgets are defined based on business consequences.
+- [ ] Propagation latency is distinguished from freshness age.
+- [ ] Synchronous vs. asynchronous is chosen per decision requirement.
+- [ ] Stale data exceeding budgets has explicit handling behavior.
+- [ ] Quotes/reservations carry IDs and expirations where needed.
+- [ ] Producers persist outbox records in the same transaction when durable event emission is needed.
+- [ ] Consumers are idempotent and handle out-of-order events.
+- [ ] Retries, dead-letter queues, replay, and operational owners exist.
+- [ ] Reconciliation detects persistent drift.
+- [ ] Metrics measure end-to-end to the projection or point of use.
+- [ ] Personal data is minimized and governed by retention policies.
+- [ ] Pending/eventual consistency states are communicated clearly to business and users.
 
-## Kết luận
+## Conclusion
 
-Quyết định đồng bộ phải bắt đầu từ quyền sở hữu dữ liệu và use case cần hỗ trợ. Mỗi context nên là nguồn có thẩm quyền cho sự thật mà nó quản lý; consumer chỉ giữ bản sao hoặc snapshot có mục đích. Freshness budget cần được đặt theo hậu quả khi dữ liệu cũ, sau đó mới chọn API đồng bộ, event bất đồng bộ, polling, CDC hay batch. Với dữ liệu quan trọng, projection nhanh không thay thế được xác nhận có thẩm quyền hoặc reservation nguyên tử. Outbox, idempotency, ordering, reconciliation và quan sát end-to-end giúp hệ thống xử lý được độ trễ thực tế mà vẫn giữ ranh giới trách nhiệm rõ ràng.
-
+Synchronization decisions must begin with data ownership and the use cases to support. Each context should remain the authoritative source for the facts it manages; consumers hold purposeful copies or snapshots. Freshness budgets should be set according to the consequences of stale data before selecting synchronous APIs, asynchronous events, polling, CDC, or batch. For critical decisions, fast projections cannot replace authoritative confirmation or atomic reservations. Outbox, idempotency, ordering, reconciliation, and end-to-end observability enable systems to handle real-world latency while keeping boundaries of responsibility clear.

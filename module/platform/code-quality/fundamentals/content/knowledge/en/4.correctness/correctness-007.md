@@ -1,80 +1,80 @@
-# Tính đúng đắn của dữ liệu số, chuỗi và thời gian
+# Correctness of Numeric, String, and Temporal Data
 
-> **Chương:** Tính đúng đắn  
-> **Học phần:** Code Quality Fundamentals (`CODE_QUALITY_FUNDAMENTALS`) — hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+> **Chapter:** Correctness  
+> **Module:** Code Quality Fundamentals (`CODE_QUALITY_FUNDAMENTALS`) — understanding the properties that determine whether source code is reliable, understandable, and easy to change.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận biết những giả định dễ sai khi chương trình xử lý **số**, **chuỗi Unicode** và **ngày giờ**.
-2. Chọn kiểu dữ liệu, cách chuyển đổi và phép so sánh phù hợp với ý nghĩa nghiệp vụ.
-3. Phân biệt lỗi tính toán với lỗi biểu diễn, làm tròn, định dạng, múi giờ và quy tắc lịch.
-4. Thiết kế hợp đồng dữ liệu rõ ràng ở ranh giới API, cơ sở dữ liệu và các dịch vụ.
-5. Viết kiểm thử cho giá trị biên, dữ liệu không hợp lệ và các trường hợp thường gây lỗi âm thầm.
+1. Recognize error-prone assumptions when programs process **numbers**, **Unicode strings**, and **dates/times**.
+2. Choose data types, conversions, and comparisons aligned with business meaning.
+3. Distinguish calculation bugs from representation, rounding, formatting, time-zone, and calendar-rule bugs.
+4. Design clear data contracts across API, database, and service boundaries.
+5. Write tests for boundary values, invalid data, and cases that commonly cause silent failures.
 
-## 1. Đúng đắn nghĩa là gì khi xử lý dữ liệu?
+## 1. What Does Correctness Mean When Handling Data?
 
-Một chương trình có thể biên dịch, chạy và trả về kết quả mà vẫn **sai về nghiệp vụ**. Ví dụ:
+A program can compile, run, and return a value yet still be **wrong in the business domain**. For example:
 
-- Tổng tiền đơn hàng hiển thị `0.30` nhưng điều kiện so sánh hai số thực lại cho kết quả sai.
-- Tên hiển thị trông giống nhau nhưng được lưu bằng hai chuỗi Unicode khác nhau, nên hệ thống xem là hai giá trị khác nhau.
-- Lịch hẹn được đặt lúc 09:00 theo giờ địa phương nhưng thực thi lúc 09:00 UTC.
-- Giao dịch ghi ở cuối ngày bị loại khỏi báo cáo do dùng mốc kết thúc sai.
+- An order total displays `0.30`, yet comparing two floating-point numbers evaluates as unequal.
+- Display names look identical, yet are stored as two different Unicode sequences, causing the system to treat them as distinct values.
+- An appointment scheduled for 09:00 local time executes at 09:00 UTC.
+- A transaction recorded late in the day is excluded from a report due to the wrong end boundary.
 
-**Tính đúng đắn (correctness)** là việc hành vi thực tế đáp ứng đặc tả đã xác định, kể cả ở các tình huống biên, đầu vào bất thường và chuyển đổi qua nhiều lớp. Với dữ liệu, điểm quan trọng là phải định nghĩa đúng **ý nghĩa** của giá trị trước khi viết phép toán trên nó.
+**Correctness** means actual behavior matches the defined specification—including boundary scenarios, unusual inputs, and conversions across layers. With data, the crucial step is defining the exact **meaning** of a value before writing operations on it.
 
-| Câu hỏi | Số | Chuỗi | Thời gian |
+| Question | Numbers | Strings | Time |
 | --- | --- | --- | --- |
-| Giá trị đại diện cho gì? | Số lượng, tiền, tỉ lệ hay phép đo? | Tên, mã định danh, mật khẩu hay văn bản hiển thị? | Thời điểm, giờ địa phương, ngày trên lịch hay khoảng thời gian? |
-| Được biểu diễn ra sao? | `int`, `long`, `BigDecimal`, `double` | Unicode, UTF-8, kiểu `String` | `Instant`, `LocalDate`, `ZonedDateTime` |
-| Quy tắc biên nào áp dụng? | Tràn số, làm tròn, giá trị âm, độ chính xác | `null`, chuỗi rỗng, khoảng trắng, chuẩn hóa, độ dài | Múi giờ, DST, ngày nhuận, đầu/cuối khoảng |
-| Kiểm tra điều gì? | Kết quả và đơn vị đúng | So sánh, chuyển mã và nhận dạng đúng | Cùng thời điểm/cùng ngày theo vùng, chuyển lịch chính xác |
+| What does the value represent? | Quantity, money, ratio, or measurement? | Name, identifier, password, or display text? | Instant, local time-of-day, calendar date, or duration? |
+| How is it represented? | `int`, `long`, `BigDecimal`, `double` | Unicode, UTF-8, `String` type | `Instant`, `LocalDate`, `ZonedDateTime` |
+| Which boundary rules apply? | Overflow, rounding, negative values, precision | `null`, empty string, whitespace, normalization, length | Time zones, DST, leap days, interval start/end |
+| What must be verified? | Accurate values and units | Accurate comparison, encoding, and identity | Same instant/same local date by zone, accurate calendar math |
 
-Một giải pháp đáng tin cậy cần xác định rõ **miền giá trị hợp lệ, đơn vị, cách biểu diễn, quy tắc chuyển đổi và hành vi khi dữ liệu không hợp lệ**. Nếu các quyết định đó bị ẩn trong nhiều hàm, chất lượng mã giảm vì người đọc khó biết kết quả nào mới là đúng.
+A reliable solution explicitly defines **valid ranges, units, representation, conversion rules, and invalid-data behavior**. When these decisions are buried across scattered functions, code quality suffers because readers cannot tell which result is truly right.
 
-## 2. Tính đúng đắn của dữ liệu số
+## 2. Correctness of Numeric Data
 
-### 2.1. Số nguyên: giới hạn miền giá trị và tràn số
+### 2.1. Integers: Value Bounds and Overflow
 
-Trong Java, `int` là số nguyên có dấu 32 bit, `long` là số nguyên có dấu 64 bit. Chọn kiểu số cần dựa trên **phạm vi của kết quả trung gian và kết quả cuối**, không chỉ giá trị đầu vào hiện tại.
+In Java, `int` is a 32-bit signed integer and `long` is a 64-bit signed integer. Choosing a numeric type must be based on the **range of intermediate and final results**, not just current input values.
 
 ~~~java
 int count = Integer.MAX_VALUE;
-int wrong = count + 1; // Tràn số, kết quả thành Integer.MIN_VALUE.
+int wrong = count + 1; // Overflows to Integer.MIN_VALUE.
 
-// Kiểm tra tràn thay vì âm thầm nhận giá trị sai:
-int safe = Math.addExact(count, 1); // Ném ArithmeticException.
+// Detect overflow instead of silently accepting a wrong value:
+int safe = Math.addExact(count, 1); // Throws ArithmeticException.
 ~~~
 
-Tràn cũng có thể xảy ra **trước khi gán** cho biến có kiểu lớn hơn:
+Overflow can also happen **before assignment** to a wider variable:
 
 ~~~java
 int price = 1_500_000_000;
 int quantity = 2;
 
-long wrongTotal = price * quantity;       // Nhân kiểu int trước: đã tràn.
-long correctTotal = (long) price * quantity; // Ép kiểu trước phép nhân.
+long wrongTotal = price * quantity;       // Multiplied as int first: already overflowed.
+long correctTotal = (long) price * quantity; // Cast before multiplying.
 long checkedTotal = Math.multiplyExact((long) price, quantity);
 ~~~
 
-Trong phép cộng hoặc nhân có nguy cơ vượt cả `long`, cân nhắc `BigInteger` hoặc báo lỗi theo hợp đồng. Không tự ý “chặn” giá trị về `Integer.MAX_VALUE` nếu nghiệp vụ không định nghĩa hành vi đó.
+For additions or multiplications that risk exceeding even `long`, consider `BigInteger` or throw an error per contract. Do not silently clamp values to `Integer.MAX_VALUE` unless the business explicitly defines that behavior.
 
-**Các điểm cần hỏi:** số lượng âm có hợp lệ không; giá trị `0` là “không có” hay giá trị thật; giới hạn tối đa bao nhiêu; và khi vượt giới hạn sẽ từ chối, phân đoạn hay chuyển kiểu?
+**Questions to ask:** are negative quantities valid; does `0` mean “none” or a real value; what is the maximum limit; and when limits are exceeded, should the system reject, split, or widen types?
 
-### 2.2. Số thực nhị phân không biểu diễn chính xác mọi phân số thập phân
+### 2.2. Binary Floating-Point Does Not Represent All Decimal Fractions Exactly
 
-`float` và `double` sử dụng biểu diễn dấu phẩy động nhị phân. Phần lớn các phân số thập phân như `0.1` không có biểu diễn hữu hạn chính xác ở hệ nhị phân.
+`float` and `double` use binary floating-point representation. Most decimal fractions such as `0.1` have no exact finite binary representation.
 
 ~~~java
 double x = 0.1 + 0.2;
-System.out.println(x);         // Thường in 0.30000000000000004
+System.out.println(x);         // Typically prints 0.30000000000000004
 System.out.println(x == 0.3);  // false
 ~~~
 
-Không thể chữa vấn đề bằng cách định dạng `x` thành hai chữ số thập phân rồi dùng chuỗi đó để tính toán tiếp. Định dạng chỉ thay đổi cách hiển thị, không thay đổi giá trị lưu bên trong.
+You cannot fix this by formatting `x` to two decimal places and using that string for further arithmetic. Formatting changes only display, not the underlying stored value.
 
-`double` vẫn phù hợp với nhiều phép đo, tính toán khoa học và thuật toán chấp nhận sai số, miễn là **mức sai số** được xác định và kiểm soát. Khi so sánh số thực đo lường có dung sai, cần lựa chọn cả sai số tuyệt đối và/hoặc tương đối theo miền dữ liệu:
+`double` remains well suited for measurements, scientific computing, and algorithms that tolerate approximation—provided the **error margin** is specified and controlled. When comparing measured floats with tolerances, choose absolute and/or relative tolerances suited to the domain:
 
 ~~~java
 static boolean approximatelyEqual(
@@ -96,11 +96,11 @@ static boolean approximatelyEqual(
 }
 ~~~
 
-Đây chỉ là ví dụ về chính sách so sánh. Dung sai phải phù hợp với phép đo, không có hằng số `epsilon` dùng được cho mọi ứng dụng. Ngoài sai số, cần nhận diện `NaN`, `Infinity`, `-Infinity`, số rất lớn và phép chia cho `0.0` nếu các giá trị đó nằm ngoài miền hợp lệ.
+This is only an example comparison policy. Tolerances must match the measurement; there is no universal `epsilon` constant for every application. Beyond precision, handle `NaN`, `Infinity`, `-Infinity`, huge magnitudes, and division by `0.0` when those lie outside valid domains.
 
-### 2.3. Tiền tệ và số thập phân: `BigDecimal` và quy tắc làm tròn
+### 2.3. Money and Decimals: `BigDecimal` and Rounding Rules
 
-Với tiền hoặc phép tính cần số thập phân chính xác theo quy tắc nghiệp vụ, thường dùng `BigDecimal` được khởi tạo từ **chuỗi thập phân** hoặc `BigDecimal.valueOf(...)` khi đã có số phù hợp.
+For money or calculations requiring exact decimal arithmetic under business rules, `BigDecimal` is typically initialized from a **decimal string** or `BigDecimal.valueOf(...)` when starting from an appropriate numeric value.
 
 ~~~java
 import java.math.BigDecimal;
@@ -117,48 +117,48 @@ BigDecimal tax = subtotal.multiply(rate)
 BigDecimal total = subtotal.add(tax);               // 64.18
 ~~~
 
-Lưu ý:
+Notes:
 
-- `new BigDecimal(0.1)` nhận **giá trị `double` xấp xỉ 0.1**, không nhận số thập phân `0.1` chính xác. Ưu tiên `new BigDecimal("0.1")`.
-- `BigDecimal` bất biến: `amount.setScale(...)` tạo giá trị mới, không sửa biến cũ.
-- Với nghiệp vụ tiền tệ, **thời điểm làm tròn, số chữ số thập phân và chế độ làm tròn** là một phần của đặc tả. Tính thuế từng dòng rồi cộng có thể khác tính thuế trên tổng rồi làm tròn.
-- Phép chia có kết quả thập phân vô hạn cần chỉ rõ `scale` và `RoundingMode` (hoặc `MathContext` thích hợp).
+- `new BigDecimal(0.1)` receives the **approximate `double` value of 0.1**, not exact decimal `0.1`. Prefer `new BigDecimal("0.1")`.
+- `BigDecimal` is immutable: `amount.setScale(...)` returns a new value without modifying the original variable.
+- In monetary domains, **when rounding occurs, decimal places, and rounding mode** are part of the specification. Rounding tax per line item and summing can differ from summing subtotals and rounding once.
+- Division with non-terminating decimal expansions must specify `scale` and `RoundingMode` (or an appropriate `MathContext`).
 
 ~~~java
 BigDecimal ratio = BigDecimal.ONE.divide(
         new BigDecimal("3"), 4, RoundingMode.HALF_UP); // 0.3333
 ~~~
 
-**So sánh đúng ý nghĩa:** `new BigDecimal("2.0").equals(new BigDecimal("2.00"))` là `false` vì `equals` xét cả giá trị và scale; `compareTo` trả về `0` vì hai giá trị bằng nhau về số học. Khi xem tiền là số lượng, dùng `compareTo` phù hợp; khi scale mang ý nghĩa hợp đồng, cần kiểm tra cả scale.
+**Meaningful comparison:** `new BigDecimal("2.0").equals(new BigDecimal("2.00"))` is `false` because `equals` compares both value and scale; `compareTo` returns `0` because the two values are numerically equal. When treating money purely as a numeric amount, `compareTo` fits; when scale carries contract meaning, verify scale too.
 
-Không có một chế độ làm tròn được mặc định là “đúng” cho mọi hóa đơn. Hãy ghi rõ chính sách áp dụng, đơn vị tiền và trường hợp cần xử lý nhiều loại tiền tệ. Với tiền chỉ có đơn vị nhỏ nhất là số nguyên (ví dụ một hệ thống chỉ nhận VND nguyên), `long` có kiểm tra tràn cũng là một lựa chọn, miễn là toàn bộ hợp đồng nhất quán về đơn vị.
+No single rounding mode is universally “right” for every invoice. Document the applied policy, currency units, and multi-currency rules. For currencies tracked only in integer minor units (for example, a system accepting only whole VND), `long` with overflow checking is also viable as long as the whole contract stays consistent on units.
 
-### 2.4. Đơn vị, chuyển đổi và tính hợp lệ
+### 2.4. Units, Conversions, and Validity
 
-Nhiều kết quả sai đến từ **đúng phép toán nhưng sai đơn vị**:
+Many wrong results stem from **correct math with wrong units**:
 
 ~~~java
 long durationMillis = 1_500L;
-// Sai nếu phương thức kỳ vọng số giây:
+// Wrong if the method expects seconds:
 Instant wrong = Instant.ofEpochSecond(durationMillis);
-// Đúng với đơn vị đang có:
+// Right for the unit in hand:
 Instant correct = Instant.ofEpochMilli(durationMillis);
 ~~~
 
-Các giá trị như `distance = 10`, `amount = 100`, `timeout = 30` rất dễ bị hiểu nhầm nếu không mang đơn vị trong tên, kiểu dữ liệu hoặc hợp đồng API. Nên đặt tên `timeoutSeconds`, `distanceMeters`, `amountMinorUnits` và dùng các kiểu chuyên biệt (`Duration`, `Money` tự định nghĩa) khi phù hợp.
+Values like `distance = 10`, `amount = 100`, `timeout = 30` are easily misread when units are missing from names, types, or API contracts. Prefer names like `timeoutSeconds`, `distanceMeters`, `amountMinorUnits`, and dedicated types (`Duration`, custom `Money`) when appropriate.
 
-Khi nhận số từ hệ thống bên ngoài, quyết định rõ cách xử lý chuỗi `"1,250"` hoặc `"1.250"` theo locale và quy tắc nhập liệu. **Không mặc định dấu phẩy luôn là dấu phân cách hàng nghìn hay dấu chấm luôn là thập phân**. Với giao thức máy đọc, một dạng chuẩn (ví dụ JSON number với quy tắc rõ ràng hoặc chuỗi decimal có định dạng cố định) thường giảm mơ hồ; giao diện người dùng có thể phân tích theo locale đã được xác định. Nếu dùng parser có khả năng chấp nhận chuỗi một phần, cần xác nhận **toàn bộ đầu vào** đã được tiêu thụ.
+When receiving numbers from external systems, decide explicitly how `"1,250"` or `"1.250"` is parsed by locale and input rules. **Never assume a comma is always a thousands separator or a period is always a decimal point.** For machine protocols, a canonical form (such as JSON numbers with clear rules or fixed-format decimal strings) reduces ambiguity; user interfaces can parse using a defined locale. If using a parser capable of accepting partial strings, verify that **the entire input** was consumed.
 
-## 3. Tính đúng đắn của chuỗi
+## 3. Correctness of String Data
 
-### 3.1. Chuỗi là dữ liệu có ý nghĩa, không chỉ một dãy ký tự nhìn thấy được
+### 3.1. Strings Are Meaningful Data, Not Just Visible Character Sequences
 
-Java `String` lưu chuỗi các **UTF-16 code unit**. Một ký tự người dùng nhìn thấy có thể bao gồm nhiều code point, và một code point có thể cần hai code unit. Vì vậy:
+Java `String` stores sequences of **UTF-16 code units**. One user-perceived character can consist of multiple code points, and one code point can require two code units. Therefore:
 
-- `String.length()` đếm số code unit UTF-16, không mặc định là số chữ cái người dùng thấy.
-- `charAt(i)` trả một `char` (code unit), có thể chỉ là một nửa của một code point.
-- `codePointCount(...)` đếm code point, nhưng vẫn không phải số **cụm ký tự hiển thị** (grapheme clusters).
-- Giới hạn “50 ký tự” trong UI phải xác định rõ là code unit, code point, grapheme cluster hay số byte được lưu.
+- `String.length()` counts UTF-16 code units, not necessarily user-visible letters.
+- `charAt(i)` returns a `char` (code unit), which may be only half of a code point.
+- `codePointCount(...)` counts code points, still not **grapheme clusters**.
+- A UI limit of “50 characters” must specify whether it counts code units, code points, grapheme clusters, or stored bytes.
 
 ~~~java
 String symbol = "😀";
@@ -166,19 +166,19 @@ System.out.println(symbol.length());                    // 2 UTF-16 code units
 System.out.println(symbol.codePointCount(0, symbol.length())); // 1 code point
 ~~~
 
-Nếu cắt chuỗi bằng chỉ số `char`, có thể làm hỏng cặp surrogate. Nếu nghiệp vụ thật sự giới hạn số ký tự hiển thị, cần công cụ tách grapheme phù hợp Unicode và kiểm thử với emoji ghép, dấu kết hợp và ngôn ngữ thực tế.
+Slicing a string by `char` index can split a surrogate pair. If business logic genuinely limits visible characters, use Unicode-aware grapheme segmentation and test with composite emoji, combining marks, and real languages.
 
-### 3.2. So sánh giá trị, chuẩn hóa và quy tắc chữ hoa/thường
+### 3.2. Value Comparison, Normalization, and Case Rules
 
-Java so sánh tham chiếu bằng `==`. Muốn kiểm tra nội dung chuỗi, dùng `equals` hoặc một chính sách so sánh khác được đặt tên rõ.
+Java `==` compares references. To compare string contents, use `equals` or another explicitly named comparison policy.
 
 ~~~java
 String input = new String("ACTIVE");
-System.out.println(input == "ACTIVE");       // false: khác đối tượng
-System.out.println("ACTIVE".equals(input));  // true: bằng nội dung
+System.out.println(input == "ACTIVE");       // false: different objects
+System.out.println("ACTIVE".equals(input));  // true: equal content
 ~~~
 
-Hai văn bản hiển thị giống nhau có thể sử dụng các chuỗi code point khác nhau. Ví dụ chữ `é` có thể là một code point hoặc chữ `e` cộng dấu sắc.
+Two visually identical texts can use different sequences of code points. For example, `é` can be a single precomposed code point or `e` plus a combining acute accent.
 
 ~~~java
 import java.text.Normalizer;
@@ -192,9 +192,9 @@ String normalized = Normalizer.normalize(
 System.out.println(composed.equals(normalized)); // true
 ~~~
 
-**Chuẩn hóa Unicode** chỉ giải quyết một loại khác biệt biểu diễn. Nó không tự ngăn các ký tự trông giống nhau giữa các hệ chữ (homoglyph/confusables), cũng không định nghĩa cách xử lý biệt danh, tên riêng hoặc tài khoản. Không tự áp dụng chuẩn hóa tương thích `NFKC` hoặc xóa dấu vào mọi trường vì có thể làm thay đổi ý nghĩa dữ liệu.
+**Unicode normalization** addresses only one kind of representational difference. It does not prevent cross-script lookalike characters (homoglyphs/confusables), nor does it define policies for nicknames, proper names, or account IDs. Do not blindly apply compatibility normalization `NFKC` or strip diacritics on every field, as doing so can alter data meaning.
 
-Việc không phân biệt hoa/thường cũng cần đặc tả. Chẳng hạn, mã trạng thái nội bộ có thể chuẩn hóa về chữ hoa theo quy tắc không phụ thuộc ngôn ngữ:
+Case-insensitivity also requires specification. For instance, internal status codes can be normalized to uppercase in a locale-independent way:
 
 ~~~java
 import java.util.Locale;
@@ -203,26 +203,26 @@ String rawStatus = "active";
 String status = rawStatus.toUpperCase(Locale.ROOT); // "ACTIVE"
 ~~~
 
-`Locale.ROOT` hữu ích cho token kỹ thuật có quy tắc phân biệt chữ rõ ràng; nó không thay thế mọi quy tắc so khớp ngôn ngữ tự nhiên, Unicode case folding đầy đủ hoặc collation theo ngôn ngữ. Với tên người, địa chỉ và nội dung hiển thị, đừng mặc định biến mọi thứ thành chữ thường để kiểm tra “trùng nhau”.
+`Locale.ROOT` works well for technical tokens with clear casing rules; it does not replace natural-language matching, full Unicode case folding, or locale-specific collation. For personal names, addresses, and display text, do not blindly lowercase everything to check for “duplicates.”
 
-### 3.3. `null`, rỗng, toàn khoảng trắng và dữ liệu vắng mặt
+### 3.3. `null`, Empty, Blank, and Absent Data
 
-Các trạng thái thường bị nhập nhằng:
+Commonly conflated states:
 
-| Giá trị | Ý nghĩa có thể có |
+| Value | Possible Meaning |
 | --- | --- |
-| `null` | Không được cung cấp, không biết hoặc không áp dụng (phải theo hợp đồng) |
-| `""` | Được cung cấp nhưng không có ký tự |
-| `"   "` | Có ký tự khoảng trắng, có thể không mang nội dung hữu ích |
-| `"0"` | Một chuỗi ký tự số; không tự động đồng nghĩa số nguyên `0` |
-| `"N/A"` | Giá trị văn bản; chỉ là “không áp dụng” nếu hợp đồng quy định |
+| `null` | Not supplied, unknown, or not applicable (must follow contract) |
+| `""` | Supplied with zero characters |
+| `"   "` | Contains whitespace characters; may carry no useful content |
+| `"0"` | A numeric character string; does not automatically equal integer `0` |
+| `"N/A"` | Literal text; means “not applicable” only if the contract defines it so |
 
 ~~~java
 static String requiredDisplayName(String raw) {
     if (raw == null) {
         throw new IllegalArgumentException("Name is required");
     }
-    String name = raw.strip(); // Java 11+, bỏ khoảng trắng ở đầu/cuối theo isWhitespace
+    String name = raw.strip(); // Java 11+, strips leading/trailing whitespace per isWhitespace
     if (name.isEmpty()) {
         throw new IllegalArgumentException("Name must not be blank");
     }
@@ -230,13 +230,13 @@ static String requiredDisplayName(String raw) {
 }
 ~~~
 
-Đây là quy tắc phù hợp cho một *tên hiển thị* giả định; nó **không phù hợp cho mọi chuỗi**. Ví dụ, với mật khẩu hoặc token có định nghĩa byte chính xác, tự ý `trim()`/`strip()`, đổi hoa/thường hoặc chuẩn hóa có thể khiến giá trị người dùng nhập bị đổi mà không có thông báo. Khi yêu cầu phân biệt chính xác khoảng trắng, phải giữ nguyên.
+This rule fits a hypothetical *display name*; it **does not fit every string**. For example, on passwords or exact-byte tokens, silently calling `trim()`/`strip()`, altering case, or normalizing can alter the user's input without warning. When whitespace must be preserved exactly, keep it untouched.
 
-`String.isBlank()` và `strip()` dựa trên định nghĩa khoảng trắng của Java, không bao phủ mọi ký tự có hình thức giống khoảng trắng. Nếu định dạng đầu vào chỉ cho phép ký tự ASCII, phải kiểm tra đúng tập ký tự đã được quy định thay vì suy từ việc hiển thị.
+`String.isBlank()` and `strip()` follow Java's whitespace definition and do not cover every whitespace-like character visually. If an input format permits only ASCII characters, validate against the exact allowed character set rather than guessing by appearance.
 
-### 3.4. Mã hóa ký tự và chuyển dữ liệu qua ranh giới
+### 3.4. Character Encoding and Cross-Boundary Data Transfer
 
-**Unicode** là mô hình ký tự; **UTF-8** là cách mã hóa thành byte. Nếu bên ghi dùng UTF-8 nhưng bên đọc đoán sai charset, chuỗi có thể trở thành mojibake hoặc mất thông tin.
+**Unicode** is the character model; **UTF-8** is a byte encoding. If a writer uses UTF-8 while a reader assumes a different charset, strings suffer mojibake or data loss.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -247,19 +247,19 @@ String restored = new String(encoded, StandardCharsets.UTF_8);
 System.out.println(original.equals(restored)); // true
 ~~~
 
-Trong API, tệp và database, xác định rõ charset/encoding. Nếu đọc từ byte không hợp lệ, parser hoặc decoder phải có chính sách rõ ràng: từ chối dữ liệu không hợp lệ hay thay ký tự, tránh thay thế âm thầm khi tính toàn vẹn quan trọng.
+Across APIs, files, and databases, declare charset/encoding explicitly. When reading invalid byte sequences, parsers or decoders must follow a clear policy: reject invalid data or substitute replacement characters—avoid silent replacement when integrity matters.
 
-**Mã định danh không phải văn bản ngôn ngữ tự nhiên.** ID sản phẩm, email, mã khuyến mãi, đường dẫn và token có quy tắc khác nhau: đôi khi phân biệt hoa/thường, đôi khi không; có định dạng cố định; có trường phải giữ nguyên byte. Quy tắc so sánh cần dựa vào hợp đồng của **loại định danh cụ thể**, không dùng một hàm `normalizeEverything()` cho cả hệ thống.
+**Identifiers are not natural-language text.** Product IDs, emails, promo codes, paths, and tokens follow distinct rules: sometimes case-sensitive, sometimes not; fixed formats; some requiring exact byte preservation. Comparison rules must follow the contract of the **specific identifier type**, not a single `normalizeEverything()` across the whole system.
 
-### 3.5. Parsing và kiểm tra đầu vào
+### 3.5. Parsing and Input Validation
 
-Phân tách ba bước:
+Separate three steps:
 
-1. **Kiểm tra hình thức:** đầu vào có đúng cấu trúc mong đợi (độ dài, dấu phân cách, ký tự cho phép) không?
-2. **Chuyển kiểu:** giá trị có biểu diễn được trong kiểu đích không?
-3. **Kiểm tra nghiệp vụ:** giá trị chuyển được có nằm trong miền hợp lệ không?
+1. **Syntactic check:** does the input match the expected structure (length, delimiters, allowed characters)?
+2. **Type conversion:** is the value representable in the target type?
+3. **Business validation:** does the converted value lie within the valid domain?
 
-Ví dụ, `"999999999999999999999"` chỉ gồm chữ số nhưng có thể vượt miền của `long`; `"-5"` chuyển thành `int` thành công nhưng không hợp lệ cho số lượng hàng nếu hệ thống cấm âm.
+For example, `"999999999999999999999"` consists solely of digits yet exceeds `long` range; `"-5"` parses into `int` cleanly yet is invalid for item quantity if negatives are forbidden.
 
 ~~~java
 static int parseQuantity(String text) {
@@ -274,28 +274,28 @@ static int parseQuantity(String text) {
 }
 ~~~
 
-Ở đây regex diễn đạt rõ định dạng ASCII và giới hạn độ dài đã chọn. Tùy API, giá trị `0`, dấu `+`, chữ số Unicode hoặc khoảng trắng có thể được chấp nhận hay từ chối; quyết định phải được viết vào hợp đồng.
+Here the regex explicitly enforces ASCII digits and length limits. Depending on the API, `0`, a leading `+`, Unicode digits, or whitespace may be accepted or rejected; that decision must be written into the contract.
 
-## 4. Tính đúng đắn của thời gian
+## 4. Correctness of Temporal Data
 
-### 4.1. Phân biệt các khái niệm thời gian
+### 4.1. Distinguishing Time Concepts
 
-Một chuỗi `2026-11-16 09:00` chưa đủ để xác định một thời điểm toàn cầu nếu không biết múi giờ hoặc offset.
+A string `2026-11-16 09:00` is insufficient to pinpoint a global instant without knowing the time zone or offset.
 
-| Khái niệm | Kiểu Java thường dùng | Ý nghĩa |
+| Concept | Typical Java Type | Meaning |
 | --- | --- | --- |
-| Thời điểm tuyệt đối | `Instant` | Một mốc trên trục thời gian UTC |
-| Ngày theo lịch | `LocalDate` | Một ngày, chưa gắn múi giờ |
-| Giờ theo đồng hồ | `LocalTime` | Một giờ trong ngày, chưa gắn ngày/múi giờ |
-| Ngày và giờ địa phương | `LocalDateTime` | “09:00 ngày X” nhưng chưa xác định duy nhất một `Instant` |
-| Thời gian kèm offset | `OffsetDateTime` | Ngày giờ với chênh lệch cố định so với UTC |
-| Thời gian theo vùng | `ZonedDateTime` | Ngày giờ gắn `ZoneId` và quy tắc chuyển giờ của vùng |
-| Khoảng thời gian theo giây/nanosecond | `Duration` | Độ dài trên trục thời gian |
-| Khoảng theo đơn vị lịch | `Period` | Số năm, tháng, ngày theo lịch |
+| Absolute instant | `Instant` | A point on the UTC timeline |
+| Calendar date | `LocalDate` | A date without a time zone |
+| Wall-clock time | `LocalTime` | Time of day without date or time zone |
+| Local date and time | `LocalDateTime` | “09:00 on day X” without uniquely identifying an `Instant` |
+| Time with offset | `OffsetDateTime` | Date-time with a fixed offset from UTC |
+| Zoned date-time | `ZonedDateTime` | Date-time bound to a `ZoneId` and its regional transition rules |
+| Elapsed time in seconds/nanoseconds | `Duration` | Length along the physical timeline |
+| Calendar-based span | `Period` | Number of calendar years, months, and days |
 
-Java `java.time` cung cấp các kiểu tách biệt vì **“một ngày”, “một mốc UTC” và “24 giờ” không phải lúc nào cũng tương đương**.
+Java `java.time` separates these types because **“a day,” “a UTC instant,” and “24 hours” are not always equivalent**.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.time.*;
@@ -307,15 +307,15 @@ ZonedDateTime inVietnam = instant.atZone(
 System.out.println(inVietnam); // 2026-11-16T09:00+07:00[Asia/Ho_Chi_Minh]
 ~~~
 
-Cùng một `Instant` có thể rơi vào các ngày địa phương khác nhau tùy vùng. Do đó câu hỏi “đơn được tạo ngày nào?” cần nêu rõ ngày theo vùng của khách hàng, cửa hàng, tổ chức hay UTC.
+The same `Instant` can fall on different local calendar dates depending on zone. Thus the question “what date was the order created?” must clarify whether it means the customer's, store's, organization's, or UTC date.
 
-### 4.2. Múi giờ, offset và giờ mùa hè (DST)
+### 4.2. Time Zones, Offsets, and Daylight Saving Time (DST)
 
-- **UTC** dùng để biểu diễn/truyền thời điểm tuyệt đối; `Instant` phù hợp để lưu thời điểm xảy ra sự kiện.
-- **Offset** như `+07:00` là độ lệch tại một thời điểm, không mô tả đầy đủ lịch sử và quy tắc tương lai của một vùng.
-- **ZoneId** như `Asia/Ho_Chi_Minh` hoặc `America/New_York` xác định vùng có các quy tắc lịch sử hoặc chuyển giờ, phụ thuộc cơ sở dữ liệu múi giờ của runtime.
+- **UTC** represents/transmits absolute instants; `Instant` fits event timestamps well.
+- **Offsets** like `+07:00` are fixed differences at a moment, not full historical or future rules for a region.
+- **ZoneId** like `Asia/Ho_Chi_Minh` or `America/New_York` identifies a region with historical and transition rules governed by the runtime's time-zone database.
 
-Ở một số vùng có đổi giờ mùa hè, có giờ địa phương **không tồn tại** khi đồng hồ nhảy tới, hoặc có giờ **xuất hiện hai lần** khi đồng hồ lùi. Ví dụ `2026-03-08 02:30` tại `America/New_York` rơi vào khoảng giờ không tồn tại do chuyển sang giờ mùa hè.
+In regions with Daylight Saving Time, local times can **fail to exist** when clocks spring forward, or **occur twice** when clocks fall back. For example, `2026-03-08 02:30` in `America/New_York` falls inside a non-existent gap during spring-forward.
 
 ~~~java
 import java.time.*;
@@ -328,24 +328,24 @@ List<ZoneOffset> validOffsets =
         zone.getRules().getValidOffsets(requested);
 
 if (validOffsets.isEmpty()) {
-    // Giờ địa phương không tồn tại.
+    // Local time does not exist.
     throw new IllegalArgumentException("Local time falls in a DST gap");
 }
 if (validOffsets.size() > 1) {
-    // Giờ địa phương xuất hiện hai lần; cần chính sách lựa chọn.
+    // Local time occurs twice; requires a selection policy.
     throw new IllegalArgumentException("Ambiguous local time");
 }
 ZonedDateTime scheduled = ZonedDateTime.ofLocal(
         requested, zone, validOffsets.get(0));
 ~~~
 
-Lưu ý `LocalDateTime.atZone(zone)` có quy tắc tự điều chỉnh gap/overlap; nó không mặc nhiên từ chối giờ không hợp lệ hoặc mơ hồ. Với lịch hẹn, tác vụ định kỳ và giao dịch ràng buộc giờ địa phương, **chính sách khi gặp gap/overlap** phải được xác định rõ.
+Note that `LocalDateTime.atZone(zone)` automatically adjusts gaps/overlaps; it does not reject invalid or ambiguous local times by default. For appointments, recurring jobs, and transactions bound to local wall-clock time, **policies for gaps and overlaps** must be defined explicitly.
 
-Các quy tắc vùng có thể được cập nhật bởi cơ quan quản lý; hệ thống lịch dài hạn cần quan tâm phiên bản dữ liệu múi giờ khi vận hành, không chỉ offset tại lúc tạo lịch.
+Regional rules can also be updated by governments; long-horizon scheduling systems must account for time-zone database versions in operations, not just the offset at creation time.
 
-### 4.3. Ngày lịch, thời lượng và khoảng báo cáo
+### 4.3. Calendar Dates, Durations, and Reporting Intervals
 
-Một “ngày địa phương” nên được xác định bằng mốc bắt đầu ngày và **mốc bắt đầu ngày kế tiếp** trong cùng `ZoneId`. Không nên tự cộng 86.400 giây nếu vùng có thể chuyển DST.
+A “local day” should be bounded by the start of that day and **the start of the next day** in the same `ZoneId`. Do not blindly add 86,400 seconds if the zone observes DST.
 
 ~~~java
 ZoneId zone = ZoneId.of("America/New_York");
@@ -360,9 +360,9 @@ boolean isWithinDay = !event.isBefore(start)
         && event.isBefore(endExclusive);
 ~~~
 
-**Quy ước khoảng nửa mở `[start, end)`** nhận `start` và loại `end`. Nó giúp ghép các ngày liên tiếp mà không đếm trùng sự kiện ở đúng 00:00:00, đồng thời tránh phải đoán “thời khắc cuối cùng của ngày” với độ chính xác milli/nanosecond.
+**The half-open interval convention `[start, end)`** includes `start` and excludes `end`. It lets adjacent days stitch together without double-counting events at exact 00:00:00, and avoids guessing the “last instant of the day” at millisecond or nanosecond resolution.
 
-Có thể đóng gói điều kiện này thành hàm tự chứa để tái sử dụng:
+This check can be encapsulated in a self-contained helper for reuse:
 
 ~~~java
 static boolean belongsToLocalDate(
@@ -374,11 +374,11 @@ static boolean belongsToLocalDate(
 }
 ~~~
 
-Ngày `2026-11-01` ở New York dài **25 giờ** do kết thúc DST. Vì thế `start.plus(Duration.ofDays(1))` không nhất thiết là đầu ngày kế tiếp theo giờ địa phương.
+On `2026-11-01` in New York, the day is **25 hours** long due to DST ending. Thus `start.plus(Duration.ofDays(1))` is not necessarily the start of the next local calendar day.
 
-### 4.4. Parse nghiêm ngặt, định dạng và ý nghĩa của ngày
+### 4.4. Strict Parsing, Formatting, and Date Semantics
 
-Định dạng `MM/dd/yyyy` và `dd/MM/yyyy` có thể gây nhầm lẫn nếu không quy định locale. Giao thức máy nên dùng định dạng rõ, chẳng hạn ISO 8601. Trên giao diện, format theo ngôn ngữ/vùng người dùng nhưng giữ dữ liệu nội bộ ở kiểu có ý nghĩa đúng.
+Formats like `MM/dd/yyyy` and `dd/MM/yyyy` create confusion without a specified locale. Machine protocols should use unambiguous formats such as ISO 8601. In UIs, format according to user locale while storing internal data in semantically accurate types.
 
 ~~~java
 import java.time.LocalDate;
@@ -393,13 +393,13 @@ LocalDate leapDay = LocalDate.parse("2024-02-29", strictDate);
 // LocalDate.parse("2025-02-29", strictDate) -> DateTimeParseException.
 ~~~
 
-Dùng `uuuu` với strict parsing cho năm theo lịch ISO (proleptic year); `yyyy` là year-of-era nên khi parse nghiêm ngặt có thể cần thêm era. Các kiểm tra phải bao gồm **ngày nhuận, tháng có 28/29/30/31 ngày** và dữ liệu rơi vào biên thay đổi năm.
+Use `uuuu` with strict parsing for ISO proleptic year; `yyyy` represents year-of-era and may require an era under strict mode. Tests should cover **leap days, 28/29/30/31-day months**, and year-boundary transitions.
 
-Một `LocalDateTime` **không chứa múi giờ**. Nếu API gửi `"2026-11-16T09:00:00"` mà server tự dùng múi giờ máy đang chạy, cùng dữ liệu có thể cho hai thời điểm khác nhau ở hai môi trường. Hợp đồng phải truyền `Instant`/offset khi nói về một thời điểm, hoặc truyền ngày giờ địa phương **kèm vùng được chọn** khi lập lịch.
+A `LocalDateTime` **contains no time zone**. If an API sends `"2026-11-16T09:00:00"` and the server applies its host machine's time zone, identical payloads can represent different instants across environments. Contracts must pass `Instant`/offset for absolute instants, or local date-time **alongside the chosen zone** for local schedules.
 
-### 4.5. Đồng hồ hệ thống và kiểm thử có thể lặp lại
+### 4.5. System Clocks and Repeatable Testing
 
-Đọc thời gian hiện tại trực tiếp trong nhiều hàm bằng `Instant.now()` khiến kiểm thử phụ thuộc vào đồng hồ thật. Với quy tắc hết hạn, có thể **truyền `Clock`** để cố định thời gian trong test:
+Reading current time directly throughout functions via `Instant.now()` couples tests to the real clock. For expiry rules, **inject `Clock`** to freeze time in tests:
 
 ~~~java
 import java.time.*;
@@ -412,7 +412,7 @@ final class ExpiryPolicy {
     }
 
     boolean isExpired(Instant expiresAt) {
-        // Hết hạn ngay tại expiresAt.
+        // Expires at expiresAt inclusive.
         return !clock.instant().isBefore(expiresAt);
     }
 }
@@ -424,36 +424,36 @@ ExpiryPolicy policy = new ExpiryPolicy(
 System.out.println(policy.isExpired(fixedNow)); // true
 ~~~
 
-Đồng hồ wall-clock (`Instant.now()`, `System.currentTimeMillis()`) có thể được điều chỉnh. Để **đo thời gian đã trôi qua trong một tiến trình**, `System.nanoTime()` thường phù hợp hơn vì là nguồn thời gian tương đối/đơn điệu cho đo khoảng, không phải thời điểm UTC. Không gửi giá trị `nanoTime()` qua API rồi giải nghĩa là timestamp.
+Wall-clock sources (`Instant.now()`, `System.currentTimeMillis()`) can jump when adjusted. To **measure elapsed time within a process**, `System.nanoTime()` is generally better suited as a monotonic relative source for intervals, not UTC timestamps. Never transmit `nanoTime()` values over an API and interpret them as timestamps.
 
-## 5. Những lỗi khi dữ liệu đi qua nhiều lớp
+## 5. Bugs When Data Crosses Multiple Layers
 
-Tính đúng đắn có thể mất đi ở ranh giới, dù mỗi đoạn mã riêng lẻ trông hợp lý:
+Correctness can be lost at boundaries even when each individual piece of code looks sensible:
 
-| Nguồn → đích | Lỗi thường gặp | Cách kiểm soát |
+| Source → Target | Common Bug | Control Strategy |
 | --- | --- | --- |
-| JSON → Java | Số lớn mất chính xác ở client trước khi gửi; thập phân bị ép sang `double` | Đặc tả kiểu và dải số; dùng decimal dạng chuỗi/kiểu chính xác khi cần |
-| Java → database | Cột số không đủ độ rộng, scale của `DECIMAL` không khớp | Định nghĩa precision/scale, kiểm thử giá trị biên và quy tắc làm tròn |
-| Form → backend | `"1,234"` được hiểu khác locale; `null` và rỗng bị trộn | Quy định locale, parse chặt, hợp đồng trường bắt buộc/tùy chọn |
-| UTF-8 → hệ thống ngoài | Charset không thống nhất hoặc ký tự không hợp lệ bị thay thế | Khai báo encoding và cách xử lý lỗi decode |
-| Database → API | Timestamp không có offset được diễn giải theo múi giờ máy | Dùng kiểu thời điểm rõ ràng, serialize có offset/UTC |
-| Lịch địa phương → tác vụ nền | Dùng `Duration.ofHours(24)` để lên lịch “cùng giờ ngày mai” | Phân biệt cộng theo lịch với cộng thời lượng; xét quy tắc `ZoneId` |
-| Báo cáo theo ngày | Dùng `23:59:59` làm mốc cuối, bỏ sót phần giây | Khoảng nửa mở `[start, nextStart)` |
+| JSON → Java | Large integers lose precision on client before sending; decimals coerced to `double` | Specify types and numeric ranges; use decimal strings or exact types when needed |
+| Java → database | Numeric column too narrow; `DECIMAL` scale mismatch | Define precision/scale, test boundary values and rounding rules |
+| Form → backend | `"1,234"` parsed differently across locales; `null` and empty strings conflated | Specify locale, parse strictly, contract required/optional fields |
+| UTF-8 → external system | Mismatched charset or invalid bytes silently replaced | Declare encoding and decode error handling |
+| Database → API | Offset-less timestamp interpreted in machine time zone | Use explicit instant types, serialize with offset/UTC |
+| Local schedule → background job | Using `Duration.ofHours(24)` to schedule “same time tomorrow” | Distinguish calendar addition from elapsed duration; account for `ZoneId` rules |
+| Daily reports | Using `23:59:59` as end bound, dropping fractional seconds | Use half-open intervals `[start, nextStart)` |
 
-**Hợp đồng dữ liệu tốt** không chỉ nói “trường này là string/number”. Nó nói rõ: miền hợp lệ, đơn vị, timezone/locale, precision, giá trị thiếu, chính sách chuẩn hóa, làm tròn, hành vi lỗi và định dạng khi trao đổi. Khi đặc tả rõ, người kiểm thử biết phải kiểm chứng gì, và người bảo trì không phải đoán lại quyết định cũ.
+A **good data contract** does more than say “this field is a string/number.” It specifies valid range, units, time zone/locale, precision, missing-value semantics, normalization policy, rounding, error behavior, and wire format. With clear specs, testers know what to verify and maintainers do not have to guess past decisions.
 
-## 6. Ví dụ xuyên suốt: xuất báo cáo doanh thu theo ngày
+## 6. End-to-End Example: Generating a Daily Revenue Report
 
-Giả sử cửa hàng cần báo cáo doanh thu trong **ngày 01/11/2026 theo giờ New York**. Mỗi giao dịch có:
+Suppose a store needs a revenue report for **November 1, 2026 in New York time**. Each sale has:
 
-- `orderId`: chuỗi định danh theo quy tắc hệ thống; không được tự sửa chữ hoa/thường khi không có đặc tả.
-- `completedAt`: thời điểm hoàn tất, lưu như `Instant` (UTC).
-- `amount`: giá trị thập phân, phải cộng chính xác và làm tròn theo quy tắc định sẵn.
-- `currency`: mã tiền tệ; chỉ cộng các khoản cùng đơn vị tiền đã xác định.
+- `orderId`: identifier string per system rules; must not silently alter casing without specification.
+- `completedAt`: completion instant, stored as `Instant` (UTC).
+- `amount`: decimal value, summed accurately and rounded per predefined rules.
+- `currency`: currency code; sum only amounts in the specified currency.
 
-Một triển khai thiếu rõ ràng có thể dùng `double` để cộng tiền, biến ngày thành `Instant` theo múi giờ server và lấy khoảng `24h` kể từ nửa đêm. Ba lựa chọn đó có thể cùng làm báo cáo sai.
+An unclear implementation might sum money with `double`, convert dates to `Instant` using the server's time zone, and take `24h` from midnight. All three choices could make the report wrong.
 
-Thiết kế rõ nghĩa hơn:
+A clearer design:
 
 ~~~java
 import java.math.BigDecimal;
@@ -490,29 +490,29 @@ static BigDecimal dailyRevenue(
         Objects.requireNonNull(sale.currency(), "sale currency");
 
         if (!currency.equals(sale.currency())) {
-            continue; // Báo cáo riêng từng đồng tiền.
+            continue; // Report per single currency.
         }
         Instant moment = sale.completedAt();
         if (!moment.isBefore(start) && moment.isBefore(end)) {
             total = total.add(sale.amount());
         }
     }
-    return total; // Quy tắc làm tròn/hiển thị ở ranh giới nghiệp vụ.
+    return total; // Rounding/display rules applied at business boundary.
 }
 ~~~
 
-Đây là ví dụ thuần tính toán để minh họa ý nghĩa dữ liệu. Hệ thống thực tế còn phải xác định liệu tiền hoàn, hủy đơn, phí và thuế có được cộng vào “doanh thu” không, kiểm tra bản ghi trùng lặp và bảo đảm nguồn dữ liệu đầy đủ. Ví dụ này không tự giải quyết các yêu cầu đó.
+This is a pure-computation example illustrating data semantics. A real system must also clarify whether refunds, cancellations, fees, and taxes are included in “revenue,” check for duplicate records, and ensure data source completeness. This example does not solve those requirements automatically.
 
-Các quyết định rõ ràng trong mã:
+Clear decisions in the code:
 
-1. `LocalDate` nói **ngày trên lịch**, `ZoneId` xác định **ngày theo vùng nào**, `Instant` nói **giao dịch xảy ra lúc nào**.
-2. `BigDecimal` tránh lỗi cộng tiền bằng dấu phẩy động nhị phân; đơn vị tiền được lọc rõ ràng.
-3. `[start, end)` không bỏ sót phần giây cuối và không đếm trùng ở ranh giới hai ngày.
-4. Quy tắc về dữ liệu thiếu và trường không hợp lệ được xử lý tường minh; hành vi với giao dịch âm hay giao dịch trùng phải tiếp tục do nghiệp vụ quy định.
+1. `LocalDate` specifies the **calendar date**, `ZoneId` specifies **whose day**, and `Instant` specifies **when the sale occurred**.
+2. `BigDecimal` avoids binary floating-point addition errors; currency units are filtered explicitly.
+3. `[start, end)` neither drops late fractional seconds nor double-counts at day boundaries.
+4. Rules for missing and invalid fields are handled explicitly; behavior for negative transactions or duplicates must still be defined by the business.
 
-## 7. Kiểm thử những trường hợp dễ sai
+## 7. Testing Error-Prone Cases
 
-Bộ kiểm thử dưới đây giả định JUnit 5 và các lớp/phương thức minh họa đã được đặt trong test scope phù hợp. Mục tiêu là kiểm tra **đặc tả**, không lặp lại cách cài đặt:
+The test suite below assumes JUnit 5 and that the illustrative classes/methods are placed in an appropriate test scope. The goal is testing the **specification**, not duplicating the implementation:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -527,7 +527,7 @@ class DataCorrectnessExamplesTest {
         BigDecimal a = new BigDecimal("2.0");
         BigDecimal b = new BigDecimal("2.00");
         assertEquals(0, a.compareTo(b));
-        assertFalse(a.equals(b)); // Scale khác nhau.
+        assertFalse(a.equals(b)); // Different scales.
     }
 
     @Test
@@ -577,58 +577,58 @@ class DataCorrectnessExamplesTest {
 }
 ~~~
 
-Lưu ý: bài kiểm thử ngày nhuận minh họa `LocalDate.parse` với chế độ strict. Trong dự án thực tế, hãy bổ sung assertion cho quy tắc nghiệp vụ đang phát triển (ví dụ: ngày nằm trong khoảng cho phép), thay vì chỉ kiểm tra lại hành vi thư viện chuẩn.
+Note: the leap-day test demonstrates `LocalDate.parse` in strict mode. In real projects, add assertions for the business rule under development (e.g., date falls within an allowed range) rather than merely re-testing standard library behavior.
 
-Đối với mỗi loại dữ liệu, nên chuẩn bị thêm các nhóm trường hợp:
+For each data category, prepare additional scenario groups:
 
-| Loại | Trường hợp bình thường | Trường hợp biên và lỗi |
+| Category | Normal Cases | Boundary and Error Cases |
 | --- | --- | --- |
-| Số nguyên | Giá trị nhỏ, dương, đúng đơn vị | `0`, âm, `MAX_VALUE`, tràn trong trung gian, chia cho 0 |
-| Decimal | Tính giá và thuế đúng chính sách | Phân số vô hạn, scale khác, làm tròn đúng tại `x.xx5`, tiền âm hoặc nhiều currency |
-| Số thực | Phép đo thông thường | Số rất gần nhau, số rất lớn/nhỏ, `NaN`, vô cực, `-0.0` nếu có ý nghĩa |
-| Chuỗi | ASCII và Unicode hợp lệ | `null`, rỗng, trắng, dấu kết hợp, emoji ghép, ký tự tương tự, encoding lỗi |
-| Ngày | Ngày làm việc thông thường | 29/02, cuối tháng, giao năm, ngày giờ không hợp lệ |
-| Múi giờ | Quy đổi UTC ↔ giờ địa phương | Chênh lệch ngày, gap/overlap do DST, thay đổi offset |
-| Khoảng thời gian | Sự kiện giữa khoảng | Đúng `start`, đúng `end`, độ chính xác cao, ngày 23/25 giờ |
+| Integers | Small positive values, right units | `0`, negative, `MAX_VALUE`, intermediate overflow, division by 0 |
+| Decimals | Pricing and tax per policy | Non-terminating fractions, differing scales, rounding right at `x.xx5`, negative money or multi-currency |
+| Floating-point | Typical measurements | Very close numbers, huge/tiny magnitudes, `NaN`, infinities, `-0.0` if significant |
+| Strings | Valid ASCII and Unicode | `null`, empty, blank, combining marks, composite emoji, homoglyphs, encoding errors |
+| Dates | Ordinary business days | Feb 29, end of month, year rollover, invalid dates/times |
+| Time zones | UTC ↔ local conversion | Date shift across zones, DST gap/overlap, offset changes |
+| Intervals | Events inside interval | Exact `start`, exact `end`, high precision, 23/25-hour days |
 
-**Độ bao phủ dòng cao chưa đảm bảo tính đúng đắn** nếu các bài kiểm thử chỉ thử giá trị “đẹp”. Kiểm tra miền giá trị và các ranh giới thường phát hiện vấn đề sớm hơn.
+**High line coverage does not guarantee correctness** when tests only exercise “clean” values. Testing value domains and boundaries uncovers defects much earlier.
 
-## 8. Các ngộ nhận cần tránh
+## 8. Misconceptions to Avoid
 
-- **“`double` có nhiều chữ số nên luôn chính xác với tiền.”** Độ chính xác nhị phân và quy tắc decimal nghiệp vụ là hai vấn đề khác nhau.
-- **“Gán kết quả nhân `int` vào `long` sẽ tự tránh tràn.”** Phép tính có thể đã tràn trước khi gán.
-- **“Hai chuỗi trông giống nhau thì `equals` chắc chắn `true`.”** Unicode có nhiều cách biểu diễn; tính tương đương phụ thuộc chính sách.
-- **“`String.length()` đếm ký tự người dùng thấy.”** Nó đếm code unit UTF-16.
-- **“`trim()` luôn là thao tác chuẩn hóa chuỗi an toàn.”** Khoảng trắng có thể có ý nghĩa; hành vi phải theo từng trường dữ liệu.
-- **“Timestamp không có offset cũng là thời điểm toàn cầu.”** Thiếu vùng hoặc offset thì không xác định được một `Instant` duy nhất.
-- **“Một ngày luôn có 24 giờ.”** Có vùng xảy ra ngày 23 hoặc 25 giờ khi đổi DST.
-- **“Ngày kết thúc báo cáo là `23:59:59`.”** Có thể bỏ sót sự kiện với phần giây; dùng khoảng nửa mở.
-- **“Parser đọc được phần đầu là dữ liệu hợp lệ.”** Cần kiểm tra toàn bộ chuỗi và miền giá trị hợp lệ.
+- **“`double` has many digits, so it is always accurate for money.”** Binary precision and business decimal rules are two distinct problems.
+- **“Assigning the product of two `int`s to a `long` automatically prevents overflow.”** Multiplication can overflow before assignment.
+- **“Two strings that look identical must return `true` for `equals`.”** Unicode has multiple representations; equivalence depends on policy.
+- **“`String.length()` counts visible characters.”** It counts UTF-16 code units.
+- **“`trim()` is always a safe string normalization.”** Whitespace can be meaningful; behavior must follow each field's rules.
+- **“An offset-less timestamp is a global instant.”** Without a zone or offset, it cannot uniquely determine an `Instant`.
+- **“Every day has 24 hours.”** Regions with DST transitions have 23- or 25-hour days.
+- **“A report day ends at `23:59:59`.”** This can miss sub-second events; use half-open intervals.
+- **“If a parser reads the prefix, the input is valid.”** Verify the entire string and valid value range.
 
-## 9. Cách áp dụng khi review hoặc sửa mã
+## 9. How to Apply This During Code Reviews or Fixes
 
-Khi gặp một luồng xử lý số, chuỗi hoặc thời gian, hãy đi theo chuỗi câu hỏi cụ thể:
+When reviewing code that handles numbers, strings, or time, walk through a concrete checklist of questions:
 
-1. **Dữ liệu mang ý nghĩa gì?** Hãy ghi ra ví dụ đúng và trường hợp bị cấm.
-2. **Kiểu có giữ đúng ý nghĩa đó không?** `double` cho tiền, `String` cho mọi loại thời gian hay `int` cho bộ đếm lớn có phải dấu hiệu cần xem lại không?
-3. **Chuyển đổi diễn ra ở đâu?** Đối chiếu đơn vị, charset, locale, múi giờ, precision và quy tắc làm tròn.
-4. **Hợp đồng thiếu/không hợp lệ ra sao?** Có từ chối dữ liệu sai, có thông báo rõ và có tránh biến giá trị sai thành giá trị “hợp lệ” âm thầm không?
-5. **Ranh giới nào chưa được thử?** Số cực đại, Unicode kết hợp, DST, ngày nhuận, mốc `start/end`.
-6. **Người sửa sau có hiểu không?** Đặt tên theo đơn vị và ý nghĩa, tập trung chính sách tại nơi có trách nhiệm, ghi lại quyết định nghiệp vụ.
+1. **What does the data mean?** Write down valid examples and forbidden cases.
+2. **Do the types preserve that meaning?** Are `double` for money, `String` for every time format, or `int` for large counters warning signs to revisit?
+3. **Where do conversions happen?** Check units, charset, locale, time zone, precision, and rounding rules.
+4. **What is the missing/invalid contract?** Does it reject bad inputs with clear messages and avoid silently turning invalid values into “valid” ones?
+5. **Which boundaries have not been tested?** Maximum values, combining Unicode, DST, leap days, `start/end` boundaries.
+6. **Will future maintainers understand it?** Name variables after units and meaning, centralize policy where responsibility belongs, and document business decisions.
 
-Với một lỗi cụ thể, nên bổ sung bài kiểm thử tái hiện **giá trị đầu vào, môi trường, quy tắc kỳ vọng và giá trị thực tế** trước khi sửa. Điều này giúp bảo vệ tính đúng đắn về sau khi chức năng hoặc môi trường thay đổi.
+For a specific bug, add a test reproducing the **input values, environment, expected rule, and actual output** before fixing. This protects correctness later as features or environments change.
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-1. Vì sao `long total = price * quantity` vẫn có thể sai khi `price` và `quantity` đều là `int`? Hãy đưa ra cách sửa.
-2. Khi nào `BigDecimal.compareTo()` phù hợp hơn `equals()`? Có trường hợp nào cần phân biệt scale hay không?
-3. Chương trình nhận `"1,250"` từ người dùng ở nhiều quốc gia. Cần xác định những gì trước khi chuyển thành số?
-4. Vì sao hai tên hiển thị giống nhau có thể không bằng nhau bằng `String.equals()`? Có nên chuẩn hóa mọi trường không?
-5. Phân biệt `Instant`, `LocalDateTime` và `ZonedDateTime` trong ngữ cảnh lịch hẹn.
-6. Một báo cáo ngày tại New York bắt đầu 00:00 ngày 01/11/2026. Vì sao cộng đúng 24 giờ để lấy mốc kết thúc có thể sai?
-7. Tại sao `23:59:59` không phải cách an toàn để xác định điểm cuối của ngày trong hệ thống hỗ trợ độ chính xác millisecond?
-8. Bạn sẽ viết những test nào cho hàm tính thuế có làm tròn, xử lý tên Unicode và kiểm tra thời điểm hết hạn?
+1. Why can `long total = price * quantity` still fail when both `price` and `quantity` are `int`? Provide a fix.
+2. When is `BigDecimal.compareTo()` more appropriate than `equals()`? Are there cases where scale must be distinguished?
+3. A program receives `"1,250"` from users across multiple countries. What must be clarified before parsing it into a number?
+4. Why can two display names that look identical fail `String.equals()`? Should every field be normalized?
+5. Distinguish `Instant`, `LocalDateTime`, and `ZonedDateTime` in an appointment scheduling context.
+6. A daily report in New York starts at 00:00 on 2026-11-01. Why can adding exactly 24 hours to compute the end boundary be wrong?
+7. Why is `23:59:59` unsafe for defining end-of-day in a system supporting millisecond precision?
+8. What tests would you write for a tax function with rounding, Unicode name handling, and expiry checks?
 
-## Ghi nhớ
+## Key Takeaways
 
-Tính đúng đắn của dữ liệu đến từ **sự khớp nhau giữa ý nghĩa nghiệp vụ và biểu diễn kỹ thuật**. Với số, phải kiểm soát miền giá trị, đơn vị, tràn và làm tròn; với chuỗi, cần quyết định quy tắc so sánh, Unicode, encoding và dữ liệu vắng mặt; với thời gian, phải phân biệt thời điểm, ngày theo lịch, múi giờ và thời lượng. Những quyết định rõ ràng cùng kiểm thử trường hợp biên làm mã đáng tin cậy, dễ hiểu và an toàn khi thay đổi.
+Data correctness comes from **alignment between business meaning and technical representation**. For numbers, control range, units, overflow, and rounding; for strings, decide comparison rules, Unicode handling, encoding, and missing data; for time, separate instants, calendar dates, time zones, and durations. Clear decisions paired with boundary tests make code reliable, understandable, and safe to change.

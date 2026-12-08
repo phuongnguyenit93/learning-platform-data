@@ -1,63 +1,63 @@
-# maxmemory và phần bộ nhớ ngoài ngân sách dữ liệu
+# maxmemory and Memory Outside the Data Budget
 
-## 1. Tại sao maxmemory 1 GiB mà Redis vẫn có thể bị OOM?
+## 1. Why Can Redis Still OOM with a 1 GiB maxmemory?
 
-Redis phục vụ cache, session, String, Hash, Set, Sorted Set, Streams và các bộ đếm trong RAM. Một người vận hành đặt:
+Redis serves caches, sessions, Strings, Hashes, Sets, Sorted Sets, Streams, and counters in RAM. An operator sets:
 
 ~~~conf
 maxmemory 1gb
 maxmemory-policy allkeys-lru
 ~~~
 
-Nhưng sau đó container Redis vẫn bị hệ điều hành kết thúc do hết bộ nhớ. Điều này không nhất thiết do Redis bỏ qua cấu hình. Cần phân biệt **ngưỡng dùng để ra quyết định thu hồi key**, **bộ nhớ Redis cấp phát**, **bộ nhớ cư trú của tiến trình**, và **giới hạn bộ nhớ của host hoặc container**.
+Yet afterward, the Redis container is still terminated by the operating system for running out of memory. This is not necessarily because Redis ignored the configuration. You must distinguish between **the threshold used to decide key eviction**, **memory allocated by Redis**, **resident memory of the process**, and **the host or container memory limit**.
 
-Những khoản ngoài payload key/value có thể gồm metadata, client buffers, replication/AOF buffers, phân mảnh allocator, copy-on-write (CoW) khi BGSAVE hoặc AOF rewrite, các bộ đệm kernel và ứng dụng/sidecar khác.
+Items outside key/value payloads can include metadata, client buffers, replication/AOF buffers, allocator fragmentation, copy-on-write (CoW) during BGSAVE or AOF rewrite, kernel buffers, and other applications/sidecars.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc và giải thích `maxmemory`, `used_memory`, `used_memory_dataset`, `used_memory_rss` và `mem_not_counted_for_evict`.
-2. Phân biệt ngân sách eviction của Redis với RAM thực sự được OS/cgroup hạch toán.
-3. Hiểu vì sao replication, AOF, client output buffers, fork/CoW và allocator fragmentation cần headroom riêng.
-4. Chọn chính sách `maxmemory-policy` phù hợp cho cache/dữ liệu nghiệp vụ và hiểu lỗi `OOM command not allowed`.
-5. Đọc `INFO memory`, `MEMORY STATS`, `CLIENT LIST` và metrics host để tìm nguyên nhân memory pressure.
-6. Dự toán RAM cho standalone, primary/replica, Redis Cluster và container.
-7. Thiết kế client Java Lettuce với bounded pipelines, TTL/value limits và retry có kiểm soát.
-8. Thực hành đo memory trên lab mà không thay cấu hình Redis production.
+1. Read and explain `maxmemory`, `used_memory`, `used_memory_dataset`, `used_memory_rss`, and `mem_not_counted_for_evict`.
+2. Distinguish Redis's eviction budget from the actual RAM accounted by the OS/cgroup.
+3. Understand why replication, AOF, client output buffers, fork/CoW, and allocator fragmentation require separate headroom.
+4. Choose an appropriate `maxmemory-policy` for caches/business data and understand the `OOM command not allowed` error.
+5. Read `INFO memory`, `MEMORY STATS`, `CLIENT LIST`, and host metrics to locate the cause of memory pressure.
+6. Estimate RAM for standalone, primary/replica, Redis Cluster, and container deployments.
+7. Design Java Lettuce clients with bounded pipelines, TTL/value limits, and controlled retries.
+8. Practice measuring memory in a lab without modifying production Redis configurations.
 
-## 2. Hai giới hạn khác nhau: eviction và OOM của hệ điều hành
+## 2. Two Different Limits: Eviction and OS OOM
 
-**Câu hỏi A:** Redis có cần loại bớt key trước khi cho phép thao tác mới không? Đây là vai trò của `maxmemory` cùng `maxmemory-policy`.
+**Question A:** Does Redis need to evict keys before allowing new operations? This is the role of `maxmemory` together with `maxmemory-policy`.
 
-**Câu hỏi B:** Linux có thể OOM-kill tiến trình Redis không? Đây là vấn đề tổng RAM thực tế: RSS, các vùng memory được cgroup hạch toán, CoW, page cache, kernel và các thành phần khác.
+**Question B:** Can Linux OOM-kill the Redis process? This is a question of total actual RAM: RSS, memory accounted by the cgroup, CoW, page cache, kernel, and other components.
 
-Một ví dụ giả định:
+A hypothetical example:
 
 ~~~text
 Configured maxmemory = 1.00 GiB
-Redis đang evict key khi gần ngưỡng.
+Redis is evicting keys when near the threshold.
 Redis process RSS   = 1.35 GiB
 Container RAM limit = 1.20 GiB
 
-=> Container vẫn có thể bị OOM-kill.
+=> Container can still be OOM-killed.
 ~~~
 
-Những số trên chỉ minh họa; không thể suy từ hiệu số RSS và maxmemory rằng tất cả là AOF/replication. Cần phân tích memory accounting thực tế.
+These numbers are purely illustrative; do not infer from the difference between RSS and maxmemory that all of it is AOF/replication. Actual memory accounting must be analyzed.
 
-## 3. maxmemory thực sự kiểm soát điều gì?
+## 3. What Does maxmemory Actually Control?
 
 ~~~conf
 maxmemory 1073741824
 ~~~
 
-Giá trị trên bằng:
+The value above equals:
 
 \[
 1\,073\,741\,824\ \mathrm{bytes}=1\ \mathrm{GiB}.
 \]
 
-Khi ra quyết định eviction, Redis sử dụng mức memory đã được điều chỉnh theo các khoản được loại trừ. Mô hình giải thích gần đúng:
+When making eviction decisions, Redis uses a memory level adjusted for excluded items. Approximate explanatory model:
 
 \[
 M_{\mathrm{eviction}}
@@ -67,55 +67,55 @@ M_{\mathrm{eviction}}
 \texttt{mem_not_counted_for_evict}.
 \]
 
-So sánh mức này với `maxmemory` giúp Redis quyết định có phải evict key hoặc từ chối một số thao tác. Đây **không phải bất đẳng thức cứng giới hạn RSS theo từng byte và mọi thời điểm**. Có thao tác tạo allocation tạm thời, burst buffer, những khoản loại trừ và thay đổi trong lúc xử lý.
+Comparing this level against `maxmemory` helps Redis decide whether to evict keys or reject certain operations. This is **not a strict inequality bounding RSS byte-for-byte at every instant**. Operations create temporary allocations, buffer bursts, excluded items, and in-flight changes during processing.
 
-### Không đồng nhất maxmemory với “dung lượng value”
+### Do Not Equate maxmemory with "Value Size"
 
-- Key name, object headers, hash table, data structure encoding và TTL metadata tiêu thụ RAM.
-- Redis cũng giữ trạng thái client và nhiều cấu trúc nội bộ khác.
-- Một số buffer replication/AOF không tính trong ngân sách để tránh vòng phản hồi gây thêm eviction.
-- `maxmemory 0` trên Redis 64-bit thông thường nghĩa là không đặt giới hạn eviction tại Redis, **không phải RAM vô hạn**; môi trường managed có thể áp policy riêng.
+- Key names, object headers, hash tables, data structure encodings, and TTL metadata consume RAM.
+- Redis also holds client state and many other internal structures.
+- Certain replication/AOF buffers are excluded from the budget to prevent a feedback loop triggering more eviction.
+- `maxmemory 0` on typical 64-bit Redis means no Redis-level eviction limit is set, **not infinite RAM**; managed environments may enforce their own policies.
 
-## 4. INFO memory và các trường cần đọc
+## 4. INFO memory and Fields to Read
 
-Trên Redis có quyền quan sát:
+On a Redis instance with observation permissions:
 
 ~~~redis
 INFO memory
 ~~~
 
-| Trường | Ý nghĩa thực hành |
+| Field | Practical meaning |
 |---|---|
-| `used_memory` | Byte Redis cấp phát theo allocator cho dữ liệu cùng overhead nhiều loại |
-| `used_memory_human` | Dạng hiển thị dễ đọc của used_memory |
-| `used_memory_dataset` | Phần Redis thống kê thuộc dataset sau khi trừ overhead theo nội bộ |
-| `used_memory_overhead` | Một phần metadata/chi phí hệ thống nội bộ theo Redis |
-| `used_memory_peak` | Đỉnh used_memory từng ghi nhận |
-| `used_memory_rss` | Bộ nhớ cư trú do hệ điều hành báo cho process |
-| `maxmemory` | Ngưỡng cấu hình phục vụ eviction |
-| `maxmemory_policy` | Chính sách chọn key/từ chối thao tác khi memory pressure |
-| `mem_not_counted_for_evict` | Byte được loại trừ khỏi phép hạch toán eviction |
-| `mem_fragmentation_ratio` | Một ratio giúp quan sát fragmentation/overhead, không phải toàn bộ chẩn đoán |
+| `used_memory` | Bytes allocated by Redis via the allocator for data and various overheads |
+| `used_memory_human` | Human-readable display of used_memory |
+| `used_memory_dataset` | Portion classified by Redis as dataset after subtracting internal overhead |
+| `used_memory_overhead` | Portion of internal metadata/system costs according to Redis |
+| `used_memory_peak` | Peak `used_memory` ever recorded |
+| `used_memory_rss` | Resident memory reported by the OS for the process |
+| `maxmemory` | Configured threshold for eviction |
+| `maxmemory_policy` | Policy for selecting keys/rejecting operations under memory pressure |
+| `mem_not_counted_for_evict` | Bytes excluded from eviction accounting |
+| `mem_fragmentation_ratio` | A ratio for observing fragmentation/overhead, not a complete diagnosis |
 
-Field và semantics chi tiết có thể thay đổi theo Redis version, allocator và bản phân phối. Không tự cộng các trường lên như những khoản độc lập tuyệt đối vì có trường là tổng và trường là thành phần.
+Fields and detailed semantics may vary by Redis version, allocator, and distribution. Do not sum fields as strictly independent items because some fields are totals and others are components.
 
-### used_memory_dataset không phải payload trên wire
+### used_memory_dataset Is Not the Wire Payload
 
-Một Hash có nhiều field nhỏ có overhead theo encoding. `used_memory_dataset` không bằng tổng độ dài JSON hoặc byte reply `HGETALL`, cũng không bảo đảm tất cả các byte đó đều có thể thu hồi tùy ý khi TTL/eviction policy giới hạn.
+A Hash with many small fields carries encoding overhead. `used_memory_dataset` does not equal total JSON length or `HGETALL` reply bytes, nor does it guarantee all those bytes can be reclaimed arbitrarily when constrained by TTL/eviction policies.
 
-## 5. used_memory_rss và lý do RSS có thể cao hơn used_memory
+## 5. used_memory_rss and Why RSS Can Exceed used_memory
 
 ~~~text
 used_memory     = 820 MiB
 used_memory_rss = 1100 MiB
-chênh lệch      = 280 MiB
+difference      = 280 MiB
 ~~~
 
-Chênh lệch có thể liên quan allocator fragmentation, page đã cấp nhưng chưa trả OS, code/stack hoặc thành phần RSS khác không nằm cùng cách hạch toán. `used_memory` có thể giảm sau khi xóa hàng loạt key mà RSS chưa giảm tương ứng, vì allocator tái sử dụng page và không giải phóng ngay.
+The difference may relate to allocator fragmentation, allocated pages not yet returned to the OS, code/stack, or other RSS components outside the same accounting method. `used_memory` can drop after deleting keys in bulk while RSS does not drop proportionally, because the allocator reuses pages rather than freeing them immediately.
 
-**Không kết luận memory leak chỉ từ RSS > used_memory.** Hãy xem số byte tuyệt đối, xu hướng theo thời gian, heap/allocator stats, workload ghi/xóa và mức headroom cgroup.
+**Do not conclude a memory leak solely from RSS > used_memory.** Check absolute byte counts, trends over time, heap/allocator stats, write/delete workload, and cgroup headroom.
 
-## 6. Sơ đồ các lớp tiêu thụ RAM
+## 6. Diagram of RAM Consumption Layers
 
 ~~~mermaid
 flowchart TB
@@ -128,40 +128,40 @@ flowchart TB
     B --> N["mem_not_counted_for_evict: selected exclusions"]
 ~~~
 
-Các mũi tên cho biết quan hệ khái niệm, không phải phép cộng chính xác. Các vùng shared/private page có thể bị hạch toán theo quy tắc khác nhau giữa process, cgroup và host.
+Arrows indicate conceptual relationships, not exact addition. Shared/private pages may be accounted under different rules across process, cgroup, and host.
 
-Redis eviction cố bảo vệ một phần bộ nhớ, còn hệ điều hành nhìn **mức charge toàn hệ thống**. Muốn tránh OOM phải thiết kế khoảng cách giữa hai lớp.
+Redis eviction attempts to protect part of memory, while the operating system looks at **the total system-wide charge**. To avoid OOM, you must design space between these two layers.
 
-## 7. mem_not_counted_for_evict: vì sao có bộ nhớ bị trừ khi tính eviction?
+## 7. mem_not_counted_for_evict: Why Is Some Memory Subtracted When Calculating Eviction?
 
-Trong `INFO memory`:
+In `INFO memory`:
 
 ~~~text
 mem_not_counted_for_evict:...
 ~~~
 
-Redis có thể không đưa một số buffer liên quan **replication và AOF** vào phép so sánh để evict key. Lý do: việc loại key tự nó có thể tạo thêm thay đổi cần được replication hoặc ghi vào AOF. Nếu mọi buffer liên quan khiến Redis tiếp tục evict nhiều key, hệ thống có thể rơi vào vòng phản hồi gây áp lực RAM.
+Redis may exclude certain buffers related to **replication and AOF** from the comparison used to evict keys. Reason: removing keys itself generates changes that must be replicated or written to AOF. If all related buffers pushed Redis to keep evicting more keys, the system could enter a feedback loop causing memory pressure.
 
 ~~~text
-Memory gần ngưỡng
+Memory near threshold
    -> Evict key
-   -> Có thêm thông tin thay đổi gửi replica/AOF
-   -> Buffer liên quan có thể tăng
-   -> Nếu tất cả đều đẩy vào ngưỡng, có thể lại evict tiếp
+   -> More change info sent to replica/AOF
+   -> Related buffers may grow
+   -> If all counted toward threshold, could trigger further eviction
 ~~~
 
-Loại trừ một số khoản giúp hạn chế vòng phản hồi; **không làm RAM vật lý biến mất**.
+Excluding certain items helps curb the feedback loop; **it does not make physical RAM disappear**.
 
-### Những giới hạn của trường này
+### Limitations of This Field
 
-- `mem_not_counted_for_evict` phản ánh một phần bộ nhớ thực tế vẫn phải tính vào RAM headroom.
-- Không giả định mọi client buffer, mọi module memory hoặc mọi fragmentation đều ở đây.
-- Thành phần cụ thể có thể thay đổi theo phiên bản Redis và cách accounting buffer.
-- Khi trường này tăng, giảm số key có thể không giải quyết nguyên nhân là replica/network/disk chậm.
+- `mem_not_counted_for_evict` reflects real memory that still must be factored into RAM headroom.
+- Do not assume every client buffer, all module memory, or all fragmentation is included here.
+- Exact composition can vary by Redis version and buffer accounting method.
+- When this field grows, reducing key count may not fix a root cause of slow replica/network/disk.
 
-## 8. Công thức sizing cần khoảng trống ngoài maxmemory
+## 8. Sizing Formula Requires Space Outside maxmemory
 
-Một checklist ngân sách khái niệm:
+A conceptual budget checklist:
 
 \[
 \begin{aligned}
@@ -174,249 +174,249 @@ M_{\mathrm{RAMLimit}}\gtrsim&
 \end{aligned}
 \]
 
-Đây **không phải đẳng thức accounting chính thức**, bởi nhiều trường có thể chồng lấn và ở các lớp đo khác nhau. Mục đích là không quên các khoản còn lại khi chọn maxmemory.
+This is **not a formal accounting equality**, because several metrics can overlap and sit at different measurement layers. The goal is not to forget the remaining items when choosing `maxmemory`.
 
-Ví dụ container có RAM limit 4 GiB nhưng đặt maxmemory 3,7 GiB: khoảng headroom nominal chưa tới 0,3 GiB, có thể không chịu nổi write-heavy BGSAVE hoặc client response burst. Cách tốt hơn là:
+For example, a container with a 4 GiB RAM limit and `maxmemory` set to 3.7 GiB: nominal headroom is under 0.3 GiB, which may not survive write-heavy BGSAVE or client response bursts. A better approach is:
 
-1. Đo `used_memory` và `mem_not_counted_for_evict` trên tải giống thật.
-2. Đo RSS/cgroup memory charge lúc bình thường và lúc BGSAVE/AOF rewrite.
-3. Đo replication reconnect, slow clients và traffic spike.
-4. Dự trữ headroom có tính tới mức cao nhất đã quan sát và safety margin.
-5. Benchmark lại sau khi tăng dataset, đổi Redis version hoặc thay persistence.
+1. Measure `used_memory` and `mem_not_counted_for_evict` under realistic load.
+2. Measure RSS/cgroup memory charge during normal operation and during BGSAVE/AOF rewrite.
+3. Measure replication reconnects, slow clients, and traffic spikes.
+4. Reserve headroom accounting for observed peaks plus a safety margin.
+5. Re-benchmark after growing the dataset, upgrading Redis version, or changing persistence.
 
-Không đưa một tỷ lệ “luôn để 20%” thành định luật: workload với dataset lớn và CoW cao có thể cần headroom lớn hơn; cache read-heavy nhỏ có thể có profile khác.
+Do not turn a ratio like "always leave 20%" into an absolute rule: workloads with large datasets and high CoW may need larger headroom; small read-heavy caches may have a different profile.
 
-## 9. Replication backlog và client replication chậm
+## 9. Replication Backlog and Slow Replication Clients
 
-Primary ghi dữ liệu liên tục; replica nhận replication stream. Khi replica bị chậm hoặc network có vấn đề, các buffer/queue liên quan replication và backlog có thể chiếm RAM:
+The primary writes data continuously; replicas receive the replication stream. When a replica is slow or the network has issues, replication-related buffers/queues and backlog can consume RAM:
 
 ~~~text
 Java writes -> Primary
-                  +--> Replica A (theo kịp)
-                  +--> Replica B (chậm)
-                  +--> Replication backlog (để hỗ trợ PSYNC)
+                  +--> Replica A (keeping up)
+                  +--> Replica B (slow)
+                  +--> Replication backlog (to support PSYNC)
 ~~~
 
-Redis có giới hạn và chính sách xử lý client/replica không theo kịp; **không có bảo đảm giữ buffer vô hạn**.
+Redis enforces limits and policies for clients/replicas that fall behind; **there is no guarantee of retaining buffers indefinitely**.
 
 ~~~conf
 repl-backlog-size 64mb
 ~~~
 
-Backlog lớn giúp tăng cơ hội **partial synchronization** sau mất link, nhưng có chi phí RAM. Redis 7+ có những thay đổi về cách dùng/chia sẻ buffer replication; tránh cộng trùng bộ nhớ backlog vào các trường đã tính nó.
+A larger backlog improves the chance of **partial synchronization** after a link drop, at a RAM cost. Redis 7+ introduced changes to how replication buffers are used/shared; avoid double-counting backlog memory into fields that already include it.
 
-### Ví dụ theo tốc độ replication
+### Example Based on Replication Rate
 
-Nếu stream trung bình 20 MiB/s, một replica mất link 10 giây có gap khoảng 200 MiB nội dung truyền. Điều đó **không có nghĩa Redis chắc chắn giữ 200 MiB ở một output buffer**; nó là số liệu sơ bộ để đánh giá backlog, PSYNC, link bandwidth và headroom.
+If the stream averages 20 MiB/s, a replica disconnected for 10 seconds has a gap of roughly 200 MiB of streamed content. That **does not mean Redis necessarily holds 200 MiB in a single output buffer**; it is a rough figure for evaluating backlog, PSYNC, link bandwidth, and headroom.
 
-## 10. AOF buffers và fsync chậm
+## 10. AOF Buffers and Slow fsync
 
 ~~~conf
 appendonly yes
 appendfsync everysec
 ~~~
 
-AOF ghi thao tác để phục hồi dataset. Đường đi dữ liệu:
+AOF logs operations to recover the dataset. Data path:
 
 ~~~text
 Redis AOF buffers -> filesystem/OS page cache -> storage/fsync
 ~~~
 
-Nếu disk chậm, fsync hoặc rewrite bị trì hoãn, I/O và memory pressure có thể gia tăng. Một số buffer liên quan AOF nằm ngoài phép hạch toán eviction; bộ nhớ kernel page cache không nhất thiết xuất hiện trong `used_memory` của Redis.
+If disk is slow, or fsync or rewrite is delayed, I/O and memory pressure can rise. Some AOF-related buffers lie outside eviction accounting; kernel page cache memory does not necessarily appear in Redis's `used_memory`.
 
-### Phân biệt rủi ro
+### Distinguishing Risks
 
-- `appendfsync everysec` là lựa chọn đánh đổi durability/I/O, không giới hạn cứng rằng luôn chỉ giữ đúng một giây buffer.
-- `BGREWRITEAOF` có thể làm phát sinh child process, copy-on-write và nhiều I/O.
-- `mem_not_counted_for_evict` tăng không chứng minh toàn bộ do AOF; phải xem replication và các trường memory liên quan.
-- `INFO persistence`, latency fsync và disk metrics giúp chẩn đoán nguyên nhân.
+- `appendfsync everysec` is a durability/I/O trade-off choice, not a hard guarantee that strictly one second of buffer is ever held.
+- `BGREWRITEAOF` can spawn a child process, copy-on-write, and heavy I/O.
+- Rising `mem_not_counted_for_evict` does not prove it is all due to AOF; inspect replication and related memory fields.
+- `INFO persistence`, fsync latency, and disk metrics help diagnose the cause.
 
-Không giải quyết disk saturation bằng retry không giới hạn từ Java hoặc chỉ nâng `maxmemory`.
+Do not solve disk saturation with unbounded retries from Java or by merely raising `maxmemory`.
 
-## 11. Client output buffers cũng có thể lớn
+## 11. Client Output Buffers Can Also Be Large
 
-Ứng dụng Java gửi pipeline:
+A Java application sends a pipeline:
 
 ~~~text
-1000 GET, mỗi key trả 64 KiB
+1000 GETs, each key returning 64 KiB
 ~~~
 
-Chỉ riêng payload reply:
+Reply payload alone:
 
 \[
 1000\times64\ \mathrm{KiB}=62.5\ \mathrm{MiB}.
 \]
 
-Nếu Java nhận/giải mã chậm, Redis có thể phải giữ một số reply trong client output buffers. Tương tự, producer gửi nhanh hơn Redis xử lý có thể tạo input/query buffers và hàng đợi ở client.
+If Java receives/decodes slowly, Redis may have to hold replies in client output buffers. Similarly, a producer sending faster than Redis processes can build up input/query buffers and client-side queues.
 
-Các thành phần liên quan:
+Involved components:
 
-- Redis query/input buffers và output buffers.
-- Netty/TCP send-receive buffers trong Java client.
-- Futures, decoded String/byte[], parsed JSON/DTO trong JVM.
-- Pub/Sub fan-out tới nhiều subscriber đang đọc chậm.
+- Redis query/input buffers and output buffers.
+- Netty/TCP send-receive buffers in the Java client.
+- Futures, decoded Strings/byte[]s, and parsed JSON/DTOs in the JVM.
+- Pub/Sub fan-out to many slow-reading subscribers.
 
-**Không giả định tất cả client buffers được loại khỏi eviction accounting.** Phải xem phạm vi thống kê và giới hạn tương ứng của phiên bản Redis, đồng thời đặt backpressure ở ứng dụng.
+**Do not assume all client buffers are excluded from eviction accounting.** Check the accounting scope and limits of your Redis version, and apply backpressure in the application.
 
-## 12. CLIENT LIST và INFO clients giúp tìm client gây áp lực
+## 12. CLIENT LIST and INFO clients Help Find Pressuring Clients
 
 ~~~redis
 CLIENT LIST
 INFO clients
 ~~~
 
-| Trường phổ biến | Gợi ý chẩn đoán |
+| Common field | Diagnostic hint |
 |---|---|
-| `omem` | Output buffer memory của client |
-| `obl` | Output buffer length theo cách Redis thống kê |
-| `oll` | Số phần tử output buffer list ở phiên bản liên quan |
+| `omem` | Client's output buffer memory |
+| `obl` | Output buffer length as tracked by Redis |
+| `oll` | Number of output buffer list entries in applicable versions |
 | `qbuf` | Query/input buffer memory |
-| `age` | Tuổi của connection |
-| `idle` | Khoảng idle |
-| `cmd` | Lệnh gần đây |
-| `name` | Tên connection nếu được đặt |
+| `age` | Age of the connection |
+| `idle` | Idle duration |
+| `cmd` | Recent command |
+| `name` | Connection name if set |
 
-Một client có `omem` tăng bất thường có thể là subscriber Pub/Sub chậm, pipeline GET trả dữ liệu lớn hoặc kết nối gặp network backpressure. Đừng vội kết luận tăng `maxmemory` sẽ chữa được.
+A client with abnormally growing `omem` could be a slow Pub/Sub subscriber, a GET pipeline returning large payloads, or a connection hitting network backpressure. Do not rush to conclude increasing `maxmemory` will fix it.
 
-Khi lấy `CLIENT LIST` production, hạn chế chia sẻ IP/hostname hoặc metadata nhạy cảm. Một số lệnh quan sát có thể bị ACL/managed service giới hạn.
+When capturing `CLIENT LIST` in production, restrict sharing IPs/hostnames or sensitive metadata. Some introspection commands may be restricted by ACLs/managed services.
 
-## 13. Giới hạn client buffers và client memory
+## 13. Limiting Client Buffers and Client Memory
 
-Redis có cơ chế bảo vệ tài nguyên cho các kết nối:
+Redis provides resource protection mechanisms for connections:
 
 ~~~redis
 CONFIG GET client-output-buffer-limit
 CONFIG GET maxmemory-clients
 ~~~
 
-Tùy version, `client-output-buffer-limit` cho phép cấu hình hard/soft output buffer limits theo loại client. Khi client quá chậm và vượt ngưỡng phù hợp, Redis có thể **đóng kết nối** để giảm áp lực RAM.
+Depending on version, `client-output-buffer-limit` allows configuring hard/soft output buffer limits per client class. When a client is too slow and exceeds the applicable threshold, Redis can **close the connection** to relieve RAM pressure.
 
-Các Redis version hỗ trợ `maxmemory-clients` còn có cơ chế kiểm soát **tổng bộ nhớ dành cho client connections**; nếu vượt giới hạn, Redis có thể thực hiện *client eviction*, tức ngắt các client theo chính sách. Đây không phải loại bỏ các key cache.
+Redis versions supporting `maxmemory-clients` also have a mechanism to control **total memory allocated to client connections**; if exceeded, Redis can perform *client eviction*, disconnecting clients according to policy. This is not cache key eviction.
 
-| Cơ chế | Đối tượng chịu ảnh hưởng | Mục tiêu |
+| Mechanism | Affected target | Goal |
 |---|---|---|
-| `maxmemory` + policy | Key đủ điều kiện hoặc từ chối thao tác gây tăng RAM | Ngân sách eviction của Redis |
-| `client-output-buffer-limit` | Connection có output buffer quá lớn | Bảo vệ RAM khỏi client đọc chậm |
-| `maxmemory-clients` | Client connections | Giới hạn memory client ở version hỗ trợ |
-| Cgroup/host OOM | Tiến trình/container | Bảo vệ bộ nhớ toàn hệ điều hành |
+| `maxmemory` + policy | Eligible keys or rejecting RAM-increasing commands | Redis eviction budget |
+| `client-output-buffer-limit` | Connections with oversized output buffers | Protecting RAM from slow readers |
+| `maxmemory-clients` | Client connections | Capping client memory in supported versions |
+| Cgroup/host OOM | Process/container | Protecting overall OS memory |
 
-**Đừng biến giới hạn output buffer thành backpressure duy nhất**: việc ngắt kết nối hàng loạt có thể làm ứng dụng retry, tăng tải và phát sinh unknown outcome. Ứng dụng phải giới hạn command in-flight và byte trả về ngay từ nguồn.
+**Do not turn output buffer limits into your only backpressure mechanism**: mass disconnections can trigger application retries, raising load and creating unknown outcomes. Applications must bound in-flight commands and returned bytes at the source.
 
-## 14. BGSAVE và BGREWRITEAOF gây copy-on-write (CoW)
+## 14. BGSAVE and BGREWRITEAOF Cause Copy-on-Write (CoW)
 
-Khi Redis fork child để tạo RDB snapshot hoặc AOF rewrite, OS có thể chia sẻ nhiều memory pages giữa parent và child theo CoW. Parent vẫn nhận write; những page nó sửa trong lúc child cần trạng thái cũ có thể bị copy, tăng RAM vật lý.
+When Redis forks a child to produce an RDB snapshot or AOF rewrite, the OS can share memory pages between parent and child via CoW. The parent still accepts writes; pages it modifies while the child needs the old state may be copied, increasing physical RAM.
 
 ~~~mermaid
 flowchart TD
   A["Redis parent: data in RAM"] --> F["fork child"]
   F --> B["RDB snapshot / AOF rewrite"]
-  A --> W["Writes tiếp tục"]
-  W --> C["Copy-on-write: private pages tăng"]
+  A --> W["Writes continue"]
+  W --> C["Copy-on-write: private pages grow"]
   C --> M["RAM/cgroup pressure"]
   B --> D["Disk I/O"]
 ~~~
 
-Đó là lý do giới hạn `maxmemory` **không kiểm soát trực tiếp mức RAM tăng do CoW**. Một hệ có used_memory khá ổn định vẫn có thể chạm cgroup limit khi snapshot/write load tăng.
+That is why `maxmemory` **does not directly control RAM growth caused by CoW**. A system with fairly stable `used_memory` can still hit the cgroup limit when snapshot/write load spikes.
 
-Theo dõi:
+Monitor:
 
 ~~~redis
 INFO persistence
 ~~~
 
-Các phiên bản có thể báo `rdb_last_cow_size`, `aof_last_cow_size` hoặc `current_cow_size`. Không nhất thiết mọi field đều xuất hiện trong môi trường cụ thể.
+Versions may report `rdb_last_cow_size`, `aof_last_cow_size`, or `current_cow_size`. Not all fields necessarily appear in a given environment.
 
-## 15. CoW không phải cứ fork là nhân đôi toàn bộ dataset
+## 15. CoW Does Not Automatically Double the Whole Dataset on Fork
 
-Ví dụ dataset 5 GiB:
-
-~~~text
-BGSAVE bắt đầu.
-Parent gần như chỉ đọc -> CoW có thể nhỏ.
-Parent cập nhật nhiều vùng RAM -> CoW có thể tăng mạnh.
-~~~
-
-CoW phụ thuộc tốc độ ghi, các memory pages bị sửa, allocator, kích thước database, thời gian child hoạt động và cơ chế OS. Không dự toán CoW bằng cách nhân số key được sửa với độ dài value: một update rất nhỏ vẫn có thể làm cả memory page được copy.
-
-Trong một bài kiểm thử capacity, phải đo **peak RAM charge trong BGSAVE/BGREWRITEAOF trên tải write-heavy**, không chỉ đo used_memory khi không có fork.
-
-## 16. Allocator fragmentation khiến RSS khó giảm ngay
-
-Redis thường dùng memory allocator như jemalloc, tùy build và hệ điều hành. Tạo/xóa nhiều objects kích thước khác nhau có thể để lại những vùng memory không trả ngay về OS, mặc dù Redis có thể tái sử dụng.
+Example 5 GiB dataset:
 
 ~~~text
-Tạo 1 triệu key với kích thước thay đổi.
-Xóa một phần key xen kẽ.
-used_memory giảm.
-used_memory_rss giảm ít hoặc giảm chậm.
+BGSAVE starts.
+Parent is mostly read-only -> CoW can be small.
+Parent updates many RAM regions -> CoW can surge sharply.
 ~~~
 
-Kiểm tra:
+CoW depends on write rate, modified memory pages, allocator, database size, child lifetime, and OS mechanisms. Do not estimate CoW by multiplying modified key count by value length: a tiny update can still cause an entire memory page to be copied.
+
+In a capacity test, measure **peak RAM charge during BGSAVE/BGREWRITEAOF under write-heavy load**, not just `used_memory` without a fork.
+
+## 16. Allocator Fragmentation Makes RSS Hard to Drop Immediately
+
+Redis typically uses a memory allocator like jemalloc, depending on build and OS. Creating/deleting many objects of varying sizes can leave memory regions not immediately returned to the OS, even though Redis can reuse them.
+
+~~~text
+Create 1 million keys of varying sizes.
+Delete an interleaved subset of keys.
+used_memory drops.
+used_memory_rss drops little or slowly.
+~~~
+
+Check:
 
 ~~~redis
 INFO memory
 MEMORY STATS
 ~~~
 
-Một số chỉ số có thể gồm `allocator_frag_ratio`, `allocator_rss_ratio`, `mem_fragmentation_ratio` và `rss_overhead_ratio`.
+Metrics may include `allocator_frag_ratio`, `allocator_rss_ratio`, `mem_fragmentation_ratio`, and `rss_overhead_ratio`.
 
-### Không đọc ratio một cách máy móc
+### Do Not Read Ratios Mechanically
 
-Khi dataset rất nhỏ, vài MiB overhead cố định có thể tạo fragmentation ratio cao nhưng không phải vấn đề. Ngược lại, chênh lệch vài GiB giữa RSS và used_memory có thể rất đáng lo dù ratio chưa vượt một ngưỡng cảnh báo chung.
+When a dataset is very small, a few MiB of fixed overhead can produce a high fragmentation ratio that is not a problem. Conversely, a few GiB gap between RSS and `used_memory` can be very concerning even before a generic ratio threshold triggers.
 
-Đánh giá **byte tuyệt đối + xu hướng + memory limit + workload**, không chỉ một tỷ số.
+Evaluate **absolute bytes + trend + memory limit + workload**, not just a single ratio.
 
-## 17. Active defragmentation và MEMORY PURGE
+## 17. Active Defragmentation and MEMORY PURGE
 
-Tùy Redis build/version và allocator, một số hệ hỗ trợ active defragmentation:
+Depending on Redis build/version and allocator, some systems support active defragmentation:
 
 ~~~redis
 CONFIG GET activedefrag
 MEMORY DOCTOR
 ~~~
 
-Với allocator hỗ trợ, `MEMORY PURGE` có thể yêu cầu allocator cố gắng trả memory không dùng về OS:
+With a supported allocator, `MEMORY PURGE` can ask the allocator to try to return unused memory to the OS:
 
 ~~~redis
 MEMORY PURGE
 ~~~
 
-Tuy nhiên:
+However:
 
-- Không có cam kết `MEMORY PURGE` sẽ giảm RSS bằng một con số nhất định.
-- Active defrag tốn CPU và có thể ảnh hưởng latency.
-- Các thao tác này không giải quyết CoW quá cao, client output buffer đang tăng, disk fsync bị kẹt hay dataset thực sự quá lớn.
-- Không bật/tăng cấu hình defrag hoặc chạy tác vụ sửa memory trên production nếu chưa hiểu version, allocator và tải.
+- There is no guarantee `MEMORY PURGE` will reduce RSS by a specific amount.
+- Active defrag consumes CPU and can affect latency.
+- These operations do not fix excessive CoW, growing client output buffers, stalled disk fsync, or a dataset that is genuinely too large.
+- Do not enable/increase defrag settings or run memory-reclamation commands in production without understanding version, allocator, and load.
 
-## 18. Kernel, page cache và các tiến trình khác
+## 18. Kernel, Page Cache, and Other Processes
 
-Ngoài Redis allocator và RSS, một server có thể tiêu thụ RAM vì:
+Beyond the Redis allocator and RSS, a server can consume RAM due to:
 
 - Linux kernel networking buffers.
-- Filesystem page cache khi đọc/ghi AOF/RDB.
+- Filesystem page cache when reading/writing AOF/RDB.
 - OS/kernel overhead, cgroup bookkeeping.
-- Log collector, metrics exporter, sidecar, agent.
-- Những tiến trình khác trên host.
+- Log collectors, metrics exporters, sidecars, agents.
+- Other processes on the host.
 
-Không tự cộng mọi trường RSS/cache thành một tổng như những khoản hoàn toàn độc lập: hạch toán shared pages và reclaimable cache có quy tắc riêng. Nhưng khi sizing, phải theo dõi memory pressure ở **cấp container và host**, không chỉ lệnh `INFO memory`.
+Do not blindly sum all RSS/cache fields as completely independent items: shared pages and reclaimable cache follow separate accounting rules. Yet when sizing, monitor memory pressure at **container and host levels**, not just `INFO memory`.
 
-### Redis eviction không thay thế OOM protection của OS
+### Redis Eviction Does Not Replace OS OOM Protection
 
 ~~~text
 Redis maxmemory/eviction
      |
-     +-- client buffers limits + ứng dụng backpressure
+     +-- client buffer limits + application backpressure
      |
-     +-- headroom cho fragmentation/CoW/page cache
+     +-- headroom for fragmentation/CoW/page cache
      |
-     +-- cgroup/host OOM: hàng rào cuối, không phải cơ chế điều tiết chính
+     +-- cgroup/host OOM: last-resort barrier, not primary throttling
 ~~~
 
-Nếu `maxmemory` sát giới hạn RAM container, Redis có thể bị kết thúc trước khi cơ chế eviction kịp ổn định tình hình.
+If `maxmemory` is right up against the container RAM limit, Redis may be killed before eviction can stabilize the situation.
 
-## 19. Redis Cluster: maxmemory là giới hạn trên từng node
+## 19. Redis Cluster: maxmemory Is a Per-Node Limit
 
-Với Cluster ba primary:
+With a three-primary Cluster:
 
 ~~~text
 Primary A: maxmemory 2 GiB
@@ -424,187 +424,187 @@ Primary B: maxmemory 2 GiB
 Primary C: maxmemory 2 GiB
 ~~~
 
-Không đồng nghĩa cluster có thể lưu an toàn đúng 6 GiB payload, bởi mỗi node có chi phí dữ liệu/overhead riêng, primary có thể lệch số key, hash tags gây hot slot, và mỗi instance có memory limit độc lập.
+This does not mean the cluster can safely store exactly 6 GiB of payload, because each node has its own data/overhead costs, primaries can have uneven key counts, hash tags cause hot slots, and each instance has an independent memory limit.
 
-Một primary hết ngân sách sớm khi hai primary khác dư RAM vẫn có thể evict key của **chính nó** hoặc báo OOM. Redis không tự chuyển ngẫu nhiên một key trong một slot sang primary khác vì RAM A đầy. Muốn thay phân bố load phải **reshard slot hoặc thay key schema** theo quy trình có kiểm soát.
+A primary exhausting its budget early while two other primaries have spare RAM will still evict **its own** keys or report OOM. Redis does not randomly move a key in a slot to another primary because A's RAM is full. To change load distribution, you must **reshard slots or change key schema** via a controlled procedure.
 
-### Replica không phải dung lượng dữ liệu logic bổ sung
+### Replicas Do Not Add Logical Data Capacity
 
-Replica giữ một bản sao cho HA, không tạo một tập slot độc lập có thể cộng vào capacity của primaries. Nhưng khi tính **phần cứng**, RAM cho replicas, replication buffers, persistence và headroom cần tính đầy đủ.
+Replicas hold a copy for HA, not an independent set of slots whose capacity adds to the primaries. Yet when sizing **hardware**, RAM for replicas, replication buffers, persistence, and headroom must be fully accounted for.
 
-## 20. Replica và maxmemory cần xem chính sách riêng
+## 20. Replicas and maxmemory Need Separate Policy Review
 
-Trong các Redis version/config phù hợp:
+In applicable Redis versions/configs:
 
 ~~~conf
 replica-ignore-maxmemory yes
 ~~~
 
-Replica thường không chủ động thực hiện eviction riêng do `maxmemory` khi đang theo primary, để tránh trạng thái replica lệch khỏi primary. Điều đó **không bảo vệ** replica khỏi Linux OOM-kill khi dataset hoặc full sync vượt RAM thật.
+Replicas typically do not perform independent `maxmemory` eviction while following a primary, to avoid replica state diverging from the primary. That **does not protect** a replica from Linux OOM-kill when the dataset or full sync exceeds physical RAM.
 
-Vì vậy:
+Therefore:
 
-- Cấp RAM replica đủ cho dataset tương đương primary, buffers, persistence và sync.
-- Theo dõi `INFO memory` / `INFO replication` trên **từng replica**.
-- Tránh để replica memory limit quá nhỏ chỉ vì không trực tiếp nhận API writes.
-- Kiểm tra hành vi config theo Redis version/managed service; không giả định mọi sản phẩm áp cùng policy.
+- Provision replica RAM sufficient for a dataset equivalent to the primary, plus buffers, persistence, and sync.
+- Monitor `INFO memory` / `INFO replication` on **each replica**.
+- Avoid making replica memory limits too small merely because they do not directly receive API writes.
+- Verify config behavior for your Redis version/managed service; do not assume every product enforces the same policy.
 
-## 21. Khi gần maxmemory, Redis xử lý thao tác ghi thế nào?
+## 21. Near maxmemory, How Does Redis Handle Writes?
 
-Ở mức khái niệm:
+At a conceptual level:
 
 ~~~mermaid
 flowchart TD
-  A["Command có thể tăng bộ nhớ"] --> B{"Mức eviction-accounted gần/vượt maxmemory?"}
-  B -->|"Không"| C["Thực hiện bình thường"]
-  B -->|"Có"| D{"Chính sách cho phép evict key đủ điều kiện?"}
-  D -->|"Có"| E["Chọn và evict candidate"]
-  E --> F{"Thu hồi đủ theo xử lý Redis?"}
-  F -->|"Có"| C
-  F -->|"Không"| G["Một số write có thể bị từ chối/OOM"]
-  D -->|"Không"| G
+  A["Command that may increase memory"] --> B{"Eviction-accounted level near/above maxmemory?"}
+  B -->|"No"| C["Execute normally"]
+  B -->|"Yes"| D{"Does policy allow evicting eligible keys?"}
+  D -->|"Yes"| E["Select and evict candidate"]
+  E --> F{"Reclaimed enough per Redis handling?"}
+  F -->|"Yes"| C
+  F -->|"No"| G["Some writes may be rejected/OOM"]
+  D -->|"No"| G
 ~~~
 
-Đây là mô hình giáo dục: Redis kiểm tra bộ nhớ theo thời điểm/loại lệnh và có nhiều chi tiết nội bộ. Không phải mọi command đều nhất thiết thất bại khi memory cao: nhiều lệnh đọc hay lệnh giúp giảm memory vẫn có thể chạy; lệnh nào bị chặn còn tùy implementation/version và command flags.
+This is an educational model: Redis checks memory by timing/command type with many internal details. Not every command necessarily fails when memory is high: many reads or memory-reducing commands can still run; which commands are blocked depends on implementation/version and command flags.
 
-### maxmemory không phải quota từng tenant
+### maxmemory Is Not a Per-Tenant Quota
 
-Nếu nhiều tenant dùng chung Redis, một tenant ghi dồn có thể khiến key của tenant khác bị evict trong policy `allkeys-*`. `maxmemory` là **ngân sách chung của instance**, không tự tạo quota bảo vệ từng namespace.
+If multiple tenants share Redis, one tenant writing heavily can cause another tenant's keys to be evicted under `allkeys-*` policies. `maxmemory` is **an instance-wide shared budget**, not an automatic protective quota per namespace.
 
-## 22. Các chính sách maxmemory-policy phổ biến
+## 22. Common maxmemory-policy Options
 
-| Policy | Nhóm key ứng viên | Cách chọn gần đúng |
+| Policy | Candidate key group | Approximate selection method |
 |---|---|---|
-| `noeviction` | Không chủ động evict để nhường RAM | Từ chối một số thao tác cần cấp thêm memory |
-| `allkeys-lru` | Mọi key đủ điều kiện | Ưu tiên gần đúng key ít được dùng gần đây |
-| `allkeys-lfu` | Mọi key đủ điều kiện | Ưu tiên gần đúng key ít được truy cập thường xuyên |
-| `allkeys-random` | Mọi key | Chọn ngẫu nhiên |
-| `volatile-lru` | Key có TTL | LRU gần đúng trong nhóm có TTL |
-| `volatile-lfu` | Key có TTL | LFU gần đúng trong nhóm có TTL |
-| `volatile-random` | Key có TTL | Chọn ngẫu nhiên trong nhóm có TTL |
-| `volatile-ttl` | Key có TTL | Ưu tiên key có thời gian hết hạn gần |
+| `noeviction` | Does not proactively evict to free RAM | Rejects certain operations needing additional memory |
+| `allkeys-lru` | Any eligible key | Roughly prioritizes least recently used keys |
+| `allkeys-lfu` | Any eligible key | Roughly prioritizes least frequently accessed keys |
+| `allkeys-random` | All keys | Selects randomly |
+| `volatile-lru` | Keys with TTL | Approximate LRU among keys with TTL |
+| `volatile-lfu` | Keys with TTL | Approximate LFU among keys with TTL |
+| `volatile-random` | Keys with TTL | Random selection among keys with TTL |
+| `volatile-ttl` | Keys with TTL | Prioritizes keys with shorter remaining expiration time |
 
-Danh sách phản ánh những chính sách Redis phổ biến; kiểm tra `CONFIG GET maxmemory-policy` và tài liệu version đang sử dụng vì Redis có thể mở rộng khả năng theo phiên bản.
+This list reflects common Redis policies; check `CONFIG GET maxmemory-policy` and docs for your version, as Redis can expand capabilities across releases.
 
-**Eviction không phải expiration.** `EXPIRE` quyết định một key không còn hợp lệ theo deadline; eviction loại key vì memory pressure dù TTL chưa hết.
+**Eviction is not expiration.** `EXPIRE` determines when a key becomes invalid by deadline; eviction removes keys due to memory pressure even if TTL has not expired.
 
-## 23. noeviction: phù hợp khi không được phép âm thầm mất key?
+## 23. noeviction: Suitable When Silent Key Loss Is Unacceptable?
 
 ~~~conf
 maxmemory 512mb
 maxmemory-policy noeviction
 ~~~
 
-Khi không còn ngân sách theo memory accounting, Redis không chọn key để evict nhằm giảm RAM cho lệnh ghi mới; những lệnh bị đánh dấu có thể cần thêm memory có thể trả lỗi kiểu:
+When out of budget per memory accounting, Redis does not select keys to evict to make room for new writes; commands flagged as potentially needing extra memory may return an error like:
 
 ~~~text
 OOM command not allowed when used memory > 'maxmemory'.
 ~~~
 
-Lỗi thực tế tùy phiên bản và command.
+Actual error text depends on version and command.
 
-### Ưu điểm
+### Advantages
 
-- Không âm thầm loại các key còn hợp lệ để nhường RAM cho key khác.
-- Hữu ích cho một số trạng thái cần kiểm soát sự từ chối ghi thay vì mất dữ liệu bất ngờ.
+- Does not silently remove still-valid keys to make RAM for other keys.
+- Useful for states needing controlled write rejection rather than unexpected data loss.
 
-### Giới hạn
+### Limitations
 
-- Không bảo đảm Redis không bị OOM bởi OS vì RSS/CoW/buffers vẫn có thể tăng.
-- Không có nghĩa mọi lệnh bị từ chối; read và một số thao tác khác còn có thể chạy.
-- Không thay thế persistence, replication hoặc business transaction.
-- Khi ứng dụng retry lỗi OOM vô hạn, hệ thống có thể bị request storm.
+- Does not guarantee Redis will not be OOM-killed by the OS, since RSS/CoW/buffers can still grow.
+- Does not mean every command is rejected; reads and certain other operations may still run.
+- Does not replace persistence, replication, or business transactions.
+- When applications retry OOM errors infinitely, the system can suffer a request storm.
 
-Thiết kế tốt phải báo lỗi đúng loại và dùng backpressure/circuit breaker, không coi `noeviction` là bảo hiểm tuyệt đối cho nguồn dữ liệu quan trọng.
+Good design reports the right error type and uses backpressure/circuit breakers, never treating `noeviction` as absolute insurance for critical data sources.
 
-## 24. allkeys và volatile: khác nhau ở tập ứng viên
+## 24. allkeys and volatile: Differing in Candidate Sets
 
 ~~~conf
 maxmemory-policy allkeys-lru
 ~~~
 
-Với nhóm `allkeys-*`, Redis có thể chọn từ **mọi key** trong phạm vi chính sách. Nếu vừa lưu cache có thể tái tạo vừa lưu state nghiệp vụ không nên mất, key state cũng có nguy cơ bị loại.
+With the `allkeys-*` group, Redis can pick from **all keys** within policy scope. If mixing rebuildable cache with business state that must not be lost, state keys are also at risk of eviction.
 
 ~~~conf
 maxmemory-policy volatile-lru
 ~~~
 
-Với nhóm `volatile-*`, chỉ những key **có TTL** mới là ứng viên. Key không có TTL có thể không bị chọn bởi policy này, nhưng:
+With the `volatile-*` group, only keys **with a TTL** are candidates. Keys without a TTL may not be chosen by this policy, yet:
 
-- Nếu không có key có TTL đủ điều kiện, Redis có thể không evict được và trả OOM cho một số thao tác ghi.
-- Key có TTL 24 giờ vẫn có thể bị evict **trước 24 giờ** khi memory pressure.
-- Việc không có TTL không biến key thành durable trước process/OS crash.
+- If there are no eligible keys with TTL, Redis may fail to evict and return OOM for certain writes.
+- A key with a 24-hour TTL can still be evicted **before 24 hours** under memory pressure.
+- Having no TTL does not make a key durable against process/OS crashes.
 
-### Đánh đổi thiết kế
+### Design Trade-Off
 
-Redis trộn cache và state quan trọng thường khó chọn eviction policy đúng cho cả hai. Có thể tách Redis instance/cluster theo loại dữ liệu và SLA thay vì đặt chung rồi dựa vào prefix key để “bảo vệ”.
+A Redis instance mixing cache and critical state often struggles to find an eviction policy right for both. Consider separating Redis instances/clusters by data class and SLA instead of co-locating them and relying on key prefixes for "protection".
 
-## 25. LRU và LFU trong Redis là ước lượng, không phải thuật toán toàn cục tuyệt đối
+## 25. LRU and LFU in Redis Are Approximations, Not Exact Global Algorithms
 
-Redis sử dụng những cơ chế gần đúng/sampling để chọn candidate cho LRU/LFU, thay vì nhất thiết sắp xếp mọi key theo một danh sách chính xác toàn cluster.
+Redis uses approximation/sampling mechanisms to select LRU/LFU candidates, rather than maintaining every key sorted in an exact cluster-wide list.
 
 ~~~conf
 maxmemory-policy allkeys-lru
 maxmemory-samples 5
 ~~~
 
-Tăng `maxmemory-samples` có thể cải thiện chất lượng lựa chọn trong một số workload nhưng cũng làm tăng công việc CPU khi eviction. Tham số và thuật toán có thể khác theo phiên bản Redis.
+Increasing `maxmemory-samples` can improve selection quality in some workloads, but also increases CPU work during eviction. Parameters and algorithms can vary by Redis version.
 
-### LRU so với LFU
+### LRU vs. LFU
 
-- **LRU (Least Recently Used)** ưu tiên key ít truy cập gần đây; hợp cache có locality theo thời gian.
-- **LFU (Least Frequently Used)** ưu tiên key có tần suất truy cập thấp theo thống kê/decay nội bộ; phù hợp khi có hot keys bền vững.
-- **Random** có overhead lựa chọn đơn giản nhưng không tận dụng thông tin truy cập.
-- **volatile-ttl** chú trọng thời gian hết hạn của nhóm có TTL, không phải giá trị business.
+- **LRU (Least Recently Used)** prioritizes keys accessed least recently; fits caches with temporal locality.
+- **LFU (Least Frequently Used)** prioritizes keys with low access frequency via internal stats/decay; fits workloads with stable hot sets.
+- **Random** has simple selection overhead but does not exploit access information.
+- **volatile-ttl** focuses on remaining expiration time among keys with TTL, not business value.
 
-LFU không bảo đảm đếm chính xác mọi lượt truy cập cho mỗi key; Redis dùng đại diện tần suất và decay để giữ overhead thấp.
+LFU does not guarantee exact access counts for every key; Redis uses frequency approximations and decay to keep overhead low.
 
-## 26. Expiration và eviction phát sự kiện khác nhau
+## 26. Expiration and Eviction Emit Different Events
 
-Redis có thể loại một key vì:
+Redis can remove a key because of:
 
-1. **Expiration:** key đã quá deadline `EXPIRE`/`PEXPIRE`/`SET EX`.
-2. **Eviction:** Redis cần giải phóng memory theo `maxmemory-policy`.
-3. **Application deletion:** `DEL`/`UNLINK` hoặc thao tác khác.
+1. **Expiration:** key passed its `EXPIRE`/`PEXPIRE`/`SET EX` deadline.
+2. **Eviction:** Redis needs to free memory per `maxmemory-policy`.
+3. **Application deletion:** `DEL`/`UNLINK` or another operation.
 
-Nếu bật keyspace notifications phù hợp, các nguyên nhân có event riêng:
-
-~~~text
-expired -> Redis xóa key do TTL
-evicted -> Redis thu hồi key do memory pressure
-del     -> thao tác xóa key tương ứng
-~~~
-
-Một cache có TTL 10 phút **không hứa** key tồn tại đủ 10 phút: với eviction policy, key có thể bị loại chỉ sau 2 giây do áp lực RAM. Vì vậy code cache-aside luôn phải xử lý **cache miss**, không được coi TTL là cam kết dữ liệu sẽ có mặt.
-
-## 27. Eviction tạo thêm tải: không chỉ giải phóng RAM
-
-Khi Redis chọn một key để evict, nó phải xử lý việc loại bỏ dữ liệu. Với workload có persistence/replication, thay đổi keyspace liên quan có thể khiến Redis phát sinh công việc bổ sung. Redis còn có thể phát `evicted` notification nếu keyspace notifications được bật tương ứng.
-
-Những hệ quả có thể thấy:
-
-- Chỉ số `evicted_keys` tăng.
-- Cache hit ratio giảm; database nguồn nhận thêm cache miss.
-- CPU tăng vì cấp phát/xóa và chọn key.
-- Network/AOF/replication chịu thêm thay đổi.
-- Nếu cache miss tạo lại dữ liệu nhanh, **cache churn** khiến nhiều key được thêm rồi lại evict.
-
-### Vòng lặp cache churn
+If appropriate keyspace notifications are enabled, each cause has its own event:
 
 ~~~text
-Tải ứng dụng tăng
-    -> Redis gần maxmemory
-    -> Evict hot/warm keys
-    -> Cache misses tăng
-    -> Client đọc database và SET cache trở lại
-    -> Memory pressure tiếp tục
+expired -> Redis deleted key due to TTL
+evicted -> Redis evicted key due to memory pressure
+del     -> corresponding key deletion operation
 ~~~
 
-Giải pháp không nhất thiết là thay `allkeys-lru` bằng `allkeys-lfu` ngay lập tức. Trước hết cần đo hit rate, working set, payload size, TTL, hot keys và tổng memory headroom.
+A cache with a 10-minute TTL **does not promise** keys survive a full 10 minutes: under an eviction policy, a key can be evicted after just 2 seconds due to RAM pressure. Therefore, cache-aside code must always handle **cache misses**, never treating TTL as a guarantee of presence.
 
-## 28. MEMORY USAGE: chi phí một key không bằng độ dài value
+## 27. Eviction Creates Extra Load: Not Just Freeing RAM
 
-Trên lab:
+When Redis selects a key to evict, it must process data removal. In workloads with persistence/replication, resulting keyspace changes can generate additional work for Redis. Redis may also emit `evicted` notifications if keyspace notifications are enabled accordingly.
+
+Observable consequences:
+
+- `evicted_keys` counter increases.
+- Cache hit ratio drops; source database receives more cache misses.
+- CPU increases due to allocation/deletion and key selection.
+- Network/AOF/replication absorb additional mutations.
+- If cache misses rapidly repopulate data, **cache churn** causes many keys to be added and promptly evicted again.
+
+### The Cache Churn Loop
+
+~~~text
+Application load increases
+    -> Redis nears maxmemory
+    -> Hot/warm keys evicted
+    -> Cache misses rise
+    -> Clients query database and SET cache back
+    -> Memory pressure continues
+~~~
+
+The fix is not necessarily switching `allkeys-lru` to `allkeys-lfu` right away. First measure hit rate, working set, payload size, TTL, hot keys, and total memory headroom.
+
+## 28. MEMORY USAGE: One Key's Cost Does Not Equal Value Length
+
+In a lab:
 
 ~~~redis
 SET lab:mem:small abc
@@ -612,9 +612,9 @@ MEMORY USAGE lab:mem:small
 STRLEN lab:mem:small
 ~~~
 
-`STRLEN` phản ánh độ dài String value theo byte; `MEMORY USAGE` ước tính số byte RAM của **key và value/cấu trúc dữ liệu liên quan** theo hạch toán Redis. Kết quả thường khác vì metadata, encoding, allocator và bố trí object.
+`STRLEN` reflects String value length in bytes; `MEMORY USAGE` estimates RAM bytes of **the key and its value/associated data structure** per Redis accounting. Results usually differ due to metadata, encoding, allocator, and object layout.
 
-Với cấu trúc lớn:
+For larger structures:
 
 ~~~redis
 HSET lab:mem:hash name An city Hue
@@ -622,75 +622,75 @@ MEMORY USAGE lab:mem:hash
 OBJECT ENCODING lab:mem:hash
 ~~~
 
-Lệnh `MEMORY USAGE` có tham số `SAMPLES` hữu ích với nested structures:
+`MEMORY USAGE` has a `SAMPLES` parameter useful for nested structures:
 
 ~~~redis
 MEMORY USAGE lab:mem:hash SAMPLES 0
 ~~~
 
-Ở những kiểu cấu trúc được hỗ trợ, `SAMPLES 0` yêu cầu lấy mẫu đầy đủ thay vì giới hạn mẫu; chi phí chạy có thể cao với key lớn. **Không** dùng `MEMORY USAGE ... SAMPLES 0` cho mọi request online trên hệ production tải nặng.
+On supported structural types, `SAMPLES 0` requests full sampling rather than a bounded sample; execution cost can be high for large keys. Do **not** run `MEMORY USAGE ... SAMPLES 0` on every online request in heavy production systems.
 
-### Bộ nhớ của một key có thể thay đổi phi tuyến
+### Key Memory Can Change Non-Linearly
 
-Một Hash có thể thay đổi internal encoding khi vượt ngưỡng kích thước/độ dài field; một Set/Sorted Set cũng có encoding và overhead khác nhau theo quy mô. Do đó đừng tính capacity bằng cách lấy đúng số byte mẫu của một key nhỏ rồi nhân lên vô hạn.
+A Hash can switch internal encoding when exceeding size/field-length thresholds; a Set/Sorted Set also has varying encodings and overhead by scale. Hence do not calculate capacity by taking the exact byte size of one small sample key and multiplying endlessly.
 
-## 29. MEMORY STATS, MEMORY DOCTOR và chỉ số phụ trợ
+## 29. MEMORY STATS, MEMORY DOCTOR, and Auxiliary Metrics
 
-Ngoài `INFO memory`, Redis có:
+Besides `INFO memory`, Redis provides:
 
 ~~~redis
 MEMORY STATS
 MEMORY DOCTOR
 ~~~
 
-`MEMORY STATS` cung cấp nhiều chỉ số phân rã hơn, có thể liên quan:
+`MEMORY STATS` provides finer breakdowns, which may relate to:
 
-- Memory overhead theo cấu trúc dữ liệu nội bộ.
-- Memory của clients.
-- Memory của replication hoặc AOF buffers.
-- Dataset bytes, fragmentation và allocator.
-- Overhead dành cho keyspace metadata.
+- Memory overhead by internal data structure.
+- Client memory.
+- Replication or AOF buffer memory.
+- Dataset bytes, fragmentation, and allocator.
+- Overhead for keyspace metadata.
 
-`MEMORY DOCTOR` cung cấp nhận xét chẩn đoán dựa trên các heuristic; nó **không phải một công cụ chứng minh memory leak hoặc tự sửa cấu hình**.
+`MEMORY DOCTOR` offers heuristic-based diagnostic commentary; it is **not a tool proving memory leaks or auto-fixing configuration**.
 
-### Cách đọc có kiểm chứng
+### Verifiable Reading Method
 
-1. Ghi Redis version và allocator.
-2. Lấy snapshot metrics ở trạng thái ổn định.
-3. Lấy lại khi memory tăng hoặc xuất hiện OOM.
-4. So sánh sự thay đổi theo cùng workload/time window.
-5. Đối chiếu với RSS/cgroup, client buffers, CoW và replication lag.
+1. Record Redis version and allocator.
+2. Take metric snapshots in steady state.
+3. Capture again when memory grows or OOM occurs.
+4. Compare changes over the same workload/time window.
+5. Cross-check against RSS/cgroup, client buffers, CoW, and replication lag.
 
-Không cộng mọi trường `MEMORY STATS` theo giả định chúng không trùng lặp; một số chỉ số là tổng hoặc subset.
+Do not sum every `MEMORY STATS` field assuming they are non-overlapping; some metrics are totals or subsets.
 
-## 30. Ví dụ ngân sách RAM theo lớp cho một instance Redis
+## 30. Example Layered RAM Budget for a Redis Instance
 
-Giả sử một Redis primary có container limit **8 GiB**. Đội vận hành đo trên workload gần production:
+Suppose a Redis primary has an **8 GiB** container limit. Operations measured on a production-like workload:
 
-| Khoản cần dự trù | Giá trị giả định |
+| Item to budget | Hypothetical value |
 |---|---:|
-| `maxmemory` dự kiến | 5,0 GiB |
-| Đỉnh buffers ngoài eviction accounting | 0,5 GiB |
-| RSS overhead/fragmentation so với allocator | 0,7 GiB |
-| Headroom cho fork/CoW trong BGSAVE | 1,0 GiB |
-| Dự phòng khác ở container/host | 0,5 GiB |
-| Tổng ngân sách sơ bộ | **7,7 GiB** |
+| Planned `maxmemory` | 5.0 GiB |
+| Peak buffers outside eviction accounting | 0.5 GiB |
+| RSS overhead/fragmentation over allocator | 0.7 GiB |
+| Headroom for fork/CoW during BGSAVE | 1.0 GiB |
+| Other container/host reserve | 0.5 GiB |
+| Preliminary total budget | **7.7 GiB** |
 
-Phần trống:
+Margin:
 
 \[
 8.0-7.7=0.3\text{ GiB}.
 \]
 
-Đây là **bài toán capacity giả lập**, không phải cấu hình mặc định hoặc kết quả đo ở một Redis thật. Một số số đo có thể chồng lấn theo thời điểm và cách accounting. Mục tiêu là tách các rủi ro thành **ngân sách có thể kiểm tra** thay vì đặt `maxmemory 7.9gb` chỉ vì container có 8 GiB.
+This is a **simulated capacity exercise**, not a default configuration or measurements from a real Redis instance. Some measurements can overlap across time and accounting methods. The goal is to separate risks into **an inspectable budget** rather than setting `maxmemory 7.9gb` just because the container has 8 GiB.
 
-### Điều gì nếu workload thay đổi?
+### What If Workload Changes?
 
-Nếu write throughput tăng gấp ba, CoW và replication buffer peaks có thể thay đổi nhiều hơn tỷ lệ tăng số key. Nếu client triển khai pipeline GET lớn, output buffers cũng có thể tăng đột ngột. Vì vậy sizing cần lấy **peak và stress test**, không chỉ số đo lúc không có traffic.
+If write throughput triples, CoW and replication buffer peaks can change disproportionately to key count growth. If clients deploy large `GET` pipelines, output buffers can also spike suddenly. Therefore sizing must use **peaks and stress tests**, not just idle measurements.
 
-## 31. Ví dụ: used_memory dưới maxmemory nhưng RSS vượt giới hạn
+## 31. Example: used_memory Below maxmemory Yet RSS Exceeds Limit
 
-Giả sử trên một instance:
+Suppose on an instance:
 
 ~~~text
 maxmemory                 = 4,000 MiB
@@ -700,62 +700,62 @@ used_memory_rss           = 4,700 MiB
 container limit           = 4,500 MiB
 ~~~
 
-Mức memory eviction theo công thức gần đúng:
+Eviction memory per the approximate formula:
 
 \[
 3600-300=3300\text{ MiB}<4000\text{ MiB}.
 \]
 
-**Redis có thể chưa thấy cần evict**, nhưng RSS đã lớn hơn giới hạn container giả định. Lý do có thể gồm fragmentation, bộ nhớ vùng khác hoặc hệ thống đã trải qua áp lực memory; đây là ví dụ để giải thích cách các thước đo khác nhau.
+**Redis may not yet see a need to evict**, while RSS is already above the hypothetical container limit. Reasons may include fragmentation, other memory regions, or prior memory pressure; this example illustrates how different metrics behave.
 
-### Hướng điều tra
+### Investigation Path
 
-1. Đọc `INFO memory` và `MEMORY STATS` để phân tách allocator/data/buffers.
-2. Kiểm tra `CLIENT LIST` xem output buffers có tăng không.
-3. Kiểm tra `INFO persistence` có BGSAVE/AOF rewrite và CoW peak không.
-4. Kiểm tra `INFO replication` xem replica link lag và backlog.
-5. Quan sát cgroup memory charge và OOM events.
-6. Đánh giá có nên giảm `maxmemory`, điều chỉnh buffers, tối ưu workload hay tăng RAM.
+1. Read `INFO memory` and `MEMORY STATS` to separate allocator/data/buffers.
+2. Check `CLIENT LIST` to see if output buffers are growing.
+3. Check `INFO persistence` for BGSAVE/AOF rewrite and CoW peaks.
+4. Check `INFO replication` for replica link lag and backlog.
+5. Inspect cgroup memory charge and OOM events.
+6. Assess whether to lower `maxmemory`, tune buffers, optimize workload, or add RAM.
 
-**Không đổi `maxmemory` liên tục để ép RSS giảm ngay**; điều đó có thể gây eviction storm mà không giải quyết fragmentation hoặc buffer chậm.
+**Do not repeatedly lower `maxmemory` to force RSS down immediately**; doing so can trigger an eviction storm without resolving fragmentation or slow buffers.
 
-## 32. Ví dụ: vượt maxmemory nhưng không có key để evict
+## 32. Example: Exceeding maxmemory with No Keys to Evict
 
-Giả sử:
+Suppose:
 
 ~~~conf
 maxmemory 256mb
 maxmemory-policy volatile-lru
 ~~~
 
-Ứng dụng chỉ lưu key không có TTL:
+The application only stores keys without TTL:
 
 ~~~redis
 SET lab:mem:persistent:1 data
 SET lab:mem:persistent:2 data
 ~~~
 
-Khi memory vượt ngưỡng, `volatile-lru` chỉ xét key **có TTL**, vì vậy không có ứng viên hợp lệ nếu mọi key đều không expire. Redis có thể từ chối những lệnh ghi được đánh dấu cần thêm RAM.
+When memory exceeds the threshold, `volatile-lru` only considers keys **with a TTL**, so there are no valid candidates if none of the keys expire. Redis may reject write commands flagged as requiring additional RAM.
 
-### Giải pháp đúng phụ thuộc business
+### Right Solution Depends on Business Needs
 
-- Cache vốn có thể bị thu hồi: thêm TTL nhất quán hoặc chọn chính sách `allkeys-*` nếu mọi key đều có thể mất.
-- Dữ liệu không được evict: tách instance, dùng `noeviction` với capacity/alerts, persistence/replication và nguồn có thẩm quyền.
-- Dataset đã quá lớn: tăng RAM, giảm dữ liệu hoặc sửa data model.
+- Inherently evictable cache: add consistent TTLs or choose an `allkeys-*` policy if any key can be lost.
+- Non-evictable data: separate instances, use `noeviction` with capacity/alerts, persistence/replication, and an authoritative source.
+- Dataset genuinely too large: add RAM, reduce data, or fix the data model.
 
-**Không** đặt TTL giả cho dữ liệu cần bền chỉ để làm Redis có ứng viên eviction.
+Do **not** put fake TTLs on data that needs durability just to give Redis eviction candidates.
 
-## 33. Ví dụ: maxmemory của Redis Cluster và hot slot
+## 33. Example: Redis Cluster maxmemory and Hot Slots
 
-Giả sử ba primary, mỗi primary 2 GiB:
+Suppose three primaries, 2 GiB each:
 
 ~~~text
-Primary A: used_memory 1.95 GiB -> gần maxmemory
+Primary A: used_memory 1.95 GiB -> near maxmemory
 Primary B: used_memory 0.60 GiB
 Primary C: used_memory 0.55 GiB
 ~~~
 
-Nếu ứng dụng dùng hash tag:
+If the application uses a hash tag:
 
 ~~~text
 session:{all}:user1
@@ -763,35 +763,35 @@ session:{all}:user2
 session:{all}:user3
 ~~~
 
-thì tất cả key cùng tag có thể dồn vào một slot và một primary. Thêm replica không làm những write của slot được chia ra các primary khác.
+then all keys sharing that tag can pile into one slot and one primary. Adding replicas does not distribute that slot's writes across other primaries.
 
-### Lối ra
+### Way Out
 
-- Đổi key naming/hashing theo entity thay vì tag chung nếu không cần atomic multi-key.
-- Reshard các slot khi phân phối key đủ rộng.
-- Phân tách dữ liệu quá lớn, hot keys, hoặc cache theo mô hình sharding application phù hợp.
-- Đo memory/CPU/ops theo **primary**, không chỉ tổng Cluster.
+- Change key naming/hashing per entity instead of a global tag if multi-key atomicity is not required.
+- Reshard slots when key distribution is broad enough.
+- Split oversized data, hot keys, or caches according to an appropriate application sharding model.
+- Measure memory/CPU/ops **per primary**, not just Cluster totals.
 
-Một hoạt động “rebalance 16.384 slot đều số lượng” không bảo đảm RAM cân bằng nếu key sizes và hot slots không đồng nhất.
+An operation to "rebalance 16,384 slots evenly by count" does not guarantee balanced RAM if key sizes and hot slots are uneven.
 
-## 34. Redis maxmemory và TTL: mỗi cơ chế trả lời một câu hỏi
+## 34. Redis maxmemory and TTL: Each Mechanism Answers One Question
 
-| Cơ chế | Câu hỏi | Có bảo đảm key tồn tại hết TTL? |
+| Mechanism | Question | Guarantees key survives full TTL? |
 |---|---|---|
-| `EXPIRE key 600` | Key sẽ trở nên không hợp lệ khi qua deadline nào? | Không, vì có thể DEL/evict trước |
-| `maxmemory` | Khi gần ngưỡng, Redis xử lý memory pressure thế nào? | Không |
-| `maxmemory-policy allkeys-lru` | Key nào có thể được chọn để evict? | Không |
-| `PERSIST key` | Gỡ TTL khỏi key | Không chống eviction allkeys hoặc crash |
-| RDB/AOF | Redis có thể phục hồi data nào sau restart? | Không ngăn cache miss/eviction trên runtime |
-| Replication | Replica có thể đồng bộ từ primary không? | Không bảo đảm mọi write cuối trong failover |
+| `EXPIRE key 600` | After what deadline does a key become invalid? | No, because it can be DEL'd/evicted earlier |
+| `maxmemory` | Near the threshold, how does Redis handle memory pressure? | No |
+| `maxmemory-policy allkeys-lru` | Which keys may be selected to evict? | No |
+| `PERSIST key` | Removes TTL from a key | Does not protect against allkeys eviction or crashes |
+| RDB/AOF | What data can Redis recover after restart? | Does not prevent runtime cache misses/eviction |
+| Replication | Can replicas sync from primary? | Does not guarantee every latest write on failover |
 
-Một key có TTL dài vẫn có thể bị loại sớm nếu evict theo memory policy. Một key không TTL vẫn có thể bị loại trong policy `allkeys-*`. Và một key không bị evict cũng có thể mất sau crash nếu persistence không phù hợp.
+A key with a long TTL can still be removed early if evicted by memory policy. A key without a TTL can still be removed under `allkeys-*` policies. And a non-evicted key can still be lost after a crash without proper persistence.
 
-## 35. Chọn maxmemory-policy theo workload và SLA
+## 35. Choosing maxmemory-policy by Workload and SLA
 
-### Cache-aside chỉ chứa dữ liệu tái tạo được
+### Cache-Aside Holding Only Rebuildable Data
 
-`allkeys-lru` hoặc `allkeys-lfu` thường là lựa chọn cần benchmark. Khi cache miss, ứng dụng đọc nguồn và nạp lại:
+`allkeys-lru` or `allkeys-lfu` are typically candidates to benchmark. On cache miss, the application reads the source and refills:
 
 ~~~text
 GET cache:key
@@ -800,44 +800,44 @@ GET cache:key
   -> SET cache:key EX ...
 ~~~
 
-Cần chống cache stampede, giới hạn bytes mỗi value và đo hit rate.
+Need cache stampede protection, per-value byte limits, and hit rate measurement.
 
-### Session, rate limiter, idempotency markers
+### Sessions, Rate Limiters, Idempotency Markers
 
-Đây là dữ liệu trạng thái dù nằm trong Redis; mất key sớm có thể ảnh hưởng bảo mật, quota hoặc xử lý trùng. **Không tự giả định evict là vô hại**. Có thể dùng Redis riêng, policy, TTL và business fallback phù hợp.
+These are state data despite living in Redis; early key loss can affect security, quotas, or duplicate handling. **Do not assume eviction is harmless**. Use separate Redis instances, policies, TTLs, and suitable business fallbacks.
 
-### Queue, Streams hoặc state không được tự ý biến mất
+### Queues, Streams, or State That Must Not Disappear Arbitrarily
 
-Evict key Streams/List/Sorted Set khi memory pressure có thể phá vỡ semantics của hàng đợi, nhất là khi app không có source-of-truth khác. Cân nhắc `noeviction`, giới hạn producer, persistence/durability và lưu trạng thái quan trọng ở hệ thống có transaction thích hợp.
+Evicting Stream/List/Sorted Set keys under memory pressure can break queue semantics, especially when the app has no other source of truth. Consider `noeviction`, producer limits, persistence/durability, and storing critical state in an appropriately transactional system.
 
-Không giải quyết tất cả vấn đề với một policy duy nhất trên Redis hỗn hợp nhiều workload khác SLA.
+Do not solve everything with a single policy on a mixed Redis serving multiple workloads with different SLAs.
 
-## 36. Quan sát memory pressure trên ứng dụng Java
+## 36. Observing Memory Pressure in Java Applications
 
-Một Java service có thể khiến Redis mất ổn định bằng:
+A Java service can destabilize Redis by:
 
-- Pipeline `GET` khối lượng lớn nhưng không tiêu thụ response kịp.
-- Gửi `SET` payload lớn hoặc JSON rất lớn.
-- Tạo key tạm không TTL, khiến dataset tăng liên tục.
-- Retry `SET`/`INCR` khi Redis trả OOM, tạo request storm.
-- Dùng Pub/Sub với subscriber chậm và queue không giới hạn.
-- Mỗi HTTP request tạo Redis connection mới rồi không đóng.
-- Chạy script tạo nhiều objects hoặc trả response khổng lồ.
+- Pipelining massive `GET` volumes without consuming responses promptly.
+- Sending huge `SET` payloads or oversized JSON.
+- Creating temporary keys without TTLs, causing unbounded dataset growth.
+- Retrying `SET`/`INCR` when Redis returns OOM, creating a request storm.
+- Using Pub/Sub with slow subscribers and unbounded queues.
+- Opening a new Redis connection per HTTP request and never closing it.
+- Running scripts that create many objects or return giant responses.
 
-### Giới hạn ở nguồn
+### Limit at the Source
 
-1. Hạn mức key/value size theo schema.
-2. Giới hạn số lệnh, request/reply bytes và in-flight batches.
-3. Dùng bounded queues và backpressure.
-4. Giới hạn connections, timeouts và retry.
-5. Đặt TTL có chủ đích cho cache; không gắn TTL tùy ý vào state quan trọng.
-6. Tạo metrics về bytes/request, pending futures, cache hit/miss, OOM replies.
+1. Enforce key/value size quotas per schema.
+2. Bound command counts, request/reply bytes, and in-flight batches.
+3. Use bounded queues and backpressure.
+4. Limit connections, timeouts, and retries.
+5. Set intentional TTLs for caches; do not attach arbitrary TTLs to critical state.
+6. Emit metrics for bytes/request, pending futures, cache hits/misses, and OOM replies.
 
-Một Redis được cấp nhiều RAM vẫn có thể bị tạo áp lực không kiểm soát nếu ứng dụng phát sinh dữ liệu nhanh hơn khả năng phục vụ.
+Even a Redis provisioned with plenty of RAM can face uncontrolled pressure if the application generates data faster than it can be served.
 
-## 37. Java Lettuce: đọc INFO memory để phân tích
+## 37. Java Lettuce: Reading INFO memory for Analysis
 
-Ví dụ Java 17+ dùng Lettuce trên Redis lab cục bộ:
+Java 17+ example using Lettuce on a local lab Redis:
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -886,15 +886,15 @@ public final class RedisMemoryInfoDemo {
 }
 ~~~
 
-Đây là ví dụ phân tích văn bản `INFO` để học cách đọc metrics. Trong production có thể dùng Redis exporter/telemetry library, xác nhận version và tránh parse text không cần thiết trên hot path. Không ghi các trường có thông tin nhạy cảm vào log công khai.
+This is an `INFO` text-parsing example for learning how to read metrics. In production, use a Redis exporter/telemetry library, verify versions, and avoid unnecessary text parsing on the hot path. Do not log fields with sensitive info into public logs.
 
-### Cách phân tích được khuyến nghị
+### Recommended Analysis Approach
 
-Lưu ba khoảng thời gian: **normal**, **peak traffic**, **during BGSAVE/rewrite**. So sánh `mem_not_counted_for_evict`, RSS/used_memory và cgroup charge ở cùng thời điểm. Không dùng một snapshot INFO duy nhất để kết luận nguyên nhân OOM.
+Capture three periods: **normal**, **peak traffic**, and **during BGSAVE/rewrite**. Compare `mem_not_counted_for_evict`, RSS/`used_memory`, and cgroup charge at the same timestamps. Do not rely on a single `INFO` snapshot to conclude the cause of OOM.
 
-## 38. Java Lettuce: cache-aside có TTL và size guard
+## 38. Java Lettuce: Cache-Aside with TTL and Size Guard
 
-Ví dụ nghiệp vụ dữ liệu cache nhỏ:
+Small cache business data example:
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -921,7 +921,7 @@ public final class BoundedCacheWriteDemo {
                 throw new IllegalArgumentException("Value too large");
             }
 
-            // Chỉ là cache tái tạo được; EX kiểm soát TTL.
+            // Rebuildable cache only; EX controls TTL.
             String reply = redis.set(
                 key, json, SetArgs.Builder.ex(TTL_SECONDS)
             );
@@ -936,22 +936,22 @@ public final class BoundedCacheWriteDemo {
 }
 ~~~
 
-### Những giới hạn của ví dụ
+### Limitations of the Example
 
-- Giới hạn byte được kiểm tra ở **tầng ghi này**, cần bảo đảm mọi writer dùng cùng schema.
-- TTL không ngăn eviction sớm khi maxmemory policy cho phép.
-- Redis `SET` thành công không mặc nhiên chứng minh AOF fsync hoặc replica durable.
-- `SetArgs` API/cú pháp cần kiểm tra với Lettuce version dùng thực tế.
-- Không tự retry vô hạn `SET` nếu server trả OOM; phải ghi telemetry và fallback phù hợp.
-- Lab dùng String JSON nhỏ; production còn cần key limits, compression/tracing và phân loại dữ liệu có thẩm quyền.
+- Byte limits are checked at **this write layer**; ensure all writers follow the same schema.
+- TTL does not prevent early eviction when `maxmemory-policy` permits it.
+- A successful Redis `SET` does not automatically prove AOF fsync or replica durability.
+- `SetArgs` API/syntax should be verified against your actual Lettuce version.
+- Do not infinitely retry `SET` if the server returns OOM; record telemetry and fall back appropriately.
+- The lab uses a small JSON String; production also needs key limits, compression/tracing, and authoritative data classification.
 
-## 39. Java: xử lý OOM reply và trạng thái không rõ
+## 39. Java: Handling OOM Replies and Unknown Outcomes
 
-Có hai trường hợp cần phân biệt:
+Two cases must be distinguished:
 
-**Redis trả lỗi OOM rõ ràng:** câu lệnh cụ thể đã bị từ chối theo điều kiện memory policy. Java nên phân loại lỗi, không retry liên tục để gây tải.
+**Redis returns an explicit OOM error:** the specific command was rejected under memory policy conditions. Java should classify the error and avoid continuous retries that add load.
 
-**Java timeout/mất kết nối:** kết quả write có thể **không rõ**. Redis có thể đã thực hiện một phần việc trước khi connection lỗi. Retry `INCR`, `LPUSH`, `XADD *` hoặc script không idempotent có thể tạo side effect lặp.
+**Java times out/loses connection:** the write outcome may be **unknown**. Redis may have partially or fully executed the command before the connection failed. Retrying `INCR`, `LPUSH`, `XADD *`, or non-idempotent scripts can cause duplicate side effects.
 
 Pseudocode:
 
@@ -966,13 +966,13 @@ catch network timeout:
     retry only if operation is idempotent or deduplicated
 ~~~
 
-Đây không phải cú pháp API Lettuce trực tiếp; phải map vào exception hierarchy của client đang dùng. `maxmemory` là tín hiệu sức chứa, **không** thay thế idempotency và tính đúng đắn nghiệp vụ.
+This is not direct Lettuce API syntax; map it to your client's exception hierarchy. `maxmemory` is a capacity signal, **not** a substitute for idempotency and business correctness.
 
-## 40. Đo used_memory, RSS và container memory đồng thời
+## 40. Measuring used_memory, RSS, and Container Memory Together
 
-Một benchmark đủ tốt có ba góc nhìn:
+A solid benchmark has three viewpoints:
 
-**Tại Redis:**
+**At Redis:**
 
 ~~~redis
 INFO memory
@@ -982,21 +982,21 @@ INFO replication
 INFO stats
 ~~~
 
-**Tại OS/container:** resident set size, cgroup memory usage/limit, OOM events, swap, page cache, memory pressure metrics.
+**At OS/container:** resident set size, cgroup memory usage/limit, OOM events, swap, page cache, memory pressure metrics.
 
-**Tại Java:** số request/second, bytes/value, in-flight commands, pending futures, client timeouts, cache hit rate và Redis OOM errors.
+**At Java:** requests/second, bytes/value, in-flight commands, pending futures, client timeouts, cache hit rate, and Redis OOM errors.
 
-### Vì sao Redis INFO không đủ?
+### Why Is Redis INFO Insufficient?
 
-`INFO memory` không thay thế toàn bộ số đo cgroup/OS và child process; một BGSAVE có thể làm tăng memory charge do CoW mà không hiện thành một mức tăng tương ứng trong `used_memory` parent.
+`INFO memory` does not replace cgroup/OS and child-process measurements; a BGSAVE can raise memory charge via CoW without showing a corresponding rise in the parent's `used_memory`.
 
-### Vì sao OS RSS không đủ?
+### Why Is OS RSS Insufficient?
 
-RSS không nói key nào chiếm nhiều RAM, hay buffer nào nằm ngoài eviction. Phải đối chiếu Redis stats, object encoding, clients và persistence state.
+RSS does not say which keys take RAM or which buffers sit outside eviction. Cross-check Redis stats, object encodings, clients, and persistence state.
 
-## 41. Alert nên theo ngưỡng nào?
+## 41. What Thresholds Should Alerts Target?
 
-Một bộ chỉ số hữu ích:
+A useful set of metrics:
 
 ~~~text
 redis_eviction_accounted_bytes ~= used_memory - mem_not_counted_for_evict
@@ -1018,37 +1018,37 @@ container_memory_limit_bytes
 container_oom_events_total
 ~~~
 
-Tên metric là **đề xuất**, không phải tên mặc định bắt buộc của Redis exporter. Đặt cảnh báo theo:
+Metric names are **suggestions**, not mandatory defaults of any Redis exporter. Set alerts on:
 
-- Tỷ lệ bộ nhớ được tính eviction so với maxmemory.
-- RSS/cgroup charge so với hard limit.
-- **Tốc độ tăng** mem_not_counted_for_evict và client output buffers.
-- CoW peak khi snapshot/rewrite.
-- Eviction rate tăng cùng cache miss.
-- OOM errors hoặc OOM kills.
-- Replication lag/full resync và AOF fsync delays.
+- Ratio of eviction-accounted memory to `maxmemory`.
+- RSS/cgroup charge relative to hard limit.
+- **Rate of growth** of `mem_not_counted_for_evict` and client output buffers.
+- CoW peak during snapshot/rewrite.
+- Rising eviction rate alongside cache misses.
+- OOM errors or OOM kills.
+- Replication lag/full resyncs and AOF fsync delays.
 
-Một cảnh báo chỉ dựa vào `used_memory/maxmemory > 90%` có thể bỏ sót tình huống RSS/cgroup sắp hết và cũng có thể báo sai ý nghĩa khi memory excluded tăng.
+An alert based solely on `used_memory/maxmemory > 90%` can miss imminent RSS/cgroup exhaustion and also misfire when excluded memory grows.
 
-## 42. Rủi ro dùng memory percent với maxmemory = 0
+## 42. Risk of Using Memory Percentage When maxmemory = 0
 
-Nếu `maxmemory=0`, tính:
+If `maxmemory=0`, computing:
 
 ~~~text
 used_memory / maxmemory
 ~~~
 
-không có nghĩa; việc chia cho 0 làm phần trăm vô nghĩa hoặc gây lỗi.
+makes no sense; dividing by 0 yields meaningless percentages or errors.
 
-Trong trường hợp không đặt Redis maxmemory, các ngưỡng vận hành phải dựa vào **RAM host/cgroup** và nhu cầu workload thực tế. Không coi một Redis không giới hạn maxmemory là hợp lý chỉ vì host vẫn còn vài GiB RAM tại một thời điểm.
+When Redis `maxmemory` is unset, operational thresholds must rely on **host/cgroup RAM** and real workload demands. Do not treat an unbounded-`maxmemory` Redis as safe simply because the host still happens to have a few GiB of free RAM at one point in time.
 
-### Nguyên tắc tốt
+### Good Practice
 
-Dashboard phải thể hiện **đang có giới hạn maxmemory hay không**, rồi chọn cách tính metric thích hợp. Khi maxmemory là 0, cảnh báo theo cgroup/RSS, dự báo tăng trưởng và các bộ đệm liên quan; không hiển thị “0% Redis memory used” như thể hệ thống còn vô hạn capacity.
+Dashboards must indicate **whether a `maxmemory` limit is configured**, then choose appropriate calculations. When `maxmemory` is 0, alert on cgroup/RSS, growth forecasts, and related buffers; never display "0% Redis memory used" as if capacity were infinite.
 
-## 43. Thực hành A — đọc trạng thái memory trên Redis lab
+## 43. Exercise A — Reading Memory State on Lab Redis
 
-Chạy trên **Redis thử nghiệm**, không tự thay đổi cấu hình production:
+Run on a **test Redis**, without modifying production settings:
 
 ~~~redis
 INFO memory
@@ -1057,19 +1057,19 @@ CONFIG GET maxmemory
 CONFIG GET maxmemory-policy
 ~~~
 
-**Ghi lại:**
+**Record:**
 
-1. `maxmemory` có phải 0 không?
-2. `maxmemory_policy` là gì?
-3. `used_memory` và `used_memory_rss` lệch bao nhiêu byte?
-4. `mem_not_counted_for_evict` có được Redis version của bạn báo không?
-5. Có đang chạy background save/AOF rewrite không?
+1. Is `maxmemory` equal to 0?
+2. What is `maxmemory_policy`?
+3. By how many bytes do `used_memory` and `used_memory_rss` differ?
+4. Is `mem_not_counted_for_evict` reported by your Redis version?
+5. Is a background save/AOF rewrite running?
 
-**Đáp án:** phụ thuộc máy lab thực tế. Không được tự gán `mem_not_counted_for_evict=0` chỉ vì output không chứa field: cần xác minh version/metric schema. `maxmemory=0` trên Redis 64-bit thông thường nghĩa là không có Redis eviction cap, nhưng RAM host vẫn hữu hạn.
+**Answer:** depends on your actual lab machine. Never assign `mem_not_counted_for_evict=0` simply because the field is absent from output: verify version/metric schema. `maxmemory=0` on typical 64-bit Redis means no Redis eviction cap, yet host RAM remains finite.
 
-## 44. Thực hành B — tính memory được hạch toán cho eviction
+## 44. Exercise B — Calculating Eviction-Accounted Memory
 
-Giả định:
+Assume:
 
 ~~~text
 maxmemory                 = 1024 MiB
@@ -1077,19 +1077,19 @@ used_memory               = 1090 MiB
 mem_not_counted_for_evict =  120 MiB
 ~~~
 
-**Câu hỏi:** mức eviction-accounted gần đúng là bao nhiêu?
+**Question:** approximately what is the eviction-accounted level?
 
 \[
 1090-120=970\text{ MiB}.
 \]
 
-Vì `970 < 1024`, Redis có thể chưa cần eviction chỉ theo phép hạch toán này, dù `used_memory` đang lớn hơn maxmemory.
+Because `970 < 1024`, Redis may not need eviction yet under this accounting alone, even though `used_memory` exceeds `maxmemory`.
 
-**Giới hạn đáp án:** đây là mô hình giải thích. Không suy RSS=1090 MiB, bởi `used_memory_rss` có thể khác. Việc Redis chính xác có evict ở một thời điểm còn phụ thuộc các cơ chế thực thi và phiên bản.
+**Answer limitations:** this is an explanatory model. Do not infer RSS=1090 MiB, because `used_memory_rss` may differ. Whether Redis actually evicts at a specific moment also depends on execution details and version.
 
-## 45. Thực hành C — tính khoảng trống RAM của container
+## 45. Exercise C — Calculating Container RAM Headroom
 
-Một container limit 2 GiB, các dự toán:
+A container has a 2 GiB limit, with estimates:
 
 ~~~text
 maxmemory               = 1.50 GiB
@@ -1099,26 +1099,26 @@ CoW headroom            = 0.25 GiB
 other/safety            = 0.12 GiB
 ~~~
 
-**Câu hỏi:** tổng sơ bộ có vượt 2 GiB không?
+**Question:** does the preliminary total exceed 2 GiB?
 
 \[
 1.50+0.18+0.16+0.25+0.12=2.21\text{ GiB}.
 \]
 
-**Đáp án:** vượt **0,21 GiB** so với giới hạn theo giả định. Cần giảm data budget, giảm áp lực buffer/CoW hoặc cấp thêm memory; không hứa Redis sẽ tự evict để giải quyết tất cả khoản bên ngoài.
+**Answer:** exceeds the limit by **0.21 GiB** under the assumptions. You must reduce the data budget, reduce buffer/CoW pressure, or provision more memory; do not rely on Redis evicting to solve everything outside `maxmemory`.
 
-**Lưu ý:** số đo không nhất thiết cộng tuyến tính theo thời điểm. Dù vậy, bài toán minh họa việc phải tính những đỉnh có thể xảy ra đồng thời và tránh thiếu headroom.
+**Note:** measurements do not necessarily add linearly at every instant. Nevertheless, the exercise illustrates accounting for concurrent peaks and avoiding insufficient headroom.
 
-## 46. Thực hành D — policy volatile nhưng key không có TTL
+## 46. Exercise D — volatile Policy When Keys Have No TTL
 
-Đặt tình huống:
+Scenario:
 
 ~~~conf
 maxmemory 64mb
 maxmemory-policy volatile-lru
 ~~~
 
-Keyspace chỉ có các key không TTL:
+The keyspace only has keys without TTL:
 
 ~~~redis
 SET lab:mem:never:1 value
@@ -1126,117 +1126,117 @@ SET lab:mem:never:2 value
 TTL lab:mem:never:1
 ~~~
 
-**Câu hỏi:** nếu memory pressure tăng và không có key TTL, `volatile-lru` có thể evict các key trên không?
+**Question:** if memory pressure rises and there are no TTL keys, can `volatile-lru` evict the keys above?
 
-**Đáp án:** không; key không TTL không nằm trong tập ứng viên của policy volatile. Một số lệnh ghi có thể bị từ chối OOM khi không thu hồi đủ. Đừng giải quyết bằng cách gắn TTL giả cho dữ liệu cần bảo tồn.
+**Answer:** no; keys without TTL are not in the candidate set of volatile policies. Some write commands may be rejected with OOM when enough memory cannot be reclaimed. Do not solve this by attaching fake TTLs to data that needs preservation.
 
-Nếu thử áp cấu hình trên lab thật, phải kiểm tra dataset và RAM cơ sở trước khi giảm maxmemory; không chạy test tạo hàng nghìn key trên một Redis khác phục vụ chung.
+If testing config changes on a real lab, check the baseline dataset and RAM before lowering `maxmemory`; do not run tests creating thousands of keys on a shared Redis instance.
 
-## 47. Thực hành E — phân biệt TTL expiration với eviction
+## 47. Exercise E — Distinguishing TTL Expiration from Eviction
 
-Giả sử một key cache:
+Suppose a cache key:
 
 ~~~redis
 SET lab:cache:lesson:value hello EX 600
 ~~~
 
-Sau 20 giây, Redis đang thiếu RAM và policy `allkeys-lru` quyết định loại key.
+After 20 seconds, Redis runs low on RAM and the `allkeys-lru` policy decides to remove the key.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Key có bắt buộc tồn tại 10 phút không?
-2. Sự kiện tương ứng là `expired` hay `evicted` nếu notifications được bật?
-3. Ứng dụng Java GET phải làm gì?
+1. Is the key guaranteed to survive 10 minutes?
+2. Is the corresponding event `expired` or `evicted` if notifications are enabled?
+3. What must a Java GET application do?
 
-**Đáp án:** không; TTL là deadline tối đa về mặt hợp lệ, không phải thời gian lưu trữ tối thiểu. Vì key bị loại do memory pressure, sự kiện tương ứng là `evicted`. Ứng dụng cache-aside phải xử lý miss và đọc lại từ nguồn có thẩm quyền.
+**Answer:** no; TTL is a maximum validity deadline, not a minimum retention period. Because the key was removed due to memory pressure, the event is `evicted`. A cache-aside application must handle the miss and reload from the authoritative source.
 
-## 48. Thực hành F — vì sao DEL nhiều key không làm RSS giảm ngay
+## 48. Exercise F — Why DEL of Many Keys Does Not Drop RSS Immediately
 
-Trên lab:
+In a lab:
 
-1. Lấy `INFO memory` trước khi thêm dữ liệu mẫu.
-2. Thêm một tập key có prefix `lab:memory:temp:`.
-3. Quan sát `used_memory` và `used_memory_rss`.
-4. Xóa **chỉ các key lab** theo danh sách/kiểm tra chính xác.
-5. Đọc lại `INFO memory`.
+1. Capture `INFO memory` before adding sample data.
+2. Add a set of keys prefixed with `lab:memory:temp:`.
+3. Observe `used_memory` and `used_memory_rss`.
+4. Delete **only the lab keys** via an explicit list/check.
+5. Re-read `INFO memory`.
 
-**Câu hỏi:** nếu `used_memory` giảm nhưng RSS vẫn cao, có chắc Redis bị memory leak không?
+**Question:** if `used_memory` drops while RSS remains high, is Redis definitely leaking memory?
 
-**Đáp án:** không. Allocator có thể giữ pages để tái sử dụng, fragmentation và OS accounting có thể khiến RSS giảm chậm. Theo dõi lại theo thời gian, nhìn byte absolute, allocator stats và xem memory có được tái sử dụng trong workload sau đó không.
+**Answer:** no. The allocator can retain pages for reuse, and fragmentation and OS accounting can cause RSS to drop slowly. Monitor over time, examine absolute bytes and allocator stats, and see if memory is reused by subsequent workloads.
 
-**Không** dùng `FLUSHALL` để làm sạch một lab nằm chung Redis với người khác; chỉ xóa key thuộc đúng prefix test do bạn sở hữu.
+Do **not** use `FLUSHALL` to clean up a lab on a Redis shared with others; only delete keys under the test prefix you own.
 
-## 49. Thực hành G — nhận biết client output buffer tăng
+## 49. Exercise G — Identifying Rising Client Output Buffers
 
-Tình huống:
+Scenario:
 
 ~~~text
-Java gửi 2000 GET trong một pipeline.
-Mỗi GET có reply 64 KiB.
-Java bận GC/parse, nhận chậm.
+Java sends 2000 GETs in one pipeline.
+Each GET has a 64 KiB reply.
+Java is busy with GC/parsing and reads slowly.
 ~~~
 
-Payload reply dự kiến:
+Expected reply payload:
 
 \[
 2000\times64\ \mathrm{KiB}=125\ \mathrm{MiB}.
 \]
 
-**Câu hỏi:** vì sao Redis có thể giữ thêm memory dù số key không đổi?
+**Question:** why can Redis retain extra memory even though the key count hasn't changed?
 
-**Đáp án:** dữ liệu phản hồi có thể bị giữ trong output buffers/socket path khi client chậm, cộng thêm buffers/futures ở Java. Điều tra `CLIENT LIST` `omem`, `INFO clients` và queue/in-flight của client; áp giới hạn **reply bytes, count và concurrency**, không chỉ thay `maxmemory-policy`.
+**Answer:** response data can be held in output buffers/socket paths while the client is slow, plus buffers/futures on Java's side. Investigate `CLIENT LIST` `omem`, `INFO clients`, and client queues/in-flight requests; enforce limits on **reply bytes, count, and concurrency**, not just changing `maxmemory-policy`.
 
-## 50. Thực hành H — replica chậm và mem_not_counted_for_evict
+## 50. Exercise H — Slow Replica and mem_not_counted_for_evict
 
-Tình huống giả định:
+Hypothetical scenario:
 
 ~~~text
-Primary Redis có 2 replicas.
-Replica B bị giảm băng thông.
-Write throughput tăng mạnh.
-mem_not_counted_for_evict tăng theo thời gian.
+Primary Redis has 2 replicas.
+Replica B experiences reduced bandwidth.
+Write throughput spikes sharply.
+mem_not_counted_for_evict increases over time.
 ~~~
 
-**Câu hỏi:**
+**Questions:**
 
-1. Có thể kết luận toàn bộ byte tăng là do replica B không?
-2. Giảm maxmemory có chắc giải quyết kết nối replica chậm?
-3. Cần đo gì?
+1. Can you conclude all increased bytes are caused by replica B?
+2. Will lowering `maxmemory` necessarily fix the slow replica connection?
+3. What should be measured?
 
-**Đáp án:** không thể kết luận nguyên nhân duy nhất từ một field. Kiểm tra `INFO replication`, `INFO memory`, `CLIENT LIST`, AOF/disk metrics, write throughput và network. Giảm maxmemory có thể tạo eviction churn; giải pháp gốc có thể là tăng băng thông, sửa link/replica, hạn chế producer hoặc thay replication topology.
+**Answer:** you cannot conclude a single root cause from one field. Check `INFO replication`, `INFO memory`, `CLIENT LIST`, AOF/disk metrics, write throughput, and network. Lowering `maxmemory` can trigger eviction churn; the root fix may be increasing bandwidth, fixing the link/replica, throttling producers, or adjusting replication topology.
 
-## 51. Thực hành I — BGSAVE tăng CoW
+## 51. Exercise I — BGSAVE Increasing CoW
 
-Một Redis:
+A Redis instance:
 
 ~~~text
-Dataset lớn, write-heavy.
+Large dataset, write-heavy.
 maxmemory = 3 GiB
 container limit = 3.4 GiB
-BGSAVE được kích hoạt.
+BGSAVE is triggered.
 ~~~
 
-**Câu hỏi:** vì sao dùng `used_memory` làm chỉ số duy nhất có thể bỏ sót nguy cơ?
+**Question:** why can using `used_memory` as the sole metric miss the danger?
 
-**Đáp án:** fork child và copy-on-write có thể tăng lượng RAM thực tế trong lúc parent tiếp tục ghi. Phải đo peak memory ở cgroup/host và các chỉ số CoW/persistence, chừa headroom hoặc thay lịch hoạt động/volume và capacity phù hợp.
+**Answer:** the forked child and copy-on-write can increase physical RAM while the parent keeps writing. Measure peak memory in cgroup/host and CoW/persistence metrics, leave headroom, or adjust snapshot schedules/volume and capacity appropriately.
 
-**Không** dùng kill -9 hoặc thử OOM trên production để chứng minh; bài lab chỉ cần quan sát BGSAVE có kiểm soát trên instance test.
+Do **not** run `kill -9` or induce OOM in production to prove this; the lab only needs controlled `BGSAVE` observation on a test instance.
 
-## 52. Thực hành J — chọn eviction policy cho ba loại dữ liệu
+## 52. Exercise J — Choosing an Eviction Policy for Three Data Types
 
-| Workload | Khi bị loại key, điều gì xảy ra? |
+| Workload | What happens when a key is evicted? |
 |---|---|
-| Cache ảnh thumbnail tái tạo được | Tăng cache miss và tải nguồn |
-| Marker chống thanh toán trùng | Có thể gây xử lý giao dịch lặp |
-| Hàng đợi Redis Streams không có backup | Có thể mất công việc |
+| Rebuildable thumbnail image cache | Higher cache misses and source load |
+| Duplicate-payment prevention marker | Can cause duplicate transaction processing |
+| Unbacked Redis Streams queue | Can lose jobs |
 
-**Câu hỏi:** có nên đặt cả ba trong một Redis `allkeys-lru` không?
+**Question:** should all three be placed in one `allkeys-lru` Redis instance?
 
-**Đáp án:** thường không phù hợp nếu hai loại sau cần bảo đảm mạnh. Tách workload theo SLA/độ bền, thiết kế nguồn dữ liệu có thẩm quyền, `noeviction`/capacity và backpressure khi cần. Chính sách của cache có thể chọn `allkeys-lru` hoặc `allkeys-lfu` sau benchmark; việc chuyển policy không giải quyết durable business semantics.
+**Answer:** usually inappropriate if the latter two require strong guarantees. Separate workloads by SLA/durability, design authoritative data sources, `noeviction`/capacity, and backpressure where needed. The cache policy can be `allkeys-lru` or `allkeys-lfu` after benchmarking; switching policies does not solve durable business semantics.
 
-## 53. Thực hành K — Redis Cluster hot primary
+## 53. Exercise K — Redis Cluster Hot Primary
 
-Giả sử:
+Suppose:
 
 ~~~text
 Primary A: used_memory = 1.9 GiB, maxmemory = 2.0 GiB
@@ -1244,32 +1244,32 @@ Primary B: used_memory = 0.6 GiB, maxmemory = 2.0 GiB
 Primary C: used_memory = 0.5 GiB, maxmemory = 2.0 GiB
 ~~~
 
-**Câu hỏi:** A có thể mượn 1,4 GiB headroom của B/C theo maxmemory mặc định không?
+**Question:** can A borrow 1.4 GiB of headroom from B/C under default `maxmemory`?
 
-**Đáp án:** không. Maxmemory là per-instance. Redis Cluster chia slot; nếu có data skew/hot tag, phải thay key schema hoặc reallocate slot có kiểm soát, không giả định tổng RAM ba node là một pool chia sẻ cho mọi key.
+**Answer:** no. `maxmemory` is per-instance. Redis Cluster partitions slots; if there is data skew/hot tags, you must change key schemas or reallocate slots under control, rather than assuming total RAM across three nodes forms a shared pool for every key.
 
-## 54. Thực hành L — đánh giá noeviction và lỗi OOM
+## 54. Exercise L — Evaluating noeviction and OOM Errors
 
-Cho policy:
+Given policy:
 
 ~~~conf
 maxmemory-policy noeviction
 ~~~
 
-Ứng dụng liên tục thêm vào Sorted Set với:
+The application continuously adds to a Sorted Set with:
 
 ~~~redis
 ZADD lab:ranking 100 user:1
 ZADD lab:ranking 200 user:2
 ~~~
 
-**Câu hỏi:** khi vượt ngưỡng, Redis có tự loại một user khỏi Sorted Set để nhận user mới không?
+**Question:** when crossing the threshold, does Redis automatically remove a user from the Sorted Set to accept a new user?
 
-**Đáp án:** không dựa trên key eviction policy, vì `noeviction` không chọn key để dọn. Những write cần thêm memory có thể trả lỗi, cần được xử lý ở ứng dụng. Nhưng policy này không cấm TTL expiration hoặc các lệnh xóa chủ động; cũng không cam kết mọi thao tác của Redis sẽ có behavior OOM giống nhau.
+**Answer:** not via key eviction policy, because `noeviction` does not select keys to clear. Writes requiring additional memory may return errors that the application must handle. However, this policy does not prohibit TTL expiration or explicit deletion commands; nor does it promise every Redis operation shares identical OOM behavior.
 
-## 55. Thực hành M — đo memory của một Hash
+## 55. Exercise M — Measuring Memory of a Hash
 
-Trong Redis lab:
+In a lab Redis instance:
 
 ~~~redis
 HSET lab:mem:profile:42 name An city Hue role dev
@@ -1278,13 +1278,13 @@ OBJECT ENCODING lab:mem:profile:42
 HLEN lab:mem:profile:42
 ~~~
 
-**Câu hỏi:** tại sao RAM không bằng tổng byte của ba String values?
+**Question:** why does RAM not equal the sum of bytes of the three String values?
 
-**Đáp án:** còn tên key, field names, metadata, encoding, allocator overhead và cách các phần tử được lưu. Nếu Hash lớn và lệnh `MEMORY USAGE ... SAMPLES 0` được dùng, chi phí chẩn đoán có thể cao hơn. Không lấy một Hash nhỏ làm đại diện đủ cho hàng triệu Hash ở kích thước khác nhau.
+**Answer:** there are also the key name, field names, metadata, encoding, allocator overhead, and how elements are stored. If the Hash is large and `MEMORY USAGE ... SAMPLES 0` is used, diagnostic cost can be higher. Do not treat one small Hash as sufficiently representative of millions of Hashes at varying sizes.
 
-## 56. Thực hành N — chọn alert khi maxmemory = 0
+## 56. Exercise N — Choosing Alerts When maxmemory = 0
 
-Tình huống:
+Scenario:
 
 ~~~text
 maxmemory = 0
@@ -1293,13 +1293,13 @@ RSS = 2.5 GiB
 container limit = 3 GiB
 ~~~
 
-**Câu hỏi:** có thể báo “Redis dùng 0% ngân sách maxmemory” được không?
+**Question:** can you report "Redis is using 0% of maxmemory budget"?
 
-**Đáp án:** không; phần trăm dựa vào maxmemory không xác định khi mẫu số bằng 0. Quan sát RSS/cgroup headroom, tốc độ tăng dữ liệu, CoW và buffers; đặt giới hạn/điều tiết phù hợp nếu workload có thể tăng tiếp.
+**Answer:** no; percentage relative to `maxmemory` is undefined when the denominator is 0. Monitor RSS/cgroup headroom, data growth rate, CoW, and buffers; configure appropriate limits/throttling if workload can grow further.
 
-## 57. Thực hành O — đọc metrics trước khi giảm maxmemory
+## 57. Exercise O — Reading Metrics Before Lowering maxmemory
 
-Ứng dụng nhận OOM event từ Kubernetes, nhưng Redis báo:
+The application receives an OOM event from Kubernetes, yet Redis reports:
 
 ~~~text
 used_memory = 2.0 GiB
@@ -1308,27 +1308,27 @@ RSS         = 3.0 GiB
 container memory limit = 2.8 GiB
 ~~~
 
-**Nhiệm vụ:** đề xuất ít nhất năm kiểm tra trước khi quyết định đổi config.
+**Task:** propose at least five checks before deciding to change config.
 
-**Đáp án gợi ý:**
+**Suggested answers:**
 
-1. Cgroup OOM event có thực sự thuộc Redis hay sidecar?
-2. `mem_not_counted_for_evict` và `MEMORY STATS` ra sao?
-3. Có BGSAVE/BGREWRITEAOF và CoW peak không?
-4. Client output buffers, Pub/Sub fan-out hoặc pipeline pending có tăng?
-5. Replication lag, backlog, AOF fsync và disk health có bất thường?
-6. Allocator fragmentation/RSS overhead tăng từ lúc nào?
-7. Có thay đổi Redis build/OS/kernel hoặc traffic/key schema gần đây?
+1. Did the cgroup OOM event actually belong to Redis or a sidecar?
+2. What do `mem_not_counted_for_evict` and `MEMORY STATS` show?
+3. Are BGSAVE/BGREWRITEAOF and CoW peaks occurring?
+4. Are client output buffers, Pub/Sub fan-out, or pending pipelines growing?
+5. Are replication lag, backlog, AOF fsync, and disk health abnormal?
+6. When did allocator fragmentation/RSS overhead start rising?
+7. Were there recent changes to Redis build/OS/kernel or traffic/key schema?
 
-**Không** lấy việc `used_memory < maxmemory` để kết luận không có memory pressure; đó là hai lớp giới hạn khác nhau.
+**Do not** treat `used_memory < maxmemory` as proof there is no memory pressure; those are two different limit layers.
 
-## 58. Runbook: Redis memory pressure hoặc OOM
+## 58. Runbook: Redis Memory Pressure or OOM
 
-**Bước 1 – Phân loại sự cố.** Redis trả OOM command error, client bị ngắt hay container/process OOM-kill? Đây là ba cơ chế khác nhau.
+**Step 1 – Classify the incident.** Is Redis returning OOM command errors, disconnecting clients, or suffering a container/process OOM-kill? These are three different mechanisms.
 
-**Bước 2 – Giữ dữ liệu và chứng cứ.** Không `FLUSHALL`/`CONFIG RESETSTAT` tùy ý. Giữ logs, metrics và trạng thái persistence, replication.
+**Step 2 – Preserve data and evidence.** Do not run `FLUSHALL`/`CONFIG RESETSTAT` indiscriminately. Preserve logs, metrics, and persistence/replication state.
 
-**Bước 3 – Đọc Redis metrics.**
+**Step 3 – Read Redis metrics.**
 
 ~~~redis
 INFO memory
@@ -1339,96 +1339,96 @@ INFO replication
 INFO stats
 ~~~
 
-**Bước 4 – Kiểm tra cấp OS.** RSS, cgroup memory usage/limit, OOM events, kernel logs, disk/page cache, child processes và sidecars.
+**Step 4 – Inspect at the OS level.** RSS, cgroup memory usage/limit, OOM events, kernel logs, disk/page cache, child processes, and sidecars.
 
-**Bước 5 – Tìm yếu tố tăng đột biến.** Dataset mới, big key, replica reconnect, AOF rewrite, slow clients, pipeline GET lớn hoặc hot hash tags.
+**Step 5 – Find spiking drivers.** New datasets, big keys, replica reconnects, AOF rewrites, slow clients, large `GET` pipelines, or hot hash tags.
 
-**Bước 6 – Giảm tải an toàn.** Áp backpressure ở producer, hạn chế request/response bytes, chặn retry storms, mở rộng tài nguyên nếu cần và được phép.
+**Step 6 – Shed load safely.** Apply producer backpressure, limit request/response bytes, stop retry storms, and scale resources if needed and permitted.
 
-**Bước 7 – Điều chỉnh có kiểm soát.** Thay maxmemory/policy, memory limit, buffers, schema, replication/persistence scheduling theo root cause và RPO/RTO.
+**Step 7 – Tune under control.** Adjust `maxmemory`/policy, memory limits, buffers, schemas, and replication/persistence scheduling according to root cause and RPO/RTO.
 
-**Bước 8 – Xác nhận recovery.** Used memory, RSS/cgroup memory charge, eviction/OOM rate và p95/p99 latency phải cải thiện; theo dõi tái phát trong giờ cao điểm.
+**Step 8 – Verify recovery.** `used_memory`, RSS/cgroup memory charge, eviction/OOM rates, and p95/p99 latency must improve; monitor for recurrence during peak hours.
 
-**Bước 9 – Postmortem.** Lưu timeline, điểm cao nhất, data loss/cache misses, tác động tới client và cảnh báo cần bổ sung.
+**Step 9 – Postmortem.** Record timeline, peaks, data loss/cache misses, client impact, and missing alerts to add.
 
-### Khi cần dọn big keys
+### When Cleaning Big Keys
 
-Không chạy `KEYS *` hoặc xóa hàng loạt không giới hạn trên production. Dùng công cụ an toàn theo từng bước (`SCAN`, `MEMORY USAGE` có sampling), phân loại key owner và chọn `UNLINK`/TTL hoặc migration khi phù hợp. Với key có ý nghĩa nghiệp vụ, mọi thao tác dọn phải có owner/approval.
+Do not run `KEYS *` or unbounded bulk deletions in production. Use safe incremental tooling (`SCAN`, sampled `MEMORY USAGE`), identify key owners, and choose `UNLINK`/TTL or migration as appropriate. For keys with business meaning, every cleanup action must have owner approval.
 
-## 59. Những ngộ nhận thường gặp
+## 59. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| “maxmemory = 1 GiB nghĩa Redis RSS ≤ 1 GiB.” | `maxmemory` không phải giới hạn RSS/OS/cgroup. |
-| “used_memory chỉ là tổng value bytes.” | Có cả metadata, cấu trúc và nhiều loại overhead allocator. |
-| “used_memory_dataset là số byte trả qua GET.” | Đây là thống kê dataset theo Redis, khác payload wire. |
-| “mem_not_counted_for_evict là RAM miễn phí.” | Vẫn tiêu thụ RAM vật lý; chỉ bị loại khỏi phép so eviction. |
-| “Mọi client buffers đều được trừ khỏi maxmemory.” | Phạm vi accounting thay đổi theo loại buffer/version. |
-| “Redis đang evict key thì container không thể OOM-kill.” | CoW, fragmentation, buffers và OS memory có thể vượt giới hạn. |
-| “DEL key thành công thì RSS chắc giảm ngay.” | Allocator có thể giữ pages để tái sử dụng. |
-| “Fragmentation ratio cao chắc là memory leak.” | Phải xem byte absolute, dữ liệu nền và xu hướng. |
-| “BGSAVE lập tức nhân đôi toàn bộ dataset.” | CoW phụ thuộc write và memory pages bị sửa. |
-| “BGSAVE không cần RAM vì chỉ ghi disk.” | Fork/CoW có thể tăng peak memory. |
-| “appendfsync everysec giúp memory không thể tăng.” | AOF/fsync có chi phí buffer và disk delay. |
-| “Replica không nhận write API nên không cần RAM lớn.” | Nó sao chép dataset và vẫn có sync/persistence overhead. |
-| “Ba primary mỗi cái 2 GiB tự chia thành pool 6 GiB.” | `maxmemory` áp theo từng instance, không tự cân bằng data skew. |
-| “volatile-lru có thể evict tất cả key.” | Chỉ xét key có TTL. |
-| “allkeys-lru bảo đảm key được dùng ít nhất bị loại chính xác.” | LRU trong Redis dùng cơ chế gần đúng/sampling. |
-| “LFU đếm chính xác mọi truy cập key.” | LFU dựa trên thống kê/tần suất và decay nội bộ. |
-| “noeviction đảm bảo không bao giờ mất dữ liệu.” | Redis vẫn có thể crash, hết RAM OS, TTL expire hoặc mất persistence. |
-| “TTL 10 phút đảm bảo key tồn tại ít nhất 10 phút.” | Eviction hoặc DEL có thể xóa trước deadline. |
-| “evicted và expired là cùng một sự kiện.” | Một cái do memory pressure, một cái do TTL. |
-| “Một policy phù hợp mọi key trong Redis.” | Cache, rate limiter, session và queue có SLA khác nhau. |
-| “Client output buffer chỉ tốn RAM Java.” | Redis cũng có thể giữ reply cho client chậm. |
-| “Tăng maxmemory là cách chữa mọi OOM.” | Có thể làm RSS/cgroup tệ hơn nếu không xử lý buffers/fragmentation. |
-| “maxmemory-clients tương đương key eviction.” | Nó là cơ chế memory của client connections. |
-| “MEMORY PURGE bảo đảm giải phóng tất cả RSS dư.” | Không có cam kết giảm RSS theo giá trị cố định. |
-| “maxmemory=0 nghĩa Redis tiêu thụ 0% RAM.” | Không có Redis eviction cap, nhưng RAM host vẫn hữu hạn. |
+| "`maxmemory = 1 GiB` means Redis RSS ≤ 1 GiB." | `maxmemory` is not an RSS/OS/cgroup limit. |
+| "`used_memory` is only the sum of value bytes." | Includes metadata, structures, and various allocator overheads. |
+| "`used_memory_dataset` is bytes returned via GET." | It is Redis's dataset statistic, distinct from wire payload. |
+| "`mem_not_counted_for_evict` is free RAM." | Still consumes physical RAM; only excluded from eviction comparison. |
+| "All client buffers are subtracted from maxmemory." | Accounting scope varies by buffer type/version. |
+| "If Redis is evicting keys, the container cannot OOM-kill." | CoW, fragmentation, buffers, and OS memory can exceed limits. |
+| "Once `DEL` succeeds, RSS drops immediately." | The allocator may retain pages for reuse. |
+| "High fragmentation ratio definitely means a memory leak." | Must evaluate absolute bytes, baseline data, and trends. |
+| "BGSAVE immediately doubles the whole dataset." | CoW depends on writes and modified memory pages. |
+| "BGSAVE needs no RAM because it only writes to disk." | Fork/CoW can raise peak memory. |
+| "`appendfsync everysec` prevents memory from growing." | AOF/fsync incurs buffer costs and disk delays. |
+| "Replicas receive no API writes so they don't need much RAM." | They replicate the dataset and still incur sync/persistence overhead. |
+| "Three primaries of 2 GiB each automatically share a 6 GiB pool." | `maxmemory` applies per instance, without auto-balancing data skew. |
+| "`volatile-lru` can evict all keys." | Considers only keys with TTL. |
+| "`allkeys-lru` guarantees the least used key is evicted accurately." | Redis LRU uses approximation/sampling. |
+| "LFU counts every key access exactly." | LFU relies on statistical/frequency approximations and internal decay. |
+| "`noeviction` guarantees data is never lost." | Redis can still crash, exhaust OS RAM, expire TTLs, or lose persistence. |
+| "A 10-minute TTL guarantees the key lasts at least 10 minutes." | Eviction or DEL can remove it before the deadline. |
+| "`evicted` and `expired` are the same event." | One is from memory pressure, the other from TTL. |
+| "One policy fits every key in Redis." | Caches, rate limiters, sessions, and queues have different SLAs. |
+| "Client output buffers only cost Java RAM." | Redis can also buffer replies for slow clients. |
+| "Increasing `maxmemory` fixes every OOM." | Can worsen RSS/cgroup if buffers/fragmentation aren't addressed. |
+| "`maxmemory-clients` equals key eviction." | It is a memory mechanism for client connections. |
+| "`MEMORY PURGE` guarantees freeing all excess RSS." | No guarantee of reducing RSS by a fixed amount. |
+| "`maxmemory=0` means Redis consumes 0% RAM." | No Redis eviction cap, yet host RAM remains finite. |
 
-## 60. Checklist triển khai và kiểm soát headroom
+## 60. Deployment and Headroom Control Checklist
 
-- [ ] Đã xác định Redis này là cache tái tạo được hay chứa state không được mất?
-- [ ] Đã chọn policy `noeviction`, `allkeys-*` hay `volatile-*` đúng dữ liệu?
-- [ ] Đã hiểu `maxmemory` không phải RSS cap?
-- [ ] Có đo `used_memory`, `used_memory_rss` và `mem_not_counted_for_evict`?
-- [ ] Có xem `MEMORY STATS` theo Redis version/allocator thực?
-- [ ] Có giới hạn bộ nhớ container/host và đủ headroom ngoài `maxmemory`?
-- [ ] Có đo CoW peak khi BGSAVE/BGREWRITEAOF trên workload write-heavy?
-- [ ] Có giám sát AOF fsync delays và replication backlog/lag?
-- [ ] Có kiểm tra `CLIENT LIST omem`, client count, Pub/Sub slow subscribers?
-- [ ] Có cân nhắc `client-output-buffer-limit` và `maxmemory-clients` nếu được hỗ trợ?
-- [ ] Có giới hạn value bytes, request/reply bytes, in-flight pipeline và queue Java?
-- [ ] Có tránh retry storms sau lỗi OOM hoặc timeout không rõ kết quả?
-- [ ] Có định nghĩa TTL hợp lý và xử lý cache miss?
-- [ ] Có hiểu `volatile-*` không evict key thiếu TTL?
-- [ ] Có biết eviction không đồng nghĩa expiration, persistence hoặc durable business state?
-- [ ] Có đo hit rate và `evicted_keys` để phát hiện cache churn?
-- [ ] Có dùng `MEMORY USAGE`/`SCAN` có kiểm soát, không quét key tùy ý trên production?
-- [ ] Có phân biệt RSS fragmentation với dataset growth?
-- [ ] Nếu dùng Redis Cluster, có đo maxmemory/used_memory **từng primary**?
-- [ ] Replica được cấp RAM phù hợp, không đặt cùng một failure domain khi yêu cầu HA?
-- [ ] Có phân loại alert cho Redis OOM error, client eviction và cgroup OOM kill?
-- [ ] Có dashboards ở cả Redis, OS/container và JVM?
-- [ ] Có test stress traffic, slow clients và fork/rewrite đồng thời?
-- [ ] Có quy trình thay đổi cấu hình, rollback, backup và kiểm chứng sau thay đổi?
-- [ ] Có runbook cho disk I/O, memory fragmentation, full sync và OOM incident?
+- [ ] Determined whether this Redis is a rebuildable cache or holds non-losable state?
+- [ ] Selected `noeviction`, `allkeys-*`, or `volatile-*` matching the data?
+- [ ] Understood `maxmemory` is not an RSS cap?
+- [ ] Measured `used_memory`, `used_memory_rss`, and `mem_not_counted_for_evict`?
+- [ ] Inspected `MEMORY STATS` for the actual Redis version/allocator?
+- [ ] Set container/host memory limits with sufficient headroom outside `maxmemory`?
+- [ ] Measured CoW peaks during BGSAVE/BGREWRITEAOF under write-heavy load?
+- [ ] Monitored AOF fsync delays and replication backlog/lag?
+- [ ] Checked `CLIENT LIST omem`, client count, and slow Pub/Sub subscribers?
+- [ ] Considered `client-output-buffer-limit` and `maxmemory-clients` where supported?
+- [ ] Limited value bytes, request/reply bytes, in-flight pipelines, and Java queues?
+- [ ] Prevented retry storms after OOM errors or unknown-outcome timeouts?
+- [ ] Defined sensible TTLs and cache miss handling?
+- [ ] Understood `volatile-*` does not evict keys lacking TTL?
+- [ ] Recognized eviction is not expiration, persistence, or durable business state?
+- [ ] Measured hit rate and `evicted_keys` to detect cache churn?
+- [ ] Used controlled `MEMORY USAGE`/`SCAN`, never scanning arbitrary keys in production?
+- [ ] Distinguished RSS fragmentation from dataset growth?
+- [ ] If using Redis Cluster, measured `maxmemory`/`used_memory` **per primary**?
+- [ ] Provisioned replicas with adequate RAM, outside the same failure domain when HA is required?
+- [ ] Categorized alerts for Redis OOM errors, client eviction, and cgroup OOM kills?
+- [ ] Built dashboards across Redis, OS/container, and JVM?
+- [ ] Stress-tested concurrent traffic, slow clients, and fork/rewrite?
+- [ ] Established config change, rollback, backup, and post-change verification procedures?
+- [ ] Maintained runbooks for disk I/O, memory fragmentation, full sync, and OOM incidents?
 
-## 61. Tổng kết
+## 61. Summary
 
-`maxmemory` giúp Redis kiểm soát một **ngân sách bộ nhớ phục vụ key eviction hoặc từ chối thao tác**; nó không phải hàng rào RAM vật lý tuyệt đối. Những trường `used_memory`, `used_memory_rss`, `used_memory_dataset` và `mem_not_counted_for_evict` trả lời các câu hỏi khác nhau. Một số buffer liên quan **replication và AOF** được loại khỏi phép hạch toán eviction để tránh vòng lặp thu hồi gây thêm memory pressure, nhưng chúng vẫn dùng RAM thật.
+`maxmemory` lets Redis enforce a **memory budget for key eviction or operation rejection**; it is not an absolute physical RAM fence. Fields `used_memory`, `used_memory_rss`, `used_memory_dataset`, and `mem_not_counted_for_evict` answer different questions. Certain buffers related to **replication and AOF** are excluded from eviction accounting to prevent an eviction loop that adds further memory pressure, yet they still consume real RAM.
 
-Ngay cả khi Redis đã áp đúng `maxmemory-policy`, tiến trình/container vẫn có thể chịu áp lực từ **client output buffers, fragmentation, fork/copy-on-write của RDB/AOF, OS page cache và các thành phần khác**. Redis Cluster còn có maxmemory **riêng cho mỗi node**; một primary có thể chạm ngưỡng khi những primary khác còn trống.
+Even when Redis enforces the right `maxmemory-policy`, the process/container can still face pressure from **client output buffers, fragmentation, RDB/AOF fork/copy-on-write, OS page cache, and other components**. Redis Cluster also enforces `maxmemory` **per node**; one primary can hit its threshold while other primaries remain free.
 
-Để vận hành bền vững, phải **chọn policy theo SLA dữ liệu, đo headroom thực tế dưới workload peak, giới hạn bytes/in-flight ở Java client, theo dõi Redis lẫn cgroup/RSS và kiểm chứng CoW khi persistence/rewrite**. Với cache, eviction tạo miss cần được ứng dụng xử lý. Với trạng thái nghiệp vụ không được mất, không dựa duy nhất vào `noeviction` hoặc TTL mà phải có durability, replication, backup và nguồn dữ liệu có thẩm quyền theo yêu cầu.
+To operate sustainably, **choose policies per data SLA, measure actual headroom under peak workloads, bound bytes/in-flight work in Java clients, monitor both Redis and cgroup/RSS, and verify CoW during persistence/rewrites**. For caches, eviction produces misses that the application must handle. For non-losable business state, do not rely solely on `noeviction` or TTL—require durability, replication, backups, and an authoritative data source as needed.
 
-## Tài liệu tham khảo
+## References
 
-- [Redis — Key eviction](https://redis.io/docs/latest/develop/reference/eviction/) — cấu hình maxmemory, chính sách eviction và bộ nhớ không tính vào ngưỡng.
-- [Redis — INFO](https://redis.io/docs/latest/commands/info/) — nhóm memory, clients, persistence, replication, stats.
-- [Redis — MEMORY STATS](https://redis.io/docs/latest/commands/memory-stats/) — thông tin bộ nhớ chi tiết.
-- [Redis — MEMORY USAGE](https://redis.io/docs/latest/commands/memory-usage/) — ước lượng bộ nhớ của key, tùy chọn SAMPLES.
-- [Redis — MEMORY DOCTOR](https://redis.io/docs/latest/commands/memory-doctor/) — hỗ trợ chẩn đoán dựa trên heuristic.
-- [Redis — CLIENT LIST](https://redis.io/docs/latest/commands/client-list/) — trạng thái client và output buffers.
-- [Redis — Persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/) — RDB, AOF, fork và copy-on-write.
-- [Redis — Replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/) — backlog và resynchronization.
-- [Redis — Scale with Redis Cluster](https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/) — phân bổ slots, primary/replica và quản trị nhiều node.
+- [Redis — Key eviction](https://redis.io/docs/latest/develop/reference/eviction/) — maxmemory configuration, eviction policies, and memory excluded from thresholds.
+- [Redis — INFO](https://redis.io/docs/latest/commands/info/) — memory, clients, persistence, replication, and stats sections.
+- [Redis — MEMORY STATS](https://redis.io/docs/latest/commands/memory-stats/) — detailed memory breakdown.
+- [Redis — MEMORY USAGE](https://redis.io/docs/latest/commands/memory-usage/) — key memory estimation, SAMPLES option.
+- [Redis — MEMORY DOCTOR](https://redis.io/docs/latest/commands/memory-doctor/) — heuristic-based diagnostic aid.
+- [Redis — CLIENT LIST](https://redis.io/docs/latest/commands/client-list/) — client state and output buffers.
+- [Redis — Persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/) — RDB, AOF, fork, and copy-on-write.
+- [Redis — Replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/) — backlog and resynchronization.
+- [Redis — Scale with Redis Cluster](https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/) — slot allocation, primary/replica, and multi-node management.

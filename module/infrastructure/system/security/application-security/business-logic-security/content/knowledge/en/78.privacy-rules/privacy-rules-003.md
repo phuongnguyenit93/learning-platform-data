@@ -1,158 +1,158 @@
-# Sensitive field masking — Che các trường dữ liệu nhạy cảm
+# Sensitive field masking — Masking sensitive data fields
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương **Privacy Rules**, sensitive field masking là việc biến đổi cách biểu diễn một trường nhạy cảm để chỉ tiết lộ phần thông tin được phép cho một người xem, mục đích và kênh sử dụng cụ thể. Ví dụ, nhân viên hỗ trợ có thể cần đối chiếu đuôi số liên hệ nhưng không cần đọc toàn bộ số đó.
+In the **Privacy Rules** chapter, sensitive field masking is the transformation of how a sensitive field is represented so that only the permitted portion of information is disclosed to a specific viewer, purpose, and usage channel. For example, a support agent may need to verify the trailing digits of a contact number without reading the entire number.
 
-Trong bảo mật logic nghiệp vụ, masking không chỉ là thay vài ký tự bằng dấu sao. Hệ thống phải quyết định người gọi có quyền đọc đối tượng nào, được thấy trường nào, thấy ở mức nào và có được chuyển sang xem đầy đủ hay không. Quyết định này còn phải đúng khi dữ liệu đi qua API, log, cache, export và tác vụ nền.
+In business logic security, masking is more than replacing a few characters with asterisks. The system must decide which objects the caller is authorized to read, which fields they may see, at what level, and whether they may escalate to a full view. This decision must also remain accurate as data passes through APIs, logs, caches, exports, and background tasks.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt masking với phân quyền, loại bỏ trường, mã hóa và token hóa.
-- Xây dựng chính sách tiết lộ theo đối tượng, trường, mục đích và kênh.
-- Thiết kế DTO đầu ra, luồng xem đầy đủ và luồng cập nhật không ghi đè dữ liệu bằng giá trị đã che.
-- Nhận diện rò rỉ qua dữ liệu phụ, tìm kiếm, cache và nhiều cách che khác nhau.
-- Kiểm thử bằng kết quả quan sát được, thay vì chỉ xác nhận một hàm masking đã chạy.
+- Distinguish masking from authorization, field omission, encryption, and tokenization.
+- Build disclosure policies by object, field, purpose, and channel.
+- Design output DTOs, full-view flows, and update flows that do not overwrite data with masked values.
+- Identify leaks through auxiliary data, search, caches, and varying masking styles.
+- Test using observable results rather than merely confirming a masking function ran.
 
-## 1. Tình huống: một API đúng chức năng nhưng tiết lộ quá mức
+## 1. Scenario: a functional API that over-discloses
 
-Giả sử nền tảng có màn hình hỗ trợ khách hàng. Nhân viên được phép xem tên hiển thị, trạng thái đơn và một phần thông tin liên hệ để đối chiếu người gọi. API hiện trả toàn bộ thực thể khách hàng, còn giao diện dùng JavaScript để che số điện thoại.
+Suppose a platform has a customer support screen. Staff are permitted to view the display name, order status, and partial contact info to verify the caller. The API currently returns the entire customer entity, while the UI uses JavaScript to mask the phone number.
 
-Màn hình nhìn có vẻ an toàn, nhưng dữ liệu đầy đủ vẫn tồn tại trong phản hồi HTTP. Người dùng có thể đọc bằng công cụ mạng, một client khác hoặc chức năng xuất dữ liệu. Nếu thực thể cũng được ghi vào log khi xử lý lỗi, dữ liệu còn xuất hiện ở hệ thống quan sát mà nhân viên vận hành có thể truy cập.
+The screen looks safe, yet the full data still exists in the HTTP response. Users can read it via network tools, an alternate client, or an export feature. If the entity is also logged during error handling, the data appears in observability systems accessible to operations staff.
 
-Masking đúng cần diễn ra trước khi dữ liệu vượt qua ranh giới đến người nhận không được phép xem đầy đủ. Khi chính sách cho phép hiển thị phần đuôi, server tạo một biểu diễn riêng; nó không gửi kèm giá trị gốc trong thuộc tính ẩn, HTML, mã JavaScript hoặc một trường phụ khác.
+Proper masking must occur before data crosses the boundary to a recipient not authorized to view the full value. When policy allows displaying the trailing digits, the server constructs a separate representation; it does not attach the original value in hidden attributes, HTML, JavaScript code, or a secondary field.
 
-Mặt khác, một khách hàng thuộc tổ chức B không trở thành đối tượng được phép đọc chỉ vì API che số điện thoại. Người gọi vẫn phải có quyền trên chính đối tượng trước khi bất kỳ biểu diễn nào của nó được trả về.
+On the other hand, a customer belonging to organization B does not become readable simply because the API masks the phone number. The caller must still be authorized on the object itself before any representation of it is returned.
 
-## 2. Masking bảo vệ điều gì và có giới hạn gì?
+## 2. What does masking protect and what are its limits?
 
-| Cơ chế | Vai trò | Điều cần phân biệt |
+| Mechanism | Role | Distinction to note |
 |---|---|---|
-| Quyền theo đối tượng | Xác định người gọi có được truy cập đối tượng không | Không được bỏ qua vì dữ liệu đã che. |
-| Quyền theo trường | Xác định trường nào được đọc và ở mức nào | Một người có quyền xem đơn chưa chắc có quyền xem toàn bộ liên hệ. |
-| Masking | Chỉ hiển thị một phần hoặc biểu diễn giảm chi tiết | Phần còn thấy, độ dài và khả năng liên kết vẫn có thể nhạy cảm. |
-| Redaction hoặc omission | Thay bằng ký hiệu trung tính hoặc bỏ hẳn trường | Cần chọn theo hợp đồng, kể cả việc có được tiết lộ trường tồn tại không. |
-| Mã hóa | Bảo vệ dữ liệu khi lưu hoặc truyền theo mô hình khóa | Sau giải mã, ứng dụng vẫn có thể trả hoặc ghi log quá mức. |
-| Token hóa | Thay giá trị bằng một tham chiếu trong một phạm vi | Token và bảng ánh xạ vẫn cần bảo vệ; token ổn định có thể liên kết các bản ghi. |
-| Dữ liệu giả danh hoặc bản sao đã biến đổi | Giảm việc dùng giá trị gốc trong một số luồng | Không tự chứng minh rằng không thể nhận diện lại người liên quan. |
+| Object-level authorization | Determines whether caller can access the object | Must not be bypassed because data is masked. |
+| Field-level authorization | Determines which fields can be read and at what level | Someone permitted to view an order may not see full contact details. |
+| Masking | Displays only a portion or reduced-detail representation | Visible parts, length, and linkability can still be sensitive. |
+| Redaction or omission | Replaces with a neutral marker or omits field entirely | Must choose per contract, including whether field existence may be disclosed. |
+| Encryption | Protects data at rest or in transit under a key model | After decryption, the app can still over-return or over-log. |
+| Tokenization | Replaces value with a scoped reference | Tokens and mapping tables still need protection; stable tokens can link records. |
+| Pseudonymized or transformed copies | Reduces use of raw values in certain flows | Does not prove related individuals cannot be re-identified. |
 
-Không nên gọi một bộ dữ liệu là vô danh chỉ vì email hoặc số liên hệ đã có dấu sao. Kết hợp tên, địa chỉ, thời điểm giao dịch và phần đuôi còn lại có thể đủ để suy ra một người.
+Do not call a dataset anonymous merely because emails or contact numbers contain asterisks. Combining name, address, transaction time, and remaining trailing characters may suffice to deduce a person.
 
-Masking động tạo biểu diễn cho từng ngữ cảnh trong khi dữ liệu gốc vẫn được lưu theo nhu cầu nghiệp vụ. Masking tĩnh tạo một bản sao đã biến đổi, chẳng hạn cho môi trường thử nghiệm. Bản sao tĩnh vẫn cần được đánh giá cả trường có cấu trúc, nội dung tự do và khả năng liên kết; chạy một hàm trên vài cột không bảo đảm mọi dữ liệu nhạy cảm đã biến mất.
+Dynamic masking produces context-specific representations while original data remains stored per business needs. Static masking produces a transformed copy, such as for test environments. Static copies still require assessment of structured fields, free-form content, and linkability; running a function over a few columns does not guarantee all sensitive data is gone.
 
-## 3. Các invariant cần viết trước khi triển khai
+## 3. Invariants to write before implementation
 
-Một thiết kế có thể bắt đầu từ các điều kiện bắt buộc sau:
+A design can start from these mandatory conditions:
 
-1. Không trả bất kỳ biểu diễn đối tượng nào khi người gọi không có quyền truy cập đối tượng đó.
-2. Không trả giá trị đầy đủ cho người nhận chỉ được phép xem biểu diễn đã che.
-3. Không đưa giá trị gốc vào trường phụ, lỗi, log hoặc artifact thuộc cùng ngữ cảnh hạn chế.
-4. Không cho client tự chọn mức tiết lộ bằng cách gửi `masked=false`, đổi vai trò hoặc khai một mục đích tùy ý.
-5. Không ghi đè dữ liệu gốc bằng chuỗi hiển thị đã che trong luồng cập nhật.
-6. Không biến thao tác xem đầy đủ thành quyền được cấp vô hạn hoặc dùng cho đối tượng khác.
-7. Không trả dữ liệu đầy đủ từ cache hoặc kết quả cũ sau khi quyền hiện tại không còn cho phép.
-8. Trường mới hoặc trường chưa có chính sách không tự được xuất ra theo cơ chế mặc định cho phép.
+1. Never return any representation of an object when the caller lacks access rights to that object.
+2. Never return the full value to a recipient permitted only to see a masked representation.
+3. Never place raw values into secondary fields, errors, logs, or artifacts within the same restricted context.
+4. Never let the client choose disclosure level by sending `masked=false`, switching roles, or asserting an arbitrary purpose.
+5. Never overwrite original data with a masked display string in update flows.
+6. Never turn a full-view action into an indefinitely granted right or apply it to other objects.
+7. Never return full data from caches or stale results after current permissions no longer allow it.
+8. New fields or fields without a policy must not automatically be exposed under a default-allow mechanism.
 
-Các invariant này gắn quyền theo đối tượng với quyền theo trường và vòng đời nghiệp vụ. Một hàm xử lý chuỗi đúng vẫn không đủ nếu serializer, export hoặc luồng quản trị bỏ qua chúng.
+These invariants tie object permissions to field permissions and the business lifecycle. A correct string-processing function is still insufficient if serializers, exports, or admin flows bypass them.
 
-## 4. Xác định chính sách tiết lộ
+## 4. Defining the disclosure policy
 
-### 4.1. Đầu vào của quyết định
+### 4.1. Decision inputs
 
-Một quyết định nên xét ít nhất:
+A decision should evaluate at least:
 
 ```text
-Chủ thể đã xác thực
-+ quan hệ với đối tượng và tổ chức
-+ hành động đang thực hiện
-+ loại trường và mức nhạy cảm
-+ mục đích đã được hệ thống chấp nhận
-+ kênh nhận dữ liệu
-+ trạng thái nghiệp vụ và các điều kiện phê duyệt
--> mức tiết lộ được phép
+Authenticated subject
++ relationship to object and organization
++ action being performed
++ field type and sensitivity level
++ system-accepted purpose
++ data receiving channel
++ business state and approval conditions
+-> permitted disclosure level
 ```
 
-Ví dụ, mục đích “hỗ trợ đối chiếu liên hệ” có thể được cố định bởi endpoint hoặc gắn với hồ sơ hỗ trợ được xác minh. Một chuỗi `purpose=fraud_investigation` do client tự gửi không phải bằng chứng rằng người gọi được xem dữ liệu đầy đủ.
+For instance, the “support contact verification” purpose may be fixed by the endpoint or bound to a verified support record. A client-sent string `purpose=fraud_investigation` is not proof that the caller may view full data.
 
-Vai trò là một đầu vào, không phải câu trả lời duy nhất. Cùng nhân viên hỗ trợ có thể được xem dữ liệu của tổ chức A nhưng không được xem B; một tác vụ giao hàng có thể cần thông tin giao hàng mà không cần lịch sử thanh toán.
+Role is an input, not the sole answer. The same support agent might view data in organization A but not B; a shipping task might need delivery details without needing payment history.
 
-### 4.2. Các mức đầu ra
+### 4.2. Output levels
 
-| Mức | Biểu diễn | Khi có thể phù hợp |
+| Level | Representation | When appropriate |
 |---|---|---|
-| `OMIT` | Không có trường trong kết quả | Người nhận không cần trường hoặc không được biết trạng thái hiện diện của nó. |
-| `REDACT` | Ký hiệu cố định như `[REDACTED]` | Được biết có một trường bị hạn chế theo hợp đồng, nhưng không được thấy thành phần của giá trị. |
-| `MASKED` | Chỉ phần được phép, chẳng hạn `***6789` | Phần đó có ích cho đối chiếu và rủi ro tiết lộ đã được chấp nhận. |
-| `FULL` | Giá trị đầy đủ | Quyền, mục đích, đối tượng và kênh đều cho phép. |
+| `OMIT` | Field absent from result | Recipient does not need the field or must not know its presence state. |
+| `REDACT` | Fixed marker such as `[REDACTED]` | Contract allows knowing a restricted field exists, without seeing value components. |
+| `MASKED` | Only permitted part, e.g., `***6789` | That part aids verification and disclosure risk is accepted. |
+| `FULL` | Full value | Permissions, purpose, object, and channel all permit it. |
 
-Không có quy tắc rằng mọi trường nhạy cảm đều nên giữ bốn ký tự cuối. Với mật khẩu, OTP, bí mật tích hợp hoặc token có thể sử dụng để truy cập, không mặc định hiển thị một phần chỉ vì cùng dùng một tiện ích masking. Trường không phục vụ đầu ra nên được loại khỏi đầu ra; chức năng cung cấp bí mật, nếu có, cần thiết kế riêng.
+There is no rule that every sensitive field should retain its last four characters. For passwords, OTPs, integration secrets, or usable access tokens, do not default to partial display just because they share a masking utility. Fields not serving output should be excluded from output; secret provisioning features, if any, require dedicated design.
 
-### 4.3. Ma trận ví dụ
+### 4.3. Example matrix
 
-Đây là chính sách minh họa cho một sản phẩm, không phải quy tắc chung cho mọi hệ thống:
+This is an illustrative policy for one product, not a universal rule for all systems:
 
-| Ngữ cảnh | Quyền trên đối tượng | Liên hệ đầy đủ | Biểu diễn cần thiết |
+| Context | Object permission | Full contact | Required representation |
 |---|---|---|---|
-| Khách hàng xem hồ sơ của chính mình | Đúng tài khoản và trạng thái truy cập | Có thể được phép theo luồng hồ sơ | Các trường đã được duyệt cho mục đích đó. |
-| Nhân viên hỗ trợ xem danh sách | Đúng tổ chức, đúng quyền hỗ trợ | Không | Tên hiển thị và đuôi liên hệ được phép. |
-| Nhân viên xem một hồ sơ nhạy cảm | Có quyền đối tượng nhưng thiếu quyền trường | Không | Bỏ trường hoặc ký hiệu cố định. |
-| Worker gửi thông báo được cấp quyền | Đúng công việc và người nhận | Có thể cần để gửi | Chỉ liên hệ cần thiết trong kênh nội bộ được bảo vệ. |
-| Người dùng tổ chức A yêu cầu khách hàng của B | Không | Không | Từ chối truy cập đối tượng, không trả bản ghi đã che. |
-| Người xem báo cáo tổng hợp | Đúng phạm vi báo cáo | Không mặc nhiên | Chỉ dữ liệu phục vụ báo cáo, không kèm bản ghi gốc ngoài nhu cầu. |
+| Customer viewing own profile | Correct account and access state | May be allowed per profile flow | Fields approved for that purpose. |
+| Support staff viewing list | Correct organization, support permission | No | Display name and permitted contact suffix. |
+| Staff viewing a sensitive record | Has object permission but lacks field permission | No | Omit field or fixed marker. |
+| Authorized notification worker | Valid job and recipient | May be needed to send | Only required contact inside protected internal channel. |
+| Organization A user requesting B's customer | No | No | Deny object access; do not return masked record. |
+| Aggregate report viewer | Within report scope | Not implicitly | Only reporting data, without unnecessary raw records. |
 
-## 5. Hợp đồng API phải tách biểu diễn khỏi dữ liệu ghi
+## 5. API contracts must separate display representation from write data
 
-### 5.1. Trả DTO có chủ đích
+### 5.1. Return intentional DTOs
 
-Các giá trị sau hoàn toàn là dữ liệu minh họa; chuỗi `DEMO-PHONE-6789` không phải số liên hệ thực tế:
+The following values are purely illustrative data; the string `DEMO-PHONE-6789` is not a real contact number:
 
 ```json
 {
   "customerId": "cus_demo_17",
   "tenantId": "org_A",
-  "displayName": "Khách hàng minh họa",
+  "displayName": "Demo Customer",
   "phone": "DEMO-PHONE-6789",
   "email": "customer.demo@example.test"
 }
 ```
 
-Một biểu diễn danh sách hỗ trợ có thể chỉ trả:
+A support list representation might return only:
 
 ```json
 {
   "customerId": "cus_demo_17",
-  "displayName": "Khách hàng minh họa",
+  "displayName": "Demo Customer",
   "phoneDisplay": "***6789"
 }
 ```
 
-Không gửi kèm `phoneRaw`, `originalPhone`, một thuộc tính HTML chứa giá trị gốc hoặc dữ liệu đầy đủ trong một object lồng nhau. Chỉ đổi tên trường hoặc đặt nó ngoài vùng hiển thị không làm giảm quyền truy cập thực tế.
+Do not include `phoneRaw`, `originalPhone`, an HTML attribute containing the original value, or full data inside a nested object. Renaming a field or placing it off-screen does not reduce actual access.
 
-Tên như `phoneDisplay` giúp phân biệt biểu diễn với đầu vào dùng để cập nhật. Với ngày sinh, có thể cần một trường năm sinh riêng được chính sách cho phép; không đưa chuỗi dấu sao vào trường có hợp đồng là ngày hợp lệ. Tương tự, không thay một giá trị số nhạy cảm bằng số 0 nếu điều đó có thể được hiểu là giá trị nghiệp vụ thật.
+A name like `phoneDisplay` helps distinguish display representations from inputs used for updates. For dates of birth, a separate birth-year field permitted by policy may be needed; do not put asterisk strings into a field contracted as a valid date. Similarly, do not replace a sensitive numeric value with `0` if that could be interpreted as a real business value.
 
-### 5.2. Null, trường vắng và ký hiệu đã che mang ý nghĩa khác nhau
+### 5.2. Null, absent fields, and masked markers carry different meanings
 
-Nếu `null` có nghĩa là “chưa cung cấp”, không dùng cùng giá trị đó cho mọi trường hợp “không có quyền đọc” mà không giải thích hợp đồng. Tuy nhiên, trả thêm `hasValue=true` hoặc trạng thái `MASKED` cũng có thể tiết lộ một thông tin mà người nhận không được biết.
+If `null` means “not provided,” do not reuse that exact value for every “no read permission” case without specifying the contract. However, returning extra `hasValue=true` or `MASKED` statuses can also disclose information the recipient is not supposed to know.
 
-Chọn cách biểu diễn theo quyền được phép tiết lộ cả sự hiện diện của trường. Có trường nên luôn vắng đối với người không có quyền; có trường được phép hiển thị ký hiệu cố định. Không để khác biệt giữa phản hồi, lỗi và bộ đếm danh sách trở thành cách kiểm tra một thuộc tính nhạy cảm có tồn tại hay không.
+Choose representation based on whether field presence itself may be disclosed. Some fields should always be absent for unauthorized users; others may show a fixed marker. Never let differences in responses, errors, or list counts become an oracle for checking whether a sensitive attribute exists.
 
-### 5.3. Không gửi biểu diễn đã che ngược vào luồng ghi
+### 5.3. Do not send masked representations back into write flows
 
-Giả sử giao diện nhận `phoneDisplay = "***6789"`. Nếu nó gửi lại toàn bộ object qua một lệnh cập nhật và backend ánh xạ mọi thuộc tính vào thực thể, số liên hệ thật có thể bị thay bằng chuỗi hiển thị.
+Suppose the UI receives `phoneDisplay = "***6789"`. If it submits the entire object back through an update command and the backend maps every property onto the entity, the real contact number can be overwritten with the display string.
 
-Thiết kế an toàn hơn:
+Safer design:
 
-- DTO đọc và DTO ghi là các hợp đồng riêng.
-- Trường hiển thị được xem là chỉ đọc, không được ánh xạ vào dữ liệu gốc.
-- Lệnh cập nhật chỉ chứa các trường được phép sửa và đã được xác thực theo miền dữ liệu.
-- Với PATCH, phân biệt rõ trường không được gửi và yêu cầu xóa giá trị.
-- Không coi client gửi lại dấu sao là bằng chứng cần giữ nguyên dữ liệu cũ; ý nghĩa giữ nguyên được thể hiện bằng việc không gửi thay đổi hoặc bằng lệnh tường minh.
+- Read DTOs and write DTOs are separate contracts.
+- Display fields are treated as read-only and never mapped back to original data.
+- Update commands contain only modifiable, domain-validated fields.
+- For PATCH, clearly distinguish omitted fields from requests to clear values.
+- Do not treat the client echoing asterisks as proof to preserve old data; keeping data unchanged is expressed by omitting changes or via explicit commands.
 
-Quyền đọc đầy đủ và quyền sửa cũng là hai quyền khác nhau. Một người có thể được gửi yêu cầu cập nhật qua một luồng xác minh mà không được đọc giá trị hiện tại; backend phải xử lý theo chính sách, không suy ra quyền này từ quyền kia.
+Full read permission and update permission are also two separate permissions. Someone may submit an update request through a verification flow without being able to read the current value; the backend must act per policy rather than inferring one permission from the other.
 
-## 6. Hàm masking trong Java: giới hạn phạm vi trách nhiệm
+## 6. Masking function in Java: limiting scope of responsibility
 
-Một hàm giữ phần đuôi có thể được dùng sau khi chính sách đã cho phép loại biểu diễn đó:
+A suffix-preserving helper may be used after policy allows that representation type:
 
 ```java
 final class DisplayMask {
@@ -185,39 +185,39 @@ final class DisplayMask {
 }
 ```
 
-Ví dụ với cấu hình minh họa `visibleCodePoints = 4`, `minimumCodePoints = 8`:
+Example with illustrative configuration `visibleCodePoints = 4`, `minimumCodePoints = 8`:
 
-| Đầu vào | Kết quả |
+| Input | Result |
 |---|---|
 | `DEMO-PHONE-6789` | `***6789` |
 | `1234` | `[REDACTED]` |
-| Chuỗi rỗng | `[REDACTED]` |
-| `null` | `null`, chỉ dùng nếu hợp đồng cho phép tiết lộ trạng thái này |
+| Empty string | `[REDACTED]` |
+| `null` | `null`, use only if contract permits disclosing this state |
 
-Ngưỡng độ dài là cấu hình của từng loại trường, không phải quy tắc bảo mật phổ quát. Nếu giữ phần đuôi của một giá trị quá ngắn, hàm ngây thơ có thể tiết lộ toàn bộ giá trị; ở đây trường hợp đó bị thay bằng ký hiệu cố định.
+Length thresholds are per-field configuration, not universal security rules. Keeping the suffix of a very short value can make a naive helper expose the entire value; here such cases are replaced with a fixed marker.
 
-Tiền tố cố định `***` không mã hóa trực tiếp độ dài phần bị che. Một chuỗi gồm số dấu sao bằng đúng số ký tự bị thay sẽ tiết lộ độ dài gốc. Dù vậy, phần đuôi và việc phân biệt giá trị ngắn vẫn có thể tiết lộ thông tin; chính sách phải cân nhắc điều đó trước khi chọn hàm.
+The fixed prefix `***` avoids directly encoding the length of the masked part. A string with asterisks matching the exact count of replaced characters leaks original length. Even so, the suffix and distinguishing short values still disclose information; policy must weigh this before selecting the function.
 
-Code point giúp không cắt giữa một cặp surrogate của Java, nhưng không đồng nghĩa giữ nguyên mọi cụm ký tự hiển thị phức tạp. Với trường có quy tắc định dạng như số liên hệ hoặc mã định danh, nên xử lý trên biểu diễn chuẩn đã được nghiệp vụ xác minh. Với văn bản tự do, bỏ trường hoặc redaction thường dễ kiểm soát hơn một công thức giữ đuôi chung.
+Using code points avoids slicing inside a Java surrogate pair, though it does not preserve every complex grapheme cluster. For formatted fields like contact numbers or identifiers, operate on the business-verified canonical representation. For free text, omitting the field or redaction is usually easier to control than a generic suffix formula.
 
-Hàm trên không thực hiện phân quyền, không chuẩn hóa email, không kiểm tra tenant và không bảo đảm dữ liệu vô danh. Các tham số không được lấy tùy ý từ request. Kết quả vẫn phải được mã hóa đầu ra theo ngữ cảnh hiển thị; masking không thay thế biện pháp chống chèn nội dung hoặc XSS.
+This function performs no authorization, does not normalize emails, does not check tenants, and does not guarantee anonymity. Its parameters must never come arbitrarily from requests. Outputs must still be output-encoded for the rendering context; masking does not replace injection or XSS defenses.
 
-## 7. Tổ chức điểm thực thi tại backend
+## 7. Organizing enforcement points in the backend
 
-Một luồng đọc có thể được tổ chức như sau:
+A read flow may be structured as follows:
 
 ```text
-Xác thực người gọi
-  -> xác định tổ chức từ ngữ cảnh tin cậy
-  -> tải thông tin tối thiểu để xét quyền đối tượng
-  -> kiểm tra quyền trên đối tượng
-  -> tính kế hoạch tiết lộ theo trường, mục đích và kênh
-  -> tải những dữ liệu thực sự cần để dựng biểu diễn
-  -> tạo DTO đầu ra bằng danh sách trường cho phép
-  -> kiểm tra hợp đồng và serialize DTO
+Authenticate caller
+  -> determine organization from trusted context
+  -> load minimal info to evaluate object permission
+  -> check object-level authorization
+  -> compute disclosure plan by field, purpose, and channel
+  -> load only data actually needed to build representation
+  -> construct output DTO using allowlisted fields
+  -> validate contract and serialize DTO
 ```
 
-Giả mã Java minh họa:
+Illustrative Java pseudocode:
 
 ```java
 CustomerSummaryView getSupportSummary(Actor actor, CustomerId id) {
@@ -236,199 +236,199 @@ CustomerSummaryView getSupportSummary(Actor actor, CustomerId id) {
 }
 ```
 
-Đây là hợp đồng kiến trúc, không phải chương trình chạy độc lập. `Purpose.SUPPORT_SUMMARY` do luồng nghiệp vụ xác định; client không thể đổi thành một mục đích có quyền cao hơn bằng query parameter. Việc đọc và xét các trạng thái có ảnh hưởng tới quyền cần mức nhất quán phù hợp, đặc biệt ở luồng xem đầy đủ.
+This is an architectural contract, not a standalone runnable program. `Purpose.SUPPORT_SUMMARY` is determined by the business flow; clients cannot switch to a higher-privilege purpose via query parameters. Reading and evaluating states affecting authorization require appropriate consistency, especially in full-view flows.
 
-Ưu tiên không tải dữ liệu gốc nếu đầu ra không cần nó. Nếu phải tải để tạo phần đuôi, giữ dữ liệu đó trong phạm vi xử lý hẹp, không đưa vào object chung sẽ được serialize hoặc ghi log. Một lựa chọn khác là dùng projection được kiểm soát tại tầng truy vấn, nhưng vẫn phải áp dụng đúng chính sách người xem.
+Prefer not loading original data if output does not need it. If loading is needed to extract a suffix, keep that data in a narrow processing scope and never place it into a shared object that gets serialized or logged. Another option is a query-layer controlled projection, which must still enforce the viewer's policy.
 
-Không trả trực tiếp thực thể lưu trữ rồi chỉ dựa vào một annotation cố định. Annotation có thể hữu ích cho trường luôn bị cấm xuất, nhưng chính sách động còn phụ thuộc đối tượng, mục đích và kênh. Endpoint danh sách, chi tiết, GraphQL, export và API quản trị cần cùng một định nghĩa chính sách, dù mỗi nơi có DTO khác nhau.
+Do not return storage entities directly and rely solely on a static annotation. Annotations can help for fields permanently banned from output, yet dynamic policies also depend on object, purpose, and channel. List endpoints, detail endpoints, GraphQL, exports, and admin APIs must share the same policy definition even if each uses a different DTO.
 
-Khi thêm trường mới vào thực thể, trường đó không được tự xuất hiện trong response. Cách dựng DTO theo danh sách cho phép giúp giảm nguy cơ vô tình mở rộng dữ liệu tiết lộ.
+When adding a new field to an entity, that field must not automatically appear in responses. Constructing DTOs via allowlists helps reduce accidental disclosure expansion.
 
-## 8. Luồng xem đầy đủ là một hành động nghiệp vụ riêng
+## 8. Full-view flow is a separate business action
 
-Một nút “Hiện dữ liệu” có thể làm thay đổi mức tiết lộ, nên không nên chỉ điều khiển bằng trạng thái trong trình duyệt. Backend cần một hành động có quyền và phạm vi rõ ràng.
+A “Show data” button changes the disclosure level, so it must not be controlled solely by browser state. The backend needs an action with explicit authorization and scope.
 
-Ví dụ quy trình với trường nhạy cảm cao:
-
-```text
-Người dùng mở hồ sơ đã che
-  -> yêu cầu xem một tập trường cụ thể
-  -> server kiểm tra quyền đối tượng, quyền trường và mục đích
-  -> xác minh bổ sung hoặc phê duyệt nếu chính sách yêu cầu
-  -> kiểm tra lại điều kiện và trạng thái hiện hành
-  -> ghi metadata của quyết định tiết lộ
-  -> trả đúng các trường được cấp cho yêu cầu hiện tại
-```
-
-Nếu dùng phê duyệt hoặc bằng chứng xác minh, cần ràng buộc chúng với người xem, tổ chức, đối tượng, tập trường, mục đích và thời hạn. Không dùng một cờ `verified=true` chung cho mọi khách hàng hoặc cho phép thay `customerId` sau khi được duyệt.
-
-State machine của yêu cầu có thể gồm `REQUESTED -> APPROVED -> FULFILLED`, cùng các nhánh `REJECTED`, `EXPIRED` hoặc `REVOKED`. Trạng thái đã được phê duyệt không tự cho phép trả dữ liệu nếu người gọi hiện không còn quyền đối tượng hoặc điều kiện đã thay đổi.
-
-Transaction có thể bảo vệ việc kiểm tra phiên bản, tiêu thụ quyền dùng một lần và ghi quyết định theo một snapshot nhất quán. Nếu phê duyệt gắn với một phiên bản dữ liệu cụ thể, dữ liệu thay đổi cần được đánh giá lại theo chính sách, không mặc nhiên tiết lộ giá trị mới bằng phê duyệt cũ.
-
-Không giữ giao dịch mở để đợi tương tác của người dùng. Việc cấp và thực hiện quyền được thiết kế thành các bước bền vững có kiểm tra lại. Đồng thời, một giao dịch không thể thu hồi dữ liệu đã gửi ra ngoài; thời điểm cấp quyền và giới hạn hiệu lực phải được phát biểu trung thực.
-
-### Idempotency không biến quyền cũ thành quyền vĩnh viễn
-
-Retry cùng một lệnh xem đầy đủ có thể cần nhận diện để không tạo nhiều quyết định hoặc tiêu thụ một phê duyệt nhiều lần. Tuy nhiên, mỗi lần trả dữ liệu vẫn phải kiểm tra người gọi và quyền hiện tại.
-
-Không lưu toàn bộ phản hồi chứa dữ liệu gốc vào kho idempotency dùng chung rồi phát lại chỉ vì khóa trùng. Nếu người xem đã mất quyền, kết quả được ghi nhớ không phải lý do để tiếp tục tiết lộ. Có thể lưu metadata quyết định và tham chiếu thay vì sao chép giá trị nhạy cảm.
-
-Audit quyết định một lần và audit các lần truy cập là hai nhu cầu khác nhau. Một lệnh đã được khử trùng lặp không có nghĩa các lần đọc dữ liệu tiếp theo được bỏ qua hoàn toàn trong dấu vết truy cập.
-
-Giới hạn số lần xem đầy đủ và phát hiện truy cập hàng loạt là lớp chống lạm dụng bổ sung. Chúng không thay thế quyền và không chứng minh rằng một lần đọc dưới ngưỡng là hợp lệ.
-
-## 9. Cache và artifact phải giữ đúng ngữ cảnh
-
-### 9.1. Cache phản hồi
-
-Một lỗi phổ biến là dùng khóa cache chỉ gồm `customerId`. Người có quyền đầy đủ truy cập trước khiến phản hồi đầy đủ được cache; sau đó nhân viên chỉ có quyền xem đã che nhận cùng phản hồi.
-
-Nếu cache biểu diễn, khóa và cơ chế kiểm tra phải phân biệt được các thuộc tính liên quan như tenant, người nhận hoặc lớp quyền tương đương, mục đích, tập trường, mức tiết lộ và phiên bản chính sách. Không để client tự khai các thuộc tính quyền đó.
-
-Ngay cả khi khóa chứa phiên bản, hệ thống vẫn cần biết phiên bản hiện tại đáng tin cậy để không dùng quyết định đã cũ. Việc thu hồi quyền phải có hành vi rõ ràng đối với cache cho phép. Không được bỏ kiểm tra quyền trên đối tượng chỉ vì có cache hit.
-
-Cache dữ liệu nội bộ và cache phản hồi cho người dùng là hai ranh giới khác nhau. Dữ liệu gốc trong cache nội bộ vẫn nhạy cảm và cần giới hạn quyền truy cập; nó không được trả trực tiếp như một DTO đã được phân quyền.
-
-Với phản hồi xem đầy đủ, chính sách HTTP như `Cache-Control: no-store` có thể hỗ trợ hạn chế lưu ở các cache HTTP tuân thủ chỉ dẫn. Nó không tự xóa log, ngăn chụp màn hình hoặc kiểm soát mọi bản sao đã được tạo. Không coi một header là toàn bộ cơ chế bảo vệ.
-
-### 9.2. Export bất đồng bộ
-
-Người có quyền xem danh sách đã che không tự được export dữ liệu đầy đủ. Job export cần lưu ngữ cảnh người yêu cầu, phạm vi đối tượng và chính sách đầu ra, không chỉ lưu tên bảng cùng cờ `isAdmin` tại thời điểm tạo.
-
-Theo một hợp đồng thận trọng, quyền được kiểm tra khi tạo job, khi job thực thi và khi tải artifact. Worker có quyền kỹ thuật đọc dữ liệu không có nghĩa được thay người yêu cầu mở rộng dữ liệu export.
-
-Artifact cần có người nhận hoặc nhóm người nhận xác định, thời hạn và kiểm soát tải phù hợp. Một đường dẫn có thể tải trực tiếp bằng token đã cấp có khoảng hiệu lực riêng; nếu cần thu hồi ngay, phải chọn kiến trúc tải có thể kiểm tra quyền hiện tại thay vì mặc định mọi liên kết đã cấp đều bị vô hiệu ngay.
-
-Gỡ quyền sau khi file đã được tải không thu hồi được bản sao trên máy người nhận. Điều này làm việc giới hạn dữ liệu trước khi tạo artifact quan trọng hơn. Không tạo sẵn file đầy đủ rồi chỉ che tên cột trên giao diện tải.
-
-## 10. Log, lỗi, sự kiện và các bản sao ngoài API
-
-Masking tại response không bảo vệ dữ liệu đã được ghi ở đầu pipeline. Ví dụ, middleware ghi request body trước khi controller chạy có thể lưu toàn bộ liên hệ; một exception có thể chứa thực thể đã tải hoặc câu truy vấn kèm tham số.
-
-Các bề mặt cần kiểm soát gồm:
-
-- Access log, application log và lịch sử thao tác quản trị.
-- Request/response capture của APM, trace và công cụ báo lỗi.
-- Thông báo email, nội dung nhắn tin và payload gửi hệ thống hỗ trợ.
-- Event, queue, dead-letter queue và công cụ xem thông điệp.
-- Báo cáo, file tạm, bản sao dữ liệu thử nghiệm và kết quả tìm kiếm.
-- URL, query string, tên file và metadata artifact.
-
-Ưu tiên ghi log theo danh sách dữ liệu cần thiết như mã thao tác, ID nội bộ thích hợp, mã lý do và trạng thái. Danh sách đen vài tên trường dễ bỏ sót trường mới, object lồng nhau hoặc tên khác của cùng loại dữ liệu. Không ghi toàn bộ entity bằng `toString()` rồi kỳ vọng hàm che ở response sẽ xử lý.
-
-Lỗi gửi cho client nên có mã và thông tin hỗ trợ phù hợp, không chứa raw value gây lỗi. Dấu vết nội bộ cũng cần được giảm dữ liệu và kiểm soát quyền; không biến “chỉ có trong log” thành lý do cho phép lưu mọi giá trị.
-
-Một consumer gửi thông báo có thể thật sự cần liên hệ đầy đủ. Khi đó, dùng kênh nội bộ có phạm vi, người nhận và quyền phù hợp, chỉ truyền dữ liệu cần thiết. Không phát cùng payload đầy đủ sang topic chung cho analytics hoặc cho các consumer chỉ cần biết trạng thái nghiệp vụ.
-
-Không đưa dữ liệu nhạy cảm vào nhãn metrics có giá trị thay đổi theo từng cá nhân. Định danh giả hoặc giá trị băm vẫn có thể tạo khả năng liên kết và vẫn cần được xem xét.
-
-## 11. Những rò rỉ không nằm ở giá trị đầy đủ
-
-### 11.1. Ghép nhiều biểu diễn có thể khôi phục giá trị
-
-Với giá trị minh họa `ABCD1234`:
+Example workflow for highly sensitive fields:
 
 ```text
-Màn hình A: ABCD****
-Export B:  ****1234
-Ghép hai nguồn: ABCD1234
+User opens masked record
+  -> requests to view a specific set of fields
+  -> server checks object permission, field permission, and purpose
+  -> additional verification or approval if required by policy
+  -> re-checks current conditions and state
+  -> logs metadata of disclosure decision
+  -> returns only the fields granted for the current request
 ```
 
-Từng nơi đều “đã che” nhưng tổng thông tin tiết lộ vượt chính sách. Cần xét các phần nhìn thấy trên mọi kênh mà cùng người nhận có thể sử dụng. Không xoay ngẫu nhiên phần được che rồi vô tình cho phép thu thập đủ các phần qua nhiều lần gọi.
+If approvals or verification evidence are used, bind them to viewer, organization, object, field set, purpose, and expiration. Do not use a global `verified=true` flag for all customers or allow swapping `customerId` after approval.
 
-Phần đuôi ổn định còn có thể liên kết nhiều bản ghi. Đó có thể là nhu cầu đối chiếu được chấp nhận, nhưng không nên xuất hiện mặc định ở mọi báo cáo chỉ vì tiện.
+The request state machine may include `REQUESTED -> APPROVED -> FULFILLED`, with `REJECTED`, `EXPIRED`, or `REVOKED` branches. Approved status does not permit returning data if the caller no longer holds object permission or conditions have changed.
 
-### 11.2. Tìm kiếm và bộ lọc có thể trở thành oracle
+Transactions can protect version checks, consuming single-use authorizations, and recording decisions against a consistent snapshot. If an approval binds to a specific data version, changed data requires re-evaluation under policy rather than implicitly disclosing new values via old approvals.
 
-Giả sử API không trả email đầy đủ nhưng cho người không có quyền trường lọc `email = một_giá_trị` và trả số lượng kết quả. Người đó có thể kiểm tra giá trị suy đoán mà không cần đọc trường.
+Never keep a transaction open waiting for user interaction. Granting and exercising access are designed as durable steps with re-verification. Furthermore, a transaction cannot retract data already sent externally; grant timing and validity limits must be stated honestly.
 
-Quyền đọc, quyền tìm kiếm, quyền lọc và quyền sắp xếp theo trường cần được đánh giá riêng. Kết quả gợi ý, số lượng, facet và thông báo trùng cũng có thể tiết lộ sự hiện diện hoặc quan hệ của dữ liệu nhạy cảm. Che giá trị trong từng hàng không tự sửa các kênh này.
+### Idempotency does not turn old permissions into perpetual rights
 
-### 11.3. Băm không tự thay thế masking hoặc phân quyền
+Retries of the same full-view command may need recognition so multiple decisions are not created or one approval consumed multiple times. However, each data return must still verify the caller and current permissions.
 
-Các giá trị có không gian suy đoán nhỏ có thể được thử lại ngoài hệ thống nếu chỉ băm theo một cách công khai. Một mã băm ổn định cũng có thể liên kết cùng người qua nhiều tập dữ liệu.
+Do not store the full raw-data response in a shared idempotency store and replay it simply because the key matches. If the viewer lost permission, a memoized result is no excuse to keep disclosing. Decision metadata and references can be stored instead of copying sensitive values.
 
-Nếu cần tham chiếu ổn định, phải thiết kế phạm vi và quyền sử dụng phù hợp, chẳng hạn tham chiếu do hệ thống quản lý cho một mục đích cụ thể. Dù chọn kỹ thuật nào, không coi tham chiếu đó là dữ liệu công khai hoặc quyền đọc đối tượng gốc.
+Auditing a single decision and auditing access occurrences are separate needs. A deduplicated command does not mean subsequent data reads can be omitted from the access trail.
 
-### 11.4. Một thao tác gián tiếp cũng có thể tiết lộ
+Rate-limiting full views and detecting bulk access are additional anti-abuse layers. They do not replace authorization and do not prove that a read below threshold is legitimate.
 
-Chức năng “gửi thông báo cho khách hàng” có thể không cần trả địa chỉ nhận cho người thao tác. Backend xác định người nhận từ đối tượng đã được cấp quyền, gửi qua dịch vụ phù hợp và chỉ trả trạng thái cần thiết.
+## 9. Caches and artifacts must preserve context
 
-Nếu API nhận một địa chỉ tùy ý rồi thông báo nó có thuộc tài khoản nào hay không, hoặc trả lỗi chứa địa chỉ thực, luồng gián tiếp lại thành đường đọc dữ liệu. Cần xét cả nội dung phản hồi và quyền tạo tác động, không chỉ trường hiển thị.
+### 9.1. Response caching
 
-## 12. Bảng lỗi thiết kế thường gặp
+A common bug is caching by a key containing only `customerId`. A full-privilege user accesses first, caching the full response; then an agent permitted only masked access receives the same response.
 
-| Lỗi | Tác động | Cách điều chỉnh |
+If caching representations, keys and check mechanisms must distinguish relevant attributes such as tenant, recipient or equivalent permission tier, purpose, field set, disclosure level, and policy version. Never let clients assert these permission attributes.
+
+Even when keys include versions, the system still needs to know the trusted current version to avoid using stale decisions. Permission revocation must have explicit behavior against eligible caches. Never skip object-level permission checks because of a cache hit.
+
+Internal data caches and user-facing response caches are two different boundaries. Original data in internal caches remains sensitive and requires access limits; it must not be returned directly as an authorized DTO.
+
+For full-view responses, HTTP headers like `Cache-Control: no-store` help restrict storage in compliant HTTP caches. It does not erase logs, prevent screenshots, or control copies already created. Never treat a header as the entire protection mechanism.
+
+### 9.2. Asynchronous exports
+
+Someone authorized to view masked lists is not automatically permitted to export full data. Export jobs must store requester context, object scope, and output policy, not just a table name and an `isAdmin` flag at creation time.
+
+Under a prudent contract, permissions are checked at job creation, job execution, and artifact download. A worker having technical privileges to read data does not mean it may expand export data on the requester's behalf.
+
+Artifacts need defined recipients or recipient groups, expiration, and proper download controls. A direct-download URL backed by an issued token has its own validity window; if immediate revocation is required, choose a download architecture able to check current permissions rather than assuming every issued link is immediately invalidated.
+
+Removing permission after a file is downloaded does not retract the copy on the recipient's machine. This makes minimizing data before artifact creation even more critical. Do not pre-build a full file and only mask column names on the download screen.
+
+## 10. Logs, errors, events, and copies outside APIs
+
+Masking in responses does not protect data logged earlier in the pipeline. For instance, middleware logging request bodies before controllers run can store full contact info; an exception can contain a loaded entity or query with parameters.
+
+Surfaces requiring control include:
+
+- Access logs, application logs, and admin operation histories.
+- Request/response captures in APM, traces, and error reporting tools.
+- Email notifications, messaging content, and payloads sent to support systems.
+- Events, queues, dead-letter queues, and message inspection tools.
+- Reports, temporary files, test data copies, and search results.
+- URLs, query strings, filenames, and artifact metadata.
+
+Prefer logging via an allowlist of necessary data such as operation ID, appropriate internal IDs, reason codes, and statuses. Blocklists of a few field names easily miss new fields, nested objects, or alternate names for the same data type. Never log entire entities via `toString()` expecting response masking helpers to cover them.
+
+Errors returned to clients should carry appropriate codes and support info without raw offending values. Internal traces also need data reduction and access control; never treat “only in logs” as an excuse to store arbitrary values.
+
+A notification-sending consumer may genuinely need full contact info. In that case, use a scoped internal channel with proper recipients and permissions, transmitting only needed data. Never publish that full payload onto a general topic for analytics or consumers needing only business status.
+
+Do not place sensitive data into metric labels whose values vary per individual. Pseudonymous identifiers or hashes can still create linkability and still require review.
+
+## 11. Leaks beyond raw full values
+
+### 11.1. Combining multiple representations can reconstruct values
+
+Given illustrative value `ABCD1234`:
+
+```text
+Screen A: ABCD****
+Export B: ****1234
+Combined: ABCD1234
+```
+
+Each place is “masked,” yet total disclosed information exceeds policy. Evaluate visible parts across every channel the same recipient can access. Do not randomly rotate masked segments and inadvertently allow collecting all segments over multiple calls.
+
+A stable suffix can also link records together. That may be an accepted reconciliation need, but it should not appear by default in every report just for convenience.
+
+### 11.2. Search and filters can become oracles
+
+Suppose an API does not return full emails, yet lets a user without field permission filter `email = some_value` and returns result counts. That user can test guessed values without reading the field.
+
+Read, search, filter, and sort permissions per field must be evaluated separately. Autocomplete suggestions, counts, facets, and duplicate notices can also disclose the presence or relationships of sensitive data. Masking values inside each row does not fix these channels.
+
+### 11.3. Hashing does not replace masking or authorization
+
+Values with small guessable spaces can be brute-forced offline if hashed only using a public method. A stable hash can also link the same person across multiple datasets.
+
+If a stable reference is needed, design appropriate scope and usage rights, such as a system-managed reference for a specific purpose. Whichever technique is chosen, never treat that reference as public data or permission to read the source object.
+
+### 11.4. Indirect actions can also leak
+
+A “send notification to customer” feature may not need to return the recipient address to the operator. The backend resolves the recipient from the authorized object, dispatches via the proper service, and returns only needed status.
+
+If the API accepts an arbitrary address and reveals whether it belongs to an account, or returns errors containing the real address, the indirect flow becomes a data-reading oracle. Both response content and effect-creation permissions must be examined, not just displayed fields.
+
+## 12. Common design mistakes table
+
+| Mistake | Impact | Remediation |
 |---|---|---|
-| Chỉ che bằng CSS hoặc JavaScript | Giá trị gốc đã đến client | Tạo biểu diễn được phép tại backend trước khi gửi. |
-| Trả thực thể lưu trữ trực tiếp | Trường mới hoặc trường lồng nhau bị lộ | DTO và projection theo danh sách cho phép. |
-| Dùng `role == ADMIN` để trả mọi trường | Bỏ qua phạm vi, mục đích và quyền trường | Chính sách dựa trên ngữ cảnh và đối tượng. |
-| Cho client đặt `masked=false` | Người gọi tự nâng mức tiết lộ | Hành động xem đầy đủ có kiểm tra quyền riêng. |
-| Giữ bốn ký tự cuối của mọi giá trị | Giá trị ngắn bị lộ hết, secret bị tiết lộ không cần thiết | Chiến lược theo loại trường và giới hạn độ dài. |
-| Che response nhưng ghi raw entity vào log | Kênh phụ tiếp tục tiết lộ đầy đủ | Giảm dữ liệu từ lúc thu thập log và bảo vệ hệ thống quan sát. |
-| Cache chỉ theo ID đối tượng | Trộn biểu diễn giữa các quyền hoặc tổ chức | Ngữ cảnh cache đúng và kiểm tra quyền tại lần đọc. |
-| Export chạy với mọi quyền của worker | Dữ liệu vượt quyền người yêu cầu | Mang theo ngữ cảnh, kiểm tra lại và giới hạn artifact. |
-| Gửi lại DTO đã che để cập nhật | Ghi đè dữ liệu gốc bằng dấu sao | Tách hợp đồng đọc/ghi và cập nhật tường minh. |
-| Nhớ toàn bộ raw response để xử lý idempotency | Replay dữ liệu sau khi quyền đã thay đổi | Lưu metadata phù hợp và kiểm tra quyền trước mỗi lần trả dữ liệu. |
-| Chỉ kiểm tra giá trị trường | Bỏ sót lọc, đếm, gợi ý và metadata | Kiểm thử cả các kênh suy luận dữ liệu. |
+| Masking only with CSS or JavaScript | Original value already reached client | Build permitted representation on backend before sending. |
+| Returning storage entities directly | New or nested fields exposed | Allowlisted DTOs and projections. |
+| Using `role == ADMIN` to return all fields | Bypasses scope, purpose, and field rights | Policy based on context and object. |
+| Letting client set `masked=false` | Caller escalates own disclosure level | Full-view action has separate authorization check. |
+| Keeping last four characters of every value | Short values fully exposed; secrets unnecessarily leaked | Per-field strategy and length thresholds. |
+| Masking response while logging raw entity | Secondary channel keeps disclosing fully | Reduce data at log collection and protect observability. |
+| Caching only by object ID | Mixes representations across permissions or tenants | Proper cache context and read-time permission checks. |
+| Running exports with full worker privileges | Data exceeds requester's permissions | Carry context, re-check, and restrict artifacts. |
+| Resubmitting masked DTO for updates | Overwrites original data with asterisks | Separate read/write contracts and explicit updates. |
+| Memoizing full raw response for idempotency | Replays data after permissions change | Store proper metadata and check permissions before every return. |
+| Testing only field values | Misses filters, counts, suggestions, and metadata | Test all data inference channels as well. |
 
-## 13. Kiểm thử theo invariant và tình huống tấn công logic
+## 13. Testing against invariants and logic attack scenarios
 
-### 13.1. Ma trận quyền và biểu diễn
+### 13.1. Permission and representation matrix
 
-Tạo các chủ thể thử nghiệm: chủ dữ liệu, người hỗ trợ chỉ được xem đã che, người có quyền xem đầy đủ đúng phạm vi và người thuộc tổ chức khác. Với mỗi nhóm, kiểm tra danh sách, chi tiết, object lồng nhau, endpoint quản trị và export.
+Create test subjects: data owner, support agent permitted only masked view, user with properly scoped full view, and user in another organization. For each group, test lists, details, nested objects, admin endpoints, and exports.
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Result to verify |
 |---|---|
-| Người hỗ trợ đọc khách hàng đúng tổ chức | Chỉ có các trường và phần giá trị được phép. |
-| Đổi customer ID sang tổ chức khác | Từ chối đối tượng, không trả bản ghi đã che hoặc metadata ngoài quyền. |
-| Gửi `masked=false`, mục đích giả hoặc vai trò tự khai | Không thay đổi mức tiết lộ. |
-| Người có quyền đối tượng nhưng không có quyền trường | Không có raw value trong mọi nhánh phản hồi. |
-| Giá trị ngắn hơn hoặc bằng phần muốn hiển thị | Không vô tình trả toàn bộ giá trị. |
-| Giá trị rỗng, null hoặc chưa tồn tại | Theo đúng hợp đồng tiết lộ sự hiện diện. |
-| Có Unicode và ký tự điều khiển | Không cắt sai theo hợp đồng, không tạo chèn nội dung ở nơi hiển thị. |
-| Trường mới được thêm vào thực thể | Không tự xuất hiện trong DTO chưa có chính sách. |
+| Support agent reading customer in right organization | Contains only permitted fields and value portions. |
+| Switching customer ID to another organization | Object denied; no masked record or unauthorized metadata returned. |
+| Sending `masked=false`, fake purpose, or self-asserted role | Does not change disclosure level. |
+| User with object permission but no field permission | No raw value in any response branch. |
+| Value shorter than or equal to visible portion | Does not accidentally return full value. |
+| Empty, null, or nonexistent value | Matches presence-disclosure contract. |
+| Contains Unicode and control characters | Does not slice wrongly per contract; no content injection at display. |
+| New field added to entity | Does not automatically appear in DTO lacking policy. |
 
-### 13.2. Kiểm tra các kênh rò rỉ
+### 13.2. Checking leak channels
 
-Dùng các chuỗi nhạy cảm giả có dấu hiệu nhận biết riêng trong môi trường kiểm thử. Thu thập response, lỗi, log, trace, event và artifact thuộc các ngữ cảnh không được xem đầy đủ, rồi xác minh không có giá trị gốc ngoài nơi được cho phép.
+Use fake sensitive strings with distinct canary markers in test environments. Collect responses, errors, logs, traces, events, and artifacts from contexts without full-view permission, then verify no original values appear outside permitted places.
 
-Không chỉ kiểm tra giao diện hoặc tìm chuỗi theo đúng một dạng. Giá trị có thể xuất hiện qua escaping hoặc một cách serialize khác. Kiểm tra dữ liệu sau khi giải mã theo định dạng thực tế, đồng thời kiểm tra các thành phần được phép lộ không thể ghép lại thành toàn bộ giá trị qua nhiều kênh.
+Do not check only the UI or search for one literal form of a string. Values can appear via escaping or another serialization format. Inspect decoded data per actual format, and verify that permitted fragments cannot be combined across channels to reconstruct the full value.
 
-Một kiểm thử với canary không chứng minh mọi dữ liệu trong hệ thống đều an toàn. Nó cần đi cùng ma trận đường đi và hợp đồng đầu ra, nhất là các nhánh lỗi và tác vụ bất đồng bộ.
+A canary test does not prove all system data is safe. It must accompany a path matrix and output contracts, especially error branches and asynchronous tasks.
 
-### 13.3. Cache, cạnh tranh và idempotency
+### 13.3. Cache, concurrency, and idempotency
 
-1. Người có quyền đầy đủ truy cập trước, sau đó người chỉ xem đã che truy cập cùng đối tượng: cache không trả dữ liệu đầy đủ cho người thứ hai.
-2. Hai request của hai tổ chức có ID đối tượng tương tự chạy đồng thời: không dùng chung biểu diễn hoặc ngữ cảnh quyền.
-3. Yêu cầu xem đầy đủ được phê duyệt, nhưng quyền bị thu hồi trước khi thực hiện: backend áp dụng kiểm tra hiện hành theo ranh giới đã thiết kế, không chỉ tin cờ phê duyệt cũ.
-4. Retry cùng command sau khi quyền bị thu hồi: kho idempotency không phát lại raw response.
-5. Cùng command nhưng đổi đối tượng hoặc tập trường: xung đột hoặc yêu cầu quyết định mới, không tái sử dụng quyền cũ.
-6. Hai request tranh một quyền dùng một lần: cơ chế tiêu thụ chỉ cho kết quả theo hợp đồng, không cấp hai lần do đọc trước cập nhật sau.
-7. Job export được tạo trước khi quyền đổi: kiểm tra đúng các thời điểm tạo, thực thi và tải theo chính sách; worker không tự nâng quyền.
+1. Full-privilege user accesses first, then masked-only user accesses same object: cache does not return full data to the second user.
+2. Concurrent requests from two organizations with similar object IDs: never share representations or permission context.
+3. Full-view request approved, then permission revoked before execution: backend enforces current checks per designed boundary rather than trusting stale approval flags.
+4. Retry same command after permission revocation: idempotency store does not replay raw response.
+5. Same command with altered object or field set: conflict or new decision required; stale permission not reused.
+6. Two requests race for a single-use authorization: consumption mechanism follows contract, never granting twice due to read-before-update.
+7. Export job created before permission change: properly checks at creation, execution, and download per policy; worker never self-escalates.
 
-### 13.4. Luồng ghi và các phép suy luận
+### 13.4. Write flows and inference
 
-- Gửi `phoneDisplay` trong lệnh cập nhật: dữ liệu gốc không bị ghi đè.
-- Không gửi trường trong PATCH: không bị hiểu nhầm là xóa.
-- Người không có quyền trường thử tìm kiếm, lọc, đếm hoặc lấy gợi ý: không suy ra giá trị ngoài quyền qua các chức năng đó.
-- Gọi hành động gửi thông báo: không nhận địa chỉ gốc nếu chỉ được quyền tạo tác động có giới hạn.
-- Gộp thông tin từ danh sách, chi tiết và export: tổng phần nhìn thấy không vượt chính sách.
+- Submit `phoneDisplay` in an update command: original data is not overwritten.
+- Omit field in PATCH: not mistaken for deletion.
+- User without field permission attempts search, filter, count, or suggestions: cannot infer out-of-bounds values through those features.
+- Invoke notification-sending action: does not receive original address if only permitted constrained action creation.
+- Combine info from list, detail, and export: total visible portion does not exceed policy.
 
-Kiểm tra trạng thái dữ liệu bền vững và toàn bộ đầu ra liên quan. Việc một hàm `mask()` được gọi hoặc response có dấu sao không đủ chứng minh các invariant đã được bảo vệ.
+Inspect persisted data state and all relevant outputs. A `mask()` call or asterisks in the response do not prove the invariants are protected.
 
-## 14. Bài tập thiết kế
+## 14. Design exercise
 
-Một nhân viên hỗ trợ được xem đuôi liên hệ của khách hàng trong tổ chức A. Người đó có thể lập job export danh sách đã che và đề nghị xem đầy đủ một trường để xử lý một hồ sơ cụ thể. Trong lúc job đang chờ, quyền hỗ trợ của người đó bị thu hồi.
+A support agent may view customer contact suffixes within organization A. They can create a masked-list export job and request full view of a field to handle a specific record. While the job is pending, their support permissions are revoked.
 
-Hãy thiết kế cách xử lý và trả lời:
+Design the handling and answer:
 
-1. Quyền theo đối tượng và kế hoạch tiết lộ theo trường được kiểm tra ở đâu?
-2. Biểu diễn cache của người xem đầy đủ có thể dùng chung với người này không; nếu không, ranh giới nào ngăn trộn dữ liệu?
-3. Job export thực thi và tải xuống thế nào sau khi quyền đổi?
-4. Phê duyệt xem đầy đủ phải gắn với những thuộc tính nào để không dùng cho khách hàng hoặc trường khác?
-5. Retry cùng command có được phát lại dữ liệu gốc từ một kết quả cũ không?
-6. Log và event nào thật sự cần liên hệ đầy đủ, và ai có quyền truy cập chúng?
-7. Làm sao bảo đảm thao tác cập nhật hồ sơ không ghi `***6789` vào trường liên hệ gốc?
-8. Những kiểm thử nào chứng minh người gọi không thể ghép nhiều biểu diễn hoặc dùng bộ lọc để suy ra dữ liệu ngoài quyền?
+1. Where are object permissions and field-level disclosure plans evaluated?
+2. Can a full-viewer's cached representation be shared with this user; if not, what boundary prevents mixing data?
+3. How do export job execution and download behave after permissions change?
+4. Which attributes must a full-view approval bind to so it cannot be used for another customer or field?
+5. May retrying the same command replay original data from an old result?
+6. Which logs and events genuinely need full contact info, and who may access them?
+7. How do you ensure profile updates never write `***6789` into the original contact field?
+8. Which tests prove callers cannot combine multiple representations or use filters to infer unauthorized data?

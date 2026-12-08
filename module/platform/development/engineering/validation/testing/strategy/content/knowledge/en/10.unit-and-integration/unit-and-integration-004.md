@@ -1,61 +1,61 @@
-# Chọn mock, stub, fake hoặc thành phần phụ thuộc thật theo mục tiêu
+# Choosing Mocks, Stubs, Fakes, or Real Dependencies by Goal
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong kiểm thử đơn vị và kiểm thử tích hợp, một thành phần thường phụ thuộc vào cơ sở dữ liệu, dịch vụ bên ngoài, đồng hồ hệ thống, hàng đợi, bộ lưu trữ hoặc các thành phần khác. Cách kiểm soát những phụ thuộc này ảnh hưởng trực tiếp đến loại bằng chứng mà bài kiểm thử cung cấp. Dùng mock, stub, fake hay thành phần thật không chỉ là lựa chọn công cụ; đó là quyết định về ranh giới kiểm thử, tính cô lập, độ tin cậy và chi phí vận hành.
+In unit and integration testing, a component often depends on databases, external services, system clocks, queues, storage, or other components. How these dependencies are controlled directly affects the type of evidence a test provides. Using a mock, stub, fake, or real component is not merely a tooling choice; it is a decision about test boundaries, isolation, reliability, and operational cost.
 
-Trong chiến lược VALIDATION_TESTING_STRATEGY, lựa chọn phù hợp phải bắt đầu từ câu hỏi cần xác minh. Nếu cần cung cấp một phản hồi xác định để kiểm tra nhánh xử lý, stub có thể phù hợp. Nếu cần xác minh một cộng tác viên nhận đúng lệnh hoặc dữ liệu, mock có thể hữu ích. Nếu cần một triển khai nhẹ nhưng có hành vi thực tế, fake có thể giúp kiểm thử nhanh. Nếu cần bằng chứng rằng ứng dụng tương tác đúng với cơ sở dữ liệu, broker hoặc dịch vụ thật, cần kiểm thử tích hợp với phụ thuộc thật hoặc môi trường tương đương.
+In the VALIDATION_TESTING_STRATEGY, the right choice must start from the question to verify. If you need to provide a deterministic response to test a processing branch, a stub may fit. If you need to verify that a collaborator receives the right command or data, a mock can be useful. If you need a lightweight implementation with realistic behavior, a fake can keep tests fast. If you need evidence that the application interacts properly with a real database, broker, or service, you need integration tests with real dependencies or an equivalent environment.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích test double và phân biệt mock, stub, fake với phụ thuộc thật.
-- Chọn cách thay thế hoặc giữ phụ thuộc theo mục tiêu kiểm thử.
-- Nhận biết lợi ích, giới hạn và rủi ro của từng lựa chọn.
-- Thiết kế kiểm thử cô lập mà vẫn bảo vệ được hợp đồng và hành vi tích hợp.
-- Tránh over-mocking, kiểm thử giả định của mock và các kiểm thử phụ thuộc môi trường thiếu ổn định.
-- Xây dựng chiến lược kết hợp unit test, contract test và integration test.
+- Explain test doubles and distinguish mocks, stubs, and fakes from real dependencies.
+- Choose whether to replace or keep a dependency according to the testing goal.
+- Recognize benefits, limitations, and risks of each option.
+- Design isolated tests that still protect contracts and integration behavior.
+- Avoid over-mocking, testing mock assumptions, and unstable environment-dependent tests.
+- Build a strategy combining unit tests, contract tests, and integration tests.
 
-## 1. Bắt đầu từ mục tiêu và ranh giới kiểm thử
+## 1. Start from the Testing Goal and Boundaries
 
-Trước khi chọn mock hay dùng cơ sở dữ liệu thật, hãy xác định chính xác điều cần kiểm tra. Một bài kiểm thử tốt trả lời một câu hỏi có phạm vi rõ ràng, chẳng hạn:
+Before choosing a mock or using a real database, define exactly what needs to be tested. A good test answers a clearly scoped question, such as:
 
-- Hàm tính phí có áp dụng đúng quy tắc cho các trường hợp biên không?
-- Dịch vụ có xử lý đúng khi cổng thanh toán trả về timeout không?
-- Thành phần đặt hàng có gửi đúng yêu cầu đến dịch vụ kho không?
-- Repository có lưu và truy vấn dữ liệu đúng trên hệ quản trị cơ sở dữ liệu đang dùng không?
-- Ứng dụng có tương thích với hợp đồng API của dịch vụ bên ngoài không?
+- Does the fee calculation function apply rules properly for boundary cases?
+- Does the service handle a payment gateway timeout response properly?
+- Does the ordering component send the right request to the inventory service?
+- Does the repository persist and query data accurately on the database engine in use?
+- Is the application compatible with an external service's API contract?
 
-Tiếp theo, xác định đối tượng kiểm thử (system under test, SUT), các cộng tác viên trực tiếp và ranh giới cần bảo vệ. Ví dụ, khi kiểm thử dịch vụ đặt hàng, đối tượng kiểm thử có thể là OrderService. Các cộng tác viên là OrderRepository, PaymentGateway, InventoryClient và Clock. Nhóm cần quyết định cộng tác viên nào sẽ được thay thế, cộng tác viên nào cần chạy thật và hành vi nào phải được xác minh ở cấp tích hợp.
+Next, identify the system under test (SUT), direct collaborators, and boundaries to protect. For example, when testing an ordering service, the SUT may be OrderService. Collaborators include OrderRepository, PaymentGateway, InventoryClient, and Clock. The team must decide which collaborators will be replaced, which must run for real, and which behaviors must be verified at the integration level.
 
-Không nên chọn test double chỉ vì nó giúp test chạy nhanh. Cần hỏi liệu bằng chứng tạo ra có phù hợp với câu hỏi hay không. Một mock có thể chứng minh ứng dụng đã gọi một phương thức với tham số nhất định, nhưng không chứng minh dịch vụ bên ngoài thực sự hiểu yêu cầu đó. Một stub có thể giúp kiểm tra nhánh xử lý lỗi, nhưng không chứng minh cơ sở dữ liệu lưu dữ liệu đúng. Một fake có thể cung cấp hành vi nhất quán trong kiểm thử, nhưng không chứng minh fake tương đương hoàn toàn với sản phẩm thật.
+Do not choose a test double solely because it makes tests run fast. Ask whether the generated evidence fits the question. A mock can prove that the application called a method with given arguments, but does not prove the external service actually understands that request. A stub can help test error-handling branches, but does not prove the database stores data properly. A fake can offer consistent behavior in tests, but does not prove full equivalence to the real product.
 
-## 2. Test double là gì?
+## 2. What Is a Test Double?
 
-**Test double** là một đối tượng hoặc thành phần được sử dụng thay cho phụ thuộc thật trong một bài kiểm thử. Tên gọi này được dùng như thuật ngữ chung cho các dạng thay thế như dummy, stub, spy, mock và fake. Mỗi dạng phục vụ mục đích khác nhau; trong bài học này, trọng tâm là stub, mock và fake.
+A **test double** is an object or component used in place of a real dependency in a test. The term serves as an umbrella name for substitute forms such as dummy, stub, spy, mock, and fake. Each form serves a distinct purpose; in this lesson, the focus is on stubs, mocks, and fakes.
 
-Test double có thể giúp:
+Test doubles can help:
 
-- Cô lập đối tượng đang kiểm thử khỏi phụ thuộc chậm, khó khởi tạo hoặc khó kiểm soát.
-- Tạo tình huống hiếm gặp như timeout, lỗi mạng, dữ liệu bất thường hoặc phản hồi thất bại.
-- Kiểm soát đầu vào và kết quả để kiểm thử lặp lại được.
-- Xác minh cách thành phần phối hợp với cộng tác viên.
-- Giảm chi phí chạy kiểm thử và hạn chế phụ thuộc vào dịch vụ bên ngoài.
+- Isolate the system under test from slow, hard-to-initialize, or hard-to-control dependencies.
+- Reproduce rare situations such as timeouts, network errors, unusual data, or failed responses.
+- Control inputs and outcomes so tests are repeatable.
+- Verify how a component collaborates with its peers.
+- Reduce test execution costs and limit reliance on external services.
 
-Tuy nhiên, test double cũng có thể tạo ra rủi ro:
+However, test doubles can also introduce risks:
 
-- Hành vi thay thế khác với phụ thuộc thật.
-- Bài kiểm thử chỉ xác minh cách cài đặt hiện tại thay vì hành vi mong đợi.
-- Mock quá sâu khiến thay đổi cấu trúc nội bộ làm hỏng nhiều test dù chức năng vẫn đúng.
-- Fake không được kiểm tra tương thích nên có thể che giấu sai lệch.
-- Bộ kiểm thử không chạy với phụ thuộc thật nên bỏ sót lỗi cấu hình, giao thức, truy vấn hoặc serialization.
+- Substitute behavior diverges from real dependencies.
+- Tests verify only the current implementation instead of expected behavior.
+- Deep mocking causes internal structural changes to break many tests even when functionality stays intact.
+- Fakes without compatibility checks hide discrepancies.
+- Suites never run against real dependencies, missing configuration, protocol, query, or serialization defects.
 
-Cần xem test double là công cụ có mục tiêu, không phải cách thay thế mọi phụ thuộc trong mọi loại kiểm thử.
+Treat test doubles as targeted tools, not a way to replace every dependency in every type of test.
 
-## 3. Stub: cung cấp câu trả lời đã định trước
+## 3. Stub: Supplying Predefined Answers
 
-**Stub** là một test double cung cấp dữ liệu hoặc phản hồi được định trước khi đối tượng kiểm thử gọi đến nó. Stub thường dùng để kiểm soát đầu vào gián tiếp của SUT và đưa SUT vào một trạng thái hoặc nhánh xử lý cụ thể.
+A **stub** is a test double that supplies predefined data or responses when called by the system under test. Stubs are typically used to control indirect inputs of the SUT and steer the SUT into a specific state or processing branch.
 
-Ví dụ, OrderService cần kiểm tra cách xử lý khi dịch vụ kho báo hết hàng. Stub InventoryClient có thể trả về trạng thái OUT_OF_STOCK mà không cần kết nối đến hệ thống kho thật.
+For example, OrderService needs to verify how it handles an out-of-stock response from the inventory service. An InventoryClient stub can return OUT_OF_STOCK without connecting to the real inventory system.
 
 ~~~java
 interface InventoryClient {
@@ -78,7 +78,7 @@ class OrderService {
     }
 }
 
-// Stub đơn giản trả về kết quả được cấu hình trước.
+// Simple stub returning a preconfigured result.
 class OutOfStockStub implements InventoryClient {
     @Override
     public InventoryStatus check(String sku, int quantity) {
@@ -87,21 +87,21 @@ class OutOfStockStub implements InventoryClient {
 }
 ~~~
 
-Bài kiểm thử có thể tạo OrderService với OutOfStockStub và xác minh canPlaceOrder trả về false. Mục tiêu là kiểm tra SUT xử lý đúng phản hồi hết hàng. Test không cần chứng minh rằng InventoryClient gửi HTTP request đúng; đó là câu hỏi của kiểm thử tích hợp hoặc contract test.
+A test can instantiate OrderService with OutOfStockStub and verify that canPlaceOrder returns false. The goal is to verify that the SUT handles an out-of-stock response properly. The test does not need to prove that InventoryClient sends the right HTTP request; that is a question for integration or contract testing.
 
-### 3.1. Khi nào nên dùng stub?
+### 3.1. When to Use a Stub?
 
-- Cần cung cấp dữ liệu đầu vào gián tiếp để kiểm tra một nhánh xử lý.
-- Cần mô phỏng phản hồi thành công, thất bại hoặc giá trị biên.
-- Phụ thuộc thật chậm, không ổn định hoặc khó tạo trạng thái mong muốn.
-- Cần kiểm thử timeout, lỗi mạng, dịch vụ không sẵn sàng hoặc hạn mức bị vượt.
-- Muốn xác minh kết quả của SUT mà không cần xác minh tương tác với phụ thuộc.
+- Need to supply indirect input data to exercise a processing branch.
+- Need to simulate success, failure, or boundary-value responses.
+- The real dependency is slow, unstable, or hard to put into the desired state.
+- Need to test timeouts, network errors, service unavailability, or exceeded quotas.
+- Want to verify SUT outcomes without verifying interactions with the dependency.
 
-Stub thường không cần ghi nhận hoặc xác minh mọi lời gọi. Nó chủ yếu trả lời câu hỏi “nếu phụ thuộc trả về kết quả này thì SUT xử lý thế nào?”. Nếu bài kiểm thử cần khẳng định SUT đã gửi đúng lệnh hoặc không gửi lệnh trong một tình huống, mock hoặc spy có thể phù hợp hơn.
+Stubs generally do not need to record or verify every call. They mainly answer "if the dependency returns this result, how does the SUT handle it?" If a test needs to assert that the SUT sent the right command or refrained from sending one in a scenario, a mock or spy may fit better.
 
-### 3.2. Stub có thể mô phỏng lỗi như thế nào?
+### 3.2. How Can a Stub Simulate Failures?
 
-Ví dụ, một stub có thể ném exception để kiểm tra việc xử lý khi dịch vụ ngoài không phản hồi:
+For example, a stub can throw an exception to test handling when an external service stops responding:
 
 ~~~java
 class PaymentTimeoutStub implements PaymentGateway {
@@ -112,20 +112,20 @@ class PaymentTimeoutStub implements PaymentGateway {
 }
 ~~~
 
-SUT có thể được kiểm tra xem có chuyển trạng thái đơn hàng sang PENDING, ghi nhận mã giao dịch để đối soát và tránh gửi yêu cầu thanh toán trùng hay không. Những hành vi này cần được xác định theo yêu cầu nghiệp vụ; không nên giả định rằng mọi timeout đều có nghĩa giao dịch thất bại, vì nhà cung cấp có thể đã xử lý giao dịch nhưng phản hồi bị mất.
+The SUT can be verified to check whether it transitions the order to PENDING, records a transaction reference for reconciliation, and avoids sending duplicate payment requests. These behaviors must be defined by business requirements; do not assume every timeout means a failed transaction, as the provider may have processed the transaction while the response was lost.
 
-## 4. Mock: xác minh tương tác với cộng tác viên
+## 4. Mock: Verifying Interactions with Collaborators
 
-**Mock** là test double được cấu hình để ghi nhận hoặc xác minh cách SUT tương tác với nó. Nhóm thường dùng mock khi tương tác là một phần quan trọng của hợp đồng cần kiểm tra, chẳng hạn gửi thông báo, gọi dịch vụ thanh toán, phát sự kiện hoặc không gọi một thao tác khi điều kiện chưa đạt.
+A **mock** is a test double configured to record or verify how the SUT interacts with it. Teams typically use mocks when the interaction is an important part of the contract under test—such as sending notifications, calling a payment service, emitting events, or omitting an operation when conditions are unmet.
 
-Ví dụ, sau khi tạo đơn hàng thành công, OrderService cần yêu cầu NotificationSender gửi thông báo xác nhận. Mock có thể xác minh thông điệp được gửi đúng một lần với mã đơn hàng tương ứng.
+For example, after successfully creating an order, OrderService must tell NotificationSender to send a confirmation. A mock can verify that the message is sent exactly once with the corresponding order ID.
 
 ~~~java
 interface NotificationSender {
     void sendOrderConfirmation(String orderId);
 }
 
-// Minh họa phong cách kiểm tra bằng mock của một thư viện mocking.
+// Illustrating mock-based verification style from a mocking library.
 @Test
 void sendsConfirmationAfterOrderIsCreated() {
     NotificationSender sender = mock(NotificationSender.class);
@@ -137,33 +137,33 @@ void sendsConfirmationAfterOrderIsCreated() {
 }
 ~~~
 
-Trong ví dụ, điểm cần xác minh là tương tác gửi thông báo. Nếu mục tiêu chỉ là kiểm tra giá trị trả về của OrderService, việc xác minh từng lời gọi nội bộ có thể không cần thiết. Mock hữu ích khi lời gọi có ý nghĩa quan sát được hoặc là một phần của hợp đồng cộng tác.
+In the example, what needs verification is the notification-sending interaction. If the goal were merely checking OrderService's return value, verifying every internal call might be unnecessary. Mocks are useful when a call has observable significance or belongs to a collaboration contract.
 
-### 4.1. Khi nào nên dùng mock?
+### 4.1. When to Use a Mock?
 
-- Cần xác minh một lệnh quan trọng đã được gửi đến cộng tác viên.
-- Cần xác minh số lần gọi, thứ tự gọi hoặc tham số của một tương tác có ý nghĩa.
-- Cần đảm bảo không thực hiện tác động ngoài ý muốn, ví dụ không gửi thanh toán khi dữ liệu không hợp lệ.
-- Cần kiểm tra ứng dụng phát sự kiện hoặc gửi thông điệp khi điều kiện nghiệp vụ được đáp ứng.
-- Cần mô phỏng một phụ thuộc mà hành vi tương tác của nó là nội dung chính cần xác minh.
+- Need to verify a critical command was sent to a collaborator.
+- Need to verify call count, call order, or arguments of a meaningful interaction.
+- Need to guarantee no unintended side effects occur, such as not sending a charge when data is invalid.
+- Need to verify the application emits events or sends messages when business conditions are met.
+- Need to simulate a dependency whose interaction behavior is the primary content under verification.
 
-### 4.2. Cẩn trọng với kiểm thử dựa quá nhiều vào tương tác
+### 4.2. Be Careful with Overly Interaction-Driven Tests
 
-Mock có thể làm test gắn chặt với cấu trúc nội bộ. Ví dụ, một test xác minh OrderService gọi đúng ba phương thức repository theo đúng thứ tự có thể thất bại sau khi nhóm tối ưu truy vấn, dù trạng thái đơn hàng cuối cùng vẫn chính xác.
+Mocks can tightly couple tests to internal structure. For instance, a test verifying that OrderService calls three specific repository methods in exact order may fail after the team optimizes queries, even though the final order state remains accurate.
 
-Nên ưu tiên xác minh tương tác khi nó có ý nghĩa nghiệp vụ hoặc là hợp đồng cần bảo vệ. Tránh kiểm tra các lời gọi nội bộ không ảnh hưởng đến kết quả quan sát được. Một số nguyên tắc:
+Prioritize verifying interactions when they have business meaning or form a contract to protect. Avoid asserting internal calls that do not affect observable outcomes. Several guidelines:
 
-- Xác minh các tác động có ý nghĩa như gửi thanh toán, phát sự kiện hoặc gửi thông báo.
-- Không mock các đối tượng giá trị đơn giản hoặc logic thuần không có phụ thuộc bên ngoài.
-- Hạn chế xác minh thứ tự gọi trừ khi thứ tự đó thực sự quan trọng.
-- Tránh dùng mock để tái tạo toàn bộ thuật toán hoặc luồng nội bộ của SUT.
-- Khi cần kiểm tra kết quả cuối cùng, ưu tiên trạng thái hoặc đầu ra quan sát được thay vì chi tiết triển khai.
+- Verify meaningful side effects such as charging payments, emitting events, or sending notifications.
+- Do not mock simple value objects or pure logic without external dependencies.
+- Limit call-order assertions unless that order truly matters.
+- Avoid using mocks to re-encode the entire internal algorithm or flow of the SUT.
+- When verifying final outcomes, prefer observable state or outputs over implementation details.
 
-## 5. Fake: triển khai nhẹ nhưng có hành vi thực tế
+## 5. Fake: Lightweight Implementation with Realistic Behavior
 
-**Fake** là một triển khai thay thế có thể hoạt động thực sự nhưng đơn giản hơn hoặc không phù hợp để dùng trong production. Fake không chỉ trả về một giá trị cố định; nó thực hiện một phần hành vi của phụ thuộc.
+A **fake** is a substitute implementation that genuinely works, though simpler or unsuitable for production use. A fake does not merely return a fixed value; it implements part of the dependency's behavior.
 
-Ví dụ, FakeOrderRepository có thể lưu đối tượng trong bộ nhớ và hỗ trợ tìm kiếm theo ID. Nó cho phép kiểm thử dịch vụ nghiệp vụ mà không cần khởi động cơ sở dữ liệu.
+For example, FakeOrderRepository can store objects in memory and support lookup by ID. It enables testing business service logic without starting a database.
 
 ~~~java
 interface OrderRepository {
@@ -186,143 +186,143 @@ class InMemoryOrderRepository implements OrderRepository {
 }
 ~~~
 
-Fake này thực hiện thao tác lưu và đọc trong bộ nhớ. Nó phù hợp để kiểm thử logic của dịch vụ sử dụng repository, nhưng không chứng minh rằng câu SQL, transaction, index, ràng buộc hoặc cấu hình cơ sở dữ liệu thật hoạt động đúng.
+This fake performs in-memory save and read operations. It fits testing service logic that uses the repository, but does not prove that SQL statements, transactions, indexes, constraints, or real database settings work properly.
 
-### 5.1. Khi nào nên dùng fake?
+### 5.1. When to Use a Fake?
 
-- Cần một phụ thuộc có hành vi thực tế hơn stub nhưng nhẹ hơn hệ thống thật.
-- Nhiều bài kiểm thử cần dùng cùng một triển khai thay thế.
-- Muốn kiểm thử logic nghiệp vụ với trạng thái có thể tạo và truy vấn.
-- Phụ thuộc thật tốn kém hoặc khó chạy trong mỗi bài unit test.
-- Có thể duy trì fake đơn giản và xác minh nó phù hợp với hợp đồng của phụ thuộc thật.
+- Need a dependency with more realistic behavior than a stub, yet lighter than the real system.
+- Multiple tests need to reuse the same substitute implementation.
+- Want to test business logic with state that can be created and queried.
+- The real dependency is costly or hard to run in every unit test.
+- Can keep the fake simple and verify it aligns with the real dependency's contract.
 
-### 5.2. Giới hạn của fake
+### 5.2. Limitations of Fakes
 
-Fake có nguy cơ trở thành một hệ thống thứ hai mà nhóm phải bảo trì. Nếu fake ngày càng phức tạp, mô phỏng transaction, khóa, phân trang, isolation hoặc quy tắc của cơ sở dữ liệu, nó có thể tạo ra hành vi khác với hệ thống thật.
+A fake risks becoming a second system the team must maintain. If a fake grows complex—simulating transactions, locks, pagination, isolation, or database rules—it can diverge in behavior from the real system.
 
-Để kiểm soát:
+To keep it under control:
 
-- Chỉ triển khai phần hợp đồng cần cho các bài kiểm thử.
-- Không tự thêm hành vi không tồn tại trong phụ thuộc thật.
-- Dùng cùng bộ kiểm tra hợp đồng cho fake và triển khai thật khi có thể.
-- Có kiểm thử tích hợp riêng cho các đặc tính mà fake không mô phỏng.
-- Xem xét loại bỏ fake nếu chi phí bảo trì cao hơn lợi ích.
+- Implement only the portion of the contract needed by tests.
+- Do not invent behaviors that do not exist in the real dependency.
+- Run the same contract test suite against both the fake and the real implementation when possible.
+- Maintain separate integration tests for properties the fake does not simulate.
+- Consider retiring the fake if maintenance cost exceeds its benefits.
 
-## 6. Dùng phụ thuộc thật: kiểm tra hành vi tích hợp
+## 6. Using Real Dependencies: Testing Integration Behavior
 
-Dùng **phụ thuộc thật (real dependency)** nghĩa là bài kiểm thử tương tác với triển khai thực tế hoặc một phiên bản tương đương về hành vi của phụ thuộc, thay vì thay thế nó bằng stub, mock hoặc fake.
+Using a **real dependency** means the test interacts with the actual implementation or a behaviorally equivalent instance, rather than replacing it with a stub, mock, or fake.
 
-Ví dụ, kiểm thử repository có thể chạy với PostgreSQL trong một môi trường kiểm thử tạm thời. Bài kiểm thử xác minh truy vấn, ràng buộc, transaction, migration và hành vi thực tế của hệ quản trị cơ sở dữ liệu.
+For example, repository tests can run against PostgreSQL in an ephemeral test environment. The test verifies queries, constraints, transactions, migrations, and actual database engine behavior.
 
-Phụ thuộc thật phù hợp khi câu hỏi kiểm thử liên quan đến chính sự tích hợp:
+Real dependencies are appropriate when the testing question concerns integration itself:
 
-- Câu SQL có hoạt động trên hệ quản trị cơ sở dữ liệu đang sử dụng không?
-- Transaction có rollback đúng khi một thao tác thất bại không?
-- Serialization và deserialization có tương thích với API không?
-- Broker có giữ đúng thứ tự hoặc cơ chế xác nhận thông điệp theo cấu hình không?
-- Cấu hình TLS, xác thực, timeout và retry có hoạt động đúng không?
-- Ứng dụng có tương thích với phiên bản dịch vụ hoặc thư viện đang triển khai không?
+- Does the SQL statement work on the database engine in use?
+- Does the transaction roll back properly when an operation fails?
+- Are serialization and deserialization compatible with the API?
+- Does the broker preserve ordering or acknowledgement semantics as configured?
+- Do TLS, authentication, timeout, and retry settings work properly?
+- Is the application compatible with the deployed service or library versions?
 
-### 6.1. Ưu điểm
+### 6.1. Advantages
 
-- Cung cấp bằng chứng gần với điều kiện vận hành thực tế.
-- Phát hiện sai lệch mà test double không thể mô phỏng, chẳng hạn truy vấn sai, schema không tương thích hoặc cấu hình sai.
-- Giảm nguy cơ kiểm thử chỉ xác minh giả định do chính test double tạo ra.
-- Hữu ích cho kiểm thử contract, integration, migration và hành vi phụ thuộc nền tảng.
+- Provides evidence close to real operating conditions.
+- Detects discrepancies test doubles cannot simulate, such as invalid queries, incompatible schemas, or misconfigurations.
+- Reduces the risk of tests verifying only assumptions baked into test doubles.
+- Valuable for contract, integration, migration, and platform-dependent behavior tests.
 
-### 6.2. Chi phí và rủi ro
+### 6.2. Costs and Risks
 
-- Cần khởi tạo, cấu hình và dọn dẹp môi trường.
-- Có thể chậm hơn và dễ bị ảnh hưởng bởi tài nguyên dùng chung.
-- Dữ liệu hoặc trạng thái tồn tại giữa các lần chạy có thể làm test không xác định.
-- Phụ thuộc bên ngoài có thể giới hạn tần suất chạy hoặc tạo chi phí.
-- Nếu dùng dịch vụ thật có tác động bên ngoài, test có thể gửi email, tạo giao dịch hoặc thay đổi dữ liệu không mong muốn.
+- Requires environment provisioning, configuration, and cleanup.
+- Can be slower and sensitive to shared resources.
+- Leftover data or state across runs can make tests nondeterministic.
+- External dependencies may rate-limit test frequency or incur fees.
+- If using real services with external side effects, tests might send emails, create transactions, or alter data unintentionally.
 
-Nên dùng môi trường kiểm thử riêng, container, sandbox hoặc dịch vụ thử nghiệm do nhà cung cấp cung cấp. Tránh để test tự động ghi dữ liệu vào hệ thống production hoặc tạo tác động thật ngoài phạm vi kiểm soát.
+Use isolated test environments, containers, sandboxes, or vendor-provided test endpoints. Prevent automated tests from writing to production systems or creating real side effects outside controlled scope.
 
-## 7. So sánh mock, stub, fake và phụ thuộc thật
+## 7. Comparing Mocks, Stubs, Fakes, and Real Dependencies
 
-| Lựa chọn | Vai trò chính | Phù hợp khi | Giới hạn chính |
+| Choice | Primary Role | Appropriate When | Main Limitation |
 |---|---|---|---|
-| Stub | Trả dữ liệu hoặc lỗi được định trước. | Cần điều khiển phản hồi để kiểm tra nhánh xử lý của SUT. | Không chứng minh tương tác hoặc hành vi thật của phụ thuộc. |
-| Mock | Ghi nhận và xác minh tương tác. | Cần kiểm tra lệnh, tham số, số lần gọi hoặc tác động có ý nghĩa. | Có thể làm test phụ thuộc chi tiết triển khai. |
-| Fake | Cung cấp triển khai thay thế đơn giản nhưng có hành vi. | Cần trạng thái và hành vi thực tế ở mức nhẹ, lặp lại được. | Có thể lệch với triển khai thật và cần bảo trì. |
-| Phụ thuộc thật | Chạy triển khai thực tế hoặc tương đương. | Cần xác minh tích hợp, giao thức, truy vấn, cấu hình hoặc hành vi nền tảng. | Tốn thời gian, tài nguyên và yêu cầu môi trường/dữ liệu. |
+| Stub | Returns predefined data or errors. | Need to control responses to exercise SUT branches. | Does not prove real interactions or dependency behavior. |
+| Mock | Records and verifies interactions. | Need to check commands, arguments, call counts, or meaningful side effects. | Can couple tests to implementation details. |
+| Fake | Provides a simple working alternative implementation. | Need lightweight, repeatable stateful behavior. | Can drift from real implementation and requires maintenance. |
+| Real dependency | Runs the actual implementation or equivalent. | Need to verify integration, protocols, queries, configuration, or platform behavior. | Consumes time and resources and requires environment/data management. |
 
-Một thư viện mocking có thể gọi chung nhiều chức năng là “mock”, “stub” hoặc “spy” theo cách riêng. Cách gọi trong công cụ có thể khác với định nghĩa khái niệm. Khi viết chiến lược, hãy mô tả hành vi cần có: trả phản hồi cố định, ghi nhận tương tác, triển khai hành vi nhẹ hay kết nối phụ thuộc thật.
+A mocking library may label multiple capabilities as "mock", "stub", or "spy" in its own way. Tool terminology may differ from conceptual definitions. When writing a strategy, describe the needed behavior: returning fixed responses, recording interactions, implementing lightweight behavior, or connecting to real dependencies.
 
-## 8. Chọn theo mục tiêu kiểm thử
+## 8. Choosing by Testing Goal
 
-| Mục tiêu | Lựa chọn thường phù hợp | Vì sao |
+| Goal | Usually Suitable Choice | Why |
 |---|---|---|
-| Kiểm tra một nhánh xử lý khi dịch vụ trả về timeout | Stub | Dễ tạo phản hồi timeout lặp lại và kiểm soát. |
-| Xác minh không gọi cổng thanh toán khi giỏ hàng không hợp lệ | Mock | Tương tác không được phép là điều cần xác minh. |
-| Kiểm tra logic nghiệp vụ dùng repository có trạng thái | Fake | Có thể lưu và truy vấn dữ liệu nhẹ trong bộ nhớ. |
-| Xác minh câu truy vấn và transaction trên PostgreSQL | Phụ thuộc thật | Cần hành vi của hệ quản trị cơ sở dữ liệu thực tế. |
-| Xác minh cấu trúc yêu cầu gửi đến dịch vụ bên ngoài | Contract test, có thể dùng mock server hoặc môi trường thử nghiệm | Cần kiểm tra hợp đồng giao tiếp, không chỉ lời gọi nội bộ. |
-| Kiểm tra xử lý lỗi khi nhà cung cấp không phản hồi | Stub hoặc mock ở unit test; môi trường mô phỏng ở integration test | Unit test cần tình huống xác định; kiểm thử tích hợp cần xác minh timeout và cấu hình mạng thực tế. |
-| Xác minh thông điệp được gửi vào broker và consumer xử lý đúng | Phụ thuộc thật hoặc container ở integration test | Cần kiểm tra serialization, routing, acknowledgement và cấu hình broker. |
+| Test a processing branch when a service times out | Stub | Easy to produce repeatable, controlled timeout responses. |
+| Verify payment gateway is not called for invalid carts | Mock | Forbidden interaction is the property to verify. |
+| Test business logic using a stateful repository | Fake | Can store and query data lightly in memory. |
+| Verify queries and transactions on PostgreSQL | Real dependency | Requires actual database engine behavior. |
+| Verify request structure sent to an external service | Contract test, possibly using a mock server or test environment | Must verify the communication contract, not just internal calls. |
+| Test error handling when a provider stops responding | Stub or mock in unit tests; simulated environment in integration tests | Unit tests need deterministic cases; integration tests must verify real timeouts and network configuration. |
+| Verify messages are published to a broker and processed by consumers | Real dependency or container in integration tests | Must check serialization, routing, acknowledgements, and broker config. |
 
-### 8.1. Cây quyết định đơn giản
+### 8.1. Simple Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A[Đã xác định câu hỏi kiểm thử?] --> B{Cần kiểm tra hành vi tích hợp thật?}
-    B -->|Có| C[Dùng phụ thuộc thật hoặc môi trường tương đương]
-    B -->|Không| D{Cần một triển khai nhẹ có trạng thái?}
-    D -->|Có| E[Dùng Fake]
-    D -->|Không| F{Cần xác minh tương tác/lệnh?}
-    F -->|Có| G[Dùng Mock]
-    F -->|Không| H{Cần điều khiển phản hồi đầu vào?}
-    H -->|Có| I[Dùng Stub]
-    H -->|Không| J[Xem xét dùng giá trị thật hoặc đơn giản hóa ranh giới]
+    A[Testing question defined?] --> B{Need to verify real integration behavior?}
+    B -->|Yes| C[Use real dependency or equivalent environment]
+    B -->|No| D{Need a lightweight stateful implementation?}
+    D -->|Yes| E[Use Fake]
+    D -->|No| F{Need to verify interactions/commands?}
+    F -->|Yes| G[Use Mock]
+    F -->|No| H{Need to control input responses?}
+    H -->|Yes| I[Use Stub]
+    H -->|No| J[Consider real values or simplifying boundary]
 ~~~
 
-Cây quyết định chỉ là gợi ý. Một bài kiểm thử có thể kết hợp nhiều cách: dùng stub cho cổng thanh toán, fake cho repository và mock cho bộ gửi thông báo. Điều quan trọng là mỗi test double có mục đích riêng và không làm mờ đối tượng đang được kiểm thử.
+The decision tree is only a guide. One test may combine several approaches: a stub for the payment gateway, a fake for the repository, and a mock for the notification sender. What matters is that each test double has a clear purpose and does not obscure the system under test.
 
-## 9. Ví dụ thiết kế kiểm thử cho dịch vụ đặt hàng
+## 9. Example Test Design for an Ordering Service
 
-Giả sử OrderService thực hiện các bước: xác minh giỏ hàng, kiểm tra tồn kho, tính tổng tiền, lưu đơn hàng, yêu cầu thanh toán và gửi thông báo. Các phụ thuộc gồm:
+Suppose OrderService performs these steps: validate cart, check inventory, calculate total, save order, request payment, and send notification. Dependencies include:
 
-- InventoryClient: dịch vụ kiểm tra tồn kho.
-- PricingService: thành phần tính giá.
-- OrderRepository: lưu và truy vấn đơn hàng.
-- PaymentGateway: cổng thanh toán.
-- NotificationSender: gửi xác nhận.
-- Clock: cung cấp thời điểm hiện tại.
+- InventoryClient: inventory checking service.
+- PricingService: pricing calculation component.
+- OrderRepository: persists and queries orders.
+- PaymentGateway: payment gateway.
+- NotificationSender: sends confirmations.
+- Clock: supplies current timestamp.
 
-Nhóm có thể chọn như sau:
+The team might choose as follows:
 
-| Phụ thuộc | Cách dùng trong unit test | Cách kiểm tra tích hợp |
+| Dependency | Usage in Unit Tests | How to Test Integration |
 |---|---|---|
-| InventoryClient | Stub để trả về còn hàng, hết hàng hoặc lỗi. | Sandbox hoặc dịch vụ kiểm thử để xác minh giao thức và timeout. |
-| PricingService | Dùng triển khai thật nếu logic thuần và nhẹ; stub khi chỉ cần một kết quả cố định. | Kiểm tra khi quy tắc phụ thuộc dữ liệu hoặc dịch vụ khác. |
-| OrderRepository | Fake để kiểm tra luồng nghiệp vụ hoặc mock khi cần xác minh một lệnh quan trọng. | Cơ sở dữ liệu thật trong container để kiểm tra query, transaction và migration. |
-| PaymentGateway | Stub kết quả thành công, từ chối hoặc timeout; mock nếu cần xác minh không gọi charge. | Sandbox của nhà cung cấp hoặc môi trường mô phỏng giao thức. |
-| NotificationSender | Mock để xác minh sự kiện gửi thông báo sau khi tạo đơn. | Broker/email sandbox để kiểm tra tích hợp và xử lý thông điệp. |
-| Clock | Dùng Clock cố định hoặc fake để kiểm tra thời hạn, ngày và giờ. | Kiểm tra cấu hình múi giờ và đồng bộ thời gian trong môi trường phù hợp. |
+| InventoryClient | Stub to return in-stock, out-of-stock, or error. | Sandbox or test service to verify protocol and timeouts. |
+| PricingService | Use real implementation if pure and lightweight; stub when only a fixed result is needed. | Verify when rules depend on data or other services. |
+| OrderRepository | Fake to test business flows, or mock when verifying a critical command. | Real database in a container to test queries, transactions, and migrations. |
+| PaymentGateway | Stub success, decline, or timeout results; mock if verifying charge is not called. | Provider sandbox or protocol simulation environment. |
+| NotificationSender | Mock to verify notification-sending event after order creation. | Broker/email sandbox to test integration and message processing. |
+| Clock | Use fixed or fake Clock to verify deadlines, dates, and times. | Check time zone config and clock sync in an appropriate environment. |
 
-Không nhất thiết mọi test đều dùng cùng cách. Ví dụ:
+Not every test needs to use the same approach. For example:
 
-- Test tính tổng tiền có thể dùng PricingService thật nếu nó là logic thuần và đã được kiểm thử độc lập.
-- Test xử lý timeout của thanh toán dùng stub để tạo phản hồi xác định.
-- Test không được gửi thông báo khi tạo đơn thất bại dùng mock để xác minh không có tương tác gửi.
-- Test lưu đơn hàng và transaction dùng PostgreSQL thật trong môi trường tích hợp.
-- Test toàn bộ hành trình mua hàng dùng các dịch vụ sandbox và một số phụ thuộc thật đã kiểm soát.
+- Total calculation tests can use the real PricingService if it is pure logic already tested independently.
+- Payment timeout handling tests use a stub to produce deterministic responses.
+- Tests verifying no notification is sent when order creation fails use a mock to assert no send interaction.
+- Order persistence and transaction tests use real PostgreSQL in an integration environment.
+- Full purchase journey tests use sandbox services and controlled real dependencies.
 
-## 10. Kiểm thử hợp đồng để kiểm soát sai lệch giữa fake và thật
+## 10. Contract Tests to Control Drift Between Fakes and Reality
 
-Một rủi ro phổ biến là fake hoặc mock không phản ánh đúng hợp đồng của phụ thuộc thật. Ví dụ, fake repository có thể cho phép lưu hai bản ghi cùng ID, trong khi cơ sở dữ liệu thật có unique constraint. Unit test dùng fake vẫn đạt nhưng integration test thất bại.
+A common risk is that a fake or mock fails to reflect the real dependency's contract. For example, a fake repository might allow saving two records with the same ID, whereas the real database has a unique constraint. Unit tests with the fake pass while integration tests fail.
 
-**Contract test** giúp kiểm tra rằng các triển khai đáp ứng cùng một hợp đồng quan sát được. Có thể xây dựng một bộ kiểm tra dùng chung cho fake và triển khai thật:
+**Contract tests** help verify that implementations satisfy the same observable contract. You can build a shared test suite run against both the fake and the real implementation:
 
-- Lưu một đối tượng rồi truy vấn lại trả về dữ liệu tương đương.
-- ID trùng xử lý theo quy tắc đã định.
-- Đối tượng không tồn tại trả về kết quả phù hợp.
-- Thao tác cập nhật giữ các bất biến cần thiết.
-- Dữ liệu đầu vào không hợp lệ được từ chối theo hợp đồng.
+- Saving an object and querying it back returns equivalent data.
+- Duplicate IDs are handled according to defined rules.
+- Non-existent objects return the expected result.
+- Update operations preserve required invariants.
+- Invalid input data is rejected per the contract.
 
-Ví dụ khái quát:
+Conceptual example:
 
 ~~~java
 interface OrderRepositoryContract {
@@ -339,78 +339,78 @@ interface OrderRepositoryContract {
 }
 ~~~
 
-Một bộ kiểm tra hợp đồng có thể được thực thi với InMemoryOrderRepository và một triển khai PostgreSQL. Các trường hợp phụ thuộc đặc tính riêng của cơ sở dữ liệu vẫn cần integration test chuyên biệt; contract test không thay thế mọi kiểm tra tích hợp.
+A contract test suite can be executed against InMemoryOrderRepository and a PostgreSQL implementation. Cases depending on database-specific features still need dedicated integration tests; contract tests do not replace all integration checks.
 
-## 11. Kiểm soát thời gian, dữ liệu và tính ngẫu nhiên
+## 11. Controlling Time, Data, and Randomness
 
-Một số phụ thuộc không phải dịch vụ bên ngoài nhưng vẫn làm kiểm thử khó lặp lại:
+Some dependencies are not external services yet still make tests hard to repeat:
 
-- Đồng hồ hệ thống và múi giờ.
-- Số ngẫu nhiên, UUID hoặc thứ tự ngẫu nhiên.
-- Hệ thống tệp và đường dẫn.
-- Biến môi trường và cấu hình.
-- Thread, scheduler và tác vụ bất đồng bộ.
-- Dịch vụ gửi email, webhook hoặc thông báo.
+- System clocks and time zones.
+- Random numbers, UUIDs, or nondeterministic ordering.
+- File systems and paths.
+- Environment variables and configuration.
+- Threads, schedulers, and asynchronous tasks.
+- Email, webhook, or notification services.
 
-Với các phụ thuộc này, có thể đưa chúng qua một interface hoặc adapter để kiểm soát trong unit test. Ví dụ, dùng Clock cố định giúp kiểm tra hạn thanh toán mà không cần chờ thời gian thực. Với hệ thống tệp, có thể dùng thư mục tạm để kiểm thử tích hợp, còn logic xử lý đường dẫn có thể kiểm tra độc lập.
+For these dependencies, pass them through an interface or adapter to control them in unit tests. For instance, using a fixed Clock lets you verify payment expirations without waiting in real time. For file systems, use temporary directories for integration tests while testing path-handling logic independently.
 
-Không nên giả lập thời gian hoặc luồng thực thi nếu mục tiêu chính là kiểm tra hành vi đồng bộ hóa hoặc timeout của môi trường thật. Cần có bài kiểm thử tích hợp hoặc kiểm thử chuyên biệt cho những rủi ro đó.
+Do not simulate time or execution threads if the primary goal is verifying real environment synchronization or timeout behavior. Dedicated integration or specialized tests are needed for those risks.
 
-## 12. Các lỗi thiết kế thường gặp khi dùng test double
+## 12. Common Design Mistakes When Using Test Doubles
 
-### 12.1. Over-mocking
+### 12.1. Over-Mocking
 
-Mock mọi phụ thuộc khiến test phải mô tả quá nhiều chi tiết nội bộ. Test có thể thất bại khi tái cấu trúc mà hành vi công khai không thay đổi. Nên giữ ranh giới kiểm thử ở các cộng tác viên có ý nghĩa và ưu tiên xác minh đầu ra hoặc trạng thái quan sát được.
+Mocking every dependency forces tests to describe too many internal details. Tests can break during refactoring even when public behavior has not changed. Keep test boundaries at meaningful collaborators and prefer verifying observable outputs or state.
 
-### 12.2. Mock cả đối tượng đang kiểm thử
+### 12.2. Mocking the System Under Test
 
-Nếu test thay thế chính phần logic cần xác minh, nó không còn cung cấp bằng chứng về hành vi của SUT. Chỉ thay thế cộng tác viên bên ngoài ranh giới kiểm thử, không thay thế phần cần đánh giá.
+If a test replaces the very logic it needs to verify, it no longer provides evidence of SUT behavior. Replace only collaborators outside the test boundary, never the part under evaluation.
 
-### 12.3. Stub giả định hành vi mà không có căn cứ
+### 12.3. Stubs Making Unfounded Behavioral Assumptions
 
-Nếu stub luôn trả về kết quả thành công theo giả định, test có thể bỏ qua lỗi thực tế như timeout, lỗi xác thực hoặc phản hồi không hợp lệ. Cần xác định các trạng thái quan trọng từ hợp đồng và rủi ro, sau đó tạo test tương ứng.
+If stubs always return assumed success results, tests may miss real errors such as timeouts, authentication failures, or malformed responses. Identify key states from contracts and risks, then write corresponding tests.
 
-### 12.4. Fake quá phức tạp
+### 12.4. Overly Complex Fakes
 
-Fake mô phỏng nhiều đặc tính của cơ sở dữ liệu hoặc broker có thể trở thành một hệ thống riêng. Nếu fake cần nhiều logic để mô phỏng transaction, khóa, thứ tự thông điệp hoặc retry, hãy cân nhắc chạy phụ thuộc thật trong môi trường tích hợp.
+A fake simulating many database or broker features can become a separate system. If a fake needs complex logic to emulate transactions, locks, message ordering, or retries, consider running the real dependency in an integration environment.
 
-### 12.5. Chỉ dùng phụ thuộc thật cho mọi unit test
+### 12.5. Using Only Real Dependencies for All Unit Tests
 
-Khởi động cơ sở dữ liệu, mạng và dịch vụ ngoài cho mọi bài test làm tăng thời gian, độ phụ thuộc môi trường và khó chẩn đoán. Giữ unit test nhỏ, nhanh; dành phụ thuộc thật cho câu hỏi thực sự cần bằng chứng tích hợp.
+Booting databases, networks, and external services for every test increases execution time, environment dependence, and diagnostic difficulty. Keep unit tests small and fast; reserve real dependencies for questions that genuinely need integration evidence.
 
-### 12.6. Không làm sạch trạng thái
+### 12.6. Failing to Clean Up State
 
-Dữ liệu còn lại từ lần chạy trước có thể khiến test đạt hoặc trượt không nhất quán. Mỗi test hoặc nhóm test cần kiểm soát dữ liệu, transaction, tài nguyên và quá trình dọn dẹp.
+Leftover data from previous runs can make tests pass or fail inconsistently. Each test or suite must control data, transactions, resources, and cleanup.
 
-### 12.7. Kiểm tra chi tiết triển khai thay vì hợp đồng
+### 12.7. Checking Implementation Details Instead of Contracts
 
-Xác minh một phương thức private được gọi hoặc một chuỗi lệnh nội bộ có thể làm test dễ vỡ. Nên kiểm tra hành vi quan sát được, hợp đồng của cộng tác viên và các tác động có ý nghĩa nghiệp vụ.
+Asserting that a private method was called or checking an internal sequence of commands makes tests fragile. Verify observable behavior, collaborator contracts, and business-meaningful side effects.
 
-## 13. Quy trình lựa chọn có thể áp dụng
+## 13. Applicable Selection Workflow
 
-1. **Xác định SUT và mục tiêu:** viết rõ hành vi hoặc rủi ro cần xác minh.
-2. **Liệt kê phụ thuộc:** ghi các cộng tác viên trực tiếp, tác động bên ngoài và ranh giới hệ thống.
-3. **Phân loại bằng chứng:** cần kiểm tra phản hồi, tương tác, trạng thái hay tích hợp thật?
-4. **Chọn test double phù hợp:** stub cho phản hồi định trước, mock cho tương tác cần xác minh, fake cho hành vi nhẹ có trạng thái.
-5. **Giữ phụ thuộc thật ở nơi cần thiết:** dùng integration test để kiểm tra giao thức, cấu hình, truy vấn, transaction và tương thích.
-6. **Đánh giá độ tin cậy:** test double có thể lệch so với triển khai thật ở điểm nào? Có cần contract test không?
-7. **Kiểm soát dữ liệu và môi trường:** tạo dữ liệu độc lập, dọn dẹp trạng thái và làm cho kết quả có thể lặp lại.
-8. **Rà soát chi phí bảo trì:** loại bỏ mock không có ý nghĩa, fake quá phức tạp và test tích hợp trùng lặp.
-9. **Cập nhật khi hợp đồng thay đổi:** khi API, schema hoặc phụ thuộc thay đổi, cập nhật cả test double, contract test và integration test liên quan.
+1. **Identify SUT and goal:** clearly write the behavior or risk to verify.
+2. **List dependencies:** note direct collaborators, external side effects, and system boundaries.
+3. **Classify evidence:** do you need to verify responses, interactions, state, or real integration?
+4. **Choose suitable test doubles:** stubs for predefined responses, mocks for interactions to verify, fakes for lightweight stateful behavior.
+5. **Keep real dependencies where needed:** use integration tests to verify protocols, configuration, queries, transactions, and compatibility.
+6. **Assess reliability:** where can test doubles diverge from real implementations? Are contract tests needed?
+7. **Control data and environment:** create isolated data, clean up state, and make outcomes repeatable.
+8. **Review maintenance cost:** remove meaningless mocks, overly complex fakes, and redundant integration tests.
+9. **Update when contracts change:** when APIs, schemas, or dependencies change, update related test doubles, contract tests, and integration tests.
 
-## 14. Checklist trước khi chốt cách dùng phụ thuộc
+## 14. Checklist Before Finalizing Dependency Strategy
 
-- [ ] Đã xác định đối tượng kiểm thử và câu hỏi cần trả lời.
-- [ ] Đã xác định phụ thuộc nào nằm trong ranh giới cần kiểm tra.
-- [ ] Stub chỉ cung cấp phản hồi cần thiết cho nhánh xử lý.
-- [ ] Mock chỉ xác minh tương tác có ý nghĩa.
-- [ ] Fake có hành vi đủ dùng, đơn giản và không giả vờ mô phỏng mọi chi tiết của hệ thống thật.
-- [ ] Các đặc tính của cơ sở dữ liệu, broker, API hoặc cấu hình thật được kiểm tra ở tầng tích hợp phù hợp.
-- [ ] Có contract test khi cần bảo vệ sự tương thích giữa nhiều triển khai.
-- [ ] Dữ liệu, thời gian, trạng thái và môi trường được kiểm soát.
-- [ ] Không có test phụ thuộc chi tiết triển khai mà không tạo thêm bằng chứng.
-- [ ] Chi phí chạy và bảo trì phù hợp với tần suất sử dụng của bộ kiểm thử.
+- [ ] System under test and question to answer are defined.
+- [ ] Which dependencies lie within the boundary under test is identified.
+- [ ] Stubs supply only the responses needed for the processing branch.
+- [ ] Mocks verify only meaningful interactions.
+- [ ] Fakes have sufficient, simple behavior and do not pretend to emulate every detail of the real system.
+- [ ] Real database, broker, API, or configuration properties are tested at the appropriate integration level.
+- [ ] Contract tests exist when compatibility across multiple implementations must be protected.
+- [ ] Data, time, state, and environments are controlled.
+- [ ] No tests couple to implementation details without adding evidence.
+- [ ] Execution and maintenance costs align with how often the test suite runs.
 
-## Kết luận
+## Conclusion
 
-Hãy chọn test double theo câu hỏi cần xác minh: stub điều khiển phản hồi, mock xác minh tương tác, fake cung cấp hành vi thay thế đơn giản và phụ thuộc thật tạo bằng chứng về tích hợp thực tế. Không lựa chọn nào phù hợp cho mọi trường hợp. Kết hợp unit test, contract test và integration test giúp nhóm vừa có phản hồi nhanh, vừa kiểm tra được các ranh giới quan trọng. Mỗi lựa chọn cần được đánh giá theo độ tin cậy của bằng chứng, rủi ro bị lệch so với hệ thống thật và chi phí duy trì.
+Choose test doubles according to the question to verify: stubs control responses, mocks verify interactions, fakes provide simple substitute behavior, and real dependencies yield evidence of actual integration. No single option fits all situations. Combining unit tests, contract tests, and integration tests gives the team fast feedback while still protecting critical boundaries. Each choice must be evaluated by evidence reliability, risk of diverging from the real system, and maintenance cost.

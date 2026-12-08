@@ -1,189 +1,189 @@
-# Coupon brute force defense — Chống dò mã coupon
+# Coupon brute force defense
 
-Trong chương **Coupons**, brute force là việc tự động thử nhiều mã để tìm một mã tồn tại, còn giá trị hoặc có thể dùng cho một giao dịch. Mỗi request có thể đúng cú pháp và đi qua API hợp lệ, nhưng chuỗi request lại làm lộ quyền lợi hoặc tiêu hao ngân sách trái chính sách.
+In the **Coupons** chapter, brute force is the automated trial of many codes to find one that exists, holds value, or can be redeemed for a transaction. Each individual request may be syntactically valid and pass through a legitimate API, yet the request stream discloses entitlements or drains budget outside policy.
 
-Bảo vệ bài toán này cần nhiều lớp: mã bí mật khó đoán, giới hạn số lần thử, phản hồi không trở thành công cụ xác nhận mã, kiểm tra quyền trên đối tượng và redeem nguyên tử. CAPTCHA hoặc một bộ đếm theo IP riêng lẻ không bảo vệ đầy đủ các bất biến nghiệp vụ.
+Defending against this problem requires multiple layers: unpredictable secret codes, attempt limits, responses that do not act as a code-validation oracle, object-level authorization, and atomic redemption. A CAPTCHA or a standalone per-IP counter does not adequately protect business invariants.
 
-Bài học sử dụng các chính sách và số liệu giả định để minh họa. Độ dài mã, hạn mức và cách xử lý lỗi phải được chọn theo giá trị ưu đãi, thời hạn tồn tại, tập người được nhận và tải hợp lệ của hệ thống.
+This lesson uses assumed policies and figures for illustration. Code lengths, limits, and error handling must be chosen based on benefit value, lifetime, recipient population, and legitimate system traffic.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Phân biệt coupon công khai, coupon bí mật và quyền hưởng ưu đãi được gắn với tài khoản.
-- Ước lượng rủi ro dò trúng một mã trong tập mã đang hoạt động.
-- Thiết kế giới hạn lượt thử có hiệu lực trên nhiều phiên, tài khoản, API và instance.
-- Ngăn phản hồi lỗi, timing và endpoint phụ làm lộ mã hợp lệ.
-- Kết hợp chống dò với transaction, state machine và idempotency khi dùng mã.
-- Xây dựng tình huống kiểm thử và tín hiệu vận hành cho hành vi dò phân tán.
+- Distinguish public coupons, secret coupons, and account-bound promotional entitlements.
+- Estimate the risk of guessing a valid code within the active code pool.
+- Design attempt limits that hold across sessions, accounts, APIs, and instances.
+- Prevent error responses, timing, and secondary endpoints from leaking valid codes.
+- Combine anti-guessing defenses with transactions, state machines, and idempotency at redemption.
+- Build test cases and operational telemetry for distributed guessing behavior.
 
-## 1. Mã nào cần bí mật, quyền nào phải được kiểm tra?
+## 1. Which codes require secrecy, and which rights must be checked?
 
-Không phải mọi coupon đều nên khó đoán.
+Not every coupon should be unpredictable.
 
-| Loại | Ví dụ ý nghĩa | Ranh giới bảo vệ chính |
+| Type | Illustrative meaning | Primary protection boundary |
 | --- | --- | --- |
-| Mã chiến dịch công khai | SUMMER10 được quảng bá cho mọi khách đủ điều kiện | Điều kiện, giới hạn theo khách, ngân sách và chống dùng trùng |
-| Mã riêng gắn với người nhận | Mã hỗ trợ chỉ tài khoản A được sử dụng | Bí mật của mã kết hợp với quyền của A |
-| Mã bearer được phép chuyển nhượng | Ai sở hữu mã hợp lệ có thể dùng theo chính sách | Độ khó đoán, bảo vệ kênh phát, hạn dùng và redeem một lần |
-| Mã tham chiếu nội bộ | couponId để nhân viên tra cứu | Quyền truy cập đối tượng; ID không được tự biến thành quyền nhận giảm giá |
+| Public campaign code | `SUMMER10` advertised to all eligible customers | Eligibility, per-customer limits, budget, and duplicate prevention |
+| Recipient-bound personal code | Support code usable only by account A | Secrecy of the code combined with A's authorization |
+| Transferable bearer code | Anyone holding the valid code may redeem per policy | Unpredictability, delivery-channel protection, expiration, and single-use redemption |
+| Internal reference ID | `couponId` used by staff lookups | Object access authorization; an ID must never turn into a discount entitlement |
 
-Mã công khai không có giá trị bảo mật từ tính khó đoán: người dùng vốn được phép biết nó. Nếu chiến dịch chỉ dành cho khách mới, hệ thống vẫn phải xác minh điều kiện đó trên máy chủ.
+Public codes derive no security from unpredictability: users are meant to know them. If a campaign targets only new customers, the server must still verify that condition.
 
-Với mã riêng gắn tài khoản, biết mã chưa đủ để sử dụng. Bản ghi quyền phải xác nhận đúng người nhận và tenant. Không coi couponId khó đoán hoặc chuỗi mã bí mật là vật thay thế cho kiểm tra quyền.
+For account-bound personal codes, knowing the code is insufficient to use it. The entitlement record must confirm the exact recipient and tenant. Never treat an unguessable `couponId` or secret code string as a substitute for authorization checks.
 
-Với mã bearer thực sự, việc lộ chuỗi mã có thể làm lộ luôn quyền dùng. Cần thiết kế vòng đời và mức bảo vệ tương ứng. Không áp dụng máy móc mô hình coupon cho gift card hoặc số dư tiền nếu các đối tượng đó có quy tắc tài chính và chuyển nhượng khác.
+For true bearer codes, exposing the code string exposes the right to redeem. Design lifecycle and protections accordingly. Never mechanically apply a coupon model to gift cards or monetary balances if those objects carry distinct financial and transfer rules.
 
-OWASP WSTG đặt ra các kiểm tra cụ thể cho mã giảm giá: mã có dễ đoán không, có thể tìm thêm mã bằng cách tăng số không và có cơ chế chống brute force không. [OWASP WSTG — Payment Functionality](https://wstg.owasp.org/latest/4-Web_Application_Security_Testing/10-Business_Logic/10-Payment_Functionality/).
+OWASP WSTG defines specific tests for discount codes: whether codes are predictable, whether additional codes can be discovered by incrementing numbers, and whether anti-brute-force controls exist. [OWASP WSTG — Payment Functionality](https://wstg.owasp.org/latest/4-Web_Application_Security_Testing/10-Business_Logic/10-Payment_Functionality/).
 
-## 2. Kẻ dò mã có thể khai thác những bề mặt nào?
+## 2. What surfaces can an attacker exploit to guess codes?
 
-Một hệ thống thường có nhiều đường kiểm tra cùng một quyền coupon:
+A system often has multiple paths checking the same coupon entitlement:
 
 ~~~text
 POST /coupon-checks
 POST /carts/{id}/coupons
 POST /checkout
 POST /mobile/coupon-preview
-GraphQL query hoặc mutation
-API hỗ trợ khách hàng
-API kiểm tra mã từ đối tác
+GraphQL query or mutation
+Customer support API
+Partner code-check API
 ~~~
 
-Chỉ giới hạn endpoint đầu tiên không ngăn việc chuyển sang endpoint khác.
+Limiting only the first endpoint does not stop switching to another endpoint.
 
-Cần xem xét:
+Consider:
 
-- **Dò nhanh:** nhiều mã khác nhau trong thời gian ngắn.
-- **Dò chậm, phân tán:** nhiều tài khoản hoặc nguồn mạng, mỗi nguồn chỉ thử một ít.
-- **Một request, nhiều phép thử:** mảng couponCodes, GraphQL alias hoặc endpoint batch.
-- **Oracle phản hồi:** mã không tồn tại, mã hết hạn và mã của người khác trả lỗi khác nhau.
-- **Oracle từ giá:** tổng tiền thay đổi dù thông báo chung vẫn nói mã không hợp lệ.
-- **Đường vòng bằng ID:** endpoint nhận couponId mà bỏ qua kiểm tra chuỗi mã hoặc quyền người nhận.
-- **Lộ qua vận hành:** log, analytics, URL, lỗi debug, file xuất hoặc công cụ hỗ trợ.
-- **Đốt tài nguyên:** ép tra cứu cơ sở dữ liệu, gọi dịch vụ đánh giá rủi ro hoặc tạo quá nhiều khóa limiter.
+- **Fast guessing:** many different codes within a short window.
+- **Slow, distributed guessing:** many accounts or network origins, each trying only a few codes.
+- **One request, many attempts:** `couponCodes` arrays, GraphQL aliases, or batch endpoints.
+- **Response oracle:** nonexistent, expired, and another user's code return distinct errors.
+- **Price oracle:** order total changes on one rejection branch despite identical generic messages.
+- **ID bypass:** an endpoint accepts `couponId` while skipping code-string verification or recipient checks.
+- **Operational leaks:** logs, analytics, URLs, debug errors, exports, or support tools.
+- **Resource exhaustion:** forcing database lookups, risk-engine calls, or unbounded limiter key creation.
 
-Cũng cần phân biệt hai vấn đề:
+Also distinguish two problems:
 
 ~~~text
-Dò trúng mã:
-  Tìm được một chuỗi có ý nghĩa hoặc có thể sử dụng.
+Code guessing:
+  Finding a meaningful or usable code string.
 
-Dùng mã trái giới hạn:
-  Đã biết mã nhưng dùng sai người, nhiều lần hoặc vượt ngân sách.
+Out-of-policy code reuse:
+  Knowing a code but using it with the wrong person, multiple times, or over budget.
 ~~~
 
-Mã có entropy cao chống được việc đoán ngẫu nhiên nhưng không ngăn mã bị chia sẻ. Rate limit giảm số phép thử nhưng không tự bảo vệ quyền dùng một lần khi hai request chạy đồng thời.
+High-entropy codes stop random guessing but do not prevent sharing a known code. Rate limits curb attempt counts but do not protect single-use semantics under concurrent requests.
 
-## 3. Tính rủi ro theo không gian mã và số mã còn dùng được
+## 3. Estimating risk by code space and active codes
 
-### 3.1. Độ dài nhìn thấy không phải entropy
+### 3.1. Visual length is not entropy
 
-Nếu phần bí mật có L ký tự được chọn độc lập, đồng đều từ bảng chữ cái A ký tự:
+If the secret part has `L` characters chosen independently and uniformly from an alphabet of `A` characters:
 
 ~~~text
 N = A^L
-H = L × log2(A) bit
+H = L × log2(A) bits
 ~~~
 
-Trong đó N là số chuỗi có thể có, H là entropy lý tưởng.
+Where `N` is the number of possible strings and `H` is ideal entropy.
 
-| Phần thực sự ngẫu nhiên | Không gian | Entropy lý tưởng |
+| Truly random portion | Code space | Ideal entropy |
 | --- | --- | ---: |
-| 8 chữ số | 10^8 | Khoảng 26,6 bit |
-| 10 chữ số | 10^10 | Khoảng 33,2 bit |
-| 16 ký tự từ bảng 32 ký tự | 32^16 | 80 bit |
-| 20 ký tự từ bảng 32 ký tự | 32^20 | 100 bit |
+| 8 digits | `10^8` | About 26.6 bits |
+| 10 digits | `10^10` | About 33.2 bits |
+| 16 chars from 32-char alphabet | `32^16` | 80 bits |
+| 20 chars from 32-char alphabet | `32^20` | 100 bits |
 
-Các ký tự cố định, như tiền tố VIP- hoặc tên chiến dịch, không làm tăng entropy. Ký tự kiểm tra được suy ra từ phần còn lại cũng không tạo thêm bí mật.
+Fixed characters, such as a `VIP-` prefix or campaign name, add zero entropy. Check characters derived from the remaining characters also add no secrecy.
 
-Nếu mã được tạo từ ID tăng dần, timestamp hoặc một PRNG có seed dự đoán được, không thể dùng công thức entropy lý tưởng của một chuỗi ngẫu nhiên để khẳng định an toàn.
+If codes come from sequential IDs, timestamps, or a predictably seeded PRNG, you cannot use ideal random-string entropy formulas to claim safety.
 
-### 3.2. Dò “bất kỳ mã nào” khác dò một mã cụ thể
+### 3.2. Guessing “any valid code” vs. guessing a specific code
 
-Đặt:
+Let:
 
-- N: số chuỗi có thể có.
-- M: số mã có thể tạo kết quả hữu ích cho người dò trong phạm vi đang xét.
-- q: số phép thử thực sự đến được bước kiểm tra trong thời gian mã có hiệu lực.
+- `N`: total possible strings.
+- `M`: number of codes capable of producing a useful outcome for the guesser within the target scope.
+- `q`: number of attempts actually reaching the lookup step while codes remain valid.
 
-Với các lần đoán ngẫu nhiên độc lập, cho phép lặp:
+For independent random guesses with replacement:
 
 ~~~text
-P(tìm được ít nhất một mã hữu ích)
+P(finding at least one useful code)
   = 1 - (1 - M/N)^q
 
-Khi M × q / N rất nhỏ:
-  P xấp xỉ M × q / N
+When M × q / N is very small:
+  P ≈ M × q / N
 ~~~
 
-Đây là mô hình tính toán đơn giản, không bao gồm mã bị lộ, dự đoán được hoặc thông tin phụ từ phản hồi. Với tập phép thử không lặp, công thức chính xác khác nhưng vẫn phải tính đến số mã mục tiêu M.
+This is a simplified calculation model that excludes leaked codes, predictable generation, or side-channel feedback. For non-repeating guesses, the exact formula differs, yet the target code pool `M` must still be accounted for.
 
-Ví dụ, có 100.000 mã hữu ích nằm trong không gian 8 chữ số:
+For example, suppose 100,000 useful codes exist in an 8-digit space:
 
 ~~~text
-N = 100.000.000
-M = 100.000
-q = 1.000
+N = 100,000,000
+M = 100,000
+q = 1,000
 
-P = 1 - (1 - 0,001)^1.000
-  ≈ 63,2%
+P = 1 - (1 - 0.001)^1,000
+  ≈ 63.2%
 ~~~
 
-Một nghìn lần thử không cần tìm đúng một người nhận cụ thể; chỉ cần trúng bất kỳ mã có giá trị nào. Đây là lý do một không gian tưởng lớn vẫn có thể rủi ro nếu phát rất nhiều mã ngắn.
+One thousand attempts need not find a specific recipient's code; hitting any valuable code suffices. This is why a seemingly large space becomes risky when issuing many short codes.
 
-Nếu thay bằng 20 ký tự đồng đều từ bảng 32 ký tự:
+If replaced with 20 uniform characters from a 32-character alphabet:
 
 ~~~text
-N = 2^100 ≈ 1,27 × 10^30
-M = 100.000
-q = 1.000.000
+N = 2^100 ≈ 1.27 × 10^30
+M = 100,000
+q = 1,000,000
 
-P xấp xỉ 7,9 × 10^-20
+P ≈ 7.9 × 10^-20
 ~~~
 
-Con số này chỉ mô tả rủi ro đoán ngẫu nhiên trong mô hình. Nó không chứng minh kênh phát, lưu trữ, quyền người nhận hoặc redeem đã an toàn.
+This number only describes random guessing risk within the model. It does not prove distribution channels, storage, recipient authorization, or redemption are secure.
 
-### 3.3. q phải tính trên toàn bộ bề mặt truy cập
+### 3.3. `q` must span the entire access surface
 
-Không dùng q = “số request mỗi IP” nếu người dò có thể:
+Do not define `q` as “requests per IP” if a guesser can:
 
-- Đổi IP.
-- Tạo tài khoản mới.
-- Đổi cookie hoặc session.
-- Gửi batch nhiều mã.
-- Chuyển sang mobile hoặc API đối tác.
-- Thử liên tục trong nhiều ngày.
+- Rotate IPs.
+- Register new accounts.
+- Reset cookies or sessions.
+- Submit batches of multiple codes.
+- Switch to mobile or partner APIs.
+- Probe continuously over many days.
 
-Nếu mã gắn đúng một người nhận, M cho khả năng redeem của tài khoản đó có thể nhỏ hơn nhiều so với tổng mã hệ thống. Tuy nhiên, endpoint vẫn có thể làm lộ sự tồn tại của mã thuộc người khác nếu phản hồi phân biệt.
+When codes are bound to a specific recipient, `M` for that account's ability to redeem can be far smaller than total system codes. Still, an endpoint can leak the existence of other users' codes if responses differ.
 
-Cần tách **rủi ro lộ thông tin** và **rủi ro sử dụng được lợi ích** khi đánh giá M.
+Separate **information disclosure risk** from **benefit redemption risk** when evaluating `M`.
 
-## 4. Chính sách giả định dùng trong bài
+## 4. Illustrative policy used in this lesson
 
-Xét một chương trình giảm 100.000 đồng cho đơn có tiền hàng đủ điều kiện từ 1.000.000 đồng:
+Consider a program giving 100,000 VND off orders with eligible items of at least 1,000,000 VND:
 
-| Hạng mục | Chính sách minh họa |
+| Item | Illustrative policy |
 | --- | --- |
-| Mã riêng | 20 ký tự từ bảng 32 ký tự, sinh bằng CSPRNG |
-| Người nhận | Gắn với một tài khoản đã xác thực trong đúng tenant |
-| Thời hạn | Hết hạn sau 14 ngày hoặc khi bị thu hồi theo chính sách |
-| Số lần dùng | Một lần cho quyền ưu đãi này |
-| Tra cứu | Không có endpoint công khai kiểm tra sự tồn tại của mã riêng |
-| Giới hạn tài khoản | Tối đa 6 phép kiểm tra mã mới trong bất kỳ 10 phút và 30 phép trong bất kỳ 24 giờ |
-| Batch | Mỗi thao tác kiểm tra chỉ chứa một mã; các kênh khác phải cùng giới hạn về tổng số mã được xét |
-| Lượt tính thử | Không giữ ngân sách và không đánh dấu đã dùng |
-| Redeem | Giữ quyền, ngân sách và snapshot đơn bằng thao tác nguyên tử |
-| Thông báo công khai | Các trường hợp mã không khả dụng dùng cùng nhóm phản hồi |
-| Khi limiter không hoạt động | Tạm hoãn kiểm tra mã riêng theo hợp đồng; không tự mở không giới hạn |
+| Personal code | 20 characters from a 32-character alphabet, CSPRNG-generated |
+| Recipient | Bound to one authenticated account in the right tenant |
+| Expiration | Expires after 14 days or when revoked per policy |
+| Usage count | Once for this promotional entitlement |
+| Lookup | No public endpoint checking existence of personal codes |
+| Account limit | Max 6 new code checks in any 10 minutes and 30 checks in any 24 hours |
+| Batching | Each check operation takes only one code; other channels share the total codes evaluated limit |
+| Preview checks | Do not reserve budget and do not mark as used |
+| Redeem | Atomically holds entitlement, budget, and order snapshot |
+| Public notice | Unavailable code cases share the same public error category |
+| Limiter failure | Pause personal code checks per contract; never open unlimited checks |
 
-Các số 6 và 30 chỉ để làm rõ thiết kế và kiểm thử. Chúng không phải khuyến nghị chung cho mọi website. Cần điều chỉnh bằng dữ liệu khách hợp lệ, rủi ro, giá trị mã và khả năng hỗ trợ người bị chặn nhầm.
+The numbers 6 and 30 exist solely to clarify design and testing. They are not universal recommendations for all websites. Tune them using legitimate user data, risk, code value, and support capacity for false positives.
 
-Giới hạn theo tài khoản không đủ trước tài khoản giả hàng loạt. Cần thêm lớp bảo vệ toàn hệ thống, nguồn mạng, hành vi và quy trình tạo tài khoản, trong khi vẫn giữ kiểm tra quyền người nhận.
+Per-account limits alone cannot stop mass fake accounts. Add system-wide, network-source, behavioral, and account-creation controls while preserving recipient authorization checks.
 
-## 5. Sinh mã khó đoán và chuẩn hóa nhất quán
+## 5. Generating unpredictable codes and canonicalizing consistently
 
-### 5.1. Ví dụ Java sinh phần bí mật
+### 5.1. Java example for generating the secret portion
 
-Bảng ký tự dưới loại bỏ 0, 1, I và O để giảm nhầm lẫn khi nhập. Nó còn 32 ký tự:
+The character set below excludes `0`, `1`, `I`, and `O` to reduce entry confusion, leaving 32 characters:
 
 ~~~java
 import java.security.SecureRandom;
@@ -207,34 +207,34 @@ final class CouponCodeGenerator {
 }
 ~~~
 
-SecureRandom cung cấp bộ sinh ngẫu nhiên dùng cho mục đích mật mã; nextInt(bound) cho phép chọn chỉ số trong phạm vi bảng ký tự. Không tự seed bằng thời gian hoặc dùng Random để tạo bí mật. [Java SE — SecureRandom](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/SecureRandom.html), [Java SE — Random.nextInt](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Random.html#nextInt(int)).
+`SecureRandom` provides a cryptographically strong random number generator; `nextInt(bound)` selects an index within the alphabet range. Never seed manually with timestamps or use `Random` for secrets. [Java SE — SecureRandom](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/SecureRandom.html), [Java SE — Random.nextInt](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Random.html#nextInt(int)).
 
-Không dùng phép lấy dư trên một nguồn byte tùy ý nếu chưa chứng minh phân bố đồng đều. Không rút ngắn chuỗi sau khi mã hóa một giá trị có ít entropy rồi coi nó tương đương chuỗi 100 bit.
+Never take modulo over an arbitrary byte source without proving uniform distribution. Never truncate an encoding of a low-entropy value and treat it as equivalent to a 100-bit string.
 
-Khi lưu, vẫn có ràng buộc duy nhất phù hợp và xử lý trùng bằng sinh lại. Xác suất va chạm thấp không thay thế kiểm tra duy nhất.
+When persisting, still enforce an appropriate unique constraint and handle collisions by regenerating. Low collision probability does not replace uniqueness checks.
 
-### 5.2. Phân biệt định dạng hiển thị và giá trị chuẩn
+### 5.2. Distinguishing display format from canonical value
 
-Có thể hiển thị mã theo bốn nhóm 5 ký tự cho dễ nhập. Dấu phân cách không tính vào entropy.
+Codes may be formatted in four groups of 5 characters for readability. Separators do not contribute to entropy.
 
-Chính sách chuẩn hóa phải giống nhau ở tất cả endpoint:
+Canonicalization policy must match across every endpoint:
 
-1. Giới hạn kích thước đầu vào trước khi xử lý sâu.
-2. Chỉ chấp nhận định dạng ASCII đã công bố.
-3. Nếu cho phép chữ thường, chuyển theo quy tắc không phụ thuộc locale.
-4. Chỉ bỏ khoảng trắng hoặc dấu phân cách được hợp đồng cho phép.
-5. Kiểm tra đủ 20 ký tự thuộc bảng sau chuẩn hóa.
-6. Dùng cùng giá trị chuẩn cho lookup, fingerprint và kiểm tra idempotency.
+1. Bound input size before deep processing.
+2. Accept only the published ASCII format.
+3. If lowercase is allowed, convert using locale-independent rules.
+4. Strip only whitespace or separators permitted by contract.
+5. Verify exactly 20 alphabet characters remain after canonicalization.
+6. Use the exact canonical value for lookups, fingerprints, and idempotency checks.
 
-Không tự sửa mọi ký tự giống nhau về hình thức, bỏ ký tự Unicode lạ hoặc chấp nhận nhiều cách mã hóa mà không có quy định. Hai endpoint chuẩn hóa khác nhau có thể làm cùng một mã được đếm thành nhiều ý định hoặc được dùng qua đường không được kiểm soát.
+Never silently auto-correct arbitrary lookalike characters, strip odd Unicode characters, or accept multiple unspecified encodings. Differing canonicalization across endpoints can cause one code to count as multiple intents or slip through an unguarded path.
 
-Từ chối định dạng sai nhanh hơn định dạng đúng có thể là chấp nhận được nếu quy tắc định dạng là công khai. Điều cần tránh là làm lộ **sự tồn tại hoặc giá trị** của một mã có định dạng hợp lệ.
+Rejecting invalid syntax faster than valid syntax can be acceptable when syntax rules are public. What must be avoided is leaking the **existence or value** of a syntactically valid code.
 
-## 6. Lưu trữ và phân phối mà không làm lộ bí mật
+## 6. Storing and distributing without leaking secrets
 
-### 6.1. Không mặc định cần lưu mã rõ
+### 6.1. Plaintext storage is not required by default
 
-Với mã chỉ cần kiểm tra một chiều, có thể lưu fingerprint có khóa:
+For codes needing only one-way verification, store a keyed fingerprint:
 
 ~~~text
 lookupDigest = HMAC(
@@ -243,9 +243,9 @@ lookupDigest = HMAC(
 )
 ~~~
 
-encode phải có cấu trúc không mơ hồ, chẳng hạn mã hóa các trường với độ dài. Không nối chuỗi tùy ý rồi để hai bộ trường khác nhau tạo cùng một thông điệp.
+`encode` must be unambiguously structured, such as length-prefixed field encoding. Never concatenate strings arbitrarily so two different field tuples produce the same message.
 
-Bản ghi có thể gồm:
+The record may include:
 
 ~~~text
 couponId
@@ -262,48 +262,48 @@ reservationId
 redeemedOrderId
 ~~~
 
-Khóa HMAC được bảo vệ tách khỏi cơ sở dữ liệu coupon. Thiết kế này giúp giảm khả năng kiểm tra ứng viên offline khi chỉ bản dump dữ liệu bị lộ mà khóa vẫn được bảo vệ.
+The HMAC key is protected separately from the coupon database. This design reduces offline candidate testing if a database dump leaks while the key stays protected.
 
-Không khẳng định HMAC sửa được mã yếu khi tấn công online. Endpoint vẫn là nơi kiểm tra ứng viên nếu không có các lớp phòng thủ khác. Nếu cả khóa và dữ liệu đều bị lộ, cần đánh giá sự cố theo phạm vi thực tế.
+Do not claim HMAC fixes weak codes against online attacks. The endpoint remains a candidate-testing surface without additional defensive layers. If both the key and database leak, assess the incident according to actual exposure.
 
-Nếu cần gửi lại mã rõ cho người nhận, phải thiết kế lưu trữ mã hóa và quyền truy cập riêng. Không dùng cùng một khóa cho lookup, mã hóa và log.
+If plaintext must be re-sent to the recipient, design separate encrypted storage and access controls. Never reuse the same key across lookup, encryption, and logging.
 
-### 6.2. Khóa lookup và tenant là một phần phạm vi
+### 6.2. Lookup keys and tenants are part of scope
 
-Lookup phải ràng buộc đúng tenant và kiểm tra người nhận từ dữ liệu máy chủ. Không cho phép người dùng thay tenantId trong body để dò tenant khác.
+Lookups must bind to the right tenant and verify the recipient from server data. Never let a user swap `tenantId` in the body to probe another tenant.
 
-Nếu hỗ trợ chuyển khóa, giới hạn số phiên bản khóa đang được kiểm tra và xác định kế hoạch di chuyển hoặc cấp lại mã. Không thử không giới hạn các khóa cũ trên mỗi request.
+If supporting key rotation, bound the number of active key versions checked and define a migration or code-reissuance plan. Never iterate over an unbounded set of old keys per request.
 
-Việc đổi khóa lưu trữ không tự làm mã đã bị lộ trở nên bí mật trở lại. Khi chuỗi mã rõ đã bị lộ, có thể phải thu hồi và phát mã mới theo chính sách, đồng thời giữ đúng lịch sử redeem.
+Rotating storage keys does not make an already-leaked code secret again. Once plaintext codes leak, revoke and reissue per policy while preserving accurate redemption history.
 
-### 6.3. Ngăn lộ qua kênh phụ
+### 6.3. Preventing side-channel exposure
 
-- Gửi mã trong body qua kết nối được bảo vệ, tránh đưa mã riêng vào URL truy vấn có thể đi vào lịch sử và log.
-- Không gửi mã nguyên văn tới analytics hoặc công cụ ghi phiên người dùng.
-- Không trả danh sách mã theo prefix cho người không có quyền.
-- Không nhúng mã riêng của nhiều khách trong HTML hoặc dữ liệu client.
-- Công cụ hỗ trợ chỉ hiển thị phần cần thiết; mở toàn bộ mã phải có quyền và audit nếu nghiệp vụ cho phép.
-- Endpoint phát hoặc gửi lại mã cũng cần giới hạn và kiểm tra quyền để tránh lộ hoặc gây spam.
+- Send codes in the request body over protected connections; avoid placing personal codes in query URLs that land in history and logs.
+- Never send verbatim codes to analytics or session-replay tools.
+- Never return code lists by prefix to unauthorized users.
+- Never embed multiple customers' personal codes in HTML or client payloads.
+- Support tools should mask codes, showing only what is necessary; unmasking full codes requires explicit permissions and auditing if business allows.
+- Issuance or resend endpoints also need rate limits and authorization to avoid leaks or spam.
 
-Mã ngẫu nhiên mạnh không giúp được nếu cả lô mã bị xuất ra một đường tra cứu công khai.
+Strong random codes cannot help if an entire batch is exposed through a public lookup endpoint.
 
-## 7. Không biến phản hồi thành công cụ xác nhận mã
+## 7. Do not turn responses into a code-confirmation oracle
 
-### 7.1. Các phản hồi khác nhau có thể tiết lộ từng bước
+### 7.1. Distinct responses can disclose information step by step
 
-Một API dễ bị dò có thể trả:
+A guessable API might return:
 
 ~~~text
-NOT_FOUND          → chuỗi này không tồn tại
-EXPIRED            → mã có tồn tại nhưng hết hạn
-ALREADY_USED       → mã có tồn tại và từng có giá trị
-WRONG_CUSTOMER     → mã có tồn tại nhưng thuộc người khác
-MIN_SPEND_NOT_MET  → mã có thể dùng nếu tăng giỏ
+NOT_FOUND          → string does not exist
+EXPIRED            → code exists but expired
+ALREADY_USED       → code exists and once held value
+WRONG_CUSTOMER     → code exists but belongs to someone else
+MIN_SPEND_NOT_MET  → code works if cart spend increases
 ~~~
 
-Các lý do rất hữu ích cho điều tra nội bộ nhưng không phải lúc nào cũng nên trả cho người chưa chứng minh quyền với mã.
+These reasons are valuable for internal investigations, yet should not always be exposed to callers who have not proven entitlement to the code.
 
-Với mã riêng, chính sách ví dụ dùng cùng một nhóm lỗi công khai cho mã không tồn tại, hết hạn, đã dùng, bị thu hồi hoặc thuộc người khác:
+For personal codes, the example policy uses one public error category for nonexistent, expired, already used, revoked, or another user's code:
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -312,199 +312,199 @@ Content-Type: application/json
 
 {
   "code": "COUPON_UNAVAILABLE",
-  "message": "Không thể áp dụng mã này cho giao dịch hiện tại."
+  "message": "This code cannot be applied to the current transaction."
 }
 ~~~
 
-Mã HTTP 422 ở đây là một lựa chọn hợp đồng API. Điểm bảo mật là các nhánh từ chối không trở thành các loại bằng chứng khác nhau về mã, không phải bắt buộc mọi hệ thống chọn cùng một status.
+HTTP 422 here is an API contract choice. The security point is ensuring rejection branches do not become distinct signals about code existence, not forcing every system to pick the exact same status code.
 
-Có thể giải thích điều kiện chi tiết cho chủ sở hữu sau khi đã kiểm tra đúng quyền và chính sách cho phép. Ví dụ, tài khoản đã được cấp mã có thể được xem ngưỡng tối thiểu của chính mã đó. Không mở cùng mức chi tiết cho tài khoản bất kỳ chỉ vì họ nhập được một chuỗi.
+Detailed conditions can be explained to the rightful owner after verifying authorization and when policy permits. For example, an account granted a code may view that code's minimum spend requirement. Never expose the same detail to any arbitrary account just because they typed a string.
 
-### 7.2. Kiểm tra mọi dữ liệu trả về, không chỉ câu thông báo
+### 7.2. Inspect every returned field, not just the message text
 
-Dù message giống nhau, các trường sau vẫn có thể tạo oracle:
+Even with identical messages, these fields can create an oracle:
 
-- couponId hoặc campaignId chỉ xuất hiện khi mã tồn tại.
-- Giá trị giảm, ngày hết hạn hoặc tên người nhận.
-- Tổng tiền hoặc dòng phí thay đổi ở một nhánh bị từ chối.
-- Header, status code, kích thước body và dữ liệu debug.
-- Một endpoint khác trả “mã đã dùng” thay vì lỗi chung.
-- GraphQL trả lỗi với đường dẫn hoặc kiểu dữ liệu khác nhau.
+- `couponId` or `campaignId` appearing only when the code exists.
+- Discount value, expiration date, or recipient name.
+- Totals or fee lines changing on one rejected branch.
+- Headers, status codes, body sizes, and debug metadata.
+- A secondary endpoint returning “code already used” instead of the generic error.
+- GraphQL returning errors with different paths or types.
 
-Không trả nguyên chuỗi mã trong thông báo lỗi. Không đặt kết quả kiểm tra mã riêng vào cache dùng chung mà thiếu phân vùng theo quyền, tenant và ngữ cảnh giao dịch.
+Never echo the raw code string in error messages. Never place personal code check results into a shared cache lacking partitioning by permission, tenant, and transaction context.
 
-### 7.3. Timing cần được đánh giá theo đường xử lý
+### 7.3. Timing must be evaluated across the execution path
 
-Nếu mã không tồn tại trả ngay nhưng mã tồn tại gọi nhiều dịch vụ khác trước khi trả lỗi, người dò có thể thu được tín hiệu thời gian dù message giống nhau.
+If nonexistent codes return immediately while existing codes call multiple downstream services before failing, a guesser can harvest timing signals despite identical messages.
 
-Nên:
+Recommended practices:
 
-- Dùng đường tra cứu có cấu trúc tương tự cho các mã đúng định dạng.
-- Gộp kiểm tra người nhận và phạm vi vào thiết kế lookup hoặc xử lý từ chối.
-- Tránh trả sớm các lý do chi tiết trước khi kiểm tra quyền.
-- Không đưa thời gian xử lý nội bộ hoặc cache hit vào phản hồi công khai.
-- Đo phân bố latency của các nhóm từ chối trong môi trường kiểm thử.
+- Use a structurally similar lookup path for all syntactically valid codes.
+- Fold recipient and scope checks into the lookup or rejection handling design.
+- Avoid returning detailed rejection branches early before authorization checks.
+- Never include internal processing durations or cache-hit flags in public responses.
+- Measure latency distributions across rejection categories in test environments.
 
-Không hứa “thời gian hoàn toàn bằng nhau” trên mạng. Thêm một sleep cố định không bảo đảm chống timing và có thể giữ tài nguyên lâu hơn khi bị tấn công. So sánh mật mã đúng cách cũng không làm toàn bộ đường HTTP trở thành constant time.
+Never promise “exact constant time” over a network. Adding a fixed sleep does not guarantee timing protection and holds resources longer under attack. Proper cryptographic comparison alone does not make an entire HTTP path constant time.
 
-## 8. Thiết kế giới hạn lượt thử theo nhiều chiều
+## 8. Designing multi-dimensional attempt limits
 
-### 8.1. Xác định đơn vị được tính
+### 8.1. Defining the counted unit
 
-Cần phân biệt:
+Distinguish:
 
-| Loại ngân sách | Đơn vị tính | Mục tiêu |
+| Budget type | Counted unit | Goal |
 | --- | --- | --- |
-| Request admission | Request hoặc chi phí xử lý | Chặn flood, kể cả retry và payload sai |
-| Candidate lookup | Mỗi thao tác kiểm tra mã mới được chấp nhận | Giới hạn số cơ hội dò mã |
-| Risk signals | Số lần lỗi, số mã khác nhau, hành vi phân tán | Quyết định tăng kiểm soát hoặc điều tra |
-| Redemption quota | Số quyền được giữ hoặc tiêu thụ | Bảo vệ giới hạn nghiệp vụ và ngân sách |
+| Request admission | Requests or processing cost | Stop floods, including retries and malformed payloads |
+| Candidate lookup | Each accepted new code-check operation | Bound code-guessing opportunities |
+| Risk signals | Error counts, distinct codes, distributed patterns | Trigger step-up controls or investigation |
+| Redemption quota | Held or consumed entitlements | Protect business limits and budget |
 
-Trong chính sách bài học, “một phép kiểm tra mới” là một thao tác mới có thể tra cứu mã. Không cần tạo một tập vô hạn chứa tất cả mã từng thử để đếm số mã duy nhất.
+Under this lesson's policy, “a new check” is a new operation capable of looking up a code. You do not need an unbounded set storing every previously tried code to count unique codes.
 
-Một retry được máy chủ nhận diện chắc chắn bằng cùng key và payload có thể trả kết quả đã lưu mà không thực hiện lookup mới. Nó vẫn chịu giới hạn request để không bị dùng làm cách tiêu hao CPU hoặc đọc dữ liệu không giới hạn.
+A retry positively identified by the server via identical key and payload can return the cached result without performing a new lookup. It still remains subject to request limits so it cannot be abused for unlimited CPU or data reads.
 
-Cùng mã nhưng gửi bằng một thao tác mới có thể vẫn bị tính một lượt kiểm tra. Không cho client tự tuyên bố isRetry = true để được miễn đếm.
+The same code submitted as a new operation may still consume a check permit. Never let the client declare `isRetry = true` to bypass counting.
 
-### 8.2. Các chiều cần phối hợp
+### 8.2. Dimensions to coordinate
 
-| Chiều | Giá trị | Hạn chế cần nhớ |
+| Dimension | Value | Limitation to remember |
 | --- | --- | --- |
-| Tài khoản đã xác thực | Khó reset chỉ bằng xóa cookie | Có thể bị vượt qua bằng tài khoản giả hàng loạt |
-| Session | Kiểm soát luồng ngắn hạn | Có thể tạo lại, không phải danh tính bền vững |
-| IP hoặc nguồn mạng | Bảo vệ hạ tầng và phát hiện bất thường | NAT dùng chung; người dò có thể phân tán |
-| Thiết bị hoặc tín hiệu hành vi | Hỗ trợ đánh giá rủi ro | Có thể thay đổi hoặc giả mạo; không dùng như bằng chứng duy nhất |
-| Tenant và nhóm thao tác | Giới hạn tổng lưu lượng liên quan mã | Cần dung lượng phù hợp để không gây chặn nhầm diện rộng |
-| Chương trình trong ngữ cảnh hợp lệ | Bảo vệ ngân sách kiểm tra của một chiến dịch | Không được dựa vào thông tin tồn tại của mã để tạo oracle |
-| Toàn dịch vụ | Bảo vệ tài nguyên dùng chung | Không thay thế kiểm soát theo người gọi |
+| Authenticated account | Hard to reset merely by clearing cookies | Can be bypassed via mass fake accounts |
+| Session | Controls short-lived flows | Can be recreated; not a durable identity |
+| IP or network origin | Protects infrastructure and spots anomalies | Shared NAT; guessers can distribute |
+| Device or behavioral signals | Assists risk scoring | Can be altered or spoofed; never sole proof |
+| Tenant and operation family | Caps total code-related traffic | Needs adequate headroom to avoid broad false blocks |
+| Campaign in valid context | Protects a campaign's check budget | Must not leak code existence to create an oracle |
+| Service-wide | Protects shared resources | Does not replace per-caller controls |
 
-Ngữ cảnh campaign dùng trước lookup phải là dữ liệu đã biết hợp lệ từ luồng máy chủ, không phải một campaignId tùy ý để người gọi chọn bucket rỗng. Nếu chưa biết mã thuộc campaign nào, vẫn phải áp các giới hạn sẵn có như account, tenant và loại thao tác trước khi tra cứu.
+Campaign context used before lookup must be server-known valid data from the flow, not an arbitrary `campaignId` allowing the caller to pick an empty bucket. When the code's campaign is unknown prior to lookup, still enforce available bounds like account, tenant, and operation family beforehand.
 
-Không hard lock một coupon chỉ vì nhiều người lạ thử nó. Nếu người dò có thể làm khóa mã của người khác, cơ chế chống dò trở thành công cụ từ chối dịch vụ.
+Never hard-lock a coupon merely because strangers guessed it. If an attacker can lock someone else's code, the anti-guessing control becomes a denial-of-service vector.
 
-### 8.3. Giới hạn theo IP cần nguồn tin cậy
+### 8.3. IP-based limits require trusted sources
 
-Nếu ứng dụng đứng sau reverse proxy, chỉ lấy thông tin IP chuyển tiếp từ chuỗi proxy đã cấu hình tin cậy. Không dùng trực tiếp một X-Forwarded-For tự khai báo làm danh tính limiter.
+Behind a reverse proxy, extract forwarded IP data only from configured trusted proxy hops. Never directly trust a self-reported `X-Forwarded-For` header as a limiter identity.
 
-Không khóa mọi khách chung một IP chỉ vì vài lần nhập sai. Có thể kết hợp ngưỡng request để bảo vệ tài nguyên với tín hiệu rủi ro, challenge hoặc cooldown theo tài khoản.
+Never lock out every customer behind a shared IP over a few typos. Combine request thresholds protecting infrastructure with risk signals, challenges, or per-account cooldowns.
 
-Các quyết định dựa vào thiết bị, vùng mạng hoặc hành vi cần được đánh giá về chặn nhầm. Chúng là tín hiệu hỗ trợ, không phải quyền hưởng coupon.
+Decisions based on device, network region, or behavior should be evaluated for false positives. They are supporting signals, not coupon entitlements.
 
-### 8.4. Đếm trước lookup và không reset tùy kết quả
+### 8.4. Count before lookup and do not reset based on outcome
 
-Lookup permit phải được cấp trước khi tra cứu mã. Nếu chỉ tăng counter sau khi biết mã sai:
+A lookup permit must be acquired before looking up the code. If incrementing counters only after learning a code is wrong:
 
-- Nhiều request song song có thể cùng vượt giới hạn.
-- Mã đúng có thể tạo tín hiệu khác thông qua số lượt còn lại.
-- Nhánh lỗi hoặc timeout có thể bị dùng để không bị đếm.
-- Người dò có thể tận dụng endpoint phân loại khác để tránh counter thất bại.
+- Parallel requests can all slip past the limit simultaneously.
+- A valid code can leak a signal via remaining attempt counts.
+- Error or timeout branches can be abused to avoid counting.
+- Guessers can exploit endpoints that classify outcomes differently to dodge failure counters.
 
-Chính sách ví dụ tính mọi lookup mới được chấp nhận, dù kết quả là hợp lệ hay không khả dụng. Counter lỗi riêng có thể dùng cho risk scoring nhưng không thay thế hard budget.
+The example policy counts every accepted new lookup, whether valid or unavailable. Separate failure counters can feed risk scoring without replacing the hard budget.
 
-Không tự đưa counter về 0 khi gặp một mã đúng. Nếu mã công khai có thể dùng để reset thất bại, người dò sẽ xen nó vào giữa các phép thử.
+Never reset the counter to 0 upon seeing a valid code. If a public code resets failures, an attacker will interleave it between guesses.
 
-## 9. Limiter phải đúng khi nhiều instance cùng chạy
+## 9. Limiters must remain accurate across multiple instances
 
-### 9.1. Bộ đếm đọc rồi ghi có thể mất tác dụng
+### 9.1. Read-then-write counters fail under concurrency
 
 ~~~text
-Request A đọc used = 5, limit = 6
-Request B đọc used = 5, limit = 6
-A được cho qua và ghi 6
-B được cho qua và ghi 6
+Request A reads used = 5, limit = 6
+Request B reads used = 5, limit = 6
+A is allowed and writes 6
+B is allowed and writes 6
 ~~~
 
-Thực tế đã có hai lượt mới dù chỉ còn một lượt.
+Two new attempts slipped through despite only one slot remaining.
 
-Việc kiểm tra và tiêu thụ permit cần nguyên tử trong kho trạng thái dùng chung hoặc một cơ chế tương đương được chứng minh. Chỉ có counter trong bộ nhớ mỗi instance có thể làm giới hạn tăng theo số instance hoặc bị reset khi deploy.
+Checking and consuming a permit must be atomic in a shared state store or an equivalently proven mechanism. Per-instance in-memory counters multiply limits by instance count and reset on every deployment.
 
-### 9.2. Chọn thuật toán có đúng ý nghĩa của chính sách
+### 9.2. Choosing an algorithm matching policy semantics
 
-Chính sách “6 lượt trong bất kỳ 10 phút” khác với token bucket có sức chứa 6 và liên tục nạp lại:
+“6 attempts in any 10 minutes” differs from a token bucket with capacity 6 refilling continuously:
 
-- Fixed window đơn giản có thể cho burst ở hai bên ranh giới.
-- Sliding window chính xác có thể biểu diễn trực tiếp giới hạn trong mọi khoảng 10 phút.
-- Token bucket mô tả tốc độ và burst, không tự đồng nghĩa giới hạn rolling window nói trên.
+- Simple fixed windows allow bursts across boundary edges.
+- Exact sliding windows directly express limits over any 10-minute span.
+- Token buckets model rate and burst, not automatically matching rolling window rules.
 
-Ví dụ này chọn rolling window chính xác. Các mốc dùng đồng hồ có thẩm quyền của cơ chế limiter, không tin timestamp trong request.
+This example uses an exact rolling window. Timestamps use the limiter's authoritative clock, never request timestamps.
 
-Giả mã hợp đồng:
+Contract pseudocode:
 
 ~~~text
 tryAdmitLookup(account, tenant, operation, authoritativeNow):
-    thực hiện nguyên tử trong phạm vi các quota cần bảo vệ
+    execute atomically across the quotas requiring protection
 
-    loại các lượt đã nằm ngoài từng rolling window
-    kiểm tra quota 10 phút và 24 giờ của tài khoản
-    kiểm tra các quota bắt buộc khác
+    evict entries outside each rolling window
+    check account 10-minute and 24-hour quotas
+    check other mandatory quotas
 
-    nếu một quota đã hết:
-        trả DENY và thời điểm được thử lại phù hợp
+    if any quota is exhausted:
+        return DENY and appropriate retry-after timestamp
 
-    ghi một lượt tiêu thụ vào các quota áp dụng
-    trả ALLOW
+    record one consumption across applicable quotas
+    return ALLOW
 ~~~
 
-Nếu các quota nằm ở nhiều kho dữ liệu và không thể cập nhật nguyên tử cùng nhau, cần thiết kế cách phối hợp và giới hạn độ vượt cho phép. Tiêu thụ bảo thủ một số token rồi từ chối có thể gây chặn sớm; không được coi việc từng kho đúng riêng lẻ là bằng chứng tổng thể không thể vượt giới hạn.
+If quotas span multiple stores without joint atomic updates, design coordination and bound potential overshoot. Conservatively consuming one token before rejecting on another can cause premature blocks; verifying individual stores independently does not prove the whole system cannot exceed limits.
 
-Không tự hoàn permit sau mọi lỗi cơ sở dữ liệu. Việc hoàn token thiếu kiểm soát có thể tạo đường không bị tính lượt. Cần hợp đồng retry và tính chi phí rõ ràng.
+Never automatically refund permits on every database error. Uncontrolled token refunds create an uncounted bypass path. Define an explicit retry and cost-accounting contract.
 
-### 9.3. Hạn chế cardinality và tài nguyên
+### 9.3. Bounding cardinality and resource usage
 
-Không tạo một limiter key sống lâu cho mọi chuỗi coupon do người lạ gửi. HMAC chuỗi đó chỉ che nội dung, không giảm số lượng key.
+Never create a long-lived limiter key for every arbitrary coupon string submitted by strangers. HMACing that string hides plaintext without reducing key count.
 
-Nên có:
+Enforce:
 
-- Kích thước body, số trường và số mã tối đa.
-- Giới hạn request trước các bước tạo trạng thái tốn kém.
-- Bucket chủ yếu theo danh tính hoặc phạm vi có kiểm soát.
-- TTL cho counter, challenge và idempotency record.
-- Giới hạn số key hoặc bản ghi có thể tạo theo người gọi.
-- Cơ chế quan sát và xử lý khi kho limiter gần đầy.
+- Maximum body size, field count, and code count.
+- Request limits prior to expensive state-creating steps.
+- Buckets keyed primarily by controlled identities or scopes.
+- TTLs for counters, challenges, and idempotency records.
+- Caps on keys or records creatable per caller.
+- Monitoring and backpressure when limiter storage nears capacity.
 
-Cũng không gắn mã hoặc fingerprint riêng lẻ làm label của hệ thống metric có cardinality không giới hạn.
+Also never attach raw codes or individual code fingerprints as metric labels with unbounded cardinality.
 
-### 9.4. Quy định chế độ suy giảm
+### 9.4. Defining degradation behavior
 
-Với mã riêng có giá trị, chính sách ví dụ tạm hoãn lookup khi không kiểm tra được quota có thẩm quyền. Các chức năng giỏ hàng không cần mã có thể tiếp tục theo hợp đồng của chúng.
+For valuable personal codes, the example policy pauses lookups when authoritative quota checks are unavailable. Non-coupon cart features can continue per their contracts.
 
-Không chuyển sang “mỗi instance cho thử 6 lần” mà vẫn tuyên bố giữ đúng giới hạn toàn hệ thống. Nếu có fallback cục bộ, phải mô tả giới hạn thực tế, thời gian áp dụng và điều kiện chuyển chế độ.
+Never fall back to “allow 6 attempts per instance” while still claiming global limits hold. Any local fallback must document actual effective limits, duration, and transition conditions.
 
-Phản hồi quá tải hạ tầng không nhất thiết là 429: cần phân biệt người gọi đã hết quota với hệ thống tạm thời không phục vụ được. Không dùng lỗi này để báo rằng một mã chắc chắn sai.
+Infrastructure overload responses need not be 429: distinguish callers exhausting their quota from temporary service unavailability. Never use overload errors to signal whether a code is invalid.
 
-## 10. Pipeline kiểm tra mã có kiểm soát
+## 10. Controlled code-validation pipeline
 
 ~~~mermaid
 flowchart TD
-    A[Request] --> B[Giới hạn request và kích thước payload]
-    B --> C[Xác thực và kiểm tra quyền trên giỏ]
-    C --> D[Kiểm tra định dạng và chuẩn hóa một mã]
-    D --> E[Nhận diện retry theo key và payload]
-    E --> F{Có kết quả đã lưu hợp lệ?}
-    F -->|Có| G[Trả kết quả đúng quyền]
-    F -->|Không| H[Đánh giá rủi ro và challenge nếu cần]
-    H --> I[Cấp lookup permit nguyên tử]
-    I --> J{Được phép?}
-    J -->|Không| K[Từ chối trước tra cứu mã]
-    J -->|Có| L[Lookup có phạm vi tenant và người nhận]
-    L --> M[Kiểm tra hiệu lực và điều kiện giao dịch]
-    M --> N[Lưu kết quả tính thử và trace nội bộ]
-    N --> O[Trả phản hồi theo hợp đồng]
+    A[Request] --> B[Request rate and payload size limits]
+    B --> C[Authenticate and verify cart authorization]
+    C --> D[Validate syntax and canonicalize single code]
+    D --> E[Identify retry via key and payload]
+    E --> F{Valid stored result exists?}
+    F -->|Yes| G[Return authorized result]
+    F -->|No| H[Risk check and challenge if needed]
+    H --> I[Atomically acquire lookup permit]
+    I --> J{Permitted?}
+    J -->|No| K[Reject prior to code lookup]
+    J -->|Yes| L[Lookup scoped to tenant and recipient]
+    L --> M[Verify validity and transaction conditions]
+    M --> N[Persist preview result and internal trace]
+    N --> O[Return contract response]
 ~~~
 
-Các điểm cần giữ:
+Key invariants to maintain:
 
-1. Kiểm tra quyền với giỏ trước khi trả kết quả tính giá.
-2. Không nhận customerId, role hoặc isVip từ client làm nguồn có thẩm quyền.
-3. Không lookup mỗi phần tử của một batch rồi chỉ tính một request.
-4. Mọi endpoint nhận một chuỗi mã mới đều đi qua cùng chính sách admission.
-5. Các lỗi nội bộ được ghi đủ để điều tra nhưng không trả thông tin tồn tại của mã riêng.
-6. Tính thử không tiêu thụ coupon hoặc giữ ngân sách.
-7. Khi chốt đơn, kiểm tra lại các điều kiện có thể đã thay đổi.
+1. Verify cart authorization before returning pricing outputs.
+2. Never trust `customerId`, `role`, or `isVip` from the client as authoritative.
+3. Never look up every element of a batch while counting only one request.
+4. Every endpoint accepting a new code string must traverse the same admission policy.
+5. Internal errors are logged enough for investigation without exposing personal code existence.
+6. Preview checks neither consume the coupon nor hold budget.
+7. At order confirmation, re-check conditions that may have changed.
 
-### 10.1. Idempotency không phải vé miễn giới hạn
+### 10.1. Idempotency is not a limit-bypass ticket
 
-Request kiểm tra có thể gửi:
+A validation request may send:
 
 ~~~http
 POST /carts/cart-42/coupon-checks
@@ -513,30 +513,30 @@ Content-Type: application/json
 
 {
   "expectedCartVersion": 7,
-  "couponCode": "<mã riêng người dùng nhập>"
+  "couponCode": "<user-entered personal code>"
 }
 ~~~
 
-Payload fingerprint do máy chủ tính cần ràng buộc ít nhất với:
+Server-computed payload fingerprints must bind at least to:
 
 ~~~text
 tenant
 actor
-loại thao tác
-cartId và cartVersion
-fingerprint của mã chuẩn
-các đầu vào ảnh hưởng điều kiện kiểm tra
+operation type
+cartId and cartVersion
+fingerprint of canonical code
+inputs affecting check conditions
 ~~~
 
-Cùng key nhưng đổi mã hoặc giỏ phải bị từ chối xung đột trước lookup, không được coi là retry được miễn quota.
+Same key with a changed code or cart must be rejected as a conflict before lookup, never treated as a quota-exempt retry.
 
-Cùng key và payload đã hoàn tất có thể trả kết quả đã lưu sau kiểm tra quyền. Tuy nhiên, một kết quả tính thử được lưu không chứng minh mã còn hiệu lực ở thời điểm commit. Checkout vẫn phải xác minh trạng thái và phiên bản cần thiết.
+Same key and completed payload may return the cached result after permission checks. Still, a cached preview result does not prove the code remains valid at commit time. Checkout must still verify required state and versions.
 
-Nếu request đang xử lý, không cho một request lặp chạy song song nhánh lookup thứ hai một cách tùy ý. Hợp đồng có thể trả trạng thái đang xử lý hoặc chờ kết quả trong giới hạn tài nguyên.
+While a request is in flight, never let a duplicate request run a second lookup concurrently. The contract may return an in-progress status or wait within bounded resource limits.
 
-### 10.2. Phản hồi hết quota
+### 10.2. Quota-exhausted responses
 
-Một ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -546,310 +546,310 @@ Content-Type: application/json
 
 {
   "code": "COUPON_CHECK_LIMIT_REACHED",
-  "message": "Bạn đã kiểm tra mã quá nhiều lần. Vui lòng thử lại sau."
+  "message": "You have checked codes too many times. Please try again later."
 }
 ~~~
 
-RFC 6585 định nghĩa 429 cho trường hợp quá nhiều request trong một khoảng thời gian và cho phép dùng Retry-After. Chuẩn không tự chọn danh tính hay thuật toán đếm thay cho ứng dụng. [RFC 6585, mục 4](https://www.rfc-editor.org/rfc/rfc6585.html#section-4).
+RFC 6585 defines 429 for excessive requests in a given time and permits `Retry-After`. The standard does not choose identities or counting algorithms for applications. [RFC 6585, Section 4](https://www.rfc-editor.org/rfc/rfc6585.html#section-4).
 
-Giá trị Retry-After cần phù hợp chính sách và trạng thái quota. Không trả số giây dựa vào việc mã có tồn tại hay không, vì quyết định giới hạn phải xảy ra trước lookup.
+`Retry-After` values should reflect policy and quota state. Never vary the delay based on whether a code exists, as limit enforcement occurs prior to lookup.
 
-### 10.3. Đường checkout không được là cửa sau
+### 10.3. Checkout must not be a backdoor
 
-Nếu checkout nhận mã mới trực tiếp, nó phải đi qua cùng kiểm soát lookup. Nếu dùng kết quả đã xác thực trước đó, nó phải tham chiếu dữ liệu hoặc capability máy chủ có phạm vi và quyền rõ ràng.
+If checkout accepts a new code directly, it must pass through the same lookup controls. If referencing a prior validation result, it must reference scoped, authorized server data or capabilities.
 
-Không cho phép:
-
-~~~text
-/coupon-checks yêu cầu chuỗi mã và có limiter
-nhưng
-/checkout chỉ cần couponId bất kỳ và không kiểm tra quyền
-~~~
-
-Với mã bearer, một couponId nội bộ không tự chứng minh người gọi sở hữu bí mật. Với mã gắn tài khoản, kiểm tra quyền hưởng vẫn bắt buộc dù giao diện có thể hiển thị mã từ danh sách của chính chủ.
-
-## 11. CAPTCHA và tăng xác minh chỉ là một lớp hỗ trợ
-
-Một challenge có thể giúp giảm tự động hóa nhưng không thay thế:
-
-- Không gian mã đủ lớn.
-- Hard budget cho phép thử.
-- Quyền người nhận.
-- Ngân sách chiến dịch.
-- Chống dùng một lần nhiều lần.
-
-Không tin captchaSolved = true do client gửi. Kết quả challenge phải được máy chủ xác minh theo giao thức đã tích hợp.
-
-Nên ràng buộc challenge với mục đích kiểm tra coupon, người gọi hoặc session phù hợp, thời hạn, nonce và ngữ cảnh cần thiết. Nếu một challenge chỉ xác nhận một ý định cụ thể, không cho phép dùng kết quả đó để thử một danh sách mã khác.
-
-Một kết quả challenge hợp lệ không reset counter hoặc mở số lookup vô hạn. Trong chính sách ví dụ, giới hạn 6 lượt trong 10 phút vẫn có hiệu lực sau khi giải challenge.
-
-Cũng cần tránh biến challenge thành chi phí không giới hạn cho hệ thống hoặc gây khó cho người dùng hợp lệ. Lớp giới hạn request vẫn chạy trước và luồng hỗ trợ phải có kiểm tra quyền, không trở thành một API tra cứu mã không giới hạn.
-
-## 12. Chống dò phải đi cùng redeem đúng nghiệp vụ
-
-### 12.1. Tách kiểm tra, giữ và tiêu thụ
-
-Một mã có thể hợp lệ khi preview nhưng bị dùng ở giao dịch khác trước khi checkout. Vì vậy:
+Never allow:
 
 ~~~text
-checkCoupon → kết quả tính thử, chưa có quyền giữ
-
-reserveCoupon → giữ quyền dùng và ngân sách cho một giao dịch
-
-consumeCoupon → xác nhận quyền đã đi vào giao dịch hoàn tất
+/coupon-checks requires code string and has a limiter
+but
+/checkout takes any couponId with no authorization check
 ~~~
 
-Không cập nhật used = true chỉ để kiểm tra mã. Làm vậy có thể khiến người dò làm mất quyền của người nhận hợp lệ.
+For bearer codes, an internal `couponId` does not prove the caller holds the secret. For account-bound codes, entitlement authorization remains mandatory even if the UI displays codes from the owner's own list.
 
-Ngược lại, không coi kết quả check thành công là quyền được dùng mã mãi về sau. Cần kiểm tra lại hiệu lực, quyền, trạng thái, giỏ và giới hạn ở điểm commit.
+## 11. CAPTCHA and step-up verification are only a supporting layer
 
-### 12.2. State machine tối thiểu
+A challenge helps curb automation, yet never replaces:
+
+- A sufficiently large code space.
+- A hard attempt budget.
+- Recipient authorization.
+- Campaign budget limits.
+- Single-use enforcement.
+
+Never trust `captchaSolved = true` from the client. Challenge outcomes must be server-verified per the integrated protocol.
+
+Bind challenges to the coupon-check purpose, caller or appropriate session, expiration, nonce, and context. If a challenge approves one specific intent, never let that proof test a whole list of codes.
+
+A valid challenge result neither resets counters nor opens unlimited lookups. Under the example policy, the 6-per-10-minute cap remains active after solving a challenge.
+
+Also avoid letting challenges impose unbounded system costs or frustrate legitimate users. Request rate limits still run first, and support workflows need authorization rather than becoming an unlimited code-lookup API.
+
+## 12. Anti-guessing must pair with proper redemption logic
+
+### 12.1. Separating check, hold, and consume
+
+A code may pass preview yet be consumed by another transaction before checkout. Therefore:
+
+~~~text
+checkCoupon → provisional calculation, no hold right
+
+reserveCoupon → holds usage right and budget for a transaction
+
+consumeCoupon → confirms entitlement entered a completed transaction
+~~~
+
+Never set `used = true` merely to validate a code. Doing so lets a guesser burn legitimate recipients' entitlements.
+
+Conversely, never treat a successful check as perpetual permission to redeem. Re-verify validity, authorization, state, cart, and limits at the commit point.
+
+### 12.2. Minimal state machine
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> ISSUED
-    ISSUED --> RESERVED: Giữ quyền và ngân sách nguyên tử
-    ISSUED --> EXPIRED: Hết hạn
-    ISSUED --> REVOKED: Thu hồi có thẩm quyền
-    RESERVED --> REDEEMED: Giao dịch trả tiền được xác nhận
-    RESERVED --> ISSUED: Giải phóng hợp lệ và mã còn hiệu lực
-    RESERVED --> EXPIRED: Giải phóng hợp lệ sau khi hết hạn
-    RESERVED --> REVOKED: Thu hồi theo chính sách khi đủ điều kiện
+    ISSUED --> RESERVED: Atomically hold entitlement and budget
+    ISSUED --> EXPIRED: Expired
+    ISSUED --> REVOKED: Authorized revocation
+    RESERVED --> REDEEMED: Paid transaction confirmed
+    RESERVED --> ISSUED: Valid release while code remains active
+    RESERVED --> EXPIRED: Valid release after expiration
+    RESERVED --> REVOKED: Policy-permitted revocation when eligible
 ~~~
 
-RESERVED cần dữ liệu chi tiết về payment attempt. Không giải phóng một reservation chỉ vì TTL cũ đã hết trong khi thanh toán bên ngoài chưa rõ kết quả.
+`RESERVED` requires detailed `paymentAttempt` metadata. Never release a reservation solely because an old TTL expired while external payment outcome remains unknown.
 
-Nếu chính sách không khôi phục mã sau khi hủy, không dùng cạnh RESERVED → ISSUED. Khi hoàn tiền sau REDEEMED, việc có cấp lại quyền hay không là chính sách riêng, không phải tác dụng phụ tự động của refund.
+If policy does not restore codes after cancellation, omit the `RESERVED → ISSUED` edge. Upon refunds after `REDEEMED`, whether to reissue an entitlement is a separate policy decision, not an automatic side effect of refunding.
 
-### 12.3. Transaction bảo vệ quyền dùng một lần
+### 12.3. Transaction protecting single-use rights
 
-Một luồng chốt có thể gồm:
+A finalization flow can include:
 
 ~~~text
 BEGIN
-  xác thực và kiểm tra quyền đối với giỏ/báo giá
-  nhận hoặc khóa idempotency record đúng phạm vi
-  kiểm tra key và payload có cùng nghĩa
+  authenticate and authorize cart/quote access
+  claim or lock properly scoped idempotency record
+  verify key and payload share identical meaning
 
-  khóa coupon hoặc dùng cập nhật có điều kiện theo trạng thái
-  kiểm tra đúng tenant, người nhận và quyền hưởng
-  kiểm tra thời hạn, điều kiện giỏ, giới hạn dùng và chính sách cộng dồn
+  lock coupon or execute state-conditional update
+  verify tenant, recipient, and entitlement right
+  verify expiration, cart conditions, usage limits, and stacking policy
 
-  giữ ngân sách chiến dịch theo khoản giảm do máy chủ tính
-  chuyển ISSUED → RESERVED và gắn đúng order/reservation
-  ghi snapshot đơn và giá đã xác nhận
-  ghi ledger, outbox và kết quả idempotency
+  hold campaign budget for server-calculated discount
+  transition ISSUED → RESERVED and bind exact order/reservation
+  persist order snapshot and confirmed pricing
+  persist ledger, outbox, and idempotency result
 COMMIT
 ~~~
 
-Nếu một bước thất bại, không để lại việc giữ ngân sách hoặc giữ mã riêng lẻ ngoài cam kết của transaction.
+If any step fails, leave no isolated budget hold or code hold outside transaction commitment.
 
-Hai request dùng key khác nhau nhưng cùng mã một lần vẫn phải có tối đa một reservation hợp lệ. Idempotency theo request không thay thế điều kiện trạng thái và ràng buộc nghiệp vụ.
+Two requests with different keys for the same single-use code must still yield at most one valid reservation. Per-request idempotency does not replace state predicates and business constraints.
 
-Một coupon code khác có thể cùng đại diện quyền “khách mới một lần”. Khi đó giới hạn phải gắn với benefitEntitlementId và đối tượng hưởng, không chỉ với chuỗi mã.
+Different coupon codes can jointly represent a “once per new customer” entitlement. Limits must then bind to `benefitEntitlementId` and the benefit subject, not merely the code string.
 
-### 12.4. Những bất biến cần giữ
+### 12.4. Invariants to preserve
 
-- Không lookup mã mới ngoài ngân sách phép thử được chấp nhận.
-- Không trả thông tin mã riêng của người khác.
-- Không giữ hoặc tiêu thụ mã mà người gọi không có quyền nhận.
-- Tổng khoản giảm được giữ và tiêu thụ không vượt ngân sách.
-- Quyền dùng một lần không tạo hai giao dịch hưởng lợi.
-- Tiền giảm lấy từ chính sách và dữ liệu máy chủ, không từ payload.
-- Retry không tăng khoản giảm, lượt dùng hoặc hiệu ứng thanh toán.
-- Một kết quả preview không bỏ qua kiểm tra trạng thái khi commit.
+- No new code lookup outside the accepted attempt budget.
+- No exposure of another user's personal code details.
+- No holding or consuming codes the caller is unauthorized to receive.
+- Total held and consumed discounts never exceed budget.
+- Single-use entitlements never yield two benefiting transactions.
+- Discount amounts come from server policy and data, never payloads.
+- Retries never increase discounts, usage counts, or payment effects.
+- Preview results never bypass state verification at commit.
 
-Những bất biến này bảo vệ các lớp khác nhau. Không thể lấy việc đã có limiter làm lý do bỏ transaction, hoặc lấy việc coupon có ràng buộc unique làm lý do cho phép dò mã không giới hạn.
+These invariants guard different layers. Having a limiter is no excuse to drop transactions, and having a unique code constraint is no excuse to allow unlimited guessing.
 
-## 13. Đặc tả kiểm thử phòng thủ
+## 13. Defensive test specification
 
-Bảng dưới là nội dung kiểm thử cần thiết cho chính sách ví dụ; không phải báo cáo một bộ test đã chạy.
+The table below lists required test coverage for the example policy; it is not a report of an already-executed test suite.
 
-| Tình huống | Cách tạo điều kiện | Kết quả cần chứng minh |
+| Scenario | Setup | What must be proven |
 | --- | --- | --- |
-| Mã đúng, đúng chủ | Tài khoản có mã còn hạn, giỏ đủ điều kiện | Được tính thử đúng giá, chưa thay đổi trạng thái đã dùng |
-| Mã công khai | Người dùng biết mã chiến dịch | Vẫn kiểm tra điều kiện và quota, không dựa vào tính bí mật |
-| Mã không tồn tại | Gửi chuỗi đúng định dạng nhưng không có bản ghi | Phản hồi không khả dụng và tiêu thụ một lookup permit |
-| Mã của người khác | Gửi mã tồn tại nhưng khác người nhận | Cùng nhóm phản hồi công khai như mã không tồn tại; không có lợi ích |
-| Mã hết hạn hoặc đã dùng | Kiểm tra các trạng thái không khả dụng | Không lộ trạng thái chi tiết cho người không có quyền |
-| Payload sai hoặc quá dài | Gửi chuỗi vượt giới hạn hoặc ký tự bị cấm | Bị chặn trước lookup; vẫn chịu giới hạn request |
-| Chuẩn hóa tương đương | Gửi các cách viết được hợp đồng cho phép | Cùng giá trị chuẩn và cùng nghĩa payload |
-| Sáu lượt trong rolling window | Tài khoản mới, các quota khác còn, 6 lookup tại cùng thời điểm | Chấp nhận đúng 6 lượt theo giới hạn ngắn hạn |
-| Lượt thứ bảy | Gửi thêm trước khi cửa sổ giải phóng | Từ chối trước tra cứu mã |
-| Biên cửa sổ | Giữ đồng hồ kiểm thử ở trước và tại mốc hết cửa sổ | Tuân thủ đúng quy ước cửa sổ, không dựa thời gian client |
-| Giới hạn 24 giờ | Đã dùng 30 lượt, quota 10 phút đã trống | Vẫn từ chối lookup mới do quota dài hạn |
-| Đổi session hoặc cookie | Cùng account tạo phiên mới | Không reset counter tài khoản |
-| Đổi IP | Cùng account chuyển nguồn mạng | Không vượt quota tài khoản |
-| Giả header IP | Gửi X-Forwarded-For từ nguồn không tin cậy | Không được tự chọn bucket IP mới |
-| Nhiều instance | 10 lookup mới đồng thời, counter ban đầu rỗng, đồng hồ cố định | Tổng được nhận tối đa 6; không phải 6 cho mỗi instance |
-| Endpoint khác | Chuyển giữa web, mobile và checkout | Cùng ngân sách tra cứu có thẩm quyền |
-| Batch hoặc GraphQL alias | Một request mang nhiều mã | Từ chối theo hợp đồng hoặc tính đủ từng lookup; không một token cho nhiều mã |
-| Retry đã hoàn tất | Cùng key và payload | Trả kết quả lưu đúng quyền, không lookup thêm; vẫn chịu request limit |
-| Key trùng, đổi mã | Cùng key nhưng mã chuẩn khác | Xung đột trước lookup, không miễn quota |
-| Tạo nhiều key | Cùng account dùng key mới liên tục | Không vượt hard budget, không tạo trạng thái không giới hạn |
-| Challenge hợp lệ | Giải challenge sau khi đã hết quota | Không reset hoặc bỏ qua hard budget |
-| Challenge dùng lại sai phạm vi | Đổi người gọi, mục đích hoặc ý định ràng buộc | Không chấp nhận như bằng chứng hợp lệ |
-| Kho limiter lỗi | Không thể cấp lookup permit có thẩm quyền | Không tự cho mã riêng được lookup không giới hạn |
-| Redis/DB hoặc kho đếm restart | Mô phỏng mất kết nối hoặc chuyển chế độ | Thực thi đúng chính sách suy giảm đã định, không tự mở bucket mới theo instance |
-| Đường vòng couponId | Gửi ID hợp lệ nhưng thiếu quyền hoặc bằng chứng cần thiết | Không nhận ưu đãi trái phạm vi |
-| Redeem đồng thời | Hai checkout tranh một mã, dùng hai key khác nhau | Tối đa một reservation hợp lệ |
-| Giỏ thay đổi | Đạt ngưỡng ở preview rồi xóa hàng trước commit | Không dùng kết quả cũ để nhận khoản giảm không còn hợp lệ |
-| Log và analytics | Đi qua nhánh thành công, lỗi và timeout | Không có mã rõ, token hoặc khóa bí mật bị ghi ra |
-| Nguồn mạng dùng chung | Nhiều khách hợp lệ sau cùng NAT | Đo chặn nhầm và kiểm tra cách xử lý theo chính sách |
-| Tải dò lớn | Nhiều mã ngẫu nhiên đúng định dạng | Tài nguyên và số key bị giới hạn, không tăng vô hạn theo đầu vào |
+| Valid code, rightful owner | Account owns unexpired code, eligible cart | Calculates expected discount; leaves used state unchanged |
+| Public code | User knows campaign code | Still verifies eligibility and quota without relying on secrecy |
+| Nonexistent code | Validly formatted string with no record | Unavailable response and consumes one lookup permit |
+| Another user's code | Existing code belonging to different recipient | Same public response group as nonexistent; no benefit |
+| Expired or used code | Test unavailable states | Does not leak detailed state to unauthorized callers |
+| Malformed or oversized payload | Exceed length bounds or include disallowed chars | Blocked before lookup; still subject to request limits |
+| Equivalent canonicalizations | Submit contract-allowed formatting variants | Identical canonical value and payload meaning |
+| Six checks in rolling window | Fresh account, other quotas open, 6 lookups at same instant | Accepts exactly 6 checks per short-term limit |
+| Seventh attempt | Send another before window frees capacity | Rejected prior to code lookup |
+| Window boundary | Hold test clock just before and at window expiry | Follows exact window convention without client time |
+| 24-hour limit | 30 checks used, 10-minute quota open | Still rejects new lookups due to long-term quota |
+| Rotating session or cookie | Same account creates new session | Does not reset account counter |
+| Rotating IP | Same account switches network origin | Does not exceed account quota |
+| Spoofed IP header | Send `X-Forwarded-For` from untrusted source | Cannot pick a fresh IP bucket |
+| Multiple instances | 10 concurrent new lookups, empty initial counter, fixed clock | At most 6 accepted total; not 6 per instance |
+| Alternate endpoints | Switch across web, mobile, and checkout | Shares the same authoritative lookup budget |
+| Batching or GraphQL aliases | One request carrying multiple codes | Rejected per contract or counts every lookup; never one token for many codes |
+| Completed retry | Same key and payload | Returns authorized stored result, no extra lookup; still rate-limited |
+| Duplicate key, altered code | Same key with different canonical code | Conflict before lookup; not quota-exempt |
+| Generating many keys | Same account rotates keys continuously | Cannot exceed hard budget or create unbounded state |
+| Valid challenge | Solve challenge after quota exhaustion | Does not reset or bypass hard budget |
+| Challenge reused out of scope | Change caller, purpose, or bound intent | Rejected as invalid proof |
+| Limiter store failure | Cannot issue authoritative lookup permit | Does not allow unlimited lookups for personal codes |
+| Redis/DB or counter store restart | Simulate disconnect or mode failover | Enforces defined degradation policy; never opens per-instance buckets |
+| `couponId` bypass | Send valid ID lacking entitlement or proof | Receives no out-of-scope benefit |
+| Concurrent redemption | Two checkouts race for one code using different keys | At most one valid reservation |
+| Cart modified | Met threshold at preview then removed item before commit | Cannot apply stale result for invalid discount |
+| Logs and analytics | Traverse success, error, and timeout paths | Zero plaintext codes, tokens, or secret keys logged |
+| Shared network origin | Multiple legitimate users behind same NAT | Measure false positives and verify policy handling |
+| Heavy guessing load | Many valid-format random codes | Resources and keys remain bounded, never growing unboundedly with input |
 
-### 13.1. Kiểm thử phản hồi và timing
+### 13.1. Testing responses and timing
 
-Đối với các mã riêng đúng định dạng, so sánh các nhóm:
+For syntactically valid personal codes, compare these groups:
 
 ~~~text
-không tồn tại
-thuộc người khác
-đã dùng
-hết hạn
-bị thu hồi
+nonexistent
+belongs to someone else
+already used
+expired
+revoked
 ~~~
 
-Kiểm tra status, cấu trúc JSON, header, trường phụ, thay đổi tổng tiền và đường đi qua các endpoint. Nếu correlation ID khác nhau theo request, nó không nên mã hóa trạng thái của coupon.
+Inspect status codes, JSON structure, headers, extra fields, total price changes, and execution paths across endpoints. If correlation IDs vary per request, ensure they do not encode coupon state.
 
-Với timing, lấy đủ mẫu trong điều kiện có kiểm soát và xem phân bố, không kết luận từ một cặp request. Sự khác biệt có thể đến từ cache, kết nối hoặc tải nền; cần tìm nguyên nhân thực sự trước khi tuyên bố không còn oracle.
+For timing, collect sufficient samples under controlled conditions and inspect distributions rather than concluding from one request pair. Differences can stem from caches, connection pools, or background load; identify actual root causes before claiming oracle elimination.
 
-Không thực hiện dò mã thật của người dùng để tạo dữ liệu kiểm thử. Dùng bộ coupon và tenant thử nghiệm do nhóm kiểm soát.
+Never probe real user codes to generate test data. Use team-controlled test coupons and test tenants.
 
-### 13.2. Kiểm thử thuộc tính và mô hình
+### 13.2. Property and model testing
 
-Có thể kiểm tra các thuộc tính:
+Properties worth testing:
 
-- Mọi endpoint nhận mã mới phải gọi điểm admission có thẩm quyền trước lookup.
-- Đổi thứ tự thực thi song song không làm số permit vượt giới hạn tại thời điểm cố định.
-- Thay accountId trong body không thay đổi danh tính dùng để đếm và kiểm tra quyền.
-- Các cách chuẩn hóa được cho phép không tạo nghĩa payload khác nhau ngoài ý muốn.
-- Một coupon bị từ chối không làm thay đổi giá hoặc quyền dùng của người khác.
-- Retry và event lặp không tăng số lần redeem hoặc số tiền giảm.
-- Quota kiểm tra và quota redeem không bị dùng thay thế cho nhau.
+- Every endpoint accepting a new code calls the authoritative admission gate before lookup.
+- Reordering parallel execution never lets granted permits exceed the limit at a fixed timestamp.
+- Altering `accountId` in the body does not alter the identity used for counting and authorization.
+- Permitted canonicalizations never produce unintended differing payload semantics.
+- A rejected coupon never alters prices or permissions on someone else's order.
+- Retries and duplicate events never increase redemption counts or discount amounts.
+- Validation quotas and redemption quotas are never used interchangeably.
 
-Với generator, kiểm tra độ dài, bảng ký tự, đường cấp và ràng buộc duy nhất. Việc sinh một nghìn mã không trùng không chứng minh bộ sinh đủ an toàn. Cần đánh giá nguồn ngẫu nhiên và cách sử dụng nó, không chỉ một kiểm tra thống kê đơn giản.
+For generators, verify length, alphabet, issuance paths, and unique constraints. Generating one thousand unique codes does not prove cryptographic strength. Evaluate the randomness source and its usage rather than relying on simple statistical checks.
 
-## 14. Quan sát hành vi dò phân tán và xử lý sự cố
+## 14. Detecting distributed guessing and incident response
 
-### 14.1. Chỉ số cần theo dõi
+### 14.1. Metrics to monitor
 
-| Chỉ số | Giúp phát hiện |
+| Metric | Helps detect |
 | --- | --- |
-| Request được nhận hoặc chặn trước ứng dụng | Flood hoặc lỗi client |
-| Lookup permit cho phép, từ chối, lỗi theo tenant và nhóm thao tác | Giới hạn có thực sự được thực thi |
-| Tỷ lệ kết quả không khả dụng và loại lỗi nội bộ | Mẫu dò, mã phát sai hoặc lỗi tích hợp |
-| Nhiều mã trên một account, session hoặc nhóm nguồn mạng | Dò nhanh |
-| Nhiều account có mẫu thử giống nhau | Dò phân tán hoặc tự động hóa |
-| Tỷ lệ challenge, giải thành công và chặn nhầm | Hiệu quả và chi phí tăng xác minh |
-| Lookup qua từng endpoint hoặc phiên bản client | Cửa sau chưa dùng chung quota |
-| Reservation và redeem vượt quy tắc | Lỗ hổng nghiệp vụ sau khi biết mã |
-| Cardinality, bộ nhớ và latency của limiter | Tấn công làm đầy kho trạng thái |
-| Chênh lệch giữa lookup dự kiến và thực tế | Batch, retry hoặc resolver bị đếm thiếu |
+| Requests admitted or blocked before application | Floods or broken clients |
+| Lookup permits allowed, denied, errored by tenant and operation family | Whether limits are genuinely enforced |
+| Unavailable-result rate and internal error types | Guessing patterns, misissued codes, or integration bugs |
+| Distinct codes per account, session, or network group | Fast guessing |
+| Multiple accounts sharing similar probe patterns | Distributed guessing or automation |
+| Lookups per endpoint or client version | Backdoors not sharing the quota |
+| Challenge rate, solve success, and false blocks | Effectiveness and friction of step-up verification |
+| Out-of-policy reservations and redemptions | Business logic flaws post-code discovery |
+| Limiter cardinality, memory, and latency | State-store exhaustion attacks |
+| Delta between expected and actual lookups | Undercounted batches, retries, or resolvers |
 
-Không kết luận mọi tỷ lệ lỗi cao là tấn công. Một chiến dịch gửi sai mã, giao diện tự retry hoặc thay đổi quy tắc chuẩn hóa cũng tạo hiện tượng tương tự.
+Do not conclude every high error rate is an attack. A campaign sending a broken code, auto-retrying UIs, or changed canonicalization rules can produce similar spikes.
 
-Nên quan sát cả tỷ lệ lẫn tổng số tuyệt đối. Dò chậm có thể không làm tăng đột biến trên từng tài khoản nhưng tạo tổng q lớn khi gộp nhiều nguồn và thời gian.
+Monitor both ratios and absolute totals. Slow guessing may never spike per-account metrics while accumulating large `q` across many sources and days.
 
-### 14.2. Log đủ để điều tra mà không lộ mã
+### 14.2. Logging enough for investigation without leaking codes
 
-Một audit event có thể gồm:
+An audit event might contain:
 
 ~~~text
 requestId
 tenantId
-actorId hoặc định danh đã giảm lộ phù hợp
+actorId or appropriately redacted identifier
 operationFamily
 endpointVersion
 limiterDecision
 quotaPolicyVersion
 internalOutcomeReason
-cartId và cartVersion khi có quyền phù hợp
-couponId chỉ sau lookup nội bộ hợp lệ
+cartId and cartVersion when authorized
+couponId only after valid internal lookup
 challengeDecision
 latencyBucket
 ~~~
 
-Nếu cần liên kết cùng chuỗi nhập qua nhiều request, có thể dùng fingerprint HMAC phục vụ quan sát với khóa riêng. Fingerprint không phải lý do để giữ vô hạn mọi chuỗi do người lạ gửi.
+To correlate identical input strings across requests, use a dedicated observability HMAC fingerprint with its own key. Fingerprinting is no excuse to retain every stranger-submitted string indefinitely.
 
-Không dùng mã rõ hoặc fingerprint từng mã làm label metric. Dùng tập dữ liệu điều tra có kiểm soát, lấy mẫu hoặc cấu trúc tổng hợp có giới hạn khi cần đánh giá số chuỗi khác nhau.
+Never put plaintext codes or per-code fingerprints into unbounded metric labels. Use controlled investigation datasets, sampling, or bounded aggregate structures when measuring distinct strings.
 
-Quyền truy cập log và thời gian lưu cũng là một phần thiết kế. Lý do WRONG_RECIPIENT có ích nội bộ nhưng vẫn có thể làm lộ thông tin nếu công cụ hỗ trợ hoặc API log không có kiểm tra quyền.
+Log access controls and retention are also part of design. Internal reasons like `WRONG_RECIPIENT` help operations yet can still leak information if support tools or log APIs lack authorization checks.
 
-### 14.3. Trình tự ứng phó khi nghi bị dò
+### 14.3. Incident response sequence when guessing is suspected
 
-1. **Xác định bề mặt:** endpoint nào cho thử, có đường batch hoặc API cũ không.
-2. **Xác minh limiter:** đối chiếu số permit với số lookup thực, kiểm tra phạm vi key và các instance.
-3. **Thu hẹp cửa sổ khai thác:** áp chính sách chặn hoặc tăng xác minh phù hợp, đóng oracle công khai và kiểm soát các đường vòng.
-4. **Đánh giá phạm vi lộ:** phân biệt mã bị thử ngẫu nhiên, mã đã bị xác nhận và mã rõ đã rò rỉ.
-5. **Kiểm tra hậu quả:** reservation, redeem, ngân sách, đơn hàng và quyền người nhận có bị vi phạm không.
-6. **Thu hồi hoặc cấp lại đúng phạm vi nếu cần:** có quyền, lý do, ledger và thông báo theo quy trình vận hành.
-7. **Đối soát và bổ sung tình huống tái hiện:** chứng minh đường khai thác đã được chặn.
+1. **Map the surface:** which endpoints accept guesses, including batch or legacy APIs.
+2. **Verify limiters:** reconcile permit counts against actual lookups, key scopes, and all instances.
+3. **Shrink the exploitation window:** enforce blocks or step-up verification, close public oracles, and lock down bypasses.
+4. **Assess exposure scope:** separate random misses, confirmed codes, and leaked plaintext codes.
+5. **Check impact:** inspect reservations, redemptions, budgets, orders, and recipient entitlements for violations.
+6. **Revoke or reissue selectively if needed:** with authorization, reason, ledger, and communications per ops workflow.
+7. **Reconcile and add regression tests:** prove the exploitation path is closed.
 
-Nhiều request dò không tự chứng minh toàn bộ mã đã lộ. Không thu hồi hàng loạt một cách mù quáng làm mất quyền lợi hợp lệ khi chưa đánh giá phạm vi.
+High guessing traffic alone does not prove all codes were compromised. Never blindly bulk-revoke and strip legitimate customer benefits before assessing impact scope.
 
-Nếu mã rõ bị lộ qua log hoặc kênh phát, chỉ tăng rate limit hoặc đổi khóa HMAC không lấy lại tính bí mật của những mã đó. Cần xử lý nguồn lộ và chính các quyền bị ảnh hưởng.
+If plaintext codes leaked via logs or delivery channels, raising rate limits or rotating HMAC keys will not restore secrecy to those codes. Remediate the leak source and the specific affected entitlements.
 
-Việc thu hồi phải giữ nguyên lịch sử giao dịch đã chốt và đi qua quy trình xử lý cam kết hiện có. Không sửa giá đơn đã trả chỉ để làm số liệu chiến dịch trông như chưa từng có sự cố.
+Revocations must preserve finalized transaction history and follow existing commitment workflows. Never alter prices on already-paid orders merely to make campaign metrics look untouched.
 
-## 15. Bài tập vận dụng
+## 15. Practice exercises
 
-### Bài tập 1: Tính đúng không gian bí mật
+### Exercise 1: Calculating true secret space
 
-Một mã dài 20 ký tự, nhưng 12 ký tự đầu là tiền tố cố định, 8 ký tự cuối là chữ số ngẫu nhiên.
+A code is 20 characters long, but the first 12 characters are a fixed prefix and the last 8 characters are random digits.
 
-Hãy trả lời:
+Answer:
 
-1. Mã này có bao nhiêu bit entropy lý tưởng?
-2. Nếu có 100.000 mã đang hoạt động, vì sao không thể dùng xác suất đoán một mã cụ thể để đánh giá toàn bộ hệ thống?
-3. Tăng giới hạn từ một nguồn lên nhiều nguồn thay đổi q thế nào?
-4. Khi mã gắn đúng người nhận và phản hồi không tiết lộ mã của người khác, tập M cần được diễn giải lại như thế nào?
+1. How many bits of ideal entropy does this code have?
+2. With 100,000 active codes, why can you not use the probability of guessing one specific code to evaluate the entire system?
+3. How does expanding limits from one origin to many origins affect `q`?
+4. When codes are bound to rightful recipients and responses do not disclose others' codes, how must `M` be reinterpreted?
 
-### Bài tập 2: Tìm đường vòng quota
+### Exercise 2: Finding quota bypasses
 
-Hệ thống giới hạn 6 request mỗi 10 phút trên /coupon-checks. Endpoint GraphQL cho phép nhiều alias, còn checkout nhận couponId trực tiếp.
+A system limits `/coupon-checks` to 6 requests per 10 minutes. A GraphQL endpoint allows multiple aliases, and checkout accepts `couponId` directly.
 
-Hãy thiết kế lại:
+Redesign:
 
-- Điểm admission và đơn vị tính quota.
-- Kiểm tra quyền hoặc bằng chứng sở hữu khi nhận couponId.
-- Cách nhận diện retry không cho phép đổi mã.
-- Cách giới hạn tài nguyên khi kho idempotency nhận nhiều key mới.
+- Admission checkpoint and quota counting unit.
+- Authorization or ownership proof when accepting `couponId`.
+- Retry identification that disallows swapping codes.
+- Resource bounding when the idempotency store receives many fresh keys.
 
-### Bài tập 3: Chứng minh limiter đúng khi đồng thời
+### Exercise 3: Proving limiter accuracy under concurrency
 
-Tài khoản đã có 5 lookup trong cửa sổ, hai instance cùng nhận một request mới.
+An account already has 5 lookups in the window, and two instances receive a new request simultaneously.
 
-Mô tả cơ chế để tối đa một lookup được thêm vào ngân sách 6 lượt. Sau đó nêu trạng thái khi một instance mất kết nối với kho limiter: nó có được tự cho qua không, và hợp đồng API sẽ phản hồi thế nào?
+Describe the mechanism ensuring at most one lookup enters the 6-attempt budget. Then describe the state when an instance loses connectivity to the limiter store: may it fail open, and how should the API contract respond?
 
-### Bài tập 4: Phân biệt chống dò và chống dùng trùng
+### Exercise 4: Separating anti-guessing from duplicate-redemption defense
 
-Một hệ thống dùng mã ngẫu nhiên mạnh và chỉ cho thử ít lần, nhưng redeem có quy trình:
+A system uses strong random codes and allows very few guesses, yet redemption runs:
 
 ~~~text
-đọc coupon.used = false
-tạo đơn giảm giá
-đặt coupon.used = true
+read coupon.used = false
+create discounted order
+set coupon.used = true
 ~~~
 
-Hãy chỉ ra vì sao hai request vẫn có thể nhận cùng ưu đãi. Thiết kế lại trạng thái giữ, transaction và idempotency để coupon một lần không tạo hai đơn hưởng lợi.
+Explain why two requests can still both receive the promotion. Redesign hold state, transactions, and idempotency so a single-use coupon never yields two benefiting orders.
 
-### Bài tập 5: Đánh giá lỗi chung chưa đủ
+### Exercise 5: A generic message alone is not enough
 
-API luôn trả message “Mã không khả dụng”, nhưng:
+The API always returns the message “Code unavailable,” yet:
 
-- Mã không tồn tại trả 404.
-- Mã thuộc người khác trả 403 và có campaignId.
-- Mã hết hạn trả 200 với ngày hết hạn.
-- Mã đã dùng mất thời gian lâu hơn vì gọi dịch vụ order.
+- Nonexistent codes return 404.
+- Another user's code returns 403 with `campaignId`.
+- Expired codes return 200 with the expiration date.
+- Already-used codes take noticeably longer because they call the order service.
 
-Lập danh sách tín hiệu đang làm lộ thông tin và đề xuất kiểm tra tương ứng. Giải thích vì sao thêm cùng một sleep vào mọi nhánh chưa chứng minh đã xử lý đầy đủ.
+List every information-leaking signal and propose matching tests. Explain why adding the exact same sleep across every branch does not prove full mitigation.
 
-## 16. Những điểm cần ghi nhớ
+## 16. Key takeaways
 
-Coupon brute force defense cần đồng thời giảm khả năng đoán trúng và giới hạn số cơ hội thử trên toàn bộ hệ thống. Đánh giá rủi ro phải tính số mã có thể tạo kết quả hữu ích, thời gian tồn tại và số phép thử gộp qua nhiều nguồn.
+Coupon brute force defense requires simultaneously shrinking guessing odds and bounding attempt opportunities across the entire system. Risk assessment must factor in useful code pool size, validity lifetime, and aggregate attempts across multiple origins.
 
-Mã riêng phải được sinh khó đoán, phân phối và lưu trữ an toàn, ràng buộc đúng người nhận nếu chính sách yêu cầu. Phản hồi, timing và endpoint phụ không được vô tình xác nhận các mã mà người gọi không có quyền biết.
+Personal codes must be generated unpredictably, distributed and stored safely, and bound to the right recipient when policy demands. Responses, timing, and secondary endpoints must never inadvertently confirm codes the caller lacks permission to know.
 
-Limiter cần đơn vị tính rõ ràng, cập nhật nguyên tử và chính sách suy giảm. Sau khi biết mã, transaction, state machine và idempotency vẫn phải bảo vệ quyền dùng, giá và ngân sách. Chỉ khi các lớp đó cùng giữ đúng bất biến, việc chống dò mới bảo vệ được lợi ích nghiệp vụ.
+Limiters need unambiguous counting units, atomic updates, and explicit degradation policies. Even after a code is known, transactions, state machines, and idempotency must still guard entitlement authorization, pricing, and budgets. Only when all these layers uphold their invariants together does anti-guessing truly protect business benefits.

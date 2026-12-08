@@ -1,80 +1,80 @@
-# DelimiterBasedFrameDecoder và giới hạn delimiter
+# DelimiterBasedFrameDecoder and Delimiter Bounds
 
-> **Chương:** Codec và định khung  
-> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — xây dựng client/server mạng bất đồng bộ bằng Netty, hiểu EventLoop, Channel, pipeline handler, codec và transport TCP/UDP; quản lý ByteBuf, reference counting, backpressure, TLS, kiểm thử EmbeddedChannel và tránh chặn EventLoop.
+> **Chapter:** Codecs and Framing  
+> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — building asynchronous network clients and servers with Netty, understanding EventLoop, Channel, pipeline handlers, codecs, and TCP/UDP transports; managing ByteBuf, reference counting, backpressure, TLS, testing with EmbeddedChannel, and avoiding blocking the EventLoop.
 
-TCP chỉ cung cấp **một luồng byte có thứ tự**. Một lần đọc socket không tương ứng với một message: một câu lệnh có thể bị chia qua nhiều lần `channelRead`, hoặc nhiều câu lệnh có thể đến chung trong một lần đọc. Nếu business handler xử lý từng buffer nhận được như một message hoàn chỉnh, giao thức sẽ lỗi khi chạy dưới tải hoặc khi network phân mảnh dữ liệu.
+TCP provides only **an ordered byte stream**. A single socket read does not correspond to a single message: one command may be split across multiple `channelRead` calls, or multiple commands may arrive together in one read. If a business handler treats each received buffer as a complete message, the protocol will fail under load or when the network fragments data.
 
-`DelimiterBasedFrameDecoder` giải quyết trường hợp giao thức dùng **dấu phân cách (delimiter)** để đánh dấu kết thúc frame, ví dụ ký tự xuống dòng `\n`, cặp `\r\n` hoặc byte NUL `0x00`. Decoder tích lũy dữ liệu TCP, tìm delimiter, phát ra từng frame và kiểm soát kích thước tối đa. Bài học này tập trung vào cách cấu hình đúng `maxFrameLength`, `stripDelimiter` và `failFast`, xử lý nhiều delimiter, phục hồi sau frame quá dài, cùng những giới hạn bảo mật của giao thức dựa trên delimiter.
+`DelimiterBasedFrameDecoder` handles protocols that use a **delimiter** to mark the end of a frame, such as a newline character `\n`, a `\r\n` pair, or a NUL byte `0x00`. The decoder cumulates TCP data, scans for the delimiter, emits individual frames, and enforces a maximum size. This lesson focuses on configuring `maxFrameLength`, `stripDelimiter`, and `failFast` properly, handling multiple delimiters, recovering after oversized frames, and understanding the security limitations of delimiter-based protocols.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao TCP cần framing và delimiter framing khác ranh giới packet như thế nào.
-2. Cấu hình `DelimiterBasedFrameDecoder` với một hoặc nhiều delimiter.
-3. Hiểu `maxFrameLength`, `stripDelimiter`, `failFast` và `TooLongFrameException`.
-4. Giải thích cách decoder xử lý delimiter bị chia qua nhiều lần đọc, nhiều frame trong một buffer và frame không có delimiter.
-5. Hiểu quy tắc chọn delimiter khi có nhiều delimiter cùng xuất hiện.
-6. Đặt decoder, `StringDecoder`, encoder và business handler đúng thứ tự trong `ChannelPipeline`.
-7. Quản lý vòng đời delimiter `ByteBuf`, cumulation và output frame theo reference counting.
-8. Nhận diện parser differential, delimiter injection, oversized frame và nguy cơ giữ kết nối vô hạn.
-9. Kiểm thử fragmentation, coalescing, giới hạn frame và hành vi discard bằng `EmbeddedChannel`.
+1. Explain why TCP needs framing and how delimiter framing differs from packet boundaries.
+2. Configure `DelimiterBasedFrameDecoder` with one or more delimiters.
+3. Understand `maxFrameLength`, `stripDelimiter`, `failFast`, and `TooLongFrameException`.
+4. Explain how the decoder handles delimiters split across multiple reads, multiple frames in one buffer, and frames missing a delimiter.
+5. Understand the delimiter selection rule when multiple delimiters match.
+6. Place the decoder, `StringDecoder`, encoder, and business handler in the proper order in `ChannelPipeline`.
+7. Manage the lifecycle of delimiter `ByteBuf`s, cumulation, and output frames under reference counting.
+8. Identify parser differentials, delimiter injection, oversized frames, and unbounded connection-retention risks.
+9. Test fragmentation, coalescing, frame limits, and discard behavior with `EmbeddedChannel`.
 
-## 2. Vì sao cần framing trên TCP?
+## 2. Why Does TCP Need Framing?
 
-Giả sử ứng dụng gửi hai lệnh:
+Suppose an application sends two commands:
 
 ~~~text
 PING\n
 HELLO\n
 ~~~
 
-TCP có thể cung cấp chúng theo nhiều cách:
+TCP may deliver them in several ways:
 
 ~~~text
-Trường hợp A — một lần đọc:
+Case A — single read:
   "PING\nHELLO\n"
 
-Trường hợp B — bị phân mảnh:
+Case B — fragmented:
   read #1: "PI"
   read #2: "NG\nHE"
   read #3: "LLO\n"
 
-Trường hợp C — delimiter cũng bị chia:
+Case C — delimiter itself is split:
   read #1: "PING\r"
   read #2: "\nHELLO\r"
   read #3: "\n"
 ~~~
 
-Không có cách nào dựa vào số lần `channelRead` để biết số lệnh. Decoder phải giữ phần byte chưa đủ frame, đợi delimiter, rồi mới phát một message hoàn chỉnh.
+There is no way to infer the number of commands from the number of `channelRead` calls. The decoder must retain incomplete bytes, wait for the delimiter, and only then emit a complete message.
 
 ~~~mermaid
 flowchart LR
     TCP["TCP byte stream"] --> C["ByteToMessageDecoder<br/>cumulation"]
-    C --> D["Tìm delimiter"]
-    D -->|Chưa đủ frame| C
-    D -->|Đã đủ frame| F["ByteBuf frame"]
+    C --> D["Find delimiter"]
+    D -->|Incomplete frame| C
+    D -->|Complete frame| F["Frame ByteBuf"]
     F --> S["StringDecoder / codec"]
     S --> B["Business handler"]
 ~~~
 
-`DelimiterBasedFrameDecoder` kế thừa `ByteToMessageDecoder`. Lớp cha tích lũy các `ByteBuf` nhận từ transport; decoder con quyết định khi nào một frame đã đủ. Một frame có thể là một phần retained view của cumulation, vì vậy downstream cần tuân theo hợp đồng reference counting.
+`DelimiterBasedFrameDecoder` extends `ByteToMessageDecoder`. The parent class cumulates `ByteBuf`s received from the transport; the child decoder decides when a frame is complete. A frame can be a retained view of cumulation, so downstream handlers must follow the reference-counting contract.
 
-### Delimiter là dấu kết thúc, không phải dấu phân cách packet
+### A Delimiter Is a Frame Terminator, Not a Packet Separator
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| TCP read | Một buffer chứa 20 byte | Kết quả của một lần đọc; không đại diện message. |
-| TCP segment | Segment trên mạng | Chi tiết transport; ứng dụng không nên dựa vào ranh giới này. |
-| Frame | `PING` | Đơn vị message của protocol ứng dụng. |
-| Delimiter | `\n` hoặc `\r\n` | Chuỗi byte báo kết thúc frame. |
+| TCP read | A buffer holding 20 bytes | Result of a single read; does not represent a message. |
+| TCP segment | A segment on the wire | Transport detail; applications must not rely on its boundary. |
+| Frame | `PING` | Application protocol message unit. |
+| Delimiter | `\n` or `\r\n` | Byte sequence marking end of frame. |
 
-Nếu delimiter cũng có thể xuất hiện trong payload, giao thức cần **escaping**, quoting hoặc một cách framing khác như length-prefix. Nếu không, decoder có thể cắt message sớm hơn ý nghĩa nghiệp vụ.
+If the delimiter can also appear inside payloads, the protocol needs **escaping**, quoting, or another framing scheme like a length prefix. Otherwise, the decoder may split messages earlier than intended semantically.
 
-## 3. DelimiterBasedFrameDecoder làm gì?
+## 3. What Does DelimiterBasedFrameDecoder Do?
 
-Constructor phổ biến:
+Common constructor:
 
 ~~~java
 new DelimiterBasedFrameDecoder(
@@ -85,78 +85,78 @@ new DelimiterBasedFrameDecoder(
 );
 ~~~
 
-| Tham số | Ý nghĩa | Quyết định cần đưa ra |
+| Parameter | Meaning | Decision Required |
 | --- | --- | --- |
-| `maxFrameLength` | Độ dài tối đa của phần frame được giải mã. | Chọn giới hạn theo protocol và ngân sách memory. |
-| `stripDelimiter` | Có bỏ delimiter khỏi frame output hay không. | `true` thường thuận tiện cho text/business payload. |
-| `failFast` | Khi quá giới hạn, có báo lỗi ngay khi phát hiện hay đợi discard hết frame. | Chọn dựa trên chính sách xử lý lỗi và khả năng tiếp tục protocol. |
-| `delimiter(s)` | Một hoặc nhiều `ByteBuf` biểu diễn delimiter. | Phải khớp chính xác bytes trên wire và có lifetime ổn định. |
+| `maxFrameLength` | Maximum length of the decoded frame portion. | Pick limit per protocol and memory budget. |
+| `stripDelimiter` | Whether to strip the delimiter from the output frame. | `true` is usually convenient for text/business payloads. |
+| `failFast` | When exceeding the limit, whether to fail immediately or wait until discarding to the delimiter. | Choose based on error policy and protocol continuation capability. |
+| `delimiter(s)` | One or more `ByteBuf`s representing delimiters. | Must match wire bytes exactly and have a stable lifetime. |
 
-Các overload rút gọn:
+Shorthand overloads:
 
 ~~~java
 // stripDelimiter=true, failFast=true:
 new DelimiterBasedFrameDecoder(MAX_FRAME, delimiter);
 
-// Chọn có giữ delimiter:
+// Choose whether to keep delimiter:
 new DelimiterBasedFrameDecoder(MAX_FRAME, false, delimiter);
 
-// Chọn strip và failFast:
+// Choose strip and failFast:
 new DelimiterBasedFrameDecoder(MAX_FRAME, true, false, delimiter);
 
-// Nhiều delimiter:
+// Multiple delimiters:
 new DelimiterBasedFrameDecoder(MAX_FRAME, true, true, delimiterA, delimiterB);
 ~~~
 
-`maxFrameLength` phải là số dương; delimiter phải không rỗng. Nếu truyền delimiter rỗng, constructor từ chối cấu hình bằng `IllegalArgumentException`. Các constructor đơn giản mặc định `stripDelimiter=true` và `failFast=true`.
+`maxFrameLength` must be positive; delimiters must be non-empty. Passing an empty delimiter causes the constructor to throw `IllegalArgumentException`. Simpler constructors default to `stripDelimiter=true` and `failFast=true`.
 
-### Frame length được tính thế nào?
+### How Is Frame Length Calculated?
 
-`maxFrameLength` giới hạn **phần payload trước delimiter**. Nếu `stripDelimiter=false`, frame output có thể dài hơn `maxFrameLength` vì nó chứa thêm delimiter; phần delimiter không được tính vào giới hạn nội dung frame.
+`maxFrameLength` bounds **the payload portion before the delimiter**. If `stripDelimiter=false`, the output frame can be longer than `maxFrameLength` because it includes the delimiter; the delimiter itself does not count toward the frame content limit.
 
-Ví dụ `maxFrameLength=4`, delimiter `\n`:
+Example with `maxFrameLength=4`, delimiter `\n`:
 
-| Dữ liệu nhận | Payload length | Kết quả |
+| Received Data | Payload Length | Result |
 | --- | ---: | --- |
-| `AB\n` | 2 | Hợp lệ |
-| `ABCD\n` | 4 | Hợp lệ |
-| `ABCDE\n` | 5 | Quá giới hạn |
-| `\n` | 0 | Frame rỗng, hợp lệ nếu protocol cho phép |
+| `AB\n` | 2 | Valid |
+| `ABCD\n` | 4 | Valid |
+| `ABCDE\n` | 5 | Exceeds limit |
+| `\n` | 0 | Empty frame, valid if protocol permits |
 
-Nếu `stripDelimiter=true`, `ABCD\n` phát frame chứa `ABCD`. Nếu `stripDelimiter=false`, output chứa `ABCD\n` nhưng payload vẫn chỉ dài 4 byte.
+If `stripDelimiter=true`, `ABCD\n` emits a frame containing `ABCD`. If `stripDelimiter=false`, the output contains `ABCD\n`, while the payload is still only 4 bytes.
 
-**Không nhầm giới hạn với tổng buffer TCP:** một lần đọc có thể chứa nhiều frame hợp lệ và tổng số byte trong lần đọc lớn hơn `maxFrameLength`. Decoder đánh giá từng frame theo delimiter, không coi toàn bộ read buffer là một frame duy nhất.
+**Do not confuse this limit with total TCP buffer size:** a single read may hold many valid frames whose combined byte length exceeds `maxFrameLength`. The decoder evaluates each frame up to its delimiter, not the entire read buffer as one frame.
 
-## 4. Chọn delimiter: LF, CRLF, NUL và chuỗi tùy chỉnh
+## 4. Choosing Delimiters: LF, CRLF, NUL, and Custom Sequences
 
-Một delimiter là **chuỗi byte**, không phải ký tự Java sau khi decode. Các lựa chọn thường gặp:
+A delimiter is a **byte sequence**, not a post-decode Java character. Common choices:
 
-| Delimiter | Bytes | Trường hợp dùng |
+| Delimiter | Bytes | Use Case |
 | --- | --- | --- |
-| LF | `0x0A` | Text protocol quy định line-feed kết thúc dòng. |
-| CRLF | `0x0D 0x0A` | Protocol yêu cầu carriage-return + line-feed. |
-| NUL | `0x00` | Một số protocol nhị phân/text cũ dành riêng NUL để kết thúc message. |
-| Token tùy chỉnh | Ví dụ `0x1E 0x1F` | Protocol riêng đã quy định chuỗi byte kết thúc. |
+| LF | `0x0A` | Text protocols specifying line-feed line endings. |
+| CRLF | `0x0D 0x0A` | Protocols requiring carriage-return + line-feed. |
+| NUL | `0x00` | Some legacy binary/text protocols reserving NUL as message terminator. |
+| Custom token | e.g., `0x1E 0x1F` | Custom protocol specifying an ending byte sequence. |
 
-Netty có `Delimiters.lineDelimiter()` trả về hai delimiter thường dùng: `\r\n` và `\n`. `Delimiters.nulDelimiter()` trả về delimiter NUL. Các phương thức này hữu ích cho protocol tương ứng, nhưng **không tự quyết định rằng protocol của ứng dụng cho phép mọi kiểu kết thúc dòng**.
+Netty provides `Delimiters.lineDelimiter()`, returning two common delimiters: `\r\n` and `\n`. `Delimiters.nulDelimiter()` returns the NUL delimiter. These helpers are convenient for matching protocols, yet **do not automatically mean your application protocol permits every line ending style**.
 
-### UTF-8 và delimiter ASCII
+### UTF-8 and ASCII Delimiters
 
-Nếu payload là UTF-8, delimiter LF `0x0A` vẫn có thể được tìm ở mức byte trước khi decode: byte continuation của UTF-8 nằm trong vùng `0x80..0xBF`, nên không trùng byte LF. Sau khi frame đã tách, `StringDecoder(StandardCharsets.UTF_8)` mới giải mã payload.
+If the payload is UTF-8, the LF delimiter `0x0A` can still be scanned at the byte level before decoding: UTF-8 continuation bytes fall in `0x80..0xBF`, so they never collide with the LF byte. After frames are split, `StringDecoder(StandardCharsets.UTF_8)` decodes the payload.
 
-Đối với delimiter tùy chỉnh gồm nhiều byte, hãy mã hóa delimiter bằng **đúng charset/protocol encoding** rồi truyền bytes đó cho decoder. Không chuyển payload thành String cho từng lần socket read rồi tìm delimiter trên String; ký tự đa byte có thể bị phân mảnh giữa các lần read.
+For multi-byte custom delimiters, encode the delimiter using the **exact protocol charset/encoding** and pass those bytes to the decoder. Never convert each raw socket read into a String and search for the delimiter on Strings; multi-byte characters can be split across reads.
 
-### Khi nào không nên dùng delimiter framing?
+### When Should You Avoid Delimiter Framing?
 
-- Payload chứa delimiter tự nhiên và protocol không có escaping.
-- Payload nhị phân có thể chứa bất kỳ byte nào, bao gồm NUL/LF.
-- Frame có kích thước lớn hoặc cần streaming mà không muốn giữ toàn bộ frame tới delimiter.
-- Protocol đã có length field rõ ràng; dùng `LengthFieldBasedFrameDecoder` sẽ phù hợp hơn.
-- Protocol yêu cầu CRLF nghiêm ngặt nhưng decoder được cấu hình chấp nhận cả LF độc lập.
+- Payloads naturally contain the delimiter and the protocol has no escaping.
+- Binary payloads can contain arbitrary bytes, including NUL/LF.
+- Frames are large or need streaming without buffering the entire frame up to a delimiter.
+- The protocol already has an explicit length field; `LengthFieldBasedFrameDecoder` fits better.
+- The protocol strictly requires CRLF, yet the decoder is configured to also accept bare LF.
 
-## 5. stripDelimiter: giữ hay bỏ dấu kết thúc?
+## 5. stripDelimiter: Keep or Remove the Terminator?
 
-`stripDelimiter=true` (mặc định) trả về frame không chứa delimiter:
+`stripDelimiter=true` (default) returns the frame without the delimiter:
 
 ~~~java
 ByteBuf delimiter = Unpooled.unreleasableBuffer(
@@ -166,32 +166,32 @@ DelimiterBasedFrameDecoder decoder =
     new DelimiterBasedFrameDecoder(1024, true, true, delimiter);
 ~~~
 
-Với input `HELLO\n`, downstream nhận `HELLO`. Cách này phù hợp khi delimiter chỉ có vai trò framing.
+With input `HELLO\n`, downstream receives `HELLO`. This suits cases where the delimiter serves only for framing.
 
-`stripDelimiter=false` giữ delimiter trong frame output:
+`stripDelimiter=false` keeps the delimiter in the output frame:
 
 ~~~java
 DelimiterBasedFrameDecoder decoder =
     new DelimiterBasedFrameDecoder(1024, false, true, delimiter);
 ~~~
 
-Với input `HELLO\n`, downstream nhận `HELLO\n`. Cách này có thể hữu ích khi parser phía sau cần kiểm tra line ending hoặc lưu nguyên dạng wire payload. Tuy nhiên, việc giữ delimiter không thay thế validation: protocol vẫn phải quyết định delimiter nào được chấp nhận.
+With input `HELLO\n`, downstream receives `HELLO\n`. This can be useful when a downstream parser needs to inspect the line ending or preserve the raw wire payload. However, keeping the delimiter does not replace validation: the protocol must still enforce which delimiters are accepted.
 
-| Cấu hình | Output của `HELLO\r\n` | Dùng khi |
+| Setting | Output for `HELLO\r\n` | When to Use |
 | --- | --- | --- |
-| `stripDelimiter=true` | `HELLO` | Business logic chỉ cần nội dung. |
-| `stripDelimiter=false` | `HELLO\r\n` | Parser tiếp theo cần kiểm tra/giữ nguyên kết thúc dòng. |
+| `stripDelimiter=true` | `HELLO` | Business logic only needs content. |
+| `stripDelimiter=false` | `HELLO\r\n` | Downstream parser needs to verify/preserve line endings. |
 
-**Lưu ý:** giữ delimiter làm output frame dài hơn payload theo đúng số byte delimiter. `maxFrameLength` vẫn giới hạn phần trước delimiter.
+**Note:** retaining the delimiter makes the output frame longer than the payload by the delimiter's byte length. `maxFrameLength` still limits the portion before the delimiter.
 
-## 6. failFast: báo lỗi ngay hay sau khi discard?
+## 6. failFast: Fail Immediately or After Discarding?
 
-Khi một frame dài hơn `maxFrameLength`, decoder phải **bỏ phần còn lại của frame đó cho đến delimiter** để có thể tìm điểm bắt đầu frame tiếp theo. `failFast` quyết định thời điểm phát `TooLongFrameException`:
+When a frame exceeds `maxFrameLength`, the decoder must **discard the rest of that frame up to its delimiter** so it can find the start of the next frame. `failFast` determines when `TooLongFrameException` is fired:
 
-| `failFast` | Thời điểm báo lỗi | Tình trạng discard |
+| `failFast` | When Error Is Fired | Discard State |
 | --- | --- | --- |
-| `true` | Ngay khi decoder phát hiện payload vượt giới hạn, dù delimiter chưa tới. | Tiếp tục bỏ bytes của frame quá dài cho tới delimiter. |
-| `false` | Sau khi decoder đã đọc tới delimiter và discard xong frame quá dài. | Vẫn bỏ bytes cho tới delimiter, sau đó mới báo lỗi. |
+| `true` | Immediately upon detecting payload exceeds limit, even before delimiter arrives. | Continues discarding bytes of the overlong frame until delimiter. |
+| `false` | After reaching the delimiter and finishing discarding the overlong frame. | Discards bytes up to the delimiter, then raises error. |
 
 ~~~mermaid
 sequenceDiagram
@@ -200,34 +200,34 @@ sequenceDiagram
     participant Handler as Error handler
     Peer->>Decoder: "ABCDE" (max=4)
     alt failFast=true
-        Decoder->>Handler: TooLongFrameException ngay
-        Note over Decoder: Tiếp tục discard frame
+        Decoder->>Handler: TooLongFrameException immediately
+        Note over Decoder: Continue discarding frame
         Peer->>Decoder: "\n"
-        Note over Decoder: Bỏ delimiter, thoát discard
+        Note over Decoder: Strip delimiter, exit discard
     else failFast=false
-        Note over Decoder: Discard bytes, chưa báo lỗi
+        Note over Decoder: Discard bytes, no error yet
         Peer->>Decoder: "\n"
-        Decoder->>Handler: TooLongFrameException sau discard
+        Decoder->>Handler: TooLongFrameException after discard
     end
     Peer->>Decoder: "OK\n"
     Decoder-->>Handler: Frame "OK"
 ~~~
 
-**Cả hai chế độ đều có cơ chế discard frame quá dài.** `failFast=true` không có nghĩa decoder ngừng đọc hoặc tự đóng Channel. Việc đóng Channel, ghi log, đếm metric hay tiếp tục nhận frame sau đó là chính sách của application error handler.
+**Both modes discard overlong frames.** `failFast=true` does not mean the decoder stops reading or closes the Channel automatically. Closing the Channel, logging, incrementing metrics, or continuing to read subsequent frames is the policy of the application error handler.
 
-### Chọn failFast theo protocol
+### Choosing failFast per Protocol
 
-- **Fail fast + close:** phù hợp khi frame quá dài là vi phạm nghiêm trọng hoặc client có dấu hiệu tấn công. Báo sớm để giảm độ trễ phát hiện, rồi đóng Channel theo policy.
-- **Fail fast + tiếp tục discard:** có thể phù hợp khi protocol cho phép bỏ một message lỗi và tiếp tục, nhưng error handler phải hiểu rằng decoder vẫn đang discard frame cũ.
-- **Fail after discard:** phù hợp khi muốn chỉ báo lỗi sau khi đã khôi phục được ranh giới frame, nhưng cần giới hạn tài nguyên và timeout để peer không gửi frame không có delimiter mãi.
+- **Fail fast + close:** suitable when oversized frames are severe violations or indicate client attacks. Report early to reduce detection latency, then close the Channel per policy.
+- **Fail fast + continue discarding:** can fit protocols that drop a bad message and continue, provided the error handler understands the decoder is still discarding the old frame.
+- **Fail after discard:** suitable when you only want to report errors once frame alignment is restored, though resource limits and timeouts are needed so peers cannot keep sending delimiter-less frames forever.
 
-Nếu error handler đóng Channel ngay khi nhận exception, chế độ `failFast=false` vẫn có thể phù hợp cho policy close; điểm khác biệt là decoder đã bỏ hết frame lỗi trước khi báo.
+If the error handler closes the Channel immediately upon catching the exception, `failFast=false` can still work for a close policy; the difference is that the decoder finishes discarding the bad frame before reporting.
 
-## 7. Nhiều delimiter: decoder chọn delimiter tạo frame ngắn nhất
+## 7. Multiple Delimiters: Decoder Picks the One Yielding the Shortest Frame
 
-`DelimiterBasedFrameDecoder` cho phép truyền nhiều delimiter. Nếu có nhiều delimiter xuất hiện trong buffer, decoder chọn delimiter tạo ra **frame ngắn nhất** (delimiter có vị trí bắt đầu sớm nhất tính từ reader index).
+`DelimiterBasedFrameDecoder` accepts multiple delimiters. If multiple delimiters appear in the buffer, the decoder chooses the one producing the **shortest frame** (the delimiter starting earliest from the reader index).
 
-Ví dụ cấu hình hai line ending `\r\n` và `\n`:
+Example configuring two line endings `\r\n` and `\n`:
 
 ~~~text
 Input: ABC\nDEF\r\n
@@ -236,12 +236,12 @@ Frame 1: ABC       delimiter: \n
 Frame 2: DEF       delimiter: \r\n
 ~~~
 
-Nếu decoder chọn `\r\n` trước chỉ vì đó là delimiter dài hơn, nó có thể coi `ABC\nDEF` là một frame và xử lý sai ranh giới. Quy tắc chọn frame ngắn nhất tránh việc delimiter dài hơn ở phía sau che mất delimiter ngắn xuất hiện trước.
+If the decoder picked `\r\n` first simply because it is a longer delimiter, it would treat `ABC\nDEF` as one frame and misalign boundaries. Choosing the shortest frame prevents a later longer delimiter from masking an earlier shorter delimiter.
 
 ### Delimiters.lineDelimiter()
 
 ~~~java
-ByteBuf[] lineEndings = Delimiters.lineDelimiter(); // CRLF và LF
+ByteBuf[] lineEndings = Delimiters.lineDelimiter(); // CRLF and LF
 
 DelimiterBasedFrameDecoder decoder =
     new DelimiterBasedFrameDecoder(
@@ -252,11 +252,11 @@ DelimiterBasedFrameDecoder decoder =
     );
 ~~~
 
-Đây là lựa chọn tiện lợi khi protocol **cho phép cả LF và CRLF**. Không dùng chỉ vì “text thường có xuống dòng”: một protocol có thể bắt buộc đúng CRLF.
+This is convenient when the protocol **permits both LF and CRLF**. Do not use it merely because "text usually has newlines": a protocol might mandate CRLF strictly.
 
-`Delimiters.lineDelimiter()` tạo các `ByteBuf` delimiter mới. Decoder giữ các slice không retain thêm reference; vì vậy không release hoặc mutate delimiter khi decoder còn dùng. Owner tạo delimiter phải release sau khi **mọi decoder tham chiếu nó đã được tháo bỏ**. Với pipeline tạo cho nhiều Channel, dùng các delimiter hằng có lifetime rõ ràng như `ProtocolDelimiters` ở phần dưới.
+`Delimiters.lineDelimiter()` allocates new delimiter `ByteBuf`s. The decoder holds slices without retaining additional references, so never release or mutate delimiters while the decoder is still in use. The creator of the delimiters must release them only after **every decoder referencing them has been removed**. For pipelines instantiated across many Channels, use constant delimiters with explicit lifetimes like `ProtocolDelimiters` below.
 
-### Khi cần CRLF nghiêm ngặt
+### When Strict CRLF Is Required
 
 ~~~java
 DelimiterBasedFrameDecoder strictCrLfDecoder =
@@ -264,9 +264,9 @@ DelimiterBasedFrameDecoder strictCrLfDecoder =
         4096, true, true, ProtocolDelimiters.CRLF);
 ~~~
 
-Với một delimiter CRLF duy nhất, một LF đứng riêng **không kết thúc frame**. Nếu peer chỉ gửi LF, decoder tiếp tục chờ delimiter CRLF hoặc vượt giới hạn frame. Với giao thức yêu cầu CRLF, cần giữ chính sách này nhất quán trên mọi parser và gateway.
+With a single CRLF delimiter, a bare LF **does not terminate a frame**. If a peer sends only LF, the decoder keeps waiting for CRLF or hits the frame limit. For protocols requiring CRLF, enforce this policy consistently across all parsers and gateways.
 
-Lưu ý thêm: decoder CRLF chỉ dùng CRLF làm **điểm kết thúc**; nó không tự từ chối một byte LF đơn lẻ nằm bên trong phần payload trước CRLF tiếp theo. Nếu protocol cấm CR/LF bên trong nội dung dòng, hãy validate frame sau khi decode:
+Additional note: a CRLF decoder only uses CRLF as the **terminator**; it does not automatically reject a bare LF byte inside the payload before the next CRLF. If the protocol forbids CR/LF inside line contents, validate the decoded frame afterward:
 
 ~~~java
 import io.netty.handler.codec.CorruptedFrameException;
@@ -274,108 +274,108 @@ import io.netty.handler.codec.CorruptedFrameException;
 static void validateStrictLine(String line) {
     if (line.indexOf('\r') >= 0 || line.indexOf('\n') >= 0) {
         throw new CorruptedFrameException(
-            "CR/LF không được phép xuất hiện bên trong frame");
+            "CR/LF are not allowed inside a frame");
     }
 }
 ~~~
 
-Đây là validation cho protocol dòng không cho phép CR/LF trong payload; nếu giao thức có escaping hoặc multiline fields thì parser phải giải mã theo quy tắc đó thay vì áp dụng kiểm tra tổng quát này.
+This validation targets line protocols forbidding CR/LF in payloads; if a protocol uses escaping or multiline fields, parse according to those rules instead of applying this blanket check.
 
-### Rủi ro parser differential và delimiter smuggling
+### Parser Differential and Delimiter Smuggling Risks
 
-Nếu proxy phía trước chấp nhận LF nhưng backend chỉ chấp nhận CRLF (hoặc ngược lại), cùng một byte stream có thể bị chia thành **các frame khác nhau** ở hai tầng. Kẻ tấn công có thể lợi dụng sự khác biệt để làm proxy/backend hiểu số request khác nhau, tương tự các kiểu request smuggling.
+If a front-end proxy accepts LF while a backend accepts only CRLF (or vice versa), the same byte stream can be split into **different frames** at the two tiers. Attackers can exploit that discrepancy to make the proxy and backend see different request counts, akin to request smuggling.
 
-Vì vậy:
+Therefore:
 
-- Ghi rõ protocol chấp nhận `\n`, `\r\n` hay chỉ một dạng.
-- Dùng cùng chính sách framing ở proxy, load balancer, gateway và service.
-- Nếu dùng nhiều delimiter, hiểu rõ quy tắc chọn delimiter ngắn nhất.
-- Với SMTP hoặc protocol yêu cầu CRLF, không dựa vào cấu hình line decoder dễ dãi rồi hy vọng parser phía sau sẽ từ chối đúng.
-- Kiểm thử input có `\n` đơn lẻ, `\r\n`, `\r` đơn lẻ, nhiều delimiter liên tiếp và delimiter xuất hiện trong payload.
+- Explicitly document whether the protocol accepts `\n`, `\r\n`, or strictly one form.
+- Enforce the exact same framing policy at proxies, load balancers, gateways, and services.
+- When using multiple delimiters, understand the shortest-frame rule.
+- For SMTP or protocols requiring CRLF, do not rely on a lenient line decoder hoping a downstream parser will reject bare LFs properly.
+- Test inputs containing bare `\n`, `\r\n`, bare `\r`, consecutive delimiters, and delimiters embedded inside payloads.
 
-Netty lưu ý rằng `LineBasedFrameDecoder` xử lý LF đơn lẻ theo hướng lenient; với protocol đòi CRLF như SMTP, cần xác thực line ending nghiêm ngặt để tránh parser differential. `DelimiterBasedFrameDecoder` với **một delimiter CRLF** là một lựa chọn framing; vẫn cần kiểm tra đầy đủ cú pháp protocol phía sau.
+Netty notes that `LineBasedFrameDecoder` treats bare LF leniently; for protocols requiring CRLF like SMTP, strict line-ending validation is required to prevent parser differentials. `DelimiterBasedFrameDecoder` with a **single CRLF delimiter** is one framing option; full protocol syntax validation downstream is still necessary.
 
-## 8. Giới hạn frame và chống input không giới hạn
+## 8. Frame Limits and Guarding Against Unbounded Input
 
-Không cấu hình `maxFrameLength` quá lớn chỉ để “tránh lỗi với request dài”. Decoder phải giữ bytes chưa hoàn chỉnh trong cumulation cho tới khi tìm thấy delimiter hoặc đi vào discard mode. Một peer độc hại có thể gửi rất nhiều bytes mà không gửi delimiter.
+Never set `maxFrameLength` overly large just to "avoid errors on long requests". The decoder must hold incomplete bytes in cumulation until a delimiter is found or it enters discard mode. A malicious peer can send huge amounts of bytes with no delimiter.
 
 ~~~text
 maxFrameLength = 1024
 
-Peer gửi: AAAAAAAAA... (không có delimiter)
+Peer sends: AAAAAAAAA... (no delimiter)
            |
-           +--> Decoder tích lũy tới giới hạn
+           +--> Decoder cumulates up to the limit
            |
-           +--> Phát TooLongFrameException theo failFast
+           +--> Fires TooLongFrameException per failFast
            |
-           +--> Bỏ các bytes tiếp theo cho tới delimiter
+           +--> Discards subsequent bytes until delimiter
            |
-           +--> Sau delimiter mới có thể nhận frame kế tiếp
+           +--> Only after delimiter can the next frame be received
 ~~~
 
-### Giới hạn cần đặt theo protocol
+### Setting Limits per Protocol
 
-| Loại message | Ví dụ giới hạn thiết kế | Cách chọn |
+| Message Kind | Example Design Limit | How to Choose |
 | --- | --- | --- |
-| Lệnh điều khiển nhỏ | Vài trăm đến vài KiB | Chỉ cho phép field cần thiết, không nhận payload tùy ý. |
-| Dòng text có tham số | Vài KiB hoặc theo đặc tả | Tính cả encoding, escaping và metadata. |
-| Giao thức trao đổi record | Theo schema/record size | Có thể dùng length-field nếu payload lớn/nhị phân. |
-| Upload hoặc streaming lớn | Không gom cả nội dung thành một frame khổng lồ | Thiết kế chunk/streaming với giới hạn từng chunk và tổng dung lượng. |
+| Small control commands | Few hundred bytes to a few KiB | Allow only required fields, forbid arbitrary payloads. |
+| Parameterized text lines | Few KiB or per spec | Account for encoding, escaping, and metadata. |
+| Record exchange protocols | Per schema/record size | Consider length-field framing for large/binary payloads. |
+| Large uploads or streaming | Never buffer entire body as one giant frame | Design chunked/streaming framing with per-chunk and total limits. |
 
-Các con số trên là **ví dụ sizing**, không phải giá trị mặc định của Netty. Giới hạn phải dựa trên đặc tả và memory budget của ứng dụng.
+These figures are **sizing examples**, not Netty defaults. Limits must derive from the spec and application memory budget.
 
-### failFast không thay thế timeout
+### failFast Does Not Replace Timeouts
 
-Nếu `failFast=true`, decoder báo lỗi ngay khi vượt max, nhưng nếu error handler giữ Channel mở thì decoder vẫn phải discard cho đến delimiter để khôi phục ranh giới. Một peer có thể gửi từng byte rất chậm và giữ kết nối ở discard state. Hãy phối hợp:
+With `failFast=true`, the decoder reports an error immediately when exceeding max, yet if the error handler keeps the Channel open, the decoder still has to discard until the delimiter to restore alignment. A peer can trickle one byte slowly and pin the connection in discard state. Combine with:
 
-- Read/idle timeout hoặc deadline phù hợp.
-- Giới hạn số kết nối và số request đồng thời.
-- Giới hạn frame length nhỏ nhất có thể đáp ứng protocol.
-- Chính sách đóng Channel khi vi phạm frame size nếu protocol không cho phép phục hồi.
-- Metric số lần `TooLongFrameException` và thời gian Channel ở discard state.
+- Appropriate read/idle timeouts or deadlines.
+- Limits on connection counts and concurrent requests.
+- The smallest frame length limit that satisfies the protocol.
+- A policy to close the Channel on frame-size violations when recovery is unnecessary.
+- Metrics on `TooLongFrameException` counts and time spent in discard state.
 
-**Đừng xem discard mode là miễn phí:** decoder có thể không còn giữ toàn bộ bytes quá dài trong cumulation, nhưng Channel vẫn chiếm socket, EventLoop slot và tài nguyên vận hành cho tới khi delimiter tới hoặc kết nối đóng.
+**Do not treat discard mode as free:** the decoder may stop holding all oversized bytes in cumulation, yet the Channel still occupies a socket, an EventLoop slot, and operational resources until the delimiter arrives or the connection closes.
 
-## 9. TCP fragmentation, delimiter bị chia và nhiều frame trong một read
+## 9. TCP Fragmentation, Split Delimiters, and Multiple Frames per Read
 
-`ByteToMessageDecoder` quản lý cumulation để decoder không cần tự giữ các mảnh input. Khi delimiter bị chia giữa hai lần đọc, decoder phải giữ phần suffix có thể là prefix của delimiter để so khớp ở lần sau.
+`ByteToMessageDecoder` manages cumulation so decoders do not have to hold fragments manually. When a delimiter is split across two reads, the decoder retains any suffix that could be a prefix of the delimiter for matching on the next read.
 
-Ví dụ delimiter CRLF:
+Example with CRLF delimiter:
 
 ~~~text
 read #1: "HELLO\r"
-                    ^ có thể là đầu delimiter
+                    ^ potential start of delimiter
 read #2: "\nWORLD\r\n"
 
-Kết quả:
+Result:
   frame 1 = "HELLO"
   frame 2 = "WORLD"
 ~~~
 
-Tương tự, một lần read có thể chứa nhiều frame:
+Likewise, a single read may hold multiple frames:
 
 ~~~text
 read #1: "ONE\nTWO\nTHREE\n"
 
-Kết quả decode:
+Decoded results:
   "ONE"
   "TWO"
   "THREE"
 ~~~
 
-Không viết code giả định một lần `channelRead` chỉ tạo một frame. `ByteToMessageDecoder` có thể gọi decode lặp lại khi input còn đủ bytes và decoder tiếp tục tiêu thụ dữ liệu.
+Do not write code assuming one `channelRead` produces only one frame. `ByteToMessageDecoder` calls decode repeatedly while input has bytes and the decoder keeps consuming data.
 
-### Khi stream kết thúc mà chưa có delimiter
+### When the Stream Ends Without a Delimiter
 
-Nếu peer đóng TCP khi buffer còn `PARTIAL` mà chưa có delimiter, decoder không được tự xem phần bytes đó là một frame hoàn chỉnh. Việc xử lý cuối stream phụ thuộc contract của decoder/protocol; delimiter-based framing thông thường cần delimiter để kết thúc frame. Ứng dụng phải quyết định đóng Channel, báo request thiếu dữ liệu hoặc ghi nhận premature close.
+If the peer closes TCP while the buffer still contains `PARTIAL` with no delimiter, the decoder must not treat those bytes as a complete frame. End-of-stream handling depends on the decoder/protocol contract; standard delimiter-based framing requires a delimiter to terminate a frame. The application must decide whether to close the Channel, report an incomplete request, or log a premature close.
 
-Không tự append delimiter vào cuối stream chỉ để làm parser “dễ chạy”: điều đó biến dữ liệu bị cắt cụt thành một message có vẻ hợp lệ.
+Never append a synthetic delimiter at end-of-stream just to make the parser "work": that turns truncated data into an apparently valid message.
 
-## 10. ByteBuf delimiter và vòng đời reference counting
+## 10. Delimiter ByteBufs and Reference Counting Lifecycle
 
-Delimiter được truyền dưới dạng `ByteBuf`. `DelimiterBasedFrameDecoder` giữ các view của delimiter để so khớp; implementation Netty tạo `slice` từ phần readable bytes của delimiter, **không retain thêm một reference độc lập**. Vì vậy delimiter backing memory phải còn hợp lệ và không bị mutate trong suốt thời gian decoder sử dụng.
+Delimiters are passed as `ByteBuf`s. `DelimiterBasedFrameDecoder` retains views of the delimiters for matching; Netty's implementation creates a `slice` of the delimiter's readable bytes **without retaining an independent reference**. Therefore, delimiter backing memory must stay valid and immutable for the entire lifetime of the decoder.
 
-### Mẫu delimiter ổn định cho nhiều Channel
+### Stable Delimiter Pattern Across Multiple Channels
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -384,7 +384,7 @@ import io.netty.buffer.Unpooled;
 final class ProtocolDelimiters {
     private ProtocolDelimiters() { }
 
-    // Buffer nhỏ, bất biến, sống cùng ứng dụng.
+    // Small, immutable buffers living for the application lifetime.
     static final ByteBuf LF = Unpooled.unreleasableBuffer(
         Unpooled.wrappedBuffer(new byte[] { '\n' }));
 
@@ -397,40 +397,40 @@ final class ProtocolDelimiters {
 }
 ~~~
 
-`unreleasableBuffer` phù hợp cho delimiter hằng nhỏ có vòng đời ứng dụng. Mỗi Channel vẫn phải tạo **một decoder mới**, nhưng decoder có thể tham chiếu các delimiter bytes bất biến dùng chung. Không ghi vào delimiter và không tự release hằng này trong `channelInactive` của từng Channel.
+`unreleasableBuffer` fits small constant delimiters with application-wide lifetime. Each Channel must still create **a new decoder**, while decoders can share immutable delimiter bytes. Never write to delimiters and never release these constants in each Channel's `channelInactive`.
 
-### Tránh delimiter là pooled buffer tạm thời
+### Avoid Temporary Pooled Buffers as Delimiters
 
 ~~~java
 ByteBuf delimiter = ctx.alloc().buffer(1);
 delimiter.writeByte('\n');
 DelimiterBasedFrameDecoder decoder =
     new DelimiterBasedFrameDecoder(1024, delimiter);
-delimiter.release(); // SAI: decoder đang dùng slice của vùng nhớ này.
+delimiter.release(); // WRONG: decoder holds a slice of this backing memory.
 ~~~
 
-Vì decoder không retain thêm reference cho delimiter view, release delimiter gốc về 0 có thể khiến decoder sử dụng vùng nhớ không còn hợp lệ. Nếu cần delimiter tạo động, hãy thiết kế owner có lifetime dài hơn decoder và chỉ release sau khi mọi decoder dùng nó đã được tháo bỏ; thực tế delimiter protocol thường là hằng, nên dùng một buffer immutable có lifetime rõ ràng.
+Because the decoder does not retain an extra reference for its delimiter view, releasing the original delimiter down to 0 leaves the decoder referencing invalid memory. If delimiters must be created dynamically, ensure an owner outlives the decoders and releases only after all referencing decoders are removed; in practice, protocol delimiters are constants, so use immutable buffers with explicit lifetimes.
 
-### Output frame và ownership
+### Output Frames and Ownership
 
-Khi tìm thấy delimiter, decoder phát frame dựa trên retained slice của cumulation. Vì vậy downstream phải consume/forward/release theo contract:
+When a delimiter is found, the decoder emits a frame based on a retained slice of cumulation. Downstream must consume/forward/release per contract:
 
-| Handler tiếp theo | Hành động |
+| Next Handler | Action |
 | --- | --- |
-| `StringDecoder` | Decoder chuyển ByteBuf thành String; codec quản lý input reference theo hợp đồng của nó. |
-| `SimpleChannelInboundHandler<ByteBuf>` | Mặc định auto-release sau callback. |
-| `ChannelInboundHandlerAdapter` | Nếu consume mà không forward, tự release; nếu forward, không release thêm. |
-| Handler async | Copy hoặc retain trước khi callback kết thúc; worker trả reference của mình ở mọi nhánh. |
+| `StringDecoder` | Converts ByteBuf to String; codec manages input reference per contract. |
+| `SimpleChannelInboundHandler<ByteBuf>` | Auto-releases after callback by default. |
+| `ChannelInboundHandlerAdapter` | If consuming without forwarding, release explicitly; if forwarding, do not release again. |
+| Async handler | Copy or retain before callback returns; worker releases its reference on every branch. |
 
-Không giữ frame ByteBuf trong field handler rồi dùng sau khi downstream đã release. Nếu cần lưu dữ liệu, copy sang kiểu immutable hoặc giữ retained reference có cleanup rõ ràng.
+Never store a frame ByteBuf in a handler field and use it after downstream has released it. To keep data, copy to an immutable type or hold a retained reference with explicit cleanup.
 
-## 11. Pipeline: frame trước, decode charset sau
+## 11. Pipeline: Frame First, Decode Charset After
 
-Một pipeline text protocol thường có thứ tự:
+A text protocol pipeline usually follows this order:
 
 ~~~text
 HEAD
-  -> [SslHandler]             (nếu TLS)
+  -> [SslHandler]             (if TLS)
   -> [DelimiterBasedFrameDecoder]
   -> [StringDecoder UTF-8]
   -> [StringEncoder UTF-8]
@@ -438,11 +438,11 @@ HEAD
 TAIL
 ~~~
 
-**Inbound:** bytes từ socket đi từ HEAD tới TAIL; TLS giải mã trước, frame decoder tách message, StringDecoder đổi frame thành String rồi business xử lý.
+**Inbound:** socket bytes move HEAD to TAIL; TLS decrypts first, frame decoder splits messages, StringDecoder converts frames to Strings, and business handles them.
 
-**Outbound:** lệnh ghi từ business đi ngược về HEAD; StringEncoder chuyển String thành bytes, SslHandler mã hóa trước khi gửi socket. `DelimiterBasedFrameDecoder` chỉ là inbound decoder; nó **không tự thêm delimiter vào response**.
+**Outbound:** writes from business move backward toward HEAD; StringEncoder encodes Strings to bytes, and SslHandler encrypts before writing to the socket. `DelimiterBasedFrameDecoder` is inbound-only; it **does not append delimiters to responses**.
 
-### Ví dụ ChannelInitializer
+### ChannelInitializer Example
 
 ~~~java
 import io.netty.channel.ChannelInitializer;
@@ -467,53 +467,53 @@ final class TextProtocolInitializer extends ChannelInitializer<SocketChannel> {
 }
 ~~~
 
-`TextBusinessHandler` là handler ứng dụng tự triển khai. Khi phản hồi, business phải ghi chuỗi có delimiter, ví dụ `ctx.writeAndFlush("OK\n")`, hoặc thêm một encoder chuyên trách để luôn đóng gói delimiter. `StringEncoder` chỉ mã hóa String; nó không tự append `\n`.
+`TextBusinessHandler` is application-implemented. When replying, business must write strings including the delimiter, e.g., `ctx.writeAndFlush("OK\n")`, or add a dedicated outbound encoder to append delimiters consistently. `StringEncoder` only encodes Strings; it does not append `\n`.
 
-### Decoder không được chia sẻ giữa các Channel
+### Decoders Must Not Be Shared Across Channels
 
-`DelimiterBasedFrameDecoder` kế thừa `ByteToMessageDecoder`, có state tích lũy bytes, scan offset và discard state. **Tạo một instance decoder cho mỗi Channel.** Không gắn cùng một instance vào nhiều pipeline bằng `@Sharable`. Các delimiter hằng bất biến có thể được chia sẻ; decoder stateful thì không.
+`DelimiterBasedFrameDecoder` extends `ByteToMessageDecoder`, maintaining byte cumulation, scan offsets, and discard state. **Create one decoder instance per Channel.** Never share one instance across pipelines with `@Sharable`. Immutable constant delimiters can be shared; stateful decoders cannot.
 
-## 12. LineBasedFrameDecoder hay DelimiterBasedFrameDecoder?
+## 12. LineBasedFrameDecoder or DelimiterBasedFrameDecoder?
 
-Nếu protocol chỉ dùng line ending `\n` hoặc `\r\n`, `LineBasedFrameDecoder` thường rõ ý hơn. `DelimiterBasedFrameDecoder` phù hợp khi cần delimiter tùy chỉnh hoặc nhiều lựa chọn delimiter.
+If the protocol only uses `\n` or `\r\n` line endings, `LineBasedFrameDecoder` is usually clearer in intent. `DelimiterBasedFrameDecoder` fits when custom delimiters or multiple delimiter options are needed.
 
-| Tiêu chí | `LineBasedFrameDecoder` | `DelimiterBasedFrameDecoder` |
+| Criterion | `LineBasedFrameDecoder` | `DelimiterBasedFrameDecoder` |
 | --- | --- | --- |
-| Dấu kết thúc | LF và CRLF | Một hoặc nhiều delimiter tùy chọn |
-| Cấu hình delimiter tùy chỉnh | Không | Có |
-| Cấu hình max length | Có | Có |
-| `stripDelimiter`, `failFast` | Có | Có |
-| Use case | Text line protocol | NUL, token kết thúc tùy chỉnh, line endings được chỉ định |
-| Rủi ro parser differential | Có thể chấp nhận LF đơn theo cách lenient | Có thể chấp nhận nhiều delimiter và chọn frame ngắn nhất |
+| Terminators | LF and CRLF | One or more arbitrary delimiters |
+| Custom delimiter config | No | Yes |
+| Max length config | Yes | Yes |
+| `stripDelimiter`, `failFast` | Yes | Yes |
+| Use case | Text line protocols | NUL, custom end tokens, explicit line endings |
+| Parser differential risk | Accepts bare LF leniently | Accepts multiple delimiters and picks shortest frame |
 
-Nếu cần **CRLF nghiêm ngặt**, không dùng mặc định line decoder theo cách chấp nhận LF độc lập rồi bỏ qua validation. Hãy cấu hình delimiter CRLF duy nhất hoặc dùng parser protocol có strict validation.
+When **strict CRLF** is needed, do not use the default line decoder accepting bare LF and omit validation. Configure a single CRLF delimiter or use a protocol parser with strict validation.
 
-## 13. Khi nào dùng length-field thay vì delimiter?
+## 13. When to Use Length-Field Instead of Delimiter?
 
-Delimiter framing đơn giản và dễ đọc với text protocol, nhưng không phù hợp mọi payload:
+Delimiter framing is simple and readable for text protocols, but not suitable for all payloads:
 
-| Protocol/message | Cơ chế phù hợp |
+| Protocol / Message | Appropriate Mechanism |
 | --- | --- |
-| Dòng lệnh kết thúc bằng newline | Delimiter-based hoặc line-based frame decoder |
-| Message kết thúc bằng NUL và payload cấm NUL | Delimiter-based |
-| Binary payload có thể chứa mọi byte | Length-field framing |
-| Fixed-size record | `FixedLengthFrameDecoder` |
-| HTTP | HTTP codec chuyên dụng |
-| UDP datagram | Datagram boundary đã là ranh giới packet; parse payload theo protocol, không dùng TCP stream delimiter để tách datagram |
+| Command lines ending with newline | Delimiter-based or line-based frame decoder |
+| Messages ending with NUL where payloads forbid NUL | Delimiter-based |
+| Binary payloads that may contain any byte | Length-field framing |
+| Fixed-size records | `FixedLengthFrameDecoder` |
+| HTTP | Dedicated HTTP codecs |
+| UDP datagrams | Datagram boundaries already delimit packets; parse payload per protocol without using TCP stream delimiters to separate datagrams |
 
-Nếu delimiter có thể xuất hiện trong payload, phải định nghĩa escaping/unescaping rõ ràng. Ví dụ một text protocol có thể escape newline bên trong field; decoder chỉ tách theo newline vật lý, sau đó application parser xử lý escape. Nếu protocol không có quy tắc escaping, chọn length-prefix thường dễ kiểm soát hơn.
+If delimiters can appear inside payloads, define escaping/unescaping clearly. For example, a text protocol might escape newlines inside fields; the decoder splits on raw physical newlines, then the application parser handles unescaping. If the protocol lacks escaping rules, length-prefixing is usually easier to control.
 
-## 14. Ví dụ TCP text protocol: frame, decode và business
+## 14. TCP Text Protocol Example: Frame, Decode, and Business
 
-Ví dụ này dùng:
+This example uses:
 
-- LF `\n` làm delimiter.
-- `maxFrameLength=4096` byte cho payload của một dòng.
-- Bỏ delimiter khỏi frame output.
-- Báo lỗi sớm khi dòng vượt giới hạn.
-- Decode UTF-8 **sau khi** đã tách frame.
+- LF `\n` as delimiter.
+- `maxFrameLength=4096` bytes for a line's payload.
+- Stripping delimiters from output frames.
+- Failing fast when lines exceed the limit.
+- Decoding UTF-8 **after** splitting frames.
 
-### Cấu hình pipeline
+### Pipeline Configuration
 
 ~~~java
 import io.netty.channel.ChannelInitializer;
@@ -539,9 +539,9 @@ final class CommandInitializer extends ChannelInitializer<SocketChannel> {
 }
 ~~~
 
-`CommandHandler` là business handler của ứng dụng. Khi nhận `String command`, handler có thể xử lý rồi phản hồi bằng `ctx.writeAndFlush("OK\n")`. `StringEncoder` không tự thêm LF; delimiter phải được ghi rõ trong response hoặc do một encoder outbound chuyên biệt thêm vào.
+`CommandHandler` is the application business handler. Upon receiving `String command`, the handler processes it and replies via `ctx.writeAndFlush("OK\n")`. `StringEncoder` does not append LF automatically; the delimiter must be included in the response or added by a dedicated outbound encoder.
 
-### Business handler tối giản
+### Minimal Business Handler
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -565,15 +565,15 @@ final class CommandHandler extends SimpleChannelInboundHandler<String> {
 }
 ~~~
 
-Vì handler nhận `String`, không phải `ByteBuf`, nó không phải tự release buffer frame. `StringDecoder` thực hiện chuyển đổi trước đó. Nếu muốn handler làm việc trực tiếp với `ByteBuf`, phải hiểu ownership của frame retained slice và release hoặc forward đúng contract.
+Because the handler receives `String` rather than `ByteBuf`, it does not manually release frame buffers. `StringDecoder` handles that conversion upstream. If a handler works directly with `ByteBuf`, it must follow retained-slice ownership and release or forward per contract.
 
-## 15. EmbeddedChannel: kiểm thử fragmentation và nhiều frame
+## 15. EmbeddedChannel: Testing Fragmentation and Multiple Frames
 
-`EmbeddedChannel` cho phép kiểm tra decoder trong bộ nhớ, không cần mở TCP socket. Bài test dưới đây chứng minh:
+`EmbeddedChannel` tests the decoder in memory without opening TCP sockets. The tests below demonstrate:
 
-1. Một frame có thể đến qua hai lần `writeInbound`.
-2. Nhiều frame có thể nằm trong một input buffer.
-3. Khi `stripDelimiter=false`, delimiter vẫn có trong frame output.
+1. A single frame arriving across two `writeInbound` calls.
+2. Multiple frames arriving inside one input buffer.
+3. With `stripDelimiter=false`, the delimiter remains in the output frame.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -606,13 +606,13 @@ public final class DelimiterFramingTest {
             ch.writeInbound(Unpooled.copiedBuffer(
                 "HEL", StandardCharsets.UTF_8));
             check(ch.readInbound() == null,
-                "Chưa có delimiter thì chưa được phát frame");
+                "Must not emit frame before delimiter arrives");
 
             ch.writeInbound(Unpooled.copiedBuffer(
                 "LO\nNEXT\n", StandardCharsets.UTF_8));
-            check("HELLO".equals(ch.readInbound()), "Sai frame đầu");
-            check("NEXT".equals(ch.readInbound()), "Sai frame thứ hai");
-            check(ch.readInbound() == null, "Không được tạo frame dư");
+            check("HELLO".equals(ch.readInbound()), "Wrong first frame");
+            check("NEXT".equals(ch.readInbound()), "Wrong second frame");
+            check(ch.readInbound() == null, "Must not produce extra frame");
         } finally {
             ch.finishAndReleaseAll();
         }
@@ -628,12 +628,12 @@ public final class DelimiterFramingTest {
             ch.writeInbound(Unpooled.copiedBuffer(
                 "HELLO\r", StandardCharsets.UTF_8));
             check(ch.readInbound() == null,
-                "CR chưa đủ thành delimiter CRLF");
+                "CR alone is not a complete CRLF delimiter");
 
             ch.writeInbound(Unpooled.copiedBuffer(
                 "\n", StandardCharsets.UTF_8));
             check("HELLO".equals(ch.readInbound()),
-                "Decoder phải ghép được delimiter bị phân mảnh");
+                "Decoder must reassemble fragmented delimiter");
         } finally {
             ch.finishAndReleaseAll();
         }
@@ -645,7 +645,7 @@ public final class DelimiterFramingTest {
             ch.writeInbound(Unpooled.copiedBuffer(
                 "OK\n", StandardCharsets.UTF_8));
             check("OK\n".equals(ch.readInbound()),
-                "stripDelimiter=false phải giữ LF");
+                "stripDelimiter=false must keep LF");
         } finally {
             ch.finishAndReleaseAll();
         }
@@ -660,11 +660,11 @@ public final class DelimiterFramingTest {
 }
 ~~~
 
-`StringDecoder` trả `String`, nên test không phải release object nhận từ `readInbound()`. Nếu bỏ `StringDecoder` và đọc trực tiếp `ByteBuf`, test phải release từng buffer lấy ra, kể cả khi assertion thất bại.
+`StringDecoder` returns `String`, so the test does not need to release objects from `readInbound()`. If `StringDecoder` is omitted and `ByteBuf`s are read directly, the test must release every retrieved buffer, even if an assertion fails.
 
-## 16. EmbeddedChannel: maxFrameLength, failFast và discard recovery
+## 16. EmbeddedChannel: maxFrameLength, failFast, and Discard Recovery
 
-Test sau ghi nhận `TooLongFrameException` thay vì đóng Channel ngay, để chứng minh decoder có thể bỏ frame lỗi và xử lý frame hợp lệ tiếp theo. Đây là test cho **chính sách recovery**; production có thể chọn đóng Channel khi frame quá dài.
+The next test records `TooLongFrameException` instead of closing the Channel immediately, proving the decoder can discard the bad frame and process subsequent valid frames. This tests a **recovery policy**; production may choose to close the Channel on oversized frames.
 
 ~~~java
 import io.netty.buffer.Unpooled;
@@ -682,7 +682,7 @@ public final class FrameLimitTest {
 
         @Override
         public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
-            lastError = cause; // Test giữ Channel mở để kiểm tra recovery.
+            lastError = cause; // Test keeps Channel open to verify recovery.
         }
     }
 
@@ -700,29 +700,29 @@ public final class FrameLimitTest {
         );
 
         try {
-            // 5 bytes, vượt max=4 nhưng chưa có delimiter.
+            // 5 bytes, exceeds max=4 without delimiter yet.
             ch.writeInbound(Unpooled.copiedBuffer(
                 "12345", StandardCharsets.UTF_8));
 
             if (failFast) {
                 check(errors.lastError instanceof TooLongFrameException,
-                    "failFast=true phải báo ngay khi vượt max");
+                    "failFast=true must report immediately when exceeding max");
             } else {
                 check(errors.lastError == null,
-                    "failFast=false chưa báo khi frame chưa kết thúc");
+                    "failFast=false must not report before frame ends");
             }
 
-            // Delimiter kết thúc frame quá dài; decoder discard phần này.
+            // Delimiter ends the overlong frame; decoder discards this part.
             ch.writeInbound(Unpooled.copiedBuffer(
                 "6\n", StandardCharsets.UTF_8));
             check(errors.lastError instanceof TooLongFrameException,
-                "Frame quá dài phải được báo lỗi");
+                "Oversized frame must raise error");
 
-            // ErrorRecorder không đóng Channel: frame tiếp theo vẫn được xử lý.
+            // ErrorRecorder does not close Channel: next frame still works.
             ch.writeInbound(Unpooled.copiedBuffer(
                 "OK\n", StandardCharsets.UTF_8));
             check("OK".equals(ch.readInbound()),
-                "Decoder không phục hồi sau oversized frame");
+                "Decoder did not recover after oversized frame");
         } finally {
             ch.finishAndReleaseAll();
         }
@@ -738,7 +738,7 @@ public final class FrameLimitTest {
             ch.writeInbound(Unpooled.copiedBuffer(
                 "1234\r\n", StandardCharsets.UTF_8));
             check("1234".equals(ch.readInbound()),
-                "Frame đúng maxFrameLength phải hợp lệ");
+                "Frame matching exact maxFrameLength must be valid");
         } finally {
             ch.finishAndReleaseAll();
         }
@@ -753,18 +753,18 @@ public final class FrameLimitTest {
 }
 ~~~
 
-**Cách đọc test:**
+**How to read the test:**
 
-- `failFast=true`: exception được ghi nhận khi input `12345` đến, dù chưa có LF.
-- `failFast=false`: chưa báo lỗi cho tới khi `6\n` kết thúc frame và decoder discard xong.
-- Cả hai chế độ đều loại bỏ frame quá dài; `OK\n` tiếp theo được tách thành frame mới vì test cố tình không đóng Channel trong `exceptionCaught`.
-- `testExactLimit` chứng minh payload dài đúng 4 byte được chấp nhận; cả hai byte CRLF đều không tính vào payload limit.
+- `failFast=true`: exception is recorded when `12345` arrives, even without LF.
+- `failFast=false`: no error until `6\n` finishes the frame and the decoder finishes discarding.
+- Both modes discard the oversized frame; the subsequent `OK\n` is split into a new frame because the test deliberately does not close the Channel in `exceptionCaught`.
+- `testExactLimit` proves a payload of exactly 4 bytes is accepted; neither CRLF byte counts toward the payload limit.
 
-Trong server thật, error handler có thể chọn đóng Channel ngay sau `TooLongFrameException`. Khi đó không có frame tiếp theo được xử lý, dù decoder đã có cơ chế discard.
+In a real server, the error handler may choose to close the Channel immediately on `TooLongFrameException`. In that case no subsequent frame is processed, even though the decoder supports discarding.
 
-## 17. Kiểm thử nhiều delimiter và parser policy
+## 17. Testing Multiple Delimiters and Parser Policy
 
-Với hai delimiter CRLF và LF, decoder chọn delimiter tạo frame ngắn nhất:
+With two delimiters CRLF and LF, the decoder selects the delimiter creating the shortest frame:
 
 ~~~java
 import io.netty.buffer.Unpooled;
@@ -785,10 +785,10 @@ public final class MultipleDelimiterTest {
                 "ABC\nDEF\r\n", StandardCharsets.UTF_8));
 
             if (!"ABC".equals(ch.readInbound())) {
-                throw new AssertionError("Sai frame trước LF");
+                throw new AssertionError("Wrong frame before LF");
             }
             if (!"DEF".equals(ch.readInbound())) {
-                throw new AssertionError("Sai frame trước CRLF");
+                throw new AssertionError("Wrong frame before CRLF");
             }
         } finally {
             ch.finishAndReleaseAll();
@@ -797,74 +797,74 @@ public final class MultipleDelimiterTest {
 }
 ~~~
 
-Test này chứng minh cơ chế lựa chọn delimiter; nó **không** khẳng định chấp nhận đồng thời LF/CRLF là đúng cho mọi protocol. Hãy viết test riêng cho các byte sequence không hợp lệ mà protocol cần từ chối, đặc biệt khi nhiều hệ thống parse cùng một stream.
+This test proves the delimiter-selection mechanism; it does **not** claim accepting both LF and CRLF simultaneously is right for every protocol. Write separate tests for invalid byte sequences your protocol must reject, especially when multiple systems parse the same stream.
 
-## 18. Các lỗi thường gặp và cách xử lý
+## 18. Common Pitfalls and How to Fix Them
 
-| Triệu chứng | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Business handler nhận chuỗi bị chia đôi | Decode String trước khi frame TCP hoàn chỉnh. | Đặt `DelimiterBasedFrameDecoder` trước `StringDecoder`. |
-| Một lần đọc chứa nhiều command nhưng chỉ xử lý một | Giả định một `channelRead` tương ứng một message. | Dùng ByteToMessageDecoder và xử lý nhiều frame trong một input. |
-| Frame không bao giờ được phát | Peer chưa gửi delimiter đúng byte sequence. | Kiểm tra encoding, CRLF/LF/NUL và protocol contract. |
-| Dòng CRLF bị giữ ký tự `\r` | Chỉ cấu hình LF và `stripDelimiter=true`. | Dùng cả CRLF hoặc delimiter phù hợp với protocol. |
-| Dòng LF đơn bị chấp nhận ngoài ý muốn | Dùng `Delimiters.lineDelimiter()` hoặc `LineBasedFrameDecoder` lenient. | Dùng CRLF duy nhất và validate frame nếu protocol nghiêm ngặt. |
-| `TooLongFrameException` | Payload vượt `maxFrameLength`. | Đặt max theo protocol, giới hạn payload và xử lý exception có chủ đích. |
-| Memory tăng khi peer không gửi delimiter | Frame chưa hoàn tất hoặc nhiều Channel giữ cumulation. | Giới hạn max frame, timeout và số kết nối; đóng peer vi phạm. |
-| Sau oversized frame, các frame sau bị lệch | Error handler đóng Channel hoặc decoder chưa discard tới delimiter. | Chọn policy close/recover rõ ràng; hiểu `failFast`. |
-| Delimiter xuất hiện trong payload làm frame bị cắt | Protocol không escape/reserve delimiter. | Dùng escaping hoặc length-field framing. |
-| Test refCnt/leak cảnh báo | Output frame retained slice không được downstream consume/release. | Release khi consume hoặc forward đúng ownership. |
-| Một decoder dùng chung cho nhiều Channel gây lỗi | `ByteToMessageDecoder` giữ cumulation/discard state theo Channel. | Tạo decoder mới trong mỗi `ChannelInitializer.initChannel`. |
-| Thay đổi nội dung delimiter làm decoder sai | Delimiter buffer bị mutate trong khi decoder giữ slice. | Dùng delimiter bất biến có lifetime ổn định. |
-| Dùng delimiter pooled rồi release ngay sau constructor | Decoder giữ non-retained slice của delimiter. | Giữ backing buffer sống tới hết lifetime decoder; dùng hằng unpooled immutable. |
-| Response không có delimiter | `StringEncoder` chỉ mã hóa, không thêm dấu kết thúc. | Ghi rõ `\n`/`\r\n` hoặc thêm outbound delimiter encoder. |
-| UTF-8 bị lỗi khi có ký tự đa byte | Decode từng socket read trước framing hoặc charset không thống nhất. | Frame ở mức byte trước, rồi decode bằng charset protocol. |
-| Decoder báo lỗi sớm nhưng Channel vẫn tồn tại | `failFast` chỉ phát exception, không tự close Channel. | Error handler quyết định close hay recover. |
+| Business handler receives split strings | Decoded String before TCP frame completed. | Place `DelimiterBasedFrameDecoder` before `StringDecoder`. |
+| One read holds multiple commands, only one processed | Assumed one `channelRead` equals one message. | Use ByteToMessageDecoder and handle multiple frames per input. |
+| Frame never emitted | Peer did not send the exact delimiter byte sequence. | Check encoding, CRLF/LF/NUL, and protocol contract. |
+| CRLF lines retain `\r` character | Configured only LF with `stripDelimiter=true`. | Include CRLF or configure delimiters matching the protocol. |
+| Bare LF accepted unexpectedly | Used `Delimiters.lineDelimiter()` or lenient `LineBasedFrameDecoder`. | Use single CRLF delimiter and validate frames if strict. |
+| `TooLongFrameException` | Payload exceeded `maxFrameLength`. | Set max per protocol, bound payloads, and handle exceptions deliberately. |
+| Memory grows when peer omits delimiter | Incomplete frame or many Channels holding cumulation. | Cap max frame, timeouts, and connections; close offending peers. |
+| Subsequent frames misaligned after oversize frame | Error handler didn't close Channel or decoder hadn't discarded to delimiter. | Pick explicit close/recover policy; understand `failFast`. |
+| Delimiter inside payload splits frame early | Protocol lacks escaping or reserved delimiters. | Add escaping or switch to length-field framing. |
+| RefCnt / leak warning in tests | Emitted retained-slice frame not consumed/released downstream. | Release when consuming or forward ownership properly. |
+| Sharing one decoder across Channels breaks | `ByteToMessageDecoder` holds per-Channel cumulation/discard state. | Create a new decoder in every `ChannelInitializer.initChannel`. |
+| Mutating delimiter content breaks decoder | Delimiter buffer mutated while decoder holds slice. | Use immutable delimiters with stable lifetimes. |
+| Pooled delimiter released right after constructor | Decoder holds non-retained slice of delimiter. | Keep backing buffer alive for decoder's lifetime; use unpooled immutable constants. |
+| Response missing delimiter | `StringEncoder` only encodes, does not append terminators. | Explicitly include `\n`/`\r\n` or add an outbound delimiter encoder. |
+| UTF-8 breaks on multi-byte characters | Decoded each raw socket read before framing or mismatched charsets. | Frame at byte level first, then decode with protocol charset. |
+| Decoder fails early yet Channel stays open | `failFast` only fires an exception, never auto-closes Channel. | Error handler decides whether to close or recover. |
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-1. **Fragmentation:** gửi `HELLO\n` thành ba mảnh `HE`, `LL`, `O\n` vào `EmbeddedChannel`. Xác nhận chỉ một frame `HELLO` được phát.
-2. **Coalescing:** gửi `A\nB\nC\n` trong một lần `writeInbound`. Đọc đủ ba frame và không có frame dư.
-3. **stripDelimiter:** chạy test với `stripDelimiter=true` và `false`, so sánh output bytes.
-4. **Giới hạn chính xác:** đặt `maxFrameLength=8`. Kiểm tra 8 byte payload được chấp nhận, 9 byte bị từ chối; thử delimiter nhiều byte để xác nhận giới hạn không tính delimiter.
-5. **failFast:** lặp test với `true`/`false`, ghi lại thời điểm exception và kiểm tra decoder discard đúng frame quá dài.
-6. **Recovery:** sau oversized frame, gửi một frame hợp lệ. Thử hai error policy: tiếp tục Channel và đóng Channel.
-7. **Nhiều delimiter:** cấu hình LF và CRLF, thử `ABC\nDEF\r\n`, `ABC\r\nDEF\n` và delimiter lặp liên tiếp.
-8. **Strict CRLF:** chỉ cấu hình CRLF, gửi LF đơn và kiểm tra parser không âm thầm coi nó là kết thúc hợp lệ. Thêm validator cho CR/LF nằm trong payload nếu protocol cấm.
-9. **Delimiter injection:** gửi payload có newline nằm trong field. Thiết kế escaping hoặc chuyển sang length-prefix để không tạo frame ngoài ý muốn.
-10. **Memory ownership:** nhận frame ByteBuf trực tiếp từ decoder, consume/release đúng. Thử cố tình quên release trong test rồi bật leak detector để quan sát.
-11. **Timeout:** mở Channel nhưng không gửi delimiter; sau deadline đóng Channel và đo số buffer/cumulation còn được giữ.
-12. **TLS:** đặt `SslHandler` trước frame decoder và xác nhận delimiter được tìm trên plaintext đã giải mã, không phải TLS ciphertext.
+1. **Fragmentation:** send `HELLO\n` in three chunks `HE`, `LL`, `O\n` into `EmbeddedChannel`. Verify only one `HELLO` frame is emitted.
+2. **Coalescing:** send `A\nB\nC\n` in a single `writeInbound`. Read all three frames with no extras.
+3. **stripDelimiter:** run tests with `stripDelimiter=true` and `false`, comparing output bytes.
+4. **Exact limit:** set `maxFrameLength=8`. Verify an 8-byte payload is accepted and 9 bytes are rejected; test a multi-byte delimiter to confirm the limit excludes the delimiter.
+5. **failFast:** repeat tests with `true`/`false`, recording when the exception fires and verifying the decoder discards the overlong frame properly.
+6. **Recovery:** after an oversized frame, send a valid frame. Try both error policies: keeping the Channel open vs. closing the Channel.
+7. **Multiple delimiters:** configure LF and CRLF, test `ABC\nDEF\r\n`, `ABC\r\nDEF\n`, and repeated consecutive delimiters.
+8. **Strict CRLF:** configure only CRLF, send a bare LF, and verify the parser does not silently treat it as a valid terminator. Add a validator rejecting embedded CR/LF in payloads if the protocol forbids them.
+9. **Delimiter injection:** send a payload containing a newline inside a field. Design escaping or switch to length-prefix framing so unintended frames cannot be injected.
+10. **Memory ownership:** receive ByteBuf frames directly from the decoder, consume and release properly. Intentionally omit release in a test with the leak detector enabled to observe the report.
+11. **Timeout:** open a Channel without sending a delimiter; close the Channel after a deadline and inspect remaining cumulated buffers.
+12. **TLS:** place `SslHandler` before the frame decoder and verify delimiters are scanned on decrypted plaintext rather than TLS ciphertext.
 
-## 20. Câu hỏi tự đánh giá
+## 20. Self-Assessment Questions
 
-1. **Vì sao TCP cần frame decoder?** TCP là byte stream, không bảo đảm một lần đọc tương ứng một message.
-2. **`DelimiterBasedFrameDecoder` có xử lý delimiter bị chia qua hai lần read không?** Có; `ByteToMessageDecoder` tích lũy dữ liệu và decoder đợi đủ delimiter.
-3. **`maxFrameLength` tính cả delimiter không?** Không; giới hạn áp dụng cho phần payload trước delimiter.
-4. **`stripDelimiter=true` làm gì?** Bỏ delimiter khỏi frame output.
-5. **`failFast=true` có tự đóng Channel không?** Không; nó báo `TooLongFrameException` sớm, application quyết định close/recover.
-6. **`failFast=false` có giữ toàn bộ frame quá dài trong memory tới delimiter không?** Decoder discard phần dữ liệu vượt giới hạn khi tiếp tục nhận, rồi báo lỗi khi delimiter tới.
-7. **Khi có nhiều delimiter, decoder chọn thế nào?** Chọn delimiter tạo frame ngắn nhất.
-8. **`Delimiters.lineDelimiter()` chấp nhận gì?** CRLF và LF; chỉ dùng khi protocol chấp nhận cả hai.
-9. **Vì sao parser differential nguy hiểm?** Proxy và backend có thể chia cùng byte stream thành frame khác nhau.
-10. **`DelimiterBasedFrameDecoder` có được đánh dấu `@Sharable` không?** Không; nó kế thừa ByteToMessageDecoder có state/cumulation theo Channel.
-11. **Có thể release delimiter ByteBuf ngay sau khi tạo decoder không?** Không; decoder giữ slice không retain backing memory độc lập.
-12. **`StringEncoder` có tự thêm newline không?** Không; phải ghi delimiter trong message hoặc dùng encoder riêng.
-13. **Khi nào dùng LengthFieldBasedFrameDecoder?** Khi payload nhị phân/tùy ý hoặc protocol có length prefix, delimiter không an toàn.
-14. **UDP có cần delimiter để xác định packet boundary không?** Không; datagram đã có ranh giới gói, nhưng payload vẫn cần parser theo protocol.
-15. **Frame quá dài nhưng error handler không đóng Channel thì sao?** Decoder discard tới delimiter và có thể tiếp tục với frame sau; policy phải được thiết kế rõ.
+1. **Why does TCP need a frame decoder?** TCP is a byte stream and does not guarantee one read corresponds to one message.
+2. **Does `DelimiterBasedFrameDecoder` handle a delimiter split across two reads?** Yes; `ByteToMessageDecoder` cumulates data and the decoder waits for the complete delimiter.
+3. **Does `maxFrameLength` include the delimiter?** No; the limit applies to the payload portion preceding the delimiter.
+4. **What does `stripDelimiter=true` do?** Strips the delimiter from the output frame.
+5. **Does `failFast=true` automatically close the Channel?** No; it raises `TooLongFrameException` early, and the application decides whether to close or recover.
+6. **Does `failFast=false` retain the entire oversized frame in memory until the delimiter?** The decoder discards bytes beyond the limit as they arrive, then raises the error once the delimiter arrives.
+7. **With multiple delimiters, how does the decoder choose?** It selects the delimiter yielding the shortest frame.
+8. **What does `Delimiters.lineDelimiter()` accept?** CRLF and LF; use only when the protocol accepts both.
+9. **Why are parser differentials dangerous?** Proxies and backends may split the exact same byte stream into different frames.
+10. **Can `DelimiterBasedFrameDecoder` be marked `@Sharable`?** No; it extends ByteToMessageDecoder, which holds per-Channel state/cumulation.
+11. **Can you release the delimiter ByteBuf immediately after constructing the decoder?** No; the decoder keeps an unretained slice of the backing memory.
+12. **Does `StringEncoder` automatically append newlines?** No; include the delimiter in the message or add a dedicated encoder.
+13. **When should you use LengthFieldBasedFrameDecoder?** When payloads are binary/arbitrary or the protocol has a length prefix where delimiters are unsafe.
+14. **Does UDP need delimiters to determine packet boundaries?** No; datagrams already carry packet boundaries, though payloads still need protocol parsing.
+15. **What happens if a frame is too long but the error handler does not close the Channel?** The decoder discards up to the delimiter and can continue with subsequent frames; the policy must be explicitly designed.
 
-**Tiêu chí hoàn thành:** Bạn cấu hình được delimiter đúng với protocol, hiểu giới hạn frame và failFast, xử lý đúng fragmentation/coalescing, biết chọn một hay nhiều delimiter mà không tạo parser differential, đặt codec đúng pipeline và kiểm thử được oversized frame, discard/recovery cùng ownership của output ByteBuf.
+**Completion Criteria:** You can configure delimiters matching the protocol, understand frame limits and failFast, handle fragmentation/coalescing properly, choose single or multiple delimiters without introducing parser differentials, place codecs correctly in the pipeline, and test oversized frames, discard/recovery, and output ByteBuf ownership.
 
-## 21. Tài liệu tham khảo chính thức
+## 21. Official References
 
-- [Netty 4.2 — `DelimiterBasedFrameDecoder`](https://netty.io/4.2/api/io/netty/handler/codec/DelimiterBasedFrameDecoder.html): constructors, nhiều delimiter, `maxFrameLength`, `stripDelimiter` và `failFast`.
-- [Netty 4.2 — mã nguồn `DelimiterBasedFrameDecoder`](https://netty.io/4.2/xref/io/netty/handler/codec/DelimiterBasedFrameDecoder.html): cách decoder giữ delimiter view, discard oversized frame và phát retained frame.
-- [Netty 4.2 — `Delimiters`](https://netty.io/4.2/api/io/netty/handler/codec/Delimiters.html): delimiter CRLF/LF và NUL có sẵn.
-- [Netty 4.2 — `LineBasedFrameDecoder`](https://netty.io/4.2/api/io/netty/handler/codec/LineBasedFrameDecoder.html): line ending, max length và lưu ý LF lenient.
-- [Netty 4.2 — `ByteToMessageDecoder`](https://netty.io/4.2/api/io/netty/handler/codec/ByteToMessageDecoder.html): cumulation, decode loop, lifecycle và yêu cầu không chia sẻ decoder.
-- [Netty 4.2 — `TooLongFrameException`](https://netty.io/4.2/api/io/netty/handler/codec/TooLongFrameException.html): lỗi khi frame vượt giới hạn.
-- [Netty 4.2 — `StringDecoder`](https://netty.io/4.2/api/io/netty/handler/codec/string/StringDecoder.html) và [`StringEncoder`](https://netty.io/4.2/api/io/netty/handler/codec/string/StringEncoder.html): chuyển đổi giữa ByteBuf và String.
-- [Netty 4.2 — `EmbeddedChannel`](https://netty.io/4.2/api/io/netty/channel/embedded/EmbeddedChannel.html): kiểm thử decoder/pipeline trong bộ nhớ.
-- [Netty 4.2 — `ByteBuf`](https://netty.io/4.2/api/io/netty/buffer/ByteBuf.html) và [`ReferenceCounted`](https://netty.io/4.2/api/io/netty/util/ReferenceCounted.html): lifetime của frame và delimiter buffer.
+- [Netty 4.2 — `DelimiterBasedFrameDecoder`](https://netty.io/4.2/api/io/netty/handler/codec/DelimiterBasedFrameDecoder.html): constructors, multiple delimiters, `maxFrameLength`, `stripDelimiter`, and `failFast`.
+- [Netty 4.2 — `DelimiterBasedFrameDecoder` source](https://netty.io/4.2/xref/io/netty/handler/codec/DelimiterBasedFrameDecoder.html): how the decoder holds delimiter views, discards oversized frames, and emits retained frames.
+- [Netty 4.2 — `Delimiters`](https://netty.io/4.2/api/io/netty/handler/codec/Delimiters.html): built-in CRLF/LF and NUL delimiters.
+- [Netty 4.2 — `LineBasedFrameDecoder`](https://netty.io/4.2/api/io/netty/handler/codec/LineBasedFrameDecoder.html): line endings, max length, and lenient LF notes.
+- [Netty 4.2 — `ByteToMessageDecoder`](https://netty.io/4.2/api/io/netty/handler/codec/ByteToMessageDecoder.html): cumulation, decode loop, lifecycle, and non-sharability requirements.
+- [Netty 4.2 — `TooLongFrameException`](https://netty.io/4.2/api/io/netty/handler/codec/TooLongFrameException.html): exception when frames exceed limits.
+- [Netty 4.2 — `StringDecoder`](https://netty.io/4.2/api/io/netty/handler/codec/string/StringDecoder.html) and [`StringEncoder`](https://netty.io/4.2/api/io/netty/handler/codec/string/StringEncoder.html): converting between ByteBuf and String.
+- [Netty 4.2 — `EmbeddedChannel`](https://netty.io/4.2/api/io/netty/channel/embedded/EmbeddedChannel.html): testing decoders/pipelines in memory.
+- [Netty 4.2 — `ByteBuf`](https://netty.io/4.2/api/io/netty/buffer/ByteBuf.html) and [`ReferenceCounted`](https://netty.io/4.2/api/io/netty/util/ReferenceCounted.html): lifetime of frames and delimiter buffers.
 
-> **Ghi nhớ:** `DelimiterBasedFrameDecoder` tách TCP byte stream thành frame theo delimiter; `maxFrameLength` bảo vệ giới hạn payload, `stripDelimiter` quyết định có giữ dấu kết thúc và `failFast` quyết định lúc báo lỗi frame quá dài. Chọn delimiter nhất quán với protocol, kiểm tra parser differential, giữ delimiter buffer sống và bất biến, đồng thời tạo một decoder riêng cho mỗi Channel.
+> **Takeaway:** `DelimiterBasedFrameDecoder` splits a TCP byte stream into frames by delimiter; `maxFrameLength` bounds payload size, `stripDelimiter` controls whether to keep the terminator, and `failFast` controls when oversized frame errors fire. Choose delimiters consistent with the protocol, watch for parser differentials, keep delimiter buffers alive and immutable, and create a dedicated decoder instance per Channel.

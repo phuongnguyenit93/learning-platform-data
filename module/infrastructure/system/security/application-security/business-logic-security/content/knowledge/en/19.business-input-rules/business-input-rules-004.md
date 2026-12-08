@@ -1,23 +1,23 @@
-# Cross field constraints: ràng buộc giữa các trường dữ liệu nghiệp vụ
+# Cross Field Constraints: Constraints Across Business Data Fields
 
-Trong chương **Business Input Rules**, cross field constraints là những điều kiện chỉ có thể đánh giá khi xem nhiều trường cùng nhau. Từng giá trị có thể đúng kiểu, đúng định dạng và nằm trong khoảng cho phép, nhưng tổ hợp của chúng vẫn mâu thuẫn hoặc tạo ra một kết quả nghiệp vụ không hợp lệ.
+In the **Business Input Rules** chapter, cross field constraints are conditions that can only be evaluated by examining multiple fields together. Each value may have the right type, valid format, and lie within its individual allowed range, yet their combination still contradicts itself or produces an invalid business outcome.
 
-Trong module bảo vệ logic nghiệp vụ, các ràng buộc này giúp ngăn sửa tổng tiền, dùng sai nhánh xử lý, giữ phê duyệt cho nội dung đã đổi hoặc khai thác cập nhật từng phần. Chúng phải kết hợp với nguồn dữ liệu có thẩm quyền, quyền theo đối tượng, state machine, transaction và idempotency.
+In the business logic security module, these constraints help prevent total tampering, invalid processing branch selection, preserving approvals across modified content, or exploiting partial updates. They must be combined with authoritative data sources, object-level authorization, state machines, transactions, and idempotency.
 
-Bài học dùng ví dụ đơn hàng có giao tận nơi hoặc nhận tại cửa hàng. Các quy tắc tính tiền trong ví dụ được giản lược để làm rõ quan hệ giữa các trường; hệ thống thực tế cần mô hình hóa đầy đủ các khoản và chính sách của mình.
+This lesson uses an order with delivery or in-store pickup as an example. Pricing calculations in the example are simplified to clarify relationships between fields; production systems must fully model all charges and policies of their own.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện các tổ hợp sai dù từng trường riêng lẻ đều hợp lệ.
-- Mô hình hóa điều kiện bắt buộc, loại trừ, so sánh và tổng hợp giữa các trường.
-- Phân biệt ý định client với dữ liệu tham chiếu và giá trị máy chủ phải tính.
-- Kiểm tra trạng thái ứng viên sau PATCH thay vì chỉ kiểm tra body.
-- Giữ các ràng buộc đúng khi dữ liệu hoặc tài nguyên thay đổi đồng thời.
-- Thiết kế ca kiểm thử tập trung vào những tổ hợp có thể bị lạm dụng.
+- Recognize invalid combinations even when every individual field is valid.
+- Model conditional required, mutual exclusion, comparison, and aggregation constraints across fields.
+- Distinguish client intent from reference data and server-computed values.
+- Validate the candidate state after a PATCH rather than validating only the request body.
+- Maintain constraints when data or resources change concurrently.
+- Design test cases targeting combinations susceptible to abuse.
 
-## 1. Validation từng trường chưa chứng minh được nghiệp vụ đúng
+## 1. Per-Field Validation Does Not Prove Business Validity
 
-Giả sử các trường có quy tắc riêng:
+Suppose fields have individual rules:
 
 ```text
 quantity > 0
@@ -27,7 +27,7 @@ shippingFee >= 0
 total >= 0
 ```
 
-Payload sau vẫn có thể vượt các kiểm tra đó:
+The following payload can still pass those checks:
 
 ```json
 {
@@ -39,9 +39,9 @@ Payload sau vẫn có thể vượt các kiểm tra đó:
 }
 ```
 
-Mỗi số đều đạt điều kiện riêng, nhưng tổng tiền không khớp với các thành phần. Nếu máy chủ tin `total`, người gọi có thể đề xuất mua mười sản phẩm nhưng chỉ trả một đơn vị tiền.
+Each number satisfies its individual rule, yet the total does not match its components. If the server trusts `total`, the caller can propose buying ten items while paying only one currency unit.
 
-Một ví dụ không liên quan số tiền:
+A non-monetary example:
 
 ```json
 {
@@ -51,60 +51,60 @@ Một ví dụ không liên quan số tiền:
 }
 ```
 
-Theo chính sách ví dụ, nhận tại cửa hàng phải có điểm nhận và không có địa chỉ giao hàng. Nếu hai phần hệ thống chọn nhánh theo hai trường khác nhau, ứng dụng có thể tính phí theo pickup nhưng thực hiện giao tận nơi.
+Under the example policy, in-store pickup must have a pickup point and must not have a shipping address. If two parts of the system branch on different fields, the application might charge pickup fees while performing home delivery.
 
-Câu hỏi cần trả lời là:
+The question to answer is:
 
-> Các trường này có cùng mô tả một ý định nghiệp vụ hợp lệ, và kết quả được tính từ chúng có còn khớp dữ liệu có thẩm quyền không?
+> Do these fields together describe a valid business intent, and do the values derived from them still match authoritative data?
 
-## 2. Các dạng ràng buộc thường gặp
+## 2. Common Forms of Constraints
 
-| Dạng ràng buộc | Ví dụ | Lỗi có thể phát sinh |
+| Constraint type | Example | Potential bug |
 | --- | --- | --- |
-| Thứ tự hoặc so sánh | `startsAt < endsAt`, `min <= max` | Khoảng thời gian hoặc khoảng giá đảo ngược |
-| Bắt buộc có điều kiện | Giao tận nơi phải có địa chỉ | Đi vào nhánh xử lý thiếu dữ liệu |
-| Loại trừ | Chỉ dùng một cách biểu diễn giảm giá theo hợp đồng | Áp dụng cả giảm cố định lẫn giảm phần trăm ngoài ý muốn |
-| Chính xác một lựa chọn | Có địa chỉ giao hoặc điểm nhận theo mode | Hai thành phần hiểu khác nhau về cách xử lý |
-| Quan hệ số học | Tổng tiền bằng tổng các khoản đã xác định | Sửa tổng hoặc tạo số âm bằng giảm giá |
-| Đồng nhất đơn vị | Số tiền và giới hạn phải cùng loại tiền | So sánh hai con số không cùng ý nghĩa |
-| Nhất quán tham chiếu | Địa chỉ và đơn hàng cùng phạm vi được phép | Gắn tài nguyên của người khác hoặc tenant khác |
-| Nhất quán với trạng thái | Nội dung đã duyệt không bị thay mà giữ bằng chứng cũ | Bỏ qua bước phê duyệt lại |
+| Order or comparison | `startsAt < endsAt`, `min <= max` | Inverted time window or price interval |
+| Conditionally required | Delivery requires an address | Entering a processing branch missing data |
+| Mutual exclusion | Only one discount representation per contract | Unintentionally applying both fixed and percentage discounts |
+| Exactly one choice | Either shipping address or pickup point per mode | Two components disagree on how to process |
+| Arithmetic relationship | Total equals the sum of defined components | Altering totals or creating negative numbers via discounts |
+| Unit consistency | Amounts and limits must share the same currency | Comparing two numbers with incompatible meanings |
+| Reference consistency | Address and order belong to the same permitted scope | Attaching someone else's or another tenant's resource |
+| State consistency | Approved content cannot change while keeping old evidence | Bypassing re-approval |
 
-Không phải mọi ràng buộc đều chỉ so sánh các trường trong cùng JSON. Một số cần đối tượng đã lưu, dữ liệu giá, membership hoặc quyết định đã được máy chủ xác minh.
+Not every constraint simply compares fields within the same JSON object. Some require stored objects, pricing data, memberships, or server-verified decisions.
 
-Cũng cần phân biệt quyền với tính hợp lệ. Một đơn giá có thể làm công thức tổng tiền đúng nhưng khách hàng vẫn không có quyền tự đặt đơn giá. Validation không thay thế field authorization.
+Authorization must also be distinguished from validity. A unit price might satisfy the total formula, yet the customer still has no authority to set unit prices. Validation does not replace field authorization.
 
-## 3. Phân loại nguồn dữ liệu trước khi viết công thức
+## 3. Classify Data Sources Before Writing Formulas
 
-Với đơn hàng, có thể phân loại:
+For an order, data can be classified as:
 
-| Nhóm | Ví dụ | Cách xử lý |
+| Group | Examples | How to handle |
 | --- | --- | --- |
-| Ý định client được đề xuất | Sản phẩm, số lượng, phương thức nhận, mã khuyến mãi | Kiểm tra schema, quyền và điều kiện nghiệp vụ |
-| Dữ liệu tham chiếu có thẩm quyền | Giá sản phẩm, phạm vi địa chỉ, chính sách mã giảm giá | Tải và xác minh ở máy chủ |
-| Giá trị dẫn xuất | Tổng hàng, mức giảm thực tế, phí và tổng thanh toán | Máy chủ tính theo quy tắc đã chọn |
-| Điều kiện phiên bản | `expectedVersion`, revision của báo giá | So sánh với dữ liệu lưu trữ, không dùng làm bằng chứng tự khai |
-| Bằng chứng quy trình | Kết quả thanh toán hoặc phê duyệt | Lấy từ luồng được xác thực, không nhận bằng cờ trong body |
+| Client-proposed intent | Products, quantities, fulfillment mode, promo code | Validate schema, permissions, and business conditions |
+| Authoritative reference data | Product prices, address scope, promo code policy | Load and verify on the server |
+| Derived values | Merchandise subtotal, actual discount, fees, payable total | Computed by server under chosen rules |
+| Version preconditions | `expectedVersion`, quote revision | Compare against stored data; never treat as self-declared proof |
+| Workflow evidence | Payment or approval results | Obtained from verified flows; never accepted via body flags |
 
-Client có thể đề xuất `couponCode`, nhưng không tự quyết định `discountPercent = 90`. Client có thể gửi một tổng tiền để thể hiện giá đã nhìn thấy nếu hợp đồng hỗ trợ, nhưng giá trị đó chỉ dùng để phát hiện khác biệt, không thay thế tổng được máy chủ xác lập.
+The client may propose `couponCode`, but never decide `discountPercent = 90`. The client may send a total representing the displayed price if the contract supports it, yet that value serves only to detect discrepancies, never to replace the server-determined total.
 
-Kiểm tra `total = quantity × unitPrice` chỉ trên các số client gửi vẫn có thể chấp nhận một đơn giá bị sửa. Công thức đúng trên dữ liệu không có thẩm quyền chưa đủ bảo vệ nghiệp vụ.
+Checking `total = quantity × unitPrice` solely on client-sent numbers can still accept a tampered unit price. A correct formula over unauthoritative data is not enough to protect the business.
 
-## 4. Hợp đồng ví dụ cho đơn hàng
+## 4. Example Contract for an Order
 
-Giả sử hệ thống chọn các quy tắc sau:
+Suppose the system defines these rules:
 
-- Đơn có ít nhất một dòng hàng; cùng một sản phẩm không được lặp ID trong lệnh của ví dụ.
-- Số lượng là số nguyên dương trong giới hạn sản phẩm và chính sách.
-- `DELIVERY` bắt buộc có `shippingAddressId`, không có `pickupPointId`.
-- `PICKUP` bắt buộc có `pickupPointId`, không có `shippingAddressId`.
-- Đơn giá, giảm giá thực tế và phí do máy chủ xác lập.
-- Đơn chỉ dùng một loại tiền; các khoản trong công thức phải cùng đơn vị.
-- Trong công thức giản lược, giảm giá áp lên tổng hàng và không vượt tổng hàng; phí giao hàng không âm.
-- Với pickup, khoản phí giao hàng của mô hình này bằng 0. Nếu sản phẩm có phí xử lý riêng, cần biểu diễn khoản đó riêng theo chính sách.
-- Chỉ sửa nội dung theo các trạng thái và quyền được cho phép; khi chốt đơn cần một báo giá còn hiệu lực cho đúng nội dung.
+- An order has at least one item line; the same product ID may not repeat in this example's command.
+- Quantity is a positive integer within product and policy limits.
+- `DELIVERY` requires `shippingAddressId` and forbids `pickupPointId`.
+- `PICKUP` requires `pickupPointId` and forbids `shippingAddressId`.
+- Unit prices, actual discounts, and fees are determined by the server.
+- An order uses only one currency; terms in formulas must share the same unit.
+- In the simplified formula, discount applies to merchandise subtotal and cannot exceed subtotal; shipping fee is non-negative.
+- For pickup, the delivery fee in this model is 0. If a product has a separate handling fee, model that fee explicitly per policy.
+- Content may only be edited under permitted states and authorizations; placing an order requires a valid quote matching the exact content.
 
-Ví dụ ý định hợp lệ:
+Example valid intent:
 
 ```json
 {
@@ -120,77 +120,77 @@ Ví dụ ý định hợp lệ:
 }
 ```
 
-Máy chủ phải xác minh địa chỉ, sản phẩm và mã, sau đó tạo dữ liệu giá. Không nhận `tenantId`, trạng thái thanh toán, người đã duyệt hoặc các trường giá nội bộ để client điều khiển luồng.
+The server must verify the address, products, and code, then construct pricing data. Do not accept `tenantId`, payment status, approver, or internal pricing fields to let the client steer the flow.
 
-Các quy tắc lặp sản phẩm, phí hoặc giảm giá có thể khác ở hệ thống khác. Điều quan trọng là chọn một ngữ nghĩa rõ và dùng cùng ngữ nghĩa ở kiểm tra, tính giá, lưu trữ và thực hiện.
+Rules on duplicate products, fees, or discounts may differ in other systems. What matters is choosing clear semantics and applying the same semantics across validation, pricing, storage, and execution.
 
-## 5. Bảng quyết định cho các nhánh có điều kiện
+## 5. Decision Tables for Conditional Branches
 
-Với phương thức nhận hàng, viết bảng trước khi viết các câu `if`:
+For fulfillment mode, write a table before writing `if` statements:
 
-| Mode | Địa chỉ giao | Điểm nhận | Kết quả theo ví dụ |
+| Mode | Shipping address | Pickup point | Outcome in example |
 | --- | --- | --- | --- |
-| `DELIVERY` | Có giá trị hợp lệ | Không có | Được xét tiếp |
-| `DELIVERY` | Không có | Không có | Thiếu địa chỉ bắt buộc |
-| `DELIVERY` | Có hoặc không | Có | Tổ hợp mâu thuẫn |
-| `PICKUP` | Không có | Có giá trị hợp lệ | Được xét tiếp |
-| `PICKUP` | Không có | Không có | Thiếu điểm nhận bắt buộc |
-| `PICKUP` | Có | Có hoặc không | Tổ hợp mâu thuẫn |
-| Không hỗ trợ | Bất kỳ | Bất kỳ | Không có nhánh nghiệp vụ hợp lệ |
+| `DELIVERY` | Valid value present | Absent | Proceed to further checks |
+| `DELIVERY` | Absent | Absent | Missing required address |
+| `DELIVERY` | Present or absent | Present | Contradictory combination |
+| `PICKUP` | Absent | Valid value present | Proceed to further checks |
+| `PICKUP` | Absent | Absent | Missing required pickup point |
+| `PICKUP` | Present | Present or absent | Contradictory combination |
+| Unsupported | Any | Any | No valid business branch |
 
-Ở lệnh tạo của ví dụ, trường không gửi có thể được biểu diễn nội bộ là null. Chuỗi rỗng hoặc chỉ có khoảng trắng không được coi là một ID hợp lệ. Với PATCH, sự vắng mặt còn có ý nghĩa khác và phải xử lý riêng.
+In the example's create command, an omitted field may be represented internally as null. Empty or whitespace-only strings must not count as valid IDs. For PATCH, omission carries different meaning and must be handled separately.
 
-Không chọn nhánh bằng quy tắc “có địa chỉ thì giao, nếu không thì pickup” trong khi một thành phần khác chỉ đọc `fulfillmentMode`. Hai thành phần phải dùng cùng một biểu diễn ý định đã được xác thực.
+Do not branch by "if an address exists then deliver, otherwise pickup" while another component reads only `fulfillmentMode`. Both components must rely on the same validated intent representation.
 
-Sau kiểm tra hình dạng, vẫn phải kiểm tra tham chiếu:
+After shape checks, references must still be validated:
 
-- Địa chỉ thuộc người hoặc phạm vi được phép dùng cho đơn.
-- Điểm nhận thuộc tenant, còn hoạt động và phù hợp với các mặt hàng.
-- Địa chỉ đáp ứng vùng phục vụ theo chính sách.
-- Những thay đổi làm đổi giá hoặc điều kiện phải tạo kết quả tính giá tương ứng.
+- The address belongs to the user or scope permitted for the order.
+- The pickup point belongs to the tenant, is active, and supports the items.
+- The address falls within the service area per policy.
+- Changes affecting prices or conditions must trigger corresponding recalculation.
 
-Một bộ ba mode–địa chỉ–điểm nhận đúng hình dạng chưa chứng minh caller có quyền sử dụng các ID đó.
+A well-formed mode–address–pickup triple does not prove the caller is authorized to use those IDs.
 
-## 6. Ràng buộc số học phải dựa trên một mô hình tiền rõ ràng
+## 6. Arithmetic Constraints Must Rest on an Explicit Money Model
 
-Giả sử máy chủ có các dòng giá VND đã được xác minh:
+Suppose the server has verified VND pricing lines:
 
 ```text
-Sản phẩm A: 2 × 120.000 = 240.000
-Sản phẩm B: 1 ×  80.000 =  80.000
+Product A: 2 × 120,000 = 240,000
+Product B: 1 ×  80,000 =  80,000
 
-subtotal = 320.000
-discount =  30.000
-shipping =  25.000
-total    = 315.000 VND
+subtotal = 320,000
+discount =  30,000
+shipping =  25,000
+total    = 315,000 VND
 ```
 
-Trong mô hình không có khoản khác của ví dụ:
+In this example model without other charges:
 
 ```text
-subtotal = tổng(quantity × unitPrice) của các dòng
+subtotal = sum(quantity × unitPrice) across lines
 0 <= discount <= subtotal
 shipping >= 0
 total = subtotal - discount + shipping
 ```
 
-Nếu có thuế, phí xử lý, làm tròn hoặc khoản điều chỉnh, chúng phải là thành phần có định nghĩa và nguồn tính rõ ràng. Không dùng công thức giản lược rồi thêm một trường tổng tiền tùy ý để bù phần chưa mô hình hóa.
+If taxes, handling fees, rounding, or adjustments exist, they must be explicitly defined components with clear calculation sources. Never use a simplified formula and add an arbitrary total field to absorb unmodeled items.
 
-Các điều cần quy định:
+Items to specify:
 
-- Số tiền được biểu diễn bằng đơn vị nào và loại tiền nào.
-- Số chữ số thập phân được phép theo loại tiền và hợp đồng.
-- Làm tròn ở dòng hàng, khoản giảm hay toàn đơn.
-- Thứ tự áp dụng nhiều quy tắc giảm giá nếu được phép kết hợp.
-- Khoảng giá trị tối đa và cách xử lý tràn số.
+- Which unit and currency represent monetary amounts.
+- How many decimal places are permitted per currency and contract.
+- Whether rounding occurs at the line, discount, or order level.
+- Application order when multiple discount rules may be combined.
+- Maximum value range and overflow handling.
 
-Không mặc định mọi loại tiền đều có hai chữ số thập phân. Nếu dùng số nguyên theo đơn vị nhỏ nhất, phải kiểm tra phép nhân và phép cộng không tràn. Nếu dùng `BigDecimal`, dựng giá trị từ biểu diễn thập phân chính xác và dùng quy tắc scale, rounding thống nhất; không lấy sai số của một số thực nhị phân làm căn cứ thanh toán.
+Do not assume every currency has two decimal places. If using integers in minor units, verify that multiplication and addition cannot overflow. If using `BigDecimal`, construct values from exact decimal representations and apply consistent scale and rounding rules; never use binary floating-point error as a payment basis.
 
-Độ dài số hoặc số mũ cực lớn cũng cần được giới hạn ở đầu vào. Chọn một kiểu số chính xác không thay thế giới hạn tài nguyên của bộ phân tích và validation.
+Number length or extreme exponents must also be bounded on input. Choosing an exact numeric type does not replace parser and validation resource limits.
 
-## 7. Minh họa Java: kiểm tra nhánh và tính tổng có kiểm soát
+## 7. Java Illustration: Branch Validation and Controlled Calculation
 
-Ví dụ dùng record của Java 16 trở lên. `TrustedPricing` được tạo từ dữ liệu giá và chính sách máy chủ đã xác minh, với số lượng gắn với đúng ý định đặt hàng; nó không phải DTO nhận trực tiếp đơn giá hoặc mức giảm từ client.
+The example uses Java 16+ records. `TrustedPricing` is constructed from verified server pricing and policies, with quantities bound to the exact order intent; it is not a DTO receiving unit prices or discounts directly from the client.
 
 ```java
 import java.util.List;
@@ -301,15 +301,15 @@ final class CrossFieldRules {
 }
 ```
 
-Hai hàm thực hiện hai trách nhiệm khác nhau: kiểm tra tổ hợp phương thức nhận hàng và tính một mô hình tổng tiền xác định. Service phải gọi các bước thích hợp, không chỉ chọn một hàm rồi coi đơn đã hợp lệ toàn bộ.
+The two methods perform two separate responsibilities: validating the fulfillment combination and calculating a deterministic total model. The service must invoke all appropriate steps rather than calling one function and treating the whole order as valid.
 
-Ví dụ chưa kiểm tra giới hạn số lượng theo sản phẩm, ID trùng, quyền trên địa chỉ, nguồn giá, hiệu lực mã giảm giá hoặc giá trị tối đa của toàn đơn theo policy. Những điều kiện đó vẫn cần trước khi commit.
+The example does not yet check per-product quantity limits, duplicate IDs, address authorization, price source, coupon validity, or maximum order value under policy. Those conditions are still needed before commit.
 
-`Math.multiplyExact` và `Math.addExact` phát hiện tràn số, không xác định một số tiền lớn có hợp lý về nghiệp vụ hay không. Cần cả miền giá trị được cho phép và cách ánh xạ lỗi phù hợp trong API.
+`Math.multiplyExact` and `Math.addExact` detect arithmetic overflow; they do not determine whether a large amount is business-reasonable. Both permitted value ranges and proper API error mapping are required.
 
-## 8. PATCH phải được kiểm tra trên trạng thái ứng viên hoàn chỉnh
+## 8. PATCH Must Be Validated on the Complete Candidate State
 
-Giả sử đơn đã lưu:
+Suppose the stored order has:
 
 ```json
 {
@@ -319,7 +319,7 @@ Giả sử đơn đã lưu:
 }
 ```
 
-Client gửi:
+The client sends:
 
 ```json
 {
@@ -327,9 +327,9 @@ Client gửi:
 }
 ```
 
-Nếu chỉ kiểm tra các trường có trong body, `PICKUP` là một giá trị enum hợp lệ. Nhưng sau khi ghép với dữ liệu cũ, đơn vẫn có địa chỉ giao và chưa có điểm nhận. Trạng thái kết quả vi phạm ràng buộc.
+If only fields in the request body are validated, `PICKUP` is a valid enum value. Yet once merged with existing data, the order still has a shipping address and lacks a pickup point. The resulting state violates the constraint.
 
-Với hợp đồng yêu cầu client thể hiện rõ việc chuyển nhánh, một payload có thể là:
+Under a contract requiring the client to make branch transitions explicit, a payload might be:
 
 ```json
 {
@@ -340,64 +340,64 @@ Với hợp đồng yêu cầu client thể hiện rõ việc chuyển nhánh, m
 }
 ```
 
-Quy trình xử lý:
+Processing flow:
 
 ```text
-tải trạng thái hiện tại có thẩm quyền
-phân biệt trường không gửi với trường được yêu cầu đặt null
-kiểm tra quyền trên từng trường và thao tác xóa
-tạo bản ứng viên từ dữ liệu cũ cộng các thay đổi được phép
-kiểm tra toàn bộ ràng buộc trên bản ứng viên
-tính lại các dữ liệu dẫn xuất bị ảnh hưởng
-chỉ lưu khi mọi điều kiện và version đều phù hợp
+load current authoritative state
+distinguish omitted fields from fields explicitly set to null
+check permissions for each field and clear operation
+construct candidate from existing data plus permitted changes
+validate all constraints on the candidate
+recalculate affected derived data
+persist only when all conditions and version match
 ```
 
-Không ghi từng trường vào entity được quản lý rồi mới kiểm tra, vì listener hoặc mã nghiệp vụ có thể quan sát trạng thái trung gian. Không để một validation lỗi nhưng một phần thay đổi đã được lưu.
+Do not write fields one by one onto a managed entity before validating, because listeners or business code could observe an intermediate state. Never leave partial changes persisted when validation fails.
 
-Một hệ thống có thể dùng lệnh riêng `changeFulfillmentMode` tự xây dựng trạng thái mới theo hợp đồng. Dù chọn cách nào, hệ quả như xóa địa chỉ cũ hoặc tính lại phí phải rõ ràng; không dựa vào hành vi ngầm khác nhau giữa mapper và service.
+A system may alternatively use a dedicated `changeFulfillmentMode` command that builds the new state per contract. Either way, effects like clearing the old address or recalculating fees must be explicit; never rely on differing implicit behaviors between mapper and service.
 
-## 9. Chia validation thành các lớp có thứ tự
+## 9. Organize Validation into Ordered Layers
 
-Một luồng có thể tổ chức như sau:
+A flow can be structured as follows:
 
 ```mermaid
 flowchart TD
-    A["Kiểu dữ liệu, schema và giới hạn kích thước"] --> B["Chuẩn hóa biểu diễn theo hợp đồng"]
-    B --> C["Xác thực actor, tenant và quyền trên đối tượng"]
-    C --> D["Tạo trạng thái ứng viên từ các trường được phép"]
-    D --> E["Kiểm tra quan hệ và tổ hợp trường"]
-    E --> F["Tải giá, chính sách và bằng chứng có thẩm quyền"]
-    F --> G["Tính dữ liệu dẫn xuất và kiểm tra invariant"]
-    G --> H["Bảo vệ dữ liệu hiện hành, cập nhật có điều kiện và commit"]
+    A["Data types, schema, and size limits"] --> B["Normalize representations per contract"]
+    B --> C["Authenticate actor, tenant, and object permissions"]
+    C --> D["Build candidate state from permitted fields"]
+    D --> E["Validate field relationships and combinations"]
+    E --> F["Load authoritative prices, policies, and evidence"]
+    F --> G["Compute derived data and validate invariants"]
+    G --> H["Protect current data, conditional update, and commit"]
 ```
 
-Sơ đồ thể hiện các trách nhiệm, không bắt buộc mọi phép đọc đều nằm ngoài transaction. Những dữ liệu có thể thay đổi phải được tải hoặc kiểm tra lại tại ranh giới nhất quán phù hợp trước commit.
+The diagram shows responsibilities rather than requiring all reads to sit outside the transaction. Mutable data must be loaded or re-verified at an appropriate consistency boundary prior to commit.
 
-Các phép kiểm tra rẻ, chỉ phụ thuộc cấu trúc lệnh có thể chạy sớm. Những kết luận như mã còn lượt dùng, đối tượng vẫn ở trạng thái nháp hoặc báo giá chưa hết hạn không nên được xem là vĩnh viễn đúng sau một lần đọc cũ.
+Cheap checks depending solely on command structure can run early. Conclusions such as a coupon still having remaining uses, an object still being in draft, or a quote not having expired must not be treated as permanently true after a stale read.
 
-Không lấy một cờ `validated=true` từ client hoặc kết quả trên giao diện để bỏ qua các lớp này. Một lệnh đến từ worker, import hoặc API hàng loạt cũng phải có dữ liệu và điều kiện đủ để xác lập trạng thái hợp lệ.
+Do not take a client flag `validated=true` or UI validation results to bypass these layers. Commands coming from workers, imports, or batch APIs must also carry sufficient data and satisfy conditions to establish a valid state.
 
-## 10. Báo giá và bằng chứng phê duyệt phải khớp nội dung
+## 10. Quotes and Approval Evidence Must Match Content
 
-Khi chốt đơn theo báo giá, máy chủ cần bảo đảm báo giá áp dụng cho đúng các dữ liệu ảnh hưởng giá:
+When placing an order from a quote, the server must ensure the quote applies to the exact data affecting pricing:
 
-- Sản phẩm và số lượng.
-- Loại tiền hoặc thị trường được phép.
-- Mã và quy tắc khuyến mãi.
-- Phương thức nhận, điểm nhận hoặc vùng giao cần cho tính phí.
-- Các phiên bản dữ liệu và thời hạn được policy quy định.
+- Products and quantities.
+- Permitted currency or market.
+- Promotion codes and rules.
+- Fulfillment mode, pickup point, or delivery zone needed for fee calculation.
+- Data versions and expiration windows specified by policy.
 
-Một `quoteId` hợp lệ nhưng thuộc đơn khác, tenant khác hoặc giỏ hàng cũ không đủ. Client không được giữ báo giá pickup rồi đổi sang giao tận nơi để hưởng phí bằng 0.
+A valid `quoteId` belonging to another order, another tenant, or an old cart is not enough. A client must not keep a pickup quote and switch to home delivery to enjoy zero shipping fees.
 
-Nếu nghiệp vụ có duyệt giá ngoại lệ, bản phê duyệt cũng phải trỏ tới đúng nội dung đã xét. Thay số lượng, mức giảm hoặc người nhận theo cách ảnh hưởng quyết định có thể yêu cầu đánh giá lại; không chỉ giữ `approved=true`.
+If the business involves exception price approval, the approval must also point to the exact reviewed content. Changing quantities, discounts, or recipients in ways affecting the decision may require re-evaluation rather than merely keeping `approved=true`.
 
-Tổng tiền khớp công thức không chứng minh đơn đã được thanh toán. `paymentStatus = PAID` là kết quả của một quy trình có bằng chứng riêng. Ràng buộc số học, field authorization và thứ tự workflow bổ sung cho nhau.
+A total matching the formula does not prove the order has been paid. `paymentStatus = PAID` is the outcome of a workflow with its own evidence. Arithmetic constraints, field authorization, and workflow ordering complement one another.
 
-Nếu nội dung thay đổi làm báo giá hoặc phê duyệt cũ không còn áp dụng, trả kết quả yêu cầu xem lại theo hợp đồng. Không âm thầm chốt một giá mới mà người dùng chưa đồng ý khi hành động đòi hỏi sự đồng ý với giá cụ thể.
+If content changes render an old quote or approval inapplicable, return a response requiring re-review per contract. Do not silently lock in a new price the user has not agreed to when the action requires consent to a specific price.
 
-## 11. Transaction bảo vệ các điều kiện phụ thuộc dữ liệu thay đổi
+## 11. Transactions Protect Conditions Depending on Mutable Data
 
-Một số ràng buộc nhìn giống so sánh trường nhưng liên quan tài nguyên dùng chung:
+Some constraints look like field comparisons yet involve shared resources:
 
 ```text
 requestedQuantity <= availableQuantity
@@ -405,53 +405,53 @@ couponUses + newUse <= couponLimit
 approvedAmount + reservedAmount <= budgetLimit
 ```
 
-Hai request có thể cùng đọc một giá trị cũ và cùng vượt qua, rồi tổng kết quả vi phạm invariant. Validator thuần trên một DTO không giải quyết được lịch thực thi này.
+Two requests can read the same stale value and both pass, causing the combined result to violate the invariant. Pure DTO validation cannot prevent this execution schedule.
 
-Luồng chốt đơn có thể là:
+An order placement flow might look like:
 
 ```text
 BEGIN TRANSACTION
-  nhận quyền xử lý idempotency key
-  tải và bảo vệ đơn trong tenant và phạm vi được phép
-  kiểm tra expectedVersion và trạng thái cho phép
-  tạo và kiểm tra bản ứng viên
-  kiểm tra giá, quote và các bằng chứng còn áp dụng
-  bảo vệ phần tồn kho hoặc quota dùng chung theo giao thức đã chọn
-  nhận phần tài nguyên nếu còn đủ bằng cập nhật có điều kiện
-  tính và lưu các giá trị dẫn xuất cùng nội dung chốt
-  cập nhật trạng thái, version, audit và outbox bắt buộc
-  lưu kết quả operation
+  claim processing right for idempotency key
+  load and protect order within tenant and permitted scope
+  check expectedVersion and permitted state
+  build and validate candidate
+  verify prices, quote, and applicable evidence
+  protect shared inventory or coupon quota per chosen protocol
+  claim resource portion if sufficient via conditional update
+  compute and persist derived values with finalized content
+  update state, version, mandatory audit, and outbox
+  save operation result
 COMMIT
 ```
 
-Khóa chỉ một đơn hàng không tự bảo vệ lượt dùng mã hoặc kho dùng chung. Cần cơ chế nhất quán ở chính dữ liệu cạnh tranh, và mọi đường ghi liên quan phải tuân thủ nó.
+Locking only the order does not automatically protect coupon usage counts or shared inventory. A consistency mechanism is needed on the contended data itself, and all related write paths must follow it.
 
-Transaction cục bộ cũng không bao trùm một tác dụng đã gửi sang hệ thống ngoài. Ghi ý định bền vững, dùng operation ổn định và xử lý kết quả chưa rõ theo giao thức; không gọi bên ngoài trước khi biết tổ hợp nội dung có thể được chấp nhận.
+A local transaction also cannot cover an effect already sent to an external system. Persist intent durably, use stable operations, and handle unknown outcomes per protocol; never call external systems before knowing the content combination can be accepted.
 
-## 12. Chuẩn hóa đơn vị, thời gian và biểu diễn một cách nhất quán
+## 12. Normalize Units, Time, and Representations Consistently
 
-Ràng buộc giữa trường dễ sai khi các lớp hiểu dữ liệu khác nhau:
+Cross-field constraints break easily when layers interpret data differently:
 
-| Dữ liệu | Điều cần quy định |
+| Data | What must be specified |
 | --- | --- |
-| Tiền | Loại tiền, đơn vị, scale và rounding |
-| Số lượng | Số nguyên hay phân số, đơn vị sản phẩm và giới hạn |
-| Thời gian | Instant hay ngày địa phương, múi giờ và ranh giới so sánh |
-| Khoảng giá trị | Đầu mút bao gồm hay loại trừ |
-| ID hoặc mã | Biểu diễn chuẩn và quy tắc so sánh |
-| Trường vắng mặt | Giữ nguyên, mặc định hay không hợp lệ theo từng lệnh |
+| Money | Currency, unit, scale, and rounding |
+| Quantity | Integer vs. fraction, product unit, and limits |
+| Time | Instant vs. local date, timezone, and comparison boundaries |
+| Value intervals | Inclusive vs. exclusive endpoints |
+| IDs or codes | Canonical representation and comparison rules |
+| Absent fields | Keep unchanged, default, or invalid per command |
 
-Ví dụ `startsAt < endsAt` cần so sánh các thời điểm cùng ý nghĩa, không so chuỗi có định dạng hoặc độ lệch múi giờ khác nhau. Với lịch theo ngày địa phương, phải xác định múi giờ của nghiệp vụ trước khi suy ra khoảng thời gian thực.
+For example, `startsAt < endsAt` must compare instants of the same meaning rather than strings with differing formats or timezone offsets. With local calendar schedules, define the business timezone before deriving actual time intervals.
 
-Nếu hợp đồng có giảm giá phần trăm, cần phân biệt 10% với tỷ lệ `0.10` và số `10`. Không để một lớp hiểu tỷ lệ còn lớp khác hiểu điểm phần trăm.
+If the contract includes percentage discounts, distinguish 10% from rate `0.10` and integer `10`. Do not let one layer interpret a rate while another interprets percentage points.
 
-Việc chuẩn hóa phải diễn ra nhất quán trước khi so sánh và tính dấu vân tay của lệnh. Không “sửa hộ” một tổ hợp mâu thuẫn bằng cách tự chọn giá trị có lợi nhất cho client hoặc âm thầm bỏ một trường có ý nghĩa nghiệp vụ.
+Normalization must occur consistently before comparisons and command fingerprinting. Do not "helpfully fix" a contradictory combination by picking the value most favorable to the client or silently dropping a meaningful business field.
 
-Với tên trường trùng hoặc nhiều cách biểu diễn cùng thuộc tính, bộ phân tích và bộ kiểm tra phải có cùng cách hiểu. Payload mơ hồ không được phép tạo tình trạng lớp kiểm tra đọc một giá trị nhưng lớp ghi dùng giá trị khác.
+With duplicate field names or multiple representations of the same attribute, the parser and validator must share the same interpretation. Ambiguous payloads must never allow the validation layer to read one value while the persistence layer uses another.
 
-## 13. Lỗi ràng buộc phải rõ ràng và không lộ dữ liệu ngoài quyền
+## 13. Constraint Errors Must Be Clear and Never Leak Out-of-Scope Data
 
-Một kết quả lỗi có thể dùng mã ổn định, chẳng hạn:
+An error result can use stable codes, such as:
 
 ```json
 {
@@ -460,122 +460,122 @@ Một kết quả lỗi có thể dùng mã ổn định, chẳng hạn:
 }
 ```
 
-Các trường đó đều thuộc hợp đồng mà client được phép dùng. Không cần trả một entity đầy đủ, giá vốn hoặc chi tiết điều tra nội bộ để giải thích một tổ hợp sai.
+Those fields belong to the contract the client is allowed to use. There is no need to return a full entity, cost price, or internal investigation details to explain an invalid combination.
 
-Phân biệt:
+Distinguish:
 
-- Sai cấu trúc hoặc giá trị đầu vào.
-- Tổ hợp nghiệp vụ không hợp lệ.
-- Không có quyền sửa trường hoặc sử dụng đối tượng tham chiếu.
-- Xung đột version hoặc báo giá đã thay đổi.
-- Dịch vụ bắt buộc không khả dụng nên chưa xác lập được kết quả.
+- Syntax or input value errors.
+- Invalid business combinations.
+- Lack of permission to edit a field or use a referenced object.
+- Version conflicts or changed quotes.
+- Required service unavailable so result cannot be determined.
 
-Mã HTTP cụ thể cần theo hợp đồng API. Lỗi lấy giá không nên bị biến thành một giá mặc định bằng 0, và lỗi xác minh mã không nên bị coi là mã được áp dụng toàn phần.
+Specific HTTP status codes should follow the API contract. A pricing lookup error must not be turned into a default price of 0, and a code-verification failure must not be treated as a fully applied promo code.
 
-Khi có lỗi, không commit một phần dữ liệu nghiệp vụ trừ khi hợp đồng cố ý hỗ trợ tiến trình từng phần có trạng thái rõ ràng. Với lệnh chốt đơn của ví dụ, không được giữ mức giảm mới nhưng tổng tiền cũ hoặc nhận tồn kho rồi bỏ quên việc tạo đơn.
+On failure, do not commit partial business data unless the contract intentionally supports partial progress with explicit states. For the example order placement command, never persist a new discount with an old total or claim inventory while forgetting to create the order.
 
-## 14. Idempotency phải giữ đúng ý định đã được kiểm tra
+## 14. Idempotency Must Preserve the Exact Validated Intent
 
-Retry thường xảy ra sau khi client không nhận được phản hồi. Cùng ý định đã commit không được tính lại thành một đơn mới, trừ kho thêm lần nữa hoặc áp mã thêm lần nữa.
+Retries typically occur when a client does not receive a response. The same already-committed intent must not be reprocessed into a new order, deduct inventory again, or redeem a coupon again.
 
-Dấu vân tay lệnh cần ràng buộc với tenant, actor, đối tượng và các dữ liệu có ý nghĩa như:
+Command fingerprints must bind to tenant, actor, target object, and meaningful data such as:
 
 ```text
-sản phẩm, số lượng và biểu diễn đã chuẩn hóa
-phương thức nhận và tham chiếu liên quan
-mã đề xuất, quote hoặc revision được chấp nhận
-điều kiện phiên bản của lệnh
+products, quantities, and normalized representations
+fulfillment mode and related references
+proposed code, accepted quote, or revision
+command version precondition
 ```
 
-Nếu không gửi và gửi null có ngữ nghĩa khác ở endpoint, chúng không được tùy tiện gộp thành cùng một ý định. Nếu thứ tự dòng không có ý nghĩa theo hợp đồng, có thể chuẩn hóa theo một quy tắc xác định trước khi đối chiếu.
+If omitting a field and sending `null` have different semantics on an endpoint, they must not be arbitrarily collapsed into the same intent. If line ordering carries no meaning under the contract, lines may be canonicalized deterministically before comparison.
 
-Khi lệnh cũ đã thành công, trả kết quả đã lưu theo quyền xem hiện tại, không tính lại theo giá mới rồi ghi đè kết quả cũ. Nếu chưa có lần thành công và báo giá đã hết hiệu lực, không dùng idempotency key làm căn cứ cho phép giá cũ.
+When an earlier command has succeeded, return the stored result subject to current read permissions rather than recalculating with new prices and overwriting the old result. If no prior success occurred and the quote has expired, never use an idempotency key as grounds to allow the stale price.
 
-Cùng key nhưng đổi từ pickup sang delivery, đổi số lượng hoặc đổi quote là thay đổi ý định theo hợp đồng thông thường. Máy chủ cần phát hiện, thay vì giữ một phần dữ liệu cũ rồi ghép với phần mới thành một tổ hợp chưa từng được kiểm tra.
+Using the same key while changing pickup to delivery, changing quantities, or changing the quote constitutes changing intent under a normal contract. The server must detect this rather than keeping part of the old data and merging it with the new part into an untested combination.
 
-Idempotency không thay thế validation, quyền theo đối tượng hoặc kiểm soát cạnh tranh. Nó giúp nhận diện cùng một lệnh; mỗi lần thực thi mới vẫn cần đầy đủ căn cứ hợp lệ.
+Idempotency does not replace validation, object-level permissions, or concurrency control. It helps identify the same command; each new execution still requires complete valid grounds.
 
-## 15. Kiểm thử tổ hợp thay vì chỉ kiểm thử từng trường
+## 15. Test Combinations Instead of Only Individual Fields
 
-Một ca kiểm thử có sức phân biệt cần giữ các điều kiện khác hợp lệ và chỉ làm sai quan hệ đang xét. Nếu vừa thiếu trường bắt buộc vừa sai quyền đối tượng, lỗi trả về chưa chứng minh ràng buộc giữa các trường đã hoạt động.
+A discriminating test case keeps other conditions valid and breaks only the relationship under test. If a test simultaneously omits a required field and violates object permissions, the returned error does not prove the cross-field constraint worked.
 
-| Ca kiểm thử | Kết quả cần giữ |
+| Test case | Result to preserve |
 | --- | --- |
-| Delivery có địa chỉ hợp lệ và không có điểm nhận | Đi qua kiểm tra nhánh khi các điều kiện khác đúng |
-| Pickup có điểm nhận hợp lệ và không có địa chỉ | Có ca thành công riêng, không mặc định chặn mọi mode |
-| Delivery kèm điểm nhận hoặc pickup kèm địa chỉ | Từ chối tổ hợp mâu thuẫn |
-| Mode đúng nhưng thiếu tham chiếu bắt buộc | Không dùng giá trị mặc định để đi tiếp |
-| Địa chỉ đúng định dạng nhưng thuộc người khác | Bị chặn theo quyền trên tham chiếu |
-| Các dòng khác loại tiền | Không cộng thành một tổng tiền chung |
-| Giảm giá bằng tổng hàng | Xử lý đúng ranh giới chính sách, không nhầm thành số âm |
-| Giảm giá lớn hơn tổng hàng | Không tạo tổng âm hoặc số bị tràn |
-| Phép nhân hoặc tổng vượt miền số | Lỗi có kiểm soát, không wrap thành giá trị nhỏ |
-| Cùng sản phẩm lặp nhiều dòng | Bị từ chối theo hợp đồng ví dụ, không né giới hạn số lượng |
-| PATCH chỉ đổi mode | Kiểm tra trạng thái ứng viên, không chỉ enum trong body |
-| PATCH xóa trường bắt buộc | Không lưu trạng thái không đầy đủ |
-| Client gửi tổng khớp với đơn giá tự sửa | Không tin đơn giá client dù công thức đúng |
+| Delivery with valid address and no pickup point | Passes branch check when other conditions are valid |
+| Pickup with valid pickup point and no address | Has its own success case; does not over-block all modes |
+| Delivery with pickup point, or pickup with address | Rejects contradictory combination |
+| Valid mode missing required reference | Does not proceed using defaults |
+| Well-formed address belonging to someone else | Blocked by reference permissions |
+| Lines with different currencies | Not summed into a single total |
+| Discount equals merchandise subtotal | Handled accurately at policy boundary, not mistaken for negative |
+| Discount exceeds merchandise subtotal | Does not create negative total or wrapped overflow |
+| Multiplication or sum exceeds numeric range | Controlled error, never wraps to a small value |
+| Same product repeated across lines | Rejected per example contract, does not bypass quantity limit |
+| PATCH changing only mode | Validates candidate state, not just the enum in the body |
+| PATCH clearing a required field | Does not persist incomplete state |
+| Client sends total matching self-modified unit price | Does not trust client unit price even if arithmetic holds |
 
-Kiểm tra các ranh giới dưới, tại và trên giới hạn, không chỉ vài giá trị ở giữa. Với giảm phần trăm hoặc nhiều khoản làm tròn, dùng các số liệu có thể phân biệt rõ quy tắc làm tròn khác nhau.
+Test boundaries below, at, and above limits—not just a few middle values. For percentage discounts or multiple rounded items, use numbers that clearly distinguish different rounding rules.
 
-Oracle nên được tính từ bảng nghiệp vụ và giá trị kỳ vọng độc lập. Gọi chính hàm production để tính expected rồi so với kết quả của nó sẽ khó phát hiện công thức bị viết sai.
+Test oracles should be computed independently from business tables and expected values. Calling production code to compute expected totals makes it hard to catch flawed formulas.
 
-## 16. Kiểm thử tính chất, trạng thái và tranh chấp
+## 16. Testing Properties, State, and Contention
 
-Các tính chất có thể dùng cho mô hình ví dụ:
+Properties usable for the example model:
 
 ```text
-mọi đơn được chấp nhận đều thỏa bảng mode–địa chỉ–điểm nhận
-mọi khoản trong tổng có cùng loại tiền
+every accepted order satisfies the mode–address–pickup table
+all components in the total share the same currency
 0 <= discount <= subtotal
 total = subtotal - discount + shipping
-pickup không có khoản shipping khác 0 theo chính sách ví dụ
+pickup has no non-zero shipping fee per example policy
 ```
 
-Nếu thứ tự dòng không có ý nghĩa theo hợp đồng, hoán đổi thứ tự không được làm thay đổi tổng. Nếu chính sách có bước phụ thuộc thứ tự, phải kiểm thử theo ngữ nghĩa đó thay vì áp dụng tính chất không phù hợp.
+If line order carries no meaning per contract, permuting line order must not change the total. If policy has order-dependent steps, test according to those semantics instead of applying an unsuitable property.
 
-Các ca tích hợp quan trọng:
+Important integration cases:
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Chuyển mode sau khi đã có quote | Quote cũ không áp dụng nếu dữ liệu ảnh hưởng giá đã đổi |
-| Đổi số lượng sau khi duyệt giá ngoại lệ | Không giữ bằng chứng cũ cho nội dung mới ngoài chính sách |
-| Đơn rời trạng thái nháp trong lúc PATCH | Không ghi bản ứng viên dựa trên trạng thái cũ |
-| Hai request cùng nhận lượt mã cuối | Không cùng vượt quota từ một ảnh chụp cũ |
-| Hai đơn cùng lấy lượng kho còn lại | Invariant tài nguyên vẫn đúng sau mọi commit |
-| Lỗi sau khi nhận tài nguyên nhưng trước chốt đơn | Rollback hoặc phục hồi theo giao thức đã thiết kế |
-| Mất phản hồi sau commit và retry | Không tạo thêm đơn, phần giữ hoặc lượt dùng mã |
-| Worker nhận lệnh cũ sau khi quote hết hạn | Kiểm tra đúng ranh giới hiệu lực của lệnh hoặc operation |
+| Switching mode after obtaining quote | Old quote does not apply if price-affecting data changed |
+| Changing quantity after exception price approval | Old evidence not preserved for unapproved new content |
+| Order leaves draft state during a PATCH | Candidate not saved based on stale state |
+| Two requests racing for last coupon redemption | Cannot both exceed quota from a stale snapshot |
+| Two orders racing for remaining inventory | Resource invariant remains true after all commits |
+| Failure after claiming resources but before finalizing order | Rolls back or recovers per designed protocol |
+| Lost response after commit and retry | Does not create duplicate order, reservation, or coupon use |
+| Worker picks up old command after quote expiration | Checks exact validity boundary of command or operation |
 
-Kiểm tra cả đơn, dòng hàng, snapshot giá, tồn kho, sổ khuyến mãi, outbox và lời gọi bên ngoài. HTTP trả lỗi không đủ nếu một tác dụng phụ đã xảy ra trước lỗi.
+Inspect the order, lines, price snapshot, inventory, promo ledger, outbox, and external calls. Returning an HTTP error is insufficient if a side effect already occurred prior to failure.
 
-Những ca concurrency cần lịch thực thi có kiểm soát và cơ chế lưu trữ phù hợp. Validator thuần có thể được kiểm thử riêng, nhưng mock dữ liệu hiện tại không chứng minh transaction ngăn được hai request cạnh tranh.
+Concurrency tests require controlled execution schedules and proper storage backends. Pure validators can be unit-tested separately, yet mocked current data cannot prove transactions prevent two competing requests.
 
-## 17. Những lỗi thiết kế dễ làm mất ràng buộc
+## 17. Design Mistakes That Easily Break Constraints
 
-| Cách làm | Vấn đề | Hướng xử lý |
+| Practice | Problem | Remedy |
 | --- | --- | --- |
-| Chỉ gắn validation từng field | Không nhìn thấy quan hệ giữa các giá trị | Kiểm tra ở mức lệnh hoặc trạng thái ứng viên |
-| Chỉ kiểm tra body của PATCH | Không thấy dữ liệu cũ còn lại | Ghép thay đổi được phép rồi kiểm tra toàn bộ kết quả |
-| Kiểm tra công thức trên giá client | Client điều khiển cả dữ liệu đầu vào lẫn tổng | Tải giá và policy có thẩm quyền |
-| Mỗi service chọn nhánh bằng một cờ khác | Tính phí và thực hiện có thể khác nhau | Chuẩn hóa ý định và dùng cùng hợp đồng |
-| Xem chuỗi rỗng, null và vắng mặt như nhau ở mọi nơi | Có thể xóa hoặc giữ sai dữ liệu bắt buộc | Định nghĩa ngữ nghĩa riêng theo lệnh |
-| Cộng tiền khác đơn vị | Kết quả số học không còn ý nghĩa | Kiểm tra loại tiền và đơn vị trước tính toán |
-| Bỏ kiểm tra khi caller là admin hoặc worker | Đường nội bộ vẫn tạo được dữ liệu trái invariant | Quy trình ngoại lệ có quy tắc rõ, không tắt mọi ràng buộc |
-| Đọc quota rồi ghi không có điều kiện | Hai lệnh hợp lệ riêng lẻ có thể phá invariant chung | Transaction và cơ chế nhất quán trên tài nguyên dùng chung |
-| Ghi dữ liệu trước rồi mới báo validation lỗi | Có thể để lại một phần thay đổi hoặc hiệu ứng | Chỉ commit trạng thái đã được chấp nhận đầy đủ |
+| Attaching only per-field validation | Fails to see relationships across values | Validate at the command or candidate-state level |
+| Validating only the PATCH body | Blind to remaining old data | Merge permitted edits then validate full result |
+| Checking formulas on client prices | Client controls both inputs and total | Load authoritative prices and policies |
+| Each service branches on a different flag | Fee calculation and fulfillment may diverge | Normalize intent and share one contract |
+| Treating empty string, null, and absent identically everywhere | Can delete or keep required data wrongly | Define explicit semantics per command |
+| Adding monetary amounts with different units | Arithmetic result is meaningless | Check currency and unit before calculation |
+| Skipping checks when caller is admin or worker | Internal paths can still create invariant-breaking data | Explicit exception workflows, never turning off constraints |
+| Reading quota then writing unconditionally | Individually valid commands can violate global invariant | Transactions and consistency mechanisms on shared resources |
+| Persisting data before reporting validation errors | Can leave partial edits or side effects | Commit only a fully accepted state |
 
-Ràng buộc cơ sở dữ liệu có thể bổ sung cho những điều kiện biểu diễn được tại đó. Không kỳ vọng một `CHECK` trên một hàng tự xác minh quyền trên địa chỉ, hiệu lực quote ngoài hệ thống hoặc mọi invariant trải nhiều bản ghi.
+Database constraints can supplement conditions expressible at that layer. Do not expect a single-row `CHECK` to verify address authorization, external quote validity, or invariants spanning multiple records.
 
-## 18. Cách áp dụng cross field constraints vào một lệnh nghiệp vụ
+## 18. How to Apply Cross Field Constraints to a Business Command
 
-1. Liệt kê các trường được phép đề xuất, trường máy chủ quản lý và nguồn tham chiếu có thẩm quyền.
-2. Viết bảng các nhánh có điều kiện, tổ hợp bắt buộc và tổ hợp bị cấm.
-3. Định nghĩa công thức, đơn vị, ranh giới, rounding và miền số một cách rõ ràng.
-4. Với cập nhật từng phần, mô hình hóa sự vắng mặt và null rồi kiểm tra trạng thái ứng viên đầy đủ.
-5. Kiểm tra quyền trên đối tượng, từng trường và các tham chiếu trước khi sử dụng dữ liệu nhạy cảm hoặc lưu thay đổi.
-6. Tính lại các giá trị dẫn xuất và xác minh quote hoặc phê duyệt khớp nội dung hiện tại.
-7. Bảo vệ dữ liệu thay đổi đồng thời bằng version, khóa hoặc cập nhật có điều kiện tại ranh giới commit.
-8. Thiết kế lỗi và idempotency để không ghép các phần của hai ý định khác nhau.
-9. Kiểm thử ca đối chứng, tổ hợp sai, ranh giới số học, PATCH và tác dụng phụ khi lỗi hoặc chạy đồng thời.
+1. List fields permitted for proposal, server-managed fields, and authoritative reference sources.
+2. Write out tables for conditional branches, required combinations, and forbidden combinations.
+3. Explicitly define formulas, units, boundaries, rounding, and numeric ranges.
+4. For partial updates, model absence and null, then validate the complete candidate state.
+5. Check permissions on the object, individual fields, and references before using sensitive data or persisting changes.
+6. Recalculate derived values and verify quotes or approvals match current content.
+7. Protect concurrently mutable data with versions, locks, or conditional updates at the commit boundary.
+8. Design errors and idempotency so parts of two distinct intents are never combined.
+9. Test positive baselines, invalid combinations, arithmetic bounds, PATCH, and side effects under errors or concurrency.
 
-Cross field constraints bảo vệ ý nghĩa chung của dữ liệu. Một lệnh chỉ nên được chấp nhận khi các trường, các nguồn có thẩm quyền và trạng thái nghiệp vụ cùng mô tả một kết quả hợp lệ, rồi kết quả đó được lưu bằng một cơ chế nhất quán.
+Cross field constraints protect the collective meaning of data. A command should be accepted only when the fields, authoritative sources, and business state together describe a valid outcome, and that outcome is persisted via a consistent mechanism.

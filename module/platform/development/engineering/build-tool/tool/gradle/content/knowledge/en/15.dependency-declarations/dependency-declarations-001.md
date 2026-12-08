@@ -1,34 +1,34 @@
-# Khai báo dependency theo chuỗi tọa độ và dạng có cấu trúc trong Gradle
+# Declaring Dependencies Using Coordinate Strings and Structured Notation in Gradle
 
-## 1. Khái niệm: một dependency có danh tính và phạm vi sử dụng
+## 1. Concept: A Dependency Has an Identity and a Scope of Use
 
-Gradle quản lý các thành phần mà project cần để **biên dịch**, **kiểm thử**, **chạy** hoặc **đóng gói** sản phẩm. Một *external module dependency* được xuất bản trên một kho như Maven Central thường có ba trường danh tính:
+Gradle manages the components that a project needs to **compile**, **test**, **run**, or **package** a product. An *external module dependency* published to a repository such as Maven Central typically has three identity fields:
 
-- **group:** namespace của bên xuất bản, chẳng hạn `org.apache.commons`.
-- **name:** tên module/artifact, chẳng hạn `commons-lang3`.
-- **version:** phiên bản được yêu cầu, chẳng hạn `3.17.0`.
+- **group:** the publisher's namespace, such as `org.apache.commons`.
+- **name:** the module/artifact name, such as `commons-lang3`.
+- **version:** the requested version, such as `3.17.0`.
 
-Ba thành phần tạo ra **tọa độ GAV** (*group:artifact/version* hay *group:name:version*):
+These three components form the **GAV coordinates** (*group:artifact/version* or *group:name:version*):
 
 ```text
 org.apache.commons:commons-lang3:3.17.0
 └────── group ─────┘ └── name ──┘ └version┘
 ```
 
-Trong Gradle, có thể khai báo cùng một module bằng **chuỗi tọa độ** (string notation) hoặc kiểu **có cấu trúc** ghi group/name/version riêng. Tuy vậy, cần phân biệt **hai dạng có cấu trúc hoàn toàn khác nhau**:
+In Gradle, the same module can be declared using a **coordinate string** (string notation) or a **structured** form specifying group/name/version separately. However, you must distinguish between **two completely different structured forms**:
 
-1. **Map/named arguments đặt trực tiếp trong `implementation(...)`:** thường thấy ở build cũ, hiện **deprecated từ Gradle 9.1** và theo tài liệu Gradle 9.x sẽ **không được hỗ trợ trong Gradle 10**.
-2. **Map cấu trúc của version catalog TOML:** vẫn là cơ chế hiện đại để quản lý group/name/version tập trung, **không chịu deprecation nói trên**.
+1. **Map/named arguments placed directly inside `implementation(...)`:** commonly seen in older builds, currently **deprecated since Gradle 9.1**, and according to the Gradle 9.x documentation, **will no longer be supported in Gradle 10**.
+2. **Structured map in a TOML version catalog:** still the modern mechanism for centrally managing group/name/version, **not subject to the deprecation mentioned above**.
 
-Vì thế, với code mới hãy ưu tiên **một chuỗi GAV** hoặc **alias từ version catalog**; học dạng map cũ để đọc hiểu, chẩn đoán và chuyển đổi an toàn.
+Therefore, for new code, prefer **a GAV string** or **an alias from a version catalog**; learn the legacy map form to read, diagnose, and migrate safely.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau khi học xong, bạn cần phân biệt được notation, xác định đúng configuration/repository, chuyển Groovy DSL ↔ Kotlin DSL, hiểu vì sao version yêu cầu khác version đã được chọn, sử dụng catalog/constraints và tự kiểm chứng dependency bằng lệnh Gradle.
+After completing this lesson, you should be able to distinguish between notations, identify the right configuration/repository, convert between Groovy DSL ↔ Kotlin DSL, understand why a requested version differs from a selected version, use catalogs/constraints, and verify dependencies yourself with Gradle commands.
 
-## 2. Configuration đứng ngoài chuỗi GAV
+## 2. The Configuration Sits Outside the GAV String
 
-Xét:
+Consider:
 
 ```kotlin
 dependencies {
@@ -36,39 +36,39 @@ dependencies {
 }
 ```
 
-`implementation` là **dependency configuration** — bucket cho biết dependency được dùng trong hoàn cảnh nào. Nó **không nằm trong GAV**; chuỗi GAV chỉ mô tả module và version cần tìm.
+`implementation` is a **dependency configuration** — a bucket indicating the context in which the dependency is used. It is **not part of the GAV**; the GAV string only describes the module and version to locate.
 
-| Phần | Ví dụ | Vai trò |
+| Part | Example | Role |
 | --- | --- | --- |
-| Configuration | `implementation` | Đặt thư viện vào classpath/biến thể tương ứng của project. |
-| Group | `org.apache.commons` | Namespace xuất bản. |
-| Module name | `commons-lang3` | Tên module trong repository. |
-| Version | `3.17.0` | Version được yêu cầu; có thể chịu conflict resolution. |
-| Repository | `mavenCentral()` | Nơi tìm metadata và artifact. |
-| Plugin | `java` hoặc `application` | Tạo các configuration như `implementation`. |
+| Configuration | `implementation` | Places the library onto the corresponding classpath/variant of the project. |
+| Group | `org.apache.commons` | Publishing namespace. |
+| Module name | `commons-lang3` | Module name in the repository. |
+| Version | `3.17.0` | Requested version; may be subject to conflict resolution. |
+| Repository | `mavenCentral()` | Where metadata and artifacts are resolved from. |
+| Plugin | `java` or `application` | Creates configurations such as `implementation`. |
 
-`group = "com.myproject"` trên `Project` nói về danh tính artifact **do project xuất bản**, không thay đổi group của module Commons Lang3 mà ứng dụng đang dùng.
+Setting `group = "com.myproject"` on `Project` refers to the artifact identity **published by your project**; it does not change the group of the Commons Lang3 module used by the application.
 
-Các configuration thường gặp:
+Common configurations:
 
-- `implementation`: code triển khai cần dependency cho compile/runtime tương ứng.
-- `compileOnly`: chỉ cần khi compile, không tự bổ sung vào runtime classpath.
-- `runtimeOnly`: cần khi chạy nhưng không cần ở compile classpath.
-- `testImplementation`: thư viện dùng để biên dịch/chạy test, không phải runtime ứng dụng.
-- `testRuntimeOnly`: thư viện chỉ cần khi test runtime.
-- `api`: dùng với plugin `java-library` hoặc plugin cung cấp API configuration, cho những dependency thuộc public API của thư viện.
+- `implementation`: implementation code needs the dependency for the corresponding compile/runtime.
+- `compileOnly`: needed only at compile time, not automatically added to the runtime classpath.
+- `runtimeOnly`: needed at runtime, not needed on the compile classpath.
+- `testImplementation`: libraries used to compile/run tests, not application runtime.
+- `testRuntimeOnly`: libraries needed only at test runtime.
+- `api`: used with the `java-library` plugin or a plugin providing an API configuration, for dependencies belonging to the library's public API.
 
-Thay `implementation` bằng `runtimeOnly` trong khi giữ nguyên GAV **có thể làm source Java biên dịch lỗi**. Khi chuyển notation, phải bảo toàn cả configuration.
+Replacing `implementation` with `runtimeOnly` while keeping the same GAV **can cause Java source compilation to fail**. When switching notations, you must preserve the configuration as well.
 
-## 3. Điều kiện để declaration hoạt động
+## 3. Prerequisites for a Declaration to Work
 
-Một external module dependency cần:
+An external module dependency requires:
 
-1. **Plugin** tạo configuration tương ứng, như `java`, `java-library`, `application`.
-2. **Repository** chứa module/version, thường khai báo bằng `repositories { mavenCentral() }` trong project hoặc `dependencyResolutionManagement.repositories` ở settings.
-3. **Tọa độ hợp lệ**, và mạng, proxy, chứng thực, metadata tương thích với môi trường.
+1. A **Plugin** that creates the corresponding configuration, such as `java`, `java-library`, or `application`.
+2. A **Repository** containing the module/version, usually declared via `repositories { mavenCentral() }` in the project or `dependencyResolutionManagement.repositories` in settings.
+3. **Valid coordinates**, along with compatible network, proxy, authentication, and metadata for the environment.
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ```kotlin
 // build.gradle.kts
@@ -102,11 +102,11 @@ dependencies {
 }
 ```
 
-Hai đoạn cùng biểu diễn một dependency. **Không nhầm kho tải module với kho tải plugin**: `pluginManagement.repositories` dùng cho plugin DSL, trong khi `repositories` ở đây dùng cho module của `implementation`.
+Both snippets represent the exact same dependency. **Do not confuse the module repository with the plugin repository**: `pluginManagement.repositories` is used for the plugin DSL, whereas `repositories` here is used for `implementation` modules.
 
-`file("...")` và `project(":core")` thuộc những loại dependency khác; không phải module tọa độ GAV. Chúng sẽ được phân biệt ở phần sau.
+`file("...")` and `project(":core")` belong to other dependency types; they are not GAV coordinate modules. They will be distinguished in a later section.
 
-## 4. Cách 1: khai báo bằng chuỗi tọa độ GAV
+## 4. Approach 1: Declaring with a GAV Coordinate String
 
 ### 4.1. Groovy DSL
 
@@ -118,7 +118,7 @@ dependencies {
 }
 ```
 
-Groovy cho phép bỏ ngoặc khi gọi method: `implementation 'g:n:v'` tương đương `implementation('g:n:v')`. Nháy đơn hoặc nháy kép đều có thể dùng với chuỗi tĩnh, nhưng Groovy GString trong dấu nháy kép có thể thực hiện nội suy biến.
+Groovy allows omitting parentheses in method calls: `implementation 'g:n:v'` is equivalent to `implementation('g:n:v')`. Single or double quotes can both be used for static strings, though a Groovy GString in double quotes can perform variable interpolation.
 
 ### 4.2. Kotlin DSL
 
@@ -130,28 +130,28 @@ dependencies {
 }
 ```
 
-Kotlin yêu cầu dấu ngoặc và String `"..."`; `'a'` là ký tự `Char`, không phải String. Các ví dụ ở mục này chủ yếu minh họa notation: cấu hình JUnit thực tế còn cần test engine phù hợp và Test task sử dụng JUnit Platform.
+Kotlin requires parentheses and `"..."` strings; `'a'` is a `Char` character, not a String. The examples in this section primarily illustrate notation: a real JUnit configuration also needs a suitable test engine and a Test task using the JUnit Platform.
 
-**Ưu điểm của GAV string:** ngắn, nhất quán giữa Groovy và Kotlin, dễ so sánh với tọa độ Maven Central, và hiện được Gradle ưu tiên cho dependency trực tiếp.
+**Advantages of GAV strings:** concise, consistent between Groovy and Kotlin, easy to compare with Maven Central coordinates, and currently preferred by Gradle for direct dependencies.
 
-### 4.3. Đừng đảo group/name
+### 4.3. Do Not Swap Group and Name
 
 ```text
-Đúng:
+Correct:
 org.apache.commons:commons-lang3:3.17.0
 
-Sai về ý định:
+Wrong by intent:
 commons-lang3:org.apache.commons:3.17.0
 ```
 
-Gradle không tự đoán lại thứ tự. Tọa độ có nghĩa theo dữ liệu đã publish, không dựa vào package Java của class được import.
+Gradle does not guess or reorder them automatically. Coordinates have meaning according to published metadata, not based on the Java package of an imported class.
 
-## 5. Cách 2: dạng map hoặc named arguments trong build cũ
+## 5. Approach 2: Map or Named-Arguments Form in Legacy Builds
 
-### 5.1. Groovy dạng có cấu trúc
+### 5.1. Groovy Structured Form
 
 ```groovy
-// Legacy notation — không khuyến nghị cho code mới.
+// Legacy notation — not recommended for new code.
 dependencies {
     implementation group: 'org.apache.commons',
                    name: 'commons-lang3',
@@ -159,7 +159,7 @@ dependencies {
 }
 ```
 
-Một cách viết tương đương có ngoặc:
+An equivalent form with parentheses:
 
 ```groovy
 dependencies {
@@ -171,12 +171,12 @@ dependencies {
 }
 ```
 
-Trong Groovy, `group: ...`, `name: ...` và `version: ...` là các entry của Map. Đây là một external module dependency, **không phải ba dependency riêng**.
+In Groovy, `group: ...`, `name: ...`, and `version: ...` are Map entries. This is a single external module dependency, **not three separate dependencies**.
 
-### 5.2. Kotlin named arguments
+### 5.2. Kotlin Named Arguments
 
 ```kotlin
-// Legacy notation — chỉ để đọc hiểu hoặc migrate.
+// Legacy notation — only for reading comprehension or migration.
 dependencies {
     implementation(
         group = "org.apache.commons",
@@ -186,40 +186,40 @@ dependencies {
 }
 ```
 
-Kotlin sử dụng `=` trong dạng named arguments. Không copy cú pháp `group: '...'` của Groovy vào Kotlin. Ngược lại, đừng dùng `group = "..."` theo kiểu Kotlin trong một Map Groovy rồi cho rằng ý nghĩa giống nhau.
+Kotlin uses `=` in the named-arguments form. Do not copy Groovy's `group: '...'` syntax into Kotlin. Conversely, do not use Kotlin-style `group = "..."` inside a Groovy Map and assume the meaning is the same.
 
-### 5.3. Cảnh báo Gradle 9.1 và Gradle 10
+### 5.3. Gradle 9.1 and Gradle 10 Warning
 
-Tài liệu Gradle hiện hành ghi rõ: **map/named-argument notation của external module dependency đã deprecated từ Gradle 9.1 và sẽ bị loại bỏ trong Gradle 10**. Vì vậy:
+Current Gradle documentation explicitly states: **the map/named-argument notation for external module dependencies is deprecated as of Gradle 9.1 and will be removed in Gradle 10**. Therefore:
 
-- Cần **hiểu** để đọc build lịch sử, nhưng **không chọn** cho module mới.
-- Khi nâng Gradle, hãy chuyển sang GAV string hoặc version catalog trước.
-- Bật `--warning-mode all` trên Gradle Wrapper hiện có để phát hiện những deprecation trong build.
-- **Không nhầm** cảnh báo này với mọi method có named arguments. Ví dụ `exclude(group = "...", module = "...")` là cấu hình loại trừ và không thuộc loại **module declaration map notation** đang bị loại bỏ.
-- Đừng cùng lúc thay version, chuyển plugin, đổi repository và sửa notation nếu chỉ muốn migration an toàn.
+- You need to **understand** it to read historical builds, but **do not choose it** for new modules.
+- When upgrading Gradle, migrate to GAV strings or a version catalog beforehand.
+- Enable `--warning-mode all` on your existing Gradle Wrapper to detect deprecations in the build.
+- **Do not confuse** this warning with every method that accepts named arguments. For example, `exclude(group = "...", module = "...")` is an exclusion configuration and does not belong to the **module declaration map notation** being removed.
+- Do not simultaneously change versions, switch plugins, change repositories, and edit notation if you only want a safe migration.
 
-### 5.4. Migration sang chuỗi GAV
+### 5.4. Migrating to a GAV String
 
-Groovy trước và sau (**chọn một**, không để cùng lúc):
+Groovy before and after (**choose one**, do not keep both at the same time):
 
 ```groovy
-// Trước: legacy
+// Before: legacy
 dependencies {
     implementation group: 'org.apache.commons',
                    name: 'commons-lang3',
                    version: '3.17.0'
 }
 
-// Sau: chỉ giữ block này khi đã chuyển
+// After: keep only this block once migrated
 dependencies {
     implementation 'org.apache.commons:commons-lang3:3.17.0'
 }
 ```
 
-Kotlin trước và sau (**chọn một**):
+Kotlin before and after (**choose one**):
 
 ```kotlin
-// Trước: legacy
+// Before: legacy
 dependencies {
     implementation(
         group = "org.apache.commons",
@@ -228,19 +228,19 @@ dependencies {
     )
 }
 
-// Sau: chỉ giữ block này
+// After: keep only this block
 dependencies {
     implementation("org.apache.commons:commons-lang3:3.17.0")
 }
 ```
 
-Phần `group/name/version` được giữ nguyên giá trị và thứ tự. Nếu bản cũ có `exclude`, `transitive`, `because` hoặc `version { ... }`, cần giữ những modifier đó đúng nghĩa khi đổi sang GAV.
+The `group/name/version` parts retain their exact values and order. If the old version had `exclude`, `transitive`, `because`, or `version { ... }`, preserve those modifiers accurately when converting to GAV.
 
-## 6. Dạng có cấu trúc hiện đại: Version Catalog TOML
+## 6. Modern Structured Form: Version Catalog TOML
 
-Ở build nhiều module, việc lặp phiên bản trong hàng chục build script gây khó bảo trì. Gradle cho phép đặt catalog tại `gradle/libs.versions.toml`. Dạng `group/name/version` ở **TOML** không phải map-notation deprecation của mục 5.
+In multi-module builds, repeating versions across dozens of build scripts makes maintenance difficult. Gradle allows placing a catalog at `gradle/libs.versions.toml`. The `group/name/version` form in **TOML** is not subject to the map-notation deprecation discussed in section 5.
 
-### 6.1. TOML tách group, name, version.ref
+### 6.1. TOML Separating group, name, version.ref
 
 **`gradle/libs.versions.toml`:**
 
@@ -252,9 +252,9 @@ commonsLang3 = "3.17.0"
 commons-lang3 = { group = "org.apache.commons", name = "commons-lang3", version.ref = "commonsLang3" }
 ```
 
-Gradle tự tạo `libs` catalog từ tên tệp quy ước này với những phiên bản Gradle hỗ trợ version catalogs. Alias `commons-lang3` thường sinh accessor `libs.commons.lang3`.
+Gradle automatically generates the `libs` catalog from this conventional filename on Gradle versions that support version catalogs. The alias `commons-lang3` typically generates the accessor `libs.commons.lang3`.
 
-Trong Kotlin DSL:
+In Kotlin DSL:
 
 ```kotlin
 plugins {
@@ -270,7 +270,7 @@ dependencies {
 }
 ```
 
-Trong Groovy DSL:
+In Groovy DSL:
 
 ```groovy
 plugins {
@@ -286,11 +286,11 @@ dependencies {
 }
 ```
 
-### 6.2. Những dạng khác của cùng TOML alias
+### 6.2. Other Forms of the Same TOML Alias
 
-Dùng một trong ba cách sau, **không khai báo trùng alias**:
+Use one of the following three forms; **do not declare duplicate aliases**:
 
-**Dạng module + version reference:**
+**Module + version reference form:**
 
 ```toml
 [versions]
@@ -300,40 +300,40 @@ commonsLang3 = "3.17.0"
 commons-lang3 = { module = "org.apache.commons:commons-lang3", version.ref = "commonsLang3" }
 ```
 
-**Dạng chuỗi GAV trong TOML:**
+**GAV string form in TOML:**
 
 ```toml
 [libraries]
 commons-lang3 = "org.apache.commons:commons-lang3:3.17.0"
 ```
 
-**Dạng group/name/version tường minh:**
+**Explicit group/name/version form:**
 
 ```toml
 [libraries]
 commons-lang3 = { group = "org.apache.commons", name = "commons-lang3", version = "3.17.0" }
 ```
 
-Cả ba có thể đại diện cho cùng module; chọn một kiểu phù hợp tổ chức. Catalog cho phép quản lý version tập trung, dùng alias trong code và IDE hỗ trợ completion.
+All three can represent the same module; choose the style that fits your organization. Catalogs enable centralized version management, alias usage in code, and IDE completion support.
 
-### 6.3. Catalog không đóng đinh resolved version
+### 6.3. A Catalog Does Not Pin the Resolved Version
 
-Catalog quản lý **requested version**, nhưng Gradle vẫn áp dụng conflict resolution, platforms/constraints và variant matching khi resolve. Nếu cần **enforce** phiên bản, sử dụng rich version constraints, platform hoặc dependency locking theo chính sách dự án, chứ không dựa riêng vào cấu trúc TOML.
+A catalog manages the **requested version**, while Gradle still applies conflict resolution, platforms/constraints, and variant matching during resolution. If you need to **enforce** a version, use rich version constraints, a platform, or dependency locking per project policy rather than relying solely on the TOML structure.
 
-Version catalog thông thường không phải nơi đặt trực tiếp `exclude`, classifier hay `@zip` của một dependency. Các modifier này phải được cấu hình tại chỗ dùng hoặc thông qua mô hình dependency phù hợp.
+A standard version catalog is not the place to put `exclude`, a classifier, or `@zip` directly on a dependency. These modifiers must be configured at the call site or through the appropriate dependency model.
 
-## 7. GAV string + configuration block: cấu trúc hành vi, không dùng map notation cũ
+## 7. GAV String + Configuration Block: Structuring Behavior Without Legacy Map Notation
 
-Nếu dependency cần lý do sử dụng, exclusion hoặc chính sách version, bạn vẫn giữ dạng string hiện đại và thêm closure/lambda.
+If a dependency needs a rationale, an exclusion, or a version policy, you still keep the modern string form and attach a closure/lambda.
 
-### 7.1. because: ghi lý do
+### 7.1. because: Documenting Rationale
 
 Kotlin:
 
 ```kotlin
 dependencies {
     implementation("org.apache.commons:commons-lang3:3.17.0") {
-        because("Cần các hàm xử lý chuỗi đã chuẩn hóa")
+        because("Standardized string utilities are needed")
     }
 }
 ```
@@ -343,14 +343,14 @@ Groovy:
 ```groovy
 dependencies {
     implementation('org.apache.commons:commons-lang3:3.17.0') {
-        because 'Cần các hàm xử lý chuỗi đã chuẩn hóa'
+        because 'Standardized string utilities are needed'
     }
 }
 ```
 
-`because` cung cấp thông tin giải thích khi quản trị dependency; nó không biến thư viện thành plugin.
+`because` provides explanatory information for dependency governance; it does not turn a library into a plugin.
 
-### 7.2. Version constraint: strictly
+### 7.2. Version Constraint: strictly
 
 Kotlin:
 
@@ -376,11 +376,11 @@ dependencies {
 }
 ```
 
-`strictly("3.17.0")` thể hiện yêu cầu phiên bản chặt hơn một GAV thông thường. Nếu những constraints khác trong graph xung đột không thể giải quyết, Gradle có thể báo lỗi thay vì âm thầm chọn version không phù hợp. Không dùng `strictly` cho mọi module nếu chưa có chính sách tương thích rõ ràng; `require`, `prefer` và `reject` cũng là các công cụ rich versions hữu ích.
+`strictly("3.17.0")` expresses a stricter version requirement than a standard GAV. If other constraints in the graph conflict and cannot be resolved, Gradle may fail with an error instead of silently picking an unsuitable version. Do not use `strictly` for every module without a clear compatibility policy; `require`, `prefer`, and `reject` are also useful rich version tools.
 
-**Chú ý:** GAV `"g:n:1.0"` bình thường mô tả một *requested version*, không nhất thiết là phiên bản cuối cùng khi có dependency khác yêu cầu version cao hơn. Hãy kiểm tra `dependencyInsight`.
+**Note:** A normal `"g:n:1.0"` GAV describes a *requested version*, not necessarily the final version when another dependency requests a higher version. Check `dependencyInsight`.
 
-### 7.3. Exclude transitive dependency
+### 7.3. Excluding a Transitive Dependency
 
 Kotlin:
 
@@ -402,9 +402,9 @@ dependencies {
 }
 ```
 
-`org.example:feature:1.0` là tọa độ **giả định để minh họa**, không bảo đảm artifact tồn tại. Exclude ở một đường phụ thuộc chưa chắc loại module khỏi toàn bộ graph nếu một dependency khác vẫn kéo nó vào. **Named parameters của exclude không bị nhầm với legacy map declaration**.
+`org.example:feature:1.0` is a **hypothetical illustrative** coordinate; the artifact is not guaranteed to exist. Excluding on one dependency path does not necessarily remove the module from the entire graph if another dependency still pulls it in. **Named parameters of exclude must not be confused with legacy map declarations**.
 
-### 7.4. Tắt transitivity khi có lý do
+### 7.4. Disabling Transitivity When Justified
 
 Kotlin:
 
@@ -426,11 +426,11 @@ dependencies {
 }
 ```
 
-`isTransitive = false`/`transitive = false` làm Gradle không tự lấy các dependency transitively công bố bởi module trên đường này. Nếu module cần thư viện khác khi runtime, có thể phát sinh `ClassNotFoundException`. Không tắt transitive chỉ để “làm classpath gọn” khi chưa biết nhu cầu thực tế.
+`isTransitive = false`/`transitive = false` prevents Gradle from automatically fetching dependencies transitively declared by the module on this path. If the module needs another library at runtime, a `ClassNotFoundException` may occur. Do not disable transitivity merely to "keep the classpath clean" without knowing actual runtime needs.
 
-## 8. Classifier và extension: chuỗi tọa độ có thể mở rộng
+## 8. Classifiers and Extensions: Extensible Coordinate Strings
 
-Ngoài ba phần GAV, Gradle hỗ trợ các ký pháp chuyên biệt:
+Beyond the three GAV parts, Gradle supports specialized notations:
 
 ```text
 group:name:version
@@ -439,7 +439,7 @@ group:name:version@extension
 group:name:version:classifier@extension
 ```
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```kotlin
 dependencies {
@@ -449,21 +449,21 @@ dependencies {
 }
 ```
 
-Các tọa độ `org.example` này **không được bảo đảm tồn tại**, và ba dòng là ba *trường hợp tùy chọn*, không nên copy cùng lúc.
+These `org.example` coordinates **are not guaranteed to exist**, and the three lines are three *optional cases* that should not be copied together at the same time.
 
-- **Classifier** dùng khi publisher thực sự có artifact với classifier tương ứng; ví dụ sources, javadoc hoặc resources.
-- **`@extension` là artifact-only notation**: Gradle yêu cầu artifact có phần mở rộng đó và **bỏ qua metadata-based resolution**; theo tài liệu hiện hành, nó không giữ cách xử lý variant/transitive thông thường.
-- Việc thêm `@jar` vào mọi dependency **không** có nghĩa “rõ ràng hơn”: nó có thể làm thay đổi semantics. Ưu tiên GAV thường và để Gradle dùng variant-aware metadata trừ khi thật sự cần một artifact đặc biệt.
+- **Classifier** is used when the publisher actually provides an artifact with that classifier; for example, sources, javadoc, or resources.
+- **`@extension` is artifact-only notation**: Gradle requests the artifact with that extension and **bypasses metadata-based resolution**; according to current documentation, it does not preserve standard variant/transitive handling.
+- Appending `@jar` to every dependency does **not** mean "more explicit": it can alter semantics. Prefer standard GAV and let Gradle use variant-aware metadata unless a special artifact is genuinely required.
 
-Version catalog TOML chỉ nắm group/name/version; nhu cầu classifier/extension chuyên biệt nên được diễn đạt bằng API thích hợp bên ngoài alias khi cần.
+A TOML version catalog only captures group/name/version; specialized classifier/extension needs should be expressed using the appropriate API outside the alias when necessary.
 
-## 9. Những dependency không dùng GAV external module
+## 9. Dependencies That Do Not Use External Module GAV
 
-Không phải mọi dependency ở Gradle đều là `group:name:version`.
+Not every dependency in Gradle is `group:name:version`.
 
 ### 9.1. ProjectDependency
 
-Một project khác trong cùng multi-project build:
+Another project within the same multi-project build:
 
 ```kotlin
 // build.gradle.kts
@@ -480,11 +480,11 @@ dependencies {
 }
 ```
 
-`:core` phải được khai báo ở settings (ví dụ `include(":core", ":app")`). Gradle dùng model và các variants của `ProjectDependency`, **không** tìm `:core` như một tọa độ Maven trên Internet. Task producing artifact được nối theo dependency model thích hợp.
+`:core` must be declared in settings (for example, `include(":core", ":app")`). Gradle uses the `ProjectDependency` model and variants; it does **not** look up `:core` as a Maven coordinate on the Internet. Artifact-producing tasks are wired according to the appropriate dependency model.
 
 ### 9.2. FileCollectionDependency
 
-Một file JAR local:
+A local JAR file:
 
 ```kotlin
 dependencies {
@@ -500,9 +500,9 @@ dependencies {
 }
 ```
 
-`libs/manual.jar` được giải quyết tương đối theo project hiện tại; file phải tồn tại. `FileCollectionDependency` không có metadata transitive giống một external module published. Khi có thể, dùng module dependency có nguồn và metadata rõ hơn.
+`libs/manual.jar` is resolved relative to the current project; the file must exist. `FileCollectionDependency` lacks transitive metadata like a published external module. Whenever possible, use a module dependency with clearer provenance and metadata.
 
-### 9.3. Plugin không phải implementation dependency
+### 9.3. A Plugin Is Not an implementation Dependency
 
 ```kotlin
 plugins {
@@ -513,13 +513,13 @@ dependencies {
 }
 ```
 
-`id("java")` yêu cầu plugin Gradle, còn `implementation(...)` yêu cầu module cho project. Không thêm plugin ID như library dependency rồi mong Gradle tự áp dụng plugin.
+`id("java")` requests a Gradle plugin, while `implementation(...)` requests a module for the project. Do not add a plugin ID as a library dependency and expect Gradle to apply the plugin automatically.
 
-## 10. Bài thực hành Java 17 hoàn chỉnh: GAV string
+## 10. Complete Java 17 Hands-On Lab: GAV String
 
-Ví dụ sau chạy được trên JDK 17 và Gradle Wrapper hỗ trợ JDK/Java toolchain 17, với mạng truy cập Maven Central hoặc artifact đã cache. Nó minh họa **một external module thực** và việc Gradle đưa thư viện lên compile/runtime classpath.
+The following example runs on JDK 17 and a Gradle Wrapper supporting JDK/Java toolchain 17, with network access to Maven Central or cached artifacts. It illustrates **a real external module** and how Gradle places the library onto the compile/runtime classpaths.
 
-### 10.1. Cây thư mục
+### 10.1. Directory Tree
 
 ```text
 gradle-dependency-lab/
@@ -564,7 +564,7 @@ dependencies {
 }
 ```
 
-Plugin `application` cung cấp Java support, `implementation` và task `run`. Gradle tải/đọc metadata và artifact Commons Lang3 theo repository khi configuration cần resolve.
+The `application` plugin provides Java support, `implementation`, and the `run` task. Gradle downloads/reads Commons Lang3 metadata and artifacts from the repository when the configuration needs resolution.
 
 **`src/main/java/demo/Main.java`:**
 
@@ -584,11 +584,11 @@ public final class Main {
 }
 ```
 
-Ở đây class Java thuộc package `demo` và có cùng tên `Main` như tên file `Main.java`, đúng với `application.mainClass = "demo.Main"`.
+Here the Java class belongs to package `demo` and has the same name `Main` as the file `Main.java`, matching `application.mainClass = "demo.Main"`.
 
-### 10.2. Chạy và xem kết quả
+### 10.2. Running and Observing Output
 
-Từ root project có Gradle Wrapper:
+From the project root with the Gradle Wrapper:
 
 ```bash
 ./gradlew --version
@@ -598,25 +598,25 @@ Từ root project có Gradle Wrapper:
 ./gradlew build
 ```
 
-Trên Windows, dùng `gradlew.bat` thay `./gradlew`. Nếu khởi tạo project mới chưa có Wrapper nhưng máy đã cài Gradle, có thể tạo Wrapper bằng `gradle wrapper` rồi dùng Wrapper cho mọi lệnh sau.
+On Windows, use `gradlew.bat` instead of `./gradlew`. When initializing a new project without a Wrapper on a machine where Gradle is already installed, you can generate the Wrapper with `gradle wrapper` and then use the Wrapper for all subsequent commands.
 
-**Stdout do chương trình Java in ra:**
+**Stdout printed by the Java program:**
 
 ```text
 Result=Gradle
 ```
 
-`StringUtils.capitalize("gradle")` trả `"Gradle"`; `-q` làm gọn log Gradle. Ngoài stdout chương trình, Gradle có thể có thông tin tải module hoặc trạng thái task tùy mức log/cache.
+`StringUtils.capitalize("gradle")` returns `"Gradle"`; `-q` keeps Gradle logs concise. Besides program stdout, Gradle may output module download info or task status depending on log level and cache state.
 
-### 10.3. Bản Groovy DSL tương đương
+### 10.3. Equivalent Groovy DSL Version
 
-Thay settings bằng **`settings.gradle`**:
+Replace settings with **`settings.gradle`**:
 
 ```groovy
 rootProject.name = 'gradle-dependency-lab'
 ```
 
-Thay build script bằng **`build.gradle`**:
+Replace the build script with **`build.gradle`**:
 
 ```groovy
 plugins {
@@ -642,11 +642,11 @@ dependencies {
 }
 ```
 
-Mã `src/main/java/demo/Main.java` **không thay đổi**. Hai file script này là **phiên bản thay thế cho các file Kotlin**; đừng để cả hai build script cùng active cho cùng một project khi làm bài tập.
+The code in `src/main/java/demo/Main.java` **does not change**. These two script files are **replacements for the Kotlin files**; do not leave both build scripts active in the same project while doing the exercise.
 
-### 10.4. Chuyển bài tập sang catalog có cấu trúc
+### 10.4. Converting the Exercise to a Structured Catalog
 
-Thêm `gradle/libs.versions.toml`:
+Add `gradle/libs.versions.toml`:
 
 ```toml
 [versions]
@@ -656,7 +656,7 @@ commonsLang3 = "3.17.0"
 commons-lang3 = { group = "org.apache.commons", name = "commons-lang3", version.ref = "commonsLang3" }
 ```
 
-Chỉ **thay** một dòng dependency trong Kotlin:
+Simply **replace** the single dependency line in Kotlin:
 
 ```kotlin
 dependencies {
@@ -664,7 +664,7 @@ dependencies {
 }
 ```
 
-Hoặc Groovy:
+Or Groovy:
 
 ```groovy
 dependencies {
@@ -672,11 +672,11 @@ dependencies {
 }
 ```
 
-Chạy lại `./gradlew -q run` và `./gradlew dependencies --configuration runtimeClasspath`. Khi alias trỏ đến cùng tọa độ/version, output Java vẫn là `Result=Gradle`. Không thêm cả GAV string và alias song song trong cùng dependency block.
+Re-run `./gradlew -q run` and `./gradlew dependencies --configuration runtimeClasspath`. Because the alias points to the same coordinates/version, the Java output remains `Result=Gradle`. Do not add both the GAV string and the alias side by side in the same dependency block.
 
-### 10.5. Kiểm tra với javac bên ngoài Gradle
+### 10.5. Verifying with javac Outside Gradle
 
-Nếu có JAR Commons Lang3 phiên bản 3.17.0 thật trong thư mục `lib`, Java 17 cũng có thể compile trực tiếp:
+If you have the real Commons Lang3 3.17.0 JAR in a `lib` directory, Java 17 can also compile directly:
 
 ```bash
 mkdir -p out
@@ -690,11 +690,11 @@ Stdout:
 Result=Gradle
 ```
 
-Trên Windows, dấu phân tách classpath là `;` (không phải `:`) và có thể dùng `mkdir out`. Các lệnh `javac` trên **yêu cầu JAR đã có ở `lib`**; khác với Gradle, `javac` không tự tìm/tải external module qua repository.
+On Windows, the classpath separator is `;` (not `:`) and you can use `mkdir out`. The `javac` commands above **require the JAR to already exist in `lib`**; unlike Gradle, `javac` does not automatically look up or download external modules from repositories.
 
-## 11. Kiểm tra dependency được resolve
+## 11. Inspecting Resolved Dependencies
 
-Từ bài tập:
+From the exercise:
 
 ```bash
 ./gradlew dependencies --configuration compileClasspath
@@ -703,30 +703,30 @@ Từ bài tập:
 ./gradlew --warning-mode all help
 ```
 
-- `dependencies` in dependency graph của configuration. Nếu module xuất hiện ở runtimeClasspath, nó đã tham gia scope tương ứng.
-- `dependencyInsight` giúp xác định dependency nào yêu cầu module, lý do chọn một version và ảnh hưởng của constraints/conflicts.
-- `--warning-mode all` đặc biệt hữu ích khi chuyển từ map notation cũ; các cảnh báo thực tế phụ thuộc Gradle version và những API project đang dùng.
-- Các lệnh phân tích dependency **không tự chứng minh** chương trình Java có hành vi đúng; vẫn cần `compileJava`, `test` nếu có và `run` khi dùng Application plugin.
+- `dependencies` prints the dependency graph of the configuration. If the module appears in `runtimeClasspath`, it participates in the corresponding scope.
+- `dependencyInsight` helps identify which dependency requested the module, why a version was selected, and the impact of constraints/conflicts.
+- `--warning-mode all` is especially useful when migrating away from legacy map notation; actual warnings depend on the Gradle version and APIs used by the project.
+- Dependency inspection commands **do not by themselves prove** that the Java program behaves correctly; you still need `compileJava`, `test` if applicable, and `run` when using the Application plugin.
 
-**Không đồng nhất version được khai báo với version đã được chọn.** Nếu `A` yêu cầu `g:n:1.0`, `B` yêu cầu `g:n:1.2`, conflict resolution và constraints/platform có thể dẫn đến một version chung. Một chuỗi GAV thường là *version request*. Nếu muốn enforce chính xác hoặc tái lập build lâu dài, cân nhắc rich versions, dependency locking và platform/BOM theo chính sách.
+**Do not equate the declared version with the selected version.** If `A` requests `g:n:1.0` and `B` requests `g:n:1.2`, conflict resolution and constraints/platforms can lead to a single common version. A GAV string is usually a *version request*. If you need exact enforcement or long-term build reproducibility, consider rich versions, dependency locking, and platforms/BOMs per policy.
 
-## 12. Migration an toàn từ map notation sang GAV string
+## 12. Safe Migration from Map Notation to GAV String
 
-Một quy trình cụ thể để không làm sai behavior:
+A concrete procedure to avoid altering behavior:
 
-1. Xác định **đúng configuration** (`implementation`, `api`, `testImplementation`...).
-2. Đọc đủ `group`, `name`, `version`; ghi lại qualifier như `-jre`, `-RC`, `-SNAPSHOT` nếu có.
-3. Kiểm tra có `classifier`, `extension`, `exclude`, `transitive`, `because` hay `version { ... }` không.
-4. Ghép `group:name:version` thành một chuỗi GAV; giữ nguyên configuration.
-5. Đưa các modifier hợp lệ sang configuration closure tương ứng, **không bỏ qua** exclusions hoặc chính sách version.
-6. Chỉ giữ **một declaration** sau migration.
-7. Đối chiếu `dependencies` và `dependencyInsight` trước/sau; chạy compile/test/run.
-8. Bật cảnh báo Gradle version hiện hành, kiểm tra khả năng tương thích trước Gradle 10.
+1. Identify the **exact configuration** (`implementation`, `api`, `testImplementation`...).
+2. Read the full `group`, `name`, and `version`; note any qualifiers such as `-jre`, `-RC`, or `-SNAPSHOT`.
+3. Check whether there is a `classifier`, `extension`, `exclude`, `transitive`, `because`, or `version { ... }`.
+4. Combine `group:name:version` into a single GAV string; keep the same configuration.
+5. Move valid modifiers into the corresponding configuration closure; **do not drop** exclusions or version policies.
+6. Keep only **one declaration** after migration.
+7. Compare `dependencies` and `dependencyInsight` before/after; run compile/test/run.
+8. Enable warnings on your current Gradle version and verify compatibility before Gradle 10.
 
-**Kotlin — trước/sau (chỉ chọn một block):**
+**Kotlin — before/after (choose only one block):**
 
 ```kotlin
-// Trước: legacy map/named arguments
+// Before: legacy map/named arguments
 dependencies {
     implementation(
         group = "org.example",
@@ -738,7 +738,7 @@ dependencies {
     }
 }
 
-// Sau: GAV string, giữ modifiers
+// After: GAV string, preserving modifiers
 dependencies {
     implementation("org.example:feature:2.0") {
         exclude(group = "org.slf4j", module = "slf4j-simple")
@@ -747,70 +747,70 @@ dependencies {
 }
 ```
 
-`org.example:feature:2.0` là module **giả định**, chỉ để minh họa. Đây là hai phiên bản thay thế, không phải hai dependency cùng tồn tại.
+`org.example:feature:2.0` is a **hypothetical** module, shown for illustration only. These are two alternative versions, not two coexisting dependencies.
 
-## 13. Những lỗi và hiểu lầm phổ biến
+## 13. Common Errors and Misconceptions
 
-| Biểu hiện | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `Could not find group:name:version` | Sai group/name/version, repository không chứa module, lỗi mạng hoặc quyền. | Đối chiếu GAV với publisher; kiểm tra project/settings repositories. |
-| `Unresolved reference: implementation` trong Kotlin | Chưa áp dụng plugin cung cấp configuration trước khi biên dịch script. | Áp dụng `java`/`application`/plugin thích hợp trong `plugins`. |
-| `Too many characters in a character literal` | Dùng `'g:n:v'` trong Kotlin. | Dùng `"g:n:v"`. |
-| Deprecation warning trong Gradle 9.1+ | Dùng map/named arguments trực tiếp trong dependency declaration. | Migrate sang GAV string hoặc version catalog. |
-| Nâng Gradle rồi build fail | Script vẫn dùng notation sẽ bị loại bỏ trong Gradle 10. | Chuyển cú pháp trước khi nâng; đối chiếu Wrapper/version. |
-| `libs.commons.lang3` không nhận diện | Thiếu catalog đúng tên hoặc alias sai. | Kiểm tra `gradle/libs.versions.toml`, `[libraries]` và sync Gradle. |
-| Version resolve không giống version trong TOML | Conflict resolution, constraints hoặc platform khác. | Dùng `dependencyInsight` xem selected version và lý do. |
-| `No matching variant` | Variant attributes không tương thích, không chỉ là vấn đề chuỗi GAV. | Kiểm tra Java target, plugin, metadata và yêu cầu variant. |
-| File JAR local không tìm thấy | `files("libs/x.jar")` trỏ sai project hoặc file không tồn tại. | Kiểm tra đường dẫn theo projectDir và file thật. |
-| Build chạy nhưng runtime `ClassNotFoundException` | Scope sai hoặc thiếu transitive dependency. | Kiểm tra `runtimeClasspath`, exclusions và `transitive`. |
-| Copy string và catalog alias cùng lúc | Duplicate declaration cùng module. | Chỉ giữ một notation cho dependency đó. |
-| Thêm `@jar` tùy tiện | Kích hoạt artifact-only, bỏ qua metadata-based resolution. | Dùng GAV thường; chỉ `@ext` khi thật sự cần artifact đặc biệt. |
-| Project dependency không tìm thấy | `:core` không được include hoặc project path sai. | Kiểm tra `settings.gradle(.kts)` và `./gradlew projects`. |
+| `Could not find group:name:version` | Wrong group/name/version, repository lacks the module, network or permission issue. | Verify GAV against the publisher; check project/settings repositories. |
+| `Unresolved reference: implementation` in Kotlin | Plugin providing the configuration has not been applied before script compilation. | Apply `java`/`application`/appropriate plugin in `plugins`. |
+| `Too many characters in a character literal` | Using `'g:n:v'` in Kotlin. | Use `"g:n:v"`. |
+| Deprecation warning in Gradle 9.1+ | Using map/named arguments directly in a dependency declaration. | Migrate to a GAV string or version catalog. |
+| Build fails after upgrading Gradle | Script still uses notation removed in Gradle 10. | Convert syntax prior to upgrading; verify Wrapper/version. |
+| `libs.commons.lang3` not recognized | Missing properly named catalog or wrong alias. | Check `gradle/libs.versions.toml`, `[libraries]`, and sync Gradle. |
+| Resolved version differs from version in TOML | Conflict resolution, constraints, or another platform. | Use `dependencyInsight` to inspect the selected version and reason. |
+| `No matching variant` | Incompatible variant attributes, not merely a GAV string issue. | Check Java target, plugins, metadata, and variant requirements. |
+| Local JAR file not found | `files("libs/x.jar")` points to the wrong project or the file does not exist. | Check the path relative to `projectDir` and the actual file. |
+| Build succeeds but runtime throws `ClassNotFoundException` | Wrong scope or missing transitive dependency. | Check `runtimeClasspath`, exclusions, and `transitive`. |
+| Copying both string and catalog alias | Duplicate declaration of the same module. | Keep only one notation for that dependency. |
+| Adding `@jar` arbitrarily | Activates artifact-only mode, bypassing metadata-based resolution. | Use standard GAV; only use `@ext` when a special artifact is genuinely needed. |
+| Project dependency not found | `:core` is not included or the project path is wrong. | Check `settings.gradle(.kts)` and `./gradlew projects`. |
 
-### Trường hợp dễ nhầm: cấu trúc TOML không bị deprecated
+### Easy-to-Confuse Case: TOML Structure Is Not Deprecated
 
 ```toml
 [libraries]
 commons-lang3 = { group = "org.apache.commons", name = "commons-lang3", version = "3.17.0" }
 ```
 
-Đây là **cấu trúc của version catalog**, không phải gọi `implementation(group=..., name=..., version=...)` trong Kotlin/Groovy. Không xóa catalog có cấu trúc chỉ vì đọc cảnh báo về *dependency map notation*.
+This is a **version catalog structure**, not calling `implementation(group=..., name=..., version=...)` in Kotlin/Groovy. Do not delete a structured catalog just because you read a warning about *dependency map notation*.
 
-## 14. Nguyên tắc bảo trì và bảo mật
+## 14. Maintenance and Security Principles
 
-- Dùng **GAV string** để khai báo trực tiếp ngắn gọn; dùng **catalog** khi có nhiều project và cần đồng bộ version.
-- Không thay phiên bản hoặc scope trong cùng thao tác đổi notation trừ khi có yêu cầu cụ thể.
-- Chỉ tin những repository được kiểm soát; đừng thêm kho lạ để “chữa” dependency not found.
-- Không hard-code token/mật khẩu repository vào build script; dùng Gradle properties/credentials và hệ thống secret CI.
-- Tránh dùng dynamic version như `1.+` nếu build cần kết quả tái lập; xem xét dependency locking và constraints.
-- Không ép classifier/extension khi metadata/variant-aware resolution thông thường đã chọn đúng artifact.
-- Đặt dependency của test đúng test configuration; cân nhắc `api` khi thư viện khác xuất hiện trong public API của `java-library`.
-- Dùng Gradle Wrapper để mọi thành viên chạy cùng phiên bản; đọc tài liệu deprecation theo phiên bản Wrapper thực tế.
-- Dùng `dependencyInsight` khi version hoặc transitive graph không như kỳ vọng, thay vì thêm nhiều declaration trùng nhau.
+- Use **GAV strings** for concise direct declarations; use a **catalog** when multiple projects need synchronized versions.
+- Do not change versions or scopes in the same operation as changing notation unless specifically required.
+- Trust only controlled repositories; do not add unknown repositories to "fix" dependency not found errors.
+- Do not hard-code repository tokens/passwords in build scripts; use Gradle properties/credentials and CI secret systems.
+- Avoid dynamic versions like `1.+` if the build requires reproducible results; consider dependency locking and constraints.
+- Do not force classifiers/extensions when standard metadata/variant-aware resolution already selects the right artifact.
+- Place test dependencies in test configurations; consider `api` when another library appears in the public API of a `java-library`.
+- Use the Gradle Wrapper so everyone runs the same version; read deprecation docs matching the actual Wrapper version.
+- Use `dependencyInsight` when versions or transitive graphs behave unexpectedly instead of adding duplicate declarations.
 
-## 15. Bảng tra nhanh
+## 15. Quick Reference Table
 
-| Nhu cầu | Viết thế nào | Trạng thái |
+| Need | How to Write It | Status |
 | --- | --- | --- |
-| Module trong Kotlin | `implementation("g:n:v")` | **Khuyến nghị.** |
-| Module trong Groovy | `implementation 'g:n:v'` | **Khuyến nghị.** |
-| Legacy map Kotlin | `implementation(group = "g", name = "n", version = "v")` | **Deprecated từ Gradle 9.1.** |
-| Legacy map Groovy | `implementation group: 'g', name: 'n', version: 'v'` | **Deprecated từ Gradle 9.1.** |
-| Version catalog cấu trúc | `{ group = "g", name = "n", version = "v" }` trong TOML | Hợp lệ cho catalog. |
-| Version catalog alias | `implementation(libs.commons.lang3)` | Phù hợp cho multi-project. |
-| Rich version | `implementation("g:n") { version { strictly("v") } }` | Dùng khi cần policy version. |
-| Loại trừ transitive | `implementation("g:n:v") { exclude(group = "...", module = "...") }` | Modifier hợp lệ, khác legacy map. |
-| Project nội bộ | `implementation(project(":core"))` | `ProjectDependency`, không tải Maven. |
-| JAR local | `implementation(files("libs/x.jar"))` | `FileCollectionDependency`, file phải tồn tại. |
-| Artifact đặc biệt | `runtimeOnly("g:n:v@zip")` | Artifact-only, bỏ qua metadata. |
+| Module in Kotlin | `implementation("g:n:v")` | **Recommended.** |
+| Module in Groovy | `implementation 'g:n:v'` | **Recommended.** |
+| Legacy Kotlin map | `implementation(group = "g", name = "n", version = "v")` | **Deprecated since Gradle 9.1.** |
+| Legacy Groovy map | `implementation group: 'g', name: 'n', version: 'v'` | **Deprecated since Gradle 9.1.** |
+| Structured version catalog | `{ group = "g", name = "n", version = "v" }` in TOML | Valid for catalogs. |
+| Version catalog alias | `implementation(libs.commons.lang3)` | Suitable for multi-project builds. |
+| Rich version | `implementation("g:n") { version { strictly("v") } }` | Use when a version policy is required. |
+| Transitive exclusion | `implementation("g:n:v") { exclude(group = "...", module = "...") }` | Valid modifier, distinct from legacy map. |
+| Internal project | `implementation(project(":core"))` | `ProjectDependency`, does not download from Maven. |
+| Local JAR | `implementation(files("libs/x.jar"))` | `FileCollectionDependency`, file must exist. |
+| Special artifact | `runtimeOnly("g:n:v@zip")` | Artifact-only, bypasses metadata. |
 
-**Tóm tắt cuối cùng:** `group:name:version` là một cách viết *danh tính module*, còn `implementation`/`testImplementation` là *phạm vi sử dụng*. Dạng map/named arguments cũ giúp người học đọc build lịch sử nhưng không nên dùng cho code mới; version catalog TOML với `group`, `name`, `version` là lựa chọn có cấu trúc hiện đại. Kiểm chứng bằng repository, resolved dependency graph và kết quả build thật thay vì chỉ nhìn cú pháp.
+**Final Summary:** `group:name:version` is a way to express *module identity*, whereas `implementation`/`testImplementation` represents *scope of use*. Legacy map/named-arguments notation helps learners read historical builds but should not be used in new code; TOML version catalogs with `group`, `name`, and `version` are the modern structured choice. Verify against repositories, the resolved dependency graph, and actual build outputs instead of looking only at syntax.
 
-### Nguồn tham khảo chính thức
+### Official References
 
-- [Gradle — Declaring Dependencies](https://docs.gradle.org/current/userguide/declaring_dependencies_basics.html): các loại dependency, GAV, map deprecation.
-- [Gradle — Best Practices for Dependencies](https://docs.gradle.org/current/userguide/best_practices_dependencies.html): ưu tiên string GAV, migration.
-- [Gradle — Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html): alias và TOML cấu trúc.
+- [Gradle — Declaring Dependencies](https://docs.gradle.org/current/userguide/declaring_dependencies_basics.html): dependency types, GAV, map deprecation.
+- [Gradle — Best Practices for Dependencies](https://docs.gradle.org/current/userguide/best_practices_dependencies.html): preferring GAV strings, migration.
+- [Gradle — Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html): aliases and structured TOML.
 - [Gradle — DependencyHandler API](https://docs.gradle.org/current/kotlin-dsl/gradle/org.gradle.api.artifacts.dsl/-dependency-handler/index.html): module/project/file dependencies.
-- [Gradle — Resolving Specific Artifacts](https://docs.gradle.org/current/userguide/resolving_specific_artifacts.html): classifier và artifact-only.
+- [Gradle — Resolving Specific Artifacts](https://docs.gradle.org/current/userguide/resolving_specific_artifacts.html): classifiers and artifact-only.
 - [Gradle — Rich Versions](https://docs.gradle.org/current/userguide/rich_versions.html): strictly, require, prefer, reject.

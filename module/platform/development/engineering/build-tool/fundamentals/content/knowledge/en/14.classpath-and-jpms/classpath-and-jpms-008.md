@@ -1,54 +1,54 @@
-# Mô-đun build và mô-đun JPMS: hai ranh giới cần phân biệt
+# Build Modules and JPMS Modules: Two Boundaries to Distinguish
 
-Trong dự án Java, từ “module” thường được dùng cho hai khái niệm khác nhau. Một bên là **project/module của build tool**, chẳng hạn một subproject trong Gradle multi-project build. Bên kia là **module của Java Platform Module System (JPMS)**, được mô tả bằng file `module-info.java` và được Java compiler/JVM nhận diện trên module path.
+In Java projects, the word "module" is commonly used for two different concepts. On one side is a **build tool project/module**, such as a subproject in a Gradle multi-project build. On the other side is a **Java Platform Module System (JPMS) module**, described by a `module-info.java` file and recognized by the Java compiler and JVM on the module path.
 
-Hai khái niệm này có thể cùng xuất hiện trong một repository và thường phối hợp với nhau, nhưng chúng không đồng nhất. Gradle project xác định cách mã nguồn, task, dependency và artifact được tổ chức để build. JPMS module xác định một đơn vị mã Java có tên, tập package được export, dependency module được yêu cầu và các quy tắc truy cập ở compile/runtime.
+These two concepts can coexist in the same repository and often work together, yet they are not identical. A Gradle project defines how source code, tasks, dependencies, and artifacts are organized for building. A JPMS module defines a named Java code unit, its exported packages, its required module dependencies, and its compile/runtime access rules.
 
-Nếu nhầm hai ranh giới này, ta dễ cho rằng thêm `include 'domain'` trong `settings.gradle` sẽ tự tạo ra một JPMS module, hoặc khai báo `requires com.example.domain` trong `module-info.java` sẽ tự khiến Gradle tải dependency tương ứng. Cả hai suy luận đều sai. Một dự án modular hóa đúng thường cần cấu hình ở cả build tool và JPMS, mỗi bên giải quyết một phần việc riêng.
+Confusing these two boundaries makes it easy to assume that adding `include 'domain'` in `settings.gradle` automatically creates a JPMS module, or that declaring `requires com.example.domain` in `module-info.java` makes Gradle download the corresponding dependency. Both assumptions are false. A properly modularized project typically requires configuration in both the build tool and JPMS, each handling its own part of the job.
 
-## 1. Hai khái niệm “module” thuộc hai hệ thống khác nhau
+## 1. Two "module" concepts belong to two different systems
 
-Gradle tổ chức công việc build theo build và project. JPMS tổ chức chương trình Java theo module và package. Một Gradle project có thể tạo ra một JAR là JPMS module; nhưng tên Gradle project không tự động trở thành tên JPMS module.
+Gradle organizes build work around builds and projects. JPMS organizes Java programs around modules and packages. A Gradle project can produce a JAR that is a JPMS module, yet the Gradle project name does not automatically become the JPMS module name.
 
-| Khía cạnh | Gradle project / build module | JPMS module |
+| Aspect | Gradle project / build module | JPMS module |
 |---|---|---|
-| Hệ thống quản lý | Gradle | Java Platform Module System |
-| Định nghĩa chính | `settings.gradle`, build scripts, plugin | `module-info.java` hoặc quy tắc automatic module |
-| Đơn vị tổ chức | Project trong một Gradle build | Module có tên trong module graph |
-| Quan hệ phụ thuộc | Dependency declaration và project dependency | Chỉ thị `requires` trong module descriptor |
-| Phạm vi truy cập | Build logic, source sets, configurations, tasks | Package exports, readability, opens |
-| Đầu ra thường gặp | Project output, JAR, WAR, distribution | Thường là modular JAR hoặc module directory |
-| Thời điểm có tác dụng | Initialization, configuration và execution của Gradle | Compile-time và runtime của Java compiler/JVM |
-| Câu hỏi trả lời | Project nào build trước, task nào chạy, artifact nào được tạo? | Module nào đọc được module nào, package nào được truy cập? |
+| Managing system | Gradle | Java Platform Module System |
+| Primary definition | `settings.gradle`, build scripts, plugins | `module-info.java` or automatic module rules |
+| Unit of organization | Project within a Gradle build | Named module in the module graph |
+| Dependency relationship | Dependency declarations and project dependencies | `requires` directives in module descriptor |
+| Access scope | Build logic, source sets, configurations, tasks | Package exports, readability, opens |
+| Typical output | Project outputs, JARs, WARs, distributions | Usually modular JARs or module directories |
+| When effective | Gradle initialization, configuration, and execution | Java compiler compile-time and JVM runtime |
+| Question answered | Which project builds first, which tasks run, which artifact is produced? | Which module reads which module, which packages are accessible? |
 
-Có thể hình dung một repository như sau:
+You can picture a repository like this:
 
 ~~~text
-commerce-platform/                 # Một Gradle build
+commerce-platform/                 # A Gradle build
 ├── settings.gradle
 ├── build.gradle
-├── orders-app/                     # Một Gradle project
+├── orders-app/                     # A Gradle project
 │   ├── build.gradle
 │   └── src/main/java/
 │       └── module-info.java         # JPMS module descriptor
-└── orders-domain/                  # Một Gradle project khác
+└── orders-domain/                  # Another Gradle project
     ├── build.gradle
     └── src/main/java/
-        └── module-info.java         # JPMS module descriptor khác
+        └── module-info.java         # Another JPMS module descriptor
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `orders-app` và `orders-domain` là Gradle project paths.
-- Hai file `module-info.java` định nghĩa hai JPMS modules.
-- Gradle quản lý việc biên dịch và tạo artifact cho từng project.
-- JPMS kiểm soát quan hệ module giữa các JAR khi compile hoặc chạy.
+- `orders-app` and `orders-domain` are Gradle project paths.
+- The two `module-info.java` files define two JPMS modules.
+- Gradle manages compiling and producing artifacts for each project.
+- JPMS governs module relationships between the JARs during compilation or execution.
 
-Tên project có thể là `orders-domain` trong khi tên JPMS module là `com.example.orders.domain`. Hai tên phục vụ hai mục đích khác nhau và không cần giống nhau.
+The project name might be `orders-domain` while the JPMS module name is `com.example.orders.domain`. The two names serve different purposes and do not need to match.
 
-## 2. Gradle project là ranh giới tổ chức build
+## 2. A Gradle project is a build organization boundary
 
-Một Gradle build có thể gồm root project và nhiều subproject. Cấu trúc này được khai báo trong settings script.
+A Gradle build can contain a root project and multiple subprojects. This structure is declared in the settings script.
 
 ~~~groovy
 rootProject.name = 'commerce-platform'
@@ -58,11 +58,11 @@ include 'orders-app'
 include 'reporting'
 ~~~
 
-Các lệnh `include` đưa project vào build. Mỗi project có thể có build script riêng, plugin riêng, source sets, configurations, task và output directory riêng.
+`include` statements add projects to the build. Each project can have its own build script, plugins, source sets, configurations, tasks, and output directories.
 
-Gradle project giúp nhóm chia mã nguồn thành các phần có trách nhiệm rõ ràng, quản lý dependency giữa project, áp dụng plugin hoặc convention chung, chạy task theo project path và tạo artifact riêng.
+Gradle projects help teams divide source code into clearly scoped responsibilities, manage inter-project dependencies, apply shared plugins or conventions, run tasks by project path, and produce separate artifacts.
 
-Ví dụ dependency giữa hai Gradle project:
+Example dependency between two Gradle projects:
 
 ~~~groovy
 // orders-app/build.gradle
@@ -71,15 +71,15 @@ dependencies {
 }
 ~~~
 
-Dòng này khai báo rằng project `orders-app` phụ thuộc vào component do Gradle project `orders-domain` cung cấp. Gradle sử dụng quan hệ đó để thiết lập dependency cho configuration và task graph phù hợp. Tuy nhiên, nó chưa nói package nào của domain được phép truy cập ở cấp Java module. Đó là trách nhiệm của JPMS.
+This line declares that project `orders-app` depends on the component provided by Gradle project `orders-domain`. Gradle uses that relationship to wire dependencies into the appropriate configurations and task graphs. However, it does not specify which packages in domain are accessible at the Java module level. That is JPMS's responsibility.
 
-### 2.1. Project dependency không phải chỉ thị JPMS
+### 2.1. A project dependency is not a JPMS directive
 
-Một Gradle project dependency có thể giúp Gradle đưa output của project producer vào classpath hoặc module path của consumer tùy cách build được cấu hình. Nhưng bản thân dòng `implementation project(':orders-domain')` không thay thế `requires` trong module descriptor.
+A Gradle project dependency helps Gradle place the producer project's output onto the consumer's classpath or module path depending on how the build is configured. Yet the line `implementation project(':orders-domain')` itself does not replace `requires` in the module descriptor.
 
-Ngược lại, một chỉ thị `requires com.example.orders.domain` không khai báo cho Gradle biết project nào hoặc repository nào cung cấp module đó. Compiler chỉ có thể resolve tên module nếu module tương ứng đã được cung cấp trên module path của invocation compile.
+Conversely, a `requires com.example.orders.domain` directive does not tell Gradle which project or repository provides that module. The compiler can only resolve the module name if the corresponding module has already been placed on the module path of that compilation invocation.
 
-Với một ứng dụng modular, thường cần cả hai khai báo:
+In a modular application, both declarations are normally needed:
 
 ~~~groovy
 // orders-app/build.gradle
@@ -95,20 +95,20 @@ module com.example.orders.app {
 }
 ~~~
 
-Khai báo Gradle cho build biết dependency component nằm ở đâu. Khai báo JPMS cho compiler và JVM biết module app cần đọc module domain.
+The Gradle declaration tells the build where the dependency component resides. The JPMS declaration tells the compiler and JVM that the app module needs to read the domain module.
 
-## 3. JPMS module là ranh giới của chương trình Java
+## 3. A JPMS module is a Java program boundary
 
-JPMS được giới thiệu trong Java 9 để bổ sung hệ thống module cho nền tảng Java. Một JPMS module có tên, chứa các package và có thể khai báo:
+JPMS was introduced in Java 9 to add a module system to the Java platform. A JPMS module has a name, contains packages, and can declare:
 
-- Những module mà nó cần đọc thông qua `requires`.
-- Những package được công khai cho module khác thông qua `exports`.
-- Những package được mở cho reflection thông qua `opens`.
-- Các service mà module sử dụng hoặc cung cấp thông qua `uses` và `provides`.
+- Which modules it needs to read via `requires`.
+- Which packages are exposed to other modules via `exports`.
+- Which packages are opened for reflection via `opens`.
+- Which services the module consumes or supplies via `uses` and `provides`.
 
-Một module tường minh (explicit/named module) thường có descriptor `module-info.java` ở root của source module. Khi biên dịch và đóng gói, descriptor trở thành `module-info.class` trong modular JAR.
+An explicit (named) module typically has a `module-info.java` descriptor at the root of the module's sources. Once compiled and packaged, the descriptor becomes `module-info.class` inside a modular JAR.
 
-Ví dụ:
+Example:
 
 ~~~java
 module com.example.orders.domain {
@@ -116,16 +116,16 @@ module com.example.orders.domain {
 }
 ~~~
 
-Module có tên `com.example.orders.domain` và chỉ export package `com.example.orders.api`. Những package khác trong module không tự động trở thành API công khai cho module khác.
+The module is named `com.example.orders.domain` and exports only package `com.example.orders.api`. Other packages in the module do not automatically become public APIs for other modules.
 
-JPMS cung cấp hai cơ chế quan trọng:
+JPMS provides two key mechanisms:
 
-- **Readability:** module này có thể đọc module khác hay không.
-- **Encapsulation/accessibility:** package và type nào được module khác truy cập.
+- **Readability:** whether one module can read another module.
+- **Encapsulation/accessibility:** which packages and types other modules can access.
 
-Việc một JAR có trên filesystem hoặc có mặt trong dependency graph của Gradle không tự động có nghĩa mọi package trong JAR đều được module khác truy cập.
+Having a JAR on the filesystem or present in Gradle's dependency graph does not automatically mean every package in that JAR is accessible to other modules.
 
-### 3.1. `requires`: khai báo module cần đọc
+### 3.1. `requires`: declaring modules to read
 
 ~~~java
 module com.example.orders.app {
@@ -135,9 +135,9 @@ module com.example.orders.app {
 }
 ~~~
 
-Chỉ thị `requires` tạo quan hệ readability từ app tới domain. Tên ở đây là JPMS module name, không phải tên project Gradle hoặc Maven artifactId. Các module nền tảng như `java.logging` và `java.sql` được cung cấp bởi JDK; module bên thứ ba cần được cung cấp trên module path.
+The `requires` directive creates a readability relationship from app to domain. The names here are JPMS module names, not Gradle project names or Maven artifactIds. Platform modules like `java.logging` and `java.sql` are supplied by the JDK; third-party modules must be supplied on the module path.
 
-### 3.2. `exports`: công khai package nào
+### 3.2. `exports`: which packages are exposed
 
 ~~~java
 module com.example.orders.domain {
@@ -145,13 +145,13 @@ module com.example.orders.domain {
 }
 ~~~
 
-Module consumer có thể truy cập các public type thuộc package được export nếu module đó cũng đọc được domain. Public class nằm trong package không export không mặc nhiên trở thành API có thể truy cập từ module khác.
+A consuming module can access public types belonging to the exported package if that module also reads domain. Public classes inside unexported packages do not automatically become APIs accessible to other modules.
 
-Đây là khác biệt với classpath truyền thống, nơi public class thường có thể được nhìn thấy miễn là JAR nằm trên classpath và package/type không bị hạn chế bởi các cơ chế khác.
+This contrasts with the traditional classpath, where public classes are usually visible as long as the JAR is on the classpath and the packages/types are not restricted by other mechanisms.
 
-### 3.3. `opens`: cho phép reflection
+### 3.3. `opens`: permitting reflection
 
-Một số framework cần reflection để truy cập field, constructor hoặc member không public. JPMS phân biệt export package cho truy cập thông thường và open package cho reflection.
+Some frameworks need reflection to access fields, constructors, or non-public members. JPMS distinguishes exporting a package for normal access from opening a package for reflection.
 
 ~~~java
 module com.example.orders.domain {
@@ -160,40 +160,40 @@ module com.example.orders.domain {
 }
 ~~~
 
-`opens` mở package cho deep reflection theo quy tắc JPMS. Có thể dùng qualified opens để chỉ mở cho một module cụ thể:
+`opens` opens the package for deep reflection under JPMS rules. You can use qualified opens to open only to a specific module:
 
 ~~~java
 opens com.example.orders.internal.persistence to org.hibernate.orm.core;
 ~~~
 
-Không nên mở toàn bộ module bằng `open module` nếu chỉ một số package cần reflection. Mở rộng quá mức làm giảm hiệu quả đóng gói mà JPMS mang lại.
+Do not open an entire module with `open module` if only a few packages require reflection. Over-opening reduces the encapsulation benefits JPMS provides.
 
-## 4. Một Gradle project và một JPMS module không có quan hệ một-một bắt buộc
+## 4. A Gradle project and a JPMS module have no mandatory one-to-one mapping
 
-Trong nhiều dự án, một Gradle project Java tạo một JAR có một JPMS module descriptor. Đây là cách tổ chức dễ hiểu, nhưng không phải quy tắc đồng nhất giữa hai hệ thống.
+In many projects, one Java Gradle project produces one JAR containing one JPMS module descriptor. This is a clean convention, but not a rigid rule across the two systems.
 
-Các trường hợp có thể gặp:
+Possible arrangements include:
 
-1. Một Gradle project tạo một modular JAR chứa một JPMS module.
-2. Một Gradle project tạo JAR không có module descriptor; khi đặt trên module path, JAR có thể được xử lý như automatic module.
-3. Một Gradle project tạo artifact chỉ dùng trên classpath, không tham gia module graph như named module.
-4. Một Gradle build gồm nhiều project, mỗi project tạo một JPMS module riêng.
-5. Một build có project chỉ chứa build logic, script, resource hoặc tooling, không tạo JPMS module nào.
-6. Một project có nhiều source sets hoặc nhiều artifact; cách tổ chức JPMS cho các artifact đó cần được thiết kế riêng, không thể mặc định rằng mỗi source set là một module độc lập.
+1. One Gradle project produces one modular JAR containing one JPMS module.
+2. One Gradle project produces a JAR without a module descriptor; when placed on the module path, it can be treated as an automatic module.
+3. One Gradle project produces an artifact used solely on the classpath, not participating in the module graph as a named module.
+4. A Gradle build contains multiple projects, each producing a separate JPMS module.
+5. A build includes a project containing only build logic, scripts, resources, or tooling, producing no JPMS module at all.
+6. One project has multiple source sets or multiple artifacts; how JPMS is structured across those artifacts must be designed explicitly, rather than assuming each source set is an independent module.
 
-Vì thế, khi nghe “module domain”, cần xác định ngữ cảnh đang nói về Gradle project, Maven artifact, JPMS module hay một module nghiệp vụ theo cách gọi của nhóm.
+Therefore, when someone says "the domain module," clarify whether the context means a Gradle project, a Maven artifact, a JPMS module, or a business domain module in the team's terminology.
 
-## 5. Tên Gradle project, Maven artifact và JPMS module name
+## 5. Gradle project name, Maven artifact, and JPMS module name
 
-Ba loại tên này có thể khác nhau:
+These three identifiers can differ:
 
-| Loại tên | Ví dụ | Được dùng ở đâu? |
+| Name type | Example | Where is it used? |
 |---|---|---|
-| Gradle project path | `:orders-domain` | Task path, project dependency, cấu trúc build |
-| Maven coordinates | `com.example:orders-domain:1.4.0` | Repository và dependency declaration |
-| JPMS module name | `com.example.orders.domain` | `requires`, module path và module resolution |
+| Gradle project path | `:orders-domain` | Task paths, project dependencies, build structure |
+| Maven coordinates | `com.example:orders-domain:1.4.0` | Repositories and dependency declarations |
+| JPMS module name | `com.example.orders.domain` | `requires`, module path, and module resolution |
 
-Ví dụ build script:
+Build script example:
 
 ~~~groovy
 dependencies {
@@ -209,88 +209,88 @@ module com.example.orders.domain {
 }
 ~~~
 
-Không có quy tắc bắt buộc rằng artifactId `orders-domain` phải bằng module name `com.example.orders.domain`. Tuy nhiên, nên chọn tên JPMS ổn định, dễ hiểu và tránh xung đột với module khác.
+There is no mandatory rule that artifactId `orders-domain` must equal module name `com.example.orders.domain`. However, choose a stable, clear JPMS name that avoids collisions with other modules.
 
-### 5.1. Module name của modular JAR
+### 5.1. Module name of a modular JAR
 
-Với explicit module, tên module được khai báo trong `module-info.java`. Đây là nguồn xác định rõ ràng nhất.
+For an explicit module, the module name is declared in `module-info.java`. This is the most unambiguous source.
 
-Nếu JAR không có descriptor, nó có thể trở thành automatic module khi được đặt trên module path. Tên automatic module có thể được xác định từ manifest attribute `Automatic-Module-Name` nếu có; nếu không, tên có thể được suy ra từ tên file JAR theo quy tắc của Java.
+If a JAR lacks a descriptor, it can become an automatic module when placed on the module path. The automatic module name can be read from the manifest attribute `Automatic-Module-Name` if present; otherwise, a name is derived from the JAR filename under Java's naming rules.
 
-Ví dụ manifest:
+Manifest example:
 
 ~~~text
 Manifest-Version: 1.0
 Automatic-Module-Name: com.example.legacy.client
 ~~~
 
-Khai báo `Automatic-Module-Name` giúp tên module ổn định hơn khi filename hoặc version thay đổi. Nếu dự án có kế hoạch hỗ trợ JPMS, nên cung cấp tên module ổn định thay vì phụ thuộc vào tên file suy diễn.
+Declaring `Automatic-Module-Name` keeps the module name stable when the filename or version changes. If a project plans to support JPMS, provide a stable module name rather than relying on filename-derived names.
 
-### 5.2. Automatic module không giống explicit module
+### 5.2. Automatic modules are not the same as explicit modules
 
-Automatic module là cách tương thích để thư viện JAR cũ có thể tham gia module path dù chưa có `module-info.java`. Nó có tên module và có thể được các named module yêu cầu, nhưng quy tắc encapsulation và dependency của nó khác explicit module.
+Automatic modules are a compatibility mechanism so legacy JARs can participate on the module path even without `module-info.java`. They have a module name and can be required by named modules, yet their encapsulation and dependency rules differ from explicit modules.
 
-Automatic module thường đọc các module khác theo quy tắc rộng hơn và export các package của nó. Vì vậy, nó là cầu nối chuyển tiếp, không thay thế thiết kế module descriptor tường minh khi cần kiểm soát API chặt chẽ.
+Automatic modules generally read other modules more broadly and export all of their own packages. Thus, they act as a migration bridge rather than a substitute for an explicit module descriptor when strict API boundaries are desired.
 
-## 6. Classpath và module path là hai cách cung cấp thư viện khác nhau
+## 6. Classpath and module path are two different ways of supplying libraries
 
-Java compiler và JVM có hai cơ chế quan trọng để tìm code:
+The Java compiler and JVM have two primary mechanisms for locating code:
 
-- **Classpath:** tập hợp class directory và JAR được xem như classpath. Các class trên classpath thuộc unnamed module trong mô hình JPMS.
-- **Module path:** nơi chứa các module có tên mà Java module system sẽ resolve thành module graph.
+- **Classpath:** a collection of class directories and JARs treated as a classpath. Classes on the classpath belong to the unnamed module in the JPMS model.
+- **Module path:** the location containing named modules that the Java module system resolves into a module graph.
 
-Ví dụ compile truyền thống:
+Traditional compilation example:
 
 ~~~bash
 javac -cp libs/orders-domain.jar -d out src/com/example/app/Main.java
 ~~~
 
-Ví dụ compile theo JPMS:
+JPMS compilation example:
 
 ~~~bash
 javac --module-path mods -d out src/module-info.java src/com/example/app/Main.java
 ~~~
 
-Ví dụ chạy trên classpath:
+Running on the classpath:
 
 ~~~bash
 java -cp app.jar:libs/* com.example.app.Main
 ~~~
 
-Ví dụ chạy theo module:
+Running as a module:
 
 ~~~bash
 java --module-path mods --module com.example.orders.app/com.example.orders.app.Main
 ~~~
 
-Trên Windows, dấu phân cách classpath thường là dấu chấm phẩy; trên Unix-like systems thường là dấu hai chấm. Ví dụ chạy thực tế cần dùng đúng cú pháp của hệ điều hành.
+On Windows, the classpath separator is usually a semicolon; on Unix-like systems, it is usually a colon. Actual launch commands must use the syntax appropriate for the operating system.
 
 ### 6.1. Unnamed module
 
-Code trên classpath không có module descriptor được xem như thuộc unnamed module. Trong ứng dụng truyền thống, nhiều JAR trên classpath cùng góp phần tạo thành môi trường class loading không có ranh giới named-module rõ ràng.
+Code on the classpath without a module descriptor is treated as belonging to the unnamed module. In traditional applications, multiple JARs on the classpath combine to form a class-loading environment without explicit named-module boundaries.
 
-Một named module không thể khai báo `requires` tới unnamed module. Vì vậy, nếu ứng dụng có `module-info.java` nhưng một dependency cần thiết chỉ được đưa lên classpath thay vì module path, compiler có thể không tìm thấy module name được yêu cầu.
+A named module cannot declare `requires` on an unnamed module. Consequently, if an application has `module-info.java` while a needed dependency is placed only on the classpath instead of the module path, the compiler may fail to find the required module name.
 
-Đây là lý do classpath/module path phải được cấu hình nhất quán với module descriptor.
+This is why classpath/module path configuration must remain consistent with module descriptors.
 
-### 6.2. Module path không chỉ là một classpath có tên khác
+### 6.2. The module path is not just a classpath by another name
 
-Khi sử dụng module path, compiler/runtime phải resolve module graph và kiểm tra các quy tắc JPMS như:
+When using the module path, the compiler/runtime must resolve the module graph and verify JPMS rules such as:
 
-- Module được yêu cầu có tồn tại không?
-- Có nhiều module cùng tên gây xung đột không?
-- Quan hệ readability có hợp lệ không?
-- Package có được export tới consumer không?
-- Có split package hoặc xung đột package không?
-- Module có phù hợp với yêu cầu runtime và phiên bản Java không?
+- Does the required module exist?
+- Are there conflicting modules with the same name?
+- Are readability relationships valid?
+- Is the package exported to the consumer?
+- Are there split packages or package conflicts?
+- Does the module match runtime and Java version requirements?
 
-Classpath truyền thống không thực thi cùng bộ quy tắc encapsulation và readability này.
+The traditional classpath does not enforce this same set of encapsulation and readability rules.
 
-## 7. Gradle hỗ trợ JPMS như thế nào?
+## 7. How does Gradle support JPMS?
 
-Gradle vẫn là build tool: nó quản lý project, dependency configurations, task graph và artifact. Khi project sử dụng JPMS, Gradle cần cung cấp module path phù hợp cho các task biên dịch và chạy.
+Gradle remains the build tool: it manages projects, dependency configurations, the task graph, and artifacts. When a project uses JPMS, Gradle must supply the appropriate module path for compilation and execution tasks.
 
-Java plugin có hỗ trợ suy luận module path (module path inference). Có thể cấu hình rõ trong build script:
+The Java plugin supports module path inference. You can configure it explicitly in the build script:
 
 ~~~groovy
 plugins {
@@ -302,13 +302,13 @@ java {
 }
 ~~~
 
-Khi bật inference, Gradle có thể nhận diện các dependency có module descriptor hoặc automatic module phù hợp và đặt chúng lên module path cho các task Java liên quan theo quy tắc của plugin. Hành vi cụ thể còn phụ thuộc phiên bản Gradle, JDK, cấu trúc source set và dependency được resolve.
+When inference is enabled, Gradle can recognize dependencies with module descriptors or suitable automatic modules and place them onto the module path for relevant Java tasks according to plugin rules. Exact behavior also depends on the Gradle version, JDK, source set structure, and resolved dependencies.
 
-Không nên tự suy luận rằng mọi dependency sẽ tự động lên module path chỉ vì project có file `module-info.java`. Hãy kiểm tra Gradle version, cấu hình modularity và compiler arguments thực tế.
+Do not assume every dependency will automatically go onto the module path solely because the project has `module-info.java`. Check the Gradle version, modularity configuration, and actual compiler arguments.
 
-### 7.1. Gradle dependency và `requires` cần khớp nhau
+### 7.1. Gradle dependencies and `requires` must align
 
-Giả sử project app cần domain:
+Suppose the app project needs domain:
 
 ~~~groovy
 // orders-app/build.gradle
@@ -317,7 +317,7 @@ dependencies {
 }
 ~~~
 
-Và module descriptor:
+And the module descriptor:
 
 ~~~java
 // orders-app/src/main/java/module-info.java
@@ -326,7 +326,7 @@ module com.example.orders.app {
 }
 ~~~
 
-Phía domain:
+On the domain side:
 
 ~~~java
 // orders-domain/src/main/java/module-info.java
@@ -335,25 +335,25 @@ module com.example.orders.domain {
 }
 ~~~
 
-Ba phần phối hợp:
+Three pieces work together:
 
-1. Settings script đưa cả hai Gradle project vào build.
-2. Dependency declaration giúp Gradle cung cấp output của domain cho app.
-3. JPMS descriptors xác định app đọc domain và domain export package API nào.
+1. The settings script includes both Gradle projects in the build.
+2. The dependency declaration lets Gradle supply domain's output to app.
+3. JPMS descriptors specify that app reads domain and which API packages domain exports.
 
-Nếu thiếu bước 2, compiler có thể không có domain module trên module path. Nếu thiếu bước 3, Gradle vẫn có thể build dependency như một project component, nhưng JPMS không có quan hệ module được khai báo như mong đợi.
+Without step 2, the compiler may lack the domain module on the module path. Without step 3, Gradle can still build the dependency as a project component, yet JPMS lacks the expected declared module relationship.
 
-### 7.2. Gradle project dependency không bảo đảm JPMS module name đúng
+### 7.2. A Gradle project dependency does not guarantee the right JPMS module name
 
-Dòng:
+The line:
 
 ~~~groovy
 implementation project(':orders-domain')
 ~~~
 
-chỉ tham chiếu Gradle project path. Tên JPMS module phải được lấy từ module descriptor hoặc quy tắc automatic module của artifact. Không được tự lấy project name làm giá trị cho `requires`.
+references only a Gradle project path. The JPMS module name must come from the artifact's module descriptor or automatic module rules. Never assume the project name can be used as the value for `requires`.
 
-Ví dụ, project path là `:orders-domain` nhưng descriptor khai báo:
+For example, if the project path is `:orders-domain` while the descriptor declares:
 
 ~~~java
 module com.acme.sales.domain {
@@ -361,27 +361,27 @@ module com.acme.sales.domain {
 }
 ~~~
 
-Thì consumer cần dùng:
+then the consumer must use:
 
 ~~~java
 requires com.acme.sales.domain;
 ~~~
 
-Không phải `requires orders-domain;`.
+Not `requires orders-domain;`.
 
-## 8. `api` / `implementation` của Gradle khác `exports` / `requires` của JPMS
+## 8. Gradle `api` / `implementation` vs. JPMS `exports` / `requires`
 
-Đây là một trong những điểm dễ nhầm nhất khi modular hóa Java.
+This is one of the most common points of confusion when modularizing Java.
 
-| Gradle | JPMS | Ý nghĩa |
+| Gradle | JPMS | Meaning |
 |---|---|---|
-| `implementation` | Không tương đương trực tiếp | Dependency phục vụ implementation của Gradle component |
-| `api` | Không đồng nghĩa với `exports` | Dependency được đưa vào API/compile contract của consumer theo Java Library plugin |
-| Project/module dependency | `requires` | Một bên nối component trong build; một bên tạo readability giữa JPMS modules |
-| Published API variant | `exports` | Một bên mô tả dependency/component cho consumer build; một bên công khai package Java |
-| Runtime dependency | `requires` / module resolution | Có liên quan nhưng khác lớp quản lý và không thay thế nhau |
+| `implementation` | No direct equivalent | Dependency used internally by the Gradle component's implementation |
+| `api` | Not synonymous with `exports` | Dependency exposed in the consumer's API/compile contract under the Java Library plugin |
+| Project/module dependency | `requires` | One connects components in the build; the other establishes readability between JPMS modules |
+| Published API variant | `exports` | One describes dependencies/components for consumer builds; the other exposes a Java package |
+| Runtime dependency | `requires` / module resolution | Related, yet at different management layers and not interchangeable |
 
-Ví dụ một library có public API sử dụng type từ module khác:
+Example of a library whose public API uses types from another module:
 
 ~~~groovy
 plugins {
@@ -400,23 +400,23 @@ module com.example.orders.domain {
 }
 ~~~
 
-Hai khai báo phục vụ hai hệ thống:
+The two declarations serve two systems:
 
-- Gradle `api` nói với Gradle publication model rằng dependency thuộc API compile contract của consumer.
-- JPMS `requires transitive` nói rằng module consumer đọc domain cũng cần có readability tới module money types theo quy tắc JPMS.
-- JPMS `exports` xác định package API nào của domain được module khác truy cập.
+- Gradle `api` tells Gradle's publication model that the dependency belongs to the consumer's compile API contract.
+- JPMS `requires transitive` states that consuming modules reading domain also need readability to the money types module under JPMS rules.
+- JPMS `exports` specifies which API packages of domain other modules can access.
 
-Không nên thay `api` bằng `exports`, hoặc thay `requires` bằng `implementation`. Chúng không phải cú pháp tương đương.
+Do not replace `api` with `exports`, or replace `requires` with `implementation`. They are not equivalent syntax.
 
-### 8.1. `requires transitive` khác `api`
+### 8.1. `requires transitive` differs from `api`
 
-`requires transitive` là chỉ thị JPMS. Nó mở rộng readability: module nào đọc module hiện tại cũng có thể đọc module được yêu cầu transitive theo quy tắc module system.
+`requires transitive` is a JPMS directive. It extends readability: any module reading the current module can also read the transitively required module under module system rules.
 
-Gradle `api` là cách công bố dependency trong Java Library component để consumer build có dependency cần thiết trên compile classpath. Hai cơ chế thường được dùng đồng bộ trong một library modular, nhưng phạm vi và tác dụng không giống nhau.
+Gradle `api` is how a Java Library component publishes a dependency so consumer builds receive that dependency on their compile classpath. The two mechanisms are often used in sync within a modular library, though their scope and effect are distinct.
 
-## 9. Ví dụ hoàn chỉnh: hai Gradle project tạo hai JPMS modules
+## 9. Complete example: two Gradle projects producing two JPMS modules
 
-Giả sử cấu trúc repository:
+Suppose the repository structure is:
 
 ~~~text
 commerce-platform/
@@ -433,7 +433,7 @@ commerce-platform/
         └── com/example/orders/app/Main.java
 ~~~
 
-### 9.1. Khai báo Gradle projects
+### 9.1. Declaring Gradle projects
 
 File `settings.gradle`:
 
@@ -482,7 +482,7 @@ application {
 }
 ~~~
 
-### 9.2. Khai báo JPMS module descriptors
+### 9.2. Declaring JPMS module descriptors
 
 File `orders-domain/src/main/java/module-info.java`:
 
@@ -500,7 +500,7 @@ module com.example.orders.app {
 }
 ~~~
 
-Class API trong domain:
+API class in domain:
 
 ~~~java
 package com.example.orders.api;
@@ -509,7 +509,7 @@ public record Order(String id) {
 }
 ~~~
 
-Main class trong app:
+Main class in app:
 
 ~~~java
 package com.example.orders.app;
@@ -524,30 +524,30 @@ public class Main {
 }
 ~~~
 
-### 9.3. Điều gì xảy ra khi build?
+### 9.3. What happens during the build?
 
-Khi chạy:
+When running:
 
 ~~~bash
 ./gradlew :orders-app:build
 ~~~
 
-Gradle xử lý dependency giữa hai project và task graph để tạo output cần thiết. Trong quá trình compile, module descriptors được compiler xử lý; nếu module path inference được bật và dependency là modular component phù hợp, Gradle cấu hình compiler invocation để sử dụng module path theo mô hình Java plugin.
+Gradle handles the dependency between the two projects and the task graph to produce the required outputs. During compilation, module descriptors are processed by the compiler; if module path inference is enabled and the dependency is an eligible modular component, Gradle configures the compiler invocation to use the module path according to the Java plugin model.
 
-JPMS kiểm tra:
+JPMS checks:
 
-- App yêu cầu module name có tồn tại trên module path hay không.
-- Domain có export package `com.example.orders.api` hay không.
-- Class `Order` có public và nằm trong package được export hay không.
-- Module descriptors có hợp lệ không.
+- Whether the module name required by app exists on the module path.
+- Whether domain exports package `com.example.orders.api`.
+- Whether `Order` is public and resides in an exported package.
+- Whether the module descriptors are valid.
 
-Nếu build thành công, Gradle tạo output/artifact cho hai project. Việc Gradle build project dependency thành công và việc JPMS kiểm tra module descriptor là hai phần khác nhau của cùng quy trình.
+If the build succeeds, Gradle produces outputs/artifacts for both projects. Gradle building the project dependency and JPMS validating module descriptors are two distinct parts of the same workflow.
 
-## 10. Điều gì xảy ra nếu chỉ cấu hình một trong hai hệ thống?
+## 10. What happens if only one of the two systems is configured?
 
-### Trường hợp A: Có Gradle dependency nhưng thiếu `requires`
+### Case A: Gradle dependency exists, but `requires` is missing
 
-Ví dụ:
+Example:
 
 ~~~groovy
 dependencies {
@@ -555,19 +555,19 @@ dependencies {
 }
 ~~~
 
-Nhưng app module descriptor không có:
+Yet the app module descriptor lacks:
 
 ~~~java
 requires com.example.orders.domain;
 ~~~
 
-Gradle vẫn biết app phụ thuộc project domain. Tuy nhiên, named module app không khai báo readability tới domain. Khi source app import type từ domain, compiler có thể báo package không được khai báo trong module hoặc module không đọc được package đó, tùy cách module path được cấu hình.
+Gradle still knows app depends on the domain project. However, the named app module does not declare readability to domain. When app source code imports a type from domain, the compiler may report that the package is not declared in the module or that the module cannot read that package, depending on how the module path is configured.
 
-Cần bổ sung chỉ thị JPMS đúng module name nếu app thực sự sử dụng API của domain như một named module.
+Add the JPMS directive with the exact module name if app genuinely uses domain's API as a named module.
 
-### Trường hợp B: Có `requires` nhưng thiếu Gradle dependency
+### Case B: `requires` exists, but the Gradle dependency is missing
 
-Module descriptor có:
+The module descriptor has:
 
 ~~~java
 module com.example.orders.app {
@@ -575,29 +575,29 @@ module com.example.orders.app {
 }
 ~~~
 
-Nhưng Gradle không đưa artifact/project domain lên module path và không có repository dependency phù hợp.
+Yet Gradle does not place the domain artifact/project on the module path and has no matching repository dependency.
 
-Compiler không thể resolve module name `com.example.orders.domain`. Chỉ thị `requires` không tải JAR, không thêm project vào Gradle build và không cấu hình repository.
+The compiler cannot resolve module name `com.example.orders.domain`. The `requires` directive does not download JARs, add projects to the Gradle build, or configure repositories.
 
-Cần khai báo dependency trong build logic để Gradle cung cấp module tương ứng cho compile/runtime.
+Declare the dependency in build logic so Gradle supplies the corresponding module for compile and runtime.
 
-### Trường hợp C: Module có descriptor nhưng dependency nằm trên classpath
+### Case C: Module has a descriptor, but the dependency sits on the classpath
 
-Một named module không thể dùng `requires` để đọc một module chỉ được đặt trên classpath như unnamed module. Nếu dependency không được đưa lên module path, compiler có thể không tìm thấy module name.
+A named module cannot use `requires` to read a module placed only on the classpath as an unnamed module. If the dependency is not placed on the module path, the compiler may fail to find the module name.
 
-Hãy kiểm tra module path inference hoặc compiler arguments thay vì chỉ xác nhận file JAR đã được tải về.
+Inspect module path inference or compiler arguments rather than only verifying that the JAR file was downloaded.
 
-### Trường hợp D: Module được resolve nhưng package không export
+### Case D: Module resolves, yet package is not exported
 
-Giả sử domain có:
+Suppose domain has:
 
 ~~~java
 module com.example.orders.domain {
-    // Không export package api
+    // Does not export the api package
 }
 ~~~
 
-App có:
+App has:
 
 ~~~java
 module com.example.orders.app {
@@ -605,181 +605,181 @@ module com.example.orders.app {
 }
 ~~~
 
-App đọc được module domain nhưng không được truy cập package không export. Readability và accessibility là hai điều kiện riêng. Thêm `requires` không tự làm mọi package trở thành API công khai.
+App reads domain, yet cannot access unexported packages. Readability and accessibility are two separate requirements. Adding `requires` does not automatically turn every package into a public API.
 
-Domain cần export package phù hợp nếu đó là API intended for consumers.
+Domain must export the appropriate package if it is intended as an API for consumers.
 
-## 11. Classpath, automatic modules và quá trình chuyển đổi dần sang JPMS
+## 11. Classpath, automatic modules, and gradual migration to JPMS
 
-Không phải mọi dependency Java đều đã có explicit module descriptor. Một dự án hiện đại có thể trộn:
+Not every Java dependency has an explicit module descriptor yet. A modern project may mix:
 
-- Explicit named modules có `module-info.class`.
-- Automatic modules từ JAR chưa modular hóa.
-- Các dependency chỉ được sử dụng trên classpath.
-- Module của JDK.
+- Explicit named modules with `module-info.class`.
+- Automatic modules from non-modularized JARs.
+- Dependencies used only on the classpath.
+- JDK modules.
 
-Khi một JAR không có descriptor được đặt trên module path, Java có thể coi nó là automatic module. Tên automatic module có thể đến từ manifest `Automatic-Module-Name` hoặc được suy ra từ tên JAR.
+When a JAR without a descriptor is placed on the module path, Java can treat it as an automatic module. Its automatic module name may come from manifest `Automatic-Module-Name` or be derived from the JAR filename.
 
-Điều này giúp thư viện cũ tham gia module graph, nhưng không cung cấp encapsulation chặt như explicit module. Các package của automatic module thường được export rộng và dependency readability rộng hơn.
+This allows legacy libraries to join the module graph, though it does not enforce strict encapsulation like an explicit module. Automatic module packages are broadly exported and dependency readability is broader.
 
-### 11.1. Chuyển tiếp từ classpath sang module path
+### 11.1. Transitioning from classpath to module path
 
-Một lộ trình có thể gồm:
+A migration path might include:
 
-1. Kiểm kê dependency và module name của từng JAR.
-2. Ưu tiên thư viện đã có explicit module descriptor.
-3. Với thư viện chưa modular hóa, kiểm tra `Automatic-Module-Name` hoặc tên automatic module được suy ra.
-4. Đưa dependency lên module path trong một bước có kiểm soát.
-5. Tạo `module-info.java` cho project.
-6. Khai báo `requires` tối thiểu và `exports` đúng API.
-7. Xử lý reflection bằng `opens` có phạm vi hẹp.
-8. Kiểm tra compile, test và runtime trong module mode.
-9. Giảm dần các tùy chọn mở rộng như `--add-reads` hoặc `--add-opens` khi module descriptor đã đầy đủ.
+1. Inventory dependencies and the module name of each JAR.
+2. Prefer libraries that already have explicit module descriptors.
+3. For non-modularized libraries, check `Automatic-Module-Name` or derived automatic module names.
+4. Move dependencies onto the module path in controlled steps.
+5. Create `module-info.java` for the project.
+6. Declare minimal `requires` and export the right APIs.
+7. Handle reflection with narrowly scoped `opens`.
+8. Verify compilation, tests, and runtime in module mode.
+9. Gradually remove escape-hatch options such as `--add-reads` or `--add-opens` once descriptors are complete.
 
-Không nên chuyển toàn bộ dependency cùng lúc nếu ứng dụng có nhiều thư viện cũ, framework reflection hoặc split package. Thực hiện theo từng nhóm giúp dễ xác định module nào gây lỗi.
+Do not migrate all dependencies at once if the application uses many legacy libraries, reflective frameworks, or split packages. Migrating in small groups makes it easier to isolate which module causes errors.
 
-### 11.2. `--add-reads`, `--add-exports` và `--add-opens`
+### 11.2. `--add-reads`, `--add-exports`, and `--add-opens`
 
-Java launcher/compiler có một số tùy chọn để điều chỉnh ranh giới module trong các tình huống tương thích:
+The Java launcher and compiler offer flags to adjust module boundaries in compatibility scenarios:
 
-- `--add-reads`: bổ sung quan hệ readability.
-- `--add-exports`: mở một package cho module đích như exported API.
-- `--add-opens`: mở package cho deep reflection.
+- `--add-reads`: adds a readability relationship.
+- `--add-exports`: exposes a package to target modules as exported API.
+- `--add-opens`: opens a package for deep reflection.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~bash
 java --add-opens com.example.orders.domain/com.example.orders.internal=org.example.framework --module-path mods --module com.example.orders.app/com.example.orders.app.Main
 ~~~
 
-Các tùy chọn này hữu ích để xử lý framework cũ hoặc chuyển đổi từng bước, nhưng chúng có thể làm giảm tính rõ ràng của module descriptor nếu được dùng lâu dài. Hãy ghi rõ lý do và giới hạn module nhận quyền truy cập.
+These flags help accommodate legacy frameworks or incremental migration, though overusing them long-term reduces the clarity of module descriptors. Document the reason and restrict which modules receive access.
 
-## 12. Test trong dự án JPMS
+## 12. Testing in JPMS projects
 
-Test có thể tạo ra một số khác biệt so với application runtime:
+Tests can introduce several differences from application runtime:
 
-- Test source set có dependency riêng.
-- Framework test có thể cần reflection vào package nội bộ.
-- Test task có thể chạy theo classpath hoặc module path tùy cấu hình và phiên bản Gradle/plugin.
-- Một test có thể cần mở package bằng `opens` hoặc `--add-opens`.
-- Test code không nhất thiết được đóng gói cùng application artifact.
+- The test source set has its own dependencies.
+- Test frameworks may require reflection into internal packages.
+- The test task may run on the classpath or module path depending on configuration and Gradle/plugin versions.
+- A test may need packages opened via `opens` or `--add-opens`.
+- Test code is not necessarily packaged into the application artifact.
 
-Nếu JUnit hoặc framework khác cần truy cập package của named module bằng reflection, có thể phải cấu hình module descriptor hoặc JVM arguments phù hợp. Không nên mở toàn bộ module cho mọi consumer chỉ để làm test chạy; có thể dùng test-specific configuration khi phù hợp.
+If JUnit or another framework needs reflective access to a named module's package, appropriate module descriptors or JVM arguments may be needed. Avoid opening an entire module to all consumers solely to make tests pass; use test-specific configuration where appropriate.
 
-Khi test fail trong modular build, hãy phân biệt lỗi:
+When tests fail in a modular build, distinguish the error type:
 
-- Gradle không resolve dependency.
-- Compiler không tìm thấy module.
-- JPMS từ chối readability hoặc package access.
-- Reflection bị chặn ở runtime.
-- Test framework không chạy đúng với module mode.
+- Gradle failed to resolve a dependency.
+- The compiler could not find a module.
+- JPMS denied readability or package access.
+- Reflection was blocked at runtime.
+- The test framework failed to run cleanly in module mode.
 
-Mỗi loại lỗi thuộc một lớp khác nhau và cần kiểm tra đúng log/compiler arguments.
+Each error category belongs to a different layer and requires checking the right logs or compiler arguments.
 
-## 13. Cách kiểm tra module name và module descriptor
+## 13. How to inspect module names and module descriptors
 
-Một số công cụ JDK hữu ích:
+Several JDK tools are helpful:
 
-### 13.1. Kiểm tra module trong JAR
+### 13.1. Checking the module inside a JAR
 
 ~~~bash
 jar --describe-module --file build/libs/orders-domain-1.0.0.jar
 ~~~
 
-Lệnh này hiển thị module descriptor hoặc thông tin automatic module mà công cụ `jar` nhận diện được.
+This displays the module descriptor or automatic module metadata recognized by the `jar` tool.
 
-### 13.2. Liệt kê nội dung JAR
+### 13.2. Listing JAR contents
 
 ~~~bash
 jar tf build/libs/orders-domain-1.0.0.jar
 ~~~
 
-Tìm `module-info.class` để xác định JAR có explicit module descriptor. Nếu không có, kiểm tra manifest xem có `Automatic-Module-Name` hay không.
+Look for `module-info.class` to confirm the JAR has an explicit module descriptor. If absent, inspect the manifest for `Automatic-Module-Name`.
 
-### 13.3. Xem module graph khi chạy
+### 13.3. Viewing the module graph at runtime
 
-Có thể dùng tùy chọn chẩn đoán của Java launcher như `--show-module-resolution` để quan sát module được resolve:
+You can use Java launcher diagnostic flags such as `--show-module-resolution` to observe resolved modules:
 
 ~~~bash
 java --show-module-resolution --module-path mods --module com.example.orders.app/com.example.orders.app.Main
 ~~~
 
-### 13.4. Kiểm tra compiler arguments
+### 13.4. Checking compiler arguments
 
-Khi cần xác định Gradle đang dùng classpath hay module path, bật log phù hợp hoặc kiểm tra compiler invocation/arguments của task compile. Điều quan trọng là xem đường dẫn được truyền dưới `--class-path` hay `--module-path`, và dependency có thực sự xuất hiện trong module path hay không.
+When you need to see whether Gradle uses the classpath or module path, enable appropriate logging or inspect the compile task's compiler invocation/arguments. The key is checking whether paths are passed under `--class-path` or `--module-path`, and whether the dependency actually appears on the module path.
 
-Không nên chỉ nhìn vào cấu trúc thư mục `build/classes` hoặc việc JAR đã tồn tại để kết luận JPMS đã được áp dụng đúng.
+Do not conclude JPMS is applied properly simply by looking at the `build/classes` folder layout or confirming the JAR exists.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| Gradle subproject là một JPMS module | Subproject là đơn vị build; nó chỉ là JPMS module khi artifact/source được cấu hình theo module system |
-| Tên project là tên JPMS module | Module name lấy từ descriptor hoặc quy tắc automatic module |
-| `implementation project(':domain')` thay cho `requires` | Một bên khai báo build dependency, bên kia khai báo readability |
-| `requires` tự tải dependency | JPMS không thay thế Gradle repository/dependency resolution |
-| `api` tương đương `exports` | `api` điều khiển publication/compile contract; `exports` công khai package ở JPMS |
-| `implementation` tương đương `requires` | Hai chỉ thị thuộc hai mô hình khác nhau |
-| Có JAR trên classpath là named module | JAR trên classpath thuộc unnamed module; module path mới resolve named/automatic modules |
-| `requires` cho phép truy cập mọi package | Module còn phải export package phù hợp |
-| `exports` cho phép mọi framework reflection | Deep reflection thường cần `opens` hoặc quyền tương ứng |
-| Automatic module giống explicit module | Automatic module là cầu nối tương thích, có quy tắc encapsulation khác |
-| Một repository phải có cùng số Gradle project và JPMS module | Không có quan hệ một-một bắt buộc |
-| Bật module path là đủ để module build đúng | Cần module name, dependency, descriptor và package access khớp nhau |
+| A Gradle subproject is a JPMS module | A subproject is a build unit; it is a JPMS module only when sources/artifacts are configured for the module system |
+| The project name is the JPMS module name | Module names come from descriptors or automatic module rules |
+| `implementation project(':domain')` replaces `requires` | One declares a build dependency; the other declares readability |
+| `requires` automatically downloads dependencies | JPMS does not replace Gradle repositories or dependency resolution |
+| `api` is equivalent to `exports` | `api` controls publication/compile contracts; `exports` exposes packages in JPMS |
+| `implementation` is equivalent to `requires` | These two directives belong to different models |
+| A JAR on the classpath is a named module | JARs on the classpath belong to the unnamed module; only the module path resolves named/automatic modules |
+| `requires` allows access to every package | The target module must also export the relevant package |
+| `exports` permits all framework reflection | Deep reflection usually requires `opens` or equivalent permissions |
+| Automatic modules behave identically to explicit modules | Automatic modules are a compatibility bridge with different encapsulation rules |
+| A repository must have equal numbers of Gradle projects and JPMS modules | There is no mandatory one-to-one mapping |
+| Enabling the module path is enough for modules to build cleanly | Module names, dependencies, descriptors, and package access must all match |
 
-## 15. Quy trình thiết kế ranh giới Gradle và JPMS
+## 15. Workflow for designing Gradle and JPMS boundaries
 
-Khi bắt đầu modular hóa một ứng dụng, nên quyết định riêng hai câu hỏi.
+When beginning to modularize an application, decide two sets of questions separately.
 
-**Ở cấp build tool:**
+**At the build tool level:**
 
-- Project nào cần tách riêng?
-- Project nào tạo artifact độc lập?
-- Dependency giữa project được khai báo ra sao?
-- Plugin và source set nào được sử dụng?
-- Configuration nào cung cấp compile/runtime dependencies?
-- Artifact được đóng gói và publish như thế nào?
+- Which projects need to be separated?
+- Which projects produce standalone artifacts?
+- How are inter-project dependencies declared?
+- Which plugins and source sets are used?
+- Which configurations provide compile/runtime dependencies?
+- How are artifacts packaged and published?
 
-**Ở cấp JPMS:**
+**At the JPMS level:**
 
-- Module nào cần có tên riêng?
-- Module name ổn định là gì?
-- Module nào cần `requires` module nào?
-- Package nào là public API và cần `exports`?
-- Package nào chỉ cần mở cho reflection?
-- Có automatic module hoặc dependency classpath cũ nào cần chuyển tiếp?
-- Runtime module graph có resolve được không?
+- Which modules need distinct names?
+- What are the stable module names?
+- Which modules must `requires` which other modules?
+- Which packages are public APIs and need `exports`?
+- Which packages only need to be opened for reflection?
+- Are there automatic modules or legacy classpath dependencies to transition?
+- Does the runtime module graph resolve?
 
-Sau đó nối hai mô hình:
+Then connect the two models:
 
-1. Khai báo Gradle project/module dependency để build cung cấp đúng component.
-2. Đặt module descriptor vào source set phù hợp.
-3. Đảm bảo module name trong `requires` trùng với tên module thực tế của dependency.
-4. Bật/cấu hình module path inference hoặc compiler arguments phù hợp.
-5. Kiểm tra compile task.
-6. Kiểm tra test task và nhu cầu reflection.
-7. Kiểm tra runtime module resolution.
-8. Kiểm tra artifact được tạo có descriptor và nội dung đúng.
+1. Declare Gradle project/module dependencies so the build supplies the right components.
+2. Place module descriptors in the appropriate source sets.
+3. Ensure module names in `requires` match the dependencies' actual module names.
+4. Enable/configure module path inference or appropriate compiler arguments.
+5. Verify the compile task.
+6. Verify the test task and reflection requirements.
+7. Verify runtime module resolution.
+8. Verify the produced artifact has the right descriptor and contents.
 
-## 16. Checklist phân biệt hai ranh giới
+## 16. Checklist for distinguishing the two boundaries
 
-Khi đọc một dự án Java có nhiều “module”, hãy xác định:
+When reading a Java project with many "modules," verify:
 
-- [ ] Đây là Gradle project path, Maven artifact hay JPMS module name?
-- [ ] Subproject được khai báo trong `settings.gradle` nào?
-- [ ] Dependency build được khai báo trong configuration nào?
-- [ ] Project/artifact có `module-info.java` hoặc automatic module name không?
-- [ ] Module name thực tế là gì?
-- [ ] Consumer có dependency Gradle cần thiết để lấy artifact không?
-- [ ] Consumer có `requires` đúng tên JPMS module không?
-- [ ] Dependency được đưa lên module path hay classpath?
-- [ ] Package cần sử dụng đã được export chưa?
-- [ ] Framework có cần package mở cho reflection không?
-- [ ] Gradle module path inference và phiên bản toolchain đã được xác định chưa?
-- [ ] Test và runtime đều chạy được với module graph dự kiến?
+- [ ] Is this a Gradle project path, a Maven artifact, or a JPMS module name?
+- [ ] In which `settings.gradle` is the subproject included?
+- [ ] In which configuration is the build dependency declared?
+- [ ] Does the project/artifact have `module-info.java` or an automatic module name?
+- [ ] What is the actual module name?
+- [ ] Does the consumer have the required Gradle dependency to obtain the artifact?
+- [ ] Does the consumer have `requires` with the exact JPMS module name?
+- [ ] Is the dependency placed on the module path or the classpath?
+- [ ] Is the package to be used exported?
+- [ ] Do frameworks need packages opened for reflection?
+- [ ] Are Gradle module path inference and toolchain versions identified?
+- [ ] Do both tests and runtime execute with the expected module graph?
 
-## Kết luận
+## Conclusion
 
-Gradle project và JPMS module là hai ranh giới độc lập nhưng có thể phối hợp trong cùng một dự án Java. Gradle quản lý cấu trúc build, dependency configurations, task graph và artifact. JPMS quản lý module name, readability, exports, opens và module graph ở compile/runtime.
+Gradle projects and JPMS modules are two independent boundaries that can work together inside the same Java project. Gradle manages build structure, dependency configurations, task graphs, and artifacts. JPMS manages module names, readability, exports, opens, and module graphs at compile time and runtime.
 
-Một Gradle project không tự động trở thành JPMS module; tên project cũng không quyết định tên module. Dependency declaration của Gradle không thay thế `requires`, còn `requires` không thay thế việc cung cấp dependency trên classpath hoặc module path. Khi khai báo đúng cả hai phía, Gradle có thể cung cấp đúng artifact cho compiler/runtime và JPMS có thể áp dụng ranh giới truy cập rõ ràng giữa các phần của ứng dụng.
+A Gradle project does not automatically become a JPMS module, nor does a project name dictate a module name. Gradle dependency declarations do not replace `requires`, and `requires` does not replace supplying dependencies on the classpath or module path. When both sides are configured properly, Gradle supplies the right artifacts to the compiler and runtime while JPMS enforces explicit access boundaries across application components.

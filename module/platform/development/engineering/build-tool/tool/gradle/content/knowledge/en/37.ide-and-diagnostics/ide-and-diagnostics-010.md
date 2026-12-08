@@ -1,123 +1,123 @@
-# Tránh dùng clean hoặc xóa toàn bộ cache như cách sửa lỗi mặc định trong Gradle
+# Avoiding `clean` or Wiping All Caches as the Default Fix in Gradle
 
-## 1. Vấn đề: vì sao “xóa cache là hết lỗi” thường là chẩn đoán sai?
+## 1. The Problem: Why Is "Clear the Cache and It Works" Usually a Misdiagnosis?
 
-Một lỗi Gradle vừa xuất hiện trong IntelliJ IDEA hoặc terminal. Người học có thể phản xạ bằng:
+A Gradle error just appeared in IntelliJ IDEA or the terminal. A learner's reflex might be to run:
 
 ~~~bash
 ./gradlew clean build
 ~~~
 
-hoặc xóa `build/`, `.gradle/`, thậm chí cả `~/.gradle`. Sau đó build chạy lại thành công, nhưng chưa ai giải thích được vì sao. Cách xử lý này **không phải bản sửa kỹ thuật** nếu lỗi thực ra là custom task thiếu khai báo input, Gradle JVM sai, repository thiếu quyền, IDE model cũ hay plugin đọc trạng thái không được theo dõi.
+or delete `build/`, `.gradle/`, or even all of `~/.gradle`. Afterward the build passes, yet nobody can explain why. This approach **is not an engineering fix** if the real bug is a custom task missing an input declaration, a wrong Gradle JVM, missing repository permissions, a stale IDE model, or a plugin reading untracked state.
 
-Với chủ đề **IDE và chẩn đoán** thuộc **Build Tool Gradle**, đề bài là **“Tránh dùng clean hoặc xóa toàn bộ cache như cách sửa lỗi mặc định”**. Mục tiêu không phải cấm `clean`; mục tiêu là dùng nó **đúng thời điểm, đúng phạm vi và có giả thuyết kiểm chứng**.
+Under **IDE and Diagnostics** for **Gradle Build Tool**, the topic is **"Avoiding `clean` or wiping all caches as the default fix"**. The goal is not to ban `clean`; the goal is to use it **at the right time, with the right scope, and with a testable hypothesis**.
 
-Những tác hại của thói quen xóa mọi thứ:
+Harmful effects of habitually deleting everything:
 
-- **Mất bằng chứng:** file đầu ra lỗi, task history, Configuration Cache problems report, log và kết quả có thể dùng để so sánh bị xóa.
-- **Tăng thời gian:** xóa output làm compiler/test chạy lại hoặc phải restore; xóa dependency cache có thể tải lại JAR, plugin và metadata.
-- **Che lỗi input tracking:** task tạo file sai vì thiếu `@InputFile` vẫn có thể chạy đúng ngay sau clean nhưng sẽ sai ở incremental build tiếp theo.
-- **Không sửa nguyên nhân:** `clean` không thể biến một Java class không tồn tại thành hợp lệ, không khắc phục repository `403` hoặc chứng chỉ TLS sai.
-- **Gây lỗi mới:** xóa Wrapper distributions và caches khiến một môi trường offline không còn đủ dependencies, làm quá trình CI/developer khó lặp lại.
-- **Tăng rủi ro bảo mật:** `GRADLE_USER_HOME` có thể chứa init scripts, daemon logs, metadata và user configuration nhạy cảm; thao tác xóa đại trà có thể ảnh hưởng nhiều projects.
-- **Đánh đồng IDE với Gradle:** editor báo đỏ do SDK/index/sync khác với `compileJava` thật sự fail.
+- **Destroys evidence:** error output files, task history, Configuration Cache problems reports, logs, and comparable outputs vanish.
+- **Wastes time:** wiping outputs forces compilers/tests to re-run or restore; wiping the dependency cache forces re-downloading JARs, plugins, and metadata.
+- **Masks input-tracking bugs:** a task writing stale output because it forgot `@InputFile` may pass right after `clean` yet break again on the very next incremental build.
+- **Does not fix root causes:** `clean` cannot make a nonexistent Java class valid, fix a repository `403`, or repair a broken TLS certificate.
+- **Introduces new failures:** deleting Wrapper distributions and caches leaves offline environments missing dependencies and hurts CI/developer reproducibility.
+- **Increases security risk:** `GRADLE_USER_HOME` can contain init scripts, daemon logs, metadata, and sensitive user settings; blanket deletion can impact multiple projects.
+- **Conflates IDE with Gradle:** an editor showing red due to SDK/index/sync issues differs from `compileJava` genuinely failing.
 
-**Nguyên tắc:** *Tái hiện → phân loại → thu bằng chứng → tắt/ép đúng một cơ chế để thử → sửa gốc → kiểm lại incremental behavior*. `clean` hoặc targeted invalidation chỉ là một bước sau khi đã xác định nó sẽ giúp trả lời câu hỏi nào.
+**Principle:** *Reproduce → classify → gather evidence → toggle/force a single mechanism to test → fix the root cause → re-verify incremental behavior*. `clean` or targeted invalidation is only a step taken after knowing which question it answers.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt build outputs, project-local Gradle state, dependency cache, Build Cache, Configuration Cache, Gradle Wrapper, Daemon và IDE index.
-2. Đọc `UP-TO-DATE`, `FROM-CACHE`, `NO-SOURCE`, `SKIPPED` và `FAILED` đúng nghĩa.
-3. Dùng `--info`, `--stacktrace`, `--rerun-tasks`, `--no-build-cache`, `--no-configuration-cache`, `--refresh-dependencies`, `--offline` và `--stop` để kiểm từng giả thuyết.
-4. Phân biệt một dependency resolution error với task output stale hoặc IDE project import lỗi.
-5. Hiểu vì sao `clean build --build-cache` vẫn có thể lấy output từ Build Cache.
-6. Viết task có inputs/outputs rõ ràng và kiểm việc thay input **không cần clean**.
-7. Chạy một ví dụ Java 17 + Gradle Groovy DSL + JUnit Jupiter đầy đủ, gồm lệnh `javac`, `java` và stdout chính xác.
-8. Xây runbook khôi phục có mục tiêu, không phá những caches không liên quan.
-9. Biết lúc nào một clean build trên môi trường tin cậy là cần thiết cho reproducibility hoặc artifact phát hành.
-10. Dùng Gradle TestKit và CI để bắt lỗi incremental thay vì đòi mọi người luôn xóa cache.
+1. Distinguish build outputs, project-local Gradle state, dependency cache, Build Cache, Configuration Cache, Gradle Wrapper, Daemon, and IDE indexes.
+2. Read `UP-TO-DATE`, `FROM-CACHE`, `NO-SOURCE`, `SKIPPED`, and `FAILED` accurately.
+3. Use `--info`, `--stacktrace`, `--rerun-tasks`, `--no-build-cache`, `--no-configuration-cache`, `--refresh-dependencies`, `--offline`, and `--stop` to test specific hypotheses.
+4. Distinguish a dependency resolution failure from stale task outputs or a broken IDE project import.
+5. Understand why `clean build --build-cache` can still pull outputs from the Build Cache.
+6. Write tasks with explicit inputs/outputs and test input changes **without running `clean`**.
+7. Run a complete Java 17 + Gradle Groovy DSL + JUnit Jupiter example, including `javac`, `java`, and exact stdout.
+8. Design a targeted recovery runbook that leaves unrelated caches untouched.
+9. Know when a clean build in a trusted environment is required for reproducibility or release artifacts.
+10. Use Gradle TestKit and CI to catch incremental bugs instead of telling everyone to wipe caches.
 
-## 2. Trước khi xóa, phải biết Gradle đang lưu dữ liệu ở đâu
+## 2. Before Deleting, Know Where Gradle Stores Data
 
-Nhiều thành phần được gọi chung là “cache” nhưng chúng khác hoàn toàn về mục đích.
+Many separate mechanisms are casually called "cache", yet they serve completely different purposes.
 
-| Thành phần | Vị trí thường gặp | Công dụng | Nếu xóa sẽ ra sao? |
+| Component | Typical Location | Purpose | What Happens If Deleted |
 | --- | --- | --- | --- |
-| Build outputs | `<project>/build/` ở root/subproject | Classes, JAR, test reports, generated resources | Outputs mất; tasks chạy lại hoặc restore từ Build Cache |
-| Project-local Gradle state | `<root>/.gradle/` | Configuration Cache, execution history, VFS/bookkeeping tùy version | Mất một số trạng thái incremental/config |
-| Configuration Cache | `<root>/.gradle/configuration-cache/` | Configured task graph và state | Phải cấu hình lại lần sau; không xóa dependencies |
-| Dependency cache | `<GRADLE_USER_HOME>/caches/modules-2/` | JARs, POMs, dependency metadata/repository resolution | Tải/resolve lại; `--offline` có thể fail |
-| Local Build Cache | Thường `<GRADLE_USER_HOME>/caches/build-cache-1/` | Task output cache entries | Cache miss, task phải chạy hoặc lấy remote |
-| Artifact transform cache | Các thư mục transform trong Gradle User Home | Cached transformed artifacts | Tính transforms lại |
-| Wrapper distributions | `<GRADLE_USER_HOME>/wrapper/dists/` | Gradle distributions đã tải | Wrapper có thể phải tải lại distribution |
-| Gradle Daemon | Process + logs trong `<GRADLE_USER_HOME>/daemon/<version>/` | JVM build engine, diagnostic logs | Dừng/xóa có thể mất trạng thái/log |
-| IDE indexes/model | IDE user data, project metadata | Code indexes, classpath/source roots/import model | Chỉ ảnh hưởng IDE; không giống Gradle Build Cache |
-| Remote Build Cache | Server được tổ chức quản lý | Task outputs dùng giữa machines | Không bị xóa bởi local `clean` |
-| Published Maven repository | Artifact registry | Released JAR/POM | Không phải Gradle build cache |
+| Build outputs | `<project>/build/` in root/subprojects | Classes, JARs, test reports, generated resources | Outputs lost; tasks re-run or restore from Build Cache |
+| Project-local Gradle state | `<root>/.gradle/` | Configuration Cache, execution history, VFS/bookkeeping per version | Loses some incremental/config state |
+| Configuration Cache | `<root>/.gradle/configuration-cache/` | Configured task graph and state | Reconfigures next time; does not delete dependencies |
+| Dependency cache | `<GRADLE_USER_HOME>/caches/modules-2/` | JARs, POMs, dependency metadata/repository resolution | Re-downloads/re-resolves; `--offline` may fail |
+| Local Build Cache | Typically `<GRADLE_USER_HOME>/caches/build-cache-1/` | Task output cache entries | Cache miss; task must run or fetch remote |
+| Artifact transform cache | Transform directories in Gradle User Home | Cached transformed artifacts | Recomputes transforms |
+| Wrapper distributions | `<GRADLE_USER_HOME>/wrapper/dists/` | Downloaded Gradle distributions | Wrapper may have to re-download distribution |
+| Gradle Daemon | Process + logs in `<GRADLE_USER_HOME>/daemon/<version>/` | JVM build engine, diagnostic logs | Stopping/deleting can lose state/logs |
+| IDE indexes/model | IDE user data, project metadata | Code indexes, classpath/source roots/import model | Affects IDE only; not the Gradle Build Cache |
+| Remote Build Cache | Organization-managed server | Task outputs shared across machines | Not deleted by local `clean` |
+| Published Maven repository | Artifact registry | Released JAR/POM | Not a Gradle build cache |
 
-`GRADLE_USER_HOME` mặc định thường là `~/.gradle` trên Linux/macOS và đường dẫn tương ứng trong home của user trên Windows. Nó **có thể được tùy chỉnh** qua môi trường/CLI, đặc biệt trong CI. Vì vậy không đoán path rồi dùng thao tác xóa hàng loạt.
+Default `GRADLE_USER_HOME` is typically `~/.gradle` on Linux/macOS and the corresponding path in the user home on Windows. It **can be customized** via environment or CLI, especially in CI. Never guess paths and run bulk deletions.
 
-### 2.1. `clean` xóa những gì?
+### 2.1. What Does `clean` Delete?
 
-Khi Java/Application/Base plugin cung cấp `clean` task, nó thường là `Delete` task xóa **build directory đã được định nghĩa** cho project tương ứng.
+When Java/Application/Base plugins provide a `clean` task, it is usually a `Delete` task removing the **defined build directory** of that project.
 
 ~~~bash
 ./gradlew clean
 ~~~
 
-không tự xóa toàn bộ:
+does **not** automatically delete:
 
-- `GRADLE_USER_HOME` hoặc dependency metadata/artifacts.
-- Local hay remote Build Cache entries.
-- Gradle Wrapper distribution.
+- `GRADLE_USER_HOME` or dependency metadata/artifacts.
+- Local or remote Build Cache entries.
+- The Gradle Wrapper distribution.
 - IDE indexes.
-- Mọi daemon logs.
-- Files tạo ở vị trí không do `clean` quản lý.
+- All daemon logs.
+- Files written outside locations managed by `clean`.
 
-Trong multi-project build, phạm vi phụ thuộc task selection. Khi chỉ cần dọn output của module `:app`, nếu task đó tồn tại, dùng:
+In a multi-project build, scope depends on task selection. When you only need to clean outputs of `:app` (if that task exists), run:
 
 ~~~bash
 ./gradlew :app:clean
 ~~~
 
-**Không đồng nhất:** `clean` có thể làm output trên workspace mất, nhưng `./gradlew clean assemble --build-cache` vẫn có thể báo `FROM-CACHE` cho `compileJava`. Điều đó nghĩa output được khôi phục từ Build Cache chứ không phải compiler action thực sự chạy lại.
+**Not identical:** `clean` removes workspace outputs, yet `./gradlew clean assemble --build-cache` can still report `FROM-CACHE` for `compileJava`. That means outputs were restored from the Build Cache rather than the compiler action actually re-running.
 
-### 2.2. Xóa `.gradle` của project không giống xóa `~/.gradle`
+### 2.2. Deleting Project `.gradle` Is Not Deleting `~/.gradle`
 
-Project-local `.gradle/configuration-cache` thường chỉ lưu configuration state của build cụ thể. Gradle User Home có repositories resolution caches, Build Cache entries, wrapper dists, daemon logs và user configuration.
+Project-local `.gradle/configuration-cache` stores configuration state for that specific build. Gradle User Home contains repository resolution caches, Build Cache entries, wrapper dists, daemon logs, and user configuration.
 
-Nếu nghi **một Configuration Cache entry hỏng**, xóa cả Gradle User Home làm thay đổi nhiều thứ không liên quan. Nếu Maven `401`, xóa `modules-2` cũng không thay server credentials. Phải biết lỗi thuộc lớp nào.
+If you suspect **a corrupt Configuration Cache entry**, deleting the entire Gradle User Home changes countless unrelated things. On Maven `401`, deleting `modules-2` will not fix server credentials either. Know which layer failed.
 
-### 2.3. Không xóa trước khi thu bằng chứng
+### 2.3. Do Not Delete Before Gathering Evidence
 
-Trước khi can thiệp vào file state:
+Before altering file state:
 
-1. Ghi lệnh Gradle cụ thể và nguyên văn lỗi.
-2. Ghi `./gradlew --version` và build task path.
-3. Lưu stacktrace/log `--info` hoặc Configuration Cache HTML problems report.
-4. Ghi Java toolchain, Gradle JVM, OS, plugin versions và commit.
-5. Xác định đường dẫn/cached entry nào có bằng chứng bất thường.
-6. Kiểm xem Gradle/IDE process còn đang ghi vào đó không.
-7. Có backup/rollback cho thư mục nhỏ nhất cần đổi.
-8. Nêu trước kết quả kỳ vọng của phép thử.
+1. Record the exact Gradle command and verbatim error.
+2. Record `./gradlew --version` and the build task path.
+3. Save `--stacktrace`/`--info` logs or the Configuration Cache HTML problems report.
+4. Record Java toolchain, Gradle JVM, OS, plugin versions, and commit.
+5. Identify which path/cache entry shows abnormal evidence.
+6. Check whether any Gradle/IDE process is still writing there.
+7. Back up or plan rollback for the smallest directory to change.
+8. State the expected outcome of the test beforehand.
 
-**Nếu không trả lời được “vì sao xóa path này có thể giúp?” thì chưa nên xóa.**
+**If you cannot explain "why deleting this path might help", do not delete it yet.**
 
-## 3. Hiểu task outcomes để không chữa nhầm tối ưu thành lỗi
+## 3. Understanding Task Outcomes So Optimizations Aren't Mistaken for Errors
 
-| Task outcome | Nghĩa của Gradle | Hành động phù hợp |
+| Task Outcome | Gradle Meaning | Appropriate Action |
 | --- | --- | --- |
-| `UP-TO-DATE` | Inputs/outputs chưa đổi so với local history | Bình thường nếu artifact đúng |
-| `FROM-CACHE` | Output restored từ local/remote Build Cache | Kiểm đúngness và trust khi nghi ngờ |
-| `NO-SOURCE` | Không có source files phù hợp | Xem source sets nếu bất ngờ |
-| `SKIPPED` | Bỏ task do điều kiện, ví dụ `onlyIf` | Kiểm điều kiện/test filters |
-| `FAILED` | Có lỗi trong task | Thu stacktrace/root cause |
-| Không có label | Task action thường đã chạy | Không kết luận về hiệu năng |
-| `BUILD SUCCESSFUL` | Invocation không trả lỗi | Không chứng minh không có output sai nếu input tracking thiếu |
+| `UP-TO-DATE` | Inputs/outputs unchanged vs. local history | Normal if artifacts are valid |
+| `FROM-CACHE` | Output restored from local/remote Build Cache | Check correctness and trust if suspect |
+| `NO-SOURCE` | No matching source files | Inspect source sets if unexpected |
+| `SKIPPED` | Task skipped by condition, e.g., `onlyIf` | Inspect conditions / test filters |
+| `FAILED` | Error occurred inside task | Gather stacktrace / root cause |
+| No label | Task action generally ran | Do not jump to performance conclusions |
+| `BUILD SUCCESSFUL` | Invocation returned no error | Does not prove outputs are right if input tracking is incomplete |
 
-Ví dụ:
+Example:
 
 ~~~text
 > Task :compileJava UP-TO-DATE
@@ -126,79 +126,79 @@ Ví dụ:
 BUILD SUCCESSFUL
 ~~~
 
-không có dấu hiệu buộc phải chạy `clean`. `UP-TO-DATE` là tối ưu quan trọng khi task inputs/outputs được khai đầy đủ.
+shows no reason whatsoever to run `clean`. `UP-TO-DATE` is an essential optimization when task inputs and outputs are properly declared.
 
-### 3.1. Các cơ chế cache khác nhau
+### 3.1. Different Caching Mechanisms
 
-**Task up-to-date:** kiểm inputs/outputs và execution history trong workspace, thường tránh chạy action.
+**Task up-to-date:** compares inputs/outputs and workspace execution history, typically skipping the action.
 
-**Build Cache:** lấy output artifacts của task cacheable theo cache key; có thể từ local hoặc remote cache. `FROM-CACHE` không có nghĩa output tự động trusted.
+**Build Cache:** retrieves outputs of cacheable tasks by cache key from local or remote cache. `FROM-CACHE` does not mean outputs are automatically trusted.
 
-**Configuration Cache:** lưu configured task graph, giúp bỏ qua configuration phase; vẫn có thể compile/test khi inputs đổi.
+**Configuration Cache:** stores the configured task graph to skip the configuration phase; tasks still compile/test when inputs change.
 
-**Dependency cache:** lưu dependency downloads/metadata; phục vụ resolution. Không quyết định một JUnit test pass.
+**Dependency cache:** stores downloaded dependencies/metadata for resolution. Does not determine whether a JUnit test passes.
 
-Ví dụ `Configuration Cache hit` và `:compileJava` thực thi lại có thể cùng xuất hiện khi sửa source; đó là behavior đúng. Một lỗi dependency `Could not resolve` không được chữa bằng cách xóa Configuration Cache vô tội vạ.
+For instance, a `Configuration Cache hit` and `:compileJava` re-executing can happen together when a source file changes; that is expected behavior. A `Could not resolve` dependency error is never fixed by blindly wiping the Configuration Cache.
 
-### 3.2. Một clean build pass vẫn có thể che task bug
+### 3.2. A Passing Clean Build Can Still Hide a Task Bug
 
-Giả sử một task sinh `build/generated/report.txt` từ `templates/report.txt`, nhưng không khai template là input:
+Suppose a task generates `build/generated/report.txt` from `templates/report.txt`, without declaring the template as an input:
 
 ~~~text
-Template A -> task chạy -> report A
-Template B -> task UP-TO-DATE vì declared inputs không đổi -> report A (sai)
-clean      -> output biến mất -> task chạy -> report B (đúng tạm)
-Template C -> task lại UP-TO-DATE -> report B (sai)
+Template A -> task runs -> report A
+Template B -> task UP-TO-DATE since declared inputs unchanged -> report A (wrong)
+clean      -> output deleted -> task runs -> report B (temporarily right)
+Template C -> task UP-TO-DATE again -> report B (wrong)
 ~~~
 
-Nếu chỉ hướng dẫn team chạy `clean` khi báo cáo cũ, task sẽ tiếp tục sai ở mọi incremental build. Sửa đúng là khai `@InputFile`/`inputs.file` và output của task.
+Simply telling the team to run `clean` whenever reports look stale leaves the task broken on every incremental build. The real fix is declaring `@InputFile`/`inputs.file` and task outputs.
 
-## 4. Bộ lệnh chẩn đoán đúng phạm vi
+## 4. Scoped Diagnostic Command Set
 
-### 4.1. Bước đầu tiên: tái hiện task nhỏ nhất
+### 4.1. First Step: Reproduce the Smallest Task
 
-Nếu lỗi ở `:app:test`:
+If the error is in `:app:test`:
 
 ~~~bash
 ./gradlew :app:test --console=plain --stacktrace --info
 ~~~
 
-Nếu ở `:core:compileJava`:
+If in `:core:compileJava`:
 
 ~~~bash
 ./gradlew :core:compileJava --stacktrace --info
 ~~~
 
-`--console=plain` giúp log ổn định; `--stacktrace` cho exception chain; `--info` cung cấp lý do task execute/cache decision. Nếu chỉ có một project root (như demo mục 10), dùng `./gradlew test` thay `:app:test`.
+`--console=plain` stabilizes logs; `--stacktrace` provides the exception chain; `--info` explains why tasks ran or hit cache. If there is only a single root project (like the demo in Section 10), use `./gradlew test` instead of `:app:test`.
 
-**Không chạy full `clean build` để tìm một lỗi compiler ở một task đã biết** trừ khi có lý do riêng.
+**Do not run a full `clean build` to hunt a compiler error in one known task** unless you have a specific reason.
 
-### 4.2. Cờ và mục đích chính xác
+### 4.2. Flags and Their Exact Purposes
 
-| Lệnh/cờ | Cần kiểm gì? | Không giải quyết điều gì? |
+| Command/Flag | What to Inspect | What It Does Not Solve |
 | --- | --- | --- |
-| `./gradlew --version` | Wrapper Gradle/JVM version | Không tự sửa JDK |
-| `--stacktrace` | Lỗi Java/Gradle bắt đầu từ đâu | Không đổi cache |
-| `--info` | Vì sao task chạy, dependency/cache details | Không xóa output |
-| `--warning-mode all` | Các deprecations có thể ảnh hưởng plugin | Không chữa API usage |
-| `--debug` | Log sâu khi thật sự cần | Rất lớn, có thể có thông tin nhạy cảm |
-| `--rerun-tasks` | Ép selected task và prerequisites thực thi | Không xóa toàn bộ outputs trước |
-| `--no-build-cache` | Tắt load/store task outputs từ Build Cache invocation này | Không tắt up-to-date checks |
-| `--no-configuration-cache` | Tạm không reuse Configuration Cache | Không tắt Build Cache |
-| `--refresh-dependencies` | Revalidate dependency resolution/cache metadata | Không ép tải mọi JAR |
-| `--offline` | Chỉ dùng modules đã có trong dependency cache | Không tải artifact thiếu |
-| `--status` | Xem Gradle Daemon status | Không xóa dữ liệu |
-| `--stop` | Dừng daemons thuộc Gradle version đang dùng | Không chữa code sai |
-| `--dry-run` | Xem task plan mà không chạy task actions | Không chạy JUnit/compiler |
-| `:app:clean` | Xóa outputs của module được clean quản lý | Không xóa remote cache |
-| `--no-daemon` | Không reuse long-lived daemon, khi khả dụng | Có thể có single-use daemon |
-| `--scan` | Timeline/build data qua service được cho phép | Cần kiểm chính sách dữ liệu |
+| `./gradlew --version` | Wrapper Gradle/JVM version | Does not fix JDK automatically |
+| `--stacktrace` | Where Java/Gradle exception originates | Does not alter caches |
+| `--info` | Why tasks ran, dependency/cache details | Does not delete outputs |
+| `--warning-mode all` | Deprecations affecting plugins | Does not fix API usage |
+| `--debug` | Deep logs when genuinely needed | Very large; may expose sensitive data |
+| `--rerun-tasks` | Forces selected tasks and prerequisites to execute | Does not wipe all outputs first |
+| `--no-build-cache` | Disables Build Cache load/store for this invocation | Does not disable up-to-date checks |
+| `--no-configuration-cache` | Temporarily avoids reusing Configuration Cache | Does not disable Build Cache |
+| `--refresh-dependencies` | Revalidates dependency resolution/cache metadata | Does not force downloading every JAR |
+| `--offline` | Uses only modules in dependency cache | Does not download missing artifacts |
+| `--status` | Checks Gradle Daemon status | Does not delete data |
+| `--stop` | Stops daemons of the active Gradle version | Does not fix broken code |
+| `--dry-run` | Previews task plan without running actions | Does not run JUnit/compiler |
+| `:app:clean` | Deletes `clean`-managed outputs of that module | Does not clear remote caches |
+| `--no-daemon` | Avoids reusing long-lived daemon when possible | May still spawn single-use daemon |
+| `--scan` | Timeline/build data via authorized service | Requires data-policy check |
 
-Theo Gradle Configuration Cache Adoption docs, `--rerun-tasks` bỏ qua up-to-date checks **và Build Cache restoration** cho tasks được thực thi; cách này bộc lộ task action chỉ bị che bởi `UP-TO-DATE`/`FROM-CACHE`. Không nhầm nó với `clean`.
+Per Gradle Configuration Cache Adoption docs, `--rerun-tasks` bypasses up-to-date checks **and Build Cache restoration** for executed tasks; this exposes task actions hidden by `UP-TO-DATE`/`FROM-CACHE`. Do not confuse it with `clean`.
 
-### 4.3. Thay một biến tại một thời điểm
+### 4.3. Change One Variable at a Time
 
-Một trình tự có mục đích khi thấy output nghi sai:
+A purposeful sequence when suspecting wrong outputs:
 
 ~~~bash
 ./gradlew :app:compileJava --info
@@ -206,23 +206,23 @@ Một trình tự có mục đích khi thấy output nghi sai:
 ./gradlew :app:compileJava --rerun-tasks --info
 ~~~
 
-Kết quả khác nhau giúp phân loại:
-- `--no-build-cache` vẫn có thể `UP-TO-DATE`: local history chứ không phải Build Cache.
-- `--rerun-tasks` có thể làm compiler chạy thật: cho phép so output.
-- Nếu output sai cả khi rerun, nguyên nhân có thể là source/dependency/toolchain/task implementation.
-- Nếu chỉ cache restore cho output sai, kiểm task input tracking và cache producer/entry.
+Comparing outcomes classifies the fault:
+- `--no-build-cache` may still show `UP-TO-DATE`: local history rather than Build Cache.
+- `--rerun-tasks` runs the compiler for real: lets you compare outputs.
+- If output is still wrong on rerun, look at source/dependencies/toolchain/task implementation.
+- If only cache restoration gave bad output, inspect task input tracking and cache producer/entry.
 
-**Đừng ghép tất cả flags cùng lúc trong phép thử đầu tiên**, vì mất khả năng xác định lớp gây sai.
+**Do not combine all flags at once on the first test**, or you lose the ability to tell which layer caused the difference.
 
-### 4.4. Log có thể chứa dữ liệu nhạy cảm
+### 4.4. Logs Can Contain Sensitive Data
 
-`--debug` và một số build scans có thể in repository URLs, environment/config values hoặc đường dẫn nội bộ. Redact credentials trước khi chia sẻ. Không upload build scan lên service ngoài tổ chức nếu policy không cho phép.
+`--debug` and certain build scans can print repository URLs, environment/config values, or internal paths. Redact credentials before sharing. Never upload build scans to external services unless policy allows.
 
 ---
 
-## 5. Trường hợp dependency: dùng refresh, đừng xóa `modules-2`
+## 5. Dependency Issues: Use Refresh, Never Delete `modules-2`
 
-### 5.1. Triệu chứng và những nguyên nhân thường gặp
+### 5.1. Symptoms and Common Causes
 
 ~~~text
 Could not resolve all files for configuration
@@ -234,16 +234,16 @@ Read timed out
 Could not resolve plugin
 ~~~
 
-Các nguyên nhân thường là GAV không tồn tại, sai repository, credentials/permission, TLS/trust store, proxy, mạng, dynamic/changing version metadata hoặc plugin repository riêng.
+Common causes are nonexistent GAV, wrong repository, credentials/permissions, TLS/truststore, proxy, network, dynamic/changing version metadata, or separate plugin repositories.
 
-### 5.2. Xem dependency graph
+### 5.2. Inspecting the Dependency Graph
 
 ~~~bash
 ./gradlew :app:dependencies \
     --configuration runtimeClasspath
 ~~~
 
-Để biết vì sao một module/version được chọn:
+To see why a module/version was chosen:
 
 ~~~bash
 ./gradlew :app:dependencyInsight \
@@ -251,54 +251,54 @@ Các nguyên nhân thường là GAV không tồn tại, sai repository, credent
     --configuration runtimeClasspath
 ~~~
 
-`guava` chỉ là tên ví dụ, thay bằng module thực tế. Nếu lỗi compilation, kiểm `compileClasspath` thay vì chỉ `runtimeClasspath`. Một dependency không có mặt vì khai nhầm `testImplementation` thay vì `implementation` không được chữa bằng xóa cache.
+`guava` is only an example name; replace it with your real module. On compilation failures, inspect `compileClasspath` instead of only `runtimeClasspath`. A dependency missing because it was declared `testImplementation` instead of `implementation` will not be fixed by wiping caches.
 
-### 5.3. `--refresh-dependencies` làm gì?
+### 5.3. What Does `--refresh-dependencies` Do?
 
 ~~~bash
 ./gradlew :app:dependencies --refresh-dependencies
 ~~~
 
-Gradle revalidate dependency resolution, module metadata và artifacts theo repository. Nó có thể dùng HTTP HEAD/checksum để tránh tải lại JAR không đổi; **không có nghĩa “force redownload everything”**. Với dynamic versions hoặc changing modules như SNAPSHOT, nó hữu ích để xác minh metadata stale sau repository/publishing changes.
+Gradle revalidates dependency resolution, module metadata, and artifacts against repositories. It can use HTTP HEAD/checksums to avoid re-downloading unchanged JARs; **it does not mean "force redownload everything"**. For dynamic versions or changing modules like `SNAPSHOT`s, it helps clear stale metadata after repository/publishing changes.
 
-Nó không sửa:
-- Sai group/name/version.
-- Repository trả 401/403 do thiếu quyền.
-- TLS certificate sai hoặc proxy không cho kết nối.
-- Artifact chưa được publish.
-- Dependency lock đang pin version không mong muốn.
+It does not fix:
+- Wrong group/name/version.
+- Repositories returning 401/403 due to missing permissions.
+- Wrong TLS certificates or blocked proxy connections.
+- Unpublished artifacts.
+- Dependency locks pinning an unwanted version.
 
-Không để `--refresh-dependencies` trong mọi run của CI/IDE. Nó tăng network lookups và làm chậm workflow mà chưa chắc xử lý vấn đề.
+Do not pass `--refresh-dependencies` on every CI or IDE run. It adds network lookups and slows workflows without necessarily solving anything.
 
-### 5.4. `--offline` không chứng minh cache bị hỏng
+### 5.4. `--offline` Does Not Prove Cache Corruption
 
 ~~~bash
 ./gradlew :app:test --offline
 ~~~
 
-Gradle chỉ dùng dependencies đã cache. Nếu module chưa từng được tải hoặc cache chưa có bản cần thiết, build fail theo thiết kế. Offline fail không có nghĩa “phải xóa Gradle User Home”; ngược lại, xóa `modules-2` làm offline càng không chạy được.
+Gradle uses only cached dependencies. If a module was never downloaded or the required version is absent from cache, the build fails by design. An offline failure does not mean "delete Gradle User Home"; on the contrary, wiping `modules-2` makes offline builds fail worse.
 
-### 5.5. Khi nào mới chạm một artifact cache?
+### 5.5. When Should You Touch an Artifact Cache Entry?
 
-Nếu có bằng chứng file JAR/ZIP/metadata cụ thể hỏng (checksum/CRC mismatch, truncated download không được Gradle tự xử lý), làm:
+If there is concrete evidence that a specific JAR/ZIP/metadata file is corrupt (checksum/CRC mismatch or truncated download not self-healed by Gradle):
 
-1. Xác định đúng GAV, repository và artifact.
-2. Thu logs/checksum evidence.
-3. Đảm bảo repository đáng tin còn cung cấp artifact.
-4. Dừng writer processes.
-5. Chỉ invalidate **đúng entry/path** được xác minh nếu Gradle không thể tự revalidate.
-6. Rerun task nhỏ nhất, kiểm checksum/content.
+1. Identify the exact GAV, repository, and artifact.
+2. Gather logs and checksum evidence.
+3. Verify the trusted repository still serves the artifact.
+4. Stop writer processes.
+5. Invalidate **only that verified entry/path** if Gradle cannot revalidate itself.
+6. Re-run the minimal task and verify checksum/contents.
 
-Không xóa toàn `~/.gradle/caches/modules-2` chỉ vì một `403` hoặc module không tồn tại.
+Never wipe all of `~/.gradle/caches/modules-2` just for a `403` or nonexistent module.
 
 ---
 
-## 6. Trường hợp generated output cũ: sửa task input/output model
+## 6. Stale Generated Output: Fix the Task Input/Output Model
 
-### 6.1. Một anti-pattern có thể bị clean che
+### 6.1. An Anti-Pattern Masked by `clean`
 
 ~~~groovy
-// ĐOẠN SAI: chỉ dùng để nhận diện lỗi, không đưa vào build thật.
+// WRONG SNIPPET: for recognizing the bug only, do not use in real builds.
 tasks.register('badReport') {
     outputs.file(layout.buildDirectory.file('report.txt'))
 
@@ -312,11 +312,11 @@ tasks.register('badReport') {
 }
 ~~~
 
-Đoạn này sai vì task action đọc file/env quyết định output nhưng không khai `@InputFile`/`@Input`; closure còn có nguy cơ capture Gradle Project/script state ở execution, không phù hợp Configuration Cache. Gradle chỉ biết một output, không biết mọi nguồn làm thay đổi nó.
+This snippet is wrong because the task action reads a file and environment variable affecting output without declaring `@InputFile`/`@Input`; the closure also risks capturing Gradle `Project`/script state at execution time, breaking Configuration Cache compatibility. Gradle knows only the output, not everything that alters it.
 
-`clean` xóa output, khiến task chạy lại, nhưng **lỗi khai thiếu input vẫn còn**.
+`clean` deletes the output and makes the task re-run, yet **the missing input declaration bug remains**.
 
-### 6.2. Thiết kế đúng bằng typed Gradle task
+### 6.2. Proper Design Using a Typed Gradle Task
 
 ~~~groovy
 import java.nio.charset.StandardCharsets
@@ -370,89 +370,89 @@ tasks.register('renderReport', RenderReportTask) {
 }
 ~~~
 
-**Đây là đoạn custom task minh họa**, cần tạo file `templates/input.txt` và đặt trong Gradle Groovy plugin/build script có imports thích hợp; không phải một phần bắt buộc của demo Java chính ở mục 10.
+**This is an illustrative custom task snippet** requiring `templates/input.txt` and placement in a Groovy Gradle plugin/build script with appropriate imports; it is not mandatory for the main Java demo in Section 10.
 
-Khi file template đổi hoặc env `REPORT_REGION` đổi, Gradle có task input snapshot tương ứng; task action chỉ đọc typed inputs và viết declared output. Không truy cập `project` từ `@TaskAction`.
+When the template file or `REPORT_REGION` changes, Gradle detects the updated input snapshot; the task action reads only typed inputs and writes the declared output, never accessing `project` from `@TaskAction`.
 
-### 6.3. Chưa nên gắn `@CacheableTask` ngay
+### 6.3. Do Not Slap `@CacheableTask` On Immediately
 
-Một custom task không trở thành Build Cache cacheable chỉ vì có inputs/outputs. Chỉ thêm `@CacheableTask` khi đã xác minh implementation/inputs/outputs đầy đủ, output deterministic, path normalization/relocatability phù hợp, và không có side effects. Nếu sai input model, cache hit có thể phân phối output sai đến nhiều developers/CI.
+A custom task does not become Build Cache safe merely by having inputs and outputs. Add `@CacheableTask` only after verifying complete input/output modeling, deterministic outputs, proper path normalization/relocatability, and absence of side effects. A flawed input model causes cache hits to distribute wrong outputs across developers and CI.
 
-### 6.4. Đúng regression test phải dùng build không clean
+### 6.4. Real Regression Tests Must Run Without `clean`
 
-1. Run task một lần → kiểm đúng output.
-2. Run lại không đổi inputs → thường `UP-TO-DATE`.
-3. Thay template file → output phải đổi đúng.
-4. Thay `REPORT_REGION` → output phải đổi đúng.
-5. Run với `--rerun-tasks` → kết quả phải cùng nội dung với cùng inputs.
-6. Test Configuration Cache hai lần nếu task/plugin dự định hỗ trợ.
-7. Nếu chia sẻ remote cache, test relocatability ở workspace khác.
+1. Run the task once → verify accurate output.
+2. Re-run with unchanged inputs → typically `UP-TO-DATE`.
+3. Modify the template file → output must update properly.
+4. Change `REPORT_REGION` → output must update properly.
+5. Run with `--rerun-tasks` → same inputs must produce identical output bytes.
+6. Test Configuration Cache twice if the task/plugin intends to support it.
+7. If sharing remote cache, test relocatability in a different workspace path.
 
-Nếu chỉ chạy `clean` trước từng phép thử, bạn không kiểm được input tracking regression.
+If you run `clean` before every test, you fail to verify input-tracking regressions.
 
 ---
 
-## 7. Trường hợp Configuration Cache: xem report thay vì xóa state
+## 7. Configuration Cache: Read the Report Instead of Deleting State
 
-### 7.1. Lỗi do code, không phải file cache
+### 7.1. Code Bugs, Not Cache File Bugs
 
-Ví dụ Gradle báo:
+Example Gradle error:
 
 ~~~text
 1 problem was found storing the configuration cache
 invocation of 'Task.project' at execution time is unsupported
 ~~~
 
-Hãy mở **Configuration Cache HTML problems report** được link trong console. Có thể là task action truy cập `Project`, closure capture build script, non-serializable object hoặc configuration input thay đổi mỗi lần.
+Open the **Configuration Cache HTML problems report** linked in the console. Likely causes include a task action accessing `Project`, a closure capturing the build script, a non-serializable object, or a configuration input changing every run.
 
-Thử:
+Try:
 
 ~~~bash
 ./gradlew :app:test --configuration-cache --stacktrace
 ./gradlew :app:test --no-configuration-cache --stacktrace
 ~~~
 
-Nếu chỉ fail khi bật Configuration Cache, điều tra plugin/task implementation. `--no-configuration-cache` chỉ là **phép khoanh vùng**, không sửa logic. Nếu build còn bật Isolated Projects vốn yêu cầu Configuration Cache, hãy điều chỉnh chế độ Isolated Projects cho phép thử; đừng bật hai flags mâu thuẫn.
+If it fails only with Configuration Cache enabled, investigate plugin/task code. `--no-configuration-cache` is only an **isolation check**, not a logic fix. If the build also enables Isolated Projects (which requires Configuration Cache), adjust Isolated Projects settings for the test rather than passing contradictory flags.
 
-### 7.2. Configuration Cache miss không tự là lỗi
+### 7.2. Configuration Cache Misses Are Not Automatically Errors
 
-Gradle phải cấu hình lại khi build scripts/plugins hoặc tracked configuration inputs (file, environment, system property) thay đổi. Một log:
+Gradle must reconfigure whenever build scripts, plugins, or tracked configuration inputs (files, env vars, system properties) change. A log like:
 
 ~~~text
 Calculating task graph as configuration cache cannot be reused
 because system property 'someDestination' has changed
 ~~~
 
-là nguyên nhân invalidation có thể hoàn toàn hợp lệ. Nếu input đổi mọi lần do script đọc PID/current time, nên sửa dùng lazy Provider hoặc tránh eager configuration reads khi thích hợp. Xóa `.gradle/configuration-cache` chỉ khiến cache miss lần tiếp theo, không sửa nguồn input volatile.
+can be completely valid invalidation. If an input changes every run because a script reads PIDs or timestamps, switch to lazy `Provider`s or avoid eager configuration reads where appropriate. Deleting `.gradle/configuration-cache` only forces a miss on the next run without fixing the volatile input.
 
-### 7.3. Thử hai lần để biết Configuration Cache tương thích thật
+### 7.3. Test Twice to Prove Real Configuration Cache Compatibility
 
 ~~~bash
 ./gradlew test --configuration-cache --info
 ./gradlew test --configuration-cache --info
 ~~~
 
-Lần đầu có thể store, lần sau có thể reuse nếu state/inputs không đổi. Gradle TestKit docs khuyến nghị chạy ít nhất hai lần: có vấn đề chỉ xuất hiện lúc **deserialize/reuse**, không phải khi store.
+The first run stores; the second reuses when state/inputs are unchanged. Gradle TestKit docs recommend running at least twice: some bugs surface only during **deserialization/reuse**, not during initial store.
 
-### 7.4. Khi nào invalidation có mục tiêu là hợp lý?
+### 7.4. When Is Targeted Invalidation Reasonable?
 
-Tài liệu Gradle 9.9 mô tả Configuration Cache state ở:
+Gradle 9.9 docs place Configuration Cache state at:
 
 ~~~text
 <build-root>/.gradle/configuration-cache/
 ~~~
 
-Nếu có bằng chứng state bị corrupt hoặc cache entry được lưu sai không tự invalidated như mong đợi:
+If there is evidence of corrupted state or a mis-stored entry not invalidating as expected:
 
-- Thu stacktrace và report trước.
-- Thử `--no-configuration-cache` để xác nhận.
-- Kiểm build logic/plugin/Wrapper version, sửa lỗi API nếu có.
-- Dừng Gradle/IDE writers.
-- Backup/đổi tên **riêng** `.gradle/configuration-cache` nếu cần kiểm lại clean configuration.
-- Không xóa toàn Gradle User Home.
-- Rerun một task nhỏ, xác nhận mới store/reuse được; nếu lỗi quay lại thì root cause chưa được sửa.
+- Gather the stacktrace and report first.
+- Try `--no-configuration-cache` to confirm.
+- Check build logic/plugin/Wrapper versions and fix API bugs if present.
+- Stop Gradle/IDE writers.
+- Back up/rename **only** `.gradle/configuration-cache` if testing a clean configuration run.
+- Do not delete the entire Gradle User Home.
+- Re-run a small task and verify fresh store/reuse; if the error returns, the root cause isn't fixed.
 
-Một targeted invalidation *có điều kiện* trong PowerShell ở root project:
+A *conditional* targeted invalidation in PowerShell at the project root:
 
 ~~~powershell
 $cache = Join-Path (Get-Location) '.gradle\configuration-cache'
@@ -461,76 +461,76 @@ if (Test-Path -LiteralPath $cache) {
 }
 ~~~
 
-Chỉ thực hiện sau khi chắc root đúng, không có process đang ghi và tên backup chưa tồn tại; không overwrite. Đổi tên giúp còn chứng cứ, không biến thành lệnh xóa hàng loạt. Trên POSIX, có thể dùng một thao tác đổi tên tương đương sau khi kiểm path. Không thực hiện nếu vẫn đang điều tra một plugin code error.
+Run only after verifying the right root, confirming no writers are active, and ensuring no backup of that name exists (do not overwrite). Renaming preserves evidence rather than blindly deleting. On POSIX, use an equivalent rename after verifying the path. Do not run this while still diagnosing an obvious plugin code bug.
 
 ---
 
-## 8. Trường hợp Build Cache: `--no-build-cache` khác `--rerun-tasks`
+## 8. Build Cache: `--no-build-cache` Differs from `--rerun-tasks`
 
-### 8.1. Khi output từ Build Cache bị nghi sai
+### 8.1. When Outputs from the Build Cache Are Suspect
 
 ~~~bash
 ./gradlew :app:compileJava --no-build-cache --info
 ~~~
 
-Cờ này tạm tắt việc load/store Build Cache cho invocation, **nhưng local up-to-date checks vẫn hoạt động**. Vì vậy `:compileJava UP-TO-DATE` vẫn có thể xuất hiện.
+This flag disables Build Cache load/store for that invocation, **while local up-to-date checks remain active**. Thus `:compileJava UP-TO-DATE` can still appear.
 
-Nếu muốn bắt compiler action chạy thật:
+To force the compiler action to run for real:
 
 ~~~bash
 ./gradlew :app:compileJava --rerun-tasks --info
 ~~~
 
-Cờ này ép selected tasks và prerequisites thực thi mà không xóa toàn bộ generated outputs trước.
+This forces selected tasks and prerequisites to execute without deleting generated outputs beforehand.
 
-So sánh:
+Compare:
 
-- Compiler chạy thật vẫn tạo lỗi → xem source/toolchain/dependency.
-- Compiler chạy thật đúng, restore từ cache sai → kiểm cache key, producer trust và missing inputs.
-- Output cũ nhưng status `UP-TO-DATE` → kiểm input/output contract và local history.
-- Cache miss nhưng output đúng → performance matter, không phải correctness failure.
+- Real compiler execution still fails → inspect source, toolchain, or dependencies.
+- Real compiler succeeds while cache restoration produces wrong results → inspect cache keys, producer trust, and missing inputs.
+- Stale output with `UP-TO-DATE` → inspect input/output contract and local history.
+- Cache miss with accurate output → performance issue, not a correctness failure.
 
-### 8.2. `clean build --build-cache` không bảo đảm pure rebuild
+### 8.2. `clean build --build-cache` Does Not Guarantee a Pure Rebuild
 
 ~~~bash
 ./gradlew clean assemble --build-cache
 ~~~
 
-có thể restore `JavaCompile` output qua Build Cache. Đó là behavior documented. Nếu security/release policy yêu cầu artifact được tạo từ trusted pristine environment, dùng fresh runner và `--no-build-cache` theo policy; không coi `clean` trong workspace cũ là bằng chứng supply-chain integrity.
+can restore `JavaCompile` outputs via the Build Cache. That is documented behavior. If security or release policy requires artifacts built from a trusted pristine environment, use a fresh runner with `--no-build-cache` per policy; do not treat `clean` in a reused workspace as supply-chain integrity proof.
 
-### 8.3. Cache poisoning và sai kết quả
+### 8.3. Cache Poisoning and Wrong Results
 
-Gradle remote Build Cache nhận outputs từ producers khác. Nếu cache entry nghi bị thao túng, không chỉ xóa `build/`; remote vẫn chứa entry. Dùng cache-off/fresh trusted environment để tái tạo, báo quản trị remote cache, phân quyền read/write và cách ly namespace nghi vấn. Một `FROM-CACHE` là status reuse, **không phải chữ ký xác minh ai đã sinh output**.
+A Gradle remote Build Cache accepts outputs from other producers. If a cache entry is suspected tampered, wiping `build/` is insufficient; the remote cache still holds the entry. Rebuild in a cache-off fresh trusted environment, notify remote cache admins, lock down read/write ACLs, and quarantine the suspect namespace. `FROM-CACHE` is a reuse status, **not a cryptographic signature proving who produced the output**.
 
-### 8.4. Bật debug không có nghĩa luôn nhanh hơn
+### 8.4. Disabling Caching Doesn't Mean Debugging Faster
 
-Nếu task cache miss nhiều, đọc `--info` hoặc Build Cache Debugging docs để xem inputs/implementation/path sensitivity. Dynamic inputs, absolute paths, OS line endings, compiler versions hoặc `buildSrc` change có thể gây key khác. Không xóa cache để “tăng hit rate”; xóa có thể làm **giảm** cache hit rate.
+If tasks miss cache frequently, read `--info` or Build Cache Debugging docs to check inputs, implementation, and path sensitivity. Dynamic inputs, absolute paths, OS line endings, compiler versions, or `buildSrc` edits change cache keys. Never delete caches to "improve hit rate"; deleting lowers hit rates.
 
 ---
 
-## 9. Trường hợp IDE và Daemon: xử lý đúng tầng
+## 9. IDE and Daemon Issues: Fix at the Right Layer
 
-### 9.1. IDE editor đỏ nhưng Gradle CLI xanh
+### 9.1. IDE Editor Is Red While Gradle CLI Is Green
 
-Ví dụ IntelliJ IDEA báo import đỏ, nhưng:
+Suppose IntelliJ IDEA highlights imports in red, yet:
 
 ~~~bash
 ./gradlew :app:compileJava --info
 ~~~
 
-pass. Khi ấy nghi:
+passes. Suspect:
 
-- IDE dùng Gradle distribution khác Wrapper.
-- Gradle JVM, Java toolchain, Project SDK hay language level không khớp.
-- IDE chưa sync source sets/dependencies/generated sources.
-- IDE cache/index bị stale.
-- Plugin IDE/Gradle integration hoặc annotation processing config chưa đúng.
+- IDE using a different Gradle distribution than the Wrapper.
+- Mismatched Gradle JVM, Java toolchain, Project SDK, or language level.
+- IDE hasn't synced source sets, dependencies, or generated sources.
+- Stale IDE cache/index.
+- Misconfigured IDE/Gradle integration plugin or annotation processing.
 
-**Thứ tự hợp lý:** đối chiếu Gradle Wrapper/JVM → Gradle CLI compile thật → Gradle tool window **Sync All Gradle Projects** trong IntelliJ → xem Sync logs → kiểm source roots/SDK → cân nhắc IDE-specific index invalidation **chỉ khi đã có bằng chứng**, không xóa Gradle cache bừa.
+**Reasonable order:** check Gradle Wrapper/JVM → run real Gradle CLI compile → Gradle tool window **Sync All Gradle Projects** in IntelliJ → read Sync logs → inspect source roots/SDK → consider IDE-specific index invalidation **only with evidence**, rather than wiping Gradle caches blindly.
 
-Với Eclipse Buildship, dùng `Gradle > Refresh Gradle Project` hoặc refresh từ Gradle Tasks view. Không xóa `.project`/`.classpath` hoặc `.idea` trước khi biết những file nào thuộc cấu hình IDE/VCS của nhóm.
+In Eclipse Buildship, use `Gradle > Refresh Gradle Project` or refresh from the Gradle Tasks view. Never delete `.project`/`.classpath` or `.idea` before knowing which files belong to your team's VCS IDE configuration.
 
-### 9.2. Gradle JVM khác Java toolchain
+### 9.2. Gradle JVM Differs from Java Toolchain
 
 Groovy DSL:
 
@@ -542,44 +542,44 @@ java {
 }
 ~~~
 
-cho Java tasks dùng JDK 17 toolchain. Nó không bảo đảm IDE Project SDK cũng là 17 hoặc Gradle Daemon JVM đang là JDK 17. Cần kiểm:
+instructs Java tasks to use a JDK 17 toolchain. It does not guarantee the IDE Project SDK is 17 or the Gradle Daemon JVM is JDK 17. Check:
 
-- `./gradlew --version`: Gradle version và JVM của Gradle.
+- `./gradlew --version`: Gradle version and Gradle's JVM.
 - IDE Settings → Gradle JVM/distribution.
-- `JAVA_HOME` của shell/CI.
-- Project SDK/language level.
-- `java.toolchain` trong build scripts.
+- `JAVA_HOME` in shell/CI.
+- Project SDK / language level.
+- `java.toolchain` in build scripts.
 
-`clean` không khiến JDK cũ hỗ trợ API Java mới.
+`clean` will never make an older JDK support newer Java APIs.
 
-### 9.3. Daemon vấn đề không phải Build Cache
+### 9.3. Daemon Issues Are Not Build Cache Issues
 
-Chẩn đoán:
+Diagnose:
 
 ~~~bash
 ./gradlew --status
 ./gradlew --version
 ~~~
 
-Nếu build fail vì daemon connection, memory leak, stale long-lived process hoặc lock, có thể dùng:
+If a build fails due to daemon connection errors, memory leaks, stale long-lived processes, or locks, you can use:
 
 ~~~bash
 ./gradlew --stop
 ~~~
 
-Theo Gradle docs, lệnh dừng các daemons thuộc **cùng Gradle version** mà wrapper invocation sử dụng. Nó **không xóa dependency cache hoặc build outputs**, nhưng có thể ảnh hưởng build khác cùng version đang chạy; chỉ làm khi thích hợp.
+Per Gradle docs, this stops daemons belonging to the **same Gradle version** as the wrapper invocation. It **does not delete dependency caches or build outputs**, though it can affect other active builds of that version; use only when appropriate.
 
-### 9.4. `--no-daemon` là một phép thử riêng
+### 9.4. `--no-daemon` Is a Separate Experiment
 
 ~~~bash
 ./gradlew test --no-daemon --info
 ~~~
 
-có thể dùng single-use Daemon tùy JVM arguments; không có nghĩa Gradle chắc chắn chạy hoàn toàn trong client process. Nếu build pass khi không reuse daemon, điều tra Gradle JVM, `org.gradle.jvmargs`, toolchains, IDE setting và plugin giữ state. Không chạy `--no-daemon` cho mọi dev build để né việc sửa cấu hình.
+may still spawn a single-use Daemon depending on JVM arguments; it does not mean Gradle always runs strictly inside the client process. If a build passes without daemon reuse, investigate Gradle JVM, `org.gradle.jvmargs`, toolchains, IDE settings, and plugins retaining state. Do not run `--no-daemon` on every dev build to avoid fixing configuration.
 
-### 9.5. File locks, disk full, permissions
+### 9.5. File Locks, Disk Full, Permissions
 
-Lỗi như:
+Errors like:
 
 ~~~text
 Permission denied
@@ -589,15 +589,15 @@ Failed to move temporary workspace
 Cannot delete file because it is in use
 ~~~
 
-cần kiểm process giữ lock, disk/inodes/quota, filesystem ownership, antivirus, path length/case sensitivity. Nếu `clean` xóa thất bại vì IDE/test process đang mở JAR, xóa toàn Gradle User Home càng không giải quyết nguyên nhân.
+require checking lock-holding processes, disk/inodes/quotas, filesystem ownership, antivirus, path lengths, and case sensitivity. If `clean` fails to delete because an IDE/test process holds a JAR open, wiping all of Gradle User Home certainly will not fix it.
 
 ---
 
-## 10. Demo hoàn chỉnh: Java 17 + Gradle Groovy DSL + JUnit Jupiter
+## 10. Complete Demo: Java 17 + Gradle Groovy DSL + JUnit Jupiter
 
-Mục tiêu demo là **chứng minh Gradle tự nhận input change không cần clean**. Đây là project một module để cú pháp/đầu ra dễ tái hiện.
+The goal of this demo is **proving Gradle detects input changes without `clean`**. It is a single-module project so syntax and outputs are straightforward to reproduce.
 
-### 10.1. Cấu trúc
+### 10.1. Structure
 
 ~~~text
 diagnostic-gradle-lab/
@@ -617,7 +617,7 @@ diagnostic-gradle-lab/
         └── GreetingTest.java
 ~~~
 
-**Gradle Wrapper** phải được tạo hợp lệ từ Gradle distribution đáng tin; không giả lập `gradle-wrapper.jar` bằng file rỗng. Cần JDK 17 toolchain và JUnit dependencies từ Maven Central khi lần đầu chưa có cache.
+The **Gradle Wrapper** must be validly generated from a trusted Gradle distribution; never mock `gradle-wrapper.jar` with an empty file. Requires JDK 17 toolchain and JUnit dependencies from Maven Central on the first uncached run.
 
 ### 10.2. `settings.gradle`
 
@@ -660,7 +660,7 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-Application plugin áp Java plugin và cung cấp `run`, `compileJava`, `test`. JUnit Jupiter dependencies phục vụ tests; `useJUnitPlatform()` không tự tải JUnit.
+The `application` plugin applies the Java plugin and provides `run`, `compileJava`, and `test`. JUnit Jupiter dependencies serve tests; `useJUnitPlatform()` does not download JUnit on its own.
 
 ### 10.4. `src/main/java/demo/Greeting.java`
 
@@ -729,9 +729,9 @@ class GreetingTest {
 }
 ~~~
 
-Bốn JUnit 5 tests; Java production code chỉ dùng standard library.
+Four JUnit 5 tests; Java production code uses only the standard library.
 
-### 10.7. Chạy lần đầu và chạy lại không clean
+### 10.7. First Run and Re-Run Without `clean`
 
 ~~~bash
 ./gradlew compileJava --info
@@ -740,76 +740,76 @@ Bốn JUnit 5 tests; Java production code chỉ dùng standard library.
 ./gradlew -q run --args="Linh"
 ~~~
 
-Java application stdout cho `run` không có args:
+Java application stdout for `run` with no args:
 
 ~~~text
 Xin chào, Gradle!
 ~~~
 
-Cho args `Linh`:
+For arg `Linh`:
 
 ~~~text
 Xin chào, Linh!
 ~~~
 
-Log tasks có thể khác tùy cache state/Gradle version; stdout của Java source mới là expected text chính xác.
+Task logs vary by cache state and Gradle version; the Java stdout is the exact expected text.
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew test --info
 ./gradlew test --info
 ~~~
 
-với inputs/outputs không đổi thường thấy các action tasks có outputs là `UP-TO-DATE`. Không cần clean. Nếu không, đọc `--info` để tìm input nào đổi; Gradle có thể có điều kiện khác nên không cam kết mọi task luôn skip.
+with unchanged inputs/outputs typically yields `UP-TO-DATE` for tasks with outputs. No `clean` needed. If not, inspect `--info` to see which input changed; Gradle may have other conditions, so skipping is never promised unconditionally.
 
-### 10.8. Ép test chạy lại mà không xóa outputs
+### 10.8. Forcing Tests to Re-Run Without Deleting Outputs
 
 ~~~bash
 ./gradlew test --rerun-tasks --info
 ~~~
 
-Task `test` và prerequisites sẽ được thực thi lại theo cơ chế rerun; không phải bước “xóa toàn bộ cache”. Đây là cách kiểm liệu assertions thực sự pass khi action chạy, thay vì chỉ nhận kết quả work avoidance.
+`test` and its prerequisites re-execute via rerun mechanics; this is not "wipe all caches". It verifies assertions actually pass when the action runs, rather than relying on work avoidance.
 
-### 10.9. Thay đổi source có chủ đích
+### 10.9. Deliberate Source Change
 
-Trong `Greeting.java`, tạm sửa:
+In `Greeting.java`, temporarily change:
 
 ~~~java
 return "Xin chào, " + name + "!";
 ~~~
 
-thành:
+to:
 
 ~~~java
 return "Chào, " + name + "!";
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew test --info
 ~~~
 
-Các tests đang kỳ vọng `Xin chào` nên chúng **phải fail** do assertion mismatch (giả định không có lỗi môi trường khác). Việc thay source làm JavaCompile/Test nhận biết thay đổi mà **không cần clean**.
+The tests expect `Xin chào`, so they **must fail** on assertion mismatch (assuming no other environment errors). Editing the source causes `JavaCompile`/`Test` to detect the change **without needing `clean`**.
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew -q run --args="Linh"
 ~~~
 
-Java stdout lúc này:
+Java stdout is now:
 
 ~~~text
 Chào, Linh!
 ~~~
 
-Khôi phục dòng Java cũ rồi chạy `./gradlew test`; tests lại pass. Đó là bằng chứng input tracking hoạt động khi chỉnh code.
+Restore the original Java line and run `./gradlew test`; tests pass again. That proves input tracking works when editing code.
 
-### 10.10. Kiểm cùng source bằng `javac`/`java` độc lập
+### 10.10. Checking the Same Source with Standalone `javac`/`java`
 
-Từ root trên Linux/macOS:
+From root on Linux/macOS:
 
 ~~~bash
 mkdir -p manual-classes
@@ -819,48 +819,48 @@ javac -encoding UTF-8 -d manual-classes \
 java -cp manual-classes demo.Main Linh
 ~~~
 
-Sau khi đã khôi phục source ban đầu, stdout chính xác:
+After restoring the original source, exact stdout:
 
 ~~~text
 Xin chào, Linh!
 ~~~
 
-Trên PowerShell, dùng `New-Item -ItemType Directory -Force manual-classes` và đặt lệnh `javac` trên một dòng hoặc continuation phù hợp. `javac`/`java` không dùng Gradle caches; chúng chỉ kiểm Java code, **không chứng minh Gradle task input tracking**.
+On PowerShell, use `New-Item -ItemType Directory -Force manual-classes` and format `javac` on one line or with proper line continuation. `javac`/`java` do not use Gradle caches; they verify only Java code and **do not verify Gradle task input tracking**.
 
-### 10.11. Kiểm hai cache flags riêng rẽ
+### 10.11. Testing the Two Cache Flags Separately
 
 ~~~bash
 ./gradlew test --no-build-cache --info
 ./gradlew test --no-configuration-cache --info
 ~~~
 
-Lệnh đầu vẫn có thể `UP-TO-DATE`; lệnh sau vẫn có thể lấy task outputs từ Build Cache nếu được bật riêng. Nếu muốn kiểm action phải chạy thực, dùng `--rerun-tasks`. Không suy “tắt cache” là một lệnh duy nhất cho mọi lớp.
+The first command can still report `UP-TO-DATE`; the second can still restore task outputs from the Build Cache if enabled separately. To ensure actions actually execute, use `--rerun-tasks`. Never assume "disable cache" is a single catch-all command for every layer.
 
-### 10.12. Thử Configuration Cache hai lần
+### 10.12. Testing Configuration Cache Twice
 
 ~~~bash
 ./gradlew test --configuration-cache --info
 ./gradlew test --configuration-cache --info
 ~~~
 
-Nếu build logic và inputs cho phép, lần sau có thể reuse configuration. Nếu fail do task closure serialization, đọc HTML problems report; đừng xóa cả Gradle User Home.
+If build logic and inputs permit, the second run reuses configuration. If it fails on task closure serialization, read the HTML problems report instead of wiping Gradle User Home.
 
-### 10.13. Một lần clean chỉ để minh họa
+### 10.13. One `clean` Run Strictly as an Illustration
 
 ~~~bash
 ./gradlew compileJava --build-cache --info
 ./gradlew clean compileJava --build-cache --info
 ~~~
 
-`compileJava` là built-in cacheable task; lần sau **có thể** `FROM-CACHE` nếu cache entry hợp lệ tồn tại. Nếu không, Gradle chạy Java compiler. `clean` chỉ xóa output, không ép remote/local Build Cache mất entry.
+`compileJava` is a built-in cacheable task; the second run **can** report `FROM-CACHE` if a valid cache entry exists. Otherwise Gradle runs the Java compiler. `clean` removes outputs only; it does not evict entries from local or remote Build Caches.
 
-### 10.14. Revalidate dependencies khi thực sự cần
+### 10.14. Revalidating Dependencies Only When Actually Needed
 
 ~~~bash
 ./gradlew test --refresh-dependencies --info
 ~~~
 
-Với JUnit fixed version ở Maven Central, Gradle có thể revalidate mà không tải lại JAR nếu không đổi. Không cần cờ này mỗi lần test hoặc mỗi lần IDE sync.
+For a fixed JUnit version on Maven Central, Gradle can revalidate without re-downloading the JAR if unchanged. This flag is unnecessary on every test run or IDE sync.
 
 ### 10.15. Windows PowerShell
 
@@ -873,19 +873,19 @@ Với JUnit fixed version ở Maven Central, Gradle có thể revalidate mà kh�
 .\gradlew.bat -q run --args="Linh"
 ~~~
 
-Expected stdout của Java application ở lệnh cuối:
+Expected stdout of the Java application on the last command:
 
 ~~~text
 Xin chào, Linh!
 ~~~
 
-Không dùng Windows recursive delete các thư mục người dùng chỉ để sửa file lock hoặc IDE index.
+Never recursively delete user directories on Windows just to fix file locks or IDE indexes.
 
 ---
 
-## 11. Bài thực hành bổ sung: custom task chứng minh thay đổi scalar input
+## 11. Bonus Exercise: Custom Task Proving Scalar Input Changes
 
-Bổ sung đoạn này vào cuối `build.gradle` của demo, để thấy thay task input có thể làm output đổi mà không cần xóa `build/`:
+Append this snippet to the end of the demo's `build.gradle` to observe how changing a task input updates outputs without deleting `build/`:
 
 ~~~groovy
 import java.nio.charset.StandardCharsets
@@ -928,7 +928,7 @@ tasks.register('writeBanner', WriteBannerTask) {
 }
 ~~~
 
-Lệnh:
+Commands:
 
 ~~~bash
 ./gradlew writeBanner --info
@@ -936,17 +936,17 @@ Lệnh:
 ./gradlew writeBanner -PbannerText=Hello --info
 ~~~
 
-Sau lệnh thứ ba, nội dung `build/generated/banner.txt` là:
+After the third command, `build/generated/banner.txt` contains:
 
 ~~~text
 Hello
 ~~~
 
-với một LF cuối file. Vì task có `@Input Property<String>` và `@OutputFile`, Gradle có đủ model để nhận ra `bannerText` thay đổi. Task này minh họa up-to-date checks; **chưa đánh dấu `@CacheableTask`**. Muốn chia sẻ Build Cache outputs, cần xác minh all inputs/outputs, deterministic behavior, relocatable paths và opt-in task type đúng cách.
+with a trailing LF. Because the task declares `@Input Property<String>` and `@OutputFile`, Gradle has the model needed to detect that `bannerText` changed. This task illustrates up-to-date checks; **it is not marked `@CacheableTask`**. Sharing Build Cache outputs requires verifying all inputs/outputs, deterministic behavior, relocatable paths, and explicit opt-in on the task type.
 
-### 11.1. Khi nào dùng `@InputFile`?
+### 11.1. When to Use `@InputFile`?
 
-Nếu task phụ thuộc nội dung template file, đừng chỉ khai đường dẫn dưới `@Input Property<String>`; file content đổi mà path giữ nguyên sẽ không làm scalar input đổi. Dùng:
+If a task depends on the contents of a template file, do not declare just the path under `@Input Property<String>`; if the file contents change while the path stays the same, the scalar input won't change. Use:
 
 ~~~groovy
 @InputFile
@@ -954,31 +954,31 @@ Nếu task phụ thuộc nội dung template file, đừng chỉ khai đường 
 abstract RegularFileProperty getTemplateFile()
 ~~~
 
-Đây là **trích đoạn thuộc custom task class**, cần imports và khai báo task đầy đủ như mục 6.2. `PathSensitivity.RELATIVE` thích hợp khi relative file location/content có ý nghĩa và giúp cache relocatability. Không dùng `@Internal` để che một giá trị thực sự làm đổi output.
+This is an **excerpt from a custom task class** requiring full imports and task declarations as in Section 6.2. `PathSensitivity.RELATIVE` fits when relative file locations/contents matter and supports cache relocatability. Never use `@Internal` to hide a value that actually changes output.
 
-### 11.2. Vì sao `outputs.upToDateWhen { false }` không là bản sửa mặc định?
+### 11.2. Why Isn't `outputs.upToDateWhen { false }` a Default Fix?
 
-Nó làm task không được coi up-to-date, nhưng không bổ sung missing inputs, không bảo đảm đúng remote Build Cache và làm giảm performance. Nếu task có side effects quan trọng hoặc output không thể track, có trường hợp non-cacheable là đúng. Với generator/compilation, sửa input/output modeling mới là giải pháp.
+It stops the task from ever being marked up-to-date, yet fails to declare missing inputs, does not guarantee remote Build Cache correctness, and degrades performance. If a task has significant side effects or untrackable outputs, making it non-cacheable can be right. For generators and compilers, fixing input/output modeling is the real solution.
 
 ---
 
-## 12. TestKit và CI: chứng minh không cần clean
+## 12. TestKit and CI: Proving `clean` Is Unnecessary
 
-Một plugin hoặc custom task dùng chung cho team nên có **Gradle TestKit functional tests**. Bài kiểm quan trọng không phải “first build after deleting everything passes” mà là:
+A shared team plugin or custom task should have **Gradle TestKit functional tests**. The crucial check is not "first build after deleting everything passes", but:
 
-1. First run tạo output chính xác.
-2. Second run unchanged: `UP-TO-DATE` khi phù hợp.
-3. Thay một input file: task phản ứng, output mới đúng.
-4. Thay scalar input/env: output mới đúng.
-5. Xóa đúng output của task: task tạo/restore được.
-6. Chạy `--no-build-cache` và `--build-cache`: cùng inputs phải cho same output bytes.
-7. Chạy `--configuration-cache` hai lần: không có serialization problems.
-8. Trong workspace khác, output vẫn đúng nếu task được thiết kế relocatable.
-9. Không có `clean` ở trước mọi assertion, vì như vậy không test incremental behavior.
+1. First run creates accurate output.
+2. Second run unchanged: `UP-TO-DATE` where appropriate.
+3. Modify an input file: task reacts, updated output is accurate.
+4. Change scalar input/env: updated output is accurate.
+5. Delete only the task's output: task regenerates/restores it.
+6. Run `--no-build-cache` and `--build-cache`: identical inputs yield identical output bytes.
+7. Run `--configuration-cache` twice: zero serialization problems.
+8. In a different workspace path, outputs remain accurate if designed relocatable.
+9. Do not place `clean` before every assertion, as that skips testing incremental behavior.
 
-### 12.1. Mẫu Java TestKit helper
+### 12.1. Sample Java TestKit Helper
 
-Đây là helper minh họa dành cho **plugin development project** đã khai `gradleTestKit()` và JUnit 5; để compile/run cần tạo fixture build thật và plugin-under-test classpath. Không đặt nó thẳng vào demo Java app rồi coi là standalone test.
+This is an illustrative helper for a **plugin development project** declaring `gradleTestKit()` and JUnit 5; compiling/running requires a real fixture build and plugin-under-test classpath. Do not drop it into the demo Java app as a standalone test.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1011,227 +1011,227 @@ class UpToDateCheck {
 }
 ~~~
 
-TestKit `TaskOutcome` hữu ích hơn chỉ parser console text. Nhưng **assert output contents sau khi input đổi** vẫn bắt buộc: một task khai thiếu input có thể cho `UP-TO-DATE` sai. Với plugin project dùng Configuration Cache, thêm testcase chạy cùng invocation hai lần để kiểm store và reuse.
+TestKit `TaskOutcome` is far better than parsing console text alone. Still, **asserting output contents after an input changes** remains essential: a task with a missing input declaration can falsely report `UP-TO-DATE`. For plugin projects supporting Configuration Cache, add a test running the same invocation twice to verify store and reuse.
 
-### 12.2. CI không nên “clean hết” mọi job
+### 12.2. CI Should Not "Clean Everything" on Every Job
 
-- Developer feedback CI có thể dùng Build Cache/up-to-date/Configuration Cache đúng contract.
-- Với PR/untrusted forks, bảo vệ remote cache write permissions và secrets.
-- Có regression tests kiểm no-clean input changes.
-- Có bài test fresh workspace riêng để xác minh reproducibility.
-- Release artifact pipeline có thể yêu cầu trusted ephemeral environment và `--no-build-cache` theo security policy.
-- Storage cleanup thuộc retention/quota policy, không tự xóa `~/.gradle` khi job fail.
+- Developer feedback CI can safely use Build Cache, up-to-date checks, and Configuration Cache per contract.
+- For PRs and untrusted forks, protect remote cache write permissions and secrets.
+- Include regression tests checking no-clean input changes.
+- Keep a separate fresh-workspace check to verify reproducibility.
+- Release artifact pipelines can mandate trusted ephemeral runners and `--no-build-cache` per security policy.
+- Storage cleanup belongs to retention/quota policies, not wiping `~/.gradle` whenever a job fails.
 
-**Một CI luôn clean có thể che bug incremental** mà developers gặp hàng ngày. Tách correctness verification và release artifact generation thay vì dùng `clean` làm mẹo chữa chung.
+**An always-clean CI hides incremental bugs** that developers hit every day. Separate correctness verification from release artifact generation instead of using `clean` as a blanket fix.
 
 ---
 
-## 13. Khi nào clean hoặc targeted cache invalidation là hợp lý?
+## 13. When Is `clean` or Targeted Cache Invalidation Reasonable?
 
-### 13.1. Trường hợp clean đúng nghĩa
+### 13.1. Legitimate Reasons for `clean`
 
-- Muốn so **clean vs incremental** để xác định bug.
-- Một stale compiled resource/output ở **module cụ thể** đã được phát hiện.
-- Cần fresh output folder cho packaging/thử nghiệm.
-- Đo cold build hiệu năng riêng biệt.
-- Trusted release build yêu cầu clean/fresh workspace để bảo đảm provenance.
-- Task implementation đã đổi output layout, cần kiểm dọn stale files không còn được quản lý.
+- Comparing **clean vs. incremental** to isolate a bug.
+- A stale compiled resource or output in a **specific module** has been confirmed.
+- Needing a fresh output folder for packaging or an experiment.
+- Benchmarking cold build performance separately.
+- Trusted release builds requiring a clean/fresh workspace for provenance.
+- Task implementation changed its output layout and needs orphaned unmanaged files cleared.
 
-Thử nhỏ:
+Narrow test:
 
 ~~~bash
 ./gradlew :app:clean :app:test
 ~~~
 
-chỉ khi tasks đó tồn tại và scope đáp ứng giả thuyết. Nếu có Build Cache bật, tasks sau clean có thể restore outputs, không nhất thiết execute.
+only when those tasks exist and the scope matches your hypothesis. With Build Cache enabled, tasks after `clean` may still restore outputs rather than executing.
 
-### 13.2. Trường hợp không phải lý do clean
+### 13.2. Scenarios That Are Not Reasons for `clean`
 
-- Dependency repository trả `401/403`.
-- Java import sai hoặc API không có.
-- JUnit assertions fail vì business logic đổi.
-- Gradle Daemon JVM không tương thích.
-- IDE chưa sync model/SDK.
-- Configuration Cache report chỉ ra `Project` access trong `@TaskAction`.
-- Task input file bị khai thiếu.
-- Có nhiều `UP-TO-DATE` và build pass.
-- Remote Build Cache nghi poisoned.
-- Network timeout hoặc proxy settings sai.
+- Dependency repository returning `401/403`.
+- Wrong Java import or missing API.
+- JUnit assertions failing due to business logic changes.
+- Incompatible Gradle Daemon JVM.
+- IDE hasn't synced the model/SDK.
+- Configuration Cache report showing `Project` access inside `@TaskAction`.
+- Missing `@InputFile` declaration on a task.
+- Many `UP-TO-DATE` tasks and passing build.
+- Suspected poisoned remote Build Cache.
+- Network timeouts or wrong proxy settings.
 
-Những lỗi này cần xử lý ở **nguồn gốc**.
+These errors must be fixed at their **root source**.
 
-### 13.3. Điều kiện khi muốn invalidate một cache nhỏ
+### 13.3. Conditions for Invalidating a Small Cache
 
-- Có bằng chứng specific corruption/serialization state.
-- Đã dùng cờ diagnostic phân biệt lớp cache.
-- Thu log/report/metadata cần giữ.
-- Xác nhận đúng directory, owner và mức quyền.
-- Không có active Gradle/IDE writers.
-- Có đường rollback/backup.
-- Chỉ invalidate **phạm vi liên quan**.
-- Sau đó kiểm build đầu lẫn no-clean input-change behavior.
+- Concrete evidence of specific state corruption or broken serialization.
+- Already ran diagnostic flags to isolate the cache layer.
+- Preserved logs, reports, and metadata worth keeping.
+- Confirmed the right directory, owner, and permission level.
+- No active Gradle or IDE writers running.
+- Prepared a backup/rollback path.
+- Invalidated **only the affected scope**.
+- Re-tested both the initial build and no-clean input-change behavior afterward.
 
-Không dùng dòng sau như một bước thực hành:
+Never treat the following line as standard practice:
 
 ~~~text
 rm -rf ~/.gradle
 ~~~
 
-Dòng đó là **anti-pattern**, có thể làm mất nhiều lớp cache, user settings/logs và offline artifacts. Không áp dụng vào Gradle User Home dùng chung hoặc máy không có quyền quản lý.
+That line is an **anti-pattern** that destroys multiple cache layers, user settings/logs, and offline artifacts. Never apply it to a shared Gradle User Home or machines without administrative control.
 
 ---
 
-## 14. Bảng tra cứu nhanh theo triệu chứng
+## 14. Quick Symptom Lookup Table
 
-| Triệu chứng | Trước tiên kiểm | Cách sửa thật |
+| Symptom | Check First | Real Fix |
 | --- | --- | --- |
-| `cannot find symbol` | `compileJava --stacktrace`, imports, compileClasspath | Source/API/dependency/toolchain |
-| `package ... does not exist` | Dependencies configuration | Khai dependency đúng scope |
-| `Could not resolve` | Repository, GAV, network, credentials | Sửa resolution; refresh khi metadata stale |
-| Maven `401/403` | Auth/ACL | Cấp đúng quyền, không xóa modules-2 |
-| `PKIX path building failed` | TLS cert/JDK trust store | Sửa trust store |
-| `NO-SOURCE` bất ngờ | Source sets/source dirs | Sửa source layout/plugin |
-| `SKIPPED` bất ngờ | `onlyIf`/task conditions | Sửa conditions |
-| `UP-TO-DATE` nhưng output cũ | Task input contract | `@Input`/`@InputFile` đầy đủ |
-| `FROM-CACHE` với output nghi sai | Producer/trust/input model | Cache-off/rerun, điều tra cache |
-| Config Cache problems | HTML report, task action/closure | Sửa unsupported API |
-| Config Cache miss mỗi invocation | Volatile config input | Lazy Provider/tracked inputs |
-| IDE đỏ, CLI pass | Gradle JVM/SDK/sync model | Sync/IDE configuration |
-| Daemon không connect | `--status`, JVM, logs | `--stop` khi phù hợp, sửa root cause |
-| Disk full/file lock | OS storage/process | Targeted cleanup, dừng process |
-| `--offline` thiếu module | Dependency cache chưa có artifact | Resolve online từ repository tin cậy |
-| `clean build` pass, incremental fail | Hidden input/state | No-clean regression tests |
-| Wrapper không tải được | URL/TLS/proxy | Sửa Wrapper/mạng |
-| Plugin không tương thích | Gradle/plugin versions | Nâng/hạ có kiểm, đọc release notes |
-| Remote cache rủi ro | Backend ACL/provenance | Quarantine, rebuild trusted |
+| `cannot find symbol` | `compileJava --stacktrace`, imports, `compileClasspath` | Source/API/dependency/toolchain |
+| `package ... does not exist` | Dependency configurations | Declare dependency in proper scope |
+| `Could not resolve` | Repository, GAV, network, credentials | Fix resolution; refresh if metadata is stale |
+| Maven `401/403` | Auth/ACL | Grant proper permissions; do not delete `modules-2` |
+| `PKIX path building failed` | TLS cert / JDK truststore | Fix truststore |
+| Unexpected `NO-SOURCE` | Source sets / source dirs | Fix source layout/plugin |
+| Unexpected `SKIPPED` | `onlyIf` / task conditions | Fix conditions |
+| `UP-TO-DATE` with stale output | Task input contract | Complete `@Input`/`@InputFile` |
+| `FROM-CACHE` with suspect output | Producer/trust/input model | Cache-off/rerun, investigate cache |
+| Config Cache problems | HTML report, task action/closure | Fix unsupported API |
+| Config Cache misses every invocation | Volatile config input | Lazy `Provider`/tracked inputs |
+| IDE red, CLI passes | Gradle JVM/SDK/sync model | Sync/IDE configuration |
+| Daemon refuses connection | `--status`, JVM, logs | `--stop` when appropriate, fix root cause |
+| Disk full / file lock | OS storage/processes | Targeted cleanup, stop offending process |
+| `--offline` missing module | Dependency cache lacks artifact | Resolve online from trusted repository |
+| `clean build` passes, incremental fails | Hidden input/state | No-clean regression tests |
+| Wrapper fails to download | URL/TLS/proxy | Fix Wrapper/network |
+| Incompatible plugin | Gradle/plugin versions | Controlled upgrade/downgrade, read release notes |
+| Remote cache risk | Backend ACL/provenance | Quarantine, rebuild in trusted runner |
 
-## 15. Bài tập và đáp án
+## 15. Exercises and Answers
 
-### Bài 1 — `clean` có xóa dependency cache không?
+### Exercise 1 — Does `clean` delete the dependency cache?
 
-**Không mặc định.** `clean` chỉ xóa những outputs được task quản lý, thường là build directory; dependency cache ở Gradle User Home.
+**No by default.** `clean` removes only task-managed outputs, typically the build directory; the dependency cache lives in Gradle User Home.
 
-### Bài 2 — `clean assemble --build-cache` có thể `FROM-CACHE` không?
+### Exercise 2 — Can `clean assemble --build-cache` show `FROM-CACHE`?
 
-**Có.** Build output đã xóa, nhưng Build Cache entries vẫn tồn tại. Đây là hành vi đúng.
+**Yes.** Build outputs were deleted, yet Build Cache entries still exist. This is expected behavior.
 
-### Bài 3 — `--no-build-cache` có bảo đảm task action chạy?
+### Exercise 3 — Does `--no-build-cache` guarantee the task action runs?
 
-**Không.** Task vẫn có thể `UP-TO-DATE` theo workspace local history. Dùng `--rerun-tasks` khi cần action thật.
+**No.** The task can still report `UP-TO-DATE` from local workspace history. Use `--rerun-tasks` when you need the action to run.
 
-### Bài 4 — `--refresh-dependencies` có tải lại mọi JAR không?
+### Exercise 4 — Does `--refresh-dependencies` re-download every JAR?
 
-**Không.** Gradle revalidate module/artifacts và tránh tải lại nếu chúng vẫn hợp lệ. Không phải phép xóa caches hàng loạt.
+**No.** Gradle revalidates modules/artifacts and skips re-downloading if still valid. It is not a bulk cache-wipe command.
 
-### Bài 5 — `--offline` fail vì JUnit chưa tải có phải corruption?
+### Exercise 5 — Is `--offline` failing because JUnit isn't downloaded yet cache corruption?
 
-**Không.** Missing cached module là lỗi expected trong offline mode. Xóa dependency cache khiến offline còn tệ hơn.
+**No.** Missing cached modules are expected failures in offline mode. Deleting the dependency cache makes offline mode worse.
 
-### Bài 6 — `UP-TO-DATE` nhưng generated file sai sau sửa template?
+### Exercise 6 — `UP-TO-DATE` yet generated file is stale after editing a template?
 
-**Nghi task thiếu input**. Thêm `@InputFile`/`inputs.file` và kiểm lại no-clean input change. Không buộc clean mọi lần.
+**Suspect a missing task input.** Add `@InputFile`/`inputs.file` and test no-clean input changes. Never require `clean` every time.
 
-### Bài 7 — IDE editor đỏ, Gradle compile pass thì sao?
+### Exercise 7 — IDE editor is red while Gradle compile passes—what next?
 
-Kiểm IDE Gradle distribution, Gradle JVM, Project SDK/source roots và Sync All Gradle Projects; không xóa `~/.gradle` trước.
+Check IDE Gradle distribution, Gradle JVM, Project SDK/source roots, and Sync All Gradle Projects; do not delete `~/.gradle` first.
 
-### Bài 8 — `--stop` có xóa cache không?
+### Exercise 8 — Does `--stop` delete caches?
 
-**Không.** Nó dừng Gradle daemons thuộc version liên quan. Phù hợp khi process/JVM state nghi vấn.
+**No.** It stops Gradle daemons of the matching version. Useful when process/JVM state is suspect.
 
-### Bài 9 — Configuration Cache miss sau đổi build.gradle là lỗi?
+### Exercise 9 — Is a Configuration Cache miss after editing `build.gradle` an error?
 
-**Không.** Build logic là configuration input; cần reconfiguration sau thay đổi là bình thường.
+**No.** Build logic is a configuration input; reconfiguring after script changes is normal.
 
-### Bài 10 — Khi nào xóa `.gradle/configuration-cache` có cơ sở?
+### Exercise 10 — When is deleting `.gradle/configuration-cache` justified?
 
-Khi có bằng chứng state cụ thể hỏng sau khi xem report và thử `--no-configuration-cache`; phải dừng writers, backup và chỉ chạm đúng path.
+When concrete evidence shows corrupt state after checking the report and testing `--no-configuration-cache`; stop writers first, back up, and touch only that path.
 
-### Bài 11 — Vì sao xóa `~/.gradle` nguy hiểm?
+### Exercise 11 — Why is deleting `~/.gradle` risky?
 
-Nó có thể xóa downloaded libraries, Wrapper distributions, Build Cache, daemon logs và user settings, làm offline build fail và mất chứng cứ.
+It can wipe downloaded libraries, Wrapper distributions, Build Cache, daemon logs, and user settings, breaking offline builds and erasing evidence.
 
-### Bài 12 — Chạy `java -cp ...` có kiểm Gradle cache không?
+### Exercise 12 — Does running `java -cp ...` test Gradle caches?
 
-**Không.** Nó kiểm compiled Java program, không gọi Gradle task/caching. Dùng Gradle CLI/TestKit để kiểm build behavior.
+**No.** It tests only the compiled Java program without invoking Gradle tasks or caching. Use Gradle CLI/TestKit to test build behavior.
 
-### Bài 13 — Một TestKit test chỉ chạy sau clean đủ không?
+### Exercise 13 — Is a TestKit test that only runs after `clean` sufficient?
 
-**Không.** Phải có second run unchanged, input-change run và output assertion **không clean**, để bắt lỗi incremental tracking.
+**No.** It needs an unchanged second run, an input-change run, and output assertions **without `clean`** to catch incremental-tracking bugs.
 
-### Bài 14 — Vì sao `--debug` không phải mặc định?
+### Exercise 14 — Why isn't `--debug` the default?
 
-Log quá lớn, khó đọc và có thể chứa thông tin nhạy cảm. Bắt đầu với `--info --stacktrace`.
+Logs are huge, noisy, and can expose sensitive data. Start with `--info --stacktrace`.
 
-### Bài 15 — `NO-SOURCE` có nghĩa xóa outputs để source xuất hiện?
+### Exercise 15 — Does `NO-SOURCE` mean delete outputs so sources appear?
 
-**Không.** Nó thường nghĩa task không thấy source files; kiểm source sets và paths.
+**No.** It means the task found no source files; inspect source sets and paths.
 
-### Bài 16 — Compiler đổi output khi chạy rerun nhưng không đổi khi UP-TO-DATE?
+### Exercise 16 — Compiler changes output on rerun yet keeps stale output when `UP-TO-DATE`?
 
-Kiểm task khai thiếu inputs, toolchain state hoặc output bị task khác ghi đè. Đừng coi `--rerun-tasks` là bản sửa lâu dài.
+Check for missing task inputs, toolchain state, or outputs overwritten by another task. Do not treat `--rerun-tasks` as a permanent fix.
 
-### Bài 17 — Cùng source mà Java output khác Windows/Linux?
+### Exercise 17 — Same source produces different Java output on Windows vs. Linux?
 
-Có thể do encoding, line endings, locale, timezone hoặc Java/tool versions. Khai input hoặc cố định output format trước khi dùng remote cache.
+Likely encoding, line endings, locale, timezone, or Java/tool versions. Declare inputs or normalize output formats before using remote caches.
 
-### Bài 18 — Một remote cache entry nghi không đáng tin thì clean có đủ?
+### Exercise 18 — If a remote cache entry is untrusted, is `clean` enough?
 
-**Không.** Cache remote vẫn có thể phục vụ entry sau clean. Cần tắt reuse, kiểm với trusted workspace và xử lý server ACL/provenance.
+**No.** The remote cache can serve the entry again after `clean`. Disable reuse, verify in a trusted workspace, and fix server ACLs/provenance.
 
-### Bài 19 — Tại sao phân biệt project .gradle và Gradle User Home?
+### Exercise 19 — Why separate project `.gradle` from Gradle User Home?
 
-Vì Configuration Cache project-local và dependency artifacts/user settings/Wrapper caches ở User Home phục vụ phạm vi khác nhau. Xóa sai chỗ làm hỏng môi trường khác.
+Because project-local Configuration Cache and User Home dependency artifacts/settings/Wrapper caches serve different scopes. Deleting the wrong one breaks other environments.
 
-### Bài 20 — Khi nào clean có giá trị thật?
+### Exercise 20 — When does `clean` provide real value?
 
-Khi kiểm stale output cụ thể, đối chiếu clean/incremental correctness, benchmark cold build hoặc làm trusted release artifact theo policy. Đó là thí nghiệm có mục tiêu.
+When verifying specific stale outputs, comparing clean vs. incremental correctness, benchmarking cold builds, or producing trusted release artifacts per policy. It is a targeted experiment.
 
-## 16. Checklist trước khi đề nghị xóa cache
+## 16. Checklist Before Recommending Cache Deletion
 
-1. Đã biết task path và lỗi thực tế chưa?
-2. Đã dùng `./gradlew --version` thay đoán Gradle trên PATH?
-3. Có `--stacktrace --info` và original logs?
-4. Đã tách IDE-only problem khỏi Gradle CLI failure?
-5. Đã kiểm Gradle JVM, toolchain, SDK, environment?
-6. Đã hiểu task outcome trước khi can thiệp?
-7. Nếu dependency lỗi, đã kiểm GAV/configuration/repository/quyền/TLS?
-8. Có cần `--refresh-dependencies` vì metadata stale thật?
-9. `--offline` có đủ dependencies cached?
-10. Nếu output sai, đã khai đủ inputs/outputs?
-11. Có dùng `--rerun-tasks` để kiểm task action không?
-12. Có hiểu `--no-build-cache` không tắt up-to-date?
-13. Có đọc Configuration Cache problems report khi liên quan?
-14. Có thử `--no-configuration-cache` đúng trường hợp?
-15. Có phân biệt project-local `.gradle` với Gradle User Home?
-16. Có Gradle Daemon/File lock/permission/disk issue?
-17. Nếu dùng `--stop`, đã cân nhắc ảnh hưởng daemons khác?
-18. Có ghi giả thuyết và kết quả mong đợi của mỗi phép thử?
-19. Nếu clean, có giới hạn chỉ module/task cần thiết?
-20. Có giữ logs và file/output bất thường trước khi xóa?
-21. Có quyền/backup khi targeted invalidation?
-22. Không dùng `rm -rf ~/.gradle` làm giải pháp mặc định?
-23. Có test build không clean sau khi sửa input?
-24. Có Gradle TestKit regression test cho custom task?
-25. CI vẫn dùng cache an toàn và có release policy sạch?
-26. Có thể giải thích **nguyên nhân gốc** thay vì chỉ kể “clean giúp hết lỗi”?
+1. Identified the exact task path and real error?
+2. Used `./gradlew --version` instead of guessing Gradle on `PATH`?
+3. Captured `--stacktrace --info` and original logs?
+4. Separated IDE-only issues from Gradle CLI failures?
+5. Checked Gradle JVM, toolchain, SDK, and environment?
+6. Understood the task outcome before intervening?
+7. For dependency errors, checked GAV, configuration, repository, permissions, and TLS?
+8. Verified `--refresh-dependencies` is needed for truly stale metadata?
+9. Confirmed `--offline` has all required dependencies cached?
+10. For wrong outputs, declared complete inputs and outputs?
+11. Used `--rerun-tasks` to test actual task execution?
+12. Understood `--no-build-cache` does not disable up-to-date checks?
+13. Read the Configuration Cache problems report when relevant?
+14. Tested `--no-configuration-cache` in the right case?
+15. Distinguished project-local `.gradle` from Gradle User Home?
+16. Checked for Gradle Daemon, file lock, permission, or disk issues?
+17. When using `--stop`, considered impacts on other daemons?
+18. Documented the hypothesis and expected result of each experiment?
+19. If using `clean`, scoped it to only the needed module/task?
+20. Preserved logs and abnormal outputs before deleting anything?
+21. Verified permissions and backups before targeted invalidation?
+22. Avoided `rm -rf ~/.gradle` as a default fix?
+23. Tested a non-clean build after fixing inputs?
+24. Added a Gradle TestKit regression test for custom tasks?
+25. Kept CI caching safe with a clean release policy?
+26. Can explain the **root cause** instead of merely saying "clean fixed it"?
 
-## 17. Tài liệu Gradle chính thức
+## 17. Official Gradle Documentation
 
 - [Gradle — Troubleshooting](https://docs.gradle.org/current/userguide/troubleshooting.html): logs, daemon failures, IDE refresh, build error workflow.
 - [Gradle — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): `--rerun-tasks`, `--offline`, `--refresh-dependencies`, task selection, `clean`.
-- [Gradle — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html): task inputs/outputs, up-to-date checks và correctness.
-- [Gradle — Incremental Builds and Caching](https://docs.gradle.org/current/userguide/gradle_optimizations.html): `UP-TO-DATE`, `FROM-CACHE`, `NO-SOURCE` và `SKIPPED`.
-- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): local/remote task output caches và `FROM-CACHE` sau clean.
-- [Gradle — Build Cache Debugging](https://docs.gradle.org/current/userguide/build_cache_debugging.html): missing/extraneous inputs, cache misses và repeatability.
+- [Gradle — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html): task inputs/outputs, up-to-date checks, and correctness.
+- [Gradle — Incremental Builds and Caching](https://docs.gradle.org/current/userguide/gradle_optimizations.html): `UP-TO-DATE`, `FROM-CACHE`, `NO-SOURCE`, and `SKIPPED`.
+- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): local/remote task output caches and `FROM-CACHE` after `clean`.
+- [Gradle — Build Cache Debugging](https://docs.gradle.org/current/userguide/build_cache_debugging.html): missing/extraneous inputs, cache misses, and repeatability.
 - [Gradle — Dependency Caching](https://docs.gradle.org/current/userguide/dependency_caching.html): offline mode, dynamic/changing modules, `--refresh-dependencies`.
 - [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configuration reuse, invalidation semantics.
-- [Gradle — Enabling Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache_enabling.html): `--no-configuration-cache` và project-local Configuration Cache location.
-- [Gradle — Configuration Cache Debugging](https://docs.gradle.org/current/userguide/configuration_cache_debugging.html): HTML problems report và TestKit two-run verification.
-- [Gradle — Configuration Cache Adoption](https://docs.gradle.org/current/userguide/configuration_cache_adoption.html): `--rerun-tasks` để bộc lộ execution-time errors.
-- [Gradle — Gradle Daemon](https://docs.gradle.org/current/userguide/gradle_daemon.html): `--status`, `--stop`, JVM mismatch và daemon logs.
-- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): Gradle JVM/Java compilation toolchain.
-- [Gradle — Testing Build Logic with TestKit](https://docs.gradle.org/current/userguide/test_kit.html): GradleRunner và TaskOutcome.
-- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): pin distribution/JDK compatibility.
+- [Gradle — Enabling Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache_enabling.html): `--no-configuration-cache` and project-local Configuration Cache location.
+- [Gradle — Configuration Cache Debugging](https://docs.gradle.org/current/userguide/configuration_cache_debugging.html): HTML problems report and TestKit two-run verification.
+- [Gradle — Configuration Cache Adoption](https://docs.gradle.org/current/userguide/configuration_cache_adoption.html): `--rerun-tasks` to reveal execution-time errors.
+- [Gradle — Gradle Daemon](https://docs.gradle.org/current/userguide/gradle_daemon.html): `--status`, `--stop`, JVM mismatches, and daemon logs.
+- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): Gradle JVM / Java compilation toolchain.
+- [Gradle — Testing Build Logic with TestKit](https://docs.gradle.org/current/userguide/test_kit.html): `GradleRunner` and `TaskOutcome`.
+- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): pinning distribution and JDK compatibility.
 
-**Kết luận:** Gradle tối ưu bằng cách **không làm lại những việc không cần thiết**. Một build đáng tin phải đúng khi incremental và khi cache hit, không chỉ đúng sau khi xóa output. Thu bằng chứng, chọn đúng công cụ khoanh vùng, sửa input/model/IDE/environment, và chỉ clean hoặc invalidate đúng phạm vi khi có lý do kiểm chứng được.
+**Conclusion:** Gradle optimizes builds by **not redoing work that isn't needed**. A trustworthy build must be accurate on incremental builds and cache hits, not only after wiping outputs. Gather evidence, pick the right isolation tool, fix inputs/models/IDE/environment, and run `clean` or targeted invalidation only when backed by a testable hypothesis.

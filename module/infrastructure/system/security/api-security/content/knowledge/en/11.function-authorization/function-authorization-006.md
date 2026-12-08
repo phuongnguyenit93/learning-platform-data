@@ -1,74 +1,74 @@
-# Authorization phải chạy server-side sau authentication
+# Authorization Must Run Server-Side After Authentication
 
-Authentication (xác thực) xác định caller là ai. Function authorization (phân quyền chức năng) quyết định caller có được phép thực hiện một thao tác cụ thể hay không, chẳng hạn xem báo cáo, tạo hóa đơn, hoàn tiền, quản lý người dùng hoặc thay đổi cấu hình bảo mật.
+Authentication verifies who the caller is. Function authorization determines whether the caller is permitted to perform a specific operation—such as viewing reports, creating invoices, issuing refunds, managing users, or changing security configurations.
 
-Hai bước này phải được thực thi ở phía server theo đúng thứ tự: trước tiên xác minh danh tính và credential; sau đó dùng principal đã được xác minh cùng policy của hệ thống để quyết định có cho phép chức năng được yêu cầu hay không. Việc đăng nhập thành công, có access token hợp lệ hoặc nhìn thấy một nút trên giao diện không tự cấp quyền gọi mọi endpoint.
+These two steps must be executed on the server in the proper order: first verify identity and credentials; then use the verified principal together with system policy to decide whether the requested function is allowed. Logging in successfully, holding a valid access token, or seeing a button in the UI does not automatically grant permission to invoke every endpoint.
 
-Trong API Security, mỗi endpoint là một năng lực nghiệp vụ mà service cung cấp. Nếu server chỉ kiểm tra authentication mà không kiểm tra quyền chức năng, người dùng thông thường có thể gọi trực tiếp endpoint dành cho quản trị viên hoặc nhân viên vận hành. Đây là lỗi *Broken Function Level Authorization* (BFLA), thường xuất hiện ở các API quản trị, endpoint ít được giao diện sử dụng, thao tác nhạy cảm và các đường truy cập phụ.
+In API Security, each endpoint represents a business capability provided by the service. If the server checks authentication without checking function permissions, regular users can directly call endpoints meant for administrators or operations staff. This is *Broken Function Level Authorization* (BFLA), which commonly appears in administrative APIs, endpoints rarely used by the UI, sensitive operations, and secondary access paths.
 
-## 1. Authentication và function authorization giải quyết hai câu hỏi khác nhau
+## 1. Authentication and function authorization solve two different questions
 
-| Bước | Câu hỏi | Ví dụ |
+| Step | Question | Example |
 |---|---|---|
-| Authentication | Caller là ai và credential có hợp lệ không? | Access token có chữ ký hợp lệ, đúng issuer/audience và chưa hết hạn; principal là `user-123` |
-| Function authorization | Principal có được gọi chức năng này không? | `user-123` có quyền `reports:export` để xuất báo cáo hay không |
-| Object authorization | Principal được thao tác trên object nào? | Người dùng có quyền xuất báo cáo thuộc tenant A hay chỉ báo cáo của chính mình |
-| Business rule | Trạng thái hiện tại có cho phép hành động không? | Báo cáo đã khóa hoặc kỳ kế toán đã đóng thì không được sửa |
+| Authentication | Who is the caller and are the credentials valid? | Access token has a valid signature, matches issuer/audience, and is unexpired; principal is `user-123` |
+| Function authorization | May the principal call this function? | Does `user-123` have the `reports:export` permission to export reports? |
+| Object authorization | Which objects may the principal operate on? | Can the user export reports belonging to Tenant A or only their own reports? |
+| Business rule | Does the current state allow the action? | A locked report or closed accounting period cannot be modified |
 
-Một request có thể vượt qua authentication nhưng vẫn phải bị từ chối ở các bước authorization tiếp theo. Ví dụ:
+A request can pass authentication yet still be denied at subsequent authorization steps. For example:
 
-- Alice có access token hợp lệ nhưng không có quyền `users:delete`.
-- Bob có quyền `invoices:read` nhưng chỉ được đọc hóa đơn trong tenant được cấp.
-- Support agent có quyền xem yêu cầu hỗ trợ nhưng không có quyền hoàn tiền.
-- Admin có quyền quản lý tài khoản nhưng vẫn không được bỏ qua điều kiện phê duyệt giao dịch theo quy trình.
+- Alice holds a valid access token but lacks the `users:delete` permission.
+- Bob holds the `invoices:read` permission but may only read invoices within an assigned tenant.
+- A support agent has permission to view support tickets but has no permission to issue refunds.
+- An admin has permission to manage accounts yet still cannot bypass workflow transaction approval conditions.
 
-Vì vậy, không gộp mọi quyết định vào một điều kiện “đã đăng nhập”. Hãy mô hình hóa riêng quyền chức năng, quyền trên object và điều kiện nghiệp vụ.
+Therefore, do not collapse all decisions into a single “logged in” check. Model function permissions, object permissions, and business conditions separately.
 
-## 2. Trình tự xử lý request ở phía server
+## 2. Server-side request processing sequence
 
-Một luồng API điển hình gồm các bước:
+A typical API flow consists of these steps:
 
 ```mermaid
 flowchart TD
-    A[Client gửi request và access token] --> B[Authentication filter / token decoder]
-    B --> C{Credential hợp lệ?}
-    C -->|Không| D[401 Unauthorized]
-    C -->|Có| E[Tạo security context / principal]
+    A[Client sends request and access token] --> B[Authentication filter / token decoder]
+    B --> C{Valid credentials?}
+    C -->|No| D[401 Unauthorized]
+    C -->|Yes| E[Build security context / principal]
     E --> F[Function authorization policy]
-    F --> G{Được gọi chức năng?}
-    G -->|Không| H[403 Forbidden hoặc phản hồi theo policy]
-    G -->|Có| I[Object authorization và business rules]
-    I --> J{Được thao tác trên object?}
-    J -->|Không| K[Từ chối trước side effect]
-    J -->|Có| L[Thực hiện nghiệp vụ]
-    L --> M[Audit và response]
+    F --> G{Allowed to call function?}
+    G -->|No| H[403 Forbidden or response per policy]
+    G -->|Yes| I[Object authorization and business rules]
+    I --> J{Allowed to operate on object?}
+    J -->|No| K[Deny before side effects]
+    J -->|Yes| L[Execute business logic]
+    L --> M[Audit and response]
 ```
 
-Authentication phải hoàn tất trước khi policy dựa vào principal. Authorization phải được quyết định trước khi service đọc/trả dữ liệu nhạy cảm hoặc thực hiện side effect. Với thao tác ghi, kiểm tra quyền trước khi cập nhật database, phát event, gửi email, tạo thanh toán hoặc gọi dịch vụ ngoài.
+Authentication must complete before policies evaluate the principal. Authorization must be decided before the service reads/returns sensitive data or performs side effects. For write operations, check permissions before updating the database, emitting events, sending emails, creating payments, or calling external services.
 
-Không để client tự gửi một trường như `isAdmin: true` rồi server dùng trường đó để quyết định quyền. Principal và authority phải được tạo từ credential đã xác minh hoặc từ cơ chế workload identity được tin cậy.
+Do not let clients supply fields like `isAdmin: true` and use them to make authorization decisions. Principals and authorities must be built from verified credentials or trusted workload identity mechanisms.
 
-## 3. Vì sao kiểm tra ở giao diện là không đủ?
+## 3. Why are UI checks insufficient?
 
-Giao diện thường ẩn nút hoặc menu mà người dùng không được phép sử dụng. Đây là cách cải thiện trải nghiệm, không phải ranh giới bảo mật. Người dùng có thể sửa JavaScript, gọi API bằng `curl`, Postman, script hoặc công cụ phát triển trình duyệt.
+UIs commonly hide buttons or menus that users are not allowed to use. This improves user experience, not security boundaries. Users can alter JavaScript or call APIs via `curl`, Postman, scripts, or browser developer tools.
 
-Ví dụ, giao diện chỉ hiển thị nút xóa tài khoản cho admin:
+For example, the UI displays the delete-account button only for admins:
 
 ```javascript
-// Chỉ là điều khiển giao diện, không phải authorization.
+// UI control only, not authorization.
 if (currentUser.role === "ADMIN") {
   showDeleteUserButton();
 }
 ```
 
-Attacker vẫn có thể gửi request trực tiếp:
+An attacker can still send the request directly:
 
 ```http
 DELETE /api/admin/users/user-456
 Authorization: Bearer <valid-user-token>
 ```
 
-Nếu endpoint chỉ yêu cầu token hợp lệ, server có thể xóa tài khoản dù giao diện đã ẩn nút. Kiểm soát bắt buộc phải nằm ở server:
+If the endpoint requires only a valid token, the server may delete the account even though the UI hid the button. Controls must reside on the server:
 
 ```java
 @DeleteMapping("/api/admin/users/{userId}")
@@ -78,52 +78,52 @@ void deleteUser(@PathVariable UUID userId) {
 }
 ```
 
-Ví dụ này kiểm tra quyền chức năng. Service vẫn cần xác minh caller có quyền trên user cụ thể và thao tác có hợp lệ theo quy trình nghiệp vụ hay không.
+This example checks function permission. The service must still verify whether the caller has permission on the specific user and whether the operation is valid under business workflows.
 
-## 4. Xác định quyền theo chức năng, không theo tên màn hình
+## 4. Define permissions by function, not by screen name
 
-Quyền nên mô tả hành động nghiệp vụ cụ thể. Không nên đặt policy dựa trên việc người dùng có truy cập một trang hoặc một nhóm menu hay không.
+Permissions should describe specific business actions. Do not base policies on whether a user can visit a page or menu group.
 
-Ví dụ một hệ thống hóa đơn có thể định nghĩa:
+For example, an invoicing system might define:
 
-| Permission | Chức năng được cấp |
+| Permission | Granted function |
 |---|---|
-| `invoices:read` | Đọc thông tin hóa đơn (vẫn cần kiểm tra quyền trên từng hóa đơn) |
-| `invoices:create` | Tạo hóa đơn |
-| `invoices:update` | Cập nhật trường được phép của hóa đơn |
-| `invoices:cancel` | Hủy hóa đơn khi trạng thái cho phép |
-| `invoices:export` | Xuất dữ liệu hóa đơn trong phạm vi được cấp |
-| `payments:refund` | Khởi tạo hoàn tiền theo policy và quy trình phê duyệt |
-| `users:manage` | Quản lý tài khoản người dùng theo phạm vi quản trị |
+| `invoices:read` | Read invoice information (still requires per-invoice permission checks) |
+| `invoices:create` | Create invoices |
+| `invoices:update` | Update permitted fields of an invoice |
+| `invoices:cancel` | Cancel an invoice when state permits |
+| `invoices:export` | Export invoice data within granted scope |
+| `payments:refund` | Initiate refunds per policy and approval workflow |
+| `users:manage` | Manage user accounts within administrative scope |
 
-Một permission không nên rộng hơn nhu cầu của chức năng. Ví dụ `invoices:read` không tự động bao gồm export; `payments:read` không đồng nghĩa được hoàn tiền; `users:manage` cần được phân rã nếu thao tác khóa tài khoản, đặt lại yếu tố xác thực hoặc cấp quyền admin có mức ảnh hưởng khác nhau.
+A permission should not be broader than the function requires. For instance, `invoices:read` does not automatically include export; `payments:read` does not imply refund rights; `users:manage` should be broken down if locking accounts, resetting authentication factors, or granting admin privileges carry different impact levels.
 
-Hãy lập danh sách endpoint và action thực tế. Một HTTP method không luôn tương đương với một permission: `POST` có thể tạo bản ghi, hoàn tiền, gửi lời mời hoặc thực hiện thao tác quản trị. Cần xét ý nghĩa nghiệp vụ của route.
+Inventory endpoints and actual actions. An HTTP method does not always map one-to-one to a single permission: `POST` may create a record, issue a refund, send an invitation, or perform an admin operation. Evaluate the route's business meaning.
 
-## 5. Deny by default và nguyên tắc quyền tối thiểu
+## 5. Deny by default and least privilege
 
-Một policy an toàn nên bắt đầu từ trạng thái từ chối. Chỉ cấp quyền khi có quy tắc rõ ràng cho phép caller thực hiện action.
+A secure policy should start from denial. Grant access only when an explicit rule allows the caller to perform the action.
 
-Các nguyên tắc chính:
+Core principles:
 
-- **Deny by default:** endpoint mới hoặc action chưa có policy phải bị từ chối cho đến khi được cấp quyền rõ ràng.
-- **Least privilege:** caller chỉ nhận permission cần cho công việc; không cấp `ADMIN` để giải quyết một nhu cầu chỉ cần `reports:read`.
-- **Explicit policy:** mỗi endpoint/action có yêu cầu quyền được mô tả và review.
-- **Separation of duties:** các thao tác quan trọng có thể cần người tạo và người phê duyệt khác nhau.
-- **Fail closed:** khi không đọc được policy, principal hoặc thông tin cần để ra quyết định, không mặc định cho phép.
-- **Revalidation:** quyền có thể thay đổi; không giữ một quyết định cũ vô thời hạn nếu vai trò, tenant hoặc trạng thái tài khoản đã bị thu hồi.
+- **Deny by default:** new endpoints or actions lacking policies must be denied until explicitly permitted.
+- **Least privilege:** callers receive only the permissions needed for their work; do not grant `ADMIN` to satisfy a need for `reports:read`.
+- **Explicit policy:** each endpoint/action has documented and reviewed permission requirements.
+- **Separation of duties:** critical operations may require different creators and approvers.
+- **Fail closed:** when policies, principals, or decision inputs cannot be read, do not default to allow.
+- **Revalidation:** permissions can change; do not retain stale decisions indefinitely if roles, tenants, or account statuses are revoked.
 
-Không dùng logic kiểu “nếu không phải guest thì cho phép” cho endpoint nhạy cảm. Cách đó có thể vô tình cấp quyền cho mọi role mới được thêm trong tương lai.
+Do not use logic such as “allow if not guest” for sensitive endpoints. That approach can inadvertently grant permissions to every new role added in the future.
 
-## 6. Role, permission và scope
+## 6. Roles, permissions, and scopes
 
-Các khái niệm này có liên quan nhưng không giống nhau:
+These concepts are related but distinct:
 
-- **Role:** nhóm trách nhiệm hoặc vị trí trong hệ thống, ví dụ `SUPPORT`, `FINANCE`, `ADMIN`.
-- **Permission:** hành động cụ thể mà principal được phép thực hiện, ví dụ `payments:refund`.
-- **OAuth scope:** phạm vi quyền mà authorization server cấp cho client/token, ví dụ `invoices:read`.
+- **Role:** a responsibility group or position in the system, such as `SUPPORT`, `FINANCE`, `ADMIN`.
+- **Permission:** a specific action a principal is allowed to perform, such as `payments:refund`.
+- **OAuth scope:** the privilege range granted by an authorization server to a client/token, such as `invoices:read`.
 
-Role có thể được ánh xạ thành nhiều permission. Ví dụ:
+A role can map to multiple permissions. Example:
 
 ```text
 Role FINANCE
@@ -137,15 +137,15 @@ Role SUPPORT
   -> invoices:read:limited
 ```
 
-Scope trong access token thường giới hạn những API mà client có thể gọi. Ứng dụng vẫn cần quyết định principal có quyền nghiệp vụ tương ứng hay không, đặc biệt khi quyền phụ thuộc vào tenant, object, trạng thái tài khoản hoặc grant được ủy quyền.
+Scopes in an access token usually constrain which APIs a client may call. The application must still decide whether the principal holds the corresponding business permissions, especially when access depends on tenant, object, account state, or delegated grants.
 
-Không xem chuỗi role hoặc scope do client gửi trong header/body là nguồn quyền đáng tin cậy. Nếu dùng JWT, chỉ đọc claims sau khi token đã được xác minh chữ ký, issuer, audience, thời hạn và các điều kiện cần thiết khác. Nếu quyền thay đổi thường xuyên, cân nhắc tra cứu policy hoặc trạng thái phiên thay vì dựa vào claim cũ có thời hạn quá dài.
+Do not treat role or scope strings sent by clients in headers/bodies as trusted permission sources. With JWTs, read claims only after verifying signature, issuer, audience, expiration, and required constraints. If permissions change frequently, consider checking live policy or session status instead of relying on long-lived stale claims.
 
-## 7. Kiểm tra function authorization trong Spring Security
+## 7. Function authorization checks in Spring Security
 
-Spring Security hỗ trợ kiểm tra quyền ở request level và method level. Hai lớp này có thể phối hợp để bảo vệ endpoint và service.
+Spring Security supports request-level and method-level permission checks. Both layers can work together to protect endpoints and services.
 
-### Bật method security
+### Enabling method security
 
 ```java
 @Configuration
@@ -154,7 +154,7 @@ class SecurityConfiguration {
 }
 ```
 
-### Bảo vệ route ở request level
+### Protecting routes at the request level
 
 ```java
 @Bean
@@ -174,9 +174,9 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Đoạn cấu hình dùng quy ước authority mặc định của Spring Resource Server: scope được ánh xạ thành authority có tiền tố `SCOPE_`. Chỉ các route công khai được khai báo mới `permitAll`; route chưa có matcher bị từ chối bởi `denyAll()`. Khi thêm endpoint, nhóm phát triển phải thêm matcher và scope/permission phù hợp trước khi phát hành. Cần bảo đảm thứ tự matcher không để một quy tắc rộng che mất quy tắc cụ thể.
+This configuration uses Spring Resource Server's default authority convention: scopes map to authorities prefixed with `SCOPE_`. Only explicitly declared public routes use `permitAll`; unmatched routes are denied by `denyAll()`. When adding endpoints, developers must add appropriate matchers and scopes/permissions before release. Ensure matcher ordering does not let a broad rule shadow a specific rule.
 
-### Bảo vệ method/service
+### Protecting methods/services
 
 ```java
 @Service
@@ -198,15 +198,15 @@ class ReportService {
 }
 ```
 
-Method security bảo vệ service khi được gọi từ nhiều controller hoặc entry point khác nhau, miễn là lời gọi đi qua Spring proxy và security context phù hợp. Không nên dựa vào self-invocation trong cùng bean để kích hoạt `@PreAuthorize`, vì lời gọi nội bộ có thể không đi qua proxy. Với thao tác quan trọng, thiết kế method/service boundary rõ ràng và có test cho cách gọi thực tế.
+Method security protects services when invoked from multiple controllers or entry points, provided calls pass through the Spring proxy with an appropriate security context. Do not rely on self-invocation within the same bean to trigger `@PreAuthorize`, as internal calls may bypass the proxy. For critical operations, design clear method/service boundaries and test real call patterns.
 
-Không phải ứng dụng nào cũng cần kiểm tra trùng lặp ở mọi lớp. Chọn điểm thực thi có thể bao phủ tất cả đường gọi; thường route security bảo vệ API boundary và method security bảo vệ năng lực nghiệp vụ dùng chung.
+Not every application needs redundant checks at every layer. Choose enforcement points that cover all call paths; typically route security guards the API boundary and method security guards shared business capabilities.
 
-## 8. Ánh xạ quyền từ JWT đã được xác minh
+## 8. Mapping permissions from verified JWTs
 
-Resource server cần xác minh JWT trước khi tạo `Authentication`. Không chỉ decode payload rồi tin các claim. Cần cấu hình issuer, audience, chữ ký, thời hạn và thuật toán theo hợp đồng tin cậy.
+Resource servers must verify JWTs before building `Authentication`. Do not merely decode the payload and trust claims. Configure issuer, audience, signature, expiration, and algorithms according to the trust contract.
 
-Ví dụ access token có thể chứa:
+For example, an access token might contain:
 
 ```json
 {
@@ -218,7 +218,7 @@ Ví dụ access token có thể chứa:
 }
 ```
 
-Sau khi decoder xác minh token, ứng dụng có thể ánh xạ scope thành authority. Cần thống nhất quy ước tên: Spring Resource Server mặc định thường thêm tiền tố `SCOPE_` cho scope, trong khi role có thể dùng `ROLE_` hoặc authority riêng. Ví dụ annotation phải khớp chính xác với cách ánh xạ:
+Once the decoder verifies the token, the application can map scopes to authorities. Standardize naming conventions: Spring Resource Server adds the `SCOPE_` prefix for scopes by default, whereas roles may use `ROLE_` or custom authorities. Annotation expressions must match the mapping convention exactly:
 
 ```java
 @PreAuthorize("hasAuthority('SCOPE_reports:export')")
@@ -227,15 +227,15 @@ byte[] exportReport(ReportFilter filter) {
 }
 ```
 
-Hoặc cấu hình converter để tạo authority `reports:export` rồi dùng đúng chuỗi đó. Không trộn hai quy ước trong cùng hệ thống mà không có lý do và tài liệu.
+Or configure a converter to emit `reports:export` authorities and use that exact string. Do not mix conventions in the same system without clear reason and documentation.
 
-Nếu token chứa claim role do identity provider cấp, hãy chỉ tin claim từ issuer đã xác minh và theo hợp đồng được thống nhất. Không nhận role từ query parameter, request body hoặc header tùy ý. Khi người dùng bị hạ quyền, token cũ có thể còn claim quyền đến lúc hết hạn; hãy cân nhắc access token TTL, introspection, session version hoặc kiểm tra trạng thái đối với thao tác nhạy cảm.
+If tokens contain role claims issued by an identity provider, trust claims only from verified issuers under an agreed contract. Never accept roles from query parameters, request bodies, or arbitrary headers. When users are downgraded, old tokens may retain permission claims until expiration; evaluate access token TTL, introspection, session versioning, or live status checks for sensitive operations.
 
-## 9. Kết hợp function authorization với object authorization
+## 9. Combining function authorization with object authorization
 
-Function authorization trả lời caller có được gọi chức năng. Object authorization trả lời caller được thao tác trên tài nguyên cụ thể nào. Một quyết định cho phép thường cần cả hai.
+Function authorization answers whether the caller may invoke the function. Object authorization answers which specific resource the caller may operate on. Allow decisions usually require both.
 
-Ví dụ `invoices:read` không có nghĩa người dùng được đọc mọi hóa đơn:
+For example, `invoices:read` does not mean a user can read every invoice:
 
 ```java
 @PreAuthorize("hasAuthority('SCOPE_invoices:read')")
@@ -247,116 +247,116 @@ InvoiceResponse getInvoice(UUID invoiceId, UUID customerId) {
 }
 ```
 
-`customerId` phải được lấy từ principal hoặc ánh xạ danh tính đáng tin cậy, không lấy từ dữ liệu client tự khai. Nếu có quyền chia sẻ hoặc delegated access, service phải kiểm tra grant và action tương ứng.
+`customerId` must come from the principal or a trusted identity mapping, never from client-supplied data. If shared access or delegated access exists, the service must verify the grant and corresponding action.
 
-Một policy có thể được biểu diễn như sau:
+A policy can be expressed as:
 
 ```text
-ALLOW khi:
-  authentication hợp lệ
-  AND principal có permission invoices:read
-  AND invoice thuộc tenant được phép
-  AND principal là owner hoặc có grant READ còn hiệu lực
-  AND invoice ở trạng thái cho phép đọc
+ALLOW when:
+  authentication is valid
+  AND principal has permission invoices:read
+  AND invoice belongs to permitted tenant
+  AND principal is owner or holds valid READ grant
+  AND invoice is in a readable state
 ```
 
-Tách các điều kiện này giúp tránh hai lỗi ngược nhau: chỉ kiểm tra role chung rồi truy cập mọi object, hoặc kiểm tra owner nhưng quên quyền chức năng. Với thao tác ghi, thêm kiểm tra trường được phép thay đổi và trạng thái nghiệp vụ trước khi thực hiện.
+Separating these conditions avoids two opposite flaws: checking only a broad role and exposing all objects, or checking ownership while forgetting function permissions. For write operations, add checks for modifiable fields and business state before execution.
 
-## 10. Bảo vệ các chức năng nhạy cảm và đặc quyền cao
+## 10. Protecting sensitive and high-privilege functions
 
-Các chức năng như quản lý người dùng, cấp role, thay đổi cấu hình, xuất dữ liệu, hoàn tiền, reset MFA và xem audit log cần permission riêng. Không nên gộp tất cả vào một quyền `admin` nếu mỗi hành động có mức rủi ro khác nhau.
+Functions such as user management, role assignment, configuration changes, data export, refunds, MFA resets, and audit log viewing need distinct permissions. Do not bundle them all into a single `admin` permission if each action carries different risks.
 
-Ví dụ ma trận quyền:
+Example permission matrix:
 
-| Chức năng | Permission gợi ý | Kiểm soát bổ sung có thể cần |
+| Function | Suggested permission | Additional controls possibly needed |
 |---|---|---|
-| Xem danh sách người dùng | `users:read` | Giới hạn tenant và trường response |
-| Khóa tài khoản | `users:disable` | Audit reason, kiểm tra trạng thái và quyền trên target user |
-| Cấp role | `users:grant-role` | Không tự cấp quyền cao hơn quyền của người cấp; có thể yêu cầu phê duyệt |
-| Reset MFA | `users:reset-mfa` | Re-authentication hoặc quy trình hỗ trợ đã xác minh |
-| Xuất dữ liệu | `reports:export` | Quota, audit, giới hạn phạm vi và dữ liệu nhạy cảm |
-| Hoàn tiền | `payments:refund` | Kiểm tra object, hạn mức, trạng thái và dual approval khi cần |
-| Thay đổi cấu hình bảo mật | `security-config:update` | Re-authentication, audit và quy trình change control |
+| List users | `users:read` | Tenant and response field limits |
+| Disable account | `users:disable` | Audit reason, state check, and authority over target user |
+| Grant role | `users:grant-role` | Cannot grant higher privilege than grantor; may require approval |
+| Reset MFA | `users:reset-mfa` | Re-authentication or verified support workflow |
+| Export data | `reports:export` | Quota, audit, scope limits, and sensitive data limits |
+| Refund payment | `payments:refund` | Object, limit, state checks, and dual approval where needed |
+| Change security configuration | `security-config:update` | Re-authentication, audit, and change control workflow |
 
-Với hành động có tác động lớn, cân nhắc *step-up authentication* (yêu cầu xác thực lại hoặc yếu tố mạnh hơn), xác nhận ý định, hạn mức, phê duyệt hai người và audit trail. Những kiểm soát này bổ sung cho permission; không thay thế việc kiểm tra permission ở server.
+For high-impact actions, consider *step-up authentication* (requiring re-authentication or a stronger factor), intent confirmation, limits, two-person approval, and audit trails. These controls supplement permissions; they do not replace server-side permission checks.
 
-## 11. Không tin header và dữ liệu do client tự khai
+## 11. Do not trust self-declared client headers and data
 
-Một số ứng dụng gửi header như `X-User-Role`, `X-Tenant-Id` hoặc `X-Internal-Request` để truyền ngữ cảnh. Nếu client bên ngoài có thể tự đặt các header đó và server tin trực tiếp, attacker có thể giả mạo quyền.
+Some applications pass headers like `X-User-Role`, `X-Tenant-Id`, or `X-Internal-Request` to propagate context. If external clients can set those headers themselves and the server trusts them directly, attackers can forge permissions.
 
-Các nguyên tắc:
+Principles:
 
-- Không dùng `X-User-Role`, `isAdmin`, `ownerId` hoặc `tenantId` từ request làm bằng chứng quyền.
-- Nếu gateway ghi đè header định danh, phải loại bỏ header cùng tên do client gửi trước khi thêm giá trị đã xác minh; backend chỉ nhận traffic từ gateway tin cậy theo network/authentication policy.
-- Service-to-service nên xác thực workload identity hoặc credential riêng; không chỉ tin header `X-Internal-Request: true`.
-- Không cho client chọn actor bằng cách truyền `userId` trong body cho thao tác “thay mặt người dùng”, trừ khi có cơ chế delegation rõ ràng và được kiểm tra.
-- Không coi request đến từ IP nội bộ là mặc nhiên được phép gọi chức năng đặc quyền.
+- Never use `X-User-Role`, `isAdmin`, `ownerId`, or `tenantId` from the request as proof of permission.
+- If a gateway injects identity headers, strip any client-supplied headers of the same name before adding verified values; backends must accept traffic only from trusted gateways under network/authentication policy.
+- Service-to-service calls should authenticate workload identity or dedicated credentials; never trust `X-Internal-Request: true` alone.
+- Do not let clients pick an actor by sending `userId` in the body for “on behalf of” operations unless a clear, verified delegation mechanism exists.
+- Never treat requests arriving from internal IPs as automatically authorized to invoke privileged functions.
 
-Security context phải được tạo từ nguồn đã xác minh và truyền qua các lớp ứng dụng theo cơ chế framework kiểm soát.
+The security context must be created from verified sources and propagated across application layers via framework-controlled mechanisms.
 
-## 12. Bảo vệ endpoint phụ, HTTP method và API khác
+## 12. Protecting secondary endpoints, HTTP methods, and other APIs
 
-Một chức năng có thể được phơi lộ qua nhiều route. Ví dụ quản lý người dùng có thể có endpoint REST, GraphQL mutation, endpoint batch, route phiên bản cũ hoặc tác vụ nội bộ. Chỉ bảo vệ một route không đủ nếu cùng hành động còn có đường khác.
+A function can be exposed across multiple routes. For instance, user management may have REST endpoints, GraphQL mutations, batch endpoints, legacy version routes, or internal tasks. Protecting only one route is insufficient if the same action has another path.
 
-Khi review function authorization, hãy tìm:
+When reviewing function authorization, inspect:
 
-- Tất cả HTTP method trên cùng path (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`).
-- Route alias, version cũ, endpoint admin và endpoint debug/maintenance.
-- GraphQL resolver/mutation và field có thể truy cập dữ liệu nhạy cảm.
-- Batch/import/export và endpoint thực hiện nhiều action trong một request.
-- Webhook/callback; cần xác thực nguồn gửi và giới hạn loại sự kiện được phép.
-- Message consumer, scheduled job và background worker; chúng cần service identity và quyền riêng.
-- API gateway và service downstream; policy ở gateway không thay thế kiểm tra ở service khi service có thể được gọi trực tiếp hoặc qua entry point khác.
+- All HTTP methods on the same path (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`).
+- Route aliases, legacy versions, admin endpoints, and debug/maintenance endpoints.
+- GraphQL resolvers/mutations and fields capable of accessing sensitive data.
+- Batch/import/export and multi-action endpoints in a single request.
+- Webhooks/callbacks; verify sender origin and restrict allowed event types.
+- Message consumers, scheduled jobs, and background workers; they require service identities and dedicated permissions.
+- API gateways and downstream services; gateway policies do not replace service checks when services can be called directly or via other entry points.
 
-Không dựa vào việc frontend không gọi một route cũ để kết luận route đó không còn được sử dụng. Endpoint không dùng cần được deprecate và gỡ bỏ theo quy trình, hoặc vẫn phải có policy đúng cho đến khi bị loại bỏ.
+Do not conclude a legacy route is unused merely because the frontend no longer calls it. Unused endpoints should be formally deprecated and removed, or maintain accurate policies until retired.
 
-## 13. Thứ tự kiểm tra và side effect
+## 13. Check ordering and side effects
 
-Function authorization phải chạy trước hành động có tác dụng phụ. Ví dụ một endpoint hoàn tiền nên thực hiện theo trình tự:
+Function authorization must run before actions with side effects. For instance, a refund endpoint should execute in this sequence:
 
-1. Xác thực caller và client.
-2. Kiểm tra permission `payments:refund`.
-3. Kiểm tra quyền trên payment/order cụ thể và tenant.
-4. Kiểm tra trạng thái, số tiền, hạn mức và quy tắc phê duyệt.
-5. Ghi nhận quyết định/audit phù hợp.
-6. Thực hiện hoàn tiền hoặc tạo command có kiểm soát.
+1. Authenticate caller and client.
+2. Check the `payments:refund` permission.
+3. Check permissions on the specific payment/order and tenant.
+4. Check state, amount, limits, and approval rules.
+5. Record appropriate decision/audit details.
+6. Execute the refund or issue a controlled command.
 
-Không gọi payment provider trước rồi mới kiểm tra caller có quyền hay không. Không tạo job hoặc phát event trước khi authorization hoàn tất. Với luồng bất đồng bộ, ghi nhận actor, scope, object và quyết định đã xác minh trong command; worker vẫn cần xác thực service identity và chỉ thực hiện loại hành động được cấp.
+Do not call the payment provider first and check caller permissions afterward. Do not create jobs or emit events before authorization finishes. For asynchronous flows, record the verified actor, scope, object, and decision in the command; workers must still authenticate service identity and execute only granted action types.
 
-Nếu quyết định authorization phụ thuộc dữ liệu có thể thay đổi đồng thời, hãy cân nhắc thực hiện kiểm tra và cập nhật trong transaction hoặc cơ chế concurrency phù hợp. Ví dụ, quyền hoàn tiền có thể phụ thuộc vào trạng thái payment và số tiền còn được hoàn.
+If an authorization decision depends on concurrently mutable data, consider performing checks and updates inside a transaction or appropriate concurrency control. For example, refund permission may depend on payment state and remaining refundable amount.
 
-## 14. Xử lý 401, 403 và lỗi policy
+## 14. Handling 401, 403, and policy errors
 
-Thông thường:
+Typically:
 
-- `401 Unauthorized`: request thiếu credential hoặc credential không hợp lệ; response có thể kèm `WWW-Authenticate` theo cơ chế xác thực.
-- `403 Forbidden`: caller đã được xác thực nhưng không có quyền gọi chức năng.
+- `401 Unauthorized`: request lacks credentials or credentials are invalid; response may include `WWW-Authenticate` per the authentication scheme.
+- `403 Forbidden`: caller is authenticated but lacks permission to invoke the function.
 
-Nếu việc trả `403` làm lộ thông tin nhạy cảm, một số endpoint có thể dùng `404` theo policy che giấu tài nguyên. Tuy nhiên, cần phân biệt quyết định function authorization với object existence policy; không tùy tiện đổi mọi lỗi thành `404`.
+If returning `403` leaks sensitive information, some endpoints may return `404` per resource-hiding policies. However, distinguish function authorization decisions from object existence policies; do not arbitrarily turn every error into `404`.
 
-Response cho client nên ổn định và không tiết lộ policy nội bộ, danh sách role đặc quyền, cấu hình hoặc tên service. Log nội bộ có thể ghi permission bị thiếu, policy ID, principal, endpoint, decision và correlation ID, nhưng không ghi access token hoặc secret.
+Client responses should be consistent and avoid disclosing internal policies, privileged role lists, configurations, or service names. Internal logs may record the missing permission, policy ID, principal, endpoint, decision, and correlation ID, without logging access tokens or secrets.
 
-Khi policy engine hoặc permission store gặp lỗi, hệ thống cần fail closed cho chức năng được bảo vệ. Không chuyển sang chế độ allow-all để duy trì khả năng phục vụ.
+When the policy engine or permission store fails, the system must fail closed for protected functions. Never switch to allow-all mode to preserve availability.
 
-## 15. Kiểm thử function authorization
+## 15. Testing function authorization
 
-Với mỗi endpoint, cần kiểm thử cả caller được phép và caller bị từ chối. Một bộ test cơ bản:
+For each endpoint, test both authorized callers and rejected callers. A baseline test suite:
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Outcome to verify |
 |---|---|
-| Không có token | Request bị từ chối ở authentication (`401` theo contract) |
-| Token sai chữ ký, issuer, audience hoặc hết hạn | Không tạo principal hợp lệ và không chạy nghiệp vụ |
-| Token hợp lệ nhưng thiếu permission chức năng | Bị từ chối (`403` hoặc policy response đã định) |
-| Caller có permission phù hợp | Chức năng chạy nếu object và business rules cũng cho phép |
-| Caller chỉ có quyền đọc gọi endpoint xóa | Bị từ chối và không có side effect |
-| Caller giả mạo `role` hoặc `X-User-Role` | Không làm thay đổi quyết định authorization |
-| Endpoint alias hoặc HTTP method khác | Cùng policy phù hợp được áp dụng |
-| Endpoint admin qua GraphQL/bulk/legacy route | Không có đường vòng bỏ qua permission |
-| Permission bị thu hồi | Request tiếp theo bị từ chối theo thời hạn hiệu lực policy/token |
-| Policy service không khả dụng | Chức năng nhạy cảm fail closed |
-| Request bị từ chối | Không cập nhật database, phát event, tạo job hoặc gọi downstream |
+| Missing token | Request rejected at authentication (`401` per contract) |
+| Invalid signature, issuer, audience, or expired token | No valid principal built and business logic does not run |
+| Valid token lacking function permission | Denied (`403` or defined policy response) |
+| Caller holds matching permission | Function runs if object and business rules also permit |
+| Caller with read-only permission calls delete endpoint | Denied with no side effects |
+| Caller spoofs `role` or `X-User-Role` | Does not alter authorization decision |
+| Alias endpoint or different HTTP method | Same appropriate policy enforced |
+| Admin endpoint via GraphQL/bulk/legacy route | No bypass path skipping permissions |
+| Revoked permission | Subsequent requests denied per policy/token validity window |
+| Policy service unavailable | Sensitive functions fail closed |
+| Denied request | No database updates, emitted events, created jobs, or downstream calls |
 
-Ví dụ với MockMvc và Spring Security Test:
+Example with MockMvc and Spring Security Test:
 
 ```java
 @SpringBootTest
@@ -393,51 +393,51 @@ class ReportFunctionAuthorizationIT {
 }
 ```
 
-Đây là ví dụ khung; điều chỉnh status code, route, service và kiểu request theo ứng dụng. `jwt()` tạo principal giả lập trong test MVC, không kiểm tra chữ ký token thực tế. Vì vậy cần có test riêng cho decoder/issuer/audience/expiry và test end-to-end qua cấu hình xác thực thật ở môi trường kiểm thử.
+This is a structural example; adapt status codes, routes, services, and request types to your application. `jwt()` creates a simulated principal in MVC tests and does not verify real token signatures. Separate tests are therefore needed for decoder/issuer/audience/expiry validation and end-to-end tests against real authentication configuration in a test environment.
 
-Với method security, hãy test lời gọi service qua Spring proxy và xác minh lời gọi trực tiếp từ các entry point khác nhau cũng bị bảo vệ. Không chỉ test một helper policy riêng rồi cho rằng tất cả endpoint đều gọi helper đó.
+For method security, test service calls through the Spring proxy and verify direct calls from different entry points are also protected. Do not test only a standalone policy helper and assume every endpoint calls it.
 
-## 16. Giám sát và kiểm toán quyết định phân quyền
+## 16. Monitoring and auditing authorization decisions
 
-Với các chức năng nhạy cảm, ghi nhận quyết định authorization để có thể điều tra và phát hiện lạm dụng. Audit event nên có:
+For sensitive functions, record authorization decisions to support investigations and abuse detection. Audit events should contain:
 
-- Principal hoặc service identity đã xác minh.
-- Action/permission được yêu cầu.
-- Endpoint, service và phiên bản API.
-- Object reference hoặc tenant reference ở dạng phù hợp.
-- Decision `ALLOW`/`DENY`, policy ID hoặc lý do nội bộ.
-- Thời điểm, correlation ID và kết quả side effect.
-- Người phê duyệt hoặc step-up context nếu luồng yêu cầu.
+- Verified principal or service identity.
+- Requested action/permission.
+- Endpoint, service, and API version.
+- Object reference or tenant reference in appropriate form.
+- `ALLOW`/`DENY` decision, policy ID, or internal reason.
+- Timestamp, correlation ID, and side effect outcome.
+- Approver or step-up context if required by the flow.
 
-Không ghi access token, refresh token, secret hoặc payload nhạy cảm đầy đủ. Bảo vệ log khỏi sửa đổi, giới hạn người truy cập và đặt retention theo chính sách.
+Do not log access tokens, refresh tokens, secrets, or full sensitive payloads. Protect logs from modification, restrict viewer access, and set retention per policy.
 
-Theo dõi các dấu hiệu:
+Watch for indicators:
 
-- Nhiều lần gọi chức năng admin hoặc export bị từ chối.
-- Một principal thử nhiều permission hoặc endpoint đặc quyền trong thời gian ngắn.
-- Thay đổi role/permission bất thường hoặc cấp quyền cao ngoài quy trình.
-- Tỷ lệ `401`/`403` tăng sau một đợt phát hành.
-- Service account gọi chức năng ngoài phạm vi được cấp.
-- Một endpoint mới được gọi nhưng chưa có policy hoặc test tương ứng.
+- Repeated denied calls to admin or export functions.
+- A principal probing multiple privileged permissions or endpoints in a short span.
+- Unusual role/permission changes or out-of-process privilege grants.
+- Spikes in `401`/`403` rates following a release.
+- Service accounts calling functions outside their granted scope.
+- A newly deployed endpoint being called without corresponding policies or tests.
 
-Kết hợp alert với quy trình review và thu hồi quyền. Log chỉ giúp phát hiện và điều tra; nó không thay thế kiểm tra authorization trước khi request được thực thi.
+Pair alerts with permission review and revocation workflows. Logs aid detection and investigation; they do not replace checking authorization before executing requests.
 
-## 17. Checklist thiết kế function authorization
+## 17. Function authorization design checklist
 
-- [ ] Authentication xác minh credential trước khi tạo principal.
-- [ ] Mỗi endpoint/action có permission cụ thể và owner chịu trách nhiệm.
-- [ ] Server kiểm tra quyền; giao diện chỉ điều khiển trải nghiệm người dùng.
-- [ ] Chính sách deny-by-default và fail-closed được áp dụng cho endpoint chưa khai báo hoặc policy lỗi.
-- [ ] Role được ánh xạ rõ sang permission; scope/claim chỉ được tin sau khi token được xác minh.
-- [ ] Không tin role, tenant hoặc cờ admin do client tự gửi.
-- [ ] Function authorization được kết hợp với object authorization và business rules.
-- [ ] Quyền được kiểm tra trước khi đọc dữ liệu nhạy cảm hoặc tạo side effect.
-- [ ] Các route alias, HTTP method, GraphQL, bulk, legacy endpoint và background worker đều có policy.
-- [ ] Chức năng đặc quyền có kiểm soát bổ sung như re-authentication, approval hoặc audit khi cần.
-- [ ] Có test cho token thiếu/sai, thiếu permission, quyền hợp lệ, giả mạo header và không có side effect.
-- [ ] Có audit log và cảnh báo cho quyết định truy cập nhạy cảm.
-- [ ] Khi quyền thay đổi, thời gian hiệu lực của token/cache/policy được xử lý rõ ràng.
+- [ ] Authentication verifies credentials before building the principal.
+- [ ] Every endpoint/action has a specific permission and accountable owner.
+- [ ] The server checks permissions; the UI controls user experience only.
+- [ ] Deny-by-default and fail-closed policies apply to undeclared endpoints or policy failures.
+- [ ] Roles map clearly to permissions; scopes/claims are trusted only after token verification.
+- [ ] Client-supplied roles, tenants, or admin flags are never trusted.
+- [ ] Function authorization is paired with object authorization and business rules.
+- [ ] Permissions are checked before reading sensitive data or producing side effects.
+- [ ] Route aliases, HTTP methods, GraphQL, bulk, legacy endpoints, and background workers all have policies.
+- [ ] Privileged functions enforce additional controls such as re-authentication, approval, or audit where needed.
+- [ ] Tests cover missing/invalid tokens, missing permissions, valid permissions, header spoofing, and zero side effects.
+- [ ] Audit logs and alerts cover sensitive access decisions.
+- [ ] When permissions change, token/cache/policy validity lifetimes are handled explicitly.
 
-## Kết luận
+## Conclusion
 
-Function authorization phải được thực thi ở server sau khi authentication đã xác minh caller. Server dùng principal đáng tin cậy để kiểm tra permission của chức năng, sau đó tiếp tục kiểm tra object và điều kiện nghiệp vụ trước khi thực hiện hành động. Deny-by-default, quyền tối thiểu, kiểm tra trước side effect và test qua endpoint thật giúp ngăn người dùng đã đăng nhập gọi các chức năng ngoài quyền hạn. Giao diện, ID khó đoán hoặc header do client gửi không thể thay thế quyết định phân quyền ở phía server.
+Function authorization must run on the server after authentication has verified the caller. The server uses a trusted principal to check function permissions, then checks object and business conditions before executing actions. Deny-by-default, least privilege, pre-side-effect checks, and testing against real endpoints prevent logged-in users from calling functions outside their authority. UIs, hard-to-guess IDs, or client-sent headers can never replace server-side authorization decisions.

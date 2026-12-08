@@ -1,132 +1,132 @@
-# Staff operator actor — Mô hình nhân viên vận hành trong bảo mật nghiệp vụ
+# Staff operator actor — Modeling operational staff in business logic security
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Actor Model**, actor là chủ thể tham gia một quy trình nghiệp vụ: khách hàng, nhân viên, dịch vụ tự động hoặc bên tích hợp. Bài này dùng thuật ngữ theo nghĩa mô hình chủ thể và trách nhiệm; không bàn về mô hình lập trình đồng thời bằng actor.
+In the **Actor Model** chapter, an actor is a subject participating in a business workflow: a customer, staff member, automated service, or integration partner. This lesson uses the term in the sense of a subject and accountability model; it does not discuss the concurrency programming model using actors.
 
-**Staff operator** là nhân viên dùng chức năng của ứng dụng để xử lý công việc như hỗ trợ khách hàng, điều chỉnh đơn hàng, tiếp nhận hoàn tiền, duyệt yêu cầu hoặc giải quyết trạng thái lỗi. Họ thường có khả năng làm thay đổi tài sản và quyền của người khác, nên cần được mô hình hóa cụ thể hơn một tài khoản có vai trò `STAFF`.
+A **staff operator** is an employee using application features to handle work such as customer support, order adjustments, refund intake, request approvals, or error resolution. They often have the ability to alter other people's assets and rights, so they must be modeled more specifically than an account carrying a `STAFF` role.
 
-Trong phạm vi Business Logic Security, bài học tập trung vào việc giữ quy tắc nghiệp vụ đúng khi nhân viên gọi API trực tiếp, thao tác nhầm đối tượng, vượt thẩm quyền, bỏ bước duyệt hoặc gửi lại yêu cầu. Các công cụ chính là bất biến nghiệp vụ, quyền theo đối tượng, máy trạng thái, transaction, idempotency và kiểm thử tình huống lạm dụng.
+Within Business Logic Security, this lesson focuses on keeping business rules intact when staff call APIs directly, act on the wrong object, exceed authority, bypass approval steps, or retry requests. The main tools are business invariants, object-level authorization, state machines, transactions, idempotency, and abuse-case testing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt người thực hiện, người được đại diện, khách hàng bị tác động và dịch vụ thực thi.
-- Xác định quyền của nhân viên theo hành động, tổ chức, đối tượng, hạn mức và trạng thái.
-- Thiết kế tách biệt người lập với người duyệt theo danh tính con người phù hợp.
-- Mô hình hóa hỗ trợ thay khách hàng, quyền tạm thời, xử lý khẩn cấp và công việc nền.
-- Giữ bằng chứng trách nhiệm xuyên suốt từ lệnh của nhân viên đến tác dụng bên ngoài.
-- Kiểm thử để một quyền nội bộ không trở thành đường bỏ qua quy tắc nghiệp vụ.
+- Distinguish the executor, the represented person, the affected customer, and the executing service.
+- Define staff permissions by action, organization, object, limit, and state.
+- Design separation between maker and checker according to appropriate human identity.
+- Model acting on behalf of customers, temporary privileges, emergency handling, and background jobs.
+- Preserve accountability evidence end-to-end from staff command to external effect.
+- Test so that an internal permission does not become a bypass around business rules.
 
-Ví dụ xuyên suốt là quy trình hoàn tiền giả định. Những hạn mức và vai trò trong bài chỉ phục vụ học thiết kế, không phải chính sách áp dụng chung cho mọi tổ chức.
+The running example is a hypothetical refund workflow. The limits and roles in this lesson serve design learning only, not a universal policy for every organization.
 
-## 2. Nhân viên nội bộ vẫn là một chủ thể cần kiểm soát
+## 2. Internal staff are still a subject requiring control
 
-Nhân viên có thể hiểu quy trình và sử dụng công cụ nội bộ, nhưng điều đó không chứng minh mọi thao tác của họ đều được phép. Cần xét ít nhất ba nguồn sai phạm:
+Staff may understand the workflow and use internal tools, but that does not prove all their operations are authorized. At least three sources of violation must be considered:
 
-| Nguồn sai phạm | Ví dụ | Kiểm soát cần xem xét |
+| Source of violation | Example | Controls to consider |
 | --- | --- | --- |
-| Nhầm lẫn khi làm việc hợp lệ | Đang xử lý cửa hàng A nhưng chọn đơn của cửa hàng B | Phạm vi đối tượng, ngữ cảnh rõ ràng và kiểm tra lại phía máy chủ |
-| Tài khoản hoặc phiên bị chiếm | Kẻ khác sử dụng phiên của nhân viên để tạo hoàn tiền | Giới hạn quyền, xác nhận thao tác nhạy cảm, kiểm soát phiên và phát hiện bất thường |
-| Nhân viên cố ý lạm dụng | Tự duyệt đề nghị hoặc thay đích nhận tiền | Tách biệt trách nhiệm, ràng buộc nghiệp vụ và bằng chứng kiểm toán |
+| Mistake during legitimate work | Handling store A but selecting an order from store B | Object scope, explicit context, and server-side re-verification |
+| Compromised account or session | Another party uses a staff session to issue refunds | Permission limits, sensitive-action confirmation, session controls, and anomaly detection |
+| Intentional staff abuse | Self-approving proposals or changing payout destination | Separation of duties, business constraints, and audit evidence |
 
-Các nhóm này có thể tạo ra request giống nhau. Thiết kế không cần đoán ý định để chặn một yêu cầu sai quyền hoặc sai trạng thái.
+These groups can produce identical requests. The design does not need to guess intent to block a request with invalid permissions or invalid state.
 
-### 2.1. `STAFF` không phải đặc quyền bỏ qua nghiệp vụ
+### 2.1. `STAFF` is not a privilege to bypass business logic
 
-Một điều kiện như sau quá rộng cho nhiều thao tác nhạy cảm:
-
-```text
-Nếu đã đăng nhập và có ROLE_STAFF:
-    cho phép cập nhật đơn, trạng thái, số tiền và người nhận.
-```
-
-Nó không trả lời được nhân viên phụ trách tổ chức nào, được xử lý hồ sơ nào, có được đổi người nhận hay không và thao tác có phù hợp trạng thái hiện tại không.
-
-Một quyết định có ý nghĩa hơn là:
+A condition like the following is too broad for many sensitive operations:
 
 ```text
-Nhân viên đang hoạt động
-AND có quyền thực hiện đúng hành động
-AND thuộc phạm vi tổ chức và đơn vị được cấp
-AND có quan hệ xử lý hợp lệ với đối tượng
-AND thao tác nằm trong hạn mức
-AND trạng thái và phiên bản nội dung cho phép
-AND đáp ứng điều kiện tách biệt trách nhiệm và xác nhận bổ sung.
+If logged in and has ROLE_STAFF:
+    allow updating order, status, amount, and recipient.
 ```
 
-OWASP khuyến nghị cấp quyền tối thiểu, từ chối mặc định và kiểm tra quyền trên từng yêu cầu. Với staff operator, cần cụ thể hóa những nguyên tắc đó thành quyền trên đối tượng và tình huống nghiệp vụ. [Nguồn: OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+It fails to answer which organization the staff member oversees, which cases they may handle, whether they may change the recipient, and whether the operation fits the current state.
 
-### 2.2. Kênh nội bộ không tự chứng minh thẩm quyền
+A more meaningful decision is:
 
-VPN, mạng nội bộ hoặc giao diện quản trị có thể giúp giới hạn nơi truy cập. Chúng không thay thế kiểm tra người gọi được làm gì với đơn hàng cụ thể.
+```text
+Staff member is active
+AND has permission for the exact action
+AND belongs to the granted organization and unit scope
+AND has a valid handling relationship with the object
+AND operation is within limits
+AND state and content version allow it
+AND separation-of-duties and additional confirmation conditions are met.
+```
 
-API dành cho nhân viên, công cụ xử lý hàng loạt và job nền vẫn cần đi qua quy tắc tương ứng. Nếu một endpoint khác ghi trạng thái trực tiếp, việc kiểm tra nghiêm ngặt ở giao diện chính chưa bảo vệ được toàn bộ nghiệp vụ.
+OWASP recommends least privilege, deny-by-default, and per-request authorization checks. For staff operators, these principles must be concretized into object-level and business-scenario permissions. [Source: OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-## 3. Tách đúng các danh tính trong một thao tác
+### 2.2. Internal channels do not prove authority by themselves
 
-Xét tình huống nhân viên hỗ trợ `S-17` lập đề nghị hoàn tiền cho khách `C-42`, sau đó dịch vụ `refund-worker` gửi lệnh tới nhà cung cấp thanh toán.
+VPNs, internal networks, or admin UIs can help restrict where access comes from. They do not replace checking what the caller may do to a specific order.
 
-Các danh tính cần phân biệt:
+Staff APIs, bulk tools, and background jobs still need to go through the corresponding rules. If another endpoint writes state directly, strict checks in the main UI do not yet protect the entire business flow.
 
-| Thành phần | Ý nghĩa trong ví dụ | Nguồn đáng tin |
+## 3. Separating identities properly in an operation
+
+Consider a scenario where support agent `S-17` creates a refund proposal for customer `C-42`, and then service `refund-worker` sends the instruction to the payment provider.
+
+Identities that must be distinguished:
+
+| Component | Meaning in example | Trusted source |
 | --- | --- | --- |
-| Tài khoản xác thực | Tài khoản nhân viên `S-17` đang dùng | Phiên hoặc token đã được xác minh |
-| Con người chịu trách nhiệm | Hồ sơ nhân sự chuẩn hóa gắn với tài khoản | Nguồn quản lý danh tính được tổ chức chấp nhận |
-| Chủ thể được đại diện | Khách hàng, nếu thao tác thực sự có chế độ đại diện được cho phép | Quy trình ủy quyền hoặc hỗ trợ phía máy chủ |
-| Đối tượng bị tác động | Khách `C-42`, đơn và khoản thanh toán liên quan | Dữ liệu nghiệp vụ được tải đúng phạm vi |
-| Chủ thể kỹ thuật thực thi | `refund-worker` | Danh tính dịch vụ đã xác thực |
+| Authenticated account | Staff account `S-17` in use | Verified session or token |
+| Accountable human | Normalized personnel record bound to account | Identity source accepted by the organization |
+| Represented subject | Customer, if the operation genuinely uses a permitted representation mode | Server-side delegation or support workflow |
+| Affected object | Customer `C-42`, order, and related payment | Business data loaded within proper scope |
+| Technical executing subject | `refund-worker` | Authenticated service identity |
 
-Khách hàng bị tác động không tự trở thành người đã ra lệnh. Dịch vụ thực thi sau đó cũng không được làm mất dấu nhân viên đã lập và người đã duyệt.
+The affected customer does not automatically become the one who issued the command. The downstream executing service also must not erase traces of the staff member who initiated and the person who approved.
 
-### 3.1. Không dùng dữ liệu client để tự khai danh tính
+### 3.1. Do not use client data to self-declare identity
 
-Các trường như `staffId`, `approvedBy`, `actingAsCustomer` hoặc `tenantId` do client gửi chỉ là đầu vào. Chúng không được thay thế danh tính đã xác minh và quan hệ quyền phía máy chủ.
+Fields such as `staffId`, `approvedBy`, `actingAsCustomer`, or `tenantId` sent by the client are only inputs. They must not replace verified identity and server-side permission relationships.
 
-Nếu người dùng có thể chọn tổ chức để làm việc, máy chủ cần xác nhận quyền với tổ chức đó. Đặt tổ chức trong header không làm nó đáng tin hơn đặt trong JSON.
+If a user can choose an organization to work in, the server must verify authority for that organization. Placing the organization in a header makes it no more trustworthy than placing it in JSON.
 
-Khi dịch vụ chuyển tiếp ngữ cảnh cho dịch vụ khác, cần bảo vệ tính xác thực và nguồn gốc của ngữ cảnh đó theo kiến trúc đang dùng. Không tin một header danh tính được gọi trực tiếp từ bên ngoài mà không có ranh giới xác minh.
+When a service forwards context to another service, the authenticity and origin of that context must be protected per the architecture in use. Do not trust an identity header called directly from outside without a verification boundary.
 
-### 3.2. Danh tính tài khoản và danh tính con người có thể khác nhau
+### 3.2. Account identity and human identity can differ
 
-Một người có thể có tài khoản thường, tài khoản được nâng quyền hoặc tài khoản ở nhiều đơn vị. Nếu quy tắc yêu cầu hai người độc lập, so sánh hai `accountId` khác nhau là chưa đủ.
+One person may have a regular account, an elevated account, or accounts in multiple units. If a rule requires two independent people, comparing two different `accountId` values is insufficient.
 
-Ví dụ, nhân viên dùng tài khoản A lập đề nghị rồi dùng tài khoản B của chính mình để duyệt. Theo tài khoản, người lập và người duyệt khác nhau; theo mục tiêu kiểm soát, vẫn là tự duyệt.
+For example, a staff member uses account A to create a proposal and then uses their own account B to approve it. By account, maker and checker differ; by control objective, it is still self-approval.
 
-Cần dùng định danh con người chuẩn hóa phù hợp với chính sách, đồng thời giữ cả tài khoản thao tác trong bằng chứng. Việc liên kết tài khoản–con người cũng cần quản lý và bảo vệ; không suy đoán chỉ từ tên hiển thị hoặc địa chỉ email do người dùng sửa.
+A normalized human identifier appropriate to policy must be used, while also keeping the operating account in the evidence. The account–person link must also be managed and protected; do not guess it merely from display names or user-editable email addresses.
 
-### 3.3. Tránh tài khoản dùng chung cho quyết định cần trách nhiệm cá nhân
+### 3.3. Avoid shared accounts for decisions requiring individual accountability
 
-Một tài khoản `support-team` dùng chung khiến việc xác định ai đã lập hoặc duyệt khó tin cậy. Nếu cần một danh tính kỹ thuật dùng chung cho hệ thống, hãy tách nó khỏi danh tính nhân viên khởi tạo và quyết định phê duyệt của con người.
+A shared `support-team` account makes reliably determining who created or approved difficult. If a shared technical identity is needed for the system, separate it from staff initiator identities and human approval decisions.
 
-## 4. Hồ sơ actor cần nhiều hơn tên vai trò
+## 4. Actor profiles need more than a role name
 
-Một mô tả staff operator nên bao gồm:
+A staff operator description should include:
 
 ```text
-Danh tính:
-  tài khoản, con người, trạng thái làm việc và phiên xác thực
+Identity:
+  account, person, employment status, and authenticated session
 
-Phạm vi:
-  tổ chức, đơn vị, cửa hàng, hồ sơ hoặc nhóm đối tượng được phụ trách
+Scope:
+  organization, unit, store, cases, or assigned object groups
 
-Năng lực:
-  xem, đề nghị, sửa bản nháp, gửi duyệt, duyệt, hủy hoặc xử lý ngoại lệ
+Capabilities:
+  view, propose, edit draft, submit for approval, approve, cancel, or handle exceptions
 
-Điều kiện:
-  hạn mức, trạng thái, phiên bản nội dung, thời hạn quyền và mức xác nhận
+Conditions:
+  limits, state, content version, authority expiration, and confirmation level
 
-Đại diện:
-  có được thao tác thay ai, bằng chế độ nào và trong mục đích nào
+Representation:
+  on whose behalf they may act, in which mode, and for what purpose
 
-Trách nhiệm:
-  điều kiện không tự duyệt, bằng chứng bắt buộc và giới hạn ủy quyền
+Accountability:
+  no self-approval condition, required evidence, and delegation limits
 ```
 
-### 4.1. Role là đầu vào của chính sách
+### 4.1. Role is an input to policy
 
-Vai trò có thể gom các năng lực thường dùng, nhưng quyết định cuối cần xét quan hệ với tài nguyên. Nhân viên hoàn tiền của cửa hàng A không mặc nhiên có quyền với cửa hàng B. Người duyệt trong đơn vị X không tự có quyền với mọi hồ sơ trong cùng công ty.
+Roles can group commonly used capabilities, but the final decision must consider the relationship to the resource. Refund staff for store A do not implicitly have authority over store B. An approver in unit X does not automatically have authority over every case in the same company.
 
-Có thể mô tả quyết định như:
+The decision can be expressed as:
 
 ```text
 allow = policy(
@@ -139,95 +139,95 @@ allow = policy(
 )
 ```
 
-`currentAuthority` là dữ liệu quyền có hiệu lực theo chính sách; không phải danh sách quyền cố định được sao chép từ lúc đăng nhập rồi mặc định đúng mãi.
+`currentAuthority` is effective permission data per policy; not a static permission list copied at login and assumed valid forever.
 
-### 4.2. Tách quyền xem, quyền đề nghị và quyền quyết định
+### 4.2. Separate view, proposal, and decision permissions
 
-Một nhân viên có thể cần xem trạng thái thanh toán để trả lời khách mà không cần quyền xem toàn bộ dữ liệu nhạy cảm hoặc phát lệnh hoàn tiền. Người lập đề nghị có thể nhập lý do nhưng không được sửa tổng tiền đã thu. Người duyệt có thể chấp nhận hoặc từ chối nhưng không được thay nội dung rồi giữ nguyên quyết định cũ.
+A staff member may need to view payment status to answer a customer without needing access to all sensitive data or authority to issue refunds. A requester may enter a reason without being allowed to edit the captured amount. An approver may accept or reject without altering contents while keeping the old decision.
 
-Việc chia quyền theo hành động cụ thể giúp giảm phạm vi ảnh hưởng khi có nhầm lẫn hoặc tài khoản bị chiếm. Một quyền `order.update` cho phép ghi tùy ý thường che giấu quá nhiều năng lực khác nhau.
+Splitting permissions by concrete action reduces blast radius when mistakes or account compromise occur. An `order.update` permission allowing arbitrary writes often hides too many distinct capabilities.
 
-### 4.3. Lý do thao tác không phải bằng chứng được phép
+### 4.3. An operation reason is not proof of authorization
 
-Trường lý do, mã hồ sơ hỗ trợ hoặc mã sự cố có ích cho truy vết. Nhưng nhân viên biết nhập một mã có thật chưa đủ để chứng minh họ được xử lý hồ sơ đó.
+A reason field, support ticket ID, or incident ID is useful for traceability. Yet a staff member knowing how to enter a real ID is not enough to prove they are authorized to handle that case.
 
-Máy chủ cần kiểm tra hồ sơ thuộc đúng tổ chức, liên quan đến đối tượng và đáp ứng chính sách phân công. Tránh dùng một ô `reason` không rỗng như điều kiện duy nhất để mở quyền nhạy cảm.
+The server must check that the case belongs to the right organization, relates to the object, and satisfies assignment policy. Avoid using a non-empty `reason` box as the sole condition for unlocking sensitive permissions.
 
-## 5. Ví dụ chính sách: staff operator trong quy trình hoàn tiền
+## 5. Policy example: staff operator in a refund workflow
 
-Giả sử một đơn đã thu 3.000.000 VND, khách yêu cầu hoàn 800.000 VND và hệ thống chỉ hoàn về giao dịch thanh toán gốc. Ví dụ không xét nhiều loại tiền, tranh chấp hoặc các điều chỉnh tài chính khác.
+Suppose an order captured 3,000,000 VND, the customer requests a 800,000 VND refund, and the system only refunds to the original payment transaction. The example excludes multiple currencies, chargebacks, or other financial adjustments.
 
-Chính sách học tập:
+Learning policy:
 
-1. Nhân viên hỗ trợ được lập đề nghị trong hồ sơ được phân công, tối đa 1.000.000 VND mỗi đề nghị.
-2. Một nhóm vận hành được cấp quyền lập với hạn mức cao hơn theo quyết định riêng; vai trò hỗ trợ thường không tự có quyền này.
-3. Người duyệt được cấp hạn mức tối đa 5.000.000 VND cho các hồ sơ trong phạm vi của mình.
-4. Mọi đề nghị trong ví dụ đều cần người duyệt khác con người đã lập.
-5. Quyết định duyệt gắn với số tiền, đơn, giao dịch gốc, lý do có ý nghĩa và phiên bản nội dung.
-6. Tổng số tiền hoàn đã xác nhận cộng phần đang dành cho hoàn không vượt số đã thu trong mô hình.
-7. Nhân viên không được tự thay đích nhận tiền bằng một tài khoản tùy ý.
-8. Chỉ dịch vụ thực thi được phát lệnh ra ngoài sau khi đề nghị đạt đủ điều kiện.
-9. Gửi lại cùng ý định không tạo thêm lần hoàn.
+1. Support staff may create proposals in assigned cases, up to 1,000,000 VND per proposal.
+2. An operations group is granted creation authority with a higher limit under a separate decision; typical support roles do not automatically have this permission.
+3. Approvers are granted a limit up to 5,000,000 VND for cases within their scope.
+4. Every proposal in the example requires an approver who is a different person from the creator.
+5. The approval decision binds to the amount, order, original transaction, meaningful reason, and content version.
+6. Total confirmed refunds plus amounts reserved for refund do not exceed the captured amount in the model.
+7. Staff may not change the refund destination to an arbitrary account.
+8. Only the executing service may dispatch instructions externally after the proposal meets all conditions.
+9. Retrying the same intent does not create additional refunds.
 
-Hạn mức theo mỗi đề nghị không tự ngăn chia một yêu cầu lớn thành nhiều đề nghị nhỏ. Nếu mục tiêu còn giới hạn theo đơn, khách hàng, nhân viên hoặc khoảng thời gian, phải định nghĩa và bảo vệ các giới hạn tổng đó riêng.
+Per-proposal limits do not automatically prevent splitting one large request into multiple small proposals. If the goal also caps per order, customer, staff member, or time window, those aggregate limits must be defined and guarded separately.
 
-### 5.1. Chuyển quy tắc thành bất biến
+### 5.1. Turning rules into invariants
 
 ```text
 approvedByPersonId != createdByPersonId
 
 approvedContentVersion = currentContentVersion
-  tại thời điểm quyết định có hiệu lực
+  at the time the decision takes effect
 
 confirmedRefundVnd + reservedRefundVnd <= capturedVnd
 
-refundDestination = giao dịch gốc đã được máy chủ liên kết
+refundDestination = original transaction linked by the server
 
-Mỗi ý định hoàn chỉ có một kết quả nghiệp vụ được ghi nhận,
-dù lệnh hoặc callback xuất hiện nhiều lần.
+Each refund intent has only one recorded business outcome,
+even if commands or callbacks appear multiple times.
 ```
 
-Những bất biến này không phụ thuộc nhân viên thao tác bằng UI, API, nhập batch hay công cụ hỗ trợ. Cấp thêm vai trò cũng không tự vô hiệu hóa chúng.
+These invariants do not depend on whether staff act via UI, API, batch import, or support tools. Granting more roles also does not automatically disable them.
 
-## 6. Tách biệt trách nhiệm và xác nhận nội dung
+## 6. Separation of duties and content confirmation
 
-### 6.1. Maker–checker phải có ý nghĩa nghiệp vụ
+### 6.1. Maker–checker must have business meaning
 
-Trong mẫu **maker–checker**, một chủ thể lập đề nghị và một chủ thể độc lập kiểm tra, phê duyệt. Đối với chính sách trong bài, tính độc lập được xét theo con người, không chỉ tài khoản.
+In the **maker–checker** pattern, one subject creates a proposal and an independent subject reviews and approves it. For the policy in this lesson, independence is evaluated by human person, not just account.
 
-Các đường lách cần được xem xét:
+Bypass paths that must be examined:
 
-- Người lập đổi sang tài khoản nâng quyền của mình để duyệt.
-- Nhân viên thao tác thay khách rồi hệ thống ghi nhầm khách là người lập.
-- Người lập tự gán vai trò duyệt thông qua một quyền quản trị khác.
-- API duyệt hàng loạt thiếu kiểm tra tự duyệt dù API đơn lẻ có kiểm tra.
-- Nhân viên sửa số tiền sau khi người khác đã duyệt nhưng giữ nguyên bằng chứng cũ.
+- Maker switches to their own elevated account to approve.
+- Staff acts on behalf of a customer and the system mistakenly records the customer as the maker.
+- Maker assigns the approver role to themselves through another administrative permission.
+- Bulk approval API lacks self-approval checks even though the single-item API checks it.
+- Staff modifies the amount after someone else approved while retaining the old evidence.
 
-Việc cấp quyền và việc dùng quyền cũng cần tách theo mục tiêu kiểm soát. Nếu một người được phép tự mở năng lực duyệt rồi dùng ngay năng lực đó cho đề nghị của mình, chỉ tách tên vai trò không tạo ra hai bên độc lập.
+Granting permissions and exercising permissions also need separation per the control objective. If someone is permitted to grant themselves approval capability and immediately use that capability on their own proposal, separating role names alone creates no two independent parties.
 
-Hai người khác nhau vẫn có thể thông đồng. Maker–checker giảm một lớp rủi ro, không chứng minh mọi quyết định đều trung thực. Hạn mức tổng, đối soát và phát hiện mẫu tương tác bất thường có thể bổ sung theo mức rủi ro.
+Two different people can still collude. Maker–checker reduces one layer of risk; it does not prove every decision is honest. Aggregate limits, reconciliation, and anomalous interaction pattern detection can supplement according to risk level.
 
-### 6.2. Người duyệt phải xác nhận đúng giao dịch
+### 6.2. Approver must confirm the exact transaction
 
-Màn hình duyệt nên cho thấy dữ liệu đủ để quyết định: đơn, khách hàng, số tiền, loại tiền, giao dịch gốc, lý do và phần tiền còn có thể hoàn. Máy chủ phải bảo đảm dữ liệu được thực hiện khớp với phiên bản được duyệt.
+The approval screen should display data sufficient to decide: order, customer, amount, currency, original transaction, reason, and remaining refundable amount. The server must ensure executed data matches the approved version.
 
-Có thể dùng `contentVersion` cho nội dung có ý nghĩa nghiệp vụ và `rowVersion` cho xung đột ghi kỹ thuật. Một thay đổi số tiền hoặc giao dịch đích làm tăng `contentVersion`; việc ghi thông tin xử lý nội bộ không nhất thiết có cùng ý nghĩa.
+`contentVersion` can be used for business-meaningful content and `rowVersion` for technical write conflicts. A change to amount or target transaction increments `contentVersion`; writing internal processing metadata does not necessarily have the same meaning.
 
-Khi lệnh duyệt gửi phiên bản cũ, yêu cầu xem lại nội dung. Không tự thay bằng phiên bản mới nhất rồi lặp lại quyết định mà người duyệt chưa xem.
+When an approval command sends a stale version, require reviewing the contents again. Do not silently substitute the latest version and apply a decision the approver never reviewed.
 
-OWASP Transaction Authorization nhấn mạnh việc xác nhận dữ liệu trọng yếu và thực thi kiểm soát phía máy chủ. Trong ví dụ này, dữ liệu trọng yếu gồm số tiền, đối tượng và giao dịch nhận hoàn. [Nguồn: OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+OWASP Transaction Authorization emphasizes confirming critical data and enforcing server-side controls. In this example, critical data includes amount, target object, and refund destination transaction. [Source: OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
 
-### 6.3. Xác thực bổ sung không thay cho phân quyền
+### 6.3. Additional authentication does not replace authorization
 
-Một thao tác rủi ro cao có thể yêu cầu xác thực lại hoặc mức bảo đảm phù hợp trước khi quyết định. Bằng chứng đó phải do hệ thống xác minh, có hiệu lực theo chính sách và gắn đủ ngữ cảnh của thao tác cần bảo vệ.
+A high-risk operation may require re-authentication or an appropriate assurance level before deciding. That evidence must be verified by the system, valid per policy, and bound to sufficient context of the operation being protected.
 
-Người vừa xác thực lại vẫn có thể sai tenant, vượt hạn mức hoặc là người lập. Không dùng kết quả xác thực bổ sung như một cờ cho phép bỏ qua toàn bộ điều kiện nghiệp vụ.
+Someone who just re-authenticated can still be in the wrong tenant, exceed their limit, or be the creator. Do not use additional authentication results as a flag allowing all business conditions to be skipped.
 
-## 7. Ví dụ Java: quyết định duyệt dựa trên ngữ cảnh nhân viên
+## 7. Java example: approval decision based on staff context
 
-Đoạn mã sau minh họa một phần chính sách. Các record được dựng từ ngữ cảnh đã xác minh và dữ liệu phía máy chủ; constructor/mapper được giả định kiểm tra định danh bắt buộc không rỗng và miền giá trị. Không bind JSON của client trực tiếp vào các kiểu này.
+The following code illustrates part of the policy. Records are built from verified context and server-side data; constructors/mappers are assumed to validate non-null required identifiers and value domains. Do not bind client JSON directly into these types.
 
-`RefundApprovalScope` là kết quả tải quyền cho đúng nhân viên và hồ sơ, không phải một quyền tự khai. Những kiểm tra như bảo đảm xác thực bổ sung, chính sách phiên và ngân sách tiền cần được lớp điều phối thực hiện thêm.
+`RefundApprovalScope` is the result of loading permissions for the specific staff member and case, not a self-declared permission. Checks such as ensuring additional authentication, session policies, and monetary budgets must be performed further by the orchestration layer.
 
 ```java
 import java.time.Instant;
@@ -300,63 +300,63 @@ final class StaffRefundPolicy {
 }
 ```
 
-Điểm cần quan sát:
+Points to observe:
 
-1. Chế độ đại diện khách hàng không được dùng để duyệt hoàn trong chính sách đang xét.
-2. Kiểm tra cả quyền thuộc tài khoản nào và quyền áp dụng cho hồ sơ nào.
-3. So sánh người lập với người duyệt bằng `personId` đã được chuẩn hóa.
-4. Thời điểm hết hạn quyền được đánh giá từ nguồn thời gian đáng tin, không từ timestamp do client tự khai.
-5. Kết quả chứa cả tài khoản, con người, số tiền và phiên bản nội dung.
+1. Customer impersonation mode cannot be used to approve refunds under the policy in question.
+2. Checks both which account owns the permission and which case the permission applies to.
+3. Compares creator and approver using the normalized `personId`.
+4. Authority expiration is evaluated from a trusted time source, not from a client-declared timestamp.
+5. Result captures account, person, amount, and content version.
 
-`ApprovalDecision` là dữ liệu nội bộ mô tả quyết định, không phải một token mà client có thể gửi lại để tự chứng minh đã được duyệt. Nếu chuyển nó qua ranh giới dịch vụ, phải có cơ chế xác thực nguồn và kiểm tra tính áp dụng hiện hành theo thiết kế.
+`ApprovalDecision` is internal data describing a decision, not a token the client can send back to self-prove approval. If passed across a service boundary, an origin authentication mechanism and current applicability check per design are required.
 
-Hàm này chưa ghi dữ liệu và chưa ngăn hai tiến trình cùng ra quyết định trên bản sao cũ. Phần lưu quyết định, dành ngân sách hoàn và chuyển trạng thái cần được điều phối nhất quán.
+This function does not yet persist data and does not prevent two processes from simultaneously making decisions on a stale copy. Saving the decision, reserving refund budget, and transitioning state must be coordinated consistently.
 
-## 8. Gắn quyền với máy trạng thái và transaction
+## 8. Binding permissions to state machines and transactions
 
-### 8.1. Luồng hoàn tiền trong ví dụ
+### 8.1. Refund workflow in the example
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> SUBMITTED: Gửi nội dung hợp lệ
-    SUBMITTED --> DRAFT: Trả về để sửa theo quyền được cấp
-    SUBMITTED --> REJECTED: Từ chối
-    SUBMITTED --> APPROVED: Duyệt độc lập và dành ngân sách
-    APPROVED --> CANCELLED: Hủy trước thực thi và giải phóng ngân sách
-    APPROVED --> EXECUTING: Dịch vụ nhận thực thi nguyên tử
-    EXECUTING --> SUCCEEDED: Kết quả thành công đã xác minh
-    EXECUTING --> UNKNOWN: Chưa xác định được kết quả
-    EXECUTING --> FAILED: Thất bại cuối cùng đã xác minh
-    UNKNOWN --> SUCCEEDED: Đối soát thành công
-    UNKNOWN --> FAILED: Xác minh không thể thành công muộn
+    DRAFT --> SUBMITTED: Submit valid contents
+    SUBMITTED --> DRAFT: Return for edits per granted authority
+    SUBMITTED --> REJECTED: Reject
+    SUBMITTED --> APPROVED: Independent approval and budget reservation
+    APPROVED --> CANCELLED: Cancel before execution and release budget
+    APPROVED --> EXECUTING: Service atomically claims execution
+    EXECUTING --> SUCCEEDED: Verified successful result
+    EXECUTING --> UNKNOWN: Outcome not yet determined
+    EXECUTING --> FAILED: Verified final failure
+    UNKNOWN --> SUCCEEDED: Reconciliation succeeds
+    UNKNOWN --> FAILED: Verified cannot succeed late
 ```
 
-Trong mô hình này, ngân sách tiền được dành khi chuyển sang `APPROVED`. Đề nghị đang chờ duyệt chưa chiếm ngân sách đó; vì vậy, quyền duyệt không bảo đảm việc duyệt sẽ thành công nếu đề nghị khác đã dùng hết số còn lại.
+In this model, the monetary budget is reserved upon transitioning to `APPROVED`. Pending proposals do not yet consume that budget; therefore, having approval permission does not guarantee approval will succeed if another proposal already exhausted the remaining amount.
 
-Khi hoàn thành công, chuyển lượng đang dành sang lượng đã hoàn. Khi thất bại cuối cùng đã được xác minh hoặc hủy an toàn trước thực thi, giải phóng phần đang dành. Trạng thái `UNKNOWN` giữ phần ngân sách của nó cho đến khi có kết luận phù hợp.
+On refund success, move the reserved amount to the refunded amount. On verified final failure or safe pre-execution cancellation, release the reserved portion. The `UNKNOWN` state holds its budget until an appropriate conclusion is reached.
 
-### 8.2. Kiểm tra đúng người chưa đủ để ngăn hoàn vượt
+### 8.2. Checking the right person is not enough to prevent over-refunding
 
-Giả sử số tiền còn có thể hoàn là 1.000.000 VND. Hai nhân viên độc lập cùng duyệt hai đề nghị, mỗi đề nghị 800.000 VND. Cả hai có thể đúng vai trò, đúng hồ sơ và không tự duyệt, nhưng tổng 1.600.000 VND vẫn vượt khả năng hoàn.
+Suppose the remaining refundable amount is 1,000,000 VND. Two independent staff members simultaneously approve two proposals of 800,000 VND each. Both may have the right role, right case, and no self-approval, yet the 1,600,000 VND total still exceeds refundable capacity.
 
-Luồng transaction có thể tổ chức như sau:
+A transaction flow can be structured as follows:
 
 ```text
 BEGIN TRANSACTION
-  1. Tải và khóa bản ghi ngân sách của thanh toán gốc.
-  2. Tải đề nghị đúng tenant và khóa theo thứ tự thống nhất.
-  3. Tải/kiểm tra quyền, hồ sơ và điều kiện xác nhận theo chính sách.
-  4. Đánh giá StaffRefundPolicy với phiên bản hiện hành.
-  5. Dành ngân sách bằng cập nhật có điều kiện.
-  6. Chuyển SUBMITTED → APPROVED, lưu bằng chứng người duyệt.
-  7. Lưu sự kiện hoặc outbox cần thiết.
+  1. Load and lock the budget record of the original payment.
+  2. Load the proposal in the right tenant and lock in a consistent order.
+  3. Load/check permissions, case, and confirmation conditions per policy.
+  4. Evaluate StaffRefundPolicy against the current version.
+  5. Reserve budget via conditional update.
+  6. Transition SUBMITTED -> APPROVED, store approver evidence.
+  7. Store required events or outbox.
 COMMIT
 ```
 
-Mọi đường làm thay đổi cùng ngân sách hoặc cùng đề nghị phải tôn trọng giao ước khóa/phiên bản đó. Transaction không tự bảo vệ những câu lệnh khác ghi trực tiếp ngoài giao ước.
+Every path modifying the same budget or the same proposal must respect that locking/versioning protocol. Transactions do not automatically protect other statements writing directly outside the protocol.
 
-### 8.3. Ví dụ cập nhật ngân sách có điều kiện
+### 8.3. Conditional budget update example
 
 ```sql
 UPDATE payment_refund_budget
@@ -370,129 +370,129 @@ WHERE tenant_id = :trusted_tenant_id
                     - reserved_refund_vnd;
 ```
 
-Các cột tiền phải có miền giá trị và ràng buộc phù hợp, không rỗng và không âm trong mô hình. `refund_vnd`, tenant và thanh toán nguồn phải khớp đề nghị đã được kiểm tra, không lấy trực tiếp từ trường tùy ý của client.
+Monetary columns must have appropriate value domains and constraints, non-null and non-negative in the model. `refund_vnd`, tenant, and source payment must match the checked proposal, not be taken directly from arbitrary client fields.
 
-Chỉ tiếp tục khi `affectedRows = 1`. Nếu ghi trạng thái hoặc bằng chứng duyệt thất bại, rollback cả việc dành ngân sách. Nếu kết quả cập nhật bằng 0, không được báo đã duyệt và cũng không được thử lại bằng câu lệnh bỏ điều kiện.
+Proceed only when `affectedRows = 1`. If writing the state or approval evidence fails, roll back the budget reservation as well. If the update result is 0, do not report approved and do not retry with an unconditional statement.
 
-Đây là một phần của thao tác duyệt, không phải câu SQL thay cho phân quyền. Nếu nguồn quyền nằm ở hệ thống ngoài, cần quy định rõ tính mới và hiệu lực thu hồi; transaction cục bộ không tự khóa dữ liệu quyền bên ngoài.
+This is one part of the approval operation, not an SQL statement replacing authorization. If the permission source resides in an external system, freshness and revocation effectiveness must be clearly specified; local transactions do not automatically lock external permission data.
 
-### 8.4. Thực thi ra ngoài cần ý định bền vững và idempotency
+### 8.4. External execution requires durable intent and idempotency
 
-Worker dùng danh tính dịch vụ để nhận đề nghị `APPROVED`, kiểm tra các điều kiện thực thi còn áp dụng và phát lệnh với định danh ổn định. Nó giữ liên kết tới người lập, người duyệt và phiên bản đã được chấp nhận.
+The worker uses a service identity to pick up `APPROVED` proposals, checks that execution conditions still apply, and dispatches the command with a stable identifier. It retains links to the maker, approver, and accepted version.
 
-Một khóa idempotency API giúp nhận diện retry của cùng lệnh nhân viên. Khóa nghiệp vụ trên ý định hoàn bảo vệ việc không tạo nhiều lần thực thi cho cùng đề nghị dù các lần gọi dùng khóa khác nhau. Tác dụng tại nhà cung cấp cũng cần giao thức chống trùng hoặc tra cứu phù hợp.
+An API idempotency key helps identify retries of the same staff command. A business key on the refund intent protects against creating multiple executions for the same proposal even when calls use different keys. Provider-side effects also need appropriate deduplication or lookup protocols.
 
-Timeout không chứng minh tiền chưa được hoàn. Không chuyển đề nghị về trạng thái cho phép thực thi mới chỉ vì chưa nhận được phản hồi. Cần giữ trạng thái chưa rõ và đối soát bằng định danh đã lưu.
+Timeout does not prove money was not refunded. Do not move the proposal back to a state allowing new execution merely because no response was received. Keep the unknown state and reconcile using the stored identifier.
 
-## 9. Thao tác thay khách hàng và impersonation
+## 9. Acting on behalf of customers and impersonation
 
-### 9.1. Hỗ trợ khách không có nghĩa trở thành khách trong mọi ngữ cảnh
+### 9.1. Supporting a customer does not mean becoming the customer in all contexts
 
-Có thể phân biệt:
+We can distinguish:
 
-- **Xem hỗ trợ:** nhân viên nhìn dữ liệu được phép để giải đáp.
-- **Thao tác thay có phạm vi:** nhân viên dùng một chức năng được cấp, như tạo đề nghị đổi địa chỉ.
-- **Impersonation:** hệ thống cho phép dùng một chế độ mang ngữ cảnh của người dùng khác theo chính sách riêng.
+- **Support view:** staff views permitted data to answer questions.
+- **Scoped acting on behalf:** staff uses a granted function, such as creating an address change proposal.
+- **Impersonation:** the system permits entering a mode carrying another user's context under a separate policy.
 
-Không nên dùng cùng một nút hoặc một cờ để mở toàn bộ năng lực của cả nhân viên lẫn khách hàng. Quyền thực tế phải chịu giới hạn của chế độ hỗ trợ/đại diện, thẩm quyền nhân viên và chính sách của đối tượng. Nếu nghiệp vụ yêu cầu sự cho phép từ khách, điều kiện đó cũng cần được xác minh riêng.
+Do not use a single button or single flag to unlock all capabilities of both staff and customer. Effective permissions must be constrained by the support/delegation mode, staff authority, and object policy. If business rules require customer consent, that condition must also be verified separately.
 
-### 9.2. Giữ cả người thực hiện lẫn người được đại diện
+### 9.2. Retaining both the actor and the represented party
 
-Ví dụ bằng chứng có thể ghi:
+Example evidence that can be recorded:
 
 ```text
 initiatedByStaffAccount = S-17
 initiatedByPerson = P-08
-representedCustomer = C-42 nếu chế độ thực sự là đại diện
+representedCustomer = C-42 if mode is genuinely representation
 affectedCustomer = C-42
-mode = SUPPORT_ACTION hoặc IMPERSONATION theo mô hình
+mode = SUPPORT_ACTION or IMPERSONATION per model
 action = REQUEST_REFUND
 target = R-205
 ```
 
-Một thao tác hỗ trợ trực tiếp trên hồ sơ khách chưa chắc là impersonation; cần dùng tên chế độ đúng nghĩa. Điều phải giữ là không làm mất người thực sự đã quyết định và không gán nhầm trách nhiệm cho khách.
+A direct support action on a customer record is not necessarily impersonation; use accurate mode names. What must be preserved is not losing who actually made the decision and not wrongly attributing responsibility to the customer.
 
-Chế độ đại diện không được khiến kiểm tra tự duyệt so sánh người duyệt với khách hàng rồi bỏ qua nhân viên đã lập. Chuỗi đại diện và danh tính con người khởi tạo phải được đưa vào quy tắc tách biệt trách nhiệm.
+Representation mode must not cause self-approval checks to compare the approver against the customer and miss the staff member who created it. The representation chain and initiating human identity must be included in separation-of-duties rules.
 
-### 9.3. Các thao tác cần cấm hoặc có luồng riêng
+### 9.3. Operations to prohibit or route through separate flows
 
-Theo mức rủi ro, hệ thống có thể không cho impersonation thực hiện phê duyệt tài chính, thay thông tin bảo mật, tạo ủy quyền lâu dài hoặc thay đích nhận giá trị. Nếu có nhu cầu hợp lệ, cần một thao tác nhân viên được phân quyền rõ ràng và giữ bằng chứng tương ứng.
+Depending on risk, the system may prohibit impersonation from performing financial approvals, changing security credentials, creating long-lived delegations, or changing value destinations. If a legitimate need exists, an explicitly authorized staff operation preserving corresponding evidence is required.
 
-Không để nhân viên lấy mật khẩu hoặc bí mật của khách để hỗ trợ. Một mô hình đại diện có kiểm soát giúp giữ nguồn gốc thao tác mà không biến danh tính khách thành tài khoản dùng chung.
+Do not let staff obtain customer passwords or secrets to provide support. A controlled representation model preserves action provenance without turning customer identities into shared accounts.
 
-## 10. Vòng đời quyền, quyền tạm thời và hiệu lực thu hồi
+## 10. Permission lifecycle, temporary privileges, and revocation effectiveness
 
-### 10.1. Nhân viên đổi vai trò thì quyền cũng cần thay đổi
+### 10.1. When staff change roles, permissions must also change
 
-Quyền có thể phụ thuộc việc còn làm việc, đơn vị phụ trách, ca trực, phân công hồ sơ và thời hạn cấp quyền. Khi một trong những điều kiện đó thay đổi, hệ thống cần xử lý phiên, cache quyền và các đường gọi liên quan theo chính sách.
+Permissions may depend on active employment, assigned unit, shift, case assignment, and grant duration. When any of these conditions changes, the system must handle sessions, permission caches, and related call paths per policy.
 
-Chữ ký token hợp lệ không tự chứng minh mọi thuộc tính quyền bên trong vẫn mới. Cần chọn cơ chế và độ trễ thu hồi chấp nhận được cho từng nhóm thao tác, đặc biệt khi hạn mức hoặc quyền duyệt bị giảm.
+A valid token signature does not automatically prove every permission attribute inside remains fresh. Choose acceptable mechanisms and revocation latencies for each group of operations, especially when limits or approval authorities are reduced.
 
-### 10.2. Quyền tạm thời cần phạm vi cụ thể
+### 10.2. Temporary privileges need specific scope
 
-Một quyền nâng cao có thời hạn nên chỉ rõ người nhận, hành động, tenant, đối tượng hoặc nhóm hồ sơ, hạn mức, thời gian và quyết định cấp. Kết thúc thời hạn thì lệnh mới không được dùng quyền đó tiếp theo chính sách đã định nghĩa.
+A time-bounded privilege elevation should specify the recipient, action, tenant, object or case group, limit, duration, and granting decision. When the duration ends, new commands must not continue using that privilege per defined policy.
 
-Không biến “nâng quyền trong 15 phút” thành quyền quản trị toàn hệ thống nếu nhu cầu chỉ là duyệt một hồ sơ. Việc nhân viên tự chọn thời hạn hoặc phạm vi không được vượt quyết định đã được chấp nhận.
+Do not turn "15-minute elevation" into system-wide admin rights if the need is only to approve one case. Staff self-selecting duration or scope must not exceed the accepted grant decision.
 
-Nếu yêu cầu thu hồi có hiệu lực trước mọi quyết định chưa hoàn tất, cần cơ chế đồng bộ thích hợp, như phiên bản quyền hoặc kiểm tra cùng nguồn dữ liệu có thể phối hợp. Chỉ đọc quyền một lần từ cache không bảo đảm điều kiện mạnh đó.
+If revocation must take effect before any unfinished decision, an appropriate synchronization mechanism is needed, such as permission versioning or checking against a coordinatable data source. Reading permissions once from a cache does not guarantee that strong condition.
 
-### 10.3. Phân biệt quyền gọi hiện tại với quyết định nghiệp vụ đã hoàn tất
+### 10.3. Distinguish current call permission from completed business decisions
 
-Một phê duyệt hợp lệ lúc 10:00 có thể tạo một quyết định bền vững mà worker thực hiện lúc 10:05. Không nên mặc định phải tái sử dụng token của người duyệt để chạy job.
+A valid approval at 10:00 may create a durable decision that a worker executes at 10:05. Reusing the approver's token to run the job should not be assumed.
 
-Chính sách phải xác định liệu quyết định đã duyệt còn hiệu lực khi người duyệt hết ca, bị thu hồi quyền hoặc bị đình chỉ. Tùy nghiệp vụ, có thể giữ quyết định đã hoàn tất, yêu cầu duyệt lại hoặc đóng băng nhóm thao tác chưa thực thi.
+Policy must specify whether an approved decision remains valid when the approver's shift ends, permissions are revoked, or they are suspended. Depending on the business, completed decisions may be kept, require re-approval, or freeze unexecuted batches.
 
-Worker dùng danh tính dịch vụ và kiểm tra hiệu lực quyết định theo quy tắc đó. Bằng chứng phê duyệt cũ không cho phép nhân viên tạo thêm lệnh mới, nhưng việc phiên cá nhân hết hạn cũng không tự quyết định mọi công việc đã cam kết phải bị hủy.
+Workers use a service identity and verify decision validity per that rule. Old approval evidence does not allow staff to create new commands, nor does personal session expiration automatically require canceling all committed work.
 
-## 11. Thao tác hàng loạt và dịch vụ chạy thay nhân viên
+## 11. Bulk operations and services running on behalf of staff
 
-### 11.1. Một nút bấm có thể tạo hàng nghìn quyết định
+### 11.1. One button click can create thousands of decisions
 
-Quyền duyệt một hồ sơ không tự bao gồm quyền chọn mọi hồ sơ rồi duyệt hàng loạt. Cần xét số đối tượng, tổng giá trị, phạm vi tổ chức, thời gian xử lý và cách kiểm soát kết quả từng phần.
+Permission to approve one case does not automatically include permission to select all cases and bulk approve. Object count, total value, organizational scope, processing time, and partial outcome controls must be considered.
 
-Nếu nhân viên phê duyệt một tập cố định, có thể lưu một manifest chứa mã đối tượng, phiên bản, số tiền hoặc dữ liệu trọng yếu và tổng hợp cần xác nhận. Một truy vấn dạng “tất cả hồ sơ phù hợp bộ lọc” có thể trả thêm đối tượng mới khi job chạy; không nên mặc định các đối tượng mới đó đã được duyệt cùng tập ban đầu.
+If staff approve a fixed set, a manifest containing object IDs, versions, amounts or critical data, and totals to confirm can be stored. A query like "all cases matching filter" could return new objects when the job runs; those new objects should not implicitly be treated as approved with the initial set.
 
-Với danh sách có dòng trùng, cần chuẩn hóa hoặc từ chối theo hợp đồng. Không để cùng một đề nghị xuất hiện hai lần rồi tạo hai lần dành ngân sách hoặc hai lệnh hoàn.
+For lists with duplicate rows, normalize or reject per contract. Do not let the same proposal appear twice and create two budget reservations or two refund instructions.
 
-### 11.2. Chính sách phải được áp dụng ở đơn vị công việc phù hợp
+### 11.2. Policy must be applied at the appropriate unit of work
 
-Một batch có thể gồm các đề nghị do nhiều người lập. Người duyệt vẫn không được duyệt dòng do chính mình tạo. Đối tượng ngoài tenant hoặc hồ sơ ngoài phạm vi không được trở thành hợp lệ chỉ vì nằm giữa các dòng được phép.
+A batch may contain proposals created by multiple people. Approvers must still not approve rows they created themselves. Objects outside the tenant or out-of-scope cases must not become valid simply by sitting among permitted rows.
 
-Nếu nghiệp vụ cần hạn mức tổng cho cả đợt, phải kiểm tra tổng đó; hạn mức từng dòng không thay thế được. Ngược lại, một lần được duyệt tổng không mặc nhiên hợp thức hóa một dòng sai người hoặc sai trạng thái.
+If business logic requires an aggregate limit for the entire batch, that total must be checked; per-row limits cannot substitute. Conversely, a single batch-level approval does not implicitly validate a row with the wrong creator or wrong state.
 
-Cần công bố rõ hợp đồng xử lý:
+The processing contract must be explicitly stated:
 
-- **Toàn bộ hoặc không có gì:** chỉ commit khi mọi thành phần bắt buộc đều đạt, trong giới hạn transaction khả thi.
-- **Thành công từng phần:** mỗi đơn vị có kết quả và định danh riêng; tổng kết không được báo tất cả thành công khi một số dòng đã bị từ chối.
+- **All or nothing:** commit only when every required element succeeds, within feasible transaction bounds.
+- **Partial success:** each unit has its own outcome and identifier; the summary must not report all succeeded when some rows were rejected.
 
-Batch lớn thường cần chia công việc có giới hạn. Dù chia theo cách nào, vẫn phải có ranh giới nhất quán cho từng bất biến và cách retry không lặp tác dụng.
+Large batches often require splitting work within bounds. Regardless of how it is split, there must still be consistent boundaries for each invariant and non-duplicating retry handling.
 
-### 11.3. Job không được đánh mất nguồn thẩm quyền
+### 11.3. Jobs must not lose the source of authority
 
-Một thông điệp giao việc nên liên kết được:
+A job dispatch message should link:
 
 ```text
-jobId và định danh thao tác từng dòng
-người khởi tạo: accountId + personId
-người phê duyệt và quyết định được áp dụng
-tenant, mục đích và tập đối tượng đã chấp nhận
-phiên bản nội dung / manifest
-phiên bản chính sách hoặc quyền cần truy vết
+jobId and per-row operation identifier
+initiator: accountId + personId
+approver and applied decision
+tenant, purpose, and accepted object set
+content / manifest version
+policy or permission version needed for traceability
 ```
 
-Những dữ liệu này phải đến từ luồng tiếp nhận đáng tin và được bảo vệ khi truyền/lưu. Chỉ có trường `initiatedBy` trong một thông điệp do bên bất kỳ gửi chưa đủ để chứng minh quyền.
+This data must come from a trusted intake flow and be protected in transit/at rest. Merely having an `initiatedBy` field in a message sent by an arbitrary party is insufficient to prove authorization.
 
-Worker xác thực bằng danh tính dịch vụ, kiểm tra nhiệm vụ phù hợp năng lực của mình và dùng quyết định nghiệp vụ theo chính sách hiệu lực đã định nghĩa. Không gán người dùng thành `SYSTEM` rồi bỏ mọi kiểm tra; cũng không lưu token cá nhân lâu dài chỉ để job giả làm nhân viên.
+The worker authenticates with a service identity, checks the task matches its capabilities, and applies business decisions per defined validity policy. Do not assign the user as `SYSTEM` and drop all checks; also do not store long-lived personal tokens just so jobs can impersonate staff.
 
-Các giới hạn công việc đồng thời và hàng đợi giúp một thao tác batch không làm mất khả năng xử lý của nhóm khác. Hủy job cần phân biệt phần chưa bắt đầu với phần đã gây tác dụng hoặc chưa rõ kết quả; không đặt tất cả về “chưa xử lý” để chạy lại.
+Concurrency and queue limits prevent one batch operation from starving other groups. Canceling a job must distinguish not-yet-started parts from already-effected or unknown parts; do not reset everything to "unprocessed" to re-run.
 
-## 12. Ngoại lệ và quyền xử lý khẩn cấp
+## 12. Exceptions and emergency handling privileges
 
-### 12.1. Ngoại lệ là một năng lực được mô hình hóa
+### 12.1. Exceptions are a modeled capability
 
-Doanh nghiệp có thể cần chuyển hồ sơ cho người thay thế, đóng băng một khoản hoàn hoặc khắc phục một trạng thái lỗi. Những nhu cầu đó nên có hành động và chính sách riêng.
+The business may need to reassign a case to a backup, freeze a refund, or remediate an error state. Those needs should have dedicated actions and policies.
 
-Một request như sau không phải mô hình quyền đầy đủ:
+A request like the following is not a complete authorization model:
 
 ```json
 {
@@ -502,155 +502,155 @@ Một request như sau không phải mô hình quyền đầy đủ:
 }
 ```
 
-Client có thể gửi các cờ này tùy ý. Nếu có một hành động đặc biệt hợp lệ, máy chủ phải kiểm tra năng lực đặc biệt, phạm vi, điều kiện áp dụng và bằng chứng tương ứng; không để tên trường tự quyết định quyền.
+The client can send these flags arbitrarily. If a valid special action exists, the server must check the special capability, scope, applicability conditions, and corresponding evidence; do not let field names decide authorization.
 
-### 12.2. Break-glass không nên trở thành quyền mặc định
+### 12.2. Break-glass should not become default authority
 
-**Break-glass** là cơ chế sử dụng quyền đặc biệt cho tình huống đã định nghĩa, thường có phạm vi và thời gian hạn chế cùng sự giám sát phù hợp. Thiết kế cần trả lời:
+**Break-glass** is a mechanism for using special privileges in defined situations, typically bounded in scope and time with appropriate oversight. The design must answer:
 
-- Ai có thể kích hoạt, theo căn cứ nào và cho đối tượng nào?
-- Hành động đặc biệt được phép là gì; điều kiện nào vẫn phải giữ?
-- Thời hạn, hạn mức và cách kết thúc quyền ra sao?
-- Bằng chứng nào bắt buộc và ai kiểm tra sau đó?
+- Who can activate it, on what basis, and for which objects?
+- Which special actions are permitted; which conditions must still hold?
+- What are the duration, limits, and how does the privilege terminate?
+- What evidence is mandatory and who reviews it afterward?
 
-Ví dụ, chuyển phân công cho một người duyệt hợp lệ khác giúp quy trình tiếp tục mà vẫn giữ tách biệt trách nhiệm. Nó khác với tự đặt đề nghị thành `SUCCEEDED` khi chưa có bằng chứng hoàn tiền.
+For example, reassigning to another valid approver allows the workflow to continue while keeping separation of duties. That differs from setting a proposal to `SUCCEEDED` without refund evidence.
 
-Trong chính sách của bài, quyền đặc biệt không tự cho phép hoàn vượt số đã thu, đổi đích nhận tiền tùy ý hoặc biến kết quả chưa rõ thành thất bại. Nếu sản phẩm cần thay đổi một chính sách, đó phải là quyết định được thiết kế và áp dụng qua luồng riêng, không phải một nhánh `if admin then allow`.
+In this lesson's policy, special privileges do not automatically permit refunding beyond captured amounts, arbitrarily changing payout destinations, or turning unknown outcomes into failures. If the product needs to alter a policy, that must be a designed decision applied via a dedicated flow, not an `if admin then allow` branch.
 
-### 12.3. Công cụ vận hành trực tiếp cũng nằm trong mô hình đe dọa
+### 12.3. Direct operational tools are also in the threat model
 
-Nếu nhân viên có thể dùng một công cụ khác ghi SQL hoặc sửa dữ liệu trực tiếp, điều kiện ở service layer có thể bị bỏ qua. Cần xác định những quyền hạ tầng đó, giới hạn người có chúng và có quy trình thay đổi/đối soát phù hợp.
+If staff can use another tool to write SQL or edit data directly, service-layer conditions can be bypassed. Those infrastructure privileges must be identified, restricted in who holds them, and governed by appropriate change/reconciliation procedures.
 
-Không thể chỉ dựa vào kiểm tra trong ứng dụng để chứng minh an toàn trước một người có quyền sửa tùy ý cả dữ liệu lẫn lịch sử. Ranh giới bảo vệ phải được nêu rõ và quyền quản trị nền cần được kiểm soát theo đúng năng lực thực tế của nó.
+Application-level checks alone cannot prove safety against someone holding arbitrary privileges to edit both data and history. Protection boundaries must be stated explicitly, and underlying administrative privileges must be controlled according to their actual capabilities.
 
-## 13. Bằng chứng trách nhiệm và phát hiện lạm dụng
+## 13. Accountability evidence and abuse detection
 
-### 13.1. Log ứng dụng cần giữ ngữ cảnh quyết định
+### 13.1. Application logs must preserve decision context
 
-OWASP Logging Cheat Sheet nhấn mạnh thông tin thời điểm, vị trí, chủ thể và hành động, bao gồm hoạt động đặc quyền. Với staff operator, danh tính nhân viên và đối tượng bị tác động phải được giữ riêng để giải thích đúng trách nhiệm. [Nguồn: OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+The OWASP Logging Cheat Sheet emphasizes timestamp, location, subject, and action details, including privileged activities. For staff operators, the staff identity and the affected object must be kept separate to accurately assign accountability. [Source: OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
-Một bằng chứng cho quyết định duyệt hoàn có thể chứa:
+Evidence for a refund approval decision may contain:
 
 ```text
 eventId, operationId, correlationId
 actorAccountId, actorPersonId
-representedSubjectId nếu có đại diện
+representedSubjectId if represented
 affectedCustomerId, tenantId, caseId
 refundId, originalPaymentReference
 action, outcome, reasonCode
 contentVersion, amountVnd
 stateBefore, stateAfter
 authorityReference, policyVersion
-approvedByAccountId, approvedByPersonId nếu áp dụng
-executedByService nếu đã thực thi
+approvedByAccountId, approvedByPersonId if applicable
+executedByService if executed
 occurredAt
 ```
 
-Không cần nhân bản mọi dữ liệu vào mọi log. Có thể tham chiếu bằng chứng hoặc snapshot được bảo vệ. Điều quan trọng là nối được người lập, người duyệt, dịch vụ thực thi và kết quả nghiệp vụ mà không dựa vào một tên hiển thị có thể sửa.
+It is not necessary to duplicate all data into every log. Protected evidence records or snapshots can be referenced. What matters is linking maker, checker, executing service, and business outcome without relying on a mutable display name.
 
-### 13.2. Thành công và lần thử bị từ chối có cách ghi khác nhau
+### 13.2. Successes and rejected attempts are recorded differently
 
-Bằng chứng bắt buộc cho thay đổi đã commit nên được lưu nhất quán với thay đổi đó, như bản ghi lịch sử hoặc outbox trong cùng transaction. Nếu không lưu được bằng chứng bắt buộc, không nên báo một quyết định nhạy cảm đã được chấp nhận.
+Mandatory evidence for committed changes should be stored consistently with that change, such as a history record or outbox in the same transaction. If mandatory evidence cannot be stored, a sensitive decision should not be reported as accepted.
 
-Dấu vết lần thử bị từ chối cần cơ chế vẫn tồn tại khi transaction nghiệp vụ rollback. Không ghi log thành công trước commit rồi để việc rollback tạo ấn tượng sai rằng tiền đã được hoàn.
+Traces of rejected attempts need a mechanism that persists when the business transaction rolls back. Do not log success before commit and let a rollback create the false impression that money was refunded.
 
-Hạn chế quyền đọc, sửa hoặc xóa bằng chứng. Nhân viên được xử lý hoàn tiền không mặc nhiên được sửa lịch sử phê duyệt. Các trường lý do nhập tự do cần được xử lý an toàn khi ghi log để nội dung không bị hiểu thành một bản ghi giả.
+Restrict read, edit, or delete permissions on evidence. Staff permitted to handle refunds are not implicitly permitted to edit approval history. Free-text reason fields must be handled safely when logging so content cannot be misinterpreted as a forged record.
 
-Không ghi mật khẩu, token phiên, bí mật tích hợp hoặc dữ liệu thanh toán nhạy cảm không cần thiết. Khả năng kiểm toán không đòi hỏi lưu toàn bộ payload ở mọi bước.
+Do not log passwords, session tokens, integration secrets, or unnecessary sensitive payment data. Auditability does not require storing entire payloads at every step.
 
-### 13.3. Tín hiệu có ích ở mức nghiệp vụ
+### 13.3. Useful business-level signals
 
-Có thể theo dõi:
+The following can be monitored:
 
-- Nhân viên liên tục truy cập ngoài tenant hoặc ngoài hồ sơ được phân công.
-- Nhiều đề nghị sát hạn mức hoặc một yêu cầu lớn bị chia thành các phần nhỏ.
-- Một cặp người thường xuyên lập–duyệt cho nhau với mức tập trung bất thường.
-- Thay nội dung ngay trước duyệt, chuyển phân công nhiều lần hoặc cố dùng chế độ đại diện để duyệt.
-- Tăng đột biến batch, xuất dữ liệu, quyền tạm thời hoặc thao tác khẩn cấp.
-- Một đề nghị có nhiều ý định thực thi, hoặc nhiều tham chiếu hoàn bên ngoài không phù hợp mô hình.
+- Staff repeatedly accessing outside their tenant or assigned cases.
+- Multiple proposals right below limits or one large request split into small pieces.
+- A pair of people frequently making–checking for each other with unusual concentration.
+- Changing contents right before approval, repeated reassignments, or attempting to use representation mode to approve.
+- Sudden spikes in batches, data exports, temporary privileges, or emergency actions.
+- One proposal having multiple execution intents, or multiple external refund references inconsistent with the model.
 
-Tín hiệu bất thường là căn cứ điều tra, không tự chứng minh gian lận. Cần kết hợp ngữ cảnh phân công, khối lượng công việc và bằng chứng. Các kiểm soát phòng ngừa vẫn phải chặn yêu cầu trái điều kiện trước tác dụng phụ.
+Anomalous signals are grounds for investigation, not automatic proof of fraud. Assignment context, workload, and evidence must be combined. Preventive controls must still block invalid requests before side effects occur.
 
-## 14. Kiểm thử actor bằng những tình huống vượt thẩm quyền
+## 14. Testing the actor with over-privilege scenarios
 
-### 14.1. Ma trận kiểm thử
+### 14.1. Test matrix
 
-| Tình huống | Kết quả nghiệp vụ cần quan sát |
+| Scenario | Business outcome to observe |
 | --- | --- |
-| Nhân viên hỗ trợ gọi thẳng API duyệt dù UI không có nút | Bị từ chối nếu không có năng lực duyệt; không đổi trạng thái hoặc dành tiền |
-| Nhân viên sửa `staffId` hoặc `approvedBy` trong JSON | Không giả được danh tính hoặc bằng chứng duyệt |
-| Nhân viên tenant A dùng mã đề nghị của tenant B | Không đọc hoặc thay đổi đối tượng ngoài quyền |
-| Đúng tenant nhưng sai hồ sơ được phụ trách | Bị từ chối theo phạm vi đối tượng |
-| Người lập dùng tài khoản thứ hai của cùng con người để duyệt | Kiểm tra tách biệt trách nhiệm vẫn chặn |
-| Nhân viên lập thay khách rồi tự duyệt | Không nhầm khách thành người lập thực tế để cho phép tự duyệt |
-| Lập đề nghị vượt hạn mức tạo hoặc duyệt vượt hạn mức duyệt | Bị từ chối ở đúng năng lực; thêm một vai trò không liên quan không mở quyền |
-| Phê duyệt phiên bản 7 trong khi nội dung đã là 8 | Yêu cầu xem lại; không tự duyệt phiên bản mới |
-| Hai đề nghị cùng tranh phần tiền còn lại | Tổng đã hoàn cộng đang dành không vượt ngân sách |
-| Gửi lại cùng đề nghị qua hai khóa idempotency khác nhau | Không tạo hai ý định hoàn hoặc hai lần dành tiền |
-| Cùng khóa idempotency nhưng đổi nội dung | Bị từ chối do khác ý nghĩa yêu cầu |
-| Quyền tạm thời vừa hết hạn tại thời điểm quyết định | Không dùng tiếp theo hợp đồng thời gian đã định nghĩa |
-| Quyền bị thu hồi nhưng phiên hoặc cache vẫn còn | Hành vi đáp ứng chính sách thu hồi đã cam kết; không mặc định token cũ đủ quyền mãi |
-| Nguồn quyền lỗi hoặc thiếu thuộc tính bắt buộc | Từ chối hoặc trì hoãn có kiểm soát, không cho phép mặc định |
-| Batch có dòng ngoài quyền hoặc dòng do người duyệt tự lập | Từng dòng hoặc cả batch xử lý đúng hợp đồng; không bỏ kiểm tra vì đã qua bước tổng |
-| Job chạy sau khi nhân viên hết phiên | Dùng danh tính dịch vụ và quy tắc hiệu lực quyết định, không giả dùng phiên cũ |
-| Người dùng gửi `force=true` hoặc sửa thời hạn nâng quyền | Không kích hoạt ngoại lệ ngoài thẩm quyền |
-| Nhà cung cấp đã hoàn nhưng phản hồi bị mất | Giữ trạng thái chưa rõ, đối soát cùng ý định, không tự hoàn thêm |
-| Ghi bằng chứng duyệt thất bại | Không commit một quyết định nhạy cảm thiếu bằng chứng bắt buộc |
-| Nhân viên vận hành cố sửa hoặc xóa lịch sử của mình | Bị giới hạn theo quyền quản trị bằng chứng, có dấu vết phù hợp |
+| Support staff calls approval API directly even though UI lacks the button | Rejected if lacking approval capability; no state change or fund reservation |
+| Staff tampers with `staffId` or `approvedBy` in JSON | Cannot forge identity or approval evidence |
+| Staff in tenant A uses a proposal ID from tenant B | Cannot read or modify out-of-scope object |
+| Right tenant but wrong assigned case | Rejected per object scope |
+| Maker uses a second account of the same human to approve | Separation-of-duties check still blocks |
+| Staff creates on behalf of customer then self-approves | Does not mistake customer for actual maker to allow self-approval |
+| Creating proposal over creation limit or approving over approval limit | Rejected at exact capability; adding an unrelated role does not unlock permission |
+| Approving version 7 while content is already 8 | Requires re-review; does not auto-approve new version |
+| Two proposals compete for remaining funds | Sum of refunded plus reserved does not exceed budget |
+| Resending same proposal via two different idempotency keys | Does not create two refund intents or two reservations |
+| Same idempotency key with changed content | Rejected due to altered request meaning |
+| Temporary privilege just expired at decision time | Not usable further per defined time contract |
+| Privilege revoked while session or cache remains | Behavior meets committed revocation policy; does not assume old tokens stay authorized forever |
+| Permission source errors or missing required attributes | Controlled rejection or deferral, no default allow |
+| Batch has out-of-scope rows or rows self-created by approver | Each row or entire batch handled per contract; checks not skipped due to batch-level pass |
+| Job runs after staff session ends | Uses service identity and decision validity rules, does not fake using old session |
+| User sends `force=true` or modifies elevation duration | Does not activate unauthorized exceptions |
+| Provider already refunded but response lost | Keeps unknown state, reconciles same intent, does not auto-refund more |
+| Recording approval evidence fails | Does not commit a sensitive decision lacking mandatory evidence |
+| Operations staff tries editing or deleting own history | Restricted per evidence governance permissions, with appropriate trail |
 
-Mọi trường hợp bị từ chối trước thay đổi cần kiểm tra thêm trạng thái, ngân sách, outbox và số lần gọi nhà cung cấp. Một mã lỗi đúng nhưng đã phát lệnh hoàn ra ngoài vẫn là vi phạm.
+Every case rejected before mutation must additionally verify state, budget, outbox, and external provider call counts. A correct error code that still dispatched an external refund instruction remains a violation.
 
-### 14.2. Tầng kiểm thử và giới hạn chứng minh
+### 14.2. Test layers and proof limits
 
-**Kiểm thử đơn vị** phù hợp cho bảng quyết định theo actor: tài khoản/con người, chế độ đại diện, hồ sơ, hạn mức, thời hạn và phiên bản. Truyền thời gian cố định để kiểm tra ngay trước, đúng lúc và sau hạn quyền.
+**Unit tests** fit actor decision tables: account/person, representation mode, case, limits, expiration, and version. Pass fixed times to check right before, exactly at, and after authority expiration.
 
-**Kiểm thử tích hợp với nguồn quyền và cơ sở dữ liệu** xác minh ánh xạ danh tính, độ mới dữ liệu quyền, giao dịch, ràng buộc và cạnh tranh. Với hai lần duyệt cùng ngân sách, dùng các transaction độc lập và điểm đồng bộ để tạo lịch chạy cần kiểm tra.
+**Integration tests with permission sources and database** verify identity mapping, permission data freshness, transactions, constraints, and concurrency. For two approvals sharing a budget, use independent transactions and synchronization points to construct the execution schedule under test.
 
-**Kiểm thử API, batch và worker** xác minh mọi đường vào đều giữ ngữ cảnh chủ thể và đi qua điểm thực thi chính sách. Không chỉ kiểm tra endpoint chính rồi giả định công cụ nội bộ cũng giống hệt.
+**API, batch, and worker tests** verify all entry points preserve subject context and go through policy enforcement points. Do not test only the main endpoint and assume internal tools behave identically.
 
-**Kiểm thử phục hồi** mô phỏng mất phản hồi, restart worker, sự kiện lặp và thay đổi quyền giữa các bước. Đối chiếu kết quả với hợp đồng hiệu lực quyết định đã chọn; không dùng một giả định mơ hồ về “quyền phải còn” cho mọi thời điểm.
+**Recovery tests** simulate lost responses, worker restarts, duplicate events, and permission changes between steps. Compare outcomes against the chosen decision-validity contract; do not rely on a vague assumption that "permissions must remain" at all times.
 
-Các tình huống trên là đặc tả kiểm thử cho bài học, không phải báo cáo rằng một hệ thống cụ thể đã chạy và vượt qua chúng.
+The scenarios above are a test specification for this lesson, not a report that any specific system has run and passed them.
 
-## 15. Mẫu hồ sơ staff operator cho một tính năng mới
+## 15. Staff operator profile template for a new feature
 
-Trước khi thêm một chức năng cho nhân viên, có thể hoàn thành hồ sơ sau:
+Before adding a staff feature, the following profile can be completed:
 
 ```text
-Chủ thể:
-  Nhân viên nào, tài khoản nào, con người nào?
-  Có danh tính dịch vụ hoặc người được đại diện không?
+Subject:
+  Which staff member, which account, which person?
+  Is there a service identity or represented person?
 
-Mục tiêu công việc:
-  Họ cần làm gì cho ai, trên tài sản hoặc quyền nào?
+Work objective:
+  What do they need to do, for whom, on which asset or right?
 
-Năng lực và phạm vi:
-  Xem / đề nghị / sửa / duyệt / hủy / thực thi / xử lý ngoại lệ.
-  Tenant, đơn vị, hồ sơ, hạn mức và thời hạn nào?
+Capabilities and scope:
+  View / propose / edit / approve / cancel / execute / handle exceptions.
+  Which tenant, unit, case, limits, and durations?
 
-Nguồn đáng tin:
-  Danh tính, quan hệ phân công, quyền và trạng thái được lấy từ đâu?
-  Độ mới và hiệu lực thu hồi được cam kết như thế nào?
+Trusted sources:
+  Where are identity, assignment relationships, permissions, and state fetched from?
+  What freshness and revocation effectiveness are guaranteed?
 
-Điều kiện nghiệp vụ:
-  Trạng thái, phiên bản, dữ liệu trọng yếu, ngân sách và đích nhận giá trị.
-  Quy tắc nào vẫn áp dụng khi là nhân viên hoặc đang có quyền cao?
+Business conditions:
+  State, version, critical data, budget, and value destination.
+  Which rules still apply when acting as staff or holding high privilege?
 
-Tách biệt trách nhiệm:
-  Ai được lập, ai được duyệt, ai được cấp quyền và ai được thực thi?
-  Định danh nào dùng để ngăn cùng một người đóng nhiều vai bị cấm?
+Separation of duties:
+  Who may create, who may approve, who may grant, and who may execute?
+  Which identifier prevents the same person from holding conflicting roles?
 
-Nhất quán và gửi lại:
-  Transaction bảo vệ những thay đổi nào?
-  Khóa API, khóa nghiệp vụ và định danh tác dụng ngoài là gì?
+Consistency and retries:
+  Which changes does the transaction protect?
+  What are the API key, business key, and external effect identifier?
 
-Đại diện, batch và công việc nền:
-  Giữ nguồn gốc thao tác ra sao?
-  Quyết định được dùng về sau còn hiệu lực theo chính sách nào?
+Representation, batch, and background work:
+  How is operation provenance preserved?
+  Under what policy do decisions used later remain valid?
 
-Bằng chứng và kiểm thử:
-  Làm sao giải thích được ai đã quyết định điều gì cho đối tượng nào?
-  Những tình huống vượt thẩm quyền nào phải bị chặn không tác dụng phụ?
+Evidence and testing:
+  How can we explain who decided what for which object?
+  Which over-privilege scenarios must be blocked with zero side effects?
 ```
 
-Một staff operator được mô hình hóa đầy đủ là **một danh tính có trách nhiệm, thực hiện một năng lực có giới hạn trên đối tượng cụ thể trong điều kiện xác định**. Mô hình đó giúp công cụ nội bộ phục vụ công việc cần thiết mà vẫn giữ các bất biến nghiệp vụ khi có nhầm lẫn, tài khoản bị chiếm hoặc hành vi lạm dụng.
+A thoroughly modeled staff operator is **an accountable identity exercising a bounded capability on a specific object under defined conditions**. That model enables internal tools to serve necessary work while preserving business invariants in the face of mistakes, compromised accounts, or abusive behavior.

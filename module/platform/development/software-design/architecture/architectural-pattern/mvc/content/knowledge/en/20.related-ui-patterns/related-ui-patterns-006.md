@@ -1,54 +1,54 @@
-# Quan hệ giữa MVC và kiến trúc giao diện dựa trên thành phần
+# Relationship Between MVC and Component-Based UI Architecture
 
-MVC (Model–View–Controller) và kiến trúc giao diện dựa trên thành phần (component-based UI architecture) giải quyết hai câu hỏi có liên quan nhưng ở hai cấp độ khác nhau. MVC tổ chức cách ứng dụng tiếp nhận request, điều phối nghiệp vụ và tạo phản hồi. Kiến trúc component tổ chức giao diện thành những khối nhỏ có trách nhiệm, dữ liệu đầu vào và cách tương tác rõ ràng. Một ứng dụng web có thể dùng MVC ở phía server và component ở phía trình duyệt cùng lúc.
+MVC (Model–View–Controller) and component-based UI architecture address two related questions at different levels. MVC organizes how an application receives requests, coordinates business logic, and builds responses. Component architecture organizes the user interface into small building blocks with clear responsibilities, inputs, and interaction patterns. A web application can use MVC on the server and components in the browser at the same time.
 
-Ví dụ, Spring MVC có thể nhận `POST /orders`, gọi application service và trả JSON hoặc HTML. Ở phía trình duyệt, React hoặc Vue có thể chia trang đặt hàng thành `OrderForm`, `AddressFields`, `OrderSummary` và `SubmitButton`. Controller phía server vẫn chịu trách nhiệm xác thực request, kiểm tra quyền và điều phối use case; các component phía client chịu trách nhiệm trình bày, quản lý trạng thái giao diện và phát sinh sự kiện tương tác.
+For example, Spring MVC can receive `POST /orders`, invoke an application service, and return JSON or HTML. In the browser, React or Vue can break the checkout page into `OrderForm`, `AddressFields`, `OrderSummary`, and `SubmitButton`. The server-side Controller remains responsible for authenticating requests, checking permissions, and coordinating use cases; client-side components handle presentation, manage UI state, and emit interaction events.
 
-Vì vậy, không nên xem một component là một Controller thu nhỏ hoặc cho rằng component tree thay thế toàn bộ MVC. Hai cách tổ chức có thể bổ sung cho nhau nếu hợp đồng dữ liệu, quyền sở hữu trạng thái và luồng sự kiện được xác định rõ.
+Therefore, do not view a component as a miniature Controller or assume a component tree replaces all of MVC. The two approaches complement one another when data contracts, state ownership, and event flows are clearly defined.
 
-## 1. Hai cách tổ chức ở hai cấp độ
+## 1. Two Ways of Organizing at Two Levels
 
-### 1.1. MVC tổ chức luồng request và trách nhiệm ứng dụng
+### 1.1. MVC Organizes Request Flow and Application Responsibilities
 
-Trong một ứng dụng web theo MVC:
+In an MVC web application:
 
-- **Model** biểu diễn trạng thái và quy tắc nghiệp vụ, thường được phối hợp bởi application service.
-- **View** trình bày dữ liệu thành HTML hoặc một dạng phản hồi phù hợp.
-- **Controller** nhận request, kiểm tra dữ liệu ở ranh giới, gọi use case và chọn phản hồi.
+- **Model** represents business state and rules, typically coordinated by application services.
+- **View** presents data as HTML or another appropriate response format.
+- **Controller** receives requests, validates boundary data, invokes use cases, and selects responses.
 
-MVC giúp tách cách ứng dụng xử lý một thao tác khỏi cách thao tác đó được trình bày. Một use case có thể được gọi từ Controller HTML, Controller API hoặc một adapter khác mà không phải đưa logic nghiệp vụ vào View.
+MVC separates how an application processes an operation from how that operation is presented. A use case can be invoked from an HTML Controller, an API Controller, or another adapter without putting business logic into the View.
 
-### 1.2. Component architecture tổ chức cây giao diện
+### 1.2. Component Architecture Organizes the UI Tree
 
-Kiến trúc component chia UI thành các thành phần có thể kết hợp. Mỗi component thường có:
+Component architecture splits the UI into composable pieces. Each component typically has:
 
-- Phần trình bày hoặc cấu trúc giao diện.
-- Dữ liệu đầu vào, thường được gọi là props hoặc parameters.
-- Trạng thái cục bộ nếu component cần quản lý tương tác riêng.
-- Sự kiện hoặc callback để thông báo ý định của người dùng.
-- Quy tắc vòng đời và cách kết hợp component con.
+- Presentation or UI structure.
+- Inputs, often called props or parameters.
+- Local state if the component needs to manage its own interactions.
+- Events or callbacks to signal user intent.
+- Lifecycle rules and composition of child components.
 
-Ví dụ một trang chi tiết đơn hàng có thể được chia thành `OrderPage`, `OrderHeader`, `OrderStatusBadge`, `OrderLineList`, `ShippingAddressCard` và `CancelOrderDialog`. Mỗi component tập trung vào một vùng giao diện có ý nghĩa.
+For example, an order detail page might be divided into `OrderPage`, `OrderHeader`, `OrderStatusBadge`, `OrderLineList`, `ShippingAddressCard`, and `CancelOrderDialog`. Each component focuses on a meaningful UI region.
 
-### 1.3. Không phải quan hệ một-một
+### 1.3. Not a One-to-One Mapping
 
-| MVC | Component-based UI | Quan hệ thường gặp |
+| MVC | Component-Based UI | Common Relationship |
 |---|---|---|
-| Controller | Page/container component hoặc client-side controller | Có thể cùng điều phối một luồng giao diện, nhưng Controller server xử lý HTTP và quyền ở phía server |
-| View | Cây component | Component tree là cách cấu tạo View; một View có thể gồm nhiều component |
-| Model | Dữ liệu domain, application state hoặc client state | UI state có thể phản ánh một phần Model, nhưng không phải bản sao đáng tin cậy của domain |
-| Application service | API client hoặc frontend service | Frontend service gọi endpoint; application service thực hiện use case phía server |
-| View Model / DTO | Props và component data | DTO/View Model là hợp đồng dữ liệu; props là cách truyền dữ liệu trong cây component |
+| Controller | Page/container component or client-side controller | May coordinate a UI flow together, though server Controllers handle HTTP and server-side permissions |
+| View | Component tree | A component tree is how a View is constructed; one View may consist of many components |
+| Model | Domain data, application state, or client state | UI state may reflect part of the Model, but is not a trustworthy copy of the domain |
+| Application service | API client or frontend service | Frontend services call endpoints; application services execute server-side use cases |
+| View Model / DTO | Props and component data | DTO/View Model is the data contract; props are how data passes through the component tree |
 
-Một component có thể chứa markup, state và event handler nhưng không vì vậy mà trở thành toàn bộ MVC. Một frontend framework có thể cung cấp router, service, store hoặc dependency injection, song cách tổ chức cụ thể vẫn tùy kiến trúc ứng dụng. React chủ yếu cung cấp mô hình component và không áp đặt một kiến trúc MVC hoàn chỉnh.
+A component can hold markup, state, and event handlers without becoming an entire MVC implementation. A frontend framework may supply a router, services, stores, or dependency injection, yet specific organization still depends on application architecture. React primarily provides a component model and does not impose a complete MVC architecture.
 
-## 2. Các kiểu kết hợp MVC và component UI
+## 2. Patterns for Combining MVC and Component UI
 
-Có ba cách triển khai phổ biến. Việc lựa chọn phụ thuộc vào yêu cầu tương tác, SEO, độ phức tạp giao diện và năng lực vận hành.
+There are three common implementation styles. Choosing among them depends on interactivity needs, SEO, UI complexity, and operational capacity.
 
-### 2.1. MVC server-rendered với template fragment
+### 2.1. Server-Rendered MVC with Template Fragments
 
-Controller xử lý request và trả View Model. Template engine render HTML trên server. Layout, fragment, partial hoặc component template được dùng để tái sử dụng các phần giao diện.
+The Controller processes requests and returns a View Model. The template engine renders HTML on the server. Layouts, fragments, partials, or template components are used to reuse UI pieces.
 
 ```mermaid
 flowchart TD
@@ -61,20 +61,20 @@ flowchart TD
     T -->|HTML| B
 ```
 
-Trong cách này, component thường là khối template được render cùng trang, ví dụ fragment thông báo, trường biểu mẫu hoặc phân trang. Tương tác thường dẫn đến một request mới, redirect hoặc một phần JavaScript bổ sung.
+In this approach, components are typically template blocks rendered alongside the page, such as alert fragments, form fields, or pagination controls. Interactions usually trigger a new request, a redirect, or some supplemental JavaScript.
 
-Ví dụ fragment Thymeleaf:
+Thymeleaf fragment example:
 
 ```html
 <!-- fragments/status.html -->
 <span th:fragment="badge(label, kind)"
       th:class="|status-badge status-badge--${kind}|"
       th:text="${label}">
-  Đang xử lý
+  Processing
 </span>
 ```
 
-Trang sử dụng fragment:
+Page using the fragment:
 
 ```html
 <td>
@@ -83,13 +83,13 @@ Trang sử dụng fragment:
 </td>
 ```
 
-`statusStyle` nên được ánh xạ từ một tập giá trị do ứng dụng kiểm soát, không lấy trực tiếp class CSS từ dữ liệu người dùng. Fragment nhận dữ liệu trình bày đã chuẩn bị trong View Model; nó không tự truy vấn database hoặc quyết định quyền nghiệp vụ.
+`statusStyle` should be mapped from an application-controlled set of values, never taking CSS class names directly from user input. The fragment receives prepared presentation data in the View Model; it does not query the database or decide business permissions itself.
 
-**Phù hợp khi:** trang chủ yếu là nội dung và biểu mẫu, cần HTML từ server, luồng request/response đơn giản và tương tác phía client ở mức vừa phải.
+**Best suited when:** pages are primarily content and forms, server HTML is desired, request/response flows are straightforward, and client-side interactivity is moderate.
 
-### 2.2. MVC backend với SPA component-based frontend
+### 2.2. MVC Backend with a Component-Based SPA Frontend
 
-Server cung cấp API. Controller nhận HTTP request, gọi application service và trả DTO/JSON. Frontend là một ứng dụng component riêng, quản lý cây giao diện, route phía client và trạng thái tương tác.
+The server provides an API. Controllers receive HTTP requests, invoke application services, and return DTOs/JSON. The frontend is a separate component application managing the UI tree, client-side routes, and interaction state.
 
 ```mermaid
 flowchart LR
@@ -114,18 +114,18 @@ flowchart LR
     C -->|DTO / error response| A
 ```
 
-Ở đây có hai cây trách nhiệm:
+Here there are two trees of responsibility:
 
-- Cây component phía client điều phối trạng thái giao diện, hiển thị dữ liệu và phát sự kiện.
-- Luồng MVC phía server xác thực, phân quyền, kiểm tra invariant, lưu dữ liệu và trả kết quả.
+- The client-side component tree coordinates UI state, renders data, and emits events.
+- The server-side MVC flow authenticates, authorizes, enforces invariants, persists data, and returns results.
 
-Component không được xem trạng thái client là nguồn dữ liệu đáng tin cậy. Ví dụ, việc nút “Hủy đơn” đang hiển thị không chứng minh người dùng có quyền hủy. Server phải kiểm tra lại quyền và trạng thái đơn trong request.
+Components must not treat client state as a trusted data source. For instance, displaying the "Cancel Order" button does not prove the user has permission to cancel. The server must re-verify permissions and order state on the request.
 
-**Phù hợp khi:** giao diện có tương tác phong phú, nhiều vùng cập nhật độc lập, cần trải nghiệm gần ứng dụng desktop hoặc có nhiều màn hình dùng chung component.
+**Best suited when:** the UI has rich interactivity, multiple regions update independently, a desktop-like experience is desired, or multiple screens share components.
 
-### 2.3. MVC với server-side rendering và hydration
+### 2.3. MVC with Server-Side Rendering and Hydration
 
-Một số ứng dụng render component thành HTML trên server trước, sau đó client hydrate để gắn event handler và tiếp tục tương tác. Backend có thể dùng MVC để định tuyến và cung cấp dữ liệu; framework UI đảm nhiệm render component ở server và client.
+Some applications render components to HTML on the server first, then hydrate on the client to attach event handlers and continue interactions. The backend can use MVC for routing and supplying data; the UI framework handles component rendering on both server and client.
 
 ```mermaid
 sequenceDiagram
@@ -144,33 +144,33 @@ sequenceDiagram
     UI->>UI: Hydrate components and attach handlers
 ```
 
-SSR có thể cải thiện thời gian hiển thị nội dung ban đầu và hỗ trợ crawler, nhưng làm tăng yêu cầu về môi trường render, đồng bộ dữ liệu giữa server/client và xử lý hydration. Cần tránh render ra markup khác nhau giữa hai môi trường do thời gian hiện tại, locale, random value hoặc dữ liệu không đồng nhất.
+SSR can improve initial content display time and help crawlers, but increases requirements around the rendering environment, server/client data synchronization, and hydration handling. Avoid rendering mismatched markup between the two environments due to current timestamps, random values, locales, or inconsistent data.
 
-**Phù hợp khi:** cần HTML ban đầu có nội dung, SEO hoặc hiệu năng cảm nhận tốt, đồng thời vẫn cần tương tác component ở client.
+**Best suited when:** initial populated HTML, SEO, or strong perceived performance is needed alongside client-side component interactivity.
 
-## 3. Xác định ranh giới trách nhiệm
+## 3. Defining Responsibility Boundaries
 
-Khi MVC và component UI cùng tồn tại, cần xác định nơi mỗi quyết định được đưa ra.
+When MVC and component UI coexist, define where each decision is made.
 
-| Trách nhiệm | Chủ sở hữu phù hợp | Ví dụ |
+| Responsibility | Appropriate Owner | Example |
 |---|---|---|
-| Nhận HTTP request và xác thực đầu vào | Server Controller / web boundary | Bind JSON, path variable, form field |
-| Quyền truy cập và invariant | Server security, application service, Model | Người dùng có được hủy đơn không? |
-| Lấy và lưu dữ liệu | Application service và repository | Đọc đơn, cập nhật trạng thái |
-| Hợp đồng dữ liệu qua mạng | API DTO / View Model | `OrderResponse`, `CancelOrderRequest` |
-| Cấu trúc trang và thành phần hiển thị | UI component tree hoặc server template | Header, list, dialog, form field |
-| Trạng thái tương tác tạm thời | Component hoặc state store phía client | Dialog đang mở, tab đang chọn |
-| Trạng thái nghiệp vụ bền vững | Server Model và database | Trạng thái đơn hàng, số dư |
-| Điều hướng | Server router, client router hoặc kết hợp | `/orders/42` |
-| Thông báo lỗi | Server phát mã/kết quả; UI trình bày | Field error, global alert |
+| Receiving HTTP requests and validating input | Server Controller / web boundary | Bind JSON, path variables, form fields |
+| Access permissions and invariants | Server security, application service, Model | Can the user cancel the order? |
+| Fetching and persisting data | Application service and repository | Read order, update status |
+| Data contract over the network | API DTO / View Model | `OrderResponse`, `CancelOrderRequest` |
+| Page structure and visual components | UI component tree or server template | Header, list, dialog, form field |
+| Transient interaction state | Client-side component or state store | Open dialog, selected tab |
+| Durable business state | Server Model and database | Order status, account balance |
+| Navigation | Server router, client router, or combined | `/orders/42` |
+| Error messages | Server emits codes/results; UI presents | Field error, global alert |
 
-Quy tắc hữu ích là giữ quyết định có ảnh hưởng đến tính đúng đắn và bảo mật ở server. Component có thể ẩn nút, kiểm tra dữ liệu sơ bộ và cải thiện trải nghiệm, nhưng server vẫn là nơi xác nhận cuối cùng.
+A useful rule is keeping decisions affecting correctness and security on the server. Components can hide buttons, run preliminary checks, and improve UX, yet the server remains the final verifier.
 
-## 4. Luồng dữ liệu, props và sự kiện
+## 4. Data Flow, Props, and Events
 
-Component tree thường truyền dữ liệu từ component cha xuống component con qua props, còn sự kiện từ component con được gửi lên cha qua callback hoặc event. Cách này tạo luồng dữ liệu dễ theo dõi.
+Component trees typically pass data down from parent to child components via props, while events from child components bubble up to parents via callbacks or events. This keeps data flow traceable.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart TD
@@ -185,9 +185,9 @@ flowchart TD
     API -->|result / error DTO| P
 ```
 
-Component con không cần biết repository, database hoặc cấu trúc entity. Nó nhận dữ liệu đã được chuẩn bị và phát sự kiện thể hiện ý định, ví dụ `onCancelRequested(orderId)`.
+Child components do not need to know about repositories, databases, or entity structures. They receive prepared data and emit events expressing intent, such as `onCancelRequested(orderId)`.
 
-### 4.1. Ví dụ React component
+### 4.1. React Component Example
 
 ```jsx
 function CancelOrderButton({ disabled, onRequestCancel }) {
@@ -197,7 +197,7 @@ function CancelOrderButton({ disabled, onRequestCancel }) {
       disabled={disabled}
       onClick={onRequestCancel}
     >
-      Hủy đơn
+      Cancel Order
     </button>
   );
 }
@@ -216,26 +216,26 @@ function OrderActions({ order, onCancel }) {
 }
 ```
 
-Ví dụ minh họa component trình bày. `canOfferCancel` chỉ quyết định có nên hiển thị hành động trong UI dựa trên dữ liệu server trả về. Endpoint hủy đơn vẫn phải xác thực danh tính, quyền sở hữu và trạng thái hiện tại; client không thể tự cấp quyền bằng cách thay đổi props.
+This illustrates a presentation component. `canOfferCancel` only decides whether to display the action in the UI based on server-returned data. The cancel-order endpoint must still verify identity, ownership, and current state; clients cannot grant themselves permission by altering props.
 
-### 4.2. Quyền sở hữu state
+### 4.2. State Ownership
 
-Không nên lưu cùng một trạng thái ở nhiều nơi mà không có quy tắc đồng bộ. Ví dụ, nếu `OrderPage` và `CancelOrderDialog` đều tự giữ một bản `order.status`, chúng có thể hiển thị khác nhau sau khi request hoàn tất.
+Avoid storing the same state in multiple places without a synchronization rule. For instance, if both `OrderPage` and `CancelOrderDialog` keep their own copies of `order.status`, they may display conflicting values after a request finishes.
 
-Hãy xác định:
+Identify:
 
-- State nào chỉ phục vụ một component, như dialog mở/đóng.
-- State nào cần được chia sẻ trong một vùng UI, như bộ lọc và trang hiện tại.
-- Server state nào cần tải lại hoặc cập nhật sau mutation.
-- Dữ liệu nào chỉ là cache tạm và có thể bị stale.
+- Which state serves only one component, such as dialog open/closed.
+- Which state needs sharing within a UI region, such as filters and current page.
+- Which server state needs refetching or updating after a mutation.
+- Which data is merely a temporary cache that can become stale.
 
-Đưa state lên component cha gần nhất khi nhiều component cần dùng chung; dùng state store hoặc query cache khi phạm vi chia sẻ lớn và có nhu cầu rõ. Không sao chép toàn bộ domain model vào global client store nếu chỉ một màn hình cần một phần dữ liệu.
+Lift state to the nearest common parent when multiple components need to share it; use a state store or query cache when the sharing scope is wide and clearly justified. Do not copy the entire domain model into a global client store if only one screen needs a slice of data.
 
-## 5. Kết nối API DTO với component props
+## 5. Connecting API DTOs to Component Props
 
-API DTO là hợp đồng qua mạng giữa frontend và backend. Props là hợp đồng nội bộ giữa component cha và con. Hai loại hợp đồng này có thể liên quan nhưng không nên mặc định dùng chung một cấu trúc.
+An API DTO is the network contract between frontend and backend. Props are the internal contract between parent and child components. The two contracts can be related, yet should not automatically share the exact same structure.
 
-Ví dụ API trả:
+For example, the API returns:
 
 ```json
 {
@@ -252,7 +252,7 @@ Ví dụ API trả:
 }
 ```
 
-Frontend có thể ánh xạ thành props dành riêng cho giao diện:
+The frontend can map this into UI-specific props:
 
 ```ts
 type OrderSummaryProps = {
@@ -263,17 +263,17 @@ type OrderSummaryProps = {
 };
 ```
 
-Mapper ở frontend có thể định dạng tiền và trạng thái theo locale. Nhưng trường `showCancelAction` chỉ là gợi ý trình bày. Server vẫn phải kiểm tra quyền và trạng thái khi nhận lệnh hủy.
+A frontend mapper can format currency and status by locale. However, `showCancelAction` is solely a presentation hint. The server must still verify permissions and status upon receiving a cancel command.
 
-### 5.1. Tránh truyền entity trực tiếp đến component
+### 5.1. Avoid Passing Entities Directly to Components
 
-Entity ORM thường chứa quan hệ, trường nội bộ và chi tiết persistence. Trả entity trực tiếp qua API hoặc truyền sâu vào cây component làm giao diện phụ thuộc vào mô hình lưu trữ. Hãy dùng DTO/View Model với những trường cần thiết.
+ORM entities often contain relationships, internal fields, and persistence details. Returning entities directly from APIs or passing them deep into the component tree couples the UI to the storage model. Use DTOs/View Models with only the required fields.
 
-### 5.2. Định nghĩa null, loading và empty state
+### 5.2. Modeling Null, Loading, and Empty States
 
-Component cần biết dữ liệu đang ở trạng thái nào. `null`, danh sách rỗng và dữ liệu chưa tải không nên bị coi là cùng một trường hợp.
+Components need to know what state the data is in. `null`, an empty list, and unloaded data should not be treated as the same case.
 
-Một state model rõ có thể là:
+An explicit state model might look like:
 
 ```ts
 type LoadState<T> =
@@ -283,100 +283,100 @@ type LoadState<T> =
   | { status: "error"; code: string; message: string };
 ```
 
-Với server-rendered MVC, các trạng thái tương tự có thể được biểu diễn qua View Model và template condition. Với SPA, component page thường điều phối state này và truyền trạng thái cần thiết xuống component con.
+In server-rendered MVC, similar states can be represented via View Models and template conditions. In an SPA, the page component typically coordinates this state and passes the necessary state down to child components.
 
-## 6. Biểu mẫu và validation qua hai kiến trúc
+## 6. Forms and Validation Across Both Architectures
 
-Biểu mẫu là nơi MVC và component UI phối hợp rõ nhất. Component quản lý tương tác như nhập liệu, hiển thị lỗi tức thời và trạng thái submit. Server Controller bind request, validation cấu trúc và application service kiểm tra quy tắc nghiệp vụ.
+Forms are where MVC and component UI collaborate most visibly. Components manage interactions like typing, immediate error display, and submit state. The server Controller binds the request, validates structure, and the application service checks business rules.
 
-### 6.1. Client-side validation cải thiện trải nghiệm
+### 6.1. Client-Side Validation Improves Experience
 
-Component có thể kiểm tra định dạng email, trường bắt buộc hoặc độ dài trước khi gửi request. Việc này giúp người dùng sửa lỗi nhanh mà không cần chờ round trip.
+Components can check email format, required fields, or length before sending a request. This helps users correct errors quickly without waiting for a round trip.
 
-Tuy nhiên, validation phía client có thể bị bỏ qua hoặc sửa đổi. Server phải kiểm tra lại mọi dữ liệu và thực thi các quy tắc quan trọng. Không dùng kết quả validation trong component làm bằng chứng rằng request hợp lệ.
+However, client-side validation can be bypassed or altered. The server must re-validate all input and enforce critical rules. Never treat component validation results as proof that a request is valid.
 
-### 6.2. Server trả lỗi có cấu trúc
+### 6.2. Server Returns Structured Errors
 
-Một API có thể trả lỗi theo dạng:
+An API can return errors in a structured shape:
 
 ```json
 {
   "code": "VALIDATION_FAILED",
-  "message": "Vui lòng kiểm tra lại thông tin.",
+  "message": "Please check your input.",
   "fieldErrors": [
     {
       "field": "shippingAddress",
       "code": "VALIDATION_REQUIRED",
-      "message": "Địa chỉ giao hàng không được để trống."
+      "message": "Shipping address cannot be blank."
     }
   ]
 }
 ```
 
-Component form có thể ánh xạ `fieldErrors` vào đúng trường và hiển thị `message`. Client nên dùng `code` ổn định để xử lý hành vi, không so sánh câu tiếng Việt. Với API đa ngôn ngữ, server có thể trả message đã dịch theo locale hoặc chỉ trả mã để frontend dùng message catalog; hợp đồng cần quy định rõ.
+The form component can map `fieldErrors` to the matching fields and display `message`. The client should rely on stable `code` values for behavior rather than matching prose strings. For multilingual APIs, the server may return localized messages or return codes for a frontend message catalog; the contract should specify this clearly.
 
-### 6.3. Trạng thái submit và request trùng
+### 6.3. Submit State and Duplicate Requests
 
-Khi người dùng nhấn submit, component có thể chuyển sang trạng thái `submitting`, khóa nút và hiển thị tiến trình. Khi thành công, page cập nhật dữ liệu hoặc điều hướng; khi lỗi, form giữ dữ liệu phù hợp và hiển thị lỗi.
+When the user clicks submit, the component can transition to a `submitting` state, disable the button, and show progress. On success, the page updates data or navigates; on error, the form preserves relevant inputs and shows errors.
 
-Khóa nút chỉ giảm thao tác lặp từ giao diện. Server vẫn cần xử lý request lặp an toàn cho thao tác tạo đơn, thanh toán hoặc chuyển tiền, ví dụ bằng idempotency key và ràng buộc dữ liệu.
+Disabling a button only reduces accidental repeats from the UI. The server still needs safe duplicate-request handling for order creation, payment, or transfers, such as idempotency keys and data constraints.
 
-## 7. Điều hướng và phân chia route
+## 7. Navigation and Route Splitting
 
-Ứng dụng MVC server-rendered thường dùng route phía server: mỗi request điều hướng đến Controller và nhận HTML mới hoặc redirect. SPA thường dùng client router để thay đổi page component mà không tải lại toàn bộ document; API request vẫn đi đến Controller phía server.
+Server-rendered MVC apps usually use server-side routing: each request navigates to a Controller and receives new HTML or a redirect. SPAs usually use a client router to swap page components without reloading the entire document; API requests still go to server-side Controllers.
 
-| Khía cạnh | Server MVC | Component SPA |
+| Aspect | Server MVC | Component SPA |
 |---|---|---|
-| Điều hướng chính | HTTP request/redirect | Client router và history |
-| Tải dữ liệu | Controller/query service trước khi render | Page component hoặc data loader gọi API |
-| Back/forward | Browser điều hướng document hoặc URL | Router đồng bộ URL và UI state |
-| 404 | Server Controller/error route | Client not-found route, đồng thời API vẫn có 404 riêng |
-| Quyền truy cập | Server kiểm tra mỗi request | UI có thể ẩn route/action; server vẫn kiểm tra quyền |
+| Primary navigation | HTTP request/redirect | Client router and history |
+| Data loading | Controller/query service before rendering | Page component or data loader calls API |
+| Back/forward | Browser navigates documents or URLs | Router syncs URL and UI state |
+| 404 | Server Controller/error route | Client not-found route, while API still has its own 404 |
+| Access control | Server checks each request | UI may hide routes/actions; server still checks permissions |
 
-Với ứng dụng kết hợp, cần thống nhất URL và trách nhiệm route. Một route có thể do server trả HTML shell, trong khi client router xử lý các route con; API route cần namespace hoặc quy ước riêng để tránh xung đột.
+In hybrid setups, agree on URLs and route ownership. One route might have the server return an HTML shell while the client router handles sub-routes; API routes need a clear namespace or convention to prevent collisions.
 
-## 8. Bảo mật khi component gọi MVC backend
+## 8. Security When Components Call an MVC Backend
 
-Component architecture không làm thay đổi trách nhiệm bảo mật phía server.
+Component architecture does not alter server-side security responsibilities.
 
-- Không tin `userId`, `role`, `ownerId`, giá hoặc trạng thái do client gửi lên nếu server phải xác định các giá trị đó.
-- Kiểm tra authorization trong server cho từng thao tác và tài nguyên.
-- Với cookie-based authentication, bảo vệ request thay đổi trạng thái bằng CSRF token theo cấu hình bảo mật.
-- Cấu hình CORS theo origin cần thiết; CORS không thay thế authorization.
-- Escape nội dung không tin cậy khi render HTML; không dùng cơ chế render raw HTML nếu chưa sanitize đáng tin cậy.
-- Không đưa secret hoặc access token vào bundle frontend; mọi dữ liệu trong browser đều có thể bị người dùng kiểm tra.
-- Không cache response cá nhân bằng key dùng chung giữa người dùng hoặc tenant.
+- Do not trust `userId`, `role`, `ownerId`, price, or status sent by the client when the server must determine them.
+- Check authorization on the server for every operation and resource.
+- For cookie-based authentication, protect state-changing requests with CSRF tokens per security configuration.
+- Configure CORS strictly for required origins; CORS does not replace authorization.
+- Escape untrusted content when rendering HTML; do not use raw HTML rendering mechanisms without reliable sanitization.
+- Do not embed secrets or access tokens in frontend bundles; anything in the browser can be inspected by users.
+- Do not cache personalized responses under a key shared across users or tenants.
 
-Ẩn một component hoặc nút hành động chỉ là quyết định giao diện. Người dùng vẫn có thể gọi endpoint trực tiếp bằng công cụ khác. Server phải từ chối request không được phép dù UI không hiển thị nút đó.
+Hiding a component or action button is purely a UI decision. Users can still call endpoints directly with external tools. The server must reject unauthorized requests even when the UI hides the button.
 
-## 9. Kiểm thử component và MVC theo từng ranh giới
+## 9. Testing Components and MVC at Each Boundary
 
-Kiểm thử nên xác minh component và MVC backend ở tầng phù hợp.
+Testing should verify components and the MVC backend at appropriate layers.
 
-| Tầng | Mục tiêu | Ví dụ |
+| Layer | Target | Example |
 |---|---|---|
-| Component unit test | Props, event và trạng thái cục bộ | Nút gọi `onCancel` khi được nhấn; dialog đóng khi xác nhận thành công |
-| Component integration test | Nhiều component phối hợp | Form hiển thị lỗi server ở đúng field |
-| MVC slice test | Controller, binding, validation, status và DTO | `MockMvc` xác minh request sai trả 400/422 |
-| Service/domain test | Invariant và quyền nghiệp vụ | Đơn đã giao không thể hủy |
-| API integration test | Hợp đồng JSON và persistence | Response sau khi lưu có trạng thái đúng |
-| E2E test | Luồng người dùng qua browser và server | Mở đơn, nhấn hủy, xác nhận và thấy trạng thái cập nhật |
+| Component unit test | Props, events, and local state | Button calls `onCancel` when clicked; dialog closes on confirmed success |
+| Component integration test | Multiple components collaborating | Form shows server error on the matching field |
+| MVC slice test | Controller, binding, validation, status, and DTO | `MockMvc` verifies invalid request returns 400/422 |
+| Service/domain test | Invariants and business permissions | Shipped order cannot be cancelled |
+| API integration test | JSON contract and persistence | Response after save reflects updated state |
+| E2E test | User flow across browser and server | Open order, click cancel, confirm, see updated status |
 
-### 9.1. Kiểm thử props và event
+### 9.1. Testing Props and Events
 
-Component con nên được test bằng dữ liệu đầu vào cụ thể. Kiểm tra nội dung, trạng thái disabled và callback được gọi khi người dùng tương tác. Tránh test chi tiết implementation như tên hook hoặc cấu trúc state nội bộ nếu không thuộc hợp đồng component.
+Child components should be tested with concrete inputs. Verify rendered content, disabled states, and callbacks invoked upon user interaction. Avoid testing implementation details like hook names or internal state structures unless part of the component contract.
 
-### 9.2. Kiểm thử tích hợp form
+### 9.2. Testing Form Integration
 
-Có thể mock API client để trả lỗi `VALIDATION_FAILED`, sau đó xác minh form hiển thị lỗi ở trường tương ứng. Một test backend riêng dùng `MockMvc` xác minh Controller thực sự trả mã và cấu trúc lỗi đúng. Hai test này kiểm tra hai phía của cùng hợp đồng.
+You can mock the API client to return a `VALIDATION_FAILED` error, then assert that the form displays the error on the corresponding field. A separate backend test using `MockMvc` verifies that the Controller actually returns the expected error code and structure. Together, these tests verify both sides of the same contract.
 
-### 9.3. Kiểm thử authorization ở server
+### 9.3. Testing Authorization on the Server
 
-Test E2E có thể xác minh nút không xuất hiện với người dùng không có quyền, nhưng cần có test API gửi request trực tiếp và xác minh server trả 403 hoặc 404 theo chính sách. Không kết luận endpoint an toàn chỉ từ component UI.
+An E2E test can verify that a button does not appear for an unauthorized user, but an API test sending a direct request is still required to verify the server returns 403 or 404 according to policy. Never conclude an endpoint is secure solely from UI component behavior.
 
-## 10. Tổ chức mã nguồn khi kết hợp MVC và component
+## 10. Organizing Source Code When Combining MVC and Components
 
-Với server MVC dùng template, có thể tổ chức View theo layout, fragment và feature:
+For template-based server MVC, Views can be organized by layouts, fragments, and features:
 
 ```text
 src/main/
@@ -394,7 +394,7 @@ src/main/
         └── detail.html
 ```
 
-Với frontend component riêng, có thể nhóm theo feature:
+For a separate component frontend, files can be grouped by feature:
 
 ```text
 src/
@@ -413,81 +413,81 @@ src/
     └── FieldError.tsx
 ```
 
-Đây là hai cấu trúc minh họa cho hai phần triển khai khác nhau. Không cần ép chúng vào cùng một cây thư mục nếu server và frontend được quản lý như hai dự án độc lập. Điều quan trọng là hợp đồng API được quản lý rõ và component không phụ thuộc vào lớp persistence của backend.
+These illustrate layouts for two separate deployment artifacts. You do not need to force them into the same directory tree if server and frontend are managed as independent projects. What matters is keeping the API contract well managed and keeping components independent of backend persistence layers.
 
-### 10.1. Shared UI và feature component
+### 10.1. Shared UI and Feature Components
 
-`shared/ui` phù hợp với component tổng quát như Button, Dialog hoặc TextField, không chứa quy tắc riêng của đơn hàng. Component theo feature như `CancelOrderDialog` có thể hiểu trạng thái và ngôn ngữ của nghiệp vụ đơn hàng nhưng vẫn gọi callback hoặc API client qua ranh giới đã xác định.
+`shared/ui` fits generic components such as `Button`, `Dialog`, or `TextField` containing no order-specific rules. Feature components like `CancelOrderDialog` can understand order business states and language while still invoking callbacks or API clients across defined boundaries.
 
-Không đưa logic nghiệp vụ quan trọng vào thư viện component dùng chung. Một `Button` không nên quyết định người dùng có được hủy đơn; nó chỉ hiển thị trạng thái disabled và phát sự kiện theo props.
+Do not place critical business logic inside shared UI component libraries. A `Button` should not decide whether a user may cancel an order; it merely renders disabled state and emits events based on props.
 
-## 11. Hiệu năng và khả năng bảo trì
+## 11. Performance and Maintainability
 
-Component giúp tái sử dụng nhưng quá nhiều component nhỏ hoặc state phân tán có thể làm cây UI khó hiểu. MVC server-rendered có thể giảm JavaScript phía client nhưng render lại toàn trang cho một số tương tác. SPA giảm tải document navigation nhưng phải quản lý bundle, API calls, cache và đồng bộ state.
+Components promote reuse, yet too many tiny components or fragmented state can make the UI tree hard to follow. Server-rendered MVC reduces client-side JavaScript, though it re-renders whole pages for some interactions. SPAs reduce full document navigation overhead, yet must manage bundles, API calls, caches, and state synchronization.
 
-Một số tiêu chí cần cân nhắc:
+Key criteria to weigh:
 
-- **Kích thước bundle:** chỉ tải code cần thiết, chia route hoặc lazy load component khi có lợi.
-- **Số lần render:** tránh state thay đổi không cần thiết và component tree cập nhật quá rộng.
-- **Số request API:** gộp dữ liệu phù hợp, tránh mỗi component tự gọi cùng endpoint.
-- **Cache server state:** xác định thời hạn và invalidation; không coi cache client là dữ liệu có thẩm quyền.
-- **SSR/hydration:** bảo đảm dữ liệu và markup ban đầu nhất quán giữa server và client.
-- **Độ phức tạp triển khai:** cân nhắc hai runtime, build pipeline, routing và logging khi tách frontend/backend.
+- **Bundle size:** ship only necessary code; split by route or lazy load components where beneficial.
+- **Render counts:** avoid unnecessary state changes and overly broad component-tree updates.
+- **API request count:** batch appropriate data; avoid having every component fetch the same endpoint independently.
+- **Server-state caching:** define staleness lifetimes and invalidation; never treat client cache as authoritative data.
+- **SSR/hydration:** keep initial data and markup consistent between server and client.
+- **Deployment complexity:** weigh running two runtimes, build pipelines, routing, and logging when separating frontend and backend.
 
-Đừng chuyển sang SPA chỉ vì component có vẻ hiện đại hơn. Nếu trang chủ yếu là biểu mẫu và nội dung, server-rendered MVC với fragment có thể đơn giản hơn. Nếu UI có nhiều tương tác độc lập và trạng thái phức tạp, component frontend riêng có thể mang lại lợi ích đáng kể.
+Do not switch to an SPA just because components feel more modern. If pages are mainly forms and content, server-rendered MVC with fragments can be simpler. If the UI has many independent interactions and complex state, a dedicated component frontend can offer substantial benefits.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-**Coi component là Controller.** Component thường quản lý tương tác giao diện; server Controller tiếp nhận HTTP và gọi use case. Trộn hai khái niệm làm ranh giới bảo mật và nghiệp vụ không rõ.
+**Treating a component as a Controller.** Components typically manage UI interaction; server Controllers handle HTTP and invoke use cases. Mixing the two blurs security and business boundaries.
 
-**Đưa toàn bộ nghiệp vụ vào component.** UI có thể kiểm tra sơ bộ, nhưng quy tắc có ảnh hưởng đến dữ liệu phải được thực thi ở server Model/application service.
+**Putting all business logic into components.** The UI may perform preliminary checks, yet rules affecting data integrity must execute in the server Model/application service.
 
-**Đưa entity ORM trực tiếp vào component hoặc JSON response.** Giao diện bị ràng buộc với persistence và có thể nhận dữ liệu thừa. Dùng DTO/View Model.
+**Passing ORM entities directly to components or JSON responses.** The UI becomes coupled to persistence and may receive extraneous data. Use DTOs/View Models.
 
-**Để component con tự gọi nhiều API không kiểm soát.** Component khó tái sử dụng và dễ tạo request trùng. Xác định data owner ở page/container hoặc query layer.
+**Letting child components fire uncontrolled API calls.** Components become hard to reuse and prone to duplicate requests. Establish data ownership in page/container components or a query layer.
 
-**Chia component quá nhỏ.** Cây component sâu và nhiều props làm luồng dữ liệu khó theo dõi. Trích xuất theo ý nghĩa và hợp đồng thực tế.
+**Splitting components too finely.** Deep component trees and prop drilling obscure data flow. Extract based on meaningful responsibilities and real contracts.
 
-**Sao chép cùng state ở nhiều component.** Các vùng UI có thể hiển thị khác nhau. Xác định một nơi sở hữu state và truyền dữ liệu xuống.
+**Duplicating the same state across components.** Different UI regions can drift out of sync. Define a single state owner and pass data down.
 
-**Tin rằng ẩn nút đồng nghĩa có quyền.** Endpoint vẫn có thể được gọi trực tiếp. Server phải kiểm tra authorization mỗi lần.
+**Believing hiding a button equals authorization.** Endpoints can still be called directly. The server must check authorization every time.
 
-**Dùng một DTO cho API, domain và props.** Các lớp có vòng đời và nhu cầu khác nhau. Chỉ chia sẻ cấu trúc khi hợp đồng thực sự giống nhau và có chủ sở hữu rõ.
+**Using one DTO across API, domain, and props.** Layers have distinct lifecycles and needs. Share structures only when contracts genuinely align and have a clear owner.
 
-**Bỏ qua lỗi mạng và trạng thái bất đồng bộ.** Component chỉ có success path sẽ không thể giải thích timeout, retry hoặc validation error. Mô hình hóa loading, empty, success và error.
+**Ignoring network errors and async states.** Components built only for the happy path cannot explain timeouts, retries, or validation errors. Model loading, empty, success, and error states.
 
-**Chọn SPA dù không cần tương tác phức tạp.** Frontend riêng làm tăng công việc routing, state, build, bảo mật và vận hành. Chọn mô hình theo yêu cầu thực tế.
+**Choosing an SPA without needing complex interactivity.** A separate frontend adds routing, state, build, security, and operational work. Choose based on real requirements.
 
-## 13. Cách chọn mô hình phù hợp
+## 13. Choosing an Appropriate Model
 
-| Nhu cầu | Hướng triển khai thường phù hợp |
+| Need | Typically Suitable Approach |
 |---|---|
-| Trang nội dung, biểu mẫu và điều hướng đơn giản | Server MVC với template và fragment |
-| Nhiều vùng UI cập nhật độc lập, tương tác phong phú | MVC backend + SPA component frontend |
-| Cần HTML ban đầu, SEO và tương tác sau khi tải | MVC/API kết hợp SSR và hydration |
-| Nhiều client như web, mobile và tích hợp đối tác | MVC/API backend với DTO ổn định; mỗi client có UI riêng |
-| Nhóm nhỏ, sản phẩm còn đơn giản | Ưu tiên kiến trúc ít thành phần vận hành và dễ triển khai |
+| Content pages, forms, and simple navigation | Server MVC with templates and fragments |
+| Multiple independently updating UI regions, rich interactivity | MVC backend + SPA component frontend |
+| Need initial HTML, SEO, and post-load interactivity | MVC/API combined with SSR and hydration |
+| Multiple clients such as web, mobile, and partner integrations | MVC/API backend with stable DTOs; each client owns its UI |
+| Small team, straightforward product | Favor architectures with fewer operational moving parts and simpler deployment |
 
-Không có mô hình đúng cho mọi ứng dụng. Có thể bắt đầu bằng server MVC và chỉ đưa một vùng giao diện thành component tương tác khi nhu cầu xuất hiện. Cũng có thể dùng SPA ngay nếu yêu cầu sản phẩm đòi hỏi trạng thái client phong phú. Hãy giữ hợp đồng server rõ ràng để có thể thay đổi cách trình bày mà không phải viết lại nghiệp vụ.
+There is no single right model for every application. You can start with server MVC and make only one interactive UI region a component when the need arises. You can also adopt an SPA right away if product requirements demand rich client state. Keep server contracts clean so presentation can evolve without rewriting business logic.
 
-## 14. Checklist thiết kế MVC kết hợp component UI
+## 14. Checklist for Designing MVC with Component UI
 
-Khi thiết kế một màn hình hoặc feature, hãy tự hỏi:
+When designing a screen or feature, ask:
 
-1. MVC đang chịu trách nhiệm nào ở phía server và component tree chịu trách nhiệm nào ở phía client?
-2. Component có đại diện cho một khối giao diện có ý nghĩa và có đầu vào rõ ràng không?
-3. Component cha nào sở hữu state dùng chung và server state?
-4. Dữ liệu truyền qua API có DTO/View Model ổn định, không lộ entity nội bộ không?
-5. Component chỉ phát ý định hay đang tự thực hiện quy tắc nghiệp vụ quan trọng?
-6. Validation client có được kiểm tra lại ở server không?
-7. Server có xác thực danh tính, quyền và invariant cho từng thao tác không?
-8. Loading, empty, success, validation error, business error và network error có được mô hình hóa không?
-9. API error code và message có đủ rõ để component ánh xạ vào UI không?
-10. Route server và client có quy ước rõ, không xung đột không?
-11. CSRF, CORS, output escaping và cache dữ liệu cá nhân đã được xử lý đúng không?
-12. Có test cho component, MVC controller, API contract và luồng E2E quan trọng không?
-13. SSR/hydration hoặc SPA có mang lại lợi ích đủ lớn so với chi phí vận hành không?
+1. Which responsibilities does MVC handle on the server, and which does the component tree handle on the client?
+2. Does each component represent a meaningful UI block with clear inputs?
+3. Which parent component owns shared state and server state?
+4. Do API payloads use stable DTOs/View Models without leaking internal entities?
+5. Do components only emit intent, or are they executing critical business rules?
+6. Is client validation re-checked on the server?
+7. Does the server authenticate identity, verify permissions, and enforce invariants for every action?
+8. Are loading, empty, success, validation error, business error, and network error states modeled?
+9. Are API error codes and messages clear enough for components to map to the UI?
+10. Do server and client routes follow clear, non-conflicting conventions?
+11. Are CSRF, CORS, output escaping, and private data caching handled properly?
+12. Are there tests covering components, MVC controllers, API contracts, and critical E2E flows?
+13. Does SSR/hydration or an SPA deliver enough value to justify its operational cost?
 
-## Kết luận
+## Conclusion
 
-MVC và kiến trúc giao diện dựa trên thành phần có thể bổ sung cho nhau vì chúng tổ chức hai cấp độ khác nhau. MVC phân chia trách nhiệm xử lý request, nghiệp vụ và phản hồi; component architecture chia View thành các khối có dữ liệu đầu vào, state và sự kiện rõ ràng. Với server-rendered MVC, layout và fragment là cách tái sử dụng phần giao diện; với SPA, component tree gọi API do MVC backend cung cấp; với SSR, component có thể được render trên server rồi hydrate ở client. Dù chọn cách nào, server vẫn phải sở hữu quyết định nghiệp vụ và bảo mật, còn component tập trung vào trình bày và tương tác. Hợp đồng DTO, quyền sở hữu state, luồng sự kiện và kiểm thử theo từng ranh giới giúp hai kiến trúc phối hợp mà không làm mờ trách nhiệm.
+MVC and component-based UI architecture complement each other because they organize two different levels. MVC divides request handling, business logic, and response responsibilities; component architecture breaks the View into blocks with explicit inputs, state, and events. In server-rendered MVC, layouts and fragments enable UI reuse; in an SPA, the component tree consumes APIs exposed by an MVC backend; in SSR, components can render on the server and hydrate on the client. Whichever approach is chosen, the server must still own business decisions and security, while components focus on presentation and interaction. Clear DTO contracts, state ownership, event flows, and boundary-specific testing let both architectures work together without blurring responsibilities.

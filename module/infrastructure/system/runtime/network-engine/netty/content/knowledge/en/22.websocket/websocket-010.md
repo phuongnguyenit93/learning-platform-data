@@ -1,14 +1,14 @@
-# Nén WebSocket và chi phí bộ nhớ
+# WebSocket Compression and Memory Cost
 
-Một WebSocket connection có thể tồn tại hàng giờ và mang hàng nghìn thông điệp nhỏ: sự kiện chat, giá chứng khoán, telemetry IoT, dashboard, JSON API hoặc payload nhị phân. Khi dữ liệu chứa nhiều ký tự lặp lại, **nén WebSocket** giúp giảm byte trên mạng, nhưng không miễn phí: compressor/decompressor cần trạng thái, buffer và CPU; mỗi kết nối có thể duy trì context trong suốt vòng đời socket. Nếu triển khai cho hàng chục nghìn Channel, một lựa chọn compression tưởng như đơn giản có thể làm tăng đáng kể heap/direct/native memory, EventLoop latency và queue backlog.
+A WebSocket connection can stay open for hours carrying thousands of small messages: chat events, stock quotes, IoT telemetry, dashboards, JSON APIs, or binary payloads. When data contains repeated characters, **WebSocket compression** reduces bytes over the network, but it is not free: compressors/decompressors require state, buffers, and CPU, and each connection can hold contexts for the entire lifetime of the socket. Scaled across tens of thousands of Channels, a seemingly simple compression setting can markedly increase heap/direct/native memory, EventLoop latency, and queue backlogs.
 
-Extension được sử dụng phổ biến là **`permessage-deflate`** (RFC 7692). Hai bên thương lượng extension trong HTTP/1.1 Upgrade handshake qua `Sec-WebSocket-Extensions`. Chỉ sau khi chấp nhận extension, codec mới được quyền đánh dấu và giải nén message theo quy tắc WebSocket. Ứng dụng **không được** tự giải nén tất cả frame mà không biết kết quả thương lượng, cũng không được coi `maxFramePayloadLength` là giới hạn tuyệt đối của dữ liệu sau giải nén.
+The standard extension is **`permessage-deflate`** (RFC 7692). Both endpoints negotiate the extension during the HTTP/1.1 Upgrade handshake via `Sec-WebSocket-Extensions`. Only after accepting the extension may codecs flag and decompress messages under WebSocket rules. The application **must not** attempt to decompress frames without knowing the negotiation outcome, nor treat `maxFramePayloadLength` as a hard limit on post-decompression data.
 
-Bài thuộc chương **WebSocket** của module `RUNTIME_NETWORK_ENGINE_NETTY`. Module học xây dựng client/server mạng bất đồng bộ với Netty, EventLoop, Channel, pipeline handler, codec và TCP/UDP, kết hợp `ByteBuf`, reference counting, backpressure, TLS và `EmbeddedChannel`. Chủ đề bài này là **nén WebSocket và chi phí bộ nhớ**: nắm đúng wire format, điều khoản negotiation, trade-off context takeover, giới hạn decompression, thiết kế pipeline Netty 4.x, chiến lược vận hành và kiểm thử.
+This lesson belongs to the **WebSocket** chapter of the `RUNTIME_NETWORK_ENGINE_NETTY` module. The module teaches building asynchronous network clients/servers with Netty, `EventLoop`, `Channel`, pipeline handlers, codecs, and TCP/UDP, alongside `ByteBuf`, reference counting, backpressure, TLS, and `EmbeddedChannel`. This lesson's topic is **WebSocket compression and memory cost**: understanding the wire format, negotiation terms, context-takeover trade-offs, decompression limits, Netty 4.x pipeline design, operational strategy, and testing.
 
-## 1. WebSocket compression giải quyết việc gì?
+## 1. What Problem Does WebSocket Compression Solve?
 
-WebSocket framing chuẩn truyền các message dưới dạng `TextWebSocketFrame`, `BinaryWebSocketFrame` hoặc các frame continuation. Một thông điệp JSON thường có cấu trúc lặp lại:
+Standard WebSocket framing transmits messages as `TextWebSocketFrame`, `BinaryWebSocketFrame`, or continuation frames. JSON messages often have repetitive structure:
 
 ~~~json
 {"type":"sensor","device":"s-42","temperature":24.1}
@@ -16,83 +16,83 @@ WebSocket framing chuẩn truyền các message dưới dạng `TextWebSocketFra
 {"type":"sensor","device":"s-42","temperature":24.3}
 ~~~
 
-DEFLATE có thể tận dụng chuỗi ký tự lặp để giảm kích thước. Lợi ích dễ thấy trong những trường hợp gửi nhiều message có redundancy; lợi ích thấp hơn với ảnh JPEG, video, ZIP hay dữ liệu đã được nén.
+DEFLATE leverages repeated character sequences to shrink size. Gains are clear when sending many messages with redundancy; gains are minimal for JPEGs, video, ZIPs, or already-compressed data.
 
 ~~~text
-Ứng dụng phía gửi                    Ứng dụng phía nhận
+Sending application                  Receiving application
         |                                    ^
         v                                    |
   text / binary                        text / binary
         |                                    ^
         v                                    |
   Compression encoder                  Decompression decoder
-  (khi đã thương lượng)                (khi đã thương lượng)
+  (when negotiated)                    (when negotiated)
         |                                    ^
         v                                    |
   WebSocket framing ----------------> WebSocket framing
         |                                    ^
         v                                    |
-  TLS (nếu wss://) ==================> TLS (nếu wss://)
+  TLS (if wss://) ===================> TLS (if wss://)
         |                                    ^
         v                                    |
               TCP connection
 ~~~
 
-Nén có hai mặt:
+Compression has two sides:
 
-| Lợi ích tiềm năng | Chi phí / rủi ro |
+| Potential benefit | Cost / risk |
 |---|---|
-| Ít payload bytes trên network | CPU chạy DEFLATE/inflate |
-| Giảm bandwidth cho message lặp | Memory cho context, zlib và output buffers |
-| Có thể giảm thời gian chuyển tải qua mạng chậm | Tăng latency với message ngắn/CPU bận |
-| Giảm lượng byte cần ghi qua socket | Compressed message có thể phình to khi decode |
-| Context takeover cải thiện tỷ lệ nén xuyên message | Giữ lịch sử lâu hơn, tăng trạng thái per-connection và rủi ro side-channel |
-| Hợp với dữ liệu text có lặp | Ít hoặc không lợi với dữ liệu entropy cao |
+| Fewer payload bytes on the network | CPU running DEFLATE/inflate |
+| Lower bandwidth for repetitive messages | Memory for contexts, zlib, and output buffers |
+| Can shorten transfer time on slow links | Higher latency for short messages / busy CPUs |
+| Fewer bytes written to the socket | Compressed messages can expand massively when decoded |
+| Context takeover improves cross-message ratio | Retains history longer, increasing per-connection state and side-channel risk |
+| Suits repetitive text data | Little or negative benefit on high-entropy data |
 
-**Bật compression không tự động tối ưu hiệu năng.** Mục tiêu là giảm tổng chi phí hệ thống ở workload thực, không phải đạt tỷ lệ nén cao nhất bằng mọi giá.
+**Enabling compression does not automatically optimize performance.** The objective is lowering total system cost on real workloads, not chasing the highest compression ratio at any expense.
 
-## 2. Phân biệt WebSocket frame, message và phần dữ liệu được nén
+## 2. Distinguishing WebSocket Frames, Messages, and Compressed Content
 
-WebSocket protocol cho phép một **message** bị phân mảnh thành nhiều frame. `permessage-deflate` là extension định nghĩa cách nén **toàn message**, không phải mỗi frame là một gzip file độc lập.
+The WebSocket protocol allows a single **message** to be fragmented into multiple frames. `permessage-deflate` is an extension defining **whole-message** compression, not making each frame an independent gzip file.
 
 ~~~text
 Message M: "abcdef ... xyz"
 
-Không phân mảnh:
+Unfragmented:
   [TEXT FIN=1] payload = compressed bytes
 
-Có phân mảnh:
+Fragmented:
   [TEXT FIN=0 RSV1=1] compressed bytes part 1
   [CONT FIN=0 RSV1=0] compressed bytes part 2
   [CONT FIN=1 RSV1=0] compressed bytes part 3
 
-Control frame có thể xen giữa:
-  [PING FIN=1 RSV1=0] không nén
+Control frames can interleave:
+  [PING FIN=1 RSV1=0] uncompressed
 ~~~
 
-Ở message được nén:
+In a compressed message:
 
-- Bit **`RSV1`** báo message sử dụng extension compression, thường xuất hiện trên **frame dữ liệu đầu tiên** của message.
-- Continuation frames của cùng message không tự bật lại `RSV1`.
-- Control frames (`Ping`, `Pong`, `Close`) **không được nén** bằng permessage-deflate.
-- Các trường opcode, FIN, masking và payload length của WebSocket vẫn phải hợp lệ.
-- Không gửi frame với `RSV1=1` cho một peer **chưa thương lượng** compression.
+- The **`RSV1`** bit signals the message uses the compression extension, normally set on the **first data frame** of the message.
+- Continuation frames of the same message do not re-enable `RSV1`.
+- Control frames (`Ping`, `Pong`, `Close`) **are not compressed** by permessage-deflate.
+- WebSocket opcode, FIN, masking, and payload length fields must still be valid.
+- Never send a frame with `RSV1=1` to a peer that **did not negotiate** compression.
 
-Nếu chỉ nhìn một continuation frame rồi đưa riêng payload đó vào một `Inflater` mới, parser có thể lỗi vì context và ranh giới message không đúng. Netty extension decoder phải quản lý đủ trạng thái framing.
+Inspecting one continuation frame and feeding its payload into a fresh `Inflater` will fail because context and message boundaries are wrong. Netty's extension decoder must manage framing state across fragments.
 
-### Raw DEFLATE không phải ZIP hay gzip
+### Raw DEFLATE Is Not ZIP or gzip
 
-`permessage-deflate` dựa trên DEFLATE với quy tắc extension riêng cho message boundaries và trailer. Nó **không** thêm ZIP archive container hay gzip header/trailer vào WebSocket message. Đừng tạo output từ `GZIPOutputStream` rồi đánh dấu `RSV1` và gọi đó là permessage-deflate hợp lệ.
+`permessage-deflate` relies on DEFLATE with extension-specific rules for message boundaries and trailers. It **does not** wrap messages in a ZIP archive container or gzip header/trailer. Never feed `GZIPOutputStream` output, set `RSV1`, and call it valid permessage-deflate.
 
-Việc xử lý các byte kết thúc DEFLATE stream, context reset và flush mode là trách nhiệm implementation compression theo RFC 7692; ứng dụng nên dùng codec Netty thay vì tự nối/cắt magic bytes theo suy đoán.
+Handling DEFLATE stream trailers, context resets, and flush modes is the responsibility of an RFC 7692 compression implementation; let Netty codecs handle it rather than manually appending/stripping magic bytes by guesswork.
 
-### Text và binary đều có thể được nén
+### Both Text and Binary Can Be Compressed
 
-Compression không dành riêng cho text. `BinaryWebSocketFrame` cũng có thể được nén nếu dữ liệu hưởng lợi. Ngược lại, nhiều frame text ngắn có thể **tăng kích thước** sau nén vì overhead. Nên xây chính sách compression bằng phép đo, không chỉ dựa vào class `TextWebSocketFrame`.
+Compression is not exclusive to text. `BinaryWebSocketFrame` can also be compressed when data benefits. Conversely, many short text frames can **grow larger** after compression due to overhead. Base compression policies on measurements rather than merely checking `TextWebSocketFrame`.
 
-## 3. Thương lượng Sec-WebSocket-Extensions trong HTTP Upgrade
+## 3. Negotiating Sec-WebSocket-Extensions in HTTP Upgrade
 
-Client đề xuất extension trong request, server trả về cấu hình thực sự được chấp nhận:
+The client offers extensions in the request, and the server returns the configuration actually accepted:
 
 ~~~http
 GET /ws HTTP/1.1
@@ -105,7 +105,7 @@ Sec-WebSocket-Extensions: permessage-deflate; client_no_context_takeover; server
 
 ~~~
 
-Response khi server chấp nhận:
+Server acceptance response:
 
 ~~~http
 HTTP/1.1 101 Switching Protocols
@@ -116,79 +116,79 @@ Sec-WebSocket-Extensions: permessage-deflate; client_no_context_takeover; server
 
 ~~~
 
-Đây là **ví dụ về kết quả negotiation**, không có nghĩa server phải chọn đúng tham số trên với mọi client. Kết quả thực tế phụ thuộc đề xuất hợp lệ, policy server và khả năng codec.
+This is an **example negotiation outcome**, not a guarantee that the server must pick these exact parameters for every client. Actual outcomes depend on valid offers, server policy, and codec capabilities.
 
-Nếu không chấp nhận compression, server có thể hoàn tất handshake WebSocket **mà không** trả `permessage-deflate`. Khi đó message đi qua WebSocket framing bình thường, các bit RSV phải được kiểm tra theo protocol không có extension.
+If declining compression, the server can complete the WebSocket handshake **without** returning `permessage-deflate`. Messages then flow through standard WebSocket framing, and RSV bits must be validated as having no extension.
 
-**Tuyệt đối không phản hồi chấp nhận một extension/parameter bất hợp lệ hoặc không phù hợp offer.** RFC 7692 có quy tắc cụ thể cho những tham số client/server được phép đề xuất và xác nhận. Với WebSocket client/server của Netty, để extension handler thực hiện negotiation thay vì nối chuỗi response header tùy tiện.
+**Never reply accepting an invalid extension/parameter or one incompatible with the offer.** RFC 7692 specifies strict rules for which parameters clients/servers may offer and confirm. With Netty WebSocket clients/servers, let the extension handler perform negotiation rather than concatenating response header strings arbitrarily.
 
-### Các tham số quan trọng
+### Key Parameters
 
-| Tham số | Áp dụng cho hướng nào? | Tác dụng |
+| Parameter | Applies to which direction? | Effect |
 |---|---|---|
-| `server_no_context_takeover` | Server → client | Server không dùng lại lịch sử nén từ message trước |
-| `client_no_context_takeover` | Client → server | Client không dùng lại lịch sử nén từ message trước |
-| `server_max_window_bits=N` | Server → client | Đàm phán giới hạn sliding-window bits theo rule RFC |
-| `client_max_window_bits=N` | Client → server | Đàm phán giới hạn sliding-window bits theo rule RFC |
-| Không có no-context-takeover | Tùy chiều | Cho phép tái sử dụng context khi negotiation hợp lệ |
+| `server_no_context_takeover` | Server → client | Server does not reuse compression history from prior messages |
+| `client_no_context_takeover` | Client → server | Client does not reuse compression history from prior messages |
+| `server_max_window_bits=N` | Server → client | Negotiates sliding-window bit limit per RFC rules |
+| `client_max_window_bits=N` | Client → server | Negotiates sliding-window bit limit per RFC rules |
+| No `no_context_takeover` | Per direction | Allows context reuse when negotiation is valid |
 
-Với `window_bits`, giá trị theo protocol nằm trong khoảng **8–15**, nhưng support thực tế phụ thuộc codec/underlying zlib implementation và Netty version. Đừng tự giả định mọi mức đều được hỗ trợ hoặc handler tự nhận mọi chuỗi extension client gửi. `client_max_window_bits` ở client offer có thể có trường hợp không kèm giá trị theo RFC; response phải đáp ứng cú pháp và quy tắc negotiation tương ứng.
+For `window_bits`, protocol values range from **8–15**, though actual support depends on the codec/underlying zlib implementation and Netty version. Do not assume every value is supported or that handlers accept arbitrary client extension strings. `client_max_window_bits` in a client offer can also omit a value per RFC; the response must satisfy the corresponding negotiation syntax and rules.
 
-### Không được suy luận quyền từ extension header
+### Never Infer Authorization from the Extension Header
 
-`Sec-WebSocket-Extensions` là negotiation **transport encoding**, không phải authentication:
+`Sec-WebSocket-Extensions` is **transport encoding** negotiation, not authentication:
 
-- Bên gửi header không tự chứng minh người dùng đã đăng nhập.
-- `permessage-deflate` không phải encryption.
-- Server vẫn phải xác thực Origin, cookie/token/session và authorization phù hợp.
-- `wss://` bảo vệ transport bằng TLS, nhưng payload sau decrypt/decompress vẫn phải được xác thực và validate.
+- Sending the header does not prove the user is logged in.
+- `permessage-deflate` is not encryption.
+- The server still needs Origin validation, cookies/tokens/sessions, and proper authorization.
+- `wss://` protects the transport with TLS, yet payloads after decrypt/decompress must still be authenticated and validated.
 
-Nếu hai bên không thống nhất extension, **đừng cố nhận message với RSV1 bật** để “tương thích”. Việc nới lỏng protocol validation có thể khiến frame decoder và security boundary không nhất quán.
+If both sides did not agree on the extension, **do not accept frames with `RSV1` set** for "compatibility." Relaxing protocol validation leaves frame decoders and security boundaries inconsistent.
 
-## 4. Context takeover là gì?
+## 4. What Is Context Takeover?
 
-DEFLATE dùng dictionary/sliding-window history để tìm chuỗi lặp. Nếu **context takeover** được cho phép, compressor có thể dùng lịch sử từ message trước để nén message sau cùng chiều; decompressor đối ứng cũng phải giữ state phù hợp.
+DEFLATE uses dictionary/sliding-window history to match repeated sequences. When **context takeover** is enabled, the compressor can reuse history from prior messages in the same direction to compress the next message; the matching decompressor must retain state accordingly.
 
 ~~~text
-CÓ context takeover (hướng server -> client):
+WITH context takeover (server -> client direction):
 
 Message 1: {"type":"sensor","device":"alpha",...}
          |
          v
-History H1 được giữ lại
+History H1 is retained
          |
          v
 Message 2: {"type":"sensor","device":"alpha",...}
          |
-         +--> tận dụng nội dung giống H1
-              -> có thể nén nhỏ hơn
+         +--> leverages similarities with H1
+              -> can compress smaller
 
-KHÔNG context takeover:
+WITHOUT context takeover:
 
-Message 1 -> nén -> reset context cho message kế tiếp
-Message 2 -> nén với lịch sử mới -> reset tiếp
+Message 1 -> compress -> reset context for next message
+Message 2 -> compress with fresh history -> reset again
 ~~~
 
-**Context takeover là theo chiều.** Server và client có thể đồng ý điều khoản khác nhau cho hai hướng. `server_no_context_takeover` không tự buộc client phải không takeover; `client_no_context_takeover` không tự buộc server phải không takeover.
+**Context takeover is directional.** Server and client may agree on different settings for each direction. `server_no_context_takeover` does not force the client into no-context-takeover; `client_no_context_takeover` does not force the server into no-context-takeover.
 
-### Trade-off
+### Trade-Offs
 
-| Cấu hình | Lợi ích | Chi phí |
+| Configuration | Benefits | Costs |
 |---|---|---|
-| Cho context takeover | Có thể nén tốt hơn với nhiều message giống nhau | Lịch sử/codec state kéo dài và tăng khả năng rò rỉ qua tỷ lệ nén |
-| Không takeover | Cô lập lịch sử giữa các message, dễ phân tích memory/lifetime | Có thể giảm hiệu quả nén, phải reset context thường xuyên |
-| Sliding window nhỏ hơn | Giảm yêu cầu lịch sử trong một số implementation | Ít mẫu lặp xa, hỗ trợ phụ thuộc codec |
-| Giảm compression level | Ít CPU hơn trong nhiều workload | Tỷ lệ nén thấp hơn |
-| Không bật compression | Đơn giản, ít CPU/codec state và loại bỏ side-channel từ compression đó | Tốn băng thông hơn cho payload dễ nén |
+| Allow context takeover | Better compression across similar messages | Long-lived codec state/history and higher cross-message ratio leakage risk |
+| No context takeover | Isolates history between messages, easier memory/lifetime analysis | May reduce compression efficiency, requires frequent context resets |
+| Smaller sliding window | Lower history footprint in some implementations | Misses distant patterns, depends on codec support |
+| Lower compression level | Less CPU in many workloads | Lower compression ratio |
+| Disable compression | Simple, low CPU/codec state, eliminates that compression side-channel | More bandwidth on compressible payloads |
 
-**Không context takeover không có nghĩa bộ nhớ nén bằng 0.** Codec vẫn có đối tượng, working buffers, bookkeeping và có thể giữ allocation giữa các message. Muốn biết con số thật phải đo theo Netty/zlib version và allocator.
+**No context takeover does not mean compression memory is zero.** Codecs still allocate objects, working buffers, and bookkeeping, and may retain allocations between messages. Measure actual figures on your target Netty/zlib version and allocator.
 
-## 5. Chi phí bộ nhớ không chỉ là sliding-window 32 KiB
+## 5. Memory Cost Is Not Just a 32 KiB Sliding Window
 
-Một định nghĩa sơ lược:
+A rough breakdown:
 
 ~~~text
-Một WebSocket connection khi có compression:
+One WebSocket connection with compression enabled:
 
 Channel / pipeline / session state
    |
@@ -203,14 +203,14 @@ Channel / pipeline / session state
    +-- Compressed inbound ByteBuf(s)
    +-- Expanded/decompressed ByteBuf(s)
    +-- Fragment aggregator buffers
-   +-- Business DTO/cache/queue
+   +-- Business DTOs/caches/queues
    +-- Pending outbound WebSocket frames
-   +-- TLS buffers (nếu WSS)
+   +-- TLS buffers (if WSS)
 ~~~
 
-Ngay cả khi DEFLATE dictionary window tối đa thường được nhắc đến như `2^15 = 32 KiB`, **tổng native/heap memory của compressor và decompressor không có nghĩa luôn đúng 32 KiB**. Zlib có hash tables, state, input/output buffers và overhead; phiên bản codec, compression level, window bits, context takeover, allocator và cách Netty chia frame đều ảnh hưởng số đo.
+Even though the maximum DEFLATE dictionary window is often cited as `2^15 = 32 KiB`, **total native/heap memory for a compressor and decompressor is never just 32 KiB**. Zlib maintains hash tables, state, input/output buffers, and overhead; codec versions, compression levels, window bits, context takeover, allocators, and how Netty splits frames all change the measurement.
 
-Giả sử tải giả định có **20.000 WebSocket connections**, mỗi connection tăng trung bình **100 KiB memory** do compression state + buffer/queue phát sinh:
+Suppose a hypothetical load of **20,000 WebSocket connections**, each adding an average of **100 KiB** of memory due to compression state plus resulting buffers/queues:
 
 \[
 20\,000 \times 100\ \mathrm{KiB}
@@ -218,11 +218,11 @@ Giả sử tải giả định có **20.000 WebSocket connections**, mỗi conne
   \approx 1.91\ \mathrm{GiB}
 \]
 
-100 KiB **chỉ là con số giả định để minh họa quy mô**, không phải spec của Netty. Nếu mỗi Channel tăng 30, 100 hoặc 250 KiB, ngân sách tổng khác nhau rất lớn. Hãy đo chênh lệch thực khi bật/tắt compression dưới cùng workload.
+100 KiB **is purely an illustrative figure to show scale**, not a Netty specification. Whether each Channel adds 30, 100, or 250 KiB changes the total budget dramatically. Measure the real delta with compression on vs. off under the same workload.
 
-### Ước tính capacity đúng phạm vi
+### Properly Scoped Capacity Estimation
 
-Một mô hình ngân sách:
+A budget model:
 
 \[
 M_{\mathrm{process}} \approx
@@ -234,96 +234,96 @@ N \times
 + M_{\mathrm{shared}}
 \]
 
-Trong đó:
+Where:
 
-- `N`: số Channel đồng thời đang tồn tại.
-- `M_channel`: object Channel, pipeline, TLS state, handler/session metadata.
-- `M_compression`: codec state + working buffers và history.
-- `M_application`: business state, subscription, message processing.
-- `M_queued`: inbound aggregate, outbound pending, executor/task buffers.
-- `M_shared`: allocator arenas, thread stacks, event loops và các pool dùng chung.
+- `N`: number of live concurrent Channels.
+- `M_channel`: Channel objects, pipeline, TLS state, handler/session metadata.
+- `M_compression`: codec state + working buffers and history.
+- `M_application`: business state, subscriptions, message processing.
+- `M_queued`: inbound aggregation, outbound pending, executor/task buffers.
+- `M_shared`: allocator arenas, thread stacks, event loops, and shared pools.
 
-Không coi `M_queued` là hằng số. Nó thường tăng mạnh khi client đọc chậm, fan-out lớn hoặc backend chậm. Bộ nhớ này có thể lấn át chi phí codec state.
+Do not treat `M_queued` as a constant. It spikes when clients read slowly, during heavy fan-out, or when the backend slows down—often dwarfing codec state costs.
 
-### Heap, direct và native memory
+### Heap, Direct, and Native Memory
 
-Trong Netty:
+In Netty:
 
-- Java objects và `byte[]` có thể nằm trên heap.
-- Pooled/unpooled `ByteBuf` có thể dùng heap hoặc direct memory.
-- JDK/zlib native implementation có thể dùng native resources ngoài Java heap.
-- TLS có thêm working buffers và trạng thái handshake/session.
-- Temporary copies/aggregation có thể khiến compressed và decompressed payload cùng tồn tại một lúc.
+- Java objects and `byte[]` reside on the heap.
+- Pooled/unpooled `ByteBuf`s may use heap or direct memory.
+- JDK/zlib native implementations allocate native resources outside the Java heap.
+- TLS adds working buffers and handshake/session state.
+- Temporary copies/aggregation can keep both compressed and decompressed payloads alive simultaneously.
 
-Do đó JVM `-Xmx` không phải ranh giới cứng cho tổng RSS của process. Theo dõi cả heap, direct memory, JVM native memory, buffer allocator, GC và OS/container RSS.
+Therefore, JVM `-Xmx` is not a hard cap on total process RSS. Monitor heap, direct memory, JVM native memory, buffer allocators, GC, and OS/container RSS together.
 
-## 6. Kích thước trên wire khác kích thước sau giải nén
+## 6. Wire Size Differs from Decompressed Size
 
-Một message có thể dễ nén vì chứa dữ liệu lặp lại. Ví dụ:
+A message can compress tightly when containing repetitive data. Example:
 
 ~~~text
-Input trước nén:        1 MiB ký tự lặp
-WebSocket compressed:   4 KiB (chỉ ví dụ)
-Sau giải nén:           1 MiB
+Input before compression:  1 MiB repeated characters
+WebSocket compressed:      4 KiB (illustrative)
+After decompression:       1 MiB
 
-Tỷ lệ expansion ví dụ:
-  1 MiB / 4 KiB = 256 lần
+Example expansion ratio:
+  1 MiB / 4 KiB = 256x
 ~~~
 
-Tỷ lệ này có thể lớn hơn trong một số payload do attacker tạo. **Compression bomb** khai thác điều đó: gửi một frame nhỏ (dễ vượt qua max compressed frame check), rồi khiến decoder tạo output lớn hoặc tốn CPU.
+The ratio can be even higher on crafted attacker payloads. **Compression bombs** exploit this: sending a tiny frame (easily passing max compressed frame checks) that causes the decoder to allocate massive output or burn CPU.
 
-Phân biệt rõ:
+Distinguish clearly:
 
-| Giới hạn | Đơn vị kiểm soát | Đặt ở đâu? |
+| Limit | Unit controlled | Where placed? |
 |---|---|---|
-| Max inbound WebSocket **frame payload** | Byte đã được đóng frame trên wire | Frame decoder / `WebSocketServerProtocolHandler` |
-| Max **expanded message** | Byte sau extension decompression và reassembly | Sau decompression, trước business allocations |
-| Max **fragment count** | Số continuation frames | Protocol/business state nếu cần |
-| Max **compression ratio** | Expanded bytes / compressed bytes | Logic/thành phần quan sát ở codec boundary |
-| Max **CPU/time** | Thời gian inflate/deflate | Circuit breaker, profiling, protocol design |
-| Max **concurrent inflations** | Số tác vụ/state active | Admission/worker model |
-| Max **outbound queue bytes** | Byte waiting before socket/codec | Per-Channel bounded producer |
+| Max inbound WebSocket **frame payload** | Wire-framed bytes | Frame decoder / `WebSocketServerProtocolHandler` |
+| Max **expanded message** | Bytes after extension decompression and reassembly | After decompression, before business allocations |
+| Max **fragment count** | Number of continuation frames | Protocol/business state if needed |
+| Max **compression ratio** | Expanded bytes / compressed bytes | Observing logic/component at codec boundary |
+| Max **CPU/time** | Inflate/deflate duration | Circuit breakers, profiling, protocol design |
+| Max **concurrent inflations** | Active tasks/states | Admission/worker model |
+| Max **outbound queue bytes** | Bytes waiting ahead of socket/codec | Per-Channel bounded producer |
 
-`WebSocketFrameAggregator(maxContentLength)` giới hạn message tổng hợp mà nó nhìn thấy. Nhưng nếu decompressor đã phình một frame rất lớn **trước khi** aggregator kiểm tra giới hạn, cấp phát đỉnh có thể vẫn xảy ra. Vì vậy **phải xác minh thứ tự extension decoder và aggregator trong pipeline thực tế**; với workload không đáng tin, cần giới hạn expansion tại hoặc trước tầng inflater khi thư viện hỗ trợ, không chỉ kiểm tra độ dài sau decode.
+`WebSocketFrameAggregator(maxContentLength)` bounds the assembled message it sees. However, if the decompressor already inflated a huge frame **before** the aggregator checked the limit, the peak allocation may still occur. Thus **verify the actual pipeline ordering of extension decoder and aggregator**; for untrusted workloads, bound expansion inside or ahead of the inflater when supported by the library rather than checking length only after decoding.
 
-### Vì sao maxFramePayloadLength không phải max file size?
+### Why Is maxFramePayloadLength Not the Max File Size?
 
-`maxFramePayloadLength` giới hạn một frame, không giới hạn tổng số frames trong một message hoặc số messages trên một connection. Một client có thể gửi nhiều fragments nhỏ cho một message rất lớn. Compression khiến sự khác biệt giữa wire-size và decoded-size còn lớn hơn.
+`maxFramePayloadLength` bounds one frame, not the total number of frames in a message or messages on a connection. A client can send many small fragments for one huge message. Compression widens the gap between wire size and decoded size even further.
 
-Muốn bảo vệ tốt cần kiểm tra:
+Proper protection requires enforcing:
 
 1. Wire-level max frame.
 2. Post-inflate max message.
 3. Business-level max request.
-4. Tổng in-flight bytes và số message/connection.
-5. Timeout và rate limits.
-6. Hành vi khi frame/message vượt ngưỡng (thường Close 1009 hoặc policy reset/close).
+4. Total in-flight bytes and messages/connection.
+5. Timeouts and rate limits.
+6. Behavior when exceeding limits (typically Close 1009 or policy reset/close).
 
-## 7. CPU của DEFLATE chạy ở đâu trong Netty?
+## 7. Where Does DEFLATE CPU Run in Netty?
 
-WebSocket compression handlers được gắn vào `ChannelPipeline`. Khi inbound/outbound WebSocket frames đi qua codec, công việc compression/decompression thường được thực hiện trên **EventLoop của Channel** trong pipeline thông thường.
+WebSocket compression handlers live inside `ChannelPipeline`. As inbound/outbound WebSocket frames traverse the codec, compression/decompression work normally executes on the **Channel's EventLoop** in standard pipelines.
 
 ~~~text
 NioEventLoop thread
       |
       +--> Read TCP bytes
-      +--> TLS decrypt (nếu có)
+      +--> TLS decrypt (if any)
       +--> WebSocket frame decode
       +--> Inflate compressed message
       +--> WebSocket business handler
       +--> Encode/deflate outbound frames
       +--> Flush socket
       |
-      +--> Các Channel khác cùng EventLoop cũng cần thời gian
+      +--> Other Channels on the same EventLoop also need CPU time
 ~~~
 
-Nếu một client ép server inflate nhiều message có expansion cao, EventLoop có thể bị chiếm thời gian và làm chậm các Channel **không liên quan** cùng loop. Tương tự, server có thể block EventLoop khi cố nén hàng nghìn response lớn trong một callback.
+If one client forces the server to inflate high-expansion messages, the EventLoop gets tied up and slows down **unrelated** Channels sharing that loop. Likewise, the server can stall the EventLoop when compressing thousands of large responses inside one callback.
 
-Không dùng `Thread.sleep()`, JDBC, `Future.get()`, `CompletableFuture.join()` hoặc file I/O blocking trong handler để “đợi nén xong”. Nếu cần chuyển compression custom/CPU-heavy sang executor, phải giữ thứ tự frames/messages, ownership của `ByteBuf`, deadlines, bounded queue và callback quay về đúng EventLoop; không sửa protocol codec state tùy tiện từ worker thread.
+Never use `Thread.sleep()`, JDBC, `Future.get()`, `CompletableFuture.join()`, or blocking file I/O in a handler to "wait for compression." If offloading heavy custom compression to an executor, preserve frame/message ordering, `ByteBuf` ownership, deadlines, bounded queues, and dispatch callbacks back to the owning EventLoop; never mutate protocol codec state casually from worker threads.
 
-### Vì sao nén chưa chắc giảm latency?
+### Why Might Compression Not Reduce Latency?
 
-Độ trễ tổng quát có thể xem là:
+Overall latency can be modeled as:
 
 \[
 T_{\mathrm{total}} =
@@ -333,57 +333,57 @@ T_{\mathrm{decode}} +
 T_{\mathrm{application}}
 \]
 
-Nếu payload rất nhỏ, giảm `T_network` không bù được `T_encode` và `T_decode`, nhất là trong mạng LAN. Với kết nối chậm và JSON lớn, nén có thể mang lại lợi ích rõ hơn. Cách đúng là benchmark **không nén / context takeover / no-context takeover** ở các mức tải, kích thước và entropy payload.
+For very small payloads, reducing `T_network` does not offset `T_encode` and `T_decode`, especially on a LAN. On slow links with large JSON, compression can yield clearer wins. Benchmark **uncompressed / context takeover / no-context takeover** across realistic loads, sizes, and payload entropy.
 
-## 8. Bảo mật compression: side channel và dữ liệu bí mật
+## 8. Compression Security: Side Channels and Secrets
 
-Các tấn công kiểu CRIME/BREACH khai thác việc kích thước ciphertext/packet sau nén tiết lộ một phần thông tin về plaintext có cấu trúc. Tương tự, nếu một attacker có thể điều khiển một phần dữ liệu được nén chung với **secret** (token, CSRF token, private account data), sự thay đổi kích thước message có thể tạo side channel trong một số threat models.
+CRIME/BREACH-style attacks exploit how compressed ciphertext/packet lengths leak partial information about structured plaintext. Similarly, if an attacker can control part of the data compressed alongside a **secret** (tokens, CSRF tokens, private account data), variations in message size can form a side channel under certain threat models.
 
-Ví dụ:
+Example:
 
 ~~~text
-Message payload trước nén:
+Message payload before compression:
   session_secret = [SECRET]
   attacker_echo = [ATTACKER_CONTROLLED_TEXT]
 
-Cùng compression context:
-  kích thước sau nén có thể phụ thuộc vào
-  sự trùng lặp giữa dữ liệu attacker và secret.
+Same compression context:
+  compressed size can depend on
+  overlap between attacker data and the secret.
 ~~~
 
-Biện pháp:
+Mitigations:
 
-- **Không nén thông điệp chứa secret nhạy cảm** khi có dữ liệu do attacker kiểm soát trong cùng compression context.
-- Tránh echo dữ liệu không tin cậy cạnh secret/credential.
-- Tách session/connection/stream theo security boundary nếu cần.
-- Cân nhắc tắt compression cho kênh authentication hoặc dữ liệu nhạy cảm.
-- `server_no_context_takeover`/`client_no_context_takeover` giúp giảm tái sử dụng lịch sử xuyên message, nhưng **không loại bỏ nguy cơ trong cùng một message**.
-- Không coi TLS là cách chữa compression side channel; attacker có thể quan sát kích thước dữ liệu đã mã hóa ở một số mô hình tấn công.
-- Áp dụng Origin/authentication/authorization và tránh lộ kích thước phản hồi bí mật trong API.
+- **Do not compress messages carrying sensitive secrets** when attacker-controlled data shares the same compression context.
+- Avoid echoing untrusted input alongside secrets/credentials.
+- Isolate sessions/connections/streams along security boundaries if needed.
+- Consider disabling compression on authentication channels or sensitive data flows.
+- `server_no_context_takeover`/`client_no_context_takeover` curbs cross-message history reuse, yet **does not eliminate risk within a single message**.
+- Do not treat TLS as a cure for compression side channels; attackers can observe encrypted payload sizes in several attack models.
+- Enforce Origin/authentication/authorization and avoid exposing secret-dependent response sizes in APIs.
 
-**Compression không thay TLS**; TLS không thay input validation; WebSocket handshake 101 không thay application authentication. Đây là các lớp bảo vệ khác nhau.
+**Compression does not replace TLS**; TLS does not replace input validation; a `101` WebSocket handshake does not replace application authentication. These are distinct defensive layers.
 
-## 9. Bảng lựa chọn chính sách cho từng workload
+## 9. Policy Selection Table by Workload
 
-| Workload | Đặc điểm | Chính sách gợi ý |
+| Workload | Characteristics | Suggested policy |
 |---|---|---|
-| Chat text/JSON lặp | Message vừa/nhỏ, pattern lặp | Thử permessage-deflate, đo CPU/RSS và p99 |
-| WebSocket telemetry nhỏ, tần suất cao | Nhiều frame bé, CPU quan trọng | Có thể tắt nén để giảm overhead |
-| Dashboard gửi JSON lớn | Lặp field names, bandwidth có giá | Thử nén với quota expanded bytes |
-| Transfer ảnh JPEG/MP4/ZIP | Đã nén | Thường tắt WebSocket compression |
-| Message chứa token/secret trộn user input | Side-channel nhạy cảm | Ưu tiên tắt compression hoặc tách luồng dữ liệu |
-| 50.000–100.000 active sockets | Per-connection state nhân lên lớn | Đo memory trước/sau, cân nhắc no-context hoặc no-compression |
-| Backend CPU-bound | EventLoop latency cao | Không bật nén mặc định; benchmark isolation |
-| Mạng mobile RTT cao, băng thông nhỏ | Chi phí network đáng kể | Cân nhắc nén sau khi đo bandwidth/CPU |
-| Client không hỗ trợ compression | Không có extension offer | WebSocket hoạt động không nén |
+| Repetitive text/JSON chat | Medium/small messages, repeated patterns | Try `permessage-deflate`; measure CPU/RSS and p99 |
+| Tiny high-frequency telemetry | Many tiny frames, CPU-sensitive | Consider disabling compression to avoid overhead |
+| Dashboards sending large JSON | Repeated field names, costly bandwidth | Try compression with expanded-byte quotas |
+| JPEG/MP4/ZIP transfers | Already compressed | Typically disable WebSocket compression |
+| Messages mixing tokens/secrets with user input | Side-channel sensitive | Prefer disabling compression or separating streams |
+| 50,000–100,000 active sockets | Per-connection state multiplies heavily | Measure memory before/after; consider no-context or no-compression |
+| CPU-bound backend | High EventLoop latency | Do not enable compression by default; benchmark isolation |
+| High-RTT, low-bandwidth mobile | Significant network cost | Consider compression after measuring bandwidth/CPU |
+| Clients without compression support | No extension offer | WebSocket operates uncompressed |
 
-Không chọn chỉ theo “text vs binary”. Hãy dựa trên **kích thước, entropy, tốc độ gửi, số kết nối, thiết bị client, bảo mật và giới hạn tài nguyên**.
+Do not decide based solely on "text vs. binary." Base decisions on **payload size, entropy, message rate, connection count, client devices, security, and resource limits**.
 
-## 10. Cài compression vào ServerBootstrap Netty 4.x
+## 10. Installing Compression into Netty 4.x ServerBootstrap
 
-Netty 4.x cung cấp `WebSocketServerCompressionHandler` trong package `io.netty.handler.codec.http.websocketx.extensions.compression`. Handler này tham gia negotiation `permessage-deflate` và phối hợp cài codec extension phù hợp. `WebSocketServerProtocolHandler` được cấu hình **allowExtensions = true** để cho phép các RSV bits đã thương lượng.
+Netty 4.x provides `WebSocketServerCompressionHandler` in package `io.netty.handler.codec.http.websocketx.extensions.compression`. This handler participates in `permessage-deflate` negotiation and installs the corresponding extension codecs. `WebSocketServerProtocolHandler` must be configured with **`allowExtensions = true`** to permit negotiated RSV bits.
 
-Pipeline mẫu HTTP/1.1 → WebSocket:
+Sample HTTP/1.1 → WebSocket pipeline:
 
 ~~~text
 [Socket/TLS]
@@ -395,7 +395,7 @@ HttpServerCodec
 HttpObjectAggregator (bounded HTTP handshake body)
       |
       v
-Origin/Auth/RateLimit HTTP guard (nếu có)
+Origin/Auth/RateLimit HTTP guard (if present)
       |
       v
 WebSocketServerCompressionHandler   <- negotiation
@@ -410,9 +410,9 @@ WebSocketFrameAggregator            <- bounded fragmented message
 BoundedWebSocketHandler             <- post-decode app payload
 ~~~
 
-**Thứ tự quan trọng:** extension negotiation handler phải nhìn thấy HTTP Upgrade handshake tại đúng vị trí. Không tự chèn một `Deflater`/`Inflater` hoặc `WebSocketDeflateDecoder` ở vị trí tùy ý rồi hy vọng chúng tự nhận ra kết quả `Sec-WebSocket-Extensions`. Netty handshaker/extension handler sẽ thay đổi pipeline theo version và handshake.
+**Ordering matters:** the extension negotiation handler must see the HTTP Upgrade handshake at the right position. Never insert a `Deflater`/`Inflater` or `WebSocketDeflateDecoder` at an arbitrary spot expecting it to discover `Sec-WebSocket-Extensions` results automatically. Netty's handshaker/extension handler mutates the pipeline according to version and handshake outcome.
 
-### Java 17: khởi động server có permessage-deflate
+### Java 17: Starting a Server with permessage-deflate
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -450,15 +450,15 @@ public final class CompressedWebSocketServer {
                         protected void initChannel(SocketChannel ch) {
                             ChannelPipeline p = ch.pipeline();
 
-                            // Demo ws:// loopback. Với wss://, SslHandler
-                            // phải nằm trước HTTP codec.
+                            // Demo ws:// loopback. For wss://, SslHandler
+                            // must sit before the HTTP codec.
                             p.addLast("httpCodec",
                                     new HttpServerCodec(4096, 8192, 8192));
                             p.addLast("httpAggregate",
                                     new HttpObjectAggregator(8192));
 
-                            // Production: đặt HTTP Origin/auth guard
-                            // trước bước chấp nhận handshake 101.
+                            // Production: place HTTP Origin/auth guard
+                            // before accepting the 101 handshake.
 
                             p.addLast("compression",
                                     new WebSocketServerCompressionHandler());
@@ -466,7 +466,7 @@ public final class CompressedWebSocketServer {
                             p.addLast("wsProtocol",
                                     new WebSocketServerProtocolHandler(
                                             "/ws",
-                                            null,        // Không chọn subprotocol
+                                            null,        // No subprotocol selected
                                             true,        // allowExtensions
                                             16 * 1024)); // max frame payload
 
@@ -479,7 +479,7 @@ public final class CompressedWebSocketServer {
                         }
                     })
                     .bind("127.0.0.1", 8080)
-                    .sync() // Chỉ chờ trên startup thread.
+                    .sync() // Wait only on the startup thread.
                     .channel();
 
             System.out.println("ws://127.0.0.1:8080/ws");
@@ -492,34 +492,34 @@ public final class CompressedWebSocketServer {
 }
 ~~~
 
-Đây là demo chỉ bind **loopback**. Nó thiếu authentication, per-principal quota, global connection cap, compression-disable policy cho dữ liệu nhạy cảm và circuit breakers theo workload. **Không mở công khai chỉ bằng cách đổi bind sang `0.0.0.0`.**
+This demo binds strictly to **loopback**. It lacks authentication, per-principal quotas, global connection caps, compression-disable policies for sensitive routes, and workload circuit breakers. **Do not expose it publicly merely by changing bind to `0.0.0.0`.**
 
-### allowExtensions=true không có nghĩa luôn dùng nén
+### allowExtensions=true Does Not Mean Compression Is Always Active
 
-`allowExtensions=true` cho phép protocol handler xử lý extension được thương lượng. Nếu client **không** đề xuất `permessage-deflate`, connection vẫn có thể sử dụng WebSocket **không nén**. Nếu client đề xuất nhưng server không chấp nhận, response phải bỏ extension header tương ứng.
+`allowExtensions=true` allows the protocol handler to process negotiated extensions. If the client **omits** a `permessage-deflate` offer, the connection still runs **uncompressed** WebSocket. If the client offers it yet the server declines, the response must omit the corresponding extension header.
 
-`WebSocketServerCompressionHandler` phụ trách offer/answer, còn application cần biết policy sẽ bật nén cho endpoint nào. Nếu một route chứa dữ liệu nhạy cảm, **không lắp handler nén** trên route đó hoặc dùng pipeline/handshaker configuration bảo đảm không nhận offer. Chỉ “đừng gọi Deflater trong business handler” là không đủ khi codec đã tự động nén WebSocket frames outbound.
+`WebSocketServerCompressionHandler` handles offer/answer mechanics, while the application decides which endpoints enable compression. If a route carries sensitive data, **do not install the compression handler** on that route, or configure the pipeline/handshaker to reject offers. Merely "not calling Deflater in the business handler" does nothing when the codec compresses outbound WebSocket frames automatically.
 
-### Cẩn thận với constructor và phiên bản thư viện
+### Watch Out for Library Versions and Constructors
 
-Netty 4.x có nhiều minor versions và option constructors khác nhau cho extension handler/handshaker. Ví dụ dùng các API phổ biến ở Netty 4.1. Trong dự án thực cần xác nhận đúng version, lựa chọn compression level/context takeover/window bits và semantic của server/client extension negotiators. Không tùy tiện bổ sung tham số advanced chỉ vì xuất hiện trong RFC nếu backend compressor không hỗ trợ.
+Netty 4.x has multiple minor versions and constructor options for extension handlers/handshakers. Examples use common Netty 4.1 APIs. In real projects, verify the exact version, compression level/context takeover/window bits options, and behavior of server/client extension negotiators. Never add advanced parameters blindly just because they appear in the RFC if the underlying compressor does not support them.
 
-## 11. Business handler giới hạn payload đã giải nén
+## 11. Business Handler Bounding Decompressed Payloads
 
-Trong pipeline ở mục 10, `BoundedWebSocketHandler` nhận WebSocket frames sau các extension codecs phù hợp. Mục tiêu của handler là:
+In the pipeline from Section 10, `BoundedWebSocketHandler` receives WebSocket frames after the appropriate extension codecs. Its goals are:
 
-- **Không tin compressed wire size** làm kích thước ứng dụng.
-- Kiểm tra `frame.content().readableBytes()` trước khi giải mã String hoặc copy payload.
-- Chỉ cho phép một số message types; không diễn giải tất cả frame là JSON.
-- Giữ outbound queue theo ngân sách thay vì cứ ghi vô hạn.
-- Không tự giải nén lại một frame đã qua extension decoder.
-- Giải phóng inbound references đúng ownership.
+- **Never trust compressed wire size** as application size.
+- Check `frame.content().readableBytes()` before decoding Strings or copying payloads.
+- Permit only expected message types; do not assume every frame is JSON.
+- Keep outbound queues within a budget rather than writing unboundedly.
+- Never re-decompress a frame that already passed through the extension decoder.
+- Release inbound references according to ownership.
 
-Ví dụ này giới hạn message business 32 KiB và đơn giản hóa response thành một chuỗi `ack:...`; nó **không** lưu secret bên trong response. Không dùng echo dữ liệu attacker bên cạnh secret trên một connection đã bật compression vì nguy cơ side-channel.
+This example caps business messages at 32 KiB and simplifies the response to an `ack:...` string; it **does not** place secrets inside responses. Never echo attacker data alongside secrets on a compression-enabled connection due to side-channel risk.
 
-### 11.1. Per-Channel outbound budget
+### 11.1. Per-Channel Outbound Budget
 
-Netty `WriteBufferWaterMark` là chỉ báo writability của Channel, nhưng ứng dụng nên có một ngân sách riêng cho **dữ liệu outbound đã tạo và đang chờ hoàn tất**.
+Netty's `WriteBufferWaterMark` signals Channel writability, yet the application should also maintain an explicit budget for **outbound data already created and awaiting completion**.
 
 ~~~java
 final class PendingOutboundBudget {
@@ -533,7 +533,7 @@ final class PendingOutboundBudget {
         this.maxPendingBytes = maxPendingBytes;
     }
 
-    // Các lời gọi chỉ chạy trên cùng Channel EventLoop.
+    // Calls run strictly on the same Channel EventLoop.
     boolean tryReserve(long bytes) {
         if (bytes < 0 || bytes > maxPendingBytes - pendingBytes) {
             return false;
@@ -555,9 +555,9 @@ final class PendingOutboundBudget {
 }
 ~~~
 
-Đây là bộ đếm **application UTF-8 bytes đã gửi vào outbound pipeline nhưng future chưa hoàn tất**. Nó không đo được chính xác số byte đã nén hoặc số bytes nằm trong kernel socket, và không thay `Channel.isWritable()` hay global memory quota. Với nhiều concurrent writes, listener phải trả ngân sách đúng một lần kể cả khi write fail. Nếu async tasks gọi budget từ worker thread, phải schedule về EventLoop; mẫu này không dùng atomics và không thread-safe khi bị gọi tùy ý.
+This counter tracks **application UTF-8 bytes submitted to the outbound pipeline whose futures have not yet completed**. It does not measure exact compressed bytes or bytes sitting in kernel sockets, nor does it replace `Channel.isWritable()` or a global memory quota. With concurrent writes, listeners must return budget exactly once even on write failures. If async tasks touch the budget from worker threads, dispatch to the EventLoop; this sample uses no atomics and is not thread-safe under arbitrary multi-thread access.
 
-### 11.2. Session handler có giới hạn
+### 11.2. Bounded Session Handler
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -583,8 +583,8 @@ public final class BoundedWebSocketHandler
             WebSocketFrame frame) {
 
         if (frame instanceof TextWebSocketFrame text) {
-            // ByteBuf ở vị trí business handler là decoded content
-            // nếu extension decoder đã hoạt động ở upstream.
+            // ByteBuf at the business handler is already decoded content
+            // when an extension decoder ran upstream.
             int decodedBytes = text.content().readableBytes();
 
             if (decodedBytes > MAX_APP_MESSAGE_BYTES) {
@@ -592,7 +592,7 @@ public final class BoundedWebSocketHandler
                 return;
             }
 
-            // text.text() tạo String, chỉ thực hiện sau size check.
+            // text.text() allocates a String; run only after size check.
             String reply = "ack:" + text.text();
             byte[] utf8 = reply.getBytes(StandardCharsets.UTF_8);
 
@@ -606,10 +606,10 @@ public final class BoundedWebSocketHandler
             TextWebSocketFrame response =
                     new TextWebSocketFrame(bytes);
 
-            // Ownership response/bytes chuyển cho Netty outbound.
+            // Ownership of response/bytes moves to Netty outbound.
             ChannelFuture write = ctx.writeAndFlush(response);
             write.addListener(future -> {
-                // Listener thông thường chạy trên Channel EventLoop.
+                // Listener normally executes on the Channel EventLoop.
                 outbound.release(utf8.length);
 
                 if (!future.isSuccess()) {
@@ -620,7 +620,7 @@ public final class BoundedWebSocketHandler
         }
 
         if (frame instanceof BinaryWebSocketFrame) {
-            // Demo này chỉ chấp nhận text command.
+            // This demo accepts text commands only.
             ctx.writeAndFlush(
                     new CloseWebSocketFrame(
                             1003, "unsupported data"))
@@ -629,14 +629,14 @@ public final class BoundedWebSocketHandler
         }
 
         if (frame instanceof CloseWebSocketFrame) {
-            // Thông thường WS protocol handler xử lý close
-            // trước business handler; chỉ là fallback.
+            // Usually WS protocol handler processes close ahead
+            // of business handler; kept as a fallback.
             ctx.close();
             return;
         }
 
-        // Ping/Pong thường do WebSocketServerProtocolHandler
-        // xử lý tùy cấu hình; không phản hồi lại lần thứ hai.
+        // Ping/Pong are usually handled by WebSocketServerProtocolHandler
+        // per config; do not reply a second time.
     }
 
     private static void closeMessageTooBig(
@@ -656,43 +656,43 @@ public final class BoundedWebSocketHandler
     @Override
     public void exceptionCaught(
             ChannelHandlerContext ctx, Throwable cause) {
-        // Production: phân loại decoder exception,
-        // increment metric và log có sampling.
+        // Production: classify decoder exceptions,
+        // increment metrics, and use sampled logging.
         ctx.close();
     }
 }
 ~~~
 
-**Scope của ví dụ:** đây là app-level guard, không tự tạo codec hạn chế inflated bytes **trong** `Inflater`. Nếu inflater có thể cấp phát output khổng lồ trước handler, check `decodedBytes` là **quá muộn cho peak memory**. Bảo vệ production cần chọn API/version compression có giới hạn decode ở tầng phù hợp hoặc tắt compression cho endpoint không thể bảo đảm giới hạn expansion.
+**Scope of this example:** this is an app-level guard; it does not enforce an inflated-byte limit **inside** `Inflater`. If the inflater allocates massive output before reaching the handler, checking `decodedBytes` here is **too late for peak memory**. Production defense requires choosing compression APIs/versions that bound decoding at the appropriate layer or disabling compression on endpoints unable to cap expansion.
 
-### Ownership cần kiểm tra
+### Ownership to Verify
 
-- `SimpleChannelInboundHandler<WebSocketFrame>` auto-release inbound frame sau `channelRead0()` theo mặc định.
-- `TextWebSocketFrame(bytes)` outbound sở hữu ByteBuf và được chuyển cho pipeline qua `writeAndFlush`.
-- Không gọi `bytes.release()` ngay sau write.
-- Future listener trong ví dụ trả **ngân sách application bytes**, **không** release outbound frame thêm lần nữa.
-- Nếu code tạo response rồi phát sinh exception **trước khi chuyển ownership**, cần release frame/ByteBuf và trả reservation; demo giả định construction/write hoạt động bình thường.
-- `PendingOutboundBudget` chỉ đo một nhánh producer; ứng dụng có nhiều producer phải dùng cùng bộ admission/session accounting.
-- Một Close frame outbound cũng dùng chút memory; khi overload nghiêm trọng có thể cần đóng Channel ngay thay vì tiếp tục enqueue dữ liệu.
+- `SimpleChannelInboundHandler<WebSocketFrame>` auto-releases inbound frames after `channelRead0()` by default.
+- Outbound `TextWebSocketFrame(bytes)` owns the `ByteBuf` and transfers it to the pipeline via `writeAndFlush`.
+- Never call `bytes.release()` right after writing.
+- The future listener in the example releases the **application byte budget**, **not** the outbound frame a second time.
+- If constructing a response throws **before transferring ownership**, release the frame/`ByteBuf` and return the reservation; the demo assumes construction/write succeeds normally.
+- `PendingOutboundBudget` measures only this producer branch; applications with multiple producers must share the same admission/session accounting.
+- Even an outbound Close frame uses a small amount of memory; under severe overload you may need to close the Channel directly without queuing more data.
 
-### Compression không nên tạo hai bản payload tùy tiện
+### Compression Should Not Create Unnecessary Extra Copies
 
-Nếu ứng dụng đã có `ByteBuf`, đừng bắt buộc chuyển thành String, chuyển lại thành `byte[]` và tạo thêm một `ByteBuf` trừ khi protocol thật sự cần. Mỗi copy có thể tạo thêm memory peak. Với binary message, ưu tiên schema parser đọc trực tiếp ByteBuf dưới quota, nhưng phải tuân thủ reference counting và không giữ slice chưa retained sang executor.
+If the application already holds a `ByteBuf`, avoid converting it to a `String`, back to `byte[]`, and into another `ByteBuf` unless the protocol truly demands it. Every copy adds to peak memory. For binary messages, prefer schema parsers reading `ByteBuf` directly under quotas, while obeying reference counting and never holding unretained slices across executors.
 
-## 12. Phân mảnh, aggregator và giới hạn sau inflate
+## 12. Fragmentation, Aggregator, and Post-Inflate Limits
 
-Một message có thể có:
+A message may involve:
 
-- Một compressed Text frame.
-- Một compressed Binary frame.
-- Nhiều continuation frames của cùng message.
-- Ping/Pong xen giữa các data fragments.
-- Đầu ra inflate dài hơn nhiều lần wire payload.
+- A compressed Text frame.
+- A compressed Binary frame.
+- Multiple continuation frames of the same message.
+- Interleaved Ping/Pong between data fragments.
+- Inflate output many times larger than the wire payload.
 
-Thứ tự trách nhiệm mong muốn:
+Desired order of responsibilities:
 
 ~~~text
-TCP + (TLS nếu WSS)
+TCP + (TLS if WSS)
    |
    v
 WebSocketFrameDecoder (masking, RSV/opcode, frame size)
@@ -707,30 +707,30 @@ WebSocketFrameAggregator (decoded message length cap)
 BoundedWebSocketHandler (application decoded size cap)
 ~~~
 
-Đây là **thứ tự logic**, không phải khẳng định tên handler Netty nhất định xuất hiện y hệt. `WebSocketServerCompressionHandler` có thể tự thêm/thay handler trong quá trình upgrade. Hãy kiểm tra `ctx.pipeline().names()` sau `HandshakeComplete` và test **dữ liệu compressed thật** để biết output nào chảy tới aggregator.
+This is a **logical order**, not a claim about exact Netty handler names. `WebSocketServerCompressionHandler` may insert/swap handlers automatically during upgrade. Inspect `ctx.pipeline().names()` after `HandshakeComplete` and test with **real compressed payloads** to confirm what flows into the aggregator.
 
-### Vì sao test fragmented compressed message khó hơn fragmented uncompressed?
+### Why Is Testing Fragmented Compressed Messages Harder Than Uncompressed Ones?
 
-WebSocket frame decoder chỉ nhìn thấy fragments và các RSV bits. Decompressor phải giữ đúng context của message trên nhiều fragments, biết khi nào message kết thúc, phân biệt control frames và không nhầm EOF của frame với EOF của compressed message. `WebSocketFrameAggregator` ghép message theo WebSocket semantics, nhưng **không** thay chức năng DEFLATE codec.
+The WebSocket frame decoder sees only fragments and RSV bits. The decompressor must maintain message context across fragments, know when a message ends, distinguish control frames, and not confuse a frame boundary with the end of the compressed message. `WebSocketFrameAggregator` combines messages per WebSocket semantics, yet **does not** replace DEFLATE codec functionality.
 
-Không gọi `new Inflater()` cho mỗi continuation frame, và không tự cộng `frame.content().readableBytes()` trước inflater rồi gọi đó là decoded message length.
+Never instantiate `new Inflater()` per continuation frame, and never sum `frame.content().readableBytes()` ahead of the inflater and call that the decoded message length.
 
-### Những hạn mức cần phối hợp
+### Limits That Must Work Together
 
 ~~~text
 Wire frame limit             <= 16 KiB     (demo)
 Aggregated decoded message   <= 64 KiB     (demo)
 Application accepted message <= 32 KiB     (demo)
 Per-session pending outbound <= 128 KiB    (demo)
-Global active connections    <= theo resource budget
-Global direct/RSS memory     <= theo container budget
+Global active connections    <= per resource budget
+Global direct/RSS memory     <= per container budget
 ~~~
 
-Các số chỉ là **demo**, không phải default an toàn chung cho mọi API. Với payload sau inflate, phải chứng minh giới hạn nào được áp dụng **trước** allocation lớn; nếu không chứng minh được, endpoint có nguy cơ memory exhaustion dù business handler trả 1009.
+Numbers are **demo-only**, not universal safe defaults. For post-inflate payloads, prove which limit executes **before** huge allocations; without that guarantee, an endpoint risks memory exhaustion even if the business handler returns 1009.
 
-## 13. Context takeover và lifecycle của Channel
+## 13. Context Takeover and Channel Lifecycle
 
-Một WebSocket connection sống lâu có thể có compressor/decompressor state sống lâu tương ứng. Với context takeover được thương lượng, codec giữ lịch sử từ message này sang message khác; nếu disable takeover, codec reset lịch sử giữa messages theo contract. **Cả hai vẫn cần cleanup khi Channel đóng.**
+A long-lived WebSocket connection can carry equally long-lived compressor/decompressor state. With context takeover negotiated, the codec preserves history from one message to the next; when disabled, the codec resets history between messages per contract. **Both modes still require cleanup when the Channel closes.**
 
 ~~~text
 Channel active
@@ -744,7 +744,7 @@ Install extension encoder/decoder
     v
 Messages #1 .. #N
     |
-    +-- context/history (tùy negotiation)
+    +-- context/history (per negotiation)
     +-- pending outbound ByteBuf
     +-- fragmented inbound state
     |
@@ -756,83 +756,83 @@ Remove/close handlers, release buffers,
 cancel business tasks, release connection quota
 ~~~
 
-Không giữ `WebSocketFrame` hoặc `ByteBuf` trong singleton cache sau khi Channel đã đóng. Nếu có executor xử lý inbound data, copy DTO hoặc `retain()` và release đúng mọi nhánh. Compression codec có thể giải phóng native resources khi handler bị remove/Channel close theo implementation; ứng dụng phải xác minh qua đo memory, không dựa vào GC ngay lập tức.
+Never keep `WebSocketFrame` or `ByteBuf` in a singleton cache after the Channel closes. If an executor handles inbound data, copy DTOs or `retain()` and release on every path. Compression codecs may release native resources on handler removal/Channel close depending on implementation; verify through memory measurements rather than relying on GC promptly.
 
-### Tránh chia sẻ compression state giữa người dùng
+### Avoid Sharing Compression State Across Users
 
-Không tạo một `Deflater` singleton dùng cho nhiều Channel để “tiết kiệm memory”. DEFLATE context có state, không thread-safe tùy implementation và có thể làm trộn dữ liệu giữa các security principals. Netty extension handler tổ chức state theo negotiated connection; không bypass bằng shared mutable compressor không kiểm soát.
+Never create a singleton `Deflater` shared across Channels to "save memory." DEFLATE contexts are stateful, often not thread-safe, and would mix data across security principals. Netty's extension handler scopes state per negotiated connection; never bypass it with an uncontrolled shared mutable compressor.
 
-Với multi-tenant WebSocket, nên tránh nén chung dữ liệu nhạy cảm của hai người dùng vào cùng compression history. Tenant/connection isolation là biện pháp quan trọng cả về correctness lẫn side channel.
+In multi-tenant WebSockets, avoid compressing sensitive data from two users within the same compression history. Tenant/connection isolation matters for both correctness and side channels.
 
-## 14. Giảm CPU và peak memory bằng chính sách có điều kiện
+## 14. Reducing CPU and Peak Memory with Conditional Policies
 
-Các ý tưởng hiệu quả:
+Effective practices:
 
-1. **Không nén message đã compressed** như JPEG/MP4/ZIP.
-2. **Không nén message cực ngắn** nếu overhead nhiều hơn lợi ích.
-3. **Tắt compression trên endpoint nhạy cảm**, nhất là nơi response chứa secret và dữ liệu attacker điều khiển.
-4. **Cân nhắc no-context-takeover** cho kênh có nhiều long-lived connections nếu tỷ lệ nén vẫn đủ tốt.
-5. **Giới hạn number of active sockets**, không chỉ số message/s.
-6. **Đo peak inflated bytes và queue memory**, không chỉ compressed outbound bandwidth.
-7. **Giảm burst fan-out** tới hàng nghìn clients, dùng batching hoặc coalescing có giới hạn.
-8. **Chỉ cấp phát message outbound khi producer được phép tạo thêm**.
-9. **Không nén cùng message hai lần** ở business layer và WebSocket extension layer.
-10. **Chọn compression level có cơ sở benchmark**, không mặc định max level là tối ưu.
+1. **Do not compress already-compressed payloads** like JPEG/MP4/ZIP.
+2. **Do not compress very short messages** when overhead exceeds savings.
+3. **Disable compression on sensitive endpoints**, especially where responses mix secrets and attacker-controlled data.
+4. **Consider no-context-takeover** on channels with many long-lived connections if compression ratio remains adequate.
+5. **Limit the number of active sockets**, not only messages/s.
+6. **Measure peak inflated bytes and queue memory**, not just compressed outbound bandwidth.
+7. **Smooth fan-out bursts** to thousands of clients via bounded batching or coalescing.
+8. **Allocate outbound messages only when the producer is allowed to emit more.**
+9. **Never compress the same message twice** at both the business layer and WebSocket extension layer.
+10. **Pick compression levels via benchmarks**, never assuming max level is optimal.
 
-### Bảng quyết định đơn giản
+### Simple Decision Table
 
-| Tình trạng đo được | Hướng điều chỉnh |
+| Measured condition | Adjustment direction |
 |---|---|
-| CPU EventLoop cao, bandwidth dư | Tắt nén hoặc giảm compression level |
-| Bandwidth nghẽn, CPU/RSS dư | Thử bật nén trên messages lặp, đo p99 |
-| RSS tăng mạnh theo connection count | Tắt context takeover hoặc compression ở nhóm phù hợp |
-| Compression ratio thấp | Tắt nén cho loại payload đó |
-| GC/direct memory tăng trong các đợt burst | Hạn chế in-flight/queued payload, đo inflater allocations |
-| Message chứa secret trộn dữ liệu ngoài | Tắt compression trên đường dữ liệu đó |
-| Client đa dạng nhiều phiên bản | Bật fallback no-extension, test negotiation matrix |
-| Handler chặn EventLoop khi nén dữ liệu lớn | Giới hạn payload, giảm CPU work hoặc đổi kiến trúc |
+| High EventLoop CPU, plenty of bandwidth | Disable compression or lower compression level |
+| Congested bandwidth, spare CPU/RSS | Try enabling compression on repetitive messages, measure p99 |
+| RSS climbs sharply with connection count | Disable context takeover or disable compression on appropriate tiers |
+| Low compression ratio | Disable compression for that payload type |
+| GC/direct memory spikes during bursts | Bound in-flight/queued payloads, measure inflater allocations |
+| Messages mix secrets with external input | Disable compression on that data path |
+| Diverse client versions | Support no-extension fallback, test negotiation matrix |
+| Handler blocks EventLoop compressing large data | Cap payload, cut CPU work, or redesign architecture |
 
-Netty extension negotiation chủ yếu gắn với **connection handshake**. Đổi feature flag trong server **không tự đổi extension của WebSocket connections đã tồn tại**. Khi rollout policy nén mới, thường chỉ áp dụng cho connection mới, hoặc drain/close có kiểm soát những connection cũ.
+Netty extension negotiation is tied primarily to the **connection handshake**. Flipping a feature flag in the server **does not dynamically change extensions on existing WebSocket connections**. When rolling out a new compression policy, apply it to new connections or perform controlled drain/close on older ones.
 
-### Chú ý threshold theo message
+### Note on Per-Message Size Thresholds
 
-Một ngưỡng “chỉ nén khi payload lớn hơn X byte” có thể giúp giảm overhead. Tuy nhiên khả năng cấu hình threshold theo từng message phụ thuộc Netty codec/version và cách negotiated encoder hoạt động. Không tự thêm handler thứ hai để áp threshold mà không giữ đúng RSV1/context takeover semantics. Nếu muốn chính sách rất phức tạp, cân nhắc thiết kế riêng per-endpoint hoặc codec tùy biến có kiểm thử tương thích RFC 7692.
+A threshold such as "compress only payloads larger than X bytes" can reduce overhead. However, configuring per-message thresholds depends on your Netty codec/version and how the negotiated encoder operates. Do not bolt on a second handler to enforce thresholds without preserving `RSV1`/context takeover semantics. For complex rules, consider per-endpoint policies or custom codecs thoroughly tested for RFC 7692 compatibility.
 
-## 15. Quan sát memory và hiệu năng trong môi trường thực
+## 15. Observing Memory and Performance in Real Environments
 
-Chỉ đo network bytes là chưa đủ. Cần ít nhất ba môi trường so sánh:
+Measuring network bytes alone is insufficient. Compare at least three setups:
 
 - **A:** compression disabled.
-- **B:** compression enabled, context takeover theo negotiation.
-- **C:** compression enabled, no-context-takeover ở hướng phù hợp.
+- **B:** compression enabled, context takeover as negotiated.
+- **C:** compression enabled, no-context-takeover in the relevant direction(s).
 
-Giữ cùng số connection, message mix, payload entropy, RTT, bandwidth, allocator config, TLS và CPU limits. Chạy đủ lâu để context, pools và GC ổn định.
+Hold connection count, message mix, payload entropy, RTT, bandwidth, allocator config, TLS, and CPU limits constant. Run long enough for contexts, pools, and GC to stabilize.
 
-| Metric gợi ý | Loại | Ý nghĩa |
+| Suggested metric | Type | Meaning |
 |---|---|---|
-| `ws_active_connections` | Gauge | Số Channel WebSocket sống |
-| `ws_compression_negotiated_total{mode}` | Counter | Bao nhiêu handshake bật/tắt permessage-deflate |
-| `ws_inbound_wire_payload_bytes_total` | Counter | Byte sau framing/trước inflate theo instrumentation thực tế |
-| `ws_inbound_decoded_bytes_total` | Counter | Byte sau decompression |
-| `ws_outbound_app_bytes_total` | Counter | Byte ứng dụng tạo trước nén |
-| `ws_outbound_wire_payload_bytes_total` | Counter | Byte sau encoder theo instrumentation |
-| `ws_compression_ratio` | Derived | App bytes / compressed payload bytes cùng scope |
-| `ws_inflate_duration_seconds` | Histogram | Thời gian giải nén |
-| `ws_deflate_duration_seconds` | Histogram | Thời gian nén |
+| `ws_active_connections` | Gauge | Live WebSocket Channels |
+| `ws_compression_negotiated_total{mode}` | Counter | Handshakes enabling/disabling `permessage-deflate` |
+| `ws_inbound_wire_payload_bytes_total` | Counter | Post-framing/pre-inflate bytes per actual instrumentation |
+| `ws_inbound_decoded_bytes_total` | Counter | Post-decompression bytes |
+| `ws_outbound_app_bytes_total` | Counter | Application bytes generated before compression |
+| `ws_outbound_wire_payload_bytes_total` | Counter | Post-encoder bytes per instrumentation |
+| `ws_compression_ratio` | Derived | App bytes / compressed payload bytes in same scope |
+| `ws_inflate_duration_seconds` | Histogram | Decompression duration |
+| `ws_deflate_duration_seconds` | Histogram | Compression duration |
 | `ws_inflate_rejected_total{reason}` | Counter | Size, time/CPU budget, invalid stream |
-| `ws_pending_outbound_bytes` | Gauge | Queue ứng dụng/Netty cần đo riêng |
-| `ws_eventloop_lag_seconds` | Gauge/histogram | Độ trễ EventLoop |
-| `ws_messages_inflight` | Gauge | Số message chưa xử lý xong |
-| `ws_compression_errors_total{reason}` | Counter | Lỗi codec/protocol |
-| `jvm_memory_used_bytes` | Gauge | Heap, non-heap theo exporter |
-| `netty_allocator_used_direct_bytes` | Gauge/estimate | Direct buffer use nếu metric hỗ trợ |
-| `process_resident_memory_bytes` | Gauge | RSS thật trong OS/container |
+| `ws_pending_outbound_bytes` | Gauge | App/Netty queues measured separately |
+| `ws_eventloop_lag_seconds` | Gauge/histogram | EventLoop scheduling delay |
+| `ws_messages_inflight` | Gauge | Messages still in progress |
+| `ws_compression_errors_total{reason}` | Counter | Codec/protocol errors |
+| `jvm_memory_used_bytes` | Gauge | Heap, non-heap per exporter |
+| `netty_allocator_used_direct_bytes` | Gauge/estimate | Direct buffer usage if supported by metrics |
+| `process_resident_memory_bytes` | Gauge | Actual RSS in OS/container |
 
-Không dùng raw `sessionId`, user ID, IP hoặc WebSocket URI có dữ liệu cá nhân làm metric label vô hạn. Mã reason/mode nên hữu hạn. Với user-specific diagnostics, dùng structured logs/traces có sampling và kiểm soát truy cập.
+Never use raw `sessionId`, user IDs, IPs, or WebSocket URIs containing personal data as unbounded metric labels. Keep `reason`/`mode` labels finite. For user-specific diagnostics, use sampled structured logs/traces with access control.
 
-### Đo đúng trước và sau codec
+### Measure Properly Before and After the Codec
 
-Để tính tỷ lệ nén phải có hai điểm đo nằm ở hai bên **compression encoder/decoder thực tế**. Nếu đặt một handler chỉ ở phía business, dữ liệu inbound có thể đã được inflate và outbound còn chưa được deflate. Đếm `frame.content().readableBytes()` ở đó không cho biết bao nhiêu byte ra mạng.
+To compute compression ratios, instrument both sides of the **actual compression encoder/decoder**. Placing a handler only on the business side sees inbound data already inflated and outbound data not yet deflated. Counting `frame.content().readableBytes()` there does not tell you how many bytes hit the wire.
 
 ~~~text
 Inbound:
@@ -857,31 +857,31 @@ Outbound:
   WS framing + TLS + TCP bytes
 ~~~
 
-Network interface bytes còn gồm HTTP/WS/TCP/TLS overhead; đừng so raw interface bytes với plaintext payload mà gọi đó là permessage-deflate ratio. Thống nhất phạm vi đo.
+Network interface bytes also include HTTP/WS/TCP/TLS overhead; never compare raw NIC bytes to plaintext payloads and call that the `permessage-deflate` ratio. Align your measurement scopes.
 
-### Thử nghiệm mô hình capacity
+### Testing the Capacity Model
 
-Ví dụ số liệu đo được **giả định** cho 10.000 connections:
+Hypothetical measured figures for 10,000 connections:
 
-| Mode | Extra memory/connection | Tổng extra memory ước tính |
-|---|---:|---:|
-| Không nén | 0 KiB baseline | 0 |
-| No-context takeover | 40 KiB | Khoảng 391 MiB |
-| Context takeover | 120 KiB | Khoảng 1.14 GiB |
+| Mode | Extra memory/connection | Estimated total extra memory |
+|---|---|---|
+| Uncompressed | 0 KiB baseline | 0 |
+| No-context takeover | 40 KiB | Roughly 391 MiB |
+| Context takeover | 120 KiB | Roughly 1.14 GiB |
 
-Đây **không phải benchmark thực**. Các số minh họa cách nhân chi phí mỗi connection để ra capacity; bản thân Netty/zlib/allocator có thể cho kết quả rất khác. Nếu nén chỉ giảm bandwidth 5% nhưng tăng RSS hàng GiB trên host giới hạn RAM, quyết định bật toàn cục có thể không hợp lý.
+These **are not real benchmarks**. They illustrate multiplying per-connection cost to size capacity; Netty/zlib/allocators may behave very differently. If compression trims bandwidth by 5% while adding GiBs of RSS on a RAM-constrained host, enabling it globally may be a poor trade.
 
-### Leak detector và native memory
+### Leak Detector and Native Memory
 
-`ResourceLeakDetector` của Netty giúp phát hiện một số trường hợp `ByteBuf` chưa được release. Chọn mức sampling phù hợp với test/staging, không bật mức kiểm tra nặng nhất vô thời hạn cho traffic production rất lớn. Nhưng **không có leak warning không chứng minh không có memory pressure**: memory có thể bị giữ hợp lệ trong queue, compressor contexts, session state hoặc allocator pools.
+Netty's `ResourceLeakDetector` helps catch unreleased `ByteBuf`s. Pick an appropriate sampling level for test/staging rather than running the heaviest check forever under high production load. However, **zero leak warnings does not prove there is no memory pressure**: memory can be legitimately retained inside queues, compressor contexts, session state, or allocator pools.
 
-Đọc cùng lúc JVM heap metrics, allocator metrics, RSS/container working set, EventLoop lag và số Channel. Đặc biệt so sánh memory **sau khi đóng toàn bộ WebSocket connections**, cho GC/allocator có cơ hội thu hồi, và phân biệt reuse pool với live objects.
+Inspect JVM heap metrics, allocator metrics, RSS/container working set, EventLoop lag, and Channel counts together. Especially compare memory **after closing all WebSocket connections**, giving GC/allocators a chance to reclaim, and separate pool reuse from live retained objects.
 
-## 16. Kiểm thử handler với EmbeddedChannel: ByteBuf và quota
+## 16. Testing Handlers with EmbeddedChannel: ByteBuf and Quotas
 
-`EmbeddedChannel` phù hợp để test logic business handler nhận các `WebSocketFrame` **đã giải nén**. Nó không tự kiểm chứng rằng RFC 7692 handshake/codec đã nén đúng wire bytes, nếu ta không lắp codec extension và mô phỏng handshake.
+`EmbeddedChannel` is well suited for testing business handler logic receiving **already-decompressed** `WebSocketFrame`s. It does not prove RFC 7692 handshake/codec wire compression unless you also install the extension codecs and simulate the handshake.
 
-### 16.1. Một text message hợp lệ có response và inbound được release
+### 16.1. Valid Text Message Produces Ack and Releases Inbound
 
 ~~~java
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -893,7 +893,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class BoundedWebSocketHandlerTest {
 
     @Test
-    void textMessageNhanAckVaGiaiPhongInbound() {
+    void textMessageReceivesAckAndReleasesInbound() {
         EmbeddedChannel channel =
                 new EmbeddedChannel(new BoundedWebSocketHandler());
 
@@ -918,7 +918,7 @@ class BoundedWebSocketHandlerTest {
     }
 
     @Test
-    void pendingBudgetKhongDuocVuotLimit() {
+    void pendingBudgetMustNotExceedLimit() {
         PendingOutboundBudget budget =
                 new PendingOutboundBudget(100);
 
@@ -933,9 +933,9 @@ class BoundedWebSocketHandlerTest {
 }
 ~~~
 
-Test chưa có compressor, nên `TextWebSocketFrame` outbound vẫn là object frame. Trong pipeline production, sau khi outbound qua extension encoder và WebSocket frame encoder, nó mới trở thành bytes được nén/framed theo protocol.
+This test has no compressor, so outbound `TextWebSocketFrame` remains an object frame. In the production pipeline, once outbound traverses the extension encoder and WebSocket frame encoder, it becomes compressed/framed wire bytes per protocol.
 
-### 16.2. Payload đã decode quá lớn bị từ chối
+### 16.2. Oversized Decoded Payload Is Rejected
 
 ~~~java
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -947,7 +947,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class BoundedWebSocketSizeTest {
 
     @Test
-    void expandedMessageTren32KiBBiTuChoi() {
+    void expandedMessageOver32KiBIsRejected() {
         EmbeddedChannel channel =
                 new EmbeddedChannel(new BoundedWebSocketHandler());
 
@@ -974,9 +974,9 @@ class BoundedWebSocketSizeTest {
 }
 ~~~
 
-Với `CloseWebSocketFrame`, listener có thể đóng EmbeddedChannel ngay sau flush; test vẫn cần cleanup outbound object đã đọc. Nếu implementation/version thực tế hoàn tất close khác thứ tự, điều chỉnh test theo close-future behavior được quan sát; không coi trạng thái Channel active sau close là điều kiện của logic size guard.
+With `CloseWebSocketFrame`, the listener may close `EmbeddedChannel` right after flushing; the test must still release the read outbound object. If your actual implementation/version completes closure in a different order, adjust assertions to observed close-future behavior; never treat post-close Channel active state as the size-guard invariant.
 
-### 16.3. Fragmented message được gộp trước handler
+### 16.3. Fragmented Messages Are Assembled Before the Handler
 
 ~~~java
 import io.netty.buffer.Unpooled;
@@ -991,7 +991,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class BoundedWebSocketFragmentTest {
 
     @Test
-    void aggregatorGhepFragmentsTruocBusinessHandler() {
+    void aggregatorCombinesFragmentsBeforeBusinessHandler() {
         EmbeddedChannel channel = new EmbeddedChannel(
                 new WebSocketFrameAggregator(64 * 1024),
                 new BoundedWebSocketHandler());
@@ -1022,35 +1022,35 @@ class BoundedWebSocketFragmentTest {
 }
 ~~~
 
-Test này xác minh message aggregation của WebSocket frames đã được decoder đưa lên. Nó **không** thực hiện permessage-deflate. Khi test compressed fragments, cần tạo đúng extension negotiation, RSV1 bit và compressed payload theo RFC, thay vì đổi thủ công `RSV1` trên plaintext frame.
+This test verifies message aggregation of WebSocket frames delivered by the decoder. It **does not** execute `permessage-deflate`. When testing compressed fragments, run proper extension negotiation, `RSV1` bits, and RFC-compliant compressed payloads rather than flipping `RSV1` manually on plaintext frames.
 
-## 17. Integration test: kiểm chứng negotiation và inflate thật
+## 17. Integration Testing: Verifying Real Negotiation and Inflate
 
-Để chứng minh pipeline hỗ trợ `permessage-deflate` chính xác, cần thêm test ở mức HTTP handshake/wire với **client và server Netty hoặc WebSocket client tương thích**:
+To prove the pipeline supports `permessage-deflate` accurately, add HTTP handshake/wire-level tests with a **Netty client and server or compatible WebSocket client**:
 
-1. Khởi động server loopback với `WebSocketServerCompressionHandler` trước `WebSocketServerProtocolHandler`.
-2. Client gửi WebSocket HTTP/1.1 Upgrade request kèm `Sec-WebSocket-Extensions: permessage-deflate`.
-3. Kiểm tra response `101` có extension header hợp lệ hoặc không có header nếu server từ chối.
-4. Gửi một message text lặp và xác minh end-to-end content sau decompress bằng đúng bản gốc.
-5. Quan sát RSV1 và wire payload bằng một điểm đo **trước extension decoder**, không đo ở business handler.
-6. Gửi nhiều messages liên tiếp với/không context takeover theo negotiation; kiểm tra decoder reset đúng.
-7. Gửi compressed message bị fragment thành nhiều frames và xen Ping ở giữa; verify nội dung cuối cùng.
-8. Gửi control frame với RSV1 không hợp lệ; xác minh parser đóng connection theo protocol.
-9. Gửi frame RSV1=1 **khi không negotiate extension**; không được decode như message hợp lệ.
-10. Gửi compressed message rất nhỏ nhưng inflated output vượt quota; bảo đảm resource budget và close policy được thực thi.
-11. Gửi malformed/truncated DEFLATE payload; không gây leak hoặc unbounded CPU.
-12. Ngắt client giữa compressed fragments, đo sau close không còn retained ByteBuf/task/session state.
-13. Thử trên cả `ws://` và `wss://`/ALPN phù hợp với topology.
-14. Gửi inbound burst từ nhiều clients và đo EventLoop lag, RSS, outbound queue bytes.
+1. Start the loopback server with `WebSocketServerCompressionHandler` ahead of `WebSocketServerProtocolHandler`.
+2. Client sends a WebSocket HTTP/1.1 Upgrade request with `Sec-WebSocket-Extensions: permessage-deflate`.
+3. Verify the `101` response carries a valid extension header, or omits it if the server declined.
+4. Send a repetitive text message and verify end-to-end content after decompression matches the original.
+5. Observe `RSV1` and wire payload at a probe **before the extension decoder**, not inside the business handler.
+6. Send multiple consecutive messages with/without context takeover per negotiation; verify the decoder resets cleanly.
+7. Send a compressed message fragmented across multiple frames with an interleaved Ping; verify final content.
+8. Send a control frame with invalid `RSV1`; verify the parser closes the connection per protocol.
+9. Send a frame with `RSV1=1` **when no extension was negotiated**; verify it is not decoded as a valid message.
+10. Send a tiny compressed message whose inflated output exceeds the quota; verify resource budgets and close policies trigger.
+11. Send malformed/truncated DEFLATE payloads; verify no leaks or unbounded CPU.
+12. Disconnect a client mid-compressed-fragments; verify zero retained `ByteBuf`s, tasks, or session state remain after close.
+13. Test over both `ws://` and `wss://`/ALPN matching your topology.
+14. Send inbound bursts from many clients and measure EventLoop lag, RSS, and outbound queue bytes.
 
-### Client pipeline có compression
+### Client Pipeline with Compression
 
-Netty có `WebSocketClientCompressionHandler` cho phía client, thường tham gia với HTTP codec, aggregator và WebSocket client handshaker/protocol handler:
+Netty offers `WebSocketClientCompressionHandler` for clients, typically wired alongside the HTTP codec, aggregator, and WebSocket client handshaker/protocol handler:
 
 ~~~java
-// PSEUDO-WIRING: đoạn mã minh họa thứ tự handler.
-// Cần setup handshaker URI, ChannelInitializer,
-// TLS (nếu wss://) và client application handler.
+// PSEUDO-WIRING: snippet illustrating handler ordering.
+// Still requires handshaker URI, ChannelInitializer,
+// TLS (if wss://), and client application handler.
 
 pipeline.addLast("httpClientCodec", new HttpClientCodec());
 pipeline.addLast("httpAggregate", new HttpObjectAggregator(8192));
@@ -1064,13 +1064,13 @@ pipeline.addLast("wsClientProtocol",
 pipeline.addLast("app", new ClientWebSocketHandler());
 ~~~
 
-`WebSocketClientCompressionHandler` hỗ trợ tạo offer và xử lý negotiated extension theo API Netty. Không cài đồng thời một manual `PerMessageDeflateEncoder` nếu compression handler đã quản lý extension, trừ khi thiết kế custom handshake/codec có trách nhiệm rõ ràng.
+`WebSocketClientCompressionHandler` builds offers and manages negotiated extensions per Netty's API. Do not simultaneously install a manual `PerMessageDeflateEncoder` when the compression handler already owns extensions, unless designing a custom handshake/codec with explicit responsibilities.
 
-**Test cần assert response extension được chọn** chứ không chỉ assert client có gửi offer. Khi server bỏ qua offer, connection vẫn đúng WebSocket nhưng không được tự dùng `RSV1=1`.
+**Tests must assert the selected response extension**, not merely that the client sent an offer. When the server ignores the offer, the connection stays valid WebSocket yet must never emit `RSV1=1`.
 
-### Kiểm tra thứ tự handler sau handshake
+### Inspecting Handler Order After Handshake
 
-Trong môi trường test, in `ctx.pipeline().names()` ở những thời điểm trước handshake, trong success event và sau handshake:
+In tests, print `ctx.pipeline().names()` before the handshake, inside the success event, and after the handshake:
 
 ~~~java
 @Override
@@ -1080,8 +1080,8 @@ public void userEventTriggered(
     if (event instanceof
             WebSocketServerProtocolHandler.HandshakeComplete) {
 
-        // Chỉ dùng trong test để xem extension handlers/WS codecs
-        // thực sự nằm ở đâu trên phiên bản Netty đang chạy.
+        // Use in tests only to see where extension handlers/WS codecs
+        // actually sit on your running Netty version.
         System.out.println(ctx.pipeline().names());
     }
 
@@ -1089,37 +1089,37 @@ public void userEventTriggered(
 }
 ~~~
 
-`names()` chỉ cho biết thứ tự handler, không xác nhận frame đã được nén đúng hay extension decoder có giới hạn output trước allocation. Phải kết hợp với wire-level tests và đo resource usage thực tế.
+`names()` shows only handler ordering, not whether frames were compressed properly or whether the extension decoder bounds output before allocation. Combine it with wire-level tests and real resource measurements.
 
-### Tập test matrix nhỏ nhưng đủ sức phát hiện sai lầm
+### A Compact Test Matrix That Catches Real Bugs
 
-| Case | Điều cần xác minh |
+| Case | What to verify |
 |---|---|
-| Client không offer compression | Không có extension, frame không bật RSV1 |
-| Client offer hợp lệ và server chấp nhận | Response extension hợp lệ, payload được decode |
-| Client đề nghị tham số không hỗ trợ | Server chọn hợp lệ hoặc không negotiate |
-| `server_no_context_takeover` được negotiate | Encoder không tái sử dụng lịch sử giữa message theo contract |
-| `client_no_context_takeover` được negotiate | Decoder phía server chấp nhận client reset context đúng |
-| Fragmented compressed text | Chỉ first data frame đánh RSV1, nội dung được ghép đúng |
-| Ping xen compressed fragments | Control frame hợp lệ và không compressed |
-| Invalid RSV1 không negotiation | Protocol error/close |
-| Invalid DEFLATE stream | Không crash EventLoop, cleanup buffers |
-| High compression ratio | Bị giới hạn tại đúng tầng memory/decoded size |
-| Short high-frequency messages | Đo CPU/latency thay vì giả định nén luôn tốt |
-| Channel close giữa message | Không giữ codec state / ByteBuf references |
-| 10k concurrent connections | RSS/direct/native/GC gần budget, không degrade bất thường |
+| Client offers no compression | No extension, frames do not set `RSV1` |
+| Client offers valid extension and server accepts | Valid extension response, payload decoded |
+| Client offers unsupported parameters | Server selects valid subset or declines negotiation |
+| `server_no_context_takeover` negotiated | Encoder does not reuse history across messages per contract |
+| `client_no_context_takeover` negotiated | Server decoder accepts client context resets properly |
+| Fragmented compressed text | Only first data frame sets `RSV1`; content reassembled cleanly |
+| Ping interleaved in compressed fragments | Control frame valid and uncompressed |
+| Invalid `RSV1` without negotiation | Protocol error/close |
+| Invalid DEFLATE stream | EventLoop does not crash, buffers cleaned up |
+| High compression ratio | Bounded at the right memory/decoded-size layer |
+| Short high-frequency messages | Measure CPU/latency rather than assuming compression helps |
+| Channel closes mid-message | No retained codec state or `ByteBuf` references |
+| 10k concurrent connections | RSS/direct/native/GC near budget, no abnormal degradation |
 
-## 18. Slow client, fan-out và outbound compression
+## 18. Slow Clients, Fan-Out, and Outbound Compression
 
-Một WebSocket server thường broadcast cùng một message tới nhiều người nghe. Dù payload gốc giống nhau, mỗi connection có thể đã thương lượng:
+A WebSocket server often broadcasts the same message to many listeners. Even with identical original payloads, each connection may have negotiated:
 
-- Nén hoặc không nén.
-- Context takeover hoặc no-context.
-- Window bits/compression parameters khác nhau.
-- Subprotocol khác nhau.
-- Message order/context history khác nhau.
+- Compression on or off.
+- Context takeover or no-context.
+- Different window bits/compression parameters.
+- Different subprotocols.
+- Different message ordering/context histories.
 
-Không nén một payload một lần rồi gửi nguyên compressed bytes tới mọi Channel mà không xét state của từng extension encoder. **Context takeover tạo dependency vào lịch sử message của riêng connection**, nên compressed bytes từ Channel A không mặc nhiên hợp lệ cho Channel B.
+Never compress a payload once and blast the raw compressed bytes to every Channel without accounting for each extension encoder's state. **Context takeover creates a dependency on a single connection's message history**, so compressed bytes from Channel A are not valid on Channel B by default.
 
 ~~~text
 Business broadcast event
@@ -1138,134 +1138,132 @@ Business broadcast event
  Own bounded outbound queues & Channel futures
 ~~~
 
-### Ownership khi fan-out
+### Ownership During Fan-Out
 
-- Không write cùng một mutable `ByteBuf` vào nhiều Channel rồi release tùy tiện.
-- Nếu dùng shared payload, cần `retainedDuplicate()`/`retainedSlice()` hoặc copy theo thiết kế, với đúng một owner cho mỗi reference.
-- Khi một Channel không writable, không giữ mãi message cho Channel đó chỉ vì các Channel khác vẫn đọc nhanh.
-- Per-session pending queue phải có giới hạn count **và** bytes.
-- Nếu nhiều client đã mất kết nối, hủy subscriptions/callbacks và release queued messages.
-- Không thực hiện vòng lặp nén vô hạn cho hàng nghìn Channel trên cùng EventLoop turn; chia batch theo quota.
+- Never write the exact same mutable `ByteBuf` to multiple Channels and release arbitrarily.
+- If sharing a payload, use `retainedDuplicate()`/`retainedSlice()` or copies by design, with one clear owner per reference.
+- When one Channel is unwritable, do not hold messages forever for that Channel simply because other Channels read fast.
+- Per-session pending queues must bound both count **and** bytes.
+- When clients disconnect, cancel subscriptions/callbacks and release queued messages.
+- Never run an unbounded compression loop over thousands of Channels in a single EventLoop turn; batch within a quota.
 
-**Một write future hoàn tất không chứng minh peer đã tiêu thụ message ở application layer.** Nó là tín hiệu xử lý outbound trong Netty; nếu cần reliable application delivery, phải dùng ACK/message ID ở tầng nghiệp vụ.
+**A completed write future does not prove the peer consumed the message at the application layer.** It signals Netty outbound processing; if reliable application delivery is required, add ACKs/message IDs at the business layer.
 
-## 19. Các lỗi thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Bật `allowExtensions=true` nhưng không kiểm tra offer/answer | Tưởng mọi connection đều được nén | Quan sát `Sec-WebSocket-Extensions` negotiated |
-| Thêm compression handler sau khi handshake đã xong | Không còn negotiation hợp lệ | Cài handler trước WebSocket protocol handler |
-| Tự chạy gzip cho permessage-deflate | Wire format không tương thích | Dùng Netty extension codec theo RFC 7692 |
-| Nén Ping/Pong/Close | Control frame không hợp lệ | Chỉ nén data messages theo extension |
-| Bật RSV1 cho continuation frames | Protocol error | RSV1 trên first data frame đúng rule |
-| Bật RSV1 khi peer không negotiate | Peer phải từ chối frame | Chỉ dùng extension khi đã thương lượng |
-| Tin maxFramePayloadLength bảo vệ decoded bytes | Inflate bomb có thể qua mặt | Giới hạn expansion tại decoder và after inflate |
-| Để context takeover giữa các user/session | Rò dữ liệu và state không cách ly | Per-connection codec, tách security boundary |
-| Tin no-context takeover loại bỏ mọi side channel | Cùng message vẫn có thể tiết lộ qua size | Tách secret/attacker data hoặc tắt compression |
-| Dùng 32 KiB làm tổng bộ nhớ cố định/connection | Ước tính RAM sai | Benchmark heap/direct/native + allocator pools |
-| Chỉ đo ByteBuf direct memory | Bỏ sót zlib native state và app heap | Đo RSS, heap, direct, CPU |
-| Bật max compression level trên EventLoop | CPU spike, EventLoop stalls | Benchmark level/threshold, giảm CPU |
-| Queue message vô hạn vì chờ Channel writable | Memory tăng dù compression hoạt động | Bounded producer/backpressure |
-| Nén media đã compressed | Tốn CPU, lợi ích thấp | Tắt compression cho MIME/type phù hợp |
-| Echo user text cạnh auth token trong cùng context | Compression side channel | Không nén dữ liệu nhạy cảm hoặc tách |
-| Quên release retained buffer khi executor reject | ByteBuf leak | Cleanup trong mọi nhánh |
-| Test chỉ bằng plain WebSocketFrame | Bỏ sót RFC negotiation/RSV1/DEFLATE | Integration/wire tests |
-| Dùng một compressed payload cho mọi session có context riêng | Decoder history mismatch | Per-session compression hoặc đúng stateless format |
-| Coi HTTP 101 là authentication | Bỏ qua quyền hạn business | AuthN/AuthZ và quota riêng |
-| Tăng outgoing compression mà không đo p99 | Tăng latency và memory | Canary/benchmark với workload thật |
+| Enabling `allowExtensions=true` without checking offer/answer | Assuming every connection is compressed | Inspect negotiated `Sec-WebSocket-Extensions` |
+| Adding compression handler after handshake finishes | No valid negotiation happens | Install handler ahead of WebSocket protocol handler |
+| Running raw gzip for `permessage-deflate` | Incompatible wire format | Use Netty's RFC 7692 extension codec |
+| Compressing Ping/Pong/Close | Invalid control frames | Compress data messages only per extension |
+| Setting `RSV1` on continuation frames | Protocol error | Set `RSV1` on first data frame only per rule |
+| Setting `RSV1` when peer did not negotiate | Peer must reject frame | Use extensions only after negotiation |
+| Trusting `maxFramePayloadLength` to protect decoded bytes | Inflate bombs slip through | Bound expansion in decoder and after inflate |
+| Sharing context takeover across users/sessions | Data leakage and unisolated state | Per-connection codec, separate security boundaries |
+| Assuming no-context takeover eliminates all side channels | Information can still leak within one message via size | Isolate secrets/attacker data or disable compression |
+| Treating 32 KiB as fixed total memory/connection | Wrong RAM estimates | Benchmark heap/direct/native + allocator pools |
+| Measuring only `ByteBuf` direct memory | Misses zlib native state and app heap | Measure RSS, heap, direct, CPU |
+| Enabling max compression level on EventLoop | CPU spikes, EventLoop stalls | Benchmark levels/thresholds, reduce CPU |
+| Queuing messages unboundedly waiting for writable | Memory grows despite compression | Bounded producers/backpressure |
+| Compressing already-compressed media | Burns CPU for little gain | Disable compression for matching MIME/types |
+| Echoing user text next to auth tokens in same context | Compression side channel | Do not compress sensitive data or isolate it |
+| Forgetting to release retained buffers on executor reject | `ByteBuf` leak | Clean up on all branches |
+| Testing only with plain `WebSocketFrame`s | Misses RFC negotiation/RSV1/DEFLATE | Run integration/wire tests |
+| Reusing one compressed payload across sessions with private contexts | Decoder history mismatch | Per-session compression or stateless format |
+| Treating HTTP 101 as authentication | Skips business authorization | Enforce AuthN/AuthZ and separate quotas |
+| Raising outgoing compression without measuring p99 | Higher latency and memory | Canary/benchmark under real workloads |
 
-## 20. Case study: gateway có 30.000 WebSocket connections
+## 20. Case Study: Gateway with 30,000 WebSocket Connections
 
-Một hệ thống IoT gateway dùng WebSocket để gửi 60-byte telemetry 5 lần/giây từ thiết bị. Trước đó server không nén. Một lần deploy bật `permessage-deflate` cho mọi connection vì dashboard bandwidth cho thấy outbound traffic đáng kể.
+An IoT gateway uses WebSockets to push 60-byte telemetry 5 times/second from devices. Previously, the server did not compress. A deployment enabled `permessage-deflate` for all connections because bandwidth dashboards showed sizable outbound traffic.
 
-Một tuần sau, người vận hành nhận thấy:
+One week later, operators observed:
 
-- RSS của các pod tăng gần tuyến tính với số WebSocket connections.
-- EventLoop p99 latency tăng, dù inbound business traffic không đổi.
-- Tỷ lệ nén trung bình không cao như kỳ vọng vì message rất nhỏ.
-- Khi network client chậm, queued outbound frames tiếp tục tăng.
-- Sau client reconnect storm, CPU dùng cho handshake/codec state tăng mạnh.
+- Pod RSS grew nearly linearly with WebSocket connection count.
+- EventLoop p99 latency climbed even though inbound business traffic had not changed.
+- Average compression ratio was lower than expected because messages were tiny.
+- When client networks slowed, queued outbound frames kept climbing.
+- After a client reconnect storm, CPU spent on handshakes/codec state surged.
 
-### Chẩn đoán
+### Diagnosis
 
-1. **Per-connection context:** nhiều Channel giữ compressor/decompressor state trong suốt vòng đời.
-2. **Message size nhỏ:** overhead và CPU có thể lớn hơn lợi ích bandwidth.
-3. **No outbound quota:** nén ít byte hơn không ngăn business tạo nhiều pending frames.
-4. **Thống kê ratio chưa đúng:** đo byte sau business handler có thể chưa phản ánh wire bytes.
-5. **Không có canary:** rollout cùng lúc 30.000 Channel che mất quan hệ với version/config mới.
+1. **Per-connection context:** many Channels held compressor/decompressor state for their entire lifetime.
+2. **Small message size:** overhead and CPU cost outweighed bandwidth savings.
+3. **No outbound quota:** compressing bytes smaller did not stop business logic from generating huge queues of pending frames.
+4. **Flawed ratio tracking:** measuring bytes after the business handler missed true wire bytes.
+5. **No canary:** rolling out across 30,000 Channels at once obscured the link to the new version/config.
 
-### Kế hoạch khắc phục
+### Remediation Plan
 
-- Giữ nhóm A không nén làm baseline.
-- Đưa nhóm B compression với no-context-takeover để đo memory/ratio.
-- Đo raw payload, wire bytes, zlib/allocator memory, RSS, CPU và latency.
-- Đặt per-session pending bytes cap và global outbound budget.
-- Coalesce telemetry events khi client chậm theo policy; không enqueue vô hạn.
-- Giảm message rate và cân nhắc gộp nhiều samples vào một message nếu latency cho phép.
-- Không nén những message ngắn/entropy cao qua chính sách hỗ trợ của codec hoặc tắt compression ở endpoint đó.
-- Tách luồng chứa credential/private data khỏi message compression.
-- Chỉ bật trên connections mới và drain có kiểm soát khi thay policy.
-- Đưa regression tests về negotiation, malformed compressed payload, fragmented messages và leak memory vào CI của bước kiểm thử thích hợp.
+- Keep Group A uncompressed as a baseline.
+- Move Group B to compression with no-context-takeover to measure memory/ratio.
+- Measure raw payloads, wire bytes, zlib/allocator memory, RSS, CPU, and latency.
+- Add per-session pending byte caps and a global outbound budget.
+- Coalesce telemetry events on slow clients per policy instead of queuing infinitely.
+- Reduce message rate and consider batching multiple samples into one message if latency permits.
+- Skip compressing short/high-entropy messages where codec policies support it, or disable compression on that endpoint.
+- Separate streams containing credentials/private data from message compression.
+- Apply policy changes only to new connections, draining older ones smoothly.
+- Add regression tests for negotiation, malformed compressed payloads, fragmented messages, and memory leaks into CI.
 
-**Bài học:** tỷ lệ nén cao nhất chưa chắc tạo service ổn định nhất. Ở workload có rất nhiều kết nối sống dài, **memory per connection và CPU mỗi message** thường quyết định capacity hơn vài phần trăm băng thông tiết kiệm được.
+**Lesson:** the highest compression ratio rarely yields the most stable service. On workloads with tens of thousands of long-lived connections, **per-connection memory and per-message CPU** usually determine capacity far more than a few percent of saved bandwidth.
 
-## 21. Checklist trước khi bật WebSocket compression
+## 21. Pre-Enablement Checklist for WebSocket Compression
 
-- Đã biết chắc endpoint dùng `permessage-deflate`, không phải gzip/ZIP tùy biến?
-- Server chỉ trả `Sec-WebSocket-Extensions` khi client offer hợp lệ?
-- `WebSocketServerCompressionHandler` đặt đúng thứ tự và `allowExtensions=true`?
-- Có fallback không nén khi client không đề xuất hoặc server từ chối?
-- Có chọn chính sách server/client context takeover riêng cho từng hướng?
-- Có hiểu `window bits` không đồng nghĩa toàn memory footprint?
-- Có kiểm tra frame RSV1, continuation và control-frame rules?
-- Có max compressed frame payload và **max expanded message**?
-- Có bảo vệ peak allocations **trong** decompression, không chỉ sau decode?
-- Có max message rate, concurrent inflations và business work-in-flight?
-- Có bounded outbound queue tính cả message count và bytes?
-- Có xem xét compressed payload đã được nén (ảnh/video/ZIP)?
-- Có cân nhắc side channel khi chứa secret và attacker-controlled data?
-- Có tránh chạy CPU-intensive compression quá nhiều trên một EventLoop?
-- Có đúng ByteBuf reference counting ở inbound, outbound, fan-out và async?
-- Có cleanup codec/session/queued messages khi Channel đóng?
-- Có đo heap, direct/native, RSS, allocator pools và EventLoop p99?
-- Có đo compression ratio với instrumentation đúng hai bên codec?
-- Có test handshake offer/answer, RSV1, fragmented compressed messages và malformed DEFLATE?
-- Có stress test số connection cực đại, burst và slow clients?
-- Có canary/rollback strategy và phân biệt config mới với connections cũ?
-- Có kiểm soát Origin/authentication, authorization, TLS và rate limit?
-- Có tách compression policy theo endpoint hoặc security boundary?
-- Có quy định cách trả 1009/close khi size policy bị vượt?
-- Có kiểm tra Netty minor version thực tế trước khi dùng advanced parameters?
+- Have you confirmed the endpoint uses `permessage-deflate`, not custom gzip/ZIP?
+- Does the server return `Sec-WebSocket-Extensions` only on valid client offers?
+- Is `WebSocketServerCompressionHandler` placed in the right order with `allowExtensions=true`?
+- Is there an uncompressed fallback when the client omits the offer or the server declines?
+- Have you chosen server/client context-takeover policies explicitly per direction?
+- Do you understand that `window bits` does not equal total memory footprint?
+- Are `RSV1`, continuation, and control-frame rules verified?
+- Are both max compressed frame payload and **max expanded message** enforced?
+- Are peak allocations **during** decompression protected, not only post-decode?
+- Are max message rate, concurrent inflations, and in-flight business work bounded?
+- Are outbound queues bounded by both message count and bytes?
+- Have already-compressed payloads (images/video/ZIP) been accounted for?
+- Have side-channel risks been evaluated when mixing secrets and attacker-controlled data?
+- Have you avoided running heavy CPU compression on a single EventLoop?
+- Is `ByteBuf` reference counting accurate across inbound, outbound, fan-out, and async?
+- Are codecs, sessions, and queued messages cleaned up on Channel close?
+- Are heap, direct/native, RSS, allocator pools, and EventLoop p99 measured?
+- Is compression ratio measured with instrumentation on both sides of the codec?
+- Are handshake offers/answers, `RSV1`, compressed fragments, and malformed DEFLATE tested?
+- Have peak connections, bursts, and slow clients been stress-tested?
+- Is there a canary/rollback plan separating new config from old connections?
+- Are Origin/authentication, authorization, TLS, and rate limits enforced?
+- Are compression policies isolated by endpoint or security boundary?
+- Is returning `1009`/close specified when size policies are breached?
+- Has your exact Netty minor version been verified before using advanced parameters?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **`permessage-deflate` được thương lượng khi nào?** Trong HTTP/1.1 WebSocket Upgrade handshake qua `Sec-WebSocket-Extensions`.
-2. **Nếu client không offer compression, server có thể tự gửi RSV1=1 không?** Không.
-3. **Nén WebSocket là gzip hay ZIP không?** Không; RFC 7692 định nghĩa DEFLATE message extension riêng.
-4. **Đâu là sự khác biệt giữa frame và message?** Một message có thể gồm nhiều frames; compression áp dụng theo message semantics.
-5. **RSV1 thường nằm ở đâu trong compressed fragmented message?** Ở data frame đầu tiên, không đặt lại trên continuation.
-6. **Control Ping/Pong/Close có được nén permessage-deflate không?** Không.
-7. **Context takeover nghĩa là gì?** Compressor/decompressor có thể giữ lịch sử giữa messages cùng chiều.
-8. **`server_no_context_takeover` ảnh hưởng hướng nào?** Server → client.
-9. **`client_no_context_takeover` ảnh hưởng hướng nào?** Client → server.
-10. **No-context có làm memory compression bằng 0 không?** Không; codec vẫn cần working buffers/state.
-11. **Vì sao 32 KiB window không phải memory/connection thực tế?** Có tables, codec native state, buffers, queue và allocator overhead.
-12. **Vì sao frame 4 KiB vẫn có thể gây memory pressure lớn?** Nó có thể giải nén thành message rất lớn.
-13. **MaxFramePayloadLength có chặn mọi decompression bomb không?** Không.
-14. **`WebSocketFrameAggregator` giúp gì và có giới hạn gì?** Giới hạn tổng message nó nhận, nhưng allocation có thể xảy ra trước nếu inflater phình output.
-15. **Bật compression luôn làm p99 latency tốt hơn không?** Không; CPU nén/giải nén có thể chiếm EventLoop.
-16. **Compression thay thế TLS không?** Không.
-17. **TLS có tự chặn side channel từ kích thước dữ liệu nén không?** Không trong mọi threat model.
-18. **Khi dùng `SimpleChannelInboundHandler<WebSocketFrame>`, inbound frame có auto-release không?** Có, theo mặc định.
-19. **Tại sao write future listener trả ngân sách chứ không release outbound frame thêm?** Ownership frame đã chuyển sang Netty outbound.
-20. **Khi client không writable, có nên cứ enqueue message để chờ?** Không, cần bounded queue và slow-client policy.
-21. **Có thể gửi một compressed byte array dùng context A sang Channel B không?** Không mặc nhiên; histories/negotiated parameters có thể khác.
-22. **Đo `frame.content().readableBytes()` ở business handler là wire size hay decoded size?** Thường là decoded size nếu decompressor đã chạy upstream.
-23. **Unit test handler với plain WebSocket frames có chứng minh compression protocol đúng không?** Không; cần negotiated wire-level test.
-24. **Khi đổi compression policy, connection đã mở tự thay negotiation không?** Không, extension gắn với handshake của connection đó.
-25. **Vì sao phải đo RSS ngoài heap?** Compressor/TLS/direct/native memory có thể không phản ánh đầy đủ trong `-Xmx`.
-26. **Khi nào nên tắt nén?** Payload ngắn/đã nén, CPU-bound workload, rất nhiều connections hoặc risk side-channel không chấp nhận được.
+1. **When is `permessage-deflate` negotiated?** During the HTTP/1.1 WebSocket Upgrade handshake via `Sec-WebSocket-Extensions`.
+2. **If the client does not offer compression, can the server send `RSV1=1` anyway?** No.
+3. **Is WebSocket compression gzip or ZIP?** No; RFC 7692 defines a distinct DEFLATE message extension.
+4. **What is the difference between a frame and a message?** One message can span multiple frames; compression applies at message semantics.
+5. **Where does `RSV1` normally appear in a compressed fragmented message?** On the first data frame, not re-set on continuations.
+6. **Are Ping/Pong/Close control frames compressed by `permessage-deflate`?** No.
+7. **What does context takeover mean?** The compressor/decompressor may preserve history across messages in the same direction.
+8. **Which direction does `server_no_context_takeover` affect?** Server → client.
+9. **Which direction does `client_no_context_takeover` affect?** Client → server.
+10. **Does no-context make compression memory zero?** No; codecs still need working buffers/state.
+11. **Why is a 32 KiB window not the real memory per connection?** Tables, native codec state, buffers, queues, and allocator overhead add up.
+12. **Why can a 4 KiB frame still cause huge memory pressure?** It can decompress into a massive message.
+13. **Does `maxFramePayloadLength` block all decompression bombs?** No.
+14. **What does `WebSocketFrameAggregator` help with, and what are its limits?** It caps the assembled message it receives, though allocation can already happen upstream if the inflater expands output.
+15. **Does enabling compression always improve p99 latency?** No; compression/decompression CPU can stall the EventLoop.
+16. **Does compression replace TLS?** No.
+17. **Does TLS automatically block side channels from compressed payload sizes?** Not under all threat models.
+18. **When using `SimpleChannelInboundHandler<WebSocketFrame>`, is the inbound frame auto-released?** Yes, by default.
+19. **Why does the write future listener release the budget rather than releasing the outbound frame again?** Frame ownership was already transferred to Netty outbound.
+20. **When a client is not writable, should you keep queuing messages forever?** No; bounded queues and slow-client policies are required.
+21. **Can you send a compressed byte array built with context A onto Channel B?** Not blindly; histories/negotiated parameters can differ.
+22. **Is measuring `frame.content().readableBytes()` in the business handler wire size or decoded size?** Usually decoded size if the decompressor already ran upstream.
+23. **Do handler unit tests with plain `WebSocketFrame`s prove compression protocol compliance?** No; negotiated wire-level tests are needed.
+24. **When changing compression policy, do already-open connections renegotiate automatically?** No; extensions are tied to that connection's handshake.
+25. **Why measure RSS beyond heap?** Compressor/TLS/direct/native memory may not show up in `-Xmx`.
+26. **When should compression be turned off?** Short/already-compressed payloads, CPU-bound workloads, massive connection counts, or unacceptable side-channel risks.
 
-**Ghi nhớ:** `permessage-deflate` có thể tiết kiệm bandwidth, nhưng mỗi WebSocket connection có thêm CPU, codec state và buffers, nhất là khi context takeover được duy trì lâu. Compression negotiation quyết định cách xử lý RSV1 và hướng nén; không bao giờ tự sử dụng extension khi chưa được chấp nhận. **Giới hạn compressed frame không thay giới hạn decompressed message**, và cả hai không thay quota tổng memory/CPU/queue. Trong Netty 4.x, phối hợp `WebSocketServerCompressionHandler` với `WebSocketServerProtocolHandler`, quản lý `ByteBuf` đúng ownership, đo heap/direct/native/RSS, bảo vệ khỏi compression bomb/side channel và kiểm thử cả `EmbeddedChannel` lẫn handshake/wire-level thực tế.
-
-
+**Takeaway:** `permessage-deflate` can save bandwidth, yet each WebSocket connection adds CPU, codec state, and buffers—especially when context takeover persists for long sessions. Compression negotiation governs `RSV1` handling and compression directions; never use the extension without mutual agreement. **A compressed frame limit does not replace a decompressed message limit**, and neither replaces global memory/CPU/queue quotas. In Netty 4.x, coordinate `WebSocketServerCompressionHandler` with `WebSocketServerProtocolHandler`, manage `ByteBuf` ownership accurately, measure heap/direct/native/RSS, guard against compression bombs and side channels, and test both `EmbeddedChannel` and real wire-level handshakes.

@@ -1,71 +1,71 @@
-# Phân biệt tương tác yêu cầu–phản hồi, lệnh và sự kiện
+# Distinguishing Request–Response, Command, and Event Interactions
 
-Trong kiến trúc microservices, ba thuật ngữ **yêu cầu–phản hồi (request–response)**, **lệnh (command)** và **sự kiện (event)** thường xuất hiện cùng nhau nhưng không thuộc cùng một trục phân loại. Nếu phân biệt theo công nghệ như “HTTP là request”, “queue là command”, “Kafka là event”, thiết kế dễ sai ngữ nghĩa, khó xử lý lỗi và vô tình ghép chặt các service.
+In microservices architecture, the three terms **request–response**, **command**, and **event** frequently appear together, yet they do not belong to the same classification axis. Distinguishing them by technology—such as “HTTP is a request”, “a queue is a command”, or “Kafka is an event”—easily leads to semantic errors, difficult error handling, and accidental tight coupling between services.
 
-Cách hiểu chính xác:
+The accurate way to understand them is:
 
-- **Request–response** là **mẫu tương tác**: một bên gửi yêu cầu và nhận câu trả lời gắn với yêu cầu đó.
-- **Command** là **ý định**: yêu cầu một thành phần có thẩm quyền thực hiện hành động, sau khi kiểm tra điều kiện và bất biến nghiệp vụ.
-- **Event** là **sự thật đã xảy ra**: thành phần sở hữu công bố một thay đổi hoặc kết quả đã được ghi nhận.
+- **Request–response** is an **interaction pattern**: one party sends a request and receives an answer correlated with that request.
+- **Command** is an **intent**: a request asking an authoritative component to perform an action, after checking business conditions and invariants.
+- **Event** is a **fact that has already occurred**: the owning component publishes a recorded change or outcome.
 
-Một HTTP POST có thể vận chuyển command và trả response. Một command có thể đi qua message queue. Một event có thể được gửi bằng webhook HTTP. Vì vậy, khi thiết kế cần trả lời đồng thời hai câu hỏi: **Thông điệp có ý nghĩa gì?** và **Hai bên trao đổi thông điệp theo kiểu nào?**
+An HTTP POST can carry a command and return a response. A command can travel over a message queue. An event can be delivered via an HTTP webhook. Therefore, when designing, you need to answer two questions at the same time: **What does the message mean?** and **How do the two parties exchange the message?**
 
-Bài học sử dụng hệ thống đặt hàng với Ordering, Inventory, Payments, Shipping và Notifications làm ví dụ, trình bày các lựa chọn về thời gian, ownership, transaction, lỗi và vận hành.
+This lesson uses an ordering system with Ordering, Inventory, Payments, Shipping, and Notifications as its running example, presenting trade-offs regarding timing, ownership, transactions, failures, and operations.
 
-## 1. So sánh trực tiếp
+## 1. Direct Comparison
 
-| Tiêu chí | Request–response | Command | Event |
+| Criterion | Request–response | Command | Event |
 | --- | --- | --- | --- |
-| Bản chất | Cơ chế trao đổi có phản hồi | Yêu cầu thực hiện một hành động | Thông báo sự thật đã xảy ra |
-| Câu hỏi | “Tôi nhận được câu trả lời nào?” | “Hãy làm việc X” | “X đã xảy ra” |
-| Ví dụ | GET /orders/100 → 200 | PlaceOrder, ReserveStock | OrderPlaced, StockReserved |
-| Vai trò người nhận | Endpoint/server trả lời request | Owner thực thi hoặc từ chối | Một hoặc nhiều subscriber tùy nhu cầu |
-| Tính hoàn tất | Response có thể là dữ liệu, ACK hoặc kết quả | Có thể accepted, rejected, completed | Fact phải đã xảy ra ở producer; consumer có thể chưa xử lý |
-| Thời gian | Thường đồng bộ nhưng có thể async reply | Đồng bộ hoặc bất đồng bộ | Thường bất đồng bộ nhưng không bị ràng buộc |
-| Xử lý trùng | Phụ thuộc ngữ nghĩa request | Idempotency đặc biệt quan trọng nếu có side effect | Consumer cần dedup/idempotency khi redelivery |
-| Coupling | Caller cần contract và khả năng sẵn sàng để có kết quả | Caller biết năng lực/owner được yêu cầu | Subscriber biết contract event; publisher không cần biết từng subscriber |
+| Nature | Exchange mechanism with a reply | Request to perform an action | Notification of a fact that has occurred |
+| Question | “What answer do I get back?” | “Please do X” | “X happened” |
+| Example | GET /orders/100 → 200 | PlaceOrder, ReserveStock | OrderPlaced, StockReserved |
+| Receiver role | Endpoint/server replies to the request | Owner executes or rejects | One or more subscribers as needed |
+| Completeness | Response can be data, an ACK, or a result | Can be accepted, rejected, or completed | Fact must have occurred at the producer; consumers may not have processed it yet |
+| Timing | Usually synchronous, though async reply is possible | Synchronous or asynchronous | Usually asynchronous, though not strictly required |
+| Duplicate handling | Depends on request semantics | Idempotency is especially critical when side effects exist | Consumers need deduplication/idempotency upon redelivery |
+| Coupling | Caller needs the contract and availability to get a result | Caller knows the requested capability/owner | Subscriber knows the event contract; publisher does not need to know each subscriber |
 
-**Điểm phân biệt quan trọng nhất:** request–response giải thích *hình thức tương tác*, còn command/event giải thích *ý nghĩa và trách nhiệm trong nghiệp vụ*. Do đó không nên xem chúng như ba lựa chọn loại trừ nhau.
+**The most important distinction:** request–response explains *the interaction form*, whereas command/event explains *business meaning and responsibility*. Therefore, they should not be treated as three mutually exclusive choices.
 
-## 2. Hai trục: cơ chế giao tiếp và ngữ nghĩa
+## 2. Two Axes: Communication Mechanism and Semantics
 
 ~~~text
-                             NGỮ NGHĨA
+                             SEMANTICS
                     Query       Command           Event
-CƠ CHẾ
+MECHANISM
 HTTP request/reply   GET price   POST order        Webhook OrderPlaced + ACK
 gRPC request/reply   GetPrice    ConfirmOrder      Event callback / stream
 Queue async          Query/reply ReserveStock      StockReserved published
-Broker pub/sub       ít gặp     không thích hợp   OrderPlaced to subscribers
+Broker pub/sub       rare        inappropriate     OrderPlaced to subscribers
 ~~~
 
-Một query (truy vấn) hỏi dữ liệu mà không có ý định thay đổi trạng thái nghiệp vụ. Một command yêu cầu thay đổi hay hành động. Một event thông báo kết quả. Tên giao thức và method không tự tạo ra tính chất này.
+A query asks for data without intending to change business state. A command requests a change or action. An event announces an outcome. Protocol and method names do not automatically create these properties.
 
-Ví dụ: HTTP POST /orders thường là một **request–response mang command PlaceOrder**. Server có thể trả 201 Created khi đã tạo đơn hoặc 202 Accepted khi mới lưu yêu cầu xử lý. Sau khi commit Order, Ordering có thể phát **event OrderPlaced**. Các event này lại được vận chuyển qua broker, nhưng cũng có thể được đẩy bằng HTTP webhook.
+For example: HTTP POST /orders is typically a **request–response carrying the PlaceOrder command**. The server may return 201 Created once the order is created, or 202 Accepted when it has only persisted the processing request. After committing the Order, Ordering may emit the **OrderPlaced event**. Those events may be transported over a broker, or pushed via an HTTP webhook.
 
-Không nên suy đoán chỉ từ tên công nghệ rằng một thông điệp đã có được semantic, nhất quán hay durability nào.
+You should not infer solely from a technology’s name which semantics, consistency, or durability guarantees a message has achieved.
 
-## 3. Request–response: cần một câu trả lời tương ứng
+## 3. Request–Response: Needing a Corresponding Reply
 
-Mẫu cơ bản:
+Basic pattern:
 
 ~~~text
 Client                    Server
   | ------ request ------> |
-  |                        | xử lý / truy vấn
+  |                        | process / query
   | <----- response ------ |
 ~~~
 
-Người gọi xác định nơi nhận và kỳ vọng phản hồi trong một thời gian nhất định. HTTP và gRPC unary biểu diễn tự nhiên. Trên broker vẫn có thể cài request/reply bằng correlationId, replyTo và xử lý timeout riêng.
+The caller specifies the recipient and expects a response within a given time. HTTP and gRPC unary naturally express this. Over a broker, request/reply can still be implemented using correlationId, replyTo, and dedicated timeout handling.
 
-Phù hợp khi:
+Suitable when:
 
-- Cần dữ liệu ngay để hiển thị, như giá, trạng thái đơn, thông tin tài khoản.
-- Một command ngắn được hoàn tất bằng transaction cục bộ, có thể trả kết quả tức thì.
-- Người dùng cần biết validation hoặc conflict tại thời điểm thao tác.
-- Độ trễ và availability downstream nằm trong ngân sách cho phép.
+- Data is needed immediately for display, such as prices, order status, or account information.
+- A short command completes within a local transaction and can return an immediate result.
+- The user needs to know validation or conflict outcomes at the moment of the action.
+- Downstream latency and availability fit within the allowed budget.
 
-Ví dụ truy vấn:
+Query example:
 
 ~~~http
 GET /api/products/sku-42/quote?currency=VND
@@ -83,19 +83,19 @@ Content-Type: application/json
 }
 ~~~
 
-Response là dữ liệu báo giá; nó không đồng nghĩa với việc đã giữ tồn hoặc chốt giá cho một Order. Ordering cần policy riêng để xác định lúc nào giá được xác nhận và snapshot nào được lưu.
+The response is quote data; it does not mean stock has been reserved or the price has been locked for an Order. Ordering needs its own policy to determine when the price is confirmed and which snapshot is stored.
 
-### Các mức thành công cần phân biệt
+### Levels of success to distinguish
 
-- **Transport success:** request tới đích, response truyền về được.
-- **Accepted:** service đã nhận yêu cầu xử lý, có thể còn pending.
-- **Business completed:** hành động nghiệp vụ đã thực sự hoàn tất theo hợp đồng.
-- **Business rejected:** command không hợp lệ ở trạng thái hiện tại, ví dụ tồn không đủ.
-- **Technical failure:** timeout, mạng lỗi, database không sẵn sàng, broker lỗi.
+- **Transport success:** the request reaches the destination, and the response is transmitted back.
+- **Accepted:** the service has accepted the processing request, which may still be pending.
+- **Business completed:** the business action has actually completed according to the contract.
+- **Business rejected:** the command is invalid in the current state, e.g., insufficient stock.
+- **Technical failure:** timeout, network error, database unavailable, broker error.
 
-HTTP 200 không tự bảo đảm business completed; HTTP 202 Accepted càng không có nghĩa xử lý đã hoàn tất. Một operation ID hoặc endpoint tra cứu trạng thái thường cần thiết cho công việc dài.
+HTTP 200 does not automatically guarantee business completed; HTTP 202 Accepted even less means processing has finished. An operation ID or status lookup endpoint is usually required for long-running work.
 
-Ví dụ tạo báo cáo:
+Report generation example:
 
 ~~~http
 POST /reports
@@ -109,40 +109,40 @@ Location: /operations/op-987
 { "operationId": "op-987", "status": "ACCEPTED" }
 ~~~
 
-Client có thể GET /operations/op-987 để theo dõi. Nếu xử lý kéo dài vài phút, giữ một kết nối HTTP đồng bộ xuyên nhiều service thường không cần thiết.
+Client can call GET /operations/op-987 to track progress. If processing takes several minutes, holding a synchronous HTTP connection open across multiple services is usually unnecessary.
 
-### Rủi ro đặc trưng của request–response
+### Characteristic risks of request–response
 
-Một chuỗi Checkout → Ordering → Pricing → Inventory → Payments có thể tăng latency và khuếch đại outage. Mỗi caller cần timeout, retry giới hạn, circuit breaker/bulkhead phù hợp và cách xử lý khi kết quả không rõ.
+A chain like Checkout → Ordering → Pricing → Inventory → Payments can increase latency and amplify outages. Each caller needs appropriate timeouts, bounded retries, circuit breakers/bulkheads, and handling for ambiguous outcomes.
 
-Điều nguy hiểm nhất là **timeout sau khi side effect đã commit**. Payment API có thể đã capture tiền nhưng response bị mất; retry bằng một payment mới có thể gây thu tiền hai lần. Bắt buộc thiết kế idempotency và cách kiểm tra kết quả theo operation ID.
+The most dangerous failure is a **timeout after a side effect has committed**. The Payment API may have already captured funds while the response was lost; retrying with a new payment can cause double charging. Designing idempotency and checking outcomes by operation ID is mandatory.
 
-## 4. Command: một chủ thể có quyền quyết định
+## 4. Command: An Authoritative Party Decides
 
-Command mô tả ý định tác động vào nghiệp vụ: PlaceOrder, ConfirmOrder, ReserveStock, AuthorizePayment, CancelShipment, SendReceipt.
+A command describes an intent to affect the business: PlaceOrder, ConfirmOrder, ReserveStock, AuthorizePayment, CancelShipment, SendReceipt.
 
 ~~~text
 Ordering              Inventory
    | --- ReserveStock --> |
-   |                      | kiểm tra quyền và số lượng khả dụng
-   |                      | cập nhật trạng thái trong local transaction
-   | <--- kết quả -------- | (response hoặc event)
+   |                      | check authorization and available quantity
+   |                      | update state in local transaction
+   | <--- result --------- | (response or event)
 ~~~
 
-Command có một **owner logic**. Nhiều worker instance có thể chia tải nhận command, nhưng hành động phải do service có quyền và có dữ liệu authoritative quyết định. Sender không tự khẳng định kết quả.
+A command has a **logical owner**. Multiple worker instances may share the load of receiving commands, but the action must be decided by the service that holds authority and authoritative data. The sender does not assert the outcome on its own.
 
-Đặc tính nên có:
+Recommended properties:
 
-1. **Tên diễn đạt ý định:** ReserveStock thay vì StockReserved.
-2. **Người nhận xác định:** Inventory chịu trách nhiệm quyết định giữ hàng.
-3. **Precondition rõ ràng:** số lượng dương, đơn hợp lệ, phiên bản dữ liệu còn đúng, quyền thao tác hợp lệ.
-4. **Kết quả rõ ràng:** accepted, rejected, completed, failed, expired theo hợp đồng.
-5. **Idempotency:** xử lý command lặp không nhân đôi hiệu ứng.
-6. **Điều kiện đồng thời:** optimistic/pessimistic lock, conditional update hoặc unique constraint phù hợp.
-7. **Thời hạn và retry:** nếu command đến sau deadline thì cách xử lý phải được quy định.
-8. **Khả năng quan sát:** command ID, correlation ID, operation state, lỗi và metric.
+1. **Intent-expressing name:** ReserveStock instead of StockReserved.
+2. **Identified receiver:** Inventory is responsible for deciding stock reservations.
+3. **Clear preconditions:** positive quantity, valid order, valid data version, valid permissions.
+4. **Clear outcomes:** accepted, rejected, completed, failed, expired per contract.
+5. **Idempotency:** processing a repeated command does not duplicate its effect.
+6. **Concurrency control:** appropriate optimistic/pessimistic locking, conditional updates, or unique constraints.
+7. **Deadlines and retries:** how a command arriving past its deadline is handled must be specified.
+8. **Observability:** command ID, correlation ID, operation state, errors, and metrics.
 
-Ví dụ command payload:
+Command payload example:
 
 ~~~json
 {
@@ -160,9 +160,9 @@ Ví dụ command payload:
 }
 ~~~
 
-Command này **không** chứng minh kho đã giữ hàng. Inventory cần kiểm tra invariant, race condition và tình trạng khả dụng.
+This command does **not** prove that the warehouse has reserved the stock. Inventory must check invariants, race conditions, and availability.
 
-### Command có thể đồng bộ
+### Commands can be synchronous
 
 ~~~text
 POST /orders {PlaceOrder}
@@ -172,26 +172,26 @@ POST /orders {PlaceOrder}
   <- 201 Created {orderId}
 ~~~
 
-Nếu việc tạo đơn đã được commit trong local transaction thì có thể trả 201 Created. Luồng giữ tồn, thanh toán và giao hàng phía sau vẫn chưa hoàn tất; trạng thái Order cần phản ánh đúng.
+If creating the order has been committed in a local transaction, 201 Created can be returned. Downstream stock reservation, payment, and shipping are not finished yet; the Order status must reflect that accurately.
 
-### Command cũng có thể bất đồng bộ
+### Commands can also be asynchronous
 
 ~~~text
 POST /orders {PlaceOrder}
   -> persist durable operation
   <- 202 Accepted {operationId}
 
-Worker nhận PlaceOrder:
+Worker receives PlaceOrder:
   -> commit Order
-  -> ghi OrderPlaced
-  -> trạng thái operation = COMPLETED
+  -> write OrderPlaced
+  -> operation status = COMPLETED
 ~~~
 
-Một queue broker ACK chỉ xác nhận ở mức vận chuyển, không thể tự được diễn giải là “đã thực thi command”. Cần hợp đồng riêng để gửi kết quả hoặc truy vấn trạng thái.
+A queue broker ACK only confirms transport-level delivery; it cannot be interpreted as “the command has been executed”. A separate contract is needed to deliver the result or query the status.
 
-## 5. Event: sự thật sau khi xảy ra
+## 5. Event: A Fact After It Occurs
 
-Event thường có tên quá khứ: OrderPlaced, StockReserved, PaymentCaptured, ShipmentDispatched, CustomerEmailChanged.
+Events usually have past-tense names: OrderPlaced, StockReserved, PaymentCaptured, ShipmentDispatched, CustomerEmailChanged.
 
 ~~~text
 Ordering
@@ -202,18 +202,18 @@ Ordering
                            |--> Notifications
 ~~~
 
-Event thông báo **một fact trong miền do producer sở hữu**, không yêu cầu mọi consumer thực thi một hành động bắt buộc. Consumer có thể phản ứng độc lập hoặc không đăng ký. Publisher không nên cần biết toàn bộ subscriber để hoàn tất transaction tạo fact.
+An event announces **a fact within a domain owned by the producer**, without requiring every consumer to execute a mandatory action. Consumers can react independently or not subscribe at all. The publisher should not need to know all subscribers in order to commit the transaction that produces the fact.
 
-Đặc tính của event:
+Event properties:
 
-- **Đã xảy ra:** event phản ánh trạng thái đã được xác nhận trong ranh giới sở hữu.
-- **Không mang ý định bắt buộc:** khác ReserveStock command.
-- **Có nguồn có thẩm quyền:** Inventory phát StockReserved, Payments phát PaymentCaptured.
-- **Có định danh và thời điểm:** eventId, occurredAt, aggregateId, version khi thích hợp.
-- **Có lifecycle schema:** consumer cần hỗ trợ thay đổi tương thích và event đến muộn.
-- **Có khả năng redelivery:** consumer phải xử lý trùng/idempotency và tiến trình hồi phục.
+- **Already occurred:** the event reflects state confirmed within an ownership boundary.
+- **Carries no mandatory intent:** unlike the ReserveStock command.
+- **Has an authoritative source:** Inventory emits StockReserved, Payments emits PaymentCaptured.
+- **Has identity and timestamp:** eventId, occurredAt, aggregateId, version when appropriate.
+- **Has a schema lifecycle:** consumers must support compatible changes and late-arriving events.
+- **Subject to redelivery:** consumers must handle duplicates/idempotency and recovery workflows.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -234,33 +234,33 @@ Ví dụ:
 }
 ~~~
 
-Trong thiết kế chuẩn, Inventory chỉ phát StockReserved sau khi transaction giữ tồn thành công; nó không được phát “để yêu cầu listener giữ hàng”.
+In a sound design, Inventory only emits StockReserved after the reservation transaction succeeds; it must not be emitted “to ask a listener to reserve stock”.
 
-### Sự kiện miền và sự kiện tích hợp
+### Domain events and integration events
 
-**Domain event** dùng để mô tả thay đổi trong bounded context, có thể chỉ cần nội bộ service. **Integration event** là contract công bố cho service khác, đòi hỏi schema và semantics ổn định hơn. Một domain event có thể được chuyển thành integration event, nhưng không nên public nguyên object ORM cùng trường nhạy cảm.
+A **domain event** describes a change inside a bounded context and may only be needed internally within the service. An **integration event** is a contract published to other services, requiring a more stable schema and semantics. A domain event may be translated into an integration event, but raw ORM objects with sensitive fields should not be published.
 
-Việc publish event lên broker **không đồng nghĩa event sourcing**. Event sourcing là mô hình lưu các sự kiện làm nguồn sự thật để tái dựng state; hệ thống sử dụng outbox và integration events có thể vẫn lưu trạng thái chuẩn trong bảng quan hệ.
+Publishing events to a broker **does not equal event sourcing**. Event sourcing is a model that stores events as the source of truth to reconstruct state; a system using an outbox and integration events can still store canonical state in relational tables.
 
-## 6. Command và event nhìn gần giống nhưng khác trách nhiệm
+## 6. Commands and Events Look Similar but Have Different Responsibilities
 
-| Tình huống | Command | Event |
+| Scenario | Command | Event |
 | --- | --- | --- |
-| Khách nhấn đặt hàng | PlaceOrder | OrderPlaced |
-| Cần giữ hàng | ReserveStock | StockReserved / ReservationRejected |
-| Cần thu tiền | CapturePayment | PaymentCaptured / PaymentDeclined |
-| Cần hoàn tiền | RefundPayment | PaymentRefunded |
-| Cần gửi email | SendConfirmationEmail | ConfirmationEmailDispatched |
-| Cần tạo vận đơn | CreateShipment | ShipmentCreated |
-| Cần hủy đơn | CancelOrder | OrderCancelled |
+| Customer clicks place order | PlaceOrder | OrderPlaced |
+| Need to reserve stock | ReserveStock | StockReserved / ReservationRejected |
+| Need to capture payment | CapturePayment | PaymentCaptured / PaymentDeclined |
+| Need to refund payment | RefundPayment | PaymentRefunded |
+| Need to send email | SendConfirmationEmail | ConfirmationEmailDispatched |
+| Need to create shipment | CreateShipment | ShipmentCreated |
+| Need to cancel order | CancelOrder | OrderCancelled |
 
-**ReserveStock** nghĩa là “hãy thử giữ hàng” và có thể bị từ chối. **StockReserved** nghĩa là “đã giữ hàng”; một consumer không có quyền sửa lại sự thật đó bằng cách từ chối command.
+**ReserveStock** means “please try to reserve stock” and can be rejected. **StockReserved** means “stock has been reserved”; a consumer has no authority to rewrite that fact by rejecting it like a command.
 
-**SendEmail** yêu cầu thực hiện; **EmailDispatched** nói hệ thống đã giao message ra kênh gửi theo mức xác nhận đã định. Dispatched không nhất thiết có nghĩa người nhận đã nhận hoặc đọc; tên event phải khớp đúng mức business fact có thể chứng minh.
+**SendEmail** asks for execution; **EmailDispatched** states that the system handed the message off to the delivery channel at the defined confirmation level. Dispatched does not necessarily mean the recipient received or read it; event names must match the provable business fact.
 
-Một event có thể kích hoạt command mới. Ví dụ khi nhận OrderPlaced, một workflow phát ReserveStock. Sự kiện OrderPlaced không phải command ReserveStock trá hình; workflow chịu trách nhiệm quyết định cần làm gì sau fact đó.
+An event can trigger a new command. For example, upon receiving OrderPlaced, a workflow issues ReserveStock. The OrderPlaced event is not a disguised ReserveStock command; the workflow is responsible for deciding what to do next after that fact.
 
-## 7. Luồng đặt hàng kết hợp ba kiểu
+## 7. An Order Flow Combining All Three Styles
 
 ~~~text
 Browser             Ordering         Inventory        Payments
@@ -282,30 +282,30 @@ Browser             Ordering         Inventory        Payments
   |<-- CONFIRMED -------|
 ~~~
 
-Sơ đồ chỉ là dòng logic, không phải mô tả một broker/API bắt buộc. Các bước có thể dùng HTTP, gRPC hoặc queue, tùy yêu cầu latency, tải, độ tin cậy và sự phục hồi. Các lựa chọn giữ hàng trước thanh toán hay ngược lại cần được quyết định theo nghiệp vụ và rủi ro.
+The diagram shows logical flow, not a mandatory broker or API prescription. Steps may use HTTP, gRPC, or queues depending on latency, load, reliability, and recovery needs. Choices such as reserving stock before payment or vice versa must be decided based on business rules and risk.
 
-Trong cùng luồng:
+Within the same flow:
 
-- GET quote, GET order là query qua **request–response**.
-- POST PlaceOrder là **command được vận chuyển bằng request–response**.
-- ReserveStock và AuthorizePayment là **command** với owner cụ thể.
-- OrderPlaced, StockReserved, PaymentAuthorized là **event** phản ánh kết quả.
-- Saga là nơi theo dõi tiến trình nhiều bước, không phải một aggregate có quyền ghi trực tiếp dữ liệu của mọi service.
+- GET quote, GET order are queries via **request–response**.
+- POST PlaceOrder is a **command transported via request–response**.
+- ReserveStock and AuthorizePayment are **commands** with specific owners.
+- OrderPlaced, StockReserved, and PaymentAuthorized are **events** reflecting outcomes.
+- The Saga is where multi-step progress is tracked, not an aggregate with permission to write directly to every service’s data.
 
-## 8. Phân biệt phối hợp bằng choreography và orchestration
+## 8. Distinguishing Coordination by Choreography and Orchestration
 
-**Choreography**: mỗi service đăng ký event mà mình cần và phản ứng theo trách nhiệm:
+**Choreography:** each service subscribes to the events it needs and reacts according to its responsibility:
 
 ~~~text
 OrderPlaced
-   -> Inventory giữ hàng -> StockReserved
-   -> Payments xử lý thanh toán -> PaymentAuthorized
-   -> Shipping tạo vận đơn -> ShipmentCreated
+   -> Inventory reserves stock -> StockReserved
+   -> Payments processes payment -> PaymentAuthorized
+   -> Shipping creates shipment -> ShipmentCreated
 ~~~
 
-Ưu điểm là giảm nhu cầu có một bộ điều phối trung tâm cho luồng đơn giản, giúp các service phản ứng linh hoạt với fact. Rủi ro là logic tổng thể phân tán, khó theo dõi khi timeout, cần bù trừ và có nhiều biến thể nghiệp vụ.
+Its advantage is reducing the need for a central coordinator in simple flows, letting services react flexibly to facts. Its risk is that overall logic is scattered, making timeouts, compensations, and business variants hard to track.
 
-**Orchestration**: một process manager/saga lưu state và gửi các command theo tiến trình:
+**Orchestration:** a process manager/saga stores state and sends commands as the workflow progresses:
 
 ~~~text
 on OrderPlaced:
@@ -321,41 +321,41 @@ on PaymentDeclined:
     send CancelOrder
 ~~~
 
-Ưu điểm là trách nhiệm kết thúc workflow, timeout và compensation tập trung hơn. Rủi ro là orchestrator có thể trở thành thành phần phức tạp và ghép nối cao nếu ôm cả logic nội bộ của các domain.
+Its advantage is that workflow completion, timeouts, and compensation responsibilities are more centralized. Its risk is that the orchestrator can become complex and tightly coupled if it absorbs internal logic belonging to individual domains.
 
-**Event không tự động nghĩa là choreography; command không tự động nghĩa là orchestration.** Cả hai mẫu đều có thể kết hợp với cả command và event. Chọn theo mức phức tạp, yêu cầu quan sát, recovery và ownership.
+**Events do not automatically mean choreography; commands do not automatically mean orchestration.** Both patterns can combine commands and events. Choose based on complexity, observability, recovery, and ownership requirements.
 
-## 9. Bảo toàn bất biến và ranh giới giao dịch
+## 9. Preserving Invariants and Transaction Boundaries
 
-Một command được owner thực thi trong phạm vi transaction mà nó kiểm soát. Ví dụ, để giữ tồn, Inventory phải bảo đảm số đã giữ không vượt số khả dụng của đơn vị tồn phù hợp khi có request đồng thời.
+A command is executed by its owner within a transaction it controls. For example, to reserve stock, Inventory must ensure that the reserved quantity does not exceed the available quantity of the relevant inventory unit under concurrent requests.
 
 ~~~text
 ReserveStock(orderId, sku, quantity)
-  -> Inventory tải trạng thái do mình sở hữu
-  -> kiểm tra invariant
-  -> cập nhật reservation / available quantity
-  -> ghi StockReserved vào outbox
-  -> commit local transaction
+  -> Inventory loads the state it owns
+  -> checks invariants
+  -> updates reservation / available quantity
+  -> writes StockReserved to outbox
+  -> commits local transaction
 ~~~
 
-Không nên để Ordering tự ghi bảng tồn của Inventory, dù mọi service dùng chung database. Cũng không nên dùng một event “StockMustBeReserved” thay cho một command nhưng lại coi kết quả đã chắc chắn.
+Ordering should not write directly to Inventory’s stock tables, even if all services share a database. Nor should a “StockMustBeReserved” event replace a command while assuming the outcome is guaranteed.
 
-Eventual consistency nghĩa là các service đọc/nhìn trạng thái ở thời điểm khác nhau, **không đồng nghĩa được phép bỏ qua invariant**. Mỗi owner phải bảo vệ quy tắc cục bộ của mình. Workflow liên service cần trạng thái trung gian, deadline, retry, compensation và giám sát.
+Eventual consistency means services read/observe state at different times; it **does not mean invariants may be skipped**. Each owner must protect its own local rules. Cross-service workflows need intermediate states, deadlines, retries, compensations, and monitoring.
 
-Ví dụ Order có thể ở PENDING_FULFILLMENT trong khi Inventory đang giữ hàng. Khi payment thất bại, saga ra lệnh ReleaseReservation và CancelOrder. Không phải mọi bước đảo ngược transaction trước; đây là các hành động nghiệp vụ bù trừ có logic riêng và có thể thất bại cần reconciliation.
+For example, an Order can be in PENDING_FULFILLMENT while Inventory holds a reservation. When payment fails, the saga issues ReleaseReservation and CancelOrder. Not every step simply reverses a previous transaction; these are compensating business actions with their own logic that can themselves fail and require reconciliation.
 
-## 10. Ghi state và phát event đáng tin cậy bằng outbox
+## 10. Writing State and Publishing Events Reliably with Outbox
 
-Phản ví dụ:
+Anti-example:
 
 ~~~text
 1. UPDATE orders SET status = CONFIRMED
 2. COMMIT
 3. publish OrderConfirmed
-4. Crash giữa bước 2 và 3 => event bị mất
+4. Crash between step 2 and 3 => event is lost
 ~~~
 
-Nếu dùng hai hệ thống lưu trữ độc lập mà không có cơ chế phối hợp, database commit thành công không bảo đảm broker publish thành công. **Transactional outbox** giải quyết bằng cách ghi event record và state vào cùng local transaction:
+When using two independent storage systems without a coordination mechanism, a successful database commit does not guarantee a successful broker publish. The **Transactional Outbox** solves this by writing the event record and state in the same local transaction:
 
 ~~~text
 BEGIN
@@ -363,72 +363,72 @@ BEGIN
   INSERT INTO outbox(eventId, eventType, payload)
 COMMIT
 
-Publisher đọc outbox:
+Publisher reads outbox:
   -> publish event
-  -> đánh dấu đã publish
-  -> retry khi kết quả chưa rõ
+  -> mark as published
+  -> retry when outcome is unknown
 ~~~
 
-Outbox worker có thể gửi event trùng (ví dụ publish xong nhưng chết trước khi ghi nhận đã gửi). Subscriber phải idempotent. Outbox không bảo đảm mọi consumer đã xử lý xong; nó đảm bảo khả năng phát sự kiện từ trạng thái đã commit khi triển khai đúng.
+The outbox worker can send duplicate events (for example, publishing succeeds but the worker crashes before marking it sent). Subscribers must be idempotent. An outbox does not guarantee every consumer has finished processing; when properly implemented, it guarantees the ability to emit events from committed state.
 
-Đối với command nhận từ queue, có thể dùng inbox/processed_messages và lưu side effect trong cùng transaction:
+For commands received from a queue, an inbox/processed_messages table can be used to persist side effects in the same transaction:
 
 ~~~text
 Receive ReserveStock(commandId)
 BEGIN
-  nếu commandId đã xử lý -> đọc trạng thái cũ, không tạo thêm side effect
-  nếu chưa:
-     kiểm tra invariant
-     lưu kết quả xử lý và processed commandId
-     ghi event kết quả vào outbox
+  if commandId already processed -> read prior state, create no additional side effect
+  if not:
+     check invariants
+     save processing result and processed commandId
+     write outcome event to outbox
 COMMIT
 ACK broker
 ~~~
 
-Cần kết hợp unique constraint, isolation và kiểm soát tranh chấp. Một thao tác find rồi insert không nguyên tử khi hai worker cùng xử lý command; database phải bảo đảm khóa định danh không trùng.
+This must be combined with unique constraints, isolation, and contention control. A plain find-then-insert is not atomic when two workers process the command concurrently; the database must enforce uniqueness of the identifier key.
 
-## 11. Thất bại của request, command và event khác nhau thế nào?
+## 11. How Failures Differ Across Requests, Commands, and Events
 
 ### Request timeout
 
-Timeout chỉ cho biết client chưa nhận được response đúng hạn. Server có thể chưa nhận, đang xử lý, đã reject, hoặc đã commit và mất response. Vì vậy, đặc biệt với payment, không retry bằng khóa nghiệp vụ mới nếu kết quả cũ chưa rõ.
+A timeout only tells the client it has not received a response in time. The server may not have received the request, may still be processing it, may have rejected it, or may have committed and lost the response. Therefore, especially with payments, do not retry with a new business key while the prior outcome is unknown.
 
-### Command bị từ chối
+### Rejected command
 
-ReserveStock bị từ chối vì số lượng tồn không đủ là **business outcome**, không phải lỗi hạ tầng. Tùy hợp đồng có thể trả HTTP 409/422 hoặc phát ReservationRejected. Tự retry vô hạn khi không có thay đổi điều kiện chỉ gây quá tải.
+ReserveStock rejected due to insufficient stock is a **business outcome**, not an infrastructure failure. Depending on the contract, it may return HTTP 409/422 or emit ReservationRejected. Retrying infinitely when conditions have not changed only causes overload.
 
 ### Broker redelivery
 
-Một command hoặc event có thể được nhận nhiều lần nếu consumer crash sau commit nhưng trước ACK. Hệ thống cần thiết kế theo khả năng at-least-once delivery và xử lý trùng an toàn tại điểm gây side effect.
+A command or event may be delivered multiple times if a consumer crashes after committing but before ACKing. The system must be designed for at-least-once delivery and handle duplicates safely at the point of side effects.
 
-### Event đến muộn hoặc sai thứ tự
+### Late or out-of-order events
 
-StockReleased có thể được nhận trước StockReserved nếu có nhiều luồng/partition hoặc replay. Consumer cần xét aggregateVersion, ordering key, state machine và cơ chế xác minh owner khi nhận event cũ, trùng hoặc ngoài trình tự.
+StockReleased may arrive before StockReserved if there are multiple threads/partitions or a replay. Consumers must consider aggregateVersion, ordering keys, state machines, and owner-verification mechanisms when receiving stale, duplicate, or out-of-order events.
 
-### Consumer vắng mặt
+### Absent consumer
 
-Producer không nên chờ Analytics online mới được commit OrderPlaced. Broker retention, outbox và consumer lag cho phép subscriber bắt kịp sau, trong phạm vi chính sách lưu trữ. Nếu queue có dữ liệu ngoài thời hạn thì cần bootstrap/rebuild projection từ nguồn tin cậy.
+A producer should not wait for Analytics to be online before committing OrderPlaced. Broker retention, outbox, and consumer lag allow subscribers to catch up later within the retention policy. If a queue drops expired data, projections must be bootstrapped/rebuilt from an authoritative source.
 
-Bảng phân loại:
+Classification table:
 
-| Kết quả | Hành động phù hợp |
+| Outcome | Appropriate action |
 | --- | --- |
-| Validation lỗi | Từ chối có cấu trúc, không tự retry |
-| Business rejection | Trả status/reason, workflow quyết định bước sau |
-| Version conflict | Đọc state mới, retry có giới hạn nếu hợp lệ |
-| 429/503, lỗi DB tạm thời | Backoff, jitter, retry budget |
-| Timeout sau side effect có thể đã xảy ra | Tra operation ID, idempotency, reconciliation |
-| Duplicate command/event | Dedup hoặc idempotent handler |
-| Event schema không đọc được | DLQ/quarantine, cảnh báo, sửa hợp đồng và replay |
-| Event đến trễ | So version/trạng thái, bỏ hoặc xử lý lại theo quy tắc |
-| Saga thất bại giữa chừng | Retry/bù trừ/manual recovery có state |
-| Publish event không rõ kết quả | Outbox publisher gửi lại, consumer dedup |
+| Validation error | Structured rejection; do not auto-retry |
+| Business rejection | Return status/reason; workflow decides next step |
+| Version conflict | Reload latest state; bounded retry if still valid |
+| 429/503, transient DB error | Backoff, jitter, retry budget |
+| Timeout after side effect may have occurred | Look up operation ID, idempotency, reconciliation |
+| Duplicate command/event | Deduplication or idempotent handler |
+| Unreadable event schema | DLQ/quarantine, alert, fix contract, and replay |
+| Late-arriving event | Compare version/state; ignore or reprocess per rules |
+| Mid-saga failure | Stateful retry/compensation/manual recovery |
+| Ambiguous event publish outcome | Outbox publisher resends; consumer deduplicates |
 
-## 12. Idempotency và định danh thao tác
+## 12. Idempotency and Operation Identity
 
-Một business command cần một **operation identity** ổn định khi có thể retry. Với PlaceOrder, idempotency key có thể là mã phiên checkout do client gửi và được scope theo tenant/customer. Với CapturePayment, cần payment operation key để gateway và service cùng nhận diện yêu cầu lặp.
+A business command needs a stable **operation identity** whenever retries are possible. For PlaceOrder, the idempotency key can be a checkout session key sent by the client and scoped by tenant/customer. For CapturePayment, a payment operation key is needed so both the gateway and the service recognize repeated requests.
 
-Ví dụ request:
+Request example:
 
 ~~~http
 POST /payments/capture
@@ -441,15 +441,15 @@ Idempotency-Key: pay-order-1001-attempt-1
 }
 ~~~
 
-Khi nhận lại cùng key và cùng nội dung nghiệp vụ, service có thể trả trạng thái đã lưu. Nếu key trùng mà payload nghiệp vụ khác, cần từ chối conflict; không âm thầm xử lý lần thứ hai.
+When receiving the same key with the same business payload, the service can return the stored status. If the key matches but the business payload differs, it must reject with a conflict; do not silently execute a second time.
 
-Một messageId không luôn đồng nhất với business operation ID. Một business operation có thể phát nhiều event trạng thái, và một event có thể được publish lại nhưng giữ eventId. Xác định rõ scope, thời hạn lưu khóa và cách xử lý khi hết hạn.
+A messageId is not always identical to a business operation ID. One business operation can emit multiple status events, and an event can be republished while keeping the same eventId. Clearly define scope, key retention duration, and expiration handling.
 
-**Exactly-once end-to-end** không tự xuất hiện chỉ vì broker hỗ trợ transaction hoặc chính sách giao hàng đặc biệt. Khi xử lý còn gọi external payment gateway, cập nhật database hoặc gửi email, phải thiết kế idempotency tại điểm tạo tác dụng nghiệp vụ.
+**End-to-end exactly-once** does not appear automatically just because a broker supports transactions or a specific delivery setting. Whenever processing calls an external payment gateway, updates a database, or sends an email, idempotency must be designed at the point where the business effect occurs.
 
-## 13. Thiết kế schema và metadata
+## 13. Schema and Metadata Design
 
-Một integration event có thể có envelope:
+An integration event may use an envelope:
 
 ~~~json
 {
@@ -471,25 +471,25 @@ Một integration event có thể có envelope:
 }
 ~~~
 
-Các trường cần được hiểu chính xác:
+Fields must be understood accurately:
 
-- **messageId/eventId:** định danh thông điệp để dedup và điều tra.
-- **messageType:** tên có ý nghĩa nghiệp vụ, không dùng EventUpdated chung chung.
-- **schemaVersion:** phiên bản hợp đồng mà consumer cần hỗ trợ.
-- **occurredAt:** thời điểm fact được owner ghi nhận.
-- **publishedAt:** thời điểm thông điệp ra broker; có thể muộn hơn.
-- **aggregateId/version:** hỗ trợ xử lý đúng thứ tự thay đổi trong cùng aggregate.
-- **correlationId:** liên kết các bước trong cùng yêu cầu/workflow.
-- **causationId:** định danh lệnh hoặc sự kiện trực tiếp dẫn đến thông điệp.
-- **payload:** dữ liệu đủ cho consumer, hạn chế lộ dữ liệu riêng tư hoặc domain object nội bộ.
+- **messageId/eventId:** message identifier for deduplication and investigation.
+- **messageType:** a meaningful business name, avoiding generic names like EventUpdated.
+- **schemaVersion:** contract version that consumers need to support.
+- **occurredAt:** timestamp when the fact was recorded by the owner.
+- **publishedAt:** timestamp when the message went to the broker; may be later.
+- **aggregateId/version:** supports applying changes in the right order within the same aggregate.
+- **correlationId:** links steps belonging to the same request/workflow.
+- **causationId:** identifies the command or event that directly led to this message.
+- **payload:** sufficient data for consumers, avoiding exposing private data or internal domain objects.
 
-Một timestamp không đủ chứng minh thứ tự nhân quả vì clock giữa service có thể lệch. Các bản ghi cần version/sequence và quy tắc xử lý riêng khi yêu cầu ordering nghiêm ngặt.
+A timestamp alone cannot prove causal ordering because clocks across services can drift. Records need versions/sequences and explicit handling rules when strict ordering is required.
 
-## 14. Tương thích ngược giữa các phiên bản
+## 14. Backward Compatibility Across Versions
 
-Event hay API đều là hợp đồng, dù vận chuyển bằng broker hay HTTP.
+Events and APIs are both contracts, whether transported over a broker or HTTP.
 
-Ví dụ event v1:
+Event v1 example:
 
 ~~~json
 {
@@ -501,25 +501,25 @@ Ví dụ event v1:
 }
 ~~~
 
-Nếu producer bổ sung trường discountBreakdown tùy chọn, consumer cũ có thể tiếp tục hoạt động nếu parser cho phép trường mới. Nhưng nếu đổi kiểu totalMinor thành object hoặc đổi nghĩa từ “đã giảm giá” sang “trước giảm giá”, consumer cũ có thể đọc sai tiền dù không crash.
+If the producer adds an optional discountBreakdown field, old consumers can keep working if their parser tolerates unknown fields. However, changing totalMinor’s type into an object or changing its meaning from “after discount” to “before discount” can cause old consumers to miscalculate money without crashing.
 
-Nguyên tắc:
+Principles:
 
-1. Ưu tiên thêm trường một cách tương thích, xác định giá trị mặc định.
-2. Không âm thầm đổi semantics của field/eventType đã công bố.
-3. Thử các tổ hợp consumer cũ với producer mới và ngược lại trong cửa sổ rolling update.
-4. Chọn chiến lược version hoặc dual-publish/dual-read khi có breaking change.
-5. Nếu dual-publish hai format của cùng một fact, dùng identity chung để không xử lý side effect hai lần.
-6. Tính đến message còn tồn trong queue, retry và DLQ khi bỏ version cũ.
-7. Public integration contract ổn định hơn model ORM/private enum, cần tách mapping rõ.
+1. Prefer adding fields compatibly and defining default values.
+2. Never silently change the semantics of an already published field or eventType.
+3. Test combinations of old consumer with new producer and vice versa during rolling update windows.
+4. Choose a versioning or dual-publish/dual-read strategy for breaking changes.
+5. When dual-publishing two formats of the same fact, share an identity so side effects are not executed twice.
+6. Account for messages still sitting in queues, retries, and DLQs before retiring an old version.
+7. Keep public integration contracts more stable than ORM models or private enums, separating mappings clearly.
 
-**Giảm coupling thời gian không xóa coupling hợp đồng.** Event broker giúp publisher không phải chờ subscriber xử lý, nhưng schema và ý nghĩa phải có chính sách evolution để giữ khả năng triển khai độc lập.
+**Reducing temporal coupling does not eliminate contract coupling.** An event broker prevents the publisher from waiting on subscribers to finish processing, but schemas and semantics still need an evolution policy to preserve independent deployability.
 
-## 15. Quy tắc ownership và phát thông điệp
+## 15. Ownership and Message Emission Rules
 
-Ví dụ trách nhiệm:
+Example responsibilities:
 
-| Owner | Command nhận | Event có quyền công bố |
+| Owner | Commands received | Events authorized to publish |
 | --- | --- | --- |
 | Ordering | PlaceOrder, ConfirmOrder, CancelOrder | OrderPlaced, OrderConfirmed, OrderCancelled |
 | Inventory | ReserveStock, ReleaseReservation | StockReserved, ReservationReleased |
@@ -527,13 +527,13 @@ Ví dụ trách nhiệm:
 | Shipping | CreateShipment, DispatchShipment | ShipmentCreated, ShipmentDispatched |
 | Notifications | SendReceiptEmail | ReceiptEmailDispatched |
 
-Service Analytics có thể nhận event OrderPlaced và cập nhật báo cáo của mình; nó không nên tự phát một event OrderConfirmed vì đơn thuộc Ordering.
+The Analytics service can consume OrderPlaced and update its reports; it must not emit an OrderConfirmed event because orders belong to Ordering.
 
-Nếu một subscriber muốn kích hoạt thay đổi trong service khác, subscriber gửi **command đến owner** thay vì chỉnh trực tiếp database của owner. Khi một service xử lý event rồi sinh command, chỉ nên làm những việc thuộc trách nhiệm của nó; ràng buộc nghiệp vụ của owner vẫn phải được kiểm tra ở owner.
+If a subscriber wants to trigger a change in another service, it sends a **command to the owner** rather than modifying the owner’s database directly. When a service handles an event and produces a command, it should only perform work within its own responsibility; the owner’s business constraints must still be enforced at the owner.
 
-## 16. Đoạn mã Java minh họa ngữ nghĩa
+## 16. Java Snippet Illustrating Semantics
 
-Các record sau phân biệt command và event, không gắn cố định vào công nghệ transport:
+The following records distinguish commands from events without tying them to a specific transport technology:
 
 ~~~java
 import java.time.Instant;
@@ -563,7 +563,7 @@ public record PlaceOrderResult(
 ) {}
 ~~~
 
-Application service minh họa:
+Illustrative application service:
 
 ~~~java
 public final class PlaceOrderHandler {
@@ -575,10 +575,10 @@ public final class PlaceOrderHandler {
         this.outbox = outbox;
     }
 
-    // Tất cả thao tác persistence chạy trong một local transaction.
+    // All persistence operations run within a single local transaction.
     public PlaceOrderResult handle(PlaceOrder command) {
-        // Xác thực quyền, validation và idempotency được thực hiện
-        // trong application/persistence theo hợp đồng đã thiết kế.
+        // Authorization, validation, and idempotency are enforced
+        // in application/persistence per the designed contract.
         Order order = Order.create(
             command.orderId(), command.customerId(), command.items());
 
@@ -592,13 +592,13 @@ public final class PlaceOrderHandler {
 }
 ~~~
 
-Các interface và class Order, OrderRepository, Outbox chỉ là ví dụ; mã không phải ứng dụng đầy đủ độc lập. Triển khai thực tế phải có transaction boundary, unique constraints/idempotency, kiểm tra optimistic lock, serialization, handler từ transport và test.
+The Order, OrderRepository, and Outbox interfaces and classes are illustrative only; this code is not a standalone full application. A production implementation requires transaction boundaries, unique constraints/idempotency, optimistic lock checks, serialization, transport handlers, and tests.
 
-Điểm chủ chốt: command đi vào handler của owner; handler áp dụng luật miền và lưu state; integration event được ghi trong cùng transaction để phát sau khi thành công. Không cho consumer tự sửa Order chỉ vì nó nhận OrderPlaced.
+The key takeaway: a command enters the owner’s handler; the handler applies domain rules and persists state; the integration event is written in the same transaction to be published after success. Do not allow consumers to mutate Order simply because they received OrderPlaced.
 
-## 17. Quan sát một workflow phân tán
+## 17. Observing a Distributed Workflow
 
-Một thao tác checkout có thể sinh nhiều bản tin:
+A single checkout operation can produce multiple messages:
 
 ~~~text
 traceId: trace-checkout-88
@@ -611,88 +611,88 @@ traceId: trace-checkout-88
           eventId: evt-payment-12
 ~~~
 
-Sử dụng distributed tracing, message headers và log có cấu trúc khi hạ tầng hỗ trợ. Thông tin hữu ích gồm service name, command/event ID, correlation/causation ID, aggregate ID, outcome, latency, retry count, schema version, consumer lag và outbox age.
+Use distributed tracing, message headers, and structured logging where infrastructure supports them. Useful fields include service name, command/event ID, correlation/causation ID, aggregate ID, outcome, latency, retry count, schema version, consumer lag, and outbox age.
 
-Không log toàn bộ payment credentials, token hoặc dữ liệu cá nhân nhạy cảm. Quan sát **business completion time** từ accepted đến completed, ngoài HTTP response latency. Khi một bước bị kẹt, cần tra được operation/saga state và bước retry hoặc compensation đã làm.
+Do not log full payment credentials, tokens, or sensitive personal data. Track **business completion time** from accepted to completed in addition to HTTP response latency. When a step gets stuck, you must be able to look up the operation/saga state and any retries or compensations already performed.
 
-Các chỉ số vận hành có thể gồm tỷ lệ business rejection, lỗi kỹ thuật, số event ở DLQ, thời gian consumer lag, số message duplicate được loại bỏ, số saga quá hạn và tỷ lệ command hoàn tất.
+Operational metrics may include business rejection rate, technical error rate, DLQ event count, consumer lag duration, deduplicated message count, expired saga count, and command completion rate.
 
-## 18. Phản ví dụ thường gặp
+## 18. Common Anti-Patterns
 
-**Dùng event làm command trá hình.** Ordering phát NeedToChargeCustomer rồi giả định Payment sẽ thu tiền, không định nghĩa ai xử lý, idempotency hoặc kết quả. Nếu muốn một owner thực thi nhiệm vụ, hãy mô hình CapturePayment command với hợp đồng rõ.
+**Using an event as a disguised command.** Ordering emits NeedToChargeCustomer and assumes Payment will charge the customer, without defining who handles it, idempotency, or outcomes. If you want an owner to execute a task, model a CapturePayment command with an explicit contract.
 
-**Dùng command làm broadcast event.** CRM gửi UpdateCustomerStatus cho năm service để tất cả tự sửa bản sao “status”. Nếu CRM đã đổi trạng thái và công bố fact, event CustomerStatusChanged với owner rõ ràng phù hợp hơn; từng consumer quyết định hành vi của mình.
+**Using a command as a broadcast event.** CRM sends UpdateCustomerStatus to five services so each updates its copy of “status”. If CRM has already changed state and is announcing a fact, a CustomerStatusChanged event with a clear owner fits better; each consumer decides its own behavior.
 
-**Nhầm HTTP 202 với completed.** Client thấy 202 và hiển thị “thanh toán thành công”. Đúng hơn cần status ACCEPTED/PENDING, endpoint tra cứu và event hoàn tất thực sự.
+**Confusing HTTP 202 with completed.** The client sees 202 and displays “payment succeeded”. Instead, it needs ACCEPTED/PENDING status, a lookup endpoint, and an actual completion event.
 
-**Tin rằng không có response tức không cần theo dõi kết quả.** Fire-and-forget một command quan trọng có thể bị mất, hết hạn hoặc từ chối. Thiết kế durability, trạng thái operation và chính sách retry.
+**Believing no response means no need to track outcomes.** Fire-and-forget for a critical command can get lost, expire, or be rejected. Design durability, operation state, and retry policies.
 
-**Publish event trước khi commit.** Consumer thấy OrderConfirmed dù Order rollback. Phát event theo trạng thái đã cam kết, sử dụng outbox khi cần.
+**Publishing events before commit.** Consumers see OrderConfirmed even though Order rolled back. Emit events based on committed state, using an outbox when needed.
 
-**Nhầm schema hợp lệ với semantics đúng.** Consumer parse field PAID nhưng owner đã đổi nghĩa từ captured sang authorized. Thay đổi này có thể dẫn đến giao hàng khi tiền chưa thực sự thu.
+**Confusing valid schema with correct semantics.** A consumer parses the PAID field, while the owner changed its meaning from captured to authorized. This mismatch can lead to shipping goods when money has not actually been collected.
 
-**Đẩy toàn bộ entity lên event.** Thay đổi cột ORM làm các consumer phụ thuộc cấu trúc nội bộ và có thể lộ dữ liệu. Dùng integration schema ổn định với dữ liệu tối thiểu.
+**Dumping the entire entity onto an event.** ORM column changes couple consumers to internal structures and can leak data. Use a stable integration schema with minimal required data.
 
-**Đặt mọi hành động trên hàng đợi dù cần trả dữ liệu ngay.** Request/reply trên broker làm tăng correlation, timeout và vận hành nếu không có nhu cầu tải/độ bền cụ thể.
+**Putting every action on a queue even when immediate data is needed.** Request/reply over a broker increases correlation, timeout, and operational complexity when there is no specific load or durability need.
 
-**Lấy event làm bằng chứng consumer đã xử lý.** Event OrderPlaced chỉ xác nhận Ordering đã ghi nhận đơn; nó không chứng minh Notifications đã gửi email, Inventory đã giữ hàng hay Payments đã thanh toán.
+**Treating an event as proof that consumers processed it.** The OrderPlaced event only confirms Ordering recorded the order; it does not prove Notifications sent the email, Inventory reserved stock, or Payments processed payment.
 
-**Không nghĩ tới replay.** Consumer cập nhật doanh thu từ PaymentCaptured rồi khi replay message cộng thêm lần nữa. Idempotency/projection rebuild cần là trách nhiệm tường minh.
+**Forgetting about replay.** A consumer updates revenue from PaymentCaptured and adds it again when replaying messages. Idempotency and projection rebuilds must be explicit responsibilities.
 
-## 19. Bảng lựa chọn trong thực tế
+## 19. Practical Selection Table
 
-| Nhu cầu | Mẫu phù hợp | Lưu ý |
+| Need | Suitable pattern | Notes |
 | --- | --- | --- |
-| Tra cứu chi tiết sản phẩm | Query qua request–response | Latency, freshness và cache |
-| Tạo đơn nhanh bằng local transaction | Command qua HTTP request–response | Idempotency, 201 sau commit |
-| Tạo báo cáo dài | Async command qua queue | Job ID và trạng thái hoàn tất |
-| Ghi nhận thanh toán ở service chủ sở hữu | Command CapturePayment | Transaction, gateway idempotency |
-| Thông báo đã thu tiền | Event PaymentCaptured | Chỉ phát từ Payments sau fact được xác nhận |
-| Giữ hàng với tranh chấp tồn kho | ReserveStock command | Lock/conditional update bảo vệ invariant |
-| Đồng bộ dashboard | Event-driven projection | Eventual consistency và replay |
-| Gửi email cho một đơn đã tạo | Command SendEmail trong Notifications | Chống gửi trùng theo business key |
-| Thông báo khách đã đăng ký | Event CustomerRegistered | Subscriber chọn hành vi riêng |
-| Điều phối thanh toán và vận đơn | Saga dùng command + event | Timeout, compensation, reconcile |
-| Kiểm tra trạng thái authoritative | Query trực tiếp owner | Không ép read model hội tụ tức thì |
-| Public webhook nhận payment event | Event qua HTTP + ACK | Verify signature, replay protection |
+| Look up product details | Query via request–response | Latency, freshness, and caching |
+| Create an order quickly with a local transaction | Command via HTTP request–response | Idempotency, 201 after commit |
+| Generate a long-running report | Async command via queue | Job ID and completion status |
+| Record payment at owning service | CapturePayment command | Transaction, gateway idempotency |
+| Notify that payment was captured | PaymentCaptured event | Emitted only by Payments after confirmed fact |
+| Reserve stock under inventory contention | ReserveStock command | Locks/conditional updates protect invariants |
+| Synchronize a dashboard | Event-driven projection | Eventual consistency and replay |
+| Send email for a created order | SendEmail command inside Notifications | Deduplicate by business key |
+| Notify that a customer registered | CustomerRegistered event | Subscribers choose their own behavior |
+| Coordinate payment and shipment | Saga using commands + events | Timeouts, compensation, reconciliation |
+| Check authoritative state | Direct query to owner | Do not force read models to converge instantaneously |
+| Public webhook receiving payment events | Event via HTTP + ACK | Verify signature, replay protection |
 
-Đây là gợi ý thiết kế, không phải lệnh buộc chọn một công nghệ. Một command ngắn có thể chạy qua queue vì tải; một event cũng có thể được phân phối bằng HTTP.
+These are design suggestions, not mandates forcing a single technology. A short command may go through a queue for load smoothing; an event may also be delivered over HTTP.
 
-## 20. Kiểm thử theo ngữ nghĩa
+## 20. Testing by Semantics
 
 ### Unit tests
 
-- Command bị từ chối khi invariant vi phạm, không ghi trạng thái mới.
-- Cùng commandId lặp lại không nhân đôi side effect.
-- Cùng idempotency key nhưng payload khác bị từ chối.
-- Event handler bỏ qua event đã xử lý.
-- Event version cũ hơn state hiện tại không ghi đè kết quả mới theo chính sách.
-- Command thành công phát đúng một **logical event** với dữ liệu đúng; publish vật lý có thể lặp.
+- Command is rejected when invariants are violated, writing no new state.
+- Repeating the same commandId does not duplicate side effects.
+- Same idempotency key with a different payload is rejected.
+- Event handler ignores an already processed event.
+- Event with an older version than current state does not overwrite newer outcomes per policy.
+- Successful command emits exactly one **logical event** with accurate data; physical publishing may retry.
 
 ### Contract tests
 
-- Query response và command response giữ schema/semantics đã cam kết.
-- Producer event mới vẫn được consumer cũ đọc trong rollout nếu contract hứa hỗ trợ.
-- Consumer mới nhận được event còn tồn trong queue theo schema cũ.
-- HTTP 201, 202, 409, 422 có ý nghĩa rõ ràng theo từng API.
-- Các message có ID và version cần thiết để dedup, trace, migration.
+- Query responses and command responses preserve committed schemas/semantics.
+- New producer events remain readable by old consumers during rollouts if the contract promises compatibility.
+- New consumers can handle old-schema events still sitting in queues.
+- HTTP 201, 202, 409, and 422 have clear meanings per API.
+- Messages include required IDs and versions for deduplication, tracing, and migration.
 
 ### Integration tests
 
-- Transaction rollback thì outbox record cũng rollback.
-- Crash sau DB commit nhưng trước broker ACK không gây double effect.
-- Hai command đồng thời tranh cùng aggregate không phá invariant.
-- Payment gateway timeout sau capture được reconcile mà không thu lại lần hai.
-- Event sai thứ tự hoặc đến trễ có đường xử lý được kiểm chứng.
-- Saga có thể bù trừ khi một bước hoàn tất nhưng bước sau thất bại.
+- When a transaction rolls back, the outbox record also rolls back.
+- Crashing after DB commit but before broker ACK does not cause double effects.
+- Two concurrent commands contending on the same aggregate do not break invariants.
+- Payment gateway timeout after capture reconciles without charging a second time.
+- Out-of-order or late events have verified handling paths.
+- Saga can compensate when one step succeeds and a subsequent step fails.
 
 ### End-to-end tests
 
-Người dùng tạo Order và UI hiển thị PENDING khi mới accepted; chỉ hiển thị CONFIRMED khi nghiệp vụ có đủ điều kiện. Khi hết tồn hoặc payment bị từ chối, trạng thái và thông báo phải phù hợp, không có đơn ảo hoặc khoản thanh toán trùng. Với xử lý async, test cả đường phục hồi sau outage và khả năng truy vết theo operationId.
+The user creates an Order and the UI shows PENDING while only accepted; it shows CONFIRMED only when business conditions are met. When stock runs out or payment is declined, state and notifications must match without phantom orders or duplicate charges. For async processing, also test outage recovery paths and traceability by operationId.
 
-## 21. Mẫu tài liệu hóa cho từng thông điệp
+## 21. Documentation Template per Message
 
-Trước khi xây một endpoint/topic, nhóm phát triển có thể ghi:
+Before building an endpoint or topic, the engineering team can document:
 
 ~~~text
 Name: ReserveStock
@@ -702,7 +702,7 @@ Sender: OrderWorkflow
 Transport: queue (competing consumers)
 Business key: orderId + reservationAttempt
 Command ID: cmd-reserve-771
-Preconditions: quantity > 0, chưa hết hạn, slot tồn còn khả dụng
+Preconditions: quantity > 0, not expired, inventory slot available
 Success: StockReserved (integration event)
 Rejection: ReservationRejected (business outcome)
 Retryable errors: temporary database/broker error
@@ -713,70 +713,70 @@ Observability: correlationId, causationId, commandId, lag
 Schema version: 1
 ~~~
 
-Và event tương ứng:
+And the corresponding event:
 
 ~~~text
 Name: StockReserved
 Semantic: INTEGRATION EVENT
 Owner/producer: Inventory
-Fact: reservation đã commit
-Consumers: OrderWorkflow, Analytics nếu cần
+Fact: reservation has been committed
+Consumers: OrderWorkflow, Analytics if needed
 Identity: eventId, reservationId
-OccurredAt: do Inventory ghi nhận
-Ordering: xử lý theo reservation version nếu cần
-Delivery: có thể trùng, đến muộn
-Schema: version 1, có chính sách evolution
-Outbox: được ghi cùng local transaction giữ tồn
+OccurredAt: recorded by Inventory
+Ordering: process by reservation version if needed
+Delivery: may be duplicated or delayed
+Schema: version 1, with evolution policy
+Outbox: written in the same local stock reservation transaction
 Consumer responsibility: idempotency, workflow state, retry
 ~~~
 
-Bảng mô tả command/event phải có **owner, ngữ nghĩa, trạng thái hoàn tất, error contract và bảo đảm khi nhận lại**. Không dừng ở tên topic hoặc loại broker.
+Command/event specification tables must include **owner, semantics, completion state, error contract, and redelivery guarantees**. Do not stop at topic names or broker types.
 
-## 22. Bài tập áp dụng: đặt lịch có thanh toán
+## 22. Applied Exercise: Paid Appointment Booking
 
-Một nền tảng cho phép đặt lịch tư vấn. Scheduling quản lý slot, Payments thu tiền, Notifications gửi xác nhận. Yêu cầu:
+A platform allows booking consultation appointments. Scheduling manages slots, Payments collects funds, and Notifications sends confirmations. Requirements:
 
-1. Khách cần tra slot trống trong vòng hai giây.
-2. Khi bấm xác nhận, hệ thống giữ slot tối đa mười phút.
-3. Không được double-booking cùng slot.
-4. Hết hạn thanh toán thì giải phóng slot.
-5. Tiền đã thu nhưng giữ slot thất bại phải có bù trừ/hoàn tiền theo chính sách.
-6. Email xác nhận được gửi một lần theo nghiệp vụ.
+1. Customers need to look up available slots within two seconds.
+2. Upon confirmation click, the system holds the slot for up to ten minutes.
+3. Double-booking the same slot is forbidden.
+4. When payment expires, release the slot.
+5. If payment was captured but slot holding failed, compensate/refund per policy.
+6. Confirmation email is sent once in business terms.
 
-Phân loại các thông điệp:
+Classify the messages:
 
-| Tương tác | Ý nghĩa | Cơ chế gợi ý |
+| Interaction | Meaning | Suggested mechanism |
 | --- | --- | --- |
-| GetAvailableSlots | Query | Request–response tới Scheduling |
-| HoldSlot | Command | HTTP hoặc queue tới Scheduling |
-| SlotHeld | Event | Publish từ Scheduling |
-| CapturePayment | Command | Payments xử lý, có idempotency |
-| PaymentCaptured | Event | Publish từ Payments |
-| ReleaseSlot | Command | Scheduling xử lý |
-| HoldExpired | Event | Fact do Scheduling công bố |
-| SendBookingConfirmation | Command | Notifications xử lý qua queue |
-| ConfirmationDispatched | Event | Fact do Notifications công bố |
+| GetAvailableSlots | Query | Request–response to Scheduling |
+| HoldSlot | Command | HTTP or queue to Scheduling |
+| SlotHeld | Event | Published from Scheduling |
+| CapturePayment | Command | Handled by Payments, with idempotency |
+| PaymentCaptured | Event | Published from Payments |
+| ReleaseSlot | Command | Handled by Scheduling |
+| HoldExpired | Event | Fact published by Scheduling |
+| SendBookingConfirmation | Command | Handled by Notifications via queue |
+| ConfirmationDispatched | Event | Fact published by Notifications |
 
-Bài mở rộng: Nếu HoldSlot được gửi hai lần cùng business key, scheduling có tạo hai reservation không? Nếu PaymentCaptured đến sau HoldExpired thì process manager phải làm gì? Nếu Notifications xử lý xong nhưng crash trước ACK, email có bị gửi hai lần không? Những câu hỏi này đòi hỏi xác định owner, transaction, ID, state, retry và compensation, chứ không thể trả lời chỉ bằng câu “dùng Kafka”.
+Extension: If HoldSlot is sent twice with the same business key, does Scheduling create two reservations? If PaymentCaptured arrives after HoldExpired, what must the process manager do? If Notifications finishes sending but crashes before ACKing, is the email sent twice? These questions require defining owners, transactions, IDs, states, retries, and compensations—and cannot be answered simply by saying “use Kafka”.
 
-## 23. Checklist ra quyết định
+## 23. Decision Checklist
 
-1. Đây là một yêu cầu thông tin, một ý định hành động hay một thông báo sự thật?
-2. Service nào sở hữu dữ liệu và bất biến có liên quan?
-3. Người gửi cần câu trả lời ngay hay chỉ cần theo dõi việc xử lý về sau?
-4. Mức thành công nào đang được hứa: transport ACK, accepted hay completed?
-5. Hành động có thể hoàn tất trong một local transaction không?
-6. Có nguy cơ gửi trùng, retry sau timeout hoặc xử lý concurrent không?
-7. Idempotency key được scope và lưu bao lâu?
-8. Nếu producer commit nhưng publish thất bại, cơ chế outbox có bảo vệ không?
-9. Event consumer có chịu được duplicate, delay, out-of-order và replay không?
-10. Schema và semantics của API/message có tương thích khi deploy lệch version?
-11. Có cần state machine/saga để theo dõi workflow liên service không?
-12. Nếu một bước thất bại, command bù trừ, deadline và owner xử lý là ai?
-13. Có operationId, trace/correlation ID, logs, metrics và cảnh báo không?
-14. Dữ liệu nhạy cảm trong request/event được kiểm soát như thế nào?
-15. Có kiểm thử lỗi, rollback và recovery bên cạnh happy path không?
+1. Is this an information request, an intent to act, or a notification of a fact?
+2. Which service owns the relevant data and invariants?
+3. Does the sender need an answer immediately or only need to track processing later?
+4. What level of success is promised: transport ACK, accepted, or completed?
+5. Can the action complete within a single local transaction?
+6. Is there risk of duplicate delivery, retries after timeout, or concurrent processing?
+7. How is the idempotency key scoped and how long is it retained?
+8. If the producer commits but publishing fails, does an outbox protect against loss?
+9. Can event consumers tolerate duplicates, delays, out-of-order delivery, and replays?
+10. Are API/message schemas and semantics compatible across skewed deployment versions?
+11. Is a state machine/saga needed to track the cross-service workflow?
+12. If a step fails, what are the compensating command, deadline, and handling owner?
+13. Are operationId, trace/correlation IDs, logs, metrics, and alerts in place?
+14. How is sensitive data in requests/events controlled?
+15. Are failures, rollbacks, and recovery tested alongside the happy path?
 
 ---
 
-**Nguyên tắc cần nhớ:** **Request–response** mô tả việc hỏi và nhận lời đáp; **command** yêu cầu owner thực hiện hành động; **event** công bố điều đã xảy ra. Chúng là những khái niệm có thể kết hợp trong một workflow microservices. Thiết kế đúng phải bắt đầu từ nghĩa vụ nghiệp vụ, quyền sở hữu trạng thái, yêu cầu thời gian và cơ chế phục hồi, rồi mới quyết định dùng HTTP, gRPC hay message broker.
+**Principle to remember:** **Request–response** describes asking and receiving an answer; **command** asks an owner to perform an action; **event** announces what has happened. These concepts can be combined within a single microservices workflow. Sound design starts from business obligations, state ownership, timing requirements, and recovery mechanisms—and only then decides between HTTP, gRPC, or a message broker.

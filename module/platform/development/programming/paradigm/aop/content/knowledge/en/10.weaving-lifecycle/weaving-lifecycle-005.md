@@ -1,106 +1,106 @@
-# Thay đổi aspect và nhu cầu xây dựng hoặc khởi động lại
+# Aspect Changes and Rebuilding or Restarting Requirements
 
-Khi sửa một **aspect** trong lập trình hướng khía cạnh (**Aspect-Oriented Programming – AOP**), hệ thống có cần **biên dịch lại, dệt lại, đóng gói lại, triển khai lại hoặc khởi động lại** hay không? Câu trả lời phụ thuộc trước hết vào **thời điểm weaving (dệt)** và **loại thay đổi**. Không có quy tắc “sửa aspect luôn phải restart” hoặc “sửa pointcut là tự cập nhật ngay” đúng cho mọi hệ thống.
+When modifying an **aspect** in **Aspect-Oriented Programming (AOP)**, does the system need to **recompile, re-weave, repackage, redeploy, or restart**? The answer depends first on **weaving timing** and **the kind of change**. There is no universal rule like "editing an aspect always requires a restart" or "changing a pointcut automatically updates live execution" that holds for every system.
 
-Cần phân biệt những việc sau:
+Several activities must be distinguished:
 
-- **Sửa định nghĩa:** mã advice, biểu thức pointcut, khai báo ưu tiên, cấu hình bật/tắt hoặc thành viên được thêm vào lớp.
-- **Tạo artifact mới:** biên dịch aspect, biên dịch lại lớp liên quan, dệt lại mã nguồn/bytecode và đóng gói.
-- **Đưa artifact vào môi trường thực thi:** cập nhật class/JAR, bộ nạp lớp hoặc chuỗi proxy.
-- **Làm thay đổi chương trình đang chạy:** restart tiến trình, tạo class loader mới, xây lại proxy hoặc dùng cơ chế instrumentation hỗ trợ biến đổi lớp đã nạp.
+- **Modifying definitions:** advice code, pointcut expressions, precedence declarations, enable/disable flags, or members added to classes.
+- **Producing new artifacts:** compiling the aspect, recompiling affected classes, re-weaving source/bytecode, and packaging.
+- **Delivering artifacts to the execution environment:** updating class/JAR files, class loaders, or proxy chains.
+- **Changing the running program:** restarting the process, creating a new class loader, rebuilding proxies, or using instrumentation mechanisms supporting transformation of already-loaded classes.
 
-**Mấu chốt:** thay tệp `.class`/`.jar` trên đĩa **không tự thay thế định nghĩa class đã được JVM nạp**. Ngược lại, nếu một advice **đã được lắp vào đường gọi** chỉ cần kiểm tra một cờ cấu hình động, người vận hành có thể thay hành vi advice **mà không thay pointcut hoặc dệt lại bytecode**. Hai tình huống này khác nhau về cấu trúc và rủi ro.
+**Key point:** replacing `.class`/`.jar` files on disk **does not automatically replace class definitions already loaded by the JVM**. Conversely, if an advice **already wired into the call path** merely checks a dynamic configuration flag, operators can alter advice behavior **without changing pointcuts or re-weaving bytecode**. These two situations differ structurally and carry different risks.
 
-Bài tập trung vào **AOP tổng quát**, lấy Java 17 để minh họa các ranh giới về class loading và một mô hình wrapper runtime. Cú pháp cấu hình, khả năng reweaving và hot reload phải được xác minh theo công cụ cụ thể.
+This lesson focuses on **general AOP**, using Java 17 to illustrate class-loading boundaries and a runtime wrapper model. Configuration syntax, reweaving support, and hot reload capabilities must be verified against the specific tool.
 
-## 1. Từ aspect đến hành vi đang chạy
+## 1. From Aspect to Running Behavior
 
-Một **aspect** nhóm các mối quan tâm xuyên suốt, có thể gồm:
+An **aspect** groups cross-cutting concerns and may include:
 
-- **Pointcut:** lựa chọn những join point (điểm nối) mà mô hình AOP hỗ trợ.
-- **Advice:** hành vi chạy trước, sau hoặc bao quanh các điểm được chọn.
-- **Precedence/ordering:** thứ tự kết hợp khi nhiều advice cùng khớp.
-- **State/lifecycle:** trạng thái của aspect, phạm vi instance và cách lưu trữ nếu có.
-- **Inter-type declarations hoặc cơ chế mở rộng kiểu:** trong những hệ thống AOP hỗ trợ thêm thành viên/quan hệ kiểu.
+- **Pointcut:** selects join points supported by the AOP model.
+- **Advice:** behavior running before, after, or around the selected points.
+- **Precedence/ordering:** composition order when multiple advice match.
+- **State/lifecycle:** aspect state, instance scope, and storage if any.
+- **Inter-type declarations or type-extension mechanisms:** in AOP systems that support adding members/type relationships.
 
-Một thay đổi có thể xảy ra ở **tập điểm**, **nội dung xử lý** hoặc **cách điều phối**:
+A change can occur in the **set of points**, **processing logic**, or **orchestration**:
 
-| Thứ được sửa | Ví dụ | Phần có thể cần cập nhật |
+| What Is Modified | Example | What May Need Updating |
 | --- | --- | --- |
-| Thân advice | Đổi cách đo thời gian, thay logic audit | Mã advice hoặc interceptor đang được chạy |
-| Pointcut | Từ chọn `pay()` sang chọn cả `refund()` | Tập join point được weave/chặn |
-| Precedence | Đưa Authorization ra ngoài Cache | Chuỗi advice và hành vi short-circuit |
-| Cấu hình runtime | Bật log bổ sung ở advice đã có sẵn | Giá trị cấu hình nếu advice đọc động |
-| Kiểu hoặc chữ ký | Advice phụ thuộc method signature mới | Biên dịch, weaving và kiểm tra tương thích |
-| Thành viên được sinh vào class | Thêm field/method mới khi nền tảng hỗ trợ | Cấu trúc class sau dệt, có thể vượt khả năng hot redefine |
-| Thư viện phụ thuộc | Nâng version JAR chứa aspect | Classpath, artifact, loader, tương thích runtime |
+| Advice body | Change timing calculation, update audit logic | Advice code or running interceptor |
+| Pointcut | From selecting `pay()` to also selecting `refund()` | Set of woven/intercepted join points |
+| Precedence | Move Authorization outside Cache | Advice chain and short-circuit behavior |
+| Runtime configuration | Enable extra logging in existing advice | Config values if read dynamically by advice |
+| Types or signatures | Advice depends on a new method signature | Compilation, weaving, and compatibility checks |
+| Members generated into classes | Add new field/method where platform supports | Post-weave class structure, may exceed hot-redefine limits |
+| Dependency library | Upgrade JAR version containing aspect | Classpath, artifacts, loaders, runtime compatibility |
 
-Không được lấy thay đổi một **cờ bật/tắt** làm bằng chứng rằng có thể thêm một **join point mới** vào những class đã nạp. Bật/tắt chỉ thay đổi hành vi của phần đã có thể được gọi tới.
+Do not use toggling an **enable/disable flag** as proof that you can add a **new join point** to already-loaded classes. Toggling only alters behavior of code already reachable.
 
-## 2. Bốn thời điểm/cách kết hợp AOP và hệ quả khi sửa aspect
+## 2. Four Composition Timings/Approaches and Consequences of Aspect Edits
 
-| Cơ chế | Sửa advice/pointcut thường yêu cầu | Đưa thay đổi vào tiến trình đang chạy |
+| Mechanism | Editing Advice/Pointcut Typically Requires | Bringing Changes Into a Running Process |
 | --- | --- | --- |
-| **Compile-time weaving** | Biên dịch/dệt lại những nguồn và lớp bị ảnh hưởng; đóng gói lại | Thường triển khai artifact mới và restart hoặc chuyển sang phiên bản được loader mới nạp |
-| **Post-compile/binary weaving** | Dệt lại class/JAR đã biên dịch với aspect mới; tạo artifact mới | Phải bảo đảm runtime nạp bản woven mới; thay JAR trên đĩa không tự đổi lớp đang chạy |
-| **Load-time weaving** | Chuẩn bị aspect/cấu hình mới cho loader/agent; đôi khi cần compile aspect | Chủ yếu tác động **lớp được nạp sau đó**; lớp đã nạp thường cần restart/reload hoặc cơ chế redefine/retransform riêng |
-| **Runtime proxy/wrapper** | Cấu hình/build lại chuỗi chặn tùy cách thiết kế | Có thể đổi hành vi động nếu proxy đọc cấu hình/handler thay được; proxy tĩnh hoặc điểm chưa được bọc có thể cần tái tạo/redeploy |
+| **Compile-time weaving** | Recompiling/re-weaving affected sources and classes; repackaging | Usually deploying the new artifact and restarting or switching to a version loaded by a new loader |
+| **Post-compile/binary weaving** | Re-weaving compiled classes/JARs with the new aspect; creating a new artifact | Must ensure runtime loads the new woven build; replacing a JAR on disk does not auto-update running classes |
+| **Load-time weaving** | Preparing new aspect/config for loader/agent; sometimes compiling aspect | Primarily affects **subsequently loaded classes**; already-loaded classes usually need restart/reload or separate redefine/retransform mechanisms |
+| **Runtime proxy/wrapper** | Reconfiguring/rebuilding the interception chain depending on design | Can change behavior dynamically if proxy reads updatable config/handlers; static proxies or unwrapped points may need recreation/redeploy |
 
-Bảng này nêu **khuynh hướng kiến trúc**, không phải cam kết cho mọi triển khai. Có hệ thống hỗ trợ deployment không cần dừng toàn tiến trình bằng cách nạp phiên bản mới trong **class loader khác**; có hệ thống chỉ cho restart. Có công cụ weaving hỗ trợ reweaving hoặc runtime instrumentation; cần phân biệt tính năng đó với **load-time weaving thông thường**.
+This table states **architectural tendencies**, not guarantees for every implementation. Some systems support deployment without stopping the entire process by loading a new version in a **different class loader**; others only allow restarts. Some weaving tools support reweaving or runtime instrumentation; distinguish those features from **ordinary load-time weaving**.
 
-### 2.1 Vì sao “biên dịch lại” không bằng “khởi động lại”?
+### 2.1 Why "Recompiling" Does Not Equal "Restarting"
 
-- **Recompile:** tạo lại mã trung gian hoặc bytecode từ nguồn.
-- **Reweave:** chạy bộ dệt để tạo artifact chứa advice theo pointcut mới.
-- **Repackage/redeploy:** phát hành và đặt artifact mới vào môi trường.
-- **Reload:** nạp định nghĩa/phiên bản mới qua một ranh giới loader phù hợp.
-- **Restart:** kết thúc tiến trình hoặc instance và bắt đầu lại với artifact/cấu hình mới.
-- **Runtime redefinition/retransformation:** dùng khả năng đặc biệt của JVM/agent để sửa định nghĩa lớp **đã nạp**, trong giới hạn hỗ trợ.
+- **Recompile:** regenerate intermediate code or bytecode from source.
+- **Reweave:** run the weaver to produce artifacts containing advice per the new pointcut.
+- **Repackage/redeploy:** publish and place the new artifact into the environment.
+- **Reload:** load new definitions/versions across a suitable loader boundary.
+- **Restart:** terminate the process or instance and start fresh with new artifacts/config.
+- **Runtime redefinition/retransformation:** use special JVM/agent capabilities to modify **already-loaded** class definitions within supported limits.
 
-Một thay đổi có thể hoàn tất ở bước build nhưng **chưa được JVM đang chạy sử dụng**. Ngược lại, đổi cấu hình động trong một advice đã được triển khai có thể không tạo artifact mới nào.
+A change can finish at the build step yet **not be used by the running JVM**. Conversely, changing dynamic configuration in an already-deployed advice may produce no new artifacts at all.
 
-## 3. Compile-time weaving: đổi aspect thường phải xây dựng lại
+## 3. Compile-Time Weaving: Changing an Aspect Usually Requires Rebuilding
 
-Trong **dệt ở thời điểm biên dịch**, compiler/weaver tạo ra bytecode đã có advice:
+In **compile-time weaving**, the compiler/weaver produces bytecode already containing advice:
 
 ~~~text
-Source business + Aspect source/config
+Business source + Aspect source/config
                   |
                   v
-               Compile/weave
+            Compile/weave
                   |
                   v
-             Woven classes/JAR
+           Woven classes/JAR
                   |
                   v
-           Deploy + start runtime
+         Deploy + start runtime
 ~~~
 
-Khi đổi **thân advice**, phải đưa mã advice mới vào những artifact chạy nó. Khi đổi **pointcut**, một lớp từng **không** được weave có thể phải chịu advice và một lớp từng khớp có thể phải được loại bỏ instrumentation cũ; do đó chỉ compile lại riêng class chứa aspect **có thể không đủ**.
+When editing an **advice body**, the new advice code must be incorporated into the artifacts that execute it. When editing a **pointcut**, a class previously **unwoven** may now need advice and a previously matched class may need old instrumentation removed; hence recompiling only the aspect class **may not suffice**.
 
-Ví dụ trước đây pointcut chọn execution của `BillingService.pay`. Sau khi đổi để chọn thêm `BillingService.refund`, lớp chứa `refund` cần xuất hiện trong **tập weaving mới**. Nếu một incremental build chỉ biên dịch lại source của aspect rồi dùng class nghiệp vụ woven cũ, kết quả có thể thiếu advice tại `refund`.
+For example, previously the pointcut selected execution of `BillingService.pay`. After changing it to also select `BillingService.refund`, the class containing `refund` must appear in the **new weaving set**. If an incremental build recompiles only the aspect source and reuses old woven business classes, the result may lack advice on `refund`.
 
-Nguyên tắc:
+Principles:
 
-1. Phân tích **phụ thuộc giữa aspect, pointcut và class ứng viên**.
-2. Đảm bảo incremental build invalidates tất cả artifact chịu tác động.
-3. Chạy lại weaving hoặc build đầy đủ theo quy trình được công cụ hỗ trợ.
-4. Kiểm tra class/JAR đầu ra và test runtime.
-5. Triển khai bản mới để tiến trình thực thi nó.
+1. Analyze **dependencies among aspects, pointcuts, and candidate classes**.
+2. Ensure incremental builds invalidate all affected artifacts.
+3. Re-run weaving or a full build per tool-supported workflows.
+4. Inspect output classes/JARs and run runtime tests.
+5. Deploy the new build so the process executes it.
 
-### 3.1 Thay đổi kiểu mà advice thêm vào chương trình
+### 3.1 Type Changes Added by Advice Into the Program
 
-Một số hệ thống AOP cho phép khai báo thêm **method, field hoặc quan hệ kiểu** trong quá trình dệt. Nếu mã nghiệp vụ cần biên dịch dựa trên thành viên được thêm, phần weaving phải xảy ra đủ sớm để compiler nhận biết chúng.
+Some AOP systems allow declaring additional **methods, fields, or type relationships** during weaving. If business code needs to compile against added members, weaving must occur early enough for the compiler to see them.
 
-Sửa loại khai báo này thường ảnh hưởng **cấu trúc lớp** chứ không chỉ thân phương thức. Không nên coi nó như bật một cờ log động. Hot redefine trên JVM tiêu chuẩn còn có các giới hạn riêng đối với thay đổi cấu trúc.
+Modifying such declarations typically affects **class structure**, not just method bodies. Do not treat it like flipping a dynamic log flag. Hot redefinition on a standard JVM also has specific restrictions on structural changes.
 
-### 3.2 Có phải restart cả máy chủ?
+### 3.2 Must the Whole Server Restart?
 
-Không nhất thiết **cả máy hoặc toàn cụm**. Thực tế có thể deploy nhiều instance song song rồi chuyển lưu lượng sang instance mới (rolling/canary deployment). Nhưng mỗi JVM instance chạy bản cũ thường phải **ngừng dùng định nghĩa lớp cũ** theo cách hợp lệ: restart process, thay application class loader hoặc một cơ chế cập nhật được hỗ trợ. Triển khai một JAR mới vào thư mục không tự nâng cấp những instance cũ.
+Not necessarily the **whole machine or whole cluster**. In practice, multiple instances can be deployed in parallel and traffic shifted to new instances (rolling/canary deployment). Still, each JVM instance running the old build usually must **stop using old class definitions** in a valid way: restarting the process, swapping the application class loader, or using a supported update mechanism. Dropping a new JAR into a directory does not auto-upgrade old instances.
 
-## 4. Post-compile weaving: sửa aspect làm thay đổi artifact nhị phân
+## 4. Post-Compile Weaving: Aspect Edits Alter Binary Artifacts
 
-**Binary weaving** nhận class/JAR đã biên dịch rồi tạo bản woven. Khi thay advice hoặc pointcut:
+**Binary weaving** takes compiled classes/JARs and produces a woven version. When advice or pointcuts change:
 
 ~~~text
 UNWOVEN library/app binaries
@@ -108,47 +108,47 @@ UNWOVEN library/app binaries
 UPDATED aspect definitions
              |
              v
-         Binary weaver
+        Binary weaver
              |
              v
-       NEW woven artifact
+      NEW woven artifact
              |
              v
-         Test / publish
+        Test / publish
              |
              v
-    Runtime loads new artifact
+   Runtime loads new artifact
 ~~~
 
-Các điểm cần lưu ý:
+Key considerations:
 
-- Nếu **input unwoven** vẫn như cũ, thường không cần biên dịch lại source nghiệp vụ; cần **dệt lại binary với định nghĩa aspect mới**.
-- Nếu **aspect được lưu dưới dạng source**, nó có thể phải compile như một phần bước weave.
-- Nếu input là JAR bên thứ ba, phải giữ **JAR gốc** để tái tạo bản woven khi pointcut thay đổi.
-- **Không weave lại lên output cũ** một cách tùy tiện: reweaving/idempotency phụ thuộc công cụ, có thể báo lỗi hoặc tạo kết quả khác.
-- Sau khi tạo woven JAR mới, phải kiểm tra **runtime thực sự nạp** bản mới, không phải artifact cũ trong classpath/container.
-- Các class đã được nạp trong JVM không tự đổi khi JAR được thay trên đĩa.
+- If **unwoven inputs** are unchanged, business sources usually do not need recompilation; **re-weave the binaries with the updated aspect definitions**.
+- If **aspects are stored as source**, they may need compiling as part of the weave step.
+- If input is a third-party JAR, keep the **original JAR** to regenerate the woven version when pointcuts change.
+- **Do not arbitrarily re-weave over old output**: reweaving/idempotency depends on the tool and may fail or yield different results.
+- After producing the new woven JAR, verify **runtime actually loads** the new build, not an old artifact on the classpath/container.
+- Classes already loaded in the JVM do not automatically change when the JAR on disk is replaced.
 
-### 4.1 Build cache rất dễ gây bản woven không đồng nhất
+### 4.1 Build Caches Easily Cause Inconsistent Woven Builds
 
-Một cache key dành cho bước dệt nên phản ánh ít nhất:
+A cache key for the weaving step should reflect at least:
 
-- Hash/version của **input class/JAR**.
-- Phiên bản và nội dung aspect hoặc aspect JAR.
-- Cấu hình pointcut, precedence, include/exclude filters.
-- Phiên bản weaver, JDK/class-file target.
-- Classpath/module path và các dependency ảnh hưởng đến match.
-- Tùy tool, metadata, generated sources hoặc weaving options.
+- Hash/version of **input classes/JARs**.
+- Version and content of aspects or aspect JARs.
+- Pointcut, precedence, and include/exclude filter configurations.
+- Weaver version, JDK/class-file target.
+- Classpath/module path and dependencies affecting matching.
+- Depending on the tool, metadata, generated sources, or weaving options.
 
-Nếu cache chỉ nhìn timestamp của source nghiệp vụ, sửa aspect có thể không invalidates lớp cần weave. Dẫn tới môi trường có phần artifact mang advice cũ, phần mang advice mới dù build vẫn báo thành công.
+If the cache inspects only timestamps of business source files, editing an aspect may fail to invalidate classes needing weaving. This leads to environments where part of the artifacts carry old advice and part carry new advice even though the build reports success.
 
-### 4.2 Những thay đổi cần cập nhật chữ ký số và nguồn gốc
+### 4.2 Changes Requiring Digital Signature and Provenance Updates
 
-Dệt một JAR đã ký làm thay đổi nội dung binary. Phát hành bản woven mới cần quản lý license/quyền sửa, integrity, metadata chữ ký, provenance và rollback; không giữ nhãn gây hiểu nhầm rằng JAR mới là bản gốc chưa đổi.
+Weaving a signed JAR modifies its binary content. Releasing a new woven build requires managing licenses/modification rights, integrity, signature metadata, provenance, and rollback; do not retain misleading labels suggesting the new JAR is the unmodified original.
 
-## 5. Load-time weaving: “lúc nạp” là ranh giới chính
+## 5. Load-Time Weaving: "Load Time" Is the Key Boundary
 
-Với **load-time weaving (LTW)**, bộ dệt can thiệp khi class loader định nghĩa lớp theo cấu hình phù hợp:
+With **load-time weaving (LTW)**, the weaver intervenes when a class loader defines a class under matching configuration:
 
 ~~~text
 Unwoven class bytes
@@ -163,61 +163,61 @@ Woven class definition installed in JVM
 Object instances and method executions
 ~~~
 
-Sửa pointcut hoặc cấu hình sau khi nhiều lớp đã được **defined/loaded** đặt ra câu hỏi: các lớp cũ có được dệt lại không? Trong load-time weaving thông thường, **không tự động**.
+Editing a pointcut or configuration after many classes have already been **defined/loaded** raises the question: are old classes re-woven? In ordinary load-time weaving, **not automatically**.
 
-Ví dụ:
+Example:
 
-1. JVM khởi động, class `A` được nạp với cấu hình aspect phiên bản 1.
-2. Sau đó cập nhật aspect phiên bản 2 để chọn thêm method trong `A`.
-3. Nếu không có cơ chế redefine/retransform dành cho lớp đã nạp, **`A` vẫn mang định nghĩa đã cài tại thời điểm nạp**.
-4. Một class `B` được nạp sau đó **có thể** được weave theo cấu hình mới nếu loader/agent thật sự sử dụng phiên bản mới, và nếu quy tắc nền tảng cho phép.
-5. Kết quả có thể là **hai tập lớp dùng chính sách khác nhau**, điều nguy hiểm khi aspect kiểm soát quyền hoặc audit bắt buộc.
+1. JVM starts; class `A` is loaded with aspect configuration version 1.
+2. Aspect configuration version 2 is later updated to also select methods in `A`.
+3. Without a redefine/retransform mechanism for loaded classes, **`A` retains the definition installed at load time**.
+4. A class `B` loaded afterward **may** be woven with the new config if the loader/agent actually picks up the new version and platform rules allow it.
+5. The result can be **two sets of classes enforcing different policies**, which is dangerous when aspects govern authorization or mandatory auditing.
 
-Trong một mô hình LTW có cấu hình aspect được chốt **trước khi loader nạp các kiểu cần dệt**, sửa cấu hình không thể chỉ “reload XML” rồi giả định aspect mới áp dụng cho mọi lớp cũ. Khi cần độ nhất quán trên toàn ứng dụng, restart hoặc redeploy dưới class loader mới thường dễ kiểm soát hơn.
+In an LTW model where aspect configuration is locked **before the loader loads target types**, changing config cannot simply "reload XML" and assume the new aspect applies to all old classes. When application-wide consistency is required, restarting or redeploying under a new class loader is usually easier to control.
 
-### 5.1 Class loader quyết định phạm vi dệt
+### 5.1 Class Loaders Determine Weaving Scope
 
-Các thành phần có thể được nạp qua loader khác nhau:
+Components may be loaded through different loaders:
 
-- Loader của ứng dụng.
-- Loader dành cho plug-in hoặc mô-đun.
-- Loader cha chia sẻ thư viện.
-- Loader riêng của môi trường thử nghiệm.
+- Application loader.
+- Plugin or module loaders.
+- Parent loaders sharing libraries.
+- Test-environment-specific loaders.
 
-Một weaver có thể chỉ can thiệp vào những class loader mà nó kiểm soát hoặc đã được đăng ký. Khi restart một module bằng loader mới, lớp thuộc loader cha có thể **vẫn là phiên bản cũ**. Phải xác định đúng **class nào được định nghĩa bởi loader nào**, và không chỉ dựa vào tên package.
+A weaver may intervene only on class loaders it controls or is registered for. When restarting a module with a new loader, classes belonging to a parent loader may **remain the old version**. Identify precisely **which class is defined by which loader**, rather than relying only on package names.
 
-### 5.2 Restart và reloading có phải cùng một điều?
+### 5.2 Are Restarting and Reloading the Same Thing?
 
-Không. **Reload bằng class loader mới** có thể nạp một bản class mới trong cùng process, nhưng object instance cũ, static state và tham chiếu từ loader cũ vẫn có thể tồn tại. Nếu những tham chiếu đó không được dọn, dễ có memory leak hoặc hành vi pha trộn giữa nhiều phiên bản.
+No. **Reloading with a new class loader** can load a new class version inside the same process, yet old object instances, static state, and references from the old loader may linger. If those references are not cleaned up, memory leaks or mixed behavior across versions can easily occur.
 
-**Restart process** cho một JVM mới với cấu hình và artifact được kiểm soát, nhưng cũng kéo theo vấn đề availability, session, state và rollout; không đồng nghĩa dừng toàn hệ thống khi triển khai nhiều instance.
+**Restarting a process** gives a clean JVM with controlled config and artifacts, though it also brings availability, session, state, and rollout considerations; it does not imply stopping the whole system when deploying across multiple instances.
 
-## 6. Đừng nhầm LTW với runtime instrumentation
+## 6. Do Not Confuse LTW with Runtime Instrumentation
 
-Java có gói `java.lang.instrument` cung cấp API cho các **agent** biến đổi mã lớp. Trong một số điều kiện, agent có thể hỗ trợ:
+Java's `java.lang.instrument` package provides APIs for **agents** to transform class code. Under certain conditions, an agent can support:
 
-- `Instrumentation.isRetransformClassesSupported()` và `retransformClasses(...)`: yêu cầu biến đổi lại những class đã nạp.
-- `Instrumentation.isRedefineClassesSupported()` và `redefineClasses(...)`: thay định nghĩa class bằng class-file bytes mới.
-- `Instrumentation.isModifiableClass(...)`: kiểm tra class cụ thể có thể bị thay hay không.
+- `Instrumentation.isRetransformClassesSupported()` and `retransformClasses(...)`: request re-transformation of already-loaded classes.
+- `Instrumentation.isRedefineClassesSupported()` and `redefineClasses(...)`: replace class definitions with new class-file bytes.
+- `Instrumentation.isModifiableClass(...)`: check whether a specific class can be modified.
 
-Nhưng **đây là các khả năng tùy chọn**, cần manifest/cấu hình agent thích hợp và được JVM thực tế hỗ trợ. Không thể mặc định một bộ LTW hoặc một agent AOP bất kỳ cung cấp cơ chế hot reweave.
+However, **these are optional capabilities**, requiring proper agent manifest/configuration and actual JVM support. Do not assume an arbitrary LTW tool or AOP agent provides hot re-weaving.
 
-Các giới hạn quan trọng của cơ chế JVM phổ biến:
+Important limitations of common JVM mechanisms:
 
-- Redefine/retransform có các hạn chế về **thay đổi cấu trúc**, ví dụ không tự do thêm/bỏ field hoặc method, đổi method signature hay cấu trúc kế thừa trong mô hình JVM TI tương ứng.
-- Không phải mọi class đều modifiable.
-- Các **stack frame đang hoạt động** có thể tiếp tục chạy bytecode cũ; các lần invoke mới có thể dùng định nghĩa mới theo hợp đồng instrumentation.
-- Cập nhật định nghĩa lớp **không tự chạy lại class initializer** và không tự reset giá trị static field hiện có.
-- Bytecode mới phải hợp lệ với verifier/runtime và tương thích việc liên kết tới lớp khác.
-- Trạng thái aspect/proxy đang sống có thể không đổi nếu agent chỉ sửa code của một lớp nhưng không thay object/state khác.
+- Redefine/retransform impose limits on **structural changes**, such as not freely adding/removing fields or methods, changing method signatures, or altering inheritance hierarchy in the corresponding JVM TI model.
+- Not every class is modifiable.
+- **Active stack frames** can continue running old bytecode; new invocations can use the new definition per the instrumentation contract.
+- Updating a class definition **does not automatically re-run class initializers** and does not reset existing static field values.
+- New bytecode must pass verifier/runtime checks and stay compatible with linkages to other classes.
+- Live aspect/proxy state may remain unchanged if an agent modifies only one class's code without updating other objects/state.
 
-**Kết luận của phần này:** runtime redefinition có thể giảm nhu cầu restart trong một số trường hợp, nhưng không phải công tắc thần kỳ để thay mọi pointcut, sinh bất kỳ thành viên mới hoặc áp dụng đồng nhất lên mọi frame/class ngay lập tức.
+**Conclusion of this section:** runtime redefinition can reduce restarts in certain scenarios, yet it is not a magic switch to change arbitrary pointcuts, generate arbitrary new members, or apply uniformly to all active frames/classes immediately.
 
-## 7. Runtime proxy/wrapper: có thể đổi hành vi mà không đổi bytecode
+## 7. Runtime Proxy/Wrapper: Behavior Can Change Without Changing Bytecode
 
-Một kiến trúc **runtime wrapper/proxy** có thể đọc cấu hình động ở mỗi lần gọi. Khi đó có thể thay đổi hành vi advice đã cài đặt bằng cách cập nhật một **state holder** thread-safe.
+A **runtime wrapper/proxy** architecture can read dynamic configuration on each invocation. That allows altering already-installed advice behavior by updating a thread-safe **state holder**.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 Caller
@@ -232,34 +232,34 @@ Stable wrapper/proxy
 Target business method
 ~~~
 
-Nếu wrapper được thiết kế đọc cấu hình theo **một snapshot trên mỗi lời gọi**, nó có thể bật/tắt tracing hoặc thêm validation đã viết sẵn **không cần rebuild class hoặc restart process**. Tuy nhiên:
+If the wrapper is designed to read config as **one snapshot per call**, it can toggle tracing or pre-written validation **without rebuilding classes or restarting the process**. However:
 
-- Wrapper chỉ bao phủ các lời gọi đi **qua nó**.
-- Nếu pointcut ban đầu không chọn một method nào, **đổi cờ logic** không tự tạo wrapper tại method ấy.
-- Nếu cần thêm kiểu join point không được mô hình proxy hỗ trợ, phải dùng kỹ thuật can thiệp thích hợp.
-- Nếu không thiết kế để thay handler/interceptor chain động, việc sửa lớp implementation của proxy có thể vẫn cần rebuild/redeploy.
-- Bật/tắt một policy được thiết kế sẵn khác với thay source của advice bằng một source mới và mong nó xuất hiện ngay ở JVM cũ.
+- The wrapper covers only calls passing **through it**.
+- If the initial pointcut did not select a method, **flipping a logic flag** does not magically create a wrapper around that method.
+- If a join point kind unsupported by the proxy model must be added, an appropriate interception technique is required.
+- Unless designed to swap handlers/interceptor chains dynamically, editing the proxy implementation class may still require rebuild/redeploy.
+- Toggling a pre-built policy differs from replacing advice source with new source code and expecting it to appear immediately in the old JVM.
 
-### 7.1 Phân biệt ba dạng thay đổi
+### 7.1 Distinguishing Three Kinds of Changes
 
-| Tình huống | Có thể đổi động trong wrapper thiết kế phù hợp? |
+| Scenario | Can Be Changed Dynamically in a Suitably Designed Wrapper? |
 | --- | --- |
-| Bật/tắt logging code **đã tồn tại** | Có thể: đổi cờ cấu hình |
-| Thay ngưỡng cảnh báo đã được advice đọc động | Có thể: cập nhật cấu hình |
-| Đổi `execution(pay)` thành `execution(refund)` ở class không hề được chặn | Không tự động chỉ bằng cờ; cần cập nhật phạm vi can thiệp |
-| Thay bytecode của một phương thức nghiệp vụ đã nạp | Không chỉ bằng cờ; cần deploy/reload/instrumentation phù hợp |
-| Thêm field/method vào class đã định nghĩa | Không chỉ bằng cờ hoặc hot redefine tùy ý |
-| Đổi thứ tự interceptor chain | Có thể nếu chuỗi được thiết kế thay động và cập nhật nhất quán; không bảo đảm ở mọi proxy |
+| Enable/disable logging code **that already exists** | Possible: toggle config flag |
+| Change warning threshold already read dynamically by advice | Possible: update config |
+| Change `execution(pay)` to `execution(refund)` on an unintercepted class | Not automatically by a flag alone; requires updating interception scope |
+| Change bytecode of an already-loaded business method | Not by a flag alone; requires appropriate deploy/reload/instrumentation |
+| Add field/method to an already-defined class | Not by a flag or arbitrary hot redefinition |
+| Change interceptor chain order | Possible if chain is designed for dynamic swapping and updated consistently; not guaranteed for every proxy |
 
-Khi đổi handler/chain lúc chạy, cần tránh lỗi **trộn cấu hình nửa cũ/nửa mới** trong một request. Một kỹ thuật là lưu một đối tượng cấu hình **bất biến** và thay tham chiếu nguyên tử, để từng invocation lấy một snapshot nhất quán.
+When changing handlers/chains at runtime, avoid **half-old/half-new mixed config** within a single request. One technique is storing an **immutable** configuration object and swapping its reference atomically so each invocation captures one consistent snapshot.
 
-## 8. Ví dụ Java 17 chạy độc lập: cập nhật chính sách khi tiến trình đang chạy
+## 8. Standalone Java 17 Example: Updating Policy While the Process Runs
 
-Chương trình sau minh họa **một lớp bọc thủ công mang ngữ nghĩa advice**, không phải cú pháp aspect của bộ AOP nào. Mục tiêu là thấy rõ: thay đổi **cờ xử lý trong advice đã được lắp sẵn** có thể có hiệu lực ở lần gọi sau **mà không rebuild hoặc restart**.
+The following program illustrates **a hand-written wrapper carrying advice semantics**, not the aspect syntax of any AOP framework. The goal is to clearly see: changing **processing flags inside pre-installed advice** can take effect on subsequent calls **without rebuilding or restarting**.
 
-Ta dùng `AtomicReference<Policy>` và `record Policy` bất biến. Wrapper chụp một policy duy nhất khi bắt đầu mỗi lời gọi để xử lý đồng nhất trong suốt lần đó.
+We use `AtomicReference<Policy>` and an immutable `record Policy`. The wrapper captures a single policy at the start of each call for consistent processing throughout that invocation.
 
-Lưu toàn bộ mã dưới tên `DynamicAdvicePolicyDemo.java`:
+Save the entire code as `DynamicAdvicePolicyDemo.java`:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicReference;
@@ -290,7 +290,7 @@ public class DynamicAdvicePolicyDemo {
 
         @Override
         public String execute(String id) {
-            Policy current = policy.get(); // Một snapshot cho lần gọi.
+            Policy current = policy.get(); // One snapshot for this call.
             if (current.trace()) {
                 System.out.println("ADVICE BEFORE");
             }
@@ -326,7 +326,7 @@ public class DynamicAdvicePolicyDemo {
         System.out.println("CASE original");
         System.out.println("RESULT " + task.execute("A"));
 
-        // Thay cấu hình; không tạo lớp/proxy mới và không restart.
+        // Change config; no new class/proxy created and no restart.
         setting.set(new Policy(true, true));
         System.out.println("CASE live-update");
         System.out.println("RESULT " + task.execute("B"));
@@ -345,7 +345,7 @@ public class DynamicAdvicePolicyDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17+:
+Compile and run on JDK 17+:
 
 ~~~bash
 javac DynamicAdvicePolicyDemo.java
@@ -372,30 +372,30 @@ BUSINESS C
 RESULT done:C
 ~~~
 
-### 8.1 Kết quả minh họa điều gì?
+### 8.1 What Do the Results Illustrate?
 
-**Lần A:** wrapper tồn tại nhưng `trace=false`, `validate=false`. Nó gọi nghiệp vụ và trả `done:A` mà không in advice.
+**Call A:** the wrapper exists, yet `trace=false`, `validate=false`. It calls business logic and returns `done:A` without printing advice.
 
-**Cập nhật cấu hình:** `setting.set(new Policy(true, true))` thay object Policy bằng thao tác nguyên tử. Không có bước compile/weave/reload class; chỉ thay state được wrapper đọc ở lần gọi sau.
+**Config update:** `setting.set(new Policy(true, true))` replaces the Policy object atomically. There is no compile/weave/class-reload step; only the state read by the wrapper on subsequent calls changes.
 
-**Lần B:** wrapper đọc snapshot mới, in BEFORE, gọi nghiệp vụ và in AFTER với kết quả.
+**Call B:** the wrapper reads the new snapshot, prints BEFORE, invokes business logic, and prints AFTER with the result.
 
-**Lần ID rỗng:** cấu hình `validate=true` làm wrapper ném `IllegalArgumentException` **trước khi gọi** BusinessTask; vẫn in nhánh ADVICE ERROR vì trace đang bật. Không có dòng `BUSINESS` cho request này.
+**Empty ID call:** `validate=true` makes the wrapper throw `IllegalArgumentException` **before calling** `BusinessTask`; it still prints the ADVICE ERROR branch because tracing is on. No `BUSINESS` line appears for this request.
 
-**Lần C:** trace được tắt lại nhưng validation vẫn bật; nghiệp vụ nhận ID hợp lệ, kết quả trả bình thường không có dòng tracing.
+**Call C:** tracing is disabled again while validation remains enabled; business receives a valid ID and returns normally with no tracing output.
 
-### 8.2 Những điều ví dụ KHÔNG chứng minh
+### 8.2 What the Example Does NOT Prove
 
-- Không có một bộ weaver tự chèn advice hoặc một ngôn ngữ pointcut thực sự. Đây là **wrapper Java thủ công** mô phỏng hành vi AOP ở một điểm đã được bọc.
-- Không thêm join point mới; `Task.execute` đã có wrapper từ đầu.
-- Không thay bytecode của `BusinessTask`, không redefine class, không cài agent và không động đến class loader.
-- Nếu gọi trực tiếp `new BusinessTask().execute("X")`, wrapper không nhìn thấy; do đó không thể lấy ví dụ này làm bằng chứng về phạm vi phủ của một chính sách an ninh bắt buộc.
-- `AtomicReference` giúp thay tham chiếu policy an toàn, nhưng **không tự đồng bộ rollout trên nhiều JVM** hoặc đảm bảo yêu cầu đang chạy đổi policy giữa chừng; mỗi invocation trong ví dụ chụp một snapshot.
-- Mã cố ý không tích hợp nguồn xác thực. Nếu validation ở production liên quan bảo mật, mọi đường vào phải được kiểm soát ở ranh giới đáng tin, không phụ thuộc duy nhất vào một cờ có thể bị tắt sai.
+- There is no weaver auto-injecting advice or real pointcut language. This is a **manual Java wrapper** simulating AOP behavior at an already-wrapped point.
+- No new join point is added; `Task.execute` was wrapped from the start.
+- It does not alter `BusinessTask` bytecode, redefine classes, install agents, or touch class loaders.
+- If `new BusinessTask().execute("X")` is called directly, the wrapper does not see it; thus this example cannot be used as proof of coverage for a mandatory security policy.
+- `AtomicReference` safely swaps the policy reference, yet **does not automatically synchronize rollouts across multiple JVMs** or make in-flight requests switch policies mid-way; each invocation in the example captures one snapshot.
+- The code intentionally integrates no authentication source. If validation in production affects security, every entry path must be enforced at a trusted boundary rather than relying solely on a flag that could be misconfigured off.
 
-## 9. Ví dụ luồng xây dựng lại ở compile-time/post-compile
+## 9. Example Rebuild Flow in Compile-Time/Post-Compile Weaving
 
-Đối với hệ thống compile-time hoặc binary weaving, khi sửa pointcut nên áp dụng pipeline:
+For compile-time or binary weaving systems, when modifying a pointcut apply the pipeline:
 
 ~~~text
 1. Edit aspect source / pointcut / precedence
@@ -407,11 +407,11 @@ RESULT done:C
 7. Verify runtime loaded the intended version
 ~~~
 
-Sơ đồ ở trên là **quy trình khái niệm**, không phải cú pháp lệnh chung cho mọi weaver.
+The diagram above is a **conceptual workflow**, not command syntax shared by every weaver.
 
-### 9.1 Ví dụ logic trước/sau thay pointcut
+### 9.1 Logic Before/After Pointcut Change
 
-Trước thay đổi:
+Before change:
 
 ~~~text
 P_v1 = execution(payment.process(..))
@@ -419,7 +419,7 @@ Advice applies to:
     payment.process
 ~~~
 
-Sau thay đổi:
+After change:
 
 ~~~text
 P_v2 = execution(payment.process(..))
@@ -429,11 +429,11 @@ Advice should apply to:
     refund.process
 ~~~
 
-Đây là **giả mã mô tả tập điểm**, không phải cú pháp AOP dùng chung. Với weaver tạo mã lúc build, phần `refund.process` phải thực sự xuất hiện trong bản woven mới. Nếu runtime vẫn dùng class chưa dệt hoặc chỉ có `P_v1`, việc sửa source của aspect không thể làm advice tự xuất hiện ở `refund`.
+This is **pseudocode describing the set of points**, not universal AOP syntax. With a weaver generating code at build time, `refund.process` must actually appear in the newly woven build. If runtime keeps using unwoven classes or only `P_v1`, editing the aspect source cannot make advice appear on `refund`.
 
-### 9.2 Khi nào chỉ cần sửa cấu hình?
+### 9.2 When Is Editing Configuration Enough?
 
-Nếu một aspect đã có điều kiện động:
+If an aspect already has a dynamic condition:
 
 ~~~text
 selected join point = all operations needed
@@ -443,46 +443,46 @@ within advice:
     proceed
 ~~~
 
-thay `traceEnabled` có thể chỉ là thao tác cập nhật cấu hình, **nếu advice đã được weave/chặn ở đúng phạm vi**, cấu hình được đọc động và bộ phận quản lý cấu hình bảo đảm tính nhất quán. Việc đặt pointcut quá rộng để cho phép đổi tùy ý về sau lại có **chi phí và rủi ro**: mọi join point trong phạm vi vẫn có thể chịu overhead của phần kiểm tra động.
+changing `traceEnabled` can be just a config update, **provided advice was already woven/intercepted across the right scope**, configuration is read dynamically, and config management guarantees consistency. Setting an overly broad pointcut just to allow arbitrary future toggles carries **cost and risk**: every join point in scope can still incur the overhead of dynamic checks.
 
-## 10. Sửa aspect ảnh hưởng tới thứ tự advice và trạng thái
+## 10. Aspect Changes Affect Advice Ordering and State
 
-### 10.1 Precedence có thể thay đổi ranh giới an ninh
+### 10.1 Precedence Can Alter Security Boundaries
 
-Giả sử:
+Suppose:
 
 ~~~text
 Authorize(Cache(Business))
 ~~~
 
-Authorization bao ngoài Cache: khi cache hit, quyền vẫn được kiểm tra trước. Nếu thay cấu hình/precedence thành:
+Authorization wraps outside Cache: even on a cache hit, permissions are checked first. If precedence/config is changed to:
 
 ~~~text
 Cache(Authorize(Business))
 ~~~
 
-một cache hit ở ngoài có thể **không gọi tiếp** và bỏ qua kiểm tra bên trong. Vì vậy thay precedence **không chỉ là sửa thứ tự log**, và phải được triển khai/test như một thay đổi ngữ nghĩa có ảnh hưởng tới bảo mật.
+an outer cache hit may **skip proceeding** and bypass the inner check. Hence changing precedence **is not merely reordering logs**, and must be deployed/tested as a semantic change impacting security.
 
-### 10.2 Thay trạng thái aspect có thể khác thay mã advice
+### 10.2 Changing Aspect State Can Differ from Changing Advice Code
 
-Một aspect có thể chứa bộ đếm, cache, dữ liệu tạm, cấu hình theo instance hoặc theo thread. Khi triển khai mã aspect mới, phải xác định:
+An aspect can hold counters, caches, temporary data, or instance/thread-scoped configuration. When deploying new aspect code, determine:
 
-- Trạng thái cũ có còn tồn tại trong object cũ không?
-- Có tạo aspect instance mới, hay giữ instance cũ và chỉ đổi code?
-- Có cần migrate hoặc reset counters/caches/registrations?
-- Thread-local values có được cleanup đúng không?
-- Có nhiều class loader/phiên bản aspect cùng hiện diện không?
-- Các request đang chạy sẽ dùng rule cũ hay mới?
+- Does old state persist in old objects?
+- Are new aspect instances created, or are old instances kept while only code changes?
+- Do counters/caches/registrations need migrating or resetting?
+- Are thread-local values cleaned up properly?
+- Are multiple class loaders/aspect versions present simultaneously?
+- Will in-flight requests use old or new rules?
 
-Nếu chỉ đổi một cờ trong state holder, mã class không đổi. Nếu thêm field vào class đã nạp, hot redefine có thể không hỗ trợ. Nếu chuyển cả loader, object cũ còn tham chiếu có thể vẫn sử dụng aspect cũ, gây hành vi pha trộn.
+Changing only a flag in a state holder leaves class code unchanged. Adding a field to an already-loaded class may not be supported by hot redefinition. Switching loaders entirely can leave old objects holding references to the old aspect, causing mixed behavior.
 
-### 10.3 Những điểm mới sinh ở runtime
+### 10.3 New Points Generated at Runtime
 
-Nếu một plugin hoặc generator nạp class mới sau lúc cấu hình weaving thay đổi, tùy load-time weaver, class ấy **có thể** được dệt theo phiên bản mới. Nhưng điều đó **không** có nghĩa class trước đó đã được cập nhật. Nguy cơ mixed-version là đáng kể khi cùng một chính sách audit hay authorization phải áp dụng nhất quán.
+If a plugin or generator loads new classes after weaving configuration changes, depending on the load-time weaver, those classes **may** be woven with the new version. Yet that does **not** mean earlier classes were updated. Mixed-version risk is significant when an auditing or authorization policy must apply uniformly.
 
-## 11. Triển khai thực tế: có cần downtime không?
+## 11. Real-World Deployment: Is Downtime Required?
 
-Một hệ thống nhiều instance có thể thực hiện **rolling deployment**:
+A multi-instance system can perform a **rolling deployment**:
 
 ~~~text
 Instance A: old woven version
@@ -494,116 +494,116 @@ Deploy new version to B and verify
 Deploy new version to C and verify
 ~~~
 
-Trong giai đoạn chuyển đổi có thể đồng thời tồn tại **hai phiên bản aspect**. Nếu aspect ảnh hưởng bảo mật, serialization, transaction hoặc giao thức liên hệ giữa instance, phải xác định có chấp nhận giai đoạn này không.
+During the transition, **two aspect versions** can coexist simultaneously. If the aspect affects security, serialization, transactions, or cross-instance protocols, verify whether that window is acceptable.
 
-Các chiến lược thường cần cân nhắc:
+Strategies to consider:
 
-- **Rolling update:** thay dần các instance; bảo đảm policy giữa phiên bản cũ/mới có thể cùng tồn tại an toàn.
-- **Blue–green:** chuẩn bị nhóm instance mới, test rồi chuyển lưu lượng; cần kiểm tra trạng thái/dữ liệu chia sẻ.
-- **Canary:** áp dụng cho tỷ lệ lưu lượng nhỏ và đo hành vi trước mở rộng.
-- **Restart có kế hoạch:** khi trạng thái hoặc class loader khiến hot swap không an toàn.
-- **Dynamic toggle:** dành cho hành vi đã được thiết kế bật/tắt an toàn, không dùng để thay thế mọi bước kiểm thử.
+- **Rolling update:** replace instances gradually; ensure old/new policy versions can coexist safely.
+- **Blue–green:** prepare a new instance group, test, then shift traffic; check shared state/data.
+- **Canary:** apply to a small traffic percentage and measure behavior before expanding.
+- **Planned restart:** when state or class loaders make hot swapping unsafe.
+- **Dynamic toggle:** for behavior designed to toggle safely, not as a substitute for testing.
 
-“Không phải restart toàn cụm” khác với “không instance nào phải restart”. Việc cần dừng một JVM để dùng class woven mới có thể vẫn được che giấu khỏi người dùng bằng kiến trúc triển khai nhiều bản sao và chuyển lưu lượng thích hợp.
+"Not restarting the whole cluster" differs from "no instance needs to restart." Stopping individual JVMs to load newly woven classes can still be hidden from users via multi-replica deployment architectures and proper traffic shifting.
 
-## 12. Kiểm thử trước khi quyết định không restart
+## 12. Testing Before Deciding Not to Restart
 
-| Thay đổi | Kiểm tra bắt buộc |
+| Change | Mandatory Checks |
 | --- | --- |
-| Advice log đổi cách ghi | Mã mới thật sự được gọi? Có lộ dữ liệu nhạy cảm? Có lỗi khi log? |
-| Pointcut được mở rộng | Join point mới xuất hiện trong artifact/trace đúng như ý định? |
-| Pointcut thu hẹp | Các lớp cũ có còn chứa advice trước đây không? |
-| Precedence đổi | Authorization, transaction, audit, cache và retry còn đúng thứ tự không? |
-| LTW config đổi | Những class đã nạp có được cập nhật hay chỉ những class nạp sau? |
-| Proxy handler đổi động | Mọi proxy thực sự nhìn state/chain mới? Lời gọi đang chạy có snapshot ổn định? |
-| Agent retransform | JVM/agent cho phép? Class modifiable? Thay đổi có nằm trong giới hạn? |
-| Code thêm field/method | Có thuộc thay đổi cấu trúc không được hot redefine hỗ trợ? |
-| Build cache/incremental | Clean build và incremental tạo tập join point/behavior tương đương? |
-| Library dependency đổi | Classpath/module path và binary compatibility còn đúng? |
-| Rolling deployment | Hai phiên bản policy có thể cùng tồn tại an toàn? |
-| Rollback | Có artifact/config cũ và cơ chế trở lại trạng thái ổn định? |
+| Logging advice changes format | Is new code actually invoked? Does it leak sensitive data? Does logging throw errors? |
+| Pointcut broadened | Do new join points appear in artifacts/traces as intended? |
+| Pointcut narrowed | Do old classes still retain prior advice? |
+| Precedence changed | Are authorization, transaction, audit, cache, and retry in the right order? |
+| LTW config changed | Are loaded classes updated or only subsequently loaded ones? |
+| Proxy handler swapped dynamically | Do all proxies really see the new state/chain? Do in-flight calls have stable snapshots? |
+| Agent retransform | Do JVM/agent permit it? Are classes modifiable? Are changes within limits? |
+| Code adds fields/methods | Is this a structural change unsupported by hot redefine? |
+| Build cache/incremental | Do clean and incremental builds produce equivalent join points/behavior? |
+| Library dependency changed | Are classpath/module path and binary compatibility still valid? |
+| Rolling deployment | Can two policy versions coexist safely? |
+| Rollback | Are old artifacts/configs and a mechanism to restore stable state available? |
 
-### 12.1 Ba lớp xác minh
+### 12.1 Three Layers of Verification
 
-**Xác minh artifact:** hash/version, bytecode được dệt, danh sách join point, đúng JAR trên classpath, không instrument trùng.
+**Artifact verification:** hash/version, woven bytecode, join point list, right JAR on classpath, no duplicate instrumentation.
 
-**Xác minh runtime:** advice thực sự chạy trên những đường gọi cần thiết, thứ tự before/after, kết quả và ngoại lệ được bảo toàn, lỗi và cleanup đúng.
+**Runtime verification:** advice actually executes on required call paths, before/after order, results and exceptions preserved, error and cleanup behavior correct.
 
-**Xác minh vận hành:** rollout và rollback, nhiều instance, thời điểm áp dụng cấu hình, metrics/audit, hiệu năng, dữ liệu nhạy cảm và policy consistency.
+**Operational verification:** rollout and rollback, multiple instances, timing of config application, metrics/audits, performance, sensitive data, and policy consistency.
 
-Chỉ thấy file build mới hoặc log “configuration reloaded” không đủ chứng minh toàn bộ hệ thống đã chuyển sang aspect phiên bản mới.
+Merely seeing a new build file or a "configuration reloaded" log does not prove the entire system has switched to the new aspect version.
 
-## 13. Những ngộ nhận cần tránh
+## 13. Misconceptions to Avoid
 
-1. **“Sửa source aspect là JVM tự nhận.”** Sai khi class/advice đã compile/weave và nạp mà không có cơ chế cập nhật.
-2. **“Post-compile weaving phải biên dịch lại mọi source nghiệp vụ.”** Không nhất thiết; có thể dệt lại từ binary chưa dệt, nhưng phải cập nhật mọi artifact bị ảnh hưởng.
-3. **“Đổi pointcut giống đổi ngưỡng log.”** Không: pointcut có thể đổi tập join point cần can thiệp.
-4. **“Load-time weaving luôn áp dụng ngay cả class đã nạp.”** Không; thường phải reload/restart hoặc dùng instrumentation hỗ trợ riêng.
-5. **“Thay JAR trên đĩa làm JVM đang chạy dùng code mới.”** Không tự động thay định nghĩa class đã nạp.
-6. **“Mọi JVM đều hỗ trợ retransform/redefine mọi class.”** Sai; năng lực tùy JVM/agent và từng class.
-7. **“Đổi mọi cấu trúc class đều có thể hot swap.”** Không; có giới hạn field/method/inheritance trong các cơ chế chuẩn tương ứng.
-8. **“Tất cả stack frame lập tức chạy code mới.”** Sai với các phương thức đang active theo ngữ nghĩa instrumentation.
-9. **“Bật/tắt tracing không cần restart nên thêm execution join point cũng không cần.”** Không suy được; thay cờ không làm xuất hiện hook mới.
-10. **“Đổi cấu hình LTW rồi class cũ và mới chắc chắn đồng bộ.”** Không; thời điểm nạp và loader có thể gây mixed-version.
-11. **“Một proxy được tạo một lần luôn đọc chain mới.”** Chỉ đúng khi được thiết kế thay chain/config động.
-12. **“Reweaving luôn idempotent.”** Không có bảo đảm chung, phải theo hợp đồng công cụ.
-13. **“Thứ tự tệp aspect quyết định advice precedence.”** Không thể dựa vào thứ tự file nếu mô hình không định nghĩa.
-14. **“Restart toàn cụm là cách duy nhất.”** Không; có triển khai từng instance, nhưng tính nhất quán policy phải kiểm tra.
-15. **“Có thể bỏ kiểm thử vì chỉ đổi log.”** Sai: advice có thể gây lỗi, tăng overhead hoặc rò dữ liệu.
+1. **"Editing aspect source makes the JVM pick it up automatically."** False when classes/advice are already compiled/woven and loaded without an update mechanism.
+2. **"Post-compile weaving must recompile all business source."** Not necessarily; unwoven binaries can be re-woven, yet all affected artifacts must be updated.
+3. **"Changing a pointcut is like changing a log threshold."** No: a pointcut can change the set of intercepted join points.
+4. **"Load-time weaving always applies even to already-loaded classes."** No; usually requires reload/restart or separate instrumentation support.
+5. **"Replacing the JAR on disk makes the running JVM use the new code."** Does not automatically replace already-loaded class definitions.
+6. **"Every JVM supports retransforming/redefining every class."** False; capabilities depend on the JVM/agent and each class.
+7. **"Any class structural change can be hot-swapped."** No; field/method/inheritance limits apply in the corresponding standard mechanisms.
+8. **"All stack frames immediately run the new code."** False for active methods under instrumentation semantics.
+9. **"Since toggling tracing needs no restart, adding a new execution join point needs none either."** Does not follow; flipping a flag does not create a new hook.
+10. **"After changing LTW config, old and new classes are definitely in sync."** No; load timing and loaders can produce mixed versions.
+11. **"A proxy created once always reads the new chain."** True only when designed for dynamic chain/config replacement.
+12. **"Reweaving is always idempotent."** No universal guarantee; follow the tool's contract.
+13. **"Aspect file order determines advice precedence."** Cannot rely on file order unless defined by the model.
+14. **"Cluster-wide restart is the only way."** No; per-instance rollout is possible, though policy consistency must be verified.
+15. **"Tests can be skipped because only logging changed."** False: advice can introduce errors, overhead, or data leaks.
 
-## 14. Checklist ra quyết định
+## 14. Decision Checklist
 
-Khi nhận yêu cầu thay một aspect đang dùng trong production, hãy đi theo thứ tự:
+When asked to modify an aspect used in production, proceed in order:
 
-1. **Định danh thay đổi:** sửa source advice, pointcut, precedence, inter-type, state hay chỉ config?
-2. **Xác nhận mô hình dệt:** compile-time, post-compile, LTW, runtime proxy, hay hỗn hợp?
-3. **Phân tích phạm vi:** những join point/class nào đã hoặc sẽ chịu ảnh hưởng?
-4. **Xác minh thời điểm nạp:** class mục tiêu đã được định nghĩa trong JVM chưa? Qua class loader nào?
-5. **Chọn cơ chế cập nhật:** rebuild/reweave, new class loader, process restart, dynamic chain/config, hay runtime instrumentation được hỗ trợ?
-6. **Kiểm tra tính năng:** nếu hot redefine/retransform, JVM và agent có thực sự hỗ trợ class ấy và kiểu thay đổi này không?
-7. **Bảo toàn trạng thái:** aspect instances, caches, counters, thread context, transactions và active frames sẽ ra sao?
-8. **Đóng gói:** artifact/version/manifest/dependencies/provenance đúng chưa? Có bản unwoven để tái tạo?
-9. **Kiểm thử:** success/error, call/execution, proxy bypass, security, audit, retry, short-circuit, overhead.
-10. **Rollout và rollback:** thay từng instance hay toàn bộ, có giai đoạn mixed-version không?
-11. **Quan sát:** kiểm chứng bằng trace và kết quả thực tế rằng **phiên bản mới đang có hiệu lực**.
-12. **Tài liệu hóa:** ghi rõ điều kiện nào không restart, điều kiện nào bắt buộc restart hoặc reload.
+1. **Identify the change:** modifying advice source, pointcut, precedence, inter-type, state, or only config?
+2. **Confirm weaving model:** compile-time, post-compile, LTW, runtime proxy, or hybrid?
+3. **Analyze scope:** which join points/classes are or will be affected?
+4. **Verify load timing:** have target classes already been defined in the JVM? Under which class loaders?
+5. **Choose update mechanism:** rebuild/reweave, new class loader, process restart, dynamic chain/config, or supported runtime instrumentation?
+6. **Check capabilities:** if hot redefine/retransform, do the JVM and agent genuinely support that class and change kind?
+7. **Preserve state:** what happens to aspect instances, caches, counters, thread context, transactions, and active frames?
+8. **Packaging:** are artifact/version/manifest/dependencies/provenance right? Is there an unwoven baseline to regenerate from?
+9. **Testing:** success/error, call/execution, proxy bypass, security, audit, retry, short-circuit, overhead.
+10. **Rollout and rollback:** per-instance or all at once; is there a mixed-version window?
+11. **Observe:** verify via traces and actual outcomes that **the new version is in effect**.
+12. **Document:** clearly state which conditions need no restart and which require restart or reload.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Bài 1.** Aspect đang được compile-time weave chọn `execution(pay)`. Đổi pointcut để chọn thêm `execution(refund)`, rồi chỉ thay tệp cấu hình mà không xây lại lớp `refund`. Có chắc advice sẽ xuất hiện tại `refund`?
+**Exercise 1.** A compile-time woven aspect selects `execution(pay)`. The pointcut is updated to also select `execution(refund)`, and only the config file is changed without rebuilding the `refund` class. Is advice guaranteed to appear on `refund`?
 
-**Đáp:** không. Tập join point đã dệt thường được quyết định khi build; cần weave lại các class chịu ảnh hưởng và chạy artifact mới.
+**Answer:** no. The woven join point set is normally decided at build time; impacted classes must be re-woven and the new artifact executed.
 
-**Bài 2.** Một JAR được binary weave hôm qua. Hôm nay thay source aspect, nhưng JVM vẫn chạy class cũ. Chỉ thay JAR woven trên đĩa có đủ?
+**Exercise 2.** A JAR was binary-woven yesterday. Today the aspect source changes, yet the JVM is still running old classes. Is replacing the woven JAR on disk sufficient?
 
-**Đáp:** không. Phải bảo đảm runtime **nạp định nghĩa mới** qua restart/reload hoặc khả năng redefine/retransform phù hợp.
+**Answer:** no. You must ensure runtime **loads the new definition** via restart/reload or an appropriate redefine/retransform capability.
 
-**Bài 3.** LTW agent bắt đầu với pointcut phiên bản 1 và đã nạp class A. Sau đó cấu hình được sửa để chọn thêm method của A. Class A tự cập nhật không?
+**Exercise 3.** An LTW agent starts with pointcut v1 and loads class A. Later, config is updated to select an additional method on A. Does class A automatically update?
 
-**Đáp:** không thể giả định. Load-time weaving bình thường dệt lúc nạp class; muốn cập nhật class đã định nghĩa cần cơ chế hỗ trợ riêng hoặc nạp lại trong môi trường mới.
+**Answer:** cannot assume so. Normal load-time weaving weaves at class load time; updating already-defined classes requires dedicated support or reloading in a fresh environment.
 
-**Bài 4.** Advice đã được cài sẵn quanh `execute` và đọc `AtomicReference<Policy>`. Thay Policy có bắt buộc rebuild/restart không?
+**Exercise 4.** Advice is pre-installed around `execute` and reads `AtomicReference<Policy>`. Does changing `Policy` require rebuilding/restarting?
 
-**Đáp:** trong mô hình ví dụ Java, không. Wrapper đã tồn tại và đọc snapshot mới mỗi invocation. Nhưng điều đó **không thêm join point mới** và không đảm bảo cập nhật đồng thời mọi JVM.
+**Answer:** in the Java example model, no. The wrapper already exists and reads a fresh snapshot per invocation. Yet this **adds no new join points** and does not guarantee simultaneous updates across all JVMs.
 
-**Bài 5.** Cần thêm field vào class nghiệp vụ đã nạp vì aspect mới khai báo trạng thái. Có thể mặc định Java Instrumentation redefine class không restart được không?
+**Exercise 5.** A field needs to be added to an already-loaded business class because a new aspect declares state. Can we assume Java Instrumentation can redefine the class without restarting?
 
-**Đáp:** không. Thêm field là thay đổi cấu trúc bị hạn chế trong khả năng redefine/retransform tiêu chuẩn; phải xác minh phương án khác, thường cần build/redeploy và class definition mới.
+**Answer:** no. Adding fields is a structural change restricted under standard redefine/retransform capabilities; verify alternatives, typically requiring build/redeploy and new class definitions.
 
-**Bài 6.** Agent có hỗ trợ retransformation, nhưng lời gọi hiện tại đang chạy bytecode cũ. Việc retransformation thành công có tự thay những active frames đó không?
+**Exercise 6.** The agent supports retransformation, yet a current invocation is running old bytecode. Does a successful retransformation automatically switch those active frames?
 
-**Đáp:** không theo hợp đồng Java Instrumentation thông thường: active frames có thể tiếp tục chạy định nghĩa cũ, còn các lời gọi mới dùng định nghĩa cập nhật.
+**Answer:** not under standard Java Instrumentation contracts: active frames can continue running the old definition, while new calls use the updated definition.
 
-**Bài 7.** Tại sao một thay đổi security aspect cần cân nhắc giai đoạn rolling deployment?
+**Exercise 7.** Why must a security aspect change consider the rolling deployment window?
 
-**Đáp:** vì các instance cũ và mới có thể cùng phục vụ request với các quy tắc kiểm tra quyền khác nhau. Phải thiết kế policy versioning và chiến lược rollout tương thích, tránh khoảng trống bảo mật.
+**Answer:** because old and new instances may simultaneously serve requests with differing permission-check rules. Policy versioning and compatible rollout strategies must be designed to avoid security gaps.
 
-## 16. Tham khảo
+## 16. References
 
-- [AspectJ Developer Guide – Load-Time Weaving](https://eclipse.dev/aspectj/doc/latest/devguide/ltw.html): mô tả ba thời điểm compile-time, post-compile và load-time weaving trong một hệ thống AOP trên JVM, cùng điều kiện class-loader và giới hạn lớp đã nạp.
-- [Java SE 17 – Instrumentation API](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): `isRetransformClassesSupported`, `retransformClasses`, `redefineClasses` và ảnh hưởng lên các stack frames/class đã định nghĩa.
-- [Java SE 17 – ClassFileTransformer](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/ClassFileTransformer.html): hợp đồng transformer, thời điểm áp dụng và thứ tự biến đổi.
-- [Java SE 17 – AtomicReference](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html): ví dụ một nơi lưu cấu hình có thể cập nhật an toàn ở runtime.
-- [JVM Specification, Java 17 – Class Loading and Linking](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-5.html): khái niệm nạp, liên kết và định nghĩa class.
+- [AspectJ Developer Guide – Load-Time Weaving](https://eclipse.dev/aspectj/doc/latest/devguide/ltw.html): describes compile-time, post-compile, and load-time weaving timings in a JVM AOP system, along with class-loader conditions and loaded-class limits.
+- [Java SE 17 – Instrumentation API](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): `isRetransformClassesSupported`, `retransformClasses`, `redefineClasses`, and impact on active stack frames/defined classes.
+- [Java SE 17 – ClassFileTransformer](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/ClassFileTransformer.html): transformer contract, application timing, and transformation order.
+- [Java SE 17 – AtomicReference](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html): example holder for configuration that can be safely updated at runtime.
+- [JVM Specification, Java 17 – Class Loading and Linking](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-5.html): concepts of loading, linking, and defining classes.
 
-**Ghi nhớ:** việc cần **rebuild**, **reweave**, **redeploy** hay **restart** phụ thuộc vào **lúc aspect được kết hợp với chương trình** và **cấu trúc nào thay đổi**. Compile-time và post-compile weaving thường yêu cầu tạo artifact mới; LTW bình thường chỉ áp dụng khi lớp được nạp; dynamic wrapper có thể cho thay đổi hành vi đã được cài sẵn; runtime instrumentation là một khả năng riêng có giới hạn. Luôn xác minh **tập join point hiệu lực, artifact đã nạp, trạng thái đang chạy và kết quả nghiệp vụ**, thay vì dựa vào một khẳng định chung rằng “đã reload aspect”.
+**Key Takeaway:** whether you need to **rebuild**, **reweave**, **redeploy**, or **restart** depends on **when the aspect is combined with the program** and **what structures change**. Compile-time and post-compile weaving usually require producing new artifacts; ordinary LTW applies only when classes are loaded; dynamic wrappers can allow modifying pre-installed behavior; runtime instrumentation is a separate capability with limits. Always verify **effective join point sets, loaded artifacts, live state, and business outcomes**, rather than relying on a blanket assertion that "the aspect was reloaded."

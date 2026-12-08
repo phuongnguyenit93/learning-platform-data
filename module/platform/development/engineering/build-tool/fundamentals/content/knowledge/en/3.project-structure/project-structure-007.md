@@ -1,12 +1,12 @@
-# Quy ước bố trí thư mục và trường hợp cần cấu hình khác mặc định
+# Directory Layout Conventions and When to Configure Non-Default Layouts
 
-Công cụ build cần biết mã nguồn, tài nguyên và mã kiểm thử của dự án nằm ở đâu. Với một dự án Java, Gradle và Maven đều có các quy ước thư mục phổ biến để tự nhận diện những đầu vào này. Khi dự án tuân theo quy ước, bạn thường chỉ cần khai báo plugin và dependency; build tool có thể tìm đúng tệp mà không cần cấu hình từng đường dẫn.
+Build tools need to know where a project's source code, resources, and test code are located. For a Java project, both Gradle and Maven have standard directory conventions to detect these inputs automatically. When a project follows convention, you often only need to declare plugins and dependencies; the build tool can find the right files without configuring every path individually.
 
-Quy ước giúp dự án dễ đọc, dễ mở trong IDE và dễ chạy trên CI. Tuy nhiên, dự án cũ, mã nguồn được sinh tự động, bộ kiểm thử tích hợp hoặc cấu trúc repository đặc biệt có thể cần đường dẫn khác. Khi đó, hãy cấu hình build tool để nó hiểu chính xác source root và resource root của dự án.
+Conventions make a project easier to read, easier to open in an IDE, and easier to run on CI. However, legacy projects, automatically generated code, integration test suites, or special repository layouts may require different paths. In those cases, configure the build tool so it accurately understands the project's source roots and resource roots.
 
-## 1. Cấu trúc thư mục Java phổ biến
+## 1. Standard Java Directory Structure
 
-Một dự án Java đơn giản dùng Gradle với Java plugin thường có dạng:
+A simple Java project using Gradle with the Java plugin typically looks like:
 
 ```text
 my-project/
@@ -34,26 +34,26 @@ my-project/
             └── test-data.json
 ```
 
-Trong ví dụ này, `my-project` là thư mục gốc của Gradle project. Các thư mục `src/main` và `src/test` chia mã nguồn dùng khi chạy ứng dụng với mã nguồn chỉ phục vụ kiểm thử.
+In this example, `my-project` is the root directory of the Gradle project. The `src/main` and `src/test` directories separate runtime application code from code used only for testing.
 
-| Đường dẫn | Vai trò |
+| Path | Role |
 |---|---|
-| `src/main/java` | Mã nguồn Java chính, được biên dịch để tạo sản phẩm của ứng dụng hoặc thư viện. |
-| `src/main/resources` | Tài nguyên dùng khi chạy ứng dụng, chẳng hạn YAML, properties, template, ảnh hoặc tệp dữ liệu. |
-| `src/test/java` | Mã nguồn kiểm thử, được biên dịch trong source set `test`. |
-| `src/test/resources` | Tài nguyên dành cho test, chẳng hạn dữ liệu mẫu hoặc cấu hình kiểm thử. |
-| `build.gradle` | Cấu hình build của project, plugin, dependency và task. |
-| `settings.gradle` | Khai báo tên root project và những project con thuộc build. |
-| `gradle/wrapper` | Tệp hỗ trợ Gradle Wrapper chọn và tải phiên bản Gradle được dự án khai báo. |
-| `gradle.properties` | Các thuộc tính cấu hình Gradle ở phạm vi phù hợp, ví dụ tùy chọn JVM hoặc property của build. |
+| `src/main/java` | Main Java source code, compiled to produce the application or library artifact. |
+| `src/main/resources` | Resources used when running the application, such as YAML, properties, templates, images, or data files. |
+| `src/test/java` | Test source code, compiled in the `test` source set. |
+| `src/test/resources` | Resources for tests, such as sample data or test configurations. |
+| `build.gradle` | Project build configuration, plugins, dependencies, and tasks. |
+| `settings.gradle` | Declares the root project name and subprojects belonging to the build. |
+| `gradle/wrapper` | Files supporting the Gradle Wrapper to select and download the Gradle version declared by the project. |
+| `gradle.properties` | Gradle configuration properties at the appropriate scope, such as JVM options or build properties. |
 
-Tên tệp `settings.gradle.kts` và `build.gradle.kts` được dùng khi viết build script bằng Kotlin DSL. Các tệp `.gradle` tương ứng dùng Groovy DSL.
+The filenames `settings.gradle.kts` and `build.gradle.kts` are used when writing build scripts in Kotlin DSL. The corresponding `.gradle` files use Groovy DSL.
 
-## 2. Source root và package Java
+## 2. Source Roots and Java Packages
 
-Build tool cần biết **thư mục gốc chứa mã nguồn** (source root). Với Java plugin mặc định của Gradle, source root của mã chính là `src/main/java`. Các thư mục package nằm bên dưới source root.
+The build tool needs to know the **source root** directory. With Gradle's default Java plugin, the main code source root is `src/main/java`. Package directories live beneath the source root.
 
-Ví dụ:
+Example:
 
 ```text
 src/main/java/
@@ -63,64 +63,64 @@ src/main/java/
             └── OrderService.java
 ```
 
-Nội dung lớp có thể khai báo:
+The class contents might declare:
 
 ```java
 package com.example.order;
 
 public class OrderService {
     public void createOrder() {
-        // Xử lý tạo đơn hàng
+        // Handle order creation
     }
 }
 ```
 
-Đường dẫn package được tính tương đối từ source root. `src/main/java` không phải một phần của tên package. Vì vậy, lớp trên thuộc package `com.example.order`, không phải `src.main.java.com.example.order`.
+Package paths are resolved relative to the source root. `src/main/java` is not part of the package name. Therefore, the class above belongs to package `com.example.order`, not `src.main.java.com.example.order`.
 
-Đây là quy ước tổ chức mã nguồn giúp compiler, IDE và công cụ build cùng hiểu cấu trúc dự án. Nếu source root được chuyển sang một thư mục khác, package vẫn có thể giữ nguyên; điều cần cập nhật là cấu hình để build tool nhận diện đúng thư mục gốc mới.
+This is a source-organization convention that enables compilers, IDEs, and build tools to share the same understanding of project structure. If the source root is moved to another directory, packages can remain unchanged; what needs updating is the configuration so the build tool recognizes the new root directory.
 
-## 3. Source root khác resource root như thế nào?
+## 3. How Do Source Roots Differ from Resource Roots?
 
-Mã nguồn và tài nguyên có mục đích khác nhau nên được đặt ở các source root riêng.
+Source code and resources serve different purposes and are placed in separate source roots.
 
-**Mã nguồn Java** được compiler xử lý để tạo bytecode. Ví dụ `OrderService.java` được biên dịch thành một hoặc nhiều tệp `.class`.
+**Java source code** is processed by the compiler to produce bytecode. For instance, `OrderService.java` compiles into one or more `.class` files.
 
-**Tài nguyên** thường được sao chép vào output của source set để ứng dụng hoặc test đọc khi chạy. Ví dụ `src/main/resources/application.yml` được đưa vào output resource của mã chính. Khi đóng gói JAR, tệp này thường xuất hiện ở đường dẫn `application.yml` trong JAR và có thể được đọc từ classpath.
+**Resources** are typically copied into the source set's output for the application or tests to read at runtime. For example, `src/main/resources/application.yml` is placed into the main code's resource output. When packaged into a JAR, this file normally appears at the path `application.yml` inside the JAR and can be read from the classpath.
 
-Tài nguyên kiểm thử ở `src/test/resources` thuộc classpath kiểm thử. Nó phục vụ test và không tự động trở thành tài nguyên production trong JAR của ứng dụng.
+Test resources in `src/test/resources` belong to the test classpath. They serve tests and do not automatically become production resources inside the application JAR.
 
-Với Java plugin của Gradle, output mặc định thường có dạng:
+With Gradle's Java plugin, default outputs typically look like:
 
 ```text
 build/
 ├── classes/
 │   └── java/
-│       ├── main/       # Bytecode của mã chính
-│       └── test/       # Bytecode của mã kiểm thử
+│       ├── main/       # Bytecode of main code
+│       └── test/       # Bytecode of test code
 ├── resources/
-│   ├── main/           # Tài nguyên của mã chính
-│   └── test/           # Tài nguyên của test
+│   ├── main/           # Resources of main code
+│   └── test/           # Resources of tests
 └── libs/
     └── my-project.jar
 ```
 
-Tên và nội dung output có thể thay đổi theo plugin hoặc cấu hình. Thư mục `build/` là nơi chứa kết quả được tạo ra; thông thường không nên đặt mã nguồn do lập trình viên viết trực tiếp vào đây vì task `clean` có thể xóa nó.
+Output names and contents can vary by plugin or configuration. `build/` is where generated results live; normally, developer-written source code should not be placed directly here because the `clean` task can delete it.
 
-## 4. Vai trò của các tệp cấu hình ở cấp project
+## 4. Roles of Project-Level Configuration Files
 
-Trong một Gradle build, các tệp cấu hình ở thư mục gốc có trách nhiệm khác nhau:
+In a Gradle build, configuration files at the root directory have different responsibilities:
 
-- `settings.gradle` hoặc `settings.gradle.kts` xác định cấu trúc build: tên root project, project con được đưa vào build và một số thiết lập ở cấp build.
-- `build.gradle` hoặc `build.gradle.kts` cấu hình plugin, dependency, source set và task của project tương ứng.
-- `gradle.properties` cung cấp các property cấu hình Gradle, chẳng hạn `org.gradle.jvmargs` hoặc property do build script sử dụng.
-- `gradle/wrapper/gradle-wrapper.properties` xác định phiên bản Gradle mà Wrapper sẽ sử dụng.
-- `gradlew` và `gradlew.bat` là script để chạy build bằng Wrapper trên các hệ điều hành tương ứng.
+- `settings.gradle` or `settings.gradle.kts` defines the build structure: root project name, subprojects included in the build, and certain build-level settings.
+- `build.gradle` or `build.gradle.kts` configures plugins, dependencies, source sets, and tasks for the corresponding project.
+- `gradle.properties` supplies Gradle configuration properties, such as `org.gradle.jvmargs` or properties used by build scripts.
+- `gradle/wrapper/gradle-wrapper.properties` specifies the Gradle version the Wrapper will use.
+- `gradlew` and `gradlew.bat` are scripts to run builds with the Wrapper on their respective operating systems.
 
-Không nên nhầm thư mục `src` với thư mục chứa project con. `src/main/java` thường là source root bên trong một project; một project con Gradle là một đơn vị build riêng có thể có build script, dependency và task riêng.
+Do not confuse the `src` directory with a subproject directory. `src/main/java` is normally a source root inside a project; a Gradle subproject is a separate build unit that can have its own build script, dependencies, and tasks.
 
-## 5. Cấu trúc dự án nhiều module
+## 5. Multi-Module Project Structure
 
-Khi ứng dụng lớn hơn, bạn có thể chia build thành nhiều Gradle project, ví dụ `app`, `domain` và `infrastructure`:
+As an application grows, you can split the build into multiple Gradle projects, such as `app`, `domain`, and `infrastructure`:
 
 ```text
 shop/
@@ -146,7 +146,7 @@ shop/
         └── test/java/
 ```
 
-Tệp `settings.gradle` có thể khai báo:
+The `settings.gradle` file can declare:
 
 ```groovy
 rootProject.name = 'shop'
@@ -154,23 +154,23 @@ rootProject.name = 'shop'
 include 'app', 'domain', 'infrastructure'
 ```
 
-Gradle nhận diện ba project con có path lần lượt là `:app`, `:domain` và `:infrastructure`. Mỗi project có thể áp dụng plugin, khai báo dependency và có source set riêng.
+Gradle recognizes three subprojects with paths `:app`, `:domain`, and `:infrastructure`. Each project can apply its own plugins, declare its own dependencies, and have its own source sets.
 
-### 5.1. Project không đồng nghĩa với package hoặc source set
+### 5.1. A Project Is Not the Same as a Package or Source Set
 
-Ba khái niệm này giải quyết ba vấn đề khác nhau:
+These three concepts solve three different problems:
 
-| Khái niệm | Phạm vi | Ví dụ |
+| Concept | Scope | Example |
 |---|---|---|
-| Gradle project | Một đơn vị cấu hình và thực thi trong build; có project path, plugin, dependency và task. | `:app`, `:domain` |
-| Java package | Không gian tên của các lớp Java, thường phản ánh cấu trúc thư mục bên dưới source root. | `com.example.order` |
-| Source set | Một nhóm mã nguồn, tài nguyên, classpath và output bên trong một Gradle project. | `main`, `test` |
+| Gradle project | A unit of configuration and execution in the build; has a project path, plugins, dependencies, and tasks. | `:app`, `:domain` |
+| Java package | A namespace for Java classes, usually mirroring the directory structure beneath a source root. | `com.example.order` |
+| Source set | A group of source code, resources, classpaths, and outputs inside a Gradle project. | `main`, `test` |
 
-Một Gradle project có thể chứa nhiều package và nhiều source set. Một build có thể chứa nhiều project, mỗi project lại có các package và source set của riêng nó.
+One Gradle project can contain many packages and many source sets. One build can contain many projects, each with its own packages and source sets.
 
-### 5.2. Đổi vị trí thư mục project con
+### 5.2. Relocating a Subproject Directory
 
-Theo mặc định, `include 'domain'` ánh xạ project `:domain` tới thư mục `domain` bên dưới root project. Nếu repository cần giữ project trong một vị trí khác, có thể ánh xạ rõ ràng trong `settings.gradle`:
+By default, `include 'domain'` maps the `:domain` project to the `domain` directory beneath the root project. If the repository needs to keep the project in another location, you can map it explicitly in `settings.gradle`:
 
 ```groovy
 rootProject.name = 'shop'
@@ -179,64 +179,64 @@ include 'domain'
 project(':domain').projectDir = file('components/domain-core')
 ```
 
-Trong ví dụ này, project path vẫn là `:domain`, còn thư mục vật lý chứa build script và source của nó là `components/domain-core`. Tên project path và tên thư mục vì vậy không bắt buộc phải giống nhau.
+In this example, the project path remains `:domain`, while the physical directory containing its build script and source is `components/domain-core`. The project path name and directory name therefore do not have to be identical.
 
-Chỉ dùng cách ánh xạ này khi cấu trúc repository thực sự cần nó. Cấu hình đường dẫn project con không thay thế cấu hình source root bên trong project đó.
+Only use this mapping when the repository layout genuinely needs it. Configuring a subproject's directory does not replace configuring source roots inside that project.
 
-## 6. Quy ước mặc định của Gradle và Maven
+## 6. Default Conventions of Gradle and Maven
 
-Gradle Java plugin và Maven đều theo cấu trúc Java phổ biến. Bảng dưới đây so sánh các đường dẫn mặc định thường gặp:
+Both the Gradle Java plugin and Maven follow standard Java conventions. The table below compares common default paths:
 
-| Nội dung | Gradle Java plugin | Maven |
+| Item | Gradle Java Plugin | Maven |
 |---|---|---|
-| Mã Java chính | `src/main/java` | `src/main/java` |
-| Tài nguyên chính | `src/main/resources` | `src/main/resources` |
-| Mã Java kiểm thử | `src/test/java` | `src/test/java` |
-| Tài nguyên kiểm thử | `src/test/resources` | `src/test/resources` |
-| Output build | Thường trong `build/` | Thường trong `target/` |
-| Tệp cấu hình chính | `build.gradle` / `build.gradle.kts`, `settings.gradle` | `pom.xml` |
+| Main Java code | `src/main/java` | `src/main/java` |
+| Main resources | `src/main/resources` | `src/main/resources` |
+| Test Java code | `src/test/java` | `src/test/java` |
+| Test resources | `src/test/resources` | `src/test/resources` |
+| Build output | Usually in `build/` | Usually in `target/` |
+| Main config files | `build.gradle` / `build.gradle.kts`, `settings.gradle` | `pom.xml` |
 
-Maven thường dùng các phase trong build lifecycle và cấu hình plugin trong `pom.xml`. Gradle Java plugin cung cấp các source set và task tương ứng. Cùng một cấu trúc thư mục phổ biến giúp lập trình viên chuyển giữa hai công cụ dễ dàng hơn, nhưng cú pháp cấu hình và mô hình thực thi của chúng khác nhau.
+Maven typically uses phases in a build lifecycle and plugin configurations in `pom.xml`. The Gradle Java plugin provides corresponding source sets and tasks. Sharing the same standard directory layout makes it easier for developers to switch between the two tools, though their configuration syntax and execution models differ.
 
-## 7. Khi nào nên cấu hình khác mặc định?
+## 7. When Should You Configure Non-Default Layouts?
 
-Giữ cấu trúc mặc định là lựa chọn phù hợp khi dự án mới và không có yêu cầu đặc biệt. Việc thay đổi thư mục có thể hợp lý trong một số trường hợp sau.
+Keeping the default layout is the right choice for new projects without special requirements. Changing directories can make sense in several scenarios.
 
-### 7.1. Dự án cũ có cấu trúc đã tồn tại
+### 7.1. Legacy Projects with an Existing Structure
 
-Một repository lâu năm có thể đang đặt mã nguồn trong `source/`, `java/` hoặc `legacy/src/`. Di chuyển toàn bộ mã nguồn có thể ảnh hưởng đến script, IDE, công cụ ngoài hoặc quy trình phát hành. Khi chưa thể chuẩn hóa thư mục, cấu hình source root theo vị trí thực tế giúp build tool tiếp tục biên dịch được.
+A long-lived repository might place source code in `source/`, `java/`, or `legacy/src/`. Moving all source code can affect scripts, IDEs, external tools, or release pipelines. When directories cannot yet be standardized, configuring source roots to match the actual locations allows the build tool to keep compiling.
 
-### 7.2. Mã nguồn được sinh tự động
+### 7.2. Automatically Generated Source Code
 
-Một số dự án tạo mã Java từ schema, OpenAPI, protobuf hoặc công cụ sinh mã khác. Mã sinh thường được đặt trong thư mục thuộc `build/`, chẳng hạn `build/generated/`, để phân biệt với mã do con người duy trì.
+Some projects generate Java code from schemas, OpenAPI, protobuf, or other code generators. Generated code is usually placed in a directory inside `build/`, such as `build/generated/`, to distinguish it from human-maintained code.
 
-Khi tích hợp mã sinh, cần kết nối đầu ra của task sinh mã với source set tương ứng và bảo đảm task biên dịch biết phụ thuộc vào đầu ra đó. Plugin chuyên dụng thường đã thiết lập quan hệ này. Nếu tự cấu hình, hãy khai báo đầu vào, đầu ra và quan hệ task rõ ràng để build có thể chạy đúng cả trên máy sạch lẫn CI.
+When integrating generated code, connect the generating task's output to the corresponding source set and ensure the compile task depends on that output. Specialized plugins usually establish this relationship automatically. If configuring manually, declare inputs, outputs, and task relationships explicitly so the build runs cleanly both on a fresh machine and in CI.
 
-Không nên chỉnh sửa thủ công tệp đã sinh nếu lần build tiếp theo có thể ghi đè. Hãy sửa schema hoặc nguồn đầu vào mà generator sử dụng.
+Do not manually edit generated files if the next build may overwrite them. Edit the schema or input source consumed by the generator.
 
-### 7.3. Có bộ kiểm thử tích hợp hoặc kiểm thử chức năng riêng
+### 7.3. Dedicated Integration or Functional Test Suites
 
-Một số dự án tách unit test và integration test thành các nhóm riêng vì chúng có thời gian chạy, dependency hoặc môi trường khác nhau. Khi đó, có thể tạo source set riêng như `integrationTest` với mã nguồn và tài nguyên tương ứng.
+Some projects separate unit tests and integration tests into distinct groups because they differ in runtime duration, dependencies, or environments. In that case, you can create a separate source set like `integrationTest` with its own source code and resources.
 
-Việc tạo source set bổ sung cần cấu hình thêm classpath, dependency và task chạy test. Nếu chỉ cần một vài test đặc biệt, trước tiên hãy xem liệu cấu hình test hiện có hoặc plugin của dự án đã hỗ trợ phân loại test hay chưa. Tạo source set mới chỉ khi nó thể hiện một nhóm mã và quy trình thực thi có ý nghĩa riêng.
+Creating an extra source set requires configuring additional classpaths, dependencies, and test-running tasks. If you only need a few special tests, first check whether your existing test configuration or project plugins already support test categorization. Create a new source set only when it represents a meaningfully distinct code group and execution workflow.
 
-### 7.4. Tài nguyên nằm ở vị trí khác
+### 7.4. Resources in Different Locations
 
-Một dự án có thể lưu cấu hình hoặc template dùng khi chạy trong thư mục `config/`, `templates/` hoặc thư mục dùng chung. Nếu các tệp đó cần có mặt trên runtime classpath, hãy khai báo chúng như resource roots. Chỉ đặt tệp trong repository chưa đủ để bảo đảm build tool đóng gói nó vào artifact.
+A project may store runtime configurations or templates in `config/`, `templates/`, or a shared directory. If those files must be present on the runtime classpath, declare them as resource roots. Merely placing files in the repository is not enough to guarantee the build tool packages them into the artifact.
 
-### 7.5. Dùng plugin hoặc ngôn ngữ có quy ước riêng
+### 7.5. Using Plugins or Languages with Their Own Conventions
 
-Plugin Kotlin, Scala, Android hoặc plugin framework có thể bổ sung source set, source root và quy tắc đóng gói riêng. Khi dùng plugin chuyên biệt, hãy theo tài liệu và cấu hình mà plugin cung cấp. Đừng giả định rằng việc cấu hình Java source set sẽ tự động điều khiển mọi ngôn ngữ trong project.
+Kotlin, Scala, Android, or framework plugins can add their own source sets, source roots, and packaging rules. When using specialized plugins, follow the documentation and configuration provided by those plugins. Do not assume that configuring Java source sets will automatically control every language in the project.
 
-## 8. Cấu hình source set trong Gradle
+## 8. Configuring Source Sets in Gradle
 
-Với Gradle Java plugin, `sourceSets` là nơi cấu hình các nhóm mã nguồn. Hai source set mặc định thường dùng là `main` và `test`.
+With Gradle's Java plugin, `sourceSets` is where source code groups are configured. The two commonly used default source sets are `main` and `test`.
 
-### 8.1. Thêm một thư mục nhưng giữ nguyên mặc định
+### 8.1. Adding a Directory While Keeping Defaults
 
-Giả sử dự án vẫn dùng `src/main/java` nhưng cần biên dịch thêm mã Java từ `src/shared/java`, đồng thời nạp thêm tài nguyên từ `config/resources`.
+Suppose a project still uses `src/main/java` but needs to compile additional Java code from `src/shared/java`, while also loading additional resources from `config/resources`.
 
-Với Groovy DSL trong `build.gradle`:
+With Groovy DSL in `build.gradle`:
 
 ```groovy
 plugins {
@@ -255,11 +255,11 @@ sourceSets {
 }
 ```
 
-`srcDir` bổ sung thư mục vào tập source directories hiện có. Các thư mục mặc định vẫn được giữ lại. Build tool sẽ xem mã Java ở cả hai source roots và xử lý tài nguyên ở các resource roots đã khai báo.
+`srcDir` appends a directory to the existing set of source directories. Default directories are preserved. The build tool will examine Java code in both source roots and process resources in all declared resource roots.
 
-### 8.2. Thay thế toàn bộ thư mục mặc định
+### 8.2. Replacing All Default Directories
 
-Nếu dự án thật sự dùng cấu trúc cũ và muốn thay source roots mặc định, có thể gán danh sách thư mục mới:
+If a project genuinely uses a legacy layout and wants to replace default source roots, you can assign a new list of directories:
 
 ```groovy
 sourceSets {
@@ -282,11 +282,11 @@ sourceSets {
 }
 ```
 
-Trong cấu hình này, các danh sách source roots mặc định được thay bằng danh sách mới. Nếu vẫn cần dùng một thư mục mặc định, hãy đưa nó vào danh sách hoặc dùng cách bổ sung `srcDir` ở phần trước.
+In this configuration, the default source root lists are replaced by the new lists. If you still need to use a default directory, include it in the list or use the `srcDir` append approach from the previous section.
 
 ### 8.3. Kotlin DSL
 
-Nếu build script dùng `build.gradle.kts`, cú pháp tương ứng có thể viết:
+If the build script uses `build.gradle.kts`, the equivalent syntax can be written as:
 
 ```kotlin
 plugins {
@@ -305,11 +305,11 @@ sourceSets {
 }
 ```
 
-Hai ví dụ Groovy DSL và Kotlin DSL thể hiện cùng một ý tưởng: thêm source root cho source set `main`. Hãy dùng cú pháp phù hợp với loại build script của project.
+Both the Groovy DSL and Kotlin DSL examples express the same idea: adding source roots for the `main` source set. Use the syntax matching your project's build script type.
 
-### 8.4. Cấu hình riêng cho mã kiểm thử
+### 8.4. Separate Configuration for Test Code
 
-Nếu mã test nằm trong một thư mục bổ sung, có thể thêm thư mục đó vào source set `test`:
+If test code resides in an additional directory, you can add that directory to the `test` source set:
 
 ```groovy
 sourceSets {
@@ -324,11 +324,11 @@ sourceSets {
 }
 ```
 
-Mã trong các thư mục này vẫn thuộc test source set. Nó được biên dịch và đưa vào classpath của test theo cấu hình Java plugin, thay vì trở thành mã chính trong artifact production.
+Code in these directories still belongs to the test source set. It is compiled and placed on the test classpath according to the Java plugin configuration, rather than becoming main code in the production artifact.
 
-## 9. Cấu hình thư mục nguồn trong Maven
+## 9. Configuring Source Directories in Maven
 
-Maven cũng có các đường dẫn mặc định tương tự. Nếu dự án dùng một thư mục mã nguồn chính khác, có thể cấu hình trong `pom.xml`:
+Maven has similar default paths. If a project uses a different main source directory, it can be configured in `pom.xml`:
 
 ```xml
 <build>
@@ -349,21 +349,21 @@ Maven cũng có các đường dẫn mặc định tương tự. Nếu dự án 
 </build>
 ```
 
-Ví dụ này thay đường dẫn nguồn và tài nguyên mặc định bằng các thư mục đã chỉ định. Nếu cần nhiều thư mục mã nguồn, Maven thường dùng plugin hỗ trợ bổ sung source root, chẳng hạn `build-helper-maven-plugin`, với cấu hình gắn vào lifecycle phù hợp.
+This example replaces the default source and resource paths with the specified directories. If multiple source directories are needed, Maven typically uses a plugin that supports adding extra source roots, such as `build-helper-maven-plugin`, configured to bind to the appropriate lifecycle phase.
 
-Hãy kiểm tra cấu hình hiệu lực của Maven khi parent POM hoặc plugin cũng thay đổi build. Có thể dùng lệnh:
+Inspect the effective Maven configuration when a parent POM or plugins also alter the build. You can use the command:
 
 ```bash
 ./mvnw help:effective-pom
 ```
 
-Lệnh này hiển thị POM sau khi Maven hợp nhất cấu hình kế thừa và các thiết lập liên quan.
+This command displays the POM after Maven merges inherited configuration and related settings.
 
-## 10. Cách xác nhận build tool đã nhận đúng thư mục
+## 10. How to Verify the Build Tool Recognized the Right Directories
 
-Sau khi thay đổi source roots, hãy kiểm tra kết quả bằng chính các task build của dự án.
+After changing source roots, verify the result using the project's own build tasks.
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew tasks
@@ -372,48 +372,48 @@ Với Gradle:
 ./gradlew clean build
 ```
 
-Trên Windows, có thể dùng `gradlew.bat` thay cho `./gradlew`.
+On Windows, use `gradlew.bat` instead of `./gradlew`.
 
-Các bước trên giúp bạn kiểm tra task hiện có, xem log của quá trình biên dịch, chạy test và thực hiện build đầy đủ. Hãy xác nhận rằng:
+These steps help you inspect available tasks, view compilation logs, run tests, and execute a full build. Confirm that:
 
-- Mã nguồn ở từng source root được đưa vào task biên dịch mong muốn.
-- Tài nguyên cần dùng khi chạy xuất hiện trong output hoặc artifact.
-- Mã test được biên dịch trong test source set và test có thể đọc tài nguyên kiểm thử.
-- Các thư mục output được tạo ở vị trí build dự kiến.
-- Build vẫn chạy được sau khi xóa output cũ bằng `clean`.
+- Source code in each source root is included in the intended compile task.
+- Resources needed at runtime appear in the output or artifact.
+- Test code is compiled in the test source set and tests can read test resources.
+- Output directories are generated in the expected build locations.
+- The build still succeeds after clearing old outputs with `clean`.
 
-Nếu IDE đang mở project trong lúc bạn đổi cấu hình, hãy đồng bộ lại Gradle hoặc Maven project để IDE cập nhật source roots và dependency. Việc IDE chưa đồng bộ có thể khiến cây thư mục hoặc gợi ý mã tạm thời không phản ánh cấu hình build mới.
+If an IDE has the project open while you change configuration, re-sync the Gradle or Maven project so the IDE updates source roots and dependencies. An unsynced IDE may temporarily show folder trees or code suggestions that do not reflect the new build configuration.
 
-## 11. Lỗi thường gặp khi bố trí thư mục
+## 11. Common Mistakes in Directory Layout
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Handle |
 |---|---|---|
-| Tệp `.java` tồn tại nhưng không được biên dịch | Thư mục chứa tệp chưa được khai báo là Java source root. | Kiểm tra `sourceSets` hoặc cấu hình source directory trong Maven. |
-| Mã chính biên dịch được nhưng ứng dụng không tìm thấy tệp cấu hình | Tệp nằm ngoài resource roots hoặc đường dẫn trong JAR khác với đường dẫn ứng dụng đang tìm. | Khai báo đúng resource root và kiểm tra đường dẫn bên trong artifact. |
-| Test không tìm thấy JSON hoặc YAML mẫu | Tài nguyên nằm ngoài `src/test/resources` và chưa được thêm vào test resources. | Bổ sung test resource root. |
-| Mã test bị đóng gói vào artifact production | Mã test bị đặt trong source set `main` hoặc được cấu hình như mã chính. | Đưa mã vào test source set và kiểm tra cấu hình đóng gói. |
-| Build trên máy lập trình viên thành công nhưng CI thiếu mã sinh | Task tạo mã chưa được nối với task biên dịch hoặc CI thiếu đầu vào sinh mã. | Khai báo đầu ra và quan hệ phụ thuộc task; bảo đảm generator chạy từ đầu vào được quản lý. |
-| IDE đánh dấu thư mục là source nhưng Gradle không biên dịch | IDE có thể lưu đánh dấu riêng hoặc chưa đồng bộ build model. | Kiểm tra cấu hình build và chạy task wrapper từ terminal. |
-| `clean` làm mất tệp cần thiết | Mã nguồn hoặc dữ liệu do con người duy trì bị đặt nhầm trong thư mục output `build/`. | Chuyển đầu vào sang thư mục nguồn được quản lý; để `build/` dành cho kết quả sinh ra. |
+| `.java` file exists but is not compiled | Directory containing the file is not declared as a Java source root. | Check `sourceSets` or Maven source directory configuration. |
+| Main code compiles, but application cannot find config file | File lies outside resource roots, or path inside JAR differs from the path the app searches. | Declare the proper resource root and inspect paths inside the artifact. |
+| Tests cannot find sample JSON or YAML | Resource lies outside `src/test/resources` and was not added to test resources. | Add the test resource root. |
+| Test code gets packaged into production artifact | Test code was placed in the `main` source set or configured as main code. | Move code into the test source set and check packaging configuration. |
+| Build succeeds locally, but CI misses generated code | Code generation task is not wired to compile task, or CI lacks generation inputs. | Declare outputs and task dependencies; ensure generator runs from tracked inputs. |
+| IDE marks folder as source, but Gradle does not compile it | IDE may store separate markings or has not synced the build model. | Check build configuration and run the wrapper task from the terminal. |
+| `clean` deletes needed files | Human-maintained source or data was mistakenly placed inside the `build/` output directory. | Move inputs into tracked source directories; reserve `build/` for generated outputs. |
 
-Một lỗi đáng chú ý là nhầm **đường dẫn tệp trên ổ đĩa** với **đường dẫn tài nguyên trên classpath**. Ví dụ, tệp `src/main/resources/config/app.yml` thường được đặt trong JAR tại `config/app.yml`. Khi đọc từ classpath, ứng dụng cần dùng đường dẫn `config/app.yml`, không phải đường dẫn vật lý `src/main/resources/config/app.yml`.
+One notable mistake is confusing **disk file paths** with **classpath resource paths**. For example, `src/main/resources/config/app.yml` is typically placed inside the JAR at `config/app.yml`. When reading from the classpath, the application must use the path `config/app.yml`, not the physical path `src/main/resources/config/app.yml`.
 
-## 12. Nguyên tắc chọn cấu trúc thư mục
+## 12. Principles for Choosing Directory Structure
 
-Khi thiết kế hoặc điều chỉnh một dự án, hãy cân nhắc các nguyên tắc sau:
+When designing or adjusting a project, consider these principles:
 
-1. **Ưu tiên quy ước phổ biến cho dự án mới.** `src/main/java`, `src/main/resources`, `src/test/java` và `src/test/resources` giúp thành viên mới nhận diện nhanh cấu trúc.
-2. **Tách mã chính khỏi mã kiểm thử.** Điều này giúp classpath, dependency và artifact được quản lý đúng mục đích.
-3. **Tách mã nguồn khỏi tài nguyên.** Compiler và bước xử lý resources có đầu vào rõ ràng.
-4. **Để output ở thư mục do build tool quản lý.** Mã nguồn duy trì thủ công nên nằm ngoài `build/` hoặc `target/`.
-5. **Cấu hình rõ khi có ngoại lệ.** Nếu phải dùng cấu trúc khác mặc định, khai báo trong build script hoặc POM để IDE, terminal và CI cùng nhận được quy tắc.
-6. **Kết nối task khi có mã sinh tự động.** Đầu ra generator phải được khai báo và phụ thuộc đúng thứ tự trước khi biên dịch.
-7. **Chỉ tạo project con khi cần ranh giới build riêng.** Không cần tạo Gradle project mới chỉ vì muốn tách một package hoặc một thư mục Java.
-8. **Kiểm tra trên môi trường sạch.** Chạy build sau `clean` để phát hiện trường hợp máy cá nhân vô tình dựa vào tệp sinh cũ hoặc cấu hình IDE riêng.
+1. **Prefer standard conventions for new projects.** `src/main/java`, `src/main/resources`, `src/test/java`, and `src/test/resources` help new team members recognize the layout immediately.
+2. **Separate main code from test code.** This keeps classpaths, dependencies, and artifacts managed for their intended purposes.
+3. **Separate source code from resources.** The compiler and resource processing steps have clear, distinct inputs.
+4. **Keep outputs in directories managed by the build tool.** Manually maintained source code should reside outside `build/` or `target/`.
+5. **Configure exceptions explicitly.** When a non-default structure is required, declare it in the build script or POM so IDE, terminal, and CI all share the same rules.
+6. **Wire tasks when using generated code.** Generator outputs must be declared and properly ordered before compilation.
+7. **Create subprojects only when separate build boundaries are needed.** Do not create a new Gradle project just to split a package or a Java folder.
+8. **Verify in a clean environment.** Run builds after `clean` to catch cases where a local machine accidentally relies on stale generated files or custom IDE configuration.
 
-## 13. Ví dụ tổng hợp
+## 13. Comprehensive Example
 
-Giả sử một ứng dụng bán hàng có mã chính theo cấu trúc mặc định, nhưng cần thêm thư mục dùng chung và một thư mục tài nguyên cấu hình riêng:
+Suppose a retail application keeps main code in the default structure, but needs an extra shared folder and a dedicated configuration resource directory:
 
 ```text
 shop-app/
@@ -433,7 +433,7 @@ shop-app/
     └── resources/
 ```
 
-Build script có thể bổ sung hai thư mục này:
+The build script can append these two directories:
 
 ```groovy
 plugins {
@@ -452,10 +452,10 @@ sourceSets {
 }
 ```
 
-Sau cấu hình, Gradle biên dịch mã chính từ `src/main/java` và `src-shared/java`; tài nguyên chính được lấy từ `src/main/resources` và `config/resources`. Test vẫn dùng các thư mục mặc định. IDE nhập Gradle project sẽ nhận source roots từ build model, còn CI gọi Gradle Wrapper sẽ sử dụng cùng cấu hình đã lưu trong repository.
+With this configuration, Gradle compiles main code from `src/main/java` and `src-shared/java`; main resources are taken from `src/main/resources` and `config/resources`. Tests continue using the default directories. An IDE importing the Gradle project receives source roots from the build model, while CI invoking the Gradle Wrapper uses the exact same configuration saved in the repository.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Quy ước thư mục giúp build tool tự tìm mã nguồn, tài nguyên và mã kiểm thử theo một cấu trúc quen thuộc. Với Java plugin của Gradle và Maven, các đường dẫn phổ biến là `src/main/java`, `src/main/resources`, `src/test/java` và `src/test/resources`. Trong Gradle, `settings.gradle` mô tả các project của build, còn `sourceSets` mô tả các nhóm mã nguồn bên trong từng project.
+Directory conventions allow build tools to automatically locate source code, resources, and test code using a familiar layout. With Gradle's Java plugin and Maven, the common paths are `src/main/java`, `src/main/resources`, `src/test/java`, and `src/test/resources`. In Gradle, `settings.gradle` describes the projects in the build, while `sourceSets` describes source code groups inside each project.
 
-Khi cấu trúc dự án khác mặc định vì lý do rõ ràng như kế thừa mã cũ, mã sinh tự động, integration test hoặc tài nguyên ở vị trí riêng, hãy cấu hình source roots trong build script hoặc POM. Cấu hình đó cần được lưu cùng dự án và kiểm tra bằng Gradle/Maven Wrapper để IDE, terminal và CI cùng hiểu một cấu trúc build.
+When a project's layout differs from default conventions for valid reasons—such as legacy code, generated sources, integration tests, or custom resource locations—configure source roots in the build script or POM. That configuration should be stored with the project and verified with the Gradle/Maven Wrapper so the IDE, terminal, and CI all agree on the same build structure.

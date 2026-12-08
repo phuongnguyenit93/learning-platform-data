@@ -1,23 +1,23 @@
-# Đánh giá tổ chức theo tính năng hoặc vertical slice và khả năng kết hợp phân tầng
+# Evaluating feature-based or vertical slice organization and combining with layering
 
-Khi một ứng dụng lớn dần, cách sắp xếp mã nguồn ảnh hưởng trực tiếp đến tốc độ tìm hiểu, phạm vi thay đổi và khả năng làm việc song song của nhóm. Một dự án có thể gom tất cả controller vào một package, tất cả service vào package khác và tất cả repository vào package thứ ba. Cách tổ chức này thể hiện rõ các tầng kỹ thuật, nhưng một thay đổi nhỏ cho một tính năng có thể buộc người phát triển đi qua nhiều thư mục. Một cách khác là gom mã theo tính năng hoặc theo luồng sử dụng hoàn chỉnh (vertical slice), để các thành phần cùng phục vụ một khả năng nghiệp vụ nằm gần nhau.
+As an application grows, how source code is arranged directly affects how quickly developers understand it, the blast radius of changes, and a team's ability to work in parallel. A project might place all controllers in one package, all services in another package, and all repositories in a third. This organization highlights technical layers, yet a small change to one feature can force a developer across multiple directories. An alternative is grouping code by feature or by complete usage flow (vertical slice), so components serving the same business capability sit close together.
 
-Hai cách tổ chức không loại trừ nhau. Một hệ thống có thể tổ chức cấp cao theo tính năng, rồi chia từng tính năng thành các tầng trình bày, ứng dụng, miền và hạ tầng. Cũng có thể tổ chức theo từng ca sử dụng dọc, nhưng vẫn giữ các abstraction và quy tắc phụ thuộc của kiến trúc phân tầng. Điều cần đánh giá là mức độ gắn kết, phạm vi thay đổi, hướng phụ thuộc, quyền sở hữu dữ liệu và chi phí phối hợp của nhóm, chứ không chỉ là tên thư mục.
+The two organizations are not mutually exclusive. A system can organize at the top level by feature, then divide each feature into presentation, application, domain, and infrastructure layers. It can also organize by vertical use-case slices while keeping the abstractions and dependency rules of layered architecture. What needs evaluating is cohesion, change scope, dependency direction, data ownership, and team coordination cost—not merely folder names.
 
-Bài học thuộc module SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED, với mục tiêu học tổ chức phần mềm theo kiến trúc phân tầng. Nội dung này giúp đánh giá package-by-layer, package-by-feature và vertical slice, sau đó chọn cách kết hợp phù hợp với quy mô và nhu cầu tiến hóa của hệ thống.
+This lesson belongs to the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module, aimed at learning to organize software with layered architecture. This content helps evaluate package-by-layer, package-by-feature, and vertical slices, then choose a combination suited to the system's scale and evolution needs.
 
-## 1. Hai trục tổ chức khác nhau
+## 1. Two different axes of organization
 
-Trước tiên cần tách hai câu hỏi:
+First, separate two questions:
 
-- **Tổ chức mã nguồn theo trục nào?** Theo loại kỹ thuật (controller, service, repository) hay theo khả năng nghiệp vụ (orders, catalog, billing)?
-- **Chia trách nhiệm và hướng phụ thuộc ra sao?** Tầng trình bày, ứng dụng, miền và hạ tầng giao tiếp qua hợp đồng nào, và tầng nào được phép biết tầng nào?
+- **Along which axis is source code organized?** By technical kind (controller, service, repository) or by business capability (orders, catalog, billing)?
+- **How are responsibilities and dependency directions divided?** Through which contracts do presentation, application, domain, and infrastructure communicate, and which layer is allowed to know about which?
 
-Package-by-layer và package-by-feature chủ yếu trả lời câu hỏi thứ nhất. Kiến trúc phân tầng trả lời câu hỏi thứ hai. Vì vậy, một dự án có package theo feature vẫn có thể tuân thủ kiến trúc phân tầng; một dự án có package tên presentation/application/domain/infrastructure vẫn có thể vi phạm ranh giới nếu các tầng tham chiếu tùy ý lẫn nhau.
+Package-by-layer and package-by-feature primarily answer the first question. Layered architecture answers the second. Thus, a project with feature packages can still adhere to layered architecture; a project with packages named `presentation`/`application`/`domain`/`infrastructure` can still violate boundaries if layers reference one another arbitrarily.
 
-### 1.1. Tổ chức theo tầng kỹ thuật
+### 1.1. Organizing by technical layer
 
-Một cấu trúc package-by-layer thường có dạng:
+A package-by-layer structure often looks like:
 
 ~~~text
 com.example.shop
@@ -39,13 +39,13 @@ com.example.shop
     JpaCustomerRepository.java
 ~~~
 
-Ưu điểm là người đọc dễ tìm một loại thành phần kỹ thuật. Quy tắc chung của một tầng có thể được áp dụng trên toàn package, ví dụ controller không được gọi trực tiếp repository. Cấu trúc này có thể phù hợp với ứng dụng nhỏ, ít tính năng hoặc nhóm cần một quy ước đơn giản.
+The advantage is that readers can easily locate a given kind of technical component. Layer-wide rules can be applied across an entire package, such as forbidding controllers from calling repositories directly. This structure can work well for small applications, few features, or teams needing a simple convention.
 
-Khi số tính năng tăng, các package tầng trở thành nơi chứa rất nhiều thành phần không cùng phục vụ một thay đổi. Để sửa luồng tạo đơn hàng, người phát triển có thể phải mở controller ở presentation, service ở application, entity ở domain và repository ở infrastructure. Các lớp của nhiều tính năng nằm cạnh nhau về kỹ thuật nhưng xa nhau về ngữ cảnh nghiệp vụ. Một service tổng quát cũng có thể dần phình to nếu mọi use case được thêm vào cùng một package hoặc lớp điều phối.
+As the number of features grows, layer packages accumulate many components that do not serve the same change. To modify the order creation flow, a developer may need to open a controller in presentation, a service in application, an entity in domain, and a repository in infrastructure. Classes from many features sit side by side technically yet remain far apart in business context. A generic service can also gradually bloat if every use case is added into the same package or orchestration class.
 
-### 1.2. Tổ chức theo tính năng
+### 1.2. Organizing by feature
 
-Package-by-feature gom các thành phần liên quan đến một khả năng nghiệp vụ vào cùng một vùng:
+Package-by-feature groups components related to one business capability into the same area:
 
 ~~~text
 com.example.shop
@@ -67,27 +67,27 @@ com.example.shop
     JpaCustomerRepository.java
 ~~~
 
-Khi sửa tính năng orders, phần lớn mã liên quan có thể được tìm thấy trong một khu vực. Điều này tăng tính gắn kết theo nghiệp vụ và giúp nhóm phụ trách một tính năng hiểu phạm vi thay đổi rõ hơn. Khi cần tách module sau này, một feature package có thể là điểm bắt đầu để xác định ranh giới.
+When modifying the orders feature, most relevant code can be found in one area. This improves business cohesion and helps a team owning a feature see change scope more clearly. When a module needs to be extracted later, a feature package can serve as a starting point for defining boundaries.
 
-Tuy nhiên, gom theo tính năng không tự tạo ra ranh giới tốt. Nếu OrderController gọi trực tiếp JpaCustomerRepository bên trong package customers, hoặc mọi feature truy cập mọi entity của nhau, coupling vẫn cao. Package-by-feature chỉ cải thiện cách định vị mã; các quy tắc phụ thuộc và hợp đồng vẫn cần được thiết kế.
+However, grouping by feature does not automatically create good boundaries. If `OrderController` directly calls `JpaCustomerRepository` inside the `customers` package, or every feature accesses every other feature's entities, coupling remains high. Package-by-feature only improves code locality; dependency rules and contracts still need to be designed.
 
-## 2. Vertical slice là gì?
+## 2. What is a vertical slice?
 
-**Vertical slice** là một lát cắt đi qua các phần cần thiết để hoàn thành một luồng sử dụng hoặc một khả năng cụ thể, từ điểm vào đến kết quả và tác động dữ liệu. Ví dụ, slice tạo đơn hàng có thể bao gồm endpoint hoặc message handler, command/handler ứng dụng, quy tắc tạo đơn, cổng lưu trữ, adapter persistence và phản hồi.
+A **vertical slice** cuts across the parts required to complete a single usage flow or specific capability, from entry point to output and data effects. For example, an order creation slice might include an endpoint or message handler, an application command/handler, order creation rules, a persistence port, a persistence adapter, and a response.
 
-Một slice thường được xác định theo hành vi mà người dùng hoặc hệ thống khác cần thực hiện, chẳng hạn:
+A slice is typically defined by a behavior a user or external system needs to perform, such as:
 
-- Tạo đơn hàng.
-- Hủy đơn hàng.
-- Tra cứu trạng thái giao hàng.
-- Đổi địa chỉ nhận hàng.
-- Hoàn tiền cho một giao dịch.
+- Create an order.
+- Cancel an order.
+- Look up delivery status.
+- Change shipping address.
+- Refund a transaction.
 
-Vertical slice không có nghĩa mỗi tính năng phải trở thành một microservice hoặc một tiến trình triển khai riêng. Các slice có thể cùng chạy trong một ứng dụng modular monolith, dùng chung database và hạ tầng. Nó cũng không bắt buộc dùng CQRS, mediator hoặc một framework cụ thể. Cốt lõi là tổ chức mã quanh một luồng nghiệp vụ hoàn chỉnh, cho phép luồng đó được phát triển và kiểm thử với mức phụ thuộc hợp lý.
+Vertical slices do not mean every feature must become a microservice or a separate deployment process. Slices can run together inside a modular monolith, sharing a database and infrastructure. Nor does it mandate CQRS, a mediator, or any specific framework. The core idea is organizing code around a complete business flow, enabling that flow to be developed and tested with reasonable dependencies.
 
-### 2.1. Package-by-feature và vertical slice liên quan thế nào?
+### 2.1. How are package-by-feature and vertical slice related?
 
-Package-by-feature gom mã theo nhóm nghiệp vụ tương đối rộng, ví dụ orders. Vertical slice có thể đi sâu hơn, chia nhóm đó thành từng ca sử dụng như orders.create, orders.cancel và orders.get. Hai cách thường được kết hợp:
+Package-by-feature groups code by relatively broad business areas, such as `orders`. Vertical slices can go further, dividing that area into individual use cases such as `orders.create`, `orders.cancel`, and `orders.get`. Both are frequently combined:
 
 ~~~text
 com.example.shop
@@ -113,13 +113,13 @@ com.example.shop
       JpaOrderRepository.java
 ~~~
 
-Ví dụ này có các slice riêng cho thao tác tạo, hủy và truy vấn, trong khi một số mô hình miền và adapter có thể được chia sẻ trong phạm vi orders. Nếu các slice có mô hình dữ liệu và quy tắc hoàn toàn khác nhau, không cần ép chúng dùng chung một service hoặc DTO chỉ để giảm số file.
+This example has dedicated slices for creation, cancellation, and querying, while some domain models and adapters can be shared within the `orders` scope. If slices have completely different data models and rules, there is no need to force them to share one service or DTO just to reduce file count.
 
-Ngược lại, nếu nhiều use case thực sự cùng bảo vệ một bất biến trên một aggregate hoặc cùng cần một chính sách, chúng có thể dùng chung mô hình miền. Mục tiêu là chia sẻ khái niệm và quy tắc có cùng quyền sở hữu, không phải loại bỏ mọi sự trùng lặp bằng một lớp dùng chung quá tổng quát.
+Conversely, if multiple use cases genuinely protect the same invariants on an aggregate or need the same policy, they can share the domain model. The goal is sharing concepts and rules that have the same ownership, not eliminating all duplication with an overly generic shared class.
 
-## 3. Có thể kết hợp vertical slice với kiến trúc phân tầng không?
+## 3. Can vertical slices be combined with layered architecture?
 
-Có. Một lựa chọn thường thực tế là tổ chức cấp cao theo feature, rồi giữ các trách nhiệm phân tầng bên trong mỗi feature:
+Yes. A practical option is to organize at the top level by feature, then keep layered responsibilities inside each feature:
 
 ~~~text
 com.example.shop
@@ -144,15 +144,15 @@ com.example.shop
     ...
 ~~~
 
-Trong cấu trúc này:
+In this structure:
 
-- Tổ chức theo feature giúp các thay đổi của orders nằm gần nhau và tách khỏi catalog.
-- Tầng presentation nhận giao tiếp bên ngoài và chuyển thành lệnh hoặc truy vấn phù hợp.
-- Tầng application điều phối ca sử dụng và định nghĩa các cổng mà nó cần.
-- Tầng domain giữ bất biến và quy tắc nghiệp vụ thuộc feature.
-- Tầng infrastructure hiện thực cổng bằng JPA, HTTP client hoặc công nghệ cụ thể.
+- Feature-based organization keeps changes to `orders` close together and separate from `catalog`.
+- The presentation layer receives external communication and translates it into an appropriate command or query.
+- The application layer orchestrates the use case and defines the ports it needs.
+- The domain layer holds invariants and business rules belonging to the feature.
+- The infrastructure layer implements ports using JPA, an HTTP client, or specific technologies.
 
-Đây là cách kết hợp trục tổ chức theo nghiệp vụ với ranh giới trách nhiệm kỹ thuật. Số tầng bên trong mỗi feature có thể khác nhau. Một feature đơn giản có thể chỉ cần handler và adapter; feature phức tạp có thể cần nhiều package nội bộ. Không nên tạo đủ bốn thư mục rỗng cho mọi tính năng chỉ vì muốn cấu trúc đồng đều.
+This combines a business-oriented organizational axis with technical responsibility boundaries. The number of layers inside each feature can vary. A simple feature might need only a handler and an adapter; a complex feature may need multiple internal packages. Do not create four empty directories for every feature just for structural uniformity.
 
 ~~~mermaid
 flowchart TB
@@ -176,68 +176,68 @@ flowchart TB
         CI --> CA
         CI --> CD
     end
-    OA -. "public contract nếu cần" .-> CA
+    OA -. "public contract if needed" .-> CA
 ~~~
 
-Sơ đồ chỉ minh họa một khả năng tích hợp giữa feature. Đường phụ thuộc giữa Orders và Catalog phải đi qua hợp đồng công khai có chủ sở hữu rõ ràng. Không nên để Orders import tùy ý các lớp nội bộ của Catalog. Nếu use case cần thông tin sản phẩm, nó có thể gọi một cổng hoặc API ứng dụng được công bố bởi feature sở hữu dữ liệu đó.
+The diagram illustrates just one possibility for integration between features. Dependency paths between `Orders` and `Catalog` must go through a public contract with clear ownership. `Orders` should not arbitrarily import internal classes of `Catalog`. If a use case needs product information, it can call a port or application API published by the feature owning that data.
 
-## 4. So sánh package-by-layer, package-by-feature và vertical slice
+## 4. Comparing package-by-layer, package-by-feature, and vertical slice
 
-| Tiêu chí | Package-by-layer | Package-by-feature | Vertical slice theo use case |
+| Criterion | Package-by-layer | Package-by-feature | Vertical slice by use case |
 |---|---|---|---|
-| Đơn vị tổ chức | Loại kỹ thuật | Nhóm khả năng nghiệp vụ | Một luồng hoặc hành động cụ thể |
-| Tìm mã khi sửa tính năng | Có thể phải đi qua nhiều package | Các thành phần chính nằm gần nhau | Phần lớn mã của một luồng được gom trong slice |
-| Tái sử dụng | Dễ nhìn thấy thành phần chung, nhưng dễ tạo service/repository tổng quát | Chia sẻ trong feature rõ hơn | Có thể lặp có chủ đích giữa slice để giữ tính độc lập |
-| Phạm vi thay đổi | Có thể lan qua nhiều package tầng | Thường tập trung hơn theo feature | Thường hẹp theo ca sử dụng |
-| Ranh giới phụ thuộc | Dễ đặt rule theo tầng | Cần kiểm soát truy cập giữa feature | Cần kiểm soát chia sẻ giữa slice và mô hình chung |
-| Phù hợp | Ứng dụng nhỏ, quy tắc kỹ thuật đơn giản | Ứng dụng có nhiều nhóm nghiệp vụ | Hệ thống có nhiều luồng thay đổi độc lập hoặc khác nhau rõ |
-| Rủi ro chính | Package tầng lớn, coupling theo kỹ thuật | Feature package trở thành vùng phụ thuộc tự do | Trùng lặp, phân mảnh hoặc slice quá nhỏ |
+| Unit of organization | Technical kind | Business capability group | A specific flow or action |
+| Locating code for feature edits | May require traversing multiple packages | Core components sit close together | Most code for a flow is grouped within the slice |
+| Reuse | Easy to see shared components, yet easy to create generic services/repositories | Clearer sharing within a feature | May intentionally duplicate across slices to preserve independence |
+| Change scope | Can span multiple layer packages | Usually more concentrated by feature | Usually narrow by use case |
+| Dependency boundaries | Easy to enforce rules by layer | Needs access control between features | Needs control over sharing between slices and shared models |
+| Best suited for | Small applications, simple technical rules | Applications with multiple business groups | Systems with many flows changing independently or differing significantly |
+| Primary risk | Large layer packages, technical coupling | Feature packages become free-for-all dependency zones | Duplication, fragmentation, or overly tiny slices |
 
-Không có cấu trúc nào thắng ở mọi tiêu chí. Package-by-layer có thể dễ áp dụng lúc đầu; package-by-feature thường giúp tăng tính gắn kết nghiệp vụ; vertical slice có thể giảm coupling giữa các ca sử dụng khi chúng cần tiến hóa độc lập. Lựa chọn cần dựa trên cách hệ thống thay đổi và cách nhóm làm việc.
+No single structure wins on every criterion. Package-by-layer can be easy to adopt early on; package-by-feature typically improves business cohesion; vertical slices can reduce coupling between use cases when they must evolve independently. Choices should be based on how the system changes and how the team works.
 
-## 5. Đánh giá theo tính gắn kết và phạm vi thay đổi
+## 5. Evaluating by cohesion and change scope
 
-Một câu hỏi hữu ích là: khi một yêu cầu thay đổi, bao nhiêu thành phần phải được sửa và chúng có cùng thuộc một khả năng nghiệp vụ không?
+A useful question is: when a requirement changes, how many components must be modified, and do they belong to the same business capability?
 
-Ví dụ, thay đổi quy tắc tạo đơn hàng từ “mỗi khách hàng có thể đặt nhiều đơn” sang “khách hàng bị giới hạn số đơn đang chờ” có thể tác động đến:
+For instance, changing the order creation rule from "each customer can place many orders" to "customers are limited in the number of pending orders" may impact:
 
-- Use case tạo đơn.
-- Quy tắc miền kiểm tra số đơn đang chờ.
-- Cổng truy vấn đơn hàng theo khách hàng.
-- Có thể là API trả lỗi hoặc mã lỗi cho client.
-- Test tích hợp và test nghiệp vụ liên quan.
+- The order creation use case.
+- The domain rule checking pending order counts.
+- The port querying orders by customer.
+- Potentially the API returning an error or error code to clients.
+- Related integration and domain tests.
 
-Nếu các thành phần này nằm trong feature orders hoặc slice create order, phạm vi thay đổi dễ nhận biết. Nhưng nếu quy tắc được đặt trong một lớp common service được nhiều feature sử dụng, thay đổi có thể tác động rộng và khó đoán.
+If these components reside in the `orders` feature or `create order` slice, the change scope is easy to identify. But if the rule was placed in a common service class used by multiple features, changes can have wide, unpredictable impacts.
 
-Hãy xem xét:
+Consider:
 
-- **Cohesion:** các lớp trong cùng package/module có cùng lý do thay đổi không?
-- **Coupling:** một feature cần biết bao nhiêu chi tiết nội bộ của feature khác?
-- **Change locality:** thay đổi một use case có thể được thực hiện trong phạm vi nào?
-- **Ownership:** nhóm hoặc người phụ trách có thể xác định rõ ai sở hữu hợp đồng và dữ liệu không?
-- **Reuse:** phần được chia sẻ có thực sự cùng ngữ nghĩa hay chỉ giống cấu trúc tạm thời?
+- **Cohesion:** do classes in the same package/module share the same reason to change?
+- **Coupling:** how many internal details of another feature does a feature need to know?
+- **Change locality:** within what scope can a change to a use case be carried out?
+- **Ownership:** can the team or owner clearly identify who owns contracts and data?
+- **Reuse:** does a shared part genuinely share the same semantics or merely look structurally similar temporarily?
 
-Nếu một package orders chứa nhiều lớp không liên quan chỉ vì chúng cùng dùng database, đó có thể là tổ chức theo kỹ thuật quá rộng. Nếu mỗi slice sao chép cùng một quy tắc tính thuế và các bản sao dần khác nhau, cần xem xét đưa quy tắc có cùng ý nghĩa về một abstraction có chủ sở hữu rõ ràng.
+If an `orders` package contains many unrelated classes solely because they use the same database, that may be overly broad technical organization. If every slice copies the same tax calculation rule and the copies start diverging, consider consolidating the semantically identical rule into an abstraction with clear ownership.
 
-## 6. Kiểm soát phụ thuộc giữa các feature
+## 6. Controlling dependencies between features
 
-Tổ chức theo feature làm nổi bật một câu hỏi mới: feature này được phép sử dụng phần nào của feature khác?
+Organizing by feature brings up a new question: which parts of another feature is this feature allowed to use?
 
-Ví dụ, Orders cần xác nhận SKU có thể bán hay không. Có một số lựa chọn:
+For example, `Orders` needs to verify whether a SKU can be sold. Several options exist:
 
-1. Orders gọi một public application contract do Catalog cung cấp.
-2. Orders định nghĩa cổng ProductAvailability của riêng mình và một adapter tích hợp gọi Catalog.
-3. Nếu hai feature thực sự chia sẻ một khái niệm ổn định, hợp đồng có thể nằm trong một module contract được quản lý rõ.
+1. `Orders` calls a public application contract provided by `Catalog`.
+2. `Orders` defines its own `ProductAvailability` port and an integration adapter that calls `Catalog`.
+3. If two features genuinely share a stable concept, the contract can live in a clearly governed contract module.
 
-Không nên để Orders truy cập thẳng JpaProductRepository hoặc ProductEntity nội bộ của Catalog. Làm vậy khiến cấu trúc lưu trữ của Catalog trở thành hợp đồng ngầm cho Orders. Khi Catalog đổi schema hoặc cách lưu trữ, feature khác có thể bị ảnh hưởng.
+Do not let `Orders` directly access `Catalog`'s internal `JpaProductRepository` or `ProductEntity`. Doing so turns `Catalog`'s storage structure into an implicit contract for `Orders`. When `Catalog` changes its schema or persistence strategy, other features can break.
 
 ~~~java
-// Catalog công bố hợp đồng ứng dụng
+// Catalog publishes the application contract
 public interface ProductAvailability {
     boolean canBeOrdered(String sku, int quantity);
 }
 
-// Orders phụ thuộc vào khả năng, không phụ thuộc adapter JPA của Catalog
+// Orders depends on the capability, not on Catalog's JPA adapter
 public class CreateOrderHandler {
     private final ProductAvailability availability;
     private final OrderRepository orders;
@@ -260,46 +260,46 @@ public class CreateOrderHandler {
 }
 ~~~
 
-Đoạn mã minh họa một hợp đồng giữa hai feature; trong ứng dụng thực tế cần quyết định feature nào sở hữu interface, ai cung cấp implementation và cách bảo đảm transaction/consistency khi hai feature dùng các nguồn dữ liệu khác nhau. Nếu việc kiểm tra availability và tạo order không thể nguyên tử trong cùng database transaction, cần xử lý khả năng dữ liệu thay đổi giữa lúc kiểm tra và lúc đặt hàng.
+This snippet illustrates a contract between two features; in a real application you must decide which feature owns the interface, who provides the implementation, and how to guarantee transaction/consistency when two features use different data sources. If checking availability and creating the order cannot be atomic within the same database transaction, you need to handle the possibility of data changing between the check and placing the order.
 
-Các quy tắc phụ thuộc có thể được kiểm tra bằng ArchUnit hoặc quy tắc module của build. Ví dụ, package orders không được tham chiếu package infrastructure.persistence bên trong catalog. Test kiến trúc giúp ngăn một import tiện tay làm rò rỉ chi tiết nội bộ.
+Dependency rules can be checked with ArchUnit or build module rules. For example, the `orders` package must not reference `infrastructure.persistence` inside `catalog`. Architecture tests prevent a convenient import from leaking internal details.
 
-## 7. Khi nào nên chia sẻ và khi nào nên giữ riêng?
+## 7. When to share and when to keep separate?
 
-Một sai lầm phổ biến là coi mọi đoạn mã giống nhau là một cơ hội tái sử dụng. Hai use case có thể cùng có một trường amount nhưng ý nghĩa, quy tắc làm tròn và vòng đời khác nhau. Ép chúng dùng chung một kiểu hoặc service có thể tạo coupling không cần thiết.
+A common mistake is treating every similar-looking snippet as a reuse opportunity. Two use cases may both have an `amount` field, yet differ in meaning, rounding rules, and lifecycle. Forcing them to share one type or service can introduce unnecessary coupling.
 
-Nên cân nhắc chia sẻ khi:
+Consider sharing when:
 
-- Các feature dùng cùng một khái niệm có cùng ý nghĩa và quy tắc.
-- Một chính sách phải được thực thi nhất quán ở nhiều nơi.
-- Hợp đồng được nhiều bên sử dụng và có người sở hữu rõ.
-- Chi phí thay đổi một abstraction chung thấp hơn chi phí duy trì các bản sao.
+- Features use the same concept with the same meaning and rules.
+- A policy must be enforced consistently across multiple places.
+- A contract is used by multiple consumers and has a clear owner.
+- The cost of changing a shared abstraction is lower than maintaining duplicates.
 
-Nên giữ riêng khi:
+Keep separate when:
 
-- Hai luồng chỉ giống nhau về cấu trúc nhưng có ngữ nghĩa khác nhau.
-- Các feature cần thay đổi độc lập với tốc độ khác nhau.
-- Abstraction chung phải có nhiều cờ hoặc nhánh điều kiện để phục vụ các trường hợp khác nhau.
-- Việc chia sẻ buộc feature này biết chi tiết nội bộ của feature kia.
+- Two flows only look structurally similar but have different semantics.
+- Features need to change independently at different rates.
+- A shared abstraction requires multiple flags or conditional branches to serve different cases.
+- Sharing forces one feature to know internal details of another feature.
 
-Một package common hoặc shared có thể hữu ích cho kiểu giá trị, tiện ích kỹ thuật hoặc hợp đồng thật sự dùng chung. Nhưng nếu mọi lớp khó đặt chỗ đều được đưa vào common, package đó sẽ trở thành nơi chứa phụ thuộc không có chủ sở hữu. Hãy đặt tên và ranh giới theo ngữ nghĩa, ví dụ money, identity hoặc shared kernel có phạm vi rõ, thay vì một túi misc tùy tiện.
+A `common` or `shared` package can be helpful for value types, technical utilities, or genuinely shared contracts. But if every hard-to-place class gets dropped into `common`, that package becomes an unowned hub of dependencies. Name and bound packages by semantics—such as `money`, `identity`, or a narrowly scoped shared kernel—rather than an arbitrary `misc` bucket.
 
-## 8. Chọn cấu trúc theo bối cảnh hệ thống
+## 8. Choosing structure by system context
 
-| Bối cảnh | Cách tổ chức có thể phù hợp | Điều cần quan sát |
+| Context | Potentially suitable organization | What to watch |
 |---|---|---|
-| Ứng dụng nhỏ, ít tính năng, một nhóm | Package-by-layer đơn giản hoặc feature-first nhẹ | Tránh tạo abstraction và module quá sớm |
-| Nhiều nhóm nghiệp vụ, nhiều tính năng độc lập | Package/module theo feature, giữ layer boundary trong feature khi cần | Quyền sở hữu, hợp đồng và dependency giữa feature |
-| Nhiều use case có tốc độ thay đổi khác nhau | Vertical slice theo use case | Tính độc lập của slice và mức trùng lặp có chủ đích |
-| Hệ thống modular monolith | Feature module kết hợp phân tầng nội bộ | Public API, module boundary, không truy cập package nội bộ |
-| Hệ thống có nhiều adapter/công nghệ | Feature-first hoặc module-first với ports/adapters rõ | Hướng phụ thuộc vào abstraction và khả năng thay adapter |
-| Nhóm đang cải tiến legacy code | Chuyển dần từng feature hoặc luồng có rủi ro | Characterization tests, phạm vi thay đổi nhỏ và khả năng rollback |
+| Small app, few features, one team | Simple package-by-layer or lightweight feature-first | Avoid premature abstractions and modules |
+| Multiple business groups, independent features | Package/module by feature, keeping layer boundaries inside features when needed | Ownership, contracts, and dependencies between features |
+| Many use cases changing at different rates | Vertical slice by use case | Slice independence and intentional duplication level |
+| Modular monolith system | Feature modules combined with internal layering | Public APIs, module boundaries, no access to internal packages |
+| System with multiple adapters/technologies | Feature-first or module-first with clear ports/adapters | Dependency direction toward abstractions and adapter replaceability |
+| Team improving legacy code | Migrate gradually by feature or high-risk flow | Characterization tests, small change scope, and rollback capability |
 
-Đừng chọn vertical slice chỉ vì một xu hướng hoặc vì muốn mỗi use case có một thư mục riêng. Nếu các use case có cùng quy tắc miền và thay đổi cùng nhau, một feature module với các tầng nội bộ có thể dễ hiểu hơn. Nếu các use case khác nhau đáng kể và cần tiến hóa độc lập, chia slice có thể giảm sự can thiệp lẫn nhau.
+Do not choose vertical slices merely because of a trend or because you want every use case to have its own folder. If use cases share domain rules and change together, a feature module with internal layers can be easier to understand. If use cases differ significantly and need to evolve independently, slicing can reduce cross-interference.
 
-## 9. Một cấu trúc hybrid cho ứng dụng modular monolith
+## 9. A hybrid structure for a modular monolith application
 
-Ví dụ một ứng dụng bán hàng có thể tổ chức theo feature ở cấp module:
+For example, a sales application can organize by feature at the module level:
 
 ~~~text
 shop
@@ -335,48 +335,48 @@ shop
     ApplicationConfiguration.java
 ~~~
 
-Trong cấu trúc này, package api của một feature là bề mặt được phép sử dụng từ feature khác; các package application/domain/infrastructure nội bộ không mặc nhiên được truy cập. Bootstrap hoặc composition root lắp ráp implementation. Có thể dùng Java module, build module hoặc kiểm thử kiến trúc để củng cố ranh giới khi quy mô đủ lớn.
+In this structure, a feature's `api` package is the surface permitted for use by other features; internal `application`/`domain`/`infrastructure` packages are not accessible by default. `bootstrap` or the composition root wires implementations. Java modules, build modules, or architecture tests can be used to enforce boundaries once scale warrants it.
 
-Không nhất thiết mọi feature đều có cùng số lớp hoặc package. Một feature truy vấn đơn giản có thể chỉ có query handler và adapter. Một feature thanh toán phức tạp có thể cần mô hình miền, transaction orchestration, cổng tích hợp và nhiều kiểm thử. Sự không đồng đều phản ánh độ phức tạp khác nhau của nghiệp vụ, không nhất thiết là thiếu nhất quán.
+Not every feature needs the exact same number of classes or packages. A simple query feature may only have a query handler and an adapter. A complex payment feature may need a domain model, transaction orchestration, integration ports, and extensive tests. Asymmetry reflects varying business complexity, not necessarily inconsistency.
 
-## 10. Tiến hóa từ package-by-layer sang feature-first
+## 10. Evolving from package-by-layer to feature-first
 
-Không cần di chuyển toàn bộ hệ thống trong một lần. Có thể chuyển từng luồng:
+There is no need to migrate the entire system at once. You can migrate one flow at a time:
 
-1. Chọn một feature có phạm vi rõ và có kiểm thử đủ tin cậy.
-2. Liệt kê controller, service, domain object, repository và adapter liên quan.
-3. Di chuyển các lớp về package feature mới mà không đổi hành vi.
-4. Xác định public contract của feature và giảm truy cập vào chi tiết nội bộ.
-5. Kiểm tra hướng phụ thuộc và cập nhật quy tắc kiến trúc.
-6. Chạy test liên quan, review diff và xác nhận cấu hình lắp ráp vẫn hoạt động.
-7. Lặp lại với feature tiếp theo; chỉ tạo shared abstraction khi có bằng chứng về ngữ nghĩa chung.
+1. Pick a feature with a clear scope and reliable tests.
+2. List the related controllers, services, domain objects, repositories, and adapters.
+3. Move the classes into the new feature package without changing behavior.
+4. Identify the feature's public contract and restrict access to internal details.
+5. Check dependency directions and update architecture rules.
+6. Run relevant tests, review the diff, and verify wiring configuration still works.
+7. Repeat with the next feature; only create shared abstractions when there is evidence of shared semantics.
 
 ~~~mermaid
 flowchart TD
-    A["Chọn một luồng nghiệp vụ"] --> B["Ghi nhận hành vi và dependency"]
-    B --> C["Tạo ranh giới feature"]
-    C --> D["Di chuyển mã, giữ hành vi"]
-    D --> E["Công bố contract cần thiết"]
-    E --> F["Kiểm tra dependency và test"]
-    F --> G{"Ranh giới rõ và test pass?"}
-    G -->|Có| H["Chọn feature tiếp theo"]
-    G -->|Không| I["Điều chỉnh contract / dependency"]
+    A["Select a business flow"] --> B["Document behavior and dependencies"]
+    B --> C["Create feature boundary"]
+    C --> D["Move code, preserving behavior"]
+    D --> E["Publish required contracts"]
+    E --> F["Check dependencies and tests"]
+    F --> G{"Boundaries clear and tests pass?"}
+    G -->|Yes| H["Pick next feature"]
+    G -->|No| I["Adjust contracts / dependencies"]
     I --> F
 ~~~
 
-Khi di chuyển, không nên đồng thời đổi tên hàng loạt, viết lại nghiệp vụ, thay database và tách service triển khai. Quá nhiều thay đổi làm khó xác định nguyên nhân nếu regression xuất hiện. Giữ bước refactor nhỏ và có thể review giúp giảm rủi ro.
+While migrating, avoid simultaneously renaming everything en masse, rewriting business logic, changing databases, and splitting deployment services. Too many changes make it hard to pinpoint the cause if regressions appear. Keeping refactoring steps small and reviewable reduces risk.
 
-## 11. Kiểm thử cấu trúc và chất lượng ranh giới
+## 11. Testing structure and boundary quality
 
-Một cấu trúc feature-first chỉ có ý nghĩa nếu ranh giới được duy trì. Có thể dùng:
+A feature-first structure only matters if boundaries are maintained. You can use:
 
-- Unit test cho quy tắc miền và từng use case.
-- Integration test cho repository, transaction và adapter.
-- Contract test cho public API giữa các feature.
-- Architecture test để cấm import package nội bộ hoặc phụ thuộc ngược.
-- End-to-end test cho một số luồng quan trọng từ điểm vào đến kết quả.
+- Unit tests for domain rules and individual use cases.
+- Integration tests for repositories, transactions, and adapters.
+- Contract tests for public APIs between features.
+- Architecture tests to forbid importing internal packages or reverse dependencies.
+- End-to-end tests for critical flows from entry point to output.
 
-Ví dụ một quy tắc ArchUnit có thể cấm feature Orders tham chiếu trực tiếp infrastructure của Catalog:
+For example, an ArchUnit rule can forbid the `Orders` feature from directly referencing `Catalog`'s infrastructure:
 
 ~~~java
 @ArchTest
@@ -386,31 +386,31 @@ static final ArchRule ordersMustNotDependOnCatalogInfrastructure =
         .resideInAPackage("..catalog.infrastructure..");
 ~~~
 
-Quy tắc cụ thể cần điều chỉnh theo package thật và có thể cần ngoại lệ cho bootstrap hoặc adapter tích hợp. Một test architecture không thể tự xác nhận feature API có ngữ nghĩa tốt; vẫn cần review hợp đồng, dữ liệu được lộ ra và các trường hợp lỗi.
+Specific rules should be adapted to actual packages and may need exceptions for bootstrap or integration adapters. An architecture test cannot by itself verify that a feature API has good semantics; contracts, exposed data, and error cases still require review.
 
-## 12. Các dấu hiệu cấu trúc đang không còn phù hợp
+## 12. Signs the current structure no longer fits
 
-- Một thay đổi nhỏ luôn phải sửa nhiều package kỹ thuật không liên quan.
-- Một package service chứa nhiều use case không cùng ngữ cảnh và khó phân công quyền sở hữu.
-- Feature này thường xuyên import repository, entity hoặc class nội bộ của feature khác.
-- Package common tăng liên tục và không ai chịu trách nhiệm về các abstraction bên trong.
-- Một use case phải đi qua nhiều lớp chuyển tiếp chỉ để gọi một thao tác đơn giản.
-- Mỗi vertical slice tự triển khai lại một quy tắc quan trọng và các bản sao bắt đầu khác nhau.
-- Nhóm khó xác định nơi đặt test, nơi đặt hợp đồng hoặc nơi sở hữu transaction.
+- A small change consistently requires editing multiple unrelated technical packages.
+- A service package holds many use cases from unrelated contexts and makes ownership hard to assign.
+- One feature frequently imports repositories, entities, or internal classes of another feature.
+- The `common` package keeps growing while no one takes responsibility for the abstractions inside.
+- A use case must pass through multiple pass-through classes just to invoke a simple operation.
+- Each vertical slice reimplements an important rule, and the copies begin to diverge.
+- The team struggles to decide where to place tests, contracts, or transaction ownership.
 
-Những dấu hiệu này là lý do để đánh giá lại, không phải bằng chứng rằng phải chuyển sang một mô hình cụ thể. Có thể chỉ cần đổi package, tách một module, công bố một contract hoặc gom một nhóm lớp cùng lý do thay đổi.
+These signs are reasons to re-evaluate, not proof that you must switch to one specific model. It may suffice to reorganize packages, extract a module, publish a contract, or group classes that share the same reason to change.
 
-## 13. Checklist lựa chọn
+## 13. Selection checklist
 
-Trước khi chọn cách tổ chức hoặc thay đổi cấu trúc hiện tại, hãy trả lời:
+Before choosing an organization or changing the current structure, answer:
 
-1. Đơn vị thay đổi phổ biến nhất là tầng kỹ thuật, feature hay một use case?
-2. Các lớp thường được sửa cùng nhau có nằm gần nhau không?
-3. Feature có thể được kiểm thử và phát triển mà không cần biết chi tiết nội bộ của feature khác không?
-4. Hợp đồng chia sẻ có ngữ nghĩa rõ và có chủ sở hữu không?
-5. Có cần giữ các tầng logic bên trong feature để quản lý dependency direction không?
-6. Cấu trúc mới có làm tăng quá nhiều lớp chuyển tiếp, abstraction hoặc trùng lặp không?
-7. Có thể chuyển đổi từng bước với test bảo vệ hành vi không?
-8. Cấu trúc có phản ánh cách nhóm sở hữu và vận hành hệ thống không?
+1. Is the most common unit of change a technical layer, a feature, or a single use case?
+2. Do classes that are frequently modified together sit close to one another?
+3. Can a feature be tested and developed without knowing internal details of another feature?
+4. Do shared contracts have clear semantics and an owner?
+5. Is it necessary to keep logical layers inside features to manage dependency direction?
+6. Does the new structure add excessive pass-through classes, abstractions, or duplication?
+7. Can migration happen incrementally with tests protecting behavior?
+8. Does the structure reflect how the team owns and operates the system?
 
-Package-by-layer, package-by-feature và vertical slice là những cách nhìn khác nhau về cùng một mã nguồn. Feature-first giúp tổ chức theo khả năng nghiệp vụ; vertical slice giúp gom một luồng hoàn chỉnh; phân tầng giúp kiểm soát trách nhiệm và hướng phụ thuộc. Kết hợp chúng khi cần, nhưng hãy giữ hợp đồng rõ ràng, giới hạn truy cập nội bộ và chọn mức phân tách tương xứng với độ phức tạp thật của hệ thống.
+Package-by-layer, package-by-feature, and vertical slice are different lenses on the same codebase. Feature-first organizes by business capability; vertical slice groups a complete flow; layering controls responsibilities and dependency direction. Combine them when needed, but keep contracts clear, restrict internal access, and choose a level of separation proportional to the true complexity of the system.

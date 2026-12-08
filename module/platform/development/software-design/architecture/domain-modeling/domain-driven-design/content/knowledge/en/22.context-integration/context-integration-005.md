@@ -1,26 +1,26 @@
-# Hợp đồng công bố, phiên bản và khả năng tương thích
+# Published Contracts, Versioning, and Compatibility
 
-Trong Domain-Driven Design, một Bounded Context không chỉ có mô hình và ngôn ngữ riêng; khi nó trao đổi dữ liệu với context khác, nó còn phải xác định **hợp đồng công bố** (Published Contract). Hợp đồng mô tả dữ liệu và ý nghĩa mà bên cung cấp cam kết cho bên tiêu thụ. Phiên bản của hợp đồng là cách thay đổi cam kết theo thời gian, còn khả năng tương thích xác định consumer cũ có tiếp tục hoạt động khi provider thay đổi hay không.
+In Domain-Driven Design, a Bounded Context does not only have its own model and language; when exchanging data with other contexts, it must also define a **published contract**. A contract describes the data and meaning that the provider commits to supplying to consumers. Contract versioning is how that commitment evolves over time, while compatibility determines whether existing consumers continue functioning when the provider changes.
 
-Ba khái niệm này liên kết chặt chẽ:
+These three concepts are tightly connected:
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to Answer | Example |
 |---|---|---|
-| Hợp đồng công bố | Context khác được phép phụ thuộc vào điều gì? | OrderPlaced có orderId, customerId, total |
-| Phiên bản | Thay đổi hợp đồng được quản lý như thế nào? | /v1/orders, /v2/orders hoặc schema version |
-| Khả năng tương thích | Consumer hiện tại có tiếp tục hiểu hợp đồng không? | Thêm field tùy chọn thường tương thích với consumer cũ |
+| Published contract | What are other contexts allowed to depend on? | OrderPlaced contains orderId, customerId, total |
+| Versioning | How are contract changes managed? | /v1/orders, /v2/orders, or schema version |
+| Compatibility | Can current consumers still understand the contract? | Adding an optional field is usually compatible with old consumers |
 
-Mục tiêu không phải làm cho mọi context dùng chung một mô hình. Mỗi context vẫn bảo vệ mô hình riêng của mình; hợp đồng chỉ xác định phần trao đổi cần ổn định giữa các ranh giới.
+The goal is not to make all contexts share a single model. Each context still protects its own model; the contract only defines the exchange surface that must remain stable across boundaries.
 
-## 1. Hợp đồng công bố nằm ở ranh giới giữa các Bounded Context
+## 1. Published Contracts Live at Boundaries Between Bounded Contexts
 
-Giả sử hệ thống bán hàng có ba context:
+Suppose a sales system has three contexts:
 
-- **Order Context** quản lý đơn hàng, trạng thái và tổng tiền.
-- **Billing Context** quản lý hóa đơn và thanh toán.
-- **Shipping Context** quản lý giao hàng.
+- **Order Context** manages orders, statuses, and totals.
+- **Billing Context** manages invoices and payments.
+- **Shipping Context** manages deliveries.
 
-Order Context có thể phát hành sự kiện:
+Order Context can publish an event:
 
 ~~~text
 Order Context
@@ -33,7 +33,7 @@ Order Context
 +-----------+       +-------------+
 ~~~
 
-Billing không cần biết class Order của Order Context. Shipping cũng không nên đọc trực tiếp aggregate Order. Hợp đồng công bố nằm giữa chúng:
+Billing does not need to know Order Context's `Order` class. Shipping should not read the `Order` aggregate directly either. The published contract sits between them:
 
 ~~~json
 {
@@ -48,42 +48,42 @@ Billing không cần biết class Order của Order Context. Shipping cũng khô
 }
 ~~~
 
-Trong DDD, đây là một phần của Context Map. Mối quan hệ giữa các context phải nói rõ ai cung cấp ngôn ngữ tích hợp và ai chịu trách nhiệm thích nghi khi ngôn ngữ đó khác với mô hình nội bộ.
+In DDD, this forms part of the Context Map. Relationships between contexts must state who supplies the integration language and who is responsible for adapting when that language differs from internal models.
 
-Điểm quan trọng là **hợp đồng không đồng nhất với domain model**. Domain model có thể chứa hàng chục thuộc tính, invariant và association; published contract chỉ nên công bố phần mà context khác thực sự cần.
+Crucially, **a contract is not identical to the domain model**. A domain model may contain dozens of properties, invariants, and associations; a published contract should expose only what other contexts genuinely need.
 
-## 2. Contract phải mô tả ý nghĩa, không chỉ cấu trúc
+## 2. Contracts Must Describe Meaning, Not Just Structure
 
-Một JSON hợp lệ chưa chắc là một hợp đồng tốt. Consumer cần biết:
+Valid JSON does not automatically make a good contract. Consumers need to know:
 
-- orderId định danh đơn hàng trong context nào.
-- total.amount dùng đơn vị tiền tệ nào và có bao gồm thuế hay chưa.
-- eventType biểu thị một sự kiện đã xảy ra hay chỉ là một yêu cầu.
-- eventVersion thay đổi theo schema hay theo business meaning.
-- Consumer có thể giả định thứ tự sự kiện hay phải xử lý sự kiện đến muộn.
-- Field nào bắt buộc, field nào có thể vắng mặt.
+- Which context `orderId` identifies an order in.
+- Which currency `total.amount` uses and whether it includes taxes.
+- Whether `eventType` indicates an occurred fact or merely a request.
+- Whether `eventVersion` changes based on schema or business meaning.
+- Whether consumers can assume event ordering or must handle late-arriving events.
+- Which fields are required and which may be absent.
 
-Ví dụ, câu mô tả sau có giá trị nghiệp vụ cao hơn việc chỉ ghi total: number:
+For instance, the following description carries far greater business value than merely documenting `total: number`:
 
-> total là tổng tiền của đơn hàng tại thời điểm đơn hàng được đặt, đã bao gồm các khoản giảm giá nhưng chưa bao gồm phí vận chuyển.
+> `total` is the order total at the moment the order is placed, including discounts applied but excluding shipping fees.
 
-Nếu Billing hiểu total theo nghĩa khác, hai bên có thể cùng tuân thủ JSON schema nhưng vẫn tích hợp sai nghiệp vụ.
+If Billing interprets `total` differently, both sides could comply with the JSON schema while still integrating with incorrect business behavior.
 
-Vì vậy, một contract nên có ít nhất bốn lớp thông tin:
+Thus, a contract should have at least four layers of information:
 
 ~~~text
 Contract
-├── Shape       → field, type, required/optional
-├── Semantics   → ý nghĩa nghiệp vụ
-├── Rules       → invariant và điều kiện sử dụng
-└── Evolution   → versioning và compatibility policy
+├── Shape       → fields, types, required/optional
+├── Semantics   → business meaning
+├── Rules       → invariants and usage conditions
+└── Evolution   → versioning and compatibility policy
 ~~~
 
-## 3. Published Language giúp hai context giao tiếp mà không chia sẻ domain model
+## 3. Published Language Enables Context Communication Without Sharing Domain Models
 
-DDD thường dùng **Published Language** khi nhiều context cần một ngôn ngữ trao đổi được công bố rõ ràng. Ngôn ngữ này có thể là JSON event, REST resource, message schema hoặc một format khác.
+DDD commonly uses **Published Language** when multiple contexts need a clearly documented exchange language. This language may take the form of JSON events, REST resources, message schemas, or another format.
 
-Ví dụ Order Context có domain model:
+For example, Order Context has a domain model:
 
 ~~~java
 public final class Order {
@@ -93,13 +93,13 @@ public final class Order {
     private OrderStatus status;
 
     public Money total() {
-        // Quy tắc miền được thực thi trong Order.
+        // Domain rules enforced inside Order.
         return calculateTotal(lines);
     }
 }
 ~~~
 
-Không nên biến class này thành contract chỉ vì Billing cần orderId, customerId và total. Thay vào đó, Order Context tạo DTO/event riêng:
+Do not turn this class into the contract just because Billing needs `orderId`, `customerId`, and `total`. Instead, Order Context creates dedicated DTOs/events:
 
 ~~~java
 public record OrderPlaced(
@@ -118,36 +118,36 @@ public record MoneyPayload(
 }
 ~~~
 
-Cách này giữ cho thay đổi bên trong aggregate không tự động trở thành thay đổi tích hợp.
+This keeps internal aggregate changes from automatically becoming integration changes.
 
-Nếu Order thêm fraudScore, đổi cách lưu OrderLine hoặc thay repository, contract không nhất thiết phải thay đổi.
+If Order adds `fraudScore`, changes how `OrderLine` is stored, or replaces its repository, the contract does not necessarily have to change.
 
-## 4. Hợp đồng API và hợp đồng sự kiện có cách tiến hóa khác nhau
+## 4. API Contracts and Event Contracts Evolve Differently
 
-Có hai kiểu tích hợp phổ biến.
+There are two common integration patterns.
 
-### API request/response
+### API Request/Response
 
-Consumer chủ động gọi provider:
+The consumer actively calls the provider:
 
 ~~~text
 Billing → GET /orders/ORD-1001 → Order
 ~~~
 
-Provider phải duy trì khả năng trả lời những request mà consumer hợp lệ gửi.
+The provider must preserve its ability to respond to valid requests sent by consumers.
 
-### Domain event hoặc integration event
+### Domain Events or Integration Events
 
-Provider phát thông báo:
+The provider emits a notification:
 
 ~~~text
 Order → OrderPlaced → Message Broker → Billing
                                   └──────→ Shipping
 ~~~
 
-Consumer không nên giả định provider sẽ chờ hoặc retry cho mình. Hợp đồng sự kiện cần quy định schema, version, identity và semantics của event.
+Consumers should not assume the provider will wait or retry on their behalf. Event contracts must specify event schemas, versions, identities, and semantics.
 
-Một event thường có envelope:
+An event typically has an envelope:
 
 ~~~json
 {
@@ -167,13 +167,13 @@ Một event thường có envelope:
 }
 ~~~
 
-eventId giúp consumer nhận diện message; eventType xác định loại thông điệp; eventVersion xác định schema của phần data; occurredAt và producer giúp quan sát và xử lý vận hành.
+`eventId` helps consumers identify the message; `eventType` identifies the message type; `eventVersion` identifies the schema of `data`; `occurredAt` and `producer` aid observability and operations.
 
-## 5. Phân biệt domain event và integration contract
+## 5. Distinguishing Domain Events from Integration Contracts
 
-Domain event mô tả điều có ý nghĩa trong domain model. Integration event là hình thức được thiết kế để truyền thông tin đó qua ranh giới context.
+Domain events describe meaningful occurrences inside the domain model. Integration events are the form designed to transmit that information across context boundaries.
 
-Ví dụ domain event nội bộ:
+Example internal domain event:
 
 ~~~java
 public record OrderPlaced(
@@ -199,30 +199,30 @@ Integration contract:
 }
 ~~~
 
-Hai biểu diễn có thể giống nhau, nhưng không bắt buộc phải giống. Khi Billing cần thêm total trong khi domain event nội bộ chưa cần nó, application/integration layer có thể xây dựng integration event riêng.
+The two representations can match, though they are not required to. When Billing needs `total` while the internal domain event does not yet require it, the application/integration layer can construct a separate integration event.
 
-Điều này giúp tránh việc mọi thay đổi của domain model trở thành breaking change cho toàn hệ thống.
+This prevents every change to the domain model from becoming a breaking change for the whole system.
 
-## 6. Versioning bắt đầu từ chính sách thay đổi
+## 6. Versioning Starts from a Change Policy
 
-Versioning không chỉ là thêm số v2. Trước khi tăng version, cần phân loại thay đổi.
+Versioning is more than bumping a `v2` number. Before incrementing a version, classify the change.
 
-| Thay đổi | Thường tương thích? | Ví dụ |
+| Change | Typically Compatible? | Example |
 |---|---|---|
-| Thêm field optional | Có | thêm discount |
-| Thêm enum value | Có điều kiện | status = RETURNED có thể làm consumer cũ lỗi |
-| Đổi tên field | Không | customerId → buyerId |
-| Xóa field | Không | bỏ currency |
-| Đổi kiểu field | Thường không | number → string |
-| Đổi semantics | Không dù schema giữ nguyên | total từ trước thuế thành sau thuế |
-| Thêm endpoint mới | Có | GET /orders/{id}/invoice |
-| Thay đổi required field | Có nguy cơ phá consumer | thêm shippingAddress bắt buộc |
+| Adding an optional field | Yes | adding `discount` |
+| Adding an enum value | Conditionally | `status = RETURNED` may break old consumers |
+| Renaming a field | No | `customerId` → `buyerId` |
+| Removing a field | No | removing `currency` |
+| Changing a field type | Usually no | `number` → `string` |
+| Changing semantics | No, even if schema stays identical | changing `total` from pre-tax to post-tax |
+| Adding a new endpoint | Yes | `GET /orders/{id}/invoice` |
+| Changing required fields | Risk of breaking consumers | adding required `shippingAddress` |
 
-Quy tắc quan trọng là **semantic compatibility** quan trọng hơn compatibility của schema. Một field vẫn có kiểu number nhưng đổi từ “giá trước thuế” thành “giá sau thuế” vẫn là breaking change đối với consumer.
+A key rule is that **semantic compatibility** matters more than schema compatibility. A field that remains a number yet shifts from "pre-tax price" to "post-tax price" is still a breaking change for consumers.
 
-## 7. Consumer-driven contract và provider contract
+## 7. Consumer-Driven Contracts and Provider Contracts
 
-Provider có thể công bố schema chính thức:
+A provider can publish an official schema:
 
 ~~~text
 OrderPlaced v1
@@ -233,7 +233,7 @@ OrderPlaced v1
     currency: required string
 ~~~
 
-Nhưng provider cũng cần biết consumer thực sự dùng phần nào. Consumer-driven contract test có thể biểu diễn:
+Yet the provider also needs to know what consumers actually use. A consumer-driven contract test can express:
 
 ~~~text
 Billing expects:
@@ -244,15 +244,15 @@ Billing expects:
   data.total.currency exists
 ~~~
 
-Mục tiêu là phát hiện thay đổi làm vỡ consumer trước khi provider triển khai.
+The goal is to catch changes that break consumers before the provider deploys.
 
-Tuy nhiên, contract test không thay thế business contract. Test có thể xác nhận total.amount tồn tại nhưng không thể tự quyết định total có bao gồm phí vận chuyển hay không. Ý nghĩa đó phải được thống nhất trong ubiquitous language và tài liệu contract.
+However, contract tests do not replace business contracts. A test can verify that `total.amount` exists, yet cannot decide on its own whether `total` includes shipping fees. That meaning must be agreed upon in ubiquitous language and contract documentation.
 
-## 8. Quy tắc backward compatibility
+## 8. Backward Compatibility Rules
 
-Một consumer tương thích ngược có thể tiếp tục xử lý message mới trong giới hạn đã cam kết.
+A backward-compatible consumer can continue processing new messages within committed bounds.
 
-Ví dụ contract v1:
+Example contract v1:
 
 ~~~json
 {
@@ -265,7 +265,7 @@ Ví dụ contract v1:
 }
 ~~~
 
-Contract v1.1 thêm field tùy chọn:
+Contract v1.1 adds an optional field:
 
 ~~~json
 {
@@ -282,9 +282,9 @@ Contract v1.1 thêm field tùy chọn:
 }
 ~~~
 
-Consumer cũ bỏ qua discount và vẫn xử lý được message. Đây là một thay đổi thường có tính backward compatible.
+Old consumers ignore `discount` and continue processing the message. This change is typically backward compatible.
 
-Ngược lại, nếu provider biến currency thành object:
+Conversely, if the provider turns `currency` into an object:
 
 ~~~json
 "currency": {
@@ -293,23 +293,23 @@ Ngược lại, nếu provider biến currency thành object:
 }
 ~~~
 
-consumer đang chờ string sẽ thất bại. Đây là breaking change dù tên field vẫn là currency.
+consumers expecting a string will fail. This is a breaking change even though the field name remains `currency`.
 
-## 9. Forward compatibility cũng cần được thiết kế
+## 9. Forward Compatibility Must Also Be Designed
 
-Forward compatibility hỏi câu ngược lại: consumer mới có thể đọc dữ liệu được tạo bởi producer cũ hay không?
+Forward compatibility asks the opposite question: can a new consumer read data produced by an old producer?
 
-Nếu consumer mới yêu cầu một field luôn tồn tại nhưng producer cũ chưa từng gửi field đó, consumer có thể không tương thích.
+If a new consumer requires a field to always be present while old producers never sent that field, the consumer may be incompatible.
 
-Một chiến lược đơn giản là:
+A straightforward strategy:
 
-- field mới có default hợp lý;
-- consumer xử lý missing field;
-- parser bỏ qua field chưa biết;
-- enum có nhánh UNKNOWN hoặc chính sách fallback phù hợp;
-- không suy luận business meaning từ việc field vắng mặt nếu contract không quy định điều đó.
+- New fields have sensible defaults.
+- Consumers handle missing fields.
+- Parsers ignore unknown fields.
+- Enums include an `UNKNOWN` branch or appropriate fallback policy.
+- Do not infer business meaning from a field's absence unless the contract specifies it.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 public record OrderPlacedPayload(
@@ -326,11 +326,11 @@ public record OrderPlacedPayload(
 }
 ~~~
 
-Default chỉ hợp lệ nếu domain cho phép. Không được biến missing data thành giá trị mặc định một cách tùy tiện.
+Defaults are only valid if allowed by the domain. Do not arbitrarily convert missing data into default values.
 
-## 10. Enum là một nguồn breaking change dễ bị bỏ sót
+## 10. Enums Are an Easily Overlooked Source of Breaking Changes
 
-Giả sử contract ban đầu:
+Suppose the initial contract has:
 
 ~~~json
 {
@@ -338,7 +338,7 @@ Giả sử contract ban đầu:
 }
 ~~~
 
-Consumer có code:
+The consumer has code:
 
 ~~~java
 switch (status) {
@@ -347,9 +347,9 @@ switch (status) {
 }
 ~~~
 
-Provider thêm RETURNED. Nếu consumer deserialize enum bằng cơ chế strict, message mới có thể bị từ chối.
+The provider adds `RETURNED`. If the consumer deserializes the enum strictly, the new message may be rejected.
 
-Vì vậy, thêm enum value phải được xem là thay đổi có rủi ro. Với integration contract, có thể dùng string và fallback:
+Therefore, adding an enum value must be treated as a risky change. For integration contracts, strings with fallback handling can be used:
 
 ~~~java
 public enum OrderStatus {
@@ -369,49 +369,49 @@ public enum OrderStatus {
 }
 ~~~
 
-Fallback này chỉ giải quyết khả năng đọc. Consumer vẫn cần quyết định business behavior khi gặp trạng thái chưa biết.
+This fallback only solves readability. The consumer still needs to decide business behavior when encountering an unknown status.
 
-## 11. Khi nào cần version mới?
+## 11. When Is a New Version Needed?
 
-Không nên tăng major version cho mọi thay đổi nhỏ. Một chính sách rõ ràng có thể dùng:
+Do not bump the major version for every minor change. A clear policy can use:
 
 ~~~text
-Patch  → sửa tài liệu, metadata, lỗi không đổi contract
-Minor  → thêm dữ liệu tương thích
-Major  → thay đổi phá compatibility hoặc semantics
+Patch  → documentation fixes, metadata, bug fixes not altering contract
+Minor  → compatible data additions
+Major  → changes breaking compatibility or semantics
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 OrderPlaced v1
        |
-       +-- v1.1: thêm discount optional
+       +-- v1.1: add optional discount
        |
-       +-- v1.2: thêm couponCode optional
+       +-- v1.2: add optional couponCode
        |
-       +-- v2: đổi total semantics
-               hoặc đổi customerId thành cấu trúc khác
+       +-- v2: change total semantics
+               or change customerId into a different structure
 ~~~
 
-Cách đánh số thực tế có thể khác tùy transport và platform. Điều cần giữ là quy tắc nhất quán và có thể kiểm tra được.
+Actual numbering schemes may vary by transport and platform. What matters is maintaining consistent, testable rules.
 
-## 12. Có thể version ở nhiều lớp
+## 12. Versioning Can Happen at Multiple Layers
 
-Version có thể nằm trong URL:
+Versions can appear in URLs:
 
 ~~~text
 GET /api/v1/orders/ORD-1001
 GET /api/v2/orders/ORD-1001
 ~~~
 
-hoặc media type:
+or media types:
 
 ~~~text
 Accept: application/vnd.shop.order+json;version=2
 ~~~
 
-hoặc event schema:
+or event schemas:
 
 ~~~json
 {
@@ -420,9 +420,9 @@ hoặc event schema:
 }
 ~~~
 
-Với message broker, version thường thuộc schema hoặc event type. Không nên chọn cơ chế version chỉ vì nó quen thuộc; hãy xét lifecycle của consumer, cách rollout và khả năng chạy song song.
+With message brokers, versions usually belong in the schema or event type. Do not pick a versioning scheme merely because it is familiar; consider consumer lifecycles, rollout strategies, and parallel execution capability.
 
-Ví dụ migration event:
+Example event migration:
 
 ~~~text
                  ┌── Billing v1
@@ -436,13 +436,13 @@ Order Context ───┤
                  retire v1
 ~~~
 
-Trong giai đoạn chuyển tiếp, provider có thể phát cả hai contract hoặc cung cấp adapter. Thời gian duy trì version cũ phải có owner và tiêu chí kết thúc.
+During the transition phase, the provider can emit both contracts or supply an adapter. Support windows for old versions must have an owner and exit criteria.
 
-## 13. Anti-Corruption Layer bảo vệ mô hình bên nhận
+## 13. Anti-Corruption Layer Protects the Receiving Model
 
-Nếu Published Language của provider không khớp với mô hình của consumer, consumer có thể đặt một **Anti-Corruption Layer (ACL)** ở ranh giới.
+If the provider's Published Language does not align with the consumer's model, the consumer can place an **Anti-Corruption Layer (ACL)** at the boundary.
 
-Ví dụ provider gửi:
+For example, the provider sends:
 
 ~~~json
 {
@@ -453,14 +453,14 @@ Ví dụ provider gửi:
 }
 ~~~
 
-Billing lại có model:
+Billing instead models:
 
 ~~~java
 public record BillingCustomerId(String value) {}
 public record BillingCustomerSegment(Segment value) {}
 ~~~
 
-ACL chuyển đổi:
+The ACL translates:
 
 ~~~java
 public final class CustomerContractTranslator {
@@ -482,15 +482,15 @@ public final class CustomerContractTranslator {
 }
 ~~~
 
-ACL là nơi đặt mapping và quyết định thích nghi. Nhờ đó, mô hình Billing không phải mang các thuật ngữ đặc thù của Customer Context.
+The ACL is where mappings and adaptation decisions live. As a result, Billing's model avoids carrying terminology specific to Customer Context.
 
-## 14. Hợp đồng nên có owner và lifecycle
+## 14. Contracts Should Have Owners and Lifecycles
 
-Một contract không có owner dễ trở thành dependency không ai dám thay đổi.
+An unowned contract easily becomes a dependency no one dares to change.
 
-Có thể ghi metadata:
+Metadata can be recorded:
 
-| Field | Ví dụ |
+| Field | Example |
 |---|---|
 | Contract | OrderPlaced |
 | Version | 1 |
@@ -501,7 +501,7 @@ Có thể ghi metadata:
 | Deprecated at | 2026-06-01 |
 | Sunset target | 2027-01-01 |
 
-Khi một field cần bỏ, lifecycle nên có các bước:
+When a field needs removal, the lifecycle should follow clear steps:
 
 ~~~text
 Introduce
@@ -517,18 +517,18 @@ Verify no active consumers
 Remove
 ~~~
 
-Deprecation chỉ có ý nghĩa khi consumer có thời gian di chuyển. Việc xóa một field ngay sau khi đánh dấu deprecated vẫn có thể phá hệ thống.
+Deprecation is meaningful only when consumers have time to migrate. Deleting a field immediately after marking it deprecated can still break the system.
 
-## 15. Một contract tốt nên chịu được thay đổi nội bộ
+## 15. A Good Contract Should Withstand Internal Changes
 
-Giả sử Order Context chuyển từ:
+Suppose Order Context changes from:
 
 ~~~text
 Order
  └── List<OrderLine>
 ~~~
 
-sang:
+to:
 
 ~~~text
 Order
@@ -536,7 +536,7 @@ Order
        └── PricingSnapshot
 ~~~
 
-Nếu contract chỉ công bố:
+If the contract only publishes:
 
 ~~~json
 {
@@ -548,17 +548,17 @@ Nếu contract chỉ công bố:
 }
 ~~~
 
-thì consumer không cần biết cấu trúc aggregate đã thay đổi.
+consumers do not need to know the aggregate structure changed.
 
-Đây là một tiêu chí thiết kế hữu ích:
+This is a useful design criterion:
 
-> Thay đổi bên trong Bounded Context chỉ nên lan sang context khác khi ý nghĩa tích hợp thực sự thay đổi.
+> Changes inside a Bounded Context should propagate to other contexts only when integration semantics actually change.
 
-Nếu một refactor database hoặc entity làm vỡ integration contract, ranh giới contract có thể đang bám quá chặt vào mô hình nội bộ.
+If a database or entity refactor breaks integration contracts, the contract boundary may be coupled too tightly to the internal model.
 
-## 16. Ví dụ hoàn chỉnh: tiến hóa OrderPlaced
+## 16. Complete Example: Evolving OrderPlaced
 
-Version đầu:
+Initial version:
 
 ~~~json
 {
@@ -575,7 +575,7 @@ Version đầu:
 }
 ~~~
 
-Version 1.1 thêm discount tùy chọn:
+Version 1.1 adds an optional discount:
 
 ~~~json
 {
@@ -596,9 +596,9 @@ Version 1.1 thêm discount tùy chọn:
 }
 ~~~
 
-Sau đó business quyết định total phải biểu thị tổng trước phí vận chuyển thay vì sau phí vận chuyển. Đây là thay đổi semantics, nên không nên âm thầm giữ eventVersion = 1.
+Later, the business decides `total` must represent the pre-shipping total instead of post-shipping total. This is a semantic change, so `eventVersion = 1` should not be silently retained.
 
-Một thiết kế rõ ràng có thể tạo v2:
+A clear design can introduce v2:
 
 ~~~json
 {
@@ -621,32 +621,32 @@ Một thiết kế rõ ràng có thể tạo v2:
 }
 ~~~
 
-Tên field mới làm rõ semantics thay vì bắt consumer đoán ý nghĩa của total.
+The new field names clarify semantics instead of forcing consumers to guess what `total` means.
 
-## 17. Checklist thiết kế contract
+## 17. Contract Design Checklist
 
-Trước khi công bố contract, hãy kiểm tra:
+Before publishing a contract, check:
 
-- Contract có một owner rõ ràng không?
-- Mỗi field có business meaning rõ ràng không?
-- Required và optional có được xác định không?
-- Đơn vị, currency, timezone và precision có rõ ràng không?
-- Contract có vô tình lộ domain model nội bộ không?
-- Consumer cũ xử lý được thay đổi dự kiến không?
-- Enum và unknown value có chính sách không?
-- Missing field có semantics rõ ràng không?
-- Versioning policy đã được thống nhất chưa?
-- Có cách kiểm thử compatibility tự động không?
-- Có thời gian deprecation và sunset không?
-- Consumer có cần ACL để bảo vệ model riêng không?
+- Does the contract have a clear owner?
+- Does each field have clear business meaning?
+- Are required and optional fields explicitly specified?
+- Are units, currencies, timezones, and precision unambiguous?
+- Does the contract inadvertently leak internal domain models?
+- Can existing consumers handle anticipated changes?
+- Are there policies for enums and unknown values?
+- Do missing fields have clear semantics?
+- Has a versioning policy been agreed upon?
+- Is there an automated way to test compatibility?
+- Are deprecation and sunset windows defined?
+- Does the consumer need an ACL to protect its own model?
 
-Một contract đạt yêu cầu kỹ thuật nhưng thiếu semantics vẫn là contract yếu. Một contract có semantics rõ nhưng không có lifecycle cũng dễ trở thành gánh nặng tích hợp.
+A contract that satisfies technical requirements yet lacks clear semantics remains a weak contract. A contract with clear semantics yet no lifecycle easily becomes an integration burden.
 
-## 18. Kết nối với Strategic Design của DDD
+## 18. Connection to DDD Strategic Design
 
-Contract, versioning và compatibility là phần nối giữa **Bounded Context** và hệ thống thực tế. Context Map cho biết các context phụ thuộc nhau như thế nào; Published Language mô tả ngôn ngữ trao đổi; ACL bảo vệ mô hình của context nhận; versioning và compatibility cho phép mối quan hệ đó tiến hóa.
+Contracts, versioning, and compatibility bridge **Bounded Contexts** and real-world systems. Context Maps show how contexts depend on one another; Published Language describes the exchange language; ACLs protect the receiving context's model; versioning and compatibility allow that relationship to evolve.
 
-Có thể hình dung:
+This can be visualized as:
 
 ~~~text
                  Context Map
@@ -655,7 +655,7 @@ Có thể hình dung:
           │                     │
    Bounded Context A      Bounded Context B
           │                     │
-          └──── Published ─────┘
+          └──── Published ──────┘
                 Contract
                    │
           ┌────────┴────────┐
@@ -669,5 +669,4 @@ Có thể hình dung:
              Consumer Model
 ~~~
 
-Mục tiêu cuối cùng là giữ cho mỗi Bounded Context có thể tiến hóa theo domain của mình trong khi quan hệ tích hợp vẫn có quy tắc rõ ràng. Hợp đồng công bố xác định điều được cam kết, versioning quản lý sự thay đổi của cam kết, và compatibility giúp quyết định thay đổi nào có thể triển khai an toàn.
-
+The ultimate goal is keeping each Bounded Context able to evolve alongside its domain while integration relationships maintain clear rules. Published contracts define what is committed, versioning governs changes to those commitments, and compatibility determines which changes can be deployed safely.

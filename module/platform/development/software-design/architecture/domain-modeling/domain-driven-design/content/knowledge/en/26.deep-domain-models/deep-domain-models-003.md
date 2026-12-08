@@ -1,92 +1,92 @@
-# Thử nhiều mô hình cho cùng một tập tình huống nghiệp vụ
+# Trying Multiple Models for the Same Set of Business Scenarios
 
-Trong Domain-Driven Design (DDD), mô hình miền là cách đội ngũ diễn đạt và giải quyết một phần thực tế nghiệp vụ bằng các khái niệm, quan hệ, hành vi và quy tắc. Mô hình đầu tiên thường chỉ phản ánh những gì nhóm hiểu ở thời điểm bắt đầu. Khi xem xét thêm trường hợp biên, ngoại lệ, thay đổi theo thời gian hoặc nhiều thao tác đồng thời, mô hình đó có thể bộc lộ những điểm yếu.
+In Domain-Driven Design (DDD), a domain model is how a team expresses and solves part of business reality through concepts, relationships, behaviors, and rules. The first model usually reflects only what the team understood at the start. When examining edge cases, exceptions, changes over time, or concurrent operations, that model can expose weaknesses.
 
-**Thử nhiều mô hình cho cùng một tập tình huống nghiệp vụ** là cách khám phá mô hình sâu hơn: giữ nguyên các tình huống cần giải quyết, tạo ra một vài cách biểu diễn nghiệp vụ khác nhau, rồi kiểm tra từng cách bằng cùng một bộ tình huống. Việc so sánh cho thấy mô hình nào diễn đạt quy tắc tự nhiên hơn, đặt bất biến ở đúng nơi, xử lý thay đổi rõ ràng và có độ phức tạp phù hợp.
+**Trying multiple models for the same set of business scenarios** is a way to discover a deeper model: keep the scenarios to be solved constant, create a few different domain representations, and test each one against the exact same set of scenarios. The comparison reveals which model expresses rules more naturally, places invariants in the right location, handles change cleanly, and carries an appropriate level of complexity.
 
-Mục tiêu không phải tạo nhiều class hay tìm một mô hình trừu tượng nhất. Mục tiêu là chọn mô hình giải thích được nghiệp vụ, giúp đội phát triển suy luận đúng và thay đổi có kiểm soát.
+The goal is not to create many classes or find the most abstract model. The goal is to choose a model that explains the business, helps the development team reason accurately, and evolves in a controlled manner.
 
-## 1. Mô hình miền là một giả thuyết có thể kiểm chứng
+## 1. A Domain Model Is a Testable Hypothesis
 
-Một mô hình miền không phải bản sao của thế giới thực. Nó là một cách chọn lọc khái niệm và quy tắc để giải quyết những vấn đề cụ thể trong một Bounded Context.
+A domain model is not a copy of the real world. It is a selective set of concepts and rules chosen to solve specific problems within a Bounded Context.
 
-Một mô hình thường bao gồm:
+A model typically includes:
 
-- **Khái niệm:** những điều nghiệp vụ quan tâm, như lịch hẹn, khung giờ, lượt giữ chỗ, khách hàng hoặc hạn mức.
-- **Định danh và quan hệ:** đối tượng nào có identity, đối tượng nào là Value Object, đối tượng nào tham chiếu đối tượng khác bằng ID.
-- **Hành vi:** những hành động hợp lệ mà đối tượng có thể thực hiện.
-- **Bất biến:** điều kiện phải luôn đúng sau mỗi thay đổi được chấp nhận.
-- **Vòng đời:** các trạng thái và chuyển đổi có ý nghĩa nghiệp vụ.
-- **Ranh giới nhất quán:** phần dữ liệu nào cần được thay đổi như một đơn vị để bảo vệ bất biến.
+- **Concepts:** what the business cares about, such as appointments, time slots, holds/reservations, patients, or limits.
+- **Identity and relationships:** which objects have identity, which are Value Objects, and which reference others by ID.
+- **Behaviors:** valid actions an object can perform.
+- **Invariants:** conditions that must always hold after every accepted change.
+- **Lifecycle:** states and transitions with business meaning.
+- **Consistency boundaries:** which data must be modified as a unit to protect invariants.
 
-Khi nhóm nói “một lịch hẹn có thể được giữ tạm trước khi xác nhận”, đó là một giả thuyết về cách nghiệp vụ vận hành. Có thể biểu diễn nó bằng trạng thái của lịch hẹn, bằng một đối tượng giữ chỗ riêng hoặc bằng một mô hình năng lực theo khung giờ. Mỗi cách có hệ quả khác nhau đối với hết hạn, hủy, đặt trùng và điều phối.
+When a team says "an appointment can be temporarily held before confirmation," that is a hypothesis about how the business operates. It could be represented as an appointment status, a separate reservation object, or a time-slot capacity model. Each choice has different consequences for expiration, cancellation, double booking, and coordination.
 
-Một mô hình tốt cần được thử bằng tình huống cụ thể. Nếu nhóm chỉ thảo luận tên class mà không mô phỏng hành vi, mô hình rất dễ phản ánh cách nghĩ của lập trình viên hơn là cách nghiệp vụ thực sự hoạt động.
+A good model must be tested with concrete scenarios. If a team only debates class names without simulating behavior, the model easily ends up reflecting developer thinking rather than how the business actually works.
 
-## 2. Vì sao nên thử nhiều mô hình?
+## 2. Why Try Multiple Models?
 
-Mô hình đầu tiên thường được hình thành từ ví dụ dễ nhất. Nó có thể giải quyết luồng bình thường nhưng chưa bộc lộ được quy tắc ẩn.
+The first model is usually shaped by the easiest example. It may solve the happy path while failing to expose hidden rules.
 
-Thử các mô hình thay thế giúp:
+Trying alternative models helps:
 
-- Nhận ra một khái niệm quan trọng đang bị gộp vào một trường trạng thái hoặc một boolean.
-- Phát hiện bất biến chưa có đối tượng nào chịu trách nhiệm bảo vệ.
-- Nhìn thấy các quan hệ đang buộc nhiều đối tượng thay đổi cùng lúc.
-- Phân biệt trạng thái nghiệp vụ với trạng thái kỹ thuật hoặc trạng thái của quy trình.
-- Kiểm tra mô hình có diễn đạt được thời gian hiệu lực, giữ tạm, hết hạn và bù trừ không.
-- Tránh chọn Aggregate Boundary chỉ vì cấu trúc bảng hoặc quan hệ ORM hiện có.
-- So sánh lợi ích của mô hình sâu với chi phí vận hành và độ phức tạp mà nó tạo ra.
+- Spot an important concept currently crammed into a status field or boolean.
+- Discover invariants that no object is responsible for protecting.
+- See relationships forcing too many objects to change together.
+- Distinguish business state from technical state or process state.
+- Check whether the model expresses effective times, temporary holds, expiration, and compensation.
+- Avoid choosing an Aggregate Boundary solely due to existing table structure or ORM relationships.
+- Weigh the benefits of a deep model against the operational cost and complexity it introduces.
 
-Hai mô hình có thể cùng giải quyết được tình huống thông thường, nhưng khác nhau rõ khi có hai người cùng đặt chỗ cuối cùng hoặc một yêu cầu đổi lịch thất bại giữa chừng. Những tình huống này giúp làm lộ ra sự khác biệt trong cách mỗi mô hình bảo vệ quy tắc.
+Two models may both handle the normal case, yet diverge sharply when two people request the last slot simultaneously or when a reschedule fails midway. Those scenarios reveal differences in how each model protects rules.
 
-## 3. Giữ nguyên một bộ tình huống khi so sánh
+## 3. Keeping the Same Set of Scenarios When Comparing
 
-Để so sánh công bằng, cần giữ nguyên tập tình huống nghiệp vụ. Nếu mỗi mô hình được thử bằng một tập ví dụ khác nhau, nhóm có thể vô tình chọn mô hình mình thích bằng cách chỉ đưa ra những trường hợp mô hình đó xử lý tốt.
+To compare fairly, keep the set of business scenarios fixed. If each model is tested with a different set of examples, the team may unintentionally pick their preferred model by presenting only the cases it handles well.
 
-Một bộ tình huống nên có nhiều loại:
+A scenario suite should cover multiple categories:
 
-| Loại tình huống | Câu hỏi cần làm rõ |
+| Scenario Type | Question to Clarify |
 | --- | --- |
-| Luồng bình thường | Người dùng thực hiện hành động phổ biến thì điều gì xảy ra? |
-| Ranh giới | Điều gì xảy ra ngay tại ngưỡng số lượng, thời gian hoặc hạn mức? |
-| Ngoại lệ nghiệp vụ | Khi không đủ điều kiện, mô hình biểu diễn kết quả ra sao? |
-| Cạnh tranh | Hai người cùng yêu cầu tài nguyên cuối cùng thì ai được chấp nhận? |
-| Thời gian | Giữ chỗ hết hạn, chính sách đổi hoặc hủy có hiệu lực khi nào? |
-| Thay đổi | Nghiệp vụ thêm quy tắc hoặc loại dịch vụ mới thì mô hình biến đổi thế nào? |
-| Tích hợp | Khi context khác hoặc hệ thống bên ngoài phản hồi chậm thì chuyện gì xảy ra? |
-| Phục hồi | Nếu một bước thành công và bước tiếp theo thất bại thì xử lý thế nào? |
+| Normal flow | When a user performs a common action, what happens? |
+| Boundary | What happens right at quantity, time, or limit thresholds? |
+| Business exception | When conditions are not met, how does the model represent the outcome? |
+| Concurrency | When two people request the last resource simultaneously, who is accepted? |
+| Time | When do holds expire, and when do reschedule or cancellation policies take effect? |
+| Change | If the business adds a new rule or service type, how does the model adapt? |
+| Integration | When another context or external system responds slowly, what happens? |
+| Recovery | If one step succeeds and the next fails, how is it handled? |
 
-Hãy viết tình huống bằng ngôn ngữ của chuyên gia nghiệp vụ. Tránh bắt đầu bằng cách nói về bảng, endpoint hoặc class. Ví dụ: “Hai bệnh nhân cùng yêu cầu khung giờ chỉ còn một chỗ” diễn đạt vấn đề nghiệp vụ rõ hơn “cần khóa row khi update”.
+Write scenarios in the domain expert's language. Avoid starting with tables, endpoints, or classes. For example, "Two patients simultaneously request a time slot with only one spot left" expresses the business problem more clearly than "need a row lock on update."
 
-## 4. Ví dụ xuyên suốt: đặt lịch khám theo khung giờ
+## 4. End-to-End Example: Time-Slot Appointment Booking
 
-Giả sử một phòng khám cho phép bệnh nhân đặt lịch với bác sĩ theo khung giờ. Mỗi khung giờ có sức chứa nhất định. Người dùng có thể giữ chỗ trong thời gian ngắn để hoàn tất thông tin, xác nhận lịch, hủy hoặc đổi lịch.
+Suppose a clinic allows patients to book appointments with doctors by time slot. Each time slot has a certain capacity. Users can place a short hold while completing their details, confirm the appointment, cancel, or reschedule.
 
-Sau khi trao đổi với chuyên gia, nhóm ghi nhận cùng một bộ tình huống:
+After talking with experts, the team records a shared set of scenarios:
 
-1. Bệnh nhân đặt một khung giờ còn chỗ và lịch được xác nhận.
-2. Hai bệnh nhân đồng thời yêu cầu chỗ cuối cùng trong cùng khung giờ.
-3. Một bệnh nhân giữ chỗ nhưng không xác nhận trước khi thời hạn giữ kết thúc.
-4. Bệnh nhân hủy trước hạn cho phép; chỗ được giải phóng và có thể mời người trong danh sách chờ.
-5. Bệnh nhân đổi sang khung giờ khác; nếu khung giờ mới không còn chỗ thì lịch cũ vẫn được giữ.
-6. Phòng khám giảm sức chứa hoặc bác sĩ chặn một khung giờ đã có lịch.
-7. Bệnh nhân không đến; hệ thống cần ghi nhận no-show và áp dụng quy tắc tương ứng.
-8. Một command hoặc message được gửi lặp; hệ thống không được tạo hai lịch cho cùng một ý định.
+1. A patient books an available slot and the appointment is confirmed.
+2. Two patients simultaneously request the last spot in the same slot.
+3. A patient holds a spot but does not confirm before the hold expires.
+4. A patient cancels before the allowed deadline; the spot is freed and someone on the waitlist can be invited.
+5. A patient reschedules to another slot; if the new slot is full, the old appointment must remain intact.
+6. The clinic reduces capacity or a doctor blocks a slot that already has bookings.
+7. A patient fails to show up; the system must record a no-show and apply corresponding rules.
+8. A command or message is delivered twice; the system must not create two bookings for the same intent.
 
-Các quy tắc cần xác minh thêm với nghiệp vụ:
+Rules requiring further confirmation with the business:
 
-- Sức chứa được tính theo số bệnh nhân, số phút khám hay một đơn vị năng lực khác?
-- Một bệnh nhân có được đặt hai lịch trùng thời gian ở hai chuyên khoa không?
-- Giữ chỗ có chiếm sức chứa không, và giữ chỗ hết hạn chính xác lúc nào?
-- Hủy trước và sau thời hạn có kết quả khác nhau không?
-- Lịch hẹn được xem là xác nhận khi nào?
-- Khi bác sĩ chặn lịch đã có người đặt, phòng khám chuyển lịch, hủy lịch hay yêu cầu nhân viên xử lý?
+- Is capacity measured by number of patients, consultation minutes, or another capacity unit?
+- Can one patient book two overlapping appointments in two different specialties?
+- Does a hold consume capacity, and when exactly does a hold expire?
+- Do cancellations before and after the deadline produce different outcomes?
+- When is an appointment considered confirmed?
+- When a doctor blocks an already booked slot, does the clinic reschedule, cancel, or assign staff to handle it?
 
-Những câu hỏi chưa được xác nhận phải được ghi là giả định cần làm rõ, không nên tự biến chúng thành quy tắc của mô hình.
+Unconfirmed questions must be recorded as assumptions needing clarification rather than turned into model rules on your own.
 
-## 5. Mô hình ứng viên A: khung giờ có trạng thái đặt chỗ
+## 5. Candidate Model A: Time Slot with Booking Status
 
-Mô hình đơn giản đầu tiên coi mỗi khung giờ là một đối tượng có trạng thái AVAILABLE hoặc BOOKED. Khi đặt, hệ thống chuyển trạng thái và lưu bệnh nhân đã đặt.
+The simplest initial model treats each time slot as an object with status `AVAILABLE` or `BOOKED`. When booked, the system updates the status and stores the booking patient.
 
 ~~~text
 AppointmentSlot
@@ -99,33 +99,33 @@ status: AVAILABLE | BOOKED
 patientId
 ~~~
 
-Hành vi có thể là:
+Behaviors could be:
 
-- book(patientId): nếu khung giờ còn trống thì chuyển thành BOOKED.
-- cancel(): chuyển về AVAILABLE.
-- reschedule(targetSlot): chuyển lịch sang khung giờ khác.
+- `book(patientId)`: if the slot is open, transition to `BOOKED`.
+- `cancel()`: transition back to `AVAILABLE`.
+- `reschedule(targetSlot)`: move the appointment to another slot.
 
-Mô hình này dễ hiểu và có thể rất phù hợp nếu nghiệp vụ thực sự chỉ có một chỗ cho mỗi khung giờ, không có giữ tạm, không có nhiều trạng thái và quy tắc hủy/đổi đơn giản.
+This model is easy to understand and can fit very well if the business truly has one spot per slot, no temporary holds, few states, and simple cancel/reschedule rules.
 
-Tuy nhiên, khi thử cùng bộ tình huống:
+However, when tested against the same scenario suite:
 
-- Tình huống 1 được xử lý tự nhiên.
-- Tình huống 2 cần khóa hoặc version để ngăn hai request cùng đặt một chỗ.
-- Tình huống 3 buộc phải thêm trạng thái HOLD và thời điểm hết hạn.
-- Tình huống 4 cần biết ai đang chờ và điều kiện nào giải phóng chỗ.
-- Tình huống 5 cần phối hợp cập nhật hai khung giờ; nếu cập nhật khung giờ mới thất bại, lịch cũ không được mất.
-- Tình huống 6 khó xử lý nếu khung giờ đã BOOKED mà phòng khám cần giảm sức chứa hoặc chặn lịch.
-- Tình huống 7 cần thêm trạng thái NO_SHOW hoặc một bản ghi kết quả riêng.
+- Scenario 1 is handled naturally.
+- Scenario 2 needs locking or versioning to prevent two requests from booking the same spot.
+- Scenario 3 forces adding a `HOLD` status and expiration timestamp.
+- Scenario 4 needs to know who is waiting and under what condition a spot is released.
+- Scenario 5 needs coordination across two slots; if updating the new slot fails, the old booking must not be lost.
+- Scenario 6 is awkward if the slot is already `BOOKED` and the clinic needs to reduce capacity or block the slot.
+- Scenario 7 needs a `NO_SHOW` status or a separate outcome record.
 
-Mô hình vẫn có thể mở rộng, nhưng các trạng thái và trường dữ liệu bắt đầu tích tụ. Nếu một slot có sức chứa nhiều hơn một bệnh nhân, status đơn giản không còn biểu diễn đủ thông tin.
+The model can still be stretched, yet statuses and data fields start piling up. If a slot has capacity for more than one patient, a simple status can no longer represent enough information.
 
-**Điều mô hình A làm tốt:** đơn giản, dễ hiểu với bài toán một chỗ cho mỗi khung giờ.
+**What Model A does well:** simple, easy to understand for a one-spot-per-slot problem.
 
-**Điểm cần xem xét:** khi có giữ tạm, nhiều chỗ, danh sách chờ và vòng đời đặt lịch phức tạp, khái niệm “slot đã đặt hay chưa” không còn đủ sâu.
+**Points to consider:** when holds, multiple spots, waitlists, and complex booking lifecycles enter, the concept of "whether a slot is booked" is no longer deep enough.
 
-## 6. Mô hình ứng viên B: lịch hẹn có vòng đời riêng
+## 6. Candidate Model B: Appointment with Its Own Lifecycle
 
-Mô hình thứ hai coi Appointment là đối tượng trung tâm. Một lịch hẹn có định danh, bệnh nhân, bác sĩ, khoảng thời gian và trạng thái riêng.
+The second model treats `Appointment` as the central object. An appointment has its own identity, patient, provider, time range, and status.
 
 ~~~text
 Appointment
@@ -143,38 +143,38 @@ status:
   NO_SHOW
 ~~~
 
-Các hành vi có thể gồm:
+Behaviors may include:
 
-- request()
-- hold(until)
-- confirm()
-- cancel(reason)
-- reschedule(newTimeRange)
-- markNoShow()
-- complete()
+- `request()`
+- `hold(until)`
+- `confirm()`
+- `cancel(reason)`
+- `reschedule(newTimeRange)`
+- `markNoShow()`
+- `complete()`
 
-Mô hình này diễn đạt vòng đời của một cuộc hẹn rõ hơn. Có thể lưu lịch sử, lý do hủy, kết quả khám và các quy tắc riêng của một lịch hẹn. Nó phù hợp khi lịch hẹn là khái niệm nghiệp vụ có identity và vòng đời độc lập.
+This model expresses an appointment's lifecycle more clearly. It can store history, cancellation reasons, consultation outcomes, and appointment-specific rules. It fits when an appointment is a business concept with independent identity and lifecycle.
 
-Nhưng khi thử tình huống 2, ta phải hỏi: Aggregate Appointment nào chịu trách nhiệm ngăn hai lịch cùng chiếm chỗ cuối cùng? Hai request có thể tạo hai Appointment khác nhau; mỗi Aggregate riêng lẻ đều hợp lệ. Việc truy vấn “còn chỗ không?” trước khi lưu không tự bảo vệ được trước race condition.
+Yet when testing Scenario 2, we must ask: which `Appointment` Aggregate is responsible for preventing two bookings from taking the last spot? Two requests can create two distinct `Appointment`s; each Aggregate is individually valid. Querying "is there space?" before saving does not inherently protect against race conditions.
 
-Có thể bổ sung một Schedule hoặc Capacity service để kiểm tra sức chứa. Tuy nhiên, nếu chỉ truy vấn số lịch hiện có rồi tạo Appointment, hai request vẫn có thể cùng vượt qua kiểm tra. Cần một cơ chế nhất quán như conditional update, unique/exclusion constraint phù hợp hoặc một Aggregate sở hữu sức chứa.
+A `Schedule` or `Capacity` service could be added to check capacity. However, merely querying the current count of appointments and then creating an `Appointment` still lets two requests pass the check together. A consistency mechanism is needed, such as a conditional update, an appropriate unique/exclusion constraint, or an Aggregate owning capacity.
 
-Mô hình B làm rõ vòng đời lịch hẹn nhưng chưa tự trả lời câu hỏi quyền sở hữu bất biến sức chứa. Nếu đặt mọi lịch hẹn và mọi khung giờ vào một Aggregate lớn để giải quyết, phạm vi khóa và mức độ tranh chấp có thể tăng quá mức.
+Model B clarifies the appointment lifecycle yet does not on its own answer who owns the capacity invariant. Putting every appointment and every slot into one giant Aggregate to solve it could push lock scope and contention too high.
 
-**Điều mô hình B làm tốt:** thể hiện lịch hẹn như một khái niệm có identity, trạng thái và hành vi riêng.
+**What Model B does well:** represents an appointment as a concept with its own identity, state, and behavior.
 
-**Điểm cần xem xét:** bất biến “không vượt sức chứa” nằm ở đâu và được bảo vệ nguyên tử như thế nào?
+**Points to consider:** where does the "do not exceed capacity" invariant live, and how is it enforced atomically?
 
-## 7. Mô hình ứng viên C: sức chứa và lượt giữ chỗ là khái niệm hạng nhất
+## 7. Candidate Model C: Capacity and Reservations as First-Class Concepts
 
-Mô hình thứ ba bắt đầu từ câu hỏi nghiệp vụ: “Một khung thời gian có thể phục vụ bao nhiêu lượt đặt, và những lượt nào đang chiếm năng lực đó?”
+The third model starts from the business question: "How many bookings can a time window serve, and which bookings are currently occupying that capacity?"
 
-Thay vì chỉ lưu BOOKED, mô hình có:
+Instead of just storing `BOOKED`, the model has:
 
-- CapacitySlot: khung thời gian với sức chứa và các lượt chiếm chỗ.
-- Reservation: một lượt giữ chỗ hoặc đặt chỗ, có identity và vòng đời.
-- PatientId: định danh bệnh nhân, không giữ toàn bộ Patient object.
-- WaitlistEntry: mục trong danh sách chờ, nếu nghiệp vụ cần.
+- `CapacitySlot`: a time window with capacity and occupying reservations.
+- `Reservation`: a hold or booking, with identity and lifecycle.
+- `PatientId`: patient identifier, without holding the entire Patient object.
+- `WaitlistEntry`: a waitlist entry, if required by the business.
 
 ~~~text
 CapacitySlot (Aggregate Root)
@@ -185,7 +185,7 @@ timeRange
 capacity
 reservations
 
-Reservation (Entity bên trong Aggregate)
+Reservation (Entity inside Aggregate)
 --------------------------------
 reservationId
 patientId
@@ -193,287 +193,287 @@ status: HELD | CONFIRMED | RELEASED | EXPIRED
 expiresAt
 ~~~
 
-Aggregate Root chịu trách nhiệm bảo vệ bất biến:
+The Aggregate Root is responsible for protecting the invariant:
 
 ~~~text
-Số reservation đang chiếm chỗ <= capacity
+Number of occupying reservations <= capacity
 ~~~
 
-Trong ví dụ đơn giản, một lượt HOLD chưa hết hạn và một lượt CONFIRMED đều chiếm một đơn vị sức chứa. RELEASED và EXPIRED không chiếm chỗ. Nếu nghiệp vụ có loại lịch cần nhiều đơn vị năng lực hoặc thời lượng khác nhau, mô hình có thể thay số lượng reservation bằng đơn vị năng lực tương ứng.
+In the simple example, an unexpired `HOLD` and a `CONFIRMED` reservation each occupy one unit of capacity. `RELEASED` and `EXPIRED` do not occupy capacity. If the business has appointment types requiring multiple capacity units or different durations, the model can replace reservation count with corresponding capacity units.
 
-Các hành vi có thể là:
+Behaviors could be:
 
-- hold(patientId, now, duration): tạo lượt giữ tạm nếu còn sức chứa.
-- confirm(reservationId, now): xác nhận một lượt giữ còn hiệu lực.
-- release(reservationId, reason): giải phóng sức chứa.
-- expireHolds(now): chuyển các lượt giữ đã hết hạn sang EXPIRED.
-- changeCapacity(newCapacity): chỉ chấp nhận thay đổi nếu không vi phạm quy tắc sức chứa.
+- `hold(patientId, now, duration)`: create a temporary hold if capacity remains.
+- `confirm(reservationId, now)`: confirm an active hold.
+- `release(reservationId, reason)`: free capacity.
+- `expireHolds(now)`: transition expired holds to `EXPIRED`.
+- `changeCapacity(newCapacity)`: accept the change only if it does not violate capacity rules.
 
-Ở mô hình này, “giữ chỗ” không còn là một cờ phụ trên lịch hẹn. Nó là khái niệm có định danh, thời hạn và vòng đời. Điều đó giúp mô hình diễn đạt rõ hơn các tình huống chờ thanh toán, hết hạn và giải phóng chỗ.
+In this model, "holding a spot" is no longer a secondary flag on an appointment. It is a concept with identity, expiration, and lifecycle. That helps the model express payment-waiting, expiration, and spot-release scenarios more clearly.
 
-## 8. Thử cùng bộ tình huống trên mô hình C
+## 8. Testing the Same Scenario Suite on Model C
 
-**Tình huống 1 — đặt lịch bình thường**
+**Scenario 1 — normal booking**
 
-Aggregate nhận yêu cầu hold, tạo Reservation và sau khi các điều kiện cần thiết hoàn tất thì xác nhận. Nếu nghiệp vụ không cần bước giữ tạm, có thể có hành vi đặt trực tiếp. Mô hình không bắt buộc mọi quy trình phải dùng HOLD; nó chỉ cung cấp khái niệm khi nghiệp vụ cần.
+The Aggregate receives a hold request, creates a `Reservation`, and confirms once required conditions complete. If the business does not need a hold step, a direct booking behavior can exist. The model does not force every flow to use `HOLD`; it provides the concept when the business needs it.
 
-**Tình huống 2 — hai bệnh nhân tranh chỗ cuối**
+**Scenario 2 — two patients competing for the last spot**
 
-Hai request có thể cùng đọc sức chứa còn một. Khi append thay đổi, optimistic locking trên CapacitySlot hoặc conditional update bảo vệ việc tiêu thụ sức chứa. Chỉ một request được chấp nhận; request còn lại phải đọc lại và nhận kết quả hết chỗ nếu không còn năng lực.
+Two requests may both read remaining capacity of one. When appending the change, optimistic locking on `CapacitySlot` or a conditional update protects capacity consumption. Only one request is accepted; the other must reload and receive a slot-full outcome if no capacity remains.
 
-**Tình huống 3 — lượt giữ chỗ hết hạn**
+**Scenario 3 — hold expires**
 
-Reservation có expiresAt và trạng thái. Khi xác nhận, Aggregate kiểm tra thời điểm hiện tại so với thời hạn. Nếu đã hết hạn, lượt giữ chuyển thành EXPIRED và không được xác nhận. Một tiến trình nền có thể phát lệnh hết hạn để cập nhật trạng thái và phát event tương ứng.
+`Reservation` has `expiresAt` and a status. When confirming, the Aggregate checks the current time against the expiration. If expired, the hold transitions to `EXPIRED` and cannot be confirmed. A background process can issue expiration commands to update state and emit corresponding events.
 
-**Tình huống 4 — hủy và danh sách chờ**
+**Scenario 4 — cancellation and waitlist**
 
-Hủy chuyển Reservation sang RELEASED, giải phóng năng lực. Hệ thống có thể phát ReservationReleased; một process manager hoặc thành phần điều phối danh sách chờ chọn người tiếp theo và gửi lời mời giữ chỗ. Lời mời không đồng nghĩa lịch đã xác nhận.
+Cancelling transitions the `Reservation` to `RELEASED`, freeing capacity. The system can emit `ReservationReleased`; a process manager or waitlist coordinator selects the next person and sends a hold invitation. An invitation does not mean a confirmed appointment.
 
-**Tình huống 5 — đổi lịch**
+**Scenario 5 — rescheduling**
 
-Đổi lịch liên quan hai CapacitySlot. Nếu khung giờ mới không còn chỗ, lịch cũ cần được giữ nguyên. Có thể giữ chỗ ở slot mới trước, sau đó giải phóng slot cũ. Nếu bước giải phóng thất bại, quy trình phải retry hoặc bù trừ lượt giữ mới theo quy tắc đã định. Đây là quy trình qua nhiều Aggregate, không nên giả định một lần gọi phương thức có thể cập nhật nguyên tử cả hai slot.
+Rescheduling involves two `CapacitySlot`s. If the new slot has no space, the old booking must remain intact. You can hold the new slot first, then release the old slot. If releasing fails, the workflow must retry or compensate the new hold according to defined rules. This is a multi-Aggregate workflow; do not assume one method call can atomically update both slots.
 
-**Tình huống 6 — thay đổi sức chứa**
+**Scenario 6 — capacity change**
 
-changeCapacity() kiểm tra số chỗ đang bị chiếm. Nếu sức chứa mới thấp hơn số lượt HOLD còn hiệu lực cộng số lượt CONFIRMED, Aggregate từ chối thay đổi hoặc tạo một quy trình điều chỉnh lịch riêng. Không được âm thầm xóa Reservation để phù hợp con số mới.
+`changeCapacity()` checks currently occupied spots. If the new capacity is lower than active `HOLD`s plus `CONFIRMED` reservations, the Aggregate rejects the change or triggers a separate schedule adjustment process. Never silently delete `Reservation`s to match the new number.
 
-**Tình huống 7 — bệnh nhân không đến**
+**Scenario 7 — patient no-show**
 
-Lịch hẹn có thể được ghi nhận NO_SHOW. Tùy nghiệp vụ, sức chứa đã qua thời điểm khám không được coi là chỗ có thể bán lại. Reservation/Appointment lưu kết quả để báo cáo và áp dụng chính sách liên quan.
+The appointment can be recorded as `NO_SHOW`. Depending on the business, past capacity is not treated as resellable inventory. `Reservation`/`Appointment` stores the outcome for reporting and applying relevant policies.
 
-**Tình huống 8 — command gửi lặp**
+**Scenario 8 — duplicate command**
 
-Command có commandId hoặc idempotency key. Aggregate hoặc application layer nhận biết yêu cầu đã xử lý để không tạo hai Reservation. Consumer cũng cần deduplicate event nếu message được gửi lặp.
+The command carries a `commandId` or idempotency key. The Aggregate or application layer recognizes the already-processed request so it does not create two `Reservation`s. Consumers must also deduplicate events if messages are redelivered.
 
-Mô hình C diễn đạt nhiều tình huống trực tiếp hơn, nhưng đi kèm chi phí: quản lý reservation lifecycle, concurrency, hết hạn, process manager và các projection. Nếu nghiệp vụ thực tế chỉ có một slot một booking, mô hình này có thể là quá mức cần thiết.
+Model C expresses more scenarios directly, yet comes with costs: managing reservation lifecycles, concurrency, expiration, process managers, and projections. If the actual business is strictly one slot, one booking, this model may be overkill.
 
-## 9. So sánh ba mô hình trên cùng tình huống
+## 9. Comparing Three Models on the Same Scenarios
 
-| Tình huống | A — Slot có trạng thái | B — Appointment có vòng đời | C — Capacity và Reservation |
+| Scenario | A — Slot with Status | B — Appointment with Lifecycle | C — Capacity and Reservation |
 | --- | --- | --- | --- |
-| Đặt một chỗ còn trống | Tự nhiên | Tự nhiên | Tự nhiên |
-| Hai người tranh chỗ cuối | Cần lock/version | Cần cơ chế sức chứa bên ngoài Appointment | Bất biến nằm ở CapacitySlot |
-| Giữ tạm và hết hạn | Phải mở rộng trạng thái | Có thể mô hình trong Appointment | Reservation có lifecycle riêng |
-| Hủy và mời danh sách chờ | Cần thêm cơ chế | Appointment phát event hủy | Release capacity rồi điều phối waitlist |
-| Đổi lịch an toàn | Khó phối hợp hai slot | Hành vi rõ nhưng vẫn cần bảo vệ sức chứa | Giữ slot mới, sau đó giải phóng slot cũ |
-| Giảm sức chứa | Khó nếu slot đã booked | Cần kiểm tra các Appointment liên quan | CapacitySlot bảo vệ số lượng đang chiếm |
-| No-show | Cần thêm trạng thái | Rất tự nhiên | Kết hợp Reservation với kết quả Appointment |
-| Chống gửi lặp | Cần idempotency | Cần idempotency | Có thể gắn command ID vào Reservation |
+| Book an open spot | Natural | Natural | Natural |
+| Two people compete for last spot | Needs lock/version | Needs capacity mechanism outside Appointment | Invariant sits on CapacitySlot |
+| Temporary hold and expiry | Must extend status | Can be modeled in Appointment | Reservation has its own lifecycle |
+| Cancel and invite waitlist | Needs extra mechanism | Appointment emits cancel event | Release capacity then coordinate waitlist |
+| Safe reschedule | Hard to coordinate two slots | Clear behavior, still needs capacity protection | Hold new slot, then release old slot |
+| Reduce capacity | Hard if slot is booked | Must check related Appointments | CapacitySlot protects occupied count |
+| No-show | Needs extra status | Very natural | Combines Reservation with Appointment outcome |
+| Duplicate prevention | Needs idempotency | Needs idempotency | Can attach command ID to Reservation |
 
-Không có một cột “thắng” cho mọi bài toán. Mô hình A có thể là lựa chọn tốt nhất cho sản phẩm nhỏ với sức chứa một. Mô hình B phù hợp khi vòng đời lịch hẹn là trung tâm và sức chứa được bảo vệ bằng một cơ chế riêng. Mô hình C hữu ích khi giữ chỗ, sức chứa, hết hạn và tranh chấp tài nguyên là phần cốt lõi của nghiệp vụ.
+No single column "wins" every problem. Model A may be the best choice for a small product with capacity of one. Model B fits when the appointment lifecycle is central and capacity is protected by a separate mechanism. Model C is useful when holds, capacity, expiration, and resource contention are core parts of the business.
 
-## 10. Đánh giá mô hình theo tiêu chí, không theo số lượng class
+## 10. Evaluating Models by Criteria, Not Class Count
 
-Sau khi mô phỏng, hãy so sánh các mô hình theo cùng một bộ tiêu chí:
+After simulating, compare the models using the same set of criteria:
 
-| Tiêu chí | Câu hỏi đánh giá |
+| Criterion | Evaluation Question |
 | --- | --- |
-| Ngôn ngữ nghiệp vụ | Chuyên gia có nhận ra và dùng được các khái niệm này không? |
-| Khả năng diễn đạt | Quy tắc có thể viết thành hành vi rõ ràng hay phải giải thích bằng nhiều điều kiện rời rạc? |
-| Quyền sở hữu bất biến | Có thể chỉ ra đối tượng/ranh giới nào bảo vệ từng bất biến không? |
-| Vòng đời | Trạng thái và chuyển đổi có phản ánh đúng nghiệp vụ không? |
-| Cạnh tranh | Hai request đồng thời có thể phá vỡ quy tắc không? |
-| Thay đổi | Thêm quy tắc mới có làm nhiều phần không liên quan phải sửa không? |
-| Tính nhất quán | Phần nào cần nhất quán ngay, phần nào có thể cập nhật trễ? |
-| Độ phức tạp | Mô hình có thêm khái niệm thực sự cần thiết hay chỉ thêm abstraction? |
-| Khả năng kiểm thử | Tình huống có thể được kiểm tra trực tiếp bằng hành vi và kết quả không? |
+| Business language | Do experts recognize and use these concepts? |
+| Expressiveness | Can rules be written as clear behaviors rather than explained via scattered conditions? |
+| Invariant ownership | Can you point to which object/boundary protects each invariant? |
+| Lifecycle | Do states and transitions accurately reflect the business? |
+| Concurrency | Can two concurrent requests break a rule? |
+| Changeability | Does adding a new rule force unrelated parts to change? |
+| Consistency | Which parts require immediate consistency and which can update asynchronously? |
+| Complexity | Does the model add genuinely needed concepts or mere abstractions? |
+| Testability | Can scenarios be tested directly through behaviors and outcomes? |
 
-Có thể dùng bảng điểm định tính như Tốt, Chấp nhận được, Yếu, kèm lý do. Nếu dùng điểm số, hãy thống nhất trọng số với nghiệp vụ; không nên giả vờ rằng tổng điểm là kết quả khoa học chính xác.
+Qualitative ratings such as Good, Acceptable, and Weak with explanations can be used. If using numeric scores, align weights with the business; do not pretend a score sum is an exact scientific result.
 
-## 11. Tìm bất biến trước khi chọn Aggregate Boundary
+## 11. Finding Invariants Before Choosing Aggregate Boundaries
 
-Một cách hữu ích để so sánh mô hình là liệt kê bất biến rồi hỏi mỗi mô hình bảo vệ chúng ở đâu.
+A helpful way to compare models is to list invariants and ask where each model protects them.
 
-Trong ví dụ đặt lịch:
+In the booking example:
 
-1. Số lượt đang chiếm sức chứa không được vượt quá capacity.
-2. Một Reservation chỉ được xác nhận nếu còn hiệu lực.
-3. Một Reservation đã RELEASED hoặc EXPIRED không thể xác nhận lại.
-4. Đổi lịch thất bại không được làm mất lịch cũ.
-5. Một command lặp không tạo thêm lượt giữ chỗ.
+1. The number of spots occupying capacity must not exceed capacity.
+2. A `Reservation` may only be confirmed while still valid.
+3. A `RELEASED` or `EXPIRED` `Reservation` cannot be confirmed again.
+4. A failed reschedule must not lose the existing booking.
+5. A duplicate command must not create an additional hold.
 
-Với mỗi bất biến, hỏi:
+For each invariant, ask:
 
-- Dữ liệu nào cần được đọc để kiểm tra?
-- Dữ liệu nào cần được thay đổi cùng nhau?
-- Có thể đặt quy tắc trong một Aggregate không?
-- Nếu cần nhiều Aggregate, quy trình phối hợp và bù trừ là gì?
-- Cơ chế persistence/concurrency nào bảo vệ thao tác ghi?
+- What data must be read to verify it?
+- What data must change together?
+- Can the rule reside in a single Aggregate?
+- If multiple Aggregates are required, what is the coordination and compensation workflow?
+- Which persistence/concurrency mechanism protects the write operation?
 
-Aggregate Boundary nên được xác định theo bất biến và nhu cầu nhất quán nghiệp vụ, không chỉ theo quan hệ “có chứa” hoặc theo số bảng. Nếu một quy tắc cần nhiều Aggregate, hãy cân nhắc một mô hình sở hữu quy tắc phù hợp, thao tác nguyên tử ở persistence hoặc quy trình điều phối eventual consistency.
+Aggregate Boundaries should be determined by invariants and business consistency needs, not solely by "contains" relationships or table counts. If a rule spans multiple Aggregates, consider a model that owns the rule appropriately, atomic persistence operations, or an eventual-consistency coordination process.
 
-## 12. Mô hình sâu làm rõ các khái niệm ẩn
+## 12. Deep Models Clarify Hidden Concepts
 
-Một mô hình có thể ban đầu chỉ có Appointment với status. Khi trao đổi thêm, nhóm phát hiện:
+A model may initially have only `Appointment` with a status. Upon deeper discussion, the team discovers:
 
-- HOLD khác CONFIRMED vì HOLD có thời hạn.
-- Reservation khác Appointment vì reservation chiếm năng lực, còn appointment có thông tin cuộc hẹn và kết quả khám.
-- Capacity khác số lượng lịch đã tạo vì cần tính cả các lượt giữ tạm chưa hết hạn.
-- Waitlist Entry khác Reservation vì người trong danh sách chờ chưa sở hữu chỗ.
-- No-show là kết quả của lịch hẹn, không phải trạng thái giải phóng chỗ trong quá khứ.
+- `HOLD` differs from `CONFIRMED` because `HOLD` has an expiration.
+- `Reservation` differs from `Appointment` because a reservation occupies capacity, whereas an appointment holds consultation details and clinical outcomes.
+- Capacity differs from the count of created appointments because active temporary holds must also be counted.
+- `WaitlistEntry` differs from `Reservation` because a waitlisted person does not yet own a spot.
+- No-show is an appointment outcome, not a status that releases past capacity.
 
-Đây là dấu hiệu mô hình đang trở nên sâu hơn: nó tạo ra các khái niệm giúp giải thích quy tắc mà trước đó bị ẩn trong boolean, truy vấn hoặc điều kiện if.
+These are signs the model is getting deeper: it creates concepts that explain rules previously hidden in booleans, queries, or `if` conditions.
 
-Tuy nhiên, không phải mọi danh từ đều cần thành class. Một khái niệm chỉ nên được mô hình hóa riêng khi nó có ý nghĩa, identity, vòng đời, quy tắc hoặc vai trò riêng trong ngôn ngữ nghiệp vụ.
+However, not every noun needs to become a class. A concept should only be modeled separately when it has distinct meaning, identity, lifecycle, rules, or role in the ubiquitous language.
 
-## 13. Mô phỏng bằng ví dụ và event timeline
+## 13. Simulating with Examples and Event Timelines
 
-Ngoài bảng trạng thái, có thể dùng timeline để kiểm tra một mô hình.
+Beyond state tables, timelines can be used to test a model.
 
-Ví dụ hai bệnh nhân tranh chỗ cuối:
+Example of two patients competing for the last spot:
 
 ~~~text
-09:00:00  CapacitySlot còn 1 đơn vị
-09:00:01  Request A yêu cầu HOLD
-09:00:01  Request B yêu cầu HOLD
-09:00:02  A append reservation với version 12 -> thành công
-09:00:02  B append với expected version 12 -> conflict
-09:00:03  B tải lại trạng thái: capacity đã hết
-09:00:03  B nhận kết quả SLOT_FULL
+09:00:00  CapacitySlot has 1 unit left
+09:00:01  Request A requests HOLD
+09:00:01  Request B requests HOLD
+09:00:02  A appends reservation with version 12 -> succeeds
+09:00:02  B appends with expected version 12 -> conflict
+09:00:03  B reloads state: capacity is exhausted
+09:00:03  B receives SLOT_FULL outcome
 ~~~
 
-Timeline giúp nhóm kiểm tra:
+Timelines help the team verify:
 
-- Có thời điểm nào hai request cùng được coi là thành công không?
-- Version được kiểm tra ở đâu?
-- Request thất bại nhận kết quả gì?
-- Có event nào được phát trước khi ghi thành công không?
-- Khi retry, hệ thống có nạp lại trạng thái không?
+- Is there any moment where both requests are treated as successful?
+- Where is the version checked?
+- What outcome does the failed request receive?
+- Are any events emitted before the write succeeds?
+- On retry, does the system reload state?
 
-Với mô hình khác, hãy viết timeline tương tự. Nếu nhóm không thể mô tả rõ một bước vì không biết đối tượng nào chịu trách nhiệm, đó là dấu hiệu mô hình chưa đủ rõ.
+Write similar timelines for alternative models. If the team cannot clearly describe a step because it is unclear which object is responsible, that signals the model is not yet clear enough.
 
-## 14. Dùng ngôn ngữ chung để đánh giá mô hình
+## 14. Using Ubiquitous Language to Evaluate the Model
 
-Một mô hình sâu không chỉ giúp lập trình viên. Chuyên gia nghiệp vụ cần có thể dùng các thuật ngữ của mô hình để mô tả trường hợp thật.
+A deep model does not only help programmers. Domain experts should be able to use the model's terms to describe real cases.
 
-Hãy thử hỏi:
+Try asking:
 
-- Chuyên gia có phân biệt được giữ chỗ với xác nhận lịch không?
-- Họ có nói “giải phóng reservation” hay chỉ nói “đổi status về available”?
-- Họ có phân biệt người trong danh sách chờ với người đã được giữ chỗ không?
-- Họ có dùng cùng một nghĩa cho “hủy”, “hết hạn” và “không đến” không?
-- Có thuật ngữ nào trong code khiến chuyên gia hiểu sai quy trình không?
+- Do experts distinguish holding a spot from confirming an appointment?
+- Do they say "release the reservation" or just "change status to available"?
+- Do they distinguish someone on the waitlist from someone holding a spot?
+- Do they use the same meaning for "cancel," "expire," and "no-show"?
+- Are there terms in the code that cause experts to misunderstand the workflow?
 
-Nếu mô hình yêu cầu chuyên gia liên tục dịch từ ngôn ngữ của họ sang tên kỹ thuật, mô hình có thể chưa phản ánh đúng cách họ suy nghĩ về nghiệp vụ. Có thể cần EventStorming, Example Mapping hoặc một buổi model storming để khám phá thêm.
+If the model forces experts to constantly translate from their language into technical names, it may not reflect how they think about the business. EventStorming, Example Mapping, or a model storming session may be needed to explore further.
 
-## 15. Khi nào cần thử hai, ba hoặc nhiều mô hình?
+## 15. When Should You Try Two, Three, or More Models?
 
-Thường chỉ cần một số ít mô hình có khác biệt về cách tổ chức khái niệm hoặc quyền sở hữu quy tắc. Ba mô hình có chủ đích thường đủ để làm rõ lựa chọn.
+Usually only a few models that differ in concept organization or rule ownership are needed. Three purposeful models are often enough to clarify the trade-offs.
 
-Nên tạo mô hình thay thế khi:
+Create alternative models when:
 
-- Có nhiều cách hợp lý để đặt Aggregate Boundary.
-- Một quy tắc quan trọng chưa rõ ai sở hữu.
-- Khái niệm trung tâm có vòng đời phức tạp.
-- Mô hình hiện tại cần nhiều cờ và điều kiện để xử lý tình huống mới.
-- Có xung đột giữa yêu cầu nghiệp vụ và cách lưu trữ hiện tại.
-- Một thay đổi nhỏ buộc nhiều đối tượng hoặc context cùng cập nhật.
+- There are multiple reasonable ways to draw Aggregate Boundaries.
+- It is unclear who owns an important rule.
+- A central concept has a complex lifecycle.
+- The current model needs many flags and conditions to handle new scenarios.
+- There is friction between business requirements and current storage design.
+- A small change forces multiple objects or contexts to update together.
 
-Không cần tạo hàng chục mô hình chỉ để chứng minh đã khám phá đủ. Khi các mô hình mới chỉ đổi tên class mà không thay đổi cách diễn đạt quy tắc, quan hệ hoặc ranh giới nhất quán, chúng không đem lại thêm hiểu biết.
+Do not create dozens of models just to prove you explored thoroughly. When new models merely rename classes without changing how rules, relationships, or consistency boundaries are expressed, they add no extra insight.
 
-## 16. Quy trình thử nhiều mô hình
+## 16. Process for Trying Multiple Models
 
-Có thể thực hiện theo các bước sau:
+Follow these steps:
 
-1. **Chọn một phạm vi nghiệp vụ:** giữ câu hỏi đủ hẹp để nhóm có thể mô phỏng chi tiết, ví dụ đặt lịch theo khung giờ.
-2. **Thu thập tình huống:** ghi luồng bình thường, ngoại lệ, ranh giới, cạnh tranh, thời gian và thay đổi.
-3. **Rút ra quy tắc và bất biến:** viết rõ điều gì phải đúng và điều gì được phép xảy ra.
-4. **Tạo mô hình ứng viên đầu tiên:** biểu diễn khái niệm, quan hệ, hành vi và ranh giới.
-5. **Tạo một hoặc hai mô hình thay thế:** thay đổi cách tổ chức khái niệm hoặc quyền sở hữu bất biến, không chỉ đổi tên.
-6. **Mô phỏng cùng bộ tình huống:** ghi lại từng bước, trạng thái, kết quả và event trong từng mô hình.
-7. **Tìm điểm gãy:** xem tình huống nào buộc mô hình phải thêm cờ, truy vấn vòng, sửa nhiều Aggregate hoặc dựa vào giả định ẩn.
-8. **So sánh theo tiêu chí:** ngôn ngữ, hành vi, bất biến, concurrency, thay đổi, consistency và chi phí.
-9. **Xác nhận với chuyên gia:** kiểm tra thuật ngữ và quy tắc bằng ví dụ thực tế.
-10. **Chọn và ghi lại quyết định:** nêu mô hình được chọn, trade-off và lý do loại các lựa chọn khác.
-11. **Kiểm chứng trong code:** viết test theo tình huống; chỉ prototype phần có rủi ro kỹ thuật hoặc nghiệp vụ chưa rõ.
-12. **Tiếp tục học:** khi có tình huống mới làm lộ giả định sai, quay lại khám phá và điều chỉnh mô hình.
+1. **Choose a business scope:** keep the question narrow enough for detailed simulation, such as time-slot appointment booking.
+2. **Collect scenarios:** record normal flows, exceptions, boundaries, concurrency, timing, and change.
+3. **Extract rules and invariants:** state clearly what must be true and what is allowed to happen.
+4. **Build the first candidate model:** express concepts, relationships, behaviors, and boundaries.
+5. **Create one or two alternative models:** vary how concepts are organized or who owns invariants, not just names.
+6. **Simulate the same scenario suite:** trace each step, state, outcome, and event in each model.
+7. **Find breaking points:** identify which scenarios force a model into extra flags, circular queries, multi-Aggregate edits, or hidden assumptions.
+8. **Compare against criteria:** language, behavior, invariants, concurrency, change, consistency, and cost.
+9. **Validate with experts:** check terminology and rules using real examples.
+10. **Select and document the decision:** state the chosen model, trade-offs, and reasons for rejecting alternatives.
+11. **Verify in code:** write scenario tests; prototype only parts with technical risk or unclear business behavior.
+12. **Keep learning:** when new scenarios expose wrong assumptions, return to discovery and adjust the model.
 
-## 17. Dùng test tình huống như ví dụ thực thi
+## 17. Using Scenario Tests as Executable Examples
 
-Sau khi chọn mô hình, các tình huống có thể trở thành acceptance test hoặc domain test. Điều này giúp mô hình không chỉ tồn tại trong sơ đồ.
+After choosing a model, scenarios can become acceptance tests or domain tests. This keeps the model alive beyond diagrams.
 
-Ví dụ bảng test:
+Example test table:
 
 | Given | When | Then |
 | --- | --- | --- |
-| Khung giờ còn một chỗ | Hai request giữ chỗ đồng thời | Chỉ một reservation được chấp nhận |
-| Reservation còn hiệu lực | Bệnh nhân xác nhận | Reservation chuyển sang CONFIRMED |
-| Reservation đã hết hạn | Bệnh nhân xác nhận | Không được xác nhận, chỗ có thể được cấp cho người khác |
-| Lịch cũ đã xác nhận | Đổi sang khung giờ mới đã đầy | Lịch cũ vẫn còn hiệu lực |
-| Reservation đã giải phóng | Consumer nhận lại event hủy | Không giải phóng thêm lần nữa |
-| Capacity đang có 5 lượt chiếm chỗ | Giảm capacity xuống 4 | Thay đổi bị từ chối hoặc chuyển sang quy trình điều chỉnh |
+| Slot has one spot left | Two concurrent hold requests | Only one reservation is accepted |
+| Active reservation | Patient confirms | Reservation transitions to CONFIRMED |
+| Expired reservation | Patient confirms | Cannot confirm; spot can be offered to another |
+| Existing confirmed appointment | Reschedule to a full new slot | Existing appointment remains valid |
+| Released reservation | Consumer receives cancel event again | Does not release a second time |
+| Capacity currently has 5 occupied spots | Reduce capacity to 4 | Change is rejected or routed to adjustment workflow |
 
-Test không thay thế việc trao đổi với chuyên gia. Chúng là cách lưu lại ví dụ đã được xác nhận để kiểm tra mô hình và code theo thời gian.
+Tests do not replace talking with experts. They preserve confirmed examples to verify the model and code over time.
 
-## 18. Những lỗi thường gặp khi thử mô hình
+## 18. Common Mistakes When Trying Models
 
-**Chỉ thử luồng thành công.** Các mô hình thường giống nhau ở trường hợp đơn giản. Hãy thêm tranh chấp, hết hạn, hủy, thay đổi và phục hồi.
+**Testing only the happy path.** Models often look identical on simple cases. Add contention, expiration, cancellation, change, and recovery.
 
-**Thay tên class nhưng giữ nguyên tư duy.** Đổi Slot thành BookingSlot không tạo ra mô hình mới nếu quyền sở hữu quy tắc và hành vi vẫn như cũ. Mô hình thay thế cần khác ở cách giải thích nghiệp vụ.
+**Changing class names while keeping the same mindset.** Renaming `Slot` to `BookingSlot` creates no new model if rule ownership and behavior stay the same. Alternative models must differ in how they explain the business.
 
-**Chọn mô hình dựa trên database hiện tại.** Schema có thể là kết quả của thiết kế cũ hoặc giới hạn kỹ thuật. Bắt đầu từ quy tắc nghiệp vụ rồi mới chọn cách lưu.
+**Choosing a model based on the current database.** The schema may be an artifact of legacy design or technical limits. Start from business rules, then choose persistence.
 
-**Đưa mọi thứ vào một Aggregate lớn.** Điều đó có thể làm một bất biến dễ bảo vệ nhưng tạo tranh chấp và giới hạn khả năng mở rộng. Hãy xem dữ liệu nào thực sự cần nhất quán cùng nhau.
+**Stuffing everything into one large Aggregate.** That may make one invariant easy to enforce while creating contention and limiting scalability. Look at what data truly must be consistent together.
 
-**Chia Aggregate quá nhỏ mà không có cơ chế phối hợp.** Một quy tắc cần nhiều dữ liệu có thể bị phá vỡ nếu mỗi phần thay đổi độc lập. Phải xác định transaction, conditional update hoặc process manager.
+**Splitting Aggregates too small without a coordination mechanism.** A rule spanning multiple pieces of data can break if each piece changes independently. Define the transaction, conditional update, or process manager.
 
-**Dùng truy vấn để thay thế bất biến.** Kiểm tra “còn chỗ không?” trước khi insert không bảo vệ được hai request đồng thời. Cần cơ chế nguyên tử ở ranh giới ghi.
+**Using queries as a substitute for invariants.** Checking "is there space?" before inserting does not protect against concurrent requests. An atomic mechanism at the write boundary is required.
 
-**Thêm abstraction trước khi hiểu nghiệp vụ.** Một interface hoặc generic rule engine không làm mô hình sâu hơn nếu không diễn đạt khái niệm thật.
+**Adding abstractions before understanding the business.** An interface or generic rule engine does not deepen a model if it fails to express a real concept.
 
-**Bỏ qua chi phí vận hành.** Event, reservation, process manager và projection giúp diễn đạt quy trình nhưng cần retry, idempotency, giám sát và phục hồi.
+**Ignoring operational costs.** Events, reservations, process managers, and projections clarify workflows yet require retries, idempotency, monitoring, and recovery.
 
-**Không ghi lại giả định.** Khi giả định bị coi là sự thật, mô hình có thể được xây trên quy tắc chưa được chuyên gia xác nhận.
+**Failing to document assumptions.** When assumptions are treated as facts, a model may be built on rules never confirmed by experts.
 
-## 19. Ghi lại quyết định mô hình
+## 19. Recording the Modeling Decision
 
-Sau khi so sánh, nên ghi ngắn gọn:
+After comparing, write a brief summary:
 
-- Tập tình huống đã dùng để đánh giá.
-- Các mô hình ứng viên và khác biệt chính.
-- Bất biến quan trọng và nơi mỗi mô hình bảo vệ.
-- Mô hình được chọn và lý do.
-- Trade-off được chấp nhận.
-- Giả định còn chờ xác nhận.
-- Tình huống nào sẽ khiến nhóm xem xét lại quyết định.
+- Scenario set used for evaluation.
+- Candidate models and key differences.
+- Critical invariants and where each model protects them.
+- Selected model and rationale.
+- Accepted trade-offs.
+- Assumptions still awaiting confirmation.
+- Conditions that would trigger revisiting the decision.
 
-Ví dụ:
+Example:
 
 ~~~text
-Decision: Dùng CapacitySlot làm Aggregate Root cho sức chứa của một khung giờ.
+Decision: Use CapacitySlot as the Aggregate Root for a time slot's capacity.
 
 Reason:
-- Quy tắc không vượt capacity được bảo vệ tại một ranh giới.
-- Reservation có vòng đời HOLD/CONFIRMED/RELEASED/EXPIRED.
-- Đổi lịch có thể được điều phối qua hai reservation.
+- The rule against exceeding capacity is protected at a single boundary.
+- Reservation has a HOLD/CONFIRMED/RELEASED/EXPIRED lifecycle.
+- Rescheduling can be coordinated across two reservations.
 
 Trade-offs:
-- Cần quản lý concurrency và expiry.
-- Slot phổ biến có thể trở thành điểm nóng.
-- Thông tin lâm sàng vẫn thuộc mô hình Appointment riêng.
+- Must manage concurrency and expiration.
+- Popular slots can become hotspots.
+- Clinical details remain in a separate Appointment model.
 
 Revisit when:
-- Nghiệp vụ chuyển từ capacity cố định sang tài nguyên theo thời lượng/loại dịch vụ.
+- The business shifts from fixed capacity to duration/service-type-based resource allocation.
 ~~~
 
-Đây không phải tài liệu kiến trúc dài. Nó giúp người đọc sau này hiểu vì sao mô hình có hình dạng hiện tại và điều gì có thể khiến quyết định thay đổi.
+This is not a lengthy architecture document. It helps future readers understand why the model looks the way it does and what could cause the decision to change.
 
-## 20. Checklist đánh giá mô hình ứng viên
+## 20. Checklist for Evaluating Candidate Models
 
-- Cùng một bộ tình huống đã được dùng để thử mọi mô hình chưa?
-- Bộ tình huống có luồng bình thường, ngoại lệ, cạnh tranh và thời gian không?
-- Mỗi mô hình có khái niệm, hành vi và quan hệ rõ ràng không?
-- Các bất biến có được chỉ định cho một chủ sở hữu cụ thể không?
-- Có tình huống nào buộc phải sửa nhiều đối tượng mà không có ranh giới nhất quán không?
-- Mô hình có diễn đạt được hết hạn, hủy, retry và bù trừ khi nghiệp vụ cần không?
-- Chuyên gia nghiệp vụ có hiểu và sử dụng được thuật ngữ không?
-- Mô hình có đang phản chiếu schema hoặc ORM thay vì nghiệp vụ không?
-- Độ phức tạp bổ sung có mang lại khả năng diễn đạt hoặc bảo vệ quy tắc thực sự không?
-- Các giả định và trade-off đã được ghi lại chưa?
-- Có test tình huống để giữ lại ví dụ đã xác nhận không?
+- Has the exact same set of scenarios been used to test every model?
+- Does the scenario suite include normal flows, exceptions, concurrency, and timing?
+- Does each model have clear concepts, behaviors, and relationships?
+- Are invariants assigned to specific owners?
+- Does any scenario force modifying multiple objects without a consistency boundary?
+- Does the model express expiration, cancellation, retries, and compensation when needed?
+- Do domain experts understand and use the terminology?
+- Is the model mirroring a schema or ORM instead of the business?
+- Does added complexity deliver real expressiveness or rule protection?
+- Have assumptions and trade-offs been documented?
+- Are there scenario tests preserving confirmed examples?
 
-## 21. Nguyên tắc cần ghi nhớ
+## 21. Key Principles to Remember
 
-Thử nhiều mô hình là một kỹ thuật khám phá, không phải cuộc thi tìm thiết kế nhiều class nhất. Hãy giữ nguyên một tập tình huống nghiệp vụ, tạo một số mô hình có khác biệt thực sự về khái niệm, hành vi hoặc ranh giới, rồi mô phỏng từng tình huống trên từng mô hình.
+Trying multiple models is a discovery technique, not a contest to design the most classes. Keep one set of business scenarios constant, create a few models that genuinely differ in concepts, behaviors, or boundaries, and simulate every scenario on each model.
 
-Mô hình đáng chọn là mô hình dùng ngôn ngữ nghiệp vụ rõ, đặt bất biến ở nơi có thể bảo vệ, xử lý được các tình huống đã xác nhận và có độ phức tạp tương xứng với giá trị nó mang lại. Khi chuyên gia và đội phát triển cùng dùng được mô hình để giải thích trường hợp thật, mô hình đã trở thành công cụ suy nghĩ chung thay vì chỉ là cấu trúc code.
+The model worth choosing is the one that uses clear business language, places invariants where they can be protected, handles confirmed scenarios, and carries complexity proportional to the value it delivers. When experts and the development team can both use the model to explain real cases, the model has become a shared thinking tool rather than mere code structure.

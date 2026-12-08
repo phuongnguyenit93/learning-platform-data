@@ -1,14 +1,14 @@
-# Một hợp đồng có nhiều triển khai và nơi quyết định lựa chọn
+# One Contract with Multiple Implementations and Where Selection Is Decided
 
-Một ứng dụng Java có thể định nghĩa **một hợp đồng (contract)** nhưng cung cấp **nhiều cách thực hiện (implementation)**. Chẳng hạn, cùng hợp đồng tính phí vận chuyển có thể có chính sách **tiêu chuẩn** và **giao nhanh**. Cả hai đều tính phí từ một yêu cầu giao hàng, nhưng áp dụng quy tắc khác nhau.
+A Java application can define **one contract** while providing **multiple implementations**. For example, the same shipping fee calculation contract may have **standard** and **express** policies. Both calculate a fee from a delivery request, but apply different rules.
 
-Trong **Dependency Injection (DI)**, vấn đề không chỉ là viết interface và truyền nó vào constructor. Ta còn phải trả lời: **thành phần nào được quyền chọn implementation cụ thể, chọn vào thời điểm nào và lựa chọn đó có thay đổi giữa các lần xử lý không?**
+In **Dependency Injection (DI)**, the issue is not just writing an interface and passing it into a constructor. We also need to answer: **which component has the authority to choose the concrete implementation, when is it chosen, and does that choice change between invocations?**
 
-Đây là nội dung cốt lõi của chương **Lựa chọn thành phần**. Khi tách việc *chọn phụ thuộc* khỏi việc *sử dụng phụ thuộc*, ta thực hành **Inversion of Control (IoC)** và giữ lớp nghiệp vụ dễ kiểm thử bằng Java thuần. Sau đó, DI container có thể tự động hóa một phần việc lắp ghép nhưng vẫn phải tuân theo cùng các quyết định thiết kế.
+This is the core focus of the **Component Selection** chapter. By separating *choosing dependencies* from *using dependencies*, we practice **Inversion of Control (IoC)** and keep the business layer easy to test with plain Java. Later, a DI container can automate part of the wiring while still adhering to the same design decisions.
 
-## 1. Một contract, nhiều implementation là gì?
+## 1. What is one contract, multiple implementations?
 
-Giả sử ứng dụng cần tính phí giao hàng từ vùng nhận và khối lượng:
+Suppose the application needs to calculate shipping fees from a pickup zone and weight:
 
 ```java
 interface DeliveryFeePolicy {
@@ -16,7 +16,7 @@ interface DeliveryFeePolicy {
 }
 ```
 
-Hai implementation có thể cùng đáp ứng contract này:
+Two implementations can satisfy this same contract:
 
 ```text
                   DeliveryFeePolicy
@@ -29,53 +29,53 @@ Hai implementation có thể cùng đáp ứng contract này:
            FeePolicy          FeePolicy
                     ▲         ▲
                     │         │
-                Được chọn tại composition root
+                Selected at the composition root
                     │
                     ▼
               ShippingService
-              nhận DeliveryFeePolicy
-              qua constructor
+              receives DeliveryFeePolicy
+              via constructor
 ```
 
-`ShippingService` cần **năng lực tính phí**, không cần biết mã thực thi của chính sách tiêu chuẩn hay giao nhanh. Khi service gọi `policy.calculate(request)`, Java dispatch đến implementation đã được truyền cho nó.
+`ShippingService` needs **the ability to calculate fees**, without needing to know the implementation code of the standard or express policy. When the service calls `policy.calculate(request)`, Java dispatches to the implementation that was passed to it.
 
-Có ba vai trò tách biệt:
+There are three distinct roles:
 
-| Vai trò | Trách nhiệm | Ví dụ |
+| Role | Responsibility | Example |
 |---|---|---|
-| **Contract / abstraction** | Quy định hành vi mà consumer cần | `DeliveryFeePolicy.calculate(...)` |
-| **Implementation** | Cung cấp thuật toán hoặc tích hợp cụ thể theo contract | `StandardDeliveryFeePolicy`, `ExpressDeliveryFeePolicy` |
-| **Selection / composition** | Quyết định implementation nào được cấp cho consumer trong hoàn cảnh hiện tại | `main`, factory cấu hình, composition root |
+| **Contract / abstraction** | Specifies the behavior the consumer needs | `DeliveryFeePolicy.calculate(...)` |
+| **Implementation** | Provides a specific algorithm or integration according to the contract | `StandardDeliveryFeePolicy`, `ExpressDeliveryFeePolicy` |
+| **Selection / composition** | Decides which implementation is supplied to the consumer in the current context | `main`, configuration factory, composition root |
 
-Một contract có nhiều implementation **không tự động là DI**. Nếu `ShippingService` tự viết `new ExpressDeliveryFeePolicy()` trong constructor hoặc method, service vẫn tự lựa chọn implementation. DI xuất hiện khi collaborator được **cung cấp từ bên ngoài**, để service tập trung sử dụng hành vi.
+Having one contract with multiple implementations **is not automatically DI**. If `ShippingService` itself writes `new ExpressDeliveryFeePolicy()` inside its constructor or method, the service is still choosing its own implementation. DI appears when collaborators are **provided from the outside**, letting the service focus on using the behavior.
 
-## 2. Phân biệt lựa chọn tại startup và lựa chọn cho từng yêu cầu
+## 2. Distinguishing startup selection from per-request selection
 
-Hai câu hỏi cần được trả lời trước khi viết mã:
+Two questions must be answered before writing code:
 
-1. **Ai nắm thông tin để lựa chọn?** Cấu hình triển khai, môi trường chạy, tenant, dữ liệu một yêu cầu hay chính sách nghiệp vụ?
-2. **Lựa chọn ổn định trong bao lâu?** Suốt vòng đời của service, trong một request, một transaction, hay thay đổi theo mỗi lời gọi?
+1. **Who holds the information to make the choice?** Deployment configuration, runtime environment, tenant, per-request data, or a business policy?
+2. **How long is the choice stable?** Across the service's lifetime, within a single request, a single transaction, or changing on every call?
 
-Nếu chính sách giao hàng được chọn **khi khởi động ứng dụng**, composition root có thể đọc `DELIVERY_MODE=STANDARD` rồi tạo một `StandardDeliveryFeePolicy` và inject vào `ShippingService`. Tất cả lời gọi tiếp theo của service dùng chính sách đó, cho tới khi một graph mới được lắp với cấu hình khác.
+If the delivery policy is chosen **when the application starts**, the composition root can read `DELIVERY_MODE=STANDARD`, create a `StandardDeliveryFeePolicy`, and inject it into `ShippingService`. All subsequent calls on the service use that policy, until a new graph is assembled with a different configuration.
 
-Nếu **khách hàng chọn tiêu chuẩn hoặc giao nhanh cho từng đơn**, việc lựa chọn phải dựa vào dữ liệu của **lần gọi hiện tại**. Khi ấy thường nên cung cấp một `DeliveryFeePolicySelector` hoặc factory chuyên biệt và truyền `deliveryMode` theo phương thức. Không nên gắn một mode cố định vào singleton nếu yêu cầu nghiệp vụ thay đổi theo từng lần xử lý.
+If **the customer chooses standard or express per order**, the choice must rely on data from the **current invocation**. In that case, it is usually better to provide a dedicated `DeliveryFeePolicySelector` or factory and pass `deliveryMode` as a method parameter. A fixed mode should not be bound into a singleton if business requirements vary per execution.
 
-| Điều kiện chọn | Khi nào chọn? | Cách tổ chức thường phù hợp |
+| Selection condition | When to select? | Usually suitable structure |
 |---|---|---|
-| Cấu hình triển khai cố định cho một instance ứng dụng | Lúc composition | Composition root tạo một implementation rồi inject |
-| Chạy test thay implementation hạ tầng bằng fake | Khi dựng đối tượng test | Test inject fake qua constructor |
-| Mỗi request mang lựa chọn giao hàng | Khi xử lý request | Inject selector/factory; phương thức nhận mode của request |
-| Plugin được tìm theo khóa ở runtime | Khi host tải hoặc chọn plugin | Registry/factory ở ranh giới plugin, giữ API chuyên biệt |
-| Một use case cần **tất cả** bộ xử lý tương thích | Khi dựng graph hoặc chạy pipeline | Inject collection các handler với quy tắc thứ tự và trách nhiệm rõ ràng |
+| Fixed deployment configuration for an application instance | At composition time | Composition root creates one implementation and injects it |
+| Running tests replacing infrastructure implementations with fakes | When constructing test objects | Test injects fake via constructor |
+| Each request carries a delivery choice | When handling the request | Inject selector/factory; method takes the request's mode |
+| Plugin looked up by key at runtime | When the host loads or selects the plugin | Registry/factory at the plugin boundary, keeping a specialized API |
+| A use case needs **all** compatible handlers | When building the graph or running a pipeline | Inject a collection of handlers with clear ordering and responsibility rules |
 
-Tên interface hoặc kiểu Java không quyết định phạm vi lựa chọn. Hai triển khai có thể cùng thread-safe, nhưng vẫn cần chọn theo từng request vì **quy tắc nghiệp vụ**; ngược lại, một triển khai có state riêng có thể cần factory tạo mới thay vì dùng chung.
+The Java interface or type name does not determine the selection scope. Two implementations might both be thread-safe, yet still need to be chosen per request due to **business rules**; conversely, a stateful implementation might need a factory to create new instances instead of sharing one.
 
-## 3. Thiết kế khiến consumer tự quyết định implementation
+## 3. Designs that force the consumer to decide the implementation
 
-Cách viết sau đưa quyết định lựa chọn vào lớp nghiệp vụ:
+The following approach places the selection decision inside the business class:
 
 ```java
-// Phác họa phản ví dụ, giả định các kiểu đã tồn tại.
+// Counter-example sketch, assuming the types already exist.
 final class ShippingService {
     ShippingQuote quote(Shipment shipment, String mode) {
         DeliveryFeePolicy policy;
@@ -94,21 +94,21 @@ final class ShippingService {
 }
 ```
 
-Lớp này vừa xử lý use case, vừa biết hai implementation và tự tạo chúng. Cách viết còn âm thầm chọn tiêu chuẩn cho **mọi giá trị khác `EXPRESS`**, kể cả cấu hình sai chính tả. Những hậu quả thường thấy:
+This class both handles the use case and knows about the two implementations, creating them itself. It also silently selects standard for **any value other than `EXPRESS`**, including misspelled configuration. Common consequences include:
 
-- Thêm một implementation buộc sửa `ShippingService` và các nhánh lựa chọn của nó.
-- Kiểm thử không thể đơn giản truyền fake vào constructor để kiểm soát thuật toán tính phí.
-- Nếu mỗi implementation cần cấu hình, client hoặc tài nguyên riêng, business service sẽ dần ôm cả nhiệm vụ khởi tạo hạ tầng.
-- Lựa chọn fallback ngầm có thể làm sai nghiệp vụ; trong lĩnh vực nhạy cảm, chọn nhầm cổng thanh toán hoặc nguồn dữ liệu còn có thể ảnh hưởng quyền truy cập.
-- Nếu logic phân nhánh xuất hiện ở nhiều service, các nơi có thể chọn implementation không nhất quán.
+- Adding a new implementation forces modifying `ShippingService` and its selection branches.
+- Tests cannot simply pass a fake into the constructor to control the fee calculation algorithm.
+- If each implementation requires its own configuration, client, or resources, the business service gradually takes on infrastructure initialization responsibilities.
+- Silent fallback selection can cause business errors; in sensitive domains, choosing the wrong payment gateway or data source can even impact access control.
+- If branching logic appears in multiple services, different places can end up selecting implementations inconsistently.
 
-Không phải **mọi câu lệnh `if` trong nghiệp vụ** đều là lỗi DI. Một nhánh phân loại đơn hàng, tính thuế hay áp dụng quy tắc theo dữ liệu có thể là logic nghiệp vụ hợp lệ. Vấn đề cụ thể ở đây là lớp điều phối use case đồng thời **chọn và tạo các cộng tác viên có vòng đời/cấu hình riêng**. Ta nên tách trách nhiệm tạo và chọn thành phần tới nơi phù hợp.
+Not **every `if` statement in business logic** is a DI violation. A branch that classifies orders, calculates taxes, or applies rules based on data can be valid business logic. The specific problem here is that the use-case orchestrator simultaneously **selects and creates collaborators with their own lifecycles/configurations**. Creation and selection responsibilities should be separated to the appropriate place.
 
-## 4. Ví dụ Java 17: chọn một implementation ở composition root
+## 4. Java 17 example: selecting an implementation at the composition root
 
-Ví dụ này cho phép triển khai hai chính sách phí giao hàng, nhưng `ShippingService` chỉ biết `DeliveryFeePolicy`. Một hàm `compose(...)` đóng vai trò composition root: parse cấu hình, từ chối mode không hợp lệ, chọn implementation và cấp nó vào constructor.
+This example supports two delivery fee policies, while `ShippingService` only knows `DeliveryFeePolicy`. A `compose(...)` method acts as the composition root: parsing configuration, rejecting invalid modes, choosing the implementation, and supplying it to the constructor.
 
-Lưu **toàn bộ** mã vào file `ComponentSelectionDemo.java`:
+Save the **entire** code into `ComponentSelectionDemo.java`:
 
 ```java
 import java.util.Locale;
@@ -134,7 +134,7 @@ public final class ComponentSelectionDemo {
         }
     }
 
-    // Dữ liệu của từng lần báo giá.
+    // Per-quote call data.
     record Shipment(String zone, int weightKg) {
         Shipment {
             if (!"LOCAL".equals(zone) && !"REMOTE".equals(zone)) {
@@ -150,7 +150,7 @@ public final class ComponentSelectionDemo {
     record ShippingQuote(
         String zone, int weightKg, long amountVnd) {}
 
-    // Contract mà use case thực sự cần.
+    // Contract that the use case actually needs.
     @FunctionalInterface
     interface DeliveryFeePolicy {
         long calculate(Shipment shipment);
@@ -189,7 +189,7 @@ public final class ComponentSelectionDemo {
     static final class ShippingService {
         private final DeliveryFeePolicy policy;
 
-        // Constructor injection: implementation cụ thể do caller chọn.
+        // Constructor injection: concrete implementation is chosen by the caller.
         ShippingService(DeliveryFeePolicy policy) {
             this.policy = Objects.requireNonNull(policy, "policy");
         }
@@ -203,7 +203,7 @@ public final class ComponentSelectionDemo {
         }
     }
 
-    // Composition root tối giản, không cần DI container.
+    // Minimal composition root, no DI container required.
     static ShippingService compose(String rawMode) {
         DeliveryMode mode = DeliveryMode.parse(rawMode);
 
@@ -221,7 +221,7 @@ public final class ComponentSelectionDemo {
                 "Usage: java ComponentSelectionDemo [STANDARD|EXPRESS]");
         }
 
-        // Mặc định trong demo khi không truyền đối số.
+        // Default in the demo when no argument is passed.
         String mode = args.length == 0 ? "STANDARD" : args[0];
 
         ShippingService service = compose(mode);
@@ -233,38 +233,38 @@ public final class ComponentSelectionDemo {
 }
 ```
 
-Chạy bằng JDK 17 trở lên:
+Run with JDK 17 or later:
 
 ```bash
 javac ComponentSelectionDemo.java
 java ComponentSelectionDemo STANDARD
 ```
 
-Kết quả:
+Output:
 
 ```text
 ShippingQuote[zone=LOCAL, weightKg=3, amountVnd=16000]
 ShippingQuote[zone=REMOTE, weightKg=2, amountVnd=24000]
 ```
 
-Thay cấu hình lựa chọn:
+Change the selection configuration:
 
 ```bash
 java ComponentSelectionDemo EXPRESS
 ```
 
-Kết quả:
+Output:
 
 ```text
 ShippingQuote[zone=LOCAL, weightKg=3, amountVnd=40000]
 ShippingQuote[zone=REMOTE, weightKg=2, amountVnd=50000]
 ```
 
-Trong ví dụ, `Shipment` và `ShippingQuote` là dữ liệu của từng lần gọi và kết quả. Giá trị VND dùng `long` vì phí được mô hình hóa bằng số nguyên; hệ thống tính tiền thực tế cần xác định đơn vị, chính sách làm tròn và những giới hạn khác. `Math.multiplyExact` và `Math.addExact` giúp lỗi tràn số xuất hiện rõ ràng.
+In this example, `Shipment` and `ShippingQuote` are per-call input and output data. VND amounts use `long` because fees are modeled as integers; real billing systems must define units, rounding policies, and other limits. `Math.multiplyExact` and `Math.addExact` make arithmetic overflow errors explicit.
 
-### Đọc vị trí của quyết định
+### Reading where the decision lives
 
-Lệnh `switch` xuất hiện trong `compose(...)`, nơi tạo graph:
+The `switch` statement appears inside `compose(...)`, where the graph is created:
 
 ```java
 DeliveryMode mode = DeliveryMode.parse(rawMode);
@@ -277,25 +277,25 @@ DeliveryFeePolicy selected = switch (mode) {
 return new ShippingService(selected);
 ```
 
-`compose(...)` biết các lớp cụ thể. `ShippingService` chỉ lưu một `DeliveryFeePolicy` và gọi `calculate(...)`. Khi thêm `EconomyDeliveryFeePolicy`, ta cập nhật cách chọn và cấu hình ở composition root; với điều kiện hợp đồng `calculate` vẫn giữ nguyên, không phải sửa logic `quote(...)`.
+`compose(...)` knows the concrete classes. `ShippingService` only stores a `DeliveryFeePolicy` and calls `calculate(...)`. When adding `EconomyDeliveryFeePolicy`, we update the selection and configuration at the composition root; provided the `calculate` contract remains unchanged, the `quote(...)` logic does not need modification.
 
-Dòng `return new ShippingService(selected)` là **constructor injection**. Người đọc constructor thấy rõ service cần một policy; object graph được lắp có chủ đích bằng Java thuần.
+The line `return new ShippingService(selected)` is **constructor injection**. Someone reading the constructor clearly sees the service needs a policy; the object graph is intentionally wired in plain Java.
 
-### Lựa chọn của demo ổn định đến khi nào?
+### How long does the demo's choice stay stable?
 
-Mỗi lần gọi `compose("STANDARD")` tạo một `ShippingService` dùng policy tiêu chuẩn; mỗi lần gọi `compose("EXPRESS")` tạo một service khác dùng policy giao nhanh. Sau khi service được tạo, ví dụ **không đổi policy của instance đang tồn tại**.
+Each call to `compose("STANDARD")` creates a `ShippingService` using the standard policy; each call to `compose("EXPRESS")` creates another service using the express policy. Once a service is created, the example **does not change the policy of an existing instance**.
 
-Điều này phù hợp khi mode là **cấu hình của một ứng dụng hoặc một phiên hoạt động**, và tất cả công việc của service đó tuân theo chính sách đã chọn. Nếu mode thực sự do người dùng chọn mỗi lần, ta phải đổi thiết kế theo mục 7 thay vì thay field policy của service dùng chung.
+This fits when the mode is a **configuration for an application or an operating session**, and all work performed by that service follows the selected policy. If the mode is actually chosen by the user on every call, we must adjust the design as in Section 7 instead of mutating the policy field of a shared service.
 
-### Vì sao nên báo lỗi khi gặp mode không biết?
+### Why fail on an unknown mode?
 
-`DeliveryMode.parse(...)` từ chối giá trị không hợp lệ. Ví dụ có một **mặc định được công bố rõ** khi chạy demo không truyền đối số, nhưng không âm thầm chuyển `"EXPRSES"` thành `STANDARD`.
+`DeliveryMode.parse(...)` rejects invalid values. The example provides an **explicitly documented default** when run without arguments, but does not silently turn `"EXPRSES"` into `STANDARD`.
 
-Với cấu hình production, mặc định có được phép hay không là quyết định của hệ thống. Nếu một lựa chọn ảnh hưởng quyền truy cập, cách thanh toán hoặc môi trường dữ liệu, nên xác minh rõ khóa cấu hình và **fail fast** khi không thể chọn an toàn.
+For production configuration, whether a default is allowed is a system decision. If a choice affects access permissions, payment processing, or data environments, configuration keys should be explicitly validated and **fail fast** when a safe selection cannot be made.
 
-## 5. Kiểm thử: thay implementation mà không sửa use case
+## 5. Testing: swapping implementations without modifying the use case
 
-DI phát huy giá trị khi ta có thể kiểm thử logic điều phối độc lập với thuật toán thật. Với `ShippingService`, test có thể truyền một fake policy:
+DI proves its value when orchestration logic can be tested independently of real algorithms. For `ShippingService`, a test can pass a fake policy:
 
 ```java
 DeliveryFeePolicy fake = shipment -> 7_000L;
@@ -303,9 +303,9 @@ ShippingService service = new ShippingService(fake);
 ShippingQuote quote = service.quote(new Shipment("LOCAL", 3));
 ```
 
-*Đây là phác họa sử dụng các kiểu lồng nhau trong `ComponentSelectionDemo`; chương trình kiểm thử đầy đủ ở dưới.*
+*This is a sketch using nested types from `ComponentSelectionDemo`; the full test program is below.*
 
-Lưu `ComponentSelectionCheck.java` cạnh `ComponentSelectionDemo.java`:
+Save `ComponentSelectionCheck.java` next to `ComponentSelectionDemo.java`:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -334,7 +334,7 @@ public final class ComponentSelectionCheck {
                 "ShippingService did not use injected policy");
         }
 
-        // Cùng một contract, cấu hình khác → behavior khác.
+        // Same contract, different config -> different behavior.
         var standard = ComponentSelectionDemo.compose("STANDARD");
         var express = ComponentSelectionDemo.compose("EXPRESS");
         var request = new ComponentSelectionDemo.Shipment("LOCAL", 3);
@@ -362,43 +362,43 @@ public final class ComponentSelectionCheck {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac ComponentSelectionDemo.java ComponentSelectionCheck.java
 java ComponentSelectionCheck
 ```
 
-Kết quả dự kiến: `PASS`.
+Expected output: `PASS`.
 
-Chương trình tách rõ hai loại kiểm thử:
+The program clearly separates two kinds of checks:
 
-1. **Kiểm thử consumer:** `ShippingService` dùng đúng collaborator được truyền vào, chuyển đúng `Shipment` và trả đúng kết quả. Fake kiểm soát giá, nên không phụ thuộc công thức của implementation thật.
-2. **Kiểm thử composition:** `STANDARD` và `EXPRESS` chọn đúng implementation, còn cấu hình không nhận diện được bị từ chối.
+1. **Consumer testing:** `ShippingService` uses the exact collaborator passed in, forwards the right `Shipment`, and returns the expected result. The fake controls the price, avoiding any dependency on real implementation formulas.
+2. **Composition testing:** `STANDARD` and `EXPRESS` select the right implementations, while unrecognized configuration is rejected.
 
-Kiểm thử từng thuật toán `StandardDeliveryFeePolicy` và `ExpressDeliveryFeePolicy` là trách nhiệm riêng. Với các implementation kết nối tới database, HTTP hoặc broker, vẫn cần integration test và kiểm tra hợp đồng của những tài nguyên đó.
+Testing each algorithm (`StandardDeliveryFeePolicy` and `ExpressDeliveryFeePolicy`) is a separate responsibility. For implementations that connect to databases, HTTP, or brokers, integration tests and contract checks for those resources are still required.
 
-## 6. Thêm implementation mới mà không tăng trách nhiệm service
+## 6. Adding a new implementation without bloating service responsibilities
 
-Giả sử muốn hỗ trợ chế độ **tiết kiệm** khi có một chính sách giá mới. Một thiết kế mở rộng có thể thực hiện:
+Suppose we want to support an **economy** mode with a new pricing policy. An extensible design can proceed as follows:
 
-1. Thêm giá trị `ECONOMY` vào kiểu `DeliveryMode`.
-2. Viết `EconomyDeliveryFeePolicy implements DeliveryFeePolicy`.
-3. Bổ sung nhánh chọn `ECONOMY` trong composition root.
-4. Kiểm thử công thức mới và mapping cấu hình tới implementation mới.
+1. Add `ECONOMY` to `DeliveryMode`.
+2. Write `EconomyDeliveryFeePolicy implements DeliveryFeePolicy`.
+3. Add the `ECONOMY` branch in the composition root.
+4. Test the new formula and the configuration mapping to the new implementation.
 
-`ShippingService` không cần thêm `if` hoặc import class `EconomyDeliveryFeePolicy`. Nó vẫn gọi `policy.calculate(shipment)`.
+`ShippingService` does not need an extra `if` or an import for `EconomyDeliveryFeePolicy`. It still calls `policy.calculate(shipment)`.
 
-Tuy nhiên, cần hiểu chính xác nguyên lý **Open/Closed Principle (OCP)**: một module có thể được thiết kế để mở rộng qua contract mà không sửa logic consumer, nhưng **mã quyết định lựa chọn ở ranh giới composition vẫn có thể cần cập nhật** khi có một cấu hình hoặc lựa chọn mới. Không phải bất kỳ dòng `switch` nào tồn tại ở composition root cũng là vi phạm OCP.
+However, it is important to understand the **Open/Closed Principle (OCP)** accurately: a module can be designed to be extended via a contract without modifying consumer logic, yet **selection decision code at the composition boundary may still need updates** when a new configuration or option is introduced. Not every `switch` statement at the composition root violates OCP.
 
-Khi số lượng implementation lớn và được bổ sung từ plugin, composition root có thể dùng **registration map, factory hoặc plugin discovery** để thay thế `switch` dài. Việc dùng cơ chế động mang lại chi phí riêng về validation, thứ tự ưu tiên, tương thích contract, khởi tạo và dọn dẹp tài nguyên.
+When the number of implementations grows large and comes from plugins, the composition root can use a **registration map, factory, or plugin discovery** to replace a long `switch`. Using dynamic mechanisms brings its own costs regarding validation, priority ordering, contract compatibility, initialization, and resource cleanup.
 
-## 7. Khi mỗi request được quyền chọn implementation
+## 7. When each request is allowed to choose an implementation
 
-Ở ví dụ chính, `compose(...)` chọn một policy khi tạo service. Giờ giả sử khách hàng chọn `STANDARD` hoặc `EXPRESS` cho **mỗi đơn hàng**. Nếu một `ShippingService` dùng chung phải phục vụ nhiều khách, ta không nên đổi một field `policy` chung trước mỗi lần tính giá:
+In the main example, `compose(...)` picks one policy when creating the service. Now suppose customers choose `STANDARD` or `EXPRESS` for **each order**. If a shared `ShippingService` serves multiple customers, we should not mutate a shared `policy` field before every quote:
 
 ```java
-// Phản ví dụ: service dùng chung có trạng thái lựa chọn toàn cục.
+// Counter-example: shared service with global selection state.
 final class MutableShippingService {
     private DeliveryFeePolicy currentPolicy;
 
@@ -414,9 +414,9 @@ final class MutableShippingService {
 }
 ```
 
-Nếu hai request đồng thời gọi `setPolicy(...)` rồi `quote(...)`, request A có thể tính tiền bằng policy vừa bị request B thay thế. Ngay cả khi chương trình chạy tuần tự, API này vẫn phụ thuộc vào một lệnh gọi trước đó và làm khó việc kiểm thử.
+If two concurrent requests call `setPolicy(...)` and then `quote(...)`, request A may calculate its fee using the policy just overwritten by request B. Even in a sequential program, this API depends on a prior call and makes testing harder.
 
-Một cách rõ ràng hơn là đưa **quyền lựa chọn tại thời điểm xử lý** vào một collaborator có trách nhiệm hẹp:
+A clearer approach is to move **runtime selection** into a narrowly scoped collaborator:
 
 ```java
 interface DeliveryFeePolicySelector {
@@ -443,9 +443,9 @@ final class RequestBasedShippingService {
 }
 ```
 
-*Đoạn mã này minh họa một biến thể khi `DeliveryMode`, `Shipment`, `ShippingQuote` và `DeliveryFeePolicy` đã được định nghĩa như trong ví dụ chính. Nếu đặt các lớp ở file độc lập, cần thêm import và dùng tên kiểu phù hợp.*
+*This snippet illustrates a variant assuming `DeliveryMode`, `Shipment`, `ShippingQuote`, and `DeliveryFeePolicy` are already defined as in the main example. If placing classes in separate files, add appropriate imports and type names.*
 
-Composition root có thể triển khai selector bằng một map bất biến:
+The composition root can implement the selector with an immutable map:
 
 ```java
 Map<DeliveryMode, DeliveryFeePolicy> policies = Map.of(
@@ -467,49 +467,49 @@ RequestBasedShippingService service =
     new RequestBasedShippingService(selector);
 ```
 
-Ở biến thể này, **constructor injection** cung cấp selector cho service; **tham số `requestedMode`** là dữ liệu của lời gọi; selector thực hiện việc chọn implementation. Đây là một dạng **strategy selection** có chủ đích. Không có thao tác thay field dùng chung nên các request có thể chọn độc lập, với điều kiện các policy được chia sẻ an toàn theo hợp đồng.
+In this variant, **constructor injection** supplies the selector to the service; the **`requestedMode` parameter** is call-specific data; and the selector performs the implementation lookup. This is an intentional form of **strategy selection**. Because no shared field is mutated, requests can select independently, provided the policies are safe to share under their contract.
 
-Một selector biết tất cả implementation phù hợp với một nhóm nghiệp vụ có phạm vi hẹp hơn nhiều so với `GlobalServices.get(Class<?>)` hoặc việc truyền nguyên `ApplicationContext` vào service. Khi service tự tìm mọi loại dependency từ một registry tổng quát, code có xu hướng **Service Locator** và khó nhìn thấy phụ thuộc thật.
+A selector that knows all implementations for a single business group is much narrower in scope than `GlobalServices.get(Class<?>)` or passing an entire `ApplicationContext` into a service. When a service fetches all kinds of dependencies from a general registry, the code drifts toward a **Service Locator** and obscures true dependencies.
 
-### Chọn theo request có luôn cần tạo instance mới?
+### Does per-request selection always require creating new instances?
 
-Không. Hai quyết định cần tách riêng:
+No. Two decisions must be separated:
 
-- **Chọn implementation nào:** `STANDARD` hay `EXPRESS`.
-- **Tạo/chia sẻ instance ra sao:** một policy bất biến dùng chung, một instance theo request, hay mỗi lần cần thì tạo mới.
+- **Which implementation to choose:** `STANDARD` or `EXPRESS`.
+- **How to create/share instances:** one shared immutable policy, one instance per request, or a new instance on every use.
 
-Nếu cả hai policy là thuật toán bất biến và thread-safe, selector có thể trả về những instance đã được lắp sẵn. Nếu một policy cần trạng thái transaction hoặc tài nguyên ngắn hạn, selector/factory phải tuân theo scope và ownership phù hợp. **Đổi lựa chọn theo request không đồng nghĩa cấp lại toàn bộ dependency graph theo request.**
+If both policies are immutable and thread-safe algorithms, the selector can return pre-wired instances. If a policy needs transaction state or short-lived resources, the selector/factory must follow the appropriate scope and ownership. **Changing selection per request does not mean re-allocating the entire dependency graph per request.**
 
-## 8. Khi nào dùng factory thay cho selector?
+## 8. When to use a factory instead of a selector?
 
-Một **selector** thường trả về thành phần phù hợp từ những lựa chọn hiện có. Một **factory** có thể tạo instance mới, cấu hình instance hoặc cấp tài nguyên theo scope. Cả hai có thể được biểu diễn bằng một interface chuyên biệt; tên gọi không quan trọng bằng hợp đồng.
+A **selector** typically returns an appropriate component from existing choices. A **factory** can create a new instance, configure it, or allocate scoped resources. Both can be represented by a specialized interface; the name matters less than the contract.
 
-| Nhu cầu | API minh họa | Ý nghĩa |
+| Need | Illustrative API | Meaning |
 |---|---|---|
-| Chọn policy có sẵn | `selector.select(mode)` | Tìm implementation tương ứng mode |
-| Tạo một processor mới | `factory.create(requestConfig)` | Mỗi lần có thể là một instance khác |
-| Mượn tài nguyên giao dịch | `unitOfWorkFactory.open()` | Caller phải kết thúc scope và trả/đóng tài nguyên |
-| Lựa chọn tại startup | `compose(settings)` | Chọn và lắp graph rồi trả service đã cấu hình |
+| Choose an existing policy | `selector.select(mode)` | Look up the implementation matching the mode |
+| Create a new processor | `factory.create(requestConfig)` | Each call can yield a distinct instance |
+| Borrow a transactional resource | `unitOfWorkFactory.open()` | Caller must end the scope and return/close the resource |
+| Startup selection | `compose(settings)` | Select and wire the graph, then return the configured service |
 
-Nếu factory tạo một `AutoCloseable` mỗi lần gọi, cần xác định caller có chịu trách nhiệm `close()` hay container sẽ quản lý nó. Không nên inject một instance chỉ sống trong transaction vào service có vòng đời toàn ứng dụng rồi giữ lâu. Khi dùng nhà cung cấp theo mỗi lời gọi, cần hiểu **thời điểm phân giải** và **thời điểm giải phóng**.
+If a factory creates an `AutoCloseable` on every call, you must specify whether the caller is responsible for calling `close()` or if a container manages it. Never inject a transaction-scoped instance into an application-scoped service and hold onto it long-term. When using a per-call provider, understand both **resolution time** and **release time**.
 
-## 9. Nhiều implementation trong cùng một graph: chọn một hay cần tất cả?
+## 9. Multiple implementations in one graph: pick one or need all?
 
-Không phải lúc nào “một interface có nhiều implementation” cũng có nghĩa **chọn đúng một implementation**. Ví dụ hệ thống cần thực hiện tất cả rule kiểm tra cho đơn hàng, hoặc gửi cùng một sự kiện tới nhiều đích.
+"One interface with multiple implementations" does not always mean **picking exactly one implementation**. For example, a system may need to run all validation rules on an order, or dispatch the same event to multiple destinations.
 
-Nếu use case cần **một handler duy nhất**, chính sách lựa chọn cần trả về một handler:
+If the use case needs **a single handler**, the selection policy should return one handler:
 
 ```text
 PaymentMethod
     │
     ▼
-GatewaySelector ──► một PaymentGateway cụ thể
+GatewaySelector ──► one concrete PaymentGateway
     │
     ▼
 ChargeService
 ```
 
-Nếu use case cần **nhiều handler cùng tham gia**, có thể inject collection:
+If the use case needs **multiple handlers to participate**, you can inject a collection:
 
 ```java
 interface OrderRule {
@@ -531,36 +531,36 @@ final class OrderValidator {
 }
 ```
 
-*Đây là ví dụ kiến trúc riêng, giả định kiểu `OrderRequest` và import `List`, `Objects` tồn tại.*
+*This is a standalone architectural example, assuming `OrderRequest` and imports for `List` and `Objects` exist.*
 
-Với collection, phải xác định **thứ tự chạy**, quy tắc dừng khi lỗi, cách xử lý trùng registration và liệu mỗi handler được chạy đúng một lần hay không. Nếu thứ tự ảnh hưởng kết quả, đừng dựa vào thứ tự không được bảo đảm của map hoặc thứ tự đăng ký ngẫu nhiên.
+With collections, you must define the **execution order**, error short-circuit rules, how duplicate registrations are handled, and whether each handler runs exactly once. If order affects the outcome, do not rely on unspecified map iteration order or accidental registration order.
 
-Đôi khi một hành vi cần chạy **theo chuỗi decorator**, ví dụ `LoggingPaymentGateway` bọc `RetryingPaymentGateway` bọc `HttpPaymentGateway`. Đây là bài toán **lắp chuỗi cộng tác viên**, không phải tìm một trong nhiều gateway. Composition root chịu trách nhiệm xác định thứ tự bọc và ownership cho toàn chuỗi.
+Sometimes a behavior must execute as a **decorator chain**, such as `LoggingPaymentGateway` wrapping `RetryingPaymentGateway` wrapping `HttpPaymentGateway`. This is a problem of **assembling a collaborator chain**, not finding one out of many gateways. The composition root is responsible for defining the wrapping order and ownership for the entire chain.
 
-## 10. DI container sẽ làm gì khi có nhiều implementation?
+## 10. What does a DI container do when there are multiple implementations?
 
-Trong Java thuần, composition root viết rõ:
+In plain Java, the composition root writes explicitly:
 
 ```java
 DeliveryFeePolicy policy = new ExpressDeliveryFeePolicy();
 ShippingService service = new ShippingService(policy);
 ```
 
-Với DI container, ta đăng ký các implementation và cấu hình cách container **chọn dependency phù hợp**. Nhiều container dùng cơ chế như *qualifier/name*, *primary/default registration*, key, profile hoặc factory binding. Chi tiết cú pháp và độ ưu tiên khác nhau giữa framework và version; không nên suy ra rằng framework nào cũng tự chọn đúng implementation khi nhiều object cùng thỏa một interface.
+With a DI container, we register implementations and configure how the container **selects the matching dependency**. Many containers provide mechanisms such as *qualifier/name*, *primary/default registration*, keys, profiles, or factory bindings. Exact syntax and precedence vary across frameworks and versions; do not assume any framework will automatically pick the right implementation when multiple objects satisfy the same interface.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-1. Nếu có **hai registration cùng type**, framework báo lỗi mơ hồ, chọn mặc định, hay lấy registration cuối? Chính sách đó có được công bố rõ không?
-2. Nếu dùng **qualifier hoặc name**, tên có được kiểm tra và tập trung quản lý không, hay nằm rải rác trong nghiệp vụ?
-3. Nếu chọn theo **profile/config**, cấu hình thiếu hoặc sai được phát hiện lúc startup hay tới khi dependency được resolve?
-4. Nếu dùng collection, **thứ tự và số lượng** các implementation có được kiểm soát không?
-5. Nếu một implementation có scope ngắn hơn consumer, container có phát hiện hoặc hỗ trợ provider/proxy phù hợp không?
-6. Nếu implementation có tài nguyên cần đóng, **ai sở hữu và đóng nó** khi đổi scope hoặc shutdown?
+1. If there are **two registrations of the same type**, does the framework throw an ambiguity error, choose a default, or take the last registration? Is that policy explicitly documented?
+2. If using a **qualifier or name**, are names validated and managed centrally, or scattered throughout business code?
+3. If selecting by **profile/config**, is missing or invalid configuration detected at startup or only when the dependency is resolved?
+4. If using a collection, are the **order and count** of implementations controlled?
+5. If an implementation has a shorter scope than its consumer, does the container detect it or support an appropriate provider/proxy?
+6. If an implementation holds closeable resources, **who owns and closes them** when the scope ends or on shutdown?
 
-Tư duy kiến trúc giữ nguyên:
+The architectural mindset stays the same:
 
 ```text
-Java thuần:
+Plain Java:
   settings → composition root → selected implementation
                            → consumer constructor
 
@@ -569,81 +569,81 @@ DI container:
                                           → consumer constructor
 ```
 
-**Container tự động hóa việc lắp ghép**, còn **quy tắc lựa chọn đúng** phải do người thiết kế xác định. Gọi `container.getBean(...)` hoặc `resolve(...)` trực tiếp từ business service để tự tìm mọi dependency là kiểu tra cứu gần với Service Locator. Nếu chỉ dùng API tra cứu ở composition root để lấy một collaborator rồi truyền vào constructor, service vẫn có hợp đồng DI tường minh.
+**The container automates wiring**, while **the right selection rules** must be defined by the designer. Calling `container.getBean(...)` or `resolve(...)` directly from a business service to look up every dependency is a lookup pattern close to Service Locator. If lookup APIs are only used inside the composition root to obtain a collaborator and pass it to a constructor, the service still retains an explicit DI contract.
 
-## 11. Trường hợp cấu hình thay đổi khi ứng dụng đang chạy
+## 11. When configuration changes while the application is running
 
-Một lựa chọn có thể được cập nhật bởi feature flag, tenant config hoặc chính sách phát hành. Lúc đó cần xác định **khi nào thay đổi có hiệu lực**:
+A selection may be updated by a feature flag, tenant configuration, or release policy. You must then define **when the change takes effect**:
 
-- **Một lần lúc startup:** tạo một graph từ snapshot cấu hình. Thay đổi áp dụng sau khi tái khởi động hoặc dựng graph mới.
-- **Tại đầu mỗi request:** selector đọc snapshot chính sách được cập nhật an toàn, rồi giữ lựa chọn ổn định cho yêu cầu đó.
-- **Tại từng thao tác nhỏ:** factory/selector được gọi theo từng thao tác, nhưng phải bảo đảm nhất quán trong một transaction nếu yêu cầu nghiệp vụ cần.
+- **Once at startup:** build a graph from a configuration snapshot. Changes apply after restarting or constructing a new graph.
+- **At the start of each request:** a selector reads a safely updated policy snapshot and keeps that choice stable for that request.
+- **At each small operation:** a factory/selector is called per operation, but must maintain consistency within a transaction if business rules require it.
 
-Một request thanh toán không nên vô tình đổi gateway ở giữa quy trình chỉ vì feature flag cập nhật giữa hai bước. Có thể cần cố định **snapshot lựa chọn** cho cả đơn vị công việc, lưu lại implementation ID trong audit hoặc bảo đảm retry dùng chính sách tương thích.
+A payment request should not accidentally switch gateways mid-flow just because a feature flag updated between two steps. You may need to pin a **selection snapshot** for the entire unit of work, record the implementation ID in an audit log, or ensure retries use a compatible policy.
 
-Nếu chuyển implementation có tài nguyên (pool, HTTP client, worker), không nên đóng instance cũ ngay khi có cấu hình mới nếu vẫn còn request đang sử dụng nó. Cần một kế hoạch thay thế theo lifecycle: tạo instance mới, kiểm tra readiness, chuyển luồng công việc, chờ những lời gọi cũ hoàn tất, rồi đóng tài nguyên cũ theo đúng ownership.
+If switching implementations that hold resources (pools, HTTP clients, workers), do not close the old instance immediately upon new configuration if in-flight requests are still using it. A lifecycle replacement plan is needed: create the new instance, verify readiness, route new traffic, wait for old calls to drain, and then close the old resources according to ownership rules.
 
-Đây là vấn đề riêng của cập nhật runtime và concurrency, không được giải quyết chỉ bằng việc thêm một annotation DI.
+This is a separate runtime-update and concurrency problem, not solved simply by adding a DI annotation.
 
-## 12. Các lỗi thường gặp khi chọn thành phần
+## 12. Common mistakes in component selection
 
-| Biểu hiện | Vì sao có vấn đề | Cách cải thiện |
+| Symptom | Why it is problematic | How to improve |
 |---|---|---|
-| Business service tự `new` implementation theo cấu hình | Gắn logic use case với composition | Chọn tại root hoặc inject selector/factory có nhiệm vụ rõ |
-| Có nhiều implementation nhưng không chỉ rõ cái nào cần | Có thể chọn sai hoặc lỗi mơ hồ khi resolve | Cấu hình key/qualifier/registration tường minh |
-| Mọi giá trị sai đều fallback về mặc định | Dễ che lỗi cấu hình hoặc sai nghiệp vụ | Validate các giá trị cho phép; fallback chỉ khi có chính sách rõ |
-| Đọc biến môi trường trong từng service | Logic chọn phân tán, khó kiểm thử | Parse typed config tại ranh giới composition |
-| Một singleton có `setStrategy(...)` cho từng request | Có thể lẫn state giữa các yêu cầu đồng thời | Truyền mode theo method, inject selector bất biến |
-| Inject container tổng quát vào toàn bộ lớp nghiệp vụ | Ẩn danh sách collaborator, khó mock | Inject contract thực sự cần |
-| Một selector tạo resource mới mỗi lần nhưng không định nghĩa ownership | Rò tài nguyên hoặc đóng nhầm resource dùng chung | Contract cấp/đóng rõ ràng, quản lý scope |
-| Chọn implementation theo thứ tự map không ổn định | Kết quả có thể thay đổi khó kiểm soát | Key và thứ tự ưu tiên rõ, có kiểm thử composition |
-| Không kiểm thử cấu hình từng nhánh | Có implementation tồn tại nhưng không bao giờ được nối đúng | Test mapping giữa cấu hình và implementation |
-| Cho rằng interface tự đảm bảo hai triển khai tương đương | Có thể khác tiền điều kiện, tác dụng phụ và semantics | Viết contract chung, contract test cho implementation |
-| Reload cấu hình và đóng client cũ ngay | Request đang chạy còn dùng client cũ | Thay graph/snapshot có kiểm soát và drain trước khi đóng |
+| Business service calls `new` on an implementation based on config | Couples use-case logic with composition | Select at the root or inject a selector/factory with a clear role |
+| Multiple implementations exist without specifying which is needed | Can pick the wrong one or cause ambiguity errors at resolution | Configure explicit keys, qualifiers, or registrations |
+| Every invalid value falls back to default | Easily masks config errors or causes business mistakes | Validate allowed values; fall back only under an explicit policy |
+| Reading environment variables inside every service | Selection logic is scattered and hard to test | Parse typed config at the composition boundary |
+| A singleton has `setStrategy(...)` for each request | State can leak across concurrent requests | Pass mode per method and inject an immutable selector |
+| Injecting a general container into all business classes | Hides collaborator lists and makes mocking hard | Inject only the contracts actually needed |
+| A selector creates a new resource every time without defining ownership | Resource leaks or closing shared resources prematurely | Define explicit allocation/close contracts and manage scope |
+| Choosing implementations based on unstable map iteration order | Outcomes can change unpredictably | Use explicit keys and priority order, with composition tests |
+| Not testing each configuration branch | An implementation exists but is never wired properly | Test mappings between configuration and implementations |
+| Assuming the interface alone guarantees equivalent behavior | Preconditions, side effects, and semantics may differ | Document a shared contract and write contract tests for implementations |
+| Reloading config and closing old clients immediately | In-flight requests still use the old client | Swap graphs/snapshots safely and drain before closing |
 
-## 13. Quy trình tự ra quyết định
+## 13. A step-by-step decision process
 
-Khi một contract có nhiều implementation, hãy trả lời lần lượt:
+When a contract has multiple implementations, answer in order:
 
-1. **Ai thật sự nắm quyền lựa chọn?** Hạ tầng triển khai, composition root, caller của use case, tenant hay một policy selector?
-2. **Lựa chọn cần ổn định trong phạm vi nào?** Toàn ứng dụng, một request, một transaction hay mỗi lần thực thi?
-3. **Có cần đúng một implementation, nhiều implementation cùng chạy, hay một chuỗi decorator?**
-4. **Cần tạo mới hay có thể chia sẻ instance?** Xét trạng thái, thread safety và chi phí tạo.
-5. **Ai sở hữu tài nguyên?** Đặc biệt khi implementation mở network connection, session hoặc thread.
-6. **Cấu hình sai phải gây lỗi ra sao?** Nên fail fast hay dùng fallback được định nghĩa, có cần audit lựa chọn không?
-7. **Kiểm thử gì để chứng minh đúng?** Mapping cấu hình, hành vi consumer với fake, contract của từng implementation, scope và đường cleanup.
+1. **Who actually holds selection authority?** Deployment infrastructure, composition root, use-case caller, tenant, or a policy selector?
+2. **In what scope must the choice remain stable?** Whole application, a single request, a transaction, or each execution?
+3. **Do we need exactly one implementation, multiple running together, or a decorator chain?**
+4. **Do we need new instances or can instances be shared?** Consider state, thread safety, and creation cost.
+5. **Who owns the resources?** Especially when an implementation opens network connections, sessions, or threads.
+6. **How should invalid configuration fail?** Fail fast or use a defined fallback, and should choices be audited?
+7. **What tests prove correctness?** Configuration mapping, consumer behavior with fakes, implementation contracts, scope, and cleanup paths.
 
-Một thiết kế thuận lợi sẽ làm cho **quyết định lựa chọn nằm ở đúng nơi có đủ thông tin**, còn các lớp khác chỉ nhận một contract phù hợp. Khi điều kiện chọn thực sự là dữ liệu của lời gọi, giữ nó tường minh trên API method và delegate việc chọn sang collaborator hẹp là cách dễ quan sát và kiểm thử.
+A clean design puts **the selection decision where sufficient information exists**, while other classes only receive an appropriate contract. When the selection condition is genuinely per-call data, keeping it explicit on the method API and delegating selection to a narrow collaborator makes it easy to observe and test.
 
-## 14. Bài tập thực hành
+## 14. Practice exercises
 
-**Bài tập 1 — Thêm chế độ ECONOMY.** Mở rộng `ComponentSelectionDemo` bằng `EconomyDeliveryFeePolicy` với phí cơ bản 8.000 VND ở `LOCAL`, 16.000 VND ở `REMOTE` và 1.500 VND/kg. Thêm `ECONOMY` vào `DeliveryMode` và mapping ở `compose(...)`. Chạy `java ComponentSelectionDemo ECONOMY`; dự đoán kết quả cho `LOCAL` 3 kg và `REMOTE` 2 kg. Đáp án dự kiến là 12.500 VND và 19.000 VND.
+**Exercise 1 — Add ECONOMY mode.** Extend `ComponentSelectionDemo` with `EconomyDeliveryFeePolicy` using a base fee of 8,000 VND for `LOCAL`, 16,000 VND for `REMOTE`, and 1,500 VND/kg. Add `ECONOMY` to `DeliveryMode` and map it in `compose(...)`. Run `java ComponentSelectionDemo ECONOMY`; predict the output for `LOCAL` 3 kg and `REMOTE` 2 kg. The expected answers are 12,500 VND and 19,000 VND.
 
-**Bài tập 2 — Kiểm thử không sửa use case.** Viết fake `DeliveryFeePolicy` trả về giá 999 VND và ghi nhận số lần gọi. Tạo `ShippingService(fake)`, gọi hai request và xác minh fake được gọi hai lần. Không sửa `ShippingService` hoặc `compose(...)`.
+**Exercise 2 — Test without modifying the use case.** Write a fake `DeliveryFeePolicy` returning 999 VND and recording the call count. Create `ShippingService(fake)`, invoke two requests, and verify the fake was called twice. Do not modify `ShippingService` or `compose(...)`.
 
-**Bài tập 3 — Chọn theo request.** Triển khai `DeliveryFeePolicySelector` từ một map các policy dùng chung. Cho một `RequestBasedShippingService` xử lý hai request với mode khác nhau. Giải thích vì sao không cần mutate field policy của singleton.
+**Exercise 3 — Per-request selection.** Implement `DeliveryFeePolicySelector` backed by a map of shared policies. Have a single `RequestBasedShippingService` handle two requests with different modes. Explain why mutating a singleton's policy field is unnecessary.
 
-**Bài tập 4 — Thay đổi runtime có tài nguyên.** Thay policy tính phí bằng hai `RemoteRateClient` sở hữu HTTP client. Mô tả cách tạo, health-check, chuyển request mới sang implementation mới, drain request cũ và đóng client cũ; nêu rõ ai là owner.
+**Exercise 4 — Runtime swap with resources.** Replace the fee policy with two `RemoteRateClient` instances that each own an HTTP client. Describe how to create, health-check, shift new requests to the new implementation, drain old requests, and close the old client; state clearly who the owner is.
 
-**Bài tập 5 — Có nhiều implementation nhưng cần tất cả.** Thiết kế `OrderValidator` chạy `InventoryRule` và `AddressRule` theo thứ tự được chọn. Xác định rõ khi một rule ném lỗi thì có chạy rule sau hay không, và viết test cho thứ tự thực thi.
+**Exercise 5 — Multiple implementations where all are needed.** Design an `OrderValidator` that runs `InventoryRule` and `AddressRule` in a chosen order. Clarify whether subsequent rules run when one rule throws an exception, and write a test for execution order.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Có hai implementation của một interface đã đồng nghĩa hệ thống dùng DI chưa?
-2. Vì sao `ShippingService` không nên tự tạo `ExpressDeliveryFeePolicy` nếu ta muốn thay chính sách bằng cấu hình?
-3. Khi mode được cố định lúc startup, có cần gọi selector ở mọi request không?
-4. Khi mode do khách chọn trong từng đơn, đặt lựa chọn vào constructor của một singleton có vấn đề gì?
-5. Qualifier hoặc primary của DI container thay thế được yêu cầu phân tích nghiệp vụ và scope không?
-6. Nếu cần chạy tất cả validator, tại sao lựa chọn một implementation duy nhất là sai yêu cầu?
-7. Nếu selector tạo một `AutoCloseable` mỗi lần gọi, ai phải đóng resource đó?
+1. Does having two implementations of an interface automatically mean the system uses DI?
+2. Why shouldn't `ShippingService` instantiate `ExpressDeliveryFeePolicy` itself if we want to swap policies via configuration?
+3. When the mode is fixed at startup, do we need to call a selector on every request?
+4. When the mode is chosen by the customer on each order, what is the problem with passing that choice into a singleton's constructor?
+5. Do DI container qualifiers or primary markings replace business analysis and scope design?
+6. If all validators must run, why does selecting a single implementation violate the requirement?
+7. If a selector creates an `AutoCloseable` on every call, who must close that resource?
 
-**Gợi ý:** (1) Chưa, DI đòi dependency được cung cấp từ ngoài; (2) quyết định triển khai nên ở ranh giới composition hoặc selector; (3) không, có thể inject policy đã chọn; (4) thiếu tính linh hoạt hoặc dễ đua tranh nếu mutate; (5) không; (6) use case yêu cầu collection/pipeline; (7) chủ sở hữu theo contract factory/scope, không suy ra chỉ từ interface.
+**Hints:** (1) No, DI requires dependencies to be supplied from outside; (2) implementation decisions belong at the composition boundary or selector; (3) no, the chosen policy can be injected directly; (4) lack of flexibility or race conditions if mutated; (5) no; (6) the use case requires a collection/pipeline; (7) the owner defined by the factory/scope contract, not inferred from the interface alone.
 
-## Ghi nhớ
+## Key takeaways
 
-- **Một contract có thể có nhiều implementation**, nhưng lớp sử dụng contract nên chỉ biết những hành vi cần thiết của nó.
-- **Composition root là nơi phù hợp để chọn implementation theo cấu hình ổn định** và inject đối tượng đã chọn vào constructor.
-- **Nếu lựa chọn thay đổi theo từng request**, truyền dữ liệu lựa chọn theo method và inject selector/factory có contract rõ; tránh sửa state dùng chung.
-- **Chọn implementation và chọn lifetime là hai quyết định khác nhau.** Cần xét thread safety, scope, ownership và thời điểm cleanup.
-- **DI container hỗ trợ đăng ký và phân giải**, nhưng chính sách lựa chọn, xử lý lỗi cấu hình và kiểm thử mapping vẫn do thiết kế ứng dụng quyết định.
-- **Java thuần đủ để kiểm chứng quyết định chọn thành phần:** chạy các implementation, inject fake, kiểm thử mapping cấu hình và quan sát rằng consumer không cần thay đổi khi implementation đổi.
+- **One contract can have multiple implementations**, but the class using the contract should only know the behaviors it needs.
+- **The composition root is the right place to choose an implementation from stable configuration** and inject the selected object via constructor.
+- **If the choice changes per request**, pass the selection data via method parameters and inject a selector/factory with a clear contract; avoid mutating shared state.
+- **Choosing an implementation and choosing a lifetime are two separate decisions.** Consider thread safety, scope, ownership, and cleanup timing.
+- **A DI container helps with registration and resolution**, but selection policies, config error handling, and mapping tests remain application design responsibilities.
+- **Plain Java is enough to verify component selection decisions:** run implementations, inject fakes, test configuration mappings, and observe that the consumer stays unchanged when implementations change.

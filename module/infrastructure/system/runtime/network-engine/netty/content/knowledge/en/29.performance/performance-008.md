@@ -1,32 +1,32 @@
-# Số kết nối, giới hạn file descriptor và ephemeral port trong Netty
+# Connection Count, File Descriptor Limits, and Ephemeral Ports in Netty
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao số kết nối TCP mà ứng dụng Netty xử lý được phụ thuộc vào nhiều tài nguyên, dù Netty sử dụng I/O bất đồng bộ và số lượng EventLoop tương đối nhỏ.
-- Phân biệt giới hạn **file descriptor (FD)**, **ephemeral port**, hàng đợi kết nối và bộ nhớ trên mỗi kết nối.
-- Tính ngân sách kết nối sơ bộ cho TCP server và TCP client; nhận biết khi nào số cổng nguồn có thể trở thành nút thắt.
-- Kiểm tra dấu hiệu cạn FD, cạn cổng nguồn, tích tụ `TIME_WAIT` hoặc `CLOSE_WAIT` trên Linux; lựa chọn cách xử lý đúng nguyên nhân.
-- Xây dựng cơ chế theo dõi và giới hạn kết nối đơn giản trong pipeline Netty, đồng thời kiểm thử dung lượng trước khi triển khai.
+- Explain why the number of TCP connections a Netty application can handle depends on multiple resources, even though Netty uses asynchronous I/O and relatively few EventLoops.
+- Distinguish **file descriptor (FD)** limits, **ephemeral port** limits, connection queues, and per-connection memory.
+- Estimate a preliminary connection budget for TCP servers and TCP clients; recognize when source ports can become the bottleneck.
+- Inspect signs of FD exhaustion, ephemeral port exhaustion, `TIME_WAIT` buildup, or `CLOSE_WAIT` accumulation on Linux; select fixes matching the root cause.
+- Implement simple connection tracking and limiting in a Netty pipeline, and run capacity tests before deployment.
 
-**Phạm vi:** Bài học tập trung vào Netty TCP client/server dùng `NioEventLoopGroup` và `Channel`. Những lệnh kiểm tra và phần lớn ví dụ hệ điều hành bên dưới áp dụng cho **Linux**; giới hạn, tên tham số và hành vi cấp phát cổng có thể khác trên Windows, macOS và giữa các phiên bản Linux.
+**Scope:** This lesson focuses on Netty TCP clients/servers using `NioEventLoopGroup` and `Channel`. The inspection commands and most OS examples below apply to **Linux**; limits, parameter names, and port allocation behavior may differ on Windows, macOS, and across Linux versions.
 
-## 2. Một kết nối Netty sử dụng những tài nguyên nào?
+## 2. What Resources Does a Netty Connection Consume?
 
-Netty có thể quản lý hàng chục nghìn kết nối TCP trên một số ít luồng EventLoop vì việc chờ socket có dữ liệu được thực hiện bằng cơ chế multiplexing (ví dụ: `epoll` trên Linux, `kqueue` trên một số hệ điều hành khác, hoặc Java NIO selector). Tuy nhiên, **I/O bất đồng bộ không làm cho mỗi kết nối trở nên miễn phí**.
+Netty can manage tens of thousands of TCP connections on a handful of EventLoop threads because waiting for socket readiness uses multiplexing (e.g., `epoll` on Linux, `kqueue` on some other OSes, or Java NIO selectors). However, **asynchronous I/O does not make each connection free**.
 
-Một kết nối TCP đã được `accept` thường tiêu thụ:
+An accepted TCP connection typically consumes:
 
-| Tài nguyên | Tác động |
+| Resource | Impact |
 | --- | --- |
-| **FD/socket** | Thông thường một TCP socket đã chấp nhận chiếm một FD của tiến trình server. Socket lắng nghe, selector/epoll, file log và các tài nguyên khác cũng dùng FD. |
-| **Bộ nhớ kernel** | Trạng thái TCP, bộ đệm gửi/nhận và cấu trúc socket; kích thước biến đổi theo hệ điều hành, điều chỉnh TCP và lưu lượng thực tế. |
-| **Bộ nhớ trong JVM/Netty** | `Channel`, `ChannelPipeline`, handler, thuộc tính, tác vụ chờ xử lý, `ByteBuf`, hàng đợi ghi; TLS có thêm trạng thái và bộ đệm mã hóa. |
-| **CPU/EventLoop** | Xử lý read/write, giải mã, mã hóa, TLS, callback, timeout và việc ứng dụng chuyển giao tác vụ cho nhóm luồng khác. |
-| **Băng thông và buffer** | Nhiều client chậm có thể tích tụ dữ liệu trong outbound buffer, gây áp lực bộ nhớ dù tổng số socket chưa cao. |
+| **FD / socket** | Normally each accepted TCP socket uses one FD in the server process. Listening sockets, selectors/epoll, log files, and other resources also use FDs. |
+| **Kernel memory** | TCP state, send/receive buffers, and socket structures; size varies by OS, TCP tuning, and actual traffic. |
+| **JVM / Netty memory** | `Channel`, `ChannelPipeline`, handlers, attributes, pending tasks, `ByteBuf`, write queues; TLS adds session state and crypto buffers. |
+| **CPU / EventLoop** | Read/write handling, decoding, encoding, TLS, callbacks, timeouts, and offloading tasks to other thread pools. |
+| **Bandwidth and buffers** | Many slow clients can accumulate data in outbound buffers, causing memory pressure even when total socket count is modest. |
 
-Ví dụ một reverse proxy nhận kết nối từ client rồi mở kết nối TCP đến upstream có thể cần **hai socket/FD cho một phiên đang chuyển tiếp**, chưa tính listener và các FD khác. Một server Netty xử lý yêu cầu ngay trên socket nhận vào thường cần khoảng một socket/FD cho mỗi kết nối TCP đang mở.
+For example, a reverse proxy accepting a client connection and opening an upstream TCP connection can require **two sockets/FDs per forwarded session**, excluding listeners and other FDs. A Netty server processing requests directly on the incoming socket usually needs roughly one socket/FD per open TCP connection.
 
 ~~~text
 Client A --TCP--> [FD #101, Channel A] --+
@@ -35,102 +35,102 @@ Client C --TCP--> [FD #103, Channel C] --+
                      |
                   JVM + kernel socket memory
 
-Server còn sử dụng FD cho listener, file log, selector/eventfd...
+The server also uses FDs for listeners, log files, selectors/eventfd...
 ~~~
 
-**Phân biệt quan trọng:** Số kết nối không đồng nghĩa với số luồng, số request hoặc số cổng lắng nghe. Một kết nối có thể phục vụ nhiều request tuần tự (HTTP/1.1 keep-alive) hoặc nhiều luồng đồng thời (HTTP/2); nhiều kết nối cùng chia sẻ cổng lắng nghe của server.
+**Important distinction:** connection count does not equal thread count, request count, or listening port count. One connection can serve many sequential requests (HTTP/1.1 keep-alive) or concurrent streams (HTTP/2); many connections share the same server listening port.
 
-## 3. File descriptor: giới hạn thực tế đối với server
+## 3. File Descriptors: Practical Limits for Servers
 
-### 3.1. Giới hạn mềm và giới hạn cứng
+### 3.1. Soft Limits and Hard Limits
 
-Trên Linux, FD là số nguyên mà một tiến trình dùng để tham chiếu tài nguyên đang mở: socket, file, pipe, epoll instance, v.v. Giới hạn `RLIMIT_NOFILE` có hai giá trị:
+On Linux, an FD is an integer a process uses to reference an open resource: socket, file, pipe, epoll instance, etc. The `RLIMIT_NOFILE` limit has two values:
 
-- **Soft limit:** Ngưỡng đang được áp dụng cho tiến trình; cấp thêm FD đến hoặc vượt ngưỡng này có thể thất bại.
-- **Hard limit:** Mức trần mà tiến trình không có quyền đặc biệt thường không thể nâng soft limit vượt qua.
+- **Soft limit:** the active threshold enforced on the process; allocating FDs at or past this threshold can fail.
+- **Hard limit:** the ceiling above which an unprivileged process cannot raise its soft limit.
 
-Lệnh `ulimit -n` trong shell chỉ phản ánh **shell hiện tại và tiến trình con kế thừa nó**. Nó không nhất thiết phản ánh giới hạn của dịch vụ Netty đã chạy qua systemd, container runtime hoặc công cụ triển khai.
+Running `ulimit -n` in a shell only reflects **the current shell and processes inherited from it**. It does not necessarily reflect the limit of a Netty service launched via systemd, a container runtime, or a deployment tool.
 
 ~~~bash
-# Giới hạn của phiên shell hiện tại
+# Limits of the current shell session
 ulimit -Sn
 ulimit -Hn
 
-# Thay <PID> bằng PID Java đang chạy; lệnh bên dưới dùng Linux /proc
+# Replace <PID> with the running Java PID; commands below use Linux /proc
 grep 'Max open files' /proc/<PID>/limits
 
-# Tổng FD đang mở trong tiến trình tại thời điểm đo
+# Total open FDs in the process at measurement time
 ls -1 /proc/<PID>/fd | wc -l
 
-# Có thể dùng nếu hệ thống cài prlimit
+# Usable if prlimit is installed
 prlimit --pid <PID> --nofile
 ~~~
 
-Khi một tiến trình đạt giới hạn, thao tác `accept()`, `socket()` hoặc mở file có thể báo `EMFILE` (**Too many open files**). Nếu toàn hệ thống cạn bảng file kernel, có thể gặp `ENFILE`. Không nên giả định mọi lỗi kết nối đều do ephemeral port.
+When a process hits its limit, `accept()`, `socket()`, or opening files can fail with `EMFILE` (**Too many open files**). If the whole system exhausts the kernel file table, `ENFILE` can occur. Do not assume every connection error is caused by ephemeral ports.
 
-### 3.2. Ước lượng ngân sách FD
+### 3.2. Estimating an FD Budget
 
-Có thể dùng công thức sơ bộ:
+A preliminary formula can be used:
 
 \[
 N_{\text{FD}} \approx \left\lfloor \frac{L_{\text{soft}}-F_{\text{base}}-F_{\text{reserve}}}{F_{\text{per-conn}}}\right\rfloor
 \]
 
-Trong đó:
+Where:
 
-- `L_soft`: Giới hạn FD mềm thực tế của tiến trình.
-- `F_base`: Số FD nền (listener, log, selector, thư viện, kết nối nội bộ...).
-- `F_reserve`: Phần dự phòng cho biến động và quản trị sự cố.
-- `F_per-conn`: Số FD trung bình do **một kết nối nghiệp vụ** làm tăng; thường xấp xỉ 1 với server TCP đơn giản, nhưng có thể lớn hơn với proxy.
+- `L_soft`: actual process soft FD limit.
+- `F_base`: baseline FDs (listeners, logs, selectors, libraries, internal connections...).
+- `F_reserve`: headroom for spikes and incident management.
+- `F_per-conn`: average FDs added by **one business connection**; roughly 1 for a simple TCP server, but potentially higher for proxies.
 
-**Ví dụ minh họa:** Tiến trình có `L_soft = 65.536`, dùng 600 FD nền và dành 6.553 FD dự phòng; mỗi kết nối thêm một FD:
+**Illustrative example:** A process has `L_soft = 65,536`, uses 600 baseline FDs, and reserves 6,553 FDs; each connection adds one FD:
 
 \[
-N_{\text{FD}} \approx 65.536-600-6.553=58.383
+N_{\text{FD}} \approx 65,536-600-6,553=58,383
 \]
 
-Đây **chưa phải** giới hạn an toàn để đặt cấu hình 58.383 kết nối. Phải xét thêm bộ nhớ, CPU, throughput, phụ tải TLS và mức FD tiêu thụ trong thời điểm quá tải; bộ nhớ có thể đạt trần sớm hơn.
+This is **not yet** a safe limit to configure 58,383 connections. You must also factor in memory, CPU, throughput, TLS overhead, and FD usage during overload; memory may hit its ceiling sooner.
 
-### 3.3. Những giới hạn liên quan
+### 3.3. Related Limits
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `RLIMIT_NOFILE` | Trần FD của từng tiến trình; thường là điều kiện cần kiểm tra đầu tiên khi gặp `EMFILE`. |
-| `fs.file-max` và `/proc/sys/fs/file-nr` | Tham số và thông tin cấp phát file handle toàn hệ thống Linux; phục vụ phân tích khi nghi `ENFILE`. |
-| `fs.nr_open` | Trần kernel đối với mức `RLIMIT_NOFILE` có thể đặt, không phải số kết nối đang được mở. |
-| systemd `LimitNOFILE=` | Cấu hình giới hạn FD cho service được khởi chạy bởi systemd. |
-| Giới hạn container/host | Phụ thuộc cấu hình runtime, quyền, user namespace và tài nguyên host; cần kiểm tra trực tiếp PID chạy Netty. |
+| `RLIMIT_NOFILE` | Per-process FD ceiling; usually the first thing to check on `EMFILE`. |
+| `fs.file-max` and `/proc/sys/fs/file-nr` | Linux system-wide file handle parameter and allocation stats; useful when suspecting `ENFILE`. |
+| `fs.nr_open` | Kernel ceiling for what `RLIMIT_NOFILE` can be set to, not current open connections. |
+| systemd `LimitNOFILE=` | FD limit configured for services started by systemd. |
+| Container / host limits | Depends on runtime config, privileges, user namespaces, and host resources; inspect the Netty PID directly. |
 
-Việc tăng `LimitNOFILE` hoặc `ulimit` có thể cần thiết nhưng không tự động cấp thêm bộ nhớ hay năng lực CPU. Khi tăng một giới hạn, phải đo lại toàn bộ hệ thống.
+Raising `LimitNOFILE` or `ulimit` may be necessary, but does not automatically grant more memory or CPU capacity. Whenever you raise one limit, re-measure the entire system.
 
-## 4. Ephemeral port: giới hạn cần hiểu đúng
+## 4. Ephemeral Ports: Understanding the Limit Properly
 
-### 4.1. Cổng nguồn tạm thời là gì?
+### 4.1. What Is an Ephemeral Source Port?
 
-TCP phân biệt một kết nối theo bộ bốn thành phần (4-tuple):
+TCP identifies a connection by a 4-tuple:
 
 ~~~text
 (source IP, source port, destination IP, destination port)
 ~~~
 
-Khi **TCP client chủ động kết nối ra ngoài** mà không chỉ định local port, hệ điều hành thường tự chọn một **ephemeral port** làm cổng nguồn. Trên Linux, có thể xem dải được cấu hình:
+When a **TCP client actively connects outbound** without binding a specific local port, the OS typically chooses an **ephemeral port** as the source port. On Linux, you can inspect the configured range:
 
 ~~~bash
 cat /proc/sys/net/ipv4/ip_local_port_range
 cat /proc/sys/net/ipv4/ip_local_reserved_ports
 ~~~
 
-Ví dụ, nếu dải là `32768 60999` thì có:
+For example, if the range is `32768 60999`, there are:
 
 \[
-60.999-32.768+1=28.232\ \text{giá trị cổng}
+60,999-32,768+1=28,232\ \text{port values}
 \]
 
-Đây là **số giá trị port trong dải ví dụ**, không phải cam kết có thể mở đúng 28.232 kết nối: một số cổng có thể bị loại trừ, đang được sử dụng hoặc không khả dụng do quy tắc cấp phát và trạng thái TCP. Các hệ thống có thể dùng dải khác.
+This is the **number of port values in the example range**, not a guarantee of opening exactly 28,232 connections: some ports may be reserved, already in use, or unavailable due to allocation rules and TCP states. Different systems may use different ranges.
 
-### 4.2. Vì sao server vẫn nhận hơn 28.232 kết nối?
+### 4.2. Why Can a Server Accept More Than 28,232 Connections?
 
-Giả sử Netty server lắng nghe `0.0.0.0:8080`. Các client khác nhau có thể kết nối đến cùng cổng 8080:
+Suppose a Netty server listens on `0.0.0.0:8080`. Different clients can connect to the same port 8080:
 
 ~~~text
 192.0.2.10:51001  -> 203.0.113.20:8080
@@ -138,88 +138,88 @@ Giả sử Netty server lắng nghe `0.0.0.0:8080`. Các client khác nhau có t
 198.51.100.8:62001 -> 203.0.113.20:8080
 ~~~
 
-Các 4-tuple khác nhau nên không xung đột. **Dải ephemeral port của máy server không đặt trần 28.232 kết nối inbound đến cổng 8080.** Socket server có local port cố định; bộ tứ phân biệt các phiên đến. Khi đó FD, bộ nhớ, CPU, cấu hình network và các giới hạn khác thường mới là nút thắt.
+Their 4-tuples differ, so they do not conflict. **The server machine's ephemeral port range does not impose a 28,232-connection ceiling on inbound connections to port 8080.** The server socket has a fixed local port; the 4-tuple distinguishes incoming sessions. Here, FDs, memory, CPU, network config, and other limits are usually the real bottlenecks.
 
-Ngược lại, **một Netty client hoặc proxy mở rất nhiều kết nối outbound đến cùng một đích IP:port từ cùng một IP nguồn** có thể cạn cổng nguồn khả dụng. Khi dùng nhiều IP nguồn, nhiều đích hoặc cơ chế tái sử dụng port phù hợp, giới hạn thực tế thay đổi. Không lấy `số ephemeral port × số đích` làm công thức bảo đảm vì quy tắc bind/connect, NAT và chính sách kernel có thể hạn chế tái sử dụng.
+Conversely, **a Netty client or proxy opening many outbound connections to the same destination IP:port from the same source IP** can exhaust available source ports. Using multiple source IPs, multiple destinations, or appropriate port reuse changes the effective limit. Do not treat `ephemeral ports × destinations` as a guaranteed formula, because bind/connect rules, NAT, and kernel policies can constrain reuse.
 
-### 4.3. Tác động của TIME_WAIT và NAT
+### 4.3. Impact of TIME_WAIT and NAT
 
-Khi đóng một kết nối TCP bình thường, phía **chủ động đóng** thường đi qua trạng thái `TIME_WAIT` để bảo vệ kết nối cũ khỏi những segment đến muộn. Trong một ứng dụng liên tục mở rồi đóng outbound TCP đến cùng đích, các 4-tuple vẫn còn ở `TIME_WAIT` có thể làm giảm tốc độ tạo kết nối mới. Thời gian giữ trạng thái phụ thuộc TCP stack và cấu hình.
+When closing a TCP connection normally, the side performing the **active close** typically enters `TIME_WAIT` to protect subsequent connections from delayed segments of the old one. In an application continuously opening and closing outbound TCP connections to the same destination, 4-tuples lingering in `TIME_WAIT` can throttle new connection creation. Retention duration depends on the TCP stack and settings.
 
-Ví dụ một client tạo 1.000 kết nối mới/giây đến cùng backend, mỗi lần chỉ gửi một request rồi đóng. Nếu thời gian giữ các tuple không khả dụng đủ lâu, số kết nối đã đóng nhưng chưa thể tái sử dụng có thể lớn hơn số kết nối đang `ESTABLISHED`; vì vậy chỉ nhìn active connection count sẽ bỏ sót vấn đề. **Connection pooling** và giữ kết nối lâu hơn thường hiệu quả hơn việc liên tục mở socket mới.
+For instance, a client creating 1,000 new connections/sec to the same backend, sending one request and closing each time: if tuples remain unavailable long enough, closed-but-unreusable connections can outnumber `ESTABLISHED` ones, so watching only active connection count misses the issue. **Connection pooling** and longer-lived connections are generally far more effective than constantly opening new sockets.
 
-Nếu hàng nghìn client đi qua một NAT gateway cùng sử dụng ít IP công cộng, bảng NAT, dải port ánh xạ và timeout của gateway cũng có thể cạn; điều này khác với FD của tiến trình Netty. Khi phân tích, phải xác định **thiết bị nào** đang hết tài nguyên.
+If thousands of clients traverse a NAT gateway sharing a few public IPs, the NAT table, mapped port range, and gateway timeouts can also exhaust—distinct from the Netty process's FDs. When troubleshooting, identify **which component** is out of resources.
 
-Lưu ý: HTTP keep-alive/connection pooling giúp tái sử dụng kết nối ở tầng ứng dụng. `SO_KEEPALIVE` là TCP keepalive probe để phát hiện kết nối hỏng sau thời gian nhàn rỗi; bật `SO_KEEPALIVE` **không** tự tạo HTTP connection pool.
+Note: HTTP keep-alive/connection pooling reuses connections at the application layer. `SO_KEEPALIVE` is a kernel TCP keepalive probe to detect broken connections after idle periods; enabling `SO_KEEPALIVE` **does not** create an HTTP connection pool.
 
-## 5. Kết hợp các giới hạn để lập kế hoạch dung lượng
+## 5. Combining Limits for Capacity Planning
 
-Với server TCP xử lý request trên kết nối inbound, một ước lượng thực dụng là:
+For a TCP server handling requests on inbound connections, a practical estimate is:
 
 \[
 N_{\text{server}} \le \min(N_{\text{FD}}, N_{\text{memory}}, N_{\text{CPU}}, N_{\text{application}})
 \]
 
-Các ngưỡng này **phải được xác nhận bằng tải thực tế**; chúng không độc lập hoàn toàn. Bộ nhớ trên mỗi connection gồm heap, direct memory, buffer kernel và các hàng đợi phát sinh dưới tải. Nếu một phần bộ nhớ đã được JVM/kernel dùng, không thể tính nó hai lần.
+These thresholds **must be verified under real load**; they are not strictly independent. Per-connection memory includes heap, direct memory, kernel buffers, and load-induced queues. Memory already consumed by JVM/kernel cannot be counted twice.
 
-Ví dụ tiếp theo trường hợp có ngân sách FD khoảng **58.383**:
+Continuing the example with an FD budget of roughly **58,383**:
 
-- Giả sử phần bộ nhớ còn dành riêng cho kết nối và các buffer biến động là **2 GiB**.
-- Đo được mức tăng bộ nhớ tổng cộng trung bình **48 KiB/kết nối** ở một mức tải đại diện.
-- Khi đó `N_memory ≈ 2 GiB / 48 KiB ≈ 43.690 kết nối`.
+- Suppose remaining memory dedicated to connections and variable buffers is **2 GiB**.
+- Measured average total memory growth is **48 KiB/connection** at a representative load level.
+- Then `N_memory ≈ 2 GiB / 48 KiB ≈ 43,690 connections`.
 
-Giới hạn nhỏ hơn hiện tại là khoảng **43 nghìn kết nối theo bộ nhớ**, dù FD cho phép gần 58 nghìn. Nếu kịch bản TLS, client chậm hoặc queue ghi làm bộ nhớ tăng, phải giảm mức chấp nhận. Ngược lại, một ứng dụng chủ yếu giữ socket nhàn rỗi có thể chịu số kết nối khác hẳn ứng dụng trao đổi gói nhỏ với tần suất cao.
+The tighter limit here is roughly **43k connections due to memory**, even though FDs allow nearly 58k. If TLS, slow clients, or write queues increase memory per connection, the admission cap must be lowered. Conversely, an app holding mostly idle sockets can sustain a vastly different connection count than one exchanging small packets at high frequency.
 
-Với một thành phần vừa nhận TCP vừa mở TCP đi:
+For a component both receiving TCP and opening outbound TCP:
 
 \[
 N_{\text{outbound}} \le \min(N_{\text{FD,out}},N_{\text{memory,out}},N_{\text{CPU,out}},N_{\text{ports/4-tuple}})
 \]
 
-Khi đối mặt với giới hạn port, xác định riêng từng tổ hợp **IP nguồn / IP đích / port đích / protocol**, số kết nối đang sống, số kết nối mới mỗi giây và trạng thái sau đóng. Không áp dụng một công thức port cho mọi kết nối inbound.
+When facing port limits, analyze each **(source IP, destination IP, destination port, protocol)** combination separately—tracking live connections, new connections/sec, and post-close states. Never apply a single port formula to inbound connections.
 
-## 6. Đo lường và nhận diện nút thắt trên Linux
+## 6. Measuring and Identifying Bottlenecks on Linux
 
-Các lệnh sau dùng để quan sát. `ss` thường hiển thị socket trong network namespace đang chạy lệnh; trong container, namespace có thể khác host. Một số thông tin tiến trình cần quyền phù hợp.
+The commands below aid observation. `ss` shows sockets in the network namespace where it runs; inside containers, the namespace may differ from the host. Some process inspections require sufficient privileges.
 
 ~~~bash
-# Tổng quan socket TCP và các trạng thái
+# Summary of TCP sockets and states
 ss -s
 
-# Kết nối ESTABLISHED có local TCP port 8080 trong namespace hiện tại
+# ESTABLISHED connections with local TCP port 8080 in current namespace
 ss -Htan state established '( sport = :8080 )' | wc -l
 
-# Tổng số TCP socket trong TIME_WAIT (không chỉ của ứng dụng)
+# Total TCP sockets in TIME_WAIT (not just this application)
 ss -Htan state time-wait | wc -l
 
-# Những TCP socket có trạng thái CLOSE_WAIT
+# TCP sockets in CLOSE_WAIT state
 ss -Htan state close-wait | wc -l
 
-# Giới hạn và mức FD của một tiến trình cụ thể
+# FD limits and current count for a specific process
 grep 'Max open files' /proc/<PID>/limits
 ls -1 /proc/<PID>/fd | wc -l
 
-# Dải ephemeral port trên Linux
+# Ephemeral port range on Linux
 cat /proc/sys/net/ipv4/ip_local_port_range
 ~~~
 
-| Dấu hiệu | Khả năng cần kiểm tra | Cách xác minh tiếp |
+| Symptom | Possibility to Check | Next Verification Step |
 | --- | --- | --- |
-| `Too many open files` / `EMFILE` khi accept, connect hoặc mở file | FD của tiến trình chạm soft limit | So sánh số FD trong `/proc/<PID>/fd` với `Max open files` và kiểm tra tăng trưởng theo thời gian. |
-| `ENFILE` / system-wide file table overflow | Tài nguyên FD/file handle cấp kernel | Kiểm tra `/proc/sys/fs/file-nr`, `fs.file-max` và tải toàn host. |
-| `Cannot assign requested address` (`EADDRNOTAVAIL`) khi connect | Một khả năng là cạn cổng/địa chỉ nguồn có thể dùng cho đích | Kiểm tra local IP, ephemeral range, tập 4-tuple, trạng thái TCP, NAT và tốc độ tạo kết nối. |
-| Nhiều `TIME_WAIT` sau request ngắn | Churn kết nối, bên chủ động đóng, áp lực tái sử dụng tuple | Đo connection-open rate, pooling, số đích và lỗi kết nối; không kết luận lỗi chỉ từ `TIME_WAIT` cao. |
-| `CLOSE_WAIT` tăng liên tục và không giảm | Peer đã đóng nhưng ứng dụng chưa đóng socket tương ứng | Kiểm tra vòng đời channel, handler lỗi, đường đi exception và `close()`. |
-| FD chưa cao nhưng latency/heap/direct memory tăng | Buffer, TLS, queue ghi, xử lý chậm trên EventLoop | Theo dõi allocator, outbound pending bytes, GC, CPU và event-loop lag. |
-| Tăng `SO_BACKLOG` nhưng số kết nối sống không tăng | Hiểu nhầm accept backlog với connection capacity | Phân biệt hàng đợi chờ `accept`, kết nối đã accept và các giới hạn tài nguyên khác. |
+| `Too many open files` / `EMFILE` on accept, connect, or file open | Process FD hitting soft limit | Compare FD count in `/proc/<PID>/fd` against `Max open files` and track growth over time. |
+| `ENFILE` / system-wide file table overflow | Kernel-level FD/file handle capacity | Check `/proc/sys/fs/file-nr`, `fs.file-max`, and host-wide load. |
+| `Cannot assign requested address` (`EADDRNOTAVAIL`) on connect | Possible exhaustion of source ports/addresses for that destination | Check local IPs, ephemeral range, 4-tuples, TCP states, NAT, and connection open rate. |
+| Many `TIME_WAIT` sockets after short requests | Connection churn, active-close side, tuple reuse pressure | Measure connection-open rate, pooling, destination count, and connect errors; do not call high `TIME_WAIT` an error by itself. |
+| `CLOSE_WAIT` climbing steadily without dropping | Peer closed, yet application has not closed the corresponding socket | Inspect channel lifecycle, error handlers, exception paths, and `close()`. |
+| FDs remain moderate while latency/heap/direct memory climb | Buffers, TLS, write queues, slow processing on EventLoop | Monitor allocator, pending outbound bytes, GC, CPU, and event-loop lag. |
+| Raising `SO_BACKLOG` fails to increase live connections | Confusing accept backlog with connection capacity | Distinguish pending-`accept` queue from accepted connections and other resource limits. |
 
-**Cần đối chiếu metrics ở nhiều tầng:** Netty `channelActive/channelInactive`, FD của PID, trạng thái TCP tại OS, connection errors, CPU, heap và direct memory, latency, queue, tốc độ accept/connect, lỗi handshake TLS, NAT/proxy nếu có. Bộ đếm Channel trong ứng dụng chỉ phản ánh đối tượng đã đi qua handler đó; nó không thay thế số liệu hệ điều hành.
+**Cross-check metrics across layers:** Netty `channelActive/channelInactive`, PID FDs, OS TCP states, connection errors, CPU, heap and direct memory, latency, queues, accept/connect rate, TLS handshake failures, and NAT/proxy stats if present. Application Channel counters only reflect objects passing through that handler; they do not replace OS metrics.
 
-## 7. Ví dụ Netty: đếm và giới hạn số channel inbound
+## 7. Netty Example: Counting and Limiting Inbound Channels
 
-Đoạn mã sau sử dụng **một handler chia sẻ** giữa các channel với `@Sharable` và các bộ đếm nguyên tử. Mỗi channel được chấp nhận làm tăng `active`; khi channel đó đóng thì giảm đúng một lần. Nếu vượt `maxActive`, handler đóng kết nối mới và ghi nhận số lần từ chối.
+The code below uses a **shared handler** across channels with `@Sharable` and atomic counters. Each accepted channel increments `active`; when it closes, it decrements exactly once. If `maxActive` is exceeded, the handler closes the new connection and records the rejection.
 
-Đây là một server minh họa nhận dữ liệu rồi giải phóng `ByteBuf`; để xây ứng dụng thực tế, hãy thay handler cuối bằng codec và nghiệp vụ tương ứng. Mã này giới hạn số **channel đang được admission**, không bảo đảm tiến trình không bao giờ nhận thêm FD trong khoảng rất ngắn trước khi xử lý `channelActive`.
+This is an illustrative server that reads data and releases `ByteBuf`s; for a real application, replace the final handler with your codec and business logic. This code bounds **admitted channels** in the pipeline, without guaranteeing the OS process never momentarily accepts an FD just before `channelActive` executes.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -280,7 +280,7 @@ public final class LimitedNettyServer {
         @Override
         public void exceptionCaught(ChannelHandlerContext ctx,
                                     Throwable cause) {
-            // Minh hoa: ghi log trong ung dung that va dong channel khi loi.
+            // Illustration: log properly in production and close channel on error.
             cause.printStackTrace();
             ctx.close();
         }
@@ -329,69 +329,69 @@ public final class LimitedNettyServer {
 }
 ~~~
 
-**Giải thích các quyết định trong mã:**
+**Explanation of design choices in the code:**
 
-1. `AtomicInteger` bảo đảm các EventLoop khác nhau tăng/giảm bộ đếm nhất quán. Mỗi pipeline chứa cùng một instance `limiter`, vì vậy handler phải an toàn cho nhiều channel.
-2. `ADMITTED` ghi dấu những channel đã được tính vào bộ đếm. Channel bị từ chối có thể vẫn phát sinh `channelInactive`, nhưng không bị trừ lần thứ hai.
-3. `ctx.close()` làm Netty xử lý đóng socket bất đồng bộ. Connection limit là lớp bảo vệ ứng dụng, không thay thế ngân sách FD của OS; nhiều kết nối mới đồng thời vẫn có thể tạm tiêu thụ FD trước khi bị đóng.
-4. `SO_BACKLOG` gợi ý kích thước hàng đợi kết nối **chờ accept**, chịu ảnh hưởng giới hạn OS (chẳng hạn `somaxconn` trên Linux). Nó không giới hạn số kết nối đã active.
-5. `SO_KEEPALIVE` bật TCP keepalive; ứng dụng vẫn phải có chính sách timeout/idle và kiểm soát hàng đợi ghi riêng. Handler cuối chỉ minh họa giải phóng đúng reference của dữ liệu nhận; khi xây protocol thật, xử lý hoặc chuyển tiếp message theo quy tắc reference counting.
-6. Dùng `activeConnections()` và `rejectedConnections()` để xuất metric (ví dụ qua hệ thống metrics hiện có); không liên tục gọi blocking log trong EventLoop. Nếu triển khai TLS, cần tính cả chi phí handshake, nên đưa admission control vào sớm trong pipeline và đo rejection ở nhiều tầng.
+1. `AtomicInteger` ensures different EventLoops increment/decrement the counter consistently. Every pipeline holds the same `limiter` instance, so the handler must be safe across channels.
+2. `ADMITTED` marks channels counted in `active`. Rejected channels may still fire `channelInactive`, ensuring they are not decremented a second time.
+3. `ctx.close()` causes Netty to close the socket asynchronously. A connection limit is an application-level guard, not a substitute for OS FD budgets; concurrent incoming connections can still briefly consume FDs before closing.
+4. `SO_BACKLOG` hints the size of the **pending-accept** queue, constrained by OS limits (e.g., `somaxconn` on Linux). It does not cap active connections.
+5. `SO_KEEPALIVE` enables TCP keepalive; applications still need their own idle/timeout policies and write queue controls. The trailing handler merely demonstrates releasing received data references; real protocols must process or forward messages per reference counting rules.
+6. Use `activeConnections()` and `rejectedConnections()` to export metrics (e.g., via your metrics system); do not run blocking logging per event on the EventLoop. With TLS, account for handshake costs, place admission control early in the pipeline, and measure rejections across layers.
 
-Để tránh lỗi khi kết nối tràn ngập, server thực tế còn cần kiểm soát thời gian giữ kết nối nhàn rỗi (`IdleStateHandler`), giới hạn kích thước frame/request, timeout xử lý, backpressure và graceful shutdown. Với client Netty, áp dụng connection pool có giới hạn theo backend; tránh phát sinh một TCP connect mới cho mỗi request.
+To remain resilient under connection floods, a production server also needs idle connection eviction (`IdleStateHandler`), frame/request size limits, processing timeouts, backpressure, and graceful shutdown. For Netty clients, use bounded connection pools per backend rather than creating a new TCP connection per request.
 
-## 8. Chọn biện pháp xử lý theo nguyên nhân
+## 8. Choosing Remedies by Root Cause
 
-| Vấn đề đã xác nhận | Hướng xử lý |
+| Confirmed Problem | Remediation Direction |
 | --- | --- |
-| Chạm `RLIMIT_NOFILE` | Đánh giá nâng giới hạn ở đúng service/container và host, giảm FD rò rỉ, đóng channel/tài nguyên đúng vòng đời, có dự phòng khi tải đột biến. |
-| Cạn ephemeral port khi client/proxy kết nối outbound | Ưu tiên tái sử dụng kết nối, giảm connection churn, giới hạn đồng thời, phân tán kết nối theo backend/IP nguồn khi kiến trúc cho phép; đánh giá dải port và NAT trong điều kiện thực tế. |
-| Tăng `TIME_WAIT` | Xác định bên chủ động đóng, đo tốc độ tạo kết nối và ảnh hưởng thực tế; dùng keep-alive/pooling thay vì điều chỉnh TCP timer một cách mù quáng. |
-| Tăng `CLOSE_WAIT` | Sửa nhánh xử lý chưa đóng `Channel` sau khi peer đóng hoặc khi tác vụ lỗi; kiểm tra propagation và resource ownership. |
-| Hết bộ nhớ khi nhiều kết nối | Đo heap, direct memory và kernel socket memory; hạn chế outbound pending bytes, xử lý backpressure, giảm kết nối idle, kiểm soát TLS buffer và công việc bất đồng bộ. |
-| CPU/EventLoop quá tải | Tránh blocking operation trong handler, profile thời gian xử lý, phân bổ việc nặng sang executor phù hợp; thử tăng EventLoop worker khi đo lường cho thấy cần. |
-| Hàng đợi accept quá tải | Xem tốc độ accept, `SO_BACKLOG`, `somaxconn`, SYN queue và khả năng server xử lý kết nối đến; phân biệt với số connection active. |
+| Hitting `RLIMIT_NOFILE` | Evaluate raising limits at the right service/container and host levels, fix FD leaks, close channels/resources cleanly, keep spike headroom. |
+| Ephemeral port exhaustion on client/proxy outbound connects | Prioritize connection reuse, cut connection churn, cap concurrency, distribute across backends/source IPs if architecture permits; verify port ranges and NAT under real conditions. |
+| Rising `TIME_WAIT` | Identify who initiates active close, measure connection-open rate and actual impact; use keep-alive/pooling instead of blindly tweaking TCP timers. |
+| Rising `CLOSE_WAIT` | Fix paths that fail to close `Channel`s after peer closure or task errors; audit exception propagation and resource ownership. |
+| Out of memory with many connections | Measure heap, direct memory, and kernel socket memory; cap pending outbound bytes, apply backpressure, prune idle connections, control TLS buffers and async tasks. |
+| CPU / EventLoop overload | Eliminate blocking operations in handlers, profile execution, offload heavy work to suitable executors; test more EventLoop workers if measurements warrant. |
+| Accept queue overload | Inspect accept rate, `SO_BACKLOG`, `somaxconn`, SYN queue, and server capacity for incoming connections; distinguish from active connection count. |
 
-**Không nên** bật bừa `SO_REUSEADDR`/`SO_REUSEPORT` hoặc chỉnh `net.ipv4.tcp_tw_reuse` với kỳ vọng xóa giới hạn cổng nguồn. Những tùy chọn này có mục đích, điều kiện và khác biệt theo OS/phiên bản kernel; cần có kiểm thử và hiểu chính xác tác động trước khi thay đổi. `SO_REUSEPORT` thường phục vụ nhiều socket cùng bind một địa chỉ lắng nghe trên OS hỗ trợ; nó không tự tạo thêm ephemeral port cho outbound TCP.
+**Do not** blindly enable `SO_REUSEADDR`/`SO_REUSEPORT` or tweak `net.ipv4.tcp_tw_reuse` expecting to erase source-port limits. These options have specific purposes, preconditions, and OS/kernel-version differences; test and understand exact behavior before modifying them. `SO_REUSEPORT` primarily allows multiple sockets to bind the same listening address on supported OSes; it does not create extra ephemeral ports for outbound TCP.
 
-## 9. Quy trình kiểm thử dung lượng
+## 9. Capacity Testing Process
 
-Một bài kiểm thử có ý nghĩa nên đi theo trình tự sau:
+A meaningful capacity test should follow this sequence:
 
-1. **Xác định đặc tính traffic:** Số kết nối inbound/outbound, IP nguồn và đích, request/giây, kích thước payload, TLS hay plaintext, thời gian sống kết nối và tỷ lệ client chậm.
-2. **Ghi nhận baseline:** `RLIMIT_NOFILE` của PID, FD đang dùng, dải ephemeral port và NAT liên quan; heap, direct memory, RSS, CPU, số Channel active, latency p95/p99, rejection/error rate.
-3. **Tăng tải có kiểm soát:** Tách thử nghiệm nhiều socket nhàn rỗi với thử nghiệm throughput cao. Theo dõi cả hệ thống phát tải; nó cũng có thể cạn FD hoặc ephemeral port trước server.
-4. **Tạo tình huống chạm ngưỡng:** Đẩy số kết nối vượt ngưỡng admission; xác nhận server tiếp tục phục vụ connection đã nhận, từ chối channel mới đúng cách, bộ đếm không âm và FD quay về gần baseline sau khi giảm tải.
-5. **Kiểm tra tải dài hạn và phục hồi:** Theo dõi leak, `CLOSE_WAIT`, `TIME_WAIT`, outbound pending bytes, direct memory và hành vi khi peer đóng đột ngột hoặc backend chậm.
-6. **Thiết lập ngưỡng vận hành:** Chọn giới hạn kết nối và mức cảnh báo dựa vào điểm bắt đầu mất SLA có khoảng dự phòng, thay vì chọn đúng trần FD lý thuyết.
+1. **Define traffic characteristics:** inbound/outbound connection counts, source and destination IPs, requests/sec, payload sizes, TLS vs. plaintext, connection lifetimes, and slow-client ratio.
+2. **Capture baseline:** PID `RLIMIT_NOFILE`, FDs in use, ephemeral port ranges and relevant NATs; heap, direct memory, RSS, CPU, active `Channel`s, p95/p99 latency, and rejection/error rates.
+3. **Ramp load in a controlled manner:** separate many-idle-socket tests from high-throughput tests. Monitor the load generator too—it can exhaust FDs or ephemeral ports before the server does.
+4. **Probe threshold behavior:** push connections past the admission limit; verify the server keeps serving admitted connections, rejects new channels cleanly, counters never go negative, and FDs return near baseline after load drops.
+5. **Run soak and recovery checks:** watch for leaks, `CLOSE_WAIT`, `TIME_WAIT`, pending outbound bytes, direct memory, and behavior under abrupt peer disconnects or slow backends.
+6. **Set operational thresholds:** pick connection limits and alert thresholds based on where SLAs begin degrading with safety margin, rather than the theoretical FD ceiling.
 
-Một bảng kết quả tối thiểu nên ghi lại: số kết nối đồng thời, open/close mỗi giây, số FD, memory RSS/heap/direct, CPU, latency p99, error/reject rate, thời gian phục hồi và phiên bản OS/Netty. Chỉ so sánh thử nghiệm khi các điều kiện tải và môi trường tương đồng.
+A minimum result table should record: concurrent connections, opens/closes per second, FD count, RSS/heap/direct memory, CPU, p99 latency, error/reject rate, recovery time, and OS/Netty versions. Only compare tests run under equivalent load and environment conditions.
 
-## 10. Bài tập ứng dụng
+## 10. Applied Exercises
 
-**Tình huống A — TCP server:** Một Netty server có soft limit 32.768 FD, sử dụng 500 FD nền, giữ 2.000 FD dự phòng và mỗi client mới tiêu thụ một FD. Ngân sách xấp xỉ:
+**Scenario A — TCP server:** A Netty server has a soft limit of 32,768 FDs, uses 500 baseline FDs, reserves 2,000 FDs, and each new client takes one FD. Approximate budget:
 
 \[
-32.768 - 500 - 2.000 = 30.268\ \text{kết nối}
+32,768 - 500 - 2,000 = 30,268\ \text{connections}
 \]
 
-Nếu bộ nhớ hoặc CPU chỉ chịu được 18.000 kết nối tại SLA mục tiêu, cấu hình giới hạn chấp nhận nên thấp hơn mức 18.000 theo khoảng dự phòng được kiểm thử. Không kết luận server chỉ chịu 28.232 kết nối vì ví dụ ephemeral port ở phần trước.
+If memory or CPU can sustain only 18,000 connections at the target SLO, set the admission cap below 18,000 with a tested safety margin. Do not conclude the server handles only 28,232 connections because of the earlier ephemeral port example.
 
-**Tình huống B — Netty gateway:** Gateway giữ 8.000 client inbound và tạo một outbound TCP connection riêng cho mỗi client tới cùng IP:port backend. Hãy kiểm tra đồng thời tổng FD (có thể tăng khoảng 16.000 socket chỉ cho các phiên này), bộ nhớ, cổng nguồn khả dụng của gateway, số connection outbound đang hoạt động và `TIME_WAIT`. Sau đó thiết kế lại bằng upstream pool hoặc multiplexing nếu giao thức cho phép.
+**Scenario B — Netty gateway:** A gateway holds 8,000 inbound client connections and opens one dedicated outbound TCP connection per client to the same backend IP:port. Inspect total FDs (which may grow by ~16,000 sockets for these sessions alone), memory, gateway ephemeral source ports, active outbound connections, and `TIME_WAIT`. Then redesign using an upstream pool or multiplexing if the protocol allows.
 
-**Tự kiểm tra:**
+**Self-check:**
 
-1. Vì sao hai client cùng nối đến địa chỉ `203.0.113.20:8080` không tranh chấp cùng một server port?
-2. Khi tăng `ulimit -n` nhưng số kết nối chịu tải vẫn không tăng, bạn sẽ đo những tài nguyên nào?
-3. Sự khác nhau giữa `EMFILE`, `EADDRNOTAVAIL` và `CLOSE_WAIT` là gì?
-4. Vì sao tăng `SO_BACKLOG` không giải quyết được cạn FD?
-5. Nếu bộ tạo tải cạn ephemeral port, bạn phân biệt nó với sự cố ở Netty server như thế nào?
+1. Why do two clients connecting to `203.0.113.20:8080` not compete for the same server port?
+2. If you raise `ulimit -n` yet supported connections still do not increase, which resources do you measure?
+3. What is the difference between `EMFILE`, `EADDRNOTAVAIL`, and `CLOSE_WAIT`?
+4. Why does increasing `SO_BACKLOG` not solve FD exhaustion?
+5. If the load generator exhausts ephemeral ports, how do you distinguish that from a Netty server failure?
 
-**Gợi ý đáp án:** (1) 4-tuple của các kết nối khác nhau. (2) Bộ nhớ kernel/JVM, CPU/EventLoop, buffer, TLS, latency, NAT, tốc độ accept và các ngưỡng ứng dụng. (3) Cạn FD tiến trình; lỗi gán địa chỉ/cổng nguồn khi kết nối; trạng thái peer đã đóng nhưng local chưa hoàn tất đóng. (4) Backlog chứa kết nối đang chờ accept, không làm tăng số FD. (5) Đối chiếu lỗi ở phía generator, dải port và `TIME_WAIT` của nó với FD/Channel/latency thực tế trên server; thử nhiều IP nguồn hoặc tái sử dụng kết nối.
+**Answer hints:** (1) Their 4-tuples differ. (2) Kernel/JVM memory, CPU/EventLoop, buffers, TLS, latency, NAT, accept rate, and application limits. (3) Process FD exhaustion; failure to assign source address/port on connect; local socket awaiting close after peer closed. (4) Backlog holds connections awaiting `accept`, and does not increase FD limits. (5) Cross-check generator-side errors, port range, and `TIME_WAIT` against actual FDs/Channels/latency on the server; test with multiple source IPs or connection reuse.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- **FD thường là ràng buộc trực tiếp với số TCP socket đang mở trong một tiến trình Netty.** Luôn kiểm tra limit của PID chạy service, không chỉ phiên shell.
-- **Ephemeral port chủ yếu là tài nguyên cho kết nối outbound** dùng cổng nguồn do OS chọn; không phải trần chung cho mọi kết nối inbound đến một port lắng nghe.
-- **TIME_WAIT, NAT và connection churn** có thể khiến client/proxy thất bại khi connect trước khi FD chạm trần; dùng pooling và đo 4-tuple để tìm đúng nguyên nhân.
-- **Dung lượng an toàn** phụ thuộc giá trị nhỏ nhất trong các giới hạn FD, bộ nhớ, CPU, yêu cầu nghiệp vụ và tài nguyên mạng; chốt giới hạn bằng số liệu kiểm thử tải và dự phòng sự cố.
+- **FDs are typically a direct constraint on open TCP sockets in a Netty process.** Always check the running service PID's limits, not just a shell session.
+- **Ephemeral ports are primarily an outbound connection resource** using OS-assigned source ports; they are not a shared ceiling for inbound connections to one listening port.
+- **`TIME_WAIT`, NAT, and connection churn** can cause client/proxy connect failures before FDs hit their ceiling; use pooling and inspect 4-tuples to isolate the cause.
+- **Safe capacity** is governed by the minimum across FD, memory, CPU, business requirements, and network resources; lock limits using load-test measurements and incident headroom.

@@ -1,41 +1,41 @@
-# Factory có kiểu rõ ràng cho nhu cầu nghiệp vụ cụ thể
+# Strongly Typed Factories for Specific Business Needs
 
-Trong **Dependency Injection (DI)**, constructor injection giúp một lớp nhận các cộng tác viên cần thiết từ bên ngoài. Tuy nhiên, đôi khi lớp nghiệp vụ cần **tạo một đối tượng mới trong lúc xử lý yêu cầu**, khi thông tin cần để tạo đối tượng chỉ xuất hiện ở thời điểm đó. Ví dụ, `BookingService` phải phát hành biên nhận cho booking vừa hoàn tất. Người dùng có thể yêu cầu định dạng văn bản hoặc HTML, còn thời điểm phát hành chỉ được xác định khi tạo biên nhận.
+In **Dependency Injection (DI)**, constructor injection allows a class to receive its required collaborators from the outside. However, sometimes a business class needs to **create a new object while handling a request**, when the information needed to create that object only becomes available at that moment. For example, `BookingService` must issue a receipt for a newly completed booking. The user may request text or HTML format, and the issuance timestamp is determined only when creating the receipt.
 
-Nếu `BookingService` tự viết `new TextBookingReceipt(...)`, `new HtmlBookingReceipt(...)` và nhánh `switch` cho từng định dạng, nó bắt đầu biết những chi tiết tạo đối tượng mà lẽ ra có thể được tách ra khỏi nghiệp vụ điều phối. Một **factory có kiểu rõ ràng, gắn với nhu cầu nghiệp vụ cụ thể** giúp mô tả chính xác yêu cầu: *tạo biên nhận cho booking này, ở định dạng này*. Factory nhận các tham số nghiệp vụ của lần tạo, sử dụng những phụ thuộc cấu hình đã được inject, rồi trả về một đối tượng có hợp đồng được xác định trước.
+If `BookingService` writes `new TextBookingReceipt(...)`, `new HtmlBookingReceipt(...)`, and a `switch` branch for each format itself, it begins knowing object-creation details that should be separated from orchestration logic. A **strongly typed factory tailored to a specific business need** expresses the exact requirement: *create a receipt for this booking, in this format*. The factory receives the per-creation business parameters, uses the configuration dependencies already injected into it, and returns an object adhering to a predefined contract.
 
-Bài này thuộc chương **Factory và Provider** của nội dung **Dependency Injection và Inversion of Control (IoC)**. Ta tập trung vào thiết kế factory chuyên biệt, cách nối factory tại composition root, khi nào cần tạo mới theo yêu cầu, vòng đời đối tượng tạo ra và cách kiểm thử bằng Java thuần. DI container có thể tự động tạo và inject factory, nhưng các nguyên tắc thiết kế vẫn có thể thực hành đầy đủ mà không cần framework.
+This lesson belongs to the **Factory and Provider** chapter of **Dependency Injection and Inversion of Control (IoC)**. We focus on designing specialized factories, wiring factories at the composition root, when on-demand creation is needed, the lifecycle of created objects, and how to test in plain Java. A DI container can automatically generate and inject factories, yet the design principles can still be practiced fully without a framework.
 
-## 1. Vấn đề: nhu cầu tạo đối tượng xuất hiện sau khi service đã được khởi tạo
+## 1. The Problem: Object-Creation Needs Appear After the Service Is Initialized
 
-Giả sử chương trình tạo một `BookingService` khi khởi động. Tại thời điểm này, chưa biết booking cụ thể hay định dạng biên nhận được người dùng yêu cầu:
+Suppose the program creates a `BookingService` at startup. At this time, neither the specific booking nor the receipt format requested by the user is known:
 
 ```text
-Khởi động:
-  composition root tạo BookingService
+Startup:
+  composition root creates BookingService
 
 Request A:
   booking = BK-001, format = TEXT
-  -> cần biên nhận TEXT của BK-001
+  -> needs a TEXT receipt for BK-001
 
 Request B:
   booking = BK-002, format = HTML
-  -> cần biên nhận HTML của BK-002
+  -> needs an HTML receipt for BK-002
 ```
 
-Hai loại dữ liệu cần phân biệt:
+Two kinds of data must be distinguished:
 
-| Loại thông tin | Ví dụ | Thời điểm có sẵn | Nơi phù hợp |
+| Information type | Example | When available | Appropriate place |
 | --- | --- | --- | --- |
-| Phụ thuộc/cấu hình ổn định | `Clock` dùng xác định thời điểm phát hành | Khi lắp ghép ứng dụng | Inject vào **factory** qua constructor |
-| Dữ liệu riêng của thao tác | `Booking` và `ReceiptFormat` của request hiện tại | Khi service xử lý yêu cầu | Truyền vào **phương thức factory** |
-| Đối tượng kết quả | Biên nhận mới cho một booking cụ thể | Sau khi gọi factory | Trả qua hợp đồng `BookingReceipt` |
+| Stable dependency/configuration | `Clock` used to determine issuance time | At application wiring | Injected into the **factory** via constructor |
+| Operation-specific data | `Booking` and `ReceiptFormat` of the current request | When the service handles a request | Passed into the **factory method** |
+| Resulting object | New receipt for a specific booking | After calling the factory | Returned via the `BookingReceipt` contract |
 
-Nếu buộc `BookingService` nhận sẵn một instance biên nhận trong constructor thì instance đó không thể đại diện đúng cho mọi booking tiếp theo. Nếu cho service tự tạo mọi biến thể, service bị gắn vào các implementation. Factory giải quyết hai vấn đề này bằng cách **inject khả năng tạo**, rồi **gọi tạo khi dữ liệu cụ thể đã có**.
+If `BookingService` were forced to accept a pre-made receipt instance in its constructor, that instance could not accurately represent all subsequent bookings. If the service created every variant itself, the service would become coupled to concrete implementations. A factory solves both problems by **injecting the capability to create**, and then **invoking creation once concrete data is available**.
 
-## 2. Factory “có kiểu rõ ràng” là gì?
+## 2. What Is a "Strongly Typed" Factory?
 
-Một hợp đồng factory diễn đạt bằng ngôn ngữ nghiệp vụ có thể viết:
+A factory contract expressed in business terminology can be written as:
 
 ```java
 interface BookingReceiptFactory {
@@ -43,46 +43,46 @@ interface BookingReceiptFactory {
 }
 ```
 
-Ở đây:
+Here:
 
-- **`BookingReceiptFactory`** nêu rõ *thứ cần tạo*: biên nhận booking.
-- **`createFor(...)`** nêu rõ *hành động*: tạo biên nhận cho một booking.
-- **`Booking` và `ReceiptFormat`** là các tham số có kiểu xác định; caller không phải truyền một chuỗi tên class hay mảng tham số tùy ý.
-- **`BookingReceipt`** là kiểu kết quả mà code nghiệp vụ sử dụng được, không phải `Object` rồi ép kiểu.
+- **`BookingReceiptFactory`** states *what is created*: a booking receipt.
+- **`createFor(...)`** states *the action*: create a receipt for a booking.
+- **`Booking` and `ReceiptFormat`** are strongly typed parameters; the caller does not pass a class name string or an arbitrary object array.
+- **`BookingReceipt`** is the result type that business code uses directly, not `Object` requiring a cast.
 
-Factory không nhất thiết phải có các phương thức tên `create`; có thể dùng `createFor`, `openFor` hoặc `forBooking` khi điều đó giúp hợp đồng rõ hơn. Điều quan trọng là chữ ký giải thích được **nhu cầu nghiệp vụ cụ thể**, dữ liệu đầu vào và kiểu đầu ra.
+A factory does not have to name its methods `create`; you can use `createFor`, `openFor`, or `forBooking` when that makes the contract clearer. What matters is that the signature explains **the specific business need**, the input data, and the output type.
 
-So sánh hai thiết kế:
+Compare two designs:
 
 ```java
-// API chung chung: caller phải nhớ khóa, thứ tự tham số và kiểu ép.
+// Generic API: caller must remember keys, parameter order, and cast type.
 Object create(String type, Object... arguments);
 
-// API theo nghiệp vụ: được compiler kiểm tra các kiểu đầu vào/đầu ra.
+// Business-oriented API: input/output types are checked by the compiler.
 BookingReceipt createFor(Booking booking, ReceiptFormat format);
 ```
 
-Với API thứ nhất, lỗi đánh máy khóa `"htlm"`, truyền sai thứ tự tham số hoặc ép kết quả sang kiểu sai dễ chỉ lộ ra khi chạy. Với API thứ hai, tên phương thức và kiểu dữ liệu giúp IDE/compiler phát hiện nhiều sai sót ngay trong lúc viết mã. Factory vẫn cần kiểm tra các giá trị **không hợp lệ về nghiệp vụ** như `null` hoặc booking rỗng, vì hệ thống kiểu của Java không tự xác thực tất cả bất biến.
+With the first API, typos like `"htlm"`, passing parameters in the wrong order, or casting the result to the wrong type often surface only at runtime. With the second API, method names and data types help the IDE/compiler catch many mistakes while writing code. The factory still needs to validate **business-invalid** values such as `null` or empty bookings, because Java's type system does not enforce all invariants automatically.
 
-> **Typed factory không đồng nghĩa luôn phải tạo interface.** Có thể inject trực tiếp một class factory cụ thể khi không cần nhiều implementation hoặc fake. Interface trong bài này tạo ranh giới rõ ràng giữa service và quy tắc tạo biên nhận, đồng thời minh họa cách thay thế factory trong unit test.
+> **A typed factory does not always mean creating an interface.** You can inject a concrete factory class directly when multiple implementations or fakes are unnecessary. The interface in this lesson establishes a clear boundary between the service and receipt-creation rules, while also illustrating how to swap the factory in unit tests.
 
-## 3. Phân biệt factory chuyên biệt, provider và service locator
+## 3. Distinguishing Specialized Factory, Provider, and Service Locator
 
-Các cơ chế này thường đều “đưa object cho caller”, nhưng cách chúng mô tả nhu cầu khác nhau:
+These mechanisms all "give an object to the caller", yet they describe the need differently:
 
-| Cơ chế | Hình thức điển hình | Khi hữu ích | Điểm cần chú ý |
+| Mechanism | Typical form | When useful | What to watch out for |
 | --- | --- | --- | --- |
-| **Factory chuyên biệt** | `BookingReceipt createFor(Booking, ReceiptFormat)` | Tạo đối tượng theo **dữ liệu nghiệp vụ lúc chạy** | Hợp đồng phải cụ thể, rõ quy tắc tạo và vòng đời |
-| **Provider/Supplier** | `Supplier<BookingReceipt>` với `get()` | Lấy đối tượng lúc cần khi không cần tham số đầu vào từ caller | Không trực tiếp thể hiện booking/format của lần tạo; cần thêm ngữ cảnh hoặc wrapper nếu phải truyền dữ liệu |
-| **Constructor injection trực tiếp** | `BookingService(BookingRepository repository)` | Service cần một cộng tác viên ổn định suốt vòng đời | Không phù hợp nếu cần một object mới mang dữ liệu khác ở mỗi request |
-| **Service locator tổng quát** | `registry.get(BookingRepository.class)` | Tra cứu động trong một số hạ tầng đặc thù | Nếu dùng trong nghiệp vụ, phụ thuộc bị che khỏi constructor |
-| **Hàm `new` cục bộ** | `new Booking(id, amount)` | Tạo đối tượng dữ liệu đơn giản thuộc trách nhiệm của method | Không cần factory nếu không có quy tắc tạo đáng tách hoặc biến thể đáng kể |
+| **Specialized factory** | `BookingReceipt createFor(Booking, ReceiptFormat)` | Creating objects from **runtime business data** | Contract must be specific, with clear creation and lifecycle rules |
+| **Provider/Supplier** | `Supplier<BookingReceipt>` with `get()` | Fetching an object on demand when no input parameters are needed from caller | Does not directly express the booking/format of that creation; needs extra context or a wrapper if data must be passed |
+| **Direct constructor injection** | `BookingService(BookingRepository repository)` | Service needs a collaborator stable across its lifetime | Unsuitable if each request needs a new object carrying different data |
+| **General Service Locator** | `registry.get(BookingRepository.class)` | Dynamic lookup in certain specialized infrastructure | If used in business logic, dependencies are hidden from the constructor |
+| **Local `new` call** | `new Booking(id, amount)` | Creating simple data objects belonging to the method's responsibility | No factory needed if there are no creation rules worth separating or significant variants |
 
-Một `Supplier<T>` chỉ có `get()`, vì vậy phù hợp nếu việc tạo **không cần đầu vào bổ sung ở lời gọi**. Có thể dùng `Function<Booking, BookingReceipt>` khi factory thật sự chỉ có một tham số và logic đơn giản. Tuy nhiên, với yêu cầu có nhiều tham số nghiệp vụ và tên thao tác có ý nghĩa, **interface factory chuyên biệt thường thể hiện ý định tốt hơn** một hàm tổng quát.
+`Supplier<T>` has only `get()`, so it fits when creation **needs no additional input at the call site**. You can use `Function<Booking, BookingReceipt>` when a factory truly takes one parameter and has simple logic. However, for requirements with multiple business parameters and a meaningful operation name, **a specialized factory interface usually expresses intent better** than a generic function.
 
-Một provider không bảo đảm mỗi lần gọi trả một instance mới; nó có thể trả cùng instance, một object thuộc scope hiện tại hoặc đối tượng mới tùy hợp đồng và cấu hình. Tương tự, factory cũng không mặc nhiên luôn tạo mới: nếu caller cần instance mới, **phải viết rõ ngữ nghĩa đó**. Ví dụ của bài chủ ý tạo một biên nhận mới cho mỗi lần phát hành.
+A provider does not guarantee returning a new instance on each call; it may return the same instance, an object from the current scope, or a new object depending on contract and configuration. Likewise, a factory does not inherently always create new objects: if the caller needs a fresh instance, **that semantics must be explicitly stated**. This lesson's example intentionally creates a new receipt per issuance.
 
-## 4. Đồ thị phụ thuộc và nơi đặt quyết định tạo
+## 4. Dependency Graph and Where Creation Decisions Live
 
 ```mermaid
 flowchart TD
@@ -95,16 +95,16 @@ flowchart TD
     Create --> Html["HtmlBookingReceipt"]
 ```
 
-Ở **thời điểm khởi động**, composition root tạo `Clock` và factory rồi inject factory vào service. Ở **thời điểm xử lý nghiệp vụ**, service đưa booking và định dạng yêu cầu vào factory; factory chọn class biên nhận và tạo instance cho lần gọi đó.
+At **startup time**, the composition root creates `Clock` and the factory, then injects the factory into the service. At **business processing time**, the service passes the booking and requested format to the factory; the factory picks the receipt class and creates an instance for that call.
 
-Phân biệt hai tầng quyết định:
+Distinguish two decision levels:
 
-1. **Composition root chọn implementation của factory** và những phụ thuộc ổn định mà factory cần. Ví dụ: `new DefaultBookingReceiptFactory(clock)`.
-2. **Factory chọn cách tạo đối tượng nghiệp vụ dựa trên dữ liệu request**, ví dụ `TEXT` hay `HTML`. Đây là quy tắc tạo nằm trong vai trò của factory; nó không cần nằm trong service.
+1. **The composition root chooses the factory implementation** and the stable dependencies the factory needs. For example: `new DefaultBookingReceiptFactory(clock)`.
+2. **The factory chooses how to create the business object based on request data**, such as `TEXT` or `HTML`. That creation rule belongs to the factory's role; it does not need to live in the service.
 
-Vì vậy, việc đặt một `switch (format)` trong factory **không trái với nguyên tắc chọn implementation tại composition root**. Composition root chọn **ai thực hiện vai trò tạo biên nhận**; factory giải quyết **biến thể của kết quả theo yêu cầu nghiệp vụ**. Nếu format thực chất chỉ là cấu hình cố định cho cả ứng dụng, chọn một renderer cố định ở startup và inject trực tiếp có thể đơn giản hơn.
+Therefore, placing a `switch (format)` inside the factory **does not violate the principle of choosing implementations at the composition root**. The composition root chooses **who fulfills the receipt-creation role**; the factory resolves **output variants according to the business request**. If the format were actually a fixed application-wide setting, choosing one fixed renderer at startup and injecting it directly could be simpler.
 
-Ở mức mã nguồn:
+At the source-code level:
 
 ```mermaid
 flowchart LR
@@ -115,13 +115,13 @@ flowchart LR
     Html["HtmlBookingReceipt"] -. "implements" .-> Result
 ```
 
-Service biết **hợp đồng tạo** và **hợp đồng kết quả**, không biết cách kết xuất văn bản/HTML hay class kết quả cụ thể. Một factory có thể được thay thế bằng fake khi test service.
+The service knows **the creation contract** and **the result contract**, not how text/HTML is rendered or which concrete result class is used. A factory can be replaced with a fake when testing the service.
 
-## 5. Ví dụ Java thuần: factory tạo biên nhận theo định dạng
+## 5. Plain Java Example: A Factory Creating Receipts by Format
 
-Ta triển khai hai loại biên nhận. Mỗi biên nhận giữ dữ liệu booking và thời điểm phát hành; đây là **đối tượng giá trị mới được tạo cho từng yêu cầu**. Factory dùng `Clock` được inject để xác định thời điểm, vì vậy có thể dùng đồng hồ cố định khi kiểm thử.
+We implement two receipt types. Each receipt holds booking data and issuance time; it is **a new value object created for each request**. The factory uses an injected `Clock` to determine the timestamp, allowing a fixed clock to be used in tests.
 
-Tạo file `TypedReceiptFactoryDemo.java`:
+Create `TypedReceiptFactoryDemo.java`:
 
 ```java
 import java.time.Clock;
@@ -139,10 +139,10 @@ final class Booking {
 
     Booking(String id, int amount) {
         if (id == null || !id.matches("[A-Za-z0-9-]+")) {
-            throw new IllegalArgumentException("bookingId khong hop le");
+            throw new IllegalArgumentException("Invalid bookingId");
         }
         if (amount < 0) {
-            throw new IllegalArgumentException("amount phai >= 0");
+            throw new IllegalArgumentException("amount must be >= 0");
         }
         this.id = id;
         this.amount = amount;
@@ -226,8 +226,8 @@ final class HtmlBookingReceipt implements BookingReceipt {
 
     @Override
     public String render() {
-        // Booking.id() chi chap nhan chu, so va dau gach ngang,
-        // nen ID trong vi du nay khong chen duoc the HTML.
+        // Booking.id() only accepts letters, digits, and hyphens,
+        // so the ID in this example cannot inject HTML tags.
         return "<article><h1>Booking " + booking.id()
             + "</h1><p>Amount: " + booking.amount()
             + "</p><time>" + issuedAt
@@ -254,7 +254,7 @@ final class DefaultBookingReceiptFactory implements BookingReceiptFactory {
             case HTML:
                 return new HtmlBookingReceipt(booking, issuedAt);
             default:
-                throw new IllegalArgumentException("Format chua ho tro: " + format);
+                throw new IllegalArgumentException("Unsupported format: " + format);
         }
     }
 }
@@ -274,12 +274,12 @@ final class BookingService {
 
 public class TypedReceiptFactoryDemo {
     public static void main(String[] args) {
-        // Composition root: lap ghep phu thuoc on dinh.
+        // Composition root: wire stable dependencies.
         Clock clock = Clock.systemUTC();
         BookingReceiptFactory factory = new DefaultBookingReceiptFactory(clock);
         BookingService service = new BookingService(factory);
 
-        // Du lieu cua tung lan tao chi co khi xu ly nghiep vu.
+        // Per-creation data is only available during business processing.
         Booking booking = new Booking("BK-101", 350);
         BookingReceipt text =
             service.issueReceipt(booking, ReceiptFormat.TEXT);
@@ -292,48 +292,48 @@ public class TypedReceiptFactoryDemo {
 }
 ```
 
-Chạy với JDK 8 trở lên:
+Run with JDK 8 or later:
 
 ```bash
 javac TypedReceiptFactoryDemo.java
 java TypedReceiptFactoryDemo
 ```
 
-Kết quả có dạng (thời gian phát hành thay đổi theo lần chạy):
+Output looks like (the issuance timestamp varies by run):
 
 ```text
 TEXT BOOKING BK-101 amount=350 issuedAt=2026-11-18T02:00:00Z
 <article><h1>Booking BK-101</h1><p>Amount: 350</p><time>2026-11-18T02:00:00Z</time></article>
 ```
 
-Hai timestamp trong kết quả mẫu chỉ minh họa; trong chương trình chúng được lấy riêng qua `clock.instant()` cho từng lần gọi factory, nên có thể lệch nhau. Tất cả dữ liệu booking và format vẫn được giữ nhất quán theo từng biên nhận.
+The two timestamps in the sample output are illustrative; in the program they are retrieved separately via `clock.instant()` for each factory call, so they may differ slightly. All booking data and formats remain consistent per receipt.
 
-Chú ý cách phân chia trách nhiệm:
+Notice the separation of responsibilities:
 
-| Thành phần | Trách nhiệm | Điều không cần biết |
+| Component | Responsibility | What it does not need to know |
 | --- | --- | --- |
-| `BookingService` | Yêu cầu tạo biên nhận cho booking với format đã chọn | Class `TextBookingReceipt` hay `HtmlBookingReceipt` được tạo như thế nào |
-| `BookingReceiptFactory` | Hợp đồng tạo biên nhận có kiểu rõ ràng | Cách composition root dựng factory cụ thể |
-| `DefaultBookingReceiptFactory` | Chọn biến thể biên nhận và tạo đúng instance khi có dữ liệu | Quy trình xử lý request hoặc giao diện điều khiển |
-| `BookingReceipt` | Hợp đồng của đối tượng kết quả | Thành phần nào đã tạo nó |
-| `TypedReceiptFactoryDemo.main` | Chọn implementation factory, cấu hình đồng hồ, lắp service | Quy tắc kết xuất nội dung biên nhận |
+| `BookingService` | Requests creating a receipt for a booking in the chosen format | How `TextBookingReceipt` or `HtmlBookingReceipt` is constructed |
+| `BookingReceiptFactory` | Strongly typed receipt creation contract | How the composition root builds the concrete factory |
+| `DefaultBookingReceiptFactory` | Picks the receipt variant and instantiates it when data arrives | Request handling flow or driving UI |
+| `BookingReceipt` | Contract of the resulting object | Which component created it |
+| `TypedReceiptFactoryDemo.main` | Selects factory implementation, configures clock, wires service | Receipt content rendering rules |
 
-Factory dùng `Clock` (phụ thuộc ổn định) ở constructor và nhận `Booking` cùng `ReceiptFormat` (dữ liệu động) ở `createFor(...)`. Việc tách hai loại đầu vào này là lý do thiết kế factory dễ kiểm thử và dễ hiểu hơn một phương thức tạo tổng quát nhận đủ mọi thứ qua `Object...`.
+The factory takes `Clock` (a stable dependency) in its constructor and receives `Booking` and `ReceiptFormat` (dynamic data) in `createFor(...)`. Separating these two kinds of inputs is why the factory design is easier to test and understand than a generic creation method taking everything via `Object...`.
 
-### Vì sao chọn enum?
+### Why Choose an Enum?
 
-`ReceiptFormat` là enum để caller chỉ chọn từ những format được định nghĩa. Nếu dùng chuỗi bất kỳ, mọi nơi gọi cần thống nhất cách viết `"text"` hay `"html"` và cách xử lý giá trị lạ. Enum giúp compiler bắt nhiều trường hợp sai kiểu, nhưng **không tự cập nhật mọi nhánh khi có format mới**: nếu thêm `PDF`, phải mở rộng cách tạo tương ứng hoặc từ chối rõ ràng. Trong ví dụ, nhánh `default` phát hiện format chưa được xử lý thay vì âm thầm trả kết quả sai.
+`ReceiptFormat` is an enum so callers can pick only from defined formats. With arbitrary strings, every call site must agree on spelling (`"text"` vs `"html"`) and how unknown values are handled. An enum lets the compiler catch many type mismatches, though **it does not automatically update every branch when a new format is added**: if `PDF` is added, you must extend creation accordingly or reject it explicitly. In the example, the `default` branch catches unhandled formats instead of silently returning wrong output.
 
-HTML trong ví dụ được ghép từ ID đã được kiểm tra bằng whitelist; khi xuất HTML từ dữ liệu người dùng tùy ý, cần **escape nội dung theo ngữ cảnh** hoặc dùng template engine phù hợp. Đây là yêu cầu của phần kết xuất HTML, độc lập với nguyên tắc factory.
+The HTML in the example is assembled from an ID validated against a whitelist; when rendering HTML from arbitrary user input, you must **escape content according to context** or use an appropriate template engine. That is a requirement of HTML rendering, independent of factory principles.
 
-## 6. Kiểm thử factory và service bằng Java thuần
+## 6. Testing Factory and Service in Plain Java
 
-Thiết kế có factory riêng tạo ra **hai ranh giới kiểm thử**:
+Having a dedicated factory creates **two test boundaries**:
 
-1. Kiểm thử `BookingService` chỉ cần biết service gọi đúng hợp đồng `BookingReceiptFactory` với dữ liệu yêu cầu.
-2. Kiểm thử `DefaultBookingReceiptFactory` cần xác nhận định dạng được chọn đúng, object mới được tạo khi cần và thời điểm phát hành lấy từ `Clock` đã inject.
+1. Testing `BookingService` only needs to verify that the service calls the `BookingReceiptFactory` contract properly with the requested data.
+2. Testing `DefaultBookingReceiptFactory` needs to verify that the right format is chosen, new objects are created on demand, and the issuance timestamp comes from the injected `Clock`.
 
-Tạo file `TypedReceiptFactoryTest.java` cùng thư mục với file ví dụ:
+Create `TypedReceiptFactoryTest.java` in the same directory as the demo file:
 
 ```java
 import java.time.Clock;
@@ -365,7 +365,7 @@ public class TypedReceiptFactoryTest {
         Instant fixedInstant = Instant.parse("2026-01-01T00:00:00Z");
         Clock fixedClock = Clock.fixed(fixedInstant, ZoneOffset.UTC);
 
-        // Test service: fake factory ghi nhan tham so.
+        // Test service: fake factory records parameters.
         BookingReceipt sentinel = new TextBookingReceipt(
             booking, Instant.EPOCH);
         RecordingFactory fake = new RecordingFactory(sentinel);
@@ -373,13 +373,13 @@ public class TypedReceiptFactoryTest {
         BookingReceipt returned =
             service.issueReceipt(booking, ReceiptFormat.HTML);
 
-        check(returned == sentinel, "Service phai tra ket qua cua factory");
-        check(fake.calls == 1, "Factory phai duoc goi mot lan");
-        check(fake.receivedBooking == booking, "Sai booking dua vao factory");
+        check(returned == sentinel, "Service must return factory result");
+        check(fake.calls == 1, "Factory must be called once");
+        check(fake.receivedBooking == booking, "Wrong booking passed to factory");
         check(fake.receivedFormat == ReceiptFormat.HTML,
-            "Sai format dua vao factory");
+            "Wrong format passed to factory");
 
-        // Test factory that: ket qua co type va thoi gian dung.
+        // Test real factory: result has right type and timestamp.
         BookingReceiptFactory realFactory =
             new DefaultBookingReceiptFactory(fixedClock);
         BookingReceipt text =
@@ -389,25 +389,25 @@ public class TypedReceiptFactoryTest {
         BookingReceipt anotherText =
             realFactory.createFor(booking, ReceiptFormat.TEXT);
 
-        check(text instanceof TextBookingReceipt, "Sai implementation TEXT");
-        check(html instanceof HtmlBookingReceipt, "Sai implementation HTML");
-        check(text != anotherText, "Moi lan phat hanh can instance moi");
-        check("BK-TEST".equals(text.bookingId()), "Sai bookingId");
-        check(text.format() == ReceiptFormat.TEXT, "Sai format TEXT");
-        check(html.format() == ReceiptFormat.HTML, "Sai format HTML");
-        check(text.issuedAt().equals(fixedInstant), "Sai thoi gian TEXT");
-        check(html.issuedAt().equals(fixedInstant), "Sai thoi gian HTML");
-        check(text.render().contains("amount=250"), "Sai noi dung TEXT");
-        check(html.render().contains("Amount: 250"), "Sai noi dung HTML");
+        check(text instanceof TextBookingReceipt, "Wrong TEXT implementation");
+        check(html instanceof HtmlBookingReceipt, "Wrong HTML implementation");
+        check(text != anotherText, "Each issuance needs a new instance");
+        check("BK-TEST".equals(text.bookingId()), "Wrong bookingId");
+        check(text.format() == ReceiptFormat.TEXT, "Wrong TEXT format");
+        check(html.format() == ReceiptFormat.HTML, "Wrong HTML format");
+        check(text.issuedAt().equals(fixedInstant), "Wrong TEXT timestamp");
+        check(html.issuedAt().equals(fixedInstant), "Wrong HTML timestamp");
+        check(text.render().contains("amount=250"), "Wrong TEXT content");
+        check(html.render().contains("Amount: 250"), "Wrong HTML content");
 
-        // Gia tri khong hop le bi chan ngay tai ranh gioi.
+        // Invalid values are rejected right at the boundary.
         boolean rejectedNullFormat = false;
         try {
             realFactory.createFor(booking, null);
         } catch (NullPointerException expected) {
             rejectedNullFormat = true;
         }
-        check(rejectedNullFormat, "Phai tu choi format null");
+        check(rejectedNullFormat, "Must reject null format");
 
         System.out.println("TypedReceiptFactoryTest PASSED");
     }
@@ -420,47 +420,47 @@ public class TypedReceiptFactoryTest {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac TypedReceiptFactoryDemo.java TypedReceiptFactoryTest.java
 java TypedReceiptFactoryTest
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 TypedReceiptFactoryTest PASSED
 ```
 
-Ở test service, fake factory trả một đối tượng đánh dấu đã chuẩn bị sẵn. Service không cần biết đó là `TextBookingReceipt`; bài test chỉ chứng minh service **ủy quyền tạo đúng một lần** với booking và format tương ứng. Ở test factory thật, `Clock.fixed(...)` giúp xác nhận thời điểm ổn định và hai kiểu kết quả được tạo đúng.
+In the service test, the fake factory returns a prepared sentinel object. The service does not need to know it is a `TextBookingReceipt`; the test only proves the service **delegates creation exactly once** with the corresponding booking and format. In the real factory test, `Clock.fixed(...)` confirms a stable timestamp and that both result types are created properly.
 
-Lưu ý: `text != anotherText` chứng minh **ngữ nghĩa tạo mới** của implementation hiện tại. Nếu nghiệp vụ yêu cầu tái sử dụng một object bất biến, hợp đồng factory có thể cho phép cache; khi đó nên viết điều đó vào API và điều chỉnh test, không mặc định rằng mọi factory đều phải `new`.
+Note: `text != anotherText` proves the **fresh-creation semantics** of the current implementation. If business rules required reusing an immutable object, the factory contract could allow caching; in that case you should document it in the API and adjust the test, rather than assuming every factory must call `new`.
 
-## 7. Khi nào nên dùng factory và khi nào nên giữ thiết kế đơn giản?
+## 7. When to Use a Factory and When to Keep the Design Simple?
 
-Không phải cứ có lệnh `new` là cần tạo factory. Hãy xét **tại sao** cần một cơ chế tạo riêng:
+Not every `new` statement calls for a factory. Consider **why** a separate creation mechanism is needed:
 
-| Tình huống | Lựa chọn thường hợp lý | Lý do |
+| Situation | Usually reasonable choice | Reason |
 | --- | --- | --- |
-| Service tạo một DTO/value object đơn giản từ tham số | `new Booking(...)` trong method | Thao tác tạo thuộc rõ trách nhiệm của method và không có biến thể đáng tách |
-| Một service cần repository ổn định suốt vòng đời | Inject `BookingRepository` trực tiếp | Không cần factory để tạo lại cùng cộng tác viên |
-| Mỗi request cần một kết quả mới theo input nghiệp vụ và có nhiều cách tạo | Inject `BookingReceiptFactory` | Service biết nhu cầu, factory xử lý quy tắc tạo |
-| Mỗi lần cần một instance cùng loại, không có input từ request | `Supplier<T>` hoặc provider phù hợp | Hợp đồng `get()` đã đủ thông tin |
-| Cần chọn giữa các chiến lược dùng chung, không tạo object mới | Inject chiến lược hoặc bộ định tuyến có kiểu rõ | Factory tạo mới có thể thêm độ phức tạp không cần thiết |
-| Một tài nguyên ngoài phải được mở theo request rồi đóng | Factory chuyên biệt và hợp đồng sở hữu rõ | Phải quản lý cleanup, exception và scope của resource |
+| Service creates a simple DTO/value object from parameters | `new Booking(...)` inside the method | Creation clearly belongs to the method's responsibility and has no variants worth separating |
+| A service needs a stable repository throughout its lifetime | Inject `BookingRepository` directly | No factory needed to recreate the same collaborator |
+| Each request needs a new result from business input with multiple creation paths | Inject `BookingReceiptFactory` | Service knows the need; factory handles creation rules |
+| Each time needs an instance of the same kind, with no request input | `Supplier<T>` or an appropriate provider | The `get()` contract provides enough information |
+| Need to pick among shared strategies without creating new objects | Inject strategies or a strongly typed router | A factory creating new objects may add unnecessary complexity |
+| An external resource must be opened per request and then closed | Specialized factory with clear ownership contract | Must manage cleanup, exceptions, and resource scope |
 
-Nếu `BookingService` có thể gọi trực tiếp một `ReceiptRenderer.render(booking, format)` và không tồn tại đối tượng biên nhận riêng với vòng đời/identity cần biểu diễn, thiết kế renderer có thể đơn giản hơn factory. **Factory là công cụ mô hình hóa việc tạo đối tượng**, không phải giải pháp mặc định cho mọi phân nhánh nghiệp vụ.
+If `BookingService` could simply call `ReceiptRenderer.render(booking, format)` directly and there is no separate receipt object with a lifecycle or identity to model, a renderer design may be simpler than a factory. **A factory is a tool for modeling object creation**, not a default solution for every business branch.
 
-Một dấu hiệu factory có giá trị là cách tạo cần phối hợp **tham số động**, **phụ thuộc ổn định**, **quy tắc lựa chọn kiểu đối tượng** và **bất biến khi khởi tạo**. Nếu một factory chỉ bọc đúng một lệnh `return new SimpleObject(x);` mà không tạo ra ranh giới thiết kế hữu ích, có thể bỏ qua tầng trung gian đó.
+One sign a factory adds value is when creation needs to combine **dynamic parameters**, **stable dependencies**, **object-type selection rules**, and **initialization invariants**. If a factory merely wraps a single `return new SimpleObject(x);` without creating a useful design boundary, you can skip that extra layer.
 
-## 8. Scope, vòng đời và quyền sở hữu của factory và sản phẩm
+## 8. Scope, Lifecycle, and Ownership of the Factory and Its Products
 
-Factory và đối tượng nó tạo ra **không mặc nhiên có cùng scope**.
+A factory and the objects it creates **do not inherently share the same scope**.
 
 ```mermaid
 flowchart TB
-    subgraph App["Scope ứng dụng"]
+    subgraph App["Application scope"]
         Clock["Clock"]
         Factory["DefaultBookingReceiptFactory"]
         Service["BookingService"]
@@ -481,16 +481,16 @@ flowchart TB
     Factory --> Receipt2
 ```
 
-Trong ví dụ:
+In the example:
 
-- **Factory** chỉ giữ `Clock` và không giữ `Booking` hay `ReceiptFormat` của request trong trường mutable. Với implementation đồng hồ thích hợp và cách tạo thread-safe, factory có thể được chia sẻ trong ứng dụng.
-- **BookingReceipt** được tạo mới cho mỗi lần gọi. Các trường của biên nhận là `final`, và `Booking` ví dụ cũng là dữ liệu bất biến; caller có thể giữ hoặc trả biên nhận mà không chia sẻ trạng thái đang tạo của request khác.
-- **Composition root** sở hữu quyết định tạo factory và inject cho service. Caller nhận biên nhận, quyết định sử dụng, lưu hoặc bỏ kết quả theo nhu cầu nghiệp vụ.
+- **The factory** holds only `Clock` and does not store a request's `Booking` or `ReceiptFormat` in mutable fields. With an appropriate clock implementation and thread-safe creation, the factory can be shared across the application.
+- **`BookingReceipt`** is created fresh per call. Its fields are `final`, and `Booking` in the example is also immutable data; callers can hold or return the receipt without sharing in-flight creation state across requests.
+- **The composition root** owns the decision to create the factory and inject it into the service. Callers receive the receipt and decide how to use, store, or discard it per business needs.
 
-Không nên viết:
+Do not write:
 
 ```java
-// Anti-pattern minh hoa: factory dung chung giu du lieu request trong field.
+// Illustrative anti-pattern: shared factory stores request data in a field.
 final class UnsafeReceiptFactory {
     private Booking currentBooking;
 
@@ -498,37 +498,37 @@ final class UnsafeReceiptFactory {
         currentBooking = booking;
     }
 
-    // Neu hai request goi xen ke, currentBooking co the bi ghi de.
+    // If two requests interleave, currentBooking can be overwritten.
 }
 ```
 
-Đặt dữ liệu riêng request trong tham số `createFor(booking, format)` giúp tránh phụ thuộc vào thứ tự gọi `setBooking(...)` rồi `create(...)` và tránh trạng thái chia sẻ không cần thiết.
+Placing request-specific data in `createFor(booking, format)` parameters avoids depending on call order (`setBooking(...)` then `create(...)`) and avoids unnecessary shared state.
 
-Nếu factory **mở kết nối, tạo stream hoặc tạo đối tượng `AutoCloseable`**, phải xác định rõ ai đóng:
+If a factory **opens connections, creates streams, or returns `AutoCloseable` objects**, you must define clearly who closes them:
 
 ```java
-// Pseudocode: cac lop trong doan nay chua duoc dinh nghia.
+// Pseudocode: classes in this snippet are not defined.
 try (ExportSession session = exportSessionFactory.openFor(bookingId)) {
     session.write(data);
-} // Caller dong session do minh muon su dung.
+} // Caller closes the session it borrowed/used.
 ```
 
-Ở mẫu trên, factory có thể giữ một connection pool dùng chung thuộc quyền sở hữu của composition root, trong khi **caller sở hữu thời gian sử dụng session cụ thể**. Không nên để service tự đóng pool sau mỗi lần dùng session. Cũng không nên giả định DI container sẽ tự gọi `close()` với mọi object được tạo theo yêu cầu: quy tắc cleanup của singleton, request, prototype/transient và object được tạo thủ công có thể khác nhau.
+In the pattern above, the factory may hold a shared connection pool owned by the composition root, while **the caller owns the lifetime of the specific session**. You should not let the service close the entire pool after each session. Nor should you assume a DI container will automatically call `close()` on every on-demand created object: cleanup rules for singletons, request-scoped, prototype/transient, and manually created objects can differ.
 
-## 9. Tăng độ rõ của API khi yêu cầu tạo phức tạp
+## 9. Improving API Clarity When Creation Requirements Are Complex
 
-Nếu factory bắt đầu có nhiều tham số cùng kiểu, dễ truyền nhầm:
+If a factory starts taking many parameters of the same type, it is easy to pass them in the wrong order:
 
 ```java
-// Kho hieu neu ca tenantId, bookingId, localeCode deu la String:
+// Hard to read if tenantId, bookingId, and localeCode are all String:
 createFor(String tenantId, String bookingId,
           String localeCode, ReceiptFormat format);
 ```
 
-Khi đó, có thể đóng gói **tham số của một yêu cầu tạo** thành object có tên và kiểm tra bất biến:
+In that case, you can group **the parameters of a creation request** into a named object with invariant checks:
 
 ```java
-// Minh hoa thiet ke API, khong thuoc chuong trinh chay o muc 5.
+// API design illustration, not part of the runnable program in section 5.
 interface BookingReceiptFactory {
     BookingReceipt createFor(ReceiptRequest request);
 }
@@ -552,70 +552,70 @@ final class ReceiptRequest {
 }
 ```
 
-Điểm cốt lõi không thay đổi: `ReceiptRequest` **có kiểu cụ thể cho nghiệp vụ**, còn factory trả về `BookingReceipt`. Object tham số có ích khi có nhiều trường hoặc cần xác thực chung; không nhất thiết tạo thêm class request nếu chữ ký ban đầu đã ngắn và rõ.
+The core idea stays the same: `ReceiptRequest` **is strongly typed for the business domain**, and the factory returns `BookingReceipt`. A parameter object helps when there are many fields or shared validation is needed; there is no need to add a request class if the initial signature is already short and clear.
 
-Khi số biến thể tăng, factory có thể sử dụng bảng ánh xạ `ReceiptFormat → ReceiptBuilder` hoặc các chiến lược đã được inject tại composition root. Chỉ nên làm điều đó khi số biến thể thật sự khiến một `switch` khó duy trì; tránh xây dựng một container thu nhỏ với key `String` và object tổng quát chỉ để chọn hai loại kết quả.
+When the number of variants grows, the factory can use a mapping table `ReceiptFormat → ReceiptBuilder` or strategies injected at the composition root. Do this only when the variant count genuinely makes a `switch` hard to maintain; avoid building a miniature container with `String` keys and generic objects just to pick between two result types.
 
-## 10. Anti-pattern thường gặp
+## 10. Common Anti-Patterns
 
-### 10.1. Factory tổng quát biến thành service locator
+### 10.1. Generic Factory Turning Into a Service Locator
 
 ```java
-// Phac thao anti-pattern:
+// Anti-pattern sketch:
 Object get(String componentName, Object... parameters);
 ```
 
-Nếu mọi service đều phụ thuộc vào `GlobalFactory` để lấy repository, gateway, clock, renderer bằng khóa chuỗi, chữ ký constructor không còn cho thấy service thực sự cần những gì. Lúc này factory đã trở thành **service locator** trá hình. Nên inject trực tiếp những cộng tác viên ổn định, và chỉ inject factory chuyên biệt khi có nhu cầu **tạo đối tượng động** thật sự.
+If every service depends on `GlobalFactory` to fetch repositories, gateways, clocks, and renderers by string key, constructor signatures no longer show what the service actually needs. At that point, the factory has become a **Service Locator** in disguise. Inject stable collaborators directly, and inject a specialized factory only when there is a genuine need for **dynamic object creation**.
 
-### 10.2. Chuyển toàn bộ business logic vào factory
+### 10.2. Moving All Business Logic Into the Factory
 
-Factory cần biết **cách tạo biên nhận hợp lệ**, nhưng không nên tự ý xác nhận thanh toán, cập nhật tồn kho hoặc gửi email chỉ vì đã được gọi để tạo một biên nhận. Nếu một phương thức có cả quy trình nghiệp vụ dài, cần xem trách nhiệm thuộc về application service hay domain service. Việc tạo có thể có kiểm tra bất biến, nhưng nên tránh side effect không được hợp đồng công bố.
+The factory needs to know **how to construct a valid receipt**, not take it upon itself to confirm payments, update inventory, or send emails merely because it was asked to create a receipt. If one method executes an entire long business workflow, evaluate whether that responsibility belongs to an application service or domain service. Creation may validate invariants, but should avoid undisclosed side effects.
 
-### 10.3. Factory trả kiểu chung chung rồi ép kiểu
+### 10.3. Factory Returning a Generic Type That Requires Casting
 
 ```java
-// Phac thao API khong an toan ve kieu:
+// Type-unsafe API sketch:
 HtmlBookingReceipt receipt =
     (HtmlBookingReceipt) genericFactory.create("html", booking);
 ```
 
-Thay vào đó, caller có thể nhận `BookingReceipt` qua `BookingReceiptFactory.createFor(...)` và sử dụng những thao tác được hợp đồng cho phép. Nếu caller cần hành vi chỉ có ở HTML, hãy xem lại việc định nghĩa hợp đồng hoặc tách API chuyên biệt, thay vì ép kiểu sau mỗi lời gọi.
+Instead, the caller can receive `BookingReceipt` via `BookingReceiptFactory.createFor(...)` and use operations permitted by the contract. If the caller needs HTML-specific behavior, revisit the contract definition or split out a specialized API rather than casting after every call.
 
-### 10.4. Coi factory là lối tắt để giữ state request trong singleton
+### 10.4. Treating the Factory as a Shortcut to Hold Request State in a Singleton
 
-Đừng đưa `bookingId` của lần gọi gần nhất vào trường mutable của factory dùng chung. Nếu object được tạo phụ thuộc vào request, truyền dữ liệu đó **ngay khi gọi phương thức tạo**. Chỉ lưu trạng thái trong factory khi đó là trạng thái có phạm vi, đồng bộ và quyền sở hữu được thiết kế rõ.
+Do not store the `bookingId` of the most recent call in a mutable field of a shared factory. If the created object depends on the request, pass that data **directly when calling the creation method**. Store state in a factory only when that state has clearly designed scope, synchronization, and ownership.
 
-### 10.5. Giấu lựa chọn triển khai hạ tầng trong factory nghiệp vụ
+### 10.5. Hiding Infrastructure Implementation Choices Inside a Business Factory
 
-`BookingReceiptFactory` không nên tự đọc `System.getenv("DATABASE_URL")` và khởi tạo repository tùy tiện. Cấu hình môi trường thuộc composition root hoặc factory hạ tầng chuyên trách. Factory biên nhận chỉ nhận những cộng tác viên và cấu hình đã được cấp để tạo biên nhận; nếu có nhu cầu truy xuất dữ liệu, hợp đồng phụ thuộc ấy phải được khai báo rõ ràng.
+`BookingReceiptFactory` should not read `System.getenv("DATABASE_URL")` and instantiate repositories arbitrarily. Environment configuration belongs to the composition root or a dedicated infrastructure factory. The receipt factory only receives the collaborators and configuration supplied to it for building receipts; if data access is needed, that dependency contract must be declared explicitly.
 
-### 10.6. Mặc định mọi lần gọi `get()` hoặc `create()` đều có instance mới
+### 10.6. Assuming Every `get()` or `create()` Call Yields a New Instance
 
-Một `Supplier<T>` có thể trả singleton đã cache. Một factory có thể trả đối tượng dùng chung nếu hợp đồng cho phép. Hãy xác định **identity, trạng thái và vòng đời** trước khi kiểm thử số lượng instance hoặc giả định về thread-safety.
+A `Supplier<T>` may return a cached singleton. A factory may return a shared object if its contract allows. Clarify **identity, state, and lifecycle** before asserting instance counts or assuming thread safety.
 
-## 11. Quy trình thiết kế factory theo nhu cầu nghiệp vụ
+## 11. Process for Designing a Factory for a Business Need
 
-1. **Xác định tình huống cần tạo:** service cần đối tượng mới lúc nào, thông tin nào chỉ xuất hiện khi đó?
-2. **Đặt tên theo nghiệp vụ:** `BookingReceiptFactory`, `createFor(Booking, ReceiptFormat)` rõ hơn `GeneralFactory.create(String, Object...)`.
-3. **Chọn kiểu đầu vào và đầu ra:** dùng domain type, enum hoặc object yêu cầu có bất biến; tránh trả `Object`.
-4. **Tách dữ liệu động và phụ thuộc ổn định:** dữ liệu request vào phương thức tạo; clock, policy hay adapter cần dùng vào constructor factory.
-5. **Đặt quyết định lắp ghép ở composition root:** chọn implementation của factory, inject factory qua constructor vào service.
-6. **Làm rõ ngữ nghĩa tạo:** tạo mới hay có thể cache; ai sở hữu object và ai đóng tài nguyên nếu có.
-7. **Kiểm thử riêng service và factory:** service kiểm tra ủy quyền; factory kiểm tra quy tắc tạo, tham số sai, identity, thời điểm và loại kết quả.
-8. **Đánh giá độ phức tạp:** nếu không có nhu cầu tạo động đáng kể, có thể dùng constructor injection trực tiếp hoặc một lệnh `new` đơn giản.
+1. **Identify the creation scenario:** when does the service need a new object, and which data appears only then?
+2. **Name it in business terms:** `BookingReceiptFactory`, `createFor(Booking, ReceiptFormat)` is clearer than `GeneralFactory.create(String, Object...)`.
+3. **Choose input and output types:** use domain types, enums, or validated request objects; avoid returning `Object`.
+4. **Separate dynamic data from stable dependencies:** request data goes into the creation method; clocks, policies, or adapters go into the factory constructor.
+5. **Keep wiring decisions at the composition root:** pick the factory implementation and inject the factory via constructor into the service.
+6. **Clarify creation semantics:** fresh creation or cacheable; who owns the object and who closes resources if any.
+7. **Test service and factory separately:** service tests verify delegation; factory tests verify creation rules, bad parameters, identity, timestamps, and result types.
+8. **Assess complexity:** if there is no significant dynamic creation need, direct constructor injection or a simple `new` may suffice.
 
-## 12. Bài tập tự luyện
+## 12. Self-Practice Exercises
 
-**Bài 1 — Nhận diện nhu cầu factory.** `ReportService` cần xuất báo cáo ra CSV hoặc JSON theo lựa chọn của từng request. Hãy đề xuất một interface như `ReportExportFactory`, kiểu enum `ExportFormat` và kiểu đối tượng kết quả `ReportExport`. Chỉ rõ tham số nào thuộc constructor của factory, tham số nào thuộc method tạo.
+**Exercise 1 — Identify the factory need.** `ReportService` must export reports to CSV or JSON depending on each request's choice. Propose an interface like `ReportExportFactory`, an `ExportFormat` enum, and a `ReportExport` result type. Indicate which parameters belong to the factory's constructor and which belong to the creation method.
 
-**Bài 2 — So sánh với provider.** Một `JobRunner` cần một `JobContext` mới cho mỗi job, nhưng context không nhận tham số nào từ runner. Hãy dùng `Supplier<JobContext>` rồi giải thích khi nào cần interface `JobContextFactory.createFor(JobId id)` thay thế.
+**Exercise 2 — Compare with a provider.** A `JobRunner` needs a fresh `JobContext` for each job, yet the context takes no parameters from the runner. Use `Supplier<JobContext>`, then explain when you would replace it with `JobContextFactory.createFor(JobId id)`.
 
-**Bài 3 — Loại bỏ service locator.** Service có mã `registry.get("receiptFactory")` rồi ép kiểu. Hãy thay bằng constructor `BookingService(BookingReceiptFactory receiptFactory)` và cho composition root tạo implementation cụ thể.
+**Exercise 3 — Eliminate the service locator.** A service contains `registry.get("receiptFactory")` followed by a cast. Replace it with a `BookingService(BookingReceiptFactory receiptFactory)` constructor and let the composition root instantiate the concrete implementation.
 
-**Bài 4 — Kiểm thử dữ liệu động.** Mở rộng `TypedReceiptFactoryTest` với hai booking `BK-1` và `BK-2`. Dùng cùng instance `DefaultBookingReceiptFactory`, tạo hai biên nhận và kiểm tra mỗi biên nhận giữ đúng `bookingId` của nó; không có trường trạng thái dùng chung giữ booking cuối cùng.
+**Exercise 4 — Test dynamic data.** Extend `TypedReceiptFactoryTest` with two bookings `BK-1` and `BK-2`. Using the same `DefaultBookingReceiptFactory` instance, create two receipts and verify each receipt retains its own `bookingId`; no shared state field holds the last booking.
 
-**Bài 5 — Quy tắc vòng đời.** Một `ExportSessionFactory` được dùng chung nhưng mỗi `ExportSession` mở một stream mới. Hãy xác định nơi gọi `close()` cho stream, factory có được tự đóng stream ngay khi trả session không, và ai chịu trách nhiệm đóng tài nguyên dùng chung khi ứng dụng dừng.
+**Exercise 5 — Lifecycle rules.** An `ExportSessionFactory` is shared, yet each `ExportSession` opens a new stream. Determine where `close()` is called for the stream, whether the factory may close the stream right upon returning the session, and who is responsible for closing shared resources when the application stops.
 
-**Bài 6 — Có thật sự cần factory?** Một `DiscountCalculator` bất biến, dùng lại cho mọi request và không cần input khi tạo. Hãy đánh giá lợi ích thực tế của việc inject `DiscountCalculatorFactory` so với inject thẳng `DiscountCalculator`. *Gợi ý:* ưu tiên cách đơn giản khi không có nhu cầu tạo mới hoặc chọn biến thể ở thời điểm chạy.
+**Exercise 6 — Is a factory really needed?** An immutable `DiscountCalculator` is reused across all requests and requires no input at creation time. Evaluate the practical benefit of injecting `DiscountCalculatorFactory` versus injecting `DiscountCalculator` directly. *Hint:* prefer the simpler approach when there is no need to create fresh instances or select variants at runtime.
 
-Factory có kiểu rõ ràng phát huy giá trị khi một nhu cầu nghiệp vụ đòi hỏi **tạo đối tượng vào đúng thời điểm**, với **đầu vào cụ thể**, **đầu ra được kiểm tra kiểu** và **ngữ nghĩa vòng đời rõ ràng**. Constructor injection và composition root vẫn quyết định cách cấp factory cho service; factory chịu trách nhiệm tạo các đối tượng động khi service cần. Đó là cách dùng DI/IoC mà vẫn giữ các phụ thuộc dễ đọc, dễ thay thế và dễ kiểm thử bằng Java thuần trước khi chuyển sang DI container.
+A strongly typed factory proves its worth when a business need requires **creating an object at the right time**, with **specific inputs**, **type-checked outputs**, and **clear lifecycle semantics**. Constructor injection and the composition root still decide how the factory is supplied to the service; the factory takes care of building dynamic objects when the service needs them. That is how to apply DI/IoC while keeping dependencies readable, replaceable, and easy to test in plain Java before adopting a DI container.

@@ -1,19 +1,19 @@
-# Khác biệt giữa scope singleton của container và mẫu Singleton
+# Difference Between a Container's Singleton Scope and the Singleton Pattern
 
-Trong **Dependency Injection (DI)**, từ *singleton* xuất hiện trong hai ngữ cảnh dễ bị đánh đồng:
+In **Dependency Injection (DI)**, the word *singleton* appears in two contexts that are easily conflated:
 
-- **Singleton scope của DI container:** container **tái sử dụng một instance cho một đăng ký phụ thuộc (binding/bean definition)** trong phạm vi quản lý của nó.
-- **Mẫu thiết kế Singleton (Singleton pattern):** chính lớp/kiểu tự kiểm soát việc tạo và truy cập instance duy nhất theo phạm vi bảo đảm của cách triển khai.
+- **DI container singleton scope:** the container **reuses one instance for a dependency registration (binding/bean definition)** within its management boundary.
+- **The Singleton design pattern:** the class/type itself controls the creation and access of a single instance within the boundary guaranteed by its implementation.
 
-Cả hai đều có thể khiến nhiều đối tượng nhận **cùng một tham chiếu**, nhưng khác nhau ở **ai kiểm soát số lượng instance, tính duy nhất được tính trong phạm vi nào, khả năng cấu hình, thay thế và quản lý vòng đời**.
+Both can cause multiple objects to receive **the same reference**, but they differ in **who controls the instance count, the scope within which uniqueness holds, configurability, substitutability, and lifecycle management**.
 
-Bài học thuộc chương **Vòng đời và phạm vi** của module **Dependency Injection**. Ta sẽ phân biệt hai khái niệm, mô phỏng singleton scope bằng Java thuần, lắp ghép ở *composition root*, kiểm tra identity của instance, rồi xét thread safety, scope và vòng đời trước khi dùng DI container thật.
+This lesson belongs to the **Lifecycle and Scopes** chapter of the **Dependency Injection** module. We will distinguish the two concepts, simulate singleton scope in plain Java, wire at the *composition root*, verify instance identity, and examine thread safety, scope, and lifecycle before using a real DI container.
 
-## 1. Bắt đầu với câu hỏi “duy nhất ở đâu?”
+## 1. Starting with the Question “Unique Where?”
 
-Giả sử **BillingService** và **ShippingService** đều ghi sự kiện vào một **AuditRecorder**. Ứng dụng muốn hai service cùng sử dụng **một recorder trong một lần chạy** để theo dõi sự kiện tập trung.
+Suppose **BillingService** and **ShippingService** both log events to an **AuditRecorder**. The application wants both services to use **one recorder during a single run** to track events centrally.
 
-Với DI thủ công, ta có thể viết:
+With manual DI, we can write:
 
 ```java
 AuditRecorder shared = new AuditRecorder();
@@ -21,25 +21,25 @@ BillingService billing = new BillingService(shared);
 ShippingService shipping = new ShippingService(shared);
 ```
 
-Mã lắp ghép tạo một recorder rồi truyền **đúng instance đó** vào hai constructor. Không cần sửa **AuditRecorder** thành Singleton pattern, cũng không cần container. Quan hệ chia sẻ được quyết định **tại composition root**.
+The wiring code creates one recorder and passes **that exact instance** into both constructors. There is no need to turn **AuditRecorder** into the Singleton pattern, nor is a container required. The sharing relationship is decided **at the composition root**.
 
-Với *singleton scope*, container tự động hóa việc này: đối với một binding cụ thể, mỗi lần yêu cầu dependency trong scope, container cấp lại cùng instance. Trong khi đó, Singleton pattern thường đặt chính sách chỉ có một instance **bên trong lớp**, qua constructor riêng tư và một điểm truy cập tĩnh.
+With *singleton scope*, the container automates this: for a specific binding, whenever the dependency is requested within that scope, the container supplies the same instance again. By contrast, the Singleton pattern usually places the single-instance policy **inside the class**, via a private constructor and a static access point.
 
-| Câu hỏi | Singleton scope của container | Singleton pattern |
+| Question | Container singleton scope | Singleton pattern |
 | --- | --- | --- |
-| **Ai kiểm soát số lượng instance?** | Container và cấu hình binding ở composition root | Lớp và cơ chế truy cập mà nó triển khai |
-| **Một instance được tính theo đâu?** | Thường **mỗi binding** trong một **container/context** | Phạm vi mà cách triển khai bảo đảm; instance tĩnh thường gắn với một **class loader** của Java |
-| **Hai container có thể tạo hai instance?** | Có, nếu từng container tự tạo binding độc lập | Hai container dùng cùng class loader và gọi cùng điểm truy cập tĩnh có thể nhận chung object |
-| **Hai binding cùng một kiểu có thể tạo hai instance?** | Có; mỗi binding quản lý instance riêng | Lớp bị giới hạn bằng điểm truy cập tĩnh duy nhất thường không cho caller lựa chọn nhiều instance |
-| **Có cần constructor riêng tư?** | Không; container có thể tái sử dụng object của lớp bình thường | Thường có constructor private hoặc dùng enum |
-| **Có thể tiêm fake trong test?** | Thường dễ nếu mã nghiệp vụ phụ thuộc vào hợp đồng qua constructor | Khó hơn khi service gọi trực tiếp phương thức tĩnh để lấy global instance |
-| **Ai đóng tài nguyên?** | Theo lifecycle contract của container và registration | Cần cơ chế cleanup riêng; lớp không tự có lifecycle do là Singleton |
+| **Who controls the number of instances?** | The container and binding configuration at the composition root | The class and the access mechanism it implements |
+| **Within what boundary is one instance counted?** | Usually **per binding** within a **container/context** | The scope guaranteed by the implementation; a static instance is typically tied to a Java **class loader** |
+| **Can two containers create two instances?** | Yes, if each container creates its bindings independently | Two containers sharing the same class loader and calling the same static access point may receive the same object |
+| **Can two bindings of the same type create two instances?** | Yes; each binding manages its own instance | A class restricted by a single static access point usually prevents callers from choosing multiple instances |
+| **Is a private constructor required?** | No; the container can reuse instances of ordinary classes | Usually has a private constructor or uses an enum |
+| **Can a fake be injected in tests?** | Usually easy if business code depends on a contract via constructor | Harder when a service directly calls a static method to fetch a global instance |
+| **Who closes resources?** | According to the container and registration's lifecycle contract | Needs a separate cleanup mechanism; a class does not gain a lifecycle merely by being a Singleton |
 
-**Điểm cốt lõi:** singleton không tự có nghĩa “chỉ tồn tại đúng một đối tượng kiểu này trong toàn JVM, mọi class loader, mọi tiến trình hoặc mọi máy chủ”.
+**Key takeaway:** singleton does not automatically mean “only one object of this type exists across the entire JVM, all class loaders, all processes, or all servers.”
 
-## 2. Singleton scope thuộc về một đăng ký trong container
+## 2. Singleton Scope Belongs to a Registration in the Container
 
-**Binding** hay **registration** là quy tắc chỉ ra implementation nào sẽ được cung cấp cho một dependency. Tùy DI container, binding được nhận diện bằng kiểu, tên, qualifier, khóa hoặc định nghĩa bean. Khi một binding có **singleton scope**, container thường ghi nhớ instance đã tạo và cấp lại đúng object đó cho các consumer trong cùng phạm vi.
+A **binding** or **registration** is the rule specifying which implementation will be supplied for a dependency. Depending on the DI container, a binding is identified by type, name, qualifier, key, or bean definition. When a binding has **singleton scope**, the container typically remembers the created instance and supplies that exact object to consumers within the same scope.
 
 ```mermaid
 flowchart TD
@@ -49,25 +49,25 @@ flowchart TD
     Billing["BillingService"]
     Shipping["ShippingService"]
     Root --> Binding
-    Binding -->|"tạo và ghi nhớ"| Shared
+    Binding -->|"creates and caches"| Shared
     Root --> Billing
     Root --> Shipping
-    Billing -->|"được tiêm"| Shared
-    Shipping -->|"được tiêm"| Shared
+    Billing -->|"injected"| Shared
+    Shipping -->|"injected"| Shared
 ```
 
-Hai service có thể được container **tạo mới mỗi lần** nhưng vẫn nhận cùng **AuditRecorder A**. Scope của một phụ thuộc không tự áp đặt scope lên toàn bộ đối tượng đang sử dụng phụ thuộc đó.
+The two services can be **newly created each time** by the container while still receiving the same **AuditRecorder A**. A dependency's scope does not automatically impose that scope on all objects using it.
 
-### Cùng kiểu không đồng nghĩa cùng binding
+### Same Type Does Not Mean Same Binding
 
-Ứng dụng có thể có hai đăng ký cho **AuditRecorder**:
+An application can have two registrations for **AuditRecorder**:
 
-- **primaryAudit** dùng ghi sự kiện nghiệp vụ; trong binding này, mọi consumer chia sẻ một instance.
-- **secondaryAudit** dùng ghi sự kiện quản trị; binding này cũng tái sử dụng một instance, nhưng là instance khác.
+- **primaryAudit** used for recording business events; within this binding, all consumers share one instance.
+- **secondaryAudit** used for recording administrative events; this binding also reuses one instance, but a different instance.
 
-Như vậy **cùng một kiểu** vẫn có thể có **nhiều instance singleton-scoped**, vì tính duy nhất được xét **trong từng binding**. Ví dụ với Spring, singleton bean thường có nghĩa **một instance cho mỗi bean definition trong một application context**. Hai bean definition cùng class hoặc hai application context khác nhau có thể có các instance khác nhau. Không nên suy diễn quy tắc toàn JVM chỉ từ tên annotation.
+Thus, **the same type** can still have **multiple singleton-scoped instances**, because uniqueness is evaluated **per binding**. For example, in Spring, a singleton bean normally means **one instance per bean definition within one application context**. Two bean definitions of the same class or two different application contexts can have different instances. You should not infer JVM-wide rules solely from an annotation name.
 
-### Container độc lập và quan hệ chia sẻ
+### Independent Containers and Sharing Relationships
 
 ```mermaid
 flowchart LR
@@ -77,11 +77,11 @@ flowchart LR
     BB --> BI["AuditRecorder B"]
 ```
 
-Khi mỗi container **tự tạo** dependency, chúng thường sở hữu các instance riêng. Tuy nhiên, nếu composition root chủ động cung cấp **cùng object có sẵn** cho cả hai container, chúng vẫn có thể cùng dùng object ấy. Scope nói về **chính sách tái sử dụng trong binding**, không bắt buộc mọi container phải có các object khác nhau.
+When each container **creates dependencies itself**, they usually own separate instances. However, if the composition root actively supplies **the same existing object** to both containers, they can still share that object. Scope describes the **reuse policy within a binding**, not a requirement that every container have distinct objects.
 
-## 3. Singleton pattern nằm trong chính lớp
+## 3. The Singleton Pattern Lives Inside the Class Itself
 
-Một cách viết Singleton pattern thường gặp:
+A common way to write the Singleton pattern:
 
 ```java
 public final class GlobalAuditRegistry {
@@ -97,37 +97,37 @@ public final class GlobalAuditRegistry {
 }
 ```
 
-Các lời gọi **getInstance()** từ mã dùng cùng định nghĩa lớp trong cùng class loader trả về cùng đối tượng. Constructor **private** ngăn mã ngoài tạo object bằng constructor thông thường; trường **static final** được khởi tạo theo cơ chế khởi tạo lớp của Java.
+Calls to **getInstance()** from code using the same class definition in the same class loader return the same object. The **private** constructor prevents external code from creating objects with a normal constructor; the **static final** field is initialized according to Java's class initialization rules.
 
-Một service sử dụng Singleton trực tiếp có thể viết:
+A service using a Singleton directly might be written as:
 
 ```java
 final class ShippingService {
     void ship() {
         GlobalAuditRegistry.getInstance();
-        // Các thao tác còn lại...
+        // Remaining operations...
     }
 }
 ```
 
-Lúc này service **tự tra cứu một phụ thuộc toàn cục**. Constructor không thể hiện nhu cầu dùng registry; test khó cung cấp một recorder riêng. Nếu registry giữ trạng thái mutable, nhiều bài test hoặc nhiều tác vụ có thể ảnh hưởng lẫn nhau.
+Here, the service **looks up a global dependency itself**. Its constructor does not reveal the need for a registry; tests struggle to supply a separate recorder. If the registry holds mutable state, multiple tests or multiple tasks can interfere with each other.
 
-**Giới hạn của tính duy nhất:** trường static gắn với **định nghĩa lớp được nạp bởi một class loader**. Các class loader khác nhau có thể nạp những định nghĩa lớp độc lập; các JVM hoặc tiến trình cũng không chia sẻ bộ nhớ static. Một số cách triển khai Singleton còn cần lưu ý reflection hoặc serialization. Vì vậy, không thể dùng một Singleton cục bộ trong JVM để bảo đảm tính duy nhất trên toàn hệ thống phân tán.
+**Limits of uniqueness:** a static field is tied to **a class definition loaded by one class loader**. Different class loaders can load independent class definitions; separate JVMs or processes also do not share static memory. Some Singleton implementations must also watch out for reflection or serialization. Therefore, a JVM-local Singleton cannot be used to guarantee uniqueness across a distributed system.
 
-Đôi khi Singleton pattern được triển khai bằng một **enum** để tận dụng bảo đảm riêng của Java về instance, khởi tạo và serialization. Dù bằng enum hay trường static, đây vẫn là **chính sách do kiểu quản lý**, khác với chính sách của một registration trong DI container.
+Sometimes the Singleton pattern is implemented with an **enum** to leverage Java's built-in guarantees around instances, initialization, and serialization. Whether via an enum or a static field, this remains a **policy managed by the type itself**, distinct from the policy of a registration in a DI container.
 
-## 4. Thực hành Java 17: mô phỏng singleton-scoped binding
+## 4. Java 17 Practice: Simulating a Singleton-Scoped Binding
 
-Ví dụ sau dùng một lớp **SingletonBinding<T>** rất nhỏ: binding giữ một factory, tạo instance nhiều nhất một lần rồi trả lại object đó ở các lần yêu cầu tiếp theo. Một **MiniContainer** có hai binding riêng cùng kiểu, còn **GlobalSingleton** thể hiện Singleton pattern bằng trường static.
+The following example uses a tiny **SingletonBinding<T>** class: the binding holds a factory, creates the instance at most once, and returns that object on subsequent requests. A **MiniContainer** holds two separate bindings of the same type, while **GlobalSingleton** demonstrates the Singleton pattern using a static field.
 
-Đây chỉ là **mô phỏng dùng cho học tập**, chưa phải DI container hoàn chỉnh: không có cơ chế tự phát hiện dependency graph, qualifier tự động, kiểm tra chu trình hoặc lifecycle callback. Mục đích là quan sát **identity và phạm vi tái sử dụng**. Lưu toàn bộ mã vào **Main.java**:
+This is only a **simulation for learning**, not a complete DI container: there is no automatic dependency graph discovery, automatic qualifiers, cycle detection, or lifecycle callbacks. The goal is to observe **identity and reuse scope**. Save the full code to **Main.java**:
 
 ```java
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
-// Mỗi binding quản lý tối đa một instance.
+// Each binding manages at most one instance.
 final class SingletonBinding<T> {
     private final Supplier<? extends T> factory;
     private T instance;
@@ -147,7 +147,7 @@ final class SingletonBinding<T> {
     }
 }
 
-// Một lớp bình thường, không tự áp đặt Singleton pattern.
+// An ordinary class that does not impose the Singleton pattern on itself.
 final class AuditRecorder {
     private final AtomicInteger events = new AtomicInteger();
 
@@ -185,7 +185,7 @@ final class ShippingService {
     }
 }
 
-// Mỗi MiniContainer sở hữu hai binding cùng kiểu AuditRecorder.
+// Each MiniContainer owns two bindings of the same type AuditRecorder.
 final class MiniContainer {
     private final SingletonBinding<AuditRecorder> primaryAudit =
             new SingletonBinding<>(AuditRecorder::new);
@@ -200,7 +200,7 @@ final class MiniContainer {
         return secondaryAudit.get();
     }
 
-    // Service được tạo theo yêu cầu nhưng nhận cùng primaryAudit.
+    // Services are created on demand but receive the same primaryAudit.
     BillingService billing() {
         return new BillingService(primaryAudit());
     }
@@ -210,7 +210,7 @@ final class MiniContainer {
     }
 }
 
-// Singleton pattern: lớp tự quản lý điểm truy cập static.
+// Singleton pattern: the class itself manages a static access point.
 final class GlobalSingleton {
     private static final GlobalSingleton INSTANCE = new GlobalSingleton();
 
@@ -229,34 +229,34 @@ public class Main {
         AuditRecorder a1 = first.primaryAudit();
         AuditRecorder a2 = first.primaryAudit();
         check(a1 == a2,
-                "Cùng binding trong container phải trả cùng instance");
+                "Same binding in a container must return the same instance");
 
         BillingService billing = first.billing();
         ShippingService shipping = first.shipping();
         billing.charge();
         shipping.ship();
         check(a1.eventCount() == 2,
-                "Hai service phải dùng cùng recorder");
+                "Both services must use the same recorder");
 
-        // Cùng kiểu nhưng thuộc hai singleton binding độc lập.
+        // Same type, but belonging to two independent singleton bindings.
         AuditRecorder secondary = first.secondaryAudit();
         check(a1 != secondary,
-                "Hai binding cùng kiểu có thể có hai instance");
+                "Two bindings of the same type can have two instances");
         check(secondary == first.secondaryAudit(),
-                "Binding thứ hai cũng tái sử dụng instance");
+                "The second binding also reuses its instance");
         check(secondary.eventCount() == 0,
-                "Binding thứ hai không nhận sự kiện của binding đầu");
+                "The second binding does not receive the first binding's events");
 
-        // Container mới có bộ binding mới.
+        // A new container has a new set of bindings.
         MiniContainer second = new MiniContainer();
         check(first.primaryAudit() != second.primaryAudit(),
-                "Hai container tự tạo instance riêng");
+                "Two containers create separate instances");
 
-        // Singleton pattern không phụ thuộc MiniContainer.
+        // Singleton pattern does not depend on MiniContainer.
         GlobalSingleton global1 = GlobalSingleton.getInstance();
         GlobalSingleton global2 = GlobalSingleton.getInstance();
         check(global1 == global2,
-                "Singleton pattern dùng chung instance trong class loader");
+                "Singleton pattern shares an instance within the class loader");
 
         System.out.println("PASS");
     }
@@ -269,55 +269,55 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or higher**:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 PASS
 ```
 
-Các tình huống được xác minh:
+Verified scenarios:
 
-1. Hai lần resolve **primaryAudit** trong cùng container trả về **cùng identity**.
-2. **BillingService** và **ShippingService** nhận cùng recorder, vì vậy tổng số sự kiện là 2.
-3. **primaryAudit** và **secondaryAudit** có **hai instance riêng** dù cùng kiểu; mỗi binding vẫn tái sử dụng object của chính nó.
-4. Hai **MiniContainer** độc lập tự tạo hai recorder riêng.
-5. **GlobalSingleton.getInstance()** dựa vào trường static, không dựa vào lifecycle của MiniContainer.
+1. Two resolutions of **primaryAudit** in the same container return **the same identity**.
+2. **BillingService** and **ShippingService** receive the same recorder, so the total event count is 2.
+3. **primaryAudit** and **secondaryAudit** have **two separate instances** despite having the same type; each binding still reuses its own object.
+4. Two independent **MiniContainer** instances create two separate recorders.
+5. **GlobalSingleton.getInstance()** relies on a static field, not on the lifecycle of MiniContainer.
 
-Toán tử **==** với tham chiếu kiểm tra **identity**. Không thay bằng **equals()** nếu muốn biết hai biến có trỏ tới đúng một object hay không; hai object có thể bằng nhau về giá trị mà vẫn khác identity.
+The **==** operator on references checks **identity**. Do not substitute **equals()** if you want to know whether two variables point to the exact same object; two objects can be equal by value while still having different identities.
 
-Phương thức **SingletonBinding.get()** dùng **synchronized** để bảo đảm việc tạo instance không bị thực hiện đồng thời nhiều lần trên cùng binding. Điều này **không** làm mọi phương thức của dependency trả về trở nên thread-safe. Riêng recorder ở ví dụ dùng **AtomicInteger** để đếm sự kiện; một recorder ghi danh sách mutable hoặc sử dụng network client vẫn cần đánh giá riêng.
+**SingletonBinding.get()** uses **synchronized** to ensure instance creation does not run concurrently multiple times on the same binding. This **does not** make every method of the returned dependency thread-safe. The recorder in this example uses **AtomicInteger** to count events; a recorder writing to a mutable list or using a network client still requires separate evaluation.
 
-## 5. Scope quyết định phạm vi tái sử dụng và vòng đời
+## 5. Scope Determines Reuse Boundary and Lifecycle
 
-Một object singleton-scoped được tạo hoặc cấp sẵn theo quy tắc của container và dùng lại trong **phạm vi context** đó. Khi context kết thúc, container **có thể** hỗ trợ lifecycle callback, đóng dependency hoặc chạy cleanup **theo hợp đồng và cấu hình cụ thể**. Không phải mọi container đều tự động gọi **close()** trên mọi object được đăng ký.
+A singleton-scoped object is created or provisioned according to container rules and reused within that **context boundary**. When the context ends, the container **may** support lifecycle callbacks, closing dependencies, or running cleanup **according to its specific contract and configuration**. Not every container automatically calls **close()** on every registered object.
 
-Một instance tĩnh theo Singleton pattern thường được giữ đến khi lớp/class loader không còn sử dụng hoặc chương trình kết thúc. Nếu instance giữ socket, file, thread pool hoặc tài nguyên cần giải phóng sớm, lớp hoặc mã điều phối phải có cơ chế dọn dẹp rõ ràng. Singleton pattern không tự mang lại lifecycle manager.
+A static instance following the Singleton pattern is usually kept until the class/class loader is no longer in use or the program exits. If the instance holds sockets, files, thread pools, or resources that must be released earlier, the class or coordinating code must provide an explicit cleanup mechanism. The Singleton pattern does not bring a lifecycle manager with it.
 
-| Đặc điểm | Singleton-scoped binding | Instance tĩnh của Singleton pattern |
+| Characteristic | Singleton-scoped binding | Static instance of Singleton pattern |
 | --- | --- | --- |
-| **Khởi tạo** | Eager hoặc lazy tùy container và cấu hình | Theo cách triển khai; static final được tạo khi lớp được khởi tạo |
-| **Tái sử dụng** | Các lần resolve cùng binding/context | Các lần truy cập cùng điểm static của lớp |
-| **Kết thúc vòng đời** | Thường theo context và lifecycle contract | Thường gắn với lớp/class loader hoặc cleanup riêng |
-| **Thay implementation** | Đổi registration tại composition root | Service gọi trực tiếp lớp static cần thay thiết kế hoặc thêm abstraction |
-| **Tạo nhiều cấu hình trong một JVM** | Nhiều context/binding có thể có instance riêng | Điểm truy cập tĩnh thường làm việc tạo nhiều instance cấu hình khác nhau khó hơn |
+| **Initialization** | Eager or lazy depending on container and configuration | Depends on implementation; `static final` is created when the class is initialized |
+| **Reuse** | Resolutions of the same binding/context | Accesses to the same static point of the class |
+| **End of lifecycle** | Usually tied to context and lifecycle contract | Usually tied to the class/class loader or custom cleanup |
+| **Swapping implementations** | Change registration at the composition root | Services calling the static class directly require redesign or an added abstraction |
+| **Multiple configurations in one JVM** | Multiple contexts/bindings can have separate instances | A static access point usually makes creating differently configured instances harder |
 
-### Một singleton-scoped dependency không biến mọi consumer thành singleton
+### A Singleton-Scoped Dependency Does Not Turn Every Consumer Into a Singleton
 
-Container có thể tạo **BillingService** mới mỗi lần resolve nhưng luôn tiêm cùng **AuditRecorder**. Ngược lại, service có scope singleton cũng có thể nhận dependency theo request **khi cách truy cập được thiết kế phù hợp**, chẳng hạn nhận context qua tham số hoặc provider theo scope.
+The container can create a new **BillingService** on every resolution while still injecting the same **AuditRecorder**. Conversely, a singleton-scoped service can also handle request-scoped dependencies **when access is designed properly**, such as receiving context via parameters or a scoped provider.
 
-Lỗi thường gặp là **singleton service giữ hẳn RequestContext của request đầu tiên** trong trường và vô tình dùng lại dữ liệu đó cho request sau. Request context cần riêng cho mỗi request dù service có được tái sử dụng toàn ứng dụng.
+A common mistake is **a singleton service retaining the first request's RequestContext** in a field and accidentally reusing that data for subsequent requests. Request context must remain per-request even when the service is reused application-wide.
 
 ```mermaid
 flowchart TD
     App["Application context"]
-    Service["Service singleton-scoped"]
+    Service["Singleton-scoped service"]
     RequestA["Request A"]
     RequestB["Request B"]
     ContextA["RequestContext A"]
@@ -327,18 +327,18 @@ flowchart TD
     App --> RequestB
     RequestA --> ContextA
     RequestB --> ContextB
-    RequestA -->|"truyền context khi gọi"| Service
-    RequestB -->|"truyền context khi gọi"| Service
+    RequestA -->|"passes context on call"| Service
+    RequestB -->|"passes context on call"| Service
 ```
 
-Ở sơ đồ này, service được dùng lại còn **context luôn thuộc request riêng**. Các DI container có thể cung cấp request scope hoặc scoped provider, nhưng hiểu đúng ranh giới này trước khi dùng container là điều quan trọng.
+In this diagram, the service is reused while **the context always belongs to its individual request**. DI containers may provide request scope or scoped providers, but understanding this boundary properly before using a container is essential.
 
-## 6. Singleton pattern không tự tạo ra Dependency Injection
+## 6. The Singleton Pattern Does Not Create Dependency Injection
 
-So sánh hai thiết kế:
+Compare two designs:
 
 ```java
-// Phụ thuộc ngầm: service tự tìm trạng thái toàn cục.
+// Hidden dependency: the service looks up global state itself.
 final class BadService {
     void execute() {
         GlobalSingleton.getInstance();
@@ -347,7 +347,7 @@ final class BadService {
 ```
 
 ```java
-// Dependency công khai: caller tiêm cộng tác viên qua constructor.
+// Explicit dependency: the caller injects the collaborator via constructor.
 final class BetterService {
     private final AuditRecorder audit;
 
@@ -361,22 +361,22 @@ final class BetterService {
 }
 ```
 
-Đoạn thứ hai dùng **constructor injection**: composition root có thể truyền một instance chung cho nhiều service, chọn một recorder riêng cho một test hoặc thay bằng implementation khác. **AuditRecorder** không cần tự biết ứng dụng muốn bao nhiêu instance.
+The second snippet uses **constructor injection**: the composition root can pass a shared instance to multiple services, supply an isolated recorder for a test, or swap in a different implementation. **AuditRecorder** does not need to know how many instances the application wants.
 
-Singleton pattern và DI **không loại trừ nhau**: có thể đăng ký **GlobalSingleton.getInstance()** trong container, rồi tiêm instance đó vào service. Nhưng lúc này tính duy nhất đến từ **trường static của lớp**, còn DI giải quyết **cách cung cấp** object cho consumer. Nếu lớp đã áp đặt một instance toàn cục, container không thể tự giúp nó tạo nhiều cấu hình độc lập theo nhu cầu test hoặc tenant.
+The Singleton pattern and DI **are not mutually exclusive**: you can register **GlobalSingleton.getInstance()** in a container and inject that instance into services. Yet in that case, uniqueness comes from **the class's static field**, while DI solves **how the object is provided** to consumers. If the class already enforces one global instance, the container cannot magically make it create multiple independent configurations for tests or tenants.
 
-Không nên cố biến mọi object thành Singleton. Việc tạo **ArrayList**, object giá trị hay cộng tác viên tại composition root bằng **new** đều có thể hợp lý. DI/IoC tách **quyền sử dụng** khỏi **quyền chọn và lắp ghép** những cộng tác viên cần điều khiển từ ngoài.
+You should not force every object to become a Singleton. Creating an **ArrayList**, value objects, or collaborators at the composition root using **new** can all be appropriate. DI/IoC separates **usage rights** from **the authority to choose and wire** collaborators that need external control.
 
-## 7. Dùng chung object không tự bảo đảm thread safety
+## 7. Sharing an Object Does Not Automatically Guarantee Thread Safety
 
-Singleton scope chỉ nói về **số lượng và phạm vi tái sử dụng**; nó **không** bảo đảm các thao tác trên instance an toàn khi chạy đa luồng.
+Singleton scope only governs **quantity and reuse scope**; it **does not** guarantee that operations on the instance are safe under multithreading.
 
 ```java
 final class UnsafeCounter {
     private int count;
 
     void increment() {
-        count++; // Không phải thao tác nguyên tử trong đa luồng.
+        count++; // Not an atomic operation under multithreading.
     }
 
     int value() {
@@ -385,69 +385,69 @@ final class UnsafeCounter {
 }
 ```
 
-Nếu nhiều request gọi **increment()** đồng thời, có thể mất cập nhật. Container tạo đúng một instance không giải quyết được race condition. Tùy hợp đồng, cần xem xét object bất biến, **AtomicInteger**, khóa đồng bộ hoặc phạm vi sống ngắn hơn.
+If multiple requests call **increment()** concurrently, updates can be lost. Having the container create only one instance does not solve race conditions. Depending on the contract, consider immutable objects, **AtomicInteger**, synchronization locks, or shorter lifetimes.
 
-Trước khi chia sẻ dependency, hãy xác định:
+Before sharing a dependency, determine:
 
-1. Nó có trạng thái mutable không? Trạng thái ấy thuộc **ứng dụng**, **người dùng**, **request** hay **transaction**?
-2. Nó có thể được nhiều luồng gọi cùng lúc không? Hợp đồng thread safety của implementation nói gì?
-3. Nó có giữ socket, executor, connection pool hay file cần đóng không? **Ai có trách nhiệm đóng?**
-4. Nó có được chia sẻ giữa các application context hoặc tenant không? Có nguy cơ rò rỉ trạng thái không?
+1. Does it have mutable state? Does that state belong to the **application**, **user**, **request**, or **transaction**?
+2. Can it be called simultaneously by multiple threads? What does the implementation's thread-safety contract state?
+3. Does it hold sockets, executors, connection pools, or files that must be closed? **Who is responsible for closing them?**
+4. Is it shared across application contexts or tenants? Is there a risk of leaking state?
 
-Một connection pool được thiết kế cho nhiều luồng có thể dùng chung ở application scope, còn một database connection hoặc transaction/session mang trạng thái theo request thường **không phù hợp để chia sẻ toàn ứng dụng**. Chia sẻ pool/factory khác với chia sẻ một connection/session đang thực hiện công việc.
+A connection pool designed for multiple threads can be shared at application scope, whereas a database connection or request-scoped transaction/session is usually **unsuitable for application-wide sharing**. Sharing a pool/factory differs from sharing an active connection/session performing work.
 
-## 8. Kiểm thử hành vi và kiểm thử scope là hai nhiệm vụ khác nhau
+## 8. Testing Behavior and Testing Scope Are Two Different Tasks
 
-**Unit test cho service** tập trung vào hành vi: truyền fake recorder qua constructor, gọi chức năng rồi kiểm tra số lần ghi sự kiện. Nó có thể chạy bằng Java thuần, không cần container.
+**Unit tests for a service** focus on behavior: pass a fake recorder via the constructor, invoke the functionality, and check how many times events were recorded. They can run in plain Java without a container.
 
-**Kiểm thử wiring và scope** tập trung vào cách lắp ghép: hai consumer có nhận đúng cùng object không; hai binding phải tách biệt có thật sự tách biệt không; context mới có tạo instance mới đúng mong đợi không; lifecycle được dọn theo hợp đồng chưa.
+**Wiring and scope tests** focus on how objects are assembled: do two consumers receive the exact same object; are two bindings that should be separate actually separate; does a new context create a new instance as expected; is lifecycle cleanup executed per contract?
 
-Hai service có thể vượt qua mọi unit test riêng lẻ nhưng ứng dụng vẫn sai khi composition root vô tình truyền **hai recorder khác nhau**, khiến sự kiện không được tổng hợp cùng chỗ. Đó là lý do cần kiểm chứng riêng quan hệ object graph.
+Two services can pass every individual unit test, yet the application still fails if the composition root accidentally passes **two different recorders**, preventing events from being aggregated in one place. That is why object graph relationships must be verified separately.
 
-Singleton pattern với trạng thái mutable có thể khiến dữ liệu từ bài test này còn tồn tại ở bài test tiếp theo trong cùng class loader. Với singleton-scoped binding thông thường, test có thể tạo context mới để có object mới, **nếu** context tự tạo instance và không trỏ tới một global Singleton có sẵn.
+A Singleton pattern with mutable state can allow data from one test to linger into the next test in the same class loader. With a typical singleton-scoped binding, a test can create a new context to obtain a fresh object, **provided** the context creates the instance itself rather than pointing to an existing global Singleton.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common Misunderstandings
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Annotation singleton bảo đảm một object trong cả JVM.” | Phạm vi phải xem theo **binding/context** của container. |
-| “Singleton pattern và singleton scope chỉ khác cú pháp.” | Chúng khác **nơi kiểm soát identity**, cấu hình và vòng đời. |
-| “Container cần lớp có constructor private mới tạo singleton.” | Container có thể quản lý lớp có constructor thông thường. |
-| “Một singleton tự nhiên thread-safe.” | Một instance dùng chung có thể bị tranh chấp dữ liệu mutable. |
-| “Cùng class thì mọi bean singleton là cùng object.” | Hai bean definition/registration có thể có hai instance. |
-| “Singleton luôn được tự đóng khi không còn ai dùng.” | Cleanup phải được thiết kế và cấu hình theo lifecycle contract. |
-| “DI container tự giải quyết mọi lỗi scope.” | Scope sai, request context bị giữ quá lâu hay đóng tài nguyên sớm vẫn là lỗi kiến trúc. |
+| “A singleton annotation guarantees one object across the entire JVM.” | Scope must be evaluated according to the container's **binding/context**. |
+| “The Singleton pattern and singleton scope only differ in syntax.” | They differ in **where identity is controlled**, configurability, and lifecycle. |
+| “A container needs a class with a private constructor to create a singleton.” | A container can manage classes with ordinary public constructors. |
+| “A singleton is naturally thread-safe.” | A single shared instance can still suffer data races on mutable state. |
+| “With the same class, all singleton beans are the same object.” | Two bean definitions/registrations can have two instances. |
+| “Singletons are always closed automatically when no one uses them.” | Cleanup must be designed and configured according to the lifecycle contract. |
+| “The DI container automatically solves every scope bug.” | Wrong scope, retaining request context too long, or closing resources early remain architectural mistakes. |
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-**Bài 1 — Hai context:** chạy lại ví dụ với hai **MiniContainer** và so sánh tham chiếu recorder. Giải thích vì sao hai object khác nhau dù chúng cùng lớp và đều thuộc singleton-scoped binding.
+**Exercise 1 — Two contexts:** rerun the example with two **MiniContainer** instances and compare recorder references. Explain why the two objects differ even though they have the same class and both belong to singleton-scoped bindings.
 
-**Bài 2 — Hai binding cùng kiểu:** thay đổi **primaryAudit** và **secondaryAudit** để ghi hai loại sự kiện. Kiểm tra mỗi binding có một instance ổn định, nhưng hai bộ đếm không ảnh hưởng lẫn nhau.
+**Exercise 2 — Two bindings of the same type:** modify **primaryAudit** and **secondaryAudit** to record two kinds of events. Verify that each binding has a stable instance while the two counters do not affect each other.
 
-**Bài 3 — Gỡ phụ thuộc ngầm:** một **ReportService** gọi **MetricsRegistry.getInstance()** ngay trong phương thức. Hãy sửa để service nhận **MetricsRecorder** qua constructor và để composition root cung cấp instance. Viết unit test với fake.
+**Exercise 3 — Remove hidden dependency:** a **ReportService** calls **MetricsRegistry.getInstance()** directly inside a method. Refactor it so the service receives **MetricsRecorder** via constructor and the composition root provides the instance. Write a unit test with a fake.
 
-**Bài 4 — Chọn scope:** đề xuất phạm vi cho một **Clock** bất biến, một connection pool, một **RequestContext** chứa thông tin người dùng, một transaction đang mở và một formatter stateless. Giải thích điều kiện về thread safety và ownership.
+**Exercise 4 — Choose scope:** propose a scope for an immutable **Clock**, a connection pool, a **RequestContext** holding user info, an open transaction, and a stateless formatter. Explain the thread-safety and ownership conditions.
 
-**Bài 5 — Vòng đời:** một container tạo network client và tiêm cho ba service. Điều gì xảy ra nếu một service tự đóng client khi các service còn lại đang dùng? Xác định nơi quản lý vòng đời phù hợp.
+**Exercise 5 — Lifecycle:** a container creates a network client and injects it into three services. What happens if one service closes the client itself while the remaining services are still using it? Identify the appropriate place to manage lifecycle.
 
-## 11. Tự kiểm tra hiểu bài
+## 11. Self-Check Questions
 
-**Câu 1.** Lớp có constructor public được container quản lý singleton scope có hợp lệ không? **Có.** Scope do container/binding quyết định, không cần lớp triển khai Singleton pattern.
+**Question 1.** Is it valid for a class with a public constructor to be managed by a container with singleton scope? **Yes.** Scope is decided by the container/binding; the class does not need to implement the Singleton pattern.
 
-**Câu 2.** Hai context cùng khai báo singleton-scoped **AuditRecorder** có bắt buộc trả cùng object không? **Không.** Nếu từng context tự tạo dependency, chúng có instance riêng; việc cấp một instance có sẵn cho cả hai là lựa chọn lắp ghép khác.
+**Question 2.** Must two contexts declaring a singleton-scoped **AuditRecorder** always return the same object? **No.** If each context creates its own dependencies, they have separate instances; passing an existing instance to both is a different wiring choice.
 
-**Câu 3.** **GlobalSingleton.getInstance()** có bảo đảm chỉ một instance trong mọi JVM không? **Không.** Static không chia sẻ giữa các JVM, và class loader khác nhau cũng có thể có định nghĩa lớp cùng tên nhưng độc lập.
+**Question 3.** Does **GlobalSingleton.getInstance()** guarantee a single instance across all JVMs? **No.** Statics are not shared across JVMs, and different class loaders can also load independent class definitions with the same name.
 
-**Câu 4.** Hai singleton binding cùng kiểu có thể tạo hai instance không? **Có.** Tính duy nhất thường áp dụng theo từng binding/bean definition.
+**Question 4.** Can two singleton bindings of the same type produce two instances? **Yes.** Uniqueness usually applies per binding/bean definition.
 
-**Câu 5.** Singleton service có thể xử lý request context không? **Có**, nếu nhận đúng context theo từng request qua tham số hoặc scoped provider, thay vì giữ lâu dài context của một request trong trường dùng chung.
+**Question 5.** Can a singleton service handle request context? **Yes**, if it receives the proper per-request context via parameters or a scoped provider, rather than retaining one request's context long-term in a shared field.
 
-**Câu 6.** Vì sao một object singleton-scoped không mặc nhiên thread-safe? **Vì** container kiểm soát khởi tạo/tái sử dụng, còn các phương thức trên state mutable vẫn có thể bị gọi đồng thời và tranh chấp.
+**Question 6.** Why is a singleton-scoped object not inherently thread-safe? **Because** the container controls creation/reuse, while methods operating on mutable state can still be called concurrently and race.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Singleton scope của DI container** là chính sách tái sử dụng một instance theo **binding trong một phạm vi container/context**. Có thể có nhiều instance cùng kiểu ở các binding hoặc context khác nhau.
-- **Singleton pattern** đưa quyền kiểm soát và điểm truy cập instance vào **lớp/kiểu**, thường dùng trường static; tính duy nhất có giới hạn theo cơ chế triển khai như class loader.
-- **Constructor injection và composition root** cho phép dùng chung chính xác một instance mà không cần ép lớp thành Singleton pattern, thuận lợi cho việc thay thế và kiểm thử.
-- **Scope không bảo đảm thread safety** và không tự quyết định quyền sở hữu, thời điểm đóng tài nguyên hoặc ranh giới request/transaction.
-- Thực hành lắp ghép và xác minh **object identity** bằng Java thuần giúp hiểu chính xác scope trước khi mở rộng sang DI container.
+- **DI container singleton scope** is a policy of reusing one instance per **binding within a container/context boundary**. Multiple instances of the same type can exist across different bindings or contexts.
+- **The Singleton pattern** puts instance control and access inside **the class/type itself**, typically using a static field; uniqueness has limits tied to implementation mechanisms such as the class loader.
+- **Constructor injection and the composition root** allow sharing one exact instance without forcing the class into the Singleton pattern, making substitution and testing easier.
+- **Scope does not guarantee thread safety** and does not automatically determine ownership, resource closing timing, or request/transaction boundaries.
+- Practicing manual wiring and verifying **object identity** in plain Java helps build an accurate understanding of scope before scaling up to a DI container.

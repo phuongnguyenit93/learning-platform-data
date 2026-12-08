@@ -1,170 +1,170 @@
-# Lựa chọn phiên bản, bản phân phối và điều kiện sử dụng Redis
+# Choosing the Redis Version, Distribution, and Licensing Terms
 
-## 1. Vì sao phải quyết định trước khi cài đặt?
+## 1. Why Must You Decide Before Installing?
 
-Trong hệ thống dùng Redis làm cache, nơi lưu session, bộ đếm, hàng đợi, Redis Streams hay kho dữ liệu phục vụ truy vấn thời gian thực, việc chọn đúng phần mềm có ảnh hưởng trực tiếp tới **tập lệnh**, **khả năng nâng cấp**, **vận hành**, **chi phí** và **nghĩa vụ giấy phép**. Cùng được gọi là “Redis”, các gói cài đặt hoặc dịch vụ có thể khác nhau về phiên bản server, tính năng tích hợp, quyền sử dụng và dịch vụ hỗ trợ.
+In a system that uses Redis as a cache, session store, counter, queue, Redis Streams, or a real-time query data store, choosing the right software directly affects the **command set**, **upgradeability**, **operations**, **cost**, and **licensing obligations**. Although all are called "Redis", installation packages or services can differ in server version, built-in features, usage rights, and support services.
 
-Ví dụ, một ứng dụng Java chỉ dùng `GET`, `SET`, `EXPIRE` và `INCR` có thể chạy trên nhiều thế hệ server tương thích. Nhưng ứng dụng dùng JSON, tìm kiếm toàn văn, vector search hoặc time series phải kiểm tra **các lệnh thực sự có trên bản phân phối**. Một dịch vụ cung cấp Redis cho khách hàng cũng cần đánh giá điều khoản cấp phép kỹ hơn so với một ứng dụng chỉ kết nối tới Redis nội bộ.
+For example, a Java application that only uses `GET`, `SET`, `EXPIRE`, and `INCR` can run across many compatible server generations. However, an application using JSON, full-text search, vector search, or time series must check **which commands are actually available in the distribution**. A service that provides Redis to customers also needs to evaluate licensing terms more carefully than an application that only connects to an internal Redis instance.
 
-Bài học thuộc chương **Cài đặt và cấu hình** của module `DATABASE_ENGINE_KEY_VALUE_REDIS`, đặt nền tảng cho những chủ đề tiếp theo: thiết kế key và TTL, persistence, cache, replication, clustering, Java client và chẩn đoán hiệu năng.
+This lesson belongs to the **Installation and Configuration** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module, laying the foundation for subsequent topics: key and TTL design, persistence, caching, replication, clustering, Java clients, and performance diagnostics.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **phiên bản Redis**, **bản phân phối**, **mô hình triển khai** và **giấy phép sử dụng**.
-2. Chọn nhánh phát hành dựa trên vòng đời hỗ trợ, khả năng tương thích và nhu cầu tính năng.
-3. Nhận diện sự thay đổi giấy phép giữa Redis 7.2, 7.4 và từ Redis 8 trở đi.
-4. Đề xuất kênh cài đặt cho Linux, macOS, Windows, Docker và dịch vụ được quản lý.
-5. Lập hồ sơ lựa chọn có thể kiểm tra được trước khi đưa Redis vào hệ thống Java.
+1. Distinguish between **Redis version**, **distribution**, **deployment model**, and **usage license**.
+2. Select a release branch based on support lifecycle, compatibility, and feature requirements.
+3. Identify licensing changes across Redis 7.2, 7.4, and from Redis 8 onward.
+4. Recommend installation channels for Linux, macOS, Windows, Docker, and managed services.
+5. Create an auditable selection record before introducing Redis into a Java system.
 
-## 2. Bốn câu hỏi phải tách riêng
+## 2. Four Questions That Must Be Separated
 
-Không nên gộp các quyết định vào câu “dùng Redis phiên bản mấy?”:
+Do not lump all decisions into the single question "which Redis version should we use?":
 
-| Câu hỏi | Ví dụ câu trả lời | Điều cần kiểm tra |
+| Question | Example Answers | What to Verify |
 |---|---|---|
-| **Phần mềm/sản phẩm nào?** | Redis Open Source, Redis Cloud, Redis Software, một fork như Valkey | Đơn vị phát hành, phạm vi tính năng, trách nhiệm vận hành |
-| **Phiên bản nào?** | Một bản phát hành ổn định thuộc nhánh 8.x, hoặc một nhánh cũ còn hỗ trợ | Phát hành GA, bản vá, EOL, tương thích và thay đổi hành vi |
-| **Lấy phần mềm bằng cách nào?** | Docker image, kho APT/RPM, Homebrew, build từ source, dịch vụ cloud | Nguồn tin cậy, CPU/OS, phương án update và cấu hình |
-| **Sử dụng theo điều khoản nào?** | BSD-3-Clause, một lựa chọn trong tri-license của Redis 8+, hợp đồng thương mại | Bản license gắn với đúng artifact, cách dùng/phân phối/cung cấp dịch vụ |
+| **Which software/product?** | Redis Open Source, Redis Cloud, Redis Software, a fork such as Valkey | Publisher, feature scope, operational responsibility |
+| **Which version?** | A stable release in the 8.x branch, or an older branch still under support | GA release, patches, EOL, compatibility, and behavioral changes |
+| **How to obtain the software?** | Docker image, APT/RPM repository, Homebrew, build from source, cloud service | Trusted source, CPU/OS, update and configuration strategy |
+| **Under what terms is it used?** | BSD-3-Clause, an option in the Redis 8+ tri-license, commercial contract | The exact license attached to the artifact, how it is used/distributed/provided as a service |
 
-Một image Docker **không tự tạo ra một giấy phép khác**. Tương tự, cùng giao thức RESP không có nghĩa hai sản phẩm luôn có cùng tính năng, cam kết hỗ trợ hoặc quyền sử dụng.
+A Docker image **does not automatically create a different license**. Likewise, sharing the RESP protocol does not mean two products always share the same features, support commitments, or usage rights.
 
-## 3. Phân biệt các bản phân phối và sản phẩm
+## 3. Distinguishing Distributions and Products
 
 ### 3.1. Redis Open Source / Redis Community Edition
 
-Đây là dòng Redis server được Redis Ltd. phát hành để người dùng tự cài đặt và vận hành. Tên gọi và giấy phép đã thay đổi theo lịch sử:
+This is the line of Redis servers released by Redis Ltd. for users to self-install and operate. Naming and licensing have changed historically:
 
-- **Redis 7.2 trở về trước:** các bản Redis tương ứng được phát hành theo giấy phép BSD-3-Clause.
-- **Redis Community Edition 7.4 (và các bản thuộc giai đoạn 7.4–7.8):** sử dụng lựa chọn RSALv2 hoặc SSPLv1; đây là các giấy phép *source-available*, không được Open Source Initiative (OSI) công nhận là giấy phép mã nguồn mở.
-- **Redis Open Source từ Redis 8:** được phát hành theo lựa chọn một trong **RSALv2, SSPLv1 hoặc AGPLv3**. Trong ba lựa chọn này, AGPLv3 là giấy phép mã nguồn mở được OSI chấp thuận.
+- **Redis 7.2 and earlier:** corresponding Redis releases were distributed under the BSD-3-Clause license.
+- **Redis Community Edition 7.4 (and releases in the 7.4–7.8 period):** used a choice of RSALv2 or SSPLv1; these are *source-available* licenses and are not recognized by the Open Source Initiative (OSI) as open-source licenses.
+- **Redis Open Source from Redis 8 onward:** released under a choice of one of **RSALv2, SSPLv1, or AGPLv3**. Among these three options, AGPLv3 is an OSI-approved open-source license.
 
-Redis 8 tích hợp các khả năng trước đây thường được tiếp cận thông qua Redis Stack, như Redis Search, JSON, time series và cấu trúc dữ liệu xác suất. Dù vậy, **đừng suy ra một lệnh luôn có sẵn chỉ từ nhãn “Redis 8”**: cần kiểm tra đúng artifact, cách đóng gói/khởi chạy, cấu hình nạp tính năng và các giới hạn của môi trường quản lý.
+Redis 8 integrates capabilities previously commonly accessed via Redis Stack, such as Redis Search, JSON, time series, and probabilistic data structures. Even so, **do not assume a command is always available solely from the "Redis 8" label**: you must verify the exact artifact, packaging/startup method, feature loading configuration, and limits of the managed environment.
 
 ### 3.2. Redis Stack
 
-Redis Stack là tên bản phân phối kết hợp Redis với các thành phần như JSON, Search và một số khả năng xử lý dữ liệu nâng cao. Nó quan trọng khi đọc tài liệu, image hoặc dự án sử dụng Redis Stack thế hệ cũ.
+Redis Stack is the name of a distribution that bundles Redis with components such as JSON, Search, and several advanced data processing capabilities. It is important when reading documentation, images, or projects that use older-generation Redis Stack.
 
-Với **triển khai mới**, hãy so sánh trực tiếp khả năng tích hợp của Redis 8+ với yêu cầu thay vì mặc định phải chọn Redis Stack để dùng JSON hoặc Search. Một Stack image cũ có thể dùng server, module và điều khoản cấp phép khác một Redis Open Source 8 image. Khi duy trì hệ thống cũ, cần kiểm tra phiên bản của **từng thành phần** và hướng dẫn chuyển đổi tương ứng.
+For **new deployments**, compare the built-in capabilities of Redis 8+ directly against your requirements instead of defaulting to Redis Stack to use JSON or Search. An older Stack image may use a different server, modules, and licensing terms than a Redis Open Source 8 image. When maintaining an existing system, check the version of **each component** and the corresponding migration guide.
 
-### 3.3. Redis Cloud và Redis Software
+### 3.3. Redis Cloud and Redis Software
 
-| Sản phẩm | Đặc điểm | Phù hợp khi |
+| Product | Characteristics | Suitable When |
 |---|---|---|
-| **Redis Open Source** | Tự cài, tự quản lý patch, backup, HA/Cluster, bảo mật, giám sát | Chủ động hạ tầng; sẵn năng lực vận hành; nhu cầu phù hợp bộ tính năng |
-| **Redis Cloud** | Dịch vụ Redis được quản lý; nhà cung cấp quản lý nhiều công việc hạ tầng và vận hành theo gói dịch vụ | Muốn giảm công sức tự vận hành, cần SLA/dịch vụ quản lý theo hợp đồng |
-| **Redis Software** | Phần mềm thương mại để tự quản lý trong datacenter hoặc cloud riêng, với khả năng vận hành nâng cao | Cần sản phẩm enterprise tự triển khai, hỗ trợ thương mại và chức năng đi kèm |
+| **Redis Open Source** | Self-installed; self-managed patches, backups, HA/Cluster, security, monitoring | Controlling your own infrastructure; operational capability available; needs match the feature set |
+| **Redis Cloud** | Managed Redis service; the provider manages many infrastructure and operational tasks according to the service tier | Wanting to reduce self-operation effort, needing contractual SLA/managed service |
+| **Redis Software** | Commercial software for self-management in a private datacenter or cloud, with advanced operational capabilities | Needing a self-deployed enterprise product, commercial support, and included features |
 
-Redis Cloud và Redis Software là **sản phẩm thương mại** với điều khoản dịch vụ/hợp đồng riêng. “Có thể dùng Redis Open Source miễn phí” không đồng nghĩa các dịch vụ thương mại có cùng giới hạn, giá, cấu hình hay trách nhiệm hỗ trợ. Dịch vụ Redis được quản lý bởi một nhà cung cấp cloud khác cũng phải được đánh giá **theo tên sản phẩm, phiên bản engine và hợp đồng cụ thể**.
+Redis Cloud and Redis Software are **commercial products** with separate terms of service/contracts. "Redis Open Source can be used for free" does not imply that commercial services have the same limits, pricing, configurations, or support responsibilities. A managed Redis service from another cloud provider must also be evaluated **by its specific product name, engine version, and contract**.
 
-### 3.4. Fork và lựa chọn tương thích Redis
+### 3.4. Forks and Redis-Compatible Alternatives
 
-**Valkey** là một dự án riêng, có nguồn gốc từ mã Redis 7.2.4 và sử dụng BSD-3-Clause. Một số lệnh và client có thể tương thích, nhưng Valkey **không phải** một “phiên bản Redis 8” hay một cách chọn giấy phép cho mã Redis 8. Mỗi fork có lịch phát hành, tính năng, điều kiện hỗ trợ và chính sách tương thích riêng.
+**Valkey** is a separate project originating from the Redis 7.2.4 codebase and uses BSD-3-Clause. Some commands and clients may be compatible, but Valkey **is not** a "Redis 8 version" or a license choice for Redis 8 code. Each fork has its own release schedule, features, support conditions, and compatibility policies.
 
-Nếu yêu cầu tổ chức ưu tiên giấy phép BSD-3-Clause hoặc dịch vụ cung cấp một engine tương thích Redis, hãy so sánh các lựa chọn với test thực tế cho lệnh sử dụng, Lua/Functions, ACL, replication, cluster, module, định dạng dữ liệu và client. Không được suy luận “kết nối được bằng redis-cli” là tương đương đầy đủ.
+If an organization's requirements prioritize the BSD-3-Clause license or a service offering a Redis-compatible engine, compare options with real tests for the commands used, Lua/Functions, ACLs, replication, cluster, modules, data formats, and clients. You must not infer that "being able to connect with `redis-cli`" means full equivalence.
 
-## 4. Chọn phiên bản Redis như thế nào?
+## 4. How to Choose a Redis Version?
 
-### 4.1. Hiểu số phiên bản và loại phát hành
+### 4.1. Understanding Version Numbers and Release Types
 
-Redis dùng cấu trúc phiên bản dạng **MAJOR.MINOR.PATCH**:
+Redis uses a **MAJOR.MINOR.PATCH** versioning structure:
 
-- **Major** (ví dụ 7 → 8): có thể đưa ra thay đổi lớn về tính năng, cấu hình, cách đóng gói hoặc tương thích.
-- **Minor** (ví dụ 8.2 → 8.4): phát hành tính năng/cải tiến trong một dòng major, cần xem release notes.
-- **Patch** (ví dụ 8.2.1 → 8.2.2): thường nhằm sửa lỗi và vá bảo mật. Không nên bỏ qua patch mới chỉ vì major/minor không đổi.
+- **Major** (e.g., 7 → 8): may introduce major changes in features, configuration, packaging, or compatibility.
+- **Minor** (e.g., 8.2 → 8.4): releases features/improvements within a major line; release notes should be reviewed.
+- **Patch** (e.g., 8.2.1 → 8.2.2): usually aimed at bug fixes and security patches. Do not skip new patches just because major/minor remain unchanged.
 
-Cũng phải phân biệt:
+You must also distinguish:
 
-| Loại phát hành | Ý nghĩa | Khuyến nghị |
+| Release Type | Meaning | Recommendation |
 |---|---|---|
-| **GA/stable** | Bản phát hành chính thức cho người dùng | Điểm khởi đầu khi chọn production |
-| **RC / beta / preview** | Bản kiểm thử trước phát hành chính thức | Dùng môi trường thử nghiệm để đánh giá tính năng |
-| **Unstable / development** | Mã đang phát triển, giao diện hoặc hành vi có thể thay đổi | Không dùng làm mặc định cho hệ thống production |
-| **Bản vá bảo trì** | Sửa lỗi/bảo mật cho nhánh được hỗ trợ | Cập nhật theo chính sách kiểm thử và triển khai |
+| **GA/stable** | Official release for end users | Starting point when choosing for production |
+| **RC / beta / preview** | Pre-release testing build before official release | Use in test environments to evaluate features |
+| **Unstable / development** | Code under active development; interfaces or behavior may change | Do not use as the default for production systems |
+| **Maintenance patches** | Bug/security fixes for a supported branch | Update according to testing and deployment policies |
 
-Trang quản lý phiên bản chính thức phân biệt **standard releases** và **extended releases** với thời hạn bảo trì khác nhau; ví dụ Redis 8.2 được liệt kê thuộc loại extended. **Ngày EOL có thể thay đổi và phụ thuộc nhánh**, nên luôn đối chiếu bảng hỗ trợ hiện hành trước khi chốt phiên bản. Một bản cũ có giấy phép thuận tiện chưa chắc đáp ứng yêu cầu bảo mật và vòng đời sử dụng.
+The official version management page distinguishes between **standard releases** and **extended releases** with different maintenance windows; for example, Redis 8.2 is listed as an extended release. **EOL dates can change and depend on the branch**, so always cross-check the current support table before locking a version. An older release with a convenient license may not meet security and lifecycle requirements.
 
-> **Nguyên tắc chọn phiên bản:** dùng bản GA còn được bảo trì, ưu tiên patch phù hợp mới nhất của nhánh đã được tổ chức xác nhận; đánh giá thay đổi major/minor qua release notes; lên kế hoạch nâng cấp trước EOL. Không dùng từ khóa `latest` làm “phiên bản đã được phê duyệt” cho production.
+> **Version selection principle:** use a GA release that is still maintained, preferring the latest appropriate patch of a branch approved by the organization; evaluate major/minor changes via release notes; plan upgrades before EOL. Do not use the `latest` tag as an "approved version" for production.
 
-### 4.2. Ma trận chọn phiên bản theo nhu cầu
+### 4.2. Version Selection Matrix by Requirement
 
-| Yêu cầu | Tiêu chí phiên bản | Ghi chú thực tế |
+| Requirement | Version Criteria | Practical Notes |
 |---|---|---|
-| String, Hash, Set, Sorted Set, TTL, Lists cơ bản | Nhiều nhánh đáp ứng | Chọn nhánh còn bảo trì thay vì chỉ nhìn tập lệnh |
-| Streams, consumer groups | Cần các lệnh Streams tương ứng | Kiểm tra các lệnh và thay đổi API theo release |
-| ACL theo người dùng | Cần nhánh hỗ trợ ACL và cấu hình phù hợp | Client Java cần hỗ trợ user/password hoặc TLS nếu bật |
-| JSON, Search, time series, dữ liệu xác suất | Kiểm tra Redis 8+ hoặc bộ module/phân phối phù hợp | Phải xác nhận lệnh đã khả dụng trên server thực |
-| Replication, Sentinel, Cluster | Chọn phiên bản và cấu hình tương thích với kiến trúc | Kiểm tra quy trình failover, backup và rolling upgrade |
-| Nhiều dịch vụ Java hiện hữu | Kiểm tra phiên bản Lettuce/Jedis/Spring Data Redis | Driver dùng RESP2/RESP3, TLS, ACL, Cluster tùy cấu hình |
-| Triển khai mới lâu dài | Xem support lifecycle, tính năng, giấy phép và đường nâng cấp | Tránh bắt đầu trên nhánh gần EOL nếu không có lý do |
+| Basic String, Hash, Set, Sorted Set, TTL, Lists | Many branches qualify | Choose a maintained branch rather than looking only at the command set |
+| Streams, consumer groups | Requires corresponding Streams commands | Check commands and API changes per release |
+| Per-user ACLs | Requires a branch supporting ACLs and appropriate configuration | Java clients need user/password support or TLS if enabled |
+| JSON, Search, time series, probabilistic data | Check Redis 8+ or an appropriate module/distribution bundle | Must confirm commands are available on the actual server |
+| Replication, Sentinel, Cluster | Choose a version and configuration compatible with the architecture | Test failover, backup, and rolling upgrade procedures |
+| Many existing Java services | Check Lettuce/Jedis/Spring Data Redis versions | Drivers use RESP2/RESP3, TLS, ACLs, and Cluster depending on configuration |
+| Long-term new deployments | Review support lifecycle, features, license, and upgrade path | Avoid starting on a branch near EOL without reason |
 
-Không thể quyết định theo câu “Redis chạy trong RAM nên phiên bản nào cũng nhanh”. Hiệu năng phụ thuộc dữ liệu, pattern lệnh, I/O, CPU, latency, persistence, eviction, topology và cách client sử dụng.
+You cannot decide based on "Redis runs in RAM so any version is fast." Performance depends on data, command patterns, I/O, CPU, latency, persistence, eviction, topology, and how the client is used.
 
-### 4.3. Quy trình kiểm tra tương thích
+### 4.3. Compatibility Verification Process
 
-1. **Liệt kê lệnh thực sự dùng:** ví dụ `GET`, `SET NX EX`, `XADD`, `XREADGROUP`, `EVAL`, `JSON.SET`; đánh dấu lệnh nâng cao và module cần thiết.
-2. **Kiểm tra bản phát hành:** release notes, breaking changes, chính sách hỗ trợ, danh sách phiên bản server được client hỗ trợ.
-3. **Chạy thử trên đúng loại server:** Redis tự quản lý, Redis Cloud, một managed service khác hoặc fork; đừng dựa chỉ vào môi trường local.
-4. **Kiểm thử hành vi vận hành:** ACL/TLS, kết nối lại, timeout, pooling, backpressure, replication/failover, eviction, RDB/AOF, backup và restore.
-5. **Ghi rõ phạm vi hỗ trợ:** phiên bản server, phiên bản Java client, image digest/package revision, kiến trúc CPU, OS, ngày dự kiến nâng cấp.
+1. **List the commands actually used:** e.g., `GET`, `SET NX EX`, `XADD`, `XREADGROUP`, `EVAL`, `JSON.SET`; mark advanced commands and required modules.
+2. **Check the release:** release notes, breaking changes, support policy, and server versions supported by the client.
+3. **Run tests against the exact server type:** self-managed Redis, Redis Cloud, another managed service, or a fork; do not rely solely on a local environment.
+4. **Test operational behavior:** ACL/TLS, reconnection, timeouts, pooling, backpressure, replication/failover, eviction, RDB/AOF, backup, and restore.
+5. **Document the support scope:** server version, Java client version, image digest/package revision, CPU architecture, OS, and planned upgrade date.
 
-## 5. Điều kiện sử dụng và giấy phép
+## 5. Usage Terms and Licensing
 
-Thay đổi giấy phép qua các dòng Redis là yếu tố phải xét ngay từ bước chọn phiên bản. Bảng dưới đây áp dụng cho **dòng Redis do Redis Ltd. phát hành**, không tự động áp dụng cho fork, distro bên thứ ba hay dịch vụ cloud.
+License changes across Redis lines are a factor that must be considered right at the version selection step. The table below applies to **Redis lines released by Redis Ltd.** and does not automatically apply to forks, third-party distros, or cloud services.
 
-| Dòng Redis | Lựa chọn giấy phép tiêu biểu | Điều cần lưu ý |
+| Redis Line | Typical License Options | What to Note |
 |---|---|---|
-| **Redis 7.2 trở về trước** | BSD-3-Clause | Giấy phép permissive; vẫn phải giữ thông báo bản quyền/điều khoản theo license |
-| **Redis Community Edition 7.4–7.8** | RSALv2 **hoặc** SSPLv1 | Source-available, không phải license OSI-approved; có ràng buộc riêng |
-| **Redis Open Source 8+** | RSALv2 **hoặc** SSPLv1 **hoặc** AGPLv3 | Có lựa chọn AGPLv3 được OSI-approved; cả ba không có nghĩa có thể bỏ qua nghĩa vụ |
-| **Redis Cloud / Redis Software** | Điều khoản dịch vụ hoặc giấy phép thương mại | Kiểm tra quyền sử dụng, giá, hỗ trợ, dữ liệu, SLA và các phụ lục liên quan |
-| **Valkey** | BSD-3-Clause theo dự án Valkey | Là sản phẩm khác Redis, phải kiểm tra compatibility và artifact |
+| **Redis 7.2 and earlier** | BSD-3-Clause | Permissive license; still must retain copyright/terms notices per the license |
+| **Redis Community Edition 7.4–7.8** | RSALv2 **or** SSPLv1 | Source-available, not an OSI-approved license; carries specific restrictions |
+| **Redis Open Source 8+** | RSALv2 **or** SSPLv1 **or** AGPLv3 | Includes the OSI-approved AGPLv3 option; having three options does not mean obligations can be ignored |
+| **Redis Cloud / Redis Software** | Terms of service or commercial license | Check usage rights, pricing, support, data, SLA, and related addenda |
+| **Valkey** | BSD-3-Clause per the Valkey project | A different product from Redis; must verify compatibility and artifact |
 
-Các đặc tính quan trọng của từng giấy phép:
+Key characteristics of each license:
 
-- **BSD-3-Clause:** cho phép nhiều kiểu sử dụng, sửa đổi và phân phối, với các điều kiện liên quan đến thông báo bản quyền/giấy phép và không dùng tên tác giả để quảng bá theo cách bị cấm.
-- **RSALv2:** cho phép sử dụng, sửa đổi và phân phối theo điều khoản của nó, nhưng đặt giới hạn đáng chú ý với việc **thương mại hóa phần mềm hoặc cung cấp như một dịch vụ được quản lý** theo mô tả cụ thể của license; yêu cầu giữ thông báo.
-- **SSPLv1:** có nghĩa vụ chia sẻ mã nguồn mở rộng khi cung cấp phần mềm như một dịch vụ cho người khác trong những trường hợp mà điều khoản quy định. Cần đọc chính văn bản SSPL khi triển khai mô hình managed database.
-- **AGPLv3:** là giấy phép copyleft được công nhận là mã nguồn mở. Có nghĩa vụ liên quan đến phân phối, tác phẩm phái sinh và việc người dùng tương tác qua mạng với **phiên bản đã sửa đổi** trong các điều kiện của AGPL. Không nên diễn giải rằng mọi ứng dụng Java độc lập chỉ kết nối Redis qua giao thức mạng đều đương nhiên phải mở mã nguồn; kết luận phụ thuộc cấu trúc và cách sử dụng cụ thể.
+- **BSD-3-Clause:** allows many forms of use, modification, and distribution, subject to conditions regarding copyright/license notices and not using the author's name for prohibited endorsement.
+- **RSALv2:** allows use, modification, and distribution under its terms, but places notable restrictions on **commercializing the software or providing it as a managed service** as specifically described in the license; requires retaining notices.
+- **SSPLv1:** carries expanded source-code sharing obligations when offering the software as a service to others under the conditions specified in its terms. You must read the exact SSPL text when deploying a managed database model.
+- **AGPLv3:** a copyleft license recognized as open source. It has obligations related to distribution, derivative works, and users interacting over a network with a **modified version** under the conditions of the AGPL. You should not interpret this to mean that every standalone Java application merely connecting to Redis over the network must automatically open-source its code; conclusions depend on the specific architecture and usage.
 
-**Phân biệt ba tình huống:**
+**Distinguish three scenarios:**
 
-1. **Ứng dụng nội bộ kết nối một Redis server chưa sửa đổi:** cần ghi nhận artifact, giấy phép đã chọn và cách vận hành; không suy diễn nghĩa vụ như trường hợp tạo một managed Redis service.
-2. **Đóng gói, sửa đổi hoặc phân phối Redis cho khách hàng:** phải xét nghĩa vụ theo đúng license lựa chọn, mã nguồn sửa đổi, thông báo, cách cung cấp và thành phần kết hợp.
-3. **Bán dịch vụ Redis được quản lý cho bên thứ ba:** cần đánh giá kỹ hạn chế của RSALv2, điều khoản SSPLv1/AGPLv3 hoặc lựa chọn hợp đồng thương mại phù hợp.
+1. **An internal application connecting to an unmodified Redis server:** record the artifact, chosen license, and operational setup; do not extrapolate obligations as if building a managed Redis service.
+2. **Packaging, modifying, or distributing Redis to customers:** examine obligations under the exact chosen license, modified source code, notices, delivery method, and combined components.
+3. **Selling a managed Redis service to third parties:** carefully evaluate RSALv2 restrictions, SSPLv1/AGPLv3 terms, or suitable commercial contract options.
 
-Đây là kiến thức kỹ thuật giúp đưa ra quyết định và đặt câu hỏi đúng; việc kết luận nghĩa vụ pháp lý cho một sản phẩm cụ thể phải dựa trên **văn bản giấy phép đi kèm đúng bản phát hành** và bộ phận phụ trách pháp lý của tổ chức.
+This is technical knowledge to inform decisions and ask the right questions; concluding legal obligations for a specific product must be based on **the license text accompanying the exact release** and the organization's legal department.
 
-### 5.1. Checklist rà soát quyền sử dụng
+### 5.1. Usage Rights Review Checklist
 
-| Câu hỏi cần trả lời | Ví dụ bằng chứng lưu trong hồ sơ lựa chọn |
+| Question to Answer | Example Evidence Stored in the Selection Record |
 |---|---|
-| Đang dùng sản phẩm và bản phát hành nào? | `redis-server --version`, URL artifact, digest image hoặc package revision |
-| Artifact được phân phối theo giấy phép nào? | `LICENSE` đi kèm release, trang giấy phép chính thức theo version |
-| Có sửa đổi bản thân Redis hoặc tích hợp source vào sản phẩm khác không? | Danh sách patch, module, build options |
-| Chạy nội bộ, phân phối software hay cung cấp dịch vụ Redis cho khách hàng? | Sơ đồ hệ thống, mô tả sản phẩm và hợp đồng |
-| Có dùng Redis Stack/module/client/GUI riêng không? | Danh sách thành phần, phiên bản và giấy phép **riêng** |
-| Có sử dụng managed service không? | Điều khoản dịch vụ, gói hỗ trợ, SLA, vị trí dữ liệu |
-| Ai duyệt trước khi đưa vào production? | Chủ sở hữu sản phẩm, vận hành, bảo mật và pháp lý nếu cần |
+| Which product and release are being used? | `redis-server --version`, artifact URL, image digest or package revision |
+| Under which license is the artifact distributed? | `LICENSE` included with the release, official license page by version |
+| Is Redis itself modified or its source integrated into another product? | List of patches, modules, build options |
+| Run internally, distribute software, or provide Redis as a service to customers? | System diagram, product description, and contract |
+| Are separate Redis Stack/modules/clients/GUIs used? | Component list, versions, and **separate** licenses |
+| Is a managed service used? | Terms of service, support tier, SLA, data location |
+| Who approves before going to production? | Product owner, operations, security, and legal if needed |
 
-Đừng đánh đồng **Redis server**, thư viện **Jedis/Lettuce**, GUI **Redis Insight** và image hoặc module của bên thứ ba: các thành phần này có thể được cấp phép và phát hành độc lập.
+Do not conflate **Redis server**, **Jedis/Lettuce** libraries, the **Redis Insight** GUI, and third-party images or modules: these components can be licensed and released independently.
 
-## 6. Chọn kênh cài đặt
+## 6. Choosing an Installation Channel
 
-### 6.1. Docker/OCI image
+### 6.1. Docker/OCI Images
 
-**Ưu điểm:** dựng môi trường học và test nhanh, nhất quán giữa máy phát triển và CI, dễ đóng gói với các dịch vụ Java. Phù hợp khi doanh nghiệp có pipeline kiểm soát container image.
+**Advantages:** fast setup for learning and test environments, consistency between developer machines and CI, easy packaging alongside Java services. Suitable when an enterprise has a container image control pipeline.
 
-**Điểm cần kiểm tra:** nguồn image (ví dụ image Redis chính thức), tag, digest, kiến trúc `amd64`/`arm64`, cấu hình Redis, persistent volume, user chạy container, port mapping, chính sách update và vulnerability scanning.
+**Points to check:** image source (e.g., official Redis image), tag, digest, `amd64`/`arm64` architecture, Redis configuration, persistent volumes, container user, port mapping, update policy, and vulnerability scanning.
 
-Ví dụ học tập với một nhánh Redis 8.2; trước khi chạy, kiểm tra tag tương ứng còn được cung cấp:
+Learning example with a Redis 8.2 branch; before running, verify that the corresponding tag is still provided:
 
 ```bash
 docker pull redis:8.2
 docker run --rm --name redis-lab -p 127.0.0.1:6379:6379 redis:8.2
 ```
 
-Trong terminal khác:
+In another terminal:
 
 ```bash
 docker exec redis-lab redis-cli PING
@@ -172,95 +172,95 @@ docker exec redis-lab redis-cli INFO server
 docker exec redis-lab redis-server --version
 ```
 
-Kết quả `PING` mong đợi là `PONG`. Ví dụ giới hạn port vào loopback để thử nghiệm trên máy cá nhân. Container dùng `--rm` **không kèm volume** chỉ phục vụ thực hành; dữ liệu không được bảo đảm tồn tại sau khi container bị xóa. Redis đang mở cổng trên mạng không tin cậy phải được bảo vệ bằng cấu hình mạng, ACL/xác thực và TLS phù hợp; không sao chép nguyên lệnh demo ra production.
+The expected result of `PING` is `PONG`. The example restricts the port to loopback for experimenting on a personal machine. A container using `--rm` **without a volume** is only for hands-on practice; data is not guaranteed to persist after the container is removed. Redis exposing a port on an untrusted network must be protected with appropriate network configuration, ACL/authentication, and TLS; do not copy demo commands verbatim into production.
 
-**Chiến lược gắn phiên bản:** `redis:8.2` là nhãn theo nhánh và có thể thay đổi khi có bản vá; `redis:<MAJOR.MINOR.PATCH>` giúp nêu rõ patch mong muốn; **digest** là cách nhận diện chính xác artifact bất biến ở thời điểm pull. Đối với production, ghi nhận digest, nguồn image và quy trình kiểm thử trước khi cập nhật; đừng kéo `redis:latest` tự động mà không đánh giá thay đổi.
+**Version pinning strategy:** `redis:8.2` is a branch-level tag and may change when patches are released; `redis:<MAJOR.MINOR.PATCH>` specifies the desired patch; **digest** is the exact way to identify an immutable artifact at pull time. For production, record the digest, image source, and testing procedure before updating; do not automatically pull `redis:latest` without evaluating changes.
 
-### 6.2. Kho gói Linux
+### 6.2. Linux Package Repositories
 
-Trên Ubuntu/Debian hoặc họ RPM, có thể cài từ **kho Redis chính thức** hoặc kho của bản phân phối Linux. Hai nguồn có thể cung cấp **khác phiên bản**, tần suất patch, tên package, unit systemd và layout cấu hình.
+On Ubuntu/Debian or RPM families, you can install from the **official Redis repository** or the Linux distribution's repository. The two sources may provide **different versions**, patch frequencies, package names, systemd units, and configuration layouts.
 
-| Nguồn | Lợi ích | Điểm phải kiểm tra |
+| Source | Benefits | Points to Check |
 |---|---|---|
-| Kho Redis chính thức | Tiếp cận bản phát hành do vendor cung cấp | Khóa GPG, URL chính thức, hệ điều hành được hỗ trợ, quy trình nâng cấp |
-| Kho hệ điều hành | Tích hợp với hệ thống quản lý package của distro | Phiên bản có thể cũ; distro có thể backport security patch mà không tăng major |
-| Build từ source | Kiểm soát build flags và môi trường | Compiler/dependency, tính tái lập, bảo trì, license, cập nhật lỗ hổng |
+| Official Redis repository | Access to vendor-provided releases | GPG keys, official URLs, supported OS versions, upgrade procedure |
+| OS repository | Integration with the distro's package manager | Versions may be older; distros may backport security patches without bumping major version |
+| Build from source | Control over build flags and environment | Compiler/dependencies, reproducibility, maintenance, license, vulnerability updates |
 
-Không tự suy đoán tính an toàn chỉ từ `redis-server --version`: bản package từ hệ điều hành có thể chứa các bản vá backport. Kiểm tra cả thông tin bảo mật và revision của package nhà cung cấp.
+Do not assume security status solely from `redis-server --version`: OS packages may include backported patches. Check both security advisories and the vendor's package revision.
 
-### 6.3. macOS và Windows
+### 6.3. macOS and Windows
 
-- **macOS:** Homebrew hoặc Docker thích hợp cho học tập; cần xác định phiên bản package và sự tương thích với kiến trúc Apple Silicon/Intel.
-- **Windows:** Docker Desktop với Linux containers hoặc WSL2 chạy Redis bản Linux là những cách dùng phổ biến cho phát triển. Memurai là đối tác Redis cung cấp giải pháp chạy Redis trên Windows; phải kiểm tra edition, phiên bản, license và mức tương thích cụ thể.
-- **Không lấy các gói Redis Windows đã ngừng phát triển từ các nguồn không rõ xuất xứ** làm chuẩn cho production chỉ vì cài đặt bằng tệp `.exe` thuận tiện.
+- **macOS:** Homebrew or Docker is suitable for learning; verify the package version and compatibility with Apple Silicon/Intel architecture.
+- **Windows:** Docker Desktop with Linux containers or WSL2 running the Linux version of Redis are common development setups. Memurai is a Redis partner providing a solution to run Redis on Windows; check the specific edition, version, license, and compatibility level.
+- **Do not use discontinued Windows Redis packages from unknown sources** as a production standard just because installing via an `.exe` file is convenient.
 
-Môi trường Windows chạy Docker hoặc WSL2 không nhất thiết có cùng cơ chế khởi động dịch vụ, đường dẫn file và giới hạn tài nguyên như một VM Linux production. Hãy kiểm thử trên loại môi trường đích trước khi chuyển cấu hình.
+A Windows environment running Docker or WSL2 does not necessarily share the same service startup mechanism, file paths, and resource limits as a production Linux VM. Test on the target environment type before migrating configurations.
 
-### 6.4. Dịch vụ được quản lý
+### 6.4. Managed Services
 
-Với Redis Cloud hoặc dịch vụ cache được quản lý khác, bạn thường **không chọn image và config file Redis trực tiếp**. Thay vào đó cần xác nhận:
+With Redis Cloud or other managed cache services, you typically **do not choose the Redis image and config file directly**. Instead, verify:
 
-- Engine được hỗ trợ, phiên bản khả dụng, lịch bảo trì và chính sách tự nâng cấp.
-- Tập lệnh, RESP2/RESP3, Lua/Functions, module, ACL, TLS, endpoint, private networking.
-- Topology, failover, backup/restore, retention, replication, vùng dữ liệu và khả năng mở rộng.
-- Giới hạn RAM, throughput, kết nối, kích thước key/response; biểu giá, quota và trách nhiệm hỗ trợ.
+- Supported engines, available versions, maintenance schedules, and auto-upgrade policies.
+- Command set, RESP2/RESP3, Lua/Functions, modules, ACLs, TLS, endpoints, private networking.
+- Topology, failover, backup/restore, retention, replication, data regions, and scaling capabilities.
+- RAM limits, throughput, connections, key/response sizes; pricing, quotas, and support responsibilities.
 
-Một managed service tương thích giao thức Redis **không mặc nhiên** hỗ trợ mọi câu lệnh, `CONFIG`, `MODULE LOAD` hay chế độ Cluster mà bản Redis tự cài hỗ trợ.
+A managed service compatible with the Redis protocol **does not automatically** support every command, `CONFIG`, `MODULE LOAD`, or Cluster mode that self-installed Redis supports.
 
-## 7. Điều kiện kỹ thuật của môi trường chạy
+## 7. Technical Conditions of the Runtime Environment
 
-Chọn đúng version/distribution chỉ là bước đầu. Trước khi chốt, hãy xác nhận các điều kiện có thể làm thay đổi kiến trúc:
+Choosing the right version/distribution is only the first step. Before finalizing, confirm the conditions that could alter the architecture:
 
-| Nhóm điều kiện | Cần trả lời | Hậu quả nếu bỏ qua |
+| Condition Group | What to Answer | Consequence if Ignored |
 |---|---|---|
-| **CPU/OS** | Linux distro và kiến trúc CPU có được hỗ trợ? | Không có binary phù hợp hoặc hiệu năng sai kỳ vọng |
-| **RAM** | Working set, độ phình bộ nhớ, client buffers, fork/COW và giới hạn `maxmemory` ra sao? | OOM, eviction, lỗi ghi hoặc gián đoạn |
-| **Dữ liệu** | Redis là cache có thể tái tạo hay nguồn dữ liệu cần giữ? | Chọn sai AOF/RDB, backup và RPO/RTO |
-| **Topology** | Single instance, primary/replica + Sentinel hay Redis Cluster? | Sai giả định về HA và tính nguyên tử multi-key |
-| **Bảo mật** | Network isolation, ACL, TLS, secrets, audit? | Lộ dữ liệu hoặc bị thao tác trái phép |
-| **Khả năng tương thích** | Client Java, RESP, lệnh mới, modules và retry behavior? | Lỗi runtime dù kết nối ban đầu thành công |
-| **Giám sát** | Latency, CPU, memory, hit ratio, evictions, replication lag, persistence health? | Không phát hiện hiệu năng giảm hoặc mất dữ liệu |
-| **Vận hành** | Quy trình patch, rollback, backup, khôi phục, incident response? | Không có cách nâng cấp/khôi phục an toàn |
+| **CPU/OS** | Are the Linux distro and CPU architecture supported? | No matching binary or unexpected performance |
+| **RAM** | What are the working set, memory fragmentation/bloat, client buffers, fork/COW, and `maxmemory` limits? | OOM, eviction, write errors, or outages |
+| **Data** | Is Redis a rebuildable cache or a data store that must be retained? | Wrong choice of AOF/RDB, backups, and RPO/RTO |
+| **Topology** | Single instance, primary/replica + Sentinel, or Redis Cluster? | Wrong assumptions about HA and multi-key atomicity |
+| **Security** | Network isolation, ACLs, TLS, secrets, audit? | Data exposure or unauthorized operations |
+| **Compatibility** | Java client, RESP, new commands, modules, and retry behavior? | Runtime errors despite successful initial connection |
+| **Monitoring** | Latency, CPU, memory, hit ratio, evictions, replication lag, persistence health? | Failure to detect performance degradation or data loss |
+| **Operations** | Patching, rollback, backup, recovery, incident response procedures? | No safe way to upgrade or recover |
 
-Đối với Java, đặc biệt chú ý cách client xử lý **timeout, tự kết nối lại, pool, command retries, TLS, authentication và Cluster redirection**. Kết nối thành công bằng `PING` mới là điều kiện tối thiểu, chưa chứng minh ứng dụng hoạt động đúng khi failover hay tải cao.
+For Java, pay particular attention to how the client handles **timeouts, automatic reconnection, pooling, command retries, TLS, authentication, and Cluster redirections**. A successful `PING` connection is only a minimum requirement; it does not prove the application works properly during failover or high load.
 
-## 8. Bốn tình huống lựa chọn điển hình
+## 8. Four Typical Selection Scenarios
 
-### Tình huống A — Học Redis và làm bài tập Java
+### Scenario A — Learning Redis and Doing Java Exercises
 
-**Bối cảnh:** cần String, Hash, Set, Sorted Set, Streams, TTL, transaction, replication và các lệnh quan sát. Có Docker trên laptop, chưa cần lưu dữ liệu lâu dài.
+**Context:** need String, Hash, Set, Sorted Set, Streams, TTL, transactions, replication, and observability commands. Docker is available on a laptop, and long-term data retention is not needed yet.
 
-**Lựa chọn hợp lý:** một image Redis Open Source GA thuộc nhánh được hỗ trợ, như nhánh 8.2 để minh họa, chạy giới hạn cổng `127.0.0.1`. Ghi rõ image tag/digest để có môi trường học tái hiện được. Nếu muốn thử tính năng mới, kiểm tra các lệnh đã được đóng gói/khởi tạo đúng trong image.
+**Reasonable choice:** a GA Redis Open Source image from a supported branch, such as the 8.2 branch for illustration, running bound to port `127.0.0.1`. Record the image tag/digest for a reproducible learning environment. To try new features, verify that the commands are properly packaged/initialized in the image.
 
-**Điều kiện:** RAM/CPU laptop, quyền dùng Docker, port trống, source image, không gửi mật khẩu/dữ liệu thật vào môi trường lab. Có thể bỏ volume trong demo ngắn nhưng cần thêm volume và backup ở bài persistence.
+**Conditions:** laptop RAM/CPU, Docker permissions, free port, image source, and never sending real passwords or real data into the lab environment. You can omit a volume in short demos, but you need to add a volume and backup plan in persistence lessons.
 
-### Tình huống B — Spring Boot sử dụng Redis làm cache ở production
+### Scenario B — Spring Boot Using Redis as a Cache in Production
 
-**Bối cảnh:** nhiều instance Java, cần `GET`/`SET`/`EXPIRE`, TTL, độ trễ thấp, giám sát, failover và patch bảo mật. Không dùng các module đặc biệt.
+**Context:** multiple Java instances needing `GET`/`SET`/`EXPIRE`, TTL, low latency, monitoring, failover, and security patches. No special modules required.
 
-**Lựa chọn hợp lý:** nhánh stable được hỗ trợ có đủ các primitive, được kiểm thử với Lettuce/Jedis/Spring Data Redis; chọn **Redis Open Source tự quản lý** nếu có đội vận hành hoặc **dịch vụ quản lý** nếu muốn giao bớt nhiệm vụ hạ tầng. Version cụ thể phải dựa trên lifecycle và kết quả test.
+**Reasonable choice:** a supported stable branch offering all primitives, tested with Lettuce/Jedis/Spring Data Redis; choose **self-managed Redis Open Source** if you have an operations team or a **managed service** if you want to offload infrastructure duties. The specific version must be based on lifecycle and test results.
 
-**Điều kiện:** mạng riêng, ACL/TLS phù hợp, giới hạn bộ nhớ/eviction, đo cache hit và latency, failover/retry, chính sách backup tùy vai trò cache, kế hoạch upgrade. Giấy phép cần đối chiếu phiên bản thực chạy.
+**Conditions:** private network, appropriate ACL/TLS, memory limits/eviction, measuring cache hits and latency, failover/retry, backup policy depending on the cache's role, and an upgrade plan. The license must match the actual running version.
 
-### Tình huống C — Ứng dụng cần Redis JSON và tìm kiếm
+### Scenario C — Application Needing Redis JSON and Search
 
-**Bối cảnh:** ứng dụng cần `JSON.SET`, tìm kiếm toàn văn hoặc vector, có yêu cầu index và tài nguyên CPU/RAM lớn hơn cache đơn giản.
+**Context:** the application needs `JSON.SET`, full-text or vector search, has indexing requirements, and needs greater CPU/RAM resources than a simple cache.
 
-**Lựa chọn hợp lý:** đánh giá Redis 8+ với các tính năng tích hợp, hoặc một dịch vụ được quản lý hỗ trợ chính xác tập lệnh cần thiết. Với hệ thống Redis Stack cũ, rà soát đường migration và phiên bản module.
+**Reasonable choice:** evaluate Redis 8+ with built-in features, or a managed service supporting the exact required command set. For legacy Redis Stack systems, review migration paths and module versions.
 
-**Điều kiện:** xác nhận `COMMAND INFO JSON.SET` và các lệnh tương ứng trả kết quả hợp lệ trong môi trường thực; kiểm tra compatibility của client, chính sách index, persist/backup, giới hạn bộ nhớ và quyền truy cập module.
+**Conditions:** confirm `COMMAND INFO JSON.SET` and corresponding commands return valid results in the real environment; check client compatibility, index policies, persistence/backups, memory limits, and module access permissions.
 
-### Tình huống D — Công ty cung cấp Redis dưới dạng dịch vụ cho khách hàng
+### Scenario D — Company Offering Redis as a Service to Customers
 
-**Bối cảnh:** sản phẩm bán endpoint Redis đa tenant/managed service cho bên thứ ba.
+**Context:** a product selling multi-tenant Redis endpoints/managed services to third parties.
 
-**Lựa chọn hợp lý:** đưa điều khoản license và hợp đồng lên thành tiêu chí kiến trúc ngay từ đầu. Đối chiếu RSALv2, SSPLv1, AGPLv3 hoặc hợp đồng Redis thương mại; cân nhắc sản phẩm/fork khác nếu yêu cầu giấy phép khác.
+**Reasonable choice:** elevate license terms and contracts to architectural criteria from the outset. Cross-check RSALv2, SSPLv1, AGPLv3, or a commercial Redis agreement; consider another product/fork if different licensing is required.
 
-**Điều kiện:** pháp lý cần xác nhận mô hình cung cấp dịch vụ, phát hành bản sửa đổi, nghĩa vụ công bố mã nguồn và điều khoản đi kèm. Không thể quyết định chỉ bằng benchmark hoặc tính năng Redis.
+**Conditions:** legal must confirm the service delivery model, distribution of modified versions, source-code disclosure obligations, and accompanying terms. Decisions cannot be made solely on benchmarks or Redis features.
 
-## 9. Thực hành: xác nhận đúng phiên bản, tính năng và phạm vi triển khai
+## 9. Practice: Confirming the Exact Version, Features, and Deployment Scope
 
-Sau khi dựng Redis trên môi trường thử nghiệm, chạy các lệnh **đọc thông tin** dưới đây bằng `redis-cli` hoặc trong container:
+After spinning up Redis in a test environment, run the **read-only informational** commands below using `redis-cli` or inside the container:
 
 ```bash
 redis-cli PING
@@ -272,19 +272,19 @@ redis-cli COMMAND INFO JSON.SET
 redis-cli MODULE LIST
 ```
 
-**Cách đọc kết quả:**
+**How to read the results:**
 
-- `PING` trả `PONG` chứng minh kết nối hoạt động, **không** chứng minh cấu hình đã an toàn.
-- `INFO server` chứa `redis_version` và thông tin môi trường runtime. So sánh với phiên bản đã được phê duyệt.
-- `INFO persistence` và `INFO replication` giúp quan sát cơ chế lưu bền và vai trò trong topology.
-- `COMMAND INFO <name>` giúp xem một lệnh được server hỗ trợ hay không; `JSON.SET` có thể không khả dụng nếu thành phần JSON chưa được nạp trong cách đóng gói hiện tại.
-- `MODULE LIST` cung cấp thông tin module trên các hệ thống cho phép thực hiện lệnh; ở một số managed service quyền truy vấn có thể bị hạn chế, và các tính năng tích hợp có thể không được trình bày giống module độc lập.
+- `PING` returning `PONG` proves connectivity works; it does **not** prove the configuration is secure.
+- `INFO server` contains `redis_version` and runtime environment details. Compare against the approved version.
+- `INFO persistence` and `INFO replication` help observe the persistence mechanism and topology role.
+- `COMMAND INFO <name>` shows whether a command is supported by the server; `JSON.SET` may be unavailable if the JSON component is not loaded in the current packaging.
+- `MODULE LIST` provides module info on systems that allow executing the command; in some managed services query permissions may be restricted, and built-in features may not be presented like standalone modules.
 
-Trước lúc phát hành, bổ sung các kiểm thử thực thi lệnh từ **chính ứng dụng Java**, bao gồm kết nối TLS và ACL, thao tác nhiều key, stream consumer, timeout, reconnect và kịch bản lỗi. Không thử các lệnh tạo tải lớn hay thay đổi cấu hình trên hệ thống đang phục vụ khách hàng.
+Before release, add tests executing commands from the **Java application itself**, including TLS and ACL connections, multi-key operations, stream consumers, timeouts, reconnects, and error scenarios. Do not test heavy load-generating commands or configuration changes on systems actively serving customers.
 
-### 9.1. Mẫu hồ sơ ra quyết định
+### 9.1. Sample Decision Record
 
-Mỗi dự án nên lưu một bản ghi ngắn, ví dụ:
+Each project should keep a short record, for example:
 
 ```yaml
 service: java-order-service
@@ -293,53 +293,53 @@ use_cases:
   - streams-consumer-group
 product: Redis Open Source
 deployment: self-managed-container
-server_version: "<phien-ban-GA-da-chon>"
+server_version: "<chosen-GA-version>"
 artifact: "<image-registry>/<image>:<tag>"
-image_digest: "<sha256-thuc-te>"
-license_option: "<giay-phep-da-chon-cho-phien-ban>"
-java_client: "<lettuce-hoac-jedis-va-phien-ban>"
-compatibility_test: "<link-ket-qua-test>"
-support_eol_checked_on: "<ngay-kiem-tra>"
-upgrade_owner: "<nhom-chiu-trach-nhiem>"
-rollback_plan: "<link-runbook>"
+image_digest: "<actual-sha256>"
+license_option: "<chosen-license-for-version>"
+java_client: "<lettuce-or-jedis-and-version>"
+compatibility_test: "<test-results-link>"
+support_eol_checked_on: "<check-date>"
+upgrade_owner: "<responsible-team>"
+rollback_plan: "<runbook-link>"
 ```
 
-Các chuỗi trong dấu ngoặc góc (`<...>`) là **placeholder**, phải được thay bằng bằng chứng thực tế; đây là mẫu minh họa chứ không phải cấu hình Redis có thể nạp trực tiếp.
+Strings in angle brackets (`<...>`) are **placeholders** and must be replaced with actual evidence; this is an illustrative template, not a Redis configuration that can be loaded directly.
 
-## 10. Sai lầm thường gặp
+## 10. Common Mistakes
 
-1. **Chọn `latest` và xem như đã cố định phiên bản.** Tag động có thể thay đổi khi CI hoặc máy chủ pull lại image. Khóa phiên bản, lưu digest, kiểm thử bản vá định kỳ.
-2. **Tưởng mọi phiên bản Redis đều dùng giấy phép BSD.** Chính sách đã đổi ở Redis 7.4 và 8; xem đúng điều khoản theo nhánh.
-3. **Gọi RSALv2 hoặc SSPLv1 là giấy phép open source được OSI duyệt.** Hai giấy phép này thuộc nhóm source-available; Redis 8 bổ sung lựa chọn AGPLv3.
-4. **Cho rằng mọi tính năng Redis Stack đều tự xuất hiện trong mọi image và managed service.** Phải kiểm tra phiên bản, thành phần được nạp và tập lệnh khả dụng.
-5. **Tin rằng “tương thích Redis” nghĩa là có cùng chế độ Cluster, persistence và module.** Cần test đúng hành vi cần dùng.
-6. **Cài bản cũ chỉ vì tài liệu demo chạy được.** Xem patch bảo mật, EOL, OS và client compatibility.
-7. **Mở Redis ra Internet sau khi chạy Docker demo.** Giới hạn mạng, bật phương thức xác thực/bảo vệ tương ứng, tách môi trường dev và production.
-8. **Nhầm license của Redis server với license của GUI, thư viện Java hoặc dịch vụ cloud.** Kiểm tra từng artifact và hợp đồng riêng.
+1. **Choosing `latest` and treating it as a pinned version.** Dynamic tags can change when CI or servers re-pull the image. Pin the version, store the digest, and test patches periodically.
+2. **Assuming all Redis versions use a BSD license.** Policy changed in Redis 7.4 and 8; check the exact terms by branch.
+3. **Calling RSALv2 or SSPLv1 OSI-approved open-source licenses.** These two licenses belong to the source-available group; Redis 8 adds the AGPLv3 option.
+4. **Assuming all Redis Stack features appear automatically in every image and managed service.** You must verify the version, loaded components, and available command set.
+5. **Believing "Redis-compatible" means having the same Cluster mode, persistence, and modules.** You need to test the exact behavior you rely on.
+6. **Installing an old version just because a demo guide worked.** Check security patches, EOL, OS, and client compatibility.
+7. **Exposing Redis to the Internet after running a Docker demo.** Restrict networking, enable appropriate authentication/protection methods, and separate dev and production environments.
+8. **Confusing the Redis server license with licenses of GUIs, Java libraries, or cloud services.** Check each artifact and contract separately.
 
-## 11. Câu hỏi ôn tập và bài tập áp dụng
+## 11. Review Questions and Applied Exercise
 
-**Câu hỏi:**
+**Questions:**
 
-1. “Redis 8.2”, “Docker image Redis” và “Redis Cloud” là ba khái niệm khác nhau như thế nào?
-2. Vì sao một image ghi `redis:latest` không đáp ứng yêu cầu tái lập môi trường production?
-3. Redis 7.2, Redis 7.4 và Redis 8+ khác nhau về lựa chọn giấy phép gì?
-4. Ứng dụng dùng `XREADGROUP` và `JSON.SET` cần kiểm tra điều gì ngoài việc kết nối Redis thành công?
-5. Khi so sánh tự quản lý với managed service, trách nhiệm nào cần được ghi rõ cho backup, failover và nâng cấp?
-6. Tại sao tương thích RESP không đủ để bảo đảm một ứng dụng Java hoạt động giống nhau trên Redis và một fork?
+1. How are "Redis 8.2", "Redis Docker image", and "Redis Cloud" three distinct concepts?
+2. Why does an image tagged `redis:latest` fail to meet production environment reproducibility requirements?
+3. How do Redis 7.2, Redis 7.4, and Redis 8+ differ in license options?
+4. What does an application using `XREADGROUP` and `JSON.SET` need to verify beyond a successful Redis connection?
+5. When comparing self-managed vs. managed services, which responsibilities should be explicitly documented for backups, failover, and upgrades?
+6. Why is RESP compatibility insufficient to guarantee a Java application behaves identically on Redis and a fork?
 
-**Bài tập:** nhóm bạn phát triển ứng dụng Java quản lý giỏ hàng với cache TTL và Streams. Hãy lập **hai phương án**: Redis Open Source trên Docker/Kubernetes và một dịch vụ Redis managed. Mỗi phương án phải có phiên bản stable/patch, nguồn artifact hoặc thông tin engine, tình trạng hỗ trợ, giấy phép/hợp đồng, khả năng đáp ứng lệnh, biện pháp bảo mật, phương án persistence/backup, chi phí vận hành và kế hoạch nâng cấp. Chỉ chọn phương án sau khi cả hai có bằng chứng kiểm tra được.
+**Exercise:** Your team is developing a Java shopping cart application with TTL caching and Streams. Draft **two proposals**: Redis Open Source on Docker/Kubernetes and a managed Redis service. Each proposal must include stable/patch version, artifact source or engine info, support status, license/contract, command coverage, security measures, persistence/backup strategy, operational cost, and upgrade plan. Choose an option only after both have verifiable evidence.
 
-## 12. Tài liệu chính thức để đối chiếu
+## 12. Official Reference Documentation
 
-Các đường dẫn dưới đây nên được kiểm tra lại tại thời điểm lựa chọn, vì bảng phát hành, mức hỗ trợ và điều khoản dịch vụ có thể được cập nhật:
+The links below should be re-checked at the time of selection, as release tables, support levels, and terms of service may be updated:
 
-- [Redis — Licenses](https://redis.io/legal/licenses/): bảng giấy phép theo phiên bản và thành phần.
-- [Redis Open Source — Version management](https://redis.io/docs/latest/operate/oss_and_stack/install/version-mgmt/): cách đặt số phiên bản, standard/extended release và EOL.
-- [Redis — Install Redis Open Source](https://redis.io/docs/latest/install/): nền tảng và phương thức cài đặt được hỗ trợ.
-- [Redis — Downloads](https://redis.io/downloads/): điểm bắt đầu tìm phiên bản và artifact chính thức.
-- [Redis — Redis Open Source 8.0 release notes](https://redis.io/docs/latest/operate/oss_and_stack/stack-with-enterprise/release-notes/redisce/redisos-8.0-release-notes/): thay đổi tính năng và license khi lên Redis 8.
-- [Redis — Redis products](https://redis.io/docs/latest/operate/): đối chiếu Redis Open Source, Redis Cloud và Redis Software.
-- [Valkey project](https://valkey.io/): xem license, vòng đời và tài liệu tương thích của Valkey.
+- [Redis — Licenses](https://redis.io/legal/licenses/): license matrix by version and component.
+- [Redis Open Source — Version management](https://redis.io/docs/latest/operate/oss_and_stack/install/version-mgmt/): versioning scheme, standard/extended releases, and EOL.
+- [Redis — Install Redis Open Source](https://redis.io/docs/latest/install/): supported platforms and installation methods.
+- [Redis — Downloads](https://redis.io/downloads/): starting point for finding official versions and artifacts.
+- [Redis — Redis Open Source 8.0 release notes](https://redis.io/docs/latest/operate/oss_and_stack/stack-with-enterprise/release-notes/redisce/redisos-8.0-release-notes/): feature and license changes when upgrading to Redis 8.
+- [Redis — Redis products](https://redis.io/docs/latest/operate/): comparison of Redis Open Source, Redis Cloud, and Redis Software.
+- [Valkey project](https://valkey.io/): review Valkey's license, lifecycle, and compatibility documentation.
 
-**Nguyên tắc cuối cùng:** chọn phiên bản theo **tính năng + khả năng tương thích + vòng đời hỗ trợ**, chọn bản phân phối theo **môi trường và trách nhiệm vận hành**, và xác nhận điều kiện sử dụng theo **giấy phép của artifact cụ thể**. Lưu lại bằng chứng để việc nâng cấp, kiểm toán và khắc phục sự cố sau này có cơ sở rõ ràng.
+**Final principle:** choose the version based on **features + compatibility + support lifecycle**, choose the distribution based on **environment and operational responsibility**, and confirm usage terms based on **the specific artifact's license**. Save your evidence so future upgrades, audits, and incident troubleshooting have a clear basis.

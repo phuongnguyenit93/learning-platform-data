@@ -1,17 +1,17 @@
-# APPEND, STRLEN, GETRANGE và SETRANGE trong Redis
+# APPEND, STRLEN, GETRANGE, and SETRANGE in Redis
 
-Redis String là kiểu dữ liệu khóa–giá trị cơ bản nhưng không chỉ lưu văn bản. Giá trị String là một **chuỗi byte an toàn với dữ liệu nhị phân** (*binary-safe*): có thể chứa ký tự UTF-8, dữ liệu đã mã hóa, byte `0x00` và số nguyên biểu diễn dưới dạng chuỗi. Bốn lệnh **`APPEND`, `STRLEN`, `GETRANGE` và `SETRANGE`** giúp nối dữ liệu, đo kích thước, lấy một đoạn và thay một đoạn **theo vị trí byte** mà không phải lấy toàn bộ giá trị về ứng dụng.
+Redis String is a foundational key–value data type that does not store text alone. A String value is a **binary-safe sequence of bytes**: it can hold UTF-8 characters, encoded payloads, `0x00` bytes, and integers represented as text. The four commands **`APPEND`, `STRLEN`, `GETRANGE`, and `SETRANGE`** append bytes, measure byte size, extract a slice, and overwrite a slice **by byte position** without fetching the entire value back to the application.
 
-Bài học nằm trong chương **Chuỗi và bộ đếm**, thuộc mô-đun `DATABASE_ENGINE_KEY_VALUE_REDIS`. Các thao tác trên String là nền tảng cho thiết kế khóa, TTL/cache, xử lý đồng thời từ nhiều Java instance và chẩn đoán bộ nhớ/hiệu năng. Mục tiêu là hiểu đúng **đơn vị byte, điểm bắt đầu/kết thúc, tác động lên TTL và ranh giới nguyên tử** trước khi áp dụng các lệnh cho dữ liệu thực.
+This lesson belongs to the **Strings and Counters** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module. String operations form the foundation for key design, TTL/caching, concurrent access from multiple Java instances, and memory/performance diagnostics. The goal is to clearly understand **byte units, start/end bounds, TTL effects, and atomicity boundaries** before applying these commands to real data.
 
-## 1. Mô hình String và bốn lệnh cần nắm
+## 1. String Model and the Four Core Commands
 
-Một key Redis có đúng một kiểu giá trị tại một thời điểm. Với String, hãy hình dung các byte được đánh số từ **0**:
+A Redis key holds exactly one value type at a time. For a String, picture the bytes indexed from **0**:
 
 ```text
-Giá trị ASCII:  "H e l l o   R e d i s"
+ASCII value:    "H e l l o   R e d i s"
 Byte index:     0 1 2 3 4 5 6 7 8 9 10
-Độ dài:         11 byte
+Length:         11 bytes
 
 GETRANGE 0 4  -> "Hello"
 GETRANGE 6 10 -> "Redis"
@@ -19,18 +19,18 @@ GETRANGE -5 -1 -> "Redis"
 SETRANGE 6 "World" -> "Hello World"
 ```
 
-| Lệnh | Cú pháp | Mục đích | Giá trị trả về |
+| Command | Syntax | Purpose | Return Value |
 | --- | --- | --- | --- |
-| `APPEND` | `APPEND key value` | Nối các byte `value` vào cuối String | Độ dài mới **theo byte** |
-| `STRLEN` | `STRLEN key` | Đo số byte của String | Độ dài **theo byte** |
-| `GETRANGE` | `GETRANGE key start end` | Đọc đoạn byte từ `start` đến `end`, **bao gồm cả hai đầu** | Dữ liệu đoạn đã lấy |
-| `SETRANGE` | `SETRANGE key offset value` | Ghi đè byte từ vị trí `offset`, có thể kéo dài String | Độ dài mới **theo byte** |
+| `APPEND` | `APPEND key value` | Appends `value` bytes to the end of the String | New length **in bytes** |
+| `STRLEN` | `STRLEN key` | Measures the byte count of the String | Length **in bytes** |
+| `GETRANGE` | `GETRANGE key start end` | Reads bytes from `start` to `end`, **inclusive at both ends** | Extracted byte slice |
+| `SETRANGE` | `SETRANGE key offset value` | Overwrites bytes starting at `offset`, extending the String if needed | New length **in bytes** |
 
-Các lệnh trên thao tác với String; nếu key đang chứa Hash, List, Set, Sorted Set hoặc Stream, Redis trả lỗi `WRONGTYPE`. Đối với key không tồn tại, từng lệnh có hành vi cụ thể được mô tả bên dưới. Không dùng `APPEND` để tăng một bộ đếm số học: lệnh đó **nối chữ số**, trong khi `INCR`/`INCRBY` mới thực hiện phép cộng.
+These commands operate on Strings; if the key currently holds a Hash, List, Set, Sorted Set, or Stream, Redis returns a `WRONGTYPE` error. For nonexistent keys, each command defines specific behavior detailed below. Never use `APPEND` to increment a numeric counter: `APPEND` **concatenates digits**, whereas `INCR`/`INCRBY` perform arithmetic addition.
 
-## 2. APPEND — nối vào cuối giá trị String
+## 2. APPEND — Appending to the End of a String Value
 
-### Cú pháp và trường hợp khóa tồn tại
+### Syntax and Existing Key Case
 
 ```redis
 SET lab:string:message "Hello"
@@ -39,15 +39,15 @@ GET lab:string:message
 STRLEN lab:string:message
 ```
 
-Kết quả mong đợi:
+Expected results:
 
-- `SET` trả `OK`.
-- `APPEND` trả `11` vì `Hello Redis` dài 11 byte ASCII.
-- `GET` trả `Hello Redis` và `STRLEN` trả `11`.
+- `SET` returns `OK`.
+- `APPEND` returns `11` because `Hello Redis` is 11 ASCII bytes long.
+- `GET` returns `Hello Redis` and `STRLEN` returns `11`.
 
-`APPEND` nối chính xác các byte mà client gửi, **không tự chèn dấu cách hoặc dấu xuống dòng**. Nếu muốn phân tách các phần, ứng dụng phải chủ động thêm ký tự phân cách, hoặc chọn một cấu trúc dữ liệu giữ ranh giới bản ghi như List/Stream.
+`APPEND` concatenates the exact bytes sent by the client, **without inserting spaces or newlines automatically**. If delimiters between segments are needed, the application must explicitly append separators or select a structure preserving entry boundaries such as List or Stream.
 
-### Nếu khóa chưa tồn tại
+### When the Key Does Not Exist
 
 ```redis
 DEL lab:string:new
@@ -57,9 +57,9 @@ STRLEN lab:string:new
 TTL lab:string:new
 ```
 
-Khi khóa không tồn tại, `APPEND` hành xử như tạo một String mới chứa `first`: giá trị trả về là `5`. `TTL` là `-1` vì lệnh **không tự đặt hạn hết hạn**. Lệnh `DEL` ban đầu có thể trả 0 nếu chưa có khóa; đó không phải lỗi.
+When the key does not exist, `APPEND` behaves like creating a new String containing `first`: the return value is `5`. `TTL` is `-1` because the command **does not assign an expiration**. The initial `DEL` may return 0 if the key did not yet exist; that is not an error.
 
-### Phân biệt nối chuỗi và tăng số
+### Distinguishing String Concatenation from Numeric Increment
 
 ```redis
 SET lab:string:counter "9"
@@ -69,15 +69,15 @@ INCR lab:string:counter
 GET lab:string:counter
 ```
 
-`APPEND` biến `9` thành chuỗi `91`, rồi `INCR` mới biến `91` thành `92`. Nếu mục tiêu là tăng bộ đếm từ 9 lên 10, hãy dùng `INCR` ngay từ đầu. Với counter có nhiều người dùng ghi đồng thời, một lệnh `INCR` bảo vệ thao tác tăng tốt hơn vòng `GET` → cộng tại Java → `SET`.
+`APPEND` turns `9` into `"91"`, and `INCR` then increments `91` to `92`. When the goal is incrementing a counter from 9 to 10, use `INCR` from the start. For counters written concurrently by multiple users, a single `INCR` protects the increment safely unlike a `GET` → Java addition → `SET` cycle.
 
-### Không dùng một String nối mãi như kho log không giới hạn
+### Do Not Use an Unbounded Appended String as a Log Store
 
-Mỗi lần `APPEND`, khóa lớn lên và tiêu tốn thêm bộ nhớ. Nếu nối log hoặc sự kiện liên tục vào một String, ứng dụng còn phải tự quản lý vị trí, ranh giới bản ghi, kích thước, retention và khả năng đọc song song. Với sự kiện có ID cần đọc lại và consumer group, **Redis Streams** thường phù hợp hơn; với một danh sách công việc có thứ tự, List có thể là lựa chọn. `APPEND` hữu ích cho chuỗi nhỏ và có giới hạn rõ ràng, không mặc định là kiến trúc ghi log sản xuất.
+With every `APPEND`, the key grows and consumes more memory. Continuously appending logs or events into one String forces the application to manually manage offsets, record boundaries, size caps, retention, and concurrent readers. For events needing IDs, replay, and consumer groups, **Redis Streams** are usually a better fit; for ordered work queues, Lists may fit better. `APPEND` suits small, strictly bounded strings, not default production event logging.
 
-## 3. STRLEN — số byte, không phải số ký tự người nhìn thấy
+## 3. STRLEN — Byte Count, Not Visible Character Count
 
-### Đo chuỗi ASCII
+### Measuring ASCII Strings
 
 ```redis
 SET lab:string:ascii "Redis"
@@ -85,7 +85,7 @@ STRLEN lab:string:ascii
 STRLEN lab:string:does-not-exist
 ```
 
-`STRLEN lab:string:ascii` trả `5`. Với key không tồn tại, `STRLEN` trả **0**; muốn phân biệt key rỗng với key không tồn tại, dùng thêm `EXISTS` hoặc `TYPE`.
+`STRLEN lab:string:ascii` returns `5`. On a nonexistent key, `STRLEN` returns **0**; to tell an empty key apart from a missing key, also check `EXISTS` or `TYPE`.
 
 ```redis
 SET lab:string:empty ""
@@ -94,54 +94,54 @@ EXISTS lab:string:empty
 EXISTS lab:string:does-not-exist
 ```
 
-Chuỗi rỗng có độ dài 0 nhưng **vẫn là một khóa tồn tại**: `EXISTS lab:string:empty` trả 1; `EXISTS` đối với khóa chưa được tạo trả 0.
+An empty string has length 0 yet **still exists as a key**: `EXISTS lab:string:empty` returns 1, while `EXISTS` on an uncreated key returns 0.
 
-### Unicode và UTF-8: bẫy rất phổ biến
+### Unicode and UTF-8: A Very Common Trap
 
-Nếu client gửi văn bản bằng **UTF-8**, một ký tự có thể dùng nhiều byte:
+When clients send text in **UTF-8**, a single character can occupy multiple bytes:
 
 ```text
-Văn bản:       A é B
+Text:          A é B
 Unicode:       U+0041 U+00E9 U+0042
-Byte UTF-8:    41 C3 A9 42
+UTF-8 bytes:   41 C3 A9 42
 Byte index:     0  1  2  3
 
-Số ký tự Unicode (code point): 3
-STRLEN Redis:                 4 byte
+Unicode characters (code points): 3
+Redis STRLEN:                     4 bytes
 ```
 
-Vì vậy:
+Thus:
 
 ```redis
 SET lab:string:utf8 "AéB"
 STRLEN lab:string:utf8
 ```
 
-Khi client thực sự gửi chuỗi trên dưới dạng UTF-8, kết quả `STRLEN` là **4**. Nếu hệ điều hành/terminal dùng cách mã hóa khác, byte được gửi và kết quả có thể khác; trong ứng dụng Java nên chuẩn hóa `UTF-8` tại ranh giới mã hóa.
+When the client genuinely transmits the string above in UTF-8, `STRLEN` returns **4**. If the OS or terminal uses a different encoding, transmitted bytes and the resulting length may vary; in Java applications, standardize on `UTF-8` at the encoding boundary.
 
-**Lưu ý:** “số ký tự người nhìn thấy” còn phức tạp hơn số Unicode code point; một biểu tượng có thể gồm nhiều code point, dấu tổ hợp hoặc emoji sequence. `STRLEN` không đếm ký tự hiển thị, cũng không kiểm tra văn bản có UTF-8 hợp lệ hay không. Nó đếm byte dữ liệu.
+**Note:** "perceived visible characters" can be even subtler than Unicode code points; a glyph can consist of multiple code points, combining marks, or emoji sequences. `STRLEN` counts neither visible characters nor valid UTF-8 sequences—it counts stored bytes.
 
-### Tại sao STRLEN có ích trong vận hành?
+### Why Is STRLEN Useful in Operations?
 
-`STRLEN` là thao tác kiểm tra kích thước String mà không phải trả toàn bộ payload qua mạng. Nó hữu ích để:
+`STRLEN` checks String size without transferring the entire payload over the network. It is useful for:
 
-- kiểm tra payload có vượt giới hạn ứng dụng trước khi xử lý;
-- phát hiện String cache hoặc buffer tăng bất thường;
-- kiểm tra `APPEND`/`SETRANGE` có làm giá trị dài ra như dự đoán không.
+- checking whether a payload exceeds an application threshold before processing;
+- spotting cached Strings or buffers growing unexpectedly;
+- verifying whether `APPEND`/`SETRANGE` extended the value as expected.
 
-Tuy nhiên, `STRLEN` chỉ đo dữ liệu của **một String**, không đại diện cho tất cả overhead lưu trữ của key trong Redis. Khi điều tra RAM, kết hợp `MEMORY USAGE key` và `INFO memory`.
+However, `STRLEN` measures only the **String payload bytes**, not key metadata or allocator overhead in Redis. When investigating RAM usage, combine `MEMORY USAGE key` and `INFO memory`.
 
-## 4. GETRANGE — lấy một đoạn byte theo chỉ số
+## 4. GETRANGE — Extracting a Byte Slice by Index
 
-Cú pháp:
+Syntax:
 
 ```text
 GETRANGE key start end
 ```
 
-**`start` và `end` đều là vị trí byte, bắt đầu từ 0; `end` là vị trí được lấy vào kết quả (inclusive).** Đây là điểm khác với nhiều API substring có tham số kết thúc *exclusive*.
+**Both `start` and `end` are 0-based byte positions, and `end` is inclusive in the returned slice.** This differs from many substring APIs whose end index is *exclusive*.
 
-Giả sử giá trị hiện tại là `Hello Redis` (11 byte ASCII):
+Assuming the current value is `Hello Redis` (11 ASCII bytes):
 
 ```redis
 SET lab:string:range "Hello Redis"
@@ -153,42 +153,42 @@ GETRANGE lab:string:range 100 120
 GETRANGE lab:string:range 5 4
 ```
 
-| Khoảng | Kết quả | Giải thích |
+| Range | Result | Explanation |
 | --- | --- | --- |
-| `0 4` | `Hello` | Năm byte đầu tiên |
-| `6 10` | `Redis` | Bắt đầu từ byte 6, kết thúc tại byte 10 |
-| `-5 -1` | `Redis` | Đếm ngược từ cuối: `-1` là byte cuối |
-| `0 -1` | `Hello Redis` | Đọc từ đầu tới cuối |
-| `100 120` | Chuỗi rỗng | Bắt đầu vượt quá độ dài |
-| `5 4` | Chuỗi rỗng | Vị trí bắt đầu sau vị trí kết thúc |
+| `0 4` | `Hello` | First five bytes |
+| `6 10` | `Redis` | Starts at byte 6, ends at byte 10 |
+| `-5 -1` | `Redis` | Counts backward from end: `-1` is the last byte |
+| `0 -1` | `Hello Redis` | Reads from start to end |
+| `100 120` | Empty string | Start exceeds string length |
+| `5 4` | Empty string | Start position is past end position |
 
-Chỉ số âm được hiểu từ cuối chuỗi; vị trí nằm ngoài phạm vi được xử lý theo quy tắc giới hạn hợp lệ, không buộc ứng dụng phải biết trước chính xác độ dài để lấy phần đuôi. Với khóa **không tồn tại**, `GETRANGE` trả chuỗi rỗng. Chuỗi rỗng không đủ để phân biệt “key không tồn tại” với “đoạn yêu cầu rỗng”; nếu cần, kiểm tra `EXISTS`.
+Negative indices count from the end of the string; out-of-range bounds are clamped safely without requiring the application to know the exact length in advance to read a suffix. For a **nonexistent** key, `GETRANGE` returns an empty string. An empty reply cannot distinguish "key missing" from "empty range"; check `EXISTS` if needed.
 
-### GETRANGE cắt byte, không cắt ký tự
+### GETRANGE Slices Bytes, Not Characters
 
-Với chuỗi UTF-8 `AéB`, các byte là `41 C3 A9 42`:
+For UTF-8 string `AéB`, the bytes are `41 C3 A9 42`:
 
-- `GETRANGE key 0 0` trả byte `41`, là chữ `A`.
-- `GETRANGE key 1 2` trả hai byte `C3 A9`, có thể giải mã thành `é`.
-- `GETRANGE key 1 1` chỉ trả byte `C3`, **không phải một chuỗi UTF-8 hoàn chỉnh**.
+- `GETRANGE key 0 0` returns byte `41`, the letter `A`.
+- `GETRANGE key 1 2` returns two bytes `C3 A9`, decoding to `é`.
+- `GETRANGE key 1 1` returns only byte `C3`, **not a complete UTF-8 character**.
 
-Một client tự giải mã đoạn không đầy đủ có thể hiển thị ký tự thay thế hoặc báo lỗi tùy cách giải mã. Khi cần cắt theo ký tự, nên lấy dữ liệu và dùng thư viện xử lý Unicode phía ứng dụng, hoặc chỉ thực hiện `GETRANGE` ở những ranh giới byte đã biết. Đặc biệt tránh cắt JSON hoặc văn bản UTF-8 theo offset tùy ý rồi dùng như tài liệu văn bản hợp lệ.
+A client decoding an incomplete byte sequence may display replacement characters or throw an error depending on decoder settings. When character slicing is needed, fetch the value and use the application's Unicode library, or call `GETRANGE` only on known byte boundaries. In particular, avoid slicing JSON or UTF-8 text at arbitrary byte offsets and treating the fragment as valid text.
 
-### Khi nào nên dùng GETRANGE?
+### When Should You Use GETRANGE?
 
-Lệnh này hữu ích nếu giá trị đã có **định dạng byte biết trước** và ứng dụng chỉ cần một phần nhỏ. Nhưng khi lưu JSON hoặc thực thể với các thuộc tính, `HGET`/`HMGET` thường rõ nghĩa hơn so với suy ra offset byte bằng tay. Với file lớn hoặc nội dung cần đọc theo đoạn, cân nhắc object storage/hệ thống chuyên dụng thay vì đặt một blob khổng lồ vào Redis.
+`GETRANGE` is helpful when the stored value uses a **known fixed byte layout** and the application needs only a small segment. For JSON or multi-attribute entities, `HGET`/`HMGET` is normally much clearer than manually calculating byte offsets. For large files or range-streamed media, consider object storage or a specialized system instead of storing huge blobs in Redis.
 
-## 5. SETRANGE — ghi đè từ một offset, không phải chèn vào chuỗi
+## 5. SETRANGE — Overwriting from an Offset, Not Inserting
 
-Cú pháp:
+Syntax:
 
 ```text
 SETRANGE key offset value
 ```
 
-`offset` là **vị trí byte không âm** để bắt đầu ghi. Redis thay thế các byte kể từ vị trí đó bằng byte của `value`; nó **không chèn** các byte mới vào giữa rồi đẩy phần đuôi sang phải. Lệnh trả về độ dài mới của String tính theo byte.
+`offset` is a **non-negative byte position** where writing starts. Redis overwrites bytes starting at that position with the bytes of `value`; it **does not insert** new bytes in the middle and shift trailing bytes right. The command returns the String's new byte length.
 
-### Thay đoạn mà không đổi độ dài
+### Replacing a Slice Without Changing Length
 
 ```redis
 SET lab:string:patch "Hello Redis"
@@ -197,9 +197,9 @@ GET lab:string:patch
 STRLEN lab:string:patch
 ```
 
-`Redis` dài 5 byte ASCII và bắt đầu tại byte 6. `SETRANGE` trả `11`; `GET` trả `Hello World`, vẫn dài 11 byte. Không có thao tác tự chèn hoặc tự cắt bớt phần đuôi.
+`Redis` is 5 ASCII bytes starting at byte 6. `SETRANGE` returns `11`; `GET` returns `Hello World`, still 11 bytes long. No automatic insertion or truncation of trailing data occurs.
 
-### Ghi ít byte hơn đoạn cũ: phần đuôi vẫn còn
+### Writing Fewer Bytes Than the Old Segment: Trailing Bytes Remain
 
 ```redis
 SET lab:string:patch "Hello Redis"
@@ -207,9 +207,9 @@ SETRANGE lab:string:patch 6 "Go"
 GET lab:string:patch
 ```
 
-Kết quả là `Hello Godis`: hai byte `Go` thay hai byte `Re`, phần `dis` **còn nguyên**. Nếu mục tiêu là thay toàn bộ chuỗi bằng `Hello Go`, dùng `SET` hoặc thiết kế một thao tác xây giá trị mới; `SETRANGE` không có chức năng cắt bỏ đuôi.
+The result is `Hello Godis`: the two bytes `Go` overwrite `Re`, while `dis` **remains intact**. If the goal is replacing the entire string with `Hello Go`, use `SET` or construct the new value explicitly; `SETRANGE` never truncates trailing bytes.
 
-### Ghi từ đúng cuối chuỗi: kéo dài String
+### Writing Exactly at the End: Extending the String
 
 ```redis
 SET lab:string:patch "Hello"
@@ -218,9 +218,9 @@ GET lab:string:patch
 STRLEN lab:string:patch
 ```
 
-Vì offset `5` bằng độ dài cũ, thao tác này nối thêm ` World` và kết quả là `Hello World` dài 11 byte. Về ý nghĩa, `APPEND` diễn đạt mục đích “nối cuối chuỗi” rõ ràng hơn; `SETRANGE` phù hợp khi ứng dụng có offset cụ thể.
+Because offset `5` equals the prior length, this appends ` World`, producing `Hello World` with length 11 bytes. Semantically, `APPEND` expresses "append to end" more clearly; `SETRANGE` fits when targeting an explicit offset.
 
-### Ghi vượt qua cuối chuỗi: vùng trống được lấp bằng byte 0
+### Writing Past the End: Gaps Are Zero-Padded
 
 ```redis
 SET lab:string:gap "abc"
@@ -228,7 +228,7 @@ SETRANGE lab:string:gap 5 "Z"
 STRLEN lab:string:gap
 ```
 
-Kết quả độ dài là **6 byte**:
+The resulting length is **6 bytes**:
 
 ```text
 Index:          0    1    2     3     4    5
@@ -236,18 +236,18 @@ Byte:          'a'  'b'  'c'  0x00  0x00  'Z'
 STRLEN: 6
 ```
 
-Redis điền hai byte `0x00` vào khoảng trống giữa `abc` và `Z`. Byte 0 **không phải** ký tự `0` và không phải dấu cách; khi in ra terminal, nó có thể bị escape hoặc không hiển thị rõ. Nếu khóa chưa tồn tại, `SETRANGE` cũng có thể tạo String và lấp các byte từ offset 0 tới trước vị trí ghi bằng `0x00`.
+Redis fills the two-byte gap between `abc` and `Z` with `0x00` bytes. A zero byte is **not** the character `'0'` and not a space; terminal output may escape or hide it. If the key does not exist yet, `SETRANGE` creates the String and pads bytes from offset 0 up to the write offset with `0x00`.
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-1. `SETRANGE` với offset rất lớn có thể cấp phát một String lớn chỉ để lấp khoảng trống bằng byte 0, gây áp lực RAM hoặc lỗi giới hạn bộ nhớ.
-2. Một String có `0x00` không tự động là văn bản UTF-8/JSON đúng với định dạng ứng dụng; đừng giả định có thể hiển thị hoặc parse nó như dữ liệu văn bản thông thường.
+1. `SETRANGE` with a huge offset can allocate a massive String solely to zero-pad the gap, causing RAM spikes or out-of-memory errors.
+2. A String containing `0x00` is not necessarily valid UTF-8/JSON for your app; never assume it can be printed or parsed as plain text.
 
-**Không dùng offset âm** với `SETRANGE`. Nếu cần tính offset từ cuối, hãy xác định độ dài và chuyển sang vị trí không âm; tuy vậy `STRLEN` rồi `SETRANGE` là **hai lệnh riêng**, nên có nguy cơ giá trị bị client khác thay đổi giữa hai bước.
+**Never pass a negative offset** to `SETRANGE`. To compute an offset from the end, determine the length and convert to a non-negative offset; however, `STRLEN` followed by `SETRANGE` consists of **two separate commands**, risking concurrent modification by another client in between.
 
-## 6. Tổng hợp: nối, đo, đọc đoạn và cập nhật byte
+## 6. Putting It Together: Appending, Measuring, Slicing, and Patching Bytes
 
-Một ví dụ tuyến tính để nhớ hành vi của cả bốn lệnh:
+A linear example illustrating all four commands:
 
 ```redis
 DEL lab:string:workflow
@@ -262,21 +262,21 @@ STRLEN lab:string:workflow
 GETRANGE lab:string:workflow -6 -1
 ```
 
-| Bước | Giá trị sau thao tác | Giá trị trả về cần chú ý |
+| Step | Value After Operation | Notable Return Value |
 | --- | --- | --- |
 | `SET` | `Hello` | `OK` |
-| `APPEND ... " Redis"` | `Hello Redis` | `11` (độ dài mới) |
-| `STRLEN` | Không đổi | `11` |
-| `GETRANGE -5 -1` | Không đổi | `Redis` |
-| `SETRANGE 6 "World"` | `Hello World` | `11` (độ dài mới) |
+| `APPEND ... " Redis"` | `Hello Redis` | `11` (new length) |
+| `STRLEN` | Unchanged | `11` |
+| `GETRANGE -5 -1` | Unchanged | `Redis` |
+| `SETRANGE 6 "World"` | `Hello World` | `11` (new length) |
 | `APPEND ... "!"` | `Hello World!` | `12` |
-| `GETRANGE -6 -1` | Không đổi | `World!` |
+| `GETRANGE -6 -1` | Unchanged | `World!` |
 
-Đây là ví dụ ASCII để có thể đối chiếu trực tiếp từng chỉ số byte. Khi làm với nội dung UTF-8 nhiều byte hoặc chuỗi nhị phân, các offset phải tính theo **byte thật** chứ không phải vị trí ký tự do Java String cung cấp.
+This uses ASCII so every byte index aligns directly. When working with multi-byte UTF-8 or binary payloads, offsets must always be computed in **actual bytes**, not Java `String` character positions.
 
-## 7. Ảnh hưởng đến TTL, trạng thái key và kiểu dữ liệu
+## 7. Effects on TTL, Key State, and Data Type
 
-`APPEND` và `SETRANGE` sửa nội dung String **tại khóa hiện có** nên thông thường **giữ nguyên thời điểm hết hạn** đã đặt. Chúng không tự gia hạn TTL. `STRLEN` và `GETRANGE` chỉ đọc, cũng không làm mới hạn. Nếu `APPEND` hoặc `SETRANGE` tạo một khóa mới từ trạng thái không tồn tại, khóa mới **không có TTL**, trừ khi ứng dụng đặt hạn riêng sau đó.
+`APPEND` and `SETRANGE` modify the String **in place on an existing key**, so they normally **preserve the key's existing expiration**. They do not extend the TTL. `STRLEN` and `GETRANGE` are read-only and do not refresh expiration either. When `APPEND` or `SETRANGE` creates a brand-new key from an absent state, the new key **has no TTL** unless the application assigns one explicitly afterward.
 
 ```redis
 SET lab:string:ttl "Hi" EX 120
@@ -291,9 +291,9 @@ GETRANGE lab:string:ttl 0 -1
 TTL lab:string:ttl
 ```
 
-Kết quả dữ liệu sau `SETRANGE` là `Yo!`, độ dài 3 byte; TTL vẫn đang đếm xuống từ hạn 120 giây ban đầu. Nó **không trở về 120** sau mỗi lệnh ghi hoặc đọc. Nếu đã quá 120 giây và khóa hết hạn trước một thao tác sửa đổi, Redis xử lý theo trạng thái khóa không tồn tại ở thời điểm lệnh chạy.
+After `SETRANGE`, the value is `Yo!` (3 bytes), and `TTL` continues counting down from the initial 120 seconds. It **does not reset to 120** on each read or write. If 120 seconds elapse and the key expires before an update runs, Redis treats the key as nonexistent at execution time.
 
-Đối chiếu với `SET`:
+Contrast with `SET`:
 
 ```redis
 SET lab:string:ttl "updated"
@@ -302,31 +302,31 @@ SET lab:string:ttl "updated-again" EX 60
 TTL lab:string:ttl
 ```
 
-`SET` thông thường thay thế String **và xóa hạn cũ**, vì vậy `TTL` trở thành `-1`; `SET ... EX 60` tạo hạn mới gần 60 giây. Nếu muốn thay toàn bộ giá trị mà giữ hạn, có thể dùng `SET ... KEEPTTL` (khi được phiên bản Redis hỗ trợ).
+A plain `SET` replaces the String **and removes the old expiration**, so `TTL` becomes `-1`; `SET ... EX 60` sets a new ~60-second expiration. To replace the full value while keeping the existing deadline, use `SET ... KEEPTTL` (on supported Redis versions).
 
-| Lệnh | Khóa không tồn tại | TTL đang có trên String |
+| Command | Nonexistent Key | Existing String TTL |
 | --- | --- | --- |
-| `APPEND` | Tạo String mới từ dữ liệu nối | Giữ |
-| `STRLEN` | Trả 0 | Không thay đổi |
-| `GETRANGE` | Trả chuỗi rỗng | Không thay đổi |
-| `SETRANGE` | Tạo String, có thể lấp byte 0 nếu offset lớn hơn 0 | Giữ |
-| `SET` thông thường | Tạo String mới | Xóa TTL cũ khi ghi |
+| `APPEND` | Creates new String from appended bytes | Preserved |
+| `STRLEN` | Returns 0 | Unchanged |
+| `GETRANGE` | Returns empty string | Unchanged |
+| `SETRANGE` | Creates String, zero-padding if `offset > 0` | Preserved |
+| Plain `SET` | Creates new String | Clears old TTL on write |
 
-Nếu key có kiểu **khác String**, cả bốn lệnh String đều có thể trả lỗi `WRONGTYPE` thay vì tự chuyển đổi kiểu. Không “sửa lỗi” bằng cách xóa một khóa của ứng dụng khác; trước hết kiểm tra `TYPE key` và xem quy ước thiết kế key có đang bị xung đột không.
+If the key holds a **non-String type**, all four String commands return a `WRONGTYPE` error rather than converting the type. Do not "fix" this by deleting another feature's key; first inspect `TYPE key` and check for key-naming collisions.
 
-## 8. Nguyên tử ở mức lệnh và rủi ro đồng thời
+## 8. Command-Level Atomicity and Concurrency Risks
 
-Trên một Redis primary, một lời gọi `APPEND` hoặc `SETRANGE` được thực thi như **một lệnh nguyên tử** đối với các lệnh khác. Tuy nhiên, nguyên tử một lệnh không đồng nghĩa **chuỗi nhiều lệnh ở phía ứng dụng là nguyên tử**.
+On a Redis primary, a single `APPEND` or `SETRANGE` call executes as **one atomic command** relative to other commands. However, single-command atomicity does not make **a multi-command client sequence atomic**.
 
-### Hai client cùng APPEND
+### Two Clients Calling APPEND Concurrently
 
-Nếu client A gửi `APPEND key "A"` và client B gửi `APPEND key "B"` gần cùng lúc, cả hai phần nối có thể được ghi mà không có vòng `GET`/`SET` gây mất cập nhật. Nhưng **thứ tự** trong giá trị cuối có thể là `AB` hoặc `BA` tùy thứ tự server xử lý. Nếu cần trật tự nghiệp vụ hoặc ID/timestamp cho từng bản ghi, nên dùng Stream/List hoặc cơ chế ghi có thứ tự phù hợp.
+If Client A sends `APPEND key "A"` and Client B sends `APPEND key "B"` nearly simultaneously, both appends succeed without a `GET`/`SET` lost update. However, the **order** in the final value can be either `AB` or `BA` depending on server execution order. When record ordering or per-entry IDs/timestamps are required, use Streams/Lists or an ordered write design.
 
-### Hai client cùng SETRANGE
+### Two Clients Calling SETRANGE Concurrently
 
-Nếu A ghi `SETRANGE key 0 "ABC"` và B ghi `SETRANGE key 1 "xy"`, các vùng byte ghi chồng nhau. Kết quả phụ thuộc thứ tự thực thi và ứng dụng không nên giả định hai phiên bản nội dung sẽ tự được hợp nhất theo quy tắc nghiệp vụ. Với cập nhật có điều kiện hoặc “chỉ ghi nếu chưa ai thay đổi”, có thể cân nhắc `WATCH` với `MULTI`/`EXEC`, một Redis script/Function hoặc thiết kế lại cấu trúc dữ liệu.
+If A runs `SETRANGE key 0 "ABC"` and B runs `SETRANGE key 1 "xy"`, their byte ranges overlap. The outcome depends on execution order, and applications must not assume conflicting edits merge meaningfully. For conditional updates or "write only if unchanged," consider `WATCH` with `MULTI`/`EXEC`, a Redis script/Function, or redesigning the data structure.
 
-### Bẫy đọc chiều dài rồi ghi ở cuối
+### Pitfall: Reading Length Then Writing at the End
 
 ```text
 Client A: STRLEN key -> 10
@@ -335,14 +335,14 @@ Client A: SETRANGE key 10 "A"
 Client B: SETRANGE key 10 "B"
 ```
 
-Hai client cùng nhìn thấy offset 10 rồi ghi chồng lên cùng vị trí, nên một byte có thể bị thay thế. **Nếu mục tiêu chỉ là nối cuối**, dùng `APPEND` thay cho chuỗi `STRLEN` → `SETRANGE`. Nếu cần bảo đảm kích thước tối đa trước khi nối, phải đưa logic kiểm tra và nối vào một thao tác nguyên tử (ví dụ Lua script), hoặc áp dụng cơ chế đồng thời khác.
+Both clients observe offset 10 and overwrite the exact same byte position, losing one byte. **When the goal is simply appending at the end**, use `APPEND` instead of `STRLEN` → `SETRANGE`. If a maximum size cap must be enforced before appending, put both the check and the append inside one atomic operation (such as a Lua script) or use another concurrency mechanism.
 
-Ví dụ ý tưởng script giới hạn String không vượt `maxBytes` (mã Lua chạy trên Redis, **không phải Java**):
+Conceptual Lua script capping a String at `maxBytes` (runs on Redis, **not Java**):
 
 ```lua
--- KEYS[1]: khóa String
--- ARGV[1]: nội dung cần nối
--- ARGV[2]: giới hạn byte cho phép
+-- KEYS[1]: String key
+-- ARGV[1]: bytes to append
+-- ARGV[2]: allowed byte cap
 local current = redis.call('STRLEN', KEYS[1])
 local incoming = string.len(ARGV[1])
 local maxBytes = tonumber(ARGV[2])
@@ -355,34 +355,34 @@ end
 return redis.call('APPEND', KEYS[1], ARGV[1])
 ```
 
-`string.len` của Lua đếm byte. Script ngăn client khác chen giữa kiểm tra và nối; `-1` ở ví dụ là giá trị do ứng dụng quy ước nghĩa là vượt giới hạn. Script **không tự đặt TTL** cho key mới. Trong Redis Cluster, khóa mà script truy cập phải được khai báo phù hợp và các thao tác nhiều khóa phải tuân thủ ràng buộc hash slot.
+Lua's `string.len` counts bytes. The script prevents other clients from interleaving between the size check and the append; `-1` here is an application-chosen sentinel meaning cap exceeded. The script **does not automatically set a TTL** on new keys. In Redis Cluster, keys accessed by the script must be declared via `KEYS` and multi-key scripts must obey hash slot rules.
 
-## 9. Hiệu năng, bộ nhớ và lựa chọn cấu trúc thích hợp
+## 9. Performance, Memory, and Choosing the Right Structure
 
-Cả bốn lệnh đều làm việc trên dữ liệu theo khóa, nhưng độ trễ phụ thuộc **số byte được chuyển và số byte cần ghi** chứ không chỉ số lần gọi:
+All four commands operate on a single key, yet latency depends on **bytes transferred and bytes modified**, not merely command count:
 
-| Lệnh | Điểm có lợi | Giới hạn cần nghĩ tới |
+| Command | Advantage | Limits to Watch |
 | --- | --- | --- |
-| `STRLEN` | Kiểm tra độ dài mà không truyền payload về client | Không biết số ký tự Unicode hay overhead bộ nhớ Redis |
-| `GETRANGE` | Truyền chỉ đoạn byte cần đọc | Đoạn quá lớn vẫn tốn băng thông; cắt ở giữa UTF-8/JSON có thể sai định dạng |
-| `APPEND` | Nối bằng một lệnh, tránh read–modify–write tại client | Giá trị lớn dần, có thể gây cấp phát/reallocation và hot key |
-| `SETRANGE` | Cập nhật một vùng byte biết trước | Offset quá xa tạo khoảng byte 0 và tốn RAM; ghi chồng vùng gây tranh chấp |
+| `STRLEN` | Checks length without transferring payload to client | Does not report Unicode character count or Redis memory overhead |
+| `GETRANGE` | Transfers only the requested byte slice | Huge slices still consume bandwidth; slicing mid-UTF-8/JSON breaks format |
+| `APPEND` | Appends in one command, avoiding client read–modify–write | Growing values trigger reallocations and hot-key pressure |
+| `SETRANGE` | Patches a known byte range in place | Large offsets zero-pad and waste RAM; overlapping writes contend |
 
-Redis String thường có giới hạn kích thước tối đa **512 MiB** trong cấu hình phổ biến; không nên coi mức giới hạn lý thuyết là kích thước mục tiêu cho một cache entry. Với String rất lớn, chi phí phân bổ bộ nhớ, thời gian truyền dữ liệu, persistence/replication và độ trễ đuôi có thể trở thành vấn đề đáng kể.
+Redis Strings commonly have a maximum size limit of **512 MiB** in standard configurations; never treat that technical ceiling as a target size for cache entries. Very large Strings strain memory allocation, network transfer times, persistence/replication, and tail latency.
 
-Chọn cấu trúc theo ý nghĩa dữ liệu:
+Choose structures by data semantics:
 
-- **Counter:** dùng `INCR`/`INCRBY`, không `APPEND` để ghép chữ số.
-- **Thuộc tính đối tượng:** Hash với `HGET`/`HSET` giúp cập nhật field theo tên; không phải tự tính byte offset của JSON.
-- **Các phần tử có ranh giới:** List hoặc Stream để giữ từng mục, thay vì nối vô hạn vào một String.
-- **Cache một DTO đầy đủ:** `SET key json EX seconds` thường rõ ràng hơn việc sửa trực tiếp các byte trong JSON bằng `SETRANGE`.
-- **Dữ liệu nhị phân dạng block với offset cố định:** `GETRANGE`/`SETRANGE` có thể phù hợp nếu ứng dụng kiểm soát chặt giao thức dữ liệu, chiều dài và quyền truy cập.
+- **Counters:** use `INCR`/`INCRBY`, not `APPEND` to concatenate digits.
+- **Object attributes:** Hashes with `HGET`/`HSET` update fields by name without computing JSON byte offsets.
+- **Delimited items:** Lists or Streams preserve individual entries instead of appending endlessly to one String.
+- **Whole DTO caching:** `SET key json EX seconds` is usually far cleaner than patching JSON bytes with `SETRANGE`.
+- **Fixed-offset binary blocks:** `GETRANGE`/`SETRANGE` can work well when the application strictly controls the binary protocol, lengths, and access.
 
-Khi chẩn đoán, kết hợp `STRLEN`, `MEMORY USAGE key`, `INFO memory` và `SLOWLOG GET`; theo dõi thêm p95/p99 ở phía Java client và kích thước request/response. `SLOWLOG` không đo toàn bộ thời gian mạng, còn `STRLEN` không phản ánh toàn bộ memory overhead.
+For diagnostics, combine `STRLEN`, `MEMORY USAGE key`, `INFO memory`, and `SLOWLOG GET`; also track p95/p99 latency and request/response byte sizes in Java clients. `SLOWLOG` excludes network transfer time, and `STRLEN` excludes Redis memory overhead.
 
-## 10. Ví dụ dùng bốn lệnh từ Java
+## 10. Java Examples Using All Four Commands
 
-Ứng dụng Java có thể sử dụng **Jedis**, **Lettuce** hoặc **Spring Data Redis**. Ví dụ sau minh họa API String của Jedis với phiên bản client có hỗ trợ `JedisPooled`; cần thêm dependency Jedis phù hợp với JDK và môi trường build của dự án, đồng thời có Redis test chạy tại `127.0.0.1:6379`:
+Java apps can use **Jedis**, **Lettuce**, or **Spring Data Redis**. The example below shows Jedis's String API using `JedisPooled`; add a Jedis dependency compatible with your JDK and build setup, with a test Redis running at `127.0.0.1:6379`:
 
 ```java
 import redis.clients.jedis.JedisPooled;
@@ -402,11 +402,11 @@ public class RedisStringRangesDemo {
             long patchedLength = redis.setrange(key, 6, "World");
             String finalValue = redis.get(key);
 
-            System.out.println("APPEND length: " + newLength);   // 11
-            System.out.println("STRLEN: " + byteLength);         // 11
-            System.out.println("GETRANGE: " + firstWord);        // Hello
+            System.out.println("APPEND length: " + newLength);       // 11
+            System.out.println("STRLEN: " + byteLength);             // 11
+            System.out.println("GETRANGE: " + firstWord);            // Hello
             System.out.println("SETRANGE length: " + patchedLength); // 11
-            System.out.println("Final: " + finalValue);          // Hello World
+            System.out.println("Final: " + finalValue);              // Hello World
 
             redis.del(key);
         }
@@ -414,22 +414,22 @@ public class RedisStringRangesDemo {
 }
 ```
 
-Đối với giá trị UTF-8 hoặc binary, API nhận/trả `String` có thể ẩn quá trình encode/decode. Ví dụ, Java `String.length()` đếm **UTF-16 code unit**, không phải số byte UTF-8 và cũng không hẳn là số ký tự hiển thị. Để tính byte trước khi gửi:
+For UTF-8 or binary payloads, `String`-based APIs can hide encode/decode behavior. For example, Java `String.length()` counts **UTF-16 code units**, not UTF-8 bytes and not necessarily visible characters. To inspect byte length before sending:
 
 ```java
 import java.nio.charset.StandardCharsets;
 
 byte[] bytes = "AéB".getBytes(StandardCharsets.UTF_8);
-System.out.println(bytes.length);  // 4 byte UTF-8
+System.out.println(bytes.length);  // 4 UTF-8 bytes
 ```
 
-Nếu ứng dụng thao tác trên byte không phải UTF-8 hợp lệ, hãy dùng API byte-array của client và xử lý dữ liệu nhị phân tương ứng. Trong service thật, quản lý client/pool theo vòng đời, đặt timeout, giới hạn payload và không retry lệnh ghi kiểu `APPEND` một cách mù quáng: khi mất kết nối sau khi server đã thực thi lệnh, retry có thể **nối trùng dữ liệu**.
+When handling bytes that are not valid UTF-8, use the client's `byte[]` API and binary handling accordingly. In production services, manage client/pool lifecycles, set timeouts, cap payload sizes, and never blindly retry write commands like `APPEND`: if the connection drops after the server executed the command, a retry can **append duplicate data**.
 
-## 11. Bài lab tự kiểm tra với redis-cli
+## 11. Self-Check Lab with redis-cli
 
-Để tránh ảnh hưởng dữ liệu thật, chỉ chạy trên Redis dành riêng cho thực hành. Các ví dụ dưới đây dùng namespace `lab:string:`. Lệnh xóa chỉ nhắm đến các khóa tạo trong bài; không dùng `FLUSHALL` hoặc `FLUSHDB` trên Redis đang được chia sẻ.
+To avoid affecting real data, run these only on a dedicated practice Redis instance. Examples below use the `lab:string:` namespace. Deletion commands target only the keys created in this lab; never run `FLUSHALL` or `FLUSHDB` on shared Redis instances.
 
-### Bài A — Nối rồi thay đoạn ASCII
+### Exercise A — Append Then Patch an ASCII String
 
 ```redis
 DEL lab:string:exercise:a
@@ -442,9 +442,9 @@ SETRANGE lab:string:exercise:a 4 "SIX"
 GET lab:string:exercise:a
 ```
 
-Kết quả cần dự đoán: sau hai `APPEND`, dữ liệu là `One-Two` dài **7** byte; `GETRANGE 0 2` là `One` và `GETRANGE -3 -1` là `Two`. `SETRANGE 4 "SIX"` ghi đè ba byte `Two` thành `SIX`, nên giá trị cuối là `One-SIX`.
+Expected results to predict: after both `APPEND`s, the data is `One-Two` (length **7** bytes); `GETRANGE 0 2` returns `One` and `GETRANGE -3 -1` returns `Two`. `SETRANGE 4 "SIX"` overwrites the three bytes `Two` with `SIX`, leaving `One-SIX`.
 
-### Bài B — Kiểm tra offset nằm ngoài độ dài
+### Exercise B — Testing an Offset Past the End
 
 ```redis
 SET lab:string:exercise:b "abc"
@@ -454,9 +454,9 @@ GETRANGE lab:string:exercise:b 0 2
 GETRANGE lab:string:exercise:b 3 4
 ```
 
-`STRLEN` trả **6**; `GETRANGE 0 2` là `abc`; đoạn `3 4` chứa **hai byte `0x00`**. Cách hiển thị trên terminal phụ thuộc chế độ của `redis-cli`, vì thế đừng dùng khả năng nhìn thấy ký tự trên màn hình để suy ra byte rỗng hay byte 0.
+`STRLEN` returns **6**; `GETRANGE 0 2` is `abc`; range `3 4` contains **two `0x00` bytes**. Terminal output depends on `redis-cli` display mode, so do not rely on visual characters on screen to distinguish empty strings from zero bytes.
 
-### Bài C — Dữ liệu rỗng, không tồn tại và sai kiểu
+### Exercise C — Empty, Missing, and Wrong-Type Keys
 
 ```redis
 DEL lab:string:exercise:missing
@@ -470,9 +470,9 @@ HSET lab:string:exercise:hash field value
 TYPE lab:string:exercise:hash
 ```
 
-Giải thích vì sao `STRLEN` với key chưa tồn tại trả 0 và `GETRANGE` trả chuỗi rỗng, nhưng sau `APPEND` thì `TYPE` trả `string`. Thử gọi `STRLEN` hoặc `APPEND` trên khóa Hash **trong lab** để quan sát lỗi `WRONGTYPE`; không cần xóa Hash chỉ để dùng lệnh String.
+Explain why `STRLEN` on a missing key returns 0 and `GETRANGE` returns an empty string, yet after `APPEND`, `TYPE` returns `string`. Try running `STRLEN` or `APPEND` on the Hash key **in the lab** to observe the `WRONGTYPE` error; do not delete the Hash solely to reuse the name for a String.
 
-### Bài D — TTL được giữ sau khi sửa nội dung
+### Exercise D — TTL Preserved After Content Edits
 
 ```redis
 SET lab:string:exercise:ttl "abc" EX 90
@@ -484,39 +484,39 @@ SET lab:string:exercise:ttl "new"
 TTL lab:string:exercise:ttl
 ```
 
-Trong lần chạy nhanh, `GET` trước `SET` cuối trả `Abcd`, TTL trước `SET` cuối vẫn khoảng 90 giây (giảm dần), còn TTL sau `SET` cuối trả `-1`. Hãy đối chiếu với `SET ... KEEPTTL` hoặc `SET ... EX 90` để chọn chính sách phù hợp.
+In a quick run, `GET` before the final `SET` returns `Abcd`, `TTL` before the final `SET` remains near 90 seconds (ticking down), while `TTL` after the final `SET` returns `-1`. Compare with `SET ... KEEPTTL` or `SET ... EX 90` to pick the appropriate policy.
 
-### Dọn đúng khóa đã tạo
+### Clean Up Only the Keys Created
 
 ```redis
 UNLINK lab:string:message lab:string:new lab:string:counter lab:string:ascii lab:string:does-not-exist lab:string:empty lab:string:utf8 lab:string:range lab:string:patch lab:string:gap lab:string:workflow lab:string:ttl lab:string:exercise:a lab:string:exercise:b lab:string:exercise:missing lab:string:exercise:hash lab:string:exercise:ttl
 ```
 
-`UNLINK` trả về số khóa thực sự tồn tại được gỡ khỏi keyspace, không bắt buộc bằng số tên khóa đã liệt kê. Mọi khóa dọn đều thuộc phạm vi ví dụ; nếu bạn đã tự tạo thêm khóa khác, hãy xác nhận chúng thuộc lab trước khi xóa.
+`UNLINK` returns the count of existing keys actually removed from the keyspace, which need not equal the number of names listed. All listed keys belong to the examples; if you created extra keys yourself, verify they are lab keys before deleting them.
 
-## 12. Những lỗi thường gặp và câu hỏi vận dụng
+## 12. Common Errors and Self-Check Questions
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| `APPEND` trả số không giống độ dài văn bản trên màn hình | UTF-8 dùng nhiều byte mỗi ký tự | Tính độ dài theo byte, chuẩn hóa encoding |
-| `GETRANGE` cắt hỏng ký tự tiếng Việt | Offset rơi giữa các byte của một ký tự UTF-8 | Cắt tại ranh giới byte hợp lệ hoặc xử lý Unicode phía client |
-| `SETRANGE` tạo ra các byte 0 khó hiển thị | Offset nằm ngoài cuối giá trị | Kiểm tra `STRLEN`, giới hạn offset, định dạng dữ liệu |
-| `SETRANGE` thay `Re` bằng `Go` nhưng còn `dis` | Ghi đè thay vì chèn/xóa đoạn | Dùng `SET` toàn bộ giá trị nếu cần thay toàn chuỗi |
-| Tăng “bộ đếm” thành `91` thay vì `10` | Dùng `APPEND "1"` trên `9` | Dùng `INCR` |
-| Cache không tự hết hạn sau cập nhật | Ứng dụng dùng `SET` không kèm TTL | Dùng `SET ... EX` hoặc `KEEPTTL` tùy chính sách |
-| Hai client ghi đè cùng vị trí | `STRLEN` rồi `SETRANGE` không nguyên tử như một khối | Dùng `APPEND` hoặc logic đồng bộ có kiểm soát |
-| RAM tăng nhanh vì một key | Nối liên tục hoặc offset rất lớn | Giới hạn kích thước, giám sát `MEMORY USAGE`, cân nhắc cấu trúc khác |
-| Lệnh báo `WRONGTYPE` | Key chứa kiểu khác String | Xem `TYPE` và sửa quy ước khóa hoặc lệnh truy cập |
+| `APPEND` returns a larger number than visible text length | UTF-8 uses multiple bytes per character | Measure length in bytes; standardize encoding |
+| `GETRANGE` corrupts Vietnamese accented characters | Offset falls inside a multi-byte UTF-8 character | Slice at valid byte boundaries or decode Unicode on the client |
+| `SETRANGE` creates hard-to-see zero bytes | Offset lies beyond current end of value | Check `STRLEN`, bound offsets, format data cleanly |
+| `SETRANGE` replaces `Re` with `Go` leaving `dis` | Overwrites bytes instead of splicing/deleting | Use `SET` with full new value when replacing the whole string |
+| "Counter" becomes `91` instead of `10` | Used `APPEND "1"` on `9` | Use `INCR` |
+| Cache stops expiring after update | App used `SET` without TTL | Use `SET ... EX` or `KEEPTTL` per policy |
+| Two clients overwrite the same position | `STRLEN` then `SETRANGE` is not atomic together | Use `APPEND` or coordinated atomic logic |
+| RAM grows rapidly from one key | Unbounded appends or huge offset | Cap size, monitor `MEMORY USAGE`, consider another structure |
+| Command returns `WRONGTYPE` | Key holds a non-String type | Check `TYPE` and fix key conventions or commands |
 
-Để tự kiểm tra mức độ hiểu bài, hãy trả lời:
+To test your understanding, answer:
 
-1. `APPEND key "7"` trên String `"12"` trả giá trị gì và dữ liệu mới là gì? `INCR` sẽ khác thế nào?
-2. Với `"Hello Redis"`, vì sao `GETRANGE 6 10` và `GETRANGE -5 -1` cùng trả `Redis`?
-3. `STRLEN` của `"AéB"` bằng bao nhiêu khi client gửi UTF-8, và vì sao khác `String.length()` trong Java?
-4. `SETRANGE key 5 "Z"` trên String `"abc"` tạo ra bao nhiêu byte? Các vị trí 3 và 4 chứa gì?
-5. Những lệnh nào trong bốn lệnh có thể làm String dài ra, và lệnh nào chỉ đọc?
-6. Vì sao `APPEND` và `SETRANGE` không tự gia hạn TTL cũ, còn `SET` thông thường có thể làm TTL biến mất?
-7. Nếu hai Java instance cùng muốn nối cuối một String, vì sao `STRLEN` rồi `SETRANGE` có rủi ro mất dữ liệu hơn `APPEND`?
-8. Khi dữ liệu là JSON chứa nhiều field và cần cập nhật một field, vì sao Hash hoặc ghi lại toàn bộ DTO có thể phù hợp hơn `SETRANGE`?
+1. What does `APPEND key "7"` on String `"12"` return and what is the new value? How would `INCR` behave differently?
+2. For `"Hello Redis"`, why do `GETRANGE 6 10` and `GETRANGE -5 -1` both return `Redis`?
+3. What is `STRLEN` of `"AéB"` when sent as UTF-8, and why does it differ from Java's `String.length()`?
+4. How many bytes does `SETRANGE key 5 "Z"` on `"abc"` produce? What do indices 3 and 4 hold?
+5. Which of the four commands can lengthen a String, and which are read-only?
+6. Why do `APPEND` and `SETRANGE` leave existing TTLs intact without extending them, whereas a plain `SET` can drop the TTL?
+7. If two Java instances both want to append to the end of a String, why is `STRLEN` then `SETRANGE` riskier than `APPEND`?
+8. When data is multi-field JSON and one field needs updating, why are a Hash or full DTO rewrite usually better than `SETRANGE`?
 
-**Ghi nhớ:** `APPEND` nối byte vào cuối String; `STRLEN` đếm **byte**; `GETRANGE` đọc đoạn có **chỉ số kết thúc được bao gồm**, hỗ trợ chỉ số âm; `SETRANGE` **ghi đè** tại offset không âm và có thể lấp khoảng trống bằng byte `0x00`. Các lệnh sửa String hiện có thường **giữ TTL**, nhưng không tự gia hạn. Trong một hệ thống dùng Redis cho cache, dữ liệu tạm, bộ đếm và Java client, hiểu rõ sự khác biệt giữa **byte, ký tự, lệnh nguyên tử và chuỗi nhiều lệnh** là điều kiện để thiết kế an toàn và đo hiệu năng đúng.
+**Key takeaway:** `APPEND` appends bytes to the end of a String; `STRLEN` counts **bytes**; `GETRANGE` slices bytes with an **inclusive end index** and supports negative indices; `SETRANGE` **overwrites** at a non-negative offset and zero-pads gaps with `0x00`. Commands that modify an existing String normally **preserve TTL** without extending it. In systems using Redis for caching, temporary state, counters, and Java clients, understanding the distinction between **bytes, characters, atomic commands, and multi-command sequences** is essential for safe design and accurate performance measurement.

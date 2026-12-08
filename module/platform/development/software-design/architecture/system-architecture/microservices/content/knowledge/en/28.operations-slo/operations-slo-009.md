@@ -1,606 +1,606 @@
-# Đánh giá sự cố và theo dõi hành động cải thiện
+# Incident Reviews and Corrective Action Tracking
 
-## 1. Mục tiêu
+## 1. Objective
 
-Trong một hệ thống Microservices, việc khôi phục dịch vụ sau sự cố là cần thiết nhưng chưa đủ. Nếu đội vận hành chỉ sửa triệu chứng, đóng incident ticket và quay lại phát triển tính năng, cùng một kiểu lỗi có thể tái diễn vào lần triển khai tiếp theo. Ngược lại, một cuộc họp hậu kiểm quá dài, tập trung vào việc tìm người chịu trách nhiệm hoặc tạo hàng chục việc không có người sở hữu cũng không giúp hệ thống tin cậy hơn.
+In a Microservices system, restoring service after an outage is necessary but insufficient. If operations merely patch symptoms, close the incident ticket, and return to shipping features, the same failure class can recur on the next deployment. Conversely, an overly long postmortem meeting focused on assigning personal blame or spawning dozens of unowned tasks does nothing to make the system more reliable.
 
-**Đánh giá sự cố (incident review/postmortem)** là quá trình xây dựng lại điều đã xảy ra, nhận diện các điều kiện khiến sự cố phát sinh và lan rộng, đánh giá hiệu quả phát hiện/ứng phó, rồi rút ra hành động cải thiện có thể kiểm chứng.
+An **incident review (postmortem)** reconstructs what happened, identifies the conditions that enabled the outage to arise and spread, evaluates detection/response effectiveness, and extracts verifiable improvements.
 
-**Theo dõi hành động cải thiện (corrective/preventive action tracking)** bảo đảm bài học không dừng ở tài liệu: mỗi hành động phải có người chịu trách nhiệm, mức ưu tiên, thời hạn, kết quả mong đợi và bằng chứng cho thấy rủi ro đã giảm.
+**Corrective and preventive action tracking** ensures lessons do not stop at documentation: every action must have an accountable owner, priority, deadline, expected outcome, and evidence proving risk was reduced.
 
-Bài này thuộc nhóm **Vận hành và SLO**, tập trung vào cách biến dữ liệu vận hành và incident review thành cải thiện liên tục của kiến trúc và cách làm việc.
+This lesson belongs to the **Operations and SLO** track and focuses on turning operational telemetry and incident reviews into continuous architectural and procedural improvements.
 
-Sau khi học, người đọc có thể:
+After reading, learners can:
 
-- Phân biệt sự cố, triệu chứng, tác động, sự kiện kích hoạt, nguyên nhân góp phần và lỗi hệ thống.
-- Chuẩn bị cuộc đánh giá sự cố không đổ lỗi, dựa trên bằng chứng.
-- Dựng timeline chính xác từ metrics, logs, traces, deployment events và báo cáo khách hàng.
-- Đo ảnh hưởng bằng SLI/SLO, error budget, số người dùng và nghiệp vụ bị gián đoạn.
-- Phân tích không chỉ nguyên nhân kỹ thuật mà cả các yếu tố làm tăng xác suất, phạm vi và thời gian sự cố.
-- Nhóm hành động thành ngăn ngừa, phát hiện, giảm tác động, khôi phục và học hỏi.
-- Viết hành động có DRI/owner, deadline, tiêu chí thành công, bằng chứng xác nhận và trạng thái.
-- Đánh giá hiệu quả hành động qua test, dashboard, game day hoặc diễn tập phù hợp.
-- Theo dõi các sự cố lặp lại và cải tiến quy trình phản ứng/triển khai.
+- Distinguish incidents, symptoms, impacts, triggers, contributing factors, and systemic flaws.
+- Prepare evidence-based, blameless incident reviews.
+- Reconstruct accurate timelines from metrics, logs, traces, deployment events, and customer reports.
+- Quantify impact using SLIs/SLOs, error budgets, impacted users, and disrupted business flows.
+- Analyze not only technical mechanisms, but also factors increasing failure probability, blast radius, and duration.
+- Categorize actions into prevention, detection, containment, recovery, and learning.
+- Write actions with a DRI/owner, deadline, success criteria, verification evidence, and status.
+- Evaluate action effectiveness via tests, dashboards, game days, or targeted drills.
+- Track recurring incidents and continuously improve response and deployment workflows.
 
-## 2. Các khái niệm cần phân biệt
+## 2. Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Event | Sự kiện có thể quan sát | Pod restart, HTTP 503 tăng |
-| Alert | Tín hiệu cần chú ý theo rule | Checkout success dưới ngưỡng |
-| Incident | Sự gián đoạn hoặc suy giảm dịch vụ cần phối hợp ứng phó | Người dùng không tạo được đơn |
-| Symptom | Biểu hiện của sự cố | Timeout, p99 tăng, queue lag |
-| Trigger | Sự kiện gần thời điểm khởi phát | Deploy cấu hình retry mới |
-| Contributing factor | Điều kiện làm sự cố dễ xảy ra, nặng hơn hoặc khó phát hiện | Không có retry budget, thiếu cảnh báo |
-| Root cause | Một hoặc nhiều cơ chế cốt lõi trong mô hình nhân quả cụ thể | Retry amplification vượt quota provider |
-| Impact | Hậu quả đối với người dùng/nghiệp vụ | 9.000 checkout thất bại |
-| Mitigation | Hành động giảm tác động nhanh | Tắt feature flag, chuyển traffic |
-| Resolution | Sự cố đã không còn gây tác động theo tiêu chí xác định | Business success phục hồi |
-| Corrective action | Khắc phục một điểm yếu đã bộc lộ | Giới hạn retry xuyên service |
-| Preventive action | Giảm xác suất những biến thể lỗi tương tự | Chaos test phụ thuộc 429 trong CI |
-| Follow-up | Công việc được theo dõi sau incident | Có owner, deadline, nghiệm thu |
-| Postmortem | Bản ghi và phân tích sau sự cố | Timeline, impact, factors, actions |
+| Event | An observable occurrence | Pod restart, rising HTTP 503s |
+| Alert | Signal flagged per a rule | Checkout success below threshold |
+| Incident | Service disruption or degradation requiring coordinated response | Users unable to place orders |
+| Symptom | Visible manifestation of the incident | Timeouts, elevated p99, queue lag |
+| Trigger | Event close to onset | Deploying a new retry config |
+| Contributing factor | Condition making failure more likely, worse, or harder to spot | Missing retry budget, missing alerts |
+| Root cause | One or more core mechanisms within a specific causal model | Retry amplification exceeding provider quota |
+| Impact | Harm to users or business | 9,000 failed checkouts |
+| Mitigation | Action quickly reducing harm | Disabling feature flag, shifting traffic |
+| Resolution | Incident no longer causes impact per defined criteria | Business success recovered |
+| Corrective action | Fixing an exposed weakness | Bounding cross-service retries |
+| Preventive action | Reducing likelihood of similar failure variants | CI chaos test for downstream 429s |
+| Follow-up | Tracked work after an incident | Has owner, deadline, acceptance criteria |
+| Postmortem | Post-incident record and analysis | Timeline, impact, factors, actions |
 
-**Incident không đồng nghĩa bug đơn lẻ.** Một sự cố có thể hình thành do nhiều hệ thống và điều kiện cùng kết hợp: code xử lý 429, cấu hình retry, lưu lượng tăng, giới hạn nhà cung cấp và một alert chưa đủ nhạy.
+**An incident does not equal a single bug.** An outage often emerges from multiple systems and conditions combining: 429 handling code, retry configs, rising traffic, provider limits, and an insufficiently sensitive alert.
 
-**Mitigated không đồng nghĩa nguyên nhân đã được sửa.** Đưa traffic về phiên bản cũ có thể dừng lỗi, nhưng nếu chính sách retries chung vẫn sai thì rủi ro còn đó.
+**Mitigated does not mean root cause fixed.** Shifting traffic back to an older version stops errors, yet if shared retry policies stay flawed, the risk remains.
 
-**Closed ticket không đồng nghĩa rủi ro đã giảm.** Một action chỉ thật sự có giá trị khi tác động được chứng minh hoặc khi phần rủi ro tồn đọng được chấp nhận minh bạch.
+**Closed ticket does not mean risk reduced.** An action only delivers value when its effect is verified or residual risk is explicitly accepted.
 
-## 3. Ba mục đích của incident review
+## 3. Three Goals of Incident Reviews
 
-### 3.1. Hiểu điều gì đã xảy ra
+### 3.1. Understand What Happened
 
-Dựng một mô tả chung, có bằng chứng: người dùng gặp vấn đề gì, các service và dependencies nào liên quan, hệ thống chuyển trạng thái ra sao, khi nào sự cố bắt đầu và kết thúc.
+Build a shared, evidenced account: what users experienced, which services and dependencies participated, how state transitioned, and when impact began and ended.
 
-### 3.2. Hiểu vì sao hệ thống cho phép điều đó xảy ra
+### 3.2. Understand Why the System Allowed It to Happen
 
-Đi xa hơn câu trả lời "do bản deploy mới". Cần hỏi vì sao một thay đổi có thể đi qua test, deployment và monitoring mà tạo hậu quả rộng; vì sao retries làm tăng tải; vì sao một lỗi dependency dẫn tới lỗi dây chuyền; vì sao phát hiện muộn.
+Go beyond "caused by the new deploy." Ask why a change passed testing, deployment, and monitoring yet caused wide harm; why retries amplified load; why a dependency glitch cascaded; and why detection lagged.
 
-### 3.3. Thay đổi khả năng phản ứng trong tương lai
+### 3.3. Change Future Response Capability
 
-Tạo ít hành động nhưng có tác động lớn: tăng khả năng ngăn ngừa, giảm blast radius, phát hiện sớm, khôi phục nhanh hoặc giúp đội ứng phó có đầy đủ dữ liệu. Sau đó theo dõi đến khi có bằng chứng.
+Produce a small set of high-leverage actions: stronger prevention, smaller blast radius, earlier detection, faster recovery, or better responder data. Then track them through to verified proof.
 
-Một postmortem dài 20 trang nhưng không có hành động khả thi thường kém hữu ích hơn một tài liệu ngắn, chuẩn xác với ba cải tiến có owner và tiêu chí xác minh.
+A 20-page postmortem with zero actionable items is far less useful than a concise, accurate document driving three owned, verifiable improvements.
 
-## 4. Văn hóa không đổ lỗi (blameless)
+## 4. Blameless Culture
 
-Mục đích của incident review là cải thiện hệ thống, không phải tìm một người để quy trách nhiệm cá nhân. Trong điều kiện thực tế, con người ra quyết định dựa trên thông tin, áp lực thời gian, công cụ và quy trình đang có.
+Incident reviews aim to improve systems, not find someone to punish. In real operations, people make decisions based on visible information, time pressure, tools, and existing processes.
 
-Ví dụ câu hỏi kém hiệu quả:
+Ineffective questions:
 
-- "Tại sao kỹ sư A lại deploy sai?"
-- "Ai quên xem dashboard?"
-- "Ai phải chịu trách nhiệm vì service không hoạt động?"
+- "Why did Engineer A deploy a broken change?"
+- "Who forgot to watch the dashboard?"
+- "Who is to blame for the service going down?"
 
-Các câu hỏi nên dùng:
+Effective questions:
 
-- "Tại thời điểm quyết định deploy, những tín hiệu nào đang hiển thị?"
-- "Pipeline cho phép thay đổi này vì guardrail nào còn thiếu?"
-- "Thông tin gì có thể giúp người trực phát hiện sớm hơn?"
-- "Điều kiện nào khiến một thao tác hợp lý lúc đó tạo hậu quả lớn?"
-- "Làm sao thiết kế hệ thống để lỗi tương tự khó xảy ra hoặc ít tác động hơn?"
+- "At deploy decision time, which signals were visible?"
+- "Which missing guardrail let this change through the pipeline?"
+- "What information would have helped on-call spot this sooner?"
+- "What conditions caused a reasonable action at the time to yield large harm?"
+- "How can we design the system so similar errors are harder to trigger or less impactful?"
 
-Blameless **không có nghĩa không có trách nhiệm thực hiện hành động**. Mỗi follow-up cần một người chịu trách nhiệm (DRI) và quyết định rõ ràng. Trách nhiệm ở đây hướng tới cải tiến; không dùng postmortem làm hồ sơ kỷ luật.
+Blameless **does not mean zero accountability for execution**. Every follow-up needs a Directly Responsible Individual (DRI) and clear decisions. Accountability here drives improvement—never use postmortems as disciplinary records.
 
-Cần giữ dữ kiện kiểm chứng được, phân biệt facts với hypotheses và không viết lại câu chuyện bằng kiến thức chỉ xuất hiện sau sự cố.
+Stick to verifiable facts, separate facts from hypotheses, and avoid rewriting history using knowledge only learned after the incident.
 
-## 5. Khi nào cần tổ chức incident review?
+## 5. When Should You Hold an Incident Review?
 
-Không phải mọi alert nhỏ đều cần một cuộc họp lớn. Đặt tiêu chí dựa trên tác động/rủi ro, ví dụ:
+Not every minor alert warrants a big meeting. Base criteria on impact/risk, such as:
 
-- SLO quan trọng bị vi phạm hoặc error budget bị tiêu đáng kể.
-- Người dùng không thể thực hiện nghiệp vụ trọng yếu.
-- Có nguy cơ mất, sai hoặc lộ dữ liệu.
-- Có sự cố an toàn, bảo mật, compliance hoặc tài chính.
-- Thời gian phục hồi kéo dài hơn mục tiêu.
-- Sự cố lặp lại với cùng failure mode.
-- Một near miss có thể gây hậu quả lớn nếu điều kiện hơi khác.
-- Một lỗi phức tạp liên quan nhiều service hoặc bên thứ ba cần học chung.
-- Sự cố đã gây thay đổi đáng kể tới quy trình phát hành và vận hành.
+- A critical SLO was breached or substantial error budget burned.
+- Users could not complete core business journeys.
+- Data was lost, corrupted, or exposed—or risked being so.
+- A safety, security, compliance, or financial incident occurred.
+- Recovery exceeded target times.
+- A failure mode recurred.
+- A near miss could have caused major harm under slightly different conditions.
+- A complex failure spanned multiple services or third parties requiring shared learning.
+- The incident drove major changes to release or operational processes.
 
-Có thể dùng nhiều mức độ:
+Multiple review tiers can be used:
 
-| Mức | Ví dụ | Hình thức đánh giá |
+| Tier | Example | Review Format |
 |---|---|---|
-| Nghiêm trọng | Checkout ngừng hoạt động rộng, mất dữ liệu | Postmortem chính thức, đa nhóm |
-| Trung bình | Một vùng hoặc cohort lỗi, phục hồi được | Review theo template |
-| Nhỏ | Sự cố ngắn, tác động hạn chế | Review ngắn hoặc gộp theo xu hướng |
-| Near miss | Guardrail bắt được lỗi trước khi người dùng bị ảnh hưởng | Đánh giá điều gì đã bảo vệ và điểm còn yếu |
+| Severe | Widespread checkout outage, data loss | Formal multi-team postmortem |
+| Moderate | Single region or cohort impacted, recovered | Template-based review |
+| Minor | Brief outage, limited impact | Short review or grouped trend review |
+| Near miss | Guardrail caught defect before user impact | Evaluate what protected users and remaining gaps |
 
-Mức phân loại cụ thể do tổ chức quy định. Đừng tạo động lực để giảm cấp incident chỉ nhằm né cuộc họp hoặc tránh ghi nhận error budget.
+Organizations set exact tiers. Never incentivize downgrading incidents just to dodge meetings or avoid recording error-budget burn.
 
-## 6. Quy trình từ phát hiện tới xác minh cải tiến
+## 6. Lifecycle from Detection to Verified Improvement
 
-Một vòng đời dễ quản lý:
+A manageable lifecycle:
 
 ~~~text
-Phát hiện và xác nhận tác động
+Detect and confirm impact
             |
             v
-Tuyên bố incident, xác định severity
+Declare incident, assign severity
             |
             v
-Ứng phó và giảm tác động
+Respond and mitigate impact
             |
             v
-Khôi phục, xác nhận người dùng phục hồi
+Recover, verify user restoration
             |
             v
-Thu thập bằng chứng, chốt timeline
+Collect evidence, finalize timeline
             |
             v
-Incident review không đổ lỗi
+Blameless incident review
             |
             v
-Tạo hành động có owner và tiêu chí thành công
+Create actions with owners and success criteria
             |
             v
-Ưu tiên, triển khai, kiểm chứng
+Prioritize, implement, verify
             |
             v
-Theo dõi hiệu quả/recurrence
+Monitor effectiveness / recurrence
             |
-            +----> Cập nhật runbook, SLO, kiến trúc, training
+            +----> Update runbooks, SLOs, architecture, training
 ~~~
 
-Không cần đợi tất cả câu hỏi về nguyên nhân được giải đáp mới phục hồi service. Trong incident, ưu tiên giảm tác động; phân tích sâu có thể diễn ra sau khi hệ thống ổn định và bằng chứng quan trọng đã được lưu.
+Do not wait until every causal question is answered before restoring service. During an incident, prioritize mitigating harm; deep analysis follows once the system stabilizes and key evidence is preserved.
 
-## 7. Các vai trò trong quá trình xử lý và đánh giá
+## 7. Roles During Response and Review
 
-Một incident có thể có các vai trò, tùy quy mô team:
+An incident may involve these roles depending on team size:
 
-- **Incident Commander (IC):** điều phối ứng phó, thống nhất ưu tiên, quyết định escalation, bảo đảm có người chịu trách nhiệm từng luồng.
-- **Technical Lead/Operations Lead:** dẫn điều tra kỹ thuật, triển khai mitigation/rollback và kiểm tra tính an toàn.
-- **Communications Lead:** cập nhật nội bộ và khách hàng theo nhịp đã thống nhất.
-- **Scribe/Timeline Owner:** ghi mốc, hành động, bằng chứng, giả thuyết và kết quả.
-- **Service Owner:** cung cấp ngữ cảnh hệ thống, kiểm chứng và sở hữu hành động thuộc dịch vụ.
-- **Review Facilitator:** điều hành hậu kiểm, giúp phân biệt bằng chứng với suy đoán, tránh quy lỗi cá nhân.
-- **Action DRI:** một người chịu trách nhiệm đưa một hành động tới trạng thái đã kiểm chứng.
+- **Incident Commander (IC):** coordinates response, aligns priorities, decides escalations, ensures every track has an owner.
+- **Technical Lead / Operations Lead:** leads technical triage, executes mitigations/rollbacks, checks safety.
+- **Communications Lead:** sends internal and customer updates on an agreed cadence.
+- **Scribe / Timeline Owner:** logs milestones, actions, evidence, hypotheses, and outcomes.
+- **Service Owner:** provides system context, verifies behavior, and owns service-level actions.
+- **Review Facilitator:** runs the postmortem, separates facts from speculation, keeps focus non-punitive.
+- **Action DRI:** individual responsible for driving one action through to verified completion.
 
-Không phải incident nào cũng cần bảy người khác nhau. Với team nhỏ, một người có thể làm nhiều vai trò, nhưng nên hạn chế để người đang sửa lỗi phải đồng thời chịu toàn bộ giao tiếp và ghi timeline khi sự cố nghiêm trọng.
+Not every incident needs seven distinct people. In small teams one person wears multiple hats, though during major outages avoid forcing the engineer fixing production to simultaneously handle all communications and timeline scribing.
 
-Sự cố liên quan khách hàng, bảo mật hoặc nghĩa vụ pháp lý phải phối hợp với nhóm chức năng phù hợp; tài liệu kỹ thuật không tự thay thế quy trình thông báo bắt buộc.
+Incidents touching customers, security, or legal duties must involve the proper functions; technical docs do not replace mandatory notification workflows.
 
-## 8. Chuẩn bị bằng chứng trước buổi review
+## 8. Gathering Evidence Before the Review
 
-Bản đánh giá tốt dựa trên nhiều nguồn:
+Strong reviews draw from multiple sources:
 
-| Nguồn | Có thể xác nhận | Cảnh báo khi diễn giải |
+| Source | Can Confirm | Interpretation Warning |
 |---|---|---|
-| Metrics/SLIs | Tốc độ lỗi, latency, traffic, error budget | Phân biệt missing data và 0 |
-| Distributed traces | Đường đi request, retries, dependency, critical path | Sampling và missing spans |
-| Structured logs | Error classes, timestamps, correlation IDs | Log volume đổi theo version |
-| Deploy events | Image/config/flag/schema đã thay đổi lúc nào | Deploy started khác traffic shifted |
-| Change audit | Ai/cái gì thay policy, flag, infra | Không mặc định thay đổi gần nhất là nguyên nhân |
-| Kubernetes events | Pod restart, readiness, scheduling | Event retention có thể ngắn |
-| Database metrics | Pool wait, locks, query latency, saturation | Một DB span dài chưa chắc SQL chậm |
-| Broker metrics | Lag, backlog, retries, DLQ | Queue delay khác processing delay |
-| External provider status | 429, quota, outage, region | Thời điểm provider báo có thể trễ |
-| Customer support | Hành trình người dùng bị lỗi và phạm vi | Báo cáo đến muộn hoặc không đại diện |
-| Chat/incident notes | Quyết định và hành động ứng phó | Ký ức người tham gia có thể sai |
+| Metrics/SLIs | Error rates, latency, traffic, error budget | Distinguish missing data from 0 |
+| Distributed traces | Request paths, retries, dependencies, critical path | Sampling and missing spans |
+| Structured logs | Error classes, timestamps, correlation IDs | Log volume shifts across versions |
+| Deploy events | When images/configs/flags/schemas changed | Deploy started differs from traffic shifted |
+| Change audits | Who/what altered policies, flags, infra | Do not assume latest change caused it |
+| Kubernetes events | Pod restarts, readiness, scheduling | Event retention can be short |
+| Database metrics | Pool waits, locks, query latency, saturation | A long DB span does not always mean slow SQL |
+| Broker metrics | Lag, backlogs, retries, DLQs | Queue delay differs from processing delay |
+| External provider status | 429s, quotas, outages, regions | Provider status updates often lag |
+| Customer support | Broken user journeys and scope | Reports arrive late or skew non-representative |
+| Chat/incident notes | Response decisions and actions | Human memory errs |
 
-Cần lưu reference tới dashboard snapshot, trace IDs, deployment records, changelog, commit và các log được phép lưu. Không tạo một kho tài liệu chứa mật khẩu, token, dữ liệu thẻ hoặc PII chỉ để có postmortem chi tiết.
+Preserve references to dashboard snapshots, trace IDs, deployment records, changelogs, commits, and permissible logs. Never dump passwords, tokens, card data, or PII into a postmortem archive merely for "completeness."
 
-### 8.1. Bằng chứng cần được bảo toàn
+### 8.1. Evidence Must Be Preserved
 
-Một số metrics có retention ngắn hoặc sampling; log có thể rotate; ephemeral pods biến mất; trạng thái rollout bị ghi đè. Người ghi timeline nên lưu các snapshot/links quan trọng theo quy định lưu giữ dữ liệu và quyền truy cập, tránh dựa vào trí nhớ sau vài ngày.
+Metrics may downsample or expire; logs rotate; ephemeral Pods vanish; rollout history gets overwritten. Scribes should capture key snapshots/links under proper retention and access policies instead of relying on memory days later.
 
-### 8.2. Nêu rõ điều chưa biết
+### 8.2. Surface Unknowns Explicitly
 
-Ví dụ:
+Example:
 
 ~~~text
-FACT: 14:12 error rate checkout tăng lên 12%.
-FACT: Payment CLIENT spans xuất hiện ba attempts.
-HYPOTHESIS: Retry amplification vượt quota provider.
-UNKNOWN: Tác động của cache miss trong 4 phút đầu vì thiếu metric.
-EVIDENCE NEEDED: Provider 429 by minute và retry attempts per request.
+FACT: 14:12 checkout error rate jumped to 12%.
+FACT: Payment CLIENT spans show three attempts.
+HYPOTHESIS: Retry amplification exceeded provider quota.
+UNKNOWN: Cache-miss impact in first 4 minutes due to missing metrics.
+EVIDENCE NEEDED: Per-minute Provider 429s and retry attempts per request.
 ~~~
 
-Cách phân loại này giúp review không biến một giả thuyết chưa kiểm chứng thành sự thật.
+This separation stops unverified guesses from solidifying into false facts.
 
-## 9. Dựng timeline theo thời gian tuyệt đối
+## 9. Building Timelines in Absolute Time
 
-Một timeline tốt ghi rõ ngày, timezone, nguồn và loại sự kiện. Dưới đây là tình huống minh họa, không phải dữ liệu hệ thống thực:
+A clear timeline states dates, timezone, sources, and event types. Below is an illustrative scenario, not real system data:
 
-| Thời điểm (ICT, UTC+7) | Sự kiện | Bằng chứng |
+| Time (ICT, UTC+7) | Event | Evidence |
 |---|---|---|
-| 14:00 | Deploy Checkout v2.4.1 bắt đầu | CI/CD deployment event |
-| 14:05 | Canary 5% nhận traffic | Gateway traffic split |
-| 14:10 | Canary tăng lên 50% | Rollout controller |
-| 14:12 | Checkout errors bắt đầu tăng | Request error metric |
-| 14:14 | Provider 429 tăng mạnh | Provider response metrics |
-| 14:18 | Alert SLO burn rate kích hoạt | Alert rule |
-| 14:21 | On-call xác nhận incident | Incident channel |
-| 14:25 | Tạm dừng rollout | Rollout event |
-| 14:29 | Đưa canary traffic về 0 | Gateway config |
-| 14:33 | Request error rate giảm | Metrics theo version |
-| 14:37 | Checkout business success phục hồi | Business SLI |
-| 15:05 | Xác nhận backlog đã giảm | Queue/dashboard |
-| 15:20 | Kết thúc incident, chuyển sang giám sát | Incident record |
+| 14:00 | Deploy Checkout v2.4.1 starts | CI/CD deployment event |
+| 14:05 | Canary 5% receives traffic | Gateway traffic split |
+| 14:10 | Canary scales to 50% | Rollout controller |
+| 14:12 | Checkout errors begin rising | Request error metric |
+| 14:14 | Provider 429s surge | Provider response metrics |
+| 14:18 | SLO burn-rate alert fires | Alert rule |
+| 14:21 | On-call acknowledges incident | Incident channel |
+| 14:25 | Rollout paused | Rollout event |
+| 14:29 | Canary traffic drained to 0 | Gateway config |
+| 14:33 | Request error rate drops | Per-version metrics |
+| 14:37 | Checkout business success recovers | Business SLI |
+| 15:05 | Backlog confirmed cleared | Queue/dashboard |
+| 15:20 | Incident closed, moved to monitoring | Incident record |
 
-Không trộn thời điểm **phát sinh** với thời điểm **phát hiện**. Ví dụ lỗi bắt đầu 14:12, alert lúc 14:18, on-call xác nhận 14:21, mitigation thực tế áp dụng lúc 14:29 và người dùng phục hồi lúc 14:37.
+Never conflate **onset** with **detection**. Here failures started at 14:12, alerts fired at 14:18, on-call acknowledged at 14:21, mitigation took effect at 14:29, and users recovered at 14:37.
 
-Một số bài học có thể đến từ khoảng cách giữa các mốc:
+Gaps between milestones spotlight improvements:
 
-- Vì sao detection trễ 6 phút?
-- Vì sao từ alert đến xác nhận 3 phút?
-- Vì sao từ xác nhận đến traffic rollback mất 8 phút?
-- Vì sao business success phục hồi chậm hơn traffic shift?
-- Có hàng đợi, connection cũ hoặc lỗi dữ liệu còn kéo dài không?
+- Why did detection lag 6 minutes?
+- Why 3 minutes from alert to acknowledgment?
+- Why 8 minutes from acknowledgment to traffic rollback?
+- Why did business success recover slower than traffic shift?
+- Did queues, stale connections, or corrupted data linger?
 
-Timeline nên ghi thêm mức chắc chắn nếu dữ liệu lệch đồng hồ giữa các host. Dùng timestamp gốc UTC khi có thể, rồi hiển thị theo một timezone thống nhất.
+Note clock-skew uncertainty across hosts when relevant. Store raw UTC timestamps where possible and render in one consistent timezone.
 
-## 10. Định lượng tác động đối với người dùng
+## 10. Quantifying User Impact
 
-Tác động không nên chỉ viết "Checkout bị lỗi khoảng 25 phút". Cần hỏi **ai bị ảnh hưởng, lỗi gì, ở đâu, bao lâu và hậu quả nghiệp vụ thế nào**.
+Never summarize impact merely as "Checkout was down for ~25 minutes." Ask **who was impacted, what broke, where, for how long, and with what business consequences**.
 
-Các chiều tác động có thể gồm:
+Impact dimensions include:
 
-- Bắt đầu/kết thúc tác động người dùng (không chỉ mốc incident open/close).
-- Số request thất bại hoặc chậm hơn deadline.
-- Số người dùng/tenant/session duy nhất bị ảnh hưởng, khi đo hợp lệ.
-- Region, API route, phương thức thanh toán, loại client hoặc cohort.
-- Tỷ lệ checkout/payment/order thành công.
-- Số giao dịch trùng, thiếu hoặc cần đối soát.
-- Số event bị trễ hoặc bỏ vào DLQ.
-- SLA/SLO và error budget bị tiêu.
-- Support tickets và ảnh hưởng vận hành.
-- Mức mất doanh thu nếu được phân tích bằng dữ liệu có cơ sở.
-- Tính đúng đắn, privacy, security hoặc compliance nếu liên quan.
+- User impact start/end (not just incident open/close).
+- Count of failed or deadline-breaching requests.
+- Unique impacted users/tenants/sessions where validly measurable.
+- Regions, API routes, payment methods, client types, or cohorts.
+- Checkout/payment/order success rates.
+- Count of duplicate, missing, or reconciliation-needed transactions.
+- Delayed or DLQ-routed events.
+- Consumed SLA/SLO error budget.
+- Support tickets and operational load.
+- Revenue impact when backed by sound data analysis.
+- Correctness, privacy, security, or compliance impact if relevant.
 
-Không suy ra số người dùng bị ảnh hưởng chỉ bằng số request lỗi: một người có thể retry nhiều lần. Nếu không có cách deduplicate đúng, ghi rõ "9.000 failed requests" chứ không gọi đó là "9.000 khách hàng".
+Never equate failed request counts with impacted users: one user retrying multiple times inflates requests. Without proper deduplication, write "9,000 failed requests"—never "9,000 affected customers."
 
-### 10.1. Technical impact và business impact
+### 10.1. Technical Impact vs. Business Impact
 
-Một API trả 200 không đảm bảo người dùng thành công. Ví dụ:
+An API returning 200 does not guarantee users succeeded. Example:
 
 ~~~text
-HTTP 2xx giữ ở 99,9%
-Checkout completion giảm từ 98% còn 90%
-Payment authorized nhưng Order chưa được tạo tăng mạnh
+HTTP 2xx held at 99.9%
+Checkout completion dropped from 98% to 90%
+Payment authorized without Order creation surged
 ~~~
 
-Nếu chỉ đo 5xx, sự cố nghiệp vụ có thể bị bỏ sót. Review cần dùng business events, reconciliation và data consistency để đánh giá.
+Measuring only 5xx misses business outages. Reviews must inspect business events, reconciliation, and data consistency.
 
-### 10.2. Near miss cũng có giá trị
+### 10.2. Near Misses Matter Too
 
-Một rollout canary tự dừng nhờ guardrail trước khi ảnh hưởng khách hàng có thể là thành công của cơ chế phòng vệ. Review nên phân tích điều gì đã hoạt động tốt, còn chỗ nào thiếu và khả năng cơ chế này chịu được tình huống tương tự ở quy mô khác hay không.
+A canary rollout halted automatically by guardrails before hitting customers can be a defensive win. Reviews should examine what worked, any lingering gaps, and whether those guardrails would hold at larger scale.
 
-## 11. Kết nối tác động với SLI, SLO và error budget
+## 11. Linking Impact to SLIs, SLOs, and Error Budgets
 
-### 11.1. SLI và SLO
+### 11.1. SLIs and SLOs
 
-**SLI** là chỉ số chất lượng đo được, ví dụ tỷ lệ request checkout hợp lệ hoàn tất đúng và dưới hai giây.
+An **SLI** is a measurable quality indicator, such as valid checkout requests completing accurately under two seconds.
 
-**SLO** là mục tiêu cho SLI trong một cửa sổ, ví dụ 99,9% request checkout đáp ứng tiêu chí trong 30 ngày.
+An **SLO** is the window target for that SLI, e.g., 99.9% of checkout requests meeting criteria over 30 days.
 
-**Error budget** cho phép một mức không đạt mục tiêu được xác định, ví dụ nếu SLO 99,9% thì ngân sách lỗi là 0,1% tổng số request hợp lệ trong cùng cửa sổ.
+An **error budget** permits a bounded miss rate, e.g., with a 99.9% SLO the budget is 0.1% of valid requests in the same window.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
-SLO:                     99,9% good requests
-Window:                  30 ngày
-Eligible requests:       20.000.000
-Error budget:            0,1% × 20.000.000 = 20.000 bad requests
-Incident bad requests:    9.000
-Phần ngân sách đã tiêu:   9.000 / 20.000 = 45%
+SLO:                     99.9% good requests
+Window:                  30 days
+Eligible requests:       20,000,000
+Error budget:            0.1% × 20,000,000 = 20,000 bad requests
+Incident bad requests:    9,000
+Budget consumed:          9,000 / 20,000 = 45%
 ~~~
 
-Nếu trước incident đã tiêu 6.000 bad requests, tổng 15.000 tương đương 75% ngân sách của cửa sổ. Các con số ở đây là ví dụ, không phải dữ liệu thực.
+If 6,000 bad requests were already spent earlier, total 15,000 represents 75% of the window's budget. Figures here are illustrative, not live data.
 
-Tỷ lệ request lỗi phải tuân theo cùng SLI definition, cùng cửa sổ và đúng tập eligible traffic. Không lấy tổng 5xx của một route bất kỳ rồi so trực tiếp với error budget được định nghĩa trên nhiều journey khác nhau.
+Bad request counts must follow the exact SLI definition, window, and eligible traffic set. Never grab raw 5xx from an arbitrary route and compare it directly against an error budget defined over different journeys.
 
-### 11.2. SLO dựa trên request khác SLO dựa trên thời gian
+### 11.2. Request-Based SLOs vs. Time-Based SLOs
 
-Một SLO availability tính theo phút hoặc theo cửa sổ đo có error budget khác SLO request-based. Không tự quy đổi 0,1% số request thành cùng số phút downtime trừ khi giả định lưu lượng/phương pháp đo cho phép.
+An availability SLO measured by minutes or time intervals has a different error budget from a request-based SLO. Never convert 0.1% of requests into equivalent downtime minutes unless traffic assumptions and measurement rules permit it.
 
-Với SLO 99,9% liên tục theo phút trong 30 ngày, tỷ lệ thời gian tương ứng là khoảng 43,2 phút, nhưng cách tính thực tế còn phụ thuộc định nghĩa "good minute" và cửa sổ. Mỗi tổ chức phải công bố mô hình đo.
+With a continuous minute-based 99.9% SLO over 30 days, the time fraction equals ~43.2 minutes, though real calculations depend on how "good minute" and windows are defined. Every organization must publish its measurement model.
 
-### 11.3. Burn rate
+### 11.3. Burn Rate
 
-**Error budget burn rate** mô tả tốc độ tiêu ngân sách so với tốc độ trung bình cho phép. Nếu burn rate cao kéo dài, một cảnh báo multi-window có thể giúp phát hiện sớm hơn so với chỉ xem tổng lỗi tháng.
+**Error budget burn rate** describes budget consumption speed relative to the steady allowed pace. When high burn persists, multi-window alerts detect issues far earlier than watching monthly error totals alone.
 
-Review cần hỏi:
+Reviews should ask:
 
-- Alert kích hoạt lúc nào so với thời điểm SLI bắt đầu xấu?
-- Có cảnh báo quá nhiễu hoặc báo muộn vì aggregation window?
-- Chỉ báo có phân loại đúng journey/region/version không?
-- Có bỏ lọt business correctness vì chỉ theo HTTP status?
-- Người trực có nhìn thấy burn rate và tác động hay chỉ một giá trị CPU cao?
+- When did alerts fire relative to when the SLI began degrading?
+- Were alerts noisy or delayed by aggregation windows?
+- Did indicators slice properly by journey/region/version?
+- Did HTTP-only checks miss business correctness failures?
+- Did on-call see burn rate and impact, or merely high CPU?
 
-Không dùng một ngưỡng burn rate cố định cho mọi hệ thống khi SLO và mức độ rủi ro khác nhau.
+Never reuse one rigid burn-rate threshold across systems with differing SLOs and risk profiles.
 
-## 12. Các mốc thời gian ứng phó và cách định nghĩa
+## 12. Response Milestones and Definitions
 
-Các chỉ số thường gặp:
+Common timing metrics:
 
-- **Time to detect:** từ khi tác động bắt đầu đến lúc tín hiệu được phát hiện.
-- **Time to acknowledge:** từ lúc alert/page đến lúc người chịu trách nhiệm xác nhận.
-- **Time to mitigate:** từ mốc được chọn (ví dụ incident start hoặc declare) tới khi tác động giảm đến mức chấp nhận được.
-- **Time to restore/recover:** tới khi service và business SLI phục hồi theo tiêu chí.
-- **Time to resolution:** tới khi incident được đóng theo quy trình, có thể sau khi hệ thống đã hồi phục.
-- **Time to learn/verify:** tới khi các hành động quan trọng đã được xác nhận có hiệu quả.
+- **Time to detect:** from impact start until the signal is detected.
+- **Time to acknowledge:** from alert/page until responder acknowledgment.
+- **Time to mitigate:** from chosen anchor (e.g., impact start or incident declare) until impact drops to acceptable bounds.
+- **Time to restore/recover:** until service and business SLIs recover per criteria.
+- **Time to resolution:** until the incident closes per process, possibly after recovery.
+- **Time to learn/verify:** until critical actions are verified effective.
 
-Các chữ viết tắt như MTTD, MTTA, MTTR đôi khi được tổ chức định nghĩa khác nhau, đặc biệt MTTR có thể là mean time to repair, restore hoặc resolve. **Luôn nêu định nghĩa và điểm bắt đầu/kết thúc**, không so số liệu của hai team dùng định nghĩa khác.
+Abbreviations like MTTD, MTTA, and MTTR are defined differently across organizations—especially MTTR, which can mean repair, restore, or resolve. **Always state definitions and start/end anchors**; never compare numbers across teams using different definitions.
 
-Tính trung bình thời gian phục hồi một cách máy móc có thể che những sự cố cực dài. Nên xem thêm phân bố, mức độ nghiêm trọng và các giai đoạn chậm nhất.
+Mechanically averaging recovery times can hide extreme tail outages. Inspect distributions, severity breakdowns, and the slowest stages.
 
-## 13. Sử dụng traces, logs và metrics để hiểu cơ chế lỗi
+## 13. Using Traces, Logs, and Metrics to Understand Failure Mechanics
 
-Một ví dụ trace:
+Example trace:
 
 ~~~text
-POST /checkout                Checkout v2.4.1       4.200 ms
+POST /checkout                Checkout v2.4.1       4,200 ms
   inventory.reserve          Inventory v1.9.0        200 ms
-  payment.authorize          Payment v3.2.5        3.500 ms
+  payment.authorize          Payment v3.2.5        3,500 ms
     provider attempt 1       429                    250 ms
     retry.wait                                     500 ms
     provider attempt 2       429                    250 ms
-    retry.wait                                   1.000 ms
-    provider attempt 3       timeout              1.500 ms
-  order.persist              không chạy
+    retry.wait                                   1,000 ms
+    provider attempt 3       timeout              1,500 ms
+  order.persist              not executed
 ~~~
 
-Câu hỏi cần trả lời:
+Questions to answer:
 
-- Vì sao Payment retry 429? Đây có phải lỗi retryable theo contract không?
-- Retry có exponential backoff/jitter và tổng retry budget không?
-- Upstream cũng retry một RPC Payment đã retry nội bộ không?
-- Có một shared provider quota hay rate limit không?
-- API Gateway/Checkout có deadline rõ để dừng retry không?
-- Lỗi phát sinh trên bản mới hay cả stable?
-- Hành vi trước deploy khác gì về attempts và thời gian chờ?
-- Có transaction hoặc connection pool bị giữ khi chờ retry không?
+- Why did Payment retry HTTP 429? Is 429 retryable per contract?
+- Did retries apply exponential backoff/jitter and an overall retry budget?
+- Did upstream retry an RPC that Payment was already retrying internally?
+- Is there a shared provider quota or rate limit?
+- Did API Gateway/Checkout enforce deadlines to halt retries?
+- Did errors hit only the new revision or stable as well?
+- How did pre-deploy behavior differ in attempts and wait times?
+- Were transactions or connection pools held open while sleeping between retries?
 
-Trace là nguồn xem một đường đi cụ thể; metrics mới giúp đo tỷ lệ toàn hệ thống. Nếu sampling giữ nhiều trace lỗi hơn trace thành công, không đếm trace để ước lượng error rate.
+Traces inspect individual request paths; metrics quantify system-wide rates. If head/tail sampling keeps more error traces than successes, never count traces to estimate error rates.
 
-Logs cung cấp error class, response code, correlation ID và quyết định fallback. Deployment marker cung cấp thay đổi runtime. Cần tổng hợp cả ba trước khi xác nhận giả thuyết.
+Logs supply error classes, response codes, correlation IDs, and fallback branches. Deployment markers supply runtime changes. Synthesize all three before confirming hypotheses.
 
-## 14. Từ "root cause" đến mô hình nhiều yếu tố
+## 14. Moving from "Root Cause" to Multi-Factor Models
 
-Một cách giải thích yếu:
+A weak explanation:
 
-> Root cause: Developer quên cấu hình retry đúng.
+> Root cause: Developer forgot to configure retries properly.
 
-Cách giải thích có cơ sở hệ thống hơn:
+A systems-grounded explanation:
 
 ~~~text
 TRIGGER
-  Checkout rollout thay timeout và bật đường thanh toán mới
+  Checkout rollout changed timeouts and enabled new payment path
         |
         v
 MECHANISM
-  Client retry 429 + Payment retry ở tầng downstream
+  Client 429 retries + downstream Payment retries
         |
         v
 AMPLIFICATION
-  Nhiều attempts cho một checkout, provider quota bị tiêu nhanh
+  Multiple attempts per checkout rapidly exhausted provider quota
         |
         v
 USER IMPACT
-  Checkout timeout / payment authorizations thất bại
+  Checkout timeouts / failed payment authorizations
         |
-        +-- Phát hiện muộn do chỉ alert theo HTTP 5xx
-        +-- Canary tăng 5% -> 50% khi chưa đủ business samples
-        +-- Rollback chậm do thiếu thao tác traffic shift một bước
-        +-- Dữ liệu in-flight cần đối soát sau phục hồi
+        +-- Late detection due to HTTP-5xx-only alerting
+        +-- Canary promoted 5% -> 50% with insufficient business samples
+        +-- Slow rollback due to missing one-step traffic shift
+        +-- In-flight data required post-recovery reconciliation
 ~~~
 
-Trong mô hình này có:
+This model captures:
 
-- **Sự kiện kích hoạt:** thay đổi trong rollout.
-- **Cơ chế trực tiếp:** retry amplification vượt khả năng provider.
-- **Điều kiện góp phần:** policy nhiều tầng thiếu ngân sách, quota chung.
-- **Điểm yếu phát hiện:** alert không bắt được business success sớm.
-- **Điểm yếu ứng phó:** rollback chưa được chuẩn hóa.
-- **Hậu quả kéo dài:** queue và giao dịch cần reconciliation.
+- **Trigger:** the rollout change.
+- **Direct mechanism:** retry amplification exceeding provider capacity.
+- **Contributing factors:** unbudgeted multi-layer retry policies, shared quota.
+- **Detection weakness:** alerts missed business-success drops early.
+- **Response weakness:** unstandardized rollback steps.
+- **Lingering impact:** queues and transactions needing reconciliation.
 
-Không nhất thiết phải chọn đúng một "root cause" duy nhất. Với hệ thống phức tạp, một tập các điều kiện góp phần cho phép tạo các hành động cải thiện tại nhiều lớp phòng vệ.
+You do not need to force a single "root cause." In complex systems, mapping multiple contributing factors lets teams add improvements across several defense layers.
 
-## 15. Kỹ thuật phân tích nguyên nhân
+## 15. Root-Cause Analysis Techniques
 
-### 15.1. Five Whys: dùng như gợi ý, không ép thành một chuỗi
+### 15.1. Five Whys: A Prompt, Not a Rigid Linear Chain
 
-Ví dụ:
+Example:
 
-1. Vì sao checkout timeout? Payment request vượt deadline.
-2. Vì sao Payment vượt deadline? Có retry nhiều lần và backoff.
-3. Vì sao retry quá mức? Cả Checkout và Payment đều áp retry.
-4. Vì sao cả hai đều retry? Không có policy end-to-end và retry budget thống nhất.
-5. Vì sao policy chưa có? Không có tiêu chí resilience/contract test cho dependency quota.
+1. Why did checkout time out? Payment requests exceeded the deadline.
+2. Why did Payment exceed the deadline? Multiple retries and backoffs occurred.
+3. Why were retries excessive? Both Checkout and Payment retried.
+4. Why did both retry? There was no end-to-end policy or unified retry budget.
+5. Why was there no policy? Lacked resilience/contract test criteria for dependency quotas.
 
-Đây là một nhánh điều tra, không chứng minh rằng chỉ có một nguyên nhân. Có thể song song xem provider outage, load spike, quota và alerting.
+This explores one causal branch; it does not prove only one cause existed. Examine provider outages, load spikes, quotas, and alerting in parallel.
 
-### 15.2. Fault tree hoặc causal graph
+### 15.2. Fault Trees or Causal Graphs
 
-Vẽ các điều kiện **và/hoặc** dẫn đến tác động. Ví dụ "Checkout lỗi" có thể xảy ra nếu Payment timeout và không có fallback, hoặc Order DB outage. Causal graph giúp không bỏ sót nhánh mà một chuỗi Five Whys đơn tuyến không thấy.
+Map **AND/OR** conditions leading to impact. For instance, "Checkout fails" occurs if `(Payment times out AND no fallback exists) OR (Order DB outage)`. Causal graphs catch parallel branches missed by linear Five Whys.
 
-### 15.3. Counterfactual
+### 15.3. Counterfactuals
 
-Hỏi điều gì sẽ xảy ra **nếu một lớp phòng vệ khác tồn tại**:
+Ask what would have happened **if a different defense layer existed**:
 
-- Nếu có max attempts/budget chung, provider 429 có còn khuếch đại không?
-- Nếu canary dừng ở 5%, blast radius có giảm không?
-- Nếu alert theo business completion, đội có phát hiện trước 14:18 không?
-- Nếu rollback có runbook tự động, thời gian khôi phục có giảm không?
+- With a shared attempt cap/budget, would provider 429s still amplify?
+- Had canary halted at 5%, would blast radius shrink?
+- With business-completion alerts, would the team detect before 14:18?
+- With an automated rollback runbook, would recovery time drop?
 
-Đây là công cụ đánh giá đòn bẩy cải thiện, không phải khẳng định chắc chắn một lịch sử chưa xảy ra.
+Counterfactuals evaluate improvement leverage rather than asserting certainty about an unobserved alternate history.
 
-### 15.4. Phân biệt bằng chứng và giả thuyết
+### 15.4. Separating Evidence from Hypotheses
 
-Mỗi kết luận nên có evidence link hoặc mốc dữ liệu hỗ trợ. Khi không đủ dữ liệu, ghi "likely" hoặc "unresolved", xác định đo lường còn thiếu và tác động của độ bất định lên quyết định.
+Back every conclusion with evidence links or timestamps. Where data lacks, mark "likely" or "unresolved," identify missing instrumentation, and note how uncertainty affects decisions.
 
-## 16. Đánh giá cách phản ứng, không chỉ lỗi kỹ thuật
+## 16. Reviewing the Response, Not Just the Technical Bug
 
-Một incident review nên xem từng giai đoạn:
+An incident review should inspect every stage:
 
-| Giai đoạn | Câu hỏi quan trọng |
+| Stage | Key Questions |
 |---|---|
-| Detection | Tín hiệu đầu tiên là gì? Vì sao alert có sớm/muộn? |
-| Triage | Có xác định nhanh phạm vi, severity và owner không? |
-| Diagnosis | Dashboard/trace/runbook có chỉ đúng nơi nghẽn không? |
-| Mitigation | Có phương án giảm tác động an toàn và nhanh không? |
-| Communication | Team/người dùng nhận cập nhật rõ ràng không? |
-| Recovery | Đã xác nhận business SLI và side effects chưa? |
-| Handoff | Có bỏ sót backlog, customer support hoặc reconciliation không? |
-| Learning | Hành động cải thiện có người sở hữu và được xác minh không? |
+| Detection | What was the first signal? Why was alerting early or late? |
+| Triage | Were scope, severity, and owners identified quickly? |
+| Diagnosis | Did dashboards/traces/runbooks pinpoint the bottleneck? |
+| Mitigation | Were fast, safe mitigations available? |
+| Communication | Did teams/users get clear, accurate updates? |
+| Recovery | Were business SLIs and side effects verified? |
+| Handoff | Were backlogs, customer support, or reconciliation overlooked? |
+| Learning | Are improvements owned and verified? |
 
-Nên ghi cả những điều **đã hoạt động tốt**: ví dụ canary traffic split có thể chuyển về 0 nhanh; trace ID xuyên service giúp điều tra; đội hỗ trợ có cách liên hệ đúng. Giữ và nhân rộng các cơ chế hiệu quả cũng là cải thiện.
+Record what **worked well** too—for example, canary traffic splits drained to 0 quickly; cross-service trace IDs sped up triage; support teams had clear escalation channels. Preserving and scaling effective practices is also improvement.
 
-### 16.1. Alert fatigue
+### 16.1. Alert Fatigue
 
-Nếu người trực nhận hàng trăm cảnh báo CPU không liên quan trước khi cảnh báo business success xuất hiện, vấn đề không chỉ là "cần chú ý hơn". Cần giảm alert noise, định tuyến theo actionable symptom và liên kết alert với runbook.
+If on-call received a hundred unrelated CPU pages before business-success alerts fired, the problem is not "pay closer attention." Cut alert noise, route on actionable symptoms, and link alerts to runbooks.
 
-### 16.2. Quy trình thông tin
+### 16.2. Information Flow
 
-Một cập nhật incident hữu ích ghi: tác động hiện tại, phạm vi, mốc thời gian, hành động đang thực hiện, bước tiếp theo và mức độ chắc chắn. Tránh hứa giờ phục hồi khi chưa có cơ sở. Sau incident, ghi những chỗ thông tin chậm hoặc thiếu để cải thiện mà không cá nhân hóa lỗi.
+Useful incident updates state: current impact, scope, timestamps, active mitigations, next steps, and confidence level. Avoid promising recovery ETAs without solid grounds. Post-incident, log communication delays or gaps to improve without blaming individuals.
 
-## 17. Phân loại hành động cải thiện
+## 17. Categorizing Improvement Actions
 
-Không phải mọi việc sau incident đều là "sửa bug". Một kế hoạch cân bằng nên xem các lớp:
+Not every follow-up is "fix a bug." A balanced plan covers five layers:
 
-### 17.1. Ngăn lỗi xảy ra (prevention)
+### 17.1. Prevention
 
-- Thay đổi retry contract và idempotency.
-- Thêm compatibility tests cho API/event/schema.
-- Cấu hình safer defaults và giới hạn concurrency.
-- Kiểm tra input/config trước khi rollout.
-- Giảm coupling hoặc thiết kế bulkhead.
+- Revise retry contracts and idempotency.
+- Add API/event/schema compatibility tests.
+- Enforce safer defaults and concurrency limits.
+- Validate inputs/configs before rollout.
+- Reduce coupling or introduce bulkheads.
 
-### 17.2. Phát hiện sớm (detection)
+### 17.2. Early Detection
 
-- Thêm SLI business completion.
-- Tạo alert multi-window burn rate.
-- Gắn version/deployment markers và trace context.
-- Đo queue oldest age và dependency rate limits.
-- Bổ sung synthetic transaction có kiểm soát.
+- Add business-completion SLIs.
+- Build multi-window burn-rate alerts.
+- Attach version/deployment markers and trace context.
+- Measure oldest queue age and dependency rate limits.
+- Add controlled synthetic transactions.
 
-### 17.3. Giới hạn tác động (containment)
+### 17.3. Containment
 
-- Canary với guardrails và pause tự động theo policy.
-- Rate limiting, circuit breaker, backpressure.
-- Retry budget và load shedding.
-- Phân vùng tài nguyên/tenant hoặc region.
-- Fallback an toàn theo hợp đồng nghiệp vụ.
+- Canaries with guardrails and policy-driven auto-pause.
+- Rate limiting, circuit breakers, backpressure.
+- Retry budgets and load shedding.
+- Resource/tenant or regional partitioning.
+- Safe fallbacks per business contract.
 
-### 17.4. Khôi phục nhanh (recovery)
+### 17.4. Rapid Recovery
 
-- Runbook chuyển traffic và rollback.
-- Feature flag kill switch có kiểm thử.
-- Restore/reconciliation scripts có kiểm soát.
-- Cơ chế replay queue/idempotent consumer.
-- Diễn tập chuyển vùng hoặc phục hồi dependency.
+- Traffic-shift and rollback runbooks.
+- Tested feature-flag kill switches.
+- Controlled restore/reconciliation scripts.
+- Queue replay and idempotent consumers.
+- Regional failover or dependency recovery drills.
 
-### 17.5. Tăng khả năng học (learning)
+### 17.5. Learning
 
-- Mẫu incident timeline rõ ràng.
-- Dashboard service dependency và owner.
-- Kiểm thử resilience/chaos có giới hạn.
-- Hướng dẫn on-call và chia sẻ failure modes.
-- Định kỳ xem lại các action quá hạn và sự cố lặp.
+- Clear incident timeline templates.
+- Dependency and ownership dashboards.
+- Bounded resilience/chaos testing.
+- On-call onboarding and failure-mode sharing.
+- Recurring reviews of overdue actions and repeat incidents.
 
-Không nhất thiết có ít nhất một action ở mọi nhóm. Chọn hành động theo nguyên nhân và rủi ro thực, tránh tạo checklist đẹp nhưng không mang lại hiệu quả.
+You do not need an item in every bucket for every incident. Pick actions matching real causes and risks rather than checking boxes for optics.
 
-## 18. Chọn hành động dựa trên rủi ro và đòn bẩy
+## 18. Selecting Actions by Risk and Leverage
 
-Một action tốt là thay đổi **hệ thống hoặc cách làm** để giảm xác suất, phạm vi hoặc thời gian ảnh hưởng. Ưu tiên theo:
+A good action changes **the system or workflow** to cut likelihood, blast radius, or duration. Prioritize by:
 
-- Mức nghiêm trọng của failure mode (người dùng, dữ liệu, tài chính).
-- Xác suất tái diễn và tần suất đã quan sát.
-- Khả năng phát hiện trước khi tác động lớn.
-- Số service/tenant/region có thể bị ảnh hưởng.
-- Mức giảm rủi ro dự kiến của hành động.
-- Chi phí triển khai và chi phí vận hành về sau.
-- Độ phức tạp, rủi ro khi triển khai chính hành động.
-- Sự phụ thuộc vào team khác hoặc vendor.
-- Thời gian còn có thể chấp nhận rủi ro.
+- Failure-mode severity (users, data, financials).
+- Recurrence probability and observed frequency.
+- Detectability before broad impact.
+- Number of services/tenants/regions exposed.
+- Expected risk reduction.
+- Implementation cost and ongoing operational cost.
+- Complexity and risk of implementing the action itself.
+- Cross-team or vendor dependencies.
+- How long remaining risk can be tolerated.
 
-Có thể dùng ma trận định tính:
+Qualitative prioritization matrix:
 
-| Mức | Ví dụ | Hành động |
+| Tier | Example | Action |
 |---|---|---|
-| P0/Critical | Nguy cơ mất tiền/dữ liệu hoặc vi phạm an toàn | Giảm tác động ngay, ưu tiên cao nhất |
-| P1/High | Lỗi SLO nghiêm trọng có khả năng lặp | Owner và deadline gần, escalation |
-| P2/Medium | Tăng rủi ro hoặc làm khôi phục chậm | Lên kế hoạch trong chu kỳ phù hợp |
-| P3/Low | Tối ưu phụ trợ, ít ảnh hưởng | Backlog có lý do và kỳ xem lại |
+| P0/Critical | Risk of lost money/data or security violation | Immediate mitigation, top priority |
+| P1/High | Severe SLO failure likely to repeat | Assigned owner, near deadline, escalation |
+| P2/Medium | Raises risk or slows recovery | Scheduled in appropriate planning cycle |
+| P3/Low | Secondary optimization, minor impact | Backlogged with rationale and review cadence |
 
-Định nghĩa P0–P3 tùy tổ chức; đây chỉ là mẫu. Không chấm điểm tất cả follow-up theo "độ dễ" để chỉ làm các việc nhỏ, trong khi điểm yếu nền tảng còn nguyên.
+Organizations define P0–P3; this is only a pattern. Never sort follow-ups purely by "easiest first," leaving foundational weaknesses untouched.
 
-## 19. Hành động tốt phải cụ thể và kiểm chứng được
+## 19. Good Actions Are Specific and Verifiable
 
-Một action yếu:
+Weak action:
 
-> Tăng monitoring cho Payment Service.
+> Improve monitoring for Payment Service.
 
-Một action tốt hơn:
+Stronger action:
 
-> Thêm metric số retry attempts trên mỗi checkout, tỷ lệ provider HTTP 429 theo version và business completion SLI; cấu hình alert khi burn rate vượt ngưỡng đã thống nhất; test bằng mô phỏng provider 429; owner nhóm Payment; hoàn thành trước kỳ rollout tiếp theo.
+> Add metrics for retry attempts per checkout, provider HTTP 429 ratio by version, and business completion SLI; configure burn-rate alerts at agreed thresholds; verify via simulated provider 429 tests; owner Payment team; complete prior to next rollout cycle.
 
-Một action khác:
+Another example:
 
-> Áp dụng retry budget tối đa 2 attempts cho đường Payment trong phạm vi overall deadline, xác minh bằng integration test khi provider trả 429 hoặc timeout; bảo đảm idempotency key giữ nguyên giữa attempts và tải provider không tăng quá giới hạn kiểm thử.
+> Cap Payment retries at max 2 attempts within overall deadline, verified by integration tests under provider 429 and timeout injection; preserve idempotency keys across attempts without exceeding tested provider load.
 
-Tiêu chí chất lượng của action:
+Quality criteria for actions:
 
-1. **Một kết quả rõ ràng:** điều gì phải thay đổi.
-2. **Một DRI cụ thể:** ai chịu trách nhiệm đến cùng.
-3. **Deadline hoặc mốc ràng buộc:** khi nào hoàn thành.
-4. **Ưu tiên và lý do:** failure mode/rủi ro nào được giảm.
-5. **Tiêu chí nghiệm thu:** đo hoặc thử gì để biết thành công.
-6. **Evidence:** link PR, dashboard, test report, runbook hoặc exercise.
-7. **Dependency:** những nhóm/hệ thống cần phối hợp.
-8. **Phương án khi trễ:** escalation, mitigation tạm và quyết định risk acceptance.
+1. **One clear outcome:** exactly what must change.
+2. **One specific DRI:** who drives it to completion.
+3. **Deadline or gating milestone:** when it must finish.
+4. **Priority and rationale:** which failure mode/risk it reduces.
+5. **Acceptance criteria:** what measurement or test proves success.
+6. **Evidence:** links to PRs, dashboards, test reports, runbooks, or drills.
+7. **Dependencies:** teams or systems needing coordination.
+8. **Fallback if delayed:** escalation, temporary mitigation, or risk-acceptance decision.
 
-"Đã merge PR" chỉ chứng minh code được hợp nhất, chưa chứng minh thay đổi đã deploy hoặc guardrail hoạt động ở production.
+"PR merged" proves code merged—not that it deployed or that guardrails work in production.
 
-## 20. Action register: dữ liệu tối thiểu cần quản lý
+## 20. Action Register: Minimum Fields to Track
 
-Có thể dùng issue tracker, ticket system hoặc bảng theo dõi; công cụ không quan trọng bằng cấu trúc dữ liệu và cách vận hành.
+Use issue trackers, ticketing systems, or tracking tables; the tool matters less than data structure and governance.
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Action ID | Định danh để tham chiếu và tránh trùng |
-| Incident ID | Sự cố nguồn hoặc các sự cố liên quan |
-| Title | Hành động ngắn, rõ, có động từ |
-| Failure mode | Rủi ro/hậu quả cần giảm |
+| Action ID | Identifier for referencing and avoiding duplicates |
+| Incident ID | Source incident or related incidents |
+| Title | Concise, clear, action-verb phrasing |
+| Failure mode | Risk/consequence being reduced |
 | Category | Prevent/Detect/Contain/Recover/Learn |
-| Priority | Mức quan trọng đã thống nhất |
-| DRI | Một người chịu trách nhiệm |
-| Supporting teams | Nhóm hỗ trợ và dependencies |
-| Due date | Hạn hoàn thành hoặc mốc rollout |
-| Status | Trạng thái quy định rõ |
-| Success criteria | Điều kiện chứng minh có hiệu quả |
-| Evidence links | PR, test, dashboard, runbook, deploy |
-| Risk remaining | Rủi ro còn lại nếu chưa đạt |
-| Verified by/date | Người và thời điểm xác minh |
-| Notes | Quyết định, blockers, thay đổi scope |
+| Priority | Agreed importance tier |
+| DRI | Single accountable individual |
+| Supporting teams | Collaborators and dependencies |
+| Due date | Target date or release gate |
+| Status | Explicitly defined workflow state |
+| Success criteria | Conditions proving effectiveness |
+| Evidence links | PRs, tests, dashboards, runbooks, deploys |
+| Risk remaining | Residual risk while incomplete |
+| Verified by/date | Reviewer and verification timestamp |
+| Notes | Decisions, blockers, scope changes |
 
-Tránh tạo một action khổng lồ "Cải thiện độ tin cậy của Checkout" với 15 việc không cùng kết quả; nên chia thành deliverable độc lập nhưng liên kết vào cùng mục tiêu.
+Avoid giant umbrella actions like "Improve Checkout Reliability" bundling 15 unrelated tasks; split into independent deliverables linked under one objective.
 
-Đồng thời không tạo quá nhiều ticket vụn chỉ để tăng số lượng việc đã đóng. Follow-up nên đại diện cho thay đổi có ý nghĩa vận hành.
+Equally, avoid filing dozens of trivial tickets just to inflate closed-ticket counts. Follow-ups should represent meaningful operational changes.
 
-## 21. Ví dụ action register sau incident
+## 21. Example Action Register After an Incident
 
-Giả sử sự cố INC-2026-042 là Checkout giảm business success do retry amplification trong một lần canary. Các dòng minh họa:
+Suppose incident `INC-2026-042` was a Checkout business-success drop caused by retry amplification during a canary. Illustrative entries:
 
-| ID | Hành động | Nhóm | DRI | Ưu tiên | Hạn | Tiêu chí nghiệm thu | Trạng thái |
+| ID | Action | Category | DRI | Priority | Due | Acceptance Criteria | Status |
 |---|---|---|---|---|---|---|---|
-| ACT-101 | Giới hạn retry Payment trong overall deadline | Prevention | Payment lead | P1 | 20/11 | Test 429/timeout không vượt attempt budget | Planned |
-| ACT-102 | Thêm business SLI cho checkout completion | Detection | Observability lead | P1 | 18/11 | Dashboard và alert bắt được test incident | In progress |
-| ACT-103 | Chặn canary tăng khi guardrail chưa đủ mẫu | Containment | Platform lead | P1 | 25/11 | Rollout controller pause trong simulation | Planned |
-| ACT-104 | Runbook rollback traffic một bước | Recovery | SRE lead | P2 | 30/11 | Game day chuyển traffic, đo time-to-mitigate | Planned |
-| ACT-105 | Reconcile các giao dịch thời gian incident | Recovery | Finance/Order lead | P0 | 13/11 | Không còn payment thiếu/đơn trùng chưa xử lý | In progress |
+| ACT-101 | Bound Payment retries inside overall deadline | Prevention | Payment lead | P1 | 20/11 | 429/timeout tests stay within attempt budget | Planned |
+| ACT-102 | Add business SLI for checkout completion | Detection | Observability lead | P1 | 18/11 | Dashboard and alert catch simulated outage | In progress |
+| ACT-103 | Block canary promotion without enough samples | Containment | Platform lead | P1 | 25/11 | Rollout controller pauses in simulation | Planned |
+| ACT-104 | One-step traffic rollback runbook | Recovery | SRE lead | P2 | 30/11 | Game day shifts traffic and measures TTM | Planned |
+| ACT-105 | Reconcile transactions from incident window | Recovery | Finance/Order lead | P0 | 13/11 | Zero unresolved missing payments or duplicate orders | In progress |
 
-Các ngày là ví dụ cho một kịch bản, không phải deadline đang thực tế được giao. Nếu action có ảnh hưởng dữ liệu/tài chính, cần xác định nguồn sự thật, quyền truy cập và quy trình phê duyệt theo tổ chức.
+Dates illustrate a scenario rather than live commitments. Actions touching financial or customer data require explicit sources of truth, access permissions, and organizational approvals.
 
-Mỗi action nên liên kết tới incident, evidence và dashboard phù hợp. DRI không cần tự làm mọi công việc, nhưng chịu trách nhiệm cập nhật tình trạng và đưa ra bằng chứng trước khi đóng.
+Link every action to its incident, evidence, and dashboards. The DRI need not execute every subtask personally, yet owns status updates and verification evidence before closure.
 
-## 22. Vòng đời của một hành động
+## 22. Lifecycle of an Action
 
-Một quy trình trạng thái minh bạch:
+A transparent state workflow:
 
 ~~~text
 PROPOSED
@@ -608,7 +608,7 @@ PROPOSED
    v
 TRIAGED
    |
-   +--> REJECTED / ACCEPTED_RISK (có lý do và approver)
+   +--> REJECTED / ACCEPTED_RISK (with rationale and approver)
    |
    v
 PLANNED
@@ -616,7 +616,7 @@ PLANNED
    v
 IN_PROGRESS
    |
-   +--> BLOCKED (có blocker, owner, next step)
+   +--> BLOCKED (with blocker, owner, next step)
    |
    v
 IMPLEMENTED
@@ -633,171 +633,171 @@ VERIFIED
 CLOSED
 ~~~
 
-**IMPLEMENTED không phải VERIFIED.** Một giới hạn retry được merge vào main nhưng chưa deploy hoặc test trong điều kiện provider 429 thì chưa chứng minh giảm rủi ro.
+**IMPLEMENTED is not VERIFIED.** Merging a retry cap into `main` without deploying or testing under provider 429 conditions has not proven reduced risk.
 
-**BLOCKED** cần lý do, ảnh hưởng tới deadline và bước tháo gỡ. Không cho ticket ở trạng thái blocked vô thời hạn mà không ai cập nhật.
+**BLOCKED** requires a stated reason, deadline impact, and unblocking step. Never let tickets sit blocked indefinitely without updates.
 
-**ACCEPTED_RISK** không phải cách đổi tên "bỏ qua". Phải nêu rủi ro, người phê duyệt có thẩm quyền, thời hạn xem lại và biện pháp tạm thời nếu có.
+**ACCEPTED_RISK** is not a euphemism for "ignored." State the risk, authorized approver, review expiration date, and temporary mitigations if any.
 
-### 22.1. Thay đổi scope
+### 22.1. Scope Changes
 
-Khi phát hiện giải pháp ban đầu không phù hợp, có thể điều chỉnh action nhưng phải lưu quyết định, lý do và tác động lên failure mode. Không đóng action cũ bằng một việc không tương đương chỉ để báo tiến độ.
+If the initial fix turns out unsuitable, adjust the action while recording the decision, rationale, and impact on the failure mode. Never close an action by substituting unrelated work just to report progress.
 
-## 23. Theo dõi hành động để không bị bỏ quên
+## 23. Tracking Actions So Lessons Are Not Forgotten
 
-Một hệ thống theo dõi nên có nhịp kiểm tra nhất quán:
+Tracking needs a consistent review cadence:
 
-- Trong buổi review: chốt danh sách, DRI, ưu tiên và deadline tạm.
-- Sau review: service owners xác nhận khả năng thực hiện và dependencies.
-- Định kỳ hàng tuần hoặc theo sprint: xem P0/P1, blockers, overdue và verification.
-- Trước đợt release có rủi ro: kiểm tra các action nào là điều kiện bắt buộc.
-- Hàng tháng/quý: xem recurrence, tuổi action chưa đóng và rủi ro chấp nhận.
-- Khi hoàn tất: xác minh bằng evidence và ghi trạng thái VERIFIED/CLOSED.
+- During review: lock in the action list, DRIs, priorities, and tentative due dates.
+- Post-review: service owners confirm feasibility and dependencies.
+- Weekly or per sprint: review P0/P1s, blockers, overdue items, and verifications.
+- Before risky releases: verify which gating actions are mandatory preconditions.
+- Monthly/quarterly: inspect recurrence rates, open action age, and accepted risks.
+- Upon completion: confirm via evidence and mark `VERIFIED`/`CLOSED`.
 
-Nhịp cụ thể phụ thuộc mức độ nghiêm trọng; không cần họp mỗi ngày chỉ để đọc lại ticket không đổi.
+Cadence scales with severity; avoid daily meetings just to read unchanged tickets aloud.
 
-### 23.1. Dashboard cho action tracking
+### 23.1. Action Tracking Dashboard
 
-Các chiều hữu ích:
+Useful dimensions:
 
-| Chỉ số | Câu hỏi |
+| Metric | Question |
 |---|---|
-| Open P0/P1 actions | Có rủi ro nghiêm trọng chưa xử lý? |
-| Overdue actions | Những action nào đã trễ và vì sao? |
-| Age by priority | Công việc quan trọng có tồn đọng lâu không? |
-| Verified / implemented ratio | Có bao nhiêu việc được kiểm chứng, không chỉ merge? |
-| Blocked by dependency | Nhóm/hệ thống nào đang cản việc? |
-| Repeated failure modes | Có incident tái diễn cùng kiểu lỗi? |
-| Risk accepted | Rủi ro nào đang được chấp nhận có chủ đích? |
-| Time to verification | Bao lâu từ review tới khi kiểm chứng hiệu quả? |
+| Open P0/P1 actions | Are critical risks still unmitigated? |
+| Overdue actions | Which actions slipped and why? |
+| Age by priority | Is critical work stagnating? |
+| Verified / implemented ratio | How much work is actually verified, not just merged? |
+| Blocked by dependency | Which teams/systems bottleneck remediation? |
+| Repeated failure modes | Are incidents recurring with the same pattern? |
+| Risk accepted | Which risks are deliberately tolerated? |
+| Time to verification | Lag from review to proven effectiveness? |
 
-Tránh dùng số ticket đóng làm thước đo duy nhất: một đội đóng 100 ticket nhỏ không nhất thiết giảm rủi ro nhiều hơn đội sửa một lỗi kiến trúc nghiêm trọng.
+Never rely solely on closed-ticket counts: closing 100 tiny tickets does not cut risk like fixing one core architectural flaw.
 
 ### 23.2. Escalation
 
-Khi P1 quá hạn, cần rõ người điều phối/escalation, hành động tạm thời và quyết định có tiếp tục release hay không. Không tự động coi mọi quá hạn là lý do chặn production, nhưng nếu failure mode có thể gây mất dữ liệu và chưa có biện pháp giảm thiểu, phải đánh giá release risk rõ ràng.
+When a P1 goes overdue, establish clear escalation owners, temporary mitigations, and whether releases may continue. Not every overdue item automatically blocks production, yet if the failure mode risks data loss without mitigation, evaluate release risk explicitly.
 
-## 24. Kiểm chứng hiệu quả hành động
+## 24. Verifying Action Effectiveness
 
-Hành động nên có một phép kiểm tra độc lập với việc "người phát triển nói đã xong".
+Actions should undergo verification independent of "the developer says it's done."
 
-### 24.1. Kiểm thử có thể lặp lại
+### 24.1. Repeatable Tests
 
-Ví dụ action giới hạn retry:
+Example for bounded retries:
 
 ~~~text
-Given: Provider trả 429 trong 60 giây
-When: 100 checkout requests hợp lệ tới Payment
+Given: Provider returns 429 for 60 seconds
+When: 100 valid checkout requests hit Payment
 Then:
-  - Không request nào vượt max attempts theo policy
-  - Overall deadline được tuân thủ
-  - Không payment duplicate do retry
-  - Provider call volume nằm trong giới hạn đã thiết kế
-  - Checkout trả lỗi/fallback có nghĩa theo contract
+  - No request exceeds policy max attempts
+  - Overall deadline is respected
+  - Zero duplicate payments from retries
+  - Provider call volume stays within designed limits
+  - Checkout returns meaningful error/fallback per contract
 ~~~
 
-Có thể kiểm chứng trong integration/load test và một canary có giám sát. Không cần hoặc không nên gây outage production để chứng minh test.
+Verify in integration/load tests and a monitored canary. Never induce a production outage merely to prove a test.
 
-### 24.2. Đánh giá dashboard/alert bằng giả lập
+### 24.2. Validating Dashboards/Alerts via Simulation
 
-Nếu thêm alert business success, không chỉ nhìn rule tồn tại. Dùng dữ liệu test/synthetic phù hợp để xác nhận rule nhận tín hiệu đúng, alert routing đúng người và link runbook mở được. Kiểm tra cả false positives và missing data.
+When adding a business-success alert, do not stop at checking the rule exists. Inject synthetic/test data to confirm the rule triggers on the right signals, routes to the right responders, and opens working runbook links. Check both false positives and missing-data behavior.
 
-### 24.3. Game day hoặc resilience exercise
+### 24.3. Game Days or Resilience Exercises
 
-Ví dụ: giả lập một provider chậm, một queue backlog tăng hoặc một service không sẵn sàng trong môi trường kiểm soát. Đo detection time, response path và kết quả khôi phục. Các diễn tập có ảnh hưởng production cần phê duyệt, giới hạn blast radius, stop conditions và người chịu trách nhiệm; không tiến hành chaos experiment vô kiểm soát.
+Simulate a slow provider, growing queue backlog, or unavailable service in a controlled environment. Measure detection time, response path, and recovery outcomes. Drills touching production require approval, bounded blast radius, stop conditions, and accountable owners—never run uncontrolled chaos experiments.
 
-### 24.4. Quan sát dài hạn
+### 24.4. Long-Term Observation
 
-Một lần test pass không bảo đảm lỗi sẽ không bao giờ lặp. Theo dõi incident recurrence, provider 429/retry rate, burn rate, latency và những signal liên quan sau khi action deploy. Đặt mốc review định kỳ và điều chỉnh giả thuyết nếu dữ liệu mới mâu thuẫn.
+Passing one test does not guarantee failures never return. Watch incident recurrence, provider 429/retry rates, burn rates, latency, and related signals after deployment. Schedule periodic reviews and revisit hypotheses if new data contradicts assumptions.
 
-## 25. Xác nhận phục hồi nghiệp vụ sau incident
+## 25. Confirming Business Recovery Post-Incident
 
-Trong nhiều hệ thống, hồi phục API không có nghĩa hậu quả đã xử lý hết. Với checkout/payment, có thể có:
+In many systems, API recovery does not mean fallout is resolved. In checkout/payment flows, you may still have:
 
-- Payment được authorize nhưng không tạo Order.
-- Order đã tạo nhưng event không tới fulfillment.
-- Request timeout khiến client retry và tạo duplicate.
-- Message tồn tại trong DLQ.
-- Cache chứa dữ liệu không còn đúng.
-- Batch job đang chạy phải được resume hoặc replay.
-- Khách hàng đã bỏ thao tác và cần được hỗ trợ.
+- Authorized payments missing an Order.
+- Created orders whose events never reached fulfillment.
+- Timeouts causing client retries and duplicates.
+- Messages stranded in DLQs.
+- Stale cache entries.
+- Interrupted batch jobs needing resume or replay.
+- Abandoned customers requiring support.
 
-Sau mitigation, tạo workstream reconciliation với tiêu chí hoàn tất riêng. Không tuyên bố toàn bộ hậu quả đã khắc phục chỉ vì HTTP 5xx giảm. Nếu cần giữ incident mở cho đến khi hoàn tất remediation theo policy, phải định nghĩa rõ giữa **service restored** và **customer impact fully remediated**.
+After mitigation, spin up a reconciliation workstream with separate completion criteria. Never claim all consequences are fixed simply because HTTP 5xx dropped. If policy keeps incidents open until remediation completes, distinguish clearly between **service restored** and **customer impact fully remediated**.
 
-### 25.1. Idempotency và reconciliation
+### 25.1. Idempotency and Reconciliation
 
-Khi xử lý lại các giao dịch, dùng idempotency keys, nguồn dữ liệu có thẩm quyền và audit trail. Script sửa dữ liệu phải có dry-run, phân quyền, kiểm soát thay đổi và kế hoạch rollback/compensation nếu phù hợp. Không tự chạy bulk update production từ postmortem mà thiếu quy trình an toàn.
+When reprocessing transactions, use idempotency keys, authoritative data sources, and audit trails. Data-repair scripts require dry runs, authorization, change control, and rollback/compensation plans. Never run ad-hoc bulk production updates straight out of a postmortem without safety gates.
 
-## 26. Mẫu Markdown postmortem có thể tái sử dụng
+## 26. Reusable Postmortem Markdown Template
 
 ~~~markdown
-# Incident Review: [INC-ID] [Tiêu đề ngắn]
+# Incident Review: [INC-ID] [Short Title]
 
-## Thông tin chung
+## Overview
 - Severity:
 - Incident commander:
 - Services / regions:
-- Bắt đầu tác động:
-- Phát hiện:
-- Khôi phục service:
-- Kết thúc business remediation:
-- SLI/SLO liên quan:
-- Trạng thái kết luận (confirmed / likely / unresolved):
+- Impact started:
+- Detected:
+- Service restored:
+- Business remediation completed:
+- Related SLIs/SLOs:
+- Conclusion status (confirmed / likely / unresolved):
 
-## Tóm tắt
-Mô tả 3-5 câu: điều gì xảy ra, người dùng bị ảnh hưởng ra sao,
-cách giảm tác động và trạng thái sau phục hồi.
+## Summary
+3–5 sentences: what happened, how users were impacted,
+how impact was mitigated, and post-recovery state.
 
-## Tác động
-- Số lượng request bị lỗi hoặc chậm:
-- Người dùng/tenant bị ảnh hưởng (nếu đo được):
+## Impact
+- Failed or slow requests:
+- Impacted users/tenants (if measurable):
 - Business outcomes:
-- Error budget đã tiêu:
+- Error budget consumed:
 - Data integrity / compliance impact:
-- Giới hạn và sai số của phép đo:
+- Measurement limits and error bounds:
 
-## Timeline (một timezone thống nhất)
+## Timeline (single consistent timezone)
 | Time | Event | Evidence |
 |---|---|---|
 | ... | ... | ... |
 
-## Kết quả điều tra
-### Những sự kiện đã được xác nhận
-### Cơ chế trực tiếp và yếu tố góp phần
-### Điều chưa biết / bằng chứng còn thiếu
-### Vì sao các lớp phòng vệ không ngăn được ảnh hưởng
+## Investigation Findings
+### Confirmed facts
+### Direct mechanism and contributing factors
+### Unknowns / missing evidence
+### Why existing defenses failed to contain impact
 
-## Phản ứng và phục hồi
+## Response and Recovery
 - Detection:
 - Triage:
 - Mitigation:
 - Recovery:
-- Điều đã làm tốt:
-- Điểm cần cải thiện:
+- What went well:
+- What needs improvement:
 
-## Hành động theo dõi
+## Follow-up Actions
 | ID | Action | Failure mode | DRI | Priority | Due | Verify |
 |---|---|---|---|---|---|---|
 
-## Tài liệu tham chiếu
-- Dashboard:
+## References
+- Dashboards:
 - Logs / trace IDs:
 - Deployment / change records:
-- Runbook:
+- Runbooks:
 - Related incidents:
 
-## Quyết định về rủi ro còn lại
-- Rủi ro:
-- Biện pháp tạm:
-- Người phê duyệt:
-- Ngày xem lại:
+## Residual Risk Decisions
+- Risk:
+- Interim mitigation:
+- Approver:
+- Review date:
 ~~~
 
-Template cần được điều chỉnh theo severity và chính sách dữ liệu của tổ chức; không cần mọi incident nhỏ có toàn bộ trường. Quan trọng là facts, impact, factors, actions và bằng chứng phải rõ.
+Adapt the template to incident severity and organizational data policies; minor incidents do not need every field. What matters is keeping facts, impact, factors, actions, and evidence crisp.
 
-## 27. Ví dụ bài học: Retry amplification trong Microservices
+## 27. Worked Example: Retry Amplification in Microservices
 
-Giả sử mô hình:
+Consider the topology:
 
 ~~~text
 Client
@@ -811,40 +811,40 @@ Checkout Service ----> Payment Service ----> Payment Provider
        +--- retries           +--- retries
 ~~~
 
-### 27.1. Điều đã xảy ra
+### 27.1. What Happened
 
-Checkout v2.4.1 được đưa vào canary với cấu hình timeout mới. Khi provider bắt đầu trả một phần HTTP 429, Payment retry nội bộ; Checkout cũng retry toàn bộ lời gọi Payment. Số attempts tăng theo nhiều tầng, tiếp tục tiêu quota và làm latency/timeout tăng.
+Checkout v2.4.1 entered canary with a new timeout config. When the provider began returning partial HTTP 429s, Payment retried internally; Checkout also retried the entire Payment call. Attempts multiplied across layers, exhausting quota further and spiking latency/timeouts.
 
-Canary được tăng traffic từ 5% lên 50% trước khi business completion SLI đủ mẫu. Alert kỹ thuật dựa trên HTTP 5xx kích hoạt muộn hơn thời điểm tỷ lệ checkout hoàn tất giảm. Team giảm traffic canary về 0; service phục hồi, nhưng còn một số yêu cầu cần đối soát.
+The canary promoted from 5% to 50% before business-completion SLIs had enough samples. Technical HTTP-5xx alerts fired after checkout completion rates had already fallen. The team drained canary traffic to 0; service recovered, leaving several transactions needing reconciliation.
 
-### 27.2. Các yếu tố góp phần
+### 27.2. Contributing Factors
 
-- Không có retry budget end-to-end.
-- Quy ước retry với HTTP 429 không nhất quán.
-- Không đo attempts trên mỗi nghiệp vụ.
-- Không có guardrail business success cho canary.
-- Pipeline cho tăng stage theo thời gian, không đủ kiểm chứng.
-- Runbook rollback chưa ghi cách xác minh provider quota/backlog.
-- Reconciliation cho giao dịch in-flight chưa tự động.
+- No end-to-end retry budget.
+- Inconsistent retry behavior on HTTP 429.
+- No per-business-operation attempt metrics.
+- No business-success guardrail on canary promotion.
+- Pipeline promoted stages on elapsed time without enough validation.
+- Rollback runbook omitted verifying provider quota/backlogs.
+- Reconciliation for in-flight transactions was manual.
 
-### 27.3. Các action ưu tiên
+### 27.3. Priority Actions
 
-1. Giới hạn retry và deadline, tích hợp idempotency.
-2. Thêm metric retry attempts và business completion.
-3. Chặn rollout tăng stage khi guardrail/traffic sample chưa đạt tiêu chí.
-4. Chuẩn hóa runbook rollback và xác minh phục hồi.
-5. Xử lý các giao dịch tồn đọng có bằng chứng hoàn tất.
-6. Tạo resilience test có provider 429 và mạng chậm.
+1. Cap retries and enforce deadlines with idempotency.
+2. Add retry-attempt and business-completion metrics.
+3. Block canary stage promotion until guardrails and sample counts pass.
+4. Standardize rollback and recovery-verification runbooks.
+5. Reconcile backlogged transactions with completion evidence.
+6. Build resilience tests injecting provider 429s and network delays.
 
-### 27.4. Cần xác minh gì?
+### 27.4. What Must Be Verified?
 
-Không chỉ test "Payment trả 200". Phải đo số provider calls trên mỗi checkout, tỷ lệ duplicate, timeout, latency, business success và behavior khi provider 429 kéo dài. Cần đảm bảo request bị fail nhanh, đúng semantics và không gây thêm traffic vô hạn.
+Do not stop at testing "Payment returns 200." Measure provider calls per checkout, duplicate ratios, timeouts, latency, business success, and behavior under sustained provider 429s. Confirm requests fail fast with clean semantics without generating unbounded traffic.
 
-## 28. Theo dõi những sự cố lặp lại
+## 28. Tracking Recurring Incidents
 
-Nếu incident tương tự lặp trong các service khác nhau, nguyên nhân có thể nằm ở một thư viện hoặc chính sách platform dùng chung.
+When similar incidents repeat across different services, the cause often sits in a shared platform library or policy.
 
-Ví dụ:
+Example:
 
 ~~~text
 INC-041: Checkout retry storm -> Payment provider
@@ -852,63 +852,63 @@ INC-057: Notification retry storm -> Email provider
 INC-066: Inventory retry storm -> Warehouse API
 ~~~
 
-Dù service khác nhau, failure mode giống nhau: retry layering thiếu budget, không tôn trọng rate limit. Hành động hiệu quả hơn có thể là **retry client library chuẩn**, default policies, deadline propagation, test suite chung và dashboard theo service; không chỉ sửa từng service.
+Though services differ, the failure mode is identical: unbudgeted layered retries ignoring rate limits. High-leverage actions target a **standardized retry client library**, default policies, deadline propagation, shared test suites, and per-service dashboards—not patching services one by one.
 
-Gắn nhãn recurring failure modes (retry storm, DB pool exhaustion, cache stampede, schema incompatibility, queue poison, missing alert, rollback delay) để nhận diện pattern. Tránh dùng category quá rộng đến mức không hành động được.
+Tag recurring failure modes (`retry-storm`, `db-pool-exhaustion`, `cache-stampede`, `schema-incompatibility`, `queue-poison`, `missing-alert`, `rollback-delay`) to spot systemic patterns. Avoid categories so broad they drive no action.
 
-### 28.1. Incident recurrence rate
+### 28.1. Incident Recurrence Rate
 
-Có thể theo dõi số lần tái diễn trong một cửa sổ theo nhóm failure mode. Nhưng cần chú ý thay đổi cách phân loại incident hoặc độ nhạy alert có thể làm số incident tăng dù reliability thực cải thiện. Kết hợp recurring incidents với user impact, SLO budget và time-to-recovery.
+Track recurrences per failure mode over a window. Note that refined incident classification or higher alert sensitivity can increase logged incident counts even while reliability improves. Pair recurrence rates with user impact, SLO budgets, and time-to-recovery.
 
-### 28.2. Learning across teams
+### 28.2. Cross-Team Learning
 
-Một bài học về timeout và retry của Payment có thể áp dụng cho Checkout, Inventory, Search và batch workers. Tài liệu review nên có tóm tắt failure mode mang tính tái sử dụng, hành động platform-level và người chịu trách nhiệm phân phối kiến thức.
+A lesson about Payment timeouts and retries applies to Checkout, Inventory, Search, and batch workers. Reviews should extract reusable failure-mode summaries, platform-level actions, and owners responsible for propagating the knowledge.
 
-## 29. Quản lý giao tiếp và việc công bố postmortem
+## 29. Managing Communications and Publishing Postmortems
 
-Không phải mọi phần của postmortem đều nên công khai. Chọn mức chia sẻ theo hợp đồng, bảo mật, privacy và pháp lý:
+Not every postmortem detail should be public. Tailor sharing to contracts, security, privacy, and legal constraints:
 
-- **Nội bộ kỹ thuật:** dữ liệu chi tiết đủ điều tra, hạn chế secret/PII.
-- **Nhóm quản lý và chủ sản phẩm:** user impact, risk, SLO, quyết định và tiến độ.
-- **Khách hàng:** phạm vi tác động, thời gian, cách giảm ảnh hưởng, những hành động có thể công bố.
-- **Đối tác/nhà cung cấp:** các phần cần phối hợp, không chia sẻ quá mức dữ liệu nội bộ.
+- **Internal engineering:** detailed technical data for investigation, scrubbed of secrets/PII.
+- **Leadership and product:** user impact, risks, SLOs, decisions, and remediation progress.
+- **Customers:** impact scope, duration, mitigations, and publishable preventive commitments.
+- **Partners/vendors:** coordination details without over-exposing internal data.
 
-Nội dung giao tiếp nên chính xác và nêu độ bất định. Nếu nguyên nhân chưa được xác minh, nói rõ đang điều tra; không đưa một giả thuyết thành kết luận chắc chắn chỉ để có bản báo cáo sớm.
+Keep communications accurate and state uncertainty openly. While causes remain unverified, state that investigation is ongoing rather than presenting a guess as confirmed fact just to ship an early report.
 
-Postmortem là tài liệu học tập, nhưng vẫn phải có access control, retention, redaction và cách tham chiếu trace/log phù hợp. Không sao chép raw headers chứa token hay giao dịch cá nhân vào tài liệu.
+Postmortems are learning artifacts yet still require access controls, retention limits, redaction, and safe log/trace references. Never copy raw auth headers or personal transaction payloads into documents.
 
-## 30. Kỹ thuật tự động hóa action tracking
+## 30. Automating Action Tracking
 
-Một tích hợp cơ bản giữa incident management, issue tracker và observability có thể hỗ trợ:
+Basic integration across incident management, issue trackers, and observability supports:
 
 ~~~text
-Incident được đánh dấu Restored
+Incident marked Restored
         |
         v
-Tạo bản nháp review + link timeline/dashboards
+Generate review draft + timeline/dashboard links
         |
         v
-Facilitator chốt factors và actions
+Facilitator finalizes factors and actions
         |
         v
-Mỗi action tạo ticket với DRI, due date và verify criteria
+Each action spawns ticket with DRI, due date, and verify criteria
         |
         v
-Dashboard tổng hợp theo priority/status/age
+Summary dashboard by priority/status/age
         |
         v
-Nhắc quá hạn và escalation phù hợp
+Overdue reminders and appropriate escalation
         |
         v
-Khi implement -> yêu cầu evidence để verify
+On implementation -> require verification evidence
         |
         v
-Đóng action và cập nhật incident record
+Close action and update incident record
 ~~~
 
-Không nên tự tạo hàng chục ticket từ mỗi bullet của postmortem mà không có triage; điều đó dẫn đến backlog và làm mất tập trung.
+Do not auto-generate dozens of tickets from every bullet point without triage; that bloats backlogs and scatters focus.
 
-### 30.1. Một schema dữ liệu mẫu
+### 30.1. Sample Data Schema
 
 ~~~json
 {
@@ -933,155 +933,155 @@ Không nên tự tạo hàng chục ticket từ mỗi bullet của postmortem m�
 }
 ~~~
 
-Các ID, ngày và owner là ví dụ mô hình, không phải dữ liệu thật. Hệ thống tracker nên kiểm soát trường bắt buộc và phân quyền cập nhật. Khi status đổi tới VERIFIED, yêu cầu evidence đủ để người khác kiểm tra; không chỉ nhập một chuỗi "done".
+IDs, dates, and owners are model examples, not real data. Trackers should enforce required fields and update permissions. Moving to `VERIFIED` must require reviewable evidence rather than merely typing "done."
 
-### 30.2. Thông báo theo sự kiện có ý nghĩa
+### 30.2. Meaningful Event-Driven Notifications
 
-Thay vì gửi reminder liên tục, nên thông báo khi:
+Rather than nagging continuously, notify when:
 
-- Action P0/P1 tới hạn hoặc quá hạn.
-- Blocker tồn tại quá lâu mà chưa có bước xử lý.
-- Verification fail và action quay lại IN_PROGRESS.
-- Một incident mới có failure mode giống action chưa hoàn tất.
-- Một release phụ thuộc action đang chuẩn bị được triển khai.
+- A P0/P1 action reaches or passes its due date.
+- A blocker lingers without next steps.
+- Verification fails and the action returns to `IN_PROGRESS`.
+- A new incident shares the failure mode of an unfinished action.
+- A release depending on the action is about to deploy.
 
-Đặt owner và người nhận thông báo rõ; tránh alert fatigue chuyển từ incident system sang ticket system.
+Assign explicit owners and recipients; avoid shifting alert fatigue from paging systems into ticket trackers.
 
-## 31. Cách đo hiệu quả của chương trình học từ sự cố
+## 31. Measuring Program Effectiveness
 
-Không nên tối ưu "số postmortem được viết" hoặc "số action đóng" một cách đơn lẻ. Các thước đo hữu ích hơn:
+Do not optimize "postmortems written" or "actions closed" in isolation. Better indicators:
 
-| Chỉ số | Điều cần hiểu |
+| Metric | What to Understand |
 |---|---|
-| User-impacting incidents | Số sự cố thực sự tác động người dùng có giảm không? |
-| Error budget consumed | Mức độ ảnh hưởng tới SLO qua các chu kỳ |
-| Time to detect/mitigate | Phát hiện và giảm tác động có nhanh hơn không? |
-| Repeat incidents | Các failure mode đã sửa có tái diễn không? |
-| Open high-risk actions | Có rủi ro nghiêm trọng chưa giảm? |
-| Verification completion | Việc đã làm có được kiểm chứng không? |
-| Action age/overdue | Bài học có bị mắc lại trong backlog không? |
-| Rollback/recovery time | Khả năng phục hồi có cải thiện không? |
-| Alert precision | Alert có actionable và ít nhiễu hơn không? |
-| Correctness/consistency | Dữ liệu và hành vi nghiệp vụ có tốt hơn không? |
+| User-impacting incidents | Are incidents genuinely harming users declining? |
+| Error budget consumed | SLO impact across evaluation cycles |
+| Time to detect/mitigate | Are detection and containment getting faster? |
+| Repeat incidents | Do addressed failure modes keep coming back? |
+| Open high-risk actions | Are severe risks sitting unmitigated? |
+| Verification completion | Is work verified rather than merely merged? |
+| Action age/overdue | Are lessons stalling in backlogs? |
+| Rollback/recovery time | Is recoverability improving? |
+| Alert precision | Are alerts more actionable and less noisy? |
+| Correctness/consistency | Are business data and behavior improving? |
 
-Cần giải thích tác động của cách phân loại sự cố, mức độ quan sát, traffic và thay đổi sản phẩm khi so sánh qua thời gian. Sự tăng số incident nhỏ được phát hiện có thể do detection tốt hơn, không nhất thiết hệ thống trở nên kém tin cậy.
+Account for shifts in incident classification, observability coverage, traffic, and product scope over time. More minor incidents caught can reflect better detection rather than worse reliability.
 
-Một chương trình tốt cân bằng **phát hiện sớm, giảm tác động và sửa tận gốc**, thay vì chỉ cố giảm con số incident ticket.
+A strong program balances **early detection, containment, and root remediation**, rather than trying to shrink incident ticket counts artificially.
 
-## 32. Bài tập tình huống
+## 32. Case Exercise
 
-Giả sử trong 30 ngày, Checkout có SLO 99,9% trên 20 triệu request hợp lệ. Một incident làm 9.000 request không đáp ứng mục tiêu và tạo 250 giao dịch cần đối soát. Theo timeline:
+Suppose over 30 days, Checkout has a 99.9% SLO across 20 million eligible requests. An incident causes 9,000 requests to miss target and leaves 250 transactions needing reconciliation. Timeline:
 
 ~~~text
-14:02  Config retry mới được áp dụng
-14:07  Provider 429 tăng
-14:11  Checkout completion giảm
-14:17  Alert HTTP 5xx kích hoạt
-14:22  On-call xác nhận incident
-14:30  Bắt đầu rollback flag
-14:35  HTTP metrics phục hồi
-14:42  Business completion phục hồi
-16:00  250 giao dịch đã được phân loại để reconciliation
+14:02  New retry config applied
+14:07  Provider 429s climb
+14:11  Checkout completion drops
+14:17  HTTP 5xx alert fires
+14:22  On-call acknowledges incident
+14:30  Flag rollback begins
+14:35  HTTP metrics recover
+14:42  Business completion recovers
+16:00  250 transactions triaged for reconciliation
 ~~~
 
-**Câu hỏi 1 — Error budget:** Incident đã dùng bao nhiêu phần ngân sách lỗi theo request-based SLO đã nêu?
+**Question 1 — Error budget:** What fraction of the request-based error budget did the incident consume?
 
-Đáp án: ngân sách = 0,1% × 20.000.000 = 20.000 bad requests. Incident dùng 9.000, tương đương **45%** ngân sách của kỳ nếu tất cả 9.000 request thuộc SLI.
+Answer: budget = 0.1% × 20,000,000 = 20,000 bad requests. The incident used 9,000, equal to **45%** of the period's budget assuming all 9,000 belonged to the SLI.
 
-**Câu hỏi 2 — Detection:** Nếu lấy thời điểm tác động business bắt đầu 14:11 và alert xuất hiện 14:17, time to detect là bao lâu?
+**Question 2 — Detection:** Taking business-impact start as 14:11 and alert firing at 14:17, what is time to detect?
 
-Đáp án: **6 phút** theo định nghĩa đã chọn. Nếu đội lấy thời điểm provider 429 tăng từ 14:07 thì kết quả khác; phải nêu phạm vi đo.
+Answer: **6 minutes** under that definition. If the team anchors on Provider 429 rise at 14:07, the duration differs; always state measurement bounds.
 
-**Câu hỏi 3 — Recovery:** Tại sao không kết thúc đánh giá tác động ở 14:35?
+**Question 3 — Recovery:** Why not end the impact assessment at 14:35?
 
-Đáp án: HTTP metrics đã phục hồi nhưng business completion chỉ phục hồi ở 14:42, còn 250 giao dịch cần đối soát. User impact và remediation có thể kéo dài sau khi API trông khỏe.
+Answer: HTTP metrics recovered at 14:35, yet business completion only recovered at 14:42 and 250 transactions still needed reconciliation. User impact and remediation often outlast API recovery.
 
-**Câu hỏi 4 — Factors:** Có thể chốt "root cause = config retry" chỉ từ timeline không?
+**Question 4 — Factors:** Can you conclude "root cause = retry config" from the timeline alone?
 
-Đáp án: chưa đủ. Cần biết cơ chế retry, attempts per request, provider quota, feature/config changes khác và các phản chứng. Timeline chỉ cho thấy mối liên hệ thời gian.
+Answer: No. You need retry mechanics, attempts per request, provider quotas, concurrent feature/config changes, and disconfirming checks. A timeline only proves temporal correlation.
 
-**Câu hỏi 5 — Action:** Viết một follow-up cho detection.
+**Question 5 — Action:** Write a detection follow-up.
 
-Gợi ý: thêm business completion SLI và alert burn rate phù hợp, có test dữ liệu giả lập completion giảm, owner Observability, deadline, dashboard và bằng chứng alert routing.
+Suggestion: add a business-completion SLI and burn-rate alert; test with simulated completion drops; assign Observability owner, deadline, dashboard, and alert-routing evidence.
 
-**Câu hỏi 6 — Action:** Viết một follow-up cho prevention.
+**Question 6 — Action:** Write a prevention follow-up.
 
-Gợi ý: thống nhất overall retry budget và idempotency giữa Checkout/Payment; test 429/timeout ở nhiều tầng; xác minh số provider requests không bị khuếch đại.
+Suggestion: unify end-to-end retry budgets and idempotency across Checkout/Payment; test multi-layer 429/timeout scenarios; verify provider call counts do not amplify.
 
-**Câu hỏi 7 — Verification:** Tại sao merge PR giới hạn retries chưa đủ để đóng ticket?
+**Question 7 — Verification:** Why is merging a PR capping retries insufficient to close the ticket?
 
-Đáp án: code chưa chắc đã deploy đúng môi trường, chạy với config thực hoặc qua được test failure mode. Cần bằng chứng integration/canary test và metric sau triển khai.
+Answer: code may not be deployed to the right environment, run with live configs, or pass failure-mode tests. Require integration/canary test evidence and post-deploy metrics.
 
-**Câu hỏi 8 — Prioritization:** Nên xử lý giao dịch chưa đối soát hay tinh chỉnh mẫu postmortem trước?
+**Question 8 — Prioritization:** Should you reconcile pending transactions or polish the postmortem template first?
 
-Đáp án: việc có khả năng ảnh hưởng tiền/dữ liệu khách hàng cần ưu tiên và quy trình an toàn hơn công việc cải thiện tài liệu mang tính phụ trợ.
+Answer: work touching customer funds/data takes safety priority over secondary documentation improvements.
 
-## 33. Checklist dành cho người điều hành review
+## 33. Facilitator Review Checklist
 
-### Trước buổi đánh giá
+### Before the Review
 
-- [ ] Incident đã có ID, severity, owner và tình trạng phục hồi.
-- [ ] Đã xác định user/business impact và SLO bị ảnh hưởng.
-- [ ] Có timeline với timezone thống nhất và nguồn bằng chứng.
-- [ ] Có dashboard, traces, logs, deployment/flag/config events liên quan.
-- [ ] Facts và hypotheses đã được đánh dấu khác nhau.
-- [ ] Có dữ liệu về detection, mitigation, recovery và side effects.
-- [ ] Mời đúng service owners, người xử lý, support/đối tác nếu cần.
-- [ ] Đã loại bỏ secret/PII khỏi tài liệu chia sẻ.
-- [ ] Facilitator nhắc mục tiêu học hỏi, không quy trách nhiệm cá nhân.
+- [ ] Incident has ID, severity, owner, and recovery status.
+- [ ] User/business impact and affected SLOs quantified.
+- [ ] Timeline built with one timezone and evidence sources.
+- [ ] Related dashboards, traces, logs, and deploy/flag/config events gathered.
+- [ ] Facts and hypotheses clearly separated.
+- [ ] Data collected on detection, mitigation, recovery, and side effects.
+- [ ] Right service owners, responders, and support/partners invited as needed.
+- [ ] Secrets/PII scrubbed from shared documents.
+- [ ] Facilitator reinforces learning goal, never personal blame.
 
-### Trong buổi đánh giá
+### During the Review
 
-- [ ] Mô tả sự cố theo góc nhìn người dùng.
-- [ ] Xác minh các mốc quan trọng, ghi rõ điều chưa chắc chắn.
-- [ ] Phân tích điều kiện kích hoạt, góp phần và các lớp phòng vệ.
-- [ ] Xem cả điều làm tốt và cơ hội cải thiện ứng phó.
-- [ ] Liên kết nguyên nhân với những action có thể giảm rủi ro.
-- [ ] Ưu tiên theo severity, recurrence, blast radius và chi phí.
-- [ ] Mỗi action có DRI, deadline, success criteria và evidence.
-- [ ] Xác định những rủi ro không xử lý ngay, có owner/approver.
-- [ ] Phân biệt service restored với remediation của khách hàng/dữ liệu.
+- [ ] Describe the incident from the user perspective.
+- [ ] Verify key timestamps, explicitly flagging uncertainties.
+- [ ] Analyze triggers, contributing factors, and defense layers.
+- [ ] Capture both what worked well and response improvement areas.
+- [ ] Link causes to risk-reducing actions.
+- [ ] Prioritize by severity, recurrence, blast radius, and cost.
+- [ ] Every action gets a DRI, deadline, success criteria, and evidence.
+- [ ] Deferrals recorded explicitly with owner/approver.
+- [ ] Separate service restored from customer/data remediation.
 
-### Sau buổi đánh giá
+### After the Review
 
-- [ ] Postmortem được lưu và chia sẻ đúng quyền.
-- [ ] Actions được tạo trong tracker, liên kết incident.
-- [ ] DRI xác nhận trách nhiệm và kế hoạch.
-- [ ] Có nhịp xem overdue, blockers và verification.
-- [ ] P0/P1 được escalation khi trễ hoặc thay đổi rủi ro.
-- [ ] Hành động được triển khai rồi kiểm chứng bằng test/metrics phù hợp.
-- [ ] Runbook, alerts, dashboards và tài liệu sở hữu service được cập nhật.
-- [ ] Business side effects được giải quyết hoặc theo dõi riêng.
-- [ ] Các incident lặp lại được nối với failure mode và action chung.
-- [ ] Đã ghi nhận phần rủi ro còn lại và thời điểm review tiếp theo.
+- [ ] Postmortem stored and shared under proper permissions.
+- [ ] Actions created in tracker and linked to incident.
+- [ ] DRIs confirm ownership and plans.
+- [ ] Cadence checks overdue items, blockers, and verification.
+- [ ] P0/P1s escalate if delayed or risk shifts.
+- [ ] Actions implemented and verified with appropriate tests/metrics.
+- [ ] Runbooks, alerts, dashboards, and ownership docs updated.
+- [ ] Business side effects resolved or tracked separately.
+- [ ] Recurring incidents linked to shared failure modes and platform actions.
+- [ ] Residual risks and next review dates recorded.
 
-## 34. Những sai lầm phổ biến
+## 34. Common Mistakes
 
-1. **Chỉ tìm người làm sai:** làm giảm chia sẻ dữ kiện và che các điểm yếu hệ thống.
-2. **Chỉ ghi một "root cause" đơn giản:** bỏ qua các yếu tố làm tăng blast radius và thời gian phục hồi.
-3. **Thiếu timeline:** tranh luận dựa trên trí nhớ và hindsight.
-4. **Không tách fact/hypothesis:** kết luận nguyên nhân khi chưa đủ chứng cứ.
-5. **Đếm request lỗi thành số người dùng lỗi:** sai định nghĩa impact.
-6. **Chỉ đo HTTP 5xx:** bỏ qua business completion, data corruption hoặc queue lag.
-7. **Không xem SLO/error budget:** khó ưu tiên rủi ro giữa các sự cố.
-8. **Đóng incident khi API hồi phục nhưng dữ liệu chưa đối soát:** bỏ sót hậu quả nghiệp vụ.
-9. **Action mơ hồ như "tăng monitoring":** không có điều kiện xác minh.
-10. **Action không có DRI hoặc deadline:** không ai chịu trách nhiệm kết thúc.
-11. **Chỉ đóng theo PR merge:** chưa chứng minh code deploy và failure mode được xử lý.
-12. **Tạo quá nhiều ticket nhỏ:** backlog mất trọng tâm.
-13. **Không xem sự cố lặp lại:** sửa nhiều service cùng một lỗi platform mà không tổng hợp.
-14. **Không làm rõ risk acceptance:** dùng "won't fix" như cách né trách nhiệm.
-15. **Không đo effectiveness:** không biết incident program có giúp giảm rủi ro.
-16. **Không ghi cách rollback/mitigate:** sự cố lần sau vẫn chậm khôi phục.
-17. **Không kiểm soát quyền chia sẻ dữ liệu:** postmortem vô tình chứa secret hoặc dữ liệu khách hàng.
-18. **Xem postmortem là thủ tục sau sự cố:** không đưa bài học thành thay đổi hệ thống.
+1. **Looking only for someone to blame:** stifles honesty and hides systemic flaws.
+2. **Recording a single simplistic "root cause":** ignores factors driving blast radius and recovery lag.
+3. **Missing timelines:** debates rely on memory and hindsight.
+4. **Conflating facts and hypotheses:** asserting causes without proof.
+5. **Counting failed requests as failed users:** distorts impact sizing.
+6. **Measuring only HTTP 5xx:** misses broken business completion, data corruption, or queue lag.
+7. **Ignoring SLOs/error budgets:** makes cross-incident risk prioritization hard.
+8. **Closing incidents on API recovery before reconciling data:** drops business fallout.
+9. **Vague actions like "improve monitoring":** impossible to verify.
+10. **Actions lacking DRIs or deadlines:** nobody owns completion.
+11. **Closing on PR merge alone:** code not yet proven live or tested on failure modes.
+12. **Spawning too many tiny tickets:** backlogs lose focus.
+13. **Ignoring repeat incidents:** patching individual services for shared platform flaws.
+14. **Opaque risk acceptance:** using "won't fix" to dodge accountability.
+15. **Not measuring effectiveness:** blind to whether the program cuts risk.
+16. **Omitting rollback/mitigation guides:** next outage recovers slowly again.
+17. **Loose access controls on postmortems:** leaking secrets or customer data.
+18. **Treating postmortems as paperwork:** failing to turn lessons into system changes.
 
-## 35. Ghi nhớ
+## 35. Key Takeaways
 
-Incident review là công cụ học hỏi từ hành vi thực của hệ thống dưới điều kiện khó, không phải phiên tòa tìm lỗi cá nhân. Một đánh giá tốt bắt đầu bằng **tác động tới người dùng**, xây dựng **timeline có bằng chứng**, nhận diện **cơ chế và những yếu tố góp phần**, rồi đánh giá vì sao các lớp phát hiện, giới hạn và khôi phục chưa đủ.
+Incident reviews are tools for learning how systems behave under stress, never trials to punish individuals. Strong reviews begin with **user impact**, build an **evidenced timeline**, identify **mechanisms and contributing factors**, and evaluate why detection, containment, and recovery fell short.
 
-SLO và error budget giúp chuyển tác động kỹ thuật thành rủi ro có thể so sánh, nhưng phải dùng đúng SLI definition và cửa sổ đo. Metrics cho biết quy mô, traces mô tả đường đi, logs cung cấp sự kiện chi tiết, change timeline chỉ ra các thay đổi gần thời điểm phát sinh.
+SLOs and error budgets turn technical impact into comparable risk—provided consistent SLI definitions and windows are used. Metrics quantify scale, traces map paths, logs detail events, and change timelines expose concurrent modifications.
 
-Một bài học chỉ có giá trị lâu dài khi chuyển thành **hành động rõ ràng, có một DRI, mức ưu tiên, hạn, tiêu chí thành công và bằng chứng kiểm chứng**. Implemented không đồng nghĩa verified; service restored không đồng nghĩa hậu quả nghiệp vụ đã được khắc phục hoàn toàn.
+Lessons yield lasting value only when converted into **concrete actions with a single DRI, priority, deadline, success criteria, and verification evidence**. Implemented does not mean verified; service restored does not mean business fallout is completely resolved.
 
-**Nguyên tắc cốt lõi: không chỉ hỏi "Vì sao sự cố này xảy ra?", mà còn hỏi "Hệ thống sẽ phát hiện sớm hơn, giới hạn tác động tốt hơn và phục hồi an toàn hơn thế nào vào lần tới?" — rồi theo dõi cho đến khi có bằng chứng rằng khả năng đó đã thật sự cải thiện.**
+**Core principle: ask not only "Why did this incident happen?", but also "How will the system detect sooner, contain blast radius better, and recover more safely next time?"—then track until evidence proves that capability actually improved.**

@@ -1,36 +1,36 @@
-# Đóng gói thư viện so với đóng gói ứng dụng chạy độc lập bằng Maven JAR và manifest
+# Packaging a Library vs. Packaging a Standalone Application with Maven JAR and Manifest
 
-## 1. Cùng là tệp JAR nhưng mục đích khác nhau
+## 1. Same JAR File Format, Different Purposes
 
-Maven thường tạo tệp `.jar` cho project có `<packaging>jar</packaging>` tại phase `package`. Tuy nhiên, một **JAR thư viện** và một **JAR ứng dụng chạy độc lập** có hợp đồng sử dụng khác nhau:
+Maven normally produces a `.jar` file for a project with `<packaging>jar</packaging>` during the `package` phase. However, a **library JAR** and a **standalone executable application JAR** have different usage contracts:
 
-- **Library JAR:** chứa API, class và resources để một project khác khai báo làm Maven dependency. Thường không cần `public static void main(String[] args)` và không cần `Main-Class`.
-- **Executable JAR:** chứa entry point có `main`, với `Main-Class` trong `META-INF/MANIFEST.MF` để lệnh `java -jar` biết bắt đầu ở đâu.
-- **Thin executable JAR:** là application JAR thông thường, giữ các JAR dependency bên ngoài (ví dụ thư mục `lib/`) và cung cấp đường dẫn runtime phù hợp.
-- **Fat/uber JAR:** gộp class/resource của application và những Java dependencies được chọn vào một archive, có thể chạy độc lập với các JAR dependency ngoài khi đã đóng gói đủ.
+- **Library JAR:** contains APIs, classes, and resources for another project to declare as a Maven dependency. Typically does not need `public static void main(String[] args)` and does not need `Main-Class`.
+- **Executable JAR:** contains an entry point with `main`, with `Main-Class` in `META-INF/MANIFEST.MF` so `java -jar` knows where to start.
+- **Thin executable JAR:** a regular application JAR that keeps dependency JARs external (e.g., a `lib/` directory) and supplies an appropriate runtime path.
+- **Fat/uber JAR:** merges the application's classes/resources and selected Java dependencies into a single archive, able to run independently of external dependency JARs when packaged completely.
 
-**Cảnh báo then chốt:** Có `Main-Class` không có nghĩa Java dependencies đã được gói trong JAR. Manifest đúng nhưng thiếu classpath vẫn có thể làm chương trình thất bại với `NoClassDefFoundError`.
+**Key warning:** Having `Main-Class` does not mean Java dependencies are packaged inside the JAR. A valid manifest without a proper classpath can still fail with `NoClassDefFoundError`.
 
-Mục tiêu bài là phân biệt thiết kế thư viện và ứng dụng, hiểu Maven JAR Plugin, Maven Archiver, Maven Shade Plugin và Maven Dependency Plugin, rồi tự tạo hai module Java 17: một thư viện và một ứng dụng có cả bản thin lẫn bản uber-JAR.
+The goal of this lesson is to distinguish library design from application design, understand the Maven JAR Plugin, Maven Archiver, Maven Shade Plugin, and Maven Dependency Plugin, and build two Java 17 modules: a library and an application with both thin and uber-JAR variants.
 
-## 2. So sánh những dạng phát hành
+## 2. Comparing Distribution Formats
 
-| Tiêu chí | JAR thư viện | Thin executable JAR + lib | Fat/uber executable JAR |
+| Criterion | Library JAR | Thin Executable JAR + lib | Fat/Uber Executable JAR |
 | --- | --- | --- | --- |
-| Người dùng chính | Project Maven khác | Người chạy ứng dụng | Người chạy ứng dụng |
-| Cần `main()` | Không | Có | Có |
-| Cần `Main-Class` để chạy `java -jar` | Không | Có | Có |
-| Chứa dependency classes | Thường không | Không, JAR riêng trong `lib/` | Thường có |
-| Quản lý dependency | POM, transitive dependency resolution | Runtime `Class-Path`, launcher | Gộp Java classes/resources |
-| Phân phối | JAR + POM trong repository | JAR + thư mục `lib/` | Một JAR và dữ liệu ngoài nếu cần |
-| Dễ cập nhật từng dependency | Maven consumer quản lý | Có thể đổi JAR tương thích trong `lib/` | Thường rebuild |
-| Rủi ro chính | Sai POM/transitive metadata | Mất `lib/`, sai tên/path | Trùng resources, ServiceLoader, signature |
+| Primary user | Another Maven project | Application runner | Application runner |
+| Needs `main()` | No | Yes | Yes |
+| Needs `Main-Class` for `java -jar` | No | Yes | Yes |
+| Contains dependency classes | Usually no | No, separate JARs in `lib/` | Usually yes |
+| Dependency management | POM, transitive dependency resolution | Runtime `Class-Path`, launcher | Merged Java classes/resources |
+| Distribution | JAR + POM in repository | JAR + `lib/` directory | Single JAR plus external data if needed |
+| Ease of updating single dependency | Managed by Maven consumer | Can swap compatible JAR in `lib/` | Typically requires rebuild |
+| Main risks | Wrong POM/transitive metadata | Missing `lib/`, wrong name/path | Duplicate resources, `ServiceLoader`, signatures |
 
-**Cả ba vẫn là JAR dựa trên ZIP**; khác nhau ở mục tiêu, cấu trúc nội dung và cách chạy. Một thư viện có thể chứa một entry point phục vụ demo mà vẫn là thư viện; một ứng dụng có thể công bố public API. Nhưng khi thiết kế release, phải quyết định **ai là người sử dụng và họ cần những file nào**.
+**All three remain ZIP-based JARs**; they differ in purpose, internal content, and execution model. A library might include a demo entry point yet still be a library; an application might expose a public API. When designing a release, you must decide **who the consumers are and which files they need**.
 
-## 3. JAR, POM và manifest làm việc gì?
+## 3. What Do JAR, POM, and Manifest Do?
 
-Một plain library JAR có thể chứa:
+A plain library JAR might contain:
 
 ```text
 greeter-lib-1.0.0.jar
@@ -39,7 +39,7 @@ greeter-lib-1.0.0.jar
 └── com/example/library/Greeter.class
 ```
 
-Một plain application JAR:
+A plain application JAR:
 
 ```text
 runner-app-1.0.0.jar
@@ -48,17 +48,17 @@ runner-app-1.0.0.jar
 └── com/example/app/Main.class
 ```
 
-Đây là **sơ đồ tối giản**, không phải toàn bộ danh sách file mà Maven sẽ sinh. Archive thực tế có thể chứa POM metadata, license và resources khác.
+These are **minimal diagrams**, not the full file list Maven generates. Real archives may include POM metadata, licenses, and other resources.
 
-### 3.1. POM quyết định artifact và dependency graph
+### 3.1. POM Determines the Artifact and Dependency Graph
 
-`pom.xml` khai báo `groupId:artifactId:version`, packaging, dependencies, scopes và build plugins. Khi một consumer khai báo `greeter-lib` làm dependency, Maven đọc POM của thư viện để biết nó còn phụ thuộc `commons-lang3` như thế nào.
+`pom.xml` declares `groupId:artifactId:version`, packaging, dependencies, scopes, and build plugins. When a consumer declares `greeter-lib` as a dependency, Maven reads the library's POM to see how it also depends on `commons-lang3`.
 
-**Tệp JAR không thay thế hoàn toàn POM.** Một plain library JAR có thể không chứa bytecode của transitive dependencies vì Maven consumer chịu trách nhiệm resolve chúng qua POM và repositories.
+**A JAR file does not fully replace a POM.** A plain library JAR may omit bytecode of transitive dependencies because the Maven consumer is responsible for resolving them via the POM and repositories.
 
-### 3.2. Manifest quyết định entry point và runtime references
+### 3.2. Manifest Determines the Entry Point and Runtime References
 
-Một `META-INF/MANIFEST.MF` có thể chứa:
+A `META-INF/MANIFEST.MF` might contain:
 
 ```text
 Manifest-Version: 1.0
@@ -66,37 +66,37 @@ Main-Class: com.example.app.Main
 Class-Path: lib/greeter-lib-1.0.0.jar lib/commons-lang3-3.14.0.jar
 ```
 
-- `Main-Class`: tên class đầy đủ theo package, **không** thêm đuôi `.java` hoặc `.class`.
-- `Class-Path`: tham chiếu tới các JAR/resource khác, **không nhúng chúng vào JAR này**.
-- Các vị trí tương đối trong manifest `Class-Path` được Java launcher giải quyết **theo vị trí của JAR chứa manifest**.
-- Manifest thật có thể có trường khác và line wrapping, đặc biệt khi `Class-Path` dài.
+- `Main-Class`: fully qualified package/class name, **without** `.java` or `.class` extensions.
+- `Class-Path`: references to other JARs/resources; **does not embed them into this JAR**.
+- Relative locations in manifest `Class-Path` are resolved by the Java launcher **relative to the JAR containing the manifest**.
+- Real manifests may have extra fields and line wrapping, especially when `Class-Path` is long.
 
-Để xem danh sách entry trong archive:
+To list entries in an archive:
 
 ```bash
 jar tf target/example.jar
 ```
 
-`jar tf` liệt kê tên file, không tự in nội dung manifest. Trên môi trường có `unzip`, có thể xem metadata bằng:
+`jar tf` lists filenames without printing manifest contents. On systems with `unzip`, view metadata using:
 
 ```bash
 unzip -p target/example.jar META-INF/MANIFEST.MF
 ```
 
-**Không nhầm:** Maven dependency trong POM **không tự động làm Maven JAR Plugin nhúng dependency classes** vào plain JAR. Để tạo fat JAR cần plugin/cơ chế bổ sung.
+**Do not mistake:** declaring a Maven dependency in a POM **does not make the Maven JAR Plugin embed dependency classes** into a plain JAR. Creating a fat JAR requires an additional plugin/mechanism.
 
-## 4. Trách nhiệm của JAR thư viện
+## 4. Responsibilities of a Library JAR
 
-Thư viện Java thường cần:
-1. Public API có nghĩa và kiểm thử được;
-2. Tài nguyên đi kèm cần thiết cho library;
-3. POM công bố dependencies, version và scope chính xác;
-4. Khả năng tương thích binary/API theo versioning policy;
-5. Không đóng gói các thư viện bên thứ ba trùng lặp mà không có lý do rõ.
+Java libraries typically need:
+1. A meaningful, testable public API;
+2. Required companion resources for the library;
+3. A POM publishing accurate dependencies, versions, and scopes;
+4. Binary/API compatibility per a versioning policy;
+5. Not bundling third-party libraries redundantly without clear justification.
 
-Ví dụ `greeter-lib` dùng `org.apache.commons:commons-lang3:3.14.0`. Plain library JAR thường chứa `Greeter.class` nhưng **không chứa `StringUtils.class`** từ Commons Lang. Project consumer cần compile/runtime classpath với Commons Lang; Maven giúp resolve nếu dependency được công bố đúng.
+For example, `greeter-lib` uses `org.apache.commons:commons-lang3:3.14.0`. The plain library JAR normally contains `Greeter.class` yet **does not contain `StringUtils.class`** from Commons Lang. The consumer project needs Commons Lang on its compile/runtime classpath; Maven resolves it when dependencies are published properly.
 
-Một consumer Maven khai báo:
+A Maven consumer declares:
 
 ```xml
 <dependency>
@@ -106,13 +106,13 @@ Một consumer Maven khai báo:
 </dependency>
 ```
 
-Khi artifact đã có trong local/remote repository cùng POM, Maven có thể mang `commons-lang3` vào dependency graph theo scope.
+Once the artifact and its POM reside in a local/remote repository, Maven brings `commons-lang3` into the dependency graph according to scope.
 
-**Không có Main-Class không phải lỗi library.** Nếu thử `java -jar greeter-lib.jar`, Java thường báo không có main manifest attribute. Đó không phải lỗi Maven packaging; đây đơn giản là JAR không được thiết kế làm ứng dụng.
+**Lacking `Main-Class` is not a library bug.** If you try `java -jar greeter-lib.jar`, Java normally reports no main manifest attribute. That is not a Maven packaging bug; the JAR simply was not designed as an executable application.
 
-## 5. Trách nhiệm của executable JAR
+## 5. Responsibilities of an Executable JAR
 
-Một app có class:
+An application having a class:
 
 ```java
 package com.example.app;
@@ -127,15 +127,15 @@ public final class DemoMain {
 }
 ```
 
-Có thể được khởi động bằng `java -jar` khi manifest ghi:
+can be launched with `java -jar` when the manifest specifies:
 
 ```text
 Main-Class: com.example.app.DemoMain
 ```
 
-Đây là **ví dụ entry point riêng**, không phải file `Main.java` của demo nhiều module phía sau.
+This is a **standalone entry point example**, not the `Main.java` file in the multi-module demo later.
 
-Maven JAR Plugin dùng Maven Archiver để viết manifest:
+The Maven JAR Plugin uses Maven Archiver to write the manifest:
 
 ```xml
 <plugin>
@@ -152,11 +152,11 @@ Maven JAR Plugin dùng Maven Archiver để viết manifest:
 </plugin>
 ```
 
-Đây là **đoạn `<plugin>`**, không phải một POM hoàn chỉnh. Nếu app không có external dependencies, `Main-Class` và classes có thể đã đủ. Nếu app gọi library khác, cần thêm runtime classpath hoặc gộp dependencies.
+This is a **`<plugin>` snippet**, not a complete POM. If the app has no external dependencies, `Main-Class` and its classes may suffice. If the app calls other libraries, you must supply a runtime classpath or bundle dependencies.
 
-## 6. Thin executable JAR + lib
+## 6. Thin Executable JAR + lib
 
-Một distribution có thể có layout:
+A distribution can have the layout:
 
 ```text
 distribution/
@@ -166,7 +166,7 @@ distribution/
     └── commons-lang3-3.14.0.jar
 ```
 
-Trong Maven JAR Plugin:
+In the Maven JAR Plugin:
 
 ```xml
 <archive>
@@ -178,9 +178,9 @@ Trong Maven JAR Plugin:
 </archive>
 ```
 
-`addClasspath=true` thêm danh sách dependencies vào manifest `Class-Path`. `classpathPrefix=lib/` cho biết các file đó nằm trong thư mục `lib` **tương đối với application JAR**. Đây **không phải** lệnh copy dependencies.
+`addClasspath=true` adds the dependency list to manifest `Class-Path`. `classpathPrefix=lib/` indicates those files live in a `lib` folder **relative to the application JAR**. This is **not** a command that copies dependencies.
 
-Để tạo thư mục `lib`, có thể dùng Maven Dependency Plugin:
+To populate the `lib` directory, use the Maven Dependency Plugin:
 
 ```xml
 <plugin>
@@ -203,15 +203,15 @@ Trong Maven JAR Plugin:
 </plugin>
 ```
 
-`includeScope=runtime` chọn runtime và compile dependencies theo quy tắc Dependency Plugin; `copy-dependencies` có thể copy **transitive dependencies**. Khi có classifier hoặc JARs trùng tên file, phải điều chỉnh layout/metadata để tránh đè file.
+`includeScope=runtime` selects runtime and compile dependencies per Dependency Plugin rules; `copy-dependencies` can copy **transitive dependencies**. When classifiers or colliding JAR filenames exist, adjust layout/metadata to avoid overwriting files.
 
-**Ưu điểm:** dễ kiểm kê/đổi từng dependency tương thích; phù hợp ZIP/TAR distribution, app có launcher script.
+**Pros:** easy to inventory or swap individual compatible dependencies; suits ZIP/TAR distributions and apps with launcher scripts.
 
-**Nhược điểm:** chỉ gửi thin JAR mà quên `lib/` thì không tự chạy. Manifest có thể tham chiếu tên file hợp lệ nhưng file không tồn tại ở vị trí đó.
+**Cons:** shipping only the thin JAR without `lib/` will not run. The manifest may reference valid filenames that simply do not exist at those paths.
 
-## 7. Fat/uber JAR bằng Maven Shade Plugin
+## 7. Fat/Uber JAR via the Maven Shade Plugin
 
-Maven Shade Plugin có goal `shade`, thường gắn ở phase `package`, nhằm hợp nhất các class/resource của application và dependencies trong một JAR.
+The Maven Shade Plugin provides the `shade` goal, usually bound to the `package` phase, to merge application and dependency classes/resources into one JAR.
 
 ```xml
 <plugin>
@@ -240,19 +240,19 @@ Maven Shade Plugin có goal `shade`, thường gắn ở phase `package`, nhằm
 </plugin>
 ```
 
-Ý nghĩa:
-- `ManifestResourceTransformer` đặt `Main-Class` cho shaded artifact;
-- `shadedArtifactAttached=true` giữ main artifact thường và **đính kèm một artifact thứ hai** với classifier;
-- `shadedClassifierName=all` dùng classifier `all`, tệp thường có tên `runner-app-1.0.0-all.jar`;
-- `createDependencyReducedPom=false` tránh thay POM bằng bản reduced trong ví dụ thực hành.
+Meaning:
+- `ManifestResourceTransformer` sets `Main-Class` on the shaded artifact;
+- `shadedArtifactAttached=true` preserves the regular main artifact and **attaches a second artifact** with a classifier;
+- `shadedClassifierName=all` uses classifier `all`, typically named `runner-app-1.0.0-all.jar`;
+- `createDependencyReducedPom=false` avoids replacing the POM with a dependency-reduced POM in this hands-on example.
 
-Theo tài liệu Shade Plugin, nếu **không** bật `shadedArtifactAttached`, shaded JAR có thể **thay main artifact** của project. Cách đó phù hợp trong một số ứng dụng, nhưng đòi cân nhắc cẩn thận nếu project là **library**, vì consumer có thể bị duplicate classes/resources và dependency metadata không còn phản ánh cấu trúc mong muốn.
+Per Shade Plugin documentation, if `shadedArtifactAttached` is **not** enabled, the shaded JAR can **replace the project's main artifact**. That suits certain applications, yet requires careful thought if the project is a **library**, since consumers might hit duplicate classes/resources and dependency metadata that no longer reflects the desired structure.
 
-**Standalone** ở đây chỉ nghĩa là ứng dụng Java không cần những dependency JAR bên ngoài mà Shade đã gộp. Nó **không** có nghĩa JAR chứa luôn Java runtime, hệ điều hành, database, native libraries, secrets hoặc mạng.
+**Standalone** here means only that the Java app does not need external dependency JARs that Shade already bundled. It **does not** mean the JAR bundles the Java runtime, OS, database, native libraries, secrets, or network.
 
-## 8. Bài thực hành Java 17: Maven reactor có library và app
+## 8. Java 17 Hands-On Lab: Maven Reactor with Library and App
 
-Ta tạo hai module trong một root Maven reactor:
+We create two modules inside a root Maven reactor:
 
 ```text
 jar-modes-demo/
@@ -265,9 +265,9 @@ jar-modes-demo/
     └── src/main/java/com/example/app/Main.java
 ```
 
-`greeter-lib` công bố public API và dùng Commons Lang 3. `runner-app` sử dụng library rồi tạo **thin application JAR + lib** cùng một **uber-JAR** để đối chiếu.
+`greeter-lib` exposes a public API and uses Commons Lang 3. `runner-app` consumes the library and produces both a **thin application JAR + lib** and an **uber-JAR** for comparison.
 
-### 8.1. Root pom.xml: aggregator và parent
+### 8.1. Root pom.xml: Aggregator and Parent
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -309,9 +309,9 @@ jar-modes-demo/
 </project>
 ```
 
-Root có `packaging=pom` nên **không sinh root executable JAR**. `modules` khai báo reactor. Parent quản lý Java release và version build plugins. Maven sẽ dùng quan hệ phụ thuộc để build library trước app.
+Root has `packaging=pom`, so it **does not produce a root executable JAR**. `modules` declares the reactor. The parent manages the Java release and build plugin versions. Maven uses the dependency relationship to build the library before the app.
 
-`pluginManagement` quản lý cấu hình/phiên bản khi plugin được sử dụng; nó không tự tạo một main method hay custom application artifact.
+`pluginManagement` manages configuration/versions when a plugin is used; it does not automatically create a main method or custom application artifact.
 
 ### 8.2. greeter-lib/pom.xml
 
@@ -341,7 +341,7 @@ Root có `packaging=pom` nên **không sinh root executable JAR**. `modules` kha
 </project>
 ```
 
-Đây là **POM thư viện hoàn chỉnh**. Library không chứa `maven-shade-plugin`, không có `Main-Class` và mặc định phụ thuộc Commons Lang với compile scope. Consumer sẽ resolve Commons Lang thông qua POM.
+This is a **complete library POM**. The library has no `maven-shade-plugin`, no `Main-Class`, and depends on Commons Lang with default `compile` scope. Consumers will resolve Commons Lang via the POM.
 
 ### 8.3. greeter-lib/src/main/java/com/example/library/Greeter.java
 
@@ -361,7 +361,7 @@ public final class Greeter {
 }
 ```
 
-Đây là Java 17 compilable. Với tham số `"maven"`, `StringUtils.capitalize` trả `"Maven"` và `greet` trả **`Hello, Maven!`**. Library class không cần phương thức `main`.
+This is compilable Java 17. Given `"maven"`, `StringUtils.capitalize` returns `"Maven"` and `greet` returns **`Hello, Maven!`**. Library classes do not need a `main` method.
 
 ### 8.4. runner-app/pom.xml
 
@@ -455,14 +455,14 @@ public final class Greeter {
 </project>
 ```
 
-Đây là **POM app hoàn chỉnh**. Ba plugin làm ba việc:
-1. **JAR Plugin:** tạo plain `runner-app-1.0.0.jar`, ghi `Main-Class` và các dependency references `Class-Path: lib/...`.
-2. **Dependency Plugin:** copy transitive runtime JARs vào `runner-app/target/lib/`.
-3. **Shade Plugin:** attach thêm `runner-app-1.0.0-all.jar`, đưa app/library/third-party classes vào một file.
+This is the **complete app POM**. Three plugins perform three tasks:
+1. **JAR Plugin:** creates plain `runner-app-1.0.0.jar`, writes `Main-Class` and `Class-Path: lib/...` dependency references.
+2. **Dependency Plugin:** copies transitive runtime JARs into `runner-app/target/lib/`.
+3. **Shade Plugin:** attaches `runner-app-1.0.0-all.jar`, combining app/library/third-party classes into a single file.
 
-`ServicesResourceTransformer` giúp merge metadata `META-INF/services` khi dependency dùng Java `ServiceLoader`; demo không có service provider riêng nhưng minh họa cấu hình an toàn cho ứng dụng có SPI.
+`ServicesResourceTransformer` merges `META-INF/services` metadata when dependencies use Java `ServiceLoader`; the demo has no custom service providers yet illustrates safe configuration for SPI-based apps.
 
-Bài thực hành **cố ý tạo cả thin và fat artifact để so sánh**. Ứng dụng production thường chọn một hình thức phân phối chính; không nhất thiết phải duy trì cả hai.
+The lab **intentionally produces both thin and fat artifacts for comparison**. Production apps usually choose one primary distribution format rather than maintaining both.
 
 ### 8.5. runner-app/src/main/java/com/example/app/Main.java
 
@@ -482,7 +482,7 @@ public final class Main {
 }
 ```
 
-Chuỗi dependency thực tế:
+Actual dependency chain:
 
 ```text
 runner-app/Main
@@ -494,25 +494,25 @@ greeter-lib/Greeter
 org.apache.commons.lang3.StringUtils
 ```
 
-**Stdout của chương trình khi classpath đầy đủ:**
+**Program stdout when the classpath is complete:**
 
 ```text
 Hello, Maven!
 Packaging: application
 ```
 
-## 9. Build toàn reactor và kiểm tra output
+## 9. Building the Full Reactor and Inspecting Output
 
-Từ thư mục `jar-modes-demo` chứa root POM:
+From the `jar-modes-demo` directory containing the root POM:
 
 ```bash
 mvn -version
 mvn -B -ntp clean package
 ```
 
-Yêu cầu: JDK 17+ và bản Maven hỗ trợ các plugins đã chọn (ví dụ Maven 3.9.x), network/repository phù hợp nếu plugin/dependency chưa được cache. Maven biết quan hệ giữa hai modules nên không cần `mvn install` thư viện riêng trước khi build app trong **cùng reactor**.
+Requirements: JDK 17+ and a Maven version supporting the selected plugins (e.g., Maven 3.9.x), plus network/repository access if plugins/dependencies are not yet cached. Maven understands the relationship between the two modules, so there is no need to run `mvn install` on the library separately before building the app in the **same reactor**.
 
-Những output chính theo POM ví dụ:
+Primary outputs per the example POMs:
 
 ```text
 greeter-lib/target/
@@ -526,25 +526,25 @@ runner-app/target/
         commons-lang3-3.14.0.jar
 ```
 
-Đây là **những file quan trọng**, không phải toàn bộ nội dung `target/`. Maven còn có classes, metadata và thư mục phụ.
+These are **the key files**, not the complete contents of `target/`. Maven also creates `classes`, metadata, and auxiliary directories.
 
-### 9.1. Xem library JAR
+### 9.1. Inspecting the Library JAR
 
 ```bash
 jar tf greeter-lib/target/greeter-lib-1.0.0.jar
 ```
 
-Tìm `com/example/library/Greeter.class`. Không cần tìm `StringUtils.class` trong JAR thư viện, vì Commons Lang còn là Maven dependency được công bố trong library POM.
+Find `com/example/library/Greeter.class`. Do not look for `StringUtils.class` in the library JAR, because Commons Lang remains a Maven dependency published in the library's POM.
 
-### 9.2. Xem thin application JAR
+### 9.2. Inspecting the Thin Application JAR
 
 ```bash
 jar tf runner-app/target/runner-app-1.0.0.jar
 ```
 
-Tìm `com/example/app/Main.class` và `META-INF/MANIFEST.MF`. Plain JAR này thường không chứa `Greeter.class` hay `StringUtils.class`.
+Find `com/example/app/Main.class` and `META-INF/MANIFEST.MF`. This plain JAR normally contains neither `Greeter.class` nor `StringUtils.class`.
 
-Manifest được cấu hình có thể có các dòng tương tự:
+The configured manifest may contain lines like:
 
 ```text
 Manifest-Version: 1.0
@@ -552,48 +552,48 @@ Main-Class: com.example.app.Main
 Class-Path: lib/greeter-lib-1.0.0.jar lib/commons-lang3-3.14.0.jar
 ```
 
-Thứ tự `Class-Path` và những trường metadata bổ sung có thể khác; kiểm tra manifest của file thật. Những dependency references phải khớp JARs thật ở `runner-app/target/lib/`.
+`Class-Path` entry order and extra metadata fields may vary; inspect the actual file's manifest. The dependency references must match the actual JARs in `runner-app/target/lib/`.
 
-### 9.3. Xem uber-JAR
+### 9.3. Inspecting the Uber-JAR
 
 ```bash
 jar tf runner-app/target/runner-app-1.0.0-all.jar
 ```
 
-Tìm:
+Find:
 - `com/example/app/Main.class`;
 - `com/example/library/Greeter.class`;
 - `org/apache/commons/lang3/StringUtils.class`;
 - `META-INF/MANIFEST.MF`.
 
-Một uber-JAR thường lớn hơn plain JAR, nhưng **dung lượng file không chứng minh nó chứa đủ dependencies**; phải kiểm tra entries và chạy.
+An uber-JAR is usually larger than a plain JAR, yet **file size does not prove it holds all required dependencies**; inspect its entries and run it.
 
-## 10. Chạy thin app cùng lib/
+## 10. Running the Thin App with lib/
 
-Tại thư mục root:
+From the root directory:
 
 ```bash
 java -jar runner-app/target/runner-app-1.0.0.jar
 ```
 
-Nếu `target/lib` được copy đầy đủ và manifest đúng, **stdout chính xác**:
+If `target/lib` was copied completely and the manifest is right, **exact stdout**:
 
 ```text
 Hello, Maven!
 Packaging: application
 ```
 
-Vì Java launcher dùng manifest `Class-Path`, lệnh không cần tự chỉ định `commons-lang3` qua `-cp`.
+Because the Java launcher reads manifest `Class-Path`, the command does not need to specify `commons-lang3` via `-cp`.
 
-Nếu chỉ copy `runner-app-1.0.0.jar` sang một folder khác mà quên `lib/`, runtime có thể gặp:
-- `NoClassDefFoundError: com/example/library/Greeter`, hoặc;
-- `NoClassDefFoundError: org/apache/commons/lang3/StringUtils` nếu library có nhưng thiếu dependency.
+If you copy only `runner-app-1.0.0.jar` to another folder while forgetting `lib/`, runtime may hit:
+- `NoClassDefFoundError: com/example/library/Greeter`, or;
+- `NoClassDefFoundError: org/apache/commons/lang3/StringUtils` if the library is present yet its dependency is missing.
 
-Đây là **những dạng triệu chứng**, không phải cam kết stack trace luôn giống từng chữ.
+These are **typical symptom patterns**, not a promise of verbatim stack traces.
 
-### Sai layout làm Class-Path mất hiệu lực
+### Incorrect Layout Invalidates Class-Path
 
-Ví dụ:
+For example:
 
 ```text
 deploy/
@@ -601,26 +601,26 @@ deploy/
 └── lib/greeter-lib-1.0.0.jar
 ```
 
-Manifest `Class-Path: lib/greeter-lib-1.0.0.jar` sẽ tìm tương đối từ `deploy/bin`, nên tìm `deploy/bin/lib`, không tự tìm `deploy/lib`. Cần đổi layout để `lib/` ở cạnh JAR, hoặc sửa prefix phù hợp, hoặc dùng script launcher chuẩn hóa đường dẫn.
+Manifest `Class-Path: lib/greeter-lib-1.0.0.jar` resolves relative to `deploy/bin`, so it looks for `deploy/bin/lib` rather than automatically finding `deploy/lib`. Change the layout so `lib/` sits beside the JAR, adjust the prefix, or use a launcher script that normalizes paths.
 
-**Manifest Class-Path không tự gọi Maven hoặc Internet khi chạy.** Nó chỉ tham chiếu tới những file mà JVM có thể mở.
+**Manifest `Class-Path` does not call Maven or the Internet at runtime.** It only references files the JVM can open.
 
-## 11. Chạy uber-JAR và chứng minh độc lập với lib/
+## 11. Running the Uber-JAR and Proving Independence from lib/
 
-Tại root:
+From the root:
 
 ```bash
 java -jar runner-app/target/runner-app-1.0.0-all.jar
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Hello, Maven!
 Packaging: application
 ```
 
-Để chứng minh artifact thật sự mang đủ Java dependency classes, copy **chỉ một file `all.jar`** sang directory không chứa `lib/`.
+To prove the artifact genuinely carries enough Java dependency classes, copy **only the single `all.jar` file** to a directory containing no `lib/`.
 
 Linux/macOS:
 
@@ -639,32 +639,32 @@ Copy-Item "runner-app/target/runner-app-1.0.0-all.jar" $dest
 java -jar (Join-Path $dest "runner-app-1.0.0-all.jar")
 ```
 
-Nếu chạy thành công với một JAR trong folder mới, demo chứng minh bản Shade không phụ thuộc thư mục `lib` bên ngoài. Điều này **không chứng minh ứng dụng thực tế độc lập khỏi native libraries, database, config, secret manager hay network**.
+If running a single JAR in the new folder succeeds, the demo proves the Shade build does not depend on an external `lib` folder. This **does not prove a real-world app is independent of native libraries, databases, config, secret managers, or the network**.
 
-### java -cp không giống java -jar
+### java -cp Differs from java -jar
 
-Nếu muốn chạy class có main mà không dùng manifest, có thể cung cấp classpath trực tiếp:
+To run a class with `main` without using the manifest, supply the classpath directly:
 
 ```bash
 java -cp "runner-app/target/classes:greeter-lib/target/classes:$HOME/.m2/repository/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.jar" com.example.app.Main
 ```
 
-Đây là lệnh **Linux/macOS**, giả định default Maven local repository. Trên Windows, classpath thường dùng `;` thay `:`. Nếu Maven dùng `-Dmaven.repo.local` hoặc repository khác, phải chỉnh đường dẫn.
+This is a **Linux/macOS** command assuming the default Maven local repository. On Windows, classpaths normally use `;` instead of `:`. If Maven uses `-Dmaven.repo.local` or another repository, adjust the path.
 
-Phân biệt:
-- `java -cp ... com.example.app.Main`: chỉ định classpath và main class ở CLI.
-- `java -jar runner-app.jar`: lấy `Main-Class` và manifest classpath của JAR.
-- Đừng dựa vào `-cp` đặt cạnh `-jar` để bổ sung dependency khi Java launcher đang chạy theo mode `-jar`.
+Distinguish:
+- `java -cp ... com.example.app.Main`: specifies classpath and main class on the CLI.
+- `java -jar runner-app.jar`: reads `Main-Class` and the JAR's manifest classpath.
+- Do not rely on `-cp` placed next to `-jar` to add dependencies while the Java launcher is in `-jar` mode.
 
-## 12. Shade không chỉ là zip nhiều JAR
+## 12. Shade Is More Than Zipping Multiple JARs
 
-Khi unpack nhiều dependency JAR vào một archive, có thể phát sinh xung đột.
+Unpacking multiple dependency JARs into one archive can introduce conflicts.
 
-### 12.1. Trùng tên resource
+### 12.1. Resource Name Collisions
 
-Hai dependencies có thể cùng chứa `META-INF/services/com.example.Service`, `META-INF/spring/...` hay `config.properties`. Một fat JAR có thể không tự giữ nguyên semantics của classloader từng JAR riêng biệt.
+Two dependencies might both contain `META-INF/services/com.example.Service`, `META-INF/spring/...`, or `config.properties`. A fat JAR does not automatically preserve the classloader semantics of separate JARs.
 
-Shade có **resource transformers**, chẳng hạn `ServicesResourceTransformer` merge service provider lists và xử lý relocation khi phù hợp. POM demo đã khai báo:
+Shade offers **resource transformers**, such as `ServicesResourceTransformer` which merges service provider lists and handles relocation when appropriate. The demo POM declared:
 
 ```xml
 <transformers>
@@ -675,11 +675,11 @@ Shade có **resource transformers**, chẳng hạn `ServicesResourceTransformer`
 </transformers>
 ```
 
-**Không phải mọi resource đều được merge tự động.** Với framework/DI/logging khác, cần xem tài liệu và test riêng.
+**Not every resource merges automatically.** With other frameworks/DI/logging libraries, check documentation and test explicitly.
 
-### 12.2. Chữ ký JAR
+### 12.2. JAR Signatures
 
-Một số JAR dependency có signature metadata như `META-INF/*.SF`, `*.RSA`, `*.DSA`. Khi Shade sửa archive, chữ ký cũ có thể không còn hợp lệ. Trong trường hợp phù hợp, Shade filters có thể loại metadata chữ ký cũ:
+Some dependency JARs carry signature metadata like `META-INF/*.SF`, `*.RSA`, `*.DSA`. When Shade modifies the archive, old signatures become invalid. Where appropriate, Shade filters can exclude old signature metadata:
 
 ```xml
 <filters>
@@ -694,30 +694,30 @@ Một số JAR dependency có signature metadata như `META-INF/*.SF`, `*.RSA`, 
 </filters>
 ```
 
-Đây là **đoạn cấu hình nâng cao**, không thêm vào mọi POM theo phản xạ. Loại signature metadata cũ **không thay thế** kiểm tra nguồn dependencies, chính sách ký artifact hoặc supply-chain verification.
+This is an **advanced configuration snippet**; do not add it reflexively to every POM. Stripping old signature metadata **does not replace** verifying dependency origins, artifact signing policies, or supply-chain verification.
 
 ### 12.3. Relocation
 
-Shade có thể đổi package namespace của dependencies bằng `relocations`, hữu ích khi tránh xung đột nhưng dễ ảnh hưởng:
-- Reflection và tên class dưới dạng chuỗi;
-- `ServiceLoader` và resource tên provider;
+Shade can rename dependency package namespaces via `relocations`, useful for avoiding conflicts yet prone to affecting:
+- Reflection and class names stored as strings;
+- `ServiceLoader` and provider-named resources;
 - Serialization, DI, config;
 - Native bindings;
-- `module-info.class` và Java module system.
+- `module-info.class` and the Java module system.
 
-Ví dụ app này **không cần relocation**. Chỉ dùng khi có lý do cụ thể, test chứng minh được sự tương thích.
+This demo app **does not need relocation**. Use it only for a specific reason, with tests proving compatibility.
 
 ### 12.4. minimizeJar
 
-`minimizeJar` có thể giảm kích thước uber-JAR bằng cách bỏ những classes được đánh giá không dùng. Nhưng classes chỉ được load qua reflection/DI/SPI có thể không thấy qua static analysis. Bật minimize mà không có integration tests có thể làm runtime fail dù build thành công.
+`minimizeJar` shrinks the uber-JAR by dropping classes deemed unused. Yet classes loaded only via reflection/DI/SPI may be invisible to static analysis. Enabling minimize without integration tests can cause runtime failures despite a passing build.
 
-Demo giữ mức mặc định, không minimize.
+The demo keeps the default, without minimizing.
 
-## 13. Maven Assembly Plugin và phương án khác
+## 13. Maven Assembly Plugin and Alternatives
 
-Maven Assembly Plugin có descriptor `jar-with-dependencies`, tạo một JAR chứa project classes và dependencies đã unpack. Theo tài liệu Apache Maven, cơ chế này có **hỗ trợ uber-JAR cơ bản**; khi cần merge resources hoặc relocation có kiểm soát, Shade Plugin thường là lựa chọn tốt hơn.
+The Maven Assembly Plugin provides the `jar-with-dependencies` descriptor, creating a JAR containing project classes and unpacked dependencies. Per Apache Maven documentation, this provides **basic uber-JAR support**; when resource merging or controlled relocation is needed, Shade Plugin is usually the better choice.
 
-Cấu hình **thay thế**, không thêm đồng thời với Shade trong demo trừ khi chủ động muốn build một variant khác:
+**Alternative** configuration—do not add alongside Shade in the demo unless intentionally building another variant:
 
 ```xml
 <plugin>
@@ -746,84 +746,84 @@ Cấu hình **thay thế**, không thêm đồng thời với Shade trong demo t
 </plugin>
 ```
 
-Các hệ sinh thái có lựa chọn riêng:
-- **Spring Boot Maven Plugin `repackage`:** tạo executable JAR theo layout/launcher Spring Boot (thường có `BOOT-INF/lib`), không giống Shade unpack classes; dùng plugin framework theo tài liệu.
-- **Maven JLink Plugin:** hỗ trợ Java runtime image với ứng dụng modular, khác việc gộp JAR.
-- **Container image:** có thể đóng JRE, JAR, config và runtime services phù hợp; đây là distribution cao hơn mức Maven JAR.
-- **ZIP/TAR distribution:** chứa thin JAR, `lib/`, launcher và config ngoài; thường dễ quản lý khi cần nhiều file.
+Ecosystems offer dedicated choices:
+- **Spring Boot Maven Plugin `repackage`:** builds an executable JAR with Spring Boot's layout/launcher (usually `BOOT-INF/lib`), unlike Shade unpacking classes; follow framework plugin docs.
+- **Maven JLink Plugin:** supports Java runtime images for modular applications, distinct from merging JARs.
+- **Container images:** can package the JRE, JAR, config, and suitable runtime services; a distribution layer above Maven JARs.
+- **ZIP/TAR distributions:** contain thin JAR, `lib/`, launcher, and external config; often easier to manage when multiple files are required.
 
-Chọn phương án theo mục đích consumer/triển khai, đừng chọn chỉ vì tên “fat jar”.
+Pick the option suited to consumers and deployment, rather than choosing just for the “fat jar” label.
 
-## 14. Dependency scopes ảnh hưởng distribution
+## 14. Dependency Scopes Affect Distribution
 
-Maven có các scope phổ biến:
-- `compile`: mặc định, cần compile và runtime.
-- `runtime`: cần runtime, không nhất thiết biên dịch trực tiếp.
-- `provided`: cần compile nhưng runtime/container được kỳ vọng cung cấp.
-- `test`: chỉ cần cho test, không thuộc runtime distribution thông thường.
-- `optional`: ảnh hưởng cách dependency được mang transitively sang Maven consumer.
+Common Maven scopes:
+- `compile`: default, required at compile time and runtime.
+- `runtime`: needed at runtime, not strictly needed to compile directly.
+- `provided`: needed at compile time, expected to be supplied by the runtime/container.
+- `test`: needed only for testing, not part of normal runtime distributions.
+- `optional`: affects whether the dependency propagates transitively to Maven consumers.
 
-Trong demo, `greeter-lib` phụ thuộc `commons-lang3` compile; `runner-app` phụ thuộc `greeter-lib` compile; `copy-dependencies` với `includeScope=runtime` có thể lấy cả hai.
+In the demo, `greeter-lib` depends on `commons-lang3` (`compile`); `runner-app` depends on `greeter-lib` (`compile`); `copy-dependencies` with `includeScope=runtime` picks up both.
 
-**Không đổi Commons Lang thành `provided` chỉ để thu nhỏ JAR nếu runtime không cung cấp nó**. Build có thể compile thành công nhưng ứng dụng sẽ thiếu `StringUtils` khi chạy.
+**Do not change Commons Lang to `provided` just to shrink the JAR if the runtime does not supply it.** The build may compile yet the app will lack `StringUtils` at runtime.
 
-Tương tự, không nhúng JUnit/test dependencies vào application uber-JAR theo mặc định nếu sản phẩm không dùng chúng ở runtime. Nếu library công bố public API có types của dependency khác, cần review scope/optional thật kỹ để consumer vẫn compile được.
+Likewise, avoid bundling JUnit/test dependencies into an application uber-JAR by default when the product does not use them at runtime. If a library exposes types from another dependency in its public API, review scope/`optional` carefully so consumers can still compile.
 
-## 15. Phát hành thư viện và phát hành ứng dụng là hai quy trình khác nhau
+## 15. Releasing a Library and Releasing an Application Are Different Workflows
 
 ### Library
 
-Quy trình thường gồm:
-1. Chạy tests và `mvn package`.
-2. Dùng `mvn install` để đưa JAR/POM vào local repository khi muốn thử từ project khác.
-3. Dùng `mvn deploy` cùng `distributionManagement` và credentials đúng để publish remote.
-4. Consumer khai báo Maven dependency và resolve transitive graph.
-5. Khi cần, publish thêm source JAR, Javadoc JAR và metadata/signatures theo quy định.
+Typical workflow:
+1. Run tests and `mvn package`.
+2. Use `mvn install` to place the JAR/POM into the local repository when testing from another local project.
+3. Use `mvn deploy` with `distributionManagement` and valid credentials to publish remotely.
+4. Consumers declare the Maven dependency and resolve the transitive graph.
+5. When required, also publish a source JAR, Javadoc JAR, and metadata/signatures per policy.
 
-**Chỉ gửi plain JAR mà không có POM** có thể làm consumer không biết những dependencies cần thiết.
+**Sending only a plain JAR without its POM** leaves consumers unaware of required dependencies.
 
 ### Application
 
-Người vận hành thường cần **một bộ file để start**:
-- Thin JAR + thư mục `lib/`;
+Operators typically need **a runnable bundle**:
+- Thin JAR + `lib/` directory;
 - Uber-JAR;
 - ZIP/TAR;
 - Container image.
 
-Ở POM demo, `shadedArtifactAttached=true` giữ **main artifact** là thin JAR và thêm `classifier=all` cho executable uber-JAR. Nếu chạy `mvn install`, cả main artifact và attached classifier có thể được cài local cùng POM, không có nghĩa chúng đã được deploy.
+In the demo POM, `shadedArtifactAttached=true` keeps the **main artifact** as the thin JAR and adds `classifier=all` for the executable uber-JAR. Running `mvn install` installs both the main artifact and the attached classifier artifact locally alongside the POM; it does not deploy them.
 
-**Không nên dùng ứng dụng uber-JAR như thư viện dependency cho nhiều project** nếu không có lý do kỹ thuật, vì classes/resources bên thứ ba có thể bị copy đè hoặc xung đột.
+**Do not use an application uber-JAR as a library dependency across projects** without strong technical justification, as third-party classes/resources can overwrite or conflict.
 
-### Dependency-reduced POM
+### Dependency-Reduced POM
 
-Shade Plugin có `createDependencyReducedPom`. Khi shaded JAR thay main artifact, việc giảm dependencies công bố trong POM có thể hữu ích, nhưng cũng ảnh hưởng consumers. Demo đặt `false` và attach classifier riêng để tránh thay Maven metadata ngoài mục đích bài học. Không áp dụng một cấu hình duy nhất cho mọi release.
+The Shade Plugin has `createDependencyReducedPom`. When a shaded JAR replaces the main artifact, pruning published dependencies in the POM can be helpful, though it also affects consumers. The demo sets `false` and attaches a separate classifier to avoid altering Maven metadata outside the lesson's scope. Never apply a single setting blindly across all releases.
 
-## 16. Packaging lifecycle và thứ tự các goals
+## 16. Packaging Lifecycle and Goal Order
 
-Với packaging `jar`, các mốc quan trọng:
+For `jar` packaging, key milestones:
 
 ```text
 process-resources -> resources:resources
 compile           -> compiler:compile
 test-compile      -> compiler:testCompile
 test              -> surefire:test
-package           -> jar:jar (binding mặc định)
+package           -> jar:jar (default binding)
                   -> dependency:copy-dependencies (runner-app)
                   -> shade:shade (runner-app)
-verify            -> các goal verify khác nếu cấu hình
-install           -> cài artifacts vào local repository
-deploy            -> publish remote khi có cấu hình
+verify            -> other verify goals if configured
+install           -> installs artifacts into local repository
+deploy            -> publishes remotely when configured
 ```
 
-Đây là **mô hình của demo**, không phải bảng exhaustive cho tất cả dự án. Root có `packaging=pom` không sinh JAR; library dùng plain `jar:jar`; app vừa có plain JAR vừa thêm hai plugin executions tại phase `package`.
+This is **the demo's model**, not an exhaustive table for all projects. Root has `packaging=pom` and produces no JAR; the library uses plain `jar:jar`; the app builds a plain JAR plus two additional plugin executions in the `package` phase.
 
-**Không bind thêm một execution `jar:jar` lần hai chỉ để thêm manifest.** Với packaging `jar`, goal đã được lifecycle gọi. Thường chỉ cần cấu hình `maven-jar-plugin` cho binding có sẵn.
+**Do not bind a second `jar:jar` execution just to customize the manifest.** With `jar` packaging, the goal is already invoked by the lifecycle. Normally you simply configure `maven-jar-plugin` for the existing binding.
 
-Maven reactor dùng quan hệ module/dependency để build `greeter-lib` trước `runner-app`, nên một lượt `mvn clean package` từ root đủ cho demo mà không cần install trước.
+The Maven reactor uses module/dependency relationships to build `greeter-lib` before `runner-app`, so a single `mvn clean package` from root suffices for the demo without installing first.
 
-## 17. Đối chiếu manifest, dependency tree và file thật
+## 17. Cross-Checking Manifest, Dependency Tree, and Actual Files
 
-Thực hiện:
+Execute:
 
 ```bash
 mvn -B -ntp clean package
@@ -834,20 +834,20 @@ java -jar runner-app/target/runner-app-1.0.0.jar
 java -jar runner-app/target/runner-app-1.0.0-all.jar
 ```
 
-Kiểm tra:
-1. Plain library JAR có `Greeter.class`, không chứa Commons Lang classes.
-2. Thin app JAR có `Main.class` và `Main-Class`/`Class-Path` phù hợp, thư mục `lib` tồn tại.
-3. Uber-JAR có `Main.class`, `Greeter.class`, `StringUtils.class`.
-4. Hai lượt chạy in cùng hai dòng đã mô tả.
-5. Uber-JAR chạy được sau khi di chuyển **một mình** sang thư mục không có `lib`.
+Verify:
+1. Plain library JAR contains `Greeter.class` and no Commons Lang classes.
+2. Thin app JAR contains `Main.class` and matching `Main-Class`/`Class-Path`, and `lib` exists.
+3. Uber-JAR contains `Main.class`, `Greeter.class`, and `StringUtils.class`.
+4. Both executions print the exact same two lines described earlier.
+5. Uber-JAR runs when moved **by itself** to a folder with no `lib`.
 
-Để xem dependency tree:
+To view the dependency tree:
 
 ```bash
 mvn -B -ntp -pl runner-app -am org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ```
 
-Phần graph cần thấy về bản chất:
+Essential graph structure to see:
 
 ```text
 runner-app:jar:1.0.0
@@ -855,20 +855,20 @@ runner-app:jar:1.0.0
    \- commons-lang3:jar:3.14.0:compile
 ```
 
-Đây là **sơ đồ rút gọn**, không phải raw log có đủ groupIds và parent. **Dependency tree cho biết Maven resolve những gì, không chứng minh Shade/Archiver đã gói file nào.** Kết luận packaging phải dựa trên cả `jar tf`/manifest và runtime test.
+This is an **abbreviated diagram**, not raw log output with full groupIds and parent details. **The dependency tree shows what Maven resolves, not which files Shade/Archiver actually packaged.** Packaging conclusions must rely on `jar tf`/manifest inspection and runtime tests.
 
-## 18. Rủi ro phát hành và tính tái lập
+## 18. Release Risks and Reproducibility
 
-- **Ghim plugin versions** trong POM/parent để CI và máy developer không chọn build behavior khác nhau một cách vô tình.
-- **Java release target:** ví dụ dùng `maven.compiler.release=17`, nên runtime phải hỗ trợ classfile Java 17 (major version 61). Maven chạy trên JDK khác không tự sửa runtime target.
-- **Reproducible archives:** có thể dùng `project.build.outputTimestamp` cùng plugin versions tương thích; hạn chế resource chứa timestamp/path máy không kiểm soát.
-- **Licenses/NOTICE:** khi gộp third-party JAR bằng Shade, cần tuân thủ điều khoản license/NOTICE, không mặc định xóa metadata có nghĩa pháp lý.
-- **Supply chain:** kiểm tra nguồn dependency, checksums/signatures, vulnerabilities theo quy trình; Shade không làm dependency tự an toàn hơn.
-- **ServiceLoader/DI:** test những đường code dùng reflection hoặc dynamic providers trên uber-JAR cuối, không chỉ unit tests trên Maven classpath.
-- **Native libraries:** một JAR có tất cả Java classes vẫn có thể phụ thuộc hệ điều hành và native binaries không được Shade tự động xử lý.
-- **Version metadata:** phát hành cùng coordinates nhưng nội dung khác giữa các lượt build phá tính tái lập; quản lý release version và artifact retention rõ.
+- **Pin plugin versions** in the POM/parent so CI and developer machines do not accidentally pick differing build behavior.
+- **Java release target:** e.g., `maven.compiler.release=17` requires a runtime supporting Java 17 classfiles (major version 61). Maven running on another JDK does not fix the runtime target automatically.
+- **Reproducible archives:** use `project.build.outputTimestamp` with compatible plugin versions; avoid resources containing uncontrolled timestamps or machine paths.
+- **Licenses/NOTICE:** when bundling third-party JARs via Shade, comply with license/NOTICE terms instead of stripping legally significant metadata by default.
+- **Supply chain:** verify dependency origins, checksums/signatures, and vulnerabilities per policy; Shade does not make dependencies safer.
+- **ServiceLoader/DI:** test code paths using reflection or dynamic providers on the final uber-JAR, not only unit tests on the Maven classpath.
+- **Native libraries:** a JAR containing all Java classes may still depend on OS-specific native binaries that Shade does not handle automatically.
+- **Version metadata:** releasing different contents under the same coordinates breaks reproducibility; manage release versions and artifact retention cleanly.
 
-Một property minh họa cho reproducible archive ở Maven plugins hỗ trợ:
+An illustrative property for reproducible archives in supporting Maven plugins:
 
 ```xml
 <properties>
@@ -876,84 +876,84 @@ Một property minh họa cho reproducible archive ở Maven plugins hỗ trợ:
 </properties>
 ```
 
-Đây là **đoạn cấu hình tùy chọn**, không phải POM độc lập. Trong thực tế lấy giá trị ổn định theo release/CI policy; không hard-code timestamp cũ mà không có lý do.
+This is an **optional configuration snippet**, not a standalone POM. In practice, derive a stable value from release/CI policy rather than hardcoding an old timestamp without reason.
 
-## 19. Những lỗi thường gặp và cách khắc phục
+## 19. Common Errors and Fixes
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Cách sửa |
+| Symptom | Causes to Check | Fix |
 | --- | --- | --- |
-| Library JAR không chạy bằng `java -jar` | Không có `Main-Class`, không có `main` | Bình thường; đây là library |
-| `no main manifest attribute` trên app JAR | Thiếu `Main-Class` | Cấu hình Jar Plugin hoặc Shade transformer |
-| App có Main.class nhưng báo sai main class | FQCN trong manifest sai | Kiểm tra package và `jar tf` |
-| `NoClassDefFoundError: Greeter` | Thin app thiếu greeter-lib JAR | Copy đủ `lib`, sửa `Class-Path` |
-| `NoClassDefFoundError: StringUtils` | Thiếu transitive Commons Lang JAR | Copy runtime dependencies hoặc Shade |
-| Có `Class-Path` nhưng vẫn thiếu lớp | Filename, relative path hoặc layout distribution sai | Đặt lib đúng nơi, kiểm tra manifest |
-| App chạy được trong IDE nhưng lỗi khi phát hành | IDE cấp classpath hộ, distribution thiếu JAR | Test artifact thực bằng `java -jar` |
-| `target/lib` trống | copy-dependencies chưa chạy, scope/filter sai | Xem package execution và dependency tree |
-| Không có `-all.jar` | Shade chưa bind, cấu hình classifier sai | Xem build log, effective POM |
-| `all.jar` vẫn thiếu lớp | Exclude/filter, scope hoặc dependency chưa được resolve | Dùng `jar tf`, dependency tree |
-| Service provider biến mất | `META-INF/services` merge chưa đúng | Kiểm tra ServicesResourceTransformer |
-| Lỗi JAR signature khi shade | Metadata chữ ký cũ không hợp lệ | Xem filters, signing policy |
-| Reflection lỗi sau shading | Relocation/minimize loại hoặc đổi class động | Test integration, giảm filter |
-| App module riêng không build được | Library chưa có trong repository nếu không chạy reactor | Build root reactor hoặc install library |
-| `invalid target release: 17` | Compiler đang dùng JDK quá cũ | Kiểm tra Maven JVM/toolchain/release |
-| Spring Boot app shaded không khởi động đúng | Spring Boot layout/launcher riêng | Dùng Spring Boot Maven Plugin repackage |
-| JAR chứa classes nhưng native library vẫn thiếu | Shade không tự bundle OS native dependencies | Phân phối native artifact riêng |
-| Application và library đóng gói trùng classes | Consume uber-JAR như library | Dùng main library JAR/POM thay classifier all |
-| Hai build cùng version khác bytes | Timestamp/encoding/plugins/resources khác nhau | Chốt versions và reproducible settings |
+| Library JAR fails with `java -jar` | No `Main-Class`, no `main` | Normal; it is a library |
+| `no main manifest attribute` on app JAR | Missing `Main-Class` | Configure Jar Plugin or Shade transformer |
+| App has `Main.class` yet reports wrong main class | Wrong FQCN in manifest | Check package and `jar tf` |
+| `NoClassDefFoundError: Greeter` | Thin app missing `greeter-lib` JAR | Copy full `lib`, fix `Class-Path` |
+| `NoClassDefFoundError: StringUtils` | Missing transitive Commons Lang JAR | Copy runtime dependencies or Shade |
+| `Class-Path` exists yet class still missing | Wrong filename, relative path, or distribution layout | Place `lib` in right spot, check manifest |
+| App runs in IDE yet fails on release | IDE supplies classpath, distribution lacks JARs | Test actual artifact with `java -jar` |
+| `target/lib` empty | `copy-dependencies` did not run, wrong scope/filter | Check `package` execution and dependency tree |
+| No `-all.jar` | Shade not bound, wrong classifier config | Check build log, effective POM |
+| `all.jar` still missing classes | Excludes/filters, scope, or unresolved dependency | Use `jar tf`, dependency tree |
+| Service provider vanished | `META-INF/services` not merged properly | Check `ServicesResourceTransformer` |
+| JAR signature error when shading | Old signature metadata invalid | Check filters, signing policy |
+| Reflection fails after shading | Relocation/minimize renamed or dropped dynamic classes | Run integration tests, relax filters |
+| App module fails to build alone | Library not installed in repository outside reactor | Build root reactor or install library |
+| `invalid target release: 17` | Compiler uses a JDK that is too old | Check Maven JVM/toolchain/release |
+| Shaded Spring Boot app fails to start | Spring Boot uses a specialized layout/launcher | Use Spring Boot Maven Plugin `repackage` |
+| JAR has classes yet native library missing | Shade does not bundle OS native dependencies | Distribute native artifacts separately |
+| App and library package duplicate classes | Consuming uber-JAR as a library | Use main library JAR/POM instead of classifier `all` |
+| Two builds of same version differ in bytes | Timestamps/encoding/plugins/resources differ | Pin versions and reproducible settings |
 
-### Quy trình điều tra theo thứ tự
+### Ordered Investigation Workflow
 
-1. Xác định artifact muốn kiểm là library, thin executable hay uber executable.
-2. Xác nhận `mvn -version`, JDK và build từ đúng root reactor.
-3. Chạy `mvn clean package`, kiểm tra Maven exit code.
-4. Liệt kê các JAR trong target của từng module.
-5. Dùng `jar tf` xem classes và resources thật.
-6. Đọc manifest của đúng JAR: `Main-Class`, `Class-Path`.
-7. Với thin app, đối chiếu từng manifest entry với file trong `lib/`.
-8. Với uber app, xác minh dependency classes nằm ngay trong JAR.
-9. Thực thi cả hai dạng và so stdout.
-10. Copy uber-JAR sang folder không có lib để kiểm tra tính độc lập.
-11. Nếu lỗi, tra dependency tree, scope, Shade filters/transformers và runtime stack trace.
-12. Trước khi publish, rà soát licenses, signature metadata, vulnerabilities và reproducibility.
+1. Identify whether the target artifact is a library, thin executable, or uber executable.
+2. Verify `mvn -version`, JDK, and build from the proper root reactor.
+3. Run `mvn clean package` and check Maven's exit code.
+4. List the JARs in each module's `target`.
+5. Use `jar tf` to inspect actual classes and resources.
+6. Read the manifest of the exact JAR: `Main-Class`, `Class-Path`.
+7. For a thin app, match every manifest entry against files in `lib/`.
+8. For an uber app, verify dependency classes reside inside the JAR itself.
+9. Execute both variants and compare stdout.
+10. Copy the uber-JAR to a folder without `lib` to verify standalone execution.
+11. On errors, inspect dependency tree, scopes, Shade filters/transformers, and runtime stack traces.
+12. Before publishing, review licenses, signature metadata, vulnerabilities, and reproducibility.
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-Check Exercises
 
-1. Vì sao thư viện Java không nhất thiết cần `Main-Class`?
-2. Trong ví dụ, plain JAR của greeter-lib có chứa `StringUtils.class` không? Vì sao Maven consumer vẫn dùng được?
-3. `Main-Class` và `Class-Path` trong manifest khác nhau như thế nào?
-4. Tại sao chỉ copy thin app JAR mà không copy `lib/` có thể gây lỗi?
-5. `copy-dependencies` có tác dụng gì khác `addClasspath=true`?
-6. Cấu hình `shadedArtifactAttached=true` và `shadedClassifierName=all` tạo ra artifact gì?
-7. Tại sao nên thử chạy uber-JAR sau khi chuyển nó sang folder không chứa `lib`?
-8. Vì sao Shade Plugin có ServicesResourceTransformer?
-9. Khi nào relocation/minimizeJar có thể làm ứng dụng fail?
-10. Nếu consumer cần API Greeter, nên phụ thuộc `greeter-lib` hay `runner-app-all`?
-11. `mvn install` khác `mvn deploy` thế nào?
-12. Vì sao Spring Boot executable JAR không mặc nhiên tương đương một Shade uber-JAR?
-13. Nếu JAR được biên dịch target Java 17, runtime Java 11 có thể chạy không?
-14. Những bằng chứng nào cần có trước khi gọi một artifact là “standalone”?
+1. Why doesn't a Java library necessarily need `Main-Class`?
+2. In the example, does `greeter-lib`'s plain JAR contain `StringUtils.class`? Why can a Maven consumer still use it?
+3. How do `Main-Class` and `Class-Path` in a manifest differ?
+4. Why can copying only the thin app JAR without `lib/` cause failures?
+5. How does `copy-dependencies` differ in effect from `addClasspath=true`?
+6. What artifact does `shadedArtifactAttached=true` and `shadedClassifierName=all` produce?
+7. Why test running the uber-JAR after moving it to a folder without `lib`?
+8. Why does the Shade Plugin have `ServicesResourceTransformer`?
+9. When can relocation or `minimizeJar` cause an application to fail?
+10. If a consumer needs the `Greeter` API, should it depend on `greeter-lib` or `runner-app-all`?
+11. How does `mvn install` differ from `mvn deploy`?
+12. Why isn't a Spring Boot executable JAR equivalent by default to a Shade uber-JAR?
+13. If a JAR is compiled targeting Java 17, can a Java 11 runtime execute it?
+14. What evidence is required before calling an artifact “standalone”?
 
-## 21. Checklist khi phát hành
+## 21. Release Checklist
 
-- [ ] Xác định rõ artifact là library hay application.
-- [ ] Với library, POM công bố đúng dependencies/scope; JAR chứa API/resource cần thiết.
-- [ ] Với executable, `Main-Class` trùng fully qualified name có `main` hợp lệ.
-- [ ] Với thin app, `Class-Path` và thư mục `lib` khớp đường dẫn.
-- [ ] Đã copy đủ transitive runtime dependencies.
-- [ ] Với Shade, biết main artifact và attached classifier `all` khác nhau.
-- [ ] Uber-JAR chạy được khi copy riêng nó tới folder không chứa `lib`.
-- [ ] Đã kiểm tra ServiceLoader/resources trùng nếu có.
-- [ ] Không bật relocation/minimizeJar vô căn cứ.
-- [ ] Không nhúng dependencies của test hoặc làm mất required runtime dependencies vì scope.
-- [ ] JDK runtime đáp ứng `maven.compiler.release`.
-- [ ] Plugin versions được ghim và build reproducibility được cân nhắc.
-- [ ] Đã xem manifest, `jar tf`, dependency tree và chạy artifact thực tế.
-- [ ] Phân phối đúng bộ file cho người dùng: JAR+POM, thin JAR+lib, uber-JAR hoặc container.
+- [ ] Clearly identified whether the artifact is a library or an application.
+- [ ] For libraries, POM publishes proper dependencies/scopes; JAR contains required APIs/resources.
+- [ ] For executables, `Main-Class` matches a fully qualified name with a valid `main`.
+- [ ] For thin apps, `Class-Path` and `lib` directory paths align.
+- [ ] Copied all required transitive runtime dependencies.
+- [ ] With Shade, distinguished the main artifact from the attached `all` classifier.
+- [ ] Uber-JAR runs when copied alone to a folder without `lib`.
+- [ ] Verified `ServiceLoader`/overlapping resources if applicable.
+- [ ] Did not enable relocation/`minimizeJar` without justification.
+- [ ] Did not bundle `test` dependencies or drop required runtime dependencies via scope.
+- [ ] Runtime JDK satisfies `maven.compiler.release`.
+- [ ] Plugin versions are pinned and build reproducibility is addressed.
+- [ ] Inspected manifest, `jar tf`, dependency tree, and ran the actual artifact.
+- [ ] Delivered the right file set to users: JAR+POM, thin JAR+lib, uber-JAR, or container.
 
-**Kết luận:** Library JAR phục vụ **Maven consumers và dependency graph**; executable JAR phục vụ **người chạy chương trình**. `Main-Class` là điểm bắt đầu, **không phải cơ chế mang theo dependencies**. Maven JAR Plugin/Maven Archiver ghi manifest, Maven Dependency Plugin tạo thư mục `lib/` cho thin app, còn Maven Shade Plugin có thể tạo uber-JAR chứa Java dependency classes. Muốn khẳng định đóng gói đúng, phải kiểm tra archive thật và chạy ứng dụng ở môi trường không phụ thuộc vô tình vào IDE hoặc cache.
+**Conclusion:** A library JAR serves **Maven consumers and the dependency graph**; an executable JAR serves **application operators**. `Main-Class` is the starting point, **not a mechanism for carrying dependencies**. Maven JAR Plugin/Maven Archiver writes the manifest, Maven Dependency Plugin builds `lib/` for a thin app, and Maven Shade Plugin can build an uber-JAR containing Java dependency classes. To be sure packaging is right, inspect the real archive and run the app in an environment free from accidental IDE or cache reliance.
 
-## Tài liệu Apache Maven chính thức
+## Official Apache Maven Documentation
 
 - [Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
 - [Maven — POM Reference](https://maven.apache.org/pom.html)

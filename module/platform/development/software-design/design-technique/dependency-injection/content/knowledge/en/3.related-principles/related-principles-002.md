@@ -1,69 +1,69 @@
-# Nguyên lý đảo ngược phụ thuộc (DIP) và điểm khác biệt với DI
+# Dependency Inversion Principle (DIP) and How It Differs from DI
 
-**Dependency Inversion Principle (DIP)** là một nguyên lý thiết kế giúp quy tắc nghiệp vụ cấp cao ít bị ràng buộc bởi chi tiết kỹ thuật cấp thấp. **Dependency Injection (DI)** là kỹ thuật cung cấp các đối tượng phụ thuộc từ bên ngoài cho đối tượng cần sử dụng chúng. Hai khái niệm thường đi cùng nhau, nhưng trả lời **hai câu hỏi khác nhau**:
+**Dependency Inversion Principle (DIP)** is a design principle that helps keep high-level business rules less constrained by low-level technical details. **Dependency Injection (DI)** is the technique of supplying dependency objects from the outside to the object that needs to use them. The two concepts often go together, yet they answer **two different questions**:
 
-- **DIP:** Mã nguồn của phần nghiệp vụ nên phụ thuộc vào những kiểu và hợp đồng nào?
-- **DI:** Ai tạo, chọn và truyền các đối tượng thực thi những hợp đồng đó vào phần nghiệp vụ?
+- **DIP:** Which types and contracts should the business source code depend on?
+- **DI:** Who creates, chooses, and passes the objects implementing those contracts into the business logic?
 
-Trong module Dependency Injection, việc phân biệt hai câu hỏi này rất quan trọng: constructor injection, composition root, quản lý scope và vòng đời đều trở nên rõ ràng hơn khi ta đã xác định đúng hướng phụ thuộc trong thiết kế. Có thể hiểu và thực hành bằng Java thuần trước khi dùng DI container.
+In the Dependency Injection module, distinguishing these two questions is crucial: constructor injection, the composition root, scope management, and lifecycle management all become clearer once we have established the right dependency direction in the design. This can be understood and practiced in plain Java before using a DI container.
 
-Sau bài này, bạn có thể nhận diện vi phạm DIP, giải thích chính xác quan hệ giữa DIP, DI và Inversion of Control (IoC), thiết kế một *port* nghiệp vụ và adapter triển khai nó, rồi kiểm thử service bằng fake mà không cần kết nối hạ tầng.
+After this lesson, you will be able to identify DIP violations, accurately explain the relationship between DIP, DI, and Inversion of Control (IoC), design a business *port* and an adapter implementing it, and test a service using fakes without connecting to infrastructure.
 
-## 1. DIP nói gì?
+## 1. What does DIP say?
 
-Nguyên lý đảo ngược phụ thuộc (*Dependency Inversion Principle*), một trong năm nguyên lý SOLID, thường được diễn đạt bằng hai mệnh đề:
+The *Dependency Inversion Principle*, one of the five SOLID principles, is commonly stated in two clauses:
 
-1. **Module cấp cao không nên phụ thuộc trực tiếp vào module cấp thấp. Cả hai nên phụ thuộc vào abstraction.**
-2. **Abstraction không nên phụ thuộc vào chi tiết triển khai. Chi tiết triển khai nên phụ thuộc vào abstraction.**
+1. **High-level modules should not depend directly on low-level modules. Both should depend on abstractions.**
+2. **Abstractions should not depend on implementation details. Implementation details should depend on abstractions.**
 
-Trong ngữ cảnh ứng dụng Java:
+In the context of a Java application:
 
-- **Module cấp cao (high-level):** quy tắc nghiệp vụ hoặc use case, chẳng hạn đặt đơn hàng, tính phí, xét điều kiện hoàn tiền.
-- **Module cấp thấp (low-level):** chi tiết kỹ thuật để phục vụ use case, chẳng hạn gửi email qua SMTP, lưu dữ liệu qua JDBC, gọi REST API.
-- **Abstraction:** một hợp đồng ổn định mô tả điều nghiệp vụ cần, ví dụ OrderStore hay ConfirmationSender.
+- **High-level module:** business rules or use cases, such as placing an order, calculating fees, or evaluating refund eligibility.
+- **Low-level module:** technical details serving a use case, such as sending emails via SMTP, persisting data via JDBC, or calling a REST API.
+- **Abstraction:** a stable contract describing what the business needs, for example `OrderStore` or `ConfirmationSender`.
 
-“Đảo ngược” ở đây nói chủ yếu về **hướng phụ thuộc trong mã nguồn** (*source-code dependency*), không có nghĩa đảo ngược trình tự thực thi. Khi chạy, service nghiệp vụ vẫn gọi repository hoặc adapter như bình thường. Điều thay đổi là phần nghiệp vụ **không cần import tên lớp triển khai hạ tầng**.
+"Inversion" here refers primarily to **source-code dependency direction**, not reversing the execution sequence. At runtime, the business service still calls the repository or adapter as usual. What changes is that the business logic **does not need to import concrete infrastructure implementation class names**.
 
-### Hai loại quan hệ dễ bị nhầm
+### Two easily confused relationships
 
-| Loại quan hệ | Ví dụ | DIP/DI liên quan thế nào? |
+| Relationship type | Example | How do DIP/DI relate? |
 | --- | --- | --- |
-| **Phụ thuộc trong mã nguồn** | PlaceOrderService khai báo một trường kiểu OrderStore | DIP hướng dẫn mã nguồn nên trỏ tới hợp đồng ổn định |
-| **Phụ thuộc đối tượng lúc chạy** | Một phiên bản PlaceOrderService cần một phiên bản OrderStore | DI quyết định cách cung cấp phiên bản phù hợp |
+| **Source-code dependency** | `PlaceOrderService` declares a field of type `OrderStore` | DIP guides source code to point toward a stable contract |
+| **Runtime object dependency** | An instance of `PlaceOrderService` needs an instance of `OrderStore` | DI decides how to supply an appropriate instance |
 
-Một service có thể vẫn gọi cùng thao tác save, nhưng sau khi áp dụng DIP, việc save được mô tả qua hợp đồng do nghiệp vụ cần thay vì phụ thuộc vào lớp JdbcOrderStore hoặc InMemoryOrderStore cụ thể.
+A service may still invoke the same `save` operation, yet after applying DIP, saving is described through a contract needed by the business rather than depending on a concrete `JdbcOrderStore` or `InMemoryOrderStore` class.
 
-## 2. Ví dụ vi phạm: nghiệp vụ phụ thuộc vào chi tiết
+## 2. Violation example: business logic depending on details
 
-Giả sử một hệ thống cần nhận đơn hàng, lưu đơn và gửi thông báo xác nhận. Ban đầu, lập trình viên viết:
+Suppose a system needs to accept an order, persist the order, and send a confirmation notice. Initially, a developer writes:
 
 ~~~java
-// Mã minh họa vấn đề thiết kế.
+// Code illustrating a design problem.
 final class PlaceOrderService {
     void place(Order order) {
-        JdbcOrderStore store = new JdbcOrderStore(/* cấu hình DB */);
+        JdbcOrderStore store = new JdbcOrderStore(/* DB config */);
         SmtpConfirmationSender sender =
-                new SmtpConfirmationSender(/* cấu hình mail */);
+                new SmtpConfirmationSender(/* mail config */);
 
-        // Kiểm tra các điều kiện nghiệp vụ...
+        // Validate business conditions...
         store.save(order);
         sender.send(order);
     }
 }
 ~~~
 
-PlaceOrderService là phần mô tả quy trình nghiệp vụ nhưng lại **biết lớp JDBC và SMTP cụ thể**, thậm chí tự tạo và cấu hình chúng. Cách viết này gây nhiều vấn đề:
+`PlaceOrderService` represents the business workflow yet **knows the concrete JDBC and SMTP classes**, and even creates and configures them itself. This style causes several problems:
 
-- Thay DB hoặc nhà cung cấp email có thể buộc sửa PlaceOrderService dù quy tắc đặt đơn không thay đổi.
-- Kiểm thử logic đặt đơn có nguy cơ cần cơ sở dữ liệu hoặc máy chủ mail.
-- Vòng đời của kết nối, client và cấu hình nằm trong luồng xử lý thay vì một nơi kiểm soát chung.
-- Phần chính sách nghiệp vụ có xu hướng bị lẫn với cách thao tác hạ tầng.
+- Changing the database or email provider can force modifications to `PlaceOrderService` even though order placement rules did not change.
+- Testing order placement logic risks requiring a database or mail server.
+- Connection, client, and configuration lifecycles live inside the processing flow instead of a centralized control point.
+- Business policy tends to get mixed with how infrastructure is operated.
 
-Có hai vấn đề cần phân biệt: **phụ thuộc vào lớp cụ thể** là vấn đề về DIP; **tự tạo dependency bên trong service** là vấn đề về cách lắp ghép mà DI thường giải quyết. Chỉ sửa một trong hai chưa chắc sửa được vấn đề còn lại.
+Two issues must be distinguished: **depending on concrete classes** is a DIP issue; **self-creating dependencies inside the service** is a wiring issue that DI typically solves. Fixing only one of the two does not necessarily fix the other.
 
-## 3. Đảo hướng phụ thuộc: nghiệp vụ định nghĩa hợp đồng
+## 3. Inverting dependency direction: business defines the contract
 
-Trong thiết kế theo DIP, phần nghiệp vụ làm việc với những hợp đồng diễn đạt nhu cầu của chính nó:
+In a DIP-aligned design, the business layer works with contracts expressing its own needs:
 
 ~~~java
 interface OrderStore {
@@ -84,40 +84,40 @@ final class PlaceOrderService {
     }
 
     void place(Order order) {
-        // Kiểm tra các điều kiện nghiệp vụ...
+        // Validate business conditions...
         store.save(order);
         sender.send(order);
     }
 }
 ~~~
 
-Các adapter cấp thấp hiện **triển khai** hợp đồng đó:
+Low-level adapters now **implement** those contracts:
 
 ~~~java
 final class JdbcOrderStore implements OrderStore {
     @Override
     public void save(Order order) {
-        // Lưu bằng JDBC: chi tiết nằm trong adapter.
+        // Save via JDBC: details stay inside the adapter.
     }
 }
 
 final class SmtpConfirmationSender implements ConfirmationSender {
     @Override
     public void send(Order order) {
-        // Gửi bằng SMTP: chi tiết nằm trong adapter.
+        // Send via SMTP: details stay inside the adapter.
     }
 }
 ~~~
 
-Hai đoạn trên tập trung mô tả quan hệ thiết kế; chưa phải một chương trình đầy đủ để kết nối JDBC/SMTP. Điểm cốt lõi là PlaceOrderService chỉ biết OrderStore và ConfirmationSender. Các adapter phải tuân thủ hợp đồng mà phần nghiệp vụ cần.
+These two snippets focus on describing design relationships; they are not yet a complete program connecting to JDBC/SMTP. The key point is that `PlaceOrderService` only knows `OrderStore` and `ConfirmationSender`. The adapters must conform to the contracts the business requires.
 
 ~~~mermaid
 flowchart TB
-    subgraph Before["Trước: phụ thuộc trực tiếp vào chi tiết"]
+    subgraph Before["Before: direct dependency on details"]
         H1["PlaceOrderService"] --> L1["JdbcOrderStore"]
         H1 --> L2["SmtpConfirmationSender"]
     end
-    subgraph After["Sau: phụ thuộc vào abstraction"]
+    subgraph After["After: dependency on abstractions"]
         H2["PlaceOrderService"] --> P1["OrderStore (port)"]
         H2 --> P2["ConfirmationSender (port)"]
         L3["JdbcOrderStore"] -->|"implements"| P1
@@ -125,25 +125,25 @@ flowchart TB
     end
 ~~~
 
-**Mũi tên trong sơ đồ biểu diễn phụ thuộc mã nguồn.** Lúc chạy, PlaceOrderService vẫn gọi save và send trên các đối tượng cụ thể được cung cấp; DIP không làm lời gọi biến mất. Sự thay đổi quan trọng nằm ở việc **chi tiết kỹ thuật phụ thuộc vào hợp đồng ổn định**, thay vì buộc nghiệp vụ phụ thuộc vào chi tiết đó.
+**The arrows in the diagram represent source-code dependencies.** At runtime, `PlaceOrderService` still invokes `save` and `send` on the concrete objects supplied to it; DIP does not make calls disappear. The important shift is that **technical details depend on stable contracts**, rather than forcing business logic to depend on those details.
 
-Trong dự án có chia module, interface OrderStore và ConfirmationSender thường được đặt trong module nghiệp vụ/application core hoặc một module hợp đồng do phía nghiệp vụ sở hữu. Adapter hạ tầng tham chiếu module này. Việc đặt interface cạnh một lớp JDBC rồi buộc nghiệp vụ tham chiếu toàn bộ module JDBC có thể khiến phụ thuộc cấp mã nguồn vẫn sai hướng, dù service dùng interface.
+In multi-module projects, interfaces like `OrderStore` and `ConfirmationSender` are usually placed in the business/application core module or a contracts module owned by the business side. Infrastructure adapters reference that module. Placing an interface next to a JDBC class and forcing the business module to depend on the entire JDBC module can leave source-code dependencies pointing in the wrong direction, even though the service uses an interface.
 
-## 4. DIP khác DI ở đâu?
+## 4. Where does DIP differ from DI?
 
-| Góc nhìn | DIP — Dependency Inversion Principle | DI — Dependency Injection |
+| Perspective | DIP — Dependency Inversion Principle | DI — Dependency Injection |
 | --- | --- | --- |
-| Bản chất | Nguyên lý thiết kế hướng phụ thuộc | Kỹ thuật đưa dependency vào đối tượng |
-| Câu hỏi chính | “Lớp nghiệp vụ phụ thuộc vào hợp đồng nào?” | “Đối tượng cần dùng được ai cung cấp, vào lúc nào?” |
-| Trọng tâm | Mức độ ghép nối giữa chính sách và chi tiết triển khai | Khởi tạo, truyền, lắp ghép và quản lý đối tượng |
-| Biểu hiện | Core tham chiếu port; adapter hiện thực port | Constructor nhận tham số được tạo từ bên ngoài |
-| Có cần container? | Không | Không |
-| Dấu hiệu sai thường gặp | Core import trực tiếp lớp JDBC, HTTP, SMTP cụ thể | Service tự tạo hoặc tự tìm dependency bị ẩn |
+| Essence | Design principle for dependency direction | Technique for passing dependencies into an object |
+| Core question | "Which contracts should the business class depend on?" | "Who supplies the needed object, and when?" |
+| Focus | Degree of coupling between policy and implementation details | Instantiating, passing, wiring, and managing objects |
+| Manifestation | Core references ports; adapters implement ports | Constructor accepts parameters created outside |
+| Needs a container? | No | No |
+| Common mistake | Core directly imports concrete JDBC, HTTP, or SMTP classes | Service creates or looks up hidden dependencies itself |
 
-**DI không tự động bảo đảm DIP.** Đoạn sau đã dùng constructor injection nhưng service vẫn phụ thuộc vào lớp cụ thể:
+**DI does not automatically guarantee DIP.** The snippet below uses constructor injection, yet the service still depends on a concrete class:
 
 ~~~java
-// Mã minh họa: dependency được "inject" nhưng chưa đảo hướng phụ thuộc.
+// Illustrative code: dependency is "injected" but dependency direction is not inverted.
 final class ReportService {
     private final SqlReportRepository repository;
 
@@ -153,38 +153,38 @@ final class ReportService {
 }
 ~~~
 
-Người khác có thể tạo SqlReportRepository và truyền vào ReportService, nên đây vẫn là DI. Tuy vậy, ReportService phải biết kiểu SqlReportRepository, vì thế thay một adapter bằng triển khai khác có thể buộc sửa service. Nếu SqlReportRepository là chi tiết hạ tầng, thiết kế vẫn chưa đạt mục tiêu DIP.
+Someone else can create `SqlReportRepository` and pass it into `ReportService`, so this is still DI. However, `ReportService` has to know the `SqlReportRepository` type, so replacing one adapter with another implementation may force edits to the service. If `SqlReportRepository` is an infrastructure detail, the design still has not achieved DIP's goal.
 
-Ngược lại, **DIP không yêu cầu phải dùng constructor injection hoặc một DI framework cụ thể**. Phần nghiệp vụ có thể phụ thuộc đúng vào abstraction trong khi ứng dụng chọn cách lắp ghép bằng factory, cơ chế plugin hoặc một composition root viết tay. Constructor injection thường là cách đơn giản và minh bạch nhất để kết hợp hai ý tưởng, nhưng không phải định nghĩa của DIP.
+Conversely, **DIP does not require using constructor injection or a specific DI framework**. Business code can properly depend on abstractions while the application wires things via factories, plugin mechanisms, or a hand-written composition root. Constructor injection is usually the simplest and most transparent way to combine the two ideas, but it is not the definition of DIP.
 
-### DI, DIP và IoC liên hệ với nhau như thế nào?
+### How do DI, DIP, and IoC relate to one another?
 
-**Inversion of Control (IoC)** là ý tưởng rộng hơn về việc chuyển quyền điều phối một số hoạt động khỏi đối tượng đang thực hiện công việc. **DI** là một kỹ thuật thể hiện IoC khi phần bên ngoài cung cấp dependency cho đối tượng thay vì đối tượng tự tìm hoặc tạo dependency. **DIP** định hướng việc các module nên tham chiếu hợp đồng nào trong thiết kế.
+**Inversion of Control (IoC)** is the broader idea of shifting orchestration authority for certain activities away from the object doing the work. **DI** is a technique realizing IoC when an external party supplies dependencies to an object instead of the object locating or creating them itself. **DIP** guides which contracts modules should reference in the design.
 
-Một trình tự thực hành hợp lý là:
+A reasonable sequence of practice is:
 
-1. Theo **DIP**, định nghĩa hợp đồng OrderStore theo nhu cầu nghiệp vụ.
-2. Theo **DI**, cho PlaceOrderService nhận OrderStore qua constructor.
-3. Tại **composition root**, quyết định dùng InMemoryOrderStore trong ví dụ hoặc adapter lưu trữ thật ở môi trường triển khai.
-4. Quản lý **scope và vòng đời** của các adapter tại nơi phù hợp, đặc biệt khi chúng sở hữu kết nối hoặc tài nguyên dùng chung.
+1. Following **DIP**, define the `OrderStore` contract according to business needs.
+2. Following **DI**, have `PlaceOrderService` receive `OrderStore` via its constructor.
+3. At the **composition root**, decide to use `InMemoryOrderStore` in the example or a real storage adapter in the deployment environment.
+4. Manage the **scope and lifecycle** of adapters in the appropriate place, especially when they own connections or shared resources.
 
-Không nên đồng nhất IoC với DI container. IoC có thể xuất hiện ở nhiều cơ chế khác như callback và framework lifecycle; DI chỉ là một trường hợp cụ thể.
+Do not equate IoC with a DI container. IoC can appear in many other mechanisms such as callbacks and framework lifecycles; DI is just one specific case.
 
-## 5. Kết hợp DIP và constructor injection bằng Java thuần
+## 5. Combining DIP and constructor injection in plain Java
 
-Ví dụ dưới đây là một chương trình Java 17+ chạy độc lập. Nó cho thấy cả **quan hệ mã nguồn** (service dùng interface) lẫn **quá trình lắp ghép đối tượng** (Main tạo adapter và truyền vào constructor).
+The example below is a standalone runnable Java 17+ program. It demonstrates both **source-code relationships** (the service uses interfaces) and **object wiring** (`Main` creates adapters and passes them to the constructor).
 
-Lưu toàn bộ vào file Main.java:
+Save everything into `Main.java`:
 
 ~~~java
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 
-// Dữ liệu nghiệp vụ.
+// Business data.
 record Order(String id, long totalVnd) {}
 
-// Hợp đồng ở ranh giới nghiệp vụ (ports).
+// Contracts at the business boundary (ports).
 interface OrderStore {
     void save(Order order);
 }
@@ -193,7 +193,7 @@ interface ConfirmationSender {
     void send(Order order);
 }
 
-// Phần chính sách nghiệp vụ: không biết loại DB hay phương thức gửi tin.
+// Business policy: unaware of database type or messaging mechanism.
 final class PlaceOrderService {
     private final OrderStore store;
     private final ConfirmationSender sender;
@@ -208,7 +208,7 @@ final class PlaceOrderService {
                 || order.id() == null
                 || order.id().isBlank()
                 || order.totalVnd() <= 0) {
-            throw new IllegalArgumentException("Don hang khong hop le");
+            throw new IllegalArgumentException("Invalid order");
         }
 
         store.save(order);
@@ -216,7 +216,7 @@ final class PlaceOrderService {
     }
 }
 
-// Chi tiết triển khai: lưu trong RAM để minh họa, không phải DB thật.
+// Implementation detail: stores in RAM for illustration, not a real DB.
 final class InMemoryOrderStore implements OrderStore {
     private final Map<String, Order> orders = new HashMap<>();
 
@@ -230,15 +230,15 @@ final class InMemoryOrderStore implements OrderStore {
     }
 }
 
-// Chi tiết triển khai: in thông báo, không gửi email thật.
+// Implementation detail: prints notification, does not send real email.
 final class ConsoleConfirmationSender implements ConfirmationSender {
     @Override
     public void send(Order order) {
-        System.out.println("Da ghi nhan don: " + order.id());
+        System.out.println("Order recorded: " + order.id());
     }
 }
 
-// Composition root: biết cả core lẫn các adapter để lắp ghép.
+// Composition root: knows both core and adapters in order to wire them.
 public class Main {
     public static void main(String[] args) {
         InMemoryOrderStore store = new InMemoryOrderStore();
@@ -249,41 +249,41 @@ public class Main {
         Order order = new Order("ORD-100", 250_000);
         service.place(order);
 
-        System.out.println("Da luu: " + store.contains(order.id()));
+        System.out.println("Saved: " + store.contains(order.id()));
     }
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac Main.java
 java Main
 ~~~
 
-Đầu ra kỳ vọng:
+Expected output:
 
 ~~~text
-Da ghi nhan don: ORD-100
-Da luu: true
+Order recorded: ORD-100
+Saved: true
 ~~~
 
-Phân tích từng vai trò:
+Analyzing each role:
 
-- **DIP:** PlaceOrderService khai báo OrderStore và ConfirmationSender, không tham chiếu trực tiếp InMemoryOrderStore hay ConsoleConfirmationSender. Các adapter thực hiện hợp đồng của phần nghiệp vụ.
-- **DI:** Hai dependency được đưa vào constructor của PlaceOrderService từ bên ngoài.
-- **Composition root:** Main chọn triển khai cụ thể, khởi tạo các đối tượng và nối chúng thành đồ thị đối tượng trước khi gọi nghiệp vụ.
-- **Scope:** ví dụ tạo một phiên bản của mỗi adapter cho toàn bộ lần chạy main. Với server có nhiều request, cách chia sẻ đối tượng phải xét trạng thái và tính an toàn luồng.
+- **DIP:** `PlaceOrderService` declares `OrderStore` and `ConfirmationSender`, without directly referencing `InMemoryOrderStore` or `ConsoleConfirmationSender`. Adapters fulfill the business layer's contracts.
+- **DI:** Both dependencies are passed into `PlaceOrderService`'s constructor from outside.
+- **Composition root:** `Main` chooses concrete implementations, instantiates objects, and connects them into an object graph before invoking business logic.
+- **Scope:** the example creates one instance of each adapter for the entire `main` run. For a server handling multiple requests, sharing objects must account for state and thread safety.
 
-Trong ví dụ console đơn luồng, HashMap là đủ để diễn giải cấu trúc. Khi dùng cho server nhiều luồng, cần chọn bộ lưu trữ hỗ trợ đồng thời hoặc cấu trúc phù hợp; DI không tự làm cho một adapter trở nên thread-safe.
+In a single-threaded console example, `HashMap` suffices to illustrate structure. For a multi-threaded server, a concurrency-safe store or suitable structure must be chosen; DI does not automatically make an adapter thread-safe.
 
-Lưu ý: nếu gửi thông báo thất bại sau khi đã lưu đơn, hệ thống có thể rơi vào trạng thái “đơn đã lưu nhưng chưa thông báo”. DIP và DI không giải quyết tự động vấn đề nhất quán đó. Hệ thống thực tế phải thiết kế retry, outbox hoặc cơ chế xử lý lỗi phù hợp với yêu cầu nghiệp vụ.
+Note: if sending confirmation fails after the order has been saved, the system can end up in an "order saved but not notified" state. DIP and DI do not automatically solve that consistency issue. Real systems must design retries, an outbox, or error-handling mechanisms appropriate to business requirements.
 
-## 6. Kiểm thử: DIP tạo điểm thay thế, DI đưa fake vào
+## 6. Testing: DIP creates substitution seams, DI supplies fakes
 
-Khi service chỉ biết các port, test có thể thay adapter thật bằng fake hoặc spy tự viết. Constructor injection khiến việc cấp các fake này rõ ràng.
+When a service only knows its ports, tests can replace real adapters with hand-written fakes or spies. Constructor injection makes supplying these fakes straightforward.
 
-Đặt đoạn sau vào OrderServiceTest.java, cùng thư mục với Main.java:
+Put the following in `OrderServiceTest.java`, in the same directory as `Main.java`:
 
 ~~~java
 final class FakeOrderStore implements OrderStore {
@@ -323,18 +323,18 @@ public class OrderServiceTest {
                 || !order.equals(sender.sentOrder)
                 || store.saveCount != 1
                 || sender.sendCount != 1) {
-            throw new AssertionError("Sai luong dat don");
+            throw new AssertionError("Incorrect order placement flow");
         }
 
         try {
             service.place(new Order("", 10));
-            throw new AssertionError("Phai tu choi ma don rong");
+            throw new AssertionError("Must reject blank order ID");
         } catch (IllegalArgumentException expected) {
-            // Hop le: don sai bi tu choi truoc khi goi dependency.
+            // Valid: invalid order was rejected before calling dependencies.
         }
 
         if (store.saveCount != 1 || sender.sendCount != 1) {
-            throw new AssertionError("Don sai da goi dependency");
+            throw new AssertionError("Invalid order called dependencies");
         }
 
         System.out.println("PASS");
@@ -342,85 +342,85 @@ public class OrderServiceTest {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac Main.java OrderServiceTest.java
 java OrderServiceTest
 ~~~
 
-Đầu ra kỳ vọng: PASS.
+Expected output: PASS.
 
-Bài kiểm thử không cần database, mail server hoặc DI container. Nó chứng minh PlaceOrderService phối hợp các hợp đồng như mong đợi và không gọi dependency khi đơn hàng không hợp lệ. **DIP** giúp tạo ranh giới để thay adapter bằng fake; **DI** giúp truyền fake vào service. Các adapter thật vẫn cần kiểm thử tích hợp riêng.
+The test requires no database, mail server, or DI container. It proves `PlaceOrderService` coordinates the contracts as expected and does not call dependencies when the order is invalid. **DIP** creates the boundary to swap adapters with fakes; **DI** passes the fakes into the service. Real adapters still require separate integration tests.
 
-## 7. Chọn abstraction theo nhu cầu nghiệp vụ
+## 7. Choosing abstractions according to business needs
 
-Tuân thủ DIP không đồng nghĩa tạo interface cho *mọi* class. Một abstraction hữu ích cần ổn định so với nhu cầu của phần nghiệp vụ và không vô tình làm lộ chi tiết hạ tầng.
+Following DIP does not mean creating an interface for *every* class. A useful abstraction needs to remain stable relative to business needs and not accidentally leak infrastructure details.
 
-So sánh hai cách đặt hợp đồng:
+Compare two ways of defining a contract:
 
 ~~~java
-// Phụ thuộc vào công nghệ của adapter, khó thay thế:
+// Coupled to the adapter's technology, hard to replace:
 interface JdbcOrderGateway {
     void executeSql(String sql);
 }
 
-// Phụ thuộc vào điều phần nghiệp vụ cần:
+// Expressed in terms of what the business needs:
 interface OrderStore {
     void save(Order order);
 }
 ~~~
 
-Interface đầu tiên vẫn khiến use case biết SQL và chịu trách nhiệm tạo câu lệnh. Interface thứ hai diễn đạt khả năng lưu đơn ở mức nghiệp vụ. Nó có thể được thực hiện bằng JDBC, API bên ngoài, file hoặc một fake trong test mà không buộc service biết chi tiết.
+The first interface still forces the use case to know SQL and take responsibility for building statements. The second expresses the ability to store an order at the business level. It can be implemented via JDBC, an external API, a file, or a fake in tests without forcing the service to know the details.
 
-Khi thiết kế abstraction, hãy tự hỏi:
+When designing an abstraction, ask yourself:
 
-- Hợp đồng mô tả **khả năng mà nghiệp vụ cần** hay chỉ sao chép API của thư viện?
-- Thay công nghệ lưu trữ hoặc gửi thông báo có buộc thay đổi hợp đồng và quy tắc nghiệp vụ không?
-- Có cần một abstraction riêng tại ranh giới này, hay đây chỉ là một giá trị/đối tượng đơn giản không mang chi tiết hạ tầng?
-- Core có đang phụ thuộc vào kiểu dữ liệu của framework, như đối tượng request HTTP hoặc ORM entity, theo cách khiến nó khó dùng độc lập không?
+- Does the contract describe a **capability the business needs** or merely mirror a library's API?
+- Would changing the storage or notification technology force changes to the contract and business rules?
+- Is a separate abstraction needed at this boundary, or is this just a simple value/object carrying no infrastructure details?
+- Is the core depending on framework data types, such as an HTTP request object or ORM entity, in a way that makes it hard to use independently?
 
-Trong kiến trúc phân tầng, hexagonal hoặc clean architecture, các interface như OrderStore và ConfirmationSender thường được gọi là **ports**, còn JDBC/SMTP/HTTP implementations là **adapters**. DIP giải thích vì sao hướng tham chiếu từ adapter vào port quan trọng. Đây là một cách áp dụng phổ biến, không phải yêu cầu phải dùng toàn bộ một phong cách kiến trúc cụ thể.
+In layered, hexagonal, or clean architecture, interfaces like `OrderStore` and `ConfirmationSender` are commonly called **ports**, while JDBC/SMTP/HTTP implementations are **adapters**. DIP explains why having references point from adapters toward ports matters. This is a common way to apply it, not a requirement to adopt an entire specific architectural style.
 
-## 8. Những nhầm lẫn phổ biến
+## 8. Common misconceptions
 
-| Nhầm lẫn | Điều cần hiểu |
+| Misconception | What to understand |
 | --- | --- |
-| “Chỉ cần @Inject/@Autowired là đã đạt DIP.” | Annotation/container chỉ liên quan cơ chế lắp ghép; service vẫn có thể import trực tiếp lớp hạ tầng. |
-| “Đã truyền qua constructor là phụ thuộc đã được đảo.” | Constructor nhận concrete type vẫn là DI nhưng chưa chắc là DIP. |
-| “DIP yêu cầu tất cả class đều có interface.” | Abstraction nên phục vụ ranh giới thay đổi có ý nghĩa; tạo interface vô mục đích có thể khiến mã phức tạp hơn. |
-| “Đảo phụ thuộc nghĩa là adapter gọi service.” | DIP mô tả hướng phụ thuộc mã nguồn. Thứ tự gọi khi chạy vẫn xuất phát từ use case. |
-| “Có DI container thì không cần composition root.” | Container đảm nhiệm lắp ghép theo cấu hình, nhưng ứng dụng vẫn cần ranh giới bootstrap và quyết định triển khai, scope, vòng đời. |
-| “Đổi adapter chắc chắn không ảnh hưởng nghiệp vụ.” | Chỉ đúng khi adapter mới thực hiện đúng hợp đồng và ngữ nghĩa mong đợi, kể cả lỗi, tính nhất quán và các ràng buộc phi chức năng. |
+| "Just adding `@Inject`/`@Autowired` achieves DIP." | Annotations/containers only relate to wiring mechanisms; the service can still directly import infrastructure classes. |
+| "Passing through a constructor means dependencies are inverted." | A constructor accepting a concrete type is still DI, not necessarily DIP. |
+| "DIP requires every class to have an interface." | Abstractions should serve meaningful boundaries of change; creating pointless interfaces makes code more complex. |
+| "Inverting dependencies means the adapter calls the service." | DIP describes source-code dependency direction. Runtime call order still originates from the use case. |
+| "With a DI container, no composition root is needed." | The container handles wiring per configuration, yet the application still needs a bootstrap boundary and decisions about implementations, scopes, and lifecycles. |
+| "Swapping an adapter definitely will not affect business logic." | Only true when the new adapter fulfills the same contract and expected semantics, including errors, consistency, and non-functional constraints. |
 
-Một lỗi ít rõ ràng là đặt interface mang tên trung tính nhưng chứa những kiểu đặc thù của adapter, ví dụ nhận một kiểu kết nối JDBC hoặc trả về đối tượng của thư viện ORM. Khi đó tên gọi có thể là abstraction, nhưng module nghiệp vụ vẫn bị chi tiết hạ tầng chi phối ở mức mã nguồn.
+A subtler mistake is giving an interface a neutral name while including adapter-specific types, such as accepting a JDBC connection type or returning an ORM library object. The name may look like an abstraction, yet the business module remains governed by infrastructure details at the source-code level.
 
-## 9. Quy trình áp dụng DIP và DI khi refactor Java
+## 9. Process for applying DIP and DI when refactoring Java
 
-1. **Xác định chính sách nghiệp vụ cấp cao:** lớp/use case nào chứa quy tắc không nên thay đổi khi đổi DB, API hay phương thức gửi tin?
-2. **Tìm phụ thuộc cấp thấp:** kiểm tra các import, trường, constructor và lời gọi trực tiếp tới lớp triển khai hạ tầng.
-3. **Định nghĩa hợp đồng ở ranh giới thích hợp:** dùng tên và phương thức thể hiện khả năng nghiệp vụ cần; đặt hợp đồng ở nơi không làm core phải phụ thuộc vào module hạ tầng.
-4. **Cho adapter triển khai hợp đồng:** đưa JDBC, SMTP, REST và cấu hình kỹ thuật ra lớp adapter; bảo đảm chúng thực thi đúng ý nghĩa của hợp đồng.
-5. **Dùng constructor injection cho dependency bắt buộc:** nhờ đó đối tượng nghiệp vụ nhận đủ cộng tác viên khi được tạo và có thể giữ trường final.
-6. **Lắp ghép tại composition root:** chọn adapter theo môi trường, quyết định scope, vòng đời và ai đóng tài nguyên do mình sở hữu.
-7. **Kiểm thử theo hai lớp:** fake/stub giúp kiểm tra chính sách độc lập; kiểm thử tích hợp xác minh adapter thật đúng hợp đồng.
+1. **Identify high-level business policy:** which class/use case holds rules that should not change when swapping the DB, API, or messaging method?
+2. **Locate low-level dependencies:** inspect imports, fields, constructors, and direct calls to infrastructure implementation classes.
+3. **Define contracts at appropriate boundaries:** use names and methods expressing needed business capabilities; place contracts where the core does not have to depend on infrastructure modules.
+4. **Have adapters implement the contracts:** move JDBC, SMTP, REST, and technical configuration out to adapter classes; ensure they implement the exact semantics of the contract.
+5. **Use constructor injection for required dependencies:** this ensures the business object receives all collaborators when created and can keep `final` fields.
+6. **Wire at the composition root:** choose adapters per environment, decide scope, lifecycle, and who closes owned resources.
+7. **Test in two layers:** fakes/stubs verify policy independently; integration tests verify real adapters honor the contract.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**1. Một service nhận JdbcOrderStore qua constructor, không tự new JdbcOrderStore. Đã áp dụng DI hay DIP?**
+**1. A service receives `JdbcOrderStore` via its constructor without calling `new JdbcOrderStore` itself. Is DI or DIP applied?**
 
-Đã áp dụng DI vì dependency được cung cấp từ ngoài. Chưa đạt mục tiêu DIP nếu JdbcOrderStore là chi tiết kỹ thuật mà service nghiệp vụ trực tiếp phụ thuộc.
+DI is applied because the dependency is provided from outside. DIP's goal is not yet achieved if `JdbcOrderStore` is a technical detail that the business service directly depends on.
 
-**2. Vì sao một interface tên OrderStore nhưng nhận tham số Connection của JDBC vẫn có thể là thiết kế kém?**
+**2. Why can an interface named `OrderStore` that accepts a JDBC `Connection` parameter still be a poor design?**
 
-Vì hợp đồng vẫn kéo khái niệm JDBC vào tầng nghiệp vụ. Chi tiết kỹ thuật đã rò rỉ qua abstraction; thay hạ tầng có thể buộc service sửa mã.
+Because the contract still pulls JDBC concepts into the business layer. Technical details have leaked through the abstraction; changing infrastructure may force edits to the service's code.
 
-**3. Khi thay InMemoryOrderStore bằng JdbcOrderStore, file nào nên thay đổi?**
+**3. When replacing `InMemoryOrderStore` with `JdbcOrderStore`, which files should change?**
 
-Thông thường phần khởi tạo/cấu hình và adapter mới cần thay đổi. PlaceOrderService không cần đổi nếu cả hai adapter đáp ứng cùng hợp đồng OrderStore với ngữ nghĩa phù hợp.
+Typically initialization/configuration and the new adapter need to change. `PlaceOrderService` does not need to change if both adapters satisfy the same `OrderStore` contract with appropriate semantics.
 
-**4. DIP có bảo đảm code an toàn đồng thời, không rò rỉ tài nguyên hoặc nhất quán giao dịch không?**
+**4. Does DIP guarantee concurrency safety, zero resource leaks, or transactional consistency?**
 
-Không. DIP định hướng phụ thuộc mã nguồn. DI/composition root giúp làm rõ sở hữu và vòng đời, còn an toàn luồng, quản lý tài nguyên và giao dịch đòi hỏi các quyết định thiết kế riêng.
+No. DIP guides source-code dependencies. DI/the composition root helps clarify ownership and lifecycles, while thread safety, resource management, and transactions require separate design decisions.
 
-**Ghi nhớ:** **DIP quyết định hướng phụ thuộc giữa các phần mã nguồn; DI quyết định cách đối tượng nhận dependency lúc chạy.** Kết hợp DIP với constructor injection và composition root bằng Java thuần giúp tầng nghiệp vụ độc lập hơn với hạ tầng, đồng thời tạo nền tảng vững để học DI container, scope và quản lý vòng đời.
+**Takeaway:** **DIP governs dependency direction between parts of the codebase; DI governs how objects receive dependencies at runtime.** Combining DIP with constructor injection and a composition root in plain Java makes the business layer more independent of infrastructure while building a solid foundation for learning DI containers, scopes, and lifecycle management.

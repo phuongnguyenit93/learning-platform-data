@@ -1,18 +1,18 @@
-# Namespace XML và định danh task bằng URI
+# XML Namespaces and Identifying Tasks by URI
 
-Trong một buildfile của Apache Ant, task thường được viết thành phần tử XML, chẳng hạn `<javac>` hoặc `<copy>`. Buildfile còn có các phần tử cấu trúc như `<project>` và `<target>`. Khi một dự án bổ sung task riêng, task từ thư viện mở rộng hoặc nhiều thư viện cùng có task trùng tên, chỉ dùng tên phần tử sẽ khó phân biệt chúng. XML namespace giải quyết vấn đề đó bằng cách gắn mỗi tên phần tử với một định danh namespace.
+In an Apache Ant buildfile, tasks are typically written as XML elements such as `<javac>` or `<copy>`. Buildfiles also include structural elements like `<project>` and `<target>`. When a project adds custom tasks, tasks from extension libraries, or multiple libraries that define tasks with the same name, element names alone become difficult to disambiguate. XML namespaces solve this by associating each element name with a namespace identifier.
 
-Ant sử dụng namespace để phân biệt task và data type theo định danh URI. Nhờ vậy, buildfile có thể dùng nhiều thư viện mở rộng mà không phải đổi tên task theo cách tùy tiện. Muốn cấu hình đúng, cần hiểu rõ ba thành phần: namespace URI, prefix trong XML và tên cục bộ của task.
+Ant uses namespaces to distinguish tasks and datatypes by URI identifier. This lets a buildfile use multiple extension libraries without having to rename tasks arbitrarily. To configure namespaces properly, you need to understand three components: the namespace URI, the XML prefix, and the task's local name.
 
-## 1. Namespace XML là gì?
+## 1. What Is an XML Namespace?
 
-Trong XML, một tên có prefix thường có dạng `prefix:localName`:
+In XML, a prefixed name typically takes the form `prefix:localName`:
 
 ```xml
 <company:compile />
 ```
 
-`company` là prefix, còn `compile` là tên cục bộ (*local name*). Prefix được liên kết với một namespace URI bằng khai báo `xmlns`:
+`company` is the prefix, and `compile` is the *local name*. The prefix is bound to a namespace URI using an `xmlns` declaration:
 
 ```xml
 <project xmlns:company="urn:example:ant:tasks">
@@ -20,20 +20,20 @@ Trong XML, một tên có prefix thường có dạng `prefix:localName`:
 </project>
 ```
 
-Khai báo `xmlns:company="urn:example:ant:tasks"` có nghĩa là prefix `company` đại diện cho namespace URI `urn:example:ant:tasks` trong phạm vi phần tử `project` và các phần tử con của nó, trừ khi có khai báo khác ghi đè trong một phạm vi lồng nhau.
+The declaration `xmlns:company="urn:example:ant:tasks"` means that the `company` prefix represents the namespace URI `urn:example:ant:tasks` within the `project` element and its descendants, unless overridden by another declaration in a nested scope.
 
-XML parser không xem chuỗi `company:compile` là một tên không thể tách rời. Nó phân giải tên đó thành cặp:
+The XML parser does not treat `company:compile` as an indivisible name. It resolves the name into a pair:
 
 ```text
 namespace URI : urn:example:ant:tasks
 local name    : compile
 ```
 
-Cặp này thường được gọi là *expanded name*, có thể biểu diễn ngắn gọn là `{urn:example:ant:tasks}compile`. Namespace URI xác định nhóm tên; local name xác định phần tử cụ thể bên trong nhóm đó.
+This pair is commonly called the *expanded name*, often written concisely as `{urn:example:ant:tasks}compile`. The namespace URI identifies the group of names; the local name identifies the specific element within that group.
 
-### Prefix không phải là namespace identity
+### A Prefix Is Not the Namespace Identity
 
-Prefix chỉ là bí danh dùng trong cú pháp XML. Có thể đổi `company` thành `build` mà không đổi namespace:
+A prefix is merely an alias used in XML syntax. You can change `company` to `build` without changing the namespace:
 
 ```xml
 <project xmlns:build="urn:example:ant:tasks">
@@ -41,14 +41,14 @@ Prefix chỉ là bí danh dùng trong cú pháp XML. Có thể đổi `company` 
 </project>
 ```
 
-Hai phần tử sau có cùng expanded name vì chúng dùng cùng URI và cùng local name:
+The following two elements have the same expanded name because they share the same URI and local name:
 
 ```xml
 <company:compile xmlns:company="urn:example:ant:tasks" />
 <build:compile xmlns:build="urn:example:ant:tasks" />
 ```
 
-Ngược lại, hai phần tử có cùng local name nhưng URI khác nhau thuộc hai namespace khác nhau:
+Conversely, two elements with the same local name but different URIs belong to two different namespaces:
 
 ```xml
 <project
@@ -60,13 +60,13 @@ Ngược lại, hai phần tử có cùng local name nhưng URI khác nhau thu�
 </project>
 ```
 
-Ở đây `company:compile` và `vendor:compile` có thể được đăng ký bởi hai thư viện độc lập. Tên cục bộ đều là `compile`, nhưng URI giúp Ant phân biệt hai định nghĩa.
+Here `company:compile` and `vendor:compile` can be registered by two independent libraries. Both have the local name `compile`, but their URIs allow Ant to distinguish the two definitions.
 
-Namespace URI là một định danh. Với các URI thông thường như `urn:example:ant:tasks` hoặc `https://example.com/ant/tasks`, XML parser không truy cập địa chỉ đó để tải mã task. Giá trị URI được dùng để nhận diện namespace. Ant có thêm quy ước riêng cho URI bắt đầu bằng `antlib:`, được giải thích ở phần dưới.
+A namespace URI is an identifier. For regular URIs like `urn:example:ant:tasks` or `https://example.com/ant/tasks`, the XML parser does not connect to that address to download task code. The URI value is used purely to identify the namespace. Ant has an additional special convention for URIs starting with `antlib:`, explained below.
 
-## 2. Ant dùng namespace để định danh task như thế nào?
+## 2. How Ant Uses Namespaces to Identify Tasks
 
-Các task cốt lõi của Ant thường được viết không có prefix:
+Core Ant tasks are normally written without a prefix:
 
 ```xml
 <project name="sample" default="build">
@@ -77,14 +77,14 @@ Các task cốt lõi của Ant thường được viết không có prefix:
 </project>
 ```
 
-Đây là các tên task trong namespace mặc định của Ant. Khi dùng task mở rộng, buildfile có thể đặt chúng trong namespace riêng bằng prefix. Việc khai báo prefix mới chỉ thiết lập cách viết tên XML; nó chưa cung cấp implementation cho task. Ant vẫn cần biết task tương ứng với URI và local name đó được định nghĩa ở đâu.
+These are task names in Ant's default namespace. When using extension tasks, a buildfile can place them in a dedicated namespace using a prefix. Declaring a prefix only establishes how the XML name is written; it does not supply the task implementation. Ant still needs to know where the task corresponding to that URI and local name is defined.
 
-Có hai phần phải khớp nhau:
+Two parts must match:
 
-1. Khai báo namespace trong XML, ví dụ `xmlns:company="urn:example:ant:tasks"`.
-2. Đăng ký task trong Ant với cùng URI, ví dụ `uri="urn:example:ant:tasks"`.
+1. The namespace declaration in XML, e.g., `xmlns:company="urn:example:ant:tasks"`.
+2. Task registration in Ant with the same URI, e.g., `uri="urn:example:ant:tasks"`.
 
-Ví dụ đăng ký trực tiếp một task bằng `taskdef`:
+Example of registering a task directly with `taskdef`:
 
 ```xml
 <project name="custom-task-example"
@@ -106,24 +106,24 @@ Ví dụ đăng ký trực tiếp một task bằng `taskdef`:
 </project>
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `xmlns:company` ánh xạ prefix `company` tới URI `urn:example:ant:tasks`.
-- `name="hello"` đặt local name cho task.
-- `classname` chỉ ra lớp Java triển khai task.
-- `uri` gắn task definition với namespace URI.
-- `classpath` giúp Ant tìm JAR chứa lớp task và các lớp phụ thuộc cần thiết.
-- `<company:hello>` sử dụng đúng URI và local name đã đăng ký.
+- `xmlns:company` maps the prefix `company` to the URI `urn:example:ant:tasks`.
+- `name="hello"` sets the local name for the task.
+- `classname` points to the Java class implementing the task.
+- `uri` associates the task definition with the namespace URI.
+- `classpath` helps Ant locate the JAR containing the task class and required dependencies.
+- `<company:hello>` uses the exact URI and local name that were registered.
 
-Nếu bỏ `uri` khỏi định nghĩa `taskdef`, task thường được đăng ký trong namespace mặc định. Khi đó, lời gọi `<company:hello>` không khớp với định nghĩa không namespace. Tương tự, nếu URI trong `taskdef` khác URI trong `xmlns:company`, Ant không thể xem chúng là cùng một task definition.
+If `uri` is omitted from the `taskdef` definition, the task is normally registered in the default namespace. Then `<company:hello>` will not match the un-namespaced definition. Similarly, if the URI in `taskdef` differs from the URI in `xmlns:company`, Ant cannot treat them as the same task definition.
 
-`taskdef` dùng để đăng ký task. Với data type mở rộng, Ant có cơ chế tương ứng là `typedef`. Cả hai đều có thể gắn định nghĩa với namespace URI để tránh xung đột tên.
+`taskdef` is used to register tasks. For custom datatypes, Ant provides the corresponding `typedef` mechanism. Both can bind definitions to a namespace URI to prevent name collisions.
 
-## 3. Vì sao phải dùng URI thay vì chỉ dùng prefix?
+## 3. Why Use a URI Instead of Just a Prefix?
 
-Prefix phụ thuộc vào cách người viết buildfile chọn tên và phạm vi khai báo. Thư viện không nên phụ thuộc vào bí danh mà người dùng chọn trong file XML. URI cung cấp định danh ổn định hơn.
+A prefix depends on the naming choices and declaration scope of whoever writes the buildfile. Libraries should not depend on which alias a user picks in an XML file. A URI provides a more stable identifier.
 
-Ví dụ, một nhóm có thể dùng prefix `company`:
+For example, one team might use the prefix `company`:
 
 ```xml
 <project xmlns:company="urn:example:ant:tasks">
@@ -131,7 +131,7 @@ Ví dụ, một nhóm có thể dùng prefix `company`:
 </project>
 ```
 
-Nhóm khác có thể thích prefix ngắn hơn:
+Another team might prefer a shorter prefix:
 
 ```xml
 <project xmlns:c="urn:example:ant:tasks">
@@ -139,22 +139,22 @@ Nhóm khác có thể thích prefix ngắn hơn:
 </project>
 ```
 
-Hai buildfile vẫn tham chiếu cùng task definition nếu URI và local name giữ nguyên. Vì thế, khi đăng ký task, thuộc tính `uri` phải nhận giá trị URI đầy đủ, không nhận tên prefix:
+Both buildfiles still refer to the same task definition as long as the URI and local name remain the same. Therefore, when registering a task, the `uri` attribute must receive the full URI value, not the prefix name:
 
 ```xml
-<!-- Đúng: dùng URI đã khai báo trong xmlns -->
+<!-- Correct: use the URI declared in xmlns -->
 <taskdef name="hello"
          classname="com.example.ant.HelloTask"
          uri="urn:example:ant:tasks" />
 ```
 
-`company` chỉ là bí danh trong một tài liệu XML; nó không phải namespace URI. Đổi prefix không yêu cầu đổi đăng ký task, miễn là prefix mới vẫn trỏ tới đúng URI.
+`company` is only an alias inside one XML document; it is not the namespace URI. Changing the prefix does not require changing the task registration, provided the new prefix still points to the same URI.
 
-## 4. Dùng Antlib để đóng gói nhiều task
+## 4. Using Antlib to Package Multiple Tasks
 
-Khi thư viện cung cấp nhiều task hoặc data type, khai báo từng `taskdef` trong mọi buildfile sẽ lặp lại cấu hình. Ant hỗ trợ Antlib để đóng gói các định nghĩa vào một resource XML có tên `antlib.xml`.
+When a library provides many tasks or datatypes, declaring individual `taskdef` elements in every buildfile creates repetitive configuration. Ant supports Antlib to package definitions into an XML resource named `antlib.xml`.
 
-Giả sử thư viện có cấu trúc JAR như sau:
+Suppose a library has the following JAR structure:
 
 ```text
 company-ant-tasks.jar
@@ -165,7 +165,7 @@ company-ant-tasks.jar
             └── antlib.xml
 ```
 
-Nội dung `com/example/ant/antlib.xml`:
+Contents of `com/example/ant/antlib.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -176,7 +176,7 @@ Nội dung `com/example/ant/antlib.xml`:
 </antlib>
 ```
 
-Buildfile có thể khai báo namespace theo quy ước `antlib:`:
+The buildfile can declare the namespace using the `antlib:` convention:
 
 ```xml
 <project name="antlib-example"
@@ -189,9 +189,9 @@ Buildfile có thể khai báo namespace theo quy ước `antlib:`:
 </project>
 ```
 
-Với URI `antlib:com.example.ant`, Ant có thể tìm descriptor theo package tương ứng là `com/example/ant/antlib.xml` trên classpath. Khi dùng cơ chế tự nạp này, JAR chứa descriptor và các lớp task phải có mặt trong classpath của Ant.
+With the URI `antlib:com.example.ant`, Ant can look up the descriptor according to the corresponding package path `com/example/ant/antlib.xml` on the classpath. When using this automatic loading mechanism, the JAR containing the descriptor and task classes must be present on Ant's classpath.
 
-Cũng có thể yêu cầu Ant nạp descriptor một cách tường minh bằng `taskdef`:
+You can also instruct Ant to load the descriptor explicitly with `taskdef`:
 
 ```xml
 <project name="antlib-explicit"
@@ -208,13 +208,13 @@ Cũng có thể yêu cầu Ant nạp descriptor một cách tường minh bằng
 </project>
 ```
 
-Ở đây `resource` là đường dẫn resource trên classpath, còn `uri` là namespace mà các định nghĩa trong descriptor được đăng ký vào. Hai giá trị có liên hệ theo quy ước Antlib, nhưng chúng phục vụ hai mục đích khác nhau: `resource` giúp tìm file mô tả; `uri` định danh namespace mà buildfile sử dụng.
+Here `resource` is the resource path on the classpath, while `uri` is the namespace into which the definitions in the descriptor are registered. The two values are related by the Antlib convention, yet serve two distinct purposes: `resource` locates the descriptor file; `uri` identifies the namespace used by the buildfile.
 
-`antlib:` là quy ước namespace đặc biệt của Ant, không có nghĩa Ant sẽ gửi HTTP request tới một máy chủ. Ví dụ `antlib:com.example.ant` được ánh xạ theo package thành resource trên classpath. Với URI thông thường như `urn:example:ant:tasks`, cần đăng ký task bằng `taskdef` hoặc cơ chế tương ứng để Ant biết implementation.
+`antlib:` is a special Ant namespace convention and does not mean Ant sends an HTTP request to a server. For example, `antlib:com.example.ant` maps by package name to a resource on the classpath. For regular URIs like `urn:example:ant:tasks`, you must register the task with `taskdef` or an equivalent mechanism so Ant knows the implementation.
 
-## 5. Phạm vi khai báo namespace và default namespace
+## 5. Namespace Declaration Scope and Default Namespaces
 
-Khai báo namespace có hiệu lực từ phần tử chứa khai báo xuống các phần tử con. Vì vậy, đặt `xmlns:company` trên `project` giúp mọi `target` bên trong sử dụng được prefix đó:
+A namespace declaration takes effect from the element containing the declaration down through its child elements. Therefore, placing `xmlns:company` on `project` makes that prefix available to all `target` elements inside:
 
 ```xml
 <project xmlns:company="urn:example:ant:tasks">
@@ -228,11 +228,11 @@ Khai báo namespace có hiệu lực từ phần tử chứa khai báo xuống c
 </project>
 ```
 
-Có thể khai báo prefix ở một phần tử con nếu chỉ muốn giới hạn phạm vi sử dụng. Một prefix cũng có thể được khai báo lại trong phạm vi lồng nhau; khi đó khai báo gần phần tử hơn sẽ được áp dụng cho phần tử nằm trong phạm vi đó.
+You can declare a prefix on a child element if you want to limit its scope. A prefix can also be redeclared in a nested scope; in that case, the declaration closest to the element applies within that scope.
 
-XML còn hỗ trợ default namespace qua thuộc tính `xmlns` không có hậu tố prefix. Tuy nhiên, khi viết Ant buildfile, nên giữ task Ant cốt lõi ở dạng không prefix và dùng prefix riêng cho task mở rộng. Việc đặt default namespace trên `project` có thể khiến những phần tử vốn được hiểu là task cốt lõi bị đưa sang namespace khác, làm Ant không phân giải được chúng như mong muốn.
+XML also supports a default namespace via an `xmlns` attribute with no prefix suffix. However, when writing Ant buildfiles, keep core Ant tasks unprefixed and use a dedicated prefix for extension tasks. Setting a default namespace on `project` can move elements intended as core tasks into a different namespace, preventing Ant from resolving them as expected.
 
-Ví dụ dễ đọc và ít gây nhầm lẫn:
+Readable, unambiguous example:
 
 ```xml
 <project xmlns:company="urn:example:ant:tasks">
@@ -243,47 +243,47 @@ Ví dụ dễ đọc và ít gây nhầm lẫn:
 </project>
 ```
 
-`target` và `mkdir` vẫn được viết theo cú pháp task cốt lõi; chỉ task mở rộng mới dùng prefix `company`.
+`target` and `mkdir` remain written with core task syntax; only the extension task uses the `company` prefix.
 
-## 6. Quy tắc chọn namespace URI
+## 6. Rules for Choosing a Namespace URI
 
-Khi tự thiết kế namespace cho thư viện task, nên chọn URI ổn định, có khả năng phân biệt với thư viện khác và giữ nguyên trong các phiên bản tương thích.
+When designing a namespace for your own task library, choose a stable URI that distinguishes it from other libraries and remains unchanged across compatible releases.
 
-Một số lựa chọn thường gặp:
+Common choices include:
 
-| Dạng URI | Ví dụ | Cách dùng |
+| URI form | Example | Usage |
 |---|---|---|
-| URN tự đặt | `urn:example:ant:tasks` | Định danh namespace rõ ràng; đăng ký trực tiếp bằng `taskdef uri` |
-| Antlib theo package | `antlib:com.example.ant` | Dùng quy ước Antlib để tìm `com/example/ant/antlib.xml` trên classpath |
-| URI theo tên miền | `https://example.com/ant/tasks` | Có thể dùng làm định danh ổn định; không cần máy chủ phục vụ XML chỉ để parser nhận diện namespace |
+| Custom URN | `urn:example:ant:tasks` | Explicit namespace identifier; registered directly with `taskdef uri` |
+| Package-based Antlib | `antlib:com.example.ant` | Uses the Antlib convention to locate `com/example/ant/antlib.xml` on the classpath |
+| Domain-based URI | `https://example.com/ant/tasks` | Can serve as a stable identifier; no server needs to host XML just for the parser to recognize the namespace |
 
-Trong dự án thực tế, tránh dùng URI quá chung như `tasks` hoặc `custom`. Một URI có tính duy nhất giúp giảm khả năng hai thư viện vô tình dùng cùng namespace. Khi đã phát hành thư viện, không nên đổi URI tùy tiện vì buildfile của người dùng có thể đang khai báo và tham chiếu URI cũ.
+In real projects, avoid overly generic URIs like `tasks` or `custom`. A unique URI reduces the chance that two libraries accidentally share the same namespace. Once a library is released, avoid changing its URI arbitrarily because users' buildfiles may already declare and reference the old URI.
 
-Prefix nên ngắn, dễ hiểu và nhất quán trong cùng buildfile. Prefix có thể khác giữa các dự án; URI mới là giá trị cần được giữ ổn định.
+Prefixes should be short, clear, and consistent within a buildfile. Prefixes may vary across projects; it is the URI that must remain stable.
 
-## 7. Lỗi thường gặp khi cấu hình namespace
+## 7. Common Errors When Configuring Namespaces
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to check |
 |---|---|---|
-| Ant không nhận ra phần tử có prefix | Chưa đăng ký task hoặc Antlib chưa được nạp | Kiểm tra `taskdef`, `typedef`, descriptor và classpath |
-| Task đã đăng ký nhưng lời gọi có prefix vẫn lỗi | URI trong `xmlns` khác URI trong `taskdef` | So sánh nguyên văn hai giá trị URI |
-| Đổi prefix thì buildfile lỗi | Prefix mới chưa được khai báo hoặc khai báo trong phạm vi không bao phủ phần tử | Kiểm tra `xmlns:prefix` trên `project` hoặc phần tử cha phù hợp |
-| Task class không được tìm thấy | JAR chứa task không có trong classpath hoặc sai tên lớp | Kiểm tra `classname`, đường dẫn JAR và dependency của task |
-| Ant không tìm thấy Antlib descriptor | Resource không nằm đúng đường dẫn hoặc JAR chưa có trên classpath | Kiểm tra `antlib.xml`, đường dẫn resource và package tương ứng với URI `antlib:` |
-| Task cốt lõi không còn được phân giải như trước | Default namespace đã làm thay đổi namespace của các phần tử không prefix | Dùng prefix riêng cho task mở rộng và giữ task cốt lõi không prefix |
+| Ant does not recognize a prefixed element | Task is not registered or Antlib has not been loaded | Check `taskdef`, `typedef`, descriptor, and classpath |
+| Task is registered, but prefixed invocation still fails | URI in `xmlns` differs from URI in `taskdef` | Compare the two URI strings verbatim |
+| Changing the prefix breaks the buildfile | The new prefix is undeclared or declared in a scope not covering the element | Check `xmlns:prefix` on `project` or the appropriate parent element |
+| Task class cannot be found | JAR containing the task is missing from classpath or class name is wrong | Check `classname`, JAR path, and task dependencies |
+| Ant cannot find the Antlib descriptor | Resource is not at the expected path or JAR is not on the classpath | Check `antlib.xml`, resource path, and package matching the `antlib:` URI |
+| Core tasks no longer resolve as before | A default namespace shifted unprefixed elements to another namespace | Use an explicit prefix for extension tasks and keep core tasks unprefixed |
 
-Khi gặp lỗi, nên lần lượt kiểm tra tên phần tử, prefix, URI được prefix trỏ tới, local name trong định nghĩa và nơi Ant tải implementation. Cách kiểm tra này tách được lỗi cú pháp XML khỏi lỗi đăng ký task hoặc lỗi classpath.
+When troubleshooting, check in order: the element name, prefix, URI targeted by the prefix, local name in the definition, and where Ant loads the implementation. This order separates XML syntax errors from task registration or classpath issues.
 
-## 8. Trình tự cấu hình một task có namespace
+## 8. Sequence for Configuring a Namespaced Task
 
-Khi thêm một task mở rộng vào buildfile, có thể thực hiện theo trình tự sau:
+When adding an extension task to a buildfile, follow this sequence:
 
-1. Xác định task thuộc thư viện nào và thư viện cung cấp task trực tiếp hay qua Antlib.
-2. Chọn hoặc đọc namespace URI mà thư viện công bố. Nếu thư viện dùng Antlib, lấy đúng URI `antlib:...` theo package của nó.
-3. Khai báo một prefix dễ đọc trên `project` hoặc phần tử cha thích hợp, ví dụ `xmlns:company="urn:example:ant:tasks"`.
-4. Đăng ký task bằng `taskdef` với `name`, `classname` và cùng `uri`, hoặc nạp Antlib descriptor tương ứng.
-5. Bảo đảm JAR và các dependency cần thiết có trong classpath của Ant.
-6. Gọi task bằng phần tử có prefix và local name đúng, ví dụ `<company:hello />`.
-7. Chạy buildfile và kiểm tra thông báo lỗi nếu Ant không phân giải được namespace hoặc implementation.
+1. Identify which library owns the task and whether the library provides it directly or via Antlib.
+2. Choose or look up the namespace URI published by the library. If the library uses Antlib, take the exact `antlib:...` URI matching its package.
+3. Declare a readable prefix on `project` or an appropriate parent element, such as `xmlns:company="urn:example:ant:tasks"`.
+4. Register the task via `taskdef` with `name`, `classname`, and the same `uri`, or load the corresponding Antlib descriptor.
+5. Ensure the JAR and required dependencies are present on Ant's classpath.
+6. Invoke the task using an element with the proper prefix and local name, such as `<company:hello />`.
+7. Run the buildfile and check error messages if Ant cannot resolve the namespace or implementation.
 
-Điểm cần nhớ là định danh task trong namespace được hình thành từ URI và local name. Prefix chỉ giúp viết tên đó trong XML. Khi hai phần này được khai báo nhất quán và implementation đã được nạp, Ant có thể phân biệt task mở rộng với task cùng tên đến từ namespace khác mà buildfile vẫn giữ được cấu trúc XML rõ ràng.
+Remember that a task's identity in a namespace is formed by its URI and local name. The prefix only serves to write that name in XML. When both parts are declared consistently and the implementation is loaded, Ant can distinguish extension tasks from same-named tasks in other namespaces while keeping the buildfile's XML structure clean.

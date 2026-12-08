@@ -1,22 +1,22 @@
-# Luồng ảo Java: mối liên hệ với I/O chặn và mô hình phản ứng
+# Java Virtual Threads: Relationship to Blocking I/O and the Reactive Model
 
-Trong lập trình máy chủ, một yêu cầu thường phải chờ nhiều thao tác I/O: truy vấn cơ sở dữ liệu, gọi dịch vụ HTTP, đọc tệp hoặc nhận dữ liệu từ socket. Trong lúc chờ, CPU có thể rảnh nhưng luồng thực thi vẫn bị chiếm dụng. Đây là điểm giao nhau giữa ba cách tổ chức xử lý bất đồng bộ: luồng nền tảng truyền thống, luồng ảo của Java và mô hình phản ứng dựa trên luồng dữ liệu.
+In server programming, a single request often waits on multiple I/O operations: querying a database, calling an HTTP service, reading a file, or receiving socket data. While waiting, the CPU may be idle yet the execution thread remains occupied. This is the intersection of three ways to organize asynchronous work: traditional platform threads, Java virtual threads, and the reactive model based on data streams.
 
-Bài học thuộc chương **Bất đồng bộ** của module **REACTIVE_PROGRAMMING**. Module giúp người học hiểu các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams, đồng thời thực hành Mono, Flux, toán tử, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Luồng ảo là một lựa chọn ở tầng thực thi có thể giúp mã xử lý I/O chặn mở rộng tốt hơn; chúng có quan hệ với mô hình phản ứng ở cách giải quyết bài toán chờ I/O, nhưng hai khái niệm không thay thế trực tiếp cho nhau.
+This lesson belongs to the **Asynchronous Programming** chapter of the **REACTIVE_PROGRAMMING** module. The module helps learners understand asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure, while practicing `Mono`, `Flux`, operators, schedulers, error handling, and pipeline testing in the Java ecosystem. Virtual threads are an execution-layer option that helps blocking I/O code scale better; they relate to the reactive model in addressing the I/O waiting problem, though the two concepts do not directly replace one another.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao I/O chặn làm giới hạn khả năng phục vụ đồng thời khi mỗi yêu cầu chiếm một luồng nền tảng.
-- Mô tả cách JVM lập lịch luồng ảo trên các luồng nền tảng và vì sao một luồng ảo có thể nhường luồng nền tảng trong lúc chờ.
-- Dùng executor tạo một luồng ảo cho mỗi tác vụ I/O chặn.
-- Phân biệt khả năng mở rộng nhờ luồng ảo với backpressure của Reactive Streams.
-- Chọn cách tiếp cận phù hợp cho hệ thống dùng thư viện chặn, hệ thống reactive và hệ thống kết hợp cả hai.
+- Explain why blocking I/O limits concurrency when each request occupies a platform thread.
+- Describe how the JVM schedules virtual threads onto platform threads and why a virtual thread can yield its platform thread while waiting.
+- Use an executor that creates one virtual thread per blocking I/O task.
+- Distinguish scalability gained from virtual threads from Reactive Streams backpressure.
+- Choose a suitable approach for systems using blocking libraries, reactive systems, and hybrid systems.
 
-## 1. Vì sao I/O chặn gây áp lực lên luồng?
+## 1. Why Does Blocking I/O Put Pressure on Threads?
 
-Hãy xét một yêu cầu cần lấy thông tin khách hàng và danh sách đơn hàng:
+Consider a request that needs to fetch customer information and a list of orders:
 
 ~~~java
 Customer customer = customerRepository.findById(customerId);
@@ -24,21 +24,21 @@ List<Order> orders = orderRepository.findByCustomerId(customerId);
 return new Dashboard(customer, orders);
 ~~~
 
-Hai lời gọi repository có thể phải chờ cơ sở dữ liệu phản hồi. Với API JDBC chặn, luồng gọi sẽ dừng tại lời gọi truy vấn cho đến khi có kết quả, xảy ra lỗi hoặc hết thời gian chờ. Nếu hai truy vấn độc lập, việc gọi tuần tự còn làm tăng tổng thời gian phản hồi; ta có thể cho chúng chạy đồng thời, nhưng cách tổ chức luồng quyết định hệ thống chịu được bao nhiêu yêu cầu cùng lúc.
+Both repository calls may have to wait for the database to respond. With a blocking JDBC API, the calling thread pauses at the query call until a result arrives, an error occurs, or the call times out. If the two queries are independent, calling them sequentially also increases total response time; we can run them concurrently, yet thread organization governs how many requests the system can sustain at once.
 
-Trong mô hình truyền thống, mỗi yêu cầu thường được xử lý bởi một luồng nền tảng (platform thread). Luồng nền tảng gắn với tài nguyên của hệ điều hành và có chi phí tạo, duy trì stack cùng chuyển đổi ngữ cảnh. Khi số yêu cầu đồng thời tăng cao, tạo quá nhiều luồng nền tảng có thể tiêu thụ bộ nhớ và làm bộ lập lịch của hệ điều hành chịu thêm áp lực.
+In the traditional model, each request is typically handled by a platform thread. Platform threads map to OS resources and incur costs for creation, stack memory, and context switching. As concurrent requests grow, creating too many platform threads consumes memory and places additional load on the OS scheduler.
 
-Một thread pool giới hạn số luồng nền tảng để kiểm soát tài nguyên. Tuy nhiên, khi tất cả luồng trong pool đều đang chờ I/O, tác vụ mới phải xếp hàng dù CPU có thể đang rảnh. Tăng kích thước pool chỉ đẩy giới hạn đi xa hơn và có thể khiến tài nguyên phía cơ sở dữ liệu hoặc dịch vụ phụ thuộc bị quá tải.
+A thread pool caps the number of platform threads to control resources. However, when every thread in the pool is waiting on I/O, incoming tasks must queue even if CPU cores sit idle. Increasing pool size merely pushes the limit further out and can overload database or downstream service resources.
 
-Vấn đề cốt lõi không phải là thao tác chờ luôn xấu. Vấn đề là một thao tác chờ đang giữ một tài nguyên thực thi đắt đỏ trong toàn bộ thời gian chờ.
+The core issue is not that waiting is inherently bad. The issue is that a waiting operation holds onto an expensive execution resource for the entire wait duration.
 
-## 2. Luồng ảo giải quyết thời gian chờ như thế nào?
+## 2. How Do Virtual Threads Address Wait Time?
 
-Luồng ảo (virtual thread) là luồng nhẹ do JVM quản lý, được chuẩn hóa từ Java 21. JVM lập lịch nhiều luồng ảo lên một tập nhỏ hơn các luồng nền tảng, còn gọi là carrier thread. Vì vậy, một luồng ảo không cần gắn cố định với một luồng hệ điều hành trong suốt vòng đời của nó.
+A virtual thread is a lightweight thread managed by the JVM, standardized starting in Java 21. The JVM schedules many virtual threads onto a smaller set of platform threads, known as carrier threads. Consequently, a virtual thread does not remain permanently pinned to a single OS thread throughout its lifetime.
 
-Khi một luồng ảo thực hiện thao tác chặn được JDK hỗ trợ, chẳng hạn một số thao tác I/O hoặc thao tác chờ, JVM có thể tháo (unmount) luồng ảo khỏi carrier thread. Carrier thread sau đó có thể chạy một luồng ảo khác trong khi luồng trước tiếp tục chờ. Khi kết quả sẵn sàng, luồng ảo được lập lịch để tiếp tục từ điểm đã tạm dừng.
+When a virtual thread performs a JDK-supported blocking operation—such as certain I/O or waiting operations—the JVM can unmount the virtual thread from its carrier thread. The carrier thread can then run another virtual thread while the first continues waiting. Once the result is ready, the virtual thread is scheduled to resume from where it paused.
 
-Điều này cho phép giữ phong cách lập trình tuần tự quen thuộc:
+This allows keeping the familiar sequential programming style:
 
 ~~~java
 String response = httpClient.send(
@@ -49,11 +49,11 @@ String response = httpClient.send(
 Customer customer = customerRepository.findById(customerId);
 ~~~
 
-Nếu các lời gọi chặn này chạy trên luồng ảo và đường gọi sử dụng các API có khả năng nhường carrier thread, JVM có thể quản lý số lượng lớn tác vụ đang chờ mà không cần một luồng nền tảng riêng cho từng tác vụ.
+If these blocking calls run on virtual threads and the call path uses APIs capable of yielding the carrier thread, the JVM can manage large numbers of waiting tasks without dedicating one platform thread per task.
 
-### Tạo một luồng ảo cho mỗi tác vụ
+### Creating One Virtual Thread per Task
 
-Java cung cấp **Executors.newVirtualThreadPerTaskExecutor()** để tạo executor khởi chạy một luồng ảo cho mỗi tác vụ được gửi vào:
+Java provides **Executors.newVirtualThreadPerTaskExecutor()** to create an executor that spawns a virtual thread for each submitted task:
 
 ~~~java
 ExecutorService ioExecutor =
@@ -68,7 +68,7 @@ try {
         () -> orderRepository.findByCustomerId(customerId)
     );
 
-    // Hai truy vấn đã được gửi đi và có thể chạy đồng thời.
+    // Both queries have been submitted and can proceed concurrently.
     Customer customer = customerFuture.get();
     List<Order> orders = ordersFuture.get();
 
@@ -78,23 +78,23 @@ try {
 }
 ~~~
 
-Ví dụ giả định hai repository sử dụng API chặn và các kiểu dữ liệu đã được khai báo. Hai tác vụ được gửi đi trước khi lấy kết quả, do đó chúng có thể tiến hành đồng thời. **Future.get()** chờ kết quả của từng tác vụ; nếu luồng gọi cũng là luồng ảo, thao tác chờ có thể nhường carrier thread theo cơ chế lập lịch của JVM.
+This example assumes both repositories use blocking APIs and the relevant types are declared. Both tasks are submitted before retrieving results, allowing them to proceed concurrently. **Future.get()** waits for each task's outcome; if the calling thread is itself a virtual thread, waiting can yield its carrier thread per JVM scheduling.
 
-Trong ứng dụng thực tế, hãy quản lý vòng đời executor theo vòng đời thành phần hoặc ứng dụng. Không cần tạo một executor mới cho từng yêu cầu HTTP. Đóng executor khi thành phần sở hữu nó dừng hoạt động để các tác vụ được xử lý và tài nguyên được giải phóng đúng lúc.
+In production applications, manage executor lifecycles alongside the owning component or application lifecycle. There is no need to create a new executor per HTTP request. Close the executor when its owning component shuts down so pending tasks are handled and resources are released promptly.
 
-Một điểm quan trọng: executor này không tạo một pool nhỏ để tái sử dụng các luồng ảo. Nó tạo luồng ảo mới cho từng tác vụ. Mô hình đó phù hợp với nguyên tắc **mỗi tác vụ một luồng**; không nên áp dụng thói quen điều chỉnh kích thước thread pool nền tảng một cách máy móc cho luồng ảo.
+An important point: this executor does not maintain a small pool to reuse virtual threads. It creates a new virtual thread per task. That fits the **one thread per task** principle; do not mechanically apply platform thread-pool sizing habits to virtual threads.
 
-### Luồng ảo không làm CPU chạy nhanh hơn
+### Virtual Threads Do Not Make the CPU Faster
 
-Luồng ảo chủ yếu giúp tổ chức nhiều tác vụ có thời gian chờ I/O. Chúng không làm một phép tính CPU-bound chạy nhanh hơn và không tạo thêm năng lực xử lý CPU. Nếu tác vụ chủ yếu tính toán, số tác vụ chạy đồng thời vẫn cần được điều phối phù hợp với số lõi CPU và đặc điểm tải.
+Virtual threads mainly help organize many tasks involving I/O wait time. They do not speed up CPU-bound calculations or add CPU compute capacity. If tasks are primarily computational, concurrency still must align with CPU core counts and load characteristics.
 
-Cũng không nên hiểu rằng có thể tạo vô hạn tác vụ mà không cần giới hạn. Bản thân luồng ảo nhẹ hơn luồng nền tảng, nhưng mỗi tác vụ vẫn tiêu thụ bộ nhớ và có thể giữ tài nguyên ứng dụng. Đặc biệt, cơ sở dữ liệu, connection pool, API bên ngoài và giới hạn quota vẫn có dung lượng hữu hạn.
+Nor should you assume unlimited tasks can be spawned without bounds. Although virtual threads are lighter than platform threads, each task still consumes memory and can hold application resources. In particular, databases, connection pools, external APIs, and quotas still have finite capacities.
 
-## 3. Giới hạn tài nguyên khi dùng luồng ảo
+## 3. Bounding Resources When Using Virtual Threads
 
-Luồng ảo giúp giảm chi phí của việc chờ, nhưng không tự động bảo vệ các hệ thống phía sau. Nếu một dịch vụ có thể xử lý tối đa 40 lời gọi đồng thời, gửi 5.000 tác vụ đến dịch vụ đó vẫn có thể gây nghẽn dù 5.000 tác vụ đang chạy trên luồng ảo.
+Virtual threads lower the cost of waiting, yet they do not automatically protect downstream systems. If a service can process at most 40 concurrent calls, sending 5,000 tasks to it can still create bottlenecks even if all 5,000 tasks run on virtual threads.
 
-Hãy giới hạn tài nguyên tại đúng điểm bị giới hạn. Ví dụ sau dùng **Semaphore** để giới hạn số lời gọi đồng thời đến một dịch vụ phụ thuộc:
+Bound resources at the exact constrained point. The following example uses a **Semaphore** to cap concurrent calls to a dependent service:
 
 ~~~java
 private final Semaphore partnerPermits = new Semaphore(40);
@@ -109,44 +109,44 @@ String callPartner(Request request) throws InterruptedException {
 }
 ~~~
 
-Mỗi tác vụ vẫn có thể chạy trên một luồng ảo, nhưng chỉ tối đa 40 tác vụ đi qua vùng gọi dịch vụ cùng lúc. Trong ứng dụng thực, cần kết hợp giới hạn đồng thời với timeout, xử lý hủy tác vụ và chính sách lỗi phù hợp. Nếu dùng connection pool, hãy hiểu kích thước pool và thời gian giữ connection để tránh tạo hàng đợi quá lớn trước pool.
+Each task can still run on a virtual thread, yet at most 40 tasks enter the service call region simultaneously. In real applications, pair concurrency limits with timeouts, cancellation handling, and error policies. When using connection pools, understand pool sizes and connection hold times to avoid building massive queues in front of the pool.
 
-Một số điểm cần quan sát khi vận hành:
+Several operational points to monitor:
 
-- **Thread-local:** luồng ảo hỗ trợ **ThreadLocal**, nhưng tạo một giá trị lớn cho mỗi luồng có thể làm tăng bộ nhớ khi có rất nhiều luồng ảo. Tránh dùng **ThreadLocal** để giữ các đối tượng nặng hoặc tài nguyên dùng chung theo cách vốn được thiết kế cho một pool nhỏ.
-- **Pinning:** trong một số phiên bản JDK cũ, luồng ảo có thể giữ carrier thread khi bị chặn bên trong vùng **synchronized**; hiện tượng này được gọi là pinning. JDK 24 cải thiện hành vi với monitor, nhưng lời gọi native hoặc foreign function vẫn có thể giữ carrier. Khi nghi ngờ pinning, hãy kiểm tra bằng công cụ quan sát phù hợp với phiên bản JDK đang chạy.
-- **Timeout và hủy:** luồng ảo không thay thế timeout cho HTTP, JDBC hoặc các lời gọi từ xa. Hãy đặt timeout ở tầng giao tiếp và xác định rõ cách dừng công việc khi yêu cầu của người dùng bị hủy.
-- **Áp lực lên hệ thống phụ thuộc:** theo dõi số connection đang dùng, hàng đợi, giới hạn đồng thời, tỷ lệ lỗi và độ trễ của cơ sở dữ liệu cũng như dịch vụ ngoài.
+- **Thread-local:** virtual threads support **ThreadLocal**, yet storing large values per thread can raise memory usage when many virtual threads exist. Avoid using **ThreadLocal** to cache heavy objects or shared resources in ways originally designed for small pools.
+- **Pinning:** on some older JDK releases, a virtual thread could hold its carrier thread when blocked inside a **synchronized** block; this is called pinning. JDK 24 improved monitor behavior, though native or foreign function calls can still pin a carrier. When suspecting pinning, inspect using diagnostic tools matching your JDK version.
+- **Timeouts and cancellation:** virtual threads do not replace timeouts for HTTP, JDBC, or remote calls. Set timeouts at the communication layer and specify how work stops when a user request is cancelled.
+- **Pressure on downstream systems:** monitor active connections, queues, concurrency bounds, error rates, and latency for databases as well as external services.
 
-Không nên bọc một lời gọi I/O dài trong khối **synchronized** nếu không cần thiết. Ngoài nguy cơ pinning trên một số JDK, việc giữ khóa trong thời gian chờ còn làm các luồng khác không thể tiến vào vùng bảo vệ.
+Avoid wrapping a long I/O call inside a **synchronized** block unnecessarily. Beyond pinning risk on certain JDK versions, holding a lock while waiting prevents other threads from entering the guarded region.
 
-## 4. Mô hình phản ứng giải quyết bài toán ở tầng nào?
+## 4. At Which Layer Does the Reactive Model Solve the Problem?
 
-Mô hình phản ứng (reactive model) tổ chức dữ liệu và sự kiện thành các luồng bất đồng bộ. Thay vì viết một lời gọi đồng bộ rồi chờ kết quả, chương trình mô tả cách dữ liệu đi qua một pipeline và cách các thành phần phối hợp khi có dữ liệu, lỗi hoặc tín hiệu hoàn tất.
+The reactive model organizes data and events into asynchronous streams. Rather than issuing a synchronous call and waiting for a result, the program describes how data flows through a pipeline and how components coordinate on items, errors, or completion signals.
 
-Reactive Streams định nghĩa hợp đồng Publisher–Subscriber với bốn vai trò chính:
+Reactive Streams defines the Publisher–Subscriber contract with four primary roles:
 
-- **Publisher:** phát dữ liệu cho subscriber đã đăng ký.
-- **Subscriber:** nhận tín hiệu đăng ký, dữ liệu, lỗi hoặc hoàn tất.
-- **Subscription:** kết nối publisher với subscriber và cho phép subscriber yêu cầu dữ liệu hoặc hủy đăng ký.
-- **Processor:** vừa là subscriber vừa là publisher, thường dùng để biến đổi hoặc chuyển tiếp luồng dữ liệu.
+- **Publisher:** emits data to subscribed subscribers.
+- **Subscriber:** receives subscription, data, error, or completion signals.
+- **Subscription:** links publisher and subscriber and lets the subscriber request items or cancel subscription.
+- **Processor:** acts as both subscriber and publisher, commonly used to transform or relay a data stream.
 
-Trình tự tín hiệu cơ bản là:
+The basic signal sequence is:
 
-1. Subscriber gọi **subscribe** trên Publisher.
-2. Publisher gọi **onSubscribe** và cung cấp một Subscription.
-3. Subscriber gọi **request(n)** để báo rằng nó sẵn sàng nhận tối đa **n** phần tử.
-4. Publisher phát dữ liệu bằng **onNext** theo nhu cầu đã được yêu cầu, hoặc kết thúc bằng **onComplete** hay **onError**.
+1. Subscriber calls **subscribe** on Publisher.
+2. Publisher calls **onSubscribe** and supplies a Subscription.
+3. Subscriber calls **request(n)** to announce readiness for up to **n** items.
+4. Publisher emits data via **onNext** according to requested demand, or terminates with **onComplete** or **onError**.
 
-Subscriber cũng có thể gọi **cancel()** để dừng việc nhận thêm dữ liệu. Sau tín hiệu kết thúc, publisher không được tiếp tục phát **onNext** cho subscription đó.
+The Subscriber can also call **cancel()** to stop receiving further data. After a terminal signal, the publisher must not continue emitting **onNext** for that subscription.
 
-### Backpressure là điểm khác biệt quan trọng
+### Backpressure Is a Key Differentiator
 
-Backpressure là cơ chế để bên tiêu thụ điều tiết lượng dữ liệu mà bên phát được phép gửi. Subscriber có thể yêu cầu từng phần dữ liệu theo khả năng xử lý của mình, thay vì để producer đẩy dữ liệu nhanh hơn consumer có thể tiếp nhận.
+Backpressure is the mechanism allowing the consumer to regulate how much data the producer may send. A subscriber can request slices of data matching its processing capacity, instead of letting a producer push data faster than the consumer can absorb.
 
-Trong Project Reactor, **Mono<T>** biểu diễn tối đa một phần tử, còn **Flux<T>** biểu diễn từ không đến nhiều phần tử. Cả hai triển khai các hợp đồng Reactive Streams và cung cấp toán tử để kết hợp, biến đổi, lọc hoặc xử lý lỗi.
+In Project Reactor, **Mono<T>** represents at most one element, while **Flux<T>** represents zero to many elements. Both implement Reactive Streams contracts and provide operators to combine, transform, filter, or handle errors.
 
-Ví dụ, nếu hai repository trả về **Mono**, có thể kết hợp kết quả mà không gọi API chặn:
+For example, if two repositories return **Mono**, results can be combined without calling blocking APIs:
 
 ~~~java
 Mono<Dashboard> dashboard =
@@ -159,9 +159,9 @@ Mono<Dashboard> dashboard =
     );
 ~~~
 
-**Mono.zip** đăng ký vào hai nguồn và tạo kết quả tổng hợp khi cả hai nguồn cung cấp giá trị. Ví dụ giả định repository là reactive repository và trả về **Mono<Customer>** cùng **Mono<List<Order>>**. Nếu repository thực tế dùng JDBC chặn, đoạn mã trên không tự biến JDBC thành I/O không chặn.
+**Mono.zip** subscribes to both sources and produces the combined result once both provide values. The example assumes the repositories are reactive repositories returning **Mono<Customer>** and **Mono<List<Order>>**. If the actual repositories use blocking JDBC, the snippet above does not magically turn JDBC into non-blocking I/O.
 
-Với một luồng nhiều phần tử, có thể giới hạn số tác vụ con đang được xử lý đồng thời:
+For a multi-element stream, you can limit how many inner tasks run concurrently:
 
 ~~~java
 Flux<Customer> customers =
@@ -169,48 +169,48 @@ Flux<Customer> customers =
         .flatMap(customerClient::findById, 32);
 ~~~
 
-Tham số **32** giới hạn số inner publisher được **flatMap** đăng ký đồng thời. Đây là một cách kiểm soát mức đồng thời trong pipeline; backpressure tiếp tục truyền nhu cầu qua các toán tử theo hợp đồng Reactive Streams. Giới hạn đồng thời vẫn cần được chọn theo năng lực của dịch vụ phía sau.
+The parameter **32** caps how many inner publishers **flatMap** subscribes to concurrently. This is one way to control concurrency inside a pipeline; backpressure continues propagating demand across operators under the Reactive Streams contract. Concurrency limits still must align with downstream service capacity.
 
-## 5. Luồng ảo và reactive: giống nhau và khác nhau
+## 5. Virtual Threads vs. Reactive: Similarities and Differences
 
-Cả hai cách tiếp cận đều hữu ích khi ứng dụng có nhiều thao tác I/O và cần phục vụ nhiều công việc cùng lúc. Khác biệt nằm ở cách biểu diễn công việc và cơ chế điều tiết.
+Both approaches are useful when an application performs many I/O operations and needs to serve many concurrent tasks. The difference lies in how work is expressed and how rate control works.
 
-| Khía cạnh | Luồng ảo | Mô hình reactive |
+| Aspect | Virtual threads | Reactive model |
 |---|---|---|
-| Cách viết | Tuần tự, mệnh lệnh; mỗi tác vụ có thể chạy trên một luồng ảo | Khai báo pipeline bất đồng bộ bằng Publisher và các toán tử |
-| I/O chặn | Có thể giữ cách gọi chặn quen thuộc; JVM nhường carrier khi API hỗ trợ | Thường dùng API I/O không chặn để không giữ luồng xử lý trong lúc chờ |
-| Điều tiết dữ liệu | Không có backpressure tự động; cần semaphore, giới hạn đồng thời, queue hoặc cơ chế admission | Reactive Streams có **request(n)** và **cancel()** để truyền nhu cầu và hủy |
-| Mô hình lỗi | Exception, **try/catch**, **Future** hoặc cơ chế hủy tác vụ | Tín hiệu **onError** và toán tử xử lý lỗi trong pipeline |
-| Tích hợp thư viện | Thuận tiện với thư viện đồng bộ như JDBC hoặc client chặn | Phù hợp với thư viện hỗ trợ reactive và pipeline dữ liệu liên tục |
-| Điểm cần chú ý | Giới hạn tài nguyên phụ thuộc, ThreadLocal, pinning và vòng đời executor | Scheduler, hủy subscription, backpressure, xử lý lỗi và tránh gọi chặn trên event loop |
+| Authoring style | Sequential, imperative; each task can run on one virtual thread | Declarative asynchronous pipelines using Publishers and operators |
+| Blocking I/O | Can keep familiar blocking calls; JVM yields carrier when API supports it | Typically uses non-blocking I/O APIs so processing threads are not held waiting |
+| Flow control | No automatic backpressure; needs semaphores, concurrency bounds, queues, or admission control | Reactive Streams provides **request(n)** and **cancel()** for demand propagation and cancellation |
+| Error model | Exceptions, **try/catch**, **Future**, or task cancellation | **onError** signals and in-pipeline error-handling operators |
+| Library integration | Convenient with synchronous libraries like JDBC or blocking clients | Suited to reactive-enabled libraries and continuous data pipelines |
+| Watchouts | Downstream resource limits, ThreadLocal, pinning, executor lifecycles | Schedulers, subscription cancellation, backpressure, error handling, avoiding blocking calls on event loops |
 
-Có thể hình dung luồng ảo giúp giảm chi phí của việc **chờ trong một tác vụ**, còn reactive cung cấp một hợp đồng để **truyền dữ liệu và nhu cầu qua cả pipeline**. Hai hướng có thể cùng xuất hiện trong một hệ thống, nhưng cần xác định ranh giới rõ ràng.
+You can think of virtual threads as reducing the cost of **waiting inside a task**, whereas reactive provides a contract for **propagating data and demand across an entire pipeline**. Both approaches can coexist in one system, provided boundaries are clearly defined.
 
-### Khi nào nên chọn luồng ảo?
+### When to Choose Virtual Threads
 
-Luồng ảo thường phù hợp khi:
+Virtual threads are usually well suited when:
 
-- Ứng dụng hiện tại dùng JDBC, thư viện HTTP chặn hoặc API đồng bộ khác.
-- Mỗi yêu cầu có quy trình xử lý dễ diễn đạt bằng các bước tuần tự.
-- Đội ngũ muốn tăng khả năng phục vụ đồng thời mà không phải chuyển toàn bộ mã sang chuỗi callback hoặc pipeline reactive.
-- Tác vụ chủ yếu chờ I/O và các dịch vụ phụ thuộc có thể được bảo vệ bằng giới hạn đồng thời, timeout và connection pool.
+- The existing application uses JDBC, blocking HTTP libraries, or other synchronous APIs.
+- Each request has a workflow naturally expressed as sequential steps.
+- The team wants higher concurrency without rewriting the entire codebase into callback chains or reactive pipelines.
+- Work is largely I/O-bound and dependencies can be protected with concurrency bounds, timeouts, and connection pools.
 
-### Khi nào nên chọn reactive?
+### When to Choose Reactive
 
-Reactive thường phù hợp khi:
+Reactive is usually well suited when:
 
-- Dữ liệu đến liên tục, cần xử lý theo luồng hoặc kết hợp nhiều nguồn sự kiện.
-- Hệ thống cần backpressure xuyên suốt để điều tiết producer và consumer.
-- Các thư viện giao tiếp, truy cập dữ liệu và thành phần trong pipeline đều hỗ trợ I/O không chặn.
-- Việc kết hợp, biến đổi, retry, timeout, hủy và xử lý lỗi trên một luồng dữ liệu là phần trọng tâm của nghiệp vụ.
+- Data arrives continuously, requiring stream processing or combining multiple event sources.
+- The system needs end-to-end backpressure to regulate producers and consumers.
+- Communication libraries, data-access drivers, and pipeline components all support non-blocking I/O.
+- Composing, transforming, retrying, timing out, cancelling, and handling errors across a data stream are central to the business logic.
 
-Không có lựa chọn nào luôn tốt hơn trong mọi trường hợp. Hãy xem xét kiểu tải, thư viện hiện có, yêu cầu về luồng dữ liệu, năng lực hệ thống phụ thuộc và khả năng vận hành của đội ngũ.
+Neither choice is universally superior in every scenario. Weigh workload shape, existing libraries, streaming requirements, downstream capacity, and the team's operational readiness.
 
-## 6. Kết hợp luồng ảo với hệ sinh thái reactive
+## 6. Combining Virtual Threads with the Reactive Ecosystem
 
-Một ứng dụng có thể có cả mã chặn và mã reactive. Điều cần tránh là chạy thao tác chặn tùy tiện trên event loop của framework reactive. Nếu event loop bị giữ trong một truy vấn JDBC lâu, nó không thể xử lý các sự kiện khác đúng hạn và có thể làm độ trễ tăng trên diện rộng.
+An application can contain both blocking code and reactive code. What must be avoided is running blocking operations arbitrarily on a reactive framework's event loop. If an event loop is held inside a long JDBC query, it cannot process other events on time and can widen latency across requests.
 
-Nếu buộc phải gọi thư viện chặn từ Reactor, hãy cô lập lời gọi đó trên scheduler dành cho công việc chặn:
+If you must invoke a blocking library from Reactor, isolate that call on a scheduler meant for blocking work:
 
 ~~~java
 Mono<Customer> customer =
@@ -218,54 +218,54 @@ Mono<Customer> customer =
         .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-**fromCallable** trì hoãn lời gọi đến lúc có subscription; **subscribeOn** chỉ định scheduler chạy phần nguồn của pipeline. **boundedElastic** được thiết kế để cô lập công việc có khả năng chặn với giới hạn tài nguyên riêng. Cách này giúp tránh chiếm event loop, nhưng không biến thao tác JDBC thành I/O không chặn và cũng không cung cấp backpressure cho chính cơ sở dữ liệu.
+**fromCallable** defers the call until subscription; **subscribeOn** specifies the scheduler executing the pipeline's source section. **boundedElastic** is designed to isolate potentially blocking work with its own resource limits. This avoids occupying event loops, though it does not turn JDBC operations into non-blocking I/O and does not provide backpressure to the database itself.
 
-Nếu toàn bộ đường xử lý đang dùng API chặn và nghiệp vụ được mô tả tự nhiên theo kiểu tuần tự, có thể cân nhắc dùng luồng ảo xuyên suốt tầng xử lý đó. Nếu hệ thống đã có reactive driver và pipeline cần điều tiết luồng dữ liệu, giữ pipeline reactive thường đơn giản hơn. Hãy tránh chuyển qua lại giữa hai mô hình ở quá nhiều tầng vì việc chuyển ngữ cảnh làm khó theo dõi lỗi, hủy tác vụ và thời gian chờ.
+If an entire processing path uses blocking APIs and business logic reads naturally sequentially, consider using virtual threads throughout that layer. If the system already has reactive drivers and pipelines need stream-level rate control, keeping the pipeline reactive is usually simpler. Avoid hopping back and forth between both models across too many layers, because context switching makes errors, cancellation, and timeouts harder to trace.
 
-## 7. Cách đánh giá lựa chọn trong một hệ thống thực tế
+## 7. Evaluating Choices in a Real System
 
-Khi đánh giá một thay đổi, hãy bắt đầu từ đường đi của một yêu cầu cụ thể:
+When assessing a change, trace the path of a concrete request:
 
-1. Liệt kê các thao tác I/O và xác định thao tác nào đang chặn.
-2. Xác định thư viện đang dùng là đồng bộ hay reactive; kiểm tra xem có API không chặn thực sự hay chỉ có một wrapper quanh API chặn.
-3. Đo thời gian chờ, thời gian CPU, số yêu cầu đồng thời và mức sử dụng connection pool.
-4. Nếu dùng luồng ảo, kiểm tra số tác vụ đang chờ và đặt giới hạn cho dịch vụ phụ thuộc.
-5. Nếu dùng reactive, kiểm tra nhu cầu được truyền qua pipeline, scheduler đang chạy từng đoạn và có thao tác chặn nào lọt vào event loop không.
-6. Thử tải với cả trường hợp bình thường lẫn tình huống phụ thuộc chậm, lỗi hoặc hết connection.
+1. List all I/O operations and identify which ones block.
+2. Check whether libraries in use are synchronous or reactive; verify whether an API is genuinely non-blocking or merely a wrapper around a blocking API.
+3. Measure wait time, CPU time, concurrent request counts, and connection pool utilization.
+4. When using virtual threads, monitor waiting task counts and apply bounds for dependent services.
+5. When using reactive, verify how demand propagates through the pipeline, which schedulers run each stage, and whether any blocking calls leak onto event loops.
+6. Load-test both normal conditions and scenarios where dependencies slow down, fail, or exhaust connections.
 
-Các chỉ số hữu ích gồm throughput, độ trễ p50/p95/p99, mức sử dụng CPU và heap, số lượng luồng, số connection đang dùng, độ dài hàng đợi, tỷ lệ timeout và lỗi. Đừng chỉ dựa vào số lượng luồng để kết luận hệ thống đã mở rộng tốt: một hệ thống có thể tạo được rất nhiều luồng ảo nhưng vẫn nghẽn ở connection pool hoặc API phía sau.
+Useful metrics include throughput, p50/p95/p99 latency, CPU and heap usage, thread counts, active connections, queue depth, and timeout/error rates. Never judge scalability solely by thread count: a system can spawn vast numbers of virtual threads and still stall at a connection pool or backend API.
 
-## 8. Những hiểu lầm thường gặp
+## 8. Common Misconceptions
 
-**“Luồng ảo là reactive.”** Không. Luồng ảo là cơ chế thực thi và lập lịch luồng do JVM quản lý. Reactive là mô hình lập trình dựa trên luồng dữ liệu bất đồng bộ và hợp đồng Publisher–Subscriber.
+**"Virtual threads are reactive."** No. Virtual threads are an execution and thread-scheduling mechanism managed by the JVM. Reactive is a programming paradigm based on asynchronous data streams and the Publisher–Subscriber contract.
 
-**“Dùng luồng ảo thì không cần giới hạn đồng thời.”** Không đúng. Luồng ảo giảm chi phí chờ, nhưng không tăng dung lượng của cơ sở dữ liệu, API bên ngoài hay bộ nhớ. Vẫn cần giới hạn tài nguyên tại các điểm nghẽn.
+**"With virtual threads, concurrency limits are unnecessary."** Incorrect. Virtual threads cut waiting overhead, yet they do not expand database capacity, external APIs, or memory. Resource bounds at bottlenecks are still required.
 
-**“Có thể dùng thư viện chặn ở bất kỳ đâu trong ứng dụng reactive.”** Không nên. Lời gọi chặn trên event loop có thể giữ luồng xử lý và làm chậm nhiều request khác. Cần dùng API reactive hoặc cô lập phần chặn trên scheduler phù hợp.
+**"Blocking libraries can be used anywhere in a reactive application."** Avoid this. Blocking calls on an event loop hold the processing thread and delay many other requests. Use reactive APIs or isolate blocking segments onto an appropriate scheduler.
 
-**“Reactive luôn nhanh hơn luồng ảo.”** Không thể kết luận như vậy nếu chưa đo. Hiệu quả phụ thuộc vào loại tải, cách triển khai, thư viện, độ trễ của phụ thuộc và chi phí vận hành mã nguồn.
+**"Reactive is always faster than virtual threads."** Cannot be assumed without measurement. Effectiveness depends on workload type, implementation, libraries, dependency latency, and code maintenance costs.
 
-**“Luồng ảo làm phép tính CPU-bound nhanh hơn.”** Không. Chúng giúp tận dụng luồng nền tảng tốt hơn trong lúc tác vụ chờ. Với công việc tính toán nặng, cần điều phối theo năng lực CPU.
+**"Virtual threads speed up CPU-bound computations."** No. They help utilize platform threads better while tasks wait. Heavy computational work still requires scheduling according to CPU capacity.
 
-## 9. Bài tập vận dụng
+## 9. Applied Exercise
 
-Một endpoint cần gọi ba dịch vụ: hồ sơ khách hàng, lịch sử thanh toán và danh sách giao hàng. Cả ba dịch vụ hiện chỉ cung cấp HTTP client đồng bộ. Mỗi lời gọi mất trung bình 150 ms, nhưng đôi khi một dịch vụ mất đến 2 giây. Hệ thống có giới hạn 60 kết nối đồng thời đến mỗi dịch vụ.
+An endpoint must call three services: customer profile, payment history, and shipment list. All three currently expose only synchronous HTTP clients. Each call averages 150 ms, though occasionally one service takes up to 2 seconds. The system has a limit of 60 concurrent connections per service.
 
-Hãy thiết kế hai phương án:
+Design two approaches:
 
-- **Phương án A:** dùng luồng ảo, gửi ba lời gọi độc lập đồng thời, tổng hợp kết quả và đặt giới hạn phù hợp cho từng dịch vụ.
-- **Phương án B:** dùng WebClient hoặc client reactive tương đương, kết hợp ba nguồn bằng các toán tử Reactor.
+- **Option A:** use virtual threads, dispatch the three independent calls concurrently, aggregate results, and enforce appropriate limits per service.
+- **Option B:** use WebClient or an equivalent reactive client, combining the three sources with Reactor operators.
 
-Khi so sánh, hãy trả lời:
+When comparing, answer:
 
-1. Trong mỗi phương án, thao tác nào chờ I/O và luồng nào bị giữ trong lúc chờ?
-2. Giới hạn 60 kết nối được thực thi ở đâu? Điều gì xảy ra nếu có 500 yêu cầu endpoint đồng thời?
-3. Nếu lịch sử thanh toán phản hồi chậm, cách nào giúp điều tiết số công việc đang chờ và cách nào giúp truyền backpressure?
-4. Khi một yêu cầu HTTP bị hủy hoặc hết thời gian chờ, các lời gọi con được dừng như thế nào?
-5. Bạn sẽ đo những chỉ số nào để xác nhận phương án đã cải thiện độ trễ mà không làm quá tải dịch vụ phụ thuộc?
+1. In each option, which operation waits on I/O and which thread is held while waiting?
+2. Where is the 60-connection limit enforced? What happens if 500 concurrent requests hit the endpoint?
+3. If payment history responds slowly, how does each approach throttle queued work and how does each propagate backpressure?
+4. When an HTTP request is cancelled or times out, how are child calls stopped?
+5. Which metrics will you measure to verify the chosen option improves latency without overloading downstream services?
 
-Một phương án tốt cần giải thích được cả mô hình thực thi lẫn giới hạn tài nguyên. Hãy chọn dựa trên đặc điểm của hệ thống và kết quả đo tải, thay vì chỉ dựa vào số lượng luồng hoặc số lượng toán tử trong mã nguồn.
+A solid design explains both the execution model and resource limits. Base your decision on system characteristics and load-test measurements rather than thread counts or operator counts in source code.
 
-## Kết luận
+## Conclusion
 
-Luồng ảo cho phép Java xử lý nhiều tác vụ I/O chặn bằng mã tuần tự quen thuộc, trong khi JVM quản lý việc nhường và sử dụng lại carrier thread. Reactive Streams tổ chức dữ liệu thành pipeline bất đồng bộ và bổ sung backpressure để subscriber điều tiết lượng dữ liệu cần nhận. Khi hiểu rõ hai tầng này, bạn có thể chọn luồng ảo cho hệ thống dựa trên thư viện chặn, chọn reactive cho pipeline dữ liệu cần điều tiết, hoặc kết hợp chúng ở những ranh giới được kiểm soát rõ ràng.
+Virtual threads allow Java to handle many blocking I/O tasks using familiar sequential code while the JVM manages yielding and reusing carrier threads. Reactive Streams organizes data into asynchronous pipelines and adds backpressure so subscribers regulate received data volume. Understanding both layers enables choosing virtual threads for blocking-library stacks, reactive for flow-controlled data pipelines, or combining them across explicitly controlled boundaries.

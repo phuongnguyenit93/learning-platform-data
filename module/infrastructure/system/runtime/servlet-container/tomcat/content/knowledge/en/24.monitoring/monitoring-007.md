@@ -1,31 +1,31 @@
-# Chỉ số hệ điều hành: CPU, RAM, file descriptor và socket
+# Operating System Metrics: CPU, RAM, File Descriptors, and Sockets
 
-Apache Tomcat là một **tiến trình JVM**. Dù bộ đếm request, session và thread của Tomcat có vẻ bình thường, server vẫn có thể chậm hoặc ngừng phục vụ vì CPU bị giới hạn bởi container, RAM ngoài Java heap tăng, tiến trình chạm trần file descriptor, hoặc hàng nghìn socket rơi vào trạng thái bất thường. Vì vậy giám sát Tomcat production cần đặt chỉ số của **hệ điều hành** cạnh chỉ số **JVM và Connector**, rồi kết luận dựa trên quan hệ giữa chúng chứ không chỉ nhìn một biểu đồ.
+Apache Tomcat is a **JVM process**. Even when Tomcat's request, session, and thread counters look normal, the server can still slow down or stop serving because container CPU is throttled, off-heap RAM climbs, the process hits its file descriptor ceiling, or thousands of sockets enter abnormal states. Production Tomcat monitoring therefore requires placing **operating system** metrics alongside **JVM and Connector** metrics, drawing conclusions from their relationships rather than looking at a single chart.
 
-Bài học thuộc chương **Giám sát** của module **RUNTIME_SERVLET_CONTAINER_TOMCAT**, hướng đến kiến trúc và vận hành Apache Tomcat như servlet container cho ứng dụng Java. Bốn nhóm chính gồm **CPU, RAM, file descriptor (FD) và socket**. Phạm vi thực hành chủ yếu trên Linux; với Windows, tên counter và công cụ khác nhưng nguyên tắc phân biệt host/process/JVM vẫn tương tự.
+This lesson belongs to the **Monitoring** chapter of the **RUNTIME_SERVLET_CONTAINER_TOMCAT** module, focusing on Apache Tomcat architecture and operations as a servlet container for Java web applications. The four primary groups are **CPU, RAM, file descriptors (FDs), and sockets**. Practical examples focus mainly on Linux; on Windows, counter names and tools differ, yet the principles of distinguishing host/process/JVM remain the same.
 
-Mục tiêu sau bài:
+Lesson objectives:
 
-1. Xác định chính xác một metric mô tả **host, container/cgroup, tiến trình Tomcat hay chính JVM**.
-2. Đọc CPU utilization, quota/throttling, load và CPU time mà không nhầm chúng với nhau.
-3. Phân biệt memory available, RSS, Java heap, native/direct memory và giới hạn cgroup.
-4. Hiểu FD limit, số FD đang mở và quan hệ giữa FD với kết nối TCP/file/tài nguyên hệ điều hành.
-5. Đọc trạng thái socket, backlog, lỗi kết nối và dấu hiệu leak hoặc quá tải.
-6. Liên kết OS metrics với JMX, access log, GC/threads, HTTP latency và cấu hình Tomcat.
-7. Thiết lập cách lấy mẫu, cảnh báo và quy trình chẩn đoán an toàn cho production.
+1. Identify accurately whether a metric describes the **host, container/cgroup, Tomcat process, or JVM itself**.
+2. Read CPU utilization, quotas/throttling, load, and CPU time without confusing them.
+3. Distinguish available memory, RSS, Java heap, native/direct memory, and cgroup limits.
+4. Understand FD limits, open FD counts, and how FDs relate to TCP connections, files, and OS resources.
+5. Interpret socket states, backlogs, connection errors, and signs of leaks or overload.
+6. Correlate OS metrics with JMX, access logs, GC/threads, HTTP latency, and Tomcat configuration.
+7. Establish safe sampling, alerting, and diagnostic workflows for production.
 
-## 1. Bốn phạm vi đo phải phân biệt
+## 1. Four measurement scopes to distinguish
 
-Trong một máy có nhiều ứng dụng hoặc một cụm Kubernetes, câu hỏi **“CPU 95% là CPU của ai?”** quan trọng hơn chính giá trị 95%.
+On a host running multiple applications or a Kubernetes cluster, **“Whose CPU is at 95%?”** matters more than the 95% figure itself.
 
-| Phạm vi | Ví dụ số liệu | Câu hỏi trả lời |
+| Scope | Example metrics | Question answered |
 |---|---|---|
-| **Host/VM** | CPU tổng, MemAvailable, disk I/O, socket toàn máy | Máy chủ có cạn tài nguyên hay không? |
-| **Container/cgroup** | memory.current, memory.max, cpu.stat, cpu.max | Workload có chạm giới hạn được cấp không? |
-| **Tiến trình Tomcat/PID** | CPU time, RSS, FD count, số thread, TCP sockets | Chính JVM Tomcat tiêu thụ bao nhiêu? |
-| **JVM/Tomcat runtime** | Heap, non-heap, GC pause, busy threads, request latency | Thành phần Java/Connector nào gây ra hoặc chịu ảnh hưởng? |
+| **Host/VM** | Total CPU, MemAvailable, disk I/O, host-wide sockets | Is the machine running out of resources? |
+| **Container/cgroup** | `memory.current`, `memory.max`, `cpu.stat`, `cpu.max` | Is the workload hitting its allocated limit? |
+| **Tomcat process/PID** | CPU time, RSS, FD count, thread count, TCP sockets | How much does this Tomcat JVM consume? |
+| **JVM/Tomcat runtime** | Heap, non-heap, GC pauses, busy threads, request latency | Which Java/Connector component causes or suffers the impact? |
 
-Một host có thể còn 16 GiB RAM nhưng container Tomcat với giới hạn 2 GiB đã bị OOM kill. Ngược lại, một tiến trình Java có RSS lớn vì direct buffers và memory-mapped files trong khi **heap used** còn thấp. Tương tự, node CPU có vẻ chỉ tải 30% nhưng một container bị CPU quota throttling mạnh.
+A host may still have 16 GiB of free RAM while a Tomcat container capped at 2 GiB gets OOM-killed. Conversely, a Java process can have high RSS due to direct buffers and memory-mapped files while **heap used** stays low. Similarly, node CPU may sit at 30% while one container suffers severe CPU quota throttling.
 
 ~~~mermaid
 flowchart TD
@@ -42,239 +42,239 @@ flowchart TD
     H -. "node exporter / host tools" .-> OBS
 ~~~
 
-**Quy tắc chẩn đoán:** luôn ghi nhãn metric với instance, node, container, PID hoặc service identity. Khi một JVM restart, PID và counter cumulative có thể thay đổi; dashboard không được nhầm chuỗi counter mới với phần tiếp nối của tiến trình trước.
+**Diagnostic rule:** always label metrics with instance, node, container, PID, or service identity. When a JVM restarts, its PID and cumulative counters change; dashboards must never confuse a new counter series with a continuation of the previous process.
 
-## 2. Xác định đúng Tomcat instance và môi trường
+## 2. Identifying the exact Tomcat instance and environment
 
-Trước khi chạy công cụ, xác nhận **PID** thuộc Tomcat nào, CATALINA_BASE nào và nó đang sống trên host hoặc container nào. Đây là bước quan trọng khi một host có nhiều JVM hoặc nhiều instance Tomcat dùng chung CATALINA_HOME.
+Before running tools, confirm **which PID** belongs to which Tomcat instance, which `CATALINA_BASE`, and which host or container it runs in. This is vital when one host runs multiple JVMs or multiple Tomcat instances sharing `CATALINA_HOME`.
 
 ~~~bash
-# Linux: đọc danh sách JVM có quyền quan sát.
+# Linux: list JVMs visible to your account.
 jcmd -l
 
-# Hoặc xem lệnh khởi động Tomcat và PID.
+# Or inspect Tomcat launch command and PID.
 ps -eo pid,ppid,user,etime,%cpu,%mem,args | grep '[o]rg.apache.catalina.startup.Bootstrap'
 
-# Ví dụ nếu PID đã xác nhận là 12345:
+# Example once PID is confirmed as 12345:
 ps -p 12345 -o pid,ppid,etime,stat,nlwp,%cpu,%mem,rss,vsz,args
 ~~~
 
-Các lệnh ở trên **chỉ đọc**. Trong thực tế, process command line hoặc JVM properties đôi khi chứa đường dẫn/giá trị nhạy cảm vì cách ứng dụng được khởi động; không copy nguyên output vào ticket/chat. Nếu Tomcat dùng service wrapper hoặc custom main class, chuỗi Bootstrap có thể không xuất hiện như ví dụ.
+These commands are **read-only**. In practice, process command lines or JVM properties can contain sensitive paths or values depending on how the app is launched; never paste raw output directly into tickets/chat. If Tomcat uses a service wrapper or custom main class, the `Bootstrap` string may not appear as shown.
 
-### Linux host và Kubernetes khác nhau ở đâu?
+### How Linux hosts and Kubernetes differ
 
-Trên host, lệnh ps, top, ss và /proc có thể thấy các process theo quyền quan sát của OS. Trong container, PID namespace và network namespace quyết định lệnh nhìn thấy **những process/socket nào**; một số metric đọc từ /proc là ở cấp host, trong khi cgroup thể hiện giới hạn của container. Không tự coi số liệu free hoặc top trong container là giới hạn memory/cpu thực của pod.
+On a host, `ps`, `top`, `ss`, and `/proc` show processes permitted by OS visibility. Inside a container, PID namespaces and network namespaces determine **which processes/sockets** commands see; some metrics read from `/proc` are host-level, whereas cgroups reflect container limits. Never assume `free` or `top` inside a container reports the pod's actual memory/CPU limits.
 
-Đối với Kubernetes, gắn metric với **namespace, pod, container, node** và thời điểm rollout. Một Pod có thể chứa nhiều container (Tomcat, sidecar exporter, proxy); tổng memory của Pod khác memory của tiến trình Tomcat.
+For Kubernetes, label metrics with **namespace, pod, container, node**, and rollout timestamp. One Pod may run multiple containers (Tomcat, sidecar exporter, proxy); total Pod memory differs from the Tomcat process's memory.
 
-### Ghi điểm chuẩn khi hệ thống đang khỏe
+### Recording baselines while healthy
 
-Khi chưa có incident, lấy baseline cho cùng khung giờ và kiểu tải:
+Before incidents occur, collect baselines for comparable hours and traffic patterns:
 
-- Throughput HTTP (requests/s), p50/p95/p99 latency, 4xx/5xx.
-- Host CPU, process CPU, throttling cgroup và load.
-- Host MemAvailable, process RSS, JVM heap/GC và container working set.
-- FD count/max, kết nối ESTABLISHED/CLOSE_WAIT/TIME_WAIT, socket errors.
-- Tomcat busy/current threads, maxConnections, queue tại proxy và node.
+- HTTP throughput (requests/s), p50/p95/p99 latency, 4xx/5xx.
+- Host CPU, process CPU, cgroup throttling, and load.
+- Host `MemAvailable`, process RSS, JVM heap/GC, and container working set.
+- FD count/max, `ESTABLISHED`/`CLOSE_WAIT`/`TIME_WAIT` connections, socket errors.
+- Tomcat busy/current threads, `maxConnections`, proxy and node queues.
 
-Không đặt cảnh báo chỉ từ một “ngưỡng vàng” chung cho mọi workload. Một ứng dụng streaming/WebSocket có hành vi FD/socket khác ứng dụng HTTP request ngắn; batch import có CPU/RSS khác API đọc dữ liệu.
+Never set alerts from a single universal “golden threshold” for every workload. A streaming/WebSocket app has different FD/socket behavior from short-lived HTTP APIs; batch imports have different CPU/RSS profiles from read APIs.
 
-## 3. CPU: utilization, CPU time, load và iowait
+## 3. CPU: utilization, CPU time, load, and iowait
 
-CPU utilization thể hiện tỷ lệ thời gian CPU thực hiện công việc trong một khoảng. Nó khác **thời gian CPU tích lũy của tiến trình**, **load average** và **iowait**.
+CPU utilization measures the fraction of time CPUs spend doing work over an interval. It differs from **cumulative process CPU time**, **load average**, and **iowait**.
 
-| Metric | Bản chất | Diễn giải đúng |
+| Metric | Nature | Proper interpretation |
 |---|---|---|
-| Host CPU utilization | Phân bố thời gian CPU của các core | Mức bận chung của host, gồm các workload khác |
-| Process CPU time | Tổng số giây CPU tích lũy của các thread trong process | Counter tăng theo thời gian, nên dùng rate |
-| Process CPU utilization | Rate CPU time trên wall time | Có thể vượt 100% nếu quy ước 100% = 1 core |
-| Load average | Trung bình số task runnable hoặc chờ I/O không ngắt được trên Linux | Không phải phần trăm CPU |
-| iowait | Thời gian CPU idle trong khi có I/O chờ theo kernel accounting | Không tự xác định được service nào đang lỗi I/O |
-| CPU throttling | Thời gian/chu kỳ cgroup bị quota ngăn chạy | Có thể cao dù host CPU chưa đầy |
-| CPU steal | Thời gian VM muốn chạy nhưng hypervisor cấp cho workload khác | Gợi ý contention tại tầng ảo hóa |
+| Host CPU utilization | CPU time distribution across cores | Overall host busyness, including other workloads |
+| Process CPU time | Total cumulative CPU seconds across process threads | Monotonic counter; compute rate |
+| Process CPU utilization | Rate of CPU time over wall time | Can exceed 100% under the convention 100% = 1 core |
+| Load average | Average runnable or uninterruptible I/O tasks on Linux | Not a CPU percentage |
+| `iowait` | CPU idle time while I/O is pending per kernel accounting | Does not identify which service has I/O issues |
+| CPU throttling | Time/periods the cgroup was prevented from running by quota | Can be high even when host CPU has idle capacity |
+| CPU steal | Time a VM wanted to run while hypervisor scheduled other guests | Suggests virtualization-layer contention |
 
-### Lệnh quan sát nhanh
+### Quick inspection commands
 
 ~~~bash
-# Tải host trong các khoảng lấy mẫu, mỗi giây một lần.
+# Host load sampled once per second.
 vmstat 1 5
 
-# Xem CPU toàn máy và theo tiến trình; thoát khi đã đủ mẫu.
+# Inspect host-wide and per-process CPU; exit once enough samples are captured.
 top
 
-# Nếu sysstat đã cài, xem CPU của đúng PID.
+# If sysstat is installed, view CPU for the exact PID.
 pidstat -p 12345 -u 1 5
 
-# Load average và uptime.
+# Load average and uptime.
 uptime
 ~~~
 
-Trong output vmstat, các cột như us (user), sy (system), id (idle), wa (iowait), st (steal) mang ý nghĩa cấp CPU/host. **Dòng đầu** của một số lệnh có thể là trung bình từ lần boot, không phải khoảng một giây vừa qua; cần xem các dòng mẫu tiếp theo.
+In `vmstat` output, columns like `us` (user), `sy` (system), `id` (idle), `wa` (iowait), and `st` (steal) are host/CPU-level. The **first line** of some tools reports averages since boot rather than the last second; read subsequent sample lines.
 
-### Tại sao process CPU có thể là 250%?
+### Why can process CPU read 250%?
 
-Nhiều công cụ Linux quy ước **100% process CPU tương đương một logical CPU bận trọn khoảng đo**. Ví dụ, nếu các thread của Tomcat dùng 2,5 CPU-seconds trong một giây wall time, process CPU là **250%** theo quy ước đó. Trên host 8 logical CPUs, nó tương đương khoảng 31,25% tổng công suất CPU của host, trước khi tính quota/cgroup.
+Many Linux tools define **100% process CPU as one logical CPU fully busy over the interval**. For example, if Tomcat's threads consume 2.5 CPU-seconds in one wall-clock second, process CPU reports **250%** under that convention. On an 8-logical-CPU host, that corresponds to ~31.25% of total host capacity before considering cgroup quotas.
 
-Đừng đối chiếu process CPU 250% với host CPU 80% và kết luận dashboard sai; chúng thường dùng **mẫu số khác nhau**.
+Do not compare 250% process CPU with 80% host CPU and think the dashboard is broken; they usually use **different denominators**.
 
-### CPU time và tần suất lấy mẫu
+### CPU time and sampling intervals
 
-Một counter như process_cpu_seconds_total tích lũy theo thời gian. Nếu tăng từ 900 lên 912 CPU-seconds trong 6 giây thực, process đã dùng trung bình 2 core:
+A counter like `process_cpu_seconds_total` accumulates over time. If it rises from 900 to 912 CPU-seconds over 6 wall-clock seconds, the process averaged 2 cores:
 
 ~~~text
 (912 - 900) CPU-seconds / 6 wall-seconds = 2 CPU cores
 ~~~
 
-Cần lấy **rate** counter thay vì so trực tiếp giá trị tích lũy giữa các JVM. Khi process restart, counter reset; một hệ thống metrics phù hợp sẽ xử lý reset khi tính rate.
+Compute the **rate** of counters rather than comparing raw totals across JVMs. On process restart, counters reset; a proper metrics system accounts for resets in `rate()`.
 
-## 4. CPU quota và throttling trong container
+## 4. CPU quotas and throttling in containers
 
-Trong Kubernetes hoặc container runtime, CPU có thể bị giới hạn bằng cgroup quota. Hai chỉ số phải đọc song song: **CPU thực tiêu thụ** và **thời gian/chu kỳ bị throttling**.
+In Kubernetes or container runtimes, CPU can be bounded by cgroup quotas. Read two numbers side by side: **actual CPU consumed** and **throttled time/periods**.
 
-Với Linux cgroup v2, thông tin có thể nằm tại đường cgroup tương ứng với tiến trình:
+On Linux cgroup v2, details may sit in the process's cgroup path:
 
 ~~~bash
-# Gợi ý định vị cgroup membership, tùy namespace/permission.
+# Hint for locating cgroup membership, depending on namespace/permissions.
 cat /proc/12345/cgroup
 
-# Ví dụ đọc trong container nếu /sys/fs/cgroup được mount tương ứng.
+# Example reading inside a container if /sys/fs/cgroup is mounted accordingly.
 cat /sys/fs/cgroup/cpu.max
 cat /sys/fs/cgroup/cpu.stat
 cat /sys/fs/cgroup/cpu.pressure
 ~~~
 
-Ví dụ cpu.max:
+Example `cpu.max`:
 
 ~~~text
 50000 100000
 ~~~
 
-Giá trị này minh họa quota 50.000 microseconds trên period 100.000 microseconds, tức trung bình **0,5 CPU core**. Nếu dòng bắt đầu bằng max, cgroup đó không áp quota CPU ở tầng tương ứng; vẫn có thể có hạn chế bởi cgroup tổ tiên, resource requests/limits hoặc các workload khác.
+This illustrates a quota of 50,000 microseconds per 100,000-microsecond period—averaging **0.5 CPU cores**. If the line starts with `max`, that cgroup imposes no CPU quota at that level; ancestor cgroups, resource requests/limits, or sibling workloads may still constrain it.
 
-Trong cpu.stat (cgroup v2), thường có các counter như nr_periods, nr_throttled và throttled_usec. Phải tính **delta trên một khoảng**, không dùng tổng tích lũy từ khi container tạo làm biểu đồ “hiện tại”.
+In `cpu.stat` (cgroup v2), counters like `nr_periods`, `nr_throttled`, and `throttled_usec` appear. Compute **deltas over an interval**, never treating cumulative totals since container start as “current” values.
 
-### Ví dụ CPU throttling không rõ từ host dashboard
+### Example: CPU throttling hidden from host dashboards
 
-Tomcat chạy trong Pod được giới hạn 0,5 core. Một request cần khoảng 0,2 CPU-second để xử lý JSON. Khi nhiều request cùng tới, thời gian hoàn thành tăng vì quota bị dùng hết, dù node Kubernetes còn nhiều CPU nhàn rỗi.
+Tomcat runs in a Pod capped at 0.5 cores. One request takes ~0.2 CPU-seconds to process JSON. When multiple requests arrive concurrently, completion time climbs as the quota exhausts, even though the Kubernetes node has abundant idle CPU.
 
-Dấu hiệu:
+Symptoms:
 
-1. Request latency tăng và hàng đợi xử lý có thể kéo dài.
-2. Process CPU gần mức quota, nhưng host CPU utilization không cao.
-3. nr_throttled/throttled_usec tăng ở cùng khoảng tải.
-4. GC, JSON parsing hoặc công việc nặng CPU có thể bị ảnh hưởng.
+1. Request latency climbs and processing queues lengthen.
+2. Process CPU hugs the quota ceiling while host CPU utilization stays low.
+3. `nr_throttled`/`throttled_usec` climb during the same load window.
+4. GC, JSON parsing, or CPU-heavy work slows down.
 
-Không kết luận cứ thấy throttling là phải tăng CPU limit. Cần đối chiếu throughput, latency, baseline, CPU demand, code hotspots và chi phí; một vài chu kỳ bị throttle trong khoảng ngắn chưa đồng nghĩa sự cố.
+Do not conclude every throttle demands raising the CPU limit. Weigh throughput, latency, baseline, CPU demand, code hotspots, and cost; occasional brief throttles do not automatically equal an incident.
 
-**Chú ý môi trường:** cgroup v1 sử dụng các file/đơn vị khác (ví dụ cpu.cfs_quota_us, cpu.cfs_period_us, cpu.stat), nên không chạy cứng lệnh cgroup v2 rồi khẳng định “không có quota” khi file không tồn tại.
+**Environment note:** cgroup v1 uses different files and units (e.g., `cpu.cfs_quota_us`, `cpu.cfs_period_us`, `cpu.stat`), so never hardcode cgroup v2 paths and claim “no quota” simply because those files do not exist.
 
-## 5. Liên hệ CPU với thread, GC và HTTP latency của Tomcat
+## 5. Connecting CPU to Tomcat threads, GC, and HTTP latency
 
-Khi CPU cao, trước hết xác định nó đến từ **application code**, **GC**, **TLS/compression**, hay **công việc kernel**, rồi mới cân nhắc chỉnh maxThreads.
+When CPU spikes, first identify whether it comes from **application code**, **GC**, **TLS/compression**, or **kernel work** before tuning `maxThreads`.
 
 ~~~text
-CPU cao
+High CPU
   |
-  +-- Process Tomcat CPU cũng cao?
+  +-- Is Tomcat process CPU also high?
   |     |
-  |     +-- Có: lấy thread-level CPU, JVM GC metrics/thread dump.
-  |     |       Kiểm tra hot loops, JSON, regex, encryption, GC, logging.
+  |     +-- Yes: capture thread-level CPU, JVM GC metrics/thread dumps.
+  |     |        Inspect hot loops, JSON, regex, encryption, GC, logging.
   |     |
-  |     +-- Không: xem process khác, system CPU, iowait, steal.
+  |     +-- No: inspect other processes, system CPU, iowait, steal.
   |
-  +-- Container quota/throttling cao?
+  +-- Is container quota/throttling high?
   |     |
-  |     +-- Có: đối chiếu cpu.max, cpu.stat, tải thực, latency.
+  |     +-- Yes: compare cpu.max, cpu.stat, actual load, latency.
   |
-  +-- Busy threads / backlog / HTTP latency tăng?
+  +-- Are busy threads / backlog / HTTP latency rising?
         |
-        +-- Có: kiểm tra thread state, downstream và connection capacity.
+        +-- Yes: check thread states, downstream, and connection capacity.
 ~~~
 
-Một Tomcat Connector có 200 worker threads nhưng CPU process chỉ tiêu thụ 0,4 core **không chứng minh 200 threads đang bận xử lý CPU**. Chúng có thể BLOCKED, WAITING, chờ database hoặc network I/O. Ngược lại, process CPU có thể rất cao do một vài thread xử lý tính toán nặng trong khi busy worker count chưa đạt trần.
+A Tomcat Connector with 200 worker threads whose process consumes only 0.4 cores **does not prove 200 threads are busy burning CPU**. They may be `BLOCKED`, `WAITING`, or stalled on database or network I/O. Conversely, process CPU can spike from just a few threads running heavy computation while busy worker count remains below the cap.
 
-### Xem CPU theo thread một cách có kiểm soát
+### Inspecting per-thread CPU safely
 
 ~~~bash
-# Linux: lấy mẫu CPU per-thread của đúng JVM.
+# Linux: sample per-thread CPU for the exact JVM.
 pidstat -t -p 12345 -u 1 5
 
-# Thread dump có thể lớn, nhạy cảm và ảnh hưởng nhẹ đến tiến trình.
-# Chỉ chạy khi được phép trong quy trình sự cố.
+# Thread dumps can be large, sensitive, and lightly impact the process.
+# Run only when authorized under incident procedures.
 jcmd 12345 Thread.print
 ~~~
 
-Để đối chiếu Linux TID với Java thread trong dump, một số định dạng thread dump có **nid ở hệ hexadecimal**. Cần đổi TID decimal sang hex rồi tìm đúng nid, nhưng không dựa vào tên thread như bằng chứng duy nhất vì thread name được tái sử dụng hoặc tùy biến.
+To match a Linux TID to a Java thread in a dump, many dump formats print **`nid` in hexadecimal**. Convert the decimal TID to hex and search for `nid`, but never rely on thread names as sole proof since names can be reused or customized.
 
-### GC không tự giải thích mọi CPU spike
+### GC does not explain every CPU spike
 
-Đặt cạnh process CPU các chỉ số JVM:
+Place alongside process CPU these JVM metrics:
 
 - Java heap used/committed/max.
 - GC count, pause time, allocation rate.
-- Số thread runnable/blocked/waiting.
-- Throughput HTTP, p95/p99 latency và Tomcat busy threads.
+- `RUNNABLE`/`BLOCKED`/`WAITING` thread counts.
+- HTTP throughput, p95/p99 latency, and Tomcat busy threads.
 
-Nếu CPU tăng cùng allocation rate và GC pause, xem heap pressure, object allocation hoặc rò rỉ. Nếu CPU tăng nhưng GC không đổi, có thể là code, compression, TLS hoặc logging. Nếu latency tăng mà CPU thấp, ưu tiên tìm lock contention, I/O, database pool, downstream timeout hoặc throttling trước khi tinh chỉnh heap.
+If CPU climbs alongside allocation rate and GC pauses, inspect heap pressure, object allocations, or leaks. If CPU climbs while GC stays flat, check application code, compression, TLS, or logging. If latency climbs while CPU stays low, prioritize lock contention, I/O, database pools, downstream timeouts, or throttling before tuning heap.
 
-## 6. RAM: không đồng nhất free, available, RSS và Java heap
+## 6. RAM: never confuse free, available, RSS, and Java heap
 
-**RAM là chỉ số dễ bị hiểu nhầm nhất** khi giám sát Tomcat, nhất là trong container.
+**RAM is the most misunderstood metric** in Tomcat monitoring, especially inside containers.
 
-| Thuật ngữ | Phạm vi | Diễn giải |
+| Term | Scope | Interpretation |
 |---|---|---|
-| MemTotal | Host | Tổng physical memory mà OS báo |
-| MemFree | Host | Bộ nhớ hoàn toàn rảnh tại thời điểm đo |
-| MemAvailable | Host | Ước lượng bộ nhớ có thể cấp cho workload mà chưa cần swap mạnh |
-| Buffers/Cached | Host | Page cache/buffer của kernel; nhiều phần có thể thu hồi khi cần |
-| RSS (Resident Set Size) | Process | Số trang bộ nhớ của process đang resident trong RAM, gồm nhiều loại vùng nhớ |
-| VSZ/VIRT | Process | Virtual address space được ánh xạ/đặt chỗ, không phải RAM thực đã dùng |
-| Java heap used | JVM | Dung lượng object heap đang sử dụng |
-| Java heap committed | JVM | Bộ nhớ heap JVM đã commit |
-| Java heap max | JVM | Giới hạn heap theo cấu hình/ergonomics |
-| Native/direct/metaspace/thread stack | JVM + OS | Bộ nhớ ngoài Java heap, có thể đóng góp đáng kể vào RSS |
-| memory.current / memory.max | cgroup v2 | Tổng sử dụng và limit trong cgroup theo kernel accounting |
+| `MemTotal` | Host | Total physical memory reported by OS |
+| `MemFree` | Host | Completely unused memory at measurement time |
+| `MemAvailable` | Host | Estimated memory available for workloads without heavy swapping |
+| `Buffers`/`Cached` | Host | Kernel page cache/buffers; much of it reclaimable when needed |
+| `RSS` (Resident Set Size) | Process | Memory pages of the process resident in RAM across multiple regions |
+| `VSZ`/`VIRT` | Process | Mapped/reserved virtual address space, not physical RAM used |
+| Java heap used | JVM | Heap memory currently holding Java objects |
+| Java heap committed | JVM | Heap memory committed by the JVM |
+| Java heap max | JVM | Heap limit per configuration/ergonomics |
+| Native/direct/metaspace/thread stacks | JVM + OS | Memory outside Java heap that can contribute heavily to RSS |
+| `memory.current` / `memory.max` | cgroup v2 | Total cgroup usage and limit per kernel accounting |
 
-Một host với MemFree thấp vẫn có thể vận hành bình thường nếu nhiều RAM đang được dùng làm page cache và **MemAvailable cao**. Ngược lại, nếu MemAvailable thấp kéo dài, swap activity cao hoặc host bắt đầu reclaim mạnh, đó là tín hiệu áp lực memory cần điều tra.
+A host with low `MemFree` can run completely fine when RAM is serving as page cache and **`MemAvailable` is high**. Conversely, persistently low `MemAvailable`, heavy swap activity, or intense host reclaim indicates memory pressure to investigate.
 
-### Lệnh đo memory của host và tiến trình
+### Commands to measure host and process memory
 
 ~~~bash
-# Tổng quan host: chú ý cột available.
+# Host overview: focus on the available column.
 free -h
 
-# Memory counters theo /proc của hệ điều hành.
+# OS memory counters via /proc.
 grep -E 'MemTotal|MemFree|MemAvailable|Buffers|Cached|SwapTotal|SwapFree' /proc/meminfo
 
-# RSS, VSZ và tỷ lệ RAM của Tomcat PID.
+# RSS, VSZ, and RAM % for the Tomcat PID.
 ps -p 12345 -o pid,rss,vsz,%mem,etime,cmd
 
-# Chi tiết process, cần quyền đọc tương ứng.
+# Process details; requires matching read permissions.
 grep -E 'VmRSS|VmHWM|VmSize|VmSwap|Threads|FDSize' /proc/12345/status
 ~~~
 
-Các trường VmRSS/VmHWM (đơn vị kB theo procfs), RSS và VSZ không dùng cùng đơn vị trong mọi công cụ. Không cộng trực tiếp những giá trị khác kiểu hoặc khác đơn vị. **FDSize là dung lượng bảng FD được cấp**, không phải số FD thực đang mở.
+`VmRSS`/`VmHWM` (in kB per procfs), `RSS`, and `VSZ` do not use identical units or accounting across every tool. Never sum values of different types or units directly. **`FDSize` is the allocated size of the FD table**, not the number of open FDs.
 
-### Vì sao RSS khác heap used?
+### Why RSS differs from heap used
 
-Một mô hình hữu ích:
+A helpful mental model:
 
 ~~~text
-Tomcat process RSS (xấp xỉ, không phải phép cộng luôn chính xác)
+Tomcat process RSS (approximate, not always exact addition)
   = resident Java heap
   + resident metaspace/class metadata
   + resident code cache/JIT
   + thread stack pages
-  + direct/native buffers và native allocations
-  + mapped libraries/files + các trang chia sẻ
-  +/- cách kernel/công cụ tính shared/mapped resident memory
+  + direct/native buffers and native allocations
+  + mapped libraries/files + shared pages
+  +/- kernel/tool accounting of shared/mapped resident memory
 ~~~
 
-Vì có các vùng mapping dùng chung và khái niệm resident/committed khác nhau, **không được lấy RSS trừ heap used và gọi toàn bộ hiệu số là memory leak**. Cần so sánh xu hướng theo workload, baseline và từng nhóm bộ nhớ.
+Because of shared mappings and differences between resident and committed memory, **never subtract `heap used` from `RSS` and call the entire difference a memory leak**. Compare trends against workloads, baselines, and individual memory regions.
 
-## 7. Memory giới hạn bởi cgroup và cơ chế OOM
+## 7. Cgroup memory limits and OOM behavior
 
-Tomcat trong container có thể gặp **cgroup OOM kill** dù host còn nhiều RAM. Với cgroup v2, khi đường dẫn tương ứng có sẵn:
+Tomcat in a container can suffer a **cgroup OOM kill** even while the host has abundant RAM. Under cgroup v2, where the matching path is accessible:
 
 ~~~bash
 cat /proc/12345/cgroup
@@ -285,280 +285,280 @@ cat /sys/fs/cgroup/memory.events
 cat /sys/fs/cgroup/memory.pressure
 ~~~
 
-Ví dụ memory.max có giá trị 2147483648 nghĩa là **2 GiB**. Giá trị max biểu thị không giới hạn bởi **cgroup đó**, nhưng cgroup tổ tiên hoặc cấu hình hạ tầng khác vẫn có thể đặt giới hạn. memory.current là số liệu kernel accounting của cgroup, có thể bao gồm anonymous memory, file cache và các loại memory khác; không phải heap JVM.
+For example, `memory.max` equal to `2147483648` means **2 GiB**. `max` means unlimited by **that cgroup**, though ancestor cgroups or infrastructure limits may still enforce caps. `memory.current` is kernel cgroup accounting and can include anonymous memory, file cache, and other allocations—not just the JVM heap.
 
-Trong memory.events, các counter như high, max, oom và oom_kill giúp nhận diện tình huống chạm ngưỡng hoặc bị OOM kill. Cần xem **delta theo thời gian** và ngữ cảnh node/pod, không kết luận chỉ từ giá trị counter tích lũy khác 0.
+In `memory.events`, counters like `high`, `max`, `oom`, and `oom_kill` indicate threshold hits or OOM kills. Track **deltas over time** alongside node/pod context rather than drawing conclusions solely from non-zero cumulative counters.
 
-### Phân biệt hai loại “hết bộ nhớ”
+### Distinguishing two types of “out of memory”
 
-| Hiện tượng | Dấu hiệu | Hướng điều tra |
+| Phenomenon | Symptoms | Investigation path |
 |---|---|---|
-| **Java OutOfMemoryError** | JVM ném exception như Java heap space, Metaspace, Direct buffer memory | Heap/native sizing, GC, leak, classloader và các loại memory JVM |
-| **Kernel/cgroup OOM kill** | Tiến trình bị SIGKILL hoặc container báo OOMKilled, có thể không có Java stack trace | cgroup limit/events, RSS, page cache, sibling processes, JVM max heap |
+| **Java `OutOfMemoryError`** | JVM throws exceptions such as `Java heap space`, `Metaspace`, `Direct buffer memory` | Heap/native sizing, GC, leaks, classloaders, JVM memory areas |
+| **Kernel/cgroup OOM kill** | Process receives `SIGKILL` or container reports `OOMKilled`, possibly without a Java stack trace | cgroup limits/events, RSS, page cache, sibling processes, JVM max heap |
 
-Container có thể chết mà **không kịp ghi Java OutOfMemoryError**. Ngược lại, ứng dụng có thể ném Java heap space OOME khi heap chạm -Xmx dù cgroup còn headroom. Hãy kết hợp status của runtime/container, kernel/cgroup counters và JVM metrics.
+A container can be killed before **ever writing a Java `OutOfMemoryError`**. Conversely, the app can throw a `Java heap space` OOME when heap hits `-Xmx` while the cgroup still has headroom. Combine runtime/container status, kernel/cgroup counters, and JVM metrics.
 
-### Java heap max và container memory limit
+### Java heap max vs. container memory limit
 
-Không cấp -Xmx bằng đúng toàn bộ memory limit của container mà bỏ qua metaspace, direct memory, thread stacks, JIT/code cache, native libraries, buffers và file cache. Ví dụ container giới hạn 2 GiB nhưng Xmx=2 GiB có thể bị OOM kill trước khi heap đạt max.
+Never set `-Xmx` equal to the entire container memory limit while ignoring metaspace, direct memory, thread stacks, JIT/code cache, native libraries, buffers, and file cache. For example, a 2 GiB container with `Xmx=2 GiB` can be OOM-killed before the heap even reaches max.
 
-Mức headroom phải dựa vào số thread, TLS/NIO buffers, native libraries, class count, traffic và thời điểm tải cao. Đừng đưa một công thức cố định như “Xmx luôn bằng 75% limit” thành chuẩn tuyệt đối cho mọi ứng dụng.
+Headroom must account for thread count, TLS/NIO buffers, native libraries, class counts, traffic, and peak load. Never turn a rigid formula like “`Xmx` always equals 75% of limit” into an absolute rule for every application.
 
 ### Memory Pressure Stall Information (PSI)
 
-Linux PSI (nếu kernel/cgroup hỗ trợ) giúp đo **thời gian task bị trì hoãn do áp lực tài nguyên**, ví dụ memory.pressure. Một dashboard có memory.current cao nhưng không có OOM và PSI thấp có thể khác hẳn một workload đang reclaim stall mạnh. PSI hữu ích để nhận diện áp lực thực, nhưng cần tìm hiểu ý nghĩa avg10/avg60/avg300 và total theo tài liệu kernel trước khi đặt alert.
+Linux PSI (when supported by kernel/cgroup) measures **how long tasks are stalled waiting for resources**, such as `memory.pressure`. A dashboard showing high `memory.current` with zero OOMs and low PSI differs completely from a workload thrashing in reclaim stalls. PSI is valuable for detecting real pressure, yet read kernel docs on `avg10`/`avg60`/`avg300` and `total` before alerting on it.
 
-## 8. Điều tra native memory, direct buffers và thread stacks
+## 8. Investigating native memory, direct buffers, and thread stacks
 
-Ngoài heap, Tomcat sử dụng nhiều bộ nhớ native: socket/TLS, direct byte buffers, class metadata, JIT code và thread stacks. Những ứng dụng dùng JNI, Netty, thư viện nén, image processing hoặc database drivers có thể có thêm allocations ngoài heap.
+Beyond the heap, Tomcat uses substantial native memory: sockets/TLS, direct byte buffers, class metadata, JIT code, and thread stacks. Apps using JNI, Netty, compression libraries, image processing, or database drivers can add further off-heap allocations.
 
 ### Native Memory Tracking (NMT)
 
-Với HotSpot/OpenJDK hỗ trợ, **Native Memory Tracking** giúp phân loại memory do JVM quản lý. Cần **bật từ lúc JVM start**, ví dụ với một trong các mức phù hợp:
+On supported HotSpot/OpenJDK builds, **Native Memory Tracking** categorizes JVM-managed native memory. It must be **enabled at JVM startup**, for instance with:
 
 ~~~text
 -XX:NativeMemoryTracking=summary
 ~~~
 
-Sau khi bật và tiến trình đang chạy, công cụ quản trị có thể đọc:
+Once enabled and running, authorized administrators can inspect:
 
 ~~~bash
 jcmd 12345 VM.native_memory summary scale=MB
 ~~~
 
-NMT không bao phủ mọi allocation do thư viện native bên thứ ba tạo và có overhead, đặc biệt ở mức detail. Đừng chạy lệnh rồi coi kết quả NMT là bằng toàn bộ RSS; so sánh thêm /proc/PID/smaps_rollup (khi kernel/quyền hỗ trợ), heap/GC, thread count và native allocations khác.
+NMT does not cover allocations made by third-party native libraries and adds overhead, especially at `detail` level. Never run it and treat NMT totals as equivalent to full RSS; cross-check `/proc/PID/smaps_rollup` (where kernel/permissions permit), heap/GC, thread counts, and other native allocations.
 
 ~~~bash
-# Một số kernel cung cấp số liệu memory mapping tổng hợp.
+# Some kernels expose aggregated memory mapping stats.
 cat /proc/12345/smaps_rollup
 ~~~
 
-### Thread stacks có thể đáng kể
+### Thread stacks can be substantial
 
-Giả sử JVM có nhiều trăm hoặc hàng nghìn threads, mỗi thread có vùng stack được reserve, stack resident cộng dồn và bộ nhớ native của thread cũng tăng. Số thread cao không đồng nghĩa 100% stack reserve trở thành RSS, nhưng có thể góp phần đáng kể vào memory pressure.
+If a JVM spawns hundreds or thousands of threads, each reserves stack space; resident stack pages accumulate and increase native memory usage. High thread counts do not mean 100% of reserved stack becomes RSS, yet they can contribute materially to memory pressure.
 
-Theo dõi đồng thời:
+Monitor together:
 
-- Số Java/native threads và Tomcat busy threads.
+- Java/native thread counts and Tomcat busy threads.
 - Heap, GC, metaspace, direct buffers.
-- Process RSS, VmHWM và cgroup memory.current.
-- Disk/page cache, upload temp files và traffic.
+- Process RSS, `VmHWM`, and cgroup `memory.current`.
+- Disk/page cache, upload temp files, and traffic.
 
-Khi RSS tăng sau mỗi lần redeploy, một khả năng là **classloader leak** hoặc thread/background task giữ tham chiếu WAR cũ, nhưng cần bằng chứng heap/classloader/thread trước khi kết luận. Không restart liên tục để xóa dấu hiệu mà chưa có bản ghi baseline và giải pháp căn nguyên.
+When RSS grows after every redeploy, one possibility is a **classloader leak** or threads/background tasks retaining old WAR references, yet confirm with heap/classloader/thread evidence first. Do not repeatedly restart to clear symptoms without recording baselines and fixing root causes.
 
-## 9. File descriptor: tài nguyên dùng chung cho socket, file và pipe
+## 9. File descriptors: shared resource for sockets, files, and pipes
 
-Trên Linux, **file descriptor (FD)** là một số nguyên đại diện cho tài nguyên đã mở bởi process: regular file, socket, pipe, eventfd, epoll instance, v.v. Mỗi connection TCP thường có một socket FD trong tiến trình đang sở hữu nó. Tomcat còn mở log files, JAR/files, temporary files, pipes và các đối tượng native khác.
+On Linux, a **file descriptor (FD)** is an integer handle for an open resource owned by a process: regular files, sockets, pipes, `eventfd`, `epoll` instances, etc. Each TCP connection typically holds a socket FD in the owning process. Tomcat also opens log files, JAR/files, temporary files, pipes, and other native objects.
 
-FD được cấp phát trong phạm vi tiến trình, và hệ điều hành có giới hạn **per-process** và **system-wide**. Chạm trần có thể khiến Tomcat không accept kết nối mới, không mở được file upload/log hoặc ném lỗi hệ điều hành như **Too many open files**.
+FDs are allocated per process, with **per-process** and **system-wide** OS limits. Hitting the ceiling stops Tomcat from accepting new connections, opening upload/log files, or throws OS errors like **`Too many open files`**.
 
-### Đếm FD của đúng Tomcat process
+### Counting FDs for the exact Tomcat process
 
 ~~~bash
-# Đếm số entry file descriptor đang mở của PID đã xác nhận.
+# Count open file descriptor entries for the confirmed PID.
 ls -U /proc/12345/fd | wc -l
 
-# Xem soft/hard open-file limits của chính process, không phải shell hiện tại.
+# Inspect soft/hard open-file limits of the process itself, not your current shell.
 grep 'Max open files' /proc/12345/limits
 
-# Thống kê hệ thống (ngữ nghĩa kernel version có thể khác).
+# System-wide stats (semantics can vary by kernel version).
 cat /proc/sys/fs/file-max
 cat /proc/sys/fs/file-nr
 ~~~
 
-Số file descriptor **đang mở** được đếm qua /proc/PID/fd. **FDSize** trong /proc/PID/status biểu thị số slot đã được cấp phát cho bảng descriptor, không phải open FD count; đừng nhầm nó là số kết nối. Việc liệt kê có thể thiếu một số entry trong race do FD được mở/đóng trong lúc đọc.
+**Open** file descriptors are counted via `/proc/PID/fd`. **`FDSize`** in `/proc/PID/status` shows allocated slots in the descriptor table, not open FD count; never mistake it for connection count. Listing may also race slightly as FDs open/close concurrently.
 
-Trên Linux, giới hạn RLIMIT_NOFILE có **soft limit** đang áp dụng và **hard limit** tối đa mà tiến trình có thể nâng soft lên trong giới hạn quyền. Kết quả chạy ulimit -n từ shell quản trị hiện tại **không chứng minh** Tomcat service đang dùng cùng limit.
+On Linux, `RLIMIT_NOFILE` has an active **soft limit** and a **hard limit** up to which the process can raise its soft limit if permitted. Running `ulimit -n` in an admin shell **does not prove** the Tomcat service uses that same limit.
 
-### Ví dụ đọc tỷ lệ FD
+### Example reading an FD ratio
 
-Giả sử một JVM đang có 7.200 FD và soft limit là 8.192:
+Suppose a JVM holds 7,200 FDs with a soft limit of 8,192:
 
 ~~~text
 open_fds / soft_limit = 7200 / 8192 ~= 87.9%
 ~~~
 
-Đây là mức cần điều tra, nhưng không phải cứ 88% là leak. Một ứng dụng sử dụng nhiều WebSocket connections hoặc có nhiều outbound keep-alive connections có thể cố ý duy trì số FD cao. Cần xem **đường tăng theo thời gian**, tải người dùng, loại descriptor và khoảng headroom cho spike/restart/drain.
+That warrants investigation, though 88% is not automatically a leak. An app serving many WebSocket connections or maintaining large outbound keep-alive pools can intentionally hold high FDs. Examine **growth slope over time**, user load, descriptor types, and headroom for spikes/restarts/draining.
 
-### Xem loại FD mà không làm lộ dữ liệu
+### Inspecting FD types without leaking data
 
 ~~~bash
-# Chỉ chạy khi được cấp quyền đọc procfs của process.
-# Output có thể chứa đường dẫn file/Unix socket nhạy cảm.
+# Run only when authorized to read the process's procfs.
+# Output may contain sensitive file paths or Unix sockets.
 ls -l /proc/12345/fd
 
-# Liệt kê file/socket theo PID nếu lsof đã cài.
+# List files/sockets by PID if lsof is installed.
 lsof -nP -p 12345
 ~~~
 
-Nếu cần đếm theo loại, nên dùng một script/hệ thống giám sát đã được thẩm định để phân loại socket/file/pipe, tránh xuất toàn bộ đường dẫn vào ticket. **Số lượng dòng lsof không nhất thiết bằng FD count** vì lsof có thể hiển thị các đối tượng bổ sung như memory-mapped files và working directory; cần lọc đúng FD column để đếm.
+To count by type, use an approved script/monitoring agent categorizing sockets/files/pipes rather than dumping full paths into tickets. **`lsof` line counts do not equal open FD counts** because `lsof` also lists memory-mapped files and working directories; filter strictly by the FD column.
 
-## 10. Chẩn đoán FD leak và cấu hình giới hạn
+## 10. Diagnosing FD leaks and configuring limits
 
-Một FD leak điển hình là ứng dụng tạo tài nguyên liên tục nhưng không đóng, ví dụ:
+A classic FD leak happens when code opens resources without closing them on all paths:
 
-- InputStream/FileInputStream không được đóng trong mọi nhánh exception.
-- File upload/temp stream bị giữ sau request bị hủy.
-- Outbound HTTP connection hoặc database connection bị leak trong thư viện/ứng dụng.
-- WebSocket session và tài nguyên đi kèm không được giải phóng sau disconnect.
-- Một bộ watcher/selector hoặc handler được tạo lặp lại sau redeploy.
+- `InputStream`/`FileInputStream` left unclosed on exception paths.
+- Upload/temp file streams retained after cancelled requests.
+- Outbound HTTP or database connections leaked in libraries or application code.
+- WebSocket sessions and associated resources not freed on disconnect.
+- Watchers, selectors, or handlers recreated across redeployments.
 
-**Không phải mọi FD tăng đều do code leak.** Tomcat giữ connection lâu theo keep-alive, proxy mở nhiều connection, các client WebSocket online tăng hoặc quá nhiều inbound requests cũng làm FD tăng hợp lệ.
+**Not every FD increase is a code leak.** Tomcat keeping keep-alive connections open, proxies holding pooled connections, growing active WebSocket clients, or high inbound concurrency all legitimately raise FD counts.
 
-### Phân biệt nhu cầu kết nối và leak
+### Distinguishing connection demand from leaks
 
-| Quan sát | Gợi ý | Bước xác minh |
+| Observation | Hint | Verification step |
 |---|---|---|
-| FD tăng cùng active HTTP/WebSocket connections | Tải và số socket hợp lệ tăng | Theo dõi FD và socket cùng thời điểm |
-| Request giảm mạnh nhưng FD không giảm qua nhiều idle timeout | Có thể tồn connection/resource bị giữ | Phân loại FD và age của socket |
-| FD tăng sau mỗi đợt redeploy | Có thể classloader/thread/resource leak | So sánh handle types, thread count, cleanup callbacks |
-| Nhiều FD là regular files | Có thể leak stream/file hoặc log files | Lọc các path theo quyền và code paths |
-| Nhiều socket CLOSE_WAIT do Tomcat sở hữu | Peer đóng nhưng ứng dụng chưa hoàn tất close | Xác định outbound/inbound owner và lifecycle |
-| Nhiều TIME_WAIT toàn host | Nhiều kết nối TCP ngắn đã đóng | Phân biệt với FD mở của process và cổng nguồn |
+| FDs rise alongside active HTTP/WebSocket connections | Legitimate load/socket demand increasing | Track FDs and sockets on the same timeline |
+| Traffic drops sharply yet FDs stay flat across idle timeouts | Retained connections or leaked resources | Categorize FDs and check socket age |
+| FDs climb after every redeployment | Potential classloader/thread/resource leak | Compare handle types, thread counts, cleanup callbacks |
+| Many FDs are regular files | Possible stream/file or log-file leak | Filter paths safely within authorized code paths |
+| Many Tomcat-owned `CLOSE_WAIT` sockets | Peer closed yet application has not closed | Identify inbound/outbound owner and lifecycle |
+| Many host-wide `TIME_WAIT` sockets | Many short-lived TCP connections closed | Distinguish from process-held open FDs and source ports |
 
-### systemd và LimitNOFILE
+### systemd and `LimitNOFILE`
 
-Khi Tomcat được khởi động bởi systemd, **LimitNOFILE** trong unit/service overrides có thể quyết định RLIMIT_NOFILE của process. Ví dụ tham khảo:
+When Tomcat is managed by systemd, **`LimitNOFILE`** in unit files/overrides sets `RLIMIT_NOFILE` for the process. Reference snippet:
 
 ~~~ini
 [Service]
 LimitNOFILE=65536
 ~~~
 
-Đây là trích đoạn cấu hình unit, **không phải một lệnh để thực thi ngay trên production**. Nếu tăng limit, cần sửa unit trong quy trình cấu hình/triển khai, reload service manager và restart tiến trình theo kế hoạch, sau đó kiểm tra lại /proc/PID/limits. Không chỉ gõ ulimit -n trong terminal đang mở rồi kỳ vọng limit của Tomcat đã chạy tự đổi.
+This is a unit configuration snippet, **not a command to run live in production**. Raising the limit requires updating the unit via configuration management, reloading systemd, restarting the process on schedule, and verifying `/proc/PID/limits`. Typing `ulimit -n` in a shell will not raise a running Tomcat daemon's limit.
 
-**Tăng RLIMIT_NOFILE không sửa leak.** Nó chỉ tăng trần mà process có thể tiếp cận; cần xác định vì sao FD count không ổn định và kiểm soát kết nối đồng thời, file streams, timeout và cleanup.
+**Raising `RLIMIT_NOFILE` does not fix a leak.** It only raises the ceiling; find why FDs grow unboundedly and fix concurrent connections, file streams, timeouts, and cleanup.
 
-### system-wide FD capacity
+### System-wide FD capacity
 
-Linux có giới hạn tài nguyên file handles ở cấp kernel và nhiều mức khác ở môi trường container. Một host có thể chịu ảnh hưởng bởi nhiều JVM, proxy hoặc sidecars. Khi lỗi xuất hiện ở nhiều process cùng lúc, kiểm tra system-level pressure và số lượng handles sử dụng trên host, không chỉ soft limit của Tomcat.
+Linux enforces kernel-wide file handle limits alongside container-level boundaries. A single host can be impacted by multiple JVMs, proxies, or sidecars. When multiple processes hit errors simultaneously, inspect host-wide handle pressure, not just Tomcat's soft limit.
 
-Không tăng sysctl tùy tiện khi chưa đo khả năng bộ nhớ/OS và ảnh hưởng của ứng dụng khác. Nếu cạn FD cùng lúc với RAM pressure, tăng FD ceiling có thể cho phép nhiều connection hơn và tiếp tục đẩy memory cao.
+Do not bump `sysctl` settings blindly without assessing memory/OS capacity and sibling apps. If FDs exhaust alongside RAM pressure, raising the FD ceiling allows more connections and drives memory even higher.
 
-## 11. TCP socket và trạng thái kết nối
+## 11. TCP sockets and connection states
 
-Một TCP connection có thể ở nhiều trạng thái trong vòng đời. Khi giám sát, phải phân biệt **socket do process Tomcat đang sở hữu** với **TCP state thuộc network namespace của host/container**.
+A TCP connection moves through several states across its lifecycle. When monitoring, separate **sockets owned by the Tomcat process** from **TCP states across the host/container network namespace**.
 
-| Trạng thái | Ý nghĩa tổng quan | Khi nào cần chú ý? |
+| State | Overview | When to pay attention |
 |---|---|---|
-| LISTEN | Server socket đang chờ connection mới | Port 8080/8443 có listen đúng interface không? |
-| SYN_RECV | Server đã nhận SYN và đang trong handshake TCP | Tăng cao có thể liên quan connection surge/network attack |
-| ESTABLISHED | TCP connection đã thiết lập | Bình thường cho HTTP keep-alive, WebSocket, DB outbound |
-| CLOSE_WAIT | Local TCP nhận FIN từ peer, đang chờ ứng dụng đóng socket | Nhiều và kéo dài gợi ý close/cleanup chưa hoàn tất |
-| FIN_WAIT1 / FIN_WAIT2 | Local đã chủ động đóng và đang chờ các bước kết thúc TCP | Tăng bất thường cần kiểm tra network/peer/timeout |
-| TIME_WAIT | TCP giữ trạng thái sau khi đóng để đảm bảo an toàn protocol | Có thể rất nhiều dù process đã đóng FD |
-| LAST_ACK | Local chờ ACK cuối sau FIN | Nhiều kéo dài có thể phản ánh network/peer issues |
+| `LISTEN` | Server socket awaiting new connections | Is port 8080/8443 listening on the expected interface? |
+| `SYN_RECV` | Server received SYN and is completing TCP handshake | Spikes can reflect connection surges or network attacks |
+| `ESTABLISHED` | Active TCP connection established | Normal for HTTP keep-alive, WebSockets, outbound DB connections |
+| `CLOSE_WAIT` | Local TCP received FIN from peer, waiting on app to close socket | High and persistent counts suggest incomplete close/cleanup |
+| `FIN_WAIT1` / `FIN_WAIT2` | Local initiated close and awaits TCP teardown steps | Unusual growth warrants checking network/peer/timeouts |
+| `TIME_WAIT` | TCP holds closed socket state briefly per protocol safety | Can be very high even after the process closed its FD |
+| `LAST_ACK` | Local waiting for final ACK after FIN | Prolonged accumulation can indicate network/peer issues |
 
-**TIME_WAIT không đồng nghĩa FD leak trong JVM**: socket TIME_WAIT có thể được kernel giữ sau khi application đã đóng descriptor. Ngược lại, CLOSE_WAIT kéo dài gắn với process cần được điều tra để xem code có quên close hay bị mắc kẹt ở bước hoàn tất request.
+**`TIME_WAIT` does not equal an FD leak in the JVM**: the kernel retains `TIME_WAIT` entries after the application has closed its descriptor. Conversely, lingering process-owned `CLOSE_WAIT` sockets warrant investigating missing closes or stalled request completion.
 
-### Lệnh thống kê socket
+### Socket summary commands
 
 ~~~bash
-# Tổng quan socket theo namespace hiện tại.
+# Socket overview in the current namespace.
 ss -s
 
-# TCP listeners và listening queue.
+# TCP listeners and listen queues.
 ss -ltn
 
-# TCP connection liên quan port HTTP nội bộ 8080.
+# TCP connections involving internal HTTP port 8080.
 ss -tan '( sport = :8080 or dport = :8080 )'
 
-# Xem socket states cụ thể; đôi khi cần quyền cao để thấy PID.
+# Filter specific socket states; elevated privileges may be needed for PIDs.
 ss -tan state close-wait
 
-# Chỉ liệt kê các socket liên quan tiến trình nếu được phép.
+# List process-owned sockets if permitted.
 ss -tnp
 ~~~
 
-ss -s có thể báo tổng theo socket state/protocol, không nhất thiết đúng số FD thuộc JVM. Cùng một process có thể tạo outbound connections tới database, cache, broker; thống kê chỉ port 8080 sẽ **không thấy** những socket outbound này.
+`ss -s` reports aggregate socket states/protocols, which do not directly match JVM FD counts. One process also opens outbound connections to databases, caches, and brokers; filtering only port 8080 **misses** all those outbound sockets.
 
-### Ví dụ “nhiều ESTABLISHED” không nhất thiết là lỗi
+### Example: “many ESTABLISHED” is not automatically an error
 
-Tomcat phục vụ ứng dụng với hàng nghìn WebSocket connections dài hạn. Phần lớn kết nối sẽ ở trạng thái ESTABLISHED trong một thời gian dài. Đó có thể là hành vi dự kiến nếu:
+Tomcat serves an app with thousands of long-lived WebSocket connections. Most sockets stay `ESTABLISHED` for long stretches. That is expected if:
 
-- Số active WebSocket sessions cũng tăng tương ứng.
-- RSS/native memory, FD count và CPU vẫn trong ngân sách.
-- Heartbeat/idle timeout được quản lý đúng.
-- Handshake success, event delivery và disconnect rate bình thường.
+- Active WebSocket sessions scale proportionally.
+- RSS/native memory, FD count, and CPU stay within budget.
+- Heartbeats/idle timeouts are managed properly.
+- Handshake success, message delivery, and disconnect rates look normal.
 
-Ngược lại, nếu số ESTABLISHED tăng nhưng active sessions không khớp, các socket có thể đang trong handshake chưa hoàn tất, kết nối HTTP keep-alive không được thống kê như WebSocket, hoặc phát sinh từ dịch vụ outbound. Cần phân loại bằng local/remote address, port và process ownership trước khi sửa Connector.
+Conversely, if `ESTABLISHED` climbs while active sessions do not, sockets may be stuck mid-handshake, uncounted HTTP keep-alives, or outbound connections. Break down by local/remote addresses, ports, and process ownership before tuning the Connector.
 
-## 12. Listening backlog, connection errors và giới hạn Tomcat Connector
+## 12. Listen backlog, connection errors, and Tomcat Connector limits
 
-Tomcat có các thuộc tính như **maxConnections**, **acceptCount**, **maxThreads** (hoặc Executor) và timeout; chúng điều khiển những mặt khác nhau của công suất HTTP Connector.
+Tomcat exposes **`maxConnections`**, **`acceptCount`**, **`maxThreads`** (or an Executor), and timeouts, governing different facets of Connector capacity.
 
-| Khái niệm | Ý nghĩa thực tế | Không nên nhầm với |
+| Concept | Practical meaning | Do not confuse with |
 |---|---|---|
-| maxConnections | Giới hạn connections do Connector quản lý theo protocol/implementation | Worker thread count hoặc open FD count toàn process |
-| acceptCount | Kích thước hàng đợi connection chờ khi không thể nhận thêm theo điều kiện của Connector/OS | Số request đã vào Servlet queue |
-| maxThreads / Executor | Số thread có thể xử lý công việc theo cơ chế connector pool | MaxConnections hay cổng TCP listen |
-| connectionTimeout | Timeout cho một số hoạt động đọc/thiết lập connection | Deadline cứng cho mọi request |
-| keepAliveTimeout | Idle timeout giữa các HTTP keep-alive requests | WebSocket idle timeout của ứng dụng |
-| OS listen backlog | Hàng đợi tại kernel socket chờ được accept | Tất cả connections ESTABLISHED |
+| `maxConnections` | Connections managed by Connector per protocol/implementation | Worker thread count or total process open FDs |
+| `acceptCount` | Requested connection queue when Connector/OS cannot accept immediately | Requests queued inside Servlets |
+| `maxThreads` / Executor | Threads available to process work in the connector pool | `maxConnections` or TCP listen port |
+| `connectionTimeout` | Timeout for certain connection setup/read operations | Hard end-to-end deadline for every request |
+| `keepAliveTimeout` | Idle timeout between HTTP keep-alive requests | Application WebSocket idle timeout |
+| OS listen backlog | Kernel queue of sockets awaiting `accept()` | All `ESTABLISHED` connections |
 
-### Quan sát kernel listen queue
+### Inspecting the kernel listen queue
 
 ~~~bash
-# Trên Linux, đối với listening socket thường có:
-# Recv-Q: số connection đã hoàn tất TCP handshake đang chờ accept.
-# Send-Q: giới hạn backlog được cấu hình/áp dụng, tùy kernel/tool.
+# On Linux, for listening sockets:
+# Recv-Q: completed TCP handshakes waiting to be accepted.
+# Send-Q: configured/applied backlog limit, depending on kernel/tool.
 ss -ltn '( sport = :8080 )'
 
-# Kernel network counters, xem delta chứ không chỉ tổng.
+# Kernel network counters; inspect deltas, not just totals.
 cat /proc/net/netstat
 cat /proc/net/snmp
 ~~~
 
-Nếu Recv-Q thường xuyên chạm Send-Q và counters như TcpExt ListenOverflows/ListenDrops tăng, có thể đang gặp **accept backlog pressure**. Nhưng cần đối chiếu Nginx/ingress upstream connection errors, SYN retransmits, số active connections và JVM CPU/GC.
+If `Recv-Q` frequently hits `Send-Q` and counters like `TcpExt` `ListenOverflows`/`ListenDrops` climb, you may have **accept backlog pressure**. Cross-check Nginx/ingress upstream connection errors, SYN retransmits, active connections, and JVM CPU/GC.
 
-Số liệu hàng đợi/listen có thể thay đổi rất nhanh, và **không phải mọi kernel/tool hiển thị giống nhau**. Một lần ss có Recv-Q=0 không chứng minh hệ thống không từng quá tải. Sử dụng sampling/counters theo khoảng và load test được phép để kiểm tra.
+Listen-queue numbers fluctuate instantaneously, and **not all kernels/tools display identical semantics**. A single `ss` reading `Recv-Q=0` does not prove the system never saturated. Use interval sampling/counters and authorized load tests to verify.
 
-### Khi request chậm nhưng FD/socket còn thấp
+### When requests are slow yet FDs/sockets remain low
 
-Nếu busy thread count cao, latency tăng, FD count vẫn thấp và CPU thấp, bottleneck có thể là code waiting/blocked, database pool, lock hoặc downstream calls. Tăng maxConnections không giải quyết nút thắt đó. Nếu socket ESTABLISHED và FD tăng rất cao nhưng busy threads thấp, có thể là nhiều keep-alive/WebSocket idle connections hoặc idle timeout quá dài.
+If busy threads are high, latency climbs, FD count stays low, and CPU stays low, the bottleneck is likely waiting/blocked code, database pools, locks, or downstream calls. Raising `maxConnections` will not resolve that. If `ESTABLISHED` sockets and FDs climb high while busy threads stay low, suspect many idle keep-alive/WebSocket connections or overly long idle timeouts.
 
-Không thay đồng thời maxConnections, acceptCount, maxThreads và OS backlog rồi không biết tác động từ yếu tố nào. Hãy đo baseline, tăng tải có kiểm soát, ghi policy trước/sau và kiểm tra cả 503/connect timeout lẫn memory/FD headroom.
+Never change `maxConnections`, `acceptCount`, `maxThreads`, and OS backlog simultaneously and lose track of which change mattered. Baseline first, ramp load safely, record before/after policy, and check both 503/connect timeouts and memory/FD headroom.
 
-## 13. Socket outbound, TIME_WAIT và giới hạn cổng nguồn
+## 13. Outbound sockets, `TIME_WAIT`, and ephemeral port limits
 
-Tomcat không chỉ **nhận** HTTP connections. Nó cũng là TCP client khi kết nối tới database, Redis, message broker, object storage hoặc downstream HTTP services. Nhiều lỗi “Tomcat không còn kết nối được” xảy ra ở đường **outbound**, không liên quan trực tiếp tới acceptCount của Connector inbound.
+Tomcat does not only **accept** HTTP connections. It also acts as a TCP client to databases, Redis, message brokers, object storage, and downstream HTTP services. Many “Tomcat cannot connect” failures happen on the **outbound** side and have nothing to do with inbound `acceptCount`.
 
-Một kết nối outbound TCP thường được nhận diện bởi bộ bốn:
+An outbound TCP connection is identified by the 4-tuple:
 
 ~~~text
 (source IP, source port, destination IP, destination port)
 ~~~
 
-Hệ điều hành cấp source port phù hợp (thường là ephemeral port). Nếu ứng dụng mở và đóng quá nhiều kết nối ngắn tới cùng destination, số cổng nguồn có thể trở thành nút thắt tại namespace/NAT cụ thể, nhất là khi nhiều connection còn TIME_WAIT.
+The OS assigns a source port (typically an ephemeral port). Opening and closing rapid short-lived connections to the same destination can pressure ephemeral ports in that namespace/NAT, especially while connections linger in `TIME_WAIT`.
 
-### Quan sát pool outbound và kết nối lỗi
+### Inspecting outbound pools and connection failures
 
 ~~~bash
-# Kiểm tra kết nối TCP tới database port 5432 trong namespace hiện tại.
+# Inspect TCP connections to database port 5432 in the current namespace.
 ss -tan '( dport = :5432 or sport = :5432 )'
 
-# Thống kê network counters qua thời gian nếu có nstat (iproute2).
+# Network counters over time if nstat (iproute2) is available.
 nstat -az
 
-# Tham khảo dải ephemeral ports của Linux.
+# Check Linux ephemeral port range.
 cat /proc/sys/net/ipv4/ip_local_port_range
 ~~~
 
-Không tự quy kết cứ nhiều TIME_WAIT là “cạn port”: phải kiểm tra dải port, destination fan-out, NAT, các lỗi connect cụ thể và tình trạng connection pool. Với client HTTP hoặc database, nên dùng pooling/keep-alive, idle timeout và bounded concurrency đúng cách thay vì tăng mọi sysctl.
+Do not automatically call high `TIME_WAIT` “port exhaustion”: inspect the port range, destination fan-out, NAT, concrete connect errors, and connection pool health. For HTTP or DB clients, use proper pooling/keep-alive, idle timeouts, and bounded concurrency before tweaking `sysctl`.
 
-### CLOSE_WAIT khi remote peer đóng trước
+### `CLOSE_WAIT` when the remote peer closes first
 
-Khi một outbound socket của Tomcat ở CLOSE_WAIT lâu, peer đã gửi FIN nhưng application hoặc thư viện bên Tomcat chưa đóng phần local. Có thể do stream/socket không được đóng, job bị treo hoặc lỗi cleanup. Hãy xác định socket thuộc **PID nào** và endpoint nào trước khi chỉ ra code; một CLOSE_WAIT ngắn là bình thường.
+When an outbound Tomcat socket stays in `CLOSE_WAIT` for a long time, the peer sent FIN yet application/library code inside Tomcat never closed the local side. Causes include unclosed streams/sockets, hung jobs, or cleanup bugs. Verify which **PID** and endpoint own the socket before blaming code; brief `CLOSE_WAIT` is normal.
 
-Đừng dùng lệnh hủy hàng loạt socket production chỉ vì thấy một bảng trạng thái TCP “xấu”; có thể làm gián đoạn transactions và che nguyên nhân. Giải pháp gốc nằm ở lifecycle của connection, timeout và backpressure.
+Never run bulk socket-kill scripts in production just because a TCP table looks “ugly”; that can abort live transactions and hide root causes. The real fix lives in connection lifecycles, timeouts, and backpressure.
 
-### Connection tracking và lớp NAT
+### Connection tracking and NAT layers
 
-Hệ thống Kubernetes, cloud NAT hoặc firewall stateful có thể có **conntrack table** với capacity riêng. Một Pod Tomcat bị connection timeout không nhất thiết do hết FD trong JVM; node hoặc thiết bị mạng có thể đang chạm giới hạn conntrack, NAT mapping hoặc idle timeout. Vì thế cần liên hệ số liệu node/network infrastructure, không chỉ /proc/PID/fd và Tomcat Connector.
+Kubernetes nodes, cloud NATs, or stateful firewalls maintain **conntrack tables** with their own limits. A Tomcat Pod hitting connection timeouts might not be out of JVM FDs—the node or network layer may be hitting conntrack limits, NAT mappings, or idle timeouts. Always correlate node/network metrics alongside `/proc/PID/fd` and Tomcat Connectors.
 
-## 14. Kết hợp số liệu OS, JVM, Tomcat và ứng dụng
+## 14. Combining OS, JVM, Tomcat, and application metrics
 
-Một dashboard hiệu quả phải nối **triệu chứng người dùng** với **tài nguyên bên dưới**:
+An effective dashboard links **user symptoms** to **underlying resources**:
 
 ~~~mermaid
 flowchart TD
@@ -567,43 +567,43 @@ flowchart TD
     TC --> RAM["RAM: RSS, heap/GC, native, cgroup"]
     TC --> FD["FD: open count / soft limit, FD types"]
     TC --> NET["Socket: states, backlog, retransmit"]
-    CPU --> DIAG["Thread CPU và GC / profiling"]
+    CPU --> DIAG["Thread CPU and GC / profiling"]
     RAM --> DIAG
     FD --> DIAG
     NET --> DIAG
-    DIAG --> ROOT["Giả thuyết + kiểm chứng nguyên nhân"]
+    DIAG --> ROOT["Hypothesis + root-cause verification"]
 ~~~
 
-### Bộ metric theo từng câu hỏi
+### Metric sets by diagnostic question
 
-| Câu hỏi | Metric OS/container | Metric Tomcat/JVM giúp diễn giải |
+| Question | OS/container metrics | Tomcat/JVM metrics for interpretation |
 |---|---|---|
-| Vì sao latency tăng dù CPU host thấp? | cgroup throttling, process CPU, memory PSI | GC pause, busy threads, queue, downstream latency |
-| Vì sao container bị OOMKilled? | memory.current/max/events, process RSS | Heap max/used, direct pool, metaspace, thread count |
-| Vì sao không nhận thêm kết nối mới? | open FD/limit, LISTEN Recv-Q, socket errors | maxConnections, active connections, busy threads |
-| Vì sao socket CLOSE_WAIT tăng? | Socket states theo PID/remote | Client pools, timeout, async cleanup, request failures |
-| Vì sao CPU tăng khi không có request? | Process/thread CPU, host iowait/steal | GC, scheduled jobs, background threads, logging |
-| Vì sao request 503 xuất hiện khi tăng tải? | CPU quota, backlog, FD headroom | Connector saturation, Executor queue, proxy upstream errors |
-| Vì sao WebSocket bị ngắt bất thường? | Established sockets, FD trend, TCP resets | WS active sessions, heartbeat, proxy idle timeout |
+| Why does latency climb while host CPU is low? | cgroup throttling, process CPU, memory PSI | GC pauses, busy threads, queues, downstream latency |
+| Why was the container `OOMKilled`? | `memory.current`/`max`/`events`, process RSS | Heap max/used, direct pools, metaspace, thread count |
+| Why are new connections refused? | open FDs/limit, `LISTEN` `Recv-Q`, socket errors | `maxConnections`, active connections, busy threads |
+| Why is `CLOSE_WAIT` rising? | Socket states by PID/remote | Client pools, timeouts, async cleanup, request failures |
+| Why is CPU high with zero requests? | Process/thread CPU, host `iowait`/`steal` | GC, scheduled jobs, background threads, logging |
+| Why do 503s appear under rising load? | CPU quota, backlog, FD headroom | Connector saturation, Executor queues, proxy upstream errors |
+| Why do WebSockets drop unexpectedly? | `ESTABLISHED` sockets, FD trend, TCP resets | WS active sessions, heartbeats, proxy idle timeouts |
 
-**Không đối chiếu biểu đồ khác thời điểm/nhãn.** Một process CPU metric trên node A không thể giải thích trực tiếp request đến node B, và cgroup metrics cũ từ Pod đã terminate không nên gộp như container đang chạy.
+**Never compare charts across mismatched timestamps or labels.** Process CPU on node A cannot explain requests routed to node B, and stale cgroup metrics from a terminated Pod must not blend into a running container.
 
-### MBeans của Tomcat và JVM
+### Tomcat and JVM MBeans
 
-Tomcat thường cung cấp MBeans cho **ThreadPool**, **GlobalRequestProcessor**, Connector hoặc các thành phần Catalina; JVM có các MXBeans cho Memory, Threads và Garbage Collection. Nên liên hệ:
+Tomcat exposes MBeans for **ThreadPool**, **GlobalRequestProcessor**, Connectors, and Catalina components; the JVM exposes MXBeans for Memory, Threads, and Garbage Collection. Correlate:
 
-- **CurrentThreadsBusy** với thời gian chờ request và CPU.
-- **ConnectionCount** hoặc connection metrics mà Connector đang xuất với số socket thực tế theo port.
-- **RequestCount/ErrorCount/ProcessingTime** với access logs và p95/p99 latency của ứng dụng.
-- **HeapMemoryUsage và GarbageCollector counters** với RSS, memory.current và CPU.
+- **`CurrentThreadsBusy`** with request wait time and CPU.
+- **`ConnectionCount`** or Connector connection metrics with actual OS sockets on that port.
+- **`RequestCount`/`ErrorCount`/`ProcessingTime`** with access logs and app p95/p99 latency.
+- **`HeapMemoryUsage` and `GarbageCollector` counters** with RSS, `memory.current`, and CPU.
 
-Tên MBean, object name và thuộc tính thực tế thay đổi giữa HTTP/1.1, NIO, HTTP/2, Executor dùng chung và nhánh Tomcat. Không đoán duy nhất một MBean name cho mọi instance; kiểm tra JMX trong môi trường đang dùng.
+Actual MBean names, ObjectNames, and attributes vary across HTTP/1.1, NIO, HTTP/2, shared Executors, and Tomcat branches. Never guess one universal MBean name; query JMX in your live environment.
 
-**Bảo vệ JMX remote:** đây là management interface nhạy cảm. Ưu tiên exporter/agent có quyền tối thiểu, TLS/auth và giới hạn mạng nếu cần JMX từ xa; không public cổng JMX chỉ để xây dashboard.
+**Secure remote JMX:** it is a sensitive management interface. Prefer least-privilege exporters/agents, or enforce TLS/auth and network isolation if remote JMX is required; never expose JMX publicly just to build dashboards.
 
-## 15. Thu thập bằng Prometheus, exporters và cgroup metrics
+## 15. Collecting via Prometheus, exporters, and cgroup metrics
 
-Một kiến trúc giám sát điển hình:
+A typical monitoring architecture:
 
 ~~~text
 Linux node
@@ -624,266 +624,266 @@ Application
              Dashboards + alerts
 ~~~
 
-Đây là mô hình tham khảo, không bắt buộc dùng cả node_exporter, cAdvisor, JMX exporter và một agent khác nếu chúng tạo ra metric trùng. Tên metric chính xác phụ thuộc exporter, phiên bản và cấu hình, cần kiểm tra trực tiếp bằng metric discovery.
+This is a reference layout—you do not have to deploy `node_exporter`, cAdvisor, JMX exporter, and another agent together if they emit duplicate metrics. Exact metric names depend on exporter, version, and config; verify directly via metric discovery.
 
-### Một số metric Prometheus thường gặp
+### Common Prometheus metrics encountered
 
-| Metric tham khảo | Đơn vị/loại | Phạm vi |
+| Reference metric | Unit/type | Scope |
 |---|---|---|
-| node_cpu_seconds_total | Counter CPU seconds theo mode/core | Host/node |
-| node_memory_MemAvailable_bytes | Gauge bytes | Host/node |
-| process_cpu_seconds_total | Counter CPU seconds | Một process được instrument |
-| process_resident_memory_bytes | Gauge bytes | Một process được instrument |
-| process_open_fds | Gauge số lượng descriptor | Process, khi exporter cung cấp |
-| process_max_fds | Gauge giới hạn descriptor | Process, khi exporter cung cấp |
-| container_cpu_usage_seconds_total | Counter CPU seconds | Container theo metrics pipeline |
-| container_cpu_cfs_throttled_periods_total | Counter số period bị throttle | Container/cgroup; có thể vắng/đổi tên |
-| container_cpu_cfs_periods_total | Counter số period | Container/cgroup; có thể vắng/đổi tên |
-| container_memory_working_set_bytes | Gauge bytes | Container; **khác** Java heap và không phải RSS thuần |
+| `node_cpu_seconds_total` | Counter of CPU seconds by mode/core | Host/node |
+| `node_memory_MemAvailable_bytes` | Gauge in bytes | Host/node |
+| `process_cpu_seconds_total` | Counter of CPU seconds | Instrumented process |
+| `process_resident_memory_bytes` | Gauge in bytes | Instrumented process |
+| `process_open_fds` | Gauge of descriptor count | Process, when exported |
+| `process_max_fds` | Gauge of descriptor limit | Process, when exported |
+| `container_cpu_usage_seconds_total` | Counter of CPU seconds | Container per metrics pipeline |
+| `container_cpu_cfs_throttled_periods_total` | Counter of throttled periods | Container/cgroup; may be absent/renamed |
+| `container_cpu_cfs_periods_total` | Counter of periods | Container/cgroup; may be absent/renamed |
+| `container_memory_working_set_bytes` | Gauge in bytes | Container; **differs** from Java heap and pure RSS |
 
-Các metric dạng process_* không luôn được xuất bởi mọi JVM exporter; có thể cần exporter cấp process. Các metric container_* có thể khác nhau theo cgroup v1/v2, kubelet, cAdvisor và phiên bản monitoring stack. **Không coi bảng này là schema đảm bảo**.
+`process_*` metrics are not always emitted by every JVM exporter; a process-level exporter may be needed. `container_*` metrics vary across cgroup v1/v2, kubelet, cAdvisor, and monitoring stack versions. **Do not treat this table as a guaranteed schema.**
 
-### Ví dụ PromQL có giải thích đơn vị
+### PromQL examples with explicit units
 
 ~~~promql
-# CPU tiêu thụ của process theo đơn vị CPU core trung bình
+# Process CPU consumption in average CPU cores
 rate(process_cpu_seconds_total{job="tomcat"}[5m])
 ~~~
 
-Nếu giá trị là 1.5, process đang dùng trung bình khoảng **1,5 CPU cores** trong khoảng, không phải 1,5% host CPU. Để chia cho quota/capacity, cần dùng mẫu số đúng theo container và phân biệt requested CPU với CPU limit.
+If the value is 1.5, the process averaged **1.5 CPU cores** over the interval, not 1.5% host CPU. To divide by quota/capacity, use the container's matching denominator and distinguish CPU requests from CPU limits.
 
 ~~~promql
-# Phần trăm giới hạn FD mà process đang sử dụng.
+# Percentage of FD limit used by the process.
 100 * process_open_fds{job="tomcat"}
   / process_max_fds{job="tomcat"}
 ~~~
 
-Mẫu số phải lớn hơn 0 và hai metric phải có nhãn matching cho đúng process/instance. Với Kubernetes exporter thay đổi PID sau restart, dùng các nhãn nhận dạng process phù hợp và cảnh giác khi metric đã stale.
+The denominator must exceed 0 and both metrics must match labels for the exact process/instance. When Kubernetes exporters change PIDs after restarts, use stable process-identifying labels and watch out for stale series.
 
 ~~~promql
-# Host CPU non-idle time theo quy ước (bao gồm các mode không idle).
+# Host non-idle CPU ratio by convention (covering all non-idle modes).
 100 * (1 - avg by (instance) (
   rate(node_cpu_seconds_total{mode="idle"}[5m])
 ))
 ~~~
 
-Đây là **non-idle ratio** của host, không riêng Tomcat và không tách riêng iowait/steal. Khi điều tra, vẽ từng CPU mode thay vì kết luận toàn bộ non-idle là CPU thực thi tính toán.
+This is the host's **non-idle ratio**, not Tomcat alone and not split by `iowait`/`steal`. When investigating, plot individual CPU modes rather than assuming all non-idle time is compute execution.
 
 ~~~promql
-# Ví dụ tỷ lệ chu kỳ CFS bị throttled khi pipeline có hai counter.
+# Example fraction of CFS periods throttled when the pipeline provides both counters.
 rate(container_cpu_cfs_throttled_periods_total{container="tomcat"}[5m])
 /
 rate(container_cpu_cfs_periods_total{container="tomcat"}[5m])
 ~~~
 
-Giá trị này là **phần chu kỳ bị throttled**, không phải phần trăm tổng thời gian wall-clock bị trì hoãn. Cần loại bỏ các chuỗi có mẫu số bằng 0, gắn nhãn namespace/pod phù hợp và kiểm tra thời gian tăng ở các metrics khác trước khi alert. Hãy tránh aggregate tất cả Pod/containers không cùng policy thành một tỷ lệ không giải thích được.
+This is the **fraction of periods throttled**, not the percentage of wall-clock time delayed. Filter out zero-denominator series, scope by namespace/pod labels, and inspect latency/other metrics before alerting. Never aggregate Pods/containers with different quota policies into an unexplainable combined ratio.
 
-### Tránh biểu đồ đúng nhưng kết luận sai
+### Avoiding accurate charts with wrong conclusions
 
-- **Host memory available** không phải memory headroom còn lại của một Pod bị limit 1 GiB.
-- **process_resident_memory_bytes** không phải Java heap used.
-- **process_open_fds** không phải số TCP connections của Tomcat.
-- **container_memory_working_set_bytes** không phải tất cả RAM không reclaimable và không phải heap.
-- **node network sockets** có thể gồm nhiều process, proxy và container.
-- **ConnectionCount của Tomcat** có thể khác số ESTABLISHED trên OS do handshake/keep-alive/HTTP2/protocol/namespace.
+- **Host memory available** is not the remaining headroom of a Pod capped at 1 GiB.
+- **`process_resident_memory_bytes`** is not Java heap used.
+- **`process_open_fds`** is not Tomcat's TCP connection count.
+- **`container_memory_working_set_bytes`** is neither exclusively unreclaimable RAM nor heap.
+- **Node network sockets** can span multiple processes, proxies, and containers.
+- **Tomcat's `ConnectionCount`** can differ from OS `ESTABLISHED` counts due to handshakes, keep-alive, HTTP/2, protocols, or namespaces.
 
-Ưu tiên một dashboard có các nhóm rõ ràng: **USER IMPACT**, **TOMCAT**, **PROCESS**, **CONTAINER**, **HOST**, thay vì vẽ toàn bộ lên một biểu đồ có trục % không rõ mẫu số.
+Organize dashboards into clear sections—**USER IMPACT**, **TOMCAT**, **PROCESS**, **CONTAINER**, **HOST**—instead of plotting everything on one `%` axis with mismatched denominators.
 
-## 16. Thiết kế cảnh báo từ tác động người dùng đến tài nguyên
+## 16. Designing alerts from user impact down to resources
 
-Một cảnh báo tốt phải trả lời: **Điều gì đang xấu đi? Ở node/process nào? Có ảnh hưởng người dùng? Người trực ca phải làm gì tiếp theo?**
+A good alert answers: **What is degrading? On which node/process? Are users impacted? What should on-call do next?**
 
-Không nên tạo hàng trăm cảnh báo chỉ vì mỗi OS metric có thể đặt ngưỡng. Những ngưỡng dưới đây là **gợi ý bắt đầu**, cần hiệu chỉnh từ baseline, tải cao điểm, SLO và ngân sách tài nguyên thật.
+Do not create hundreds of alerts just because every OS metric has a threshold. The thresholds below are **starting suggestions** to calibrate against baselines, peaks, SLOs, and actual resource budgets.
 
-| Nhóm | Điều kiện gợi ý | Bằng chứng cần ghép | Hành động đầu tiên |
+| Group | Suggested condition | Evidence to combine | First action |
 |---|---|---|---|
-| CPU saturation | Process gần CPU quota nhiều phút, hoặc host CPU non-idle cao kéo dài | p95 latency, queue, busy threads, throttling | Xác định host hay cgroup đang chạm trần |
-| CPU throttling | Throttled periods/time tăng mạnh so baseline | CPU usage, quota, JVM GC, request latency | Đánh giá CPU demand và scheduling |
-| Host RAM pressure | MemAvailable thấp kéo dài kèm reclaim/PSI hoặc swap activity | RSS các process, OOM logs, kernel events | Xác định process nào gây áp lực |
-| Container memory pressure | memory.current tiến sát memory.max cùng memory.events tăng | Tomcat RSS/heap/native, pod restarts | Phân loại heap vs native vs page cache |
-| FD near limit | Open FD chiếm tỷ lệ cao của soft limit trong một khoảng, xu hướng tiếp tục tăng | FD type, sockets, active connections | Phân loại FD và kiểm tra headroom |
-| CLOSE_WAIT leak suspicion | CLOSE_WAIT thuộc Tomcat tăng kéo dài khi tải ổn định/giảm | FD count, outbound remote ports, connection pool | Tìm code path không close |
-| Accept backlog pressure | ListenOverflows/ListenDrops tăng cùng connection errors | Recv-Q, acceptCount/maxConnections, CPU/GC | Kiểm tra Connector và traffic surge |
-| Network retrans/reset | Retransmits/reset tăng vượt baseline | Proxy upstream errors, latency, network devices | Khoanh vùng tuyến mạng/peer |
-| Missing metrics | Một instance không còn xuất metrics dù app còn chạy | Scrape status, health, rollout events | Phân biệt exporter outage và process outage |
+| CPU saturation | Process near CPU quota for minutes, or sustained high host non-idle CPU | p95 latency, queues, busy threads, throttling | Identify whether host or cgroup hits the cap |
+| CPU throttling | Throttled periods/time jump well above baseline | CPU usage, quota, JVM GC, request latency | Assess CPU demand and scheduling |
+| Host RAM pressure | Sustained low `MemAvailable` plus reclaim/PSI or swap | Process RSS, OOM logs, kernel events | Identify which process drives pressure |
+| Container memory pressure | `memory.current` near `memory.max` with rising `memory.events` | Tomcat RSS/heap/native, pod restarts | Separate heap vs. native vs. page cache |
+| FD near limit | Open FDs occupy a high share of soft limit and keep climbing | FD types, sockets, active connections | Classify FDs and verify headroom |
+| Suspected `CLOSE_WAIT` leak | Tomcat-owned `CLOSE_WAIT` climbs steadily under flat/falling load | FD count, outbound remote ports, pools | Locate unclosed code paths |
+| Accept backlog pressure | `ListenOverflows`/`ListenDrops` climb alongside connect errors | `Recv-Q`, `acceptCount`/`maxConnections`, CPU/GC | Inspect Connector and traffic surge |
+| Network retrans/resets | Retransmits/resets climb above baseline | Proxy upstream errors, latency, network gear | Isolate network hop/peer |
+| Missing metrics | An instance stops exporting metrics while app runs | Scrape status, health, rollout events | Distinguish exporter outage from process outage |
 
-### Vì sao phải dùng nhiều tín hiệu?
+### Why combine multiple signals?
 
-Giả sử FD utilization chạm 80% nhưng số user online tăng theo dự kiến, latency tốt và FD giảm về bình thường sau giờ cao điểm: đây có thể là cảnh báo **capacity planning**, không phải incident khẩn cấp. Nhưng FD utilisation tăng từ 50% lên 95% trong 10 phút trong khi throughput không đổi và CLOSE_WAIT tăng liên tục là tình huống đáng điều tra ngay.
+Suppose FD utilization hits 80% while online users rise as expected, latency stays great, and FDs drop back after peak hours: that is a **capacity planning** notice, not an urgent page. Yet FD utilization climbing from 50% to 95% in 10 minutes with flat throughput and rising `CLOSE_WAIT` demands immediate investigation.
 
-Tương tự, CPU non-idle 90% trong một job batch theo lịch có thể chấp nhận được, trong khi 35% CPU host nhưng container Tomcat bị quota throttle và p99 latency tăng gấp ba cần ưu tiên xử lý.
+Similarly, 90% non-idle CPU during a scheduled batch job may be acceptable, while 35% host CPU with a throttled Tomcat container and 3x p99 latency demands priority attention.
 
-### Rate và duration quan trọng hơn một snapshot
+### Rate and duration matter more than one snapshot
 
-Đối với counters, dùng delta/rate. Đối với gauges, dùng window và trend. Tránh cảnh báo dựa trên một mẫu lẻ do spike ngắn, restart hoặc scrape jitter. Với sự kiện thật sự nghiêm trọng như OOMKilled hay app unavailable, có thể cảnh báo ngay kết hợp với kiểm tra xác thực tình trạng.
+For counters, use deltas/rates. For gauges, use windows and trends. Avoid alerting on a single sample from a brief spike, restart, or scrape jitter. For severe events like `OOMKilled` or an unavailable app, immediate alerts combined with health verification are warranted.
 
-Một alert nên chứa **service, namespace/pod hoặc host, dashboard link, thời gian bắt đầu, metric bị tác động và runbook link**, không chứa raw credentials hoặc query log nhạy cảm.
+Alerts should include **service, namespace/pod or host, dashboard link, start time, affected metric, and runbook link**—never raw credentials or sensitive query logs.
 
-### Đừng ép mọi metric thành %
+### Do not force every metric into `%`
 
-- CPU process rate: **CPU cores** tiêu thụ.
-- CPU quota usage: tỷ lệ CPU cores được cấp.
-- CPU throttling: tỷ lệ period hoặc thời gian bị trì hoãn (hai khái niệm khác nhau).
-- Memory: bytes hoặc GiB, và tỷ lệ so limit đúng cấp.
-- FD: open descriptors và phần trăm soft limit.
-- Sockets: số connection theo trạng thái và rate network errors.
+- Process CPU rate: **CPU cores** consumed.
+- CPU quota usage: fraction of allocated CPU cores.
+- CPU throttling: fraction of periods or delayed time (two distinct concepts).
+- Memory: bytes or GiB, plus ratio against the right layer's limit.
+- FDs: open descriptors and percent of soft limit.
+- Sockets: counts by state and network error rates.
 - HTTP: requests/s, error ratio, latency quantiles.
 
-Trục biểu đồ không có đơn vị dễ dẫn đến báo động giả hoặc bỏ sót lỗi.
+Unitless chart axes invite false alarms and missed incidents.
 
-## 17. Tình huống A: p99 tăng nhưng CPU node chỉ 25%
+## 17. Scenario A: p99 climbs while node CPU is only 25%
 
-**Bối cảnh:** Một Tomcat Pod phục vụ API tra cứu. p99 latency từ 150 ms lên 1,4 s khi traffic tăng. Dashboard của Kubernetes node báo CPU utilization ~25%, nhưng application vẫn chậm.
+**Context:** A Tomcat Pod serves a lookup API. p99 latency jumps from 150 ms to 1.4 s as traffic rises. The Kubernetes node dashboard reports ~25% CPU utilization, yet the application crawls.
 
-**Dấu vết:**
+**Evidence:**
 
 ~~~text
 Node CPU non-idle           ~25%
 Tomcat container CPU limit  0.5 core
 Tomcat process CPU rate     ~0.48 core
-CFS nr_throttled            tăng rõ theo tải
+CFS nr_throttled            climbs sharply with load
 Tomcat request p99          1.4 seconds
 ~~~
 
-**Diễn giải:** CPU node còn dư không có nghĩa container được phép dùng hết phần dư. Một container có quota 0,5 core có thể bị giới hạn đúng lúc workload cần nhiều CPU hơn. Đây là **giả thuyết mạnh** nếu throttling và latency tăng cùng nhau.
+**Interpretation:** Abundant idle CPU on the node does not mean the container is allowed to use it. A container capped at 0.5 cores throttles right when the workload needs burst CPU. This is a **strong hypothesis** when throttling and latency rise together.
 
-**Quy trình xử lý:**
+**Remediation steps:**
 
-1. Xác nhận process, Pod và cgroup label của metrics cùng một instance.
-2. Đọc CPU limit/requests và cpu.max/cpu.stat hoặc exporter tương đương.
-3. So sánh process CPU rate với quota, throttled periods/time và p99 theo cùng khung 5–15 phút.
-4. Xem GC, JSON parsing, thread CPU và các job nền để loại trừ CPU work không cần thiết.
-5. Thử điều chỉnh quota hoặc tối ưu CPU hotspots trong staging/canary, kiểm tra latency và chi phí.
-6. Nếu workload cần scale ngang, kiểm tra số Pod, traffic distribution và headroom của node.
+1. Confirm process, Pod, and cgroup labels belong to the same instance.
+2. Read CPU limits/requests and `cpu.max`/`cpu.stat` or equivalent exporter metrics.
+3. Compare process CPU rate against quota, throttled periods/time, and p99 over the same 5–15 minute window.
+4. Inspect GC, JSON parsing, per-thread CPU, and background jobs to eliminate wasteful CPU work.
+5. Test adjusting the quota or optimizing CPU hotspots in staging/canary, checking latency and cost.
+6. If scaling horizontally, verify Pod count, traffic distribution, and node headroom.
 
-**Không** tăng maxThreads như bước đầu khi CPU quota đang là giới hạn chính; thêm threads có thể tăng contention. Cũng không hạ timeout HTTP để che việc p99 tăng.
+**Do not** raise `maxThreads` as a first step when CPU quota is the primary constraint; extra threads worsen contention. Never lower HTTP timeouts to hide rising p99.
 
-## 18. Tình huống B: container OOMKilled nhưng Java heap chưa đầy
+## 18. Scenario B: container OOMKilled while Java heap is not full
 
-**Bối cảnh:** Tomcat giới hạn memory 2 GiB, heap max khoảng 1,2 GiB. Trước khi container restart, heap used dao động quanh 700–900 MiB, nhưng runtime ghi OOMKilled.
+**Context:** Tomcat has a 2 GiB memory limit and ~1.2 GiB max heap. Before the container restarts, heap used fluctuates around 700–900 MiB, yet the runtime records `OOMKilled`.
 
-**Số liệu giả định:**
+**Hypothetical metrics:**
 
 ~~~text
 Container memory.max         2 GiB
-Container memory.current     gần 2 GiB
+Container memory.current     near 2 GiB
 JVM heap used                850 MiB
 Process RSS                  1.8 GiB
 Java threads                 700
 Memory events: oom_kill      +1
 ~~~
 
-**Diễn giải:** Heap chưa đầy không loại trừ cgroup OOM. Có thể có direct/native buffers, metaspace, JIT, thread stacks, file cache trong cgroup hoặc process khác chung cgroup. RSS còn thấp hơn memory.current vì kernel accounting của cgroup có thể gồm nhiều loại memory khác.
+**Interpretation:** Unfilled heap does not rule out a cgroup OOM. Direct/native buffers, metaspace, JIT, thread stacks, cgroup file cache, or sibling processes in the same cgroup may account for the rest. RSS can even sit below `memory.current` because cgroup accounting includes additional memory types.
 
-**Quy trình xử lý:**
+**Remediation steps:**
 
-1. Xác nhận đó là kernel/cgroup OOM kill, không chỉ Java OutOfMemoryError.
-2. Lấy timestamp restart, memory.current/max/events, RSS và heap/GC trước sự cố nếu telemetry còn lưu.
-3. Kiểm tra thread count, direct buffer pools, NMT (nếu đã bật) và công việc upload/streaming.
-4. Xem có sidecar hoặc process khác dùng chung memory cgroup không.
-5. Đối chiếu tài nguyên thay đổi gần đây: maxThreads, connection count, upload size, application version.
-6. Thử giảm native pressure/queue hoặc tăng memory headroom có căn cứ trong staging.
-7. Kiểm tra sau rollout bằng RSS, cgroup events, p95 latency và GC—not chỉ heap graph.
+1. Confirm it was a kernel/cgroup OOM kill, not purely a Java `OutOfMemoryError`.
+2. Capture restart timestamp, `memory.current`/`max`/`events`, RSS, and pre-crash heap/GC if telemetry persisted.
+3. Inspect thread counts, direct buffer pools, NMT (if enabled), and upload/streaming tasks.
+4. Check for sidecars or other processes sharing the memory cgroup.
+5. Review recent resource changes: `maxThreads`, connection counts, upload limits, application version.
+6. Reduce native memory pressure/queues or raise memory headroom with evidence in staging.
+7. Verify post-rollout via RSS, cgroup events, p95 latency, and GC—not just the heap chart.
 
-Đừng tự kết luận có “memory leak JVM” từ một lần OOMKilled. Nếu RSS tăng đều khi heap ổn định, hãy kiểm tra native memory và số connection/threads theo thời gian. Heap dump có thể chứa dữ liệu nhạy cảm và tạo tải; chỉ thu thập theo quy trình đã được phê duyệt.
+Never jump to “JVM memory leak” from a single `OOMKilled`. If RSS climbs steadily while heap stays flat, audit native memory and connection/thread counts over time. Heap dumps can expose sensitive data and add load; collect only under approved procedures.
 
-## 19. Tình huống C: Tomcat báo Too many open files
+## 19. Scenario C: Tomcat logs Too many open files
 
-**Bối cảnh:** Đang giờ cao điểm, các request mới nhận 503 hoặc lỗi kết nối. Trong log của ứng dụng/Connector xuất hiện thông báo kiểu **Too many open files**. FD count của JVM tăng dần suốt hai giờ.
+**Context:** During peak hours, new requests get 503 or connection errors. Application/Connector logs record **`Too many open files`**. JVM FD count has climbed steadily for two hours.
 
-**Quan sát minh họa:**
+**Illustrative observations:**
 
 ~~~text
 Tomcat process soft FD limit     8192
 Open FDs                        8000+
-Active user requests            gần như không đổi
-Outbound sockets CLOSE_WAIT     tăng qua nhiều kỳ lấy mẫu
-Listener port                   vẫn LISTEN nhưng lỗi accept xuất hiện
+Active user requests            nearly unchanged
+Outbound CLOSE_WAIT sockets     climbing across samples
+Listener port                   still LISTEN yet accept errors appear
 ~~~
 
-**Diễn giải:** Có thể application hoặc thư viện HTTP client chưa đóng connection sau khi remote peer đóng. Nhưng còn cần phân loại descriptor, vì log files/temporary files cũng có thể gây FD exhaustion.
+**Interpretation:** The application or an HTTP client library may be failing to close connections after the remote peer closes. Still categorize descriptors, because log files or temp files can also exhaust FDs.
 
-**Quy trình xử lý:**
+**Remediation steps:**
 
-1. Đọc /proc/PID/limits và đếm /proc/PID/fd của đúng Tomcat instance.
-2. Dùng ss/lsof trong phạm vi được phép để phân loại socket/file/pipe và remote endpoints.
-3. So sánh FD count, CLOSE_WAIT, HTTP throughput, active connections và các lần deploy.
-4. Tìm code path mở connection/stream, exception path, pool timeout/cleanup.
-5. Khi cần biện pháp giảm tác động, cân nhắc giảm concurrency, loại bỏ node bị lỗi khỏi cân bằng tải hoặc restart có kiểm soát sau khi thu thập bằng chứng.
-6. Sửa resource lifecycle, dùng try-with-resources và pool/client timeout đúng cách; test regression.
-7. Chỉ tăng LimitNOFILE khi đã kiểm tra capacity và thấy limit thật sự thiếu, không dùng nó thay cho việc sửa leak.
+1. Read `/proc/PID/limits` and count `/proc/PID/fd` for the exact Tomcat instance.
+2. Use `ss`/`lsof` within authorized scope to classify sockets/files/pipes and remote endpoints.
+3. Correlate FD count, `CLOSE_WAIT`, HTTP throughput, active connections, and deployments.
+4. Locate code paths opening connections/streams, exception paths, and pool timeouts/cleanup.
+5. For mitigation, consider reducing concurrency, draining the faulty node from the load balancer, or performing a controlled restart after capturing evidence.
+6. Fix resource lifecycles with `try-with-resources` and proper pool/client timeouts; add regression tests.
+7. Raise `LimitNOFILE` only after capacity analysis confirms the limit is genuinely insufficient—never as a substitute for fixing leaks.
 
-**Chú ý:** TCP TIME_WAIT toàn host cao không chứng minh descriptor của Tomcat bị leak. Phải xác định ownership và trạng thái socket thật.
+**Note:** High host-wide TCP `TIME_WAIT` does not prove Tomcat is leaking descriptors. Confirm process ownership and true socket states.
 
-## 20. Tình huống D: tăng request bất ngờ gây connection timeout
+## 20. Scenario D: sudden traffic surge causes connection timeouts
 
-**Bối cảnh:** Trong một đợt traffic surge, client báo connection timeout, trong khi request đi vào Tomcat thành công vẫn có latency không quá cao. Access log của Tomcat thiếu một số request mà proxy đã nhận.
+**Context:** During a traffic surge, clients report connection timeouts, yet requests that successfully enter Tomcat show modest latency. Tomcat access logs are missing requests that the proxy already recorded.
 
-**Giả thuyết:** Connections đang bị rơi ở đường network/accept queue trước khi Tomcat xử lý được HTTP request. Cần phân biệt vấn đề ở proxy, kernel backlog, FD limit, maxConnections và GC.
+**Hypothesis:** Connections are dropping in the network/accept queue before Tomcat processes the HTTP request. Separate issues across the proxy, kernel backlog, FD limit, `maxConnections`, and GC.
 
-**Quy trình xử lý:**
+**Remediation steps:**
 
-1. Tìm proxy upstream connect errors/timeouts, retries, connection pools và rate limit.
-2. Quan sát listener Recv-Q/Send-Q, ListenOverflows/ListenDrops hoặc những TCP counters liên quan.
-3. Xem Tomcat active connections, busy threads, process CPU, cgroup throttling và GC pause.
-4. Kiểm tra maxConnections, acceptCount, thread Executor, keep-alive và OS backlog phù hợp.
-5. Nếu request không tới Tomcat, đừng chỉ dựa vào Servlet access log để xác định nguyên nhân.
-6. Thử cùng một traffic pattern trong môi trường được phép, thay một biến mỗi lần.
-7. Duy trì biện pháp bảo vệ overload: admission/rate control, health checks và upstream timeout phù hợp.
+1. Inspect proxy upstream connect errors/timeouts, retries, connection pools, and rate limits.
+2. Inspect listener `Recv-Q`/`Send-Q` and `ListenOverflows`/`ListenDrops` or related TCP counters.
+3. Inspect Tomcat active connections, busy threads, process CPU, cgroup throttling, and GC pauses.
+4. Review `maxConnections`, `acceptCount`, thread Executor, keep-alive, and OS backlog settings.
+5. If requests never reach Tomcat, do not rely solely on Servlet access logs for root cause.
+6. Replay the traffic pattern in an authorized test environment, changing one variable at a time.
+7. Maintain overload protections: admission/rate control, health checks, and sensible upstream timeouts.
 
-Không bật mọi giới hạn lên giá trị vô hạn. Tăng backlog giúp hấp thụ burst ngắn ở một số tình huống nhưng **không tạo thêm CPU, RAM hoặc khả năng xử lý request bền vững**.
+Do not set every limit to infinity. Larger backlogs help absorb brief bursts in some cases, yet **they add zero CPU, RAM, or sustainable request-processing capacity**.
 
-## 21. Tình huống E: nhiều TIME_WAIT sau khi gọi downstream
+## 21. Scenario E: heavy TIME_WAIT after calling downstream services
 
-**Bối cảnh:** Mỗi request HTTP đến Tomcat tạo một HTTP client mới để gọi một service thanh toán, rồi đóng ngay. Khi traffic tăng, số TIME_WAIT và lỗi kết nối outbound tăng; proxy inbound và Tomcat Connector vẫn có vẻ khỏe.
+**Context:** Every incoming HTTP request to Tomcat creates a fresh HTTP client to call a payment service and closes immediately afterward. Under higher traffic, `TIME_WAIT` counts and outbound connect errors climb while the inbound proxy and Tomcat Connector look healthy.
 
-**Giả thuyết:** Connection churn phía **Tomcat → downstream** làm tăng TCP setup/teardown và có thể gây áp lực ephemeral port/NAT/conntrack.
+**Hypothesis:** Connection churn on the **Tomcat → downstream** leg increases TCP setup/teardown and can pressure ephemeral ports, NAT, or conntrack.
 
-**Quy trình xử lý:**
+**Remediation steps:**
 
-1. Dùng ss hoặc metrics để xác định local/remote port và destination tạo nhiều short-lived connections.
-2. Xác minh số connection mới/s, TIME_WAIT trend, errors, throughput và port range của node/namespace.
-3. Kiểm tra HTTP client pool, keep-alive policy, DNS/TLS reuse, timeout và connection lifecycle.
-4. Tối ưu tái sử dụng connection và giới hạn concurrency theo downstream capacity.
-5. Nếu traffic đi qua NAT/gateway, đối chiếu conntrack/NAT limits và metrics phía mạng.
-6. Kiểm tra retry/circuit breaker; retry không giới hạn có thể tự khuếch đại connection churn.
+1. Use `ss` or metrics to identify the local/remote ports and destinations generating short-lived connections.
+2. Check new connections/s, `TIME_WAIT` trends, errors, throughput, and node/namespace ephemeral port ranges.
+3. Audit HTTP client pooling, keep-alive policies, DNS/TLS reuse, timeouts, and connection lifecycles.
+4. Enable connection reuse and bound concurrency to downstream capacity.
+5. If traffic traverses NAT/gateways, check conntrack/NAT limits and network metrics.
+6. Audit retries/circuit breakers; unbounded retries amplify connection churn.
 
-Không chỉnh tcp_tw_reuse, tcp_fin_timeout hoặc các sysctl TCP từ một bài viết cũ mà không hiểu kernel version và ảnh hưởng hệ thống. Ưu tiên sửa thiết kế connection pool trước.
+Never copy `tcp_tw_reuse`, `tcp_fin_timeout`, or random TCP `sysctl` tweaks from old blog posts without understanding your kernel version and system-wide impact. Fix connection pooling first.
 
-## 22. Runbook: chẩn đoán Tomcat chậm hoặc mất kết nối trong 15 phút đầu
+## 22. Runbook: diagnosing slow or unreachable Tomcat in the first 15 minutes
 
-Trong một incident production, hành động đầu tiên là **thu thập bằng chứng và giảm ảnh hưởng có kiểm soát**, không thay đổi một loạt JVM/OS/Connector limits.
+During a production incident, prioritize **capturing evidence and mitigating impact safely**, rather than changing multiple JVM/OS/Connector limits at once.
 
-### A. Khoanh vùng ảnh hưởng người dùng
+### A. Isolate user impact
 
-Ghi:
+Record:
 
-- Mốc thời gian UTC bắt đầu lỗi; route/method, Host, môi trường và vùng mạng bị ảnh hưởng.
-- Tỷ lệ 4xx/5xx và p95/p99 latency; throughput, request ID có thể tái hiện.
-- Node/Pod/instance đang nhận traffic; các thay đổi deploy/config gần thời điểm lỗi.
-- Status ở proxy, upstream connect errors, Tomcat access logs và application errors.
+- UTC onset timestamp; affected routes/methods, Host, environment, and network region.
+- 4xx/5xx ratios and p95/p99 latency; throughput and reproducible request IDs.
+- Nodes/Pods/instances receiving traffic; recent deploy/config changes near onset.
+- Proxy statuses, upstream connect errors, Tomcat access logs, and application errors.
 
-### B. Lấy snapshot tài nguyên của đúng PID
+### B. Capture resource snapshot for the exact PID
 
-Các lệnh Linux dưới đây **chỉ đọc**, là gợi ý khi được cấp quyền truy cập host/container đúng instance:
+These Linux commands are **read-only**, suggested when authorized to inspect the target host/container:
 
 ~~~bash
-# Thay 12345 bằng PID đã xác định từ service inventory.
+# Replace 12345 with the PID verified from service inventory.
 ps -p 12345 -o pid,ppid,stat,nlwp,%cpu,%mem,rss,vsz,etime
 
-# Đo host CPU/memory trong các khoảng thời gian ngắn.
+# Sample host CPU/memory over brief intervals.
 vmstat 1 5
 free -h
 
-# FD và soft/hard limit của chính Tomcat.
+# Open FDs and soft/hard limits of Tomcat itself.
 ls -U /proc/12345/fd | wc -l
 grep 'Max open files' /proc/12345/limits
 
-# Socket summary và listener queue của port 8080.
+# Socket summary and port 8080 listen queue.
 ss -s
 ss -ltn '( sport = :8080 )'
 
-# Trong cgroup v2 phù hợp:
+# Under cgroup v2 where applicable:
 cat /sys/fs/cgroup/cpu.max
 cat /sys/fs/cgroup/cpu.stat
 cat /sys/fs/cgroup/memory.current
@@ -891,112 +891,112 @@ cat /sys/fs/cgroup/memory.max
 cat /sys/fs/cgroup/memory.events
 ~~~
 
-Đường /sys/fs/cgroup trong container có thể trỏ đến cgroup đã namespace hóa; trên host cần tìm **đúng cgroup của PID**, không đọc root cgroup rồi suy ra quota của Pod. Các file không tồn tại trên cgroup v1 hoặc hệ điều hành khác; khi đó dùng phương pháp tương ứng thay vì báo quota bằng 0.
+`/sys/fs/cgroup` inside a container may point to a namespaced cgroup; on a host, locate the **PID's exact cgroup** rather than reading the root cgroup and assuming it is the Pod's quota. These files do not exist on cgroup v1 or non-Linux OSes; use matching methods rather than reporting zero quota.
 
-Không chạy đồng loạt các lệnh nặng như heap dump, tracing toàn bộ network packets hoặc lsof khổng lồ trên mọi node lúc cao điểm. Một số dữ liệu có thể chứa thông tin nhạy cảm. Tách **snapshot nhẹ để khoanh vùng** khỏi **phân tích chuyên sâu cần phê duyệt**.
+Do not run heavy actions—heap dumps, full packet captures, or huge `lsof` runs—across every node simultaneously during peak load. Some output may contain sensitive info. Separate **lightweight triage snapshots** from **deep analysis requiring approval**.
 
-### C. Đối chiếu ba biểu đồ trong cùng cửa sổ
+### C. Correlate three charts over the same window
 
 1. **User impact:** p95/p99 HTTP latency, errors, connection failures.
 2. **Tomcat runtime:** busy/current threads, requests, connections, heap/GC, process CPU.
-3. **OS/container:** CPU throttle, RSS/memory limit, FD/open limit, TCP states/backlog.
+3. **OS/container:** CPU throttling, RSS/memory limit, open FDs/limit, TCP states/backlog.
 
-Nếu latency tăng trước CPU, có thể tài nguyên downstream bị lỗi; nếu FD và CLOSE_WAIT tăng trước 503, nghi ngờ leak; nếu memory.current gần max trước OOMKilled, kiểm tra memory pressure; nếu process CPU chạm quota cùng throttling, tìm CPU demand.
+If latency rises before CPU, suspect downstream resources; if FDs and `CLOSE_WAIT` climb before 503s, suspect leaks; if `memory.current` nears max before `OOMKilled`, investigate memory pressure; if process CPU hugs quota with throttling, investigate CPU demand.
 
-### D. Quyết định giảm tác động
+### D. Mitigation decisions
 
-Tùy root cause và quy trình change management:
+Depending on root cause and change management:
 
-- Giảm traffic/admission hoặc rate limit theo route gặp quá tải.
-- Loại một instance bất thường khỏi load balancer và drain connections nếu còn instance khỏe.
-- Rollback phiên bản ứng dụng gây leak/spike khi có bằng chứng.
-- Tăng quota/replicas có căn cứ nếu workload vượt công suất đã cấp.
-- Restart instance **sau khi thu thập đủ chứng cứ cần thiết**, có kế hoạch tránh mất session/kết nối.
+- Shed/rate-limit traffic on overloaded routes.
+- Remove an unhealthy instance from the load balancer and drain connections if healthy replicas exist.
+- Roll back an application version proven to introduce a leak or spike.
+- Raise quotas/replicas with evidence if workload genuinely exceeds provisioned capacity.
+- Restart an instance **only after capturing necessary evidence**, with plans to minimize session/connection loss.
 
-Không thực hiện hotfix “tăng mọi limit” mà chưa hiểu memory/FD/CPU headroom; việc nới một giới hạn có thể gây sự cố nặng hơn ở tài nguyên khác.
+Never perform a “raise every limit” hotfix without understanding memory/FD/CPU headroom; loosening one limit often triggers a worse failure in another resource.
 
-## 23. Tính ngân sách tài nguyên và kiểm thử tải
+## 23. Resource budgeting and load testing
 
-Một bài capacity planning cần đi từ **tải dự kiến** đến **ngân sách host/container/Connector**, không dựa trên một lần top hoặc ss.
+Capacity planning starts from **expected traffic** down to **host/container/Connector budgets**, not from a one-off `top` or `ss`.
 
-### Ví dụ ước lượng FD cho kết nối dài hạn
+### Example FD estimate for long-lived connections
 
-Giả sử một node Tomcat dự kiến phục vụ:
+Suppose one Tomcat node expects to serve:
 
-- 5.000 WebSocket connections đang mở.
+- 5,000 open WebSocket connections.
 - 800 HTTP keep-alive connections.
-- 200 socket outbound qua các connection pools.
-- Vài trăm descriptors cho logs, JAR/files, epoll, pipes, monitoring và công việc tạm.
+- 200 outbound sockets across connection pools.
+- Several hundred descriptors for logs, JARs/files, epoll, pipes, monitoring, and temp work.
 
-Số FD tối thiểu theo lý thuyết đã **lớn hơn 6.000**, và có thể cao hơn theo implementation/tải đồng thời. Nếu soft limit chỉ 8.192, mức headroom cho spike và đổi vai trò node tương đối hẹp. Cần kiểm thử với concurrency thật và quan sát open FD, socket states, RSS và GC.
+Theoretical minimum FDs already **exceed 6,000**, and can run higher depending on implementation and concurrency. With an 8,192 soft limit, headroom for spikes and node failover is tight. Test under realistic concurrency while watching open FDs, socket states, RSS, and GC.
 
-Đây chỉ là phương pháp **ước lượng**: không nên cộng một cách chính xác 1 socket = 1 FD trong mọi trạng thái/kernel (ví dụ TIME_WAIT có thể không còn FD của process), và không phải mọi HTTP/2/WebSocket use case có cùng mapping request/connection.
+This is an **estimation method**: never assume strictly 1 socket = 1 FD across every state/kernel (`TIME_WAIT` may no longer hold a process FD), nor assume every HTTP/2 or WebSocket case maps requests to connections identically.
 
-### Memory budget cho connection
+### Per-connection memory budget
 
-Một connection không có “RAM cố định” áp dụng mọi phiên bản Tomcat/JVM. Bộ nhớ tùy TLS, NIO buffers, extension, message queue, object state, authentication/session và client traffic.
+A connection has no universal “fixed RAM cost” across all Tomcat/JVM versions. Memory varies with TLS, NIO buffers, extensions, message queues, object state, auth/sessions, and client traffic.
 
-Một phép thử có kiểm soát:
+Controlled measurement experiment:
 
-1. Đo RSS/cgroup memory.current ở baseline khi có ít connection.
-2. Tăng số connection theo các mức 500 → 1.000 → 2.000 trong staging được phép.
-3. Giữ message size/heartbeat pattern gần workload thật.
-4. Theo dõi delta RSS, heap, native/direct memory, FD, CPU, GC, queue và latency.
-5. Đo sau disconnect để xem memory/FD có trở về baseline trong thời gian hợp lý không.
-6. Dùng slope giữa những mức để ước lượng capacity và giữ thêm headroom cho upload, GC, thread spikes và failover.
+1. Measure baseline RSS/cgroup `memory.current` with minimal connections.
+2. Ramp connections across levels like 500 → 1,000 → 2,000 in authorized staging.
+3. Keep message sizes and heartbeat patterns representative of real traffic.
+4. Track deltas in RSS, heap, native/direct memory, FDs, CPU, GC, queues, and latency.
+5. Measure after disconnecting to verify memory/FDs return to baseline promptly.
+6. Use the slope across levels to estimate capacity while reserving headroom for uploads, GC, thread spikes, and failover.
 
-Không extrapolate tuyến tính mãi từ 100 sockets lên 100.000 sockets vì cache, buffers, load balancing, kernel limits và garbage collector có thể có **ngưỡng phi tuyến**.
+Never extrapolate linearly from 100 sockets to 100,000 sockets because caches, buffers, load balancing, kernel limits, and GC exhibit **non-linear thresholds**.
 
-### Xây bộ test có thể lặp
+### Building a repeatable test suite
 
-| Phép thử | Thay đổi | Chỉ số cần quan sát |
+| Test | What changes | Metrics to watch |
 |---|---|---|
-| HTTP burst | Tăng requests/s trong cửa sổ ngắn | CPU, throttling, backlog, 503, p99 |
-| CPU-bound operation | Gửi payload hợp lệ nhưng cần tính toán | Thread CPU, core usage, GC, latency |
-| Memory-intensive request | Dùng fixture hợp lệ lớn hơn bình thường | Heap, RSS, cgroup memory, GC, temp disk |
-| WebSocket idle connections | Tăng số connection nhưng ít message | FD count, socket ESTABLISHED, native memory |
-| Slow clients | Gửi/nhận chậm trong staging | Socket lifetime, queues, send timeout, FD |
-| Downstream failure | Giả lập timeout database/API | Busy threads, outbound connections, CLOSE_WAIT |
-| Rolling restart | Drain/redeploy một node | Connection loss, reconnect, FD release, metrics identity |
+| HTTP burst | Short burst of high requests/s | CPU, throttling, backlog, 503, p99 |
+| CPU-bound operation | Valid compute-intensive payloads | Thread CPU, core usage, GC, latency |
+| Memory-intensive request | Larger valid payloads/fixtures | Heap, RSS, cgroup memory, GC, temp disk |
+| Idle WebSocket connections | High connections, low message rate | FD count, `ESTABLISHED` sockets, native memory |
+| Slow clients | Slow send/receive in staging | Socket lifetimes, queues, send timeouts, FDs |
+| Downstream failure | Simulate DB/API timeouts | Busy threads, outbound connections, `CLOSE_WAIT` |
+| Rolling restart | Drain/redeploy one node | Connection drops, reconnects, FD release, metric identity |
 
-Chỉ thực hiện phép thử tải trong môi trường được ủy quyền, có giới hạn và phương án dừng. Không coi stress test production không có kế hoạch là một bước chẩn đoán mặc định.
+Run load tests only in authorized environments with hard limits and abort switches. Never treat unplanned production stress testing as a standard diagnostic step.
 
-## 24. Lưu ý hệ điều hành và nền tảng khác Linux
+## 24. Notes for non-Linux operating systems and platforms
 
-Các ví dụ /proc, ss và cgroup là **công cụ Linux**, không phải cú pháp áp dụng chung cho Windows.
+Examples using `/proc`, `ss`, and cgroups are **Linux tools**, not universal commands applicable on Windows.
 
-Trên Windows, người vận hành có thể dùng Task Manager, Resource Monitor, Performance Monitor (PerfMon), PowerShell và JVM/JMX metrics. Khái niệm gần với FD count là **process handle count**, nhưng Windows handles không có semantics hoàn toàn giống Linux file descriptors. Working Set/Private Bytes cũng không đồng nhất tuyệt đối với Linux RSS. Trạng thái TCP, connection count và memory pressure có thể quan sát qua OS counters và công cụ phù hợp.
+On Windows, operators can use Task Manager, Resource Monitor, Performance Monitor (PerfMon), PowerShell, and JVM/JMX metrics. The closest analog to FD count is **process handle count**, though Windows handles do not have identical semantics to Linux file descriptors. Working Set and Private Bytes also do not match Linux RSS one-to-one. TCP states, connection counts, and memory pressure can be observed through appropriate OS counters and tools.
 
-Trên VM, cần tính đến **CPU steal** hoặc contention của hypervisor. Trong Kubernetes, cần xác nhận node host, container identity và cgroup version; một máy có nhiều Pods có thể chạm host-level limits trước khi mỗi Pod đạt trần riêng.
+On VMs, account for **CPU steal** and hypervisor contention. In Kubernetes, verify node hosts, container identities, and cgroup versions; a host packing many Pods can hit host-level limits before individual Pods hit their own caps.
 
-Điểm bất biến trên mọi nền tảng: luôn chỉ rõ **phạm vi, đơn vị, nguồn dữ liệu, tần suất mẫu và ngân sách tài nguyên** khi đặt biểu đồ hoặc cảnh báo.
+Across every platform, the invariant holds: always specify **scope, units, data source, sampling interval, and resource budget** on charts and alerts.
 
-## 25. Checklist giám sát CPU, RAM, FD và socket của Tomcat
+## 25. Checklist for monitoring Tomcat CPU, RAM, FDs, and sockets
 
-1. Xác định PID, CATALINA_BASE, node, namespace/pod/container và bản Tomcat đang chạy.
-2. Có dashboard user impact với HTTP latency p95/p99, error ratio, throughput.
-3. Theo dõi host CPU theo từng mode, không chỉ tổng phần trăm.
-4. Theo dõi process CPU seconds/rate và đối chiếu quota CPU container.
-5. Giám sát cgroup throttling và so với thời điểm p99 tăng.
-6. Theo dõi MemAvailable host và cgroup memory.current/max/events của workload.
-7. Phân biệt RSS, VSZ, JVM heap used/committed/max, metaspace, direct/native memory.
-8. Theo dõi GC pause, allocation, thread counts và memory pressure PSI nếu được hỗ trợ.
-9. Đo open FDs của đúng Tomcat process và soft/hard limit, không dùng FDSize làm FD count.
-10. Theo dõi FD growth rate, loại descriptor và headroom vào giờ cao điểm.
-11. Theo dõi TCP states theo namespace/PID và port inbound/outbound phù hợp.
-12. Không nhầm TIME_WAIT toàn host với socket FD leak của Tomcat.
-13. Quan sát LISTEN backlog/ListenDrops và upstream connection errors.
-14. So sánh maxConnections, acceptCount, Executor/maxThreads với dấu hiệu OS saturation.
-15. Kiểm tra outbound connection pools, port churn, NAT/conntrack khi lỗi kết nối downstream.
-16. Giữ các metric JVM, Tomcat Connector, container và host có cùng nhãn instance/time.
-17. Đặt alert kết hợp ảnh hưởng người dùng, trend và tài nguyên, tránh báo giả từ một snapshot.
-18. Xử lý counter reset, PID/container restart và metric mất khi rollout.
-19. Thu thập thông tin nhạy cảm tối thiểu; không xuất heap dumps, paths, token hoặc process args vào dashboard công khai.
-20. Kiểm chứng bằng load test có kiểm soát, đo cả recovery sau khi traffic giảm.
-21. Có runbook để khoanh vùng CPU, RAM, FD, socket trước khi thay đổi limits.
-22. Sau mỗi thay đổi cấu hình/JDK/Tomcat/OS, xác nhận baseline và tính đúng đắn của exporter.
+1. Record exact PID, `CATALINA_BASE`, node, namespace/pod/container, and Tomcat version.
+2. Maintain user-impact dashboards with HTTP p95/p99 latency, error ratio, and throughput.
+3. Track host CPU by individual mode, not just total percentage.
+4. Track process CPU seconds/rate against container CPU quotas.
+5. Monitor cgroup throttling and align with p99 spikes.
+6. Monitor host `MemAvailable` and workload cgroup `memory.current`/`max`/`events`.
+7. Distinguish RSS, VSZ, JVM heap used/committed/max, metaspace, and direct/native memory.
+8. Monitor GC pauses, allocations, thread counts, and PSI memory pressure where supported.
+9. Measure open FDs of the exact Tomcat process plus soft/hard limits; never use `FDSize` as FD count.
+10. Track FD growth rates, descriptor types, and peak headroom.
+11. Monitor TCP states by namespace/PID and relevant inbound/outbound ports.
+12. Do not confuse host-wide `TIME_WAIT` with a Tomcat socket FD leak.
+13. Monitor `LISTEN` backlog/`ListenDrops` and upstream connection errors.
+14. Correlate `maxConnections`, `acceptCount`, and Executor/`maxThreads` with OS saturation signs.
+15. Check outbound connection pools, port churn, and NAT/conntrack on downstream connect errors.
+16. Keep JVM, Tomcat Connector, container, and host metrics aligned by instance and timestamp.
+17. Build alerts combining user impact, trends, and resources to avoid single-snapshot noise.
+18. Handle counter resets, PID/container restarts, and missing metrics during rollouts.
+19. Minimize sensitive data collection; never expose heap dumps, paths, tokens, or process args on public dashboards.
+20. Validate via controlled load tests, including post-traffic recovery.
+21. Maintain runbooks isolating CPU, RAM, FDs, and sockets before adjusting limits.
+22. Re-verify baselines and exporter accuracy after any config/JDK/Tomcat/OS change.
 
-## 26. Tài liệu tham khảo
+## 26. References
 
 - Apache Tomcat 10.1 — Monitoring and Management: https://tomcat.apache.org/tomcat-10.1-doc/monitoring.html
 - Apache Tomcat 10.1 — HTTP Connector Configuration: https://tomcat.apache.org/tomcat-10.1-doc/config/http.html
@@ -1005,14 +1005,14 @@ Trên VM, cần tính đến **CPU steal** hoặc contention của hypervisor. T
 - Linux proc filesystem manual: https://man7.org/linux/man-pages/man5/proc.5.html
 - Linux proc_pid_limits manual: https://man7.org/linux/man-pages/man5/proc_pid_limits.5.html
 - Linux ss manual: https://man7.org/linux/man-pages/man8/ss.8.html
-- Java Native Memory Tracking documentation (tra đúng JDK): https://docs.oracle.com/en/java/javase/21/vm/native-memory-tracking.html
+- Java Native Memory Tracking documentation (match your JDK): https://docs.oracle.com/en/java/javase/21/vm/native-memory-tracking.html
 - Prometheus Node Exporter: https://github.com/prometheus/node_exporter
-- Prometheus PromQL functions (rate): https://prometheus.io/docs/prometheus/latest/querying/functions/
+- Prometheus PromQL functions (`rate`): https://prometheus.io/docs/prometheus/latest/querying/functions/
 
-Tài liệu tham khảo là điểm bắt đầu để đối chiếu **phiên bản thật** của Tomcat, JDK, Linux kernel và monitoring exporters trong môi trường. Cgroup v1 và v2 có đường file khác nhau; các nhánh Tomcat, Connector protocol và JVM khác nhau có thể thay đổi tên MBean/counter và hành vi capacity. Không triển khai sysctl, ulimit, -Xmx hay Connector settings chỉ dựa trên một con số ví dụ mà chưa đo tác động.
+These references are starting points for verifying **actual running versions** of Tomcat, JDK, Linux kernel, and monitoring exporters in your environment. Cgroup v1 and v2 use different file paths; different Tomcat branches, Connector protocols, and JVMs can change MBean/counter names and capacity behavior. Never apply `sysctl`, `ulimit`, `-Xmx`, or Connector changes solely from an example figure without measuring impact.
 
-## Kết luận
+## Conclusion
 
-Giám sát Tomcat production phải quan sát **CPU, RAM, file descriptor và socket** trong bối cảnh của **host, cgroup/container, process JVM và Tomcat Connector**. CPU usage cao có thể do code hoặc GC, nhưng CPU node thấp vẫn không loại trừ throttling của container. Heap còn trống không loại trừ RSS/native pressure hay cgroup OOM. Số FD cao không mặc nhiên là leak, và nhiều TIME_WAIT không mặc nhiên bằng số socket FD Tomcat còn mở. Một kết luận đáng tin luôn dựa trên **trends theo thời gian, đúng mẫu số/đơn vị, metrics nhiều tầng và ảnh hưởng thực lên HTTP latency, lỗi kết nối, session và tài nguyên**.
+Monitoring production Tomcat requires observing **CPU, RAM, file descriptors, and sockets** across **host, cgroup/container, JVM process, and Tomcat Connector** boundaries. High CPU may stem from code or GC, yet low node CPU does not rule out container throttling. Free heap headroom does not rule out RSS/native pressure or cgroup OOMs. High FD counts do not automatically indicate a leak, and abundant `TIME_WAIT` sockets do not equal open Tomcat FDs. Reliable conclusions always rest on **time trends, accurate denominators/units, multi-layer metrics, and real impact on HTTP latency, connection failures, sessions, and resources**.
 
-Khi xác định được nguyên nhân, hãy sửa đúng lớp: tối ưu code/GC hoặc quota cho CPU, quản lý heap/native/threads và memory limit cho RAM, đóng resource và đặt FD headroom cho descriptor, điều chỉnh connection lifecycle, backpressure và network policies cho socket. Mục tiêu cuối cùng không phải chỉ có dashboard đẹp mà là **phát hiện sớm, chẩn đoán chính xác và khôi phục dịch vụ mà không tạo thêm rủi ro production**.
+Once the cause is isolated, fix the right layer: optimize code/GC or quotas for CPU; tune heap/native/threads and memory limits for RAM; close resources and set FD headroom for descriptors; and tune connection lifecycles, backpressure, and network policies for sockets. The ultimate goal is not pretty dashboards, but **early detection, accurate diagnosis, and safe recovery without introducing new production risk**.

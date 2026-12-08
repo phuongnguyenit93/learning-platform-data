@@ -1,20 +1,20 @@
-# Kiểm soát thư mục chạy, Gradle User Home và cấu hình tiến trình trong Gradle
+# Controlling Working Directory, Gradle User Home, and Process Configuration in Gradle
 
-## 1. Tại sao ba nhóm cấu hình này dễ bị nhầm?
+## 1. Why Are These Three Configuration Groups Easily Confused?
 
-Một lệnh Gradle chịu ảnh hưởng đồng thời bởi **nơi gọi lệnh**, **nơi Gradle lưu cấu hình/cache theo người dùng** và **môi trường chạy tiến trình Java thực thi build**. Ba nhóm này có thể độc lập với nhau:
+A Gradle invocation is simultaneously influenced by **where the command is invoked**, **where Gradle stores user-level configuration/caches**, and **the Java process environment executing the build**. These three groups are independent of one another:
 
-- **Thư mục chạy/điểm bắt đầu của build**: Gradle đọc dự án nào, dự án nào là ngữ cảnh để chọn task; chủ yếu liên quan tới thư mục hiện tại và tùy chọn `-p`/`--project-dir`.
-- **Gradle User Home**: nơi chứa các bản phân phối Wrapper, cache dependency, daemon log, cấu hình người dùng và init script; có thể chọn bằng `GRADLE_USER_HOME` hoặc `-g`/`--gradle-user-home`.
-- **Cấu hình tiến trình**: Gradle Client JVM và Gradle Daemon JVM dùng Java nào, bao nhiêu heap, có tái sử dụng daemon không, chạy song song tối đa bao nhiêu worker; liên quan tới `JAVA_HOME`, `org.gradle.jvmargs`, `org.gradle.java.home`, `--daemon`, `--no-daemon`, `--max-workers` và các thuộc tính khác.
+- **Execution directory / build start directory**: which project Gradle reads and which project serves as the context for selecting tasks; primarily governed by the current directory and `-p`/`--project-dir`.
+- **Gradle User Home**: where Wrapper distributions, dependency caches, daemon logs, user configuration, and init scripts live; selectable via `GRADLE_USER_HOME` or `-g`/`--gradle-user-home`.
+- **Process configuration**: which Java runs the Gradle Client JVM and Gradle Daemon JVM, how much heap is allocated, whether daemons are reused, and max parallel workers; governed by `JAVA_HOME`, `org.gradle.jvmargs`, `org.gradle.java.home`, `--daemon`, `--no-daemon`, `--max-workers`, and other properties.
 
-Thay đổi một nhóm **không tự động đổi nhóm còn lại**. Ví dụ, `-g /tmp/gradle-cache` không khiến Gradle đọc dự án tại `/tmp/gradle-cache`; `-p ./service` không làm Gradle di chuyển cache người dùng vào `./service`; `--no-daemon` không có nghĩa là chạy Gradle không cần JVM.
+Changing one group **does not automatically change the others**. For example, `-g /tmp/gradle-cache` does not make Gradle read a project at `/tmp/gradle-cache`; `-p ./service` does not move the user cache into `./service`; `--no-daemon` does not mean Gradle runs without a JVM.
 
-Hướng dẫn dùng Gradle Wrapper của chính dự án: `./gradlew` trên Linux/macOS, `.\gradlew.bat` trên Windows. Nếu dự án chưa có Wrapper, phải tạo nó trước bằng quy trình Gradle phù hợp; không thay mặc định bằng bản `gradle` cài toàn cục khi dự án đã pin phiên bản.
+Use the project's own Gradle Wrapper: `./gradlew` on Linux/macOS, `.\gradlew.bat` on Windows. If a project lacks a Wrapper, generate it first with the proper Gradle workflow; do not substitute a globally installed `gradle` by default when the project pins a version.
 
-## 2. Phân biệt các thư mục quan trọng
+## 2. Distinguishing Important Directories
 
-Giả sử kho mã nguồn có cấu trúc sau:
+Suppose a repository has the following layout:
 
 ~~~text
 /work/store/
@@ -29,29 +29,29 @@ Giả sử kho mã nguồn có cấu trúc sau:
 │       └── gradle-wrapper.properties
 ├── app/
 │   └── build.gradle.kts
-└── .gradle/                  # thư mục cache riêng của build, thường được bỏ qua trong Git
+└── .gradle/                  # build-specific cache directory, typically ignored in Git
 ~~~
 
-Trong `settings.gradle.kts`, ví dụ có `include("app")`. Những đường dẫn sau khác nhau về nhiệm vụ:
+In `settings.gradle.kts`, suppose `include("app")` is declared. The following paths serve different roles:
 
-| Khái niệm | Ví dụ | Dùng để làm gì? |
+| Concept | Example | What Is It Used For? |
 | --- | --- | --- |
-| Shell working directory | `/work/store` sau `cd /work/store` | Hệ điều hành quyết định nơi thực thi lệnh và cách diễn giải đường dẫn tương đối truyền qua shell |
-| Gradle start directory | Mặc định theo shell working directory; có thể đặt qua `-p` | Gradle xác định ngữ cảnh dự án ban đầu để thực thi lệnh |
-| Root project directory | `/work/store` | Dự án gốc của một multi-project build; chứa settings và thường có `gradle.properties` của build |
-| Subproject directory | `/work/store/app` | Thư mục và build script riêng của dự án con `:app` |
-| Project-local cache | `/work/store/.gradle/` | Trạng thái và cache gắn với một build; có thể điều chỉnh bằng `--project-cache-dir` |
-| Gradle User Home | Ví dụ `/home/linh/.gradle` | Cache phân phối Gradle, dependency, cấu hình người dùng, init scripts và daemon |
-| Gradle installation home | Thư mục cài đặt/phân phối Gradle | Chứa bản Gradle đang chạy; **khác** với Gradle User Home |
-| `build/` | `/work/store/app/build/` | Đầu ra build của dự án; không phải cache người dùng |
+| Shell working directory | `/work/store` after `cd /work/store` | Determines where the OS runs the command and how relative paths passed in the shell are resolved |
+| Gradle start directory | Defaults to shell working directory; settable via `-p` | Gradle determines the initial project context for running the command |
+| Root project directory | `/work/store` | Root project of a multi-project build; holds settings and usually build-level `gradle.properties` |
+| Subproject directory | `/work/store/app` | Directory and build script belonging to subproject `:app` |
+| Project-local cache | `/work/store/.gradle/` | Build-scoped state and cache; adjustable via `--project-cache-dir` |
+| Gradle User Home | e.g., `/home/linh/.gradle` | Cache of Gradle distributions, dependencies, user settings, init scripts, and daemons |
+| Gradle installation home | Gradle install/distribution directory | Contains the running Gradle binaries; **distinct** from Gradle User Home |
+| `build/` | `/work/store/app/build/` | Build outputs of a project; not the user cache |
 
-Không đồng nhất `GRADLE_HOME` (thư mục cài Gradle, nếu dùng) với `GRADLE_USER_HOME` (thư mục dữ liệu người dùng). Cũng đừng nhầm thư mục `.gradle` **bên trong repository** với `~/.gradle` **trong home người dùng**.
+Do not conflate `GRADLE_HOME` (the Gradle installation directory, if set) with `GRADLE_USER_HOME` (user data directory). Also do not confuse `.gradle` **inside the repository** with `~/.gradle` **in the user's home directory**.
 
-## 3. Kiểm soát thư mục bắt đầu bằng `cd` và `-p`
+## 3. Controlling the Start Directory with `cd` and `-p`
 
-Mặc định, Gradle chọn thư mục hiện tại làm **start directory**. Đường dẫn tới script Wrapper chỉ cho biết chạy *script nào*, không có nghĩa Gradle tự lấy thư mục chứa script làm start directory.
+By default, Gradle uses the current directory as the **start directory**. The path to the Wrapper script only specifies *which script* to run, not that Gradle should automatically treat the script's directory as the start directory.
 
-### Chạy từ thư mục gốc
+### Running from the Root Directory
 
 ~~~bash
 cd /work/store
@@ -59,9 +59,9 @@ cd /work/store
 ./gradlew :app:tasks
 ~~~
 
-Trong ví dụ trên, `help` được gọi với ngữ cảnh root. Task path tuyệt đối `:app:tasks` xác định rõ dự án con `app`; với build nhiều module, tên task có dấu `:` giúp tránh phụ thuộc vào vị trí gọi lệnh.
+In this example, `help` runs in the root context. The absolute task path `:app:tasks` explicitly targets subproject `app`; in multi-module builds, task names with `:` avoid dependence on invocation location.
 
-### Chạy từ thư mục con
+### Running from a Subdirectory
 
 ~~~bash
 cd /work/store/app
@@ -69,9 +69,9 @@ cd /work/store/app
 ../gradlew :app:tasks
 ~~~
 
-Dùng `../gradlew` vì Wrapper thực tế nằm ở thư mục cha. Gradle có thể phát hiện root build qua settings, nhưng start directory lúc này là `app`. Một task name không định danh đầy đủ có thể được chọn theo ngữ cảnh dự án hiện tại. Khi viết hướng dẫn CI hoặc script dùng chung, nên dùng task path rõ ràng như `:app:test` hoặc chạy từ root để tránh diễn giải khác nhau.
+`../gradlew` is used because the Wrapper actually resides in the parent directory. Gradle can discover the root build via settings, yet the start directory is now `app`. An unqualified task name can be resolved relative to the current project context. In CI guides or shared scripts, prefer explicit task paths such as `:app:test` or run from root to avoid varying interpretations.
 
-### Chạy từ thư mục khác bằng `-p`
+### Running from Another Directory Using `-p`
 
 ~~~bash
 cd /work
@@ -79,9 +79,9 @@ cd /work
 ./store/gradlew -p ./store :app:tasks
 ~~~
 
-`-p` là dạng ngắn của `--project-dir`; nó đặt **thư mục bắt đầu cho Gradle**, mặc định là thư mục hiện tại. Đường dẫn `./store` trong ví dụ được viết tương đối với nơi shell đang đứng. Đối với script automation/CI, dùng đường dẫn tuyệt đối hoặc bảo đảm bước `cd` rõ ràng để tránh phụ thuộc ngữ cảnh.
+`-p` is the short form of `--project-dir`; it sets **Gradle's start directory**, which defaults to the current directory. The `./store` path in the example is relative to where the shell is currently located. In automation/CI scripts, use absolute paths or ensure explicit `cd` steps to avoid context sensitivity.
 
-Với multi-project build:
+In a multi-project build:
 
 ~~~bash
 cd /work/store
@@ -89,83 +89,83 @@ cd /work/store
 ./gradlew :app:help
 ~~~
 
-Hai lệnh được dùng để minh họa cách chỉ định start directory và task path. Chúng có thể không tương đương với mọi loại task/logic dự án; task selector không định danh bằng `:` còn có thể chọn các task con tùy theo project context. Muốn nhắm đúng một task, ưu tiên project path đầy đủ.
+These two commands illustrate specifying start directory vs. task path. They may not behave identically for all task types or project logic; an unqualified task selector without `:` may still select child tasks depending on project context. To target one exact task, prefer the full project path.
 
-**Không nhầm `-p` với `-P`:** `-p ./app` chọn thư mục bắt đầu; `-Penv=dev` truyền project property `env` có giá trị `dev`. Chữ hoa/chữ thường rất quan trọng.
+**Do not confuse `-p` with `-P`:** `-p ./app` selects the start directory; `-Penv=dev` passes the project property `env` with value `dev`. Casing matters.
 
-### Quy tắc xử lý đường dẫn trong build script
+### Path-Handling Rules in Build Scripts
 
-Các Gradle API như `layout.projectDirectory.file("config/app.yaml")` dùng **project directory** làm gốc, phù hợp khi đọc tài nguyên của module. Tránh giả định `System.getProperty("user.dir")` luôn là thư mục module, đặc biệt khi daemon được tái sử dụng. Tránh tự dựa vào shell working directory để tìm file đầu vào bên trong task; nên khai báo đường dẫn thông qua các đối tượng `layout`, `projectDir` và input/output của Gradle.
+Gradle APIs like `layout.projectDirectory.file("config/app.yaml")` resolve from the **project directory**, making them suitable for reading module resources. Avoid assuming `System.getProperty("user.dir")` is always the module directory, especially when a daemon is reused. Avoid relying on the shell working directory to find input files inside tasks; declare paths through `layout`, `projectDir`, and Gradle task inputs/outputs.
 
-## 4. Gradle User Home: nội dung và mục đích
+## 4. Gradle User Home: Contents and Purpose
 
-Theo mặc định, Gradle User Home nằm ở `~/.gradle` trên Linux/macOS hoặc `%USERPROFILE%\.gradle` trên Windows (nếu không được cấu hình khác). Đây là không gian dùng chung cho các build của cùng một môi trường người dùng.
+By default, Gradle User Home is at `~/.gradle` on Linux/macOS or `%USERPROFILE%\.gradle` on Windows (unless configured otherwise). This is shared space across builds for a given user environment.
 
 ~~~text
 GRADLE_USER_HOME/
-├── gradle.properties               # thiết lập Gradle của người dùng
-├── init.d/                         # init scripts áp dụng cho các build sử dụng home này
-├── caches/                         # cache phân giải dependency, script và dữ liệu Gradle
+├── gradle.properties               # user-level Gradle settings
+├── init.d/                         # init scripts applied to builds using this home
+├── caches/                         # dependency resolution, script, and Gradle caches
 ├── wrapper/
-│   └── dists/                      # các bản Gradle do Wrapper tải/giải nén
+│   └── dists/                      # Gradle distributions downloaded/unpacked by Wrapper
 ├── daemon/
-│   └── <gradle-version>/           # registry và log của daemon theo phiên bản
-└── jdks/                           # JDK được Gradle quản lý khi chức năng liên quan được dùng
+│   └── <gradle-version>/           # daemon registry and logs by Gradle version
+└── jdks/                           # JDKs managed by Gradle when relevant features are used
 ~~~
 
-Cấu trúc thực tế thay đổi theo phiên bản Gradle và các tính năng đang sử dụng. Sự xuất hiện của một thư mục không có nghĩa dự án đã dùng toàn bộ tính năng đó.
+Actual structure varies with Gradle version and active features. The presence of a directory does not imply the project uses every feature associated with it.
 
-Một `GRADLE_USER_HOME` **mới** thường làm lần chạy đầu lâu hơn vì phải tải lại phân phối Gradle, plugin/dependency và biên dịch lại những phần chưa có trong cache. Việc tách user home giúp cô lập cache hoặc cấu hình cho thử nghiệm/CI, nhưng cũng có thể làm build thay đổi nếu home cũ chứa repository credentials, init scripts hoặc thuộc tính người dùng cần thiết.
+A **fresh** `GRADLE_USER_HOME` typically makes the first run slower because it must re-download the Gradle distribution, plugins/dependencies, and recompile uncached parts. Separating user homes isolates caches or settings for experiments/CI, though it can also change build behavior if the old home held repository credentials, init scripts, or required user properties.
 
-## 5. Chọn Gradle User Home bằng `-g` hoặc biến môi trường
+## 5. Selecting Gradle User Home via `-g` or Environment Variable
 
-Hai cách phổ biến:
+Two common approaches:
 
-1. `-g DIR` hay `--gradle-user-home=DIR`: chọn Gradle User Home **cho lần gọi lệnh**.
-2. Biến môi trường `GRADLE_USER_HOME`: chọn home cho các lần gọi từ tiến trình/shell nhận biến đó, nếu lệnh không ghi đè bằng tùy chọn trực tiếp.
+1. `-g DIR` or `--gradle-user-home=DIR`: selects Gradle User Home **for that command invocation**.
+2. Environment variable `GRADLE_USER_HOME`: selects the home for invocations inheriting that environment variable, unless overridden by a direct option.
 
-### Linux/macOS — thiết lập cho một lệnh
+### Linux/macOS — Setting for One Command
 
 ~~~bash
 cd /work/store
 
-# Chỉ tác động lần gọi này; dùng đường dẫn tuyệt đối khi triển khai CI
+# Affects only this invocation; use an absolute path in CI
 GRADLE_USER_HOME=/tmp/gradle-lab ./gradlew help
 
-# Cách tương đương về ý định đối với một lệnh
+# Equivalent intent for a single command
 ./gradlew --gradle-user-home=/tmp/gradle-lab help
 
-# Chọn nơi khác và đồng thời cố định start directory
+# Choose a different home while fixing the start directory
 ./gradlew -p /work/store -g /tmp/gradle-lab :app:tasks
 ~~~
 
-Ở lệnh thứ ba, `-p` điều khiển start directory, `-g` điều khiển user home. Không lệnh nào tự đổi thư mục hiện tại của shell cha.
+In the third command, `-p` controls the start directory and `-g` controls the user home. Neither option alters the parent shell's working directory.
 
-### Linux/macOS — thiết lập cho phiên shell
+### Linux/macOS — Setting for a Shell Session
 
 ~~~bash
 export GRADLE_USER_HOME="$HOME/.gradle-experiments"
 ./gradlew help
 ./gradlew --status
 
-# Khi không muốn biến tiếp tục ảnh hưởng các lệnh sau:
+# When you no longer want the variable to affect subsequent commands:
 unset GRADLE_USER_HOME
 ~~~
 
-### Windows PowerShell — thiết lập và khôi phục
+### Windows PowerShell — Setting and Restoring
 
 ~~~powershell
 Set-Location C:\work\store
 
-# Một lệnh với thư mục chỉ định trực tiếp
+# Single command with explicit directory
 .\gradlew.bat -g C:\gradle-lab help
 
-# Thiết lập biến môi trường cho PowerShell hiện tại
+# Set environment variable for the current PowerShell session
 $previousGradleHome = $env:GRADLE_USER_HOME
 $env:GRADLE_USER_HOME = 'C:\gradle-lab'
 .\gradlew.bat help
 
-# Khôi phục giá trị cũ (nếu trước đó chưa có thì xóa biến)
+# Restore previous value (remove variable if it was unset before)
 if ($null -eq $previousGradleHome) {
     Remove-Item Env:GRADLE_USER_HOME -ErrorAction SilentlyContinue
 } else {
@@ -173,26 +173,26 @@ if ($null -eq $previousGradleHome) {
 }
 ~~~
 
-Nếu đường dẫn chứa khoảng trắng, cần bao bởi dấu nháy đúng theo shell. Trong CI nên dùng biến môi trường theo job/container, dùng cache với khóa phù hợp Gradle/JDK/hệ điều hành và không đưa thư mục home chứa thông tin nhạy cảm vào Git. Đừng tùy tiện đặt Gradle User Home vào workspace được commit.
+If paths contain spaces, quote them according to your shell's rules. In CI, configure the environment variable per job/container, key caches appropriately on Gradle/JDK/OS, and never commit user-home directories containing sensitive data to Git. Do not casually place Gradle User Home inside a committed workspace.
 
-**Tùy chọn bổ sung:** `--project-cache-dir DIR` điều chỉnh cache **riêng của build**, mặc định là `.gradle` dưới root project. Nó không thay cho `-g`, không thay `GRADLE_USER_HOME`, không quy định chỗ các bản Wrapper được lưu.
+**Additional option:** `--project-cache-dir DIR` configures the **build-specific** cache, defaulting to `.gradle` under the root project. It does not replace `-g`, does not change `GRADLE_USER_HOME`, and does not control where Wrapper distributions are stored.
 
-## 6. `gradle.properties`: cùng tên tệp, khác phạm vi
+## 6. `gradle.properties`: Same Filename, Different Scopes
 
-Gradle có thể tìm thấy tệp `gradle.properties` trong nhiều vị trí:
+Gradle can look for `gradle.properties` in several locations:
 
-| Vị trí | Phạm vi và cách dùng |
+| Location | Scope and Usage |
 | --- | --- |
-| `<GRADLE_USER_HOME>/gradle.properties` | Thiết lập riêng cho người dùng/CI; tránh commit credential hoặc đường dẫn máy cá nhân |
-| `<ROOT_PROJECT>/gradle.properties` | Thiết lập nên chia sẻ của dự án; có thể commit các thuộc tính không bí mật |
-| `<GRADLE_HOME>/gradle.properties` | Thiết lập theo nơi cài Gradle, ít dùng với dự án dựa vào Wrapper |
+| `<GRADLE_USER_HOME>/gradle.properties` | User/CI-specific settings; avoid committing credentials or personal machine paths |
+| `<ROOT_PROJECT>/gradle.properties` | Shared project settings; safe to commit non-secret properties |
+| `<GRADLE_HOME>/gradle.properties` | Settings per Gradle installation, rarely used in Wrapper-based projects |
 
-Nếu cùng một **Gradle property** tồn tại ở cả ba tệp, Gradle xét ưu tiên cấu hình người dùng cao hơn cấu hình root project, rồi đến cấu hình nơi cài đặt Gradle. Tùy chọn dòng lệnh trực tiếp và system property phù hợp có thể có ưu tiên cao hơn; không được suy từ thứ tự của ba tệp rằng mọi loại cờ, biến môi trường, project property và JVM argument đều tuân một quy tắc duy nhất.
+If the same **Gradle property** exists in all three files, Gradle gives user configuration higher precedence than root project configuration, followed by Gradle installation configuration. Direct command-line options and relevant system properties can take even higher precedence; do not infer from the precedence of these three files that all flags, environment variables, project properties, and JVM arguments share one single rule.
 
-Ví dụ tệp `gradle.properties` tại **root project**:
+Example `gradle.properties` at the **root project**:
 
 ~~~properties
-# Giá trị minh họa; cân chỉnh theo khả năng máy/runner
+# Illustrative values; tune to machine/runner capacity
 org.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8
 org.gradle.daemon=true
 org.gradle.parallel=false
@@ -200,75 +200,75 @@ org.gradle.workers.max=2
 org.gradle.caching=true
 ~~~
 
-Giải thích:
+Explanation:
 
-- `org.gradle.jvmargs`: JVM arguments của **tiến trình build Gradle/Daemon**, không phải cấu hình heap mặc định của mọi Java application hoặc JVM chạy test.
-- `org.gradle.daemon`: lựa chọn dùng daemon theo mặc định của build; `--daemon`/`--no-daemon` áp dụng cho lần chạy.
-- `org.gradle.parallel`: cho phép thực thi các dự án phù hợp song song trong multi-project build; hiệu quả phụ thuộc cấu trúc task, tài nguyên và Gradle version.
-- `org.gradle.workers.max`: giới hạn số worker Gradle dùng để thực hiện công việc song song; không đồng nghĩa số core vật lý, cũng không phải cài đặt heap.
-- `org.gradle.caching`: bật build cache cho task đủ điều kiện; **khác** với việc Gradle luôn có cache dependency trong user home.
+- `org.gradle.jvmargs`: JVM arguments for the **Gradle/Daemon build process**, not the default heap setting for every Java application or test JVM.
+- `org.gradle.daemon`: controls default daemon usage for the build; `--daemon`/`--no-daemon` applies per invocation.
+- `org.gradle.parallel`: enables parallel execution of eligible projects in multi-project builds; effectiveness depends on task structure, resources, and Gradle version.
+- `org.gradle.workers.max`: caps the number of workers Gradle uses for parallel work; not equivalent to physical core count or heap settings.
+- `org.gradle.caching`: enables the build cache for eligible tasks; **distinct** from Gradle's dependency cache in user home.
 
-Tệp `gradle/wrapper/gradle-wrapper.properties` thì khác: nó chọn **bản phân phối Gradle** cho Wrapper. Đặt `org.gradle.jvmargs` trong `gradle.properties`, không nhầm với URL Wrapper.
+`gradle/wrapper/gradle-wrapper.properties` is different: it selects the **Gradle distribution** for the Wrapper. Put `org.gradle.jvmargs` in `gradle.properties`, not confused with the Wrapper URL file.
 
-## 7. Gradle Client và Gradle Daemon là các tiến trình khác nhau
+## 7. Gradle Client and Gradle Daemon Are Different Processes
 
-Lệnh `./gradlew help` thường có luồng như sau:
+Running `./gradlew help` typically follows this flow:
 
 ~~~text
 Terminal / Shell
     │
-    ├─ chạy gradlew hoặc gradlew.bat
+    ├─ executes gradlew or gradlew.bat
     │       │
-    │       └─ Java khởi động Gradle Client / Wrapper
+    │       └─ Java starts Gradle Client / Wrapper
     │                 │
-    │                 ├─ đọc phiên bản, lựa chọn Java và cấu hình build
-    │                 └─ kết nối đến daemon tương thích
-    │                        hoặc khởi động daemon mới
+    │                 ├─ reads version, Java choice, and build config
+    │                 └─ connects to compatible daemon
+    │                        or starts a new daemon
     │                                  │
     │                                  ▼
     │                         Gradle Daemon JVM
-    │                         cấu hình dự án, chạy task
+    │                         configures project, runs tasks
     │                                  │
-    │                       có thể tạo thêm tiến trình:
-    │                         test JVM, compiler, worker
-    └─ nhận log / trạng thái hoàn thành
+    │                       may spawn child processes:
+    │                         test JVM, compiler, workers
+    └─ receives logs / exit status
 ~~~
 
-**Gradle Client JVM** phục vụ khởi tạo, kết nối và trao đổi với daemon; nó thường được khởi chạy bằng Java do `JAVA_HOME` hoặc `PATH`/IDE chỉ định. `JAVA_OPTS` và `GRADLE_OPTS` thường tác động đến JVM chạy Gradle Client; không nên chỉ tăng `JAVA_OPTS=-Xmx...` và kỳ vọng heap Daemon đổi tương ứng.
+The **Gradle Client JVM** handles initialization, connecting, and communicating with the daemon; it is normally launched with the Java specified by `JAVA_HOME` or `PATH`/IDE. `JAVA_OPTS` and `GRADLE_OPTS` usually affect the Gradle Client JVM; do not simply raise `JAVA_OPTS=-Xmx...` expecting the Daemon heap to change accordingly.
 
-**Gradle Daemon JVM** thực hiện cấu hình và build; mặc định Gradle ưu tiên tái sử dụng daemon tương thích về phiên bản Gradle, Java và JVM arguments. Nếu thay `org.gradle.jvmargs` hoặc Java được chọn, Gradle có thể phải khởi động một daemon khác. Điều này giải thích tại sao một máy có thể có nhiều Gradle daemon.
+The **Gradle Daemon JVM** performs configuration and builds; by default Gradle prefers reusing a daemon matching the Gradle version, Java version, and JVM arguments. Changing `org.gradle.jvmargs` or the selected Java may cause Gradle to launch a different daemon. This explains why multiple Gradle daemons can exist on one machine.
 
-Các Java process do task tạo thêm (ví dụ `Test` JVM hoặc fork compiler) có cài đặt bộ nhớ riêng. Tăng `org.gradle.jvmargs` **không tự nâng heap cho mọi test process**. Nếu task `test` hết bộ nhớ, cần kiểm tra cấu hình task `Test`, ví dụ `maxHeapSize`, thay vì chỉ chỉnh heap của Gradle daemon.
+Java processes spawned by tasks (such as the `Test` JVM or a forked compiler) have their own memory settings. Increasing `org.gradle.jvmargs` **does not automatically raise the heap for all test processes**. If the `test` task runs out of memory, check the `Test` task configuration, such as `maxHeapSize`, rather than only adjusting the Gradle daemon heap.
 
-## 8. Các cờ tiến trình cần biết
+## 8. Process Flags You Should Know
 
-| Lệnh/cấu hình | Tác dụng | Khi nên dùng |
+| Command / Setting | Effect | When to Use |
 | --- | --- | --- |
-| `./gradlew --status` | Xem daemon của phiên bản Gradle đang được gọi | Chẩn đoán nhiều daemon, trạng thái IDLE/BUSY |
-| `./gradlew --stop` | Yêu cầu dừng daemon của **cùng phiên bản Gradle** | Sau thay đổi cấu hình/JDK hoặc khi daemon có biểu hiện lỗi |
-| `./gradlew help --daemon` | Cho phép sử dụng daemon cho lần chạy | Dùng daemon như mặc định Gradle hiện đại |
-| `./gradlew help --no-daemon` | Không duy trì daemon dài hạn cho lần chạy | Chạy thử để khoanh vùng vấn đề daemon hoặc trong môi trường có yêu cầu riêng |
-| `./gradlew help --max-workers=2` | Hạn chế worker tối đa | CI nhỏ, máy đang thiếu CPU/RAM, đo đạc hiệu năng |
-| `./gradlew help --parallel` | Bật thực thi project song song | Multi-project build phù hợp và đủ tài nguyên |
-| `./gradlew help --no-parallel` | Tắt thực thi project song song | Tái hiện lỗi cạnh tranh tài nguyên |
-| `./gradlew help --console=plain` | Ghi log dạng dễ đọc trong CI | Log file, terminal không hỗ trợ rich console |
-| `./gradlew help --info` | Tăng thông tin chẩn đoán | Khi khó xác định JVM/daemon, phân giải hoặc task |
+| `./gradlew --status` | Shows daemons for the invoked Gradle version | Diagnosing multiple daemons, IDLE/BUSY states |
+| `./gradlew --stop` | Requests stopping daemons of the **same Gradle version** | After config/JDK changes or when a daemon misbehaves |
+| `./gradlew help --daemon` | Allows daemon usage for this run | Using the daemon as in modern Gradle defaults |
+| `./gradlew help --no-daemon` | Does not keep a long-lived daemon for this run | Testing to isolate daemon issues or in specialized environments |
+| `./gradlew help --max-workers=2` | Caps maximum workers | Small CI runners, low CPU/RAM machines, performance tuning |
+| `./gradlew help --parallel` | Enables parallel project execution | Suitable multi-project builds with adequate resources |
+| `./gradlew help --no-parallel` | Disables parallel project execution | Reproducing resource-contention errors |
+| `./gradlew help --console=plain` | Prints CI-friendly readable logs | Log files, terminals without rich console support |
+| `./gradlew help --info` | Increases diagnostic output | When troubleshooting JVM/daemon choice, resolution, or tasks |
 
-Các lệnh `help` trong bảng là ví dụ ít phụ thuộc plugin; task `help` có sẵn trong Gradle. **`--no-daemon` không bảo đảm chỉ có một JVM:** nếu yêu cầu JVM của build khác JVM Client, Gradle có thể tạo **single-use daemon** rồi dừng nó khi build kết thúc để bảo toàn cấu hình JVM.
+The `help` commands in the table are low-plugin-dependency examples; `help` is built into Gradle. **`--no-daemon` does not guarantee only a single JVM runs:** if the build's JVM requirements differ from the Client JVM, Gradle can launch a **single-use daemon** and stop it when the build finishes to honor the JVM configuration.
 
-`--stop` và `--status` không phải công cụ quản lý mọi daemon của tất cả phiên bản; nếu hai build dùng Gradle khác version, mỗi bản có phạm vi daemon riêng. Log daemon thường nằm ở `<GRADLE_USER_HOME>/daemon/<gradle-version>/daemon-<pid>.out.log`. Có thể đọc log để phân biệt lỗi kết nối, khởi động, thiếu bộ nhớ, tắt bất thường và các cảnh báo JVM.
+`--stop` and `--status` do not manage daemons across all Gradle versions; if two builds use different Gradle versions, each has its own daemon pool. Daemon logs usually reside at `<GRADLE_USER_HOME>/daemon/<gradle-version>/daemon-<pid>.out.log`. Inspect them to distinguish connection errors, startup issues, out-of-memory failures, unexpected exits, and JVM warnings.
 
-Ngoài ra `--foreground` khởi chạy Gradle Daemon ở foreground, hữu ích trong tình huống cần theo dõi tiến trình trực tiếp; không phải cờ thường dùng cho mỗi build. Điều chỉnh mức log và số worker chỉ nên dựa trên triệu chứng/đo đạc, tránh tăng song song bằng mọi giá khi RAM hạn chế.
+Additionally, `--foreground` launches the Gradle Daemon in the foreground, useful when you need to observe the process directly; it is not an everyday build flag. Tuning log verbosity and worker counts should be based on symptoms and measurements rather than maxing parallelism blindly under limited RAM.
 
-## 9. Chọn JVM: `JAVA_HOME`, `org.gradle.java.home` và Daemon JVM criteria
+## 9. Choosing the JVM: `JAVA_HOME`, `org.gradle.java.home`, and Daemon JVM Criteria
 
-Có **ba câu hỏi khác nhau**:
+There are **three separate questions**:
 
-1. **Java nào khởi động Wrapper/Gradle Client?** Thường lấy từ `JAVA_HOME` hoặc `java` trên `PATH` (hoặc thiết lập JDK của IDE).
-2. **Java nào chạy Gradle Daemon?** Nếu dự án không chỉ định riêng, thường xuất phát từ môi trường Client. Có thể đặt `org.gradle.java.home=/duong/dan/toi/jdk` trong `gradle.properties` hoặc truyền `-Dorg.gradle.java.home=/duong/dan/toi/jdk` khi cần kiểm tra. JDK đó phải tương thích với bản Gradle đang dùng.
-3. **Java nào dùng để biên dịch/chạy ứng dụng và test?** Có thể do Java Toolchains và cấu hình `JavaCompile`/`Test` của dự án quyết định; không mặc định là Java của daemon.
+1. **Which Java launches the Wrapper / Gradle Client?** Usually taken from `JAVA_HOME` or `java` on `PATH` (or the IDE's JDK setting).
+2. **Which Java runs the Gradle Daemon?** If the project does not specify otherwise, it typically comes from the Client environment. You can set `org.gradle.java.home=/path/to/jdk` in `gradle.properties` or pass `-Dorg.gradle.java.home=/path/to/jdk` when testing. That JDK must be compatible with the Gradle version in use.
+3. **Which Java compiles/runs the application and tests?** This can be determined by Java Toolchains and `JavaCompile`/`Test` configuration in the project; it does not default to the daemon's Java.
 
-Ví dụ kiểm tra JVM của môi trường terminal:
+Example commands to check the terminal's JVM environment:
 
 ~~~bash
 java -version
@@ -276,21 +276,21 @@ java -version
 ./gradlew --status
 ~~~
 
-`java -version` phản ánh lệnh Java shell gọi được. `./gradlew --version` cho biết thông tin của bản Gradle và JVM hiển thị theo Gradle; tham khảo cấu hình Daemon và log nếu cần xác định chính xác tiến trình build đang sử dụng JVM nào. Trong môi trường IDE, JDK IDE chọn có thể khác `JAVA_HOME` của terminal.
+`java -version` reflects the Java command resolved by the shell. `./gradlew --version` reports the Gradle version and JVM seen by Gradle; consult Daemon configuration and logs if you need to verify the exact JVM used by the build process. In an IDE, the JDK chosen by the IDE can differ from the terminal's `JAVA_HOME`.
 
-**Lưu ý với Gradle hiện đại:** nếu build có `gradle/gradle-daemon-jvm.properties` (cấu hình Daemon JVM criteria do task `updateDaemonJvm` quản lý), tiêu chí JVM này có ưu tiên hơn `JAVA_HOME` và `org.gradle.java.home` khi chọn Java cho Daemon. Vì thế, khi đổi Java mà Daemon vẫn chạy bản khác, cần kiểm tra tệp này trước khi kết luận biến môi trường bị bỏ qua.
+**Note on modern Gradle:** if a build has `gradle/gradle-daemon-jvm.properties` (Daemon JVM criteria managed by the `updateDaemonJvm` task), these JVM criteria take precedence over `JAVA_HOME` and `org.gradle.java.home` when selecting Java for the Daemon. Therefore, if you change Java yet the Daemon still uses another version, check that file before concluding your environment variable was ignored.
 
-Ví dụ thay JVM argument tạm thời cho một lần chạy:
+Example of overriding JVM arguments temporarily for one run:
 
 ~~~bash
 ./gradlew help -Dorg.gradle.jvmargs="-Xmx2g -XX:MaxMetaspaceSize=512m"
 ~~~
 
-Dấu nháy giữ chuỗi JVM args có dấu cách thành một tham số shell. Đây là **cấu hình heap của Gradle**, không thay thế lựa chọn JDK; nên dùng thuộc tính trong `gradle.properties` của dự án nếu cần thống nhất lâu dài giữa thành viên và CI.
+Quotes keep the space-separated JVM args as a single shell argument. This configures **Gradle's heap**, not JDK selection; put it in the project's `gradle.properties` when long-term consistency across team members and CI is needed.
 
-## 10. Thực hành: tự nhìn thấy hai thư mục Gradle sử dụng
+## 10. Practice: Seeing Both Directories Used by Gradle
 
-Tại một dự án demo **đã có Wrapper**, bổ sung vào `build.gradle.kts` ở root:
+In a demo project **that already has a Wrapper**, add to the root `build.gradle.kts`:
 
 ~~~kotlin
 // build.gradle.kts (root project)
@@ -307,89 +307,89 @@ tasks.register("whereGradleRuns") {
 }
 ~~~
 
-Các biến được lấy ở pha cấu hình, còn task chỉ in ba chuỗi đường dẫn; đoạn code Kotlin DSL này độc lập với plugin Java. `rootDir` và `projectDir` trùng nhau khi định nghĩa task ở root project; nếu đặt task tương tự ở subproject, `projectDir` sẽ là thư mục của subproject. Output phụ thuộc máy, vì vậy không nên công bố một đường dẫn cụ thể là stdout cố định.
+The variables are captured during the configuration phase, and the task simply prints three path strings; this Kotlin DSL snippet is independent of the Java plugin. `rootDir` and `projectDir` match when the task is defined on the root project; if placed in a subproject, `projectDir` will be the subproject directory. Output depends on the machine, so do not treat a particular concrete path as fixed stdout.
 
-Chạy tại root project trên Linux/macOS:
+Run at the root project on Linux/macOS:
 
 ~~~bash
 ./gradlew whereGradleRuns
 ./gradlew -g /tmp/gradle-demo-home whereGradleRuns
 ~~~
 
-Kết quả cần kiểm tra:
+Expected results to verify:
 
 ~~~text
-projectDir = <đường dẫn root project>
-rootDir = <đường dẫn root project>
-gradleUserHome = <thư mục Gradle User Home của lần gọi đó>
+projectDir = <root project path>
+rootDir = <root project path>
+gradleUserHome = <Gradle User Home directory for that invocation>
 ~~~
 
-Các dòng có dấu `<...>` **là mô tả định dạng, không phải stdout nguyên văn**. Lệnh thứ hai phải in `gradleUserHome` là `/tmp/gradle-demo-home` (có thể hiện dưới dạng đường dẫn đã chuẩn hóa); hai đường dẫn project/root giữ nguyên. Nếu đổi `-p` tới một subproject và chạy task được khai báo tương ứng ở subproject, đường dẫn `projectDir` thay đổi theo project được chọn trong khi Gradle User Home không vì thế đổi theo.
+Lines containing `<...>` are **format placeholders, not verbatim stdout**. The second command must print `gradleUserHome` as `/tmp/gradle-demo-home` (possibly normalized); the project/root paths remain unchanged. If you point `-p` to a subproject and run a matching task declared in that subproject, `projectDir` changes to the selected project while Gradle User Home does not change as a result.
 
-Muốn kiểm chứng tác động lên cache, kiểm tra thư mục `wrapper/dists`, `caches` và `daemon` trong user home **sau khi** chạy; không cần sửa hay xóa cache để thực hiện thử nghiệm. Hãy xóa task demo nếu chỉ dùng nó để học, không đưa thông tin môi trường cục bộ hoặc credential vào stdout của pipeline công khai.
+To verify cache effects, inspect `wrapper/dists`, `caches`, and `daemon` inside the user home **after** running; no manual cache modification or deletion is needed for the experiment. Remove the demo task if you added it purely for learning, and never print sensitive local environment details or credentials into public pipeline stdout.
 
-## 11. Mẫu dùng trong CI và script tự động hóa
+## 11. Pattern for CI and Automation Scripts
 
-Ý tưởng cho một runner Linux có repository tại `/work/store`:
+Example setup for a Linux runner with the repository at `/work/store`:
 
 ~~~bash
-# Các đường dẫn trong ví dụ chỉ là minh họa cho máy/runner có thật
+# Paths in this example illustrate a real machine/runner setup
 cd /work/store
 
-# Cô lập Gradle User Home cho job hoặc lấy từ cache CI tin cậy
+# Isolate Gradle User Home for the job or restore from a trusted CI cache
 export GRADLE_USER_HOME=/work/gradle-user-home
 
-# Chọn rõ start directory, hạn chế worker và log dễ phân tích
+# Set start directory explicitly, limit workers, and use parseable logs
 ./gradlew -p /work/store --no-daemon --max-workers=2 --console=plain :app:build
 ~~~
 
-**Tiền điều kiện:** dự án có module `app` và task `:app:build` (ví dụ nhờ plugin Java); runner đã được chuẩn bị Java tương thích; Wrapper có quyền thực thi và truy cập bản phân phối/dependency cần thiết. Đây là ví dụ cấu hình CLI, không bảo đảm chạy trên mọi repository chưa có module hoặc task này.
+**Preconditions:** the project has an `app` module and an `:app:build` task (for example via the Java plugin); the runner has a compatible Java installed; the Wrapper has execute permission and access to the required distribution/dependencies. This is a CLI configuration example and is not guaranteed to run on repositories lacking that module or task.
 
-Những quyết định cần thiết để build ổn định:
+Key decisions for stable builds:
 
-- **Cố định thư mục chạy** bằng bước `cd` và/hoặc `-p`; không dựa vào mặc định của runner khác nhau.
-- **Dùng Wrapper** để lấy phiên bản Gradle do repository kiểm soát.
-- **Đặt `GRADLE_USER_HOME` rõ ràng** khi cần cache/cô lập mỗi job; lưu ý cache home có thể chứa thông tin nhạy cảm và init script ảnh hưởng hành vi build.
-- **Kiểm soát Java**: khai báo JDK của runner, tiêu chí Daemon JVM và Java toolchain của dự án cho đúng mục tiêu. Không dùng duy nhất `java -version` để suy ra JDK của mọi task.
-- **Cân chỉnh giới hạn tiến trình**: heap của Gradle Daemon, số worker, parallel execution và heap của test JVM là các giá trị riêng. Chọn theo RAM/CPU, không tự tăng vô hạn.
-- **Giữ log chẩn đoán**: khi lỗi, ghi nhận phiên bản Gradle/JDK, dòng lệnh, nơi start, Gradle User Home đã chọn và các daemon log phù hợp. Tránh đưa secret hoặc đường dẫn riêng nhạy cảm vào log công khai.
+- **Pin the start directory** via `cd` and/or `-p`; do not rely on varying runner defaults.
+- **Use the Wrapper** to enforce the repository-controlled Gradle version.
+- **Set `GRADLE_USER_HOME` explicitly** when caching or isolating per job; note that a cached home may hold sensitive data and init scripts that alter build behavior.
+- **Control Java versions**: configure the runner JDK, Daemon JVM criteria, and project Java toolchains for their respective targets. Do not rely solely on `java -version` to infer the JDK used by every task.
+- **Right-size process limits**: Gradle Daemon heap, worker count, parallel execution, and test JVM heap are separate settings. Size them to available RAM/CPU rather than raising them indiscriminately.
+- **Preserve diagnostic logs**: on failure, capture Gradle/JDK versions, command line, start directory, chosen Gradle User Home, and relevant daemon logs. Avoid leaking secrets or sensitive internal paths into public logs.
 
-`--offline` chỉ hoạt động hiệu quả khi bản phân phối và dependency cần thiết đã sẵn; chuyển sang Gradle User Home trống có thể khiến Wrapper không tải được bản Gradle hoặc Gradle không phân giải được dependency. Không dùng `--offline` như một cách tự động sửa lỗi mạng.
+`--offline` works reliably only when the distribution and required dependencies are already present; switching to an empty Gradle User Home can cause the Wrapper to fail downloading Gradle or Gradle to fail resolving dependencies. Do not use `--offline` as an automatic fix for network errors.
 
-## 12. Những nhầm lẫn và lỗi phổ biến
+## 12. Common Misconceptions and Errors
 
-| Hiện tượng | Cần kiểm tra | Hướng giải quyết |
+| Symptom | What to Check | Resolution |
 | --- | --- | --- |
-| `./gradlew: No such file or directory` | Shell đang ở đâu, script Wrapper nằm ở đâu? | `cd` vào root hoặc gọi đúng đường dẫn script, ví dụ `../gradlew`; `-p` không thay thế việc tìm script |
-| Task chạy sai module | Start directory, root project và task path | Chỉ định `:app:taskName` hoặc `-p` rõ ràng; tránh tên task mơ hồ |
-| Gradle tải lại phân phối/dependency mỗi lần | Có thay đổi `GRADLE_USER_HOME`, `-g`, quyền ghi hoặc cache CI không? | Dùng home/caching ổn định nếu phù hợp; kiểm tra `wrapper/dists` và `caches` |
-| Thấy hai thư mục `.gradle` khác nhau | Một cái trong root project, một cái là `~/.gradle` | Xác định project-local cache và Gradle User Home theo chức năng, không xóa nhầm |
-| Thay `JAVA_HOME` nhưng daemon vẫn dùng JVM khác | `org.gradle.java.home`, Daemon JVM criteria, Gradle JDK của IDE | Kiểm tra thứ tự chọn JVM và cấu hình build; chạy `--status`/xem log nếu cần |
-| Sửa `org.gradle.jvmargs` nhưng nhiều daemon cùng tồn tại | Daemon cũ không tương thích với JVM args mới | Xác nhận daemon/version/JDK; khi phù hợp dùng `./gradlew --stop` với đúng Gradle version |
-| `--no-daemon` vẫn thấy Java process cho build | Gradle có thể dùng single-use daemon để tôn trọng JVM args | Đây có thể là hành vi hợp lệ; kiểm tra log và cấu hình JVM |
-| CI bị thiếu RAM hoặc quá nhiều fork | `--max-workers`, `org.gradle.parallel`, heap Daemon, test `maxHeapSize` | Hạn chế worker và kiểm tra heap của từng loại process |
-| Build có hành vi khác dù cùng code | `gradle.properties` ở user home, init scripts, repository credentials | So sánh cấu hình môi trường/home; đưa quy tắc chung vào dự án, bảo vệ secret |
-| Bật `-g` nhưng task không tìm được file trong dự án | Task đang dùng đường dẫn tương đối hoặc shell working directory | Kiểm tra `layout.projectDirectory`, `rootProject.layout.projectDirectory`, khai báo file inputs đúng |
-| Đặt `--project-cache-dir` nhưng cache dependency không chuyển | Chỉ thay cache của build, không phải user home | Dùng `-g`/`GRADLE_USER_HOME` cho shared caches |
-| `-P` không đổi thư mục | `-P` là project property, không phải `-p` | Sửa đúng chữ thường của cờ `-p` |
+| `./gradlew: No such file or directory` | Where is the shell, and where is the Wrapper script? | `cd` to root or invoke the exact script path, e.g., `../gradlew`; `-p` does not locate the script |
+| Task runs in the wrong module | Start directory, root project, and task path | Specify `:app:taskName` or `-p` explicitly; avoid ambiguous task names |
+| Gradle re-downloads distribution/dependencies every run | Did `GRADLE_USER_HOME`, `-g`, write permissions, or CI cache keys change? | Use a stable home/cache setup if appropriate; check `wrapper/dists` and `caches` |
+| Seeing two different `.gradle` directories | One is inside the root project, one is `~/.gradle` | Distinguish project-local cache from Gradle User Home by role; do not delete the wrong one |
+| Changed `JAVA_HOME` yet daemon still uses another JVM | `org.gradle.java.home`, Daemon JVM criteria, IDE Gradle JDK | Check JVM selection precedence and build config; run `--status`/inspect logs if needed |
+| Edited `org.gradle.jvmargs` yet multiple daemons coexist | Old daemon is incompatible with the new JVM args | Check daemon/version/JDK; when appropriate run `./gradlew --stop` with the right Gradle version |
+| `--no-daemon` still shows a Java build process | Gradle may spawn a single-use daemon to honor JVM args | This can be valid behavior; check logs and JVM config |
+| CI runs out of RAM or forks too many processes | `--max-workers`, `org.gradle.parallel`, Daemon heap, test `maxHeapSize` | Limit workers and tune heap per process type |
+| Build behaves differently on identical code | User-home `gradle.properties`, init scripts, repository credentials | Compare environment/home configs; move shared rules into the project and protect secrets |
+| Enabled `-g` yet a task cannot find project files | Task uses relative paths or relies on shell working directory | Check `layout.projectDirectory`, `rootProject.layout.projectDirectory`, and proper file inputs |
+| Set `--project-cache-dir` yet dependency cache did not move | Only moves the build-local cache, not user home | Use `-g`/`GRADLE_USER_HOME` for shared caches |
+| `-P` did not change the directory | `-P` is a project property, not `-p` | Use lowercase `-p` |
 
-Khi khắc phục sự cố, nên kiểm tra theo thứ tự **script được gọi → start directory và task path → Gradle User Home/cache → cấu hình properties → Client/Daemon JVM → worker/test process**. Cách phân tách này giúp tránh “sửa” sai tầng, chẳng hạn xóa cache khi thật ra task đang chạy ở sai module.
+When troubleshooting, inspect layers in order: **invoked script → start directory & task path → Gradle User Home/cache → properties config → Client/Daemon JVM → worker/test process**. Separating layers avoids "fixing" the wrong layer, such as wiping caches when the task was simply running in the wrong module.
 
-## 13. Checklist ghi nhớ
+## 13. Memory Checklist
 
-1. Xác định vị trí repository và **thư mục hiện tại**; dùng đúng `./gradlew` hoặc `.\gradlew.bat`.
-2. Nếu cần chạy từ nơi khác, đặt `-p` để chọn start directory và dùng task path tuyệt đối dạng `:module:task` nếu cần.
-3. Xem `GRADLE_USER_HOME`/`-g` để biết Gradle đang dùng cache, init scripts và properties của người dùng nào.
-4. Không nhầm `-p`, `-P`, `-g`, `--project-cache-dir`, `GRADLE_HOME` và `GRADLE_USER_HOME`.
-5. Phân biệt Java chạy **Client**, Java chạy **Daemon** và Java dành cho **toolchain/test**.
-6. Dùng `org.gradle.jvmargs` cho JVM thực thi Gradle, `--max-workers` cho giới hạn worker, cấu hình task phù hợp cho heap của test JVM.
-7. Khi đổi JVM/properties, kiểm tra daemon phù hợp và log; nhớ `--no-daemon` đôi khi vẫn dùng tiến trình daemon ngắn hạn.
-8. Trong CI, cố định thư mục, JDK và đường dẫn home/caches; không commit credential hoặc dữ liệu Gradle User Home.
+1. Identify the repository location and **current working directory**; invoke the proper `./gradlew` or `.\gradlew.bat`.
+2. When running from elsewhere, pass `-p` to set the start directory and use absolute task paths like `:module:task` when needed.
+3. Check `GRADLE_USER_HOME`/`-g` to know which user caches, init scripts, and properties Gradle is using.
+4. Do not confuse `-p`, `-P`, `-g`, `--project-cache-dir`, `GRADLE_HOME`, and `GRADLE_USER_HOME`.
+5. Distinguish the Java running the **Client**, the Java running the **Daemon**, and the Java used by **toolchains/tests**.
+6. Use `org.gradle.jvmargs` for the Gradle execution JVM, `--max-workers` for worker limits, and task-level configuration for test JVM heap.
+7. After changing JVM/properties, check matching daemons and logs; remember `--no-daemon` may still spawn a short-lived daemon.
+8. In CI, pin the working directory, JDK, and home/cache paths; never commit credentials or Gradle User Home contents.
 
-## Tài liệu tham khảo
+## Reference Documentation
 
-- [Gradle User Manual — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): các cờ `-p`, `-g`, `--project-cache-dir`, daemon và worker.
-- [Gradle User Manual — Build Environment Configuration](https://docs.gradle.org/current/userguide/build_environment.html): nguồn properties, thứ tự ưu tiên, `JAVA_HOME`, `GRADLE_USER_HOME`, JVM arguments.
-- [Gradle User Manual — Gradle Daemon](https://docs.gradle.org/current/userguide/gradle_daemon.html): Client/Daemon JVM, single-use daemon, `--status`, `--stop` và Daemon JVM criteria.
-- [Gradle User Manual — Gradle-managed Directories and Caches](https://docs.gradle.org/current/userguide/directory_layout.html): cấu trúc Gradle User Home và project-local cache.
-- [Gradle API — Gradle.getGradleUserHomeDir](https://docs.gradle.org/current/javadoc/org/gradle/api/invocation/Gradle.html): API truy xuất Gradle User Home trong task minh họa.
+- [Gradle User Manual — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): `-p`, `-g`, `--project-cache-dir`, daemon, and worker flags.
+- [Gradle User Manual — Build Environment Configuration](https://docs.gradle.org/current/userguide/build_environment.html): property sources, precedence order, `JAVA_HOME`, `GRADLE_USER_HOME`, and JVM arguments.
+- [Gradle User Manual — Gradle Daemon](https://docs.gradle.org/current/userguide/gradle_daemon.html): Client/Daemon JVMs, single-use daemons, `--status`, `--stop`, and Daemon JVM criteria.
+- [Gradle User Manual — Gradle-managed Directories and Caches](https://docs.gradle.org/current/userguide/directory_layout.html): layout of Gradle User Home and project-local caches.
+- [Gradle API — Gradle.getGradleUserHomeDir](https://docs.gradle.org/current/javadoc/org/gradle/api/invocation/Gradle.html): API used to access Gradle User Home in the demo task.

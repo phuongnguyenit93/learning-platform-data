@@ -1,41 +1,41 @@
-# Bài thực hành
+# Hands-on Exercise
 
-## Tổng hợp nhiều API với giới hạn đồng thời và thời gian chờ
+## Aggregating Multiple APIs with Concurrency Limits and Timeouts
 
-Trong mô-đun **REACTIVE_PROGRAMMING**, ta học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Ta thực hành `Mono`, `Flux`, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Bài thực hành này đưa các kỹ năng đó vào một tình huống thường gặp: một endpoint cần gọi nhiều API để dựng một kết quả tổng hợp, xử lý nhiều mã định danh trong cùng request và vẫn phải giữ số lời gọi đồng thời cùng thời gian chờ trong giới hạn đã định.
+In the **REACTIVE_PROGRAMMING** module, we learn reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure. We practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. This exercise applies those skills to a common scenario: an endpoint must call multiple APIs to build an aggregated response, process multiple identifiers within the same request, and still keep concurrent calls and waiting times within defined bounds.
 
-Ví dụ xuyên suốt là API dựng danh sách thông tin sản phẩm. Với mỗi mã sản phẩm, hệ thống cần lấy thông tin cơ bản từ Catalog, giá từ Pricing và số lượng tồn từ Inventory. Ba lời gọi độc lập có thể chạy đồng thời để giảm thời gian chờ. Tuy nhiên, nếu một request chứa nhiều mã sản phẩm và mỗi mã lại gọi ba dịch vụ, số lời gọi ra ngoài có thể tăng rất nhanh. Ta cần giới hạn concurrency, đặt timeout ở đúng ranh giới và quyết định rõ cách xử lý khi một nguồn lỗi.
+The running example is an API that builds a list of product information. For each product ID, the system needs basic details from Catalog, price from Pricing, and stock quantity from Inventory. These three independent calls can run concurrently to reduce wait time. However, if a request contains many product IDs and each ID calls three services, outbound call volume can grow very rapidly. We need to limit concurrency, set timeouts at the right boundaries, and decide clearly how to handle a failing source.
 
-Mục tiêu không chỉ là viết được `Mono.zip` và `flatMap`. Ta cần hiểu giới hạn concurrency đang áp dụng cho nhóm công việc nào, timeout đo một lần gọi hay toàn bộ batch, lỗi của một phần tử ảnh hưởng tới những phần tử còn lại ra sao, và cancellation được truyền tới các API đang hoạt động như thế nào.
+The goal is not merely writing `Mono.zip` and `flatMap`. We need to understand which unit of work the concurrency limit applies to, whether a timeout measures a single call or the entire batch, how an error in one item affects the remaining items, and how cancellation propagates to active APIs.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Tổng hợp kết quả từ nhiều API độc lập bằng `Mono.zip`.
-- Xử lý nhiều mã định danh với `flatMap` hoặc `flatMapSequential` có giới hạn concurrency.
-- Phân biệt concurrency của từng batch với giới hạn tải toàn ứng dụng.
-- Đặt timeout cho từng API, cho một mục tổng hợp và cho toàn batch.
-- Kết hợp retry có giới hạn, backoff và fallback có điều kiện.
-- Chọn chính sách all-or-nothing hoặc partial result theo hợp đồng nghiệp vụ.
-- Hiểu cancellation khi timeout hoặc lỗi xảy ra trong một nhánh.
-- Kiểm thử concurrency, timeout, thứ tự và cancellation bằng `StepVerifier`.
-- Đo lường để điều chỉnh concurrency theo connection pool và năng lực dependency.
+- Aggregate results from multiple independent APIs using `Mono.zip`.
+- Process multiple identifiers with concurrency-bounded `flatMap` or `flatMapSequential`.
+- Distinguish per-batch concurrency from application-wide load limits.
+- Set timeouts for individual APIs, a single aggregated item, and the entire batch.
+- Combine bounded retries, backoff, and conditional fallbacks.
+- Choose between an all-or-nothing policy and partial results according to the business contract.
+- Understand cancellation when a timeout or error occurs in one branch.
+- Test concurrency, timeouts, ordering, and cancellation using `StepVerifier`.
+- Measure metrics to tune concurrency against connection pools and dependency capacity.
 
-## 1. Bài toán cần giải quyết
+## 1. Problem to Solve
 
-Một endpoint nhận danh sách mã sản phẩm và trả về thông tin tổng hợp:
+An endpoint receives a list of product IDs and returns aggregated information:
 
-- Catalog API trả tên, mô tả và trạng thái hiển thị.
-- Pricing API trả giá hiện tại.
-- Inventory API trả lượng hàng có thể bán.
-- Service tổng hợp ba kết quả thành một `ProductView`.
+- The Catalog API returns name, description, and display status.
+- The Pricing API returns the current price.
+- The Inventory API returns available sellable quantity.
+- The service combines the three results into a `ProductView`.
 
-Nếu chỉ xử lý một sản phẩm, có thể ghép ba API độc lập bằng `Mono.zip`. Nhưng request có thể chứa nhiều sản phẩm. Nếu gọi từng sản phẩm tuần tự, độ trễ sẽ gần bằng tổng thời gian của tất cả lời gọi. Nếu gọi mọi thứ đồng thời mà không giới hạn, hệ thống có thể tạo quá nhiều request tới các dependency.
+When processing a single product, the three independent APIs can be combined with `Mono.zip`. However, a request can contain many products. Calling each product sequentially yields latency close to the sum of all calls. Calling everything concurrently without limits can send too many requests to dependencies.
 
 ~~~mermaid
 flowchart TD
-    A[Danh sách product IDs] --> B[Giới hạn số sản phẩm đang xử lý]
+    A[List of product IDs] --> B[Limit in-flight products]
     B --> C[Product 1]
     B --> D[Product 2]
     B --> E[Product N]
@@ -48,29 +48,29 @@ flowchart TD
     E --> H1[Catalog]
     E --> H2[Pricing]
     E --> H3[Inventory]
-    F1 --> I[Tổng hợp ProductView]
+    F1 --> I[Aggregate ProductView]
     F2 --> I
     F3 --> I
 ~~~
 
-Với mỗi sản phẩm, ba API có thể được gọi song song. Giữa các sản phẩm, ta giới hạn số workflow đang hoạt động. Như vậy, thời gian chờ của một sản phẩm gần với API chậm nhất trong ba API, còn số workflow đồng thời được kiểm soát.
+For each product, the three APIs can be called in parallel. Across products, we bound the number of active workflows. Thus, the wait time for one product stays close to the slowest of the three APIs, while the number of concurrent workflows remains controlled.
 
-### Hợp đồng kết quả
+### Result Contract
 
-Trong bài này, giả sử:
+In this lesson, assume:
 
-- Catalog và Pricing là dữ liệu bắt buộc.
-- Inventory có thể dùng cache gần nhất nếu dịch vụ tạm thời không khả dụng.
-- Nếu Catalog không tìm thấy sản phẩm, mục đó là lỗi nghiệp vụ.
-- Nếu một mục bắt buộc thất bại, batch mặc định thất bại toàn bộ.
-- Request batch có kích thước hữu hạn, ví dụ tối đa 50 mã.
-- Client cần nhận kết quả theo thứ tự mã đầu vào.
+- Catalog and Pricing are required data.
+- Inventory may use the latest cached value if the service is temporarily unavailable.
+- If Catalog cannot find the product, that item is a business error.
+- If a required item fails, the batch fails as a whole by default.
+- Batch requests have a bounded size, for example at most 50 IDs.
+- Clients need results in the order of the input IDs.
 
-Các giả định này quyết định cách dùng `zip`, fallback và toán tử giữ thứ tự. Trong hệ thống khác, hợp đồng có thể cho phép trả partial result hoặc bỏ qua sản phẩm không hợp lệ; khi đó pipeline phải thể hiện chính sách đó rõ ràng.
+These assumptions govern how `zip`, fallbacks, and order-preserving operators are used. In another system, the contract might allow partial results or skipping invalid products; in that case, the pipeline must express that policy explicitly.
 
-## 2. Khai báo kiểu dữ liệu và API client
+## 2. Declaring Data Types and API Clients
 
-Dùng kiểu dữ liệu riêng để biểu diễn response từ từng API:
+Use dedicated data types to represent responses from each API:
 
 ~~~java
 record Product(
@@ -102,7 +102,7 @@ record ProductView(
 ) {}
 ~~~
 
-Các client trả Publisher thay vì tự subscribe:
+Clients return a `Publisher` rather than subscribing themselves:
 
 ~~~java
 interface CatalogClient {
@@ -122,13 +122,13 @@ interface InventoryCache {
 }
 ~~~
 
-Mỗi phương thức trả `Mono` vì một mã sản phẩm tương ứng tối đa một response cho từng API. Nếu một API trả danh sách nhiều bản ghi, có thể dùng `Flux` rồi tổng hợp hoặc giới hạn dữ liệu theo hợp đồng.
+Each method returns `Mono` because one product ID corresponds to at most one response per API. If an API returns a list of multiple records, you can use `Flux` and aggregate or bound the data per contract.
 
-Không gọi `block()` để lấy response trong service. Việc gọi API cần được ghép vào pipeline để caller có thể điều khiển timeout, lỗi, demand và cancellation.
+Do not call `block()` to fetch responses inside the service. API calls should be composed into the pipeline so the caller can control timeouts, errors, demand, and cancellation.
 
-## 3. Tổng hợp ba API bằng Mono.zip
+## 3. Aggregating Three APIs with Mono.zip
 
-Catalog, Pricing và Inventory độc lập sau khi đã có product ID. Ta có thể đăng ký cả ba nguồn và kết hợp kết quả bằng `Mono.zip`:
+Catalog, Pricing, and Inventory are independent once the product ID is known. We can subscribe to all three sources and combine their results with `Mono.zip`:
 
 ~~~java
 Mono<ProductView> loadOne(String productId) {
@@ -154,19 +154,19 @@ Mono<ProductView> loadOne(String productId) {
 }
 ~~~
 
-Khi subscribe, các Publisher đầu vào của `zip` được đăng ký. Mỗi nguồn phát một giá trị; khi cả ba giá trị đã có, mapper tạo `ProductView`.
+Upon subscription, the input publishers to `zip` are subscribed to. Each source emits one value; once all three values are available, the mapper builds `ProductView`.
 
-Nếu một nguồn phát lỗi, `zip` phát lỗi tới downstream và hủy các nguồn còn lại mà nó quản lý. Nếu một nguồn hoàn tất rỗng trước khi phát giá trị, `zip` có thể hoàn tất rỗng vì không thể tạo tuple đầy đủ.
+If one source emits an error, `zip` propagates the error downstream and cancels the remaining sources it manages. If a source completes empty before emitting a value, `zip` may complete empty because it cannot construct a complete tuple.
 
-### Xử lý nguồn rỗng
+### Handling Empty Sources
 
-Cần xác định response rỗng có nghĩa gì:
+You must define what an empty response means:
 
-- Catalog rỗng thường có nghĩa sản phẩm không tồn tại; nên chuyển thành lỗi nghiệp vụ.
-- Pricing rỗng có thể là lỗi dữ liệu nếu mọi sản phẩm phải có giá.
-- Inventory rỗng có thể được hiểu là chưa có thông tin tồn kho và dùng giá trị mặc định nếu nghiệp vụ cho phép.
+- An empty Catalog response usually means the product does not exist; it should be converted into a business error.
+- An empty Pricing response may be a data error if every product must have a price.
+- An empty Inventory response may mean stock information is missing and use a default value if business rules allow it.
 
-Ví dụ:
+For example:
 
 ~~~java
 Mono<Product> product =
@@ -186,18 +186,18 @@ Mono<Stock> stock =
         .defaultIfEmpty(Stock.unavailable());
 ~~~
 
-Sau đó ghép ba Mono:
+Then combine the three `Mono` instances:
 
 ~~~java
 return Mono.zip(product, price, stock)
     .map(tuple -> toView(tuple.getT1(), tuple.getT2(), tuple.getT3()));
 ~~~
 
-Không dùng `defaultIfEmpty` một cách tùy tiện. Giá trị mặc định chỉ hợp lệ khi nó có ý nghĩa nghiệp vụ. Gán giá bằng 0 cho một lỗi Pricing có thể khiến hệ thống hiển thị một mức giá sai.
+Do not apply `defaultIfEmpty` arbitrarily. A default value is valid only when it has business meaning. Substituting a price of 0 for a Pricing failure could cause the system to display an incorrect price.
 
-## 4. Đặt timeout cho từng API
+## 4. Setting Timeouts for Individual APIs
 
-Một dependency chậm có thể giữ cả workflow chờ. Đặt timeout riêng cho từng lời gọi để giới hạn thời gian chờ và giúp xác định nguồn gây chậm:
+A slow dependency can hold up the entire workflow. Set a dedicated timeout on each call to cap waiting time and help identify which source caused the slowdown:
 
 ~~~java
 private static final Duration API_TIMEOUT =
@@ -216,13 +216,13 @@ Mono<Stock> stock =
         .timeout(API_TIMEOUT);
 ~~~
 
-Vì ba lời gọi chạy đồng thời trong `zip`, thời gian tổng hợp không phải tổng ba timeout. Nếu mỗi API hoàn tất trong 100 ms, bước tổng hợp thường có thể hoàn tất gần 100 ms cộng overhead. Nếu một API chờ quá 250 ms, nhánh đó timeout và cả kết quả tổng hợp thất bại, trừ khi có fallback.
+Because the three calls run concurrently inside `zip`, the aggregation duration is not the sum of the three timeouts. If each API completes in 100 ms, the aggregation step can usually finish around 100 ms plus overhead. If one API takes longer than 250 ms, that branch times out and the aggregated result fails, unless a fallback is present.
 
-Timeout ở đây giới hạn thời gian chờ của từng Publisher. Nó không bảo đảm server từ xa đã dừng xử lý. Client reactive có thể hủy request hoặc ngừng tiêu thụ response; dịch vụ đích có thể đã nhận request và vẫn tiếp tục công việc.
+The timeout here limits how long each `Publisher` is waited on. It does not guarantee the remote server has stopped processing. A reactive client can cancel the request or stop consuming the response; the target service may already have received the request and continued executing the work.
 
-### Dùng helper để áp dụng chính sách đồng nhất
+### Using a Helper for Uniform Policy Application
 
-Có thể đóng gói timeout trong helper:
+You can encapsulate the timeout in a helper:
 
 ~~~java
 private <T> Mono<T> withApiTimeout(
@@ -233,9 +233,9 @@ private <T> Mono<T> withApiTimeout(
 }
 ~~~
 
-`Mono.defer` gọi supplier khi có subscription. Điều này bảo đảm mỗi lần subscribe hoặc retry tạo Publisher theo thời điểm thực thi, thay vì gọi hàm client ngay khi lắp ráp pipeline.
+`Mono.defer` invokes the supplier on subscription. This ensures each subscription or retry creates the `Publisher` at execution time rather than invoking the client method eagerly during pipeline assembly.
 
-Sử dụng:
+Usage:
 
 ~~~java
 Mono<Product> product =
@@ -248,11 +248,11 @@ Mono<Stock> stock =
     withApiTimeout(() -> inventoryClient.availableStock(productId));
 ~~~
 
-Nếu client đã trả một Publisher lazy, việc bọc bằng `defer` vẫn hữu ích khi muốn helper kiểm soát thời điểm gọi method và tạo lại Publisher khi retry.
+Even if a client already returns a lazy `Publisher`, wrapping with `defer` remains helpful when you want the helper to control when the method is invoked and recreate the `Publisher` on retries.
 
-## 5. Retry có giới hạn cho lỗi tạm thời
+## 5. Bounded Retries for Transient Failures
 
-Một số lỗi có thể tạm thời: connection reset, gateway trả 503 hoặc timeout thoáng qua. Có thể retry với backoff và giới hạn số lần:
+Some failures are transient: connection resets, gateways returning 503, or brief timeouts. You can retry with backoff and a maximum attempt limit:
 
 ~~~java
 private <T> Mono<T> callWithRetry(
@@ -269,9 +269,9 @@ private <T> Mono<T> callWithRetry(
 }
 ~~~
 
-Trong ví dụ, một API có tối đa một lần retry sau lần thử đầu. `timeout` nằm trước `retryWhen`, nên mỗi lần thử có timeout riêng. Tổng thời gian có thể gồm thời gian của lần thử đầu, backoff và lần thử lại.
+In this example, an API has at most one retry after the initial attempt. `timeout` precedes `retryWhen`, so each attempt has its own timeout. Total duration can include the first attempt, backoff delay, and retry attempt.
 
-Hàm phân loại lỗi phải dựa trên hợp đồng dependency:
+The error classifier must follow the dependency contract:
 
 ~~~java
 private boolean isTransientFailure(Throwable error) {
@@ -281,22 +281,22 @@ private boolean isTransientFailure(Throwable error) {
 }
 ~~~
 
-Không retry các lỗi thường không thể khắc phục bằng cách gọi lại cùng request, ví dụ:
+Do not retry errors that generally cannot be resolved by repeating the same request, such as:
 
-- Sản phẩm không tồn tại.
-- Request sai định dạng.
-- Không có quyền truy cập.
-- Quy tắc nghiệp vụ từ chối thao tác.
-- Giá trị đầu vào vi phạm validation.
+- Product does not exist.
+- Malformed request.
+- Unauthorized or forbidden access.
+- Business rule rejection.
+- Input validation failure.
 
-Retry thao tác đọc thường dễ kiểm soát hơn thao tác ghi. Với API ghi, timeout có thể xảy ra sau khi server đã commit. Trước khi retry, cần idempotency key hoặc cơ chế truy vấn trạng thái để tránh tạo tác dụng phụ trùng.
+Retrying read operations is generally easier to control than write operations. For write APIs, a timeout can happen after the server has already committed. Before retrying, you need an idempotency key or status lookup mechanism to avoid duplicate side effects.
 
-### Timeout cho mỗi lần thử và timeout tổng khác nhau
+### Per-Attempt Timeout vs. Total Budget Timeout
 
-Hai cách đặt timeout có ý nghĩa khác nhau:
+The two timeout placements have different meanings:
 
 ~~~java
-// Timeout từng lần thử; retry có thể kéo dài tổng thời gian.
+// Timeout per attempt; retries can extend total duration.
 Mono<Response> perAttempt =
     Mono.defer(this::callRemote)
         .timeout(API_TIMEOUT)
@@ -304,18 +304,18 @@ Mono<Response> perAttempt =
 ~~~
 
 ~~~java
-// Timeout bao trọn cả lần thử và khoảng backoff.
+// Timeout covering all attempts and backoff intervals.
 Mono<Response> totalBudget =
     Mono.defer(this::callRemote)
         .retryWhen(retryPolicy)
         .timeout(Duration.ofMillis(700));
 ~~~
 
-Có thể kết hợp cả hai: timeout ngắn cho từng lần thử và timeout ngoài cùng cho tổng ngân sách. Nếu tổng deadline hết trước khi retry hoàn tất, timeout ngoài cùng hủy chuỗi đang hoạt động.
+You can combine both: a short timeout per attempt and an outer timeout for the overall budget. If the total deadline expires before retries finish, the outer timeout cancels the active chain.
 
-## 6. Ghép API với retry, timeout và fallback
+## 6. Combining APIs with Retry, Timeout, and Fallback
 
-Ta có thể áp dụng chính sách theo từng dependency. Trong ví dụ này, Catalog và Pricing là bắt buộc; Inventory có cache fallback nếu gặp lỗi hạ tầng tạm thời:
+We can apply policies per dependency. In this example, Catalog and Pricing are mandatory; Inventory has a cache fallback when encountering transient infrastructure failures:
 
 ~~~java
 private Mono<Product> loadProduct(String id) {
@@ -339,9 +339,9 @@ private Mono<Stock> loadStock(String id) {
 }
 ~~~
 
-`isInventoryFallbackEligible` chỉ nên chấp nhận lỗi mà cache có thể thay thế an toàn, chẳng hạn timeout hoặc service unavailable. Không dùng cache để che giấu lỗi dữ liệu hoặc lỗi nghiệp vụ.
+`isInventoryFallbackEligible` should accept only errors where the cache is a safe substitute, such as timeouts or service unavailability. Do not use a cache to mask data errors or business errors.
 
-Hàm tổng hợp:
+Aggregation method:
 
 ~~~java
 private Mono<ProductView> loadOne(String id) {
@@ -362,13 +362,13 @@ private Mono<ProductView> loadOne(String id) {
 }
 ~~~
 
-Timeout `ITEM_TIMEOUT` bao trùm cả ba nhánh. Nó bảo vệ workflow một sản phẩm ngay cả khi các timeout và retry riêng lẻ cộng lại quá lâu. Khi timeout ngoài cùng xảy ra, các subscription nhánh còn hoạt động nhận cancellation.
+`ITEM_TIMEOUT` wraps all three branches. It protects a single product's workflow even when individual timeouts and retries add up to too long. When this outer timeout triggers, active branch subscriptions receive cancellation.
 
-Không nên dùng một fallback chung cho toàn bộ `zip` nếu mỗi API có ngữ nghĩa khác nhau. Fallback cho Inventory có thể hợp lệ, trong khi fallback cho Catalog hoặc Pricing có thể tạo dữ liệu sai.
+Do not use a single blanket fallback around the entire `zip` when each API has different semantics. A fallback for Inventory may be valid, whereas a fallback for Catalog or Pricing might produce incorrect data.
 
-## 7. Xử lý nhiều mã sản phẩm với concurrency hữu hạn
+## 7. Processing Multiple Product IDs with Bounded Concurrency
 
-Sau khi có `loadOne(id)`, ta cần xử lý một danh sách mã. `flatMap` cho phép nhiều Publisher con chạy đồng thời và nhận tham số giới hạn concurrency:
+Once `loadOne(id)` is ready, we need to process a list of IDs. `flatMap` allows multiple inner publishers to run concurrently and accepts a concurrency limit parameter:
 
 ~~~java
 Flux<ProductView> views =
@@ -376,30 +376,30 @@ Flux<ProductView> views =
         .flatMap(this::loadOne, 6);
 ~~~
 
-Tham số 6 giới hạn số Publisher con của `loadOne` đang hoạt động đồng thời trong subscription này. Khi một sản phẩm hoàn tất, `flatMap` có thể subscribe sản phẩm tiếp theo.
+The parameter `6` bounds how many inner publishers from `loadOne` can be active concurrently within this subscription. As one product completes, `flatMap` can subscribe to the next product.
 
-Nếu mỗi `loadOne` gọi ba API cùng lúc, concurrency 6 có thể tạo tối đa khoảng 18 lời gọi API đang hoạt động cho một batch, giả sử mỗi nhánh vẫn đang chạy. Đây là điểm thường bị bỏ sót: concurrency của `flatMap` đang giới hạn workflow theo sản phẩm, không phải tổng số HTTP request tới tất cả dependency.
+Because each `loadOne` calls three APIs simultaneously, a concurrency of 6 can produce up to roughly 18 active API calls for one batch, assuming all branches are running. This is an often-overlooked point: `flatMap`'s concurrency limits per-product workflows, not the total number of HTTP requests across all dependencies.
 
-### Chọn concurrency theo fan-out
+### Choosing Concurrency Based on Fan-Out
 
-Nếu mỗi phần tử gọi ba API song song:
+If each item calls three APIs in parallel:
 
-| Số workflow sản phẩm đồng thời | Fan-out mỗi sản phẩm | Số API call đồng thời tối đa ước tính |
+| Concurrent product workflows | Fan-out per product | Estimated max concurrent API calls |
 |---:|---:|---:|
 | 2 | 3 | 6 |
 | 4 | 3 | 12 |
 | 6 | 3 | 18 |
 | 10 | 3 | 30 |
 
-Đây là giới hạn gần đúng cho một batch subscription. Nhiều HTTP request đến ứng dụng cùng lúc sẽ nhân thêm số này. Nếu 20 client cùng gửi batch và mỗi batch có concurrency 6, tải tiềm năng có thể lên tới khoảng 360 API call đồng thời.
+This is an approximate bound for a single batch subscription. Multiple concurrent HTTP requests reaching the application multiply this number further. If 20 clients send batches at once and each batch has concurrency 6, potential load can reach around 360 concurrent API calls.
 
-Do đó, giới hạn trong `flatMap` là cần thiết nhưng chưa đủ để bảo vệ toàn hệ thống. Cần phối hợp với connection pool, bulkhead, rate limiter hoặc giới hạn concurrency ở client/dependency boundary.
+Therefore, limiting inside `flatMap` is necessary but insufficient to protect the whole system. You must coordinate with connection pools, bulkheads, rate limiters, or concurrency limits at the client/dependency boundary.
 
-## 8. Giữ thứ tự đầu vào với flatMapSequential
+## 8. Preserving Input Order with flatMapSequential
 
-`flatMap` phát kết quả theo thời điểm các Publisher con hoàn tất. Nếu sản phẩm thứ ba hoàn tất trước sản phẩm thứ nhất, kết quả thứ ba có thể xuất hiện trước.
+`flatMap` emits results in the order the inner publishers complete. If the third product finishes before the first, the third result can appear first.
 
-Nếu API cần giữ thứ tự danh sách đầu vào nhưng vẫn muốn xử lý đồng thời, dùng `flatMapSequential`:
+If the API must preserve the input list order while still processing concurrently, use `flatMapSequential`:
 
 ~~~java
 Flux<ProductView> views =
@@ -407,9 +407,9 @@ Flux<ProductView> views =
         .flatMapSequential(this::loadOne, 6);
 ~~~
 
-Các inner Publisher vẫn được subscribe đồng thời trong giới hạn 6, nhưng kết quả được phát theo thứ tự nguồn. Nếu phần tử đầu tiên chậm, kết quả của các phần tử sau đã hoàn tất có thể phải chờ trong buffer.
+Inner publishers are still subscribed concurrently up to the limit of 6, but results are emitted in source order. If the first element is slow, completed results of later elements may have to wait in a buffer.
 
-Nếu thứ tự không quan trọng, `flatMap` thường cho phép kết quả hoàn tất sớm được phát ngay. Nếu cần xử lý tuần tự và không muốn nhiều inner hoạt động đồng thời, dùng `concatMap`:
+If ordering does not matter, `flatMap` usually lets early-completing results be emitted immediately. If sequential processing is required and multiple inner publishers should not run concurrently, use `concatMap`:
 
 ~~~java
 Flux<ProductView> views =
@@ -417,19 +417,19 @@ Flux<ProductView> views =
         .concatMap(this::loadOne);
 ~~~
 
-Chọn toán tử theo hợp đồng đầu ra:
+Choose the operator according to the output contract:
 
-| Toán tử | Inner hoạt động | Thứ tự kết quả |
+| Operator | Active inner publishers | Result order |
 |---|---|---|
-| `flatMap(mapper, concurrency)` | Đồng thời, giới hạn theo concurrency | Theo thời điểm inner phát |
-| `flatMapSequential(mapper, concurrency)` | Đồng thời, giới hạn theo concurrency | Theo thứ tự nguồn |
-| `concatMap(mapper)` | Tuần tự | Theo thứ tự nguồn |
+| `flatMap(mapper, concurrency)` | Concurrent, bounded by concurrency | Order in which inner publishers emit |
+| `flatMapSequential(mapper, concurrency)` | Concurrent, bounded by concurrency | Source order |
+| `concatMap(mapper)` | Sequential | Source order |
 
-Không dùng `parallel()` chỉ vì cần gọi nhiều API. I/O non-blocking của WebClient không cần một thread CPU riêng cho mỗi request. Giới hạn concurrency ở toán tử và client pool thường là cách phù hợp hơn.
+Do not use `parallel()` merely because you need to call multiple APIs. Non-blocking I/O in `WebClient` does not require a dedicated CPU thread per request. Bounding concurrency at the operator and client pool is usually the right approach.
 
-## 9. Đặt deadline cho toàn batch
+## 9. Setting a Deadline for the Entire Batch
 
-Timeout từng API và từng sản phẩm vẫn chưa giới hạn tổng thời gian của một batch. Nếu request chứa nhiều sản phẩm, các nhóm có thể được xử lý nối tiếp theo từng đợt concurrency. Ta có thể đặt một deadline tổng cho batch hữu hạn:
+Per-API and per-product timeouts still do not bound the total duration of a batch. If a request contains many products, groups may be processed sequentially across concurrency waves. We can set an overall deadline for a finite batch:
 
 ~~~java
 Mono<List<ProductView>> loadBatch(List<String> productIds) {
@@ -446,25 +446,25 @@ Mono<List<ProductView>> loadBatch(List<String> productIds) {
 }
 ~~~
 
-`collectList()` tạo một `Mono<List<ProductView>>` chỉ hoàn tất khi tất cả sản phẩm đã được xử lý. Timeout đặt sau `collectList` giới hạn thời gian tổng từ subscription tới khi toàn bộ batch hoàn tất. Nếu deadline hết, subscription upstream bị hủy và các workflow đang hoạt động nhận cancellation.
+`collectList()` produces a `Mono<List<ProductView>>` that completes only after all products have been processed. The timeout placed after `collectList` limits the total duration from subscription until the whole batch completes. If the deadline expires, the upstream subscription is cancelled and active workflows receive cancellation.
 
-Giới hạn `MAX_BATCH_SIZE` quan trọng vì `collectList` giữ toàn bộ kết quả trong bộ nhớ. Không dùng mẫu này cho nguồn vô hạn hoặc batch không có giới hạn.
+`MAX_BATCH_SIZE` is important because `collectList` keeps all results in memory. Do not use this pattern for unbounded sources or unlimited batches.
 
-### Timeout trên Flux khác timeout toàn batch
+### Flux Timeout Differs from Whole-Batch Timeout
 
-Một điểm cần nhớ: `Flux.timeout(Duration)` thường áp dụng thời gian chờ cho tín hiệu đầu tiên và khoảng cách giữa các tín hiệu tiếp theo. Khi một phần tử được phát, bộ đếm thời gian chờ tín hiệu kế tiếp được thiết lập lại. Nó phù hợp với idle timeout hoặc giới hạn khoảng im lặng giữa các phần tử.
+One thing to remember: `Flux.timeout(Duration)` typically applies a wait timeout for the first signal and the gap between subsequent signals. Whenever an element is emitted, the timer waiting for the next signal resets. This suits idle timeouts or limiting silence gaps between elements.
 
-Nó không mặc nhiên có nghĩa "toàn bộ Flux phải hoàn tất trong thời lượng này". Với batch hữu hạn cần deadline tổng, chuyển sang `Mono` bằng `collectList()` hoặc dùng một Publisher bao trọn workflow rồi đặt timeout ở ngoài cùng.
+It does not automatically mean "the entire Flux must complete within this duration." For a finite batch needing an overall deadline, convert to `Mono` via `collectList()` or wrap the entire workflow in a `Publisher` and apply the timeout at the outermost boundary.
 
-Với stream dài hạn như SSE, không nên `collectList()`. Hãy chọn idle timeout, timeout cho từng thao tác con hoặc deadline theo phiên tùy hợp đồng của stream.
+For long-lived streams such as SSE, do not call `collectList()`. Choose an idle timeout, per-operation timeout, or session deadline depending on the stream's contract.
 
-## 10. All-or-nothing hay partial result?
+## 10. All-or-Nothing or Partial Results?
 
-Khi một sản phẩm lỗi, cần quyết định cả batch sẽ thất bại hay vẫn trả những sản phẩm khác.
+When one product fails, you must decide whether the entire batch fails or the remaining products are still returned.
 
-### All-or-nothing
+### All-or-Nothing
 
-Pipeline đơn giản:
+Simple pipeline:
 
 ~~~java
 Mono<List<ProductView>> result =
@@ -474,11 +474,11 @@ Mono<List<ProductView>> result =
         .timeout(BATCH_TIMEOUT);
 ~~~
 
-Nếu một `loadOne` phát lỗi, lỗi truyền ra ngoài; các inner còn lại do `flatMapSequential` quản lý có thể bị hủy. Hợp đồng này phù hợp khi client cần một danh sách nhất quán và không thể chấp nhận kết quả thiếu.
+If one `loadOne` emits an error, the error propagates outward; remaining inner publishers managed by `flatMapSequential` can be cancelled. This contract fits when the client requires a consistent list and cannot accept missing items.
 
-### Partial result
+### Partial Results
 
-Nếu từng sản phẩm độc lập và client chấp nhận biết sản phẩm nào thất bại, có thể chuyển lỗi của từng mục thành một kiểu kết quả:
+If each product is independent and the client accepts knowing which products failed, you can convert per-item errors into a result type:
 
 ~~~java
 sealed interface BatchItem {
@@ -503,25 +503,25 @@ Flux<BatchItem> result =
         );
 ~~~
 
-Lỗi của một sản phẩm được biểu diễn thành `Failure`; các sản phẩm khác vẫn có thể hoàn tất. Nhưng không nên chuyển mọi lỗi thành partial result. Lỗi deadline toàn batch, lỗi xác thực request hoặc lỗi hệ thống không thể phục hồi có thể vẫn cần làm toàn request thất bại.
+An individual product error becomes a `Failure`; other products can still complete. However, you should not convert every error into a partial result. Whole-batch deadline errors, request validation/authentication errors, or unrecoverable system errors may still need to fail the entire request.
 
-Nếu cần giữ deadline toàn batch trong mô hình partial result, đặt timeout ngoài cùng sau khi thu thập hoặc theo hợp đồng stream. Đừng bắt `TimeoutException` tổng rồi biến nó thành một failure cho từng phần tử nếu điều đó khiến client tưởng batch đã hoàn tất đầy đủ.
+If you need to enforce an overall batch deadline under the partial-result model, place the timeout outermost after collection or per the stream contract. Do not catch the overall `TimeoutException` and turn it into an item-level failure if doing so misleads the client into thinking the batch completed fully.
 
-## 11. Cancellation khi timeout hoặc một nhánh lỗi
+## 11. Cancellation on Timeout or Branch Error
 
-Một ưu điểm của composition là cancellation được truyền qua các Publisher được ghép.
+An advantage of composition is that cancellation propagates across composed publishers.
 
-Trong workflow một sản phẩm:
+In a single-product workflow:
 
-- Nếu Catalog timeout, `zip` phát lỗi.
-- Các nhánh Pricing và Inventory còn hoạt động nhận cancellation.
-- Nếu timeout tổng của `loadOne` xảy ra, cả ba nhánh nhận cancellation.
-- Nếu batch timeout, các `loadOne` đang hoạt động nhận cancellation từ `flatMapSequential`.
-- Nếu client hủy request HTTP, WebFlux hủy subscription response và cancellation truyền ngược qua batch.
+- If Catalog times out, `zip` emits an error.
+- Still-active Pricing and Inventory branches receive cancellation.
+- If the overall `loadOne` timeout triggers, all three branches receive cancellation.
+- If the batch times out, active `loadOne` workflows receive cancellation from `flatMapSequential`.
+- If the client cancels the HTTP request, WebFlux cancels the response subscription and cancellation propagates upstream through the batch.
 
-Cancellation là yêu cầu dừng, không phải rollback. Một dịch vụ từ xa có thể đã nhận request và vẫn tiếp tục xử lý. Với thao tác đọc, việc ngừng tiêu thụ thường ít rủi ro; với thao tác ghi, cần idempotency và đối soát.
+Cancellation is a stop request, not a rollback. A remote service may have already received the request and continued processing. For reads, stopping consumption carries little risk; for writes, idempotency and reconciliation are required.
 
-Có thể quan sát cancellation ở ranh giới dependency:
+You can observe cancellation at a dependency boundary:
 
 ~~~java
 Mono<Stock> stock =
@@ -531,29 +531,29 @@ Mono<Stock> stock =
         );
 ~~~
 
-Không nên ghi mọi cancellation thành lỗi. Nó có thể xảy ra bình thường khi một nhánh khác lỗi hoặc caller không còn cần kết quả.
+Do not log every cancellation as an error. It can occur normally when another branch fails or the caller no longer needs the result.
 
-## 12. Tránh nhân concurrency ngoài dự kiến
+## 12. Avoiding Unintended Concurrency Multiplication
 
-Giả sử một request xử lý 50 sản phẩm với concurrency 6 và mỗi sản phẩm gọi ba API. Một request có thể tạo tới khoảng 18 API call đang hoạt động. Nếu nhiều request đồng thời, tổng tải có thể vượt năng lực dependency dù từng batch đã giới hạn concurrency.
+Suppose a request processes 50 products with concurrency 6 and each product calls three APIs. One request can generate up to around 18 active API calls. Under multiple concurrent requests, total load can exceed dependency capacity even though each batch has bounded concurrency.
 
-Các lớp kiểm soát nên phối hợp:
+Layers of control should work together:
 
-1. **Giới hạn kích thước batch:** từ chối request có quá nhiều ID.
-2. **Concurrency theo batch:** giới hạn số workflow sản phẩm đang hoạt động.
-3. **Bulkhead theo dependency:** giới hạn số lời gọi tới Catalog, Pricing và Inventory.
-4. **Connection pool:** giới hạn số kết nối thực sự được mở.
-5. **Rate limit:** giới hạn tốc độ gọi theo quota của dịch vụ.
-6. **Timeout và cancellation:** giải phóng công việc không còn hữu ích.
-7. **Queue hữu hạn:** tránh giữ vô hạn các request chờ.
+1. **Batch size limit:** reject requests containing too many IDs.
+2. **Per-batch concurrency:** bound the number of active product workflows.
+3. **Per-dependency bulkhead:** bound total calls to Catalog, Pricing, and Inventory.
+4. **Connection pool:** limit the number of actual open connections.
+5. **Rate limit:** bound call rate according to service quotas.
+6. **Timeout and cancellation:** release work that is no longer useful.
+7. **Bounded queue:** avoid holding an unbounded number of waiting requests.
 
-Một concurrency limit trong `flatMap` chỉ có hiệu lực cho subscription đó. Nó không phải semaphore toàn ứng dụng. Để bảo vệ một dependency dùng chung bởi nhiều endpoint, cần giới hạn ở tầng client hoặc một bulkhead được chia sẻ.
+A concurrency limit in `flatMap` applies only to that subscription. It is not an application-wide semaphore. To protect a dependency shared across multiple endpoints, enforce limits at the client layer or via a shared bulkhead.
 
-Không nên tự tạo một scheduler mới cho mỗi request để "giới hạn thread". Scheduler quản lý thread thực thi, còn connection pool, concurrency và quota quản lý năng lực gọi dependency. Hai loại giới hạn giải quyết vấn đề khác nhau.
+Do not create a new scheduler per request to "limit threads." A scheduler manages execution threads, whereas connection pools, concurrency limits, and quotas manage dependency call capacity. These two kinds of limits solve different problems.
 
-## 13. Một service hoàn chỉnh
+## 13. A Complete Service
 
-Ví dụ sau kết hợp các phần chính. Các hằng số là giá trị minh họa; cần hiệu chỉnh bằng load test và giới hạn thực tế của dịch vụ:
+The following example combines the main pieces. Constants are illustrative; calibrate them with load tests and real service limits:
 
 ~~~java
 @Service
@@ -678,21 +678,21 @@ class ProductAggregationService {
 }
 ~~~
 
-Điểm chính trong thiết kế:
+Key design points:
 
-- Mỗi API call có timeout và retry policy riêng.
-- Inventory có fallback có điều kiện vì nghiệp vụ cho phép dùng cache.
-- `Mono.zip` tổng hợp ba nguồn độc lập của một sản phẩm.
-- `ITEM_TIMEOUT` giới hạn thời gian của một sản phẩm.
-- `flatMapSequential` giới hạn sáu sản phẩm đồng thời và giữ thứ tự đầu vào.
-- `collectList().timeout(BATCH_TIMEOUT)` đặt deadline tổng cho batch hữu hạn.
-- `Mono.defer` trì hoãn validation và lắp ráp workflow tới subscription.
+- Each API call has its own timeout and retry policy.
+- Inventory has a conditional fallback because business rules allow cached data.
+- `Mono.zip` aggregates the three independent sources of one product.
+- `ITEM_TIMEOUT` caps the time spent on a single product.
+- `flatMapSequential` limits concurrent products to six and preserves input order.
+- `collectList().timeout(BATCH_TIMEOUT)` enforces an overall deadline for the finite batch.
+- `Mono.defer` defers validation and workflow assembly until subscription.
 
-Trong mã thực tế, cần bổ sung xử lý lỗi cho cache, validation null/duplicate ID, metric theo dependency, trace context và kiểm tra kích thước request trước khi gọi service.
+In production code, add cache error handling, null/duplicate ID validation, per-dependency metrics, trace context propagation, and request size checks before invoking the service.
 
-## 14. Kiểm thử timeout bằng thời gian ảo
+## 14. Testing Timeouts with Virtual Time
 
-Không cần chờ thật trong test timeout. `StepVerifier.withVirtualTime` cho phép tiến đồng hồ ảo:
+There is no need to wait in real time in timeout tests. `StepVerifier.withVirtualTime` lets you advance a virtual clock:
 
 ~~~java
 @Test
@@ -708,9 +708,9 @@ void timesOutSlowDependency() {
 }
 ~~~
 
-Publisher được tạo bên trong supplier để Reactor Test cài scheduler ảo trước khi pipeline được lắp ráp. Test xác minh timeout tạo lỗi sau 200 ms thời gian ảo.
+The `Publisher` is created inside the supplier so Reactor Test installs the virtual scheduler before the pipeline is assembled. The test verifies that the timeout emits an error after 200 ms of virtual time.
 
-Kiểm thử fallback:
+Testing fallback:
 
 ~~~java
 @Test
@@ -729,11 +729,11 @@ void usesFallbackWhenPrimaryTimesOut() {
 }
 ~~~
 
-Chỉ fallback cho loại lỗi được cho phép. Một test khác nên xác minh lỗi validation hoặc lỗi nghiệp vụ không kích hoạt fallback.
+Only fall back for allowed error types. Another test should verify that validation or business errors do not trigger the fallback.
 
-## 15. Kiểm thử giới hạn concurrency
+## 15. Testing Concurrency Limits
 
-Dùng bộ đếm để quan sát số Publisher con đang hoạt động:
+Use counters to observe the number of active inner publishers:
 
 ~~~java
 @Test
@@ -763,13 +763,13 @@ void doesNotExceedConfiguredConcurrency() {
 }
 ~~~
 
-Test tạo 10 Publisher con, mỗi inner chờ một giây. Concurrency được đặt là 3. Khi một inner hoàn tất, `flatMap` mới subscribe phần tử tiếp theo. Sau bốn giây ảo, tất cả 10 phần tử đã hoàn tất; giá trị active lớn nhất không vượt quá 3 và bộ đếm cuối cùng trở về 0.
+The test creates 10 inner publishers, each waiting one second. Concurrency is set to 3. Only when an inner publisher finishes does `flatMap` subscribe to the next element. After four virtual seconds, all 10 elements complete; the peak active count does not exceed 3 and the counter returns to 0.
 
-Đây là kiểm thử concurrency của các inner Publisher trong một subscription. Nó không chứng minh tổng số HTTP call toàn ứng dụng bị giới hạn ở 3, cũng không tính fan-out nhiều API bên trong mỗi inner.
+This tests inner publisher concurrency within a single subscription. It does not prove total HTTP calls across the whole application are capped at 3, nor does it account for multi-API fan-out inside each inner publisher.
 
-## 16. Kiểm thử giữ thứ tự
+## 16. Testing Order Preservation
 
-Với `flatMapSequential`, inner có thể hoàn tất khác thứ tự nhưng kết quả được phát theo thứ tự nguồn:
+With `flatMapSequential`, inner publishers may complete out of order, yet results are emitted in source order:
 
 ~~~java
 @Test
@@ -790,11 +790,11 @@ void flatMapSequentialPreservesInputOrder() {
 }
 ~~~
 
-Inner thứ ba được thiết kế hoàn tất sớm hơn inner thứ nhất, nhưng verifier vẫn nhận 1, 2, 3. Nếu đổi sang `flatMap`, thứ tự có thể theo thời điểm hoàn tất và test không nên giả định luôn là 1, 2, 3.
+The third inner publisher is designed to finish earlier than the first, yet the verifier still receives 1, 2, 3. If switched to `flatMap`, the order can follow completion times and tests should not assume 1, 2, 3.
 
-## 17. Kiểm thử cancellation khi batch timeout
+## 17. Testing Cancellation on Batch Timeout
 
-Khi deadline tổng hết, các inner đang hoạt động cần nhận cancellation:
+When the overall deadline expires, active inner publishers must receive cancellation:
 
 ~~~java
 @Test
@@ -820,13 +820,13 @@ void batchTimeoutCancelsActiveCalls() {
 }
 ~~~
 
-Hai inner đang hoạt động do concurrency bằng 2. Khi timeout tổng xảy ra, chúng nhận cancellation. Các phần tử còn lại chưa được xử lý không tạo inner mới sau khi upstream bị hủy.
+Two inner publishers are active due to concurrency 2. When the overall timeout triggers, they receive cancellation. Remaining unprocessed elements do not spawn new inner publishers after upstream cancellation.
 
-Trong ứng dụng thật, adapter HTTP hoặc database có thể không dừng tác vụ từ xa ngay lập tức. Test unit xác minh tín hiệu cancellation ở Publisher; kiểm thử tích hợp cần xác minh client connector và dependency phản ứng đúng với việc hủy.
+In a real application, HTTP or database adapters may not stop remote work immediately. Unit tests verify the cancellation signal at the `Publisher` level; integration tests must verify that the client connector and dependencies react appropriately to cancellation.
 
-## 18. Kiểm thử chính sách all-or-nothing và partial result
+## 18. Testing All-or-Nothing and Partial-Result Policies
 
-Với all-or-nothing, một inner lỗi làm batch thất bại:
+Under all-or-nothing, a single inner error fails the batch:
 
 ~~~java
 Flux<Integer> allOrNothing =
@@ -843,7 +843,7 @@ StepVerifier.create(allOrNothing)
     .verify();
 ~~~
 
-Với partial result, lỗi từng mục được chuyển thành một giá trị failure:
+Under partial results, per-item errors are mapped into a failure value:
 
 ~~~java
 Flux<BatchItem> partial =
@@ -861,71 +861,71 @@ Flux<BatchItem> partial =
         );
 ~~~
 
-Test nên xác minh cả success và failure record, đồng thời bảo đảm timeout tổng hoặc cancellation từ caller vẫn có thể kết thúc batch theo hợp đồng.
+Tests should verify both success and failure records while ensuring overall timeouts or caller cancellations can still terminate the batch per contract.
 
-## 19. Đo lường và điều chỉnh concurrency
+## 19. Measuring and Tuning Concurrency
 
-Không chọn concurrency chỉ dựa vào một ví dụ hoặc số lõi CPU. Các API non-blocking vẫn bị giới hạn bởi connection pool, quota dịch vụ, thời gian phản hồi và năng lực database.
+Do not choose concurrency solely from an example or CPU core count. Non-blocking APIs are still constrained by connection pools, service quotas, response times, and database capacity.
 
-Theo dõi:
+Monitor:
 
-| Chỉ số | Dấu hiệu cần quan sát |
+| Metric | Signal to watch |
 |---|---|
-| p50/p95/p99 theo dependency | API nào chậm và độ trễ đuôi thay đổi ra sao |
-| Số request đang hoạt động | Concurrency thực tế tới từng dịch vụ |
-| Connection pool usage | Pool có cạn hoặc thời gian chờ lấy connection tăng không |
-| Timeout/retry rate | Dependency có đang quá tải hoặc mất ổn định không |
-| Batch latency | Tổng thời gian từ request tới kết quả cuối |
-| Batch size | Request lớn có làm tăng bộ nhớ và thời gian xử lý không |
-| Cancellation count | Công việc bị hủy do timeout hoặc client disconnect |
-| Queue/prefetch | Có dữ liệu chờ tăng ngoài dự kiến không |
+| p50/p95/p99 per dependency | Which API is slow and how tail latency shifts |
+| In-flight requests | Actual concurrency sent to each service |
+| Connection pool usage | Whether pools saturate or acquire wait times rise |
+| Timeout/retry rate | Whether a dependency is overloaded or unstable |
+| Batch latency | Total duration from request to final result |
+| Batch size | Whether large requests inflate memory and processing time |
+| Cancellation count | Work cancelled due to timeouts or client disconnects |
+| Queue/prefetch | Whether queued items grow unexpectedly |
 
-Quy trình điều chỉnh:
+Tuning procedure:
 
-1. Bắt đầu với concurrency thấp và batch size giới hạn.
-2. Đo latency, throughput, connection pool và tỷ lệ lỗi dưới tải đại diện.
-3. Tăng concurrency từng bước.
-4. Dừng tăng khi throughput không cải thiện hoặc p95/p99, timeout và queue tăng nhanh.
-5. Kiểm tra tải tổng khi có nhiều request đồng thời, không chỉ một batch.
-6. Đặt trần ở client/bulkhead để một endpoint không chiếm hết năng lực dependency.
-7. Chạy lại kiểm thử sau mỗi thay đổi cấu hình.
+1. Start with low concurrency and bounded batch size.
+2. Measure latency, throughput, connection pools, and error rates under representative load.
+3. Increase concurrency incrementally.
+4. Stop increasing when throughput stops improving or p95/p99, timeouts, and queues climb sharply.
+5. Check aggregate load with multiple concurrent requests, not just a single batch.
+6. Enforce ceilings at the client/bulkhead so one endpoint cannot exhaust dependency capacity.
+7. Re-run tests after each configuration change.
 
-Nếu CPU thấp nhưng latency cao, hãy kiểm tra I/O pool và dependency. Nếu connection pool đầy, tăng concurrency có thể làm tình hình xấu hơn. Nếu CPU bão hòa, kiểm tra các phép tính đồng bộ và tránh chạy chúng trên event loop.
+If CPU is low while latency is high, inspect I/O pools and dependencies. If connection pools are full, increasing concurrency can make matters worse. If CPU is saturated, inspect synchronous computations and avoid running them on the event loop.
 
-## 20. Những nhầm lẫn thường gặp
+## 20. Common Misconceptions
 
-- **Mono.zip làm ba API chạy song song trong mọi trường hợp:** các Publisher được subscribe trong cùng thao tác zip; nguồn blocking hoặc có side effect khi assembly vẫn có thể làm chặn thread. Dùng client non-blocking và nguồn lazy.
-- **flatMap concurrency 6 nghĩa là chỉ có sáu HTTP request:** nếu mỗi inner gọi ba API, có thể có tới khoảng 18 lời gọi đang hoạt động.
-- **Concurrency của một batch là giới hạn toàn ứng dụng:** mỗi subscription có giới hạn riêng; nhiều request cùng lúc nhân tổng tải.
-- **Timeout của một API giới hạn toàn batch:** cần timeout riêng cho API, cho item và deadline tổng ở đúng ranh giới.
-- **Flux.timeout luôn là deadline tổng:** nó thường giới hạn thời gian chờ tín hiệu đầu tiên hoặc khoảng cách giữa các tín hiệu; batch hữu hạn có thể dùng `collectList().timeout`.
-- **Retry mọi lỗi đều an toàn:** chỉ retry lỗi tạm thời; thao tác ghi cần idempotency hoặc đối soát.
-- **Fallback rỗng luôn giúp hệ thống resilient:** fallback có thể che giấu dữ liệu sai; chỉ dùng khi giá trị thay thế có ý nghĩa nghiệp vụ.
-- **flatMap giữ thứ tự đầu vào:** kết quả có thể theo thứ tự inner hoàn tất; dùng `flatMapSequential` khi cần giữ thứ tự.
-- **flatMapSequential không có buffer:** kết quả inner hoàn tất sớm có thể phải chờ inner trước để bảo toàn thứ tự.
-- **Timeout hủy được mọi xử lý từ xa:** cancellation là yêu cầu dừng; server ngoài có thể đã thực hiện công việc.
-- **collectList phù hợp với mọi Flux:** nó giữ tất cả kết quả trong bộ nhớ; chỉ dùng cho batch hữu hạn có giới hạn kích thước.
-- **Dùng parallel scheduler để tăng số API call:** I/O non-blocking không cần một worker CPU cho mỗi request; điều khiển concurrency và connection pool ở đúng lớp.
+- **`Mono.zip` makes three APIs run in parallel in all cases:** publishers are subscribed within the same `zip` operation; blocking sources or assembly-time side effects can still block threads. Use non-blocking clients and lazy sources.
+- **`flatMap` concurrency 6 means only six HTTP requests:** if each inner workflow calls three APIs, up to around 18 calls can be active simultaneously.
+- **Per-batch concurrency is an application-wide limit:** each subscription has its own limit; concurrent requests multiply total load.
+- **A per-API timeout bounds the entire batch:** separate timeouts are needed for APIs, items, and the overall deadline at the right boundaries.
+- **`Flux.timeout` is always an overall deadline:** it typically bounds time to the first signal or the interval between signals; finite batches can use `collectList().timeout`.
+- **Retrying any error is safe:** retry only transient errors; write operations need idempotency or reconciliation.
+- **An empty fallback always makes a system resilient:** fallbacks can hide corrupt data; use them only when substitute values have business meaning.
+- **`flatMap` preserves input order:** results may follow inner completion order; use `flatMapSequential` when order must be preserved.
+- **`flatMapSequential` has no buffer:** results from inner publishers that finish early may wait for earlier inner publishers to preserve order.
+- **Timeouts cancel all remote work:** cancellation is a stop signal; the external server may already have executed the work.
+- **`collectList` fits every `Flux`:** it holds all results in memory; use it only for size-bounded finite batches.
+- **Using a parallel scheduler increases API call capacity:** non-blocking I/O does not need one CPU worker per request; control concurrency and connection pools at the proper layer.
 
-## 21. Bài tập vận dụng
+## 21. Applied Exercise
 
-Một endpoint nhận tối đa 40 mã đơn hàng. Với mỗi đơn, service cần gọi Order API, Payment API và Delivery API để tạo `OrderSummary`. Order là bắt buộc; Payment có thể lấy dữ liệu cache khi API tạm thời không khả dụng; Delivery là tùy chọn và nếu không có dữ liệu thì hiển thị trạng thái "chưa có thông tin".
+An endpoint receives at most 40 order IDs. For each order, the service must call an Order API, Payment API, and Delivery API to build an `OrderSummary`. Order is mandatory; Payment may fall back to cached data when the API is temporarily unavailable; Delivery is optional and displays a `"no information yet"` status if no data exists.
 
-Hãy thiết kế pipeline:
+Design the pipeline:
 
-1. Dùng kiểu Publisher nào cho một đơn hàng và cho toàn batch?
-2. Những API nào có thể ghép bằng `Mono.zip`?
-3. Làm sao biểu diễn Delivery rỗng mà không khiến zip hoàn tất rỗng?
-4. Timeout riêng cho từng API nên là bao lâu so với deadline của một đơn?
-5. Nếu một API cần retry, timeout nên đặt trước hay sau `retryWhen` để giới hạn từng lần thử?
-6. Nếu concurrency theo đơn là 5 và mỗi đơn gọi ba API đồng thời, số lời gọi API đang hoạt động tối đa ước tính là bao nhiêu cho một batch?
-7. Nếu cần giữ thứ tự đầu vào, chọn `flatMap`, `flatMapSequential` hay `concatMap`?
-8. Làm thế nào để giới hạn tải tổng khi nhiều request batch đến cùng lúc?
-9. Nếu một đơn thất bại, API nên trả lỗi toàn batch hay partial result? Nêu lý do theo hợp đồng.
-10. Viết test cho timeout dependency, deadline batch, concurrency, thứ tự và cancellation.
+1. Which `Publisher` type should be used for a single order and for the whole batch?
+2. Which APIs can be combined with `Mono.zip`?
+3. How do you represent an empty Delivery without causing `zip` to complete empty?
+4. How should per-API timeouts compare to a single order's deadline?
+5. If an API requires retries, should `timeout` be placed before or after `retryWhen` to bound each attempt?
+6. If per-order concurrency is 5 and each order calls three APIs concurrently, what is the estimated maximum active API calls for one batch?
+7. If input order must be preserved, choose `flatMap`, `flatMapSequential`, or `concatMap`?
+8. How do you bound total load when multiple batch requests arrive simultaneously?
+9. If one order fails, should the API fail the whole batch or return partial results? Justify according to the contract.
+10. Write tests for dependency timeout, batch deadline, concurrency, ordering, and cancellation.
 
-**Gợi ý:** dùng `Mono<OrderSummary>` cho một đơn và `Mono<List<OrderSummary>>` cho batch hữu hạn. Dùng `defaultIfEmpty` cho Delivery nếu trạng thái không có dữ liệu được định nghĩa rõ. Dùng `Mono.zip` cho các nguồn độc lập; `flatMapSequential` với concurrency 5 để xử lý đồng thời nhưng giữ thứ tự. Mỗi API có timeout riêng, mỗi đơn có deadline, toàn batch có deadline tổng. Kết hợp giới hạn batch size, connection pool và bulkhead để bảo vệ dependency.
+**Hint:** use `Mono<OrderSummary>` for a single order and `Mono<List<OrderSummary>>` for a finite batch. Use `defaultIfEmpty` for Delivery if the missing-data state is clearly defined. Use `Mono.zip` for independent sources; `flatMapSequential` with concurrency 5 to run concurrently while preserving order. Give each API its own timeout, each order a deadline, and the whole batch an overall deadline. Combine batch size limits, connection pools, and bulkheads to protect dependencies.
 
-## Kết luận
+## Conclusion
 
-Tổng hợp nhiều API hiệu quả cần phối hợp ba quyết định: ghép các nguồn độc lập bằng `Mono.zip`, giới hạn số workflow đang hoạt động bằng `flatMap` hoặc `flatMapSequential`, và đặt timeout ở từng API, từng mục tổng hợp cùng toàn batch. Concurrency phải được tính theo fan-out và số request đồng thời trên toàn ứng dụng; giới hạn của một `flatMap` không thay thế bulkhead hoặc connection pool. Retry chỉ áp dụng cho lỗi tạm thời, fallback phải đúng ngữ nghĩa nghiệp vụ, còn timeout và cancellation cần được kiểm thử ở đúng ranh giới. Khi có thêm metric về latency, connection, retry và queue, ta có thể điều chỉnh giới hạn theo năng lực thật của hệ thống thay vì phỏng đoán.
+Effective multi-API aggregation coordinates three decisions: combining independent sources with `Mono.zip`, bounding active workflows with `flatMap` or `flatMapSequential`, and placing timeouts at per-API, per-item, and whole-batch boundaries. Concurrency must be calculated considering fan-out and concurrent requests across the entire application; a single `flatMap` limit does not replace a bulkhead or connection pool. Retries apply only to transient failures, fallbacks must match business semantics, and timeouts and cancellation must be tested at the proper boundaries. With metrics on latency, connections, retries, and queues, limits can be tuned to real system capacity rather than guesswork.

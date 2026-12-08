@@ -1,27 +1,27 @@
-# Mảng hiệu và cập nhật cả đoạn
+# Difference Arrays and Whole-Range Updates
 
-Khi cần cộng một giá trị vào nhiều đoạn của mảng, cách cập nhật trực tiếp từng phần tử có thể tốn O(n) cho mỗi thao tác. Nếu có q lần cập nhật trên mảng n phần tử, tổng chi phí có thể lên tới O(nq). **Mảng hiệu** (*difference array*) biến mỗi cập nhật đoạn thành tối đa hai lần ghi, nhờ lưu mức thay đổi giữa các phần tử kề nhau thay vì lưu trực tiếp giá trị hiện tại.
+When you need to add a value to many ranges of an array, updating each element directly can take O(n) per operation. If there are q updates on an n-element array, total cost can reach O(nq). A **difference array** turns each range update into at most two writes by storing the differences between adjacent elements instead of storing the current values directly.
 
-Ý tưởng là biểu diễn mảng A bằng mảng D sao cho A được khôi phục bằng prefix sum của D. Khi cộng x vào đoạn đóng [l,r], chỉ có hai ranh giới của mảng hiệu thay đổi: bắt đầu tăng tại l và kết thúc mức tăng tại r+1. Sau khi xử lý nhiều cập nhật, một lượt prefix sum sẽ dựng lại toàn bộ mảng.
+The idea is to represent array A using array D so that A is reconstructed as the prefix sum of D. When adding x to the closed range [l,r], only two boundaries of the difference array change: the increase starts at l and ends at r+1. After processing multiple updates, a single prefix sum pass reconstructs the entire array.
 
-Bài thuộc chương **Truy vấn đoạn** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; trọng tâm là **bất biến, thao tác và độ phức tạp thời gian/bộ nhớ**. Bài này trình bày cách xây mảng hiệu, chứng minh cập nhật đoạn bằng hai biên, xử lý nhiều cập nhật, khôi phục mảng, các trường hợp biên và khi nào nên chuyển sang Fenwick tree hoặc segment tree.
+This lesson belongs to the **Range Queries** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds data structure foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; the emphasis is on **invariants, operations, and time/space complexity**. This lesson covers how to build a difference array, proves range updates via two boundaries, handles multiple updates, reconstructs the array, covers edge cases, and explains when to switch to a Fenwick tree or segment tree.
 
-## 1. Bài toán cập nhật cả đoạn
+## 1. The Whole-Range Update Problem
 
-Cho mảng A có n phần tử, đánh chỉ số từ 0 đến n-1. Một thao tác cập nhật đoạn có dạng:
+Given an array A with n elements, indexed from 0 to n-1. A range update operation has the form:
 
 \[
 add(l,r,x):\quad A[i]\leftarrow A[i]+x
-\quad\text{với mọi }l\le i\le r.
+\quad\text{for all }l\le i\le r.
 \]
 
-Bài dùng đoạn **đóng** [l,r], nghĩa là bao gồm cả hai đầu mút. Điều kiện hợp lệ:
+This lesson uses **closed** ranges [l,r], meaning both endpoints are included. Validity condition:
 
 \[
 0\le l\le r<n.
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
 A = [2, 5, 1, 4, 7, 3]
@@ -31,27 +31,27 @@ add(1, 4, 3)
 A = [2, 8, 4, 7, 10, 3]
 ~~~
 
-Cập nhật trực tiếp phải thay đổi bốn phần tử A[1] đến A[4]. Nếu có hàng nghìn hoặc hàng triệu cập nhật trên mảng lớn, việc lặp qua mọi phần tử của mỗi đoạn có thể quá tốn kém.
+Direct updating must modify four elements, A[1] through A[4]. If there are thousands or millions of updates on a large array, looping over every element in each range can be too expensive.
 
-Mảng hiệu phù hợp khi ta cần thực hiện nhiều cập nhật đoạn trước, rồi mới đọc hoặc xuất mảng kết quả. Nó cũng có thể trả lời truy vấn điểm bằng prefix sum, nhưng mỗi truy vấn điểm trên mảng hiệu tĩnh cần O(n) trong trường hợp xấu nếu không có cấu trúc hỗ trợ.
+A difference array is suitable when we need to perform many range updates first, and only read or output the resulting array afterward. It can also answer point queries via a prefix sum, though each point query on a static difference array takes O(n) in the worst case without a supporting structure.
 
-## 2. Định nghĩa mảng hiệu
+## 2. Definition of the Difference Array
 
-Với mảng A có n phần tử, định nghĩa D như sau:
+For an array A with n elements, define D as follows:
 
 \[
 D[0]=A[0],
 \]
 
-và với \(1\le i<n\):
+and for \(1\le i<n\):
 
 \[
 D[i]=A[i]-A[i-1].
 \]
 
-Nói cách khác, D lưu phần thay đổi khi đi từ phần tử trước sang phần tử hiện tại.
+In other words, D stores the change when moving from the previous element to the current element.
 
-Ví dụ:
+Example:
 
 ~~~text
 A = [2, 5, 1, 4, 7, 3]
@@ -59,7 +59,7 @@ A = [2, 5, 1, 4, 7, 3]
 D = [2, 3, -4, 3, 3, -4]
 ~~~
 
-Kiểm tra:
+Verification:
 
 - D[0] = 2.
 - D[1] = 5 - 2 = 3.
@@ -68,17 +68,17 @@ Kiểm tra:
 - D[4] = 7 - 4 = 3.
 - D[5] = 3 - 7 = -4.
 
-Mảng hiệu có cùng số phần tử với A nếu chỉ cần lưu các sai phân nội bộ. Trong bài, ta sẽ dùng thêm một ô sentinel ở cuối để cập nhật đoạn chạm phần tử cuối thuận tiện hơn.
+A difference array has the same number of elements as A if only internal differences are needed. In this lesson, we will use one extra sentinel cell at the end to handle range updates touching the last element more cleanly.
 
-## 3. Khôi phục mảng bằng prefix sum
+## 3. Reconstructing the Array via Prefix Sums
 
-Từ định nghĩa D:
+From the definition of D:
 
 \[
 A[i]=\sum_{j=0}^{i}D[j].
 \]
 
-Vì các hiệu liên tiếp triệt tiêu:
+Because consecutive differences telescope:
 
 \[
 \begin{aligned}
@@ -91,7 +91,7 @@ D[0]+D[1]+\cdots+D[i]
 \end{aligned}
 \]
 
-Do đó, khôi phục A chỉ cần một lượt chạy từ trái sang phải, giữ tổng tích lũy:
+Therefore, reconstructing A takes just one left-to-right pass keeping a running sum:
 
 ~~~python
 def materialize(diff, n):
@@ -105,72 +105,72 @@ def materialize(diff, n):
     return result
 ~~~
 
-Thời gian khôi phục là O(n), bộ nhớ O(n) nếu tạo mảng kết quả mới. Nếu được phép ghi đè hoặc xuất tuần tự, có thể giảm bộ nhớ phụ xuống O(1).
+Reconstruction time is O(n), space O(n) if creating a new result array. If overwriting or streaming sequentially is allowed, auxiliary space can be reduced to O(1).
 
-### 3.1. Bất biến khi khôi phục
+### 3.1. Reconstruction Invariant
 
-Trước khi ghi result[i], biến running bằng tổng D[0] đến D[i-1]. Sau khi cộng D[i], running bằng tổng D[0] đến D[i], tức A[i]. Vì vậy mỗi phần tử được khôi phục chính xác.
+Before writing result[i], the variable running equals the sum of D[0] through D[i-1]. After adding D[i], running equals the sum of D[0] through D[i], which is A[i]. Thus every element is reconstructed accurately.
 
-## 4. Vì sao một cập nhật đoạn chỉ đổi hai vị trí?
+## 4. Why Does a Range Update Only Change Two Positions?
 
-Xét cập nhật cộng x vào đoạn [l,r]:
+Consider adding x to the range [l,r]:
 
 \[
 A'[i]=
 \begin{cases}
 A[i]+x & l\le i\le r,\\
-A[i] & \text{ngoài đoạn}.
+A[i] & \text{outside the range}.
 \end{cases}
 \]
 
-Mảng hiệu là hiệu giữa hai phần tử kề nhau. Khi cộng cùng một x cho mọi phần tử bên trong đoạn:
+The difference array is the difference between two adjacent elements. When adding the same x to every element inside the range:
 
-- Tại vị trí l, A[l] tăng x nhưng A[l-1] không đổi, nên D[l] tăng x.
-- Với l < i <= r, cả A[i] và A[i-1] cùng tăng x, nên D[i] không đổi.
-- Tại vị trí r+1, A[r+1] không đổi nhưng A[r] đã tăng x, nên D[r+1] giảm x.
-- Các vị trí khác không đổi.
+- At position l, A[l] increases by x while A[l-1] is unchanged, so D[l] increases by x.
+- For l < i <= r, both A[i] and A[i-1] increase by x, so D[i] does not change.
+- At position r+1, A[r+1] is unchanged while A[r] increased by x, so D[r+1] decreases by x.
+- All other positions are unchanged.
 
-Vì vậy chỉ cần:
+Hence we only need:
 
 \[
 D[l]\mathrel{+}=x,\qquad D[r+1]\mathrel{-}=x.
 \]
 
-Nếu r = n-1, vị trí r+1 bằng n nằm ngoài mảng hiệu độ dài n. Ta có thể kiểm tra biên trước khi ghi, hoặc cấp phát D dài n+1 để luôn có ô sentinel.
+If r = n-1, position r+1 equals n, which lies outside a difference array of length n. We can either bounds-check before writing, or allocate D of length n+1 so a sentinel cell is always present.
 
-### 4.1. Trực giác bằng đường mức
+### 4.1. Step-Level Intuition
 
-Mảng hiệu mô tả các bước tăng/giảm giữa hai vị trí liên tiếp. Cộng x vào một đoạn giống như nâng toàn bộ phần nằm trong đoạn lên x:
+A difference array describes the upward/downward steps between consecutive positions. Adding x to a range is like raising the entire segment inside the range by x:
 
-- Ở đầu đoạn có một bước nhảy lên x.
-- Bên trong đoạn không có thay đổi độ cao tương đối.
-- Ở cuối đoạn có một bước nhảy xuống x.
+- At the start of the range there is a step up of x.
+- Inside the range there is no change in relative height.
+- At the end of the range there is a step down of x.
 
-Hai bước nhảy này đủ để biểu diễn toàn bộ cập nhật.
+These two steps suffice to represent the entire update.
 
-## 5. Dùng sentinel để xử lý đoạn kết thúc ở cuối mảng
+## 5. Using a Sentinel to Handle Ranges Ending at the Array End
 
-Với n phần tử, tạo mảng hiệu có n+1 phần tử:
+For n elements, create a difference array with n+1 elements:
 
-- D[0..n-1] chứa sai phân của mảng ban đầu.
-- D[n] là ô sentinel, ban đầu bằng 0.
-- Mọi cập nhật [l,r] đều ghi D[l] += x và D[r+1] -= x; vì r < n nên r+1 <= n.
+- D[0..n-1] holds the differences of the initial array.
+- D[n] is the sentinel cell, initially 0.
+- Every update [l,r] writes D[l] += x and D[r+1] -= x; since r < n, r+1 <= n.
 
-Ví dụ n = 6, cập nhật add(2,5,4):
+Example with n = 6, update add(2,5,4):
 
 ~~~text
-Chỉ số:  0  1  2  3  4  5  6
+Index:   0  1  2  3  4  5  6
 D:       .  . +4  .  .  . -4
-                  sentinel ở index 6
+                  sentinel at index 6
 ~~~
 
-Khi khôi phục, chỉ đọc D[0] đến D[n-1]. Giá trị ở D[n] không tạo phần tử mới; nó biểu thị rằng mức tăng kết thúc ngay sau phần tử cuối.
+When reconstructing, read only D[0] through D[n-1]. The value at D[n] does not create a new element; it indicates that the increment ends right after the last element.
 
-Ô sentinel đặc biệt hữu ích khi xử lý nhiều cập nhật vì không cần viết nhánh kiểm tra r+1 < n trong vòng lặp.
+The sentinel cell is especially useful when processing many updates because no `r+1 < n` branch check is needed inside the loop.
 
-## 6. Xây mảng hiệu từ mảng ban đầu
+## 6. Building a Difference Array from an Initial Array
 
-Nếu A đã có sẵn, xây D trong O(n):
+If A already exists, build D in O(n):
 
 ~~~python
 def build_difference_array(values):
@@ -185,11 +185,11 @@ def build_difference_array(values):
     for i in range(1, n):
         diff[i] = values[i] - values[i - 1]
 
-    # diff[n] là sentinel, khởi tạo bằng 0.
+    # diff[n] is the sentinel, initialized to 0.
     return diff
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~python
 values = [2, 5, 1, 4, 7, 3]
@@ -199,22 +199,22 @@ assert diff == [2, 3, -4, 3, 3, -4, 0]
 assert materialize(diff, len(values)) == values
 ~~~
 
-Nếu chỉ có các cập nhật trên mảng ban đầu toàn số 0, không cần xây từ values: chỉ cần tạo D = [0] * (n+1), rồi áp dụng từng cập nhật.
+If updates are only applied to an initially all-zero array, there is no need to build from values: simply create D = [0] * (n+1) and apply each update.
 
-## 7. Thực hiện nhiều cập nhật đoạn
+## 7. Performing Multiple Range Updates
 
-Mỗi cập nhật có hai phép ghi, không phụ thuộc độ dài đoạn:
+Each update performs two writes, independent of range length:
 
 ~~~python
 def range_add(diff, n, left, right, delta):
     if not (0 <= left <= right < n):
-        raise IndexError("đoạn cập nhật không hợp lệ")
+        raise IndexError("invalid update range")
 
     diff[left] += delta
     diff[right + 1] -= delta
 ~~~
 
-Sau q cập nhật, khôi phục mảng bằng prefix sum:
+After q updates, reconstruct the array with a prefix sum:
 
 ~~~python
 def apply_range_updates(values, updates):
@@ -227,7 +227,7 @@ def apply_range_updates(values, updates):
     return materialize(diff, n)
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~python
 values = [2, 5, 1, 4, 7, 3]
@@ -242,24 +242,24 @@ result = apply_range_updates(values, updates)
 assert result == [0, 6, 2, 12, 15, 8]
 ~~~
 
-Ta có thể kiểm tra trực tiếp:
+We can verify directly:
 
-1. Sau add(1,4,3): [2,8,4,7,10,3].
-2. Sau add(0,2,-2): [0,6,2,7,10,3].
-3. Sau add(3,5,5): [0,6,2,12,15,8].
+1. After add(1,4,3): [2,8,4,7,10,3].
+2. After add(0,2,-2): [0,6,2,7,10,3].
+3. After add(3,5,5): [0,6,2,12,15,8].
 
-Mỗi cập nhật chỉ thay đổi hai ô trong D. Các cập nhật có thể chồng lấn, nằm rời nhau, có delta âm hoặc bằng 0; phép cộng dồn trong D vẫn giữ đúng kết quả.
+Each update modifies only two cells in D. Updates can overlap, be disjoint, or have negative or zero delta; accumulating in D still produces the exact result.
 
-## 8. Cài đặt lớp DifferenceArray
+## 8. Implementing the DifferenceArray Class
 
-Có thể đóng gói các thao tác thành một lớp để giữ kích thước và trạng thái nhất quán:
+Operations can be encapsulated in a class to keep size and state consistent:
 
 ~~~python
 class DifferenceArray:
     def __init__(self, values_or_size):
         if isinstance(values_or_size, int) and not isinstance(values_or_size, bool):
             if values_or_size < 0:
-                raise ValueError("size phải không âm")
+                raise ValueError("size must be non-negative")
             self.n = values_or_size
             self.diff = [0] * (self.n + 1)
         else:
@@ -269,7 +269,7 @@ class DifferenceArray:
 
     def range_add(self, left, right, delta):
         if not (0 <= left <= right < self.n):
-            raise IndexError("đoạn cập nhật không hợp lệ")
+            raise IndexError("invalid update range")
 
         self.diff[left] += delta
         self.diff[right + 1] -= delta
@@ -279,7 +279,7 @@ class DifferenceArray:
 
     def point_value(self, index):
         if not 0 <= index < self.n:
-            raise IndexError("index nằm ngoài mảng")
+            raise IndexError("index out of array bounds")
 
         running = 0
         for i in range(index + 1):
@@ -287,128 +287,128 @@ class DifferenceArray:
         return running
 ~~~
 
-Khởi tạo bằng số nguyên n tạo mảng ban đầu toàn 0; khởi tạo bằng iterable xây sai phân từ các giá trị ban đầu.
+Initializing with an integer n creates an all-zero initial array; initializing with an iterable builds differences from the initial values.
 
-point_value(i) tính prefix sum đến i nên O(i), worst-case O(n). Nếu cần nhiều truy vấn điểm xen kẽ cập nhật đoạn, nên dùng Fenwick tree trên mảng hiệu để giảm chi phí xuống O(log n).
+point_value(i) computes the prefix sum up to i, so it is O(i), worst-case O(n). If many point queries are interleaved with range updates, use a Fenwick tree over the difference array to reduce the cost to O(log n).
 
-## 9. Phân tích độ phức tạp
+## 9. Complexity Analysis
 
-Gọi n là số phần tử và q là số cập nhật đoạn:
+Let n be the number of elements and q be the number of range updates:
 
-| Công việc | Cách trực tiếp | Mảng hiệu |
+| Task | Direct approach | Difference array |
 | --- | --- | --- |
-| Xây từ mảng ban đầu | O(1) nếu dùng trực tiếp | O(n) |
-| Một cập nhật [l,r] | O(r-l+1) | O(1) |
-| q cập nhật | O(nq) worst-case | O(q) |
-| Khôi phục toàn bộ mảng | Đã có sẵn | O(n) |
-| Một truy vấn điểm | O(1) | O(n) nếu prefix trực tiếp |
-| Bộ nhớ phụ | O(1) | O(n) |
+| Build from initial array | O(1) if used directly | O(n) |
+| Single update [l,r] | O(r-l+1) | O(1) |
+| q updates | O(nq) worst-case | O(q) |
+| Reconstruct full array | Already available | O(n) |
+| Single point query | O(1) | O(n) with direct prefix |
+| Auxiliary space | O(1) | O(n) |
 
-Tổng thời gian với mảng ban đầu có sẵn và cần xuất mảng sau q cập nhật:
+Total time when an initial array is given and the array must be output after q updates:
 
 \[
 O(n)+O(q)+O(n)=O(n+q).
 \]
 
-Nếu mảng ban đầu toàn 0, bỏ bước xây sai phân từ values; tổng vẫn O(n+q) vì cần khởi tạo D và khôi phục kết quả.
+If the initial array is all zeros, skip building differences from values; total time is still O(n+q) because D must be initialized and the result materialized.
 
-Mảng hiệu giúp giảm chi phí cập nhật đoạn từ phụ thuộc độ dài đoạn xuống O(1), đổi lại việc đọc một giá trị riêng lẻ từ D tĩnh cần tính prefix sum.
+A difference array reduces range update cost from depending on range length down to O(1), at the trade-off that reading an individual value from a static D requires computing a prefix sum.
 
-## 10. Chứng minh đúng đắn sau nhiều cập nhật
+## 10. Correctness Proof After Multiple Updates
 
-Ta chứng minh bằng quy nạp theo số thao tác.
+We prove correctness by induction on the number of operations.
 
-**Cơ sở:** Trước cập nhật nào, D được xây theo định nghĩa sai phân. Prefix sum của D bằng A.
+**Base case:** Before any updates, D is built by the difference definition. The prefix sum of D equals A.
 
-**Bước quy nạp:** Giả sử prefix sum hiện tại khôi phục đúng mảng A. Thực hiện add(l,r,x) bằng cách tăng D[l] và giảm D[r+1].
+**Inductive step:** Assume the current prefix sum accurately reconstructs array A. Perform add(l,r,x) by incrementing D[l] and decrementing D[r+1].
 
-- Với i < l, prefix D[0..i] không chứa hai vị trí thay đổi, nên A'[i] = A[i].
-- Với l <= i <= r, prefix chứa D[l] tăng x nhưng chưa chứa D[r+1], nên A'[i] = A[i]+x.
-- Với i >= r+1, prefix chứa cả +x và -x; hai thay đổi triệt tiêu, nên A'[i] = A[i].
+- For i < l, prefix D[0..i] contains neither modified position, so A'[i] = A[i].
+- For l <= i <= r, the prefix includes D[l] increased by x but not D[r+1], so A'[i] = A[i]+x.
+- For i >= r+1, the prefix includes both +x and -x; the two changes cancel out, so A'[i] = A[i].
 
-Đây chính xác là định nghĩa cập nhật đoạn. Do đó bất biến tiếp tục đúng sau một cập nhật. Theo quy nạp, sau bất kỳ chuỗi q cập nhật, prefix sum của D khôi phục đúng mảng kết quả.
+This matches the exact definition of a range update. Thus the invariant continues to hold after one update. By induction, after any sequence of q updates, the prefix sum of D accurately reconstructs the resulting array.
 
-## 11. Những trường hợp biên cần xử lý
+## 11. Edge Cases to Handle
 
-### 11.1. Mảng rỗng
+### 11.1. Empty Array
 
-Nếu n = 0, không tồn tại đoạn [l,r] hợp lệ. Mảng hiệu có thể là [0] hoặc mảng rỗng tùy API; lớp trong bài chọn một sentinel nên diff = [0]. Không được gọi range_add.
+If n = 0, no valid range [l,r] exists. The difference array can be [0] or an empty array depending on the API; the class in this lesson uses one sentinel so diff = [0]. Calling range_add must not be allowed.
 
-### 11.2. Đoạn chỉ có một phần tử
+### 11.2. Single-Element Range
 
-Với l = r = p:
+For l = r = p:
 
 \[
 D[p]\mathrel{+}=x,\qquad D[p+1]\mathrel{-}=x.
 \]
 
-Prefix sum chỉ tăng tại p; các vị trí sau p được triệt tiêu bởi bước giảm ở p+1.
+The prefix sum increases only at p; positions after p are canceled by the decrement at p+1.
 
-### 11.3. Đoạn bao phủ toàn bộ mảng
+### 11.3. Range Covering the Entire Array
 
-Với [0,n-1]:
+For [0,n-1]:
 
 \[
 D[0]\mathrel{+}=x,\qquad D[n]\mathrel{-}=x.
 \]
 
-Mọi phần tử thật tăng x. Sentinel chỉ đánh dấu kết thúc sau phần tử cuối.
+Every real element increases by x. The sentinel merely marks the end right after the last element.
 
-### 11.4. Delta âm hoặc bằng 0
+### 11.4. Negative or Zero Delta
 
-Delta âm làm giảm các phần tử trong đoạn; công thức không thay đổi. Delta bằng 0 không thay đổi kết quả và có thể bỏ qua để giảm hai phép ghi.
+A negative delta decreases elements in the range; the formula does not change. A zero delta leaves the result unchanged and can be skipped to save two writes.
 
-### 11.5. Nhiều cập nhật chồng lấn
+### 11.5. Multiple Overlapping Updates
 
-Các cập nhật được cộng dồn tại từng biên D. Không cần xử lý riêng vùng giao nhau; prefix sum tự tổng hợp tất cả ảnh hưởng.
+Updates accumulate at each boundary in D. Intersections do not need special handling; the prefix sum automatically aggregates all effects.
 
-## 12. Cập nhật điểm và thay đổi giá trị ban đầu
+## 12. Point Updates and Changing Initial Values
 
-Mảng hiệu tối ưu cho range add, nhưng không tự nhiên cho mọi loại cập nhật.
+A difference array is optimal for range add, though not equally natural for every kind of update.
 
-### 12.1. Cập nhật một điểm
+### 12.1. Point Update
 
-Cập nhật A[p] += x tương đương một đoạn [p,p], nên:
+Updating A[p] += x corresponds to a range [p,p], so:
 
 \[
 D[p]\mathrel{+}=x,\qquad D[p+1]\mathrel{-}=x.
 \]
 
-Đây cũng là trường hợp đặc biệt của range add.
+This is simply a special case of range add.
 
-### 12.2. Gán A[p] = value
+### 12.2. Assigning A[p] = value
 
-Muốn gán giá trị tuyệt đối, cần biết giá trị hiện tại A[p] để tính delta:
+To assign an absolute value, you need the current value A[p] to compute delta:
 
 \[
 delta=value-A[p].
 \]
 
-Sau đó áp dụng range_add(p,p,delta). Với mảng hiệu thuần, tìm A[p] cần prefix sum O(n) worst-case. Nếu có Fenwick tree hỗ trợ prefix sum trên D, có thể lấy A[p] trong O(log n), rồi cập nhật hai vị trí D cũng trong O(log n) mỗi điểm.
+Then apply range_add(p,p,delta). With a plain difference array, finding A[p] takes an O(n) worst-case prefix sum. With a Fenwick tree supporting prefix sums over D, you can read A[p] in O(log n) and update the two positions of D in O(log n) each.
 
-### 12.3. Thay đổi một phần tử trong mảng gốc trước khi xây D
+### 12.3. Modifying an Element in the Original Array Before Building D
 
-Nếu đang ở giai đoạn chuẩn bị dữ liệu và chưa có cập nhật nào, có thể thay A[p] rồi xây lại D trong O(n). Không nên sửa trực tiếp một ô D mà không suy ra ảnh hưởng tới hai sai phân kề nhau.
+During data preparation before any updates occur, you can modify A[p] and rebuild D in O(n). Do not edit a single cell of D directly without deriving its effect on the two adjacent differences.
 
-Nếu thay A[p] += x trên biểu diễn D, đúng là chỉ cần D[p] += x và D[p+1] -= x; điều này giống point range-add.
+If changing A[p] += x on the D representation, it is indeed just D[p] += x and D[p+1] -= x; this is identical to a point range-add.
 
-## 13. Mảng hiệu kết hợp Fenwick tree
+## 13. Difference Array Combined with a Fenwick Tree
 
-Nếu cần cập nhật đoạn và truy vấn điểm xen kẽ, ta có thể lưu mảng hiệu trong Fenwick tree (Binary Indexed Tree).
+If interleaved range updates and point queries are needed, we can store the difference array inside a Fenwick tree (Binary Indexed Tree).
 
-- Range add [l,r] bằng hai cập nhật điểm trên D: D[l] += x và D[r+1] -= x.
-- Giá trị A[p] là prefix sum D[0..p].
-- Fenwick tree hỗ trợ cập nhật điểm và prefix sum trong O(log n).
+- Range add [l,r] via two point updates on D: D[l] += x and D[r+1] -= x.
+- Value A[p] is the prefix sum D[0..p].
+- A Fenwick tree supports point updates and prefix sums in O(log n).
 
-Vì vậy:
+Therefore:
 
-| Thao tác | Mảng hiệu thuần | Fenwick trên D |
+| Operation | Plain difference array | Fenwick over D |
 | --- | --- | --- |
 | Range add | O(1) | O(log n) |
 | Point query | O(n) | O(log n) |
-| Bộ nhớ | O(n) | O(n) |
+| Memory | O(n) | O(n) |
 
-Cài đặt Fenwick tree 0-based:
+0-based Fenwick tree implementation:
 
 ~~~python
 class Fenwick:
@@ -417,14 +417,14 @@ class Fenwick:
         self.bit = [0] * (n + 1)
 
     def add(self, index, delta):
-        # Chuyển index 0-based sang vị trí 1-based.
+        # Convert 0-based index to 1-based position.
         i = index + 1
         while i <= self.n:
             self.bit[i] += delta
             i += i & -i
 
     def prefix_sum(self, index):
-        # Tổng từ 0 tới index, inclusive.
+        # Sum from 0 to index, inclusive.
         total = 0
         i = index + 1
 
@@ -441,101 +441,101 @@ class RangeAddPointQuery:
         diff = build_difference_array(values)
         self.bit = Fenwick(self.n + 1)
 
-        # Dùng n+1 vị trí, bao gồm sentinel.
+        # Use n+1 positions, including the sentinel.
         for i, delta in enumerate(diff):
             self.bit.add(i, delta)
 
     def range_add(self, left, right, delta):
         if not (0 <= left <= right < self.n):
-            raise IndexError("đoạn cập nhật không hợp lệ")
+            raise IndexError("invalid update range")
 
         self.bit.add(left, delta)
         self.bit.add(right + 1, -delta)
 
     def point_query(self, index):
         if not 0 <= index < self.n:
-            raise IndexError("index nằm ngoài mảng")
+            raise IndexError("index out of array bounds")
         return self.bit.prefix_sum(index)
 ~~~
 
-Khởi tạo Fenwick bằng cách gọi add cho từng phần tử D mất O(n log n) trong ví dụ đơn giản. Có thể xây Fenwick tuyến tính từ mảng D nếu cần tối ưu khởi tạo; điều đó không thay đổi chi phí cập nhật/truy vấn sau đó.
+Initializing Fenwick by calling add for each element of D takes O(n log n) in this simple example. Linear Fenwick construction from array D can be used if initialization needs optimization; that does not change subsequent update/query costs.
 
-### 13.1. Nếu cần cả range sum
+### 13.1. If Range Sum Is Also Needed
 
-Mảng hiệu đơn hoặc một Fenwick tree trên D giải quyết range add và point query. Nếu cần cả **range add** lẫn **range sum**, có thể dùng hai Fenwick tree với công thức prefix sum có trọng số.
+A plain difference array or one Fenwick tree on D solves range add and point query. If both **range add** and **range sum** are needed, two Fenwick trees can be used with a weighted prefix sum formula.
 
-Với mảng 0-based và cập nhật [l,r] += x, một cách cài đặt chuẩn dùng hai BIT trên biểu diễn 1-based. Gọi B1 và B2 là hai Fenwick tree, ta cập nhật tại L=l+1 và R=r+1:
+For a 0-based array and update [l,r] += x, a standard implementation uses two BITs on a 1-based representation. Let B1 and B2 be two Fenwick trees; we update at L=l+1 and R=r+1:
 
 - B1[L] += x; B1[R+1] -= x.
 - B2[L] += x·(L-1); B2[R+1] -= x·R.
 
-Prefix sum của k phần tử đầu tiên (tương ứng các vị trí 0 đến k-1) được tính từ hai BIT theo công thức:
+The prefix sum of the first k elements (corresponding to positions 0 through k-1) is computed from the two BITs by:
 
 \[
 prefix(k)=k\cdot query(B1,k)-query(B2,k),
 \]
 
-trong đó query(B,k) là tổng BIT trên các chỉ số 1-based từ 1 đến k. Range sum [l,r] là prefix(r+1)-prefix(l).
+where query(B,k) is the BIT sum over 1-based indices 1 through k. Range sum [l,r] is prefix(r+1)-prefix(l).
 
-Nếu workload cần range add + range sum online, nên dùng cấu trúc hai BIT hoặc segment tree lazy propagation thay vì quét prefix trên mảng hiệu thuần.
+If the workload needs online range add + range sum, use the two-BIT structure or a lazy-propagation segment tree instead of scanning prefixes on a plain difference array.
 
-## 14. Khi nào dùng mảng hiệu, Fenwick tree hay segment tree?
+## 14. When to Use a Difference Array, Fenwick Tree, or Segment Tree?
 
-| Nhu cầu | Cấu trúc phù hợp |
+| Requirement | Suitable structure |
 | --- | --- |
-| Nhiều range add, cuối cùng chỉ cần toàn bộ mảng | Mảng hiệu |
-| Range add, thỉnh thoảng materialize | Mảng hiệu |
-| Range add và point query online | Fenwick tree trên mảng hiệu |
-| Range add và range sum online | Hai Fenwick tree hoặc segment tree lazy |
-| Range assignment, min/max, sum và nhiều loại lazy update | Segment tree với lazy propagation |
-| Cập nhật điểm và range sum | Fenwick tree hoặc segment tree |
-| Cần cập nhật/query linh hoạt theo nhiều phép kết hợp | Segment tree |
+| Many range adds, only need the final array at the end | Difference array |
+| Range adds, occasional materialize | Difference array |
+| Online range add and point query | Fenwick tree over difference array |
+| Online range add and range sum | Two Fenwick trees or lazy segment tree |
+| Range assignment, min/max, sum, and varied lazy updates | Segment tree with lazy propagation |
+| Point updates and range sum | Fenwick tree or segment tree |
+| Flexible updates/queries across many associative operations | Segment tree |
 
-Mảng hiệu là giải pháp đơn giản nhất khi cập nhật theo lô. Không nên ép nó làm cấu trúc online nếu mỗi thao tác đều cần truy vấn kết quả ngay.
+A difference array is the simplest solution when updates are batched. Do not force it into an online structure if results must be queried immediately after every operation.
 
-## 15. Mở rộng sang cập nhật đoạn hai chiều
+## 15. Extension to Two-Dimensional Range Updates
 
-Ý tưởng sai phân có thể mở rộng cho ma trận. Với cập nhật cộng x vào hình chữ nhật [r1,r2] × [c1,c2], có thể thay đổi bốn góc của ma trận sai phân hai chiều:
+The difference idea extends to matrices. For an update adding x to rectangle [r1,r2] × [c1,c2], four corners of the 2D difference matrix are modified:
 
 ~~~text
-D[r1][c1]       += x
-D[r1][c2 + 1]   -= x
-D[r2 + 1][c1]   -= x
+D[r1][c1]         += x
+D[r1][c2 + 1]     -= x
+D[r2 + 1][c1]     -= x
 D[r2 + 1][c2 + 1] += x
 ~~~
 
-Sau đó khôi phục ma trận bằng prefix sum hai chiều. Cần cấp phát thêm một hàng và một cột sentinel để các tọa độ r2+1, c2+1 luôn hợp lệ.
+Then reconstruct the matrix using a 2D prefix sum. Allocate one extra sentinel row and column so coordinates r2+1 and c2+1 are always valid.
 
-Ví dụ, cập nhật một hình chữ nhật làm tăng mọi ô bên trong x; bốn góc sai phân tạo hai lần triệt tiêu theo hàng và cột để phần bên ngoài không bị ảnh hưởng.
+For example, updating a rectangle increases every cell inside by x; the four difference corners create two cancellations along rows and columns so cells outside remain unaffected.
 
-Đây là mở rộng cùng nguyên lý ranh giới, nhưng cần cẩn thận hơn với thứ tự prefix sum và chỉ số sentinel.
+This extends the same boundary principle, though care is required with prefix sum order and sentinel indices.
 
-## 16. Những lỗi thường gặp
+## 16. Common Mistakes
 
-1. **Quên định nghĩa đoạn đóng hay nửa mở.** Công thức r+1 phụ thuộc quy ước đầu mút.
-2. **Chỉ cập nhật D[l].** Không có D[r+1] -= x thì mọi phần tử sau r cũng bị tăng.
-3. **Dùng r thay vì r+1 cho điểm kết thúc.** Phần tử A[r] sẽ không nhận đủ cập nhật hoặc triệt tiêu sai.
-4. **Không cấp phát sentinel.** Cập nhật đoạn kết thúc tại n-1 có thể ghi ngoài mảng.
-5. **Khôi phục bằng cách cộng D[i] với A[i-1] chưa cập nhật đúng.** Cần dùng prefix sum tích lũy.
-6. **Đọc D[i] như A[i].** Giá trị A[i] là tổng D[0..i].
-7. **Truy vấn điểm quá thường xuyên trên mảng hiệu thuần.** Mỗi lần prefix có thể O(n); cân nhắc Fenwick.
-8. **Gán điểm mà không biết delta.** Muốn gán tuyệt đối cần biết giá trị hiện tại.
-9. **Quên kiểm tra l <= r và r < n.** Có thể cập nhật vùng không hợp lệ hoặc sentinel sai.
-10. **Xử lý mảng rỗng như có đoạn hợp lệ.** Với n=0 không tồn tại [l,r].
-11. **Nhầm hai BIT cho range sum với một BIT trên D.** Một BIT trên D chỉ đủ cho range add/point query.
-12. **Bỏ qua overflow số nguyên.** Ngôn ngữ dùng số nguyên độ rộng cố định có thể tràn khi nhiều delta lớn cộng dồn.
-13. **Dùng sai thứ tự công thức hai chiều.** Cập nhật hình chữ nhật cần bốn góc với dấu +,-,-,+.
-14. **Khởi tạo D sai từ A.** D[i] phải là A[i]-A[i-1], không phải A[i]-A[i+1].
-15. **Cộng dồn cập nhật nhưng không materialize khi cần xuất kết quả.** D là biểu diễn chênh lệch, không phải mảng kết quả trực tiếp.
+1. **Forgetting whether ranges are closed or half-open.** The r+1 formula depends on the endpoint convention.
+2. **Only updating D[l].** Without D[r+1] -= x, every element after r also gets incremented.
+3. **Using r instead of r+1 for the end point.** Element A[r] will not receive the update or cancels incorrectly.
+4. **Not allocating a sentinel.** Updates ending at n-1 can write out of bounds.
+5. **Reconstructing by adding D[i] to an un-updated A[i-1].** Must use a running prefix sum.
+6. **Reading D[i] as A[i].** Value A[i] is the sum D[0..i].
+7. **Querying points too often on a plain difference array.** Each prefix can be O(n); consider a Fenwick tree.
+8. **Assigning a point without knowing delta.** Absolute assignment requires the current value.
+9. **Forgetting to validate l <= r and r < n.** Can update invalid regions or corrupt the sentinel.
+10. **Treating an empty array as having valid ranges.** When n=0, no [l,r] exists.
+11. **Confusing two BITs for range sum with one BIT on D.** One BIT on D only suffices for range add/point query.
+12. **Ignoring integer overflow.** Fixed-width integer languages can overflow when large deltas accumulate.
+13. **Using the wrong corner signs in 2D.** Rectangle updates need four corners with signs +,-,-,+.
+14. **Initializing D wrongly from A.** D[i] must be A[i]-A[i-1], not A[i]-A[i+1].
+15. **Accumulating updates without materializing when outputting results.** D is a difference representation, not the final array directly.
 
-## 17. Kiểm thử với mô hình cập nhật trực tiếp
+## 17. Testing Against a Direct Update Model
 
-Một cách kiểm thử đáng tin cậy là duy trì hai bản:
+A reliable testing approach is maintaining two copies:
 
-- Mảng tham chiếu cập nhật trực tiếp từng phần tử.
-- Mảng hiệu chỉ cập nhật hai biên.
+- A reference array updated element-by-element directly.
+- A difference array updating only two boundaries.
 
-Sau mỗi batch hoặc mỗi lần materialize, so sánh hai kết quả.
+After each batch or each materialization, compare the two results.
 
 ~~~python
 def test_difference_array():
@@ -555,13 +555,13 @@ def test_difference_array():
     for left, right, delta in operations:
         range_add(diff, len(reference), left, right, delta)
 
-        # Mô hình tham chiếu: cập nhật từng phần tử.
+        # Reference model: update element by element.
         for i in range(left, right + 1):
             reference[i] += delta
 
         assert materialize(diff, len(reference)) == reference
 
-    # Kiểm tra đoạn bao phủ toàn mảng và điểm cuối.
+    # Test full-array range and endpoint.
     range_add(diff, len(reference), 0, 5, 4)
     for i in range(6):
         reference[i] += 4
@@ -569,85 +569,85 @@ def test_difference_array():
     assert materialize(diff, len(reference)) == reference
 ~~~
 
-Các ca nên bổ sung:
+Cases to include:
 
 - n = 0, n = 1.
-- Cập nhật [0,0].
-- Cập nhật [n-1,n-1].
-- Cập nhật [0,n-1].
-- Delta âm lớn.
-- Nhiều đoạn chồng lấn hoàn toàn hoặc một phần.
-- Cập nhật cùng đoạn nhiều lần.
-- Nhiều cập nhật có tổng delta bằng 0.
-- Giá trị ban đầu âm và trùng nhau.
-- Giá trị lớn để phát hiện overflow trong ngôn ngữ số nguyên cố định.
+- Updating [0,0].
+- Updating [n-1,n-1].
+- Updating [0,n-1].
+- Large negative deltas.
+- Multiple fully or partially overlapping ranges.
+- Updating the same range multiple times.
+- Multiple updates whose deltas sum to 0.
+- Negative and duplicate initial values.
+- Large values to catch overflow in fixed-width integer languages.
 
-## 18. Độ phức tạp bộ nhớ và lựa chọn kiểu số
+## 18. Space Complexity and Numeric Type Selection
 
-Mảng hiệu cần n+1 phần tử. So với mảng gốc n phần tử, overhead chỉ là một ô. Nếu lưu cả A và D, bộ nhớ tổng O(n); sau khi chuyển đổi có thể bỏ A nếu không cần giữ bản gốc.
+A difference array needs n+1 elements. Compared to the original n-element array, overhead is just one cell. If both A and D are stored, total space is O(n); after conversion, A can be discarded if the original copy is not needed.
 
-Giá trị D có thể âm ngay cả khi mọi giá trị A đều không âm. Ví dụ A giảm từ 100 xuống 2 thì sai phân là -98. Vì vậy kiểu dữ liệu của D phải hỗ trợ số âm.
+Values in D can be negative even when all values in A are non-negative. For example, if A drops from 100 to 2, the difference is -98. Thus D's data type must support negative numbers.
 
-Nếu dùng số nguyên độ rộng cố định, cần bảo đảm kiểu đủ rộng cho:
-- Hiệu giữa hai giá trị ban đầu.
-- Tổng của nhiều delta chồng lấn.
-- Prefix sum khi khôi phục.
+With fixed-width integers, ensure the type is wide enough for:
+- Differences between two initial values.
+- Sums of many overlapping deltas.
+- Prefix sums during reconstruction.
 
-Với số thực, sai số dấu phẩy động có thể tích lũy khi cộng nhiều cập nhật. Nếu bài toán yêu cầu chính xác tuyệt đối, dùng số nguyên scaled hoặc kiểu decimal/rational phù hợp.
+With floating-point numbers, rounding error can accumulate across many updates. If exact precision is required, use scaled integers or suitable decimal/rational types.
 
-## 19. Bài tập tự luyện và gợi ý
+## 19. Practice Exercises and Hints
 
-**Bài 1.** Với A = [4, 9, 6, 8], hãy xây D có sentinel.
+**Exercise 1.** Given A = [4, 9, 6, 8], build D with a sentinel.
 
-*Gợi ý:* D = [4, 5, -3, 2, 0].
+*Hint:* D = [4, 5, -3, 2, 0].
 
-**Bài 2.** D = [3, 2, -5, 4, -1, 0]. Khôi phục năm phần tử A.
+**Exercise 2.** D = [3, 2, -5, 4, -1, 0]. Reconstruct the five elements of A.
 
-*Gợi ý:* Prefix sum lần lượt là [3, 5, 0, 4, 3].
+*Hint:* Prefix sums are [3, 5, 0, 4, 3].
 
-**Bài 3.** Với n = 5, cập nhật add(1,4,7) cần thay đổi những ô D nào?
+**Exercise 3.** Given n = 5, which cells of D change for update add(1,4,7)?
 
-*Gợi ý:* D[1] += 7 và D[5] -= 7; index 5 là sentinel.
+*Hint:* D[1] += 7 and D[5] -= 7; index 5 is the sentinel.
 
-**Bài 4.** Vì sao mọi D[i] trong l < i <= r không cần thay đổi khi cộng x vào [l,r]?
+**Exercise 4.** Why do all D[i] with l < i <= r stay unchanged when adding x to [l,r]?
 
-*Gợi ý:* Cả A[i] và A[i-1] cùng tăng x, hiệu của chúng không đổi.
+*Hint:* Both A[i] and A[i-1] increase by x, so their difference does not change.
 
-**Bài 5.** Một mảng có n phần tử và q cập nhật đoạn. Chi phí trực tiếp worst-case và chi phí dùng mảng hiệu rồi materialize là bao nhiêu?
+**Exercise 5.** An array has n elements and q range updates. What is the worst-case direct cost vs. difference array followed by materialization?
 
-*Gợi ý:* Trực tiếp O(nq) nếu mọi đoạn có thể dài O(n); mảng hiệu O(n+q).
+*Hint:* Direct is O(nq) if ranges can have length O(n); difference array is O(n+q).
 
-**Bài 6.** Mảng hiệu thuần có phù hợp nếu cần 100.000 truy vấn điểm xen kẽ 100.000 range update không?
+**Exercise 6.** Is a plain difference array suitable if 100,000 point queries are interleaved with 100,000 range updates?
 
-*Gợi ý:* Không tối ưu; mỗi point query có thể O(n). Dùng Fenwick tree trên D để có O(log n) cho cả range update và point query.
+*Hint:* Not optimal; each point query can be O(n). Use a Fenwick tree over D to achieve O(log n) for both range updates and point queries.
 
-**Bài 7.** Muốn gán A[3] = 10 trên mảng hiệu, cần biết gì trước?
+**Exercise 7.** To assign A[3] = 10 on a difference array, what must you know first?
 
-*Gợi ý:* Cần giá trị hiện tại A[3] để tính delta = 10-A[3], rồi áp dụng cập nhật điểm [3,3].
+*Hint:* You need the current value A[3] to compute delta = 10-A[3], then apply point update [3,3].
 
-**Bài 8.** Nếu r = n-1, vì sao D[n] vẫn cần được cập nhật dù không có A[n]?
+**Exercise 8.** If r = n-1, why must D[n] still be updated even though A[n] does not exist?
 
-*Gợi ý:* Sentinel ghi nhận điểm kết thúc của mức tăng để biểu diễn sai phân đúng; khi khôi phục n phần tử đầu, sentinel không được đọc thành phần tử mới.
+*Hint:* The sentinel records where the increment ends to maintain valid differences; when reconstructing the first n elements, the sentinel is not read as a new element.
 
-**Bài 9.** Cập nhật hai chiều hình chữ nhật cần bao nhiêu điểm thay đổi trong ma trận sai phân?
+**Exercise 9.** How many cells change in the difference matrix for a 2D rectangular update?
 
-*Gợi ý:* Bốn góc với dấu +x, -x, -x, +x.
+*Hint:* Four corners with signs +x, -x, -x, +x.
 
-**Bài 10.** Vì sao một Fenwick tree trên D chưa đủ cho range add và range sum?
+**Exercise 10.** Why is one Fenwick tree on D insufficient for range add and range sum?
 
-*Gợi ý:* Một BIT cho prefix sum của D, tức point value của A; range sum của A cần tổng có trọng số của prefix D, thường dùng hai BIT hoặc segment tree.
+*Hint:* One BIT gives prefix sums of D, i.e., point values of A; range sums of A require weighted sums of D's prefixes, usually handled with two BITs or a segment tree.
 
-## 20. Ghi nhớ trọng tâm
+## 20. Key Takeaways
 
-- Mảng hiệu lưu mức thay đổi giữa hai phần tử liên tiếp: D[0]=A[0], D[i]=A[i]-A[i-1].
-- Khôi phục A bằng prefix sum: A[i]=D[0]+...+D[i].
-- Với đoạn đóng [l,r], cộng x vào cả đoạn chỉ cần D[l] += x và D[r+1] -= x.
-- D dài n+1 có ô sentinel D[n], giúp cập nhật đoạn chạm phần tử cuối an toàn.
-- Mỗi range update O(1); q cập nhật và một lần materialize tốn O(n+q).
-- Mảng hiệu thuần phù hợp batch update; point query trực tiếp cần O(n).
-- Fenwick tree trên D hỗ trợ range add và point query O(log n); hai BIT hỗ trợ range add và range sum.
-- Segment tree lazy phù hợp khi cần nhiều loại cập nhật/truy vấn đoạn linh hoạt.
-- Mảng hiệu có thể chứa số âm dù mảng gốc không âm; cần chọn kiểu số đủ rộng.
-- Trong mở rộng hai chiều, cập nhật hình chữ nhật dùng bốn góc sai phân với dấu +,-,-,+.
+- A difference array stores changes between consecutive elements: D[0]=A[0], D[i]=A[i]-A[i-1].
+- Reconstruct A via prefix sum: A[i]=D[0]+...+D[i].
+- For closed range [l,r], adding x across the range only requires D[l] += x and D[r+1] -= x.
+- D has length n+1 with sentinel D[n], safely supporting updates reaching the last element.
+- Each range update is O(1); q updates and one materialization take O(n+q).
+- A plain difference array fits batch updates; direct point queries take O(n).
+- A Fenwick tree over D supports O(log n) range add and point query; two BITs support range add and range sum.
+- Lazy segment trees fit when flexible range updates and queries are needed.
+- A difference array can contain negative numbers even when the original array is non-negative; choose a sufficiently wide numeric type.
+- In the 2D extension, rectangular updates modify four difference corners with signs +,-,-,+.
 
-Mảng hiệu phát huy tác dụng khi nhiều cập nhật đoạn được gom lại trước khi cần đọc kết quả: mỗi lần cập nhật chỉ ghi hai biên, rồi một lượt prefix sum khôi phục toàn bộ mảng. Nếu cần truy vấn xen kẽ thường xuyên, hãy đặt Fenwick tree lên mảng hiệu hoặc chọn segment tree theo loại truy vấn thay vì quét prefix từ đầu mỗi lần.
+A difference array shines when many range updates are batched before results are read: each update writes only two boundaries, and a single prefix sum pass reconstructs the entire array. If frequent interleaved queries are needed, layer a Fenwick tree over the difference array or choose a segment tree suited to the query types instead of rescanning prefixes from the start every time.

@@ -1,25 +1,25 @@
-# Thiết kế hợp đồng tìm kiếm, phân trang và trường dữ liệu tùy chọn
+# Designing search, pagination, and optional data contracts
 
-Bài học này thuộc module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, nhằm giúp người học tổ chức phần mềm theo kiến trúc phân tầng. Trong chương **Dữ liệu và hợp đồng giữa các tầng**, ta thiết kế hợp đồng cho thao tác tìm kiếm có bộ lọc, phân trang và dữ liệu tùy chọn. Một hợp đồng tốt giúp tầng trình bày, tầng ứng dụng và tầng truy cập dữ liệu hiểu thống nhất ý nghĩa của yêu cầu và kết quả, đồng thời giữ chi tiết framework và lưu trữ ở đúng ranh giới.
+This lesson belongs to the module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, aimed at helping learners organize software using layered architecture. In the chapter **Data and contracts between layers**, we design contracts for search operations with filters, pagination, and optional fields. A solid contract helps the presentation, application, and data access layers share a consistent understanding of request and response semantics while keeping framework and storage details at the right boundaries.
 
-## 1. Hợp đồng tìm kiếm là thỏa thuận về ý nghĩa dữ liệu
+## 1. A search contract is an agreement on data meaning
 
-Một API tìm kiếm đơn hàng có thể nhận từ khóa, trạng thái, khoảng ngày, cách sắp xếp và thông tin trang. Kết quả có thể gồm danh sách đơn hàng, số trang, tổng số bản ghi và một số trường chi tiết chỉ cần trong vài màn hình.
+An order search API might accept keywords, status, date ranges, sorting options, and page information. Results might include a list of orders, page numbers, total record counts, and detail fields needed only on certain screens.
 
-Nếu mỗi tầng tự hiểu các tham số theo một cách, cùng một yêu cầu có thể cho kết quả khác nhau. Ví dụ:
+If each layer interprets parameters its own way, the same request can yield different results. For example:
 
-- Controller hiểu `page=1` là trang đầu tiên, nhưng repository lại hiểu đó là offset một bản ghi.
-- Tầng ứng dụng cho phép sắp xếp theo `customerName`, trong khi tầng dữ liệu lại dùng tên cột `customer_name` và không kiểm soát danh sách trường được phép.
-- Một màn hình không yêu cầu địa chỉ giao hàng nhưng mapper vẫn tải toàn bộ quan hệ địa chỉ cho mọi kết quả.
-- Trường `note` bị bỏ qua và trường `note: null` bị hiểu giống nhau dù một trường hợp có nghĩa “không yêu cầu”, trường hợp kia có nghĩa “không có ghi chú”.
+- The controller treats `page=1` as the first page, while the repository treats it as a single-record offset.
+- The application layer allows sorting by `customerName`, whereas the data layer uses the column name `customer_name` without restricting the list of permitted fields.
+- A screen does not request the shipping address, yet the mapper still loads the entire address association for every result.
+- An omitted `note` field and `note: null` are treated identically even though one means "not requested" and the other means "no note."
 
-Hợp đồng phải xác định rõ tên trường, kiểu dữ liệu, đơn vị, giá trị mặc định, quy tắc kiểm tra, ý nghĩa của giá trị vắng mặt và cấu trúc phân trang. Các quy tắc đó cần nhất quán qua mọi tầng.
+The contract must clearly define field names, data types, units, default values, validation rules, the meaning of absent values, and pagination structure. Those rules must remain consistent across every layer.
 
-## 2. Thiết kế query object cho tầng ứng dụng
+## 2. Designing query objects for the application layer
 
-Không nên truyền nguyên `HttpServletRequest`, `MultiValueMap` hoặc toàn bộ tham số URL xuống các tầng bên dưới. Tầng trình bày chuyển đổi giao thức HTTP thành một đối tượng yêu cầu có kiểu và ngữ nghĩa rõ ràng. Đối tượng này có thể được gọi là query, criteria hoặc search command.
+Do not pass raw `HttpServletRequest`, `MultiValueMap`, or all URL parameters down to lower layers. The presentation layer converts the HTTP protocol into a typed request object with clear semantics. This object may be called a query, criteria, or search command.
 
-Ví dụ hợp đồng tìm kiếm đơn hàng:
+Example order search contract:
 
 ```java
 package com.example.orders.application;
@@ -51,9 +51,9 @@ public enum SortDirection {
 }
 ```
 
-Query object dùng kiểu ngày thay cho chuỗi ngày tùy ý, enum thay cho tên trường sắp xếp tùy ý và có cờ rõ nghĩa cho phần địa chỉ giao hàng. Không đưa `Pageable`, `Sort`, `PageRequest` của Spring Data vào hợp đồng ứng dụng nếu muốn giữ tầng ứng dụng độc lập với framework.
+The query object uses date types instead of arbitrary date strings, enums instead of arbitrary sort field names, and an explicit flag for the shipping address section. Do not place Spring Data's `Pageable`, `Sort`, or `PageRequest` into the application contract if you want to keep the application layer framework-independent.
 
-Giá trị mặc định và giới hạn cần được quy định tại ranh giới nhận yêu cầu. Chẳng hạn, trang bắt đầu từ 0, kích thước mặc định là 20, kích thước tối đa là 100, sắp xếp mặc định theo thời điểm tạo giảm dần. Cần thống nhất các quy tắc này trong API và trong kiểm tra đầu vào; không để mỗi tầng tự chọn một giá trị mặc định khác nhau.
+Default values and limits should be established at the request-receiving boundary. For instance, pages start at 0, default page size is 20, maximum size is 100, and default sorting is by creation timestamp descending. Agree on these rules in both the API and input validation; do not let each layer pick a different default value.
 
 ```java
 @RestController
@@ -88,11 +88,11 @@ class OrderSearchController {
 }
 ```
 
-Ví dụ minh họa việc chuyển query parameter sang kiểu dữ liệu có ý nghĩa. Trong ứng dụng thực tế, nên gom tham số thành request DTO hoặc dùng binder phù hợp khi danh sách dài, đồng thời khai báo xử lý lỗi nhất quán cho ngày sai định dạng, enum không hợp lệ và tham số lặp.
+This example illustrates converting query parameters into meaningful data types. In a real application, group parameters into a request DTO or use an appropriate binder when the parameter list grows, and define consistent error handling for malformed dates, invalid enums, and duplicate parameters.
 
-## 3. Kiểm tra đầu vào và chuẩn hóa một lần
+## 3. Input validation and normalizing once
 
-Tầng trình bày chịu trách nhiệm kiểm tra định dạng giao thức như ngày không hợp lệ hoặc tham số không thể chuyển thành số. Tầng ứng dụng kiểm tra các quy tắc của yêu cầu tìm kiếm: trang không âm, kích thước trong giới hạn, ngày bắt đầu không sau ngày kết thúc và từ khóa có độ dài cho phép.
+The presentation layer is responsible for checking protocol formatting such as invalid dates or parameters that cannot be parsed as numbers. The application layer validates rules of the search request: non-negative page number, size within bounds, start date not after end date, and keyword within allowed length.
 
 ```java
 public final class SearchOrdersQueryValidator {
@@ -120,9 +120,9 @@ public final class SearchOrdersQueryValidator {
 }
 ```
 
-Đây là ví dụ rút gọn; có thể dùng Bean Validation hoặc cơ chế kiểm tra khác. Điều quan trọng là quy tắc được đặt tại nơi phù hợp và lỗi được biểu diễn rõ ràng. Đừng âm thầm ép kích thước 10.000 về 100 nếu API cần thông báo cho caller rằng yêu cầu vượt giới hạn. Nếu sản phẩm chủ ý chuẩn hóa hoặc giới hạn giá trị, hãy mô tả hành vi đó trong hợp đồng.
+This is a simplified example; Bean Validation or another validation mechanism can be used. What matters is placing rules in the appropriate spot and representing errors clearly. Do not silently clamp a size of 10,000 down to 100 if the API needs to inform the caller that the request exceeded the limit. If the product intentionally normalizes or caps values, document that behavior in the contract.
 
-Sau khi kiểm tra, application service gọi cổng tìm kiếm. Cổng nên nhận các tiêu chí và thông tin trang theo kiểu độc lập với JPA:
+After validation, the application service calls the search port. The port should accept criteria and pagination info using JPA-independent types:
 
 ```java
 public interface OrderSearchPort {
@@ -148,22 +148,22 @@ public record PageResult<T>(
 ) {}
 ```
 
-`PageResult` là hợp đồng của ứng dụng, không phải `org.springframework.data.domain.Page`. Có thể dùng một kiểu kết quả khác nếu không cần tổng số trang; không nên đưa metadata không có ý nghĩa cho caller vào hợp đồng chỉ vì framework cung cấp sẵn.
+`PageResult` is an application contract, not `org.springframework.data.domain.Page`. Another result type can be used if total page count is not needed; do not put metadata meaningless to callers into the contract simply because the framework provides it.
 
-## 4. Phân trang offset và các quy tắc cần ổn định
+## 4. Offset pagination and rules that must remain stable
 
-Với phân trang offset, caller gửi số trang và kích thước trang. Offset được tính bằng `page × size`. Ví dụ `page=2`, `size=20` nghĩa là bỏ qua 40 kết quả đầu và lấy tối đa 20 kết quả tiếp theo.
+With offset pagination, the caller sends a page number and page size. The offset is computed as `page × size`. For example, `page=2`, `size=20` means skipping the first 40 results and taking up to the next 20 results.
 
-Phân trang cần có các quy tắc sau:
+Pagination needs the following rules:
 
-- **Chỉ số trang:** chọn bắt đầu từ 0 hoặc 1 và giữ nhất quán trong toàn bộ API. Ví dụ này dùng chỉ số 0.
-- **Kích thước trang:** có giá trị mặc định và giới hạn tối đa để tránh yêu cầu trả về quá nhiều dữ liệu.
-- **Sắp xếp xác định:** luôn có tiêu chí phụ duy nhất, thường là ID, để hai bản ghi có cùng thời gian tạo không đổi thứ tự tùy ý giữa các lần truy vấn.
-- **Tổng số bản ghi:** nói rõ `totalElements` là số bản ghi thỏa bộ lọc hay chỉ là số phần tử trong trang hiện tại.
-- **Trang vượt phạm vi:** thống nhất trả trang rỗng với metadata tổng, hoặc báo lỗi theo hợp đồng sản phẩm; không để từng adapter tự quyết định.
-- **Bộ lọc được giữ nguyên:** khi chuyển trang, caller phải gửi lại cùng tiêu chí lọc và sắp xếp, hoặc dùng một token chứa ngữ cảnh truy vấn.
+- **Page indexing:** choose 0-based or 1-based indexing and keep it consistent across the entire API. This example uses 0-based indexing.
+- **Page size:** enforce a default value and a maximum limit to avoid requests returning excessive data.
+- **Deterministic sorting:** always include a unique secondary tie-breaker, usually the ID, so two records with the same creation timestamp do not shift order arbitrarily across queries.
+- **Total record count:** clarify whether `totalElements` is the count of records matching the filter or merely the count of elements on the current page.
+- **Out-of-range pages:** standardize returning an empty page with total metadata or returning an error per the product contract; do not let individual adapters decide independently.
+- **Preserving filters:** when paging, the caller must resend the same filter and sort criteria, or use a token encoding the query context.
 
-Ví dụ SQL khái niệm:
+Conceptual SQL example:
 
 ```sql
 SELECT order_id, order_status, created_at, total_amount
@@ -173,7 +173,7 @@ ORDER BY created_at DESC, order_id ASC
 OFFSET :offset ROWS FETCH NEXT :size ROWS ONLY;
 ```
 
-Truy vấn đếm tổng cần áp dụng cùng bộ lọc:
+The total count query must apply the exact same filters:
 
 ```sql
 SELECT COUNT(*)
@@ -181,13 +181,13 @@ FROM purchase_order
 WHERE (:status IS NULL OR order_status = :status);
 ```
 
-Đây là SQL minh họa; cú pháp phân trang khác nhau theo hệ quản trị. Thực tế cần dùng parameter binding cho giá trị. Tên cột hoặc biểu thức `ORDER BY` không thể luôn truyền như một bind parameter, vì vậy tầng truy cập dữ liệu phải ánh xạ enum sắp xếp sang danh sách biểu thức đã cho phép, tuyệt đối không nối trực tiếp chuỗi do người dùng gửi vào SQL.
+This is illustrative SQL; pagination syntax varies across database systems. In practice, use parameter binding for values. Column names or `ORDER BY` expressions cannot always be passed as bind parameters, so the data access layer must map the sort enum to an allowlisted set of expressions—never concatenate user-supplied strings directly into SQL.
 
-Offset pagination dễ hiểu và phù hợp với danh sách có quy mô vừa. Với tập dữ liệu rất lớn, offset cao có thể tốn kém vì cơ sở dữ liệu vẫn phải đi qua nhiều bản ghi. Khi đó có thể dùng keyset/cursor pagination.
+Offset pagination is easy to understand and suits medium-sized lists. For very large datasets, high offsets can be costly because the database still has to scan past many records. In such cases, keyset/cursor pagination can be used.
 
-## 5. Cursor pagination cho tập dữ liệu lớn hoặc thay đổi liên tục
+## 5. Cursor pagination for large or rapidly changing datasets
 
-Với cursor pagination, thay vì yêu cầu “trang số 15”, caller gửi một cursor đại diện cho vị trí cuối cùng đã đọc. Ví dụ sắp xếp theo `created_at DESC, order_id ASC`, cursor chứa giá trị `created_at` và `order_id` của bản ghi cuối trang trước. Truy vấn tiếp theo lấy những bản ghi đứng sau cặp giá trị đó theo cùng thứ tự.
+With cursor pagination, instead of requesting "page 15," the caller sends a cursor representing the last read position. For example, when sorting by `created_at DESC, order_id ASC`, the cursor contains the `created_at` and `order_id` values of the last record from the previous page. The next query fetches records appearing after that value pair under the same sort order.
 
 ```sql
 SELECT order_id, order_status, created_at
@@ -198,38 +198,38 @@ ORDER BY created_at DESC, order_id ASC
 FETCH FIRST :size ROWS ONLY;
 ```
 
-Cursor phải gắn với thứ tự sắp xếp và bộ lọc đã dùng. API thường trả `nextCursor` nếu còn dữ liệu và không nhất thiết trả tổng số bản ghi. Token nên được mã hóa hoặc ký để caller không thể tùy ý sửa cấu trúc nội bộ; cũng cần kiểm tra token hết hạn hoặc không còn tương thích với phiên bản hợp đồng.
+The cursor must be bound to the sort order and filters used. The API typically returns `nextCursor` if more data remains and does not necessarily return the total record count. Tokens should be encoded or signed so callers cannot arbitrarily tamper with internal structure; you also need to check for expired tokens or ones incompatible with the contract version.
 
-Cursor pagination tránh chi phí offset lớn và ít bị xô lệch hơn khi bản ghi mới được thêm ở đầu danh sách. Tuy nhiên, nó không tự tạo ra một snapshot nhất quán tuyệt đối nếu các trường sắp xếp có thể thay đổi hoặc bản ghi bị xóa. Cần chọn trường sắp xếp ổn định, quy định cách xử lý dữ liệu thay đổi và chỉ dùng cursor khi yêu cầu truy cập thực sự cần.
+Cursor pagination avoids large offset costs and is less prone to drift when new records are inserted at the top of the list. However, it does not automatically provide an absolute consistent snapshot if sort fields can mutate or records are deleted. Choose stable sort fields, define how changing data is handled, and use cursors only when access patterns genuinely warrant them.
 
-Không nên trộn offset và cursor trong cùng một request nếu chưa định nghĩa rõ cách ưu tiên và metadata trả về. Hai chiến lược có hợp đồng khác nhau.
+Do not mix offset and cursor in the same request without clearly defining precedence and returned metadata. The two strategies have different contracts.
 
-## 6. Trường dữ liệu tùy chọn trong kết quả
+## 6. Optional data fields in results
 
-Không phải màn hình nào cũng cần cùng một lượng dữ liệu. Trang danh sách có thể chỉ cần mã đơn, trạng thái, ngày tạo và tổng tiền. Trang chi tiết có thể cần địa chỉ giao hàng, các dòng hàng hoặc lịch sử trạng thái. Hợp đồng nên biểu diễn rõ dữ liệu nào luôn có và dữ liệu nào chỉ được cung cấp khi caller yêu cầu hoặc khi có quyền truy cập.
+Not every screen needs the same amount of data. A listing page might only need the order ID, status, creation date, and total amount. A detail page might need shipping address, order lines, or status history. The contract should clearly express which data is always present and which data is supplied only when requested by the caller or when authorized.
 
-Có một số cách thiết kế:
+There are several design options:
 
-1. **Response DTO riêng theo mục đích:** `OrderSummary` cho danh sách và `OrderDetail` cho màn hình chi tiết. Cách này làm hợp đồng rõ ràng và dễ kiểm soát nhất khi hai trường hợp sử dụng khác nhau đáng kể.
-2. **Trường tùy chọn có cờ yêu cầu:** ví dụ `includeShippingAddress=true`. Tầng ứng dụng truyền nhu cầu này xuống query; tầng truy cập dữ liệu có thể chọn projection hoặc tải quan hệ tương ứng.
-3. **Field selection:** API cho phép caller yêu cầu một tập trường có giới hạn, chẳng hạn `fields=id,status,total`. Cần whitelist tên trường, xác định nhóm trường mặc định và tránh biến lựa chọn trường thành cơ chế truy cập dữ liệu tùy ý.
+1. **Purpose-specific response DTOs:** `OrderSummary` for lists and `OrderDetail` for detail screens. This keeps contracts clearest and easiest to control when the two use cases differ significantly.
+2. **Optional fields with request flags:** e.g., `includeShippingAddress=true`. The application layer passes this need down to the query; the data access layer can select the corresponding projection or fetch the relationship.
+3. **Field selection:** the API allows callers to request a restricted set of fields, such as `fields=id,status,total`. Whitelist field names, define a default field group, and avoid turning field selection into an arbitrary data access mechanism.
 
-Đừng nhầm “trường tùy chọn” với “có thể bỏ qua quy tắc bảo mật”. Dữ liệu nhạy cảm như thông tin thanh toán, địa chỉ cá nhân hoặc ghi chú nội bộ phải được kiểm tra quyền ở tầng ứng dụng hoặc chính sách truy cập tương ứng, kể cả khi caller biết tên trường.
+Do not confuse "optional fields" with "bypassing security rules." Sensitive data such as payment details, personal addresses, or internal notes must undergo permission checks in the application layer or corresponding access policy, even when the caller knows the field name.
 
-### Vắng mặt, null và giá trị rỗng
+### Absent, null, and empty values
 
-Trong JSON, ba trạng thái có thể mang ý nghĩa khác nhau:
+In JSON, three states can carry different meanings:
 
-| Biểu diễn | Ý nghĩa nên quy định rõ |
+| Representation | Meaning to clearly define |
 |---|---|
-| Không có thuộc tính `shippingAddress` | Trường không được yêu cầu hoặc không thuộc response variant này |
-| `"shippingAddress": null` | Trường được cung cấp trong hợp đồng nhưng hiện không có giá trị, hoặc không thể cung cấp theo quy ước đã công bố |
-| `"shippingAddress": { ... }` | Có địa chỉ giao hàng |
-| `"items": []` | Danh sách được yêu cầu và kết quả hiện không có phần tử |
+| Property `shippingAddress` omitted | Field was not requested or does not belong to this response variant |
+| `"shippingAddress": null` | Field is provided in the contract but currently has no value, or cannot be supplied under published rules |
+| `"shippingAddress": { ... }` | Shipping address is present |
+| `"items": []` | List was requested and the result currently contains zero elements |
 
-Không nên dùng `null`, chuỗi rỗng và thuộc tính bị lược bỏ thay thế lẫn nhau mà không định nghĩa ý nghĩa. Với API cập nhật, `null` còn có thể mang nghĩa xóa giá trị; vì vậy hợp đồng đọc và ghi cần mô tả riêng.
+Do not use `null`, empty strings, and omitted properties interchangeably without defining their meanings. For update APIs, `null` can also mean clearing a value; thus read and write contracts must be specified separately.
 
-Ví dụ response DTO cho trang danh sách:
+Example response DTO for a listing page:
 
 ```java
 public record OrderSummaryResponse(
@@ -248,17 +248,17 @@ public record OrderSearchResponse(
 ) {}
 ```
 
-Nếu cần địa chỉ, có thể định nghĩa một response variant riêng hoặc thêm trường nullable kèm quy tắc serialization đã công bố. Với cờ `includeShippingAddress`, không nên lúc thì lược bỏ thuộc tính, lúc thì trả `null` mà không có hợp đồng thống nhất.
+If the address is needed, define a separate response variant or add a nullable field alongside published serialization rules. With an `includeShippingAddress` flag, do not sometimes omit the property and sometimes return `null` without a consistent contract.
 
-## 7. Truyền nhu cầu dữ liệu qua các tầng
+## 7. Passing data requirements across layers
 
-Một luồng tìm kiếm có thể được tổ chức như sau:
+A search flow can be organized as follows:
 
 ```mermaid
 flowchart TD
-    C[HTTP request] --> W[Controller: parse và kiểm tra định dạng]
+    C[HTTP request] --> W[Controller: parse and validate format]
     W --> Q[SearchOrdersQuery]
-    Q --> A[Application: validate và điều phối]
+    Q --> A[Application: validate and orchestrate]
     A --> P[OrderSearchPort]
     P --> I[Persistence Adapter]
     I --> DB[(Database)]
@@ -268,68 +268,68 @@ flowchart TD
     D --> C
 ```
 
-Mỗi ranh giới chỉ truyền thông tin cần thiết:
+Each boundary passes only the necessary information:
 
-- Controller biết HTTP, query parameter và response status. Nó không truyền `HttpServletRequest` xuống Application.
-- Application nhận query object đã có kiểu, kiểm tra quy tắc tìm kiếm và quyết định use case nào cần thực hiện.
-- Search port biểu diễn nhu cầu tìm kiếm theo hợp đồng ứng dụng, không để lộ `Pageable`, `Page` hoặc `Specification` của Spring Data.
-- Persistence adapter ánh xạ tiêu chí và sort field đã cho phép sang truy vấn JPA/SQL, chọn projection cần thiết và chuyển kết quả thành kiểu trả về của ứng dụng.
-- Controller hoặc presenter chuyển kết quả ứng dụng thành DTO công khai. DTO không phải JPA entity và không nên làm lộ cấu trúc bảng.
+- The controller knows HTTP, query parameters, and response statuses. It does not pass `HttpServletRequest` down to Application.
+- Application receives a typed query object, validates search rules, and decides which use case to execute.
+- The search port expresses search needs under the application contract without exposing Spring Data's `Pageable`, `Page`, or `Specification`.
+- The persistence adapter maps criteria and allowlisted sort fields to JPA/SQL queries, selects the required projection, and converts results into application return types.
+- The controller or presenter converts application results into public DTOs. DTOs are not JPA entities and should not expose table structures.
 
-Nếu một dự án chọn dùng `Pageable` trực tiếp trong application service để giảm lớp chuyển đổi, đó là một đánh đổi có chủ ý về mức phụ thuộc Spring Data. Cần nhất quán với ranh giới kiến trúc đã chọn và tránh để kiểu framework lan sang Domain.
+If a project chooses to use `Pageable` directly in the application service to reduce conversion boilerplate, that is a deliberate trade-off regarding Spring Data coupling. Stay consistent with the chosen architectural boundaries and avoid letting framework types leak into Domain.
 
-## 8. Hiệu năng và tính nhất quán của truy vấn
+## 8. Query performance and consistency
 
-Hợp đồng dữ liệu ảnh hưởng trực tiếp đến chi phí truy vấn. Trả thêm trường tùy chọn có thể làm phát sinh join, nạp quan hệ hoặc truy vấn phụ. Khi kết quả có hàng trăm bản ghi, việc truy cập một quan hệ lazy trong vòng lặp có thể gây N+1 query.
+Data contracts directly impact query costs. Returning extra optional fields can introduce joins, load relationships, or trigger subqueries. When results contain hundreds of records, accessing a lazy relationship inside a loop can cause N+1 queries.
 
-Một số nguyên tắc thực tế:
+Practical principles:
 
-- Chọn projection chỉ lấy những cột cần cho response, đặc biệt với danh sách lớn.
-- Dùng fetch join, entity graph hoặc truy vấn riêng có kiểm soát khi thật sự cần dữ liệu liên quan; kiểm tra số lượng truy vấn bằng integration test hoặc công cụ quan sát.
-- Đánh giá chi phí truy vấn `COUNT(*)`; nếu tổng chính xác quá đắt, cân nhắc hợp đồng cursor không trả tổng hoặc một cơ chế ước lượng được mô tả rõ.
-- Tạo index phù hợp với các bộ lọc và thứ tự sắp xếp thường dùng; kiểm tra execution plan với dữ liệu gần thực tế.
-- Giới hạn kích thước trang và độ phức tạp của bộ lọc để tránh một endpoint tìm kiếm trở thành truy vấn toàn bảng không kiểm soát.
-- Quy định múi giờ và biên ngày. Ví dụ `createdFrom` và `createdTo` là ngày theo múi giờ nào, và ngày kết thúc được hiểu bao gồm toàn bộ ngày hay là mốc thời gian loại trừ.
+- Choose projections fetching only the columns needed for the response, especially for large lists.
+- Use fetch joins, entity graphs, or controlled separate queries when related data is truly needed; check query counts via integration tests or observability tools.
+- Evaluate the cost of `COUNT(*)` queries; if exact totals are too expensive, consider a cursor contract without totals or a clearly documented estimation mechanism.
+- Create indexes matching common filters and sort orders; inspect execution plans with realistic data.
+- Limit page sizes and filter complexity to prevent a search endpoint from becoming an unrestrained full-table scan.
+- Specify time zones and date boundaries. For example, which time zone do `createdFrom` and `createdTo` use, and is the end date inclusive of the entire day or an exclusive boundary?
 
-Với khoảng thời gian, thường dễ tránh lỗi biên bằng cách chuẩn hóa thành khoảng nửa mở `[fromInclusive, toExclusive)`. Nếu API nhận ngày kết thúc bao gồm, tầng ứng dụng có thể chuyển sang đầu ngày kế tiếp theo múi giờ nghiệp vụ và truy vấn `created_at < toExclusive`. Phải thống nhất múi giờ, đặc biệt khi dữ liệu lưu UTC nhưng người dùng làm việc theo giờ địa phương.
+For date ranges, boundary errors are often avoided by normalizing to a half-open interval `[fromInclusive, toExclusive)`. If the API accepts an inclusive end date, the application layer can convert it to the start of the following day in the business time zone and query `created_at < toExclusive`. Time zones must be consistent, especially when data is stored in UTC while users work in local time.
 
-## 9. Tính tương thích khi hợp đồng thay đổi
+## 9. Compatibility when contracts evolve
 
-Hợp đồng tìm kiếm là một phần của giao diện giữa các thành phần và có thể được nhiều caller sử dụng. Khi thay đổi:
+Search contracts are part of the interface between components and may be used by multiple callers. When changing them:
 
-- Thêm một tham số tùy chọn thường ít ảnh hưởng hơn nếu giá trị mặc định giữ nguyên hành vi cũ.
-- Đổi ý nghĩa chỉ số trang, thứ tự sắp xếp mặc định hoặc cách xử lý `null` có thể làm caller hiện tại nhận kết quả khác dù kiểu dữ liệu không đổi.
-- Đổi tên enum sort field hoặc loại bỏ trường response có thể phá vỡ client đã triển khai.
-- Thay offset bằng cursor làm thay đổi cách caller tiếp tục lấy trang, vì vậy cần một phiên bản hoặc endpoint/hợp đồng mới nếu không thể duy trì tương thích.
+- Adding an optional parameter is usually less disruptive if the default value preserves legacy behavior.
+- Changing page indexing semantics, default sort order, or `null` handling can cause existing callers to receive different results even when data types stay the same.
+- Renaming a sort field enum or removing response fields can break deployed clients.
+- Replacing offset with cursor alters how callers fetch subsequent pages, requiring a new version or endpoint/contract if compatibility cannot be preserved.
 
-Hãy xem xét cả tính tương thích cú pháp lẫn ngữ nghĩa. Một API vẫn trả HTTP 200 và JSON hợp lệ nhưng thay đổi thứ tự mặc định có thể phá vỡ trải nghiệm hoặc logic của client. Với thay đổi lớn, dùng versioning hoặc giai đoạn chuyển tiếp có thời hạn, ghi rõ trường cũ và mới cùng cách xử lý.
+Consider both syntactic and semantic compatibility. An API that still returns HTTP 200 and valid JSON yet changes its default sort order can break client logic or user experience. For major changes, use versioning or a time-boxed transition period, clearly documenting old and new fields alongside handling rules.
 
-## 10. Kiểm thử hợp đồng
+## 10. Contract testing
 
-Nên kiểm tra riêng từng phần của hợp đồng:
+Each part of the contract should be tested separately:
 
-- **Controller/API test:** xác minh tham số thiếu, mặc định, sai định dạng, page âm và size vượt giới hạn được xử lý theo đúng HTTP contract.
-- **Application test:** xác minh query object được kiểm tra, tiêu chí và thông tin trang được chuyển đúng cho search port, trường tùy chọn được truyền đúng.
-- **Repository integration test:** xác minh filter kết hợp, sort whitelist, trang đầu/trang cuối, trang rỗng, tổng số bản ghi và thứ tự ổn định.
-- **Mapper/projection test:** xác minh response không thiếu trường bắt buộc, trường tùy chọn có đúng ý nghĩa và không vô tình kích hoạt truy vấn không cần thiết.
-- **Compatibility test:** giữ ví dụ request/response đại diện để phát hiện thay đổi ngoài dự kiến khi hợp đồng được chỉnh sửa.
+- **Controller/API tests:** verify missing, default, and malformed parameters, negative pages, and oversized page limits are handled per the HTTP contract.
+- **Application tests:** verify the query object is validated, criteria and pagination details are passed accurately to the search port, and optional field flags propagate correctly.
+- **Repository integration tests:** verify combined filters, sort allowlisting, first/last pages, empty pages, total counts, and deterministic ordering.
+- **Mapper/projection tests:** verify responses do not omit required fields, optional fields carry exact meanings, and unnecessary queries are not accidentally triggered.
+- **Compatibility tests:** keep representative request/response examples to catch unintended changes when contracts are edited.
 
-Với cursor pagination, cần kiểm thử việc lấy trang tiếp theo, cursor không hợp lệ, cursor gắn với bộ lọc khác và bản ghi có cùng giá trị sort chính. Với dữ liệu thay đổi đồng thời, cần xác định và kiểm tra mức nhất quán mà sản phẩm cam kết.
+For cursor pagination, test fetching the next page, invalid cursors, cursors tied to different filters, and records sharing the same primary sort value. For concurrently changing data, define and test the consistency guarantees the product promises.
 
-## 11. Checklist thiết kế
+## 11. Design checklist
 
-Trước khi hoàn tất hợp đồng tìm kiếm, hãy trả lời:
+Before finalizing a search contract, answer:
 
-1. Tên, kiểu và ý nghĩa của từng bộ lọc là gì? Giá trị vắng mặt có nghĩa gì?
-2. Chỉ số trang bắt đầu từ 0 hay 1? Kích thước mặc định và tối đa là bao nhiêu?
-3. Thứ tự mặc định và tiêu chí phụ bảo đảm sắp xếp ổn định là gì?
-4. Caller cần tổng số bản ghi hay chỉ cần biết còn trang tiếp theo?
-5. Offset có đủ hiệu năng hay cần cursor? Cursor gắn với filter và sort như thế nào?
-6. Trường response nào luôn có, trường nào tùy chọn, và khác biệt giữa thiếu trường với `null` là gì?
-7. Trường tùy chọn có ảnh hưởng đến quyền truy cập hoặc chi phí truy vấn không?
-8. Hợp đồng giữa các tầng có tránh lộ HTTP, JPA entity và kiểu framework không?
-9. Các mặc định, giới hạn, lỗi và thay đổi tương thích đã được kiểm thử chưa?
+1. What are the name, type, and meaning of each filter? What does an absent value mean?
+2. Does page indexing start at 0 or 1? What are the default and maximum page sizes?
+3. What are the default sort order and secondary tie-breaker ensuring deterministic sorting?
+4. Does the caller need total record counts or only whether a next page exists?
+5. Is offset performant enough, or is a cursor needed? How does the cursor bind to filters and sort order?
+6. Which response fields are always present, which are optional, and what is the difference between an omitted field and `null`?
+7. Do optional fields affect access permissions or query costs?
+8. Do interlayer contracts avoid exposing HTTP, JPA entities, and framework types?
+9. Have defaults, limits, errors, and compatibility changes been tested?
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-Hợp đồng tìm kiếm, phân trang và trường dữ liệu tùy chọn phải mô tả rõ ý nghĩa của filter, page, size, sort, metadata và giá trị vắng mặt. Tầng trình bày chuyển request thành query có kiểu; tầng ứng dụng xác thực và điều phối; cổng tìm kiếm biểu diễn nhu cầu độc lập với framework; adapter ánh xạ sang truy vấn lưu trữ và projection; response DTO định nghĩa dữ liệu công khai. Offset phù hợp với nhiều danh sách thông thường, cursor hữu ích cho tập dữ liệu lớn hoặc thay đổi liên tục. Hãy dùng sort ổn định, giới hạn kích thước, whitelist trường sắp xếp, kiểm soát dữ liệu tùy chọn và kiểm thử hợp đồng ở từng ranh giới. Các lựa chọn phải dựa trên nhu cầu thực tế và giữ tương thích với caller hiện có.
+Search, pagination, and optional data contracts must clearly specify the semantics of filters, page, size, sort, metadata, and absent values. Presentation converts requests into typed queries; application validates and orchestrates; search ports express requirements independently of frameworks; adapters map to storage queries and projections; response DTOs define exposed data. Offset fits many standard lists, while cursors are helpful for large or rapidly changing datasets. Use deterministic sorting, size limits, sort field allowlists, controlled optional data, and contract tests at each boundary. Choices should be grounded in actual requirements while maintaining compatibility with existing callers.

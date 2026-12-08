@@ -1,33 +1,33 @@
-# Thao tác nguyên tử, tính hiển thị và thứ tự quan sát dữ liệu
+# Atomic Operations, Visibility, and Data Observation Ordering
 
-Trong module **Computer Science System Foundations**, đồng bộ giúp người học hiểu cách các luồng và tiến trình phối hợp khi cùng truy cập tài nguyên. Khi nhiều lõi CPU cùng chạy, một luồng có thể cập nhật dữ liệu trong lúc luồng khác đang đọc. Để chương trình đồng thời đúng, ta cần biết một thao tác có được thực hiện như một đơn vị không thể bị chia cắt hay không, dữ liệu do một luồng ghi có được luồng khác quan sát đúng lúc hay không, và thứ tự các thao tác có được bảo đảm hay không.
+In the **Computer Science System Foundations** module, synchronization helps learners understand how threads and processes coordinate when accessing shared resources. When multiple CPU cores run concurrently, one thread may update data while another thread is reading it. For a concurrent program to be correct, we need to know whether an operation is executed as an indivisible unit, whether data written by one thread is observed by another thread in time, and whether the order of operations is guaranteed.
 
-Ba ý tưởng này thường được gọi là **tính nguyên tử** (*atomicity*), **tính hiển thị** (*visibility*) và **thứ tự bộ nhớ** (*memory ordering*). Chúng liên quan chặt chẽ nhưng không thay thế cho nhau. Một phép tăng bộ đếm có thể nguyên tử mà không công bố dữ liệu khác; một giá trị có thể được đọc đúng nhưng các thao tác trên nhiều biến vẫn bị quan sát theo thứ tự không mong đợi. Hiểu mô hình bộ nhớ giúp chọn đúng giữa atomic, mutex và các cơ chế đồng bộ khác.
+These three ideas are commonly called **atomicity**, **visibility**, and **memory ordering**. They are closely related but do not substitute for one another. A counter increment can be atomic without publishing other data; a value can be read accurately while operations across multiple variables are still observed in an unexpected order. Understanding the memory model helps choose appropriately between atomics, mutexes, and other synchronization mechanisms.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích tính nguyên tử và phân biệt phép ghi đơn lẻ với thao tác đọc-sửa-ghi.
-- Trình bày vì sao truy cập đồng thời dữ liệu không được đồng bộ có thể tạo data race.
-- Giải thích ý nghĩa thực tế của tính hiển thị và quan hệ `happens-before`.
-- Mô tả vì sao trình biên dịch và CPU có thể thay đổi thứ tự thực thi khi vẫn bảo toàn hành vi đơn luồng.
-- Phân biệt `relaxed`, `acquire`, `release` và `sequentially consistent` trong C++.
-- Chọn atomic hoặc mutex tùy theo bất biến và quan hệ giữa các dữ liệu cần bảo vệ.
-- Nhận biết các nhầm lẫn phổ biến về atomic, cache, `volatile` và memory barrier.
+- Explain atomicity and distinguish a single write from a read-modify-write operation.
+- Explain why concurrent access to unsynchronized data can create a data race.
+- Explain the practical meaning of visibility and the `happens-before` relation.
+- Describe why compilers and CPUs can reorder execution while preserving single-threaded behavior.
+- Distinguish `relaxed`, `acquire`, `release`, and `sequentially consistent` in C++.
+- Choose atomics or mutexes depending on the invariant and relationships among protected data.
+- Recognize common misconceptions about atomics, caches, `volatile`, and memory barriers.
 
-## 1. Vì sao cần mô hình bộ nhớ cho chương trình đồng thời?
+## 1. Why Is a Memory Model Needed for Concurrent Programs?
 
-Trong chương trình đơn luồng, lập trình viên thường suy nghĩ theo thứ tự câu lệnh trong mã nguồn. Với nhiều luồng, mỗi luồng có thể chạy trên một lõi khác nhau, và hệ thống có thể xen kẽ các thao tác của chúng. Ngoài ra, trình biên dịch và bộ xử lý có thể tối ưu hóa hoặc sắp xếp lại thao tác khi điều đó không làm thay đổi kết quả quan sát được trong ngữ cảnh đơn luồng.
+In a single-threaded program, programmers typically reason according to the order of statements in source code. With multiple threads, each thread may run on a different core, and the system may interleave their operations. Additionally, compilers and processors can optimize or reorder operations when doing so does not change the observable results in a single-threaded context.
 
-Ví dụ, một luồng thực hiện:
+For example, one thread executes:
 
 ```cpp
 data = 42;
 ready = true;
 ```
 
-Luồng khác thực hiện:
+Another thread executes:
 
 ```cpp
 if (ready) {
@@ -35,23 +35,23 @@ if (ready) {
 }
 ```
 
-Người viết có thể mong đợi rằng nếu luồng thứ hai thấy `ready == true`, nó cũng sẽ thấy `data == 42`. Nhưng nếu hai biến được truy cập đồng thời mà không có cơ chế đồng bộ phù hợp, chương trình không có bảo đảm đó. Trong C++, các truy cập xung đột không được đồng bộ có thể tạo **data race**, và data race dẫn đến hành vi không xác định (*undefined behavior*).
+The author might expect that if the second thread sees `ready == true`, it will also see `data == 42`. However, if both variables are accessed concurrently without an appropriate synchronization mechanism, the program has no such guarantee. In C++, unsynchronized conflicting accesses can create a **data race**, and a data race leads to *undefined behavior*.
 
-Mô hình bộ nhớ của ngôn ngữ lập trình xác định những bảo đảm nào được tạo ra khi các luồng giao tiếp. Nó giúp lập trình viên không phải dựa vào giả định về một CPU cụ thể, kích thước phép ghi hay cách cache hoạt động ở một máy nhất định.
+A programming language's memory model defines what guarantees are provided when threads communicate. It spares programmers from relying on assumptions about a specific CPU, write sizes, or how caches operate on a particular machine.
 
-## 2. Tính nguyên tử là gì?
+## 2. What Is Atomicity?
 
-Một thao tác **nguyên tử** (*atomic operation*) được quan sát như một đơn vị không thể bị chia nhỏ bởi các thao tác xung đột khác trên cùng đối tượng. Đối với các luồng khác, thao tác nguyên tử có hiệu lực như một sự kiện đơn lẻ theo quy tắc của mô hình bộ nhớ.
+An **atomic operation** is observed as a unit that cannot be split apart by other conflicting operations on the same object. To other threads, an atomic operation takes effect as a single event according to the rules of the memory model.
 
-Điều này đặc biệt quan trọng với thao tác **đọc-sửa-ghi** (*read-modify-write*). Một biểu thức như `counter++` trên biến số nguyên thông thường thường gồm các bước:
+This is especially important for **read-modify-write** operations. An expression like `counter++` on an ordinary integer variable usually consists of several steps:
 
-1. Đọc giá trị hiện tại của `counter`.
-2. Tính giá trị mới bằng giá trị cũ cộng một.
-3. Ghi giá trị mới trở lại bộ nhớ.
+1. Read the current value of `counter`.
+2. Compute the new value as the old value plus one.
+3. Write the new value back to memory.
 
-Nếu hai luồng cùng tăng biến từ giá trị `10`, cả hai có thể đọc `10`, cùng tính `11`, rồi cùng ghi `11`. Kết quả cuối chỉ tăng một đơn vị dù có hai yêu cầu tăng. Đây là lỗi mất cập nhật (*lost update*).
+If two threads concurrently increment the variable from `10`, both may read `10`, both compute `11`, and both write `11`. The final result only increases by one despite two increment requests. This is a *lost update* bug.
 
-Trong C++, có thể dùng `std::atomic` để thực hiện thao tác nguyên tử trên một đối tượng:
+In C++, `std::atomic` can be used to perform atomic operations on an object:
 
 ```cpp
 #include <atomic>
@@ -63,33 +63,33 @@ void record_event() {
 }
 ```
 
-`fetch_add` là thao tác đọc-sửa-ghi nguyên tử. Nếu nhiều luồng cùng gọi hàm, mỗi lần tăng đều được tính vào giá trị của `counter`. Với ví dụ bộ đếm độc lập này, `memory_order_relaxed` đủ để bảo đảm tính nguyên tử của bộ đếm; bài học về thứ tự bộ nhớ sẽ giải thích vì sao.
+`fetch_add` is an atomic read-modify-write operation. If multiple threads call the function concurrently, every increment is accounted for in `counter`. For this independent counter example, `memory_order_relaxed` suffices to guarantee the counter's atomicity; the section on memory ordering will explain why.
 
-### Nguyên tử không có nghĩa là luôn chạy bằng một lệnh CPU
+### Atomic Does Not Mean Always Executed in a Single CPU Instruction
 
-Một API atomic bảo đảm ngữ nghĩa theo mô hình bộ nhớ của ngôn ngữ. Tùy loại dữ liệu, kiến trúc và nền tảng, trình biên dịch có thể dùng một lệnh phần cứng chuyên dụng hoặc một cơ chế hỗ trợ khác. Không phải mọi kiểu atomic đều được bảo đảm *lock-free*. Vì vậy, không nên suy luận rằng cứ dùng `std::atomic` là thao tác luôn nhanh hơn mutex.
+An atomic API guarantees semantics according to the language's memory model. Depending on the data type, architecture, and platform, the compiler may use a dedicated hardware instruction or another supporting mechanism. Not every atomic type is guaranteed to be *lock-free*. Therefore, one should not assume that using `std::atomic` is always faster than a mutex.
 
-Tính nguyên tử cũng thường gắn với **một đối tượng atomic cụ thể**. Hai phép ghi nguyên tử trên hai biến riêng không tự động trở thành một giao dịch duy nhất. Nếu một bất biến liên quan đến nhiều trường, cần xem xét cơ chế bảo vệ toàn bộ quan hệ đó.
+Atomicity also typically applies to **a specific atomic object**. Two atomic writes to two separate variables do not automatically become a single transaction. If an invariant involves multiple fields, a mechanism protecting that entire relationship must be considered.
 
-## 3. Tính hiển thị và data race
+## 3. Visibility and Data Races
 
-Trong giao tiếp giữa các luồng, **tính hiển thị** (*visibility*) nói đến việc một luồng có thể quan sát những cập nhật mà luồng khác đã thực hiện theo đúng quy tắc đồng bộ hay không. Đây không đơn giản là câu chuyện “dữ liệu đã được ghi xuống RAM chưa”. CPU có cache, trình biên dịch có thể giữ giá trị trong thanh ghi, và kiến trúc có các quy tắc riêng về thứ tự quan sát. Mô hình bộ nhớ của ngôn ngữ xác định cách các luồng được phép quan sát các thao tác đó.
+In inter-thread communication, **visibility** refers to whether one thread can observe updates made by another thread according to synchronization rules. This is not simply a matter of "has the data been written down to RAM yet?". CPUs have caches, compilers can keep values in registers, and architectures have their own rules regarding observation order. The language's memory model specifies how threads are permitted to observe those operations.
 
-Trong C++, hai hành động xung đột trên cùng một vị trí nhớ, thuộc các luồng khác nhau, có ít nhất một hành động không nguyên tử và không được sắp thứ tự bằng quan hệ `happens-before` sẽ tạo data race. Data race khiến hành vi chương trình không xác định. Việc một biến có vẻ được đọc hoặc ghi bằng một thao tác máy đơn lẻ không tự loại bỏ data race.
+In C++, two conflicting actions on the same memory location, belonging to different threads, where at least one action is non-atomic and they are not ordered by a `happens-before` relation, create a data race. A data race makes program behavior undefined. The fact that a variable appears to be read or written by a single machine operation does not automatically eliminate a data race.
 
-Ví dụ sau không an toàn:
+The following example is unsafe:
 
 ```cpp
 int data = 0;
 bool ready = false;
 
-// Luồng A
+// Thread A
 void producer() {
     data = 42;
     ready = true;
 }
 
-// Luồng B
+// Thread B
 void consumer() {
     if (ready) {
         use(data);
@@ -97,58 +97,58 @@ void consumer() {
 }
 ```
 
-Hai luồng có thể truy cập `ready` đồng thời, trong đó có thao tác ghi, nên bản thân `ready` có data race. `data` cũng có thể được ghi ở luồng A và đọc ở luồng B mà không có quan hệ đồng bộ, tạo thêm data race. Thứ tự câu lệnh trong từng hàm không tạo ra bảo đảm giữa hai luồng.
+Both threads can access `ready` concurrently, including a write operation, so `ready` itself has a data race. `data` can also be written in Thread A and read in Thread B without a synchronization relation, creating another data race. Statement order within each function creates no guarantee between the two threads.
 
-Chỉ đổi `ready` thành atomic với memory order relaxed cũng chưa đủ:
+Merely changing `ready` to atomic with relaxed memory order is still not enough:
 
 ```cpp
 int data = 0;
 std::atomic<bool> ready{false};
 
-// Luồng A
+// Thread A
 void producer() {
     data = 42;
     ready.store(true, std::memory_order_relaxed);
 }
 
-// Luồng B
+// Thread B
 void consumer() {
     if (ready.load(std::memory_order_relaxed)) {
-        use(data); // vẫn không có đồng bộ bảo vệ data
+        use(data); // still no synchronization protecting data
     }
 }
 ```
 
-Biến `ready` giờ được truy cập nguyên tử, nhưng `relaxed` không tạo quan hệ đồng bộ để công bố `data`. Việc đọc và ghi `data` vẫn không được sắp thứ tự bằng `happens-before`; nếu xảy ra đồng thời, chúng vẫn tạo data race.
+The `ready` variable is now accessed atomically, but `relaxed` does not establish a synchronization relation to publish `data`. Reading and writing `data` are still not ordered by `happens-before`; if they occur concurrently, they still create a data race.
 
-## 4. Quan hệ happens-before
+## 4. The `happens-before` Relation
 
-Trong C++, **sequenced-before** mô tả thứ tự giữa các thao tác trong một luồng theo quy tắc của ngôn ngữ. **Synchronizes-with** mô tả một số quan hệ đồng bộ giữa các luồng, chẳng hạn một thao tác ghi `release` và một thao tác đọc `acquire` đọc được giá trị do thao tác release đó công bố. Từ các quan hệ này, mô hình bộ nhớ hình thành quan hệ **happens-before** (*xảy ra trước*).
+In C++, **sequenced-before** describes the order between operations within a single thread according to language rules. **Synchronizes-with** describes certain synchronization relations between threads, such as a `release` write and an `acquire` read that observes the value published by that release. From these relations, the memory model forms the **happens-before** relation.
 
-Nếu thao tác A *happens-before* thao tác B, các bảo đảm của mô hình bộ nhớ yêu cầu B quan sát A theo quan hệ đó. Có thể hình dung:
+If operation A *happens-before* operation B, the memory model's guarantees require B to observe A according to that relation. This can be visualized as:
 
 ```text
-Luồng producer                       Luồng consumer
+Producer thread                        Consumer thread
 ----------------                       ----------------
-ghi payload = 42
+write payload = 42
       |
       | sequenced-before
       v
-ready.store(true, release)  ------->  ready.load(acquire) đọc true
+ready.store(true, release)  ------->  ready.load(acquire) reads true
                                             |
                                             | sequenced-before
                                             v
-                                      đọc payload
+                                      read payload
 
-       release/acquire tạo synchronizes-with
-       từ đó hình thành happens-before cho payload
+       release/acquire creates synchronizes-with
+       which forms happens-before for payload
 ```
 
-Điểm quan trọng là thao tác acquire phải đọc giá trị được công bố bởi thao tác release (hoặc giá trị thuộc release sequence phù hợp). Chỉ đặt một store release ở đâu đó và một load acquire ở nơi khác không tự động đồng bộ nếu load không đọc giá trị liên quan.
+The key point is that the acquire operation must read the value published by the release operation (or a value in an appropriate release sequence). Merely placing a release store somewhere and an acquire load elsewhere does not automatically synchronize if the load does not read the related value.
 
-## 5. Release và acquire: công bố dữ liệu an toàn
+## 5. Release and Acquire: Safely Publishing Data
 
-Mẫu **release/acquire** thường được dùng khi một luồng chuẩn bị dữ liệu rồi thông báo cho luồng khác rằng dữ liệu đã sẵn sàng.
+The **release/acquire** pattern is commonly used when one thread prepares data and notifies another thread that the data is ready.
 
 ```cpp
 #include <atomic>
@@ -160,34 +160,34 @@ struct Message {
 Message payload;
 std::atomic<bool> ready{false};
 
-// Luồng producer
+// Producer thread
 void producer() {
     payload.value = 42;
     ready.store(true, std::memory_order_release);
 }
 
-// Luồng consumer
+// Consumer thread
 void consumer() {
     while (!ready.load(std::memory_order_acquire)) {
-        // Chờ thông báo dữ liệu sẵn sàng.
+        // Wait for notification that data is ready.
     }
 
-    use(payload.value); // đọc được giá trị đã được công bố
+    use(payload.value); // reads the published value
 }
 ```
 
-Khi `consumer` đọc được `true` từ store release của `producer`, thao tác acquire đồng bộ với thao tác release. Các thao tác ghi `payload.value` trước store release *happens-before* thao tác đọc `payload.value` sau load acquire. Nhờ vậy, `payload` có thể là dữ liệu thông thường, không cần khai báo atomic, với điều kiện các giả định sau được giữ:
+When `consumer` reads `true` from `producer`'s release store, the acquire operation synchronizes with the release operation. The writes to `payload.value` before the release store *happen-before* the read of `payload.value` after the acquire load. Consequently, `payload` can be ordinary data without needing to be declared atomic, provided the following assumptions hold:
 
-- Chỉ producer ghi `payload` trước khi công bố `ready`.
-- Consumer chỉ đọc `payload` sau khi acquire quan sát được thông báo `true`.
-- Không có luồng nào tiếp tục sửa `payload` đồng thời với consumer sau khi công bố.
-- Vòng đời của `payload` và các luồng được quản lý đúng.
+- Only the producer writes `payload` before publishing `ready`.
+- The consumer only reads `payload` after the acquire observes the `true` notification.
+- No thread continues modifying `payload` concurrently with the consumer after publication.
+- The lifetimes of `payload` and the threads are properly managed.
 
-Đây là một cơ chế công bố một lần (*one-time publication*). Nếu cần tái sử dụng bộ đệm cho nhiều thông điệp hoặc có nhiều producer/consumer, phải thiết kế thêm trạng thái, quyền sở hữu và đồng bộ phù hợp; một cờ boolean đơn lẻ có thể không đủ.
+This is a *one-time publication* mechanism. If the buffer needs to be reused for multiple messages or there are multiple producers/consumers, appropriate state, ownership, and synchronization must be designed; a single boolean flag may not suffice.
 
-### Mutex cũng tạo bảo đảm hiển thị
+### Mutexes Also Provide Visibility Guarantees
 
-Mutex không chỉ ngăn hai luồng cùng vào vùng tới hạn. Trong C++, thao tác mở khóa mutex (*unlock*) đồng bộ với thao tác khóa thành công tiếp theo (*lock*) trên cùng mutex. Vì thế, các cập nhật trước khi mở khóa có thể được luồng lấy khóa sau đó quan sát theo quan hệ `happens-before`.
+A mutex does more than prevent two threads from entering a critical section simultaneously. In C++, unlocking a mutex synchronizes with the next successful lock on the same mutex. Thus, updates made before unlocking can be observed by the thread that acquires the lock later under the `happens-before` relation.
 
 ```cpp
 #include <mutex>
@@ -206,43 +206,43 @@ void reader() {
 }
 ```
 
-Miễn là mọi truy cập xung đột đến `shared_value` đều tuân thủ cùng quy tắc khóa, mutex bảo vệ cả tính loại trừ tương hỗ lẫn khả năng quan sát cập nhật. Với trạng thái gồm nhiều trường hoặc cần duy trì một bất biến chung, mutex thường dễ lập luận và bảo trì hơn việc tự xây dựng giao thức atomic.
+As long as all conflicting accesses to `shared_value` follow the same locking rule, the mutex protects both mutual exclusion and update visibility. For multi-field state or maintaining a shared invariant, a mutex is usually easier to reason about and maintain than crafting a custom atomic protocol.
 
-## 6. Thứ tự bộ nhớ (memory ordering)
+## 6. Memory Ordering
 
-**Thứ tự bộ nhớ** xác định những ràng buộc về thứ tự mà các thao tác atomic tạo ra giữa các luồng. Trong một luồng, trình biên dịch và CPU có thể thay đổi thứ tự nội bộ nếu vẫn bảo toàn hành vi được phép quan sát trong chương trình đơn luồng. Khi có giao tiếp giữa các luồng, lập trình viên phải dùng các thao tác đồng bộ để thiết lập những ràng buộc cần thiết.
+**Memory ordering** specifies the ordering constraints that atomic operations establish between threads. Within a single thread, the compiler and CPU can reorder internal operations as long as they preserve the observable behavior allowed in a single-threaded program. When communication occurs between threads, programmers must use synchronization operations to establish the necessary constraints.
 
-Các memory order phổ biến trong C++ gồm:
+Common memory orders in C++ include:
 
-| Memory order | Bảo đảm chính | Trường hợp thường dùng |
+| Memory order | Primary guarantee | Common use cases |
 |---|---|---|
-| `memory_order_relaxed` | Thao tác trên đối tượng atomic vẫn nguyên tử và tuân theo modification order của chính đối tượng đó; không tạo đồng bộ với luồng khác | Bộ đếm thống kê độc lập, nơi không cần công bố dữ liệu khác |
-| `memory_order_release` | Store release công bố các thao tác trước nó trong luồng hiện tại | Producer đánh dấu dữ liệu đã sẵn sàng |
-| `memory_order_acquire` | Load acquire ngăn các thao tác sau nó bị quan sát trước; nếu đọc giá trị được release công bố thì tạo đồng bộ | Consumer nhận thông báo và đọc dữ liệu đã công bố |
-| `memory_order_acq_rel` | Một thao tác đọc-sửa-ghi atomic vừa có tính acquire vừa có tính release | Cập nhật atomic cần nhận trạng thái trước đó và công bố trạng thái mới |
-| `memory_order_seq_cst` | Cung cấp ngữ nghĩa acquire/release thích hợp và đặt các thao tác seq_cst vào một thứ tự tổng thể nhất quán | Khi cần mô hình thứ tự dễ lập luận hơn hoặc mặc định an toàn ban đầu |
+| `memory_order_relaxed` | Operations on the atomic object remain atomic and follow that object's own modification order; creates no synchronization with other threads | Independent statistics counters where no other data needs publishing |
+| `memory_order_release` | A release store publishes operations preceding it in the current thread | Producer marking data as ready |
+| `memory_order_acquire` | An acquire load prevents subsequent operations from being observed before it; creates synchronization if reading a release-published value | Consumer receiving notification and reading published data |
+| `memory_order_acq_rel` | An atomic read-modify-write operation has both acquire and release semantics | Atomic updates needing to receive prior state and publish new state |
+| `memory_order_seq_cst` | Provides appropriate acquire/release semantics and places `seq_cst` operations into a single consistent total order | When an easier-to-reason-about ordering model or safe initial default is needed |
 
-### Relaxed: nguyên tử nhưng không công bố dữ liệu khác
+### Relaxed: Atomic Without Publishing Other Data
 
-`relaxed` vẫn bảo đảm các thao tác trên cùng đối tượng atomic không bị xé nhỏ và có một thứ tự sửa đổi nhất quán riêng cho đối tượng đó. Nhưng nó không tạo quan hệ `synchronizes-with` với thao tác relaxed ở luồng khác và không bảo đảm thứ tự cho dữ liệu thông thường liên quan.
+`relaxed` still guarantees that operations on the same atomic object are not torn and have a consistent modification order for that specific object. However, it creates no `synchronizes-with` relation with relaxed operations in other threads and guarantees no ordering for related ordinary data.
 
-Ví dụ bộ đếm sự kiện ở phần đầu có thể dùng relaxed vì mục tiêu duy nhất là đếm chính xác số lần tăng. Nếu giá trị bộ đếm được dùng để thông báo rằng một cấu trúc dữ liệu khác đã sẵn sàng, cần thêm cơ chế đồng bộ.
+The event counter example at the beginning can use relaxed because its sole goal is accurately counting increments. If the counter value is used to signal that another data structure is ready, additional synchronization is required.
 
-### Acquire/release: tạo quan hệ công bố và tiếp nhận
+### Acquire/Release: Establishing Publication and Consumption Relations
 
-Release thường được dùng ở phía ghi để công bố trạng thái; acquire được dùng ở phía đọc để tiếp nhận trạng thái đó. Khi load acquire đọc giá trị được store release công bố, các thao tác trước release được sắp thứ tự trước những thao tác sau acquire.
+Release is typically used on the writer side to publish state; acquire is used on the reader side to receive that state. When an acquire load reads a value published by a release store, operations before the release are ordered before operations after the acquire.
 
-Acquire/release không tạo một thứ tự tổng thể cho mọi atomic trong toàn hệ thống. Nó chỉ tạo các quan hệ cần thiết thông qua những thao tác liên kết với nhau. Vì vậy, cần xác định chính xác biến nào đóng vai trò tín hiệu và load nào có thể quan sát store tương ứng.
+Acquire/release does not establish a global total order across all atomics in the entire system. It only establishes necessary relations through linked operations. Therefore, one must accurately identify which variable acts as the signal and which loads can observe the corresponding stores.
 
-### Sequentially consistent: thứ tự tổng thể dễ suy luận hơn
+### Sequentially Consistent: An Easier Total Order to Reason About
 
-`memory_order_seq_cst` thường được gọi là thứ tự nhất quán tuần tự. Các thao tác atomic seq_cst tham gia vào một thứ tự tổng thể duy nhất, phù hợp với các quan hệ happens-before. Mô hình này thường dễ suy luận hơn khi nhiều biến atomic cùng tham gia vào một thuật toán.
+`memory_order_seq_cst` is commonly called sequential consistency. `seq_cst` atomic operations participate in a single total order consistent with `happens-before` relations. This model is typically easier to reason about when multiple atomic variables participate in an algorithm.
 
-Đổi lại, thứ tự mạnh hơn có thể hạn chế một số tối ưu hóa và ảnh hưởng hiệu năng. Không nên chọn memory order yếu hơn chỉ vì nghĩ nó nhanh hơn; trước tiên phải xác định thuật toán đúng với thứ tự đó, sau đó mới đo hiệu năng trên môi trường thực tế.
+In return, stronger ordering can restrict certain optimizations and affect performance. One should not pick a weaker memory order simply assuming it is faster; first verify the algorithm is correct under that ordering, then measure performance in a real environment.
 
-## 7. Thứ tự quan sát có thể khác thứ tự mã nguồn
+## 7. Observation Order Can Differ from Source-Code Order
 
-Xét hai biến atomic được khởi tạo bằng `0`:
+Consider two atomic variables initialized to `0`:
 
 ```cpp
 #include <atomic>
@@ -267,19 +267,19 @@ first.join();
 second.join();
 ```
 
-Một kết quả có thể gây ngạc nhiên là `r1 == 0` và `r2 == 0`. Điều này được phép với relaxed ordering. Luồng thứ nhất có thể đọc `y` trước khi quan sát store của luồng thứ hai; luồng thứ hai cũng có thể đọc `x` trước khi quan sát store của luồng thứ nhất. Mỗi đối tượng atomic vẫn tuân theo modification order riêng, nhưng không có một thứ tự tổng thể bắt buộc giữa các thao tác relaxed trên `x` và `y`.
+A potentially surprising outcome is `r1 == 0` and `r2 == 0`. This is permitted under relaxed ordering. The first thread can read `y` before observing the second thread's store; the second thread can also read `x` before observing the first thread's store. Each atomic object still follows its own modification order, but there is no mandatory total order across relaxed operations on `x` and `y`.
 
-Nếu cả bốn thao tác atomic trong ví dụ được đổi thành `memory_order_seq_cst`, kết quả cả hai lần đọc đều bằng `0` không được phép. Thứ tự tổng thể seq_cst phải tôn trọng thứ tự trong từng luồng; giả định cả hai lần đọc thấy `0` sẽ tạo ra một vòng thứ tự mâu thuẫn.
+If all four atomic operations in the example are changed to `memory_order_seq_cst`, the outcome where both reads equal `0` is disallowed. The `seq_cst` total order must respect the order within each thread; assuming both reads see `0` would create a contradictory ordering cycle.
 
-Ví dụ này cho thấy tính nguyên tử của từng biến không đồng nghĩa với một thứ tự quan sát thống nhất cho nhiều biến. Khi thuật toán phụ thuộc vào quan hệ giữa nhiều thao tác, phải chọn memory order tạo ra đủ ràng buộc.
+This example shows that per-variable atomicity does not imply a unified observation order across multiple variables. When an algorithm depends on relationships between multiple operations, a memory order providing sufficient constraints must be chosen.
 
-## 8. Atomic không thay thế mọi mutex
+## 8. Atomics Do Not Replace Every Mutex
 
-Atomic phù hợp khi trạng thái có thể biểu diễn bằng các thao tác nguyên tử được xác định rõ, chẳng hạn bộ đếm, cờ trạng thái hoặc một con trỏ được công bố an toàn. Nhưng một bất biến thường liên quan đến nhiều trường.
+Atomics are suitable when state can be represented by well-defined atomic operations, such as counters, status flags, or a safely published pointer. However, an invariant often spans multiple fields.
 
-Ví dụ, một tài khoản có `balance` và `transaction_count`. Nếu hai trường phải được cập nhật cùng nhau, dùng hai atomic riêng không tự bảo đảm người đọc luôn quan sát được một cặp giá trị nhất quán. Người đọc có thể thấy số dư mới nhưng số giao dịch cũ, hoặc ngược lại.
+For example, an account has `balance` and `transaction_count`. If both fields must be updated together, using two separate atomics does not automatically guarantee readers always observe a consistent pair of values. A reader might see the new balance with the old transaction count, or vice versa.
 
-Với trạng thái nhiều trường, mutex thường là lựa chọn đơn giản:
+For multi-field state, a mutex is usually the simpler choice:
 
 ```cpp
 #include <mutex>
@@ -299,39 +299,39 @@ void apply_transaction(long long amount) {
 }
 ```
 
-Trong ví dụ, cả hai trường được cập nhật dưới cùng một khóa. Mọi luồng đọc cặp trạng thái cũng cần lấy cùng khóa nếu muốn quan sát một snapshot nhất quán. Với cấu trúc dữ liệu lớn hoặc tải cao, có thể cân nhắc thiết kế khác, nhưng phải chứng minh được tính đúng đắn của toàn bộ giao thức.
+In this example, both fields are updated under the same lock. Any thread reading the pair of state values also needs to acquire the same lock to observe a consistent snapshot. For large data structures or high load, alternative designs may be considered, but the correctness of the entire protocol must be proven.
 
-## 9. `volatile` không phải cơ chế đồng bộ luồng
+## 9. `volatile` Is Not a Thread Synchronization Mechanism
 
-Trong C++, từ khóa `volatile` chủ yếu dùng cho các truy cập có tác động quan sát được theo yêu cầu của môi trường, chẳng hạn một số vùng thanh ghi thiết bị hoặc bộ nhớ được thay đổi ngoài luồng thực thi thông thường. `volatile` không làm thao tác đọc-sửa-ghi trở thành nguyên tử, không tạo quan hệ `happens-before` và không ngăn data race giữa các luồng.
+In C++, the `volatile` keyword is primarily used for accesses with observable side effects required by the environment, such as certain device register regions or memory modified outside the normal execution flow. `volatile` does not make read-modify-write operations atomic, does not establish a `happens-before` relation, and does not prevent data races between threads.
 
-Do đó, không thể sửa ví dụ cờ `ready` bằng cách chỉ khai báo `volatile bool ready`. Để đồng bộ giữa các luồng C++, hãy dùng atomic, mutex, condition variable hoặc cơ chế đồng bộ phù hợp khác.
+Therefore, the `ready` flag example cannot be fixed merely by declaring `volatile bool ready`. To synchronize between C++ threads, use atomics, mutexes, condition variables, or other appropriate synchronization primitives.
 
-Lưu ý: ý nghĩa của `volatile` khác nhau giữa các ngôn ngữ. Trong Java, một trường `volatile` có quy tắc hiển thị và thứ tự bộ nhớ được định nghĩa trong Java Memory Model; một lần ghi volatile có thể tạo quan hệ happens-before với lần đọc volatile tương ứng. Tuy vậy, Java `volatile` cũng không làm cho một chuỗi nhiều thao tác như `count++` trở thành phép tăng nguyên tử. Cần dùng các lớp như `AtomicInteger` hoặc khóa khi cần read-modify-write an toàn.
+Note: the meaning of `volatile` differs across languages. In Java, a `volatile` field has visibility and memory ordering rules defined in the Java Memory Model; a volatile write can establish a happens-before relation with a corresponding volatile read. Even so, Java `volatile` also does not make a multi-step sequence like `count++` an atomic increment. Classes like `AtomicInteger` or locks must be used when safe read-modify-write is required.
 
-## 10. Memory barrier và vai trò của compiler/runtime
+## 10. Memory Barriers and the Role of the Compiler/Runtime
 
-**Memory barrier** hoặc **fence** là cơ chế đặt ràng buộc thứ tự giữa các thao tác bộ nhớ. Trong lập trình ứng dụng, thường nên dùng các API atomic và primitive đồng bộ của ngôn ngữ để biểu đạt ràng buộc mong muốn. Trình biên dịch sẽ ánh xạ chúng sang các lệnh và cơ chế phù hợp với kiến trúc đích.
+A **memory barrier** or **fence** is a mechanism that places ordering constraints between memory operations. In application programming, it is usually best to use the language's atomic APIs and synchronization primitives to express desired constraints. The compiler maps them to appropriate instructions and mechanisms for the target architecture.
 
-Không nên tự thêm một lệnh barrier tùy ý rồi giả định chương trình đã an toàn. Fence chỉ có ý nghĩa khi được kết hợp đúng với các thao tác atomic và quan hệ đồng bộ theo mô hình bộ nhớ. Nó không tự biến một biến thông thường thành atomic, cũng không sửa được một thuật toán có bất biến sai.
+One should not arbitrarily insert a barrier instruction and assume the program is safe. A fence is only meaningful when properly combined with atomic operations and synchronization relations according to the memory model. It does not turn an ordinary variable into an atomic one, nor does it fix an algorithm with a broken invariant.
 
-Trong C++, các thao tác atomic và mutex được định nghĩa ở mức ngôn ngữ. Trình biên dịch, runtime và phần cứng phải phối hợp để thực hiện đúng các bảo đảm đó. Lập trình viên nên ưu tiên biểu đạt ý định bằng `std::atomic`, `std::mutex` và các primitive chuẩn thay vì dựa vào giả định về cache hoặc lệnh máy cụ thể.
+In C++, atomic operations and mutexes are defined at the language level. The compiler, runtime, and hardware must cooperate to uphold those guarantees. Programmers should prefer expressing intent using `std::atomic`, `std::mutex`, and standard primitives rather than relying on assumptions about caches or specific machine instructions.
 
-## 11. Cách chọn cơ chế và memory order
+## 11. How to Choose Primitives and Memory Orders
 
-Khi thiết kế giao tiếp giữa các luồng, hãy đi theo các bước:
+When designing inter-thread communication, follow these steps:
 
-1. **Xác định dữ liệu chia sẻ:** liệt kê biến, cấu trúc và những luồng có thể đọc hoặc ghi.
-2. **Phát biểu bất biến:** mô tả điều gì phải luôn đúng sau một thao tác hoàn chỉnh.
-3. **Xác định giao tiếp:** luồng nào công bố dữ liệu, luồng nào nhận thông báo, và thông báo nào xác nhận dữ liệu đã sẵn sàng.
-4. **Chọn primitive:** dùng mutex cho vùng trạng thái nhiều trường hoặc thao tác phức tạp; dùng atomic cho biến độc lập hoặc giao thức atomic đã được thiết kế rõ.
-5. **Chọn memory order:** bắt đầu bằng `seq_cst` khi cần cách suy luận đơn giản; chỉ dùng relaxed hoặc acquire/release khi có thể giải thích rõ các quan hệ cần thiết.
-6. **Kiểm tra data race:** mọi truy cập xung đột đến dữ liệu không atomic phải được sắp thứ tự bằng happens-before hoặc được bảo vệ bởi cơ chế đồng bộ.
-7. **Kiểm tra vòng đời và tiến triển:** bảo đảm không đọc dữ liệu trước khi công bố, không tái sử dụng bộ đệm quá sớm, và không tạo deadlock hoặc chờ vô hạn.
-8. **Đo hiệu năng sau khi đúng:** kiểm tra chi phí khóa, tranh chấp cache line, số lần retry và mức song song trên tải thực tế.
+1. **Identify shared data:** list variables, structures, and which threads can read or write them.
+2. **State the invariant:** describe what must always hold true after a complete operation.
+3. **Identify communication:** which thread publishes data, which thread receives notifications, and which notification confirms the data is ready.
+4. **Choose primitives:** use a mutex for multi-field state regions or complex operations; use atomics for independent variables or well-designed atomic protocols.
+5. **Choose memory orders:** start with `seq_cst` when simple reasoning is needed; only use relaxed or acquire/release when you can clearly explain the required relations.
+6. **Check for data races:** all conflicting accesses to non-atomic data must be ordered by happens-before or protected by a synchronization mechanism.
+7. **Check lifetimes and liveness:** ensure data is not read before publication, buffers are not reused prematurely, and no deadlock or infinite waiting is introduced.
+8. **Measure performance after correctness:** check lock overhead, cache-line contention, retry counts, and concurrency levels under realistic load.
 
-Khi đọc mã đồng thời, đừng chỉ hỏi “biến này có atomic không?”. Hãy hỏi thêm “thao tác nào công bố dữ liệu?”, “thao tác nào nhận dữ liệu?”, “quan hệ happens-before nào được tạo ra?” và “bất biến nào được bảo vệ?”. Những câu hỏi này giúp phát hiện lỗi mà kiểm thử thông thường có thể bỏ sót.
+When reading concurrent code, do not just ask "is this variable atomic?". Ask further: "which operation publishes the data?", "which operation receives the data?", "what happens-before relation is created?", and "which invariant is protected?". These questions help uncover bugs that ordinary testing might miss.
 
-## Ghi nhớ
+## Key Takeaways
 
-Tính nguyên tử bảo đảm một thao tác trên đối tượng atomic không bị chia cắt theo mô hình bộ nhớ. Tính hiển thị và thứ tự quan sát phụ thuộc vào các quan hệ đồng bộ như release/acquire, mutex và happens-before. `relaxed` giữ tính nguyên tử nhưng không công bố dữ liệu khác; acquire/release thiết lập quan hệ giữa thao tác công bố và tiếp nhận; `seq_cst` cung cấp thứ tự tổng thể dễ suy luận hơn. Atomic riêng lẻ không bảo vệ bất biến nhiều trường, và `volatile` trong C++ không thay thế primitive đồng bộ. Hãy xác định dữ liệu chia sẻ, bất biến và quan hệ giao tiếp trước khi chọn cơ chế đồng bộ.
+Atomicity ensures an operation on an atomic object is not torn under the memory model. Visibility and observation order depend on synchronization relations such as release/acquire, mutexes, and happens-before. `relaxed` preserves atomicity without publishing other data; acquire/release establishes a relation between publishing and receiving operations; `seq_cst` provides an easier-to-reason-about total order. Individual atomics do not protect multi-field invariants, and `volatile` in C++ does not replace synchronization primitives. Clearly identify shared data, invariants, and communication relations before choosing a synchronization mechanism.

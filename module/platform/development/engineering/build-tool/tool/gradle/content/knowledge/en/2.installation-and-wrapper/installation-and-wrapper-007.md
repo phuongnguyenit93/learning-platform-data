@@ -1,87 +1,87 @@
-# Kiểm tra checksum bản phân phối và tính toàn vẹn Gradle Wrapper
+# Verifying Distribution Checksums and Gradle Wrapper Integrity
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Sau bài học, bạn có thể: (1) phân biệt tính toàn vẹn của bản phân phối Gradle với tính toàn vẹn của mã khởi chạy Wrapper; (2) ghim checksum SHA-256 của tệp ZIP trong `gradle-wrapper.properties`; (3) tự kiểm tra `gradle-wrapper.jar` trước khi tin tưởng thực thi; (4) đưa việc kiểm tra vào quy trình review và CI; (5) xử lý tình huống checksum không khớp mà không vô hiệu hóa cơ chế bảo vệ.
+After this lesson, you will be able to: (1) distinguish the integrity of the Gradle distribution from the integrity of the Wrapper bootstrap code; (2) pin the ZIP file's SHA-256 checksum in `gradle-wrapper.properties`; (3) independently verify `gradle-wrapper.jar` before trusting execution; (4) integrate verification into code review and CI workflows; (5) handle checksum mismatches without disabling protections.
 
-Bài học thuộc chủ đề **Cài đặt và Wrapper** của **Build Tool Gradle**. Các lệnh minh họa dùng Gradle **9.8.2** chỉ để có một ví dụ thống nhất, với checksum công bố thực tế; dự án đang dùng phiên bản khác phải lấy đúng checksum cho **phiên bản và loại ZIP** mà dự án khai báo. Không cần nâng cấp Gradle chỉ để thực hành kiểm tra.
+This lesson belongs to the **Installation and Wrapper** topic of **Build Tool Gradle**. The illustrative commands use Gradle **9.8.2** solely to provide a consistent example with real published checksums; projects using another version must retrieve the exact checksum for the **version and ZIP type** declared by that project. You do not need to upgrade Gradle just to practice verification.
 
-## 2. Hai thành phần khác nhau phải được xác minh
+## 2. Two Distinct Components Must Be Verified
 
-Một dự án dùng Gradle Wrapper thường commit bốn tệp:
+A project using the Gradle Wrapper typically commits four files:
 
 ```text
-gradlew                              # Script cho Linux/macOS
-gradlew.bat                          # Script cho Windows
-gradle/wrapper/gradle-wrapper.jar    # Mã Java khởi chạy Wrapper
-gradle/wrapper/gradle-wrapper.properties  # URL, phiên bản và tùy chọn tải Gradle
+gradlew                              # Script for Linux/macOS
+gradlew.bat                          # Script for Windows
+gradle/wrapper/gradle-wrapper.jar    # Java code that bootstraps the Wrapper
+gradle/wrapper/gradle-wrapper.properties  # URL, version, and Gradle download options
 ```
 
-Chuỗi thực thi về cơ bản là:
+The basic execution chain is:
 
 ```text
-Developer/CI chạy ./gradlew
+Developer/CI runs ./gradlew
        |
        v
 gradlew -> gradle-wrapper.jar
        |
        v
-Đọc gradle-wrapper.properties
+Reads gradle-wrapper.properties
        |
        v
-Tải gradle-<version>-bin.zip (nếu chưa có bản phân phối hợp lệ trong cache)
+Downloads gradle-<version>-bin.zip (if no valid distribution is cached)
        |
        v
-Đối chiếu SHA-256 của ZIP với distributionSha256Sum (nếu được cấu hình)
+Compares ZIP SHA-256 against distributionSha256Sum (if configured)
        |
        v
-Giải nén/chạy Gradle -> cấu hình và thực thi build
+Extracts/runs Gradle -> configures and executes build
 ```
 
-| Đối tượng | Nằm ở đâu | Cách xác minh | Rủi ro nếu bỏ qua |
+| Artifact | Where it resides | How to verify | Risk if skipped |
 | --- | --- | --- | --- |
-| Bản phân phối Gradle (ZIP) | Được tải từ `distributionUrl`, thường cache dưới `GRADLE_USER_HOME/wrapper/dists` | Ghim `distributionSha256Sum` | ZIP bị thay đổi/hỏng nhưng vẫn được sử dụng |
-| Wrapper JAR | `gradle/wrapper/gradle-wrapper.jar` trong repository | So SHA-256 của JAR với checksum do Gradle công bố hoặc dùng CI validation | Mã JAR lạ có thể chạy **trước** khi cơ chế kiểm tra ZIP phát huy tác dụng |
-| Script và cấu hình Wrapper | `gradlew`, `gradlew.bat`, `gradle-wrapper.properties` | Review diff, nguồn phát hành, URL và hash trong PR | Script/URL/hash bị sửa đồng thời, chuyển hướng luồng tin cậy |
+| Gradle distribution (ZIP) | Downloaded from `distributionUrl`, typically cached under `GRADLE_USER_HOME/wrapper/dists` | Pin `distributionSha256Sum` | Altered or corrupted ZIP gets used anyway |
+| Wrapper JAR | `gradle/wrapper/gradle-wrapper.jar` in the repository | Compare JAR SHA-256 against checksum published by Gradle or use CI validation | Arbitrary JAR code can run **before** the ZIP verification check takes effect |
+| Wrapper scripts and config | `gradlew`, `gradlew.bat`, `gradle-wrapper.properties` | Review diffs, release source, URLs, and hashes in PRs | Scripts/URL/hash modified together, redirecting trust |
 
-**Điểm cốt lõi:** `distributionSha256Sum` xác minh **ZIP được tải về**, không kiểm tra `gradle-wrapper.jar`, script khởi chạy hay mã build. Bản thân JAR cũng không tự chứng minh rằng nó đáng tin.
+**Core takeaway:** `distributionSha256Sum` verifies the **downloaded ZIP**, not `gradle-wrapper.jar`, launcher scripts, or build logic. Nor does the JAR prove its own trustworthiness.
 
-## 3. Kiểm tra checksum SHA-256 của bản phân phối
+## 3. Verifying the Distribution SHA-256 Checksum
 
-### 3.1. Nguồn checksum đáng tin
+### 3.1. Trusted Checksum Sources
 
-Trước tiên, đọc `distributionUrl` trong `gradle/wrapper/gradle-wrapper.properties`. Từ URL, xác định **chính xác phiên bản** và loại bản phân phối `-bin` hay `-all`. Sau đó đối chiếu SHA-256 với trang chính thức:
+First, read `distributionUrl` in `gradle/wrapper/gradle-wrapper.properties`. From the URL, identify the **exact version** and distribution type (`-bin` or `-all`). Then match the SHA-256 against official pages:
 
-- Danh mục checksum: https://gradle.org/release-checksums/
-- Tệp checksum đi kèm ZIP: `https://services.gradle.org/distributions/gradle-<version>-bin.zip.sha256` (đổi `-bin` thành `-all` nếu phù hợp).
+- Checksum directory: https://gradle.org/release-checksums/
+- Accompanying ZIP checksum file: `https://services.gradle.org/distributions/gradle-<version>-bin.zip.sha256` (change `-bin` to `-all` if appropriate).
 
-`-bin` và `-all` **không có cùng checksum**. Không dùng mã hash của một phiên bản cho phiên bản khác; không sao chép hash không rõ nguồn hoặc hash nằm ngay trên máy chủ không đáng tin mà bạn đang điều tra. SHA-256 chỉ có ý nghĩa bảo mật khi giá trị kỳ vọng được lấy/xác nhận từ nguồn đáng tin.
+`-bin` and `-all` **do not have the same checksum**. Never reuse a hash from one version for another; never copy a hash from an unknown source or from the very untrusted server you are investigating. SHA-256 provides security value only when the expected value comes from or is confirmed against a trusted source.
 
-### 3.2. Ghim checksum trong properties
+### 3.2. Pinning the Checksum in Properties
 
-Ví dụ về những dòng có liên quan trong `gradle/wrapper/gradle-wrapper.properties`:
+Example of the relevant lines in `gradle/wrapper/gradle-wrapper.properties`:
 
 ```properties
 distributionUrl=https\://services.gradle.org/distributions/gradle-9.8.2-bin.zip
 distributionSha256Sum=21bd5da2de49b642904077f38c0efdc7778e92b3ed0889392dca61b97e389607
 ```
 
-Đây là checksum **của ZIP 9.8.2-bin** được Gradle công bố; các thuộc tính Wrapper khác của dự án vẫn được giữ nguyên. Trường `distributionUrl` thường viết `https\://` trong tệp Java properties do dấu `:` được escape. `distributionSha256Sum` là chuỗi 64 ký tự hex; đây không phải mật khẩu hay chữ ký số.
+This is the checksum **for the 9.8.2-bin ZIP** published by Gradle; other Wrapper properties of the project remain untouched. The `distributionUrl` field is usually written with `https\://` in Java properties files because `:` is escaped. `distributionSha256Sum` is a 64-character hex string; it is neither a password nor a digital signature.
 
-Có thể cập nhật Wrapper trong một repository đã được tin cậy bằng lệnh tương ứng của `wrapper` task:
+You can update the Wrapper in an already-trusted repository with the corresponding `wrapper` task command:
 
 ```bash
 gradle wrapper --gradle-version 9.8.2 --distribution-type bin \
   --gradle-distribution-sha256-sum 21bd5da2de49b642904077f38c0efdc7778e92b3ed0889392dca61b97e389607
 ```
 
-Lệnh trên dùng một bản cài `gradle` đã được tin cậy để tạo/cập nhật cấu hình. Nếu chỉ thay phiên bản phân phối, JAR Wrapper có thể vẫn thuộc phiên bản Gradle dùng để chạy task; quy trình nâng cấp đầy đủ có thể cần chạy `wrapper` task lần nữa bằng bản Gradle mới **sau khi đã xác minh thành phần khởi chạy**. Sau nâng cấp phải kiểm tra lại JAR, script, URL và checksum, thay vì giả định tất cả tự đồng bộ.
+This command uses a trusted `gradle` installation to generate/update configuration. If only the distribution version changed, the Wrapper JAR may still come from the Gradle version used to run the task; a full upgrade may require running the `wrapper` task a second time with the new Gradle **after verifying the bootstrapper**. After upgrading, re-verify the JAR, scripts, URL, and checksum rather than assuming everything synced automatically.
 
-### 3.3. Khi nào Gradle tự đối chiếu?
+### 3.3. When Does Gradle Verify It Automatically?
 
-Nếu `distributionSha256Sum` được cấu hình, Wrapper so SHA-256 của tệp ZIP **khi tải bản phân phối mới**. Nếu khác nhau, nó báo lỗi xác minh và không tiếp tục dùng ZIP vừa tải. Khi bản phân phối đã có trong cache và được đánh dấu hợp lệ, những lần chạy tiếp theo **không nhất thiết tải lại hoặc tính lại checksum**. Việc thêm hash hôm nay vì thế không chứng minh các bản Gradle đã tồn tại trong cache trước đó từng được kiểm tra.
+If `distributionSha256Sum` is configured, the Wrapper compares the ZIP's SHA-256 **when downloading a new distribution**. If they differ, it raises a verification failure and refuses to use the downloaded ZIP. Once a distribution is cached and marked valid, subsequent runs **do not necessarily re-download or recompute the checksum**. Adding a hash today therefore does not prove that Gradle distributions already sitting in the cache earlier were ever checked.
 
-Để quan sát lần tải/xác minh mới mà không xóa cache đang dùng, có thể đặt thư mục Gradle user home tạm thời. Ví dụ Linux/macOS, chỉ chạy **sau** khi đã xác minh script/JAR của dự án:
+To observe a fresh download/verification without deleting your active cache, set a temporary Gradle user home directory. Linux/macOS example, run **only after** verifying the project's scripts/JAR:
 
 ```bash
 tmp_gradle_home="$(mktemp -d)"
@@ -89,11 +89,11 @@ GRADLE_USER_HOME="$tmp_gradle_home" ./gradlew --version
 rm -rf "$tmp_gradle_home"
 ```
 
-Dòng đầu tạo cache riêng; dòng thứ hai buộc Wrapper tải phân phối vào cache đó và đối chiếu checksum đã ghim; dòng cuối xóa **đúng thư mục tạm vừa tạo** sau khi chạy xong. Nếu lệnh trước gặp lỗi, hãy dọn thư mục tạm khi đã kiểm tra đường dẫn. Việc tải có thể cần mạng. Không kiểm tra dự án chưa tin cậy bằng cách chạy `./gradlew` trước bước xác minh.
+The first line creates an isolated cache; the second forces the Wrapper to download the distribution into that cache and check the pinned checksum; the last deletes **that exact temporary directory** afterward. If the earlier command fails, clean up the temp directory once you've inspected the path. Downloading may require network access. Never inspect an untrusted project by running `./gradlew` before verification.
 
-### 3.4. Kiểm tra thủ công ZIP đã tải
+### 3.4. Manually Checking a Downloaded ZIP
 
-Khi có một ZIP cụ thể để điều tra, tính hash trên **các byte của chính ZIP đó**:
+When investigating a specific ZIP file, compute the hash over the **bytes of that ZIP itself**:
 
 ```bash
 sha256sum gradle-9.8.2-bin.zip             # Linux
@@ -104,19 +104,19 @@ shasum -a 256 gradle-9.8.2-bin.zip        # macOS
 (Get-FileHash .\gradle-9.8.2-bin.zip -Algorithm SHA256).Hash.ToLowerInvariant()
 ```
 
-Với ZIP chính thức đúng ví dụ, digest phải là `21bd5da2de49b642904077f38c0efdc7778e92b3ed0889392dca61b97e389607`. Hash khác nghĩa là tệp không khớp với bản đã ghim; **dừng sử dụng và tìm nguyên nhân**, không tự sửa giá trị kỳ vọng theo tệp lạ.
+For the official ZIP in this example, the digest must be `21bd5da2de49b642904077f38c0efdc7778e92b3ed0889392dca61b97e389607`. Any other hash means the file does not match the pinned release; **stop using it and investigate the cause**—never alter the expected value to match an unknown file.
 
-## 4. Kiểm tra tính toàn vẹn của gradle-wrapper.jar
+## 4. Verifying the Integrity of `gradle-wrapper.jar`
 
-### 4.1. Tại sao JAR cần kiểm tra độc lập?
+### 4.1. Why Must the JAR Be Checked Independently?
 
-`gradle-wrapper.jar` là binary trong repository, chạy trước khi Gradle tải phân phối và trước nhiều kiểm soát của build. Một PR độc hại có thể thay tệp này ngay cả khi `distributionUrl` và `distributionSha256Sum` vẫn đúng. Vì vậy, **hash của ZIP khớp không suy ra JAR an toàn**.
+`gradle-wrapper.jar` is a binary committed in the repository that executes before Gradle downloads the distribution and before many build-level controls take effect. A malicious PR could swap this file even when `distributionUrl` and `distributionSha256Sum` remain valid. Therefore, **a matching ZIP hash does not imply the JAR is safe**.
 
-Gradle công bố checksum SHA-256 của Wrapper JAR tại https://gradle.org/release-checksums/. Hãy đối chiếu với bản chính thức phù hợp. Nếu JAR được tạo bởi bản Gradle khác với phiên bản đích trong `distributionUrl`, cần xác định nguồn tạo JAR trước khi kết luận có xâm phạm. Một số bản phát hành có thể có JAR giống nhau và cùng hash. Với các phiên bản Gradle cũ 3.3–4.0.2, không có cùng bảo đảm về JAR tái lập như những bản hiện đại; cần thận trọng hơn.
+Gradle publishes SHA-256 checksums for the Wrapper JAR at https://gradle.org/release-checksums/. Compare against the corresponding official release. If the JAR was generated by a different Gradle version than the target version in `distributionUrl`, identify which version produced the JAR before assuming compromise. Some releases share identical JARs and thus the same hash. Older Gradle versions (3.3–4.0.2) do not offer the same reproducible JAR guarantees as modern versions; exercise extra caution with those.
 
-### 4.2. Linux: so hash với checksum phát hành
+### 4.2. Linux: Comparing Hash Against Published Checksum
 
-Ví dụ này giả định Wrapper JAR đã được cập nhật từ bản phát hành **9.8.2**. Chạy ở thư mục gốc dự án:
+This example assumes the Wrapper JAR was updated from release **9.8.2**. Run in the project root directory:
 
 ```bash
 expected="$(curl -fsSL https://services.gradle.org/distributions/gradle-9.8.2-wrapper.jar.sha256 | tr -d '[:space:]')"
@@ -130,17 +130,17 @@ else
 fi
 ```
 
-Nếu JAR hợp lệ, output do đoạn script tự in:
+If the JAR is valid, the script prints:
 
 ```text
 Wrapper JAR: OK
 ```
 
-Đây là kết quả **có điều kiện khi hai giá trị bằng nhau**, không phải output được bảo đảm cho mọi repository. Trên macOS, thay `sha256sum gradle/wrapper/gradle-wrapper.jar` bằng `shasum -a 256 gradle/wrapper/gradle-wrapper.jar`; phần còn lại tương đương.
+This output is **conditional on the two values matching**, not guaranteed for every repository. On macOS, replace `sha256sum gradle/wrapper/gradle-wrapper.jar` with `shasum -a 256 gradle/wrapper/gradle-wrapper.jar`; the rest is equivalent.
 
-### 4.3. Windows PowerShell: so hash với checksum phát hành
+### 4.3. Windows PowerShell: Comparing Hash Against Published Checksum
 
-Chạy ở thư mục gốc dự án:
+Run in the project root directory:
 
 ```powershell
 $expected = [string](Invoke-RestMethod -Uri 'https://services.gradle.org/distributions/gradle-9.8.2-wrapper.jar.sha256')
@@ -152,33 +152,33 @@ if ($actual.ToLowerInvariant() -ne $expected.Trim().ToLowerInvariant()) {
 'Wrapper JAR: OK'
 ```
 
-Hash Wrapper JAR 9.8.2 được Gradle liệt kê là `3b8a25775a69158b5ad2b1d17a80a88dc7b40a352a73eb27d06c612a7ce68e98`. Bạn cũng có thể tính hash của file trên máy rồi tra mục **Wrapper JAR Checksum** trong danh mục chính thức; không nhầm với mục **Binary-only ZIP Checksum** hoặc **Complete ZIP Checksum**.
+The Gradle 9.8.2 Wrapper JAR hash is listed by Gradle as `3b8a25775a69158b5ad2b1d17a80a88dc7b40a352a73eb27d06c612a7ce68e98`. You can also hash the local file and look it up under **Wrapper JAR Checksum** in the official catalog; do not confuse it with **Binary-only ZIP Checksum** or **Complete ZIP Checksum**.
 
-Nếu JAR thuộc một bản phát hành hợp lệ khác, việc so với đúng riêng 9.8.2 có thể báo mismatch dù binary vẫn là Gradle chính thức. Kiểm tra hash trong danh mục tất cả phiên bản, xác định phiên bản tạo JAR, rồi tái tạo/cập nhật Wrapper bằng nguồn tin cậy nếu cần. Nếu hash **không có trong danh mục tương ứng** hoặc nguồn gốc không giải thích được, coi JAR là chưa được xác minh và không chạy nó.
+If the JAR comes from another legitimate release, comparing specifically against 9.8.2 may report a mismatch even though the binary is official Gradle. Check the hash across the full release catalog, identify which version generated the JAR, and regenerate/update the Wrapper from a trusted source if needed. If the hash **does not appear in the catalog** or its origin cannot be explained, treat the JAR as unverified and do not run it.
 
-## 5. Kiểm tra script, URL và thay đổi trong Git
+## 5. Checking Scripts, URLs, and Git Changes
 
-Checksum Wrapper JAR và ZIP không bao phủ `gradlew`, `gradlew.bat`, `gradle-wrapper.properties` hay logic build. Khi nhận PR, trước khi thực thi Wrapper:
+Wrapper JAR and ZIP checksums do not cover `gradlew`, `gradlew.bat`, `gradle-wrapper.properties`, or build logic. When reviewing a PR, before running the Wrapper:
 
-1. Xem thay đổi ở cả bốn tệp Wrapper và lý do nâng cấp; xem binary JAR có bị thay thế bất ngờ không.
-2. Xác nhận `distributionUrl` trỏ đúng phiên bản/loại phân phối và nguồn được tổ chức cho phép, ưu tiên HTTPS.
-3. So `distributionSha256Sum` với nguồn phát hành đáng tin **riêng biệt**; tránh chấp nhận một PR đồng thời thay URL và giá trị hash mà không kiểm chứng.
-4. Kiểm tra `gradle-wrapper.jar` bằng checksum phát hành hay bước CI chuyên dụng.
-5. Review script khởi chạy; nếu script bị sửa khác với output Wrapper task chính thức thì cần giải thích rõ.
-6. Chỉ sau các bước trên mới dùng `./gradlew` hoặc `gradlew.bat` để chạy Gradle.
+1. Inspect changes across all four Wrapper files and the reason for upgrading; check whether the binary JAR changed unexpectedly.
+2. Confirm `distributionUrl` points to the right version/distribution type and an organization-approved source, preferring HTTPS.
+3. Verify `distributionSha256Sum` **independently** against a trusted release source; avoid accepting a PR that changes both the URL and the hash without verification.
+4. Check `gradle-wrapper.jar` using the published checksum or a dedicated CI step.
+5. Review the launcher scripts; any deviation from official `wrapper` task output requires clear explanation.
+6. Only after these checks should you run `./gradlew` or `gradlew.bat` to execute Gradle.
 
-Lệnh hỗ trợ review tại repository đã checkout:
+Helpful commands for reviewing a checked-out repository:
 
 ```bash
 git diff -- gradlew gradlew.bat gradle/wrapper/gradle-wrapper.properties
 git diff --stat -- gradle/wrapper/gradle-wrapper.jar
 ```
 
-`git diff --stat` chỉ cho biết JAR thay đổi; **không thể xác minh nội dung binary**. Với PR, nên xem diff so với nhánh gốc phù hợp, không chỉ so với working tree hiện tại. SHA-256 chứng minh file trùng với một artifact tham chiếu tin cậy; nó không tự chứng minh code bên trong không có lỗ hổng hoặc build script an toàn.
+`git diff --stat` only shows that the JAR changed; **it cannot verify binary contents**. For a PR, diff against the appropriate base branch rather than only the current working tree. SHA-256 proves a file matches a trusted reference artifact; it does not by itself prove the underlying code has no vulnerabilities or that build scripts are safe.
 
-## 6. Tự động kiểm tra trong CI
+## 6. Automated Verification in CI
 
-Với GitHub Actions, `gradle/actions/setup-gradle@v4` có kiểm tra Wrapper JAR tích hợp; khi gặp JAR không nằm trong danh sách hợp lệ, hành động có thể chặn job sớm. Ví dụ tối giản:
+With GitHub Actions, `gradle/actions/setup-gradle@v4` includes built-in Wrapper JAR validation; when encountering a JAR not on the valid list, the action can fail the job early. Minimal example:
 
 ```yaml
 name: Verify Gradle Wrapper
@@ -196,36 +196,36 @@ jobs:
         run: ./gradlew --version
 ```
 
-Bước `setup-gradle` giúp xác thực JAR; bước `./gradlew --version` kiểm tra luồng khởi chạy và bản phân phối theo cấu hình khi cần tải. Pipeline phải chứa `distributionSha256Sum` hợp lệ để xác minh ZIP; **chỉ dùng action kiểm tra JAR không tự bổ sung hash cho ZIP**. Với môi trường CI không dùng GitHub Actions, tạo bước kiểm tra SHA-256 của JAR trước khi chạy `gradlew`, đồng thời bắt buộc cấu hình hash cho distribution. Với CI đã có cache, cần nhớ việc tải từ cache không tương đương kiểm tra lại ZIP ở mọi lần chạy.
+The `setup-gradle` step validates the JAR; `./gradlew --version` tests the bootstrap flow and configured distribution when a download is needed. The pipeline must still have a valid `distributionSha256Sum` to verify the ZIP; **using the JAR-checking action alone does not add a ZIP hash**. In CI environments outside GitHub Actions, add a step to check the JAR's SHA-256 before running `gradlew`, and enforce configuring the distribution hash. With cached CI runners, remember that loading from cache is not equivalent to re-verifying the ZIP on every run.
 
-Mẫu trên tập trung vào Wrapper. Ở dự án thực tế, review quyền của workflow/action, script và build logic theo chính sách bảo mật của tổ chức.
+The template above focuses on the Wrapper. In real projects, review workflow/action permissions, scripts, and build logic according to your organization's security policy.
 
-## 7. Khi checksum không khớp: cách xử lý
+## 7. Handling a Checksum Mismatch
 
-| Hiện tượng | Nguyên nhân cần điều tra | Hướng xử lý đúng |
+| Symptom | Cause to investigate | Proper resolution |
 | --- | --- | --- |
-| Wrapper báo `Verification of Gradle distribution failed` | ZIP bị lỗi/bị thay đổi; sai checksum của version hoặc nhầm `-bin`/`-all` | Đối chiếu URL + checksum chính thức, tìm lỗi đường truyền/mirror, tải lại từ nguồn tin cậy |
-| Mới thêm `distributionSha256Sum` nhưng build dùng cache cũ | Wrapper chỉ kiểm tra khi tải phân phối mới | Dùng cache độc lập để thực hành xác minh tải mới; không coi cache cũ là đã được xác minh |
-| Checksum `gradle-wrapper.jar` không khớp với phiên bản đang khai báo | JAR có thể chưa được tái tạo sau lần nâng cấp, hoặc binary bị sửa | Tra hash thực tế trong danh mục Gradle; nếu không giải thích được thì cô lập, tái tạo từ nguồn đã tin cậy |
-| CI chặn Wrapper JAR | JAR không được nhận diện là artifact hợp lệ, hoặc dùng bản thử nghiệm/legacy | Xác minh nguồn và checksum; nâng cấp hoặc cấu hình theo tài liệu action sau khi chứng minh nguồn gốc |
-| PR vừa sửa `distributionUrl` vừa sửa `distributionSha256Sum` | Có thể là nâng cấp hợp lệ, cũng có thể thay nguồn tải | Review độc lập URL, version, ZIP hash, JAR hash và script |
+| Wrapper reports `Verification of Gradle distribution failed` | ZIP corrupted/altered; wrong version checksum or `-bin`/`-all` mix-up | Cross-check URL + official checksum, investigate network/mirror error, re-download from trusted source |
+| Recently added `distributionSha256Sum` but build uses stale cache | Wrapper verifies only when downloading a new distribution | Use an isolated cache to test fresh download verification; do not treat old cache as verified |
+| `gradle-wrapper.jar` checksum mismatches declared version | JAR may not have been regenerated after an upgrade, or binary was modified | Look up actual hash in Gradle's catalog; if unexplained, isolate and regenerate from a trusted source |
+| CI blocks Wrapper JAR | JAR not recognized as a valid artifact, or snapshot/legacy version used | Verify source and checksum; upgrade or configure per action docs once provenance is proven |
+| PR edits both `distributionUrl` and `distributionSha256Sum` | Could be a valid upgrade, or could redirect download source | Independently review URL, version, ZIP hash, JAR hash, and scripts |
 
-**Không sửa `distributionSha256Sum` thành hash của ZIP chưa biết nguồn để “cho build chạy”. Không xóa thuộc tính hoặc tắt kiểm tra để bỏ qua mismatch.** Nếu nghi binary bị can thiệp, dừng chạy Wrapper trên repository đó; phục hồi file từ nguồn đã xác minh, kiểm tra lịch sử thay đổi và chạy lại kiểm tra trước khi tiếp tục.
+**Never change `distributionSha256Sum` to the hash of an unknown-origin ZIP "just to make the build pass". Never remove the property or disable verification to ignore a mismatch.** If binary tampering is suspected, stop running the Wrapper in that repository; restore the file from a verified source, inspect change history, and re-run checks before continuing.
 
-## 8. Tình huống luyện tập và tự kiểm tra
+## 8. Practice Scenario and Self-Check
 
-Giả sử PR đổi `distributionUrl` từ `gradle-9.8.1-bin.zip` sang `gradle-9.8.2-bin.zip`, nhưng giữ nguyên `distributionSha256Sum` của 9.8.1.
+Suppose a PR changes `distributionUrl` from `gradle-9.8.1-bin.zip` to `gradle-9.8.2-bin.zip`, while keeping the `distributionSha256Sum` from 9.8.1.
 
-- **Câu hỏi:** Khi nào lỗi xuất hiện và vì sao? **Đáp án:** Khi Wrapper tải ZIP 9.8.2 mới, SHA-256 của ZIP đó không bằng hash 9.8.1 đã ghim, nên xác minh thất bại. Nếu máy đã có cache hợp lệ, hành vi tải có thể khác; không dùng tình trạng cache làm bằng chứng cấu hình đúng.
-- **Câu hỏi:** Chỉ sửa hash thành giá trị của ZIP mới đã đủ chưa? **Đáp án:** Chưa. Cần kiểm tra URL, phiên bản, script và checksum `gradle-wrapper.jar`, đặc biệt nếu binary thay đổi.
-- **Câu hỏi:** Nếu ZIP hash khớp nhưng JAR hash lạ, có nên chạy `./gradlew test`? **Đáp án:** Chưa. Wrapper JAR chạy trước bước kiểm tra ZIP; cần xác minh/khôi phục JAR.
-- **Câu hỏi:** Nếu cả ZIP và JAR hash khớp, build đã an toàn tuyệt đối chưa? **Đáp án:** Chưa. Plugin, dependency, script, repository và mã build vẫn cần kiểm soát riêng; checksum chỉ giải quyết tính toàn vẹn của những artifact được đối chiếu.
+- **Question:** When does the error appear and why? **Answer:** When the Wrapper downloads the new 9.8.2 ZIP, its SHA-256 does not equal the pinned 9.8.1 hash, so verification fails. If a machine already has a valid cache, download behavior may differ; do not treat cache state as proof of valid config.
+- **Question:** Is updating only the hash to the new ZIP's value enough? **Answer:** No. Check the URL, version, scripts, and `gradle-wrapper.jar` checksum as well, especially if the binary changed.
+- **Question:** If the ZIP hash matches but the JAR hash is unknown, should you run `./gradlew test`? **Answer:** No. The Wrapper JAR executes before the ZIP check; verify/restore the JAR first.
+- **Question:** If both the ZIP and JAR hashes match, is the build completely secure? **Answer:** No. Plugins, dependencies, scripts, repositories, and build code still require separate controls; checksums only establish the integrity of the verified artifacts.
 
-Tiêu chí hoàn thành bài: bạn có thể chỉ ra hai hash riêng biệt, giải thích tại sao cả hai quan trọng, tra đúng artifact chính thức, kiểm tra từ dòng lệnh và xác định hành động an toàn khi hai giá trị không khớp.
+Completion criteria for this lesson: you can identify the two separate hashes, explain why both matter, look up the right official artifacts, verify from the command line, and determine the safe action when either value mismatches.
 
-## 9. Tài liệu chính thức
+## 9. Official Documentation
 
-- Gradle Wrapper (cấu trúc, checksum bản phân phối, xác minh JAR, nâng cấp): https://docs.gradle.org/current/userguide/gradle_wrapper.html
+- Gradle Wrapper (structure, distribution checksum, JAR verification, upgrades): https://docs.gradle.org/current/userguide/gradle_wrapper.html
 - Gradle Security Best Practices: https://docs.gradle.org/current/userguide/best_practices_security.html
 - Gradle distribution & Wrapper JAR SHA-256 checksums: https://gradle.org/release-checksums/
-- Gradle Securing the Build Tool (cơ chế kiểm tra, cache và mức độ tin cậy): https://docs.gradle.org/current/userguide/securing_build_tool.html
+- Gradle Securing the Build Tool (verification mechanics, caching, and trust boundaries): https://docs.gradle.org/current/userguide/securing_build_tool.html

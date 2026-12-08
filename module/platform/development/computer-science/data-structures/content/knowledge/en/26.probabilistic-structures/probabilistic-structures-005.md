@@ -1,230 +1,230 @@
-# Vì sao Bloom filter chuẩn không hỗ trợ xóa tùy ý
+# Why Standard Bloom Filters Do Not Support Arbitrary Deletion
 
-**Bloom filter** là cấu trúc dữ liệu xác suất dùng để kiểm tra nhanh một phần tử có thể đã xuất hiện trong tập hợp hay chắc chắn chưa xuất hiện. Nó rất tiết kiệm bộ nhớ và không lưu lại các phần tử gốc. Đổi lại, Bloom filter chuẩn chỉ bật các bit khi thêm phần tử; nhiều phần tử có thể cùng dùng một bit. Nếu xóa một phần tử bằng cách tắt các bit của nó, ta có thể vô tình tắt bit mà một phần tử khác vẫn cần, tạo ra **false negative**. Vì vậy Bloom filter chuẩn hỗ trợ thêm và kiểm tra, nhưng không hỗ trợ xóa một phần tử tùy ý một cách an toàn.
+A **Bloom filter** is a probabilistic data structure used to quickly check whether an element might have appeared in a set or definitely has not appeared. It is highly memory-efficient and does not store the original elements. In return, a standard Bloom filter only turns bits on when adding elements; multiple elements can share a bit. If you delete an element by turning its bits off, you may inadvertently turn off a bit that another element still relies on, creating a **false negative**. Therefore, a standard Bloom filter supports insertion and lookup, but does not safely support deleting an arbitrary element.
 
-Bài thuộc chương **Cấu trúc xác suất** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Ta sẽ xây dựng Bloom filter từ mảng bit và các hàm băm, theo dõi một va chạm cụ thể để thấy vì sao phép xóa sai, phân tích false positive và cách chọn số bit/số hash, cài đặt Bloom filter chuẩn bằng Python, rồi so sánh với Counting Bloom Filter và Cuckoo Filter — các cấu trúc có cơ chế xóa. Trọng tâm là phân biệt hai điều: Bloom filter chuẩn không có false negative nếu chỉ thêm và truy vấn đúng cách; nhưng xóa bằng cách xóa bit có thể phá vỡ bảo đảm đó.
+This lesson belongs to the **Probabilistic Structures** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. We will construct a Bloom filter from a bit array and hash functions, trace a concrete collision to see why deletion fails, analyze false positives and bit/hash sizing, implement a standard Bloom filter in Python, and compare it with Counting Bloom Filters and Cuckoo Filters—structures that do have deletion mechanisms. The core focus is distinguishing two facts: a standard Bloom filter has no false negatives when only adding and querying properly; however, deleting by clearing bits can break that guarantee.
 
-## 1. Bài toán kiểm tra thành viên với bộ nhớ nhỏ
+## 1. The Low-Memory Membership Testing Problem
 
-Một dịch vụ có thể cần kiểm tra xem một URL, email, mã sản phẩm hoặc khóa đã từng được nhìn thấy hay chưa. Lưu toàn bộ tập hợp bằng hash set cho kết quả chính xác, nhưng bộ nhớ có thể lớn khi số phần tử lên tới hàng trăm triệu.
+A service may need to check whether a URL, email, product code, or key has been seen before. Storing the entire set in a hash set yields exact results, but memory can grow huge when element counts reach hundreds of millions.
 
-Bloom filter cung cấp câu trả lời gần đúng:
+A Bloom filter provides an approximate answer:
 
-- Nếu filter trả về **không có khả năng tồn tại**, phần tử chắc chắn chưa được thêm (giả sử không có xóa sai và không có lỗi triển khai).
-- Nếu filter trả về **có thể tồn tại**, phần tử có thể đã được thêm hoặc đây là false positive.
+- If the filter returns **definitely not present**, the element was definitely never added (assuming no invalid deletion and no implementation bug).
+- If the filter returns **possibly present**, the element might have been added or this is a false positive.
 
-Bloom filter chấp nhận false positive để tiết kiệm bộ nhớ. Nó không chấp nhận false negative trong chế độ chỉ thêm: một phần tử đã thêm phải luôn được nhận diện là “có thể tồn tại”.
+A Bloom filter accepts false positives to save memory. It does not accept false negatives in append-only mode: an added element must always be recognized as “possibly present”.
 
-## 2. Cấu trúc cơ bản: mảng bit và nhiều hàm băm
+## 2. Basic Structure: Bit Array and Multiple Hash Functions
 
-Bloom filter có:
+A Bloom filter has:
 
-- Mảng gồm m bit, ban đầu đều bằng 0.
-- k hàm băm độc lập hoặc được mô phỏng bằng kỹ thuật double hashing.
-- Tập phần tử được thêm, nhưng không lưu phần tử gốc trong filter.
+- An array of m bits, all initially 0.
+- k independent hash functions or hash positions simulated using double hashing.
+- A set of added elements, without storing the original elements in the filter.
 
-Với mỗi phần tử x, các hàm băm tạo ra k vị trí:
+For each element x, the hash functions produce k positions:
 
 \[
 h_1(x),h_2(x),\ldots,h_k(x)\in\{0,\ldots,m-1\}.
 \]
 
-Khi thêm x, ta bật các bit ở những vị trí đó. Khi kiểm tra x, ta đọc lại k bit:
+When adding x, we turn on the bits at those positions. When checking x, we read those k bits back:
 
-- Nếu có ít nhất một bit bằng 0, x chắc chắn chưa được thêm.
-- Nếu tất cả bit đều bằng 1, x có thể đã được thêm.
+- If at least one bit is 0, x was definitely not added.
+- If all bits are 1, x might have been added.
 
 ~~~text
-Mảng bit ban đầu:
+Initial bit array:
 index:  0 1 2 3 4 5 6 7 8 9
 bits:   0 0 0 0 0 0 0 0 0 0
 
-Thêm phần tử A với các vị trí [1, 4, 7]:
+Add element A at positions [1, 4, 7]:
 bits:   0 1 0 0 1 0 0 1 0 0
 
-Thêm phần tử B với các vị trí [2, 4, 8]:
+Add element B at positions [2, 4, 8]:
 bits:   0 1 1 0 1 0 0 1 1 0
 ~~~
 
-Bit 4 được cả A và B sử dụng. Filter chỉ lưu bit 4 đang bật; nó không lưu số phần tử đang phụ thuộc vào bit này.
+Bit 4 is used by both A and B. The filter only records that bit 4 is on; it does not store how many elements depend on this bit.
 
-## 3. Vì sao không thể xóa bằng cách tắt các bit?
+## 3. Why Cannot We Delete by Turning Bits Off?
 
-Giả sử A có các vị trí hash [1, 4, 7], còn B có [2, 4, 8]. Sau khi thêm cả hai:
+Suppose A has hash positions [1, 4, 7] and B has [2, 4, 8]. After adding both:
 
 ~~~text
 index:  0 1 2 3 4 5 6 7 8 9
 bits:   0 1 1 0 1 0 0 1 1 0
                   ^
-             A và B cùng dùng bit 4
+             A and B share bit 4
 ~~~
 
-Nếu muốn xóa A, cách làm có vẻ tự nhiên là tắt các bit 1, 4 và 7:
+To delete A, the seemingly natural approach is turning off bits 1, 4, and 7:
 
 ~~~text
-Sau khi clear các bit của A:
+After clearing A's bits:
 
 index:  0 1 2 3 4 5 6 7 8 9
 bits:   0 0 1 0 0 0 0 0 1 0
 ~~~
 
-Nhưng B vẫn cần bit 4 để được nhận diện là phần tử có thể tồn tại. Vì bit 4 đã bị tắt, kiểm tra B thấy một bit bằng 0 và kết luận B chắc chắn chưa có. Đây là false negative: B đã được thêm nhưng filter trả lời “không”.
+However, B still needs bit 4 to be recognized as possibly present. Because bit 4 was turned off, checking B sees a 0 bit and concludes B is definitely absent. This is a false negative: B was added yet the filter answers “no”.
 
-Nguyên nhân không phải do hàm băm kém. Nguyên nhân là **bit được chia sẻ giữa nhiều phần tử, nhưng Bloom filter chuẩn không lưu quyền sở hữu hoặc số lượng phần tử đang sử dụng từng bit**.
+The cause is not poor hash functions. The cause is that **bits are shared across multiple elements, yet a standard Bloom filter stores neither ownership nor reference counts per bit**.
 
-## 4. False positive và false negative
+## 4. False Positives and False Negatives
 
-Hai loại sai khác nhau:
+Two distinct error types:
 
-| Kết quả | Ý nghĩa | Bloom filter chuẩn chỉ thêm |
+| Result | Meaning | Append-Only Standard Bloom Filter |
 | --- | --- | --- |
-| True positive | Phần tử đã thêm, filter trả “có thể có” | Có thể xảy ra |
-| False positive | Phần tử chưa thêm, filter trả “có thể có” | Có thể xảy ra |
-| True negative | Phần tử chưa thêm, filter trả “chắc chắn không” | Có thể xảy ra |
-| False negative | Phần tử đã thêm, filter trả “chắc chắn không” | Không xảy ra nếu chỉ thêm và không có lỗi |
+| True positive | Added element, filter returns “possibly present” | Can occur |
+| False positive | Unadded element, filter returns “possibly present” | Can occur |
+| True negative | Unadded element, filter returns “definitely absent” | Can occur |
+| False negative | Added element, filter returns “definitely absent” | Never occurs if append-only and error-free |
 
-False positive là đánh đổi được thiết kế trước. False negative phá vỡ hợp đồng cơ bản của Bloom filter và thường nguy hiểm hơn, vì hệ thống có thể bỏ qua dữ liệu thực sự tồn tại.
+False positives are a pre-designed trade-off. False negatives break the fundamental contract of a Bloom filter and are usually far more dangerous, because the system may skip data that genuinely exists.
 
-Ví dụ, nếu Bloom filter được dùng để quyết định có cần truy vấn cơ sở dữ liệu hay không:
+For example, if a Bloom filter decides whether to query a database:
 
-- False positive: hệ thống truy vấn DB thêm một lần, chậm hơn nhưng vẫn đúng.
-- False negative: hệ thống bỏ qua DB và trả lời sai rằng bản ghi không tồn tại.
+- False positive: the system makes one extra DB query, slower but still correct.
+- False negative: the system skips the DB and wrongly reports that the record does not exist.
 
-## 5. Thông tin nào bị mất khi chỉ lưu bit?
+## 5. What Information Is Lost When Storing Only Bits?
 
-Khi thêm phần tử, Bloom filter chuẩn thực hiện phép OR:
+When adding an element, a standard Bloom filter performs an OR operation:
 
 \[
 bits[h_i(x)]\leftarrow 1.
 \]
 
-Phép OR chỉ ghi nhận “có ít nhất một lần bật bit”. Nó không lưu:
+An OR only records “turned on at least once”. It does not store:
 
-- Phần tử nào đã bật bit.
-- Có bao nhiêu phần tử cùng bật bit.
-- Một bit đang được dùng bởi một hay nhiều phần tử.
-- Một bit có thể tắt an toàn sau khi xóa phần tử nào.
+- Which element turned the bit on.
+- How many elements turned the bit on together.
+- Whether a bit is used by one element or many.
+- Which bit can be safely turned off after deleting an element.
 
-Do đó, từ trạng thái bit hiện tại không thể suy ra liệu một bit có còn cần thiết hay không. Hai tập phần tử khác nhau có thể tạo ra cùng một mảng bit.
+Thus, from the current bit state, it is impossible to deduce whether a bit is still needed. Two different sets of elements can produce the exact same bit array.
 
-Đây là mất thông tin có chủ đích để tiết kiệm bộ nhớ, đồng thời là lý do xóa tùy ý không thể thực hiện an toàn trên Bloom filter chuẩn.
+This is intentional information loss to save memory, and also the reason arbitrary deletion cannot be done safely on a standard Bloom filter.
 
-## 6. Một phản ví dụ nhỏ có thể tự tính
+## 6. A Small Counterexample You Can Compute by Hand
 
-Giả sử filter có 5 bit và mỗi phần tử dùng 2 vị trí:
+Suppose a filter has 5 bits and each element uses 2 positions:
 
-- A dùng bit 0 và 2.
-- B dùng bit 2 và 4.
+- A uses bits 0 and 2.
+- B uses bits 2 and 4.
 
-Sau khi thêm A và B:
+After adding A and B:
 
 ~~~text
 bit index: 0 1 2 3 4
 bit value: 1 0 1 0 1
 ~~~
 
-Xóa A bằng cách đặt bit 0 và 2 về 0:
+Delete A by setting bits 0 and 2 to 0:
 
 ~~~text
 bit index: 0 1 2 3 4
 bit value: 0 0 0 0 1
 ~~~
 
-Kiểm tra B cần bit 2 và bit 4. Bit 2 bằng 0, vì vậy B bị báo không tồn tại dù B chưa từng bị xóa.
+Checking B requires bits 2 and 4. Bit 2 is 0, so B is reported as absent even though B was never deleted.
 
-Một bit có thể đại diện cho nhiều phần tử; thao tác clear không thể biết bit nào còn được phần tử khác cần.
+A single bit can represent multiple elements; a clear operation cannot know which bits other elements still require.
 
-## 7. Vì sao không thể sửa bằng cách kiểm tra trước khi xóa?
+## 7. Why Cannot This Be Fixed by Checking Before Deleting?
 
-Ta có thể nghĩ rằng trước khi xóa A, hãy gọi might_contain(A). Nếu kết quả là true, tắt các bit của A.
+One might think: before deleting A, call `might_contain(A)`. If it returns true, clear A's bits.
 
-Cách này không giải quyết vấn đề:
+This does not solve the problem:
 
-1. might_contain(A) chỉ xác nhận tất cả bit của A đang bật.
-2. Nó không cho biết bit nào được A sử dụng độc quyền.
-3. Nó không cho biết một phần tử khác có dùng chung các bit đó không.
-4. Tắt một bit vẫn có thể làm hỏng B.
+1. `might_contain(A)` only confirms all of A's bits are on.
+2. It does not indicate which bits belong exclusively to A.
+3. It does not indicate whether another element shares those bits.
+4. Turning off a bit can still break B.
 
-Ngoài ra, Bloom filter có false positive. Một phần tử chưa từng được thêm vẫn có thể trả về true. Vì vậy không thể dùng kết quả might_contain làm bằng chứng chính xác rằng phần tử tồn tại để cho phép xóa.
+Moreover, Bloom filters have false positives. An element never added can still return true. Therefore, `might_contain` cannot be used as exact proof that an element exists to permit deletion.
 
-## 8. Xác suất false positive phụ thuộc vào m, n và k
+## 8. False-Positive Probability Depends on m, n, and k
 
-Gọi:
+Let:
 
-- m: số bit trong filter.
-- n: số lần thêm phần tử (xấp xỉ số phần tử phân biệt nếu không thêm lặp).
-- k: số vị trí hash cho mỗi phần tử.
+- m: number of bits in the filter.
+- n: number of element insertions (roughly distinct elements if no duplicates are inserted).
+- k: number of hash positions per element.
 
-Sau khi thêm n phần tử, một bit cụ thể vẫn bằng 0 với xác suất xấp xỉ:
+After inserting n elements, a specific bit remains 0 with approximate probability:
 
 \[
 \left(1-\frac{1}{m}\right)^{kn}
 \approx e^{-kn/m}.
 \]
 
-Do đó xác suất một bit bằng 1 xấp xỉ:
+Therefore, the probability a bit is 1 is approximately:
 
 \[
 1-e^{-kn/m}.
 \]
 
-Một phần tử chưa có bị false positive nếu cả k bit kiểm tra đều bằng 1. Xấp xỉ:
+An absent element suffers a false positive if all k checked bits are 1. Approximately:
 
 \[
 p\approx\left(1-e^{-kn/m}\right)^k.
 \]
 
-Công thức giả định các vị trí hash phân bố gần độc lập và đều trên m bit. Đây là mô hình gần đúng để thiết kế kích thước, không phải bảo đảm chính xác cho mọi bộ dữ liệu và mọi hàm băm.
+The formula assumes hash positions are nearly independent and uniformly distributed across m bits. This is an approximate sizing model, not a strict guarantee for every dataset and hash function.
 
-## 9. Chọn số hàm băm tối ưu
+## 9. Choosing the Optimal Hash Count
 
-Với m và n cố định, số hàm băm tối ưu xấp xỉ:
+For fixed m and n, the optimal number of hash functions is approximately:
 
 \[
 k^*=\frac{m}{n}\ln 2.
 \]
 
-Tại điểm này, khoảng một nửa số bit được bật, giúp cân bằng xác suất va chạm và số lần kiểm tra.
+At this point, about half of the bits are set, balancing collision probability against the number of checks.
 
-Nếu k quá nhỏ:
+If k is too small:
 
-- Mỗi phần tử chỉ bật ít bit.
-- Nhiều phần tử chưa có có thể trùng các vị trí đó.
-- False positive tăng.
+- Each element flips only a few bits.
+- Many absent elements can match those positions.
+- False positives increase.
 
-Nếu k quá lớn:
+If k is too large:
 
-- Mỗi lần thêm bật nhiều bit.
-- Mảng bit nhanh bão hòa.
-- Kiểm tra tốn thêm hash và false positive cũng có thể tăng.
+- Each insertion flips many bits.
+- The bit array saturates quickly.
+- Checks cost extra hashes and false positives can rise as well.
 
-Không phải càng nhiều hàm băm càng tốt; cần chọn k theo m/n.
+More hash functions is not always better; k must be chosen relative to m/n.
 
-## 10. Chọn số bit theo false-positive target
+## 10. Choosing Bit Count from a False-Positive Target
 
-Nếu muốn xác suất false positive mục tiêu p với n phần tử dự kiến, số bit tối thiểu gần đúng:
+Given a target false-positive probability p for n expected elements, the approximate minimum bit count is:
 
 \[
 m=-\frac{n\ln p}{(\ln 2)^2}.
 \]
 
-Sau đó chọn:
+Then choose:
 
 \[
 k=\operatorname{round}\left(\frac{m}{n}\ln 2\right).
 \]
 
-Ví dụ với n = 100.000 và p = 0,01:
+For example, with n = 100,000 and p = 0.01:
 
-- m xấp xỉ 958.506 bit.
-- k xấp xỉ 7 hàm băm.
-- Bộ nhớ bit thô khoảng 120 KB (chưa tính overhead đối tượng).
+- m is approximately 958,506 bits.
+- k is approximately 7 hash functions.
+- Raw bit memory is around 120 KB (excluding object overhead).
 
-Nếu số phần tử thực tế vượt xa n dự kiến, tỷ lệ bit bật tăng và false positive sẽ cao hơn mục tiêu ban đầu. Bloom filter chuẩn không tự mở rộng; có thể dùng Scalable Bloom Filter hoặc tạo filter mới khi gần đạt capacity.
+If actual elements far exceed expected n, the set-bit ratio increases and false positives exceed the initial target. Standard Bloom filters do not auto-expand; you can use a Scalable Bloom Filter or allocate a new filter as capacity approaches.
 
-## 11. Cài đặt Bloom filter chuẩn bằng Python
+## 11. Standard Bloom Filter Implementation in Python
 
-Ví dụ sau nhận phần tử kiểu bytes. Mỗi vị trí dùng một lần băm BLAKE2b có tiền tố chỉ số hash khác nhau. Đây là cách minh họa đơn giản, không phải lựa chọn duy nhất; hệ thống hiệu năng cao thường dùng double hashing để giảm số lần gọi hàm băm.
+The example below accepts items of type `bytes`. Each position uses a BLAKE2b hash prefixed by the hash index. This is a simple illustrative approach, not the only choice; high-performance systems often use double hashing to reduce hash invocations.
 
 ~~~python
 import hashlib
@@ -234,9 +234,9 @@ import math
 class BloomFilter:
     def __init__(self, expected_items, false_positive_rate):
         if expected_items <= 0:
-            raise ValueError("expected_items phải > 0")
+            raise ValueError("expected_items must be > 0")
         if not 0 < false_positive_rate < 1:
-            raise ValueError("false_positive_rate phải nằm trong (0, 1)")
+            raise ValueError("false_positive_rate must be in (0, 1)")
 
         self.expected_items = expected_items
         self.target_rate = false_positive_rate
@@ -256,7 +256,7 @@ class BloomFilter:
 
     def _positions(self, item):
         if not isinstance(item, bytes):
-            raise TypeError("BloomFilter nhận item kiểu bytes")
+            raise TypeError("BloomFilter expects bytes items")
 
         for i in range(self.k):
             payload = i.to_bytes(4, "big") + item
@@ -294,22 +294,22 @@ bloom.add(b"bob@example.com")
 assert bloom.might_contain(b"alice@example.com")
 assert bloom.might_contain(b"bob@example.com")
 
-# Có thể là False: nếu True thì chỉ có nghĩa là "có thể đã tồn tại".
+# May be False: if True, it only means "possibly present".
 maybe_present = bloom.might_contain(b"carol@example.com")
 ~~~
 
-Lớp này cố ý không có phương thức remove hoặc delete. Đó là một phần của hợp đồng dữ liệu: chỉ thêm bit không đủ thông tin để xóa một phần tử riêng lẻ an toàn.
+This class intentionally has no `remove` or `delete` method. That is part of the data contract: setting bits alone does not retain enough information to safely delete an individual element.
 
-## 12. Counting Bloom Filter: thêm bộ đếm thay cho bit
+## 12. Counting Bloom Filter: Adding Counters Instead of Bits
 
-**Counting Bloom Filter** thay mỗi bit bằng một bộ đếm nhỏ:
+A **Counting Bloom Filter** replaces each bit with a small counter:
 
-- Thêm x: tăng các bộ đếm tại vị trí hash của x.
-- Xóa x: giảm các bộ đếm tương ứng.
-- Kiểm tra x: nếu có bộ đếm bằng 0 thì chắc chắn không có; nếu tất cả dương thì có thể có.
+- Add x: increment counters at x's hash positions.
+- Delete x: decrement the corresponding counters.
+- Check x: if any counter is 0, definitely absent; if all are positive, possibly present.
 
 ~~~text
-Bloom filter chuẩn:
+Standard Bloom filter:
 index:     0 1 2 3 4 5
 bits:      0 1 0 1 1 0
 
@@ -318,15 +318,15 @@ index:     0 1 2 3 4 5
 counters:  0 2 0 1 3 0
 ~~~
 
-Nếu A và B cùng dùng vị trí 4, bộ đếm ở vị trí đó tăng lên 2. Khi xóa A, bộ đếm giảm còn 1, nên B vẫn được nhận diện.
+If A and B both use position 4, its counter rises to 2. When A is deleted, the counter drops to 1, so B remains recognized.
 
-Counting Bloom Filter hỗ trợ xóa phần tử đã biết là đang có trong tập. Tuy nhiên, nó dùng nhiều bộ nhớ hơn vì mỗi vị trí cần một bộ đếm thay vì một bit.
+A Counting Bloom Filter supports deleting elements known to be in the set. However, it uses more memory because each position needs a multi-bit counter instead of a single bit.
 
-## 13. Cài đặt Counting Bloom Filter có kiểm soát xóa
+## 13. Counting Bloom Filter Implementation with Controlled Deletion
 
-Counting Bloom Filter vẫn có false positive. Nếu gọi xóa với một phần tử chưa từng thêm, các vị trí hash của phần tử đó có thể đều đang có bộ đếm dương do va chạm với phần tử khác. Giảm các bộ đếm khi đó có thể gây false negative.
+A Counting Bloom Filter still has false positives. If deletion is called for an uninserted element, its hash positions may all have positive counters due to collisions with other elements. Decrementing counters then can cause false negatives.
 
-Ví dụ dưới đây giữ thêm known_counts để xác nhận chính xác phần tử và số lần thêm trước khi giảm bộ đếm. Bản đồ này là sổ theo dõi chính xác, làm tăng bộ nhớ; trong hệ thống thực tế, nguồn dữ liệu có thẩm quyền bên ngoài có thể đảm nhiệm việc xác nhận đó.
+The example below keeps `known_counts` to verify exact element membership and insertion counts before decrementing counters. This map is an exact tracking ledger that increases memory; in real systems, an external authoritative data store can handle that verification.
 
 ~~~python
 import hashlib
@@ -337,9 +337,9 @@ from collections import Counter
 class CountingBloomFilter:
     def __init__(self, expected_items, false_positive_rate):
         if expected_items <= 0:
-            raise ValueError("expected_items phải > 0")
+            raise ValueError("expected_items must be > 0")
         if not 0 < false_positive_rate < 1:
-            raise ValueError("false_positive_rate phải nằm trong (0, 1)")
+            raise ValueError("false_positive_rate must be in (0, 1)")
 
         self.m = max(
             1,
@@ -357,7 +357,7 @@ class CountingBloomFilter:
 
     def _positions(self, item):
         if not isinstance(item, bytes):
-            raise TypeError("CountingBloomFilter nhận bytes")
+            raise TypeError("CountingBloomFilter expects bytes")
 
         for i in range(self.k):
             payload = i.to_bytes(4, "big") + item
@@ -380,13 +380,13 @@ class CountingBloomFilter:
         )
 
     def remove(self, item):
-        # Chỉ xóa khi sổ theo dõi xác nhận đã thêm phần tử này.
+        # Only delete when the tracking ledger confirms this element was added.
         if self.known_counts[item] == 0:
             return False
 
         for position in self._positions(item):
             if self.counters[position] <= 0:
-                raise RuntimeError("Counter invariant bị phá")
+                raise RuntimeError("Counter invariant violated")
 
         for position in self._positions(item):
             self.counters[position] -= 1
@@ -406,149 +406,149 @@ assert counting.might_contain(b"B")
 assert not counting.remove(b"A")
 ~~~
 
-Lưu ý: nếu cùng một phần tử được thêm hai lần, phải xóa hai lần để loại hết đóng góp của nó. known_counts đảm bảo ví dụ không giảm counter cho một phần tử chưa được thêm. Nếu bỏ sổ này, API xóa phải yêu cầu caller chỉ gọi với phần tử chắc chắn đang tồn tại; chỉ kiểm tra tất cả counter dương là chưa đủ.
+Note: if the same element is added twice, it must be removed twice to undo all its contributions. `known_counts` ensures the example never decrements counters for an uninserted element. Without this ledger, the delete API must require callers to only delete elements guaranteed to exist; checking that all counters are positive is insufficient.
 
-## 14. Rủi ro của bộ đếm
+## 14. Counter Risks
 
-Counting Bloom Filter giải quyết vấn đề chia sẻ bit bằng cách lưu số lượng, nhưng phát sinh các giới hạn:
+A Counting Bloom Filter solves bit-sharing by storing counts, yet introduces limitations:
 
-- **Counter overflow:** bộ đếm có giới hạn nếu dùng 4-bit hoặc 8-bit. Một vị trí bị tăng quá nhiều có thể tràn.
-- **Counter underflow:** xóa quá nhiều lần có thể làm bộ đếm âm hoặc wrap-around.
-- **False positive khi xóa:** một phần tử chưa thêm có thể có mọi counter dương do va chạm; xóa nó có thể làm hỏng phần tử khác.
-- **Duplicate insert:** phải giữ đúng số lần thêm nếu muốn xóa từng lần.
-- **Bộ nhớ:** mỗi counter cần nhiều bit hơn một bit Bloom chuẩn.
-- **Đồng thời:** cập nhật counter cần atomicity hoặc khóa phù hợp để tránh mất lần tăng/giảm.
+- **Counter overflow:** counters have limits if using 4-bit or 8-bit fields. A heavily incremented position can overflow.
+- **Counter underflow:** excessive deletions can drive counters negative or cause wrap-around.
+- **False positive on delete:** an unadded element may have all positive counters due to collisions; deleting it can corrupt other elements.
+- **Duplicate inserts:** exact insertion counts must be tracked if deleting one occurrence at a time.
+- **Memory:** each counter needs multiple bits compared to a single standard Bloom bit.
+- **Concurrency:** counter updates need atomicity or proper locking to prevent lost increments/decrements.
 
-Trong code minh họa, Python integer không tràn số theo kiểu số nguyên cố định, nhưng vẫn cần sổ theo dõi chính xác. Trong hệ thống dùng counter nhỏ, phải chọn độ rộng và chính sách xử lý overflow rõ ràng.
+In the illustrative code, Python integers do not overflow fixed bit widths, yet an exact ledger is still needed. In systems using small counters, bit width and overflow policies must be clearly specified.
 
-## 15. Cuckoo Filter: lưu fingerprint để hỗ trợ xóa
+## 15. Cuckoo Filter: Storing Fingerprints to Support Deletion
 
-**Cuckoo Filter** lưu fingerprint ngắn của phần tử trong một trong hai bucket có thể chọn. Khi xóa, nó tìm fingerprint tương ứng trong các bucket và loại một bản ghi fingerprint.
+A **Cuckoo Filter** stores a short fingerprint of each element in one of two candidate buckets. When deleting, it searches for a matching fingerprint in those buckets and removes one fingerprint entry.
 
-Ưu điểm:
+Advantages:
 
-- Hỗ trợ kiểm tra gần đúng và xóa phần tử đã chèn.
-- Có thể tiết kiệm bộ nhớ ở một số mức false-positive target.
-- Hỗ trợ insert/delete động thuận tiện hơn Bloom filter chuẩn.
+- Supports approximate checks and deletion of inserted elements.
+- Can save memory at certain target false-positive rates.
+- Supports dynamic insert/delete more conveniently than standard Bloom filters.
 
-Giới hạn:
+Limitations:
 
-- Chèn có thể thất bại khi bucket đầy và quá trình đẩy fingerprint không tìm được chỗ trống.
-- Fingerprint ngắn có thể va chạm, nên vẫn có false positive.
-- Xóa một phần tử chưa tồn tại có thể vô tình xóa fingerprint trùng của phần tử khác; caller vẫn phải biết phần tử thực sự thuộc tập.
-- Xử lý phần tử trùng lặp cần quy ước rõ về số bản sao.
+- Insertion can fail when buckets are full and fingerprint relocation finds no empty slot.
+- Short fingerprints can collide, so false positives still occur.
+- Deleting a non-existent element may accidentally delete another element's matching fingerprint; callers still must know the element actually belongs to the set.
+- Handling duplicates requires explicit rules on copy counts.
 
-Counting Bloom Filter và Cuckoo Filter đều hỗ trợ xóa theo cách riêng, nhưng không biến phép kiểm tra xác suất thành phép kiểm tra chính xác.
+Both Counting Bloom Filters and Cuckoo Filters support deletion in their own ways, yet neither turns probabilistic testing into exact testing.
 
-## 16. So sánh các lựa chọn
+## 16. Comparing the Options
 
-| Cấu trúc | Thêm | Kiểm tra | Xóa tùy ý phần tử đã biết | Bộ nhớ tương đối |
+| Structure | Add | Check | Arbitrary Delete of Known Element | Relative Memory |
 | --- | --- | --- | --- | --- |
-| Bloom filter chuẩn | Có | Có, false positive | Không an toàn | Thấp nhất |
-| Counting Bloom Filter | Có | Có, false positive | Có, cần xác nhận phần tử tồn tại | Cao hơn |
-| Cuckoo Filter | Có, có thể thất bại khi đầy | Có, false positive | Có, cần đúng fingerprint/phần tử | Thường thấp đến vừa |
-| Hash set | Có | Chính xác | Có | Cao hơn đáng kể trong nhiều trường hợp |
+| Standard Bloom filter | Yes | Yes, false positives | Unsafe | Lowest |
+| Counting Bloom Filter | Yes | Yes, false positives | Yes, requires verifying element exists | Higher |
+| Cuckoo Filter | Yes, can fail when full | Yes, false positives | Yes, requires exact fingerprint/element | Typically low to moderate |
+| Hash set | Yes | Exact | Yes | Substantially higher in many cases |
 
-Với k hàm băm và m vị trí:
+With k hash functions and m positions:
 
-| Cấu trúc | Thêm | Kiểm tra | Xóa | Bộ nhớ chính |
+| Structure | Add | Check | Delete | Main Memory |
 | --- | --- | --- | --- | --- |
-| Bloom filter chuẩn | O(k) | O(k) | Không hỗ trợ an toàn | m bit |
-| Counting Bloom Filter | O(k) | O(k) | O(k), nếu biết chắc phần tử tồn tại | m counter |
-| Cuckoo Filter | Kỳ vọng O(1) bucket, có thể có chuỗi đẩy | O(1) bucket | O(1) bucket | Fingerprint trong các bucket |
-| Hash set | O(1) kỳ vọng | O(1) kỳ vọng | O(1) kỳ vọng | O(n) phần tử và overhead |
+| Standard Bloom filter | O(k) | O(k) | Not safely supported | m bits |
+| Counting Bloom Filter | O(k) | O(k) | O(k), if element is known to exist | m counters |
+| Cuckoo Filter | Expected O(1) buckets, may have kick chains | O(1) buckets | O(1) buckets | Fingerprints in buckets |
+| Hash set | Expected O(1) | Expected O(1) | Expected O(1) | O(n) elements and overhead |
 
-Nếu Counting Bloom Filter dùng thêm sổ known_counts để bảo vệ thao tác xóa, bộ nhớ thực tế còn có O(n) mục theo dõi chính xác. Bảng trên chỉ mô tả bộ đếm của cấu trúc xác suất; chi phí của nguồn xác nhận phải được tính riêng.
+If a Counting Bloom Filter uses an extra `known_counts` ledger to guard deletions, actual memory also includes O(n) exact tracking entries. The table above describes only the probabilistic structure's counters; verification store costs must be accounted for separately.
 
-Chọn cấu trúc theo yêu cầu:
+Choose the structure according to requirements:
 
-- Chỉ cần kiểm tra nhanh và tập gần như chỉ tăng: Bloom filter chuẩn.
-- Cần xóa, chấp nhận bộ đếm và có nguồn xác nhận phần tử: Counting Bloom Filter.
-- Cần cấu trúc xác suất có xóa và fingerprint: Cuckoo Filter.
-- Cần kết quả membership chính xác tuyệt đối: hash set hoặc cơ sở dữ liệu phù hợp.
+- Only need fast checks and a mostly growing set: Standard Bloom filter.
+- Need deletion, accept counters, and have an element verification source: Counting Bloom Filter.
+- Need a probabilistic structure with deletion and fingerprints: Cuckoo Filter.
+- Need strictly exact membership results: hash set or suitable database.
 
-## 17. Ứng dụng Bloom filter chuẩn
+## 17. Standard Bloom Filter Applications
 
-Bloom filter phù hợp với các tình huống dữ liệu gần như chỉ được thêm:
+Bloom filters fit scenarios where data is mostly append-only:
 
-- **Cache admission:** kiểm tra một khóa có thể đã xuất hiện trước khi truy vấn nguồn dữ liệu đắt tiền.
-- **Crawl URL:** lọc URL đã gặp để tránh tải lặp; nếu cần xóa URL, phải dùng cấu trúc khác hoặc chấp nhận rebuild.
-- **Database/SSTable:** kiểm tra nhanh một khóa có thể nằm trong file dữ liệu bất biến.
-- **Deduplication sơ bộ:** lọc ứng viên trùng trước khi kiểm tra chính xác bằng kho dữ liệu.
-- **Phân phối dữ liệu:** giảm truy vấn mạng tới shard chắc chắn không chứa khóa.
+- **Cache admission:** check whether a key might have appeared before querying an expensive data source.
+- **URL crawling:** screen seen URLs to avoid redundant downloads; if URLs must be removed, use another structure or accept rebuilding.
+- **Databases/SSTables:** quickly check whether a key might reside in an immutable data file.
+- **Preliminary deduplication:** filter duplicate candidates before exact checking against the data store.
+- **Distributed data routing:** reduce network queries to shards that definitely lack a key.
 
-Nếu tập có vòng đời thêm/xóa liên tục, Bloom filter chuẩn có thể không phù hợp. Một cách vận hành là tạo filter mới theo cửa sổ thời gian rồi thay thế toàn bộ filter cũ khi cửa sổ hết hạn; đó là xóa theo lô/rebuild, không phải xóa một phần tử tùy ý.
+If a set undergoes continuous add/delete lifecycles, a standard Bloom filter may be unsuitable. One operational pattern is creating fresh filters over time windows and replacing an entire old filter upon expiration; that is batch deletion/rebuilding, not arbitrary single-element deletion.
 
-## 18. Rebuild, partition và các biến thể khác
+## 18. Rebuilding, Partitioning, and Other Variants
 
-Khi cần loại bỏ phần tử khỏi Bloom filter chuẩn, một lựa chọn an toàn là dựng lại filter từ tập phần tử hiện còn:
+When elements must be removed from a standard Bloom filter, a safe option is rebuilding the filter from the remaining active set:
 
-1. Lấy snapshot của tập nguồn chính xác.
-2. Tạo Bloom filter mới rỗng.
-3. Thêm lại mọi phần tử còn tồn tại.
-4. Hoán đổi sang filter mới khi dựng xong.
+1. Take a snapshot of the authoritative source set.
+2. Create a new empty Bloom filter.
+3. Re-insert all remaining elements.
+4. Swap to the new filter once built.
 
-Chi phí dựng lại là O(nk) lần cập nhật bit, nhưng không làm hỏng phần tử khác. Với dữ liệu lớn, có thể partition filter theo thời gian hoặc shard để bỏ toàn bộ một partition khi hết hạn.
+Rebuild cost is O(nk) bit updates, yet it never corrupts other elements. For large datasets, filters can be partitioned by time or shard to drop an entire expired partition at once.
 
-**Scalable Bloom Filter** thêm các filter con khi số phần tử tăng, giúp mở rộng capacity và kiểm soát false-positive rate tổng thể. Nó giải quyết vấn đề vượt capacity, không tự cung cấp xóa tùy ý.
+**Scalable Bloom Filter** appends sub-filters as element counts grow, expanding capacity while controlling the overall false-positive rate. It solves exceeding capacity, not arbitrary deletion.
 
-**Stable Bloom Filter** liên tục làm giảm một số counter để quên dữ liệu cũ, phù hợp luồng dữ liệu khi muốn ưu tiên phần tử gần đây. Việc quên là xác suất, nên phần tử cũ có thể biến mất; đây không phải cơ chế xóa chính xác theo key.
+**Stable Bloom Filter** continuously decrements a subset of counters to forget old data, suited to data streams prioritizing recent elements. Forgetting is probabilistic, so old elements can vanish; it is not an exact key-based deletion mechanism.
 
-## 19. Lỗi thường gặp và cách kiểm tra
+## 19. Common Mistakes and Testing
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| Tắt bit khi xóa một phần tử | Tạo false negative cho phần tử dùng chung bit | Không cung cấp delete trên Bloom chuẩn |
-| Nghĩ might_contain là bằng chứng phần tử đã thêm | False positive có thể dẫn tới xóa sai | Xác nhận bằng nguồn dữ liệu chính xác |
-| Dùng Bloom filter như hash set | Không lấy lại được phần tử gốc hoặc xác nhận chính xác | Chỉ dùng cho membership gần đúng |
-| Chọn m quá nhỏ | Bit bão hòa, false positive cao | Tính m từ n và p dự kiến |
-| Chọn k quá lớn | Tăng chi phí và làm bit bão hòa nhanh | Dùng k gần (m/n) ln 2 |
-| Vượt số phần tử dự kiến | False positive vượt mục tiêu | Theo dõi tải và mở rộng/rebuild |
-| Xóa Counting Bloom Filter mà không xác nhận membership | Counter của phần tử khác bị giảm | Dùng nguồn chính xác hoặc sổ theo dõi |
-| Không xử lý duplicate insert | Xóa một lần có thể loại quá nhiều đóng góp nếu đếm sai | Theo dõi multiplicity |
-| Counter nhỏ bị tràn | Bộ lọc trả kết quả sai | Chọn counter đủ rộng và xử lý overflow |
-| Cho rằng Cuckoo Filter không có false positive | Có thể xóa nhầm fingerprint trùng | Chỉ xóa phần tử đã biết tồn tại |
-| Nhầm Stable Bloom Filter với delete chính xác | Dữ liệu bị quên theo xác suất | Chọn theo semantics của ứng dụng |
+| Turning off bits when deleting an element | Causes false negatives for elements sharing bits | Do not expose delete on standard Bloom |
+| Treating `might_contain` as proof an element was added | False positives can trigger wrong deletions | Verify against an exact data source |
+| Using a Bloom filter as a hash set | Cannot recover original items or confirm exactly | Use only for approximate membership |
+| Choosing m too small | Bits saturate, high false positives | Compute m from expected n and p |
+| Choosing k too large | Raises cost and saturates bits faster | Use k near (m/n) ln 2 |
+| Exceeding expected item count | False positives exceed target | Monitor load and expand/rebuild |
+| Deleting in a Counting Bloom Filter without verifying membership | Other elements' counters get decremented | Use exact source or tracking ledger |
+| Mishandling duplicate inserts | One delete may remove too much if counts are off | Track multiplicity |
+| Small counter overflow | Filter returns wrong results | Choose wide-enough counters and handle overflow |
+| Assuming Cuckoo Filters have no false positives | Can accidentally delete colliding fingerprints | Only delete elements known to exist |
+| Confusing Stable Bloom Filter with exact deletion | Data is forgotten probabilistically | Pick according to application semantics |
 
-Các kiểm thử nên có:
+Tests to include:
 
-- Thêm một phần tử rồi xác nhận filter không trả false.
-- Thêm hai phần tử dùng chung ít nhất một bit, mô phỏng việc clear bit và quan sát false negative.
-- Kiểm tra false positive bằng nhiều phần tử chưa thêm.
-- Counting Bloom Filter: thêm A/B dùng chung counter, xóa A và kiểm tra B vẫn có thể tồn tại.
-- Xóa lặp hoặc xóa phần tử chưa từng thêm phải bị từ chối bởi lớp có sổ theo dõi.
-- Thêm vượt capacity dự kiến và theo dõi false-positive rate ước lượng.
+- Insert an element and verify the filter never returns false.
+- Insert two elements sharing at least one bit, simulate bit clearing, and observe the false negative.
+- Test false positives using many uninserted elements.
+- Counting Bloom Filter: add A/B sharing a counter, delete A, and verify B remains possibly present.
+- Repeated deletions or deleting uninserted elements must be rejected by the ledger-guarded class.
+- Insert past expected capacity and observe estimated false-positive rate.
 
-## 20. Quy trình lựa chọn và câu hỏi tự kiểm tra
+## 20. Selection Process and Self-Check Questions
 
-Trước khi chọn Bloom filter:
+Before choosing a Bloom filter:
 
-1. **Xác định semantics:** cần “chắc chắn không có” hay cần membership chính xác?
-2. **Xác định vòng đời dữ liệu:** chỉ thêm, xóa theo lô hay thêm/xóa từng phần tử?
-3. **Ước lượng tải:** số phần tử n, false-positive target p và tốc độ tăng.
-4. **Tính cấu hình:** chọn m theo công thức, sau đó chọn k gần tối ưu.
-5. **Bảo vệ invariant:** chỉ bật bit khi thêm; không clear bit riêng lẻ trên Bloom chuẩn.
-6. **Nếu cần xóa:** dùng Counting Bloom Filter với nguồn xác nhận, Cuckoo Filter hoặc cấu trúc chính xác.
-7. **Kiểm tra duplicate:** xác định một phần tử có thể được thêm nhiều lần và cần xóa theo số lần hay không.
-8. **Theo dõi false positive:** đo thực tế và mở rộng/rebuild khi tải vượt dự kiến.
-9. **Đánh giá bộ nhớ và đồng thời:** tính chi phí counter, atomic updates và nguồn dữ liệu xác thực.
+1. **Define semantics:** do you need “definitely absent” or exact membership?
+2. **Define data lifecycle:** append-only, batch expiration, or single-element add/delete?
+3. **Estimate load:** element count n, false-positive target p, and growth rate.
+4. **Calculate configuration:** pick m via formula, then near-optimal k.
+5. **Protect invariants:** only set bits on add; never clear individual bits on standard Bloom.
+6. **If deletion is needed:** use a Counting Bloom Filter with a verification source, Cuckoo Filter, or exact structure.
+7. **Check duplicates:** decide whether an element can be inserted multiple times and needs per-occurrence deletion.
+8. **Monitor false positives:** measure empirically and scale/rebuild when load exceeds expectations.
+9. **Evaluate memory and concurrency:** account for counter costs, atomic updates, and authoritative sources.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Bloom filter chuẩn lưu những thông tin nào?
-2. Vì sao nhiều phần tử có thể cùng bật một bit?
-3. Điều gì xảy ra nếu xóa A bằng cách tắt mọi bit mà A đã bật?
-4. Vì sao Bloom filter chuẩn không có false negative khi chỉ thêm?
-5. False positive khác false negative ở điểm nào?
-6. Vì sao kiểm tra A trước khi xóa không giúp xác định bit nào thuộc riêng A?
-7. Xác suất false positive phụ thuộc vào m, n và k như thế nào?
-8. Công thức chọn số bit m theo n và p là gì?
-9. Vì sao số hash tối ưu xấp xỉ (m/n) ln 2?
-10. Counting Bloom Filter lưu thêm thông tin gì so với Bloom chuẩn?
-11. Vì sao Counting Bloom Filter vẫn cần xác nhận phần tử trước khi xóa?
-12. Duplicate insert ảnh hưởng phép xóa của Counting Bloom Filter ra sao?
-13. Cuckoo Filter lưu fingerprint ở đâu và hỗ trợ xóa thế nào?
-14. Khi nào rebuild filter an toàn hơn xóa từng phần tử?
-15. Scalable Bloom Filter và Stable Bloom Filter giải quyết những vấn đề nào?
+1. What information does a standard Bloom filter store?
+2. Why can multiple elements turn on the same bit?
+3. What happens if you delete A by turning off all bits A set?
+4. Why does an append-only standard Bloom filter have no false negatives?
+5. How do false positives differ from false negatives?
+6. Why does checking A before deleting not tell you which bits belong exclusively to A?
+7. How does false-positive probability depend on m, n, and k?
+8. What is the formula for choosing bit count m from n and p?
+9. Why is the optimal hash count approximately (m/n) ln 2?
+10. What extra information does a Counting Bloom Filter store compared to standard Bloom?
+11. Why does a Counting Bloom Filter still require verifying an element before deletion?
+12. How do duplicate inserts affect Counting Bloom Filter deletion?
+13. Where does a Cuckoo Filter store fingerprints and how does it support deletion?
+14. When is rebuilding a filter safer than deleting individual elements?
+15. What problems do Scalable Bloom Filters and Stable Bloom Filters solve?
 
-**Ghi nhớ:** Bloom filter chuẩn chỉ lưu bit đã bật, không lưu phần tử nào đang cần bit đó. Vì nhiều phần tử chia sẻ bit, clear bit khi xóa một phần tử có thể làm phần tử khác bị báo không tồn tại — tạo false negative. Vì vậy cấu trúc chuẩn hỗ trợ **add** và **might_contain**, không hỗ trợ **delete** an toàn. Nếu cần xóa, hãy dùng Counting Bloom Filter với xác nhận membership, Cuckoo Filter hoặc một cấu trúc chính xác; luôn tính cả false positive, duplicate insert và chi phí bộ nhớ.
+**Summary:** A standard Bloom filter only stores set bits, not which element needs which bit. Because multiple elements share bits, clearing bits when deleting an element can cause another element to be reported as absent—creating a false negative. Thus the standard structure supports **add** and **might_contain**, not safe **delete**. When deletion is needed, use a Counting Bloom Filter with membership verification, a Cuckoo Filter, or an exact structure; always account for false positives, duplicate inserts, and memory costs.

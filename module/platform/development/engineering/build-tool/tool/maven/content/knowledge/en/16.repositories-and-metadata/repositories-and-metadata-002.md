@@ -1,8 +1,8 @@
-# Cấu trúc đường dẫn kho theo `groupId`, `artifactId` và `version` trong Maven
+# Repository Path Structure by `groupId`, `artifactId`, and `version` in Maven
 
-## 1. Vì sao Maven tìm được một JAR mà không cần biết tên thư mục thủ công?
+## 1. Why can Maven find a JAR without knowing the folder name manually?
 
-Khi khai báo một dependency trong `pom.xml`, bạn thường chỉ viết ba tọa độ:
+When declaring a dependency in `pom.xml`, you usually write only three coordinates:
 
 ~~~xml
 <dependency>
@@ -12,153 +12,153 @@ Khi khai báo một dependency trong `pom.xml`, bạn thường chỉ viết ba 
 </dependency>
 ~~~
 
-Maven có thể chuyển những tọa độ này thành đường dẫn chuẩn trong repository:
+Maven can convert these coordinates into a standard path inside the repository:
 
 ~~~text
 org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.jar
 ~~~
 
-Tại repository Maven Central, URL tương ứng có dạng:
+In the Maven Central repository, the corresponding URL has the form:
 
 ~~~text
 https://repo.maven.apache.org/maven2/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.jar
 ~~~
 
-Maven gọi quy tắc này là **repository layout**. Nó là cách ánh xạ tọa độ artifact sang đường dẫn trong kho Maven, giúp các công cụ build và repository manager hiểu cùng một cấu trúc, thay vì phải khai báo đường dẫn tùy ý cho từng JAR.
+Maven calls this rule **repository layout**. It is the mapping from artifact coordinates to paths in a Maven repository, enabling build tools and repository managers to understand the same structure instead of having to declare arbitrary paths for each JAR.
 
-Bài học thuộc nhóm **Kho và metadata**, tập trung vào:
+This lesson belongs to the **Repositories and Metadata** group, focusing on:
 
-- Cách biến `groupId:artifactId:version` thành thư mục và tên file theo layout mặc định (*maven2/default*).
-- Vai trò của `classifier`, phần mở rộng file và `type`, ngoài ba tọa độ GAV.
-- Phân biệt `target/`, **local repository** và **remote repository**.
-- Khác biệt tên file giữa release, SNAPSHOT được cài cục bộ và SNAPSHOT phát hành có timestamp.
-- Vị trí và chức năng của `maven-metadata.xml`, POM và các file phụ trợ trong repository.
-- Thực hành Maven + Java 17 để tạo artifact, cài vào local repository và kiểm tra đúng đường dẫn.
-- Các lỗi thường gặp khi đoán đường dẫn, dùng sai repository, đổi version/classifier hoặc tự sao chép file bằng tay.
+- How to turn `groupId:artifactId:version` into directories and filenames under the default (*maven2/default*) layout.
+- The roles of `classifier`, file extension, and `type`, beyond the three GAV coordinates.
+- Distinguishing `target/`, **local repository**, and **remote repository**.
+- Filename differences between releases, locally installed SNAPSHOTs, and published timestamped SNAPSHOTs.
+- Location and function of `maven-metadata.xml`, POMs, and auxiliary files in a repository.
+- Maven + Java 17 hands-on to build an artifact, install it to the local repository, and verify the exact path.
+- Common mistakes when guessing paths, using the wrong repository, changing versions/classifiers, or copying files manually.
 
-**Giới hạn phạm vi:** bài dựa trên Maven 3.x, POM 4.0.0 và layout mặc định `maven2`. Vị trí vật lý local repository có thể được tùy chỉnh; một số Maven Resolver mới còn có cách tổ chức cache/installed artifacts riêng. Công thức đường dẫn ở đây mô tả **layout chuẩn**, không phải giấy phép để một chương trình bất kỳ tự thao tác trực tiếp với internals của Maven local cache.
+**Scope limits:** this lesson is based on Maven 3.x, POM 4.0.0, and the default `maven2` layout. The physical location of the local repository can be customized; some newer Maven Resolvers also have their own organization for cached/installed artifacts. The path formula here describes the **standard layout**, not a license for arbitrary programs to manipulate the internals of Maven's local cache directly.
 
-## 2. Tọa độ Maven GAV là gì?
+## 2. What are Maven GAV coordinates?
 
-Một artifact Maven thường được định danh bằng:
+A Maven artifact is typically identified by:
 
 ~~~text
 groupId:artifactId:version
 ~~~
 
-Ba thành phần có vai trò riêng:
+Each of the three components has a distinct role:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| `groupId` | `com.example.training` | Nhóm/tổ chức hoặc namespace của project, thường viết dạng tên miền đảo ngược. |
-| `artifactId` | `repo-layout-demo` | Tên artifact trong nhóm. |
-| `version` | `1.2.3` | Phiên bản artifact, có thể là release hoặc `-SNAPSHOT`. |
+| `groupId` | `com.example.training` | Group/organization or namespace of the project, usually written in reverse domain notation. |
+| `artifactId` | `repo-layout-demo` | Name of the artifact within the group. |
+| `version` | `1.2.3` | Artifact version, which may be a release or `-SNAPSHOT`. |
 
-Ví dụ:
+Example:
 
 ~~~text
 com.example.training:repo-layout-demo:1.2.3
 ~~~
 
-Tọa độ **không chứa URL máy chủ**. Cùng GAV có thể tồn tại ở một local repository, một repository manager nội bộ hoặc một remote repository khác. Maven dùng cấu hình repositories/mirrors, cache và resolution policy để quyết định **nguồn nào** được truy cập.
+Coordinates **do not contain server URLs**. The same GAV can exist in a local repository, an internal repository manager, or another remote repository. Maven uses repositories/mirrors configuration, cache, and resolution policies to decide **which source** is accessed.
 
-Điểm quan trọng: GAV giúp xác định **artifact logic**, còn để chỉ chính xác một file có thể cần thêm:
+Key point: GAV identifies the **logical artifact**, while pinpointing an exact file may additionally require:
 
-- **`extension`**: phần mở rộng như `jar`, `pom`, `war`, `zip` hoặc `tar.gz`.
-- **`classifier`**: phần định danh phụ như `sources`, `javadoc` hoặc `tests`.
-- **`baseVersion`**: đặc biệt quan trọng với SNAPSHOT được phát hành ở dạng timestamp.
+- **`extension`**: file extension such as `jar`, `pom`, `war`, `zip`, or `tar.gz`.
+- **`classifier`**: secondary qualifier such as `sources`, `javadoc`, or `tests`.
+- **`baseVersion`**: especially important for SNAPSHOTs published in timestamped form.
 
-Vì vậy cách nói “GAV quyết định toàn bộ filename” chỉ đúng với **trường hợp đơn giản**, chẳng hạn artifact JAR chính của một phiên bản release không có classifier.
+Therefore, saying "GAV determines the entire filename" is only true for the **simple case**, such as the primary JAR artifact of a release version without a classifier.
 
-## 3. Công thức repository layout mặc định
+## 3. Default repository layout formula
 
-Maven 3.x dùng repository layout hiện đại, thường gọi là **`maven2`** hoặc **`default`**. Quy tắc cơ bản:
+Maven 3.x uses the modern repository layout, commonly called **`maven2`** or **`default`**. Basic rules:
 
-1. Lấy `groupId`, thay mỗi dấu chấm `.` thành dấu gạch chéo `/`.
-2. Giữ nguyên `artifactId` làm tên thư mục tiếp theo.
-3. Thêm thư mục `baseVersion`. Với bản release, `baseVersion` chính là `version`.
-4. Đặt tên file: `artifactId-version.extension`.
-5. Nếu có classifier, đặt nó **sau version, trước extension**: `artifactId-version-classifier.extension`.
+1. Take `groupId`, and replace every dot `.` with a forward slash `/`.
+2. Keep `artifactId` unchanged as the next directory name.
+3. Add the `baseVersion` directory. For a release, `baseVersion` is simply `version`.
+4. Name the file: `artifactId-version.extension`.
+5. If there is a classifier, place it **after version, before extension**: `artifactId-version-classifier.extension`.
 
-Công thức khái niệm cho file **không có classifier**:
+Conceptual formula for a file **without a classifier**:
 
 ~~~text
 {groupId-with-dots-replaced-by-slashes}/{artifactId}/{baseVersion}/{artifactId}-{version}.{extension}
 ~~~
 
-Có classifier:
+With a classifier:
 
 ~~~text
 {groupId-with-dots-replaced-by-slashes}/{artifactId}/{baseVersion}/{artifactId}-{version}-{classifier}.{extension}
 ~~~
 
-Ở công thức trên, `baseVersion` và `version` khác nhau chủ yếu đối với SNAPSHOT timestamped. Với release bình thường, chúng có cùng giá trị.
+In the formulas above, `baseVersion` and `version` differ primarily for timestamped SNAPSHOTs. For normal releases, they share the same value.
 
-### Ví dụ từng bước
+### Step-by-step example
 
-Cho artifact:
+Given the artifact:
 
 ~~~text
 groupId    = com.example.training
 artifactId = repo-layout-demo
 version    = 1.2.3
 extension  = jar
-classifier = (không có)
+classifier = (none)
 ~~~
 
-Chuyển `groupId`:
+Convert `groupId`:
 
 ~~~text
 com.example.training
-       ↓ thay dấu "." bằng "/"
+       ↓ replace "." with "/"
 com/example/training
 ~~~
 
-Ghép thư mục:
+Assemble directory:
 
 ~~~text
 com/example/training/repo-layout-demo/1.2.3/
 ~~~
 
-Ghép tên tệp chính:
+Assemble main filename:
 
 ~~~text
 repo-layout-demo-1.2.3.jar
 ~~~
 
-Đường dẫn tương đối cuối cùng:
+Final relative path:
 
 ~~~text
 com/example/training/repo-layout-demo/1.2.3/repo-layout-demo-1.2.3.jar
 ~~~
 
-Đây là **đường dẫn bên trong repository**, không nhất thiết là đường dẫn file tính từ thư mục chứa `pom.xml`. Muốn biết đường dẫn đầy đủ, phải đặt nó dưới **repository root** tương ứng.
+This is the **path inside the repository**, not necessarily a file path relative to the directory containing `pom.xml`. To find the full path, place it under the corresponding **repository root**.
 
-### Dấu phân tách
+### Separators
 
-Trong URI của remote repository, Maven layout sử dụng dấu `/`. Trên Windows, khi bạn xem filesystem thông qua Explorer/PowerShell, các cấp thư mục có thể hiển thị bằng `\`. Đó là hai cách thể hiện **cùng cây thư mục**, không phải hai dạng tọa độ khác nhau.
+In remote repository URIs, the Maven layout uses `/`. On Windows, when inspecting the filesystem via Explorer/PowerShell, directory levels may be displayed with `\`. Those are two representations of the **same directory tree**, not two different coordinate forms.
 
-Không thay dấu chấm trong `artifactId` hoặc `version` bằng dấu slash. Quy tắc thay `.` thành `/` chỉ áp dụng cho **`groupId`** trong đường dẫn.
+Do not replace dots inside `artifactId` or `version` with slashes. The rule replacing `.` with `/` applies only to **`groupId`** in the path.
 
-## 4. Ví dụ thực tế: Commons Lang trên Maven Central
+## 4. Real-world example: Commons Lang on Maven Central
 
-Một thư viện phổ biến có tọa độ:
+A widely used library has coordinates:
 
 ~~~text
 org.apache.commons:commons-lang3:3.14.0
 ~~~
 
-Từng phần ánh xạ:
+Component-by-component mapping:
 
-| Phần | Giá trị | Đường dẫn |
+| Part | Value | Path |
 | --- | --- | --- |
 | `groupId` | `org.apache.commons` | `org/apache/commons` |
 | `artifactId` | `commons-lang3` | `commons-lang3` |
 | `version` | `3.14.0` | `3.14.0` |
-| Artifact JAR chính | `jar` | `commons-lang3-3.14.0.jar` |
-| POM của artifact | `pom` | `commons-lang3-3.14.0.pom` |
+| Primary JAR artifact | `jar` | `commons-lang3-3.14.0.jar` |
+| Artifact's POM | `pom` | `commons-lang3-3.14.0.pom` |
 
-Cây giản lược:
+Simplified tree:
 
 ~~~text
 org/
@@ -171,79 +171,79 @@ org/
                 └── commons-lang3-3.14.0.pom
 ~~~
 
-Cây này minh họa **bố cục logic**. Các file checksum, signatures, source/javadoc JAR hoặc metadata khác có thể tồn tại; không nên xem hai file ở thư mục version là toàn bộ mọi file phải có.
+This tree illustrates the **logical layout**. Checksum files, signatures, source/javadoc JARs, or other metadata may also exist; you should not treat the two files in the version directory as the entirety of files that must exist.
 
-URL của JAR chính:
+URL of the main JAR:
 
 ~~~text
 https://repo.maven.apache.org/maven2/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.jar
 ~~~
 
-URL POM:
+POM URL:
 
 ~~~text
 https://repo.maven.apache.org/maven2/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.pom
 ~~~
 
-Điểm đáng chú ý: Maven không lấy `commons-lang3` làm **tên nhóm**. Nhóm là `org.apache.commons`, sau đó mới đến thư mục `commons-lang3`. Nếu người học bỏ cấp `commons-lang3` hoặc lặp `org/apache/commons` sai vị trí, đường dẫn sẽ không đúng layout.
+Notable point: Maven does not treat `commons-lang3` as the **group name**. The group is `org.apache.commons`, followed by the `commons-lang3` directory. If a learner omits the `commons-lang3` level or duplicates `org/apache/commons` in the wrong place, the path will not match the layout.
 
-## 5. Local repository, remote repository và `target` không phải một
+## 5. Local repository, remote repository, and `target` are not the same
 
-Ba vị trí thường xuất hiện trong một quy trình Maven:
+Three locations commonly appear in a Maven workflow:
 
-| Vị trí | Chức năng | Ví dụ |
+| Location | Function | Example |
 | --- | --- | --- |
-| **Build output** | Nơi plugin tạo class, JAR/WAR, report của project hiện tại. | `project/target/repo-layout-demo-1.2.3.jar` |
-| **Local repository** | Cache dependency/plugin tải xuống, đồng thời chứa artifact được `mvn install` cài cục bộ. | `~/.m2/repository/com/example/training/repo-layout-demo/1.2.3/...` |
-| **Remote repository** | Repository trên máy chủ hoặc repository manager cho việc tải/triển khai artifact. | Maven Central hoặc repository doanh nghiệp. |
+| **Build output** | Where plugins generate classes, JAR/WAR, and reports for the current project. | `project/target/repo-layout-demo-1.2.3.jar` |
+| **Local repository** | Caches downloaded dependencies/plugins, and holds artifacts installed locally by `mvn install`. | `~/.m2/repository/com/example/training/repo-layout-demo/1.2.3/...` |
+| **Remote repository** | Repository on a server or repository manager for downloading/deploying artifacts. | Maven Central or an enterprise repository. |
 
-### 5.1. `mvn package` không đồng nghĩa `mvn install`
+### 5.1. `mvn package` is not synonymous with `mvn install`
 
-- `mvn package` chạy lifecycle đến phase `package`, thường tạo JAR ở `target/`.
-- `mvn install` chạy tiếp đến phase `install`, **đưa artifact và POM vào local repository**. Đây là lúc bạn thường có thể quan sát thư mục GAV của project mới build trong kho cục bộ.
-- `mvn deploy` có thể đưa artifact ra **remote repository** được cấu hình; việc deploy cần đích và quyền phù hợp, không phải công việc của một ví dụ học tập nếu chưa có hệ thống thật.
+- `mvn package` runs the lifecycle through the `package` phase, typically producing the JAR in `target/`.
+- `mvn install` continues to the `install` phase, **placing the artifact and POM into the local repository**. This is when you can typically observe the newly built project's GAV folder in the local repository.
+- `mvn deploy` can push the artifact to a configured **remote repository**; deploying requires an appropriate destination and permissions, which is not part of a learning exercise unless you have a real system.
 
-Một file JAR được tạo ở `target/` không tự là một artifact đã được cài trong local repository, dù filename hai nơi giống nhau.
+A JAR file created in `target/` is not automatically an artifact installed in the local repository, even though the filenames in both places match.
 
-### 5.2. Local repository mặc định và cấu hình riêng
+### 5.2. Default local repository and custom configuration
 
-Với Maven 3 thông thường, local repository mặc định ở:
+With standard Maven 3, the default local repository is at:
 
 ~~~text
 ~/.m2/repository/
 ~~~
 
-Đối với Windows, một dạng thường gặp:
+On Windows, a common form is:
 
 ~~~text
 C:\Users\<user>\.m2\repository\
 ~~~
 
-Đây là **ví dụ có ký hiệu `<user>` thay cho tên người dùng**, không phải đường dẫn máy của bạn. `settings.xml` có thể đổi `<localRepository>`; lệnh Maven có thể dùng `-Dmaven.repo.local`; một số cách tổ chức local repository còn phụ thuộc implementation/configuration của Maven Resolver.
+This is an **example with `<user>` standing in for the username**, not your machine's literal path. `settings.xml` can change `<localRepository>`; Maven commands can use `-Dmaven.repo.local`; some ways of organizing the local repository also depend on Maven Resolver's implementation/configuration.
 
-**Không viết chương trình nghiệp vụ dựa trên việc tự tạo hoặc sửa file trong `~/.m2/repository`.** Apache Maven khuyến nghị dùng Maven/Resolver API vì local repository còn quản lý cache origin, lock, tracking và có thể có cách layout riêng. Việc duyệt file trong bài này chỉ nhằm **quan sát và học quy tắc**, không phải thay thế công cụ quản lý artifact.
+**Do not write business programs that rely on manually creating or editing files inside `~/.m2/repository`.** Apache Maven recommends using the Maven/Resolver API because the local repository also manages cache origin, locking, tracking, and may use a custom layout. Inspecting files in this lesson is only for **observing and learning the rules**, not replacing artifact management tools.
 
-### 5.3. Remote repository URL là root để ghép path
+### 5.3. Remote repository URL is the root to prepend to the path
 
-Nếu repository root là:
+If the repository root is:
 
 ~~~text
 https://repo.maven.apache.org/maven2/
 ~~~
 
-và artifact path là:
+and the artifact path is:
 
 ~~~text
 org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.jar
 ~~~
 
-thì URL download là phép ghép hai phần. Tuy nhiên Maven thường dùng cấu hình **`<repositories>`**, `<pluginRepositories>`, `settings.xml` và mirrors để phân giải artifact; URL thực tế nó gọi có thể là repository manager của tổ chức chứ không phải Central trực tiếp.
+then the download URL is the concatenation of the two parts. However, Maven usually uses **`<repositories>`**, `<pluginRepositories>`, `settings.xml`, and mirrors to resolve artifacts; the actual URL it calls may be your organization's repository manager rather than Central directly.
 
-Với HTTPS, **không có bảo đảm web server hỗ trợ liệt kê thư mục**. Một URL file cụ thể có thể tải được dù URL thư mục mẹ không có trang danh sách. Maven không cần duyệt folder trên trình duyệt mới tải được artifact theo tọa độ.
+Over HTTPS, **there is no guarantee that the web server supports directory listing**. A specific file URL may be downloadable even when the parent directory URL has no listing page. Maven does not need to browse folders in a web browser to download artifacts by coordinates.
 
-## 6. Cùng GAV nhưng có thể có nhiều file
+## 6. Same GAV, yet multiple files can exist
 
-Một phiên bản artifact thường có POM và file chính; các artifact bổ sung có **classifier**:
+An artifact version typically has a POM and a primary file; supplementary artifacts have a **classifier**:
 
 ~~~text
 com/example/training/repo-layout-demo/1.2.3/
@@ -253,33 +253,33 @@ com/example/training/repo-layout-demo/1.2.3/
 └── repo-layout-demo-1.2.3-javadoc.jar
 ~~~
 
-Phân biệt:
+Distinctions:
 
-| Tên file | `extension` | `classifier` | Nội dung/ý nghĩa |
+| Filename | `extension` | `classifier` | Content/meaning |
 | --- | --- | --- | --- |
-| `repo-layout-demo-1.2.3.jar` | `jar` | Không có | Artifact JAR chính. |
-| `repo-layout-demo-1.2.3.pom` | `pom` | Không có | POM descriptor liên quan tọa độ đó. |
-| `repo-layout-demo-1.2.3-sources.jar` | `jar` | `sources` | Source JAR được attach/publish nếu đã tạo. |
-| `repo-layout-demo-1.2.3-javadoc.jar` | `jar` | `javadoc` | Javadoc JAR được attach/publish nếu đã tạo. |
-| `repo-layout-demo-1.2.3-tests.jar` | `jar` | `tests` | Test JAR được attach nếu project cấu hình tạo. |
+| `repo-layout-demo-1.2.3.jar` | `jar` | None | Primary JAR artifact. |
+| `repo-layout-demo-1.2.3.pom` | `pom` | None | POM descriptor associated with those coordinates. |
+| `repo-layout-demo-1.2.3-sources.jar` | `jar` | `sources` | Sources JAR attached/published if generated. |
+| `repo-layout-demo-1.2.3-javadoc.jar` | `jar` | `javadoc` | Javadoc JAR attached/published if generated. |
+| `repo-layout-demo-1.2.3-tests.jar` | `jar` | `tests` | Test JAR attached if the project is configured to create it. |
 
-**Các file `-sources.jar`, `-javadoc.jar`, `-tests.jar` không tự xuất hiện chỉ vì bạn chạy `mvn package` trên POM JAR tối thiểu.** Chúng cần plugin/execution hoặc quy trình publishing tương ứng. Không xem thiếu các file phụ là lỗi nếu dự án chưa yêu cầu.
+**`-sources.jar`, `-javadoc.jar`, and `-tests.jar` files do not appear automatically just because you run `mvn package` on a minimal JAR POM.** They require the corresponding plugin/execution or publishing pipeline. Do not treat missing auxiliary files as an error if the project does not require them.
 
-### `classifier` không phải version
+### `classifier` is not a version
 
-Trong tên:
+In the name:
 
 ~~~text
 repo-layout-demo-1.2.3-sources.jar
 ~~~
 
-`sources` là **classifier**; thư mục version vẫn là `1.2.3`. Nó không tạo một version `1.2.3-sources`. Tương tự, artifact test JAR có classifier `tests`, nhưng không phải release version mới.
+`sources` is the **classifier**; the version folder remains `1.2.3`. It does not create a `1.2.3-sources` version. Similarly, a test JAR artifact has the `tests` classifier, not a new release version.
 
-### `type` không phải lúc nào trùng extension
+### `type` does not always equal extension
 
-Trong `pom.xml`, dependency có `<type>`, thường mặc định là `jar`. Maven ánh xạ một số type tới extension/classifier thông qua artifact handler. Ví dụ dependency type `test-jar` thường có **extension `jar` và classifier mặc định `tests`**, không có file `.test-jar`.
+In `pom.xml`, a dependency has a `<type>`, which usually defaults to `jar`. Maven maps certain types to extensions/classifiers through artifact handlers. For example, a `test-jar` dependency type usually has **extension `jar` and default classifier `tests`**, not a `.test-jar` file.
 
-Mảnh cấu hình minh họa:
+Illustrative configuration snippet:
 
 ~~~xml
 <dependency>
@@ -291,33 +291,33 @@ Mảnh cấu hình minh họa:
 </dependency>
 ~~~
 
-Maven sẽ tìm file `repo-layout-demo-1.2.3-sources.jar` **nếu artifact đó đã được tạo và xuất bản/cài vào repository**. Việc sử dụng source JAR làm dependency runtime thông thường là không phù hợp; đoạn trên chỉ minh họa mapping tọa độ. Với `test-jar`, Maven có thể dùng cấu hình khác để lấy classifier mặc định.
+Maven will look for `repo-layout-demo-1.2.3-sources.jar` **if that artifact has been built and published/installed into the repository**. Using a sources JAR as a normal runtime dependency is inappropriate; the snippet above only illustrates coordinate mapping. With `test-jar`, Maven can use a different configuration to obtain the default classifier.
 
-Đừng tự thay mọi `<type>war</type>` hoặc `<type>pom</type>` thành extension `.jar`. Loại artifact được giải quyết có thể khác, và file đích cần khớp artifact đã được publish.
+Do not arbitrarily turn every `<type>war</type>` or `<type>pom</type>` into a `.jar` extension. The resolved artifact type may differ, and the target file must match what was actually published.
 
-## 7. Khác biệt đặc biệt của `SNAPSHOT`
+## 7. Special differences for `SNAPSHOT`
 
-Một version kết thúc bằng `-SNAPSHOT`, ví dụ:
+A version ending in `-SNAPSHOT`, for example:
 
 ~~~text
 1.2.4-SNAPSHOT
 ~~~
 
-là phiên bản dùng trong giai đoạn phát triển. Các lần build/triển khai có thể khác nội dung dù version khai báo trong POM giống nhau.
+is a version used during development. Different builds/deployments can have different contents even though the version declared in the POM is the same.
 
-### 7.1. Thư mục version dùng `baseVersion`
+### 7.1. The version directory uses `baseVersion`
 
-Theo Maven repository layout, snapshot version directory dùng **base version**:
+Per Maven repository layout, the snapshot version directory uses the **base version**:
 
 ~~~text
 com/example/training/repo-layout-demo/1.2.4-SNAPSHOT/
 ~~~
 
-Phần thư mục này **không đổi thành timestamp** chỉ vì remote repository tạo các bản SNAPSHOT có timestamp.
+This directory segment **does not change to a timestamp** just because the remote repository creates timestamped SNAPSHOT builds.
 
-### 7.2. File của SNAPSHOT trên remote có thể mang timestamp
+### 7.2. SNAPSHOT files on a remote can carry a timestamp
 
-Ví dụ một repository snapshot có thể chứa:
+For example, a snapshot repository might contain:
 
 ~~~text
 com/
@@ -330,82 +330,82 @@ com/
                 └── repo-layout-demo-1.2.4-20261110.091501-2.pom
 ~~~
 
-Tên file `1.2.4-20261110.091501-2` ở đây là **ví dụ cấu trúc timestamp + build number**, không khẳng định artifact/URL này tồn tại trên Internet. Maven Resolver dùng metadata snapshot để biết bản timestamp nào tương ứng với `1.2.4-SNAPSHOT`.
+The filename `1.2.4-20261110.091501-2` here is an **example of the timestamp + build number structure**, not a claim that this artifact/URL exists on the Internet. Maven Resolver uses snapshot metadata to determine which timestamped build corresponds to `1.2.4-SNAPSHOT`.
 
-Công thức khái niệm:
+Conceptual formula:
 
 ~~~text
-Đường dẫn thư mục: groupPath/artifactId/1.2.4-SNAPSHOT/
-Tên file remote: artifactId-1.2.4-YYYYMMDD.HHMMSS-N.jar
+Directory path: groupPath/artifactId/1.2.4-SNAPSHOT/
+Remote filename: artifactId-1.2.4-YYYYMMDD.HHMMSS-N.jar
 ~~~
 
-Không phải remote SNAPSHOT nào cũng buộc tạo đúng hai file như cây trên; repository có thể chứa nhiều bản timestamp, classifier hoặc checksums, và chính sách lưu trữ/cleanup thay đổi theo server.
+Not every remote SNAPSHOT must produce just the two files shown in the tree above; a repository may hold multiple timestamped builds, classifiers, or checksums, and retention/cleanup policies vary by server.
 
-### 7.3. SNAPSHOT được `mvn install` cài ở local
+### 7.3. SNAPSHOT installed locally by `mvn install`
 
-Nếu đổi version project thành `1.2.4-SNAPSHOT` và chạy:
+If you change the project version to `1.2.4-SNAPSHOT` and run:
 
 ~~~bash
 mvn clean install
 ~~~
 
-artifact **do bạn tự build và install** thường nằm ở đường dẫn local dạng:
+the artifact **that you built and installed yourself** typically lands at a local path like:
 
 ~~~text
 ~/.m2/repository/com/example/training/repo-layout-demo/1.2.4-SNAPSHOT/repo-layout-demo-1.2.4-SNAPSHOT.jar
 ~~~
 
-Khi Maven **tải snapshot timestamped từ remote**, một local repository có thể cache file tên đầy đủ timestamped, ví dụ `repo-layout-demo-1.2.4-20261110.091501-2.jar`. Vì vậy đừng suy luận “mọi SNAPSHOT local luôn có tên `-SNAPSHOT.jar`” hoặc “mọi file snapshot trên local luôn timestamped”: nguồn file và cách resolver lưu cache có thể khác nhau.
+When Maven **downloads a timestamped snapshot from a remote**, a local repository may cache the full timestamped filename, such as `repo-layout-demo-1.2.4-20261110.091501-2.jar`. Therefore, do not infer that "every local SNAPSHOT always has a `-SNAPSHOT.jar` name" or "every snapshot file locally is always timestamped": the file origin and how the resolver caches it can differ.
 
-**Cần đặc biệt nhớ:** `baseVersion` dùng cho **thư mục version**; file name có thể dùng **resolved version** khi đó là snapshot timestamped.
+**Especially remember:** `baseVersion` is used for the **version directory**; the filename can use the **resolved version** when it is a timestamped snapshot.
 
 ### 7.4. SNAPSHOT update policy
 
-Việc Maven kiểm tra có bản SNAPSHOT mới hay không còn phụ thuộc `updatePolicy`, metadata, cache và lựa chọn CLI, ví dụ `-U` yêu cầu Maven kiểm tra cập nhật theo khả năng phù hợp. Nó **không đảm bảo** một repository chưa có bản mới sẽ tạo ra bản mới; không nên coi lệnh `-U` là thao tác deploy.
+Whether Maven checks for a newer SNAPSHOT also depends on `updatePolicy`, metadata, cache, and CLI options—for instance, `-U` asks Maven to check for updates as appropriate. It **does not guarantee** that a repository without a new build will create one; do not treat `-U` as a deploy operation.
 
-Ngược lại, **release** như `1.2.3` thường được kỳ vọng bất biến. Đưa hai file có nội dung khác nhau dưới cùng tọa độ release trong các kho khác nhau dễ làm build thiếu tái hiện.
+Conversely, a **release** like `1.2.3` is typically expected to be immutable. Putting two files with different contents under the same release coordinates across different repositories easily makes builds non-reproducible.
 
-## 8. Metadata: thông tin giúp Maven tìm phiên bản và SNAPSHOT
+## 8. Metadata: information that helps Maven locate versions and SNAPSHOTs
 
-Repository không chỉ chứa JAR/POM. Maven dùng **repository metadata** để phục vụ các thao tác khám phá và phân giải, thường dưới tên:
+A repository does not hold only JARs/POMs. Maven uses **repository metadata** to support discovery and resolution operations, usually under the name:
 
 ~~~text
 maven-metadata.xml
 ~~~
 
-Trong local repository, metadata nhận từ remote có thể được lưu với tên gắn repository ID như:
+In the local repository, metadata received from a remote can be stored with a repository ID suffix such as:
 
 ~~~text
 maven-metadata-central.xml
 ~~~
 
-Và metadata do Maven local install tạo ra có thể mang tên:
+And metadata created by local Maven install can be named:
 
 ~~~text
 maven-metadata-local.xml
 ~~~
 
-Tên file chính xác và việc có tồn tại hay không phụ thuộc loại metadata, nguồn repository, phiên bản Maven và implementation. Không phải mỗi thư mục artifact/version đều bắt buộc có một metadata file.
+The exact filename and whether it exists depend on the metadata type, repository source, Maven version, and implementation. Not every artifact/version directory is required to have a metadata file.
 
-### Ba cấp metadata
+### Three metadata levels
 
-| Cấp | Vị trí tương đối | Chức năng |
+| Level | Relative location | Function |
 | --- | --- | --- |
-| **G level** | `groupPath/maven-metadata.xml` | Đặc biệt phục vụ mapping prefix của Maven plugins sang artifactId trong plugin group. |
-| **A/GA level** | `groupPath/artifactId/maven-metadata.xml` | Liệt kê/cung cấp thông tin về các version của artifact. |
-| **V/GAV level** | `groupPath/artifactId/baseVersion/maven-metadata.xml` | Trên remote snapshot repository: thông tin bản snapshot và mapping tới các file timestamped. |
+| **G level** | `groupPath/maven-metadata.xml` | Especially serves mapping Maven plugin prefixes to artifactIds in a plugin group. |
+| **A/GA level** | `groupPath/artifactId/maven-metadata.xml` | Lists/provides information about the artifact's versions. |
+| **V/GAV level** | `groupPath/artifactId/baseVersion/maven-metadata.xml` | On remote snapshot repositories: snapshot info and mapping to timestamped files. |
 
-Ghi nhớ: V-level metadata cho timestamped SNAPSHOT **không phải một file bắt buộc của mọi thư mục release**. G-level metadata **không giống** metadata version bình thường ở cấp artifactId.
+Remember: V-level metadata for timestamped SNAPSHOTs **is not a required file in every release directory**. G-level metadata **is not the same** as normal version metadata at the artifactId level.
 
-### 8.1. Metadata cấp artifactId
+### 8.1. ArtifactId-level metadata
 
-Tại đường dẫn:
+At the path:
 
 ~~~text
 com/example/training/repo-layout-demo/maven-metadata.xml
 ~~~
 
-remote repository có thể có nội dung dạng **minh họa**:
+a remote repository might have **illustrative** content like:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -424,19 +424,19 @@ remote repository có thể có nội dung dạng **minh họa**:
 </metadata>
 ~~~
 
-Đây **không phải bản trích của một repository thật** và timestamp chỉ là ví dụ. `versions` cho Maven biết những version mà repository công bố; `latest`/`release` có thể xuất hiện theo cách repository duy trì metadata; không dùng chúng như một chiến lược thay thế việc **chốt dependency version** của build tái hiện được.
+This is **not an excerpt from a real repository** and the timestamp is only an example. `versions` tells Maven which versions the repository publishes; `latest`/`release` may appear according to how the repository maintains metadata; do not use them as a strategy replacing **pinning dependency versions** for reproducible builds.
 
-Chú ý: `maven-metadata.xml` ở cấp artifactId nằm **bên cạnh các thư mục version**, chứ không nhất thiết nằm bên trong `1.2.3`.
+Note: `maven-metadata.xml` at the artifactId level sits **beside the version directories**, not necessarily inside `1.2.3`.
 
-### 8.2. Metadata cấp SNAPSHOT version
+### 8.2. SNAPSHOT version-level metadata
 
-Trong remote snapshot repository:
+In a remote snapshot repository:
 
 ~~~text
 com/example/training/repo-layout-demo/1.2.4-SNAPSHOT/maven-metadata.xml
 ~~~
 
-Nó có thể có cấu trúc đại diện:
+It may have a representative structure:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -466,23 +466,23 @@ Nó có thể có cấu trúc đại diện:
 </metadata>
 ~~~
 
-Đây cũng là **XML minh họa**, không yêu cầu bạn tạo thủ công. Với artifact có classifier, metadata có thể có `classifier` để phân biệt source/Javadoc/sản phẩm phụ. Resolver dùng cấu trúc này để chọn đúng file phiên bản timestamp.
+This is also **illustrative XML**; you are not required to create it manually. For artifacts with classifiers, metadata can include `classifier` to distinguish sources/Javadoc/supplementary outputs. Resolver uses this structure to pick the right timestamped file.
 
-### 8.3. Metadata không phải POM descriptor
+### 8.3. Metadata is not a POM descriptor
 
-| Tệp | Chức năng chính |
+| File | Primary function |
 | --- | --- |
-| `repo-layout-demo-1.2.3.pom` | Mô tả project và dependency/parent/BOM metadata liên quan artifact đã publish. |
-| `maven-metadata.xml` | Metadata cấp kho: danh sách version, mapping snapshot, plugin prefix tùy vị trí. |
-| `repo-layout-demo-1.2.3.jar` | Bytecode và resources của sản phẩm JAR chính. |
-| `*.sha1`, `*.sha256`, `*.sha512` (nếu có) | Checksums phục vụ xác minh truyền tải/toàn vẹn theo chính sách repository. |
-| `*.asc` (nếu có) | Chữ ký detached cho file artifact/metadata theo hệ thống phát hành. |
+| `repo-layout-demo-1.2.3.pom` | Describes the project and dependency/parent/BOM metadata associated with the published artifact. |
+| `maven-metadata.xml` | Repository-level metadata: version list, snapshot mappings, or plugin prefixes depending on location. |
+| `repo-layout-demo-1.2.3.jar` | Bytecode and resources of the primary JAR artifact. |
+| `*.sha1`, `*.sha256`, `*.sha512` (if present) | Checksums for transfer/integrity verification per repository policy. |
+| `*.asc` (if present) | Detached signatures for artifact/metadata files per the publishing system. |
 
-Đừng mở metadata rồi kết luận nó chứa dependencies của artifact: **POM là nơi chứa model dependency**. Ngược lại, POM một version không phải nguồn đầy đủ của danh sách mọi version hiện có ở remote repository.
+Do not open metadata and conclude it holds the artifact's dependencies: **the POM is where the dependency model lives**. Conversely, a single version's POM is not a complete source of all versions available on a remote repository.
 
-## 9. Những file phụ trong local repository
+## 9. Auxiliary files in the local repository
 
-Khi duyệt `~/.m2/repository`, bạn có thể thấy các file không giống mẫu `artifactId-version.jar`:
+When browsing `~/.m2/repository`, you may see files that do not match the `artifactId-version.jar` pattern:
 
 ~~~text
 _remote.repositories
@@ -492,29 +492,29 @@ maven-metadata-local.xml
 maven-metadata-<repo-id>.xml
 ~~~
 
-Các file này có thể phục vụ:
+These files can serve to:
 
-- Theo dõi artifact được lấy từ repository nào.
-- Ghi nhận lần tải/metadata lookup thất bại hoặc trạng thái cập nhật.
-- Ghi metadata cục bộ hoặc metadata nhận từ repository khác.
-- Hỗ trợ resolver quản lý cache.
+- Track which repository an artifact came from.
+- Record failed download/metadata lookups or update state.
+- Store local metadata or metadata received from another repository.
+- Help the resolver manage its cache.
 
-Đây là **chi tiết triển khai**, không phải các artifact do người dùng khai báo GAV. Không sửa những file này bằng tay để “ép Maven thấy JAR”, không chép một thư mục từ máy khác rồi kỳ vọng mọi tracking metadata còn chính xác.
+These are **implementation details**, not user-declared GAV artifacts. Do not manually edit these files to "force Maven to see a JAR", and do not copy a folder from another machine expecting all tracking metadata to remain accurate.
 
-Nếu cache có vấn đề, ưu tiên:
+If the cache has issues, prioritize:
 
-1. Xác nhận tọa độ và đường dẫn repository đúng.
-2. Xem cấu hình `settings.xml`, mirrors/proxies và repository policies.
-3. Thử Maven resolution bằng lệnh tiêu chuẩn.
-4. Chỉ thực hiện thao tác cleanup có mục tiêu sau khi hiểu tác động; tránh xóa toàn bộ `~/.m2/repository` trên máy đang dùng cho nhiều dự án.
+1. Verifying the coordinates and repository path are correct.
+2. Checking `settings.xml`, mirrors/proxies, and repository policies.
+3. Testing Maven resolution with standard commands.
+4. Performing targeted cleanup only after understanding the impact; avoid deleting all of `~/.m2/repository` on a machine used for multiple projects.
 
-Trong Maven Resolver mới, local repository còn có thể hỗ trợ **split local repository**. Vì vậy công thức maven2 trên remote là điều cần biết; còn việc truy cập file cache trực tiếp không phải API ổn định để viết công cụ quản trị artifact.
+In newer Maven Resolver versions, the local repository can also support a **split local repository**. Therefore, knowing the `maven2` formula on remotes is essential, while directly accessing cached files is not a stable API for writing artifact management tools.
 
-## 10. Ví dụ Java 17 thực hành: tự tạo tọa độ và xem JAR nằm ở đâu
+## 10. Hands-on Java 17 example: generating coordinates yourself and seeing where the JAR lands
 
-Ta tạo một project độc lập, **không cần dependency ngoài JDK**. Code Java sẽ in GAV và đường dẫn repository đúng công thức release; Maven sẽ tạo artifact và cài nó vào local repository bằng `mvn install`.
+We will create a standalone project **with no dependencies outside the JDK**. The Java code prints the GAV and repository path following the release formula; Maven builds the artifact and installs it into the local repository with `mvn install`.
 
-Cây thư mục:
+Directory tree:
 
 ~~~text
 repo-layout-demo/
@@ -528,9 +528,9 @@ repo-layout-demo/
                         └── App.java
 ~~~
 
-### 10.1. POM hoàn chỉnh
+### 10.1. Complete POM
 
-Tạo `repo-layout-demo/pom.xml`:
+Create `repo-layout-demo/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -571,11 +571,11 @@ Tạo `repo-layout-demo/pom.xml`:
 </project>
 ~~~
 
-POM dùng Java release 17 và khai báo các plugin với version cụ thể để tránh phụ thuộc plugin version mà Maven chọn ngầm định. Chưa có `Main-Class` trong manifest, vì vậy lệnh chạy Java sẽ dùng `-cp` và tên class.
+The POM targets Java release 17 and declares plugins with explicit versions to avoid relying on implicit Maven plugin version defaults. There is no `Main-Class` in the manifest yet, so the Java run command will use `-cp` and the class name.
 
-### 10.2. Chương trình Java tính đường dẫn
+### 10.2. Java program computing the path
 
-Tạo `src/main/java/com/example/training/App.java`:
+Create `src/main/java/com/example/training/App.java`:
 
 ~~~java
 package com.example.training;
@@ -601,11 +601,11 @@ public final class App {
 }
 ~~~
 
-Đây là Java 17 hợp lệ, không yêu cầu thư viện khác. Nó minh họa **release JAR không classifier**, không cố xây dựng một Maven Resolver đầy đủ: không xử lý timestamped SNAPSHOT, custom type handlers, mirrors, constraints hoặc metadata lookup. `groupId`, `artifactId` và `version` trong code được ghi lại có chủ đích để **trùng POM ví dụ**; Maven không tự chèn GAV vào các biến của chương trình.
+This is valid Java 17 requiring no external libraries. It illustrates a **release JAR without a classifier** and does not attempt to build a full Maven Resolver: it does not handle timestamped SNAPSHOTs, custom type handlers, mirrors, constraints, or metadata lookup. `groupId`, `artifactId`, and `version` in the code are intentionally written to **match the example POM**; Maven does not automatically inject GAV values into program variables.
 
-### 10.3. Build và chạy
+### 10.3. Build and run
 
-Từ thư mục chứa `pom.xml`:
+From the directory containing `pom.xml`:
 
 ~~~bash
 mvn --version
@@ -613,32 +613,32 @@ mvn clean package
 java -cp target/repo-layout-demo-1.2.3.jar com.example.training.App
 ~~~
 
-**Stdout chính xác của lệnh Java cuối:**
+**Exact stdout of the final Java command:**
 
 ~~~text
 GAV: com.example.training:repo-layout-demo:1.2.3
 Repository path: com/example/training/repo-layout-demo/1.2.3/repo-layout-demo-1.2.3.jar
 ~~~
 
-Lệnh `mvn clean package` có thể in nhiều dòng log Maven; hai dòng trên **chỉ là stdout của chương trình Java**, không phải toàn bộ output terminal của cả ba lệnh.
+`mvn clean package` may print many Maven log lines; the two lines above are **only the Java program's stdout**, not the full terminal output of all three commands.
 
-Đến đây, file JAR ở:
+At this point, the JAR file is in:
 
 ~~~text
 repo-layout-demo/target/repo-layout-demo-1.2.3.jar
 ~~~
 
-Nếu chưa chạy `mvn install`, **không kết luận** JAR của project chắc chắn đã được cài trong local repository. Đó là bước tiếp theo.
+If you have not run `mvn install`, **do not conclude** that the project's JAR has already been installed in the local repository. That is the next step.
 
-### 10.4. Cài artifact vào local repository
+### 10.4. Install the artifact into the local repository
 
-Chạy:
+Run:
 
 ~~~bash
 mvn install
 ~~~
 
-Khi thành công, Maven cài POM và JAR của project vào local repository đang cấu hình. Với **layout local thông thường** và `~/.m2/repository` làm root, file có đường dẫn:
+When successful, Maven installs the project's POM and JAR into the configured local repository. With a **standard local layout** and `~/.m2/repository` as root, the files have the path:
 
 ~~~text
 ~/.m2/repository/
@@ -651,23 +651,23 @@ Khi thành công, Maven cài POM và JAR của project vào local repository đa
                     └── repo-layout-demo-1.2.3.pom
 ~~~
 
-Các file metadata có thể xuất hiện ở thư mục artifactId hoặc các cấp khác; cây chỉ nêu hai tệp chính để đối chiếu công thức.
+Metadata files may appear in the artifactId directory or other levels; the tree shows only the two main files to compare against the formula.
 
-**Bash (Linux/macOS), kiểm tra sự tồn tại:**
+**Bash (Linux/macOS), check existence:**
 
 ~~~bash
 ls "$HOME/.m2/repository/com/example/training/repo-layout-demo/1.2.3/"
 ~~~
 
-**PowerShell (Windows), kiểm tra sự tồn tại:**
+**PowerShell (Windows), check existence:**
 
 ~~~powershell
 Get-ChildItem "$env:USERPROFILE\.m2\repository\com\example\training\repo-layout-demo\1.2.3"
 ~~~
 
-Các lệnh kiểm tra file trên **chỉ đúng nếu local repository dùng vị trí mặc định**. Nếu máy bạn đặt `<localRepository>` hoặc `maven.repo.local` khác, hãy thay phần root bằng giá trị thực.
+The file inspection commands above are **only accurate if the local repository uses the default location**. If your machine sets a different `<localRepository>` or `maven.repo.local`, replace the root portion with the actual value.
 
-Để tiếp tục kiểm chứng, chạy Java từ bản JAR trong local repository:
+To verify further, run Java from the JAR in the local repository:
 
 **Bash:**
 
@@ -681,30 +681,30 @@ java -cp "$HOME/.m2/repository/com/example/training/repo-layout-demo/1.2.3/repo-
 java -cp "$env:USERPROFILE\.m2\repository\com\example\training\repo-layout-demo\1.2.3\repo-layout-demo-1.2.3.jar" com.example.training.App
 ~~~
 
-**Stdout chính xác vẫn là:**
+**The exact stdout remains:**
 
 ~~~text
 GAV: com.example.training:repo-layout-demo:1.2.3
 Repository path: com/example/training/repo-layout-demo/1.2.3/repo-layout-demo-1.2.3.jar
 ~~~
 
-Việc chạy trực tiếp từ local repository ở đây **chỉ nhằm thực hành quan sát**. Khi viết ứng dụng thật, hãy triển khai artifact bằng launcher/classpath được kiểm soát, không đặt đường dẫn `~/.m2` làm một yêu cầu production.
+Running directly from the local repository here is **only for hands-on observation**. When writing real applications, deploy artifacts with a controlled launcher/classpath rather than making `~/.m2` paths a production requirement.
 
-### 10.5. Kiểm tra bytecode trong JAR
+### 10.5. Inspect bytecode inside the JAR
 
-Chạy:
+Run:
 
 ~~~bash
 jar tf target/repo-layout-demo-1.2.3.jar
 ~~~
 
-Trong danh sách entry, bạn cần thấy:
+In the entry list, you should see:
 
 ~~~text
 com/example/training/App.class
 ~~~
 
-Đường dẫn entry **bên trong JAR** hoàn toàn khác với đường dẫn **tới file JAR trong repository**. Đây là hai tầng namespace:
+The entry path **inside the JAR** is completely different from the path **to the JAR file in the repository**. These are two namespace layers:
 
 ~~~text
 Repository path:
@@ -714,63 +714,63 @@ JAR internal entry:
 com/example/training/App.class
 ~~~
 
-Đừng nhầm folder package Java của class với đường dẫn GAV của artifact. Hai đường có thể trông giống vì dự án đặt `groupId` theo Java package, nhưng **không có quy tắc bắt buộc chúng phải giống nhau**.
+Do not confuse a class's Java package folder with the artifact's GAV path. The two paths may look similar because the project sets `groupId` to match the Java package, yet **there is no mandatory rule that they must be identical**.
 
-## 11. Quan sát thay đổi khi đổi version hoặc packaging
+## 11. Observing changes when changing version or packaging
 
-### 11.1. Đổi version release
+### 11.1. Changing the release version
 
-Trong project mẫu, nếu đổi:
+In the sample project, if you change:
 
 ~~~xml
 <version>1.2.4</version>
 ~~~
 
-rồi chạy `mvn clean install`, artifact mới sẽ thường nằm ở:
+and run `mvn clean install`, the new artifact will typically sit at:
 
 ~~~text
 com/example/training/repo-layout-demo/1.2.4/repo-layout-demo-1.2.4.jar
 ~~~
 
-**Lưu ý:** chương trình Java ở mục 10 hiện hard-code `1.2.3` để minh họa. Nếu chỉ đổi POM, stdout Java vẫn in `1.2.3`, vì Maven không tự sửa chuỗi trong Java source. Muốn stdout phản ánh version mới, hãy đổi code tương ứng hoặc thiết kế bước sinh build metadata có chủ đích. Điều này giúp tránh một sai lầm phổ biến: nhầm version của artifact với một giá trị tự động có sẵn cho application runtime.
+**Note:** the Java program in section 10 currently hard-codes `1.2.3` for demonstration. If you only change the POM, Java stdout still prints `1.2.3`, because Maven does not automatically rewrite strings in Java source. To make stdout reflect the new version, update the code accordingly or design an intentional build metadata generation step. This helps avoid a common mistake: confusing an artifact's version with a value automatically available at application runtime.
 
-Không phải cứ đổi version rồi build là Maven xóa thư mục version cũ trong local repository. Repository có thể giữ cả hai phiên bản cạnh nhau.
+Changing the version and rebuilding does not make Maven delete the old version directory in the local repository. The repository can keep both versions side by side.
 
-### 11.2. Đổi sang SNAPSHOT
+### 11.2. Switching to SNAPSHOT
 
-Nếu đặt `<version>1.2.4-SNAPSHOT</version>`, cài cục bộ bằng `mvn install`, file có thể xuất hiện dạng:
+If you set `<version>1.2.4-SNAPSHOT</version>` and install locally with `mvn install`, the file can appear as:
 
 ~~~text
 com/example/training/repo-layout-demo/1.2.4-SNAPSHOT/repo-layout-demo-1.2.4-SNAPSHOT.jar
 ~~~
 
-Nếu artifact này được deploy thành timestamped SNAPSHOT lên remote repository theo cấu hình phù hợp, tên file remote có thể thay `SNAPSHOT` bằng timestamp/build number. **Không tự động giả định** `mvn install` làm việc triển khai ra remote; cũng không chạy `mvn deploy` trên repository sản xuất trong bài thực hành.
+If this artifact is deployed as a timestamped SNAPSHOT to a remote repository under an appropriate configuration, the remote filename can replace `SNAPSHOT` with a timestamp/build number. **Do not automatically assume** `mvn install` deploys to a remote; also do not run `mvn deploy` against a production repository during this practice exercise.
 
-### 11.3. Packaging `pom` khác `jar`
+### 11.3. `pom` packaging differs from `jar`
 
-Nếu project là parent/aggregator:
+If a project is a parent/aggregator:
 
 ~~~xml
 <packaging>pom</packaging>
 ~~~
 
-thì artifact chính là POM descriptor. Đường dẫn repository vẫn theo GAV, nhưng không cần có một JAR ứng dụng cùng tên.
+then the primary artifact is the POM descriptor. The repository path still follows GAV, but there need not be an application JAR of the same name.
 
-Tương tự, dự án `war` thường có artifact WAR; đường dẫn có dạng `artifactId-version.war` nếu không có classifier và dùng layout chuẩn. **Phần thư mục GAV giữ nguyên quy luật**, còn loại file phụ thuộc packaging/artifact thực sự xuất bản.
+Similarly, a `war` project typically has a WAR artifact; the path has the form `artifactId-version.war` if there is no classifier and standard layout is used. **The GAV directory portion keeps the same rule**, while the file type depends on packaging and the actual published artifact.
 
-### 11.4. Classifier bổ sung
+### 11.4. Additional classifiers
 
-Nếu một plugin được cấu hình để attach source JAR mang classifier `sources`, file đi cùng release version:
+If a plugin is configured to attach a sources JAR carrying the `sources` classifier, the file accompanies the release version:
 
 ~~~text
 com/example/training/repo-layout-demo/1.2.3/repo-layout-demo-1.2.3-sources.jar
 ~~~
 
-Đây là **một artifact phụ** chia sẻ GAV gốc và thêm classifier; `-sources` không trở thành cấp thư mục mới.
+This is **a secondary artifact** sharing the base GAV with an added classifier; `-sources` does not become a new directory level.
 
-## 12. Tìm thư viện bằng Maven thay vì tự chép file
+## 12. Fetching libraries with Maven instead of copying files manually
 
-Khi muốn Maven tải một dependency đã được xuất bản, ưu tiên khai báo nó trong POM:
+When you want Maven to download a published dependency, prefer declaring it in the POM:
 
 ~~~xml
 <dependencies>
@@ -782,86 +782,86 @@ Khi muốn Maven tải một dependency đã được xuất bản, ưu tiên kh
 </dependencies>
 ~~~
 
-Maven sẽ dùng resolution rules, repositories/mirrors, cache và tọa độ artifact để tìm file. Không cần tự tạo folder `org/apache/commons` rồi copy JAR vào.
+Maven will use resolution rules, repositories/mirrors, cache, and artifact coordinates to locate the file. There is no need to manually create an `org/apache/commons` folder and copy the JAR into it.
 
-Một công cụ học tập là Maven Dependency Plugin. Khi có POM hợp lệ và repository truy cập được:
+A useful learning tool is Maven Dependency Plugin. Given a valid POM and an accessible repository:
 
 ~~~bash
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.7.1:get -Dartifact=org.apache.commons:commons-lang3:3.14.0
 ~~~
 
-Lệnh dùng goal `dependency:get` để phân giải artifact theo tọa độ. Không nên suy luận Maven sẽ chỉ tải **một file duy nhất**: nó có thể tải POM, dependencies và plugin cần thiết tùy tham số/cấu hình. Sau đó, trong local repository thông thường bạn có thể quan sát cây `org/apache/commons/commons-lang3/3.14.0/`.
+This command uses the `dependency:get` goal to resolve an artifact by coordinates. Do not infer that Maven will download **only a single file**: it may download the POM, dependencies, and required plugins depending on parameters/configuration. Afterwards, in a standard local repository you can observe the `org/apache/commons/commons-lang3/3.14.0/` tree.
 
-**Lưu ý khi chạy goal plugin trực tiếp:** plugin Maven cũng là artifact trong repository, vì thế trước tiên nó có thể phải được tải về. Một lỗi download plugin không đồng nghĩa GAV của thư viện ứng dụng sai.
+**Note when running plugin goals directly:** a Maven plugin is itself an artifact in a repository, so it may have to be downloaded first. A plugin download error does not mean the application library's GAV is wrong.
 
-### Kho local do bạn kiểm soát là một trường hợp khác
+### A local repository you control is a different case
 
-Nếu cần cài **JAR của bên thứ ba** chưa được xuất bản ở repository nào, Maven Install Plugin có goal `install:install-file` để cài có tọa độ đúng vào local repository. Đừng tự chép file JAR vào `~/.m2/repository` thay cho Maven; phương pháp copy có thể bỏ qua POM descriptor, metadata và tracking cần thiết. Việc cài file không đáng tin cậy từ nguồn không rõ ràng cũng có rủi ro bảo mật.
+If you need to install a **third-party JAR** that has not been published to any repository, Maven Install Plugin provides the `install:install-file` goal to install it with proper coordinates into the local repository. Do not manually copy JAR files into `~/.m2/repository` in place of Maven; manual copying can bypass the POM descriptor, metadata, and required tracking. Installing untrusted files from unclear sources also poses security risks.
 
-## 13. Repository metadata và tính tái hiện của build
+## 13. Repository metadata and build reproducibility
 
-Đường dẫn GAV giúp định vị **một tọa độ**, nhưng chưa đủ để chứng minh byte artifact an toàn và giống nhau ở mọi repository.
+The GAV path locates **a set of coordinates**, but is not enough to prove that artifact bytes are safe and identical across every repository.
 
-Ví dụ, hai repository A và B đều có:
+For example, both repositories A and B have:
 
 ~~~text
 com/example/training/repo-layout-demo/1.2.3/repo-layout-demo-1.2.3.jar
 ~~~
 
-Chúng **nên** chứa cùng nội dung nếu là cùng một bản release đã xuất bản. Tuy vậy, layout không phải một cơ chế mã hóa/hash hay chữ ký. Hai file có thể khác byte trong các repository không được quản trị tốt, dù có cùng GAV. Điều đó có thể làm build không tái hiện được.
+They **should** contain the same contents if they are the same published release. However, layout is not a cryptographic hash or signature mechanism. Two files can differ byte-for-byte in poorly governed repositories despite having the same GAV. That can make builds non-reproducible.
 
-Để quản lý tốt:
+To manage this well:
 
-- Không thay thế artifact release đã publish dưới cùng version.
-- Dùng repository manager, quyền upload và chính sách version rõ ràng.
-- Xác minh checksum/signature theo công cụ và chính sách được hỗ trợ.
-- Ghi nhận nguồn repository, dependency version và BOM/parent version của build.
-- Đặc biệt cẩn thận với `-SNAPSHOT` vì bản SNAPSHOT có thể thay đổi theo thời gian.
-- Tránh dùng một URL bản phát hành giả định nếu repository chưa thực sự có artifact.
+- Do not replace an already published release artifact under the same version.
+- Use a repository manager, upload permissions, and clear versioning policies.
+- Verify checksums/signatures using supported tools and policies.
+- Record the build's repository sources, dependency versions, and BOM/parent versions.
+- Be especially careful with `-SNAPSHOT`, because SNAPSHOT builds can change over time.
+- Avoid referencing a hypothetical release URL if the repository does not actually hold the artifact.
 
-Repository layout quy định **nơi Maven sẽ tìm**, không chứng minh artifact đó đã được xuất bản, có quyền đọc hoặc không bị thay đổi.
+Repository layout defines **where Maven looks**; it does not prove the artifact has been published, is readable, or has not been altered.
 
-## 14. Những lỗi dễ gặp
+## 14. Common mistakes
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | How to handle |
 | --- | --- | --- |
-| Maven báo artifact not found dù đã đoán đúng tên JAR | Repository được cấu hình không chứa artifact, mirror/proxy sai, version/classifier/type chưa đúng. | Kiểm tra tọa độ đầy đủ, remote repository, logs và policy. |
-| Không thấy `target/*.jar` trong local repository sau `mvn package` | `package` chỉ tạo build output, chưa `install`. | Dùng `mvn install` khi cần cài cục bộ. |
-| Đổi version nhưng tìm ở folder version cũ | Maven tạo thư mục mới cho version mới. | Kiểm tra GAV trong effective POM và đường dẫn version tương ứng. |
-| Đổi `groupId` mà Maven không tìm được file theo path cũ | Dấu chấm của groupId được ánh xạ thành nhiều cấp thư mục. | Tính lại `groupPath`, không tái sử dụng path cũ. |
-| Nhầm `artifactId` với package Java | Java package và Maven GAV là hai namespace khác nhau. | Đọc thẻ POM thay vì dựa vào đường dẫn `src/main/java`. |
-| Tìm `-sources.jar` nhưng không thấy | Artifact sources chưa được tạo/attach/publish. | Kiểm tra source plugin và quy trình publishing. |
-| Tìm file `.test-jar` | Maven dependency type `test-jar` thường tương ứng file `.jar` và classifier `tests`. | Kiểm tra mapping type/classifier thực tế. |
-| Tìm SNAPSHOT remote theo `artifactId-version-SNAPSHOT.jar` nhưng không thấy | Repository có file timestamped; metadata chỉ phiên bản hiệu lực. | Đọc version-level `maven-metadata.xml`; để Maven Resolver tự chọn. |
-| Nhầm metadata cấp artifact và cấp snapshot | File cùng tên nhưng nằm ở các cấp khác nhau. | Xác định `GA` hay `GAV/baseVersion` trước khi đọc. |
-| Chỉ có `maven-metadata.xml` mà không thấy JAR | Metadata có thể liệt kê version, không chứng minh file hiện tại tải được. | Kiểm tra đúng tọa độ, extension, classifier và remote policy. |
-| `.lastUpdated` xuất hiện | Cache/resolver có thông tin lần lookup/download, có thể là lỗi trước đó. | Xem logs và cấu hình repo; không sửa cache files thủ công. |
-| HTTP 401/403 | Thiếu credential/quyền truy cập repository. | Cấu hình server ID/credential trong settings theo hướng dẫn quản trị. |
-| HTTP 404 | Sai GAV, version không tồn tại, repository không chứa hoặc path/classifier khác. | Kiểm tra repository root, GAV và metadata. |
-| Java `ClassNotFoundException` dù JAR nằm trong repository | JVM launcher không tự đọc Maven local repository. | Tạo runtime classpath hoặc dùng launcher/packaging tương ứng. |
-| Cùng GAV nhưng nội dung khác giữa máy | Artifact đã bị thay, SNAPSHOT thay đổi hoặc repo/mirror khác nguồn. | Kiểm tra nguồn, checksums, cache và release policy. |
-| Build offline thất bại | Artifact hoặc plugin/POM cần thiết chưa ở cache phù hợp. | Build trực tuyến có kiểm soát trước; `-o` không tự bổ sung file thiếu. |
+| Maven reports artifact not found even though you guessed the JAR name right | Configured repository lacks the artifact, wrong mirror/proxy, or incorrect version/classifier/type. | Check full coordinates, remote repositories, logs, and policies. |
+| `target/*.jar` does not appear in the local repository after `mvn package` | `package` only produces build output; it does not `install`. | Use `mvn install` when local installation is needed. |
+| Changed version but looking in the old version folder | Maven creates a new folder for the new version. | Check GAV in the effective POM and the corresponding version path. |
+| Changed `groupId` and Maven cannot find the file at the old path | Dots in `groupId` map to multiple directory levels. | Recompute `groupPath`; do not reuse the old path. |
+| Confused `artifactId` with the Java package | Java packages and Maven GAVs are two distinct namespaces. | Read POM elements instead of relying on `src/main/java` paths. |
+| Looking for `-sources.jar` and not finding it | Sources artifact was never generated/attached/published. | Check the source plugin and publishing pipeline. |
+| Looking for a `.test-jar` file | Maven dependency type `test-jar` usually maps to a `.jar` file with classifier `tests`. | Check the actual type/classifier mapping. |
+| Searching for remote SNAPSHOT as `artifactId-version-SNAPSHOT.jar` and not finding it | Repository stores timestamped files; metadata indicates the effective version. | Read version-level `maven-metadata.xml`; let Maven Resolver choose automatically. |
+| Confusing artifact-level and snapshot-level metadata | Files share the same name but sit at different levels. | Identify `GA` vs `GAV/baseVersion` before reading. |
+| Seeing `maven-metadata.xml` without a JAR | Metadata can list versions without proving the current file is downloadable. | Check exact coordinates, extension, classifier, and remote policy. |
+| `.lastUpdated` appears | Cache/resolver recorded information about a lookup/download attempt, possibly a prior failure. | Inspect logs and repo configuration; do not edit cache files manually. |
+| HTTP 401/403 | Missing credentials or repository access permissions. | Configure server ID/credentials in settings per admin guidelines. |
+| HTTP 404 | Wrong GAV, nonexistent version, repository lacks it, or different path/classifier. | Check repository root, GAV, and metadata. |
+| Java `ClassNotFoundException` even though the JAR is in the repository | The JVM launcher does not automatically read the Maven local repository. | Build a runtime classpath or use an appropriate launcher/packaging. |
+| Same GAV yet different contents across machines | Artifact was replaced, SNAPSHOT changed, or different repo/mirror sources. | Check sources, checksums, cache, and release policy. |
+| Offline build fails | Required artifact, plugin, or POM is not yet in the appropriate cache. | Build online in a controlled way first; `-o` does not supply missing files. |
 
-### Đừng đánh đồng lỗi 404 và việc “Maven thiếu dấu slash”
+### Do not equate a 404 error with "Maven missed a slash"
 
-Khi Maven báo không tìm thấy artifact, việc tính đường dẫn layout là một bước chẩn đoán tốt, nhưng còn nhiều nguyên nhân: repository bị chặn, mirror đang dùng URL khác, credentials thiếu, version policy release/snapshot không cho phép, metadata cũ, hoặc chưa publish. Không nên bắt đầu bằng cách tạo thư mục thủ công trong local repository.
+When Maven reports an artifact could not be found, computing the layout path is a good diagnostic step, but there are many other causes: the repository is blocked, a mirror uses a different URL, credentials are missing, release/snapshot version policy disallows it, metadata is stale, or it has not been published. Never start by manually creating folders inside the local repository.
 
-## 15. Quy trình chẩn đoán một tọa độ không tải được
+## 15. Diagnostic workflow for an undownloadable coordinate
 
-Khi gặp lỗi resolution, làm theo thứ tự:
+When encountering a resolution failure, proceed in order:
 
-1. **Đọc đúng GAV** từ dependency/plugin/POM, bao gồm `type`, `classifier`, scope nếu có.
-2. **Kiểm tra phiên bản hiệu lực**: parent, `dependencyManagement`, profiles và BOM có thể quyết định version cuối.
-3. **Tính đường dẫn tương đối** theo công thức maven2, lưu ý SNAPSHOT baseVersion.
-4. **Kiểm tra repository logic**: `repositories` và `pluginRepositories` có thể khác nhau; Maven plugin không nhất thiết dùng cùng nhóm repository như dependency.
-5. **Kiểm tra mirror và settings**: Maven có thể đang truy cập repository manager riêng thay vì URL Central.
-6. **Đọc log resolution**: Maven báo URL, trạng thái xác thực, transfer hoặc metadata lookup ra sao?
-7. **Kiểm tra local repository theo cấu hình hiện tại**; việc có file không bảo đảm resolver coi nó dùng được nếu có tracking/metadata riêng.
-8. **Xác minh artifact thực sự đã publish** và version/classifier/extension có tồn tại ở nguồn.
-9. **Kiểm tra mạng, proxy, credential và chính sách snapshot/release** khi cần.
-10. **Chạy lại resolution sau khi sửa đúng nguyên nhân**, không ghi đè file cache và không dùng lệnh upload production trong bài thực hành.
+1. **Read the exact GAV** from dependency/plugin/POM, including `type`, `classifier`, and scope if any.
+2. **Check the effective version**: parent, `dependencyManagement`, profiles, and BOMs can determine the final version.
+3. **Compute the relative path** using the maven2 formula, noting SNAPSHOT `baseVersion`.
+4. **Check the logical repository**: `repositories` and `pluginRepositories` can differ; Maven plugins do not necessarily use the same repository group as dependencies.
+5. **Check mirrors and settings**: Maven may be accessing a private repository manager instead of the Central URL.
+6. **Read the resolution logs**: what URL, authentication status, transfer, or metadata lookup does Maven report?
+7. **Check the local repository under current configuration**; having a file on disk does not guarantee the resolver treats it as usable if separate tracking/metadata exists.
+8. **Verify the artifact is actually published** and that the version/classifier/extension exists at the source.
+9. **Check network, proxy, credentials, and snapshot/release policies** as needed.
+10. **Re-run resolution after fixing the root cause**, without overwriting cache files and without running production upload commands during practice.
 
-Các lệnh hữu ích:
+Useful commands:
 
 ~~~bash
 mvn --version
@@ -870,70 +870,70 @@ mvn dependency:tree
 mvn -X dependency:tree
 ~~~
 
-`-X` sinh log debug có thể chứa đường dẫn nội bộ, địa chỉ repository và cấu hình nhạy cảm. Chỉ chia sẻ những đoạn đã kiểm duyệt. `help:effective-pom`/`dependency:tree` có thể phải tải Help/Dependency Plugin nếu máy chưa cache chúng, nên lỗi khi gọi các goal này cũng có thể do chính repository/network setup.
+`-X` produces debug logs that may contain internal paths, repository addresses, and sensitive configuration. Share only reviewed excerpts. `help:effective-pom`/`dependency:tree` may need to download the Help/Dependency Plugins if not yet cached, so errors when invoking these goals can also stem from repository/network setup itself.
 
-## 16. Bài tập thực hành và đáp án kiểm chứng
+## 16. Practice exercises and verification answers
 
-### Bài A — Tính đường dẫn thủ công
+### Exercise A — Compute paths manually
 
-Với các tọa độ sau, tự viết **đường dẫn tương đối tới file chính**:
+For the following coordinates, write the **relative path to the target file**:
 
-| GAV và loại file | Đường dẫn kỳ vọng |
+| GAV and file type | Expected path |
 | --- | --- |
 | `com.acme:billing-core:2.0.1`, JAR | `com/acme/billing-core/2.0.1/billing-core-2.0.1.jar` |
 | `org.example.tools:build-utils:4.7`, POM | `org/example/tools/build-utils/4.7/build-utils-4.7.pom` |
 | `com.acme:billing-core:2.0.1`, sources JAR | `com/acme/billing-core/2.0.1/billing-core-2.0.1-sources.jar` |
 | `com.acme:billing-core:2.0.1`, WAR | `com/acme/billing-core/2.0.1/billing-core-2.0.1.war` |
 
-Đây là **bài toán ánh xạ tọa độ**, không khẳng định các GAV minh họa đã tồn tại hoặc cung cấp đồng thời cả WAR/JAR.
+This is a **coordinate mapping exercise**, not a claim that these illustrative GAVs exist or simultaneously provide both WAR and JAR.
 
-### Bài B — Build, install và so hai nơi
+### Exercise B — Build, install, and compare two locations
 
-1. Tạo project Java 17 `repo-layout-demo` như mục 10.
-2. Chạy `mvn clean package`; kiểm tra JAR dưới `target`.
-3. Chạy `java -cp target/repo-layout-demo-1.2.3.jar com.example.training.App` và đối chiếu **đúng hai dòng stdout**.
-4. Chạy `mvn install`; kiểm tra file JAR/POM của project dưới local repository đang dùng.
-5. So đường dẫn trong `target` với đường dẫn `com/example/training/repo-layout-demo/1.2.3/...`.
-6. Giải thích vì sao folder `com/example/training` được tạo từ groupId, nhưng entry bên trong JAR vẫn do package Java quyết định.
-7. Dùng `jar tf` xem `App.class` bên trong JAR; phân biệt path nội bộ JAR và path GAV.
-8. Đổi version trong POM sang `1.2.4` trên **bản thực hành**, chạy lại build/install và ghi nhận folder version mới. Giải thích tại sao code Java vẫn in `1.2.3` nếu chưa đổi chuỗi hard-code trong class.
+1. Create the Java 17 project `repo-layout-demo` as in section 10.
+2. Run `mvn clean package`; inspect the JAR under `target`.
+3. Run `java -cp target/repo-layout-demo-1.2.3.jar com.example.training.App` and verify the **exact two lines of stdout**.
+4. Run `mvn install`; check the project's JAR/POM files under your active local repository.
+5. Compare the path in `target` with `com/example/training/repo-layout-demo/1.2.3/...`.
+6. Explain why `com/example/training` folders are created from `groupId`, yet entries inside the JAR are still determined by the Java package.
+7. Use `jar tf` to view `App.class` inside the JAR; distinguish the internal JAR path from the GAV path.
+8. Change the version in the POM to `1.2.4` on your **practice copy**, re-run build/install, and observe the new version folder. Explain why the Java code still prints `1.2.3` if you haven't changed the hard-coded string in the class.
 
-### Bài C — Hiểu metadata và SNAPSHOT
+### Exercise C — Understand metadata and SNAPSHOTs
 
-1. Với `1.2.4-SNAPSHOT`, viết đúng **thư mục baseVersion**.
-2. Giải thích vì sao file timestamped có thể nằm trong thư mục `1.2.4-SNAPSHOT`.
-3. Phân biệt `maven-metadata.xml` ở cấp artifactId và cấp snapshot version.
-4. Giải thích vì sao không nên sửa `maven-metadata-local.xml` hay `_remote.repositories` bằng tay.
-5. Nêu điều kiện để artifact `-sources.jar` tồn tại, và vì sao không phải mọi artifact có JAR nguồn.
+1. For `1.2.4-SNAPSHOT`, write the exact **`baseVersion` directory**.
+2. Explain why timestamped files can live inside the `1.2.4-SNAPSHOT` directory.
+3. Distinguish `maven-metadata.xml` at the `artifactId` level from the snapshot `version` level.
+4. Explain why you should not manually edit `maven-metadata-local.xml` or `_remote.repositories`.
+5. State the conditions for a `-sources.jar` artifact to exist, and why not every artifact has a sources JAR.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-- Chỉ `groupId` hay cả `artifactId` được thay dấu chấm thành slash?
-- `version` của release và `baseVersion` có khác nhau không?
-- Một JAR vừa build dưới `target` có tự xuất hiện trong local repository sau `mvn package` không?
-- `mvn install` cài artifact vào đâu? `mvn deploy` làm gì khác?
-- `sources` là classifier hay một version?
-- `type=test-jar` có nghĩa file extension là `.test-jar` không?
-- Vì sao bạn có thể thấy `maven-metadata.xml` ngoài thư mục version?
-- Khi local cache có thư viện, JVM có tự thêm thư viện đó vào classpath không?
-- Vì sao same GAV không chứng minh hai repository chắc chắn chứa file byte-identical?
+- Are dots replaced with slashes only in `groupId`, or also in `artifactId`?
+- Do a release's `version` and `baseVersion` differ?
+- Does a JAR just built under `target` automatically appear in the local repository after `mvn package`?
+- Where does `mvn install` place artifacts? What does `mvn deploy` do differently?
+- Is `sources` a classifier or a version?
+- Does `type=test-jar` mean the file extension is `.test-jar`?
+- Why might you see `maven-metadata.xml` outside a version directory?
+- When the local cache holds a library, does the JVM automatically add that library to the classpath?
+- Why does having the same GAV not prove two repositories definitely hold byte-identical files?
 
-## 17. Tổng kết
+## 17. Summary
 
-**Quy tắc cốt lõi của Maven repository layout là:**
+**The core rule of Maven repository layout is:**
 
 ~~~text
-groupId có dấu chấm → thư mục phân cấp
-artifactId → thư mục artifact
-baseVersion → thư mục phiên bản
-artifactId-version[-classifier].extension → tệp artifact
+dotted groupId → nested directories
+artifactId → artifact directory
+baseVersion → version directory
+artifactId-version[-classifier].extension → artifact file
 ~~~
 
-Với release JAR không classifier, phép ghép là trực tiếp. Với snapshot timestamped, **thư mục vẫn giữ `-SNAPSHOT`**, còn filename có thể mang timestamp/build number được điều khiển bởi metadata. Những file như `.pom`, `-sources.jar`, `maven-metadata.xml` và checksums có **vai trò khác nhau** trong cùng một cây repository.
+For a release JAR without a classifier, concatenation is direct. For timestamped snapshots, **the directory keeps `-SNAPSHOT`**, while the filename can carry a timestamp/build number governed by metadata. Files such as `.pom`, `-sources.jar`, `maven-metadata.xml`, and checksums play **distinct roles** within the same repository tree.
 
-**Hãy phân biệt ba vị trí:** `target/` là sản phẩm build của project; local repository là cache cộng với nơi cài artifact bằng `mvn install`; remote repository là nguồn/phía nhận artifact qua mạng. Khi cần lấy một thư viện, hãy để **Maven Resolver và repository manager** làm công việc phân giải thay vì tự chép file vào kho.
+**Distinguish the three locations:** `target/` is the project's build output; the local repository is the cache plus the destination for `mvn install`; a remote repository is the network source/receiver for artifacts. When fetching a library, let **Maven Resolver and the repository manager** handle resolution rather than copying files into the repository manually.
 
-## Tài liệu chính thức
+## Official documentation
 
 - Apache Maven — Repository Layout: https://maven.apache.org/repositories/layout.html
 - Apache Maven — Maven Artifacts: https://maven.apache.org/repositories/artifacts.html

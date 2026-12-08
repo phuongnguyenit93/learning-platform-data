@@ -1,116 +1,116 @@
-# Chi phí khớp pointcut ở thời điểm dệt và thời điểm chạy trong AOP
+# Pointcut Matching Costs at Weaving Time and Runtime in AOP
 
-## 1. Vấn đề cần hiểu
+## 1. The Problem to Understand
 
-Trong lập trình hướng khía cạnh (Aspect-Oriented Programming, AOP), **aspect** đóng gói một mối quan tâm xuyên suốt (ví dụ: đo thời gian, ghi vết, kiểm tra chính sách); **pointcut** mô tả tập các **join point** mà advice có thể áp dụng. Join point là một sự kiện/vị trí được mô hình AOP hỗ trợ, chẳng hạn lời gọi phương thức hoặc lúc phương thức bắt đầu thực thi. **Weaver** kết hợp aspect với chương trình tại thời điểm biên dịch, sau biên dịch, khi nạp lớp, hoặc theo một cơ chế tích hợp khác.
+In Aspect-Oriented Programming (AOP), an **aspect** encapsulates a cross-cutting concern (for example: timing, tracing, policy checks); a **pointcut** describes the set of **join points** to which advice can apply. A join point is an event/location supported by the AOP model, such as a method call or when a method begins execution. A **weaver** combines aspects with the program at compile time, post-compile time, class-load time, or via another integration mechanism.
 
-Câu hỏi hiệu năng quan trọng không đơn giản là “pointcut dài hay ngắn?”, mà gồm hai chi phí tách biệt:
+The important performance question is not simply "is the pointcut long or short?", but consists of two distinct costs:
 
-- **Chi phí lúc dệt (weaving-time matching):** tìm những vị trí trong mã có thể được pointcut chọn, phân tích chữ ký/kiểu/ngữ cảnh tĩnh, tối ưu điều kiện, rồi tạo mã hoặc cấu trúc chặn thích hợp. Chi phí này thường ảnh hưởng thời gian build, xử lý bytecode, tải lớp và bộ nhớ trong giai đoạn dệt.
-- **Chi phí lúc chạy (runtime matching):** kiểm tra những điều kiện chưa thể kết luận trước, chẳng hạn kiểu thực của đối tượng, trạng thái cờ hoặc luồng gọi; nếu khớp thì chạy advice. Chi phí này ảnh hưởng CPU, phân bổ bộ nhớ, độ trễ và thông lượng của ứng dụng.
+- **Weaving-time matching cost:** finding locations in the code that might be selected by the pointcut, analyzing signatures/types/static context, optimizing conditions, and generating appropriate code or interception structures. This cost typically affects build time, bytecode processing, class loading, and memory during the weaving phase.
+- **Runtime matching cost:** checking conditions that could not be concluded beforehand, such as the runtime type of an object, flag states, or call flow; if matched, running the advice. This cost affects CPU, memory allocation, latency, and throughput of the application.
 
-**Điểm cốt lõi:** một điểm nối có thể được xác định hoàn toàn ở thời điểm dệt, xác định chắc chắn không khớp, hoặc chỉ được xác định là *ứng viên* và cần thêm phép thử khi chạy. Khi đã dệt bytecode, ứng dụng thường không phải quét lại toàn bộ pointcut và toàn bộ phương thức mỗi lần gọi; nó chạy phần mã đã được chèn tại đúng vị trí. Cách triển khai cụ thể tùy bộ dệt hoặc cơ chế chặn được sử dụng.
+**Key point:** a join point can be determined completely at weaving time, determined definitely not to match, or only identified as a *candidate* requiring an additional check at runtime. Once bytecode is woven, the application usually does not re-scan every pointcut and every method on each call; it runs the code inserted at the exact location. The specific implementation depends on the weaver or interception mechanism used.
 
-## 2. Các thuật ngữ và ba kết quả khớp
+## 2. Terminology and Three Matching Outcomes
 
-| Khái niệm | Vai trò | Quan hệ với chi phí |
+| Concept | Role | Relationship to Cost |
 | --- | --- | --- |
-| Join point | Sự kiện trong quá trình thực thi mà mô hình AOP nhận diện | Có thể xuất hiện hàng triệu lần khi chạy |
-| Join point shadow | Vị trí trong mã có khả năng phát sinh join point, ví dụ một lệnh gọi hoặc phần thân phương thức | Được duyệt/đánh giá chủ yếu khi dệt |
-| Pointcut | Biểu thức chọn join point theo chữ ký, vị trí, kiểu, trạng thái, luồng điều khiển… | Có phần xét được tĩnh và phần phải xét động |
-| Advice | Hành vi chạy trước, sau hoặc bao quanh join point được chọn | Chi phí khác với chi phí *khớp* pointcut |
-| Residual test (điều kiện dư) | Phép thử còn cần chạy sau phân tích tĩnh | Là một phần của chi phí runtime |
+| Join point | Event during execution recognized by the AOP model | Can occur millions of times at runtime |
+| Join point shadow | Location in code capable of producing a join point, e.g., a call instruction or a method body | Primarily scanned/evaluated at weaving time |
+| Pointcut | Expression selecting join points by signature, location, type, state, control flow, etc. | Has a statically evaluable part and a dynamically evaluable part |
+| Advice | Behavior running before, after, or around selected join points | Cost is separate from pointcut *matching* cost |
+| Residual test | Test that still needs to run after static analysis | Part of runtime cost |
 
-Với một join point shadow cụ thể, weaver có thể phân loại:
+For a specific join point shadow, the weaver can classify it as:
 
-1. **Không thể khớp:** loại bỏ luôn; không cần thêm phép thử/advice ở vị trí đó.
-2. **Khớp chắc chắn:** dệt đường thực thi advice thích hợp mà không cần kiểm tra điều kiện động của pointcut đó; bản thân advice vẫn có chi phí.
-3. **Có thể khớp:** dệt một điều kiện dư, chỉ gọi advice khi điều kiện đúng. Trường hợp *false* vẫn có thể phải trả chi phí kiểm tra.
+1. **Cannot match:** discard immediately; no test/advice needs to be added at that location.
+2. **Definitely matches:** weave the appropriate advice execution path without checking dynamic conditions of that pointcut; the advice itself still has a cost.
+3. **Might match:** weave a residual test, invoking the advice only when the condition is true. The *false* case may still incur the checking cost.
 
-Ví dụ, điều kiện chọn `execution(void demo.Worker.execute(String))` có thể được đối chiếu bằng chữ ký phương thức khi dệt. Ngược lại, `if(Flags.enabled)` phụ thuộc trạng thái lúc chạy và thường cần phép kiểm tra động. Khi hai điều kiện kết hợp bằng `&&`, tính đặc hiệu của phần tĩnh giúp weaver chỉ đặt phép kiểm tra động ở những vị trí thực sự liên quan.
+For example, a condition selecting `execution(void demo.Worker.execute(String))` can be matched using the method signature at weaving time. Conversely, `if(Flags.enabled)` depends on runtime state and typically requires a dynamic check. When the two conditions are combined with `&&`, the specificity of the static part allows the weaver to place the dynamic check only at locations that are actually relevant.
 
-## 3. Quá trình khớp tại thời điểm dệt
+## 3. Matching Process at Weaving Time
 
-Một quá trình dệt mã dạng bytecode/biên dịch thường gồm các bước logic:
+A compile-time/bytecode weaving process typically consists of these logical steps:
 
 ```text
-Đọc aspect + mã chương trình
+Read aspects + program code
           |
           v
-Phân tích pointcut (cú pháp, kiểu, tên, phạm vi)
+Parse pointcuts (syntax, types, names, scope)
           |
           v
-Liệt kê join point shadow trong phần mã được dệt
+Enumerate join point shadows in woven code
           |
           v
-Đối chiếu điều kiện tĩnh
+Evaluate static conditions
      /        |         \
-  Không      Chắc       Chưa kết luận
-  khớp       chắn        được
+   No        Yes      Inconclusive
+  match     match
     |          |            |
-  Bỏ qua   Dệt advice    Dệt guard +
-             tương ứng   advice khi guard đúng
-                 \          /
-                  v        v
-              Sinh/biến đổi mã
+  Skip   Weave matching  Weave guard +
+            advice      advice when guard holds
+               \          /
+                v        v
+          Generate/transform code
 ```
 
-Đây là **mô hình khái niệm**, không phải lời cam kết rằng mọi AOP engine tạo đúng cùng một thứ tự xử lý hoặc cùng một dạng bytecode.
+This is a **conceptual model**, not a guarantee that every AOP engine produces the exact same processing order or the same bytecode shape.
 
-### 3.1. Điều kiện thường xét được tĩnh
+### 3.1. Conditions Typically Evaluable Statically
 
-Trong cú pháp AspectJ (một ví dụ cụ thể của AOP dệt mã), những điều kiện dựa trên cấu trúc mã như `execution(...)`, `call(...)`, `within(...)`, `withincode(...)` và nhiều điều kiện dựa trên chữ ký/metadata có thể được kiểm tra lúc dệt. Ví dụ:
+In AspectJ syntax (a concrete example of code-weaving AOP), conditions based on code structure such as `execution(...)`, `call(...)`, `within(...)`, `withincode(...)`, and many signature/metadata-based conditions can be checked at weaving time. For example:
 
 ```aspectj
 execution(void demo.Worker.execute(String))
     && within(demo.Worker)
 ```
 
-Weaver có thể dựa vào chữ ký và nơi phương thức được định nghĩa để loại bỏ hầu hết vị trí không liên quan. `within` thể hiện phạm vi theo cấu trúc mã, hữu ích để giảm khối lượng dệt; nó không tự động đồng nghĩa với kiểm tra kiểu thực của đối tượng tại runtime.
+The weaver can rely on the signature and where the method is defined to eliminate most irrelevant locations. `within` expresses scope by code structure, useful for reducing weaving work; it is not automatically equivalent to checking the runtime type of an object.
 
-Một biểu thức quá rộng như `execution(* *(..))` khiến công cụ phải xem xét rất nhiều phương thức và có thể dệt trên diện rộng. Điều này làm tăng công xử lý khi build/nạp lớp, kích thước bytecode, và đôi khi tăng số điểm chịu overhead lúc chạy. Độ rộng của tập ứng viên quan trọng hơn việc đếm số ký tự trong biểu thức.
+An overly broad expression such as `execution(* *(..))` forces the tool to inspect a huge number of methods and may weave broadly. This increases processing work during build/class loading, bytecode size, and sometimes increases the number of points incurring runtime overhead. The breadth of the candidate set matters more than counting characters in the expression.
 
-### 3.2. Điều kiện có thể phải xét động
+### 3.2. Conditions That May Require Dynamic Evaluation
 
-Các điều kiện liên quan đến dữ liệu khi chương trình đang chạy thường đòi hỏi kiểm tra thêm:
+Conditions involving data while the program is running often require additional checks:
 
-- `this(Type)`, `target(Type)`: có thể cần xét kiểu của đối tượng thực tế; một số trường hợp weaver suy ra tĩnh và loại bỏ phép thử.
-- `args(Type)`: có thể cần xét kiểu thực của tham số; chỉ **gán/bind** một tham số đã biết kiểu tĩnh thường rẻ hơn kiểm tra một kiểu động chưa biết.
-- `if(condition)`: chạy biểu thức điều kiện, có thể chỉ là đọc một cờ hoặc có thể gọi logic tùy ý rất tốn kém.
-- `cflow(pointcut)`, `cflowbelow(pointcut)`: cần theo dõi ngữ cảnh luồng điều khiển động; thường có phí cập nhật/truy vấn trạng thái, tùy bộ dệt.
-- Những điều kiện gắn với annotation trên *kiểu runtime* (ví dụ `@target`, `@args`) có thể khác với việc so khớp annotation của một khai báo đã biết lúc dệt.
+- `this(Type)`, `target(Type)`: may need to check the type of the actual object; in some cases the weaver infers it statically and eliminates the check.
+- `args(Type)`: may need to check the runtime type of an argument; merely **binding** a parameter whose static type is already known is usually cheaper than checking an unknown dynamic type.
+- `if(condition)`: executes a boolean expression, which may be just reading a flag or invoking very expensive arbitrary logic.
+- `cflow(pointcut)`, `cflowbelow(pointcut)`: needs to track dynamic control-flow context; typically has state update/query overhead, depending on the weaver.
+- Conditions tied to annotations on *runtime types* (for example `@target`, `@args`) can differ from matching annotations on a declaration known at weaving time.
 
-Không có luật “mọi `args` đều tốn thêm một phép `instanceof`” hoặc “mọi `this` luôn xét động”: kết quả phụ thuộc chữ ký, thông tin kiểu sẵn có, ngữ cảnh join point và tối ưu của weaver/JIT.
+There is no rule that "every `args` always costs an extra `instanceof`" or "every `this` is always evaluated dynamically": the outcome depends on signatures, available type information, join point context, and weaver/JIT optimizations.
 
-### 3.3. Độ phức tạp lúc dệt
+### 3.3. Weaving-Time Complexity
 
-Một cách ước lượng thô:
+A rough estimation:
 
 ```text
 T_weave ≈ T_parse + T_discover_shadows + T_static_match
         + T_generate_code + T_verify/write
 ```
 
-Nếu có `S` vị trí ứng viên và `P` biểu thức/nhánh pointcut liên quan, số lần xét có thể tăng theo phạm vi mã và độ phức tạp biểu thức. Không được mặc định chi phí chính xác là `O(S × P)` vì các engine có lập chỉ mục, lọc sớm, cache, chuẩn hóa boolean, hoặc chiến lược incremental khác nhau. Còn phải tính chi phí đọc/ghi bytecode và xử lý kiểu.
+If there are `S` candidate locations and `P` relevant pointcut expressions/branches, the number of evaluations can grow with code scope and expression complexity. Do not assume the exact cost is `O(S × P)` because engines differ in indexing, early filtering, caching, boolean normalization, or incremental strategies. One must also account for reading/writing bytecode and type processing.
 
-Trong dệt lúc biên dịch hoặc sau biên dịch, phí chủ yếu xuất hiện ở quy trình build. Trong **load-time weaving**, nó có thể xuất hiện khi lớp được nạp lần đầu và tác động đến thời gian khởi động, tải CPU khi tải lớp, bộ nhớ tạm. Không nên đánh đồng load-time weaving với một phép match lại mỗi lần phương thức thực thi.
+In compile-time or post-compile weaving, the cost mainly appears in the build pipeline. In **load-time weaving**, it can appear when classes are first loaded and affect startup time, CPU load during class loading, and temporary memory. Do not equate load-time weaving with re-matching on every method execution.
 
-## 4. Quá trình khớp tại runtime
+## 4. Matching Process at Runtime
 
-Sau khi dệt, phép thử động có thể được biểu diễn bằng nhánh rẽ trong bytecode đã sinh. Mã minh họa cơ chế (***pseudocode***, không phải bytecode thực tế của một compiler cụ thể):
+After weaving, dynamic tests can be represented as branches in the generated bytecode. Code illustrating the mechanism (***pseudocode***, not actual bytecode from a specific compiler):
 
 ```java
 void execute(String job) {
-    if (TraceFlag.enabled) {      // residual test, nếu cần
-        TraceAspect.before(job);  // advice, chỉ khi điều kiện đúng
+    if (TraceFlag.enabled) {      // residual test, if needed
+        TraceAspect.before(job);  // advice, only when condition is true
     }
     doOriginalWork(job);
 }
 ```
 
-Nếu weaver xác định pointcut **luôn đúng** tại vị trí này, nó có thể không cần nhánh `if`. Nếu pointcut **không bao giờ đúng**, nó có thể không dệt mã liên quan. Nếu pointcut có nhiều điều kiện động, chương trình trả giá cho việc đọc trạng thái, phân nhánh, kiểm tra kiểu/luồng điều khiển và gắn dữ liệu ngữ cảnh.
+If the weaver determines the pointcut is **always true** at this location, it may omit the `if` branch. If the pointcut is **never true**, it may not weave related code at all. If the pointcut has many dynamic conditions, the program pays for reading state, branching, type/control-flow checks, and binding context data.
 
-Có thể hình dung phí bình quân cho một lời gọi đã được dệt như sau:
+One can picture the average cost of a woven call as follows:
 
 ```text
 T_after ≈ T_original + T_dispatch_or_guard
@@ -118,21 +118,21 @@ T_after ≈ T_original + T_dispatch_or_guard
         + T_context_and_other_effects
 ```
 
-Đây là công thức tư duy, không phải đồng nhất thức đo đạc: thứ tự tối ưu, JIT inline, nhánh dự đoán sai, cấp phát và tranh chấp tài nguyên có thể khiến các thành phần tương tác với nhau. **Điều kiện sai không đồng nghĩa chi phí bằng 0**, nhưng cũng không phải mọi join point đều phải chạy “máy dò pointcut” tổng quát.
+This is a mental model, not a measurement identity: optimization ordering, JIT inlining, branch misprediction, allocation, and resource contention can cause components to interact. **A false condition does not mean zero cost**, nor does every join point have to run a general-purpose "pointcut matcher".
 
-Phân biệt ba nguồn overhead:
+Distinguish three sources of overhead:
 
-1. **Guard/matching:** điều kiện động, xác minh kiểu, tra cứu trạng thái.
-2. **Chuyển điều khiển và tạo ngữ cảnh:** gọi advice, bao quanh lời gọi bằng `around`/`proceed`, cung cấp thông tin join point, bind đối số, boxing/cấp phát khi cần.
-3. **Công việc thật của advice:** ghi log, serialize, I/O, truy cập dữ liệu, đồng bộ hóa. Thành phần thứ ba có thể lớn hơn rất nhiều so với chi phí chọn pointcut.
+1. **Guard/matching:** dynamic conditions, type verification, state lookups.
+2. **Control transfer and context creation:** invoking advice, wrapping the call with `around`/`proceed`, providing join point info, binding arguments, boxing/allocation when needed.
+3. **Actual advice work:** logging, serialization, I/O, data access, synchronization. This third component can be vastly larger than the pointcut selection cost.
 
-Do đó, một pointcut match rẻ nhưng advice ghi log đồng bộ ở mỗi lượt gọi vẫn có thể làm ứng dụng chậm nghiêm trọng.
+Therefore, a pointcut that matches cheaply whose advice performs synchronous logging on every call can still slow the application down severely.
 
-## 5. Ví dụ AspectJ: cùng vị trí dệt, điều kiện chạy thay đổi
+## 5. AspectJ Example: Same Weaving Location, Runtime Condition Changes
 
-AspectJ được dùng **chỉ để minh họa AOP tổng quát** bằng cú pháp pointcut/advice cụ thể. Java chuẩn không biên dịch trực tiếp file `.aj`; cần trình biên dịch/dệt AspectJ (`ajc`).
+AspectJ is used **solely to illustrate general AOP** with concrete pointcut/advice syntax. Standard Java does not directly compile `.aj` files; the AspectJ compiler/weaver (`ajc`) is required.
 
-**Tệp `src/demo/Main.java`:**
+**File `src/demo/Main.java`:**
 
 ```java
 package demo;
@@ -160,7 +160,7 @@ class TraceFlag {
 }
 ```
 
-**Tệp `src/demo/TraceAspect.aj`:**
+**File `src/demo/TraceAspect.aj`:**
 
 ```aspectj
 package demo;
@@ -177,14 +177,14 @@ public aspect TraceAspect {
 }
 ```
 
-Với một bản AspectJ hỗ trợ bytecode/JDK bạn đang dùng, cài `ajc` và đặt `aspectjrt.jar` trong thư mục làm việc. Ví dụ lệnh trong terminal Windows (tệp nguồn dùng các cú pháp hợp lệ với Java 17):
+With an AspectJ version supporting the bytecode/JDK you use, install `ajc` and place `aspectjrt.jar` in your working directory. Example commands in a Windows terminal (the source files use syntax valid for Java 17):
 
 ```powershell
 ajc -source 17 -target 17 -d out -classpath "aspectjrt.jar" src/demo/Main.java src/demo/TraceAspect.aj
 java -cp "out;aspectjrt.jar" demo.Main
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 trace=A
@@ -192,119 +192,119 @@ work=A
 work=B
 ```
 
-Giải thích chính xác:
+Exact explanation:
 
-- `execution(void demo.Worker.execute(String))` giới hạn ứng viên vào việc thực thi phương thức có chữ ký đã nêu: xét được bằng thông tin tĩnh.
-- `args(job)` gắn đối số vào tham số advice; ở đây chữ ký là `String` nên weaver có thể biết kiểu khai báo. Binding và thử kiểu động là hai công việc khác nhau.
-- `if(demo.TraceFlag.enabled)` dùng cờ `volatile` thay đổi lúc chạy: lần A advice được gọi, lần B không. Cờ `volatile` bảo đảm tính nhìn thấy giữa các luồng theo Java Memory Model; bản thân mỗi lần đọc vẫn có chi phí.
-- Phí của câu lệnh `System.out.println` dùng để nhìn thấy hành vi, **không** đại diện phí thuần túy của pointcut; đừng dùng ví dụ này làm benchmark hiệu năng.
+- `execution(void demo.Worker.execute(String))` restricts candidates to executions of the method with the stated signature: evaluable using static information.
+- `args(job)` binds the argument to the advice parameter; here the signature is `String`, so the weaver knows the declared type. Binding and dynamic type testing are two different tasks.
+- `if(demo.TraceFlag.enabled)` uses a `volatile` flag that changes at runtime: call A invokes the advice, call B does not. The `volatile` flag guarantees visibility across threads per the Java Memory Model; each read itself still has a cost.
+- The cost of `System.out.println` is used to observe behavior, **not** to represent the pure cost of the pointcut; do not use this example as a performance benchmark.
 
-Nếu bỏ hẳn `&& if(demo.TraceFlag.enabled)` rồi dệt lại, pointcut sẽ luôn áp dụng cho cả hai lượt gọi: đầu ra khi đó có `trace=A` và `trace=B`. Đây là thay đổi **ngữ nghĩa**, không phải một phép tối ưu tương đương. Chỉ bỏ điều kiện động khi nó thực sự thừa về nghiệp vụ.
+If `&& if(demo.TraceFlag.enabled)` is removed completely and re-woven, the pointcut will always apply to both calls: the output then contains both `trace=A` and `trace=B`. That is a **semantic** change, not an equivalent optimization. Only remove a dynamic condition when it is truly redundant functionally.
 
-## 6. So sánh các kiểu điều kiện và điểm nóng
+## 6. Comparing Condition Types and Hotspots
 
-| Thành phần pointcut / hành vi | Khi dệt | Khi chạy | Nhận xét |
+| Pointcut Component / Behavior | At Weaving Time | At Runtime | Notes |
 | --- | --- | --- | --- |
-| `execution` / `call` theo chữ ký cụ thể | So khớp chủ yếu theo cấu trúc tĩnh | Có thể không cần guard pointcut động | Phí advice vẫn còn |
-| `within` / `withincode` | Lọc theo vị trí mã nguồn/bytecode | Thường không cần kiểm tra động riêng | Giảm phạm vi dệt hiệu quả |
-| Wildcard rộng `execution(* *(..))` | Nhiều shadow phải xem xét | Có thể tăng số điểm được dệt và tần suất advice | Không phải bản thân dấu `*` luôn chậm ở runtime |
-| `this` / `target` / `args` theo kiểu động | Thử dùng thông tin kiểu tĩnh trước | Guard kiểu/binding nếu vẫn cần | Không áp một chi phí cố định cho mọi trường hợp |
-| `if(...)` | Dệt logic điều kiện tại vị trí ứng viên | Tốn theo biểu thức và tần suất gọi | Tránh gọi hàm đắt, I/O, side effect trong predicate |
-| `cflow` / `cflowbelow` | Dệt các điểm cần duy trì/truy vấn control flow | Có thể phải quản lý trạng thái ở điểm vào/ra và điểm kiểm tra | Đáng chú ý trong đoạn gọi sâu/lặp nhiều |
-| `around` với `proceed` | Dệt đường chuyển điều khiển | Có thêm tầng lời gọi/ngữ cảnh, tùy tối ưu | Tách phí advice khỏi phí matching |
-| Thông tin `thisJoinPoint` đầy đủ | Tùy công cụ có thể sinh dữ liệu/phương thức truy cập | Có thể phát sinh cấp phát/bọc đối số | Chỉ truy xuất khi thật sự cần |
+| `execution` / `call` with specific signature | Matched primarily via static structure | May need no dynamic pointcut guard | Advice cost still remains |
+| `within` / `withincode` | Filtered by source/bytecode location | Usually needs no separate dynamic check | Effectively reduces weaving scope |
+| Broad wildcard `execution(* *(..))` | Many shadows must be inspected | Can increase number of woven points and advice frequency | The `*` itself is not necessarily slow at runtime |
+| Dynamic `this` / `target` / `args` | Attempts to use static type info first | Type/binding guard if still needed | Does not impose a fixed cost for all cases |
+| `if(...)` | Weaves condition logic at candidate locations | Costs according to expression and call frequency | Avoid expensive calls, I/O, or side effects in predicates |
+| `cflow` / `cflowbelow` | Weaves points needed to maintain/query control flow | May need to manage state at entry/exit and check points | Notable in deep call chains / tight loops |
+| `around` with `proceed` | Weaves control-transfer path | Adds call/context layer, depending on optimization | Separate advice cost from matching cost |
+| Full `thisJoinPoint` info | Depending on tool, may generate data/accessors | Can incur allocations/argument boxing | Access only when genuinely needed |
 
-**Lưu ý về `call` và `execution`:** `call` chọn *vị trí gọi*; `execution` chọn *lúc phương thức được thực thi*. Hai loại có thể khác nhau về phạm vi dệt, phương thức override, điểm gọi ngoài vùng có thể dệt và số lần xuất hiện. Không thay cái này bằng cái kia chỉ để tăng tốc nếu yêu cầu chức năng thay đổi.
+**Note on `call` vs. `execution`:** `call` selects the *call site*; `execution` selects *when the method body executes*. The two can differ in weaving scope, overridden methods, call sites outside woven code, and occurrence count. Do not replace one with the other just for speedup if functional requirements change.
 
-**Lưu ý về cấu trúc Boolean:** trong một số weaver như AspectJ, pointcut được chuẩn hóa và sắp xếp phép kiểm tra để tối ưu. Viết `cheapCondition && expensiveCondition` không bảo đảm thứ tự thực thi biểu thức điều kiện luôn giống như một biểu thức Java thường. Đặc biệt, điều kiện `if` không nên tạo side effect hoặc phụ thuộc vào số lần/thứ tự gọi để bảo đảm đúng chức năng.
+**Note on Boolean structure:** in some weavers such as AspectJ, pointcuts are normalized and checks reordered for optimization. Writing `cheapCondition && expensiveCondition` does not guarantee conditional expression evaluation order always behaves like ordinary Java expressions. In particular, `if` conditions must not have side effects or depend on call count/order to preserve correctness.
 
-## 7. Số học hiệu năng: “nhỏ” nhân với “rất nhiều”
+## 7. Performance Arithmetic: "Small" Multiplied by "Very Many"
 
-Giả sử một phương thức được gọi **20 triệu lần** trong một workload xác định và sau khi đo bằng benchmark đáng tin, một residual guard thực tế làm tăng trung bình **40 ns** cho mỗi lượt gọi so với bản tương đương không có guard:
+Suppose a method is called **20 million times** in a defined workload and, after measuring with a reliable benchmark, an actual residual guard adds an average of **40 ns** per call compared to the equivalent version without the guard:
 
 ```text
-20.000.000 lần × 40 ns/lần
-= 800.000.000 ns
-= 0,8 giây CPU tương đương trong workload giả định
+20,000,000 calls × 40 ns/call
+= 800,000,000 ns
+= 0.8 CPU-seconds equivalent in the hypothetical workload
 ```
 
-Con số 40 ns chỉ là **giả định để minh họa phép nhân, không phải số đo chuẩn của AOP**. Trên máy thật, độ trễ có thể thay đổi vì JIT, loại CPU, branch prediction, dữ liệu đầu vào, số luồng và contention. Nếu advice đồng thời ghi dữ liệu xuống thiết bị hoặc qua mạng, phí thực tế có thể áp đảo hoàn toàn phần guard vài chục nanogiây.
+The figure of 40 ns is strictly **hypothetical to illustrate multiplication, not a standard AOP measurement**. On a real machine, latency can vary due to JIT, CPU model, branch prediction, input data, thread count, and contention. If the advice also writes data to disk or over the network, the real cost can completely overwhelm a few tens of nanoseconds for the guard.
 
-Từ đó có hai hướng cải tiến khác nhau: giảm **số điểm ứng viên/điểm được dệt** để tiết kiệm build và vùng mã bị can thiệp; giảm **số lần guard/advice được thực thi ở hot path** để tiết kiệm runtime. Một tối ưu build chưa chắc cải thiện tốc độ chạy.
+Hence there are two distinct improvement directions: reducing **the number of candidate/woven points** to save build effort and touched code regions; and reducing **how often guards/advice run on hot paths** to save runtime cost. A build optimization does not necessarily improve runtime speed.
 
-## 8. Chiến lược tối ưu theo từng giai đoạn
+## 8. Stage-by-Stage Optimization Strategies
 
-### 8.1. Giảm chi phí dệt
+### 8.1. Reducing Weaving Cost
 
-1. **Thu hẹp phạm vi tĩnh:** ưu tiên chữ ký, package/type và vị trí mã chính xác. Thêm điều kiện cấu trúc như `within` khi đúng ngữ nghĩa; tránh wildcard quét toàn hệ thống nếu aspect chỉ liên quan vài thành phần.
-2. **Loại trừ mã không cần dệt:** thư viện hoặc package ngoài phạm vi chức năng, mã do công cụ sinh, phần nội bộ aspect, nếu cơ chế dệt hỗ trợ cấu hình loại trừ. Cần bảo đảm exclusion không khiến mất join point bắt buộc.
-3. **Phân biệt compile/post-compile/load-time weaving:** đo build sạch, build incremental và startup/nạp lớp riêng. Load-time weaving giúp linh hoạt triển khai nhưng chuyển một phần phí sang lúc nạp lớp.
-4. **Theo dõi phạm vi và kích thước bytecode:** ghi nhận số join point được advice, số lớp bị sửa, thời gian weaving, kích thước artifact, lỗi xác minh/nạp lớp; không tối ưu chỉ dựa vào độ dài biểu thức.
-5. **Tận dụng cơ chế incremental/cache nếu công cụ hỗ trợ:** giảm dệt lại các đơn vị không thay đổi, nhưng xác nhận cache invalidation đúng khi aspect hoặc phụ thuộc thay đổi.
+1. **Narrow static scope:** prefer exact signatures, packages/types, and code locations. Add structural conditions like `within` when semantically valid; avoid system-wide wildcards if the aspect only concerns a few components.
+2. **Exclude code that needs no weaving:** external libraries or packages outside functional scope, generated code, and aspect internals, if the weaving mechanism supports exclusion configuration. Ensure exclusions do not drop mandatory join points.
+3. **Distinguish compile/post-compile/load-time weaving:** measure clean builds, incremental builds, and startup/class loading separately. Load-time weaving provides deployment flexibility but shifts some cost to class loading.
+4. **Track weaving scope and bytecode size:** record the number of advised join points, modified classes, weaving time, artifact size, and verification/class-loading errors; do not optimize solely based on expression length.
+5. **Leverage incremental/cache mechanisms if supported:** reduce re-weaving unchanged units, while verifying cache invalidation behaves correctly when aspects or dependencies change.
 
-### 8.2. Giảm chi phí runtime
+### 8.2. Reducing Runtime Cost
 
-1. **Lọc bằng điều kiện tĩnh càng nhiều càng tốt** trước khi cần `this`/`target`/`args`/`if`/`cflow`. Mục tiêu là làm phép thử động chỉ xuất hiện tại vị trí cần thiết; trình dệt có thể tối ưu thứ tự điều kiện.
-2. **Giữ predicate động thuần và rẻ:** tránh regex phức tạp, quét collection, reflection lặp lại, gọi I/O hoặc locks trong điều kiện `if`. Nếu cache kết quả, phải cân nhắc vòng đời dữ liệu và tính đúng khi trạng thái đổi.
-3. **Hạn chế control-flow pointcut trên đường nóng nếu không bắt buộc:** `cflow` tiện diễn đạt quan hệ gọi lồng nhau nhưng có thể cần theo dõi trạng thái liên tục; cân nhắc tín hiệu ngữ cảnh đã có hoặc thiết kế join point phù hợp hơn khi ngữ nghĩa cho phép.
-4. **Giảm tạo ngữ cảnh không cần:** tránh dựng chuỗi/log, lấy cả mảng args hoặc dùng reflection ở mỗi lượt gọi chỉ để lấy một dữ kiện có sẵn. Nếu engine hỗ trợ static join point metadata, tận dụng khi đủ dùng.
-5. **Giữ advice ngắn và có điều kiện hợp lý:** tránh thao tác chặn, phân bổ nhiều, ghi log đồng bộ ở tần suất cao. Đối với `around`, cân nhắc ảnh hưởng đến inline và exception path; đo trước khi kết luận.
-6. **Không hi sinh tính đúng:** lựa chọn `call`/`execution`, bỏ dynamic predicate, hoặc loại lớp khỏi weaving có thể làm biến mất join point cần thiết; phải có kiểm thử hành vi bao gồm trường hợp condition true/false.
+1. **Filter with static conditions as much as possible** before requiring `this`/`target`/`args`/`if`/`cflow`. The goal is for dynamic checks to appear only at necessary locations; the weaver may optimize condition ordering.
+2. **Keep dynamic predicates pure and cheap:** avoid complex regexes, collection scans, repeated reflection, I/O calls, or locks inside `if` conditions. If caching results, consider data lifecycle and correctness when state changes.
+3. **Limit control-flow pointcuts on hot paths unless required:** `cflow` conveniently expresses nested call relationships but may require continuous state tracking; consider existing context signals or cleaner join point design when semantics permit.
+4. **Reduce unnecessary context creation:** avoid building log strings, capturing the entire args array, or using reflection on every call just to fetch an already available fact. If the engine supports static join point metadata, use it when sufficient.
+5. **Keep advice short and appropriately conditional:** avoid blocking operations, heavy allocation, and synchronous logging at high frequencies. For `around`, consider effects on inlining and exception paths; measure before concluding.
+6. **Do not sacrifice correctness:** changing `call`/`execution`, dropping dynamic predicates, or excluding classes from weaving can cause required join points to vanish; maintain behavioral tests covering both true and false condition branches.
 
-Một cải tiến pointcut có thể khiến build nhanh hơn nhưng tốc độ chạy hầu như không đổi nếu weaver vốn đã loại bỏ residual guard. Ngược lại, bỏ một predicate động ở điểm được gọi hàng triệu lần có thể có tác dụng lớn dù build không thay đổi.
+A pointcut improvement may speed up the build while runtime speed barely changes if the weaver had already eliminated residual guards. Conversely, removing a dynamic predicate at a site called millions of times can have a major impact even if the build does not change.
 
-## 9. Đo đạc đúng hai loại chi phí
+## 9. Properly Measuring Both Types of Cost
 
-### 9.1. Đo weaving
+### 9.1. Measuring Weaving
 
-Giữ cố định cùng mã nguồn, JDK, phiên bản weaver, CPU và cấu hình; chạy nhiều lần mỗi cấu hình:
+Keep source code, JDK, weaver version, CPU, and configuration fixed; run multiple trials per configuration:
 
-- **Compile-time/post-compile:** đo thời gian build sạch và build incremental, số lớp/shadow chịu weaving, kích thước và số lượng class file, bộ nhớ cực đại của quy trình build.
-- **Load-time:** đo thời gian khởi động/cold class loading và số lượng lớp biến đổi; đừng tính mọi thời gian khởi động là chi phí matching pointcut.
-- **Thông tin công cụ:** với AspectJ, thông tin weaving (ví dụ tùy chọn `-showWeaveInfo` khi phù hợp), log biên dịch và bytecode sau dệt giúp xác nhận một advice thật sự được chèn tại đâu.
-- So sánh ít nhất một bản với **pointcut hẹp đúng ngữ nghĩa** và một bản rộng đúng ngữ nghĩa, kiểm tra số vị trí được dệt trước khi quy nguyên nhân cho thời gian dệt.
+- **Compile-time/post-compile:** measure clean build and incremental build times, number of woven classes/shadows, size and count of class files, and peak memory of the build process.
+- **Load-time:** measure startup/cold class loading time and number of transformed classes; do not attribute all startup time to pointcut matching cost.
+- **Tooling diagnostics:** with AspectJ, weaving info (e.g., `-showWeaveInfo` when appropriate), compiler logs, and post-weave bytecode help confirm where an advice was actually inserted.
+- Compare at least one **semantically narrow pointcut** and one semantically broad version, checking the number of woven sites before attributing causes to weaving time.
 
-### 9.2. Đo runtime
+### 9.2. Measuring Runtime
 
-Dùng benchmark đủ chặt chẽ cho JVM (chẳng hạn JMH), và theo dõi profiler/JFR ở workload thực:
+Use a sufficiently rigorous JVM benchmark (such as JMH), and observe with a profiler/JFR under realistic workloads:
 
-1. **Baseline:** cùng chức năng nghiệp vụ nhưng không áp advice tại điểm đo.
-2. **Static match + advice rỗng/rất nhẹ:** thấy overhead dệt/dispatch khi pointcut được xác định tĩnh.
-3. **Dynamic guard + cùng advice:** thấy phần chênh lệch khi điều kiện đúng/sai, trên cùng số điểm ứng viên.
-4. **Advice thật:** đo thêm chi phí log, I/O, cấp phát và lock dưới tải thực.
-5. **Tải đủ đại diện:** tỷ lệ `Pr(match)`, loại đối tượng, nhiều luồng, hot/cold path, kích thước dữ liệu, startup và throughput.
+1. **Baseline:** identical business functionality without advice applied at the measured point.
+2. **Static match + empty/very light advice:** reveals weaving/dispatch overhead when the pointcut is statically determined.
+3. **Dynamic guard + same advice:** reveals the delta when the condition is true vs. false across the same set of candidate sites.
+4. **Real advice:** measures the added cost of logging, I/O, allocation, and locking under realistic load.
+5. **Representative load:** `Pr(match)` ratio, object types, multiple threads, hot/cold paths, data sizes, startup, and throughput.
 
-Cần warm-up JVM, tránh dead-code elimination, không in console trong vòng lặp benchmark, dùng nhiều fork/iteration hợp lý và báo phân bố đo đạc (không chỉ một con số đơn). Đọc thêm allocation rate, GC, CPU sampling, branch miss nếu công cụ phần cứng hỗ trợ, p50/p95/p99 latency và throughput. Với `cflow` hoặc trạng thái theo luồng, thử cả nested calls, đệ quy và tải đồng thời; việc lan truyền ngữ cảnh qua các luồng/task không nên mặc định là tự động.
+Warm up the JVM, prevent dead-code elimination, do not print to console inside benchmark loops, use an appropriate number of forks/iterations, and report measurement distributions (not just a single number). Also inspect allocation rate, GC, CPU sampling, branch misses if hardware counters are available, p50/p95/p99 latency, and throughput. For `cflow` or thread-local state, test nested calls, recursion, and concurrent load; context propagation across threads/tasks must not be assumed automatic.
 
-**Quan trọng:** nếu benchmark làm đổi đồng thời pointcut, nội dung advice và tần suất gọi, bạn không thể kết luận phần chênh lệch thuộc riêng về matching. Muốn đánh giá đúng, thay một biến mỗi lần và giữ tương đương về chức năng.
+**Important:** if a benchmark simultaneously changes the pointcut, advice body, and call frequency, you cannot attribute the difference specifically to matching. To evaluate accurately, vary one variable at a time while preserving functional equivalence.
 
-## 10. Các ngộ nhận và lỗi thường gặp
+## 10. Common Misconceptions and Mistakes
 
-- **“Mỗi lời gọi đều quét toàn bộ biểu thức pointcut.”** Với dệt mã, các shadow đã được chọn trước; lúc chạy chỉ còn những guard đã được sinh ra (nếu có). Một số cơ chế chặn động có mô hình khác và cần đo riêng.
-- **“Pointcut có wildcard luôn tốn nhiều nanogiây hơn mỗi lời gọi.”** Wildcard ảnh hưởng nhiều đến tập shadow được lựa chọn và chi phí dệt; runtime phụ thuộc mã cuối cùng tại từng shadow.
-- **“Đặt `if` sau `&&` bảo đảm nó chạy sau.”** Trình dệt có thể tái sắp xếp/loại bỏ điều kiện. Không tạo side effect trong pointcut.
-- **“Chỉ tắt logging là đã đo được overhead pointcut.”** Bạn vẫn có thể đang đo guard, binding, dispatch, allocation hoặc cách tối ưu JIT khác nhau.
-- **“`cflow` giống một phép so chữ ký.”** Nó dùng ngữ cảnh luồng điều khiển runtime, có thể cần duy trì trạng thái từ các vị trí vào/ra, không chỉ so tên hàm.
-- **“Tất cả `this`, `target` và `args` luôn gọi reflection.”** Thường là kiểm tra kiểu đơn giản hoặc được giải quyết tĩnh; không suy diễn có reflection nếu chưa xem mã dệt.
-- **“Không có advice chạy thì không có overhead.”** Tại shadow còn guard, lần không match vẫn có thể chạy phép kiểm tra.
-- **“Dùng `call` thay `execution` luôn tương đương.”** Chúng chọn loại join point khác nhau; kết quả thay đổi với vị trí gọi, kế thừa/override và phạm vi mã được dệt.
-- **“Build nhanh đồng nghĩa runtime nhanh.”** Chi phí xét tĩnh nằm ở build/load; chi phí xét động và advice nằm ở mỗi lần thực thi.
-- **“Có thể suy hiệu năng từ một lần `System.nanoTime()`.”** Sai số thời gian, JVM warm-up, GC và tối ưu có thể lớn hơn chi phí cần đo.
+- **"Every call scans the entire pointcut expression."** With code weaving, shadows are pre-selected; at runtime only generated guards remain (if any). Some dynamic interception mechanisms have different models and must be measured separately.
+- **"A pointcut with wildcards always costs more nanoseconds per call."** Wildcards mainly affect the candidate shadow set and weaving cost; runtime depends on the final code generated at each shadow.
+- **"Putting `if` after `&&` guarantees it runs later."** The weaver can reorder/eliminate conditions. Never put side effects inside pointcuts.
+- **"Just disabling logging measures pointcut overhead."** You may still be measuring guards, bindings, dispatch, allocations, or different JIT optimizations.
+- **"`cflow` is just like signature matching."** It uses runtime control-flow context, which may require maintaining state at entry/exit points, not just matching function names.
+- **"All `this`, `target`, and `args` always invoke reflection."** They are often simple type checks or resolved statically; do not assume reflection without inspecting woven code.
+- **"If no advice runs, there is no overhead."** At shadows with guards, non-matching invocations can still execute the check.
+- **"Using `call` instead of `execution` is always equivalent."** They select different join point kinds; outcomes change with call sites, inheritance/overriding, and woven code scope.
+- **"Fast build means fast runtime."** Static evaluation cost lives at build/load time; dynamic checks and advice live on every execution.
+- **"Performance can be inferred from a single `System.nanoTime()`."** Clock granularity, JVM warm-up, GC, and optimizations can outweigh the cost being measured.
 
-## 11. Checklist khi thiết kế pointcut hiệu năng cao
+## 11. Checklist for Designing High-Performance Pointcuts
 
-1. **Nêu đúng join point cần chọn:** gọi hay thực thi? Kiểu khai báo nào, package nào, trường hợp kế thừa nào?
-2. **Viết bộ lọc tĩnh có nghĩa:** chữ ký chính xác, `within`/`withincode` khi phù hợp; tránh quét rộng chỉ vì thuận tiện.
-3. **Liệt kê phần bắt buộc động:** kiểu runtime, giá trị args, cờ điều kiện, call stack/control flow; kiểm tra xem mỗi điều kiện có thể được xác định tĩnh trong trường hợp cụ thể hay không.
-4. **Ước lượng tần suất:** phương thức vài lần lúc startup khác hẳn phương thức vài triệu lần/giây.
-5. **Đo riêng weaving, guard, dispatch và advice:** dùng mã sinh ra, thống kê số shadow và benchmark đối chứng.
-6. **Kiểm thử tính đúng:** cả nhánh khớp/không khớp; nạp lớp trễ, subtype, đồng thời, exception và đường gọi khác nhau.
-7. **Giữ tối ưu chỉ khi số đo cải thiện:** cùng workload, cùng cấu hình, cùng semantics; theo dõi cả thời gian build, bộ nhớ, thông lượng, latency và độ ổn định.
+1. **Specify the exact join point kind needed:** call or execution? Which declared types, packages, and inheritance cases?
+2. **Write meaningful static filters:** exact signatures, `within`/`withincode` when appropriate; avoid broad scans merely for convenience.
+3. **List strictly dynamic requirements:** runtime types, argument values, condition flags, call stack/control flow; check whether each condition can be determined statically in the concrete case.
+4. **Estimate frequency:** a method called a few times at startup differs drastically from one called millions of times per second.
+5. **Measure weaving, guards, dispatch, and advice separately:** use generated code, shadow statistics, and controlled benchmarks.
+6. **Test correctness:** both matching and non-matching branches; lazy class loading, subtypes, concurrency, exceptions, and different call paths.
+7. **Keep optimizations only when measurements improve:** same workload, same configuration, same semantics; track build time, memory, throughput, latency, and stability.
 
-**Kết luận:** tối ưu pointcut AOP là phân biệt việc **xét ứng viên một lần khi dệt** với việc **kiểm tra điều kiện dư mỗi lần chạy**. Hãy dùng thông tin tĩnh để giới hạn nơi dệt, chỉ giữ điều kiện động thật sự cần, và đo overhead matching tách khỏi công việc của advice. Cách đo này cho biết nên tối ưu build/startup, hot path, hay chính phần advice.
+**Conclusion:** optimizing AOP pointcuts is about distinguishing **evaluating candidates once at weaving time** from **checking residual conditions on every run**. Use static information to restrict where weaving occurs, keep only genuinely necessary dynamic conditions, and measure matching overhead separately from advice work. This approach reveals whether to optimize build/startup, hot paths, or the advice itself.
 
-## Tài liệu tham khảo
+## References
 
-- Eclipse AspectJ Programming Guide — Pointcuts, advice và tối ưu matching: https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html
-- Eclipse AspectJ Pointcut Debugging — lọc theo `within`, phân biệt điều kiện tĩnh/động: https://eclipse.dev/aspectj/doc/latest/pdguide/pointcuts.html
-- Eclipse AspectJ Language — cú pháp `execution`, `call`, `if`, `cflow`: https://eclipse.dev/aspectj/doc/latest/progguide/language.html
+- Eclipse AspectJ Programming Guide — Pointcuts, advice, and matching optimization: https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html
+- Eclipse AspectJ Pointcut Debugging — filtering with `within`, distinguishing static/dynamic conditions: https://eclipse.dev/aspectj/doc/latest/pdguide/pointcuts.html
+- Eclipse AspectJ Language — `execution`, `call`, `if`, `cflow` syntax: https://eclipse.dev/aspectj/doc/latest/progguide/language.html

@@ -1,45 +1,45 @@
-# Đo tải, phát hiện lời gọi chặn và so sánh các mô hình thực thi
+# Load Testing, Detecting Blocking Calls, and Comparing Execution Models
 
-Bài thực hành này xây dựng một phép thử nhỏ trên Spring WebFlux để so sánh ba cách thực hiện cùng một công việc mất khoảng 100 ms: gọi API blocking trực tiếp trên thread đang subscribe pipeline, cô lập API blocking trên scheduler dành cho blocking, và dùng một thao tác reactive không chặn để mô phỏng thời gian chờ I/O.
+This exercise builds a small experiment on Spring WebFlux to compare three ways of performing the same task taking about 100 ms: calling a blocking API directly on the thread subscribing to the pipeline, isolating the blocking API on a scheduler meant for blocking work, and using a non-blocking reactive operation to simulate I/O wait time.
 
-Sau đó, dùng BlockHound để phát hiện lời gọi chặn trên scheduler non-blocking và dùng k6 để tạo tải với arrival rate cố định. Bạn sẽ quan sát thread thực thi, throughput, latency percentiles, lỗi và số iteration bị bỏ lỡ; từ đó giải thích vì sao ba cách có hành vi khác nhau.
+Afterward, you will use BlockHound to detect blocking calls on non-blocking schedulers and k6 to generate load at a fixed arrival rate. You will observe execution threads, throughput, latency percentiles, errors, and dropped iterations, then explain why the three approaches behave differently.
 
-Mục tiêu không phải tìm một con số benchmark tuyệt đối. Bạn cần tạo được một quy trình đo có thể lặp lại, giữ workload như nhau giữa các biến thể và đưa ra kết luận dựa trên số liệu thu được.
+The goal is not to chase an absolute benchmark number. You need to establish a repeatable measurement procedure, keep the workload identical across variants, and draw conclusions grounded in observed metrics.
 
-## 1. Mục tiêu và kết quả cần nộp
+## 1. Objectives and Deliverables
 
-Sau khi hoàn thành, bạn cần:
+After completion, you must:
 
-- Tạo ba endpoint có cùng thời gian xử lý danh nghĩa.
-- Quan sát thread thực hiện phần công việc ở từng endpoint.
-- Viết một test BlockHound chứng minh blocking call bị phát hiện trên scheduler non-blocking.
-- Chạy cùng một k6 workload cho cả ba endpoint.
-- Ghi throughput, p50, p95, p99, error rate và `dropped_iterations`.
-- Giải thích khác biệt giữa blocking trực tiếp, blocking được cô lập và I/O reactive không chặn.
-- Đề xuất giới hạn concurrency và cách bảo vệ hệ thống khi tải vượt capacity.
+- Create three endpoints with the same nominal processing duration.
+- Observe which thread executes the work in each endpoint.
+- Write a BlockHound test proving that blocking calls are detected on a non-blocking scheduler.
+- Run the exact same k6 workload against all three endpoints.
+- Record throughput, p50, p95, p99, error rate, and `dropped_iterations`.
+- Explain the differences between direct blocking, isolated blocking, and non-blocking reactive I/O.
+- Propose concurrency limits and protection mechanisms when load exceeds capacity.
 
-**Kết quả cần lưu trong báo cáo thực hành:** mã nguồn ba endpoint, test BlockHound, file k6, bảng số liệu của ba lần chạy và phần nhận xét dựa trên số liệu thực tế. Không điền số đo giả định hoặc lấy kết quả của máy khác làm kết quả của mình.
+**Deliverables to save in your lab report:** source code of the three endpoints, the BlockHound test, the k6 script, the metrics table from the three runs, and commentary based on real measurements. Do not fill in assumed numbers or use results from someone else's machine as your own.
 
-## 2. Chuẩn bị môi trường
+## 2. Environment Setup
 
-Dùng một ứng dụng Spring Boot có WebFlux và Project Reactor. Các thành phần cần có:
+Use a Spring Boot application with WebFlux and Project Reactor. Required components:
 
-| Thành phần | Mục đích |
+| Component | Purpose |
 |---|---|
-| Java 17 trở lên | Chạy ứng dụng và test |
-| `spring-boot-starter-webflux` | HTTP server reactive |
+| Java 17 or later | Run the application and tests |
+| `spring-boot-starter-webflux` | Reactive HTTP server |
 | `reactor-test` | `StepVerifier` |
-| BlockHound | Phát hiện một số lời gọi blocking trên thread non-blocking |
-| k6 | Tạo tải HTTP có arrival rate xác định |
-| Công cụ metrics/log | Quan sát latency, thread, CPU và memory |
+| BlockHound | Detect selected blocking calls on non-blocking threads |
+| k6 | Generate HTTP load with a defined arrival rate |
+| Metrics/logging tools | Observe latency, threads, CPU, and memory |
 
-Đảm bảo ứng dụng chạy bằng WebFlux/Reactor Netty. Nếu project có cả Spring MVC và WebFlux, kiểm tra runtime thực tế đang dùng server nào; chỉ có dependency WebFlux không đảm bảo ứng dụng đã chạy theo mô hình reactive nếu framework chọn MVC.
+Ensure the application runs on WebFlux/Reactor Netty. If the project includes both Spring MVC and WebFlux, verify which server actually runs at runtime; having the WebFlux dependency alone does not guarantee reactive execution if the framework selects MVC.
 
-Trong bài lab, một hàm giả lập dùng `Thread.sleep(100)` để đại diện cho SDK cũ hoặc thư viện đồng bộ phải chờ I/O. Đây là chủ ý tạo tình huống blocking để quan sát. Không dùng `Thread.sleep` làm cách mô phỏng hoặc triển khai I/O trong code production.
+In this lab, a stub method uses `Thread.sleep(100)` to represent a legacy SDK or synchronous library waiting on I/O. This intentionally creates a blocking scenario for observation. Never use `Thread.sleep` to simulate or implement I/O in production code.
 
-## 3. Tạo API blocking mô phỏng
+## 3. Creating the Simulated Blocking API
 
-Tạo một client giả lập lời gọi đồng bộ:
+Create a client simulating a synchronous call:
 
 ~~~java
 import org.springframework.stereotype.Component;
@@ -59,19 +59,19 @@ final class LegacyCatalogClient {
 }
 ~~~
 
-`find` giữ thread gọi trong khoảng 100 ms. Khi số request tăng, mỗi lời gọi cần một thread trong suốt thời gian chờ. Thời gian này không tiêu thụ nhiều CPU, nhưng thread vẫn bị chiếm.
+`find` holds the calling thread for roughly 100 ms. As requests increase, each call requires a thread for the entire wait duration. Waiting does not consume much CPU, yet the thread remains occupied.
 
-Tạo kiểu kết quả để endpoint trả lại cả dữ liệu và tên thread thực thi:
+Create a result type so endpoints return both the value and the executing thread name:
 
 ~~~java
 record LabResult(String value, String workerThread) {}
 ~~~
 
-Tên thread giúp xác minh nơi công việc đã chạy. Không dùng tên thread làm metric tag có cardinality cao trong production; trong bài lab, nó chỉ là thông tin chẩn đoán trong response.
+The thread name helps verify where the work ran. Do not use thread names as high-cardinality metric tags in production; in this lab, it serves purely as diagnostic data in the response.
 
-## 4. Tạo ba endpoint để so sánh
+## 4. Creating Three Endpoints for Comparison
 
-Tạo controller sau. Các kiểu `LegacyCatalogClient` và `LabResult` là những kiểu vừa định nghĩa trong bài:
+Create the following controller. `LegacyCatalogClient` and `LabResult` are the types just defined in this exercise:
 
 ~~~java
 import java.time.Duration;
@@ -123,19 +123,19 @@ class ExecutionModelLabController {
 }
 ~~~
 
-Ba endpoint có ý nghĩa khác nhau:
+The three endpoints have distinct execution semantics:
 
-| Endpoint | Cách thực thi | Thread trong lúc chờ |
+| Endpoint | Execution mode | Thread during wait |
 |---|---|---|
-| `/lab/blocking-direct/{id}` | `fromCallable` không có scheduler riêng | Thread subscribe pipeline, thường là event loop của WebFlux |
-| `/lab/blocking-isolated/{id}` | `fromCallable` + `subscribeOn(boundedElastic())` | Một worker của bounded elastic bị chiếm |
-| `/lab/nonblocking/{id}` | `Mono.delay` | Không giữ thread để chờ timer; callback chạy khi timer phát tín hiệu |
+| `/lab/blocking-direct/{id}` | `fromCallable` without a dedicated scheduler | Subscribing thread, typically a WebFlux event loop thread |
+| `/lab/blocking-isolated/{id}` | `fromCallable` + `subscribeOn(boundedElastic())` | A bounded elastic worker is occupied |
+| `/lab/nonblocking/{id}` | `Mono.delay` | No thread is held waiting for the timer; callback runs when the timer signals |
 
-Điểm cần chú ý: `Mono.fromCallable` chỉ trì hoãn lời gọi đến lúc subscribe. Nó không tự biến lời gọi blocking thành non-blocking. Ở endpoint đầu, callable chạy trên thread subscribe. Ở endpoint thứ hai, `subscribeOn` chuyển việc thực thi nguồn sang bounded elastic.
+Key point: `Mono.fromCallable` only defers invocation until subscription. It does not turn a blocking call into a non-blocking one. In the first endpoint, the callable runs on the subscribing thread. In the second endpoint, `subscribeOn` shifts source execution onto `boundedElastic`.
 
-`Mono.delay` không phải bản thay thế trực tiếp cho mọi API blocking. Nó mô phỏng một thao tác chờ bất đồng bộ để bạn so sánh cách sử dụng thread. Trong ứng dụng thật, hãy dùng WebClient, R2DBC hoặc API non-blocking của thư viện tương ứng nếu có.
+`Mono.delay` is not a drop-in replacement for every blocking API. It simulates an asynchronous wait so you can compare thread utilization. In a real application, use `WebClient`, R2DBC, or the corresponding library's non-blocking API when available.
 
-Khởi động ứng dụng và gọi thử từng endpoint:
+Start the application and test each endpoint:
 
 ~~~bash
 curl http://localhost:8080/lab/blocking-direct/42
@@ -143,13 +143,13 @@ curl http://localhost:8080/lab/blocking-isolated/42
 curl http://localhost:8080/lab/nonblocking/42
 ~~~
 
-Quan sát trường `workerThread` trong response. Endpoint đầu thường cho thấy thread Netty event loop; endpoint thứ hai thường là thread có tên boundedElastic; endpoint thứ ba thường là thread scheduler phát timer, ví dụ parallel. Tên cụ thể phụ thuộc runtime và cấu hình, vì vậy hãy ghi lại giá trị thực tế.
+Inspect the `workerThread` field in each response. The first endpoint typically shows a Netty event loop thread; the second typically shows a thread named `boundedElastic`; the third typically shows the timer scheduler's thread, such as `parallel`. Exact names depend on runtime and configuration, so record the actual observed values.
 
-## 5. Dùng BlockHound phát hiện blocking call
+## 5. Using BlockHound to Detect Blocking Calls
 
-BlockHound instrument một số API blocking phổ biến và báo lỗi khi chúng được gọi trên thread được đánh dấu non-blocking. Nó hữu ích để phát hiện lỗi sớm trong test, nhưng không phải công cụ chứng minh mọi đường code đều không blocking.
+BlockHound instruments common blocking APIs and throws an error when they are invoked on threads marked as non-blocking. It helps catch mistakes early in tests, though it is not a proof that every code path is non-blocking.
 
-Thêm dependency BlockHound tương thích với phiên bản Reactor và JDK đang dùng vào test runtime. Cài đặt hook một lần trước khi test tạo scheduler hoặc khởi chạy pipeline. Hai test dưới đây nằm trong cùng một test class:
+Add a BlockHound dependency compatible with your Reactor and JDK versions to the test runtime. Install the hook once before tests create schedulers or start pipelines. The tests below belong to the same test class:
 
 ~~~java
 import java.time.Duration;
@@ -206,13 +206,13 @@ class BlockingDetectionTest {
 }
 ~~~
 
-Test đầu xác nhận Reactor tự từ chối `block()` trên thread non-blocking bằng `IllegalStateException`. Test thứ hai mong đợi `BlockingOperationError` vì BlockHound phát hiện `Thread.sleep` trên scheduler non-blocking. Test thứ ba là đối chứng: cùng một thao tác blocking có thể chạy trên scheduler được thiết kế để chấp nhận blocking. Điều đó không làm thao tác trở thành non-blocking: worker vẫn bị chiếm trong lúc `sleep`. Bounded elastic chỉ cô lập việc chờ khỏi event loop và giới hạn số worker/queue theo cấu hình.
+The first test confirms Reactor itself rejects `block()` on a non-blocking thread with `IllegalStateException`. The second expects `BlockingOperationError` because BlockHound catches `Thread.sleep` on a non-blocking scheduler. The third is a control test: the same blocking operation can run on a scheduler designed to allow blocking. That does not make the operation non-blocking: a worker is still occupied during `sleep`. Bounded elastic merely isolates waiting off the event loop and bounds workers/queues per configuration.
 
-BlockHound có tích hợp và giới hạn theo runtime. Một số thư viện native hoặc API riêng có thể cần integration bổ sung; trên JVM không cho dynamic attach, cần cấu hình agent theo phiên bản BlockHound đang dùng. Không phát hiện lỗi cũng không chứng minh ứng dụng hoàn toàn không có blocking call. Hãy kết hợp nó với code review, metrics và load test.
+BlockHound has runtime integrations and limitations. Some native libraries or custom APIs may require extra integrations; on JVMs disallowing dynamic attach, configure the agent per your BlockHound version. Finding no errors also does not prove the application is completely free of blocking calls. Combine it with code reviews, metrics, and load tests.
 
-## 6. Tạo workload cố định bằng k6
+## 6. Generating Fixed Workload with k6
 
-Dùng cùng một kịch bản cho cả ba endpoint. Ví dụ dưới đây tạo arrival rate 80 request/giây trong 30 giây. k6 tự điều chỉnh số virtual user trong giới hạn đã cấu hình để duy trì tốc độ đến.
+Use the exact same script for all three endpoints. The example below creates an arrival rate of 80 requests/second for 30 seconds. k6 automatically adjusts active virtual users within configured bounds to sustain the arrival rate.
 
 ~~~javascript
 import http from 'k6/http';
@@ -240,7 +240,7 @@ export default function () {
 }
 ~~~
 
-Lưu file với tên `load-test.js`. Chạy lần lượt từng endpoint, không chạy ba bài đo cùng lúc trên cùng một ứng dụng:
+Save the file as `load-test.js`. Run one endpoint at a time; never run all three tests simultaneously against the same application instance:
 
 ~~~bash
 k6 run -e TARGET_URL=http://localhost:8080/lab/blocking-direct/42 load-test.js
@@ -248,97 +248,97 @@ k6 run -e TARGET_URL=http://localhost:8080/lab/blocking-isolated/42 load-test.js
 k6 run -e TARGET_URL=http://localhost:8080/lab/nonblocking/42 load-test.js
 ~~~
 
-Các tham số phải giống nhau giữa ba lần chạy. Nếu chưa thấy khác biệt rõ, tăng arrival rate theo từng nấc và chạy lại cả ba endpoint ở mỗi nấc; không chỉ tăng tải cho một biến thể. Nếu máy không duy trì được arrival rate, giảm `rate` hoặc tăng giới hạn VU theo năng lực load generator; ghi lại mọi thay đổi. Để so sánh chắc chắn hơn, chạy warmup trước, lặp lại mỗi biến thể vài lần và đổi thứ tự chạy giữa các lượt để giảm ảnh hưởng do cache hoặc tải nền.
+Parameters must remain identical across the three runs. If no clear difference appears yet, raise the arrival rate in steps and re-run all three endpoints at each step; do not increase load for just one variant. If the machine cannot sustain the arrival rate, lower `rate` or raise VU limits according to load-generator capacity; record any changes. For more reliable comparisons, run warmup first, repeat each variant several times, and vary the run order across rounds to reduce cache or background-load bias.
 
-Các metric k6 cần ghi:
+Record these k6 metrics:
 
-- `http_reqs`: tổng số request hoàn tất và tốc độ request.
-- `http_req_duration`: latency end-to-end; đọc p50, p95 và p99.
-- `http_req_failed`: tỷ lệ request lỗi.
-- `dropped_iterations`: số iteration không được khởi chạy đúng arrival rate vì thiếu VU khả dụng.
-- `vus` và `vus_max`: số VU đang dùng và giới hạn VU.
+- `http_reqs`: total completed requests and request rate.
+- `http_req_duration`: end-to-end latency; read p50, p95, and p99.
+- `http_req_failed`: failed request ratio.
+- `dropped_iterations`: iterations not started on schedule due to insufficient available VUs.
+- `vus` and `vus_max`: active VUs and VU ceiling.
 
-`dropped_iterations` không đồng nghĩa với lỗi HTTP. Nó cho biết load generator không tạo được toàn bộ iteration theo lịch đã đặt. Nếu metric này tăng, kết quả không còn phản ánh đầy đủ arrival rate yêu cầu; cần tăng capacity của generator hoặc giảm tốc độ thử.
+`dropped_iterations` is not synonymous with HTTP errors. It indicates the load generator could not start every scheduled iteration. If this metric rises, the results no longer fully reflect the target arrival rate; increase generator capacity or reduce test rate.
 
-## 7. Giữ phép đo công bằng
+## 7. Keeping Measurements Fair
 
-Một lần chạy chỉ có giá trị so sánh khi môi trường và workload đủ tương đồng. Trước mỗi lượt:
+A run is valid for comparison only when environments and workloads are sufficiently similar. Before each run:
 
-1. Khởi động ứng dụng và chờ ổn định.
-2. Gửi một lượng request warmup để JVM và JIT không bị so sánh ở trạng thái khởi động khác nhau.
-3. Kiểm tra load generator không bị CPU hoặc network giới hạn.
-4. Chạy đúng một endpoint tại một thời điểm.
-5. Giữ nguyên `rate`, `duration`, payload, số instance và giới hạn CPU/memory.
-6. Ghi lại phiên bản ứng dụng, JDK, cấu hình scheduler và connection pool.
-7. Lặp lại các lượt đo và lưu kết quả thô.
+1. Start the application and wait for it to stabilize.
+2. Send a warmup batch of requests so JVM and JIT are not compared across different startup states.
+3. Verify the load generator is not CPU- or network-constrained.
+4. Test exactly one endpoint at a time.
+5. Keep `rate`, `duration`, payload, instance count, and CPU/memory limits unchanged.
+6. Record application version, JDK, scheduler configuration, and connection pool settings.
+7. Repeat runs and save raw outputs.
 
-Nếu chạy k6 trên cùng máy với ứng dụng, hai tiến trình cạnh tranh CPU và network. Với kết quả có ý nghĩa hơn, chạy load generator trên máy hoặc container khác, hoặc ghi rõ giới hạn của phép đo local.
+If k6 runs on the same machine as the application, the two processes compete for CPU and network. For more meaningful results, run the load generator on a separate host or container, or explicitly document the limitations of local measurement.
 
-Không thay đổi đồng thời concurrency, pool size, số worker và arrival rate. Nếu nhiều biến thay đổi cùng lúc, bạn sẽ không biết yếu tố nào tạo ra cải thiện.
+Do not change concurrency, pool size, worker count, and arrival rate simultaneously. Changing multiple variables at once prevents identifying which factor drove an improvement.
 
-## 8. Bảng ghi kết quả
+## 8. Results Recording Table
 
-Điền số liệu thật từ output k6 và metrics ứng dụng:
+Fill in real numbers from k6 output and application metrics:
 
-| Chỉ số | Blocking trực tiếp | Blocking trên boundedElastic | Reactive non-blocking |
+| Metric | Direct blocking | Blocking on boundedElastic | Reactive non-blocking |
 |---|---:|---:|---:|
-| Throughput thực tế (req/s) | | | |
+| Actual throughput (req/s) | | | |
 | p50 (ms) | | | |
 | p95 (ms) | | | |
 | p99 (ms) | | | |
 | Error rate (%) | | | |
 | Dropped iterations | | | |
-| Thread thực hiện công việc | | | |
-| CPU trung bình / đỉnh | | | |
-| Active / pending worker hoặc connection | | | |
+| Thread executing work | | | |
+| Average / peak CPU | | | |
+| Active / pending workers or connections | | | |
 
-Ghi thêm các thông tin môi trường bên dưới bảng: số CPU được cấp, memory limit, JDK, số instance, phiên bản Reactor, cấu hình bounded elastic và cấu hình k6. Nếu có metrics Micrometer, lưu cả số liệu trước, trong và sau khi tải kết thúc.
+Record environment details beneath the table: allocated CPUs, memory limit, JDK, instance count, Reactor version, bounded elastic settings, and k6 configuration. If Micrometer metrics are available, capture numbers before, during, and after the load completes.
 
-Không điền các giá trị “mong đợi” vào cột kết quả. Có thể ghi giả thuyết riêng, nhưng phải phân biệt rõ giả thuyết với số đo thực tế.
+Do not enter "expected" values into result columns. You may note hypotheses separately, but clearly distinguish hypotheses from actual measurements.
 
-## 9. Phân tích kết quả bằng mô hình thực thi
+## 9. Analyzing Results via Execution Models
 
-**Blocking trực tiếp:** mỗi request giữ thread subscribe trong khoảng thời gian legacy call chạy. Nếu đó là event loop, event loop không thể xử lý callback hoặc I/O khác trong thời gian bị giữ. Khi nhiều request đến, latency và queue có thể tăng; một số thread event loop bị chiếm lâu dù CPU không nhất thiết cao.
+**Direct blocking:** each request holds the subscribing thread for the duration of the legacy call. If that thread is an event loop, the event loop cannot process other callbacks or I/O while held. As requests arrive, latency and queues can climb; several event loop threads remain occupied even though CPU may not be high.
 
-**Blocking trên bounded elastic:** event loop được trả về, còn lời gọi legacy chạy trên worker dành cho blocking. Hệ thống thường chịu được nhiều request hơn so với chặn trực tiếp event loop, nhưng mỗi lời gọi vẫn chiếm worker. Khi số tác vụ vượt giới hạn worker hoặc queue, request tiếp tục chờ và latency tăng.
+**Blocking on bounded elastic:** the event loop is freed while the legacy call executes on a worker dedicated to blocking work. The system usually sustains more requests than direct event-loop blocking, yet each call still occupies a worker. When tasks exceed worker or queue limits, requests queue up and latency rises.
 
-**Reactive non-blocking:** trong lúc timer hoặc I/O chờ, không có thread bị giữ chỉ để chờ kết quả. Khi tín hiệu đến, scheduler tiếp tục callback. Mô hình này thường dùng tài nguyên thread hiệu quả hơn cho I/O-bound workload, nhưng vẫn bị giới hạn bởi CPU, socket, database, connection pool, memory và capacity của dịch vụ phụ thuộc.
+**Reactive non-blocking:** while a timer or I/O waits, no thread is held idle just waiting for the result. When the signal arrives, the scheduler resumes the callback. This model typically uses thread resources more efficiently for I/O-bound workloads, though it remains bounded by CPU, sockets, databases, connection pools, memory, and downstream dependency capacity.
 
-Với cùng thời gian xử lý trung bình 100 ms, định luật Little cho một ước lượng số request đang hoạt động ở trạng thái ổn định:
+Given the same 100 ms average service time, Little's Law estimates steady-state active requests:
 
 `L = λ × W`
 
-Trong đó `L` là số request trung bình đang in-flight, `λ` là arrival rate mỗi giây và `W` là latency trung bình tính bằng giây. Ví dụ, 80 request/giây với thời gian 0,1 giây tương ứng khoảng 8 request in-flight trung bình. Đây là ước lượng cho hệ thống ổn định, không phải giới hạn concurrency hoặc cam kết throughput.
+Where `L` is average in-flight requests, `λ` is arrival rate per second, and `W` is average latency in seconds. For example, 80 requests/second with 0.1 seconds service time corresponds to roughly 8 average in-flight requests. This is a steady-state estimate, not a concurrency cap or throughput guarantee.
 
-Đọc số liệu theo cặp:
+Read metrics in pairs:
 
-- p95/p99 tăng cùng `dropped_iterations`: load generator hoặc hệ thống không theo kịp arrival rate; xác định bên nào là nút thắt.
-- CPU thấp nhưng latency cao: kiểm tra thread bị block, queue, connection pool và dependency.
-- Bounded elastic có pending task tăng: worker pool hoặc dịch vụ legacy đã đạt capacity.
-- Reactive delay có latency gần thời gian timer nhưng throughput ổn định hơn: phù hợp với giả thuyết không giữ thread khi chờ.
-- Error rate tăng ở một biến thể: phân loại lỗi HTTP, timeout, rejection và lỗi ứng dụng trước khi kết luận.
-- CPU tăng mạnh ở load generator: kết quả không đại diện cho capacity của server.
+- Rising p95/p99 alongside rising `dropped_iterations`: either the load generator or the system is failing to keep up with the arrival rate; identify which side is the bottleneck.
+- Low CPU with high latency: inspect blocked threads, queues, connection pools, and dependencies.
+- Rising pending tasks on bounded elastic: the worker pool or legacy service has reached capacity.
+- Reactive delay maintaining latency near the timer duration with steadier throughput: consistent with the hypothesis of not holding threads while waiting.
+- Rising error rate in one variant: classify HTTP errors, timeouts, rejections, and application exceptions before drawing conclusions.
+- Sharp CPU spike on the load generator: results do not represent server capacity.
 
-## 10. Quan sát thêm bằng metrics và thread dump
+## 10. Additional Observation via Metrics and Thread Dumps
 
-Trong lúc k6 chạy, quan sát ứng dụng ở cùng một cửa sổ thời gian:
+While k6 runs, observe the application over the same time window:
 
-- CPU process và CPU container.
-- Heap, allocation rate, GC pause và direct memory nếu dùng Netty.
-- Số thread, trạng thái thread và stack trace.
-- Scheduler worker/pending task nếu đã instrument.
-- Connection pool active, idle, pending acquire và timeout.
-- Request rate, response time, error rate và số request in-flight.
+- Process CPU and container CPU.
+- Heap, allocation rate, GC pauses, and direct memory if using Netty.
+- Thread count, thread states, and stack traces.
+- Scheduler workers/pending tasks if instrumented.
+- Connection pool active, idle, pending acquire, and timeouts.
+- Request rate, response time, error rate, and in-flight requests.
 
-Có thể lấy thread dump khi tải đang cao để xem thread nào đang thực hiện `Thread.sleep` hoặc đang chờ trong thư viện legacy. Với WebFlux/Reactor Netty, chú ý các thread event loop có tên dạng `reactor-http-nio-*`; tên cụ thể phụ thuộc cấu hình.
+Take a thread dump under high load to see which threads are inside `Thread.sleep` or waiting inside legacy libraries. With WebFlux/Reactor Netty, look for event loop threads named like `reactor-http-nio-*`; exact names depend on configuration.
 
-Nếu cần profiling sâu hơn, dùng Java Flight Recorder để tìm thread bị block, CPU hotspot, allocation và lock contention. BlockHound phù hợp phát hiện một số blocking call trong test; JFR và thread dump giúp quan sát hành vi khi ứng dụng chạy dưới tải.
+For deeper profiling, use Java Flight Recorder to locate blocked threads, CPU hotspots, allocations, and lock contention. BlockHound helps catch selected blocking calls in tests; JFR and thread dumps reveal runtime behavior under load.
 
-Không thêm request ID hoặc user ID làm tag metric. Dùng log hoặc trace cho giá trị định danh riêng lẻ; metric nên dùng tag hữu hạn như endpoint variant, outcome và dependency.
+Do not add request IDs or user IDs as metric tags. Use logs or traces for per-item identifiers; metrics should use bounded tags such as endpoint variant, outcome, and dependency.
 
-## 11. Thử thay đổi concurrency và quan sát giới hạn
+## 11. Varying Concurrency and Observing Limits
 
-Sau lượt baseline, chỉ thay đổi một tham số. Với endpoint blocking isolated, có thể so sánh cấu hình bounded elastic mặc định với một scheduler có giới hạn rõ ràng:
+After the baseline run, change only one parameter. For the blocking-isolated endpoint, compare the default bounded elastic configuration with an explicitly bounded scheduler:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -363,54 +363,53 @@ Mono<LabResult> lookup(String id) {
 }
 ~~~
 
-Scheduler có giới hạn 16 worker và queue task theo tham số cấu hình. Hãy quản lý vòng đời scheduler ở bean hoặc thành phần sở hữu và gọi `dispose()` khi ứng dụng dừng. Không tạo scheduler mới cho mỗi request.
+This scheduler bounds workers to 16 and queues tasks according to the configured parameters. Manage the scheduler's lifecycle in a bean or owning component and call `dispose()` on application shutdown. Never create a new scheduler per request.
 
-Chạy lại cùng k6 workload, sau đó trả lời:
+Re-run the same k6 workload, then answer:
 
-1. Throughput có tăng hay giảm?
-2. p95 và p99 thay đổi thế nào?
-3. Pending task hoặc queue có tăng không?
-4. Error rate có tăng do quá capacity không?
-5. Khi dừng tải, queue có drain và thread có trở về trạng thái bình thường không?
+1. Did throughput increase or decrease?
+2. How did p95 and p99 change?
+3. Did pending tasks or queue depth increase?
+4. Did error rate rise due to exceeding capacity?
+5. When load stops, do queues drain and threads return to normal state?
 
-Tăng số worker có thể giúp throughput nếu scheduler là nút thắt và hệ thống phụ thuộc còn capacity. Nhưng nếu database hoặc service legacy chỉ xử lý được một số request nhất định, tăng worker chỉ làm nhiều lời gọi chờ đồng thời và có thể làm dependency quá tải.
+Increasing worker counts can boost throughput if the scheduler is the bottleneck and the downstream system still has headroom. However, if a database or legacy service handles only a fixed request concurrency, adding workers merely puts more calls in flight simultaneously and can overload the dependency.
 
-## 12. Xác định tiêu chí kết luận
+## 12. Defining Conclusion Criteria
 
-Một kết luận tốt phải gắn với mục tiêu và số liệu. Ví dụ, nếu SLO của bài lab là p95 dưới 500 ms, error rate dưới 1% và không có dropped iteration, dùng cùng các ngưỡng này để đánh giá cả ba biến thể. Điều chỉnh ngưỡng theo môi trường thực tế trước khi chạy; không thay ngưỡng sau khi thấy kết quả chỉ để một biến thể đạt.
+A sound conclusion ties directly to goals and numbers. For example, if the lab's SLO is p95 under 500 ms, error rate under 1%, and zero dropped iterations, apply those same thresholds across all three variants. Tune thresholds to your real environment before running; never adjust thresholds after seeing results just so one variant passes.
 
-Hãy phân biệt:
+Distinguish:
 
-- **Cải thiện hiệu năng:** throughput hoặc latency tốt hơn mà error rate và tài nguyên vẫn trong giới hạn.
-- **Chuyển điểm nghẽn:** event loop được giải phóng nhưng bounded elastic queue hoặc connection pool trở thành nút thắt.
-- **Quá tải có kiểm soát:** hệ thống từ chối hoặc timeout một phần request, queue không tăng vô hạn và hệ thống phục hồi sau khi giảm tải.
-- **Quá tải mất kiểm soát:** latency và queue tăng liên tục, memory/threads bị giữ và hệ thống khó phục hồi.
+- **Performance improvement:** better throughput or latency while error rate and resources stay within bounds.
+- **Bottleneck shift:** the event loop is freed, but the bounded elastic queue or connection pool becomes the bottleneck.
+- **Controlled overload:** the system rejects or times out a portion of requests, queues stay bounded, and the system recovers once load drops.
+- **Uncontrolled overload:** latency and queues grow continuously, memory/threads are pinned, and the system struggles to recover.
 
-Không chọn biến thể chỉ vì throughput cao nhất. Nếu p99 vượt SLO, lỗi tăng hoặc tài nguyên vượt quota, biến thể đó không đạt yêu cầu vận hành.
+Do not pick a variant solely because it has the highest throughput. If p99 violates the SLO, errors climb, or resources exceed quota, that variant fails operational requirements.
 
-## 13. Câu hỏi phân tích và phần nộp
+## 13. Analysis Questions and Submission
 
-Trả lời bằng số liệu từ lần chạy của bạn:
+Answer using measurements from your own runs:
 
-1. Ba endpoint trả về thread name nào? Thread đó nói lên điều gì về vị trí thực thi?
-2. Blocking trực tiếp ảnh hưởng event loop ra sao? Dữ liệu nào chứng minh điều đó?
-3. Bounded elastic cải thiện điều gì và giới hạn nào vẫn còn?
-4. BlockHound phát hiện lời gọi nào, trên scheduler nào? Test đối chứng cho bounded elastic có kết quả gì?
-5. Biến thể nào có p95 và p99 thấp nhất trong workload đã chạy? Có dropped iterations không?
-6. CPU thấp nhưng latency cao có thể chỉ ra những nguyên nhân nào?
-7. Nếu tăng arrival rate gấp đôi, bạn dự đoán nút thắt tiếp theo nằm ở đâu và sẽ xác minh bằng metric nào?
-8. Bạn sẽ chọn mô hình nào cho một SDK legacy blocking và mô hình nào cho một HTTP client reactive? Nêu lý do và giới hạn tài nguyên.
+1. Which thread names did the three endpoints return? What do those names tell you about execution placement?
+2. How does direct blocking affect the event loop? Which measurements prove it?
+3. What does bounded elastic improve and what limits remain?
+4. Which call did BlockHound detect, on which scheduler? What was the result of the bounded elastic control test?
+5. Which variant achieved the lowest p95 and p99 under your workload? Were there any dropped iterations?
+6. What causes can produce low CPU alongside high latency?
+7. If you double the arrival rate, where do you predict the next bottleneck will appear and which metrics will confirm it?
+8. Which execution model would you choose for a blocking legacy SDK and which for a reactive HTTP client? Explain your reasoning and resource bounds.
 
-**Checklist hoàn thành:**
+**Completion checklist:**
 
-- [ ] Ba endpoint cùng mô phỏng thời gian xử lý danh nghĩa và trả về thread name.
-- [ ] BlockHound phát hiện blocking call trên scheduler non-blocking.
-- [ ] Test đối chứng cho blocking call trên bounded elastic chạy thành công.
-- [ ] Cùng một k6 script đã chạy riêng cho cả ba endpoint.
-- [ ] Đã ghi throughput, p50, p95, p99, error rate và dropped iterations.
-- [ ] Đã ghi cấu hình máy, JVM và scheduler.
-- [ ] Đã phân tích số liệu, không thay số đo bằng giá trị giả định.
-- [ ] Đã nêu giới hạn và cách bảo vệ hệ thống khi tải vượt capacity.
+- [ ] Three endpoints simulate the same nominal processing time and return thread names.
+- [ ] BlockHound detects blocking calls on a non-blocking scheduler.
+- [ ] The bounded elastic control test for blocking calls passes.
+- [ ] The same k6 script was run separately against all three endpoints.
+- [ ] Throughput, p50, p95, p99, error rate, and dropped iterations were recorded.
+- [ ] Machine, JVM, and scheduler configurations were recorded.
+- [ ] Data was analyzed without substituting assumed numbers for real measurements.
+- [ ] System limits and protection strategies under overload were identified.
 
-Bài thực hành hoàn tất khi bạn có thể giải thích bằng số liệu vì sao chặn event loop làm giảm khả năng phục vụ, vì sao bounded elastic chỉ cô lập chứ không xóa chi phí blocking, và vì sao I/O reactive không chặn sử dụng thread hiệu quả hơn khi phải chờ. Kết luận cần dựa trên cùng workload, các percentile, error rate và giới hạn tài nguyên quan sát được.
-
+The exercise is complete when you can explain using real measurements why blocking the event loop degrades serving capacity, why bounded elastic isolates rather than eliminates blocking cost, and why non-blocking reactive I/O uses threads more efficiently while waiting. Conclusions must rest on the same workload, percentiles, error rates, and observed resource limits.

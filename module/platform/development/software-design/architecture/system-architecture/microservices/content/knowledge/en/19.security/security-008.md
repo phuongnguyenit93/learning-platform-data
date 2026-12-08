@@ -1,14 +1,14 @@
-# Bảo vệ broker, hàng đợi và quyền xuất bản hoặc nhận thông điệp
+# Securing Brokers, Queues, and Publish/Consume Permissions
 
-**Phạm vi:** Bảo mật trong kiến trúc hệ thống và microservices; áp dụng cho các hệ thống truyền thông điệp như Kafka, RabbitMQ và dịch vụ hàng đợi được quản lý. Bài học tập trung vào ranh giới tin cậy, xác thực dịch vụ, phân quyền xuất bản/nhận thông điệp, bảo vệ dữ liệu và vận hành an toàn.
+**Scope:** Security in system architecture and microservices; applicable to messaging systems such as Kafka, RabbitMQ, and managed queue services. This lesson focuses on trust boundaries, service authentication, publish/subscribe authorization, data protection, and safe operations.
 
-Một hệ thống dùng thông điệp thường có nhiều dịch vụ giao tiếp gián tiếp. Order Service phát sự kiện tạo đơn hàng, Payment Service và Inventory Service nhận sự kiện để thực hiện công việc tương ứng. Broker giúp tách thời điểm gửi và nhận, nhưng cũng trở thành một điểm tập trung của **quyền truy cập, dữ liệu nhạy cảm và khả năng gây ảnh hưởng đến nhiều dịch vụ cùng lúc**.
+A messaging-based system involves multiple services communicating indirectly. Order Service publishes order-creation events, while Payment Service and Inventory Service consume them to execute their respective tasks. A broker decouples send and receive times, yet also concentrates **access permissions, sensitive data, and blast radius across many services at once**.
 
-Nếu một dịch vụ bị chiếm quyền có thể xuất bản thông điệp lên mọi topic, kẻ tấn công có thể giả mạo sự kiện thanh toán. Nếu một tài khoản có thể đọc mọi queue, dữ liệu khách hàng của nhiều nghiệp vụ có thể bị lộ. Nếu một client được phép xóa topic, thay đổi quyền hoặc tạo hàng nghìn kết nối, toàn bộ luồng xử lý có thể ngừng hoạt động. Vì vậy, bảo mật broker phải được thiết kế như một **ranh giới tin cậy riêng**, kể cả khi các dịch vụ đều chạy trong mạng nội bộ.
+If a compromised service can publish messages to every topic, an attacker can forge payment events. If one account can read every queue, customer data across multiple domains can leak. If a client is permitted to delete topics, alter permissions, or open thousands of connections, entire processing pipelines can halt. Therefore, broker security must be designed as an **explicit trust boundary**, even when all services run inside an internal network.
 
-Mục tiêu của bài: xác định ai được kết nối, ai được làm gì trên tài nguyên nào, thông điệp nào được tin cậy, và cách giới hạn thiệt hại khi một danh tính hoặc một dịch vụ gặp sự cố.
+Lesson objective: determine who may connect, who may do what on which resources, which messages are trusted, and how to contain damage when an identity or service fails.
 
-## 1. Mô hình tư duy: broker là điểm kiểm soát, không phải nơi mọi dịch vụ được tin cậy như nhau
+## 1. Mental Model: The Broker Is a Control Point, Not a Place Where All Services Share Equal Trust
 
 ~~~mermaid
 flowchart LR
@@ -16,157 +16,157 @@ flowchart LR
     B -->|consume| P[Payment Service]
     B -->|consume| I[Inventory Service]
     B -->|consume| A[Analytics Service]
-    M[Platform Admin] -->|quản trị có kiểm soát| B
-    X[Ứng dụng lạ / tài khoản bị lộ] -.->|phải bị từ chối| B
+    M[Platform Admin] -->|controlled admin| B
+    X[Unknown app / leaked account] -.->|must be denied| B
 ~~~
 
-Dù tất cả mũi tên cùng đi qua broker, chúng phải mang **danh tính và quyền khác nhau**. Một kết nối TCP tới broker không đồng nghĩa client được quyền xem mọi topic, tạo queue, sửa cấu hình hoặc đọc dữ liệu của dịch vụ khác.
+Even though every arrow passes through the broker, each must carry **distinct identities and permissions**. A TCP connection to a broker does not entitle a client to view every topic, create queues, change configurations, or read another service's data.
 
-Có bốn câu hỏi cần trả lời riêng biệt:
+Four distinct questions must be answered separately:
 
-1. **Kết nối có được phép không?** Network policy, firewall, private endpoint, TLS và giới hạn nguồn kết nối.
-2. **Client là ai?** Xác thực bằng danh tính dịch vụ, chứng chỉ, cơ chế SASL, IAM hoặc token phù hợp với broker.
-3. **Client được làm gì?** Phân quyền theo tài nguyên và thao tác: publish, consume, subscribe, tạo/xóa/chỉnh sửa topology, quản lý consumer group, quản trị cluster.
-4. **Thông điệp có hợp lệ và an toàn không?** Schema, nguồn phát, phiên bản, nội dung, độ nhạy, tính toàn vẹn, chống trùng lặp và quy tắc xử lý.
+1. **Is the connection allowed?** Network policies, firewalls, private endpoints, TLS, and source restrictions.
+2. **Who is the client?** Authentication via service identity, certificates, SASL mechanisms, IAM, or tokens supported by the broker.
+3. **What may the client do?** Authorization by resource and operation: publish, consume, subscribe, create/delete/modify topology, manage consumer groups, administer the cluster.
+4. **Is the message valid and safe?** Schema, origin, version, content, sensitivity, integrity, deduplication, and processing rules.
 
-Bốn câu hỏi bổ sung cho nhau. Mạng riêng giúp giảm bề mặt tấn công nhưng không thay thế xác thực. Xác thực đúng danh tính không tự động cho quyền publish. ACL đúng cũng không bảo đảm payload do một producer đã được cấp quyền luôn đúng nghiệp vụ.
+These four questions complement one another. Private networks reduce attack surface but do not replace authentication. Authenticating identity does not automatically grant publish rights. Proper ACLs still do not guarantee that payloads sent by an authorized producer are business-valid.
 
-## 2. Phân biệt broker, topic, exchange, queue và consumer group
+## 2. Distinguishing Brokers, Topics, Exchanges, Queues, and Consumer Groups
 
-Các broker không dùng cùng mô hình tài nguyên, nên chính sách bảo mật phải bám sát cơ chế thực tế.
+Different brokers use different resource models, so security policies must follow actual mechanics.
 
-| Khái niệm | Vai trò | Điểm cần bảo vệ |
+| Concept | Role | What Needs Protection |
 |---|---|---|
-| **Broker/cluster** | Hạ tầng nhận, lưu, định tuyến hoặc phân phối thông điệp | Cổng kết nối, tài khoản quản trị, cấu hình TLS, API điều hành |
-| **Topic (Kafka)** | Luồng bản ghi được phân vùng, có retention; nhiều consumer group có thể đọc độc lập | Quyền Write/Read/Describe/Alter/Create theo chính sách |
-| **Consumer group (Kafka)** | Nhóm phối hợp đọc, phân chia partition và theo dõi offset | Quyền tham gia/đọc group, tránh nhóm lạ can thiệp tiến độ |
-| **Exchange (RabbitMQ)** | Điểm producer publish đến; định tuyến theo binding/routing key | Quyền publish, thiết lập và thay đổi tuyến |
-| **Queue (RabbitMQ)** | Nơi consumer lấy thông điệp; nhiều consumer có thể cạnh tranh đọc | Quyền consume, quyền thao tác queue và ảnh hưởng đến backlog |
-| **Virtual host (RabbitMQ)** | Không gian tên và ranh giới quyền trong cùng broker | Phân quyền theo vhost, tránh tài khoản dùng chung |
-| **DLQ/DLT** | Hàng đợi/topic chứa thông điệp xử lý thất bại | Quyền xem, ghi, phát lại, retention và dữ liệu nhạy cảm |
+| **Broker/cluster** | Infrastructure receiving, storing, routing, or delivering messages | Connection ports, admin accounts, TLS config, management APIs |
+| **Topic (Kafka)** | Partitioned, retained record stream; multiple consumer groups can read independently | Write/Read/Describe/Alter/Create permissions per policy |
+| **Consumer group (Kafka)** | Coordinated reading group partitioning shards and tracking offsets | Group join/read permissions to prevent rogue groups interfering with progress |
+| **Exchange (RabbitMQ)** | Target where producers publish; routes via bindings/routing keys | Publish rights, binding and route modification |
+| **Queue (RabbitMQ)** | Store where consumers pull messages; multiple consumers may compete | Consume rights, queue management, and backlog impact |
+| **Virtual host (RabbitMQ)** | Namespace and permission boundary inside a shared broker | Per-vhost authorization, avoiding shared accounts |
+| **DLQ/DLT** | Queue/topic holding failed messages | View, write, replay rights, retention, and sensitive payloads |
 
-**Kafka:** producer ghi vào topic; consumer đọc topic và tham gia một consumer group. Việc có quyền đọc topic không nhất thiết đủ nếu broker còn yêu cầu quyền trên group. Topic không hoạt động như một queue RabbitMQ bị xóa thông điệp ngay khi một consumer ACK.
+**Kafka:** producers write to topics; consumers read topics and join a consumer group. Read permission on a topic is not necessarily enough if the broker also enforces permissions on the group. Topics do not behave like RabbitMQ queues that delete a message immediately upon one consumer's ACK.
 
-**RabbitMQ:** producer thường publish vào exchange; exchange định tuyến đến queue dựa trên binding; consumer đọc từ queue. Phân quyền configure/write/read áp dụng theo tên tài nguyên trong vhost, và một số loại exchange còn có chính sách riêng như quyền topic theo routing key. Quyền publish vào exchange không mặc nhiên cấp quyền đọc queue đích.
+**RabbitMQ:** producers typically publish to exchanges; exchanges route to queues via bindings; consumers read from queues. Configure/write/read permissions apply by resource name inside a vhost, and certain exchange types enforce extra topic permissions by routing key. Permission to publish to an exchange does not automatically grant permission to read the destination queue.
 
-**Các dịch vụ quản lý như SQS, SNS hoặc Pub/Sub:** danh tính và quyền thường biểu diễn qua IAM, resource policy hoặc service account. Phải đọc ma trận hành động của từng nhà cung cấp: tên thao tác và phạm vi quyền không hoàn toàn tương ứng với Kafka/RabbitMQ.
+**Managed services like SQS, SNS, or Pub/Sub:** identities and permissions are typically expressed via IAM, resource policies, or service accounts. Study each provider's action matrix: operation names and permission scopes do not map one-to-one with Kafka or RabbitMQ.
 
-Không được sao chép nguyên cấu hình ACL của broker này sang broker khác chỉ vì cả hai đều có khái niệm producer và consumer.
+Never copy one broker's ACL setup verbatim onto another broker merely because both share "producer" and "consumer" terminology.
 
-## 3. Mô hình đe dọa: điều gì xảy ra khi một ranh giới bị vượt qua?
+## 3. Threat Model: What Happens When a Boundary Is Crossed?
 
-### 3.1. Giả mạo producer
+### 3.1. Producer Spoofing
 
-Kẻ tấn công hoặc dịch vụ bị chiếm quyền gửi sự kiện **OrderPaid**, **RefundApproved** hoặc **UserRoleChanged** giả. Consumer có thể tin payload và thực hiện thanh toán, chuyển trạng thái hoặc mở quyền sai. Rủi ro đặc biệt lớn nếu sự kiện được dùng như một mệnh lệnh nghiệp vụ mà không kiểm tra nguồn và trạng thái.
+An attacker or compromised service emits forged `OrderPaid`, `RefundApproved`, or `UserRoleChanged` events. Consumers may trust the payload and issue payments, transition states, or grant unintended privileges. Risk is especially severe when events act like business commands without checking provenance and state.
 
-### 3.2. Đọc trái phép
+### 3.2. Unauthorized Reading
 
-Một consumer với quyền đọc rộng có thể trích xuất PII, địa chỉ, token hoặc thông tin giao dịch từ topic và DLQ. Retention dài làm tăng khoảng thời gian dữ liệu có thể bị lấy. Dữ liệu trong header, key, partition key và log lỗi cũng có thể nhạy cảm.
+A consumer with broad read access can extract PII, addresses, tokens, or transaction records from topics and DLQs. Long retention widens the window during which data can be harvested. Data in headers, keys, partition keys, and error logs can also be sensitive.
 
-### 3.3. Leo thang quyền quản trị
+### 3.3. Admin Privilege Escalation
 
-Tài khoản ứng dụng được cấp quyền create/alter/delete quá rộng có thể đổi retention, xóa queue/topic, thiết lập binding đến nơi ngoài ý muốn, sửa ACL hoặc tạo tài nguyên gây cạn dung lượng. Một credential dùng chung với tài khoản vận hành khiến không thể xác định dịch vụ gây thay đổi.
+Application accounts granted overly broad create/alter/delete rights can change retention, drop queues/topics, bind queues to unintended destinations, alter ACLs, or spawn resources exhausting storage. Sharing a credential with operator accounts makes it impossible to identify which service made a change.
 
-### 3.4. Từ chối dịch vụ
+### 3.4. Denial of Service
 
-Producer gửi message quá lớn, hàng loạt message, payload nén bất thường hoặc tạo vô số kết nối. Consumer có thể giữ ACK, xử lý quá chậm hoặc gây retry liên tục khiến backlog tăng. Tấn công có thể xảy ra cả khi tài khoản có quyền publish hợp lệ.
+A producer sends oversized messages, message floods, decompression bombs, or thousands of connections. A consumer may withhold ACKs, process slowly, or trigger endless retries swelling backlogs. Abuse can occur even when an account holds valid publish permissions.
 
-### 3.5. Phát lại và xử lý trùng
+### 3.5. Replay and Duplicate Processing
 
-Một thông điệp bị phát lại từ DLQ hoặc consumer xử lý lại sau lỗi mạng có thể gây tác dụng phụ lặp: trừ tiền hai lần, gửi email hai lần, tạo hai đơn. Cơ chế delivery ít nhất một lần (at-least-once) đòi hỏi thiết kế idempotency; quyền truy cập broker không tự loại bỏ lỗi nghiệp vụ này.
+A message replayed from a DLQ or reprocessed after a network error can trigger duplicate side effects: double-charging, sending duplicate emails, or creating duplicate orders. At-least-once delivery demands idempotency; broker access controls alone do not prevent this business bug.
 
-### 3.6. Lộ bí mật kết nối
+### 3.6. Connection Secret Exposure
 
-Mật khẩu SASL, khóa riêng TLS, token hoặc chuỗi kết nối trong log, image, repository, cấu hình CI/CD và dashboard có thể cho phép kẻ tấn công hành động như một dịch vụ hợp lệ. Cần xem credential của broker là bí mật có vòng đời quản lý rõ ràng.
+SASL passwords, TLS private keys, tokens, or connection strings leaked in logs, images, repositories, CI/CD configs, or dashboards let attackers act as legitimate services. Treat broker credentials as secrets with governed lifecycles.
 
-**Ranh giới bảo vệ** gồm client → broker, broker → broker/replica, client → schema registry, công cụ quản trị → broker và hệ thống quản lý khóa → broker. Mỗi ranh giới cần quyết định riêng về danh tính, quyền, TLS, logging và khả năng thu hồi.
+**Protected boundaries** include client → broker, broker → broker/replica, client → schema registry, admin tools → broker, and key management → broker. Each boundary needs explicit decisions on identity, permissions, TLS, logging, and revocation.
 
-## 4. Nguyên tắc thiết kế quyền: tối thiểu, tách vai trò và mặc định từ chối
+## 4. Permission Design Principles: Least Privilege, Separation of Roles, Default Deny
 
-Chính sách bảo mật nên xuất phát từ các quy tắc sau:
+Security policies should follow these rules:
 
-1. **Danh tính riêng cho từng workload**: Order Service, Payment Service và công cụ vận hành dùng các principal/service account khác nhau. Tránh một tài khoản chung cho nhiều ứng dụng.
-2. **Chỉ cấp thao tác cần dùng**: producer cần publish thì không mặc nhiên có consume; consumer không mặc nhiên có configure hoặc delete.
-3. **Chỉ cấp tài nguyên cần dùng**: ưu tiên tên topic/queue/exchange cụ thể hoặc namespace hẹp; tránh wildcard trên toàn cluster.
-4. **Tách người vận hành khỏi ứng dụng**: provisioning topology, thay đổi ACL, xóa dữ liệu, thay retention là quyền quản trị, cấp cho công cụ/role riêng.
-5. **Mặc định từ chối**: không có quyền phù hợp thì broker phải từ chối. Cấu hình “allow all” dùng cho chạy thử không được tồn tại trong môi trường nhiều dịch vụ.
-6. **Phạm vi theo môi trường**: tài khoản development không sử dụng credential hoặc quyền trên production.
-7. **Quyền có thời hạn và có thể thu hồi**: có cơ chế xoay khóa, vô hiệu hóa credential, thu hồi token/chứng chỉ và xác định tác động.
-8. **Lưu dấu vết thay đổi chính sách**: ai sửa ACL, đổi principal, thay cấu hình broker và từ lúc nào.
+1. **Distinct identity per workload:** Order Service, Payment Service, and operational tools use separate principals/service accounts. Avoid sharing one account across apps.
+2. **Grant only needed operations:** producers needing publish do not automatically get consume; consumers do not automatically get configure or delete.
+3. **Grant only needed resources:** prefer exact topic/queue/exchange names or narrow namespaces; avoid cluster-wide wildcards.
+4. **Separate operators from applications:** provisioning topology, modifying ACLs, deleting data, and changing retention are admin tasks assigned to separate tools/roles.
+5. **Deny by default:** without an explicit grant, the broker must reject. "Allow all" settings used during prototyping must never exist in multi-service environments.
+6. **Scope by environment:** development accounts must never hold credentials or permissions against production.
+7. **Time-bounded and revocable access:** support key rotation, credential disabling, token/cert revocation, and impact scoping.
+8. **Audit policy changes:** record who changed ACLs, modified principals, or altered broker configs, and when.
 
-Một ứng dụng đã được cấp **Write** lên topic A có thể gửi nhiều loại payload về mặt kỹ thuật; người thiết kế vẫn phải áp dụng quy tắc nghiệp vụ để không biến quyền ghi vào topic thành quyền thực thi hành động bất kỳ. Điều này đặc biệt quan trọng với các sự kiện có tác dụng phụ mạnh.
+An application granted **Write** on Topic A can technically send many payload types; designers must still enforce business rules so topic write access never becomes arbitrary command execution—especially for events driving high-impact side effects.
 
-## 5. Bảng phân quyền cho hệ thống đặt hàng
+## 5. Permission Matrix for an Ordering System
 
-Giả sử hệ thống có Order Service, Payment Service, Inventory Service, Analytics Service và một nhóm quản trị hạ tầng. Ta định nghĩa:
+Suppose the system includes Order Service, Payment Service, Inventory Service, Analytics Service, and a platform engineering team. We define:
 
-- Luồng sự kiện **orders.created** do Order Service phát.
-- Luồng **payments.completed** do Payment Service phát sau khi đã xác nhận thanh toán.
-- Consumer group **payment-workers** và **inventory-workers** xử lý đơn hàng độc lập.
-- Analytics Service nhận bản sao dữ liệu đã được giảm nhạy cảm hoặc chỉ nhận các trường được phép.
-- Platform Admin quản lý topology/ACL qua quy trình thay đổi được kiểm soát.
+- Event stream **orders.created** emitted by Order Service.
+- Stream **payments.completed** emitted by Payment Service after confirming payment.
+- Consumer groups **payment-workers** and **inventory-workers** processing orders independently.
+- Analytics Service receiving a reduced-sensitivity copy or permitted fields only.
+- Platform Admin managing topology/ACLs via controlled change workflows.
 
-| Danh tính | Được phép | Không được mặc định cấp |
+| Identity | Permitted | Not Granted by Default |
 |---|---|---|
-| **order-service** | Publish orders.created; đọc các luồng phản hồi cần thiết nếu được thiết kế | Đọc mọi sự kiện thanh toán, xóa topic, sửa ACL |
-| **payment-service** | Consume orders.created bằng group payment-workers; publish payments.completed | Publish orders.created, đọc queue riêng của Inventory, quản trị broker |
-| **inventory-service** | Consume orders.created bằng group inventory-workers; publish sự kiện tồn kho của mình | Consume dữ liệu thanh toán nhạy cảm, alter topic |
-| **analytics-service** | Consume topic dữ liệu đã chọn/làm sạch bằng group của Analytics | Đọc mọi topic gốc chứa PII, publish sự kiện nghiệp vụ |
-| **platform-provisioner** | Tạo tài nguyên và áp ACL theo mẫu được duyệt | Sử dụng thông thường như producer/consumer nghiệp vụ |
-| **platform-observer** | Xem metric và thông tin vận hành cần thiết | Đọc payload nhạy cảm hoặc xóa thông điệp chỉ vì cần dashboard |
+| **order-service** | Publish `orders.created`; read required response streams if designed | Read all payment events, delete topics, modify ACLs |
+| **payment-service** | Consume `orders.created` using group `payment-workers`; publish `payments.completed` | Publish `orders.created`, read Inventory's private queues, administer broker |
+| **inventory-service** | Consume `orders.created` using group `inventory-workers`; publish its own inventory events | Consume sensitive payment data, alter topics |
+| **analytics-service** | Consume selected/sanitized topics under Analytics' group | Read raw PII topics, publish business events |
+| **platform-provisioner** | Create resources and apply ACLs per approved templates | Routine business producer/consumer usage |
+| **platform-observer** | View metrics and required operational health | Read sensitive payloads or purge messages just for dashboards |
 
-Bảng trên là **ma trận quyền nghiệp vụ**, chưa phải cú pháp áp dụng cho một broker cụ thể. Khi triển khai, phải ánh xạ sang đầy đủ resource, operation và scope mà broker yêu cầu.
+This table is a **business permission matrix**, not broker-specific syntax. During implementation, map it onto every required resource, operation, and scope demanded by the broker.
 
-Quyền tối thiểu còn cần xét các phụ thuộc phụ: consumer group, transaction ID, schema registry subject, topic retry, DLQ, queue reply, routing key, namespace và tác vụ khởi tạo. Những quyền này không nên được cấp rộng chỉ để “ứng dụng kết nối được”.
+Least privilege must also cover auxiliary dependencies: consumer groups, transaction IDs, schema registry subjects, retry topics, DLQs, reply queues, routing keys, namespaces, and initialization tasks. Never grant broad permissions just to "get the app connected".
 
-## 6. Xác thực dịch vụ: chứng minh client thực sự là ai
+## 6. Service Authentication: Proving Who the Client Really Is
 
-### 6.1. TLS và mTLS
+### 6.1. TLS and mTLS
 
-**TLS** bảo vệ dữ liệu khi truyền giữa client và broker trước nghe lén và sửa đổi trên đường mạng. Client phải kiểm tra chứng chỉ server, tên máy chủ và chuỗi tin cậy; tắt xác minh certificate/hostname làm giảm mạnh tác dụng bảo vệ.
+**TLS** protects data in transit between client and broker against eavesdropping and tampering. Clients must verify server certificates, hostnames, and trust chains; disabling certificate/hostname verification severely weakens protection.
 
-**mTLS** bổ sung chứng chỉ client để broker xác thực danh tính phía gọi. Danh tính trích ra từ chứng chỉ phải được map một cách ổn định sang principal/role phù hợp. Chứng chỉ không nên được sao chép giữa nhiều dịch vụ.
+**mTLS** adds client certificates so the broker authenticates the caller's identity. Identities extracted from certificates must map stably to appropriate principals/roles. Certificates must never be copied across multiple services.
 
-Quản lý chứng chỉ phải bao gồm:
-- Cấp phát từ CA tin cậy của môi trường, bảo vệ private key và phân quyền đọc file/secret.
-- Theo dõi hạn chứng chỉ, gia hạn và xoay vòng trước khi hết hạn.
-- Xác định điều gì xảy ra khi chứng chỉ hoặc CA bị thu hồi.
-- Cấu hình hostname/SAN đúng, đồng bộ cơ chế truststore trên từng client.
-- Xem riêng kết nối giữa các node broker, controller, proxy, replication và công cụ quản trị.
+Certificate management must include:
+- Issuing from trusted environment CAs, protecting private keys, and restricting file/secret read rights.
+- Monitoring certificate expiration, renewing, and rotating before expiry.
+- Defining behavior when certificates or CAs are revoked.
+- Correct hostname/SAN settings and synchronized truststores across clients.
+- Auditing connections between broker nodes, controllers, proxies, replication, and admin tools separately.
 
-Mạng private hoặc service mesh hỗ trợ bảo vệ đường truyền nhưng **không tự cấp đúng quyền đọc/ghi trên từng topic/queue**. Khi terminate TLS ở proxy, phải hiểu đoạn kết nối còn lại có được mã hóa và xác thực hay không.
+Private networks or service meshes protect transport yet **do not automatically grant right read/write permissions per topic/queue**. When terminating TLS at a proxy, verify whether the remaining hop stays encrypted and authenticated.
 
-### 6.2. SASL, token và IAM
+### 6.2. SASL, Tokens, and IAM
 
-Kafka có thể dùng các cơ chế SASL phù hợp như SCRAM hoặc OAuth, kết hợp TLS theo cấu hình. Một số môi trường cũng xác thực bằng mTLS hoặc cơ chế IAM của nhà cung cấp. RabbitMQ thường dùng user/vhost với cơ chế xác thực, TLS hoặc plugin xác thực bổ sung. Broker managed có thể nhận service account và IAM.
+Kafka supports SASL mechanisms such as SCRAM or OAuth combined with TLS per configuration. Some environments also authenticate via mTLS or provider IAM. RabbitMQ typically uses user/vhost credentials, TLS, or authentication plugins. Managed brokers often accept service accounts and IAM.
 
-Không chọn cơ chế chỉ vì “cấu hình ít nhất”. Hãy xem khả năng **cấp phát tự động, xoay vòng, thu hồi, phạm vi quyền, kiểm toán và tương thích client**.
+Do not pick a mechanism merely for "least setup". Evaluate **automated provisioning, rotation, revocation, permission scoping, auditing, and client compatibility**.
 
-Bí mật kết nối nên được nạp từ secret manager hoặc nguồn bí mật có kiểm soát; không đặt mật khẩu trong source code, tài liệu, Docker image hoặc đầu ra debug. Hạn chế in header authorization, chuỗi kết nối và payload khi lỗi.
+Load connection secrets from a secret manager or controlled store; keep passwords out of source code, docs, Docker images, and debug logs. Avoid printing authorization headers, connection strings, or payloads on failure.
 
-### 6.3. Xác thực không đồng nghĩa phân quyền
+### 6.3. Authentication Is Not Authorization
 
-Một client có thể được xác thực thành công rồi vẫn phải nhận lỗi **authorization denied** khi cố publish sai topic hoặc tham gia group không được phép. Đây là hành vi đúng. Không “chữa” lỗi bằng quyền wildcard trước khi xác định chính xác resource bị từ chối.
+A client may authenticate successfully and still receive **authorization denied** when attempting to publish to the wrong topic or join an unauthorized group. That is expected behavior. Never "fix" errors with wildcard grants before identifying the exact denied resource.
 
-Lưu ý: cơ chế xác thực, principal và danh sách thao tác trong ACL thay đổi theo sản phẩm/phiên bản/nhà cung cấp. Cần dùng tài liệu tương ứng với cụm đang vận hành để kiểm tra khả năng hỗ trợ.
+Note: authentication mechanisms, principals, and ACL operations vary across products, versions, and providers. Consult documentation for the exact running cluster to confirm capabilities.
 
-## 7. Kafka: ACL theo principal, topic, consumer group và tác vụ quản trị
+## 7. Kafka: ACLs by Principal, Topic, Consumer Group, and Admin Operations
 
-Ở mô hình Kafka, một policy thường được biểu diễn qua **principal – operation – resource – pattern**. Ví dụ:
+In Kafka's model, a policy is typically expressed as **principal – operation – resource – pattern**. Example:
 
-| Principal | Resource | Operation | Mục đích |
+| Principal | Resource | Operation | Purpose |
 |---|---|---|---|
-| User:order-service | Topic orders.created | Write | Phát sự kiện đơn hàng |
-| User:payment-service | Topic orders.created | Read | Đọc sự kiện đơn hàng |
-| User:payment-service | Group payment-workers | Read | Tham gia nhóm xử lý payment |
-| User:payment-service | Topic payments.completed | Write | Phát kết quả thanh toán |
-| User:inventory-service | Topic orders.created | Read | Đọc sự kiện để giữ hàng |
-| User:inventory-service | Group inventory-workers | Read | Tham gia nhóm xử lý inventory |
+| `User:order-service` | Topic `orders.created` | Write | Emit order events |
+| `User:payment-service` | Topic `orders.created` | Read | Read order events |
+| `User:payment-service` | Group `payment-workers` | Read | Join payment processing group |
+| `User:payment-service` | Topic `payments.completed` | Write | Emit payment results |
+| `User:inventory-service` | Topic `orders.created` | Read | Read events to reserve stock |
+| `User:inventory-service` | Group `inventory-workers` | Read | Join inventory processing group |
 
-Minh họa tạo ACL qua Kafka CLI; lệnh thực tế cần tham số kết nối bảo mật và quyền quản trị riêng:
+Illustrative ACL creation via Kafka CLI; actual commands require secured connection configs and separate admin rights:
 
 ~~~bash
-# Người vận hành với principal quản trị, không chạy bằng tài khoản ứng dụng.
+# Operator using admin principal, never run under an app account.
 kafka-acls.sh \
   --bootstrap-server kafka.internal.example:9093 \
   --command-config admin-client.properties \
@@ -192,30 +192,30 @@ kafka-acls.sh \
   --group payment-workers
 ~~~
 
-Đây là minh họa **cơ chế cấp quyền**, không phải tập ACL đầy đủ để đưa thẳng vào production. Client còn có thể cần các thao tác Describe hoặc quyền khác tùy phiên bản, cấu hình, nhóm thao tác, transactional producer và cách áp ACL. Cần ghi lại đúng nhu cầu thực tế rồi mới thêm quyền.
+This illustrates the **granting mechanism**, not a complete production ACL set. Clients may also need `Describe` or other permissions depending on version, config, transactional producers, and ACL enforcement mode. Document exact real needs before adding grants.
 
-Các điểm dễ bỏ sót:
+Commonly overlooked points:
 
-- **Group permission:** consumer phải được cấp quyền tương ứng trên consumer group. Nếu group quá rộng, client có thể tham gia nhóm không thuộc trách nhiệm của mình, làm thay đổi cách phân phối partition và tiến độ xử lý.
-- **Pattern tiền tố hoặc wildcard:** chỉ dùng khi namespace đủ hẹp và có quy trình đặt tên đáng tin cậy. Một ACL cho mọi topic có thể làm mất ranh giới giữa hệ thống.
-- **Auto-create topic:** nếu để producer tự tạo topic mà không kiểm soát, lỗi chính tả hoặc credential bị lộ có thể sinh tài nguyên không mong muốn. Cân nhắc provisioning tập trung.
-- **Transactional producer:** transaction ID và quyền giao dịch phải được cấp đúng mục tiêu; không mặc định mọi producer đều cần.
-- **Schema Registry:** ACL topic Kafka không nhất thiết bảo vệ schema registry. Subject/schema API cần cơ chế xác thực và phân quyền riêng.
-- **Chính sách Allow/Deny và super user:** phải hiểu thứ tự áp dụng và các ngoại lệ. Đừng kiểm tra chính sách bằng tài khoản superuser vì kết quả có thể che giấu lỗi phân quyền.
-- **ACL và log metadata:** cần bảo vệ cả thao tác xem cấu trúc cụm, danh sách topic và metadata nhạy cảm trong phạm vi mà broker hỗ trợ.
+- **Group permissions:** consumers need matching permissions on their consumer group. If group permissions are too broad, rogue clients can join groups outside their responsibility, disrupting partition assignment and progress.
+- **Prefix or wildcard patterns:** use only when namespaces are narrow and naming is strictly governed. A single ACL over all topics erases service boundaries.
+- **Auto-create topics:** letting producers auto-create topics unchecked allows typos or leaked credentials to spawn unwanted resources. Prefer centralized provisioning.
+- **Transactional producers:** transaction IDs and transactional rights must be scoped explicitly rather than granted to every producer by default.
+- **Schema Registry:** Kafka topic ACLs do not necessarily protect the schema registry. Subject/schema APIs need their own authentication and authorization.
+- **Allow/Deny rules and superusers:** understand evaluation order and exceptions. Never test policies using a superuser account, as that masks permission errors.
+- **ACLs and metadata logs:** protect cluster topology inspection, topic listing, and sensitive metadata operations where supported by the broker.
 
-Nếu ứng dụng nhận lỗi ủy quyền, hãy xác định principal thực tế, resource, operation, cluster và client đang dùng trước khi sửa. Thêm quyền Create/Alter/Delete để sửa lỗi Read là dấu hiệu mô hình phân quyền đang bị mở rộng sai.
+When an app hits authorization errors, verify actual principal, resource, operation, cluster, and client before editing rules. Adding Create/Alter/Delete to fix a Read error signals broken permission modeling.
 
-## 8. RabbitMQ: virtual host, configure/write/read và quyền định tuyến
+## 8. RabbitMQ: Virtual Hosts, Configure/Write/Read, and Routing Permissions
 
-RabbitMQ dùng mô hình khác Kafka. Với AMQP 0-9-1 thông dụng, quyền trên một vhost được phân thành các mẫu tên tài nguyên:
+RabbitMQ uses a different model than Kafka. Under standard AMQP 0-9-1, permissions within a vhost split into resource-name regexes:
 
-- **configure:** tạo, xóa hoặc thay đổi định nghĩa exchange/queue theo thao tác và cơ chế của RabbitMQ.
-- **write:** xuất bản thông điệp lên exchange hoặc thao tác cần ghi vào tài nguyên.
-- **read:** tiêu thụ thông điệp từ queue hoặc thao tác cần đọc từ tài nguyên.
-- **topic permissions:** với topic exchange, có thể cần kiểm soát thêm quyền routing key theo cơ chế hỗ trợ.
+- **configure:** create, delete, or alter exchange/queue definitions per RabbitMQ operations.
+- **write:** publish messages to exchanges or operations writing to resources.
+- **read:** consume messages from queues or operations reading from resources.
+- **topic permissions:** for topic exchanges, additional routing-key permissions may be enforced where supported.
 
-Ví dụ muốn bảo vệ nghiệp vụ đặt hàng trong vhost **/commerce**:
+Example securing ordering in vhost `/commerce`:
 
 ~~~text
 /commerce
@@ -226,124 +226,124 @@ Ví dụ muốn bảo vệ nghiệp vụ đặt hàng trong vhost **/commerce**:
 
 order-service:
   publish -> exchange orders.events
-  consume -> không cấp
+  consume -> none
 
 payment-service:
   consume -> queue payments.orders
-  publish -> chỉ các exchange nghiệp vụ riêng nếu thực sự cần
+  publish -> only dedicated business exchanges if genuinely needed
 
 inventory-service:
   consume -> queue inventory.orders
-  publish -> chỉ các exchange nghiệp vụ riêng nếu thực sự cần
+  publish -> only dedicated business exchanges if genuinely needed
 
 platform-provisioner:
-  tạo exchange, queue và binding theo change request được duyệt
+  create exchanges, queues, and bindings per approved change requests
 ~~~
 
-Chính sách có thể được gán bằng các biểu thức chính quy cho tên exchange/queue. Ví dụ dưới đây chỉ để minh họa ý tưởng tách quyền; tên user, vhost, binding và routing key phải được chuẩn hóa theo topology thực tế:
+Policies can use regexes over exchange/queue names. The commands below illustrate splitting permissions only; users, vhosts, bindings, and routing keys must match actual topology:
 
 ~~~bash
-# Quyền mẫu theo thứ tự: configure-regex, write-regex, read-regex.
-# Không cấp configure hay read cho producer.
+# Sample permissions in order: configure-regex, write-regex, read-regex.
+# Grant neither configure nor read to producer.
 rabbitmqctl set_permissions -p /commerce \
   order-service "^$" "^orders[.]events$" "^$"
 
-# Không cấp configure hay write cho consumer chỉ-đọc.
+# Grant neither configure nor write to read-only consumer.
 rabbitmqctl set_permissions -p /commerce \
   payment-service "^$" "^$" "^payments[.]orders$"
 ~~~
 
-**Cảnh báo về topology:** kết nối, khai báo exchange/queue, bind queue, publish và consume có những phép kiểm tra quyền khác nhau. Những đoạn ứng dụng tự động khai báo topology khi khởi động có thể lỗi dưới quyền tối thiểu; một hướng thiết kế là **provision trước bằng danh tính vận hành**, rồi cho ứng dụng quyền publish/consume cần thiết. Với topic exchange, xem thêm quyền routing key nếu broker yêu cầu. Hai lệnh minh họa không thay thế việc lập bảng tất cả thao tác của client.
+**Topology warning:** connecting, declaring exchanges/queues, binding queues, publishing, and consuming trigger distinct permission checks. Code that auto-declares topology at startup can fail under least privilege; one clean design **pre-provisions via an ops identity**, granting apps only required publish/consume rights. For topic exchanges, verify routing-key permissions if required. These two sample commands do not substitute for inventorying all client operations.
 
-Tách vhost là cách cô lập namespace hữu ích, nhưng không nhất thiết là cách ly vật lý về CPU, bộ nhớ, disk hoặc network. Một tenant bắn traffic cực lớn vẫn có thể ảnh hưởng cluster dùng chung nếu thiếu quota và giới hạn kết nối.
+Vhost separation isolates namespaces well, yet does not provide physical CPU, memory, disk, or network isolation. One tenant flooding traffic can still impact a shared cluster without quotas and connection limits.
 
-Tránh dùng tài khoản guest mặc định hoặc tài khoản quản trị làm credential chạy ứng dụng. Management UI/API phải có danh tính và quyền riêng, giới hạn kết nối mạng, bật TLS và lưu audit nếu có khả năng.
+Never use the default `guest` account or admin accounts for application runtime credentials. Management UIs/APIs require separate identities and permissions, restricted network access, TLS, and audit logging where supported.
 
-## 9. Truy cập theo lớp: mạng, ứng dụng và điều hành
+## 9. Layered Access: Network, Application, and Operations
 
-Một cấu hình an toàn phải có nhiều hàng rào với mục tiêu khác nhau:
+A secure setup requires multiple defenses targeting distinct threats:
 
-| Lớp | Ví dụ bảo vệ | Không thay thế được |
+| Layer | Example Controls | Cannot Replace |
 |---|---|---|
-| **Mạng** | Private endpoint, firewall, security group, NetworkPolicy, chỉ mở port cần thiết | ACL producer/consumer |
-| **Đường truyền** | TLS, mTLS, xác thực server, mã hóa replication/management | Quy tắc xử lý payload |
-| **Danh tính** | Service account, SASL, IAM, chứng chỉ workload | Quyền thao tác cụ thể |
-| **Phân quyền** | ACL topic/group, vhost, IAM resource policy | Kiểm tra schema và nghiệp vụ |
-| **Tài nguyên** | Quota, giới hạn connection, message size, retention, disk protection | Bí mật và tính riêng tư dữ liệu |
-| **Vận hành** | Audit log, MFA với quản trị, break-glass, giám sát thay đổi | Hạn chế quyền ứng dụng |
+| **Network** | Private endpoints, firewalls, security groups, NetworkPolicies, minimal open ports | Producer/consumer ACLs |
+| **Transport** | TLS, mTLS, server verification, encrypted replication/management | Payload validation rules |
+| **Identity** | Service accounts, SASL, IAM, workload certificates | Fine-grained operation rights |
+| **Authorization** | Topic/group ACLs, vhosts, IAM resource policies | Schema and business checks |
+| **Resources** | Quotas, connection caps, message size caps, retention, disk protection | Data confidentiality and privacy |
+| **Operations** | Audit logs, admin MFA, break-glass, change monitoring | Narrow app privileges |
 
-Một kiến trúc ví dụ:
+Example architecture:
 
 ~~~mermaid
 flowchart TB
-    subgraph Apps["Vùng chạy dịch vụ"]
+    subgraph Apps["Service runtime zone"]
         O[Order Service / producer]
         P[Payment Service / consumer]
     end
-    subgraph Private["Vùng mạng riêng"]
+    subgraph Private["Private network zone"]
         F[Firewall / Network Policy]
         B[(Broker)]
         S[(Secret Manager / CA)]
     end
-    subgraph Ops["Mặt phẳng điều hành"]
-        A[Admin qua kết nối bảo vệ]
+    subgraph Ops["Operations plane"]
+        A[Admin over protected connection]
         L[Audit + Metrics]
     end
     O -->|TLS, identity, ACL write| F
     P -->|TLS, identity, ACL read| F
     F --> B
-    S -.->|cấp/đổi credential| O
-    S -.->|cấp/đổi credential| P
-    A -->|quyền quản trị hạn chế| B
+    S -.->|issue/rotate credentials| O
+    S -.->|issue/rotate credentials| P
+    A -->|restricted admin rights| B
     B --> L
 ~~~
 
-Không mở cổng broker, JMX, API quản trị hoặc dashboard ra Internet công khai nếu không có nhu cầu được chứng minh và các biện pháp bảo vệ tương ứng. Đường truy cập từ CI/CD, môi trường staging, máy phát triển và công cụ phân tích cũng phải nằm trong mô hình đe dọa.
+Never expose broker ports, JMX, management APIs, or dashboards to the public Internet without demonstrated need and matching protections. Access paths from CI/CD, staging, developer workstations, and analytics tools must also sit inside the threat model.
 
-Trên Kubernetes, NetworkPolicy phụ thuộc vào plugin mạng có thực thi policy; tự khai báo policy không tự chứng minh traffic đã được chặn. Khi dùng secret volume hoặc environment variable, cần kiểm soát quyền xem pod, log, dump và cấu hình cluster.
+On Kubernetes, `NetworkPolicy` enforcement depends on the CNI plugin; declaring a policy alone does not prove traffic is blocked. When using secret volumes or environment variables, restrict permissions to inspect pods, logs, dumps, and cluster configurations.
 
-## 10. Bảo mật dữ liệu trong thông điệp
+## 10. Protecting Data Inside Messages
 
-### 10.1. Phân loại và giảm dữ liệu
+### 10.1. Data Classification and Minimization
 
-Broker có thể giữ payload lâu hơn vòng đời của một HTTP request. Hãy phân loại nội dung trước khi phát:
+Brokers can retain payloads far longer than an HTTP request's lifetime. Classify content before publishing:
 
-- **Public/internal:** có thể chia sẻ trong những dịch vụ được cho phép.
-- **Confidential:** chứa dữ liệu khách hàng, tài chính, vận hành; cần người nhận và retention cụ thể.
-- **Restricted/secret:** mật khẩu, private key, access token hoặc dữ liệu phải bảo vệ đặc biệt; thường không nên phát qua sự kiện nghiệp vụ thông thường.
+- **Public/internal:** shareable among permitted services.
+- **Confidential:** customer, financial, or operational data requiring scoped recipients and retention.
+- **Restricted/secret:** passwords, private keys, access tokens, or specially protected data; normally should not travel in routine business events.
 
-Nếu sự kiện chỉ cần **orderId, status, occurredAt**, không nên gửi toàn bộ đối tượng Order có số điện thoại, địa chỉ, giá trị nội bộ và thông tin thanh toán. Tương tự, không đặt PII làm tên topic, routing key, message key hay header khi không cần thiết; các trường này dễ lọt vào metric và log.
+If an event only needs `orderId`, `status`, and `occurredAt`, do not publish the entire Order object containing phone numbers, addresses, internal costs, and payment details. Likewise, avoid putting PII into topic names, routing keys, message keys, or headers unnecessarily, as those fields frequently leak into metrics and logs.
 
-### 10.2. Mã hóa khi lưu và ở tầng payload
+### 10.2. Encryption at Rest and Payload-Level Encryption
 
-- **Encryption in transit:** TLS bảo vệ client ↔ broker và các đường truyền khác theo thiết kế.
-- **Encryption at rest:** mã hóa ổ đĩa/storage và snapshot/backup khi broker hoặc nền tảng hỗ trợ; quản lý khóa và quyền truy cập bản sao lưu.
-- **Application-level encryption:** mã hóa từng payload hoặc trường nhạy cảm trước khi publish nếu cần bảo đảm broker operator hoặc hạ tầng trung gian không đọc được nội dung.
+- **Encryption in transit:** TLS protects client ↔ broker and inter-component links per design.
+- **Encryption at rest:** disk/storage and snapshot/backup encryption where supported by broker or platform; govern key access and backup permissions.
+- **Application-level encryption:** encrypt individual payloads or sensitive fields before publishing when broker operators or intermediate infrastructure must not read content.
 
-Mã hóa ở mức payload có chi phí: phân phối khóa cho consumer, rotate key, hỗ trợ replay dữ liệu cũ, tìm kiếm và kiểm tra schema. Có thể dùng mã hóa bao (envelope encryption) với khóa dữ liệu và dịch vụ quản lý khóa, kèm key ID/version trong metadata không nhạy cảm. Không đặt khóa giải mã vào message.
+Payload-level encryption carries costs: key distribution to consumers, key rotation, replaying historical data, searching, and schema inspection. Envelope encryption using data keys and a KMS—storing key ID/version in non-sensitive metadata—helps manage this. Never put decryption keys inside the message itself.
 
-TLS và mã hóa storage **không đủ** nếu credential consumer bị lộ và quyền đọc quá rộng. Ngược lại, mã hóa payload không giúp chống xóa topic hoặc cạn dung lượng broker.
+TLS and storage encryption **are insufficient** if a consumer credential leaks with overly broad read permissions. Conversely, payload encryption does not prevent deleting topics or exhausting broker storage.
 
-### 10.3. Retention, backup và xóa dữ liệu
+### 10.3. Retention, Backups, and Data Deletion
 
-Định nghĩa thời gian lưu, chính sách compaction, retention theo chủ đề, DLQ retention, backup retention, quyền truy cập bản snapshot và khả năng xóa khi cần. Với Kafka compacted topic, cần hiểu retention tombstone và dữ liệu còn tồn tại trên replica/backup theo thời gian. Không hứa xóa tức thì toàn bộ bản sao chỉ nhờ xóa một message logic.
+Define retention periods, compaction rules, per-topic retention, DLQ retention, backup retention, snapshot access controls, and deletion procedures. With Kafka compacted topics, understand tombstone retention and copies lingering on replicas/backups over time. Never promise instant global deletion merely from deleting one logical message.
 
-DLQ thường chứa payload gốc và stack trace nên có thể **nhạy cảm hơn luồng chính**. Hạn chế quyền xem DLQ, che dữ liệu trong log và đặt retention phù hợp.
+DLQs often hold raw payloads and stack traces, making them **even more sensitive than main streams**. Restrict DLQ read rights, redact logs, and bound DLQ retention.
 
-## 11. Tin cậy thông điệp: schema, nguồn gốc và tính toàn vẹn
+## 11. Message Trust: Schema, Provenance, and Integrity
 
-Broker xác thực producer tại thời điểm kết nối, nhưng consumer cần tiếp tục coi payload là **dữ liệu đầu vào không đáng tin tuyệt đối**. Một producer được cấp quyền vẫn có thể bị lỗi hoặc bị chiếm quyền.
+The broker authenticates the producer at connection time, yet consumers must still treat payloads as **not unconditionally trustworthy input**. An authorized producer can still be buggy or compromised.
 
-Consumer nên kiểm tra:
+Consumers should verify:
 
-1. **Schema và version:** message có đúng kiểu, trường bắt buộc, giới hạn kích thước và phiên bản tương thích không?
-2. **Nguồn phát hợp lệ:** sự kiện này thuộc trách nhiệm của producer nào? Có chính sách topic/identity ràng buộc nguồn phát không?
-3. **Trạng thái nghiệp vụ:** một sự kiện PaymentCompleted có khớp order, payment attempt và trạng thái lưu trữ hiện tại không?
-4. **Giới hạn chi phí xử lý:** kích thước, số phần tử lồng nhau, tỷ lệ giải nén, số bước gọi downstream và deadline có trong mức an toàn không?
-5. **Tính lặp lại:** eventId, idempotency key và trạng thái xử lý có ngăn thao tác trùng không?
-6. **Độ mới / vòng đời:** xử lý event trễ, replay và sự kiện lệch thứ tự theo quy tắc nghiệp vụ.
+1. **Schema and version:** does the message match expected types, required fields, size limits, and compatible versions?
+2. **Valid origin:** which producer owns this event? Does topic/identity policy bind the emitter?
+3. **Business state:** does a `PaymentCompleted` event match the order, payment attempt, and current persisted state?
+4. **Processing cost bounds:** are size, nesting depth, decompression ratio, downstream calls, and deadlines within safe limits?
+5. **Idempotency:** do `eventId`, idempotency keys, and processing state prevent duplicate execution?
+6. **Freshness / lifecycle:** handle delayed events, replays, and out-of-order events per business rules.
 
-Ví dụ event envelope:
+Example event envelope:
 
 ~~~json
 {
@@ -362,217 +362,217 @@ Ví dụ event envelope:
 }
 ~~~
 
-Trường **producer** do bên gửi khai báo chỉ là metadata để đối chiếu; bản thân nó **không chứng minh danh tính**. Nguồn xác thực đáng tin phải đến từ kết nối/credential, policy tuyến publish, hoặc chữ ký/biện pháp xác thực payload có khóa được quản lý phù hợp với yêu cầu.
+A sender-declared `producer` field is correlation metadata only; by itself it **does not prove identity**. Trusted origin must come from connection credentials, publish-route policies, or cryptographic payload signatures with properly managed keys.
 
-Nếu message đi qua nhiều broker, bridge hoặc hệ thống bên thứ ba, broker đích có thể chỉ nhìn thấy danh tính của bridge. Khi cần chứng minh nhà phát gốc xuyên các tầng trung gian, cân nhắc chữ ký số hoặc một cơ chế xác minh nguồn gốc đầu cuối. Không ký rồi tin cậy toàn bộ message nếu không có quy trình quản lý khóa và chống replay.
+If messages traverse multiple brokers, bridges, or third-party systems, the destination broker may see only the bridge's identity. When end-to-end provenance across hops is required, consider digital signatures or origin verification mechanisms—never trusting signed messages without key management and replay protection.
 
-## 12. An toàn xử lý: ACK, retry, DLQ và phát lại
+## 12. Processing Safety: ACK, Retries, DLQ, and Replay
 
-Bảo mật không chỉ dừng ở ai được consume. Hành vi xử lý sai có thể tạo điều kiện gian lận hoặc mất dữ liệu.
+Security does not end at who may consume. Faulty processing behavior enables fraud or data loss.
 
-- **ACK/commit sau mốc xử lý đúng:** đừng xác nhận đã xử lý khi nghiệp vụ chưa đủ điều kiện hoàn tất; dùng hợp đồng phù hợp với framework/broker.
-- **Retry có giới hạn:** giới hạn số lần, delay/backoff, tránh vòng lặp tức thì gây tấn công khuếch đại hoặc làm nghẽn queue.
-- **Poison message:** payload sai phải được cách ly hoặc đưa vào DLQ có kiểm soát; không để một record làm kẹt vô hạn partition/queue.
-- **DLQ ACL:** chỉ consumer/worker được chỉ định và công cụ phát lại có thẩm quyền mới được ghi/đọc; replay cần ghi lý do, người thực hiện và phạm vi.
-- **Idempotency:** ghi dấu eventId hoặc khóa nghiệp vụ và thực thi tác vụ có thể lặp an toàn. Đặc biệt quan trọng với thanh toán, tồn kho và gửi thông báo.
-- **Thứ tự và phiên bản:** consumer phải định nghĩa cách xử lý sự kiện cũ đến sau sự kiện mới; xác minh sequence/version với trạng thái hiện tại khi cần.
-- **Transactional outbox/inbox:** nếu DB và broker không cùng giao dịch, sử dụng outbox để giảm nguy cơ DB commit rồi publish lỗi; consumer inbox/idempotency hỗ trợ không lặp tác dụng phụ.
-- **Không xem “exactly-once” ở broker là toàn bộ nghiệp vụ exactly-once:** giao dịch Kafka hoặc công cụ cụ thể chỉ bao phủ ranh giới đã được định nghĩa, không tự bảo đảm side effect tại mọi DB/API bên ngoài.
+- **ACK/commit after the right milestone:** never acknowledge processing before business conditions complete safely; follow framework/broker guarantees.
+- **Bounded retries:** cap retry counts with delays/backoff to avoid immediate loops causing amplification attacks or queue stalls.
+- **Poison messages:** malformed payloads must be isolated or sent to a controlled DLQ; never let one bad record block a partition/queue indefinitely.
+- **DLQ ACLs:** restrict read/write to designated consumers/workers and authorized replay tools; record reason, operator, and scope on every replay.
+- **Idempotency:** record `eventId` or business keys and make handlers safely repeatable—critical for payments, stock, and notifications.
+- **Ordering and versioning:** consumers must define how stale events arriving after newer ones are handled; verify sequence/version against current state.
+- **Transactional outbox/inbox:** when DB and broker do not share transactions, use an outbox to avoid committing DB changes while failing to publish; consumer inbox/idempotency prevents duplicate side effects.
+- **Do not mistake broker "exactly-once" for end-to-end business exactly-once:** Kafka transactions or specific tools cover defined boundaries only, never guaranteeing side effects across external DBs and APIs.
 
-Khi phát lại DLQ, hãy thực hiện qua công cụ riêng với quyền hạn chế và chế độ quan sát. Một thao tác replay hàng triệu bản ghi có thể gây quá tải hệ thống hoặc tái kích hoạt giao dịch nhạy cảm.
+Run DLQ replays through dedicated tools with narrow permissions and observability. Replaying millions of messages can overload systems or re-trigger sensitive transactions.
 
-## 13. Quota và chống lạm dụng tài nguyên
+## 13. Quotas and Resource Abuse Prevention
 
-Dù một producer hoàn toàn hợp lệ, nó vẫn có thể làm broker nghẽn bằng traffic quá mức hoặc message lớn. Hãy thiết lập ngân sách theo principal/tenant, khả năng của broker và hợp đồng nghiệp vụ.
+Even a fully legitimate producer can overwhelm a broker with excessive traffic or huge messages. Set budgets by principal/tenant, broker capacity, and business contracts.
 
-| Tài nguyên | Ví dụ giới hạn | Rủi ro nếu bỏ qua |
+| Resource | Example Limits | Risk if Ignored |
 |---|---|---|
-| Kết nối và channel | Số connection/session/channel theo workload | Cạn file descriptor, thread hoặc memory |
-| Publish rate / byte rate | Thông điệp/giây, byte/giây, producer quota | Disk/network bão hòa |
-| Message size | Kích thước tối đa của bản tin và batch | Cạn RAM, tắc mạng, lỗi downstream |
-| Queue depth / backlog | Chiều dài queue, tuổi message, TTL | Tích lũy dữ liệu, disk đầy |
-| Consumer concurrency | Số worker và prefetch | DB/API downstream bị quá tải |
-| Topic/partition/queue count | Hạn chế tự tạo tài nguyên | Tăng metadata và tài nguyên quản lý |
-| Retention | Theo loại dữ liệu và SLA | Chi phí lưu trữ, kéo dài cửa sổ rò rỉ |
-| Retry/DLQ flow | Số lần thử lại và tốc độ phát lại | Retry storm, vòng lặp dead-letter |
+| Connections and channels | Connection/session/channel caps per workload | Exhausting file descriptors, threads, or memory |
+| Publish rate / byte rate | Messages/sec, bytes/sec, producer quotas | Disk/network saturation |
+| Message size | Max message and batch sizes | OOM, network congestion, downstream failures |
+| Queue depth / backlog | Max queue length, message age, TTL | Backlog accumulation, disk exhaustion |
+| Consumer concurrency | Worker count and prefetch limits | Overloading downstream DBs/APIs |
+| Topic/partition/queue count | Restrict self-service resource creation | Metadata bloat and management overhead |
+| Retention | By data type and SLA | Storage cost, wider leak exposure |
+| Retry/DLQ flow | Max retry attempts and replay rates | Retry storms, dead-letter loops |
 
-Chính sách có thể nằm tại client, gateway, service, broker, proxy hoặc cloud service. Không giả định một limit phía client đủ bảo vệ trước client bị chiếm quyền: broker hoặc lớp hạ tầng đáng tin cũng cần chặn tài nguyên.
+Controls can sit at clients, gateways, services, brokers, proxies, or cloud services. Never assume a client-side limit protects against a compromised client: brokers or trusted infrastructure must also enforce resource bounds.
 
-Thiết kế **backpressure** để upstream giảm phát khi downstream chậm; theo dõi lag và queue age; ưu tiên từ chối hoặc trì hoãn có kiểm soát hơn là để broker tràn disk. Với queue bền vững, quyết định loại hoặc xóa message phải tuân thủ hợp đồng nghiệp vụ và khả năng khôi phục.
+Design **backpressure** so upstream throttles when downstream slows; monitor lag and queue age; prefer controlled rejection or delay over letting broker disks fill up. With durable queues, dropping or purging messages must follow business contracts and recovery plans.
 
-## 14. Cô lập nhiều tenant, môi trường và hệ thống
+## 14. Multi-Tenant, Environment, and System Isolation
 
-Nếu các tenant dùng chung broker, cần lựa chọn mức độ cách ly dựa trên ảnh hưởng sự cố:
+When tenants share a broker, pick isolation levels matching blast radius:
 
-- **Tách cluster:** ranh giới tài nguyên mạnh hơn, vận hành tốn kém hơn; phù hợp khi yêu cầu cách ly cao.
-- **Tách namespace/vhost/topic prefix và ACL:** giảm chi phí nhưng vẫn chia sẻ một số tài nguyên vật lý; cần quota và quy tắc naming.
-- **Tách principal cho mỗi tenant/workload:** dễ thu hồi quyền và giám sát phạm vi bị lộ.
-- **Tách môi trường:** không dùng tài khoản prod trên dev/staging hoặc để broker dev kết nối ngược sang prod không kiểm soát.
-- **Tách mã hóa/khóa:** khi cần, khóa theo tenant hoặc phân lớp nhạy cảm giúp giới hạn hậu quả khi khóa bị lộ.
+- **Dedicated clusters:** stronger resource isolation, higher ops cost; suits strict isolation needs.
+- **Separate namespaces/vhosts/topic prefixes and ACLs:** lower cost while sharing physical hardware; requires quotas and naming enforcement.
+- **Separate principals per tenant/workload:** simplifies revocation and breach scoping.
+- **Environment isolation:** never allow prod credentials on dev/staging or uncontrolled dev broker links back to prod.
+- **Separate encryption/keys:** per-tenant or per-sensitivity keys limit damage if one key leaks.
 
-Ví dụ namespace hợp lệ: **tenant-a.orders.created** và **tenant-b.orders.created** với ACL theo đúng tiền tố của tenant. Tuy nhiên, nếu client được phép tự tạo topic dưới tiền tố tùy ý hoặc một công cụ dùng wildcard quá rộng, việc đặt tên chỉ tạo cảm giác an toàn. Phải kiểm thử hành vi thực tế của ACL và deny rule.
+Valid namespace example: `tenant-a.orders.created` and `tenant-b.orders.created` with ACLs matching exact tenant prefixes. However, if clients can auto-create topics under arbitrary prefixes or tools use overly broad wildcards, naming conventions provide false comfort. Test actual ACL and deny behavior.
 
-Khi dịch vụ trung gian aggregate sự kiện của nhiều tenant, nó cần trách nhiệm rõ ràng về lọc dữ liệu, ghi log, hạn mức, privacy và các principal dùng khi phát lại. Một “analytics consumer” không nên được cấp quyền đọc toàn bộ dữ liệu thô chỉ vì thuận tiện.
+When an intermediary service aggregates events across tenants, it takes explicit responsibility for data filtering, logging, quotas, privacy, and replay principals. Never grant an "analytics consumer" blanket access to all raw data purely for convenience.
 
-## 15. Quan sát và kiểm toán quyền truy cập
+## 15. Observing and Auditing Access
 
-Bảo mật cần chứng cứ vận hành để trả lời “ai đã làm gì, khi nào và từ đâu?”. Nên quan sát:
+Security demands operational evidence answering "who did what, when, and from where?". Monitor:
 
-- Số lần **authentication failed** và **authorization denied**, phân nhóm theo principal, source, operation, resource và thời điểm.
-- Những principal đột nhiên phát/đọc topic chưa từng dùng; thay đổi lưu lượng hoặc consumer group bất thường.
-- Kết nối từ IP/namespace/workload ngoài danh sách dự kiến; TLS handshake failure; chứng chỉ sắp hết hạn.
-- Số connection/channel, publish byte rate, message size, backlog, consumer lag, disk và broker throttling.
-- Sự kiện thay đổi ACL, role, vhost, topic, queue, binding, retention, DLQ và các quyền quản trị.
-- Hành động phát lại, xóa, purge, đổi offset hoặc reset group, cùng người phê duyệt và phạm vi ảnh hưởng.
-- Lỗi schema, poison message, tỷ lệ retry, tỷ lệ từ chối và số message bị cách ly.
-- Tỷ lệ consumer xử lý đúng, độ trễ xử lý và sự kiện nghiệp vụ bất thường có liên quan đến nguồn phát.
+- Counts of **authentication failed** and **authorization denied**, grouped by principal, source, operation, resource, and time.
+- Principals suddenly publishing/reading previously unused topics; anomalous traffic shifts or consumer groups.
+- Connections from unexpected IPs/namespaces/workloads; TLS handshake failures; expiring certificates.
+- Connection/channel counts, publish byte rates, message sizes, backlogs, consumer lag, disk usage, and broker throttling.
+- Changes to ACLs, roles, vhosts, topics, queues, bindings, retention, DLQs, and admin privileges.
+- Replay, delete, purge, offset-change, or group-reset actions along with approver and scope.
+- Schema errors, poison messages, retry rates, rejection rates, and quarantined message counts.
+- Consumer success rates, processing latency, and unusual business events tied to emitters.
 
-Không ghi payload, access token, khóa hay dữ liệu cá nhân thô vào audit log chỉ để “đủ bằng chứng”. Dùng event ID, request/correlation ID, principal ID, tên resource và kết quả thao tác với chính sách phân quyền truy cập log rõ ràng.
+Never write raw payloads, access tokens, keys, or personal data into audit logs just to "have complete evidence". Record event IDs, request/correlation IDs, principal IDs, resource names, and outcomes under strict log-access policies.
 
-**Phân biệt ba loại log:**
-- **Broker audit:** ai kết nối, xin quyền gì, quyền được cấp hay bị từ chối.
-- **Application log:** event nào được gửi/nhận/xử lý, kết quả nghiệp vụ và lý do từ chối.
-- **Change log:** ai thay ACL/cấu hình, qua phiên bản triển khai/change request nào.
+**Distinguish three log types:**
+- **Broker audit:** who connected, what permission was requested, granted or denied.
+- **Application log:** which events were sent/received/processed, business outcomes, and rejection reasons.
+- **Change log:** who altered ACLs/configs, and under which deployment or change request.
 
-Chỉ nhìn dashboard “consumer lag = 0” không chứng minh hệ thống an toàn: một consumer trái phép vẫn có thể đọc payload mà không làm chậm nhóm chính.
+Seeing `consumer lag = 0` on a dashboard does not prove security: an unauthorized consumer can still read payloads without slowing down the main consumer group.
 
-## 16. Quy trình triển khai phân quyền theo từng bước
+## 16. Step-by-Step Authorization Rollout Process
 
-### Bước 1: Vẽ luồng dữ liệu và quyền
+### Step 1: Map Data Flows and Permissions
 
-Với mỗi luồng, ghi **producer, destination, consumer, nhóm nhận, dữ liệu nhạy cảm, retention, chủ sở hữu, quyền cần cấp và phản ứng khi lỗi**. Đừng dùng sơ đồ chung “service A → broker → service B” để thay thế phân tích tên resource.
+For each flow, document **producer, destination, consumer, consumer group, data sensitivity, retention, owner, required permissions, and failure behavior**. Never substitute a generic `service A → broker → service B` diagram for resource-level analysis.
 
-### Bước 2: Chọn danh tính và cơ chế cấp phát
+### Step 2: Select Identities and Provisioning
 
-Cấp mỗi workload một principal riêng; dùng TLS/mTLS/SASL/IAM phù hợp với broker và môi trường. Lưu credential trong secret manager; thiết kế rotation và thu hồi trước khi đưa vào production.
+Assign each workload a distinct principal; use TLS/mTLS/SASL/IAM fitting the broker and environment. Store credentials in a secret manager; design rotation and revocation before entering production.
 
-### Bước 3: Provision topology bằng quyền riêng
+### Step 3: Provision Topology via Separate Privileges
 
-Tạo topic/queue/exchange/binding qua pipeline vận hành, phân quyền cụ thể và hạn chế auto-create nếu phù hợp. Producer/consumer nghiệp vụ không được cấp quyền quản trị chỉ để tự khởi tạo mọi tài nguyên.
+Create topics/queues/exchanges/bindings through ops pipelines with explicit permissions, disabling auto-create where appropriate. Business producers/consumers must not hold admin rights merely to self-create resources.
 
-### Bước 4: Áp ACL mặc định từ chối
+### Step 4: Apply Default-Deny ACLs
 
-Viết ma trận quyền **resource × operation × principal**; triển khai ACL với phạm vi hẹp, tránh wildcard và kiểm tra cả group, DLQ, retry topic, schema registry, transaction ID nếu có.
+Build a **resource × operation × principal** matrix; deploy narrow ACLs avoiding wildcards and covering groups, DLQs, retry topics, schema registries, and transaction IDs where applicable.
 
-### Bước 5: Kiểm tra cả đường hợp lệ và đường bị cấm
+### Step 5: Test Both Allowed and Denied Paths
 
-Ví dụ, order-service được publish orders.created nhưng không được consume payments.completed; payment-service được consume orders.created bằng group của chính nó nhưng không được xóa topic hoặc tham gia group inventory-workers. Dùng credential thật của từng workload trong môi trường kiểm thử, không dùng admin để chứng minh một quyền ứng dụng.
+For example, `order-service` may publish `orders.created` yet cannot consume `payments.completed`; `payment-service` may consume `orders.created` under its own group yet cannot delete topics or join `inventory-workers`. Test with each workload's real credentials—never use admin credentials to prove an application permission works.
 
-### Bước 6: Bổ sung giới hạn tài nguyên và xử lý payload
+### Step 6: Add Resource Limits and Payload Controls
 
-Đặt message size, quota, queue depth/TTL, consumer concurrency, retry budget; thêm schema validation, idempotency và chính sách DLQ/replay. Viết điều kiện chấp nhận và từ chối thành test kỹ thuật của ứng dụng.
+Configure message size caps, quotas, queue depth/TTL, consumer concurrency, and retry budgets; add schema validation, idempotency, and DLQ/replay policies. Encode accept and reject criteria into automated application tests.
 
-### Bước 7: Bật giám sát và diễn tập thu hồi
+### Step 7: Enable Monitoring and Rehearse Revocation
 
-Đo authentication/authorization failures, traffic theo principal, thay đổi ACL, lag và saturation. Diễn tập khóa credential của một service, xác nhận service khác vẫn hoạt động; biết cách rotate key, rollback policy và khôi phục luồng đã dừng.
+Track authn/authz failures, per-principal traffic, ACL changes, lag, and saturation. Rehearse revoking one service's credentials while confirming others keep running; verify key rotation, policy rollback, and stream recovery.
 
-## 17. Tình huống tổng hợp: bảo vệ luồng OrderCreated
+## 17. End-to-End Scenario: Protecting the `OrderCreated` Flow
 
-**Bối cảnh:** Order Service ghi đơn vào cơ sở dữ liệu và phát OrderCreated. Payment Service, Inventory Service và Analytics Service muốn phản ứng độc lập.
+**Context:** Order Service writes orders to its DB and emits `OrderCreated`. Payment Service, Inventory Service, and Analytics Service react independently.
 
-**Thiết kế đề xuất:**
+**Proposed design:**
 
 ~~~text
 Order Service (principal: order-service)
   -> transactional outbox
-  -> publisher: chỉ WRITE orders.created
+  -> publisher: WRITE orders.created only
   -> Kafka topic: orders.created
        -> payment-service: READ topic + group payment-workers
        -> inventory-service: READ topic + group inventory-workers
-       -> analytics-service: READ topic dữ liệu đã lọc, nếu chính sách cho phép
+       -> analytics-service: READ filtered-data topic, if permitted by policy
 
 Platform Provisioner
-  -> CREATE/ALTER tài nguyên theo pipeline
-  -> cập nhật ACL qua change request
+  -> CREATE/ALTER resources via pipeline
+  -> update ACLs via change request
 
 Audit & Monitoring
   -> principal, resource, operation, outcome
-  -> không ghi payload chứa PII
+  -> no PII payloads logged
 
 DLT / Replay
-  -> principal riêng, quyền tối thiểu và ghi dấu phát lại
+  -> dedicated principal, least privilege, replay audit trail
 ~~~
 
-Quy trình luồng hợp lệ:
+Valid flow sequence:
 
-1. Order Service commit đơn và outbox record trong cùng giao dịch DB.
-2. Publisher đọc outbox và phát event trên kết nối được xác thực, TLS bảo vệ.
-3. Broker xác thực principal **order-service**, kiểm tra quyền Write trên **orders.created** và chấp nhận thông điệp hợp lệ theo giới hạn cấu hình.
-4. Payment Service kết nối với principal riêng, chỉ được đọc topic và group của nó; validate schema và kiểm tra trạng thái nghiệp vụ.
-5. Payment xử lý có idempotency, ghi kết quả và công bố sự kiện **payments.completed** bằng quyền publish được cấp riêng.
-6. Inventory và Analytics xử lý theo hợp đồng của mình; không nhờ vào quyền của Payment.
-7. Nếu message lỗi, consumer xử lý retry có ngân sách, cách ly vào DLT khi cần; công cụ replay có quyền riêng.
+1. Order Service commits the order and outbox record in the same DB transaction.
+2. Publisher reads the outbox and emits the event over an authenticated, TLS-protected connection.
+3. Broker authenticates principal `order-service`, verifies Write on `orders.created`, and accepts the valid message within configured bounds.
+4. Payment Service connects with its own principal, reading only its permitted topic and group; validates schema and checks business state.
+5. Payment processes idempotently, persists results, and emits `payments.completed` under its own publish grant.
+6. Inventory and Analytics process under their own contracts without relying on Payment's permissions.
+7. On failures, consumers run budgeted retries and isolate to a DLT when needed; replay tools operate under separate credentials.
 
-Các tình huống bị từ chối:
+Rejected scenarios:
 
-- **analytics-service** cố publish **payments.completed** → broker từ chối vì thiếu Write.
-- **payment-service** cố dùng group **inventory-workers** → broker từ chối nếu ACL group được cấu hình đủ hẹp.
-- **order-service** cố xóa topic **orders.created** → bị từ chối vì không có quyền Delete/Alter.
-- Client có credential hợp lệ nhưng dùng endpoint/topic của môi trường khác → không được kết nối hoặc không có ACL tương ứng.
-- Một message có schema sai hoặc trạng thái nghiệp vụ không hợp lệ → consumer cách ly/từ chối xử lý theo hợp đồng, dù broker đã chấp nhận bản tin.
+- **analytics-service** tries to publish `payments.completed` → broker denies for missing Write permission.
+- **payment-service** tries to join group `inventory-workers` → broker denies when group ACLs are sufficiently narrow.
+- **order-service** tries to delete topic `orders.created` → denied for lacking Delete/Alter rights.
+- Client with valid credentials targets another environment's endpoint/topic → cannot connect or lacks matching ACLs.
+- Message with invalid schema or business state → consumer quarantines/rejects per contract even though the broker accepted it.
 
-**Giới hạn của giải pháp:** ACL trên topic không thể tự phân biệt hai event có cùng quyền Write mà khác nội dung nghiệp vụ. Các sự kiện như PaymentCompleted phải được kiểm tra nguồn dữ liệu có thẩm quyền, trạng thái hiện tại, idempotency và nguyên tắc phân chia trách nhiệm. Khi cần sự bảo đảm mạnh về nguồn gốc đầu cuối, thêm lớp xác minh phù hợp.
+**Solution limits:** topic ACLs alone cannot distinguish two events sharing Write access yet differing in business validity. Events such as `PaymentCompleted` must still be verified against authoritative sources, current state, idempotency, and separation of duties. Where strong end-to-end provenance guarantees are needed, add appropriate verification layers.
 
-## 18. Sự cố giả định: lộ credential của một producer
+## 18. Hypothetical Incident: Leaked Producer Credential
 
-Giả sử credential của service gửi thông báo bị lộ. Tài khoản này chỉ được ghi lên **notifications.requested** và bị giới hạn throughput.
+Suppose the Notification Service producer credential leaks. That account can only write to `notifications.requested` and is throughput-limited.
 
-**Tác động được giới hạn:** kẻ tấn công có thể phát sự kiện thông báo giả trong phạm vi quota, nhưng không thể đọc topic đơn hàng, xóa queue thanh toán hoặc sửa ACL nếu chính sách thực thi đúng. Dù vậy, việc gửi notification giả vẫn nghiêm trọng; consumer phải kiểm tra yêu cầu nghiệp vụ và nguồn phát, không gửi nội dung tùy ý chỉ vì event đến từ topic được phép.
+**Contained impact:** the attacker can emit forged notification events up to quota, yet cannot read order topics, purge payment queues, or modify ACLs if policies are enforced properly. Even so, forged notifications remain serious; consumers must validate business rules and origin rather than dispatching arbitrary content solely because an event came from an allowed topic.
 
-Quy trình phản ứng thực tế:
+Practical response procedure:
 
-1. Cảnh báo phát hiện sự thay đổi bất thường trong publish rate hoặc nguồn kết nối.
-2. Vô hiệu hóa principal/credential bị lộ và chặn nguồn kết nối nếu cần.
-3. Xác định chính xác topic, thời gian, số lượng event và consumer có thể bị ảnh hưởng qua audit/metric.
-4. Xoay credential và kiểm tra secret distribution; tìm nguồn rò rỉ trong CI/CD, log, image, cấu hình.
-5. Khoanh vùng các event đáng ngờ; ngăn consumer thực thi hành động nguy hiểm, dùng công cụ bù trừ hoặc phục hồi khi cần.
-6. Khôi phục công việc hợp lệ với credential mới, giám sát authorization failures và traffic.
-7. Cập nhật chính sách theo nguyên nhân: quyền quá rộng, thiếu quota, thiếu schema validation, nguồn publish không được kiểm tra hoặc khả năng xoay secret yếu.
+1. Alerts catch anomalous changes in publish rate or connection source.
+2. Disable the compromised principal/credential and block connection sources if needed.
+3. Determine exact topics, timeframes, event counts, and potentially impacted consumers from audits/metrics.
+4. Rotate credentials and inspect secret distribution; hunt down the leak across CI/CD, logs, images, and configs.
+5. Quarantine suspicious events; prevent consumers from executing dangerous actions, applying compensating or recovery tooling where needed.
+6. Restore legitimate traffic with new credentials; watch authz failures and traffic.
+7. Remediate root causes: overly broad grants, missing quotas, missing schema validation, unchecked publish sources, or weak secret rotation.
 
-Một hệ thống không thể chứng minh đã an toàn chỉ bằng việc đổi mật khẩu. Cần xác định những hành động credential cũ có thể làm và hậu quả đã xảy ra.
+A system cannot prove itself secure merely by changing a password. You must identify what the old credential could do and what effects occurred.
 
-## 19. Lỗi thiết kế thường gặp
+## 19. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Mitigation |
 |---|---|---|
-| Dùng cùng user cho nhiều microservice | Không quy trách nhiệm, lộ một secret ảnh hưởng nhiều dịch vụ | Principal riêng cho từng workload |
-| Dùng admin credential trong ứng dụng | Client có thể sửa/xóa tài nguyên và ACL | Tách quyền vận hành khỏi publish/consume |
-| Tin cậy mọi client trong VPC | Dịch vụ bị chiếm quyền có thể truy cập chéo | Authn/Authz ở broker, mạng riêng vẫn cần |
-| Cấp wildcard topic/group | Đọc/ghi vượt phạm vi, can thiệp nhóm xử lý | ACL theo tên hoặc prefix hẹp |
-| Chỉ cấp ACL topic Kafka mà quên group | Consumer lỗi phân quyền hoặc được sửa bằng wildcard không cần thiết | Thiết kế đủ Topic và Group |
-| Tự khai báo topology ở mọi service | Phải mở rộng configure/create ngoài nhu cầu | Provision topology tập trung |
-| Bảo vệ queue nhưng không bảo vệ exchange/binding | Luồng publish hoặc định tuyến bị lợi dụng | Kiểm tra đầy đủ tài nguyên RabbitMQ |
-| TLS không xác minh hostname/cert | Dễ bị giả mạo server trên đường truyền | Xác minh server, CA và vòng đời cert |
-| Mặc định log toàn bộ message | Rò PII, token và dữ liệu nghiệp vụ | Log metadata tối thiểu, che trường nhạy cảm |
-| DLQ được cấp quyền đọc cho mọi nhóm | Lộ dữ liệu thô và sự kiện lỗi | ACL, retention, replay role riêng |
-| Không giới hạn kích thước và lưu lượng | Broker đầy disk/RAM, ảnh hưởng tenant khác | Quota, size limit, backpressure |
-| Tin trường producer trong JSON là xác thực | Có thể giả mạo nguồn nghiệp vụ | Bind nguồn phát với identity/policy hoặc chữ ký khi cần |
-| Tin rằng broker “exactly-once” giải quyết mọi side effect | Thanh toán, tồn kho có thể thực thi trùng | Idempotency và giao dịch ở ranh giới nghiệp vụ |
-| Không diễn tập thu hồi credential | Khó khoanh vùng khi bị lộ | Rotation, revocation và runbook |
-| Chỉ xem lag/throughput | Không phát hiện consumer trái phép hay thay ACL | Audit authn/authz và config change |
+| Sharing one user across microservices | No accountability; one leaked secret compromises many services | Dedicated principal per workload |
+| Using admin credentials in apps | Clients can alter/delete resources and ACLs | Separate ops rights from publish/consume |
+| Trusting every client in the VPC | Compromised services access peer streams | Enforce authn/authz at the broker; private network still needed |
+| Granting topic/group wildcards | Over-broad reads/writes, interfering with peer groups | Exact or narrow prefix ACLs |
+| Granting Kafka topic ACLs while forgetting groups | Consumer auth fails or gets fixed with unnecessary wildcards | Model both Topic and Group ACLs |
+| Auto-declaring topology in every service | Forces granting configure/create unnecessarily | Provision topology centrally |
+| Securing queues without securing exchanges/bindings | Publish or routing paths get abused | Enforce permissions across all RabbitMQ resources |
+| TLS without hostname/cert verification | Vulnerable to server impersonation in transit | Verify server, CA, and cert lifecycles |
+| Logging full messages by default | Leaks PII, tokens, and business data | Log minimal metadata, mask sensitive fields |
+| Granting broad read access to DLQs | Exposes raw data and failed events | Separate ACLs, retention, and replay roles |
+| No size or throughput limits | Broker fills disk/RAM, impacting peer tenants | Quotas, size caps, backpressure |
+| Treating JSON `producer` field as authentication | Business origin can be spoofed | Bind origin to identity/policy or signatures where needed |
+| Assuming broker "exactly-once" covers all side effects | Payments or inventory can execute twice | Enforce idempotency and transactions at business boundaries |
+| Never rehearsing credential revocation | Slow containment during leaks | Rotation, revocation, and runbooks |
+| Watching only lag/throughput | Misses unauthorized consumers or ACL edits | Audit authn/authz and config changes |
 
-## 20. Bài tập thực hành
+## 20. Hands-On Exercises
 
-**Bài 1 — Ma trận quyền:** Hệ thống có Catalog Service, Price Service, Cart Service và Recommendation Service. Tạo bảng principal, topic/exchange/queue, thao tác publish/consume, group, độ nhạy dữ liệu và quyền bị cấm. Chỉ ra dịch vụ nào cần quyền quản trị; giải thích vì sao ứng dụng nghiệp vụ thông thường không cần quyền đó.
+**Exercise 1 — Permission matrix:** A system contains Catalog Service, Price Service, Cart Service, and Recommendation Service. Build a table of principals, topics/exchanges/queues, publish/consume operations, groups, data sensitivity, and denied operations. Identify which service needs admin rights and explain why regular business apps do not.
 
-**Bài 2 — Kafka:** Producer A ghi topic **orders.created**; Consumer B thuộc group **fraud-detection**. Hãy liệt kê resource và operation cần cho A, B. Sau đó xác định chính sách phải từ chối khi B thử tham gia group khác hoặc khi A thử đọc topic **payments.completed**. Nêu cách kiểm tra bằng principal ứng dụng thay vì tài khoản admin.
+**Exercise 2 — Kafka:** Producer A writes to `orders.created`; Consumer B belongs to group `fraud-detection`. List required resources and operations for A and B. Then define policies denying B from joining another group or A from reading `payments.completed`. Explain how to verify using application principals instead of admin accounts.
 
-**Bài 3 — RabbitMQ:** Một publisher gửi vào exchange **billing.events**; hai queue nhận thông điệp theo routing key khác nhau. Thiết kế vhost, quyền configure/write/read, quyền topic theo routing key nếu cần, quyền tạo binding và danh tính quản trị topology. Điều gì xảy ra nếu publisher được quyền configure tất cả?
+**Exercise 3 — RabbitMQ:** One publisher sends to exchange `billing.events`; two queues receive messages under different routing keys. Design vhost, configure/write/read grants, topic routing-key grants if needed, binding rights, and the topology admin identity. What happens if the publisher holds configure permission on everything?
 
-**Bài 4 — Dữ liệu nhạy cảm:** OrderCreated đang chứa email, số điện thoại, địa chỉ đầy đủ và token thanh toán; Analytics chỉ cần orderId và trạng thái. Thiết kế payload mới, luồng dữ liệu đã lọc, retention, quyền đọc, mã hóa và chính sách DLQ.
+**Exercise 4 — Sensitive data:** `OrderCreated` currently carries email, phone number, full address, and payment token; Analytics needs only `orderId` and status. Design the slimmed payload, filtered stream, retention, read permissions, encryption, and DLQ policy.
 
-**Bài 5 — Diễn tập lộ credential:** Giả định một consumer account bị lộ. Hãy nêu cách thu hồi, danh sách quyền cần rà soát, metric/audit cần truy vấn, cách bảo đảm các consumer khác vẫn hoạt động và điều kiện khôi phục an toàn.
+**Exercise 5 — Credential leak drill:** Assume a consumer account leaks. Outline revocation steps, permissions to audit, metrics/audits to query, how peer consumers stay online, and safe recovery criteria.
 
-**Bài 6 — Tấn công quá tải:** Một producer hợp lệ đột nhiên tăng publish 100 lần và gửi message rất lớn. Xác định quota theo principal, max message size, kết nối, queue limit, consumer concurrency, DLQ/retry policy và cách quan sát để phân biệt nghẽn broker với lỗi nghiệp vụ.
+**Exercise 6 — Overload attack:** A valid producer suddenly increases publish rate 100x with huge messages. Define per-principal quotas, max message sizes, connection caps, queue limits, consumer concurrency, DLQ/retry policies, and observability separating broker congestion from business errors.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-- **Xác thực là biết client là ai; phân quyền là giới hạn client được làm gì và trên tài nguyên nào.**
-- **Kafka cần xem topic và consumer group; RabbitMQ cần xem vhost, exchange, queue, configure/write/read và khi phù hợp cả routing key.** Các managed service dùng mô hình IAM/resource policy riêng.
-- **Producer/consumer dùng principal riêng với quyền tối thiểu.** Tạo/xóa topology, sửa ACL và phát lại hàng loạt thuộc vai trò được quản trị.
-- **TLS, mạng riêng và mã hóa lưu trữ chỉ bảo vệ một phần.** Vẫn cần kiểm tra schema, nội dung, danh tính nguồn phát, quyền nghiệp vụ và idempotency.
-- **DLQ, backup, header, schema registry và log cũng nằm trong phạm vi bảo mật.** Không chỉ bảo vệ topic chính.
-- **Quota, giới hạn kích thước, backpressure, retry budget và quan sát an ninh** giúp giới hạn ảnh hưởng khi client bị lỗi hoặc bị chiếm quyền.
-- **Luôn kiểm tra cả thao tác được cho phép lẫn thao tác phải bị từ chối**, rồi diễn tập thu hồi credential và khôi phục luồng.
+- **Authentication identifies who the client is; authorization restricts what it may do and on which resources.**
+- **Kafka requires modeling topics and consumer groups; RabbitMQ requires modeling vhosts, exchanges, queues, configure/write/read, and routing keys where applicable.** Managed services use their own IAM/resource policies.
+- **Producers/consumers use distinct principals with least privilege.** Creating/deleting topology, modifying ACLs, and bulk replays belong to governed roles.
+- **TLS, private networks, and storage encryption protect only part of the path.** You still need schema checks, payload validation, verified origin, business authorization, and idempotency.
+- **DLQs, backups, headers, schema registries, and logs are all inside the security perimeter.** Protect more than just primary topics.
+- **Quotas, size limits, backpressure, retry budgets, and security monitoring** bound damage when clients malfunction or get compromised.
+- **Always test both allowed operations and denied operations**, and rehearse credential revocation and stream recovery.
 
-Broker là trung tâm vận chuyển thông điệp; ranh giới bảo mật phải được giữ nhất quán từ danh tính kết nối, quyền trên tài nguyên, tính hợp lệ của bản tin cho đến vận hành và ứng phó sự cố. Khi từng microservice chỉ có quyền cần thiết và mọi đường xử lý đều có giới hạn rõ ràng, hệ thống giảm được phạm vi ảnh hưởng của một dịch vụ lỗi hoặc bị xâm nhập.
+Brokers are central message-transport hubs; security boundaries must hold consistently from connection identity, resource permissions, and message validity through operations and incident response. When each microservice holds only necessary privileges and every processing path enforces explicit limits, the blast radius of a faulty or compromised service shrinks dramatically.

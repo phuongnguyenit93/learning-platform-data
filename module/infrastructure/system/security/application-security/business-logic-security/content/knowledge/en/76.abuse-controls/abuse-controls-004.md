@@ -1,109 +1,109 @@
 # Progressive friction
 
-## 1. Progressive friction là gì?
+## 1. What is progressive friction?
 
-**Progressive friction** là cách tăng dần trở ngại đối với một thao tác khi bằng chứng rủi ro hoặc mức thiệt hại có thể gây ra tăng lên. Trở ngại có thể là giảm tốc độ, thời gian chờ, xác minh con người, xác thực lại, yêu cầu phê duyệt hoặc tạm giữ yêu cầu để xem xét.
+**Progressive friction** is the practice of gradually increasing obstacles on an operation as evidence of risk or potential damage increases. Obstacles can include throttling, waiting periods, human verification, re-authentication, approval requirements, or holding a request for review.
 
-Mục đích là làm cho hành vi lạm dụng khó mở rộng quy mô, đồng thời giữ luồng thông thường đủ thuận tiện cho người dùng hợp lệ. Một tài khoản sử dụng chức năng đúng định dạng, có đăng nhập và gọi API thành công vẫn có thể gây hại nếu liên tục giữ chỗ, thử mã khuyến mại hoặc tạo yêu cầu hoàn tiền.
+The goal is to make abusive behavior difficult to scale while keeping normal flows convenient enough for legitimate users. An account using a feature with valid formatting, authenticated sessions, and successful API calls can still cause harm if it repeatedly reserves inventory, probes promo codes, or files refund requests.
 
-Trong chương **Abuse Controls** của module bảo vệ logic nghiệp vụ, progressive friction nằm giữa việc phát hiện dấu hiệu lạm dụng và quyết định cho thực hiện hành động. Cơ chế này phải kết hợp với các quy tắc nghiệp vụ, state machine, quyền theo đối tượng, transaction và idempotency.
+In the **Abuse Controls** chapter of the business logic protection module, progressive friction sits between detecting abuse signals and permitting an action to execute. This mechanism must combine with business rules, state machines, object-level authorization, transactions, and idempotency.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Xác định thao tác nào cần tăng kiểm soát và thiệt hại nào cần ngăn chặn.
-- Thiết kế các mức kiểm soát có điều kiện tăng, giảm và hết hạn rõ ràng.
-- Ràng buộc kết quả xác minh với đúng người dùng, đối tượng và nội dung thao tác.
-- Giữ nguyên các business invariants khi có retry, yêu cầu song song hoặc dịch vụ phụ trợ gặp lỗi.
-- Đánh giá đồng thời hiệu quả giảm lạm dụng và chi phí gây ra cho người dùng hợp lệ.
+- Identify which operations need increased controls and which losses must be prevented.
+- Design control tiers with clear escalation, de-escalation, and expiration conditions.
+- Bind verification results to the exact user, object, and operation content.
+- Preserve business invariants during retries, concurrent requests, or auxiliary service failures.
+- Evaluate both abuse-reduction effectiveness and the cost imposed on legitimate users.
 
-## 2. Bắt đầu từ thiệt hại nghiệp vụ
+## 2. Start from business harm
 
-Một API có thể hoàn toàn đúng về cấu trúc HTTP nhưng vẫn cho phép khai thác quy trình kinh doanh. OWASP API6:2023 mô tả rủi ro khi những luồng nghiệp vụ nhạy cảm bị sử dụng quá mức, chẳng hạn mua gom hàng, giữ chỗ hoặc khai thác chương trình giới thiệu. Vì vậy, cần xác định luồng và tác động trước khi chọn biện pháp kỹ thuật. [OWASP API6:2023 — Unrestricted Access to Sensitive Business Flows](https://api-security.owasp.org/editions/2023/en/0xa6-unrestricted-access-to-sensitive-business-flows/).
+An API can be completely valid in HTTP structure yet still allow exploitation of business processes. OWASP API6:2023 describes risks when sensitive business flows are overused, such as bulk purchasing, inventory hoarding, or exploiting referral programs. Therefore, identify the flow and its impact before choosing technical measures. [OWASP API6:2023 — Unrestricted Access to Sensitive Business Flows](https://api-security.owasp.org/editions/2023/en/0xa6-unrestricted-access-to-sensitive-business-flows/).
 
-Các tình huống dưới đây là ví dụ thiết kế cho bài học:
+The following scenarios are design examples for this lesson:
 
-| Luồng nghiệp vụ | Hành vi gây hại | Friction có thể áp dụng | Quy tắc luôn phải giữ |
+| Business flow | Harmful behavior | Friction that can apply | Rules that must always hold |
 | --- | --- | --- | --- |
-| Áp mã giảm giá | Tự động thử nhiều mã trên nhiều giỏ hàng | Giảm tốc độ, xác minh con người, tạm dừng thử mã | Đúng điều kiện chiến dịch; không vượt ngân sách và số lượt hưởng |
-| Giữ chỗ | Liên tục tạo rồi bỏ giữ chỗ | Giới hạn số lượt giữ đang hoạt động, hàng đợi, thời gian chờ | Không bán vượt khả năng phục vụ; giữ chỗ phải hết hạn |
-| Hoàn tiền | Chia nhỏ nhiều yêu cầu để tránh ngưỡng kiểm soát | Xác thực lại, giữ để duyệt, kiểm soát tổng theo kỳ | Tổng hoàn tiền không vượt khoản có thể hoàn; không tự duyệt nếu bị cấm |
-| Đổi thông tin nhận tiền | Tài khoản bị chiếm quyền thay đích nhận | Xác thực lại bằng yếu tố đã đăng ký, xác nhận nội dung thay đổi | Chỉ chủ thể có quyền mới được đổi; mọi thay đổi có dấu vết |
-| Phê duyệt đơn | Người tạo yêu cầu tìm cách tự duyệt | Yêu cầu đúng người phê duyệt, chuyển xử lý thủ công | Tách biệt người tạo và người duyệt theo chính sách |
+| Apply promo code | Automated probing of many codes across carts | Throttling, human verification, temporary pause on code attempts | Campaign conditions met; budget and redemption counts never exceeded |
+| Reserve inventory | Repeatedly creating then abandoning holds | Cap on active holds, queuing, wait times | Never oversell capacity; holds must expire |
+| Refunds | Splitting into many small requests to evade thresholds | Re-authentication, hold for review, periodic aggregate controls | Total refunds never exceed refundable amount; no self-approval if prohibited |
+| Change payout destination | Compromised account alters payout target | Re-authenticate with enrolled factor, confirm change details | Only authorized subject can change; every change is audited |
+| Approve requests | Requester attempts to self-approve | Require proper approver, route to manual handling | Separation between requester and approver per policy |
 
-Không phải dòng nào cũng cần CAPTCHA. Nếu rủi ro là người đã đăng nhập đổi tài khoản nhận tiền, bài toán chính là độ tin cậy của xác thực và nội dung giao dịch. Nếu rủi ro là tự động giữ hàng hàng loạt, cần giới hạn tài nguyên và số thao tác ngoài việc xác minh người dùng.
+Not every row needs a CAPTCHA. If the risk is a logged-in user changing a payout account, the core issue is authentication assurance and transaction confirmation. If the risk is automated bulk inventory holding, resource and operation limits are needed in addition to user verification.
 
-### 2.1. Phân biệt điều kiện bắt buộc và kiểm soát thích ứng
+### 2.1. Distinguish mandatory conditions from adaptive controls
 
-**Điều kiện bắt buộc** xác định hành động có hợp lệ hay không:
+**Mandatory conditions** determine whether an action is valid:
 
-- Người gọi có quyền trên chính đơn hàng đang thao tác.
-- Giá và số tiền được tính từ dữ liệu đáng tin cậy ở máy chủ.
-- Chuyển trạng thái nằm trong state machine cho phép.
-- Người phê duyệt đáp ứng vai trò và yêu cầu tách biệt nhiệm vụ.
-- Ràng buộc số lượng, ngân sách, số dư và tính duy nhất vẫn thỏa mãn.
+- The caller has authorization on the exact order being operated on.
+- Prices and amounts are computed from trusted server data.
+- The state transition lies within the allowed state machine.
+- The approver satisfies role and separation-of-duties requirements.
+- Quantity, budget, balance, and uniqueness constraints remain satisfied.
 
-**Kiểm soát thích ứng** xác định cần thêm bằng chứng hoặc giảm khả năng thực hiện hành động đến mức nào trong một trường hợp cụ thể.
+**Adaptive controls** determine how much extra proof is required or how much execution capability is constrained in a specific case.
 
-Người dùng vượt qua CAPTCHA vẫn không có quyền sửa đơn của người khác. Xác thực lại thành công vẫn không cho phép hoàn tiền nhiều hơn số đã thanh toán. Người tạo yêu cầu nhập đúng OTP vẫn không trở thành người duyệt độc lập.
+A user passing a CAPTCHA still lacks permission to modify someone else's order. Successful re-authentication still does not allow refunding more than was paid. A requester entering a valid OTP still does not become an independent approver.
 
-Có thể biểu diễn điều kiện thực thi:
+Execution eligibility can be expressed as:
 
 ~~~text
-được thực thi =
-    đã xác thực theo yêu cầu
-    AND được phép trên đối tượng
-    AND trạng thái và dữ liệu nghiệp vụ hợp lệ
-    AND còn hạn mức bắt buộc
-    AND đáp ứng các kiểm soát thích ứng hiện tại
+permitted to execute =
+    authenticated as required
+    AND authorized on the object
+    AND business state and data are valid
+    AND mandatory quota remains
+    AND satisfies current adaptive controls
 ~~~
 
-Giảm friction chỉ được giảm yêu cầu bổ sung mà chính sách cho phép giảm; các điều kiện bắt buộc vẫn được kiểm tra.
+Reducing friction may only relax additional requirements that policy permits relaxing; mandatory conditions are still checked.
 
-## 3. Thiết kế thang kiểm soát
+## 3. Designing a control ladder
 
-Một thang minh họa gồm năm mức:
+An illustrative five-tier ladder:
 
-| Mức | Tình huống thường gặp | Cách xử lý |
+| Tier | Typical situation | Handling |
 | --- | --- | --- |
-| L0 — Thông thường | Hành vi nằm trong mẫu sử dụng dự kiến | Cho tiếp tục sau các kiểm tra cơ sở |
-| L1 — Giảm tốc độ | Tần suất tăng hoặc có dấu hiệu thăm dò | Giảm tốc độ, giới hạn burst, đặt thời điểm thử lại |
-| L2 — Xác minh bổ sung | Có bằng chứng tự động hóa đáng chú ý | Yêu cầu thử thách phù hợp; vẫn giữ các giới hạn tốc độ |
-| L3 — Bảo đảm danh tính hoặc ý định | Thao tác nhạy cảm hoặc có dấu hiệu chiếm tài khoản | Xác thực lại, xác nhận nội dung; yêu cầu người có thẩm quyền nếu nghiệp vụ quy định |
-| L4 — Tạm dừng hoặc giữ để duyệt | Bằng chứng rủi ro cao hoặc thiệt hại tiềm tàng lớn | Chặn thực thi trong thời hạn xác định hoặc tạo hồ sơ chờ duyệt |
+| L0 — Normal | Behavior within expected usage patterns | Proceed after baseline checks |
+| L1 — Throttled | Rising frequency or signs of probing | Slow down, limit bursts, set retry time |
+| L2 — Additional verification | Notable evidence of automation | Require appropriate challenge; keep rate limits active |
+| L3 — Identity or intent assurance | Sensitive operation or signs of account takeover | Re-authenticate, confirm details; require authorized human if business rules mandate |
+| L4 — Pause or hold for review | High-risk evidence or large potential loss | Block execution for a defined duration or create a review case |
 
-Đây là mô hình để suy nghĩ, không phải danh sách phải đi qua lần lượt. Một yêu cầu đổi thông tin nhận tiền có thể cần L3 ngay từ lần đầu. Một yêu cầu rõ ràng vi phạm quyền phải bị từ chối ngay, không cần cho người gọi cơ hội vượt qua các mức thấp hơn.
+This is a mental model, not a checklist that must be walked sequentially. A request to change a payout destination may require L3 on the very first attempt. A request clearly violating authorization must be rejected immediately without giving the caller a chance to clear lower tiers.
 
-Các biện pháp cũng không hoàn toàn thay thế nhau:
+Measures are also not fully interchangeable:
 
-- Xác thực mạnh chứng minh mức tin cậy của người điều khiển tài khoản, nhưng tài khoản đó vẫn có thể tự động lạm dụng khuyến mại.
-- CAPTCHA cung cấp một loại bằng chứng về tương tác, nhưng không chứng minh quyền sở hữu đơn hàng.
-- Duyệt thủ công có thể phù hợp với hoàn tiền giá trị lớn, nhưng dễ quá tải nếu mọi yêu cầu đều bị đẩy vào hàng chờ.
-- Thời gian chờ làm giảm tốc độ theo một phạm vi nhất định, nhưng có thể bị phân tán qua nhiều tài khoản nếu thiếu kiểm soát tổng.
+- Strong authentication proves confidence in who controls the account, yet that account can still automatically abuse promotions.
+- CAPTCHA provides one kind of interaction evidence, yet does not prove order ownership.
+- Manual review may suit high-value refunds, yet easily overloads if every request is pushed into a queue.
+- Waiting periods slow down one scope, yet can be distributed across many accounts if aggregate controls are missing.
 
-OWASP xem CAPTCHA là một lớp phòng vệ bổ sung vì có thể bị giải tự động hoặc thuê người giải. Hướng dẫn xác thực thích ứng cũng dùng ngữ cảnh để quyết định mức xác minh, thay vì coi IP hay dấu vết thiết bị là thông tin xác thực. [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html).
+OWASP views CAPTCHA as a supplemental defense layer since it can be solved automatically or via human farms. Adaptive authentication guidance also uses context to decide verification levels rather than treating IPs or device fingerprints as credentials. [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html).
 
-## 4. Chọn tín hiệu rủi ro đúng phạm vi
+## 4. Choosing properly scoped risk signals
 
-Không nên bắt đầu bằng câu hỏi “IP này đã gọi bao nhiêu lần?”. Hãy bắt đầu bằng “hành động kinh doanh nào đang bị sử dụng và ai hoặc tài nguyên nào chịu tác động?”.
+Do not begin with "how many times has this IP called?". Begin with "which business action is being used and who or which resource bears the impact?".
 
-### 4.1. Các nhóm tín hiệu
+### 4.1. Signal categories
 
-| Nhóm | Ví dụ | Điều cần tránh |
+| Category | Examples | Pitfalls to avoid |
 | --- | --- | --- |
-| Tốc độ | Số mã khác nhau được thử; số lần tạo giữ chỗ theo cửa sổ | Đếm mọi retry như một giao dịch kinh doanh mới |
-| Mẫu kết quả | Tỷ lệ thất bại, liên tục đổi mã, nhiều bước kết thúc thất bại giống nhau | Đồng nhất thao tác sai do khó sử dụng với hành vi xấu |
-| Ngữ cảnh tài khoản | Thiết bị mới kết hợp thay đổi nhạy cảm; nhiều phiên bất thường | Mặc định tài khoản lâu năm luôn an toàn |
-| Quan hệ với tài nguyên | Nhiều tài khoản cùng giữ một nhóm hàng hoặc nhắm cùng đối tượng | Để một người lạ tạo yêu cầu giả rồi khóa toàn bộ chủ tài nguyên |
-| Mức tác động | Giá trị giao dịch, số tài nguyên bị giữ, tổng tiền hoàn theo kỳ | Chỉ xét từng request nhỏ và bỏ qua tổng tích lũy |
-| Hạ tầng | Đặc điểm mạng, độ tin cậy của dữ liệu thiết bị, proxy đã được xác minh | Coi mạng dùng chung, VPN hoặc công cụ hỗ trợ tiếp cận là bằng chứng kết luận |
+| Velocity | Distinct codes tried; holds created per window | Counting every retry as a new business transaction |
+| Outcome pattern | Failure ratio, rapid code switching, many steps ending in identical failures | Equating usability errors with malicious behavior |
+| Account context | New device paired with sensitive change; unusual multiple sessions | Assuming aged accounts are always safe |
+| Resource relationship | Multiple accounts holding one item group or targeting one object | Letting a stranger send fake requests to lock out the legitimate owner |
+| Impact level | Transaction value, held resource count, periodic total refunds | Inspecting only small individual requests while ignoring cumulative totals |
+| Infrastructure | Network characteristics, device data trustworthiness, verified proxies | Treating shared networks, VPNs, or assistive tools as conclusive proof |
 
-Tín hiệu có mức tin cậy khác nhau. Một trường `riskScore` do trình duyệt gửi lên không phải điểm rủi ro đáng tin cậy. IP từ `X-Forwarded-For` chỉ có ý nghĩa sau khi xác định đúng chuỗi proxy được tin cậy. Cookie thiết bị chưa được bảo vệ có thể bị tạo lại tùy ý.
+Signals have varying trustworthiness. A browser-sent `riskScore` field is not a trustworthy risk score. An IP from `X-Forwarded-For` is meaningful only after validating the trusted proxy chain. Unprotected device cookies can be regenerated arbitrarily.
 
-Dữ liệu thiếu cũng cần có ý nghĩa riêng: “chưa biết” không đồng nghĩa “an toàn”, nhưng cũng không tự động đồng nghĩa “gian lận”.
+Missing data also needs explicit semantics: "unknown" does not mean "safe", nor does it automatically mean "fraud".
 
-### 4.2. Kết hợp nhiều khóa kiểm soát
+### 4.2. Combining multiple control keys
 
-Đối với áp mã giảm giá, có thể cần đồng thời:
+For applying promo codes, it may be necessary to combine simultaneously:
 
 ~~~text
 tenant + account + action
@@ -113,138 +113,138 @@ tenant + campaign + aggregate-impact
 network-signal + action
 ~~~
 
-Khóa theo tài khoản giảm hiệu quả đổi IP. Khóa theo chiến dịch giúp thấy tổng thiệt hại. Khóa theo giỏ hàng phát hiện việc xoay tài khoản để tác động cùng một đối tượng. Tín hiệu mạng bổ sung ngữ cảnh khi chưa có tài khoản đáng tin cậy.
+Account-scoped keys reduce the effectiveness of IP rotation. Campaign-scoped keys reveal total damage. Cart-scoped keys detect rotating accounts to act on the same object. Network signals add context when no trusted account exists yet.
 
-Một hạn mức toàn chiến dịch không được biến thành nút khóa mọi khách hàng chỉ vì một nguồn tạo nhiều request. Cần phân biệt tín hiệu cảnh báo tổng với điều kiện chặn một chủ thể, có giới hạn theo phạm vi hẹp và cơ chế bảo vệ năng lực phục vụ chung.
+A campaign-wide limit must not become a switch locking out all customers just because one source sends many requests. Distinguish aggregate alert signals from conditions that block a single subject, using narrow-scope limits and shared capacity protection.
 
-### 4.3. Điểm số là công cụ ra quyết định
+### 4.3. Scores as a decision tool
 
-Ví dụ minh họa, không phải ngưỡng triển khai mặc định:
+Illustrative example, not default deployment thresholds:
 
-| Tín hiệu | Điểm cộng có giới hạn |
+| Signal | Capped score addition |
 | --- | ---: |
-| Tốc độ thử mã vượt mẫu nền của nhóm sử dụng | +20 |
-| Thử nhiều mã khác nhau với tỷ lệ thất bại cao | +25 |
-| Nhiều tài khoản có quan hệ đáng chú ý cùng nhắm một chiến dịch | +25 |
-| Ngữ cảnh mới kết hợp hành động có tác động lớn | +15 |
-| Tiếp tục gửi yêu cầu trong thời gian chờ đã áp dụng | +15 |
+| Code-attempt rate exceeds cohort baseline | +20 |
+| Trying many distinct codes with high failure ratio | +25 |
+| Multiple meaningfully linked accounts targeting one campaign | +25 |
+| New context combined with high-impact action | +15 |
+| Continuing requests during an active cooldown | +15 |
 
-Trong ví dụ, mỗi nhóm tín hiệu chỉ đóng góp trong giới hạn đã đặt; tổng được chặn trong khoảng 0–100. Không cộng điểm không giới hạn cho từng request rồi vô tình tạo lệnh cấm kéo dài vô tận.
+In this example, each signal group contributes only within a set cap; the total is clamped between 0 and 100. Never add uncapped points per request and accidentally create an endlessly growing ban.
 
-Một ánh xạ có thể là:
+A possible mapping:
 
 ~~~text
-0–19:   xử lý thông thường
-20–39:  giảm tốc độ
-40–59:  giảm tốc độ + thử thách nếu có dấu hiệu tự động hóa
-60–79:  tăng bảo đảm danh tính/ý định theo loại thao tác
-80–100: tạm giữ hoặc từ chối tạm thời theo chính sách
+0–19:   normal processing
+20–39:  throttle
+40–59:  throttle + challenge if automation is suspected
+60–79:  step-up identity/intent assurance per operation type
+80–100: temporary hold or temporary rejection per policy
 ~~~
 
-Điểm 70 không mặc nhiên là xác suất gian lận 70%. Nếu chưa hiệu chỉnh bằng dữ liệu phù hợp, đây chỉ là thứ tự ưu tiên do mô hình hoặc tập quy tắc tạo ra.
+A score of 70 is not inherently a 70% probability of fraud. Without calibration against proper data, it is merely a priority ordering produced by a model or rule set.
 
-Các ngưỡng phải được đánh giá theo luồng nghiệp vụ, nhóm khách hàng và thiệt hại. Hành động bắt buộc xác thực lại vẫn cần xác thực lại khi điểm bằng 0.
+Thresholds must be evaluated per business flow, customer cohort, and loss profile. Actions mandating re-authentication still require re-authentication when the score is 0.
 
-## 5. Tăng nhanh, giảm có điều kiện
+## 5. Escalate quickly, de-escalate conditionally
 
-Nếu mỗi request độc lập quyết định mức kiểm soát, người dùng có thể bị chuyển qua lại giữa “được phép” và “phải xác minh”. Chính sách nên có trạng thái và điều kiện chuyển rõ ràng.
+If every request independently picks a control level, users can bounce back and forth between "allowed" and "must verify". Policies should have clear states and transition rules.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Normal
-    Normal --> Throttled: Tần suất hoặc rủi ro tăng
-    Throttled --> Challenged: Có dấu hiệu tự động hóa
-    Challenged --> Restricted: Thất bại lặp lại hoặc tác động lớn
-    Normal --> Restricted: Bằng chứng nghiêm trọng
-    Challenged --> Throttled: Bằng chứng hợp lệ, giới hạn vẫn giữ
-    Restricted --> Throttled: Hết thời hạn và đánh giá lại
-    Throttled --> Normal: Cửa sổ sạch và rủi ro giảm
+    Normal --> Throttled: Frequency or risk rises
+    Throttled --> Challenged: Signs of automation
+    Challenged --> Restricted: Repeated failures or high impact
+    Normal --> Restricted: Severe evidence
+    Challenged --> Throttled: Valid proof, limit still retained
+    Restricted --> Throttled: Duration expired and re-evaluated
+    Throttled --> Normal: Clean window and risk drops
 ~~~
 
-Đây là trạng thái kiểm soát lạm dụng, tách biệt với trạng thái nghiệp vụ như `DRAFT`, `APPROVED`, `PAID` hoặc `REFUNDED`. Thoát trạng thái hạn chế không tự chuyển một yêu cầu nghiệp vụ sang đã phê duyệt.
+This is an abuse-control state, separate from business states such as `DRAFT`, `APPROVED`, `PAID`, or `REFUNDED`. Exiting a restricted state does not automatically move a business request to approved.
 
-### 5.1. Hysteresis và suy giảm tín hiệu
+### 5.1. Hysteresis and signal decay
 
-**Hysteresis** là dùng điều kiện vào và ra khác nhau để tránh dao động. Ví dụ, vào chế độ thử thách khi điểm đạt 40, nhưng chỉ trở lại bình thường sau khi điểm dưới 25 trong một cửa sổ ổn định. Đây là ví dụ riêng về cách giảm mức, không thay thế kiểm soát bắt buộc của từng thao tác.
+**Hysteresis** uses different entry and exit conditions to prevent oscillation. For example, enter challenge mode at score 40, but return to normal only after staying below 25 over a stable window. This is specifically an example of step-down behavior, not a replacement for mandatory per-operation checks.
 
-Các tín hiệu ngắn hạn có thể suy giảm theo thời gian; bằng chứng vi phạm đã xác nhận có thể cần thời hạn xử lý khác. Cần ghi rõ:
+Short-term signals can decay over time; confirmed violation evidence may require different handling durations. Specify clearly:
 
-- Tín hiệu nào hết hạn sau cửa sổ nào.
-- Một lần xác minh thành công gỡ được yêu cầu nào.
-- Thời điểm nào được thử lại.
-- Ai có quyền mở hạn chế thủ công và trong phạm vi nào.
+- Which signals expire after which window.
+- Which requirements a single successful verification clears.
+- When retries become allowed.
+- Who has authority to lift restrictions manually and in what scope.
 
-Đăng xuất, xóa cookie hoặc tạo idempotency key mới không được tự xóa lịch sử theo tài khoản. Ngược lại, người dùng cũng cần một lối khôi phục khả thi khi mạng thay đổi hoặc có đánh giá nhầm.
+Logging out, clearing cookies, or generating a new idempotency key must not wipe account-level history. Conversely, users need a viable recovery path when their network changes or a false assessment occurs.
 
-### 5.2. Backoff có giới hạn
+### 5.2. Bounded backoff
 
-Một công thức minh họa:
+An illustrative formula:
 
 ~~~text
 delay(n) = min(cap, base × 2^min(n, exponentLimit)) + boundedJitter
 ~~~
 
-Trong đó, `n` là số sự kiện vi phạm đủ điều kiện trong cửa sổ đang xét, không phải số lần giao diện tự retry vì mất mạng. Cần chặn số mũ để tránh tràn số và chặn tổng thời gian chờ.
+Here, `n` is the number of qualifying violation events in the active window, not client UI auto-retries after network loss. Cap the exponent to prevent overflow and cap total wait duration.
 
-Thời điểm `nextAllowedAt` phải do máy chủ thực thi. Đồng hồ đếm ngược và nút bị vô hiệu hóa ở trình duyệt chỉ giúp trình bày.
+The `nextAllowedAt` timestamp must be enforced by the server. Countdown timers and disabled buttons in the browser are solely for presentation.
 
-Không dùng `Thread.sleep` trên mỗi request để giữ kết nối chờ. Có thể từ chối sớm với thời điểm thử lại hoặc dùng hàng đợi có giới hạn, cơ chế hết hạn và kiểm tra lại điều kiện khi thực thi.
+Do not call `Thread.sleep` per request to hold connections open. Reject early with a retry timestamp, or use bounded queues with expiration and condition re-checks at execution time.
 
-## 6. Tình huống xuyên suốt: áp mã giảm giá
+## 6. End-to-end scenario: applying a promo code
 
-Giả sử cửa hàng có chức năng áp mã vào giỏ hàng. Các quy tắc nghiệp vụ gồm:
+Suppose a store supports applying promo codes to carts. Business rules include:
 
-1. Người gọi phải có quyền sửa giỏ.
-2. Giỏ còn ở trạng thái cho phép thay đổi.
-3. Giá, điều kiện khuyến mại và mức giảm được tính tại máy chủ.
-4. Một tài khoản chỉ được hưởng quyền lợi theo số lần chiến dịch cho phép.
-5. Ngân sách chiến dịch không bị chi vượt do yêu cầu đồng thời.
-6. Retry cùng một lệnh không tạo thêm quyền lợi.
+1. Caller must be authorized to edit the cart.
+2. Cart is still in an editable state.
+3. Prices, promotion eligibility, and discounts are computed server-side.
+4. An account may redeem benefits only up to the campaign's allowed count.
+5. Campaign budget cannot be overspent due to concurrent requests.
+6. Retrying the same command does not create additional benefits.
 
-Kẻ lạm dụng có thể thử nhiều mã, thay đổi IP, tạo nhiều phiên hoặc gửi đồng thời. Progressive friction bổ sung chi phí thử mã và phát hiện mẫu hành vi; transaction và ràng buộc dữ liệu vẫn chịu trách nhiệm bảo vệ ngân sách.
+An abuser may probe many codes, rotate IPs, spin up sessions, or send concurrently. Progressive friction raises the cost of probing and detects behavioral patterns; transactions and data constraints still remain responsible for protecting the budget.
 
-Một diễn biến hợp lý:
+A sensible progression:
 
-- Tài khoản thử mã đầu tiên trong nhịp sử dụng bình thường: xử lý sau các kiểm tra cơ sở.
-- Nhiều mã khác nhau thất bại trong cửa sổ ngắn: giảm tốc độ và lưu thời điểm thử lại.
-- Có bằng chứng tự động hóa: yêu cầu xác minh cho đúng lần thử.
-- Người dùng hoàn thành xác minh: được đánh giá lại; tốc độ và hạn mức chiến dịch vẫn giữ.
-- Lạm dụng tiếp diễn hoặc xuất hiện cụm tài khoản liên quan: hạn chế theo phạm vi phù hợp hoặc giữ để xem xét.
-- Yêu cầu sai quyền hoặc giỏ đã chốt: từ chối theo quy tắc nghiệp vụ, kể cả đã xác minh.
+- Account tries a first code at normal pace: processed after baseline checks.
+- Multiple distinct codes fail in a short window: throttle and record retry timestamp.
+- Evidence of automation appears: require verification for that exact attempt.
+- User completes verification: re-evaluated; rate and campaign limits still apply.
+- Abuse continues or a linked account cluster appears: restrict in appropriate scope or hold for review.
+- Unauthorized request or locked cart: reject per business rules, even if verified.
 
-Không nên cấp thêm lượt thử không giới hạn sau mỗi CAPTCHA thành công. Nếu một lần giải mở khóa vô số lần thử, chi phí xác minh có thể được chia nhỏ cho toàn bộ đợt dò mã.
+Do not grant unlimited subsequent attempts after each passed CAPTCHA. If one solve unlocks endless attempts, the verification cost gets amortized across an entire code-guessing run.
 
-## 7. Đặt điểm thực thi tại máy chủ
+## 7. Place the enforcement point at the server
 
 ~~~mermaid
 flowchart TD
-    A[Yêu cầu web, mobile hoặc API] --> B[Kiểm soát lưu lượng thô]
-    B --> C[Xác thực, kiểm tra cấu trúc và quyền]
-    C --> D[Nhận diện lệnh và đối tượng nghiệp vụ]
-    D --> E[Đánh giá rủi ro và chính sách]
-    E --> F{Đủ điều kiện tiếp tục?}
-    F -->|Chưa đủ| G[Trả yêu cầu xác minh, thời gian chờ hoặc trạng thái giữ]
-    F -->|Đủ| H[Transaction thực thi]
-    H --> I[Kiểm tra lại trạng thái, hạn mức, grant và idempotency]
-    I --> J[Ghi thay đổi, kết quả và outbox nếu cần]
+    A[Web, mobile, or API request] --> B[Coarse traffic controls]
+    B --> C[Authentication, schema, and authorization checks]
+    C --> D[Identify business command and object]
+    D --> E[Evaluate risk and policy]
+    E --> F{Eligible to proceed?}
+    F -->|Not yet| G[Return challenge, wait time, or hold status]
+    F -->|Yes| H[Execution transaction]
+    H --> I[Re-check state, quotas, grants, and idempotency]
+    I --> J[Write changes, outcome, and outbox if needed]
 ~~~
 
-Gateway phù hợp với giới hạn lưu lượng và các tín hiệu thô. Service nghiệp vụ biết tài khoản có quyền trên giỏ nào, chiến dịch nào đang bị tác động và tiền có được phép thay đổi hay không. Vì vậy, không thể chỉ đặt một CAPTCHA ở trang giao diện rồi xem nghiệp vụ đã được bảo vệ.
+Gateways fit coarse rate limiting and rough signals. Business services know which cart an account owns, which campaign is affected, and whether money is allowed to change. Therefore, you cannot simply put a CAPTCHA on a UI page and consider the business logic protected.
 
-Cần bao phủ mọi đường đi có cùng tác động: website, ứng dụng di động, phiên bản API cũ, endpoint hàng loạt, tác vụ nền và công cụ vận hành. Tài khoản máy có cơ chế phù hợp như workload identity, scope và hạn mức được cấp rõ ràng; không bỏ kiểm soát chỉ vì không thể hiện CAPTCHA.
+Cover every path with the same impact: website, mobile app, legacy API versions, bulk endpoints, background jobs, and operational tools. Machine accounts need appropriate mechanisms like workload identities, scopes, and explicitly granted quotas; never skip controls simply because they cannot render a CAPTCHA.
 
-Các kiểm tra sơ bộ giúp từ chối sớm. Điều kiện có thể thay đổi, như trạng thái giỏ hoặc ngân sách, cần được kiểm tra lại tại điểm ghi với mức cô lập, khóa hoặc cập nhật có điều kiện phù hợp.
+Preliminary checks enable early rejection. Mutable conditions, such as cart state or budget, must be re-checked at the write point with appropriate isolation, locking, or conditional updates.
 
-## 8. Thử thách phải gắn với đúng thao tác
+## 8. Challenges must bind to the exact operation
 
-Một thuộc tính `captchaPassed=true` do client gửi lên không đủ làm bằng chứng. Máy chủ cần kiểm tra kết quả với bộ xác minh đáng tin cậy, kiểm tra phạm vi và quản lý vòng đời của quyền được cấp sau xác minh.
+A client-sent `captchaPassed=true` attribute is insufficient proof. The server must verify the result with a trusted verifier, check scope, and manage the lifecycle of the post-verification grant.
 
-### 8.1. Mô hình challenge và grant
+### 8.1. Challenge and grant model
 
-- **Challenge** là yêu cầu hoàn thành một bước xác minh.
-- **Grant** là bằng chứng phía máy chủ cho phép một lần tiếp tục trong phạm vi xác định sau khi challenge được xác minh thành công.
+- **Challenge** is the requirement to complete a verification step.
+- **Grant** is server-side proof allowing one continuation within a defined scope after the challenge passes verification.
 
-Một grant cho áp mã có thể gắn với:
+A grant for applying a promo code might bind to:
 
 ~~~json
 {
@@ -264,27 +264,27 @@ Một grant cho áp mã có thể gắn với:
 }
 ~~~
 
-Đây là dữ liệu minh họa phía máy chủ. API có thể chỉ trả một tham chiếu mờ thay vì công khai toàn bộ cấu trúc. Hạn hết hiệu lực và mã định danh trong ví dụ không phải cấu hình mặc định.
+This is illustrative server-side data. The API may return only an opaque reference rather than exposing the full structure. Expiration and identifiers in the example are not default configurations.
 
-`requestDigest` cần được tính từ dạng chuẩn hóa của các trường có ý nghĩa: loại hành động, giỏ, mã khuyến mại, phiên bản dữ liệu liên quan. Máy chủ tự tạo hoặc tự tính lại thông tin này, không tin digest do client khai báo. Digest giúp ràng buộc nội dung; bản thân digest không phải bí mật xác thực.
+`requestDigest` should be computed from a canonical form of meaningful fields: action type, cart, promo code, relevant data versions. The server creates or recomputes this itself and never trusts a client-declared digest. Digests bind content; the digest itself is not an authentication secret.
 
-Nếu client thay mã, đổi giỏ hoặc nội dung có ý nghĩa sau xác minh, grant cũ không còn đủ điều kiện cho lệnh mới. Nếu phiên bản giá hoặc giỏ thay đổi, cần đánh giá lại và có thể yêu cầu xác nhận mới.
+If the client swaps the code, changes the cart, or alters meaningful content after verification, the old grant is no longer valid for the new command. If pricing or cart version changed, re-evaluate and potentially require new confirmation.
 
-OWASP khuyến nghị thực thi xác minh giao dịch tại máy chủ, bảo vệ dữ liệu giao dịch khỏi thay đổi, kiểm soát thứ tự bước và giới hạn thời gian sử dụng bằng chứng. Với bằng chứng dùng một lần, trạng thái đã sử dụng cũng cần được kiểm tra và cập nhật nguyên tử để chống phát lại. [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+OWASP recommends enforcing transaction verification server-side, protecting transaction data from tampering, controlling step order, and time-bounding proof usage. For single-use proofs, consumed state must also be checked and updated atomically to prevent replay. [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
 
-### 8.2. Xác minh thành công không xóa mọi loại rủi ro
+### 8.2. Passing verification does not clear all risk
 
-Grant giải CAPTCHA chỉ đáp ứng yêu cầu về thử thách đó. Nó không thay thế grant xác thực lại, không tăng quyền và không đặt toàn bộ điểm rủi ro về 0.
+A solved CAPTCHA grant only satisfies the requirement for that challenge. It does not replace a re-authentication grant, elevate permissions, or reset the entire risk score to 0.
 
-Nếu chính sách yêu cầu xác thực lại, máy chủ phải kiểm tra độ mới, phương thức và sự gắn kết với phiên hoặc thao tác. Với xác nhận giao dịch, người dùng cần thấy nội dung quan trọng đang đồng ý. Một lần đăng nhập thành công trước đó không mặc nhiên chứng minh ý định đối với mọi giao dịch phát sinh sau đó.
+If policy requires re-authentication, the server must check freshness, method, and binding to the session or operation. For transaction confirmation, users need to see the critical details they are approving. An earlier successful login does not implicitly prove intent for every subsequent transaction.
 
-Ngay trước khi thực thi, hệ thống cần xác nhận grant vẫn phù hợp với yêu cầu hiện tại. Khi chính sách đổi, phải có quy tắc chấp nhận hoặc vô hiệu hóa phiên bản cũ; không được lặng lẽ dùng một grant yếu hơn yêu cầu mới.
+Immediately prior to execution, verify the grant still matches the current request. When policies change, define rules accepting or invalidating old versions; never silently accept a weaker grant than the new policy requires.
 
-### 8.3. Chống phát lại trên nhiều instance
+### 8.3. Preventing replay across instances
 
-Nếu grant có thể dùng một lần, hai instance phải cùng nhìn thấy trạng thái đã dùng. Mẫu `read unused → execute → mark used` không có bảo vệ đồng thời sẽ có race condition.
+If a grant is single-use, two instances must both observe the consumed state. A `read unused → execute → mark used` pattern without concurrency protection has a race condition.
 
-Một cập nhật có điều kiện minh họa:
+An illustrative conditional update:
 
 ~~~sql
 UPDATE challenge_grant
@@ -299,72 +299,72 @@ WHERE grant_id = :grant_id
   AND used_by_command_id IS NULL;
 ~~~
 
-Máy chủ yêu cầu đúng một bản ghi được cập nhật. Đây chỉ là phần tiêu thụ grant; các ràng buộc phiên, đối tượng, phiên bản và chính sách vẫn phải được kiểm tra theo thiết kế.
+The server requires exactly one row updated. This is only the grant-consumption step; session, object, version, and policy constraints must still be verified per the design.
 
-Nếu grant và dữ liệu nghiệp vụ cùng một cơ sở dữ liệu, có thể tiêu thụ grant trong cùng transaction với thay đổi nghiệp vụ. Khi rollback, cả hai cùng rollback. Nếu dùng các kho khác nhau, một lệnh cập nhật nguyên tử ở kho grant không tự tạo ra transaction xuyên hệ thống; cần mô hình reservation, trạng thái lệnh và phục hồi đã thiết kế rõ.
+If the grant and business data share a database, grant consumption can occur in the same transaction as the business mutation. On rollback, both roll back together. If using separate stores, an atomic update in the grant store does not create a cross-system transaction; a properly designed reservation, command state, and recovery model is required.
 
-## 9. Phối hợp với idempotency và transaction
+## 9. Coordinating with idempotency and transactions
 
-Progressive friction xử lý mức kiểm soát; idempotency xử lý ngữ nghĩa retry; transaction và ràng buộc dữ liệu bảo vệ tính nhất quán. Ba phần cần phối hợp.
+Progressive friction handles control level; idempotency handles retry semantics; transactions and data constraints protect consistency. All three must coordinate.
 
-### 9.1. Tách ngân sách request và quyền lợi nghiệp vụ
+### 9.1. Separate request budgets from business benefits
 
-**Ngân sách request** hạn chế việc tiêu thụ CPU, kết nối, bộ xác minh và năng lực dịch vụ. Mọi request, kể cả retry, vẫn có thể chịu giới hạn thô ở lớp này.
+**Request budget** limits consumption of CPU, connections, verifiers, and service capacity. Every request, including retries, can remain subject to coarse limits at this layer.
 
-**Ngân sách nghiệp vụ** theo dõi số lần thử có ý nghĩa, số lệnh mới, số lượt hưởng hoặc số tiền đã sử dụng. Một retry đã được nhận diện đúng không tự tạo thêm quyền lợi hay lặp lại tác động nghiệp vụ.
+**Business budget** tracks meaningful attempts, new commands, redemptions, or monetary value used. A properly recognized retry does not create additional benefits or repeat business impact.
 
-Ví dụ:
+Examples:
 
-| Trường hợp | Cách hiểu |
+| Case | Interpretation |
 | --- | --- |
-| Cùng khóa, cùng payload, lệnh đã thành công | Trả kết quả đã lưu sau khi kiểm tra quyền đọc kết quả; không trừ ngân sách chiến dịch lần nữa |
-| Cùng khóa, payload khác | Xung đột; không coi là lệnh mới hợp lệ |
-| Cùng khóa, lệnh đang chạy | Trả trạng thái đang xử lý hoặc xử lý xung đột theo giao thức đã công bố |
-| Khóa mới, cùng ý định hưởng quyền lợi đã dùng | Vẫn bị ràng buộc bởi invariant và tính duy nhất trong dữ liệu |
-| Tạo vô số khóa mới | Không làm mất lịch sử theo tài khoản, giỏ hoặc chiến dịch |
+| Same key, same payload, command succeeded | Return stored result after checking read authorization; do not deduct campaign budget again |
+| Same key, different payload | Conflict; do not treat as a valid new command |
+| Same key, command in progress | Return in-progress status or handle conflict per published protocol |
+| New key, same intent to claim already-used benefit | Still constrained by invariants and uniqueness in data |
+| Generating endless new keys | Does not erase history on the account, cart, or campaign |
 
-Khóa idempotency phải được gắn phạm vi với tenant, chủ thể và hành động. Thời hạn lưu kết quả phải phù hợp với cửa sổ retry và cơ chế chống trùng nghiệp vụ. Không coi khóa do client chọn là một hạn mức chống lạm dụng.
+Idempotency keys must be scoped to tenant, subject, and action. Result retention must fit retry windows and business deduplication mechanisms. Never treat client-chosen keys as an anti-abuse quota.
 
-### 9.2. Thứ tự xử lý một lệnh
+### 9.2. Command processing order
 
-Một luồng minh họa:
+An illustrative flow:
 
 ~~~text
-1. Xác thực và xác định tenant từ ngữ cảnh đáng tin cậy.
-2. Kiểm tra quyền trên giỏ; chuẩn hóa lệnh và tính digest.
-3. Tìm hoặc nhận quyền xử lý command theo khóa idempotency.
-4. Nếu đã có kết quả cuối cùng cùng digest:
-   kiểm tra quyền xem kết quả và trả kết quả đã lưu.
-5. Nếu chưa hoàn tất:
-   đánh giá rủi ro, hạn mức và các bằng chứng cần có.
-6. Nếu cần challenge:
-   lưu/tiếp tục trạng thái WAITING_FOR_VERIFICATION, chưa tạo quyền lợi.
-7. Sau khi có bằng chứng, bắt đầu transaction ngắn:
-   - khóa/kiểm tra command và đối tượng theo thứ tự nhất quán;
-   - nếu command đã hoàn tất, dùng kết quả đã lưu;
-   - kiểm tra lại quyền, trạng thái, phiên bản và điều kiện khuyến mại;
-   - kiểm tra chính sách/bằng chứng còn hiệu lực;
-   - cập nhật ngân sách và quyền lợi bằng thao tác có bảo vệ đồng thời;
-   - tiêu thụ grant đúng phạm vi;
-   - lưu kết quả cuối và sự kiện outbox nếu cần.
-8. Commit rồi trả kết quả.
+1. Authenticate and derive tenant from trusted context.
+2. Check cart authorization; normalize command and compute digest.
+3. Look up or claim command processing under idempotency key.
+4. If a final result with matching digest already exists:
+   check authorization to view result and return stored result.
+5. If not yet completed:
+   evaluate risk, quotas, and required proofs.
+6. If challenge required:
+   save/continue WAITING_FOR_VERIFICATION state without creating benefit.
+7. Once proof is present, begin a short transaction:
+   - lock/check command and objects in consistent order;
+   - if command already completed, return stored result;
+   - re-check authorization, state, version, and promo eligibility;
+   - verify policy/proof remains valid;
+   - update budget and benefit via concurrency-safe operations;
+   - consume properly scoped grant;
+   - store final result and outbox event if needed.
+8. Commit and return result.
 ~~~
 
-Không giữ transaction cơ sở dữ liệu mở trong khi chờ người dùng giải challenge hoặc gọi mạng tới nhà cung cấp. Bước kiểm tra bằng chứng bên ngoài nên tạo ra một kết quả nội bộ có phạm vi và thời hạn phù hợp; transaction kiểm tra kết quả nội bộ trước khi ghi.
+Do not hold database transactions open while waiting for a user to solve a challenge or making network calls to providers. External proof checks should yield a suitably scoped and time-bound internal result; the transaction checks that internal result before writing.
 
-Kết quả “cần xác minh” là một trạng thái trung gian của lệnh, không nên bị lưu thành thành công cuối cùng khiến cùng khóa không thể tiếp tục. Cần phân biệt rõ `WAITING_FOR_VERIFICATION`, `PROCESSING`, `SUCCEEDED` và các trạng thái kết thúc khác.
+A "verification required" outcome is an intermediate command state, not a final success that blocks the same key from continuing. Clearly distinguish `WAITING_FOR_VERIFICATION`, `PROCESSING`, `SUCCEEDED`, and other terminal states.
 
-Nếu commit đã thành công nhưng phản hồi bị mất, retry phải đọc được kết quả cũ. Không yêu cầu grant còn chưa dùng hoặc chưa hết hạn để trả lại kết quả đã hoàn tất, vì retry đó không thực thi giao dịch mới. Tuy vậy, người gọi vẫn phải có quyền truy cập kết quả.
+If commit succeeded yet the response was lost, retries must retrieve the old outcome. Do not require the grant to still be unused or unexpired just to return an already-completed result, since that retry executes no new transaction. Nevertheless, the caller must still be authorized to access the result.
 
-### 9.3. Các ràng buộc phải tồn tại độc lập
+### 9.3. Constraints that must stand independently
 
-Ví dụ, chiến dịch chỉ cho một lượt hưởng trên mỗi tài khoản có thể cần ràng buộc duy nhất trên bộ `tenant + campaign + account`, tùy mô hình quyền lợi. Ngân sách cần cập nhật có điều kiện hoặc cơ chế khóa phù hợp.
+For example, a campaign allowing one redemption per account may require a unique constraint on `tenant + campaign + account`, depending on the benefit model. Budgets need conditional updates or appropriate locking.
 
-Với hai request đồng thời, cả hai vượt qua challenge vẫn không được cùng sử dụng phần ngân sách chỉ đủ cho một. Nếu gửi sự kiện tới hệ thống ngoài sau commit, outbox và cơ chế xử lý trùng ở consumer giúp tránh việc retry tạo thêm tác động.
+With two concurrent requests, both passing a challenge must still be unable to spend budget sufficient for only one. If sending events externally post-commit, outboxes and consumer deduplication prevent retries from creating extra impact.
 
-## 10. Ví dụ chính sách bằng Java
+## 10. Policy example in Java
 
-Ví dụ sau chỉ biểu diễn quyết định chính sách. Nó không triển khai kho hạn mức, xác minh CAPTCHA, transaction hay toàn bộ state machine. Các tín hiệu trong `Context` phải do máy chủ nạp và xác minh, không bind trực tiếp từ JSON client.
+The following example expresses only policy decisions. It does not implement quota stores, CAPTCHA verification, transactions, or full state machines. Signals in `Context` must be loaded and verified server-side, never bound directly from client JSON.
 
 ~~~java
 import java.util.EnumSet;
@@ -431,22 +431,22 @@ final class FrictionPolicy {
 }
 ~~~
 
-Các điểm cần đọc đúng:
+Points to read accurately:
 
-- `DENY` biểu thị vi phạm điều kiện bắt buộc đã phát hiện; hoàn thành challenge không sửa được vi phạm đó.
-- `HOLD` dừng thực thi cho đến khi đáp ứng luồng xử lý tương ứng, không chỉ hiển thị cảnh báo.
-- `THROTTLE` yêu cầu lớp thực thi kiểm tra và cập nhật hạn mức; bản thân enum chưa giảm tốc độ.
-- Khi đã có bằng chứng xác minh con người hợp lệ, chỉ yêu cầu `HUMAN_CHECK` được gỡ; giới hạn tốc độ vẫn giữ.
-- Khi thao tác bắt buộc xác thực lại, điểm rủi ro thấp không gỡ yêu cầu này.
-- Tập điều khiển rỗng nghĩa là không thêm friction từ ví dụ chính sách; mọi kiểm tra cơ sở vẫn chạy.
+- `DENY` indicates a detected mandatory violation; completing a challenge cannot fix that violation.
+- `HOLD` halts execution until the corresponding resolution workflow completes, rather than just showing a warning.
+- `THROTTLE` instructs the enforcement layer to check and update quotas; the enum itself does not slow requests.
+- Once valid human-verification proof exists, only the `HUMAN_CHECK` requirement is cleared; rate limits remain.
+- When an operation mandates re-authentication, a low risk score does not clear that requirement.
+- An empty control set means no extra friction from this example policy; all baseline checks still run.
 
-Trong hệ thống thực, cần bổ sung điều kiện hết hạn, trạng thái hạn chế hiện có, hysteresis, phiên bản chính sách, loại bằng chứng được chấp nhận và cách xử lý tín hiệu thiếu. Không nên trả tập điều khiển rỗng chỉ vì risk engine phát sinh exception.
+In a real system, add expiration conditions, existing restriction states, hysteresis, policy versioning, accepted proof types, and missing-signal handling. Never return an empty control set merely because the risk engine threw an exception.
 
-## 11. Giao thức phản hồi và trải nghiệm người dùng
+## 11. Response protocols and user experience
 
-Client cần hiểu phải chờ, phải xác minh hay phải theo dõi trạng thái xử lý. Client không cần biết trọng số hoặc quy tắc phát hiện nội bộ.
+Clients need to know whether to wait, verify, or track processing status. Clients do not need to know internal weights or detection rules.
 
-Ví dụ phản hồi khi bị giảm tốc độ:
+Example response when throttled:
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -456,172 +456,172 @@ Content-Type: application/json
 
 {
   "code": "RETRY_LATER",
-  "message": "Bạn đang thực hiện thao tác quá nhanh. Vui lòng thử lại sau.",
+  "message": "You are performing this action too quickly. Please try again later.",
   "retryAfterSeconds": 30,
   "correlationId": "req-example"
 }
 ~~~
 
-Máy chủ vẫn kiểm tra thời điểm được phép thử lại. Client nên tránh tự gửi dồn ngay khi hết thời gian chờ; có thể phân tán thời điểm retry trong giới hạn được phép.
+The server still enforces when retries are allowed. Clients should avoid bursting right when the timer ends; retries can be jittered within allowed bounds.
 
-Với yêu cầu xác minh, có thể trả một mã nghiệp vụ như `VERIFICATION_REQUIRED`, tham chiếu challenge và các phương thức được phép. Việc chọn HTTP status cần nhất quán với hợp đồng API và ngữ nghĩa xác thực của hệ thống; không mặc định mọi challenge đều là `429`.
+For verification requests, return a business code such as `VERIFICATION_REQUIRED`, a challenge reference, and allowed methods. HTTP status choices must stay consistent with the system's API contract and authentication semantics; do not default every challenge to `429`.
 
-Nếu yêu cầu được nhận vào hàng chờ, phản hồi cần có định danh và đường theo dõi trạng thái theo hợp đồng API. Người dùng phải hiểu hành động chưa hoàn tất, đặc biệt khi có tiền hoặc giữ chỗ liên quan.
+If a request is queued, the response needs an identifier and a status-tracking path per the API contract. Users must understand the action is not yet complete, especially when money or reservations are involved.
 
-Thông báo tốt nên:
+Good messages should:
 
-- Nói rõ bước tiếp theo và khi nào được thử lại.
-- Giữ dữ liệu đã nhập ở mức phù hợp để người dùng không phải tạo lại toàn bộ lệnh.
-- Có phương thức xác minh thay thế đáp ứng cùng mục tiêu bảo đảm.
-- Hỗ trợ bàn phím, trình đọc màn hình và tình huống mạng không ổn định.
-- Không tiết lộ tài khoản có tồn tại, số điểm nội bộ hay chính xác tín hiệu đã bị kích hoạt.
+- Clearly state the next step and when retries are allowed.
+- Preserve user-entered data appropriately so users do not recreate entire commands.
+- Offer alternative verification methods meeting the same assurance goal.
+- Support keyboards, screen readers, and unstable network conditions.
+- Never reveal account existence, internal scores, or exact triggered signals.
 
-Không nên thông báo “thiết bị của bạn nằm trong nhóm gian lận” chỉ dựa trên một tín hiệu chưa chắc chắn. Với các luồng dễ dò tồn tại tài khoản, cần xem cả mã phản hồi, nội dung và khác biệt thời gian xử lý.
+Avoid telling users "your device is in a fraud group" based on an uncertain signal. For flows prone to account enumeration, examine status codes, bodies, and timing differences alike.
 
-OWASP lưu ý cơ chế khóa tài khoản có thể bị lợi dụng để gây từ chối dịch vụ cho người khác; thông báo xác thực cũng cần tránh tạo khác biệt làm lộ trạng thái tài khoản. [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html).
+OWASP notes that account lockout mechanisms can be abused to deny service to others; authentication notices should also avoid differences that disclose account status. [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html).
 
-## 12. Khi phụ thuộc gặp lỗi
+## 12. When dependencies fail
 
-Risk engine, kho đếm, dịch vụ challenge và hệ thống duyệt đều có thể chậm hoặc không truy cập được. Chính sách suy giảm phải được xác định trước theo mức tác động của hành động.
+Risk engines, counter stores, challenge services, and review systems can all become slow or unreachable. Degradation policies must be defined upfront by action impact.
 
-| Phụ thuộc gặp lỗi | Cách xử lý có thể phù hợp |
+| Failed dependency | Potentially appropriate handling |
 | --- | --- |
-| Risk engine tạm không trả lời | Dùng tập quy tắc cục bộ có giới hạn cho luồng ít tác động; giữ hoặc từ chối tạm thời với luồng nhạy cảm |
-| Kho hạn mức phân tán lỗi | Áp giới hạn cục bộ tạm thời có kiểm soát; không tuyên bố vẫn giữ được trần toàn cụm |
-| Nhà cung cấp challenge lỗi | Chuyển sang phương thức đã được phép với bảo đảm phù hợp; hoặc yêu cầu thử lại |
-| Hệ thống duyệt quá tải | Giới hạn đầu vào, hết hạn hồ sơ và trả trạng thái rõ ràng |
-| Kho idempotency không bảo đảm đọc/ghi | Không thực hiện thêm tác động có nguy cơ trùng khi chưa có cơ chế an toàn tương đương |
+| Risk engine temporarily unresponsive | Use a bounded local rule set for low-impact flows; hold or temporarily reject sensitive flows |
+| Distributed quota store fails | Apply controlled temporary local limits; never claim cluster-wide caps still hold |
+| Challenge provider fails | Switch to an authorized method with equivalent assurance; or ask to retry |
+| Review system overloaded | Throttle intake, expire cases, and return clear statuses |
+| Idempotency store cannot guarantee reads/writes | Do not perform further duplication-risky effects without an equally safe mechanism |
 
-“Cho qua để không làm phiền người dùng” có thể mở đúng đường vòng mà người tấn công cần. Ngược lại, chặn mọi chức năng vì một phụ thuộc phụ trợ lỗi có thể làm mất tính sẵn sàng quá mức cần thiết.
+"Fail open to avoid bothering users" can open the exact bypass an attacker seeks. Conversely, blocking everything because an auxiliary dependency failed can degrade availability unnecessarily.
 
-Cần xác định cụ thể hành động nào được tiếp tục, hạn mức tạm thời là bao nhiêu, thời gian áp dụng, người chịu trách nhiệm và tín hiệu nào kết thúc chế độ suy giảm. Các điều kiện bắt buộc về quyền và tính hợp lệ nghiệp vụ vẫn phải giữ.
+Explicitly specify which actions continue, temporary limits, duration, owner, and what signal ends degraded mode. Mandatory authorization and business-validity rules must still hold.
 
-Không để yêu cầu đắt tiền đi đến nhà cung cấp challenge không giới hạn. Cần quota cho cấp challenge, gửi OTP, kiểm tra bằng chứng, polling và tạo hồ sơ duyệt để tránh biến cơ chế bảo vệ thành nguồn tiêu hao chi phí.
+Do not let expensive requests hit challenge providers without limits. Apply quotas to issuing challenges, sending OTPs, verifying proofs, polling, and creating review cases to avoid turning the defense itself into a cost-drain vector.
 
-## 13. Những cách triển khai dễ bị vượt qua
+## 13. Implementations easily bypassed
 
-### 13.1. Chỉ chặn ở giao diện
+### 13.1. Blocking only in the UI
 
-**Sai:** Sau nhiều lần thử, website hiển thị CAPTCHA nhưng API áp mã vẫn nhận request trực tiếp.
+**Wrong:** After several attempts, the website shows a CAPTCHA, but the promo API still accepts requests directly.
 
-**Sửa:** Máy chủ đánh giá chính sách và kiểm tra bằng chứng trước tác động nghiệp vụ; mọi kênh đi qua cùng điểm thực thi.
+**Fix:** The server evaluates policy and verifies proof prior to business impact; all channels go through the same enforcement point.
 
-### 13.2. Coi xác minh là quyền thông hành toàn phiên
+### 13.2. Treating verification as a session-wide pass
 
-**Sai:** Sau một CAPTCHA thành công, đặt cờ “trusted” cho mọi hành động trong nhiều giờ.
+**Wrong:** After one passed CAPTCHA, set a "trusted" flag for all actions for hours.
 
-**Sửa:** Giới hạn phạm vi, thời hạn và số lần dùng của bằng chứng. Chỉ nới yêu cầu mà bằng chứng đó đáp ứng.
+**Fix:** Limit scope, expiration, and use count of proofs. Relax only the requirement that proof satisfies.
 
-### 13.3. Dựa hoàn toàn vào IP
+### 13.3. Relying solely on IP
 
-**Sai:** Đổi IP là lấy lại toàn bộ lượt thử; nhiều người cùng mạng bị khóa chung.
+**Wrong:** Changing IPs regains all attempts; multiple users on one network get locked together.
 
-**Sửa:** Kết hợp chủ thể, hành động, đối tượng, mức tác động và tín hiệu mạng. Đánh giá riêng trường hợp mạng dùng chung.
+**Fix:** Combine subject, action, object, impact level, and network signals. Evaluate shared networks separately.
 
-### 13.4. Tăng hình phạt vô hạn
+### 13.4. Unbounded penalty escalation
 
-**Sai:** Mỗi request tiếp tục kéo dài khóa, kể cả request do bên khác nhắm vào tài khoản nạn nhân.
+**Wrong:** Each request extends the lockout further, including requests sent by others targeting a victim's account.
 
-**Sửa:** Giới hạn thời gian, nguồn sự kiện được tính, phạm vi bị hạn chế và đường khôi phục; tránh cho người chưa được xác thực quyền kéo dài khóa của người khác.
+**Fix:** Bound duration, counted event sources, restricted scope, and recovery paths; avoid letting unauthenticated callers extend someone else's lock.
 
-### 13.5. Cho phép đổi phương thức xuống mức yếu hơn
+### 13.5. Allowing downgrade to weaker methods
 
-**Sai:** Client tự gửi `verificationMethod=none` hoặc dùng endpoint cũ để bỏ xác thực lại.
+**Wrong:** Client sends `verificationMethod=none` or uses a legacy endpoint to skip re-authentication.
 
-**Sửa:** Máy chủ quyết định phương thức tối thiểu, kiểm tra đúng loại bằng chứng và quản lý ngoại lệ có phạm vi, thời hạn, người cấp và audit.
+**Fix:** Server determines minimum method, verifies exact proof type, and manages exceptions with scope, expiration, issuer, and audit.
 
-### 13.6. Dùng friction để vá thiếu invariant
+### 13.6. Using friction to patch missing invariants
 
-**Sai:** Tin rằng người dùng đã giải CAPTCHA nên không cần ràng buộc một lượt hưởng.
+**Wrong:** Assuming a user who solved a CAPTCHA no longer needs a one-redemption-per-account constraint.
 
-**Sửa:** Giữ invariant ở dữ liệu và transaction. Friction giảm khả năng khai thác quy mô; invariant bảo vệ tính đúng của từng giao dịch và toàn bộ tổng hợp liên quan.
+**Fix:** Enforce invariants in data and transactions. Friction reduces scalable exploitation; invariants protect correctness of every transaction and related aggregates.
 
-## 14. Quan sát hiệu quả và tác dụng phụ
+## 14. Observing effectiveness and side effects
 
-Số lượng challenge đã hiển thị không chứng minh hệ thống đã an toàn hơn. Cần đo cả thiệt hại nghiệp vụ lẫn ảnh hưởng đến người dùng.
+The number of challenges shown does not prove the system is safer. Measure both business losses and user impact.
 
-| Chỉ số | Câu hỏi được trả lời |
+| Metric | Question answered |
 | --- | --- |
-| Tỷ lệ hành động ở từng mức kiểm soát | Có đẩy quá nhiều người vào luồng khó hơn không? |
-| Tỷ lệ hoàn thành challenge và bước nghiệp vụ sau đó | Người dùng có vượt qua được và thực sự hoàn tất công việc không? |
-| Tỷ lệ bỏ cuộc sau khi tăng friction | Chi phí trải nghiệm đang ở đâu? |
-| Giá trị khuyến mại, tài nguyên giữ chỗ hoặc số tiền lạm dụng đã xác nhận | Thiệt hại thực có giảm không? |
-| Thời gian chờ p95/p99 của quyết định kiểm soát | Bộ bảo vệ có làm chậm luồng quá mức không? |
-| Khiếu nại, mở khóa và kết quả xem xét | Có dấu hiệu đánh giá nhầm theo nhóm sử dụng không? |
-| Chi phí OTP, challenge và hàng chờ thủ công | Chi phí phòng vệ có bị lạm dụng hoặc vượt khả năng vận hành không? |
-| Số lần dùng lại grant và xung đột idempotency | Có phát lại, lỗi tích hợp hoặc retry không đúng giao thức không? |
+| Share of actions at each control tier | Are too many users being pushed into harder flows? |
+| Challenge completion and subsequent business completion rates | Can users get past the challenge and actually finish their task? |
+| Abandonment rate after friction increases | Where is the user-experience cost concentrated? |
+| Promo value, held inventory, or confirmed abused funds | Is actual harm decreasing? |
+| p95/p99 latency of control decisions | Is the protection layer slowing flows excessively? |
+| Appeals, unlocks, and review outcomes | Are there signs of misjudgment for specific user cohorts? |
+| OTP, challenge, and manual-queue costs | Are defense costs being abused or exceeding operational capacity? |
+| Grant reuse attempts and idempotency conflicts | Are there replays, integration bugs, or non-compliant retries? |
 
-Tỷ lệ challenge thất bại không tự bằng tỷ lệ kẻ tấn công. Người dùng thật có thể thất bại do khó tiếp cận, nhà cung cấp lỗi hoặc mạng yếu. Tương tự, một challenge thành công không chứng minh giao dịch sau đó không gian lận.
+Challenge failure rate does not automatically equal attacker rate. Real users fail due to accessibility barriers, provider errors, or weak networks. Similarly, a passed challenge does not prove the subsequent transaction is non-fraudulent.
 
-Log quyết định nên có mã tương quan, tenant, định danh nội bộ phù hợp, hành động, đối tượng, mức kiểm soát, mã lý do, phiên bản chính sách và thời điểm. Không ghi OTP, token grant, bí mật phiên hoặc dữ liệu cá nhân không cần thiết. Các đặc trưng thiết bị và dữ liệu liên kết hành vi cần được giới hạn mục đích, thời hạn lưu và quyền truy cập.
+Decision logs should include correlation ID, tenant, appropriate internal identifiers, action, object, control tier, reason code, policy version, and timestamp. Never log OTPs, grant tokens, session secrets, or unnecessary personal data. Device features and behavioral-linking data must be restricted by purpose, retention, and access rights.
 
-Khi so sánh trước và sau thay đổi, cần lưu ý mùa khuyến mại, lượng truy cập, cơ cấu người dùng và thay đổi hành vi đối thủ. Cải thiện một biểu đồ không đủ kết luận có quan hệ nhân quả.
+When comparing before and after changes, account for promotional seasons, traffic volume, user mix, and adversary adaptation. Improvement in a single chart is not enough to establish causality.
 
-## 15. Ma trận kiểm thử tình huống lạm dụng
+## 15. Abuse scenario test matrix
 
-Các tình huống sau dùng để thiết kế kiểm thử trong môi trường được phép và kiểm soát tác động. Tập trung vào kết quả nghiệp vụ, không chỉ HTTP status.
+The following scenarios are for designing tests in authorized, impact-controlled environments. Focus on business outcomes, not solely HTTP statuses.
 
-| Tình huống | Kết quả cần bảo đảm |
+| Scenario | Outcome to guarantee |
 | --- | --- |
-| Sử dụng bình thường, ít tác động | Không bị áp friction không có lý do; các kiểm tra cơ sở vẫn chạy |
-| Request đúng bằng và ngay quanh ngưỡng | Điều kiện tăng/giảm mức đúng định nghĩa, không có sai lệch biên |
-| Gọi API trực tiếp, bỏ bước giao diện | Không bỏ được yêu cầu xác minh của máy chủ |
-| Dùng grant của tài khoản hoặc tenant khác | Bị từ chối; không thay đổi đối tượng |
-| Giải challenge cho giỏ A rồi áp vào giỏ B | Không chấp nhận phạm vi sai |
-| Giữ grant nhưng đổi mã hoặc phiên bản giỏ | Đánh giá lại; không dùng bằng chứng cũ cho nội dung mới |
-| Grant hết hạn hoặc sai loại xác minh | Không được dùng để thực thi lệnh mới |
-| Hai request đồng thời dùng cùng grant | Chỉ một lần thực thi mới được tiêu thụ grant; retry đúng nghĩa nhận kết quả tương ứng |
-| Hai lệnh đồng thời tranh phần ngân sách cuối | Không chi vượt ngân sách dù cả hai có bằng chứng hợp lệ |
-| Mất phản hồi sau commit rồi retry cùng khóa | Trả kết quả cũ; không tạo thêm quyền lợi |
-| Cùng khóa nhưng payload khác | Từ chối xung đột, không thay đổi nghĩa của lệnh đã nhận |
-| Tạo khóa mới, đổi cookie hoặc đổi IP | Không xóa hạn chế theo chủ thể và invariant nghiệp vụ |
-| Nhiều người thật dùng chung NAT | Không khóa hàng loạt chỉ vì chung IP |
-| Kẻ khác tạo yêu cầu nhắm vào tài khoản nạn nhân | Không dễ biến bộ bảo vệ thành công cụ khóa nạn nhân |
-| Người cần công nghệ hỗ trợ hoàn thành xác minh | Có lối thực hiện phù hợp, không hạ yêu cầu bảo đảm tùy tiện |
-| Kho đếm hoặc nhà cung cấp challenge lỗi | Hành vi suy giảm đúng chính sách; không bỏ qua kiểm tra bắt buộc |
-| Endpoint mobile, API cũ hoặc batch tạo cùng tác động | Giữ mục tiêu kiểm soát tương đương |
-| Hạn chế hết thời gian | Đánh giá lại đúng điều kiện; không vừa hết hạn đã mất toàn bộ bảo vệ |
-| Xác minh thành công nhưng hành động sai quyền | Vẫn bị từ chối; không rò dữ liệu hoặc ghi thay đổi |
-| Duyệt thủ công chấp thuận nhưng dữ liệu đã đổi | Kiểm tra lại phạm vi phê duyệt và dữ liệu trước thực thi |
+| Normal low-impact usage | No unwarranted friction applied; baseline checks still run |
+| Requests exactly at and around thresholds | Escalation/de-escalation matches definition with no off-by-one boundary error |
+| Direct API call bypassing UI steps | Cannot bypass server verification requirements |
+| Using another account's or tenant's grant | Rejected; object remains unchanged |
+| Solve challenge for cart A then apply to cart B | Wrong scope rejected |
+| Keep grant but swap code or cart version | Re-evaluated; old proof not accepted for new content |
+| Expired grant or wrong verification type | Cannot be used to execute a new command |
+| Two concurrent requests using the same grant | Only one new execution consumes the grant; true retries get matching outcome |
+| Two concurrent commands competing for last budget | Never overspends budget even if both hold valid proofs |
+| Response lost after commit, retry with same key | Returns old outcome; creates no extra benefit |
+| Same key with different payload | Conflict rejected; accepted command semantics unaltered |
+| Create new key, clear cookies, or rotate IP | Does not erase account-level restrictions or business invariants |
+| Multiple real users behind shared NAT | No mass lockout solely due to shared IP |
+| Third party sends requests targeting a victim's account | Protection cannot easily become a victim-lockout tool |
+| User requiring assistive tech completes verification | Viable path exists without arbitrarily lowering assurance requirements |
+| Counter store or challenge provider fails | Degradation obeys policy; mandatory checks never skipped |
+| Mobile, legacy API, or batch endpoints creating same impact | Equivalent control objectives preserved |
+| Restriction timer expires | Re-evaluates conditions properly; expiry does not strip all protection |
+| Verification passes but action lacks authorization | Still rejected; no data leak or state mutation |
+| Manual approval granted yet data changed | Re-checks approval scope and data before execution |
 
-Với kiểm thử đồng thời, cần đồng bộ thời điểm bắt đầu và xác nhận trạng thái cuối ở dữ liệu: số lượt hưởng, ngân sách, trạng thái grant và command. Hai phản hồi nhìn có vẻ hợp lý vẫn có thể che một lần ghi thừa.
+For concurrency tests, synchronize start times and assert final persisted state: redemption counts, budgets, grant state, and command records. Two seemingly reasonable HTTP responses can still hide an extra write.
 
-Với kiểm thử thời gian chờ và suy giảm tín hiệu, nên dùng đồng hồ có thể điều khiển trong môi trường kiểm thử thay vì chờ thời gian thực kéo dài. Không cần ghi token thật vào báo cáo để chứng minh kết quả.
+For timeout and signal-decay tests, use a controllable clock in the test environment instead of waiting in real wall-clock time. Real tokens need not be recorded in test reports to prove outcomes.
 
-## 16. Triển khai theo từng bước
+## 16. Step-by-step rollout
 
-Một trình tự triển khai có thể áp dụng:
+An applicable rollout sequence:
 
-1. **Chọn một luồng và định nghĩa thiệt hại.** Ví dụ: giảm số lượt dò mã và quyền lợi bị chi sai, đồng thời giữ khả năng hoàn tất mua hàng.
-2. **Xác nhận các invariant đang được thực thi.** Friction không bù được thiếu kiểm tra quyền, thiếu ràng buộc duy nhất hoặc cập nhật ngân sách không an toàn.
-3. **Ghi nhận quyết định dự kiến ở chế độ quan sát.** Chưa chặn nhưng vẫn kiểm soát chi phí thu thập và đánh giá.
-4. **Đánh giá mẫu được gắn nhãn và phản hồi vận hành.** Kiểm tra các nhóm dễ bị ảnh hưởng như người dùng mới, mạng dùng chung hoặc người cần hỗ trợ tiếp cận.
-5. **Bật theo phạm vi nhỏ.** Theo dõi cả chỉ số thiệt hại và tỷ lệ hoàn thành nghiệp vụ; đặt điều kiện dừng thử nghiệm.
-6. **Mở rộng, hiệu chỉnh và quản lý phiên bản.** Mỗi thay đổi có lịch sử, người chịu trách nhiệm và cách khôi phục.
-7. **Diễn tập lỗi phụ thuộc và đường hỗ trợ.** Bảo đảm bộ phận vận hành có thể xử lý nhầm lẫn mà không tạo đường bỏ qua quyền.
+1. **Pick one flow and define the harm.** E.g., reduce code-guessing attempts and mispaid benefits while preserving checkout completion.
+2. **Verify invariants are enforced.** Friction cannot compensate for missing authorization, missing uniqueness constraints, or unsafe budget updates.
+3. **Record intended decisions in observation mode.** Do not block yet, while still controlling collection and evaluation costs.
+4. **Evaluate labeled samples and operational feedback.** Inspect vulnerable cohorts like new users, shared networks, or accessibility users.
+5. **Enable in narrow scope.** Monitor both loss metrics and business completion rates; define rollout stop conditions.
+6. **Expand, calibrate, and version.** Every change has history, an owner, and a rollback path.
+7. **Rehearse dependency failures and support paths.** Ensure operations can resolve mistakes without creating authorization-bypass backdoors.
 
-Chế độ quan sát không ngăn tấn công và không chứng minh ngưỡng đã an toàn. Việc quay lại chính sách trước đó cũng không được vô hiệu hóa kiểm tra quyền, state machine hay các invariant bắt buộc.
+Observation mode does not stop attacks and does not prove a threshold is safe. Rolling back to a prior policy must also never disable authorization, state machines, or mandatory invariants.
 
-## 17. Bài tập vận dụng
+## 17. Applied exercise
 
-Thiết kế progressive friction cho chức năng giữ chỗ một dịch vụ có số lượng vị trí hữu hạn.
+Design progressive friction for a reservation feature on a service with finite capacity.
 
-Yêu cầu đầu vào:
+Input requirements:
 
-- Mỗi tài khoản chỉ được có tối đa một số lượng giữ chỗ đang hoạt động theo chính sách.
-- Giữ chỗ tự hết hạn nếu không xác nhận.
-- Hệ thống phục vụ cả người dùng cùng mạng và tích hợp đối tác được cấp quyền.
-- Tác vụ xác nhận có thể được retry sau khi mất kết nối.
-- Nhiều request có thể tranh cùng vị trí.
+- Each account may hold at most a policy-defined number of active reservations.
+- Reservations expire automatically if unconfirmed.
+- The system serves both shared-network users and authorized partner integrations.
+- Confirmation operations may be retried after connection loss.
+- Multiple requests may compete for the same slot.
 
-Hãy mô tả:
+Describe:
 
-1. Những invariant cần bảo vệ bằng dữ liệu và transaction.
-2. Các tín hiệu phân biệt sử dụng nhanh hợp lệ với giữ chỗ hàng loạt.
-3. Mức kiểm soát, điều kiện tăng/giảm và thời hạn.
-4. Phạm vi của grant nếu cần xác minh bổ sung.
-5. Cách xử lý retry, grant dùng một lần và hai yêu cầu đồng thời.
-6. Hành vi khi kho hạn mức bị lỗi.
-7. Các chỉ số cho thấy giảm thiệt hại mà không loại bỏ quá nhiều người dùng hợp lệ.
+1. Which invariants must be protected via data and transactions.
+2. Signals distinguishing fast legitimate usage from bulk hoarding.
+3. Control tiers, escalation/de-escalation rules, and expirations.
+4. Grant scope if step-up verification is needed.
+5. How retries, single-use grants, and two concurrent requests are handled.
+6. Behavior when the quota store fails.
+7. Metrics showing reduced loss without excluding too many legitimate users.
 
-Một thiết kế đạt yêu cầu cần chỉ ra chính xác điểm máy chủ quyết định và điểm dữ liệu ngăn giữ vượt khả năng phục vụ. Chỉ thêm CAPTCHA hoặc ẩn nút xác nhận chưa đáp ứng bài toán.
+A satisfactory design must pinpoint the exact server decision point and data constraint preventing over-capacity holds. Simply adding a CAPTCHA or disabling the confirm button does not solve the problem.

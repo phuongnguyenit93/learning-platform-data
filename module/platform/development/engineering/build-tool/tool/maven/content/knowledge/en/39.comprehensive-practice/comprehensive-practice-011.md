@@ -1,66 +1,66 @@
-# Thực hành tổng hợp: Nâng cấp Maven hoặc plugin và kiểm chứng tương thích
+# Comprehensive Practice: Upgrading Maven or a Plugin and Verifying Compatibility
 
-## 1. Bài toán thực tế và kết quả phải bàn giao
+## 1. Real-World Problem and Required Deliverables
 
-Một dự án Java chạy ổn định với Maven 3.9.x và Maven Surefire/Failsafe 3.5.4. Nhóm muốn nâng Maven hoặc plugin nhưng phải **chứng minh không làm thay đổi hành vi sản phẩm, không bỏ sót kiểm thử và không phá build ở CI**.
+A Java project runs stably on Maven 3.9.x and Maven Surefire/Failsafe 3.5.4. The team wants to upgrade Maven or a plugin, yet must **prove it does not alter product behavior, drop any tests, or break CI builds**.
 
-Chỉ đổi `<version>` rồi thấy dòng `BUILD SUCCESS` chưa đủ: có thể unit tests bị skip, integration tests không chạy, plugin version mới chưa được Maven sử dụng, CI chạy một bản Maven khác hoặc JAR chạy thất bại sau packaging. Một nâng cấp có chất lượng cần có **baseline trước thay đổi**, **một biến thay đổi có kiểm soát**, **test evidence**, **so sánh kết quả**, và **kế hoạch quay lui**.
+Simply changing `<version>` and seeing `BUILD SUCCESS` is insufficient: unit tests might be skipped, integration tests might not run, the new plugin version might not actually be used by Maven, CI might run a different Maven version, or the JAR might fail after packaging. A quality upgrade needs a **pre-change baseline**, a **single controlled variable**, **test evidence**, a **before/after comparison**, and a **rollback plan**.
 
-Trong lab, bạn thực hiện hai kịch bản **độc lập**:
+In this lab, you execute two **independent** scenarios:
 
-- **Kịch bản A (bài thực hành chính):** nâng **cặp plugin kiểm thử Surefire và Failsafe 3.5.4 → 3.5.5** thông qua một Maven property dùng chung. Đây là một thay đổi nhất quán trong cùng test-runner family; không đồng thời nâng JUnit, Java hay Maven core. 3.5.5 là bản có thật và yêu cầu Maven ≥3.6.3, Java ≥8 theo Apache Maven Surefire Plugin.
-- **Kịch bản B (mở rộng):** nâng **Maven Wrapper 3.9.12 → 3.9.16**, giữ nguyên versions của project/plugins, rồi so sánh lại. Đây là hai bản Maven 3.9 đã phát hành; không được coi là “phiên bản mới nhất ở mọi thời điểm”.
+- **Scenario A (primary exercise):** upgrade **the Surefire and Failsafe test-plugin pair 3.5.4 → 3.5.5** via a shared Maven property. This is a single consistent change within one test-runner family; do not simultaneously upgrade JUnit, Java, or Maven core. 3.5.5 is a real release requiring Maven ≥3.6.3 and Java ≥8 per Apache Maven Surefire Plugin.
+- **Scenario B (extension):** upgrade **Maven Wrapper 3.9.12 → 3.9.16**, keeping project/plugin versions unchanged, and compare again. These are two released Maven 3.9 versions; neither is claimed to be "the latest at all times."
 
-Một lựa chọn **sandbox riêng** là thử Maven 4.0.0-rc-7 theo hướng dẫn migration chính thức. Tại thời điểm tham khảo tháng 11/2026, Maven 4 vẫn là nhánh release candidate, yêu cầu JDK 17 để chạy; đừng biến thí nghiệm này thành bước release chính khi chưa có phê duyệt.
+A separate **sandbox-only** option is trying Maven 4.0.0-rc-7 per the official migration guide. At the reference time of November 2026, Maven 4 remains in release candidate status and requires JDK 17 to run; do not make this experiment part of the main release step without approval.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Hoàn thành bài, bạn có thể:
+Upon completing this lesson, you can:
 
-1. Phân biệt tương thích **Maven core ↔ plugin**, **Maven JVM/JDK ↔ plugin**, **project bytecode ↔ runtime** và **plugin dependencies ↔ application dependencies**.
-2. Thu baseline bằng `mvn -version`/`./mvnw -version`, `help:effective-pom`, active profiles, plugin execution logs và test reports.
-3. Pin Maven Wrapper, plugins và Java release target để lệnh chạy trên developer machine lẫn CI có thể tái lập.
-4. Tạo được Java 17 project có **unit tests, integration test và executable JAR**.
-5. Chạy `clean verify` và nhận biết Surefire chạy unit tests, Failsafe chạy integration tests ở các phases phù hợp.
-6. Thử plugin version mới bằng user property mà chưa sửa POM và chứng minh effective/executed version đúng như mong đợi.
-7. Thay một property trong POM sau khi thử nghiệm pass, kiểm tra `git diff` và tái chạy toàn bộ quality gate.
-8. Tạo compatibility matrix giữa JDK 17/21 và test-runner versions, không nhầm “matrix pass” với “production approved”.
-9. Chẩn đoán lỗi `UnsupportedClassVersionError`, `NoSuchMethodError`, JUnit provider mismatch, forked JVM failures, test discovery và plugin resolution.
-10. Kiểm các Maven core/build extensions và custom plugins trước khi thử Maven 4.
-11. Ghi báo cáo trước–sau có con số test thực, stdout cố định, dependencies, hash/artifact metadata và link CI job.
-12. Rollback bằng Git/Wrapper đúng scope, không xóa cache hoặc disable tests để “lấy màu xanh”.
+1. Distinguish compatibility across **Maven core ↔ plugin**, **Maven JVM/JDK ↔ plugin**, **project bytecode ↔ runtime**, and **plugin dependencies ↔ application dependencies**.
+2. Capture a baseline with `mvn -version`/`./mvnw -version`, `help:effective-pom`, active profiles, plugin execution logs, and test reports.
+3. Pin Maven Wrapper, plugins, and Java release target so builds reproduce identically across developer laptops and CI.
+4. Build a Java 17 project with **unit tests, an integration test, and an executable JAR**.
+5. Run `clean verify` and verify Surefire runs unit tests and Failsafe runs integration tests in their proper phases.
+6. Test a new plugin version via user property without editing the POM yet, proving the effective/executed version matches expectations.
+7. Change one property in the POM after the trial passes, inspect `git diff`, and re-run the entire quality gate.
+8. Build a compatibility matrix across JDK 17/21 and test-runner versions, without confusing "matrix pass" with "production approved."
+9. Diagnose `UnsupportedClassVersionError`, `NoSuchMethodError`, JUnit provider mismatches, forked JVM failures, test discovery, and plugin resolution issues.
+10. Audit Maven core/build extensions and custom plugins before trying Maven 4.
+11. Write a before–after report containing real test counts, fixed stdout, dependencies, hash/artifact metadata, and CI job links.
+12. Roll back cleanly via Git/Wrapper within scope, never deleting caches or disabling tests just to "get green."
 
-### Điều kiện pass của bài thực hành
+### Passing Criteria for the Practice Exercise
 
-Bản nâng cấp được chấp nhận khi **cùng source code và cùng môi trường trong phạm vi so sánh**:
+An upgrade is accepted when **under identical source code and comparable environments**:
 
-- Lệnh Maven xác nhận version đích thật được dùng.
-- `mvn clean verify` exit code **0** mà **không** dùng `-DskipTests` hoặc `-Dmaven.test.skip=true`.
-- Đúng **7 unit tests** và **1 integration test** được phát hiện/chạy, failures = 0, errors = 0, skipped = 0.
-- Executable JAR chạy đúng stdout: `TOTAL=33.75`.
-- Surefire/Failsafe reports tồn tại và được đọc, không dựa duy nhất vào dòng `BUILD SUCCESS`.
-- Project `pom.xml` chỉ có thay đổi được duyệt; POM effective/CLI logs cho thấy plugin versions đích.
-- CI chạy đủ job bắt buộc; không có cảnh báo regression hay release artifact khác thường chưa giải thích.
-- Đã ghi rollback path và quyết định **GO / NO-GO**.
+- Maven output confirms the target version was genuinely used.
+- `mvn clean verify` exits **0** **without** `-DskipTests` or `-Dmaven.test.skip=true`.
+- Exactly **7 unit tests** and **1 integration test** are discovered and executed, with failures = 0, errors = 0, skipped = 0.
+- The executable JAR runs with exact stdout: `TOTAL=33.75`.
+- Surefire/Failsafe reports exist and are inspected rather than relying solely on `BUILD SUCCESS`.
+- `pom.xml` contains only the approved edit; effective POM and CLI logs confirm target plugin versions.
+- CI runs all required jobs with no unexplained regression warnings or unexpected release artifact anomalies.
+- A rollback path and **GO / NO-GO** decision are documented.
 
-**Quan trọng:** các kết quả ghi trong README là **kỳ vọng từ mã mẫu**, không phải tuyên bố tác giả đã thực thi `mvn` trên máy của bạn. Hãy tạo và chạy project để thu actual evidence.
+**Important:** results written in this guide are **expectations from the sample code**, not a claim that the author ran `mvn` on your machine. Create and run the project to collect actual evidence.
 
 ---
 
-## 2. Bốn tầng tương thích phải phân biệt
+## 2. Four Compatibility Layers That Must Be Distinguished
 
 ~~~text
 CLI / Wrapper
       |
       v
-Maven core 3.9.x (JVM chạy Maven)
+Maven core 3.9.x (JVM running Maven)
       |
       +--> Maven plugins / build extensions / core extensions
       |       |
-      |       +--> Compiler Plugin (compile bytecode)
+      |       +--> Compiler Plugin (compiles bytecode)
       |       +--> Surefire Plugin (unit tests)
       |       +--> Failsafe Plugin (integration tests)
-      |       +--> Jar Plugin (package application)
+      |       +--> Jar Plugin (packages application)
       |
       +--> Project compile/test/runtime classpaths
                  |
@@ -69,68 +69,68 @@ Maven core 3.9.x (JVM chạy Maven)
                  +--> Runtime artifact
 ~~~
 
-### 2.1. Maven core ↔ Maven plugin
+### 2.1. Maven Core ↔ Maven Plugin
 
-Maven plugin là phần mềm có versions và minimum Maven requirements riêng. Một bản Compiler/Surefire Plugin mới không nhất thiết chạy được trên Maven cũ; plugin có thể dựa vào Maven API mà bản cũ thiếu. Kiểm **plugin-info/System Requirements** của **chính version định nâng**.
+Maven plugins are software with their own versions and minimum Maven requirements. A newer Compiler or Surefire Plugin may not run on an older Maven; plugins can depend on Maven APIs missing from older cores. Check **Plugin Details / System Requirements** for the **exact version being upgraded to**.
 
-Với kịch bản A:
+For Scenario A:
 
-- Surefire Plugin 3.5.4 và 3.5.5 đều nằm trong dòng plugin 3.5.x.
-- Trang Plugin Details của Surefire 3.5.5 ghi minimum Maven **3.6.3** và JDK **8**. Do đó Maven 3.9.x/JDK17 đáp ứng các mức tối thiểu ấy; **không** có nghĩa toàn bộ cấu hình của bạn chắc chắn tương thích.
-- Failsafe cùng họ plugin test execution; khi dùng cùng property, kiểm version và goal log **riêng** cho Failsafe.
+- Surefire Plugin 3.5.4 and 3.5.5 both belong to the 3.5.x plugin line.
+- Surefire 3.5.5's Plugin Details page lists minimum Maven **3.6.3** and JDK **8**. Thus Maven 3.9.x/JDK 17 satisfies those minimums; that **does not** guarantee your entire custom configuration is compatible.
+- Failsafe shares the test-execution plugin family; when using a shared property, verify both version and goal logs **separately** for Failsafe.
 
-### 2.2. JVM chạy Maven ↔ plugin bytecode
+### 2.2. JVM Running Maven ↔ Plugin Bytecode
 
-`mvn -version` cho Java runtime thực Maven đang dùng. Nếu một plugin được compile cho Java version cao hơn JVM ấy, bạn có thể gặp `UnsupportedClassVersionError` dù project khai `maven.compiler.release=17`.
+`mvn -version` shows the actual Java runtime Maven uses. If a plugin was compiled for a Java version higher than that JVM, you can hit `UnsupportedClassVersionError` even though the project sets `maven.compiler.release=17`.
 
-Maven 4.0.x yêu cầu chạy trên **JDK 17+**, nhưng project vẫn có thể target Java thấp hơn nếu plugin/toolchain hỗ trợ. JDK của Maven runtime và `--release` không phải một biến duy nhất.
+Maven 4.0.x requires **JDK 17+** to run, yet projects can still target older Java versions if plugins/toolchains support them. Maven's runtime JDK and `--release` are not the same variable.
 
-### 2.3. Compiler target ↔ runtime ứng dụng
+### 2.3. Compiler Target ↔ Application Runtime
 
-`maven.compiler.release=17` yêu cầu Compiler Plugin dùng `--release 17` phù hợp (với JDK ≥17) để giới hạn API/bytecode. Khi deploy trên Java17, cần bảo đảm classfile major version và mọi runtime dependency tương thích Java17.
+`maven.compiler.release=17` instructs Compiler Plugin to use `--release 17` (on JDK ≥17) to constrain API/bytecode. When deploying on Java 17, ensure classfile major versions and all runtime dependencies support Java 17.
 
-Để xem class-file version:
+To inspect class-file version:
 
 ~~~bash
 javap -verbose -classpath target/classes vn.example.upgrade.App
 ~~~
 
-Tìm `major version: 61` cho Java17 class. Đây là một kiểm tra **bytecode**, không phải bằng chứng JUnit tests đã chạy.
+Look for `major version: 61` for a Java 17 class. This is a **bytecode** check, not proof that JUnit tests ran.
 
-### 2.4. Plugin dependencies ↔ application dependencies
+### 2.4. Plugin Dependencies ↔ Application Dependencies
 
-Plugin có class realm riêng với plugin dependencies. `mvn dependency:tree` mô tả project dependency graph, không phải mọi JAR trong plugin realm.
+Plugins have isolated class realms with their own plugin dependencies. `mvn dependency:tree` shows the project dependency graph, not every JAR inside a plugin's realm.
 
-Nâng Surefire có thể thay test provider/fork/classloader behavior mà **không** đổi JUnit Jupiter version trong `<dependencies>`. Ngược lại nâng JUnit có thể ảnh hưởng tests dù Surefire giữ nguyên. Vì thế lab giữ JUnit version cố định khi so 3.5.4 → 3.5.5.
+Upgrading Surefire can change test provider, forking, or classloader behavior **without** changing the JUnit Jupiter version in `<dependencies>`. Conversely, upgrading JUnit can affect tests while Surefire stays fixed. Hence this lab pins JUnit constant when comparing 3.5.4 → 3.5.5.
 
 ---
 
-## 3. Quy trình an toàn gồm sáu cổng kiểm tra
+## 3. Six-Gate Safety Process
 
-| Gate | Hành động | Minh chứng phải lưu | Được đi tiếp khi |
+| Gate | Action | Evidence to retain | Proceed when |
 | --- | --- | --- | --- |
-| G0 — Scope | Chọn một trục nâng cấp, lập risk list | Ticket/PR, version current/target | Goal rõ, rollback rõ |
-| G1 — Baseline | Build sạch với version cũ | Maven/JDK, plugin versions, XML reports, JAR stdout | Baseline PASS |
-| G2 — Candidate | Thử version mới qua CLI hoặc branch | Effective POM, plugin execution log | Đúng artifact đích |
-| G3 — Verification | Run full `clean verify` + JAR smoke test | Unit/IT counts, exit codes, artifacts | Không regression |
-| G4 — Matrix | Test JDK/OS/profile/modules cần hỗ trợ | CI run IDs và failed logs | Required jobs PASS |
-| G5 — Promote | Pin version trong source, review, merge | Git diff, review, rollback tag/commit | GO được duyệt |
+| G0 — Scope | Pick one upgrade axis, list risks | Ticket/PR, current/target versions | Clear goal, clear rollback |
+| G1 — Baseline | Clean build on old version | Maven/JDK, plugin versions, XML reports, JAR stdout | Baseline PASSES |
+| G2 — Candidate | Test new version via CLI or branch | Effective POM, plugin execution log | Exact target artifact active |
+| G3 — Verification | Run full `clean verify` + JAR smoke test | Unit/IT counts, exit codes, artifacts | Zero regressions |
+| G4 — Matrix | Test supported JDKs/OSes/profiles/modules | CI run IDs and any failure logs | Required jobs PASS |
+| G5 — Promote | Pin version in source, review, merge | Git diff, review, rollback tag/commit | GO approved |
 
-Nếu G1 đã fail, nâng plugin có thể **che** hoặc **làm khác** lỗi cũ; không gọi candidate PASS khi không có baseline có thể so sánh.
+If G1 already fails, upgrading a plugin can **mask** or **alter** the pre-existing failure; never mark a candidate PASS without a comparable baseline.
 
-### 3.1. Chọn một thay đổi tại một thời điểm
+### 3.1. Change One Thing at a Time
 
-Không gộp Maven core 3.9.12→3.9.16, Surefire 3.5.4→3.5.5, JUnit 5→6 và JDK17→21 trong cùng một PR khi mục tiêu là xác định compatibility của một bước nâng cấp.
+Do not combine Maven core 3.9.12→3.9.16, Surefire 3.5.4→3.5.5, JUnit 5→6, and JDK 17→21 in one PR when the goal is evaluating compatibility of an upgrade step.
 
-Trường hợp nâng đồng thời Surefire và Failsafe **cùng version property** được xem là **một thay đổi của test-runner family** trong bài này. Nếu ứng dụng chỉ dùng Surefire, bạn có thể thử nâng riêng Surefire; nếu dùng Failsafe và có providers/plugins chung, việc giữ chúng cùng release line giúp giản lược phạm vi đối chiếu nhưng không bỏ kiểm chứng.
+Upgrading Surefire and Failsafe together via **the same version property** counts as **one test-runner family change** in this lesson. If your app only uses Surefire, test upgrading Surefire alone; if it uses Failsafe and shared providers/plugins, keeping them on the same release line simplifies comparison without skipping verification.
 
 ---
 
-## 4. Môi trường và cấu trúc project
+## 4. Environment and Project Structure
 
-Yêu cầu: Apache Maven **3.9.x**, JDK **17+**, truy cập Maven artifact repository được tổ chức tin cậy, Git (nếu dùng version control). Java source không yêu cầu external application dependencies ngoài test-only JUnit.
+Requirements: Apache Maven **3.9.x**, JDK **17+**, access to a trusted Maven artifact repository, Git (if using version control). Java sources need no external application dependencies beyond test-only JUnit.
 
-Tạo project:
+Create project:
 
 ~~~text
 maven-upgrade-lab/
@@ -144,13 +144,13 @@ maven-upgrade-lab/
         └── AppIT.java
 ~~~
 
-**Năm file bắt buộc**: một POM, hai classes chính, một unit-test class, một integration-test class.
+**Five mandatory files**: one POM, two main classes, one unit-test class, and one integration-test class.
 
-Wrapper files, CI workflow và báo cáo chỉ được bổ sung **ở các bước sau**. Bạn không cần Maven Wrapper được cài sẵn để build năm file này.
+Wrapper files, CI workflow, and reports are added **only in later steps**. You do not need Maven Wrapper pre-installed to build these five files.
 
 ---
 
-## 5. pom.xml baseline đầy đủ
+## 5. Complete Baseline `pom.xml`
 
 File `maven-upgrade-lab/pom.xml`:
 
@@ -265,33 +265,33 @@ File `maven-upgrade-lab/pom.xml`:
 </project>
 ~~~
 
-### 5.1. Vì sao dùng property cho hai test plugins?
+### 5.1. Why Use a Property for Both Test Plugins?
 
-Cả Surefire và Failsafe đọc `${surefire.version}` (sau khi POM được lưu, nội dung thật phải là cú pháp Maven property với ký tự dollar). Điều này cho phép thử:
+Both Surefire and Failsafe read `${surefire.version}` (once saved in the POM, the real content uses Maven property dollar syntax). This enables testing:
 
 ~~~bash
 mvn "-Dsurefire.version=3.5.5" clean verify
 ~~~
 
-Nếu CLI user property thắng model interpolation theo Maven invocation, effective POM sẽ dùng 3.5.5 cho cả hai test plugins. **Phải xác minh bằng effective POM và log**, không chỉ tin vào lệnh `-D` đã được gõ.
+When the CLI user property overrides model interpolation in the Maven invocation, the effective POM picks up 3.5.5 for both test plugins. **Always confirm via effective POM and logs**, rather than blindly trusting a typed `-D` flag.
 
-### 5.2. Vì sao pin các plugin còn lại?
+### 5.2. Why Pin the Remaining Plugins?
 
-Clean/Resources/Compiler/Jar/Enforcer được cố định để thay đổi test plugin không đồng thời đổi build tools khác. Các plugins có release cycle độc lập, nên version trong POM là **fixture** chứ không phải guarantee chúng đều mới nhất.
+Clean, Resources, Compiler, Jar, and Enforcer are pinned so changing the test plugin does not simultaneously swap out other build tools. Plugins have independent release cycles, so versions in the POM act as a **fixture** rather than guaranteeing they are the latest.
 
-### 5.3. Vì sao đặt Maven/Java Enforcer?
+### 5.3. Why Include Maven/Java Enforcer?
 
-`requireMavenVersion=[3.9,4.0)` giữ thử nghiệm chính trong Maven3.9.x; `requireJavaVersion=[17,)` yêu cầu Maven JVM Java17+. Khi thử Maven4, rule cố ý fail: phải chỉnh compatibility policy trên **nhánh riêng được duyệt**, không dùng skip enforcer trên release CI để lách gate.
+`requireMavenVersion=[3.9,4.0)` keeps primary testing on Maven 3.9.x; `requireJavaVersion=[17,)` requires a Java 17+ Maven JVM. When testing Maven 4, the rule intentionally fails: adjust compatibility policy on a **dedicated approved branch**, rather than skipping Enforcer on release CI to bypass the gate.
 
-### 5.4. Vì sao có Failsafe?
+### 5.4. Why Include Failsafe?
 
-Surefire mặc định phát hiện các unit tests tên `*Test.java`. Failsafe mặc định phát hiện integration tests như `*IT.java` và có hai goals quan trọng: `failsafe:integration-test` để chạy và `failsafe:verify` để báo trạng thái cuối. Maven lifecycle `verify` bao gồm chúng khi plugin được bind.
+Surefire discovers `*Test.java` unit tests by default. Failsafe discovers `*IT.java` integration tests by default and provides two vital goals: `failsafe:integration-test` to run them and `failsafe:verify` to report the final status. The Maven `verify` lifecycle includes them when bound.
 
-**Không chỉ gọi `mvn integration-test` rồi kết luận thành công**: với Failsafe, goal `verify` mới hoàn tất việc đánh giá test results và fail build phù hợp.
+**Never run only `mvn integration-test` and declare success**: with Failsafe, the `verify` goal completes result evaluation and fails the build appropriately.
 
 ---
 
-## 6. Checkout.java: business logic độc lập, test được
+## 6. `Checkout.java`: Independent, Testable Business Logic
 
 File `src/main/java/vn/example/upgrade/Checkout.java`:
 
@@ -335,21 +335,21 @@ public final class Checkout {
 }
 ~~~
 
-**Quy tắc của demo:**
+**Demo rules:**
 
-- Không nhận giá hoặc số lượng âm.
-- Discount là tỷ lệ từ 0 đến 1, kể cả biên.
-- Tính với `BigDecimal`, không dùng `double` cho tiền.
-- Chỉ làm tròn **một lần cuối** với `HALF_UP` về hai chữ số thập phân.
+- Rejects negative price or quantity.
+- Discount is a ratio from 0 to 1, inclusive.
+- Calculates with `BigDecimal`, never `double` for money.
+- Rounds **once at the end** using `HALF_UP` to two decimal places.
 - `total(12.50, 3, 0.10) = 33.75`.
 - `total(1.005, 1, 0) = 1.01`.
 - `total(4.99, 0, 0) = 0.00`.
 
-Bài không xử lý thuế, tiền tệ nhiều loại hoặc quy tắc làm tròn ngân hàng của sản phẩm thực; đây là fixture test deterministic để **đo compatibility**.
+This lesson does not handle taxes, multiple currencies, or real banking rounding rules; it is a deterministic test fixture to **measure compatibility**.
 
 ---
 
-## 7. App.java: smoke test đầu ra của JAR
+## 7. `App.java`: JAR Output Smoke Test
 
 File `src/main/java/vn/example/upgrade/App.java`:
 
@@ -376,25 +376,25 @@ public final class App {
 }
 ~~~
 
-Khi compile/package thành công, chạy JAR:
+Once compiled and packaged, run the JAR:
 
 ~~~bash
 java -jar target/maven-upgrade-lab-1.0.0.jar
 ~~~
 
-**Stdout chính xác từ App.main**, một dòng:
+**Exact stdout from `App.main`**, single line:
 
 ~~~text
 TOTAL=33.75
 ~~~
 
-Dòng có newline cuối do `println`. POM dùng Maven JAR Plugin gắn `Main-Class: vn.example.upgrade.App`. App chỉ dùng Java standard library; không cần ứng dụng runtime JAR phụ.
+A trailing newline comes from `println`. The POM uses Maven JAR Plugin to set `Main-Class: vn.example.upgrade.App`. The app uses only the Java standard library; no extra runtime JARs are needed.
 
-Đây là signal độc lập với test provider: nếu unit tests pass nhưng `java -jar` fail, nâng cấp build chưa đủ.
+This is a signal independent of the test provider: if unit tests pass yet `java -jar` fails, the build upgrade is incomplete.
 
 ---
 
-## 8. CheckoutTest.java: bảy unit tests phát hiện bằng Surefire
+## 8. `CheckoutTest.java`: Seven Unit Tests Discovered by Surefire
 
 File `src/test/java/vn/example/upgrade/CheckoutTest.java`:
 
@@ -460,13 +460,13 @@ class CheckoutTest {
 }
 ~~~
 
-Có **đúng bảy phương thức `@Test`**. Test naming `CheckoutTest` phù hợp Surefire default include pattern. Chúng không dùng clock, network hoặc global state; tiện để so hai test plugin versions.
+There are **exactly seven `@Test` methods**. The `CheckoutTest` name matches Surefire's default include pattern. They use no clock, network, or global state, making them ideal for comparing two test-plugin versions.
 
-**Chú ý:** `BigDecimal.equals` so cả scale; các assertions mong trả về scale 2 vì `setScale(2, HALF_UP)`. Nếu bạn thay logic sang `stripTrailingZeros`, kết quả số học có thể vẫn bằng nhưng tests sẽ fail. Đó là regression có ý nghĩa với contract của demo.
+**Note:** `BigDecimal.equals` compares scale too; assertions expect scale 2 from `setScale(2, HALF_UP)`. Switching the logic to `stripTrailingZeros` might preserve numerical value yet break tests. That is a meaningful regression under this demo's contract.
 
 ---
 
-## 9. AppIT.java: integration test kiểm packaged JAR thực sự chạy
+## 9. `AppIT.java`: Integration Test Proving the Packaged JAR Actually Runs
 
 File `src/test/java/vn/example/upgrade/AppIT.java`:
 
@@ -524,27 +524,27 @@ class AppIT {
 }
 ~~~
 
-**Tại sao là integration test thay vì unit test?**
+**Why is this an integration test rather than a unit test?**
 
-Test này không chỉ gọi `App.message()` trong cùng JVM; nó:
+Instead of just calling `App.message()` in the same JVM, this test:
 
-1. Kiểm JAR đã tồn tại sau `package`.
-2. Dùng Java executable của JVM test hiện tại tạo **process con**.
-3. Gọi `java -jar` thật.
-4. Kiểm exit code 0 và toàn bộ stdout (sau `strip()`).
-5. Fail khi process treo quá 15 giây.
+1. Verifies the JAR exists after `package`.
+2. Uses the current test JVM's Java binary to spawn a **child process**.
+3. Runs `java -jar` for real.
+4. Verifies exit code 0 and full stdout (after `strip()`).
+5. Fails if the process hangs past 15 seconds.
 
-Tên `AppIT` phù hợp default Failsafe include patterns và **không** thuộc default Surefire `*Test` pattern. Với `mvn clean verify`, Maven JAR Plugin đóng gói ở `package` trước khi Failsafe integration-test goal chạy.
+`AppIT` matches default Failsafe include patterns and **does not** match Surefire's `*Test` pattern. Under `mvn clean verify`, Maven JAR Plugin packages in `package` before Failsafe's `integration-test` goal executes.
 
-Nếu môi trường CI không cho phép spawn subprocess, đừng đổi test thành skip rồi công bố tương thích: ghi rõ restriction, điều chỉnh runner/policy hoặc thiết kế một IT phù hợp mà vẫn xác thực packaging.
+If a CI environment forbids spawning subprocesses, never skip the test and claim compatibility: document the restriction, adjust runner/policy, or design a compatible IT that still validates packaging.
 
-**Không nên gọi `mvn test` để xác minh AppIT:** phase `test` chưa tới Failsafe integration-test; yêu cầu `verify` mới bao phủ tất cả.
+**Do not run `mvn test` to verify `AppIT`:** `test` stops before Failsafe `integration-test`; `verify` is required to cover everything.
 
 ---
 
-## 10. Chạy baseline trước khi nâng
+## 10. Running the Baseline Before Upgrading
 
-Từ thư mục root chứa POM, chạy:
+From the root directory containing the POM, run:
 
 ~~~bash
 mvn -version
@@ -553,7 +553,7 @@ javac -version
 mvn -B -ntp clean verify
 ~~~
 
-Nếu Maven3.9.x, JDK17+, repositories và môi trường cho phép ProcessBuilder, dự kiến:
+With Maven 3.9.x, JDK 17+, working repositories, and an environment permitting `ProcessBuilder`, expect:
 
 ~~~text
 Tests run: 7, Failures: 0, Errors: 0, Skipped: 0
@@ -561,21 +561,21 @@ Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ~~~
 
-Các dòng chỉ là **mẫu kết quả hai test plugins**, không phải nguyên văn toàn bộ build log. Chúng có thể được in cùng nhiều lines khác; kiểm tên test classes và reports để biết **7 unit + 1 integration**.
+These lines are **sample output from the two test plugins**, not a verbatim full build log. They appear alongside many other log lines; check test class names and reports to confirm **7 unit + 1 integration**.
 
-Tiếp tục:
+Continue:
 
 ~~~bash
 java -jar target/maven-upgrade-lab-1.0.0.jar
 ~~~
 
-Stdout kỳ vọng:
+Expected stdout:
 
 ~~~text
 TOTAL=33.75
 ~~~
 
-### 10.1. Xem reports thay vì chỉ nhìn console
+### 10.1. Inspecting Reports Instead of Looking Only at the Console
 
 Surefire:
 
@@ -594,14 +594,14 @@ target/failsafe-reports/
     failsafe-summary.xml
 ~~~
 
-Tên artifacts phụ thuộc plugin/report configuration, nhưng các paths trên là **default patterns dự kiến** khi plugin ghi reports. Kiểm XML attributes `tests`, `errors`, `failures`, `skipped`, không chỉ dòng success.
+Artifact names depend on plugin/report config, though these paths are the **expected default patterns** when reports are written. Inspect XML attributes `tests`, `errors`, `failures`, and `skipped`, not just the `success` line.
 
-### 10.2. Ghi baseline vào một bảng
+### 10.2. Recording the Baseline in a Table
 
 | Field | Baseline expected | Evidence |
 | --- | --- | --- |
-| Maven runtime | 3.9.x thực tế | `mvn -version` |
-| Maven JVM | JDK17+ thực tế | Maven version output |
+| Maven runtime | Actual 3.9.x | `mvn -version` |
+| Maven JVM | Actual JDK 17+ | Maven version output |
 | Surefire | 3.5.4 | POM property, execution log |
 | Failsafe | 3.5.4 | POM property, execution log |
 | JUnit Jupiter | 5.11.4 | POM/effective test dependencies |
@@ -610,13 +610,13 @@ Tên artifacts phụ thuộc plugin/report configuration, nhưng các paths trê
 | Unit tests | 7 / 0 fail | Surefire XML |
 | Integration tests | 1 / 0 fail | Failsafe XML |
 | App stdout | `TOTAL=33.75` | `java -jar` |
-| CI JDK/OS | Đo thực tế | CI job |
+| CI JDK/OS | Actually measured | CI job |
 
-Các giá trị plugin là của **fixture POM**, không phải kết quả đo môi trường. Khi nộp bài, thay giá trị “thực tế” bằng output từ terminal/CI.
+Plugin versions come from the **fixture POM**, not environment measurements. When submitting, fill in "actual" fields with outputs from your terminal/CI.
 
-### 10.3. Git baseline
+### 10.3. Git Baseline
 
-Nếu đây là repository có Git:
+If this is a Git repository:
 
 ~~~bash
 git status --short
@@ -625,13 +625,13 @@ git add pom.xml src
 git commit -m "Add reproducible Maven upgrade baseline"
 ~~~
 
-Nếu chỉ là thư mục chưa `git init`, các lệnh Git sẽ fail; bạn có thể chạy `git init` và cấu hình identity theo quy trình của team. Không chạy `git push` tự động, không commit credentials.
+If the folder has not run `git init`, Git commands will fail; initialize Git and configure identity per your team's workflow. Do not auto-`git push` or commit credentials.
 
 ---
 
-## 11. Cài và pin Maven Wrapper (tùy chọn nhưng nên dùng cho team)
+## 11. Installing and Pinning Maven Wrapper (Optional, Recommended for Teams)
 
-Dùng Maven CLI đang hoạt động **một lần** để thêm Wrapper:
+Use the working Maven CLI **once** to add the Wrapper:
 
 ~~~bash
 mvn -N org.apache.maven.plugins:maven-wrapper-plugin:3.3.4:wrapper \
@@ -639,16 +639,16 @@ mvn -N org.apache.maven.plugins:maven-wrapper-plugin:3.3.4:wrapper \
   "-Dtype=only-script"
 ~~~
 
-Maven Wrapper Plugin 3.3.4 có goal `wrapper:wrapper`; `-Dmaven` chọn Maven version và `-Dtype=only-script` chọn bản wrapper scripts không cần `maven-wrapper.jar`. Đây là lệnh **sửa project bằng cách tạo/cập nhật Wrapper files**; chỉ chạy trong repo/branch sandbox được phép.
+Maven Wrapper Plugin 3.3.4 provides `wrapper:wrapper`; `-Dmaven` selects the Maven version and `-Dtype=only-script` generates wrapper scripts needing no `maven-wrapper.jar`. This command **modifies the project by generating/updating Wrapper files**; run it only in an authorized repo/sandbox branch.
 
-Sau đó:
+Next:
 
 ~~~bash
 ./mvnw -version
 ./mvnw -B -ntp clean verify
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 mvn.cmd -N org.apache.maven.plugins:maven-wrapper-plugin:3.3.4:wrapper "-Dmaven=3.9.12" "-Dtype=only-script"
@@ -656,37 +656,37 @@ mvn.cmd -N org.apache.maven.plugins:maven-wrapper-plugin:3.3.4:wrapper "-Dmaven=
 .\mvnw.cmd -B -ntp clean verify
 ~~~
 
-**Phải kiểm `./mvnw -version` thực in 3.9.12.** Đọc `.mvn/wrapper/maven-wrapper.properties` và bảo đảm distribution URL từ nguồn tin cậy. Thêm checksum SHA-256 do publisher chính thức xác nhận, không tự bịa `distributionSha256Sum`.
+**Verify `./mvnw -version` actually prints 3.9.12.** Read `.mvn/wrapper/maven-wrapper.properties` and confirm `distributionUrl` uses a trusted origin. Add the official publisher's SHA-256 checksum if required; never fabricate `distributionSha256Sum`.
 
-### 11.1. Tại sao phải dùng cùng launcher?
+### 11.1. Why Use the Same Launcher?
 
-Nếu baseline chạy `mvn` nhưng candidate chạy `./mvnw`, bạn đã thay cả Maven distribution lẫn plugin version mà không để ý. Để so plugin A, **dùng cùng launcher** trước và sau. Để so Maven core B, **giữ nguyên plugin versions**.
+If baseline ran `mvn` while candidate ran `./mvnw`, you inadvertently changed both the Maven distribution and the plugin version. When testing plugin A, **use the same launcher** before and after. When testing Maven core B, **keep plugin versions unchanged**.
 
-### 11.2. Wrapper không tự pin JDK
+### 11.2. Wrapper Does Not Pin the JDK
 
-Wrapper quản lý Maven distribution nhưng JDK chạy Maven vẫn do launcher/`JAVA_HOME`/CI setup cung cấp. Vì vậy lưu cả Maven và Java runtime từ wrapper output.
+The Wrapper manages the Maven distribution, while the JDK running Maven still comes from the launcher/`JAVA_HOME`/CI setup. Always record both Maven and Java runtimes from Wrapper output.
 
 ---
 
-## 12. Kịch bản A: thử plugin 3.5.5 mà chưa sửa POM
+## 12. Scenario A: Testing Plugin 3.5.5 Without Editing the POM Yet
 
-Giữ nguyên Maven core/JDK và source. Dùng cùng launcher đã chọn. Nếu bạn không cài Wrapper, thay `./mvnw` bằng `mvn` **ở tất cả các lệnh**.
+Keep Maven core, JDK, and source constant. Use the exact same launcher. If you did not install the Wrapper, replace `./mvnw` with `mvn` **in every command**.
 
-Chạy baseline lại qua Wrapper:
+Re-run baseline through the Wrapper:
 
 ~~~bash
 ./mvnw -B -ntp clean verify
 ~~~
 
-Rồi candidate bằng Maven user property:
+Then run the candidate using a Maven user property:
 
 ~~~bash
 ./mvnw -B -ntp "-Dsurefire.version=3.5.5" clean verify
 ~~~
 
-Trong POM, cả Surefire và Failsafe tham chiếu `${surefire.version}`. Maven user properties từ CLI được sử dụng trong model interpolation; **vẫn phải xác minh** plugin versions hiện trong effective POM và actual build logs. Nếu POM thực của bạn khai literal version trực tiếp hoặc parent/child override, cờ này có thể không thay đúng plugin.
+In the POM, both Surefire and Failsafe reference `${surefire.version}`. CLI user properties take effect during model interpolation; **still verify** the plugin versions inside the effective POM and actual build logs. If your real POM hardcodes literal versions or overrides them in a parent/child, this flag may not swap the right plugin.
 
-### 12.1. Kiểm versions hiệu lực
+### 12.1. Checking Effective Versions
 
 ~~~bash
 ./mvnw "-Dsurefire.version=3.5.5" \
@@ -694,25 +694,25 @@ Trong POM, cả Surefire và Failsafe tham chiếu `${surefire.version}`. Maven 
   -Doutput=target/effective-pom-candidate.xml
 ~~~
 
-Mở file và tìm:
+Open the file and verify:
 
 ~~~xml
 <artifactId>maven-surefire-plugin</artifactId>
 <version>3.5.5</version>
 ~~~
 
-và:
+and:
 
 ~~~xml
 <artifactId>maven-failsafe-plugin</artifactId>
 <version>3.5.5</version>
 ~~~
 
-Đây là **đoạn mong đợi** trong effective POM, có thể có khoảng trắng/other XML fields. Đọc cả hai, không chỉ Compiler/JUnit hoặc `pom.xml` ban đầu.
+These are **expected excerpts** in the effective POM, possibly alongside whitespace or other XML elements. Verify both, not merely Compiler/JUnit or the raw `pom.xml`.
 
-### 12.2. Kiểm actual execution
+### 12.2. Checking Actual Execution
 
-Trong build log candidate, tìm:
+In the candidate build log, look for:
 
 ~~~text
 --- surefire:3.5.5:test (...) @ maven-upgrade-lab ---
@@ -720,75 +720,75 @@ Trong build log candidate, tìm:
 --- failsafe:3.5.5:verify (...) @ maven-upgrade-lab ---
 ~~~
 
-Đây là **dạng log minh họa**, không phải output literal. Version ở CLI chưa đủ nếu execution log vẫn cho thấy bản cũ.
+This is an **illustrative log pattern**, not literal verbatim output. Having the version on the CLI is not enough if execution logs still show the old version.
 
-### 12.3. So test results
+### 12.3. Comparing Test Results
 
-Candidate chỉ pass khi:
+The candidate passes only when:
 
-- Unit tests **7** và integration test **1**.
-- Không có skipped tests.
-- Không có test failures/errors.
-- JAR smoke test in `TOTAL=33.75`.
-- Plugin versions thực sự là 3.5.5 cho cả hai.
-- Không có cảnh báo/behavior mới chưa giải thích.
+- **7** unit tests and **1** integration test run.
+- Zero skipped tests.
+- Zero test failures/errors.
+- JAR smoke test prints `TOTAL=33.75`.
+- Both plugin versions are genuinely 3.5.5.
+- No unexplained new warnings or behavioral changes appear.
 
-### 12.4. Vì sao chọn 3.5.5 chứ không “nâng luôn mới nhất”?
+### 12.4. Why Pick 3.5.5 Instead of "Always Upgrading to the Latest"?
 
-Đây là bài tập nâng cấp **có kiểm soát** từ 3.5.4 → 3.5.5 để so cùng một plugin family và dễ rollback. Bản mới hơn có thể tồn tại vào thời điểm bạn làm lab. Trong dự án thật, chọn **target đáp ứng security/compatibility policy**, đọc release notes và chạy lại cùng gates; không khẳng định 3.5.5 là newest.
+This is a **controlled** upgrade exercise from 3.5.4 → 3.5.5 to compare within one plugin family with easy rollback. Newer releases may exist by the time you do this lab. In real projects, pick **a target satisfying security/compatibility policies**, read release notes, and re-run all gates; do not assume 3.5.5 is the newest.
 
 ---
 
-## 13. Chốt nâng cấp plugin trong source
+## 13. Finalizing the Plugin Upgrade in Source
 
-Sau khi candidate pass và được review, đổi **một dòng** trong POM:
+Once the candidate passes and is reviewed, change **one line** in the POM:
 
 ~~~diff
 -        <surefire.version>3.5.4</surefire.version>
 +        <surefire.version>3.5.5</surefire.version>
 ~~~
 
-Không đổi `junit.jupiter.version`, Compiler/Jar, Maven core hoặc application code trong PR này.
+Do not change `junit.jupiter.version`, Compiler/Jar, Maven core, or application code in this PR.
 
-Kiểm diff:
+Inspect the diff:
 
 ~~~bash
 git diff --check
 git diff -- pom.xml
 ~~~
 
-Chạy **không còn CLI override** để chứng minh source POM mới tự chứa version:
+Run **without any CLI override** to prove the updated source POM carries the version itself:
 
 ~~~bash
 ./mvnw -B -ntp clean verify
 java -jar target/maven-upgrade-lab-1.0.0.jar
 ~~~
 
-Kiểm output unit/IT/XML/effective POM như trước. Nếu có Maven Wrapper và repo Git, add/commit đúng files đã review; không commit `target` hoặc local repository/cache.
+Check unit/IT/XML/effective POM outputs as before. If using Maven Wrapper and Git, stage/commit only the reviewed files; never commit `target` or local repositories/caches.
 
-### 13.1. Baseline/candidate report mẫu
+### 13.1. Sample Baseline/Candidate Report
 
-| Tiêu chí | Before | After | Kết luận |
+| Criterion | Before | After | Verdict |
 | --- | --- | --- | --- |
-| Maven core | 3.9.12 | 3.9.12 | Giữ nguyên |
-| Maven JVM JDK | 17, cùng vendor | 17, cùng vendor | Giữ nguyên |
-| Compiler Plugin | 3.14.1 | 3.14.1 | Giữ nguyên |
-| Surefire Plugin | 3.5.4 | 3.5.5 | Thay có chủ đích |
-| Failsafe Plugin | 3.5.4 | 3.5.5 | Thay cùng family |
-| JUnit Jupiter | 5.11.4 | 5.11.4 | Giữ nguyên |
-| Unit tests | 7/0 fail | 7/0 fail | PASS nếu đã đo |
-| Integration tests | 1/0 fail | 1/0 fail | PASS nếu đã đo |
-| App stdout | `TOTAL=33.75` | `TOTAL=33.75` | PASS nếu đã đo |
+| Maven core | 3.9.12 | 3.9.12 | Unchanged |
+| Maven JVM JDK | 17, same vendor | 17, same vendor | Unchanged |
+| Compiler Plugin | 3.14.1 | 3.14.1 | Unchanged |
+| Surefire Plugin | 3.5.4 | 3.5.5 | Intentionally changed |
+| Failsafe Plugin | 3.5.4 | 3.5.5 | Changed in same family |
+| JUnit Jupiter | 5.11.4 | 5.11.4 | Unchanged |
+| Unit tests | 7/0 fail | 7/0 fail | PASS if measured |
+| Integration tests | 1/0 fail | 1/0 fail | PASS if measured |
+| App stdout | `TOTAL=33.75` | `TOTAL=33.75` | PASS if measured |
 
-**Đây là bảng kỳ vọng của fixture, không phải kết quả CI đã đo.** Nếu actual data khác, thay bằng số thực và đánh dấu fail/warning phù hợp.
+**This is the fixture's expected table, not measured CI results.** When actual data differs, record actual numbers and flag failures/warnings accordingly.
 
 ---
 
-## 14. Kịch bản B: nâng Maven Wrapper 3.9.12 → 3.9.16
+## 14. Scenario B: Upgrading Maven Wrapper 3.9.12 → 3.9.16
 
-**Bắt đầu từ baseline riêng hoặc branch khác**, giữ nguyên Surefire/Failsafe versions. Nếu đã hoàn thành A, bạn có thể chọn baseline A đã approve rồi **chỉ** đổi Maven core; báo rõ phạm vi khác, không trộn hai kết quả để tuyên bố một thí nghiệm đơn biến.
+**Start from a separate baseline or branch**, keeping Surefire/Failsafe versions constant. If you already completed A, you can use approved baseline A and **change only** Maven core; state the scope difference clearly instead of mixing both changes and calling it a single-variable test.
 
-Maven 3.9.16 là một release chính thức trong dòng 3.9.x. Maven Wrapper Plugin có thể tạo/update scripts/properties theo Maven version:
+Maven 3.9.16 is an official release in the 3.9.x line. Maven Wrapper Plugin updates scripts/properties to that Maven version:
 
 ~~~bash
 mvn -N org.apache.maven.plugins:maven-wrapper-plugin:3.3.4:wrapper \
@@ -796,9 +796,9 @@ mvn -N org.apache.maven.plugins:maven-wrapper-plugin:3.3.4:wrapper \
   "-Dtype=only-script"
 ~~~
 
-Nếu hệ thống có yêu cầu đặc biệt về checksum/Wrapper type, phải theo policy đó. Không ghi đè bản Wrapper của repo production trước khi được approve.
+If your system has specific requirements for checksums or Wrapper type, follow that policy. Never overwrite a production repo's Wrapper before approval.
 
-Sau đó:
+Next:
 
 ~~~bash
 ./mvnw -version
@@ -806,49 +806,49 @@ Sau đó:
 java -jar target/maven-upgrade-lab-1.0.0.jar
 ~~~
 
-`./mvnw -version` phải in Maven **3.9.16**. Nếu không, rollback/điều tra launcher thay vì ghi kết quả “Maven core upgraded”.
+`./mvnw -version` must print Maven **3.9.16**. Otherwise roll back and debug the launcher instead of reporting "Maven core upgraded."
 
-### 14.1. Điều không được đổi cùng lúc
+### 14.1. What Must Not Change Simultaneously
 
 - JDK major/vendor.
 - Test plugin versions.
-- Parent POM và dependencies.
+- Parent POM and dependencies.
 - Build extensions / core extensions.
-- Java source hoặc Surefire test includes.
+- Java source or Surefire test includes.
 - Enforcer policy.
 
-Nếu vì tính tương thích cần thay thêm một thành phần, tách thành **thay đổi thứ hai có lý do riêng**, ghi dependency/risk và chạy lại baseline mới.
+If compatibility requires changing another component, split it into a **second change with its own rationale**, document the dependency/risk, and establish a fresh baseline.
 
-### 14.2. Chi phí khởi động/bộ nhớ có thể thay đổi
+### 14.2. Startup Time and Memory Usage Can Shift
 
-Maven core release có thể thay Resolver/classloading/plugin validation behavior. Tăng/giảm thời gian build hoặc downloads không tự là regression chức năng; đo warm-cache/cold-cache trong môi trường được kiểm soát. Đừng so một lần chạy với repo trống và một lần chạy có cache rồi kết luận version mới nhanh/chậm.
+A Maven core release can change Resolver, classloading, or plugin validation behavior. Faster/slower build times or download changes are not automatically functional regressions; measure warm-cache vs. cold-cache in controlled environments. Never compare an empty-repo run against a warm-cache run and declare the new version faster or slower.
 
-### 14.3. So output JAR hash một cách cẩn thận
+### 14.3. Comparing Output JAR Hashes Carefully
 
-Hai JAR có thể khác byte-level do timestamps/metadata mặc dù class behavior giống nhau. Kiểm:
+Two JARs can differ byte-for-byte due to timestamps/metadata even when class behavior is identical. Check:
 
 ~~~bash
 jar tf target/maven-upgrade-lab-1.0.0.jar
 java -jar target/maven-upgrade-lab-1.0.0.jar
 ~~~
 
-Nếu yêu cầu **byte-identical/reproducible build**, phải pin timestamps và plugin packaging inputs, sau đó kiểm hash bằng `sha256sum` hoặc công cụ tương đương. Lab cơ bản yêu cầu **behavior + tests + manifest/classfile**; không bắt buộc hash toàn JAR trùng nếu chưa thiết lập reproducibility.
+If **byte-identical/reproducible builds** are required, pin timestamps and plugin packaging inputs, then check hashes with `sha256sum` or an equivalent tool. The baseline lab requires **behavior + tests + manifest/classfile**; matching full JAR hashes are not required unless reproducibility is configured.
 
 ---
 
-## 15. Mở rộng: thử Maven 4 release candidate trong nhánh riêng
+## 15. Extension: Trying Maven 4 Release Candidate on a Separate Branch
 
-Apache Maven hướng dẫn migration theo các giai đoạn:
+Apache Maven guides migrations in phases:
 
-1. **Prepare:** build xanh trên Maven3 hiện hành và nâng plugins đến bản tương thích Maven3.
-2. **Test:** thử Maven4 trên JDK17+ song song, sửa tối thiểu vấn đề tương thích.
-3. **Migrate:** chỉ sau khi thành công mới cân nhắc features riêng Maven4 như POM model 4.1.0.
+1. **Prepare:** keep the build green on current Maven 3 and upgrade plugins to Maven 3–compatible releases.
+2. **Test:** test Maven 4 on JDK 17+ alongside, fixing minimal compatibility issues.
+3. **Migrate:** only afterward consider Maven 4–specific features like POM model 4.1.0.
 
-Tại thời điểm tham khảo tháng 11/2026, Maven 4.0.0-rc-7 đã được phát hành, **chưa phải GA**; Maven3.9.16 vẫn là ví dụ baseline ổn định trong lab. Luôn đối chiếu trang Apache Maven Releases khi làm bài ở ngày khác.
+At the reference date of November 2026, Maven 4.0.0-rc-7 has been released, **not yet GA**; Maven 3.9.16 remains the stable baseline example in this lab. Always check the Apache Maven Releases page if working on a later date.
 
-### 15.1. Vì sao POM mẫu hiện tại sẽ fail trên Maven4?
+### 15.1. Why Does the Sample POM Fail on Maven 4?
 
-POM cố ý có:
+The POM intentionally specifies:
 
 ~~~xml
 <requireMavenVersion>
@@ -856,37 +856,37 @@ POM cố ý có:
 </requireMavenVersion>
 ~~~
 
-Range này chặn Maven4. Nếu muốn đánh giá RC, tạo **branch thử nghiệm** và thay rule có kiểm soát, không dùng `-Denforcer.skip=true` rồi công bố production compatible.
+This range blocks Maven 4. To evaluate the RC, create an **experimental branch** and update the rule intentionally; never pass `-Denforcer.skip=true` and claim production compatibility.
 
-### 15.2. Cần kiểm trước Maven4
+### 15.2. What to Check Before Maven 4
 
-- Maven4 chạy trên Java17+.
-- Maven4 core/repository/plugin API compatibility.
-- Compiler, Surefire/Failsafe, Jar, resources, clean, Enforcer requirements.
-- Core extensions trong `.mvn/extensions.xml` và những extension inject từ Maven home.
-- Build extensions trong POM hoặc plugin `<extensions>true</extensions>`.
-- Parent/child POM inheritance, profiles, dependency management.
-- Plugin misconfigurations: duplicate plugin declarations, removed properties/legacy lifecycle phase bindings.
-- Install/deploy defaults thay đổi, đặc biệt `installAtEnd`/`deployAtEnd` theo migration guide.
-- POM `modelVersion 4.1.0` không bắt buộc ngay để thử Maven4 với project model 4.0.0; chỉ dùng khi cần Maven4-specific features.
-- Full reactor, site/reporting, custom plugin goals và deploy staging chứ không chỉ `mvn test`.
+- Maven 4 running on Java 17+.
+- Maven 4 core/repository/plugin API compatibility.
+- Compiler, Surefire/Failsafe, Jar, Resources, Clean, and Enforcer requirements.
+- Core extensions in `.mvn/extensions.xml` and extensions injected from Maven home.
+- Build extensions in POM or plugins with `<extensions>true</extensions>`.
+- Parent/child POM inheritance, profiles, and dependency management.
+- Plugin misconfigurations: duplicate plugin declarations, removed properties, or legacy lifecycle phase bindings.
+- Changed install/deploy defaults, especially `installAtEnd`/`deployAtEnd` per the migration guide.
+- POM `modelVersion 4.1.0` is not required right away to test Maven 4 on a 4.0.0 project model; adopt it only when Maven 4–specific features are needed.
+- Full reactor, site/reporting, custom plugin goals, and staging deploy rather than just `mvn test`.
 
-**Không cài RC trực tiếp lên release CI** nếu team chưa duyệt; chạy sandbox/matrix riêng. Maven4 có thể đòi plugin versions khác khi plugin 3.x không compatible; xử lý từng plugin với release notes.
+**Never put an RC directly on release CI** without team approval; use a separate sandbox/matrix. Maven 4 may require newer plugin versions when 3.x plugins are incompatible; address each plugin via its release notes.
 
 ---
 
-## 16. Automation: đọc XML test reports để kiểm số lượng thực
+## 16. Automation: Reading XML Test Reports to Verify Exact Counts
 
-Với Maven Surefire/Failsafe, kết quả mặc định nằm trong:
+With Maven Surefire/Failsafe, default outputs are written to:
 
 ~~~text
 target/surefire-reports/TEST-*.xml
 target/failsafe-reports/TEST-*.xml
 ~~~
 
-Nếu có nhiều test classes/modules, đừng chỉ grep một dòng. Python 3 standard library có thể tóm tắt tests/failures/errors/skipped.
+When you have multiple test classes or modules, do not just grep a single line. Python 3's standard library can aggregate tests/failures/errors/skipped.
 
-File bổ sung tùy chọn `tools/verify_reports.py`:
+Optional extra file `tools/verify_reports.py`:
 
 ~~~python
 #!/usr/bin/env python3
@@ -951,15 +951,15 @@ if __name__ == "__main__":
     sys.exit(main())
 ~~~
 
-### 16.1. Chạy Python report gate
+### 16.1. Running the Python Report Gate
 
-Trước tiên chạy `clean verify`. Sau đó:
+First run `clean verify`. Then:
 
 ~~~bash
 python3 tools/verify_reports.py
 ~~~
 
-Khi fixture chạy đúng, stdout **chính xác của script** (với reports của bảy unit tests và một IT):
+When the fixture runs cleanly, **exact stdout of the script** (from the seven unit tests and one IT reports):
 
 ~~~text
 UNIT tests=7 failures=0 errors=0 skipped=0
@@ -967,24 +967,24 @@ IT tests=1 failures=0 errors=0 skipped=0
 REPORT_GATE=PASS
 ~~~
 
-Đây là kết quả **mong đợi có điều kiện**, chỉ khẳng định khi XML thực sự tương ứng mã mẫu. Nếu reports thiếu hoặc fail, script trả exit code 1.
+This is a **conditional expectation**, valid only when XML reports correspond to the sample code. If reports are missing or fail, the script exits with code 1.
 
-### 16.2. Giới hạn của script
+### 16.2. Script Limitations
 
-- Script chạy từ **project root** có `target` đúng, chỉ xử lý **một module**.
-- Nó không phân biệt retries/flaky tests trong một số Surefire report encodings; dùng provider/report metadata khi cần kiểm retry history.
-- Nó không tự chứng minh plugin version mới đã chạy; phải đọc log/effective POM.
-- Với fork/test report schema customization, XML root/attributes có thể khác; cần điều chỉnh parser.
-- Nó không gọi Maven; hãy chỉ chạy **sau** một `clean verify` thành công hoặc kể cả khi fail để thu evidence.
-- Nó không đọc dependency/advisory metadata, cũng không xác minh artifact hash.
+- Runs from the **project root** containing `target`, handling **one module only**.
+- Does not distinguish retries/flaky tests in certain Surefire report formats; check provider/report metadata when tracking retry history.
+- Does not prove by itself which plugin version ran; read build logs and effective POM.
+- If fork/test report schemas are customized, XML root/attributes can differ; adjust the parser.
+- Does not invoke Maven; run it **after** a passing `clean verify` or after a failure to gather evidence.
+- Does not check dependency/advisory metadata or artifact hashes.
 
-Một CI quality gate nên gồm **cả Maven exit code + report gate + smoke test + version evidence**, không dùng một chỉ số thay tất cả.
+A CI quality gate should combine **Maven exit code + report gate + smoke test + version evidence**, rather than relying on one metric alone.
 
 ---
 
-## 17. GitHub Actions compatibility matrix
+## 17. GitHub Actions Compatibility Matrix
 
-Đây là workflow **tùy chọn**, yêu cầu repository đã có Maven Wrapper được tạo/committed. Dùng JDK17 và JDK21 với cả baseline/target plugin versions, giữ Maven Wrapper distribution giống nhau trong matrix.
+This is an **optional** workflow requiring Maven Wrapper already generated and committed in the repository. It tests JDK 17 and JDK 21 against both baseline and target plugin versions while keeping the Maven Wrapper distribution identical across the matrix.
 
 File `.github/workflows/maven-upgrade-compatibility.yml`:
 
@@ -1052,21 +1052,21 @@ jobs:
           if-no-files-found: warn
 ~~~
 
-### 17.1. Lưu ý để workflow thực sự chạy
+### 17.1. Requirements for the Workflow to Actually Run
 
-- Bạn phải thêm `tools/verify_reports.py` (mục 16) và Maven Wrapper scripts vào Git **trước**.
-- `mvnw` phải executable trên Linux hoặc workflow `chmod +x` như mẫu.
-- Actions versions trong YAML là **ví dụ khóa theo major**, cần kiểm security/update policy của tổ chức và có thể pin commit SHA nếu policy yêu cầu.
-- GitHub runner phải có Python3 (GitHub-hosted Ubuntu thường có), nhưng nếu tổ chức dùng runner tùy chỉnh thì cài/kiểm phiên bản.
-- Matrix có **4 jobs**. Không suy ra mọi OS đều compatible vì mẫu chỉ chạy Ubuntu. Nếu target hỗ trợ Windows/macOS, bổ sung runners phù hợp.
-- `java-version` setup JDK trong job; Maven Wrapper vẫn phải được xác minh bằng `./mvnw -version`.
-- `test-plugin` matrix variable là test-runner family version, không phải version của JUnit Jupiter.
-- Khi candidate fail chỉ trên JDK21, lưu logs và class origin/JDK details để phân biệt plugin/JDK regression.
-- Không auto merge PR chỉ vì matrix màu xanh; so requirements và reviewer approval.
+- Commit `tools/verify_reports.py` (Section 16) and the Maven Wrapper scripts to Git **first**.
+- `mvnw` must be executable on Linux, or `chmod +x` as shown in the workflow.
+- Action versions in the YAML are **major-pinned examples**; verify against your org's security/update policy and pin commit SHAs if required.
+- GitHub runners need Python 3 (GitHub-hosted Ubuntu includes it); custom runners must have it installed/checked.
+- The matrix spawns **4 jobs**. Do not infer every OS is compatible since the sample runs only on Ubuntu. Add Windows/macOS runners if those OSes are supported targets.
+- `java-version` installs the JDK for the job; Maven Wrapper must still be checked via `./mvnw -version`.
+- `test-plugin` matrix variable sets the test-runner family version, not JUnit Jupiter's version.
+- If a candidate fails only on JDK 21, save logs and class-origin/JDK details to isolate plugin vs. JDK regressions.
+- Never auto-merge a PR solely because the matrix is green; verify requirements and reviewer approval.
 
-### 17.2. Kiểm đúng JAR stdout trên CI
+### 17.2. Checking Exact JAR Stdout in CI
 
-Workflow mẫu gọi `java -jar` nhưng **không tự assert stdout**. Để gate cứng, bạn có thể thêm một bước Python 3:
+The sample workflow calls `java -jar` yet **does not assert stdout directly**. For a hard gate, add a Python 3 step:
 
 ~~~yaml
 - name: Assert application stdout
@@ -1074,34 +1074,34 @@ Workflow mẫu gọi `java -jar` nhưng **không tự assert stdout**. Để gat
     python3 -c "import subprocess; p=subprocess.run(['java','-jar','target/maven-upgrade-lab-1.0.0.jar'],capture_output=True,text=True,check=True); assert p.stdout=='TOTAL=33.75\n', repr(p.stdout)"
 ~~~
 
-Lệnh Python nhận literal newline escape trong string; trên GitHub Ubuntu, shell quoting giữ nguyên. Nếu CI chạy Windows, cần kiểm shell syntax/line endings khác. Bài mẫu đã có `AppIT` cũng xác nhận stdout và exit code, nhưng kiểm ngoài Maven giúp bắt thêm lỗi packaging/launcher.
+The Python one-liner checks the literal newline escape in the string; on GitHub Ubuntu, shell quoting preserves it. On Windows CI, adjust for shell quoting and CRLF line endings. Our `AppIT` test already checks stdout and exit code, yet checking outside Maven catches extra packaging/launcher issues.
 
-### 17.3. Không so kết quả từ hai CI jobs với biến khác nhau
+### 17.3. Never Compare Two CI Jobs Whose Variables Differ
 
-Khi matrix thử JDK17 và JDK21, đừng so chỉ duration/timestamp rồi gán khác biệt cho plugin version. So **cùng Java version, cùng OS, cùng Maven Wrapper, cùng source** giữa baseline 3.5.4 và target 3.5.5.
+When the matrix tests JDK 17 and JDK 21, never compare durations/timestamps and blame the plugin version. Compare **identical Java version, identical OS, identical Maven Wrapper, and identical source** between baseline 3.5.4 and target 3.5.5.
 
 ---
 
-## 18. Risk register và compatibility matrix cần bàn giao
+## 18. Risk Register and Compatibility Matrix Deliverable
 
-Bảng dưới đây là **mẫu lập kế hoạch**, không phải kết quả test đã chạy.
+The table below is a **planning template**, not results from executed tests.
 
-| Thành phần | Current | Target | Rủi ro | Test cần có |
+| Component | Current | Target | Risk | Required tests |
 | --- | --- | --- | --- | --- |
 | Maven core | 3.9.12 | 3.9.16 (B) | Resolver/classloading/plugin validation | Full verify, plugin goals |
 | Surefire | 3.5.4 | 3.5.5 (A) | JUnit provider, forked JVM, test discovery | 7 unit tests |
 | Failsafe | 3.5.4 | 3.5.5 (A) | Integration-test/verify phases | 1 packaged-JAR IT |
-| Compiler | 3.14.1 | unchanged | JDK release, annotation processors | Compile, javap major 61 |
-| JAR | 3.4.2 | unchanged | Manifest/executable layout | java -jar |
+| Compiler | 3.14.1 | unchanged | JDK release, annotation processors | Compile, `javap` major 61 |
+| JAR | 3.4.2 | unchanged | Manifest/executable layout | `java -jar` |
 | JUnit Jupiter | 5.11.4 | unchanged | Engine compatibility with provider | Test reports |
 | Enforcer | 3.6.3 | unchanged | Maven/JDK version policy | Version gate |
 | Core extensions | none in demo | unchanged | Bootstrap/API compatibility | Inspect config/startup |
-| JDK Maven | 17+ measured | unchanged | Binary/plugin minimum JDK | mvn -version |
-| Maven4 RC | not in main lab | sandbox only | Compatibility, POM model, lifecycle | Dedicated matrix |
+| JDK Maven | 17+ measured | unchanged | Binary/plugin minimum JDK | `mvn -version` |
+| Maven 4 RC | not in main lab | sandbox only | Compatibility, POM model, lifecycle | Dedicated matrix |
 
-### 18.1. Thêm dữ liệu thực tế
+### 18.1. Adding Real Measurement Data
 
-Trong dự án doanh nghiệp, ghi:
+In enterprise projects, record:
 
 ~~~text
 repo:
@@ -1124,21 +1124,21 @@ approval decision:
 rollback commit/tag:
 ~~~
 
-Không dùng placeholder này như bản báo cáo cuối: thay bằng dữ liệu đo hoặc ghi `unverified` đúng nghĩa.
+Never leave these placeholders in a final report: replace them with measured values or explicitly mark `unverified`.
 
-### 18.2. Bằng chứng có thể thiếu
+### 18.2. Missing Evidence Pitfalls
 
-Nếu Maven build failed trước khi Surefire chạy, báo cáo test counts từ bản build cũ còn trong target là **không hợp lệ**. Chạy `clean verify` trước mỗi lần so, hoặc cô lập build output directories, và đọc report timestamps/CI artifacts gắn với run.
+If a Maven build failed before Surefire ran, leftover test-count reports from an earlier build in `target` are **invalid**. Run `clean verify` before every comparison, or isolate output directories, and verify report timestamps/CI artifacts match the run.
 
-Nếu tests có `Skipped: 7`, một số dòng vẫn có thể dẫn tới `BUILD SUCCESS`. Gate yêu cầu skipped = 0 để chứng minh toàn bộ test suite được kiểm, trừ khi product policy có danh sách exclusions đã được duyệt.
+If tests show `Skipped: 7`, some setups may still emit `BUILD SUCCESS`. The gate requires skipped = 0 to prove the full suite ran, unless product policy maintains an approved exclusion list.
 
 ---
 
-## 19. Những lỗi thường xảy ra sau nâng cấp
+## 19. Common Errors After an Upgrade
 
-### 19.1. Plugin không tương thích với Maven core
+### 19.1. Plugin Incompatible with Maven Core
 
-Triệu chứng:
+Symptoms:
 
 ~~~text
 PluginContainerException
@@ -1146,64 +1146,64 @@ NoSuchMethodError: org.apache.maven....
 A required class was missing while executing ...
 ~~~
 
-Kiểm plugin GAV/version, Maven core version, JVM version, `mvn -e -X` plugin realm và minimum requirements. Nếu plugin cũ dùng Maven 2 APIs hoặc Maven internals, nâng core có thể yêu cầu nâng plugin. **Không** sửa bằng cách đưa JAR Maven core ngẫu nhiên vào project dependencies.
+Check plugin GAV/version, Maven core version, JVM version, `mvn -e -X` plugin realm, and minimum requirements. If an older plugin uses Maven 2 APIs or Maven internals, upgrading core may require upgrading the plugin. **Never** fix this by dumping random Maven core JARs into project dependencies.
 
-### 19.2. Maven plugin yêu cầu JDK mới hơn
+### 19.2. Maven Plugin Requires a Newer JDK
 
 ~~~text
 UnsupportedClassVersionError
 ~~~
 
-Lỗi có thể xuất hiện khi Maven JVM chạy JDK17 nhưng plugin được compile target JDK21; property `maven.compiler.release=17` **không** giúp JVM tải plugin. Sửa JVM Maven hoặc chọn plugin compatible theo policy.
+This occurs when the Maven JVM runs JDK 17 while a plugin was compiled targeting JDK 21; setting `maven.compiler.release=17` **does not** help the JVM loading the plugin. Update Maven's JVM or pick a compatible plugin version per policy.
 
-### 19.3. Unit tests “biến mất”
+### 19.3. Unit Tests "Disappear"
 
-Một plugin version/provider/config change có thể ảnh hưởng test discovery:
+A plugin version/provider/config change can affect test discovery:
 
-- Test class không đúng default patterns.
-- Engine Jupiter không có trong test dependencies.
-- `-DskipTests`/`-Dmaven.test.skip=true` được truyền qua CI.
-- `-Dtest`/`-Dit.test` giới hạn số tests.
-- Test include/exclude patterns khác.
-- Provider chọn JUnit4/Vintage/TestNG khác dự kiến.
-- Fork hoặc module path gây test classloading issue.
+- Test class does not match default patterns.
+- Jupiter engine missing from test dependencies.
+- `-DskipTests`/`-Dmaven.test.skip=true` passed by CI.
+- `-Dtest`/`-Dit.test` restricts test selection.
+- Changed test include/exclude patterns.
+- Provider selected JUnit 4/Vintage/TestNG unexpectedly.
+- Forking or module path causes test classloading issues.
 
-Không lấy `BUILD SUCCESS` làm bằng chứng tất cả tests chạy. Kiểm XML reports và exact test counts.
+Never treat `BUILD SUCCESS` as proof all tests ran. Check XML reports and exact test counts.
 
-### 19.4. Failsafe integration-test pass nhưng verify fail
+### 19.4. Failsafe `integration-test` Passes Yet `verify` Fails
 
-Failsafe thiết kế tách `integration-test` và `verify`. Nếu integration test fail, goal có thể để trạng thái cuối cho `verify`. Chạy `mvn verify` để nhận kết luận build, không gọi riêng phase integration-test rồi chấp nhận.
+Failsafe intentionally separates `integration-test` and `verify`. When an IT fails, it defers final failure status until `verify`. Always run `mvn verify` to obtain the true result instead of stopping at `integration-test`.
 
-### 19.5. JUnit provider không load
+### 19.5. JUnit Provider Fails to Load
 
-Ví dụ:
+Example:
 
 ~~~text
 TestEngine with ID 'junit-jupiter' failed to discover tests
 java.lang.NoClassDefFoundError: ...
 ~~~
 
-Kiểm JUnit Jupiter engine/test graph, Surefire provider version, Java module path/forking flags, plugin realm. `mvn dependency:tree` giúp với test dependencies; `mvn -X` và plugin docs giúp với provider/plugin realm.
+Check the JUnit Jupiter engine/test graph, Surefire provider version, Java module path/forking flags, and plugin realm. `mvn dependency:tree` helps with test dependencies; `mvn -X` and plugin docs help with provider/plugin realms.
 
-### 19.6. Artifact mới thiếu Main-Class
+### 19.6. New Artifact Missing `Main-Class`
 
 ~~~text
 no main manifest attribute, in ...jar
 ~~~
 
-Kiểm Jar Plugin configuration và manifest thực:
+Check JAR Plugin configuration and the real manifest:
 
 ~~~bash
 jar xf target/maven-upgrade-lab-1.0.0.jar META-INF/MANIFEST.MF
 ~~~
 
-Sau đó đọc `META-INF/MANIFEST.MF`; lệnh này giải nén file vào working directory, nên chỉ dùng trong thư mục sandbox nếu không muốn làm bẩn Git. Một cách không ghi ra source là dùng `unzip -p` nếu môi trường có tool. Test `AppIT` sẽ bắt lỗi không launch được JAR.
+Inspect `META-INF/MANIFEST.MF`; note this extracts the file into your working directory, so run it in a scratch folder to keep Git clean. Alternatively use `unzip -p` if available. The `AppIT` test catches unlaunchable JARs.
 
-### 19.7. API behavior hoặc classfile khác
+### 19.7. Changed API Behavior or Classfile Version
 
-Nếu program stdout khác mà tests chưa bắt, bổ sung regression tests cho contract. Nếu bytecode major >61, target release có thể đã bị thay; đối chiếu Compiler Plugin effective configuration và JDK toolchain.
+If program stdout changes without tests catching it, add regression tests for the contract. If bytecode major > 61, the target release may have changed; check Compiler Plugin's effective configuration and JDK toolchain.
 
-### 19.8. Network/repository/SSL
+### 19.8. Network/Repository/SSL
 
 ~~~text
 PluginResolutionException
@@ -1212,51 +1212,51 @@ PKIX path building failed
 429 Too Many Requests
 ~~~
 
-Đây có thể là resolver/mirror/network/credentials failure, **không phải** plugin code incompatibility. Không xóa toàn bộ `~/.m2/repository` hay đổi plugin version nhiều lần khi nguyên nhân là rate limit/network. Ghi error chính xác, dùng repository mirror/credentials tin cậy theo policy.
+These are resolver/mirror/network/credential failures, **not** plugin code incompatibilities. Never wipe all of `~/.m2/repository` or bounce plugin versions repeatedly when the cause is rate limiting or networking. Log the exact error and use trusted repository mirrors/credentials per policy.
 
-### 19.9. Windows vs Unix
+### 19.9. Windows vs. Unix
 
-- Wrapper Unix dùng `./mvnw`, Windows dùng `mvnw.cmd`.
-- Shell quoting đối với `-Dsurefire.version=...` khác, nên ví dụ đặt toàn bộ property trong dấu ngoặc kép.
-- Đường dẫn `java.exe` được `AppIT` tự chọn.
-- Maven local repository có path khác, nên không hardcode `~/.m2` vào Java code.
-- Dòng newline stdout là system-dependent; AppIT dùng `strip()` để kiểm nội dung logic.
+- Unix Wrapper uses `./mvnw`; Windows uses `mvnw.cmd`.
+- Shell quoting for `-Dsurefire.version=...` differs, so examples quote the entire `-D` argument.
+- `java.exe` path is selected dynamically in `AppIT`.
+- Local Maven repository paths differ; never hardcode `~/.m2` in Java code.
+- Stdout newlines are OS-dependent; `AppIT` uses `strip()` to check logical content.
 
-### 19.10. Test flaky/timeout khi nâng plugin
+### 19.10. Flaky/Timeout Tests After Upgrading a Plugin
 
-Đừng coi một lần pass sau retry là bằng chứng không regression. Chạy lặp đủ để phân biệt flaky behavior; giữ run IDs, fork settings, thread counts, resource limits và stack traces. Với CI container, CPU/RAM có thể làm test timeouts chứ không phải version incompatibility.
+Never treat a pass after retrying as proof of no regression. Re-run enough times to isolate flakiness; save run IDs, fork settings, thread counts, resource limits, and stack traces. In CI containers, CPU/RAM constraints can cause test timeouts rather than version incompatibility.
 
 ---
 
-## 20. Rollback: chính xác và đủ nhanh
+## 20. Rollback: Accurate and Fast
 
-### 20.1. Nếu chỉ thử bằng CLI override
+### 20.1. If Only Tested via CLI Override
 
-Không có thay đổi source. Bỏ cờ `-Dsurefire.version=3.5.5` và chạy baseline:
+No source changed. Drop `-Dsurefire.version=3.5.5` and re-run the baseline:
 
 ~~~bash
 ./mvnw -B -ntp clean verify
 ~~~
 
-Nếu dùng Git branch sạch, xác nhận:
+With a clean Git branch, verify:
 
 ~~~bash
 git status --short
 ~~~
 
-### 20.2. Nếu đã đổi POM nhưng chưa merge
+### 20.2. If POM Was Edited Locally Before Merging
 
-Review `git diff -- pom.xml`, rồi sửa property về 3.5.4 **hoặc** revert commit nâng cấp. Trong team project, dùng `git revert <commit>` sau khi đã merge thay vì reset/force push shared history.
+Inspect `git diff -- pom.xml`, then revert the property back to 3.5.4 **or** revert the upgrade commit. In team repositories, use `git revert <commit>` once merged instead of resetting or force-pushing shared history.
 
-Không dùng `git reset --hard` trên workspace có thay đổi chưa được lưu. Backup/uncommitted changes cần được bảo vệ theo quy trình nhóm.
+Never run `git reset --hard` on a workspace with unsaved work. Protect uncommitted changes per team guidelines.
 
-### 20.3. Nếu đã đổi Wrapper
+### 20.3. If the Wrapper Was Updated
 
-Revert commit chỉ chứa wrapper scripts/properties, kiểm lại `./mvnw -version` thực quay về 3.9.12 và chạy full verify. Không chỉ đổi text trong properties rồi giả định distribution cached đã đúng; launcher output là bằng chứng cuối.
+Revert the commit touching only wrapper scripts/properties, verify `./mvnw -version` returns to 3.9.12, and run a full verify. Do not edit text in properties alone and assume the cached distribution matches; launcher output is the final proof.
 
-### 20.4. Đừng rollback bằng cách skip tests
+### 20.4. Never "Roll Back" by Skipping Tests
 
-Các lệnh sau **không phải rollback thật**:
+These commands are **not real rollbacks**:
 
 ~~~bash
 mvn -DskipTests package
@@ -1264,149 +1264,149 @@ mvn -Dmaven.test.skip=true package
 mvn -Denforcer.skip=true verify
 ~~~
 
-Chúng làm thay đổi quality gate, có thể che regression. Nếu cần mitigation vận hành trong sự cố, ghi rõ scope/approval; không kết luận build compatibility đã được kiểm.
+They weaken quality gates and hide regressions. If an incident demands an operational mitigation, document scope and approval explicitly; never claim build compatibility was verified.
 
 ---
 
-## 21. So sánh hai kịch bản mà không lẫn nguyên nhân
+## 21. Comparing Both Scenarios Without Mixing Causes
 
-| Bài thực hành | Maven core | Surefire/Failsafe | Java/JUnit | Tập trung kiểm |
+| Exercise | Maven core | Surefire/Failsafe | Java/JUnit | Verification focus |
 | --- | --- | --- | --- | --- |
-| Baseline | 3.9.12 | 3.5.4 | JDK17+, JUnit5.11.4 | Reference behavior |
-| Candidate A | 3.9.12 | 3.5.5 | Giữ nguyên | Test-runner compatibility |
-| Candidate B | 3.9.16 | 3.5.4 | Giữ nguyên | Maven core compatibility |
-| A+B sau phê duyệt | 3.9.16 | 3.5.5 | Giữ nguyên | Final integrated regression |
-| Maven4 RC sandbox | 4.0.0-rc-7 | Compatibility-dependent | JDK17+ | Major migration exploration |
+| Baseline | 3.9.12 | 3.5.4 | JDK 17+, JUnit 5.11.4 | Reference behavior |
+| Candidate A | 3.9.12 | 3.5.5 | Unchanged | Test-runner compatibility |
+| Candidate B | 3.9.16 | 3.5.4 | Unchanged | Maven core compatibility |
+| A+B after approval | 3.9.16 | 3.5.5 | Unchanged | Final integrated regression |
+| Maven 4 RC sandbox | 4.0.0-rc-7 | Compatibility-dependent | JDK 17+ | Major migration exploration |
 
-Không đổi Enforcer range trong A/B: cả hai vẫn dùng Maven3.9.x. Với Maven4 RC sandbox, Enforcer rule bắt buộc điều chỉnh trên branch đó. Đừng lấy một build pass của A+B rồi kết luận **riêng** A hoặc **riêng** B đã không ảnh hưởng gì; các phép so đơn biến cần từng baseline rõ.
-
----
-
-## 22. Bài tập thực hành có tiêu chí chấm
-
-### Bài 1 — Dựng baseline
-
-Tạo đúng năm file ở mục 4–9. Chạy `mvn clean verify` và `java -jar`. Nộp console Maven/JDK version, XML reports, stdout JAR. **Đạt khi 7 unit + 1 IT PASS và stdout `TOTAL=33.75`.**
-
-### Bài 2 — Kết quả có thể kiểm toán
-
-Tạo bảng trước nâng: Maven version, Java vendor/version, plugin GAV/version, JUnit, test counts và JAR artifact. Những gì chỉ là giả định phải ghi `unverified`.
-
-### Bài 3 — Maven Wrapper
-
-Cài Wrapper 3.3.4 với `-Dmaven=3.9.12`, kiểm `./mvnw -version` và so với `mvn -version`. Vì sao phải dùng cùng launcher cho cả hai lần test plugin?
-
-### Bài 4 — Plugin override
-
-Chạy `"-Dsurefire.version=3.5.5" clean verify` mà chưa sửa POM. Trong effective POM và execution log, xác định cả Surefire lẫn Failsafe version mới.
-
-### Bài 5 — Test count
-
-Tạo file `tools/verify_reports.py` và chạy sau candidate build. Vì sao script fail khi Surefire tests bị skip mà Maven vẫn có thể exit 0 trong vài cấu hình?
-
-### Bài 6 — JAR smoke test
-
-Chạy `java -jar`. Kiểm exit code 0 và stdout chính xác. Vì sao `mvn test` xanh không đủ chứng minh package output chạy được?
-
-### Bài 7 — PR nhỏ
-
-Chỉ đổi `surefire.version` từ 3.5.4 lên 3.5.5. Chạy `git diff --check`, xác minh không nâng JUnit/JDK, chạy build không CLI override.
-
-### Bài 8 — Maven core upgrade
-
-Trên branch độc lập, nâng Maven Wrapper 3.9.12→3.9.16 mà vẫn giữ Surefire/Failsafe 3.5.4. Nêu các evidence cần so trước–sau.
-
-### Bài 9 — Bytecode
-
-Dùng `javap -verbose`, tìm classfile major 61. Vì sao Compiler release=17 và Maven JVM JDK version có thể khác nhau?
-
-### Bài 10 — Test discovery
-
-Đổi tên `CheckoutTest` thành một class không khớp Surefire include defaults (trên branch sandbox). Vì sao một build có thể bỏ sót tests? Quality gate nào bắt lỗi này?
-
-### Bài 11 — Integration-test phase
-
-Chạy riêng `mvn test` rồi `mvn verify`. Phase nào phải có `AppIT`? Vì sao Failsafe cần `verify`?
-
-### Bài 12 — Plugin/JDK mismatch
-
-Giả sử plugin mới yêu cầu JDK21 nhưng Maven JVM chạy JDK17. Điều gì có thể xảy ra? Vì sao đổi `maven.compiler.release` không đủ?
-
-### Bài 13 — Network failure
-
-Một candidate run fail `Could not transfer artifact` hoặc HTTP429. Có nên đánh giá “plugin không tương thích” từ lỗi này không? Bạn phải ghi evidence gì?
-
-### Bài 14 — CI matrix
-
-Tạo matrix JDK17/21 × Surefire 3.5.4/3.5.5. Có bao nhiêu jobs và vì sao so đúng JDK/OS mới tách được ảnh hưởng plugin?
-
-### Bài 15 — Failure injection
-
-Trong test sandbox, tạm sửa expected discount 33.75 thành 33.74, chạy `verify` và xác nhận gate fail. Hoàn nguyên test rồi rerun. Không merge thay đổi tạo lỗi này.
-
-### Bài 16 — Extension inventory
-
-Kiểm `.mvn/extensions.xml`, `build/extensions` và plugins `extensions=true` trong dự án thật. Vì sao core extension có thể fail ngay trước Surefire khi nâng Maven major?
-
-### Bài 17 — Maven4 RC
-
-Đọc migration guide, liệt kê prerequisites JDK17, plugin compatibility, Enforcer range và các thay đổi model/lifecycle. Tại sao RC thử nghiệm cần branch/matrix riêng?
-
-### Bài 18 — Artifact comparison
-
-So JAR entries/manifest/classfile/version và stdout. Tại sao SHA-256 hai JAR khác không tự chứng minh behavior regression khi build chưa được thiết kế reproducible?
-
-### Bài 19 — Rollback
-
-Mô tả cách rollback CLI override, POM property và Wrapper commit. Vì sao `-DskipTests` không phải rollback?
-
-### Bài 20 — GO / NO-GO
-
-Viết báo cáo có trước/sau Maven, JDK, Surefire/Failsafe, số test, stdout, CI matrix, rủi ro còn mở, người duyệt và commit rollback. Không được điền PASS cho những job chưa chạy.
+Do not alter the Enforcer range during A/B: both remain on Maven 3.9.x. In the Maven 4 RC sandbox, the Enforcer rule must be adjusted on that branch. Never take a passing A+B run as proof that A **alone** or B **alone** had zero impact; single-variable comparisons require distinct baselines.
 
 ---
 
-## 23. Checklist cuối cùng trước khi phê duyệt nâng cấp
+## 22. Graded Practice Exercises
 
-- [ ] Đã xác định phiên bản current và target, release notes và yêu cầu Maven/JDK tối thiểu.
-- [ ] Đã chốt phạm vi một thay đổi hoặc một plugin family nhất quán.
-- [ ] Đã lưu baseline cùng commit, Maven/JDK, profiles, module và CI config.
-- [ ] Maven Wrapper/CLI thực hiện đúng version mà báo cáo ghi.
-- [ ] Parent/pluginManagement/profiles không override phiên bản ngoài ý định.
-- [ ] Effective POM và execution log xác nhận Surefire/Failsafe versions đích.
-- [ ] `clean verify` chạy không skip tests và exit code 0.
-- [ ] Surefire XML thực có 7 unit tests, 0 fail/error/skipped.
-- [ ] Failsafe XML thực có 1 integration test, 0 fail/error/skipped.
-- [ ] `AppIT` đã launch packaged JAR, không chỉ mock `main`.
-- [ ] `java -jar` stdout đúng `TOTAL=33.75`.
-- [ ] `javap` cho đúng target classfile (Java17 nếu đó là contract).
-- [ ] Compiler, Jar, JUnit và runtime inputs giữ nguyên khi kiểm A.
-- [ ] Test plugin versions giữ nguyên khi kiểm Maven core B.
-- [ ] CI jobs bắt buộc đã pass, flaky tests/timeout được điều tra.
-- [ ] Build/core extensions và custom plugins đã được rà compatibility.
-- [ ] Không tự nâng đến Maven4 preview trên production build.
-- [ ] Không dùng `skipTests`, `maven.test.skip` hoặc Enforcer skip để che lỗi.
-- [ ] Không xem network/HTTP429 là bằng chứng incompatibility.
-- [ ] Không đưa credentials/private settings vào artifacts công khai.
-- [ ] Git diff đúng scope, commit/PR có reviewer và rollback plan.
-- [ ] Quyết định GO / NO-GO dựa vào **actual evidence**, không dùng outputs minh họa.
+### Exercise 1 — Building the Baseline
 
-**Kết luận:** Nâng cấp Maven hoặc plugin là một thay đổi của **công cụ build**, nhưng chất lượng được đo bằng **đầu ra và hành vi thật của sản phẩm**. Quy trình an toàn là *baseline → chọn một biến thay đổi → thử candidate → xác minh version thật → chạy unit/IT/package/smoke tests → CI compatibility matrix → review/rollback*. Bài lab cho phép bạn chứng minh cặp Surefire/Failsafe 3.5.4→3.5.5 và Maven Wrapper 3.9.12→3.9.16 **một cách độc lập**, trước khi cân nhắc bất kỳ migration lớn hơn nào.
+Create the exact five files in Sections 4–9. Run `mvn clean verify` and `java -jar`. Submit console Maven/JDK versions, XML reports, and JAR stdout. **Pass when 7 unit + 1 IT PASS and stdout is `TOTAL=33.75`.**
 
-## 24. Tài liệu tham khảo chính thức
+### Exercise 2 — Auditable Results
 
-- [Apache Maven — Starting with Maven 4](https://maven.apache.org/guides/mini/guide-migration-to-mvn4): prepare/test/migrate, JDK17, plugin versions, lifecycle differences và optional model4.1.0.
-- [Apache Maven — Maven Release History](https://maven.apache.org/docs/history): các phiên bản Maven 3.9.12, 3.9.16, Maven4 RC.
-- [Apache Maven — Maven Wrapper](https://maven.apache.org/tools/wrapper/): Maven Wrapper distributions, scripts và sử dụng `./mvnw`.
+Create the pre-upgrade table: Maven version, Java vendor/version, plugin GAV/versions, JUnit, test counts, and JAR artifact. Mark anything unmeasured as `unverified`.
+
+### Exercise 3 — Maven Wrapper
+
+Install Wrapper 3.3.4 with `-Dmaven=3.9.12`, check `./mvnw -version`, and compare with `mvn -version`. Why must both plugin test runs use the same launcher?
+
+### Exercise 4 — Plugin Override
+
+Run `"-Dsurefire.version=3.5.5" clean verify` without editing the POM. From effective POM and execution logs, confirm both Surefire and Failsafe ran the new version.
+
+### Exercise 5 — Test Count
+
+Create `tools/verify_reports.py` and run it after the candidate build. Why does the script fail when Surefire tests are skipped even if Maven exits 0 under some configs?
+
+### Exercise 6 — JAR Smoke Test
+
+Run `java -jar`. Verify exit code 0 and exact stdout. Why is a green `mvn test` insufficient to prove packaged output runs?
+
+### Exercise 7 — Minimal PR
+
+Change only `surefire.version` from 3.5.4 to 3.5.5. Run `git diff --check`, verify JUnit/JDK weren't changed, and build without CLI overrides.
+
+### Exercise 8 — Maven Core Upgrade
+
+On a separate branch, upgrade Maven Wrapper 3.9.12→3.9.16 while keeping Surefire/Failsafe at 3.5.4. List the before–after evidence to compare.
+
+### Exercise 9 — Bytecode
+
+Use `javap -verbose` to locate classfile major 61. Why can Compiler `release=17` and Maven JVM JDK version differ?
+
+### Exercise 10 — Test Discovery
+
+Rename `CheckoutTest` to a class not matching Surefire's default includes (on a sandbox branch). How can a build silently drop tests? Which quality gate catches this?
+
+### Exercise 11 — Integration-Test Phase
+
+Run `mvn test` and then `mvn verify` separately. Which phase must run `AppIT`? Why does Failsafe need `verify`?
+
+### Exercise 12 — Plugin/JDK Mismatch
+
+Suppose a new plugin requires JDK 21 while Maven's JVM runs JDK 17. What can happen? Why isn't changing `maven.compiler.release` enough?
+
+### Exercise 13 — Network Failure
+
+A candidate run fails with `Could not transfer artifact` or HTTP 429. Should you conclude "plugin incompatible" from this error? What evidence should you record?
+
+### Exercise 14 — CI Matrix
+
+Create a matrix of JDK 17/21 × Surefire 3.5.4/3.5.5. How many jobs run, and why is comparing within the same JDK/OS needed to isolate plugin effects?
+
+### Exercise 15 — Failure Injection
+
+In a test sandbox, temporarily change the expected discount 33.75 to 33.74, run `verify`, and confirm the gate fails. Revert the test and re-run. Never merge failure-inducing changes.
+
+### Exercise 16 — Extension Inventory
+
+Audit `.mvn/extensions.xml`, `build/extensions`, and plugins with `extensions=true` in a real project. Why can a core extension fail right before Surefire during a major Maven upgrade?
+
+### Exercise 17 — Maven 4 RC
+
+Read the migration guide and list JDK 17 prerequisites, plugin compatibility, Enforcer range, and model/lifecycle changes. Why should RC experiments stay on a separate branch/matrix?
+
+### Exercise 18 — Artifact Comparison
+
+Compare JAR entries, manifest, classfile versions, and stdout. Why does a differing SHA-256 between two JARs not prove a behavioral regression when builds are not configured for reproducibility?
+
+### Exercise 19 — Rollback
+
+Describe how to roll back a CLI override, a POM property edit, and a Wrapper commit. Why is `-DskipTests` not a rollback?
+
+### Exercise 20 — GO / NO-GO
+
+Write a report with before/after Maven, JDK, Surefire/Failsafe, test counts, stdout, CI matrix, open risks, approvers, and rollback commit. Never mark PASS for unexecuted jobs.
+
+---
+
+## 23. Final Checklist Before Approving an Upgrade
+
+- [ ] Current and target versions, release notes, and minimum Maven/JDK requirements identified.
+- [ ] Scope locked to one change or one consistent plugin family.
+- [ ] Baseline saved with commit, Maven/JDK, profiles, modules, and CI config.
+- [ ] Maven Wrapper/CLI runs the exact version recorded in the report.
+- [ ] Parent/`pluginManagement`/profiles do not unexpectedly override versions.
+- [ ] Effective POM and execution logs confirm target Surefire/Failsafe versions.
+- [ ] `clean verify` runs without skipping tests and exits 0.
+- [ ] Real Surefire XML shows 7 unit tests, 0 fail/error/skipped.
+- [ ] Real Failsafe XML shows 1 integration test, 0 fail/error/skipped.
+- [ ] `AppIT` actually launches the packaged JAR rather than mocking `main`.
+- [ ] `java -jar` stdout is `TOTAL=33.75`.
+- [ ] `javap` confirms the expected target classfile (Java 17 if contracted).
+- [ ] Compiler, Jar, JUnit, and runtime inputs stay constant when testing A.
+- [ ] Test plugin versions stay constant when testing Maven core B.
+- [ ] Required CI jobs pass; flaky tests/timeouts investigated.
+- [ ] Build/core extensions and custom plugins audited for compatibility.
+- [ ] Did not push a Maven 4 preview onto production builds.
+- [ ] Never used `skipTests`, `maven.test.skip`, or Enforcer skip to hide errors.
+- [ ] Never treated network/HTTP 429 failures as proof of incompatibility.
+- [ ] Kept credentials/private settings out of public artifacts.
+- [ ] Git diff matches scope; commit/PR reviewed with a rollback plan.
+- [ ] GO / NO-GO decision based on **actual evidence**, never illustrative examples.
+
+**Conclusion:** Upgrading Maven or a plugin changes the **build tooling**, yet quality is judged by **actual product outputs and behavior**. The safe process is *baseline → pick one variable → test candidate → confirm real versions → run unit/IT/package/smoke tests → CI compatibility matrix → review/rollback*. This lab lets you prove the Surefire/Failsafe 3.5.4→3.5.5 and Maven Wrapper 3.9.12→3.9.16 upgrades **independently**, before attempting any larger migration.
+
+## 24. Official Reference Documentation
+
+- [Apache Maven — Starting with Maven 4](https://maven.apache.org/guides/mini/guide-migration-to-mvn4): prepare/test/migrate, JDK 17, plugin versions, lifecycle differences, and optional model 4.1.0.
+- [Apache Maven — Maven Release History](https://maven.apache.org/docs/history): Maven 3.9.12, 3.9.16, Maven 4 RC releases.
+- [Apache Maven — Maven Wrapper](https://maven.apache.org/tools/wrapper/): Maven Wrapper distributions, scripts, and `./mvnw` usage.
 - [Apache Maven Wrapper Plugin — wrapper:wrapper](https://maven.apache.org/tools/wrapper/maven-wrapper-plugin/wrapper-mojo.html): `-Dmaven`, `-Dtype=only-script`, distribution checksum properties.
-- [Apache Maven Surefire Plugin 3.5.5 — Plugin Details](https://maven.apache.org/surefire-archives/surefire-3.5.5/maven-surefire-plugin/plugin-info.html): min Maven/JDK, plugin goals.
-- [Apache Maven Surefire Plugin — Introduction](https://maven.apache.org/surefire/maven-surefire-plugin/): JUnit unit tests và report locations.
+- [Apache Maven Surefire Plugin 3.5.5 — Plugin Details](https://maven.apache.org/surefire-archives/surefire-3.5.5/maven-surefire-plugin/plugin-info.html): minimum Maven/JDK, plugin goals.
+- [Apache Maven Surefire Plugin — Introduction](https://maven.apache.org/surefire/maven-surefire-plugin/): JUnit unit tests and report locations.
 - [Apache Maven Surefire — Using JUnit Platform](https://maven.apache.org/surefire/maven-surefire-plugin/examples/junit-platform.html): provider/engine requirements.
-- [Apache Maven Failsafe Plugin](https://maven.apache.org/surefire/maven-failsafe-plugin/): integration-test/verify goals và reports.
+- [Apache Maven Failsafe Plugin](https://maven.apache.org/surefire/maven-failsafe-plugin/): `integration-test`/`verify` goals and reports.
 - [Apache Maven Compiler Plugin](https://maven.apache.org/plugins/maven-compiler-plugin/): release target/toolchains.
 - [Apache Maven JAR Plugin](https://maven.apache.org/plugins/maven-jar-plugin/): manifest/executable JAR.
 - [Apache Maven Enforcer — requireMavenVersion](https://maven.apache.org/enforcer/enforcer-rules/requireMavenVersion.html): Maven range checks.
 - [Apache Maven Enforcer — requireJavaVersion](https://maven.apache.org/enforcer/enforcer-rules/requireJavaVersion.html): JDK requirement rule.
 - [Apache Maven Help Plugin — effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): effective plugin versions and inheritance.
-- [MojoHaus Versions Maven Plugin — display-plugin-updates](https://www.mojohaus.org/versions/versions-maven-plugin/display-plugin-updates-mojo.html): tìm candidate plugin versions nhưng không tự nâng.
+- [MojoHaus Versions Maven Plugin — display-plugin-updates](https://www.mojohaus.org/versions/versions-maven-plugin/display-plugin-updates-mojo.html): discovering candidate plugin versions without auto-upgrading.
 - [Apache Maven — Guide to Maven Classloading](https://maven.apache.org/guides/mini/guide-maven-classloading.html): plugin realms/project classpath/extension impacts.

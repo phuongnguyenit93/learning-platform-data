@@ -1,12 +1,12 @@
-# JSP, EL, tag library và khả năng tương thích phụ thuộc
+# JSP, EL, Tag Libraries, and Dependency Compatibility
 
-## 1. JSP nằm ở đâu trong Apache Tomcat?
+## 1. Where Does JSP Fit in Apache Tomcat?
 
-JavaServer Pages (JSP), nay được chuẩn hóa dưới tên **Jakarta Server Pages**, là công nghệ tạo nội dung động phía server từ một trang có cú pháp gần HTML. Trên Tomcat, JSP không phải trình duyệt template bên ngoài JVM: container dùng **Jasper** để phân tích JSP, sinh mã Java cho một Servlet, biên dịch và chạy Servlet đó để trả response.
+JavaServer Pages (JSP), now standardized under **Jakarta Server Pages**, is a server-side dynamic content generation technology written using HTML-like syntax. On Tomcat, JSP is not an external browser template engine outside the JVM: the container uses **Jasper** to parse the JSP, generate Java source code for a Servlet, compile it, and execute that Servlet to return the response.
 
-Một ứng dụng truyền thống có thể dùng Servlet/Controller để xử lý request và JSP để trình bày HTML. **Expression Language (EL)** giúp đọc dữ liệu của request, session và application mà không cần đặt mã Java dài vào trang. **Tag library** như JSTL/Jakarta Tags đóng gói các cấu trúc hiển thị thường gặp: lặp, rẽ nhánh, tạo URL và định dạng dữ liệu.
+A traditional application may use a Servlet/Controller to handle requests and JSP to render HTML. **Expression Language (EL)** makes it easy to read request, session, and application data without embedding long Java blocks in the page. **Tag libraries** such as JSTL/Jakarta Tags encapsulate common presentation constructs: iteration, branching, URL building, and data formatting.
 
-Luồng xử lý đơn giản:
+Simplified processing flow:
 
 ~~~text
 Browser: GET /shop/products
@@ -16,43 +16,43 @@ Tomcat HTTP Connector
            |
            v
 Servlet / Controller
-  - gọi service
+  - call service
   - set request attributes
            |
            | forward("/WEB-INF/views/products.jsp")
            v
 Jasper / JSP Servlet
-  - JSP -> generated Java Servlet (nếu cần compile)
-  - EL tìm dữ liệu theo scope
-  - Tag handler xử lý c:forEach, c:out, fmt:...
+  - JSP -> generated Java Servlet (if compilation needed)
+  - EL resolves data by scope
+  - Tag handlers process c:forEach, c:out, fmt:...
            |
            v
 HTML response
 ~~~
 
-Tomcat cung cấp Servlet container và JSP/EL engine phù hợp với nhánh Tomcat được cài đặt. Tuy nhiên, các thư viện tag tiêu chuẩn như JSTL/Jakarta Tags **không nên được mặc định coi là đã có sẵn trong mọi bản Tomcat**: ứng dụng thường cần đóng gói API/implementation taglib tương thích hoặc có cơ chế cung cấp được quản lý rõ ràng.
+Tomcat provides the Servlet container and a JSP/EL engine matching the installed Tomcat branch. However, standard tag libraries such as JSTL/Jakarta Tags **must not be assumed to be pre-bundled in every Tomcat installation**: applications typically need to package compatible taglib API/implementations or provide them through a clearly managed mechanism.
 
-Bài này tập trung vào cách JSP, EL và tag library hoạt động trên Tomcat, cách đóng gói dependency và cách tránh lỗi khi chuyển giữa thế hệ `javax.*` và `jakarta.*`.
+This lesson focuses on how JSP, EL, and tag libraries operate on Tomcat, how to package dependencies, and how to avoid issues when migrating between the `javax.*` and `jakarta.*` generations.
 
-## 2. Phân chia trách nhiệm giữa Servlet và JSP
+## 2. Separation of Responsibilities Between Servlet and JSP
 
-Một kiến trúc dễ bảo trì giữ JSP ở vai trò **view**, không xử lý truy vấn database, quy tắc nghiệp vụ hoặc xác thực. Servlet/Controller nên xử lý các bước đó rồi chuyển các giá trị cần hiển thị sang request scope.
+A maintainable architecture keeps JSP in the **view** role, avoiding database queries, business rules, or authentication. Servlets/Controllers should handle those steps and pass the display values via request scope.
 
-| Thành phần | Nên đảm nhiệm | Tránh |
+| Component | Should Handle | Avoid |
 |---|---|---|
-| Servlet / Controller | Nhận tham số, xác thực, gọi service, chọn view | Ghép HTML bằng chuỗi phức tạp |
-| Service | Nghiệp vụ, giao dịch, truy cập repository thông qua abstraction | Phụ thuộc trực tiếp JSP |
-| JSP | Trình bày HTML, hiển thị dữ liệu có escaping, tạo URL | JDBC, ghi file, phân quyền phức tạp |
-| EL | Đọc property, Map, collection, giá trị trong scope | Dùng biểu thức dài để thay thế nghiệp vụ |
-| JSTL/Jakarta Tags | Điều kiện, vòng lặp, định dạng, dựng URL | Ẩn tác dụng phụ trong custom tag khó kiểm thử |
+| Servlet / Controller | Receiving parameters, validation, calling services, selecting views | Building HTML via complex string concatenation |
+| Service | Business logic, transactions, repository access through abstractions | Direct dependency on JSP |
+| JSP | HTML presentation, displaying data with escaping, building URLs | JDBC, file writes, complex authorization |
+| EL | Reading properties, Maps, collections, scoped values | Long expressions replacing business logic |
+| JSTL/Jakarta Tags | Conditionals, loops, formatting, URL building | Hiding side effects inside hard-to-test custom tags |
 
-JSP có thể truy cập các đối tượng request/session/application, nhưng một trang view không nên tự tạo session hoặc thay đổi trạng thái người dùng chỉ để hiển thị. Điều đó khiến lần render phụ thuộc tác dụng phụ và khó kiểm thử.
+JSP can access request/session/application objects, yet a view page should not create sessions or mutate user state merely for rendering. Doing so makes rendering dependent on side effects and difficult to test.
 
-Nếu ứng dụng trả JSON, streaming binary, WebSocket hoặc là API không có server-side HTML, không nhất thiết cần JSP. Không nên thêm JSP/taglib vào WAR chỉ vì Tomcat hỗ trợ chúng.
+If an application returns JSON, binary streams, WebSockets, or is an API without server-side HTML, JSP is not needed. Do not add JSP/taglibs to a WAR merely because Tomcat supports them.
 
-## 3. Vị trí JSP trong WAR và quyền truy cập
+## 3. JSP Placement in the WAR and Access Control
 
-Ví dụ bố cục WAR:
+Example WAR layout:
 
 ~~~text
 shop.war
@@ -74,34 +74,34 @@ shop.war
 └── index.html
 ~~~
 
-Tài nguyên trong `WEB-INF` không được client tải trực tiếp bằng URL thông thường. Ví dụ người dùng không thể trực tiếp GET `/shop/WEB-INF/views/products.jsp` qua HTTP, nhưng Servlet có thể forward nội bộ tới trang này. Đây là cấu trúc hữu ích để buộc request đi qua Controller, Filter và logic xác thực trước khi render view.
+Resources inside `WEB-INF` cannot be downloaded directly by clients using normal URLs. For instance, users cannot directly `GET /shop/WEB-INF/views/products.jsp` over HTTP, but a Servlet can forward internally to this page. This layout is useful for forcing requests through Controllers, Filters, and authentication logic before rendering views.
 
-Nếu JSP được đặt tại gốc web application như `/products.jsp`, client có thể gọi trực tiếp URL tương ứng nếu không có ràng buộc bảo mật khác. Đặt JSP trong `WEB-INF/views` là một quy ước quản lý view, không phải biện pháp bảo mật toàn diện: vẫn phải kiểm tra quyền trong Controller/Filter và API.
+If a JSP is placed at the web application root such as `/products.jsp`, clients can call the corresponding URL directly unless other security constraints apply. Placing JSPs in `WEB-INF/views` is a view-management convention, not a complete security control: authorization checks must still be enforced in Controllers/Filters and APIs.
 
-Đường dẫn static resource như `/assets/css/site.css` không thuộc phạm vi JSP engine trừ khi có mapping đặc biệt. Tomcat thường dùng DefaultServlet để phục vụ static resource; Jasper đảm nhiệm JSP. Đừng đặt file upload của người dùng vào vị trí có khả năng được thực thi như JSP.
+Static resource paths such as `/assets/css/site.css` do not fall under the JSP engine unless specially mapped. Tomcat normally uses `DefaultServlet` for static resources, while Jasper handles JSPs. Do not store user-uploaded files in locations where they could be executed as JSPs.
 
-## 4. Vòng đời JSP và Jasper
+## 4. JSP Lifecycle and Jasper
 
-Trong Tomcat, Jasper là bộ xử lý JSP. Khi một JSP được yêu cầu, container kiểm tra bản đã biên dịch, phân tích JSP và các dependency cần thiết nếu phải biên dịch lại, sinh mã nguồn Servlet, biên dịch thành class, nạp và thực thi.
+In Tomcat, Jasper is the JSP processor. When a JSP is requested, the container checks for a compiled version, parses the JSP and required dependencies if recompilation is needed, generates Servlet Java source, compiles it into classes, loads, and executes it.
 
-Các giai đoạn khái quát:
+High-level stages:
 
-1. Tomcat nhận request và ánh xạ tới JSP hoặc Servlet forward đến JSP.
-2. Jasper xác định trang JSP và metadata/directive liên quan.
-3. Nếu chưa có lớp đã biên dịch hợp lệ, Jasper parse trang, resolve tag library và include, sinh Java Servlet.
-4. Jasper biên dịch Java được sinh ra, nạp class qua cơ chế classloader phù hợp.
-5. JSP Servlet chạy phương thức xử lý request để tạo response.
-6. Khi trang hoặc dependency thay đổi, Jasper có thể kiểm tra và biên dịch lại tùy cấu hình và chế độ triển khai.
+1. Tomcat receives the request and maps it to a JSP or a Servlet that forwards to a JSP.
+2. Jasper identifies the JSP page and related metadata/directives.
+3. If no valid compiled class exists yet, Jasper parses the page, resolves tag libraries and includes, and generates a Java Servlet.
+4. Jasper compiles the generated Java and loads the class via the appropriate classloader.
+5. The JSP Servlet executes its request-handling method to produce the response.
+6. When the page or its dependencies change, Jasper may check and recompile depending on configuration and deployment mode.
 
-Phần mã được sinh thường có lớp tương đương `org.apache.jsp...` và phương thức xử lý như `_jspService(...)`. Đây là chi tiết của JSP implementation, không phải API để application gọi trực tiếp.
+The generated code typically has a class such as `org.apache.jsp...` and a service method such as `_jspService(...)`. This is an implementation detail of the JSP engine, not an API for applications to call directly.
 
-Các phương thức vòng đời đặc thù JSP có thể được biểu diễn bằng `jspInit()` và `jspDestroy()`, nhưng JSP engine vẫn chạy trên nền Servlet lifecycle. Không đặt các tài nguyên nghiệp vụ dài hạn hoặc thread pool trong các biến khai báo JSP.
+JSP-specific lifecycle methods can be expressed via `jspInit()` and `jspDestroy()`, though the JSP engine still runs on top of the Servlet lifecycle. Do not place long-lived business resources or thread pools inside JSP declaration variables.
 
-Thời gian response đầu tiên có thể lớn hơn request sau vì JSP phải được biên dịch. Nếu phát hành nhiều JSP mới, startup và cold request có thể bị ảnh hưởng bởi số view, tag library và tốc độ I/O/CPU.
+The first response time may be longer than subsequent requests because the JSP must be compiled. When releasing many new JSPs, startup and cold requests can be affected by view count, tag libraries, and I/O/CPU speed.
 
-## 5. Page directive và encoding
+## 5. Page Directive and Encoding
 
-JSP có directive để khai báo cấu hình trang. Ví dụ:
+JSP uses directives to declare page configuration. Example:
 
 ~~~jsp
 <%@ page
@@ -113,119 +113,119 @@ JSP có directive để khai báo cấu hình trang. Ví dụ:
 <html lang="vi">
 <head>
     <meta charset="UTF-8">
-    <title>Danh sách sản phẩm</title>
+    <title>Product List</title>
 </head>
 <body>
-    <h1>Sản phẩm</h1>
+    <h1>Products</h1>
 </body>
 </html>
 ~~~
 
-Các thuộc tính chính:
+Key attributes:
 
-- `contentType`: media type và charset của response, ví dụ `text/html; charset=UTF-8`.
-- `pageEncoding`: encoding của file JSP nguồn để parser đọc đúng ký tự.
-- `session`: có cho phép trang sử dụng đối tượng session hay không; `false` giúp trang thuần view không vô tình tạo phiên.
-- `errorPage` và `isErrorPage`: chỉ định hoặc đánh dấu trang lỗi theo cơ chế JSP.
-- `import`: cho phép import class Java vào trang, nhưng không phải lời mời viết toàn bộ nghiệp vụ bằng scriptlet.
+- `contentType`: media type and charset of the response, e.g., `text/html; charset=UTF-8`.
+- `pageEncoding`: encoding of the JSP source file so the parser reads characters accurately.
+- `session`: whether the page may use the session object; `false` keeps pure views from accidentally creating sessions.
+- `errorPage` and `isErrorPage`: specifies or marks an error page per the JSP mechanism.
+- `import`: allows importing Java classes into the page, though it is not an invitation to write entire business workflows in scriptlets.
 
-File JSP nên được lưu UTF-8 trong source control. Nếu `pageEncoding`, encoding thực tế của file và charset response không nhất quán, ký tự tiếng Việt có thể bị lỗi. Nội dung text được tạo từ nguồn khác cũng cần được xử lý theo encoding phù hợp.
+JSP files should be saved as UTF-8 in source control. If `pageEncoding`, actual file encoding, and response charset are inconsistent, Vietnamese characters can become corrupted. Text generated from other sources also needs matching encoding handling.
 
-Trong ứng dụng dùng JSP tag library và EL, không cần khai báo import Java cho việc đọc request attribute thông thường.
+In applications using JSP tag libraries and EL, declaring Java imports is unnecessary for normal reading of request attributes.
 
-## 6. Scriptlet, JSP expression và EL không giống nhau
+## 6. Scriptlets, JSP Expressions, and EL Are Different
 
-JSP truyền thống cho phép Java code nằm trực tiếp trong trang:
+Traditional JSP allows Java code directly inside the page:
 
 ~~~jsp
 <% int count = 3; %>
-<p>Đếm: <%= count %></p>
+<p>Count: <%= count %></p>
 ~~~
 
-Cú pháp này còn được gọi là **scriptlet** (`<% ... %>`), **JSP expression** (`<%= ... %>`) và **declaration** (`<%! ... %>`). Chúng làm Java code trộn lẫn với HTML, gây khó kiểm thử, bảo trì và kiểm soát escaping.
+This syntax includes **scriptlets** (`<% ... %>`), **JSP expressions** (`<%= ... %>`), and **declarations** (`<%! ... %>`). They mix Java code with HTML, making testing, maintenance, and escaping control difficult.
 
-EL sử dụng cú pháp biểu thức như `${product.name}` và được thiết kế để truy cập dữ liệu trình bày đơn giản hơn:
+EL uses expression syntax such as `${product.name}` and is designed for simpler presentation data access:
 
 ~~~jsp
-<p>Tên: <c:out value="${product.name}" /></p>
+<p>Name: <c:out value="${product.name}" /></p>
 ~~~
 
-Trong ví dụ này, `product` được Servlet đặt vào request attribute trước khi forward; `c:out` là tag hiển thị có escaping HTML/XML theo mặc định. EL **không tự động escape HTML chỉ vì được viết trong JSP**: nếu in trực tiếp `${param.q}` vào HTML, giá trị do client kiểm soát có thể làm phát sinh XSS tùy ngữ cảnh.
+In this example, `product` was placed into a request attribute by the Servlet before forwarding; `c:out` is an output tag that escapes HTML/XML by default. EL **does not automatically HTML-escape simply because it appears in a JSP**: outputting `${param.q}` directly into HTML lets client-controlled values trigger XSS depending on context.
 
-Một quy ước tốt là giữ scriptlet ngoài JSP mới, áp dụng các tag/EL đơn giản cho view, và chuyển logic phức tạp về Controller hoặc helper/service. Có thể dùng `<scripting-invalid>true</scripting-invalid>` trong JSP property group để chủ động cấm scripting ở những trang áp dụng, sau khi kiểm tra khả năng tương thích của code cũ.
+A good convention is to keep scriptlets out of new JSPs, rely on tags and simple EL for views, and move complex logic to Controllers or helpers/services. You can use `<scripting-invalid>true</scripting-invalid>` in a JSP property group to explicitly forbid scripting on matching pages after verifying compatibility with legacy code.
 
-## 7. Expression Language: cách đọc dữ liệu
+## 7. Expression Language: How Data Is Read
 
-EL hỗ trợ truy cập JavaBeans, Map, List/array và các đối tượng đặc biệt do JSP cung cấp. Ví dụ:
+EL supports accessing JavaBeans, Maps, Lists/arrays, and implicit objects provided by JSP. Examples:
 
-| EL | Ý nghĩa |
+| EL | Meaning |
 |---|---|
-| `${product.name}` | Đọc property `name` của object hoặc Map phù hợp |
-| `${product["name"]}` | Dạng truy cập property theo key |
-| `${products[0].name}` | Đọc phần tử đầu danh sách rồi property |
-| `${requestScope.products}` | Đọc attribute `products` của request |
-| `${sessionScope.user}` | Đọc attribute `user` của session |
-| `${applicationScope.settings}` | Đọc attribute chung của ServletContext |
-| `${param.q}` | Đọc request parameter `q` |
-| `${paramValues.tag}` | Đọc nhiều giá trị parameter `tag` |
-| `${header["User-Agent"]}` | Đọc header request |
-| `${cookie.JSESSIONID.value}` | Đọc giá trị cookie session nếu có |
-| `${pageContext.request.contextPath}` | Đọc context path qua pageContext |
-| `${empty products}` | Kiểm tra null/empty theo quy tắc EL |
+| `${product.name}` | Reads property `name` of an object or matching Map |
+| `${product["name"]}` | Property access by key syntax |
+| `${products[0].name}` | Reads the first list element and then its property |
+| `${requestScope.products}` | Reads request attribute `products` |
+| `${sessionScope.user}` | Reads session attribute `user` |
+| `${applicationScope.settings}` | Reads shared `ServletContext` attribute |
+| `${param.q}` | Reads request parameter `q` |
+| `${paramValues.tag}` | Reads multiple values of parameter `tag` |
+| `${header["User-Agent"]}` | Reads request header |
+| `${cookie.JSESSIONID.value}` | Reads session cookie value if present |
+| `${pageContext.request.contextPath}` | Reads context path via `pageContext` |
+| `${empty products}` | Checks null/empty per EL rules |
 
-EL hỗ trợ toán tử so sánh, logic và số học theo phiên bản như `eq`, `ne`, `lt`, `and`, `or`, `not`. Một biểu thức ví dụ:
+EL supports comparison, logical, and arithmetic operators depending on version, such as `eq`, `ne`, `lt`, `and`, `or`, `not`. Example expression:
 
 ~~~jsp
 <c:if test="${not empty products and showCatalog}">
-    <p>Có sản phẩm để hiển thị.</p>
+    <p>There are products to display.</p>
 </c:if>
 ~~~
 
-Cần phân biệt truy cập JavaBean getter với truy cập trường Java thông thường. Ví dụ `${user.displayName}` thường cần property tương ứng có getter `getDisplayName()`, trừ khi đối tượng hoặc ELResolver hỗ trợ cơ chế khác. Một field `private` không tự nhiên trở thành EL property chỉ vì nó có tên giống nhau.
+Distinguish JavaBean getter access from accessing ordinary Java fields. For example, `${user.displayName}` generally requires a corresponding `getDisplayName()` getter unless the object or an `ELResolver` supports another mechanism. A `private` field does not automatically become an EL property just by sharing the name.
 
-EL có coercion (chuyển đổi kiểu) và quy tắc null tùy toán tử/phiên bản. Không dựa vào các chuyển đổi ngầm mơ hồ để làm logic tài chính hoặc kiểm tra quyền; hãy thực hiện kiểm tra kiểu và tính toán trong Java, rồi đưa giá trị đã chuẩn hóa sang view.
+EL applies type coercion and null rules depending on operator and version. Do not rely on ambiguous implicit conversions for financial logic or authorization checks; perform type checks and calculations in Java, then pass normalized values to the view.
 
-## 8. Scope và thứ tự tìm tên không chỉ rõ
+## 8. Scopes and Lookup Order When Unqualified
 
-Một tên EL không nêu scope, ví dụ `${message}`, có thể được tìm qua các phạm vi chuẩn:
+An unqualified EL name, such as `${message}`, is searched across standard scopes:
 
 1. `pageScope`.
 2. `requestScope`.
 3. `sessionScope`.
 4. `applicationScope`.
 
-Nếu nhiều scope cùng có attribute tên `message`, biểu thức ngắn có thể lấy giá trị khác dự kiến. Để tránh lỗi, nên dùng scope tường minh khi dữ liệu nhạy cảm hoặc nhiều Controller chia sẻ cùng view:
+If multiple scopes hold an attribute named `message`, the short expression may retrieve an unexpected value. To prevent bugs, specify the scope explicitly for sensitive data or when multiple Controllers share views:
 
 ~~~jsp
 <c:out value="${requestScope.notice}" />
 <c:out value="${sessionScope.user.displayName}" />
 ~~~
 
-Không lưu dữ liệu của người dùng vào `applicationScope`. Những attribute của application được mọi request trong cùng web application dùng chung và có rủi ro rò rỉ dữ liệu. Với dữ liệu chỉ dùng trong một request, dùng `request.setAttribute` và forward. Với dữ liệu phiên người dùng, cân nhắc session với quản lý concurrency và bảo mật thích hợp.
+Do not store user-specific data in `applicationScope`. Application attributes are shared across every request in the web application and carry data leakage risks. For data used within a single request, use `request.setAttribute` and `forward`. For user session data, use session with proper concurrency and security management.
 
-Nếu dùng Spring MVC hoặc một framework khác, tên và scope của model attribute do framework cung cấp cần được hiểu riêng. Cơ chế EL có thể truy cập những attribute đó, nhưng cách framework đặt model không đồng nghĩa mọi bean trong container đều là request attribute.
+When using Spring MVC or another framework, understand the naming and scope of model attributes provided by that framework. EL can access those attributes, yet how a framework exposes a model does not mean every bean in the container is a request attribute.
 
-## 9. JSTL và Jakarta Tags là gì?
+## 9. What Are JSTL and Jakarta Tags?
 
-**JSTL (JavaServer Pages Standard Tag Library)** là bộ tag tiêu chuẩn phổ biến cho JSP ở thế hệ Java EE/`javax`. Trong hệ sinh thái Jakarta mới hơn, tên specification tương ứng là **Jakarta Standard Tag Library / Jakarta Tags**, với artifact và một số URI đã thay đổi.
+**JSTL (JavaServer Pages Standard Tag Library)** is the standard tag suite common to JSP in the Java EE/`javax` era. In the newer Jakarta ecosystem, the corresponding specification name is **Jakarta Standard Tag Library / Jakarta Tags**, with updated artifacts and some changed URIs.
 
-Các nhóm tag thường gặp:
+Common tag groups:
 
-| Nhóm | Prefix thường dùng | Chức năng |
+| Group | Common Prefix | Purpose |
 |---|---|---|
-| Core | `c` | Điều kiện, vòng lặp, hiển thị, tạo URL |
-| Formatting | `fmt` | Định dạng số, ngày giờ, locale, resource bundle |
-| Functions | `fn` | Hàm chuỗi, collection và thao tác hỗ trợ |
-| SQL | `sql` | Tag truy vấn dữ liệu theo specification |
-| XML | `x` | Các thao tác XML theo bộ tag tương ứng |
+| Core | `c` | Conditionals, loops, output, URL creation |
+| Formatting | `fmt` | Formatting numbers, dates/times, locales, resource bundles |
+| Functions | `fn` | String, collection, and helper functions |
+| SQL | `sql` | Specification tags for querying data |
+| XML | `x` | XML operations provided by the corresponding tag set |
 
-Trong ứng dụng production, hạn chế dùng nhóm SQL trực tiếp trong JSP. Database access nên nằm trong repository/service nơi có thể quản lý transaction, timeout, connection pool và bảo mật.
+In production applications, avoid using the SQL tag group directly inside JSPs. Database access belongs in repositories/services where transactions, timeouts, connection pools, and security can be managed.
 
-Tag library hoạt động nhờ **tag handler** hoặc tag file. JSP parser cần resolve taglib URI và tìm Tag Library Descriptor (TLD) tương ứng. Bởi vậy, khai báo đúng URI chưa đủ: các class và TLD của tag library phải nằm trên classpath phù hợp.
+Tag libraries work via **tag handlers** or tag files. The JSP parser must resolve the taglib URI and locate the matching Tag Library Descriptor (TLD). Hence, declaring the right URI is not enough: the tag library's classes and TLDs must also be on the appropriate classpath.
 
-## 10. Khai báo taglib theo thế hệ
+## 10. Declaring Taglibs by Generation
 
-Với **Jakarta Tags 3.x** trên nền Jakarta tương thích, URI dạng mới thường dùng:
+With **Jakarta Tags 3.x** on a compatible Jakarta base, the modern URIs commonly used are:
 
 ~~~jsp
 <%@ taglib prefix="c" uri="jakarta.tags.core" %>
@@ -233,7 +233,7 @@ Với **Jakarta Tags 3.x** trên nền Jakarta tương thích, URI dạng mới 
 <%@ taglib prefix="fn" uri="jakarta.tags.functions" %>
 ~~~
 
-Với **JSTL 1.2** ở thế hệ `javax`, URI quen thuộc là:
+With **JSTL 1.2** in the `javax` generation, the familiar URIs are:
 
 ~~~jsp
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
@@ -241,13 +241,13 @@ Với **JSTL 1.2** ở thế hệ `javax`, URI quen thuộc là:
 <%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions" %>
 ~~~
 
-**URI trong taglib directive là định danh logic**, không nhất thiết là địa chỉ mà Tomcat tải qua HTTP lúc request đến. Jasper tra URI trong các TLD được tìm thấy qua WEB-INF hoặc thư viện trong WAR. Vì thế, việc đổi URI theo thế hệ Jakarta phải đi cùng dependency đúng; chỉ sửa text trong directive không tạo ra class tag handler bị thiếu.
+**The URI in a taglib directive is a logical identifier**, not necessarily a URL that Tomcat downloads over HTTP at request time. Jasper looks up the URI across TLDs discovered in `WEB-INF` or libraries in the WAR. Therefore, updating the URI for the Jakarta generation must go hand-in-hand with the right dependency; editing text in the directive alone does not supply missing tag handler classes.
 
-Một số gói transitional Jakarta Tags có thể giữ URI tương thích cũ tùy phiên bản. Tuy nhiên, không nên dựa vào điều đó khi nâng cấp: đối chiếu TLD và tài liệu của artifact đang dùng, sau đó thống nhất URI phù hợp với version đích.
+Some transitional Jakarta Tags packages may retain legacy compatibility URIs depending on version. However, do not rely on that when upgrading: check the TLDs and documentation for the exact artifact in use, and standardize URIs matching the target version.
 
-## 11. Ví dụ đầy đủ: Servlet -> JSP -> EL/Jakarta Tags
+## 11. Complete Example: Servlet -> JSP -> EL/Jakarta Tags
 
-Giả sử ứng dụng chạy trên một nhánh Tomcat dùng `jakarta.servlet` và có Jakarta Tags 3.x. Controller truy vấn dữ liệu (ở đây dùng dữ liệu tĩnh để bài tập tự chứa), đặt request attribute rồi forward đến JSP dưới WEB-INF:
+Suppose the application runs on a Tomcat branch using `jakarta.servlet` with Jakarta Tags 3.x. The Controller retrieves data (using static data here so the exercise is self-contained), sets request attributes, and forwards to a JSP under `WEB-INF`:
 
 ~~~java
 package com.example.web;
@@ -269,19 +269,19 @@ public class ProductsServlet extends HttpServlet {
             throws ServletException, IOException {
 
         List<Map<String, Object>> products = List.of(
-            Map.of("name", "Bàn làm việc", "price", 249000),
-            Map.of("name", "Đèn bàn", "price", 89000)
+            Map.of("name", "Desk", "price", 249000),
+            Map.of("name", "Desk Lamp", "price", 89000)
         );
 
         request.setAttribute("products", products);
-        request.setAttribute("title", "Sản phẩm");
+        request.setAttribute("title", "Products");
         request.getRequestDispatcher("/WEB-INF/views/products.jsp")
                .forward(request, response);
     }
 }
 ~~~
 
-Trang `WEB-INF/views/products.jsp`:
+Page `WEB-INF/views/products.jsp`:
 
 ~~~jsp
 <%@ page contentType="text/html; charset=UTF-8"
@@ -298,7 +298,7 @@ Trang `WEB-INF/views/products.jsp`:
 
     <c:choose>
         <c:when test="${empty requestScope.products}">
-            <p>Chưa có sản phẩm.</p>
+            <p>No products yet.</p>
         </c:when>
         <c:otherwise>
             <ul>
@@ -315,24 +315,24 @@ Trang `WEB-INF/views/products.jsp`:
     </c:choose>
 
     <c:url var="homeUrl" value="/" />
-    <a href="<c:out value='${homeUrl}' />">Trang chủ</a>
+    <a href="<c:out value='${homeUrl}' />">Home</a>
 </body>
 </html>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Controller quyết định dữ liệu hiển thị và dùng `request.setAttribute`.
-- `forward` dùng cùng request, nên JSP đọc được `requestScope.products`.
-- `c:forEach` lặp qua danh sách; `p.name` hoạt động với Map key `name`.
-- `c:out` giúp escape ký tự HTML/XML trong text output theo mặc định.
-- `c:url` hỗ trợ tạo URL có xét đến context path cho URI bắt đầu bằng `/`.
+- The Controller decides which data to display and uses `request.setAttribute`.
+- `forward` uses the same request, so the JSP can read `requestScope.products`.
+- `c:forEach` iterates over the list; `p.name` works with the Map key `name`.
+- `c:out` escapes HTML/XML characters in text output by default.
+- `c:url` helps construct URLs accounting for context path when the URI begins with `/`.
 
-Ví dụ sử dụng `List.of` và `Map.of` nên yêu cầu Java 9+. Bản Tomcat/Java đích phải tương thích với cú pháp Java và dependency Servlet tương ứng. Với ứng dụng có mô hình dữ liệu thực, nên đưa DTO/JavaBean từ service sang Controller, không lấy entity persistence lớn rồi để JSP truy cập trực tiếp.
+The example uses `List.of` and `Map.of`, which require Java 9+. The target Tomcat/Java versions must match the Java syntax and corresponding Servlet dependencies. In applications with real data models, pass DTOs/JavaBeans from services to the Controller rather than passing large persistence entities directly for JSP access.
 
-## 12. Dùng JSTL cho URL, điều kiện và định dạng
+## 12. Using JSTL for URLs, Conditionals, and Formatting
 
-Một số cấu trúc tag thường gặp:
+Some common tag constructs:
 
 ~~~jsp
 <%@ taglib prefix="c" uri="jakarta.tags.core" %>
@@ -345,83 +345,83 @@ Một số cấu trúc tag thường gặp:
 <c:url var="detailUrl" value="/products/detail">
     <c:param name="id" value="${product.id}" />
 </c:url>
-<a href="<c:out value='${detailUrl}' />">Chi tiết</a>
+<a href="<c:out value='${detailUrl}' />">Details</a>
 
 <fmt:formatNumber value="${product.price}"
                   type="number"
                   minFractionDigits="0" />
 ~~~
 
-`c:param` giúp encode tham số URL theo cơ chế taglib, tránh tự nối query string từ dữ liệu không tin cậy. `fmt:formatNumber` hữu ích cho trình bày số, nhưng số tiền và quy tắc làm tròn nghiệp vụ nên được xác định trong Java trước khi đưa tới view.
+`c:param` encodes URL parameters using the taglib mechanism, avoiding manual query-string concatenation from untrusted data. `fmt:formatNumber` is useful for displaying numbers, but monetary amounts and business rounding rules should be determined in Java before reaching the view.
 
-Locale có thể được chọn theo người dùng hoặc request; đừng để định dạng locale ở JSP âm thầm quyết định giá trị lưu trữ. Chuỗi đã định dạng là để hiển thị, không phải dữ liệu chuẩn để đưa lại vào cơ sở dữ liệu.
+Locale can be selected per user or request; never let locale formatting in a JSP silently dictate stored values. A formatted string is for display, not canonical data to write back into the database.
 
-Cần kiểm tra kiểu dữ liệu khi render; `null` hoặc thiếu attribute có thể tạo output rỗng, không phải lúc nào cũng ném exception rõ ràng. Nếu thiếu dữ liệu là lỗi nghiệp vụ, xử lý trước ở Controller thay vì để trang hiển thị âm thầm sai.
+Check data types when rendering; `null` or missing attributes may produce empty output without always throwing a clear exception. If missing data represents a business error, handle it in the Controller rather than letting the page silently render incorrectly.
 
-## 13. HTML escaping, XSS và an toàn của EL
+## 13. HTML Escaping, XSS, and EL Safety
 
-EL dùng để lấy giá trị, **không tự động bảo vệ mọi ngữ cảnh đầu ra**. Ví dụ nguy hiểm khi hiển thị input trực tiếp:
-
-~~~jsp
-<p>Từ khóa: ${param.q}</p>
-~~~
-
-Nếu client gửi dữ liệu chứa markup hoặc script không mong muốn, output HTML có thể tạo rủi ro XSS. Với nội dung text thông thường, ưu tiên:
+EL is for retrieving values; **it does not automatically protect every output context**. Unsafe example when displaying input directly:
 
 ~~~jsp
-<p>Từ khóa: <c:out value="${param.q}" /></p>
+<p>Keyword: ${param.q}</p>
 ~~~
 
-Nhưng HTML/XML escaping của `c:out` **không đồng nghĩa** với encoding an toàn cho mọi nơi. Các ngữ cảnh khác nhau cần cách xử lý riêng:
+If the client sends data containing unwanted markup or script, the HTML output can create an XSS vulnerability. For regular text content, prefer:
 
-| Vị trí output | Nguy cơ | Giải pháp |
+~~~jsp
+<p>Keyword: <c:out value="${param.q}" /></p>
+~~~
+
+However, HTML/XML escaping from `c:out` **does not mean** safe encoding for every context. Different contexts require tailored handling:
+
+| Output Position | Risk | Solution |
 |---|---|---|
-| HTML text node | Chèn markup/script | Escape HTML, ví dụ `c:out` |
-| HTML attribute | Phá dấu nháy hoặc chèn thuộc tính | Quoting và encoding theo ngữ cảnh attribute |
-| JavaScript string | Thoát chuỗi, chèn mã JavaScript | Tránh nhúng dữ liệu thô vào JS; xuất JSON an toàn từ server hoặc dùng DOM API |
-| URL/query | Chuyển hướng độc hại hoặc URL sai cú pháp | Tạo URL bằng API/tag có encoding; kiểm tra scheme/host |
-| CSS/style | Injection theo cú pháp CSS | Tránh dữ liệu tùy ý; dùng giá trị allowlist |
-| Raw HTML có chủ đích | Nội dung có thể chứa thành phần nguy hiểm | Sanitize theo chính sách trước khi render; không chỉ tắt escaping |
+| HTML text node | Markup/script injection | Escape HTML, e.g., `c:out` |
+| HTML attribute | Breaking quotes or injecting attributes | Quoting and attribute-context encoding |
+| JavaScript string | Breaking out of string, injecting JS code | Avoid embedding raw data in JS; output safe JSON from server or use DOM APIs |
+| URL/query | Malicious redirect or malformed URL | Build URLs with encoding APIs/tags; validate scheme/host |
+| CSS/style | CSS syntax injection | Avoid arbitrary data; use allowlisted values |
+| Intentional raw HTML | Content may include dangerous elements | Sanitize by policy before rendering; do not simply disable escaping |
 
-Đừng bật `escapeXml="false"` cho dữ liệu do client kiểm soát nếu chưa có chính sách sanitization đáng tin cậy. Với form nhập liệu hoặc rich text, cần xác định rõ được phép lưu HTML hay chỉ lưu text.
+Do not set `escapeXml="false"` on client-controlled data without a reliable sanitization policy. For user input forms or rich text, define clearly whether HTML is allowed or plain text only.
 
-JSP không tự thay thế các biện pháp an toàn phía server: authentication, authorization, CSRF protection, kiểm tra input và Content Security Policy vẫn quan trọng.
+JSP alone does not replace server-side security controls: authentication, authorization, CSRF protection, input validation, and Content Security Policy remain essential.
 
-## 14. Include directive, jsp:include và jsp:forward
+## 14. Include Directive, jsp:include, and jsp:forward
 
-JSP có nhiều cơ chế kết hợp trang:
+JSP offers several page composition mechanisms:
 
-| Cơ chế | Thời điểm | Đặc điểm |
+| Mechanism | Timing | Characteristics |
 |---|---|---|
-| `<%@ include file="..." %>` | Dịch/biên dịch trang JSP | Ghép nội dung nguồn ở mức translation; phụ thuộc nội dung include |
-| `<jsp:include page="..." />` | Runtime request | Gọi tài nguyên khác và chèn output theo cơ chế include |
-| `<jsp:forward page="..." />` | Runtime request | Chuyển xử lý đến tài nguyên khác; cần lưu ý response đã commit |
-| Servlet `RequestDispatcher.forward(...)` | Runtime request | Controller chuyển tiếp nội bộ đến JSP/view |
+| `<%@ include file="..." %>` | JSP translation/compilation | Merges source content at translation level; depends on included content |
+| `<jsp:include page="..." />` | Runtime request | Invokes another resource and inserts output via include dispatch |
+| `<jsp:forward page="..." />` | Runtime request | Transfers handling to another resource; requires noting whether response is committed |
+| Servlet `RequestDispatcher.forward(...)` | Runtime request | Controller forwards internally to a JSP/view |
 
-Ví dụ static include:
+Static include example:
 
 ~~~jsp
 <%@ include file="/WEB-INF/views/fragments/header.jspf" %>
 ~~~
 
-Ví dụ runtime include:
+Runtime include example:
 
 ~~~jsp
 <jsp:include page="/WEB-INF/views/fragments/navigation.jsp" />
 ~~~
 
-Static include phù hợp cho fragment có tính cấu trúc ổn định, còn runtime include cho trường hợp muốn tách xử lý/hiển thị tại request time. Mỗi cơ chế có quy tắc về scope, tham số và phản hồi; không xem chúng là thay thế một-một cho mọi tình huống.
+Static includes fit structurally stable fragments, whereas runtime includes fit cases where processing/rendering should remain separated at request time. Each mechanism has its own rules for scope, parameters, and responses; do not treat them as one-to-one substitutes in all situations.
 
-Với thiết kế MVC, thường để Controller chọn view rồi forward, không để JSP điều phối nhiều lần sang các Controller khác.
+In MVC designs, let the Controller choose the view and forward, rather than chaining multiple forwards from JSP to other Controllers.
 
-## 15. Custom tag, tag file và TLD
+## 15. Custom Tags, Tag Files, and TLDs
 
-Ngoài các tag chuẩn, ứng dụng có thể viết custom tag để tái sử dụng một thành phần trình bày. Hai hướng phổ biến là:
+Beyond standard tags, applications can write custom tags to reuse presentation components. Two common approaches are:
 
-- **Tag file** trong `WEB-INF/tags`; viết bằng cú pháp JSP tag.
-- **Tag handler Java** đóng gói trong WAR hoặc JAR, được mô tả bằng TLD.
+- **Tag file** in `WEB-INF/tags`, written with JSP tag syntax.
+- **Java tag handler** packaged in the WAR or a JAR, described via a TLD.
 
-Ví dụ cấu trúc tag file:
+Example tag file structure:
 
 ~~~text
 WEB-INF/
@@ -431,7 +431,7 @@ WEB-INF/
     └── products.jsp
 ~~~
 
-Nội dung `WEB-INF/tags/badge.tag`:
+Contents of `WEB-INF/tags/badge.tag`:
 
 ~~~jsp
 <%@ tag pageEncoding="UTF-8" %>
@@ -440,26 +440,26 @@ Nội dung `WEB-INF/tags/badge.tag`:
 <span class="badge"><c:out value="${text}" /></span>
 ~~~
 
-Sử dụng từ JSP:
+Usage from JSP:
 
 ~~~jsp
 <%@ taglib prefix="ui" tagdir="/WEB-INF/tags" %>
-<ui:badge text="Đang bán" />
+<ui:badge text="In Stock" />
 ~~~
 
-Tag file giúp gom UI fragment. Tuy nhiên, custom tag không nên thực hiện truy vấn database, mở connection hoặc giữ state mutable không được quản lý. Với tag handler Java, cần kiểm soát thread safety, lifecycle và scope của object.
+Tag files help group UI fragments. However, custom tags should not run database queries, open connections, or hold unmanaged mutable state. For Java tag handlers, manage thread safety, lifecycle, and object scope carefully.
 
-TLD có thể nằm dưới `WEB-INF` hoặc `META-INF/*.tld` trong JAR. Jasper dùng TLD để ánh xạ URI, tên tag, attribute và tag handler. Khi Tomcat không tìm thấy TLD, việc thêm lại taglib directive trong JSP sẽ không đủ: cần kiểm tra thư viện và cơ chế JAR scanning.
+TLDs can live under `WEB-INF` or `META-INF/*.tld` inside a JAR. Jasper uses TLDs to map URIs, tag names, attributes, and tag handlers. When Tomcat cannot find a TLD, re-adding the taglib directive in the JSP is not enough: verify the libraries and JAR scanning configuration.
 
-## 16. Kiến trúc dependency: Tomcat cung cấp gì, WAR mang gì?
+## 16. Dependency Architecture: What Tomcat Provides vs. What the WAR Carries
 
-Với một WAR triển khai trên Tomcat độc lập, có ba nhóm dependency:
+For a WAR deployed on standalone Tomcat, there are three dependency groups:
 
-1. **Servlet API**: được Tomcat cung cấp; ứng dụng cần API ở lúc compile nhưng thường không nên đóng gói lại vào WEB-INF/lib.
-2. **JSP/EL API và Jasper implementation**: do Tomcat cung cấp trong môi trường JSP tương ứng; tránh đóng gói một Jasper/EL implementation khác vào WAR khi không có thiết kế classloading đặc biệt.
-3. **JSTL/Jakarta Tags API và implementation**: ứng dụng thường cần khai báo cả bộ tag tương thích và để chúng hiện diện ở runtime, trừ khi nền tảng cụ thể đã cung cấp chúng một cách được quản lý.
+1. **Servlet API**: provided by Tomcat; the application needs the API at compile time, yet generally must not bundle it into `WEB-INF/lib`.
+2. **JSP/EL API and Jasper implementation**: provided by Tomcat for its JSP environment; avoid bundling another Jasper/EL implementation inside the WAR without special classloading design.
+3. **JSTL/Jakarta Tags API and implementation**: the application usually needs to declare the compatible tag suite and ensure its presence at runtime, unless the platform already provides it in a managed way.
 
-Một mô hình đơn giản:
+A simplified model:
 
 ~~~text
 Tomcat common/container libraries
@@ -473,36 +473,36 @@ WEB-INF/lib
   └── Jakarta Tags implementation + TLD
 ~~~
 
-Không đưa `servlet-api.jar`, `jsp-api.jar` hoặc một bản EL implementation tùy ý vào WEB-INF/lib nếu container đã sở hữu các API đó. Classloader có thể dẫn tới `ClassCastException`, `NoSuchMethodError`, `NoClassDefFoundError` hoặc lỗi biên dịch JSP.
+Do not place `servlet-api.jar`, `jsp-api.jar`, or an arbitrary EL implementation in `WEB-INF/lib` if the container owns those APIs. Classloader conflicts can cause `ClassCastException`, `NoSuchMethodError`, `NoClassDefFoundError`, or JSP compilation errors.
 
-Ngược lại, nếu thiếu JSTL implementation hoặc thiếu JAR chứa TLD, Jasper có thể không resolve được URI của taglib ngay cả khi Servlet/JSP engine vẫn hoạt động bình thường.
+Conversely, if the JSTL implementation or the JAR containing TLDs is missing, Jasper may fail to resolve taglib URIs even when the Servlet/JSP engine itself works normally.
 
-## 17. Bảng tương thích theo nhánh Tomcat
+## 17. Compatibility Matrix by Tomcat Branch
 
-Đây là các ranh giới phiên bản quan trọng để chọn dependency:
+These are key version boundaries for selecting dependencies:
 
-| Nhánh Tomcat | Servlet API | JSP/Pages | EL | Namespace ứng dụng |
+| Tomcat Branch | Servlet API | JSP/Pages | EL | Application Namespace |
 |---|---|---|---|---|
 | Tomcat 9.x | Servlet 4.0 | JSP 2.3 | EL 3.0 | `javax.servlet.*`, `javax.servlet.jsp.*` |
 | Tomcat 10.0.x | Jakarta Servlet 5.0 | Jakarta Pages 3.0 | Jakarta EL 4.0 | `jakarta.servlet.*`, `jakarta.servlet.jsp.*` |
 | Tomcat 10.1.x | Jakarta Servlet 6.0 | Jakarta Pages 3.1 | Jakarta EL 5.0 | `jakarta.servlet.*`, `jakarta.servlet.jsp.*` |
 | Tomcat 11.x | Jakarta Servlet 6.1 | Jakarta Pages 4.0 | Jakarta EL 6.0 | `jakarta.servlet.*`, `jakarta.servlet.jsp.*` |
 
-Mỗi nhánh còn có yêu cầu Java runtime tối thiểu, tình trạng hỗ trợ bảo mật và thay đổi mặc định. Hãy kiểm tra tài liệu của **đúng bản Tomcat đang vận hành**, nhất là khi dùng ứng dụng cũ hoặc nâng cấp lớn.
+Each branch also has minimum Java runtime requirements, security support status, and default changes. Check documentation for the **exact Tomcat version in operation**, especially for legacy applications or major upgrades.
 
-Thay đổi từ Java EE sang Jakarta EE không chỉ là đổi tên thư viện:
+Moving from Java EE to Jakarta EE is more than renaming libraries:
 
-- Import trong Servlet, Filter, Listener và tag handler phải khớp `javax` hoặc `jakarta`.
-- File service provider, descriptor, TLD và lớp implement cần dùng API tương ứng.
-- JSP taglib URI và artifact JSTL/Jakarta Tags phải đi cùng thế hệ.
-- Framework và thư viện phụ thuộc trực tiếp vào Servlet/JSP phải tương thích với nhánh container.
-- Ứng dụng có mã biên dịch sẵn tham chiếu `javax.servlet.jsp.tagext.*` không thể chỉ chạy nguyên trạng với API `jakarta.servlet.jsp.tagext.*`.
+- Imports in Servlets, Filters, Listeners, and tag handlers must match `javax` or `jakarta`.
+- Service provider files, descriptors, TLDs, and implementation classes must use the corresponding API.
+- JSP taglib URIs and JSTL/Jakarta Tags artifacts must belong to the same generation.
+- Frameworks and libraries depending directly on Servlet/JSP must be compatible with the container branch.
+- An application with precompiled code referencing `javax.servlet.jsp.tagext.*` cannot simply run unmodified against `jakarta.servlet.jsp.tagext.*` APIs.
 
-Đừng kết luận một WAR đã tương thích chỉ vì mã Servlet chính đã được chuyển từ `javax` sang `jakarta`. Tag handler, JSP custom function và thư viện tích hợp cũng phải được kiểm tra.
+Do not conclude a WAR is compatible simply because main Servlet code was switched from `javax` to `jakarta`. Tag handlers, custom JSP functions, and integrated libraries must all be verified.
 
-## 18. Ví dụ Maven cho Tomcat 10.1 và Jakarta Tags 3.x
+## 18. Maven Example for Tomcat 10.1 and Jakarta Tags 3.x
 
-Ví dụ `pom.xml` cho WAR chạy trên Tomcat 10.1. Các phiên bản dependency bên dưới chỉ minh họa bộ API tương thích theo thế hệ; khi triển khai thật, chọn patch version đã được tổ chức kiểm duyệt và kiểm tra kho artifact.
+Example `pom.xml` for a WAR running on Tomcat 10.1. Dependency versions below merely illustrate a generation-compatible API set; for actual deployments, choose organization-approved patch versions and verify in your artifact repository.
 
 ~~~xml
 <project>
@@ -519,7 +519,7 @@ Ví dụ `pom.xml` cho WAR chạy trên Tomcat 10.1. Các phiên bản dependenc
     </properties>
 
     <dependencies>
-        <!-- Servlet API do Tomcat 10.1 cung cấp. -->
+        <!-- Servlet API provided by Tomcat 10.1. -->
         <dependency>
             <groupId>jakarta.servlet</groupId>
             <artifactId>jakarta.servlet-api</artifactId>
@@ -527,8 +527,8 @@ Ví dụ `pom.xml` cho WAR chạy trên Tomcat 10.1. Các phiên bản dependenc
             <scope>provided</scope>
         </dependency>
 
-        <!-- JSP API do Tomcat/Jasper cung cấp nếu code cần compile
-             trực tiếp với interface JSP hoặc tag handler. -->
+        <!-- JSP API provided by Tomcat/Jasper if code needs to compile
+             directly against JSP interfaces or tag handlers. -->
         <dependency>
             <groupId>jakarta.servlet.jsp</groupId>
             <artifactId>jakarta.servlet.jsp-api</artifactId>
@@ -551,22 +551,22 @@ Ví dụ `pom.xml` cho WAR chạy trên Tomcat 10.1. Các phiên bản dependenc
 </project>
 ~~~
 
-Các dependency `provided` phục vụ compile nhưng không được đóng gói trong WAR bởi Maven WAR plugin theo cơ chế scope. Hai artifact Jakarta Tags cần hiện diện trong môi trường runtime; khi không có nền tảng khác cung cấp, chúng thường được đóng trong WEB-INF/lib.
+`provided` dependencies are used during compilation but are excluded from the WAR by the Maven WAR plugin per scope rules. The two Jakarta Tags artifacts must be present in the runtime environment; when not provided by another platform layer, they are normally packaged in `WEB-INF/lib`.
 
-Các nhóm artifact có thể khác nhau giữa thế hệ Java EE, Jakarta Tags 2.x và Jakarta Tags 3.x. Không trộn `javax.servlet.jsp.jstl`/taglib cũ vào ứng dụng dùng `jakarta.servlet.jsp` rồi dựa vào việc tên class gần giống nhau.
+Artifact groups can vary between Java EE, Jakarta Tags 2.x, and Jakarta Tags 3.x. Do not mix legacy `javax.servlet.jsp.jstl`/taglibs into an application using `jakarta.servlet.jsp` based on similar class names.
 
-Kiểm tra nội dung artifact đã đóng gói:
+Inspect packaged artifact contents:
 
 ~~~bash
 mvn clean package
 jar tf target/shop-web-1.0.0.war | grep -E 'WEB-INF/lib|WEB-INF/classes'
 ~~~
 
-WAR cuối cùng không nên chứa thêm bản Servlet/JSP/EL API do container đã cung cấp. Nếu artifact do framework hoặc plugin khác tạo, hãy quét dependency và WAR để xác nhận classpath thật.
+The final WAR must not contain duplicate copies of container-provided Servlet/JSP/EL APIs. If the artifact is produced by another framework or plugin, inspect dependencies and the WAR to confirm the actual classpath.
 
-## 19. Ví dụ Gradle và dependency scope
+## 19. Gradle Example and Dependency Scopes
 
-Với Gradle WAR plugin, có thể dùng `providedCompile` cho API do Tomcat cung cấp, còn Jakarta Tags vào runtime classpath:
+With the Gradle WAR plugin, you can use `providedCompile` for Tomcat-provided APIs while placing Jakarta Tags on the runtime classpath:
 
 ~~~groovy
 plugins {
@@ -589,9 +589,9 @@ dependencies {
 }
 ~~~
 
-Đây là ví dụ cho cấu hình dùng Gradle Java và WAR plugin, không phải một build script áp dụng được nguyên xi cho mọi dự án. Nếu ứng dụng đóng gói executable JAR với embedded Tomcat, cách quản lý dependency có thể khác với WAR triển khai vào Tomcat độc lập.
+This is an example for a Gradle Java and WAR plugin setup, not a copy-paste build script for every project. If the application builds an executable JAR with embedded Tomcat, dependency management may differ from a WAR deployed to standalone Tomcat.
 
-Lệnh hỗ trợ điều tra:
+Diagnostic commands:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -600,11 +600,11 @@ Lệnh hỗ trợ điều tra:
 ./gradlew war
 ~~~
 
-Cần xem cả dependency bắc cầu. Đôi khi một thư viện kéo vào EL implementation hoặc JSP API khác phiên bản, làm phát sinh xung đột classloader dù dependency trực tiếp trông đúng.
+Check transitive dependencies as well. Sometimes a library pulls in a different version of an EL implementation or JSP API, triggering classloader conflicts even when direct dependencies look right.
 
-## 20. Một ứng dụng cũ Tomcat 9 cần bộ thư viện khác
+## 20. Legacy Tomcat 9 Applications Need a Different Library Set
 
-Ứng dụng Java EE cũ dùng `javax.servlet`/`javax.servlet.jsp` thường có JSP:
+Legacy Java EE applications using `javax.servlet`/`javax.servlet.jsp` typically have JSPs such as:
 
 ~~~jsp
 <%@ taglib prefix="c"
@@ -614,24 +614,24 @@ Cần xem cả dependency bắc cầu. Đôi khi một thư viện kéo vào EL 
 </c:forEach>
 ~~~
 
-Với Tomcat 9, chọn dependency **JSTL 1.2 / taglibs chuẩn cho thế hệ javax**. Một số bản phân phối dùng artifact `javax.servlet:jstl` hoặc bộ `org.apache.taglibs:taglibs-standard-spec` và `taglibs-standard-impl` tương thích. Cần kiểm tra bộ artifact thực tế được chọn có TLD và tag handler đầy đủ, tránh đóng gói cả nhiều implementation trùng lặp.
+For Tomcat 9, select **JSTL 1.2 / standard taglibs for the `javax` generation**. Some distributions use `javax.servlet:jstl` or the compatible `org.apache.taglibs:taglibs-standard-spec` and `taglibs-standard-impl` pair. Verify that the chosen artifacts include full TLDs and tag handlers, and avoid bundling multiple duplicate implementations.
 
-Với Tomcat 10.0 (Jakarta EE 9 thế hệ đầu), cần chọn Jakarta Tags/JSTL phiên bản phù hợp với Jakarta Pages 3.0; không tự suy luận rằng bản Jakarta Tags 3.x dành cho môi trường mới hơn sẽ luôn chạy trên Tomcat 10.0.
+For Tomcat 10.0 (first-generation Jakarta EE 9), choose a Jakarta Tags/JSTL version compatible with Jakarta Pages 3.0; do not assume Jakarta Tags 3.x intended for newer environments will always run on Tomcat 10.0.
 
-Lộ trình nâng cấp cần gồm: chọn nhánh Tomcat, yêu cầu Java, cập nhật framework, chuyển namespace, cập nhật JSTL/taglib và URI, rebuild toàn bộ WAR, sau đó test JSP/TLD thực tế. Cần thử các view ít được gọi, không chỉ trang chủ hoặc health endpoint.
+An upgrade path should include: choosing the Tomcat branch, checking Java requirements, updating frameworks, migrating namespaces, updating JSTL/taglibs and URIs, rebuilding the full WAR, and testing actual JSPs/TLDs. Test infrequently visited views, not just the home page or health endpoint.
 
-## 21. JSP annotation scan và TLD scan của Tomcat
+## 21. Tomcat JSP Annotation Scanning and TLD Scanning
 
-Jasper phải tìm taglib descriptor trước khi có thể dịch các tag. TLD thường nằm trong `WEB-INF` hoặc `META-INF/*.tld` của JAR tại `WEB-INF/lib`. Tomcat sử dụng cơ chế JarScanner/JarScanFilter để tìm tài nguyên phục vụ TLD scanning; riêng pluggability scanning phục vụ các cơ chế như `ServletContainerInitializer` hoặc `web-fragment.xml`.
+Jasper must find taglib descriptors before it can translate tags. TLDs typically live in `WEB-INF` or `META-INF/*.tld` inside JARs under `WEB-INF/lib`. Tomcat uses `JarScanner`/`JarScanFilter` to find resources for TLD scanning; separately, pluggability scanning serves mechanisms such as `ServletContainerInitializer` or `web-fragment.xml`.
 
-Hai loại scan không đồng nhất:
+The two scans are not identical:
 
-| Scan | Tìm gì | Nếu bỏ nhầm |
+| Scan | What It Finds | If Skipped by Mistake |
 |---|---|---|
-| TLD scan | Descriptor của tag library | JSP báo không tìm thấy URI/taglib |
-| Pluggability/annotation scan | SCI, web fragment và các component annotation | Servlet/Filter/Listener hoặc framework không khởi tạo đúng |
+| TLD scan | Tag library descriptors | JSP reports URI/taglib not found |
+| Pluggability/annotation scan | SCIs, web fragments, and annotated components | Servlets/Filters/Listeners or frameworks fail to initialize properly |
 
-Ví dụ cấu hình Context có JarScanFilter:
+Example Context configuration with `JarScanFilter`:
 
 ~~~xml
 <Context>
@@ -644,13 +644,13 @@ Ví dụ cấu hình Context có JarScanFilter:
 </Context>
 ~~~
 
-Chỉ skip JAR khi đã xác minh nó không mang TLD cần thiết. Một wildcard quá rộng hoặc danh sách skip được mang từ bản Tomcat cũ có thể vô tình bỏ qua bộ Jakarta Tags mới. Nếu JSP báo `The absolute uri ... cannot be resolved`, hãy kiểm tra JAR và TLD scan trước khi sửa hàng loạt directive trong JSP.
+Skip a JAR only after confirming it carries no needed TLDs. Overly broad wildcards or skip lists carried over from older Tomcat versions can accidentally omit new Jakarta Tags libraries. If JSP reports `The absolute uri ... cannot be resolved`, check JAR and TLD scanning before bulk-editing directives across JSPs.
 
-`metadata-complete` trong web.xml không nên được hiểu là công tắc tắt mọi hoạt động tìm taglib. Các cơ chế deployment metadata, annotation và TLD có quy tắc riêng; kiểm tra theo phiên bản Tomcat thực tế.
+`metadata-complete` in `web.xml` must not be mistaken for a switch that disables all taglib discovery. Deployment metadata, annotations, and TLDs follow separate rules; verify against your actual Tomcat version.
 
-## 22. JSP config trong web.xml và hạn chế scriptlet
+## 22. JSP Configuration in web.xml and Restricting Scriptlets
 
-Ứng dụng có thể dùng JSP property group để áp dụng thiết lập cho một tập JSP:
+Applications can use JSP property groups to apply settings across a set of JSPs:
 
 ~~~xml
 <jsp-config>
@@ -663,43 +663,43 @@ Chỉ skip JAR khi đã xác minh nó không mang TLD cần thiết. Một wildc
 </jsp-config>
 ~~~
 
-Đoạn trên là một fragment trong `WEB-INF/web.xml`, không phải toàn bộ descriptor độc lập. Schema và phiên bản web.xml phải phù hợp với Servlet/Jakarta Servlet của container.
+This snippet is a fragment inside `WEB-INF/web.xml`, not a standalone descriptor. The schema and `web.xml` version must match the container's Servlet/Jakarta Servlet version.
 
-Một số lưu ý:
+A few notes:
 
-- `page-encoding` giúp thống nhất encoding cho các trang được pattern áp dụng, nhưng không thay thế việc lưu file thực tế bằng UTF-8.
-- `scripting-invalid=true` ngăn scriptlet/declaration trong các trang phù hợp, có thể làm ứng dụng legacy lỗi biên dịch; hãy thử trên staging.
-- `trim-directive-whitespaces` có thể ảnh hưởng whitespace trong output; kiểm thử nếu response format nhạy cảm.
+- `page-encoding` standardizes encoding for matching pages, yet does not replace actually saving source files as UTF-8.
+- `scripting-invalid=true` forbids scriptlets/declarations in matching pages, which can break legacy apps at compile time; test on staging first.
+- `trim-directive-whitespaces` can affect whitespace in output; test if response formatting is sensitive.
 
-Không áp dụng thay đổi cấu hình toàn cục `conf/web.xml` để giải quyết một ứng dụng cụ thể nếu có thể chỉnh trong chính WAR. Cấu hình ở cấp instance có thể ảnh hưởng tất cả Context.
+Do not alter the global `conf/web.xml` to solve a single application's needs when it can be configured inside the WAR. Instance-level settings can impact all Contexts.
 
-## 23. Tối ưu biên dịch JSP và thời gian khởi động
+## 23. Optimizing JSP Compilation and Startup Time
 
-Các yếu tố ảnh hưởng độ trễ JSP:
+Factors affecting JSP latency:
 
-1. JSP chưa được Jasper dịch/biên dịch ở lần truy cập đầu.
-2. Số lượng trang, static include, tag file và TLD lớn.
-3. Java compiler/JVM, class loading và I/O filesystem chậm.
-4. Tag handler hoặc logic view thực thi code blocking.
-5. Nhiều WAR cùng khởi tạo hoặc ứng dụng sử dụng framework bootstrap nặng.
-6. Cơ chế kiểm tra file thay đổi trong môi trường development.
+1. JSPs not yet translated/compiled by Jasper on first access.
+2. Large numbers of pages, static includes, tag files, and TLDs.
+3. Slow Java compiler/JVM, class loading, and filesystem I/O.
+4. Tag handlers or view logic executing blocking code.
+5. Multiple WARs initializing simultaneously or heavy framework bootstrap.
+6. File modification checks in development mode.
 
-Để tối ưu:
+To optimize:
 
-- Đo tách riêng **startup của Tomcat**, **deploy Context**, **lần request JSP đầu tiên** và **request đã warm**.
-- Dùng JSP/Jasper precompilation (ví dụ JspC) trong quy trình build nếu cần và nếu tích hợp tương thích với nhánh Tomcat.
-- Giới hạn dependency và TLD scan chỉ sau khi xác minh metadata cần thiết.
-- Giữ view nhẹ; đưa dữ liệu đã chuẩn bị từ Controller vào request attributes.
-- Chọn cấu hình development/JSP recompile phù hợp môi trường; không bật cơ chế kiểm tra biến động tốn kém mà không cần.
-- Theo dõi CPU, filesystem I/O, GC, số lỗi compile và thời gian render.
+- Measure **Tomcat startup**, **Context deployment**, **first JSP request**, and **warm requests** separately.
+- Use JSP/Jasper precompilation (e.g., `JspC`) in the build pipeline if needed and compatible with the Tomcat branch.
+- Limit dependencies and TLD scanning only after verifying required metadata.
+- Keep views lightweight; pass prepared data from Controllers in request attributes.
+- Pick `development`/JSP recompile settings suitable for the environment; avoid expensive change-polling unnecessarily.
+- Monitor CPU, filesystem I/O, GC, compile error counts, and rendering time.
 
-Một số thiết lập của Jasper được cấu hình qua init-param của JSP Servlet (ví dụ `development`, `checkInterval`, `modificationTestInterval`, `keepgenerated`) tùy nhánh và bản Tomcat. Chúng kiểm soát hành vi kiểm tra/biên dịch trang hoặc giữ source đã sinh; phải đối chiếu tài liệu đúng phiên bản trước khi thay đổi.
+Several Jasper settings are configured via `init-param` on the JSP Servlet (such as `development`, `checkInterval`, `modificationTestInterval`, `keepgenerated`) depending on branch and Tomcat version. They control page checking/compilation or retaining generated source; consult the exact version documentation before changing them.
 
-Không tối ưu bằng cách xóa bừa TLD scan, tắt toàn bộ annotation processing hoặc đưa API container vào WAR. Một cải thiện startup vài giây không đáng đổi lấy trang lỗi khi người dùng mở một tính năng ít được dùng.
+Do not optimize by blindly wiping TLD scans, disabling all annotation processing, or dumping container APIs into the WAR. Saving a few seconds at startup is not worth broken pages when users visit infrequently used features.
 
-## 24. Thư mục work, classloader và lỗi sau redeploy
+## 24. The work Directory, Classloaders, and Post-Redeploy Errors
 
-Các lớp Java được Jasper sinh ra thường nằm dưới cây thư mục `work` của CATALINA_BASE, được tổ chức theo Engine/Host/Context. Ví dụ khái quát:
+Java classes generated by Jasper typically live under `CATALINA_BASE`'s `work` directory tree, organized by Engine/Host/Context. General example:
 
 ~~~text
 $CATALINA_BASE/work/
@@ -711,55 +711,55 @@ $CATALINA_BASE/work/
                 └── products_jsp.class
 ~~~
 
-Tên và cấu trúc thực tế thay đổi theo cấu hình Jasper. File Java source có thể không được giữ nếu `keepgenerated` không bật; class và dữ liệu cache phụ thuộc lifecycle.
+Actual names and paths vary with Jasper settings. Java source files may not be retained unless `keepgenerated` is enabled; classes and cached state follow lifecycle rules.
 
-Sau khi deploy WAR mới, nếu gặp lỗi JSP chỉ ở một node, kiểm tra:
+After deploying a new WAR, if JSP errors occur on only one node, check:
 
-- Artifact checksum của từng node có giống phiên bản dự kiến không.
-- Tomcat có redeploy Context và tạo classloader mới không.
-- Quyền đọc WEB-INF và quyền ghi work/temp có phù hợp không.
-- Dependency taglib/JSP API trong WEB-INF/lib có bị trùng hoặc thiếu không.
-- Có lỗi compiler, thiếu Java runtime/toolchain hoặc class được sinh không tương thích không.
+- Whether artifact checksums across nodes match the expected release.
+- Whether Tomcat redeployed the Context and created a fresh classloader.
+- Whether `WEB-INF` read permissions and `work`/`temp` write permissions are appropriate.
+- Whether taglib/JSP API dependencies in `WEB-INF/lib` are duplicated or missing.
+- Whether compiler errors, missing Java runtime/toolchain, or incompatible generated classes exist.
 
-Không xóa toàn bộ thư mục work của instance đang phục vụ request như biện pháp đầu tiên. Đó là cache và artifact do container quản lý; thao tác dọn dẹp cần đúng Context, đúng thời điểm, kế hoạch restart và khả năng rollback. Tìm nguyên nhân trong log Jasper trước khi xóa cache.
+Do not delete the entire `work` directory of a live instance serving requests as a first resort. It holds container-managed cache and artifacts; cleanup requires targeting the exact Context at the right time, with a restart plan and rollback capability. Find the root cause in Jasper logs before clearing caches.
 
-Một instance có nhiều Context sẽ có classloader và cache ứng dụng riêng. Đặt JAR ở `$CATALINA_BASE/lib` hoặc `$CATALINA_HOME/lib` có phạm vi lớn hơn WEB-INF/lib và có thể ảnh hưởng nhiều ứng dụng; tránh biến một lỗi taglib riêng thành thay đổi toàn instance nếu không có lý do.
+One instance with multiple Contexts maintains separate classloaders and application caches. Placing JARs in `$CATALINA_BASE/lib` or `$CATALINA_HOME/lib` has a broader scope than `WEB-INF/lib` and affects multiple apps; avoid turning a single-app taglib problem into an instance-wide change without good reason.
 
-## 25. Chẩn đoán các lỗi JSP/EL/taglib thường gặp
+## 25. Diagnosing Common JSP/EL/Taglib Errors
 
-| Triệu chứng / log | Khả năng gây lỗi | Bước kiểm tra |
+| Symptom / Log | Likely Cause | Diagnostic Step |
 |---|---|---|
-| `The absolute uri ... cannot be resolved` | Thiếu TLD/JSTL implementation, URI sai thế hệ, JAR bị skip scan | Kiểm tra WAR `WEB-INF/lib`, TLD và tldSkip |
-| `ClassNotFoundException: javax.servlet.jsp...` | Taglib/handler cũ chạy trên container Jakarta | Chọn phiên bản Jakarta tương ứng và rebuild |
-| `ClassNotFoundException: jakarta.servlet.jsp...` | Artifact Jakarta chạy trên Tomcat thế hệ javax hoặc JSP API thiếu | Kiểm tra nhánh Tomcat, runtime Java và dependency |
-| `NoSuchMethodError` hoặc `ClassCastException` | API/JAR trùng hoặc phiên bản không tương thích | Xem dependency tree, WEB-INF/lib và classloader |
-| `Unable to compile class for JSP` | JSP syntax sai, Java generated code lỗi, dependency thiếu | Đọc nguyên nhân gốc và line của JasperException |
-| EL hiện trống dù object có dữ liệu | Scope sai, property thiếu getter hoặc Map key sai | Kiểm tra request attributes và tên property |
-| JSP trực tiếp truy cập được dù phải qua Controller | Đặt JSP ngoài WEB-INF hoặc mapping quá rộng | Chuyển view vào WEB-INF và kiểm tra authorization |
-| Lỗi encoding tiếng Việt | File encoding, pageEncoding, charset không nhất quán | Xác minh UTF-8 ở source và response |
-| JSP lần đầu rất chậm | Jasper đang dịch/biên dịch hoặc taglib scan | Đo cold/warm request và log compile |
-| Trang cũ sau redeploy | Request vào node cũ, Context chưa reload hoặc work cache có vấn đề | Kiểm tra build ID, proxy routing, deploy log |
-| XSS khi in EL | In EL thô hoặc escape sai ngữ cảnh | Dùng contextual encoding và rà soát template |
-| JSP taglib lỗi ở một node | WAR/dependency hoặc cấu hình JarScanner lệch giữa node | So sánh checksum và config từng instance |
+| `The absolute uri ... cannot be resolved` | Missing TLD/JSTL implementation, wrong generation URI, JAR skipped by scan | Inspect WAR `WEB-INF/lib`, TLDs, and `tldSkip` |
+| `ClassNotFoundException: javax.servlet.jsp...` | Legacy taglib/handler running on Jakarta container | Select corresponding Jakarta version and rebuild |
+| `ClassNotFoundException: jakarta.servlet.jsp...` | Jakarta artifact running on `javax` Tomcat or missing JSP API | Check Tomcat branch, Java runtime, and dependencies |
+| `NoSuchMethodError` or `ClassCastException` | Duplicate or incompatible API/JAR versions | Inspect dependency tree, `WEB-INF/lib`, and classloader |
+| `Unable to compile class for JSP` | Bad JSP syntax, generated Java error, missing dependency | Read root cause and line in `JasperException` |
+| EL renders empty despite object having data | Wrong scope, missing getter, or wrong Map key | Check request attributes and property names |
+| JSP directly accessible when it should go through Controller | JSP placed outside `WEB-INF` or overly broad mapping | Move view into `WEB-INF` and verify authorization |
+| Vietnamese encoding garbled | Inconsistent file encoding, `pageEncoding`, charset | Verify UTF-8 in source and response |
+| First JSP hit very slow | Jasper translating/compiling or scanning taglibs | Measure cold/warm requests and compile logs |
+| Stale page after redeploy | Request hitting old node, Context not reloaded, or `work` cache issue | Check build ID, proxy routing, deploy logs |
+| XSS when printing EL | Printing raw EL or escaping in wrong context | Use contextual encoding and audit templates |
+| JSP taglib fails on one node | WAR/dependency or `JarScanner` config skewed across nodes | Compare checksums and configs per instance |
 
-Quy trình điều tra nên đi từ **URL/Context → Servlet/forward → JSP path → Jasper compile log → EL scope → TLD/tag handler → classloader/dependency**. Đừng vội nâng version JSTL khi lỗi thực chất là Controller chưa đặt request attribute, và cũng đừng sửa EL khi bản WAR thiếu taglib implementation.
+Investigation should follow **URL/Context → Servlet/forward → JSP path → Jasper compile log → EL scope → TLD/tag handler → classloader/dependency**. Do not rush to upgrade JSTL versions when the real issue is the Controller omitting a request attribute, and do not modify EL when the WAR is simply missing the taglib implementation.
 
-## 26. Bài thực hành: xác minh JSP và taglib trên Tomcat
+## 26. Hands-On Exercise: Verifying JSP and Taglibs on Tomcat
 
-Một bài thực hành có kiểm soát trên staging:
+A controlled exercise on staging:
 
-1. Chọn nhánh Tomcat và Java runtime; xác minh ứng dụng dùng namespace `jakarta` hay `javax`.
-2. Tạo WAR có Servlet `/products`, JSP `/WEB-INF/views/products.jsp` và dependency Tags đúng thế hệ.
-3. Chạy build rồi dùng `jar tf` kiểm tra WAR có class Servlet, JSP và đúng JAR taglib.
-4. Deploy WAR thành Context `/shop`, xem log Catalina/Jasper có lỗi compile hoặc TLD không.
-5. Gọi endpoint `/shop/products`; xác nhận Servlet forward, JSP render danh sách đúng.
-6. Đưa input chứa ký tự `<`, `>`, `&` hoặc dấu nháy vào tham số/request attribute để kiểm tra HTML escaping trong output text.
-7. Đo request đầu tiên và những request tiếp theo, so sánh thời gian JSP compile.
-8. Thử thay đổi/loại bỏ JAR taglib **chỉ trên môi trường test** để quan sát lỗi URI/TLD, sau đó phục hồi artifact chuẩn.
-9. Thử mở trực tiếp `/shop/WEB-INF/views/products.jsp` và xác nhận tài nguyên không được phục vụ công khai.
-10. Xem kết quả trên đúng node, không bỏ qua ảnh hưởng của cache/proxy.
+1. Select the Tomcat branch and Java runtime; verify whether the application uses the `jakarta` or `javax` namespace.
+2. Build a WAR with Servlet `/products`, JSP `/WEB-INF/views/products.jsp`, and generation-matched Tags dependencies.
+3. Build and run `jar tf` to confirm the WAR contains the Servlet class, JSP, and proper taglib JARs.
+4. Deploy the WAR as Context `/shop`; check Catalina/Jasper logs for compilation or TLD errors.
+5. Request `/shop/products`; verify the Servlet forwards and the JSP renders the list correctly.
+6. Supply input containing `<`, `>`, `&`, or quotes in parameters/request attributes to verify HTML escaping in text output.
+7. Time the first request and subsequent requests to compare JSP compilation cost.
+8. Temporarily change/remove the taglib JAR **only in the test environment** to observe URI/TLD errors, then restore the valid artifact.
+9. Try opening `/shop/WEB-INF/views/products.jsp` directly and verify the resource is not served publicly.
+10. Observe results on the target node without ignoring cache/proxy effects.
 
-Câu lệnh kiểm tra artifact và HTTP minh họa:
+Illustrative artifact and HTTP verification commands:
 
 ~~~bash
 jar tf target/shop-web-1.0.0.war \
@@ -769,38 +769,38 @@ curl -i http://127.0.0.1:8080/shop/products
 curl -i http://127.0.0.1:8080/shop/WEB-INF/views/products.jsp
 ~~~
 
-Các lệnh HTTP chỉ đúng khi context path thực sự là `/shop` và Connector đang lắng nghe cổng 8080. Nếu truy cập qua reverse proxy, phải dùng URL/Host phù hợp và so sánh với truy cập trực tiếp backend.
+The HTTP commands are valid only when the context path is indeed `/shop` and the Connector listens on port 8080. When accessing through a reverse proxy, use the appropriate URL/Host and compare with direct backend access.
 
-## 27. Checklist khi phát hành ứng dụng JSP lên production
+## 27. Production Release Checklist for JSP Applications
 
-**Đóng gói và tương thích**
+**Packaging and Compatibility**
 
-- Chọn đúng Tomcat, Java, Servlet API, Pages/JSP API và EL API theo phiên bản.
-- Xác nhận mọi tag handler/custom function dùng `javax` hoặc `jakarta` nhất quán.
-- Đóng gói Jakarta Tags/JSTL API và implementation đúng thế hệ khi runtime cần.
-- Không đóng gói lặp API/implementation JSP/EL do Tomcat đã cung cấp.
-- Kiểm tra WAR cuối cùng, dependency bắc cầu, TLD và URI taglib.
+- Select matching Tomcat, Java, Servlet API, Pages/JSP API, and EL API versions.
+- Confirm all tag handlers/custom functions consistently use `javax` or `jakarta`.
+- Package matching-generation Jakarta Tags/JSTL API and implementation when needed at runtime.
+- Do not bundle duplicate JSP/EL APIs/implementations already supplied by Tomcat.
+- Inspect the final WAR, transitive dependencies, TLDs, and taglib URIs.
 
-**Thiết kế view và bảo mật**
+**View Design and Security**
 
-- Giữ JSP chủ yếu để render dữ liệu; đưa nghiệp vụ về Servlet/Controller.
-- Đặt JSP chỉ dùng nội bộ dưới WEB-INF.
-- Ưu tiên EL và taglib thay scriptlet.
-- Escape output đúng ngữ cảnh; không coi EL tự động an toàn XSS.
-- Không để user upload JSP vào thư mục có thể thực thi.
-- Không hiển thị stack trace, cookie, session ID hoặc secret trong JSP lỗi.
+- Keep JSP primarily for rendering data; keep business logic in Servlets/Controllers.
+- Store internal-only JSPs under `WEB-INF`.
+- Prefer EL and taglibs over scriptlets.
+- Escape output according to context; do not treat EL as automatically XSS-safe.
+- Never allow users to upload JSPs into executable directories.
+- Never display stack traces, cookies, session IDs, or secrets in error JSPs.
 
-**Vận hành và hiệu năng**
+**Operations and Performance**
 
-- Kiểm tra JarScanner/TLD scan trước khi thêm skip list.
-- Đo thời gian cold/warm JSP, log Jasper và lỗi translation/compile.
-- Đảm bảo CATALINA_BASE/work, temp và thư mục deploy có quyền phù hợp.
-- Kiểm thử mọi JSP quan trọng, đặc biệt những màn hình ít được truy cập.
-- Dùng health/readiness, build identifier và rolling deployment khi chạy nhiều node.
-- Theo dõi lỗi JSP sau mỗi lần đổi dependency hoặc nâng Tomcat.
+- Audit `JarScanner`/TLD scanning before adding skip lists.
+- Measure cold/warm JSP timings, Jasper logs, and translation/compile errors.
+- Ensure `CATALINA_BASE/work`, `temp`, and deployment directories have appropriate permissions.
+- Test all critical JSPs, especially rarely accessed screens.
+- Use health/readiness checks, build identifiers, and rolling deployments on multi-node setups.
+- Monitor JSP errors after every dependency change or Tomcat upgrade.
 
-## 28. Kết luận
+## 28. Conclusion
 
-JSP là một Servlet được Jasper sinh và chạy để tạo response; EL truy cập dữ liệu từ các scope, còn tag library đóng gói các cấu trúc trình bày thành phần tái sử dụng. Những lớp này liên quan chặt chẽ đến classloader, metadata/TLD scanning và dependency được đóng gói trong WAR.
+A JSP is a Servlet generated and executed by Jasper to produce responses; EL accesses data across scopes, while tag libraries package reusable presentation components. These layers are tightly coupled to classloaders, metadata/TLD scanning, and dependencies packaged inside the WAR.
 
-Hai nguyên tắc quan trọng nhất là: **đúng vai trò** (Servlet xử lý logic, JSP hiển thị có escaping) và **đúng thế hệ dependency** (Tomcat, Servlet/JSP/EL, JSTL/Jakarta Tags, `javax`/`jakarta` cùng tương thích). Nếu kiểm soát WAR, TLD, URI taglib và quy trình Jasper compile, ứng dụng web Java chạy trên Tomcat sẽ ít gặp lỗi JSP sau deploy, giảm rủi ro bảo mật và có thời gian phản hồi ổn định hơn.
+The two most important principles are **proper separation of roles** (Servlets handle logic, JSP renders with escaping) and **matching dependency generations** (Tomcat, Servlet/JSP/EL, JSTL/Jakarta Tags, and `javax`/`jakarta` all aligned). Controlling the WAR, TLDs, taglib URIs, and Jasper compilation process will minimize post-deploy JSP errors, lower security risk, and provide more predictable response times for Java web applications running on Tomcat.

@@ -1,92 +1,92 @@
-# Bài tập tổng hợp: Minh họa pointcut theo luồng điều khiển hoặc mở rộng cấu trúc kiểu
+# Capstone Exercise: Illustrating Control-Flow Pointcuts or Inter-Type Declarations
 
-## 1. Mục tiêu của bài
+## 1. Exercise objectives
 
-Trong lập trình hướng khía cạnh (**Aspect-Oriented Programming – AOP**), không phải mọi quy tắc xuyên suốt đều chọn được chỉ bằng tên lớp hoặc chữ ký phương thức. Có tình huống yêu cầu **cùng một phương thức nhưng chỉ được áp dụng advice khi nó chạy trong một luồng điều khiển nhất định**. Cũng có yêu cầu mở rộng hợp đồng của một kiểu đang tồn tại mà không trực tiếp sửa tệp nguồn của kiểu ấy.
+In **Aspect-Oriented Programming (AOP)**, not every cross-cutting rule can be selected solely by class name or method signature. Some scenarios require **the same method to receive advice only when executing within a specific control flow**. Others require extending the contract of an existing type without editing that type's source file directly.
 
-Bài tập này khám phá hai khả năng khác nhau:
+This exercise explores two distinct capabilities:
 
-1. **Pointcut theo luồng điều khiển** (*control-flow pointcut*): minh họa `cflow` và `cflowbelow`, kết hợp điều kiện theo call stack động với pointcut tĩnh `execution`.
-2. **Mở rộng cấu trúc kiểu** (*inter-type declaration, ITD*): dùng một aspect khai báo thêm method và quan hệ implements interface cho lớp khác, sau đó chứng minh classfile sau weaving có thay đổi tương ứng.
+1. **Control-flow pointcuts:** illustrating `cflow` and `cflowbelow`, combining dynamic call-stack conditions with static `execution` pointcuts.
+2. **Inter-type declarations (ITD):** using an aspect to declare an additional method and an interface implementation for another class, then proving the woven classfile reflects those changes.
 
-Cần phân biệt ngay: **`cflow` là một pointcut động**, còn **ITD là khai báo thay đổi cấu trúc kiểu tại thời điểm weaving**, không phải một loại pointcut khác. Hai kỹ thuật này có thể cùng xuất hiện trong một hệ thống AOP nhưng giải quyết hai yêu cầu riêng.
+Distinguish immediately: **`cflow` is a dynamic pointcut**, whereas **ITD is a type-structure declaration applied at weaving time**, not another kind of pointcut. Both techniques can coexist in one AOP system while solving separate requirements.
 
-Ví dụ sử dụng **Java 17+ và trình biên dịch/weaver AspectJ độc lập** để minh họa khả năng AOP cơ bản và nâng cao. Một cơ chế AOP khác có thể không hỗ trợ `cflow`, việc thêm member hay `declare parents`. Vì vậy hãy phân biệt giữa **ý tưởng thiết kế AOP** và **cú pháp/capability cụ thể của weaver**.
+The example uses **Java 17+ and the standalone AspectJ compiler/weaver** to demonstrate foundational and advanced AOP capabilities. Other AOP mechanisms may not support `cflow`, member introduction, or `declare parents`. Therefore, distinguish **AOP design ideas** from **a specific weaver's syntax and capabilities**.
 
-Sau bài học, bạn phải giải thích được tại sao advice được thực thi ở lời gọi nội bộ nhưng không được thực thi ở lời gọi độc lập; tại sao `Invoice` có thể cung cấp method và interface mới trong artifact đã weave; và cách viết test phát hiện các lỗi match quá rộng, thiếu weaving hoặc chạy nhầm bytecode.
+After this lesson, you should be able to explain why advice runs on internal calls yet not on standalone calls; why `Invoice` exposes a new method and interface in the woven artifact; and how to write tests catching overmatching, missing weaving, or stale bytecode runs.
 
-## 2. Tình huống nghiệp vụ và tiêu chí nghiệm thu
+## 2. Business scenario and acceptance criteria
 
-Ứng dụng đơn giản có hai yêu cầu:
+A simple application has two requirements:
 
-**Yêu cầu A – quan sát tồn kho trong quá trình checkout.** Method `Inventory.read(String)` có thể chạy ở nhiều nơi. Chỉ khi nó được gọi trong đường thực thi đồng bộ đang nằm bên trong `OrderService.checkout()`, advice mới in một dòng `FLOW: inventory read inside checkout`. Khi `Inventory.read` được gọi trực tiếp bên ngoài checkout, **không** in dòng đó. Không thay đổi kết quả và thứ tự nghiệp vụ.
+**Requirement A – observing inventory during checkout.** `Inventory.read(String)` can be invoked from many places. Only when called along the synchronous execution path inside `OrderService.checkout()` should advice print `FLOW: inventory read inside checkout`. When `Inventory.read` is called directly outside checkout, it must **not** print that line. Preserve business results and execution order.
 
-**Yêu cầu B – tăng khả năng cho lớp hóa đơn.** Lớp `Invoice` ban đầu chỉ có dữ liệu và phương thức `amount()`; không khai báo `label()` và không implements `Billable` trong mã nguồn. Một aspect khác phải:
+**Requirement B – extending capabilities of the invoice class.** Initially, `Invoice` has only data and `amount()`; it declares neither `label()` nor `implements Billable` in source. Another aspect must:
 
-- Khai báo `Invoice implements Billable`.
-- Bổ sung method `String label()` trả về chuỗi `INVOICE:<amount>`.
-- Cho phép mã ứng dụng gọi `invoice.label()` và kiểm tra `invoice instanceof Billable` sau khi compile/weave thành công.
+- Declare `Invoice implements Billable`.
+- Add `String label()` returning `INVOICE:<amount>`.
+- Allow application code to invoke `invoice.label()` and evaluate `invoice instanceof Billable` after successful compilation/weaving.
 
-### Ma trận kết quả dự kiến
+### Expected outcome matrix
 
-| Thao tác | Điểm được chọn / thay đổi | Kết quả bắt buộc |
+| Operation | Selected point / modification | Required result |
 |---|---|---|
-| `OrderService.checkout()` gọi `Inventory.read("inside")` | `execution(Inventory.read)` nằm trong `cflow(checkout)` | Một dòng `FLOW: ...` trước `INVENTORY:inside` |
-| `new Inventory().read("outside")` | Cùng method nhưng **không** nằm trong checkout | Chỉ `INVENTORY:outside`, không có `FLOW` |
-| Tạo `new Invoice(42)` | Class được weave thêm interface và method | Khởi tạo và đọc amount bình thường |
-| `invoice.label()` | Method được khai báo qua ITD | In `INVOICE:42` |
-| `invoice instanceof Billable` | Quan hệ type được thêm qua `declare parents` | `true` |
-| Chạy Java class chưa weave | Thiếu thay đổi ở bytecode/kiểu | Không thỏa toàn bộ hợp đồng bài tập |
+| `OrderService.checkout()` calls `Inventory.read("inside")` | `execution(Inventory.read)` inside `cflow(checkout)` | One `FLOW: ...` line before `INVENTORY:inside` |
+| `new Inventory().read("outside")` | Same method, yet **outside** checkout | Only `INVENTORY:outside`, no `FLOW` line |
+| Construct `new Invoice(42)` | Class woven with new interface and method | Instantiates and reads amount normally |
+| `invoice.label()` | Method declared via ITD | Prints `INVOICE:42` |
+| `invoice instanceof Billable` | Type relationship added via `declare parents` | `true` |
+| Run unwoven Java classes | Missing bytecode/type modifications | Fails full exercise contract |
 
-Điểm quan trọng nhất của bài là **kiểm thử trường hợp không được chọn**, chứ không chỉ xem có thêm được một dòng advice hay không.
+The most important aspect of the exercise is **testing excluded cases**, not merely checking that an advice line appears once.
 
-## 3. Kiến thức nền: static pointcut, dynamic pointcut và ITD
+## 3. Background: static pointcuts, dynamic pointcuts, and ITD
 
-### 3.1. Phần nào xác định được khi weave?
+### 3.1. What can be determined at weave time?
 
-`execution(void demo.flow.Inventory.read(String))` biểu thị method execution với chữ ký cụ thể. Weaver có thể tìm các method execution join point tương ứng từ mã đầu vào. Đây là phần **lọc theo cấu trúc tĩnh**.
+`execution(void demo.flow.Inventory.read(String))` identifies a method execution with a specific signature. The weaver locates matching method execution join points directly from input code. This is **static structural filtering**.
 
-Ngược lại, cùng method `Inventory.read` có thể được gọi trong hoặc ngoài checkout. Điều kiện đó phụ thuộc **đường thực thi hiện thời**. `cflow(execution(void demo.flow.OrderService.checkout()))` chỉ đúng khi chương trình đang ở trong luồng điều khiển động bắt nguồn từ execution join point được mô tả. Weaver có thể chuẩn bị mã theo dõi phạm vi, nhưng việc một lời gọi thuộc phạm vi hay không phải xét tại runtime.
+Conversely, the same `Inventory.read` method may execute inside or outside checkout. That condition depends on the **current execution path**. `cflow(execution(void demo.flow.OrderService.checkout()))` holds only while execution is within the dynamic control flow rooted at the described execution join point. The weaver inserts tracking code, while runtime checks determine whether a given call falls within scope.
 
-Ví dụ:
+Example:
 
 ```text
 main
- ├─ OrderService.checkout()          <-- bắt đầu phạm vi cflow
+ ├─ OrderService.checkout()          <-- cflow scope starts
  │   ├─ validate()
- │   └─ Inventory.read("inside")    <-- đúng điều kiện cflow
+ │   └─ Inventory.read("inside")    <-- matches cflow condition
  │       └─ return
- │   └─ return                      <-- kết thúc phạm vi
- └─ Inventory.read("outside")        <-- không thuộc cflow
+ │   └─ return                      <-- cflow scope ends
+ └─ Inventory.read("outside")        <-- outside cflow
 ```
 
-**Điều kiện đồng thời:** để advice chạy, method phải vừa khớp `execution(Inventory.read)` **vừa** nằm trong `cflow(checkout)`. Chỉ dùng `cflow` mà không giới hạn execution có thể khiến advice chạy trên rất nhiều join point thuộc toàn bộ nhánh điều khiển.
+**Conjunction requirement:** for advice to run, a method must both match `execution(Inventory.read)` **and** lie within `cflow(checkout)`. Using `cflow` alone without constraining `execution` can trigger advice on numerous join points throughout the entire control branch.
 
-### 3.2. Khác biệt `cflow` và `cflowbelow`
+### 3.2. Difference between `cflow` and `cflowbelow`
 
-Trong ngữ nghĩa AspectJ:
+In AspectJ semantics:
 
-- `cflow(P)` chọn các join point trong luồng điều khiển động bắt nguồn từ join point khớp `P`, **bao gồm chính join point bắt đầu**.
-- `cflowbelow(P)` chọn các join point **nằm dưới** join point bắt đầu đó, **không bao gồm join point bắt đầu**.
+- `cflow(P)` selects join points in the dynamic control flow originating at a join point matching `P`, **including the originating join point itself**.
+- `cflowbelow(P)` selects join points **strictly below** that originating join point, **excluding the originating join point**.
 
-Nếu `P` là `execution(void OrderService.checkout())`, thì advice gắn lên chính execution `checkout()` sẽ thấy khác biệt giữa `cflow(P)` và `cflowbelow(P)`. Tuy nhiên, khi advice đã giới hạn ở execution `Inventory.read(String)` được gọi **bên trong** checkout, cả hai cách đều có thể chọn cùng lời gọi nội bộ đó trong ví dụ thông thường.
+If `P` is `execution(void OrderService.checkout())`, advice targeting `checkout()` execution itself behaves differently under `cflow(P)` vs. `cflowbelow(P)`. However, when advice already targets `Inventory.read(String)` execution called **inside** checkout, both match that internal call identically in typical cases.
 
-Nói “`cflowbelow` loại toàn bộ lời gọi trực tiếp bên trong method gốc” là sai: nó chỉ loại **join point bắt đầu `P`**, không loại các join point thực thi bên dưới.
+Saying “`cflowbelow` excludes all direct calls inside the root method” is wrong: it excludes only **the originating join point `P`**, not executions occurring beneath it.
 
-### 3.3. ITD là gì?
+### 3.3. What is ITD?
 
-Inter-type declaration (còn được gọi là *introduction* trong một số mô hình AOP) cho phép một aspect tuyên bố member hoặc quan hệ kiểu cho một lớp khác. Với AspectJ, các ví dụ điển hình là:
+An inter-type declaration (also called *introduction* in some AOP models) lets an aspect declare members or type relationships for another class. Typical AspectJ examples include:
 
-- Khai báo thêm method hoặc field cho type khác.
-- Dùng `declare parents` để khai báo type thực hiện một interface hay tham gia quan hệ kế thừa được hỗ trợ.
+- Declaring additional methods or fields on another type.
+- Using `declare parents` to declare that a type implements an interface or enters a supported inheritance relationship.
 
-Sau compile-time weaving, bytecode của lớp bị tác động có thể chứa các member/interface được bổ sung. Điều này khác về bản chất với proxy: **ITD thay đổi cấu trúc classfile mà JVM nhìn thấy**, còn interceptor tại runtime có thể chỉ điều hướng một lời gọi mà không bổ sung member thật vào class gốc.
+After compile-time weaving, the affected class's bytecode contains those added members and interfaces. This differs fundamentally from proxies: **ITD alters the classfile structure seen by the JVM**, whereas a runtime interceptor only routes calls without adding real members to the original class.
 
-Không phải thay đổi cấu trúc nào cũng hợp lệ. Các quy tắc access, xung đột method đã tồn tại, class/interface hierarchy, hạn chế từ weaver và tính tương thích nhị phân đều phải được xem xét.
+Not all structural edits are valid. Visibility rules, conflicts with existing methods, type hierarchies, weaver constraints, and binary compatibility must all be considered.
 
-## 4. Thiết kế dự án Java 17+
+## 4. Java 17+ project layout
 
-Một dự án minh họa cả hai kỹ thuật, giữ riêng mỗi aspect để dễ quan sát:
+A project demonstrating both techniques, keeping each aspect separate for clarity:
 
 ```text
 aop-control-type-lab/
@@ -107,13 +107,13 @@ aop-control-type-lab/
     └── aspectjrt-1.9.24.jar
 ```
 
-Các tệp Java được viết bằng cú pháp Java 17; tệp `.aj` chứa cú pháp AspectJ và được biên dịch bằng `ajc`, **không phải bởi `javac` thuần**. Khi `Main.java` gọi member chỉ được khai báo bằng ITD, cần đưa cả `Main.java`, `Invoice.java` và aspect liên quan vào quy trình compile/weave có nhận thức về ITD.
+The `.java` files use Java 17 syntax; `.aj` files use AspectJ syntax and are compiled with `ajc`, **not plain `javac`**. Because `Main.java` calls a member declared solely via ITD, `Main.java`, `Invoice.java`, and the aspect must be built together through an ITD-aware compile/weave pipeline.
 
-## 5. Phần A: chọn join point bằng luồng điều khiển
+## 5. Part A: selecting join points via control flow
 
-### 5.1. Mã nghiệp vụ tồn kho
+### 5.1. Inventory business code
 
-Tạo `src/demo/flow/Inventory.java`:
+Create `src/demo/flow/Inventory.java`:
 
 ```java
 package demo.flow;
@@ -125,11 +125,11 @@ public final class Inventory {
 }
 ```
 
-Lớp này **không biết** điều kiện checkout. Dù được gọi từ đâu, nó luôn in kết quả nghiệp vụ giống nhau. Mục tiêu AOP là bổ sung dòng tracing đúng ngữ cảnh.
+This class **knows nothing** about checkout conditions. Regardless of caller, it always prints the same business line. AOP's role is to add contextual tracing cleanly.
 
-### 5.2. Mã nghiệp vụ checkout
+### 5.2. Checkout business code
 
-Tạo `src/demo/flow/OrderService.java`:
+Create `src/demo/flow/OrderService.java`:
 
 ```java
 package demo.flow;
@@ -145,11 +145,11 @@ public final class OrderService {
 }
 ```
 
-Một lần `checkout()` thực thi, gọi `Inventory.read` trong thời gian checkout chưa trả về. Đây là join point mà trace cần nhận diện.
+Once `checkout()` enters execution, it invokes `Inventory.read` before checkout returns. That is the join point the trace must identify.
 
-### 5.3. Aspect theo `cflow`
+### 5.3. Control-flow aspect using `cflow`
 
-Tạo `src/demo/aspect/FlowTrace.aj`:
+Create `src/demo/aspect/FlowTrace.aj`:
 
 ```java
 package demo.aspect;
@@ -166,35 +166,35 @@ public aspect FlowTrace {
 }
 ```
 
-Phân tích:
+Analysis:
 
-1. `execution(void demo.flow.OrderService.checkout())` xác định **gốc luồng điều khiển**.
-2. `cflow(...)` chọn ngữ cảnh runtime bắt nguồn từ execution đó, bao gồm các method được gọi lồng bên dưới trên đường thực thi hiện hành.
-3. `execution(void demo.flow.Inventory.read(java.lang.String))` giới hạn đối tượng được advice tới method tồn kho.
-4. `&&` yêu cầu **cả hai** điều kiện cùng đúng.
-5. `before()` ghi dòng trace trước khi thân `Inventory.read` chạy.
+1. `execution(void demo.flow.OrderService.checkout())` defines the **control-flow root**.
+2. `cflow(...)` captures the runtime context originating at that execution, including nested methods invoked along the active call path.
+3. `execution(void demo.flow.Inventory.read(java.lang.String))` restricts advice targets to the inventory method.
+4. `&&` requires **both** conditions to hold.
+5. `before()` prints the trace line prior to `Inventory.read` executing.
 
-Kết quả: phương thức tồn kho vẫn được gọi bình thường ở cả hai nơi, nhưng **chỉ lời gọi trong checkout** được thêm trace.
+Result: `Inventory.read` executes normally in both places, yet **only the call inside checkout** receives the extra trace line.
 
-Không viết pointcut như `execution(* *(..)) && cflow(...)` trong bài này: biểu thức đó có thể match cả helper, getter hoặc các method không thuộc ý định theo dõi.
+Avoid writing `execution(* *(..)) && cflow(...)` here: that would match helpers, getters, and unintended methods along the flow.
 
-### 5.4. Nên thay `cflow` bằng `cflowbelow` khi nào?
+### 5.4. When should `cflow` be replaced with `cflowbelow`?
 
-Khi cần chọn **mọi join point ở dưới** một execution gốc mà **loại chính execution gốc**, có thể viết:
+When selecting **every join point below** a root execution while **excluding the root execution itself**, write:
 
 ```java
-// Một biểu thức pointcut minh họa trong aspect:
+// Illustrative pointcut snippet inside an aspect:
 pointcut nestedCheckoutFlow():
     cflowbelow(execution(void demo.flow.OrderService.checkout()));
 ```
 
-Đây là **mảnh pointcut**, không phải chương trình Java chạy độc lập. Nếu kết hợp với `execution(Inventory.read(String))` của ví dụ, kết quả gọi bên trong checkout vẫn tương tự. Nếu advice nhắm chính `checkout`, hai lựa chọn có thể cho tập join point khác. Hãy kiểm tra ngữ nghĩa trên các đường gọi lồng nhau và lời gọi đệ quy trước khi chọn.
+This is a **pointcut fragment**, not a standalone Java program. Combined with `execution(Inventory.read(String))` in the example, the inside-checkout result remains identical. If advice targets `checkout` itself, the two options yield different join point sets. Verify semantics on nested and recursive calls before choosing.
 
-## 6. Phần B: bổ sung hợp đồng cấu trúc kiểu bằng ITD
+## 6. Part B: adding type-structure contracts via ITD
 
-### 6.1. Interface cần mở rộng
+### 6.1. Interface to introduce
 
-Tạo `src/demo/structure/Billable.java`:
+Create `src/demo/structure/Billable.java`:
 
 ```java
 package demo.structure;
@@ -203,11 +203,11 @@ public interface Billable {
 }
 ```
 
-Interface ở đây được giữ là **marker interface** để tập trung vào việc thay đổi type relationship. Trong ứng dụng thật, interface có thể định nghĩa các method khác; khi đó lớp sau weaving phải thỏa mọi method bắt buộc hoặc dựa trên các cơ chế hiện thực hợp lệ.
+Here the interface stays a **marker interface** to keep focus on type-relationship modification. In real applications, interfaces often declare methods; the woven class must then satisfy every required method or rely on valid implementations.
 
-### 6.2. Lớp gốc không biết aspect
+### 6.2. Original class unaware of the aspect
 
-Tạo `src/demo/structure/Invoice.java`:
+Create `src/demo/structure/Invoice.java`:
 
 ```java
 package demo.structure;
@@ -225,11 +225,11 @@ public final class Invoice {
 }
 ```
 
-Quan sát trực tiếp source: `Invoice` **không có method `label()`** và **không implements `Billable`**. Điều này là có chủ đích để kiểm chứng phép mở rộng cấu trúc kiểu do aspect thực hiện.
+Check the source directly: `Invoice` **has no `label()` method** and **does not implement `Billable`**. This is intentional so we can prove structural extension performed by the aspect.
 
-### 6.3. Aspect khai báo thêm interface và method
+### 6.3. Aspect declaring the interface and method
 
-Tạo `src/demo/aspect/InvoiceExtension.aj`:
+Create `src/demo/aspect/InvoiceExtension.aj`:
 
 ```java
 package demo.aspect;
@@ -244,24 +244,24 @@ public aspect InvoiceExtension {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `declare parents` tuyên bố quan hệ `Invoice implements Billable` ở thời điểm weaving.
-- Cú pháp `public String demo.structure.Invoice.label()` là **inter-type method declaration**: method mới có tên `label()` được khai báo cho kiểu `Invoice`, dù source `Invoice.java` không chứa method này.
-- Thân ITD gọi method `amount()` vốn đã là `public`; không cần truy cập trực tiếp vào field `private amount`.
-- Hai khai báo làm thay đổi **hợp đồng kiểu** khi compile/weave; chúng không phải advice `before` hoặc `after` và không dựa vào việc có một lời gọi đang nằm trong `cflow`.
+- `declare parents` asserts `Invoice implements Billable` at weave time.
+- `public String demo.structure.Invoice.label()` is an **inter-type method declaration**: a new `label()` method is declared on `Invoice` even though `Invoice.java` lacks it.
+- The ITD body calls the already-`public` `amount()` method rather than reaching directly into `private amount`.
+- Both declarations alter **the type contract** at compile/weave time; they are not `before` or `after` advice and do not depend on being inside `cflow`.
 
-Khi chọn cấu trúc kiểu để mở rộng, cần quan tâm API compatibility, xung đột tên member và quan hệ kế thừa. Ví dụ, nếu sau này tác giả `Invoice` tự thêm `label()` với chữ ký trùng nhau, cần giải quyết theo quy tắc của compiler/weaver; không giả định hai method sẽ được giữ độc lập.
+When extending type structures, consider API compatibility, member name collisions, and inheritance hierarchies. For example, if `Invoice`'s author later adds a `label()` method with the same signature, conflicts must be resolved per compiler/weaver rules; never assume both methods coexist independently.
 
-### 6.4. Hệ quả cho người dùng class
+### 6.4. Consequences for class consumers
 
-Với artifact **đã weave**, code có thể gọi `invoice.label()` và dùng `instanceof Billable`. Nhưng nếu một module khác chỉ biên dịch dựa trên bản `Invoice.class` **chưa weave**, compiler Java thuần không thể suy ra ITD từ mã nguồn `Invoice.java`. Do đó, nếu ITD trở thành API công khai, cần tổ chức build để các module sử dụng được **woven classes** hay các signature metadata thích hợp, đồng thời đảm bảo JVM runtime load chính artifact tương ứng.
+With the **woven** artifact, code can call `invoice.label()` and evaluate `instanceof Billable`. However, if another module compiles solely against **unwoven** `Invoice.class`, a plain Java compiler cannot deduce ITDs from `Invoice.java`. Thus when ITDs become public API, builds must supply **woven classes** or proper signature metadata to consumers, and runtime JVMs must load that exact woven artifact.
 
-Đây là khác biệt lớn với advice thuần hành vi: một ITD public có thể ảnh hưởng trực tiếp tới **tính tương thích biên dịch và nhị phân** của consumer.
+This is a major difference from purely behavioral advice: a public ITD directly impacts consumer **compile-time and binary compatibility**.
 
-## 7. Chương trình chính và stdout kỳ vọng
+## 7. Main program and expected stdout
 
-Tạo `src/demo/Main.java`:
+Create `src/demo/Main.java`:
 
 ```java
 package demo;
@@ -288,7 +288,7 @@ public final class Main {
 }
 ```
 
-Khi compile/weave cùng hai aspect thành công, đầu ra **stdout của ứng dụng** theo thứ tự:
+When compiled and woven together with both aspects, **application stdout** is:
 
 ```text
 CHECKOUT START
@@ -300,22 +300,22 @@ INVOICE:42
 BILLABLE:true
 ```
 
-**Giải thích từng phần:**
+**Line-by-line explanation:**
 
-1. `CHECKOUT START` xuất hiện trước khi checkout gọi Inventory.
-2. `FLOW: ...` xuất hiện **một lần** vì `Inventory.read("inside")` đang ở trong dynamic control flow của checkout.
-3. `INVENTORY:inside` là nội dung nghiệp vụ gốc; `CHECKOUT END` cho thấy checkout không bị ngắt.
-4. `INVENTORY:outside` xuất hiện mà **không có** dòng `FLOW: ...` thứ hai, dù thực thi **cùng method `Inventory.read`**.
-5. `INVOICE:42` chứng minh method `label()` do ITD thêm đã được gọi.
-6. `BILLABLE:true` chứng minh quan hệ interface được đưa vào type khi weaving.
+1. `CHECKOUT START` prints before checkout calls `Inventory`.
+2. `FLOW: ...` appears **once** because `Inventory.read("inside")` executes within checkout's dynamic control flow.
+3. `INVENTORY:inside` is the original business output; `CHECKOUT END` shows checkout completed uninterrupted.
+4. `INVENTORY:outside` prints with **no** second `FLOW: ...` line, despite executing **the exact same `Inventory.read` method**.
+5. `INVOICE:42` proves the ITD-introduced `label()` method was called.
+6. `BILLABLE:true` proves the interface relationship was woven into the type.
 
-Hai dòng cuối **không có nghĩa** `Invoice` được proxy bao quanh hoặc call stack đang thuộc checkout; đó là kết quả của biến đổi cấu trúc lớp.
+The last two lines do **not** mean `Invoice` is wrapped in a proxy or inside checkout's call stack; they result from class-structure transformation.
 
-## 8. Biên dịch/weave và chạy với Java 17+
+## 8. Compiling/weaving and running with Java 17+
 
-Ví dụ lệnh dùng terminal **POSIX/bash** trong thư mục `aop-control-type-lab`. Cần JDK 17+ và AspectJ compiler hỗ trợ đích Java 17. Ví dụ này chọn **AspectJ 1.9.24** và dùng cùng phiên bản cho compiler và runtime.
+Example commands use a **POSIX/bash** terminal inside `aop-control-type-lab`. You need JDK 17+ and an AspectJ compiler targeting Java 17. This example picks **AspectJ 1.9.24** with matching compiler and runtime versions.
 
-### 8.1. Chuẩn bị công cụ
+### 8.1. Preparing tools
 
 ```bash
 mkdir -p tools build/woven
@@ -329,9 +329,9 @@ curl -fLsS \
   -o tools/aspectjrt-1.9.24.jar
 ```
 
-**Lưu ý build sạch:** các lệnh bên dưới giả định `build/woven` chưa chứa bytecode từ lần build cũ. Trong pipeline, cần dọn output **của chính lab** trước lần compile độc lập để tránh class cũ đi vào kết quả; không cần đụng đến dự án khác.
+**Clean-build note:** the commands below assume `build/woven` contains no bytecode from prior builds. In pipelines, clean **only this lab's** output directory before an independent compile so stale classes do not leak in; leave unrelated projects untouched.
 
-### 8.2. Compile-time weaving một lượt
+### 8.2. Single-pass compile-time weaving
 
 ```bash
 java -cp tools/aspectjtools-1.9.24.jar \
@@ -349,19 +349,19 @@ java -cp tools/aspectjtools-1.9.24.jar \
   src/demo/Main.java
 ```
 
-Lệnh `java -cp ... org.aspectj.tools.ajc.Main` chạy AspectJ compiler. `-17` chọn target/source Java 17, `-d` chỉ định output chứa **woven class**, `-showWeaveInfo` yêu cầu thông tin các join point và khai báo áp dụng. Định dạng và số dòng weave report có thể khác theo compiler/version, vì vậy không dựa vào một bản ghi log viết cứng để kết luận.
+`java -cp ... org.aspectj.tools.ajc.Main` invokes the AspectJ compiler. `-17` targets Java 17 source/bytecode, `-d` sets the output directory for **woven classes**, and `-showWeaveInfo` prints applied join points and declarations. Log formatting and line counts vary across compiler versions, so never assert against hardcoded weave report wording.
 
-Compiler cần nhìn thấy cả khai báo `InvoiceExtension.aj` khi biên dịch `Main.java` sử dụng `Invoice.label()`. Chạy riêng `javac src/demo/Main.java` trên source chưa weave là một phép thử **không tương đương** và dự kiến không thể phân giải method mới.
+The compiler must see `InvoiceExtension.aj` when compiling `Main.java`, which calls `Invoice.label()`. Running `javac src/demo/Main.java` alone on unwoven sources is **not equivalent** and will fail to resolve the introduced method.
 
-### 8.3. Chạy chương trình
+### 8.3. Running the program
 
 ```bash
 java -cp "build/woven:tools/aspectjrt-1.9.24.jar" demo.Main
 ```
 
-Stdout phải khớp mục 7. Trên Windows, thay dấu `:` phân cách classpath bằng dấu `;` theo quy tắc của JVM trên nền tảng đó.
+Stdout must match section 7. On Windows, replace `:` with `;` as the classpath separator per platform JVM conventions.
 
-### 8.4. Đóng gói và kiểm tra chính artifact đã dệt
+### 8.4. Packaging and inspecting the woven artifact
 
 ```bash
 jar --create \
@@ -374,30 +374,30 @@ javap -classpath build/control-type-woven.jar \
   -p demo.structure.Invoice
 ```
 
-Các kiểm tra cần thực hiện:
+Checks to perform:
 
-- JAR có `demo/flow/Inventory.class`, `demo/flow/OrderService.class`, `demo/structure/Invoice.class`, `demo/structure/Billable.class`, `demo/Main.class` và class của aspect cần thiết.
-- `javap -p` trên `Invoice` sau weaving cho thấy method `label()` và quan hệ implements `Billable` phù hợp với kết quả biên dịch (cách in signature có thể khác).
-- Kiểm tra bytecode `Inventory.read` cũng có thể xác định thêm logic advice đã được weave; với pointcut động, compiler có thể sinh helper/test runtime. Tên helper là chi tiết thực thi, không nên dùng làm hợp đồng dài hạn.
-- Cần chạy lại **chính JAR cuối** để phát hiện trường hợp package nhầm class chưa weave:
+- The JAR contains `demo/flow/Inventory.class`, `demo/flow/OrderService.class`, `demo/structure/Invoice.class`, `demo/structure/Billable.class`, `demo/Main.class`, and the aspect classes.
+- `javap -p` on woven `Invoice` shows `label()` and `implements Billable` consistent with compilation output (signature formatting may vary).
+- Disassembling `Inventory.read` also confirms woven advice logic; for dynamic pointcuts, the compiler may emit runtime test helpers. Helper names are implementation details, not long-term contracts.
+- Re-run **the final JAR itself** to catch cases where unwoven classes were accidentally packaged:
 
 ```bash
 java -cp "build/control-type-woven.jar:tools/aspectjrt-1.9.24.jar" \
   demo.Main
 ```
 
-Output phải giống mục 7. JAR ví dụ **không nhúng** thư viện `aspectjrt`: khi triển khai phải phân phối dependency phù hợp hoặc xây package tự chứa đúng cách.
+Output must match section 7. The example JAR **does not embed** `aspectjrt`; deployments must distribute the runtime dependency or build an appropriate self-contained package.
 
-## 9. Kiểm thử dương và âm cho `cflow`
+## 9. Positive and negative testing for `cflow`
 
-### 9.1. Cặp kiểm thử quan trọng nhất
+### 9.1. The essential test pair
 
-- **Positive case:** `Inventory.read("inside")` chạy trong checkout → có một dòng `FLOW`.
-- **Negative case:** `Inventory.read("outside")` chạy ngoài checkout → không có dòng `FLOW`.
+- **Positive case:** `Inventory.read("inside")` runs during checkout → emits one `FLOW` line.
+- **Negative case:** `Inventory.read("outside")` runs outside checkout → emits zero `FLOW` lines.
 
-Nếu chỉ kiểm tra “chương trình có in FLOW” thì pointcut `execution(void Inventory.read(String))` thiếu `cflow` cũng có thể pass. Phải kiểm tra **lượt nào** bị chặn, không chỉ tổng số ít nhất một.
+Testing merely “the program prints `FLOW`” would let `execution(void Inventory.read(String))` without `cflow` pass. Verify **which** call was intercepted, not merely a count of at least one.
 
-Đoạn shell kiểm thử output của bản chạy độc lập:
+Shell script testing standalone output:
 
 ```bash
 actual=$(java -cp \
@@ -416,107 +416,107 @@ expected=$(printf '%s\n' \
 test "$actual" = "$expected"
 ```
 
-Lệnh `test` trả mã khác `0` nếu mất advice, log thêm ở lời gọi ngoài checkout, hoặc phần ITD không tạo đúng output. Đây là test cho **chương trình đơn luồng có stdout xác định**. Trong production, log của nhiều thread có thể xen kẽ: nên assert dựa trên event/correlation ID theo request thay vì giả định một thứ tự log global.
+`test` returns non-zero if advice is missing, extra logging fires outside checkout, or ITD output fails. This tests **a single-threaded program with deterministic stdout**. In production, multi-threaded logs interleave: assert via per-request event/correlation IDs rather than assuming global log ordering.
 
-### 9.2. Các biến thể mở rộng phạm vi
+### 9.2. Scope-expanding variants
 
-**Biến thể 1 – checkout gọi qua helper.** Thêm helper đồng bộ được gọi từ checkout, rồi helper gọi `Inventory.read`. Method read vẫn thuộc dynamic control flow của checkout và cần có trace. Điều này chứng minh `cflow` không chỉ match caller trực tiếp.
+**Variant 1 – checkout calls through a helper.** Add a synchronous helper invoked from checkout, which then calls `Inventory.read`. `read` still lies within checkout's dynamic control flow and must be traced. This proves `cflow` matches more than direct callers.
 
-**Biến thể 2 – chuyển sang thread khác.** Nếu checkout khởi tạo công việc bất đồng bộ chạy sau/ở một thread khác, không tự mặc định dynamic control flow của checkout sẽ được truyền qua thread đó. Trong AspectJ thông thường, `cflow` dựa trên luồng thực thi động của join point hiện tại và không có chức năng tự mang business context qua mọi ranh giới bất đồng bộ. Muốn trace xuyên thread/task, cần cơ chế truyền context rõ ràng được thiết kế và test riêng.
+**Variant 2 – handing off to another thread.** If checkout spawns async work executing later or on another thread, never assume checkout's dynamic control flow propagates there automatically. In standard AspectJ, `cflow` tracks the active call flow on the current execution thread and does not automatically carry business context across async boundaries. Tracing across threads/tasks requires explicit context propagation designed and tested separately.
 
-**Biến thể 3 – gọi lồng/đệ quy.** Khi checkout được gọi lồng hoặc đệ quy, phạm vi `cflow` có thể bao gồm nhiều mức hoạt động; giải thích xem một lần read có thuộc các phạm vi đang hoạt động hay không. Đừng giả định một lời gọi read luôn chỉ có một gốc checkout.
+**Variant 3 – nested or recursive calls.** When checkout runs nested or recursively, `cflow` scope can span multiple active levels; analyze whether a `read` belongs to active scopes. Never assume one `read` always has a single checkout root.
 
-**Biến thể 4 – thêm điều kiện động.** Nếu chỉ trace một SKU cụ thể, kết hợp context/argument binding theo capability công cụ. Cần đánh giá thêm chi phí kiểm tra runtime và chú ý `null`, kiểu runtime của đối số.
+**Variant 4 – adding dynamic argument conditions.** To trace only a specific SKU, combine argument binding per tool capabilities. Measure added runtime check cost and handle `null` or argument runtime types carefully.
 
-### 9.3. Chi phí runtime của `cflow`
+### 9.3. Runtime cost of `cflow`
 
-Một điều kiện chữ ký/type thuần thường có thể lọc nhiều join point khi weave. `cflow` phải duy trì/kiểm tra trạng thái phạm vi luồng điều khiển khi chương trình chạy; mã phụ trợ và chi phí cụ thể phụ thuộc weaver. Trong đường gọi cực nóng, trace mọi lần read có thể gây allocation, log I/O và latency đáng kể. Đo với workload đại diện và giới hạn pointcut tĩnh càng rõ càng tốt; không đưa `cflow` lên tất cả execution trong toàn ứng dụng nếu không cần.
+Pure signature/type conditions filter many join points at weave time. `cflow` must maintain and check control-flow scope state at runtime; exact helper code and overhead depend on the weaver. On very hot paths, tracing every read can add substantial allocations, log I/O, and latency. Measure under representative workloads and tighten static pointcut bounds as much as possible; never attach `cflow` across all executions application-wide needlessly.
 
-## 10. Kiểm thử cấu trúc kiểu sau ITD
+## 10. Testing type structure after ITD
 
-### 10.1. Tại sao test `instanceof` là cần thiết?
+### 10.1. Why is an `instanceof` test necessary?
 
-Nếu chỉ kiểm tra chuỗi `INVOICE:42`, về mặt thiết kế có thể đạt kết quả đó bằng một utility method hoặc formatter ngoài lớp, chứ chưa chứng minh `Invoice` thực sự được mở rộng. Bài này cần test **hai dấu hiệu độc lập**:
+Checking only the string `INVOICE:42` could be satisfied by an external utility method or formatter without proving `Invoice` itself was extended. This exercise requires **two independent proofs**:
 
-1. Một instance `Invoice` gọi được method `label()` trực tiếp sau compile/weave.
-2. Instance đó thỏa quan hệ `instanceof Billable` vì `declare parents` đã được áp dụng.
+1. An `Invoice` instance directly exposes `label()` after compile/weave.
+2. That instance satisfies `instanceof Billable` because `declare parents` took effect.
 
-`javap` bổ sung chứng cứ rằng thay đổi hiện diện trong classfile, nhưng hành vi runtime vẫn cần kiểm chứng.
+`javap` provides supporting proof in the classfile, yet runtime behavior still needs testing.
 
-### 10.2. Các kiểm tra phản chứng
+### 10.2. Counter-proof experiments
 
-Thử nghiệm mang tính học tập, thực hiện trên các build riêng:
+Educational checks performed on separate builds:
 
-- **Bỏ ITD method `label()`:** source `Main.java` đang gọi method này phải không còn build được nếu không có thay đổi tương đương khác; điều này xác nhận consumer phụ thuộc vào cấu trúc do weaving bổ sung.
-- **Bỏ `declare parents`:** method `label()` có thể vẫn tồn tại nhưng quan hệ implements `Billable` không còn đáp ứng hợp đồng; compile của đoạn `instanceof` có thể thay đổi tùy type checker và cách tổ chức build, vì vậy kiểm tra trên class đã weave thay vì dự đoán máy móc một lỗi compiler cụ thể.
-- **Compile consumer trên class chưa weave:** Java compiler sẽ không tự nhận biết các member chỉ xuất hiện trong `.aj`. Cần đúng output và thứ tự build.
-- **Thêm method trùng chữ ký vào source `Invoice`:** yêu cầu xử lý xung đột/đặc tả weaver; không được tự động “merge” hai cách hiện thực.
+- **Remove the ITD method `label()`:** `Main.java` calling `label()` should fail to compile without equivalent changes, confirming consumers depend on the woven structural addition.
+- **Remove `declare parents`:** `label()` may still exist while `implements Billable` fails the contract; compilation of `instanceof` can vary with type checkers and build setup, so test on woven artifacts rather than assuming one rigid compiler error.
+- **Compile consumers against unwoven classes:** plain Java compilers do not automatically see members declared only in `.aj`. Ensure proper outputs and build order.
+- **Add a colliding method signature to `Invoice` source:** forces conflict resolution per weaver rules; two conflicting implementations must never be silently “merged”.
 
-### 10.3. Khả năng bảo trì
+### 10.3. Maintainability
 
-ITD có thể giúp bổ sung một concern về hợp đồng kiểu mà không phải sửa nhiều lớp nguồn. Tuy nhiên, nó làm API được nhìn thấy ở runtime **khác** với API thuần đọc từ source type ban đầu. Vì vậy:
+ITD lets you add type-contract concerns without modifying many source classes. However, it makes the runtime API **differ** from reading the original source type alone. Therefore:
 
-- Ghi tài liệu cho public member được đưa vào qua aspect.
-- Đảm bảo IDE, compiler, test và consumer dùng đúng build metadata/classpath.
-- Không mở rộng cấu trúc lớp của bên thứ ba một cách thiếu kiểm soát.
-- Kiểm tra binary compatibility và xung đột tên qua các lần nâng phiên bản dependency.
-- Tránh dùng ITD để che giấu quan hệ kiểu quá quan trọng đến mức người đọc code không tìm ra nguyên nhân.
+- Document public members introduced via aspects.
+- Ensure IDEs, compilers, tests, and consumers use matching build metadata and classpaths.
+- Avoid altering third-party class structures uncontrollably.
+- Check binary compatibility and name collisions across dependency upgrades.
+- Avoid using ITDs to hide vital type relationships that make code hard to trace for readers.
 
-## 11. Phân biệt `cflow` với các khái niệm dễ nhầm
+## 11. Distinguishing `cflow` from easily confused concepts
 
-| Khái niệm | Điều kiện chính | Sai lầm thường gặp |
+| Concept | Primary condition | Common mistake |
 |---|---|---|
-| `execution(P)` | Method/constructor execution hoặc loại join point tương ứng khớp signature/type | Tưởng rằng nó tự biết caller hoặc business request hiện tại |
-| `call(P)` | Call site phù hợp | Nhầm với execution trên target khi caller không được weave |
-| `within(TypePattern)` | Lexical type chứa join point | Nghĩ rằng package/type đồng nghĩa với call stack nghiệp vụ |
-| `withincode(Signature)` | Lexical code chứa join point | Nhầm với tất cả lời gọi lồng nhau lúc runtime |
-| `cflow(P)` | Dynamic control flow bắt nguồn từ P, gồm join point gốc | Cho rằng chỉ xét caller trực tiếp |
-| `cflowbelow(P)` | Dynamic control flow **dưới** P, trừ gốc | Cho rằng loại mọi join point bên trong method gốc |
-| `args(...)` | Điều kiện/binding theo đối số runtime khi được hỗ trợ | Đồng nhất với signature tham số khai báo |
-| **ITD** | Thêm member/hợp đồng kiểu ở weaving | Gọi nó là một dynamic pointcut |
+| `execution(P)` | Method/constructor execution or matching join point matching signature/type | Thinking it knows the caller or current business request |
+| `call(P)` | Matching call site | Confusing with target execution when caller is unwoven |
+| `within(TypePattern)` | Lexical type enclosing the join point | Thinking package/type equals business call stack |
+| `withincode(Signature)` | Lexical code body enclosing the join point | Confusing with all nested runtime calls |
+| `cflow(P)` | Dynamic control flow rooted at P, including root join point | Thinking it considers only direct callers |
+| `cflowbelow(P)` | Dynamic control flow **below** P, excluding root | Thinking it excludes all join points inside the root method |
+| `args(...)` | Runtime argument conditions/bindings when supported | Equating with declared parameter signature |
+| **ITD** | Adds members/type contracts at weave time | Calling it a dynamic pointcut |
 
-Đặc biệt, `within(OrderService)` có thể chọn các join point nằm **trong mã của OrderService**. Nó không tự chọn một `Inventory.read` được thực thi trong lớp `Inventory` chỉ vì method đó được gọi từ `OrderService.checkout`. Chính `cflow` diễn đạt ngữ cảnh call stack mà ví dụ yêu cầu.
+Specifically, `within(OrderService)` selects join points lexically **inside `OrderService`'s code**. It does not select `Inventory.read` executing inside `Inventory` merely because `OrderService.checkout` called it. `cflow` is what expresses the call-stack context the example demands.
 
-## 12. Những lỗi thường gặp trong bài tập
+## 12. Common pitfalls in this exercise
 
-**Lỗi 1 – bỏ điều kiện execution của Inventory.** Viết advice trên `cflow(checkout)` đơn thuần có thể áp dụng cho hàng loạt join point trong đường checkout. **Sửa:** kết hợp `execution(Inventory.read) && cflow(checkout)`.
+**Pitfall 1 – omitting the `Inventory` execution condition.** Writing advice on `cflow(checkout)` alone matches huge numbers of join points along the checkout path. **Fix:** combine `execution(Inventory.read) && cflow(checkout)`.
 
-**Lỗi 2 – dùng `within(OrderService)` thay `cflow(checkout)`.** `within` là điều kiện lexical chứ không mô tả toàn bộ call stack. **Sửa:** xác định mục tiêu theo ngữ cảnh runtime và dùng designator phù hợp.
+**Pitfall 2 – using `within(OrderService)` instead of `cflow(checkout)`.** `within` is lexical, not a runtime call stack. **Fix:** identify runtime context needs and pick the matching designator.
 
-**Lỗi 3 – tin rằng `cflowbelow` không match lời gọi read ngay trong checkout.** `cflowbelow` chỉ loại join point gốc, không loại các execution nằm dưới. **Sửa:** vẽ cây lời gọi và xác định gốc pointcut.
+**Pitfall 3 – believing `cflowbelow` skips `read` called directly inside `checkout`.** `cflowbelow` excludes only the root join point, not executions beneath it. **Fix:** draw the call tree and locate the pointcut root.
 
-**Lỗi 4 – dùng lời gọi bất đồng bộ rồi đợi `cflow` tự theo context.** Một task/thread khác không nhất thiết nằm trong dynamic control flow của thread gốc. **Sửa:** thiết kế context propagation riêng và test thời điểm task thực thi.
+**Pitfall 4 – spawning async calls and expecting `cflow` to follow.** Separate threads/tasks do not automatically inherit the original thread's dynamic control flow. **Fix:** build explicit context propagation and test task execution timing.
 
-**Lỗi 5 – cho rằng ITD chỉ là phương thức tiện ích.** Utility bên ngoài không thêm thật method/interface vào `Invoice`. **Sửa:** kiểm tra `Invoice.label()` và `instanceof Billable` trên woven class.
+**Pitfall 5 – thinking ITD is just a utility method.** External utilities never add real methods or interfaces onto `Invoice`. **Fix:** test `Invoice.label()` and `instanceof Billable` on the woven class.
 
-**Lỗi 6 – biên dịch `Main.java` bằng `javac` với class gốc và mong thấy `label()`.** Compiler Java thuần chỉ thấy API gốc. **Sửa:** dùng AspectJ-aware compilation hoặc đưa woven artifact phù hợp lên compile classpath.
+**Pitfall 6 – compiling `Main.java` with `javac` against raw classes and expecting `label()`.** Plain Java sees only the original API. **Fix:** use AspectJ-aware compilation or place woven artifacts on the compile classpath.
 
-**Lỗi 7 – đóng gói nhầm class chưa weave.** Build log có thể đúng nhưng runtime không có advice/ITD vì chạy JAR plain. **Sửa:** dùng thư mục đầu ra weaving cho packaging và test chính JAR đó.
+**Pitfall 7 – packaging unwoven classes by mistake.** Build logs look fine yet runtime lacks advice/ITDs because the plain JAR ran. **Fix:** package directly from the woven output directory and test that exact JAR.
 
-**Lỗi 8 – bỏ dependency runtime.** Woven bytecode có thể cần lớp trong `aspectjrt` hoặc helper tương ứng. **Sửa:** phân phối và kiểm tra dependency bằng lệnh chạy thực.
+**Pitfall 8 – omitting runtime dependencies.** Woven bytecode may require `aspectjrt` or matching helpers. **Fix:** distribute and verify dependencies via actual execution commands.
 
-**Lỗi 9 – không kiểm tra trường hợp bên ngoài checkout.** Advice có thể match quá rộng nhưng test vẫn pass vì chỉ thấy một dòng FLOW. **Sửa:** thêm negative case phải chắc chắn không có trace.
+**Pitfall 9 – failing to test outside checkout.** Overmatching advice still passes if you only look for one `FLOW` line. **Fix:** add negative cases asserting zero traces outside checkout.
 
-**Lỗi 10 – kỳ vọng weaving tái định nghĩa mọi quan hệ kiểu trong JVM đang chạy.** Structural introduction chịu giới hạn compiler/weaver và thời điểm class được định nghĩa. **Sửa:** chọn chiến lược weaving đáp ứng khả năng cấu trúc cần thiết và kiểm tra bytecode/runtime.
+**Pitfall 10 – expecting weaving to redefine arbitrary type relationships inside a running JVM.** Structural introductions face compiler/weaver limits and class-definition timing constraints. **Fix:** pick a weaving strategy supporting required structural changes and verify bytecode and runtime.
 
-## 13. Bài tập mở rộng
+## 13. Extended exercises
 
-### Bài A – dùng `cflowbelow` và giải thích khác biệt
+### Exercise A – using `cflowbelow` and explaining the difference
 
-Viết pointcut `insideCheckoutBelow()` dùng `cflowbelow(execution(void OrderService.checkout()))`. Thực hiện hai phép quan sát:
+Write a pointcut `insideCheckoutBelow()` using `cflowbelow(execution(void OrderService.checkout()))`. Perform two observations:
 
-- Advice cho **chính execution `checkout`**: điều gì khác giữa `cflow` và `cflowbelow`?
-- Advice cho **execution `Inventory.read` bên dưới checkout**: điều gì giữ nguyên?
+- Advice targeting **`checkout` execution itself**: how do `cflow` and `cflowbelow` differ?
+- Advice targeting **`Inventory.read` execution beneath checkout**: what stays the same?
 
-Lời giải đạt yêu cầu khi học viên giải thích đúng phạm vi join point gốc và lớp con, không chỉ nêu một giá trị boolean.
+A passing solution explains root join point vs. child layers accurately rather than stating only a boolean.
 
-### Bài B – thêm một helper lồng nhau
+### Exercise B – adding a nested helper
 
-Đưa `Inventory.read("inside")` vào `OrderHelper.load` do `checkout` gọi. `FlowTrace` không cần biết tên helper nhưng vẫn phải chọn read khi thuộc checkout. Thêm negative test gọi `OrderHelper.load` từ bên ngoài checkout để xác nhận không bị trace. Tình huống này chỉ ra ưu thế của **ngữ cảnh động** so với match theo tên caller cụ thể.
+Move `Inventory.read("inside")` into `OrderHelper.load` called by `checkout`. `FlowTrace` needs no knowledge of the helper's name yet must still trace `read` during checkout. Add a negative test calling `OrderHelper.load` outside checkout to verify no trace occurs. This highlights the advantage of **dynamic context** over matching specific caller names.
 
-### Bài C – thêm interface có phương thức
+### Exercise C – adding an interface with a method
 
-Đổi `Billable` từ marker thành hợp đồng:
+Upgrade `Billable` from a marker to a behavioral contract:
 
 ```java
 package demo.structure;
@@ -526,38 +526,38 @@ public interface Billable {
 }
 ```
 
-Giữ ITD method `Invoice.label()` và `declare parents`. Biên dịch lại và kiểm tra một biến `Billable billable = invoice;` có thể gọi `billable.label()` sau weaving. Nếu hợp đồng interface có thêm method chưa được cung cấp, compiler/weaver có thể báo lỗi; học viên phải chứng minh lớp thỏa đầy đủ interface.
+Keep the ITD method `Invoice.label()` and `declare parents`. Recompile and verify that `Billable billable = invoice;` can invoke `billable.label()` after weaving. If the interface requires another unprovided method, the compiler/weaver reports an error; demonstrate full interface compliance.
 
-### Bài D – kiểm soát thời gian và logging
+### Exercise D – controlling timing and logging
 
-Thêm advice đo thời lượng trên một join point xác định, dùng phép đo đúng cho benchmark (warmup, nhiều vòng đo, workload đại diện) và không tạo log khối lượng lớn trong vòng lặp nóng. Đo cả phần overhead của cflow và I/O logging; không lấy một phép `System.nanoTime()` duy nhất làm bằng chứng tốc độ.
+Add duration-measuring advice on a defined join point using proper benchmarking practices (warmup, multiple measurement rounds, representative workload) and avoiding heavy logging inside hot loops. Measure both `cflow` overhead and logging I/O; never cite a single `System.nanoTime()` reading as speed proof.
 
-### Bài E – tổ chức build nhiều module
+### Exercise E – multi-module build organization
 
-Module A tạo woven `Invoice.class`; module B gọi `label()`. Thử compile module B lần lượt với **plain JAR** và **woven JAR**. Giải thích sự khác biệt compile-time visibility và runtime classpath. Sau đó xem xét trường hợp tồn tại hai bản `Invoice.class` trên classpath; xác định loader đang dùng bản nào.
+Module A builds woven `Invoice.class`; module B invokes `label()`. Try compiling module B against the **plain JAR** and then against the **woven JAR**. Explain the compile-time visibility and runtime classpath differences. Next, examine having two `Invoice.class` copies on the classpath; identify which one the class loader loads.
 
-## 14. Tiêu chí chấm và checklist
+## 14. Grading rubric and checklist
 
-| Hạng mục | Trọng số | Bằng chứng |
+| Category | Weight | Evidence |
 |---|---:|---|
-| Hiểu `cflow` / `cflowbelow` | 20% | Giải thích call stack và join point gốc chính xác |
-| Pointcut chọn đúng | 20% | Trace đúng `read("inside")`, không trace `read("outside")` |
-| ITD đúng cấu trúc | 20% | `Invoice.label()` và `instanceof Billable` hoạt động |
-| Build/weaving | 15% | JDK 17+, ajc, weave info và artifact cuối có thể chạy |
-| Kiểm thử dương/âm | 15% | Có assertion cho cả trường hợp đúng và bị loại |
-| Giải thích rủi ro | 10% | Đề cập threading, runtime overhead, classpath, xung đột ITD |
+| Understanding `cflow` / `cflowbelow` | 20% | Accurately explains call stack and root join point |
+| Accurate pointcut selection | 20% | Traces `read("inside")`, skips `read("outside")` |
+| Structural ITD accuracy | 20% | `Invoice.label()` and `instanceof Billable` work |
+| Build / weaving | 15% | JDK 17+, `ajc`, weave info, and final runnable artifact |
+| Positive / negative tests | 15% | Assertions for both included and excluded cases |
+| Risk analysis | 10% | Covers threading, runtime overhead, classpath, ITD conflicts |
 
-Trước khi hoàn thành, kiểm tra:
+Before finishing, verify:
 
-- [ ] Phân biệt được **dynamic control flow pointcut** với **static type introduction**.
-- [ ] Code `Main` chạy bằng compiler/weaver phù hợp và dùng đúng woven class.
-- [ ] `Inventory.read` có một lời gọi trong checkout và một lời gọi ngoài checkout.
-- [ ] Dòng `FLOW` chỉ xuất hiện một lần, ở đúng vị trí trước `INVENTORY:inside`.
-- [ ] Không in dòng FLOW bổ sung trước `INVENTORY:outside`.
-- [ ] Method `label()` không tồn tại trong mã nguồn `Invoice` nhưng tồn tại ở woven artifact.
-- [ ] Quan hệ implements `Billable` có thật và kiểm tra runtime cho kết quả `true`.
-- [ ] Cả stdout, weave report, disassembly và artifact cuối được xem xét.
-- [ ] Không giả định điều kiện cflow tự truyền xuyên mọi thread/task.
-- [ ] Đã xem xét ảnh hưởng API compatibility và phụ thuộc khi dùng ITD.
+- [ ] Distinguished **dynamic control-flow pointcut** from **static type introduction**.
+- [ ] Built `Main` with the proper compiler/weaver and ran the woven classes.
+- [ ] `Inventory.read` has one call inside checkout and one outside checkout.
+- [ ] `FLOW` appears once, right before `INVENTORY:inside`.
+- [ ] No extra `FLOW` line prints before `INVENTORY:outside`.
+- [ ] `label()` is absent from `Invoice` source yet present in the woven artifact.
+- [ ] `implements Billable` is real and evaluates `true` at runtime.
+- [ ] Reviewed stdout, weave report, disassembly, and final JAR.
+- [ ] Did not assume `cflow` propagates automatically across arbitrary threads/tasks.
+- [ ] Considered API compatibility and dependency impacts of ITD.
 
-**Kết quả cần ghi nhớ:** `cflow` cho phép mô tả **“một hành vi đang xảy ra trong ngữ cảnh thực thi nào”**; ITD cho phép mô tả **“một kiểu có thêm hợp đồng/member nào sau weaving”**. Chúng kết hợp được với AOP nhưng cần kiểm thử ở những lớp khác nhau: **đường gọi runtime** cho pointcut động và **cấu trúc classfile/API** cho inter-type declaration.
+**Key takeaway:** `cflow` expresses **“in which execution context a behavior is occurring”**; ITD expresses **“which additional contracts or members a type gains after weaving”**. They combine smoothly in AOP yet require testing at different layers: **runtime call paths** for dynamic pointcuts and **classfile/API structure** for inter-type declarations.

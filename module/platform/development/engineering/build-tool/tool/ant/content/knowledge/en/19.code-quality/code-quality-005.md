@@ -1,20 +1,20 @@
-# Đặt ngưỡng chất lượng và truyền lỗi kiểm tra về kết quả build
+# Setting Quality Thresholds and Propagating Check Failures to Build Outcomes
 
-## 1. Quality gate trong quy trình Ant
+## 1. Quality Gates in an Ant Workflow
 
-Một build không chỉ cần biên dịch thành công. Trước khi đóng gói hoặc phát hành, dự án còn có thể cần kiểm tra quy tắc định dạng, lỗi tiềm ẩn, kết quả kiểm thử, độ bao phủ mã và các tiêu chí kỹ thuật khác.
+A build needs more than just successful compilation. Before packaging or releasing, a project may also need to check formatting rules, potential bugs, test results, code coverage, and other technical criteria.
 
-**Quality gate** là một điều kiện có thể đo lường để quyết định build được tiếp tục hay phải thất bại. Ví dụ:
+A **quality gate** is a measurable condition that determines whether a build may proceed or must fail. For example:
 
-- Không cho phép lỗi Checkstyle.
-- Tất cả unit test phải thành công.
-- Độ bao phủ dòng lệnh phải đạt tối thiểu 80%.
-- Không cho phép lỗi phân tích tĩnh có mức nghiêm trọng cao.
-- Công cụ kiểm tra dependency phải xác nhận không có thư viện thuộc danh sách cấm.
+- No Checkstyle errors allowed.
+- All unit tests must pass.
+- Line coverage must reach at least 80%.
+- No high-severity static analysis errors allowed.
+- Dependency check tools must confirm no banned libraries are present.
 
-Ant điều phối các bước này bằng target và dependency giữa target. Các công cụ chuyên dụng thực hiện việc phân tích, còn Ant chịu trách nhiệm nhận kết quả, quyết định có tiếp tục hay không và trả mã thoát phù hợp cho terminal hoặc CI.
+Ant orchestrates these steps using targets and dependencies between targets. Specialized tools perform the analysis, while Ant is responsible for receiving results, deciding whether to continue, and returning the appropriate exit code to the terminal or CI.
 
-Luồng thường gặp:
+Common flow:
 
 ```text
 compile
@@ -40,69 +40,69 @@ coverage check  |
        release
 ```
 
-Một quality gate cần trả lời rõ ba câu hỏi:
+A quality gate must clearly answer three questions:
 
-1. **Đo điều gì?** Ví dụ số lỗi, mức độ nghiêm trọng hoặc tỷ lệ coverage.
-2. **Ngưỡng đạt là bao nhiêu?** Ví dụ không có lỗi mức Error hoặc line coverage tối thiểu 80%.
-3. **Khi không đạt thì làm gì?** Ghi báo cáo, đánh dấu property thất bại, dừng target hoặc trả mã thoát khác 0.
+1. **What is being measured?** For example, error count, severity level, or coverage ratio.
+2. **What is the passing threshold?** For example, zero Error-level violations or at least 80% line coverage.
+3. **What happens when it is not met?** Write a report, set a failure property, halt the target, or return a non-zero exit code.
 
-Nếu chỉ tạo báo cáo mà không có bước biến kết quả thành lỗi build, CI có thể vẫn báo thành công dù chất lượng không đạt yêu cầu.
+If you only generate reports without turning results into a build failure, CI may still report success even though quality does not meet requirements.
 
-## 2. Chọn ngưỡng chất lượng có thể đo lường
+## 2. Choosing Measurable Quality Thresholds
 
-Không phải mọi cảnh báo đều cần làm build thất bại. Trước khi cấu hình, hãy phân loại tiêu chí theo mức ảnh hưởng.
+Not every warning needs to fail the build. Before configuring, classify criteria by impact.
 
-| Nhóm kiểm tra | Ví dụ tiêu chí | Hành vi thường dùng |
+| Check Group | Example Criterion | Typical Behavior |
 |---|---|---|
-| Định dạng và quy ước | Không có vi phạm quy tắc bắt buộc | Có thể chặn build |
-| Phân tích tĩnh | Không có lỗi nghiêm trọng hoặc lỗi mới | Chặn theo severity hoặc baseline |
-| Unit test | Không có test failure hoặc error | Chặn build |
-| Coverage | Line coverage tối thiểu 80%, branch coverage tối thiểu 70% | Chặn nếu thấp hơn ngưỡng |
-| Dependency | Không có dependency bị cấm hoặc lỗ hổng vượt ngưỡng | Chặn theo chính sách dự án |
-| Cảnh báo thông tin | Nợ kỹ thuật đã biết, cảnh báo không chặn phát hành | Ghi báo cáo, theo dõi riêng |
+| Formatting and conventions | No violations of mandatory rules | Can fail the build |
+| Static analysis | No critical or new errors | Block by severity or baseline |
+| Unit tests | No test failures or errors | Fail the build |
+| Coverage | Line coverage at least 80%, branch coverage at least 70% | Fail if below threshold |
+| Dependencies | No banned dependencies or vulnerabilities above threshold | Block per project policy |
+| Informational warnings | Known technical debt, non-blocking warnings | Write report, track separately |
 
-Ngưỡng phải phù hợp với mục đích của dự án. Một thư viện dùng trong hệ thống quan trọng có thể yêu cầu coverage cao và kiểm tra nghiêm ngặt. Một dự án đang tiếp nhận code cũ có thể bắt đầu bằng việc chặn lỗi mới hoặc lỗi mức cao, sau đó tăng ngưỡng theo từng đợt.
+Thresholds must suit the project's purpose. A library used in critical systems may require high coverage and strict checks. A project taking over legacy code might start by blocking new or high-severity errors, then raise thresholds in phases.
 
-Một số nguyên tắc hữu ích:
+Useful principles:
 
-- Định nghĩa rõ severity nào là lỗi chặn build và severity nào chỉ là cảnh báo.
-- Dùng ngưỡng số hoặc tỷ lệ cụ thể, tránh tiêu chí mơ hồ như “coverage phải tốt”.
-- Không hạ ngưỡng chỉ để làm cho build hiện tại xanh mà không có lý do được ghi nhận.
-- Khi nâng ngưỡng, bảo đảm báo cáo và dữ liệu đầu vào đủ ổn định để nhóm có thể giải thích thay đổi.
-- Với dự án cũ có nhiều vi phạm, cân nhắc baseline để chặn vi phạm mới hoặc vi phạm nghiêm trọng trước khi yêu cầu sửa toàn bộ lịch sử.
+- Clearly define which severities are build-blocking errors and which are warnings only.
+- Use concrete numeric or percentage thresholds, avoiding vague criteria like "coverage should be good."
+- Do not lower thresholds just to turn the current build green without a documented reason.
+- When raising thresholds, ensure reports and input data are stable enough for the team to explain changes.
+- For legacy projects with many violations, consider a baseline to block new or severe violations before requiring full historical remediation.
 
-## 3. Tách bước kiểm tra, báo cáo và quyết định thất bại
+## 3. Separating Check, Report, and Failure Decision Steps
 
-Một target chất lượng thường gồm ba phần:
+A quality target typically consists of three parts:
 
-1. Chạy công cụ kiểm tra.
-2. Ghi báo cáo để có thể điều tra.
-3. Chuyển kết quả không đạt thành lỗi Ant.
+1. Run the check tool.
+2. Write reports for investigation.
+3. Convert failing results into an Ant build failure.
 
-Ví dụ tổng quát:
+General example:
 
 ```xml
 <target name="quality-check">
     <mkdir dir="build/reports"/>
 
-    <!-- Chạy công cụ kiểm tra tại đây và ghi báo cáo -->
+    <!-- Run check tool here and write reports -->
 
     <fail if="quality.failed"
           message="Quality gate failed. See build/reports for details."/>
 </target>
 ```
 
-Task `fail` làm target thất bại khi điều kiện `if` đúng. Khi Ant gặp lỗi build, tiến trình Ant kết thúc với mã thoát khác 0. CI có thể dựa vào mã thoát này để đánh dấu job thất bại.
+The `fail` task fails the target when the `if` condition holds. When Ant encounters a build error, the Ant process exits with a non-zero exit code. CI can use this exit code to mark the job as failed.
 
-Property `quality.failed` phải được đặt bởi bước kiểm tra khi phát hiện vi phạm. Nếu công cụ chỉ ghi cảnh báo ra console mà không cung cấp exit code, property hoặc báo cáo có cấu trúc, Ant không thể tự suy ra quality gate đã thất bại.
+The `quality.failed` property must be set by the check step when violations are detected. If a tool only prints warnings to the console without providing an exit code, property, or structured report, Ant cannot automatically infer that the quality gate failed.
 
-Nên dùng báo cáo dạng XML, JSON hoặc định dạng máy đọc được khi cần xử lý tự động. Không nên phân tích văn bản log dành cho con người bằng cách tìm một chuỗi thông báo có thể thay đổi giữa các phiên bản.
+Use XML, JSON, or other machine-readable reports when automated processing is needed. Do not parse human-readable log text by searching for message strings that can change between versions.
 
-## 4. Chặn build bằng Checkstyle
+## 4. Blocking the Build with Checkstyle
 
-Checkstyle kiểm tra mã Java theo bộ quy tắc được khai báo trong file cấu hình. Các quy tắc có thể quy định cách đặt tên, import, độ dài dòng, cấu trúc mã, Javadoc và nhiều chuẩn khác.
+Checkstyle checks Java code against a ruleset declared in a configuration file. Rules can govern naming, imports, line length, code structure, Javadoc, and many other standards.
 
-Một bộ quy tắc nằm trong `config/checkstyle.xml`. Ví dụ một phần cấu hình có thể đặt mức severity cho các vi phạm:
+A ruleset lives in `config/checkstyle.xml`. A partial configuration example can set the severity level for violations:
 
 ```xml
 <module name="Checker">
@@ -115,7 +115,7 @@ Một bộ quy tắc nằm trong `config/checkstyle.xml`. Ví dụ một phần 
 </module>
 ```
 
-Task Ant của Checkstyle được cung cấp bởi thư viện Checkstyle, vì vậy cần đưa JAR tương ứng vào classpath và đăng ký task bằng `taskdef`. Ví dụ:
+The Checkstyle Ant task is provided by the Checkstyle library, so you must put the corresponding JAR on the classpath and register the task via `taskdef`. Example:
 
 ```xml
 <taskdef name="checkstyle"
@@ -136,22 +136,22 @@ Task Ant của Checkstyle được cung cấp bởi thư viện Checkstyle, vì 
 </target>
 ```
 
-Trong ví dụ:
+In this example:
 
-- `config` chỉ định bộ quy tắc.
-- `fileset` chọn các file Java cần kiểm tra.
-- `formatter` tạo báo cáo XML.
-- `failOnViolation="true"` yêu cầu task làm build thất bại khi phát hiện vi phạm.
+- `config` specifies the ruleset.
+- `fileset` selects the Java files to check.
+- `formatter` creates an XML report.
+- `failOnViolation="true"` tells the task to fail the build when violations are detected.
 
-Với cấu hình này, quality gate có ngưỡng là không chấp nhận vi phạm mà Checkstyle báo về. Muốn chỉ chặn một nhóm lỗi, hãy cấu hình severity, filter hoặc suppression theo chính sách của phiên bản Checkstyle đang dùng. Không nên giả định mọi cảnh báo đều có cùng mức độ ảnh hưởng.
+With this configuration, the quality gate threshold is zero accepted violations reported by Checkstyle. To block only a subset of errors, configure severity, filters, or suppressions according to the policy of your Checkstyle version. Do not assume every warning carries equal impact.
 
-Nếu muốn thu thập báo cáo trước rồi mới quyết định ở một target riêng, có thể cấu hình task không dừng ngay khi có vi phạm và sử dụng cơ chế property/report được phiên bản task hỗ trợ. Hãy kiểm tra tài liệu đúng phiên bản Checkstyle đã cài trước khi dựa vào tên thuộc tính đó. Cách đơn giản nhất để chặn ngay là `failOnViolation="true"`.
+If you want to collect reports first and decide in a separate target, you can configure the task not to stop immediately on violations and use the property/report mechanism supported by that task version. Check the documentation for the exact installed Checkstyle version before relying on that property name. The simplest way to block immediately is `failOnViolation="true"`.
 
-## 5. Đặt ngưỡng coverage bằng JaCoCo
+## 5. Setting Coverage Thresholds with JaCoCo
 
-Độ bao phủ mã (code coverage) cho biết phần mã được thực thi trong lần chạy kiểm thử. JaCoCo có thể đo nhiều loại counter như instruction, line, branch, method và class.
+Code coverage indicates how much code was executed during a test run. JaCoCo can measure several counter types such as instruction, line, branch, method, and class.
 
-Ant task `check` của JaCoCo cho phép đặt ngưỡng tối thiểu và làm build thất bại nếu rule không đạt. Ví dụ:
+JaCoCo's `check` Ant task lets you set minimum thresholds and fail the build if rules are not met. Example:
 
 ```xml
 <project name="sample" xmlns:jacoco="antlib:org.jacoco.ant">
@@ -174,22 +174,22 @@ Ant task `check` của JaCoCo cho phép đặt ngưỡng tối thiểu và làm 
 </project>
 ```
 
-Ví dụ đặt hai giới hạn:
+The example sets two limits:
 
-- Line coverage tối thiểu 0.80, tương đương 80%.
-- Branch coverage tối thiểu 0.70, tương đương 70%.
+- Minimum line coverage of 0.80, equivalent to 80%.
+- Minimum branch coverage of 0.70, equivalent to 70%.
 
-JaCoCo cần dữ liệu execution từ các test đã chạy và phân tích trên đúng class file. Vì vậy, target tạo dữ liệu coverage và target báo cáo phải chạy trước `coverage-check`. Tên `coverage-report` trong ví dụ đại diện cho target dự án đã tạo dữ liệu/report; hãy thay bằng target thực tế của build.
+JaCoCo needs execution data from executed tests and analyzes the exact class files. Therefore, the targets that produce coverage data and reports must run before `coverage-check`. The name `coverage-report` in the example represents the project target that generated the data/report; replace it with your build's actual target.
 
-Có thể áp dụng rule ở phạm vi bundle, package, class hoặc source file tùy nhu cầu và khả năng của cấu hình JaCoCo. Hãy chọn phạm vi có ý nghĩa với dự án. Một ngưỡng chung cho toàn bộ bundle có thể che khuất một package quan trọng có coverage thấp.
+Rules can apply at the bundle, package, class, or source file scope depending on requirements and JaCoCo configuration capabilities. Choose a scope meaningful to the project. A single bundle-wide threshold can mask a critical package with low coverage.
 
-Coverage cao không đồng nghĩa code không có lỗi. Coverage chỉ cho biết code đã được thực thi; nó không chứng minh assertion kiểm tra đầy đủ kết quả hoặc mọi tình huống biên đã được xử lý.
+High coverage does not mean bug-free code. Coverage only shows that code executed; it does not prove assertions thoroughly check results or that all edge cases are handled.
 
-## 6. Truyền lỗi từ unit test về kết quả Ant
+## 6. Propagating Unit Test Failures to Ant Build Outcomes
 
-Ant có task `junit` để chạy test JUnit. Có thể dùng `failureproperty` và `errorproperty` để ghi nhận kết quả kiểm thử rồi chủ động làm target thất bại sau khi báo cáo được tạo.
+Ant provides the `junit` task to run JUnit tests. You can use `failureproperty` and `errorproperty` to record test outcomes and explicitly fail the target after reports are generated.
 
-Ví dụ:
+Example:
 
 ```xml
 <path id="test.classpath">
@@ -223,20 +223,20 @@ Ví dụ:
 </target>
 ```
 
-`haltonfailure="false"` và `haltonerror="false"` cho phép task hoàn tất phần thu thập kết quả thay vì dừng ngay ở lỗi đầu tiên. Khi có assertion failure hoặc test error, các property tương ứng được đặt. Hai task `fail` phía sau biến kết quả đó thành lỗi build.
+`haltonfailure="false"` and `haltonerror="false"` allow the task to finish collecting results instead of stopping on the first failure. When assertion failures or test errors occur, the corresponding properties are set. The two `fail` tasks afterward turn those outcomes into build failures.
 
-Đường dẫn classpath phải chứa class ứng dụng, class test và thư viện JUnit phù hợp với phiên bản Ant/JUnit đang dùng. Trong dự án thực tế, có thể cần thêm dependency test khác.
+The classpath must include application classes, test classes, and the JUnit library matching the Ant/JUnit version in use. Real projects may need additional test dependencies.
 
-Nếu muốn dừng ngay khi test thất bại, có thể dùng các thuộc tính halt của task. Tuy nhiên, nếu cần bảo đảm báo cáo được ghi xong trước khi build dừng, mô hình property kết hợp với `fail` sau task thường dễ điều khiển hơn.
+If you want to stop immediately when tests fail, you can use the task's halt attributes. However, when you need to guarantee reports finish writing before the build stops, the property pattern combined with `fail` after the task is easier to control.
 
-## 7. Nhận exit code từ công cụ bên ngoài
+## 7. Capturing Exit Codes from External Tools
 
-Nhiều công cụ phân tích hoặc kiểm tra được gọi qua executable riêng. Ant task `<exec>` có hai thuộc tính quan trọng:
+Many analysis or checking tools are invoked via separate executables. The Ant `<exec>` task has two important attributes:
 
-- `failonerror`: quyết định Ant có lập tức thất bại khi chương trình trả mã khác 0 hay không.
-- `resultproperty`: lưu mã thoát của chương trình vào một Ant property.
+- `failonerror`: determines whether Ant fails immediately when the program returns a non-zero exit code.
+- `resultproperty`: stores the program's exit code in an Ant property.
 
-Có thể để Ant nhận mã thoát trước, sau đó tự quyết định bằng `condition` và `fail`:
+Ant can capture the exit code first, then decide using `condition` and `fail`:
 
 ```xml
 <target name="external-quality-check">
@@ -260,20 +260,20 @@ Có thể để Ant nhận mã thoát trước, sau đó tự quyết định b�
 </target>
 ```
 
-Cách hoạt động:
+How it works:
 
-1. Ant gọi chương trình với các tham số đã khai báo.
-2. `resultproperty` lưu mã thoát.
-3. `condition` đặt `quality.failed` nếu mã thoát khác 0.
-4. `fail` làm target thất bại khi property đó tồn tại.
+1. Ant invokes the program with the declared arguments.
+2. `resultproperty` saves the exit code.
+3. `condition` sets `quality.failed` if the exit code is non-zero.
+4. `fail` fails the target when that property is set.
 
-Nếu công cụ dùng mã thoát khác 0 cho cả lỗi cấu hình, lỗi thực thi và vi phạm quality gate, build sẽ chặn trong mọi trường hợp. Điều này thường phù hợp vì không thể xác nhận chất lượng khi công cụ không chạy thành công. Nếu cần phân biệt vi phạm với lỗi hạ tầng, hãy dùng quy ước exit code và báo cáo mà chính công cụ cung cấp.
+If the tool uses non-zero exit codes for configuration errors, execution errors, and quality gate violations alike, the build will block in all cases. This is usually appropriate because quality cannot be confirmed when the tool fails to run cleanly. If you need to distinguish violations from infrastructure failures, use the exit code conventions and reports provided by the tool itself.
 
-`exec` không tự hiểu cú pháp tham số của công cụ. Mỗi `<arg>` là một đối số riêng, giúp tránh lỗi quoting và tách chuỗi lệnh theo shell. Đường dẫn executable cần phù hợp với hệ điều hành hoặc được cấu hình rõ trong môi trường CI.
+`exec` does not parse the tool's argument syntax by itself. Each `<arg>` is a separate argument, avoiding shell quoting and command splitting issues. The executable path must fit the operating system or be explicitly configured in the CI environment.
 
-## 8. Dùng fail để đặt quality gate theo điều kiện
+## 8. Using fail to Enforce Conditional Quality Gates
 
-Task `fail` là cách tổng quát để chuyển một điều kiện không đạt thành lỗi build. Có thể dùng trực tiếp:
+The `fail` task is the general mechanism for converting an unmet condition into a build failure. It can be used directly:
 
 ```xml
 <target name="check-required-config">
@@ -286,9 +286,9 @@ Task `fail` là cách tổng quát để chuyển một điều kiện không đ
 </target>
 ```
 
-Trong ví dụ, nếu file cấu hình không tồn tại, property không được đặt và `fail` làm target thất bại.
+In this example, if the configuration file does not exist, the property is not set and `fail` fails the target.
 
-Có thể kết hợp các condition khác để tạo rule phức tạp hơn. Ví dụ, chỉ cho phép đóng gói nếu phiên bản phát hành đã được truyền và thư mục output đã tồn tại:
+You can combine other conditions to create more complex rules. For example, allow packaging only if a release version was passed and the output directory exists:
 
 ```xml
 <target name="validate-release-inputs">
@@ -304,29 +304,29 @@ Có thể kết hợp các condition khác để tạo rule phức tạp hơn. V
 </target>
 ```
 
-Ở đây `release.version` phải được cung cấp từ property file, `-Drelease.version=...` hoặc một bước cấu hình trước. `fail` kiểm tra property có tồn tại; nếu cần kiểm tra giá trị không rỗng hoặc định dạng phiên bản, hãy thêm condition hoặc task xác thực phù hợp.
+Here `release.version` must be supplied from a properties file, `-Drelease.version=...`, or an earlier configuration step. `fail` checks whether the property exists; if you need to check for a non-empty value or version format, add appropriate conditions or validation tasks.
 
-## 9. Gom các kiểm tra vào target verify
+## 9. Grouping Checks into the verify Target
 
-Để tránh người dùng vô tình đóng gói mà bỏ qua quality gate, hãy đưa các bước bắt buộc vào một target tổng hợp như `verify`, rồi để target phát hành phụ thuộc vào nó.
+To prevent users from accidentally packaging while bypassing quality gates, put mandatory steps into an aggregate target like `verify`, then make release targets depend on it.
 
-Ví dụ cấu trúc:
+Structural example:
 
 ```xml
 <target name="compile">
-    <!-- Biên dịch mã nguồn -->
+    <!-- Compile source code -->
 </target>
 
 <target name="test" depends="compile">
-    <!-- Chạy unit test và fail khi test không đạt -->
+    <!-- Run unit tests and fail when tests do not pass -->
 </target>
 
 <target name="checkstyle" depends="compile">
-    <!-- Phân tích mã và fail khi có vi phạm bị chặn -->
+    <!-- Analyze code and fail when blocking violations exist -->
 </target>
 
 <target name="coverage-check" depends="test">
-    <!-- Kiểm tra ngưỡng coverage -->
+    <!-- Check coverage thresholds -->
 </target>
 
 <target name="verify"
@@ -335,53 +335,53 @@ Ví dụ cấu trúc:
 </target>
 
 <target name="package" depends="verify">
-    <!-- Tạo JAR hoặc artifact -->
+    <!-- Create JAR or artifact -->
 </target>
 
 <target name="release" depends="package">
-    <!-- Chuẩn bị artifact phát hành -->
+    <!-- Prepare release artifact -->
 </target>
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 ant verify
 ```
 
-Ant thực hiện các dependency của `verify`. Nếu một target kiểm tra thất bại, target phụ thuộc phía sau không được thực hiện. Vì `package` phụ thuộc vào `verify`, quy trình đóng gói không thể tiếp tục sau khi quality gate bắt buộc không đạt.
+Ant executes the dependencies of `verify`. If a check target fails, downstream dependent targets are not executed. Because `package` depends on `verify`, packaging cannot proceed after a mandatory quality gate fails.
 
-Cần nhớ rằng Ant xử lý target theo đồ thị dependency. Những target độc lập có thể đã chạy trước khi một target khác thất bại, tùy thứ tự và quan hệ dependency. Không nên đặt thao tác phát hành hoặc upload vào target độc lập với quality gate.
+Keep in mind that Ant processes targets according to the dependency graph. Independent targets may already have run before another target fails, depending on execution order and dependency relationships. Do not place release or upload actions in a target independent of the quality gate.
 
-## 10. Phân biệt cảnh báo, vi phạm và lỗi thực thi
+## 10. Distinguishing Warnings, Violations, and Execution Errors
 
-Một công cụ có thể trả về nhiều loại kết quả:
+A tool can return several kinds of outcomes:
 
-| Kết quả | Ý nghĩa | Hành vi đề xuất |
+| Outcome | Meaning | Recommended Behavior |
 |---|---|---|
-| Pass | Đạt ngưỡng | Tiếp tục build |
-| Warning | Có vấn đề cần xem xét nhưng chưa chặn | Ghi báo cáo |
-| Violation | Vi phạm rule chất lượng đã đặt | Chặn nếu thuộc severity được chọn |
-| Tool error | Công cụ không thể hoàn thành kiểm tra | Thường chặn build vì chưa xác nhận được chất lượng |
-| Configuration error | File rule hoặc tham số công cụ sai | Chặn build và sửa cấu hình |
+| Pass | Threshold met | Continue build |
+| Warning | Issue to review, not yet blocking | Write report |
+| Violation | Violates configured quality rule | Block if belonging to selected severity |
+| Tool error | Tool could not complete check | Usually block build because quality is unverified |
+| Configuration error | Invalid rule file or tool arguments | Block build and fix configuration |
 
-Đừng đánh đồng “không có violation” với “công cụ chạy thành công”. Nếu công cụ không tìm thấy file cấu hình hoặc không thể đọc source, một báo cáo trống không chứng minh code đạt chuẩn.
+Do not equate "zero violations" with "tool succeeded." If the tool could not find its configuration file or could not read source files, an empty report does not prove the code meets standards.
 
-Với công cụ có phân biệt exit code cho violation và lỗi thực thi, hãy giữ lại thông tin đó trong báo cáo để người xử lý biết cách khắc phục. Với công cụ chỉ trả mã khác 0 chung, hãy ghi log và lưu báo cáo đầu ra nếu có.
+For tools that distinguish exit codes between violations and execution errors, preserve that distinction in reports so responders know how to fix it. For tools returning only a generic non-zero code, capture logs and preserve output reports if available.
 
-Nếu dự án muốn cho phép warning nhưng chặn error, cấu hình mức severity ngay trong công cụ phân tích. Nếu công cụ hỗ trợ ngưỡng số lượng, hãy dùng tính năng native. Khi không có hỗ trợ native, có thể viết bước chuyển đổi từ báo cáo có cấu trúc sang property và `fail`; tránh parse log tự do.
+If the project wants to allow warnings while blocking errors, configure severity levels directly in the analysis tool. If the tool supports count thresholds, use its native feature. When native support is absent, add a step converting structured reports into properties and `fail`; avoid parsing free-form logs.
 
-## 11. Truyền kết quả về CI
+## 11. Propagating Results Back to CI
 
-CI thường chạy Ant qua lệnh như:
+CI typically runs Ant via a command such as:
 
 ```bash
 ant -noinput clean verify
 ```
 
-Nếu target `verify` hoàn tất, tiến trình Ant trả mã thoát thành công. Nếu task `fail`, Checkstyle, JaCoCo, JUnit hoặc một công cụ con làm build thất bại, Ant kết thúc với mã khác 0.
+If the `verify` target completes, the Ant process returns a success exit code. If `fail`, Checkstyle, JaCoCo, JUnit, or a child tool fails the build, Ant exits with a non-zero code.
 
-Pipeline cần cấu hình step build để coi mã thoát khác 0 là thất bại. Ví dụ trong một pipeline YAML tổng quát:
+The pipeline must configure the build step to treat non-zero exit codes as failures. Example in a generic YAML pipeline:
 
 ```yaml
 steps:
@@ -389,7 +389,7 @@ steps:
     run: ant -noinput clean verify
 ```
 
-Cú pháp chính xác phụ thuộc hệ thống CI, nhưng nguyên tắc chung là không được nuốt hoặc bỏ qua exit code của Ant. Nếu gọi Ant qua script trung gian, script phải truyền lại mã thoát:
+Exact syntax depends on the CI system, but the general rule is never to swallow or ignore Ant's exit code. If invoking Ant through a wrapper script, the script must propagate the exit code:
 
 ```bash
 ant verify
@@ -397,51 +397,50 @@ status=$?
 exit "$status"
 ```
 
-Nếu script tiếp tục chạy lệnh khác rồi trả về mã thoát của lệnh cuối, lỗi Ant có thể bị che mất. Hãy lưu mã thoát ngay sau lệnh Ant và trả lại mã đó, hoặc dùng cơ chế fail-fast phù hợp với shell.
+If the script continues running other commands and returns the exit code of the last command, Ant's error can be masked. Save the exit code immediately after the Ant command and return it, or use shell-appropriate fail-fast settings.
 
-Ant có tùy chọn `-keep-going` để tiếp tục các target độc lập sau khi một target thất bại. Dù vậy, kết quả cuối của build vẫn là thất bại nếu có lỗi. Tùy chọn này hữu ích khi muốn thu thập thêm kết quả kiểm tra trong cùng lượt chạy; không dùng nó để cho phép đóng gói hoặc phát hành bỏ qua gate bắt buộc.
+Ant has a `-keep-going` option to continue independent targets after one target fails. Even then, the overall build result remains failed if any error occurred. This option is useful when collecting additional check results in the same run; do not use it to allow packaging or releasing to bypass mandatory gates.
 
-## 12. Lỗi thường gặp khi đặt quality gate
+## 12. Common Pitfalls When Setting Quality Gates
 
-### Báo cáo có lỗi nhưng build vẫn xanh
+### Reports Contain Errors Yet the Build Passes
 
-Công cụ có thể chỉ ghi báo cáo mà không trả mã thoát khác 0. Hãy bật chế độ fail-on-violation hoặc đọc kết quả có cấu trúc rồi dùng `fail` để chặn.
+The tool may only write a report without returning a non-zero exit code. Enable fail-on-violation mode or parse structured results and use `fail` to block.
 
-### Build thất bại nhưng không có báo cáo
+### Build Fails Without Producing a Report
 
-Task có thể dừng ngay khi phát hiện vi phạm trước khi formatter ghi file. Kiểm tra cấu hình task, thứ tự formatter và thư mục báo cáo. Nếu công cụ hỗ trợ chế độ thu thập rồi mới fail, dùng chế độ đó để lưu đủ thông tin.
+The task may abort immediately upon detecting a violation before the formatter writes the file. Check task configuration, formatter ordering, and the report directory. If the tool supports a collect-first-then-fail mode, use it to retain full diagnostic details.
 
-### Quality gate không chạy trong target phát hành
+### Quality Gate Does Not Run in Release Targets
 
-Target phát hành có thể không phụ thuộc vào `verify`. Hãy đưa quan hệ dependency vào build file và kiểm tra target mặc định cũng như các lệnh CI thực sự gọi.
+The release target might not depend on `verify`. Add the dependency relationship in the build file and verify both the default target and the exact commands CI invokes.
 
-### Property thất bại luôn tồn tại
+### Failure Property Always Exists
 
-Ant property thông thường bất biến trong một lần chạy. Nếu property được đặt từ trước, kết quả lần kiểm tra sau không thể ghi đè. Dùng tên property chuyên biệt, không khai báo mặc định cho property kết quả, và tránh chạy lại cùng target trong một project nếu cần kết quả độc lập.
+Standard Ant properties are immutable within a single run. If a property was set earlier, a later check result cannot overwrite it. Use dedicated property names, avoid setting default values for result properties, and avoid rerunning the same target within one project when independent outcomes are needed.
 
-### Công cụ không chạy nhưng build vẫn tiếp tục
+### Tool Fails to Run Yet Build Continues
 
-Nếu dùng `<exec failonerror="false">`, hãy luôn kiểm tra `resultproperty` sau đó. Nếu không kiểm tra, lỗi khởi chạy hoặc lỗi thực thi có thể bị bỏ qua.
+If using `<exec failonerror="false">`, always inspect `resultproperty` afterward. Otherwise, launch failures or execution errors can go unnoticed.
 
-### Ngưỡng coverage không có dữ liệu
+### Coverage Threshold Has No Data
 
-JaCoCo cần execution data và class file phù hợp. Đảm bảo test chạy với agent, dữ liệu được ghi ra và report/check đọc đúng file. Không coi thiếu dữ liệu là coverage bằng 0 hoặc là pass tùy tiện; cấu hình gate nên làm rõ trường hợp này.
+JaCoCo requires matching execution data and class files. Ensure tests run with the agent, data is written out, and report/check read the right file. Do not treat missing data as 0% coverage or arbitrarily passing; gate configuration should make this case explicit.
 
-### Cảnh báo cũ khiến không thể áp dụng gate mới
+### Legacy Warnings Block Adopting New Gates
 
-Dùng baseline hoặc suppression có lý do và chủ sở hữu. Có thể bắt đầu chặn lỗi nghiêm trọng hoặc vi phạm mới, sau đó tăng yêu cầu theo lộ trình. Không thêm suppression toàn cục khiến rule mới mất tác dụng.
+Use baselines or suppressions with documented reasons and owners. You can start by blocking severe errors or new violations, then raise requirements along a roadmap. Do not add global suppressions that nullify new rules.
 
-## 13. Nguyên tắc vận hành lâu dài
+## 13. Long-Term Operational Principles
 
-- Đặt quality gate trong target `verify` và bắt buộc target đóng gói/phát hành phụ thuộc vào nó.
-- Chọn ngưỡng định lượng và severity rõ ràng cho từng công cụ.
-- Lưu báo cáo ở thư mục ổn định như `build/reports` để CI có thể thu thập artifact.
-- Phân biệt violation với lỗi khiến công cụ không thể chạy.
-- Dùng `failOnViolation`, threshold native, `resultproperty`, `failureproperty` hoặc `errorproperty` khi công cụ hỗ trợ; dùng `fail` để chuyển trạng thái thành kết quả Ant.
-- Không bỏ qua exit code của Ant trong script CI.
-- Kiểm tra gate bằng cả trường hợp đạt và không đạt để xác nhận pipeline trả đúng trạng thái.
-- Khi thay đổi ngưỡng, ghi nhận lý do và tác động để nhóm hiểu vì sao build bị chặn.
-- Giữ log và báo cáo đủ thông tin để sửa lỗi mà không phải chạy lại nhiều lần chỉ để tìm vi phạm.
+- Place quality gates in the `verify` target and require packaging/release targets to depend on it.
+- Choose clear quantitative thresholds and severities for each tool.
+- Store reports in a stable directory such as `build/reports` so CI can collect artifacts.
+- Distinguish violations from errors that prevent the tool from running.
+- Use `failOnViolation`, native thresholds, `resultproperty`, `failureproperty`, or `errorproperty` when supported by tools; use `fail` to convert status into Ant build outcomes.
+- Never ignore Ant's exit code in CI scripts.
+- Test gates with both passing and failing cases to verify the pipeline returns the right status.
+- When changing thresholds, document the reason and impact so the team understands why builds block.
+- Keep logs and reports informative enough to fix errors without rerunning multiple times just to locate violations.
 
-Một quality gate có ích khi ngưỡng được định nghĩa rõ, công cụ tạo ra kết quả có thể kiểm tra và Ant truyền kết quả đó thành trạng thái build. Dùng target `verify` làm điểm hội tụ giúp mọi quy trình đóng gói và phát hành đi qua cùng một bộ kiểm tra; `fail` cùng các thuộc tính kết quả của task giúp lỗi được truyền tới terminal và CI thay vì chỉ nằm trong báo cáo.
-
+A quality gate is effective when thresholds are clearly defined, tools produce inspectable results, and Ant translates those results into build status. Using `verify` as a convergence point ensures all packaging and release flows pass through the same checks; `fail` together with task result properties propagates failures to the terminal and CI rather than leaving them buried in reports.

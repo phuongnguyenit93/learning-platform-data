@@ -1,27 +1,27 @@
-# Gửi công việc vào EventLoop từ luồng khác
+# Submitting Work to an EventLoop from Another Thread
 
-> **Chương:** EventLoop  
-> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — xây dựng client/server bất đồng bộ với Netty, hiểu `EventLoop`, `Channel`, pipeline/handler, codec, transport TCP/UDP, `ByteBuf`, reference counting, backpressure, TLS và kiểm thử `EmbeddedChannel`. Bài này tập trung vào việc **đưa công việc từ thread khác về đúng executor sở hữu Channel/handler**, không chặn vòng xử lý I/O.
+> **Chapter:** EventLoop  
+> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — building asynchronous clients and servers with Netty, understanding `EventLoop`, `Channel`, pipelines/handlers, codecs, TCP/UDP transports, `ByteBuf`, reference counting, backpressure, TLS, and `EmbeddedChannel` testing. This lesson focuses on **routing work from other threads back to the executor owning the Channel/handler**, without blocking the I/O processing loop.
 
-Giả sử một TCP server Netty nhận lệnh, chuyển công việc nặng sang pool xử lý nghiệp vụ, rồi gửi kết quả qua socket. Công việc hoàn thành ở **worker thread**, trong khi các sự kiện I/O và trạng thái riêng của kết nối thường được xử lý trên **EventLoop**. Nếu cập nhật trạng thái phiên từ cả hai nơi tùy tiện, ứng dụng rất dễ gặp race condition, phản hồi sai thứ tự hoặc ghi vào Channel đã đóng.
+Suppose a Netty TCP server receives a command, offloads heavy work to a business processing pool, and then sends the result over the socket. The work finishes on a **worker thread**, whereas I/O events and connection-private state are normally handled on the **EventLoop**. If session state is mutated haphazardly from both places, the application quickly runs into race conditions, out-of-order replies, or writes to closed Channels.
 
-Cách tiếp cận có chủ đích là: **offload công việc blocking ra khỏi EventLoop, sau đó lập lịch bước cần thao tác trạng thái kết nối về executor phù hợp**.
+The deliberate approach is: **offload blocking work off the EventLoop, then schedule the step that touches connection state back onto the appropriate executor**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao một `EventLoop` thường phục vụ nhiều `Channel` và vì sao không nên giữ thread của nó để làm việc blocking.
-2. Phân biệt `channel.eventLoop()`, `ctx.executor()`, `EventLoopGroup.next()` và `EventExecutorGroup` trong bài toán gửi task.
-3. Dùng `execute(...)` để xếp công việc từ thread khác; dùng `schedule(...)` hoặc `scheduleAtFixedRate(...)` cho tác vụ có thời gian.
-4. Thiết kế đường đi từ `channelRead0` → executor nghiệp vụ → EventLoop → `writeAndFlush` với kiểm tra vòng đời Channel.
-5. Phân biệt **thread confinement** với **thread safety**, hiểu giới hạn bảo toàn thứ tự của nhiều kết quả bất đồng bộ.
-6. Quản lý ownership của `ByteBuf`, hạn mức hàng đợi, `RejectedExecutionException` và backpressure khi chuyển thread.
-7. Viết ví dụ TCP Netty 4.x và kiểm thử logic lập lịch bằng `EmbeddedChannel`.
+1. Explain why an `EventLoop` typically serves multiple `Channel`s and why its thread must not be held for blocking work.
+2. Distinguish `channel.eventLoop()`, `ctx.executor()`, `EventLoopGroup.next()`, and `EventExecutorGroup` when submitting tasks.
+3. Use `execute(...)` to enqueue work from other threads; use `schedule(...)` or `scheduleAtFixedRate(...)` for timed tasks.
+4. Design the path from `channelRead0` → business executor → EventLoop → `writeAndFlush` with Channel lifecycle checks.
+5. Distinguish **thread confinement** from **thread safety**, and understand ordering limits across multiple asynchronous completions.
+6. Manage `ByteBuf` ownership, queue bounds, `RejectedExecutionException`, and backpressure across thread transitions.
+7. Write a Netty 4.x TCP example and test task-posting logic with `EmbeddedChannel`.
 
-## 2. Vì sao cần gửi việc từ thread khác?
+## 2. Why Do We Need to Submit Work from Another Thread?
 
-Netty áp dụng mô hình event-driven: một nhóm `EventLoop` xử lý sự kiện I/O và các task liên quan đến các `Channel` được đăng ký. Trong cấu hình TCP NIO phổ biến, một child `SocketChannel` thường gắn với **một EventLoop** trong thời gian đăng ký; EventLoop đó có thể phục vụ **nhiều** Channel.
+Netty follows an event-driven model: an `EventLoop` group processes I/O events and tasks associated with registered `Channel`s. In standard NIO TCP setups, a child `SocketChannel` is usually bound to **one EventLoop** for the duration of its registration; that EventLoop can serve **many** Channels.
 
 ```mermaid
 flowchart LR
@@ -33,11 +33,11 @@ flowchart LR
     W -->|submit completion| EL
 ```
 
-Nếu một handler trên EventLoop gọi `Thread.sleep(500)`, một truy vấn JDBC đồng bộ mất 500 ms hoặc `Future.get()` để đợi kết quả, **các Channel khác cùng EventLoop cũng có thể phải chờ**. Chuyển công việc chậm sang executor khác giúp EventLoop quay lại xử lý socket.
+If a handler on an EventLoop calls `Thread.sleep(500)`, a 500 ms synchronous JDBC query, or `Future.get()` to wait for a result, **other Channels sharing that EventLoop may have to wait too**. Moving slow work to another executor lets the EventLoop return to servicing sockets.
 
-Tuy nhiên, sau khi worker trả về, ứng dụng thường cần thực hiện bước gắn với Channel: kiểm tra kết nối còn sống, cập nhật state của phiên, ghi phản hồi, kết thúc request hay tiếp tục đọc. Thay vì để worker trực tiếp đụng mọi trạng thái, ta có thể **post một `Runnable` về executor sở hữu state đó**.
+However, once the worker returns, the application often needs to perform Channel-scoped steps: check whether the connection is still alive, update session state, write a response, finish the request, or resume reading. Rather than letting workers touch all state directly, you can **post a `Runnable` back to the executor owning that state**.
 
-Ví dụ trình tự:
+Sequence example:
 
 ```mermaid
 sequenceDiagram
@@ -47,77 +47,77 @@ sequenceDiagram
     C->>E: TCP request
     E->>E: Frame decode → command
     E->>P: Submit slow business task
-    Note over E: EventLoop tiếp tục I/O của các Channel khác
+    Note over E: EventLoop continues I/O for other Channels
     P-->>P: Business result
-    P->>E: execute(() → xử lý completion)
-    E->>E: Kiểm tra Channel còn active
-    E->>E: Cập nhật session/ghi response
+    P->>E: execute(() → handle completion)
+    E->>E: Check Channel is still active
+    E->>E: Update session / write response
     E-->>C: TCP response
 ```
 
-Đường mũi tên từ worker về EventLoop là **xếp tác vụ**, không phải một cuộc gọi đồng bộ chờ EventLoop xử lý xong.
+The arrow from worker back to EventLoop is **enqueuing a task**, not a synchronous call waiting for the EventLoop to finish executing it.
 
-## 3. Có thể gửi task vào đâu?
+## 3. Where Can Tasks Be Submitted?
 
-### 3.1. `channel.eventLoop()` — EventLoop gắn với Channel
+### 3.1. `channel.eventLoop()` — The EventLoop Bound to the Channel
 
-Sau khi `Channel` đã đăng ký, `channel.eventLoop()` trả về `EventLoop` phục vụ Channel đó. Gửi task:
+Once a `Channel` is registered, `channel.eventLoop()` returns the `EventLoop` serving that Channel. Submitting a task:
 
 ```java
 EventLoop loop = channel.eventLoop();
 
 loop.execute(() -> {
-    // Thực thi bởi EventLoop của Channel.
+    // Executed by the Channel's EventLoop.
     if (channel.isActive()) {
         channel.writeAndFlush(message);
     }
 });
 ```
 
-Đây là cách thể hiện rõ ý định **chuyển về luồng I/O của Channel**. Ví dụ giả định `channel` đang được đăng ký và `message` có ownership hợp lệ. `execute` xếp task để thực thi; nó **không hứa task đã chạy xong khi phương thức trả về**.
+This clearly expresses the intent to **return to the Channel's I/O thread**. The example assumes `channel` is registered and `message` has valid ownership. `execute` enqueues the task for execution; it **does not promise the task has finished when the method returns**.
 
-### 3.2. `ctx.executor()` — executor được gắn với handler context
+### 3.2. `ctx.executor()` — The Executor Bound to the Handler Context
 
-`ChannelHandlerContext` có một `EventExecutor` trả về bởi `ctx.executor()`. Khi handler được thêm bình thường bằng `pipeline.addLast(handler)`, executor này thường chính là EventLoop của Channel. Tuy nhiên, Netty cho phép gắn handler với một `EventExecutorGroup` riêng:
+`ChannelHandlerContext` has an `EventExecutor` returned by `ctx.executor()`. When a handler is added normally via `pipeline.addLast(handler)`, this executor is usually the Channel's EventLoop. However, Netty lets you attach a handler to a separate `EventExecutorGroup`:
 
 ```java
 pipeline.addLast(businessGroup, "business", businessHandler);
 ```
 
-Khi đó, `ctx.executor()` có thể là **executor thuộc `businessGroup`**, khác với `channel.eventLoop()`.
+In that case, `ctx.executor()` can be an **executor belonging to `businessGroup`**, distinct from `channel.eventLoop()`.
 
-Điều này rất quan trọng:
+This matters greatly:
 
-- Muốn thao tác ở **EventLoop của Channel**, chọn `channel.eventLoop()`.
-- Muốn tiếp tục công việc trên **cùng executor đang chạy callback của một handler**, thường chọn `ctx.executor()`.
-- Khi handler có state riêng và đã được gắn custom executor, đưa kết quả về `channel.eventLoop()` không mặc nhiên bảo đảm serialization với các callback của handler trên executor kia.
+- To act on the **Channel's EventLoop**, pick `channel.eventLoop()`.
+- To continue work on the **same executor running a handler's callbacks**, usually pick `ctx.executor()`.
+- When a handler has private state and is attached to a custom executor, posting results to `channel.eventLoop()` does not automatically serialize with that handler's callbacks on the other executor.
 
-Không dùng `ctx.executor()` và `channel.eventLoop()` như hai tên gọi luôn đồng nghĩa. Hãy biết handler được lắp pipeline với executor nào.
+Do not treat `ctx.executor()` and `channel.eventLoop()` as always synonymous. Know which executor each pipeline handler uses.
 
-### 3.3. `eventLoopGroup.next()` không có nghĩa “EventLoop của Channel hiện tại”
+### 3.3. `eventLoopGroup.next()` Does Not Mean "The Current Channel's EventLoop"
 
-`EventLoopGroup.next()` chọn một `EventLoop` từ group để đăng ký hoặc gửi công việc chung. Nó **không bảo đảm** trả về EventLoop đang quản lý một Channel cụ thể.
+`EventLoopGroup.next()` picks an `EventLoop` from the group for registering Channels or submitting general work. It **does not guarantee** returning the EventLoop managing a specific Channel.
 
 ```java
-EventLoop arbitrary = workerGroup.next(); // Có thể là loop khác.
-EventLoop owner = channel.eventLoop();     // Loop gắn với Channel.
+EventLoop arbitrary = workerGroup.next(); // May be a different loop.
+EventLoop owner = channel.eventLoop();     // Loop bound to this Channel.
 ```
 
-Nếu cần cập nhật state của Channel theo quy tắc thread confinement, dùng `owner` hoặc executor của handler đã thiết kế để sở hữu state ấy. Không lấy một EventLoop bất kỳ chỉ vì nó nằm trong cùng group.
+When updating Channel state under thread-confinement rules, use `owner` or the handler executor designed to own that state. Never pick an arbitrary EventLoop just because it belongs to the same group.
 
-### Bảng chọn executor
+### Executor Selection Table
 
-| Trường hợp | Nơi thích hợp | Lý do |
+| Scenario | Appropriate target | Reason |
 | --- | --- | --- |
-| Tác vụ chạm state riêng của Channel trên I/O loop | `channel.eventLoop()` | Gắn đúng Channel |
-| Tiếp tục callback của handler được gắn custom executor | `ctx.executor()` | Giữ cùng executor như handler callback |
-| Tác vụ blocking JDBC/HTTP/file | Executor chuyên biệt có giới hạn | Tránh giữ EventLoop |
-| Tác vụ không gắn Channel cụ thể | Executor nghiệp vụ hoặc group được chọn có chủ đích | Không cần affinity tới Channel |
-| Đăng ký timeout gắn với một Channel | `ctx.executor().schedule(...)` hoặc `channel.eventLoop().schedule(...)` phù hợp ownership | Callback thời gian chạy trên executor đã chọn |
+| Task touching Channel-private state on the I/O loop | `channel.eventLoop()` | Targets the exact owning loop |
+| Continuing callbacks of a handler with a custom executor | `ctx.executor()` | Keeps the same executor as the handler callbacks |
+| Blocking JDBC/HTTP/file work | Dedicated bounded executor | Avoids holding the EventLoop |
+| Work not bound to a specific Channel | Business executor or deliberately chosen group | No Channel affinity needed |
+| Scheduling a timeout bound to a Channel | `ctx.executor().schedule(...)` or `channel.eventLoop().schedule(...)` per ownership | Timer callback runs on the chosen executor |
 
-## 4. `execute(...)` hoạt động thế nào?
+## 4. How Does `execute(...)` Work?
 
-`EventLoop`/`EventExecutor` hỗ trợ `execute(Runnable)`. Khi được gọi từ một thread khác, executor có thể xếp task vào hàng đợi an toàn cho nhiều thread; EventLoop sẽ lấy task để chạy theo lịch xử lý I/O và task của nó.
+`EventLoop`/`EventExecutor` supports `execute(Runnable)`. When called from another thread, the executor puts the task into a thread-safe queue; the EventLoop polls and runs tasks alongside its I/O and task schedule.
 
 ```text
 Business thread                         Channel EventLoop
@@ -126,48 +126,48 @@ create immutable result
 loop.execute(task)
   └── enqueue task -------------------> task queue
 return to business thread               process I/O / other tasks
-                                       take task
-                                       update Channel/session state
-                                       write response
+                                        take task
+                                        update Channel/session state
+                                        write response
 ```
 
-Điểm cần nhớ:
+Points to remember:
 
-1. **`execute` không chờ kết quả.** Nó chỉ yêu cầu executor nhận task; nếu executor đang shutdown, lời gọi có thể bị từ chối.
-2. **Task không có độ trễ hoàn thành cố định.** EventLoop còn xử lý I/O và những task khác. Không dùng nó như cơ chế realtime.
-3. **Task nhỏ, không blocking.** Nếu chuyển một đoạn `Thread.sleep` vào EventLoop bằng `execute`, vấn đề blocking vẫn còn nguyên.
-4. **Không tạo thread mới cho mỗi task.** Gửi `execute` là giao việc cho executor hiện có, không phải gọi `new Thread(...)`.
-5. **Đối tượng truyền qua biên thread cần có ownership rõ ràng.** Ưu tiên dữ liệu đã decode và bất biến, ví dụ `String`, DTO immutable, thay vì giữ một `ByteBuf` sắp được auto-release.
-6. **Không gọi `Future.get()` trên EventLoop để chờ task mình vừa gửi.** Điều đó có thể tạo deadlock hoặc làm tắc I/O.
+1. **`execute` does not wait for the result.** It only asks the executor to accept the task; if the executor is shutting down, the call may be rejected.
+2. **Tasks have no fixed completion latency.** The EventLoop also handles I/O and other tasks. Do not treat it as a real-time scheduler.
+3. **Keep tasks small and non-blocking.** Moving a `Thread.sleep` onto the EventLoop via `execute` leaves the blocking bug intact.
+4. **No new thread is created per task.** Calling `execute` delegates to the existing executor, not `new Thread(...)`.
+5. **Objects crossing thread boundaries need clear ownership.** Prefer decoded immutable data such as `String` or immutable DTOs instead of holding a `ByteBuf` about to be auto-released.
+6. **Never call `Future.get()` on the EventLoop to wait on a task you just posted.** That can deadlock or stall I/O.
 
-### `inEventLoop()` giúp điều gì?
+### What Does `inEventLoop()` Help With?
 
-`EventLoop.inEventLoop()` cho biết code hiện đang chạy trên thread của EventLoop được hỏi hay không. Dùng để kiểm tra giả định:
+`EventLoop.inEventLoop()` indicates whether code is currently running on the queried EventLoop's thread. Use it to verify assumptions:
 
 ```java
 EventLoop owner = channel.eventLoop();
 
 if (owner.inEventLoop()) {
-    updateChannelState();    // Đã ở đúng thread.
+    updateChannelState();    // Already on the right thread.
 } else {
     owner.execute(this::updateChannelState);
 }
 ```
 
-Đoạn này giả định `updateChannelState` là phương thức do ứng dụng định nghĩa, và trạng thái đó **thực sự thuộc EventLoop của Channel**. Một số hệ thống cố tình luôn enqueue để tránh reentrancy và thống nhất thứ tự; việc chọn chạy trực tiếp hay enqueue phải theo hợp đồng của handler.
+This snippet assumes `updateChannelState` is an application-defined method and that the state **genuinely belongs to the Channel's EventLoop**. Some systems intentionally enqueue unconditionally to avoid reentrancy and unify ordering; choosing direct execution vs. enqueuing must follow the handler's contract.
 
-`inEventLoop()` cũng hữu ích trong môi trường thử nghiệm để phát hiện code vô tình chạy ở worker thread.
+`inEventLoop()` is also useful in test environments to catch code accidentally running on a worker thread.
 
-## 5. Ví dụ tối thiểu: worker chuyển kết quả về đúng EventLoop
+## 5. Minimal Example: Worker Returning Results to the Right EventLoop
 
-Giả sử một callback bất đồng bộ chạy trên thread ngoài Netty, trả kết quả dạng `String`:
+Suppose an async callback runs on a thread outside Netty and yields a `String` result:
 
 ```java
 void onBusinessResult(ChannelHandlerContext ctx, String result) {
     EventLoop owner = ctx.channel().eventLoop();
     try {
         owner.execute(() -> {
-            // Kết nối có thể đã đóng trong lúc task chờ.
+            // Connection may have closed while the task waited.
             if (!ctx.channel().isActive()) {
                 return;
             }
@@ -175,13 +175,13 @@ void onBusinessResult(ChannelHandlerContext ctx, String result) {
                .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
         });
     } catch (RejectedExecutionException stopped) {
-        // EventLoop có thể đang tắt. Ghi metric/cancel task tùy chính sách.
-        // Không lập lịch vô hạn hay block ở đây để "đợi loop sống lại".
+        // EventLoop may be shutting down. Record metrics/cancel task per policy.
+        // Do not loop infinitely or block here "waiting for the loop to come back."
     }
 }
 ```
 
-Những import chính:
+Key imports:
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -190,22 +190,22 @@ import io.netty.channel.EventLoop;
 import java.util.concurrent.RejectedExecutionException;
 ```
 
-**Ý nghĩa của từng bước:**
+**Meaning of each step:**
 
-- `owner.execute(...)` là ranh giới chuyển thread; worker không phải chờ ghi xong.
-- Kiểm tra `isActive()` **trong task**, vì kết nối có thể đóng sau khi task được enqueue.
-- `ctx.writeAndFlush(...)` đi qua pipeline outbound; encoder phải được đặt đúng thứ tự.
-- Listener được gọi khi thao tác ghi hoàn tất hoặc thất bại theo Netty; **thành công không chứng minh peer đã xử lý** kết quả.
-- `RejectedExecutionException` cần được xử lý, nhất là lúc shutdown hoặc executor từ chối task. Phải giải phóng tài nguyên worker còn sở hữu nếu có.
-- `String` ở đây là dữ liệu không sử dụng reference counting; nếu đổi thành `ByteBuf`, phải quản lý release khi Channel đóng hoặc submit bị từ chối.
+- `owner.execute(...)` is the thread-transition boundary; the worker does not wait for the write to complete.
+- Check `isActive()` **inside the task**, since the connection could close after the task is enqueued.
+- `ctx.writeAndFlush(...)` traverses the outbound pipeline; encoders must be positioned in the right order.
+- The listener runs when the write succeeds or fails in Netty; **success does not prove the peer processed** the result.
+- `RejectedExecutionException` must be caught, especially during shutdown or executor rejection. Release any resources the worker still owns, if applicable.
+- `String` here does not use reference counting; if switched to `ByteBuf`, you must release it when the Channel closes or submission is rejected.
 
-Nếu handler dùng custom executor, hãy xem lại mục 3.2 trước khi chọn owner: trạng thái của handler có thể thuộc `ctx.executor()`, còn EventLoop quản lý I/O của Channel.
+If the handler uses a custom executor, revisit Section 3.2 before choosing the owner: handler state may belong to `ctx.executor()`, while the EventLoop manages Channel I/O.
 
-## 6. Ví dụ TCP Netty 4.x: offload thao tác chậm rồi gửi về EventLoop
+## 6. Netty 4.x TCP Example: Offloading Slow Work and Returning to the EventLoop
 
-Ví dụ sau có thể đặt trong một file `OffloadedCommandServer.java`. Server nhận **mỗi dòng UTF-8 là một request**, chuyển xử lý mô phỏng blocking sang một pool có hàng đợi hữu hạn, rồi đưa bước ghi phản hồi về executor của handler. Pipeline của ví dụ **không gắn custom `EventExecutorGroup`**, nên `ctx.executor()` là EventLoop của child Channel.
+The following example can live in a single file `OffloadedCommandServer.java`. The server treats **each UTF-8 line as one request**, offloads simulated blocking work to a bounded-queue pool, and posts response writing back to the handler's executor. The example's pipeline **does not attach a custom `EventExecutorGroup`**, so `ctx.executor()` is the child Channel's EventLoop.
 
-Code này được thiết kế để minh họa ranh giới thread và xử lý cơ bản khi bị quá tải; chưa có cơ chế đảm bảo thứ tự phản hồi cho nhiều request đồng thời trên một kết nối.
+This code is designed to illustrate thread boundaries and basic overload handling; it does not yet enforce response ordering across multiple concurrent requests on one connection.
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -234,7 +234,7 @@ public final class OffloadedCommandServer {
         EventLoopGroup boss = new NioEventLoopGroup(1);
         EventLoopGroup workers = new NioEventLoopGroup();
 
-        // Pool nghiệp vụ có giới hạn: tránh queue vô hạn gây tăng bộ nhớ.
+        // Bounded business pool: prevents unbounded queue memory growth.
         ThreadPoolExecutor businessPool = new ThreadPoolExecutor(
             4,
             4,
@@ -263,7 +263,7 @@ public final class OffloadedCommandServer {
             System.out.println("Listening on TCP port 9000");
             server.closeFuture().sync();
         } finally {
-            // Chờ ngắn trên thread main, không block EventLoop callbacks.
+            // Brief wait on main thread; do not block EventLoop callbacks.
             businessPool.shutdown();
             if (!businessPool.awaitTermination(10, TimeUnit.SECONDS)) {
                 businessPool.shutdownNow();
@@ -273,7 +273,7 @@ public final class OffloadedCommandServer {
         }
     }
 
-    // Mỗi Channel có một instance handler; không có state mutable dùng chung.
+    // One handler instance per Channel; no shared mutable state.
     public static final class CommandHandler
             extends SimpleChannelInboundHandler<String> {
         private final ThreadPoolExecutor businessPool;
@@ -284,16 +284,16 @@ public final class OffloadedCommandServer {
 
         @Override
         protected void channelRead0(ChannelHandlerContext ctx, String command) {
-            // command là String độc lập; không giữ ByteBuf inbound.
+            // command is an independent String; no inbound ByteBuf retained.
             try {
                 CompletableFuture
                     .supplyAsync(() -> blockingWork(command), businessPool)
                     .whenComplete((result, failure) -> {
-                        // Callback completion có thể chạy từ thread bất kỳ.
+                        // Completion callback may run on any thread.
                         try {
                             ctx.executor().execute(() -> {
-                                // Trong pipeline mặc định: ctx.executor()
-                                // chính là EventLoop của Channel này.
+                                // In default pipeline: ctx.executor()
+                                // is this Channel's EventLoop.
                                 if (!ctx.channel().isActive()) {
                                     return;
                                 }
@@ -307,19 +307,19 @@ public final class OffloadedCommandServer {
                                        ChannelFutureListener.CLOSE_ON_FAILURE);
                             });
                         } catch (RejectedExecutionException stopped) {
-                            // EventLoop có thể đã dừng khi job hoàn tất.
-                            // String không cần release; log/metric tại đây.
+                            // EventLoop may have stopped when job finished.
+                            // String needs no release; log/metric here.
                         }
                     });
             } catch (RejectedExecutionException overloaded) {
-                // Pool đã đầy. Phản hồi ở chính EventLoop của handler.
+                // Pool is full. Reply directly on the handler's EventLoop.
                 ctx.writeAndFlush("ERR server_busy\n")
                    .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
             }
         }
 
         private static String blockingWork(String command) {
-            // MÔ PHỎNG độ trễ I/O chặn; tuyệt đối không gọi trong EventLoop.
+            // SIMULATES blocking I/O latency; never call on the EventLoop.
             try {
                 Thread.sleep(50);
             } catch (InterruptedException interrupted) {
@@ -347,93 +347,93 @@ public final class OffloadedCommandServer {
 }
 ```
 
-### Đọc ví dụ theo thời điểm
+### Reading the Example Chronologically
 
-1. **Nhận request:** Transport TCP đọc byte, `LineBasedFrameDecoder` tách message theo `\n`, `StringDecoder` tạo `String`. `channelRead0` đang chạy trên EventLoop.
-2. **Bàn giao việc:** `CompletableFuture.supplyAsync(..., businessPool)` xếp tác vụ `blockingWork` vào pool riêng. Callback `channelRead0` kết thúc nhanh để EventLoop phục vụ Channel khác.
-3. **Xử lý trong worker:** `blockingWork` mô phỏng I/O chậm bằng `Thread.sleep`, nhưng **chỉ ở business pool**. Trong ứng dụng thực, thay bằng service nghiệp vụ; ưu tiên API bất đồng bộ khi có.
-4. **Nhận completion:** `whenComplete` có thể chạy ở worker hoặc một thread hoàn thành future; nếu future đã hoàn tất khi callback được đăng ký, nó thậm chí có thể chạy ngay trong thread đăng ký. Vì vậy **không giả định thread của `whenComplete` là EventLoop**.
-5. **Đưa kết quả về executor sở hữu handler:** `ctx.executor().execute(...)` xếp đoạn kiểm tra Channel/ghi phản hồi cho executor đã thiết kế; trong ví dụ chính là EventLoop của Channel.
-6. **Ghi qua pipeline:** `StringEncoder` ở trước `CommandHandler` nên `ctx.writeAndFlush(String)` được chuyển thành UTF-8 trước khi ra socket. Ký tự `\n` của response giúp client tách message.
-7. **Dọn tài nguyên:** Khi server kết thúc, `businessPool` được yêu cầu shutdown, sau đó các nhóm EventLoop shutdown. Không dùng `awaitTermination` hay `sync()` trong callback EventLoop.
+1. **Receive request:** TCP transport reads bytes, `LineBasedFrameDecoder` splits messages on `\n`, `StringDecoder` yields a `String`. `channelRead0` is running on the EventLoop.
+2. **Handoff:** `CompletableFuture.supplyAsync(..., businessPool)` queues `blockingWork` into the separate pool. `channelRead0` returns promptly so the EventLoop can serve other Channels.
+3. **Process on worker:** `blockingWork` simulates slow I/O with `Thread.sleep`, **strictly inside the business pool**. In real applications, replace with actual business services; prefer async APIs when available.
+4. **Receive completion:** `whenComplete` may run on a worker or a completing thread; if the future is already complete when the callback is registered, it can even run immediately on the registering thread. Therefore **never assume `whenComplete`'s thread is the EventLoop**.
+5. **Return result to handler's owning executor:** `ctx.executor().execute(...)` enqueues the Channel check and response write onto the designated executor—in this example, the Channel's EventLoop.
+6. **Write through pipeline:** `StringEncoder` precedes `CommandHandler`, so outbound `ctx.writeAndFlush(String)` is encoded to UTF-8 before hitting the socket. The trailing `\n` helps the client delimit messages.
+7. **Clean up resources:** When the server shuts down, `businessPool` is shut down first, followed by EventLoopGroups. Never call `awaitTermination` or `sync()` inside EventLoop callbacks.
 
-### Các giới hạn cần nói rõ
+### Limitations to State Clearly
 
-- `Thread.sleep(50)` là mô phỏng blocking, **không phải kỹ thuật xử lý nghiệp vụ**.
-- Pool có giới hạn tổng hàng đợi nhưng **chưa có giới hạn in-flight theo từng Channel**. Một client gửi quá nhanh có thể làm pool đầy và ảnh hưởng client khác.
-- Các request chạy song song; **response có thể về khác thứ tự request**. Nếu protocol đòi phản hồi theo thứ tự, cần serial hóa việc xử lý/ghi hoặc dùng bộ đệm sắp thứ tự có giới hạn (xem mục 8).
-- Ví dụ phản hồi `ERR server_busy` khi pool từ chối, nhưng không triển khai hạn mức, timeout, circuit breaker, phép đo hay graceful connection drain hoàn chỉnh.
-- Nếu task worker còn chạy khi server ngừng, callback đưa kết quả về EventLoop có thể bị từ chối; ứng dụng production phải có chính sách hủy, dọn dẹp và shutdown thống nhất.
-- Không gọi `ctx.executor().execute(...)` cho **mọi phép tính nhẹ** một cách máy móc; nếu code đã ở đúng executor thì thêm một vòng enqueue có thể không cần thiết.
+- `Thread.sleep(50)` is a blocking simulation, **not a business processing technique**.
+- The pool has a global queue limit, yet **no per-Channel in-flight limit**. One fast-sending client can fill the pool and affect other clients.
+- Requests run concurrently; **responses can return out of request order**. If the protocol requires ordered replies, serialize processing/writing or use a bounded reorder buffer (see Section 8).
+- The example replies `ERR server_busy` when the pool rejects, without implementing rate limits, timeouts, circuit breakers, metrics, or full graceful connection draining.
+- If worker tasks are still running during server shutdown, callbacks posting results back to the EventLoop can be rejected; production applications need unified cancellation, cleanup, and shutdown policies.
+- Do not call `ctx.executor().execute(...)` mechanically for **trivial computations**; if code is already on the right executor, an extra queue hop may be unnecessary.
 
-## 7. Có thể gọi `writeAndFlush` trực tiếp từ worker không?
+## 7. Can `writeAndFlush` Be Called Directly from a Worker?
 
-Các API ghi của Netty được thiết kế để có thể được gọi từ thread khác; Netty thường sẽ điều phối thao tác đến executor phù hợp của pipeline/Channel. Vì vậy cách viết sau có thể hoạt động:
+Netty's write APIs are designed to be callable from other threads; Netty normally dispatches the operation to the pipeline/Channel's appropriate executor. Thus the following can work:
 
 ```java
-// Callback chạy ở worker thread:
+// Callback running on a worker thread:
 ctx.channel().writeAndFlush("PONG\n");
 ```
 
-Tuy nhiên, **khả năng gọi API ghi từ thread khác** không đồng nghĩa với **quyền sửa mọi trạng thái của handler ở thread đó**.
+However, **being able to call write APIs from another thread** does not grant **permission to mutate arbitrary handler state from that thread**.
 
-Ví dụ một handler lưu trường `pendingRequestCount` hoặc `lastResponseId` và cập nhật nó cả trong `channelRead0` lẫn callback worker có thể gặp race condition. Ghi trực tiếp bằng `channel.writeAndFlush` cũng bắt đầu xử lý outbound từ **đuôi pipeline**, khác với `ctx.writeAndFlush` bắt đầu từ context. Hai cách có thể đi qua những handler outbound khác nhau tùy pipeline.
+For instance, a handler storing `pendingRequestCount` or `lastResponseId` and updating it from both `channelRead0` and worker callbacks risks race conditions. Writing directly via `channel.writeAndFlush` also starts outbound traversal from the **tail of the pipeline**, unlike `ctx.writeAndFlush` which starts from the context. The two can traverse different outbound handlers depending on the pipeline.
 
-Khi cần kiểm soát **state riêng của Channel**, quyết định outbound, timeout và ordering trong một đoạn logic thống nhất, việc post completion về executor sở hữu state giúp mã dễ phân tích hơn.
+When you need to control **Channel-private state**, outbound decisions, timeouts, and ordering within one unified logic flow, posting completions back to the state-owning executor makes the code far easier to reason about.
 
-### Thread confinement không phải thread safety tuyệt đối
+### Thread Confinement Is Not Absolute Thread Safety
 
-Một Channel xử lý tuần tự trên EventLoop giúp tránh cạnh tranh **nếu mọi lần truy cập trạng thái đó thực sự diễn ra ở cùng executor**. Quy tắc không bảo vệ những thứ sau:
+Sequential processing of a Channel on its EventLoop avoids contention **only if every access to that state actually happens on that same executor**. The rule does not protect:
 
-- Mutable singleton dùng chung bởi nhiều Channel/EventLoop.
-- Handler gắn với custom `EventExecutorGroup` trong khi code lại sửa state của handler từ EventLoop khác.
-- Callback `CompletableFuture` hoặc timer của thư viện ngoài chạy trên thread riêng.
-- Dữ liệu mutable truyền sang worker nhưng tiếp tục bị handler sửa.
-- Task scheduling khi Channel đã đóng hoặc executor ngừng hoạt động.
+- Mutable singletons shared across multiple Channels/EventLoops.
+- A handler bound to a custom `EventExecutorGroup` whose state is mutated from a different EventLoop.
+- `CompletableFuture` callbacks or third-party library timers running on their own threads.
+- Mutable data passed to a worker while the handler keeps mutating it.
+- Task scheduling after the Channel closes or the executor stops.
 
-Trạng thái dùng chung giữa nhiều Channel vẫn cần thiết kế thread-safe, partition theo key hoặc có quy tắc owner rõ ràng.
+State shared across multiple Channels still requires thread-safe design, key-based partitioning, or clear ownership rules.
 
-## 8. Thứ tự thực thi: FIFO có nghĩa gì, và không có nghĩa gì?
+## 8. Execution Order: What Does FIFO Mean, and What Does It Not Mean?
 
-Giả sử server nhận hai request cùng một Channel:
+Suppose the server receives two requests on the same Channel:
 
 ```text
-EventLoop nhận A → đưa A sang worker
-EventLoop nhận B → đưa B sang worker
+EventLoop receives A → dispatches A to worker
+EventLoop receives B → dispatches B to worker
 
-Worker B hoàn thành trước → post completion(B)
-Worker A hoàn thành sau  → post completion(A)
+Worker B finishes first → posts completion(B)
+Worker A finishes later → posts completion(A)
 ```
 
-Khi hai worker gửi task theo thời gian hoàn tất, EventLoop có thể xử lý **completion B trước A**. Dù executor lấy các task theo thứ tự enqueue, điều đó **không bảo đảm thứ tự trả kết quả giống thứ tự request**.
+When two workers post tasks in completion order, the EventLoop can process **completion B before A**. Even though the executor dequeues tasks in enqueue order, that **does not guarantee results return in request order**.
 
-### Các mức bảo đảm khác nhau
+### Different Levels of Guarantees
 
-| Tình huống | Điều có thể tin cậy | Điều không nên suy ra |
+| Situation | What you can rely on | What you must not infer |
 | --- | --- | --- |
-| Cùng thread enqueue A rồi B vào cùng executor | Hàng đợi EventLoop thông thường duy trì thứ tự enqueue A trước B | A và B đã chạy xong trước khi `execute` trả về |
-| Hai worker đồng thời enqueue kết quả | Executor sẽ sắp thứ tự theo việc nhận task thực tế | Thứ tự enqueue phản ánh thứ tự request ban đầu |
-| Hai request offload chạy song song | Mỗi công việc có thể hoàn tất độc lập | Phản hồi sẽ tự động cùng thứ tự request |
-| `writeAndFlush` được gọi từ nhiều thread | Netty sẽ phối hợp outbound theo thứ tự thao tác được tiếp nhận | Hai worker tranh nhau ghi vẫn giữ đúng thứ tự business mong muốn |
-| Task được lên lịch với `schedule` | Chạy khi đến hạn và executor có cơ hội thực thi | Thực thi chính xác tuyệt đối từng mili giây |
+| Same thread enqueues A then B to the same executor | Standard EventLoop queues preserve enqueue order A before B | That A and B finished running before `execute` returned |
+| Two workers concurrently enqueue results | Executor orders them by actual task acceptance order | That enqueue order reflects original request order |
+| Two offloaded requests run in parallel | Each task can complete independently | That responses automatically match request order |
+| `writeAndFlush` called from multiple threads | Netty coordinates outbound writes in acceptance order | That two racing workers preserve intended business order |
+| Task scheduled via `schedule` | Runs when due and the executor gets a turn | Exact execution down to the millisecond |
 
-### Nếu protocol yêu cầu giữ thứ tự response
+### If the Protocol Requires Preserving Response Order
 
-Có một số lựa chọn:
+Several options exist:
 
-1. **Xử lý từng request theo thứ tự trên một Channel**: chỉ gửi request tiếp theo xuống worker khi request trước hoàn thành. Dễ giữ thứ tự, nhưng có head-of-line blocking.
-2. **Gắn request ID trong protocol**: cho phép response hoàn thành ngoài thứ tự; client ghép kết quả đúng ID.
-3. **Reorder tại Channel**: mỗi request nhận sequence number khi vào EventLoop; completion được post về cùng executor, lưu kết quả trong bản đồ có giới hạn, chỉ flush liên tiếp từ sequence nhỏ nhất chưa gửi.
+1. **Process one request at a time per Channel**: dispatch the next request to a worker only after the previous finishes. Easy to keep ordered, but causes head-of-line blocking.
+2. **Include a request ID in the protocol**: allow out-of-order completions; the client matches results by ID.
+3. **Reorder at the Channel**: assign each request a sequence number upon entering the EventLoop; post completions back to the same executor, store results in a bounded map, and flush consecutively starting from the lowest unsent sequence.
 
-Ví dụ ý tưởng cho lựa chọn thứ ba, chạy **toàn bộ phần dưới trên cùng executor sở hữu Channel**:
+Conceptual example of the third option, running **all of the code below on the same executor owning the Channel**:
 
 ```java
 // Per-Channel handler fields: nextSubmitted, nextToSend, completedMap.
-// completedMap và hai counter chỉ được truy cập trên executor của handler.
+// completedMap and both counters are accessed ONLY on the handler's executor.
 
-long sequence = nextSubmitted++; // Khi nhận request, trước khi offload.
+long sequence = nextSubmitted++; // On receiving request, before offloading.
 
-// Khi worker hoàn tất:
+// When worker completes:
 ctx.executor().execute(() -> {
     completedMap.put(sequence, response);
 
@@ -447,11 +447,11 @@ ctx.executor().execute(() -> {
 });
 ```
 
-Đây là **pseudocode tích hợp**, không phải class tự biên dịch: các field, giới hạn queue, timeout và xử lý exception cần được cài đặt. **Reordering có thể làm tồn đọng kết quả** nếu request đầu chậm, do đó phải giới hạn số request chưa hoàn tất và dung lượng bản đồ; không để một connection tích tụ vô hạn.
+This is **integration pseudocode**, not a standalone compilable class: fields, queue caps, timeouts, and exception handling must be implemented. **Reordering can pin completed results** if an early request stalls, so cap both in-flight requests and map capacity; never let one connection accumulate unboundedly.
 
-## 9. `schedule(...)`: trì hoãn tác vụ mà không chặn EventLoop
+## 9. `schedule(...)`: Deferring Tasks Without Blocking the EventLoop
 
-`EventExecutor` hỗ trợ lập lịch task trễ hoặc định kỳ. Nếu cần timeout 5 giây, thay vì `Thread.sleep(5000)` trong handler, hãy dùng:
+`EventExecutor` supports delayed and periodic tasks. If you need a 5-second timeout, instead of `Thread.sleep(5000)` in a handler, use:
 
 ```java
 ScheduledFuture<?> timeout = ctx.executor().schedule(() -> {
@@ -460,54 +460,54 @@ ScheduledFuture<?> timeout = ctx.executor().schedule(() -> {
     }
 }, 5, TimeUnit.SECONDS);
 
-// Nếu request hoàn thành trước hạn:
+// If the request finishes before the deadline:
 timeout.cancel(false);
 ```
 
-Các import:
+Imports:
 
 ```java
 import io.netty.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 ```
 
-Trong handler mặc định, callback timeout chạy trên EventLoop của Channel. Nó không chiếm dụng EventLoop trong khoảng thời gian chờ 5 giây; executor chỉ chạy callback khi task đến lượt.
+In a default handler, the timeout callback runs on the Channel's EventLoop. It does not occupy the EventLoop during the 5-second wait; the executor only runs the callback when its turn arrives.
 
-**Lưu ý thiết kế timeout:**
+**Timeout design notes:**
 
-- Dùng timeout có phạm vi đúng: kết nối, request, handshake, idle read/write hoặc nghiệp vụ là các khái niệm khác nhau.
-- Hủy timeout khi yêu cầu kết thúc và khi Channel đóng để giảm task còn tồn đọng.
-- Kiểm tra state/request ID trong callback trước khi đóng Channel; nếu timer của request cũ vẫn chạy, không được vô tình đóng phiên đang xử lý request mới.
-- `schedule` không bảo đảm chạy đúng đến nanô giây; callback có thể trễ khi EventLoop quá tải.
-- `scheduleAtFixedRate(...)` và `scheduleWithFixedDelay(...)` phù hợp một số nhiệm vụ định kỳ, nhưng callback phải ngắn, có chính sách dừng/hủy và không để tác vụ định kỳ lấn át I/O.
-- Nếu nhiệm vụ timer rất nặng, timer chỉ nên kích hoạt việc offload, **không làm công việc nặng trên EventLoop**.
+- Scope timeouts properly: connect, request, handshake, read/write idle, and business timeouts are distinct concepts.
+- Cancel timeouts when requests complete and when the Channel closes to limit lingering tasks.
+- Verify state/request ID inside the callback before closing the Channel; if an old request's timer fires late, it must not accidentally close a session handling a newer request.
+- `schedule` does not guarantee nanosecond precision; callbacks can fire late when the EventLoop is overloaded.
+- `scheduleAtFixedRate(...)` and `scheduleWithFixedDelay(...)` suit periodic tasks, provided callbacks stay short, have stop/cancellation policies, and do not crowd out I/O.
+- If a periodic task needs heavy work, the timer should only trigger an offload, **never run heavy work on the EventLoop**.
 
-## 10. ByteBuf khi vượt biên thread: tránh use-after-release và leak
+## 10. `ByteBuf` Crossing Thread Boundaries: Avoiding Use-After-Release and Leaks
 
-Netty thường chuyển inbound bytes trong `ByteBuf` có **reference counting**. Với `SimpleChannelInboundHandler<ByteBuf>`, message được auto-release theo mặc định sau `channelRead0`. Nếu bạn giao buffer đó cho worker rồi return ngay, worker có thể truy cập **buffer đã release**.
+Netty typically delivers inbound bytes in **reference-counted** `ByteBuf`s. With `SimpleChannelInboundHandler<ByteBuf>`, the message is auto-released by default after `channelRead0`. If you hand that buffer to a worker and return immediately, the worker may access **an already-released buffer**.
 
-### 10.1. Cách dễ an toàn nhất: chuyển dữ liệu sang object độc lập
+### 10.1. Simplest Safe Approach: Copy Data into an Independent Object
 
-Nếu frame tương đối nhỏ, parse `ByteBuf` thành `String`, DTO bất biến hoặc sao chép sang `byte[]` trước khi offload.
+If frames are relatively small, parse `ByteBuf` into a `String`, immutable DTO, or copy into a `byte[]` before offloading.
 
 ```java
-// Ví dụ trong channelRead0 của SimpleChannelInboundHandler<ByteBuf>:
+// Example inside channelRead0 of SimpleChannelInboundHandler<ByteBuf>:
 byte[] payload = new byte[msg.readableBytes()];
 msg.getBytes(msg.readerIndex(), payload);
 
-// payload là mảng độc lập, worker có thể sử dụng sau callback.
-// Không sửa payload đồng thời từ EventLoop và worker.
+// payload is an independent array; worker can use it after the callback returns.
+// Do not mutate payload concurrently from EventLoop and worker.
 businessExecutor.execute(() -> process(payload));
 ```
 
-`businessExecutor` và `process` là thành phần ứng dụng định nghĩa. Nếu submit bị từ chối, phải xử lý nhánh từ chối theo chính sách. Dù đã copy, không được sửa cùng `byte[]` ở hai thread mà không có quy tắc đồng bộ.
+`businessExecutor` and `process` are application-defined. If submission is rejected, handle the rejection branch per policy. Even after copying, never mutate the same `byte[]` across two threads without synchronization rules.
 
-### 10.2. Nếu cần giữ ByteBuf: ownership phải rõ
+### 10.2. If You Must Keep the `ByteBuf`: Ownership Must Be Explicit
 
-Trong một số ứng dụng truyền dữ liệu lớn, copy có thể tốn chi phí. Có thể `retain()`/`retainedDuplicate()` để kéo dài vòng đời buffer, nhưng phải release đúng số lần và xử lý cả trường hợp worker pool từ chối task.
+In some high-throughput data-transfer apps, copying can be expensive. You can call `retain()`/`retainedDuplicate()` to extend buffer lifetime, provided you release the exact matching count and handle worker-pool rejections.
 
 ```java
-// Đoạn trong SimpleChannelInboundHandler<ByteBuf>:
+// Snippet inside SimpleChannelInboundHandler<ByteBuf>:
 ByteBuf retained = msg.retainedDuplicate();
 
 try {
@@ -523,25 +523,25 @@ try {
     handleOverload();
 }
 
-// SimpleChannelInboundHandler tiếp tục auto-release msg gốc.
+// SimpleChannelInboundHandler continues to auto-release the original msg.
 ```
 
-`consumeReadOnly` và `handleOverload` là hàm minh họa. `retainedDuplicate()` có chỉ số đọc/ghi độc lập nhưng **chia sẻ vùng nhớ dữ liệu**; không nên sửa backing data đồng thời từ nhiều thread. Nếu truyền buffer cho một API outbound của Netty, **quyền sở hữu có thể được chuyển tiếp** và không được release thêm trên cùng đường bàn giao. Hãy đọc hợp đồng ownership của từng decoder/encoder và handler.
+`consumeReadOnly` and `handleOverload` are illustrative functions. `retainedDuplicate()` has independent reader/writer indices yet **shares backing memory**; never mutate backing data concurrently from multiple threads. If passing a buffer to a Netty outbound API, **ownership may transfer onward** and must not be released again along the same handoff path. Always check the ownership contract of each decoder/encoder and handler.
 
-### 10.3. Cái gì có thể bị giữ trong task queue?
+### 10.3. What Can Be Pinned Inside a Task Queue?
 
-Một `Runnable`/lambda không chỉ chiếm kích thước code. Nó còn có thể capture:
+A `Runnable`/lambda occupies more than its code footprint. It can also capture:
 
-- `ByteBuf` lớn hoặc `byte[]`;
-- `ChannelHandlerContext` / Channel / session object;
-- request DTO, trace context hoặc tham chiếu tới dịch vụ;
-- future và callback chain.
+- Large `ByteBuf`s or `byte[]` arrays;
+- `ChannelHandlerContext` / Channel / session objects;
+- Request DTOs, trace contexts, or service references;
+- Futures and callback chains.
 
-Nếu một hàng đợi có hàng chục nghìn task đang chờ, dữ liệu capture có thể giữ nhiều bộ nhớ dù mỗi task được tạo rất nhanh. **Giới hạn queue, kích thước task và số request in-flight** là phần bắt buộc của thiết kế chuyển thread.
+If a queue holds tens of thousands of waiting tasks, captured objects can pin substantial memory even when tasks are created very quickly. **Bounding queues, task sizes, and in-flight requests** is mandatory when transferring work across threads.
 
-## 11. Backpressure ở ba nơi: inbound, business pool và outbound
+## 11. Backpressure in Three Places: Inbound, Business Pool, and Outbound
 
-Gửi task về EventLoop đúng cách chưa đủ để tránh quá tải. Một request có thể phải đi qua ba hàng đợi:
+Posting tasks back to the EventLoop properly is not enough to avoid overload. A single request may traverse three queues:
 
 ```mermaid
 flowchart LR
@@ -551,61 +551,61 @@ flowchart LR
     O --> K["Kernel send buffer / TCP peer"]
 ```
 
-| Điểm nghẽn | Dấu hiệu | Điều tiết nên cân nhắc |
+| Bottleneck | Symptom | Throttling to consider |
 | --- | --- | --- |
-| Inbound đến nhanh | Nhiều request chưa xử lý, tăng allocation | Giới hạn request/connections, rate limit, pause/resume đọc |
-| Business pool đầy | `RejectedExecutionException`, queue wait lớn | Executor có giới hạn, overload response, timeout, giảm nguồn |
-| Completion post dồn vào EventLoop | EventLoop task latency tăng | Batch các completion nhỏ có kiểm soát, giới hạn in-flight |
-| Outbound Netty đầy | `channel.isWritable() == false`, pending bytes tăng | Giảm phản hồi/producer, theo dõi watermarks |
-| Client đọc chậm | TCP send buffer chậm thoát, RTT/queue tăng | Backpressure end-to-end, giới hạn kích thước response |
+| Inbound arrives too fast | Many unprocessed requests, rising allocations | Request/connection limits, rate limits, pause/resume reading |
+| Business pool full | `RejectedExecutionException`, high queue wait | Bounded executor, overload replies, timeouts, shed source load |
+| Completions flood back to EventLoop | EventLoop task latency rises | Controlled batching of small completions, in-flight caps |
+| Netty outbound full | `channel.isWritable() == false`, pending bytes rise | Throttle replies/producers, monitor watermarks |
+| Client reads slowly | TCP send buffer drains slowly, RTT/queues grow | End-to-end backpressure, cap response sizes |
 
-### Phân biệt ba kiểu “khả năng tiếp nhận”
+### Distinguishing Three Kinds of "Capacity to Accept"
 
-- **Pool có chỗ** không có nghĩa Channel có chỗ ghi.
-- **EventLoop chấp nhận `execute`** không có nghĩa task sẽ chạy ngay.
-- **`isWritable() == true`** chủ yếu phản ánh trạng thái writable của Netty ở thời điểm đó, không chứng minh client đã nhận/xử lý.
+- **The pool having room** does not mean the Channel has room to write.
+- **The EventLoop accepting `execute`** does not mean the task will run immediately.
+- **`isWritable() == true`** primarily reflects Netty's writability state at that moment, not proof that the client received or processed data.
 
-Khi producer có thể phát hàng loạt dữ liệu, nên kiểm tra `isWritable()` và phản ứng với `channelWritabilityChanged`. `WRITE_BUFFER_WATER_MARK` giúp báo tín hiệu nhưng **không tự làm chậm producer**.
+When a producer can emit bursts of data, check `isWritable()` and react to `channelWritabilityChanged`. `WRITE_BUFFER_WATER_MARK` provides signals, **not automatic producer throttling**.
 
-Đối với request/response, việc `AUTO_READ=false` có thể hữu ích để chuyển áp lực về TCP receive window, nhưng phải có sự kiện/kế hoạch bật đọc lại. Dừng đọc trong khi đang cần request tiếp theo để kết thúc một quy trình có thể tạo bế tắc ở tầng ứng dụng.
+For request/response flows, `AUTO_READ=false` can push pressure back to the TCP receive window, provided an event/plan exists to re-enable reading. Stopping reads while waiting for the next request needed to complete a workflow can create an application-level deadlock.
 
-## 12. Shutdown, cancellation và rejected tasks
+## 12. Shutdown, Cancellation, and Rejected Tasks
 
-Trong khoảng thời gian từ khi worker nhận request tới khi post completion:
+Between when a worker takes a request and when it posts completion:
 
-1. Client có thể đóng kết nối.
-2. Handler có thể bị remove khỏi pipeline.
-3. Timeout có thể đã kích hoạt.
-4. EventLoop hoặc custom executor có thể đã shutdown.
-5. Worker pool có thể bị từ chối thêm task.
-6. Hệ thống có thể đang drain các kết nối cũ để deploy.
+1. The client may close the connection.
+2. The handler may be removed from the pipeline.
+3. A timeout may have already fired.
+4. The EventLoop or custom executor may have shut down.
+5. The worker pool may reject additional tasks.
+6. The system may be draining existing connections for a deployment.
 
-Vì vậy **không coi việc enqueue là bảo đảm task chắc chắn được chạy**.
+Therefore **never treat enqueuing as a guarantee the task will actually run**.
 
-### Quy tắc xử lý
+### Handling Rules
 
-- **Trước khi submit vào business pool:** kiểm tra hạn mức in-flight; nếu pool từ chối, trả lỗi rõ hoặc đóng theo protocol.
-- **Sau khi worker hoàn thành:** bọc `execute(...)` bằng xử lý `RejectedExecutionException`.
-- **Khi task thực sự chạy:** kiểm tra `channel.isActive()`, phiên/request còn hợp lệ và deadline. Chỉ gửi khi chính sách cho phép.
-- **Khi Channel đóng:** hủy timeout, đánh dấu request không còn cần, giải phóng mọi ByteBuf thuộc quyền sở hữu và có thể cancel công việc nếu dịch vụ hỗ trợ.
-- **Khi shutdown ứng dụng:** dừng nhận request mới, drain/hủy công việc hữu hạn, shutdown business pool và EventLoopGroups theo thứ tự phù hợp. Không block EventLoop để chờ pool kết thúc.
-- **Khi completion bị bỏ qua:** vẫn phải giải phóng buffer, permit/semaphore hoặc tài nguyên ngoài Channel; không chỉ `return` rồi làm rò tài nguyên.
+- **Before submitting to the business pool:** check in-flight quotas; if the pool rejects, return a clear error or close per protocol.
+- **After the worker finishes:** wrap `execute(...)` with `RejectedExecutionException` handling.
+- **When the task actually runs:** check `channel.isActive()`, whether the session/request is still valid, and the deadline. Send only if policy permits.
+- **When the Channel closes:** cancel timeouts, mark requests obsolete, release any owned ByteBufs, and cancel work if the service supports it.
+- **On application shutdown:** stop accepting new requests, drain/cancel bounded work, and shut down business pools and EventLoopGroups in proper order. Never block the EventLoop waiting for pools to terminate.
+- **When a completion is discarded:** still release buffers, permits/semaphores, or external Channel resources; never just `return` and leak resources.
 
-### `Future.cancel(...)` không phải phép màu
+### `Future.cancel(...)` Is No Silver Bullet
 
-Hủy một future không bảo đảm công việc đang chạy thực tế dừng ngay. Một tác vụ blocking có thể không hỗ trợ interruption, hoặc kết quả đã được post vào EventLoop. Cần xử lý idempotency, kiểm tra deadline/request ID và cleanup trong các nhánh completion trễ.
+Cancelling a future does not guarantee running work stops immediately. Blocking operations may not support interruption, or the result may have already been posted to the EventLoop. Design idempotency, deadline/request-ID checks, and cleanup in late-completion branches.
 
-### Tránh race condition với token vòng đời
+### Avoiding Race Conditions with Lifecycle Tokens
 
-Một kỹ thuật là gắn **request ID** hoặc **generation token** cho mỗi phiên. Worker mang token bất biến; khi completion vào executor sở hữu Channel, kiểm tra token còn là phiên/request đang hoạt động rồi mới cập nhật state. Điều này đặc biệt quan trọng với protocol có re-authentication, reconnect hoặc nhiều request song song.
+One technique is attaching a **request ID** or **generation token** to each session. The worker carries the immutable token; when completion reaches the Channel-owning executor, verify the token still matches the active session/request before mutating state. This is especially important for protocols supporting re-authentication, reconnects, or concurrent requests.
 
-## 13. `EmbeddedChannel`: kiểm thử task được post và pipeline ghi dữ liệu
+## 13. `EmbeddedChannel`: Testing Posted Tasks and Pipeline Writes
 
-`EmbeddedChannel` cho phép kiểm thử handler/pipeline mà không mở TCP socket. Nó có cơ chế chạy task đang pending, hữu ích để kiểm thử một callback được enqueue thay vì thực thi ngay.
+`EmbeddedChannel` lets you test handlers and pipelines without opening TCP sockets. It supports running pending tasks, making it useful for testing callbacks that are enqueued instead of run immediately.
 
-### Kiểm thử một thread gửi task vào event loop mô phỏng
+### Testing Another Thread Posting a Task into the Simulated Event Loop
 
-Ví dụ JUnit Jupiter + Netty 4.x:
+JUnit Jupiter + Netty 4.x example:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -644,7 +644,7 @@ class EventLoopPostingTest {
 
             assertNull(workerFailure.get());
 
-            // Chạy các Runnable đã post vào EmbeddedEventLoop.
+            // Run Runnables posted to EmbeddedEventLoop.
             ch.runPendingTasks();
 
             ByteBuf response = ch.readOutbound();
@@ -666,95 +666,94 @@ class EventLoopPostingTest {
 }
 ```
 
-Điều mà test này chứng minh:
+What this test proves:
 
-- Một thread khác có thể gửi một task vào executor của `EmbeddedChannel`.
-- Khi test chủ động chạy các pending tasks, task gọi `writeAndFlush` và dữ liệu đi qua outbound `StringEncoder`.
-- Đối tượng `ByteBuf` đọc từ outbound thuộc quyền sở hữu test và phải được release.
+- Another thread can post a task to `EmbeddedChannel`'s executor.
+- When the test explicitly runs pending tasks, the task calls `writeAndFlush` and data passes through the outbound `StringEncoder`.
+- The `ByteBuf` read from outbound is owned by the test and must be released.
 
-**Giới hạn:** `EmbeddedChannel` không tạo socket TCP thật, không khẳng định hai thread chạy đồng thời giống môi trường production, không đo selector/epoll, CPU scheduling, TCP backpressure hay thứ tự callback của một provider bên ngoài. Kiểm thử thực tế cần bổ sung integration test với server/client mạng thật và executor được điều phối có kiểm soát.
+**Limitations:** `EmbeddedChannel` creates no real TCP sockets, does not assert production-like multi-thread concurrency, and does not measure selector/epoll, CPU scheduling, TCP backpressure, or external provider callback ordering. Real testing needs integration tests with real client/server networking and controlled executors.
 
-### Các trường hợp test cần bổ sung
+### Additional Test Cases to Cover
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to verify |
 | --- | --- |
-| Callback worker hoàn thành sau khi Channel đóng | Không ghi response trễ, không leak buffer |
-| Worker pool từ chối task | Trả `ERR server_busy` hoặc chính sách lỗi rõ ràng |
-| EventLoop không nhận thêm task lúc shutdown | Bắt rejection, cleanup tài nguyên |
-| Hai request hoàn thành ngược thứ tự | Giữ đúng semantics protocol (request ID hoặc reorder) |
-| Một request timeout trước completion | Không cập nhật trạng thái/đóng sai phiên |
-| Handler dùng custom EventExecutorGroup | Completion được đưa về executor thực sự sở hữu handler state |
-| Inbound là ByteBuf auto-release | Worker không dùng buffer sau release |
-| Client nhận chậm | Không tăng vô hạn hàng đợi business/EventLoop/outbound |
+| Worker callback finishes after Channel closes | No late response written, no buffer leaks |
+| Worker pool rejects task | Returns `ERR server_busy` or clear error policy |
+| EventLoop rejects tasks during shutdown | Catch rejection, clean up resources |
+| Two requests finish out of order | Preserves protocol semantics (request IDs or reordering) |
+| Request times out before completion | Does not update state or close the wrong session |
+| Handler uses a custom `EventExecutorGroup` | Completions route back to the executor truly owning handler state |
+| Inbound is an auto-released `ByteBuf` | Worker never reads buffer after release |
+| Slow-reading client | No unbounded growth in business/EventLoop/outbound queues |
 
-## 14. Những lỗi thường gặp khi gửi việc giữa các luồng
+## 14. Common Mistakes When Dispatching Work Across Threads
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gọi JDBC blocking trên EventLoop | Nhiều Channel trên cùng loop bị chậm | Đưa tác vụ blocking sang pool giới hạn hoặc dùng client async |
-| Dùng `workerGroup.next()` để cập nhật một Channel bất kỳ | Task có thể chạy trên EventLoop khác | Lấy `channel.eventLoop()` hoặc `ctx.executor()` đúng ownership |
-| Cho rằng `ctx.executor()` luôn là Channel EventLoop | Sai khi handler gắn custom `EventExecutorGroup` | Kiểm tra executor gắn với context |
-| Gọi `execute` rồi lập tức coi task đã hoàn thành | Race và đọc state quá sớm | Dùng completion/future riêng hoặc callback trên executor |
-| Completion của request B về trước A mà vẫn giả định FIFO nghiệp vụ | Phản hồi lệch thứ tự | Request ID, serial execution hoặc reorder có hạn mức |
-| Capture `ByteBuf` auto-release rồi cho worker xử lý | Use-after-release | Copy sang dữ liệu độc lập hoặc retain/release rõ |
-| Không giới hạn queue offload | Tăng heap/direct memory, queue latency | Bounded executor, in-flight limits, overload policy |
-| Không kiểm tra Channel lúc task chạy | Ghi vào Channel đã đóng; xử lý request hết hạn | Kiểm tra active/session/deadline trong callback |
-| Không xử lý `RejectedExecutionException` | Rơi response hoặc rò permit/buffer | Xử lý cả lúc submit worker và post về loop |
-| Gọi `Thread.sleep` trong task gửi về EventLoop | Vẫn block EventLoop, không giải quyết vấn đề | Dùng `schedule` hoặc offload |
-| Gọi `get()`/`join()` để chờ ngay trên EventLoop | Deadlock hoặc tắc I/O | Tiếp tục bằng callback bất đồng bộ |
-| Cho rằng write future thành công là client đã xử lý | Xác nhận nghiệp vụ quá sớm | Thiết kế application ACK nếu cần |
+| Calling blocking JDBC on the EventLoop | Many Channels sharing that loop slow down | Offload blocking work to a bounded pool or use async clients |
+| Using `workerGroup.next()` to update an arbitrary Channel | Task can run on a different EventLoop | Use `channel.eventLoop()` or `ctx.executor()` matching ownership |
+| Assuming `ctx.executor()` is always the Channel EventLoop | Fails when a handler uses a custom `EventExecutorGroup` | Check the executor attached to the context |
+| Calling `execute` and immediately assuming the task completed | Races and premature state reads | Use explicit completions/futures or callbacks on the executor |
+| Completion B finishes before A while assuming business FIFO | Out-of-order replies | Request IDs, serial execution, or bounded reordering |
+| Capturing an auto-released `ByteBuf` for a worker | Use-after-release | Copy to independent data or explicit retain/release |
+| Unbounded offload queue | Heap/direct memory growth, queue latency | Bounded executor, in-flight limits, overload policy |
+| Not checking Channel state when task runs | Writes to closed Channels; processes expired requests | Check active/session/deadline inside the callback |
+| Ignoring `RejectedExecutionException` | Dropped responses or leaked permits/buffers | Handle both worker submit and loop postback |
+| Calling `Thread.sleep` in a task posted back to the EventLoop | Still blocks the EventLoop without fixing anything | Use `schedule` or offload |
+| Calling `get()`/`join()` directly on the EventLoop | Deadlock or I/O stall | Continue with asynchronous callbacks |
+| Assuming a successful write future means client processed it | Premature business confirmation | Design application ACKs if required |
 
-## 15. Bài tập thực hành
+## 15. Hands-on Exercises
 
-### Bài A — Tự vẽ thread ownership
+### Exercise A — Tracing Thread Ownership Yourself
 
-Một Channel được đăng ký với `EventLoop#2`, handler `H` được thêm bằng `pipeline.addLast(H)`, worker pool hoàn thành phép tính trên thread `business-3`. Hãy mô tả:
+A Channel is registered with `EventLoop#2`, handler `H` is added via `pipeline.addLast(H)`, and the worker pool finishes computation on thread `business-3`. Describe:
 
-1. `channelRead0` chạy ở đâu?
-2. `CompletableFuture.whenComplete` có bảo đảm chạy ở `business-3` không?
-3. Lệnh `ctx.executor().execute(...)` đặt completion vào đâu?
-4. Nếu H được thêm bằng `pipeline.addLast(customGroup, H)`, điều gì thay đổi?
-5. Vì sao `workerEventLoopGroup.next()` không thay thế được `channel.eventLoop()` trong yêu cầu thread affinity?
+1. Where does `channelRead0` run?
+2. Is `CompletableFuture.whenComplete` guaranteed to run on `business-3`?
+3. Where does `ctx.executor().execute(...)` route the completion?
+4. If H was added via `pipeline.addLast(customGroup, H)`, what changes?
+5. Why can `workerEventLoopGroup.next()` not replace `channel.eventLoop()` for thread affinity?
 
-### Bài B — Xử lý response sai thứ tự
+### Exercise B — Handling Out-of-Order Responses
 
-Sửa `OffloadedCommandServer` để hỗ trợ hai request:
+Modify `OffloadedCommandServer` to support two requests:
 
 ```text
 SLOW
 FAST
 ```
 
-Cho `SLOW` tốn thời gian hơn `FAST` trong business pool. So sánh:
+Make `SLOW` take longer than `FAST` in the business pool. Compare:
 
-- Giao thức cho phép response ngoài thứ tự nếu có request ID.
-- Giao thức bắt buộc thứ tự request/response.
-- Memory và latency khi phải giữ FAST chờ SLOW.
+- A protocol allowing out-of-order responses with request IDs.
+- A protocol mandating strict request/response order.
+- Memory and latency impact of holding `FAST` waiting on `SLOW`.
 
-Thêm số request in-flight tối đa trên từng Channel; quan sát trạng thái khi vượt giới hạn.
+Add a per-Channel maximum in-flight request limit and observe behavior when exceeded.
 
-### Bài C — Chống leak trên nhánh shutdown
+### Exercise C — Preventing Leaks on Shutdown Paths
 
-Tạo test trong đó worker sở hữu một `ByteBuf` đã `retain`, nhưng trước khi post completion thì Channel đóng hoặc executor từ chối. Kiểm tra rằng buffer/permit được giải phóng dù response bị bỏ qua. Sau đó chuyển sang phương án copy sang `byte[]` và so sánh độ phức tạp ownership.
+Write a test where a worker holds a retained `ByteBuf`, yet before posting completion the Channel closes or the executor rejects. Verify buffers and permits are released even when the response is discarded. Then switch to copying to `byte[]` and compare ownership complexity.
 
-### Bài D — Timeout không dùng sleep trong EventLoop
+### Exercise D — Timeouts Without `sleep` on the EventLoop
 
-Dùng `ctx.executor().schedule(...)` đặt timeout cho request. Khi worker hoàn thành sớm, cancel timer. Khi kết quả về muộn, token/request ID giúp bỏ qua response. Viết test kiểm tra timeout và completed-before-timeout trong môi trường có lịch chạy được kiểm soát.
+Use `ctx.executor().schedule(...)` to set a request timeout. When the worker finishes early, cancel the timer. When a result arrives late, use a token/request ID to discard the response. Write tests covering timeout and completed-before-timeout under controlled scheduling.
 
-### Câu hỏi ôn tập
+### Review Questions
 
-1. `EventLoop.execute` khác gì với `new Thread(...).start()`?
-2. `channel.eventLoop()` và `ctx.executor()` khi nào có thể khác nhau?
-3. Vì sao `EventLoopGroup.next()` không bảo đảm về đúng Channel owner?
-4. Vì sao `whenComplete` không tự bảo đảm callback chạy trên EventLoop?
-5. Khi nào không cần post một task mới vì đã ở đúng executor?
-6. Điều kiện nào khiến `execute` có thể bị từ chối?
-7. FIFO của task queue có bảo đảm thứ tự phản hồi cho hai tác vụ nghiệp vụ song song không?
-8. Nếu giữ `ByteBuf` sau khi `SimpleChannelInboundHandler` trả về, cần làm gì?
-9. `Channel.isWritable()` giải quyết phần nào của backpressure, và còn hàng đợi nào khác cần giới hạn?
-10. `EmbeddedChannel.runPendingTasks()` xác minh được điều gì và không xác minh điều gì?
+1. How does `EventLoop.execute` differ from `new Thread(...).start()`?
+2. When can `channel.eventLoop()` and `ctx.executor()` differ?
+3. Why does `EventLoopGroup.next()` not guarantee landing on the right Channel owner?
+4. Why does `whenComplete` not automatically guarantee the callback runs on the EventLoop?
+5. When is posting a new task unnecessary because you are already on the right executor?
+6. Under what conditions can `execute` be rejected?
+7. Does task-queue FIFO guarantee response order for two parallel business tasks?
+8. If holding a `ByteBuf` past `SimpleChannelInboundHandler`, what must you do?
+9. Which part of backpressure does `Channel.isWritable()` address, and what other queues must still be bounded?
+10. What does `EmbeddedChannel.runPendingTasks()` verify, and what does it not verify?
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-Trong Netty, **Channel có EventLoop xử lý I/O**, và mỗi handler context có executor điều phối callback của nó. Khi công việc nặng kết thúc trên thread khác, hãy **post phần xử lý trạng thái kết nối về executor sở hữu state**, dùng `execute(...)` hoặc `schedule(...)`, giữ task ngắn và kiểm tra lại vòng đời Channel khi task được chạy. Giao công việc sang worker phải đi cùng **hạn mức queue/in-flight**, ownership của `ByteBuf`, xử lý shutdown/rejection, timeout và thiết kế **thứ tự phản hồi**. Mục tiêu là để EventLoop tiếp tục xử lý nhiều kết nối ổn định, trong khi nghiệp vụ vẫn có khả năng mở rộng và dễ kiểm thử.
-
+In Netty, **a Channel has an EventLoop processing its I/O**, and each handler context has an executor dispatching its callbacks. When heavy work completes on another thread, **post connection-state handling back to the state-owning executor** using `execute(...)` or `schedule(...)`, keep tasks short, and re-check Channel lifecycle when the task executes. Offloading work to workers must go hand in hand with **queue/in-flight limits**, `ByteBuf` ownership, shutdown/rejection handling, timeouts, and **response-ordering** design. The goal is letting the EventLoop keep servicing many connections stably while business logic remains scalable and testable.

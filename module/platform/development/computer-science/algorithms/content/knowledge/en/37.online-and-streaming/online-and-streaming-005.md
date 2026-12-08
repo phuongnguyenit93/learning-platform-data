@@ -1,109 +1,109 @@
-# Xử lý một lượt với bộ nhớ giới hạn
+# Single-Pass Processing with Bounded Memory
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong nhóm **Trực tuyến và luồng**, nhiều hệ thống không có điều kiện tải toàn bộ dữ liệu vào RAM trước khi tính toán. Ví dụ: nhật ký truy cập liên tục, sự kiện IoT, giao dịch, luồng số đo, gói tin, dòng dữ liệu từ một tệp rất lớn hoặc từ `stdin`. Khi mỗi bản ghi được nhìn thấy **một lần**, thuật toán phải duy trì một **trạng thái tóm tắt nhỏ** thay vì lưu toàn bộ lịch sử.
+In the **Online and Streaming** group, many systems cannot afford to load the entire dataset into RAM before computing. Examples include continuous access logs, IoT events, transactions, telemetry streams, network packets, or data lines from a massive file or `stdin`. When each record is seen **once**, the algorithm must maintain a **compact summary state** instead of storing the full history.
 
-Chủ đề **xử lý một lượt với bộ nhớ giới hạn** (*single-pass, bounded-memory stream processing*) nghiên cứu cách quyết định **giữ thông tin nào, loại bỏ thông tin nào**, cũng như những đại lượng nào có thể tính **chính xác**, đại lượng nào chỉ có thể **xấp xỉ** trong mô hình bộ nhớ nhỏ.
+The topic **single-pass, bounded-memory stream processing** studies how to decide **what information to keep and what to discard**, as well as which quantities can be computed **exactly** and which can only be **approximated** in a small-memory model.
 
-Bài học sẽ giúp bạn:
+This lesson will help you:
 
-1. Phân biệt **mô hình luồng một lượt**, bộ nhớ làm việc, bộ nhớ tính bằng **bit** và **từ máy**, thời gian xử lý mỗi phần tử, và độ trễ.
-2. Tính **count, min, max, mean, variance** theo luồng bằng bộ trạng thái nhỏ, trong đó phương sai dùng thuật toán **Welford**.
-3. Hiểu **reservoir sampling** để chọn k vị trí quan sát ngẫu nhiên đồng xác suất mà không biết trước độ dài luồng.
-4. Hiểu **Misra–Gries** để giữ tối đa k−1 bộ đếm và bảo đảm không bỏ sót phần tử có tần suất lớn hơn N/k.
-5. Phân biệt **ứng viên heavy hitter** và **tần suất thực**; hiểu tại sao bộ đếm Misra–Gries không thay thế lượt đếm lại chính xác.
-6. Biết cách sử dụng tư duy **sketch** như Count-Min Sketch, HyperLogLog và Bloom filter, kèm giới hạn xác suất của chúng.
-7. Hiểu vì sao một số yêu cầu như **đếm distinct chính xác trên miền lớn** không thể luôn giải với lượng bộ nhớ cố định rất nhỏ.
-8. Phân biệt luồng **append-only**, cập nhật có xóa, và cửa sổ trượt có phần tử hết hạn.
-9. Viết **Java 17+** đọc số nguyên từ `stdin` bằng bộ đệm cố định, không dùng `readAllLines` và không tích lũy danh sách toàn bộ dữ liệu.
-10. Thiết kế phép thử độc lập, kiểm tra biên, xác nhận invariant và tránh tuyên bố độ chính xác vượt quá bảo đảm.
+1. Distinguish the **single-pass streaming model**, working memory, memory measured in **bits** vs. **machine words**, per-element processing time, and latency.
+2. Compute **count, min, max, mean, and variance** in a stream with a small state, using **Welford's** algorithm for variance.
+3. Understand **reservoir sampling** to pick k uniformly random observed positions without knowing stream length beforehand.
+4. Understand **Misra–Gries** to maintain at most k−1 counters and guarantee not missing any element with frequency greater than N/k.
+5. Distinguish **heavy-hitter candidates** from **true frequencies**; understand why Misra–Gries counters do not replace a second exact counting pass.
+6. Know how to use **sketch** thinking such as Count-Min Sketch, HyperLogLog, and Bloom filters, along with their probabilistic bounds.
+7. Understand why some queries like **exact distinct counting over a large domain** cannot generally be solved in tiny fixed memory.
+8. Distinguish **append-only** streams, updates with deletions, and sliding windows with expiring elements.
+9. Write **Java 17+** reading integers from `stdin` with a fixed buffer, without calling `readAllLines` and without accumulating a full-data list.
+10. Design independent tests, check edge cases, verify invariants, and avoid claiming accuracy beyond proven guarantees.
 
 ---
 
-## 1. Mô hình dữ liệu luồng (*streaming model*)
+## 1. The Streaming Data Model
 
-Xét một dãy sự kiện đến theo thời gian:
+Consider a sequence of events arriving over time:
 
 \[
 a_1,a_2,\ldots,a_N.
 \]
 
-Trong xử lý dạng batch, ta có thể lưu cả dãy rồi sắp xếp, tìm kiếm, quét nhiều lần. Trong xử lý streaming một lượt, tại thời điểm t ta chỉ nhận:
+In batch processing, we can store the whole sequence and then sort, search, or scan multiple times. In single-pass streaming, at time t we receive only:
 
 \[
 a_t
 \]
 
-và trạng thái gọn trước đó:
+and the compact prior state:
 
 \[
 S_{t-1}.
 \]
 
-Thuật toán cập nhật:
+The algorithm updates:
 
 \[
 \boxed{S_t=U(S_{t-1},a_t).}
 \]
 
-Sau khi xử lý `a_t`, thuật toán có thể **không bao giờ được đọc lại** phần tử này. Cuối luồng (hoặc tại thời điểm bất kỳ), đầu ra được suy ra từ trạng thái:
+After processing `a_t`, the algorithm may **never be able to re-read** this element. At the end of the stream (or at any point), the output is derived from the state:
 
 \[
 \boxed{\text{answer}_t=Q(S_t).}
 \]
 
-### 1.1. "Một lượt" nghĩa là gì?
+### 1.1. What Does "Single-Pass" Mean?
 
-- Mỗi sự kiện được tiêu thụ tối đa một lần theo thứ tự đến.
-- Không giả định có thể quay lại đầu nguồn hay tìm kiếm ngẫu nhiên trong tệp.
-- Không giữ toàn bộ dữ liệu đã xem trong RAM.
-- Tính toán có thể trả kết quả liên tục sau mỗi `a_t` hoặc khi luồng kết thúc.
+- Each event is consumed at most once in arrival order.
+- There is no assumption that we can rewind the source or seek randomly in a file.
+- The entire seen dataset is not held in RAM.
+- Computation may emit results continuously after each `a_t` or when the stream ends.
 
-Một hàm chỉ có một vòng `for` nhưng **đầu tiên gọi `readAllLines()`** không phải minh họa tốt cho mô hình bộ nhớ nhỏ: nó vẫn giữ toàn bộ đầu vào.
+A function with a single `for` loop that **first calls `readAllLines()`** is not a good illustration of a bounded-memory model: it still holds the entire input.
 
-### 1.2. Bộ nhớ làm việc và kích thước đầu vào
+### 1.2. Working Memory and Input Size
 
-Giả sử mỗi sự kiện là một số nguyên `long` 64 bit và luồng có N phần tử.
+Suppose each event is a 64-bit `long` integer and the stream has N elements.
 
-- **Lưu tất cả**: cần Θ(N) từ máy.
-- **Count/min/max**: thường chỉ vài từ máy, tức O(1) **từ máy**.
-- **Giữ mẫu k vị trí**: O(k) từ máy.
-- **Giữ k−1 ứng viên tần suất cao**: O(k) bộ đếm và khóa.
+- **Storing everything**: requires Θ(N) machine words.
+- **Count/min/max**: typically just a few machine words, i.e., O(1) **machine words**.
+- **Keeping a sample of k positions**: O(k) machine words.
+- **Keeping k−1 high-frequency candidates**: O(k) counters and keys.
 
-**Phân biệt quan trọng:** nếu N không bị chặn, bộ đếm chính xác từ 0 tới N cần ít nhất Θ(log N) **bit**, không phải O(1) bit theo lý thuyết. Khi lập trình Java, `long` cung cấp một từ máy 64 bit, nên O(1) từ máy nhưng chỉ đếm được đến `Long.MAX_VALUE`.
+**Important distinction:** if N is unbounded, an exact counter from 0 to N requires at least Θ(log N) **bits**, not O(1) bits in theory. In Java programming, `long` provides one 64-bit machine word, so O(1) machine words, yet can only count up to `Long.MAX_VALUE`.
 
-Một chương trình thực tế phải quy định điều gì xảy ra nếu bộ đếm vượt phạm vi biểu diễn.
+A real program must specify what happens if a counter exceeds its representable range.
 
-### 1.3. Thời gian xử lý mỗi sự kiện
+### 1.3. Per-Event Processing Time
 
-Ngoài tổng thời gian, streaming quan tâm **chi phí cập nhật một sự kiện**:
+Beyond total runtime, streaming cares about **per-event update cost**:
 
-- Trung bình O(1) để cập nhật thống kê cơ bản.
-- O(1) kỳ vọng cho bước cập nhật reservoir sampling với chọn ngẫu nhiên có giới hạn.
-- Misra–Gries có bước phải giảm tất cả k−1 bộ đếm: **O(k) trong một lần cập nhật xấu nhất**, nhưng có thể phân tích tổng chi phí là O(N) kỳ vọng với bảng băm chuẩn, nên O(1) **trung bình khấu hao** trên mỗi sự kiện.
+- O(1) average to update basic statistics.
+- O(1) expected for a reservoir sampling update step with bounded random selection.
+- Misra–Gries has a step that decrements all k−1 counters: **O(k) in a single worst-case update**, yet total cost can be analyzed as O(N) expected with a standard hash table, hence O(1) **amortized** per event.
 
-Nếu hệ thống yêu cầu độ trễ tối đa rất thấp cho **từng** sự kiện, phân biệt "xấu nhất" và "khấu hao" là thiết yếu.
+If a system requires very low worst-case latency for **each** event, distinguishing "worst-case" from "amortized" is essential.
 
-### 1.4. Append-only và luồng có cập nhật
+### 1.4. Append-Only vs. Streams with Updates
 
-Bài này tập trung vào **insertion-only / append-only stream**: mỗi phần tử mới được thêm vào dữ liệu.
+This lesson focuses on **insertion-only / append-only streams**: each new element is added to the data.
 
-Mô hình **turnstile stream** cho phép cập nhật dạng `(key,\Delta)` với `\Delta` có thể âm, tức đếm tăng/giảm. Các thuật toán như reservoir sampling đơn giản hoặc Misra–Gries trong bài **không tự động hỗ trợ xóa hoặc cập nhật âm** với cùng bảo đảm. Nếu có sự kiện hết hạn hoặc hủy, cần cấu trúc và chứng minh phù hợp.
+The **turnstile stream** model allows updates of the form `(key,\Delta)` where `\Delta` may be negative, i.e., incrementing/decrementing counts. Algorithms like simple reservoir sampling or Misra–Gries here **do not automatically support deletions or negative updates** with the same guarantees. If events can expire or be retracted, dedicated structures and proofs are required.
 
 ---
 
-## 2. Chọn trạng thái nhỏ thay vì giữ lịch sử
+## 2. Choosing Small State Instead of Keeping History
 
-Cốt lõi của thiết kế streaming là tìm một tập trạng thái S đủ để trả lời câu hỏi quan tâm.
+The essence of streaming design is finding a state S sufficient to answer the target query.
 
-Ví dụ với luồng:
+For example, with the stream:
 
 ```text
 2 4 2 7 2 4 9 2 7 2 4 2
 ```
 
-Có N=12 giá trị. Nếu chỉ muốn đếm, tìm nhỏ nhất, lớn nhất, trung bình và phương sai, không cần cất cả 12 số. Một trạng thái:
+There are N=12 values. If we only want count, minimum, maximum, mean, and variance, there is no need to store all 12 numbers. A state:
 
 ```text
 count
@@ -113,34 +113,34 @@ mean
 M2
 ```
 
-đã đủ cho các đại lượng đó.
+is already enough for those quantities.
 
-Nếu muốn **lấy mẫu ngẫu nhiên k phần tử của luồng**, cần lưu k ô reservoir, không cần N ô.
+If we want to **randomly sample k elements of the stream**, we store k reservoir slots, not N slots.
 
-Nếu muốn tìm các giá trị **xuất hiện nhiều hơn N/k lần**, thuật toán Misra–Gries chỉ dùng k−1 bộ đếm ứng viên. Nhưng lưu ý: nó trả **ứng viên với bảo đảm không bỏ sót**, không tự động trả **tần suất thực chính xác**.
+If we want to find values **appearing more than N/k times**, the Misra–Gries algorithm uses only k−1 candidate counters. Note, however, that it returns **candidates with a no-false-negative guarantee**, not automatically **exact true frequencies**.
 
-### 2.1. Bài toán nào có lời giải gọn chính xác?
+### 2.1. Which Problems Have Compact Exact Solutions?
 
-| Yêu cầu | Có thể xử lý một lượt với bộ nhớ nhỏ? | Lưu ý |
+| Requirement | Single-pass with small memory? | Notes |
 | --- | --- | --- |
-| Count | Có, O(1) từ máy | Bộ đếm `long` vẫn có giới hạn |
-| Min/max | Có, O(1) từ máy | Phải có ít nhất một phần tử |
-| Tổng | Có về logic, trạng thái một số | Kiểm soát overflow; tổng chính xác không bị chặn cần số bit tăng |
-| Mean | Có, O(1) trạng thái | Thực tế `double` có sai số |
-| Variance | Có, dùng Welford | Sai số dấu phẩy động, không phải số học chính xác tuyệt đối |
-| Mẫu ngẫu nhiên k quan sát | Có, O(k) | Phụ thuộc bộ sinh số ngẫu nhiên |
-| Ứng viên tần suất `>N/k` | Có, O(k) | Misra–Gries, chỉ là ứng viên |
-| Danh sách tất cả phần tử distinct chính xác | Không với bộ nhớ cố định nhỏ trong tổng quát | Có thể cần lượng thông tin theo miền giá trị |
-| Median chính xác bất kỳ trong luồng tùy ý | Nói chung không có bộ nhớ O(1) từ máy | Phụ thuộc mô hình, miền giá trị và cách biểu diễn |
-| Số lượng distinct xấp xỉ | Có các sketch | Ví dụ HyperLogLog, phụ thuộc giả thiết hash |
+| Count | Yes, O(1) machine words | `long` counter still has a limit |
+| Min/max | Yes, O(1) machine words | Requires at least one element |
+| Sum | Yes logically, single-number state | Guard against overflow; unbounded exact sum needs growing bit-width |
+| Mean | Yes, O(1) state | In practice `double` has rounding error |
+| Variance | Yes, using Welford | Floating-point error, not infinite-precision arithmetic |
+| Random sample of k observations | Yes, O(k) | Depends on random number generator |
+| Frequency candidates `>N/k` | Yes, O(k) | Misra–Gries, candidates only |
+| Exact list of all distinct elements | No in tiny fixed memory in general | May require space proportional to value domain |
+| Exact arbitrary median in general stream | Generally not in O(1) machine words | Depends on model, domain, and representation |
+| Approximate distinct count | Yes via sketches | E.g., HyperLogLog, depends on hash assumptions |
 
-Lựa chọn thuật toán phải xuất phát từ **câu hỏi đầu ra** và **yêu cầu sai số**. Không có một "sketch vạn năng" vừa chính xác mọi truy vấn, vừa dùng bộ nhớ cố định nhỏ.
+Algorithm selection must start from the **output query** and **error requirements**. There is no "universal sketch" that is both exact for every query and uses tiny fixed memory.
 
 ---
 
-## 3. Count, min, max và tổng trong một lượt
+## 3. Count, Min, Max, and Sum in One Pass
 
-Với mỗi giá trị x đến, duy trì:
+For each incoming value x, maintain:
 
 ```text
 count += 1
@@ -149,11 +149,11 @@ maximum = max(maximum, x)
 sum += x
 ```
 
-Đối với luồng chưa có phần tử, `minimum` và `maximum` **chưa xác định**; không được lấy 0 làm min/max mặc định nếu dữ liệu có thể toàn số dương hoặc âm.
+For an empty stream, `minimum` and `maximum` are **undefined**; never default min/max to 0 if the data may be all positive or all negative.
 
-### 3.1. Bất biến
+### 3.1. Invariants
 
-Sau t phần tử:
+After t elements:
 
 \[
 count=t,
@@ -167,61 +167,61 @@ minimum=\min_{1\le i\le t}a_i,
 maximum=\max_{1\le i\le t}a_i.
 \]
 
-Chứng minh quy nạp đơn giản: bất biến đúng sau phần tử đầu. Khi thấy a_(t+1), lấy min/max với giá trị mới đúng là min/max của t+1 phần tử.
+Simple inductive proof: the invariant holds after the first element. Upon seeing a_(t+1), taking min/max with the new value yields the min/max of t+1 elements.
 
-### 3.2. Vấn đề tràn số
+### 3.2. Overflow Issues
 
-`long count` có thể tràn nếu tăng qua `Long.MAX_VALUE`. Trong Java nên dùng `Math.addExact(count,1)` để **phát hiện lỗi**, không âm thầm chuyển sang số âm.
+`long count` can overflow if incremented past `Long.MAX_VALUE`. In Java, use `Math.addExact(count,1)` to **detect errors** rather than silently wrapping to negative numbers.
 
-Tổng long cũng có thể tràn **dù từng giá trị đầu vào nằm trong long**. Có thể dùng `BigInteger` cho tổng, nhưng đừng gọi nó là "bộ nhớ bit cố định": số bit của một tổng nguyên không bị chặn có thể tăng theo N.
+A `long` sum can also overflow **even when every input value fits in `long`**. `BigInteger` can be used for sum, though do not call it "fixed bit memory": the bit-width of an unbounded integer sum can grow with N.
 
-### 3.3. Trung bình không cần lưu tổng nguyên lớn
+### 3.3. Mean Without Storing a Huge Integer Sum
 
-Một cách khác là cập nhật trung bình trực tuyến:
+An alternative is updating the mean online:
 
 \[
 \boxed{\mu_t=\mu_{t-1}+\frac{a_t-\mu_{t-1}}{t}.}
 \]
 
-Công thức này thuộc về thống kê Welford ở phần tiếp theo. Nó dùng một số thực tích lũy thay vì giữ một tổng long có thể tràn.
+This formula belongs to Welford's statistics in the next section. It uses an accumulated floating-point number instead of keeping a `long` sum that might overflow.
 
-Với dữ liệu có độ lớn cực đại và N rất lớn, `double` vẫn có giới hạn độ chính xác, nên "không tràn tổng long" **không đồng nghĩa** "trung bình chính xác tuyệt đối".
+For data of extreme magnitude and very large N, `double` still has precision limits, so "not overflowing `long` sum" **does not mean** "infinitely exact mean."
 
 ---
 
-## 4. Welford: trung bình và phương sai một lượt
+## 4. Welford: Single-Pass Mean and Variance
 
-Cho n quan sát số thực `x_1,\ldots,x_n`.
+Given n real-valued observations `x_1,\ldots,x_n`.
 
-Trung bình:
+Mean:
 
 \[
 \mu_n=\frac1n\sum_{i=1}^{n}x_i.
 \]
 
-Tổng bình phương độ lệch quanh trung bình:
+Sum of squared deviations from the mean:
 
 \[
 M_{2,n}=\sum_{i=1}^{n}(x_i-\mu_n)^2.
 \]
 
-Phương sai của toàn bộ n quan sát (*population variance*):
+Population variance of all n observations:
 
 \[
 \boxed{\sigma_n^2=\frac{M_{2,n}}n,\quad n\ge1.}
 \]
 
-Phương sai mẫu không chệch theo công thức thông dụng (*sample variance*):
+Unbiased sample variance by the standard formula:
 
 \[
 \boxed{s_n^2=\frac{M_{2,n}}{n-1},\quad n\ge2.}
 \]
 
-Với n=0, trung bình và phương sai **chưa xác định**. Với n=1, phương sai tổng thể theo định nghĩa là 0, nhưng phương sai mẫu chia cho n−1 **không xác định**.
+For n=0, mean and variance are **undefined**. For n=1, population variance is 0 by definition, whereas sample variance dividing by n−1 is **undefined**.
 
-### 4.1. Công thức cập nhật Welford
+### 4.1. Welford Update Formula
 
-Giả sử sau t−1 quan sát có trung bình `\mu_{t-1}` và trạng thái `M_{2,t-1}`. Khi gặp x:
+Suppose after t−1 observations we have mean `\mu_{t-1}` and state `M_{2,t-1}`. When x arrives:
 
 \[
 \delta=x-\mu_{t-1},
@@ -239,80 +239,80 @@ Giả sử sau t−1 quan sát có trung bình `\mu_{t-1}` và trạng thái `M_
 \boxed{M_{2,t}=M_{2,t-1}+\delta\,\delta_2.}
 \]
 
-Trường hợp phần tử đầu tiên: n=1, `mean=x`, `M2=0`.
+First element case: n=1, `mean=x`, `M2=0`.
 
-**Trạng thái:** `(n,mean,M2,min,max)`, dùng số lượng từ máy cố định.
+**State:** `(n,mean,M2,min,max)`, using a fixed number of machine words.
 
-### 4.2. Vì sao Welford tốt hơn lấy E[x²]−E[x]² một cách ngây thơ?
+### 4.2. Why Is Welford Better Than Naive E[x²]−E[x]²?
 
-Một công thức đại số là:
+An algebraic identity is:
 
 \[
 \operatorname{Var}(X)=\frac{\sum x_i^2}{n}
 -\left(\frac{\sum x_i}{n}\right)^2.
 \]
 
-Nếu các x_i rất lớn nhưng gần nhau, hai số hạng có thể **rất lớn và gần bằng nhau**; phép trừ gây **mất chữ số có nghĩa** (*catastrophic cancellation*).
+If the x_i are very large yet close together, the two terms can be **huge and nearly equal**; subtraction causes **catastrophic cancellation**.
 
-Welford cập nhật theo độ lệch so với trung bình đang có, thường ổn định số hơn. Tuy vậy đây **không phải bảo đảm tính chính xác vô hạn**; nếu dữ liệu có độ lớn cực đoan, phân bố khó hoặc n quá lớn, sai số `double` vẫn tồn tại.
+Welford updates via deviations from the running mean, which is generally more numerically stable. Nevertheless, this is **not an infinite-precision guarantee**; for data with extreme magnitudes, difficult distributions, or huge n, `double` error still exists.
 
-### 4.3. Vì sao M2 được cập nhật như vậy?
+### 4.3. Why Is M2 Updated This Way?
 
-Vì:
+Because:
 
 \[
 \mu_t=\mu_{t-1}+\frac{x-\mu_{t-1}}t
 \]
 
-nên:
+we have:
 
 \[
 x-\mu_t=\frac{t-1}{t}(x-\mu_{t-1}).
 \]
 
-Có thể biến đổi tổng bình phương độ lệch để thấy:
+Rewriting the sum of squared deviations shows:
 
 \[
 M_{2,t}-M_{2,t-1}
 =(x-\mu_{t-1})(x-\mu_t).
 \]
 
-Đây chính là công thức `\delta\delta_2`. Chỉ cần lưu mean và M2 trước đó, **không cần giữ những x_i cũ**.
+That is exactly the `\delta\delta_2` formula. Only the previous mean and M2 are needed, **not the old x_i values**.
 
-### 4.4. Ví dụ với luồng 12 phần tử
+### 4.4. Example with a 12-Element Stream
 
 ```text
 2 4 2 7 2 4 9 2 7 2 4 2
 ```
 
-Tần suất thật:
+True frequencies:
 
-| Giá trị | Số lần |
+| Value | Count |
 | ---: | ---: |
 | 2 | 6 |
 | 4 | 3 |
 | 7 | 2 |
 | 9 | 1 |
 
-Tổng:
+Sum:
 
 \[
 2\cdot6+4\cdot3+7\cdot2+9\cdot1=47.
 \]
 
-Tổng bình phương:
+Sum of squares:
 
 \[
 2^2\cdot6+4^2\cdot3+7^2\cdot2+9^2\cdot1=251.
 \]
 
-Trung bình:
+Mean:
 
 \[
 \boxed{\mu=\frac{47}{12}\approx3.9166667.}
 \]
 
-Tổng bình phương độ lệch:
+Sum of squared deviations:
 
 \[
 M_2=251-\frac{47^2}{12}
@@ -320,13 +320,13 @@ M_2=251-\frac{47^2}{12}
 =\frac{803}{12}\approx66.9166667.
 \]
 
-Phương sai tổng thể:
+Population variance:
 
 \[
 \boxed{\sigma^2=\frac{803}{144}\approx5.5763889.}
 \]
 
-Phương sai mẫu:
+Sample variance:
 
 \[
 \boxed{s^2=\frac{803}{132}\approx6.0833333.}
@@ -334,36 +334,36 @@ Phương sai mẫu:
 
 Min=2, max=9, count=12.
 
-Chương trình Java sẽ in trung bình `3.9167`, phương sai tổng thể `5.5764`, phương sai mẫu `6.0833` khi làm tròn bốn chữ số thập phân.
+The Java program will print mean `3.9167`, population variance `5.5764`, and sample variance `6.0833` when rounded to four decimal places.
 
-### 4.5. Chứng minh theo một lượt
+### 4.5. Single-Pass Proof
 
-Sau mỗi quan sát, Welford chỉ sửa `mean,M2,count` và min/max. Nó không cần tra cứu `x_1,\ldots,x_{t-1}`. Vì vậy thuật toán đúng mô hình **single-pass** và O(1) trạng thái theo số từ máy.
+After each observation, Welford only modifies `mean,M2,count` and min/max. It never looks back at `x_1,\ldots,x_{t-1}`. Hence the algorithm satisfies the **single-pass** model with O(1) machine-word state.
 
 ---
 
-## 5. Reservoir sampling: lấy k quan sát ngẫu nhiên
+## 5. Reservoir Sampling: Drawing k Random Observations
 
-Nếu không biết độ dài N của luồng nhưng muốn chọn **k vị trí quan sát** ngẫu nhiên, cách ngây thơ "lưu tất cả rồi shuffle" cần O(N) bộ nhớ.
+If stream length N is unknown yet we want to pick **k random observation positions**, the naive "store everything then shuffle" takes O(N) memory.
 
-**Reservoir sampling** giữ một mảng kích thước tối đa k, đảm bảo sau khi đã thấy t≥k sự kiện, mọi **vị trí** trong t sự kiện đầu được chọn với cùng xác suất:
+**Reservoir sampling** maintains an array of size at most k, ensuring after seeing t≥k events, every **position** among the first t events is selected with equal probability:
 
 \[
-\boxed{\Pr[\text{vị trí }i\text{ nằm trong mẫu}]=\frac{k}{t}.}
+\boxed{\Pr[\text{position }i\text{ is in sample}]=\frac{k}{t}.}
 \]
 
-Nếu t<k, thuật toán giữ toàn bộ t vị trí.
+If t<k, the algorithm retains all t positions.
 
-### 5.1. Thuật toán cơ bản
+### 5.1. Basic Algorithm
 
-1. Đổ k quan sát đầu vào `reservoir[0..k-1]`.
-2. Với quan sát thứ t>k, chọn chỉ số ngẫu nhiên nguyên đều:
+1. Put the first k observations into `reservoir[0..k-1]`.
+2. For observation t>k, pick a uniformly random integer index:
    \[
    j\in\{0,1,\ldots,t-1\}.
    \]
-3. Nếu j<k thì thay `reservoir[j]` bằng quan sát mới; nếu j≥k thì bỏ qua sự kiện mới.
+3. If j<k, replace `reservoir[j]` with the new observation; if j≥k, discard the new event.
 
-Giả mã:
+Pseudocode:
 
 ```text
 RESERVOIR_OFFER(item):
@@ -378,23 +378,23 @@ RESERVOIR_OFFER(item):
             sample[j] = item
 ```
 
-### 5.2. Chứng minh xác suất đồng đều
+### 5.2. Proof of Uniform Probability
 
-Giả sử ở thời điểm t−1 (≥k), mỗi vị trí cũ có xác suất xuất hiện trong mẫu:
+Assume at step t−1 (≥k), every prior position has probability in the sample:
 
 \[
 \frac{k}{t-1}.
 \]
 
-Ở thời điểm t, sự kiện mới được nhận với xác suất:
+At step t, the new event is accepted with probability:
 
 \[
 \frac{k}{t}
 \]
 
-vì có k giá trị j được chấp nhận trong t giá trị đồng xác suất.
+because k values of j are accepted out of t equiprobable values.
 
-Một vị trí cũ đang nằm trong mẫu bị thay thế với xác suất **1/t**: trong t chỉ số j, chính xác một chỉ số trỏ đến ô đang chứa vị trí đó. Xác suất nó vẫn ở lại:
+A prior position currently in the sample is replaced with probability **1/t**: out of t indices j, exactly one index points to the slot holding that position. The probability it remains is:
 
 \[
 \frac{k}{t-1}
@@ -402,58 +402,58 @@ Một vị trí cũ đang nằm trong mẫu bị thay thế với xác suất **
 =\frac{k}{t}.
 \]
 
-Như vậy cả vị trí mới lẫn mọi vị trí cũ đều có xác suất `k/t`. Định lý đúng bằng quy nạp.
+Thus both the new position and all prior positions have probability `k/t`. The theorem holds by induction.
 
-### 5.3. Phân biệt vị trí và giá trị
+### 5.3. Distinguishing Positions from Values
 
-Nếu luồng có nhiều giá trị bằng nhau, reservoir lấy mẫu **các lần xuất hiện**, không phải mỗi **giá trị phân biệt**.
+If the stream has duplicate values, reservoir sampling samples **occurrences**, not **distinct values**.
 
-Ví dụ:
+Example:
 
 ```text
 A A A B
 ```
 
-Chọn một vị trí ngẫu nhiên đều cho xác suất giá trị A là 3/4, giá trị B là 1/4. Đó là hành vi **đúng** cho sample từ luồng theo lần xuất hiện, không phải sample đều giữa hai khóa distinct A,B.
+Picking one position uniformly gives value A probability 3/4 and value B probability 1/4. That is the **correct** behavior for sampling occurrences from a stream, not uniform sampling between two distinct keys A, B.
 
-### 5.4. Độ phức tạp và giới hạn
+### 5.4. Complexity and Limitations
 
-- Bộ nhớ: **O(k)** phần tử.
-- Mỗi sự kiện: O(1) kỳ vọng nếu bộ sinh số ngẫu nhiên có phép chọn nguyên bị chặn hiệu quả.
-- Không cần biết N trước.
-- Mẫu là **ngẫu nhiên**, kết quả nội dung có thể khác giữa các lần chạy/seed.
-- Trong chứng minh, ta giả sử lựa chọn j phân phối đều. `SplittableRandom` trong Java là PRNG thực dụng, không phải nguồn ngẫu nhiên mật mã và không có bảo đảm chống lại đối thủ biết seed.
-- Nếu k=0, mẫu luôn rỗng. Nếu t<k, lưu mọi sự kiện đã thấy.
+- Memory: **O(k)** elements.
+- Per event: O(1) expected if the RNG supports efficient bounded integer draws.
+- Does not require knowing N upfront.
+- The sample is **random**; contents may vary across runs/seeds.
+- The proof assumes j is drawn uniformly. `SplittableRandom` in Java is a practical PRNG, not a cryptographic randomness source, and gives no guarantee against an adversary knowing the seed.
+- If k=0, the sample is always empty. If t<k, all seen events are stored.
 
-### 5.5. Reservoir không tự trả lời mọi truy vấn
+### 5.5. Reservoir Does Not Answer Every Query by Itself
 
-Mẫu ngẫu nhiên có thể dùng để **ước lượng phân phối, trung bình hoặc phần trăm** với sai số thống kê thích hợp. Nhưng k nhỏ không cho một bảo đảm "mọi giá trị đều chính xác", và các giá trị cực hiếm có thể không xuất hiện trong mẫu.
+A random sample can **estimate distributions, means, or percentiles** with appropriate statistical error. Yet small k gives no "exact for every value" guarantee, and very rare values may not appear in the sample.
 
-Nếu cần đếm tần suất một khóa cụ thể bằng sai số được kiểm soát, nên xem **Count-Min Sketch** hoặc giải pháp chuyên dụng; nếu cần tìm heavy hitters, dùng **Misra–Gries**.
+If you need frequency estimates for a specific key with controlled error, look at **Count-Min Sketch** or specialized solutions; if you need heavy hitters, use **Misra–Gries**.
 
 ---
 
-## 6. Misra–Gries: phát hiện ứng viên heavy hitter
+## 6. Misra–Gries: Detecting Heavy Hitter Candidates
 
-Một **heavy hitter** là phần tử xuất hiện rất thường xuyên. Giả sử muốn **không bỏ sót** mọi khóa có tần suất:
+A **heavy hitter** is an element appearing very frequently. Suppose we want to **never miss** any key with frequency:
 
 \[
 \boxed{f(x)>\frac{N}{k},\qquad k\ge2.}
 \]
 
-Thuật toán **Misra–Gries** chỉ giữ tối đa **k−1 cặp (khóa, bộ đếm)**.
+The **Misra–Gries** algorithm maintains at most **k−1 (key, counter) pairs**.
 
-Điều quan trọng: đầu ra là tập **ứng viên**, không nhất thiết chỉ gồm các heavy hitter thật.
+Crucially, the output is a set of **candidates**, not necessarily consisting solely of true heavy hitters.
 
-### 6.1. Quy tắc cập nhật
+### 6.1. Update Rule
 
-Với một phần tử x mới:
+For a new element x:
 
-1. Nếu x đang có trong bảng, tăng bộ đếm của x lên 1.
-2. Nếu chưa có x và bảng còn dưới k−1 khóa, thêm x với bộ đếm 1.
-3. Nếu chưa có x và bảng đang đầy k−1 khóa, **giảm tất cả bộ đếm đi 1**; x mới **không được thêm ngay**. Xóa các khóa có bộ đếm giảm về 0.
+1. If x is already in the table, increment x's counter by 1.
+2. If x is not present and the table has fewer than k−1 keys, insert x with counter 1.
+3. If x is not present and the table is full with k−1 keys, **decrement all counters by 1**; the new x is **not inserted immediately**. Remove any keys whose counter drops to 0.
 
-Giả mã:
+Pseudocode:
 
 ```text
 MISRA_GRIES_OFFER(x):
@@ -471,34 +471,34 @@ MISRA_GRIES_OFFER(x):
                 remove key
 ```
 
-Không có bước giữ toàn bộ luồng hoặc đếm tần suất thật của mọi khóa.
+There is no step keeping the whole stream or counting true frequencies of all keys.
 
-### 6.2. Ví dụ k=3, tối đa hai bộ đếm
+### 6.2. Example k=3, At Most Two Counters
 
-Luồng:
+Stream:
 
 ```text
 2 4 2 7 2 4 9 2 7 2 4 2
 ```
 
-Từng bước (hiển thị các bộ đếm còn lại):
+Step by step (showing remaining counters):
 
-| t | Phần tử | Hành động | Trạng thái sau xử lý |
+| t | Element | Action | State after step |
 | ---: | ---: | --- | --- |
-| 1 | 2 | Thêm | {2:1} |
-| 2 | 4 | Thêm | {2:1, 4:1} |
-| 3 | 2 | Tăng | {2:2, 4:1} |
-| 4 | 7 | Giảm tất cả | {2:1} |
-| 5 | 2 | Tăng | {2:2} |
-| 6 | 4 | Thêm | {2:2, 4:1} |
-| 7 | 9 | Giảm tất cả | {2:1} |
-| 8 | 2 | Tăng | {2:2} |
-| 9 | 7 | Thêm | {2:2, 7:1} |
-| 10 | 2 | Tăng | {2:3, 7:1} |
-| 11 | 4 | Giảm tất cả | {2:2} |
-| 12 | 2 | Tăng | **{2:3}** |
+| 1 | 2 | Insert | {2:1} |
+| 2 | 4 | Insert | {2:1, 4:1} |
+| 3 | 2 | Increment | {2:2, 4:1} |
+| 4 | 7 | Decrement all | {2:1} |
+| 5 | 2 | Increment | {2:2} |
+| 6 | 4 | Insert | {2:2, 4:1} |
+| 7 | 9 | Decrement all | {2:1} |
+| 8 | 2 | Increment | {2:2} |
+| 9 | 7 | Insert | {2:2, 7:1} |
+| 10 | 2 | Increment | {2:3, 7:1} |
+| 11 | 4 | Decrement all | {2:2} |
+| 12 | 2 | Increment | **{2:3}** |
 
-Cuối luồng:
+End of stream:
 
 ```text
 N = 12
@@ -508,38 +508,38 @@ candidate residual counters = {2:3}
 decrement rounds = 3
 ```
 
-Tần suất **thật** của 2 là **6**, không phải 3. Phần tử 2 thỏa:
+The **true** frequency of 2 is **6**, not 3. Element 2 satisfies:
 
 \[
 6>\frac{12}{3}=4,
 \]
 
-nên phải được giữ trong bảng ứng viên. Bộ đếm **3** là phần dư sau các lần trừ, **không phải tần suất thật**.
+so it must remain in the candidate table. The counter **3** is the residual after subtractions, **not the true frequency**.
 
-### 6.3. Chứng minh bảo đảm không bỏ sót
+### 6.3. Proof of the No-False-Negatives Guarantee
 
-Mỗi khi bảng đã đầy k−1 khóa và gặp một khóa mới x:
+Whenever the table holds k−1 keys and encounters a new key x:
 
-- x khác tất cả k−1 khóa đang giữ.
-- Bước giảm mỗi bộ đếm đi một có thể hiểu là **loại đi một lần xuất hiện của k khóa phân biệt**: k−1 khóa đang giữ và chính x mới đến.
+- x differs from all k−1 keys currently held.
+- Decrementing each counter by one can be viewed as **cancelling one occurrence of k distinct keys**: the k−1 held keys plus the arriving x.
 
-Sau D lượt giảm toàn bộ, ta đã "triệt tiêu" kD lần xuất hiện, trong đó **mỗi lượt chỉ triệt tiêu tối đa một lần xuất hiện của một khóa bất kỳ**.
+After D full decrement rounds, we have "cancelled" kD occurrences, where **each round cancels at most one occurrence of any single key**.
 
-Vì tổng có N lần xuất hiện:
+Because there are N occurrences in total:
 
 \[
 \boxed{kD\le N\quad\Rightarrow\quad D\le\frac Nk.}
 \]
 
-Nếu một khóa a có tần suất:
+If a key a has frequency:
 
 \[
 f(a)>\frac Nk,
 \]
 
-thì không thể triệt tiêu hết các lần xuất hiện của a qua tối đa D lượt giảm (mỗi lượt nhiều nhất một lần của a). Vậy **a phải còn trong bảng cuối cùng**.
+all occurrences of a cannot be cancelled across at most D decrement rounds (at most one occurrence of a per round). Thus **a must remain in the final table**.
 
-Suy ra:
+Therefore:
 
 \[
 \boxed{
@@ -549,7 +549,7 @@ a\in\text{candidates}.
 }
 \]
 
-Chiều ngược lại **không bắt buộc**:
+The converse **need not hold**:
 
 \[
 a\in\text{candidates}
@@ -557,155 +557,155 @@ a\in\text{candidates}
 f(a)>\frac Nk.
 \]
 
-Vì thế cần gọi là **ứng viên**, không gọi mọi khóa còn lại là heavy hitter đã chứng minh.
+Hence they must be called **candidates**, not proven heavy hitters for every remaining key.
 
-### 6.4. Cận cho bộ đếm phần dư
+### 6.4. Bounds on Residual Counters
 
-Gọi `c(a)` là bộ đếm còn lại của a, bằng 0 nếu a không có trong bảng cuối. Với D lượt giảm toàn bộ:
+Let `c(a)` be the remaining counter of a, or 0 if a is absent from the final table. With D full decrement rounds:
 
 \[
 \boxed{c(a)\le f(a)\le c(a)+D.}
 \]
 
-- Bộ đếm c không thể **lớn hơn** tần suất thật.
-- Mỗi lượt giảm có thể làm "mất" nhiều nhất một lần xuất hiện của một khóa cụ thể.
-- Nếu a **không còn** trong bảng, `c(a)=0`, nên `f(a)\le D\le N/k`; do đó không thể là phần tử xuất hiện **hơn** N/k lần.
+- Counter c cannot **exceed** true frequency.
+- Each decrement round can "lose" at most one occurrence of a given key.
+- If a is **absent** from the table, `c(a)=0`, so `f(a)\le D\le N/k`; hence it cannot appear **more than** N/k times.
 
-Trong ví dụ, c(2)=3, D=3:
+In the example, c(2)=3, D=3:
 
 \[
 3\le f(2)\le6.
 \]
 
-Thực tế `f(2)=6`, chạm cận trên.
+In reality `f(2)=6`, touching the upper bound.
 
-### 6.5. Vì sao không thể xác minh chính xác trong đúng một lượt với k−1 bộ đếm?
+### 6.5. Why Cannot Exact Verification Happen in Strictly One Pass with k−1 Counters?
 
-Misra–Gries cố ý bỏ bớt thông tin khi giảm đồng loạt. Do đó bộ đếm phần dư không đủ để khôi phục mọi tần suất thật.
+Misra–Gries intentionally discards information during batch decrements. Thus residual counters cannot reconstruct every true frequency.
 
-Nếu **nguồn có thể đọc lại**, sau lượt đầu ta có tối đa k−1 ứng viên; lượt thứ hai chỉ đếm chính xác các ứng viên này. Nhưng đó là **hai lượt**, không còn là ràng buộc nghiêm ngặt "một lượt".
+If **the source can be re-read**, after the first pass we have at most k−1 candidates; a second pass counts only those candidates exactly. That, however, is **two passes**, no longer the strict "single-pass" constraint.
 
-Nếu **không thể đọc lại**, có thể:
+If **the source cannot be re-read**, we can:
 
-- Chấp nhận tập ứng viên với bảo đảm không bỏ sót.
-- Dùng cận `c≤f≤c+D`.
-- Kết hợp một sketch xấp xỉ như Count-Min để ước lượng tần suất.
-- Thiết kế pipeline khác hoặc lưu thêm dữ liệu tùy yêu cầu sai số.
+- Accept the candidate set with the no-miss guarantee.
+- Use the bound `c≤f≤c+D`.
+- Pair with an approximate sketch like Count-Min to estimate frequencies.
+- Design a different pipeline or store more data depending on error tolerances.
 
-Không được báo bộ đếm Misra–Gries như "frequency exact".
+Never report Misra–Gries counters as "exact frequency."
 
-### 6.6. Độ phức tạp
+### 6.6. Complexity
 
-- Bộ nhớ: O(k) khóa và bộ đếm, thực tế tối đa k−1 khóa.
-- Một cập nhật thường: tra bảng và tăng/thêm O(1) kỳ vọng với hash map.
-- Một lượt giảm toàn bộ: O(k).
-- Vì mỗi lượt giảm triệt tiêu k lần xuất hiện khác nhau, D≤N/k, tổng công việc giảm là O(kD)=O(N).
-- Với hash map có chi phí kỳ vọng O(1), **tổng thời gian O(N) kỳ vọng**, tức O(1) **khấu hao** mỗi quan sát.
-- Nếu yêu cầu giới hạn thời gian xấu nhất cho mỗi sự kiện, bản giản đơn có bước giảm O(k), cần kiến trúc khác hoặc kỹ thuật tối ưu.
+- Memory: O(k) keys and counters, specifically at most k−1 keys.
+- A normal update: table lookup and increment/insert in O(1) expected with a hash map.
+- One full decrement round: O(k).
+- Because each decrement round cancels k distinct occurrences, D≤N/k, total decrement work is O(kD)=O(N).
+- With a hash map having O(1) expected cost, **total time is O(N) expected**, i.e., O(1) **amortized** per observation.
+- If a strict worst-case time bound per event is required, the simple version has an O(k) decrement step, calling for a different architecture or optimization.
 
-Về **bit memory**, mỗi bộ đếm có thể cần O(log N) bit và khóa cũng tốn không gian biểu diễn. Vì vậy O(k) chỉ là cách nói theo số bộ đếm và từ máy cố định.
+Regarding **bit memory**, each counter may need O(log N) bits and keys also require representation space. Thus O(k) refers to counter count and fixed-size machine words.
 
 ---
 
-## 7. Heavy hitters khác top-k chính xác
+## 7. Heavy Hitters Differ from Exact Top-k
 
-Hai bài toán dễ bị đánh đồng:
+Two problems are easily conflated:
 
-**Heavy hitters theo ngưỡng:** trả tất cả khóa có tần suất lớn hơn N/k. Số khóa thật sự vượt ngưỡng này tối đa k−1, vì nếu có k khóa mỗi khóa lớn hơn N/k thì tổng vượt N.
+**Threshold heavy hitters:** return all keys with frequency greater than N/k. At most k−1 keys can truly exceed this threshold, since k keys each exceeding N/k would sum to more than N.
 
-**Top-k chính xác:** xếp hạng k khóa có tần suất cao nhất và tần suất chính xác của chúng, xử lý cả trường hợp hòa.
+**Exact top-k:** rank the k highest-frequency keys and their exact frequencies, including tie handling.
 
-Misra–Gries dùng k−1 bộ đếm và bảo đảm chứa **mọi khóa vượt N/k**, nhưng không bảo đảm:
+Misra–Gries uses k−1 counters and guarantees containing **every key exceeding N/k**, yet does not guarantee:
 
-- Tập ứng viên là top-(k−1) chính xác.
-- Cột đếm còn lại là tần suất thật.
-- Thứ tự của các ứng viên theo bộ đếm phần dư luôn trùng thứ tự tần suất thật.
-- Không có ứng viên nào ở dưới ngưỡng.
+- The candidate set is the exact top-(k−1).
+- Residual counts are true frequencies.
+- Candidate ordering by residual counter always matches true frequency ordering.
+- No candidates fall below the threshold.
 
-Nếu đề bài yêu cầu top-k chính xác trên miền khóa lớn, phải phân tích giới hạn bộ nhớ và phương án bổ sung; không được thay mục tiêu mà không nói rõ.
+If the problem asks for exact top-k over a large key domain, memory limits and supplemental methods must be analyzed; do not silently swap the objective.
 
-### 7.1. Dấu ">" là nghiêm ngặt
+### 7.1. The ">" Sign Is Strict
 
-Bảo đảm Misra–Gries là:
+The Misra–Gries guarantee is:
 
 \[
 f(a)>\frac Nk.
 \]
 
-Không được tự đổi thành:
+Do not alter it to:
 
 \[
 f(a)\ge\frac Nk.
 \]
 
-Một khóa có tần suất **đúng bằng** N/k có thể không còn trong bảng cuối cùng.
+A key with frequency **exactly equal to** N/k might not remain in the final table.
 
-### 7.2. N và k ảnh hưởng bộ nhớ thế nào?
+### 7.2. How Do N and k Affect Memory?
 
-Với một tỉ lệ ngưỡng `\phi`, thường chọn:
+For a threshold fraction `\phi`, one typically picks:
 
 \[
 k\approx\frac1\phi.
 \]
 
-Đổi lại, số bộ đếm tăng xấp xỉ O(1/φ). Ngưỡng thấp hơn giúp bắt nhiều khóa ít phổ biến hơn nhưng tốn bộ nhớ nhiều hơn.
+In return, counter count scales roughly as O(1/φ). A lower threshold catches less frequent keys at the cost of more memory.
 
 ---
 
-## 8. Count-Min Sketch: đánh đổi tính chính xác lấy bộ nhớ
+## 8. Count-Min Sketch: Trading Accuracy for Memory
 
-Khi muốn trả lời ước lượng số lần xuất hiện của nhiều khóa, không thể lưu bản đồ tần suất exact của mọi khóa nếu miền khóa khổng lồ và RAM nhỏ.
+When estimating occurrence counts for many keys, storing an exact frequency map for all keys is impossible if the key domain is huge and RAM is small.
 
-**Count-Min Sketch (CMS)** dùng một bảng bộ đếm:
+**Count-Min Sketch (CMS)** uses a counter table:
 
 \[
 d\times w
 \]
 
-và d hàm hash đưa khóa vào w cột ở mỗi hàng.
+and d hash functions mapping keys to w columns in each row.
 
-Với sự kiện khóa x trong luồng chỉ tăng:
+For an event with key x in an increment-only stream:
 
 \[
 table[r][h_r(x)]\leftarrow
 table[r][h_r(x)]+1
 \]
 
-với từng hàng r.
+for each row r.
 
-Khi hỏi tần suất ước lượng của x:
+When querying the estimated frequency of x:
 
 \[
 \boxed{\hat f(x)=\min_r table[r][h_r(x)].}
 \]
 
-### 8.1. Vì sao kết quả thường lớn hơn hoặc bằng tần suất thật?
+### 8.1. Why Is the Result Usually Greater Than or Equal to True Frequency?
 
-Với cập nhật không âm, mỗi ô đếm tất cả sự kiện có hash vào ô đó. Nó chứa số lần xuất hiện của x **cộng các khóa va chạm**.
+With nonnegative updates, each cell counts all events hashing to that cell. It holds x's occurrences **plus colliding keys**.
 
-Vì vậy trong số học chính xác và không có overflow:
+Therefore, in exact arithmetic without overflow:
 
 \[
 \boxed{\hat f(x)\ge f(x)}.
 \]
 
-CMS có xu hướng **đếm dư**, không đếm thiếu, trong mô hình insert-only với cập nhật dương.
+CMS tends to **overestimate**, never underestimate, in the insert-only model with positive updates.
 
-### 8.2. Bảo đảm xác suất thường dùng
+### 8.2. Common Probabilistic Guarantee
 
-Với lựa chọn độ rộng cỡ:
+Choosing width around:
 
 \[
 w=\left\lceil\frac e\varepsilon\right\rceil
 \]
 
-và độ sâu cỡ:
+and depth around:
 
 \[
 d=\left\lceil\ln\frac1\delta\right\rceil,
 \]
 
-cùng họ hash độc lập/pairwise-independent phù hợp, có thể thiết lập với **một khóa truy vấn cố định**:
+with a suitable independent/pairwise-independent hash family, one can establish for **a fixed query key**:
 
 \[
 \Pr\left[
@@ -713,124 +713,124 @@ f(x)\le\hat f(x)\le f(x)+\varepsilon N
 \right]\ge1-\delta.
 \]
 
-Đây là **bảo đảm xác suất có giả thiết về hash**, không phải kết luận đúng chắc chắn với bất kỳ hàm `hashCode()` nào. Nếu hỏi đồng thời rất nhiều khóa, muốn bảo đảm đồng thời cần điều chỉnh xác suất bằng kỹ thuật như union bound và giả thiết liên quan.
+This is a **probabilistic guarantee assuming hash properties**, not a certainty for an arbitrary `hashCode()`. If querying many keys simultaneously, achieving a simultaneous guarantee requires probability adjustment such as a union bound and corresponding assumptions.
 
-### 8.3. Bộ nhớ và thời gian
+### 8.3. Memory and Time
 
-- Dùng O(wd) bộ đếm.
-- Mỗi sự kiện cập nhật d hàng.
-- Mỗi query tính minimum trên d ô.
+- Uses O(wd) counters.
+- Each event updates d rows.
+- Each query takes the minimum over d cells.
 
-Nếu hệ thống chỉ có bộ nhớ nhất định, ta chọn ε,δ sao cho bảng vừa RAM. Nhưng mỗi bộ đếm vẫn có giới hạn biểu diễn; cần xử lý overflow.
+If the system has a fixed memory budget, we choose ε, δ so the table fits in RAM. Each counter still has a representation limit; overflow must be handled.
 
-### 8.4. Khi nào CMS không thay thế Misra–Gries?
+### 8.4. When Does CMS Not Replace Misra–Gries?
 
-CMS cho **ước lượng tần suất khi đã biết khóa x cần hỏi**, không tự sinh danh sách tất cả khóa thường gặp nếu không có cơ chế tìm ứng viên.
+CMS gives a **frequency estimate when query key x is already known**; it does not enumerate all frequent keys without a candidate mechanism.
 
-Misra–Gries làm tốt việc **sinh một tập ứng viên nhỏ**. Hai cách có thể kết hợp: Misra–Gries cho ứng viên, CMS cho ước lượng tần suất, chấp nhận sai số xác suất.
+Misra–Gries excels at **producing a small candidate set**. Both can be combined: Misra–Gries for candidates, CMS for frequency estimation, accepting probabilistic error.
 
-**Cẩn thận:** với luồng có cập nhật âm/xóa, tính chất "CMS chỉ đếm dư" như trên không tự giữ nguyên; phải dùng mô hình/cấu trúc được thiết kế cho cập nhật tương ứng.
+**Caution:** on streams with negative updates/deletions, the "CMS only overestimates" property does not automatically persist; appropriate models/structures for those updates must be used.
 
 ---
 
-## 9. Distinct count và HyperLogLog
+## 9. Distinct Count and HyperLogLog
 
-Bài toán **đếm số khóa phân biệt** (*distinct count*) yêu cầu:
+The **distinct count** problem asks for:
 
 \[
 F_0=|\{a_1,\ldots,a_N\}|.
 \]
 
-Nếu lưu một `HashSet` chứa mọi khóa, kết quả exact nhưng bộ nhớ:
+Storing a `HashSet` of every key gives exact results, yet requires memory:
 
 \[
 O(F_0)
 \]
 
-khóa, có thể lớn gần bằng N.
+keys, which can approach N.
 
-**HyperLogLog (HLL)** là ví dụ sketch dùng các giá trị hash, chia thành nhiều thanh ghi, theo dõi thông tin về số bit 0 đầu tiên (hoặc cấu trúc tương đương) và dùng công thức hiệu chỉnh để **ước lượng** số distinct.
+**HyperLogLog (HLL)** is an example sketch using hash values, partitioned into registers, tracking information about leading zero bits (or equivalent structure) and applying a corrected estimator to **approximate** distinct count.
 
-### 9.1. Tính chất quan trọng
+### 9.1. Key Properties
 
-- Không cần giữ danh sách toàn bộ khóa.
-- Bộ nhớ phụ thuộc **số thanh ghi** và số bit mỗi thanh ghi.
-- Trong mô hình hash đủ đều và các giả thiết thích hợp, sai số tương đối chuẩn của HLL thường xấp xỉ:
+- No need to keep the full key list.
+- Memory depends on **register count** and bits per register.
+- Under suitably uniform hashing and appropriate assumptions, HLL's standard relative error is roughly:
   \[
   \boxed{\frac{1.04}{\sqrt m}}
   \]
-  với m là số thanh ghi.
-- Đây là độ lệch chuẩn tương đối điển hình của ước lượng, **không phải cận sai số tuyệt đối đảm bảo cho mọi luồng**.
-- Với cardinality rất nhỏ, rất lớn hoặc hash có va chạm, các phiên bản HLL cần cơ chế hiệu chỉnh phù hợp.
+  where m is the number of registers.
+- This is the typical relative standard deviation of the estimator, **not a guaranteed worst-case absolute error bound for every stream**.
+- At very small or huge cardinalities, or under hash collisions, HLL implementations need appropriate correction mechanisms.
 
-### 9.2. Vì sao đếm distinct exact cần bộ nhớ lớn trong tổng quát?
+### 9.2. Why Does Exact Distinct Counting Require Large Memory in General?
 
-Giả sử miền khóa có U phần tử. Một thuật toán một lượt deterministic cần trả **đúng số distinct** sau bất kỳ tiền tố và mọi đoạn nối tiếp.
+Suppose the key domain has U elements. A deterministic single-pass algorithm must return the **exact distinct count** after any prefix and any continuation.
 
-Có:
+There are:
 
 \[
 2^U
 \]
 
-tập con khả dĩ S của miền khóa.
+possible subsets S of the key domain.
 
-Nếu hai tập con khác nhau S,T dẫn đến **cùng trạng thái**, sẽ có mâu thuẫn:
+If two distinct subsets S, T lead to **the same state**, a contradiction follows:
 
-- Nếu |S|≠|T|, bộ giải đã phải trả hai số khác nhau ngay lúc đó.
-- Nếu |S|=|T| nhưng S≠T, chọn một khóa a∈S\T. Nối thêm a: số distinct của S **không đổi**, còn của T **tăng 1**. Hai trạng thái giống nhau sẽ không thể trả hai kết quả khác nhau.
+- If |S|≠|T|, the solver would already have to output two different numbers right then.
+- If |S|=|T| yet S≠T, pick a key a∈S\T. Appending a leaves S's distinct count **unchanged** while increasing T's **by 1**. Two identical states cannot return two different answers.
 
-Vậy các tập con phải tương ứng trạng thái khác nhau. Cần ít nhất:
+Thus distinct subsets must map to distinct states. At least:
 
 \[
-\log_2(2^U)=\boxed{U\text{ bit}}
+\log_2(2^U)=\boxed{U\text{ bits}}
 \]
 
-trong mô hình tổng quát này.
+are needed in this general model.
 
-Kết quả giải thích tại sao muốn bộ nhớ rất nhỏ so với U, ta thường phải **cho phép xấp xỉ hoặc thay đổi yêu cầu**.
+This explains why achieving memory much smaller than U generally requires **allowing approximation or changing the requirement**.
 
-### 9.3. Exact median cũng khó
+### 9.3. Exact Median Is Also Hard
 
-Median chính xác của luồng có thứ tự bất kỳ và miền giá trị rộng thường cần giữ nhiều thông tin hơn vài bộ đếm. Các thuật toán exact median online có thể dùng cấu trúc hai heap, nhưng bộ nhớ tổng quát có thể tăng **O(N)** phần tử.
+Exact median of an arbitrarily ordered stream over a wide value domain generally requires retaining more information than a few counters. Online exact median algorithms can use a two-heap structure, yet general memory can grow to **O(N)** elements.
 
-Có các thuật toán **xấp xỉ quantile** theo luồng với lượng bộ nhớ nhỏ hơn N, nhưng phải phát biểu rõ sai số theo **rank** hoặc giá trị, không tự gọi kết quả là median exact.
+There exist streaming **approximate quantile** algorithms using less than N memory, but error must be stated in terms of **rank** or value, never labeling the result an exact median.
 
 ---
 
-## 10. Bloom filter: một truy vấn khác
+## 10. Bloom Filter: A Different Query
 
-Bloom filter là cấu trúc bit và nhiều hàm hash để hỏi:
+A Bloom filter uses a bit array and multiple hash functions to answer:
 
-> Khóa x **có thể đã xuất hiện** hay **chắc chắn chưa xuất hiện**?
+> **Might** key x have appeared, or has it **definitely not** appeared?
 
-Với insertion-only Bloom filter chuẩn, giả sử hash được thực hiện đúng, không xóa bit:
+In a standard insertion-only Bloom filter, assuming properly implemented hashes and no bit clearing:
 
-- Nếu kết quả "chưa từng xuất hiện", đó là một kết luận **không có false negative**.
-- Nếu kết quả "có thể đã xuất hiện", có thể là **false positive** vì hash collision.
+- If the result is "never appeared," that conclusion has **no false negatives**.
+- If the result is "might have appeared," it could be a **false positive** due to hash collisions.
 
-Bloom filter **không trả tần suất**, không trả số distinct chính xác và không thay thế reservoir.
+A Bloom filter **does not return frequencies**, does not return exact distinct counts, and does not replace reservoir sampling.
 
-Nếu có yêu cầu **xóa**, một Bloom filter bit chuẩn có thể bị sai (xóa bit làm mất bằng chứng của khóa khác cùng hash). Cần biến thể như counting Bloom filter, đi kèm giới hạn và bảo đảm riêng.
+If **deletions** are required, a standard bit Bloom filter can break (clearing a bit erases evidence of another colliding key). Variants like counting Bloom filters are needed, with their own bounds and guarantees.
 
-### 10.1. Chọn đúng công cụ
+### 10.1. Choosing the Right Tool
 
-| Câu hỏi | Công cụ tiêu biểu | Kết quả |
+| Query | Typical tool | Output |
 | --- | --- | --- |
-| Mean và variance | Welford | Một trạng thái thống kê |
-| Mẫu k sự kiện | Reservoir sampling | Mẫu ngẫu nhiên vị trí |
-| Ứng viên `f>N/k` | Misra–Gries | Không bỏ sót heavy hitter theo ngưỡng |
-| Ước lượng tần suất khóa x | Count-Min Sketch | Cận trên và sai số xác suất |
-| Ước lượng số distinct | HyperLogLog | Ước lượng với sai số thống kê |
-| Khóa có thể đã thấy? | Bloom filter | Có thể đã thấy / chắc chắn chưa thấy |
+| Mean and variance | Welford | Statistical summary state |
+| Sample of k events | Reservoir sampling | Random position sample |
+| Candidates `f>N/k` | Misra–Gries | No missed threshold heavy hitters |
+| Frequency estimate of key x | Count-Min Sketch | Upper-biased estimate with probabilistic error |
+| Approximate distinct count | HyperLogLog | Estimate with statistical error |
+| Key might have been seen? | Bloom filter | Maybe seen / definitely not seen |
 
-Không phải mọi công cụ đều giải cùng một bài toán. Trong một pipeline, nhiều sketch có thể được cập nhật **đồng thời trong một lượt đọc**.
+Not every tool solves the same problem. Within one pipeline, multiple sketches can be updated **simultaneously in a single pass**.
 
 ---
 
-## 11. Một lượt không có nghĩa chỉ một phép tính
+## 11. Single-Pass Does Not Mean Only One Computation
 
-Một bản ghi đến có thể được gửi qua nhiều bộ cập nhật:
+Each incoming record can be fed to multiple updaters:
 
 ```text
                       +--> Welford (count/min/max/mean/variance)
@@ -840,48 +840,48 @@ InputStream --> parse +--> Misra-Gries (heavy hitter candidates)
                       +--> Reservoir (random sample)
 ```
 
-Dù có ba bộ xử lý, mỗi số đầu vào chỉ được **đọc một lần**. Trạng thái lưu là tổng bộ nhớ các bộ xử lý:
+Even with three processors, each input number is **read only once**. Stored state is the sum of the processors' memory:
 
 \[
 O(1)+O(k_1)+O(k_2),
 \]
 
-không phải O(N).
+not O(N).
 
-Nhưng nếu dùng cùng ký hiệu k cho cả Misra–Gries và reservoir, cần nhớ:
+However, if the same symbol k is used for both Misra–Gries and reservoir, remember:
 
-- Misra–Gries với tham số k giữ **tối đa k−1** khóa.
-- Reservoir với tham số k giữ **tối đa k** vị trí.
+- Misra–Gries with parameter k keeps **at most k−1** keys.
+- Reservoir with parameter k keeps **at most k** positions.
 
-Đây là hai ý nghĩa tham số khác nhau, dù đều dùng O(k) bộ nhớ.
+These are two different parameter meanings, even though both use O(k) memory.
 
-### 11.1. Xử lý lỗi ngay trên luồng
+### 11.1. Handling Errors Directly on the Stream
 
-Trong hệ thống thật, một bản ghi sai định dạng có thể xuất hiện sau hàng triệu bản ghi hợp lệ. Khi không lưu nguồn để đọc lại, ta không thể "rollback" các bộ thống kê chỉ bằng cách quay đầu vào.
+In real systems, a malformed record can appear after millions of valid records. Without storing the source for replay, we cannot "roll back" statistics simply by rewinding the input.
 
-Chương trình nên có chính sách rõ: từ chối luồng khi gặp token lỗi, bỏ qua bản ghi kèm bộ đếm lỗi, hoặc đưa lỗi sang dead-letter queue. Không được âm thầm ép token lỗi thành 0 vì như vậy làm sai thống kê.
+A program should have an explicit policy: reject the stream on a bad token, skip the record while incrementing an error counter, or route errors to a dead-letter queue. Never silently coerce a malformed token to 0, as that corrupts statistics.
 
-### 11.2. Phân biệt bộ nhớ input với bộ nhớ thuật toán
+### 11.2. Distinguishing Input Memory from Algorithm Memory
 
-Một mã đọc từng dòng bằng `BufferedReader.readLine()` không giữ **mọi dòng**, nhưng vẫn có thể tạo một `String` dài bằng **độ dài dòng lớn nhất**. Nếu nguồn không tin cậy gửi một dòng dài hàng GB, bộ nhớ có thể tăng ngoài ý muốn.
+Code reading line by line with `BufferedReader.readLine()` does not hold **all lines**, yet can still allocate a `String` as long as **the longest line**. If an untrusted source sends a gigabyte-long line, memory can spike unexpectedly.
 
-Demo Java bên dưới dùng **bộ đệm byte cố định 8192 byte** và **token tối đa 20 ký tự ASCII** cho số nguyên long. Do đó phần parser cũng không tích lũy một dòng không giới hạn.
+The Java demo below uses a **fixed 8192-byte buffer** and a **maximum 20-ASCII-character token** for `long` integers. Hence the parser itself never accumulates an unbounded line.
 
 ---
 
-## 12. Java 17+: chương trình hoàn chỉnh một lượt, RAM có giới hạn
+## 12. Java 17+: Complete Single-Pass, Bounded-RAM Program
 
-Chương trình **`OnePassBoundedMemoryDemo.java`** thực hiện ba công việc trên **cùng một lượt đọc**:
+The program **`OnePassBoundedMemoryDemo.java`** performs three tasks on **the same single pass**:
 
-1. **OnlineMoments:** cập nhật số lượng, min, max, trung bình, phương sai tổng thể/mẫu qua Welford.
-2. **MisraGries:** với k=3, giữ tối đa hai bộ đếm ứng viên, đếm số vòng giảm đồng loạt.
-3. **ReservoirSampler:** lấy mẫu tối đa ba vị trí qua `SplittableRandom.nextLong(bound)`.
+1. **`OnlineMoments`:** updates count, min, max, mean, population/sample variance via Welford.
+2. **`MisraGries`:** with k=3, maintains at most two candidate counters, counting batch decrement rounds.
+3. **`ReservoirSampler`:** samples at most three positions via `SplittableRandom.nextLong(bound)`.
 
-Đầu vào là các số nguyên thập phân có dấu nằm trong `long`, tách bằng **khoảng trắng ASCII**, newline hoặc tab. Parser chấp nhận token tối đa 20 ký tự và **từ chối** token sai/ngoài phạm vi `long`; không phải parser CSV.
+Inputs are signed decimal integers fitting in `long`, separated by **ASCII whitespace**, newline, or tab. The parser accepts tokens up to 20 characters and **rejects** malformed or out-of-`long`-range tokens; it is not a CSV parser.
 
-Nếu chạy không có tham số, chương trình dùng bộ dữ liệu demo ngắn để có đầu ra xác định. Nếu chạy `--stdin`, nó đọc luồng thật từ `System.in` tới EOF. Nội dung **mẫu reservoir** được chọn ngẫu nhiên nên không in trực tiếp trong stdout cố định; chương trình chỉ in số phần tử đã thấy và kích thước mẫu.
+Run with no arguments, the program uses a short demo dataset for deterministic output. Run with `--stdin`, it reads a real stream from `System.in` until EOF. The **reservoir sample** contents are chosen randomly and thus not printed directly in fixed stdout; the program prints only seen count and sample size.
 
-### 12.1. Mã Java 17
+### 12.1. Java 17 Code
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -1219,16 +1219,16 @@ public final class OnePassBoundedMemoryDemo {
 }
 ```
 
-### 12.2. Biên dịch và chạy
+### 12.2. Compiling and Running
 
-Với JDK 17+:
+With JDK 17+:
 
 ```bash
 javac OnePassBoundedMemoryDemo.java
 java OnePassBoundedMemoryDemo
 ```
 
-**Stdout của chế độ demo mặc định:**
+**Stdout of the default demo mode:**
 
 ```text
 Records: 12
@@ -1243,38 +1243,38 @@ Reservoir seen: 12
 Reservoir sample size: 3
 ```
 
-Chế độ đọc một luồng thật qua đầu vào chuẩn:
+Mode reading a real stream via standard input:
 
 ```bash
 java OnePassBoundedMemoryDemo --stdin
 ```
 
-Sau đó nhập các số nguyên tách bằng khoảng trắng hoặc xuống dòng, rồi gửi EOF theo hệ điều hành/terminal của bạn. Có thể chuyển hướng từ một tệp số nguyên phù hợp mà không làm chương trình nạp toàn bộ tệp.
+Then enter integers separated by spaces or newlines, and send EOF according to your OS/terminal. You can redirect from a suitable integer file without the program loading the entire file.
 
-### 12.3. Giải thích phần input parser
+### 12.3. Explaining the Input Parser
 
-`LongTokenReader` dùng mảng byte:
+`LongTokenReader` uses a byte array:
 
 ```java
 private final byte[] buffer = new byte[8192];
 ```
 
-và đọc từng byte theo nhu cầu. Một token tối đa **20 ký tự ASCII**, đủ cho số long có dấu dạng thập phân như:
+and reads byte by byte as needed. A token is at most **20 ASCII characters**, enough for signed decimal `long` values such as:
 
 ```text
 -9223372036854775808
 9223372036854775807
 ```
 
-Mọi token dài hơn giới hạn hoặc không parse được sẽ gây `IllegalArgumentException`. Không giữ tất cả các dòng, không giữ một dòng dài không giới hạn.
+Any token longer than the limit or unparseable throws `IllegalArgumentException`. It does not retain all lines and does not retain an unboundedly long line.
 
-Giới hạn **20 ký tự** là **hợp đồng parser của demo**, không phải nói rằng mọi biểu diễn có nhiều số 0 đầu đều bị Java từ chối; demo chủ ý từ chối token quá dài để giữ giới hạn bộ nhớ.
+The **20-character** limit is **the demo's parser contract**, not a claim that Java rejects representations with many leading zeros; the demo intentionally rejects overly long tokens to preserve bounded memory.
 
-### 12.4. Welford trong Java
+### 12.4. Welford in Java
 
-`OnlineMoments` lưu `count,minimum,maximum,mean,m2`. Các trường min/max chỉ có nghĩa khi count≥1.
+`OnlineMoments` stores `count,minimum,maximum,mean,m2`. The min/max fields are meaningful only when count≥1.
 
-Khi giá trị mới đến:
+When a new value arrives:
 
 ```java
 double delta = value - mean;
@@ -1283,19 +1283,19 @@ double deltaAfter = value - mean;
 m2 += delta * deltaAfter;
 ```
 
-Không giữ một danh sách tất cả `value`, không gọi `sort`. Phương sai mẫu chỉ có nghĩa khi count≥2.
+It keeps no list of all `value` entries and never calls `sort`. Sample variance is meaningful only when count≥2.
 
-### 12.5. Misra–Gries trong Java
+### 12.5. Misra–Gries in Java
 
-Bảng `LinkedHashMap<Long,Long>` chứa tối đa k−1 khóa. Khi đã đầy và gặp khóa mới, dùng `Iterator` để giảm các bộ đếm và xóa phần tử về 0 một cách hợp lệ trong Java; không sửa cấu trúc map bằng `remove` trực tiếp trong vòng for-each không an toàn.
+The `LinkedHashMap<Long,Long>` table holds at most k−1 keys. When full and a new key arrives, it uses `Iterator` to decrement counters and remove entries reaching 0 safely in Java; do not structurally modify the map via `remove` directly inside an unsafe for-each loop.
 
-Khi in, chuyển sang `TreeMap` để kết quả ứng viên được **sắp theo khóa**, giúp stdout xác định. Việc tạo `TreeMap` chỉ chứa tối đa k−1 ứng viên, không tạo cấu trúc kích thước N.
+When printing, it converts to a `TreeMap` so candidate output is **sorted by key**, making stdout deterministic. Creating the `TreeMap` holds at most k−1 candidates, never creating an N-sized structure.
 
-Đầu ra `{2=3}` là **bộ đếm phần dư**. Không được đọc thành "2 xuất hiện ba lần". Trong fixture, tần suất thật của 2 là 6.
+The output `{2=3}` is a **residual counter**. Do not read it as "2 appeared three times." In the fixture, the true frequency of 2 is 6.
 
-### 12.6. Reservoir trong Java
+### 12.6. Reservoir in Java
 
-Với mỗi sự kiện t>k:
+For each event t>k:
 
 ```java
 long index = random.nextLong(seen);
@@ -1304,232 +1304,232 @@ if (index < capacity) {
 }
 ```
 
-`SplittableRandom.nextLong(seen)` tạo chỉ số từ 0 đến seen−1, không bao gồm seen. Ép `index` sang int chỉ được thực hiện sau khi `index<capacity`; capacity là int nên index phù hợp.
+`SplittableRandom.nextLong(seen)` generates an index from 0 to seen−1, excluding `seen`. Casting `index` to `int` happens only after `index<capacity`; `capacity` is `int`, so the index fits.
 
-Dùng seed cố định để dễ tái hiện trong bài kiểm thử. Stdout không in những giá trị được chọn nên không phụ thuộc việc một PRNG cụ thể chọn ô nào ở mỗi bước.
+A fixed seed is used for test reproducibility. Stdout does not print chosen values, so it does not depend on which slots a specific PRNG picks at each step.
 
-### 12.7. Chi phí bộ nhớ của cả chương trình
+### 12.7. Memory Cost of the Whole Program
 
-Sau khi parser có buffer cố định:
+Beyond the parser's fixed buffer:
 
-- Welford: O(1) từ máy.
-- Misra–Gries k=3: tối đa **2 khóa và bộ đếm**.
-- Reservoir k=3: tối đa **3 giá trị**.
-- Parser: 8192 byte và token dài tối đa 20 ký tự.
-- Các biến điều khiển và map wrapper: hằng số trong fixture.
+- Welford: O(1) machine words.
+- Misra–Gries k=3: at most **2 keys and counters**.
+- Reservoir k=3: at most **3 values**.
+- Parser: 8192 bytes and tokens up to 20 characters.
+- Control variables and map wrappers: constant in the fixture.
 
-Theo cách mở rộng tham số, tổng trạng thái:
+As parameters scale, total state is:
 
 \[
 \boxed{O(k_{\mathrm{MG}}+k_{\mathrm{reservoir}})}
 \]
 
-từ máy và đối tượng cần giữ, **độc lập với số lượng N quan sát**, khi N còn nằm trong giới hạn của bộ đếm `long`.
+machine words and retained objects, **independent of observation count N**, while N stays within the `long` counter limit.
 
-Dù vậy, chương trình dùng đối tượng Java, hash map và máy ảo có overhead; "O(k)" là cận tăng trưởng, không phải tuyên bố số byte luôn đúng một con số cố định.
+Still, the program uses Java objects, a hash map, and the JVM with their overheads; "O(k)" is a growth bound, not a claim that byte usage is always one fixed number.
 
-### 12.8. Các giới hạn của demo
+### 12.8. Demo Limitations
 
-1. Đầu vào phải là các số nguyên `long` được mã hóa theo chữ số ASCII, phân cách bằng whitespace ASCII. Không hỗ trợ trực tiếp CSV có dấu phẩy.
-2. Count dùng `long` và báo overflow qua `Math.addExact`.
-3. Mean, M2, phương sai dùng `double`; với số nguyên lớn hơn khoảng chính xác của double hoặc luồng cực dài, kết quả chỉ là **xấp xỉ số học**, không là phân số exact.
-4. Hash map có chi phí tra cứu O(1) **kỳ vọng**, không phải cam kết worst-case O(1) cho mọi đầu vào/khóa.
-5. Reservoir dùng PRNG không dùng cho yêu cầu bảo mật.
-6. Các counter Misra–Gries **không** là tần suất thật; cần lượt thứ hai hoặc phương pháp khác nếu muốn xác minh exact.
-7. Nếu luồng rỗng, chương trình in `Records: 0` và thông báo không có thống kê thay vì giả tạo mean=0.
+1. Input must be `long` integers encoded as ASCII digits separated by ASCII whitespace. Comma-separated CSV is not supported directly.
+2. Count uses `long` and detects overflow via `Math.addExact`.
+3. Mean, M2, and variance use `double`; for integers exceeding double's exact range or extremely long streams, results are **numeric approximations**, not exact fractions.
+4. Hash map lookup is O(1) **expected**, not a worst-case O(1) guarantee for all inputs/keys.
+5. Reservoir uses a non-cryptographic PRNG unsuitable for security requirements.
+6. Misra–Gries counters are **not** true frequencies; a second pass or another method is needed for exact verification.
+7. On an empty stream, the program prints `Records: 0` and reports no statistics instead of fabricating `mean=0`.
 
 ---
 
-## 13. Phân tích tổng thể độ phức tạp
+## 13. Overall Complexity Analysis
 
-Gọi N là số giá trị đầu vào, `k_m` là tham số Misra–Gries và `k_r` là dung lượng reservoir.
+Let N be the number of input values, `k_m` the Misra–Gries parameter, and `k_r` the reservoir capacity.
 
-### 13.1. Thời gian
+### 13.1. Time
 
-- Parser đọc tổng số byte đầu vào, chi phí O(B), B là số byte.
-- Welford cập nhật N lần: O(N).
-- Reservoir cập nhật N lần: O(N) kỳ vọng.
-- Misra–Gries: N lần tra bảng kỳ vọng O(1); các vòng giảm đồng loạt có tổng chi phí O(N) khấu hao.
-- Tạo bản sao `TreeMap` để in ứng viên: O(k_m log k_m), chỉ khi kết thúc hoặc lúc cần trả snapshot.
+- Parser reads total input bytes, cost O(B), where B is byte count.
+- Welford updates N times: O(N).
+- Reservoir updates N times: O(N) expected.
+- Misra–Gries: N lookups in O(1) expected; batch decrement rounds total O(N) amortized.
+- Copying into a `TreeMap` to print candidates: O(k_m log k_m), only at the end or when returning a snapshot.
 
-Vì vậy với hash map/PRNG hoạt động theo các giả thiết thông thường:
+Thus under standard hash map/PRNG assumptions:
 
 \[
 \boxed{T=O(B+N+k_m\log k_m)}
 \]
 
-**kỳ vọng / khấu hao**, không phải worst-case cứng cho từng bản ghi.
+**expected / amortized**, not a hard per-record worst case.
 
-Nếu token đều dài O(1) byte và k_m nhỏ, ta thường mô tả tổng chi phí theo N là **O(N)** kỳ vọng.
+If tokens are all O(1) bytes long and k_m is small, total cost in N is usually described as **O(N)** expected.
 
-### 13.2. Bộ nhớ
+### 13.2. Memory
 
-Không kể chính nguồn dữ liệu bên ngoài:
+Excluding the external data source itself:
 
 \[
 \boxed{S=O(k_m+k_r)}
 \]
 
-từ máy, cộng bộ đệm parser cố định. Bộ nhớ thật tính theo bit bao gồm các khóa và các bộ đếm có phạm vi hữu hạn.
+machine words, plus the fixed parser buffer. Actual bit memory includes the keys and bounded-range counters.
 
-Nếu dùng định nghĩa streaming lý thuyết với số phần tử N tăng vô hạn, bộ đếm chính xác yêu cầu O(log N) bit; cách nói O(1) bộ nhớ cho count là theo **số từ máy** với giới hạn số học đã xác định.
+Under the theoretical streaming definition with N growing unboundedly, an exact counter requires O(log N) bits; calling count O(1) memory refers to **machine words** within a defined arithmetic range.
 
-### 13.3. Một lượt có thể song song hóa không?
+### 13.3. Can Single-Pass Be Parallelized?
 
-Các toán tử như đếm, tổng hoặc những thống kê có quy tắc **merge** thích hợp có thể tổng hợp các phân vùng rồi gộp trạng thái. Ví dụ Welford có công thức gộp hai bộ `(n,\mu,M2)`.
+Operators like count, sum, or statistics with suitable **merge** rules can aggregate partitions and combine states. For instance, Welford has a merge formula for two `(n,\mu,M2)` tuples.
 
-Nhưng **không phải mọi trạng thái streaming có thể gộp tùy ý** mà giữ nguyên toàn bộ tính chất. Nếu xử lý phân tán, phải chứng minh riêng phép merge của từng thuật toán và cân nhắc thứ tự, double roundoff và phân phối ngẫu nhiên.
-
----
-
-## 14. Cửa sổ trượt: khi dữ liệu cũ hết hiệu lực
-
-Đến đây các thuật toán trả lời cho **tất cả quan sát từ đầu luồng**. Một yêu cầu khác là:
-
-> Tính tổng/trung bình của **W phần tử mới nhất**.
-
-Đây là bài toán **sliding window**. Khi sự kiện mới đến, một sự kiện cũ **hết hạn**.
-
-### 14.1. Tổng cửa sổ chính xác
-
-Dùng hàng đợi vòng (circular buffer) chứa tối đa W giá trị. Khi thêm x:
-
-1. Nếu chưa đầy, thêm x và cộng vào tổng.
-2. Nếu đã đầy, trừ giá trị cũ nhất khỏi tổng rồi ghi đè bằng x.
-3. Tăng con trỏ vòng.
-
-Chi phí mỗi cập nhật O(1) và bộ nhớ O(W) giá trị. Nếu cần tổng nguyên exact, phải xử lý overflow; nếu dùng double, phép cộng-trừ nhiều lần có thể tích lũy sai số.
-
-Đây **không phải O(1) bộ nhớ độc lập W**. Nó chỉ bị chặn bởi kích thước cửa sổ đã cấu hình.
-
-### 14.2. Có thể trừ ngược Welford không?
-
-Về đại số có các công thức thêm và bỏ mẫu trong các thống kê online; nhưng việc cập nhật chính xác phương sai của cửa sổ yêu cầu biết giá trị **đang hết hạn**, thường phải giữ hàng đợi hoặc nhận thông tin ấy từ hệ thống.
-
-Không thể chỉ giữ `count,mean,M2` của tất cả dữ liệu cũ rồi tự biết giá trị cần bỏ khi một sự kiện hết hạn mà không có thông tin bổ sung.
-
-### 14.3. Reservoir và Misra–Gries trên cửa sổ
-
-Reservoir sampling cơ bản được chứng minh cho **toàn bộ tiền tố**. Nó không tự động trở thành mẫu đều của W phần tử mới nhất khi các phần tử cũ rời cửa sổ.
-
-Misra–Gries cơ bản được chứng minh cho **luồng append-only** từ đầu; không tự cho tập heavy hitter chính xác theo cửa sổ có xóa dữ liệu.
-
-Với cửa sổ, cần dùng thuật toán chuyên dụng, chia block theo thời gian, exponential histogram hoặc cấu trúc hỗ trợ expiration, với độ phức tạp và bảo đảm được phân tích riêng.
+However, **not every streaming state can be merged arbitrarily** while preserving all properties. For distributed processing, each algorithm's merge operation must be proved separately, accounting for order, double roundoff, and random distributions.
 
 ---
 
-## 15. Tình huống thực tế và lựa chọn giải pháp
+## 14. Sliding Windows: When Old Data Expires
 
-### 15.1. Phân tích log mỗi giây
+So far the algorithms answer over **all observations from the start of the stream**. Another common requirement is:
 
-Hệ thống nhận hàng triệu sự kiện mỗi phút. Mục tiêu: đếm số sự kiện, tính min/max độ trễ, trung bình, phương sai và lấy mẫu một số sự kiện cho điều tra.
+> Compute the sum/mean of the **most recent W elements**.
 
-Chọn:
+This is the **sliding window** problem. As a new event arrives, an old event **expires**.
 
-- Bộ đếm và Welford cho thống kê toàn bộ.
-- Reservoir với k có giới hạn cho mẫu ngẫu nhiên.
-- Không lưu từng bản ghi trong tiến trình nếu đã có hệ thống lưu trữ bên ngoài.
+### 14.1. Exact Window Sum
 
-### 15.2. Top endpoint gây tải
+Use a circular buffer holding at most W values. When adding x:
 
-Luồng là ID endpoint, mục tiêu phát hiện endpoint chiếm tỷ lệ lớn hơn 1%.
+1. If not full, insert x and add to sum.
+2. If full, subtract the oldest value from sum and overwrite it with x.
+3. Advance the circular pointer.
 
-Misra–Gries với k≈100 giữ tối đa 99 ứng viên; mọi endpoint có tần suất **nghiêm ngặt >N/100** sẽ xuất hiện trong bảng cuối.
+Per-update cost is O(1) and memory is O(W) values. If exact integer sum is needed, handle overflow; if using `double`, repeated additions and subtractions can accumulate error.
 
-Nếu cần **tỉ lệ chính xác để cảnh báo hoặc thu phí**, phải xác minh các ứng viên bằng nguồn có thể truy vấn lại hoặc thiết kế thêm bộ đếm/ước lượng sai số thích hợp.
+This is **not O(1) memory independent of W**. It is bounded only by the configured window size.
 
-### 15.3. Thống kê user distinct
+### 14.2. Can Welford Be Subtracted Backwards?
 
-Cần ước lượng số user khác nhau mỗi ngày. HashSet exact có thể tốn RAM. Có thể xem HyperLogLog với sai số thống kê phù hợp, nhưng cần kiểm tra giới hạn riêng về quyền riêng tư/ID người dùng và hash đủ tốt.
+Algebraically, formulas exist for adding and removing samples in online statistics; however, updating window variance accurately requires knowing the **expiring value**, usually requiring a queue or receiving that value from the system.
 
-Không dùng reservoir count để tự suy số distinct exact nếu không có mô hình lấy mẫu và ước lượng được chứng minh.
+One cannot keep only `count,mean,M2` of all past data and know which value to remove upon expiration without extra information.
 
-### 15.4. Phát hiện ID đã từng xuất hiện
+### 14.3. Reservoir and Misra–Gries on Windows
 
-Nếu câu hỏi là "đã thấy khóa này chưa?" và chấp nhận false positive, Bloom filter có thể phù hợp.
+Basic reservoir sampling is proved for the **entire prefix**. It does not automatically become a uniform sample of the most recent W elements as old elements leave the window.
 
-Nếu cần **bằng chứng chắc chắn rằng khóa đã xuất hiện**, Bloom filter câu trả lời "có thể" **không đủ** vì va chạm hash.
+Basic Misra–Gries is proved for **append-only streams** from the beginning; it does not automatically yield exact heavy hitters for a window with expirations.
 
-### 15.5. Bài toán máy tính có ít RAM nhưng tệp nằm trên đĩa
-
-Nếu cho phép **đọc lại tệp**, một số bài có thể giải bằng nhiều lượt với bộ nhớ nhỏ hơn, chẳng hạn lượt một tìm ứng viên rồi lượt hai đếm xác thực.
-
-Nhưng đó **không còn là một lượt**. Cần ghi rõ trade-off giữa bộ nhớ, số lượt, I/O và yêu cầu thời gian.
+For windows, specialized algorithms, time-bucketed blocks, exponential histograms, or expiration-aware structures are required, with separately analyzed complexity and guarantees.
 
 ---
 
-## 16. Những lỗi phổ biến
+## 15. Practical Scenarios and Solution Choices
 
-1. **Gọi `readAllLines` rồi mới dùng một vòng `for`**, không phải mô hình bộ nhớ nhỏ.
-2. **Tích lũy mọi event trong `ArrayList`**, dù chỉ cần mean/min/max.
-3. **Không phân biệt O(1) từ máy với O(1) bit**, quên bộ đếm exact cần log N bit.
-4. **Không xử lý bộ đếm `long` tràn**, N có thể vượt giới hạn.
-5. **Dùng tổng long để tính trung bình mà không kiểm tra tràn**.
-6. **Tính phương sai bằng hiệu hai số lớn gần bằng nhau**, gây cancellation.
-7. **Dùng phương sai mẫu khi n=1**, chia cho 0.
-8. **Tự đặt min=0 khi luồng rỗng**, sai nếu dữ liệu dương/âm.
-9. **Coi Welford dùng double là exact số thực**, quên sai số làm tròn.
-10. **Coi reservoir lấy mẫu đều theo giá trị distinct**, trong khi nó đều theo vị trí sự kiện.
-11. **Dùng `random.nextInt(N)` khi N vượt `int`**, tràn hoặc không biểu diễn được.
-12. **Chọn j trên [0,t] thay vì [0,t−1]**, làm sai xác suất của reservoir.
-13. **Chọn xác suất nhận cố định k/N khi chưa biết N**, không đúng cơ chế reservoir online.
-14. **Không cập nhật seen khi sự kiện bị bỏ khỏi reservoir**, làm sai phân phối.
-15. **In các giá trị mẫu ngẫu nhiên rồi tuyên bố stdout cố định** khi chưa cố định/test PRNG.
-16. **Dùng k bộ đếm cho Misra–Gries rồi phát biểu bảo đảm >N/k không điều chỉnh**, sai hợp đồng.
-17. **Trong Misra–Gries, bảng đầy thì thêm x rồi mới giảm không theo thuật toán đã chứng minh**, dễ tạo k khóa hoặc sai bất biến.
-18. **Đọc bộ đếm phần dư như tần suất thật**, ví dụ 2 còn counter3 nhưng xuất hiện6 lần.
-19. **Coi mọi ứng viên Misra–Gries đều là heavy hitter thật**, không có bảo đảm chiều ngược.
-20. **Đổi ngưỡng >N/k thành ≥N/k**, sai với trường hợp biên.
-21. **Đòi chính xác tần suất heavy hitter trong một lượt chỉ với k−1 counters**, vượt bảo đảm.
-22. **Dùng một lượt thứ hai đếm lại rồi vẫn ghi "single pass"**, không trung thực về số lượt.
-23. **Dùng Map có thời gian lookup luôn worst-case O(1) mà không nêu giả thiết**, bỏ khả năng va chạm.
-24. **Cho rằng Count-Min Sketch không bao giờ có hash collision**, sai.
-25. **Nói CMS có upper-bound xác suất cho mọi khóa cùng lúc mà không điều chỉnh δ**, phát biểu thiếu điều kiện.
-26. **Dùng CMS chỉ tăng cho luồng có xóa rồi vẫn giữ bảo đảm overestimate**, không đúng mô hình.
-27. **Nói HyperLogLog cho số distinct chính xác**, đây là thuật toán ước lượng.
-28. **Đọc 1.04/√m như cận xấu nhất chắc chắn**, thay vì sai số tương đối thống kê.
-29. **Dùng Bloom filter kết quả "có thể" như bằng chứng có thật**, quên false positive.
-30. **Xóa bit của Bloom filter chuẩn khi hủy khóa**, có thể tạo false negative.
-31. **Áp reservoir prefix trực tiếp cho cửa sổ trượt**, bỏ việc phần tử hết hạn.
-32. **Áp Misra–Gries append-only cho turnstile có cập nhật âm**, thiếu chứng minh.
-33. **Gọi median exact dùng O(1) bộ nhớ với dữ liệu tùy ý**, thường không thể theo mô hình tổng quát.
-34. **Không làm rõ miền giá trị và đơn vị bộ nhớ**, so độ phức tạp sai.
-35. **Parser đọc cả dòng không giới hạn**, làm bùng RAM với một bản ghi dài.
-36. **Không tách phần dữ liệu mẫu fixture và chế độ stdin thật**, khiến người học hiểu lầm về streaming.
-37. **Không kiểm thử giá trị lặp rất nhiều hoặc toàn một khóa**, bỏ lỗi nặng của heavy hitter.
-38. **Kiểm thử chỉ bằng random rồi xem đó là chứng minh lý thuyết**, test không thay định lý.
-39. **Không chỉ ra ngưỡng khi k>N hoặc k lớn hơn số khóa**, phân tích ứng viên không rõ.
-40. **Nhầm phần trăm phần tử sampled với độ chính xác của ước lượng bất kỳ**, mỗi mục tiêu cần phân tích sai số riêng.
+### 15.1. Per-Second Log Analysis
+
+A system receives millions of events per minute. Goal: count events, compute min/max latency, mean, variance, and sample some events for investigation.
+
+Choose:
+
+- Counters and Welford for overall statistics.
+- Bounded-k reservoir for random sampling.
+- Do not retain individual records in-process if an external storage system already exists.
+
+### 15.2. Top Heavy-Load Endpoints
+
+Stream consists of endpoint IDs; goal is detecting endpoints exceeding 1% share.
+
+Misra–Gries with k≈100 keeps at most 99 candidates; every endpoint with frequency **strictly >N/100** will appear in the final table.
+
+If **exact ratios are needed for alerting or billing**, verify candidates against a re-queryable source or design appropriate counters/error-bounded estimators.
+
+### 15.3. Distinct User Statistics
+
+Need to estimate distinct users per day. An exact `HashSet` may exhaust RAM. HyperLogLog with suitable statistical error can be considered, subject to privacy/user-ID constraints and adequate hashing.
+
+Do not use a reservoir count to infer exact distinct counts without a proven sampling and estimation model.
+
+### 15.4. Detecting Previously Seen IDs
+
+If the question is "has this key been seen?" and false positives are acceptable, a Bloom filter may fit.
+
+If **certain proof that the key appeared** is required, a Bloom filter's "maybe" answer **is not enough** due to hash collisions.
+
+### 15.5. Low-RAM Machine with File on Disk
+
+If **re-reading the file** is allowed, some problems can be solved in multiple passes with less memory—for instance, pass one finds candidates and pass two counts them to verify.
+
+That, however, is **no longer single-pass**. Explicitly document the trade-off between memory, passes, I/O, and time constraints.
 
 ---
 
-## 17. Kiểm thử độc lập
+## 16. Common Mistakes
 
-### 17.1. So thống kê streaming với tính toán batch trên dữ liệu nhỏ
+1. **Calling `readAllLines` and then using a `for` loop**, which is not bounded-memory streaming.
+2. **Accumulating all events in an `ArrayList`**, even when only mean/min/max are needed.
+3. **Confusing O(1) machine words with O(1) bits**, forgetting exact counters need log N bits.
+4. **Not handling `long` counter overflow**, as N can exceed the limit.
+5. **Using a `long` sum for mean without checking overflow**.
+6. **Computing variance by subtracting two large nearly equal numbers**, causing cancellation.
+7. **Using sample variance when n=1**, dividing by 0.
+8. **Initializing `min=0` on an empty stream**, wrong if data is all positive or all negative.
+9. **Treating Welford with `double` as exact real arithmetic**, forgetting rounding error.
+10. **Thinking reservoir samples uniformly over distinct values**, when it is uniform over event positions.
+11. **Using `random.nextInt(N)` when N exceeds `int`**, overflowing or failing to represent N.
+12. **Choosing j on [0,t] instead of [0,t−1]**, skewing reservoir probabilities.
+13. **Picking a fixed acceptance probability k/N when N is unknown**, breaking online reservoir mechanics.
+14. **Failing to increment `seen` when an event is skipped by the reservoir**, corrupting the distribution.
+15. **Printing random sample values and claiming fixed stdout** without pinning/testing the PRNG.
+16. **Using k counters for Misra–Gries and stating the >N/k guarantee unadjusted**, violating the contract.
+17. **In Misra–Gries, inserting x before decrementing on a full table without following a proved algorithm**, easily creating k keys or breaking the invariant.
+18. **Reading residual counters as true frequencies**, e.g., seeing counter 3 for 2 when it appeared 6 times.
+19. **Treating every Misra–Gries candidate as a true heavy hitter**, lacking the converse guarantee.
+20. **Changing threshold >N/k to ≥N/k**, failing boundary cases.
+21. **Demanding exact heavy hitter frequencies in one pass with only k−1 counters**, exceeding guarantees.
+22. **Running a second counting pass and still calling it "single pass"**, misreporting pass count.
+23. **Assuming `Map` always has worst-case O(1) lookup without stating assumptions**, ignoring collisions.
+24. **Claiming Count-Min Sketch never has hash collisions**, which is false.
+25. **Claiming CMS has a probabilistic upper bound for all keys simultaneously without adjusting δ**, missing conditions.
+26. **Using increment-only CMS on a stream with deletions and still claiming the overestimate guarantee**, violating the model.
+27. **Claiming HyperLogLog gives exact distinct counts**, when it is an estimator.
+28. **Reading 1.04/√m as a guaranteed worst-case bound**, instead of statistical relative standard error.
+29. **Using a Bloom filter "maybe" as proof of presence**, forgetting false positives.
+30. **Clearing bits in a standard Bloom filter on key deletion**, risking false negatives.
+31. **Applying a full-prefix reservoir directly to a sliding window**, ignoring expired elements.
+32. **Applying append-only Misra–Gries to turnstile streams with negative updates**, lacking proof.
+33. **Claiming exact median uses O(1) memory on arbitrary data**, generally impossible in the general model.
+34. **Failing to specify value domains and memory units**, miscomparing complexities.
+35. **Parser reading unbounded lines**, blowing up RAM on one long record.
+36. **Not separating the demo fixture from real `stdin` mode**, confusing learners about streaming.
+37. **Not testing heavily repeated values or single-key streams**, missing heavy-hitter bugs.
+38. **Testing only with random cases and calling it a theoretical proof**, as tests do not replace theorems.
+39. **Not clarifying the threshold when k>N or k exceeds distinct keys**, muddying candidate analysis.
+40. **Confusing sampled item percentage with estimator accuracy for arbitrary queries**, as each target requires its own error analysis.
 
-Với mảng nhỏ a[] đã lưu **chỉ trong test**, tính:
+---
+
+## 17. Independent Testing
+
+### 17.1. Comparing Streaming Stats with Batch Computation on Small Data
+
+On a small array `a[]` stored **in tests only**, compute:
 
 \[
 \mu=\frac{\sum a_i}{N}
 \]
 
-và:
+and:
 
 \[
 M_2=\sum(a_i-\mu)^2.
 \]
 
-So với trạng thái Welford sau khi gọi `offer` từng phần tử.
+Compare against Welford's state after calling `offer` per element.
 
-Cho phép tolerance số thực phù hợp, chẳng hạn:
+Allow an appropriate floating-point tolerance, e.g.:
 
 \[
 |\mu_{\mathrm{stream}}-\mu_{\mathrm{batch}}|\le10^{-9}
 \]
 
-cho những bộ test có cỡ dữ liệu và thang đo được kiểm soát. Không thể áp một tolerance tuyệt đối cố định cho mọi dữ liệu cực lớn.
+for test suites with controlled data sizes and scales. A single fixed absolute tolerance cannot apply to arbitrarily huge data.
 
-### 17.2. Test Welford trên fixture
+### 17.2. Testing Welford on the Fixture
 
 ```text
 Input:
@@ -1543,64 +1543,64 @@ population variance = 803/144 = 5.576388...
 sample variance = 803/132 = 6.083333...
 ```
 
-### 17.3. Test Misra–Gries với oracle tần suất exact
+### 17.3. Testing Misra–Gries with an Exact Frequency Oracle
 
-Trong mã kiểm thử nhỏ, tạo một `HashMap` tần suất thật. Sau khi chạy Misra–Gries k:
+In small test code, build a true-frequency `HashMap`. After running Misra–Gries k:
 
-1. Kiểm tra số ứng viên ≤k−1.
-2. Với mọi khóa có `f(x)>N/k`, bắt buộc có trong ứng viên.
-3. Với D lượt giảm, kiểm tra `c(x)≤f(x)≤c(x)+D` cho từng khóa; nếu khóa không là ứng viên, lấy c=0.
-4. **Không** bắt buộc mọi ứng viên có f>N/k.
+1. Check candidate count ≤k−1.
+2. Every key with `f(x)>N/k` must appear in candidates.
+3. With D decrement rounds, check `c(x)≤f(x)≤c(x)+D` per key; if absent from candidates, take c=0.
+4. Do **not** require every candidate to satisfy f>N/k.
 
-Mô hình độc lập đã được đối chiếu trên **15.360 bộ dữ liệu nhỏ** với k từ 2 đến 9, N từ 1 đến 80, khóa ngẫu nhiên trong miền hẹp. Các bất biến ứng viên, cận bộ đếm và Welford so với batch đều đạt trong những bộ thử ấy.
+An independent model was cross-checked across **15,360 small datasets** with k from 2 to 9, N from 1 to 80, and random keys in a narrow range. Candidate invariants, counter bounds, and Welford vs. batch all passed in those tests.
 
-Đây là **kiểm thử cài đặt**, không thay thế chứng minh Misra–Gries cho mọi stream.
+This is **implementation testing**, not a replacement for the Misra–Gries proof for all streams.
 
-### 17.4. Test trường hợp toàn một khóa
+### 17.4. All-Same-Key Test
 
 ```text
 5 5 5 5 5
 ```
 
-Với k=3:
+With k=3:
 
-- Bảng cuối có {5:5}.
-- Không có vòng giảm toàn bộ.
+- Final table has `{5:5}`.
+- Zero full decrement rounds.
 - `f(5)=5>5/3`.
 
-### 17.5. Test không có heavy hitter thực
+### 17.5. No-True-Heavy-Hitter Test
 
 ```text
 1 2 3 4 5 6
 ```
 
-Với k=3, mỗi phần tử có tần suất1 và N/k=2, không có phần tử nào vượt ngưỡng. Thuật toán có thể trả bảng rỗng hoặc tập ứng viên không chứa heavy hitter. Đừng test theo yêu cầu ứng viên phải luôn rỗng trừ khi chính thuật toán/luồng cụ thể cho kết quả ấy.
+With k=3, each element has frequency 1 and N/k=2, so no element exceeds the threshold. The algorithm may return an empty table or a candidate set containing no heavy hitters. Do not test by asserting candidates must always be empty unless the specific algorithm/stream yields that result.
 
-### 17.6. Test reservoir
+### 17.6. Reservoir Tests
 
-Với k=3:
+With k=3:
 
 - N=0: sample size=0.
 - N=1: sample size=1.
 - N=2: sample size=2.
 - N≥3: sample size=3.
 
-Nếu muốn kiểm chứng phân phối, cố định N nhỏ, chạy **nhiều seed độc lập** và đếm tần suất xuất hiện của mỗi **vị trí gốc**. Tần suất thực nghiệm sẽ gần k/N với đủ số lần chạy; không nên kiểm tra đòi đúng k/N sau vài seed.
+To empirically check the distribution, fix small N, run **many independent seeds**, and count how often each **original position** is selected. Empirical frequencies will approach k/N given enough runs; do not demand exact k/N after just a few seeds.
 
-### 17.7. Test parser
+### 17.7. Parser Tests
 
-- Dấu cộng/dấu trừ hợp lệ của long.
-- Khoảng trắng, newline, tab.
-- Giá trị `Long.MIN_VALUE` và `Long.MAX_VALUE`.
-- Token dài hơn 20 byte → từ chối.
-- Chữ cái hoặc dấu phẩy CSV → từ chối.
-- Dòng dài bất thường → parser vẫn chỉ giữ buffer8192 và token tối đa20, báo lỗi sớm.
-- Luồng rỗng → không tính mean/variance.
-- Đủ số phần tử để `count` overflow là tình huống lý thuyết cần kiểm soát, không thử bằng cách thực sự phát hàng tỷ tỷ sự kiện.
+- Valid `+`/`-` signs on `long`.
+- Spaces, newlines, tabs.
+- `Long.MIN_VALUE` and `Long.MAX_VALUE`.
+- Tokens longer than 20 bytes → rejected.
+- Letters or CSV commas → rejected.
+- Abnormally long lines → parser still keeps an 8192-byte buffer and max 20-byte token, failing early.
+- Empty stream → no mean/variance computed.
+- Overflowing `count` is a theoretical case to guard against, not tested by actually emitting quintillions of events.
 
-### 17.8. Kiểm tra không giữ input
+### 17.8. Checking Input Is Not Buffered in Full
 
-Trong chế độ `--stdin`, kiểm tra code không có:
+In `--stdin` mode, verify the code contains none of:
 
 ```text
 readAllBytes()
@@ -1609,173 +1609,173 @@ collect(toList())
 new long[N]
 ```
 
-trên nguồn không giới hạn. Các cấu trúc còn lại đều có sức chứa giới hạn bởi k hoặc là trạng thái hằng số.
+on an unbounded source. All remaining structures have capacity bounded by k or constant state.
 
 ---
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-### Bài 1
-Mô hình streaming một lượt khác đọc toàn bộ tệp rồi duyệt như thế nào?
+### Exercise 1
+How does the single-pass streaming model differ from reading the entire file and iterating over it?
 
-### Bài 2
-Vì sao O(1) từ máy cho count không đồng nghĩa O(1) bit khi N tăng vô hạn?
+### Exercise 2
+Why does O(1) machine words for count not mean O(1) bits as N grows unboundedly?
 
-### Bài 3
-Trạng thái nào đủ để tính min và max chính xác một lượt?
+### Exercise 3
+What state suffices to compute exact min and max in one pass?
 
-### Bài 4
-Tại sao không thể khởi tạo min=0 cho mọi luồng?
+### Exercise 4
+Why can't `min=0` be initialized for all streams?
 
-### Bài 5
-Viết công thức cập nhật trung bình trực tuyến sau khi gặp x_t.
+### Exercise 5
+Write the online mean update formula upon seeing x_t.
 
-### Bài 6
-Viết hai công thức cập nhật mean và M2 của Welford.
+### Exercise 6
+Write Welford's two update formulas for mean and M2.
 
-### Bài 7
-Phương sai tổng thể và phương sai mẫu khác nhau ở mẫu số nào?
+### Exercise 7
+How do population variance and sample variance differ in denominator?
 
-### Bài 8
-Vì sao phương sai mẫu không xác định khi N=1?
+### Exercise 8
+Why is sample variance undefined when N=1?
 
-### Bài 9
-Cho dữ liệu `2 4 2 7 2 4 9 2 7 2 4 2`, tính N và mean.
+### Exercise 9
+Given data `2 4 2 7 2 4 9 2 7 2 4 2`, compute N and mean.
 
-### Bài 10
-Với dữ liệu bài 9, tính population và sample variance.
+### Exercise 10
+For Exercise 9's data, compute population and sample variance.
 
-### Bài 11
-Reservoir sampling lấy mẫu đều theo **vị trí** hay theo **giá trị distinct**?
+### Exercise 11
+Does reservoir sampling sample uniformly by **position** or by **distinct value**?
 
-### Bài 12
-Với reservoir k=3, sau khi đã thấy t=12 vị trí, xác suất mỗi vị trí nằm trong mẫu là bao nhiêu?
+### Exercise 12
+With reservoir k=3, after seeing t=12 positions, what is each position's probability of being in the sample?
 
-### Bài 13
-Khi thấy phần tử thứ t>k, reservoir chọn j trong khoảng nào?
+### Exercise 13
+Upon seeing the t-th element (t>k), from what range does reservoir choose j?
 
-### Bài 14
-Chứng minh một vị trí cũ còn lại trong reservoir với xác suất k/t.
+### Exercise 14
+Prove an earlier position stays in the reservoir with probability k/t.
 
-### Bài 15
-Với k=3, Misra–Gries giữ tối đa bao nhiêu bộ đếm?
+### Exercise 15
+With k=3, how many counters at most does Misra–Gries keep?
 
-### Bài 16
-Ba nhánh cập nhật Misra–Gries là gì?
+### Exercise 16
+What are the three Misra–Gries update branches?
 
-### Bài 17
-Tại sao mỗi vòng giảm toàn bộ tương ứng việc triệt tiêu k khóa khác nhau?
+### Exercise 17
+Why does each full decrement round correspond to cancelling k distinct keys?
 
-### Bài 18
-Chứng minh mọi khóa có f>N/k chắc chắn còn trong bảng.
+### Exercise 18
+Prove every key with f>N/k must remain in the table.
 
-### Bài 19
-Tại sao bộ đếm Misra–Gries không phải tần suất exact?
+### Exercise 19
+Why are Misra–Gries counters not exact frequencies?
 
-### Bài 20
-Với ví dụ 12 số và k=3, ứng viên và bộ đếm cuối là gì?
+### Exercise 20
+In the 12-number example with k=3, what are the final candidates and counters?
 
-### Bài 21
-Nếu D là số vòng giảm, viết cận cho f(x) bằng c(x) và D.
+### Exercise 21
+If D is the number of decrement rounds, write bounds for f(x) in terms of c(x) and D.
 
-### Bài 22
-Có thể kết luận ứng viên Misra–Gries là top-k exact không?
+### Exercise 22
+Can we conclude Misra–Gries candidates are exact top-k?
 
-### Bài 23
-CMS ước lượng tần suất bằng phép min qua các hàng; vì sao trong insertion-only nó không đếm thiếu?
+### Exercise 23
+CMS estimates frequency via `min` across rows; why does it never underestimate in insertion-only streams?
 
-### Bài 24
-Bảo đảm εN,δ của CMS cần giả thiết gì về hash?
+### Exercise 24
+What hash assumptions does CMS's εN, δ guarantee require?
 
-### Bài 25
-HyperLogLog giải bài toán nào và tại sao kết quả không exact?
+### Exercise 25
+What problem does HyperLogLog solve and why is the output not exact?
 
-### Bài 26
-Vì sao distinct count exact trong tổng quát cần thông tin nhiều theo miền U?
+### Exercise 26
+Why does exact distinct counting in general require space scaling with domain U?
 
-### Bài 27
-Bloom filter trả "có thể đã thấy" có đảm bảo khóa thật sự đã thấy không?
+### Exercise 27
+Does a Bloom filter returning "maybe seen" guarantee the key was actually seen?
 
-### Bài 28
-Cần bộ nhớ bao nhiêu để giữ chính xác tổng của W phần tử mới nhất bằng circular buffer?
+### Exercise 28
+How much memory is needed to maintain the exact sum of the most recent W elements using a circular buffer?
 
-### Bài 29
-Vì sao reservoir của toàn tiền tố không tự động đều cho cửa sổ W mới nhất?
+### Exercise 29
+Why is a full-prefix reservoir not automatically uniform over the most recent W-element window?
 
-### Bài 30
-Một chương trình có một vòng `while` nhưng gọi `readAllLines()` có đáp ứng bộ nhớ streaming không?
+### Exercise 30
+Does a program with a single `while` loop that calls `readAllLines()` satisfy streaming memory bounds?
 
-### Bài 31
-Nêu cách test Misra–Gries độc lập mà không dùng cùng bộ đếm của nó làm oracle.
+### Exercise 31
+Describe how to test Misra–Gries independently without using its own counters as the oracle.
 
-### Bài 32
-Nêu một tình huống cần dùng nhiều lượt thay vì một lượt bộ nhớ nhỏ.
+### Exercise 32
+Give a situation requiring multiple passes instead of one small-memory pass.
 
-### Bài 33
-Tại sao `HashMap` không bảo đảm mọi thao tác có worst-case O(1) tuyệt đối?
+### Exercise 33
+Why does `HashMap` not guarantee strict worst-case O(1) for every operation?
 
-### Bài 34
-Trong mã Java, tại sao chỉ dùng `random.nextLong(seen)` thay vì `nextInt((int)seen)`?
+### Exercise 34
+In the Java code, why use `random.nextLong(seen)` instead of `nextInt((int)seen)`?
 
-### Bài 35
-Điều gì xảy ra nếu token số nguyên quá dài trong parser Java của bài?
+### Exercise 35
+What happens if an integer token is too long in the lesson's Java parser?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Streaming đọc mỗi sự kiện một lần và chỉ giữ trạng thái nhỏ; đọc toàn bộ tệp giữ dữ liệu theo kích thước nguồn.
-2. Muốn đếm exact tới N cần ít nhất log2(N+1) bit; O(1) là số từ máy cố định với phạm vi hữu hạn.
-3. Cờ đã có dữ liệu, min và max hiện tại; cập nhật khi gặp mỗi số.
-4. Nếu mọi giá trị dương, min thật có thể lớn hơn0; nếu mọi giá trị âm, max có thể nhỏ hơn0.
+1. Streaming reads each event once and keeps only small state; reading the whole file stores data proportional to source size.
+2. Exact counting up to N needs at least log2(N+1) bits; O(1) refers to fixed machine words with a finite range.
+3. A has-data flag, current min, and current max; updated on each number.
+4. If all values are positive, true min can exceed 0; if all negative, max can be below 0.
 5. `\mu_t=\mu_{t-1}+(x_t-\mu_{t-1})/t`.
 6. `\delta=x_t-\mu_{t-1}`; `\mu_t=\mu_{t-1}+\delta/t`; `M2_t=M2_{t-1}+\delta(x_t-\mu_t)`.
-7. Tổng thể chia N; mẫu chia N−1.
-8. Vì chia cho N−1=0 và chỉ một quan sát không đủ ước lượng phương sai mẫu theo công thức ấy.
+7. Population divides by N; sample divides by N−1.
+8. Dividing by N−1=0, and a single observation cannot estimate sample variance under that formula.
 9. `N=12,\sum x=47,\mu=47/12≈3.916667`.
 10. `\sigma^2=803/144≈5.576389`; `s²=803/132≈6.083333`.
-11. Theo **vị trí/lần xuất hiện**.
+11. By **position/occurrence**.
 12. `k/t=3/12=1/4`.
-13. `j∈{0,1,...,t−1}` đều.
-14. Xác suất đã có `k/(t−1)` nhân xác suất không bị thay `1−1/t` cho `k/t`.
-15. Tối đa k−1=2 bộ đếm.
-16. Có khóa → tăng; còn chỗ → thêm1; bảng đầy và khóa mới → giảm tất cả, xóa các bộ đếm về0.
-17. Có k−1 khóa khác nhau trong bảng và một khóa mới khác chúng, tổng k khóa phân biệt.
-18. Mỗi vòng giảm loại tối đa một lần xuất hiện của khóa, có nhiều nhất N/k lượt; f>N/k không thể biến mất hoàn toàn.
-19. Lượt giảm đã xóa mất các phần đếm; counter chỉ là phần dư.
-20. `{2:3}` và D=3; tần suất thật `f(2)=6`.
-21. `c(x)≤f(x)≤c(x)+D`, lấy c=0 nếu không còn ứng viên.
-22. Không; chỉ có bảo đảm tất cả heavy hitter `f>N/k` đều trong tập ứng viên.
-23. Va chạm hash chỉ **tăng thêm** bộ đếm tương ứng, không trừ số lần thật của x trong insert-only.
-24. Cần hash phù hợp, các hàng đủ độc lập và kích thước bảng được chọn theo ε,δ; không có bảo đảm như thế với hash tùy ý.
-25. Ước lượng số distinct từ hash/register; có sai số thống kê và phụ thuộc giả thiết hash.
-26. Có 2^U tập con khóa khả dĩ cần phân biệt khi đòi kết quả exact cho mọi đoạn nối tiếp, nên cần ≥U bit trạng thái trong mô hình nêu.
-27. Không; Bloom filter có thể có false positive.
-28. O(W) giá trị cho buffer, cùng con trỏ và tổng (cần kiểm soát overflow).
-29. Khi phần tử cũ hết hạn, phân phối mẫu cũ không tự điều chỉnh để chỉ đều trên cửa sổ mới.
-30. Không; việc nạp toàn bộ dữ liệu đã tốn O(N) bộ nhớ.
-31. Với dữ liệu nhỏ, đếm tần suất thật bằng HashMap hoặc mảng độc lập, kiểm tra mọi f>N/k còn trong ứng viên và c≤f≤c+D.
-32. Xác minh tần suất exact của các ứng viên Misra–Gries có thể cần lượt thứ hai nếu nguồn cho đọc lại.
-33. Va chạm hash và đặc điểm triển khai có thể ảnh hưởng thời gian thao tác; O(1) thường là kỳ vọng/khấu hao.
-34. `seen` là long có thể vượt phạm vi int; `nextLong(seen)` xử lý bound long.
-35. Demo báo `IllegalArgumentException` khi token >20 ASCII bytes, giữ parser không cấp phát một chuỗi tùy ý dài.
+13. `j∈{0,1,...,t−1}` uniformly.
+14. Existing probability `k/(t−1)` times survival probability `1−1/t` gives `k/t`.
+15. At most k−1=2 counters.
+16. Key present → increment; room available → insert 1; full and new key → decrement all, remove zeroed counters.
+17. There are k−1 distinct keys in the table plus one distinct new key, totaling k distinct keys.
+18. Each decrement round eliminates at most one occurrence of the key, with at most N/k rounds; f>N/k cannot vanish completely.
+19. Decrement rounds subtracted away counts; counters are only residuals.
+20. `{2:3}` and D=3; true frequency `f(2)=6`.
+21. `c(x)≤f(x)≤c(x)+D`, taking c=0 if absent from candidates.
+22. No; only guaranteed that every heavy hitter `f>N/k` is in the candidate set.
+23. Hash collisions only **add** to the corresponding counter, never subtracting x's true count in insert-only.
+24. Suitable hashes, sufficiently independent rows, and table size chosen by ε, δ; no such guarantee holds for arbitrary hashes.
+25. Estimates distinct count from hashes/registers; has statistical error and depends on hash assumptions.
+26. There are 2^U possible key subsets to distinguish when demanding exact results for any continuation, requiring ≥U state bits in that model.
+27. No; Bloom filters can have false positives.
+28. O(W) values for the buffer, plus pointer and sum (with overflow control).
+29. When old elements expire, the old sample distribution does not automatically re-uniformize over only the new window.
+30. No; loading all data upfront already consumes O(N) memory.
+31. On small data, count true frequencies with a `HashMap` or separate array, verify all f>N/k are in candidates, and verify c≤f≤c+D.
+32. Verifying exact frequencies of Misra–Gries candidates may need a second pass if the source is re-readable.
+33. Hash collisions and implementation details can affect operation time; O(1) is usually expected/amortized.
+34. `seen` is a `long` that can exceed `int` range; `nextLong(seen)` handles `long` bounds.
+35. The demo throws `IllegalArgumentException` when token >20 ASCII bytes, preventing the parser from allocating arbitrarily long strings.
 
 ---
 
-## Ghi nhớ
+## Key Takeaways
 
-**Một lượt** nghĩa là mỗi phần tử chỉ được đọc một lần; **bộ nhớ giới hạn** nghĩa là chỉ giữ một trạng thái có kích thước nhỏ theo mục tiêu, không giữ toàn bộ luồng.
+**Single-pass** means each element is read only once; **bounded memory** means keeping only a state sized appropriately for the goal, not storing the entire stream.
 
-| Công cụ | Trạng thái | Bảo đảm chính |
+| Tool | State | Main guarantee |
 | --- | --- | --- |
-| Count/min/max/Welford | O(1) từ máy | Thống kê theo tiền tố; phương sai có roundoff trong double |
-| Reservoir k | O(k) | Mỗi vị trí có xác suất k/N nằm trong mẫu khi N≥k |
-| Misra–Gries k | O(k) | Mọi khóa có `f>N/k` đều ở bảng ứng viên, chưa chắc biết exact frequency |
-| Count-Min Sketch | O(ε⁻¹ log δ⁻¹) bộ đếm | Ước lượng frequency với lỗi xác suất dưới giả thiết hash |
-| HyperLogLog | O(m) thanh ghi | Ước lượng distinct với sai số thống kê |
-| Bloom filter | Mảng bit, nhiều hash | Có thể đã thấy / chắc chắn chưa thấy trong insert-only |
-| Cửa sổ trượt exact | Thường O(W) | Giữ thông tin đủ để loại phần tử hết hạn |
+| Count/min/max/Welford | O(1) machine words | Prefix statistics; variance has `double` roundoff |
+| Reservoir k | O(k) | Each position has probability k/N in sample when N≥k |
+| Misra–Gries k | O(k) | Every key with `f>N/k` is in candidate table, exact frequency not guaranteed |
+| Count-Min Sketch | O(ε⁻¹ log δ⁻¹) counters | Frequency estimate with probabilistic error under hash assumptions |
+| HyperLogLog | O(m) registers | Distinct estimate with statistical error |
+| Bloom filter | Bit array, multiple hashes | Maybe seen / definitely not seen in insert-only |
+| Exact sliding window | Typically O(W) | Keeps enough info to drop expired elements |
 
-**Ba điều phải nhớ khi thiết kế:**
+**Three rules to remember when designing:**
 
-1. **Chọn đúng thông tin cần trả lời:** exact hay approximate; theo toàn tiền tố hay cửa sổ; phân phối vị trí hay tần suất khóa.
-2. **Không nói quá bảo đảm:** Misra–Gries là ứng viên chứ không phải exact frequency; reservoir là mẫu ngẫu nhiên vị trí; sketch có điều kiện và sai số.
-3. **Kiểm soát cả parser, số học và trạng thái:** không `readAllLines`, không mảng theo N, phát hiện overflow, nêu rõ O(1) từ máy khác O(1) bit, và kiểm thử độc lập với một oracle batch trên dữ liệu nhỏ.
+1. **Choose the right question to answer:** exact vs. approximate; full-prefix vs. windowed; position distribution vs. key frequency.
+2. **Never overstate guarantees:** Misra–Gries yields candidates rather than exact frequencies; reservoir yields random position samples; sketches carry assumptions and error.
+3. **Control parser, arithmetic, and state alike:** no `readAllLines`, no N-sized arrays, detect overflow, distinguish O(1) machine words from O(1) bits, and test independently against a batch oracle on small data.

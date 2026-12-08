@@ -1,99 +1,99 @@
-# State machine cho các thông điệp hợp lệ
+# State Machine for Valid Messages
 
-## 1. Vì sao message đúng cú pháp vẫn có thể sai?
+## 1. Why can a syntactically valid message still be invalid?
 
-Một server Netty có thể nhận được message đã giải mã hoàn toàn đúng: header hợp lệ, độ dài chính xác, payload đúng schema. Nhưng message ấy vẫn có thể **không hợp lệ tại thời điểm nhận**.
+A Netty server can receive a completely well-formed decoded message: valid header, exact length, schema-compliant payload. Yet that message can still be **invalid at the moment it is received**.
 
-Ví dụ client gửi REQUEST trước khi gửi HELLO và xác thực. Cú pháp request có thể đúng, nhưng phiên kết nối chưa được phép thực hiện nghiệp vụ. Tương tự, client đã gửi LOGOUT rồi vẫn gửi request mới; hoặc gửi AUTH lần thứ hai trong lúc lần xác thực đầu đang chờ backend.
+For example, a client sends REQUEST before sending HELLO and authenticating. The request syntax may be valid, but the connection session is not yet permitted to perform business actions. Likewise, a client might send a new request after sending LOGOUT, or send a second AUTH while the first authentication attempt is still awaiting a backend reply.
 
-Đó là lý do giao thức ứng dụng cần **state machine (máy trạng thái)**. Nó mô tả trạng thái hiện tại của phiên, message nào được chấp nhận ở trạng thái đó, và trạng thái tiếp theo sau mỗi sự kiện.
+That is why an application protocol needs a **state machine**. It defines the session's current state, which messages are accepted in that state, and the next state after each event.
 
-Trong module **RUNTIME_NETWORK_ENGINE_NETTY**, state machine kết nối codec/framing với **ChannelPipeline**, **EventLoop**, TCP/UDP, TLS, **ByteBuf**, reference counting và backpressure. Mục tiêu là bảo đảm server xử lý đúng thứ tự thông điệp, từ chối message sai trạng thái nhất quán và không chặn I/O thread.
+Within the **RUNTIME_NETWORK_ENGINE_NETTY** module, the state machine connects codecs and framing with **ChannelPipeline**, **EventLoop**, TCP/UDP, TLS, **ByteBuf**, reference counting, and backpressure. The goal is ensuring the server enforces proper message order, rejects out-of-state messages consistently, and never blocks I/O threads.
 
 ~~~text
-Client kết nối
+Client connects
     |
-    +---- REQUEST {id=7} --------> Server từ chối: chưa HELLO/AUTH
+    +---- REQUEST {id=7} --------> Server rejects: no HELLO/AUTH yet
     |
-    +---- HELLO {version=1} -----> Server chấp nhận
+    +---- HELLO {version=1} -----> Server accepts
     |
-    +---- AUTH {token=...} ------> Server đang xác thực
+    +---- AUTH {token=...} ------> Server authenticating
     |
-    +---- REQUEST {id=7} -------> Server từ chối: AUTH chưa xong
+    +---- REQUEST {id=7} -------> Server rejects: AUTH incomplete
     |
-    +---- AUTH_OK <-------------- Server xác nhận phiên ACTIVE
+    +---- AUTH_OK <-------------- Server confirms ACTIVE session
     |
-    +---- REQUEST {id=8} -------> Server xử lý
+    +---- REQUEST {id=8} -------> Server processes
     |
-    +---- LOGOUT ---------------> Server đóng phiên
+    +---- LOGOUT ---------------> Server closes session
 ~~~
 
-State machine giải quyết câu hỏi: **“Message này có hợp lệ trong trạng thái hiện tại không?”** Nó bổ sung cho decoder vốn chỉ trả lời: “Các byte này có tạo thành một message đúng định dạng không?”
+The state machine answers the question: **"Is this message valid in the current state?"** It complements the decoder, which only answers: "Do these bytes form a well-formatted message?"
 
-## 2. Bốn lớp kiểm tra một thông điệp
+## 2. Four layers of message validation
 
-Không nên gộp mọi kiểm tra vào một hàm decode. Một message có thể qua bốn lớp:
+Do not lump every check into a single `decode` function. A message can pass through four layers:
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| Framing | Có đủ byte để tạo một frame không? | Length prefix, delimiter |
-| Syntax/schema | Payload có cấu trúc và kiểu dữ liệu đúng không? | REQUEST có requestId và operation |
-| Protocol state | Message này có được phép ở trạng thái hiện tại không? | Chưa AUTH thì không được REQUEST |
-| Authorization/business | Chủ thể đã xác thực có quyền thực hiện hành động này không? | User không có quyền đọc tài nguyên |
+| Framing | Are there enough bytes to form one frame? | Length prefix, delimiter |
+| Syntax/schema | Do the payload structure and data types match? | REQUEST has `requestId` and `operation` |
+| Protocol state | Is this message allowed in the current state? | No REQUEST before AUTH |
+| Authorization/business | Does the authenticated principal have permission for this action? | User lacks read permission on resource |
 
-Một message vượt qua framing và schema **không tự động được phép thực hiện**. Ngược lại, không nên dùng state machine để thay decoder: payload sai định dạng phải bị từ chối trước khi tạo đối tượng message đáng tin cậy.
+A message that passes framing and schema is **not automatically authorized to run**. Conversely, do not use the state machine as a substitute for the decoder: malformed payloads must be rejected before creating trusted message objects.
 
-### Phân biệt lỗi state với lỗi quyền
+### Distinguishing state errors from permission errors
 
-- **Sai state:** client gửi AUTH khi phiên đã ACTIVE, hoặc gửi REQUEST khi đang AUTHENTICATING.
-- **Sai quyền:** phiên đã ACTIVE, nhưng principal không có quyền gọi operation.
-- **Sai schema:** thiếu trường bắt buộc, sai type hoặc length vượt giới hạn.
-- **Lỗi transport/security:** TLS handshake thất bại, channel inactive hoặc frame bị cắt.
+- **Invalid state:** client sends AUTH when already ACTIVE, or sends REQUEST while AUTHENTICATING.
+- **Invalid permission:** session is ACTIVE, but principal lacks permission to invoke the operation.
+- **Invalid schema:** missing required field, wrong type, or length above limit.
+- **Transport/security error:** TLS handshake failure, channel inactive, or truncated frame.
 
-Mỗi nhóm lỗi có cách phản hồi, metric và chính sách đóng kết nối khác nhau.
+Each error category warrants its own response behavior, metrics, and connection close policy.
 
-## 3. Thiết kế state machine cho vòng đời một kết nối
+## 3. Designing a state machine for a connection lifecycle
 
-Một protocol có handshake và xác thực có thể dùng các trạng thái:
+A protocol with handshake and authentication can use these states:
 
-| State | Ý nghĩa | Message client thường được phép |
+| State | Meaning | Messages usually allowed from client |
 | --- | --- | --- |
-| CONNECTED | TCP đã kết nối, chưa nhận HELLO | HELLO |
-| AWAIT_AUTH | Đã thương lượng version/capability | AUTH |
-| AUTHENTICATING | Đang chờ dịch vụ xác thực | Không nhận command nghiệp vụ |
-| ACTIVE | Phiên đã xác thực và sẵn sàng | PING, REQUEST, LOGOUT |
-| CLOSING | Đang kết thúc phiên | Không nhận request mới |
-| CLOSED | Kết nối đã đóng | Không nhận message |
+| CONNECTED | TCP connected, awaiting HELLO | HELLO |
+| AWAIT_AUTH | Version/capabilities negotiated | AUTH |
+| AUTHENTICATING | Waiting for auth service | No business commands allowed |
+| ACTIVE | Session authenticated and ready | PING, REQUEST, LOGOUT |
+| CLOSING | Terminating session | No new requests accepted |
+| CLOSED | Connection closed | No messages accepted |
 
-Đây là mô hình ví dụ; protocol thực tế có thể thêm NEGOTIATING, REAUTHENTICATING, DRAINING hoặc trạng thái khác. Điều quan trọng là **mỗi trạng thái có hợp đồng rõ ràng**.
+This is an illustrative model; real protocols might add NEGOTIATING, REAUTHENTICATING, DRAINING, or other states. What matters is that **each state has an explicit contract**.
 
 ~~~text
                     +------------------+
                     |    CONNECTED     |
                     +--------+---------+
                              |
-                         HELLO hợp lệ
+                         valid HELLO
                              |
                              v
                     +------------------+
                     |    AWAIT_AUTH    |
                     +--------+---------+
                              |
-                          AUTH hợp lệ
+                         valid AUTH
                              |
                              v
                     +------------------+
                     | AUTHENTICATING   |
                     +---+----------+---+
                         |          |
-               xác thực OK      xác thực lỗi
+               auth succeeded   auth failed
                         |          |
                         v          v
                  +-------------+  +----------+
                  |    ACTIVE   |  | CLOSING  |
                  +------+------+  +-----+----+
                         |               |
-              LOGOUT / lỗi nghiêm trọng |
+              LOGOUT / fatal error      |
                         |               |
                         v               |
                  +-------------+        |
@@ -108,38 +108,38 @@ Một protocol có handshake và xác thực có thể dùng các trạng thái:
                  +-------------+
 ~~~
 
-### Chuyển trạng thái phải có điều kiện
+### State transitions must be explicit and conditional
 
-Một transition được mô tả bằng:
+A transition is described as:
 
-**(state hiện tại, event/message) → (state tiếp theo, action)**
+**(current state, event/message) → (next state, action)**
 
-| State hiện tại | Message/event | State tiếp theo | Action |
+| Current state | Message/event | Next state | Action |
 | --- | --- | --- | --- |
-| CONNECTED | HELLO hợp lệ | AWAIT_AUTH | Ghi nhận version/capability |
-| CONNECTED | REQUEST | CLOSING hoặc reject | Báo sai thứ tự, đóng theo policy |
-| AWAIT_AUTH | AUTH | AUTHENTICATING | Bắt đầu xác thực async |
-| AWAIT_AUTH | PING | AWAIT_AUTH hoặc reject | Tùy protocol có cho heartbeat trước auth |
-| AUTHENTICATING | AuthenticationSucceeded | ACTIVE | Gắn principal, trả welcome |
-| AUTHENTICATING | AuthenticationRejected | CLOSING | Trả lỗi an toàn, đóng |
-| ACTIVE | REQUEST hợp lệ | ACTIVE | Dispatch nghiệp vụ |
-| ACTIVE | CANCEL hợp lệ | ACTIVE | Hủy request theo requestId nếu còn có thể |
-| ACTIVE | PING | ACTIVE | Trả PONG |
-| ACTIVE | LOGOUT | CLOSING | Dừng nhận request, kết thúc phiên |
-| CLOSING | bất kỳ request mới | CLOSING | Drop/reject, không dispatch |
-| bất kỳ state chưa CLOSED | channelInactive | CLOSED | Cleanup state và tài nguyên |
+| CONNECTED | Valid HELLO | AWAIT_AUTH | Record version/capabilities |
+| CONNECTED | REQUEST | CLOSING or reject | Report out-of-order, close per policy |
+| AWAIT_AUTH | AUTH | AUTHENTICATING | Start async authentication |
+| AWAIT_AUTH | PING | AWAIT_AUTH or reject | Depends on whether pre-auth heartbeats are allowed |
+| AUTHENTICATING | AuthenticationSucceeded | ACTIVE | Bind principal, send welcome |
+| AUTHENTICATING | AuthenticationRejected | CLOSING | Send safe error, close |
+| ACTIVE | Valid REQUEST | ACTIVE | Dispatch business logic |
+| ACTIVE | Valid CANCEL | ACTIVE | Cancel request by `requestId` if still possible |
+| ACTIVE | PING | ACTIVE | Reply PONG |
+| ACTIVE | LOGOUT | CLOSING | Stop admitting requests, end session |
+| CLOSING | Any new request | CLOSING | Drop/reject, do not dispatch |
+| Any non-CLOSED state | `channelInactive` | CLOSED | Clean up state and resources |
 
-Không có transition ngầm. Nếu protocol cho phép một message ở nhiều state, hãy ghi rõ từng trường hợp và lý do.
+Avoid implicit transitions. If the protocol allows a message in multiple states, document each case and rationale explicitly.
 
-## 4. State machine của kết nối khác state machine của request
+## 4. Connection state machine vs. request state machine
 
-Một kết nối có thể ACTIVE trong khi nhiều request đang được xử lý. Vì thế thường có **hai tầng state**:
+One connection can be ACTIVE while multiple requests are in flight. Therefore, there are usually **two state layers**:
 
 ~~~text
 Connection state:
 CONNECTED -> AWAIT_AUTH -> AUTHENTICATING -> ACTIVE -> CLOSING -> CLOSED
 
-Request state (mỗi requestId):
+Request state (per requestId):
 RECEIVED -> VALIDATING -> IN_PROGRESS -> RESPONDING -> COMPLETED
                         |             |
                         |             +-> FAILED
@@ -148,63 +148,63 @@ RECEIVED -> VALIDATING -> IN_PROGRESS -> RESPONDING -> COMPLETED
                         +-> CANCELLED
 ~~~
 
-Ví dụ client gửi ba request trên cùng một TCP connection:
+For example, a client sends three requests on one TCP connection:
 
-- Connection state vẫn là ACTIVE.
-- Request id=101 đang IN_PROGRESS.
-- Request id=102 đã COMPLETED.
-- Request id=103 đang VALIDATING.
+- Connection state stays ACTIVE.
+- Request id=101 is IN_PROGRESS.
+- Request id=102 is COMPLETED.
+- Request id=103 is VALIDATING.
 
-Không nên tạo một enum state duy nhất rồi trộn trạng thái từng request vào trạng thái kết nối. Điều đó làm các request song song ghi đè state của nhau.
+Never create a single state enum that mixes per-request states into connection state. Concurrent requests would overwrite each other's state.
 
-### Request state có thể lưu ở đâu?
+### Where should request state be stored?
 
-Với một channel, có thể dùng **Map<RequestId, PendingRequest>** trong handler per-channel. Mỗi entry giữ:
+For a Channel, you can use **`Map<RequestId, PendingRequest>`** inside a per-channel handler. Each entry holds:
 
-- Request ID và loại operation.
-- State hiện tại.
+- Request ID and operation type.
+- Current state.
 - Deadline/timer.
-- Promise/Future hoặc callback chờ kết quả.
-- Thông tin cần thiết để hủy và cleanup.
-- Số byte hoặc tài nguyên đang giữ, nếu có.
+- Promise/Future or callback awaiting result.
+- Information needed for cancellation and cleanup.
+- Byte or resource usage currently held, if applicable.
 
-Map phải có **giới hạn số phần tử**, timeout và cleanup khi channel đóng. Không giữ request vô thời hạn chỉ vì connection còn active.
+The map must have a **max entry limit**, timeouts, and cleanup when the channel closes. Never hold requests indefinitely just because the connection stays active.
 
-## 5. Định nghĩa message và transition trước khi viết handler
+## 5. Defining messages and transitions before writing handlers
 
-Ví dụ protocol demo có các message:
+Example demo protocol messages:
 
-| Message | Vai trò | Trường chính |
+| Message | Role | Key fields |
 | --- | --- | --- |
-| HELLO | Bắt đầu phiên và thương lượng version | version, clientId, capabilities |
-| AUTH | Gửi thông tin xác thực | token hoặc credential reference |
-| PING | Kiểm tra liveness | optional timestamp |
-| REQUEST | Gửi yêu cầu nghiệp vụ | requestId, operation, payload |
-| CANCEL | Yêu cầu hủy một request | requestId |
-| LOGOUT | Kết thúc phiên có chủ đích | optional reason |
-| ERROR | Phản hồi lỗi protocol/nghiệp vụ | code, message, optional requestId |
+| HELLO | Start session and negotiate version | version, clientId, capabilities |
+| AUTH | Send authentication credentials | token or credential reference |
+| PING | Liveness check | optional timestamp |
+| REQUEST | Send business request | requestId, operation, payload |
+| CANCEL | Request cancellation of a request | requestId |
+| LOGOUT | Intentional session termination | optional reason |
+| ERROR | Protocol/business error reply | code, message, optional requestId |
 
-Đây là một protocol minh họa. Hãy định nghĩa encoding thực tế (binary, JSON, Protobuf, v.v.), byte order, giới hạn payload, charset, versioning và semantics của từng field.
+This is an illustrative protocol. Define the real encoding (binary, JSON, Protobuf, etc.), byte order, payload bounds, charset, versioning, and field semantics.
 
-### Message hợp lệ cần nhiều hơn một enum type
+### Validating a message requires more than checking an enum type
 
-Một REQUEST có thể hợp lệ về loại message nhưng sai vì:
+A REQUEST can have a valid message type yet still be rejected because:
 
-- requestId rỗng hoặc trùng với request đang pending.
-- operation không nằm trong danh sách hỗ trợ.
-- Payload vượt giới hạn hoặc schema sai.
-- Phiên chưa ACTIVE.
-- Principal hiện tại không được phép thực hiện operation.
-- Vượt số request in-flight tối đa.
-- Deadline đã hết hoặc request đã bị cancel.
+- `requestId` is empty or collides with an active pending request.
+- `operation` is not on the supported list.
+- Payload exceeds bounds or fails schema validation.
+- Session is not yet ACTIVE.
+- Current principal lacks authorization for the operation.
+- Maximum in-flight request count is exceeded.
+- Deadline expired or request was already canceled.
 
-Vì vậy nên tách validateSchema, validateState, authorize và admitRequest thành các bước có mục đích riêng.
+Therefore, separate `validateSchema`, `validateState`, `authorize`, and `admitRequest` into focused steps.
 
-## 6. State handler trong Netty: kiểm soát message trước business logic
+## 6. Netty state handler: guarding messages before business logic
 
-State handler thường đặt **sau framing/decoding** và **trước authentication/business handlers**. Nó nhận các object message đã được parse và quyết định có được đi tiếp không.
+The state handler typically sits **after framing/decoding** and **before authentication/business handlers**. It receives parsed message objects and decides whether they may proceed.
 
-Ví dụ dùng **ChannelInboundHandlerAdapter** để minh họa:
+Illustrative example using **`ChannelInboundHandlerAdapter`**:
 
 ~~~java
 import io.netty.channel.ChannelFutureListener;
@@ -250,7 +250,7 @@ public final class ProtocolStateHandler
             return;
         }
 
-        // Chỉ chuyển state sau khi message đã được xác nhận hợp lệ.
+        // Transition state only after message passes validation.
         if (message instanceof Hello) {
             state = State.AWAIT_AUTH;
         } else if (message instanceof Authenticate) {
@@ -259,7 +259,7 @@ public final class ProtocolStateHandler
             state = State.CLOSING;
         }
 
-        ctx.fireChannelRead(msg); // Chuyển ownership cho handler sau.
+        ctx.fireChannelRead(msg); // Transfer ownership downstream.
     }
 
     private boolean isAllowed(ClientMessage message) {
@@ -269,7 +269,7 @@ public final class ProtocolStateHandler
             case AWAIT_AUTH:
                 return message instanceof Authenticate;
             case AUTHENTICATING:
-                return false; // Chờ kết quả xác thực nội bộ.
+                return false; // Waiting for internal auth result.
             case ACTIVE:
                 return message instanceof Ping
                     || message instanceof Request
@@ -283,14 +283,14 @@ public final class ProtocolStateHandler
     }
 
     private boolean isSupportedVersion(Hello hello) {
-        // Thay bằng tập version mà server thực sự hỗ trợ.
+        // Replace with versions the server actually supports.
         return hello.version() == 1;
     }
 
     private void reject(
             ChannelHandlerContext ctx, Object msg, String code) {
 
-        // Message bị từ chối không được chuyển xuống pipeline.
+        // Rejected message must not continue down the pipeline.
         ReferenceCountUtil.release(msg);
 
         if (state == State.CLOSING || state == State.CLOSED) {
@@ -308,7 +308,7 @@ public final class ProtocolStateHandler
 
         if (event instanceof AuthenticationSucceeded) {
             if (state != State.AUTHENTICATING) {
-                return; // Event cũ/không còn đúng state.
+                return; // Stale/out-of-state event.
             }
             state = State.ACTIVE;
             ctx.writeAndFlush(new WelcomeMessage());
@@ -345,31 +345,31 @@ public final class ProtocolStateHandler
 }
 ~~~
 
-**ClientMessage**, **Hello**, **Authenticate**, **Ping**, **Request**, **Logout**, **AuthenticationSucceeded**, **AuthenticationRejected**, **ProtocolError** và **WelcomeMessage** là các DTO/event do ứng dụng định nghĩa. Ví dụ tập trung vào transition; encoder phải biết cách mã hóa ProtocolError và WelcomeMessage thành outbound bytes.
+**ClientMessage**, **Hello**, **Authenticate**, **Ping**, **Request**, **Logout**, **AuthenticationSucceeded**, **AuthenticationRejected**, **ProtocolError**, and **WelcomeMessage** are application-defined DTOs/events. The example focuses on transitions; the encoder must know how to serialize `ProtocolError` and `WelcomeMessage` into outbound bytes.
 
-### Vì sao handler không tự parse bytes?
+### Why shouldn't the state handler parse raw bytes?
 
-State handler chỉ làm việc với message type và dữ liệu đã decode. Nó không nên tự đọc **ByteBuf**, tìm delimiter hoặc diễn giải length field. Việc tách trách nhiệm giúp:
+The state handler works solely on decoded message types and payloads. It should not read **`ByteBuf`**, scan for delimiters, or interpret length fields. Separating responsibilities ensures:
 
-- Decoder có thể kiểm thử framing/schema độc lập.
-- State machine dễ test bằng DTO.
-- Business handler không nhận request sai trạng thái.
-- Lỗi framing và lỗi protocol-state được đo riêng.
+- Decoders can test framing/schemas independently.
+- State machines are easy to test with DTOs.
+- Business handlers never receive out-of-state requests.
+- Framing errors and protocol-state errors are metered separately.
 
-### Vì sao dùng ReferenceCountUtil.release() ở nhánh reject?
+### Why call ReferenceCountUtil.release() on the reject path?
 
-Handler không forward message bị từ chối. Nếu message là **ByteBuf** hoặc holder reference-counted, handler đang kết thúc vòng đời của reference inbound nên cần release theo ownership. Với DTO thông thường, **ReferenceCountUtil.release()** không làm gì.
+The handler does not forward rejected messages. If a message is a **`ByteBuf`** or reference-counted holder, the handler terminates that inbound reference's lifetime and must release it per ownership rules. For plain DTOs, **`ReferenceCountUtil.release()`** is a no-op.
 
-Trong ví dụ, message được forward bằng **ctx.fireChannelRead(msg)** thì state handler không release thêm; quyền xử lý thuộc downstream.
+When forwarding via **`ctx.fireChannelRead(msg)`**, the state handler does not release it; ownership moves downstream.
 
-## 7. Xác thực bất đồng bộ: không giữ EventLoop trong lúc chờ
+## 7. Asynchronous authentication: never stall the EventLoop while waiting
 
-Xác thực thường cần gọi dịch vụ bên ngoài. Không gọi JDBC/HTTP blocking trong **channelRead()** để chờ kết quả. State handler chuyển sang AUTHENTICATING, rồi auth handler bắt đầu thao tác async.
+Authentication often calls external services. Never make blocking JDBC/HTTP calls inside **`channelRead()`** while waiting for a result. The state handler transitions to `AUTHENTICATING`, and an auth handler initiates an async operation.
 
 ~~~text
 ProtocolStateHandler
    |
-   | AUTH được phép; state = AUTHENTICATING
+   | AUTH allowed; state = AUTHENTICATING
    v
 AuthenticationHandler
    |
@@ -377,7 +377,7 @@ AuthenticationHandler
    v
 Auth service / worker
    |
-   | hoàn tất trên thread backend
+   | completes on backend thread
    v
 Channel EventLoop
    |
@@ -385,10 +385,10 @@ Channel EventLoop
    v
 ProtocolStateHandler
    |
-   +--> ACTIVE hoặc CLOSING
+   +--> ACTIVE or CLOSING
 ~~~
 
-Ví dụ handler:
+Example handler:
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -436,27 +436,27 @@ public final class AuthenticationHandler
                 }
             });
         } catch (RejectedExecutionException shuttingDown) {
-            // EventLoop đang shutdown; channel lifecycle sẽ cleanup.
+            // EventLoop is shutting down; channel lifecycle handles cleanup.
         }
     }
 }
 ~~~
 
-**AuthService**, **Principal** và các event là kiểu của ứng dụng. authenticateAsync() phải thật sự trả về ngay và thực hiện I/O ở executor/client bất đồng bộ phù hợp. Nếu nó block trước khi trả CompletionStage, handler vẫn chặn EventLoop.
+**AuthService**, **Principal**, and the events are application types. `authenticateAsync()` must genuinely return immediately and execute I/O on an appropriate async client/executor. If it blocks before returning the `CompletionStage`, the handler still stalls the EventLoop.
 
-### Một số điểm phải giữ đúng
+### Invariants that must hold
 
-- ProtocolStateHandler đã chuyển sang AUTHENTICATING trước khi forward Authenticate.
-- Khi backend hoàn tất, event được đưa về EventLoop của channel trước khi thay đổi state.
-- Nếu channel đã inactive, callback không phát response lên kết nối đã đóng.
-- Event cũ đến sau khi state đã chuyển khỏi AUTHENTICATING bị bỏ qua.
-- Authenticate trong ví dụ là DTO không reference-counted. Nếu request giữ ByteBuf, auth service phải copy/retain đúng cách trước khi callback của SimpleChannelInboundHandler auto-release input.
+- `ProtocolStateHandler` already transitioned to `AUTHENTICATING` before forwarding `Authenticate`.
+- When the backend finishes, the event is dispatched onto the Channel's EventLoop before mutating state.
+- If the channel is already inactive, the callback never writes responses onto a closed connection.
+- Stale events arriving after state has left `AUTHENTICATING` are ignored.
+- `Authenticate` in the example is a non-reference-counted DTO. If a request holds a `ByteBuf`, the auth service must copy/retain it properly before `SimpleChannelInboundHandler` auto-releases the input after the callback.
 
-Không dùng một biến state bị nhiều thread cập nhật trực tiếp. Hãy để state per-channel được sửa trên cùng EventLoop, hoặc dùng một mô hình đồng bộ khác có thể chứng minh an toàn.
+Never allow multiple threads to mutate a state field directly. Confine per-channel state mutations to the same EventLoop, or use a provably thread-safe synchronization model.
 
-## 8. Thứ tự pipeline và trách nhiệm của từng handler
+## 8. Pipeline ordering and handler responsibilities
 
-Một pipeline TCP có thể được cài như sau:
+A TCP pipeline can be installed as follows:
 
 ~~~java
 @Override
@@ -473,27 +473,27 @@ protected void initChannel(SocketChannel ch) {
 }
 ~~~
 
-Các decoder/encoder, HelloHandler và BusinessHandler là thành phần ứng dụng cần triển khai theo wire protocol cụ thể. Trong ví dụ, ProtocolStateHandler xác nhận version HELLO được hỗ trợ trước khi chuyển sang AWAIT_AUTH; HelloHandler xử lý phản hồi thương lượng và tiêu thụ message HELLO.
+The decoder/encoder, `HelloHandler`, and `BusinessHandler` are application components built to match your wire protocol. Here, `ProtocolStateHandler` verifies the HELLO version is supported before moving to `AWAIT_AUTH`; `HelloHandler` handles negotiation responses and consumes HELLO messages.
 
-Thứ tự có ý nghĩa:
+Order matters:
 
 | Handler | Inbound | Outbound |
 | --- | --- | --- |
-| frame | Tách frame từ TCP stream | Không xử lý |
-| decode | ByteBuf frame → DTO | Không xử lý |
-| encode | Không xử lý | DTO → ByteBuf |
-| state | Kiểm tra message có hợp lệ trong state hiện tại | Có thể phát ProtocolError/Welcome |
-| hello | Xử lý HELLO/version đã được state guard chấp nhận | Phát thông tin thương lượng |
-| auth | Xác thực message AUTH | Không xử lý |
-| business | Xử lý Request/Ping/Cancel/Logout | Phát response DTO |
+| frame | Splits frames from TCP stream | Pass-through |
+| decode | ByteBuf frame → DTO | Pass-through |
+| encode | Pass-through | DTO → ByteBuf |
+| state | Verifies message is valid in current state | May emit ProtocolError/Welcome |
+| hello | Processes HELLO/version accepted by state guard | Emits negotiation info |
+| auth | Authenticates AUTH messages | Pass-through |
+| business | Processes Request/Ping/Cancel/Logout | Emits response DTOs |
 
-Outbound đi ngược từ TAIL về HEAD. Khi state handler gọi **ctx.writeAndFlush(new ProtocolError(...))**, encoder nằm về phía HEAD nên có thể mã hóa error response.
+Outbound flows backward from TAIL to HEAD. When the state handler calls **`ctx.writeAndFlush(new ProtocolError(...))`**, the encoder sits toward HEAD so it encodes the error response.
 
-**State handler phải nằm trước business handler theo chiều inbound.** Nếu đặt sau business handler, request sai trạng thái đã có thể gây side effect trước khi bị phát hiện.
+**The state handler must sit ahead of business handlers in the inbound direction.** Placing it after business handlers allows out-of-state requests to trigger side effects before being caught.
 
-## 9. Chỉ cập nhật state sau khi kiểm tra và admission thành công
+## 9. Update state only after validation and admission succeed
 
-Một lỗi phổ biến là đổi state quá sớm:
+A common bug is mutating state too early:
 
 ~~~java
 state = State.ACTIVE;
@@ -502,44 +502,44 @@ if (!validateCredentials(request)) {
 }
 ~~~
 
-Nếu xác thực thất bại, phiên đã bị đánh dấu ACTIVE trong một khoảng thời gian hoặc có thể để lại state không nhất quán.
+If validation fails, the session was marked ACTIVE momentarily or left in an inconsistent state.
 
-Thứ tự hợp lý:
+A sound sequence:
 
-1. Kiểm tra loại message có được phép ở state hiện tại không.
-2. Kiểm tra schema và các điều kiện cục bộ cần thiết.
-3. Chuyển sang trạng thái trung gian nếu thao tác bất đồng bộ đang diễn ra (AUTHENTICATING).
-4. Chỉ chuyển sang state đích sau khi có event kết quả hợp lệ.
-5. Nếu lỗi, chuyển sang state lỗi/closing theo policy.
-6. Cleanup timer, pending operation và dữ liệu theo ownership.
+1. Check that the message type is allowed in the current state.
+2. Check schema and required local preconditions.
+3. Move to an intermediate state if an async operation is starting (`AUTHENTICATING`).
+4. Transition to the target state only when a valid result event arrives.
+5. On error, move to an error/closing state per policy.
+6. Clean up timers, pending operations, and owned data.
 
-### Transition phải có một điểm commit
+### Transitions need a clear commit point
 
-Với REQUEST, không chuyển request thành IN_PROGRESS chỉ vì nhận được một object. Cần kiểm tra:
+For REQUEST, do not mark a request `IN_PROGRESS` merely upon receiving the object. Check:
 
-- Request ID có hợp lệ và chưa được dùng?
-- Connection có ACTIVE?
-- Số request pending đã dưới giới hạn?
-- Operation có được hỗ trợ?
-- Principal có quyền?
-- Deadline còn hiệu lực?
+- Is the Request ID valid and unused?
+- Is the connection `ACTIVE`?
+- Are pending requests below the limit?
+- Is the operation supported?
+- Does the principal have permission?
+- Is the deadline still valid?
 
-Chỉ sau khi **admission** thành công mới tạo entry pending và dispatch nghiệp vụ. Nếu worker queue từ chối task, request phải chuyển sang REJECTED/FAILED theo quy tắc, không để entry ở IN_PROGRESS mãi.
+Only after **admission** succeeds should you create the pending entry and dispatch business work. If the worker queue rejects the task, move the request to `REJECTED`/`FAILED` per rules rather than stranding it in `IN_PROGRESS`.
 
-## 10. Request ID, sequence và message đến trùng
+## 10. Request IDs, sequences, and duplicate messages
 
-State machine của connection không đủ để xử lý mọi request. Protocol cần định nghĩa semantics cho ID và ordering.
+A connection state machine alone is not enough for every request. The protocol must define ID and ordering semantics.
 
-### Correlation ID
+### Correlation IDs
 
-Mỗi request nên có một ID đủ để ghép response:
+Every request should carry an ID sufficient to match responses:
 
 ~~~text
 REQUEST { id=42, operation="GET_PROFILE" }
 RESPONSE { id=42, status="OK", payload=... }
 ~~~
 
-Nếu nhiều request chạy đồng thời, response có thể hoàn tất khác thứ tự:
+When multiple requests run concurrently, responses may finish out of order:
 
 ~~~text
 Request arrival:  41 ---- 42 ---- 43
@@ -547,38 +547,38 @@ Backend complete:       42 ---- 43 ---- 41
 Response:         42 ---- 43 ---- 41
 ~~~
 
-Nếu protocol cho phép out-of-order, client ghép response bằng ID. Nếu protocol yêu cầu trả đúng thứ tự, server phải có hàng đợi kết quả/reorder buffer **có giới hạn**, không được giữ kết quả vô hạn chỉ vì request trước bị chậm.
+If the protocol allows out-of-order responses, clients match by ID. If strict in-order responses are required, the server must maintain a **bounded** result queue/reorder buffer and must never buffer results unboundedly when an earlier request stalls.
 
-### Duplicate request ID
+### Duplicate request IDs
 
-Khi nhận ID đang pending, server phải có policy rõ:
+When receiving an ID already pending, the server needs a clear policy:
 
-- Từ chối duplicate.
-- Trả lại kết quả đã cache nếu operation idempotent và protocol hỗ trợ.
-- Dùng idempotency key để tránh thực hiện side effect hai lần.
-- Chỉ cho phép ID tái sử dụng sau khi request cũ đã kết thúc và thời hạn cache phù hợp.
+- Reject duplicates.
+- Return a cached result if the operation is idempotent and the protocol supports it.
+- Use an idempotency key to prevent executing side effects twice.
+- Permit ID reuse only after the earlier request completes and any caching window has elapsed.
 
-Không coi việc một TCP connection giữ thứ tự byte là bảo đảm request không bị retry ở tầng ứng dụng. Client có thể gửi lại sau reconnect hoặc timeout.
+Never assume TCP byte ordering guarantees a request will not be retried at the application layer. Clients can retry after reconnects or timeouts.
 
-### Sequence number và replay
+### Sequence numbers and replay
 
-Với protocol cần chống replay, có thể có sequence/nonce và kiểm tra cửa sổ hợp lệ. Chỉ kiểm tra sequence lớn hơn previous đơn giản có thể không phù hợp nếu cho phép out-of-order; phải định nghĩa rõ semantics. TLS bảo vệ kênh truyền nhưng không thay thế hoàn toàn idempotency hay replay policy ở tầng nghiệp vụ.
+Protocols requiring replay protection can carry sequence numbers/nonces checked against a valid window. Simply checking `sequence > previous` may fail if out-of-order delivery is allowed; define semantics carefully. TLS protects the channel, yet does not replace business-layer idempotency or replay policies.
 
-## 11. State machine và timeout
+## 11. State machines and timeouts
 
-Các trạng thái trung gian thường có deadline:
+Intermediate states normally carry deadlines:
 
-| State/operation | Deadline ví dụ | Khi hết hạn |
+| State/operation | Example deadline | On expiration |
 | --- | --- | --- |
-| CONNECTED chờ HELLO | handshake deadline | Đóng phiên chưa khởi tạo |
-| AWAIT_AUTH | auth submission deadline | Reject/close |
-| AUTHENTICATING | authentication timeout | Chuyển CLOSING, bỏ kết quả đến muộn |
-| Request IN_PROGRESS | request deadline | Đánh dấu TIMED_OUT, hủy best-effort |
-| CLOSING | graceful close deadline | Đóng channel nếu chưa hoàn tất |
+| CONNECTED awaiting HELLO | Handshake deadline | Close uninitialized session |
+| AWAIT_AUTH | Auth submission deadline | Reject/close |
+| AUTHENTICATING | Authentication timeout | Move to CLOSING, discard late results |
+| Request IN_PROGRESS | Request deadline | Mark TIMED_OUT, best-effort cancel |
+| CLOSING | Graceful close deadline | Force close channel if incomplete |
 
-Các con số phải được chọn theo protocol/service; bảng chỉ minh họa vị trí đặt deadline.
+Exact durations depend on your protocol and service; this table illustrates where deadlines belong.
 
-Một timeout event nên được xử lý trên EventLoop:
+Timeout events should execute on the EventLoop:
 
 ~~~java
 ScheduledFuture<?> timeout = ctx.executor().schedule(
@@ -592,73 +592,73 @@ ScheduledFuture<?> timeout = ctx.executor().schedule(
     3, TimeUnit.SECONDS);
 ~~~
 
-Đây là khung mã, cần hủy timer khi xác thực hoàn tất và xử lý executor shutdown. Nếu backend trả về sau timeout, event AuthenticationSucceeded không được phép chuyển state CLOSING trở lại ACTIVE.
+This is a skeleton: cancel the timer when authentication finishes and handle executor shutdown. If the backend responds after timeout, `AuthenticationSucceeded` must never revert `CLOSING` back to `ACTIVE`.
 
-**Timeout không tự hủy side effect backend.** Nếu auth/RPC đã được gửi, cancellation chỉ best-effort; callback muộn phải được kiểm tra state/token trước khi thay đổi phiên.
+**Timeouts do not automatically cancel backend side effects.** Once auth or an RPC has been dispatched, cancellation is best-effort; late callbacks must check state/tokens before modifying session state.
 
-## 12. Heartbeat và idle không làm thay đổi protocol state tùy tiện
+## 12. Heartbeats and idle events must not arbitrarily mutate protocol state
 
-PING/PONG giúp quan sát liveness, nhưng phải quy định được phép ở state nào:
+PING/PONG verifies liveness, but the protocol must specify in which states it is permitted:
 
-- Có cho PING trước xác thực không?
-- PING có gia hạn idle timeout không?
-- PONG có correlation ID/timestamp không?
-- PING liên tục có bị rate limit không?
-- Khi CLOSING, có trả PONG không?
+- Is PING allowed before authentication?
+- Does PING reset the idle timeout?
+- Does PONG carry a correlation ID or timestamp?
+- Are continuous PINGs rate-limited?
+- During CLOSING, are PONGs still sent?
 
-Một policy đơn giản: chỉ chấp nhận PING ở ACTIVE, trả PONG và giữ state không đổi. Nếu cần heartbeat trong handshake, phải thêm transition/rule riêng cho CONNECTED hoặc AWAIT_AUTH.
+A simple policy: accept PING only in `ACTIVE`, reply PONG, and leave state unchanged. If heartbeats are needed during handshake, add explicit rules/transitions for `CONNECTED` or `AWAIT_AUTH`.
 
-**IdleStateHandler** có thể phát **IdleStateEvent** khi không đọc/ghi trong khoảng thời gian cấu hình. State handler hoặc heartbeat handler cần quyết định gửi ping, đánh dấu suspect hay đóng kết nối. Đừng nhầm “không có byte trong một khoảng” với “protocol đã nhận LOGOUT”.
+**`IdleStateHandler`** emits **`IdleStateEvent`** when no reads/writes occur within the configured window. The state or heartbeat handler must decide whether to send a ping, mark suspect, or close. Never confuse "no bytes for an interval" with "protocol received LOGOUT."
 
-## 13. State machine và vòng đời Channel
+## 13. State machine and Channel lifecycle
 
-Các callback lifecycle của Netty cũng là event trong state machine:
+Netty lifecycle callbacks are also events in the state machine:
 
-- channelActive: channel đã active ở tầng transport; có thể bắt đầu deadline chờ HELLO.
-- channelInactive: kết nối không còn hoạt động; state phải terminal CLOSED.
-- exceptionCaught: lỗi pipeline; chuyển CLOSING và thực thi policy.
-- handlerRemoved: handler bị gỡ; nếu nó sở hữu state per-channel thì cần cleanup hoặc chuyển giao state có kiểm soát.
-- closeFuture: quan sát thời điểm channel đóng từ thành phần quản lý bên ngoài.
+- `channelActive`: channel is active at the transport layer; can start the HELLO deadline.
+- `channelInactive`: connection is no longer active; state must become terminal `CLOSED`.
+- `exceptionCaught`: pipeline error; transition to `CLOSING` and apply policy.
+- `handlerRemoved`: handler removed; if it owns per-channel state, clean up or transfer state cleanly.
+- `closeFuture`: allows external managers to observe when the channel closes.
 
-**Channel.isActive()** không đồng nghĩa session đã xác thực. CLOSED là trạng thái protocol/lifecycle; nó khác trạng thái ACTIVE của TCP socket.
+**`Channel.isActive()`** does not mean the session is authenticated. `CLOSED` is a protocol/lifecycle state, distinct from a TCP socket's active state.
 
-### Cleanup pending request khi channel đóng
+### Cleaning up pending requests on channel close
 
-Khi channelInactive() xảy ra:
+When `channelInactive()` fires:
 
-1. Ngăn request mới.
-2. Xóa pending registry của channel.
-3. Hủy timer.
-4. Yêu cầu cancel backend task nếu có API hỗ trợ.
-5. Release retained ByteBuf mà handler/map đang sở hữu.
-6. Không ghi response tới channel đã đóng.
-7. Bảo đảm callback đến muộn không hoàn tất nhầm request hoặc giữ tài nguyên.
+1. Reject new requests.
+2. Clear the channel's pending registry.
+3. Cancel timers.
+4. Request cancellation of running backend tasks if supported by the API.
+5. Release retained ByteBufs owned by the handler or map.
+6. Never write responses onto a closed channel.
+7. Ensure late callbacks never complete wrong requests or leak resources.
 
-Worker đã nhận một retained reference riêng phải tự release reference đó trong finally; channel close không được release thay reference worker đang sử dụng.
+Workers holding their own retained reference must release it in `finally`; channel close must not release a reference actively used by a worker.
 
-## 14. State handler phải per-channel, không chia sẻ state nhầm giữa client
+## 14. State handlers must be per-channel; never share state across clients
 
-Một handler có field:
+A handler holding a field:
 
 ~~~java
 private State state = State.CONNECTED;
 ~~~
 
-đang lưu trạng thái cho **một instance handler**. Nếu cùng instance được dùng cho nhiều channel, client A gửi HELLO có thể làm client B bị coi như đã qua handshake.
+stores state for **that single handler instance**. If that instance is shared across multiple channels, client A sending HELLO can make client B appear to have passed handshake.
 
-Vì thế stateful handler thường được tạo mới trong ChannelInitializer:
+Therefore, stateful handlers are instantiated freshly inside `ChannelInitializer`:
 
 ~~~java
 ch.pipeline().addLast("state", new ProtocolStateHandler());
 ~~~
 
-Không đánh dấu **@Sharable** cho state handler trên. Nếu muốn dùng chung một handler, state phải được lưu theo channel (ví dụ AttributeKey) và mọi truy cập phải thread-safe, nhưng cách này thường phức tạp hơn tạo instance per-channel.
+Never mark that state handler **`@Sharable`**. If sharing a single handler instance is desired, store state per channel (e.g., `AttributeKey`) with thread-safe access, though per-channel instances are usually simpler.
 
-Một EventLoop có thể quản lý nhiều channel; điều đó không có nghĩa state của các channel được chia sẻ. Mỗi channel có pipeline/context và state session riêng.
+One EventLoop can manage many channels; that does not mean channel states are shared. Each channel has its own pipeline, contexts, and session state.
 
-## 15. TLS handshake và application state là hai state machine khác nhau
+## 15. TLS handshake and application state are two distinct state machines
 
-Với TLS, có ít nhất hai lớp trạng thái:
+With TLS, there are at least two state layers:
 
 ~~~text
 Transport/TLS:
@@ -668,9 +668,9 @@ Application:
 CONNECTED -> HELLO -> AWAIT_AUTH -> AUTHENTICATING -> ACTIVE -> CLOSING
 ~~~
 
-Ứng dụng chỉ nên xử lý thông điệp nhạy cảm sau khi TLS handshake và xác minh peer/certificate hoàn tất theo security policy.
+Applications should process sensitive messages only after the TLS handshake and peer/certificate verification complete per security policy.
 
-**SslHandler.handshakeFuture()** cung cấp kết quả bắt tay TLS. Không coi channelActive() là bằng chứng TLS đã sẵn sàng. Pipeline inbound thường đặt SslHandler trước frame decoder và message decoder để ứng dụng nhận plaintext:
+**`SslHandler.handshakeFuture()`** reports TLS handshake completion. Never treat `channelActive()` as proof TLS is ready. Inbound pipelines typically place `SslHandler` before frame and message decoders so the application sees plaintext:
 
 ~~~text
 Inbound:
@@ -680,19 +680,19 @@ Outbound:
 State/Business -> MessageEncoder -> SslHandler -> TCP
 ~~~
 
-Handshake TLS thất bại là lỗi transport/security; nó không phải AUTH_FAILED của application protocol. Giữ hai state machine riêng giúp log, metric và phản hồi lỗi chính xác hơn.
+A TLS handshake failure is a transport/security failure, not an application `AUTH_FAILED`. Keeping both state machines separate improves logging, metrics, and error reporting.
 
-## 16. TCP và UDP: state machine có ý nghĩa khác nhau
+## 16. TCP and UDP: state machines have different meanings
 
 ### TCP
 
-Một TCP connection thường có một state machine per-channel. TCP giữ thứ tự byte, nhưng không giữ ranh giới message; decoder framing phải phát message hoàn chỉnh trước state handler.
+A TCP connection usually maps to one per-channel state machine. TCP preserves byte order, not message boundaries; framing decoders must emit complete messages before the state handler runs.
 
-Một connection có thể giữ state lâu dài qua nhiều request. Khi channel inactive, session state chuyển CLOSED và cleanup.
+A connection can maintain long-lived state across many requests. On `channelInactive`, session state transitions to `CLOSED` and cleans up.
 
 ### UDP
 
-UDP không có connection stream như TCP. Mỗi datagram có thể được xử lý độc lập; nếu protocol cần session, ứng dụng phải tự định danh bằng session ID/peer identity:
+UDP lacks TCP's connection stream. Each datagram can be processed independently; if the protocol needs sessions, the application must identify peers using a session ID or peer identity:
 
 ~~~text
 Datagram { sessionId, sequence, messageType, payload }
@@ -705,70 +705,70 @@ Datagram { sessionId, sequence, messageType, payload }
              state machine
 ~~~
 
-Cần cân nhắc:
+Considerations:
 
-- Không chỉ dùng địa chỉ IP:port làm danh tính lâu dài nếu client có thể đổi port/NAT mapping.
-- Session phải có expiry và giới hạn số lượng.
-- Sequence/nonce giúp phát hiện replay hoặc datagram cũ theo semantics đã định nghĩa.
-- Datagram có thể mất, trùng hoặc đến sai thứ tự; state machine phải xác định message nào có thể retry.
-- Fragmentation/reassembly phải có message ID, số mảnh, deadline và memory cap.
+- Avoid relying solely on `IP:port` as long-term identity if clients can switch ports or NAT mappings.
+- Sessions must have expiry times and count limits.
+- Sequence numbers/nonces detect replay or stale datagrams per defined semantics.
+- Datagrams can be lost, duplicated, or reordered; the state machine must define which messages can be retried.
+- Fragmentation/reassembly requires message IDs, fragment counts, deadlines, and memory caps.
 
-Không áp dụng mù quáng state machine TCP lên từng datagram như thể mọi datagram đến đúng thứ tự và chỉ một lần.
+Never blindly apply a TCP state machine to datagrams as if every datagram arrived once and in order.
 
-## 17. Lỗi protocol và chính sách đóng phiên
+## 17. Protocol errors and session close policies
 
-Không phải mọi message sai state đều phải xử lý giống nhau. Cần định nghĩa severity:
+Not every out-of-state message requires the same reaction. Define severity tiers:
 
-| Lỗi | Ví dụ | Policy có thể dùng |
+| Error | Example | Possible policy |
 | --- | --- | --- |
-| Lỗi cú pháp/frame | Length âm, payload hỏng | Đóng ngay; không tin cậy framing |
-| Sai thứ tự nghiêm trọng | REQUEST trước HELLO | ERROR rồi close |
-| Xác thực thất bại | Token không hợp lệ | Error chung, close hoặc giới hạn retry |
-| Không có quyền | Principal không được phép operation | Trả lỗi nghiệp vụ, có thể giữ session |
-| Duplicate request | ID đang pending | Reject hoặc idempotent replay |
-| Quá tải | In-flight/queue đầy | BUSY, throttle hoặc từ chối |
-| Request timeout | Backend không kịp deadline | Trả timeout nếu channel còn active |
-| Client logout | Message LOGOUT hợp lệ | Graceful close |
-| Lỗi nội bộ | Bug hoặc service unavailable | Error có mã an toàn, log chi tiết nội bộ |
+| Syntax/frame error | Negative length, corrupted payload | Close immediately; framing untrusted |
+| Severe ordering error | REQUEST before HELLO | ERROR then close |
+| Authentication failure | Invalid token | Generic error, close or limit retries |
+| Unauthorized | Principal lacks permission for operation | Return business error, may keep session |
+| Duplicate request | ID already pending | Reject or idempotent replay |
+| Overload | In-flight/queue full | BUSY, throttle, or reject |
+| Request timeout | Backend missed deadline | Return timeout if channel still active |
+| Client logout | Valid LOGOUT message | Graceful close |
+| Internal error | Bug or service unavailable | Safe error code, log details internally |
 
-Không gửi stack trace hoặc chi tiết xác thực ra client. Response nên có error code ổn định; log nội bộ chứa correlation ID và nguyên nhân đã được lọc dữ liệu nhạy cảm.
+Never send stack traces or authentication internals to clients. Responses should carry stable error codes; internal logs hold correlation IDs and sanitized root causes.
 
-### Chuyển sang CLOSING một cách đơn điệu
+### Transitioning monotonically to CLOSING
 
-Một state machine an toàn thường không cho state quay từ CLOSING về ACTIVE. Khi đã bắt đầu đóng:
+A safe state machine does not allow `CLOSING` to revert to `ACTIVE`. Once closing begins:
 
-- Không dispatch request mới.
-- Hủy/đóng admission cho request đang chờ.
-- Có thể gửi một response cuối nếu protocol cho phép.
-- Đặt deadline graceful close.
-- Cuối cùng channelInactive đưa state thành CLOSED.
+- Admit no new requests.
+- Cancel/reject admission for pending work.
+- Optionally send a final response if the protocol permits.
+- Set a graceful close deadline.
+- Finally, `channelInactive` moves state to `CLOSED`.
 
-Một callback xác thực thành công đến muộn không được phép hồi sinh connection đang CLOSING.
+A late authentication-success callback must never resurrect a connection already in `CLOSING`.
 
-## 18. Backpressure và giới hạn state
+## 18. Backpressure and state limits
 
-State machine có thể đúng về logic nhưng vẫn bị lạm dụng nếu client tạo quá nhiều công việc trong state ACTIVE.
+A state machine can be logically sound yet still abused if clients generate excessive work in `ACTIVE`.
 
-Các giới hạn nên có:
+Recommended limits:
 
-- Số request in-flight tối đa mỗi channel.
-- Số request toàn hệ thống.
-- Kích thước frame/payload tối đa.
-- Số message trong batch và số event mỗi giây.
-- Bounded worker queue và policy khi reject.
-- Deadline cho auth, request và close.
-- Outbound watermarks và quota response.
-- Giới hạn session UDP, fragment và reassembly bytes.
+- Max in-flight requests per channel.
+- Global request limit.
+- Max frame and payload sizes.
+- Max messages per batch and events per second.
+- Bounded worker queues and explicit rejection policies.
+- Deadlines for auth, requests, and closing.
+- Outbound watermarks and response quotas.
+- Limits on UDP sessions, fragments, and reassembly bytes.
 
-**Channel.isWritable()** cho biết áp lực outbound theo write buffer watermarks, không phải số request backend đang pending. Nên theo dõi riêng pendingRequests, worker queue depth, thời gian chờ và số byte retained.
+**`Channel.isWritable()`** signals outbound pressure against write buffer watermarks, not pending backend request counts. Track `pendingRequests`, worker queue depth, queue wait times, and retained bytes separately.
 
-Khi quá tải, admission handler có thể từ chối request mới trước khi dispatch. Nếu tạm **setAutoRead(false)**, cần một điều kiện rõ để bật đọc lại; nếu không, channel có thể bị kẹt và state machine không bao giờ nhận được message cần để tiếp tục.
+Under overload, an admission handler can reject new requests before dispatch. If temporarily calling **`setAutoRead(false)`**, define a clear condition to re-enable reads; otherwise the channel can stall and the state machine will never receive messages needed to proceed.
 
-## 19. Kiểm thử state machine bằng EmbeddedChannel
+## 19. Testing the state machine with EmbeddedChannel
 
-State machine có thể kiểm tra mà không cần socket thật. Test nên xác minh cả message được forward lẫn message bị từ chối.
+State machines can be tested without real sockets. Tests should verify both forwarded and rejected messages.
 
-Ví dụ bên dưới giả định các DTO Hello, Authenticate, Request, Ping, Logout, AuthenticationSucceeded, ProtocolError và WelcomeMessage đã được định nghĩa theo code state handler ở phần 6.
+The example below assumes DTOs `Hello`, `Authenticate`, `Request`, `Ping`, `Logout`, `AuthenticationSucceeded`, `ProtocolError`, and `WelcomeMessage` are defined to match the state handler in section 6.
 
 ~~~java
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -786,21 +786,21 @@ public final class ProtocolStateMachineCheck {
         EmbeddedChannel channel = new EmbeddedChannel(guard);
 
         try {
-            // 1. CONNECTED chỉ cho HELLO.
+            // 1. CONNECTED permits only HELLO.
             channel.writeInbound(new Hello(1, "demo"));
             check(guard.state() == ProtocolStateHandler.State.AWAIT_AUTH,
                 "HELLO should move to AWAIT_AUTH");
             check(channel.readInbound() instanceof Hello,
                 "HELLO should be forwarded");
 
-            // 2. AUTH được nhận, nhưng chưa được phép REQUEST.
+            // 2. AUTH accepted, though REQUEST is still forbidden.
             channel.writeInbound(new Authenticate("test-token"));
             check(guard.state() == ProtocolStateHandler.State.AUTHENTICATING,
                 "AUTH should move to AUTHENTICATING");
             check(channel.readInbound() instanceof Authenticate,
                 "AUTH should reach AuthenticationHandler");
 
-            // 3. User event nội bộ mô phỏng backend xác thực thành công.
+            // 3. Internal user event simulating async auth success.
             channel.pipeline().fireUserEventTriggered(
                 new AuthenticationSucceeded(new Principal("user-1")));
             check(guard.state() == ProtocolStateHandler.State.ACTIVE,
@@ -808,19 +808,19 @@ public final class ProtocolStateMachineCheck {
             check(channel.readOutbound() instanceof WelcomeMessage,
                 "Server should send welcome");
 
-            // 4. REQUEST chỉ được forward khi ACTIVE.
+            // 4. REQUEST forwarded only when ACTIVE.
             channel.writeInbound(new Request("req-1", "GET_PROFILE"));
             check(channel.readInbound() instanceof Request,
                 "Active request should be forwarded");
 
-            // 5. LOGOUT chuyển phiên sang CLOSING.
+            // 5. LOGOUT moves session to CLOSING.
             channel.writeInbound(new Logout());
             check(guard.state() == ProtocolStateHandler.State.CLOSING,
                 "LOGOUT should move to CLOSING");
             check(channel.readInbound() instanceof Logout,
                 "LOGOUT should reach business handler");
 
-            // 6. Message tiếp theo không được dispatch.
+            // 6. Subsequent messages must not be dispatched.
             channel.writeInbound(new Ping());
             check(channel.readInbound() == null,
                 "PING after LOGOUT must not reach downstream");
@@ -831,116 +831,116 @@ public final class ProtocolStateMachineCheck {
 }
 ~~~
 
-Các constructor của DTO là minh họa; cần khớp với lớp thực tế của dự án. Test state guard độc lập với encoder nên WelcomeMessage có thể được đọc dưới dạng object outbound.
+DTO constructors here are illustrative and should match your project's classes. Testing the state guard independently of encoders lets `WelcomeMessage` be read directly as an outbound object.
 
-### Test thứ tự sai
+### Testing wrong message order
 
-Tạo một EmbeddedChannel mới chỉ có state guard, gửi Request trước Hello:
+Create a fresh `EmbeddedChannel` containing only the state guard and send `Request` before `Hello`:
 
-- Request không được forward xuống inbound queue.
-- Handler chuyển sang CLOSING và phát ProtocolError.
-- Close listener đóng channel.
-- Không có business side effect nào được gọi.
+- `Request` must not be forwarded to the inbound queue.
+- Handler moves to `CLOSING` and emits `ProtocolError`.
+- Close listener closes the channel.
+- No business side effect is invoked.
 
-Test riêng các trường hợp: AUTH lặp, request trong AUTHENTICATING, callback auth cũ sau timeout, request sau LOGOUT và channelInactive khi còn pending.
+Write dedicated tests for repeated AUTH, requests during `AUTHENTICATING`, stale auth callbacks after timeout, requests after `LOGOUT`, and `channelInactive` with pending work.
 
-### Test state theo từng channel
+### Testing per-channel isolation
 
-Tạo hai EmbeddedChannel với hai ProtocolStateHandler khác nhau:
+Create two `EmbeddedChannel` instances with two separate `ProtocolStateHandler` instances:
 
-- Channel A nhận HELLO và chuyển AWAIT_AUTH.
-- Channel B vẫn ở CONNECTED.
-- Một transition của A không được làm thay đổi state B.
+- Channel A receives `HELLO` and moves to `AWAIT_AUTH`.
+- Channel B remains in `CONNECTED`.
+- A transition on A must never alter B's state.
 
-Test này bắt lỗi dùng chung instance handler/state cho nhiều kết nối.
+This catches bugs caused by sharing handler instances or static state across connections.
 
-## 20. Kiểm thử tích hợp và quan sát vận hành
+## 20. Integration testing and operational observability
 
-EmbeddedChannel phù hợp với logic state transition, nhưng không mô phỏng đầy đủ TCP, TLS, worker concurrency hay áp lực mạng.
+`EmbeddedChannel` suits state transition logic, but cannot simulate full TCP behavior, TLS, worker concurrency, or network pressure.
 
-Integration test với socket thật nên bao gồm:
+Real-socket integration tests should cover:
 
-1. Client kết nối nhưng không gửi HELLO; server đóng khi handshake deadline hết.
-2. Client gửi REQUEST trước HELLO; server từ chối.
-3. HELLO đúng version, AUTH thành công, REQUEST hợp lệ.
-4. AUTH thất bại hoặc timeout; không thể gửi REQUEST sau đó.
-5. Client gửi nhiều request với ID khác nhau và backend hoàn tất sai thứ tự.
-6. Client gửi duplicate request ID hoặc retry sau reconnect.
-7. Client gửi LOGOUT trong khi request đang pending.
-8. Client ngắt kết nối khi backend đang xử lý; callback muộn không ghi response.
-9. Gửi frame sai length/schema và xác minh policy đóng.
-10. Tải cao với worker queue đầy, nhiều request in-flight và channel không writable.
+1. Client connects without sending HELLO; server closes when handshake deadline expires.
+2. Client sends REQUEST before HELLO; server rejects.
+3. Valid HELLO version, successful AUTH, valid REQUEST.
+4. Failed or timed-out AUTH; no REQUEST allowed afterward.
+5. Client sends multiple requests with different IDs and backend finishes out of order.
+6. Client sends duplicate request IDs or retries after reconnect.
+7. Client sends LOGOUT while a request is pending.
+8. Client disconnects while backend is working; late callback writes nothing.
+9. Malformed length/schema frames verifying close policy.
+10. Heavy load with full worker queues, high in-flight counts, and unwritable channels.
 
-Metric hữu ích:
+Useful metrics:
 
-| Metric | Câu hỏi được trả lời |
+| Metric | Question answered |
 | --- | --- |
-| Số channel theo state | Có nhiều phiên mắc ở AUTHENTICATING không? |
-| Transition count theo loại | Client thường vi phạm state nào? |
-| Invalid message count/code | Lỗi protocol hay client version mismatch? |
-| Authentication latency/failure | Backend auth có chậm hoặc lỗi? |
-| Pending requests per channel | Có client tạo quá nhiều request? |
-| Request timeout/cancel | Backend hoặc mạng có chậm? |
-| Duplicate request ID | Client retry hoặc protocol bug? |
-| EventLoop lag | Handler có blocking/CPU-heavy không? |
-| Outbound writable ratio | Server đang chịu áp lực ghi? |
-| Session cleanup count | Channel đóng có dọn state đúng không? |
+| Channels by state | Are sessions getting stuck in AUTHENTICATING? |
+| Transitions by type | Which state rules do clients violate most? |
+| Invalid message count/code | Protocol errors or client version mismatches? |
+| Authentication latency/failure | Is the auth backend slow or failing? |
+| Pending requests per channel | Are clients flooding requests? |
+| Request timeouts/cancellations | Are backends or networks slow? |
+| Duplicate request IDs | Client retries or protocol bugs? |
+| EventLoop lag | Are handlers blocking or CPU-heavy? |
+| Outbound writable ratio | Is the server experiencing write backpressure? |
+| Session cleanup count | Do closed channels clean up state properly? |
 
-Không ghi token, mật khẩu hoặc payload riêng tư vào metric label/log. Dùng error code hữu hạn và correlation ID được kiểm soát.
+Never record tokens, passwords, or private payloads in metric labels or logs. Use bounded error code enums and controlled correlation IDs.
 
-## 21. Những sai lầm thường gặp
+## 21. Common mistakes
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Right approach |
 | --- | --- | --- |
-| Chỉ kiểm tra message có decode được không | Request đúng schema nhưng sai thứ tự vẫn chạy | State validation trước business handler |
-| Dùng một boolean authenticated cho mọi state | Không biểu diễn AUTH đang chờ, closing, reauth | Enum/state machine có transition rõ |
-| Chuyển ACTIVE trước khi auth hoàn tất | Request lọt vào khi chưa xác thực | AUTHENTICATING rồi mới ACTIVE |
-| Sửa state từ worker thread trực tiếp | Race giữa timeout, close và auth callback | Đưa event về channel EventLoop |
-| Dùng state handler chung cho mọi channel | Client này làm thay đổi state client khác | Instance per-channel |
-| Cho REQUEST chạy trước HELLO vì payload hợp lệ | Vi phạm protocol sequence | Kiểm tra state và transition |
-| Không giới hạn request pending | Memory/worker queue tăng vô hạn | Admission control, quota và deadline |
-| Không xử lý callback auth đến muộn | Hồi sinh phiên đã đóng hoặc timeout | Token/state check trên EventLoop |
-| Dùng TCP ordering như bảo đảm response ordering | Backend hoàn tất ngược thứ tự | Correlation ID hoặc reorder buffer |
-| Coi TLS established là user authenticated | Nhầm xác thực kênh với xác thực ứng dụng | Tách TLS state và application state |
-| Dùng TCP connection state cho UDP datagram | Giả định sai về delivery/order | Session registry có expiry/sequence |
-| Đóng channel nhưng không dọn pending map/timer | Leak state và retained buffers | Cleanup trên channelInactive/close |
-| Gửi chi tiết exception ra client | Lộ nội bộ và dữ liệu nhạy cảm | Error code ổn định, log nội bộ |
-| Coi setAutoRead(false) là giải pháp quá tải duy nhất | Request đã nhận vẫn tồn tại; có thể kẹt đọc | Giới hạn in-flight/queue và resume read |
-| Cho LOGOUT rồi vẫn nhận request mới | Side effect sau khi session đóng | CLOSING là trạng thái terminal cho admission |
+| Checking only whether a message decodes | Valid-schema requests run out of order | State validation before business handlers |
+| Using one `authenticated` boolean for all states | Cannot represent pending auth, closing, or reauth | Enum/state machine with explicit transitions |
+| Moving to ACTIVE before auth completes | Unauthenticated requests slip through | `AUTHENTICATING` first, then `ACTIVE` |
+| Mutating state directly from worker threads | Races among timeout, close, and auth callbacks | Dispatch events back to channel EventLoop |
+| Sharing one state handler across all channels | One client mutates another's state | Per-channel handler instances |
+| Allowing REQUEST before HELLO because payload is valid | Violates protocol sequence | Enforce state and transition checks |
+| Unbounded pending requests | Unbounded memory/worker queue growth | Admission control, quotas, and deadlines |
+| Ignoring late auth callbacks | Resurrects closed or timed-out sessions | Check token/state on EventLoop |
+| Relying on TCP ordering for response ordering | Backends finish out of order | Correlation IDs or bounded reorder buffer |
+| Treating TLS established as user authenticated | Confuses channel auth with app auth | Separate TLS state and application state |
+| Applying TCP connection state to UDP datagrams | False delivery/order assumptions | Session registry with expiry and sequences |
+| Closing channel without cleaning pending map/timers | Leaks state and retained buffers | Clean up in `channelInactive`/close |
+| Sending exception details to clients | Leaks internals and sensitive data | Stable error codes, internal logs |
+| Relying solely on `setAutoRead(false)` for overload | Already-received requests remain; risk of read stall | Cap in-flight/queues and resume reads cleanly |
+| Accepting new requests after LOGOUT | Side effects after session ends | Treat `CLOSING` as terminal for admission |
 
-## 22. Bài tập vận dụng
+## 22. Practice exercise
 
-**Tình huống:** một server Netty dùng TCP và TLS. Sau handshake TLS, client phải gửi HELLO version 2, sau đó AUTH. Khi xác thực thành công, client được phép gửi nhiều REQUEST đồng thời. Client có thể CANCEL request hoặc LOGOUT trong lúc một request đang xử lý.
+**Scenario:** A Netty server uses TCP and TLS. After the TLS handshake, the client must send HELLO version 2, then AUTH. Once authenticated, the client may send multiple concurrent REQUESTs. The client can CANCEL requests or LOGOUT while a request is running.
 
-1. **TLS handshake xong thì connection đã ACTIVE chưa?** Chưa. TLS bảo vệ transport; application protocol vẫn cần HELLO và AUTH.
-2. **REQUEST trước HELLO cần xử lý ở đâu?** State handler sau decoder và trước business handler phải từ chối.
-3. **AUTH đang chờ backend, client gửi REQUEST thì sao?** Theo policy strict, từ chối/drop và có thể đóng; không dispatch nghiệp vụ khi chưa ACTIVE.
-4. **Nhiều REQUEST đồng thời nên lưu state ở đâu?** Map theo request ID trong session per-channel, có giới hạn và timeout.
-5. **Hai response hoàn tất khác thứ tự thì xử lý sao?** Dùng correlation ID nếu protocol cho out-of-order; nếu cần thứ tự, có reorder buffer giới hạn.
-6. **CANCEL có chắc chắn dừng backend không?** Không. Cancellation best-effort; backend task và ByteBuf ownership phải cleanup theo hợp đồng riêng.
-7. **LOGOUT trong lúc request pending có làm tất cả request tự rollback không?** Không. Cần policy drain/cancel/deadline; side effect đã xảy ra không tự rollback.
-8. **Callback AUTH success đến sau khi connection CLOSING thì sao?** Bỏ event theo state/token, không chuyển lại ACTIVE.
-9. **Nếu dùng một ProtocolStateHandler có field state và đánh dấu Sharable thì sao?** State của nhiều client có thể dùng chung; phải tạo instance per-channel hoặc lưu state theo channel với đồng bộ đúng.
-10. **EmbeddedChannel có đủ chứng minh TLS và TCP fragmentation ngoài thực tế không?** Không. Cần socket integration test và TLS test thật.
-11. **Nếu client gửi 100.000 request trong ACTIVE, state machine có tự bảo vệ tài nguyên không?** Không. Cần in-flight cap, worker queue hữu hạn, frame limit và backpressure.
-12. **Một message đúng schema nhưng principal không có quyền có phải lỗi state không?** Không. Đó là lỗi authorization/business, tách khỏi state validation.
+1. **Once the TLS handshake finishes, is the connection ACTIVE?** No. TLS secures transport; the application protocol still requires HELLO and AUTH.
+2. **Where should REQUEST before HELLO be handled?** The state handler after the decoder and before business handlers must reject it.
+3. **While AUTH awaits the backend, the client sends REQUEST—what happens?** Under strict policy, reject/drop and optionally close; never dispatch business logic before ACTIVE.
+4. **Where should concurrent REQUEST state be stored?** A request-ID map inside the per-channel session, with bounds and timeouts.
+5. **How should two out-of-order responses be handled?** Use correlation IDs if the protocol allows out-of-order replies; otherwise use a bounded reorder buffer.
+6. **Does CANCEL guarantee the backend stops?** No. Cancellation is best-effort; backend tasks and ByteBuf ownership must clean up via their own contract.
+7. **Does LOGOUT during pending requests automatically roll them back?** No. Define a drain/cancel/deadline policy; committed side effects do not auto-rollback.
+8. **What if an AUTH-success callback arrives after CLOSING?** Ignore the event based on state/token; never transition back to ACTIVE.
+9. **What happens if a stateful `ProtocolStateHandler` is annotated `@Sharable`?** Multiple clients share the same state; instantiate per-channel handlers or store synchronized per-channel state.
+10. **Is `EmbeddedChannel` enough to prove production TLS and TCP fragmentation behavior?** No. Real socket integration tests and TLS tests are required.
+11. **If a client sends 100,000 requests in ACTIVE, does the state machine protect resources by itself?** No. You still need in-flight caps, bounded worker queues, frame limits, and backpressure.
+12. **Is a schema-valid message from an unauthorized principal a state error?** No. That is an authorization/business error, separate from state validation.
 
-### Checklist thiết kế state machine
+### State machine design checklist
 
-- [ ] Liệt kê state của connection và state của từng request riêng biệt.
-- [ ] Định nghĩa message/event được phép trong mỗi state.
-- [ ] Mỗi transition có điều kiện, action và state tiếp theo rõ ràng.
-- [ ] Kiểm tra syntax/schema trước state; authorization sau khi có principal.
-- [ ] Chỉ chuyển state đích sau khi thao tác bất đồng bộ thực sự thành công.
-- [ ] Đưa state mutation về cùng EventLoop hoặc mô hình đồng bộ có thể chứng minh.
-- [ ] Tạo stateful handler riêng cho từng channel.
-- [ ] Có token/correlation ID để callback cũ không hoàn tất nhầm request mới.
-- [ ] Đặt deadline cho handshake, auth, request và graceful close.
-- [ ] Cleanup pending request, timer và ByteBuf khi channel inactive.
-- [ ] Có in-flight limit, queue cap, frame limit và backpressure.
-- [ ] Tách TLS handshake khỏi application authentication.
-- [ ] Định nghĩa riêng semantics TCP và UDP.
-- [ ] Kiểm thử valid/invalid order, timeout, cancel, duplicate, close và nhiều channel.
-- [ ] Có integration test socket/TLS ngoài EmbeddedChannel.
+- [ ] Separate connection states from per-request states.
+- [ ] Define allowed messages/events for each state.
+- [ ] Give every transition explicit preconditions, actions, and next state.
+- [ ] Validate syntax/schema before state; authorize after establishing principal.
+- [ ] Transition to the target state only after async operations genuinely succeed.
+- [ ] Confine state mutations to the same EventLoop or a provably safe synchronization model.
+- [ ] Create separate stateful handler instances per channel.
+- [ ] Use tokens/correlation IDs so stale callbacks cannot complete newer requests.
+- [ ] Set deadlines for handshake, auth, requests, and graceful close.
+- [ ] Clean up pending requests, timers, and ByteBufs on `channelInactive`.
+- [ ] Enforce in-flight limits, queue caps, frame limits, and backpressure.
+- [ ] Keep TLS handshake separate from application authentication.
+- [ ] Define TCP and UDP semantics separately.
+- [ ] Test valid/invalid ordering, timeouts, cancellation, duplicates, close, and multi-channel isolation.
+- [ ] Run real socket/TLS integration tests beyond `EmbeddedChannel`.
 
-**Ghi nhớ:** state machine làm cho protocol có **trình tự và quyền hợp lệ rõ ràng**. Decoder xác định message có đúng định dạng; state handler xác định message có được phép ở thời điểm hiện tại; authorization xác định principal có quyền thực hiện. Giữ state per-channel trên EventLoop, chuyển trạng thái sau khi điều kiện hoàn tất, và cleanup mọi request khi timeout/close để Netty server không xử lý nhầm message, không rò rỉ tài nguyên và không chặn I/O.
+**Key takeaway:** A state machine gives your protocol **explicit ordering and valid-timing guarantees**. The decoder determines whether a message is well-formatted; the state handler determines whether it is permitted right now; authorization determines whether the principal has permission. Keep state per-channel on the EventLoop, transition only after preconditions succeed, and clean up every request on timeout or close so your Netty server never misprocesses messages, leaks resources, or blocks I/O.

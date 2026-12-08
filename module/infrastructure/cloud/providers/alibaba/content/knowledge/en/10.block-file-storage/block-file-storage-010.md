@@ -1,43 +1,43 @@
-# Lựa chọn CPFS cho workload cần filesystem song song
+# Choosing CPFS for Workloads Needing a Parallel Filesystem
 
-Một ứng dụng web thông thường có thể lưu file trên **NAS** hoặc **Object Storage Service (OSS)** mà không cần quan tâm quá nhiều đến kiến trúc I/O phân tán. Nhưng với hệ thống **AI training, phân tích gene, mô phỏng khoa học, render video, Electronic Design Automation (EDA)** hoặc pipeline xử lý ảnh quy mô lớn, hàng chục đến hàng nghìn máy tính toán có thể đọc/ghi **cùng một không gian tên file** trong thời gian ngắn. Khi các worker cùng mở tệp dữ liệu, đọc nhiều khối khác nhau, tạo checkpoint và cập nhật metadata, **điểm nghẽn của hệ thống có thể là storage thay vì CPU/GPU**.
+An ordinary web application can store files on **NAS** or **Object Storage Service (OSS)** without worrying much about distributed I/O architecture. However, in **AI training, genomics, scientific simulation, video rendering, Electronic Design Automation (EDA)**, or large-scale image-processing pipelines, dozens to thousands of compute machines may read and write **the same file namespace** within short bursts. When workers simultaneously open dataset files, read different blocks, write checkpoints, and update metadata, **the system bottleneck can be storage rather than CPU/GPU**.
 
-**Cloud Parallel File Storage (CPFS)** của Alibaba Cloud được thiết kế cho các workload đòi hỏi **throughput cao, IOPS cao, nhiều thao tác metadata và truy cập filesystem đồng thời từ nhiều client**. Bài học không nhằm khuyến nghị CPFS cho mọi ứng dụng, mà hướng dẫn xác định **khi nào CPFS thật sự phù hợp**, chọn edition, giao thức, dung lượng, khả năng mở rộng, đường kết nối với OSS, mô hình bảo vệ dữ liệu và ngân sách.
+Alibaba Cloud's **Cloud Parallel File Storage (CPFS)** is built for workloads requiring **high throughput, high IOPS, heavy metadata operations, and concurrent filesystem access from many clients**. This lesson does not advocate CPFS for every application; instead, it teaches how to decide **when CPFS truly fits**, select editions, protocols, capacity, scaling, OSS connectivity, data protection models, and budgets.
 
-Bài thuộc chương **Lưu trữ khối và tệp** của module **CLOUD_PROVIDERS_ALIBABA**. Người học đang tìm hiểu cách xây dựng và vận hành ứng dụng trên Alibaba Cloud, từ tài khoản/RAM, VPC, ECS, OSS, cơ sở dữ liệu đến container, serverless và tích hợp sự kiện, đồng thời chú trọng bảo mật, khả năng mở rộng, giám sát và kiểm soát chi phí. Tình huống xuyên suốt là một nhóm **16 ECS xử lý bộ dữ liệu hình ảnh** bằng các job chạy song song, đầu vào nằm trong OSS, dữ liệu nóng được đọc/ghi trên CPFS và đầu ra được đưa trở lại OSS.
+This lesson belongs to the **Block and File Storage** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. Learners explore how to build and operate Alibaba Cloud applications from accounts/RAM, VPC, ECS, OSS, and databases to containers, serverless, and event integration, emphasizing security, scalability, monitoring, and cost control. The running scenario features a cluster of **16 ECS instances processing an image dataset** with parallel jobs: inputs reside in OSS, hot working data is read/written on CPFS, and outputs return to OSS.
 
-> **Giới hạn của ví dụ:** toàn bộ tên file, địa chỉ IP, region, dung lượng và số liệu benchmark trong bài là **giả định**. Hỗ trợ CPFS thay đổi theo edition, region, version, instance type và thời điểm. Cấu hình production phải kiểm tra tài liệu hiện hành, quota, giá và yêu cầu ứng dụng; không tạo/đổi/xóa filesystem thật chỉ dựa vào các ví dụ học tập.
+> **Example boundaries:** all filenames, IP addresses, regions, capacities, and benchmark numbers in this lesson are **hypothetical**. CPFS support changes by edition, region, version, instance type, and date. Production configurations must verify current documentation, quotas, pricing, and application needs; never create/modify/delete real filesystems based solely on academic examples.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Mô tả nhu cầu **parallel filesystem**, phân biệt file-level concurrency với block device hoặc object API.
-2. So sánh **CPFS General-purpose Edition**, **CPFS for Lingjun**, **General-purpose/Extreme NAS**, **EBS/ESSD** và **OSS** theo access pattern.
-3. Lựa chọn **CPFS-POSIX client**, **CPFS-NFS client/protocol service** và CSI/PV cho ACK theo yêu cầu I/O và khả năng tương thích.
-4. Ước lượng **throughput theo capacity/spec**, xác định tác động từ kích thước file, metadata IOPS, concurrency và băng thông mạng.
-5. Thiết kế **VPC/vSwitch**, mount target, fileset, export directory, security group, quyền và khả năng sẵn sàng.
-6. Dùng **CPFS DataFlow** để kết nối dữ liệu từ **OSS bucket** vào môi trường xử lý và xuất kết quả, hiểu giới hạn đồng bộ.
-7. Phân biệt **LRS/ZRS, replication và backup**, lập mục tiêu RPO/RTO phù hợp.
-8. Dự toán **configured capacity**, DataFlow bandwidth, protocol service, các ECS quản lý POSIX, OSS, backup và mạng.
-9. Lập checklist triển khai, quan sát hoạt động và thực hành kiểm chứng **chỉ đọc** để tránh mất dữ liệu.
+1. Describe **parallel filesystem** needs, distinguishing file-level concurrency from block devices or object APIs.
+2. Compare **CPFS General-purpose Edition**, **CPFS for Lingjun**, **General-purpose/Extreme NAS**, **EBS/ESSD**, and **OSS** by access pattern.
+3. Choose **CPFS-POSIX client**, **CPFS-NFS client/protocol service**, or ACK CSI/PV based on I/O requirements and compatibility.
+4. Estimate **throughput from capacity/specs**, and identify effects of file size, metadata IOPS, concurrency, and network bandwidth.
+5. Design **VPC/vSwitch**, mount targets, filesets, export directories, security groups, permissions, and availability.
+6. Use **CPFS DataFlow** to connect **OSS buckets** into compute environments and export results while understanding sync limits.
+7. Distinguish **LRS/ZRS, replication, and backups**, and set appropriate RPO/RTO targets.
+8. Budget **configured capacity**, DataFlow bandwidth, protocol services, POSIX management ECS nodes, OSS, backups, and networking.
+9. Build a deployment checklist, monitor operations, and practice **read-only** verification to avoid data loss.
 
-## 2. Khi nào workload cần filesystem song song?
+## 2. When Does a Workload Need a Parallel Filesystem?
 
-### 2.1. Một filesystem nhiều client, nhiều luồng I/O
+### 2.1. One filesystem, many clients, many I/O streams
 
-Một filesystem song song đưa ra **namespace dùng chung** nhưng phân phối xử lý dữ liệu và metadata qua hạ tầng storage. Nhiều compute node có thể thực hiện I/O đồng thời, thay vì phụ thuộc một ECS duy nhất đứng ra cung cấp file qua NFS.
+A parallel filesystem exposes a **shared namespace** while distributing data and metadata handling across storage infrastructure. Many compute nodes perform I/O concurrently instead of funneling through a single self-managed NFS server on ECS.
 
-Ví dụ trong một phiên training AI:
+For example, during an AI training run:
 
-- 16 worker cùng truy cập hàng trăm nghìn file ảnh hoặc shard dữ liệu.
-- Mỗi worker đọc file theo thứ tự riêng, có thể tạo hàng trăm I/O đồng thời.
-- Job định kỳ tạo checkpoint lớn và export model.
-- Pipeline cần chia sẻ cấu trúc thư mục và metadata với các công cụ Linux vốn gọi `open`, `read`, `write`, `stat` và đôi khi MPI-IO.
+- 16 workers concurrently access hundreds of thousands of image files or data shards.
+- Each worker reads files in its own order, generating hundreds of concurrent I/Os.
+- Jobs periodically write large checkpoints and export models.
+- Pipelines share directory structures and metadata with Linux tools calling `open`, `read`, `write`, `stat`, and sometimes MPI-IO.
 
 ~~~mermaid
 flowchart LR
-  subgraph C["Tầng compute"]
+  subgraph C["Compute layer"]
     E1["ECS Worker 1"]
     E2["ECS Worker 2"]
     E3["ECS Worker ..."]
@@ -47,276 +47,276 @@ flowchart LR
   E2 -->|"POSIX / NFS"| P
   E3 -->|"POSIX / NFS"| P
   E4 -->|"POSIX / NFS"| P
-  P --> FS["CPFS: một namespace / nhiều data nodes"]
-  FS --> OUT["Dataset, workspace, checkpoints"]
-  FS <-. "DataFlow import / export" .-> OSS["OSS: dữ liệu nguồn và lưu lâu dài"]
+  P --> FS["CPFS: single namespace / multiple data nodes"]
+  FS --> OUT["Datasets, workspace, checkpoints"]
+  FS <-. "DataFlow import / export" .-> OSS["OSS: source and long-term storage"]
 ~~~
 
-Hệ thống này có thể yêu cầu **throughput tổng** cao hơn một đĩa hoặc một NFS server tự quản lý, trong khi mỗi client vẫn dùng interface file quen thuộc.
+Such systems can require **aggregate throughput** far exceeding a single disk or self-managed NFS server while each client retains a familiar file interface.
 
-### 2.2. Khi nhiều máy cùng dùng file chưa đủ để chọn CPFS
+### 2.2. Multi-machine file access alone is not enough to pick CPFS
 
-Nếu chỉ có hai ECS chia sẻ vài thư mục tài liệu, **NAS** thường đơn giản và kinh tế hơn. Nếu job chỉ tải một object từ OSS, xử lý rồi ghi object mới mà không cần thư mục hoặc lock chia sẻ, có thể gọi **OSS SDK trực tiếp** và dùng EBS/local disk làm scratch.
+If only two ECS instances share a few document folders, **NAS** is usually simpler and more economical. If jobs simply download an object from OSS, process it, and write a new object without needing shared folders or locks, calling the **OSS SDK directly** with EBS/local scratch suffices.
 
-Chọn CPFS khi có **bằng chứng đo đạc** cho một hoặc nhiều nhu cầu sau:
+Choose CPFS when **measured evidence** shows one or more of:
 
-- Tổng đọc/ghi đồng thời lớn, nhiều node và thông lượng cao.
-- Workload nhạy với metadata operations: `open`, `stat`, `readdir`, `create`, `unlink`.
-- Ứng dụng hoặc thư viện cần giao diện **POSIX/MPI-IO** và cùng một namespace.
-- Truy cập file có nhiều tiến trình đồng thời, các file lớn được xử lý song song hoặc số lượng file rất nhiều.
-- Cần kết hợp **file I/O hiệu năng cao trong pha tính toán** với **lưu trữ object OSS** cho dataset và kết quả.
+- Massive concurrent read/write aggregate volume across many nodes.
+- Workloads sensitive to metadata operations: `open`, `stat`, `readdir`, `create`, `unlink`.
+- Applications or libraries requiring **POSIX/MPI-IO** interfaces over one shared namespace.
+- High concurrent file access, large files processed in parallel, or huge file counts.
+- Need to pair **high-performance file I/O during compute** with **OSS object storage** for datasets and results.
 
-**Không chọn CPFS chỉ vì nghe “nhanh nhất”**. I/O của một ứng dụng đơn luồng, đường mạng nhỏ, hoặc workload bị CPU-bound có thể không hưởng lợi tương xứng với mức chi phí.
+**Never choose CPFS simply because it sounds "the fastest."** Single-threaded app I/O, small network links, or CPU-bound workloads will not see value proportional to the cost.
 
-## 3. Phân biệt CPFS với EBS, NAS và OSS
+## 3. Distinguishing CPFS From EBS, NAS, and OSS
 
-| Tiêu chí | EBS/ESSD | General-purpose/Extreme NAS | CPFS | OSS |
+| Criterion | EBS/ESSD | General-Purpose / Extreme NAS | CPFS | OSS |
 |---|---|---|---|---|
-| **Giao diện** | Block device cho ECS; OS tạo filesystem | NFS/SMB tùy sản phẩm | POSIX client hoặc NFSv3 protocol service tùy edition | REST/SDK qua HTTP(S) |
-| **Dùng chung nhiều máy** | Mặc định gắn với một ECS; multi-attach có điều kiện và cần cluster FS | Nhiều client dùng file chung | Nhiều client truy cập cùng namespace với mô hình parallel I/O | Nhiều client GET/PUT object |
-| **Điểm mạnh** | Random I/O thấp độ trễ, disk cho OS/database | Chia sẻ file doanh nghiệp, vận hành đơn giản | Throughput/IOPS/metadata concurrency cao ở quy mô HPC/AI | Dữ liệu object dung lượng lớn, API, class/lifecycle |
-| **Công cụ ứng dụng** | Local filesystem hoặc database engine | POSIX/SMB/NFS | POSIX, MPI-IO hoặc NFS theo client | OSS SDK, CLI, presigned URL |
-| **Tính phí nổi bật** | GiB, IOPS/performance tier, snapshot | Class/dung lượng/backup | Capacity cấu hình, DataFlow/protocol bandwidth và client nodes nếu dùng | GB-month, requests, retrieval, egress |
-| **Ví dụ tốt** | PostgreSQL data disk | Ứng dụng CMS/CI và home directory | AI training, EDA, render, HPC | Dataset nguồn, backup, static asset/CDN |
-| **Lưu ý** | Không phải filesystem RWX mặc định | Có thể không đủ metadata/throughput cho hàng nghìn worker | Yêu cầu planning, client và capacity phù hợp | Không mặc định hỗ trợ POSIX file locking/random writes |
+| **Interface** | Block device for ECS; OS creates filesystem | NFS/SMB depending on product | POSIX client or NFSv3 protocol service by edition | REST/SDK over HTTP(S) |
+| **Multi-machine sharing** | Single ECS by default; conditional multi-attach needing cluster FS | Many clients share files | Many clients access shared namespace with parallel I/O | Many clients GET/PUT objects |
+| **Strengths** | Low-latency random I/O, OS/database disks | Enterprise file sharing, simple operations | High throughput/IOPS/metadata concurrency at HPC/AI scale | Massive object storage, APIs, classes/lifecycles |
+| **App tooling** | Local filesystems or database engines | POSIX/SMB/NFS | POSIX, MPI-IO, or NFS per client | OSS SDK, CLI, presigned URLs |
+| **Primary billing** | GiB, IOPS/performance tier, snapshots | Class/capacity/backups | Configured capacity, DataFlow/protocol bandwidth, management nodes if used | GB-month, requests, retrieval, egress |
+| **Good examples** | PostgreSQL data disk | CMS/CI apps and home directories | AI training, EDA, rendering, HPC | Source datasets, backups, static assets/CDN |
+| **Notes** | Not an RWX filesystem by default | May lack metadata/throughput for thousands of workers | Requires capacity, client, and network planning | Does not natively support POSIX file locking/random writes |
 
-Tất cả các sản phẩm đều có nhiều lớp cấu hình. **Không so một NAS nhỏ nhất với một CPFS cấu hình lớn rồi kết luận CPFS luôn có latency tốt hơn ở mọi tác vụ**. Hãy giữ nguyên workload, concurrency, dữ liệu, region và phương pháp đo khi benchmark.
+All products span multiple configuration tiers. **Do not benchmark the smallest NAS against a large CPFS and conclude CPFS always wins on latency across all operations.** Hold workload, concurrency, data, region, and test methodology constant during comparisons.
 
-### Quy tắc quyết định ban đầu
+### Initial decision tree
 
 ~~~mermaid
 flowchart TD
-  S{"Ứng dụng bắt buộc thao tác qua file path?"}
-  S -->|"Không; chỉ PUT/GET object"| O["OSS + SDK / DataLake"]
-  S -->|"Có"| Q{"Chia sẻ filesystem cho nhiều compute nodes?"}
-  Q -->|"Không"| E["EBS/ESSD hoặc local scratch"]
-  Q -->|"Có"| H{"Có throughput / metadata bottleneck lớn?"}
-  H -->|"Chưa có bằng chứng"| N["Bắt đầu đánh giá NAS"]
-  H -->|"Có, đã benchmark"| P["Đánh giá CPFS theo edition/client"]
-  P --> A{"Cần MPI-IO hoặc metadata IOPS rất cao?"}
-  A -->|"Có"| PX["CPFS-POSIX client nếu hỗ trợ"]
-  A -->|"Không / ACK / file lớn"| NF["CPFS-NFS protocol service"]
+  S{"Does the app strictly require file paths?"}
+  S -->|"No; PUT/GET objects only"| O["OSS + SDK / DataLake"]
+  S -->|"Yes"| Q{"Share filesystem across many compute nodes?"}
+  Q -->|"No"| E["EBS/ESSD or local scratch"]
+  Q -->|"Yes"| H{"Severe throughput / metadata bottleneck?"}
+  H -->|"No evidence yet"| N["Start by evaluating NAS"]
+  H -->|"Yes, benchmarked"| P["Evaluate CPFS by edition/client"]
+  P --> A{"Need MPI-IO or very high metadata IOPS?"}
+  A -->|"Yes"| PX["CPFS-POSIX client if supported"]
+  A -->|"No / ACK / large files"| NF["CPFS-NFS protocol service"]
 ~~~
 
-Mô hình trên là **hướng đánh giá**, không là quy định cứng. Một workflow có thể dùng **OSS + CPFS + EBS** đồng thời: OSS giữ dữ liệu dài hạn, CPFS là workspace dùng chung, EBS/local disk làm cache tạm cho mỗi node.
+This model is an **evaluation guide**, not a rigid rule. A workflow can combine **OSS + CPFS + EBS**: OSS holds long-term data, CPFS serves as the shared compute workspace, and EBS/local disks act as per-node scratch caches.
 
-## 4. Hai hướng sản phẩm: CPFS General-purpose và CPFS for Lingjun
+## 4. Two Product Branches: CPFS General-Purpose vs. CPFS for Lingjun
 
-Alibaba Cloud có hai nhánh CPFS khác nhau, và **không được lấy giới hạn của nhánh này áp cho nhánh khác**.
+Alibaba Cloud offers two distinct CPFS branches, and **limits from one branch must never be applied to the other**.
 
 ### 4.1. CPFS General-purpose Edition
 
-Thiết kế cho **ECS, một số workload container và HPC** đòi hỏi throughput/IOPS cao. Tài liệu mô tả:
+Designed for **ECS, selected container workloads, and HPC** needing high throughput/IOPS. Documentation describes:
 
-- Namespace thống nhất, data và metadata parallel.
-- Truy cập bằng **CPFS-POSIX client** và **CPFS-NFS (NFSv3) protocol service**.
-- Hiệu năng có quan hệ với **dung lượng cấu hình** và mức **100 hoặc 200 MB/s/TiB baseline**.
-- Có **fileset**, **DataFlow với OSS**, monitoring, backup và các tính năng bảo mật tùy version/tier.
-- Thông số tối đa và tính năng **LRS/ZRS** phụ thuộc edition/region/allowlist.
+- Unified namespace with parallel data and metadata.
+- Access via **CPFS-POSIX client** and **CPFS-NFS (NFSv3) protocol service**.
+- Performance scaling with **configured capacity** and **100 or 200 MB/s/TiB baseline** tiers.
+- **Filesets**, **DataFlow with OSS**, monitoring, backups, and security features depending on version/tier.
+- Maximum limits and **LRS/ZRS** support depend on edition/region/allowlist.
 
-Đây là hướng được dùng cho phần lớn bài thực hành bên dưới, trừ khi có ghi rõ sản phẩm khác.
+This branch is used for most of the exercises below unless otherwise stated.
 
 ### 4.2. CPFS for Lingjun
 
-CPFS for Lingjun phục vụ hạ tầng AI/HPC chuyên biệt, có kiến trúc parallel và công nghệ mạng hiệu năng cao như **RDMA over Converged Ethernet (RoCE)** theo sản phẩm. Nó nhắm đến workload như huấn luyện mô hình lớn, autonomous driving, AIGC và cụm accelerator.
+CPFS for Lingjun targets specialized AI/HPC infrastructure with parallel architecture and high-speed networking such as **RDMA over Converged Ethernet (RoCE)** per product design. It serves large-model training, autonomous driving, AIGC, and accelerator clusters.
 
-Tài liệu sản phẩm công bố khả năng throughput/IOPS rất cao **ở quy mô và điều kiện cụ thể**, nhưng không nên lấy những con số tối đa đó làm tốc độ mặc định cho một instance nhỏ. **Danh sách compute resources tương thích, khả năng gắn volume qua ACK/PAI/ECS và chế độ CSI có thể khác giữa sản phẩm/phân hệ.** Kiểm tra chính xác tài liệu “CPFS for Lingjun” và “ACK Lingjun storage volume” cho cluster đang dùng, thay vì mặc định mọi ECS hoặc ACK cluster đều mount được.
+Product docs publish very high throughput/IOPS capabilities **under specific scales and conditions**, yet never treat peak headline numbers as default speed for a small instance. **Compatible compute resources, ACK/PAI/ECS volume mounting, and CSI modes differ across sub-products.** Check exact "CPFS for Lingjun" and "ACK Lingjun storage volume" documentation for your cluster rather than assuming every ECS or ACK cluster can mount it.
 
-### 4.3. So sánh hai nhánh
+### 4.3. Comparing the two branches
 
-| Điểm so sánh | General-purpose Edition | CPFS for Lingjun |
+| Comparison Point | General-Purpose Edition | CPFS for Lingjun |
 |---|---|---|
-| Workload thường gặp | HPC trên ECS, dữ liệu chia sẻ, render, một số ACK | AI training/accelerator và cụm compute hiệu năng rất cao |
-| Giao thức | CPFS-POSIX và NFSv3 protocol service | Giao thức/client theo Lingjun edition đang hỗ trợ |
-| Quy hoạch | Capacity/baseline, POSIX/NFS, filesets/DataFlow | Compute compatibility, network fabric, POSIX/CSI, throughput |
-| Nút thắt cần đo | Per-client network, small-file metadata, aggregate I/O | GPU data-loading, interconnect và distributed storage performance |
-| Chi phí | Capacity, optional features, POSIX management ECS | Pricing riêng, compute chuyên dụng, data movement |
-| Ràng buộc | Region/version, NFS/POSIX prereqs | Invitational preview/allowlist hoặc availability theo account và region |
+| Common workloads | HPC on ECS, shared data, rendering, selected ACK | Large-scale AI training/accelerators and ultra-high-perf compute |
+| Protocols | CPFS-POSIX and NFSv3 protocol service | Protocols/clients supported by Lingjun edition |
+| Planning focus | Capacity/baseline, POSIX/NFS, filesets/DataFlow | Compute compatibility, network fabric, POSIX/CSI, throughput |
+| Bottlenecks to measure | Per-client network, small-file metadata, aggregate I/O | GPU data-loading, interconnect, distributed storage performance |
+| Cost drivers | Capacity, optional features, POSIX management ECS | Dedicated pricing, specialized compute, data movement |
+| Constraints | Region/version, NFS/POSIX prerequisites | Invitational preview/allowlist or account/region availability |
 
-**Luôn xác minh edition trong Console và tài liệu trước khi triển khai.** Một bảng giới hạn “CPFS” không có edition/phiên bản không đủ để đặt mục tiêu SLA hoặc lập ngân sách.
+**Always confirm the exact edition in the Console and docs before deploying.** A generic "CPFS" spec sheet without edition/version is insufficient for SLA commitments or budgeting.
 
-## 5. Chọn giao thức truy cập: CPFS-POSIX hay CPFS-NFS?
+## 5. Choosing an Access Protocol: CPFS-POSIX vs. CPFS-NFS?
 
-Đây là quyết định ảnh hưởng lớn tới hiệu năng, độ phức tạp và phí vận hành.
+This decision strongly impacts performance, complexity, and operational cost.
 
 ### 5.1. CPFS-POSIX client
 
-**CPFS-POSIX client** được cài trên máy Linux phù hợp, cung cấp giao diện file chuẩn POSIX, hỗ trợ các nhu cầu như **MPI-IO** theo sản phẩm. Client kết nối đồng thời với nhiều data nodes và thường phù hợp khi cần metadata IOPS rất cao hoặc nhiều file nhỏ.
+The **CPFS-POSIX client** installs on eligible Linux hosts, offering a standard POSIX file interface and supporting features like **MPI-IO** per product capabilities. Clients connect directly to multiple data nodes concurrently and usually shine when ultra-high metadata IOPS or many small files dominate.
 
-Theo hướng dẫn năm 2026, tạo **POSIX mount target** có thể tự sinh **ba ECS dạng pay-as-you-go** đóng vai trò **client management/quorum nodes** trong tài khoản người dùng. Đây là **chi phí thực tế** ngoài phí CPFS. Cũng cần kiểm tra:
+Per 2026 guides, creating a **POSIX mount target** automatically creates **three pay-as-you-go ECS instances** acting as **client management/quorum nodes** inside the user's account. This is a **real ongoing cost** beyond CPFS capacity charges. Also verify:
 
-- Linux distribution, kernel và client version có trong danh sách hỗ trợ.
-- Kiến trúc CPU và tài nguyên CPU/RAM tối thiểu của compute node.
-- VPC/vSwitch, tài nguyên IP và khả năng mua các instance management nodes.
-- Security group được dịch vụ tạo riêng: **không tự dừng, xóa hoặc sửa** node/quyền của control-plane, vì có thể làm hỏng I/O.
-- Thời gian provision mount target; không kỳ vọng nó hoạt động tức thì khi vừa tạo.
+- Linux distribution, kernel, and client version are on the supported list.
+- CPU architecture and minimum CPU/RAM requirements on compute nodes.
+- VPC/vSwitch, IP availability, and quota to launch the management instances.
+- Service-managed Security Groups: **never manually stop, delete, or alter** these control-plane nodes/rules, or you risk breaking I/O.
+- Provisioning time for the mount target; do not expect instant readiness upon submission.
 
 ### 5.2. CPFS-NFS protocol service
 
-Với **CPFS General-purpose Edition**, protocol service hỗ trợ **NFSv3**. Nó cung cấp các **export directories/filesets** dùng làm mount target; client ECS sử dụng CPFS-NFS client và thao tác `mount` theo hướng dẫn. **Không cần tạo POSIX mount target hoặc ba management ECS** nếu chỉ dùng NFS.
+With **CPFS General-purpose Edition**, the protocol service supports **NFSv3**. It exposes **export directories/filesets** as mount targets; ECS clients use the CPFS-NFS client and `mount` per instructions. **No POSIX mount target or three management ECS nodes are needed** when using NFS alone.
 
-Protocol service có hai kiểu chính theo tài liệu:
+Documentation describes two protocol service types:
 
-- **General-purpose protocol service:** cung cấp NFS, băng thông gắn với CPFS, **không thu phí riêng cho service thường**.
-- **Cache-accelerated protocol service:** thêm memory cache ở server; có thể tăng thông lượng khi cache HIT, nhưng **phát sinh phí bandwidth/service** theo chính sách, giai đoạn khả dụng và region.
+- **General-purpose protocol service:** provides NFS with bandwidth tied to CPFS, **charging no separate service fee** in standard setups.
+- **Cache-accelerated protocol service:** adds server-side memory caching, boosting throughput on cache HITs while **incurring bandwidth/service charges** subject to availability, rules, and region.
 
-NFS phù hợp với nhiều môi trường ECS/ACK và các ứng dụng cần file tương thích mà không cần hiệu năng metadata cực cao.
+NFS suits many ECS/ACK setups and applications needing file compatibility without extreme metadata IOPS demands.
 
-### 5.3. Bảng chọn client
+### 5.3. Client selection table
 
-| Yêu cầu | CPFS-POSIX | CPFS-NFS |
+| Requirement | CPFS-POSIX | CPFS-NFS |
 |---|---|---|
-| Giao diện | POSIX/MPI-IO theo khả năng client | NFSv3 thông qua protocol service |
-| Setup | Client cluster, POSIX mount target, management nodes | Protocol service, export directory và NFS client |
-| Shared namespace | Toàn cây filesystem được mount | Cây dưới export directory |
-| Nhiều file nhỏ dưới 100 KiB | Thường có lợi thế metadata/data IOPS | Có thể bị giới hạn bởi NFS |
-| File từ 100 KiB trở lên | Phù hợp | Thường được khuyến nghị, đặc biệt trên container |
-| ACK/Kubernetes | Phụ thuộc CSI hostpath và môi trường | Có thể dùng CSI NFS, static PV theo tài liệu |
-| Chi phí control-plane | Có **ba ECS management nodes** | Không cần các node này |
-| Cache service riêng | Không phải kiểu NFS cache | Có tùy chọn cache-accelerated có phí |
-| Điều kiện | OS/instance/client/VPC tương thích | Protocol service version, VPC/network, NFS client tương thích |
+| Interface | POSIX/MPI-IO per client capabilities | NFSv3 via protocol service |
+| Setup | Client cluster, POSIX mount target, management nodes | Protocol service, export directory, and NFS client |
+| Shared namespace | Entire mounted filesystem tree | Subtree under export directory |
+| Many small files `< 100 KiB` | Often stronger metadata/data IOPS | Can be constrained by NFS |
+| Files `≥ 100 KiB` | Suitable | Frequently recommended, especially in containers |
+| ACK/Kubernetes | Depends on hostpath CSI and environment | Supports CSI NFS and static PVs per docs |
+| Control-plane cost | **Three management ECS nodes** | None |
+| Dedicated cache service | Not NFS-cache style | Optional billed cache-accelerated mode |
+| Prerequisites | Compatible OS/instance/client/VPC | Compatible protocol service version, VPC/network, NFS client |
 
-**Các mốc kích thước file là guideline của sản phẩm**, không phải một bộ lọc tuyệt đối. Ví dụ dataset có nhiều file 64 KiB nhưng node chỉ cần đọc tuần tự, hãy benchmark cả hai đường, không ép chọn POSIX chỉ dựa vào kích thước.
+**File size thresholds are product guidelines**, not absolute filters. For instance, if a dataset has many 64 KiB files yet nodes read sequentially, benchmark both paths rather than forcing POSIX on file size alone.
 
-### 5.4. NFS và POSIX có thể đồng thời truy cập cùng dữ liệu?
+### 5.4. Can NFS and POSIX concurrently access the same data?
 
-Có, với CPFS General-purpose theo chức năng hỗ trợ, **CPFS-POSIX và CPFS-NFS client có thể truy cập file cùng namespace**, những thay đổi từ một client có thể được nhìn thấy bởi client kia theo semantics của dịch vụ.
+Yes—for supported General-purpose CPFS features, **CPFS-POSIX and CPFS-NFS clients can access files in the same namespace**, with changes made by one client visible to the other per service semantics.
 
-Nhưng **có thể nhìn thấy file không có nghĩa hai ứng dụng ghi đồng thời luôn đúng về mặt nghiệp vụ**. File lock, POSIX semantics, NFS cache, metadata refresh và tính nhất quán theo application vẫn cần thiết kế, thử nghiệm. Không cho nhiều worker cùng ghi một checkpoint filename mà không có coordination.
+However, **visibility does not mean concurrent writes from two apps are automatically business-correct**. File locking, POSIX semantics, NFS caching, metadata refreshes, and application consistency still require careful design and testing. Never let multiple workers write to the same checkpoint filename without coordination.
 
-## 6. Hiệu năng cần đo: throughput, IOPS, metadata OPS và latency
+## 6. Performance Metrics to Measure: Throughput, IOPS, Metadata OPS, and Latency
 
-### 6.1. Throughput khác IOPS
+### 6.1. Throughput differs from IOPS
 
-- **Throughput**: MB/s hoặc GiB/s đọc/ghi.
-- **IOPS**: số operations đọc/ghi mỗi giây, phụ thuộc request size, queue depth và client.
-- **Metadata operations (OPS)**: `create`, `open`, `stat`, `lookup`, `readdir`, `unlink` và thay đổi attributes.
-- **Latency**: thời gian hoàn thành một thao tác, nên xem p50/p95/p99 khi benchmark.
-- **Concurrency**: số client/process/IO depth có thể tạo tải lên storage.
+- **Throughput**: MB/s or GiB/s read/written.
+- **IOPS**: read/write operations per second, depending on request size, queue depth, and client.
+- **Metadata operations (OPS)**: `create`, `open`, `stat`, `lookup`, `readdir`, `unlink`, and attribute updates.
+- **Latency**: time to complete one operation; inspect p50/p95/p99 in benchmarks.
+- **Concurrency**: number of clients/processes/I/O depth driving storage.
 
-Bài toán data loading có thể bị **metadata-bound**: nhiều file nhỏ yêu cầu mở và đóng file liên tục, tổng bytes/s không cao nhưng GPU vẫn chờ. Với video 4 GiB file lớn, throughput có thể là giới hạn chính.
+Data-loading pipelines can become **metadata-bound**: millions of small files opened/closed constantly yield low bytes/s while GPUs sit idle. For 4 GiB video files, throughput becomes the dominant limit.
 
-Một ước lượng đơn giản:
+Simple estimation:
 
 \[
 \text{Throughput (MiB/s)} \approx
 \frac{\text{IOPS}\times \text{Average I/O size (KiB)}}{1024}
 \]
 
-Ví dụ 40.000 IOPS × 16 KiB ≈ **625 MiB/s**. Đây là quan hệ số học với I/O cố định, **không bảo đảm** CPFS hoặc client luôn đạt cả hai mức đồng thời.
+For example, 40,000 IOPS × 16 KiB ≈ **625 MiB/s**. This arithmetic relationship holds for fixed I/O sizes and **does not guarantee** CPFS or clients hit both figures simultaneously.
 
-### 6.2. Hiệu năng CPFS gắn với provisioned capacity
+### 6.2. CPFS performance scales with provisioned capacity
 
-Đối với **CPFS General-purpose Edition**, tài liệu 2026 công bố thông số **100 MB/s/TiB** và **200 MB/s/TiB** baseline (còn có giới hạn tối đa theo tier/phiên bản). Để **ước lượng sơ bộ**:
+For **CPFS General-purpose Edition**, 2026 specs publish **100 MB/s/TiB** and **200 MB/s/TiB** baselines (subject to tier/version ceilings). For **rough estimation**:
 
 \[
 B_{\mathrm{theoretical}} \approx
 \min(\text{Capacity (TiB)} \times \text{Baseline (MB/s/TiB)}, B_{\mathrm{cap}})
 \]
 
-Giả sử một filesystem có **3.600 GiB** cấu hình:
+Suppose a filesystem has **3,600 GiB** configured:
 
 \[
-3600\ \mathrm{GiB} / 1024 = 3{,}515625\ \mathrm{TiB}
+3600\ \mathrm{GiB} / 1024 = 3.515625\ \mathrm{TiB}
 \]
 
-Với tier **100 MB/s/TiB**, baseline ước tính **351,6 MB/s**. Với tier **200 MB/s/TiB**, baseline ước tính **703,1 MB/s** trước khi xét giới hạn sản phẩm và môi trường.
+At the **100 MB/s/TiB** tier, estimated baseline is **351.6 MB/s**. At **200 MB/s/TiB**, estimated baseline is **703.1 MB/s**, before product caps and environment limits.
 
-| Cấu hình giả lập | Baseline lý thuyết | Vì sao thực tế có thể thấp hơn |
+| Hypothetical Config | Theoretical Baseline | Why Actual Rate May Be Lower |
 |---|---:|---|
-| 3.600 GiB, 100 MB/s/TiB | ≈ 351,6 MB/s | Mạng node, protocol/client, ít concurrent jobs |
-| 3.600 GiB, 200 MB/s/TiB | ≈ 703,1 MB/s | CPU, filesystem contention, cache, service cap |
-| 7.200 GiB, 100 MB/s/TiB | ≈ 703,1 MB/s | Per-client bandwidth, số node, metadata |
-| 7.200 GiB, 200 MB/s/TiB | ≈ 1.406,3 MB/s | Cấu hình mạng và performance cap của edition |
+| 3,600 GiB, 100 MB/s/TiB | ≈ 351.6 MB/s | Node network, protocol/client, low job concurrency |
+| 3,600 GiB, 200 MB/s/TiB | ≈ 703.1 MB/s | CPU, filesystem contention, caching, service cap |
+| 7,200 GiB, 100 MB/s/TiB | ≈ 703.1 MB/s | Per-client bandwidth, node count, metadata |
+| 7,200 GiB, 200 MB/s/TiB | ≈ 1,406.3 MB/s | Network configuration and edition performance cap |
 
-**Không nhầm đơn vị:** MB/s là megabyte mỗi giây; Mbps là megabit mỗi giây, xấp xỉ 1 byte = 8 bit nếu bỏ qua overhead. Với filesystem lý thuyết 703 MB/s, ít nhất cần **≈5,6 Gbps payload** trên toàn bộ đường kết nối và overhead còn làm tăng yêu cầu mạng.
+**Do not confuse units:** MB/s is megabytes per second; Mbps is megabits per second (roughly 1 byte = 8 bits ignoring overhead). A filesystem theoretically delivering 703 MB/s requires at least **≈5.6 Gbps payload** across network links, plus protocol overhead.
 
-### 6.3. Throughput tổng không bằng tốc độ một client
+### 6.3. Aggregate throughput does not equal single-client speed
 
-Nếu storage có năng lực tổng 1.400 MB/s nhưng một ECS chỉ có đường mạng hoặc khả năng xử lý tương đương 250 MB/s, một tiến trình đọc từ ECS đó **không thể mặc định đạt 1.400 MB/s**. Cần nhiều node/threads, file layout và concurrency phù hợp.
+If storage supports 1,400 MB/s aggregate while a single ECS only has ~250 MB/s network/processing capacity, a single process on that ECS **cannot reach 1,400 MB/s by default**. Multiple nodes/threads, distributed file layout, and concurrency are required.
 
-Cách kiểm thử:
+Testing methodology:
 
-1. Đo throughput **một node** với file lớn.
-2. Đo throughput **nhiều node song song** với dữ liệu được phân bố.
-3. Đo workload metadata-intensive với rất nhiều file nhỏ.
-4. So sánh real dataset cache-cold và cache-warm.
-5. Theo dõi client network, CPU, storage metrics và latency cùng lúc.
+1. Measure **single-node** throughput on large files.
+2. Measure **multi-node parallel** throughput across distributed data.
+3. Measure metadata-intensive workloads with many small files.
+4. Compare cache-cold vs. cache-warm runs on realistic datasets.
+5. Monitor client networking, CPU, storage metrics, and latency simultaneously.
 
-Một benchmark đọc file đã nằm trong **page cache của Linux** có thể đo RAM/cache thay vì CPFS. Muốn đánh giá storage backend, cần phương pháp bảo đảm kết quả không bị cache làm sai lệch — nhưng các thao tác như drop cache hay ghi tải lớn **không được thực hiện trên production** chỉ để benchmark.
+A benchmark reading files cached in **Linux page cache** measures RAM rather than CPFS. Measuring backend storage requires avoiding cache distortion—yet operations like dropping caches or generating massive write load **must never run in production** solely for benchmarking.
 
-### 6.4. Metadata và giới hạn ứng dụng
+### 6.4. Metadata and application bottlenecks
 
-Đối với AI, lỗi thiết kế phổ biến là lưu **hàng triệu file siêu nhỏ**, mỗi minibatch mở hàng nghìn file. Dù throughput tối đa của CPFS cao, metadata vẫn có thể thành nút thắt. Có thể cân nhắc:
+In AI workloads, a common design flaw is storing **millions of tiny files**, opening thousands per minibatch. Even with high CPFS throughput, metadata can still bottleneck. Consider:
 
-- Đóng gói dữ liệu thành **shards**/archive/index phù hợp framework.
-- Dùng nhiều worker đọc song song nhưng giới hạn open-file concurrency theo tài nguyên.
-- Prefetch/buffer bất đồng bộ trong pipeline để GPU không phải chờ từng `open`.
-- Xác định thời gian xử lý và cache behavior với dataset thật.
+- Packing datasets into **shards**/archives/indexes suited to your ML framework.
+- Running parallel data-loader workers while bounding open-file concurrency to resources.
+- Asynchronous prefetching/buffering so GPUs don't stall on each `open`.
+- Measuring preprocessing time and cache behavior on real datasets.
 
-Nếu app bị bottleneck từ Python preprocessing, augmentation, GPU scheduling hoặc RPC tới database, tăng capacity CPFS không chắc làm job nhanh hơn.
+If the bottleneck sits in Python preprocessing, augmentation, GPU scheduling, or database RPCs, growing CPFS capacity will not speed up jobs.
 
-## 7. Capacity, mở rộng và ranh giới của LRS/ZRS
+## 7. Capacity, Scaling, and Boundaries of LRS/ZRS
 
-### 7.1. Các điều kiện capacity theo edition
+### 7.1. Capacity rules by edition
 
-Theo tài liệu CPFS General-purpose (được cập nhật trong năm 2026):
+Per CPFS General-purpose documentation (updated 2026):
 
-| Kiểu | Dung lượng khởi tạo nêu trong tài liệu | Bước mở rộng | Ghi chú |
+| Type | Documented Starting Capacity | Expansion Step | Notes |
 |---|---:|---:|---|
-| **LRS General-purpose** | **3.600 GiB** | **1.200 GiB** | Có giới hạn tối đa theo spec/region |
-| **ZRS General-purpose** | **500 GiB** | **100 GiB** | Chỉ một số account/region/allowlist, baseline 100 MB/s/TiB |
-| **CPFS for Lingjun** | Phụ thuộc edition/spec riêng | Theo quy định Lingjun | Không lấy min/max của General-purpose áp dụng |
+| **LRS General-purpose** | **3,600 GiB** | **1,200 GiB** | Upper limit varies by spec/region |
+| **ZRS General-purpose** | **500 GiB** | **100 GiB** | Select accounts/regions/allowlist only; 100 MB/s/TiB baseline |
+| **CPFS for Lingjun** | Separate edition/spec rules | Per Lingjun guidelines | Never apply General-purpose min/max |
 
-**Capacity cấu hình không đồng nghĩa dung lượng dữ liệu đang chiếm.** Nếu cấp phát 3.600 GiB nhưng mới ghi 400 GiB, billing capacity vẫn có thể dựa trên **3.600 GiB đã provision**.
+**Configured capacity is not used data volume.** If you provision 3,600 GiB and store only 400 GiB, billing capacity is still based on **3,600 GiB provisioned**.
 
-### 7.2. Mở rộng thường là thao tác một chiều
+### 7.2. Expansion is typically one-way
 
-Tài liệu CPFS General-purpose mô tả **mở rộng capacity thủ công**, **không hỗ trợ thu nhỏ trực tiếp** theo quy định hiện hành. Một quyết định tạo CPFS quá lớn có thể khiến đội vận hành tiếp tục trả phí capacity dư thừa.
+CPFS General-purpose docs describe **manual capacity expansion** with **no direct capacity shrink** under current rules. Over-sizing CPFS initially can lock operations into paying for unused capacity.
 
-Trước khi mở rộng:
+Before expanding:
 
-- Kiểm tra dung lượng đã dùng, tốc độ tăng trưởng và retention.
-- Xem throughput target có thật sự cần capacity lớn hơn không.
-- Xem các khách hàng đang mount có đủ network bandwidth để tận dụng tăng thêm không.
-- Dự toán chi phí lâu dài, tránh capacity tăng vì lưu tệp trung gian đáng lẽ có thể chuyển OSS.
-- Nếu muốn giảm footprint, cần **kế hoạch migration sang filesystem mới** và kiểm chứng dữ liệu trước khi hủy cũ; không coi resize-down là thao tác sẵn có.
+- Check used capacity, growth rate, and retention.
+- Verify whether target throughput genuinely demands larger capacity.
+- Verify mounted clients have sufficient network bandwidth to utilize added speed.
+- Budget long-term cost; avoid inflating capacity just to retain intermediate files suited for OSS.
+- To reduce footprint, plan a **migration to a new filesystem** and verify data before deleting the old one; never treat shrink as an available action.
 
-### 7.3. LRS, ZRS và disaster recovery
+### 7.3. LRS, ZRS, and disaster recovery
 
-**LRS — Locally Redundant Storage**: dữ liệu có bản sao trên nhiều thiết bị trong **một Availability Zone**. Bảo vệ được nhiều lỗi phần cứng nhưng **mất zone** vẫn là failure domain.
+**LRS — Locally Redundant Storage**: replicates data across multiple devices within **one Availability Zone**. Protects against hardware faults, yet an **entire zone outage** remains a failure domain.
 
-**ZRS — Zone-Redundant Storage**: dữ liệu được đồng bộ trên **nhiều zone trong cùng region** và có khả năng duy trì truy cập khi một zone lỗi theo điều kiện hỗ trợ. Theo tài liệu cập nhật 09/2026, ZRS General-purpose yêu cầu **allowlist**, hỗ trợ cấu hình/tier riêng và **không hỗ trợ DataFlow** trong bộ thông số liên quan.
+**ZRS — Zone-Redundant Storage**: synchronously stores data across **multiple zones in the same region**, maintaining access during a single-zone failure under supported conditions. Per September 2026 updates, ZRS General-purpose requires an **allowlist**, has distinct configurations/tiers, and **does not support DataFlow** in its spec table.
 
-| Câu hỏi | LRS | ZRS |
+| Question | LRS | ZRS |
 |---|---|---|
-| Bảo vệ lỗi phần cứng trong cùng zone | Có theo cơ chế redundancy | Có |
-| Rủi ro gián đoạn khi cả zone lỗi | Có | Giảm theo thiết kế ZRS |
-| Tự động thành cross-region DR? | Không | Không, vẫn trong cùng region |
-| Có thể dùng DataFlow với OSS? | Theo version/tier hỗ trợ | **Không** theo tài liệu product specifications 2026 |
-| Có thay thế backup chống xóa nhầm? | Không | Không |
+| Protects against hardware faults inside one zone | Yes, via redundancy | Yes |
+| Outage risk if an entire zone fails | Yes | Reduced per ZRS design |
+| Automatically gives cross-region DR? | No | No, stays inside the same region |
+| Can use DataFlow with OSS? | Per supported version/tier | **No**, per 2026 product specifications |
+| Replaces backups against accidental deletion? | No | No |
 
-**Không đồng nhất ZRS với backup.** Xóa nhầm hoặc ứng dụng ghi hỏng dữ liệu có thể được đồng bộ sang nhiều bản sao. Muốn khôi phục trạng thái cũ cần **backup/version/history phù hợp**, kiểm tra restore và chính sách retention.
+**Never equate ZRS with backups.** Accidental deletions or corrupt application writes sync across replicas. Recovering past states still requires **proper backups/versioning/history**, restore verification, and retention policies.
 
-## 8. Thiết kế mạng: VPC, vSwitch, mount target và client
+## 8. Network Design: VPC, vSwitch, Mount Targets, and Clients
 
-### 8.1. Luồng kết nối cơ bản
+### 8.1. Basic connectivity flow
 
-CPFS là filesystem được truy cập qua network từ compute. Trước khi tạo, cần xác định:
+CPFS is accessed over the network from compute. Before creating, determine:
 
-- **Region và zone** của filesystem, các ECS/ACK nodes và OSS bucket liên quan.
-- **VPC/vSwitch**, subnet IP capacity, route và security rules.
-- Loại mount: **POSIX** hay **NFS protocol service**.
-- OS/CPU architecture và client compatibility.
-- Độ trễ và throughput giữa client và CPFS, không chỉ giữa client và Internet.
-- Chủ sở hữu tài nguyên: RAM role, tags, tài khoản project và môi trường.
+- **Region and zone** of the filesystem, ECS/ACK nodes, and associated OSS bucket.
+- **VPC/vSwitch**, subnet IP capacity, routes, and security rules.
+- Mount mode: **POSIX** or **NFS protocol service**.
+- OS/CPU architecture and client compatibility.
+- Latency and throughput between clients and CPFS, not just to the Internet.
+- Resource ownership: RAM roles, tags, project accounts, and environments.
 
 ~~~mermaid
 flowchart LR
   subgraph VPC["VPC project-hpc"]
     A["ECS Worker Zone A"]
     B["ECS Worker Zone A"]
-    C["ACK Node / x86 nếu được hỗ trợ"]
+    C["ACK Node / x86 if supported"]
     PS["CPFS-POSIX mount target"]
     NS["CPFS NFS protocol service / export"]
     FS["CPFS General-purpose file system"]
@@ -326,103 +326,103 @@ flowchart LR
     PS --> FS
     NS --> FS
   end
-  FS -. "DataFlow khi edition hỗ trợ" .-> OSS["OSS bucket cùng vùng hỗ trợ"]
+  FS -. "DataFlow when edition supports" .-> OSS["OSS bucket in same supported region"]
 ~~~
 
-Sơ đồ mô tả **hai lối truy cập tùy chọn**. Không cần dựng cả POSIX và NFS nếu workload chỉ dùng một loại. Các đường giao tiếp và quyền cụ thể phải tuân theo cấu hình dịch vụ.
+The diagram illustrates **two optional access paths**. Never deploy both POSIX and NFS if workloads only need one. Specific communication paths and permissions must follow service configs.
 
-### 8.2. IP capacity và node quản lý POSIX
+### 8.2. IP capacity and POSIX management nodes
 
-Một POSIX mount target cần vSwitch có đủ IP. Tài liệu hướng dẫn nêu CPFS có thể tiêu thụ IP nội bộ theo tỷ lệ capacity, **có thể đến hàng trăm IP** trong cấu hình lớn; đồng thời tạo **ba ECS quản lý client**. Vì vậy:
+A POSIX mount target requires a vSwitch with ample IP headroom. Guides note CPFS consumes internal IPs proportionally to capacity—**potentially hundreds of IPs** at large scale—alongside **three client-management ECS nodes**. Therefore:
 
-- Không chọn vSwitch cực nhỏ chỉ vì compute nodes có ít IP.
-- Chọn vSwitch phù hợp với zone CPFS và tính toán capacity growth.
-- Theo dõi các ECS quản lý POSIX với tag/owner riêng, **không dừng hoặc xóa thủ công**.
-- Nếu chỉ cần NFS, dùng protocol service để tránh các node quản lý này.
+- Never pick a tiny vSwitch just because your compute worker count is small.
+- Pick a vSwitch in the matching CPFS zone sized for future growth.
+- Tag/track the POSIX management ECS instances separately; **never manually stop or delete them**.
+- If NFS suffices, use the protocol service to avoid these management nodes.
 
-### 8.3. Permission và giao thức
+### 8.3. Permissions and protocols
 
-**RAM** quản lý API tài nguyên CPFS, chẳng hạn tạo filesystem, mount target, fileset, dataflow. Quyền **đọc/ghi file** lại phụ thuộc client, VPC/allowlist, UID/GID, ACL và file mode.
+**RAM** governs CPFS resource APIs—creating filesystems, mount targets, filesets, and DataFlows. Actual **file read/write rights** depend on clients, VPC/allowlists, UID/GID, ACLs, and file modes.
 
-Một người có RAM AdministratorAccess không tự khiến một process Linux với UID không đúng có thể ghi vào thư mục CPFS được mount. Ngược lại, một ECS có quyền mount vào namespace chia sẻ có thể nhìn thấy dữ liệu mà operator không dự định chia sẻ nếu export directory quá rộng.
+Having RAM `AdministratorAccess` does not let a Linux process with the wrong UID write into a mounted CPFS directory. Conversely, an ECS allowed to mount a shared namespace can read data operators never meant to share if export directories are scoped too broadly.
 
-Dùng **least privilege** ở cả hai lớp cloud và filesystem.
+Enforce **least privilege** across both cloud and filesystem layers.
 
-## 9. Tạo CPFS General-purpose: quy trình đề xuất
+## 9. Creating CPFS General-Purpose: Recommended Workflow
 
-**Điều kiện:** tài khoản lab đã được cho phép tạo CPFS và chi trả phí. **Chỉ bật CPFS sau khi xác nhận ngân sách** vì storage capacity có phí ngay khi tạo, dù chưa mount hoặc chưa ghi dữ liệu.
+**Prerequisite:** the lab account is authorized to create CPFS and cover charges. **Only provision CPFS after budget approval**, since capacity billing starts immediately at creation even before mounting or writing data.
 
-### Bước 1 — Xác định yêu cầu
+### Step 1 — Define requirements
 
-Ghi dataset size, số worker, file-size histogram, read/write mix, aggregate throughput target, metadata OPS target, mục tiêu RPO/RTO, loại OS/ACK cluster, region và ngân sách.
+Record dataset size, worker count, file-size histogram, read/write mix, aggregate throughput target, metadata OPS target, RPO/RTO targets, OS/ACK versions, region, and budget.
 
-### Bước 2 — Kiểm tra tính năng sẵn có
+### Step 2 — Verify feature availability
 
-Trong **File Storage NAS / CPFS Console**, chọn edition/region, kiểm tra quota, capacity tối thiểu, LRS/ZRS, client support, protocol version và tính năng DataFlow. Ví dụ **NFS protocol service yêu cầu CPFS version 2.3.0 trở lên** theo tài liệu 2026.
+In **File Storage NAS / CPFS Console**, select edition/region and verify quotas, minimum capacity, LRS/ZRS, client support, protocol versions, and DataFlow support. For instance, **NFS protocol service requires CPFS version 2.3.0+** per 2026 docs.
 
-### Bước 3 — Tạo filesystem
+### Step 3 — Create the filesystem
 
-Chọn General-purpose CPFS, **region/zone/VPC/vSwitch**, capacity, baseline throughput (100 hoặc 200 MB/s/TiB) và redundancy/encryption phù hợp. Gắn tags để theo dõi chi phí.
+Choose General-purpose CPFS, **region/zone/VPC/vSwitch**, capacity, baseline throughput (100 or 200 MB/s/TiB), redundancy, and encryption. Apply cost-tracking tags.
 
-Không giả định có thể đổi encryption/redundancy hoặc chuyển region sau khi tạo; một số thuộc tính là **create-time choices**.
+Never assume encryption, redundancy, or region can be changed later; several options are **create-time choices**.
 
-### Bước 4 — Chọn đường mount
+### Step 4 — Choose the mount path
 
-**Nếu dùng NFS (được khuyến nghị cho nhiều ECS/ACK use cases):**
+**If using NFS (recommended for many ECS/ACK use cases):**
 
-1. Bật **Protocol Service** kiểu General-purpose.
-2. Tạo **export directory** hoặc fileset và giới hạn client VPC/CIDR/permissions.
-3. Lấy **mount target** do Console trả về.
-4. Cài CPFS-NFS client phiên bản tương thích trên máy được phép.
-5. Mount theo **câu lệnh chính xác do Console/tài liệu cho instance và region đó** cung cấp.
-6. Dùng `findmnt` và công cụ đọc file để xác nhận mount; kiểm tra từ node thứ hai.
+1. Enable a General-purpose **Protocol Service**.
+2. Create an **export directory** or fileset and restrict client VPC/CIDR/permissions.
+3. Copy the **mount target** from the Console.
+4. Install the compatible CPFS-NFS client on authorized hosts.
+5. Mount using the **exact command provided by Console/docs for that instance and region**.
+6. Run `findmnt` and read checks to confirm mount; verify from a second node.
 
-**Nếu dùng POSIX:**
+**If using POSIX:**
 
-1. Xác nhận OS/client, điều kiện VPC và quota cho ba ECS quản lý.
-2. Tạo **POSIX mount target**, chờ trạng thái Active.
-3. Cài CPFS-POSIX client theo hướng dẫn edition/OS, kết nối client cluster.
-4. Mount và kiểm tra file semantics; không sửa control-plane nodes.
-5. Kiểm tra chi phí ECS management nodes ngoài phí CPFS.
+1. Confirm OS/client compatibility, VPC conditions, and quota for three management ECS nodes.
+2. Create the **POSIX mount target** and wait for `Active` status.
+3. Install the CPFS-POSIX client per edition/OS docs and join the client cluster.
+4. Mount and test file semantics; leave control-plane nodes untouched.
+5. Track charges for the management ECS nodes alongside CPFS costs.
 
-### Bước 5 — Kiểm chứng multi-client và workload
+### Step 5 — Verify multi-client access and workloads
 
-Chạy phép đọc/ghi **trong thư mục test được cấp riêng**, kiểm tra file do node A tạo được node B truy cập đúng, quyền UID/GID, lock và dữ liệu sau sync. Đừng dùng thư mục checkpoint của production để kiểm tra bằng lệnh ghi.
+Run read/write checks **inside a dedicated test folder**, confirming files created on node A appear properly on node B with valid UID/GID, locks, and post-sync data. Never test writes inside production checkpoint folders.
 
-### Bước 6 — Bật DataFlow nếu có kế hoạch dùng OSS
+### Step 6 — Enable DataFlow if integrating with OSS
 
-Chỉ thực hiện sau khi xác minh edition cho phép DataFlow và dataset/OSS bucket đã chuẩn bị đúng. Lựa chọn này không phù hợp với **ZRS General-purpose** theo product specs hiện hành.
+Proceed only after confirming edition support for DataFlow and properly configured datasets/OSS buckets. This option is unavailable on **ZRS General-purpose** per current specs.
 
-### Bước 7 — Thiết lập vận hành
+### Step 7 — Establish operations
 
-Bật CloudMonitor, alert capacity/throughput/errors, backup, quản lý IAM, cost tags và runbook kiểm chứng tính nhất quán từ OSS/DataFlow.
+Enable CloudMonitor, capacity/throughput/error alerts, backups, IAM controls, cost tags, and DataFlow/OSS consistency verification runbooks.
 
-## 10. CPFS với ACK và CSI: cẩn trọng access mode
+## 10. CPFS With ACK and CSI: Watch Access Modes
 
-Trên **Container Service for Kubernetes (ACK)**, workloads thường gắn storage qua **PersistentVolume (PV)** và **PersistentVolumeClaim (PVC)**. CPFS General-purpose có thể xuất hiện như shared volume; tuy nhiên support matrix rất cụ thể:
+On **Container Service for Kubernetes (ACK)**, workloads mount storage via **PersistentVolumes (PV)** and **PersistentVolumeClaims (PVC)**. CPFS General-purpose can serve as shared volumes, yet the support matrix is strict:
 
-- Tài liệu **CPFS General-purpose volumes** cập nhật 09/2026 nêu dùng **NFS protocol**, không dùng POSIX cho loại volume đó.
-- **Chỉ hỗ trợ volume cấp tĩnh (statically provisioned)** trong kịch bản ACK General-purpose được mô tả; **không hỗ trợ dynamic provisioning** theo tài liệu này.
-- Node thường yêu cầu **x86**, cùng **VPC** với CPFS; **ContainerOS** không được hỗ trợ trong kịch bản được mô tả.
-- Với **CPFS for Lingjun**, khả năng tạo volume, CSI và cluster tương thích khác General-purpose: tra cứu tài liệu riêng của ACK Lingjun.
+- **CPFS General-purpose volumes** docs updated 09/2026 specify using **NFS protocol**, not POSIX, for that volume type.
+- **Only statically provisioned volumes** are supported in that documented ACK General-purpose scenario; **dynamic provisioning is not supported** per those docs.
+- Nodes typically must be **x86** in the **same VPC** as CPFS; **ContainerOS** is unsupported in that documented setup.
+- For **CPFS for Lingjun**, volume creation, CSI, and cluster compatibility differ from General-purpose: consult dedicated ACK Lingjun docs.
 
-### Sơ đồ logic PV/PVC
+### Logical PV/PVC diagram
 
 ~~~mermaid
 flowchart LR
-  D["DevOps tạo CPFS + NFS export"] --> PV["Static PV / CSI driver"]
-  PV --> PVC["PVC của namespace ai-training"]
+  D["DevOps creates CPFS + NFS export"] --> PV["Static PV / CSI driver"]
+  PV --> PVC["PVC in namespace ai-training"]
   PVC --> POD1["Worker Pod 1"]
   PVC --> POD2["Worker Pod 2"]
   POD1 --> FS["CPFS shared directory"]
   POD2 --> FS
 ~~~
 
-**Ví dụ manifest mang tính minh họa**, KHÔNG được áp dụng nguyên trạng:
+**Illustrative manifest example**—DO NOT apply verbatim:
 
 ~~~yaml
-# Minh họa cách workload yêu cầu một shared PVC đã được quản trị viên cấp.
-# PVC name, StorageClass, PV, CSI driver và endpoint do cluster admin cấu hình.
+# Illustrates how a workload requests an admin-provisioned shared PVC.
+# PVC name, StorageClass, PV, CSI driver, and endpoint are configured by cluster admins.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -450,15 +450,15 @@ spec:
             claimName: cpfs-shared-pvc
 ~~~
 
-Để lab thật, kiểm tra bằng `kubectl get storageclass`, `kubectl describe pv <PV>`, `kubectl describe pvc <PVC> -n ai-training` và tài liệu CSI đang được cài. Một PVC có `ReadWriteMany` không tự bảo đảm ứng dụng biết giải quyết xung đột ghi cùng một file.
+For real labs, inspect `kubectl get storageclass`, `kubectl describe pv <PV>`, `kubectl describe pvc <PVC> -n ai-training`, and installed CSI docs. Having `ReadWriteMany` on a PVC does not automatically mean the application handles concurrent writes to the same file safely.
 
-**Không sử dụng container image giả** trong manifest trên làm bản triển khai thực tế. Cần thay image và các lệnh bằng artifact nội bộ đã được phê duyệt.
+**Never deploy the placeholder image** in that manifest as production code. Replace images and commands with approved internal artifacts.
 
-## 11. CPFS DataFlow với OSS: nóng khi compute, rẻ hơn khi lưu lâu dài
+## 11. CPFS DataFlow With OSS: Hot During Compute, Cheaper Long-Term
 
-**DataFlow** kết nối **CPFS fileset** với **OSS bucket**, hỗ trợ import, export và quản lý metadata/data giữa hai hệ thống. Đây là đặc tính quan trọng vì nhiều pipeline có dữ liệu gốc lớn nhưng chỉ cần đọc/ghi tốc độ cao **trong vài giờ hoặc vài ngày xử lý**.
+**DataFlow** links a **CPFS fileset** to an **OSS bucket**, handling imports, exports, and metadata/data movement between both systems. This matters because many pipelines hold huge source datasets yet only need high-speed file I/O **for a few hours or days of active compute**.
 
-### 11.1. Vòng đời dữ liệu gợi ý
+### 11.1. Recommended data lifecycle
 
 ~~~mermaid
 sequenceDiagram
@@ -475,182 +475,182 @@ sequenceDiagram
   JOB->>OSS: Optional object verification via SDK
 ~~~
 
-**Không tự coi CPFS và OSS là hai mirror đồng bộ tức thì.** DataFlow có các chế độ cập nhật metadata và tác vụ import/export theo cấu hình. Sau khi task báo hoàn tất, phải **đối chiếu bản dữ liệu ở đích** (số file, size, checksum/manifest khi phù hợp).
+**Never assume CPFS and OSS are instant synchronous mirrors.** DataFlow uses configured metadata-update modes and import/export tasks. Once a task completes, **reconcile data at the destination** (file counts, sizes, checksums/manifests where appropriate).
 
-### 11.2. Fileset và export directory là gì?
+### 11.2. What are filesets and export directories?
 
-**Fileset** là không gian quản lý dữ liệu trong CPFS, có thể liên kết với một bucket OSS để DataFlow làm việc. **Export directory** là điểm NFS protocol service công bố cho client; có thể export fileset hoặc directory theo tính năng.
+A **fileset** is a managed data namespace inside CPFS that can bind to an OSS bucket for DataFlow. An **export directory** is a path exposed by the NFS protocol service to clients; exports can target filesets or directories per capabilities.
 
-Một NFS client chỉ mount **nhánh được export**, còn POSIX client có thể truy cập cây filesystem theo quyền. Vì vậy hai khái niệm phục vụ mục tiêu khác nhau:
+An NFS client mounts only the **exported subtree**, while POSIX clients can access the filesystem tree per permissions. Both serve distinct roles:
 
-- **Fileset:** phạm vi quản lý dataset, DataFlow, quota hoặc các thao tác liên quan.
-- **NFS export directory:** đường dẫn được client nhìn thấy và policy truy cập qua NFS.
+- **Fileset:** scope for managing datasets, DataFlow, quotas, and related tasks.
+- **NFS export directory:** path visible to clients and access policies over NFS.
 
-### 11.3. Các chế độ DataFlow
+### 11.3. DataFlow modes
 
-| Hành động | Kết quả dự kiến | Cần xác minh |
+| Action | Expected Outcome | What to Verify |
 |---|---|---|
-| **Import metadata** | Đưa metadata của object vào namespace, dữ liệu có thể chưa tải toàn bộ | Lần đọc đầu có thể trigger lazy loading, tăng latency |
-| **Import metadata + data** | Tải dữ liệu sẵn trước khi job chạy | Thời gian tải, configured bandwidth và dung lượng CPFS |
-| **On-demand/lazy loading** | Chỉ tải data khi được truy cập | First-read latency và áp lực OSS |
-| **Export** | Đưa file/metadata từ CPFS về OSS | Kiểm tra trạng thái task và object ở đích |
-| **Evict** | Di chuyển/giải phóng dữ liệu cache theo tính năng | Không dùng khi chưa chắc bản dữ liệu ở OSS đầy đủ |
-| **Auto metadata update** | Nhận thay đổi từ OSS theo khoảng/cơ chế event | Tính nhất quán cuối cùng và EventBridge billing |
+| **Import metadata** | Populates object metadata in namespace without necessarily fetching all data | First read triggers lazy loading, adding latency |
+| **Import metadata + data** | Pre-stages data before jobs start | Transfer time, configured bandwidth, and CPFS capacity |
+| **On-demand / lazy loading** | Fetches data only when accessed | First-read latency and OSS request load |
+| **Export** | Copies files/metadata from CPFS back to OSS | Task status and destination objects |
+| **Evict** | Releases cached data blocks per feature | Never evict until confirming OSS holds complete copies |
+| **Auto metadata update** | Pulls OSS changes via periodic/event mechanisms | Eventual consistency and EventBridge billing |
 
-**Cảnh báo:** DataFlow với OSS có thể chỉ cung cấp **eventual consistency cho thay đổi metadata** theo chế độ tự động cập nhật. Nếu nhiều job sửa **cùng object/key** ở hai phía, cần versioning, chính sách chủ sở hữu (single writer) và kiểm tra conflict. Không dùng DataFlow như transaction log đa hệ thống.
+**Warning:** DataFlow with OSS may provide only **eventual consistency for metadata changes** under auto-update modes. If multiple jobs modify the **same object/key** from both sides, enforce versioning, single-writer ownership, and conflict checks. Never treat DataFlow as a distributed multi-system transaction log.
 
-### 11.4. Điều kiện cấu hình quan trọng
+### 11.4. Key configuration prerequisites
 
-Theo tài liệu chính thức 2026:
+Per official 2026 documentation:
 
-1. **DataFlow hỗ trợ từ CPFS 2.2.0 trở lên** theo version của General-purpose.
-2. Fileset liên kết DataFlow phải ở trạng thái phù hợp, và khi tạo kết nối có thể yêu cầu **fileset rỗng**.
-3. Bucket OSS nguồn có thể phải có tag **`cpfs-dataflow=true`** để CPFS được cấp quyền theo cơ chế dịch vụ; không xóa tag này khi DataFlow còn hoạt động.
-4. Nếu nhiều DataFlow cùng truy cập một bucket, tài liệu yêu cầu **bật OSS versioning** để giảm xung đột.
-5. Một số metadata được CPFS ghi vào object, ví dụ prefix **`x-oss-meta-afm-...`**; **không sửa/xóa** các trường này tùy tiện.
-6. Có giới hạn về số fileset, số dataflow, kích thước directory và số bản ghi task; cần xem phiên bản sản phẩm đang dùng.
-7. **DataFlow không hỗ trợ ZRS General-purpose** theo bảng specifications hiện hành.
+1. **DataFlow supports CPFS 2.2.0+** for General-purpose Edition.
+2. The linked fileset must be in an eligible state, and initial setup may require an **empty fileset**.
+3. The source OSS bucket may require the tag **`cpfs-dataflow=true`** to authorize CPFS service access; do not remove this tag while DataFlow is active.
+4. When multiple DataFlows access one bucket, docs require **enabling OSS versioning** to reduce conflicts.
+5. CPFS writes custom metadata onto objects, e.g., prefix **`x-oss-meta-afm-...`**; **never alter or delete** these fields casually.
+6. Quotas apply to fileset counts, DataFlow counts, directory sizes, and task records; check your product version.
+7. **DataFlow does not support ZRS General-purpose** in current specification tables.
 
-Điều kiện chi tiết về bucket region, ownership, policy, SSL và dataflow bandwidth phải được kiểm tra trong Console. Không bật quyền public-read cho bucket chỉ để DataFlow truy cập được.
+Verify exact requirements for bucket region, ownership, policies, SSL, and DataFlow bandwidth in the Console. Never set a bucket to public-read just to let DataFlow access it.
 
-### 11.5. Kiểm chứng dữ liệu sau chuyển
+### 11.5. Verifying data after transfer
 
-Nếu import 100.000 tệp từ OSS:
+When importing 100,000 files from OSS:
 
-- Đếm số tệp/đường dẫn theo manifest, không chỉ theo một lần `ls`.
-- So sánh tổng bytes, sample checksum hoặc hash khi dataset format cho phép.
-- Kiểm tra quyền file được chuyển; một object không có POSIX metadata có thể được gán UID/GID/mode mặc định khi import.
-- Đo thời gian prefetch/lazy load và throughput thực.
-- Export kết quả vào **prefix version mới** thay vì ghi đè trực tiếp dataset nguồn.
-- Chỉ xóa dữ liệu tạm trên CPFS khi bản OSS đích đã được xác minh và backup/retention đáp ứng RPO.
+- Count files/paths against a manifest, not just a single `ls`.
+- Compare total bytes and sample checksums/hashes where dataset formats allow.
+- Check transferred file permissions; objects lacking POSIX metadata may receive default UID/GID/mode upon import.
+- Measure prefetch/lazy-load times and real throughput.
+- Export results into a **new versioned prefix** rather than overwriting source datasets directly.
+- Delete temporary CPFS data only after destination OSS objects are verified and backups/retention satisfy RPO.
 
-## 12. LRS/ZRS, backup, availability và RPO/RTO
+## 12. LRS/ZRS, Backups, Availability, and RPO/RTO
 
-**Replication không giống backup.** LRS và ZRS bảo vệ lỗi phần cứng/zone trong phạm vi cụ thể, còn backup bảo vệ lỗi người dùng, xóa nhầm, ransomware hoặc ứng dụng ghi dữ liệu sai.
+**Replication is not backup.** LRS and ZRS protect against hardware/zone faults within specific boundaries, whereas backups protect against human error, accidental deletion, ransomware, or bad application writes.
 
-### Ví dụ yêu cầu nghiệp vụ
+### Example business requirements
 
-| Loại dữ liệu | RPO | RTO | Kiến trúc gợi ý |
+| Data Type | RPO | RTO | Suggested Architecture |
 |---|---|---|---|
-| Dataset nguồn đã có ở OSS versioned | Có thể tái tạo | Tùy thời gian import | OSS làm nguồn lâu dài, CPFS workspace |
-| Checkpoint training quan trọng | 15 phút (ví dụ) | 1 giờ (ví dụ) | Export/checkpoint định kỳ, xác minh restore |
-| Output chưa xuất OSS | Càng thấp càng tốt | Phụ thuộc job | Incremental export và backup phù hợp |
-| File tạm có thể tái tạo | Không yêu cầu khôi phục | Sau khi rerun | Dọn theo lifecycle để tiết kiệm |
-| Metadata job và trạng thái điều phối | Theo SLA pipeline | Theo SLA pipeline | DB/control-plane riêng, không chỉ file trên CPFS |
+| Source dataset already in versioned OSS | Regenerable | Depends on import time | OSS as long-term source, CPFS as workspace |
+| Critical training checkpoints | 15 minutes (example) | 1 hour (example) | Periodic export/checkpoints, restore-tested |
+| Unexported outputs | As low as feasible | Job-dependent | Incremental exports and appropriate backups |
+| Regenerable temp files | No recovery needed | Rerun time | Lifecycle cleanup to save costs |
+| Job metadata and orchestration state | Per pipeline SLA | Per pipeline SLA | Dedicated DB/control-plane, not just CPFS files |
 
-RPO=15 phút **không có nghĩa bật backup 15 phút là đủ**. Phải đo thời gian flush/checkpoint, transfer/export, hoàn tất task và xác minh bản restore.
+A 15-minute RPO **does not mean scheduling a 15-minute backup is automatically enough**. Measure flush/checkpoint time, transfer/export time, task completion, and restore validation.
 
-### Kiểm thử DR
+### DR testing
 
-1. Xác định đâu là bản dữ liệu authoritative: OSS hay CPFS.
-2. Thiết kế lịch backup/export và retention theo dataset.
-3. Mô phỏng mất một client (không xóa filesystem) và quan sát job retry.
-4. Khôi phục một nhóm dữ liệu vào **môi trường test riêng**.
-5. Đo thời gian đọc được dữ liệu và hoàn thành job, so với RTO.
-6. Kiểm tra ACL, UID/GID, links, object metadata và checksums sau restore.
+1. Identify the authoritative source: OSS or CPFS.
+2. Configure backup/export schedules and retention per dataset.
+3. Simulate a client loss (without deleting the filesystem) and observe job retries.
+4. Restore a dataset subset into an **isolated test environment**.
+5. Measure time until data is readable and jobs complete against RTO.
+6. Verify ACLs, UID/GID, links, object metadata, and checksums post-restore.
 
-**Không dùng thao tác xóa production CPFS để thử disaster recovery.** Đường thử nên nằm trong account/test resources có dữ liệu giả.
+**Never delete a production CPFS filesystem to test disaster recovery.** Drills belong in isolated test accounts/resources with dummy data.
 
-## 13. Bảo mật: RAM, VPC, ACL, encryption và kiểm toán
+## 13. Security: RAM, VPC, ACLs, Encryption, and Auditing
 
-### 13.1. Ba lớp quyền riêng biệt
+### 13.1. Three distinct permission layers
 
-| Lớp | Kiểm soát | Ví dụ |
+| Layer | Controls | Example |
 |---|---|---|
-| **Cloud API control plane** | RAM roles/policies | Ai được tạo, resize, xóa CPFS; sửa DataFlow/mount target? |
-| **Network/mount access** | VPC, subnet, IP/CIDR allowlist, security group/NACL, client identity | ECS nào được kết nối NFS export? |
-| **File/data permissions** | UID/GID, POSIX mode, ACL, ownership, app locking | Worker nào được đọc/ghi `/datasets/private`? |
+| **Cloud API control plane** | RAM roles/policies | Who can create, resize, delete CPFS; edit DataFlows/mount targets? |
+| **Network/mount access** | VPC, subnets, IP/CIDR allowlists, SGs/NACLs, client identity | Which ECS instances can connect to the NFS export? |
+| **File/data permissions** | UID/GID, POSIX modes, ACLs, ownership, app locking | Which workers can read/write `/datasets/private`? |
 
-**RAM cho phép gọi API không tự chuyển thành POSIX quyền ghi file.** Ngược lại, nếu thư mục NFS export có quyền 777 trên một subnet rộng, người sử dụng máy trong subnet có thể truy cập ngoài ý muốn ngay cả khi họ không có quyền Console.
+**RAM API permissions do not turn into POSIX file write rights.** Conversely, an NFS export with `0777` permissions over a wide subnet lets unauthorized machine users access files even without Console privileges.
 
-### 13.2. Encryption và giới hạn edition
+### 13.2. Encryption and edition constraints
 
-Một số tier General-purpose hỗ trợ **server-side encryption và encryption in transit** nhưng không phải mọi edition/tier dùng cùng cơ chế. ZRS có tùy chọn encryption at rest khi tạo và có thể không thay đổi sau đó. Với CPFS for Lingjun có cơ chế mã hóa/kiểm soát riêng.
+Some General-purpose tiers support **server-side encryption and encryption in transit**, yet not all editions/tiers use identical mechanics. ZRS exposes encryption-at-rest options at creation that may be immutable afterward. CPFS for Lingjun has separate encryption/control mechanisms.
 
-Đánh giá riêng từng chặng:
+Evaluate every segment individually:
 
-- Client ↔ protocol service/CPFS data nodes.
-- CPFS ↔ OSS khi DataFlow chạy (ví dụ lựa chọn HTTPS/SSL khi hỗ trợ).
-- OSS object at rest và khóa KMS nếu dùng.
-- TLS/mTLS của application control-plane/API.
+- Client ↔ protocol service / CPFS data nodes.
+- CPFS ↔ OSS during DataFlow transfers (e.g., HTTPS/SSL where supported).
+- OSS objects at rest and KMS keys if used.
+- Application control-plane/API TLS/mTLS.
 
-Không ghi rằng “CPFS luôn tự mã hóa end-to-end” nếu chưa xác nhận **protocol, cipher, client support, edition** và chứng cứ cấu hình.
+Never claim "CPFS always encrypts end-to-end" without confirming **protocol, cipher, client support, edition**, and configuration evidence.
 
-### 13.3. Audit và nguyên tắc vận hành an toàn
+### 13.3. Auditing and safe operational principles
 
-- RAM role riêng cho admin CPFS, pipeline DataFlow và operator chỉ đọc.
-- Sử dụng **ActionTrail** cho thao tác quản trị khi sự kiện/loại API được hỗ trợ.
-- Bật log/monitoring theo tính năng, giới hạn quyền tải log chứa tên file nhạy cảm.
-- Không public bucket OSS dùng làm dataset nguồn.
-- Dùng tag owner/environment/cost-center và change review với create/resize/delete.
-- Quản lý **secret keys** qua dịch vụ phù hợp, không hardcode AccessKey trong scripts hoặc user data ECS.
-- Áp dụng filesystem ACL để phân chia tenant/nhóm dự án; kiểm tra cross-project access khi share filesystem.
+- Separate RAM roles for CPFS admins, DataFlow pipelines, and read-only operators.
+- Enable **ActionTrail** for admin actions where supported by API/event coverage.
+- Enable logging/monitoring per features; restrict access to logs containing sensitive filenames.
+- Keep source dataset OSS buckets private.
+- Enforce owner/environment/cost-center tags and change reviews for create/resize/delete.
+- Manage **secret keys** via dedicated services; never hardcode AccessKeys in scripts or ECS user data.
+- Use filesystem ACLs to isolate tenants/project teams; review cross-project access on shared filesystems.
 
-## 14. Vận hành: theo dõi performance và tìm nút thắt
+## 14. Operations: Monitoring Performance and Isolating Bottlenecks
 
-### 14.1. Dashboard tối thiểu
+### 14.1. Minimum dashboard
 
-| Nhóm quan sát | Metric cần theo dõi | Dấu hiệu vấn đề |
+| Observation Group | Metrics to Track | Problem Signals |
 |---|---|---|
-| **Capacity** | Provisioned/used/remaining capacity | Dataset tăng, sắp chạm giới hạn |
-| **Data throughput** | Read/Write MB/s; peak/average | Saturation theo tier hoặc client |
-| **IOPS** | Read/Write IOPS, I/O size | Random I/O nhỏ quá nhiều |
-| **Metadata** | Metadata OPS, open/create/stat latency | Pipeline nhiều file nhỏ bị nghẽn |
-| **Latency** | Average/p95 nếu có từ client/benchmark | Tăng bất thường dù bytes/s thấp |
-| **Client network** | Băng thông NIC ECS, packet drops, retransmissions | Nút thắt nằm ở VM/VPC |
-| **DataFlow** | Import/export task status, backlog, failure, transfer rate | Dataset chưa sẵn trước job |
-| **Workload** | GPU utilization, job throughput, epoch time, CPU, queue | Storage có làm compute nhàn rỗi? |
-| **Billing** | CPFS capacity, POSIX management ECS, optional bandwidth | Chi phí vượt baseline |
+| **Capacity** | Provisioned/used/remaining capacity | Dataset growing toward ceiling |
+| **Data throughput** | Read/Write MB/s; peak/average | Saturation at tier or client level |
+| **IOPS** | Read/Write IOPS, I/O size | Excessive small random I/O |
+| **Metadata** | Metadata OPS, open/create/stat latency | Small-file pipeline stalling |
+| **Latency** | Average/p95 from clients/benchmarks | Spiking despite low bytes/s |
+| **Client network** | ECS NIC bandwidth, packet drops, retransmits | Bottleneck inside VM/VPC |
+| **DataFlow** | Import/export status, backlog, failures, transfer rate | Dataset unready before job start |
+| **Workload** | GPU utilization, job throughput, epoch time, CPU, queues | Is storage leaving compute idle? |
+| **Billing** | CPFS capacity, POSIX management ECS, optional bandwidth | Costs exceeding baseline |
 
-Dùng **CPFS Console, CloudMonitor và application metrics**. Tài liệu Alibaba Cloud hỗ trợ cảnh báo tài nguyên CPFS trong CloudMonitor. Không mặc định một metric trong dashboard là real-time tức thì; cần xem **granularity và ingestion delay**.
+Use **CPFS Console, CloudMonitor, and application metrics**. Alibaba Cloud supports CloudMonitor alert rules on CPFS resources. Never assume dashboard metrics are instant real-time; inspect **granularity and ingestion delay**.
 
-### 14.2. Chẩn đoán khi GPU usage thấp
+### 14.2. Diagnosing low GPU utilization
 
-Khi GPU training chỉ đạt 30% utilization:
+When GPU training sits at only 30% utilization:
 
-1. Xác nhận batch size, số data loader workers và CPU preprocessing.
-2. Đo thời gian **đọc file**, thời gian decode/augment và thời gian GPU xử lý.
-3. So sánh tốc độ CPU/IO khi data đọc từ RAM cache với khi đọc CPFS.
-4. Kiểm tra data bytes/s và metadata OPS; có thể nhiều small-file open.
-5. Kiểm tra network NIC ECS/ACK nodes.
-6. Nếu thiếu throughput thật, so sánh capacity/tier CPFS với target và per-client limit.
-7. Thử sharding/prefetch trước khi quyết định tăng capacity.
+1. Check batch size, data-loader worker count, and CPU preprocessing.
+2. Measure **file read time**, decode/augmentation time, and GPU compute time separately.
+3. Compare CPU/IO speed reading from RAM cache vs. reading from CPFS.
+4. Inspect data bytes/s and metadata OPS; small-file opens may dominate.
+5. Inspect ECS/ACK node network NICs.
+6. If throughput genuinely falls short, compare CPFS capacity/tier against targets and per-client limits.
+7. Test sharding/prefetching before deciding to expand capacity.
 
-**Nếu workload không tạo đủ I/O song song, storage hiệu năng lớn hơn vẫn có thể rỗi.**
+**If the workload does not generate enough parallel I/O, faster storage will still sit idle.**
 
-### 14.3. Chẩn đoán mount lỗi
+### 14.3. Diagnosing mount failures
 
-| Triệu chứng | Giả thuyết ưu tiên | Bước kiểm tra |
+| Symptom | Primary Hypothesis | Verification Steps |
 |---|---|---|
-| Không thấy mount target | Sai edition, protocol service chưa tạo, chưa Active | Console, CPFS version và mount/export configuration |
-| NFS `Connection timed out` | Sai VPC/CIDR, route, SG/NACL, protocol nodes không reachable | Network reachability và firewall |
-| `Permission denied` khi mount | Export allowlist hoặc mount ACL | Export directory, CIDR và identity |
-| `Permission denied` khi ghi file | POSIX permissions/UID/GID/ACL | `id`, `stat`, group mapping |
-| POSIX mount target không tạo được | Thiếu quota/ECS instance type, vSwitch IP hoặc zone inventory | Trạng thái 3 management nodes, quota/console error |
-| Đã mount nhưng throughput thấp | Client network/CPU, NFS vs POSIX, size/IO depth | Đo từng node + aggregate, storage metrics |
-| NFS mount bị stale | Network/endpoint/metadata, remount policy | Logs, client mount options, service status |
-| DataFlow import hoàn tất nhưng file chưa đúng | Dataflow metadata/consistency, OSS keys, incomplete transfers | Task report và kiểm tra object/file thực |
-| Cost tăng ngay khi chưa ghi data | Tính phí provisioned capacity từ khi create | Billing by capacity/time, không chỉ used bytes |
+| Mount target missing | Wrong edition, protocol service not created, not `Active` | Console, CPFS version, mount/export config |
+| NFS `Connection timed out` | Wrong VPC/CIDR, route, SG/NACL, protocol nodes unreachable | Network reachability and firewalls |
+| `Permission denied` on mount | Export allowlist or mount ACL | Export directory, CIDRs, identity |
+| `Permission denied` writing file | POSIX permissions/UID/GID/ACL | `id`, `stat`, group mappings |
+| POSIX mount target creation fails | Missing quota/ECS type, vSwitch IPs, or zone inventory | State of 3 management nodes, quotas/console errors |
+| Mounted yet throughput is low | Client network/CPU, NFS vs. POSIX, I/O size/depth | Measure single node + aggregate, storage metrics |
+| Stale NFS mount | Network/endpoint/metadata drop, remount policy | Logs, client mount options, service health |
+| DataFlow import finished yet files mismatch | DataFlow metadata/consistency, OSS keys, incomplete transfers | Task reports and actual object/file checks |
+| Costs rise before writing data | Billed by provisioned capacity from creation | Capacity/time billing, not used bytes alone |
 
-**Không xử lý mount chập chờn bằng cách ép `umount -f` trên production** khi chưa đánh giá ứng dụng đang giữ file descriptor và job chưa checkpoint.
+**Never force-unmount unstable production mounts with `umount -f`** before evaluating apps holding open descriptors and uncheckpointed jobs.
 
-## 15. Dự toán chi phí đầy đủ trước khi tạo filesystem
+## 15. Complete Cost Estimation Before Creating a Filesystem
 
-Theo tài liệu **CPFS General-purpose Billing 2026**, dịch vụ có **phí capacity cấu hình theo giờ**, kèm các thành phần bổ sung khi bật chức năng.
+Per **CPFS General-purpose Billing 2026**, the service bills **configured capacity hourly**, plus optional enabled features.
 
-| Thành phần | Khi phát sinh | Cách đưa vào ngân sách |
+| Component | When Incurred | How to Budget |
 |---|---|---|
-| **CPFS provisioned capacity** | Từ khi filesystem được tạo, dù chưa mount/ghi | GiB cấu hình × giá/giờ × thời gian |
-| **POSIX client management ECS** | Khi tạo POSIX mount target | Ba ECS pay-as-you-go và tài nguyên phụ |
-| **General-purpose NFS protocol service** | Khi bật NFS service thường | **Không có phí dịch vụ riêng** theo billing hiện hành |
-| **Cache-accelerated NFS service** | Khi dùng cache type | Configured bandwidth/service fee theo giá hiện hành |
-| **CPFS DataFlow bandwidth** | Khi bật chức năng/đặt băng thông theo quy tắc tính phí | Configured bandwidth và ưu đãi quota nếu có |
-| **OSS** | Dataset gốc, GET/PUT, storage, egress, lifecycle | Storage class, request, transfer, retrieval |
-| **EventBridge** | Auto metadata update dùng event theo cơ chế tích hợp | Đối chiếu mức phí và preview/free quota hiện hành |
-| **Cloud Backup** | Backup policy/snapshot | Storage, backup tasks, cross-region nếu có |
-| **Network/compute** | ECS/ACK/PAI, NAT/CEN, monitor/SLS nếu dùng | Billing riêng của compute/network/log |
+| **CPFS provisioned capacity** | From filesystem creation, even unmounted/empty | Configured GiB × hourly rate × hours |
+| **POSIX client management ECS** | When creating a POSIX mount target | Three pay-as-you-go ECS instances + attached resources |
+| **General-purpose NFS protocol service** | When enabling standard NFS service | **No separate service fee** under current billing |
+| **Cache-accelerated NFS service** | When using cache mode | Configured bandwidth/service fee per current rates |
+| **CPFS DataFlow bandwidth** | When enabling/configuring bandwidth per billing rules | Configured bandwidth and applicable quota credits |
+| **OSS** | Source datasets, GET/PUT, storage, egress, lifecycles | Storage class, requests, transfers, retrievals |
+| **EventBridge** | Auto metadata updates via events per integration | Check current fees and free/preview quotas |
+| **Cloud Backup** | Backup policies/snapshots | Storage, backup tasks, cross-region if used |
+| **Network/compute** | ECS/ACK/PAI, NAT/CEN, monitoring/SLS if used | Separate compute/network/logging bills |
 
-### 15.1. Công thức minh họa
+### 15.1. Illustrative formula
 
 \[
 C_{\text{CPFS}} \approx
@@ -659,164 +659,164 @@ C_{\text{CPFS}} \approx
 +\underbrace{C_{\text{POSIX nodes}}+C_{\text{backup}}}_{\text{related}}
 \]
 
-Sau đó:
+Then:
 
 \[
 C_{\text{workflow}} \approx C_{\text{CPFS}}+C_{\text{ECS/ACK}}+
 C_{\text{OSS}}+C_{\text{network}}+C_{\text{monitoring}}
 \]
 
-**Không tính phí theo dung lượng đã dùng nếu sản phẩm tính theo capacity cấu hình.** Nếu tạo CPFS 3.600 GiB chỉ lưu 10 GiB, vẫn có phí 3.600 GiB provisioned theo chu kỳ sản phẩm.
+**Never calculate cost by used bytes when the product bills provisioned capacity.** Provisioning a 3,600 GiB CPFS to hold 10 GiB still bills 3,600 GiB provisioned per billing cycle.
 
-### 15.2. Ví dụ sizing chi phí không dùng đơn giá giả
+### 15.2. Cost sizing example without fake unit prices
 
-Giả sử lab dự kiến chạy 14 ngày:
+Suppose a lab runs for 14 days:
 
-- CPFS General-purpose LRS 3.600 GiB.
-- Chọn POSIX client nên có 3 management ECS phát sinh phí.
-- Bật DataFlow import và export từ OSS.
-- 16 ECS compute, chỉ bật trong 6 giờ mỗi ngày.
-- Giữ dataset nguồn 10 TiB trong OSS; CPFS chứa tập working set đã chọn.
+- 3,600 GiB CPFS General-purpose LRS.
+- POSIX client selected, creating 3 billable management ECS nodes.
+- DataFlow enabled to import/export from OSS.
+- 16 compute ECS instances, powered on 6 hours/day.
+- 10 TiB source dataset kept in OSS; CPFS holds the active working set.
 
-**Thời gian tính phí không giống nhau**:
+**Billing durations differ across resources**:
 
-- **CPFS capacity:** nếu tồn tại suốt 14 ngày thì có phí **336 giờ**.
-- **POSIX control-plane ECS:** nếu mount target tồn tại suốt 14 ngày thì cũng tính thời gian tương ứng.
-- **16 compute ECS:** 16 × 6 × 14 = **1.344 instance-hours** nếu thực sự được bật trong 6 giờ/ngày theo billing method hỗ trợ.
-- **DataFlow bandwidth/OSS:** phụ thuộc cấu hình và số lần import/export, không giảm tự động chỉ vì tắt compute.
+- **CPFS capacity:** existing across all 14 days bills **336 hours**.
+- **POSIX control-plane ECS:** while the mount target exists over 14 days, they bill for that full duration too.
+- **16 compute ECS:** 16 × 6 × 14 = **1,344 instance-hours** if genuinely stopped outside the 6-hour daily window per supported billing method.
+- **DataFlow bandwidth/OSS:** depends on config and import/export runs, unaffected by stopping compute.
 
-Nếu chỉ cần thử một kịch bản NFS, **chọn NFS general-purpose** có thể tránh phí ba management ECS. Không tự tạo POSIX mount target “cho đủ tính năng” rồi để idle.
+If testing an NFS scenario, **choosing general-purpose NFS** avoids the three management ECS charges. Never spin up a POSIX mount target "just in case" and leave it idle.
 
-### 15.3. Những quyết định có thể tạo phí khó đảo ngược
+### 15.3. Decisions creating hard-to-reverse costs
 
-- Mua capacity quá lớn và **không có resize-down** trực tiếp.
-- Bật POSIX mount target và quên ba ECS quản lý.
-- Chọn cache-accelerated protocol khi workload không có hot-set đáng kể.
-- Đặt DataFlow bandwidth cao suốt 24 giờ dù chỉ import một lần/ngày.
-- Không dọn task reports/dataset tạm, để CPFS và OSS cùng giữ nhiều bản không cần thiết.
-- Tạo backup/cross-region copy không có retention/owner.
-- Xóa compute nhưng filesystem vẫn tồn tại và tiếp tục phát sinh phí.
+- Over-provisioning capacity with **no direct shrink**.
+- Enabling a POSIX mount target and forgetting the three management ECS nodes.
+- Picking cache-accelerated protocol when the workload lacks a meaningful hot set.
+- Setting high DataFlow bandwidth 24/7 when importing only once daily.
+- Failing to purge temp job outputs, retaining duplicate datasets across both CPFS and OSS.
+- Creating backups/cross-region copies with no retention or owner.
+- Deleting compute while leaving the filesystem running and billing.
 
-**Xóa filesystem CPFS có thể làm dữ liệu mất không thể phục hồi**. Cleanup chỉ được thực hiện sau khi có backup/export được xác minh, có người phê duyệt và đã kiểm tra đúng FileSystemId.
+**Deleting a CPFS filesystem causes irreversible data loss.** Cleanup may occur only after verified backups/exports, formal approval, and double-checking the exact `FileSystemId`.
 
-## 16. Quy trình chọn CPFS theo tải thật
+## 16. Workload-Driven CPFS Selection Process
 
-Thay vì chọn theo tên sản phẩm, hãy dùng **bảng điều kiện** này trong kiến trúc:
+Instead of choosing by product name, use this **condition table** in architecture reviews:
 
-| Câu hỏi | Nếu trả lời “Có” | Hướng quyết định |
+| Question | If "Yes" | Direction |
 |---|---|---|
-| Có bắt buộc filesystem paths và POSIX tools? | Có | NAS hoặc CPFS thay vì chỉ OSS API |
-| Có nhiều node đồng thời đọc/ghi một namespace? | Có | Đánh giá NAS/CPFS |
-| Throughput/metadata OPS NAS không đạt benchmark? | Có bằng chứng | Nghiêng về CPFS |
-| Dataset chủ yếu là object độc lập, dễ shard? | Có | OSS SDK + local scratch có thể đơn giản/rẻ hơn |
-| Workload thiên về nhiều file cực nhỏ/MPI-IO? | Có | Kiểm tra CPFS-POSIX |
-| Workload là ACK shared volume hoặc video large files? | Có | Kiểm tra CPFS-NFS và CSI static PV |
-| Dữ liệu cần giữ nhiều năm nhưng xử lý theo đợt? | Có | OSS là authoritative, CPFS nóng qua DataFlow |
-| Yêu cầu availability vượt lỗi cả zone? | Có | Đánh giá ZRS/DR khác; lưu ý DataFlow compatibility |
-| Ngân sách thấp, tải nhỏ, ít client? | Có | NAS/EBS/OSS có thể kinh tế hơn CPFS |
-| Có sẵn process backup/restore, monitoring, owner và cost center? | Chưa | Chưa đủ điều kiện production |
+| Strictly require filesystem paths and POSIX tools? | Yes | NAS or CPFS instead of OSS API alone |
+| Many nodes concurrently read/write one namespace? | Yes | Evaluate NAS/CPFS |
+| NAS fails benchmark on throughput/metadata OPS? | With evidence | Lean toward CPFS |
+| Dataset consists mainly of independent, easily sharded objects? | Yes | OSS SDK + local scratch may be simpler/cheaper |
+| Workload dominated by tiny files / MPI-IO? | Yes | Evaluate CPFS-POSIX |
+| Workload is ACK shared volume or large video files? | Yes | Evaluate CPFS-NFS and CSI static PV |
+| Data retained for years yet processed in batches? | Yes | OSS as authoritative, hot CPFS via DataFlow |
+| Availability must survive a full zone outage? | Yes | Evaluate ZRS/other DR; check DataFlow compatibility |
+| Tight budget, light load, few clients? | Yes | NAS/EBS/OSS likely more economical than CPFS |
+| Backup/restore, monitoring, owner, and cost center ready? | Not yet | Not ready for production |
 
-### Ghi bằng chứng trong design review
+### Documenting evidence in design reviews
 
-**Ví dụ:** một team yêu cầu throughput aggregate 900 MB/s, 32 ECS và nhiều file 200 MiB. Một CPFS General-purpose 3.600 GiB ở tier 100 MB/s/TiB có baseline ước tính ~351,6 MB/s; tier 200 MB/s/TiB khoảng ~703,1 MB/s. **Cả hai đều chưa đạt 900 MB/s theo phép tính baseline** ở cùng capacity. Các hướng khả thi:
+**Example:** a team requests 900 MB/s aggregate throughput, 32 ECS instances, and many 200 MiB files. A 3,600 GiB CPFS General-purpose at 100 MB/s/TiB gives ~351.6 MB/s estimated baseline; at 200 MB/s/TiB it gives ~703.1 MB/s. **Neither hits 900 MB/s by baseline math** at that capacity. Possible paths:
 
-1. Tăng capacity theo bước hợp lệ để có bandwidth đủ.
-2. Kiểm tra spec/edition phù hợp và các giới hạn bandwidth cap.
-3. Kiểm tra 32 ECS, card mạng, protocol và workload có thể tận dụng tốc độ tổng.
-4. Đo thực tế với data/metadata mix trước khi cam kết 900 MB/s.
-5. Xem có thể chia jobs thành shard và stage trên local disk/OSS để giảm nhu cầu CPFS không.
+1. Expand capacity in valid increments until baseline bandwidth suffices.
+2. Check eligible specs/editions and bandwidth caps.
+3. Verify the 32 ECS instances, NICs, protocol, and workload can saturate aggregate speed.
+4. Benchmark with realistic data/metadata mixes before committing to 900 MB/s.
+5. Check whether sharding jobs onto local disks/OSS reduces CPFS requirements.
 
-Không “đặt thông số CPFS 900 MB/s” như thể baseline có thể tùy chỉnh độc lập khỏi capacity khi edition không cho phép.
+Never assume you can "set CPFS to 900 MB/s" independently of capacity when the edition couples them.
 
-## 17. Bài thực hành: đánh giá một pipeline AI 16 worker
+## 17. Practical Exercise: Evaluating a 16-Worker AI Pipeline
 
-**Bối cảnh:** nhóm có 16 ECS ở một VPC Alibaba Cloud; dữ liệu nguồn **8 TiB ảnh** trong OSS; mỗi đợt xử lý chỉ cần **2 TiB dữ liệu nóng**, sau xử lý sẽ export 300 GiB kết quả mới. Ứng dụng cần đọc file bằng POSIX path, nhưng có thể dùng NFS qua mount. Đội yêu cầu tổng throughput khoảng **500 MB/s**, có mục tiêu giảm thời gian GPU chờ I/O.
+**Context:** a team has 16 ECS instances in one Alibaba Cloud VPC; source data is **8 TiB of images** in OSS; each training batch needs **2 TiB of hot data**, exporting 300 GiB of new outputs afterward. The app reads files via POSIX paths, though NFS mounts are acceptable. Target aggregate throughput is around **500 MB/s** to cut GPU I/O wait time.
 
-**Có hai cách làm:** (A) **lab thiết kế/đọc metrics giả lập** không phát sinh phí; (B) **triển khai CPFS thật** nếu tài khoản đã có phê duyệt ngân sách và quyền. Bài học có thể hoàn thành hoàn toàn bằng phương án A.
+**Two paths:** (A) **design/simulated-metrics lab** at zero cost; (B) **live CPFS deployment** only if the account has approved budget and permissions. This lesson can be completed fully via Path A.
 
-### Phần A — Phân tích workload trước khi chọn sản phẩm
+### Part A — Analyze workload before picking a product
 
-Ghi lại:
+Record:
 
-| Thuộc tính | Dữ liệu lab giả lập | Câu hỏi |
+| Attribute | Hypothetical Lab Data | Question |
 |---|---|---|
-| Số node | 16 ECS | Có cùng VPC/zone, băng thông NIC đủ không? |
-| Dataset gốc | OSS 8 TiB | Có versioning, quyền và bucket đúng region? |
-| Working set | 2 TiB | CPFS minimum capacity là bao nhiêu? |
-| File size | 70% số file 1 MiB, 30% số file 40 KiB | Metadata workload nghiêng về loại nào? |
-| Target throughput | 500 MB/s aggregate | Capacity/tier/clients cần đáp ứng gì? |
-| Đầu ra | 300 GiB | Export DataFlow khi nào, verify ra sao? |
-| RPO checkpoint | 30 phút | Cần lịch export/backup nào? |
-| Compute activity | 6 giờ/ngày | CPFS vẫn bị tính phí nếu tồn tại cả ngày? |
+| Node count | 16 ECS | Same VPC/zone? Sufficient NIC bandwidth? |
+| Source dataset | OSS 8 TiB | Versioning, permissions, and bucket in right region? |
+| Working set | 2 TiB | What is CPFS minimum capacity? |
+| File sizes | 70% 1 MiB files, 30% 40 KiB files | Which metadata profile does this lean toward? |
+| Target throughput | 500 MB/s aggregate | What capacity/tier/clients can meet it? |
+| Output | 300 GiB | When to export via DataFlow, and how to verify? |
+| Checkpoint RPO | 30 minutes | What export/backup schedule is required? |
+| Compute activity | 6 hours/day | Does CPFS still bill if left provisioned all day? |
 
-### Phần B — So sánh hai cấu hình General-purpose
+### Part B — Compare two General-purpose configurations
 
-Sử dụng initial capacity 3.600 GiB LRS:
+Using 3,600 GiB LRS starting capacity:
 
-| Cấu hình | Baseline ước tính | So với mục tiêu 500 MB/s | Nhận xét |
+| Config | Estimated Baseline | vs. 500 MB/s Target | Assessment |
 |---|---:|---|---|
-| 100 MB/s/TiB | ≈351,6 MB/s | **Thấp hơn** | Cần tăng capacity/tier hoặc xem lại pipeline |
-| 200 MB/s/TiB | ≈703,1 MB/s | **Có headroom lý thuyết** | Còn phải đo client/protocol/metadata |
-| 100 MB/s/TiB tại 4.800 GiB | ≈468,75 MB/s | **Vẫn thấp hơn** | Bước tăng theo 1.200 GiB |
-| 100 MB/s/TiB tại 6.000 GiB | ≈585,94 MB/s | **Có headroom lý thuyết** | Tốn thêm capacity và cần benchmark |
+| 100 MB/s/TiB | ≈351.6 MB/s | **Below target** | Must increase capacity/tier or revise pipeline |
+| 200 MB/s/TiB | ≈703.1 MB/s | **Theoretical headroom** | Still must measure clients/protocol/metadata |
+| 100 MB/s/TiB at 4,800 GiB | ≈468.75 MB/s | **Still below** | Step size is 1,200 GiB |
+| 100 MB/s/TiB at 6,000 GiB | ≈585.94 MB/s | **Theoretical headroom** | Costs extra capacity and needs benchmarking |
 
-**Đây là công thức sizing**, không phải cam kết thông lượng. Hãy nêu ít nhất ba yếu tố khiến throughput thực tế thấp hơn baseline.
+**This is a sizing formula**, not a throughput SLA. List at least three factors that can pull real throughput below baseline.
 
-### Phần C — Chọn NFS hay POSIX
+### Part C — Choose NFS or POSIX
 
-Dựa trên đặc tính dataset:
+Based on dataset traits:
 
-- Nếu cần **mount đơn giản, hỗ trợ ACK/CSI, file chủ yếu lớn**, thử NFS protocol service.
-- Nếu nhỏ-file metadata cực lớn hoặc MPI-IO là nút thắt đã đo được, thử POSIX, **bổ sung phí ba management ECS**.
-- So sánh throughput và latency ở cùng số worker, cùng dữ liệu, cùng VPC và cache state.
+- If **simple mounting, ACK/CSI support, and mostly large files** fit, test NFS protocol service.
+- If massive small-file metadata or MPI-IO is a proven bottleneck, test POSIX, **adding costs for three management ECS nodes**.
+- Compare throughput and latency with identical worker count, dataset, VPC, and cache state.
 
-Lập bảng kết quả (giả lập nếu chưa triển khai):
+Build a comparison table (simulated if unprovisioned):
 
-| Metric | NFS | POSIX | Quyết định |
+| Metric | NFS | POSIX | Decision |
 |---|---|---|---|
 | Time to mount/configure | … | … | … |
 | Aggregate read MB/s | … | … | … |
 | Metadata OPS | … | … | … |
 | p95 read latency | … | … | … |
 | GPU idle time (%) | … | … | … |
-| Management ECS cost | 0 node | 3 node | … |
+| Management ECS cost | 0 nodes | 3 nodes | … |
 | Operational complexity | … | … | … |
 
-### Phần D — Kiểm tra filesystem **chỉ đọc**
+### Part D — Read-only filesystem inspection
 
-Nếu tổ chức đã cấp sẵn một CPFS filesystem và mount hợp lệ:
+If your organization has already provisioned and validly mounted a CPFS filesystem:
 
 ~~~bash
-# Các lệnh chỉ đọc metadata; không làm thay đổi filesystem.
+# Metadata read-only commands; make no filesystem changes.
 findmnt -T /mnt/cpfs
 df -hT /mnt/cpfs
 stat /mnt/cpfs
 ls -ld /mnt/cpfs
 
-# Nếu dùng NFS, xem mount options trên client.
+# If using NFS, inspect client mount options.
 nfsstat -m
 ~~~
 
-Chỉ chạy sau khi xác nhận đúng mount path. **Không chạy `mkfs`, `rm -rf`, `fio --rw=write` hoặc thao tác xóa dữ liệu trên production**. Lệnh `du` đệ quy ở filesystem có hàng tỷ file cũng có thể tạo tải metadata lớn; dùng metrics Console trước.
+Run only after verifying the exact mount path. **Never run `mkfs`, `rm -rf`, `fio --rw=write`, or data-deleting operations on production.** Recursive `du` across billions of files can also trigger heavy metadata load; check Console metrics first.
 
-### Phần E — Đọc tình huống DataFlow
+### Part E — Analyze a DataFlow scenario
 
-Giả định team tạo một fileset gắn OSS bucket `ai-datasets-lab`, chạy import metadata và lazy load theo yêu cầu. Hãy trả lời:
+Suppose the team links a fileset to OSS bucket `ai-datasets-lab`, imports metadata, and lazy-loads on demand. Answer:
 
-1. Vì sao lần đọc đầu tiên của một file có thể chậm hơn lần sau?
-2. Vì sao task hoàn tất vẫn cần kiểm tra object/manifest ở đích?
-3. Khi người khác cập nhật cùng object key trong OSS, DataFlow auto-update có bảo đảm ngay lập tức không?
-4. Nếu muốn ZRS cho DR zone, có thể giữ nguyên DataFlow như hiện tại không?
-5. Bucket cần tag/permission và versioning trong điều kiện nào?
-6. Chọn export prefix ra sao để tránh ghi đè dataset gốc?
+1. Why might the very first read of a file be slower than subsequent reads?
+2. Why must destination objects/manifests still be verified after the task finishes?
+3. When someone updates the same object key in OSS, does DataFlow auto-update guarantee instant synchronization?
+4. If ZRS is desired for zone DR, can DataFlow remain unchanged?
+5. Under what conditions does the bucket need tags/permissions and versioning?
+6. How should export prefixes be chosen to avoid overwriting source datasets?
 
-### Phần F — Thiết kế monitoring và cost report
+### Part F — Design monitoring and cost reporting
 
-Mẫu báo cáo:
+Report template:
 
 ~~~text
 Module: CLOUD_PROVIDERS_ALIBABA
-Topic: Lựa chọn CPFS cho workload cần filesystem song song
+Topic: Choosing CPFS for workloads needing a parallel filesystem
 Account / Region / VPC:
 Edition / CPFS version:
 Capacity (GiB) / Baseline (MB/s/TiB) / Redundancy:
@@ -837,67 +837,67 @@ Decision: choose CPFS / NAS / OSS + scratch
 Risks, owner, follow-up:
 ~~~
 
-**Tiêu chí hoàn thành:** có cơ sở so sánh CPFS với NAS/OSS/EBS, lựa chọn đúng client, tính baseline capacity theo đơn vị chính xác, nhận diện phí CPFS khi chưa có dữ liệu, và lập được checklist kiểm chứng DataFlow/backup/permissions.
+**Completion criteria:** solid comparison of CPFS vs. NAS/OSS/EBS, right client choice, accurate unit-consistent baseline capacity calculation, awareness of CPFS charges before writing data, and complete checklists for DataFlow/backups/permissions.
 
-## 18. Ngộ nhận thường gặp
+## 18. Common Misconceptions
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 |---|---|
-| “CPFS luôn nhanh hơn NAS cho mọi ứng dụng.” | Lợi ích phụ thuộc concurrency, file size, metadata và client; phải benchmark. |
-| “CPFS là một EBS disk gắn vào nhiều ECS.” | CPFS là distributed parallel filesystem có namespace dùng chung, không phải block device. |
-| “CPFS-NFS và CPFS-POSIX là cùng một giao thức.” | POSIX client và NFSv3 protocol service có prereqs, hiệu năng và phí khác nhau. |
-| “NFS cần ba ECS management nodes.” | Ba node phát sinh ở POSIX mount target; NFS service thường không cần. |
-| “Đã mua CPFS là mọi ACK Pod tự mount được.” | Cần CSI/PV/PVC, NFS support, đúng VPC, OS/architecture và static provisioning theo use case. |
-| “Mọi client đều đạt throughput tối đa của filesystem.” | Throughput tổng bị giới hạn bởi client NIC, protocol, concurrency và dữ liệu thực. |
-| “Mua thêm capacity rồi hôm sau giảm lại.” | General-purpose có bước mở rộng và không hỗ trợ shrink trực tiếp theo tài liệu. |
-| “ZRS bảo vệ cả mất region và đã có backup.” | ZRS trong cùng region và không thay thế backup; cần DR riêng. |
-| “Bật ZRS vẫn dùng DataFlow với OSS y như LRS.” | DataFlow không hỗ trợ ZRS General-purpose trong spec hiện hành. |
-| “DataFlow luôn đồng bộ tức thì và atomic như một database.” | Có lazy load, import/export và eventual consistency theo chế độ. |
-| “OSS và CPFS đều chứa dữ liệu nên tự giữ hai bản nhất quán.” | Cần DataFlow/task/metadata/versioning/verification. |
-| “CPFS chỉ tính phí theo số GiB đã ghi.” | General-purpose tính phí theo **capacity provisioned** từ khi tạo. |
-| “Bật NFS cache acceleration là miễn phí.” | Protocol service thường miễn phí; cache-accelerated có phí riêng. |
-| “Auto Scaling giảm ECS là hóa đơn CPFS giảm theo.” | CPFS tồn tại và provisioned capacity vẫn có phí. |
-| “Dữ liệu được replication nên không cần backup.” | Xóa nhầm và ghi lỗi có thể replicate; cần recovery point. |
+| "CPFS is always faster than NAS for every app." | Gains depend on concurrency, file size, metadata, and client; always benchmark. |
+| "CPFS is an EBS disk attached to multiple ECS." | CPFS is a distributed parallel filesystem with a shared namespace, not a block device. |
+| "CPFS-NFS and CPFS-POSIX are the same protocol." | POSIX client and NFSv3 protocol service differ in prerequisites, performance, and fees. |
+| "NFS requires three management ECS nodes." | The three nodes apply to POSIX mount targets; NFS service normally does not need them. |
+| "Once CPFS is bought, any ACK Pod can mount it." | Requires CSI/PV/PVC, NFS support, same VPC, matching OS/architecture, and static provisioning per use case. |
+| "Every client achieves the filesystem's max throughput." | Aggregate throughput is bounded per client by NICs, protocol, concurrency, and real data layout. |
+| "Over-buy capacity today and shrink tomorrow." | General-purpose expands in fixed steps and does not support direct shrinking per docs. |
+| "ZRS protects against regional loss and replaces backups." | ZRS stays within one region and cannot replace backups; separate DR is needed. |
+| "With ZRS enabled, DataFlow works with OSS just like LRS." | DataFlow does not support ZRS General-purpose under current specs. |
+| "DataFlow syncs instantly and atomically like a database." | Uses lazy loading, import/export tasks, and eventual consistency depending on mode. |
+| "Because OSS and CPFS both hold data, they stay consistent automatically." | Requires DataFlow tasks, metadata handling, versioning, and verification. |
+| "CPFS bills only by GiB actually written." | General-purpose bills **provisioned capacity** from creation. |
+| "Enabling NFS cache acceleration is free." | Standard protocol service is free; cache-accelerated incurs separate charges. |
+| "Auto Scaling down ECS shrinks the CPFS bill." | CPFS persists and provisioned capacity continues billing. |
+| "Replicated data needs no backups." | Accidental deletes and bad writes replicate; recovery points are still mandatory. |
 
-## 19. Câu hỏi tự đánh giá
+## 19. Self-Assessment Questions
 
-1. Nêu ba đặc điểm khiến **CPFS** phù hợp hơn NAS cho một workflow HPC nhiều node, và một trường hợp ngược lại.
-2. Vì sao bộ dữ liệu hàng triệu file 10 KiB có thể bị nghẽn metadata dù bytes/s thấp?
-3. Phân biệt **CPFS-POSIX client** với **CPFS-NFS protocol service** về giao thức, cách mount và ba management ECS.
-4. Một filesystem 3.600 GiB ở baseline 200 MB/s/TiB có throughput sơ bộ bao nhiêu MB/s?
-5. Khi nào chọn DataFlow import metadata trước rồi lazy load; khi nào nên prefetch toàn bộ working set?
-6. Vì sao fileset và NFS export directory không phải cùng một khái niệm?
-7. Tại sao **LRS** không đủ nếu yêu cầu tiếp tục đọc/ghi khi cả một AZ lỗi?
-8. Nếu đội chọn **ZRS General-purpose** nhưng vẫn dự định dùng DataFlow, điều kiện hỗ trợ nào phải được xem lại?
-9. Một CKPT file vừa được cập nhật trên CPFS: tại sao chưa thể coi OSS có ngay bản mới?
-10. Vì sao giới hạn network một ECS có thể làm benchmark kém hơn cấu hình throughput CPFS công bố?
-11. Tại sao việc tạo POSIX mount target có thể phát sinh phí ECS dù team không tạo compute worker mới?
-12. Tại sao RAM Admin không đồng nghĩa ứng dụng Linux có quyền ghi mọi thư mục trong CPFS?
-13. Có thể thu nhỏ CPFS đã mua dư capacity ngay không? Nếu không, kế hoạch thay thế là gì?
-14. Khi dùng CPFS cho ACK, vì sao phải kiểm tra static provisioning, OS, CPU architecture và cùng VPC?
-15. Tính tổng **compute instance-hours** trong lab 16 ECS × 6 giờ/ngày × 14 ngày, và giải thích vì sao CPFS vẫn có thể bị tính **336 giờ**.
+1. Name three traits making **CPFS** a better fit than NAS for a multi-node HPC workflow, and one counter-example where NAS fits better.
+2. Why can a dataset of millions of 10 KiB files bottleneck on metadata despite low bytes/s?
+3. Distinguish **CPFS-POSIX client** from **CPFS-NFS protocol service** regarding protocol, mounting, and the three management ECS nodes.
+4. Roughly what throughput (MB/s) does a 3,600 GiB filesystem at 200 MB/s/TiB baseline provide?
+5. When should you DataFlow-import metadata first and lazy-load vs. prefetch the whole working set?
+6. Why are a fileset and an NFS export directory not the same concept?
+7. Why is **LRS** insufficient if operations must keep reading/writing through an entire AZ failure?
+8. If a team picks **ZRS General-purpose** yet plans to use DataFlow, which compatibility constraint must be revisited?
+9. A checkpoint file was just updated on CPFS: why can you not assume OSS immediately holds the new version?
+10. How can a single ECS's network limit cause a benchmark to fall short of CPFS's advertised throughput?
+11. Why does creating a POSIX mount target incur ECS fees even when the team launches no new compute workers?
+12. Why does RAM Admin not grant a Linux app write permissions to every folder inside CPFS?
+13. Can an over-provisioned CPFS capacity be shrunk directly? If not, what is the replacement plan?
+14. When using CPFS with ACK, why must you check static provisioning, OS, CPU architecture, and same-VPC rules?
+15. Calculate total **compute instance-hours** in the 16 ECS × 6 hours/day × 14 days lab, and explain why CPFS may still bill **336 hours**.
 
-## 20. Tài liệu chính thức và hướng áp dụng
+## 20. Official Documentation and Application Guidance
 
-Các liên kết dưới đây từ tài liệu Alibaba Cloud được dùng để tham khảo kiến trúc/tính năng tính đến năm 2026. **Thông số, limit, billing và hỗ trợ có thể thay đổi theo version/region/edition**; trước production phải tra cứu tính năng trên account thực và các tài liệu tương ứng.
+The Alibaba Cloud links below were referenced for architecture/features as of 2026. **Specs, limits, billing, and support can change by version/region/edition**; before production, verify features on your actual account and official docs:
 
-1. [CPFS — Product introduction](https://www.alibabacloud.com/help/en/cpfs/cpfs-product-introduction): đối chiếu General-purpose và CPFS for Lingjun, throughput/IOPS, redundancy.
-2. [CPFS General-purpose — Product overview](https://www.alibabacloud.com/help/en/cpfs/cpfsonecs/product-overview/what-is-cpfs): high-throughput/IOPS, namespace và kịch bản HPC.
-3. [CPFS General-purpose — Specifications](https://www.alibabacloud.com/help/en/cpfs/cpfsonecs/product-overview/product-specifications): 100/200 MB/s/TiB baseline, min capacity, step, LRS/ZRS và DataFlow support.
-4. [NAS/CPFS — Selection guide](https://www.alibabacloud.com/help/en/nas/product-overview/how-do-i-select-file-systems): quyết định NAS/CPFS theo workload và giá.
-5. [CPFS — Protocol services](https://www.alibabacloud.com/help/en/cpfs/cpfsonecs/user-guide/protocol-service-overview/): NFSv3, general-purpose/cache-accelerated, requirements và giới hạn.
-6. [CPFS — Protocol service FAQ](https://www.alibabacloud.com/help/en/cpfs/cpfsonecs/user-guide/protocol-service-faq): POSIX vs NFS, chi phí và gợi ý file-size.
-7. [CPFS — POSIX quick start](https://www.alibabacloud.com/help/en/cpfs/cpfsonecs/getting-started/getting-started-cpfs-posix): client, mount target và ba ECS quản lý.
-8. [CPFS — NFS quick start](https://www.alibabacloud.com/help/en/cpfs/cpfsonecs/getting-started/getting-started-cpfs-nfs-recommended): protocol service, export directory và mount.
-9. [CPFS — POSIX mount target management](https://www.alibabacloud.com/help/en/cpfs/cpfsonecs/user-guide/mount-targets-for-posix-clients): VPC, quota, client control-plane nodes.
-10. [CPFS — DataFlow](https://www.alibabacloud.com/help/en/cpfs/cpfsonecs/user-guide/data-flow-overview/): import/export/lazy load/metadata và OSS.
-11. [CPFS — DataFlow management](https://www.alibabacloud.com/help/en/cpfs/cpfsonecs/user-guide/manage-data-flows): fileset, OSS tags, versioning và điều kiện tạo.
-12. [CPFS — Storage redundancy](https://www.alibabacloud.com/help/en/cpfs/cpfsonecs/user-guide/storage-redundancy): LRS/ZRS và vùng triển khai.
-13. [CPFS — Billing overview](https://www.alibabacloud.com/help/en/cpfs/cpfsonecs/product-overview/cpfs-billing-overview): provisioned capacity, DataFlow, protocol service và POSIX nodes.
-14. [CPFS — Billable items](https://www.alibabacloud.com/help/en/cpfs/cpfsonecs/product-overview/billable-items): công thức billing và phần miễn phí.
+1. [CPFS — Product introduction](https://www.alibabacloud.com/help/en/cpfs/cpfs-product-introduction): comparing General-purpose and CPFS for Lingjun, throughput/IOPS, redundancy.
+2. [CPFS General-purpose — Product overview](https://www.alibabacloud.com/help/en/cpfs/cpfsonecs/product-overview/what-is-cpfs): high throughput/IOPS, namespace, and HPC scenarios.
+3. [CPFS General-purpose — Specifications](https://www.alibabacloud.com/help/en/cpfs/cpfsonecs/product-overview/product-specifications): 100/200 MB/s/TiB baseline, min capacity, steps, LRS/ZRS, and DataFlow support.
+4. [NAS/CPFS — Selection guide](https://www.alibabacloud.com/help/en/nas/product-overview/how-do-i-select-file-systems): deciding NAS vs. CPFS by workload and pricing.
+5. [CPFS — Protocol services](https://www.alibabacloud.com/help/en/cpfs/cpfsonecs/user-guide/protocol-service-overview/): NFSv3, general-purpose/cache-accelerated, prerequisites, and limits.
+6. [CPFS — Protocol service FAQ](https://www.alibabacloud.com/help/en/cpfs/cpfsonecs/user-guide/protocol-service-faq): POSIX vs. NFS, costs, and file-size guidelines.
+7. [CPFS — POSIX quick start](https://www.alibabacloud.com/help/en/cpfs/cpfsonecs/getting-started/getting-started-cpfs-posix): client, mount target, and three management ECS nodes.
+8. [CPFS — NFS quick start](https://www.alibabacloud.com/help/en/cpfs/cpfsonecs/getting-started/getting-started-cpfs-nfs-recommended): protocol service, export directories, and mounting.
+9. [CPFS — POSIX mount target management](https://www.alibabacloud.com/help/en/cpfs/cpfsonecs/user-guide/mount-targets-for-posix-clients): VPC, quotas, client control-plane nodes.
+10. [CPFS — DataFlow](https://www.alibabacloud.com/help/en/cpfs/cpfsonecs/user-guide/data-flow-overview/): import/export/lazy load/metadata and OSS.
+11. [CPFS — DataFlow management](https://www.alibabacloud.com/help/en/cpfs/cpfsonecs/user-guide/manage-data-flows): filesets, OSS tags, versioning, and creation prerequisites.
+12. [CPFS — Storage redundancy](https://www.alibabacloud.com/help/en/cpfs/cpfsonecs/user-guide/storage-redundancy): LRS/ZRS and deployment zones.
+13. [CPFS — Billing overview](https://www.alibabacloud.com/help/en/cpfs/cpfsonecs/product-overview/cpfs-billing-overview): provisioned capacity, DataFlow, protocol service, and POSIX nodes.
+14. [CPFS — Billable items](https://www.alibabacloud.com/help/en/cpfs/cpfsonecs/product-overview/billable-items): billing formulas and free items.
 15. [CPFS — Monitor and alerts](https://www.alibabacloud.com/help/en/cpfs/cpfsonecs/user-guide/configure-a-basic-alert-rule): CloudMonitor alert rules.
-16. [ACK — CPFS General-purpose volumes](https://www.alibabacloud.com/help/en/cpfs/cpfsonecs/user-guide/cpfs-volume-overview): CSI/static PV, NFS, node architecture và giới hạn.
-17. [CPFS for Lingjun — Product overview](https://www.alibabacloud.com/help/en/cpfs/bmcpfs/product-overview/what-is-cpfs-for-lingjun): compute compatibility, AI training và performance.
-18. [ACK Lingjun — CPFS volume](https://www.alibabacloud.com/help/en/ack/ack-lingjun-managed-clusters/user-guide/cpfs-for-lingjun-storage-volume/): CPFS for Lingjun với ACK Lingjun.
+16. [ACK — CPFS General-purpose volumes](https://www.alibabacloud.com/help/en/cpfs/cpfsonecs/user-guide/cpfs-volume-overview): CSI/static PVs, NFS, node architecture, and limits.
+17. [CPFS for Lingjun — Product overview](https://www.alibabacloud.com/help/en/cpfs/bmcpfs/product-overview/what-is-cpfs-for-lingjun): compute compatibility, AI training, and performance.
+18. [ACK Lingjun — CPFS volume](https://www.alibabacloud.com/help/en/ack/ack-lingjun-managed-clusters/user-guide/cpfs-for-lingjun-storage-volume/): CPFS for Lingjun with ACK Lingjun.
 
-**Kết luận:** CPFS là lựa chọn đáng cân nhắc khi hệ thống cần **filesystem chia sẻ có parallel I/O**, đặc biệt là AI/HPC và xử lý dữ liệu từ nhiều node. Quyết định triển khai phải đi từ **workload measurement**, sau đó chọn **edition và client**, tính **capacity-to-throughput**, thiết kế **VPC/access/backup**, quyết định **DataFlow với OSS** nếu được hỗ trợ, và kiểm chứng **tổng chi phí vòng đời**. Với ứng dụng ít node, dữ liệu object hoặc I/O đơn giản, **NAS, OSS hoặc EBS có thể là phương án phù hợp hơn**.
+**Conclusion:** CPFS is worth considering when a system needs a **shared filesystem with parallel I/O**, particularly for AI/HPC and multi-node data processing. Deployment decisions must start from **workload measurement**, followed by selecting **edition and client**, calculating **capacity-to-throughput**, designing **VPC/access/backups**, deciding on **DataFlow with OSS** if supported, and verifying **total lifecycle costs**. For small-node apps, object data, or simple I/O, **NAS, OSS, or EBS may be better options**.

@@ -1,68 +1,68 @@
-# Yêu cầu khởi tạo của ORM và bảo vệ trạng thái hợp lệ
+# ORM Instantiation Requirements and Protecting Valid State
 
-Trong Domain-Driven Design (DDD), entity và aggregate cần bảo vệ các invariant để trạng thái nghiệp vụ luôn hợp lệ. Tuy nhiên, khi dùng Object-Relational Mapping (ORM), đối tượng không phải lúc nào cũng được tạo theo cách thông thường bằng `new` hoặc factory của domain. ORM có thể khởi tạo đối tượng bằng reflection, proxy hoặc cơ chế riêng của provider, sau đó nạp dữ liệu từ database vào các thuộc tính.
+In Domain-Driven Design (DDD), entities and aggregates must protect invariants so business state always remains valid. However, when using Object-Relational Mapping (ORM), objects are not always constructed in the ordinary way via `new` or a domain factory. An ORM may instantiate objects using reflection, proxies, or provider-specific mechanisms, and then populate data from the database into fields or properties.
 
-Điều này tạo ra một ranh giới quan trọng: **tạo mới một đối tượng theo nghiệp vụ** khác với **khôi phục một đối tượng đã tồn tại từ persistence**. Constructor và factory nghiệp vụ bảo vệ việc tạo mới. ORM cần một cơ chế khởi tạo và hydration tương thích với framework. Khi ORM nạp dữ liệu, hệ thống vẫn phải bảo đảm aggregate được khôi phục ở trạng thái có ý nghĩa và không âm thầm chấp nhận dữ liệu cũ hoặc sai invariant.
+This creates an important boundary: **creating a new object in the business domain** differs from **reconstituting an existing object from persistence**. Business constructors and factories protect new creation. The ORM needs an instantiation and hydration mechanism compatible with the framework. When the ORM loads data, the system must still ensure the aggregate is restored in a meaningful state and does not silently accept stale or invariant-violating data.
 
-Bài học này tập trung vào yêu cầu khởi tạo của ORM, cách hydration hoạt động, ảnh hưởng của field/property access và proxy, cũng như các lựa chọn thiết kế để giữ domain model hợp lệ. Ví dụ dùng Java và JPA làm nền tảng; một số chi tiết proxy, record và constructor có thể khác theo ORM provider và phiên bản.
+This lesson focuses on ORM instantiation requirements, how hydration works, the effects of field/property access and proxies, and design options for keeping a domain model valid. Examples use Java and JPA as a baseline; certain proxy, record, and constructor details may vary by ORM provider and version.
 
-## Sau bài học này
+## After This Lesson
 
-Bạn có thể:
+You will be able to:
 
-- Giải thích vì sao ORM cần constructor và khả năng truy cập thuộc tính riêng.
-- Phân biệt constructor tạo mới với cơ chế reconstitution/rehydration.
-- Hiểu cách ORM khởi tạo, nạp field, liên kết association và tạo proxy.
-- Nhận biết rủi ro khi setter hoặc constructor chứa logic nghiệp vụ bị gọi trong lúc hydration.
-- Chọn giữa ánh xạ trực tiếp domain entity và tách persistence model khỏi domain model.
-- Bảo vệ invariant khi đọc dữ liệu cũ, dữ liệu lỗi hoặc dữ liệu được ghi bởi hệ thống khác.
-- Dùng database constraint, lifecycle callback và optimistic locking đúng vai trò.
-- Kiểm thử cả domain behavior lẫn quá trình lưu/đọc lại qua ORM.
+- Explain why ORMs require specific constructors and attribute access capabilities.
+- Distinguish a creation constructor from a reconstitution/rehydration mechanism.
+- Understand how an ORM instantiates entities, populates fields, links associations, and builds proxies.
+- Recognize the risks when setters or constructors containing business logic are invoked during hydration.
+- Choose between mapping domain entities directly and separating the persistence model from the domain model.
+- Protect invariants when reading legacy data, corrupted data, or data written by other systems.
+- Use database constraints, lifecycle callbacks, and optimistic locking in their proper roles.
+- Test both domain behavior and persist/reload round-trips through the ORM.
 
-## 1. Vì sao ORM có yêu cầu khởi tạo riêng?
+## 1. Why Do ORMs Have Special Instantiation Requirements?
 
-Khi lập trình thông thường, ta thường tạo đối tượng bằng constructor hoặc static factory:
+In ordinary programming, we typically create objects via constructors or static factories:
 
 ```java
 Order order = Order.create(customerId, requestedLines, now);
 ```
 
-Factory nhận dữ liệu đầu vào, kiểm tra điều kiện, tạo value object và thiết lập trạng thái ban đầu. Sau khi trả về, caller có thể tin rằng `Order` là một đơn mới hợp lệ theo quy tắc miền.
+The factory receives input data, checks preconditions, constructs value objects, and sets initial state. Once returned, the caller can trust that `Order` is a valid new order under domain rules.
 
-ORM có nhiệm vụ khác. Khi đọc một hàng từ database, nó cần tạo một instance Java rồi nạp các giá trị đã lưu vào instance đó. Nó không có sẵn command như `PlaceOrder`, cũng không nên chạy lại quy trình tạo đơn như thể khách hàng vừa đặt hàng lần nữa.
+An ORM has a different job. When reading a row from the database, it must instantiate a Java object and populate stored values into that instance. It does not have a command like `PlaceOrder`, nor should it rerun the order creation flow as if the customer had just placed the order again.
 
-Một luồng nạp dữ liệu điển hình:
+A typical loading flow:
 
 ```mermaid
 flowchart TD
-    A[Repository yêu cầu tải Order]
-    B[ORM tìm dữ liệu trong persistence store]
-    C[Khởi tạo instance hoặc proxy]
-    D[Hydration: nạp field/property]
-    E[Liên kết association và collection]
-    F[Lifecycle callback nếu có]
-    G[Trả entity cho application]
+    A[Repository requests loading Order]
+    B[ORM locates data in persistence store]
+    C[Instantiate instance or proxy]
+    D[Hydration: populate fields/properties]
+    E[Link associations and collections]
+    F[Lifecycle callbacks if present]
+    G[Return entity to application]
     A --> B --> C --> D --> E --> F --> G
 ```
 
-Thứ tự và chi tiết nội bộ phụ thuộc provider, cache và chiến lược fetch. Điểm cần nhớ là ORM đang **khôi phục trạng thái đã lưu**, không thực hiện lại nghiệp vụ tạo mới.
+Internal order and details depend on the provider, caching, and fetch strategy. The key point is that the ORM is **restoring persisted state**, not re-executing new creation business logic.
 
-### ORM không phải domain factory
+### An ORM is not a domain factory
 
-ORM cần tạo object theo cấu trúc persistence. Domain factory cần tạo object theo quy tắc nghiệp vụ. Hai mục tiêu này có thể dùng chung một class trong mô hình đơn giản, nhưng không nên mặc định rằng constructor do ORM gọi đã kiểm tra đầy đủ mọi invariant của domain.
+The ORM needs to construct objects according to persistence structure. A domain factory needs to construct objects according to business rules. These two goals can share a single class in simple models, but you should not assume the constructor invoked by the ORM has verified all domain invariants.
 
-Nếu trộn hai trách nhiệm, constructor có thể vừa phải đáp ứng framework vừa phải xử lý quy tắc tạo mới. Điều đó thường dẫn đến constructor rỗng công khai, setter cho mọi field hoặc các giá trị mặc định giả tạo để ORM có thể khởi tạo.
+Mixing the two responsibilities can force a constructor to satisfy both the framework and creation rules. That often leads to public empty constructors, setters on every field, or fake default values merely so the ORM can instantiate the object.
 
-## 2. Yêu cầu khởi tạo entity trong JPA
+## 2. Entity Instantiation Requirements in JPA
 
-Với entity theo mô hình JPA phổ biến, cần lưu ý các yêu cầu sau:
+For entities following the standard JPA model, note the following requirements:
 
-- Entity class phải có constructor không tham số với visibility `public` hoặc `protected`.
-- Entity class không được là `final`.
-- Các phương thức và persistent instance field không được là `final` theo yêu cầu entity của JPA.
-- Entity phải là top-level class hoặc static nested class; inner class gắn với instance bên ngoài không phù hợp.
+- An entity class must have a no-argument constructor with `public` or `protected` visibility.
+- The entity class must not be `final`.
+- Methods and persistent instance fields must not be `final` per JPA entity rules.
+- The entity must be a top-level class or a static nested class; inner classes bound to an outer instance are not suitable.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -79,44 +79,44 @@ public class OrderEntity {
     private long version;
 
     protected OrderEntity() {
-        // Dành cho ORM khởi tạo entity khi đọc dữ liệu.
+        // For ORM to instantiate entity when reading data.
     }
 }
 ```
 
-Constructor `protected` đáp ứng yêu cầu truy cập của JPA và hạn chế code thông thường bên ngoài tạo một entity persistence chưa được nạp dữ liệu. Không nên đặt constructor này làm nơi tạo trạng thái nghiệp vụ mặc định, gửi event hoặc gọi dịch vụ ngoài.
+A `protected` constructor satisfies JPA's access requirement and restricts ordinary external code from creating an unhydrated persistence entity. Do not use this constructor to set default business states, emit events, or call external services.
 
-### Vì sao class entity không nên final?
+### Why should entity classes not be `final`?
 
-Một số ORM tạo proxy bằng cách sinh subclass để hỗ trợ lazy loading hoặc theo dõi trạng thái. Nếu entity class là `final`, provider không thể tạo subclass proxy theo cách đó. Một số provider có cơ chế bytecode enhancement khác, nhưng không nên giả định mọi cấu hình đều hỗ trợ cùng cách.
+Some ORMs build proxies by generating subclasses to support lazy loading or state tracking. If the entity class is `final`, the provider cannot generate a proxy subclass that way. Some providers offer alternative bytecode enhancement mechanisms, though you should not assume every configuration supports the same behavior.
 
-Các phương thức `final` cũng có thể cản trở interception/proxy. Hãy tuân theo yêu cầu của JPA và tài liệu provider đang dùng.
+`final` methods can also interfere with interception/proxying. Follow JPA requirements and the documentation of the provider in use.
 
-### Embeddable và value object
+### Embeddables and value objects
 
-`@Embeddable` thường được dùng để ánh xạ một value object vào các cột của bảng chứa entity. Các yêu cầu constructor và hỗ trợ immutable type có thể phụ thuộc phiên bản JPA/provider. Với class embeddable thông thường, hãy cung cấp constructor không tham số phù hợp và kiểm tra tài liệu provider. Một số ORM hiện đại hỗ trợ record hoặc immutable embeddable theo cách riêng; không nên coi đó là khả năng đồng nhất trên mọi provider.
+`@Embeddable` is commonly used to map a value object into columns of the owning entity's table. Constructor requirements and support for immutable types can depend on the JPA/provider version. For standard embeddable classes, provide an appropriate no-argument constructor and check provider documentation. Some modern ORMs support records or immutable embeddables in provider-specific ways; do not treat that as uniform capability across all providers.
 
-### Đừng suy rộng yêu cầu JPA thành quy tắc cho mọi ORM
+### Do not generalize JPA requirements to every ORM
 
-Hibernate, EclipseLink và các thư viện persistence khác có thể có extension hoặc cơ chế khởi tạo riêng. Nếu dùng một provider cụ thể, hãy phân biệt yêu cầu chuẩn JPA với extension của provider. Thiết kế domain model nên tránh phụ thuộc vào một hành vi ngầm chưa được xác nhận.
+Hibernate, EclipseLink, and other persistence libraries may have proprietary extensions or instantiation mechanisms. If using a specific provider, distinguish standard JPA requirements from provider extensions. Domain model design should avoid relying on unverified implicit behavior.
 
-## 3. Constructor không tham số không đồng nghĩa với đối tượng hợp lệ
+## 3. A No-Argument Constructor Does Not Mean a Valid Object
 
-Một constructor không tham số dành cho ORM có thể để các field ở trạng thái chưa được nạp:
+A no-argument constructor reserved for the ORM may leave fields unpopulated:
 
 ```java
 protected OrderEntity() {
-    // ORM sẽ nạp id, status và các thuộc tính persistence sau đó.
+    // The ORM will populate id, status, and persistence fields afterward.
 }
 ```
 
-Trong lúc constructor chạy, `id` và `status` có thể vẫn là `null`. Đây không phải một `Order` nghiệp vụ đã sẵn sàng sử dụng; đó là instance kỹ thuật đang trong quá trình hydration.
+While the constructor runs, `id` and `status` may still be `null`. This is not a business `Order` ready for use; it is a technical instance undergoing hydration.
 
-Vì vậy, không nên để code ứng dụng gọi constructor này rồi sử dụng object như aggregate hợp lệ. Visibility `protected` giúp giảm khả năng gọi nhầm, nhưng không tự bảo đảm invariant.
+Therefore, do not let application code call this constructor and use the object as a valid aggregate. `protected` visibility reduces accidental calls, though it does not enforce invariants on its own.
 
-### Tránh giá trị mặc định giả
+### Avoid fake default values
 
-Một cách làm dễ gây lỗi là gán trạng thái mặc định trong no-arg constructor chỉ để tránh null:
+An error-prone habit is assigning default states inside the no-arg constructor just to avoid nulls:
 
 ```java
 protected OrderEntity() {
@@ -125,31 +125,31 @@ protected OrderEntity() {
 }
 ```
 
-Khi ORM nạp dữ liệu, các giá trị này có thể bị ghi đè. Nếu quá trình hydration lỗi hoặc một field không được ánh xạ như mong đợi, object có thể giữ giá trị mặc định và trông có vẻ hợp lệ dù dữ liệu thực tế bị thiếu.
+When the ORM loads data, these values may be overwritten. If hydration fails or a field is not mapped as expected, the object could retain the default values and look valid even though actual data is missing.
 
-No-arg constructor nên tối giản và không tạo ra giả định nghiệp vụ. Nếu cần giá trị mặc định khi tạo đơn mới, hãy đặt nó trong factory nghiệp vụ như `Order.create(...)`.
+The no-arg constructor should be minimal and make no business assumptions. If default values are needed when creating a new order, put them in a domain factory such as `Order.create(...)`.
 
-### Tránh side effect trong constructor
+### Avoid side effects in constructors
 
-Constructor dành cho ORM không nên:
+Constructors intended for the ORM should not:
 
-- Gửi email hoặc message.
-- Gọi HTTP hoặc truy cập database khác.
-- Tạo ID nghiệp vụ mới mỗi lần ORM nạp lại entity.
-- Ghi audit event như thể người dùng vừa tạo đối tượng.
-- Tạo child entity hoặc collection theo một quy trình nghiệp vụ.
-- Đọc security context hoặc đồng hồ hệ thống để quyết định trạng thái.
+- Send emails or messages.
+- Make HTTP calls or access other databases.
+- Generate new business IDs every time the ORM reloads the entity.
+- Write audit events as if the user had just created the object.
+- Create child entities or collections as part of a business workflow.
+- Read the security context or system clock to determine state.
 
-ORM có thể tạo instance trong nhiều tình huống: truy vấn, refresh, proxy initialization hoặc khôi phục từ cache. Side effect trong constructor có thể bị chạy ở thời điểm không mong muốn và lặp lại ngoài ý định.
+ORMs may instantiate objects in many situations: queries, refreshes, proxy initialization, or cache restoration. Side effects in constructors can run at unexpected times and repeat unintentionally.
 
-## 4. Phân biệt creation và reconstitution
+## 4. Distinguishing Creation and Reconstitution
 
-Trong domain model, nên phân biệt hai thao tác:
+In a domain model, distinguish two operations:
 
-- **Creation (tạo mới):** bắt đầu một vòng đời nghiệp vụ mới, kiểm tra command đầu vào, thiết lập trạng thái ban đầu và có thể phát domain event như `OrderPlaced`.
-- **Reconstitution/Rehydration (khôi phục):** tái tạo một đối tượng đã tồn tại từ snapshot/persistence state, giữ lại identity và trạng thái đã được ghi nhận, không giả vờ rằng nghiệp vụ vừa xảy ra lần nữa.
+- **Creation:** begins a new business lifecycle, validates the incoming command, establishes initial state, and may emit domain events such as `OrderPlaced`.
+- **Reconstitution/Rehydration:** recreates an existing object from a snapshot/persistence state, preserving its recorded identity and state without pretending the business event just happened again.
 
-Ví dụ:
+Example:
 
 ```java
 public final class Order {
@@ -201,32 +201,32 @@ public final class Order {
 }
 ```
 
-Ví dụ đã lược giản kiểu snapshot và các quy tắc khác. Cả hai factory đều tạo một `Order` có invariant hợp lệ, nhưng ngữ nghĩa khác nhau. `create(...)` diễn đạt việc bắt đầu đơn mới; `rehydrate(...)` khôi phục một trạng thái đã tồn tại và không tự phát `OrderPlaced`.
+The example omits snapshot types and other rules for brevity. Both factories produce an `Order` with valid invariants, yet their intent differs. `create(...)` expresses starting a new order; `rehydrate(...)` restores an existing state and does not emit `OrderPlaced`.
 
-### Rehydration không phải replay một use case mới
+### Rehydration is not replaying a new use case
 
-Nếu mỗi lần đọc đơn từ database lại gọi `Order.create(...)`, hệ thống có thể tạo lại event, ID hoặc trạng thái ban đầu sai. Rehydration phải giữ identity và trạng thái được lưu, sau đó xác minh chúng vẫn thỏa các bất biến cần thiết.
+If reading an order from the database invoked `Order.create(...)` every time, the system could regenerate events, IDs, or wrong initial states. Rehydration must preserve the stored identity and state, then verify they still satisfy the required invariants.
 
-### Có thể dùng cùng constructor nội bộ
+### Sharing an internal constructor is fine
 
-Ví dụ trên dùng một constructor private để thiết lập cấu trúc và kiểm tra invariant chung. Hai factory công khai thể hiện hai ý định khác nhau. Trong miền phức tạp, có thể có các factory riêng hoặc một `OrderReconstitutor`/mapper chuyên trách.
+The example above uses a single private constructor to initialize structure and check common invariants. Two public factories express the two distinct intents. In complex domains, separate factories or a dedicated `OrderReconstitutor`/mapper can be used.
 
-## 5. ORM hydration hoạt động như thế nào?
+## 5. How Does ORM Hydration Work?
 
-Hydration là quá trình ORM nạp dữ liệu persistence vào instance. Ở mức khái niệm, các bước thường gồm:
+Hydration is the process by which an ORM loads persistence data into an instance. Conceptually, the steps typically include:
 
-1. Xác định entity cần tải và đọc dữ liệu tương ứng.
-2. Tạo instance hoặc proxy theo cơ chế provider.
-3. Nạp các persistent attribute qua field access hoặc property access.
-4. Thiết lập quan hệ và collection theo fetch plan.
-5. Áp dụng trạng thái quản lý của persistence context, dirty tracking và version.
-6. Chạy lifecycle callback phù hợp nếu entity khai báo.
+1. Identify the entity to load and read the corresponding data.
+2. Create an instance or proxy using the provider's mechanism.
+3. Populate persistent attributes via field access or property access.
+4. Wire relationships and collections according to the fetch plan.
+5. Apply persistence context management state, dirty tracking, and version.
+6. Run appropriate lifecycle callbacks if declared by the entity.
 
-Không nên dựa vào thứ tự cụ thể giữa mọi association hoặc callback nếu specification/provider không bảo đảm. Đặc biệt, không nên giả định toàn bộ object graph đã được tải khi một entity được trả về.
+Do not rely on a specific ordering across all associations or callbacks unless guaranteed by the specification/provider. In particular, do not assume the entire object graph has already been loaded when an entity is returned.
 
 ### Field access
 
-Nếu annotation mapping được đặt trên field, JPA dùng field access. Provider có thể đọc/ghi trực tiếp field theo cơ chế persistence mà không gọi business setter.
+If mapping annotations are placed on fields, JPA uses field access. The provider can read/write fields directly via persistence mechanisms without calling business setters.
 
 ```java
 @Entity
@@ -242,11 +242,11 @@ public class CustomerEntity {
 }
 ```
 
-Điều này hữu ích khi muốn giữ setter không công khai hoặc không cung cấp setter cho code ứng dụng. Nhưng cũng có nghĩa các kiểm tra trong setter không phải là hàng rào đáng tin cậy để bảo vệ trạng thái được ORM nạp.
+This is helpful when you want to keep setters private or omit setters from the application API. However, it also means checks inside setters are not a reliable barrier for protecting state loaded by the ORM.
 
 ### Property access
 
-Nếu mapping được đặt trên getter, provider dùng property access và có thể gọi setter tương ứng để nạp dữ liệu.
+If mappings are placed on getters, the provider uses property access and may call the corresponding setters to populate data.
 
 ```java
 @Entity
@@ -276,52 +276,52 @@ public class CustomerEntity {
 }
 ```
 
-Với property access, setter có thể được gọi trong quá trình hydration. Tuy nhiên, không nên giả định các setter được gọi theo thứ tự nghiệp vụ hoặc tất cả field liên quan đã có giá trị khi một setter chạy.
+With property access, setters may be called during hydration. However, do not assume setters are called in business order or that all related fields are already populated when a given setter runs.
 
-### Không dùng setter để kiểm tra invariant nhiều thuộc tính
+### Do not use setters to check multi-attribute invariants
 
-Giả sử `validFrom` và `validTo` phải tạo thành một khoảng hợp lệ. Nếu `setValidFrom(...)` kiểm tra `validTo` ngay lập tức, ORM có thể gọi setter trước khi `validTo` được nạp. Đối tượng có thể bị từ chối dù dữ liệu cuối cùng hợp lệ.
+Suppose `validFrom` and `validTo` must form a valid range. If `setValidFrom(...)` checks `validTo` immediately, the ORM may call that setter before `validTo` has been populated. The object might be rejected even though the final data is valid.
 
-Ngược lại, nếu setter chỉ gán giá trị để ORM nạp, code ứng dụng có thể gọi nó và tạo trạng thái không hợp lệ. Vì vậy, property setter của persistence entity không nên được xem như API nghiệp vụ. Hãy dùng hành vi miền rõ ràng và kiểm tra toàn bộ snapshot sau khi đã khôi phục.
+Conversely, if setters merely assign values so the ORM can hydrate, application code might call them and create invalid state. Therefore, property setters on persistence entities should not be treated as business APIs. Use explicit domain behaviors and validate the complete snapshot after reconstitution.
 
-## 6. Proxy và lazy loading ảnh hưởng đến entity
+## 6. How Proxies and Lazy Loading Affect Entities
 
-ORM có thể dùng proxy để trì hoãn tải association hoặc entity cho đến khi ứng dụng thực sự truy cập. Proxy là một object đại diện cho entity, có thể chỉ biết ID trước khi dữ liệu đầy đủ được nạp.
+ORMs may use proxies to defer loading an association or entity until the application actually accesses it. A proxy is a stand-in object for an entity that may only know its ID before full data is loaded.
 
-Ví dụ, `order.getCustomer()` có thể trả một proxy của `CustomerEntity`. Khi gọi một phương thức cần dữ liệu, provider mới truy vấn database.
+For example, `order.getCustomer()` might return a proxy of `CustomerEntity`. Only when calling a method that requires real data does the provider query the database.
 
-### Hệ quả đối với thiết kế class
+### Consequences for class design
 
-- Entity cần đáp ứng yêu cầu không-final của JPA khi provider dùng subclass proxy.
-- Constructor và phương thức truy cập cần tương thích với cơ chế proxy của provider.
-- Truy cập lazy association ngoài persistence context có thể gây lỗi lazy initialization.
-- `equals()` và `hashCode()` không nên vô tình kích hoạt tải toàn bộ object graph.
-- Serialization trực tiếp entity/proxy ra API có thể gây vòng lặp, query bất ngờ hoặc lộ dữ liệu.
+- Entities must meet JPA's non-final requirement when the provider uses subclass proxies.
+- Constructors and accessor methods must be compatible with the provider's proxy mechanism.
+- Accessing lazy associations outside the persistence context can cause lazy initialization errors.
+- `equals()` and `hashCode()` must not accidentally trigger loading the entire object graph.
+- Serializing entities/proxies directly to an API can cause cycles, unexpected queries, or data leaks.
 
-### Cẩn trọng với equals và hashCode
+### Be careful with `equals` and `hashCode`
 
-Entity có identity; value object có equality theo giá trị. Với entity được proxy, so sánh bằng `getClass()` tuyệt đối có thể cho kết quả khác giữa class thật và proxy subclass. Cách triển khai equality phụ thuộc chiến lược ID và provider.
+Entities have identity; value objects have value equality. With proxied entities, strict `getClass()` comparison can yield different results between the real class and the proxy subclass. How equality is implemented depends on the ID strategy and provider.
 
-Một số nguyên tắc:
+Some principles:
 
-- Không dùng toàn bộ field mutable để tạo hash code cho entity được đặt trong `HashSet`/`HashMap`.
-- Không truy cập lazy association trong `equals()` hoặc `hashCode()`.
-- Xác định rõ identity trước và sau khi persist, đặc biệt khi ID được database sinh.
-- Kiểm thử equality với proxy nếu ứng dụng phụ thuộc vào hành vi đó.
+- Do not use all mutable fields to compute a hash code for entities placed in a `HashSet`/`HashMap`.
+- Do not access lazy associations inside `equals()` or `hashCode()`.
+- Clarify identity before and after persist, especially when IDs are database-generated.
+- Test equality with proxies if the application relies on that behavior.
 
-Không có một đoạn `equals/hashCode` chung đúng cho mọi chiến lược ID và ORM. Hãy theo hướng dẫn provider và mô hình identity của domain.
+No single `equals/hashCode` snippet is universally right for every ID strategy and ORM. Follow your provider's guidance and the domain's identity model.
 
-### Không để proxy rò ra khỏi persistence boundary
+### Do not let proxies leak past the persistence boundary
 
-Application/query layer nên trả DTO hoặc read model phù hợp thay vì đưa proxy ORM ra controller. Nếu domain model được tách khỏi persistence entity, mapper có thể tải dữ liệu cần thiết trong persistence context rồi tạo domain snapshot độc lập.
+The application/query layer should return appropriate DTOs or read models rather than passing ORM proxies to controllers. If the domain model is separated from persistence entities, mappers can load needed data inside the persistence context and produce independent domain snapshots.
 
-## 7. Hai chiến lược ánh xạ: domain entity trực tiếp và persistence model riêng
+## 7. Two Mapping Strategies: Direct Domain Entities vs. Separate Persistence Model
 
-Không có một chiến lược duy nhất phù hợp với mọi dự án. Quyết định phụ thuộc độ phức tạp domain, nhu cầu ORM, mức độ immutable và chi phí mapping.
+No single strategy suits every project. The choice depends on domain complexity, ORM needs, immutability requirements, and mapping cost.
 
-### Chiến lược A: ánh xạ trực tiếp domain entity
+### Strategy A: map domain entities directly
 
-Với mô hình đơn giản, entity domain có thể đồng thời là JPA entity:
+For simple models, a domain entity can simultaneously be a JPA entity:
 
 ```java
 @Entity
@@ -338,7 +338,7 @@ public class Order {
     private long version;
 
     protected Order() {
-        // Dành cho ORM.
+        // For ORM.
     }
 
     public void confirm() {
@@ -350,24 +350,24 @@ public class Order {
 }
 ```
 
-Ưu điểm:
+Advantages:
 
-- Ít class và ít mapping hơn.
-- Phù hợp với domain đơn giản, cấu trúc persistence gần mô hình miền.
-- Dễ triển khai khi provider hỗ trợ tốt các kiểu và quan hệ đang dùng.
+- Fewer classes and less mapping.
+- Fits simple domains whose persistence structure closely mirrors the domain model.
+- Easy to implement when the provider handles the chosen types and relationships well.
 
-Rủi ro:
+Risks:
 
-- Domain class phải đáp ứng yêu cầu constructor, proxy và mapping.
-- ORM có thể nạp field trực tiếp, không đi qua business method.
-- Annotation, lazy loading và collection persistence có thể ảnh hưởng thiết kế domain.
-- Việc khôi phục dữ liệu cũ và kiểm tra invariant cần được cân nhắc riêng.
+- Domain classes must satisfy ORM constructor, proxy, and mapping rules.
+- The ORM can populate fields directly, bypassing business methods.
+- Annotations, lazy loading, and persistence collections can influence domain design.
+- Reconstituting legacy data and validating invariants need separate consideration.
 
-Nếu chọn cách này, hãy giữ field private, no-arg constructor tối thiểu, không để setter công khai tùy tiện và cung cấp hành vi miền có ý nghĩa. Bổ sung kiểm tra sau load hoặc cơ chế khôi phục phù hợp nếu dữ liệu persistence có thể không hợp lệ.
+If choosing this approach, keep fields private, minimize the no-arg constructor, avoid arbitrary public setters, and provide meaningful domain behaviors. Add post-load validation or an appropriate recovery mechanism if persisted data might be invalid.
 
-### Chiến lược B: tách persistence model khỏi domain model
+### Strategy B: separate persistence model from domain model
 
-Với domain phức tạp hoặc cần mô hình miền độc lập ORM, có thể dùng một class persistence để ánh xạ database và mapper để tạo domain aggregate.
+For complex domains or when an ORM-independent domain model is required, use a persistence class to map the database and a mapper to build the domain aggregate.
 
 ```java
 @Entity
@@ -388,11 +388,11 @@ public class OrderRow {
 
     protected OrderRow() {}
 
-    // Getter phục vụ mapper; không phơi entity này ra application.
+    // Getters for the mapper; do not expose this entity to the application.
 }
 ```
 
-Domain model giữ constructor/factory và invariant riêng:
+The domain model keeps its own constructors/factories and invariants:
 
 ```java
 public final class Order {
@@ -414,12 +414,12 @@ public final class Order {
     }
 
     private void validateState() {
-        // Kiểm tra các invariant của domain trên snapshot hoàn chỉnh.
+        // Check domain invariants on the complete snapshot.
     }
 }
 ```
 
-Mapper chuyển persistence representation thành snapshot miền:
+The mapper converts the persistence representation into a domain snapshot:
 
 ```java
 public final class OrderMapper {
@@ -432,61 +432,61 @@ public final class OrderMapper {
     }
 
     public void copyToRow(Order order, OrderRow row) {
-        // Chuyển các giá trị miền sang persistence fields.
+        // Copy domain values into persistence fields.
     }
 }
 ```
 
-Đây là ví dụ khung; mapper thực tế cần ánh xạ đầy đủ các dòng hàng, value object, version và dữ liệu liên quan. Nếu trạng thái trong database không nhận diện được, mapper nên báo lỗi dữ liệu hoặc áp dụng chính sách migration rõ ràng, không âm thầm chuyển sang trạng thái mặc định.
+This is a skeleton example; a real mapper must map all order lines, value objects, versions, and related data. If a status in the database is unrecognized, the mapper should report a data error or apply an explicit migration policy, not silently fall back to a default status.
 
-Ưu điểm:
+Advantages:
 
-- Domain model không cần đáp ứng yêu cầu proxy/constructor của ORM.
-- Có thể dùng immutable domain object và factory có validation đầy đủ.
-- Persistence schema có thể thay đổi mà ít ảnh hưởng đến mô hình miền.
-- Mapper tạo một ranh giới rõ để phát hiện dữ liệu cũ hoặc sai.
+- The domain model does not need to meet ORM proxy/constructor requirements.
+- Immutable domain objects and fully validating factories can be used.
+- Persistence schemas can change with minimal impact on the domain model.
+- The mapper establishes a clear boundary to catch stale or invalid data.
 
-Chi phí:
+Costs:
 
-- Thêm class và mapping code.
-- Cần xử lý identity, version và quan hệ giữa persistence row với aggregate.
-- Có thể cần tối ưu truy vấn để tránh tải hoặc map quá nhiều dữ liệu.
+- Additional classes and mapping code.
+- Must manage identity, versions, and relationships between persistence rows and aggregates.
+- May require query tuning to avoid loading or mapping too much data.
 
-### Chọn chiến lược nào?
+### Which strategy to choose?
 
-| Tiêu chí | Domain entity là JPA entity | Persistence model riêng |
+| Criterion | Domain entity is JPA entity | Separate persistence model |
 | --- | --- | --- |
-| Độ phức tạp domain | Đơn giản đến vừa phải | Vừa đến phức tạp, nhiều invariant |
-| Chi phí ban đầu | Thấp hơn | Cao hơn do mapper và snapshot |
-| Phụ thuộc ORM | Domain class chịu yêu cầu ORM | Chủ yếu persistence model chịu yêu cầu ORM |
-| Immutable domain | Khó hơn với entity JPA mutable | Dễ tổ chức hơn |
-| Kiểm tra khi rehydrate | Cần cơ chế rõ sau hydration | Factory/mapper có thể kiểm tra snapshot trước khi tạo domain object |
-| Thay đổi schema | Có thể lan vào domain class | Được cô lập qua mapper |
+| Domain complexity | Simple to moderate | Moderate to complex, many invariants |
+| Upfront cost | Lower | Higher due to mappers and snapshots |
+| ORM dependency | Domain classes bear ORM requirements | Primarily persistence model bears ORM requirements |
+| Immutable domain | Harder with mutable JPA entities | Easier to organize |
+| Validation on rehydrate | Requires an explicit post-hydration check | Factory/mapper can validate snapshot before constructing domain object |
+| Schema changes | May leak into domain classes | Isolated through the mapper |
 
-Không nên tách persistence model chỉ vì muốn có nhiều layer. Hãy dùng khi lợi ích cô lập và bảo vệ mô hình miền lớn hơn chi phí mapping.
+Do not separate the persistence model merely to have more layers. Use it when the benefits of isolation and domain protection outweigh the mapping cost.
 
-## 8. Bảo vệ invariant khi ORM nạp dữ liệu
+## 8. Protecting Invariants When the ORM Loads Data
 
-Constructor tạo mới có thể kiểm tra dữ liệu đầu vào. Nhưng với field access, ORM có thể ghi trực tiếp vào field sau khi constructor đã chạy. Do đó, validation trong constructor không tự động bảo vệ dữ liệu được hydration.
+Creation constructors can validate input data. However, with field access, the ORM can write directly to fields after the constructor has run. Therefore, validation inside a constructor does not automatically guard hydrated data.
 
-Ví dụ, `Order` yêu cầu:
+For example, `Order` requires:
 
-- `id` và `customerId` không null.
-- `status` phải là trạng thái được biết.
-- Đơn đã xác nhận phải có ít nhất một dòng hàng.
-- Tổng tiền phải khớp với các dòng hàng theo quy tắc của miền.
+- `id` and `customerId` are non-null.
+- `status` must be a known status.
+- A confirmed order must contain at least one order line.
+- Total amount must match the lines per domain rules.
 
-Nếu ORM nạp `status = CONFIRMED` nhưng collection dòng hàng rỗng do mapping sai hoặc dữ liệu bị hỏng, constructor có thể đã chạy trước khi các field được nạp. Hệ thống cần một điểm xác minh sau khi toàn bộ snapshot cần thiết đã có.
+If the ORM loads `status = CONFIRMED` yet the line collection is empty due to faulty mapping or corrupted data, the constructor has already executed before fields were populated. The system needs a verification point once the complete required snapshot is present.
 
-### Cách 1: dùng rehydration factory và mapper
+### Approach 1: use a rehydration factory and mapper
 
-Đây là cách rõ ràng khi domain model tách khỏi persistence entity. Mapper tải dữ liệu cần thiết, tạo snapshot đầy đủ rồi gọi `Order.rehydrate(snapshot)`. Factory kiểm tra invariant trước khi trả domain object.
+This is straightforward when the domain model is separated from persistence entities. The mapper loads the required data, assembles a complete snapshot, and calls `Order.rehydrate(snapshot)`. The factory checks invariants before returning the domain object.
 
-Ưu điểm là quy tắc validation nằm trong domain và không phụ thuộc thứ tự hydration của ORM.
+The benefit is that validation rules live in the domain and do not depend on ORM hydration order.
 
-### Cách 2: kiểm tra trạng thái sau khi load
+### Approach 2: validate state after load
 
-Nếu dùng JPA entity trực tiếp làm domain entity, có thể dùng `@PostLoad` để kiểm tra những điều kiện cục bộ khi dữ liệu đã được nạp:
+If using JPA entities directly as domain entities, `@PostLoad` can be used to verify local conditions once data is loaded:
 
 ```java
 @Entity
@@ -509,13 +509,13 @@ public class DateWindowEntity {
 }
 ```
 
-`@PostLoad` chạy sau khi provider nạp entity theo lifecycle callback. Ví dụ chỉ kiểm tra hai scalar field đã được ánh xạ. Nó không phải nơi thích hợp để gọi dịch vụ ngoài, truy vấn thêm nhiều aggregate, phát domain event hoặc thực hiện quy trình nghiệp vụ.
+`@PostLoad` runs after the provider loads the entity per lifecycle callbacks. The example only checks two already-mapped scalar fields. It is not the place to call external services, query additional aggregates, emit domain events, or run business workflows.
 
-Nếu invariant phụ thuộc collection hoặc association lazy, callback có thể chạy khi quan hệ chưa được tải. Không nên ép tải cả object graph trong callback. Hãy dùng mapper/reconstitution hoặc một bước xác minh có chủ đích sau khi tải đủ dữ liệu.
+If an invariant depends on lazy collections or associations, the callback may run before those relationships are loaded. Do not force-load the entire object graph inside a callback. Use a mapper/reconstitution or a deliberate verification step after loading sufficient data.
 
-### Cách 3: kiểm tra bằng database constraint
+### Approach 3: validate using database constraints
 
-Database có thể bảo vệ một số điều kiện cấu trúc:
+The database can protect certain structural conditions:
 
 ```sql
 CREATE TABLE date_windows (
@@ -526,52 +526,52 @@ CREATE TABLE date_windows (
 );
 ```
 
-`NOT NULL`, `CHECK`, `UNIQUE`, foreign key và các ràng buộc khác giúp ngăn dữ liệu không hợp lệ từ nhiều đường ghi, không chỉ từ ứng dụng Java hiện tại.
+`NOT NULL`, `CHECK`, `UNIQUE`, foreign keys, and other constraints prevent invalid data from multiple write paths, not only from the current Java application.
 
-Tuy nhiên, database constraint không thay thế domain invariant. Một quy tắc phụ thuộc nhiều đối tượng, chính sách thời điểm, quyền người dùng hoặc quy trình có thể không biểu diễn đầy đủ bằng constraint SQL.
+However, database constraints do not replace domain invariants. A rule depending on multiple objects, time-based policies, user permissions, or workflows cannot always be fully expressed as SQL constraints.
 
-### Kết hợp nhiều lớp bảo vệ
+### Combining multiple layers of protection
 
-Một thiết kế bền vững thường có:
+A resilient design usually combines:
 
-- Domain factory và hành vi aggregate để bảo vệ quy tắc nghiệp vụ.
-- Rehydration validation để phát hiện dữ liệu cũ hoặc sai khi khôi phục.
-- Database constraint để bảo vệ tính toàn vẹn ở nơi lưu trữ.
-- Migration và data repair để xử lý dữ liệu lịch sử không còn phù hợp.
-- Integration test để xác nhận ORM mapping thực sự giữ đúng trạng thái.
+- Domain factories and aggregate behaviors to enforce business rules.
+- Rehydration validation to detect stale or invalid data upon restoration.
+- Database constraints to protect integrity in storage.
+- Migrations and data repair to handle historical data that no longer conforms.
+- Integration tests to confirm the ORM mapping truly preserves state.
 
-## 9. Lifecycle callback không phải nơi đặt nghiệp vụ
+## 9. Lifecycle Callbacks Are Not the Place for Business Logic
 
-JPA cung cấp callback như `@PrePersist`, `@PostPersist`, `@PreUpdate`, `@PostUpdate`, `@PostLoad` và `@PreRemove`. Chúng hữu ích cho một số thao tác gắn với vòng đời persistence, nhưng không nên dùng thay cho Application Service hoặc Domain Event.
+JPA provides callbacks like `@PrePersist`, `@PostPersist`, `@PreUpdate`, `@PostUpdate`, `@PostLoad`, and `@PreRemove`. They are useful for certain operations tied to the persistence lifecycle, yet should not replace Application Services or Domain Events.
 
-Ví dụ có thể dùng callback để:
+For instance, callbacks may be used to:
 
-- Kiểm tra một số trường persistence đã được nạp.
-- Gán metadata kỹ thuật như `updatedAt` nếu chính sách được xác định rõ.
-- Chuẩn hóa một giá trị persistence đơn giản.
-- Ghi nhận thông tin kỹ thuật phù hợp với lifecycle.
+- Verify certain persistence fields have been loaded.
+- Set technical metadata such as `updatedAt` when policy is clearly defined.
+- Normalize a simple persistence value.
+- Record technical information suited to the lifecycle.
 
-Không nên dùng callback để:
+Do not use callbacks to:
 
-- Gửi email hoặc gọi message broker trực tiếp.
-- Gọi HTTP hoặc truy vấn dịch vụ bên ngoài.
-- Thực hiện quy trình nghiệp vụ nhiều bước.
-- Tạo domain event như thể người dùng vừa thực hiện command.
-- Truy cập tùy tiện các association lazy hoặc EntityManager.
+- Send emails or call a message broker directly.
+- Make HTTP calls or query external services.
+- Execute multi-step business workflows.
+- Create domain events as though the user just executed a command.
+- Arbitrarily access lazy associations or `EntityManager`.
 
-Callback có thể chạy trong các thao tác persistence khác nhau và chịu ảnh hưởng provider. Nếu callback gửi message rồi transaction rollback, hệ thống có thể phát ra sự thật không tồn tại. Với sự kiện cần công bố, hãy ghi outbox trong transaction ứng dụng.
+Callbacks can execute across various persistence operations and depend on provider behavior. If a callback sends a message and the transaction later rolls back, the system may broadcast a fact that never happened. For events requiring publication, write an outbox record within the application transaction.
 
-### `@PostLoad` không thay thế rehydration
+### `@PostLoad` does not replace rehydration
 
-`@PostLoad` là hook của persistence lifecycle, không phải factory miền. Nó không cung cấp một hợp đồng đầy đủ về cách khôi phục aggregate, đặc biệt khi invariant cần nhiều association hoặc cần dịch dữ liệu từ schema cũ. Dùng nó cho kiểm tra cục bộ, đơn giản; dùng mapper/reconstitution khi cần xác minh toàn bộ mô hình miền.
+`@PostLoad` is a persistence lifecycle hook, not a domain factory. It does not provide a complete contract for reconstituting an aggregate, especially when invariants involve multiple associations or translating data from legacy schemas. Use it for simple, local checks; use a mapper/reconstitution when validating the full domain model.
 
-## 10. Value Object và mapping ORM
+## 10. Value Objects and ORM Mapping
 
-Value Object thường bất biến và được xác định bởi giá trị. ORM lại cần ánh xạ các thuộc tính vào cột hoặc document. Cần chọn cơ chế sao cho persistence không phá vỡ ngữ nghĩa value object.
+Value Objects are typically immutable and defined by their values. An ORM, however, must map attributes into columns or documents. Choose a mechanism where persistence does not break value object semantics.
 
 ### Embeddable
 
-Một value object như `Money` có thể được ánh xạ bằng `@Embeddable`:
+A value object like `Money` can be mapped with `@Embeddable`:
 
 ```java
 @Embeddable
@@ -595,38 +595,38 @@ public class MoneyEmbeddable {
 }
 ```
 
-Mapper có thể chuyển `MoneyEmbeddable` thành domain `Money` qua factory kiểm tra precision, currency và quy tắc làm tròn. Nếu dùng immutable embeddable hoặc record, hãy xác nhận provider và phiên bản hỗ trợ cách khởi tạo đó.
+The mapper can convert `MoneyEmbeddable` into domain `Money` via a factory validating precision, currency, and rounding rules. When using immutable embeddables or records, verify that your provider and version support that instantiation style.
 
-### Không để null representation phá invariant
+### Do not let null representation break invariants
 
-Một embeddable có thể có nhiều cột. Tùy mapping/provider, một nhóm cột đều null có thể được biểu diễn thành giá trị null thay vì một object với các field null. Cần xác định trong miền `Money` có được phép vắng mặt hay không, và mapping có thể phân biệt “không có giá trị” với “giá trị bằng 0” như thế nào.
+An embeddable may span multiple columns. Depending on the mapping/provider, an all-null column group may be represented as a null reference rather than an object with null fields. Define in the domain whether `Money` is allowed to be absent, and how the mapping distinguishes "absent value" from "zero value".
 
-### Value Object bất biến và field access
+### Immutable Value Objects and field access
 
-Nếu ORM ghi trực tiếp field của một embeddable, constructor kiểm tra của value object có thể không được dùng để tạo instance. Với domain model tách biệt, mapper chuyển persistence representation qua factory domain. Nếu dùng trực tiếp immutable value object, cần dựa vào hỗ trợ chính thức của provider và kiểm thử hydration thực tế.
+If the ORM writes directly to an embeddable's fields, the value object's validating constructor might not be used to instantiate it. With a separated domain model, the mapper converts the persistence representation through the domain factory. When using immutable value objects directly, rely on official provider support and test real hydration behavior.
 
-## 11. Migration và dữ liệu lịch sử
+## 11. Migrations and Historical Data
 
-Invariant có thể thay đổi khi nghiệp vụ phát triển. Ví dụ trước đây hệ thống cho phép đơn đã xác nhận không có dòng hàng vì dữ liệu được import từ hệ thống cũ; hiện tại quy tắc mới yêu cầu mọi đơn xác nhận phải có ít nhất một dòng hàng.
+Invariants can change as the business evolves. For instance, the system previously allowed confirmed orders with no lines because data was imported from a legacy system; now a new rule requires every confirmed order to have at least one line.
 
-Nếu chỉ thêm validation vào `rehydrate(...)`, hệ thống có thể không đọc được dữ liệu cũ. Không nên bỏ qua validation để ứng dụng chạy tiếp mà không hiểu hậu quả.
+Simply adding validation to `rehydrate(...)` can prevent the system from reading legacy data. Do not drop validation just to keep the application running without understanding the consequences.
 
-Một quy trình xử lý có thể gồm:
+A remediation workflow may include:
 
-1. Xác định dữ liệu lịch sử nào vi phạm invariant mới.
-2. Phân loại bản ghi có thể sửa tự động và bản ghi cần nghiệp vụ quyết định.
-3. Viết migration/data repair có thể kiểm tra và chạy lại an toàn.
-4. Lưu dấu nguồn gốc hoặc lịch sử sửa nếu cần audit.
-5. Triển khai validation mới sau khi dữ liệu được chuẩn hóa hoặc có chính sách tương thích rõ.
-6. Theo dõi các lỗi rehydration để phát hiện nguồn ghi sai còn tồn tại.
+1. Identify which historical records violate the new invariant.
+2. Classify records that can be fixed automatically versus records needing a business decision.
+3. Write auditable and safely rerunnable migrations/data repairs.
+4. Preserve origin markers or repair history if auditing is needed.
+5. Deploy the new validation once data is normalized or an explicit compatibility policy is in place.
+6. Monitor rehydration failures to detect any remaining faulty write sources.
 
-### Không biến dữ liệu sai thành trạng thái mặc định
+### Do not turn bad data into default state
 
-Nếu database chứa `status = 'CONFIRMED_V2'` nhưng enum hiện tại không nhận diện, không nên tự đổi thành `DRAFT`. Cách đó làm mất sự thật lịch sử và có thể cho phép hành vi sai. Hãy báo lỗi mapping có ngữ cảnh, dùng migration hoặc thiết kế một chính sách tương thích có chủ đích.
+If the database contains `status = 'CONFIRMED_V2'` yet the current enum does not recognize it, do not silently turn it into `DRAFT`. That erases historical truth and can permit invalid behaviors. Report a contextual mapping error, run a migration, or design an intentional compatibility policy.
 
-## 12. Version, optimistic locking và tính toàn vẹn khi ghi
+## 12. Versioning, Optimistic Locking, and Write Integrity
 
-ORM thường hỗ trợ optimistic locking qua `@Version`:
+ORMs commonly support optimistic locking via `@Version`:
 
 ```java
 @Entity
@@ -641,47 +641,47 @@ public class OrderEntity {
 }
 ```
 
-Version giúp phát hiện hai transaction cùng cập nhật một bản ghi từ những phiên bản khác nhau. Nó không phải domain invariant, nhưng là cơ chế persistence bảo vệ cập nhật đồng thời.
+Versioning detects when two transactions concurrently update the same record from different versions. It is not a domain invariant, yet it is a persistence mechanism protecting concurrent updates.
 
-Khi có optimistic locking conflict, application có thể tải lại aggregate và quyết định có thể thử lại hay cần trả conflict. Không nên tự động retry mọi command nếu hành động có tác động ngoài hoặc không idempotent.
+When an optimistic locking conflict occurs, the application can reload the aggregate and decide whether to retry or return a conflict. Do not automatically retry every command if the action has external effects or is not idempotent.
 
-### Database constraint và domain validation bổ sung cho nhau
+### Database constraints and domain validation complement each other
 
-- Domain kiểm tra quy tắc bằng ngôn ngữ nghiệp vụ trước khi chấp nhận hành vi.
-- Database bảo vệ tính toàn vẹn ở thời điểm ghi, kể cả khi có writer khác.
-- Optimistic locking phát hiện cập nhật dựa trên trạng thái cũ.
-- Application quyết định cách phản hồi hoặc retry theo use case.
+- The domain checks rules in business terms before accepting behavior.
+- The database protects integrity at write time, even when other writers exist.
+- Optimistic locking detects updates based on stale state.
+- The application decides how to respond or retry per use case.
 
-Không nên chỉ dựa vào validation phía Java vì có thể có batch job, migration hoặc service khác ghi trực tiếp database. Cũng không nên chuyển toàn bộ nghiệp vụ thành constraint SQL vì domain cần diễn đạt quy tắc và kết quả có ý nghĩa với người dùng.
+Do not rely solely on Java-side validation because batch jobs, migrations, or other services may write directly to the database. Nor should all business logic be moved into SQL constraints, since the domain must express rules and outcomes meaningfully to users.
 
-## 13. Kiểm thử ORM và trạng thái sau khi khôi phục
+## 13. Testing the ORM and Post-Reconstitution State
 
-Một unit test gọi constructor hoặc factory không chứng minh ORM có thể khởi tạo và nạp entity đúng. Cần kiểm thử cả domain và persistence.
+A unit test calling a constructor or factory does not prove the ORM can instantiate and hydrate an entity properly. Both domain and persistence must be tested.
 
-### Domain unit test
+### Domain unit tests
 
-- `create(...)` từ chối dữ liệu đầu vào không hợp lệ.
-- `rehydrate(...)` từ chối snapshot vi phạm invariant.
-- Rehydration giữ identity, trạng thái và dữ liệu đã lưu.
-- Rehydration không phát lại event tạo mới hoặc lặp side effect.
-- Hành vi miền sau rehydration vẫn hoạt động đúng.
+- `create(...)` rejects invalid input data.
+- `rehydrate(...)` rejects snapshots violating invariants.
+- Rehydration preserves recorded identity, state, and data.
+- Rehydration does not re-emit creation events or repeat side effects.
+- Domain behavior after rehydration continues to work correctly.
 
-### Persistence integration test
+### Persistence integration tests
 
-- ORM có thể khởi tạo entity qua constructor được cung cấp.
-- Persist rồi load lại giữ đúng dữ liệu.
-- Field/property access hoạt động theo mapping đã chọn.
-- Embeddable/value object được ánh xạ đúng, kể cả null/zero và precision.
-- Lazy proxy hoạt động trong persistence context và không bị dùng sai ngoài context.
-- `@PostLoad` chỉ kiểm tra trạng thái cần thiết và không tạo side effect.
-- Database constraint từ chối dữ liệu sai.
-- Optimistic locking phát hiện cập nhật đồng thời.
+- The ORM can instantiate the entity via the provided constructor.
+- Persisting and reloading preserves data accurately.
+- Field/property access works per the chosen mapping.
+- Embeddables/value objects map properly, including null/zero and precision.
+- Lazy proxies work within the persistence context and are not misused outside it.
+- `@PostLoad` checks only necessary state and produces no side effects.
+- Database constraints reject invalid data.
+- Optimistic locking detects concurrent updates.
 
-### Kiểm thử dữ liệu lịch sử
+### Testing historical data
 
-Nên có test cho bản ghi cũ hoặc giá trị enum không còn hợp lệ nếu hệ thống hỗ trợ migration qua nhiều phiên bản. Test phải xác nhận lỗi được phát hiện hoặc migration chuyển đổi đúng, không âm thầm gán trạng thái mặc định.
+Include tests for legacy records or obsolete enum values if the system supports migrations across versions. Tests must confirm errors are detected or migrations transform properly without silently assigning default states.
 
-### Ví dụ kiểm thử round-trip
+### Round-trip test example
 
 ```java
 @DataJpaTest
@@ -690,7 +690,7 @@ class OrderPersistenceTest {
 
     @Test
     void persistsAndReloadsOrderState() {
-        OrderEntity row = new OrderEntity(/* factory/fixture phù hợp */);
+        OrderEntity row = new OrderEntity(/* appropriate factory/fixture */);
         entityManager.persist(row);
         entityManager.flush();
         UUID id = row.getId();
@@ -704,58 +704,58 @@ class OrderPersistenceTest {
 }
 ```
 
-Đây là khung minh họa; constructor/fixture và getter được lược giản. `entityManager.clear()` buộc persistence context bỏ instance đang quản lý để lần `find` tiếp theo thực sự đọc lại từ persistence store hoặc cache cấp thấp hơn theo cấu hình.
+This is an illustrative skeleton; constructors/fixtures and getters are simplified. `entityManager.clear()` forces the persistence context to evict managed instances so the subsequent `find` actually reads back from the persistence store or lower-level cache depending on configuration.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-- **Dùng public no-arg constructor như API tạo entity:** code ứng dụng có thể tạo object persistence rỗng và sử dụng sai.
-- **Đặt logic nghiệp vụ vào constructor ORM:** hydration có thể kích hoạt side effect hoặc tạo trạng thái ban đầu sai.
-- **Giả định constructor validation bảo vệ dữ liệu ORM nạp:** field access có thể ghi trực tiếp sau constructor.
-- **Dùng setter để kiểm tra invariant nhiều field:** ORM có thể gọi setter theo thứ tự không phù hợp với logic nghiệp vụ.
-- **Dùng setter công khai cho mọi thuộc tính:** caller có thể thay đổi trạng thái ngoài hành vi aggregate.
-- **Để entity final hoặc persistent method final:** có thể xung đột với proxy và yêu cầu JPA.
-- **Phát event trong `@PostLoad` hoặc `@PostPersist`:** đọc dữ liệu có thể tạo tác động nghiệp vụ lặp hoặc event trước khi transaction hoàn tất.
-- **Gọi HTTP/database khác trong lifecycle callback:** làm persistence lifecycle phụ thuộc mạng và khó kiểm thử.
-- **Tin rằng `@PostLoad` kiểm tra được toàn bộ aggregate graph:** association có thể chưa được tải.
-- **Đưa proxy ORM ra API:** gây lazy loading bất ngờ, vòng lặp serialization và phụ thuộc persistence.
-- **Dùng một kiểu persistence làm domain model dù invariant phức tạp:** mapping và framework có thể chi phối thiết kế miền.
-- **Tách persistence model không có lý do:** tăng mapping code nhưng không tạo thêm giá trị.
-- **Bỏ qua dữ liệu cũ khi invariant thay đổi:** validation mới có thể làm ứng dụng không đọc được dữ liệu lịch sử.
-- **Chỉ kiểm tra ở Java:** writer khác có thể đưa dữ liệu sai vào database.
-- **Chỉ dựa vào database constraint:** quy tắc miền và thông báo nghiệp vụ không được mô hình hóa đầy đủ.
+- **Using a public no-arg constructor as an entity creation API:** application code may instantiate empty persistence objects and misuse them.
+- **Putting business logic in the ORM constructor:** hydration may trigger side effects or produce wrong initial states.
+- **Assuming constructor validation guards ORM-loaded data:** field access can write fields directly after the constructor runs.
+- **Using setters to validate multi-field invariants:** the ORM may call setters in an order incompatible with business logic.
+- **Exposing public setters for all attributes:** callers can mutate state outside aggregate behaviors.
+- **Making entities `final` or persistent methods `final`:** may conflict with proxies and JPA requirements.
+- **Emitting events in `@PostLoad` or `@PostPersist`:** reading data may cause duplicate business effects or events before transaction completion.
+- **Making HTTP/other database calls in lifecycle callbacks:** couples the persistence lifecycle to the network and makes testing hard.
+- **Believing `@PostLoad` validates the entire aggregate graph:** associations may not yet be loaded.
+- **Exposing ORM proxies to the API:** causes unexpected lazy loading, serialization cycles, and persistence coupling.
+- **Using a single persistence class as the domain model despite complex invariants:** mapping and framework concerns can dominate domain design.
+- **Separating the persistence model without reason:** increases mapping code without adding value.
+- **Ignoring legacy data when invariants change:** new validation can break reading historical records.
+- **Validating only in Java:** other writers can insert invalid data into the database.
+- **Relying only on database constraints:** domain rules and business messages are inadequately modeled.
 
-## 15. Quy trình thiết kế entity tương thích ORM
+## 15. Process for Designing ORM-Compatible Entities
 
-Khi ánh xạ một aggregate/entity vào ORM, hãy đi theo các bước:
+When mapping an aggregate/entity to an ORM, follow these steps:
 
-1. **Xác định mô hình:** domain entity có thể đồng thời là persistence entity hay cần persistence model riêng?
-2. **Kiểm tra yêu cầu provider:** no-arg constructor, class/method final, proxy, field/property access và embeddable support.
-3. **Tách creation khỏi reconstitution:** factory tạo mới áp dụng quy tắc tạo; rehydration khôi phục snapshot đã tồn tại.
-4. **Giữ constructor ORM tối thiểu:** không gửi event, gọi dịch vụ hoặc tạo trạng thái nghiệp vụ giả.
-5. **Chọn access strategy:** field access hoặc property access; hiểu rõ provider sẽ nạp dữ liệu bằng cách nào.
-6. **Bảo vệ invariant sau hydration:** mapper/factory hoặc validation sau load trên trạng thái đã hoàn chỉnh.
-7. **Bảo vệ database:** NOT NULL, CHECK, UNIQUE, foreign key và version khi phù hợp.
-8. **Quản lý proxy/lazy loading:** không để persistence proxy rò ra khỏi boundary và tránh equals/hashCode kích hoạt tải ngoài ý muốn.
-9. **Thiết kế migration:** xác định cách xử lý dữ liệu lịch sử khi quy tắc miền thay đổi.
-10. **Kiểm thử round-trip:** persist, clear, reload, kiểm tra mapping, invariant và concurrency.
+1. **Choose the model:** can the domain entity double as the persistence entity, or is a separate persistence model needed?
+2. **Check provider requirements:** no-arg constructor, final classes/methods, proxies, field/property access, and embeddable support.
+3. **Separate creation from reconstitution:** creation factories enforce creation rules; rehydration restores an existing snapshot.
+4. **Keep the ORM constructor minimal:** do not emit events, call services, or create fake business states.
+5. **Choose access strategy:** field access or property access; understand how the provider populates data.
+6. **Protect invariants after hydration:** mapper/factory or post-load validation on complete state.
+7. **Protect the database:** `NOT NULL`, `CHECK`, `UNIQUE`, foreign keys, and version where appropriate.
+8. **Manage proxies/lazy loading:** prevent persistence proxies from leaking past boundaries and keep `equals/hashCode` from triggering unintended loads.
+9. **Design migrations:** determine how historical data is handled when domain rules change.
+10. **Test round-trips:** persist, clear, reload, verify mapping, invariants, and concurrency.
 
-## Checklist rà soát
+## Review Checklist
 
-- [ ] Entity JPA đáp ứng yêu cầu constructor và khả năng proxy của provider.
-- [ ] No-arg constructor có visibility phù hợp và chỉ phục vụ ORM.
-- [ ] Constructor ORM không tạo ID nghiệp vụ, phát event hoặc gọi dịch vụ ngoài.
-- [ ] Factory tạo mới và factory rehydrate có ngữ nghĩa riêng.
-- [ ] ORM access strategy đã được xác định rõ.
-- [ ] Không dựa vào setter để bảo vệ invariant nhiều thuộc tính khi hydration.
-- [ ] Field access không bị nhầm là đã chạy validation trong setter.
-- [ ] Proxy và lazy association không rò ra API/application boundary.
-- [ ] Equality/hashCode tương thích identity và proxy strategy.
-- [ ] Rehydration xác minh snapshot hoàn chỉnh khi cần.
-- [ ] Lifecycle callback không chứa workflow hoặc external I/O.
-- [ ] Database constraint bổ sung cho domain validation.
-- [ ] Dữ liệu lịch sử có kế hoạch migration khi invariant thay đổi.
-- [ ] Có integration test cho persist/load, callback, proxy và optimistic locking.
+- [ ] JPA entities meet provider constructor and proxy requirements.
+- [ ] The no-arg constructor has appropriate visibility and serves only the ORM.
+- [ ] The ORM constructor does not generate business IDs, emit events, or call external services.
+- [ ] Creation factories and rehydration factories have distinct semantics.
+- [ ] The ORM access strategy is clearly defined.
+- [ ] Setters are not relied upon to protect multi-attribute invariants during hydration.
+- [ ] Field access is not mistakenly assumed to execute setter validation.
+- [ ] Proxies and lazy associations do not leak across API/application boundaries.
+- [ ] Equality/hashCode are compatible with identity and proxy strategies.
+- [ ] Rehydration validates complete snapshots when needed.
+- [ ] Lifecycle callbacks contain no workflows or external I/O.
+- [ ] Database constraints complement domain validation.
+- [ ] Historical data has a migration plan when invariants change.
+- [ ] Integration tests cover persist/load, callbacks, proxies, and optimistic locking.
 
-## Kết luận
+## Conclusion
 
-ORM cần khởi tạo và nạp entity theo cơ chế persistence, còn domain model cần tạo và khôi phục đối tượng theo quy tắc nghiệp vụ. No-arg constructor và proxy compatibility là yêu cầu kỹ thuật; chúng không chứng minh object đã hợp lệ. Hãy tách rõ creation và rehydration, hiểu field/property access, không đặt side effect vào constructor hoặc lifecycle callback, và xác minh trạng thái sau khi hydration hoàn tất. Với domain đơn giản có thể ánh xạ trực tiếp JPA entity nếu giữ ranh giới cẩn thận; với domain phức tạp, persistence model cùng mapper và rehydration factory giúp bảo vệ invariant rõ hơn. Database constraint, migration và integration test hoàn thiện thêm lớp bảo vệ để dữ liệu được khôi phục vẫn có ý nghĩa trong mô hình miền.
+The ORM needs to instantiate and populate entities via persistence mechanisms, whereas the domain model needs to create and restore objects according to business rules. A no-arg constructor and proxy compatibility are technical requirements; they do not prove an object is valid. Separate creation from rehydration, understand field/property access, keep side effects out of constructors and lifecycle callbacks, and verify state once hydration completes. Simple domains can map JPA entities directly if boundaries are carefully maintained; complex domains benefit from a separate persistence model with mappers and rehydration factories to protect invariants more clearly. Database constraints, migrations, and integration tests complete the safety net so reconstituted data retains true meaning in the domain model.

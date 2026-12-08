@@ -1,37 +1,37 @@
-# Duyệt đồ thị song song và phối hợp trạng thái đã thăm
+# Parallel Graph Traversal and Visited-State Coordination
 
-**Duyệt đồ thị song song** (*parallel graph traversal*) cho phép nhiều luồng xử lý các đỉnh/cạnh đồng thời, chẳng hạn để tìm các đỉnh có thể đi tới từ một nguồn hoặc tính khoảng cách ngắn nhất trên **đồ thị không trọng số**. Tuy nhiên, không thể chỉ biến vòng lặp BFS thành nhiều thread rồi hy vọng kết quả đúng: các worker có thể đồng thời khám phá **cùng một đỉnh**, cập nhật chung `visited`, tạo trùng công việc hoặc ghi đè thông tin `parent` và `distance`.
+**Parallel graph traversal** allows multiple threads to process vertices and edges concurrently—for example, to find vertices reachable from a source or compute shortest paths in an **unweighted graph**. However, you cannot simply turn a BFS loop into multiple threads and expect right answers: workers can simultaneously discover **the same vertex**, race on `visited`, duplicate work, or overwrite `parent` and `distance`.
 
-Trọng tâm của bài là **phối hợp trạng thái đã thăm** (*visited-state coordination*). Ta xây dựng một phiên bản **BFS song song đồng bộ theo tầng** (*level-synchronous parallel BFS*) bằng Java 17:
+The focus of this lesson is **visited-state coordination**. We build a **level-synchronous parallel BFS** in Java 17:
 
-1. Duy trì `frontier` — các đỉnh **cùng khoảng cách** tới nguồn.
-2. Phân chia các đỉnh frontier cho nhiều worker.
-3. Dùng **compare-and-set (CAS)** trên một mảng khoảng cách nguyên tử để chỉ **một worker giành quyền khám phá mỗi đỉnh**.
-4. Ghi đỉnh mới vào **danh sách riêng của worker**, tránh ghi đồng thời lên `ArrayList` chung.
-5. Đợi **toàn bộ worker của tầng hiện tại hoàn tất** trước khi chuyển sang tầng tiếp theo.
-6. Kiểm tra kết quả bằng **BFS tuần tự độc lập** và kiểm tính hợp lệ của quan hệ cha–con.
+1. Maintain a `frontier`—the vertices at **equal distance** from the source.
+2. Partition frontier vertices across multiple workers.
+3. Use **compare-and-set (CAS)** on an atomic distance array so that **exactly one worker claims discovery of each vertex**.
+4. Append newly claimed vertices to **worker-local lists**, avoiding concurrent writes to a shared `ArrayList`.
+5. Wait until **all workers for the current level finish** before advancing to the next level.
+6. Verify outputs against an **independent sequential BFS** and validate parent–child edge invariants.
 
-Thuật toán giữ nguyên **khoảng cách ngắn nhất** như BFS tuần tự, nhưng **cha của một đỉnh có thể khác nhau giữa các lần chạy** nếu có nhiều đường đi ngắn nhất. Đó là khác biệt hợp lệ do lịch chạy, không phải lỗi.
+The algorithm preserves the exact **shortest distances** of sequential BFS, though **a vertex's parent can vary across runs** when multiple shortest paths exist. That is a valid schedule-dependent difference, not a bug.
 
-Ngoài BFS, bài phân tích cách song song hóa **DFS/duyệt đạt tới được**, điều kiện dừng của hàng đợi công việc, tính bất biến của đồ thị, tranh chấp nguyên tử, mất cân bằng tải, work/span và các tình huống có chu trình, self-loop, cạnh trùng, đỉnh cô lập. Không đồng nhất “chạy nhiều thread” với “chắc chắn nhanh hơn”, và không nhận một chương trình song song là đúng nếu chưa phân tích **tính nhất quán và đồng bộ**.
+Beyond BFS, the lesson examines parallelizing **DFS/reachability**, work-queue termination conditions, graph immutability, atomic contention, load imbalance, work/span, and edge cases like cycles, self-loops, parallel edges, and isolated vertices. Never equate "running multiple threads" with "guaranteed faster," and never accept a parallel program as correct without analyzing **consistency and synchronization**.
 
-## 1. Mô hình đồ thị và phạm vi
+## 1. Graph Model and Scope
 
-Giả sử đồ thị:
+Consider graph:
 
 \[
 G=(V,E),\qquad |V|=n,\quad |E|=m.
 \]
 
-Các đỉnh được đánh số:
+Vertices are numbered:
 
 \[
 0,1,\ldots,n-1.
 \]
 
-Trong mã Java, đồ thị là `int[][] graph`; `graph[u]` liệt kê những đỉnh v có **cạnh có hướng** \((u,v)\).
+In Java code, the graph is `int[][] graph`; `graph[u]` lists vertices v with a **directed edge** \((u,v)\).
 
-Ví dụ:
+Example:
 
 ~~~text
 graph[0] = [1, 2, 1]
@@ -40,21 +40,21 @@ graph[2] = [4, 5]
 ...
 ~~~
 
-Điều này cho phép **cạnh trùng** (0→1 xuất hiện hai lần) và **self-loop** (u→u). Mọi chỉ số đỉnh phải nằm trong \([0,n-1]\); các hàng adjacency không được null. Mã coi graph là **đồ thị có hướng**: cạnh u→v không tự tạo cạnh v→u.
+This allows **duplicate edges** (`0→1` listed twice) and **self-loops** (`u→u`). All vertex IDs must lie in \([0,n-1]\); adjacency rows must be non-null. The code treats `graph` as **directed**: edge `u→v` does not imply `v→u`.
 
-Nếu bài toán là đồ thị **vô hướng**, cần lưu cả hai chiều cho mỗi cạnh, hoặc dùng biểu diễn phù hợp. Nếu cạnh có **trọng số**, BFS theo số cạnh **không bảo đảm đường đi có tổng trọng số nhỏ nhất**; khi ấy cần thuật toán tương ứng như Dijkstra, 0–1 BFS hoặc kỹ thuật song song khác theo giả thiết trọng số.
+For an **undirected** graph, store both directions for every edge or use an appropriate representation. If edges are **weighted**, edge-count BFS **does not guarantee minimum total weight paths**; instead use Dijkstra, 0–1 BFS, or a parallel algorithm matching the weight model.
 
-Bài xây BFS từ **một nguồn s**, với:
+This lesson implements BFS from a **single source s**, with:
 
 \[
 0\le s<n,\quad n\ge1.
 \]
 
-Các đỉnh không thể đi tới từ s có khoảng cách \(-1\) và cha \(-1\).
+Vertices unreachable from s have distance \(-1\) and parent \(-1\).
 
-## 2. Duyệt đồ thị tuần tự: baseline không thể bỏ qua
+## 2. Sequential Graph Traversal: The Baseline We Cannot Skip
 
-BFS (*breadth-first search*) tuần tự dùng một hàng đợi:
+Sequential BFS (*breadth-first search*) uses a queue:
 
 ~~~text
 distance[all] = -1
@@ -70,34 +70,34 @@ while queue not empty:
             queue.offer(v)
 ~~~
 
-Nếu đồ thị có n đỉnh và m cạnh, BFS trên danh sách kề có thời gian:
+For a graph with n vertices and m edges, adjacency-list BFS runs in:
 
 \[
 \boxed{O(n+m)}
 \]
 
-và bộ nhớ phụ O(n), không kể lưu đồ thị.
+time and O(n) auxiliary space, excluding graph storage.
 
-**Khoảng cách** `distance[v]` là số cạnh ít nhất trong một đường đi từ s tới v; \(-1\) nghĩa là không thể đi tới. Khi khám phá v lần đầu từ u, ta có `distance[v]=distance[u]+1`.
+**Distance** `distance[v]` is the minimum edge count along a path from s to v; \(-1\) means unreachable. When discovering v for the first time from u, `distance[v]=distance[u]+1`.
 
-### Tại sao BFS đúng?
+### Why Is BFS Correct?
 
-BFS xử lý đỉnh theo các **tầng khoảng cách tăng dần**:
+BFS processes vertices in **increasing distance layers**:
 
-- Tầng 0: nguồn s.
-- Tầng 1: mọi đỉnh có đường đi ngắn nhất một cạnh từ s.
-- Tầng 2: mọi đỉnh có đường đi ngắn nhất hai cạnh.
-- Và tiếp tục.
+- Layer 0: source s.
+- Layer 1: all vertices with a one-edge shortest path from s.
+- Layer 2: all vertices with a two-edge shortest path.
+- And so on.
 
-Một đỉnh lần đầu được khám phá từ tầng d phải ở tầng d+1; nếu có đường đi ngắn hơn, nó đã được khám phá ở một tầng trước.
+A vertex first discovered from layer d must belong to layer d+1; if a shorter path existed, it would already have been discovered in an earlier layer.
 
-Chính cấu trúc **tầng** này cho phép thiết kế BFS song song mà vẫn đúng. Một cách xử lý song song **không tôn trọng tầng** không được tự nhận là BFS tính khoảng cách ngắn nhất.
+This **layered** structure is what enables a correct parallel BFS design. A parallel traversal that **ignores layer boundaries** cannot claim to be shortest-path BFS.
 
-## 3. Vì sao duyệt song song khó hơn duyệt tuần tự?
+## 3. Why Parallel Traversal Is Harder Than Sequential Traversal
 
-Trên CPU nhiều lõi, ta muốn các worker cùng xử lý nhiều đỉnh trong một frontier. Nhưng hai hoặc nhiều đỉnh khác nhau có thể có cạnh tới **cùng một đỉnh v**.
+On multicore CPUs, we want workers to process frontier vertices concurrently. However, two or more distinct vertices can have edges pointing to **the same vertex v**.
 
-Ví dụ:
+Example:
 
 ~~~text
     0
@@ -107,7 +107,7 @@ Ví dụ:
     3
 ~~~
 
-Hai worker đồng thời xử lý 1 và 2 đều thấy cạnh tới 3. Nếu chúng dùng điều kiện thường:
+Workers processing 1 and 2 concurrently both inspect an edge to 3. If they use a plain check:
 
 ~~~java
 if (!visited[3]) {
@@ -116,67 +116,67 @@ if (!visited[3]) {
 }
 ~~~
 
-thì có thể xảy ra lịch:
+the following interleaving can occur:
 
 ~~~text
-Worker A đọc visited[3] = false
-Worker B đọc visited[3] = false
-Worker A ghi visited[3] = true và enqueue 3
-Worker B ghi visited[3] = true và enqueue 3
+Worker A reads visited[3] = false
+Worker B reads visited[3] = false
+Worker A writes visited[3] = true and enqueues 3
+Worker B writes visited[3] = true and enqueues 3
 ~~~
 
-Đỉnh 3 bị enqueue **hai lần**. Nếu cả hai còn ghi `parent[3]`, kết quả cha có thể bị ghi đè; nếu không có đồng bộ, chương trình còn có thể chứa **data race** theo Java Memory Model.
+Vertex 3 is enqueued **twice**. If both also write `parent[3]`, parent info can be overwritten; without synchronization, the program also contains a **data race** under the Java Memory Model.
 
-Đây là lỗi **check-then-act không nguyên tử** (*non-atomic check-then-act*). Dùng `volatile` để thấy giá trị mới hơn **không biến cặp thao tác “đọc rồi ghi” thành một giao dịch nguyên tử**.
+This is a **non-atomic check-then-act** bug. Using `volatile` for freshness **does not turn a read-then-write pair into an atomic transaction**.
 
-### Ba vấn đề cần giải đồng thời
+### Three Concurrent Problems to Solve Together
 
-1. **Quyền sở hữu khám phá:** chính xác một worker được “claim” v lần đầu.
-2. **An toàn cấu trúc dữ liệu:** những worker đang thêm kết quả không làm hỏng danh sách/queue chung.
-3. **Thứ tự giữa các tầng:** không xử lý tầng d+1 trước khi toàn bộ tầng d kết thúc nếu cần kết quả BFS ngắn nhất.
+1. **Discovery ownership:** exactly one worker claims v for the first time.
+2. **Data-structure safety:** workers appending discoveries must not corrupt a shared list or queue.
+3. **Inter-layer ordering:** never process layer d+1 before all of layer d completes when shortest-path BFS distances are needed.
 
-Một `ConcurrentLinkedQueue` chỉ giải quyết vấn đề đồng bộ thao tác queue, **không tự giải quyết** quyền sở hữu khám phá hay thứ tự tầng.
+A `ConcurrentLinkedQueue` alone only synchronizes queue operations; it **does not solve** discovery ownership or layer ordering.
 
-## 4. Trạng thái đã thăm nên biểu diễn thế nào?
+## 4. How Should Visited State Be Represented?
 
-Có nhiều phương án:
+Several options exist:
 
-| Cách biểu diễn | Kiểu đồng bộ | Ưu điểm | Cảnh báo |
+| Representation | Synchronization | Pros | Caveats |
 |---|---|---|---|
-| `boolean[] visited` | Không có | Nhỏ, nhanh tuần tự | Không an toàn khi nhiều worker ghi/đọc không đồng bộ |
-| `AtomicIntegerArray visited` | CAS từng ô | Có thể claim v duy nhất | Cần xác định rõ giá trị chưa/đã thăm |
-| `AtomicIntegerArray distance` | CAS \(-1\to d+1\) | Vừa claim vừa đặt khoảng cách | Phải giữ ranh giới tầng |
-| `ConcurrentHashMap.newKeySet()` | Thêm khóa thread-safe | Hữu ích cho ID rời rạc | Chi phí hash/boxing và bộ nhớ có thể lớn |
-| `synchronized` quanh `visited` | Khóa chung | Dễ hiểu ban đầu | Khóa toàn cục có thể gây nghẽn |
-| Bitset nguyên tử/bitmap phân đoạn | CAS trên word | Gọn cho đồ thị rất lớn | Cần xử lý contention và bit masks đúng |
+| `boolean[] visited` | None | Compact, fast sequentially | Unsafe under concurrent unsynchronized reads/writes |
+| `AtomicIntegerArray visited` | Per-slot CAS | Claims v uniquely | Must clearly define unseen/seen states |
+| `AtomicIntegerArray distance` | CAS \(-1\to d+1\) | Claims and sets distance at once | Must enforce layer barriers |
+| `ConcurrentHashMap.newKeySet()` | Thread-safe add | Good for sparse IDs | Hashing/boxing/memory cost can be high |
+| `synchronized` around `visited` | Global lock | Easy to reason about initially | Global lock causes contention |
+| Atomic bitset / segmented bitmap | Word-level CAS | Compact for huge graphs | Must manage contention and bit masks carefully |
 
-Bài chọn một `AtomicIntegerArray distance` với quy ước:
+This lesson uses an `AtomicIntegerArray distance` with the convention:
 
 \[
-\boxed{distance[v]=-1\iff v\text{ chưa được khám phá}.}
+\boxed{distance[v]=-1\iff v\text{ is undiscovered}.}
 \]
 
-Với nguồn:
+For the source:
 
 \[
 distance[s]=0.
 \]
 
-Khi đang xử lý tầng d, mỗi worker thử:
+While processing layer d, each worker attempts:
 
 ~~~java
 if (distance.compareAndSet(v, -1, d + 1)) {
-    // Chỉ worker thành công mới được thêm v vào frontier kế tiếp.
+    // Only the winning worker adds v to the next frontier.
 }
 ~~~
 
-**CAS** là phép so sánh và cập nhật **nguyên tử**: nếu ô distance[v] vẫn bằng -1 thì đổi nó thành d+1 và trả `true`; nếu đã khác -1 thì không ghi và trả `false`.
+**CAS** is an **atomic** compare-and-update: if `distance[v]` still equals `-1`, set it to `d+1` and return `true`; otherwise leave it untouched and return `false`.
 
-Vì chỉ một thao tác CAS có thể chuyển một ô \(-1\) sang giá trị không âm, **mỗi đỉnh chỉ có một worker claim thành công**.
+Because at most one CAS can transition a slot from \(-1\) to a non-negative value, **each vertex is claimed by at most one worker**.
 
-## 5. CAS thành công và CAS thất bại
+## 5. Successful CAS vs. Failed CAS
 
-Xét cạnh đến đỉnh 3 ở ví dụ trước. Worker A và B cạnh tranh để claim:
+Consider the edges to vertex 3 from the earlier example. Workers A and B race to claim it:
 
 ~~~text
 distance[3] = -1
@@ -185,17 +185,17 @@ Worker A: CAS(3, -1, 2) -> true
 Worker B: CAS(3, -1, 2) -> false
 ~~~
 
-Hoặc B thắng và A thua. Dù thứ tự nào:
+Or B wins and A loses. Regardless of order:
 
 \[
 \boxed{distance[3]=2}
 \]
 
-và **chỉ một worker** được thêm đỉnh 3 vào frontier kế tiếp.
+and **only one worker** appends vertex 3 to the next frontier.
 
-### Điều không được làm
+### What Not to Do
 
-Không dùng:
+Do not write:
 
 ~~~java
 if (distance.get(v) == -1) {
@@ -204,46 +204,44 @@ if (distance.get(v) == -1) {
 }
 ~~~
 
-Cặp `get` / `set` là **hai thao tác riêng**; giữa chúng worker khác có thể ghi. Hai thao tác riêng lẻ đều nguyên tử không có nghĩa **cả kiểm tra–cập nhật** được thực hiện nguyên tử.
+`get` and `set` are **two separate operations**; another worker can write between them. Individual atomic operations do not make **the combined check-and-update** atomic.
 
-### Claim trước, ghi parent sau
+### Claim First, Write Parent After
 
-Sau CAS thành công, worker có quyền ghi:
+After winning CAS, the worker owns the right to write:
 
 ~~~java
 parent.set(v, u);
 localNext.add(v);
 ~~~
 
-Chỉ worker thắng CAS được ghi `parent[v]`, nên không có hai worker cùng ghi cha của một đỉnh đã được khám phá lần đầu.
+Only the CAS-winning worker writes `parent[v]`, so no two workers race to write the parent of a newly discovered vertex.
 
-Trong chương trình, `parent` cũng là `AtomicIntegerArray` để đơn giản hóa việc công bố trạng thái. **Tất cả worker của tầng phải hoàn tất** trước khi các worker tầng sau hoặc người gọi sử dụng `parent`. Nhờ hàng rào đồng bộ (Future.get), không có tình huống đọc một `distance[v]` đã claim nhưng `parent[v]` chưa được công bố trong thuật toán được mô tả.
+In the program, `parent` is also an `AtomicIntegerArray` to simplify state publication. **All workers in the level must finish** before subsequent-level workers or callers read `parent`. Through synchronization barriers (`Future.get`), a claimed `distance[v]` is never observed alongside an unpublished `parent[v]` in this algorithm.
 
-## 6. Phân chia công việc bằng frontier
+## 6. Partitioning Work via the Frontier
 
-**Frontier** ở tầng d là tập các đỉnh đang chờ mở rộng và đã có:
+The **frontier** at layer d is the set of vertices queued for expansion that already satisfy:
 
 \[
 distance[u]=d.
 \]
 
-Trong bản Java, frontier được giữ trong một `List<Integer>` chỉ do thread điều phối tạo và **không thay đổi khi các worker đang dùng**.
+In the Java implementation, the frontier is stored in a `List<Integer>` constructed solely by the coordinator thread and **unmodified while workers run**.
 
-Nếu có P worker và frontier chứa F đỉnh, số task của tầng được chọn:
+With P workers and a frontier of F vertices, the task count for the layer is:
 
 \[
 \boxed{T=\min(P,F).}
 \]
 
-Worker với chỉ số lane \(t\in[0,T-1]\) xử lý các vị trí:
+Worker with lane index \(t\in[0,T-1]\) processes frontier positions:
 
 \[
 t,\ t+T,\ t+2T,\ldots
 \]
 
-trong frontier.
-
-Ví dụ:
+Example:
 
 ~~~text
 frontier = [10, 11, 12, 13, 14, 15, 16]
@@ -254,29 +252,29 @@ worker 1: [11, 14]
 worker 2: [12, 15]
 ~~~
 
-Cách chia vòng tròn này đơn giản, không cần khóa để lấy một đỉnh frontier. Nhưng nó **chưa cân bằng số cạnh**: một đỉnh có hàng triệu hàng xóm vẫn có thể khiến một worker bận hơn hẳn các worker khác.
+This round-robin distribution is simple and lock-free for fetching frontier items. However, it **does not balance edge counts**: one vertex with a million neighbors can leave one worker far busier than all others.
 
-### Danh sách next frontier riêng từng task
+### Per-Task Local Next-Frontier Lists
 
-Mỗi worker tạo:
+Each worker creates:
 
 ~~~java
 List<Integer> localNext = new ArrayList<>();
 ~~~
 
-Chỉ task đó được ghi vào `localNext`. Khi CAS claim thành công một đỉnh v, task thêm v vào danh sách của mình.
+Only that task writes to `localNext`. Whenever CAS claims a vertex v, the task appends v to its own list.
 
-Đây là cách giảm tranh chấp trên cấu trúc tập hợp chung. **Không** có nhiều worker cùng gọi `add` trên một `ArrayList` không được bảo vệ.
+This eliminates contention on shared collection structures. **No** multiple workers ever call `add` on an unprotected `ArrayList`.
 
-Sau khi toàn bộ task hoàn thành, thread điều phối ghép các danh sách riêng thành frontier kế tiếp.
+Once all tasks finish, the coordinator merges the local lists into the next frontier.
 
-## 7. Hàng rào đồng bộ giữa các tầng là thiết yếu
+## 7. An Inter-Level Synchronization Barrier Is Essential
 
-Một quy tắc **không thể bỏ qua**:
+An **unbreakable rule**:
 
-> Không bắt đầu mở rộng các đỉnh ở tầng d+1 cho đến khi **mọi cạnh từ toàn bộ frontier tầng d** đã được xét.
+> Do not begin expanding layer d+1 vertices until **every edge out of the entire layer-d frontier** has been inspected.
 
-Trong Java:
+In Java:
 
 ~~~java
 List<Future<List<Integer>>> futures =
@@ -287,132 +285,132 @@ for (Future<List<Integer>> future : futures) {
 }
 ~~~
 
-`invokeAll` đợi các task trong danh sách hoàn tất; `Future.get()` trả kết quả hoặc ném `ExecutionException` nếu task lỗi. Theo quy tắc đồng bộ của Future, kết quả công việc của task đã hoàn tất **có quan hệ happens-before** với hành động đọc kết quả sau `get`.
+`invokeAll` waits for all tasks in the collection to finish; `Future.get()` retrieves each result or throws `ExecutionException` if a task failed. Under Java's `Future` memory semantics, actions inside a completed task **happen-before** reading the result after `get()`.
 
-Vì vậy chỉ sau khi ghép xong mới:
+Only after merging do we update:
 
 ~~~text
 frontier = nextFrontier
 depth++
 ~~~
 
-### Nếu bỏ barrier, BFS có thể cho khoảng cách sai
+### Dropping the Barrier Can Yield Wrong BFS Distances
 
-Xét đồ thị có hai đường đi từ 0 tới 4:
+Consider two paths from 0 to 4:
 
 ~~~text
-Đường ngắn: 0 -> 2 -> 4             (2 cạnh)
-Đường dài: 0 -> 1 -> 3 -> 4        (3 cạnh)
+Short path: 0 -> 2 -> 4             (2 edges)
+Long path:  0 -> 1 -> 3 -> 4        (3 edges)
 ~~~
 
-Nếu worker mở rộng đường dài quá nhanh trong một hàng đợi tự do và claim 4 trước, distance[4] có thể bị ghi là 3. Khi worker xử lý đường ngắn đến 4, CAS \(-1\to2\) thất bại vì đỉnh đã visited. Kết quả **không còn là khoảng cách ngắn nhất**.
+If a worker races down the longer path in an unrestricted work queue and claims 4 first, `distance[4]` gets set to 3. When a worker on the short path reaches 4, CAS \(-1\to2\) fails because 4 is already visited. The output **is no longer the shortest distance**.
 
-Dùng CAS **một mình** chỉ giải quyết **khám phá trùng**, không bảo đảm **độ dài đường đi ngắn nhất** trong một lịch xử lý bất kỳ.
+CAS **alone** prevents **duplicate discovery**, not **suboptimal distances** under arbitrary schedules.
 
-Giữ barrier giữa các tầng bảo đảm mọi đường đi có d cạnh được xử lý **trước** đường đi có d+1 cạnh. Nhờ đó lần claim đầu luôn có khoảng cách tối ưu.
+Enforcing inter-layer barriers ensures every path of d edges is explored **before** any path of d+1 edges, guaranteeing the first claim always records the optimal distance.
 
-## 8. Bất biến của BFS song song đồng bộ theo tầng
+## 8. Invariants of Level-Synchronous Parallel BFS
 
-Gọi \(\mathcal{F}_d\) là frontier tại đầu vòng lặp tầng d.
+Let \(\mathcal{F}_d\) be the frontier at the start of layer d's loop.
 
-Ta duy trì:
+We maintain:
 
-1. **Tính đúng khoảng cách trước tầng d:** mọi đỉnh đã claim có khoảng cách ngắn nhất không vượt d; tất cả đỉnh trong \(\mathcal{F}_d\) có distance=d.
-2. **Tính duy nhất:** không đỉnh nào được đưa vào frontier kế tiếp nhiều hơn một lần, vì CAS claim chỉ thành công một lần.
-3. **Không bỏ sót cạnh:** mỗi u trong frontier được một task xử lý, mỗi cạnh đi ra khỏi u được xét một lần ở tầng hiện tại.
-4. **Barrier:** toàn bộ cạnh của \(\mathcal{F}_d\) đã xét xong trước khi bắt đầu \(\mathcal{F}_{d+1}\).
+1. **Pre-layer distance accuracy:** every claimed vertex has shortest distance ≤d; every vertex in \(\mathcal{F}_d\) has `distance=d`.
+2. **Uniqueness:** no vertex enters the next frontier more than once, since CAS succeeds at most once per vertex.
+3. **Complete edge coverage:** every u in the frontier is processed by one task, and every outgoing edge from u is inspected once at the current layer.
+4. **Barrier:** all edges of \(\mathcal{F}_d\) finish before \(\mathcal{F}_{d+1}\) begins.
 
-### Cơ sở
+### Base Case
 
-Ban đầu chỉ nguồn s đã claim:
+Initially only source s is claimed:
 
 \[
 \mathcal{F}_0=\{s\},\quad distance[s]=0.
 \]
 
-Khoảng cách 0 là tối ưu và mọi đỉnh còn lại có distance=-1.
+Distance 0 is optimal and all other vertices start at `-1`.
 
-### Bước quy nạp
+### Inductive Step
 
-Giả sử các bất biến đúng đầu tầng d. Với mỗi cạnh \((u,v)\) từ u ở tầng d, nếu v chưa được claim và CAS thành công, ta đặt:
+Assume the invariants hold at the start of layer d. For each edge \((u,v)\) from u in layer d, if v is unclaimed and CAS succeeds, we set:
 
 \[
 distance[v]=d+1.
 \]
 
-Có đường đi dài d+1 từ nguồn qua u tới v, nên khoảng cách ngắn nhất của v **không lớn hơn d+1**.
+There exists a path of length d+1 from s through u to v, so v's shortest distance is **at most d+1**.
 
-Nếu v có đường đi ngắn hơn d+1, nó đã phải được khám phá tại một tầng trước (theo giả thiết quy nạp và barrier), trái việc CAS từ -1 thành công. Vì vậy khoảng cách ngắn nhất của v **chính xác là d+1**.
+If v had a path shorter than d+1, it would already have been discovered at an earlier layer (by induction and the barrier), contradicting the CAS from `-1` succeeding. Thus v's shortest distance is **exactly d+1**.
 
-CAS bảo đảm không có hai task cùng claim thành công v. Mỗi cạnh từ frontier được duyệt, nên mọi đỉnh có đường đi ngắn nhất d+1 mà chưa claim sẽ được phát hiện.
+CAS prevents two tasks from claiming v simultaneously. Every frontier edge is traversed, so every unclaimed vertex at shortest distance d+1 is discovered.
 
-Sau khi toàn bộ task hoàn thành, danh sách kế tiếp chứa đúng các đỉnh được khám phá ở tầng d+1. Các bất biến được bảo toàn.
+Once all tasks complete, the merged list holds precisely the vertices discovered at layer d+1, preserving all invariants.
 
-### Kết luận
+### Conclusion
 
-Khi frontier rỗng, không còn đỉnh mới nào có thể đi tới từ s. Mọi đỉnh reachable đã có khoảng cách ngắn nhất và mọi đỉnh unreachable vẫn là -1.
+When the frontier becomes empty, no further vertices are reachable from s. Every reachable vertex holds its exact shortest distance and every unreachable vertex remains `-1`.
 
 \[
 \boxed{\text{Parallel BFS distance}=
 \text{Sequential BFS distance}.}
 \]
 
-Chứng minh không yêu cầu **thứ tự worker cố định**, nhưng yêu cầu graph **không bị sửa đồng thời**, CAS đúng, mỗi frontier được xử lý đầy đủ và barrier theo tầng.
+The proof does not rely on a **fixed worker order**, but does require the graph to **remain unmodified**, CAS to work atomically, the frontier to be completely processed, and layer barriers to hold.
 
-## 9. Cây cha không nhất thiết xác định
+## 9. The Parent Tree Need Not Be Deterministic
 
-Trong BFS, `parent[v]` là một đỉnh u thỏa:
+In BFS, `parent[v]` is a vertex u satisfying:
 
 \[
 (u,v)\in E,\qquad distance[u]+1=distance[v].
 \]
 
-Nếu có nhiều đường đi ngắn nhất tới v, nhiều u thỏa điều kiện. Worker thắng CAS quyết định `parent[v]`.
+If multiple shortest paths reach v, multiple vertices u satisfy this condition. Whichever worker wins CAS sets `parent[v]`.
 
-Ví dụ:
+Example:
 
 ~~~text
 0 -> 1 -> 3
  \-> 2 -> 3
 ~~~
 
-Cả đường 0→1→3 và 0→2→3 đều dài hai cạnh. Vì vậy:
+Both `0→1→3` and `0→2→3` have length 2. Hence:
 
 ~~~text
 parent[3] = 1
 ~~~
 
-hoặc:
+and:
 
 ~~~text
 parent[3] = 2
 ~~~
 
-đều **đúng**. Một chương trình unit test mà cố bắt `parent[3]` luôn bằng 1 sẽ bị lỗi giả do nondeterminism.
+are both **valid**. A unit test asserting `parent[3] == 1` will fail spuriously due to nondeterminism.
 
-### Cái gì cần xác minh?
+### What Should Be Verified?
 
-Thay vì so toàn bộ mảng parent với BFS tuần tự, nên kiểm:
+Instead of comparing the entire `parent` array against sequential BFS, verify:
 
-- `distance` **khớp chính xác** với BFS tuần tự.
+- `distance` **matches** sequential BFS exactly.
 - `parent[source]=source`.
-- Mọi đỉnh unreachable có `parent=-1`.
-- Với mọi đỉnh visited khác source, `parent[v]` là **đỉnh hợp lệ**.
-- Có cạnh \((parent[v],v)\).
+- Every unreachable vertex has `parent=-1`.
+- For every visited vertex other than source, `parent[v]` is a **valid vertex**.
+- Edge \((parent[v],v)\) exists in the graph.
 - `distance[parent[v]]+1=distance[v]`.
 
-Những điều kiện này đủ bảo đảm đi ngược theo parent tạo một đường đi ngắn nhất tới nguồn và không có chu trình cha, vì distance giảm một đơn vị mỗi bước.
+These conditions guarantee that walking `parent` pointers backward traces a shortest path to the source with no parent cycles, since distance decreases by 1 at each step.
 
-### Muốn kết quả parent có tính quyết định?
+### Need Deterministic Parents?
 
-Có thể áp đặt quy tắc chọn parent nhỏ nhất hoặc thứ tự duyệt cạnh cố định, nhưng phải thiết kế thêm cách **phá hòa an toàn**. Ví dụ, sau khi biết distance, có thể duyệt cạnh để lấy cha nhỏ nhất trong các đỉnh ở tầng d−1 hoặc dùng phép giảm nguyên tử `min` thích hợp. Đây là thêm công việc và có thể đổi thứ tự/tính năng của thuật toán; **không phải mặc định** của bản CAS claim-first.
+You can enforce a rule such as choosing the smallest parent ID or fixed edge order, but that requires an explicit **safe tie-breaking** mechanism. For instance, after distances are known, scan edges to pick the smallest-ID neighbor in layer d−1, or use an appropriate atomic `min` reduction. That adds extra work and changes algorithm behavior; it is **not the default** of claim-first CAS.
 
-## 10. Ví dụ có cạnh trùng, nhiều cha và đỉnh unreachable
+## 10. Example with Duplicate Edges, Multiple Parents, and Unreachable Vertices
 
-Dùng đồ thị có hướng mười đỉnh:
+Use a ten-vertex directed graph:
 
 ~~~text
-0 -> [1, 2, 1]       (cạnh 0->1 lặp)
+0 -> [1, 2, 1]       (repeated 0->1 edge)
 1 -> [3, 4]
 2 -> [4, 5]
 3 -> [6]
@@ -421,37 +419,37 @@ Dùng đồ thị có hướng mười đỉnh:
 6 -> [8]
 7 -> [8]
 8 -> []
-9 -> []              (đỉnh 9 không thể tới từ 0)
+9 -> []              (vertex 9 unreachable from 0)
 ~~~
 
-Từ nguồn s=0, các tầng là:
+From source s=0, the layers are:
 
-| Tầng | Các đỉnh |
+| Layer | Vertices |
 |---:|---|
 | 0 | {0} |
 | 1 | {1,2} |
 | 2 | {3,4,5} |
 | 3 | {6,7} |
 | 4 | {8} |
-| Không reachable | {9} |
+| Unreachable | {9} |
 
-Khoảng cách:
+Distances:
 
 ~~~text
 [0, 1, 1, 2, 2, 2, 3, 3, 4, -1]
 ~~~
 
-Đỉnh 4 có thể do worker xử lý 1 hoặc 2 claim trước. Đỉnh 6 có thể nhận cha 3 hoặc 4; đỉnh 7 có thể nhận cha 4 hoặc 5; đỉnh 8 có thể nhận cha 6 hoặc 7. Dù vậy mọi đường cha hợp lệ tới 8 đều chứa **4 cạnh**.
+Vertex 4 may be claimed first by the worker handling 1 or 2. Vertex 6 may get parent 3 or 4; vertex 7 may get 4 or 5; vertex 8 may get 6 or 7. Even so, every valid parent path to 8 has **4 edges**.
 
-Cạnh 0→1 xuất hiện hai lần nhưng không khiến 1 xuất hiện hai lần trong frontier. Sau CAS thành công đầu tiên, những CAS còn lại đều thấy distance[1] khác -1.
+Edge `0→1` appears twice yet never inserts 1 into the frontier twice. After the first CAS succeeds, subsequent CAS calls see `distance[1] != -1`.
 
-Mã Java in **mảng distance và độ dài đường cha**, không in một danh sách parent cụ thể để tránh hứa một lịch thread mà ExecutorService không bảo đảm.
+The Java code prints **the distance array and path length**, avoiding printing a specific `parent` list so it never promises a thread schedule that `ExecutorService` does not guarantee.
 
-## 11. Các bước triển khai có kiểm soát
+## 11. Controlled Implementation Steps
 
-**Bước 1 — kiểm input.** Graph phải có ít nhất một đỉnh; source nằm trong [0,n−1]; mỗi adjacency row khác null và mọi neighbor ID hợp lệ; worker count dương. Graph không được thay đổi trong khi BFS đang chạy.
+**Step 1 — Validate input.** Graph must have ≥1 vertex; `source` in `[0,n−1]`; every adjacency row non-null with valid neighbor IDs; positive worker count. The graph must not be mutated during BFS.
 
-**Bước 2 — khởi tạo trạng thái nguyên tử.**
+**Step 2 — Initialize atomic state.**
 
 ~~~text
 distance[*] = -1
@@ -462,11 +460,11 @@ frontier = [source]
 depth = 0
 ~~~
 
-**Bước 3 — lập thread pool.** Sử dụng `Executors.newFixedThreadPool` với tối đa số worker được yêu cầu (bản demo chặn bởi n).
+**Step 3 — Create thread pool.** Use `Executors.newFixedThreadPool` capped at requested workers (the demo caps at `n`).
 
-**Bước 4 — tạo task cho frontier.** Nếu frontier có F đỉnh, tạo \(T=\min(P,F)\) callable; phân chia các vị trí vòng tròn để tránh hai task nhận cùng một vị trí frontier.
+**Step 4 — Create frontier tasks.** If the frontier has F vertices, create \(T=\min(P,F)\) callables; distribute frontier indices round-robin so no two tasks touch the same frontier slot.
 
-**Bước 5 — xử lý cạnh song song.** Trong mỗi task, với mọi cạnh u→v:
+**Step 5 — Process edges in parallel.** In each task, for every edge `u→v`:
 
 ~~~text
 if CAS(distance[v], -1, depth+1) succeeds:
@@ -474,28 +472,28 @@ if CAS(distance[v], -1, depth+1) succeeds:
     localNext.add(v)
 ~~~
 
-**Bước 6 — barrier và ghép.** Chờ mọi Future; nếu task lỗi, truyền lỗi ra cho caller thay vì âm thầm bỏ; ghép local lists bằng thread điều phối.
+**Step 6 — Barrier and merge.** Wait for all `Future`s; propagate exceptions via `Future.get()` rather than swallowing failures; merge local lists on the coordinator thread.
 
-**Bước 7 — tăng depth.** Thay frontier bằng next, tăng depth và lặp đến khi frontier rỗng.
+**Step 7 — Advance depth.** Replace `frontier` with `next`, increment `depth`, and repeat until `frontier` is empty.
 
-**Bước 8 — công bố kết quả.** Đọc các giá trị `distance` và `parent` sau barrier cuối vào `int[]` để trả ra. Các mảng kết quả này là bản chụp, không phải tham chiếu đến các cấu trúc còn đang thay đổi bởi worker.
+**Step 8 — Publish results.** Snapshot `distance` and `parent` after the final barrier into plain `int[]` arrays to return, rather than exposing structures tied to workers.
 
-**Bước 9 — đóng pool.** `finally` gọi `shutdownNow()` để cố dừng/cắt bỏ tác vụ còn chạy nếu thao tác thất bại. Sau luồng bình thường, mọi task đã kết thúc trước đó. Nếu có interrupt/error, hàm **không** trả một kết quả BFS dở dang như thể hoàn chỉnh.
+**Step 9 — Shut down pool.** `finally` calls `shutdownNow()` to interrupt/stop remaining work if an error occurs. On normal completion, all tasks have already finished. On interruption/error, the method **never** returns an incomplete BFS result as valid.
 
-## 12. Java 17+: chương trình BFS song song hoàn chỉnh
+## 12. Java 17+: Complete Parallel BFS Program
 
-Lưu nguyên chương trình dưới tên **ParallelGraphTraversalDemo.java**. Nó chỉ dùng Java Standard Library và không cần framework song song bên ngoài.
+Save the program as **ParallelGraphTraversalDemo.java**. It uses only the Java Standard Library with no external concurrency frameworks.
 
-Chương trình có:
+The program includes:
 
-- `sequentialBfs`: oracle tuần tự lấy distance chính xác.
-- `parallelBfs`: BFS song song dùng `AtomicIntegerArray.compareAndSet`, frontier theo tầng, task-local list và `ExecutorService.invokeAll`.
-- `BfsResult`: mảng `distance` và `parent`.
-- `pathTo`: truy ngược theo parent để dựng **một** đường đi ngắn nhất.
-- `checkResult`: đối chiếu distance với oracle, kiểm parent thực sự trỏ theo cạnh và độ dài tăng một.
-- Kiểm **toàn bộ 512 đồ thị có hướng ba đỉnh** (bao gồm self-loop), nguồn 0.
-- Kiểm **180 đồ thị ngẫu nhiên có seed 527**, mỗi đồ thị với 1, 2 và 4 worker; cho phép cạnh trùng, chu trình và nhiều đỉnh unreachable.
-- Output tất định: không phụ thuộc vào worker nào thắng CAS ở các đỉnh có nhiều cha.
+- `sequentialBfs`: sequential oracle for exact shortest distances.
+- `parallelBfs`: parallel BFS using `AtomicIntegerArray.compareAndSet`, level-synchronous frontiers, task-local lists, and `ExecutorService.invokeAll`.
+- `BfsResult`: `distance` and `parent` arrays.
+- `pathTo`: backtracks along `parent` pointers to build **one** shortest path.
+- `checkResult`: compares `distance` against the oracle, verifies every `parent` corresponds to a graph edge, and checks depth drops by 1 per step.
+- Exhaustive check over **all 512 directed graphs on three vertices** (including self-loops) from source 0.
+- Randomized check over **180 seeded multigraphs (seed 527)** with 1, 2, and 4 workers, allowing parallel edges, cycles, and unreachable vertices.
+- Deterministic stdout: independent of which worker wins CAS on multi-parent vertices.
 
 ~~~java
 import java.util.ArrayList;
@@ -908,14 +906,14 @@ public class ParallelGraphTraversalDemo {
 }
 ~~~
 
-Biên dịch và chạy trên **JDK 17 trở lên**:
+Compile and run on **JDK 17 or later**:
 
 ~~~bash
 javac -encoding UTF-8 ParallelGraphTraversalDemo.java
 java ParallelGraphTraversalDemo
 ~~~
 
-**Stdout dự kiến chính xác** (không phụ thuộc thứ tự thắng CAS):
+**Exact expected stdout** (independent of CAS win order):
 
 ~~~text
 Sequential distances: [0, 1, 1, 2, 2, 2, 3, 3, 4, -1]
@@ -930,206 +928,206 @@ Exhaustive tiny digraphs: PASS (512 graphs)
 Random directed multigraphs: PASS (180 graphs x 3 worker counts)
 ~~~
 
-Trong `main`, parent của các đỉnh như 4, 6, 7, 8 có thể thay đổi giữa các lần chạy. Tuy nhiên, `pathTo(parallel,8)` luôn đi qua **bốn cạnh** và kết thúc ở đỉnh 8. Đó là lý do stdout chỉ in **độ dài đường đi**, không in cha cụ thể.
+In `main`, parents of vertices like 4, 6, 7, 8 can change from run to run. However, `pathTo(parallel,8)` always traverses **four edges** and ends at vertex 8. That is why stdout prints only **path length**, not a specific parent.
 
-## 13. Kiểm chứng bao phủ những trường hợp nào?
+## 13. What Cases Does Verification Cover?
 
-### A. Toàn bộ đồ thị có hướng nhỏ n=3
+### A. All Small Directed Graphs with n=3
 
-Với ba đỉnh, có:
+With three vertices, there are:
 
 \[
 3\cdot3=9
 \]
 
-cặp đỉnh có thứ tự \((u,v)\) có thể tạo cạnh, gồm cả ba self-loop. Mỗi cặp có hai khả năng (có/không cạnh), nên số đồ thị đơn có hướng là:
+ordered vertex pairs \((u,v)\) that could form edges, including three self-loops. Each pair has two choices (present or absent), so the number of simple directed graphs is:
 
 \[
 \boxed{2^9=512.}
 \]
 
-Mã duyệt toàn bộ 512 mask, dựng danh sách kề, chạy BFS từ nguồn 0 bằng:
+The code iterates all 512 masks, builds adjacency lists, and runs BFS from source 0 using:
 
-- BFS tuần tự dùng hàng đợi.
-- BFS song song dùng hai worker và CAS theo tầng.
+- Sequential queue-based BFS.
+- Level-synchronous parallel BFS with two workers and CAS.
 
-Mỗi trường hợp được so chính xác mảng distance và kiểm đường cha. Không có cạnh trùng trong phần **exhaustive** này vì mỗi cặp \((u,v)\) chỉ bật hoặc tắt; cạnh trùng được thử ở ví dụ và phần ngẫu nhiên.
+Each case compares the full `distance` array and validates parent chains. Duplicate edges do not appear in this **exhaustive** suite because each \((u,v)\) is either on or off; duplicate edges are tested in the main example and randomized suite.
 
-### B. Đồ thị ngẫu nhiên có hướng và cạnh trùng
+### B. Random Directed Multigraphs
 
-Với hạt giống `527L`, Java `Random` sinh 180 đồ thị:
+With seed `527L`, Java's `Random` generates 180 graphs:
 
-- Số đỉnh trong [1,35].
-- Mỗi đỉnh có một số cạnh từ 0 đến n, điểm cuối có thể lặp.
-- Source ngẫu nhiên trong các đỉnh hợp lệ.
-- Cho phép tự vòng, chu trình và các thành phần không tới được.
-- Chạy cùng graph với số worker **1, 2, 4**.
+- Vertex count in `[1,35]`.
+- Each vertex has 0..n outgoing edges, allowing repeated endpoints.
+- Random valid source vertex.
+- Self-loops, cycles, and unreachable components permitted.
+- Executed per graph with **1, 2, and 4** workers.
 
-Tổng số lượt so BFS song song trong phần này:
+Total parallel BFS comparisons in this section:
 
 \[
 \boxed{180\cdot3=540.}
 \]
 
-Thứ tự scheduler không được cố định, nên chạy nhiều lần có thể tạo parent khác nhau. Nhưng **distance và các bất biến parent** phải luôn đúng.
+Scheduler order is unfixed, so multiple runs may produce different parents. Yet **distances and parent invariants** must always hold.
 
-### C. Kiểm thử lịch claim giả lập
+### C. Simulated Claim-Order Interleaving Tests
 
-Ngoài các test Java thực thi theo scheduler của hệ điều hành, khi đánh giá độc lập ý tưởng thuật toán có thể mô phỏng **nhiều lịch interleaving** cho các worker tại cùng tầng:
+Beyond live Java multithreaded execution under OS scheduling, when independently validating the algorithm design one can simulate **multiple worker interleavings** within a single level:
 
-- Worker có chỉ số thấp xử lý cạnh trước.
-- Worker có chỉ số cao xử lý cạnh trước.
-- Worker lần lượt xử lý từng cạnh theo thứ tự trộn khác nhau.
+- Lowest-indexed worker processes edges first.
+- Highest-indexed worker processes edges first.
+- Workers interleave individual edge checks in varied orders.
 
-Bất biến CAS và barrier bảo đảm kết quả **distance giống nhau**, còn parent có thể khác nhau. Kiểm thử giả lập giúp phát hiện lệ thuộc thứ tự xử lý, nhưng **không thay thế** kiểm thử thực thi đa luồng, phân tích Java Memory Model và công cụ phát hiện race.
+CAS and barrier invariants ensure identical **distances**, while parents can vary. Simulated interleaving uncovers order dependencies, though it **does not replace** real multithreaded runs, Java Memory Model analysis, and race-detection tools.
 
-### D. Những điều kiện đúng cần đo
+### D. Correctness Conditions to Assert
 
-Một test tốt phải kiểm:
+A solid test suite must verify:
 
-1. Mọi distance đồng nhất với BFS tuần tự.
-2. Mọi parent visited trỏ tới đỉnh có cạnh đến v.
-3. Distance của parent bằng distance[v]−1.
-4. Source có distance=0 và parent=source.
-5. Unreachable có distance=−1 và parent=−1.
-6. Reconstructed path có đúng distance[v] cạnh.
-7. Cạnh trùng, self-loop không làm khám phá đỉnh hai lần.
-8. Không có lỗi worker bị im lặng bỏ qua.
+1. All distances match sequential BFS.
+2. Every visited parent points to a vertex with an edge to v.
+3. Parent's distance equals `distance[v]−1`.
+4. Source has `distance=0` and `parent=source`.
+5. Unreachable vertices have `distance=−1` and `parent=−1`.
+6. Reconstructed paths contain exactly `distance[v]` edges.
+7. Duplicate edges and self-loops never discover a vertex twice.
+8. Worker exceptions are never silently dropped.
 
-Không nên chỉ kiểm một ví dụ in đúng rồi kết luận chương trình an toàn đồng thời.
+Never run one sample that happens to print right and declare the program concurrency-safe.
 
-## 14. Phân tích thời gian theo work và span
+## 14. Time Analysis: Work and Span
 
-Trong thuật toán tuần tự, BFS làm tối đa O(n+m) công việc.
+Sequentially, BFS performs at most O(n+m) work.
 
-Với BFS song song, có ít nhất hai thước đo:
+For parallel BFS, consider at least two metrics:
 
-**Work (tổng công việc):** tổng các phép xử lý của mọi worker và thread điều phối.
+**Work:** total operations across all workers and the coordinator.
 
-**Span/critical path (đường thực thi dài nhất):** thời gian tối thiểu cần dù có nhiều bộ xử lý, do phụ thuộc giữa các tầng và các thao tác bắt buộc tuần tự.
+**Span / critical path:** minimum execution time even with unlimited processors, imposed by inter-layer dependencies and inherently sequential steps.
 
-### Tổng công việc
+### Total Work
 
-Mỗi đỉnh reachable xuất hiện trong đúng một frontier vì CAS claim tối đa một lần. Mỗi cạnh đi ra từ đỉnh reachable được xét một lần ở tầng tương ứng. Việc validate graph duyệt n+m; snapshot kết quả duyệt n.
+Each reachable vertex enters at most one frontier because CAS succeeds at most once. Each outgoing edge from a reachable vertex is examined once at its layer. Graph validation scans n+m; result snapshotting scans n.
 
-Do đó phần duyệt có tổng công việc:
+Hence traversal work is:
 
 \[
 O(n+m)
 \]
 
-**chưa tính overhead điều phối task**.
+**excluding task-coordination overhead**.
 
-Nếu P là số worker tối đa và L là số tầng khác rỗng, mỗi tầng tạo tối đa P task, nên phần tạo task/barrier có thể thêm:
+If P is maximum workers and L is the number of non-empty layers, each layer spawns up to P tasks, so task creation and barriers can add:
 
 \[
 O(PL).
 \]
 
-Đối với bản triển khai đơn giản:
+For this simple implementation:
 
 \[
 \boxed{W_{\text{total}}=O(n+m+PL)}
 \]
 
-theo mô hình thao tác bảng kề/CAS hằng số, cộng các chi phí cấp phát và quản lý thread thực tế.
+in an O(1)-adjacency/CAS operation model, plus actual allocation and thread-management costs.
 
-### Không được chia máy móc cho P
+### Do Not Mechanically Divide by P
 
-Một công thức sơ bộ thường được mong đợi là:
+A naive expectation is:
 
 \[
 T_P\approx\frac{n+m}{P}+\text{overhead}.
 \]
 
-Nhưng **đây không phải bảo đảm thời gian** của bản Java:
+Yet **this is no timing guarantee** for the Java code:
 
-- Một tầng chỉ có một đỉnh thì \(\min(P,1)=1\) task.
-- Các đỉnh có bậc rất khác nhau gây **mất cân bằng tải**.
-- Các CAS trên đỉnh nóng gây tranh chấp cache.
-- Barrier phải chờ worker **chậm nhất** của tầng.
-- Thread điều phối ghép các danh sách local thành frontier mới, cộng dồn O(n) thao tác tuần tự trên toàn BFS.
-- Thread pool, Future, boxing `Integer`, cấp phát danh sách và memory bandwidth đều tốn chi phí.
+- A layer with 1 vertex runs only \(\min(P,1)=1\) task.
+- Skewed vertex degrees create **load imbalance**.
+- CAS on hot vertices causes cache contention.
+- Each barrier waits for the **slowest** worker in that layer.
+- The coordinator merges local lists into the next frontier, adding O(n) sequential work overall.
+- Thread pool, `Future`, `Integer` boxing, list allocations, and memory bandwidth all cost time.
 
-Do đó tăng số worker có thể khiến **chậm hơn** BFS tuần tự trên đồ thị nhỏ hoặc frontier hẹp. Cần đo hiệu năng thực tế, không chỉ suy ra tốc độ từ số lõi.
+Adding workers can therefore make traversal **slower** than sequential BFS on small graphs or narrow frontiers. Always benchmark in practice rather than deriving runtime purely from core count.
 
-### Đường kính và số tầng
+### Diameter and Layer Count
 
-Đặt D là khoảng cách lớn nhất từ nguồn tới một đỉnh reachable. Số tầng có đỉnh là:
+Let D be the maximum shortest distance from source to any reachable vertex. The number of non-empty layers is:
 
 \[
 L=D+1.
 \]
 
-Một đồ thị dạng đường đi dài có frontier hầu hết chỉ một đỉnh, nên L≈n và không có nhiều công việc độc lập theo đỉnh mỗi tầng. Một đồ thị rộng, có frontier lớn ở vài tầng, có thể khai thác song song tốt hơn nếu phân phối đều các cạnh.
+A long path graph has frontiers of size 1, so L≈n and little per-layer vertex parallelism exists. A wide graph with large intermediate frontiers parallelizes much better if edges distribute evenly.
 
-## 15. Tối ưu chia việc theo đỉnh và theo cạnh
+## 15. Optimizing Vertex-Based vs. Edge-Based Splitting
 
-Bản Java phân chia **đỉnh frontier** theo lane:
+The Java code partitions **frontier vertices** by lane:
 
 ~~~text
 worker 0: u0, uP, u2P, ...
 worker 1: u1, u(P+1), ...
 ~~~
 
-Tốt khi bậc các đỉnh tương đối đồng đều.
+This works well when vertex degrees are relatively uniform.
 
-Tuy nhiên nếu một đỉnh có một triệu cạnh và mọi đỉnh khác chỉ có hai cạnh, task sở hữu đỉnh lớn trở thành nút thắt. Các hướng tối ưu gồm:
+However, if one hub vertex has a million edges while every other vertex has two edges, the task owning the hub becomes a bottleneck. Optimizations include:
 
-- **Chia theo cạnh:** chia danh sách hàng xóm của đỉnh bậc lớn thành nhiều khối; mỗi worker xử lý một khối, cùng dùng CAS vào distance[v].
-- **Dynamic scheduling:** chia frontier thành nhiều task nhỏ và cho worker lấy task khi rảnh.
-- **Work stealing:** worker lấy công việc còn dư từ worker khác.
-- **Compact CSR:** thay nhiều mảng/đối tượng nhỏ bằng hai mảng `offsets` và `neighbors` liên tục để cải thiện locality.
-- **Thay boxing:** dùng mảng `int[]` hoặc bộ đệm primitive thay `List<Integer>` nếu muốn giảm phân bổ đối tượng.
-- **Tối ưu theo hướng BFS:** khi frontier quá lớn, cân nhắc bottom-up BFS dùng thông tin hàng xóm chiều ngược lại để tìm một neighbor đã có trong frontier, nhưng phải có đồ thị phù hợp và phân tích đúng.
+- **Edge-based splitting:** chunk adjacency lists of high-degree vertices across multiple workers, all performing CAS on `distance[v]`.
+- **Dynamic scheduling:** break the frontier into smaller tasks pulled by idle workers.
+- **Work stealing:** workers steal remaining work from peers.
+- **Compact CSR:** replace nested arrays/objects with contiguous `offsets` and `neighbors` arrays to improve cache locality.
+- **Avoid boxing:** use primitive `int[]` buffers instead of `List<Integer>` to cut object allocation.
+- **Direction-optimizing BFS:** when frontiers grow huge, consider bottom-up BFS using reverse adjacency to check whether any neighbor is already in the frontier, provided the graph format and analysis support it.
 
-Những cải tiến này thường cần code và bằng chứng riêng. Bản học giữ mô hình **đơn giản, chính xác và dễ kiểm chứng**, không giả sử nó là triển khai BFS song song nhanh nhất.
+These techniques require separate code and proofs. The lesson implementation keeps the model **simple, correct, and verifiable**, without claiming to be the fastest possible parallel BFS.
 
-## 16. Kích thước bộ nhớ
+## 16. Memory Footprint
 
-Mã Java lưu:
+The Java code stores:
 
-- Graph dạng adjacency `int[][]`: O(n+m) số nguyên, cộng overhead của các mảng con.
+- Adjacency graph `int[][]`: O(n+m) ints plus sub-array object headers.
 - `AtomicIntegerArray distance`: O(n).
 - `AtomicIntegerArray parent`: O(n).
-- Hai frontier liên tiếp và các local lists: tổng tối đa O(n) đỉnh đang lưu, do mỗi đỉnh chỉ claim một lần.
-- Danh sách task/Future: O(P) mỗi tầng.
-- Stack và các đối tượng hỗ trợ cho thread.
+- Two consecutive frontiers and local lists: at most O(n) vertex IDs live, since each vertex is claimed at most once.
+- Task/`Future` lists: O(P) per layer.
+- Thread stacks and runtime structures.
 
-Vì thế, bỏ qua overhead object và stack chi tiết:
+Ignoring detailed object and stack overheads:
 
 \[
-\boxed{\text{Bộ nhớ toàn thuật toán}=O(n+m+P).}
+\boxed{\text{Total algorithm space}=O(n+m+P).}
 \]
 
-Nếu không tính graph đầu vào, bộ nhớ phụ O(n+P).
+Excluding the input graph, auxiliary memory is O(n+P).
 
-**Lưu ý:** `AtomicIntegerArray` không có nghĩa bản thân mảng này lưu một entry cho mỗi **cạnh**; nó lưu một ô cho mỗi **đỉnh**. Mức độ cạnh tranh CAS lại phụ thuộc vào số cạnh đi tới cùng một đỉnh.
+**Note:** `AtomicIntegerArray` does not allocate an entry per **edge**; it holds one slot per **vertex**. CAS contention, however, scales with how many edges target the same vertex.
 
-### Có cần thêm boolean visited riêng không?
+### Do We Need a Separate `boolean` Visited Array?
 
-Không trong thiết kế này. Trạng thái:
+Not in this design. The condition:
 
 \[
 distance[v]=-1
 \]
 
-đã đóng vai trò “chưa thăm”. Một `boolean[] visited` riêng có thể tạo ra rủi ro **hai trạng thái không nhất quán** nếu worker cập nhật chúng theo thứ tự khác nhau.
+already encodes "unvisited." Adding a separate `boolean[] visited` risks **two inconsistent state arrays** if workers update them in differing orders.
 
-Nếu cần trạng thái phức tạp hơn, hãy định nghĩa rõ một **state machine** gồm `UNSEEN`, `CLAIMED`, `PROCESSED` và quy tắc chuyển trạng thái nguyên tử. Không thêm cờ phụ mà không có hợp đồng đồng bộ.
+For richer lifecycles, define an explicit **state machine** (`UNSEEN`, `CLAIMED`, `PROCESSED`) with atomic transitions; never add extra flags without a strict synchronization contract.
 
-## 17. Parallel DFS: cùng vấn đề visited nhưng khác ngữ nghĩa
+## 17. Parallel DFS: Same Visited Issue, Different Semantics
 
-DFS (*depth-first search*) tuần tự đi sâu dọc một nhánh trước khi quay lui. Nếu chỉ cần biết **những đỉnh reachable** từ s, có thể cho worker lấy công việc từ hàng đợi/stack đồng thời, dùng CAS để mỗi đỉnh chỉ được xử lý một lần.
+Sequential DFS (*depth-first search*) explores deep along one branch before backtracking. If you only need **reachability** from s, workers can pull vertices from a concurrent worklist/stack and use CAS so each vertex is processed once.
 
-Tuy vậy:
+However:
 
-- Thứ tự duyệt sẽ **không còn là thứ tự DFS tuần tự xác định**.
-- Cây cha có thể khác, thậm chí không còn thỏa cấu trúc thời điểm vào/ra của DFS tuần tự.
-- Kết quả `discoveryTime`, `finishTime`, tô màu trắng–xám–đen và những thuật toán dựa vào thứ tự này cần một thiết kế riêng.
-- Không được lấy đồ thị vừa “thăm đủ đỉnh” làm bằng chứng đã chạy đúng **Tarjan SCC, low-link, articulation points** hoặc topological DFS theo thuật toán tuần tự ban đầu.
+- Traversal order is **no longer deterministic sequential DFS order**.
+- The parent tree differs and no longer satisfies sequential DFS entry/exit interval nesting.
+- `discoveryTime`, `finishTime`, white–gray–black coloring, and algorithms relying on DFS order require dedicated parallel designs.
+- Never claim "visited all reachable vertices" proves correctness for **Tarjan SCC, low-link, articulation points**, or DFS topological sort from the sequential algorithm.
 
-### Một phác thảo parallel reachability
+### Sketch of Parallel Reachability
 
 ~~~text
 atomic state[*] = UNSEEN
@@ -1145,81 +1143,81 @@ workers:
     announce that task u has completed
 ~~~
 
-Trong kiểu không dùng barrier này, CAS đủ để bảo đảm **đỉnh được claim một lần**, nhưng **không được dùng số lần lấy công việc làm khoảng cách BFS**. Các worker có thể xử lý nhánh dài trước nhánh ngắn.
+In this barrier-free design, CAS still ensures **each vertex is claimed once**, yet **pop order cannot be treated as BFS distance**. Workers may expand long paths before short ones.
 
-### Phát hiện kết thúc không đơn giản là “queue rỗng”
+### Termination Detection Is Harder Than "Queue Is Empty"
 
-Một hàng đợi concurrent có thể rỗng **trong lúc một worker đang xử lý u** và sắp enqueue hàng xóm mới. Nếu tất cả thread thấy queue rỗng rồi dừng, nhiều đỉnh có thể bị bỏ sót.
+A concurrent queue can look empty **while a worker is still processing u** and about to enqueue neighbors. If all threads exit on seeing an empty queue, reachable vertices will be missed.
 
-Một thiết kế worklist đúng cần giao thức **termination detection**, ví dụ một bộ đếm số việc còn outstanding, trong đó các công việc mới phải được **đăng ký vào bộ đếm trước khi công bố vào queue**, và công việc đang chạy chỉ giảm counter sau khi đã đăng ký các việc mới của nó. Quá trình nhận việc và quyết định dừng còn phải được phối hợp để tránh race giữa “không có việc” và “sắp có việc”.
+A correct worklist needs a **termination detection** protocol—for instance, an outstanding-work counter where new tasks are **registered before publishing into the queue**, and the active task decrements the counter only after registering its children. Polling for work and deciding to terminate must coordinate to avoid races between "no tasks visible" and "tasks about to be published."
 
-Đây là một vấn đề khác với CAS visited. Bản BFS theo tầng dùng `invokeAll/Future.get` để đơn giản hóa: kết thúc một tầng chỉ khi toàn bộ task đã hoàn tất, và toàn BFS chỉ khi frontier mới thật sự rỗng.
+This is a separate problem from visited CAS. Level-synchronous BFS avoids it using `invokeAll`/`Future.get`: a level finishes only when all its tasks finish, and BFS finishes only when the merged frontier is truly empty.
 
-## 18. Trạng thái visited trong graph động và nhiều nguồn
+## 18. Visited State in Dynamic Graphs and Multi-Source Traversal
 
-### Đồ thị đang thay đổi
+### Mutating Graphs
 
-Chương trình giả định graph là **bất biến trong cả lượt BFS**. Nếu một thread khác thêm/xóa cạnh giữa khi worker đang duyệt `graph[u]`, kết quả có thể không tương ứng với bất kỳ snapshot hợp lệ nào; việc thay adjacency array cũng có thể gây lỗi cạnh tranh dữ liệu.
+The code assumes the graph is **immutable throughout BFS**. If another thread inserts or deletes edges while workers iterate `graph[u]`, results may correspond to no valid snapshot, and replacing adjacency arrays can introduce data races.
 
-Để xử lý graph động, cần một trong những chiến lược:
+For dynamic graphs, choose one of:
 
-- Chụp một **snapshot bất biến** trước khi chạy.
-- Dùng cấu trúc graph concurrent có ngữ nghĩa snapshot rõ ràng.
-- Chạy thuật toán gia tăng/động được thiết kế riêng và công bố ngữ nghĩa nhất quán.
+- Take an **immutable snapshot** before traversal.
+- Use a concurrent graph structure with clear snapshot semantics.
+- Use a dedicated dynamic/incremental graph algorithm with documented consistency.
 
-Dùng CAS visited **không làm cho graph đầu vào đang bị sửa trở nên an toàn**.
+Using atomic CAS on `visited` **does not make a concurrently mutated input graph safe**.
 
-### BFS nhiều nguồn
+### Multi-Source BFS
 
-Nếu có tập nguồn \(S\), có thể khởi tạo:
+Given a source set \(S\), initialize:
 
 \[
-distance[s]=0\quad\text{cho mọi }s\in S
+distance[s]=0\quad\text{for all }s\in S
 \]
 
-và frontier ban đầu là tập nguồn duy nhất. Khi đó khoảng cách của v là số cạnh nhỏ nhất từ **bất kỳ nguồn nào**.
+with the initial frontier containing the deduplicated sources. Each vertex's distance is then the fewest edges from **any source**.
 
-Cần xử lý nguồn trùng đúng cách và định nghĩa parent của mỗi nguồn là chính nó. Các bước CAS và barrier theo tầng vẫn áp dụng khi tất cả nguồn đều khởi tạo trước khi worker bắt đầu.
+Deduplicate duplicate sources properly and set each source's parent to itself. CAS and level barriers continue to hold once all sources are initialized before workers start.
 
-Bản Java minh họa **một nguồn**, không tự nhận đã triển khai multi-source.
+The Java demo illustrates **single-source** BFS and does not claim multi-source support.
 
-### Nhiều thành phần liên thông
+### Multiple Connected Components
 
-BFS từ s chỉ thăm các đỉnh reachable từ s. Nếu muốn quét **mọi đỉnh của graph** để tìm các thành phần liên thông, cần điều phối thêm các nguồn chưa thăm và xét riêng đồ thị vô hướng/hữu hướng.
+BFS from s visits only vertices reachable from s. To scan **every vertex in the graph** for connected components, coordinate unvisited roots and distinguish undirected from directed connectivity.
 
-Trong đồ thị có hướng, khái niệm **SCC** (thành phần liên thông mạnh) còn phức tạp hơn reachability từ một nguồn. Không thể tìm SCC chỉ bằng một BFS từ mỗi nguồn mà không phân tích đúng thuật toán và chi phí.
+In directed graphs, **SCCs** (strongly connected components) are strictly harder than single-source reachability. You cannot find SCCs simply by running BFS from each source without proper algorithmic design and cost analysis.
 
-## 19. Hệ quả về thứ tự và tính tái lập
+## 19. Consequences for Ordering and Reproducibility
 
-Song song hóa làm **thứ tự hoàn thành** và **quyết định worker thắng CAS** không xác định.
+Parallelism makes **completion order** and **CAS race winners** nondeterministic.
 
-Những điều **bất biến** với graph tĩnh và thuật toán đã chứng minh:
+What remains **invariant** on static graphs under the proved algorithm:
 
-- Tập đỉnh reachable.
-- Mảng khoảng cách ngắn nhất.
-- Số tầng reachable.
-- Mỗi đỉnh chỉ được claim một lần.
+- Reachable vertex set.
+- Exact shortest-distance array.
+- Reachable layer count.
+- Each vertex claimed at most once.
 
-Những điều **có thể khác**:
+What **can vary**:
 
-- Thứ tự các đỉnh trong frontier mới.
-- Worker xử lý/claim từng đỉnh.
-- Parent của đỉnh có nhiều đường ngắn nhất.
-- Thời điểm từng cạnh được kiểm.
+- Vertex ordering inside `nextFrontier`.
+- Which worker claims and processes each vertex.
+- Parent assigned to vertices with multiple shortest paths.
+- Order in which edges are inspected.
 
-Nếu một hệ thống đòi **output giống từng byte ở mọi lần chạy**, phải phân biệt dữ liệu có ngữ nghĩa xác định (distance) với dữ liệu không xác định theo lịch chạy (parent). Có thể chuẩn hóa/sắp xếp frontier sau barrier để in, nhưng việc này **không tự làm parent trở nên xác định**, vì CAS đã chọn cha trước đó.
+If a system demands **byte-for-byte identical output across runs**, separate deterministic data (`distance`) from schedule-dependent data (`parent`). Sorting `nextFrontier` after a barrier stabilizes print order, yet **does not make `parent` deterministic**, since CAS already picked parents earlier.
 
-### Tác động lên test
+### Impact on Testing
 
-Không viết:
+Do not write:
 
 ~~~java
 assertEquals(sequentialParents, parallelParents);
 ~~~
 
-trong trường hợp có nhiều đường ngắn nhất, trừ khi thuật toán có quy tắc tie-break được chứng minh.
+when multiple shortest paths exist, unless the algorithm implements a proven deterministic tie-breaker.
 
-Thay bằng:
+Instead, assert:
 
 ~~~text
 assert distance arrays equal
@@ -1227,276 +1225,276 @@ assert each visited parent is a valid edge
 assert parent distance = child distance - 1
 ~~~
 
-Đây là cách kiểm đúng bản chất thuật toán, không ràng buộc vào lịch thread.
+This verifies the algorithmic specification without tying tests to thread scheduling.
 
-## 20. Java Memory Model và an toàn công bố kết quả
+## 20. Java Memory Model and Safe Result Publication
 
-Phối hợp đa luồng có hai khía cạnh:
+Multithreaded coordination has two aspects:
 
-1. **Atomicity:** một thao tác cập nhật chung không bị chia nhỏ thành lịch check/set cạnh tranh.
-2. **Visibility/ordering:** kết quả worker viết đã sẵn sàng khi thread khác sử dụng.
+1. **Atomicity:** compound updates cannot interleave between check and write.
+2. **Visibility/ordering:** writes performed by workers are visible when subsequent threads read them.
 
-`AtomicIntegerArray.compareAndSet` giải quyết thao tác claim trên ô distance.
+`AtomicIntegerArray.compareAndSet` handles atomic vertex claiming on `distance`.
 
-`AtomicIntegerArray.set` công bố parent theo quyền sở hữu claim.
+`AtomicIntegerArray.set` publishes `parent` under exclusive claim ownership.
 
-`Future.get()` sau khi task kết thúc tạo điểm đồng bộ để thread điều phối đọc danh sách local và, ở cuối thuật toán, snapshot distance/parent.
+`Future.get()` after task completion creates synchronization points for the coordinator to read `localNext` lists and, at the end, snapshot `distance` and `parent`.
 
-Trong Java có các quan hệ happens-before do thực thi trong ExecutorService và Future đảm bảo. Điều này quan trọng hơn một giả định mơ hồ rằng “CPU tự đồng bộ cache đủ nhanh”.
+Java guarantees happens-before edges through `ExecutorService` and `Future` contracts—far safer than vague assumptions that "CPU caches sync fast enough."
 
-### Không sửa frontier đang được nhiều worker đọc
+### Do Not Mutate Frontiers While Workers Read Them
 
-Nếu coordinator sửa `current` khi task đang gọi `current.get(i)` hoặc `current.size()`, thiết kế có thể tạo race hoặc lỗi chỉ số. Bản Java giữ `current` bất biến trong một tầng; chỉ sau khi tất cả Future kết thúc mới tạo và gán frontier tiếp theo.
+If the coordinator modified `current` while tasks called `current.get(i)` or `current.size()`, races or index errors would follow. The Java code keeps `current` immutable during each level and swaps `frontier` only after all `Future`s complete.
 
-### Không dùng chung ArrayList mutable cho output
+### Do Not Share a Mutable `ArrayList` for Output
 
-`ArrayList.add` không phải thao tác thread-safe. Nhiều worker thêm vào cùng một `ArrayList` có thể làm mất phần tử hoặc phá trạng thái nội bộ. Danh sách local cho mỗi task tránh hẳn vấn đề, rồi coordinator nối sau barrier.
+`ArrayList.add` is not thread-safe. Concurrent appends can drop elements or corrupt internal state. Per-task local lists eliminate write sharing completely, with the coordinator merging after the barrier.
 
-Một `ConcurrentLinkedQueue` có thể là lựa chọn hợp lệ khác cho next frontier, nhưng nó thường có chi phí đồng bộ và contention; vẫn cần CAS để không enqueue trùng.
+`ConcurrentLinkedQueue` is another valid option for `nextFrontier`, though it incurs synchronization/contention overhead and still requires CAS to prevent duplicate enqueues.
 
-## 21. Các trường hợp biên
+## 21. Edge Cases
 
-| Trường hợp | Hành vi đúng |
+| Case | Expected behavior |
 |---|---|
-| Graph chỉ một đỉnh | Khoảng cách của nguồn 0 |
-| Self-loop s→s | CAS thất bại vì source đã thăm; không tạo tầng mới |
-| Cạnh trùng u→v | Chỉ một CAS từ -1 thành công |
-| Chu trình u→v→u | Không lặp vô hạn vì cả hai được claim tối đa một lần |
-| Nhiều đường ngắn nhất | Distance giống nhau; parent có thể khác |
-| Đỉnh không thể tới s | Distance=-1, parent=-1 |
-| Graph có hướng | Chỉ theo những cạnh được liệt kê |
-| Graph vô hướng | Cần lưu hai hướng trong adjacency |
-| Có đỉnh bậc ra rất lớn | Có thể mất cân bằng tải khi chia theo đỉnh |
-| Frontier chỉ một đỉnh | Chỉ một task ở tầng đó |
-| Workers=1 | Kết quả BFS đúng, nhưng dùng thêm overhead ExecutorService |
-| Workers>n | Bản Java giới hạn poolSize ở n |
-| Workers≤0 | Báo IllegalArgumentException |
-| Graph rỗng n=0 | Bản Java từ chối, không có source hợp lệ |
-| Neighbor ngoài [0,n−1] | Báo lỗi input |
-| Adjacency row null | Báo lỗi input |
-| Input graph bị sửa giữa chừng | Ngoài hợp đồng; phải có snapshot/dồng bộ riêng |
-| Có trọng số cạnh không bằng nhau | Không dùng BFS để tìm weighted shortest path |
-| Worker bị lỗi giữa tầng | Không trả kết quả hoàn chỉnh; Future.get truyền lỗi |
-| Thread bị interrupt | Không coi kết quả một phần là BFS đã hoàn thành |
-| Parent nhiều lựa chọn | Kiểm invariant, không ép bằng parent của BFS tuần tự |
+| Single-vertex graph | Source distance is 0 |
+| Self-loop `s→s` | CAS fails since source is already visited; no extra layer |
+| Duplicate edge `u→v` | Only one CAS from `-1` succeeds |
+| Cycle `u→v→u` | No infinite loop; each vertex claimed at most once |
+| Multiple shortest paths | Distances identical; parents may vary |
+| Unreachable vertex | `distance=-1`, `parent=-1` |
+| Directed graph | Follows listed directed edges only |
+| Undirected graph | Both directions must appear in adjacency |
+| Very high out-degree vertex | Vertex-level splitting can cause load imbalance |
+| Single-vertex frontier | Only one task runs at that layer |
+| `workers=1` | Valid BFS distances, with `ExecutorService` overhead |
+| `workers>n` | Java code caps `poolSize` at `n` |
+| `workers≤0` | Throws `IllegalArgumentException` |
+| Empty graph `n=0` | Rejected; no valid source exists |
+| Neighbor outside `[0,n−1]` | Input validation rejects |
+| Null adjacency row | Input validation rejects |
+| Graph mutated mid-run | Out of contract; requires snapshot/sync |
+| Unequal edge weights | Do not use unweighted BFS for weighted shortest paths |
+| Worker throws mid-layer | Never returns partial result; `Future.get` propagates error |
+| Thread interrupted | Never treats partial run as completed BFS |
+| Multiple valid parents | Check edge/layer invariant instead of sequential parent equality |
 
-## 22. So sánh chiến lược đồng bộ
+## 22. Comparing Synchronization Strategies
 
-| Chiến lược | Quyền claim | Output cạnh tranh | Khi nào phù hợp |
+| Strategy | Claiming | Output contention | Best fit |
 |---|---|---|---|
-| Một khóa `synchronized` chung | Đúng nếu đặt toàn bộ check+set trong khóa | Cần xử lý riêng | Dễ chứng minh, nghẽn nhiều worker |
-| `AtomicIntegerArray.compareAndSet` | Một winner mỗi v | Local buffers | Bộ đỉnh ID nguyên liên tục, BFS theo tầng |
-| `ConcurrentHashMap.newKeySet().add(v)` | Một winner với add thành công | Local buffers hoặc queue | ID thưa, dữ liệu dạng object |
-| `AtomicBoolean[]` CAS từng ô | Một winner | Local buffers | Đơn giản nhưng overhead mỗi object |
-| `boolean[]` không khóa | Không bảo đảm | Dù queue thread-safe vẫn có duplicate | **Không dùng** trong concurrent traversal |
-| Bitmap CAS trên word | Một winner nếu bit thao tác đúng | Local buffers | Đồ thị lớn, tối ưu RAM |
-| Worklist queue không barrier | Một winner nếu có CAS | Queue concurrent | Reachability, không tự bảo đảm BFS shortest |
-
-**Tiêu chí chọn:**
-
-- ID các đỉnh có liên tục từ 0 đến n−1 không?
-- Có cần khoảng cách ngắn nhất hay chỉ reachability?
-- Cần tính một parent bất kỳ hay parent xác định?
-- Frontier lớn hay nhỏ, bậc các đỉnh có lệch nhau nhiều?
-- Dữ liệu có thể sửa đồng thời không?
-- Mục tiêu tối ưu RAM, CPU, độ trễ hay throughput?
-- Bộ nhớ cache/NUMA và chi phí CAS có ảnh hưởng đáng kể không?
-
-Cấu trúc thread-safe không thay thế chứng minh thuật toán. Một thiết kế có mọi collection concurrent vẫn có thể cho **khoảng cách sai** nếu mất thứ tự tầng.
-
-## 23. Những lỗi thường gặp
-
-1. **Dùng `if (!visited[v]) visited[v]=true` với nhiều worker**, check-then-act không nguyên tử.
-2. **Tin `volatile boolean` làm phép check+set nguyên tử**, trong khi volatile chỉ cung cấp quy tắc visibility/ordering.
-3. **Chỉ thay queue bằng ConcurrentLinkedQueue**, quên đồng bộ visited.
-4. **Thêm v vào next frontier ngay cả khi CAS thất bại**, tạo bản ghi trùng.
-5. **Ghi parent trước khi claim**, nhiều worker có thể ghi đè parent.
-6. **Cho parent bằng worker thắng CAS nhưng so từng byte với parent BFS tuần tự**, test sai khi có nhiều đường ngắn nhất.
-7. **Bỏ barrier giữa các tầng nhưng vẫn dùng CAS first visit để đặt distance**, nhánh dài có thể claim trước nhánh ngắn.
-8. **Dùng hàng đợi công việc không thứ tự nhưng gọi kết quả distance là shortest path**, sai ngữ nghĩa.
-9. **Cho phép worker xử lý frontier mới khi các worker tầng cũ còn chạy**, vi phạm bất biến BFS theo tầng.
-10. **Đọc parent ngay sau CAS ở thread khác mà chưa có điểm đồng bộ phù hợp**, có thể đọc trạng thái chưa hoàn chỉnh.
-11. **Cho nhiều thread cùng ghi vào ArrayList**, dẫn tới mất phần tử/hỏng dữ liệu.
-12. **Gọi `ArrayList` read-only nhưng đồng thời sửa nó**, tạo data race.
-13. **Không gọi `Future.get`**, có thể bỏ qua lỗi worker và thiếu cạnh.
-14. **Gọi `shutdownNow` trước khi task hoàn thành**, hủy BFS dở.
-15. **Không đóng ExecutorService**, để rò rỉ thread sau mỗi lượt BFS.
-16. **Khởi tạo distance với 0 cho mọi đỉnh**, nhầm với chưa thăm; phải có sentinel rõ.
-17. **Dùng số âm -1 làm khoảng cách thật**, trong graph không trọng số khoảng cách reachable không âm.
-18. **Không đánh dấu source trước khi enqueue**, self-loop/cạnh quay lại có thể claim source lần nữa.
-19. **Không xét self-loop trong test**, bỏ sót vòng lặp vô hạn.
-20. **Bỏ qua cạnh trùng**, test không phát hiện duplicate frontier.
-21. **Cố đánh dấu visited khi pop thay vì khi enqueue mà không phân tích lại**, có thể tạo nhiều công việc trùng.
-22. **Giả định graph vô hướng khi adjacency chỉ lưu u→v**, bỏ sót chiều ngược.
-23. **Coi BFS theo số cạnh là Dijkstra cho mọi trọng số**, sai bài toán.
-24. **Không kiểm source trong phạm vi**, lỗi chỉ số hoặc kết quả vô nghĩa.
-25. **Không kiểm graph null/adjacency null**, lỗi runtime khó chẩn đoán.
-26. **Không ràng buộc graph bất biến trong lượt duyệt**, đọc cấu trúc đang bị thay thế.
-27. **Phân công mỗi worker số đỉnh bằng nhau rồi coi tải công bằng**, bậc đỉnh có thể chênh lệch lớn.
-28. **Không tính overhead barrier cho graph đường đi**, parallel có thể chậm hơn.
-29. **Cho rằng tăng worker luôn giảm thời gian**, bỏ qua contention/bộ nhớ.
-30. **Nhầm tổng công việc O(n+m) với latency O((n+m)/P)**, bỏ qua critical path.
-31. **Không tách quyền truy cập parent và distance**, ghi parent cạnh tranh gây đường cha sai.
-32. **Coi quét graph nhiều lần khi validate là không có chi phí**, trên graph lớn cũng O(n+m).
-33. **Dùng int[] queue nhỏ hơn số đỉnh reachable trong BFS tuần tự**, dễ overflow.
-34. **Dùng số lượng thread bằng số cạnh/đỉnh**, dễ tiêu hao tài nguyên cực lớn.
-35. **Cố duy trì thứ tự DFS tuần tự bằng queue concurrent**, hai khái niệm không tương đương.
-36. **Dùng DFS parallel tự do để tạo discovery/finish times như DFS tuần tự**, sai với nhiều thuật toán đồ thị.
-37. **Kết luận work queue rỗng nghĩa là mọi worker đã xong**, có thể còn task đang sinh hàng xóm.
-38. **Không đăng ký công việc mới trước khi công bố enqueue trong termination detection**, tạo false termination.
-39. **Thử ít trường hợp không có chu trình và khẳng định CAS không cần**, bỏ sót tranh chấp claim.
-40. **Dùng phần tử `parent=-1` cho source nhưng lại truy ngược đến parent[source]**, gây lỗi dựng đường.
-41. **Kiểm chỉ số v hợp lệ sau khi đã dùng v để truy cập distance**, lỗi array index.
-42. **Không kiểm số tầng trong BFS**, khiến distance tăng sai theo độ sâu task/recursive call.
-43. **Dùng DFS reachability để suy ra shortest distance**, sai trong graph tổng quát.
-44. **Cho rằng tất cả kết quả song song phải xác định tuyệt đối**, trong khi parent có thể nhiều lựa chọn đúng.
-45. **Không phân biệt safety và liveness**, chương trình có thể tránh race nhưng dừng quá sớm hoặc kẹt.
-46. **Không phân biệt điều kiện đã xử lý với đã claim**, một worker khác không được tự tái xử lý v đang ở frontier sau.
-47. **Dùng nguyên tử nhưng cập nhật hai trường độc lập rồi đọc ở giữa không có protocol**, có thể quan sát snapshot không nhất quán.
-48. **Không có oracle BFS tuần tự độc lập**, dễ tin một implementation song song sai nhưng chạy ổn định.
-49. **Thử chỉ graph có duy nhất đường đi**, không phát hiện nondeterministic parent.
-50. **Đo tăng tốc khi JVM chưa warm-up và không tách chi phí tạo thread pool**, kết luận hiệu năng không đáng tin.
+| Global `synchronized` lock | Correct if wrapping check+set | Separate handling | Easy proof, high contention |
+| `AtomicIntegerArray.compareAndSet` | One winner per v | Local buffers | Contiguous `0..n-1` vertex IDs, level BFS |
+| `ConcurrentHashMap.newKeySet().add(v)` | One winner on `true` | Local buffers or queue | Sparse or object vertex IDs |
+| `AtomicBoolean[]` per-slot CAS | One winner | Local buffers | Simple, higher per-object overhead |
+| Unsynchronized `boolean[]` | Broken | Duplicates even with thread-safe queue | **Never use** in concurrent traversal |
+| Word-level CAS bitmap | One winner with proper bit ops | Local buffers | Huge graphs optimizing RAM |
+| Barrier-free worklist queue | One winner with CAS | Concurrent queue | Reachability; does not preserve BFS shortest paths |
+
+**Selection criteria:**
+
+- Are vertex IDs dense in `0..n−1`?
+- Do you need shortest distances or mere reachability?
+- Is any valid parent acceptable or must parents be deterministic?
+- Are frontiers large or small, and how skewed are degrees?
+- Can the graph mutate concurrently?
+- Are you optimizing for RAM, CPU, latency, or throughput?
+- Do cache/NUMA effects and CAS contention dominate?
+
+Thread-safe collections do not replace algorithmic proofs. A design using exclusively concurrent collections can still produce **wrong distances** if layer ordering is broken.
+
+## 23. Common Mistakes
+
+1. **Using `if (!visited[v]) visited[v]=true` across workers**, a non-atomic check-then-act race.
+2. **Believing `volatile boolean` makes check-then-set atomic**, when it only governs visibility/ordering.
+3. **Only swapping the queue for `ConcurrentLinkedQueue`** while leaving `visited` unsynchronized.
+4. **Adding v to the next frontier even when CAS fails**, creating duplicates.
+5. **Writing `parent` before claiming ownership**, allowing workers to overwrite parents.
+6. **Comparing CAS-chosen parents byte-for-byte against sequential BFS**, breaking tests when multiple shortest paths exist.
+7. **Removing inter-layer barriers while keeping first-visit CAS distances**, letting long paths claim vertices before short paths.
+8. **Using an unordered work queue and calling recorded distances "shortest paths"**, violating semantics.
+9. **Letting workers start the next frontier while current-layer workers still run**, breaking level-synchronous invariants.
+10. **Reading `parent` immediately from another thread after CAS without a barrier**, risking incomplete state.
+11. **Letting multiple threads call `add` on a shared `ArrayList`**, dropping items or corrupting state.
+12. **Calling an `ArrayList` read-only while mutating it concurrently**, causing data races.
+13. **Skipping `Future.get()`**, silently ignoring worker exceptions and dropping edges.
+14. **Calling `shutdownNow()` before tasks finish**, aborting BFS prematurely.
+15. **Forgetting to shut down the `ExecutorService`**, leaking threads per traversal.
+16. **Initializing `distance` to 0 for all vertices**, colliding with source/visited; use a clear sentinel.
+17. **Treating `-1` as a real distance**, when unweighted reachable distances are non-negative.
+18. **Forgetting to mark `source` before enqueueing**, letting self-loops or back-edges reclaim `source`.
+19. **Omitting self-loops in tests**, missing infinite-loop risks.
+20. **Omitting duplicate edges**, failing to test frontier deduplication.
+21. **Marking `visited` on pop instead of on enqueue without re-analyzing**, queuing duplicate work.
+22. **Assuming the graph is undirected when adjacency stores only `u→v`**, missing reverse edges.
+23. **Treating unweighted BFS as Dijkstra for weighted graphs**, solving the wrong problem.
+24. **Skipping source bounds checks**, triggering index errors or bogus results.
+25. **Skipping null checks on graph or adjacency rows**, causing obscure runtime failures.
+26. **Failing to enforce graph immutability during traversal**, reading torn updates.
+27. **Giving each worker equal vertex counts and assuming balanced load**, ignoring degree skew.
+28. **Ignoring barrier overhead on path-like graphs**, where parallel runs get slower.
+29. **Assuming more workers always reduce runtime**, ignoring contention and memory limits.
+30. **Confusing O(n+m) total work with O((n+m)/P) latency**, ignoring the critical path.
+31. **Failing to tie `parent` write access to claim ownership**, causing invalid parent trees.
+32. **Treating repeated O(n+m) validation scans as free** on large graphs.
+33. **Allocating an `int[]` queue smaller than reachable vertices in sequential BFS**, risking overflow.
+34. **Spawning one thread per edge or vertex**, exhausting system resources.
+35. **Trying to preserve sequential DFS order with a concurrent queue**, which are incompatible.
+36. **Using unconstrained parallel DFS for sequential discovery/finish times**, breaking dependent graph algorithms.
+37. **Concluding an empty work queue means all workers are done**, missing active tasks about to enqueue neighbors.
+38. **Failing to register new tasks before publishing in termination detection**, causing premature termination.
+39. **Testing only acyclic cases and concluding CAS is unnecessary**, missing claim races.
+40. **Setting `parent=-1` for `source` while backtracking until `parent[v]==v`**, breaking path reconstruction.
+41. **Checking `v` bounds only after indexing `distance` with `v`**, triggering out-of-bounds errors.
+42. **Omitting layer depth tracking in BFS**, incrementing distances erroneously by task/recursion depth.
+43. **Using DFS reachability to infer shortest distances**, wrong on general graphs.
+44. **Expecting every parallel output to be completely deterministic** when multiple shortest-path parents exist.
+45. **Confusing safety and liveness**: code can be race-free yet hang or terminate prematurely.
+46. **Confusing "processed" with "claimed"**, letting another worker re-expand a vertex queued for the next frontier.
+47. **Updating two independent atomics and reading midway without a protocol**, observing torn snapshots.
+48. **Lacking an independent sequential BFS oracle**, trusting a broken yet consistent parallel run.
+49. **Testing only graphs with unique shortest paths**, hiding parent nondeterminism.
+50. **Measuring speedup without JVM warm-up or excluding pool startup inconsistently**, invalidating benchmarks.
 
-## 24. Câu hỏi và bài tập tự luyện
+## 24. Review Questions and Exercises
 
-**Bài 1.** Frontier của BFS là gì?
+**Exercise 1.** What is a BFS frontier?
 
-*Đáp án:* Tập các đỉnh đã khám phá nhưng đang chờ mở rộng **ở cùng một tầng khoảng cách**.
+*Answer:* The set of discovered vertices awaiting expansion **at the same distance layer**.
 
-**Bài 2.** Vì sao cần CAS cho visited hoặc distance?
+**Exercise 2.** Why is CAS needed on `visited` or `distance`?
 
-*Đáp án:* Để bảo đảm **chỉ một worker** claim thành công mỗi đỉnh dù nhiều worker cùng thấy cạnh đến nó.
+*Answer:* To ensure **only one worker** claims each vertex even when multiple workers discover edges to it simultaneously.
 
-**Bài 3.** Vì sao `get()==-1` rồi `set` không đủ?
+**Exercise 3.** Why are `get()==-1` followed by `set` insufficient?
 
-*Đáp án:* Hai thao tác riêng không hợp thành một phép kiểm–ghi nguyên tử; worker khác có thể chen vào.
+*Answer:* Two separate operations do not form an atomic check-and-write; another worker can interleave between them.
 
-**Bài 4.** Trong chương trình, giá trị -1 của distance có nghĩa gì?
+**Exercise 4.** In the program, what does `distance == -1` mean?
 
-*Đáp án:* Đỉnh **chưa được khám phá** hoặc unreachable khi thuật toán kết thúc.
+*Answer:* The vertex is **undiscovered**, or unreachable once the algorithm finishes.
 
-**Bài 5.** Giá trị ban đầu của distance[source] là gì?
+**Exercise 5.** What is the initial value of `distance[source]`?
 
-*Đáp án:* 0.
+*Answer:* 0.
 
-**Bài 6.** Khi xử lý tầng d, CAS thành công đặt distance[v] bằng bao nhiêu?
+**Exercise 6.** While processing layer d, what does a successful CAS write to `distance[v]`?
 
-*Đáp án:* d+1.
+*Answer:* `d+1`.
 
-**Bài 7.** Vì sao phải đợi mọi task của tầng d trước tầng d+1?
+**Exercise 7.** Why wait for all layer-d tasks before starting layer d+1?
 
-*Đáp án:* Để các đường ngắn hơn được xét trước, bảo đảm distance claim lần đầu là **ngắn nhất**.
+*Answer:* So shorter paths are explored first, ensuring the first claim records the **shortest** distance.
 
-**Bài 8.** Có thể dùng CAS mà bỏ barrier và vẫn chắc shortest path không?
+**Exercise 8.** Can we keep CAS, drop the barrier, and still guarantee shortest paths?
 
-*Đáp án:* Không trong thiết kế first-claim; một nhánh dài có thể claim đỉnh trước nhánh ngắn.
+*Answer:* No in a first-claim design; a longer path could claim a vertex before a shorter path reaches it.
 
-**Bài 9.** Vì sao nên có `localNext` cho mỗi task?
+**Exercise 9.** Why maintain a `localNext` list per task?
 
-*Đáp án:* Tránh nhiều thread cùng sửa một `ArrayList` không thread-safe.
+*Answer:* To avoid multiple threads concurrently mutating a non-thread-safe `ArrayList`.
 
-**Bài 10.** Có thể có hai CAS từ -1 tới cùng một đỉnh cùng thành công không?
+**Exercise 10.** Can two CAS calls from `-1` on the same vertex both succeed?
 
-*Đáp án:* Không, thao tác CAS nguyên tử và sau thành công đầu ô không còn -1.
+*Answer:* No; CAS is atomic and the first winner changes the value away from `-1`.
 
-**Bài 11.** Parent của một đỉnh có hai đường ngắn nhất có bắt buộc giống giữa các lần chạy không?
+**Exercise 11.** Must the parent of a vertex with two shortest paths stay identical across runs?
 
-*Đáp án:* Không; phụ thuộc worker thắng CAS.
+*Answer:* No; it depends on which worker wins the CAS race.
 
-**Bài 12.** Những bất biến parent cần kiểm là gì?
+**Exercise 12.** Which parent invariants should tests verify?
 
-*Đáp án:* Có cạnh parent→v và distance[parent]+1=distance[v], với quy ước riêng cho source/unreachable.
+*Answer:* Edge `parent→v` exists and `distance[parent]+1=distance[v]`, alongside the conventions for source and unreachable vertices.
 
-**Bài 13.** Với đồ thị ví dụ, distance[8] bằng bao nhiêu?
+**Exercise 13.** In the example graph, what is `distance[8]`?
 
-*Đáp án:* 4.
+*Answer:* 4.
 
-**Bài 14.** Với ví dụ đó, distance[9] bằng bao nhiêu?
+**Exercise 14.** In that example, what is `distance[9]`?
 
-*Đáp án:* -1.
+*Answer:* `-1`.
 
-**Bài 15.** Cạnh 0→1 bị lặp có làm 1 vào next frontier hai lần không?
+**Exercise 15.** Does the repeated edge `0→1` put 1 into the next frontier twice?
 
-*Đáp án:* Không, CAS chỉ thắng một lần.
+*Answer:* No; CAS succeeds only once.
 
-**Bài 16.** Nếu đồ thị có self-loop s→s, BFS có cần enqueue s lần nữa không?
+**Exercise 16.** If the graph has a self-loop `s→s`, does BFS re-enqueue `s`?
 
-*Đáp án:* Không, source đã có distance=0.
+*Answer:* No; `source` already has `distance=0`.
 
-**Bài 17.** Bộ nhớ phụ cho distance, parent và frontier có bậc nào?
+**Exercise 17.** What is the auxiliary space order for `distance`, `parent`, and frontiers?
 
-*Đáp án:* O(n), cộng O(P) cho task/Future và overhead thread.
+*Answer:* O(n), plus O(P) for tasks/`Future`s and thread overhead.
 
-**Bài 18.** Work duyệt cạnh là bao nhiêu nếu mỗi đỉnh chỉ claim một lần?
+**Exercise 18.** How much edge-traversal work occurs if each vertex is claimed once?
 
-*Đáp án:* O(n+m), chưa tính overhead tạo task/barrier.
+*Answer:* O(n+m), excluding task/barrier coordination overhead.
 
-**Bài 19.** Tại sao chi phí điều phối có thể là O(PL)?
+**Exercise 19.** Why can coordination overhead be O(PL)?
 
-*Đáp án:* Có tối đa P task ở mỗi trong L tầng.
+*Answer:* Up to P tasks are created across each of the L layers.
 
-**Bài 20.** Graph hình đường đi dài có lợi cho song song theo đỉnh không?
+**Exercise 20.** Does a long path graph benefit from vertex-level parallelism?
 
-*Đáp án:* Ít; mỗi frontier thường chỉ có một đỉnh, không có nhiều công việc cùng tầng.
+*Answer:* Very little; each frontier typically has one vertex, leaving minimal per-layer work to parallelize.
 
-**Bài 21.** Khi một đỉnh có bậc rất lớn, cách chia nào có thể tốt hơn chia theo đỉnh?
+**Exercise 21.** When one vertex has huge degree, what partitioning strategy improves on vertex splitting?
 
-*Đáp án:* Chia theo **khối cạnh** hoặc dynamic scheduling.
+*Answer:* **Edge-chunk splitting** or dynamic scheduling.
 
-**Bài 22.** Dùng ConcurrentLinkedQueue có tự ngăn khám phá trùng không?
+**Exercise 22.** Does `ConcurrentLinkedQueue` automatically prevent duplicate discovery?
 
-*Đáp án:* Không, queue thread-safe không thay CAS claim.
+*Answer:* No; a thread-safe queue does not replace claiming via CAS.
 
-**Bài 23.** Nếu source có thể có nhiều giá trị trong multi-source BFS, cần khởi tạo thế nào?
+**Exercise 23.** How should multi-source BFS initialize state?
 
-*Đáp án:* Đặt distance=0 cho từng nguồn duy nhất trước khi mở rộng, frontier đầu gồm các nguồn.
+*Answer:* Set `distance=0` for each unique source before expansion, with the initial frontier containing those sources.
 
-**Bài 24.** Đồ thị có trọng số dương có dùng ngay BFS parallel để tìm min tổng trọng số được không?
+**Exercise 24.** Can unweighted parallel BFS directly find minimum-weight paths on positive-weighted graphs?
 
-*Đáp án:* Không, BFS tính ít **cạnh** nhất, không phải min tổng trọng số.
+*Answer:* No; BFS minimizes **edge count**, not total edge weight.
 
-**Bài 25.** Với graph đang bị sửa đồng thời, CAS visited đã đủ an toàn chưa?
+**Exercise 25.** On a concurrently mutated graph, is CAS on `visited` enough for safety?
 
-*Đáp án:* Chưa; cần snapshot/graph concurrent có ngữ nghĩa rõ ràng.
+*Answer:* No; you need an immutable snapshot or a concurrent graph with clear consistency semantics.
 
-**Bài 26.** Vì sao parallel DFS không tự cung cấp thứ tự finish như DFS tuần tự?
+**Exercise 26.** Why does parallel DFS not naturally produce sequential DFS finish times?
 
-*Đáp án:* Nhiều nhánh xử lý đồng thời phá thứ tự đệ quy sâu–quay lui của DFS tuần tự.
+*Answer:* Concurrent branch exploration breaks sequential depth-first recursion and backtracking order.
 
-**Bài 27.** Vì sao queue rỗng chưa đủ phát hiện kết thúc trong worklist không barrier?
+**Exercise 27.** Why is an empty queue insufficient for termination detection in a barrier-free worklist?
 
-*Đáp án:* Worker có thể đang xử lý một đỉnh và sắp tạo công việc mới.
+*Answer:* Active workers may still be processing vertices and about to enqueue new work.
 
-**Bài 28.** `Future.get()` giúp gì ngoài trả `localNext`?
+**Exercise 28.** What does `Future.get()` provide beyond returning `localNext`?
 
-*Đáp án:* Đồng bộ kết quả task, truyền lỗi task và hỗ trợ happens-before với thread nhận kết quả.
+*Answer:* Waits for task completion, propagates exceptions, and establishes happens-before visibility for the receiver.
 
-**Bài 29.** Trong random test, vì sao nên đổi worker count giữa 1,2,4?
+**Exercise 29.** Why vary worker count across 1, 2, 4 in randomized tests?
 
-*Đáp án:* Để kiểm kết quả không dựa vào một lịch/phân chia task cụ thể.
+*Answer:* To ensure correctness does not depend on a single schedule or task split.
 
-**Bài 30.** Khi nào nên đo hiệu năng thay vì kết luận từ O(n+m)?
+**Exercise 30.** When should you benchmark rather than inferring performance from O(n+m)?
 
-*Đáp án:* Khi đánh giá tăng tốc thực tế, phải tính chi phí thread/barrier, contention, cân bằng tải và memory bandwidth.
+*Answer:* Whenever evaluating real speedup, since thread/barrier costs, contention, load balance, and memory bandwidth matter.
 
-**Bài 31.** Nếu muốn tìm SCC, có thể lấy mỗi node có distance≥0 rồi gọi đó là SCC của source không?
+**Exercise 31.** To find SCCs, can you simply collect all nodes with `distance≥0` from source and call that the source's SCC?
 
-*Đáp án:* Không, reachability từ source khác với liên thông mạnh hai chiều.
+*Answer:* No; forward reachability from source differs from mutual two-way strong connectivity.
 
-**Bài 32.** Nếu test chỉ so mảng distance mà không kiểm parent, có thể bỏ sót lỗi gì?
+**Exercise 32.** If tests compare only `distance` arrays without checking `parent`, what bugs can slip through?
 
-*Đáp án:* Parent không phải cạnh hợp lệ, parent ở sai tầng hoặc chuỗi parent có vấn đề.
+*Answer:* Missing edges in `parent`, parents from wrong layers, or invalid parent chains.
 
-**Bài 33.** Lý do gì để tránh so parent chính xác với BFS tuần tự?
+**Exercise 33.** Why avoid asserting exact `parent` equality against sequential BFS?
 
-*Đáp án:* Nhiều đường ngắn nhất có parent hợp lệ khác nhau; song song chọn theo lịch CAS.
+*Answer:* Multiple shortest paths allow different valid parents depending on CAS winner order.
 
-**Bài 34.** Kết quả nào của BFS parallel đồng bộ theo tầng là tất định trên graph tĩnh?
+**Exercise 34.** Which outputs of level-synchronous parallel BFS are deterministic on a static graph?
 
-*Đáp án:* **Tập đỉnh reachable và khoảng cách ngắn nhất** từ source.
+*Answer:* **The reachable vertex set and exact shortest distances** from source.
 
-**Bài 35.** Một thiết kế có mọi collection thread-safe có chắc BFS đúng không?
+**Exercise 35.** Does using exclusively thread-safe collections guarantee BFS correctness?
 
-*Đáp án:* Không; phải bảo đảm cả bất biến thuật toán như **thứ tự tầng**.
+*Answer:* No; algorithmic invariants such as **layer ordering** must also be enforced.
 
-**Tổng kết:** Parallel graph traversal không chỉ là nhiều thread duyệt adjacency. Muốn BFS đúng trên đồ thị không trọng số, cần **CAS nguyên tử để claim từng đỉnh**, **task-local frontier để tránh tranh chấp cấu trúc** và **barrier giữa các tầng** để các đường ngắn hơn luôn được khám phá trước. Với bất biến này, khoảng cách song song trùng BFS tuần tự; parent có thể khác do nhiều đường đi ngắn nhất nhưng phải trỏ theo cạnh từ tầng trước. Bản Java 17 dùng `AtomicIntegerArray`, `ExecutorService.invokeAll` và `Future.get`, kiểm đúng trên 512 đồ thị có hướng ba đỉnh và 180 đồ thị ngẫu nhiên với ba số worker. Tổng công việc duyệt có bậc O(n+m) cộng overhead điều phối, nhưng latency không tự động chia cho số lõi vì độ rộng frontier, độ lệch bậc, CAS contention và đồng bộ. Khi chuyển sang parallel DFS, worklist không có barrier hoặc graph động, cần phân tích **termination detection, thứ tự duyệt và nhất quán trạng thái** riêng, không tái sử dụng kết luận shortest path của BFS một cách tùy tiện.
+**Summary:** Parallel graph traversal is more than spawning threads over adjacency lists. Correct unweighted BFS requires **atomic CAS to claim each vertex once**, **task-local frontiers to avoid collection contention**, and **inter-layer barriers** so shorter paths always execute before longer ones. Under these invariants, parallel distances match sequential BFS; parents may vary across tied shortest paths while still pointing along valid edges from the previous layer. The Java 17 demo uses `AtomicIntegerArray`, `ExecutorService.invokeAll`, and `Future.get`, verified exhaustively across all 512 three-vertex digraphs and 180 random multigraphs across three worker counts. Traversal work is O(n+m) plus coordination overhead, yet latency does not divide linearly by core count due to frontier width, degree skew, CAS contention, and synchronization. Moving to parallel DFS, barrier-free worklists, or dynamic graphs requires dedicated analysis of **termination detection, traversal order, and state consistency**, rather than casually reusing BFS shortest-path guarantees.

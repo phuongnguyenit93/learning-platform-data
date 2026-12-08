@@ -1,30 +1,30 @@
-# Tác vụ build là gì và cách xác định một đơn vị công việc
+# What a Build Task Is and How to Identify a Unit of Work
 
-Trong Gradle, **task** là một đơn vị công việc mà build có thể lựa chọn, sắp xếp và thực thi. Một task có thể biên dịch mã nguồn, chạy kiểm thử, sao chép file, tạo JAR, sinh tài liệu hoặc điều phối nhiều task khác. Khi đọc build script hay log, xác định đúng task giúp trả lời ba câu hỏi: công việc nào đang được yêu cầu, task cụ thể thuộc project nào, và điều kiện nào khiến task đó chạy.
+In Gradle, a **task** is a unit of work that the build can select, order, and execute. A task can compile source code, run tests, copy files, create a JAR, generate documentation, or orchestrate multiple other tasks. When reading a build script or log, properly identifying a task helps answer three questions: what work is being requested, which project the specific task belongs to, and what conditions cause that task to run.
 
-Task là khái niệm trung tâm của quá trình thực thi build, nhưng không phải mọi task đều trực tiếp xử lý file. Có task thực hiện công việc thật; cũng có task tổng hợp chỉ kết nối các công việc khác thành một mục tiêu dễ gọi như **build**, **check** hoặc **assemble**.
+Tasks are the central concept of build execution, but not every task processes files directly. Some tasks perform actual work; others are aggregate tasks that simply connect other tasks into an easy-to-invoke target such as **build**, **check**, or **assemble**.
 
-## 1. Task là một đơn vị công việc do Gradle quản lý
+## 1. A Task Is a Unit of Work Managed by Gradle
 
-Một task là một đối tượng trong Gradle model. Task có tên, thuộc về một project, có thể có group và description, có các action để thực hiện công việc, đồng thời có thể khai báo input, output và quan hệ với task khác.
+A task is an object in the Gradle model. A task has a name, belongs to a project, may have a group and description, has actions to perform work, and can also declare inputs, outputs, and relationships with other tasks.
 
-Ví dụ, khi project áp dụng Java plugin, Gradle thường cung cấp những task như:
+For example, when a project applies the Java plugin, Gradle typically provides tasks such as:
 
-| Task | Công việc chính |
+| Task | Main work |
 |---|---|
-| **compileJava** | Biên dịch mã nguồn Java chính |
-| **processResources** | Xử lý và sao chép resource chính |
-| **classes** | Gom các công việc tạo class chính |
-| **compileTestJava** | Biên dịch mã nguồn test |
-| **test** | Chạy kiểm thử |
-| **jar** | Đóng gói class và resource thành JAR |
-| **assemble** | Gom các công việc tạo artifact |
-| **check** | Gom các công việc kiểm tra |
-| **build** | Mục tiêu build tổng hợp, thường kết hợp đóng gói và kiểm tra |
+| **compileJava** | Compiles main Java source code |
+| **processResources** | Processes and copies main resources |
+| **classes** | Aggregates tasks that produce main classes |
+| **compileTestJava** | Compiles test source code |
+| **test** | Runs tests |
+| **jar** | Packages classes and resources into a JAR |
+| **assemble** | Aggregates tasks that produce artifacts |
+| **check** | Aggregates verification tasks |
+| **build** | Aggregate build target, typically combining packaging and verification |
 
-Tên và task cụ thể phụ thuộc plugin đã áp dụng. Một project không áp dụng Java plugin có thể không có compileJava hoặc jar. Plugin khác có thể tạo thêm task riêng, chẳng hạn Spring Boot plugin cung cấp bootJar cho executable JAR.
+Specific task names and tasks depend on the applied plugins. A project that does not apply the Java plugin may not have `compileJava` or `jar`. Other plugins can create additional custom tasks; for example, the Spring Boot plugin provides `bootJar` for an executable JAR.
 
-Có thể hình dung một task theo cấu trúc:
+You can visualize a task using the following structure:
 
 ~~~text
 Task
@@ -39,9 +39,9 @@ Task
  |    +-- input / output
  |
  +-- Actions
- |    +-- action chạy trước
- |    +-- action chính
- |    +-- action chạy sau
+ |    +-- action running before
+ |    +-- main action
+ |    +-- action running after
  |
  +-- Relationships
       +-- dependsOn
@@ -49,45 +49,45 @@ Task
       +-- finalizers
 ~~~
 
-Đây là mô hình khái niệm. Task type và plugin quyết định các property, action và quan hệ thực tế của task.
+This is a conceptual model. The task type and plugin determine the actual properties, actions, and relationships of a task.
 
-### Task có thể làm việc hoặc điều phối
+### Tasks Can Perform Work or Orchestrate
 
-Có hai nhóm vai trò thường gặp:
+There are two common groups of roles:
 
-- **Task thực hiện công việc**: trực tiếp biên dịch, kiểm tra, sao chép, sinh file hoặc đóng gói.
-- **Lifecycle/aggregate task**: biểu diễn một mục tiêu lớn bằng cách phụ thuộc vào nhiều task khác.
+- **Tasks that perform work**: directly compile, verify, copy, generate files, or package.
+- **Lifecycle/aggregate tasks**: represent a larger goal by depending on multiple other tasks.
 
-Ví dụ, compileJava thực hiện biên dịch Java. Trong khi đó, classes thường gom các công việc cần thiết để tạo class chính. build là task tổng hợp, kết nối các công việc đóng gói và kiểm tra.
+For example, `compileJava` performs Java compilation. Meanwhile, `classes` typically aggregates the tasks needed to produce main classes. `build` is an aggregate task that connects packaging and verification tasks.
 
-Vì vậy, gọi build vẫn là gọi một task, dù phần lớn công việc thực tế được thực hiện bởi những task khác trong graph. Task tổng hợp có thể không có action riêng để xử lý dữ liệu.
+Therefore, invoking `build` is still invoking a task, even though most of the actual work is performed by other tasks in the graph. An aggregate task may have no actions of its own to process data.
 
-## 2. Phân biệt task type, task instance và task path
+## 2. Distinguishing Task Type, Task Instance, and Task Path
 
-Ba thuật ngữ này giúp xác định chính xác một đơn vị công việc.
+These three terms help identify a unit of work precisely.
 
 ### Task type
 
-**Task type** là lớp mô tả hành vi và các thuộc tính của một loại task. Ví dụ:
+A **task type** is the class that describes the behavior and properties of a kind of task. For example:
 
-| Task type | Vai trò |
+| Task type | Role |
 |---|---|
-| **DefaultTask** | Loại task cơ sở thường dùng cho task tùy chỉnh |
-| **Copy** | Sao chép file theo cấu hình |
-| **JavaCompile** | Biên dịch Java |
-| **Test** | Chạy test |
-| **Jar** | Tạo JAR |
-| **Delete** | Xóa file hoặc thư mục theo cấu hình |
+| **DefaultTask** | Base task type commonly used for custom tasks |
+| **Copy** | Copies files according to configuration |
+| **JavaCompile** | Compiles Java |
+| **Test** | Runs tests |
+| **Jar** | Creates a JAR |
+| **Delete** | Deletes files or directories according to configuration |
 
-Task type định nghĩa những gì task có thể làm và những property mà task có thể sử dụng. Plugin thường đăng ký các task instance dựa trên những type này.
+The task type defines what a task can do and what properties it can use. Plugins typically register task instances based on these types.
 
 ### Task instance
 
-**Task instance** là một task cụ thể được đăng ký trong một project. Ví dụ, project Java có thể có task tên compileJava với type JavaCompile.
+A **task instance** is a specific task registered in a project. For example, a Java project may have a task named `compileJava` of type `JavaCompile`.
 
-Một type có thể được dùng để tạo nhiều instance. Ví dụ, một build có nhiều source set hoặc nhiều project có thể có nhiều task biên dịch khác nhau.
+One type can be used to create multiple instances. For example, a build with multiple source sets or multiple projects can have multiple different compilation tasks.
 
-Có thể đọc quan hệ như sau:
+You can read the relationship as follows:
 
 ~~~text
 Task type: JavaCompile
@@ -99,123 +99,123 @@ Task type: JavaCompile
        +--> :library:compileJava
 ~~~
 
-Các task trên có thể cùng dùng type JavaCompile nhưng là các instance khác nhau. Mỗi instance có cấu hình, input, output và vị trí trong build riêng.
+The tasks above may all use the `JavaCompile` type, yet they are different instances. Each instance has its own configuration, inputs, outputs, and position in the build.
 
 ### Task path
 
-**Task path** là định danh của task trong toàn bộ build. Nó kết hợp đường dẫn project với tên task.
+A **task path** is the identifier of a task across the entire build. It combines the project path with the task name.
 
-| Task path | Ý nghĩa |
+| Task path | Meaning |
 |---|---|
-| **:compileJava** | Task compileJava trong root project |
-| **:app:compileJava** | Task compileJava trong project app |
-| **:library:compileJava** | Task compileJava trong project library |
-| **:app:test** | Task test trong project app |
+| **:compileJava** | The `compileJava` task in the root project |
+| **:app:compileJava** | The `compileJava` task in the `app` project |
+| **:library:compileJava** | The `compileJava` task in the `library` project |
+| **:app:test** | The `test` task in the `app` project |
 
-Dấu hai chấm đầu tiên biểu thị root của build; các phần tiếp theo xác định project và task. Với build nhiều project, task name có thể lặp lại ở nhiều project. Task path giúp phân biệt chúng.
+The leading colon represents the root of the build; subsequent segments identify the project and the task. In a multi-project build, a task name can repeat across multiple projects. The task path distinguishes them.
 
-Ví dụ, hai project app và library đều có task test. Gọi:
+For example, two projects `app` and `library` both have a `test` task. Running:
 
 ~~~shell
 ./gradlew :app:test
 ~~~
 
-sẽ chọn task test của project app. Gọi:
+selects the `test` task of the `app` project. Running:
 
 ~~~shell
 ./gradlew :library:test
 ~~~
 
-sẽ chọn task tương ứng trong project library.
+selects the corresponding task in the `library` project.
 
-Nếu chỉ gọi tên task không kèm project path, Gradle có thể chọn các task cùng tên ở nhiều project theo quy tắc task selection. Khi cần nhắm chính xác một đơn vị công việc, dùng task path đầy đủ.
+If you invoke only the task name without a project path, Gradle may select tasks with the same name across multiple projects according to task selection rules. When you need to target a single unit of work precisely, use the full task path.
 
-## 3. Cách tìm và xác định task trong một build
+## 3. How to Find and Identify Tasks in a Build
 
-Khi tiếp nhận một build lạ, không nên đoán task dựa trên tên file hoặc tên plugin. Hãy dùng Gradle để liệt kê task, xem thông tin và xác định task path.
+When taking over an unfamiliar build, do not guess tasks based on file names or plugin names. Use Gradle to list tasks, inspect their details, and determine task paths.
 
-### Liệt kê task của build
+### Listing the tasks of a build
 
 ~~~shell
 ./gradlew tasks
 ~~~
 
-Lệnh này hiển thị những task được phân nhóm và giới thiệu cho người dùng trong build. Các task thường được chia theo group như Build, Verification, Help hoặc Documentation.
+This command displays the tasks that are grouped and exposed to users in the build. Tasks are typically organized by groups such as Build, Verification, Help, or Documentation.
 
-Muốn xem cả task không thuộc group được hiển thị mặc định:
+To view tasks that do not belong to the groups displayed by default as well:
 
 ~~~shell
 ./gradlew tasks --all
 ~~~
 
-Trong build nhiều project, có thể liệt kê task của một project cụ thể:
+In a multi-project build, you can list the tasks of a specific project:
 
 ~~~shell
 ./gradlew :app:tasks --all
 ~~~
 
-Lệnh này giúp thu hẹp danh sách vào project app.
+This command narrows the list down to the `app` project.
 
-### Xem chi tiết một task
+### Viewing details of a task
 
-Khi đã biết tên task, dùng task help:
+Once you know a task name, use the `help` task:
 
 ~~~shell
 ./gradlew help --task test
 ~~~
 
-Với project cụ thể:
+For a specific project:
 
 ~~~shell
 ./gradlew :app:help --task test
 ~~~
 
-Thông tin thường giúp nhận biết task type, group, description, đường dẫn và cách sử dụng. Nội dung hiển thị tùy task và phiên bản Gradle.
+This information usually helps identify the task type, group, description, path, and usage. The displayed content depends on the task and Gradle version.
 
-### Xem task graph dự kiến
+### Viewing the planned task graph
 
-Dùng **--dry-run** để yêu cầu Gradle hiển thị những task sẽ được lên lịch mà không thực thi action thông thường của chúng:
+Use **--dry-run** to ask Gradle to display the tasks that will be scheduled without executing their normal actions:
 
 ~~~shell
 ./gradlew :app:test --dry-run
 ~~~
 
-Đây là cách hữu ích để thấy một task kéo theo những task phụ thuộc nào. Ví dụ, yêu cầu :app:test có thể đưa các task biên dịch mã nguồn chính, xử lý resource, biên dịch test và chuẩn bị classpath vào graph.
+This is a useful way to see which dependent tasks a task pulls in. For example, requesting `:app:test` may bring tasks for compiling main source code, processing resources, compiling tests, and preparing the classpath into the graph.
 
---dry-run cho biết graph dự kiến theo cấu hình hiện tại; nó không chứng minh rằng các task sẽ chạy thành công khi thực thi thật.
+`--dry-run` shows the planned graph under the current configuration; it does not prove that the tasks will succeed during actual execution.
 
-### Dùng log để hiểu task đang chạy
+### Using logs to understand running tasks
 
 ~~~shell
 ./gradlew :app:test --info
 ~~~
 
-Log mức --info cung cấp thêm thông tin về cấu hình và quá trình thực thi. Khi cần xem kết quả ngắn gọn, có thể dùng:
+`--info` level logs provide additional information about configuration and execution. When you need a concise view of the output, you can use:
 
 ~~~shell
 ./gradlew :app:test --console=plain
 ~~~
 
-Một số câu hỏi nên được trả lời khi tìm task:
+Several questions should be answered when looking up a task:
 
-1. Task thuộc root project hay subproject nào?
-2. Task có được plugin nào tạo ra?
-3. Task type là gì?
-4. Task có group và description không?
-5. Task có action riêng hay chủ yếu điều phối task khác?
-6. Task phụ thuộc vào những task nào?
-7. Task đọc input nào và tạo output nào?
-8. Task có được chọn vào graph khi chạy lệnh hiện tại không?
+1. Does the task belong to the root project or a subproject?
+2. Which plugin created the task?
+3. What is the task type?
+4. Does the task have a group and description?
+5. Does the task have its own actions or mainly orchestrate other tasks?
+6. Which tasks does the task depend on?
+7. What inputs does the task read and what outputs does it produce?
+8. Is the task selected into the graph when running the current command?
 
-Không phải lúc nào cũng cần trả lời đủ tám câu hỏi. Với một task quen thuộc như test, task path và task graph có thể đã đủ. Với task tùy chỉnh hoặc task thất bại, cần xem thêm type, property và action.
+It is not always necessary to answer all eight questions. For a familiar task like `test`, the task path and task graph may be enough. For a custom task or a failing task, you need to inspect its type, properties, and actions as well.
 
-## 4. Một task được cấu hình và thực thi khi nào?
+## 4. When Is a Task Configured and Executed?
 
-Task tham gia vào Gradle build lifecycle, nhưng việc **đăng ký**, **cấu hình** và **thực thi** là các hoạt động khác nhau.
+A task participates in the Gradle build lifecycle, but **registration**, **configuration**, and **execution** are different activities.
 
-### Đăng ký task
+### Task registration
 
-Đăng ký task làm cho task xuất hiện trong model của project. Ví dụ:
+Registering a task makes the task appear in the project's model. For example:
 
 ~~~groovy
 tasks.register('sayHello') {
@@ -227,13 +227,13 @@ tasks.register('sayHello') {
 }
 ~~~
 
-Đoạn này đăng ký task tên sayHello. Task có group và description để dễ tìm trong danh sách. Action in lời chào chỉ được thực hiện khi task được chọn vào graph và chạy.
+This snippet registers a task named `sayHello`. The task has a group and description so it is easy to find in the task list. The action that prints the greeting is only performed when the task is selected into the graph and runs.
 
-Đăng ký task không có nghĩa task chạy ngay tại thời điểm build script được đọc.
+Registering a task does not mean the task runs immediately when the build script is read.
 
-### Cấu hình task
+### Task configuration
 
-Cấu hình task là thiết lập property, input, output, group, description và hành vi của task. Ví dụ:
+Configuring a task means setting its properties, inputs, outputs, group, description, and behavior. For example:
 
 ~~~groovy
 tasks.named('sayHello') {
@@ -241,41 +241,41 @@ tasks.named('sayHello') {
 }
 ~~~
 
-tasks.named(...) lấy provider của task đã đăng ký để cấu hình nó. Cách này hỗ trợ cơ chế trì hoãn realization của Gradle.
+`tasks.named(...)` retrieves a provider for the already-registered task to configure it. This approach supports Gradle's deferred realization mechanism.
 
-### Thực thi task
+### Task execution
 
-Khi task được chọn vào graph và Gradle bước sang execution phase, các action của task mới được thực thi theo thứ tự.
+Only when a task is selected into the graph and Gradle enters the execution phase are the task's actions executed in order.
 
-Ví dụ:
+For example:
 
 ~~~shell
 ./gradlew sayHello
 ~~~
 
-Nếu chỉ chạy:
+If you only run:
 
 ~~~shell
 ./gradlew tasks
 ~~~
 
-thì task sayHello có thể được liệt kê, nhưng action in lời chào không chạy. Lệnh tasks chỉ yêu cầu task liệt kê task.
+the `sayHello` task may be listed, but the action that prints the greeting does not run. The `tasks` command only requests the task that lists tasks.
 
-### Ba mốc cần phân biệt
+### Three milestones to distinguish
 
-| Mốc | Điều xảy ra | Có chạy công việc chính không? |
+| Milestone | What happens | Does it run the main work? |
 |---|---|---|
-| Registration | Task được đăng ký trong project | Không |
-| Configuration | Property và hành vi của task được thiết lập | Thông thường không |
-| Execution | Task action được thực thi khi task có trong graph | Có, trừ khi task bị skip hoặc không có action cần chạy |
+| Registration | The task is registered in the project | No |
+| Configuration | The task's properties and behavior are set | Typically no |
+| Execution | Task actions are executed when the task is in the graph | Yes, unless the task is skipped or has no actions to run |
 
-Build script được đánh giá trong configuration phase. Task action được chạy trong execution phase. Một task có thể được đăng ký và cấu hình nhưng không được chọn vào graph của lệnh hiện tại.
+Build scripts are evaluated during the configuration phase. Task actions run during the execution phase. A task can be registered and configured without being selected into the graph of the current command.
 
-## 5. Task action: nơi công việc thực sự diễn ra
+## 5. Task Actions: Where the Real Work Happens
 
-Một task có thể có một hoặc nhiều action. Action là phần logic Gradle thực hiện khi task chạy.
+A task can have one or more actions. An action is the piece of logic Gradle performs when the task runs.
 
-Với task khai báo trực tiếp trong build script, có thể thêm action bằng **doFirst** và **doLast**:
+For tasks declared directly in a build script, you can add actions using **doFirst** and **doLast**:
 
 ~~~groovy
 tasks.register('showBuildSteps') {
@@ -289,13 +289,13 @@ tasks.register('showBuildSteps') {
 }
 ~~~
 
-doFirst thêm action vào đầu chuỗi action; doLast thêm action vào cuối chuỗi. Nhiều action có thể được thêm vào cùng một task.
+`doFirst` adds an action to the beginning of the action chain; `doLast` adds an action to the end of the chain. Multiple actions can be added to the same task.
 
-Cách này phù hợp cho task đơn giản, thử nghiệm hoặc thao tác ngắn. Với công việc có input/output rõ ràng và cần tái sử dụng, nên tạo task type riêng.
+This approach works well for simple tasks, experiments, or short operations. For work with clear inputs/outputs that needs to be reused, you should create a dedicated task type.
 
-### Một task có thể không có action riêng
+### A task may have no actions of its own
 
-Task tổng hợp có thể chủ yếu khai báo dependsOn để kết nối các task khác:
+An aggregate task may primarily declare `dependsOn` to connect other tasks:
 
 ~~~groovy
 tasks.register('verifyAndPackage') {
@@ -303,13 +303,13 @@ tasks.register('verifyAndPackage') {
 }
 ~~~
 
-Khi chạy verifyAndPackage, Gradle đưa test và jar cùng các dependency của chúng vào graph. Task tổng hợp đóng vai trò một điểm gọi chung.
+When `verifyAndPackage` is run, Gradle brings `test` and `jar` along with their dependencies into the graph. The aggregate task acts as a common entry point.
 
-Đây vẫn là một task hợp lệ dù nó không trực tiếp đọc hoặc ghi file. Giá trị của nó nằm ở việc đặt tên cho một mục tiêu và gom các công việc liên quan.
+This is still a valid task even though it does not directly read or write files. Its value lies in naming a goal and grouping related work.
 
-### Điều kiện bỏ qua task
+### Conditions for skipping a task
 
-Task có thể được cấu hình để không thực thi trong một số điều kiện:
+A task can be configured not to execute under certain conditions:
 
 ~~~groovy
 tasks.register('publishPreview') {
@@ -323,19 +323,19 @@ tasks.register('publishPreview') {
 }
 ~~~
 
-Trong ví dụ này, action chỉ chạy khi project property preview tồn tại. Nếu điều kiện onlyIf trả về false, Gradle bỏ qua task.
+In this example, the action only runs when the `preview` project property exists. If the `onlyIf` predicate returns `false`, Gradle skips the task.
 
-Ngoài ra, task có thể bị vô hiệu hóa bằng thuộc tính enabled = false, không có source để xử lý, hoặc được đánh dấu up-to-date/tái sử dụng output từ cache. Do đó, task xuất hiện trong graph không đồng nghĩa action của nó luôn chạy.
+In addition, a task can be disabled using the `enabled = false` property, have no sources to process, or be marked up-to-date/reuse outputs from the cache. Therefore, a task appearing in the graph does not mean its actions always run.
 
-## 6. Input và output xác định công việc của task
+## 6. Inputs and Outputs Define a Task's Work
 
-Để hiểu một task thực sự làm gì, hãy xem dữ liệu task đọc và dữ liệu task tạo ra.
+To understand what a task actually does, look at the data the task reads and the data the task produces.
 
-- **Input** là dữ liệu ảnh hưởng đến kết quả, ví dụ file nguồn, cấu hình, phiên bản hoặc chuỗi đầu vào.
-- **Output** là kết quả task tạo ra, ví dụ file class, JAR, báo cáo hoặc thư mục được sinh.
-- **Task action** đọc input, thực hiện xử lý và tạo output.
+- **Inputs** are data that affect the result, such as source files, configuration, version, or input strings.
+- **Outputs** are results produced by the task, such as class files, JARs, reports, or generated directories.
+- **Task actions** read inputs, perform processing, and produce outputs.
 
-Ví dụ với task sao chép:
+Example with a copy task:
 
 ~~~groovy
 tasks.register('copyConfiguration', Copy) {
@@ -344,34 +344,34 @@ tasks.register('copyConfiguration', Copy) {
 }
 ~~~
 
-Task copyConfiguration có input là nội dung trong src/main/config và output là thư mục cấu hình đã sao chép dưới build/copied-config.
+The `copyConfiguration` task has the contents of `src/main/config` as its input and the copied configuration directory under `build/copied-config` as its output.
 
-Khi input/output được khai báo đúng, Gradle có thể xác định task có cần chạy lại hay không. Nếu dữ liệu đầu vào không thay đổi và output vẫn hợp lệ, task có thể được đánh dấu UP-TO-DATE. Nếu có output tương ứng trong build cache và task đáp ứng điều kiện cache, Gradle có thể khôi phục output với trạng thái FROM-CACHE.
+When inputs/outputs are declared properly, Gradle can determine whether a task needs to run again. If the input data has not changed and the outputs are still valid, the task can be marked `UP-TO-DATE`. If a matching output exists in the build cache and the task meets cacheability requirements, Gradle can restore the output with status `FROM-CACHE`.
 
-Một task không khai báo đầy đủ input/output sẽ hạn chế khả năng kiểm tra up-to-date và sử dụng build cache an toàn. Gradle không thể suy luận đáng tin cậy mọi file mà một đoạn logic tùy ý đọc hoặc ghi.
+A task that does not fully declare its inputs/outputs limits up-to-date checking and safe use of the build cache. Gradle cannot reliably infer every file that arbitrary logic reads or writes.
 
-### Input/output trong task type
+### Inputs/outputs in a task type
 
-Với task type tùy chỉnh, các property có thể được đánh dấu bằng annotation để Gradle hiểu vai trò của chúng:
+For custom task types, properties can be marked with annotations so Gradle understands their roles:
 
-| Annotation | Ý nghĩa |
+| Annotation | Meaning |
 |---|---|
-| **@Input** | Giá trị input đơn giản ảnh hưởng đến kết quả |
-| **@InputFile** | Một file input |
-| **@InputFiles** | Nhiều file input |
-| **@InputDirectory** | Một thư mục input |
-| **@OutputFile** | Một file output |
-| **@OutputDirectory** | Một thư mục output |
-| **@Internal** | Property nội bộ không tham gia fingerprint input/output |
-| **@Optional** | Input/output tương ứng có thể không được cung cấp trong trường hợp được hỗ trợ |
+| **@Input** | Simple input value that affects the result |
+| **@InputFile** | A single input file |
+| **@InputFiles** | Multiple input files |
+| **@InputDirectory** | An input directory |
+| **@OutputFile** | A single output file |
+| **@OutputDirectory** | An output directory |
+| **@Internal** | Internal property that does not participate in input/output fingerprinting |
+| **@Optional** | The corresponding input/output may be omitted in supported cases |
 
-Các annotation cần đặt trên property/getter phù hợp của task type. Việc khai báo phải phản ánh đúng dữ liệu mà action thực sự sử dụng.
+Annotations must be placed on the appropriate property/getter of the task type. Declarations must accurately reflect the data that the action actually uses.
 
-## 7. Tạo task tùy chỉnh đơn giản
+## 7. Creating a Simple Custom Task
 
-Khi cần thêm một công việc riêng cho project, có thể đăng ký task trực tiếp bằng Gradle DSL.
+When you need to add custom work to a project, you can register a task directly using the Gradle DSL.
 
-Ví dụ:
+For example:
 
 ~~~groovy
 tasks.register('printEnvironment') {
@@ -385,38 +385,38 @@ tasks.register('printEnvironment') {
 }
 ~~~
 
-Chạy task:
+Run the task:
 
 ~~~shell
 ./gradlew printEnvironment
 ~~~
 
-Truyền property:
+Pass a property:
 
 ~~~shell
 ./gradlew -PenvironmentName=staging printEnvironment
 ~~~
 
-Build script có thể đọc project property environmentName để chọn cấu hình phù hợp. Với thông tin nhạy cảm, nên dùng secret store của CI hoặc cơ chế quản lý credential phù hợp, tránh ghi mật khẩu/token vào source code hoặc log.
+The build script can read the `environmentName` project property to select the appropriate configuration. For sensitive information, use your CI secret store or an appropriate credential management mechanism, and avoid writing passwords/tokens into source code or logs.
 
-### Khi nào nên tạo task type riêng?
+### When should you create a custom task type?
 
-Nên cân nhắc task type riêng khi:
+Consider a dedicated task type when:
 
-- Công việc có nhiều property hoặc cần cấu hình ở nhiều project.
-- Công việc có input/output cần khai báo rõ.
-- Cần tái sử dụng trong nhiều build script.
-- Cần kiểm soát up-to-date behavior hoặc build cache.
-- Muốn tách logic thực thi khỏi cấu hình build script.
-- Công việc cần được kiểm thử hoặc đóng gói thành plugin.
+- The work has many properties or needs to be configured across multiple projects.
+- The work has inputs/outputs that need explicit declaration.
+- It needs to be reused across multiple build scripts.
+- You need control over up-to-date behavior or build caching.
+- You want to separate execution logic from build script configuration.
+- The work needs to be tested or packaged into a plugin.
 
-Task type riêng giúp mô tả một loại công việc; mỗi project có thể đăng ký instance với cấu hình khác nhau.
+A dedicated task type describes a kind of work; each project can register instances with different configurations.
 
-## 8. Tạo task type bằng DefaultTask
+## 8. Creating a Task Type with DefaultTask
 
-Với Groovy DSL, có thể định nghĩa một lớp kế thừa DefaultTask, khai báo property và một phương thức mang @TaskAction.
+With the Groovy DSL, you can define a class extending `DefaultTask`, declare properties, and add a method annotated with `@TaskAction`.
 
-Ví dụ sau tạo file lời chào:
+The following example creates a greeting file:
 
 ~~~groovy
 import org.gradle.api.DefaultTask
@@ -447,48 +447,48 @@ tasks.register('generateGreeting', GenerateGreeting) {
 }
 ~~~
 
-Khi chạy:
+When running:
 
 ~~~shell
 ./gradlew generateGreeting
 ~~~
 
-Gradle thực hiện các bước:
+Gradle performs the following steps:
 
-1. Tạo task instance generateGreeting từ type GenerateGreeting.
-2. Cấu hình property greeting với nội dung cần ghi.
-3. Cấu hình output file dưới thư mục build.
-4. Khi task được chọn vào graph, gọi phương thức generate mang @TaskAction.
-5. Action tạo thư mục cha nếu cần rồi ghi nội dung vào file output.
+1. Creates the `generateGreeting` task instance from the `GenerateGreeting` type.
+2. Configures the `greeting` property with the content to write.
+3. Configures the output file under the build directory.
+4. When the task is selected into the graph, invokes the `generate` method annotated with `@TaskAction`.
+5. The action creates parent directories if needed and writes the content to the output file.
 
-Ở đây:
+Here:
 
-- **Property<String>** biểu diễn một giá trị input có thể được Gradle quản lý.
-- **RegularFileProperty** biểu diễn một file output.
-- **@Input** giúp Gradle nhận diện nội dung lời chào là input.
-- **@OutputFile** giúp Gradle nhận diện file được tạo là output.
-- **@TaskAction** đánh dấu phương thức chứa công việc thực thi.
+- **Property<String>** represents an input value that can be managed by Gradle.
+- **RegularFileProperty** represents an output file.
+- **@Input** lets Gradle recognize the greeting content as an input.
+- **@OutputFile** lets Gradle recognize the generated file as an output.
+- **@TaskAction** marks the method containing the execution work.
 
-Đây là ví dụ minh họa cấu trúc task type. Trong plugin dùng thực tế, cần cân nhắc cách xử lý encoding, lỗi I/O, tính xác định của output, file tạm và yêu cầu cache. Không nên để action phụ thuộc vào dữ liệu bên ngoài không được khai báo như input.
+This is an example illustrating task type structure. In a real plugin, you must consider encoding handling, I/O errors, output determinism, temporary files, and cacheability requirements. Do not let an action depend on external data that is not declared as an input.
 
-### Vì sao dùng property do Gradle quản lý?
+### Why use Gradle-managed properties?
 
-Các kiểu property như Property<T>, DirectoryProperty và RegularFileProperty giúp Gradle quản lý giá trị, hỗ trợ provider, trì hoãn việc tính toán và nối output của task này với input của task khác.
+Property types such as `Property<T>`, `DirectoryProperty`, and `RegularFileProperty` let Gradle manage values, support providers, defer computation, and connect the output of one task to the input of another.
 
-Ví dụ, output của một task có thể được cung cấp cho task tiếp theo bằng provider thay vì tự ghép đường dẫn chuỗi. Cách này làm cho quan hệ dữ liệu rõ hơn và giúp Gradle hiểu dependency giữa các công việc.
+For example, one task's output can be supplied to the next task via a provider instead of manually concatenating path strings. This makes data relationships clearer and helps Gradle understand dependencies between tasks.
 
-## 9. Đăng ký task theo cách lazy
+## 9. Lazy Task Registration
 
-Gradle cung cấp hai API thường gặp để làm việc với task:
+Gradle provides two common sets of APIs for working with tasks:
 
-| API | Mục đích |
+| API | Purpose |
 |---|---|
-| **tasks.register(name, type)** | Đăng ký task và trả về TaskProvider; task được tạo khi cần |
-| **tasks.named(name)** | Lấy provider của task đã đăng ký để cấu hình/tham chiếu |
-| **tasks.create(name, type)** | Tạo task ngay; cách eager thường ít được ưu tiên trong build hiện đại |
-| **tasks.getByName(name)** | Lấy task instance và có thể làm task được realize ngay |
+| **tasks.register(name, type)** | Registers a task and returns a `TaskProvider`; the task is created when needed |
+| **tasks.named(name)** | Gets a provider for an already-registered task to configure/reference it |
+| **tasks.create(name, type)** | Creates the task immediately; an eager approach generally less preferred in modern builds |
+| **tasks.getByName(name)** | Gets the task instance and may cause the task to be realized immediately |
 
-Ví dụ:
+Example:
 
 ~~~groovy
 def reportTask = tasks.register('generateReport') {
@@ -507,9 +507,9 @@ tasks.register('showReportHint') {
 }
 ~~~
 
-tasks.register trả về TaskProvider. Provider cho phép tham chiếu task mà chưa cần tạo task instance ngay lập tức.
+`tasks.register` returns a `TaskProvider`. The provider allows referencing the task without needing to instantiate the task object immediately.
 
-Khi cần cấu hình task đã đăng ký:
+When you need to configure a registered task:
 
 ~~~groovy
 tasks.named('generateReport') {
@@ -517,11 +517,11 @@ tasks.named('generateReport') {
 }
 ~~~
 
-Cách đăng ký lazy giúp build tránh tạo và cấu hình những task không cần thiết. Điều này đặc biệt có ích trong build nhiều project hoặc có nhiều plugin.
+Lazy registration helps the build avoid creating and configuring unnecessary tasks. This is especially beneficial in multi-project builds or builds with many plugins.
 
 ### configureEach
 
-Khi cần cấu hình mọi task thuộc một type, có thể dùng configureEach:
+When you need to configure every task of a given type, you can use `configureEach`:
 
 ~~~groovy
 tasks.withType(Test).configureEach {
@@ -529,27 +529,27 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-Cách này áp dụng cấu hình cho các task type Test khi chúng được realize, đồng thời hỗ trợ configuration avoidance. Nó thường phù hợp hơn việc duyệt và buộc tạo mọi task ngay trong configuration phase.
+This applies configuration to tasks of type `Test` when they are realized, while supporting configuration avoidance. It is usually better than iterating over and forcing creation of every task immediately during the configuration phase.
 
-### Không thực thi công việc trong configuration phase
+### Do not execute work during the configuration phase
 
-Một lỗi thiết kế phổ biến là đặt thao tác đọc/ghi file hoặc chạy lệnh bên ngoài trực tiếp trong phần cấu hình build script:
+A common design mistake is placing file reads/writes or external command execution directly inside the configuration block of a build script:
 
 ~~~groovy
 println 'This runs while the project is being configured'
 ~~~
 
-Code cấu hình được đánh giá trong configuration phase, kể cả khi task chứa nó không được chọn. Công việc thực tế nên đặt trong task action để Gradle chỉ thực hiện khi task cần chạy.
+Configuration code is evaluated during the configuration phase, even when the task containing it is not selected. Actual work should be placed in a task action so Gradle only executes it when the task needs to run.
 
-Điều này giúp build dễ dự đoán, nhanh hơn và phù hợp với configuration cache hơn. Với task tùy chỉnh, tránh lưu trực tiếp trạng thái project hoặc truy cập model Gradle không an toàn bên trong action; hãy đưa dữ liệu cần thiết qua task property.
+This makes builds more predictable, faster, and more compatible with the configuration cache. For custom tasks, avoid storing project state directly or accessing the Gradle model unsafely inside actions; pass needed data through task properties.
 
-## 10. Task dependency và quan hệ thứ tự
+## 10. Task Dependencies and Ordering Relationships
 
-Task có thể liên kết với nhau để tạo thành task graph.
+Tasks can be linked together to form a task graph.
 
-### dependsOn: phụ thuộc thực thi
+### dependsOn: execution dependency
 
-dependsOn nói rằng task hiện tại cần task khác được thực hiện trước:
+`dependsOn` states that the current task requires other tasks to be executed first:
 
 ~~~groovy
 tasks.register('packagePreview') {
@@ -558,15 +558,15 @@ tasks.register('packagePreview') {
 }
 ~~~
 
-Khi yêu cầu packagePreview, Gradle đưa test và jar vào graph cùng những task mà chúng phụ thuộc.
+When `packagePreview` is requested, Gradle puts `test` and `jar` into the graph along with the tasks they depend on.
 
-Quan hệ này thể hiện rằng công việc cần thiết phải hoàn thành trước khi task hiện tại có thể được xem là hoàn tất.
+This relationship expresses that the required work must complete before the current task can be considered complete.
 
-### mustRunAfter và shouldRunAfter: ràng buộc thứ tự
+### mustRunAfter and shouldRunAfter: ordering constraints
 
-mustRunAfter và shouldRunAfter điều chỉnh thứ tự giữa các task khi cả hai đã được chọn vào graph. Chúng không tự thêm task còn thiếu vào graph.
+`mustRunAfter` and `shouldRunAfter` adjust the order between tasks when both have been selected into the graph. They do not automatically add a missing task to the graph.
 
-Ví dụ:
+For example:
 
 ~~~groovy
 tasks.named('integrationTest') {
@@ -574,13 +574,13 @@ tasks.named('integrationTest') {
 }
 ~~~
 
-Nếu cả test và integrationTest đều được chọn, Gradle sắp xếp integrationTest chạy sau test. Nếu chỉ yêu cầu integrationTest, quan hệ này không tự đưa test vào graph.
+If both `test` and `integrationTest` are selected, Gradle schedules `integrationTest` to run after `test`. If only `integrationTest` is requested, this relationship does not automatically bring `test` into the graph.
 
-shouldRunAfter là ràng buộc mềm hơn; Gradle có thể bỏ qua trong một số tình huống để giải quyết graph.
+`shouldRunAfter` is a softer constraint; Gradle may ignore it in some situations to resolve the graph.
 
-### finalizedBy: task kết thúc
+### finalizedBy: finalizer task
 
-finalizedBy đăng ký task finalizer chạy sau task được finalize khi task đó thực thi. Nó thường được dùng cho việc dọn dẹp, tổng kết hoặc thu thập kết quả:
+`finalizedBy` registers a finalizer task that runs after the finalized task when that task executes. It is commonly used for cleanup, summarization, or collecting results:
 
 ~~~groovy
 tasks.register('cleanupPreview') {
@@ -597,24 +597,24 @@ tasks.register('runPreview') {
 }
 ~~~
 
-Task finalizer giúp gắn một công việc hậu xử lý với task chính. Cần thiết kế cẩn thận để tránh tạo chu trình hoặc khiến việc dọn dẹp xóa mất output cần giữ lại.
+A finalizer task helps attach post-processing work to a main task. It must be designed carefully to avoid creating cycles or having cleanup delete outputs that need to be preserved.
 
-### So sánh nhanh
+### Quick comparison
 
-| Quan hệ | Thêm task vào graph? | Vai trò |
+| Relationship | Adds task to graph? | Role |
 |---|---|---|
-| **dependsOn** | Có | Biểu diễn dependency thực thi |
-| **mustRunAfter** | Không | Bắt buộc thứ tự nếu cả hai được chọn |
-| **shouldRunAfter** | Không | Đề nghị thứ tự nếu cả hai được chọn |
-| **finalizedBy** | Có, khi task được finalize chạy | Chạy công việc kết thúc |
+| **dependsOn** | Yes | Expresses execution dependency |
+| **mustRunAfter** | No | Enforces ordering if both are selected |
+| **shouldRunAfter** | No | Suggests ordering if both are selected |
+| **finalizedBy** | Yes, when the finalized task runs | Runs finalization work |
 
-Đừng dùng quan hệ thứ tự thay cho dependency. Nếu task B thực sự cần output của task A, hãy biểu diễn quan hệ dữ liệu hoặc dependency phù hợp để Gradle biết A phải được thực hiện.
+Do not use an ordering relationship in place of a dependency. If task B truly needs the output of task A, express the appropriate data relationship or dependency so Gradle knows A must be executed.
 
-## 11. Task graph và một đơn vị công việc được chọn như thế nào?
+## 11. The Task Graph and How a Unit of Work Is Selected
 
-**Task graph** là đồ thị các task mà Gradle cần thực thi cho một lần gọi build. Gradle bắt đầu từ task được yêu cầu, lần theo các quan hệ dependency và finalizer phù hợp, sau đó sắp xếp graph theo các ràng buộc thứ tự.
+The **task graph** is the graph of tasks that Gradle needs to execute for a single build invocation. Gradle starts from the requested task, follows the appropriate dependency and finalizer relationships, and then orders the graph according to ordering constraints.
 
-Ví dụ:
+Example:
 
 ~~~text
                 packagePreview
@@ -632,66 +632,66 @@ Ví dụ:
           test dependencies
 ~~~
 
-Đây là sơ đồ minh họa. Graph thực tế có thể có nhiều nhánh hơn, ví dụ xử lý resource, tạo mã nguồn, kiểm tra định dạng hoặc task do plugin bổ sung.
+This is an illustrative diagram. A real graph may have more branches, such as processing resources, generating source code, formatting checks, or plugin-added tasks.
 
-### Từ lệnh đến graph
+### From command to graph
 
-Giả sử chạy:
+Suppose you run:
 
 ~~~shell
 ./gradlew :app:build
 ~~~
 
-Có thể lần theo các bước:
+You can trace the steps:
 
-1. Gradle xác định task path :app:build.
-2. Task đó được tìm trong project app.
-3. Gradle xác định các dependency của task, chẳng hạn assemble và check.
-4. Gradle tiếp tục mở rộng graph bằng dependency của các task con.
-5. Các ràng buộc thứ tự và finalizer được áp dụng.
-6. Gradle thực thi các task đủ điều kiện theo graph.
+1. Gradle resolves the task path `:app:build`.
+2. That task is looked up in the `app` project.
+3. Gradle determines the task's dependencies, such as `assemble` and `check`.
+4. Gradle continues expanding the graph with the dependencies of child tasks.
+5. Ordering constraints and finalizers are applied.
+6. Gradle executes eligible tasks according to the graph.
 
-Task không có trong graph của lệnh này sẽ không chạy chỉ vì nó tồn tại trong project hoặc được liệt kê bởi tasks --all.
+A task not in the graph for this command will not run simply because it exists in the project or is listed by `tasks --all`.
 
-### Task graph không phải danh sách mọi task
+### The task graph is not a list of all tasks
 
-Một build có thể đăng ký hàng trăm task nhưng mỗi lệnh chỉ chọn một phần nhỏ. Ví dụ:
+A build may register hundreds of tasks, yet each command selects only a small subset. For example:
 
-- **./gradlew :app:compileJava** chọn công việc cần cho compile Java của app.
-- **./gradlew :app:test** chọn công việc cần cho test của app, bao gồm các task biên dịch liên quan.
-- **./gradlew :app:build** chọn mục tiêu build tổng hợp của app.
-- **./gradlew tasks --all** liệt kê task nhưng không có nghĩa tất cả task đó sẽ thực thi.
+- **./gradlew :app:compileJava** selects the work needed to compile `app`'s Java code.
+- **./gradlew :app:test** selects the work needed for `app`'s tests, including related compilation tasks.
+- **./gradlew :app:build** selects `app`'s aggregate build target.
+- **./gradlew tasks --all** lists tasks, which does not mean all of those tasks will execute.
 
-Đây là lý do cần phân biệt **task tồn tại trong project** với **task được chọn vào task graph**.
+This is why you must distinguish **tasks existing in the project** from **tasks selected into the task graph**.
 
-## 12. Kết quả thực thi và trạng thái của task
+## 12. Execution Outcomes and Task Statuses
 
-Sau khi Gradle xử lý một task, log hoặc API có thể thể hiện trạng thái tương ứng.
+After Gradle processes a task, the log or API may reflect the corresponding status.
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| **Executed / SUCCESS** | Task đã thực hiện action và hoàn tất thành công |
-| **FAILED** | Task thực thi nhưng phát sinh lỗi |
-| **UP-TO-DATE** | Input/output không thay đổi theo kiểm tra của Gradle nên không cần chạy lại |
-| **FROM-CACHE** | Output phù hợp được khôi phục từ build cache |
-| **NO-SOURCE** | Không có source input để task xử lý |
-| **SKIPPED** | Task bị bỏ qua theo điều kiện hoặc cấu hình |
+| **Executed / SUCCESS** | The task executed its actions and completed successfully |
+| **FAILED** | The task executed but encountered an error |
+| **UP-TO-DATE** | Inputs/outputs did not change according to Gradle's checks, so re-running is unnecessary |
+| **FROM-CACHE** | Matching output was restored from the build cache |
+| **NO-SOURCE** | No input sources exist for the task to process |
+| **SKIPPED** | The task was skipped due to a condition or configuration |
 
-Tên hiển thị trong console có thể khác cách biểu diễn trong API hoặc phiên bản Gradle. Ví dụ, task thành công thường được hiển thị bằng dòng task không có hậu tố đặc biệt; UP-TO-DATE và FROM-CACHE có hậu tố riêng.
+The display name in the console may differ from the representation in the API or across Gradle versions. For example, a succeeded task is typically shown as a task line with no special suffix; `UP-TO-DATE` and `FROM-CACHE` have their own suffixes.
 
-Cần đọc trạng thái cùng với task path và log:
+Read the status together with the task path and log:
 
-- **UP-TO-DATE** không có nghĩa task không được Gradle xét đến. Gradle đã kiểm tra task và xác định output còn hợp lệ.
-- **FROM-CACHE** cho biết output được khôi phục từ cache thay vì thực thi action.
-- **NO-SOURCE** có thể là kết quả hợp lệ nếu task không có file nguồn.
-- **SKIPPED** cần xem điều kiện bỏ qua hoặc cấu hình liên quan.
-- **FAILED** cần xem exception và task path để xác định công việc nào thất bại.
+- **UP-TO-DATE** does not mean Gradle ignored the task. Gradle checked the task and determined the output is still valid.
+- **FROM-CACHE** indicates the output was restored from cache rather than executing actions.
+- **NO-SOURCE** may be a valid outcome if the task has no source files.
+- **SKIPPED** requires inspecting the skip condition or related configuration.
+- **FAILED** requires inspecting the exception and task path to identify which work failed.
 
-Một task có thể thành công nhưng build tổng thể vẫn thất bại vì task khác trong graph gặp lỗi. Vì vậy, khi đọc log cần tìm task đầu tiên thất bại và quan hệ của nó với task được yêu cầu.
+One task can succeed while the overall build still fails because another task in the graph encountered an error. Therefore, when reading logs, find the first failing task and its relationship to the requested task.
 
-## 13. Cách đọc một task từ build script
+## 13. How to Read a Task from a Build Script
 
-Khi nhìn thấy một task trong build script, hãy lần theo các thành phần sau:
+When you see a task in a build script, trace the following components:
 
 ~~~groovy
 tasks.register('generateIndex') {
@@ -710,56 +710,56 @@ tasks.register('generateIndex') {
 }
 ~~~
 
-Có thể phân tích task generateIndex như sau:
+You can analyze the `generateIndex` task as follows:
 
-| Thành phần | Điều cần xác định |
+| Component | What to identify |
 |---|---|
-| Tên | generateIndex |
-| Project | Project chứa đoạn đăng ký task |
-| Type | Task mặc định khi đăng ký bằng closure không chỉ định type |
-| Group | documentation |
-| Description | Tạo file index |
-| Input | Các file trong thư mục docs |
-| Output | File build/generated/index.txt |
-| Action | Lấy danh sách file, sắp xếp tên và ghi vào output |
-| Điều kiện thực thi | Task phải được yêu cầu hoặc được dependency đưa vào graph |
+| Name | `generateIndex` |
+| Project | The project containing the task registration snippet |
+| Type | Default task when registered with a closure without specifying a type |
+| Group | `documentation` |
+| Description | Generates an index file |
+| Input | Files in the `docs` directory |
+| Output | The `build/generated/index.txt` file |
+| Action | Gets the file list, sorts names, and writes to output |
+| Execution condition | The task must be requested or pulled into the graph by a dependency |
 
-Ví dụ này nhằm minh họa cách nhận diện đơn vị công việc. Với task dùng thực tế, nên ưu tiên property input/output được quản lý và khai báo rõ ràng; không nên đọc cùng một input qua nhiều cách khác nhau nếu có thể dùng property đã khai báo. Nếu task cần cache, phải bảo đảm mọi yếu tố ảnh hưởng đến output được khai báo chính xác và task đáp ứng yêu cầu cacheability.
+This example illustrates how to identify a unit of work. In a real task, prefer managed input/output properties and explicit declarations; do not read the same input through multiple different mechanisms if you can use a declared property. If the task needs to be cached, ensure every factor affecting the output is accurately declared and the task satisfies cacheability requirements.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-| Dễ nhầm | Cách hiểu đúng |
+| Common misconception | Correct understanding |
 |---|---|
-| Task type chính là task | Type là lớp mô tả hành vi; task instance là công việc cụ thể |
-| Task name là định danh duy nhất toàn build | Tên task có thể lặp lại ở nhiều project; task path xác định chính xác vị trí |
-| Đăng ký task nghĩa là task đã chạy | Registration chỉ đưa task vào model; task cần được chọn vào graph mới thực thi |
-| Mọi task đều trực tiếp xử lý file | Task tổng hợp có thể chỉ điều phối task khác |
-| tasks --all chạy tất cả task | Lệnh này liệt kê task; nó không thực thi toàn bộ danh sách |
-| mustRunAfter tương đương dependsOn | Một cái chỉ sắp xếp thứ tự; một cái tạo dependency thực thi |
-| Task xuất hiện trong graph luôn chạy action | Task có thể up-to-date, lấy từ cache, không có source hoặc bị skip |
-| Mọi logic nên đặt trong build script | Logic công việc nên đặt trong task action hoặc task type để chỉ chạy khi task được thực thi |
-| tasks.create và tasks.register giống nhau về thời điểm tạo | register hỗ trợ lazy registration; create tạo task ngay |
-| Task thành công nghĩa là toàn build thành công | Một task có thể thành công trong khi task khác trong graph thất bại |
+| A task type is the task itself | The type is the class describing behavior; a task instance is a specific unit of work |
+| A task name is a globally unique build identifier | Task names can repeat across multiple projects; the task path identifies the exact location |
+| Registering a task means the task has run | Registration only puts the task in the model; the task must be selected into the graph to execute |
+| Every task directly processes files | Aggregate tasks may only orchestrate other tasks |
+| `tasks --all` runs all tasks | This command lists tasks; it does not execute the entire list |
+| `mustRunAfter` is equivalent to `dependsOn` | One only orders execution; the other creates an execution dependency |
+| A task appearing in the graph always runs its actions | A task can be up-to-date, restored from cache, have no sources, or be skipped |
+| All logic should be placed in the build script | Work logic should go in task actions or task types so it only runs when the task is executed |
+| `tasks.create` and `tasks.register` are the same in creation timing | `register` supports lazy registration; `create` creates the task immediately |
+| A task succeeding means the entire build succeeded | One task can succeed while another task in the graph fails |
 
-## 15. Quy trình xác định một đơn vị công việc
+## 15. Workflow for Identifying a Unit of Work
 
-Khi cần hiểu hoặc điều tra một task, có thể đi theo trình tự thực tế sau:
+When you need to understand or investigate a task, you can follow this practical sequence:
 
-1. **Xác định lệnh Gradle**: lệnh gọi task nào, có truyền project path hay không.
-2. **Xác định task path**: tìm task thuộc root project hay subproject.
-3. **Tìm task definition**: dùng tasks --all và help --task; tìm nơi plugin hoặc build script đăng ký task nếu cần.
-4. **Xác định type**: task mặc định, task type do Gradle cung cấp hay custom task type.
-5. **Đọc cấu hình**: group, description, property, input, output và điều kiện.
-6. **Đọc action**: xác định công việc thực sự được thực hiện.
-7. **Lần theo dependency**: xem task nào cần chạy trước và quan hệ nào chỉ điều chỉnh thứ tự.
-8. **Xem graph và trạng thái**: dùng --dry-run, --info và kết quả task để hiểu hành vi trong lần build cụ thể.
+1. **Identify the Gradle command**: which task the command invokes, and whether a project path is passed.
+2. **Identify the task path**: find whether the task belongs to the root project or a subproject.
+3. **Locate the task definition**: use `tasks --all` and `help --task`; find where the plugin or build script registers the task if needed.
+4. **Identify the type**: default task, Gradle-provided task type, or custom task type.
+5. **Read the configuration**: group, description, properties, inputs, outputs, and conditions.
+6. **Read the actions**: determine the work actually performed.
+7. **Trace dependencies**: see which tasks must run before it and which relationships only adjust ordering.
+8. **Inspect the graph and status**: use `--dry-run`, `--info`, and task outcomes to understand behavior in a specific build run.
 
-Ví dụ, với lệnh:
+For example, with the command:
 
 ~~~shell
 ./gradlew :app:generateIndex --info
 ~~~
 
-cần xác định task generateIndex thuộc project app, tìm nơi đăng ký task, xem input/output và action, rồi đọc log để biết task có chạy hay được đánh dấu up-to-date hoặc skip. Nếu task phụ thuộc vào task khác, hãy mở rộng điều tra theo graph.
+you need to identify the `generateIndex` task belonging to the `app` project, find where the task is registered, inspect its inputs/outputs and actions, and read the log to see whether the task ran or was marked up-to-date or skipped. If the task depends on other tasks, expand the investigation along the graph.
 
-Một đơn vị công việc chỉ được hiểu đầy đủ khi biết **nó là task nào, thuộc project nào, được tạo từ type nào, xử lý input/output nào, có action gì và được đưa vào graph bằng cách nào**. Những thông tin đó tạo thành nền tảng để đọc build script, dự đoán lệnh Gradle và điều tra lỗi thực thi.
+A unit of work is only fully understood when you know **which task it is, which project it belongs to, which type created it, which inputs/outputs it processes, what actions it has, and how it is brought into the graph**. That information forms the foundation for reading build scripts, predicting Gradle commands, and investigating execution failures.

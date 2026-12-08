@@ -1,21 +1,21 @@
-# Vai trò của AbstractFactory trong việc công bố các phương thức tạo sản phẩm
+# Role of AbstractFactory in Declaring Product Creation Methods
 
-## 1. Đặt vấn đề: client cần biết *có thể tạo gì*, không cần biết *tạo bằng lớp nào*
+## 1. Problem Statement: The Client Needs to Know *What Can Be Created*, Not *Which Class Creates It*
 
-Trong **Abstract Factory**, ứng dụng thường cần tạo **một nhóm sản phẩm có liên quan** nhưng có nhiều biến thể triển khai. Ví dụ, một ứng dụng giao diện có thể cần cả `Button` và `Checkbox` theo phong cách Windows hoặc macOS. Từng kiểu nút bấm và ô chọn có cách xây dựng khác nhau, còn màn hình sử dụng chúng chỉ cần biết chúng hỗ trợ những hành vi nào.
+In **Abstract Factory**, an application often needs to create **a group of related products** that have multiple implementation variants. For example, a UI application might need both a `Button` and a `Checkbox` in Windows or macOS style. Each style of button and checkbox has a different way of being built, while the screen that uses them only needs to know what behaviors they support.
 
-| Vai trò sản phẩm (product role) | Họ Windows | Họ macOS |
+| Product Role | Windows Family | macOS Family |
 | --- | --- | --- |
 | `Button` | `WindowsButton` | `MacButton` |
 | `Checkbox` | `WindowsCheckbox` | `MacCheckbox` |
 
-Nếu mã của màn hình tự gọi `new WindowsButton()`, `new MacCheckbox()` hoặc tự viết điều kiện chọn từng lớp, màn hình sẽ phải biết chi tiết từng nền tảng. Mỗi lần thay đổi biến thể, các nơi khởi tạo sản phẩm đều có nguy cơ phải sửa. Đặc biệt, hai sản phẩm trong cùng một màn hình có thể vô tình đến từ **hai họ không tương thích**.
+If the screen code directly calls `new WindowsButton()`, `new MacCheckbox()`, or writes conditional logic to choose each class itself, the screen must know platform-specific details. Every time a variant changes, all places where products are instantiated risk having to be modified. In particular, two products on the same screen could accidentally come from **two incompatible families**.
 
-**Vai trò cốt lõi của `AbstractFactory` là công bố một tập phương thức tạo sản phẩm dưới dạng hợp đồng thống nhất.** Client biết các *loại sản phẩm trừu tượng* có thể yêu cầu và cách gọi chúng; việc lựa chọn lớp cụ thể và xây dựng sản phẩm thuộc trách nhiệm của factory cụ thể.
+**The core role of `AbstractFactory` is to declare a set of product creation methods as a unified contract.** The client knows the *abstract product types* it can request and how to call them; choosing the concrete class and constructing the products is the responsibility of the concrete factory.
 
-## 2. AbstractFactory công bố điều gì?
+## 2. What Does AbstractFactory Declare?
 
-Một `AbstractFactory` thường là interface hoặc abstract class khai báo **một phương thức tạo cho mỗi vai trò sản phẩm** cần được hỗ trợ:
+An `AbstractFactory` is typically an interface or abstract class that declares **one creation method for each product role** that needs to be supported:
 
 ```java
 interface Button {
@@ -32,34 +32,34 @@ interface UIFactory {
 }
 ```
 
-Trong hợp đồng trên:
+In the contract above:
 
-- `createButton()` công bố khả năng cung cấp một sản phẩm thuộc vai trò `Button`.
-- `createCheckbox()` công bố khả năng cung cấp một sản phẩm thuộc vai trò `Checkbox`.
-- Kiểu trả về là **interface sản phẩm trừu tượng**. Client không cần biết đối tượng thực tế là `WindowsButton` hay `MacButton`.
-- `UIFactory` chỉ xác định *các thao tác tạo mà mọi họ phải cung cấp*. Nó không quyết định trực tiếp constructor hoặc lớp triển khai nào được sử dụng.
+- `createButton()` declares the capability to provide a product belonging to the `Button` role.
+- `createCheckbox()` declares the capability to provide a product belonging to the `Checkbox` role.
+- The return type is an **abstract product interface**. The client does not need to know whether the actual object is `WindowsButton` or `MacButton`.
+- `UIFactory` only specifies *the creation operations that every family must provide*. It does not directly decide which constructor or implementation class is used.
 
-Có thể hiểu hợp đồng này như một **danh mục năng lực tạo sản phẩm**: các factory triển khai cùng một danh mục, nhưng mỗi factory cung cấp một họ sản phẩm cụ thể.
+You can think of this contract as a **catalog of product creation capabilities**: factories implement the same catalog, but each factory provides a specific product family.
 
-Điểm cần phân biệt: `Button` và `Checkbox` mô tả **hành vi của sản phẩm sau khi được tạo**; `UIFactory` mô tả **cách client yêu cầu các sản phẩm ấy**. Chúng là các loại trừu tượng với trách nhiệm khác nhau.
+A distinction to note: `Button` and `Checkbox` describe **the behavior of products after they are created**; `UIFactory` describes **how the client requests those products**. They are abstract types with different responsibilities.
 
-### Vì sao thường có nhiều phương thức tạo?
+### Why Are There Usually Multiple Creation Methods?
 
-Một họ sản phẩm có thể bao gồm nhiều vai trò phải vận hành nhất quán với nhau. Nếu chỉ công bố `createButton()`, client vẫn phải tự quyết định cách tạo `Checkbox`; trách nhiệm khởi tạo của họ sản phẩm chưa được gom vào một điểm. Khi `UIFactory` công bố cả hai phương thức, client có thể lấy các sản phẩm cần thiết từ **cùng một factory**.
+A product family can include multiple roles that must operate consistently together. If only `createButton()` were declared, the client would still have to decide how to create `Checkbox` itself; the responsibility of instantiating the product family would not yet be consolidated into one place. When `UIFactory` declares both methods, the client can obtain the necessary products from **the same factory**.
 
-Số lượng phương thức phụ thuộc vào số vai trò sản phẩm mà nghiệp vụ thực sự cần, không phụ thuộc vào số họ: với hai vai trò (`Button`, `Checkbox`) và ba họ (Windows, macOS, Linux), hợp đồng thường vẫn có **hai phương thức tạo**; ba concrete factory lần lượt triển khai chúng.
+The number of methods depends on the number of product roles the business logic actually needs, not on the number of families: with two roles (`Button`, `Checkbox`) and three families (Windows, macOS, Linux), the contract typically still has **two creation methods**; the three concrete factories implement them respectively.
 
-## 3. Vị trí trong cấu trúc và sự cộng tác
+## 3. Position in Structure and Collaboration
 
-Các thành phần tham gia:
+Participating components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| **AbstractFactory** (`UIFactory`) | Công bố các phương thức `createButton()`, `createCheckbox()`; quy định kiểu trả về trừu tượng. |
-| **ConcreteFactory** (`WindowsFactory`, `MacFactory`) | Hiện thực từng phương thức, lựa chọn và khởi tạo các sản phẩm thuộc cùng một họ. |
-| **AbstractProduct** (`Button`, `Checkbox`) | Công bố các thao tác mà client có thể thực hiện trên sản phẩm được trả về. |
-| **ConcreteProduct** (`WindowsButton`, `MacCheckbox`...) | Cung cấp hành vi thực tế của sản phẩm theo từng họ. |
-| **Client** (`CheckoutScreen`) | Giữ tham chiếu đến `UIFactory`, gọi các phương thức tạo và làm việc với `Button`, `Checkbox` thông qua interface. |
+| **AbstractFactory** (`UIFactory`) | Declares the `createButton()` and `createCheckbox()` methods; specifies abstract return types. |
+| **ConcreteFactory** (`WindowsFactory`, `MacFactory`) | Implements each method, selecting and instantiating products belonging to the same family. |
+| **AbstractProduct** (`Button`, `Checkbox`) | Declares the operations that the client can perform on the returned products. |
+| **ConcreteProduct** (`WindowsButton`, `MacCheckbox`...) | Provides the actual product behavior for each family. |
+| **Client** (`CheckoutScreen`) | Holds a reference to `UIFactory`, calls creation methods, and works with `Button` and `Checkbox` through their interfaces. |
 
 ```mermaid
 classDiagram
@@ -105,26 +105,26 @@ classDiagram
     CheckoutScreen ..> Checkbox : uses
 ```
 
-Mũi tên từ client đến `UIFactory` thể hiện **phụ thuộc vào hợp đồng**. Mũi tên `creates` thể hiện **trách nhiệm khởi tạo của concrete factory**. Client không cần phụ thuộc trực tiếp vào `WindowsButton`, `MacCheckbox` hoặc constructor của chúng.
+The arrow from the client to `UIFactory` represents **dependency on the contract**. The `creates` arrows represent **the instantiation responsibility of the concrete factory**. The client does not need to depend directly on `WindowsButton`, `MacCheckbox`, or their constructors.
 
-Một trình tự cộng tác điển hình:
+A typical collaboration sequence:
 
-1. Mã cấu hình/khởi động chọn một concrete factory, chẳng hạn `WindowsFactory`, rồi cung cấp đối tượng đó cho `CheckoutScreen` dưới kiểu `UIFactory`.
-2. `CheckoutScreen` gọi `factory.createButton()` và `factory.createCheckbox()` thông qua hợp đồng.
-3. `WindowsFactory` tạo `WindowsButton` và `WindowsCheckbox`, sau đó trả chúng về dưới kiểu `Button` và `Checkbox`.
-4. `CheckoutScreen` dùng các thao tác trên `Button`/`Checkbox`; không phải kiểm tra sản phẩm thuộc nền tảng nào.
+1. Configuration/startup code selects a concrete factory, such as `WindowsFactory`, and provides that object to `CheckoutScreen` as type `UIFactory`.
+2. `CheckoutScreen` calls `factory.createButton()` and `factory.createCheckbox()` through the contract.
+3. `WindowsFactory` creates `WindowsButton` and `WindowsCheckbox`, then returns them as `Button` and `Checkbox`.
+4. `CheckoutScreen` uses the operations on `Button`/`Checkbox`; it does not have to check which platform the products belong to.
 
-Như vậy, **quyết định chọn họ sản phẩm** được đặt bên ngoài đoạn mã sử dụng các sản phẩm. Factory đóng vai trò cầu nối giữa **yêu cầu trừu tượng** của client và **đối tượng cụ thể** được tạo.
+Thus, **the decision of which product family to choose** is placed outside the code that uses the products. The factory acts as a bridge between the client's **abstract request** and the **concrete objects** created.
 
-## 4. Ví dụ Java hoàn chỉnh
+## 4. Complete Java Example
 
-Đoạn mã dưới đây minh họa hợp đồng công bố phương thức tạo và cách client dùng một họ sản phẩm thống nhất. Các phương thức `render()` trả về chuỗi để dễ chạy thử; trong ứng dụng thực, chúng có thể vẽ thành phần giao diện hoặc gọi API UI.
+The code below illustrates the contract that declares creation methods and how the client uses a consistent product family. The `render()` methods return strings to make it easy to run and test; in a real application, they could draw UI components or call UI APIs.
 
 ```java
-// Lưu thành AbstractFactoryDemo.java
+// Save as AbstractFactoryDemo.java
 public class AbstractFactoryDemo {
 
-    // AbstractProduct: hành vi mà client sử dụng
+    // AbstractProduct: behavior that the client uses
     interface Button {
         String render();
     }
@@ -133,13 +133,13 @@ public class AbstractFactoryDemo {
         String render();
     }
 
-    // AbstractFactory: danh mục phương thức tạo sản phẩm
+    // AbstractFactory: catalog of product creation methods
     interface UIFactory {
         Button createButton();
         Checkbox createCheckbox();
     }
 
-    // ConcreteProduct của họ Windows
+    // ConcreteProducts of the Windows family
     static class WindowsButton implements Button {
         @Override
         public String render() {
@@ -154,7 +154,7 @@ public class AbstractFactoryDemo {
         }
     }
 
-    // ConcreteProduct của họ macOS
+    // ConcreteProducts of the macOS family
     static class MacButton implements Button {
         @Override
         public String render() {
@@ -169,7 +169,7 @@ public class AbstractFactoryDemo {
         }
     }
 
-    // Mỗi ConcreteFactory hiện thực toàn bộ hợp đồng
+    // Each ConcreteFactory implements the entire contract
     static class WindowsFactory implements UIFactory {
         @Override
         public Button createButton() {
@@ -194,7 +194,7 @@ public class AbstractFactoryDemo {
         }
     }
 
-    // Client chỉ phụ thuộc vào interface
+    // Client depends only on interfaces
     static class CheckoutScreen {
         private final Button payButton;
         private final Checkbox agreeCheckbox;
@@ -214,14 +214,14 @@ public class AbstractFactoryDemo {
         UIFactory factory = new WindowsFactory();
         new CheckoutScreen(factory).render();
 
-        // Chỉ thay factory được cấp cho client:
+        // Only replace the factory passed to the client:
         UIFactory anotherFactory = new MacFactory();
         new CheckoutScreen(anotherFactory).render();
     }
 }
 ```
 
-Chạy bằng `javac AbstractFactoryDemo.java` rồi `java AbstractFactoryDemo`. Kết quả:
+Run with `javac AbstractFactoryDemo.java` then `java AbstractFactoryDemo`. Output:
 
 ```text
 Windows button
@@ -230,32 +230,32 @@ Mac button
 Mac checkbox
 ```
 
-Quan sát hai điểm:
+Observe two points:
 
-- Constructor `CheckoutScreen(UIFactory factory)` không hề có tham số `isWindows`, nhánh `switch` theo hệ điều hành, hay lệnh `new` cho các lớp sản phẩm cụ thể.
-- Khi nhận `WindowsFactory`, cả hai lời gọi tạo đều trả về sản phẩm Windows; khi nhận `MacFactory`, cả hai lời gọi tạo đều trả về sản phẩm macOS. **Client giữ nguyên**, chỉ factory được cấp vào thay đổi.
+- The constructor `CheckoutScreen(UIFactory factory)` has no `isWindows` parameter, `switch` branch by OS, or `new` calls for concrete product classes.
+- When given `WindowsFactory`, both creation calls return Windows products; when given `MacFactory`, both creation calls return macOS products. **The client remains unchanged**; only the factory supplied to it changes.
 
-Ở đây, `UIFactory` là nơi **công bố phương thức**, `WindowsFactory`/`MacFactory` là nơi **hiện thực việc tạo**, còn `CheckoutScreen` là nơi **tiêu thụ kết quả**.
+Here, `UIFactory` is where **the methods are declared**, `WindowsFactory`/`MacFactory` is where **creation is implemented**, and `CheckoutScreen` is where **the results are consumed**.
 
-## 5. Những quy tắc thiết kế hợp đồng phương thức tạo
+## 5. Design Rules for Creation Method Contracts
 
-### 5.1. Đặt phương thức theo vai trò sản phẩm, kiểu trả về theo trừu tượng
+### 5.1. Name Methods by Product Role, Return Types by Abstraction
 
-Ưu tiên `createButton(): Button` hơn `createWindowsButton(): WindowsButton` trong `UIFactory`. Cách thứ hai khiến hợp đồng chung bị gắn chặt với một họ cụ thể và làm client phải biết nền tảng, đi ngược mục đích của pattern.
+Prefer `createButton(): Button` over `createWindowsButton(): WindowsButton` in `UIFactory`. The latter tightly couples the shared contract to a specific family and forces the client to know the platform, going against the purpose of the pattern.
 
-Tên phương thức nên thể hiện rõ sản phẩm mà client yêu cầu (`createButton`, `createCheckbox`, `createConnection`, `createTransaction`...), còn đối tượng thực tế do concrete factory quyết định.
+Method names should clearly indicate the product the client requests (`createButton`, `createCheckbox`, `createConnection`, `createTransaction`...), while the actual object is decided by the concrete factory.
 
-### 5.2. Mọi concrete factory phải đáp ứng cùng danh mục phương thức
+### 5.2. Every Concrete Factory Must Fulfill the Same Method Catalog
 
-Nếu hợp đồng khai báo hai phương thức thì mỗi concrete factory phải triển khai cả hai. Điều này giúp client có thể thay `WindowsFactory` bằng `MacFactory` mà không phải thay danh sách lời gọi tạo sản phẩm.
+If the contract declares two methods, each concrete factory must implement both. This allows the client to swap `WindowsFactory` for `MacFactory` without changing the list of product creation calls.
 
-Một dấu hiệu thiết kế thiếu nhất quán là concrete factory chỉ hỗ trợ một vài phương thức rồi ném `UnsupportedOperationException` cho phần còn lại. Khi đó, hai factory **không còn thay thế được cho nhau** trong mọi ngữ cảnh mà hợp đồng đã hứa hẹn; cần xem lại ranh giới họ sản phẩm và phạm vi interface.
+A sign of inconsistent design is a concrete factory that only supports a few methods and throws `UnsupportedOperationException` for the rest. In that case, the two factories **can no longer be substituted for one another** in every context promised by the contract; the product family boundaries and interface scope should be reviewed.
 
-### 5.3. Factory cụ thể chịu trách nhiệm tính nhất quán của họ
+### 5.3. Concrete Factories Are Responsible for Family Consistency
 
-Hợp đồng `UIFactory` chỉ khai báo kiểu trả về. Hệ thống kiểu Java đảm bảo `createButton()` trả về một `Button`, **không tự chứng minh** rằng mọi sản phẩm do cùng factory tạo ra thuộc một họ tương thích. Đó là quy ước thiết kế được thực thi bởi concrete factory, chẳng hạn `WindowsFactory` phải tạo cả `WindowsButton` lẫn `WindowsCheckbox`.
+The `UIFactory` contract only declares the return types. Java's type system guarantees that `createButton()` returns a `Button`, **it does not automatically prove** that every product created by the same factory belongs to a compatible family. That is a design convention enforced by the concrete factory—for instance, `WindowsFactory` must create both `WindowsButton` and `WindowsCheckbox`.
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ```java
 class BrokenWindowsFactory implements UIFactory {
@@ -264,35 +264,35 @@ class BrokenWindowsFactory implements UIFactory {
     }
 
     public Checkbox createCheckbox() {
-        return new MacCheckbox(); // Trộn hai họ, dù vẫn hợp lệ về kiểu Java
+        return new MacCheckbox(); // Mixes two families, even though it is valid in Java types
     }
 }
 ```
 
-Do đó, khi thêm hoặc bảo trì concrete factory, cần kiểm tra **toàn bộ tập sản phẩm mà nó tạo**, không chỉ từng phương thức riêng lẻ.
+Therefore, when adding or maintaining a concrete factory, check **the entire set of products it creates**, not just each method in isolation.
 
-### 5.4. “Tạo” là trách nhiệm cung cấp sản phẩm, không bắt buộc luôn gọi `new`
+### 5.4. "Creating" Means Supplying a Product, Not Necessarily Calling `new` Every Time
 
-Ví dụ đơn giản dùng constructor, nhưng một concrete factory cũng có thể cấu hình đối tượng, lấy từ cache, dùng object pool hoặc ủy quyền cho thành phần tạo khác. Hợp đồng có thể chỉ hứa rằng client nhận được một sản phẩm phù hợp. Có tạo đối tượng mới ở mỗi lần gọi hay không là một phần ngữ nghĩa vòng đời cần được làm rõ nếu client phụ thuộc vào điều đó.
+Simple examples use constructors, but a concrete factory can also configure objects, retrieve from a cache, use an object pool, or delegate to another creation component. The contract may simply promise that the client receives an appropriate product. Whether a new object is created on every call is part of lifecycle semantics that should be clarified if the client depends on it.
 
-### 5.5. Hiểu chi phí khi mở rộng hợp đồng
+### 5.5. Understand the Cost of Extending the Contract
 
-- **Thêm họ sản phẩm** (chẳng hạn `LinuxFactory`): tạo các concrete product Linux và triển khai lại những phương thức đã công bố; mã `CheckoutScreen` thường không đổi.
-- **Thêm vai trò sản phẩm** (chẳng hạn `Slider`): phải bổ sung `createSlider()` vào `UIFactory` và cập nhật *mọi* concrete factory. Vì vậy, Abstract Factory phù hợp hơn khi danh mục vai trò sản phẩm tương đối ổn định.
+- **Adding a product family** (such as `LinuxFactory`): create the Linux concrete products and implement the already-declared methods; `CheckoutScreen` code usually does not change.
+- **Adding a product role** (such as `Slider`): you must add `createSlider()` to `UIFactory` and update *every* concrete factory. Therefore, Abstract Factory is better suited when the list of product roles is relatively stable.
 
-## 6. Phân biệt các hợp đồng dễ nhầm
+## 6. Distinguishing Easily Confused Contracts
 
-| Cách thiết kế | Client biết gì? | Hệ quả |
+| Design Approach | What Does the Client Know? | Consequence |
 | --- | --- | --- |
-| Client gọi trực tiếp `new WindowsButton()` | Biết lớp sản phẩm cụ thể | Client bị gắn với họ Windows. |
-| Một phương thức `create(type)` nhận chuỗi bất kỳ và trả `Object` | Biết mã loại sản phẩm, có thể phải ép kiểu | Mất một phần tính rõ ràng và an toàn kiểu của từng vai trò. |
-| `UIFactory` công bố `createButton(): Button` và `createCheckbox(): Checkbox` | Biết vai trò sản phẩm và kiểu trả về | Client có thể yêu cầu cả họ qua một hợp đồng ổn định. |
+| Client calls `new WindowsButton()` directly | Knows the concrete product class | Client is coupled to the Windows family. |
+| A single `create(type)` method taking an arbitrary string and returning `Object` | Knows product type codes, may need type casting | Loses some clarity and type safety for each role. |
+| `UIFactory` declares `createButton(): Button` and `createCheckbox(): Checkbox` | Knows product roles and return types | Client can request an entire family through one stable contract. |
 
-**Abstract Factory khác với Factory Method ở trọng tâm cấu trúc:** Abstract Factory biểu diễn một *hợp đồng cung cấp một họ sản phẩm liên quan*, thường có nhiều phương thức tạo; Factory Method tập trung vào *một thao tác tạo có thể được lớp con ghi đè*. Một concrete factory vẫn có thể sử dụng các kỹ thuật của Factory Method bên trong.
+**Abstract Factory differs from Factory Method in structural focus:** Abstract Factory represents a *contract for providing a family of related products*, usually with multiple creation methods; Factory Method focuses on *a single creation operation that can be overridden by subclasses*. A concrete factory can still use Factory Method techniques internally.
 
-## 7. Khi đọc thiết kế, hãy tự kiểm tra
+## 7. Self-Check When Reading a Design
 
-Giả sử một nhóm đang xây dựng công cụ xuất báo cáo với hai vai trò `ReportHeader` và `ReportBody`, cần hỗ trợ họ PDF và HTML. Một thiết kế theo Abstract Factory có thể công bố:
+Suppose a team is building a report export tool with two roles, `ReportHeader` and `ReportBody`, needing support for PDF and HTML families. An Abstract Factory design might declare:
 
 ```java
 interface ReportFactory {
@@ -301,16 +301,16 @@ interface ReportFactory {
 }
 ```
 
-`PdfReportFactory` và `HtmlReportFactory` lần lượt hiện thực cả hai phương thức. Mã tạo báo cáo nhận `ReportFactory`, tạo header/body rồi ghép chúng thông qua các interface sản phẩm.
+`PdfReportFactory` and `HtmlReportFactory` each implement both methods. The report generation code receives `ReportFactory`, creates the header/body, and assembles them through the product interfaces.
 
-Khi đánh giá thiết kế đó, hãy trả lời ba câu hỏi:
+When evaluating that design, answer three questions:
 
-1. **Client cần những vai trò nào?** Mỗi vai trò cần thiết đã có phương thức tạo và kiểu trả về trừu tượng phù hợp chưa?
-2. **Ai quyết định lớp cụ thể?** Các lệnh khởi tạo `PdfHeader`/`HtmlBody` có còn rải rác trong client không?
-3. **Ai bảo đảm một họ nhất quán?** Mỗi concrete factory có cung cấp đủ các vai trò thuộc đúng biến thể của mình không?
+1. **Which roles does the client need?** Does each required role have an appropriate creation method and abstract return type?
+2. **Who decides the concrete classes?** Are `PdfHeader`/`HtmlBody` instantiation calls still scattered inside the client?
+3. **Who ensures a consistent family?** Does each concrete factory supply all roles belonging to its own variant?
 
-Nếu các câu trả lời lần lượt là **hợp đồng AbstractFactory**, **concrete factory** và **concrete factory**, ranh giới trách nhiệm đang rõ ràng.
+If the answers are **the AbstractFactory contract**, **the concrete factory**, and **the concrete factory** respectively, the boundaries of responsibility are clear.
 
-## Ghi nhớ
+## Key Takeaways
 
-`AbstractFactory` công bố **những phương thức tạo sản phẩm mà client được phép gọi**, với **kiểu trả về là AbstractProduct**. `ConcreteFactory` triển khai những phương thức đó để cung cấp **một họ ConcreteProduct tương thích**. Nhờ vậy, client làm việc thông qua interface và có thể thay họ sản phẩm bằng cách nhận một factory khác, trong khi logic tiêu thụ sản phẩm không phụ thuộc vào lớp triển khai.
+`AbstractFactory` declares **the product creation methods that the client is allowed to call**, with **return types being AbstractProduct**. `ConcreteFactory` implements those methods to provide **a compatible family of ConcreteProducts**. As a result, the client works through interfaces and can switch product families by receiving a different factory, while the product-consuming logic does not depend on implementation classes.

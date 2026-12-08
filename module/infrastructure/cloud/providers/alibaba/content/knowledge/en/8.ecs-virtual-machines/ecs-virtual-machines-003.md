@@ -1,112 +1,112 @@
-# Lựa chọn image công khai, image tùy chỉnh và image dùng chung trong Alibaba Cloud ECS
+# Choosing Public, Custom, and Shared Images in Alibaba Cloud ECS
 
-## 1. Bài toán và mục tiêu học tập
+## 1. Problem Statement and Learning Objectives
 
-Một đội phát triển cần triển khai ứng dụng Orders trên Alibaba Cloud. Ở môi trường thử nghiệm, một máy ECS khởi tạo bằng Ubuntu mới nhất có thể đủ. Khi chuyển lên Production, doanh nghiệp muốn hàng chục máy có cùng hệ điều hành, agent giám sát, cấu hình bảo mật, phiên bản runtime và khả năng khôi phục. Đội khác lại cần sử dụng đúng cấu hình hệ thống đã được nhóm Platform kiểm duyệt nhưng triển khai trong **tài khoản Alibaba Cloud riêng**.
+A development team needs to deploy the Orders application on Alibaba Cloud. In a test environment, an ECS machine initialized with the latest Ubuntu may be enough. When moving to Production, the organization wants dozens of machines with the same operating system, monitoring agents, security configuration, runtime version, and recoverability. Another team needs to use the exact system configuration approved by the Platform team while deploying inside a **separate Alibaba Cloud account**.
 
-Ba nhu cầu này dẫn đến ba kiểu **ECS image** thường gặp:
+These three needs lead to three common types of **ECS images**:
 
-- **Public image (image công khai):** image hệ điều hành do Alibaba Cloud cung cấp, phù hợp khi cần hệ điều hành tin cậy để bắt đầu cấu hình.
-- **Custom image (image tùy chỉnh):** image do tổ chức tạo hoặc nhập, dùng để tái tạo môi trường đã được chuẩn hóa.
-- **Shared image (image dùng chung):** custom image từ tài khoản Alibaba Cloud khác được chia sẻ cho tài khoản của mình; thích hợp phân phối image chuẩn giữa các tài khoản.
+- **Public image:** an operating system image provided by Alibaba Cloud, suitable when you need a trusted OS to begin configuration.
+- **Custom image:** an image created or imported by the organization, used to reproduce a standardized environment.
+- **Shared image:** a custom image from another Alibaba Cloud account shared with your account; suited for distributing standard images across accounts.
 
-Trong chương **Máy chủ ảo ECS** của module **CLOUD_PROVIDERS_ALIBABA**, lựa chọn image là bước nền cho việc vận hành ECS cùng VPC, OSS, RAM, database, container, serverless và hệ thống sự kiện. Một image phù hợp giúp tạo máy nhanh, đồng nhất và giảm lỗi cấu hình, nhưng vẫn cần quản lý cập nhật OS, phân quyền, bảo vệ dữ liệu, giám sát và chi phí.
+In the **ECS Virtual Machines** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, image selection is the foundation for operating ECS alongside VPC, OSS, RAM, databases, containers, serverless, and event systems. A suitable image enables fast, consistent provisioning and reduces configuration drift, yet still requires managing OS updates, access permissions, data protection, monitoring, and costs.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt nguồn gốc, quyền sở hữu, trách nhiệm hỗ trợ, giới hạn và chi phí của public, custom và shared image.
-2. Chọn image dựa trên hệ điều hành, vòng đời hỗ trợ, kiến trúc CPU, boot mode, driver, Region, disk, bản quyền và yêu cầu bảo mật.
-3. Xây dựng quy trình tạo **golden image** từ ECS chuẩn, loại bỏ thông tin nhạy cảm, kiểm tra và quản lý phiên bản.
-4. Chia sẻ image an toàn giữa các tài khoản, hiểu quan hệ giữa quyền chia sẻ và thao tác sao chép sang Region khác.
-5. Kiểm thử image bằng ECS mới trước khi đưa vào Auto Scaling hoặc hệ thống Production.
-6. Thiết kế cách cập nhật, thu hồi, rollback và theo dõi chi phí image/snapshot qua nhiều môi trường.
+1. Distinguish the origin, ownership, support responsibility, limits, and costs of public, custom, and shared images.
+2. Select an image based on operating system, support lifecycle, CPU architecture, boot mode, drivers, Region, disk, licensing, and security requirements.
+3. Build a process to create a **golden image** from a standard ECS, scrub sensitive information, validate, and manage versions.
+4. Share images securely between accounts, understanding the relationship between share permissions and copying to another Region.
+5. Test images using a fresh ECS before introducing them into Auto Scaling or Production systems.
+6. Design update, deprecation, rollback, and image/snapshot cost tracking processes across multiple environments.
 
-## 2. ECS image là gì, chứa gì và không chứa gì?
+## 2. What Is an ECS Image, What Does It Contain, and What Does It Exclude?
 
-**Image** là mẫu khởi tạo hệ điều hành và trạng thái đĩa cho ECS. Khi tạo ECS, dịch vụ dùng image được chọn để dựng system disk và các data disk có trong image theo cấu hình hỗ trợ. Image có thể bao gồm OS, package, thư viện, ứng dụng, cấu hình và dữ liệu trên các đĩa được lấy làm nguồn.
+An **image** is a template for initializing the operating system and disk state of an ECS. When creating an ECS, the service uses the selected image to build the system disk and any data disks included in the image under supported configurations. An image can contain the OS, packages, libraries, applications, configurations, and data on the source disks.
 
 ```text
-Image được chọn
+Selected Image
   |
-  +-- Hệ điều hành / kernel / driver
-  +-- Nội dung system disk
-  +-- Data disk snapshot (nếu image có kèm)
-  +-- Runtime / package / agent đã cài
-  +-- Cấu hình và file có trong ảnh đĩa
+  +-- Operating system / kernel / drivers
+  +-- System disk contents
+  +-- Data disk snapshots (if included in the image)
+  +-- Pre-installed runtime / packages / agents
+  +-- Configurations and files present in the disk image
   |
   v
-Tạo ECS mới trong một Region
+Create a New ECS in a Region
   |
-  +-- Instance ID mới
-  +-- VPC / vSwitch / private IP theo lần tạo mới
-  +-- Security Group / RAM Role / key pair theo cấu hình tạo ECS
-  +-- System disk / data disk từ image
+  +-- New Instance ID
+  +-- VPC / vSwitch / private IP per the new creation
+  +-- Security Group / RAM Role / key pair per ECS creation config
+  +-- System disk / data disks from the image
 ```
 
-Image **không phải bản sao hoàn chỉnh của tài nguyên cloud xung quanh ECS**. Việc tạo ECS từ image không tự sao chép VPC, vSwitch, security group, public IP/EIP, RAM Role, DNS record, ALB target, quy tắc Auto Scaling hay cấu hình RDS/OSS. Máy mới thường có instance ID, network interface và địa chỉ IP mới. Các bí mật, token hoặc tên máy cố định nằm trong filesystem của image **có thể bị sao chép** nếu không được làm sạch.
+An image **is not a complete copy of the cloud resources surrounding an ECS**. Creating an ECS from an image does not automatically copy the VPC, vSwitch, security group, public IP/EIP, RAM Role, DNS records, ALB targets, Auto Scaling rules, or RDS/OSS configurations. The new machine typically receives a new instance ID, network interface, and IP address. Secrets, tokens, or fixed hostnames sitting inside the image filesystem **may be copied** if not cleaned beforehand.
 
-### 2.1. Image khác snapshot và backup ra sao?
+### 2.1. How Does an Image Differ from a Snapshot and a Backup?
 
-| Khái niệm | Vai trò | Dùng khi |
+| Concept | Role | When to Use |
 | --- | --- | --- |
-| **ECS image** | Mẫu boot để tạo ECS mới, có thông tin OS và snapshot liên quan | Nhân bản môi trường hoặc khởi tạo máy theo chuẩn |
-| **Disk snapshot** | Bản chụp dữ liệu đĩa tại một thời điểm | Khôi phục đĩa hoặc làm nguồn tạo image |
-| **Backup ứng dụng/database** | Dữ liệu nghiệp vụ, log giao dịch, backup nhất quán | Khôi phục đúng dữ liệu và mục tiêu RPO/RTO |
-| **Infrastructure as Code** | Mô tả tài nguyên cloud, mạng, quyền, ECS, ALB | Tái tạo hạ tầng xung quanh image |
-| **User data/cloud-init** | Tùy biến máy lúc khởi động theo từng môi trường | Nạp thông số, đăng ký agent, cấu hình hostname hoặc service |
+| **ECS image** | Boot template for creating new ECS instances, containing OS information and associated snapshots | Cloning environments or provisioning standardized machines |
+| **Disk snapshot** | Point-in-time capture of disk data | Restoring a disk or serving as the source to create an image |
+| **Application/database backup** | Business data, transaction logs, consistent backups | Recovering accurate data and meeting RPO/RTO targets |
+| **Infrastructure as Code** | Declarative definition of cloud resources, networking, permissions, ECS, ALB | Recreating the infrastructure surrounding the image |
+| **User data/cloud-init** | Customizing a machine at boot time per environment | Injecting parameters, registering agents, configuring hostnames or services |
 
-Image lưu snapshot của đĩa liên quan, nhưng **không thay thế backup database đang chạy**. Chụp image từ ECS có DB đang ghi dữ liệu có thể chỉ đạt tính nhất quán ở mức đĩa theo thời điểm và không bảo đảm khôi phục giao dịch ở mức ứng dụng. Với workload lưu trạng thái, phải xác định cơ chế quiesce/stop, backup và phục hồi riêng.
+An image stores snapshots of associated disks, but **does not replace a backup of a running database**. Capturing an image from an ECS with an actively writing DB may only achieve point-in-time disk-level consistency and does not guarantee application-level transaction recovery. For stateful workloads, separate quiesce/stop, backup, and recovery mechanisms must be defined.
 
-## 3. So sánh ba loại image chính
+## 3. Comparing the Three Main Image Types
 
-| Tiêu chí | Public image | Custom image | Shared image |
+| Criterion | Public Image | Custom Image | Shared Image |
 | --- | --- | --- | --- |
-| Nguồn gốc | Alibaba Cloud phát hành các bản OS được cung cấp chính thức | Tài khoản của mình tạo từ ECS/snapshot, import từ nguồn ngoài hoặc quy trình image build | Một tài khoản Alibaba Cloud khác chia sẻ custom image |
-| Mục đích | Khởi tạo OS sạch để cài ứng dụng | Chuẩn hóa OS, phần mềm, cấu hình và tái sử dụng | Dùng chung baseline giữa tài khoản/đơn vị |
-| Quyền quản lý nội dung | Người dùng không sửa bản public image gốc | Chủ sở hữu quản lý phiên bản, chia sẻ, copy, xóa theo quyền | Bên nhận không thể sửa/xóa image gốc của chủ sở hữu |
-| Phân phối theo Region | Chọn image public có sẵn trong Region | Image tạo ra ở một Region; muốn dùng nơi khác phải copy | Chia sẻ trực tiếp cho tài khoản trong cùng Region; cross-Region cần bước copy |
-| Cập nhật | Alibaba Cloud có thể phát hành bản OS public image mới | Chủ sở hữu xây dựng và phát hành phiên bản mới | Chủ sở hữu cập nhật và phân phối; bên nhận phải biết version mình dùng |
-| Bảo mật | Nguồn public chính thức và kiểm tra OS, nhưng chủ máy vẫn phải vá OS | Phụ thuộc quá trình build, hardening, scan, làm sạch secret | Phải thẩm định nguồn, nội dung và người chia sẻ |
-| Hỗ trợ | Tùy OS/vendor/vòng đời hỗ trợ; Alibaba Cloud Linux có hỗ trợ trực tiếp | Tùy nguồn OS và software được cài; custom image không làm tăng phạm vi hỗ trợ mặc định | Alibaba Cloud không bảo đảm tính toàn vẹn/bảo mật của shared image; bên nhận cần làm việc với chủ image |
-| Chi phí | ECS, disk, network và có thể có phí license OS | Snapshot lưu trữ, phí license kế thừa nếu image từ bản thương mại và chi phí máy build | Chia sẻ thường không tính phí, nhưng ECS dùng image trả phí vẫn chịu phí sử dụng image/license |
-| Trường hợp điển hình | Lab, proof of concept, server có cấu hình đơn giản | Golden image Production, Auto Scaling, môi trường thống nhất | Platform account cấp image chuẩn cho Dev và Prod accounts |
+| Origin | Official OS distributions released by Alibaba Cloud | Created by your own account from an ECS/snapshot, imported externally, or built via an image pipeline | A custom image shared by another Alibaba Cloud account |
+| Purpose | Initialize a clean OS to install applications | Standardize OS, software, configurations, and reuse | Share a common baseline across accounts/units |
+| Content management rights | Users do not modify the original public image | Owner manages versions, sharing, copying, and deletion per permissions | Recipients cannot modify/delete the owner's original image |
+| Regional distribution | Choose an available public image in the Region | Created in one Region; must be copied to use elsewhere | Shared directly to accounts in the same Region; cross-Region requires a copy step |
+| Updates | Alibaba Cloud may release new public OS image versions | Owner builds and releases new versions | Owner updates and distributes; recipients must track which version they use |
+| Security | Official public source with OS checks, though server owners must still patch the OS | Depends on build process, hardening, scanning, and secret scrubbing | Must vet the source, contents, and sharer |
+| Support | Depends on OS/vendor/support lifecycle; Alibaba Cloud Linux has direct support | Depends on OS source and installed software; custom images do not expand default support scope | Alibaba Cloud does not guarantee the integrity/security of shared images; recipients coordinate with the image owner |
+| Cost | ECS, disk, network, and possible OS license fees | Snapshot storage, inherited license fees if based on commercial OS, and build host costs | Sharing itself usually incurs no fee, though ECS instances using paid images still incur image/license fees |
+| Typical use case | Labs, proof of concept, simply configured servers | Production golden images, Auto Scaling, uniform environments | Platform account providing standard images to Dev and Prod accounts |
 
-**Không nhầm với hai loại khác:** ECS còn có **Marketplace image** do Alibaba Cloud hoặc nhà cung cấp phần mềm phát hành kèm ứng dụng/license, và **Community image** do cộng đồng công bố. Hai loại đó có chuỗi cung ứng, quyền sử dụng, điều khoản và rủi ro riêng; chúng không phải là ba lựa chọn chính của bài này. Image **Public** chính thức của ECS cũng khác image *Community* được công bố rộng rãi.
+**Do not confuse with two other types:** ECS also offers **Marketplace images** published by Alibaba Cloud or software vendors with bundled apps/licenses, and **Community images** published by the community. Those two have distinct supply chains, usage rights, terms, and risks; they are not the three primary choices in this lesson. Official ECS **Public** images also differ from broadly published *Community* images.
 
-## 4. Khi nào chọn public image?
+## 4. When to Choose a Public Image?
 
-### 4.1. Đặc điểm và ví dụ
+### 4.1. Characteristics and Examples
 
-Public image do Alibaba Cloud công bố cho ECS, gồm **Alibaba Cloud Linux**, các bản Linux phổ biến và Windows Server; danh mục khả dụng phụ thuộc Region, kiến trúc máy và vòng đời OS. Public image phù hợp khi cần hệ điều hành mới, cài đặt phần mềm ở bước provisioning hoặc muốn tuân theo baseline upstream gần nhất.
+Public images are published by Alibaba Cloud for ECS, including **Alibaba Cloud Linux**, popular Linux distributions, and Windows Server; the available catalog depends on the Region, instance architecture, and OS lifecycle. Public images are appropriate when you need a fresh operating system, install software during provisioning, or want to follow the closest upstream baseline.
 
-Ví dụ:
+Examples:
 
-- Nhóm Java chọn public image **Alibaba Cloud Linux** được hỗ trợ, sau đó cài JDK, agent monitoring và ứng dụng bằng automation.
-- Nhóm .NET Framework trên Windows chọn Windows Server public image phù hợp với ứng dụng và license.
-- Đội thử nghiệm Linux cần Ubuntu hoặc Debian bản còn hỗ trợ, chọn bản có sẵn trong Region thay vì bắt đầu bằng một image tùy chỉnh đã cũ.
+- A Java team selects a supported **Alibaba Cloud Linux** public image, then installs the JDK, monitoring agents, and the application via automation.
+- A .NET Framework team on Windows chooses a Windows Server public image matching their application and licensing.
+- A Linux testing team needing a supported Ubuntu or Debian release picks an available version in the Region instead of starting from an outdated custom image.
 
-**Public image không mặc định miễn phí.** Theo quy tắc tính phí của ECS, một số hệ điều hành thương mại như Windows Server, Red Hat Enterprise Linux và SUSE Linux Enterprise Server có phí license tùy Region và bản phát hành. Tổng phí ECS còn phụ thuộc loại instance, EBS/cloud disk, Internet traffic và các tài nguyên xung quanh.
+**Public images are not free by default.** Under ECS billing rules, some commercial operating systems such as Windows Server, Red Hat Enterprise Linux, and SUSE Linux Enterprise Server carry license fees depending on the Region and edition. Total ECS cost also depends on instance type, EBS/cloud disk, Internet traffic, and surrounding resources.
 
-### 4.2. Những điều phải kiểm tra
+### 4.2. Things to Verify
 
-1. **Vòng đời hệ điều hành:** OS còn nhận bản vá, kernel và driver được hỗ trợ không? Tránh bản đã **End of Life (EOL)** khi không có kế hoạch xử lý rủi ro.
-2. **Tương thích ứng dụng:** JDK/.NET, libc, package manager, agent backup/monitoring, yêu cầu kernel và thư viện.
-3. **Tương thích phần cứng ảo:** x86_64 so với ARM/Yitian, AMD/Intel, instance generation, UEFI/BIOS và yêu cầu NVMe của instance type.
-4. **Đặc tính vận hành:** cloud-init, init/service manager, guest agents, SSH/RDP, cấu hình timezone và chứng chỉ hệ thống.
-5. **Bản quyền và hỗ trợ:** OS thương mại có cách tính license và kênh hỗ trợ nào, image nào còn được nhà cung cấp bảo trì.
-6. **Image version:** image public có thể được Alibaba Cloud cập nhật; cần pin Image ID/version đã kiểm thử trong Production để tránh thay OS không chủ ý khi tái tạo máy.
+1. **Operating system lifecycle:** Does the OS still receive security patches, kernel updates, and supported drivers? Avoid **End of Life (EOL)** releases without a risk mitigation plan.
+2. **Application compatibility:** JDK/.NET, libc, package manager, backup/monitoring agents, kernel requirements, and libraries.
+3. **Virtual hardware compatibility:** x86_64 vs. ARM/YiTian, AMD/Intel, instance generation, UEFI/BIOS, and instance type NVMe requirements.
+4. **Operational characteristics:** cloud-init, init/service manager, guest agents, SSH/RDP, timezone configuration, and system certificates.
+5. **Licensing and support:** How commercial OS licensing and support channels work, and which images remain vendor-maintained.
+6. **Image version:** public images may be updated by Alibaba Cloud; pin a tested Image ID/version in Production to prevent unintended OS changes when recreating instances.
 
-Không chọn OS chỉ theo tên. Chẳng hạn một public image phù hợp với instance x86 có thể không chạy trên instance ARM; một máy yêu cầu UEFI/NVMe có thể không liệt kê image cũ không đáp ứng boot mode/driver. Khi không tìm thấy image trong bước tạo ECS, hãy kiểm tra **Region và instance type** trước khi kết luận image đã bị xóa.
+Do not pick an OS by name alone. For instance, a public image suitable for x86 instances may not boot on ARM instances; a machine requiring UEFI/NVMe may hide older images lacking the required boot mode/drivers. If an image does not appear during ECS creation, check the **Region and instance type** before assuming the image was deleted.
 
-### 4.3. Trách nhiệm cập nhật của người sử dụng
+### 4.3. User Responsibility for Updates
 
-Việc Alibaba Cloud phát hành public image mới **không tự cập nhật** các ECS đang chạy từ image cũ. Người vận hành phải xây dựng quy trình quản lý bản vá, kiểm soát cấu hình, quyền RAM, Security Group, logging và backup. Image công khai là điểm khởi đầu có nguồn gốc đáng tin cậy; hệ thống Production vẫn cần hardening và giám sát.
+Alibaba Cloud releasing a new public image **does not automatically update** running ECS instances created from an older image. Operators must establish patch management, configuration control, RAM permissions, Security Groups, logging, and backup workflows. A public image is a trusted starting point; Production systems still require hardening and monitoring.
 
-## 5. Khi nào chọn custom image?
+## 5. When to Choose a Custom Image?
 
-**Custom image** phù hợp khi cần nhiều ECS có cùng trạng thái OS và phần mềm, giảm thời gian cấu hình lúc boot hoặc kiểm soát chính xác baseline vận hành.
+A **Custom image** is appropriate when multiple ECS instances need identical OS and software state, faster boot-time setup, or strict control over the operational baseline.
 
-Ví dụ các lớp cấu hình một golden image:
+Example configuration layers of a golden image:
 
 ```text
 Public Image (OS baseline)
@@ -127,78 +127,78 @@ Custom Image: orders-base-v2026-11-29
           +-- Cross-region copy when needed
 ```
 
-### 5.1. Các đường tạo custom image
+### 5.1. Ways to Create a Custom Image
 
-Alibaba Cloud ECS hỗ trợ các cách thông dụng:
+Alibaba Cloud ECS supports common creation methods:
 
-| Nguồn | Cách tạo | Phù hợp với | Rủi ro cần chú ý |
+| Source | Creation Method | Suitable For | Risks to Watch |
 | --- | --- | --- | --- |
-| ECS instance hiện có | **Create Custom Image** từ instance; hệ thống tạo snapshot các cloud disk liên quan | Nhân bản máy chuẩn hoặc môi trường đã cấu hình | Máy có dữ liệu/token/hostname riêng; ảnh hưởng của dữ liệu chưa flush |
-| System disk snapshot | Tạo image từ snapshot system disk, có thể kèm snapshot data disk theo hỗ trợ | Khôi phục baseline hoặc xây image từ một thời điểm | Snapshot phải hợp lệ, đúng nguồn và Region; tính nhất quán app |
-| Imported image | Import từ môi trường on-prem/cloud khác theo định dạng và điều kiện ECS | Lift-and-shift, OS nội bộ đặc thù | Driver/boot mode, cloud-init, license, network và khả năng khởi động |
-| Image build pipeline | Dùng **Image Builder**, **OOS** hoặc Packer với bước cấu hình có phiên bản | Golden image lặp lại, audit và phát hành tự động | Pipeline và quyền build phải được kiểm soát như chuỗi cung ứng phần mềm |
+| Existing ECS instance | **Create Custom Image** from the instance; the system snapshots associated cloud disks | Cloning a standard server or configured environment | Machine may retain private data/tokens/hostnames; impact of unflushed data |
+| System disk snapshot | Create an image from a system disk snapshot, optionally including data disk snapshots as supported | Restoring a baseline or building an image from a point in time | Snapshot must be valid, from the right source and Region; app consistency |
+| Imported image | Import from on-premises/other clouds per ECS format and requirements | Lift-and-shift, specialized internal OS | Drivers/boot mode, cloud-init, licensing, networking, and bootability |
+| Image build pipeline | Use **Image Builder**, **OOS**, or Packer with versioned configuration steps | Repeatable golden images, auditing, and automated releases | Pipeline and build permissions must be secured like a software supply chain |
 
-Khi tạo image trực tiếp từ ECS, Alibaba Cloud tạo snapshot cho system disk và các cloud disk liên quan. Có thể **dừng instance trước khi tạo** để tăng độ nhất quán dữ liệu; nếu không thể dừng, phải thiết kế phương án quiesce/backup và hiểu giới hạn. Không khởi động/dừng/khởi động lại máy nguồn trong lúc đang tạo image vì có thể khiến tác vụ thất bại. Một số loại instance dùng local SSD/local disk có hạn chế và không hỗ trợ các thao tác image/snapshot này.
+When creating an image directly from an ECS, Alibaba Cloud creates snapshots for the system disk and associated cloud disks. You can **stop the instance before creation** to improve data consistency; if stopping is not possible, design quiesce/backup steps and understand the limits. Do not start/stop/reboot the source machine while the image is being created, as this may cause the task to fail. Some instance types using local SSDs/local disks have restrictions and do not support these image/snapshot operations.
 
-**Không lấy một máy Production đang chứa dữ liệu khách hàng làm golden image để chia sẻ**. Nên tạo một máy build riêng từ public image, chỉ cài phần mềm và cấu hình không chứa dữ liệu nghiệp vụ; dữ liệu động lấy từ dịch vụ khác khi máy khởi động theo quyền RAM Role phù hợp.
+**Do not capture a Production machine containing customer data as a golden image for sharing.** Spin up a dedicated build machine from a public image, install only software and configurations free of business data; fetch dynamic data from other services at startup using an appropriate RAM Role.
 
-### 5.2. Image “bất biến” và vai trò của user data
+### 5.2. "Immutable" Images and the Role of User Data
 
-Trong mô hình **immutable infrastructure**, mỗi phiên bản image là một artifact đầu vào có thể truy vết. Khi cập nhật Java runtime hoặc gói bảo mật, pipeline tạo image mới, kiểm thử rồi thay các ECS qua rolling/blue-green deployment thay vì sửa tay từng máy.
+In an **immutable infrastructure** model, each image version is a traceable input artifact. When updating the Java runtime or security packages, the pipeline builds a new image, tests it, and replaces ECS instances via rolling/blue-green deployment instead of manually patching each machine.
 
-Những thông tin thay đổi theo môi trường nên giữ ngoài image:
+Information that varies by environment should stay outside the image:
 
-- Endpoint RDS/OSS, URL API và tên môi trường Dev/Prod.
-- Thông tin đăng nhập và secret; lấy qua KMS/secret manager/cơ chế được phép khi runtime khởi tạo.
-- VPC, vSwitch, IP, hostname và DNS record.
-- RAM Role, Security Group và quyền truy cập liên dịch vụ.
-- Biến cấu hình riêng theo Region/AZ hoặc account.
+- RDS/OSS endpoints, API URLs, and Dev/Prod environment names.
+- Credentials and secrets; retrieve them via KMS/secrets manager/approved mechanisms at runtime startup.
+- VPC, vSwitch, IP, hostname, and DNS records.
+- RAM Role, Security Group, and cross-service access permissions.
+- Configuration variables specific to a Region/AZ or account.
 
-Với hệ thống cần khởi động nhanh, có thể đưa runtime và package ổn định vào image; phần cấu hình cuối cùng đặt qua **cloud-init/user data**, quản lý cấu hình hoặc cơ chế triển khai ứng dụng. Không bao giờ coi một image chứa sẵn AccessKey là cách tối ưu startup.
+For systems requiring fast startup, stable runtimes and packages can be baked into the image, while final configuration is supplied via **cloud-init/user data**, configuration management, or application deployment mechanisms. Never treat an image with baked-in AccessKeys as a startup optimization.
 
-## 6. Quy trình tạo golden image an toàn
+## 6. Safe Golden Image Creation Workflow
 
-### Bước 1: Định nghĩa cấu hình chuẩn
+### Step 1: Define the Standard Specification
 
-Lập bảng đặc tả image, tối thiểu gồm:
+Create an image specification sheet containing at least:
 
-| Thuộc tính | Ví dụ minh họa | Tiêu chí kiểm chứng |
+| Attribute | Illustrative Example | Verification Criterion |
 | --- | --- | --- |
-| Tên phiên bản | `orders-java-base-2026.11.29-r1` | Có thể truy ngược build và commit cấu hình |
-| OS | Alibaba Cloud Linux bản còn hỗ trợ | Kernel và package nằm trong vòng đời hỗ trợ |
-| Kiến trúc CPU | x86_64 (nếu dùng instance x86) | Khớp instance family triển khai |
-| Runtime | JDK phiên bản được doanh nghiệp phê duyệt | `java -version` và smoke test thành công |
-| Agent | CloudMonitor/agent log theo chính sách tổ chức | Gửi log/metric ở máy ECS mới |
-| Hardening | SSH, audit, service, firewall host | Tuân thủ baseline OS |
-| Bảo mật | Không có khóa/credential được lưu cố định | Scan và kiểm tra filesystem |
-| Chủ sở hữu | Platform team | Có người quản lý vòng đời và sự cố |
-| Lifecycle | Build, test, approve, publish, deprecate | Có policy và lịch rà soát |
+| Version name | `orders-java-base-2026.11.29-r1` | Traceable back to build and config commit |
+| OS | Supported Alibaba Cloud Linux release | Kernel and packages within support lifecycle |
+| CPU architecture | x86_64 (if using x86 instances) | Matches target deployment instance family |
+| Runtime | Enterprise-approved JDK version | `java -version` and smoke test pass |
+| Agent | CloudMonitor/logging agents per org policy | Sends logs/metrics on a fresh ECS |
+| Hardening | SSH, audit, services, host firewall | Complies with OS baseline |
+| Security | No statically stored keys/credentials | Scan and filesystem inspection |
+| Owner | Platform team | Designated lifecycle and incident owner |
+| Lifecycle | Build, test, approve, publish, deprecate | Documented policy and review schedule |
 
-Trước khi tạo image, chọn Region và instance type kiểm thử. Đảm bảo build host dùng image OS hợp lệ, đủ dung lượng system disk, có quyền truy cập package repository và không chứa dữ liệu thật.
+Before creating the image, choose the test Region and instance type. Ensure the build host uses a valid OS image, sufficient system disk capacity, access to package repositories, and contains no real business data.
 
-### Bước 2: Dựng ECS build tạm thời
+### Step 2: Launch a Temporary Build ECS
 
-Tạo ECS từ public image đã pin, trong VPC lab, Security Group hạn chế và dùng RAM Role có phạm vi tối thiểu. Cấu hình môi trường theo IaC/automation, ví dụ cập nhật OS, cài runtime, đồng bộ agent và áp dụng hardening.
+Create an ECS from a pinned public image inside a lab VPC, restrictive Security Group, and least-privilege RAM Role. Configure the environment via IaC/automation—such as updating the OS, installing the runtime, syncing agents, and applying hardening.
 
-Không mở SSH/RDP ra `0.0.0.0/0` chỉ để tiện build. Có thể dùng Workbench, Bastionhost hoặc phương thức vận hành được phép. Ghi lại thay đổi package và bản vá; hạn chế thao tác thủ công vì khó tái tạo.
+Do not open SSH/RDP to `0.0.0.0/0` just for build convenience. Use Workbench, Bastionhost, or an approved operational access method. Record package changes and patches; avoid manual steps because they are hard to reproduce.
 
-### Bước 3: Kiểm tra phần mềm và loại bỏ dữ liệu riêng của máy
+### Step 3: Verify Software and Scrub Machine-Specific Data
 
-Trước khi chụp image, kiểm tra và loại bỏ theo quy trình được phê duyệt:
+Before capturing the image, inspect and remove items according to an approved procedure:
 
-- AccessKey, password, private key, token, certificate private key không dành để phân phối.
-- SSH `authorized_keys` không cần thiết, password mặc định, lịch sử shell và file tạm.
-- Các file chứa secret như `.env`, deployment credentials, kubeconfig hoặc cấu hình cloud CLI.
-- Machine identity không được nhân bản như hostname tĩnh, machine-id, DHCP leases, định danh monitoring hoặc host keys khi quy trình generalization yêu cầu.
-- Dữ liệu khách hàng, file upload, log có PII, dump database, secret ở data disk.
-- Cấu hình mạng cố định làm máy mới không tự lấy IP/VPC thông qua cloud-init/dịch vụ cloud.
+- AccessKeys, passwords, private keys, tokens, and certificate private keys not meant for distribution.
+- Unnecessary SSH `authorized_keys`, default passwords, shell history, and temporary files.
+- Secret-bearing files such as `.env`, deployment credentials, kubeconfig, or cloud CLI configs.
+- Non-clonable machine identities such as static hostnames, machine-id, DHCP leases, monitoring identifiers, or host keys when required by generalization procedures.
+- Customer data, uploaded files, logs containing PII, database dumps, and secrets on data disks.
+- Static network configurations that prevent new machines from obtaining IPs/VPC settings via cloud-init/cloud services.
 
-Không xóa máy móc mọi file hệ thống bằng một script chung: một số file được cloud-init hoặc OS sử dụng trong boot, và thao tác sai có thể khiến image không khởi động. Hãy dùng quy trình generalize/sysprep tương ứng với Linux/Windows và thử nghiệm với máy mới trước khi phát hành.
+Do not blindly delete arbitrary system files with a generic script: some files are used by cloud-init or the OS during boot, and mistakes can render the image unbootable. Follow the appropriate Linux/Windows generalize/sysprep procedure and test with a fresh machine before release.
 
-Một số lệnh **chỉ để kiểm tra** trước khi chụp Linux image:
+Some **read-only inspection commands** before capturing a Linux image:
 
 ```bash
-# Chạy trên build ECS theo quyền phù hợp.
+# Run on the build ECS with appropriate permissions.
 cat /etc/os-release
 uname -r
 systemctl is-enabled cloud-init-local.service
@@ -206,13 +206,13 @@ find /home /root -name '*.pem' -o -name '*.key'
 df -h
 ```
 
-Lệnh tìm kiếm chỉ hỗ trợ rà soát và có thể yêu cầu quyền; nó không chứng minh toàn bộ hệ thống đã sạch secret. Cần kết hợp scanning, review build scripts và kiểm tra các đường dẫn do ứng dụng sử dụng. Với Windows, dùng quy trình **Sysprep** theo hướng dẫn ECS/Windows trước khi chụp để loại bỏ thông tin định danh máy khi phù hợp.
+These find commands only assist review and may require privileges; they do not prove the entire system is free of secrets. Combine with scanning, build script review, and inspection of application paths. On Windows, run **Sysprep** according to ECS/Windows guidance before capture to strip machine-specific identity when appropriate.
 
-### Bước 4: Tạo và kiểm tra custom image
+### Step 4: Create and Verify the Custom Image
 
-Từ ECS Console, chọn Region và instance build, gọi thao tác **Create Custom Image**, đặt tên/version và bật **Check After Creation** khi hỗ trợ. Chờ image có trạng thái **Available** rồi xem kết quả kiểm tra. Hoặc dùng API `CreateImage` với `InstanceId` hay nguồn snapshot phù hợp.
+In the ECS Console, select the Region and build instance, choose **Create Custom Image**, enter a versioned name, and enable **Check After Creation** if supported. Wait for the image status to become **Available** and inspect the check results. Alternatively, call the `CreateImage` API with the `InstanceId` or appropriate snapshot source.
 
-**Ví dụ mô hình quy trình (pseudo workflow, không phải YAML gọi API hợp lệ):**
+**Example workflow model (pseudo workflow, not valid API YAML):**
 
 ```yaml
 pipeline: build-golden-image
@@ -230,25 +230,25 @@ steps:
   - remove_temporary_build_resources
 ```
 
-Trình tự cần điều chỉnh cho công cụ OOS/Image Builder/Packer và OS thực tế. Chỉ đánh dấu image “approved” khi đã tạo một ECS mới, xác minh boot, network, package, agent và quyền truy cập; việc `CreateImage` trả thành công chưa đủ để kết luận ứng dụng chạy được.
+Adapt the sequence for OOS/Image Builder/Packer and your target OS. Only mark an image "approved" after launching a fresh ECS and verifying boot, networking, packages, agents, and access permissions; `CreateImage` returning success is not enough to conclude the application runs.
 
-### Bước 5: Phát hành và kiểm thử triển khai
+### Step 5: Publish and Test Deployment
 
-Lưu `ImageId`, Region, OS version, build revision, checksum/manifest của artifact được tạo (nếu quy trình có), kết quả scan, chủ sở hữu và danh sách tài khoản được phép sử dụng. Kiểm thử tạo ECS mới trong VPC thử nghiệm, gắn RAM Role khác với build host và kiểm tra:
+Record the `ImageId`, Region, OS version, build revision, checksum/manifest of generated artifacts (if used by your process), scan results, owner, and list of authorized accounts. Test launching a new ECS in a test VPC with a different RAM Role from the build host and verify:
 
-1. Máy boot thành công với đúng kernel/boot mode và driver.
-2. Nhận IP/VPC/vSwitch, hostname, DNS và time synchronization đúng theo lần triển khai mới.
-3. Có thể đăng nhập bằng **credential mới được cấp lúc tạo**, không dùng lại khóa của máy nguồn.
-4. JDK/runtime/agent hoạt động; logs/metrics được gửi đúng account và môi trường.
-5. Không có secret hoặc dữ liệu khách hàng từ build host.
-6. App truy cập RDS/OSS chỉ khi role và network policy cho phép; tác vụ vượt quyền bị từ chối.
-7. Đạt chỉ tiêu boot time và smoke test đã quy định, có biên bản đạt/trượt.
+1. The machine boots cleanly with the expected kernel/boot mode and drivers.
+2. It receives the proper IP/VPC/vSwitch, hostname, DNS, and time synchronization for the new deployment.
+3. Logins succeed using **newly provisioned credentials**, not reused keys from the source host.
+4. JDK/runtime/agents work; logs/metrics arrive in the right account and environment.
+5. No secrets or customer data remain from the build host.
+6. The app accesses RDS/OSS only when its role and network policies permit; unauthorized actions are denied.
+7. Boot time and smoke test targets are met, with a pass/fail record.
 
-## 7. Shared image: chia sẻ image giữa các tài khoản
+## 7. Shared Images: Sharing Images Across Accounts
 
-### 7.1. Khi nào cần?
+### 7.1. When Is It Needed?
 
-Giả sử công ty tách tài khoản `Platform`, `Dev` và `Production`. Platform team tạo và kiểm duyệt golden image rồi chia sẻ cho tài khoản ứng dụng. Dev và Production dùng một OS/software baseline đã thống nhất nhưng có VPC, Security Group, RAM Role và dữ liệu riêng.
+Suppose a company separates `Platform`, `Dev`, and `Production` accounts. The Platform team builds and approves a golden image, then shares it with application accounts. Dev and Production share a unified OS/software baseline while maintaining isolated VPCs, Security Groups, RAM Roles, and data.
 
 ```text
 Alibaba Cloud Account: platform-images
@@ -257,54 +257,54 @@ Alibaba Cloud Account: platform-images
        |
        +-- Share -> Account: orders-dev (Region R)
        |              |
-       |              +-- ECS Dev từ Shared Image
+       |              +-- Dev ECS from Shared Image
        |
        +-- Share -> Account: orders-prod (Region R)
                       |
-                      +-- ECS Prod từ Shared Image
+                      +-- Prod ECS from Shared Image
 ```
 
-Việc chia sẻ chỉ cấp **quyền sử dụng image theo cơ chế ECS**, không cấp quyền truy cập các ECS đang chạy, tài khoản, secret hoặc VPC của bên chủ. Bên nhận tự chọn instance type, disk, RAM Role, vSwitch, Security Group và trả các khoản phí thuộc tài khoản của mình.
+Sharing only grants **permission to use the image via ECS mechanisms**; it does not grant access to running ECS instances, accounts, secrets, or VPCs belonging to the owner. Recipients independently choose instance types, disks, RAM Roles, vSwitches, and Security Groups, and pay charges incurred in their own accounts.
 
-### 7.2. Hai cách chia sẻ phổ biến
+### 7.2. Two Common Sharing Methods
 
-Theo tài liệu ECS hiện hành, chủ sở hữu có thể:
+Per current ECS documentation, the owner can:
 
-1. **Chia sẻ cho account ID cụ thể:** thích hợp khi số ít tài khoản nhận đã xác định. Chủ image dùng thao tác chia sẻ trong tab **Custom Images** hoặc API `ModifyImageSharePermission`.
-2. **Chia sẻ qua tổ chức Resource Directory/Resource Sharing:** thích hợp doanh nghiệp nhiều tài khoản hoặc nhóm Folder. Cần đủ điều kiện và quyền Resource Directory/Resource Sharing; chính sách chia sẻ cập nhật khi membership thay đổi theo tính năng hỗ trợ.
+1. **Share to specific account IDs:** suitable when a small number of known recipient accounts exist. The image owner uses the share action in the **Custom Images** tab or the `ModifyImageSharePermission` API.
+2. **Share via Resource Directory/Resource Sharing:** suitable for enterprises with many accounts or Folder groups. Requires eligible Resource Directory/Resource Sharing setup and permissions; share policies update as membership changes per supported features.
 
-Không kết hợp trùng lặp cách chia sẻ theo account và theo tổ chức cho cùng một đối tượng khi tài liệu cảnh báo có thể gây không nhất quán quyền. Quản lý danh sách đối tượng nhận, ai phê duyệt, mục đích sử dụng và thời hạn chia sẻ.
+Avoid overlapping per-account and organization-level sharing for the same target when documentation warns of potential permission inconsistencies. Track the recipient list, approvers, intended usage, and sharing duration.
 
-### 7.3. Những giới hạn thường gây hiểu nhầm
+### 7.3. Commonly Misunderstood Limitations
 
-| Tình huống | Quy tắc nên nhớ |
+| Situation | Rule to Remember |
 | --- | --- |
-| Chủ sở hữu ở Region A, người nhận ở Region B | Image không được chia sẻ trực tiếp xuyên Region; cần **copy** custom image đến Region đích rồi chia sẻ cho account đích |
-| Hai tài khoản cùng Region | Chủ có thể chia sẻ custom image theo quyền và quota hiện hành |
-| Bên nhận muốn sửa, xóa hoặc cập nhật nội dung shared image gốc | Không có quyền đối với image gốc; cần copy thành **custom image của mình** để quản lý độc lập |
-| Bên nhận muốn chia sẻ tiếp shared image | Không thể trực tiếp **re-share** shared image. Cần copy thành custom image do mình sở hữu rồi áp dụng quy trình chia sẻ được phép |
-| Shared image có mã hóa | Có thêm điều kiện KMS/CMK, role chia sẻ, quyền key và danh sách Region được hỗ trợ; phải đối chiếu quy định chính thức |
-| Custom image từ Marketplace hoặc OS có license | Có thể chịu hạn chế chia sẻ theo nguồn image/Alibaba Cloud site, đồng thời phát sinh phí license khi tạo ECS |
-| Chủ xóa image hoặc ngừng chia sẻ | Có thể ảnh hưởng khả năng tái tạo/khởi tạo lại system disk từ image; cần kế hoạch phụ thuộc và copy phù hợp |
+| Owner in Region A, recipient in Region B | Images cannot be shared directly across Regions; **copy** the custom image to the target Region first, then share to the target account |
+| Two accounts in the same Region | Owner can share the custom image within current permissions and quotas |
+| Recipient wants to edit, delete, or update the original shared image | No modification rights on the original image; must copy it into **your own custom image** to manage independently |
+| Recipient wants to re-share a shared image | Cannot directly **re-share** a shared image. Must copy it as an owned custom image first, then follow approved sharing workflows |
+| Encrypted shared image | Additional requirements apply for KMS/CMK, sharing roles, key permissions, and supported Regions; verify official rules |
+| Custom image from Marketplace or licensed OS | May have sharing restrictions based on image source/Alibaba Cloud site, and still incurs license fees when launching ECS |
+| Owner deletes image or revokes sharing | Can affect the ability to recreate instances or reinitialize system disks from the image; plan dependencies and copies accordingly |
 
-**Lưu ý về encrypted shared images:** các yêu cầu có thể thay đổi theo thời điểm. Tài liệu ECS mô tả việc dùng customer-managed key (CMK), quyền KMS và role chuyên dụng như `AliyunECSShareEncryptImageDefaultRole`; cần kiểm tra Region và điều kiện hỗ trợ mới nhất trước khi triển khai. Không nên giả định mọi encrypted image đều chia sẻ được như bản không mã hóa.
+**Note on encrypted shared images:** requirements may change over time. ECS documentation describes using customer-managed keys (CMKs), KMS permissions, and dedicated roles such as `AliyunECSShareEncryptImageDefaultRole`; verify current Region support and conditions before deployment. Do not assume every encrypted image shares identically to an unencrypted one.
 
-### 7.4. Đánh giá độ tin cậy của image nhận được
+### 7.4. Evaluating the Trustworthiness of a Received Image
 
-Alibaba Cloud không bảo đảm tính toàn vẹn hoặc bảo mật của shared image từ tài khoản khác. Bên nhận phải xác minh:
+Alibaba Cloud does not guarantee the integrity or security of images shared from other accounts. Recipients must verify:
 
-- **Account owner:** ID tài khoản cấp image có thuộc tổ chức/đối tác được phê duyệt hay không?
-- **Nguồn build:** image xuất phát từ public image nào, pipeline nào, đã kiểm thử và scan ở đâu?
-- **Nội dung:** không có secret, password mặc định, SSH keys, agent lạ, user không cần thiết hoặc phần mềm rủi ro.
-- **Vòng đời:** ai vá OS, khi nào phiên bản mới được chia sẻ, khi nào phiên bản cũ được thu hồi?
-- **Quyền phụ thuộc:** image mã hóa sử dụng CMK nào, KMS grants còn hiệu lực bao lâu?
-- **Phương án tự chủ:** có cần copy thành custom image của bên nhận để phục vụ DR/rollback và tránh phụ thuộc người chia sẻ không?
+- **Account owner:** Does the source account ID belong to an approved organization/partner?
+- **Build provenance:** Which public image and pipeline produced it, and where was it tested and scanned?
+- **Contents:** No secrets, default passwords, SSH keys, unfamiliar agents, unnecessary users, or risky software.
+- **Lifecycle:** Who patches the OS, when are new versions shared, and when are old versions deprecated/revoked?
+- **Dependent permissions:** If encrypted, which CMK is used and how long do KMS grants remain valid?
+- **Autonomy plan:** Should it be copied into a recipient-owned custom image for DR/rollback and to avoid dependency on the sharer?
 
-Với Production, nên yêu cầu bằng chứng provenance/kiểm thử từ Platform team và thử lại trên ECS tạm trong tài khoản nhận. Image được chia sẻ từ một account nội bộ vẫn có thể chứa secret đã quên hoặc phần mềm chưa vá.
+For Production, require provenance and test evidence from the Platform team and re-test on a temporary ECS in the receiving account. Even an image shared from an internal account can contain forgotten secrets or unpatched software.
 
-## 8. Cross-Region: sao chép khác với chia sẻ
+## 8. Cross-Region: Copying vs. Sharing
 
-**Share** giải quyết quyền giữa **các tài khoản** trong cùng Region. **Copy** giải quyết việc có image phù hợp ở **Region khác** hoặc thay đổi trạng thái mã hóa theo khả năng ECS. Hai thao tác có mục đích khác nhau.
+**Sharing** handles permissions between **accounts** in the same Region. **Copying** handles getting an image into **another Region** or changing encryption status per ECS capabilities. The two operations serve different purposes.
 
 ```text
 Account Platform / Region A
@@ -318,71 +318,71 @@ Account Platform / Region B
         | Share
         v
 Account Production / Region B
-  Shared Image -> Tạo ECS mới
+  Shared Image -> Launch new ECS
 ```
 
-Các điểm cần kiểm tra:
+Points to verify:
 
-- Image copy ở Region đích có **Image ID riêng**; IaC phải tham chiếu đúng Image ID cho từng Region.
-- Đợi trạng thái `Available` trước khi tạo ECS mới; việc copy có thể mất thời gian tùy image size và trạng thái.
-- Tài khoản nhận chỉ có shared image tại Region gốc có thể **copy shared image thành custom image cùng Region**, rồi mới copy custom image đó sang Region đích nếu quy trình và quyền cho phép.
-- Copy custom image có thể dùng để mã hóa lại hoặc thay đổi CMK theo chức năng hỗ trợ. Không suy ra copy sẽ giải mã image đã mã hóa thành bản không mã hóa.
-- Với mô hình DR đa Region, ngoài image còn phải chuẩn bị VPC, subnet, data replication, secret, load balancer và DNS; copy image không tự đảm bảo RPO/RTO.
+- The copied image in the destination Region has its **own Image ID**; IaC must reference the correct Image ID per Region.
+- Wait for the `Available` state before launching a new ECS; copying takes time depending on image size and state.
+- A recipient account that only has a shared image in the source Region can **copy the shared image into an owned custom image in the same Region**, and then copy that custom image to the target Region if processes and permissions allow.
+- Copying a custom image can be used to encrypt or change CMKs according to supported features. Do not assume copying decrypts an encrypted image into an unencrypted one.
+- For multi-Region DR models, beyond images you must also prepare VPCs, subnets, data replication, secrets, load balancers, and DNS; copying an image alone does not guarantee RPO/RTO.
 
-### 8.1. Ví dụ bảng phát hành đa Region
+### 8.1. Example Multi-Region Release Table
 
-| Môi trường | Region | Account | Image type tại đích | Quản trị phiên bản |
+| Environment | Region | Account | Image Type at Target | Version Governance |
 | --- | --- | --- | --- | --- |
-| Golden image build | Region A | Platform | Custom | `orders-base-v3`, Image ID gốc |
-| ECS Dev | Region A | Dev | Shared | Dùng Image ID nhận từ Platform |
-| ECS Production | Region A | Prod | Shared hoặc bản custom đã copy | Pin version đã kiểm thử |
-| ECS dự phòng | Region B | Prod | Shared copy tại Region B hoặc custom do Prod sở hữu | ID riêng của Region B; kiểm tra boot/driver |
+| Golden image build | Region A | Platform | Custom | `orders-base-v3`, original Image ID |
+| Dev ECS | Region A | Dev | Shared | Uses Image ID received from Platform |
+| Production ECS | Region A | Prod | Shared or copied custom image | Pin tested version |
+| Standby ECS | Region B | Prod | Shared copy in Region B or Prod-owned custom image | Distinct ID in Region B; verify boot/drivers |
 
-Không hardcode một Image ID vào template triển khai cho mọi Region. Dùng bảng ánh xạ có version và cơ chế kiểm thử tương ứng.
+Do not hardcode a single Image ID into deployment templates across all Regions. Use a versioned mapping table and corresponding tests.
 
-## 9. Tương thích image với ECS instance và hệ điều hành
+## 9. Image Compatibility with ECS Instances and Operating Systems
 
-Ngay cả image đã `Available` vẫn có thể không phù hợp instance type cụ thể:
+Even an `Available` image may be incompatible with a specific instance type:
 
-| Khía cạnh | Vấn đề thường gặp | Cách xác minh |
+| Aspect | Common Issue | How to Verify |
 | --- | --- | --- |
-| CPU architecture | Image x86_64 nhưng instance ARM/Yitian hoặc ngược lại | So khớp kiến trúc OS/instance family |
-| Boot mode | Instance UEFI-only nhưng image chỉ hỗ trợ BIOS | Kiểm tra thuộc tính boot mode của image |
-| Storage interface | Instance yêu cầu NVMe nhưng image không có driver hoặc thuộc tính NVMe phù hợp | Kiểm tra driver/thuộc tính và instance support |
-| OS version/EOL | Kernel cũ không nhận bản vá hoặc không hỗ trợ instance generation mới | Tra OS lifecycle/compatibility và chạy boot test |
-| Windows | Yêu cầu phiên bản, license, CPU/RAM và quy tắc kích hoạt | Kiểm tra hướng dẫn Windows image và instance specification |
-| System disk | Image yêu cầu dung lượng system disk lớn hơn cấu hình tạo ECS | Chọn disk đủ dung lượng theo image |
-| Data disk | Image kèm data disk hoặc `fstab` trỏ sai UUID | Kiểm tra mount/fstab và dữ liệu được tạo |
-| Region | Image không hiển thị ở Region triển khai | Copy custom image hoặc chọn public image đúng Region |
-| Encryption | Bên nhận thiếu quyền CMK/KMS hoặc cấu hình disk encryption sai | Xác minh policy và key availability |
-| Software license | OS/Marketplace license không phù hợp hoặc chưa được cấp quyền | Rà soát điều khoản và phí image |
+| CPU architecture | x86_64 image on ARM/YiTian instance or vice versa | Match OS/instance family architecture |
+| Boot mode | UEFI-only instance while image supports only BIOS | Check image boot mode attributes |
+| Storage interface | Instance requires NVMe while image lacks NVMe drivers or attributes | Check drivers/attributes and instance support |
+| OS version/EOL | Old kernel lacks patches or does not support newer instance generations | Check OS lifecycle/compatibility and run a boot test |
+| Windows | Version, license, CPU/RAM, and activation rule requirements | Check Windows image guides and instance specs |
+| System disk | Image requires a larger system disk than specified during ECS creation | Select a disk large enough for the image |
+| Data disk | Image includes data disks or `fstab` points to mismatched UUIDs | Inspect mounts/fstab and generated data |
+| Region | Image does not appear in target Region | Copy custom image or pick a public image in the target Region |
+| Encryption | Recipient lacks CMK/KMS permissions or disk encryption is misconfigured | Verify policy and key availability |
+| Software license | OS/Marketplace license incompatible or unentitled | Review image terms and billing |
 
-**Triệu chứng không thấy image trong console** thường liên quan Region, loại instance, kiến trúc, boot mode, driver, trạng thái image hoặc quyền chia sẻ. Không xử lý bằng cách chọn đại image gần giống để “thử” trong Production.
+**The symptom of not seeing an image in the console** usually relates to Region, instance type, architecture, boot mode, drivers, image status, or sharing permissions. Do not work around it by picking a random similar image to "try" in Production.
 
-## 10. Image family và chính sách phiên bản
+## 10. Image Families and Versioning Policies
 
-Một Golden Image cần chiến lược versioning rõ:
+A Golden Image needs a clear versioning strategy:
 
-- Image name có version và ngày build, ví dụ `orders-base-2026.11.29-r1`.
-- Tag có `Owner`, `Purpose`, `OSVersion`, `BuildCommit`, `SecurityBaseline`, `Approved`.
-- Lưu Image ID của mỗi Region/account, kết quả boot test, scan report và ngày EOL dự kiến.
-- Chỉ phát hành sau phê duyệt; không sửa “ngầm” phiên bản đã dùng cho Production.
-- Có ít nhất một phiên bản trước đã kiểm thử để rollback khi bản mới lỗi.
+- Image names include version and build date, e.g., `orders-base-2026.11.29-r1`.
+- Tags include `Owner`, `Purpose`, `OSVersion`, `BuildCommit`, `SecurityBaseline`, `Approved`.
+- Record the Image ID per Region/account, boot test results, scan reports, and expected EOL date.
+- Release only after approval; never "silently" overwrite a version already used in Production.
+- Keep at least one previously tested version available for rollback if the new version fails.
 
-### 10.1. Image family hoạt động thế nào?
+### 10.1. How Does Image Family Work?
 
-Alibaba Cloud ECS có **Image Family** để nhóm nhiều custom images liên quan. Với API tạo ECS hỗ trợ `ImageFamily`, ECS có thể chọn image **Available mới nhất trong family ở Region đích**. Việc deprecate phiên bản mới có thể khiến hệ thống chọn phiên bản cũ hơn cho lần tạo ECS tiếp theo theo quy tắc family.
+Alibaba Cloud ECS provides **Image Family** to group related custom images. With ECS creation APIs supporting `ImageFamily`, ECS can select the **newest Available image in the family in the target Region**. Deprecating a newer version can cause subsequent instance launches to select an older version according to family rules.
 
-Lợi ích: giúp pipeline mở rộng dùng bản image chuẩn mới mà không phải cập nhật Image ID theo cách thủ công trong mọi chỗ.
+Benefit: helps scaling pipelines adopt newly standardized images without manually updating Image IDs everywhere.
 
-Rủi ro: nếu pipeline tự tạo ECS Production bằng “latest in family”, việc phát hành image mới có thể đổi đầu vào của **những instance tạo sau đó** trong khi các ECS cũ vẫn chạy image trước. Vì thế phải có bước approve/rollout rõ ràng, hoặc pin `ImageId` cho mỗi bản phát hành Production; kiểm thử cả hành vi Auto Scaling tạo instance mới.
+Risk: if a pipeline launches Production ECS instances using "latest in family," publishing a new image changes the input for **subsequently created instances** while older ECS instances still run the previous image. Therefore, establish an explicit approval/rollout gate, or pin `ImageId` per Production release; also test Auto Scaling new-instance behavior.
 
-**Deprecate image không tự cập nhật hoặc rollback các ECS đang chạy.** Muốn thay đổi máy đang phục vụ cần quy trình rollout/tạo máy mới riêng.
+**Deprecating an image does not automatically update or roll back running ECS instances.** Changing live servers requires a dedicated rollout or instance replacement process.
 
-### 10.2. Cập nhật image đúng vòng đời
+### 10.2. Updating Images Across Their Lifecycle
 
 ```text
-Public/base image mới
+New public/base image
         |
 Build image version N+1
         |
@@ -394,177 +394,177 @@ Dev -> Staging -> Production canary
         |
 Approve + publish / pin Image ID
         |
-Keep N for rollback, deprecate theo chính sách
+Keep N for rollback, deprecate per policy
 ```
 
-Có thể tự động hóa bằng Image Builder, OOS hoặc Packer. Việc image tự cập nhật package không có nghĩa tất cả ECS cũ đã nhận bản vá: cần patch tại chỗ nếu chính sách cho phép hoặc thực hiện rolling replacement bằng image mới.
+This can be automated with Image Builder, OOS, or Packer. Updating packages in an image does not mean existing ECS instances have received the patches: either patch in place if policy allows, or perform rolling replacement with the new image.
 
-## 11. Chi phí image, snapshot và bản quyền
+## 11. Image, Snapshot, and Licensing Costs
 
-Tổng chi phí khi dùng image không chỉ là tiền thuê ECS.
+Total cost when using images goes beyond the ECS rental fee.
 
-| Khoản phí | Khi phát sinh | Điều cần đo |
+| Cost Item | When Incurred | What to Measure |
 | --- | --- | --- |
-| ECS compute | Khi chạy hoặc sử dụng ECS theo hình thức tính phí | Instance type, số lượng, thời gian |
-| Cloud disk | System/data disk được tạo từ image | Loại disk, dung lượng và hiệu năng |
-| Snapshot storage | Custom image chứa snapshot các cloud disk, kể cả sau khi build host bị xóa | Dung lượng snapshot được tính phí, số phiên bản và retention |
-| OS/software license | Public/custom/shared image có nguồn từ OS thương mại hoặc image trả phí | License theo image/Region/instance; không mặc định miễn phí |
-| Cross-region copy | Hoạt động copy/transfer và snapshot lưu trữ ở Region đích theo bảng giá | Số image, dung lượng dữ liệu và vùng |
-| Image build pipeline | ECS tạm, network, OSS/log và công cụ scan | Tần suất build và thời gian tài nguyên tạm tồn tại |
-| Running services | Public EIP, RAM/KMS, CloudMonitor/SLS và dịch vụ liên quan theo cấu hình | Chi phí vận hành tổng thể |
+| ECS compute | While running or using ECS per billing model | Instance type, count, duration |
+| Cloud disk | System/data disks created from the image | Disk category, capacity, and performance level |
+| Snapshot storage | Custom images contain snapshots of cloud disks, even after the build host is deleted | Billable snapshot capacity, version count, and retention |
+| OS/software license | Public/custom/shared images derived from commercial OS or paid images | License per image/Region/instance; not free by default |
+| Cross-region copy | Copy/transfer operations and destination snapshot storage per pricing schedule | Number of images, data volume, and Regions |
+| Image build pipeline | Temporary ECS, network, OSS/logs, and scanning tools | Build frequency and lifetime of temporary resources |
+| Running services | Public EIP, RAM/KMS, CloudMonitor/SLS, and related services per config | Overall operational cost |
 
-Việc **share image** tự nó thông thường miễn phí; bên nhận vẫn trả chi phí ECS và license khi tạo instance từ shared image có nguồn là image trả phí. Image custom có snapshot liên quan có thể tiếp tục phát sinh phí lưu trữ **sau khi ECS nguồn được release**. Không xóa snapshot được image tham chiếu một cách tùy tiện; phải quản lý vòng đời image và snapshot theo cơ chế ECS.
+**Sharing an image** itself is normally free; the recipient still pays ECS and license fees when launching instances from a shared image sourced from a paid image. Custom images have associated snapshots that can keep incurring storage charges **after the source ECS is released**. Do not arbitrarily delete snapshots referenced by an image; manage image and snapshot lifecycles through ECS mechanisms.
 
-Một chính sách FinOps tốt cần quota image, retention version, chủ sở hữu từng image, báo cáo image không dùng và phê duyệt xóa. Trước khi xóa image, kiểm tra tài khoản nhận đang phụ thuộc, Auto Scaling launch configuration, IaC, DR và khả năng reinitialize system disk.
+Good FinOps practice requires image quotas, version retention, per-image ownership, unused-image reports, and deletion approvals. Before deleting an image, check dependent recipient accounts, Auto Scaling launch configurations, IaC, DR, and system disk reinitialization needs.
 
-## 12. Chọn loại image theo kịch bản
+## 12. Choosing an Image Type by Scenario
 
-| Tình huống | Đề xuất ban đầu | Lý do |
+| Scenario | Initial Recommendation | Rationale |
 | --- | --- | --- |
-| Tạo một ECS Linux để học dịch vụ | Public image còn hỗ trợ | Đơn giản, nguồn chính thức, dễ cấu hình |
-| Triển khai hàng chục ECS cùng JDK/agent/security baseline | Custom image từ pipeline golden image | Đồng nhất, dễ kiểm thử và rút ngắn bootstrap |
-| Platform team cung cấp baseline OS cho nhiều tài khoản | Shared image từ custom image đã được phê duyệt | Phân phối xuyên account, tách quyền vận hành |
-| Nhiều tài khoản thuộc một Resource Directory | Chia sẻ custom image qua Resource Sharing hoặc account cụ thể | Quản trị danh sách được cấp quyền theo tổ chức |
-| DR ở Region khác | Copy custom image sang Region đích, sau đó share nếu cần | Image có phạm vi Region |
-| Đối tác gửi image không rõ nguồn | Chưa triển khai Production; yêu cầu provenance và kiểm thử | Shared image có thể chứa credential/malware |
-| Ứng dụng dùng Windows Server bản quyền thương mại | Public/custom/shared phù hợp license | Bản quyền và support ảnh hưởng chi phí |
-| Workload cần boot UEFI/NVMe/ARM | Chọn image đã xác nhận tương thích instance | Tránh lỗi boot hoặc image không xuất hiện |
-| OS/app thay đổi hàng tuần | Pipeline build và phát hành image phiên bản hóa | Rà soát và rollback có chứng cứ |
+| Creating a Linux ECS to learn services | Supported public image | Simple, official source, easy to configure |
+| Deploying dozens of ECS instances with identical JDK/agent/security baseline | Custom image from a golden image pipeline | Consistent, testable, shortens bootstrap time |
+| Platform team supplying an OS baseline to multiple accounts | Shared image from an approved custom image | Cross-account distribution, separation of duties |
+| Multiple accounts inside a Resource Directory | Share custom image via Resource Sharing or specific accounts | Organization-wide entitlement governance |
+| DR in another Region | Copy custom image to target Region, then share if needed | Images are Region-scoped |
+| Partner sends an image of unknown origin | Do not deploy to Production; require provenance and testing | Shared images may contain credentials/malware |
+| Application uses commercial Windows Server license | Public/custom/shared with compliant licensing | Licensing and support affect costs |
+| Workload requires UEFI/NVMe/ARM boot | Choose an image verified compatible with the instance | Avoids boot failures or missing images in list |
+| OS/app changes weekly | Versioned image build and release pipeline | Auditable tracking and rollback with evidence |
 
-**Cây quyết định:**
+**Decision tree:**
 
 ```mermaid
 flowchart TD
-    A["Cần tạo ECS"] --> B{"Có baseline OS/phần mềm riêng phải tái sử dụng?"}
-    B -->|Không| P["Chọn public image còn hỗ trợ"]
-    B -->|Có| C{"Baseline thuộc tài khoản tạo ECS?"}
-    C -->|Có| U["Chọn custom image đã kiểm duyệt"]
-    C -->|Không| S["Chọn shared image từ owner tin cậy"]
-    P --> V["Kiểm tra Region, CPU, boot mode, disk và license"]
+    A["Need to create ECS"] --> B{"Need a reusable custom OS/software baseline?"}
+    B -->|No| P["Choose a supported public image"]
+    B -->|Yes| C{"Does the baseline belong to the ECS-creating account?"}
+    C -->|Yes| U["Choose an approved custom image"]
+    C -->|No| S["Choose a shared image from a trusted owner"]
+    P --> V["Verify Region, CPU, boot mode, disk, and license"]
     U --> V
     S --> V
-    V --> R{"Image có sẵn ở Region đích?"}
-    R -->|Không| X["Copy custom image sang Region / share đúng account"]
-    R -->|Có| T["Tạo ECS lab, boot test, security scan, smoke test"]
+    V --> R{"Is image available in target Region?"}
+    R -->|No| X["Copy custom image to Region / share to right account"]
+    R -->|Yes| T["Launch lab ECS, boot test, security scan, smoke test"]
     X --> T
-    T --> D{"Kiểm thử đạt?"}
-    D -->|Có| E["Phê duyệt version và triển khai theo quy trình"]
-    D -->|Không| F["Sửa nguồn image, build lại và thử lại"]
+    T --> D{"Tests pass?"}
+    D -->|Yes| E["Approve version and deploy per workflow"]
+    D -->|No| F["Fix image source, rebuild, and retest"]
 ```
 
-Cây này là hướng dẫn chọn nguồn image, chưa thay thế các điều kiện kiểm toán và giấy phép cụ thể.
+This tree is a guide for choosing image sources and does not replace specific audit and licensing conditions.
 
-## 13. Quy trình tạo ECS từ image trong một môi trường thật
+## 13. Real-World Workflow for Launching ECS from an Image
 
-### Bước 1: Chốt yêu cầu
+### Step 1: Finalize Requirements
 
-Ghi môi trường Dev/Production, account, Region, AZ, VPC, vSwitch, ECS instance family, CPU architecture, OS và license, dung lượng disk, HA và khả năng tái tạo. Nếu chạy ứng dụng nghiệp vụ, xác định RDS/OSS endpoint, IAM và cơ chế truy xuất secret độc lập image.
+Record Dev/Production environment, account, Region, AZ, VPC, vSwitch, ECS instance family, CPU architecture, OS and license, disk sizes, HA, and reproducibility. For business apps, define RDS/OSS endpoints, IAM, and secret retrieval independent of the image.
 
-### Bước 2: Chọn đúng tab image
+### Step 2: Select the Right Image Tab
 
-Trong ECS Console khi tạo instance, chọn nhóm **Public Images**, **Custom Images** hoặc **Shared Images**. Với custom/shared, kiểm tra image ID, owner, Region, trạng thái `Available`, nguồn gốc và phiên bản; với public, chọn OS còn hỗ trợ và khớp nhu cầu.
+In the ECS Console during instance creation, select **Public Images**, **Custom Images**, or **Shared Images**. For custom/shared, verify image ID, owner, Region, `Available` status, origin, and version; for public, select a supported OS matching requirements.
 
-### Bước 3: Kiểm tra khả năng tương thích
+### Step 3: Verify Compatibility
 
-Đối chiếu instance type, processor, boot mode, NVMe driver, system disk, data disk và hóa đơn license. Nếu image không xuất hiện, kiểm tra điều kiện này và quyền được chia sẻ trước khi sửa các tài nguyên khác.
+Cross-check instance type, processor, boot mode, NVMe drivers, system disk, data disks, and license billing. If an image does not appear, inspect these constraints and share permissions before modifying other resources.
 
-### Bước 4: Cấp quyền và tạo máy
+### Step 4: Assign Permissions and Launch
 
-Chọn vSwitch và Security Group thích hợp, RAM Role cho ứng dụng, SSH key pair/mật khẩu mới và các disk cần thiết; cấu hình user data nếu phải lấy thông số môi trường. Tránh để secret và public endpoint không cần thiết trong image hoặc tham số boot.
+Choose the appropriate vSwitch and Security Group, application RAM Role, new SSH key pair/password, and required disks; configure user data if environment parameters are needed. Avoid placing secrets and unnecessary public endpoints inside the image or boot parameters.
 
-### Bước 5: Xác minh và đưa vào pool
+### Step 5: Verify and Admit to the Pool
 
-Kiểm tra OS, cloud-init/agent, service, logging, RAM Role, khả năng kết nối đúng tới RDS/OSS, health check, dữ liệu thử nghiệm và quyền bị từ chối. Chỉ thêm máy vào ALB/Auto Scaling khi smoke test hoàn tất. Ghi image ID vào inventory của pool.
+Verify OS, cloud-init/agents, services, logging, RAM Role, proper connectivity to RDS/OSS, health checks, test data, and denied-access checks. Only add the machine to ALB/Auto Scaling once smoke tests finish. Record the image ID in the pool inventory.
 
-### Bước 6: Theo dõi vòng đời
+### Step 6: Monitor Lifecycle
 
-Giám sát bản vá CVE, OS EOL, image version sử dụng trên ECS mới/cũ, dung lượng snapshot, license và chủ sở hữu. Khi phát hành image N+1, chuẩn bị rollout/rollback thay vì hy vọng ECS đang chạy tự thay đổi theo image mới.
+Track CVE patches, OS EOL, image versions running on old/new ECS instances, snapshot capacity, licenses, and ownership. When publishing image N+1, prepare rollout/rollback instead of expecting running ECS instances to mutate automatically to the new image.
 
-## 14. Xử lý sự cố thường gặp
+## 14. Common Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xác minh/xử lý |
+| Symptom | Possible Cause | Verification / Resolution |
 | --- | --- | --- |
-| Không thấy custom image khi tạo ECS | Chọn sai Region, image chưa `Available`, sai instance type/architecture, RAM không đủ quyền | Kiểm tra Region, image status, UEFI/NVMe/CPU và policy |
-| Không thấy shared image | Chưa share đúng account, sai Region, quyền nhận đã bị thu hồi | Kiểm tra owner/recipient, share status và Region |
-| ECS từ custom image không boot | Driver/boot mode sai, cloud-init hoặc cấu hình đĩa/fstab lỗi | Boot test trên instance type phù hợp, xem serial console/log |
-| ECS mới dùng hostname/IP hoặc SSH key của máy gốc | Image chứa machine-specific config/credentials | Generalize, xóa key/secret theo quy trình và build lại |
-| Shared image không dùng được sau khi trước đó vẫn chạy | Chủ sở hữu xóa/thu hồi image, key mã hóa không hợp lệ hoặc nguồn không còn | Kiểm tra share status/KMS và kế hoạch copy image độc lập |
-| Không thể re-share shared image | Không phải custom image do tài khoản mình sở hữu | Copy thành custom image rồi đánh giá quyền chia sẻ |
-| Copy image sang Region khác thất bại | Image chưa Available, hạn chế Marketplace/CMK/Region/quota | Xem trạng thái, quyền KMS và ràng buộc nguồn image |
-| ECS tạo được nhưng app không kết nối RDS/OSS | Image không mang theo VPC, role, security policy hay endpoint cũ không phù hợp | Cấu hình network/IAM/runtime riêng cho môi trường |
-| Phí image còn sau khi xóa ECS build | Snapshot của custom image và license chưa được giải phóng | Kiểm tra image/snapshot còn dùng và phí theo billing |
-| Tạo ECS mới từ Image Family nhưng khác bản trước | Family tự chọn image `Available` mới nhất trong Region | Pin Image ID hoặc quản lý promote/deprecate có phê duyệt |
-| Image dùng được nhưng OS đã EOL | Chính sách chọn image bỏ qua lifecycle hoặc pipeline không cập nhật | Chọn OS có hỗ trợ, kế hoạch migration và patch |
+| Custom image missing when creating ECS | Wrong Region, image not `Available`, incompatible instance type/arch, insufficient RAM permissions | Check Region, image status, UEFI/NVMe/CPU, and policies |
+| Shared image not visible | Not shared to the exact account, wrong Region, share permission revoked | Check owner/recipient, share status, and Region |
+| ECS from custom image fails to boot | Wrong driver/boot mode, cloud-init or disk/`fstab` error | Boot test on compatible instance type, inspect serial console/logs |
+| New ECS uses source machine's hostname/IP or SSH keys | Image retained machine-specific configs/credentials | Generalize, remove keys/secrets per procedure, and rebuild |
+| Shared image stops working after working previously | Owner deleted/unshared image, encryption key invalid, or source gone | Check share status/KMS and plans to copy an independent image |
+| Cannot re-share a shared image | Not a custom image owned by your account | Copy to your own custom image, then evaluate sharing rights |
+| Cross-Region image copy fails | Image not `Available`, Marketplace/CMK/Region/quota restrictions | Check status, KMS permissions, and image source constraints |
+| ECS created, but app cannot connect to RDS/OSS | Images do not carry VPC, roles, security policies, or old endpoints fail | Configure environment-specific networking/IAM/runtime |
+| Image charges continue after deleting build ECS | Custom image snapshots and licenses not yet released | Check remaining images/snapshots and billing charges |
+| New ECS from Image Family differs from previous version | Family automatically selects newest `Available` image in Region | Pin Image ID or govern promote/deprecate with approvals |
+| Image works, but OS is EOL | Selection policy ignored lifecycle or pipeline wasn't updated | Pick a supported OS, build migration and patching plans |
 
-Khi xử lý lỗi, ghi rõ **Account ID, Region, Image ID, image type, instance type, OS/arch, thao tác API, request ID và trạng thái key mã hóa**. Không giải quyết bằng cách cấp `AdministratorAccess` rộng cho pipeline mà chưa xác định quyền thực sự thiếu.
+When troubleshooting, record the **Account ID, Region, Image ID, image type, instance type, OS/arch, API action, request ID, and encryption key status**. Do not fix permission issues by granting broad `AdministratorAccess` to the pipeline without identifying the missing permission.
 
-## 15. Bài thực hành: phân phối golden image cho Dev và Production
+## 15. Practice Exercise: Distributing a Golden Image to Dev and Production
 
-### 15.1. Bối cảnh
+### 15.1. Context
 
-Doanh nghiệp có hai tài khoản `platform-build` và `orders-dev`, cùng triển khai ECS tại một Region. Platform team muốn tạo baseline Linux có JDK và monitoring agent, sau đó share cho Dev để tạo máy kiểm thử. Ở giai đoạn mở rộng, doanh nghiệp cần đưa image sang Region thứ hai và account Production.
+An enterprise has two accounts, `platform-build` and `orders-dev`, both deploying ECS in the same Region. The Platform team wants to create a Linux baseline with JDK and monitoring agents, then share it with Dev for test machines. In the scaling phase, the enterprise needs the image in a second Region and the Production account.
 
-Nếu không có quyền tạo nhiều account hoặc nguồn chi phí, người học có thể làm bản thiết kế/quy trình giả lập; không cần chia sẻ dữ liệu thật.
+If you lack permission to create multiple accounts or funding, complete a simulated design/process instead; do not share real data.
 
-### 15.2. Yêu cầu thực hành
+### 15.2. Exercise Requirements
 
-1. **Chọn image gốc:** ghi OS/phiên bản hỗ trợ, Region, architecture, boot mode, license và lý do chọn public image.
-2. **Thiết kế build:** mô tả ECS build tạm, package và hardening, danh sách secret phải loại bỏ, kiểm tra machine identity, phiên bản JDK và agent.
-3. **Tạo custom image:** trong lab hoặc theo quy trình, tạo image từ instance/snapshot, chờ `Available`, chạy **Image Check** nếu được hỗ trợ.
-4. **Thử image:** tạo ECS mới từ custom image trong VPC lab, kiểm tra boot, SSH key mới, network, agent, runtime và không có secret từ nguồn.
-5. **Chia sẻ sang Dev:** dùng account ID hoặc Resource Sharing nếu lab cho phép; kiểm tra shared image hiển thị đúng Region/tài khoản và có thể tạo ECS.
-6. **Cross-Region:** mô tả thứ tự `copy custom image → share tới account Region đích`, ghi Image ID khác nhau giữa các Region.
-7. **Kiểm soát chi phí:** lập bảng ECS build, system/data disk, snapshot, license, copy và thời gian retention; mô tả cách ngừng phát sinh phí sau lab.
-8. **Phiên bản và rollback:** giả sử baseline N+1 làm JDK lỗi; đề xuất cách quay lại image N cho các ECS tạo mới và cách thay máy đang chạy.
-9. **Bảo mật:** chứng minh image được chia sẻ chỉ chứa cấu hình chung; thông số riêng môi trường/secret được cấp khi ECS khởi động theo role hợp lệ.
+1. **Choose base image:** document supported OS/version, Region, architecture, boot mode, license, and rationale for choosing the public image.
+2. **Design build:** describe the temporary build ECS, packages and hardening, list of secrets to scrub, machine identity checks, JDK version, and agents.
+3. **Create custom image:** in the lab or on paper per workflow, create the image from the instance/snapshot, wait for `Available`, and run **Image Check** if supported.
+4. **Test image:** launch a new ECS from the custom image in a lab VPC; verify boot, new SSH key, network, agents, runtime, and absence of source secrets.
+5. **Share to Dev:** use account ID or Resource Sharing if the lab allows; confirm the shared image appears in the right Region/account and can launch an ECS.
+6. **Cross-Region:** describe the `copy custom image → share to target Region account` sequence, noting distinct Image IDs across Regions.
+7. **Cost control:** tabulate build ECS, system/data disks, snapshots, licenses, copy operations, and retention duration; describe how to stop charges after the lab.
+8. **Versioning and rollback:** suppose baseline N+1 breaks the JDK; propose how to revert to image N for new ECS launches and replace running machines.
+9. **Security:** demonstrate that the shared image holds only generic configuration; environment-specific parameters/secrets are injected at ECS startup via an authorized role.
 
-### 15.3. Ma trận kiểm thử
+### 15.3. Test Matrix
 
-| Test | Hành động | Kỳ vọng và bằng chứng |
+| Test | Action | Expected Result and Evidence |
 | --- | --- | --- |
-| T01 | Xem thông tin custom image | Đúng owner/Region, `Available`, OS/arch/version đã đăng ký |
-| T02 | Tạo ECS từ image trong Region nguồn | Boot thành công, phần mềm và agent đúng version |
-| T03 | Đăng nhập ECS mới bằng key pair mới | Thành công, không có preset credential của build host |
-| T04 | Thử tìm secret/SSH key cũ trong ECS mới | Không phát hiện dữ liệu nhạy cảm không được phép |
-| T05 | Chia sẻ sang `orders-dev` | Image xuất hiện trên tab Shared Images và tạo ECS được |
-| T06 | Thử chạy image tại Region khác mà chưa copy | Không có image khả dụng hoặc bị từ chối theo phạm vi Region |
-| T07 | Copy image rồi triển khai ở Region B | Image ID mới, tạo ECS và smoke test đạt |
-| T08 | Thu hồi quyền chia sẻ trong lab | Không thể tạo ECS mới từ quyền bị thu hồi; đánh giá ảnh hưởng với máy đã tạo |
-| T09 | Đổi sang image version N+1 có lỗi trong lab | Có thể chọn lại N để tạo máy mới và rollout/rollback an toàn |
-| T10 | Kiểm tra chi phí sau release build ECS | Xác nhận snapshot/image còn hay đã xóa theo retention và billing |
+| T01 | Inspect custom image details | Correct owner/Region, `Available`, registered OS/arch/version |
+| T02 | Launch ECS from image in source Region | Boots cleanly, expected software and agent versions |
+| T03 | Log in to new ECS with new key pair | Succeeds, no preset credentials from build host |
+| T04 | Search for old secrets/SSH keys in new ECS | No unauthorized sensitive data found |
+| T05 | Share to `orders-dev` | Image appears under Shared Images tab and launches ECS |
+| T06 | Attempt to launch image in another Region without copying | Image unavailable or denied due to Region scope |
+| T07 | Copy image and deploy in Region B | New Image ID, ECS launches and smoke test passes |
+| T08 | Revoke share permission in lab | Cannot launch new ECS from revoked permission; assess impact on existing instances |
+| T09 | Switch to faulty image version N+1 in lab | Can re-select N for new launches and roll out/roll back safely |
+| T10 | Check costs after releasing build ECS | Verify whether snapshots/images remain or were deleted per retention and billing |
 
-**Đầu ra yêu cầu:** bảng quyết định public/custom/shared, sơ đồ luồng tạo–copy–share, checklist làm sạch image, Image ID/Region/account mapping, biên bản test, báo cáo chi phí và runbook rollback. Để nghiệm thu triển khai thật, cần chứng minh test T03/T04 đạt trước khi mở rộng chia sẻ.
+**Required deliverables:** public/custom/shared decision matrix, create–copy–share flow diagram, image scrubbing checklist, Image ID/Region/account mapping, test log, cost report, and rollback runbook. Before real rollout acceptance, verify T03/T04 pass prior to expanding sharing.
 
-## 16. Checklist trước khi đưa image vào Production
+## 16. Pre-Production Image Checklist
 
-- [ ] Đã xác định image type và chủ sở hữu; shared image có nguồn được phê duyệt.
-- [ ] Region, CPU architecture, boot mode, NVMe driver, disk và license phù hợp instance family.
-- [ ] OS còn trong vòng đời hỗ trợ; các bản vá bảo mật và version runtime được ghi nhận.
-- [ ] Không còn AccessKey, password mặc định, SSH private key, token, secret, dữ liệu khách hàng hoặc định danh máy không nên nhân bản.
-- [ ] Golden image có build log, scan report, Image ID và nhãn version được phê duyệt.
-- [ ] Đã tạo ít nhất một ECS mới để kiểm chứng boot, network, RAM Role, monitoring, service và quyền truy cập.
-- [ ] Shared image chỉ cấp cho account/organization được phê duyệt; biết phạm vi Region và giới hạn mã hóa KMS.
-- [ ] Cross-Region copy có Image ID đúng, quyền key, kết quả smoke test và tài liệu ánh xạ.
-- [ ] Chính sách Image Family/latest so với pin version được xác định cho Auto Scaling/Production.
-- [ ] Có image N dự phòng, runbook rollout/rollback và quyền kiểm soát thay đổi.
-- [ ] Có owner, lịch vá OS, ngày EOL dự kiến và retention image/snapshot phù hợp.
-- [ ] Đã dự toán ECS, snapshot, license OS và chi phí phát hành đa Region.
+- [ ] Image type and owner identified; shared images come from an approved source.
+- [ ] Region, CPU architecture, boot mode, NVMe drivers, disks, and licenses match the instance family.
+- [ ] OS is within its support lifecycle; security patches and runtime versions are recorded.
+- [ ] No AccessKeys, default passwords, SSH private keys, tokens, secrets, customer data, or non-clonable machine identities remain.
+- [ ] Golden image has build logs, scan reports, Image ID, and an approved version tag.
+- [ ] At least one fresh ECS launched to validate boot, networking, RAM Role, monitoring, services, and access permissions.
+- [ ] Shared images are granted only to approved accounts/organizations; Region scope and KMS encryption limits are understood.
+- [ ] Cross-Region copies have verified Image IDs, key permissions, smoke test results, and mapping documentation.
+- [ ] Image Family/latest vs. pinned version policy defined for Auto Scaling/Production.
+- [ ] Fallback image N, rollout/rollback runbooks, and change control approvals are in place.
+- [ ] Owner, OS patching schedule, expected EOL date, and image/snapshot retention are defined.
+- [ ] ECS, snapshot, OS license, and multi-Region distribution costs have been estimated.
 
-## 17. Nguồn tài liệu Alibaba Cloud để triển khai thực tế
+## 17. Official Alibaba Cloud Documentation for Practical Implementation
 
-Các hướng dẫn chính thức sau hữu ích khi kiểm tra điều kiện cụ thể của Region, instance type và tài khoản:
+The following official guides are useful when checking Region-, instance-type-, and account-specific constraints:
 
-- [ECS Image overview](https://www.alibabacloud.com/help/en/ecs/user-guide/image-overview) — các loại image, nguồn gốc, yêu cầu chọn và hỗ trợ.
-- [Public images](https://www.alibabacloud.com/help/en/ecs/user-guide/public-mirroring-overview) — OS công khai, vòng đời và bản quyền.
-- [Custom images overview](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-36) — nguồn tạo, image automation, giới hạn và thao tác quản trị.
-- [Create a custom image from an instance](https://www.alibabacloud.com/help/en/ecs/user-guide/create-a-custom-image-from-an-instance) — snapshot, image check và lưu ý data consistency.
-- [Create a custom image from a snapshot](https://www.alibabacloud.com/help/en/ecs/user-guide/create-a-custom-image-from-a-snapshot) — điều kiện system disk snapshot.
-- [Share a custom image](https://www.alibabacloud.com/help/en/ecs/user-guide/share-a-custom-image/) — cùng Region, account share và Resource Directory.
-- [Use shared images](https://www.alibabacloud.com/help/en/ecs/user-guide/use-shared-images) — sử dụng/copy shared image và giới hạn.
-- [Copy a custom image](https://www.alibabacloud.com/help/en/ecs/user-guide/copy-an-image) — triển khai đa Region, copy/encrypt.
-- [Create ECS from custom or shared image](https://www.alibabacloud.com/help/en/ecs/user-guide/create-an-ecs-instance-by-using-a-custom-image) — điều kiện Image ID/Region và lưu ý instance type.
-- [Avoid preset credentials in custom images](https://www.alibabacloud.com/help/en/ecs/user-guide/avoid-using-default-login-credentials-in-images) — bảo vệ khóa đăng nhập.
-- [Image family overview](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-37) — phiên bản mới nhất và rollback.
-- [Image billing](https://www.alibabacloud.com/help/en/ecs/images) — license OS và snapshot.
+- [ECS Image overview](https://www.alibabacloud.com/help/en/ecs/user-guide/image-overview) — image types, origins, selection requirements, and support.
+- [Public images](https://www.alibabacloud.com/help/en/ecs/user-guide/public-mirroring-overview) — public OS releases, lifecycles, and licensing.
+- [Custom images overview](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-36) — creation sources, image automation, limits, and management operations.
+- [Create a custom image from an instance](https://www.alibabacloud.com/help/en/ecs/user-guide/create-a-custom-image-from-an-instance) — snapshots, image checks, and data consistency notes.
+- [Create a custom image from a snapshot](https://www.alibabacloud.com/help/en/ecs/user-guide/create-a-custom-image-from-a-snapshot) — system disk snapshot requirements.
+- [Share a custom image](https://www.alibabacloud.com/help/en/ecs/user-guide/share-a-custom-image/) — same-Region sharing, account sharing, and Resource Directory.
+- [Use shared images](https://www.alibabacloud.com/help/en/ecs/user-guide/use-shared-images) — using/copying shared images and limitations.
+- [Copy a custom image](https://www.alibabacloud.com/help/en/ecs/user-guide/copy-an-image) — multi-Region deployment, copying/encryption.
+- [Create ECS from custom or shared image](https://www.alibabacloud.com/help/en/ecs/user-guide/create-an-ecs-instance-by-using-a-custom-image) — Image ID/Region requirements and instance type notes.
+- [Avoid preset credentials in custom images](https://www.alibabacloud.com/help/en/ecs/user-guide/avoid-using-default-login-credentials-in-images) — protecting login keys.
+- [Image family overview](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-37) — latest versions and rollback.
+- [Image billing](https://www.alibabacloud.com/help/en/ecs/images) — OS licenses and snapshots.
 
-**Ghi chú triển khai:** Các tên tài khoản, Image ID, thời điểm build, hệ điều hành, sơ đồ và số liệu trong bài chỉ là ví dụ. Khả năng chia sẻ image được mã hóa, quota, license, trạng thái hỗ trợ OS và danh mục image có thể thay đổi theo Region/edition/thời điểm. Trước khi phát hành Production, luôn đối chiếu tài liệu ECS của môi trường đang dùng và kiểm thử bằng ECS mới với quyền, mạng và dữ liệu mô phỏng phù hợp.
+**Implementation note:** Account names, Image IDs, build timestamps, operating systems, diagrams, and figures in this lesson are examples only. Encrypted image sharing capabilities, quotas, licensing, OS support status, and image catalogs vary by Region, edition, and time. Before releasing to Production, always consult current ECS documentation for your target environment and validate with a fresh ECS using appropriate permissions, networking, and simulated data.

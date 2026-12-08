@@ -1,38 +1,38 @@
-# Lặp lại logic kiểm tra và ánh xạ ở nhiều Controller
+# Duplicating Validation and Mapping Logic Across Multiple Controllers
 
-## Mục tiêu
+## Objectives
 
-Trong ứng dụng MVC, Controller là ranh giới tiếp nhận HTTP request và chuyển dữ liệu đầu vào thành lời gọi use case. Khi nhiều Controller tự viết lại cùng một nhóm thao tác như kiểm tra dữ liệu, xác minh quyền, tìm tài nguyên, chuyển DTO, bắt exception hoặc tạo response, mã nguồn nhanh chóng trở nên khó bảo trì. Một thay đổi nhỏ có thể phải sửa nhiều nơi; nếu bỏ sót một Controller, các endpoint sẽ xử lý cùng tình huống theo cách khác nhau.
+In an MVC application, the Controller is the boundary that receives HTTP requests and translates input data into use case invocations. When multiple Controllers re-implement the same set of operations—such as validating data, verifying permissions, looking up resources, converting DTOs, catching exceptions, or building responses—the codebase quickly becomes hard to maintain. A small change may require editing many places; if one Controller is missed, endpoints handle the same situation inconsistently.
 
-Tuy nhiên, không phải mọi đoạn code giống nhau đều cần gom vào một hàm dùng chung. Hai use case có thể trông giống nhau nhưng mang quy tắc nghiệp vụ khác nhau. Tái sử dụng sai chỗ có thể tạo ra một lớp trừu tượng khó hiểu, che giấu chính sách hoặc buộc các Controller phụ thuộc vào một helper quá tổng quát.
+However, not every similar-looking piece of code needs to be merged into one shared function. Two use cases can look alike while carrying different business rules. Misplaced reuse can produce confusing abstractions, obscure policies, or force Controllers to depend on an overly generic helper.
 
-Bài học này phân tích nguyên nhân và hậu quả của logic lặp trong Controller, cách nhận diện phần thực sự dùng chung, và cách phân chia trách nhiệm giữa Controller, application service, policy, validator, mapper và exception handler. Ví dụ sử dụng Java và Spring MVC.
+This lesson analyzes the causes and consequences of duplicated logic in Controllers, how to identify what is genuinely shared, and how to divide responsibilities among Controllers, application services, policies, validators, mappers, and exception handlers. Examples use Java and Spring MVC.
 
-Sau khi học, người học có thể:
+After studying this lesson, you will be able to:
 
-- Nhận diện logic kiểm tra và ánh xạ bị lặp giữa nhiều Controller.
-- Phân biệt duplication có thể tái sử dụng với quy tắc riêng của từng use case.
-- Chuyển orchestration và nghiệp vụ ra khỏi Controller đúng tầng.
-- Dùng application service, access policy, validator và mapper có ranh giới rõ.
-- Tập trung xử lý exception và response lỗi mà vẫn giữ ngữ cảnh phù hợp.
-- Tránh BaseController, utility class hoặc abstraction tổng quát quá mức.
-- Refactor từng bước mà không thay đổi hợp đồng HTTP ngoài ý muốn.
-- Viết test để bảo đảm hành vi giữa các endpoint nhất quán.
+- Recognize duplicated validation and mapping logic across multiple Controllers.
+- Distinguish reusable duplication from rules specific to individual use cases.
+- Move orchestration and business logic out of Controllers into the right layers.
+- Use application services, access policies, validators, and mappers with clear boundaries.
+- Centralize exception handling and error responses while preserving appropriate context.
+- Avoid `BaseController`, utility classes, or overly generic abstractions.
+- Refactor incrementally without unintentionally changing HTTP contracts.
+- Write tests to ensure consistent behavior across endpoints.
 
-## 1. Logic lặp trong Controller là gì?
+## 1. What Is Duplicated Logic in Controllers?
 
-Logic lặp xuất hiện khi nhiều Controller hoặc nhiều method Controller tự triển khai lại cùng một trách nhiệm. Ví dụ, mỗi endpoint đều:
+Duplication appears when multiple Controllers or Controller methods re-implement the same responsibility. For example, every endpoint manually:
 
-- Kiểm tra request có đủ trường bắt buộc hay không.
-- Tìm user hiện tại từ SecurityContext.
-- Tải một tài nguyên theo ID rồi kiểm tra owner.
-- Chuyển request DTO thành command.
-- Chuyển domain object thành response DTO.
-- Bắt cùng loại exception và tạo cùng một thông báo.
-- Tạo pagination metadata theo cùng quy ước.
-- Ghi log hoặc gắn request ID theo cùng cách.
+- Checks whether the request has all required fields.
+- Looks up the current user from `SecurityContext`.
+- Loads a resource by ID and checks ownership.
+- Converts a request DTO into a command.
+- Converts a domain object into a response DTO.
+- Catches the same exceptions and builds the same messages.
+- Builds pagination metadata using the same convention.
+- Logs or attaches a request ID in the same way.
 
-Ví dụ hai Controller cùng tìm một đơn hàng và kiểm tra quyền sở hữu:
+Example of two Controllers looking up an order and checking ownership:
 
     @GetMapping("/orders/{id}")
     public OrderResponse detail(
@@ -64,82 +64,82 @@ Ví dụ hai Controller cùng tìm một đơn hàng và kiểm tra quyền sở
         return OrderResponse.from(order);
     }
 
-Hai method có cùng một chuỗi thao tác: tìm order, kiểm tra owner và chuyển response. Khi chính sách truy cập thay đổi, cả hai nơi phải được cập nhật. Nếu một nơi quên kiểm tra, ứng dụng có thể tạo lỗ hổng phân quyền.
+Both methods follow the exact same sequence: find order, verify owner, and map response. When the access policy changes, both places must be updated. If one place forgets the check, the application can introduce an authorization vulnerability.
 
-### Dấu hiệu thường gặp
+### Common Symptoms
 
-- Nhiều Controller có các khối if/else gần như giống nhau.
-- Cùng một exception được bắt và ánh xạ thành các response khác nhau.
-- Một DTO được tạo thủ công theo cùng cách ở nhiều endpoint.
-- Các Controller truy cập repository trực tiếp để thực hiện cùng quy trình.
-- Khi sửa một quy tắc, nhóm phát triển phải tìm kiếm và sửa nhiều file.
-- Test phải lặp cùng một bộ setup cho nhiều endpoint.
-- Các endpoint có cùng ý nghĩa nhưng trả status, error code hoặc format khác nhau.
+- Multiple Controllers have nearly identical `if`/`else` blocks.
+- The same exception is caught and mapped into inconsistent responses.
+- A DTO is constructed manually in the same way across multiple endpoints.
+- Controllers access repositories directly to execute the same workflow.
+- Changing one rule requires searching and editing many files.
+- Tests must repeat the same setup across multiple endpoints.
+- Endpoints with the same meaning return different status codes, error codes, or formats.
 
-Không nên chỉ dựa vào số dòng code giống nhau. Cần xem mục đích, dữ liệu đầu vào, điều kiện và kết quả của từng đoạn.
+Do not rely solely on matching line counts. Examine the purpose, inputs, conditions, and outcomes of each snippet.
 
-## 2. Vì sao logic lặp xuất hiện?
+## 2. Why Does Duplicated Logic Appear?
 
-### Controller dần trở thành nơi chứa nghiệp vụ
+### Controllers Gradually Become Business Logic Containers
 
-Khi Controller vừa đọc request, vừa tìm dữ liệu, vừa kiểm tra quyền, vừa thực hiện quy tắc domain, vừa ghi database và tạo response, các method dễ sao chép lẫn nhau. Controller mới thường được tạo bằng cách copy một Controller cũ rồi đổi path hoặc tên DTO.
+When Controllers read requests, look up data, check permissions, execute domain rules, write to the database, and construct responses, methods easily copy one another. New Controllers are often created by copying an old Controller and changing the path or DTO names.
 
-### Chưa có ranh giới use case rõ ràng
+### Lack of Clear Use Case Boundaries
 
-Nếu ứng dụng không có application service hoặc use case cụ thể, Controller phải tự điều phối các bước. Các bước này được lặp lại ở mọi endpoint cần cùng hành vi.
+If an application lacks application services or concrete use cases, Controllers must orchestrate the steps themselves. Those steps get repeated at every endpoint needing the same behavior.
 
-### Hợp đồng dữ liệu không được chuẩn hóa
+### Data Contracts Are Not Standardized
 
-Mỗi Controller tự chuyển entity sang response DTO, tự đặt tên trường và tự quyết định cách biểu diễn lỗi. Kết quả là cùng một khái niệm có thể được biểu diễn khác nhau giữa các endpoint.
+Each Controller converts entities into response DTOs, names fields, and decides error representations on its own. As a result, the same concept can be represented differently across endpoints.
 
-### Chính sách dùng chung bị đặt sai chỗ
+### Shared Policies Are Misplaced
 
-Quy tắc truy cập tài nguyên có thể được copy vào Controller vì chưa có access policy. Logic xử lý exception có thể được viết lại vì chưa có ControllerAdvice. Quy tắc validation có thể bị nhân bản vì chưa xác định validation thuộc request boundary hay domain.
+Resource access rules get copied into Controllers because there is no access policy. Exception handling gets rewritten because there is no `ControllerAdvice`. Validation rules get duplicated because it has not been decided whether validation belongs to the request boundary or the domain.
 
-### Copy-and-paste là cách nhanh nhất trước mắt
+### Copy-and-Paste Is the Fastest Short-Term Option
 
-Khi deadline gấp, sao chép một method có vẻ tiết kiệm thời gian. Chi phí xuất hiện về sau: sửa nhiều nơi, kiểm thử nhiều biến thể và khó xác định đâu là hành vi chuẩn.
+Under tight deadlines, copying a method seems to save time. The cost arrives later: editing multiple places, testing multiple variants, and struggling to determine which behavior is canonical.
 
-## 3. Hậu quả của việc lặp logic
+## 3. Consequences of Duplicated Logic
 
-| Hậu quả | Biểu hiện | Rủi ro |
+| Consequence | Symptom | Risk |
 |---|---|---|
-| Không nhất quán | Cùng lỗi nhưng endpoint trả status/message khác nhau | Client khó xử lý, trải nghiệm không đồng đều |
-| Lỗi bảo mật | Một Controller thiếu kiểm tra owner hoặc tenant | IDOR/BOLA, truy cập trái phép |
-| Chi phí thay đổi cao | Một chính sách phải sửa ở nhiều file | Bỏ sót nơi cần cập nhật |
-| Test trùng lặp | Nhiều test kiểm tra cùng một quy tắc theo cách thủ công | Test dài và khó bảo trì |
-| Khó đọc | Controller có nhiều đoạn plumbing | Khó nhìn ra use case chính |
-| Khó quan sát | Logging và error mapping mỗi nơi một kiểu | Khó điều tra sự cố |
-| Phụ thuộc chặt | Controller biết repository, entity và chi tiết hạ tầng | Thay đổi persistence ảnh hưởng nhiều endpoint |
+| Inconsistency | Same error returns different status/message across endpoints | Hard for clients to handle, uneven user experience |
+| Security bugs | One Controller omits owner or tenant check | IDOR/BOLA, unauthorized access |
+| High change cost | One policy requires edits across many files | Missing places that needed updating |
+| Duplicate tests | Many tests manually check the same rule | Long, hard-to-maintain tests |
+| Poor readability | Controllers filled with plumbing code | Hard to see the main use case |
+| Poor observability | Logging and error mapping vary everywhere | Harder incident investigation |
+| Tight coupling | Controllers know repositories, entities, and infrastructure details | Persistence changes break many endpoints |
 
-Logic lặp đặc biệt nguy hiểm khi liên quan đến authorization, tenant isolation, validation nghiệp vụ và transaction. Một khác biệt nhỏ giữa hai bản sao có thể tạo ra lỗi khó phát hiện.
+Duplication is especially dangerous when it involves authorization, tenant isolation, business validation, and transactions. A tiny divergence between two copies can produce subtle, hard-to-detect bugs.
 
-## 4. Không phải mọi đoạn code giống nhau đều là duplication cần loại bỏ
+## 4. Not Every Similar Snippet Is Duplication to Eliminate
 
-Hai đoạn code có thể giống cú pháp nhưng khác ý nghĩa. Ví dụ, kiểm tra “người tạo được hủy đơn hàng trong 15 phút” và “quản trị viên được hủy đơn hàng bất kỳ lúc nào” có thể đều chứa điều kiện thời gian hoặc role, nhưng đó là hai chính sách nghiệp vụ khác nhau.
+Two snippets can look syntactically alike yet differ in meaning. For example, checking "the creator can cancel an order within 15 minutes" and "an administrator can cancel an order at any time" may both involve time or role conditions, yet they are two distinct business policies.
 
-Trước khi trích xuất, hãy hỏi:
+Before extracting, ask:
 
-1. Hai đoạn có cùng mục đích nghiệp vụ không?
-2. Chúng có cùng điều kiện và cùng cách xử lý lỗi không?
-3. Khi chính sách thay đổi, hai nơi có cần thay đổi cùng nhau không?
-4. Dữ liệu đầu vào và kết quả có cùng hợp đồng không?
-5. Thành phần dùng chung có tên gọi rõ ràng theo domain không?
-6. Việc dùng chung có làm một use case phụ thuộc vào chi tiết không liên quan không?
+1. Do the two snippets share the same business purpose?
+2. Do they share the same conditions and error handling?
+3. When the policy changes, must both places change together?
+4. Do inputs and outputs share the same contract?
+5. Does the shared component have a clear domain-meaningful name?
+6. Will sharing make one use case depend on unrelated details?
 
-### Ba trường hợp cần phân biệt
+### Three Cases to Distinguish
 
-**Duplication thật:** Cùng một quy tắc được copy ở nhiều nơi, và mọi nơi phải tuân theo một chính sách duy nhất. Nên đặt quy tắc ở một nơi có thẩm quyền.
+**True duplication:** The exact same rule is copied across multiple places, and every place must obey one single policy. Place the rule in one authoritative location.
 
-**Cấu trúc giống nhau nhưng ý nghĩa khác:** Hai use case tình cờ có cùng vài dòng code nhưng có thể thay đổi độc lập. Giữ riêng hoặc trích xuất phần kỹ thuật nhỏ nếu điều đó làm rõ trách nhiệm.
+**Similar structure, different meaning:** Two use cases happen to share a few lines of code yet can evolve independently. Keep them separate or extract only a small technical helper if it clarifies responsibility.
 
-**Abstraction chưa đủ ổn định:** Hai đoạn hiện tại giống nhau nhưng chưa biết chúng có cùng lý do thay đổi hay không. Có thể chờ thêm một trường hợp thực tế trước khi tạo abstraction.
+**Unstable abstraction:** Two snippets currently look similar, yet it is unclear whether they share the same reason to change. Wait for another concrete case before creating an abstraction.
 
-Mục tiêu là giảm số nơi phải duy trì cùng một quy tắc, không phải làm cho số dòng code giống nhau bằng không.
+The goal is reducing how many places maintain the same rule, not driving identical lines of code down to zero.
 
-## 5. Phân chia trách nhiệm đúng trong MVC
+## 5. Proper Division of Responsibilities in MVC
 
-Một luồng MVC có thể được tổ chức như sau:
+An MVC flow can be organized as follows:
 
     HTTP Request
          |
@@ -154,7 +154,7 @@ Một luồng MVC có thể được tổ chức như sau:
          |
          v
     Application Service / Use Case
-    - điều phối nghiệp vụ
+    - business orchestration
     - transaction boundary
          |
          +------> Access Policy
@@ -175,27 +175,27 @@ Một luồng MVC có thể được tổ chức như sau:
          v
     HTTP Response / View
 
-Mỗi thành phần có một trách nhiệm:
+Each component has one primary responsibility:
 
-| Thành phần | Trách nhiệm chính |
+| Component | Primary Responsibility |
 |---|---|
-| Filter / Spring Security | Xác thực và bảo vệ request ở ranh giới web |
-| Controller | Binding, điều phối endpoint, chọn HTTP response hoặc View |
-| Request DTO / Validator | Kiểm tra cấu trúc và ràng buộc đầu vào |
-| Application Service | Điều phối một use case |
-| Access Policy | Đánh giá quyền trên actor, resource và ngữ cảnh |
-| Domain Model | Bảo vệ bất biến và hành vi nghiệp vụ |
-| Repository / Gateway | Truy cập persistence hoặc hệ thống ngoài |
-| Mapper / Assembler | Chuyển đổi giữa các representation |
-| ControllerAdvice | Ánh xạ exception thành response lỗi phù hợp |
+| Filter / Spring Security | Authenticate and protect requests at the web boundary |
+| Controller | Binding, endpoint coordination, selecting HTTP response or View |
+| Request DTO / Validator | Validate structure and input constraints |
+| Application Service | Orchestrate a single use case |
+| Access Policy | Evaluate permissions over actor, resource, and context |
+| Domain Model | Protect invariants and business behavior |
+| Repository / Gateway | Access persistence or external systems |
+| Mapper / Assembler | Convert between representations |
+| ControllerAdvice | Map exceptions into appropriate error responses |
 
-Không nhất thiết phải tạo một class riêng cho mọi dòng logic. Hãy chọn ranh giới theo trách nhiệm và lý do thay đổi.
+You do not need to create a separate class for every line of logic. Choose boundaries based on responsibility and reasons to change.
 
-## 6. Đưa quy trình nghiệp vụ ra khỏi Controller
+## 6. Moving Business Workflows Out of Controllers
 
-Controller nên thể hiện rõ request đang yêu cầu use case nào. Nó không nên tự tải nhiều entity, kiểm tra nhiều điều kiện domain rồi phối hợp ghi dữ liệu.
+A Controller should clearly express which use case a request invokes. It should not load multiple entities, check multiple domain conditions, and coordinate data writes itself.
 
-### Trước khi refactor
+### Before Refactoring
 
     @PostMapping("/orders/{id}/cancel")
     public ResponseEntity<?> cancel(
@@ -219,9 +219,9 @@ Controller nên thể hiện rõ request đang yêu cầu use case nào. Nó kh�
         return ResponseEntity.ok(OrderResponse.from(order));
     }
 
-Nếu một endpoint khác cũng hủy đơn hàng, đoạn tải dữ liệu, kiểm tra quyền, kiểm tra trạng thái và lưu có thể bị lặp.
+If another endpoint also cancels orders, loading data, checking permissions, checking state, and saving may get duplicated.
 
-### Sau khi refactor
+### After Refactoring
 
     @PostMapping("/orders/{id}/cancel")
     public ResponseEntity<OrderResponse> cancel(
@@ -234,7 +234,7 @@ Nếu một endpoint khác cũng hủy đơn hàng, đoạn tải dữ liệu, k
         return ResponseEntity.ok(orderMapper.toResponse(result));
     }
 
-Use case điều phối quy trình:
+The use case orchestrates the workflow:
 
     @Service
     public class CancelOrder {
@@ -260,29 +260,29 @@ Use case điều phối quy trình:
         }
     }
 
-Hai endpoint có thể gọi cùng use case hoặc cùng policy nếu thực sự yêu cầu cùng một hành vi. Controller giữ phần HTTP; use case giữ luồng nghiệp vụ và transaction.
+Two endpoints can call the same use case or the same policy if they genuinely require the same behavior. The Controller keeps HTTP handling; the use case keeps business flow and transactions.
 
-### Không biến Application Service thành một Controller khác
+### Do Not Turn Application Services into Another Controller
 
-Application service không nên nhận HttpServletRequest, HttpSession, ResponseEntity hoặc Model. Nó nên nhận command/query có kiểu rõ và trả result hoặc phát sinh application/domain exception. Nhờ đó, use case có thể được gọi từ MVC, REST API, job hoặc message handler.
+An application service should not accept `HttpServletRequest`, `HttpSession`, `ResponseEntity`, or `Model`. It should accept strongly typed commands/queries and return results or raise application/domain exceptions. That way, the use case can be invoked from MVC, REST APIs, jobs, or message handlers.
 
-## 7. Tập trung validation đúng tầng
+## 7. Centralizing Validation at the Right Layer
 
-Validation thường bị lặp vì mỗi Controller tự kiểm tra cùng trường hoặc copy cùng điều kiện.
+Validation often gets duplicated because each Controller checks the same fields or copies the same conditions.
 
-Cần phân biệt ba loại:
+Distinguish three kinds:
 
-### Validation cấu trúc request
+### Request Structure Validation
 
-Kiểm tra dữ liệu đầu vào có đúng định dạng và ràng buộc cơ bản không:
+Checks whether input data matches basic formatting and constraints:
 
-- Trường bắt buộc.
-- Độ dài chuỗi.
-- Định dạng email.
-- Giá trị số nằm trong phạm vi.
-- Kiểu dữ liệu và cấu trúc request.
+- Required fields.
+- String lengths.
+- Email formats.
+- Numeric ranges.
+- Data types and request structure.
 
-Có thể dùng Jakarta Bean Validation:
+Jakarta Bean Validation can be used:
 
     public record CreateCourseRequest(
             @NotBlank
@@ -305,29 +305,29 @@ Có thể dùng Jakarta Bean Validation:
                                         request.capacity()))));
     }
 
-Controller không cần viết lại điều kiện title rỗng hoặc capacity ngoài phạm vi ở mọi endpoint nếu cùng DTO hoặc validator được dùng.
+Controllers do not need to rewrite blank-title or out-of-range capacity checks across every endpoint when the same DTO or validator is used.
 
-### Validation liên trường hoặc theo ngữ cảnh request
+### Cross-Field or Request-Context Validation
 
-Ví dụ ngày bắt đầu phải trước ngày kết thúc, hoặc ít nhất một trong hai trường phải có giá trị. Có thể dùng class-level constraint hoặc validator chuyên biệt nếu đó là quy tắc của hợp đồng request.
+For example, start date must precede end date, or at least one of two fields must be populated. You can use class-level constraints or dedicated validators if that is a rule of the request contract.
 
-Nếu hai form có cấu trúc khác nhau, không nên ép chúng dùng một DTO chỉ để tái sử dụng annotation. Dùng DTO riêng và chia sẻ constraint hoặc validator thực sự chung.
+If two forms have different structures, do not force them into one DTO just to reuse annotations. Use separate DTOs and share genuinely common constraints or validators.
 
-### Quy tắc nghiệp vụ
+### Business Rules
 
-Các điều kiện như “không thể hủy đơn đã giao”, “không thể đăng ký khi khóa học đã đủ chỗ” hoặc “chỉ chủ sở hữu được đổi thông tin thanh toán” thuộc use case/domain policy. Chúng phải được kiểm tra ở server trong application/domain layer, không chỉ ở form hoặc JavaScript.
+Conditions such as "cannot cancel a delivered order", "cannot enroll when the course is full", or "only the owner can update billing info" belong in use cases/domain policies. They must be verified on the server in the application/domain layer, not solely in forms or JavaScript.
 
-Không dùng Bean Validation để thay thế invariant của domain. Một request hợp lệ về cấu trúc vẫn có thể vi phạm trạng thái nghiệp vụ hiện tại.
+Do not use Bean Validation to replace domain invariants. A structurally valid request can still violate current business state.
 
-## 8. Tránh lặp kiểm tra quyền truy cập
+## 8. Avoiding Duplicated Access Control Checks
 
-Kiểm tra quyền thường bị copy vào từng Controller:
+Permission checks often get copied into each Controller:
 
     if (!resource.getOwnerId().equals(currentUser.id())) {
         throw new AccessDeniedException("Forbidden");
     }
 
-Nếu một resource được truy cập từ nhiều endpoint, có nguy cơ một endpoint quên kiểm tra. Có thể trích xuất access policy:
+When a resource is accessed from multiple endpoints, there is a risk one endpoint forgets the check. Extract an access policy:
 
     @Component
     public class DocumentAccessPolicy {
@@ -347,32 +347,32 @@ Nếu một resource được truy cập từ nhiều endpoint, có nguy cơ m�
         }
     }
 
-Policy thể hiện rõ actor, resource và action. Nó có thể được gọi từ application service để bảo đảm mọi adapter đều tuân theo cùng quy tắc.
+A policy makes actor, resource, and action explicit. It can be invoked from the application service so all adapters obey the same rules.
 
-### Chọn nơi kiểm tra quyền
+### Choosing Where to Check Permissions
 
-- URL-level authorization phù hợp với quy tắc chung theo route hoặc nhóm endpoint.
-- Method security phù hợp với quyền gọi một phương thức hoặc use case.
-- Object-level policy cần resource cụ thể, owner, tenant và trạng thái.
-- Domain invariant bảo vệ điều kiện nghiệp vụ ngay cả khi actor đã có quyền gọi use case.
+- URL-level authorization suits general rules per route or endpoint group.
+- Method security suits permission to invoke a method or use case.
+- Object-level policies require the specific resource, owner, tenant, and state.
+- Domain invariants protect business preconditions even when the actor is authorized to call the use case.
 
-Có thể dùng nhiều lớp, nhưng tránh lặp cùng một policy bằng các bản sao khác nhau. Kiểm tra ở Controller không đủ nếu use case còn được gọi từ job hoặc adapter khác.
+Multiple layers can be used, but avoid repeating the same policy with diverging copies. Checking only in the Controller is insufficient if the use case is also invoked by jobs or other adapters.
 
-### Tối ưu truy vấn theo quyền
+### Scoping Queries by Permissions
 
-Với một số use case, repository có thể tải dữ liệu theo cả ID và owner/tenant:
+For some use cases, repositories can load data by both ID and owner/tenant:
 
     Optional<Document> findByIdAndOwnerId(
             UUID documentId,
             UUID ownerId);
 
-Cách này giảm khả năng tải nhầm tài nguyên. Tuy nhiên, semantics 403 hay 404 cần được quyết định theo chính sách bảo mật. Không dùng ID do client gửi làm bằng chứng ownership.
+This reduces the chance of loading unauthorized resources. Still, 403 vs. 404 semantics must be decided per security policy. Never treat a client-supplied ID as proof of ownership.
 
-## 9. Tách ánh xạ DTO khỏi từng Controller
+## 9. Separating DTO Mapping from Individual Controllers
 
-Controller thường lặp code chuyển entity hoặc application result sang response DTO. Ví dụ nhiều endpoint cùng gọi constructor response và chọn các trường tương tự.
+Controllers often duplicate code converting entities or application results into response DTOs—for instance, multiple endpoints calling the response constructor and picking the same fields.
 
-### Ánh xạ thủ công có thể trở nên không nhất quán
+### Manual Mapping Can Become Inconsistent
 
     return new CourseResponse(
             course.getId(),
@@ -380,9 +380,9 @@ Controller thường lặp code chuyển entity hoặc application result sang r
             course.getStatus().name(),
             course.getInstructor().getDisplayName());
 
-Ở một Controller khác, người viết có thể quên trường instructor hoặc biểu diễn status theo cách khác.
+In another Controller, the author might omit the instructor field or represent status differently.
 
-### Dùng mapper có mục đích rõ
+### Using Purpose-Built Mappers
 
     @Component
     public class CourseMapper {
@@ -396,7 +396,7 @@ Controller thường lặp code chuyển entity hoặc application result sang r
         }
     }
 
-Controller dùng mapper:
+Controller uses the mapper:
 
     @GetMapping("/courses/{id}")
     public CourseResponse detail(@PathVariable UUID id) {
@@ -404,25 +404,25 @@ Controller dùng mapper:
                 courseQuery.getDetails(id));
     }
 
-Mapper giúp tập trung quy tắc chuyển đổi representation. Có thể dùng MapStruct khi mapping lớn và ổn định; mapping thủ công vẫn phù hợp khi ít trường hoặc cần logic rõ ràng.
+Mappers centralize representation conversion rules. MapStruct can be used when mappings are large and stable; manual mapping still fits when there are few fields or custom logic is clearer.
 
-### Không ánh xạ trực tiếp toàn bộ entity ra API
+### Do Not Map Entire Entities Directly to the API
 
-Response DTO cần kiểm soát dữ liệu được công khai. Không trả entity persistence trực tiếp chỉ để tránh viết mapper. Entity có thể chứa password hash, internal flags, quan hệ lazy hoặc trường chưa được phép công khai.
+Response DTOs must control what data is exposed. Never return persistence entities directly just to avoid writing a mapper. Entities can contain password hashes, internal flags, lazy relationships, or fields not meant to be public.
 
-### Request mapper và response mapper có mục đích khác nhau
+### Request Mappers and Response Mappers Serve Different Purposes
 
-- Request DTO → Command: chuyển input HTTP thành ý định use case.
-- Domain/Application Result → Response DTO: chuyển kết quả nghiệp vụ thành representation.
-- Domain/Application Result → View Model: tạo dữ liệu phù hợp cho template.
+- Request DTO → Command: converts HTTP input into use case intent.
+- Domain/Application Result → Response DTO: converts business output into API representation.
+- Domain/Application Result → View Model: builds data tailored for templates.
 
-Không nên dùng một DTO duy nhất cho database entity, request body, response JSON và View. Các hợp đồng này thay đổi vì những lý do khác nhau.
+Do not use a single DTO as database entity, request body, JSON response, and View. Those contracts change for different reasons.
 
-## 10. Tập trung xử lý exception và error response
+## 10. Centralizing Exception Handling and Error Responses
 
-Nếu nhiều Controller cùng bắt exception và trả một cấu trúc lỗi giống nhau, có thể dùng ControllerAdvice hoặc RestControllerAdvice.
+If multiple Controllers catch the same exceptions and return identical error structures, `ControllerAdvice` or `RestControllerAdvice` can be used.
 
-### Trước khi tập trung
+### Before Centralizing
 
     @GetMapping("/courses/{id}")
     public ResponseEntity<?> detail(@PathVariable UUID id) {
@@ -430,13 +430,13 @@ Nếu nhiều Controller cùng bắt exception và trả một cấu trúc lỗi
             return ResponseEntity.ok(courseService.get(id));
         } catch (CourseNotFoundException ex) {
             return ResponseEntity.status(404)
-                    .body(Map.of("message", "Không tìm thấy khóa học"));
+                    .body(Map.of("message", "Course not found"));
         }
     }
 
-Một Controller khác có thể trả 400 cho cùng exception hoặc dùng key khác như errorMessage. Client phải xử lý nhiều format.
+Another Controller might return 400 for the same exception or use a different key such as `errorMessage`. Clients end up having to parse multiple formats.
 
-### Sau khi tập trung
+### After Centralizing
 
     public record ApiError(
             String code,
@@ -458,51 +458,51 @@ Một Controller khác có thể trả 400 cho cùng exception hoặc dùng key 
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
                     .body(new ApiError(
                             "COURSE_NOT_FOUND",
-                            "Không tìm thấy khóa học.",
+                            "Course not found.",
                             requestId));
         }
     }
 
-Các endpoint API nhận cùng error contract. HTML controller có thể dùng một ControllerAdvice khác hoặc handler phù hợp để render error View.
+API endpoints share the same error contract. HTML controllers can use a separate `ControllerAdvice` or appropriate handler to render error Views.
 
-### Đừng tập trung mọi lỗi vào một message chung
+### Do Not Collapse Every Error into One Generic Message
 
-ControllerAdvice nên ánh xạ exception đã được phân loại. Validation error có thể cần danh sách lỗi theo field; conflict có thể cần hướng dẫn tải lại dữ liệu; lỗi không dự kiến cần message chung và request ID.
+`ControllerAdvice` should map categorized exceptions. Validation errors may need per-field error lists; conflicts may need reload instructions; unexpected errors need a generic message and request ID.
 
-Không trả stack trace, SQL hoặc exception message thô cho client. Diagnostic information được ghi log ở ranh giới phù hợp.
+Never return stack traces, SQL, or raw exception messages to clients. Diagnostic information should be logged at the appropriate boundary.
 
-### Khi nào giữ xử lý cục bộ?
+### When to Keep Handling Local?
 
-Nếu một endpoint có thể phục hồi theo cách riêng, chẳng hạn form cần render lại với dữ liệu người dùng đã nhập và lỗi cạnh từng trường, xử lý cục bộ có thể phù hợp. Tập trung xử lý các quy tắc chung; giữ hành vi đặc thù ở endpoint hoặc View khi cần.
+If an endpoint can recover in a specialized way—such as a form needing to re-render with user-entered values and inline field errors—local handling may fit. Centralize common rules; keep endpoint- or View-specific recovery local when needed.
 
-## 11. Tái sử dụng logic mapping và validation qua component, không qua copy-paste
+## 11. Reusing Mapping and Validation Logic via Components, Not Copy-Paste
 
-Một component dùng chung nên có tên thể hiện mục đích:
+A shared component should have a name reflecting its purpose:
 
-- CourseMapper.
-- DocumentAccessPolicy.
-- CreateCourseValidator.
-- PageRequestNormalizer.
-- ApiExceptionHandler.
-- CurrentActorProvider nếu cần chuẩn hóa việc truy xuất principal.
+- `CourseMapper`.
+- `DocumentAccessPolicy`.
+- `CreateCourseValidator`.
+- `PageRequestNormalizer`.
+- `ApiExceptionHandler`.
+- `CurrentActorProvider` when standardizing principal extraction.
 
-Tên như CommonUtil, GeneralHelper hoặc BaseManager thường không cho biết thành phần chịu trách nhiệm gì.
+Names like `CommonUtil`, `GeneralHelper`, or `BaseManager` rarely indicate what the component is responsible for.
 
-### Component nên nhận đầu vào tường minh
+### Components Should Take Explicit Inputs
 
-Tốt:
+Good:
 
     pageNormalizer.normalize(page, size)
 
-Kém rõ ràng:
+Unclear:
 
     commonUtil.prepareEverything(request, response, session)
 
-Hàm đầu tiên thể hiện mục đích và dữ liệu cần xử lý. Hàm thứ hai che giấu nhiều phụ thuộc và có thể làm component trở thành nơi chứa logic không liên quan.
+The first function states its purpose and the data it operates on. The second hides multiple dependencies and turns the component into a dumping ground for unrelated logic.
 
-### Ưu tiên composition
+### Prefer Composition
 
-Controller hoặc application service có thể nhận component qua constructor injection:
+Controllers or application services can receive components via constructor injection:
 
     @RestController
     public class CourseController {
@@ -517,11 +517,11 @@ Controller hoặc application service có thể nhận component qua constructor
         }
     }
 
-Composition giúp mỗi Controller chỉ phụ thuộc vào những khả năng nó cần. Không cần kế thừa một BaseController chỉ để dùng mapper hoặc helper.
+Composition lets each Controller depend only on the capabilities it needs. There is no need to extend a `BaseController` just to use a mapper or helper.
 
-## 12. Vì sao BaseController tổng quát thường là một bẫy?
+## 12. Why a Generic BaseController Is Often a Trap
 
-Một cách phản ứng với duplication là tạo BaseController chứa nhiều helper:
+A common reaction to duplication is building a `BaseController` stuffed with helpers:
 
     public abstract class BaseController {
         protected User currentUser() { ... }
@@ -531,70 +531,70 @@ Một cách phản ứng với duplication là tạo BaseController chứa nhi�
         protected ModelAndView renderError(Exception ex) { ... }
     }
 
-Sau một thời gian, BaseController có thể chứa nhiều logic không liên quan. Controller con phụ thuộc vào method protected và trạng thái thừa kế mà người đọc không thấy ở constructor.
+Over time, `BaseController` accumulates unrelated logic. Child Controllers depend on `protected` methods and inherited state invisible in constructors.
 
-Vấn đề thường gặp:
+Common issues:
 
-- Tất cả Controller bị buộc vào một lớp cha.
-- Helper thay đổi vì một use case nhưng ảnh hưởng nhiều lớp con.
-- Tên method chung chung che giấu policy cụ thể.
-- Khó test độc lập và khó thay thế từng hành vi.
-- Có thể xuất hiện protected mutable state.
-- Controller con có quyền truy cập nhiều khả năng không cần thiết.
+- Every Controller is tied to one parent class.
+- A helper changes for one use case and impacts many subclasses.
+- Generic method names obscure concrete policies.
+- Hard to test in isolation and hard to swap individual behaviors.
+- `protected` mutable state may creep in.
+- Child Controllers gain access to many capabilities they do not need.
 
-### Khi nào base class có thể hợp lý?
+### When Can a Base Class Make Sense?
 
-Base class nhỏ có thể hữu ích khi framework hoặc ứng dụng có một lifecycle thật sự chung và quan hệ kế thừa có ý nghĩa. Tuy nhiên, đừng tạo base class chỉ vì hai Controller có vài dòng giống nhau.
+A small base class can be helpful when the framework or app has a genuinely shared lifecycle and an inheritance relationship makes sense. However, do not create a base class just because two Controllers share a few lines.
 
-Thông thường, một mapper, policy hoặc service được inject qua constructor dễ hiểu và dễ kiểm thử hơn.
+Usually, a mapper, policy, or service injected via constructor is easier to understand and test.
 
-## 13. Tránh utility class trở thành “ngăn kéo chung”
+## 13. Avoid Utility Classes Becoming a "Junk Drawer"
 
-Một class CommonUtils chứa validation, date conversion, authorization, pagination, exception mapping và logging không có một trách nhiệm rõ ràng.
+A `CommonUtils` class holding validation, date conversion, authorization, pagination, exception mapping, and logging has no clear single responsibility.
 
-Khi mọi logic được chuyển vào một utility class:
+When all logic moves into a utility class:
 
-- Controller có vẻ mỏng hơn nhưng độ phức tạp chỉ bị dời chỗ.
-- Các hàm có thể phụ thuộc ngầm vào static context.
-- Unit test khó thay thế dependency.
-- Thay đổi một chức năng có thể ảnh hưởng các chức năng không liên quan.
-- Tên hàm và tham số khó diễn đạt chính sách nghiệp vụ.
+- Controllers look thinner, yet complexity has merely been relocated.
+- Functions may implicitly depend on static context.
+- Unit tests struggle to substitute dependencies.
+- Changing one function can affect unrelated features.
+- Function names and parameters struggle to express business policies.
 
-Hãy tách theo lý do thay đổi:
+Split by reason to change:
 
-| Logic | Thành phần phù hợp |
+| Logic | Appropriate Component |
 |---|---|
-| Parse và normalize page/size | Pagination argument resolver hoặc helper chuyên biệt |
-| Kiểm tra format request | Bean Validation / request validator |
-| Kiểm tra owner và quyền hành động | Access policy |
-| Kiểm tra trạng thái domain | Domain model / domain service |
-| Chuyển object sang DTO | Mapper/assembler |
-| Ánh xạ exception thành HTTP error | ControllerAdvice |
-| Điều phối nhiều bước use case | Application service |
-| Xác thực request | Spring Security/filter chain |
+| Parse and normalize page/size | Pagination argument resolver or dedicated helper |
+| Check request format | Bean Validation / request validator |
+| Check owner and action permissions | Access policy |
+| Check domain state | Domain model / domain service |
+| Convert objects to DTOs | Mapper/assembler |
+| Map exceptions to HTTP errors | `ControllerAdvice` |
+| Orchestrate multi-step use cases | Application service |
+| Authenticate requests | Spring Security/filter chain |
 
-Không cần tạo một class mới cho từng hàm nhỏ. Nhóm các hàm khi chúng cùng một khái niệm và có cùng lý do thay đổi.
+You do not need a new class for every tiny function. Group functions when they belong to the same concept and share the same reason to change.
 
-## 14. Không lặp validation nhưng cũng không bỏ qua kiểm tra ở server
+## 14. Do Not Duplicate Validation, Yet Do Not Drop Server Checks Either
 
-Một sai lầm khác là xóa validation ở Controller sau khi đã thêm kiểm tra ở frontend. Frontend validation chỉ hỗ trợ trải nghiệm; request có thể được gửi trực tiếp hoặc dữ liệu có thể bị sửa.
+Another mistake is deleting Controller validation after adding frontend checks. Frontend validation only improves user experience; requests can be sent directly or payloads modified.
 
-Phân chia hợp lý:
+Sensible division:
 
-- Frontend: phản hồi nhanh cho người dùng.
-- Controller/request boundary: kiểm tra cấu trúc và kiểu dữ liệu.
-- Application/domain: kiểm tra quy tắc nghiệp vụ và trạng thái hiện tại.
-- Database: constraint bảo vệ tính toàn vẹn cuối cùng.
+- Frontend: fast feedback for the user.
+- Controller/request boundary: structure and data-type validation.
+- Application/domain: business rules and current-state checks.
+- Database: constraints protecting ultimate data integrity.
 
-Các lớp có thể kiểm tra cùng một thuộc tính vì chúng bảo vệ các ranh giới khác nhau. Ví dụ, UI kiểm tra trường bắt buộc để hướng dẫn; server kiểm tra lại để bảo đảm request hợp lệ; database có NOT NULL để giữ toàn vẹn dữ liệu.
+Different layers may check the same attribute because they guard different boundaries. For instance, the UI checks a required field to guide the user; the server rechecks it to ensure request validity; the database enforces `NOT NULL` to preserve data integrity.
 
-Đây không phải duplication xấu nếu mỗi lớp có một lý do bảo vệ riêng. Duplication xấu là copy cùng một quy tắc vào nhiều Controller nhưng không có nguồn định nghĩa duy nhất.
+This is not bad duplication when each layer has its own defensive reason. Bad duplication is copying the same rule across multiple Controllers with no single authoritative definition.
 
-## 15. Chuẩn hóa pagination và query parameter
+## 15. Standardizing Pagination and Query Parameters
 
-Nhiều Controller có thể lặp code kiểm tra page, size, sort và direction. Có thể dùng Pageable của Spring Data hoặc một request abstraction thống nhất.
+Many Controllers repeat code checking `page`, `size`, `sort`, and `direction`. You can use Spring Data's `Pageable` or a unified request abstraction.
 
-Ví dụ:
+Example:
 
     @GetMapping("/courses")
     public Page<CourseResponse> list(
@@ -606,15 +606,15 @@ Ví dụ:
                 .map(courseMapper::toResponse);
     }
 
-Nếu ứng dụng cần giới hạn size tối đa hoặc quy ước sort riêng, hãy đặt ở cấu hình hoặc component chuyên biệt. Không sao chép cùng một đoạn Math.max và Math.min vào mọi Controller.
+If the application needs a maximum page size or custom sort conventions, place them in configuration or a dedicated component. Do not copy the same `Math.max` and `Math.min` snippet into every Controller.
 
-Tuy nhiên, danh sách sort field được phép có thể khác nhau theo endpoint. Không nên tạo một danh sách sort toàn cục nếu các query có ngữ nghĩa khác nhau. Hãy giữ whitelist theo use case hoặc query service.
+However, permitted sort fields may differ by endpoint. Avoid a global sort whitelist when queries have different semantics. Keep whitelists per use case or query service.
 
-## 16. Chuẩn hóa current actor và tenant context
+## 16. Standardizing Current Actor and Tenant Context
 
-Controller có thể lặp việc lấy principal và chuyển thành actor ID. Một cách là dùng @AuthenticationPrincipal trực tiếp; cách khác là tạo một abstraction như CurrentActorProvider nếu nhiều lớp cần actor hiện tại.
+Controllers may repeat extracting the principal and converting it into an actor ID. One approach is using `@AuthenticationPrincipal` directly; another is creating an abstraction like `CurrentActorProvider` when many classes need the current actor.
 
-Ví dụ:
+Example:
 
     public interface CurrentActorProvider {
         ActorId currentActorId();
@@ -641,31 +641,31 @@ Ví dụ:
         }
     }
 
-Cách này có ích khi nhiều use case thực sự cần actor hiện tại và muốn tránh truyền principal qua nhiều lớp. Tuy nhiên, không nên ẩn nguồn actor nếu việc truyền actor tường minh làm luồng nghiệp vụ rõ hơn.
+This helps when many use cases genuinely need the current actor and you want to avoid threading the principal through multiple layers. Still, do not hide the actor source if passing the actor explicitly makes the business flow clearer.
 
-Đặc biệt với tác vụ nền hoặc message handler, không có HTTP request và SecurityContext hiện tại. Khi đó actor/tenant cần được truyền trong command hoặc message theo hợp đồng rõ, không dựa vào provider lấy principal từ thread.
+Especially for background jobs or message handlers, there is no HTTP request or current `SecurityContext`. In those contexts, actor/tenant must be passed in the command or message by explicit contract rather than relying on a thread-bound principal provider.
 
-## 17. Kiểm thử sau khi loại bỏ duplication
+## 17. Testing After Eliminating Duplication
 
-Refactor có thể thay đổi cách tổ chức nhưng phải giữ hành vi công khai, trừ khi có thay đổi hợp đồng được chủ ý.
+Refactoring can change internal structure while preserving public behavior, unless an intentional contract change is desired.
 
-### Test component dùng chung
+### Testing Shared Components
 
-- Mapper chuyển đúng các trường và không làm lộ dữ liệu nội bộ.
-- Access policy cho phép actor hợp lệ và từ chối actor không hợp lệ.
-- Validator xử lý đúng biên và thông báo.
-- Exception handler trả đúng status, error code và format.
-- Pagination helper giới hạn giá trị theo chính sách.
+- Mappers convert the right fields and do not expose internal data.
+- Access policies allow valid actors and deny unauthorized actors.
+- Validators handle boundaries and messages properly.
+- Exception handlers return the right status codes, error codes, and formats.
+- Pagination helpers clamp values according to policy.
 
-### Test từng Controller
+### Testing Individual Controllers
 
-Mỗi Controller vẫn cần test mapping, binding, response và việc gọi đúng use case. Việc dùng chung policy không có nghĩa bỏ test cho endpoint.
+Each Controller still needs tests for mapping, binding, responses, and invoking the right use case. Sharing a policy does not mean skipping endpoint tests.
 
-### Test tích hợp
+### Integration Testing
 
-Kiểm tra nhiều endpoint cùng sử dụng component có hành vi nhất quán. Với authorization, dùng ít nhất hai user và tài nguyên thuộc các owner/tenant khác nhau. Xác nhận request bị từ chối không gây side effect.
+Verify that multiple endpoints sharing a component behave consistently. For authorization, use at least two users and resources belonging to different owners/tenants. Verify rejected requests cause no side effects.
 
-### Ví dụ policy test
+### Example Policy Test
 
     @Test
     void deniesEditingAnotherUsersDocument() {
@@ -677,7 +677,7 @@ Kiểm tra nhiều endpoint cùng sử dụng component có hành vi nhất quá
                 () -> policy.checkCanEdit(alice, document));
     }
 
-### Ví dụ mapper test
+### Example Mapper Test
 
     @Test
     void doesNotExposeInternalFields() {
@@ -689,100 +689,100 @@ Kiểm tra nhiều endpoint cùng sử dụng component có hành vi nhất quá
         assertFalse(response.toString().contains("private note"));
     }
 
-Test mapper nên kiểm tra hợp đồng response, đặc biệt các trường nhạy cảm. Không nhất thiết phải kiểm tra chi tiết triển khai hoặc mọi getter.
+Mapper tests should verify the response contract, especially sensitive fields. They do not necessarily need to test implementation details or every single getter.
 
-## 18. Refactor an toàn theo từng bước
+## 18. Safe Step-by-Step Refactoring
 
-Không cần viết lại toàn bộ Controller cùng lúc. Có thể refactor theo quy trình:
+You do not need to rewrite every Controller at once. Refactor following this process:
 
-1. Tìm các khối code lặp bằng search và so sánh hành vi, không chỉ so sánh cú pháp.
-2. Ghi lại hợp đồng hiện tại: status, response body, error code, redirect và side effect.
-3. Xác định phần thực sự có cùng lý do thay đổi.
-4. Chọn abstraction theo trách nhiệm: policy, mapper, validator, application service hoặc advice.
-5. Viết unit test cho component mới.
-6. Thay một endpoint trước và chạy test MVC/integration liên quan.
-7. Chuyển các endpoint còn lại sang component dùng chung.
-8. Tìm lại các bản sao cũ và xóa chúng khi không còn caller.
-9. Chạy test bảo mật và xác nhận dữ liệu không bị thay đổi ngoài ý muốn.
-10. Review tên class, dependency và phạm vi của abstraction.
+1. Search for duplicated code blocks and compare behavior, not just syntax.
+2. Document existing contracts: status codes, response bodies, error codes, redirects, and side effects.
+3. Identify parts that genuinely share the same reason to change.
+4. Pick an abstraction by responsibility: policy, mapper, validator, application service, or advice.
+5. Write unit tests for the new component.
+6. Migrate one endpoint first and run relevant MVC/integration tests.
+7. Migrate remaining endpoints to the shared component.
+8. Find old copies and delete them once no callers remain.
+9. Run security tests and confirm data is not modified unexpectedly.
+10. Review class names, dependencies, and abstraction scope.
 
-### Refactor ví dụ: kiểm tra owner
+### Refactoring Example: Owner Check
 
-Trước:
+Before:
 
     if (!document.getOwnerId().equals(actorId)) {
         throw new AccessDeniedException("Forbidden");
     }
 
-Đoạn này xuất hiện trong ba Controller.
+This snippet appeared in three Controllers.
 
-Sau:
+After:
 
     documentAccessPolicy.checkCanEdit(actorId, document);
 
-Điểm quan trọng là policy được gọi từ use case hoặc tầng bảo vệ resource phù hợp. Nếu chỉ tạo helper rồi gọi từ ba Controller, các adapter khác như job hoặc API mới vẫn có thể bỏ qua kiểm tra.
+The key point is that the policy is called from the use case or the appropriate resource-protection layer. If you only build a helper and call it from three Controllers, other adapters like jobs or new APIs can still bypass the check.
 
-### Refactor ví dụ: response mapping
+### Refactoring Example: Response Mapping
 
-Trước:
+Before:
 
     return new DocumentResponse(
             document.getId(),
             document.getTitle(),
             document.getCreatedAt());
 
-Sau:
+After:
 
     return documentMapper.toResponse(document);
 
-Sau khi chuyển, cần xác nhận mapper không vô tình thêm trường nội bộ hoặc thay đổi timezone/format trong response.
+After migrating, verify the mapper does not accidentally add internal fields or change timezones/formats in the response.
 
-## 19. Các sai lầm thường gặp khi tái sử dụng
+## 19. Common Reuse Pitfalls
 
-### Gom mọi logic vào BaseController
+### Putting All Logic into BaseController
 
-BaseController trở thành lớp cha quá lớn và khiến Controller phụ thuộc chặt. Dùng composition và component có trách nhiệm rõ.
+`BaseController` becomes an oversized parent class and tightly couples Controllers. Use composition and components with clear responsibilities.
 
-### Tạo CommonUtil cho mọi thứ
+### Creating CommonUtil for Everything
 
-Utility class chỉ che giấu duplication. Tách theo khái niệm và lý do thay đổi.
+Utility classes only disguise duplication. Split by concept and reason to change.
 
-### Dùng một DTO cho mọi endpoint
+### Using One DTO for Every Endpoint
 
-Request, response và View Model có hợp đồng khác nhau. Chia sẻ DTO chỉ khi cấu trúc và semantics thực sự giống nhau.
+Requests, responses, and View Models have different contracts. Share DTOs only when structure and semantics genuinely match.
 
-### Dùng một validator cho mọi use case
+### Using One Validator for Every Use Case
 
-Hai use case có thể có quy tắc khác nhau dù dùng cùng entity. Chia sẻ constraint chung nhưng giữ business rule theo use case.
+Two use cases can have different rules even on the same entity. Share common constraints while keeping business rules per use case.
 
-### Chỉ chuyển code ra helper mà không xác định nguồn có thẩm quyền
+### Moving Code to a Helper Without Defining the Authoritative Source
 
-Nếu Controller A gọi policy còn Controller B vẫn kiểm tra riêng, duplication chưa được loại bỏ. Xác định nơi bắt buộc phải thực thi quy tắc.
+If Controller A calls the policy while Controller B still runs its own check, duplication has not been eliminated. Establish where the rule must be enforced.
 
-### Lặp authorization ở nhiều nơi nhưng không thống nhất
+### Repeating Authorization Inconsistently Across Places
 
-Một endpoint kiểm tra role, endpoint khác kiểm tra owner, endpoint thứ ba bỏ qua tenant. Cần một policy thể hiện actor, resource và action; các lớp web vẫn có thể có quy tắc route-level bổ sung.
+One endpoint checks roles, another checks owner, and a third omits tenant checks. You need one policy expressing actor, resource, and action; web layers can still add route-level rules.
 
-### Tập trung exception quá mức
+### Over-Centralizing Exceptions
 
-Một handler chung trả cùng message cho mọi lỗi có thể làm mất thông tin field validation hoặc ngữ cảnh của HTML form. Tập trung phần format chung và giữ mapping theo loại lỗi/client.
+One generic handler returning the same message for every error can lose field validation details or HTML form context. Centralize common formatting while preserving mapping per error/client type.
 
-### Tối ưu quá sớm
+### Premature Optimization
 
-Không tạo framework generic khi chỉ có một use case. Chờ một pattern ổn định hoặc một quy tắc có nguy cơ lệch giữa nhiều nơi.
+Do not build a generic framework when there is only one use case. Wait for a stable pattern or a rule at risk of diverging across callers.
 
-### Xóa validation vì đã có kiểm tra frontend
+### Deleting Validation Because Frontend Checks Exist
 
-Client không đáng tin cậy. Server vẫn phải validate input và domain rule.
+Clients are untrusted. The server must still validate inputs and domain rules.
 
-## 20. Ví dụ tổng hợp: hai endpoint dùng chung policy và mapper
+## 20. Comprehensive Example: Two Endpoints Sharing Policy and Mapper
 
-Giả sử ứng dụng có hai đường truy cập tài liệu:
+Suppose the application has two ways to access a document:
 
-- GET /documents/{id} hiển thị trang chi tiết.
-- GET /api/documents/{id} trả JSON.
+- `GET /documents/{id}` renders a detail page.
+- `GET /api/documents/{id}` returns JSON.
 
-Cả hai cần kiểm tra người dùng được xem tài liệu và dùng cùng một response representation cho API. Có thể tổ chức:
+Both must verify the user is allowed to view the document and use the same response representation for the API. You can organize it as:
 
     @Service
     public class GetDocument {
@@ -809,7 +809,7 @@ Cả hai cần kiểm tra người dùng được xem tài liệu và dùng cùn
         }
     }
 
-Controller HTML:
+HTML Controller:
 
     @Controller
     @RequestMapping("/documents")
@@ -832,7 +832,7 @@ Controller HTML:
         }
     }
 
-Controller API:
+API Controller:
 
     @RestController
     @RequestMapping("/api/documents")
@@ -852,26 +852,26 @@ Controller API:
         }
     }
 
-Cả hai adapter gọi cùng use case nên không thể vô tình bỏ qua policy đọc tài liệu ở một đường. Controller HTML tạo Model cho View; Controller API chuyển result thành DTO. Nếu hai client có hợp đồng khác nhau, chúng có thể dùng mapper hoặc View Model riêng mà vẫn chia sẻ use case.
+Both adapters invoke the same use case, so neither can accidentally bypass the document read policy. The HTML Controller builds the Model for the View; the API Controller maps the result into a DTO. If the two clients have different contracts, they can use separate mappers or View Models while still sharing the use case.
 
-## 21. Checklist nhận diện và refactor logic lặp
+## 21. Checklist for Identifying and Refactoring Duplicated Logic
 
-- Các Controller có lặp cùng quy tắc nghiệp vụ hoặc kiểm tra quyền không?
-- Cùng một lỗi có đang được ánh xạ thành nhiều response khác nhau không?
-- DTO mapping có bị copy và bỏ sót trường không?
-- Controller có truy cập repository để lặp lại cùng quy trình use case không?
-- Validation đang nằm đúng ranh giới request và domain chưa?
-- Quy tắc owner/tenant có một nơi thực thi có thẩm quyền không?
-- Mapper có kiểm soát trường được công khai không?
-- Component dùng chung có tên và trách nhiệm cụ thể không?
-- Có tránh được BaseController hoặc CommonUtil quá lớn không?
-- Khác biệt nghiệp vụ giữa các use case có được giữ lại không?
-- Test dương và âm có bao phủ các endpoint dùng chung policy không?
-- Refactor có giữ nguyên status, error contract, redirect và side effect không?
-- Các bản sao cũ đã được loại bỏ sau khi chuyển caller chưa?
+- Do Controllers repeat the same business rules or permission checks?
+- Is the same error being mapped into different responses?
+- Is DTO mapping copied with fields omitted?
+- Are Controllers accessing repositories to repeat the same use case workflow?
+- Is validation placed properly at the request vs. domain boundary?
+- Do owner/tenant rules have a single authoritative enforcement point?
+- Do mappers control which fields are exposed?
+- Do shared components have specific names and responsibilities?
+- Are oversized `BaseController` or `CommonUtil` classes avoided?
+- Are business differences between use cases preserved?
+- Do positive and negative tests cover endpoints sharing a policy?
+- Does refactoring preserve status codes, error contracts, redirects, and side effects?
+- Have old copies been deleted after migrating callers?
 
-## Kết luận
+## Conclusion
 
-Lặp lại logic kiểm tra và ánh xạ ở nhiều Controller làm tăng nguy cơ thiếu nhất quán, lỗi bảo mật và chi phí thay đổi. Cách giải quyết là xác định quy tắc nào thực sự có cùng ý nghĩa, rồi đặt nó ở thành phần có trách nhiệm phù hợp: application service điều phối use case, access policy kiểm tra quyền, validator kiểm tra input, mapper chuyển representation và ControllerAdvice chuẩn hóa lỗi.
+Duplicating validation and mapping logic across multiple Controllers increases the risk of inconsistency, security vulnerabilities, and change costs. The solution is identifying which rules genuinely share the same meaning and placing them in the component with the right responsibility: application services orchestrate use cases, access policies verify permissions, validators check inputs, mappers convert representations, and `ControllerAdvice` standardizes errors.
 
-Controller sau refactor nên cho thấy rõ request được chuyển thành use case nào và kết quả được trả dưới dạng HTTP hoặc View ra sao. Tái sử dụng có giá trị khi làm rõ trách nhiệm và tạo một nguồn thực thi nhất quán; nó trở thành gánh nặng khi gom các hành vi khác nhau vào một abstraction tổng quát. Refactor từng bước, giữ hợp đồng endpoint và kiểm thử cả đường được phép lẫn bị từ chối sẽ giúp kiến trúc MVC dễ thay đổi mà vẫn an toàn.
+After refactoring, Controllers should clearly show which use case a request invokes and how the result is returned as HTTP or a View. Reuse is valuable when it clarifies responsibilities and creates a single consistent point of enforcement; it becomes a burden when unrelated behaviors are forced into a generic abstraction. Refactoring incrementally, preserving endpoint contracts, and testing both allowed and denied paths keeps an MVC architecture adaptable and safe.

@@ -1,803 +1,802 @@
-# Duy trì chiến lược phù hợp với sản phẩm đang vận hành
+# Keeping the Strategy Aligned with the Live Product
 
-Chiến lược kiểm thử được xây dựng ở một thời điểm cụ thể, dựa trên kiến trúc, yêu cầu, rủi ro, dữ liệu, nền tảng và năng lực của nhóm lúc đó. Khi sản phẩm đi vào vận hành, những điều kiện này liên tục thay đổi: chức năng mới được phát hành, dịch vụ được tách hoặc hợp nhất, lượng người dùng tăng, nhà cung cấp thay đổi, sự cố bộc lộ điểm yếu và quy định mới xuất hiện. Nếu chiến lược không được cập nhật, tài liệu dần mô tả một sản phẩm đã không còn tồn tại. Nhóm có thể tiếp tục chạy những test ít giá trị, bỏ sót rủi ro mới hoặc duy trì cổng chất lượng không còn phù hợp với cách hệ thống được triển khai.
+A test strategy is created at a specific point in time based on the architecture, requirements, risks, data, platforms, and team capability at that moment. Once the product enters production, those conditions continuously shift: new features ship, services split or merge, user volume grows, vendors change, incidents expose weak spots, and new regulations emerge. If the strategy is not updated, documentation gradually describes a product that no longer exists. Teams may keep running low-value tests, miss new risks, or enforce quality gates unsuited to how the system is actually deployed.
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, duy trì chiến lược phù hợp với sản phẩm đang vận hành là hoạt động quản trị liên tục nhằm giữ cho phạm vi, cấp độ, loại kiểm thử, kỹ thuật, dữ liệu, môi trường, pipeline và tiêu chí phát hành phản ánh đúng trạng thái sản phẩm. Việc duy trì cần dựa trên tín hiệu thay đổi và bằng chứng vận hành, có người chịu trách nhiệm, có đánh giá tác động, có quyết định được ghi lại và có cách xác minh sau khi cập nhật. Chiến lược không nên thay đổi tùy hứng theo từng lần phát hành; nó cần ổn định đủ để các nhóm làm việc nhất quán nhưng linh hoạt đủ để thích ứng với rủi ro mới.
+Within **VALIDATION_TESTING_STRATEGY**, keeping the strategy aligned with the live product is an ongoing governance activity that ensures scope, test levels, test types, techniques, data, environments, pipelines, and release criteria accurately reflect current product state. Maintenance must be driven by change signals and operational evidence, backed by clear accountability, impact assessment, documented decisions, and post-update verification. A strategy should not shift capriciously with every release; it must be stable enough for consistent execution across teams yet flexible enough to adapt to emerging risks.
 
-## 1. Vai trò của chiến lược kiểm thử trong giai đoạn vận hành
+## 1. Role of the test strategy in operations
 
-### Chiến lược là mô hình quyết định, không chỉ là tài liệu mô tả
+### Strategy is a decision model, not just descriptive documentation
 
-Một chiến lược kiểm thử hữu ích giúp nhóm trả lời những câu hỏi đang ảnh hưởng trực tiếp đến việc phát triển và vận hành:
+A useful test strategy helps teams answer questions that directly govern development and operations:
 
-- Những hành vi và thuộc tính chất lượng nào cần được bảo vệ?
-- Rủi ro nào đã thay đổi kể từ lần rà soát gần nhất?
-- Cấp độ và loại kiểm thử nào tạo bằng chứng phù hợp?
-- Bộ test nào cần chạy ở pull request, sau tích hợp, theo lịch hoặc trước phát hành?
-- Dữ liệu, môi trường và công cụ nào cần để thực hiện các kiểm tra đó?
-- Tiêu chí nào chặn phát hành và ai có quyền chấp nhận ngoại lệ?
-- Kết quả production và sự cố được đưa trở lại chiến lược bằng cách nào?
+- Which behaviors and quality attributes must be protected?
+- Which risks have changed since the last review?
+- Which test levels and types yield appropriate evidence?
+- Which suites must run at pull request, post-integration, on schedule, or pre-release?
+- Which data, environments, and tools are needed to execute those checks?
+- Which criteria block release, and who holds authority to grant exceptions?
+- How do production outcomes and incidents feed back into the strategy?
 
-Tài liệu chỉ có giá trị khi các quyết định này được phản ánh trong test suite, pipeline, quy trình triage, runbook và hoạt động phát hành. Nếu tài liệu ghi một gate nhưng pipeline không thực thi, hoặc ghi một rủi ro quan trọng nhưng không có test hay kiểm soát thay thế, chiến lược và thực tế đã lệch nhau.
+Documentation holds value only when these decisions are reflected in test suites, pipelines, triage workflows, runbooks, and release operations. If docs specify a gate the pipeline does not enforce, or cite a major risk lacking tests or compensating controls, strategy and reality have drifted apart.
 
-### Phân biệt thay đổi tài liệu với thay đổi chiến lược
+### Distinguishing documentation edits from strategy changes
 
-Không phải mọi chỉnh sửa câu chữ đều là thay đổi chiến lược. Có thể phân biệt:
+Not every wording edit constitutes a strategy change. Distinguish between:
 
-- **Cập nhật mô tả:** sửa tên module, liên kết, owner hoặc thông tin đã lỗi thời mà không đổi quyết định kiểm thử.
-- **Điều chỉnh thực thi:** đổi lịch chạy, shard, dataset hoặc cấu hình runner trong phạm vi chiến lược đã phê duyệt.
-- **Thay đổi chiến lược:** thay đổi rủi ro được ưu tiên, phạm vi kiểm thử, cấp độ, loại kiểm thử, gate, tiêu chí pass/fail hoặc cách chấp nhận rủi ro.
-- **Ngoại lệ tạm thời:** tạm bỏ qua hoặc thay thế một kiểm tra vì điều kiện cụ thể, có owner và thời hạn.
-- **Thay đổi khẩn cấp:** điều chỉnh để ứng phó incident hoặc rủi ro đang ảnh hưởng người dùng, sau đó phải được rà soát và chuẩn hóa.
+- **Descriptive updates:** fixing module names, links, owners, or stale details without altering testing decisions.
+- **Execution adjustments:** tweaking schedules, shards, datasets, or runner configs within the approved strategy.
+- **Strategy changes:** modifying prioritized risks, test scope, levels, test types, gates, pass/fail criteria, or risk acceptance rules.
+- **Temporary exceptions:** temporarily bypassing or substituting a check due to specific conditions, with an owner and expiration.
+- **Emergency changes:** adjustments responding to active incidents or user-facing risks, which must subsequently be reviewed and standardized.
 
-Phân loại giúp chọn đúng mức review và phê duyệt. Một thay đổi chiến lược có thể ảnh hưởng nhiều nhóm và cần phân tích rủi ro rộng hơn một cập nhật mô tả.
+Classification ensures appropriate review and approval rigor. A strategy change can affect multiple teams and requires broader risk analysis than a descriptive edit.
 
-### Mục tiêu của việc duy trì
+### Goals of maintenance
 
-Hoạt động duy trì cần bảo đảm:
+Ongoing maintenance must ensure:
 
-1. Chiến lược phản ánh kiến trúc và hành vi đang được triển khai.
-2. Rủi ro mới được phát hiện và đưa vào phạm vi xác thực.
-3. Kiểm thử hiện có vẫn tạo bằng chứng đáng tin cậy.
-4. Test lỗi thời, trùng lặp hoặc không còn giá trị được xử lý có kiểm soát.
-5. Dữ liệu, môi trường và công cụ còn khả dụng và an toàn.
-6. Cổng chất lượng phù hợp với nhịp phát hành và hậu quả lỗi.
-7. Quyết định, ngoại lệ và rủi ro còn lại có thể truy vết.
-8. Kết quả vận hành được chuyển thành cải tiến có thể kiểm chứng.
+1. The strategy reflects the architecture and behavior currently deployed.
+2. Emerging risks are identified and brought into verification scope.
+3. Existing tests continue producing trustworthy evidence.
+4. Outdated, redundant, or low-value tests are handled in a controlled manner.
+5. Data, environments, and tools remain available and secure.
+6. Quality gates fit release cadence and failure consequences.
+7. Decisions, exceptions, and residual risks remain traceable.
+8. Operational outcomes translate into verifiable improvements.
 
-## 2. Những tín hiệu cần kích hoạt rà soát chiến lược
+## 2. Signals that should trigger a strategy review
 
-### Thay đổi sản phẩm và yêu cầu nghiệp vụ
+### Product and business requirement changes
 
-Rà soát khi:
+Review when:
 
-- Thêm, bỏ hoặc thay đổi một hành trình nghiệp vụ quan trọng.
-- Thay đổi quy tắc tính toán, giá, thuế, quyền hoặc trạng thái.
-- Mở rộng sang thị trường, ngôn ngữ, tiền tệ hoặc nhóm người dùng mới.
-- Thay đổi mô hình tenant hoặc phân vùng dữ liệu.
-- Thêm tính năng có tác động lớn đến bảo mật, dữ liệu hoặc doanh thu.
-- Thay đổi tiêu chí chấp nhận hoặc cam kết với khách hàng.
+- Adding, removing, or modifying a critical business journey.
+- Changing calculation, pricing, tax, permission, or state rules.
+- Expanding to new markets, languages, currencies, or user segments.
+- Changing tenant models or data partitioning.
+- Adding features with major security, data, or revenue impact.
+- Changing acceptance criteria or customer commitments.
 
-Một thay đổi nhỏ về giao diện có thể ít ảnh hưởng đến chiến lược backend, nhưng thay đổi cách xác nhận giao dịch hoặc phân quyền có thể yêu cầu cập nhật nhiều lớp kiểm thử.
+A minor UI tweak may barely affect backend strategy, whereas changing transaction confirmation or authorization logic may require updating multiple test layers.
 
-### Thay đổi kiến trúc và phụ thuộc
+### Architectural and dependency changes
 
-Các trigger quan trọng gồm:
+Key triggers include:
 
-- Tách hoặc hợp nhất service.
-- Thay đổi API, event schema, database schema hoặc protocol.
-- Chuyển database, broker, cache hoặc nền tảng cloud.
-- Thay đổi authentication, authorization hoặc trust boundary.
-- Thêm nhà cung cấp bên ngoài hoặc thay sandbox.
-- Thay đổi runtime, framework, browser hoặc hệ điều hành.
-- Thay đổi mô hình triển khai, vùng hoạt động hoặc cơ chế failover.
+- Splitting or merging services.
+- Changing APIs, event schemas, database schemas, or protocols.
+- Migrating databases, brokers, caches, or cloud platforms.
+- Altering authentication, authorization, or trust boundaries.
+- Adding external vendors or changing sandboxes.
+- Changing runtimes, frameworks, browsers, or operating systems.
+- Changing deployment models, operating regions, or failover mechanisms.
 
-Bản đồ phụ thuộc, contract và test impact analysis cần được cập nhật khi ranh giới hệ thống thay đổi. Không chỉ rà soát module trực tiếp được sửa; cần xem consumer, dữ liệu và hành trình bị ảnh hưởng.
+Dependency maps, contracts, and test impact analysis must be updated whenever system boundaries shift. Review not just the directly modified module, but affected consumers, data, and journeys.
 
-### Tín hiệu từ test và pipeline
+### Signals from tests and pipelines
 
-Kết quả kiểm thử có thể cho thấy chiến lược không còn phù hợp:
+Testing outcomes can indicate the strategy is no longer fitting:
 
-- Tỷ lệ flaky hoặc retry tăng kéo dài.
-- Thời gian phản hồi vượt mục tiêu.
-- Nhiều test bị skip, blocked hoặc cách ly.
-- TIA thường xuyên chọn thiếu hoặc chọn quá nhiều test.
-- Một cấp kiểm thử có nhiều assertion trùng lặp.
-- Test fail thường xuyên do môi trường hoặc dữ liệu.
-- Một cổng chất lượng không phát hiện được lỗi mà nó được thiết kế để chặn.
-- Chi phí chạy hoặc bảo trì tăng nhanh hơn quy mô sản phẩm.
+- Sustained increases in flaky or retry rates.
+- Feedback times exceeding targets.
+- Many tests skipped, blocked, or quarantined.
+- Test Impact Analysis (TIA) frequently under-selecting or over-selecting tests.
+- One test layer accumulating redundant assertions.
+- Frequent test failures caused by environments or data.
+- A quality gate failing to catch bugs it was designed to block.
+- Execution or maintenance costs growing faster than product scale.
 
-Không điều chỉnh chiến lược chỉ dựa trên một lần pipeline đỏ. Tìm xu hướng, nguyên nhân và mức ảnh hưởng trước khi quyết định.
+Do not overhaul the strategy based on a single red pipeline. Look for trends, root causes, and blast radius before deciding.
 
-### Tín hiệu từ production và hỗ trợ người dùng
+### Signals from production and user support
 
-Rà soát sau:
+Review after:
 
-- Incident hoặc defect nghiêm trọng.
-- Lỗi lọt production lặp lại ở cùng một hành trình.
-- Khiếu nại khách hàng hoặc đối tác.
-- Cảnh báo cho thấy hành vi ngoài giả định.
-- Sự cố dữ liệu, bảo mật, hiệu năng hoặc phục hồi.
-- Workaround vận hành được sử dụng thường xuyên.
-- Khoảng trống giữa kiểm thử staging và điều kiện production.
+- Severe incidents or defects.
+- Recurring production escapes along the same journey.
+- Customer or partner complaints.
+- Alerts revealing behavior outside assumptions.
+- Data, security, performance, or recovery failures.
+- Frequent reliance on operational workarounds.
+- Gaps between staging verification and production conditions.
 
-Một incident có thể cho thấy thiếu test, nhưng cũng có thể cho thấy thiếu telemetry, dữ liệu kiểm thử không đại diện, cổng phát hành không đúng hoặc quy trình phục hồi chưa được kiểm tra.
+An incident might point to missing tests, yet it can also signal missing telemetry, unrepresentative test data, misconfigured release gates, or untested recovery procedures.
 
-### Tín hiệu từ tổ chức và năng lực
+### Signals from organization and capability
 
-Chiến lược cũng cần thích ứng khi:
+The strategy must also adapt when:
 
-- Nhóm thay đổi cơ cấu hoặc ownership.
-- Một nhóm chuyên môn không còn khả dụng.
-- Sản phẩm chuyển sang mô hình phát hành liên tục.
-- Khối lượng pull request hoặc release tăng.
-- Năng lực runner, lab hoặc sandbox thay đổi.
-- Công cụ kiểm thử được thay thế.
-- Yêu cầu tuân thủ hoặc chính sách lưu trữ thay đổi.
+- Team structures or ownership change.
+- A specialist group is no longer available.
+- The product moves to continuous delivery.
+- Pull request or release volume surges.
+- Runner, lab, or sandbox capacity shifts.
+- Testing tools are replaced.
+- Compliance rules or retention policies change.
 
-Không duy trì một quy trình phụ thuộc vào một cá nhân hoặc một môi trường không còn được hỗ trợ.
+Do not sustain a process reliant on a single individual or an unsupported environment.
 
-## 3. Thiết lập chu kỳ rà soát phù hợp
+## 3. Establishing an appropriate review cadence
 
-### Kết hợp rà soát định kỳ và rà soát theo sự kiện
+### Combining periodic and event-driven reviews
 
-Rà soát định kỳ giúp phát hiện lệch dần; rà soát theo sự kiện giúp phản ứng khi có thay đổi quan trọng. Có thể dùng mô hình:
+Periodic reviews catch gradual drift; event-driven reviews respond to major shifts. A model can include:
 
-| Nhịp rà soát | Nội dung chính | Ví dụ trigger |
+| Review Cadence | Primary Focus | Example Trigger |
 |---|---|---|
-| Mỗi pull request hoặc thay đổi lớn | Tác động đến test, dữ liệu, hợp đồng và gate | API/schema thay đổi |
-| Mỗi sprint hoặc chu kỳ phát triển | Flaky, backlog test, coverage rủi ro và thời gian chạy | Kết thúc sprint |
-| Hàng tháng hoặc theo quý | Kiến trúc, xu hướng defect, chi phí và năng lực | Review chiến lược định kỳ |
-| Trước release lớn | Phạm vi regression, migration, acceptance và ngoại lệ | Release candidate |
-| Sau incident nghiêm trọng | Khoảng trống phát hiện, khôi phục và kiểm soát bù | Post-incident review |
-| Khi có thay đổi nền tảng | Toolchain, môi trường, dữ liệu và tương thích | Nâng cấp runtime hoặc cloud |
+| Per pull request or major change | Impact on tests, data, contracts, and gates | API/schema change |
+| Per sprint or dev cycle | Flakiness, test backlog, risk coverage, and runtime | Sprint end |
+| Monthly or quarterly | Architecture, defect trends, costs, and capacity | Scheduled strategy review |
+| Before major releases | Regression scope, migrations, acceptance, and exceptions | Release candidate |
+| After severe incidents | Detection gaps, recovery, and compensating controls | Post-incident review |
+| On platform changes | Toolchain, environments, data, and compatibility | Runtime or cloud upgrade |
 
-Tần suất thực tế phụ thuộc tốc độ thay đổi và rủi ro. Một hệ thống thanh toán có thể cần review một số kiểm soát theo từng thay đổi; một hệ thống ít thay đổi có thể dùng chu kỳ dài hơn.
+Actual cadence depends on change velocity and risk. A payment system may need change-by-change reviews for certain controls; a slower-moving system may use longer intervals.
 
-### Xác định phạm vi cho mỗi lần rà soát
+### Scoping each review
 
-Không cần mở lại toàn bộ chiến lược trong mọi lần review. Xác định:
+You do not need to reopen the entire strategy for every review. Clarify:
 
-- Trigger nào đã xảy ra?
-- Module, hành trình, dữ liệu và phụ thuộc nào liên quan?
-- Quyết định nào có thể bị ảnh hưởng?
-- Bằng chứng nào cần thu thập?
-- Nhóm hoặc owner nào cần tham gia?
-- Có cần cập nhật tài liệu, test, pipeline hay runbook?
-- Khi nào phải hoàn tất và xác minh?
+- Which trigger occurred?
+- Which modules, journeys, data, and dependencies are involved?
+- Which decisions might be impacted?
+- Which evidence must be gathered?
+- Which teams or owners must participate?
+- Do docs, tests, pipelines, or runbooks need updating?
+- When must it finish and be verified?
 
-Nếu tác động vượt khỏi phạm vi ban đầu, mở rộng review và ghi rõ lý do.
+If impact extends beyond initial bounds, broaden the review and document why.
 
-### Tránh rà soát hình thức
+### Avoiding rubber-stamp reviews
 
-Một buổi review chỉ đọc lại tài liệu mà không so sánh với sản phẩm và dữ liệu vận hành sẽ khó phát hiện sai lệch. Cần chuẩn bị bằng chứng trước buổi review, chẳng hạn:
+A review that merely re-reads documents without comparing them against the product and operational data fails to catch drift. Prepare evidence beforehand, such as:
 
-- Danh sách thay đổi kiến trúc và release.
-- Defect và incident theo nhóm rủi ro.
-- Kết quả test, flaky, retry và thời gian chạy.
-- Danh sách test bị cách ly hoặc không có owner.
-- Chi phí runner, môi trường và dữ liệu.
-- Rủi ro chưa được kiểm tra và ngoại lệ đang mở.
-- Thay đổi yêu cầu, pháp lý hoặc chính sách dữ liệu.
+- List of architectural changes and releases.
+- Defects and incidents grouped by risk area.
+- Test results, flakiness, retries, and runtimes.
+- List of quarantined or unowned tests.
+- Runner, environment, and data costs.
+- Untested risks and open exceptions.
+- Requirement, legal, or data policy changes.
 
-Kết quả review phải có quyết định, owner và hạn hoàn thành, không chỉ là biên bản thảo luận.
+Reviews must yield decisions, owners, and deadlines—not just discussion notes.
 
-## 4. Đánh giá tác động trước khi thay đổi chiến lược
+## 4. Assessing impact before changing the strategy
 
-### Xác định chuỗi tác động
+### Tracing the impact chain
 
-Với mỗi thay đổi, lần theo quan hệ:
+For each change, trace the chain:
 
-1. Yêu cầu hoặc điều kiện vận hành thay đổi.
-2. Thành phần, ranh giới hoặc dữ liệu chịu ảnh hưởng.
-3. Rủi ro mới hoặc rủi ro hiện tại thay đổi.
-4. Bằng chứng hiện có còn phù hợp hay không.
-5. Cấp độ, loại và kỹ thuật kiểm thử cần điều chỉnh.
-6. Dữ liệu, môi trường và công cụ cần cập nhật.
-7. Pipeline, gate và lịch chạy có cần thay đổi không.
-8. Owner, năng lực và chi phí có thay đổi không.
+1. Changed requirements or operational conditions.
+2. Affected components, boundaries, or data.
+3. New risks or altered existing risks.
+4. Whether current evidence remains valid.
+5. Test levels, types, and techniques needing adjustment.
+6. Data, environments, and tools requiring updates.
+7. Whether pipelines, gates, and schedules need adjustment.
+8. Whether owners, capacity, and costs change.
 
-Đánh giá cả tác động trực tiếp và gián tiếp. Ví dụ, thay đổi event schema có thể ảnh hưởng producer, nhiều consumer, dữ liệu replay, contract test và khả năng phục hồi.
+Assess both direct and indirect impacts. Changing an event schema can affect producers, multiple consumers, replay data, contract tests, and recovery.
 
-### Đánh giá rủi ro còn lại
+### Assessing residual risk
 
-Với từng rủi ro, xác định:
+For each risk, establish:
 
-- Mức nghiêm trọng nếu xảy ra.
-- Khả năng xảy ra và mức phơi nhiễm.
-- Phạm vi người dùng, tenant hoặc dịch vụ.
-- Khả năng phát hiện trước khi người dùng bị ảnh hưởng.
-- Khả năng phục hồi hoặc workaround.
-- Chi phí sửa và điều tra.
-- Bằng chứng hiện có và độ tin cậy.
-- Khoảng trống sau thay đổi.
+- Severity if it occurs.
+- Likelihood and exposure level.
+- Scope of users, tenants, or services.
+- Detectability before users are impacted.
+- Recoverability or workarounds.
+- Cost of repair and investigation.
+- Current evidence and confidence level.
+- Post-change gaps.
 
-Không coi test pass là bằng chứng đủ nếu dữ liệu, môi trường hoặc oracle không đại diện. Cũng không coi một rủi ro đã được xử lý chỉ vì đã thêm test mới; cần xác minh test thực sự phát hiện được điều kiện lỗi.
+Do not treat passing tests as sufficient evidence if data, environments, or oracles are unrepresentative. Nor assume a risk is handled simply because a new test was added; verify the test genuinely detects failure conditions.
 
-### Dùng phân tích tác động có truy vết
+### Using traceable impact analysis
 
-Kết nối thay đổi với:
+Connect changes to:
 
-- Requirement hoặc behavior ID.
-- Risk ID.
-- Component, API, event và schema.
-- Test case và test suite.
-- Pipeline stage và gate.
-- Dữ liệu và môi trường.
-- Owner và artifact xác minh.
+- Requirement or behavior IDs.
+- Risk IDs.
+- Components, APIs, events, and schemas.
+- Test cases and test suites.
+- Pipeline stages and gates.
+- Data and environments.
+- Owners and verification artifacts.
 
-Khi metadata thiếu hoặc TIA không đáng tin, mở rộng phạm vi theo chính sách fallback. Không kết luận “không có test bị ảnh hưởng” chỉ vì công cụ không tìm thấy liên kết.
+When metadata is missing or TIA is unreliable, widen scope via a fallback policy. Never conclude "no tests affected" simply because tooling found no links.
 
-### Xác định mức thay đổi cần phê duyệt
+### Determining required approval level
 
-Có thể phân loại:
+Changes can be classified as:
 
-- Thay đổi cục bộ trong phạm vi đã phê duyệt.
-- Thay đổi ảnh hưởng nhiều module hoặc nhóm.
-- Thay đổi gate, severity threshold hoặc tiêu chí phát hành.
-- Thay đổi làm giảm kiểm soát cho rủi ro cao.
-- Ngoại lệ khẩn cấp hoặc tạm thời.
+- Local changes within approved scope.
+- Changes affecting multiple modules or teams.
+- Changes to gates, severity thresholds, or release criteria.
+- Changes reducing controls for high-risk areas.
+- Emergency or temporary exceptions.
 
-Mức thay đổi càng ảnh hưởng rộng hoặc giảm bảo vệ, yêu cầu review và phê duyệt càng cao. Cần quy định rõ ai có quyền chấp nhận rủi ro còn lại.
+The wider the blast radius or the greater the reduction in protection, the stricter the review and approval needed. Specify clearly who holds authority to accept residual risk.
 
-## 5. Cập nhật các thành phần của chiến lược
+## 5. Updating strategy components
 
-### Cập nhật phạm vi và bản đồ rủi ro
+### Updating scope and risk maps
 
-Khi sản phẩm thay đổi:
+When the product evolves:
 
-- Thêm hành vi, module hoặc tích hợp mới vào danh mục.
-- Cập nhật ranh giới và dependency graph.
-- Đánh giá rủi ro mới và mức độ của rủi ro hiện tại.
-- Liên kết incident và defect với vùng kiểm thử.
-- Ghi rủi ro đã loại bỏ hoặc không còn áp dụng.
-- Xác định rủi ro được kiểm soát bằng test hay biện pháp khác.
+- Add new behaviors, modules, or integrations to the catalog.
+- Update boundaries and dependency graphs.
+- Evaluate new risks and re-rate existing ones.
+- Link incidents and defects to test areas.
+- Mark retired or inapplicable risks.
+- Clarify whether risks are controlled by tests or other measures.
 
-Không xóa lịch sử rủi ro cũ nếu nó cần để hiểu quyết định hoặc sự cố trước đây. Đánh dấu trạng thái và phiên bản áp dụng.
+Do not delete historical risk records if needed to understand past decisions or incidents. Mark status and applicable versions instead.
 
-### Cập nhật cấp độ, loại và kỹ thuật
+### Updating test levels, types, and techniques
 
-Một thay đổi có thể yêu cầu:
+A change may require:
 
-- Thêm unit test cho quy tắc mới.
-- Bổ sung contract test cho API hoặc event.
-- Thêm integration test cho database, broker hoặc provider.
-- Mở rộng E2E cho hành trình mới.
-- Thêm security test cho trust boundary.
-- Thêm performance hoặc resilience test cho tải và chế độ lỗi.
-- Thay đổi kỹ thuật dữ liệu, concurrency hoặc state transition.
+- Adding unit tests for new rules.
+- Adding contract tests for APIs or events.
+- Adding integration tests for databases, brokers, or providers.
+- Expanding E2E tests for new journeys.
+- Adding security tests for trust boundaries.
+- Adding performance or resilience tests for load and failure modes.
+- Adjusting data, concurrency, or state-transition techniques.
 
-Chọn cấp sớm nhất tạo bằng chứng đáng tin, đồng thời giữ kiểm tra ở ranh giới có rủi ro thực sự. Không dồn mọi kiểm tra vào E2E chỉ vì một hành trình mới đi qua nhiều service.
+Choose the earliest layer producing trustworthy evidence while keeping checks at boundaries carrying real risk. Avoid dumping every check into E2E solely because a new journey spans multiple services.
 
-### Cập nhật dữ liệu và môi trường
+### Updating data and environments
 
-Rà soát:
+Review:
 
-- Seed và fixture có còn phản ánh quy tắc mới không?
-- Snapshot có tương thích schema hiện tại không?
-- Dữ liệu có cần thêm biến thể, giá trị biên hoặc tenant không?
-- Môi trường có đủ thành phần và phiên bản cần thiết không?
-- Sandbox và quota có còn khả dụng?
-- Namespace, reset, cleanup và TTL có phù hợp không?
-- Secret và quyền có đúng phạm vi không?
+- Do seeds and fixtures reflect new rules?
+- Are snapshots compatible with current schemas?
+- Does data need additional variants, boundary values, or tenants?
+- Do environments have all required components and versions?
+- Are sandboxes and quotas still available?
+- Are namespaces, resets, cleanups, and TTLs suitable?
+- Are secrets and permissions properly scoped?
 
-Dữ liệu production dùng để tái hiện cần tuân thủ chính sách bảo mật, khử định danh và retention.
+Production data used for reproduction must comply with security, anonymization, and retention policies.
 
-### Cập nhật pipeline và cổng chất lượng
+### Updating pipelines and quality gates
 
-Có thể cần điều chỉnh:
+Adjustments may be needed for:
 
-- Bộ test chạy tại local, pull request, sau tích hợp, nightly hoặc pre-release.
-- Phạm vi incremental regression và fallback.
-- Thứ tự test và sharding.
-- Timeout, retry và concurrency.
-- Điều kiện pass/fail và mức độ chặn merge/release.
-- Cách xử lý test flaky hoặc bị cách ly.
-- Thu thập artifact và báo cáo rủi ro chưa được kiểm tra.
+- Test sets running locally, on pull requests, post-integration, nightly, or pre-release.
+- Scope of incremental regression and fallback rules.
+- Test ordering and sharding.
+- Timeouts, retries, and concurrency.
+- Pass/fail conditions and merge/release blocking severity.
+- Handling of flaky or quarantined tests.
+- Artifact collection and reporting of untested risks.
 
-Mỗi gate phải có mục đích và owner. Không hạ ngưỡng chỉ để pipeline xanh nhanh hơn khi chưa đánh giá rủi ro.
+Every gate must have a purpose and an owner. Never lower thresholds just to make pipelines turn green faster without assessing risk.
 
-### Cập nhật monitoring và vận hành
+### Updating monitoring and operations
 
-Nếu test phát hiện lỗi production muộn, có thể cần thêm:
+If tests catch production bugs too late, add:
 
-- Metric hoặc log có cấu trúc.
-- Correlation ID và trace xuyên dịch vụ.
-- Synthetic check cho hành trình quan trọng.
-- Alert theo triệu chứng và mức ảnh hưởng.
-- Runbook và hướng dẫn đối soát.
-- Kiểm tra backup, restore hoặc failover.
-- Cơ chế liên kết incident với defect và test hồi quy.
+- Structured metrics or logs.
+- Cross-service correlation IDs and traces.
+- Synthetic checks for critical journeys.
+- Symptom- and impact-based alerts.
+- Runbooks and reconciliation guides.
+- Backup, restore, or failover checks.
+- Mechanisms linking incidents to defects and regression tests.
 
-Monitoring bổ sung khả năng phát hiện sau triển khai; nó không thay thế các kiểm thử trước phát hành cần thiết.
+Monitoring complements post-deployment detection; it does not replace necessary pre-release testing.
 
-## 6. Quản lý quyết định, ngoại lệ và rủi ro chấp nhận
+## 6. Managing decisions, exceptions, and accepted risks
 
-### Ghi quyết định thay đổi
+### Recording strategy change decisions
 
-Mỗi thay đổi chiến lược quan trọng nên có bản ghi quyết định gồm:
+Each major strategy change should have a decision record containing:
 
-- Mã quyết định và ngày.
-- Bối cảnh và trigger.
-- Phạm vi sản phẩm, module và release áp dụng.
-- Bằng chứng được xem xét.
-- Các phương án đã cân nhắc.
-- Phương án được chọn và lý do.
-- Rủi ro được giảm hoặc phát sinh.
-- Tác động đến thời gian, chi phí và nguồn lực.
-- Owner thực hiện và người phê duyệt.
-- Ngày hiệu lực và ngày review lại.
+- Decision ID and date.
+- Context and trigger.
+- Applicable products, modules, and releases.
+- Evidence reviewed.
+- Options considered.
+- Chosen option and rationale.
+- Risks mitigated or introduced.
+- Impact on time, cost, and resources.
+- Implementation owner and approver.
+- Effective date and next review date.
 
-Bản ghi quyết định giúp người đọc sau này hiểu vì sao chiến lược thay đổi và tránh lặp lại tranh luận đã được giải quyết.
+Decision records help future readers understand why the strategy changed and prevent rehashing settled debates.
 
-### Quản lý ngoại lệ tạm thời
+### Managing temporary exceptions
 
-Ngoại lệ có thể cần thiết khi test hoặc môi trường không khả dụng. Mỗi ngoại lệ cần:
+Exceptions may be necessary when tests or environments are unavailable. Each exception needs:
 
-- Phạm vi chính xác của kiểm soát bị bỏ qua hoặc thay thế.
-- Lý do và bằng chứng.
-- Rủi ro còn lại.
-- Biện pháp bù.
-- Người chấp nhận rủi ro.
-- Owner khắc phục nguyên nhân.
-- Thời hạn hết hiệu lực.
-- Điều kiện gỡ ngoại lệ.
+- Exact scope of the bypassed or substituted control.
+- Rationale and evidence.
+- Residual risk.
+- Compensating measures.
+- Risk-accepting authority.
+- Owner responsible for fixing the root cause.
+- Expiration deadline.
+- Conditions for lifting the exception.
 
-Ngoại lệ phải tự hết hạn hoặc được review lại. Không để một test bị skip hoặc gate bị tắt trở thành trạng thái mặc định mà không có quyết định mới.
+Exceptions must automatically expire or undergo re-review. Never let a skipped test or disabled gate become the permanent default without a deliberate decision.
 
-### Phê duyệt theo mức rủi ro
+### Risk-based approvals
 
-Có thể áp dụng nguyên tắc:
+Principles to apply:
 
-| Loại quyết định | Review tối thiểu gợi ý |
+| Decision Type | Suggested Minimum Review |
 |---|---|
-| Cập nhật mô tả hoặc liên kết | Owner tài liệu |
-| Điều chỉnh test cục bộ không đổi mức bảo vệ | Owner module và người review kỹ thuật |
-| Thay đổi phạm vi hoặc kỹ thuật cho rủi ro trung bình | QA/test lead và owner sản phẩm |
-| Thay đổi gate hoặc giảm kiểm soát rủi ro cao | Người có thẩm quyền phát hành và owner rủi ro |
-| Ngoại lệ khẩn cấp trong incident | Người điều phối incident hoặc người được ủy quyền; review lại sau sự cố |
+| Descriptive or link updates | Document owner |
+| Local test adjustments without lowering protection | Module owner and technical reviewer |
+| Scope or technique changes for medium risks | QA/test lead and product owner |
+| Gate changes or reducing high-risk controls | Release authority and risk owner |
+| Emergency exceptions during incidents | Incident commander or delegate; review post-incident |
 
-Đây là mô hình tham khảo. Tổ chức cần xác định vai trò và quyền phê duyệt thực tế. Người thực hiện thay đổi không nên tự chấp nhận rủi ro quan trọng nếu quy trình yêu cầu đánh giá độc lập.
+This is a reference model. Organizations must define actual roles and approval rights. Change implementers should not self-approve major risks when processes require independent evaluation.
 
-## 7. Quản lý phiên bản và tính nhất quán của tài liệu
+## 7. Versioning and maintaining document consistency
 
-### Dùng phiên bản có thể truy vết
+### Using traceable versioning
 
-Tài liệu chiến lược nên có:
+Strategy documentation should specify:
 
-- Mã hoặc số phiên bản.
-- Ngày hiệu lực.
-- Phạm vi sản phẩm và môi trường áp dụng.
-- Owner và người phê duyệt.
-- Tóm tắt thay đổi.
-- Liên kết đến quyết định và bằng chứng.
-- Lịch sử phiên bản trước.
-- Ngày rà soát tiếp theo.
+- Version code or number.
+- Effective date.
+- Applicable product and environment scope.
+- Owner and approver.
+- Change summary.
+- Links to decisions and evidence.
+- Previous version history.
+- Next scheduled review date.
 
-Nếu chiến lược được quản lý trong Git, dùng pull request để review nội dung, xem diff và liên kết commit. Nếu dùng hệ thống tài liệu khác, cần có lịch sử sửa đổi và quyền truy cập phù hợp.
+If managed in Git, use pull requests to review content, inspect diffs, and link commits. If using another doc platform, enforce edit history and proper access controls.
 
-### Tránh lệch giữa tài liệu và triển khai
+### Preventing drift between documentation and implementation
 
-Các nguồn cần được đối chiếu:
+Sources to reconcile regularly:
 
-- Tài liệu chiến lược.
-- Test catalog và traceability matrix.
-- Cấu hình pipeline và quality gate.
-- Test suite và metadata.
-- Dữ liệu, fixture và môi trường.
-- Runbook và quy trình incident.
-- Dashboard và báo cáo vận hành.
+- Strategy documents.
+- Test catalog and traceability matrix.
+- Pipeline and quality gate configurations.
+- Test suites and metadata.
+- Data, fixtures, and environments.
+- Runbooks and incident processes.
+- Dashboards and operational reports.
 
-Khi tài liệu thay đổi nhưng pipeline chưa thay đổi, ghi rõ phần triển khai còn chờ và deadline. Khi pipeline đã thay đổi khẩn cấp trước tài liệu, tạo hành động cập nhật và review sau đó.
+When docs change before pipelines, log pending implementation tasks and deadlines. When pipelines change urgently before docs, create follow-up tasks to update documentation and review afterward.
 
-### Lưu lịch sử và trạng thái cũ
+### Retaining history and superseded states
 
-Không xóa dấu vết của quyết định đã hết hiệu lực nếu cần cho audit hoặc phân tích sự cố. Đánh dấu phiên bản cũ là superseded, ghi phiên bản thay thế và thời điểm chuyển đổi. Các liên kết từ release cũ cần vẫn trỏ được đến chiến lược có hiệu lực tại thời điểm đó.
+Do not erase traces of expired decisions if needed for audits or incident postmortems. Mark old versions as superseded, citing the replacement version and transition timestamp. Links from past releases must still resolve to the strategy active at that release time.
 
-### Kiểm soát tài liệu phân tán
+### Controlling distributed documentation
 
-Nếu có tài liệu cấp tổ chức, cấp sản phẩm và cấp module, xác định:
+Where organization-, product-, and module-level docs coexist, define:
 
-- Nội dung nào là chính sách chung.
-- Nội dung nào là cấu hình riêng của sản phẩm.
-- Quy tắc nào được phép ghi đè.
-- Nguồn nào có thẩm quyền khi nội dung mâu thuẫn.
-- Cách truyền thay đổi xuống tài liệu con.
-- Ai chịu trách nhiệm đồng bộ.
+- Which content represents shared policy.
+- Which content represents product-specific configuration.
+- Which rules may be overridden.
+- Which source is authoritative upon conflict.
+- How changes propagate down to child docs.
+- Who owns synchronization.
 
-Tránh sao chép cùng một chính sách vào nhiều nơi mà không có owner và cơ chế đồng bộ.
+Avoid duplicating the same policy across multiple places without an owner and sync mechanism.
 
-## 8. Duy trì chất lượng và tính hữu dụng của bộ kiểm thử
+## 8. Maintaining test suite quality and usefulness
 
-### Rà soát test không còn phù hợp
+### Auditing obsolete tests
 
-Định kỳ xem xét test:
+Periodically inspect tests that:
 
-- Gắn với chức năng đã bỏ.
-- Không còn yêu cầu hoặc rủi ro tương ứng.
-- Trùng lặp mà không tạo thêm bằng chứng.
-- Dựa trên fixture hoặc API đã lỗi thời.
-- Flaky kéo dài hoặc bị cách ly.
-- Không có owner.
-- Không chạy trong pipeline nào.
-- Có thời gian chạy hoặc chi phí bất thường.
+- Tie to removed features.
+- Lack corresponding requirements or risks.
+- Duplicate coverage without adding evidence.
+- Rely on outdated fixtures or APIs.
+- Stay persistently flaky or quarantined.
+- Lack an owner.
+- Run in no pipeline.
+- Show abnormal runtime or cost.
 
-Trước khi xóa test, xác minh không có yêu cầu, nhánh hoặc nghĩa vụ nào chỉ được test đó bảo vệ. Có thể thay thế bằng test ở cấp khác nếu bằng chứng tương đương hoặc tốt hơn.
+Before deleting a test, confirm no requirement, branch, or obligation depends solely on it. Replace it with a test at another layer if equivalent or better evidence is achieved.
 
-### Duy trì test có giá trị cao
+### Preserving high-value tests
 
-Ưu tiên test:
+Prioritize tests that:
 
-- Bảo vệ hành trình cốt lõi.
-- Liên quan dữ liệu, bảo mật và quyền.
-- Đã từng phát hiện defect nghiêm trọng.
-- Bao phủ ranh giới tích hợp quan trọng.
-- Chạy thường xuyên hoặc chặn release.
-- Có chi phí điều tra cao nếu không có tự động hóa.
+- Guard core journeys.
+- Involve data, security, and permissions.
+- Previously caught severe defects.
+- Cover critical integration boundaries.
+- Run frequently or gate releases.
+- Carry high manual investigation cost without automation.
 
-Test quan trọng cần có owner, dữ liệu tái tạo, oracle rõ và artifact đủ để chẩn đoán.
+Critical tests need owners, reproducible data, clear oracles, and sufficient diagnostic artifacts.
 
-### Quản lý flaky và test bị cách ly
+### Managing flaky and quarantined tests
 
-Khi test flaky:
+When a test flakes:
 
-1. Ghi nhận kết quả lần chạy đầu.
-2. Thu thập seed, run ID, log và trace.
-3. Phân loại nguyên nhân có thể.
-4. Quyết định sửa, cách ly có thời hạn hoặc thay thế.
-5. Ghi owner, rủi ro mất bảo vệ và kiểm soát bù.
-6. Xác minh sau sửa bằng chạy lặp phù hợp.
-7. Gỡ cách ly khi đủ bằng chứng.
+1. Record first-run failure results.
+2. Capture seeds, run IDs, logs, and traces.
+3. Classify likely root causes.
+4. Decide to fix, time-box quarantine, or replace.
+5. Record owner, lost-coverage risk, and compensating controls.
+6. Verify fixes via adequate repeat runs.
+7. Remove from quarantine once sufficient evidence exists.
 
-Không dùng retry để che flaky. Không để test bị cách ly vô thời hạn mà không có review.
+Never mask flakiness with retries. Never leave tests quarantined indefinitely without review.
 
-### Đánh giá khả năng chẩn đoán
+### Assessing diagnosability
 
-Nếu test fail nhưng không chỉ ra nguyên nhân, chiến lược cần xem xét:
+If a test fails without pointing to the cause, the strategy should examine:
 
-- Log và trace có đủ không?
-- Assertion có thể hiện expected/actual không?
-- Test có ghi phiên bản, môi trường và dữ liệu không?
-- Correlation ID có nối được nhiều service không?
-- Có nguồn dữ liệu có thẩm quyền để xác minh không?
-- Artifact có được giữ đủ lâu không?
+- Are logs and traces sufficient?
+- Do assertions display expected vs. actual values?
+- Do tests log version, environment, and data?
+- Do correlation IDs link across services?
+- Is there an authoritative data source for verification?
+- Are artifacts retained long enough?
 
-Cải thiện observability của test có thể giảm đáng kể thời gian điều tra và giúp chiến lược vận hành được lâu dài.
+Improving test observability cuts investigation time significantly and keeps the strategy sustainable long-term.
 
-## 9. Đưa phản hồi từ defect và incident trở lại chiến lược
+## 9. Feeding defect and incident learnings back into the strategy
 
-### Phân tích lỗi lọt
+### Escaped defect analysis
 
-Với mỗi defect nghiêm trọng hoặc incident, xem xét:
+For every severe defect or incident, check:
 
-- Lỗi bắt nguồn từ yêu cầu, thiết kế, code, dữ liệu hay cấu hình?
-- Có test nào được kỳ vọng phát hiện không?
-- Test đó có tồn tại và được chạy không?
-- Dữ liệu có tái hiện điều kiện production không?
-- Oracle có kiểm tra đúng hành vi không?
-- Test có bị skip, flaky hoặc cách ly không?
-- Pipeline gate có cho phép lỗi đi qua không?
-- Monitoring có phát hiện sớm không?
-- Có thể bổ sung kiểm tra ở cấp rẻ và ổn định hơn không?
+- Did the bug originate in requirements, design, code, data, or configuration?
+- Was any test expected to catch it?
+- Did that test exist and run?
+- Did data replicate production conditions?
+- Did the oracle assert the right behavior?
+- Was the test skipped, flaky, or quarantined?
+- Did a pipeline gate let the bug slip through?
+- Did monitoring catch it early?
+- Could a cheaper, more stable check be added at a lower layer?
 
-Không mặc định thêm một E2E là câu trả lời. Chọn lớp test phù hợp với nguyên nhân và ranh giới thất bại.
+Do not default to adding another E2E test as the answer. Pick the test layer suited to the root cause and failure boundary.
 
-### Chuyển bài học thành hành động có thể xác minh
+### Turning lessons into verifiable actions
 
-Một hành động cải tiến cần có:
+An improvement action needs:
 
-- Vấn đề hoặc khoảng trống cụ thể.
-- Thay đổi dự kiến.
+- Specific problem or gap.
+- Planned change.
 - Owner.
-- Mức ưu tiên và thời hạn.
-- Test, metric hoặc artifact dùng để xác minh.
-- Điều kiện hoàn tất.
-- Rủi ro nếu không thực hiện.
+- Priority and deadline.
+- Test, metric, or artifact used for verification.
+- Completion criteria.
+- Risk if unexecuted.
 
-Ví dụ, nếu incident do consumer xử lý message trùng, hành động có thể gồm test idempotency ở integration, test retry, metric duplicate event và cập nhật runbook đối soát.
+For instance, if an incident stemmed from duplicate message processing by a consumer, actions might include integration idempotency tests, retry tests, duplicate-event metrics, and updating reconciliation runbooks.
 
-### Theo dõi hiệu quả sau cải tiến
+### Tracking post-improvement effectiveness
 
-Sau khi thay đổi chiến lược, kiểm tra:
+After modifying the strategy, check:
 
-- Test mới có phát hiện được lỗi mô phỏng hoặc lỗi hồi quy tương ứng không?
-- Tỷ lệ lỗi cùng loại có giảm không?
-- Thời gian phát hiện và điều tra có cải thiện không?
-- Pipeline có tăng thời gian hoặc flaky đáng kể không?
-- Kiểm soát mới có tạo false positive hoặc chi phí quá lớn không?
-- Có phát sinh khoảng trống ở cấp khác không?
+- Do new tests detect simulated failures or matching regressions?
+- Did the rate of similar bugs decline?
+- Did detection and investigation times improve?
+- Did pipeline duration or flakiness increase noticeably?
+- Did new controls create false positives or excessive costs?
+- Did gaps emerge at another layer?
 
-Một hành động chỉ được xem là hiệu quả khi có bằng chứng sau triển khai, không chỉ vì tài liệu hoặc test đã được thêm.
+An action is deemed effective only with post-deployment evidence—not merely because docs or tests were added.
 
-## 10. Duy trì chiến lược khi sản phẩm tăng trưởng
+## 10. Sustaining the strategy as the product scales
 
-### Mở rộng theo quy mô người dùng và dữ liệu
+### Scaling with user and data volume
 
-Khi lượng người dùng, tenant hoặc dữ liệu tăng:
+As users, tenants, or data grow:
 
-- Cập nhật workload và profile tải.
-- Bổ sung kiểm tra capacity và saturation.
-- Tăng kích thước dataset đại diện.
-- Kiểm tra phân vùng, index và truy vấn.
-- Xác minh tenant isolation ở quy mô lớn.
-- Rà soát retention, backup và phục hồi.
-- Đánh giá giới hạn quota và concurrency.
+- Update workloads and load profiles.
+- Add capacity and saturation checks.
+- Increase representative dataset sizes.
+- Inspect partitioning, indexes, and queries.
+- Verify tenant isolation at scale.
+- Review retention, backups, and recovery.
+- Evaluate quota and concurrency limits.
 
-Test với dữ liệu nhỏ có thể không phát hiện vấn đề chỉ xuất hiện khi hệ thống đạt quy mô vận hành.
+Small-data testing often misses issues that surface only at operational scale.
 
-### Mở rộng theo dịch vụ và tích hợp
+### Scaling with services and integrations
 
-Khi thêm service hoặc provider:
+When adding services or providers:
 
-- Cập nhật dependency graph và trust boundary.
-- Xác định contract và versioning.
-- Thêm test cho retry, timeout, duplicate và out-of-order event.
-- Bổ sung sandbox, dữ liệu và cleanup.
-- Xác định owner ở hai phía provider/consumer.
-- Cập nhật hành trình E2E đại diện.
-- Kiểm tra degraded mode và khả năng phục hồi.
+- Update dependency graphs and trust boundaries.
+- Define contracts and versioning.
+- Add tests for retries, timeouts, duplicates, and out-of-order events.
+- Provision sandboxes, data, and cleanup.
+- Assign owners on both provider and consumer sides.
+- Update representative E2E journeys.
+- Test degraded modes and recovery.
 
-Không chỉ thêm một service vào sơ đồ kiến trúc; cần cập nhật các rủi ro và bằng chứng mới do service đó tạo ra.
+Do not just add a box to an architecture diagram; update the new risks and evidence requirements that service creates.
 
-### Mở rộng theo nền tảng và thị trường
+### Scaling across platforms and markets
 
-Khi hỗ trợ browser, thiết bị, runtime, vùng hoặc ngôn ngữ mới:
+When supporting new browsers, devices, runtimes, regions, or languages:
 
-- Xác định ma trận tương thích.
-- Dùng pairwise hoặc combinatorial testing cho tổ hợp lớn.
-- Chọn cấu hình đại diện theo mức sử dụng.
-- Kiểm tra locale, timezone, encoding và định dạng.
-- Xác minh dữ liệu và quyền theo vùng.
-- Cập nhật tiêu chí accessibility và usability.
-- Bổ sung kiểm tra upgrade và backward compatibility.
+- Define a compatibility matrix.
+- Use pairwise or combinatorial testing for large matrices.
+- Pick representative configs weighted by usage data.
+- Check locales, timezones, encoding, and formatting.
+- Verify regional data and permissions.
+- Update accessibility and usability criteria.
+- Add upgrade and backward-compatibility checks.
 
-Không nhân toàn bộ bộ test cho mọi tổ hợp nếu rủi ro không yêu cầu; nhưng cần ghi rõ cách chọn và phần chưa được kiểm tra.
+Do not multiply the entire suite across every combination if risk does not warrant it; explicitly document selection logic and untested combinations.
 
-### Thay đổi mô hình phát hành
+### Evolving release models
 
-Khi chuyển từ release theo đợt sang continuous delivery, chiến lược có thể cần:
+When shifting from batched releases to continuous delivery, the strategy may need to:
 
-- Tăng kiểm tra tự động ở pull request và sau tích hợp.
-- Dùng canary hoặc progressive delivery.
-- Bổ sung smoke và synthetic check sau deploy.
-- Đặt tiêu chí rollback dựa trên metric.
-- Tăng khả năng kiểm soát feature flag.
-- Tách gate bắt buộc khỏi kiểm tra theo lịch.
-- Rút ngắn vòng phản hồi nhưng vẫn giữ full regression theo trigger.
+- Increase automated checks at pull requests and post-integration.
+- Use canary or progressive delivery.
+- Add post-deploy smoke and synthetic checks.
+- Set metric-based rollback criteria.
+- Strengthen feature flag controls.
+- Separate mandatory gates from scheduled checks.
+- Shorten feedback loops while keeping trigger-based full regression.
 
-Nhịp phát hành nhanh hơn không đồng nghĩa giảm chất lượng xác thực; nó đòi hỏi bằng chứng được tạo thường xuyên và khả năng phát hiện/khôi phục tốt hơn.
+Faster release cadence does not mean lower verification quality; it demands more frequent evidence generation and stronger detection/recovery.
 
-## 11. Quản trị ownership và phối hợp liên nhóm
+## 11. Governing ownership and cross-team coordination
 
-### Phân vai rõ ràng
+### Clear role assignment
 
-Có thể xác định:
+Define roles clearly:
 
-- **Product owner:** chịu trách nhiệm về mục tiêu nghiệp vụ và mức rủi ro chấp nhận.
-- **Engineering owner:** chịu trách nhiệm kiến trúc, hành vi và sửa lỗi sản phẩm.
-- **QA/test lead:** duy trì phạm vi, cấp độ, loại và kỹ thuật kiểm thử.
-- **Platform/CI owner:** duy trì runner, pipeline, gate và công cụ.
-- **Data/environment owner:** duy trì dữ liệu, sandbox và môi trường.
-- **Security/SRE specialist:** tư vấn và phê duyệt các kiểm soát chuyên môn.
-- **Release owner:** xác nhận bằng chứng và quyết định phát hành theo thẩm quyền.
+- **Product owner:** responsible for business goals and accepted risk levels.
+- **Engineering owner:** responsible for architecture, behavior, and product fixes.
+- **QA/test lead:** maintains test scope, levels, types, and techniques.
+- **Platform/CI owner:** maintains runners, pipelines, gates, and tooling.
+- **Data/environment owner:** maintains data, sandboxes, and environments.
+- **Security/SRE specialist:** advises on and approves specialized controls.
+- **Release owner:** validates evidence and makes release decisions within authority.
 
-Một người có thể giữ nhiều vai trò ở nhóm nhỏ, nhưng trách nhiệm và quyền quyết định cần rõ.
+One person may wear multiple hats on small teams, yet responsibilities and decision authorities must remain distinct.
 
-### Duy trì ma trận trách nhiệm
+### Maintaining a responsibility matrix
 
-Với mỗi phần chiến lược, ghi:
+For each strategy area, specify:
 
-- Người chịu trách nhiệm cập nhật.
-- Người review.
-- Người phê duyệt nếu có thay đổi rủi ro.
-- Nhóm bị ảnh hưởng cần được tham vấn.
-- Nhóm cần được thông báo.
-- Nguồn dữ liệu hoặc artifact có thẩm quyền.
+- Update owner.
+- Reviewer.
+- Approver for risk changes.
+- Affected teams to consult.
+- Teams to inform.
+- Authoritative data sources or artifacts.
 
-Không để một thay đổi liên nhóm được triển khai mà các consumer hoặc owner phụ thuộc không biết.
+Never roll out cross-team changes without informing dependent consumers or owners.
 
-### Điều phối thay đổi xuyên nhóm
+### Coordinating cross-team changes
 
-Khi thay đổi ảnh hưởng nhiều nhóm:
+When changes span multiple teams:
 
-1. Thông báo trigger và phạm vi dự kiến.
-2. Chia sẻ dependency và risk map.
-3. Thu thập phản hồi từ owner liên quan.
-4. Thống nhất test contract và môi trường.
-5. Xác định thứ tự triển khai và tương thích.
-6. Cập nhật tài liệu và pipeline đồng bộ.
-7. Theo dõi kết quả sau chuyển đổi.
+1. Announce trigger and projected scope.
+2. Share dependency and risk maps.
+3. Gather feedback from affected owners.
+4. Align on test contracts and environments.
+5. Sequence deployments and compatibility phases.
+6. Update documentation and pipelines in sync.
+7. Monitor post-transition outcomes.
 
-Với thay đổi API hoặc schema, có thể cần giai đoạn tương thích song song để provider và consumer nâng cấp độc lập.
+For API or schema changes, a parallel compatibility phase may be needed so providers and consumers can upgrade independently.
 
-## 12. Đo lường mức độ phù hợp của chiến lược
+## 12. Measuring strategy alignment
 
-### Chỉ số về độ bao phủ rủi ro
+### Risk coverage metrics
 
-Theo dõi:
+Track:
 
-- Tỷ lệ rủi ro quan trọng có bằng chứng kiểm thử.
-- Số rủi ro mới chưa được đánh giá.
-- Defect lọt production theo nhóm nguyên nhân.
-- Tỷ lệ incident có hành động kiểm thử theo dõi.
-- Test bị skip, blocked hoặc cách ly ở vùng rủi ro cao.
-- Tỷ lệ requirement/test mapping còn hợp lệ.
+- Percentage of critical risks backed by test evidence.
+- Count of new unassessed risks.
+- Production defect escapes by root-cause category.
+- Percentage of incidents with follow-up test actions.
+- Skipped, blocked, or quarantined tests in high-risk areas.
+- Validity rate of requirement/test mappings.
 
-Coverage theo dòng code không đủ để chứng minh chiến lược phù hợp. Cần liên kết yêu cầu, rủi ro, test và bằng chứng vận hành.
+Line-level code coverage alone cannot prove strategy alignment. Link requirements, risks, tests, and operational evidence.
 
-### Chỉ số về tốc độ và độ tin cậy
+### Speed and reliability metrics
 
-Theo dõi:
+Track:
 
-- Thời gian phản hồi của pipeline theo stage.
-- p50/p95 thời gian chạy suite.
-- Tỷ lệ pass lần đầu.
-- Flaky và retry rate.
-- Thời gian từ defect đến nguyên nhân.
-- Thời gian khôi phục incident.
-- Tỷ lệ cleanup thành công.
-- Số tài nguyên quá TTL.
-- Chi phí test theo release hoặc module.
+- Pipeline feedback time by stage.
+- p50/p95 suite execution time.
+- First-pass rate.
+- Flaky and retry rates.
+- Time from defect to root cause.
+- Incident recovery time.
+- Cleanup success rate.
+- Resources exceeding TTL.
+- Test cost per release or module.
 
-Không tối ưu tốc độ bằng cách bỏ qua kiểm tra có rủi ro cao. Đánh giá tốc độ cùng chất lượng bằng chứng.
+Do not optimize speed by dropping high-risk checks. Evaluate speed alongside evidence quality.
 
-### Chỉ số về mức độ duy trì tài liệu
+### Documentation maintenance metrics
 
-Có thể đo:
+Measure:
 
-- Tỷ lệ phần chiến lược có owner.
-- Tuổi của lần review gần nhất.
-- Số quyết định chưa được cập nhật vào pipeline.
-- Số ngoại lệ quá hạn.
-- Số liên kết test hoặc requirement lỗi thời.
-- Số hành động sau incident chưa hoàn tất.
-- Thời gian từ trigger đến cập nhật chiến lược.
+- Percentage of strategy sections with assigned owners.
+- Age since last review.
+- Decisions not yet reflected in pipelines.
+- Overdue exceptions.
+- Stale test or requirement links.
+- Incomplete post-incident actions.
+- Time from trigger to strategy update.
 
-Các chỉ số này giúp phát hiện tài liệu đã cũ trước khi nó gây ra khoảng trống kiểm thử.
+These metrics detect stale documentation before it creates testing blind spots.
 
-### Tránh tối ưu chỉ số đơn lẻ
+### Avoiding single-metric optimization
 
-Số defect giảm có thể do sản phẩm tốt hơn hoặc do ghi nhận kém. Pipeline nhanh hơn có thể do tối ưu tốt hoặc do test bị bỏ qua. Tỷ lệ pass cao có thể phản ánh chất lượng hoặc retry che giấu flaky. Luôn kết hợp chỉ số định lượng với review bằng chứng và bối cảnh.
+Fewer logged defects might reflect better quality or poor reporting. Faster pipelines might reflect optimization or skipped tests. High pass rates might reflect quality or retries masking flakiness. Always pair quantitative metrics with evidence reviews and context.
 
-## 13. Quy trình thực hiện một thay đổi chiến lược
+## 13. Workflow for executing a strategy change
 
-### Các bước từ trigger đến xác minh
+### Steps from trigger to verification
 
-Một quy trình chuẩn có thể gồm:
+A standard workflow includes:
 
-1. Ghi nhận trigger và nguồn bằng chứng.
-2. Xác định phạm vi sản phẩm và phần chiến lược bị ảnh hưởng.
-3. Phân tích tác động đến yêu cầu, rủi ro, kiến trúc và test.
-4. Đề xuất thay đổi và phương án thay thế.
-5. Ước lượng chi phí, thời gian và nguồn lực.
-6. Review với owner và bên liên quan.
-7. Phê duyệt theo mức rủi ro.
-8. Cập nhật tài liệu, test, dữ liệu, pipeline hoặc runbook.
-9. Xác minh thay đổi trên môi trường phù hợp.
-10. Triển khai theo phạm vi và thời điểm đã định.
-11. Theo dõi chỉ số và rủi ro sau thay đổi.
-12. Đóng quyết định hoặc mở hành động bổ sung.
+1. Log trigger and evidence source.
+2. Identify affected product scope and strategy sections.
+3. Analyze impact on requirements, risks, architecture, and tests.
+4. Propose changes and alternatives.
+5. Estimate cost, time, and resources.
+6. Review with owners and stakeholders.
+7. Approve according to risk level.
+8. Update docs, tests, data, pipelines, or runbooks.
+9. Verify changes in an appropriate environment.
+10. Roll out at planned scope and timing.
+11. Monitor post-change metrics and risks.
+12. Close decision or open follow-up actions.
 
 ~~~mermaid
 flowchart TD
-    A["Trigger: sản phẩm, kiến trúc, test hoặc incident thay đổi"] --> B["Ghi nhận và xác định phạm vi"]
-    B --> C["Phân tích tác động và rủi ro"]
-    C --> D["Đề xuất điều chỉnh chiến lược"]
-    D --> E["Review và phê duyệt"]
-    E --> F["Cập nhật tài liệu, test và pipeline"]
-    F --> G["Xác minh bằng chứng"]
-    G --> H{"Kết quả phù hợp?"}
-    H -->|Chưa| D
-    H -->|Đạt| I["Áp dụng và truyền thông"]
-    I --> J["Theo dõi vận hành"]
-    J --> K["Rà soát lại theo chu kỳ"]
+    A["Trigger: product, architecture, test, or incident change"] --> B["Log and determine scope"]
+    B --> C["Analyze impact and risk"]
+    C --> D["Propose strategy adjustment"]
+    D --> E["Review and approve"]
+    E --> F["Update docs, tests, and pipeline"]
+    F --> G["Verify evidence"]
+    G --> H{"Results acceptable?"}
+    H -->|Not yet| D
+    H -->|Yes| I["Apply and communicate"]
+    I --> J["Monitor operations"]
+    J --> K["Review periodically"]
 ~~~
 
-Sơ đồ thể hiện luồng thông thường. Thay đổi khẩn cấp có thể đi theo quy trình rút gọn, nhưng phải có review sau thay đổi và thời hạn chuẩn hóa.
+The diagram shows the standard path. Emergency changes may take a streamlined path, provided post-change review and standardization deadlines follow.
 
-### Checklist cho một change request
+### Checklist for a strategy change request
 
-Một change request chiến lược nên có:
+A strategy change request should contain:
 
-- Trigger và vấn đề cần giải quyết.
-- Trạng thái hiện tại và bằng chứng.
-- Phạm vi module, hành trình và release.
-- Rủi ro trước và sau thay đổi.
-- Các phương án và trade-off.
-- Test, dữ liệu, môi trường và pipeline bị ảnh hưởng.
-- Tác động đến chi phí và năng lực.
-- Owner, reviewer và approver.
-- Kế hoạch chuyển đổi và rollback nếu cần.
-- Tiêu chí xác minh và ngày review lại.
+- Trigger and problem to solve.
+- Current state and evidence.
+- Scope of modules, journeys, and releases.
+- Pre- and post-change risks.
+- Options and trade-offs.
+- Affected tests, data, environments, and pipelines.
+- Cost and capacity impact.
+- Owner, reviewers, and approvers.
+- Transition and rollback plans if needed.
+- Verification criteria and re-review date.
 
-### Xác minh trước và sau khi áp dụng
+### Verifying before and after application
 
-Trước thay đổi, ghi baseline: thời gian chạy, flaky, coverage rủi ro, chi phí hoặc defect liên quan. Sau thay đổi, đo lại trong điều kiện tương đương.
+Before changing, record baselines: runtime, flakiness, risk coverage, cost, or related defects. Afterward, re-measure under equivalent conditions.
 
-Ví dụ, khi chuyển một số E2E sang contract và integration test, cần chứng minh thời gian phản hồi giảm nhưng các rủi ro giao tiếp vẫn được kiểm tra. Nếu không có bằng chứng tương đương, việc chuyển cấp có thể tạo khoảng trống.
+For instance, when shifting some E2E checks to contract and integration tests, demonstrate that feedback time dropped while communication risks remain tested. Without equivalent evidence, shifting layers can open gaps.
 
-## 14. Ví dụ: điều chỉnh chiến lược khi sản phẩm chuyển sang kiến trúc dịch vụ
+## 14. Example: adapting the strategy when migrating to microservices
 
-Giả sử một ứng dụng thương mại điện tử ban đầu là monolith. Sản phẩm tách order, payment và notification thành các service độc lập, đồng thời tăng tần suất triển khai.
+Suppose an e-commerce application starts as a monolith. The product splits order, payment, and notification into independent services while increasing deployment frequency.
 
-### Trạng thái chiến lược cũ
+### Legacy strategy state
 
-- Nhiều unit test và component test trong monolith.
-- Một số E2E chạy sau mỗi build.
-- Database dùng chung cho nhiều suite.
-- Ít contract test vì các module gọi nhau trong cùng ứng dụng.
-- Incident được điều tra chủ yếu qua log ứng dụng đơn lẻ.
+- Extensive unit and component tests inside the monolith.
+- Some E2E tests running after every build.
+- Shared database across multiple suites.
+- Few contract tests because modules called each other in-process.
+- Incidents investigated mainly via single-app logs.
 
-Chiến lược này phù hợp khi ranh giới triển khai và dữ liệu còn đơn giản.
+This strategy worked while deployment and data boundaries were simple.
 
-### Trigger và phân tích tác động
+### Triggers and impact analysis
 
-Sau khi tách service, rủi ro mới xuất hiện:
+After splitting services, new risks emerge:
 
-- API và event schema không tương thích.
-- Message bị trùng hoặc đến sai thứ tự.
-- Consumer chậm hoặc retry kéo dài.
-- Dữ liệu giữa order và payment hội tụ không đồng thời.
-- Mỗi service có lịch triển khai riêng.
-- Trace bị đứt giữa các service.
-- E2E cũ chậm hơn do nhiều network hop.
+- Incompatible API and event schemas.
+- Duplicate or out-of-order messages.
+- Slow consumers or prolonged retries.
+- Eventual consistency delays between order and payment data.
+- Independent deployment schedules per service.
+- Broken traces across service boundaries.
+- Older E2E tests running slower due to network hops.
 
-### Điều chỉnh chiến lược
+### Strategy adjustments
 
-Nhóm có thể:
+The team can:
 
-- Thêm contract test cho order/payment và event notification.
-- Bổ sung integration test cho outbox, retry và idempotency.
-- Giữ unit test cho quy tắc tính toán và trạng thái.
-- Chọn E2E cho các hành trình thanh toán và hủy đơn có rủi ro cao.
-- Tạo namespace dữ liệu theo run và cleanup độc lập.
-- Thêm correlation ID, trace và metric consumer lag.
-- Chạy contract và test theo tác động ở pull request.
-- Chạy E2E xuyên service sau tích hợp và regression rộng theo lịch.
-- Đặt gate cho schema compatibility và migration.
+- Add contract tests for order/payment APIs and notification events.
+- Add integration tests for outbox, retries, and idempotency.
+- Keep unit tests for calculation and state rules.
+- Reserve E2E tests for high-risk checkout and cancellation journeys.
+- Isolate test data by run namespace with independent cleanup.
+- Add correlation IDs, distributed tracing, and consumer lag metrics.
+- Run contract and impact-selected tests on pull requests.
+- Run cross-service E2E post-integration and broad regression on schedule.
+- Enforce gates for schema compatibility and migrations.
 
-### Xác minh kết quả
+### Verifying outcomes
 
-Sau khi áp dụng, nhóm đo:
+After adoption, the team tracks:
 
-- Thời gian phản hồi pull request.
-- Tỷ lệ contract mismatch phát hiện trước tích hợp.
-- Tỷ lệ lỗi message trùng hoặc retry.
-- Thời gian điều tra xuyên service.
-- Tỷ lệ E2E flaky.
-- Số incident liên quan tương thích và đồng bộ dữ liệu.
+- Pull request feedback time.
+- Rate of contract mismatches caught pre-integration.
+- Rate of duplicate message or retry errors.
+- Cross-service investigation time.
+- E2E flaky rate.
+- Compatibility and data-sync incident counts.
 
-Nếu pipeline nhanh hơn nhưng lỗi hợp đồng lọt sang staging tăng, cần xem lại phạm vi contract và chất lượng metadata. Chiến lược chỉ được xem là phù hợp khi tốc độ, độ tin cậy và mức bảo vệ cùng đạt mục tiêu.
+If the pipeline speeds up while contract bugs escaping to staging rise, revisit contract coverage and metadata quality. The strategy is deemed aligned only when speed, reliability, and protection all meet targets.
 
-## 15. Những sai lầm thường gặp
+## 15. Common mistakes
 
-- **Coi chiến lược là tài liệu viết một lần:** nội dung nhanh chóng lệch khỏi sản phẩm.
-- **Chỉ review theo lịch:** bỏ lỡ thay đổi rủi ro lớn giữa hai kỳ.
-- **Chỉ phản ứng sau incident:** không phát hiện xu hướng flaky, chi phí hoặc khoảng trống từ sớm.
-- **Cập nhật tài liệu nhưng không cập nhật pipeline:** quyết định không được thực thi.
-- **Thay đổi pipeline mà không cập nhật tài liệu:** mất khả năng truy vết và review.
-- **Không đánh giá tác động gián tiếp:** bỏ sót consumer, dữ liệu và hành trình phụ thuộc.
-- **Dùng một lần test fail làm lý do thay đổi rộng:** phản ứng quá mức với tín hiệu đơn lẻ.
-- **Giảm gate để đạt tốc độ:** làm giảm bảo vệ mà không có đánh giá rủi ro.
-- **Không quản lý ngoại lệ có thời hạn:** kiểm soát tạm thời trở thành vĩnh viễn.
-- **Không ghi quyết định và giả định:** khó hiểu lý do khi người hoặc nhóm thay đổi.
-- **Không có owner:** hành động sau review không được thực hiện.
-- **Xóa test cũ mà không kiểm tra traceability:** vô tình loại bỏ bằng chứng duy nhất.
-- **Thêm test sau incident nhưng không xác minh hiệu quả:** có hoạt động mới nhưng không biết rủi ro đã giảm chưa.
-- **Chỉ đo số lượng test hoặc tỷ lệ pass:** không phản ánh mức phù hợp với sản phẩm.
-- **Không review sau thay đổi khẩn cấp:** giải pháp tạm thời không được chuẩn hóa.
+- **Treating strategy as a write-once document:** content quickly diverges from the product.
+- **Reviewing only on schedule:** missing major risk shifts between cycles.
+- **Reacting only after incidents:** failing to spot flakiness, cost, or gap trends early.
+- **Updating docs without updating pipelines:** decisions remain unenforced.
+- **Changing pipelines without updating docs:** losing traceability and review trails.
+- **Ignoring indirect impacts:** overlooking dependent consumers, data, and journeys.
+- **Overreacting to a single test failure:** making sweeping changes off a solitary signal.
+- **Weakening gates for speed:** lowering protection without risk assessment.
+- **Failing to time-box exceptions:** temporary bypasses becoming permanent.
+- **Omitting decisions and assumptions:** making rationale opaque when people or teams change.
+- **No owner:** post-review actions go unexecuted.
+- **Deleting old tests without checking traceability:** accidentally erasing the sole evidence.
+- **Adding post-incident tests without verifying effectiveness:** creating activity without confirming risk dropped.
+- **Measuring only test counts or pass rates:** failing to reflect real product alignment.
+- **Skipping post-emergency reviews:** temporary fixes never getting standardized.
 
-## 16. Đầu ra cần có trước khi chốt cơ chế duy trì chiến lược
+## 16. Required outputs before finalizing the strategy maintenance mechanism
 
-Một cơ chế duy trì đủ dùng nên có:
+A sufficient maintenance mechanism should include:
 
-1. **Danh mục trigger:** thay đổi sản phẩm, kiến trúc, test, production, tổ chức và chính sách.
-2. **Lịch rà soát:** định kỳ, theo sự kiện, trước release và sau incident.
-3. **Phạm vi đánh giá tác động:** requirement, risk, dependency, test, data, environment và pipeline.
-4. **Ma trận quyền quyết định:** owner, reviewer, approver và người chấp nhận rủi ro.
-5. **Quy trình change request:** trigger, phương án, trade-off, chi phí và kế hoạch chuyển đổi.
-6. **Quy tắc ngoại lệ:** phạm vi, kiểm soát bù, owner, thời hạn và điều kiện gỡ.
-7. **Quản lý phiên bản:** lịch sử, ngày hiệu lực, phạm vi áp dụng và liên kết quyết định.
-8. **Cơ chế đồng bộ:** tài liệu, test catalog, pipeline, gate, runbook và dashboard.
-9. **Phản hồi từ defect/incident:** phân tích lỗi lọt và hành động phòng ngừa.
-10. **Chỉ số phù hợp:** risk coverage, flaky, thời gian, chi phí và ngoại lệ quá hạn.
-11. **Xác minh sau thay đổi:** baseline, tiêu chí thành công và thời điểm review lại.
-12. **Truyền thông và đào tạo:** nhóm bị ảnh hưởng, hướng dẫn và trách nhiệm cập nhật.
+1. **Trigger catalog:** product, architecture, test, production, organizational, and policy changes.
+2. **Review schedule:** periodic, event-driven, pre-release, and post-incident.
+3. **Impact assessment scope:** requirements, risks, dependencies, tests, data, environments, and pipelines.
+4. **Decision authority matrix:** owners, reviewers, approvers, and risk acceptors.
+5. **Change request workflow:** triggers, options, trade-offs, costs, and transition plans.
+6. **Exception rules:** scope, compensating controls, owners, deadlines, and lifting conditions.
+7. **Versioning:** history, effective dates, applicability scope, and decision links.
+8. **Synchronization mechanism:** docs, test catalog, pipelines, gates, runbooks, and dashboards.
+9. **Defect/incident feedback loop:** escaped defect analysis and preventive actions.
+10. **Alignment metrics:** risk coverage, flakiness, duration, cost, and overdue exceptions.
+11. **Post-change verification:** baselines, success criteria, and re-review timing.
+12. **Communication and training:** affected teams, guidance, and update responsibilities.
 
-Trước khi chốt, hãy rà soát:
+Before finalizing, check:
 
-- Chiến lược có trigger cập nhật rõ ràng không?
-- Có cả review định kỳ và review theo sự kiện không?
-- Thay đổi có được phân tích tác động đến rủi ro và phụ thuộc không?
-- Các quyết định có owner, reviewer và người phê duyệt phù hợp không?
-- Ngoại lệ có kiểm soát bù, thời hạn và điều kiện hết hiệu lực không?
-- Tài liệu có đồng bộ với test suite, pipeline và runbook không?
-- Defect và incident có tạo hành động cải tiến có thể xác minh không?
-- Test cũ có được đánh giá trước khi xóa hoặc thay thế không?
-- Các chỉ số có phản ánh mức bảo vệ cùng tốc độ và chi phí không?
-- Thay đổi khẩn cấp có được review và chuẩn hóa sau đó không?
-- Phiên bản cũ và quyết định trước đây có thể truy vết không?
-- Có lịch đo lại hiệu quả sau khi áp dụng thay đổi không?
+- Does the strategy have clear update triggers?
+- Are both periodic and event-driven reviews in place?
+- Are changes analyzed for risk and dependency impact?
+- Do decisions have appropriate owners, reviewers, and approvers?
+- Do exceptions have compensating controls, deadlines, and expiration rules?
+- Are docs synchronized with test suites, pipelines, and runbooks?
+- Do defects and incidents generate verifiable improvement actions?
+- Are old tests evaluated before deletion or replacement?
+- Do metrics capture protection alongside speed and cost?
+- Are emergency changes reviewed and standardized afterward?
+- Are past versions and prior decisions traceable?
+- Is there a schedule to re-measure effectiveness after applying changes?
 
-Duy trì chiến lược phù hợp với sản phẩm đang vận hành giúp hoạt động kiểm thử tiếp tục bảo vệ đúng hành vi và rủi ro khi sản phẩm, kiến trúc và tổ chức thay đổi. Khi trigger được nhận diện sớm, tác động được đánh giá có hệ thống, quyết định có owner và thay đổi được xác minh bằng dữ liệu vận hành, chiến lược sẽ vừa nhất quán vừa thích ứng. Hãy xem mỗi release, defect, incident và thay đổi kiến trúc là nguồn bằng chứng để rà soát mức phù hợp, cập nhật có kiểm soát và cải thiện vòng xác thực tiếp theo.
-
+Keeping the test strategy aligned with the live product ensures testing continues protecting the right behaviors and risks as the product, architecture, and organization evolve. When triggers are spotted early, impacts are assessed systematically, decisions have owners, and changes are verified with operational data, the strategy stays both consistent and adaptable. Treat every release, defect, incident, and architectural shift as a source of evidence to review alignment, update under control, and improve the next verification cycle.

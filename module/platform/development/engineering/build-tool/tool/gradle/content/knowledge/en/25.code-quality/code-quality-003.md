@@ -1,76 +1,76 @@
-# Cấu hình PMD và SpotBugs theo plugin tương ứng trong Gradle
+# Configuring PMD and SpotBugs Using Their Respective Gradle Plugins
 
-## 1. Vì sao nên dùng cả PMD và SpotBugs?
+## 1. Why use both PMD and SpotBugs?
 
-Đưa một dự án Java vào CI không chỉ là bảo đảm `compileJava` và `test` thành công. Có những lỗi vẫn biên dịch được và chưa được test bao phủ: nhánh xử lý ngoại lệ rỗng, đoạn debug để lại trong mã nguồn, null dereference, xử lý đồng thời không an toàn hoặc sử dụng API dễ gây lỗi.
+Integrating a Java project into CI is not just about making sure `compileJava` and `test` succeed. There are defects that still compile and are not yet covered by tests: empty exception-handling blocks, leftover debug statements in source code, null dereferences, unsafe concurrency handling, or error-prone API usage.
 
-**PMD** và **SpotBugs** là hai bộ phân tích tĩnh giúp phát hiện những vấn đề này ở **hai mức biểu diễn khác nhau**:
+**PMD** and **SpotBugs** are two static analyzers that detect such issues at **two different levels of representation**:
 
-- **PMD** phân tích **mã nguồn Java** (và một số ngôn ngữ khác khi dùng PMD trực tiếp) theo các rule categories. Trong Gradle Java project, plugin `pmd` tạo các task đọc source files để kiểm tra quy tắc.
-- **SpotBugs** phân tích **bytecode Java (.class)** kết hợp thông tin về dependencies. Trong Gradle, plugin `com.github.spotbugs` tạo task chạy sau compilation để kiểm tra những bug patterns có thể bị bỏ sót nếu chỉ xem cú pháp nguồn.
+- **PMD** analyzes **Java source code** (and several other languages when using PMD directly) against rule categories. In a Gradle Java project, the `pmd` plugin creates tasks that read source files to check rules.
+- **SpotBugs** analyzes **Java bytecode (`.class`)** combined with dependency information. In Gradle, the `com.github.spotbugs` plugin creates tasks that run after compilation to check bug patterns that can be missed if inspecting only source syntax.
 
-Cả hai có thể tham gia lifecycle task `check` của Gradle. Chúng **bổ sung, không thay thế** unit tests, integration tests, formatter, security scanning và code review. Chúng cũng có false positives, nên nhóm phát triển phải biết cách triage findings thay vì tự động xóa/suppress mọi cảnh báo.
+Both can participate in Gradle's `check` lifecycle task. They **complement, rather than replace**, unit tests, integration tests, formatters, security scanning, and code reviews. Both also produce false positives, so the development team must know how to triage findings instead of automatically deleting or suppressing every warning.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Phân biệt đúng **plugin ID**, **toolVersion** và dữ liệu mà PMD/SpotBugs phân tích.
-2. Viết được `build.gradle.kts` cho **Java 17 + PMD + SpotBugs**, có báo cáo HTML/XML và CI gate.
-3. Tạo file PMD custom ruleset và SpotBugs exclude filter XML đúng định dạng.
-4. Hiểu `pmdMain`/`pmdTest`, `spotbugsMain`/`spotbugsTest`, `check`, compilation dependencies và report paths.
-5. Tùy chỉnh PMD rules, priority, toolchain; SpotBugs effort, confidence, filter, memory và external detectors.
-6. Gây lỗi có chủ đích ở một sandbox để quan sát report và sửa root cause.
-7. Chẩn đoán lỗi plugin resolution, thiếu bytecode/classpath, JDK mismatch, cấu hình reports và CI fail.
-8. Áp dụng policy cho multi-project build mà không che mất lỗi mới.
+1. Properly distinguish **plugin ID**, **`toolVersion`**, and the data analyzed by PMD vs. SpotBugs.
+2. Write a `build.gradle.kts` for **Java 17 + PMD + SpotBugs** with HTML/XML reports and a CI gate.
+3. Create properly formatted PMD custom ruleset and SpotBugs exclude filter XML files.
+4. Understand `pmdMain`/`pmdTest`, `spotbugsMain`/`spotbugsTest`, `check`, compilation dependencies, and report paths.
+5. Customize PMD rules, priority, and toolchain; and SpotBugs effort, confidence, filters, memory, and external detectors.
+6. Intentionally introduce defects in a sandbox to inspect reports and fix root causes.
+7. Diagnose plugin resolution errors, missing bytecode/classpath, JDK mismatches, report configuration issues, and CI failures.
+8. Apply policies to multi-project builds without hiding new defects.
 
-**Điểm dễ nhầm:** `pmd` là **core Gradle plugin**, không cần số version độc lập trong `plugins { }`. SpotBugs dùng **external Gradle plugin** `com.github.spotbugs`, nên cần version đã được chấp thuận và plugin repository phù hợp.
+**Common pitfall:** `pmd` is a **core Gradle plugin** and does not need a standalone version number in `plugins { }`. SpotBugs uses the **external Gradle plugin** `com.github.spotbugs`, which requires an approved version and an appropriate plugin repository.
 
-## 2. So sánh hai công cụ trước khi cấu hình
+## 2. Comparing the two tools before configuring
 
-| Khía cạnh | PMD | SpotBugs |
+| Aspect | PMD | SpotBugs |
 | --- | --- | --- |
-| Dữ liệu chính | Java source files/AST, rule engine | Compiled class files/bytecode + classpath |
+| Primary input | Java source files/AST, rule engine | Compiled class files/bytecode + classpath |
 | Gradle plugin ID | `pmd` — **core plugin** | `com.github.spotbugs` — **third-party plugin** |
-| Plugin version | Theo Gradle Wrapper | Pin qua `plugins { id(...) version "..." }`/version catalog |
-| Tool version | `pmd.toolVersion` | `spotbugs.toolVersion`, **khác plugin version** |
-| Task tự động (Java source sets) | `pmdMain`, `pmdTest` | `spotbugsMain`, `spotbugsTest` |
-| Điểm đầu vào | `src/main/java`, `src/test/java` sau khi xét source sets | `build/classes/java/main`, `.../test` hoặc outputs do plugin/source set tạo |
-| Khi cần compilation? | Có thể phân tích source; một số rules dùng type resolution/classpath | **Có**: phải có classes được compile |
-| Quy tắc | PMD rule categories hoặc custom ruleset XML | Bug patterns/detectors và include/exclude filters |
-| Mức lọc findings | `rulesMinimumPriority`, ruleset selection | `reportLevel` (confidence), `effort`, filter files |
+| Plugin version | Tied to the Gradle Wrapper | Pinned via `plugins { id(...) version "..." }`/version catalog |
+| Tool version | `pmd.toolVersion` | `spotbugs.toolVersion`, **distinct from plugin version** |
+| Automatic tasks (Java source sets) | `pmdMain`, `pmdTest` | `spotbugsMain`, `spotbugsTest` |
+| Input locations | `src/main/java`, `src/test/java` per source sets | `build/classes/java/main`, `.../test` or outputs created by plugin/source set |
+| Requires compilation? | Can analyze source; some rules use type resolution/classpath | **Yes**: compiled classes must exist |
+| Rules | PMD rule categories or custom ruleset XML | Bug patterns/detectors and include/exclude filters |
+| Finding filtering | `rulesMinimumPriority`, ruleset selection | `reportLevel` (confidence), `effort`, filter files |
 | Plugin extension | `pmd { ... }` | `spotbugs { ... }` |
-| Tùy chỉnh task | `tasks.withType<Pmd>()` | `tasks.withType<SpotBugsTask>()` |
+| Task customization | `tasks.withType<Pmd>()` | `tasks.withType<SpotBugsTask>()` |
 | Tool-specific dependencies | `pmd`, `pmdAux` | `spotbugs`, `spotbugsPlugins` |
-| Báo cáo | PMD XML/HTML/CSV/SARIF tùy Gradle | SpotBugs XML/HTML theo report container |
-| Lifecycle | Plugin gắn các PMD tasks vào `check` | Plugin gắn SpotBugs tasks vào `check` khi bật `runOnCheck` |
-| Điều không bảo đảm | Không suy ra mọi lỗi runtime/logic | Không phát hiện mọi lỗi logic, chưa chạy test |
+| Reports | PMD XML/HTML/CSV/SARIF depending on Gradle | SpotBugs XML/HTML per report container |
+| Lifecycle | Plugin attaches PMD tasks to `check` | Plugin attaches SpotBugs tasks to `check` when `runOnCheck` is enabled |
+| Not guaranteed | Does not deduce all runtime/logic errors | Does not detect all logic errors; does not run tests |
 
-**Không đánh đồng “độ nghiêm trọng” của hai tool:** PMD có **priority 1–5**, với **1 là mức ưu tiên cao nhất**. SpotBugs có **confidence/reportLevel** và bug rank/category riêng. Hai thang không tương đương từng con số; không viết một rule chung kiểu “priority >= 3” rồi áp dụng cả hai.
+**Do not equate "severity" between the two tools:** PMD has **priorities 1–5**, where **1 is the highest priority**. SpotBugs has **confidence/`reportLevel`** and its own bug rank/category. The two scales do not map one-to-one numerically; do not write a shared rule like "priority >= 3" and apply it to both.
 
-**Không đánh đồng phiên bản:** ví dụ `com.github.spotbugs` plugin `6.5.13` có thể điều khiển **SpotBugs analyzer** phiên bản `4.10.5`. Một con số là bản Gradle integration/plugin, con số kia là engine phân tích bytecode.
+**Do not equate versions:** for instance, the `com.github.spotbugs` plugin `6.5.13` may drive **SpotBugs analyzer** version `4.10.5`. One number is the Gradle integration/plugin release, while the other is the bytecode analysis engine.
 
-## 3. Lựa chọn phiên bản và yêu cầu môi trường
+## 3. Version selection and environment requirements
 
-Bài thực hành chọn những phiên bản đã có bản phát hành/tài liệu chính thức:
+This hands-on guide selects versions with official releases/documentation:
 
-- **SpotBugs Gradle plugin**: `com.github.spotbugs:6.5.13` (Gradle Plugin Portal, phát hành 12/10/2026).
-- **SpotBugs analyzer**: `4.10.5`, có tài liệu SpotBugs và release tương ứng.
-- **PMD analyzer**: `7.16.0`, phiên bản được chính tài liệu Gradle dùng làm ví dụ `toolVersion`; không nhất thiết là bản PMD mới nhất tại mọi thời điểm.
+- **SpotBugs Gradle plugin**: `com.github.spotbugs:6.5.13` (Gradle Plugin Portal, released 2026-10-12).
+- **SpotBugs analyzer**: `4.10.5`, with corresponding SpotBugs documentation and release.
+- **PMD analyzer**: `7.16.0`, the version used as an example `toolVersion` in official Gradle documentation; not necessarily the newest PMD release at all times.
 - **Java source/toolchain**: JDK 17.
-- **Gradle Wrapper**: một Gradle release còn hỗ trợ môi trường JDK 17 và phiên bản SpotBugs plugin đã chọn; **kiểm tra compatibility matrix/release notes** thay vì đoán một version luôn đúng trong tương lai.
+- **Gradle Wrapper**: a Gradle release that supports your JDK 17 environment and the selected SpotBugs plugin version; **check the compatibility matrix/release notes** rather than assuming one version works forever.
 
-Ví dụ cần truy cập:
+The example requires access to:
 
-- **Gradle Plugin Portal** (hoặc plugin mirror phù hợp) để lấy `com.github.spotbugs`.
-- **Maven Central** (hoặc dependency mirror đã cấu hình) để lấy PMD/SpotBugs analyzer artifacts và JUnit.
-- JDK 17 installation hoặc Gradle toolchain resolver có thể cung cấp JDK phù hợp.
+- **Gradle Plugin Portal** (or an appropriate plugin mirror) to resolve `com.github.spotbugs`.
+- **Maven Central** (or a configured dependency mirror) to resolve PMD/SpotBugs analyzer artifacts and JUnit.
+- A JDK 17 installation or Gradle toolchain resolver capable of provisioning a matching JDK.
 
-Dùng **Gradle Wrapper** đã commit. Nếu mới tạo một project hoàn toàn trống, dùng một Gradle cài tạm để chạy `gradle wrapper` rồi commit `gradlew`, `gradlew.bat`, `gradle/wrapper/gradle-wrapper.jar` và `gradle-wrapper.properties`. Không tự chế tạo file `gradle-wrapper.jar` bằng tên giả.
+Use the committed **Gradle Wrapper**. If creating a brand-new empty project, use a temporary installed Gradle to run `gradle wrapper` and commit `gradlew`, `gradlew.bat`, `gradle/wrapper/gradle-wrapper.jar`, and `gradle-wrapper.properties`. Do not fabricate a fake `gradle-wrapper.jar` by renaming another file.
 
-**Chú ý:** Gradle core plugin `pmd` không cần gọi Plugin Portal. External plugin `com.github.spotbugs` thì cần Gradle plugin resolution; cấu hình `repositories { mavenCentral() }` cho project dependencies không tự thay thế `pluginManagement.repositories`.
+**Note:** Gradle's core `pmd` plugin does not contact the Plugin Portal. The external `com.github.spotbugs` plugin requires Gradle plugin resolution; configuring `repositories { mavenCentral() }` for project dependencies does not substitute for `pluginManagement.repositories`.
 
-## 4. Mô hình task và lifecycle
+## 4. Task model and lifecycle
 
-Khi áp dụng các plugins:
+When applying the plugins:
 
 ```kotlin
 plugins {
@@ -80,49 +80,49 @@ plugins {
 }
 ```
 
-Gradle có thể tạo hoặc gắn task theo source set:
+Gradle creates or attaches tasks per source set:
 
 ```text
 Gradle check
   |
   +-- test
   |
-  +-- pmdMain -----------------> đọc source main
-  +-- pmdTest -----------------> đọc source test
+  +-- pmdMain -----------------> reads main sources
+  +-- pmdTest -----------------> reads test sources
   |
   +-- spotbugsMain
   |      |
-  |      +-- classes/compileJava -> đọc compiled .class main
+  |      +-- classes/compileJava -> reads compiled main .class files
   |
   +-- spotbugsTest
          |
-         +-- testClasses/compileTestJava -> đọc compiled .class test
+         +-- testClasses/compileTestJava -> reads compiled test .class files
 ```
 
-Đây là **sơ đồ khái niệm**, không phải output của `./gradlew tasks`. Task dependency graph có thể thay đổi theo plugin version, source sets và cách task được cấu hình. Dùng `./gradlew check --dry-run` để xem graph thực tế.
+This is a **conceptual diagram**, not the literal output of `./gradlew tasks`. The task dependency graph can vary with plugin versions, source sets, and task configuration. Run `./gradlew check --dry-run` to inspect the actual graph.
 
-### 4.1. Các task cụ thể
+### 4.1. Specific tasks
 
-| Task | Khi nào có | Ý nghĩa |
+| Task | When Present | Meaning |
 | --- | --- | --- |
-| `compileJava` | Java plugin | Compile source `main` |
-| `compileTestJava` | Java plugin | Compile source `test` |
-| `pmdMain` | PMD + Java source set `main` | PMD kiểm tra Java sources của production |
-| `pmdTest` | PMD + Java source set `test` | PMD kiểm tra Java test sources |
-| `spotbugsMain` | SpotBugs + Java source set `main` | SpotBugs kiểm tra compiled classes của production |
-| `spotbugsTest` | SpotBugs + Java source set `test` | SpotBugs kiểm tra compiled test classes |
-| `check` | Java lifecycle | Tổng hợp test và code quality tasks theo plugins áp dụng |
-| `build` | Base/Java lifecycle | Assemble và check; kéo theo code quality nếu `check` được nối đúng |
+| `compileJava` | Java plugin | Compiles `main` sources |
+| `compileTestJava` | Java plugin | Compiles `test` sources |
+| `pmdMain` | PMD + Java source set `main` | PMD checks production Java sources |
+| `pmdTest` | PMD + Java source set `test` | PMD checks Java test sources |
+| `spotbugsMain` | SpotBugs + Java source set `main` | SpotBugs checks compiled production classes |
+| `spotbugsTest` | SpotBugs + Java source set `test` | SpotBugs checks compiled test classes |
+| `check` | Java lifecycle | Aggregates tests and code quality tasks from applied plugins |
+| `build` | Base/Java lifecycle | Assemble and check; pulls in code quality if `check` is wired properly |
 
-**Quan trọng:** `./gradlew test` **không** thay `./gradlew check`. Test task chạy unit tests nhưng thường không tự chạy PMD/SpotBugs. Muốn code quality là gate của CI, gọi `check` hoặc cấu hình rõ những tasks cần chạy.
+**Important:** `./gradlew test` **does not** replace `./gradlew check`. The test task runs unit tests but generally does not run PMD/SpotBugs. To make code quality a CI gate, invoke `check` or explicitly configure the tasks to run.
 
-Nếu dùng **`com.github.spotbugs-base`** thay plugin thông thường, base plugin không tự tạo `spotbugsMain`/`spotbugsTest` như bản full; phải tự đăng ký `SpotBugsTask`. Với Java project bình thường nên dùng `com.github.spotbugs`.
+If using **`com.github.spotbugs-base`** instead of the standard plugin, the base plugin does not automatically create `spotbugsMain`/`spotbugsTest` like the full plugin; you must register `SpotBugsTask` instances yourself. For normal Java projects, use `com.github.spotbugs`.
 
-## 5. Demo hoàn chỉnh: Java 17 + PMD + SpotBugs + JUnit
+## 5. Complete demo: Java 17 + PMD + SpotBugs + JUnit
 
-Demo này **có thể dựng và chạy độc lập** sau khi có Wrapper, JDK phù hợp và repositories. Nó cố ý chọn một ruleset PMD nhỏ, để học cách kiểm tra và tạo lỗi có chủ đích mà không bị lẫn với nhiều quy tắc mới chưa được review.
+This demo **can be built and run standalone** once you have the Wrapper, an appropriate JDK, and repositories. It intentionally selects a small PMD ruleset so you can learn how to run checks and introduce intentional defects without noise from unreviewed rules.
 
-### 5.1. Cây thư mục
+### 5.1. Directory tree
 
 ```text
 java-quality-lab/
@@ -143,7 +143,7 @@ java-quality-lab/
     └── gradle-wrapper.properties
 ```
 
-Không cần tạo thư mục `build/` trước: Gradle tạo compilation outputs và reports khi task chạy. Các file `config/pmd` và `config/spotbugs` ở project directory, không đặt trong `src/main/resources` vì chúng là **cấu hình build-tool**, không phải resource ứng dụng cần đóng gói vào JAR.
+There is no need to pre-create `build/`: Gradle generates compilation outputs and reports when tasks run. `config/pmd` and `config/spotbugs` reside in the project directory, not in `src/main/resources`, because they are **build-tool configurations**, not application resources to be packaged into the JAR.
 
 ### 5.2. `settings.gradle.kts`
 
@@ -157,9 +157,9 @@ pluginManagement {
 rootProject.name = "java-quality-lab"
 ```
 
-`pluginManagement` phải xuất hiện sớm ở settings. Đối với demo đơn giản, project `build.gradle.kts` vẫn khai báo `mavenCentral()` cho các tool/runtime dependencies. Khi tổ chức có mirror/`dependencyResolutionManagement` ở settings, áp dụng policy đã duyệt thay vì thêm duplicate repositories.
+`pluginManagement` must appear early in settings. For a simple demo, `build.gradle.kts` still declares `mavenCentral()` for tool/runtime dependencies. When an organization uses mirrors or `dependencyResolutionManagement` in settings, follow the approved policy rather than duplicating repositories.
 
-### 5.3. Toàn bộ `build.gradle.kts`
+### 5.3. Complete `build.gradle.kts`
 
 ```kotlin
 import com.github.spotbugs.snom.Confidence
@@ -185,7 +185,7 @@ java {
 }
 
 dependencies {
-    // Chỉ để test; không đưa Jupiter vào production classpath.
+    // Test-only; do not put Jupiter on the production classpath.
     testImplementation("org.junit.jupiter:junit-jupiter:5.14.1")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
@@ -194,35 +194,35 @@ tasks.named<Test>("test") {
     useJUnitPlatform()
 }
 
-// PMD core Gradle plugin -> phân tích Java source.
+// PMD core Gradle plugin -> analyzes Java source.
 pmd {
     toolVersion = "7.16.0"
     isConsoleOutput = true
     isIgnoreFailures = false
 
-    // Chỉ chạy custom ruleset của demo, tránh cộng thêm
-    // một ruleset mặc định ngoài ý muốn.
+    // Run only the demo's custom ruleset to avoid unintentionally
+    // pulling in a default ruleset.
     ruleSets = emptyList()
     ruleSetFiles = files("config/pmd/ruleset.xml")
 
-    // PMD priorities: 1 cao nhất, 5 thấp nhất.
-    // 5 cho phép báo cáo tất cả priorities.
+    // PMD priorities: 1 is highest, 5 is lowest.
+    // 5 allows reporting all priorities.
     rulesMinimumPriority = 5
 }
 
-// SpotBugs external Gradle plugin -> phân tích bytecode.
+// SpotBugs external Gradle plugin -> analyzes bytecode.
 spotbugs {
     toolVersion = "4.10.5"
     ignoreFailures = false
     effort = Effort.DEFAULT
     reportLevel = Confidence.DEFAULT
 
-    // Filter file tồn tại nhưng ban đầu không loại finding nào.
+    // Filter file exists, initially excluding no findings.
     excludeFilter = file("config/spotbugs/exclude.xml")
     maxHeapSize = "1g"
 }
 
-// Báo cáo riêng cho các PMD tasks (main/test).
+// Per-task reports for PMD tasks (main/test).
 tasks.withType<Pmd>().configureEach {
     reports {
         xml.required.set(true)
@@ -230,8 +230,8 @@ tasks.withType<Pmd>().configureEach {
     }
 }
 
-// SpotBugs HTML: đặt output theo tên task để tránh
-// spotbugsMain và spotbugsTest ghi đè cùng một file.
+// SpotBugs HTML: name output after the task so
+// spotbugsMain and spotbugsTest do not overwrite the same file.
 tasks.withType<SpotBugsTask>().configureEach {
     reports.create("html") {
         required = true
@@ -242,19 +242,19 @@ tasks.withType<SpotBugsTask>().configureEach {
 }
 ```
 
-**Giải thích cấu hình:**
+**Configuration explanation:**
 
-- `java` tạo source sets và `check` lifecycle; `pmd` là **core plugin**; `com.github.spotbugs` là **external plugin**.
-- Import `Pmd`, `SpotBugsTask`, `Effort`, `Confidence` để Kotlin DSL nhận đúng task/enum types.
-- `pmd.toolVersion` đặt **PMD analyzer** độc lập với version Gradle.
-- `spotbugs.toolVersion` đặt **SpotBugs analyzer** độc lập với `com.github.spotbugs` plugin version.
-- `ruleSets=emptyList()` chặn PMD tự cộng built-in rulesets không chủ ý; `ruleSetFiles` chỉ tới custom XML.
-- `rulesMinimumPriority=5` không có nghĩa “chỉ báo lỗi mức 5”; nó nhận mọi PMD priority đủ ngưỡng.
-- `isIgnoreFailures=false`/`ignoreFailures=false` khiến code quality tasks **fail khi có violations đạt điều kiện tool/plugin**, thay vì chỉ phát report rồi báo CI xanh.
-- `excludeFilter` là file XML của **SpotBugs**; không thể đưa PMD ruleset vào đó.
-- `maxHeapSize` ở SpotBugs là bộ nhớ cho analyzer process, **không** thay Gradle Daemon heap.
-- `tasks.withType<...>().configureEach` cấu hình mọi task phù hợp một cách lazy; giữ riêng output cho từng source set.
-- `reports.create("html")` là API SpotBugs plugin (khác Gradle PMD reports API). Cấu trúc này dựa vào SpotBugs Gradle plugin 6.x và Gradle API hiện đại; kiểm tra plugin/Gradle compatibility khi nâng version.
+- `java` creates source sets and the `check` lifecycle; `pmd` is a **core plugin**; `com.github.spotbugs` is an **external plugin**.
+- Importing `Pmd`, `SpotBugsTask`, `Effort`, and `Confidence` lets Kotlin DSL resolve task and enum types properly.
+- `pmd.toolVersion` sets the **PMD analyzer** independently of the Gradle version.
+- `spotbugs.toolVersion` sets the **SpotBugs analyzer** independently of the `com.github.spotbugs` plugin version.
+- `ruleSets=emptyList()` prevents PMD from unintentionally adding built-in rulesets; `ruleSetFiles` points to the custom XML.
+- `rulesMinimumPriority=5` does not mean "only report level 5 errors"; it accepts every PMD priority meeting the threshold.
+- `isIgnoreFailures=false`/`ignoreFailures=false` causes code quality tasks to **fail when violations meet the tool/plugin criteria**, instead of emitting reports and reporting green CI.
+- `excludeFilter` is a **SpotBugs** XML file; you cannot pass a PMD ruleset there.
+- `maxHeapSize` in SpotBugs configures memory for the analyzer process, **not** the Gradle Daemon heap.
+- `tasks.withType<...>().configureEach` configures all matching tasks lazily and keeps outputs separate per source set.
+- `reports.create("html")` is the SpotBugs plugin API (different from the Gradle PMD reports API). This structure relies on SpotBugs Gradle plugin 6.x and modern Gradle APIs; verify plugin/Gradle compatibility when upgrading versions.
 
 ### 5.4. PMD custom ruleset `config/pmd/ruleset.xml`
 
@@ -266,7 +266,7 @@ tasks.withType<SpotBugsTask>().configureEach {
     xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.github.io/schema/ruleset_2_0_0.xsd">
 
     <description>
-        Hai quy tắc có chủ đích để học cách chạy PMD trong Gradle.
+        Two intentional rules for learning how to run PMD in Gradle.
     </description>
 
     <rule ref="category/java/bestpractices.xml/SystemPrintln"/>
@@ -274,17 +274,17 @@ tasks.withType<SpotBugsTask>().configureEach {
 </ruleset>
 ```
 
-**Ý nghĩa:**
+**Meaning:**
 
-1. `SystemPrintln` phát hiện gọi `System.out.print/println` hoặc `System.err.print/println` trong Java source, nơi nhiều nhóm muốn thay bằng logger.
-2. `EmptyCatchBlock` phát hiện một số `catch` body trống, có nguy cơ nuốt exception mà không có giải thích.
-3. `ruleSets=emptyList()` trong Gradle khiến **chỉ các rules được chọn trong XML** chạy, thay vì vô tình bao gồm cả một category lớn.
-4. Không yêu cầu tất cả PMD rules có chung một priority; mỗi rule có priority riêng trong bộ PMD.
-5. Namespace `http://pmd.sourceforge.net/ruleset/2.0.0` và đường schema là format XML chính thức của PMD 7.x.
+1. `SystemPrintln` detects calls to `System.out.print/println` or `System.err.print/println` in Java sources, where many teams prefer a logger.
+2. `EmptyCatchBlock` detects empty `catch` bodies that risk swallowing exceptions without explanation.
+3. `ruleSets=emptyList()` in Gradle ensures **only the rules selected in XML** run, rather than accidentally pulling in an entire large category.
+4. All PMD rules do not share one priority; each rule has its own priority in PMD.
+5. The namespace `http://pmd.sourceforge.net/ruleset/2.0.0` and schema URL are the official XML format for PMD 7.x.
 
-Đặt file đúng đường dẫn. Nếu XML thiếu `<rule>` hoặc dùng một rule tên không tồn tại, PMD có thể fail ở **giai đoạn đọc ruleset**, không phải trả về “0 findings”.
+Place the file at the exact path. If the XML lacks `<rule>` or references a non-existent rule name, PMD may fail during **ruleset loading** rather than returning "0 findings".
 
-**Lưu ý học tập:** rule `SystemPrintln` sẽ quét cả `pmdMain` và `pmdTest` nếu áp dụng cùng ruleset cho hai task. Nếu nhóm muốn cho phép output trong test, hãy cấu hình policy theo source set hoặc dùng rulesets khác, đừng vô tình bỏ qua `pmdTest`.
+**Learning note:** the `SystemPrintln` rule scans both `pmdMain` and `pmdTest` when both tasks share the same ruleset. If a team wants to permit console output in tests, configure per-source-set policies or separate rulesets instead of accidentally skipping `pmdTest`.
 
 ### 5.5. SpotBugs filter `config/spotbugs/exclude.xml`
 
@@ -294,9 +294,9 @@ tasks.withType<SpotBugsTask>().configureEach {
 </FindBugsFilter>
 ```
 
-Đây là **filter hợp lệ nhưng rỗng**, nên **không suppress finding nào**. Nó cho phép demo chạy với một filter file rõ ràng và sau này thêm ngoại lệ hẹp sau review. Tên root `FindBugsFilter` là tên được SpotBugs kế thừa từ FindBugs, **không phải gợi ý dùng plugin FindBugs cũ**.
+This is a **valid but empty filter**, so it **suppresses no findings**. It lets the demo run with an explicit filter file so narrow, reviewed exceptions can be added later. The root element name `FindBugsFilter` is inherited by SpotBugs from FindBugs and is **not a suggestion to use the obsolete FindBugs plugin**.
 
-Không đưa PMD ruleset `<ruleset>` vào vị trí này; SpotBugs dùng ngôn ngữ filter XML khác.
+Do not put a PMD `<ruleset>` here; SpotBugs uses a different filter XML language.
 
 ### 5.6. Java source `Greeting.java`
 
@@ -318,7 +318,7 @@ public final class Greeting {
 }
 ```
 
-Không dùng `System.out.println` trong production source, không có `catch` rỗng, và `requireNonNull` làm rõ contract của tham số `input`.
+No `System.out.println` is used in production source, there are no empty `catch` blocks, and `requireNonNull` clarifies the contract of the `input` parameter.
 
 ### 5.7. JUnit test source `GreetingTest.java`
 
@@ -345,9 +345,9 @@ class GreetingTest {
 }
 ```
 
-Bài test không in `System.out` nên không vi phạm rule PMD `SystemPrintln` của demo. `assertThrows` kiểm chứng contract `Objects.requireNonNull`.
+The test does not print to `System.out`, so it does not violate the demo's PMD `SystemPrintln` rule. `assertThrows` verifies the `Objects.requireNonNull` contract.
 
-### 5.8. Chạy bằng Gradle Wrapper
+### 5.8. Running via the Gradle Wrapper
 
 Linux/macOS:
 
@@ -367,13 +367,13 @@ Windows PowerShell:
 .\gradlew.bat pmdMain pmdTest spotbugsMain spotbugsTest
 ```
 
-**Kết quả kỳ vọng khi dependencies/toolchain được resolve và source như trên:** Java compilation thành công, JUnit 2 tests pass, `pmdMain`/`pmdTest` không phát hiện hai mẫu vi phạm đã chọn, SpotBugs có thể hoàn thành phân tích mà không có findings đạt ngưỡng; Gradle báo `BUILD SUCCESSFUL`. Đây là **kỳ vọng thiết kế**, không phải transcript stdout cố định. Phiên bản tool, Java/Gradle compatibility, XML rules và các checks thực tế mới quyết định kết quả.
+**Expected outcome when dependencies/toolchain resolve and sources match the above:** Java compilation succeeds, 2 JUnit tests pass, `pmdMain`/`pmdTest` find neither of the two selected violation patterns, and SpotBugs completes analysis with no findings above threshold; Gradle reports `BUILD SUCCESSFUL`. This is a **design expectation**, not a fixed stdout transcript. Actual tool versions, Java/Gradle compatibility, XML rules, and real checks determine the result.
 
-Nếu SpotBugs analyzer thấy bug pattern khác trong code hoặc dependency/bytecode, `check` vẫn có thể fail — đó là chức năng của quality gate, không được coi lỗi plugin.
+If the SpotBugs analyzer finds another bug pattern in code or dependency/bytecode, `check` can still fail—that is the quality gate working, not a plugin bug.
 
-### 5.9. Báo cáo nằm ở đâu?
+### 5.9. Where are the reports?
 
-Sau khi chạy tasks, tìm dưới:
+After running the tasks, look under:
 
 ```text
 build/
@@ -390,13 +390,13 @@ build/
         └── test/index.html
 ```
 
-**Đường dẫn PMD** là convention phổ biến khi bật HTML/XML; có thể khác theo Gradle version hoặc nếu build đã override `reports.*.outputLocation`. **Đường dẫn SpotBugs HTML** là chính đường đã thiết lập tường minh trong `build.gradle.kts` thông qua `name`. SpotBugs XML report chỉ xuất hiện nếu đã được cấu hình/kích hoạt tương ứng, không được giả định là cùng cấu hình với PMD XML.
+**PMD paths** follow the common convention when HTML/XML are enabled; they may vary by Gradle version or if the build overrides `reports.*.outputLocation`. **SpotBugs HTML paths** are the exact paths explicitly set in `build.gradle.kts` via `name`. SpotBugs XML reports only appear if configured/enabled accordingly; do not assume identical configuration to PMD XML.
 
-Đừng khẳng định có report chỉ vì task `UP-TO-DATE`; report có thể từ lần chạy trước. Dùng `clean check`/`--rerun-tasks` khi cần chứng minh lượt phân tích thật sự được thực thi.
+Do not assume a report is fresh merely because a task was `UP-TO-DATE`; the report may be from an earlier run. Use `clean check`/`--rerun-tasks` when you need proof that a real analysis pass executed.
 
-## 6. Thực nghiệm PMD: phát hiện code xấu từ source
+## 6. PMD experiment: detecting bad code from source
 
-Trong **bản sao của project demo**, thêm một method vào `Greeting.java`:
+In a **copy of the demo project**, add a method to `Greeting.java`:
 
 ```java
 public static void debugLog(String input) {
@@ -404,43 +404,43 @@ public static void debugLog(String input) {
 }
 ```
 
-Đây là **đoạn code cố ý vi phạm để quan sát PMD**, không dán nó vào baseline nếu muốn `check` mặc định pass. Rule PMD `category/java/bestpractices.xml/SystemPrintln` thường báo vị trí `System.out.println`. Chạy:
+This is **code intentionally violating rules to observe PMD**; do not paste it into the baseline if you expect `check` to pass by default. The PMD rule `category/java/bestpractices.xml/SystemPrintln` typically flags the `System.out.println` location. Run:
 
 ```bash
 ./gradlew pmdMain --rerun-tasks
 ```
 
-Với `isIgnoreFailures=false`, task `pmdMain` dự kiến fail khi có violation. Báo cáo PMD XML/HTML nêu class/file và rule; chỉ dựa vào stdout có thể bỏ sót chi tiết. Thông báo Gradle có thể có dạng:
+With `isIgnoreFailures=false`, `pmdMain` is expected to fail when a violation exists. The PMD XML/HTML report lists the class/file and rule; relying solely on stdout can miss details. Gradle's message may look like:
 
 ```text
 Execution failed for task ':pmdMain'.
 PMD found violations ...
 ```
 
-Đây là **dạng lỗi minh họa**, không phải output đầy đủ của một phiên bản Gradle cụ thể. Khi sửa method để dùng logger phù hợp hoặc xóa debug line, chạy lại `pmdMain`. **Không đặt `ignoreFailures=true` chỉ để báo build xanh.**
+This is an **illustrative error format**, not the complete output of a specific Gradle version. After updating the method to use an appropriate logger or removing the debug line, re-run `pmdMain`. **Do not set `ignoreFailures=true` just to get a green build.**
 
-### 6.1. Thực nghiệm EmptyCatchBlock
+### 6.1. `EmptyCatchBlock` experiment
 
-Một đoạn Java có chủ đích:
+An intentional Java snippet:
 
 ```java
 public static int parseOrZero(String text) {
     try {
         return Integer.parseInt(text);
     } catch (NumberFormatException ignored) {
-        // Không làm gì: dễ che giấu đầu vào sai.
+        // Do nothing: easily hides invalid input.
     }
     return 0;
 }
 ```
 
-PMD rule `EmptyCatchBlock` có chính sách riêng về comment và tên exception variable; một `catch` rỗng **thực sự** như `catch (NumberFormatException ex) { }` dễ minh họa hơn khi muốn chắc chắn trigger. Đừng dùng `ignored` hoặc comment để “qua” rule mà chưa giải thích business behavior. Cách tốt hơn là xử lý exception tường minh hoặc propagate với ngữ nghĩa hợp lệ.
+PMD's `EmptyCatchBlock` rule has specific policies regarding comments and exception variable names; a **truly** empty `catch` like `catch (NumberFormatException ex) { }` is easier to use when demonstrating a reliable trigger. Do not use `ignored` or comments to "bypass" the rule without explaining business behavior. A better approach is to handle the exception explicitly or propagate it with proper semantics.
 
-Nếu cố ý fail một test chỉ để xem quality gate, hãy làm trong sandbox/branch riêng, giữ bản baseline để khôi phục; không commit mã ví dụ vi phạm lên production.
+When intentionally failing a test just to observe the quality gate, do so in a separate sandbox/branch and keep a baseline copy for restoration; never commit violating example code to production.
 
-## 7. Thực nghiệm SpotBugs: phân tích bytecode và nullness
+## 7. SpotBugs experiment: bytecode analysis and nullness
 
-SpotBugs chạy trên **compiled classes**. Bạn phải compile source trước hoặc để Gradle task dependencies đảm nhiệm compilation. Một ví dụ Java bị nghi ngờ null dereference:
+SpotBugs runs on **compiled classes**. You must compile sources first or let Gradle task dependencies handle compilation. A Java example suspected of null dereference:
 
 ```java
 public static int unsafeLength() {
@@ -449,17 +449,17 @@ public static int unsafeLength() {
 }
 ```
 
-Đây là **đoạn code không an toàn để thử trong sandbox**, không có trong baseline. Compiler Java có thể vẫn biên dịch, nhưng bytecode của method chắc chắn dereference một null reference; SpotBugs thường cảnh báo thuộc nhóm `NP_*` (mã bug cụ thể phụ thuộc analyzer/ruleset).
+This is **unsafe code for testing in a sandbox**, not part of the baseline. The Java compiler may still compile it, but the method's bytecode unconditionally dereferences a null reference; SpotBugs typically warns in the `NP_*` group (exact bug code depends on analyzer/ruleset).
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew spotbugsMain --rerun-tasks
 ```
 
-SpotBugs task sẽ compile/classes trước khi phân tích theo graph được tạo bởi plugin. Báo cáo HTML có thể chỉ rõ **bug pattern, confidence, location và stack/description**. Đừng suy từ một finding rằng ứng dụng chắc chắn lỗi trên mọi runtime path: static analyzers dùng heuristics và có false positives/false negatives. Nhưng **dereference null rõ ràng** là bug thực tế phải sửa, không suppress.
+The SpotBugs task runs compile/`classes` prior to analysis according to the plugin's graph. The HTML report can show **bug pattern, confidence, location, and stack/description**. Do not infer from a single finding that the app will definitely crash on every runtime path: static analyzers use heuristics and have false positives/false negatives. However, an **obvious null dereference** is a real bug that must be fixed, not suppressed.
 
-Cách sửa logic tương ứng:
+Corresponding logic fix:
 
 ```java
 public static int safeLength(String value) {
@@ -467,23 +467,23 @@ public static int safeLength(String value) {
 }
 ```
 
-Nó buộc caller cung cấp giá trị hợp lệ. Với đầu vào được phép null, có thể dùng điều kiện `value == null ? 0 : value.length()`; lựa chọn nào đúng phụ thuộc contract thật của method.
+This enforces that the caller supplies a valid value. Where null input is allowed, use `value == null ? 0 : value.length()`; which choice is correct depends on the method's actual contract.
 
-### 7.1. Vì sao PMD và SpotBugs có thể báo khác nhau?
+### 7.1. Why can PMD and SpotBugs report differently?
 
-- PMD thấy Java source structure và patterns, có thể báo vấn đề ngay cả trước khi có `.class`.
-- SpotBugs đọc bytecode, phân tích data flow, nullness, resource handling, concurrency và class relationships.
-- Một lỗi `System.out.println` trong test có thể bị PMD báo, trong khi SpotBugs không nhất thiết xem nó là bug.
-- Null dereference có thể được SpotBugs phát hiện từ bytecode, trong khi PMD ruleset chỉ có `SystemPrintln` và `EmptyCatchBlock` của demo không liên quan.
-- Nếu code được generate/cross-compiled, nguồn và compiled bytecode không trùng 1:1, càng cần xác định source set và report location.
+- PMD sees Java source structure and patterns and can report issues even before `.class` files exist.
+- SpotBugs reads bytecode and analyzes data flow, nullness, resource handling, concurrency, and class relationships.
+- A `System.out.println` call in a test may be flagged by PMD while SpotBugs does not necessarily view it as a bug.
+- A null dereference can be detected by SpotBugs from bytecode, whereas the demo's PMD ruleset containing only `SystemPrintln` and `EmptyCatchBlock` is unrelated.
+- If code is generated/cross-compiled, sources and compiled bytecode do not map 1:1, making it even more important to check source sets and report locations.
 
-Không xóa một trong hai tool chỉ vì đôi lúc findings chồng nhau. Giữ rules có giá trị và tránh báo trùng không cần thiết bằng policy, không bằng cách tắt tất cả.
+Do not remove either tool simply because findings occasionally overlap. Keep high-value rules and avoid unnecessary duplicate reporting through policy rather than disabling everything.
 
-## 8. Cấu hình PMD sâu hơn
+## 8. Deeper PMD configuration
 
-### 8.1. Built-in categories và custom ruleset
+### 8.1. Built-in categories and custom rulesets
 
-Để chạy hai categories thay vì custom XML, thay phần PMD của demo bằng:
+To run two categories instead of the custom XML, replace the PMD section of the demo with:
 
 ```kotlin
 pmd {
@@ -497,17 +497,17 @@ pmd {
 }
 ```
 
-Đây là **một phương án thay thế**, không đặt đồng thời với custom ruleset của demo nếu bạn muốn kết quả rõ ràng. Tham chiếu **cả category** có nghĩa sau khi nâng PMD, những rules mới thêm vào category có thể tự bật; đánh giá tác động trước khi áp dụng như CI gate.
+This is an **alternative option**; do not combine it with the demo's custom ruleset if you want unambiguous results. Referencing **entire categories** means that after upgrading PMD, newly added rules in those categories may activate automatically; evaluate their impact before enforcing them as a CI gate.
 
-Ngược lại, custom XML chỉ liệt kê từng rule giúp policy ổn định qua version upgrades, nhưng nhóm phải chủ động bổ sung rules mới có giá trị.
+Conversely, a custom XML listing individual rules keeps policy stable across version upgrades, though the team must proactively add valuable new rules.
 
-### 8.2. PMD priority hoạt động thế nào?
+### 8.2. How does PMD priority work?
 
-PMD dùng priority **1 cao nhất → 5 thấp nhất**. `rulesMinimumPriority=5` theo Gradle nghĩa là có thể báo cả priority 1–5. Giá trị **3** thường lọc lấy các rules priority 1–3, bỏ priorities 4–5; đây là cách giảm lượng cảnh báo ở giai đoạn khởi tạo, nhưng cũng bỏ qua một số phát hiện.
+PMD uses priorities **1 highest → 5 lowest**. `rulesMinimumPriority=5` in Gradle means priorities 1–5 can all be reported. A value of **3** typically filters to rules with priority 1–3, omitting priorities 4–5; this reduces alert volume during initial adoption but also drops some detections.
 
-Không nhầm giá trị priority với **số lượng findings được phép**. Gradle PMD còn có `maxFailures` (đếm violations trước khi fail, mặc định 0) và `ignoreFailures` (không fail khi vi phạm). Nếu nhóm muốn chất lượng cao, ưu tiên xử lý triệt để/đặt baseline có kế hoạch, thay vì tăng maxFailures mãi.
+Do not confuse priority with the **number of allowed findings**. Gradle PMD also has `maxFailures` (counting violations before failing, default 0) and `ignoreFailures` (never failing on violations). When aiming for high quality, prioritize fixing root causes or establishing a planned baseline rather than continually raising `maxFailures`.
 
-Một task-level example:
+A task-level example:
 
 ```kotlin
 tasks.withType<Pmd>().configureEach {
@@ -515,25 +515,25 @@ tasks.withType<Pmd>().configureEach {
 }
 ```
 
-Đây là **đoạn bổ sung**, không thay thế nguyên block `pmd`. Nếu Gradle Wrapper cũ chưa hỗ trợ `maxFailures`, kiểm tra API trước khi copy.
+This is an **add-on snippet**, not a replacement for the entire `pmd` block. If an older Gradle Wrapper does not yet support `maxFailures`, check the API before copying.
 
-### 8.3. PMD reports và format
+### 8.3. PMD reports and formats
 
-Trong Gradle hiện đại:
+In modern Gradle:
 
 ```kotlin
 tasks.withType<Pmd>().configureEach {
     reports {
         xml.required.set(true)
         html.required.set(true)
-        // Các format khác (CSV/SARIF/CodeClimate) tùy Gradle version.
+        // Other formats (CSV/SARIF/CodeClimate) depend on Gradle version.
     }
 }
 ```
 
-Khi CI cần machine-readable output, XML có tính tương thích rộng. **SARIF/CSV** chỉ có nếu Gradle version API/report container hỗ trợ; đừng copy `sarif.required` vào Wrapper cũ rồi nghĩ PMD lỗi. Reports không nhất thiết phải bật tất cả formats; chọn theo hệ thống phân tích CI thực.
+When CI needs machine-readable output, XML offers broad compatibility. **SARIF/CSV** are only available if your Gradle version API/report container supports them; do not copy `sarif.required` into an old Wrapper and assume PMD is broken. Reports do not all need to be enabled; choose what your CI analysis pipeline actually consumes.
 
-Có thể đặt output cụ thể:
+You can set a specific output path:
 
 ```kotlin
 tasks.named<Pmd>("pmdMain") {
@@ -545,11 +545,11 @@ tasks.named<Pmd>("pmdMain") {
 }
 ```
 
-Đây là **override riêng cho PMD task**, không liên quan `SpotBugsTask.reports.create("html")`. Đặt đường output khác nhau theo task/source set để không ghi đè nhau trong multi-project.
+This is a **PMD-task-specific override**, unrelated to `SpotBugsTask.reports.create("html")`. Give different tasks/source sets distinct output paths so they do not overwrite one another in multi-project builds.
 
-### 8.4. PMD Java toolchain riêng
+### 8.4. Separate PMD Java toolchain
 
-Theo Gradle, PMD mặc định có thể chạy trên Java toolchain của project; nếu không có toolchain, dùng JVM chạy Gradle. Khi có yêu cầu đặc biệt, chạy PMD với JDK 17 độc lập:
+Per Gradle, PMD can run on the project's Java toolchain by default; if none is configured, it uses the JVM running Gradle. When special requirements exist, run PMD on an independent JDK 17:
 
 ```kotlin
 tasks.withType<Pmd>().configureEach {
@@ -559,9 +559,9 @@ tasks.withType<Pmd>().configureEach {
 }
 ```
 
-Đây là **đoạn tùy chọn**, không cần thêm vào demo vì project đã `java.toolchain=17`. Nếu dùng PMD/JDK version không tương thích, lỗi analyzer startup có thể xuất hiện trước khi quét source. `javaLauncher` chọn JVM của PMD worker, không tự đổi Java compiler target của project.
+This is an **optional snippet**, unnecessary in the demo since the project already sets `java.toolchain=17`. If using an incompatible PMD/JDK pair, analyzer startup failures may occur before scanning sources. `javaLauncher` selects the JVM for the PMD worker and does not alter the project's Java compiler target.
 
-### 8.5. Tối ưu threads
+### 8.5. Tuning threads
 
 ```kotlin
 pmd {
@@ -569,26 +569,26 @@ pmd {
 }
 ```
 
-PMD `threads` là số luồng bên trong PMD analyzer, **khác Gradle `--parallel` và `org.gradle.workers.max`**. Với 8 subprojects đang chạy `pmdMain` cùng lúc, `threads=4` có thể tạo tải CPU lớn hơn dự kiến. Chọn theo CPU/quota CI, không mặc định tăng threads đến số core mỗi máy.
+PMD `threads` controls threads inside the PMD analyzer, **distinct from Gradle `--parallel` and `org.gradle.workers.max`**. With 8 subprojects running `pmdMain` concurrently, `threads=4` can create higher CPU load than expected. Size according to CI CPU/quota rather than blindly setting threads to every core on the machine.
 
-### 8.6. Phụ thuộc phục vụ type resolution
+### 8.6. Dependencies for type resolution
 
-`pmdAux` configuration cho các thư viện bổ sung khi PMD cần resolve types. Không phải nơi khai báo application runtime dependencies:
+The `pmdAux` configuration provides extra libraries when PMD needs to resolve types. It is not where application runtime dependencies are declared:
 
 ```kotlin
 dependencies {
-    // Mẫu tình huống khi một thư viện types thực sự tồn tại.
+    // Example scenario when an analysis-types library actually exists.
     add("pmdAux", "com.example:analysis-types:1.0")
 }
 ```
 
-Địa chỉ ở đây chỉ là **tọa độ minh họa**, không thể chạy nếu repository không có artifact đó. Trong project thật, ưu tiên để PMD task có đúng source set classpath; chỉ thêm `pmdAux` khi giải thích được class nào PMD thiếu.
+The coordinates here are **illustrative only** and will not resolve if your repository lacks that artifact. In real projects, ensure the PMD task first receives the proper source set classpath; only add to `pmdAux` when you can explain which class PMD is missing.
 
-## 9. Cấu hình SpotBugs sâu hơn
+## 9. Deeper SpotBugs configuration
 
-### 9.1. Plugin version, toolVersion và rule/report settings
+### 9.1. Plugin version, `toolVersion`, and rule/report settings
 
-Trong SpotBugs Gradle plugin 6.x, `effort` và `reportLevel` dùng **enum**, không phải strings cũ:
+In SpotBugs Gradle plugin 6.x, `effort` and `reportLevel` use **enums**, not legacy strings:
 
 ```kotlin
 import com.github.spotbugs.snom.Confidence
@@ -603,20 +603,20 @@ spotbugs {
 }
 ```
 
-Đây là **một phiên bản cấu hình thay thế**, không dán hai block `spotbugs` trái nhau nếu không biết thứ tự override.
+This is an **alternative configuration version**; do not paste two conflicting `spotbugs` blocks without knowing override order.
 
-- `Effort.MAX`: yêu cầu analyzer thử mức phân tích cao hơn; có thể tốn tài nguyên hơn.
-- `Confidence.DEFAULT`: giữ ngưỡng confidence mặc định, không tự đồng nghĩa với priority 5 của PMD.
-- `reportLevel` điều khiển mức confidence warnings được báo; không phải “severity mới có CVE”.
-- `ignoreFailures=false` để CI fail khi SpotBugs phát hiện vi phạm theo policy, không có nghĩa SpotBugs sẽ fail vì mọi warning ngoài filter.
-- `maxHeapSize` cho SpotBugs analysis process, không phải JavaCompile/test heap.
-- `toolVersion` là bản SpotBugs analyzer; không đặt `toolVersion="6.5.13"` vì đó là plugin version, không phải SpotBugs engine.
+- `Effort.MAX`: instructs the analyzer to attempt deeper analysis; may consume more resources.
+- `Confidence.DEFAULT`: retains the default confidence threshold; does not map to PMD priority 5.
+- `reportLevel` controls the confidence level of reported warnings; it is not a "severity that carries CVEs".
+- `ignoreFailures=false` fails CI when SpotBugs detects violations per policy; it does not mean SpotBugs fails on filtered-out warnings.
+- `maxHeapSize` applies to the SpotBugs analysis process, not `JavaCompile`/`test` heap.
+- `toolVersion` is the SpotBugs analyzer version; do not set `toolVersion="6.5.13"`, as that is the plugin version, not the SpotBugs engine.
 
-Khi chuyển từ plugin cũ (ví dụ v4/v5) lên v6, xem migration guide vì `effort`/`reportLevel` đã chuyển sang enum API. Các DSL cũ kiểu `effort="max"` hoặc `reportLevel="high"` có thể không hợp lệ.
+When migrating from older plugins (such as v4/v5) to v6, check the migration guide because `effort`/`reportLevel` switched to enum APIs. Old DSL like `effort="max"` or `reportLevel="high"` may fail.
 
-### 9.2. Include/exclude filters trong SpotBugs
+### 9.2. Include/exclude filters in SpotBugs
 
-SpotBugs filter file dùng:
+A SpotBugs filter file uses:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -628,9 +628,9 @@ SpotBugs filter file dùng:
 </FindBugsFilter>
 ```
 
-Đây là **ví dụ một ngoại lệ cụ thể**, không phải file baseline của demo. Nó chỉ lọc bug pattern `UUF_UNUSED_FIELD` trong class `example.quality.GeneratedAdapter`. Không đặt `<Class name="~.*"/>` để suppress mọi bug trong toàn repo, và không dùng `<Bug category="CORRECTNESS"/>` quá rộng chỉ để CI xanh.
+This is an **example of one specific exception**, not the demo's baseline file. It only filters bug pattern `UUF_UNUSED_FIELD` in class `example.quality.GeneratedAdapter`. Do not write `<Class name="~.*"/>` to suppress all bugs across the repo, and do not use an overly broad `<Bug category="CORRECTNESS"/>` just to make CI green.
 
-Cấu hình:
+Configuration:
 
 ```kotlin
 spotbugs {
@@ -638,22 +638,22 @@ spotbugs {
 }
 ```
 
-Cấu trúc `<Match>` có thể chứa `<Class>`, `<Method>`, `<Field>`, `<Bug>`, `<Confidence>`. Các yếu tố trong một Match thường kết hợp theo phép AND. Regex trong `<Class name="~...">` có quy tắc riêng của SpotBugs; nên kiểm tra bằng report thực tế sau khi thêm filter.
+`<Match>` elements can contain `<Class>`, `<Method>`, `<Field>`, `<Bug>`, and `<Confidence>`. Elements inside a `<Match>` generally combine with logical AND. Regexes in `<Class name="~...">` follow SpotBugs rules; verify with an actual report after adding a filter.
 
-**Kỷ luật suppression:**
+**Suppression discipline:**
 
-1. Xem finding cụ thể, file/line, bug pattern và false-positive justification.
-2. Ưu tiên sửa code nếu lỗi thực.
-3. Nếu false positive, thêm filter **hẹp nhất**, có comment/ticket/owner và review date theo policy.
-4. Đảm bảo filter không vô tình che lớp hoặc bug khác.
-5. Kiểm tra lại số findings trên toàn repo sau khi thêm filter.
-6. Không xóa toàn bộ `exclude.xml` chỉ để chạy nhanh hơn rồi bỏ qua cảnh báo.
+1. Inspect the specific finding, file/line, bug pattern, and false-positive justification.
+2. Prefer fixing the code if it is a real defect.
+3. If it is a false positive, add the **narrowest** filter with a comment/ticket/owner and review date per policy.
+4. Ensure the filter does not accidentally mask other classes or bugs.
+5. Re-check finding counts across the repo after adding the filter.
+6. Never clear out `exclude.xml` or ignore warnings just to run faster.
 
-### 9.3. Baseline và annotations
+### 9.3. Baselines and annotations
 
-SpotBugs plugin có `baselineFile` cho quản lý warnings tồn tại trước khi áp gate; cách nó vận hành phụ thuộc plugin version. Khi có nhiều findings legacy, nên chọn quy trình **chỉ ngăn bug mới** và giảm baseline dần thay vì cho phép `ignoreFailures=true` mãi.
+The SpotBugs plugin provides `baselineFile` to manage pre-existing warnings before enforcing a gate; exact behavior depends on plugin version. When many legacy findings exist, choose a workflow that **blocks only new bugs** and gradually shrinks the baseline instead of leaving `ignoreFailures=true` forever.
 
-Có thể dùng `@SuppressFBWarnings` khi thật sự cần suppress bug cụ thể ở method/class; annotation nằm trong module `com.github.spotbugs:spotbugs-annotations` và phải có mặt trên compile classpath theo scope thích hợp, thường `compileOnly`:
+`@SuppressFBWarnings` can be used when suppressing a specific bug on a method/class is genuinely necessary; the annotation resides in `com.github.spotbugs:spotbugs-annotations` and must be on the compile classpath with an appropriate scope, typically `compileOnly`:
 
 ```kotlin
 dependencies {
@@ -661,11 +661,11 @@ dependencies {
 }
 ```
 
-Đây là **đoạn mở rộng tùy chọn**, chưa được dùng trong Java source demo. Không chỉ thêm annotation dependency rồi nghĩ analyzer sẽ tự suppress mọi finding. Lạm dụng annotation ở class-level có thể giấu bug mới; ưu tiên nêu `justification` cho từng suppression.
+This is an **optional extension snippet**, not used in the demo Java sources. Do not add the annotation dependency expecting the analyzer to suppress everything automatically. Overusing class-level annotations can hide new bugs; prefer providing a `justification` on every suppression.
 
 ### 9.4. External detectors: Find Security Bugs
 
-SpotBugs có thể tải analyzer plugin ngoài, ví dụ **Find Security Bugs**, qua configuration riêng:
+SpotBugs can load external analyzer plugins, such as **Find Security Bugs**, via a dedicated configuration:
 
 ```kotlin
 dependencies {
@@ -675,13 +675,13 @@ dependencies {
 }
 ```
 
-Version ví dụ đã có trong tài liệu SpotBugs, nhưng phải review compatibility, nguồn, license và security trước khi dùng production. Đây **không phải một Gradle plugin `id(...)` thứ hai**; nó là detector plugin được SpotBugs runtime load. Nó cũng **không tự thay thế security review hoặc taint analysis toàn diện**.
+The example version appears in SpotBugs documentation, but review compatibility, provenance, license, and security before production use. This is **not a second Gradle `id(...)` plugin**; it is a detector plugin loaded by the SpotBugs runtime. Nor does it **replace comprehensive security reviews or taint analysis**.
 
-Có thể cấu hình `visitors`, `omitVisitors`, `chooseVisitors` để chọn detectors. Đây là lớp rule selection **của SpotBugs**, khác `pmd.ruleSets`. Chỉ dùng khi đã hiểu bug pattern cần điều chỉnh; không “tắt mọi visitors” để task kết thúc nhanh.
+You can configure `visitors`, `omitVisitors`, and `chooseVisitors` to select detectors. This is **SpotBugs's** rule selection layer, separate from `pmd.ruleSets`. Only use these after understanding the bug patterns to tune; do not "disable all visitors" to make the task finish quickly.
 
 ### 9.5. SpotBugs reports
 
-Theo plugin 6.x:
+With plugin 6.x:
 
 ```kotlin
 tasks.named<SpotBugsTask>("spotbugsMain") {
@@ -694,18 +694,18 @@ tasks.named<SpotBugsTask>("spotbugsMain") {
 }
 ```
 
-Đây là **mẫu đặt report riêng cho main**, không dán chồng lên `tasks.withType<SpotBugsTask>()` của demo nếu chúng tạo cùng report name trên cùng task. SpotBugs reports container khác PMD; nhiều báo cáo XML/HTML/EMACS/TEXT có thể phụ thuộc phiên bản plugin và report factories.
+This is a **main-specific report pattern**; do not stack it onto the demo's `tasks.withType<SpotBugsTask>()` if both register the same report name on the same task. SpotBugs's reports container differs from PMD's; support for XML/HTML/EMACS/TEXT reports can depend on plugin version and report factories.
 
-Dù đã bật HTML, CI có thể muốn XML phục vụ phân tích tự động. Hãy kiểm tra `spotbugsMain.reports` trên plugin version thật rồi bật XML output với location riêng theo docs. Không giả định Gradle `pmdMain` và `spotbugsMain` đều tạo cùng format/file path mặc định.
+Even with HTML enabled, CI may want XML for automated parsing. Check `spotbugsMain.reports` on your exact plugin version and enable XML output with a distinct location per docs. Do not assume Gradle `pmdMain` and `spotbugsMain` produce the same default format or file paths.
 
-## 10. Phân tích main và test riêng
+## 10. Analyzing `main` and `test` separately
 
-Có một sự khác biệt về chiến lược:
+There is a strategic difference:
 
-- **Production code** thường yêu cầu nghiêm: báo lỗi nullness, resource leak, visibility, concurrency; không nên ignore warnings mới.
-- **Test code** có thể dùng static fixtures, `System.out`, test doubles hoặc reflection, nên một số rules PMD/SpotBugs ít giá trị hơn hoặc báo nhiều false positives.
+- **Production code** usually demands strict enforcement: failing on nullness, resource leaks, visibility, and concurrency; new warnings should not be ignored.
+- **Test code** may use static fixtures, `System.out`, test doubles, or reflection, making certain PMD/SpotBugs rules less valuable or prone to false positives.
 
-Không vì vậy tắt toàn bộ `pmdTest`/`spotbugsTest` theo thói quen. Có thể cấu hình **policy riêng theo task**, ví dụ PMD Test chỉ kiểm errorprone:
+Do not habitually disable `pmdTest`/`spotbugsTest` altogether because of that. You can configure **per-task policies**, such as having PMD test checks run only `errorprone`:
 
 ```kotlin
 tasks.named<Pmd>("pmdTest") {
@@ -714,15 +714,15 @@ tasks.named<Pmd>("pmdTest") {
 }
 ```
 
-Đây là **mẫu thay thế riêng**, không thêm vào demo nếu muốn `pmdTest` sử dụng đúng custom XML chung. Sau khi tách policy, kiểm tra `pmdMain` và `pmdTest` thực sự đọc rules khác nhau.
+This is a **separate replacement pattern**; do not add it to the demo if you want `pmdTest` to use the shared custom XML. After splitting policies, verify that `pmdMain` and `pmdTest` actually read different rules.
 
-Với SpotBugs, có thể tạo filter chỉ cho `spotbugsTest` (trong `tasks.named<SpotBugsTask>(...)`) để loại một bug pattern đã có lý do, hoặc điều chỉnh report level theo task. **Không** dùng file filter chung với wildcard giấu warnings của toàn project khi chỉ một test fixture gây false positive.
+For SpotBugs, you can attach a filter solely to `spotbugsTest` (inside `tasks.named<SpotBugsTask>(...)`) to exclude a justified bug pattern or tune `reportLevel` per task. **Do not** use a shared filter file with a broad wildcard that hides warnings across the entire project just because one test fixture triggers a false positive.
 
-Khi có custom source set `integrationTest`, các plugins có thể tạo các task tương ứng như `pmdIntegrationTest`/`spotbugsIntegrationTest` khi source set được hỗ trợ và các plugins được áp dụng đúng. Tên tasks phụ thuộc thực tế; dùng `./gradlew tasks --all` để xác minh, đừng tự dự đoán tuyệt đối.
+When a custom `integrationTest` source set exists, the plugins may generate corresponding tasks like `pmdIntegrationTest`/`spotbugsIntegrationTest` when the source set is supported and plugins are applied properly. Exact task names depend on the actual setup; verify with `./gradlew tasks --all` rather than guessing blindly.
 
-## 11. Multi-project build: áp policy thống nhất nhưng không lạm dụng `subprojects`
+## 11. Multi-project builds: enforcing uniform policy without abusing `subprojects`
 
-Trong monorepo có `:api`, `:service`, `:worker`, một cách cũ là:
+In a monorepo with `:api`, `:service`, and `:worker`, an older approach was:
 
 ```kotlin
 subprojects {
@@ -731,7 +731,7 @@ subprojects {
 }
 ```
 
-Cách này có rủi ro cross-project configuration, eager configuration và khó kiểm soát module nào thực sự cần Java quality tools. Với Gradle hiện đại nên ưu tiên **convention plugin** (ví dụ `company.java-quality`) trong `build-logic`/`buildSrc`:
+This risks cross-project configuration, eager configuration, and difficulty controlling which modules actually need Java quality tools. In modern Gradle, prefer a **convention plugin** (for example `company.java-quality`) in `build-logic`/`buildSrc`:
 
 ```text
 root/
@@ -746,20 +746,20 @@ root/
 └── service/build.gradle.kts
 ```
 
-Một convention plugin có thể:
+A convention plugin can:
 
-- Áp `java-library`/`pmd`/`com.github.spotbugs` theo loại module.
-- Đặt `pmd.toolVersion` và PMD custom ruleset.
-- Đặt SpotBugs `toolVersion`, effort/confidence, excludes, report outputs.
-- Kết nối quality tasks tới `check` theo policy.
-- Tách test/main policy hợp lý.
-- Thiết lập task avoidance với `configureEach` và không hardcode paths theo máy.
+- Apply `java-library`/`pmd`/`com.github.spotbugs` based on module type.
+- Set `pmd.toolVersion` and the PMD custom ruleset.
+- Set SpotBugs `toolVersion`, effort/confidence, excludes, and report outputs.
+- Wire quality tasks to `check` per policy.
+- Separate test and main policies sensibly.
+- Use task configuration avoidance with `configureEach` and avoid machine-specific hardcoded paths.
 
-**Lưu ý:** precompiled convention plugin là **build riêng**. External plugin cần được đặt trên **build-logic plugin classpath** và applied theo ID, chứ không đơn giản copy `alias(libs.plugins.spotbugs)` vào precompiled plugin source. Không tự giả định main version catalog được thừa kế ở `buildSrc`/included build; phải import nếu cần.
+**Note:** a precompiled convention plugin is a **separate build**. External plugins must be placed on the **`build-logic` plugin classpath** and applied by ID, rather than blindly copying `alias(libs.plugins.spotbugs)` into the precompiled plugin source. Do not assume the main version catalog is automatically inherited by `buildSrc`/included builds; import it if needed.
 
-### 11.1. Version catalog cho external plugin
+### 11.1. Version catalog for external plugins
 
-Trong root `gradle/libs.versions.toml`:
+In root `gradle/libs.versions.toml`:
 
 ```toml
 [versions]
@@ -779,38 +779,38 @@ plugins {
 }
 ```
 
-Đây là **cấu hình thay thế** cho `id("com.github.spotbugs") version "6.5.13"`. Không giữ cả hai request trong một `plugins { }`. Catalog chỉ pin **Gradle plugin version**; `spotbugs.toolVersion` vẫn phải được cấu hình riêng nếu muốn pin analyzer.
+This is an **alternative configuration** to `id("com.github.spotbugs") version "6.5.13"`. Do not keep both declarations inside the same `plugins { }`. The catalog only pins the **Gradle plugin version**; `spotbugs.toolVersion` must still be configured separately to pin the analyzer.
 
-### 11.2. Policy theo loại module
+### 11.2. Policy by module type
 
-Không cần áp SpotBugs vào module Java source **không có .class outputs phù hợp**, module resources-only hoặc plugin không hỗ trợ; tương tự PMD phân tích Java source chứ không tự kiểm Kotlin code. Nếu project hỗn hợp Kotlin/Java, kiểm tra tools có thực sự phân tích được output mong muốn; PMD Java plugin không tương đương Detekt/Ktlint. SpotBugs phân tích Java bytecode, nhưng không phải chuyên gia phân tích mọi ngữ nghĩa Kotlin coroutines.
+There is no need to apply SpotBugs to Java modules **lacking appropriate `.class` outputs**, resources-only modules, or unsupported plugin setups; similarly, PMD analyzes Java sources and does not automatically check Kotlin code. In mixed Kotlin/Java projects, verify that tools actually analyze the intended outputs; the PMD Java plugin is not equivalent to Detekt/Ktlint. SpotBugs analyzes Java bytecode, though it is not a specialist in all Kotlin coroutine semantics.
 
-## 12. Reports là đầu ra quản trị, không phải mục tiêu duy nhất
+## 12. Reports are a governance output, not the sole goal
 
-Một hệ thống CI có thể yêu cầu **HTML cho developer**, **XML/SARIF cho CI** và **quality gate** để fail merge khi có violations vượt ngưỡng.
+A CI system may require **HTML for developers**, **XML/SARIF for CI**, and a **quality gate** to fail merges when violations exceed thresholds.
 
-Tối thiểu:
+At a minimum:
 
-1. Bật report có thể đọc được; mỗi task có path riêng.
-2. Gọi `./gradlew check` trong CI job, không chỉ `test`.
-3. Giữ `ignoreFailures=false` trong những tasks cần gate.
-4. Publish reports lên CI khi fail; nếu không, người đọc chỉ thấy `BUILD FAILED` không biết cần sửa gì.
-5. Giữ checksum/dependency verification cho PMD/SpotBugs tools/plugins vì chúng cũng là code tải và chạy trong build.
-6. Khi update tools/rulesets, review sự thay đổi số findings để phân biệt “tool mới phát hiện bug cũ” với “code mới có bug”.
-7. Không chỉ dựa vào tổng finding count; ưu tiên bug categories liên quan correctness/security và mức tin cậy.
+1. Enable readable reports; give each task a distinct path.
+2. Invoke `./gradlew check` in the CI job, not just `test`.
+3. Keep `ignoreFailures=false` on tasks meant to act as gates.
+4. Publish reports to CI even on failure; otherwise readers only see `BUILD FAILED` with no clue what to fix.
+5. Maintain checksum/dependency verification for PMD/SpotBugs tools and plugins, since they are code downloaded and executed during the build.
+6. When updating tools/rulesets, review changes in finding counts to distinguish "new tool found pre-existing bug" from "new code introduced a bug".
+7. Do not look only at total finding counts; prioritize correctness/security bug categories and confidence levels.
 
-**Khác biệt giữa report và fail condition:** có thể tạo report ngay cả khi task fail do violations; CI cần cấu hình upload reports **kể cả khi command `check` exit != 0**. Tùy CI platform, dùng step `always()`/`when: always` hoặc tương đương.
+**Difference between reporting and failing condition:** reports can still be generated even when a task fails due to violations; CI must configure report uploads **even when `check` exits non-zero**. Depending on the CI platform, use `always()`/`when: always` or equivalent.
 
-Nếu reports trống, kiểm tra source set có file hay không, task có thực thi không, filters có loại mọi finding không và Gradle có tìm được analyzer/runtime classes không. Empty report **không tự chứng minh** toàn codebase “không có bug”.
+If reports are empty, check whether the source set contains files, whether the task actually executed, whether filters suppressed every finding, and whether Gradle located the analyzer/runtime classes. An empty report **does not automatically prove** the entire codebase is "bug-free".
 
-## 13. Trình tự CI đề xuất
+## 13. Recommended CI sequence
 
 ```text
 Checkout source
    |
 Verify Gradle Wrapper / JDK 17
    |
-Resolve plugin + analyzer artifacts từ approved repositories
+Resolve plugin + analyzer artifacts from approved repositories
    |
 compileJava / compileTestJava
    |
@@ -824,12 +824,12 @@ Test reports        Source findings      Bytecode findings
    |
 Gradle check quality gate
    |
-Archive XML/HTML reports dù PASS hay FAIL
+Archive XML/HTML reports whether PASS or FAIL
    |
-Publish/deploy chỉ nếu gate đạt policy
+Publish/deploy only if gate meets policy
 ```
 
-Lệnh cho Linux/macOS:
+Commands for Linux/macOS:
 
 ```bash
 ./gradlew --version
@@ -843,69 +843,69 @@ Windows PowerShell:
 .\gradlew.bat clean check
 ```
 
-Với demo, `check` kéo test, PMD, SpotBugs theo lifecycle links của plugins. Tên/outcome của tasks và report output thực tế có thể thay đổi khi plugin/configuration version khác nhau; kiểm tra bằng:
+With the demo, `check` pulls in tests, PMD, and SpotBugs via the plugins' lifecycle wiring. Actual task names, outcomes, and report outputs can vary across plugin/configuration versions; verify using:
 
 ```bash
 ./gradlew check --dry-run
 ./gradlew tasks --all
 ```
 
-**Không dùng `--dry-run` để xác nhận quality rules đã chạy**: nó chỉ mô phỏng task graph. Dùng `clean check` hoặc `--rerun-tasks pmdMain spotbugsMain` để thực sự kiểm tra.
+**Do not use `--dry-run` to confirm quality rules ran**: it only simulates the task graph. Use `clean check` or `--rerun-tasks pmdMain spotbugsMain` to perform actual verification.
 
-### 13.1. CI chỉ cho tải artifact từ mirror
+### 13.1. CI restricted to downloading artifacts from a mirror
 
-SpotBugs plugin resolution dùng `pluginManagement.repositories`; PMD và SpotBugs analyzer artifacts thường đến project dependency repos hoặc tool-specific configurations. Nếu tổ chức chỉ dùng internal repositories, mirror phải chứa:
+SpotBugs plugin resolution uses `pluginManagement.repositories`; PMD and SpotBugs analyzer artifacts typically come from project dependency repositories or tool-specific configurations. If an organization only allows internal repositories, the mirror must contain:
 
 - SpotBugs Gradle plugin marker + implementation dependencies.
-- SpotBugs analyzer/PMD analyzer artifacts đúng version.
-- Các runtime libraries/transitive dependencies của analyzers.
-- JUnit dependencies nếu chạy demo tests.
+- Exact versions of SpotBugs/PMD analyzer artifacts.
+- Runtime libraries and transitive dependencies of the analyzers.
+- JUnit dependencies if running demo tests.
 
-Đừng giả định một `mavenCentral()` trong `build.gradle.kts` là đủ để plugin marker được tìm; plugin repositories và project repositories là hai loại cấu hình khác nhau.
+Do not assume a single `mavenCentral()` in `build.gradle.kts` is enough to resolve the plugin marker; plugin repositories and project repositories are configured separately.
 
-### 13.2. CI có ít CPU và RAM
+### 13.2. CI runners with limited CPU and RAM
 
-`pmd.threads=4` cộng với Gradle parallel tasks và SpotBugs `maxHeapSize="1g"` cho nhiều modules có thể làm runner vượt hạn mức. Tùy CI quota:
+`pmd.threads=4` combined with parallel Gradle tasks and SpotBugs `maxHeapSize="1g"` across many modules can exceed runner quotas. Depending on CI capacity:
 
-- Giảm PMD threads khi nhiều modules cùng phân tích.
-- Giảm Gradle `--max-workers` nếu cần để tránh memory contention.
-- Tách quality scan theo module hoặc job một cách có kiểm soát.
-- Không tăng toàn bộ heaps vô hạn khi analyzer OutOfMemory; xem source sets/classpath và version tool.
-- Cache Gradle artifacts theo chính sách nhưng không để cache phá verification/immutability.
-- Nếu check chạy chậm, xem task inputs, incremental/caching behavior và execution log trước khi disable tools.
+- Reduce PMD threads when many modules are analyzed concurrently.
+- Lower Gradle `--max-workers` if needed to avoid memory contention.
+- Split quality scans across modules or jobs in a controlled way.
+- Do not raise all heaps indefinitely on analyzer `OutOfMemoryError`; inspect source sets/classpath and tool versions.
+- Cache Gradle artifacts per policy without allowing caching to undermine verification/immutability.
+- If `check` runs slowly, inspect task inputs, incremental/caching behavior, and execution logs before disabling tools.
 
-**Performance không nên được “cải thiện” bằng cách để quality gate chỉ chạy mỗi tuần nếu yêu cầu của repo là gate mọi PR.** Tối ưu scope đúng, triage false positives và cache có trách nhiệm.
+**Performance should not be "improved" by moving quality gates to weekly runs if repository policy requires gating every PR.** Optimize scope properly, triage false positives, and cache responsibly.
 
-## 14. Phân biệt lỗi plugin, lỗi tool runtime và finding thực sự
+## 14. Distinguishing plugin errors, tool runtime errors, and real findings
 
-| Triệu chứng | Phân loại | Kiểm tra đầu tiên |
+| Symptom | Classification | Check First |
 | --- | --- | --- |
 | `Plugin com.github.spotbugs was not found` | Plugin resolution | `pluginManagement.repositories`, plugin ID/version, marker, credentials |
-| `Plugin [id: 'pmd', version: '...']` fail | Core plugin bị khai báo external version sai | `plugins { pmd }`, bỏ version |
+| `Plugin [id: 'pmd', version: '...']` fails | External version wrongly added to core plugin | `plugins { pmd }`, remove version |
 | `Could not resolve net.sourceforge.pmd...` | PMD analyzer dependency resolution | Project repositories, proxy, version, dependency metadata |
 | `Could not resolve com.github.spotbugs:spotbugs...` | SpotBugs analyzer resolution | `spotbugs.toolVersion`, repositories, network |
 | `No matching toolchains found` | JDK/toolchain availability | `javaToolchains`, JDK 17 installation/resolver |
-| `UnsupportedClassVersionError` trong SpotBugs | Analyzer JVM hoặc compiled class compatibility | Gradle/JDK/plugin version, SpotBugs tool support |
-| `pmdMain` báo violations | Source rule findings | PMD HTML/XML report, rule names, locations |
-| `spotbugsMain` báo violations | Bytecode bug findings | SpotBugs HTML/XML report, pattern/confidence |
-| `spotbugsMain NO-SOURCE` | Không có classes của source set | Source set, compilation outputs, task wiring |
-| `pmdTest NO-SOURCE` | Test Java source trống | `src/test/java`, task source set |
-| `EmptyCatchBlock rule missing` | PMD rule name/version sai | PMD 7.x ruleset reference XML |
-| `Cannot find ruleset file` | PMD ruleset path sai | File `config/pmd/ruleset.xml` tồn tại trong project root |
-| `Could not parse FindBugsFilter` | SpotBugs filter XML sai | `FindBugsFilter` root, `Match` selectors, XML syntax |
-| `No such property reportLevel` | DSL/API plugin version mismatch | SpotBugs plugin 6.x enum/Gradle version |
-| `Could not get unknown property reports` | Nhầm task/extension API | `Pmd.reports` và `SpotBugsTask.reports` khác nhau |
-| `check` thành công nhưng không có SpotBugs tasks | Plugin full không apply/`runOnCheck` bị tắt | `./gradlew tasks --all`, `com.github.spotbugs` vs base plugin |
-| `test` thành công nhưng PMD không chạy | Sai lifecycle command | Chạy `check` hoặc `pmdMain` |
-| SpotBugs phát hiện bug chỉ ở `spotbugsTest` | Test bytecode patterns/fixtures | Xem test report và filter theo source set |
-| CI memory error trong analyzer | Heap/parallelism | `maxHeapSize`, `threads`, `--max-workers` |
-| HTML báo cáo không tìm thấy | Report chưa required/đường khác | `reports.outputLocation`, task thực có chạy không |
-| Phát hiện quá nhiều lỗi sau nâng PMD | Rule category mới/threshold thay đổi | So tool versions, ruleset XML và Git diff |
-| Findings biến mất sau thêm filter | Filter quá rộng | Review `exclude.xml` và before/after findings |
-| `Build passed` dù vi phạm | `ignoreFailures=true`/`runOnCheck=false` | Kiểm tra policy gating và task links |
-| Lỗi chỉ xuất hiện khi `--parallel` | Resource race/corrupt cache/build logic | Xem task outputs/Gradle worker logs, giảm concurrency |
+| `UnsupportedClassVersionError` in SpotBugs | Analyzer JVM or compiled class compatibility | Gradle/JDK/plugin version, SpotBugs tool support |
+| `pmdMain` reports violations | Source rule findings | PMD HTML/XML report, rule names, locations |
+| `spotbugsMain` reports violations | Bytecode bug findings | SpotBugs HTML/XML report, pattern/confidence |
+| `spotbugsMain NO-SOURCE` | No classes for source set | Source set, compilation outputs, task wiring |
+| `pmdTest NO-SOURCE` | Empty test Java sources | `src/test/java`, task source set |
+| `EmptyCatchBlock rule missing` | Wrong PMD rule name/version | PMD 7.x ruleset reference XML |
+| `Cannot find ruleset file` | Wrong PMD ruleset path | `config/pmd/ruleset.xml` exists in project root |
+| `Could not parse FindBugsFilter` | Invalid SpotBugs filter XML | `FindBugsFilter` root, `Match` selectors, XML syntax |
+| `No such property reportLevel` | Plugin version DSL/API mismatch | SpotBugs plugin 6.x enum/Gradle version |
+| `Could not get unknown property reports` | Confused task/extension API | `Pmd.reports` and `SpotBugsTask.reports` differ |
+| `check` succeeds without SpotBugs tasks | Full plugin not applied / `runOnCheck` disabled | `./gradlew tasks --all`, `com.github.spotbugs` vs base plugin |
+| `test` succeeds without running PMD | Wrong lifecycle command | Run `check` or `pmdMain` |
+| SpotBugs finds bugs only in `spotbugsTest` | Test bytecode patterns/fixtures | Inspect test report and filter per source set |
+| CI memory error in analyzer | Heap/parallelism | `maxHeapSize`, `threads`, `--max-workers` |
+| HTML report missing | Report not required / different path | `reports.outputLocation`, whether task actually ran |
+| Sudden spike in errors after PMD upgrade | New rule categories/changed thresholds | Compare tool versions, ruleset XML, and Git diff |
+| Findings vanish after adding filter | Overly broad filter | Review `exclude.xml` and before/after findings |
+| `Build passed` despite violations | `ignoreFailures=true`/`runOnCheck=false` | Inspect gating policy and task links |
+| Errors appear only with `--parallel` | Resource race/corrupt cache/build logic | Check task outputs/Gradle worker logs; reduce concurrency |
 
-### 14.1. Một chuỗi debug thực tế
+### 14.1. A practical debugging sequence
 
 ```bash
 ./gradlew --version
@@ -918,14 +918,14 @@ SpotBugs plugin resolution dùng `pluginManagement.repositories`; PMD và SpotBu
 ./gradlew check
 ```
 
-**Đọc root cause, không chỉ hai dòng `BUILD FAILED` cuối.** Nếu PMD task fail vì XML ruleset sai, sửa XML; không đổi SpotBugs dependency. Nếu SpotBugs task fail vì thiếu compiled classes, sửa compilation/source set; đừng tắt PMD.
+**Read the root cause, not just the final two `BUILD FAILED` lines.** If the PMD task fails due to an invalid XML ruleset, fix the XML; do not alter SpotBugs dependencies. If the SpotBugs task fails due to missing compiled classes, fix compilation/source sets; do not disable PMD.
 
-## 15. Vì sao `ignoreFailures` nguy hiểm nếu dùng bừa?
+## 15. Why `ignoreFailures` is dangerous when used carelessly
 
-Cả hai công cụ có tùy chọn **bỏ qua violations** để tạo reports mà không fail build. Nó hữu ích ngắn hạn khi đưa analyzer vào codebase legacy, nhưng gây lỗi quản trị nếu trở thành default.
+Both tools offer an option to **ignore violations** so reports are generated without failing the build. This is useful short-term when onboarding an analyzer onto a legacy codebase, but causes a governance breakdown if left as the default.
 
 ```kotlin
-// Một cấu hình KHÔNG NÊN dùng làm quality gate production:
+// Configuration NOT TO BE USED as a production quality gate:
 pmd {
     isIgnoreFailures = true
 }
@@ -934,51 +934,51 @@ spotbugs {
 }
 ```
 
-Những dòng này làm CI dễ báo `BUILD SUCCESSFUL` dù có lỗi mã. Nếu cần chuyển tiếp:
+These lines make CI report `BUILD SUCCESSFUL` even when code defects exist. When transitioning gradually:
 
-1. Chạy scan báo cáo ban đầu, thống kê findings theo category, module, owner.
-2. Triaging ưu tiên bug correctness/security thật sự trước.
-3. Sửa root cause trong code cho những vấn đề có thể.
-4. Với legacy warnings đã xác định, dùng baseline/suppression hẹp, có lý do.
-5. Chuyển `ignoreFailures=false` cho modules/violation scopes đã đạt policy.
-6. Gỡ ngoại lệ khi sửa được code.
-7. Theo dõi **số findings mới**, không chỉ số findings tổng.
-8. Ghi quality gate như yêu cầu PR; tránh task skip ngoài ý muốn.
+1. Run an initial reporting scan and tally findings by category, module, and owner.
+2. Triage, prioritizing genuine correctness/security bugs first.
+3. Fix root causes in code wherever feasible.
+4. For identified legacy warnings, use narrow, justified baselines/suppressions.
+5. Switch `ignoreFailures=false` for modules/violation scopes that comply with policy.
+6. Remove exceptions as code is fixed.
+7. Track **new findings**, not just total findings.
+8. Require the quality gate for PRs; guard against unintended task skipping.
 
-Đừng cho **tất cả** PMD/SpotBugs findings cùng một SLA; mức ưu tiên và chi phí xử lý khác nhau. Nhưng cũng đừng gọi một warning là “style only” khi nó chỉ ra null dereference hoặc resource leak.
+Do not assign **all** PMD/SpotBugs findings the same SLA; priorities and remediation costs differ. Equally, do not dismiss a warning as "style only" when it points to a null dereference or resource leak.
 
-## 16. Cách xử lý false positives đúng
+## 16. Handling false positives properly
 
-### 16.1. Phân loại finding trước khi sửa
+### 16.1. Classifying a finding before fixing
 
-Một finding phải được xét:
+Each finding should be evaluated for:
 
 - Rule/bug pattern ID.
-- File/class/method/line cụ thể.
-- Source path và source set (main/test/generated).
-- Phiên bản tool/plugin tạo report.
-- Điều kiện để bug thật sự xảy ra.
-- Có annotation/third-party behavior/reflective access khiến analyzer hiểu thiếu context không?
-- Risk nếu sửa code so với nếu bỏ qua.
-- Có evidence từ test, reproducer hoặc docs không?
+- Specific file/class/method/line.
+- Source path and source set (main/test/generated).
+- Tool/plugin version that produced the report.
+- Conditions required for the bug to actually occur.
+- Whether annotations, third-party behavior, or reflective access caused the analyzer to lack context.
+- Risk of modifying code versus ignoring it.
+- Evidence from tests, a reproducer, or documentation.
 
-**Không tự tin một finding là false positive chỉ vì tests pass**: tests không bao phủ hết paths. Ngược lại, static analyzer có thể thiếu runtime data, nên không nên thay đổi semantics API chỉ để làm report trống nếu finding không đúng.
+**Do not assume a finding is a false positive just because tests pass**: tests do not cover all paths. Conversely, static analyzers can lack runtime context, so avoid warping API semantics solely to silence a report when the finding is genuinely invalid.
 
-### 16.2. Ưu tiên thứ tự xử lý
+### 16.2. Order of remediation
 
-1. Nếu bug thật: sửa code, thêm test hồi quy.
-2. Nếu rule PMD gây noise không phù hợp business domain: điều chỉnh ruleset có review, không tắt toàn PMD.
-3. Nếu SpotBugs báo false positive: thêm exclusion theo class + bug pattern hoặc annotation method-level, có justification.
-4. Nếu code generated: đưa vào đúng source set hoặc có exclusion tập trung; đừng loại `src/main/java` toàn bộ.
-5. Nếu tool không hiểu bytecode mới: nâng analyzer/plugin thích hợp, kiểm tra compatibility.
-6. Nếu module tạm chưa đạt policy: có migration plan và gate tiến bộ, không tắt vô thời hạn.
+1. If it is a real bug: fix the code and add a regression test.
+2. If a PMD rule produces noise unsuited to the business domain: tune the ruleset via review instead of disabling all of PMD.
+3. If SpotBugs reports a false positive: add a class + bug-pattern exclusion or method-level annotation with justification.
+4. If code is generated: isolate it in the right source set or use a focused exclusion; never exclude all of `src/main/java`.
+5. If the tool misinterprets newer bytecode: upgrade to an appropriate analyzer/plugin and check compatibility.
+6. If a module temporarily fails policy: establish a migration plan and progressive gate rather than disabling indefinitely.
 
-### 16.3. Ví dụ SpotBugs narrow exclusion
+### 16.3. Example of a narrow SpotBugs exclusion
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <FindBugsFilter>
-    <!-- Suppress một pattern duy nhất trong một class có review. -->
+    <!-- Suppress a single pattern in one reviewed class. -->
     <Match>
         <Class name="example.quality.LegacyGeneratedMapper"/>
         <Bug pattern="UUF_UNUSED_FIELD"/>
@@ -986,112 +986,112 @@ Một finding phải được xét:
 </FindBugsFilter>
 ```
 
-Đây là **mẫu sau review**, không tồn tại trong demo baseline. Nếu class tên khác, filter có thể không match. Nếu bug pattern ID sai, filter cũng không có tác dụng; kiểm tra actual SpotBugs XML report trước khi thêm.
+This is a **post-review example**, not present in the demo baseline. If the class name differs, the filter will not match. If the bug pattern ID is wrong, the filter will have no effect either; check the actual SpotBugs XML report before adding it.
 
-## 17. Khi chuyển từ Gradle cũ và SpotBugs plugin cũ
+## 17. Migrating from older Gradle and older SpotBugs plugins
 
-Một dự án Java lâu năm có thể dùng `findbugs` plugin (đã obsolete) hoặc SpotBugs Gradle plugin v4/v5.
+Long-lived Java projects may use the `findbugs` plugin (now obsolete) or SpotBugs Gradle plugin v4/v5.
 
-Với Gradle mới:
+In modern Gradle:
 
-- Dùng **`pmd` core plugin** cho PMD, không dùng `id("net.sourceforge.pmd")` nếu không phải plugin thật.
-- Dùng **`com.github.spotbugs` external plugin** cho SpotBugs; không nhầm `com.github.spotbugs-base`.
-- Kiểm compatibility Gradle Wrapper/JDK và plugin version mới trước khi nâng.
-- Update `effort`/`reportLevel` từ strings cũ sang enums của SpotBugs plugin 6.x.
-- Kiểm lại reports DSL, output locations, `ignoreFailures`, filter paths và analyzers `toolVersion`.
-- Chạy `./gradlew tasks --all` để so task names/linkage cũ với mới.
-- Cần benchmark findings: PMD/SpotBugs rule databases thay đổi nên “tăng warnings” sau nâng tool chưa chắc do mã mới kém chất lượng.
-- Không dùng `--refresh-dependencies` như một cách sửa không xác định; khi mismatch/verification fail, xác minh artifact origin trước.
+- Use the **`pmd` core plugin** for PMD; do not use `id("net.sourceforge.pmd")` if it is not a valid plugin.
+- Use the **`com.github.spotbugs` external plugin** for SpotBugs; do not confuse it with `com.github.spotbugs-base`.
+- Verify Gradle Wrapper/JDK compatibility and new plugin versions before upgrading.
+- Update `effort`/`reportLevel` from legacy strings to SpotBugs plugin 6.x enums.
+- Re-check reports DSL, output locations, `ignoreFailures`, filter paths, and analyzer `toolVersion`.
+- Run `./gradlew tasks --all` to compare old and new task names/linkages.
+- Benchmark findings: PMD/SpotBugs rule databases evolve, so "more warnings" after a tool upgrade does not automatically mean worse new code.
+- Do not use `--refresh-dependencies` as a blind fix; when mismatches or verification failures occur, verify artifact origins first.
 
-**Không khẳng định plugin 6.5.13 chạy được với mọi Gradle 7/8/9 hoặc Java version.** SpotBugs Gradle plugin docs có minimum requirements và thay đổi qua các release; hãy đọc đúng release notes của phiên bản được pin. PMD analyzer cũng có Java runtime requirements riêng với Gradle Daemon; toolchain API giải quyết JDK selection khi được hỗ trợ.
+**Do not claim plugin 6.5.13 runs on every Gradle 7/8/9 or Java version.** SpotBugs Gradle plugin docs specify minimum requirements that change across releases; read the exact release notes of the pinned version. The PMD analyzer also has its own Java runtime requirements relative to the Gradle Daemon; the toolchain API handles JDK selection where supported.
 
-## 18. PMD + SpotBugs không thay thế các công cụ khác
+## 18. PMD + SpotBugs do not replace other tools
 
-Một project Java chất lượng cao còn cần:
+A high-quality Java project also needs:
 
-| Công cụ | Mục tiêu chính | Khác PMD/SpotBugs ở đâu? |
+| Tool | Primary Goal | How It Differs from PMD/SpotBugs |
 | --- | --- | --- |
-| JUnit Jupiter / TestNG | Xác minh hành vi chạy thật bằng test cases | Static analyzers không chạy tất cả business paths |
-| JaCoCo | Thu thập code coverage từ tests | 80% coverage không có nghĩa thiếu 0 bug |
-| Checkstyle | Enforce style, naming, formatting-related policies | PMD và SpotBugs tập trung rules/bug patterns khác |
-| Spotless | Auto-format source | Không thay bytecode analysis |
-| Dependency verification | Kiểm checksum/PGP của artifacts được resolve | Không phát hiện bug logic trong code |
-| SCA/SBOM | Tìm vulnerabilities/licensing qua dependency graph | Không thay test/bytecode check |
-| SonarQube hoặc tương tự | Tổng hợp findings, metrics, quality gates | Cần đúng data source/configuration; không tự chứng minh tool đã chạy |
-| Code review | Xem business logic, architecture, security context | Phân tích tĩnh không hiểu mọi contract/domain |
+| JUnit Jupiter / TestNG | Verifies real runtime behavior via test cases | Static analyzers do not execute all business paths |
+| JaCoCo | Collects code coverage from tests | 80% coverage does not guarantee zero bugs |
+| Checkstyle | Enforces style, naming, and formatting-related policies | PMD and SpotBugs target different rules and bug patterns |
+| Spotless | Auto-formats sources | Does not replace bytecode analysis |
+| Dependency verification | Checks checksums/PGP signatures of resolved artifacts | Does not find logic bugs in code |
+| SCA/SBOM | Finds vulnerabilities/licensing issues across dependency graphs | Does not replace tests or bytecode checks |
+| SonarQube or similar | Aggregates findings, metrics, and quality gates | Needs accurate data sources/config; does not prove tools ran |
+| Code review | Evaluates business logic, architecture, and security context | Static analysis does not understand every domain contract |
 
-Một quality gate hiệu quả kết hợp nhiều tín hiệu, nhưng **không để số lượng plugin phình ra ngoài khả năng bảo trì**. Chọn những rules có hành động sửa rõ ràng, publish reports có chủ đích và review mỗi lần đổi tool version.
+An effective quality gate combines multiple signals, without **letting plugin count grow beyond what the team can maintain**. Pick rules with clear remediation actions, publish reports intentionally, and review every tool version upgrade.
 
-## 19. Checklist nghiệm thu
+## 19. Acceptance checklist
 
-- [ ] Dự án có Gradle Wrapper/JDK được pin theo compatibility matrix.
-- [ ] `pmd` được apply như Gradle core plugin **không gán external version**.
-- [ ] `com.github.spotbugs` được apply với external plugin version đã duyệt.
-- [ ] `pmd.toolVersion` và `spotbugs.toolVersion` được xác định, không nhầm với Gradle/plugin version.
-- [ ] Source sets `main` và `test` có task `pmdMain`, `pmdTest`, `spotbugsMain`, `spotbugsTest` tương ứng.
-- [ ] SpotBugs phân tích compiled bytecode; compilation tasks tồn tại và được nối trong task graph.
-- [ ] PMD custom XML có đúng namespace, rule references và path.
-- [ ] `ruleSets=emptyList()` khi chỉ muốn custom PMD ruleset.
-- [ ] PMD priority threshold được hiểu 1 cao nhất, 5 thấp nhất.
-- [ ] SpotBugs effort/confidence dùng enum API phù hợp plugin version.
-- [ ] SpotBugs exclude filter có XML đúng và scope tối thiểu.
-- [ ] HTML/XML reports có output riêng theo task/source set, CI có thể thu thập cả khi check fail.
-- [ ] `ignoreFailures=false` trong các task cần làm quality gate.
-- [ ] `./gradlew check --dry-run` và `tasks --all` xác nhận task linkage.
-- [ ] `./gradlew clean check` chạy thật trên môi trường sạch, không chỉ test/compile.
-- [ ] Có cơ chế triage false positive/baseline cho legacy findings.
-- [ ] Multi-project policy dùng convention plugin thay vì copy-paste/hardcode paths.
-- [ ] Nâng analyzer/plugin có review phát hành, rule database và thay đổi findings.
-- [ ] CI không bỏ qua SpotBugs/PMD khi thiếu report hoặc task `NO-SOURCE` không mong muốn.
-- [ ] Findings về correctness, nullness, resource leaks có đường xử lý rõ ràng, không chỉ bị suppressed.
+- [ ] Project pins Gradle Wrapper and JDK according to the compatibility matrix.
+- [ ] `pmd` is applied as a Gradle core plugin **without an external version**.
+- [ ] `com.github.spotbugs` is applied with an approved external plugin version.
+- [ ] `pmd.toolVersion` and `spotbugs.toolVersion` are explicitly set and not confused with Gradle/plugin versions.
+- [ ] `main` and `test` source sets have corresponding `pmdMain`, `pmdTest`, `spotbugsMain`, and `spotbugsTest` tasks.
+- [ ] SpotBugs analyzes compiled bytecode; compilation tasks exist and are wired in the task graph.
+- [ ] PMD custom XML has valid namespace, rule references, and path.
+- [ ] `ruleSets=emptyList()` is set when using only a custom PMD ruleset.
+- [ ] PMD priority threshold is understood: 1 highest, 5 lowest.
+- [ ] SpotBugs effort/confidence use enum APIs matching the plugin version.
+- [ ] SpotBugs exclude filter has valid XML and minimal scope.
+- [ ] HTML/XML reports have separate outputs per task/source set, and CI archives them even when `check` fails.
+- [ ] `ignoreFailures=false` on tasks serving as quality gates.
+- [ ] `./gradlew check --dry-run` and `tasks --all` confirm task linkage.
+- [ ] `./gradlew clean check` actually runs on a clean environment, not just `test`/`compile`.
+- [ ] False-positive triage and baseline processes exist for legacy findings.
+- [ ] Multi-project policy uses a convention plugin instead of copy-paste/hardcoded paths.
+- [ ] Analyzer/plugin upgrades include release-note, rule-database, and finding-delta reviews.
+- [ ] CI does not ignore SpotBugs/PMD on missing reports or unexpected `NO-SOURCE` tasks.
+- [ ] Correctness, nullness, and resource-leak findings have clear remediation paths rather than mere suppression.
 
-## 20. Tự kiểm tra kiến thức
+## 20. Knowledge self-check
 
-1. **Vì sao `pmd` không cần `version "..."` trong `plugins`?** Vì đây là core Gradle plugin; analyzer version nằm ở `pmd.toolVersion`.
-2. **Vì sao `com.github.spotbugs` cần version?** Nó là external Gradle plugin được resolve qua plugin repositories.
-3. **SpotBugs plugin 6.5.13 có nghĩa analyzer cũng là 6.5.13?** Không. Plugin và analyzer có vòng đời/versioning riêng.
-4. **PMD phân tích gì?** Java source/AST và rulesets, với type resolution theo cấu hình.
-5. **SpotBugs phân tích gì?** Compiled bytecode/classes và classpath, dùng bug detectors.
-6. **Tại sao `spotbugsMain` phụ thuộc compilation?** Vì nó cần `.class` làm input, không phân tích đơn thuần file `.java`.
-7. **`pmdMain` và `pmdTest` có tự dùng rules khác nhau không?** Thường cùng extension policy nếu chưa override; muốn khác phải cấu hình per-task.
-8. **Nếu custom PMD ruleset có nhưng vẫn thấy default warnings, kiểm tra gì?** `ruleSets` và `ruleSetFiles` có đang cộng thêm built-in category không?
-9. **PMD `rulesMinimumPriority=5` có “chỉ mức nghiêm trọng nhất” không?** Không; 1 là mức ưu tiên cao nhất, 5 nhận cả mức thấp.
-10. **SpotBugs `Confidence.DEFAULT` có tương đương PMD priority 5 không?** Không; hai tool có thang và cơ chế khác.
-11. **Có thể thêm Find Security Bugs bằng `plugins { id(...) }` không?** Theo plugin SpotBugs, detector mở rộng thường thêm qua `spotbugsPlugins` configuration.
-12. **Vì sao `check` cần gọi trong CI?** Vì nó gắn cả test và quality tasks theo lifecycle, còn `test` đơn thuần không đủ.
-13. **Bật HTML report làm build fail khi warning không?** Không trực tiếp; enforcement phụ thuộc severity/filter/`ignoreFailures`/tool task outcome.
-14. **Một SpotBugs filter có `<Class name="...">` mà không `<Bug>` có thể nguy hiểm ở đâu?** Nó có thể lọc mọi bug trong class, rộng hơn một finding.
-15. **Vì sao PMD có thể fail dù SpotBugs report không có finding?** Vì source rules của PMD và bytecode detectors của SpotBugs là hai bộ phân tích riêng.
-16. **Vì sao compilation thành công chưa chứng minh SpotBugs chạy?** Vì task SpotBugs có thể bị bỏ qua, không apply, skip hoặc fail ở analyzer runtime.
-17. **Khi có generated code, nên disable toàn bộ PMD không?** Không. Nên xác định source set/pattern và exclusion hẹp cho generated files.
-18. **Có thể tăng SpotBugs `maxHeapSize` để sửa PMD ruleSet XML error không?** Không. Đó là hai nguyên nhân độc lập.
-19. **Nếu CI PASS nhưng báo cáo cũ vẫn tồn tại, kết luận gì?** Chưa đủ bằng chứng analyzer đã chạy lượt hiện tại; kiểm tra task outcomes/timestamps.
-20. **Có nên đặt `ignoreFailures=true` vô thời hạn khi legacy có nhiều warnings?** Không. Cần baseline có thời hạn và kế hoạch giảm warnings.
+1. **Why does `pmd` not need `version "..."` in `plugins`?** Because it is a core Gradle plugin; the analyzer version is set in `pmd.toolVersion`.
+2. **Why does `com.github.spotbugs` need a version?** It is an external Gradle plugin resolved via plugin repositories.
+3. **Does SpotBugs plugin 6.5.13 mean the analyzer is also 6.5.13?** No. The plugin and analyzer have separate lifecycles and versioning.
+4. **What does PMD analyze?** Java sources/AST and rulesets, with type resolution as configured.
+5. **What does SpotBugs analyze?** Compiled bytecode/classes and classpath, using bug detectors.
+6. **Why does `spotbugsMain` depend on compilation?** Because it takes `.class` files as input rather than analyzing `.java` files alone.
+7. **Do `pmdMain` and `pmdTest` automatically use different rules?** Typically they share the extension policy unless overridden; per-task configuration is needed to differentiate them.
+8. **If a custom PMD ruleset is configured yet default warnings still appear, what should you check?** Check whether `ruleSets` and `ruleSetFiles` are inadvertently adding built-in categories.
+9. **Does PMD `rulesMinimumPriority=5` mean "only the most severe level"?** No; 1 is the highest priority, so 5 includes lower priorities too.
+10. **Is SpotBugs `Confidence.DEFAULT` equivalent to PMD priority 5?** No; the two tools use different scales and mechanisms.
+11. **Can Find Security Bugs be added via `plugins { id(...) }`?** In the SpotBugs plugin, external detectors are typically added through the `spotbugsPlugins` configuration.
+12. **Why should `check` be invoked in CI?** Because it binds both tests and quality tasks in the lifecycle, whereas `test` alone is insufficient.
+13. **Does enabling the HTML report fail the build on warnings?** Not directly; enforcement depends on severity/filters/`ignoreFailures`/task outcome.
+14. **What is risky about a SpotBugs filter with `<Class name="...">` and no `<Bug>`?** It can filter out every bug in that class, broader than a single finding.
+15. **Why can PMD fail even when the SpotBugs report has zero findings?** Because PMD's source rules and SpotBugs's bytecode detectors are separate analysis engines.
+16. **Why does successful compilation not prove SpotBugs ran?** Because SpotBugs tasks may be omitted, unapplied, skipped, or fail at analyzer runtime.
+17. **When generated code exists, should all of PMD be disabled?** No. Identify the source set/pattern and configure a narrow exclusion for generated files.
+18. **Can increasing SpotBugs `maxHeapSize` fix a PMD ruleset XML error?** No. Those are two unrelated causes.
+19. **If CI passes while an old report exists, what does that prove?** It is insufficient proof that the analyzer ran during the current pass; inspect task outcomes and timestamps.
+20. **Should `ignoreFailures=true` be left enabled indefinitely when legacy code has many warnings?** No. Establish a time-bound baseline and a plan to reduce warnings.
 
-## 21. Ghi nhớ
+## 21. Key takeaways
 
-- **PMD = Gradle core plugin `pmd`, phân tích source**, tạo `pmdMain`/`pmdTest`.
-- **SpotBugs = external plugin `com.github.spotbugs`, phân tích compiled bytecode**, tạo `spotbugsMain`/`spotbugsTest`.
-- **Plugin version và analyzer toolVersion khác nhau**; phải pin và kiểm compatibility đúng.
-- **PMD ruleset XML và SpotBugs FindBugsFilter XML là hai định dạng khác**.
-- **PMD priority 1 là cao nhất; SpotBugs confidence/effort là thang riêng**.
-- **`check`** là lifecycle gate phù hợp khi dùng cả hai, còn `test` chỉ chạy tests.
-- **Reports và enforcement là hai việc khác nhau**; đừng dùng `ignoreFailures=true` làm giải pháp mặc định.
-- **SpotBugs có thể phát hiện nullness/resource/concurrency patterns từ bytecode mà PMD ruleset source không báo**, và ngược lại PMD bắt các vấn đề source/style/logic patterns khác.
-- **CI phải archive reports và kiểm tasks thực thi**, đồng thời có quy trình triage/suppression hẹp.
-- **Convention plugins** giúp quản trị policies thống nhất trong monorepo.
+- **PMD = Gradle core plugin `pmd`, analyzes source**, creating `pmdMain`/`pmdTest`.
+- **SpotBugs = external plugin `com.github.spotbugs`, analyzes compiled bytecode**, creating `spotbugsMain`/`spotbugsTest`.
+- **Plugin version and analyzer `toolVersion` are distinct**; pin both and verify compatibility.
+- **PMD ruleset XML and SpotBugs `FindBugsFilter` XML are two different formats**.
+- **PMD priority 1 is highest; SpotBugs confidence/effort use a separate scale**.
+- **`check`** is the right lifecycle gate when using both, whereas `test` only runs tests.
+- **Reporting and enforcement are separate concerns**; do not leave `ignoreFailures=true` as the default.
+- **SpotBugs can catch nullness/resource/concurrency patterns from bytecode that a source PMD ruleset misses**, while PMD catches different source/style/logic patterns.
+- **CI must archive reports and verify task execution**, paired with narrow triage/suppression workflows.
+- **Convention plugins** help govern uniform policies in monorepos.
 
-## 22. Tài liệu chính thức
+## 22. Official documentation
 
-- [Gradle — The PMD Plugin](https://docs.gradle.org/current/userguide/pmd_plugin.html): core plugin, tasks `pmdMain`/`pmdTest`, PMD version, ruleSets, toolchains, threads.
+- [Gradle — The PMD Plugin](https://docs.gradle.org/current/userguide/pmd_plugin.html): core plugin, `pmdMain`/`pmdTest` tasks, PMD version, `ruleSets`, toolchains, threads.
 - [Gradle — PMD Task API](https://docs.gradle.org/current/dsl/org.gradle.api.plugins.quality.Pmd.html): `ruleSetFiles`, `maxFailures`, reports, classpath.
 - [Gradle — PMD Extension API](https://docs.gradle.org/current/dsl/org.gradle.api.plugins.quality.PmdExtension.html): `toolVersion`, `ignoreFailures`, `rulesMinimumPriority`.
 - [PMD — Making Rulesets](https://pmd.github.io/pmd/pmd_userdocs_making_rulesets.html): XML namespace, individual rules, bulk categories, excludes.
-- [PMD — Java Best Practices Rules](https://pmd.github.io/pmd/pmd_rules_java_bestpractices.html): `SystemPrintln`, rules priorities.
-- [Gradle Plugin Portal — SpotBugs 6.5.13](https://plugins.gradle.org/plugin/com.github.spotbugs/6.5.13): ID và version của external plugin.
-- [SpotBugs Gradle Plugin — README](https://github.com/spotbugs/spotbugs-gradle-plugin): extension, task reports, SpotBugs toolVersion, migration v6.
+- [PMD — Java Best Practices Rules](https://pmd.github.io/pmd/pmd_rules_java_bestpractices.html): `SystemPrintln`, rule priorities.
+- [Gradle Plugin Portal — SpotBugs 6.5.13](https://plugins.gradle.org/plugin/com.github.spotbugs/6.5.13): ID and version of the external plugin.
+- [SpotBugs Gradle Plugin — README](https://github.com/spotbugs/spotbugs-gradle-plugin): extension, task reports, SpotBugs `toolVersion`, v6 migration.
 - [SpotBugs — Gradle Integration](https://spotbugs.readthedocs.io/en/stable/gradle.html): `spotbugsMain`/`spotbugsTest`, `check`, compiled class inputs.
 - [SpotBugs — Filter Files](https://spotbugs.readthedocs.io/en/stable/filter.html): `FindBugsFilter`, `Match`, `Bug`, `Class`, scope.
 - [SpotBugs — Introduction](https://spotbugs.readthedocs.io/en/stable/introduction.html): bytecode analyzer, requirements, bug patterns.
-- [Gradle — Toolchains](https://docs.gradle.org/current/userguide/toolchains.html) và [Gradle — Java Testing](https://docs.gradle.org/current/userguide/java_testing.html): Java 17 compiler/test setup.
+- [Gradle — Toolchains](https://docs.gradle.org/current/userguide/toolchains.html) and [Gradle — Java Testing](https://docs.gradle.org/current/userguide/java_testing.html): Java 17 compiler/test setup.
 - [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `configureEach`, `tasks.named`.

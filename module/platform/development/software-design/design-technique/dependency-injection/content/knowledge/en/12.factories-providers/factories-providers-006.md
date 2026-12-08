@@ -1,24 +1,24 @@
-# Lazy initialization và thời điểm lỗi được bộc lộ
+# Lazy Initialization and When Errors Surface
 
-## 1. Vì sao thời điểm tạo dependency ảnh hưởng đến độ tin cậy?
+## 1. Why Does Dependency Creation Timing Affect Reliability?
 
-Trong **Dependency Injection (DI)**, một lớp nhận những đối tượng cần dùng từ bên ngoài thay vì tự khởi tạo chúng. Đây là một cách thực hiện **Inversion of Control (IoC)**: composition root quyết định cách tạo, cấu hình và lắp ghép các đối tượng. **Constructor injection** khiến dependency bắt buộc hiện diện rõ trong chữ ký constructor, nhưng nó **không bắt buộc mọi dependency phải được khởi tạo ngay khi ứng dụng bắt đầu**.
+In **Dependency Injection (DI)**, a class receives the objects it needs from the outside instead of instantiating them itself. This is one way to implement **Inversion of Control (IoC)**: the composition root decides how to create, configure, and wire objects. **Constructor injection** makes mandatory dependencies visible in the constructor signature, yet it **does not require every dependency to be instantiated right when the application starts**.
 
-Ví dụ, `ReportService` cần một `ReportSource` để lấy dữ liệu báo cáo. Nếu composition root tạo `RemoteReportSource` ngay lúc khởi động, các lỗi trong quá trình tạo nguồn dữ liệu có cơ hội xuất hiện **trước khi ứng dụng nhận việc**. Nếu root truyền một **provider/factory** và chỉ tạo `RemoteReportSource` ở lần truy cập đầu tiên, lỗi tương tự có thể chỉ xuất hiện **khi một yêu cầu thật đi qua chức năng đó**.
+For example, `ReportService` needs a `ReportSource` to fetch report data. If the composition root creates `RemoteReportSource` at startup, errors during data-source creation have a chance to appear **before the application begins accepting work**. If the root passes a **provider/factory** and creates `RemoteReportSource` only on first access, the same error may appear only **when a real request hits that feature**.
 
-Khác biệt này được gọi là **eager initialization** (khởi tạo sớm) và **lazy initialization** (khởi tạo trì hoãn). Lazy là quyết định về *thời điểm khởi tạo*, còn DI là quyết định về *ai cung cấp phụ thuộc*. Chúng có thể phối hợp với nhau nhưng không đồng nghĩa.
+This distinction is called **eager initialization** vs. **lazy initialization**. Laziness is a decision about *when initialization occurs*, whereas DI is a decision about *who supplies the dependency*. They can work together, but they are not synonymous.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt khởi tạo eager, lazy một lần và tạo instance mới cho mỗi lần gọi provider.
-- Giải thích khi nào lỗi cấu hình/khởi tạo được bộc lộ ở startup, ở lần dùng đầu hoặc ở một request về sau.
-- Thiết kế factory/provider tường minh bằng Java thuần và giữ application service độc lập với chi tiết tạo dependency.
-- Kiểm thử số lần tạo, thời điểm lỗi, chính sách retry và thao tác `close()` của dependency được khởi tạo trễ.
-- Đánh giá các rủi ro về concurrency, scope, ownership và điều kiện sẵn sàng của ứng dụng trước khi mở rộng sang DI container.
+- Distinguish eager initialization, one-time lazy initialization, and creating a new instance per provider call.
+- Explain when configuration/initialization errors surface at startup, on first use, or during a later request.
+- Design explicit factories/providers in plain Java while keeping application services independent of dependency creation details.
+- Test creation counts, error timing, retry policies, and `close()` behavior of lazily initialized dependencies.
+- Assess concurrency, scope, ownership, and application readiness risks before moving to a DI container.
 
-## 2. Eager và lazy trong cùng một đồ thị phụ thuộc
+## 2. Eager and Lazy Within the Same Dependency Graph
 
-Giả sử đồ thị của ứng dụng cần một nguồn báo cáo:
+Suppose an application graph needs a report source:
 
 ```text
 ReportController
@@ -28,95 +28,95 @@ ReportController
        |
        v
    ReportSource <------- RemoteReportSource
-   (hợp đồng)            (adapter cụ thể)
+   (contract)            (concrete adapter)
 ```
 
-Hai cách lắp ghép đều có thể sử dụng constructor injection:
+Both wiring approaches can use constructor injection:
 
-**Eager:** composition root tạo `RemoteReportSource`, sau đó truyền instance đã tạo vào `ReportService`.
+**Eager:** the composition root creates `RemoteReportSource`, then passes the created instance into `ReportService`.
 
 ```java
-// Pseudocode: các type cụ thể chưa được khai báo ở đây.
+// Pseudocode: concrete types are not declared here.
 RemoteReportSource source = new RemoteReportSource(config);
 ReportService service = new ReportService(source);
 ```
 
-**Lazy:** composition root tạo một đối tượng trì hoãn hoặc provider. Service vẫn nhận `ReportSource`, nhưng implementation bên trong chỉ tạo adapter từ xa khi thật sự cần.
+**Lazy:** the composition root creates a deferring object or provider. The service still receives `ReportSource`, yet the internal implementation creates the remote adapter only when truly needed.
 
 ```java
-// Pseudocode: LazyReportSource đóng vai trò ReportSource.
+// Pseudocode: LazyReportSource acts as ReportSource.
 ReportSource source = new LazyReportSource(
         () -> new RemoteReportSource(config));
 ReportService service = new ReportService(source);
 ```
 
-Cả hai ví dụ đều chuyển quyền chọn implementation về **composition root**. Sự khác biệt là cách root **định thời điểm tạo** adapter tốn kém hoặc dễ gặp lỗi.
+Both examples shift implementation selection to the **composition root**. The difference is how the root **schedules the creation** of an expensive or failure-prone adapter.
 
-### 2.1. Dòng thời gian của lỗi
+### 2.1. Timeline of Errors
 
 ```text
 EAGER
   startup ---- create source ---- READY ---- request ---- use source
                   |
-                  +-- lỗi khởi tạo: có thể chặn READY
+                  +-- creation error: can block READY
 
 LAZY
   startup ---- create provider ---- READY ---- request ---- first get()
                                             |
-                                            +-- lỗi khởi tạo: request gặp lỗi
+                                            +-- creation error: request fails
 
-LAZY ĐƯỢC WARM-UP
+WARMED-UP LAZY
   startup ---- create provider ---- warmUp() ---- READY ---- request
                                       |
-                                      +-- lỗi warm-up: có thể chặn READY
+                                      +-- warm-up error: can block READY
 ```
 
-**Điểm mấu chốt:** lazy có thể **dời thời điểm bộc lộ lỗi**, chứ không loại bỏ lỗi. Một ứng dụng có thể khởi động thành công, báo sẵn sàng, nhưng chức năng ít được gọi lại hỏng ở lần sử dụng đầu vì token sai, DNS không truy cập được hoặc thiếu cấu hình.
+**Core point:** laziness can **shift when an error surfaces**, not eliminate the error. An application can start successfully, report itself ready, and yet fail on a rarely called feature's first invocation due to a bad token, unreachable DNS, or missing configuration.
 
-Ngược lại, eager cũng **không bảo đảm mọi lỗi sẽ được tìm thấy ở startup**. Constructor có thể không kiểm tra kết nối thực, credential có thể hết hạn sau đó, và mọi lời gọi mạng vẫn có thể thất bại trong lúc phục vụ. Muốn phát hiện vấn đề trước READY phải có **readiness check thực sự kiểm chứng điều kiện quan trọng**, không chỉ dựa vào việc gọi `new`.
+Conversely, eager initialization **does not guarantee all errors will be caught at startup**. A constructor may not test the actual connection, credentials may expire later, and any network call can still fail while serving traffic. Catching issues before READY requires an **actual readiness check that verifies critical conditions**, not just calling `new`.
 
-## 3. Phân biệt thời điểm tạo, số lượng instance và phạm vi dùng chung
+## 3. Distinguishing Creation Timing, Instance Count, and Sharing Scope
 
-Ba thuộc tính dễ bị nhập nhằng:
+Three properties are easily conflated:
 
-| Câu hỏi | Ví dụ quyết định |
+| Question | Example decision |
 | --- | --- |
-| **Tạo lúc nào?** | Khi bootstrap, ở lần truy cập đầu tiên, hoặc mỗi khi request bắt đầu. |
-| **Tạo bao nhiêu instance?** | Một instance được cache, một instance mỗi lần gọi, hoặc một instance theo mỗi scope. |
-| **Instance sống trong bao lâu?** | Suốt ứng dụng, trong một request/task hoặc tới khi phiên kết thúc. |
+| **Created when?** | At bootstrap, on first access, or whenever a request starts. |
+| **How many instances?** | One cached instance, one instance per call, or one instance per scope. |
+| **How long does it live?** | Application lifetime, within one request/task, or until a session ends. |
 
-`Supplier<T>` trong Java đơn thuần là hợp đồng **trả về một giá trị khi gọi `get()`**. Nó không tự cam kết lazy singleton, không tự cache và không tự close tài nguyên.
+`Supplier<T>` in Java is simply a contract that **returns a value when `get()` is called**. It does not inherently promise a lazy singleton, caching, or automatic resource closing.
 
 ```java
-// Chỉ mang ý nghĩa tạo mới mỗi lần get() được gọi:
+// Means only creating a new instance each time get() is called:
 java.util.function.Supplier<Worker> factory = Worker::new;
 
-// Chỉ mang ý nghĩa luôn trả về một instance đã có:
+// Means only always returning an existing instance:
 Worker shared = new Worker();
 java.util.function.Supplier<Worker> provider = () -> shared;
 ```
 
-Đoạn trên chỉ minh họa semantics; `Worker` là lớp giả định. Để có **lazy một lần**, phải thiết kế thêm cơ chế lưu instance và chính sách đồng thời. Một container có thể cung cấp những scope tương tự, nhưng ý nghĩa chính xác của `Provider.get()`, `@Lazy`, singleton và prototype phụ thuộc framework/cấu hình cụ thể.
+The snippet above only illustrates semantics; `Worker` is a hypothetical class. To achieve **one-time lazy initialization**, you must design an instance-caching mechanism and concurrency policy on top. A container can offer similar scopes, yet the exact meaning of `Provider.get()`, `@Lazy`, singleton, and prototype depends on the specific framework and configuration.
 
-### 3.1. Bảng so sánh
+### 3.1. Comparison Table
 
-| Cách tạo | Thời điểm thực hiện công việc khởi tạo | Số lần tạo thường gặp | Nơi lỗi constructor xuất hiện |
+| Creation approach | When initialization work runs | Typical creation count | Where constructor errors appear |
 | --- | --- | --- | --- |
-| Eager ở composition root | Trước khi ứng dụng sẵn sàng. | Một lần cho instance root tạo, hoặc theo cấu hình. | Khi bootstrap. |
-| Lazy cache một instance | Lần truy cập đầu tiên cần giá trị. | Một lần nếu thành công và có cache. | Lần truy cập đầu tiên. |
-| Factory tạo mới | Mỗi lần factory được gọi. | Mỗi lần gọi, trừ khi factory tự quản lý cache. | Bất kỳ lần gọi nào. |
-| Request-scoped provider | Lúc cần trong request, có thể tái sử dụng trong cùng request. | Một instance cho từng request nếu contract quy định. | Trong request nơi nó được tạo. |
-| Lazy được warm-up trước READY | Khi gọi warm-up trong bootstrap. | Thường một lần nếu cache thành công. | Khi warm-up, trước READY. |
+| Eager at composition root | Before the application is ready. | Once for root-created instances, or per configuration. | At bootstrap. |
+| Lazy cached single instance | First access needing the value. | Once if successful and cached. | On first access. |
+| Fresh-creating factory | Each time the factory is called. | Every call, unless the factory manages its own cache. | On any call. |
+| Request-scoped provider | When needed during a request, reusable within the same request. | One instance per request if the contract specifies it. | Inside the request where it is created. |
+| Warmed-up lazy before READY | When `warmUp` runs during bootstrap. | Typically once if caching succeeds. | During warm-up, before READY. |
 
-Tạo *mỗi lần gọi* chưa chắc là request scope; một request có thể gọi provider nhiều lần. Nếu muốn cùng request sử dụng cùng instance, cơ chế caching phải gắn với danh tính và vòng đời của request đó.
+Creating *per call* is not necessarily request scope; one request can call a provider multiple times. If you want the same request to share the same instance, caching must be bound to that request's identity and lifecycle.
 
-## 4. Ví dụ chạy được: factory, lazy decorator và Service giữ nguyên constructor
+## 4. Runnable Example: Factory, Lazy Decorator, and Service Keeping Its Constructor Unchanged
 
-Ta xây một chương trình không cần DI container. `ReportService` luôn nhận `ReportSource` qua constructor. Composition root sẽ thử cả eager và lazy bằng adapter theo dõi sự kiện.
+We build a program without a DI container. `ReportService` always receives `ReportSource` via constructor. The composition root tests both eager and lazy modes using an event-tracking adapter.
 
-Để tập trung vào thời điểm tạo, `TrackedReportSource` chỉ giả lập việc mở nguồn dữ liệu. Nó không thực hiện HTTP hoặc database thật. Một `LazyReportSource` **triển khai cùng hợp đồng nghiệp vụ**, giữ factory và khởi tạo adapter vào lần `load` đầu tiên.
+To focus on creation timing, `TrackedReportSource` only simulates opening a data source. It does not perform real HTTP or database work. A `LazyReportSource` **implements the same business contract**, holds a factory, and initializes the adapter on the first `load` call.
 
-Đặt mã sau trong `LazyInitializationDemo.java`:
+Put the following code in `LazyInitializationDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -124,12 +124,12 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.Supplier;
 
-// Hợp đồng mà service sử dụng.
+// Contract used by the service.
 interface ReportSource {
     String load(String reportId);
 }
 
-// Adapter mô phỏng tài nguyên tốn kém, có thể đóng.
+// Adapter simulating an expensive, closeable resource.
 final class TrackedReportSource implements ReportSource, AutoCloseable {
     private final List<String> events;
     private boolean closed;
@@ -140,8 +140,8 @@ final class TrackedReportSource implements ReportSource, AutoCloseable {
 
         if (failToCreate) {
             events.add("source:failed");
-            // Ví dụ giả định chưa cấp phát tài nguyên trước khi ném lỗi.
-            throw new IllegalStateException("Không khởi tạo được source");
+            // Example assumes no resource was allocated before throwing.
+            throw new IllegalStateException("Unable to initialize source");
         }
 
         events.add("source:ready");
@@ -150,7 +150,7 @@ final class TrackedReportSource implements ReportSource, AutoCloseable {
     @Override
     public String load(String reportId) {
         if (closed) {
-            throw new IllegalStateException("Source đã đóng");
+            throw new IllegalStateException("Source already closed");
         }
         events.add("source:load:" + reportId);
         return "data:" + reportId;
@@ -165,8 +165,8 @@ final class TrackedReportSource implements ReportSource, AutoCloseable {
     }
 }
 
-// Một lazy decorator: tạo và cache source khi được sử dụng lần đầu.
-// Mã này dành cho ví dụ chạy TUẦN TỰ, chưa thread-safe.
+// A lazy decorator: creates and caches the source on first use.
+// This code is for SEQUENTIAL demo execution, not thread-safe.
 final class LazyReportSource implements ReportSource, AutoCloseable {
     private final Supplier<TrackedReportSource> factory;
     private TrackedReportSource instance;
@@ -178,16 +178,16 @@ final class LazyReportSource implements ReportSource, AutoCloseable {
 
     private TrackedReportSource getOrCreate() {
         if (closed) {
-            throw new IllegalStateException("Lazy source đã đóng");
+            throw new IllegalStateException("Lazy source already closed");
         }
         if (instance == null) {
             instance = Objects.requireNonNull(
-                    factory.get(), "Factory trả về null");
+                    factory.get(), "Factory returned null");
         }
         return instance;
     }
 
-    // Có thể dùng khi cần kiểm tra sẵn sàng trước khi phục vụ.
+    // Can be used when readiness must be verified before serving traffic.
     void warmUp() {
         getOrCreate();
     }
@@ -209,7 +209,7 @@ final class LazyReportSource implements ReportSource, AutoCloseable {
     }
 }
 
-// Không biết dependency được tạo eager hay lazy.
+// Unaware of whether the dependency was created eagerly or lazily.
 final class ReportService {
     private final ReportSource source;
 
@@ -219,7 +219,7 @@ final class ReportService {
 
     String export(String reportId) {
         if (reportId == null || reportId.trim().isEmpty()) {
-            throw new IllegalArgumentException("Mã báo cáo không hợp lệ");
+            throw new IllegalArgumentException("Invalid report ID");
         }
         return "EXPORT[" + source.load(reportId) + "]";
     }
@@ -229,7 +229,7 @@ public class LazyInitializationDemo {
     public static void main(String[] args) {
         List<String> eagerEvents = new ArrayList<>();
 
-        // EAGER: adapter được tạo trước khi công bố app sẵn sàng.
+        // EAGER: adapter is created before announcing app ready.
         try (TrackedReportSource source =
                      new TrackedReportSource(eagerEvents, false)) {
             ReportService service = new ReportService(source);
@@ -240,7 +240,7 @@ public class LazyInitializationDemo {
 
         List<String> lazyEvents = new ArrayList<>();
 
-        // LAZY: tạo wrapper trước, adapter thật chưa được tạo.
+        // LAZY: wrapper created first; real adapter not created yet.
         try (LazyReportSource source = new LazyReportSource(
                 () -> new TrackedReportSource(lazyEvents, false))) {
             ReportService service = new ReportService(source);
@@ -253,53 +253,53 @@ public class LazyInitializationDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac LazyInitializationDemo.java
 java LazyInitializationDemo
 ```
 
-Kết quả dự kiến (thứ tự sự kiện là phần cần quan sát):
+Expected output (the event sequence is what to observe):
 
 ```text
 EAGER = [source:create, source:ready, app:ready, source:load:E1, EXPORT[data:E1], source:close]
 LAZY  = [app:ready, source:create, source:ready, source:load:L1, EXPORT[data:L1], source:load:L2, EXPORT[data:L2], source:close]
 ```
 
-### 4.1. Những gì ví dụ chứng minh
+### 4.1. What the Example Proves
 
-- Với **eager**, `source:create` xuất hiện trước `app:ready`; lỗi phát sinh trong constructor của source sẽ ngăn đi đến bước READY của ví dụ.
-- Với **lazy**, `app:ready` xuất hiện trước `source:create`. Khi chỉ tạo `LazyReportSource`, source thật chưa được tạo.
-- Hai lần `export` trong nhánh lazy chỉ xuất hiện **một** sự kiện `source:create`. `LazyReportSource` cache instance sau lần khởi tạo thành công.
-- `ReportService` không thay đổi; dependency của nó vẫn là `ReportSource`. Cách khởi tạo được quyết định ở **composition root**, đúng tinh thần DI/IoC.
-- `LazyReportSource` là chủ sở hữu của adapter do factory tạo; khi wrapper được đóng, adapter được đóng nếu nó đã được tạo. Nhánh eager lại do root sở hữu trực tiếp thông qua `try-with-resources`.
+- With **eager**, `source:create` appears before `app:ready`; an error thrown in the source's constructor prevents reaching the example's READY step.
+- With **lazy**, `app:ready` appears before `source:create`. Merely creating `LazyReportSource` does not create the real source yet.
+- Two `export` calls in the lazy branch produce only **one** `source:create` event. `LazyReportSource` caches the instance after successful initialization.
+- `ReportService` does not change; its dependency remains `ReportSource`. Initialization style is decided at the **composition root**, true to DI/IoC.
+- `LazyReportSource` owns the adapter created by the factory; when the wrapper closes, the adapter closes if it was created. The eager branch is owned directly by the root via `try-with-resources`.
 
-**Giới hạn:** đoạn `getOrCreate` và `close` dùng trường mutable mà không đồng bộ; ví dụ chỉ an toàn khi thao tác **tuần tự**. Không được inject nguyên implementation này làm singleton phục vụ request đồng thời trong web server.
+**Limitation:** `getOrCreate` and `close` mutate fields without synchronization; the example is safe only for **sequential** execution. Do not inject this implementation as-is as a singleton serving concurrent requests in a web server.
 
-### 4.2. Lazy không đồng nghĩa với chuyển quyền tạo vào service
+### 4.2. Lazy Does Not Mean Moving Creation Control Into the Service
 
-Một anti-pattern là để `ReportService` tự chọn adapter cụ thể:
+One anti-pattern is letting `ReportService` pick the concrete adapter itself:
 
 ```java
-// Mã minh họa cần tránh nếu muốn giữ DI tường minh:
+// Illustrative code to avoid if you want explicit DI:
 final class HiddenCreationReportService {
     private ReportSource source;
 
     String export(String id) {
         if (source == null) {
-            source = new RemoteReportSource(); // Chi tiết hạ tầng nằm trong service.
+            source = new RemoteReportSource(); // Infrastructure detail inside service.
         }
         return source.load(id);
     }
 }
 ```
 
-`RemoteReportSource` ở đây là lớp giả định. Dù việc tạo diễn ra trễ, `HiddenCreationReportService` vẫn chịu trách nhiệm chọn implementation và quản lý khởi tạo. **Lazy initialization không tự tạo ra DI.** Chuyển lựa chọn về composition root, inject factory hoặc wrapper phù hợp rồi quản lý ownership rõ ràng.
+`RemoteReportSource` here is a hypothetical class. Even though creation is deferred, `HiddenCreationReportService` still bears responsibility for choosing the implementation and managing initialization. **Lazy initialization does not by itself create DI.** Move the choice back to the composition root, inject an appropriate factory or wrapper, and manage ownership explicitly.
 
-## 5. Kiểm thử thời điểm lỗi: startup và lần sử dụng đầu
+## 5. Testing Error Timing: Startup vs. First Use
 
-Điểm khác biệt quan trọng nhất không phải số dòng code mà là **vị trí xuất hiện lỗi quan sát được**. Lưu bài kiểm thử Java thuần sau vào `LazyInitializationTest.java`, cùng thư mục với file demo.
+The most important difference is not line count, but **where the observable error surfaces**. Save the following plain Java test into `LazyInitializationTest.java`, in the same directory as the demo file.
 
 ```java
 import java.util.ArrayList;
@@ -323,7 +323,7 @@ public class LazyInitializationTest {
     }
 
     public static void main(String[] args) {
-        // EAGER: lỗi khởi tạo xảy ra ngay ở bootstrap.
+        // EAGER: initialization error occurs right at bootstrap.
         List<String> eagerFailed = new ArrayList<>();
         boolean startupRejected = false;
         try {
@@ -331,10 +331,10 @@ public class LazyInitializationTest {
         } catch (IllegalStateException expected) {
             startupRejected = true;
         }
-        check(startupRejected, "Eager phải báo lỗi khi tạo source");
+        check(startupRejected, "Eager must fail when creating source");
         assertEvents(eagerFailed, "source:create", "source:failed");
 
-        // LAZY: wrapper tạo thành công, lỗi xuất hiện khi dùng.
+        // LAZY: wrapper constructs successfully, error appears on use.
         List<String> lazyFailed = new ArrayList<>();
         boolean firstUseRejected = false;
         try (LazyReportSource lazy = new LazyReportSource(
@@ -347,29 +347,29 @@ public class LazyInitializationTest {
                 firstUseRejected = true;
             }
         }
-        check(firstUseRejected, "Lazy phải báo lỗi ở lần dùng đầu");
+        check(firstUseRejected, "Lazy must fail on first use");
         assertEvents(lazyFailed,
                 "app:ready", "source:create", "source:failed");
 
-        // LAZY: nếu không dùng, source thật không bị tạo hay đóng.
+        // LAZY: if unused, real source is neither created nor closed.
         List<String> unused = new ArrayList<>();
         try (LazyReportSource lazy = new LazyReportSource(
                 () -> new TrackedReportSource(unused, false))) {
-            check(unused.isEmpty(), "Tạo wrapper đã khởi tạo source");
+            check(unused.isEmpty(), "Creating wrapper must not initialize source");
         }
-        check(unused.isEmpty(), "Không sử dụng nhưng vẫn tạo source");
+        check(unused.isEmpty(), "Unused wrapper must not create source");
 
-        // LAZY: lần dùng thứ hai tái sử dụng instance thành công.
+        // LAZY: second use reuses the successful instance.
         List<String> used = new ArrayList<>();
         LazyReportSource lazy = new LazyReportSource(
                 () -> new TrackedReportSource(used, false));
         ReportService service = new ReportService(lazy);
         check("EXPORT[data:A]".equals(service.export("A")),
-                "Sai kết quả A");
+                "Wrong result A");
         check("EXPORT[data:B]".equals(service.export("B")),
-                "Sai kết quả B");
+                "Wrong result B");
         lazy.close();
-        lazy.close(); // Không đóng adapter lần thứ hai.
+        lazy.close(); // Must not close adapter a second time.
         assertEvents(used,
                 "source:create", "source:ready",
                 "source:load:A", "source:load:B",
@@ -381,9 +381,9 @@ public class LazyInitializationTest {
         } catch (IllegalStateException expected) {
             rejectedAfterClose = true;
         }
-        check(rejectedAfterClose, "Source đã đóng vẫn được sử dụng");
+        check(rejectedAfterClose, "Closed source must reject usage");
 
-        // Khi warmUp chủ động kiểm tra, lỗi sẽ bộc lộ sớm.
+        // When warmUp actively checks, error surfaces early.
         List<String> warmupFailed = new ArrayList<>();
         boolean warmupRejected = false;
         try (LazyReportSource warmup = new LazyReportSource(
@@ -392,7 +392,7 @@ public class LazyInitializationTest {
         } catch (IllegalStateException expected) {
             warmupRejected = true;
         }
-        check(warmupRejected, "Warm-up không báo lỗi");
+        check(warmupRejected, "Warm-up failed to report error");
         assertEvents(warmupFailed, "source:create", "source:failed");
 
         System.out.println("PASS");
@@ -400,126 +400,126 @@ public class LazyInitializationTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac LazyInitializationDemo.java LazyInitializationTest.java
 java LazyInitializationTest
 ```
 
-Kết quả mong đợi: `PASS`.
+Expected output: `PASS`.
 
-Các phép kiểm thử xác minh:
+The tests verify:
 
-1. **Eager lỗi ở bước tạo** và không có sự kiện `app:ready`.
-2. **Lazy có thể công bố READY trước** khi source gặp lỗi ở lần truy cập đầu.
-3. Không sử dụng thì **không khởi tạo** source, cũng không gọi `close` trên instance chưa tồn tại.
-4. Hai lần dùng thành công chia sẻ **một** source; wrapper đóng source đúng một lần theo hợp đồng của ví dụ.
-5. Cố dùng sau khi đóng phải bị từ chối.
-6. Gọi `warmUp` khiến lỗi tạo source xuất hiện **ở bước chủ động kiểm tra**, trước khi công bố READY nếu composition root sắp xếp như vậy.
+1. **Eager fails at creation** and emits no `app:ready` event.
+2. **Lazy can announce READY first** before the source fails on first access.
+3. If unused, **it does not initialize** the source, nor call `close` on a nonexistent instance.
+4. Two successful uses share **one** source; the wrapper closes the source exactly once per the example's contract.
+5. Attempting to use it after closing must be rejected.
+6. Calling `warmUp` makes the source creation error appear **during the proactive check**, before announcing READY if the composition root orders it that way.
 
-Test này kiểm tra **nghĩa của lazy và thời điểm lỗi trong mô hình đơn luồng**. Nó không chứng minh adapter từ xa thật kết nối được, không chứng minh thread safety hay tính đúng đắn của hệ thống khi lỗi kết nối xảy ra sau lúc READY.
+This test verifies **lazy semantics and error timing in a single-threaded model**. It does not prove a real remote adapter can connect, nor does it prove thread safety or system correctness when connection errors happen after READY.
 
-## 6. Lỗi khởi tạo khác lỗi khi sử dụng
+## 6. Initialization Errors Differ from Usage-Time Errors
 
-Cần phân biệt ít nhất ba nhóm lỗi:
+At least three error categories should be distinguished:
 
-| Nhóm lỗi | Ví dụ | Eager/Lazy tác động thế nào? |
+| Error category | Example | How does Eager/Lazy affect it? |
 | --- | --- | --- |
-| **Lỗi cấu hình/khởi tạo** | Thiếu credential, URI sai cú pháp, constructor ném exception. | Eager có thể phát hiện tại startup; lazy trì hoãn đến khi factory được gọi. |
-| **Lỗi kiểm tra sẵn sàng** | Không lấy được kết nối thử, không đọc được secret từ hệ thống cấu hình. | Chỉ phát hiện nếu startup/warm-up thật sự kiểm tra điều kiện này. |
-| **Lỗi khi sử dụng** | Mất mạng, timeout, credential hết hạn sau nhiều giờ, dữ liệu sai. | Có thể xảy ra ở bất kỳ lần gọi nào, kể cả đã khởi tạo eager và health check thành công. |
+| **Configuration/initialization error** | Missing credentials, malformed URI, constructor throws exception. | Eager can detect at startup; lazy defers until the factory is invoked. |
+| **Readiness check error** | Cannot obtain a test connection, cannot read secret from config system. | Detected only if startup/warm-up actually checks that condition. |
+| **Usage-time error** | Network drop, timeout, credentials expiring hours later, invalid data. | Can happen on any call, even after eager initialization and a passing health check. |
 
-Một lỗi khi tạo đối tượng cũng có thể bị trì hoãn thêm bởi thiết kế của adapter. Ví dụ, constructor HTTP client chỉ lưu URL, còn DNS lookup nằm ở lần `send` đầu tiên. Dù object graph được tạo eager, lỗi kết nối vẫn có thể xuất hiện sau READY.
+An object-creation error can also be deferred further by the adapter's own design. For instance, an HTTP client constructor might merely store the URL, while DNS lookup happens on the first `send`. Even if the object graph is created eagerly, connection errors may still surface after READY.
 
-### 6.1. Fail-fast và trải nghiệm người dùng
+### 6.1. Fail-Fast and User Experience
 
-Với dependency **bắt buộc cho đường xử lý cốt lõi**, trì hoãn lỗi đến request đầu tiên có thể dẫn tới trải nghiệm không ổn định: ứng dụng khởi động báo thành công, nhưng request thực tế thất bại. Eager initialization hoặc một **readiness check** có thể phù hợp nếu kiểm tra đủ đáng tin cậy và chi phí chấp nhận được.
+For dependencies **mandatory on the core execution path**, deferring errors until the first request can create an unstable experience: the app starts and reports healthy, yet real requests fail. Eager initialization or a **readiness check** can be appropriate if the check is reliable enough and its cost is acceptable.
 
-Với tính năng **ít sử dụng, tùy chọn hoặc tốn tài nguyên**, lazy có thể giảm thời gian khởi động và tránh tạo những đối tượng không dùng đến. Tuy nhiên, cần chấp nhận rằng request đầu tiên có thể chịu chi phí khởi tạo và gặp lỗi ở đó. Hệ thống phải có timeout, quan sát lỗi và xử lý tình huống này phù hợp.
+For features that are **rarely used, optional, or resource-heavy**, laziness can reduce startup time and avoid creating unused objects. However, you must accept that the first request may pay initialization latency and encounter an error there. The system must have timeouts, error observability, and appropriate handling for that case.
 
-Không có quy tắc “eager luôn tốt hơn” hoặc “lazy luôn tối ưu hơn”. Quyết định phụ thuộc **mức độ quan trọng của dependency**, **chi phí tạo**, **khả năng sẵn sàng khi khởi động** và **điểm chấp nhận bộc lộ lỗi**.
+There is no rule that "eager is always better" or "lazy is always optimal". The decision depends on **dependency criticality**, **creation cost**, **availability at startup**, and **acceptable failure-surfacing point**.
 
-### 6.2. Warm-up là một quyết định cấu hình
+### 6.2. Warm-Up Is a Configuration Decision
 
-Nếu có `LazyReportSource.warmUp()`, composition root có thể chủ động gọi:
+If `LazyReportSource.warmUp()` exists, the composition root can invoke it proactively:
 
 ```java
-// Minh họa bootstrap; thông tin source và service được tạo như ở ví dụ.
+// Bootstrap illustration; source and service are created as in the example.
 LazyReportSource source = new LazyReportSource(
         () -> new TrackedReportSource(events, false));
 
-source.warmUp();         // Lỗi khởi tạo sẽ xuất hiện tại đây.
+source.warmUp();         // Creation errors will surface here.
 events.add("app:ready");
 ReportService service = new ReportService(source);
 ```
 
-Khi warm-up tạo source thành công, lần sử dụng sau dùng lại instance cache. Với cấu hình đó, **các lỗi tạo source mà warm-up kiểm tra được** xuất hiện trước READY. Bù lại, ứng dụng phải trả chi phí khởi tạo tại startup, nên mất lợi ích trì hoãn phần đó. Những lỗi xảy ra trong lúc dùng sau này vẫn có thể phát sinh.
+When warm-up creates the source successfully, subsequent uses reuse the cached instance. With that configuration, **source creation errors detectable by warm-up** surface before READY. In exchange, the app pays the initialization cost at startup, losing that portion of deferral benefit. Failures occurring during later usage can still arise.
 
-## 7. Nếu lần khởi tạo lazy thất bại, có thử lại không?
+## 7. If Lazy Initialization Fails, Should It Retry?
 
-`LazyReportSource` ở mục 4 **chỉ gán `instance` sau khi `factory.get()` thành công**. Khi factory ném exception, `instance` còn `null`; lần truy cập kế tiếp sẽ thử tạo lại.
+`LazyReportSource` in section 4 **assigns `instance` only after `factory.get()` succeeds**. When the factory throws an exception, `instance` remains `null`; the next access will try creating again.
 
-Đó là một **chính sách retry ngầm** của ví dụ, không phải đặc tính bắt buộc của lazy initialization. Một implementation khác có thể nhớ cả lỗi đầu tiên rồi ném lại cho mọi lần gọi sau.
+That is an **implicit retry policy** of the example, not a mandatory property of lazy initialization. Another implementation might cache the first error and rethrow it on every subsequent call.
 
-| Chính sách khi tạo lỗi | Hành vi | Rủi ro/cân nhắc |
+| Policy on creation error | Behavior | Risks/considerations |
 | --- | --- | --- |
-| **Retry ở lần `get` sau** | Mỗi lần gọi có thể thử khởi tạo lại. | Có thể gây bão kết nối, tạo tài nguyên lặp và che lỗi cấu hình không thể hồi phục. |
-| **Cache lỗi** | Lỗi lần đầu được lưu; các lần sau báo lại. | Một lỗi tạm thời khiến thành phần không thể phục hồi nếu không có reset/restart. |
-| **Retry có kiểm soát** | Áp dụng backoff, giới hạn lần thử, timeout hoặc circuit breaker. | Cần state machine rõ ràng, observability, quy tắc concurrency và shutdown. |
-| **Fail-fast ở startup** | Gọi warm-up/validation bắt buộc trước READY. | Có thể làm khởi động chậm hoặc chặn startup khi hệ thống tùy chọn đang lỗi. |
+| **Retry on next `get`** | Every call may retry initialization. | Can cause connection storms, repeated resource creation, and mask unrecoverable config errors. |
+| **Cache the error** | First error is saved; subsequent calls rethrow it. | A transient glitch renders the component unrecoverable without reset/restart. |
+| **Controlled retry** | Applies backoff, retry limits, timeout, or circuit breaker. | Needs an explicit state machine, observability, concurrency, and shutdown rules. |
+| **Fail-fast at startup** | Calls mandatory warm-up/validation before READY. | May slow startup or block startup when an optional system is down. |
 
-Hãy lựa chọn chính sách một cách **tường minh**. Nếu một factory thất bại **sau khi đã mở tài nguyên một phần**, chính factory/adapter phải dọn phần đã tạo trước khi ném lỗi. Wrapper lazy không thể đóng một instance mà nó chưa nhận được.
+Choose the policy **explicitly**. If a factory fails **after partially opening resources**, the factory/adapter itself must clean up what it opened before throwing. A lazy wrapper cannot close an instance it never received.
 
-Ví dụ, khi tạo kết nối gồm hai bước “mở socket → xác thực”, lỗi xác thực phải đóng socket vừa mở. Không nên giả định rằng `try-with-resources` bên ngoài `new RemoteClient(...)` sẽ đóng được một đối tượng mà constructor chưa trả về.
+For instance, when creating a connection involves two steps ("open socket → authenticate"), an authentication error must close the opened socket. Never assume an outer `try-with-resources` around `new RemoteClient(...)` will close an object whose constructor never returned.
 
-**Kiểm thử cần có:** dùng một factory được điều khiển bởi biến đếm hoặc fake, khiến lần đầu lỗi, lần thứ hai thành công; xác minh số lần gọi đúng với chính sách đã chọn. Nếu chọn cache lỗi, kiểm tra factory không bị gọi lại. Với retry có backoff, nên kiểm tra lịch trình bằng clock/scheduler có thể điều khiển, tránh test phụ thuộc vào ngủ chờ thật.
+**Required test:** use a counter-driven or fake factory that fails on the first call and succeeds on the second; verify call counts match the chosen policy. If you choose error caching, verify the factory is not called again. For retry with backoff, test schedules with a controllable clock/scheduler rather than sleeping for real.
 
-## 8. Concurrent first use: nhiều luồng cùng đòi tạo dependency
+## 8. Concurrent First Use: Multiple Threads Triggering Dependency Creation
 
-Trong ứng dụng web, hai request có thể cùng sử dụng một lazy singleton lần đầu. Nếu chỉ kiểm tra `if (instance == null)` mà không đồng bộ, **cả hai thread có thể cùng tạo instance** hoặc nhìn thấy object chưa được công bố an toàn. Điều này vi phạm mục tiêu tạo một lần, có thể rò rỉ tài nguyên và gây lỗi khó tái hiện.
+In a web application, two requests may hit a lazy singleton for the first time simultaneously. Checking `if (instance == null)` without synchronization lets **both threads create an instance** or observe an unsafely published object. This violates the create-once goal, can leak resources, and produces hard-to-reproduce bugs.
 
-Một hướng thực hiện tạo một lần an toàn về **việc khởi tạo** trong Java là:
+One way to implement safe one-time **initialization** in Java is:
 
 ```java
-// Minh họa một phần cơ chế cache; giả sử T và factory đã được khai báo.
+// Partial caching illustration; assumes T and factory are declared.
 private T instance;
 private final java.util.function.Supplier<T> factory;
 
 synchronized T getOrCreate() {
     if (instance == null) {
         instance = java.util.Objects.requireNonNull(
-                factory.get(), "factory trả về null");
+                factory.get(), "factory returned null");
     }
     return instance;
 }
 ```
 
-Đây là **pseudocode đặt trong một lớp generic**, chưa phải file độc lập. `synchronized` đảm bảo những thread gọi cùng method không đồng thời chạy khởi tạo qua đường này, và đảm bảo công bố instance thông qua khóa tương ứng. Tuy nhiên:
+This is **pseudocode inside a generic class**, not a standalone file. `synchronized` ensures threads calling the same method do not run initialization concurrently along this path, and safely publishes the instance under that lock. However:
 
-- **Không tự bảo đảm thread safety của chính `T`**: mọi lời gọi nghiệp vụ trên instance dùng chung vẫn phải tuân theo contract concurrency của `T`.
-- **Không xử lý đầy đủ vòng đời `close()`**: nếu một thread vừa lấy instance rồi dùng, thread khác đóng ngay có thể làm lời gọi đang chạy thất bại.
-- **Không xử lý dependency cycle hoặc factory gọi ngược provider**: một cơ chế lazy có thể phải phát hiện tái nhập và báo lỗi thay vì lặp tạo vô hạn.
-- **Không quyết định cách xử lý lỗi khởi tạo**: khi factory ném exception, method đồng bộ này cho phép lần gọi sau thử lại, trừ khi bổ sung state.
-- **Có thể dồn tải lên request đầu**: một lần khởi tạo chậm sẽ làm các request cạnh tranh cùng khóa phải chờ.
+- **It does not make `T` itself thread-safe**: all business calls on the shared instance must still obey `T`'s concurrency contract.
+- **It does not fully handle the `close()` lifecycle**: if one thread retrieves the instance and starts using it while another thread immediately closes it, the in-flight call can fail.
+- **It does not handle dependency cycles or a factory calling back into the provider**: a lazy mechanism may need reentrancy detection to fail cleanly instead of recursing infinitely.
+- **It does not decide initialization-failure handling**: when the factory throws, this synchronized method lets subsequent calls retry unless state is tracked.
+- **It can pile load onto first requests**: slow initialization makes competing requests wait on the same lock.
 
-Trong production, cần thiết kế **state machine** như `NEW`, `INITIALIZING`, `READY`, `FAILED`, `CLOSING`, `CLOSED`, với quy tắc cho việc chờ, hủy, retry và close khi đang phục vụ. Cũng có thể dùng cách đơn giản hơn: tạo dependency eager tại bootstrap hoặc để DI container quản lý theo scope được hỗ trợ.
+In production, design an explicit **state machine** such as `NEW`, `INITIALIZING`, `READY`, `FAILED`, `CLOSING`, `CLOSED`, with rules for waiting, cancellation, retry, and closing while serving. Or take the simpler path: create the dependency eagerly at bootstrap or let a DI container manage it in a supported scope.
 
-## 9. Provider/factory nên đặt ở đâu trong kiến trúc?
+## 9. Where Should Providers/Factories Live in the Architecture?
 
-Khi một service nhận thẳng `Supplier<ReportSource>`, nó có thể gọi `get()` mỗi lần xử lý. Khi đó service phải hiểu **bao giờ cần tạo**, **có được giữ lại instance hay không**, và có thể phải quan tâm đến vòng đời. Đôi lúc đây là nhiệm vụ hợp lệ, ví dụ tạo một `UnitOfWork` mới cho mỗi tác vụ, nhưng không nên làm mặc định cho dependency dùng chung.
+When a service directly accepts `Supplier<ReportSource>`, it can call `get()` on every processing pass. Then the service must understand **when to create**, **whether it may retain the instance**, and possibly lifecycle rules. Sometimes that is a legitimate responsibility—such as creating a new `UnitOfWork` per task—but it should not be the default for shared dependencies.
 
-Có ba cách thường gặp:
+There are three common approaches:
 
-### 9.1. Inject instance đã lắp sẵn (ưu tiên với dependency bắt buộc, ổn định)
+### 9.1. Inject a Pre-Wired Instance (Preferred for Mandatory, Stable Dependencies)
 
 ```java
 ReportService service = new ReportService(new CachedReportSource(...));
 ```
 
-`CachedReportSource` là tên minh họa cho một implementation cụ thể. Service nhận `ReportSource` và không biết cách tạo. Composition root nắm quyết định đầy đủ.
+`CachedReportSource` is an illustrative name for a concrete implementation. The service receives `ReportSource` and knows nothing about how it was created. The composition root retains full control.
 
-### 9.2. Inject một lazy decorator theo cùng interface nghiệp vụ
+### 9.2. Inject a Lazy Decorator Implementing the Same Business Interface
 
 ```java
 ReportSource source = new LazyReportSource(
@@ -527,9 +527,9 @@ ReportSource source = new LazyReportSource(
 ReportService service = new ReportService(source);
 ```
 
-Đây là cách ở mục 4: service vẫn chỉ thấy `ReportSource`, trong khi decorator quản lý việc tạo trễ và cache. Composition root xác định ai đóng wrapper, từ đó đóng instance nếu đã khởi tạo.
+This is the approach in section 4: the service still sees only `ReportSource`, while the decorator manages deferred creation and caching. The composition root defines who closes the wrapper, thereby closing the instance if initialized.
 
-### 9.3. Inject factory khi nghiệp vụ thực sự cần instance mới theo công việc
+### 9.3. Inject a Factory When Business Logic Truly Needs a New Instance Per Task
 
 ```java
 interface UnitOfWork extends AutoCloseable {
@@ -552,78 +552,78 @@ final class ImportService {
 
     void importOne() {
         try (UnitOfWork work = workFactory.open()) {
-            // Thực hiện nghiệp vụ trong một unit of work.
+            // Perform business logic within one unit of work.
             work.commit();
         }
     }
 }
 ```
 
-Đoạn code minh họa giao diện và phương thức import; adapter thật phải định nghĩa thao tác dữ liệu, rollback, commit và close đúng hợp đồng. Ở đây **tạo mới theo mỗi công việc là chủ ý của use case**, nên inject factory là lựa chọn tự nhiên. Factory được chọn tại composition root; `ImportService` sở hữu unit of work trả về từ `open()` trong phạm vi phương thức, nếu contract quy định như vậy.
+This snippet illustrates the interface and import method; a real adapter must define data operations, rollback, commit, and close according to contract. Here **creating fresh per task is the intent of the use case**, so injecting a factory is the natural choice. The factory is selected at the composition root; `ImportService` owns the unit of work returned from `open()` within the method's scope, if the contract specifies so.
 
-**Không nên dùng Service Locator** từ lớp nghiệp vụ:
+**Do not use a Service Locator** from business classes:
 
 ```java
-// Mã minh họa anti-pattern:
+// Anti-pattern illustration:
 ReportSource source = GlobalContainer.get(ReportSource.class);
 ```
 
-Lúc này dependency trở nên ẩn, lớp nghiệp vụ phụ thuộc vào API container toàn cục, và việc kiểm thử phải dựng registry ngầm. Provider được truyền rõ qua constructor có ý nghĩa khác với việc tự tìm provider ở bất kỳ đâu.
+Here dependencies become hidden, the business class depends on a global container API, and tests must set up an implicit registry. A provider passed explicitly via constructor means something very different from reaching out for a provider anywhere.
 
-## 10. Scope và ownership khi khởi tạo trễ
+## 10. Scope and Ownership Under Lazy Initialization
 
-**Lazy không định nghĩa scope.** Một wrapper có thể sống suốt ứng dụng, nằm trong request, hoặc được tạo lại cho mỗi task. Điều cần xác định là lifetime của wrapper, instance thật và những tài nguyên mà instance thật sở hữu.
+**Laziness does not define scope.** A wrapper can live for the whole application, live within a request, or be recreated per task. What must be specified is the lifetime of the wrapper, the real instance, and the resources the real instance owns.
 
-| Cấu hình | Cách dùng phù hợp | Điều phải kiểm soát |
+| Configuration | Appropriate use | What must be controlled |
 | --- | --- | --- |
-| Application lazy singleton | Adapter đắt tiền, ít dùng, có thể chia sẻ an toàn. | First-use concurrency, cold-start latency, close sau khi drain. |
-| Request-scoped lazy | Một dependency chỉ cần ở một số nhánh trong request. | Có cùng instance trong một request, cleanup kể cả khi lỗi, không giữ sang request sau. |
-| Task-scoped factory | Một transaction, file tạm, unit of work riêng theo job. | Mỗi task mở/đóng đúng tài nguyên, hủy/retry an toàn. |
-| Session-scoped lazy | Thành phần cần qua nhiều request của một phiên. | Concurrent requests, expiration, storage và dữ liệu được phép giữ. |
+| Application lazy singleton | Expensive, rarely used adapter that can be shared safely. | First-use concurrency, cold-start latency, closing after draining. |
+| Request-scoped lazy | A dependency needed only in certain branches of a request. | Same instance within a request, cleanup even on failure, never retained to the next request. |
+| Task-scoped factory | A separate transaction, temp file, or unit of work per job. | Each task opens/closes its resource properly, safe cancellation/retry. |
+| Session-scoped lazy | Component needed across multiple requests in a session. | Concurrent requests, expiration, storage, and allowed retained data. |
 
-### 10.1. Close khi chưa từng tạo
+### 10.1. Closing When Never Created
 
-Một wrapper lazy có thể đi qua cả vòng đời mà chưa gọi factory. Khi `close()`, nó phải **không khởi tạo tài nguyên mới chỉ để đóng**, và cần đánh dấu wrapper đã kết thúc để từ chối những lần sử dụng về sau. `LazyReportSource` trong ví dụ làm điều này.
+A lazy wrapper may go through its entire lifecycle without ever calling the factory. On `close()`, it must **not initialize a new resource just to close it**, and must mark the wrapper closed to reject future uses. `LazyReportSource` in the example does this.
 
-### 10.2. Close sau khi đã tạo
+### 10.2. Closing After Creation
 
-Nếu wrapper **sở hữu instance** do factory tạo, nó cần đóng instance khi scope kết thúc theo hợp đồng. Nếu factory trả về một instance dùng chung **do composition root khác sở hữu**, wrapper thường không được tự đóng instance đó. Không có quy tắc “ai gọi `get()` thì người đó được `close()`”; ownership phải được thống nhất trong thiết kế.
+If the wrapper **owns the instance** created by the factory, it must close the instance when the scope ends per contract. If the factory returns a shared instance **owned elsewhere by the composition root**, the wrapper must usually not close that instance itself. There is no rule that "whoever calls `get()` gets to `close()`"; ownership must be agreed upon in the design.
 
-### 10.3. Khởi tạo dang dở và shutdown đồng thời
+### 10.3. In-Flight Initialization and Concurrent Shutdown
 
-Một request có thể đang tạo dependency lazy trong khi ứng dụng nhận tín hiệu tắt. Hệ thống phải chọn quy tắc: chờ khởi tạo hoàn tất rồi đóng, hủy khởi tạo nếu có thể, hoặc từ chối tạo mới khi shutdown đã bắt đầu. Không để trạng thái `CLOSED` rồi factory vẫn tạo tài nguyên mới mà không ai sở hữu để đóng.
+A request may be creating a lazy dependency just as the application receives a shutdown signal. The system must pick a rule: wait for initialization to finish and then close, cancel initialization if possible, or reject new creations once shutdown has started. Never enter `CLOSED` state and still let the factory create a new resource with no owner left to close it.
 
-Một thứ tự shutdown thường phù hợp là: **ngừng nhận việc mới → xử lý việc còn lại → đóng request/task scope → đóng application dependency**. Lưu ý đoạn demo chỉ minh họa trình tự đơn luồng; môi trường đa luồng cần đồng bộ và chính sách drain riêng.
+A typical suitable shutdown order is: **stop accepting new work → drain remaining work → close request/task scopes → close application dependencies**. Note that the demo code only illustrates a single-threaded sequence; multi-threaded environments require dedicated synchronization and draining policies.
 
-## 11. Quyết định giữa eager và lazy: câu hỏi cần trả lời
+## 11. Deciding Between Eager and Lazy: Questions to Answer
 
-Một hệ thống có thể dùng eager cho chức năng cốt lõi và lazy cho tính năng phụ. Trước khi chọn, hãy kiểm tra:
+A system can use eager creation for core features and lazy creation for secondary ones. Before choosing, check:
 
-1. **Dependency có bắt buộc để báo READY không?** Nếu chức năng chính không hoạt động khi thiếu dependency, cần fail-fast hoặc readiness kiểm tra phù hợp.
-2. **Chi phí tạo là gì?** Đo thời gian, kết nối, bộ nhớ và khởi động thực tế; không tối ưu theo giả định “lazy luôn nhanh”.
-3. **Bao nhiêu request sẽ chịu first-use latency?** Một request hiếm có thể chấp nhận cold start; request đầu của luồng quan trọng có thể không.
-4. **Failure policy là gì?** Retry, cache lỗi, timeout hoặc fail startup phải được quy định rõ, nhất là với dependency từ xa.
-5. **Ai sở hữu instance và bao giờ đóng?** Factory có tạo object mới hay trả object dùng chung? Nếu tạo dang dở, ai cleanup?
-6. **Mức độ đồng thời ra sao?** Có thể có hai lần truy cập đầu và shutdown cùng lúc không? Instance sau khi tạo có thread-safe không?
-7. **Kiểm thử xác minh những gì?** Bao gồm eager bootstrap failure, lazy first-use failure, số lần tạo, cache, retry/đóng, và sự cố sau READY.
+1. **Is the dependency mandatory to report READY?** If core functionality fails without it, use fail-fast or an appropriate readiness check.
+2. **What is the creation cost?** Measure actual time, connections, memory, and startup impact; do not optimize on the assumption "lazy is always faster".
+3. **How many requests will suffer first-use latency?** A rare request may tolerate cold start; the first request on a critical path may not.
+4. **What is the failure policy?** Retry, error caching, timeouts, or startup failure must be explicitly defined, especially for remote dependencies.
+5. **Who owns the instance and when does it close?** Does the factory create new objects or return shared ones? If creation fails partway, who cleans up?
+6. **What is the concurrency level?** Can two first accesses and shutdown happen simultaneously? Is the created instance thread-safe?
+7. **What do tests verify?** Include eager bootstrap failure, lazy first-use failure, creation count, caching, retry/close, and failures after READY.
 
-**Kết luận về thiết kế:** với dependency bắt buộc và nhỏ, constructor injection cùng eager wiring thường dễ lý giải. Với dependency đắt tiền hoặc ít sử dụng, lazy có thể đáng cân nhắc nếu **lỗi first-use, concurrency và ownership** đã được thiết kế có chủ ý.
+**Design takeaway:** for mandatory, lightweight dependencies, constructor injection with eager wiring is usually easy to reason about. For expensive or rarely used dependencies, laziness can be worth considering once **first-use errors, concurrency, and ownership** are intentionally designed.
 
-## 12. Bài tập thực hành: chọn điểm bộc lộ lỗi cho các tính năng
+## 12. Practical Exercise: Choosing Error-Surfacing Points for Features
 
-**Bối cảnh:** một hệ thống có `PaymentGateway` phục vụ thanh toán chính, `RecommendationClient` phục vụ gợi ý sản phẩm và `ExportClient` dành cho job xuất dữ liệu hiếm khi chạy.
+**Context:** a system has `PaymentGateway` for core checkout payments, `RecommendationClient` for product recommendations, and `ExportClient` for a rarely run data-export job.
 
-Hãy thực hiện:
+Do the following:
 
-1. Vẽ object graph cho `CheckoutService`, `RecommendationService`, `ExportJob`. Đánh dấu nơi composition root tạo instance và nơi provider/factory được inject.
-2. Với `PaymentGateway`, quyết định nên tạo eager, warm-up hay lazy; nêu điều kiện thật sự cần có trước khi hệ thống được công bố READY.
-3. Với `RecommendationClient`, đề xuất chính sách xử lý khi adapter không khởi tạo được lần đầu. Nếu gợi ý là tính năng tùy chọn, cần thể hiện điều đó như thế nào mà không che lỗi ở chức năng bắt buộc?
-4. Với `ExportClient`, chọn tạo một lần hay mỗi job; nêu nơi đóng tài nguyên, cách xử lý retry và trường hợp job bị hủy.
-5. Sử dụng `Supplier` có biến đếm để viết test xác nhận source chỉ được tạo khi cần, tạo đúng số lần và không bị tạo sau `close()`.
-6. Cho factory thất bại ở lần gọi đầu và thành công ở lần thứ hai; mô tả kết quả nếu chọn retry, cache lỗi hoặc fail-fast.
-7. Giả sử hai request đồng thời cùng gọi một lazy source, giải thích vì sao `if (instance == null)` đơn thuần là chưa đủ và thiết kế một phép kiểm thử concurrency phù hợp.
-8. Nêu ít nhất hai lý do **constructor thành công** vẫn chưa chắc đồng nghĩa dependency có thể phục vụ request thật.
+1. Draw the object graph for `CheckoutService`, `RecommendationService`, and `ExportJob`. Mark where the composition root creates instances and where providers/factories are injected.
+2. For `PaymentGateway`, decide whether to initialize eagerly, warm up, or lazily; state what real condition must hold before the system declares itself READY.
+3. For `RecommendationClient`, propose a handling policy when the adapter fails on first initialization. If recommendations are optional, how should that be expressed without hiding errors in mandatory features?
+4. For `ExportClient`, choose between creating once or per job; state where resources close, how retries are handled, and what happens if a job is canceled.
+5. Use a `Supplier` with a counter to write a test verifying the source is created only when needed, created the exact number of times, and never created after `close()`.
+6. Make a factory fail on the first call and succeed on the second; describe the outcome under retry, error caching, or fail-fast.
+7. Suppose two concurrent requests call a lazy source simultaneously; explain why `if (instance == null)` alone is insufficient and design an appropriate concurrency test.
+8. List at least two reasons why **a succeeding constructor** still does not guarantee a dependency can serve real requests.
 
-**Gợi ý đối chiếu:** `PaymentGateway` trên đường thanh toán chính thường cần điều kiện sẵn sàng được kiểm chứng trước nhận việc, nhưng không có kiểm tra nào loại bỏ mọi lỗi runtime. `RecommendationClient` có thể lazy nếu chính sách graceful degradation cho tính năng tùy chọn được xác định rõ. `ExportClient` có thể được tạo trong task scope nếu chứa tài nguyên riêng theo job; provider không tự tạo scope đúng nếu không có contract. Mọi phương án phải tách rõ *thời điểm tạo*, *số lượng instance*, *phạm vi dùng chung* và *quyền sở hữu tài nguyên*.
+**Reference hints:** `PaymentGateway` on the core payment path generally needs verified readiness before taking traffic, though no check eliminates all runtime failures. `RecommendationClient` can be lazy if a graceful degradation policy for optional features is clearly defined. `ExportClient` can be created in task scope if it holds per-job resources; a provider does not automatically create the right scope without a contract. Every option must separate *creation timing*, *instance count*, *sharing scope*, and *resource ownership*.
 
-**Điểm cần nhớ:** Lazy initialization trong DI dịch chuyển **thời điểm tạo dependency** và có thể dịch chuyển **thời điểm lỗi được bộc lộ** từ startup sang first use. Factory/provider hỗ trợ việc trì hoãn hoặc tạo mới theo scope, nhưng không tự giải quyết caching, retry, thread safety hay lifecycle. Hãy lắp ghép tường minh ở composition root, kiểm chứng bằng Java thuần, và chỉ dùng DI container để tự động hóa sau khi đã hiểu rõ những quy tắc này.
+**Key takeaway:** Lazy initialization in DI shifts **when a dependency is created** and can shift **when errors surface** from startup to first use. Factories/providers help defer or scope creation, yet do not automatically solve caching, retry, thread safety, or lifecycle. Wire explicitly at the composition root, verify in plain Java, and only use a DI container to automate after you clearly understand these rules.

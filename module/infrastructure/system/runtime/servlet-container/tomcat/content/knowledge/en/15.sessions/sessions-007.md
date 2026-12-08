@@ -1,20 +1,20 @@
-# Truy cập cùng session từ nhiều request đồng thời
+# Concurrent Access to the Same Session Across Multiple Requests
 
-Trong ứng dụng web Java chạy trên Apache Tomcat, `HttpSession` giữ trạng thái giữa nhiều HTTP request của một phiên làm việc: giỏ hàng, tùy chọn giao diện, trạng thái wizard hoặc thông tin liên quan đến đăng nhập. Điểm dễ gây nhầm lẫn là **session không phải một hàng đợi tuần tự và cũng không phải một khóa tự động**. Hai request mang cùng session ID có thể được Tomcat xử lý trên hai worker thread khác nhau, cùng lúc đọc hoặc thay đổi các session attribute.
+In Java web applications running on Apache Tomcat, `HttpSession` retains state across multiple HTTP requests within a single session: shopping carts, UI preferences, wizard progress, or login-related details. A common source of confusion is that **a session is neither a sequential queue nor an automatic lock**. Two requests carrying the same session ID can be processed by Tomcat on two separate worker threads, reading or modifying session attributes simultaneously.
 
-Vì vậy, một ứng dụng có thể hoạt động đúng khi kiểm thử bằng một tab nhưng lại mất dữ liệu, đếm sai số lượng hoặc gặp lỗi khó tái hiện khi người dùng mở nhiều tab, trình duyệt gửi nhiều `fetch()` song song, HTTP/2 multiplex request hoặc có job background thao tác với dữ liệu của session. Bài học này giải thích phạm vi bảo đảm của Servlet container, các race condition thường gặp, mẫu thiết kế an toàn trên một Tomcat instance và giới hạn của các mẫu đó khi chạy nhiều node.
+Consequently, an application may pass single-tab testing yet suffer lost data, miscounted quantities, or elusive bugs when users open multiple tabs, browsers issue parallel `fetch()` calls, HTTP/2 multiplexes requests, or background jobs touch session data. This lesson explains what the Servlet container guarantees, common race conditions, safe design patterns on a single Tomcat instance, and the limits of those patterns across multiple nodes.
 
-## 1. Session thuộc về ai và có thể được dùng đồng thời thế nào?
+## 1. Who Owns a Session and How Can It Be Accessed Concurrently?
 
-Một `HttpSession` đại diện cho phiên làm việc của client trong phạm vi một web application (`Context`). Tomcat thường liên kết các request kế tiếp với session dựa vào cookie `JSESSIONID`; khi ứng dụng hỗ trợ URL rewriting, session ID cũng có thể được truyền qua URL theo quy tắc container. **Một session không đồng nghĩa một tab, một HTTP connection hay một worker thread.**
+An `HttpSession` represents a client's working session scoped to a single web application (`Context`). Tomcat typically associates subsequent requests with a session via the `JSESSIONID` cookie; when URL rewriting is enabled, the session ID may also pass via URL per container rules. **One session does not mean one tab, one HTTP connection, or one worker thread.**
 
-Ví dụ trình duyệt có cookie hợp lệ:
+Suppose a browser holds a valid cookie:
 
 ```http
 Cookie: JSESSIONID=example-session-id
 ```
 
-Người dùng mở hai tab, rồi đồng thời thực hiện:
+The user opens two tabs and concurrently triggers:
 
 ```text
 Tab A: POST /shop/cart/add        -> Cookie: JSESSIONID=...
@@ -22,55 +22,55 @@ Tab B: POST /shop/cart/add        -> Cookie: JSESSIONID=...
 XHR  : GET  /shop/cart/summary    -> Cookie: JSESSIONID=...
 ```
 
-Tomcat có thể giao ba request cho ba worker khác nhau, cùng truy cập một tập session attribute:
+Tomcat can assign those three requests to three separate workers accessing the exact same set of session attributes:
 
 ```mermaid
 flowchart TD
-    B[Browser có JSESSIONID] --> A[Request A - worker 17]
+    B[Browser with JSESSIONID] --> A[Request A - worker 17]
     B --> C[Request B - worker 23]
     B --> D[Request C - worker 41]
-    A --> S[HttpSession của Context /shop]
+    A --> S[HttpSession of Context /shop]
     C --> S
     D --> S
     S --> ATTR[Attributes: cart, preferences, wizardState]
 ```
 
-Các trường hợp tạo concurrency thường gặp:
+Common concurrency triggers include:
 
-- Người dùng thao tác ở nhiều tab/cửa sổ trong cùng browser profile.
-- JavaScript gửi nhiều request `fetch()`/XHR song song; ảnh hoặc API phụ trợ cùng dùng cookie.
-- Trình duyệt hủy một request ở giao diện nhưng xử lý phía server vẫn chưa kết thúc.
-- HTTP/2 chạy nhiều stream đồng thời trên cùng TCP connection.
-- Reverse proxy phân phối nhiều request của cùng session đến các thread hoặc Tomcat instance khác nhau.
-- Async Servlet hoàn tất công việc ở callback trong khi một request mới của cùng session đã bắt đầu.
+- Users interacting across multiple tabs or windows in the same browser profile.
+- JavaScript firing parallel `fetch()`/XHR requests; images or auxiliary APIs sharing the same cookie.
+- Browser canceling a request in the UI while server-side processing is still running.
+- HTTP/2 running multiple concurrent streams over a single TCP connection.
+- Reverse proxies distributing requests for the same session to different threads or Tomcat instances.
+- Async Servlets completing work in a callback while a new request for the same session has already begun.
 
-HTTP keep-alive và HTTP/2 chỉ quyết định cách sử dụng kết nối mạng; chúng không tạo ra cơ chế khóa session. `maxThreads` của Connector/Executor giới hạn khả năng xử lý request trên worker, **không đặt giới hạn một request tại một thời điểm cho mỗi session**.
+HTTP keep-alive and HTTP/2 govern only network connection reuse; they impose no session-level locking. Connector/Executor `maxThreads` bounds worker capacity, **not concurrency per session**.
 
-## 2. Tomcat và Servlet API bảo đảm điều gì?
+## 2. What Do Tomcat and the Servlet API Guarantee?
 
-Servlet container có trách nhiệm quản lý cấu trúc dữ liệu nội bộ của `HttpSession` theo cách an toàn khi nhiều request cùng truy cập. Điều đó giúp các thao tác riêng lẻ như `getAttribute()`, `setAttribute()`, `removeAttribute()` không làm hỏng cấu trúc quản lý attribute của container chỉ vì có nhiều thread gọi đồng thời.
+The Servlet container is responsible for keeping the internal data structures of `HttpSession` thread-safe across concurrent requests. Thus individual operations like `getAttribute()`, `setAttribute()`, and `removeAttribute()` will not corrupt the container's internal attribute storage merely because multiple threads invoke them concurrently.
 
-Tuy nhiên, container **không** tự động bảo đảm:
+However, the container does **not** automatically guarantee that:
 
-- Một chuỗi `getAttribute()` → tính toán → `setAttribute()` là giao dịch nguyên tử.
-- Object mutable được lưu trong session, như `HashMap`, `ArrayList` hoặc giỏ hàng custom, được bảo vệ khỏi truy cập đồng thời.
-- Hai request cùng session sẽ được xử lý tuần tự hoặc theo thứ tự client gửi.
-- Một lần cập nhật session ở node A đã được đồng bộ ngay cho node B trong cluster.
-- Việc gọi `invalidate()` hủy ngay tất cả request đang chạy hoặc rollback tác dụng phụ trong database.
+- A `getAttribute()` → compute → `setAttribute()` sequence is an atomic transaction.
+- Mutable objects stored in the session—such as `HashMap`, `ArrayList`, or custom cart objects—are safe from concurrent modification.
+- Two requests on the same session execute sequentially or in client-send order.
+- A session update on node A is instantaneously synchronized to node B in a cluster.
+- Calling `invalidate()` immediately aborts in-flight requests or rolls back database side effects.
 
-**Phân biệt an toàn của “bảng attribute” với an toàn của “giá trị attribute”.** Container bảo vệ việc quản lý tên và tham chiếu attribute; lập trình viên chịu trách nhiệm bảo vệ trạng thái của các object nằm bên trong. Một `HashMap` đặt làm attribute vẫn là `HashMap` không thread-safe, dù được lấy từ một `HttpSession` hợp lệ.
+**Distinguish safety of the "attribute map" from safety of the "attribute value."** The container protects attribute name/reference management; developers are responsible for thread safety of the objects stored inside. A `HashMap` placed as an attribute remains an un-synchronized `HashMap`, even when retrieved from a valid `HttpSession`.
 
-| Thao tác | Container bảo đảm đến đâu? | Trách nhiệm ứng dụng |
+| Operation | What Does the Container Guarantee? | Application Responsibility |
 |---|---|---|
-| `session.getAttribute("cart")` | Tra cứu attribute trong cấu trúc session | Đảm bảo object trả về được dùng an toàn |
-| `session.setAttribute("cart", cart)` | Cập nhật binding attribute trong session | Không để mất cập nhật giữa bước đọc và bước ghi |
-| `session.removeAttribute("cart")` | Xóa binding attribute | Phối hợp với request khác vẫn giữ tham chiếu object cũ |
-| `cart.add(item)` trên `ArrayList` | Không được container bảo vệ | Khóa/thiết kế bất biến hoặc cấu trúc concurrent thích hợp |
-| `session.invalidate()` | Vô hiệu session theo vòng đời container | Xử lý request đang chạy, logout và race bảo mật ở tầng nghiệp vụ |
+| `session.getAttribute("cart")` | Safe lookup of attribute binding in session storage | Ensure returned object is used thread-safely |
+| `session.setAttribute("cart", cart)` | Safe update of attribute binding in session | Prevent lost updates between read and write |
+| `session.removeAttribute("cart")` | Safe removal of attribute binding | Coordinate with concurrent requests holding old references |
+| `cart.add(item)` on `ArrayList` | Not protected by the container | Synchronize, use immutable snapshots, or concurrent collections |
+| `session.invalidate()` | Marks session invalid per container lifecycle | Handle in-flight requests, logout, and security races in business layer |
 
-## 3. Race condition: mất cập nhật dù mỗi lời gọi session đều hợp lệ
+## 3. Race Condition: Lost Updates Even When Every Session Call Is Valid
 
-Giả sử session lưu số lượng mặt hàng bằng một `Integer`:
+Suppose the session tracks item count as an `Integer`:
 
 ```java
 HttpSession session = request.getSession();
@@ -81,7 +81,7 @@ int next = (current == null ? 0 : current) + 1;
 session.setAttribute("cartCount", next);
 ```
 
-Đoạn code trên dễ đọc, nhưng **không an toàn** khi hai request cùng session chạy song song. Nếu giá trị ban đầu là `7`, lịch thực thi có thể là:
+This snippet looks clean, yet is **unsafe** when two requests for the same session execute concurrently. Starting from `7`, execution can interleave like this:
 
 ```mermaid
 sequenceDiagram
@@ -97,24 +97,24 @@ sequenceDiagram
     B->>B: next = 8
     A->>S: setAttribute(cartCount, 8)
     B->>S: setAttribute(cartCount, 8)
-    Note over S: Kết quả = 8, đáng ra = 9
+    Note over S: Result = 8, should be = 9
 ```
 
-Hai lệnh `setAttribute()` riêng lẻ đều hợp lệ và không làm hỏng dữ liệu nội bộ của Tomcat. Vấn đề là **read-modify-write không nguyên tử**: cả A và B đọc cùng trạng thái cũ, tính cùng kết quả và ghi đè nhau. Đây là *lost update*.
+Both `setAttribute()` calls are valid and do not corrupt Tomcat's internals. The flaw is a **non-atomic read-modify-write**: both A and B read the same stale state, compute the same result, and overwrite each other. This is a *lost update*.
 
-Trong hệ thống thực tế, cùng kiểu lỗi này có thể xảy ra khi:
+In real systems, this exact failure pattern surfaces when:
 
-- Hai tab đồng thời thêm sản phẩm vào `List<CartItem>`.
-- Hai request cập nhật hai bước khác nhau của cùng một wizard.
-- Một request thay đổi `selectedAddress`, request khác vừa tạo đơn hàng từ giá trị cũ.
-- Một request logout hoặc invalidate trong lúc request khác còn thực hiện hành động dựa trên trạng thái đăng nhập cũ.
-- Hai request cùng thay thế cả object `Cart` từ hai snapshot đã lỗi thời, khiến một phần thay đổi biến mất.
+- Two tabs add items simultaneously to a `List<CartItem>`.
+- Two requests update different steps of the same multi-step wizard.
+- One request alters `selectedAddress` while another creates an order using the old value.
+- One request logs out or invalidates the session while another continues executing actions under stale login state.
+- Two requests replace an entire `Cart` object from stale snapshots, silently dropping changes.
 
-Nếu request A hoàn tất trước request B ở phía server, response của B vẫn có thể về client trước do scheduling/network. **Thứ tự response nhận được không phải chứng cứ cho thứ tự cập nhật state**.
+Even if request A finishes before request B server-side, B's response can still arrive at the client first due to scheduling or network timing. **Response arrival order is never proof of server-side state update order.**
 
-## 4. Vì sao `synchronized(session)` không phải giải pháp chung?
+## 4. Why Is `synchronized(session)` Not a Universal Fix?
 
-Một cách sửa thường được đề xuất là:
+A commonly suggested fix is:
 
 ```java
 synchronized (session) {
@@ -123,27 +123,27 @@ synchronized (session) {
 }
 ```
 
-Đây chỉ có thể bảo vệ một đoạn code khi tất cả thread thực sự đồng bộ trên **cùng một object lock trong cùng JVM**. Nó không phải một hợp đồng khóa phân tán của Servlet API. Container có thể trả các facade/wrapper khác nhau; các request chạy trên hai Tomcat instance lại càng không chia sẻ Java monitor. Những đoạn code không dùng cùng lock vẫn có thể truy cập object một cách không an toàn.
+This protects a critical section only when all threads genuinely synchronize on **the exact same lock object within the same JVM**. It is not a Servlet API distributed locking contract. Containers can wrap or return distinct facade instances; requests hitting two separate Tomcat instances certainly do not share Java monitors. Code paths omitting the same lock can still mutate the object unsafely.
 
-Những hạn chế khác:
+Additional drawbacks:
 
-- Nếu giữ khóa trong khi gọi database hoặc HTTP service, một request chậm có thể chặn mọi request khác của cùng session.
-- Khóa trên `String`, một object tạo mới mỗi request hoặc Servlet instance thường không đại diện đúng phạm vi session.
-- Dùng `synchronized` quanh object trong session không khiến session replication tự động có tính nguyên tử giữa các node.
-- Sử dụng nhiều khóa khác nhau và lấy theo thứ tự không nhất quán có thể gây deadlock.
+- Holding the lock across database or external HTTP calls lets one slow request stall every other request for that session.
+- Locking on a `String`, a per-request object, or a Servlet instance fails to represent session scope properly.
+- Wrapping session objects in `synchronized` does not make session replication atomic across cluster nodes.
+- Acquiring multiple locks in inconsistent orders risks deadlocks.
 
-Có thể thiết kế per-session synchronization cho một ứng dụng chỉ chạy trên một JVM khi kiểm soát chặt identity của lock, phạm vi truy cập và cleanup. Nhưng với workload cần scale, failover hoặc giữ dữ liệu bền vững, **transaction/atomic operation ở nơi lưu trữ dữ liệu** thường là lựa chọn vững chắc hơn.
+Per-session synchronization can be designed for single-JVM deployments when lock identity, access scope, and cleanup are strictly controlled. However, for workloads needing scaling, failover, or durability, **transactions or atomic operations in the underlying data store** are typically much stronger.
 
-## 5. Mẫu an toàn cho bộ đếm: AtomicInteger theo session
+## 5. Safe Counter Pattern: Session-Scoped AtomicInteger
 
-Nếu cần một bộ đếm đơn giản trên một Tomcat instance, `AtomicInteger` hỗ trợ thao tác tăng nguyên tử:
+For a simple counter on a single Tomcat instance, `AtomicInteger` supports atomic increments:
 
 ```java
 AtomicInteger counter = ...;
 int newValue = counter.incrementAndGet();
 ```
 
-Điểm quan trọng là mọi request phải nhận **cùng một `AtomicInteger` đã được tạo một lần cho session**. Nếu request tự kiểm tra `null` rồi tạo object mới, lại có race khi hai request cùng khởi tạo attribute. Có thể khởi tạo attribute khi session được tạo thông qua `HttpSessionListener`:
+Crucially, every request must obtain **the exact same `AtomicInteger` initialized once per session**. Checking for `null` and creating one per request reintroduces an initialization race. Initialize the attribute on session creation via `HttpSessionListener`:
 
 ```java
 import jakarta.servlet.annotation.WebListener;
@@ -160,7 +160,7 @@ public class CounterSessionListener implements HttpSessionListener {
 }
 ```
 
-Servlet minh họa:
+Illustrative Servlet:
 
 ```java
 import jakarta.servlet.annotation.WebServlet;
@@ -203,20 +203,20 @@ public class CounterServlet extends HttpServlet {
 }
 ```
 
-Ví dụ dùng namespace **Jakarta Servlet** dành cho Tomcat 10 trở lên; ứng dụng trên Tomcat 9 cần dùng package `javax.servlet` tương ứng. Servlet giả định listener được đăng ký và attribute đã được khởi tạo; production code cần xử lý session mới phục hồi, attribute thiếu hoặc bị thay thế, logout concurrent và cơ chế bảo vệ POST (authentication/authorization/CSRF) phù hợp.
+This example uses the **Jakarta Servlet** namespace for Tomcat 10+; Tomcat 9 applications must use `javax.servlet`. The Servlet assumes the listener is registered and the attribute initialized; production code must handle restored sessions, missing/replaced attributes, concurrent logout, and proper POST protections (authentication/authorization/CSRF).
 
-Với **một JVM và cùng object AtomicInteger**, các lần `incrementAndGet()` là nguyên tử nên không làm mất phép cộng. Tuy nhiên:
+Within **one JVM sharing one `AtomicInteger` instance**, `incrementAndGet()` calls are atomic so no increments are lost. Even so:
 
-- Không suy ra giá trị nào sẽ về browser trước; response của các request có thể đến không theo thứ tự.
-- `AtomicInteger` không biến toàn bộ giỏ hàng thành một transaction.
-- Trong cluster, mỗi replica của session có thể giữ bản sao `AtomicInteger` khác nhau.
-- **Sửa bên trong object** (`incrementAndGet`) có thể không kích hoạt cơ chế đánh dấu attribute đã thay đổi để session replication gửi state mới. Các cơ chế Manager của Tomcat có chính sách theo dõi thay đổi khác nhau; cần kiểm tra và không dựa vào việc object tự đồng bộ.
+- You cannot assume which value reaches the browser first; responses can return out of order.
+- `AtomicInteger` does not make an entire shopping cart transactional.
+- In a cluster, separate replicas of a session can hold distinct `AtomicInteger` copies.
+- **In-place mutation** (`incrementAndGet`) may not trigger dirty-attribute tracking for session replication to transmit updates. Tomcat Manager implementations differ in change tracking; verify behavior and never assume automatic synchronization.
 
-Với số đếm có ý nghĩa nghiệp vụ như tồn kho, số dư hoặc lượt thanh toán, **không** lấy AtomicInteger trong session làm nguồn dữ liệu chính. Dùng transaction database hoặc atomic operation trong kho dữ liệu chung.
+For business-critical counters like inventory, balances, or payment counts, **never** use an in-session `AtomicInteger` as the source of truth. Use database transactions or atomic operations in a shared store.
 
-## 6. Dùng collection thread-safe đúng mức
+## 6. Using Thread-Safe Collections Properly
 
-Giả sử session chứa giỏ hàng dạng `HashMap<String, Integer>`:
+Suppose a session stores a cart as a `HashMap<String, Integer>`:
 
 ```java
 Map<String, Integer> cart =
@@ -225,33 +225,33 @@ Map<String, Integer> cart =
 cart.put(sku, cart.getOrDefault(sku, 0) + 1);
 ```
 
-`HashMap` không thread-safe, và phép đọc-rồi-ghi vẫn có lost update. Nếu giỏ hàng chỉ cần tăng số lượng độc lập theo SKU trong cùng JVM, có thể khởi tạo sẵn `ConcurrentHashMap` và dùng `merge()`:
+`HashMap` is not thread-safe, and read-then-write still suffers lost updates. If the cart only increments independent counts by SKU within one JVM, pre-initialize a `ConcurrentHashMap` and use `merge()`:
 
 ```java
-// cart được khởi tạo đúng một lần cho mỗi session.
+// cart is initialized exactly once per session.
 ConcurrentHashMap<String, Integer> cart =
         (ConcurrentHashMap<String, Integer>) session.getAttribute("demo.cart");
 
 cart.merge(sku, 1, Integer::sum);
 ```
 
-`merge()` cung cấp thao tác cập nhật nguyên tử theo key, không phải transaction cho toàn bộ cart. Ví dụ, điều kiện “tổng số lượng các sản phẩm không vượt 20” là một bất biến trải qua nhiều key; nhiều `merge()` độc lập không thể bảo đảm ràng buộc này nếu không có cơ chế đồng bộ/giao dịch bổ sung.
+`merge()` provides per-key atomic updates, not a whole-cart transaction. For example, enforcing "total item count across all SKUs never exceeds 20" is a multi-key invariant; independent `merge()` calls cannot uphold that invariant without additional synchronization or transactions.
 
-Những nguyên tắc quan trọng:
+Key principles:
 
-- Khởi tạo collection một lần theo vòng đời session; tránh hai request đồng thời tạo và ghi đè hai collection khác nhau.
-- Dùng thao tác nguyên tử (`compute`, `merge`, `putIfAbsent`) khi cần cập nhật theo key; không ghép `get()` với `put()` rồi mặc định là atomic.
-- Không trả tham chiếu mutable của collection cho các thành phần có thể sửa ngoài giao thức cập nhật đã định.
-- Nếu nhiều field phải đổi đồng thời, dùng một state object bất biến với cơ chế compare-and-set, lock được quản lý đúng cách hoặc transaction trong kho dữ liệu ngoài.
-- Khi dùng session persistence/replication, kiểm tra khả năng serialize và cách Manager phát hiện thay đổi **bên trong** collection.
+- Initialize the collection once with the session lifecycle; prevent two concurrent requests from creating and overwriting two separate collections.
+- Use atomic methods (`compute`, `merge`, `putIfAbsent`) for per-key updates; never pair `get()` with `put()` assuming atomicity.
+- Do not expose mutable collection references to callers that might mutate them outside your defined update protocol.
+- When multiple fields must update together, use an immutable state object with compare-and-set, properly managed locks, or transactions in an external store.
+- With session persistence/replication, verify serialization compatibility and how the Manager detects **interior** collection mutations.
 
-Một `ConcurrentHashMap` nằm trong session không thể tự biến thành distributed map. Hai JVM giữ hai object khác nhau; concurrent collection chỉ giải quyết đồng thời **trong cùng JVM**.
+A `ConcurrentHashMap` stored in a session does not become a distributed map. Two JVMs hold two distinct objects; concurrent collections solve concurrency only **within one JVM**.
 
-## 7. State bất biến, phiên bản và optimistic concurrency
+## 7. Immutable State, Versioning, and Optimistic Concurrency
 
-Với dữ liệu phức tạp, một cách giảm rủi ro là xem session attribute như **snapshot bất biến** thay vì để nhiều request sửa cùng object. Ví dụ `CartSnapshot` lưu danh sách hàng không thay đổi; thao tác cập nhật tạo snapshot mới.
+For complex data, one way to reduce risk is modeling the session attribute as an **immutable snapshot** instead of letting requests mutate one shared object. For example, `CartSnapshot` holds an unmodifiable list of items, and updates produce a new snapshot.
 
-Tuy nhiên, đoạn sau vẫn **chưa an toàn**:
+However, the following remains **unsafe**:
 
 ```java
 CartSnapshot oldCart =
@@ -260,9 +260,9 @@ CartSnapshot newCart = oldCart.withAddedItem(sku);
 session.setAttribute("cart", newCart);
 ```
 
-Hai request vẫn có thể đọc cùng snapshot và lần `setAttribute` sau ghi đè kết quả trước. Bất biến giúp tránh sửa object giữa chừng, nhưng không tự bảo đảm cập nhật nguyên tử.
+Two requests can still read the same snapshot, causing the later `setAttribute` to overwrite the earlier result. Immutability prevents torn reads/partial mutations mid-flight, yet does not automatically guarantee atomic replacement.
 
-Nếu trạng thái chỉ ở một JVM, có thể lưu một `AtomicReference<CartSnapshot>` được khởi tạo duy nhất và sử dụng `updateAndGet()` để biến đổi snapshot theo cách nguyên tử, với hàm biến đổi không có side effect:
+For single-JVM state, you can store a single initialized `AtomicReference<CartSnapshot>` and use `updateAndGet()` with a side-effect-free transformation function:
 
 ```java
 AtomicReference<CartSnapshot> cartRef =
@@ -272,9 +272,9 @@ CartSnapshot updated = cartRef.updateAndGet(
         old -> old.withAddedItem(sku));
 ```
 
-Hàm `withAddedItem()` cần trả về một snapshot mới với collection đã được sao chép/bảo vệ khỏi sửa trực tiếp. Vì `updateAndGet` có thể gọi lại hàm khi cạnh tranh CAS, hàm biến đổi **không được** gọi database, gửi email, trừ tiền hay tạo side effect không idempotent.
+`withAddedItem()` must return a fresh snapshot wrapping copied/unmodifiable collections. Because `updateAndGet` retries the lambda under CAS contention, the transform function **must never** call databases, send emails, charge payments, or perform non-idempotent side effects.
 
-Nếu hệ thống cần đồng bộ nhiều node, phân tán hoặc dữ liệu bền vững, cân nhắc optimistic concurrency ở database:
+When multi-node synchronization, distribution, or durability is needed, consider optimistic concurrency in the database:
 
 ```sql
 UPDATE carts
@@ -284,222 +284,222 @@ WHERE cart_id = :cart_id
   AND version = :expected_version;
 ```
 
-Nếu affected rows bằng `0`, một request khác đã cập nhật trước; ứng dụng tải state mới, tính lại thay đổi rồi retry có giới hạn hoặc trả `409 Conflict` để client xử lý. Cần ràng buộc transactional và quyền truy cập cart phù hợp. Cách này giải quyết tranh chấp qua nhiều Tomcat instance tốt hơn một Java monitor cục bộ.
+If affected rows equal `0`, another request updated first; reload fresh state, recompute with bounded retries, or return `409 Conflict` for client handling. Enforce appropriate transactional boundaries and cart authorization. This handles contention across multiple Tomcat instances far better than local Java monitors.
 
-## 8. Session và transaction nghiệp vụ không phải một
+## 8. Sessions and Business Transactions Are Not the Same
 
-`HttpSession` hữu ích để lưu trạng thái giao diện, nhưng **không phải kho dữ liệu giao dịch**. Giỏ hàng, thanh toán, đơn hàng và tồn kho có thể có ràng buộc tồn tại lâu hơn session và nhiều tác nhân cùng cập nhật.
+`HttpSession` is useful for UI state, yet **is not a transactional store**. Carts, payments, orders, and inventory often carry invariants outliving the session and updated by multiple actors.
 
-Ví dụ hai request `POST /checkout` dùng chung session đều đọc `cart.ready=true`. Nếu code chỉ khóa session attribute, vẫn có thể tạo hai đơn hàng khi:
+For instance, two concurrent `POST /checkout` requests sharing a session both read `cart.ready=true`. Even if code locks on the session attribute, duplicate orders can still arise when:
 
-- User retry vì client timeout; request cũ vẫn đang được xử lý.
-- Load balancer gửi hai request tới hai Tomcat node khác nhau.
-- Một callback async hoàn tất sau khi request đã trả response lỗi.
+- The user retries after a client timeout while the initial request is still running.
+- The load balancer sends two requests to two different Tomcat nodes.
+- An async callback finishes after the HTTP request already returned an error response.
 
-Để bảo vệ nghiệp vụ, dùng kết hợp:
+To protect business integrity, combine:
 
-- Idempotency key riêng cho thao tác tạo đơn/thanh toán.
-- Transaction database và unique constraint cho định danh giao dịch.
-- Optimistic/pessimistic locking theo quy tắc nghiệp vụ.
-- State machine xác nhận bước chuyển trạng thái hợp lệ.
-- Retry có giới hạn và xử lý xung đột minh bạch.
+- Dedicated idempotency keys for order creation/payment actions.
+- Database transactions and unique constraints on transaction identifiers.
+- Optimistic or pessimistic locking matching business rules.
+- Explicit state machines validating allowed transitions.
+- Bounded retries and transparent conflict handling.
 
-Lock trên `HttpSession` không thể thay thế tính đúng đắn của database. Session có thể hết hạn, bị invalidate, bị mất khi failover hoặc không tồn tại ở tác vụ background.
+Locking on `HttpSession` can never guarantee database correctness. A session can expire, be invalidated, disappear on failover, or be absent during background tasks.
 
-## 9. Một session chạy trên nhiều Tomcat instance
+## 9. One Session Across Multiple Tomcat Instances
 
-Khi triển khai sau load balancer, request cùng `JSESSIONID` có thể được route đến nhiều node. Cần phân biệt ba kiểu quản lý session:
+When deployed behind a load balancer, requests sharing a `JSESSIONID` can route to multiple nodes. Distinguish three session models:
 
-| Mô hình | Session state nằm ở đâu? | Điều cần lưu ý |
+| Model | Where Does Session State Live? | Key Considerations |
 |---|---|---|
-| Một Tomcat instance | Trong bộ nhớ node | Atomic/lock nội bộ JVM chỉ có hiệu lực tại node đó |
-| Sticky session | Client thường được route về cùng node | Failover, drain hoặc route thay đổi vẫn có thể làm mất/chậm cập nhật session |
-| Replicated/distributed session | State được sao chép hoặc lưu trong shared store | Phải xét consistency, serialization, conflict và replication latency |
+| Single Tomcat instance | In node RAM | JVM locks/atomics apply only within that node |
+| Sticky session | Client normally routed back to the same node | Failover, draining, or route shifts can still drop or delay session updates |
+| Replicated/distributed session | State copied or held in shared store | Must address consistency, serialization, conflicts, and replication latency |
 
 ```mermaid
 flowchart TD
     C[Browser JSESSIONID] --> LB[Load balancer]
-    LB --> A[Tomcat A: bản session A]
-    LB --> B[Tomcat B: bản session B]
+    LB --> A[Tomcat A: session copy A]
+    LB --> B[Tomcat B: session copy B]
     A --> R[Replication / shared session storage]
     B --> R
-    R --> DB[(Nguồn dữ liệu chung)]
+    R --> DB[(Shared data source)]
 ```
 
-Sơ đồ minh họa các mô hình có thể áp dụng, **không** có nghĩa Tomcat tự bật replication/shared storage trong mọi cluster. Cần cấu hình `Manager`/Cluster hoặc giải pháp session ngoài tương ứng.
+This diagram illustrates applicable architectures—it does **not** imply Tomcat automatically enables replication or shared storage in every cluster. You must explicitly configure `Manager`/Cluster or an external session solution.
 
-### 9.1. Sticky session không phải khóa phân tán
+### 9.1. Sticky Sessions Are Not Distributed Locks
 
-Sticky routing giảm xác suất hai node xử lý song song một session, nhưng không chứng minh các request của một session luôn tuần tự. Hai request vẫn có thể đến cùng node trên hai thread. Ngoài ra, failover, kết nối dài, thay đổi route hoặc client mới có thể làm session được phục vụ bởi node khác.
+Sticky routing lowers the chance two nodes process the same session simultaneously, yet does not serialize requests for one session. Two requests can still hit the same node on two concurrent threads. Moreover, failover, long-lived connections, routing changes, or new client connections can send requests to another node.
 
-Một số cấu hình Tomcat sử dụng `jvmRoute` và session ID có hậu tố route, nhưng hành vi cụ thể phụ thuộc load balancer và session Manager. Không dùng hậu tố route như cơ chế xác thực hoặc đồng bộ dữ liệu.
+Some Tomcat configurations use `jvmRoute` and route-suffixed session IDs, yet exact behavior depends on load balancer and Manager settings. Never treat route suffixes as an authentication or synchronization mechanism.
 
-### 9.2. Replication và session attribute mutable
+### 9.2. Replication and Mutable Session Attributes
 
-Tomcat có nhiều cách quản lý session, như session in-memory, persistence hoặc cơ chế cluster replication. Khi state được gửi giữa các JVM, các attribute cần có khả năng serialize theo yêu cầu của Manager; object giữ file descriptor, thread, connection pool, Servlet request/response hoặc live resource thường không phù hợp để đưa vào session.
+Tomcat supports multiple session management modes: in-memory, persistence, or cluster replication. Whenever state crosses JVM boundaries, attributes must meet the Manager's serialization requirements; objects holding file descriptors, threads, connection pools, Servlet requests/responses, or live resources are unsuitable for sessions.
 
-Một số Manager chỉ nhận biết attribute được thay khi `setAttribute()`/`removeAttribute()` hoặc vào các điểm kích hoạt khác. Nếu application chỉ gọi `AtomicInteger.incrementAndGet()` hoặc `ConcurrentHashMap.merge()` trên object đã lưu, replica khác **có thể không nhận được thay đổi đó** ngay cả khi object có thể serialize. Việc gọi lại `setAttribute` có thể là yêu cầu của một cấu hình replication cụ thể, nhưng **không biến hai node thành một transaction nguyên tử** và không loại bỏ lost update khi cả hai cùng ghi.
+Some Managers detect dirty attributes only on `setAttribute()`/`removeAttribute()` or specific lifecycle hooks. If the app mutates a stored object via `AtomicInteger.incrementAndGet()` or `ConcurrentHashMap.merge()`, peer replicas **may never receive the change**, even if the object is serializable. Re-calling `setAttribute` may be required by a specific replication config, yet **does not make two nodes execute an atomic transaction** and does not prevent lost updates on concurrent writes.
 
-Nếu bắt buộc bảo đảm một state nhất quán trên nhiều node, đặt dữ liệu đó trong database hoặc một kho dữ liệu có atomic operations/transaction phù hợp, rồi chỉ lưu identifier hoặc snapshot ít quan trọng hơn trong session. Với shared session store của framework, kiểm tra kỹ mô hình consistency và cách xử lý ghi đồng thời; dùng store chung không mặc nhiên ngăn lost update.
+When consistent multi-node state is mandatory, store it in a database or data store providing proper atomic operations/transactions, keeping only identifiers or non-critical snapshots in the session. With framework-managed shared session stores, inspect their consistency model and concurrent-write semantics; a shared store does not automatically prevent lost updates.
 
-## 10. Những race ở vòng đời session
+## 10. Session Lifecycle Races
 
-### 10.1. Hai request đầu tiên chưa có cookie
+### 10.1. Two Initial Requests Without a Cookie Yet
 
-Nếu browser đồng thời gửi hai request lần đầu mà **chưa có** `JSESSIONID`, mỗi request gọi `getSession()` có thể khiến container tạo một session khác nhau. Browser có thể nhận hai header `Set-Cookie` và cuối cùng giữ một trong hai session ID. Vì vậy, không thể lấy kết quả của hai request đầu tiên làm bằng chứng hai request đã dùng chung session.
+If a browser fires two parallel initial requests **before receiving** `JSESSIONID`, each request calling `getSession()` can cause the container to create a separate session. The browser receives two `Set-Cookie` headers and keeps whichever arrives/wins last. Thus, results from two initial cookie-less requests do not test shared-session concurrency.
 
-Khi kiểm thử concurrency, hãy tạo session trước bằng một request, lưu cookie, rồi gửi nhiều request song song **với cùng cookie**.
+When testing concurrency, establish the session with an initial request, save the cookie, and then dispatch parallel requests **sharing that cookie**.
 
-### 10.2. Invalidate/logout khi request khác đang chạy
+### 10.2. Invalidate/Logout While Another Request Is Running
 
-Ví dụ request A đang tạo đơn, trong khi request B gọi logout:
+For example, Request A starts creating an order while Request B triggers logout:
 
 ```text
-Request A: đọc session và bắt đầu xử lý checkout
-Request B: session.invalidate() và trả trang logout
-Request A: vẫn có thể đang thực hiện logic nghiệp vụ
+Request A: reads session and starts checkout logic
+Request B: session.invalidate() and returns logout page
+Request A: may still be executing business logic
 ```
 
-`invalidate()` làm session không còn hợp lệ cho việc truy cập về sau, nhưng không được coi là cơ chế hủy hoặc rollback tất cả request đã bắt đầu. Một request đang giữ `HttpSession` có thể gặp `IllegalStateException` nếu tiếp tục gọi các phương thức trên session đã bị invalidated. Những dữ liệu đã sao chép ra khỏi session trước đó vẫn có thể tồn tại trong request và tác vụ đang chạy.
+`invalidate()` renders the session invalid for subsequent lookups, yet **does not abort or roll back requests already in flight**. An active request holding an `HttpSession` reference can throw `IllegalStateException` if it calls methods on the invalidated session. Values already copied out of the session earlier remain in memory for the running request/task.
 
-Với thao tác nhạy cảm, cần kiểm tra quyền ở tầng nghiệp vụ tại thời điểm thích hợp, dùng token/session revocation hoặc authorization state có thể kiểm chứng khi commit, và dựa trên transaction/idempotency thay vì coi logout là một mutex. Hãy xử lý `IllegalStateException` có chủ đích khi có race với invalidation; không bắt rồi âm thầm tạo session mới để tiếp tục giao dịch.
+For sensitive actions, verify authorization at the business layer at commit time, use token/session revocation or checkable authorization state, and rely on transactions/idempotency rather than treating logout as a mutex. Handle `IllegalStateException` intentionally when racing with invalidation; never catch it and silently create a new session to finish the transaction.
 
-### 10.3. Đổi session ID khi đăng nhập
+### 10.3. Rotating Session ID at Login
 
-Để giảm rủi ro session fixation, ứng dụng có thể dùng `request.changeSessionId()` theo Servlet API. Việc đổi ID giữ lại logic session đang tồn tại nhưng tạo thay đổi về định danh mà client phải dùng ở các request tiếp theo. Các request song song đã được gửi với cookie cũ trước lúc đổi ID có thể chịu ảnh hưởng bởi thời điểm xử lý và chính sách của container.
+To mitigate session fixation, applications call `request.changeSessionId()` per the Servlet API. Rotation preserves the underlying session while changing the identifier clients must send on subsequent requests. Parallel requests sent with the old cookie right before rotation can be affected by timing and container rules.
 
-Không dùng session ID cũ làm khóa nghiệp vụ lâu dài. Khi login/logout, nên kiểm thử các request cùng tab và nhiều tab, phối hợp với CSRF protection và cookie policies; tránh phụ thuộc vào thứ tự phản hồi hoặc cookie update ở browser.
+Never use old session IDs as long-term business keys. During login/logout, test single-tab and multi-tab traffic alongside CSRF protection and cookie policies; avoid depending on browser response/cookie update ordering.
 
-### 10.4. Timeout không tạo serialization
+### 10.4. Timeouts Do Not Enforce Serialization
 
-`session.setMaxInactiveInterval(seconds)` đặt thời gian không hoạt động trước khi session có thể hết hạn. Nó **không** có nghĩa mọi request chạy trong một transaction được tuần tự hóa, và việc gọi `getAttribute()` không phải cách gia hạn thời gian phiên tùy ý ở mỗi dòng code. Thời điểm truy cập được container quản lý theo vòng đời request.
+`session.setMaxInactiveInterval(seconds)` sets the inactivity window before a session may expire. It **does not** execute requests inside serialized transactions, nor is calling `getAttribute()` a way to arbitrarily extend session life line-by-line in code. Access timestamps are updated by the container per request lifecycle.
 
-Khi session hết hạn, các request mới có thể tạo session khác. Với request dài/async, cần thiết kế timeout của session, auth và ứng dụng phù hợp; không giả định session chắc chắn còn hợp lệ cho đến khi mọi callback kết thúc.
+Once a session expires, new requests can create different sessions. For long-running/async requests, align session, auth, and application timeouts; never assume a session remains valid until every callback completes.
 
-## 11. Async Servlet và session concurrency
+## 11. Async Servlets and Session Concurrency
 
-Servlet asynchronous processing tách thời gian tồn tại của HTTP request khỏi thời gian chiếm dụng worker thread. Điều đó **không** tách request khỏi session hay tự khóa session.
+Servlet asynchronous processing decouples HTTP request duration from worker thread occupancy. It **does not** detach requests from sessions or lock sessions.
 
-Ví dụ:
+Example:
 
 ```text
-Request A: /report/start -> startAsync() -> chờ service ngoài
+Request A: /report/start -> startAsync() -> awaits external service
 Request B: /preferences -> setAttribute("locale", "vi")
-Callback A: dùng lại locale đã lấy trước đó hoặc gọi session.getAttribute()
+Callback A: reuses earlier locale or calls session.getAttribute()
 ```
 
-Giữa ba thời điểm, session state có thể đã thay đổi, thậm chí đã invalidate. Để tránh hành vi không xác định:
+Between those three instants, session state may change or even be invalidated. To avoid undefined behavior:
 
-- Chụp những giá trị nghiệp vụ cần thiết thành object bất biến trước khi bắt đầu tác vụ; hoặc chủ động đọc lại state tại điểm cần quyết định.
-- Không giữ một `HttpSession` như nơi chia sẻ mutable state cho callback không được kiểm soát.
-- Xác định rõ khi nào một thao tác cần state tại thời điểm bắt đầu, khi nào cần state mới nhất.
-- Không ghi response từ nhiều thread cùng lúc; xử lý timeout, cancellation và callback để chỉ một nhánh hoàn tất request.
-- Khi có side effect, kiểm tra authorization và idempotency trong business layer.
+- Capture required business inputs into immutable objects before starting async work, or explicitly re-read state at decision points.
+- Never treat `HttpSession` as uncontrolled shared mutable state across async callbacks.
+- Explicitly decide whether an operation needs state as of start time or latest state.
+- Never write responses from multiple threads concurrently; coordinate timeouts, cancellations, and callbacks so exactly one branch completes the response.
+- When side effects occur, enforce authorization and idempotency in the business layer.
 
-MDC/ThreadLocal của request không tự được chuyển sang thread callback. Nếu log hoặc security context cần liên kết request với session, capture và truyền các giá trị đã được phép sử dụng theo cơ chế của framework, rồi dọn context sau xử lý.
+Request MDC/ThreadLocals do not automatically propagate to async callback threads. If logging or security context needs request/session metadata, capture and transfer approved values via framework mechanisms, then clean up context afterward.
 
-## 12. Kiểm thử hai request cùng một session
+## 12. Testing Two Requests Against the Same Session
 
-Có thể tạo phép thử đơn giản với `CounterSessionListener` và `CounterServlet` ở mục 5. Ví dụ deploy application dưới Context `/demoapp` trên Tomcat local:
+You can run a simple experiment using `CounterSessionListener` and `CounterServlet` from Section 5. Suppose the app is deployed at Context `/demoapp` on local Tomcat:
 
 ```bash
-# 1. Tạo session trước và lưu cookie từ response.
+# 1. Establish the session first and save its cookie.
 curl -sS -c cookies.txt http://localhost:8080/demoapp/demo/counter
 
-# 2. Gửi 100 POST đồng thời (tối đa 20 tiến trình curl một lượt).
+# 2. Send 100 concurrent POSTs (up to 20 curl processes at once).
 seq 1 100 | xargs -P 20 -I {} \
   curl -sS -b cookies.txt -X POST \
   -o /dev/null http://localhost:8080/demoapp/demo/counter
 
-# 3. Đọc kết quả sau khi các lệnh ở bước 2 hoàn tất.
+# 3. Read final count after step 2 finishes.
 curl -sS -b cookies.txt http://localhost:8080/demoapp/demo/counter
 ```
 
-Nếu tất cả 100 POST thành công, không có session expiry/invalidation và các request thực sự đi vào **một JVM dùng chung AtomicInteger**, giá trị cuối kỳ vọng là `100`. Nếu thay increment nguyên tử bằng phiên bản get/set không an toàn, kết quả có thể thấp hơn 100 do lost update. Với `xargs -P`, thứ tự request và response không được bảo đảm.
+If all 100 POSTs succeed without expiry/invalidation and hit **one JVM sharing one `AtomicInteger`**, the expected final count is `100`. Replacing atomic increment with unsafe get/set can yield less than 100 due to lost updates. With `xargs -P`, request and response ordering is unguaranteed.
 
-Khi kiểm thử nghiêm túc, nên bổ sung:
+For rigorous testing, also include:
 
-1. Kiểm tra HTTP status của từng request, thay vì chỉ đếm số lệnh `curl` đã chạy.
-2. Log/trace một request ID riêng; tránh ghi raw `JSESSIONID` vào access log.
-3. Tăng dần concurrency, chạy nhiều vòng, tạo khoảng trễ ngẫu nhiên để tăng cơ hội lộ race.
-4. Thử với session mới, session đang logout và session gần hết hạn.
-5. Thử qua load balancer với và không có sticky routing, cùng failover node nếu có cluster.
-6. Thử session persist/restore và so sánh trạng thái sau restart theo Manager được cấu hình.
-7. Kiểm tra tài nguyên (CPU, memory, thread, session count, DB pool) và timeout của client/proxy.
+1. Checking HTTP status codes for every request rather than assuming `curl` exits cleanly.
+2. Logging/tracing a separate request ID; never log raw `JSESSIONID` in access logs.
+3. Ramping concurrency, running multiple rounds, and injecting random delays to expose races.
+4. Testing fresh sessions, sessions undergoing logout, and sessions near expiration.
+5. Testing behind a load balancer with and without sticky routing, plus node failover in clusters.
+6. Testing session persistence/restoration and comparing state across restarts per Manager config.
+7. Monitoring resources (CPU, memory, threads, session counts, DB pools) and client/proxy timeouts.
 
-Đây là phép thử trong môi trường kiểm soát, không phải endpoint POST sẵn sàng cho production. Trong triển khai thực tế, phải có authentication, authorization, CSRF protection khi dùng cookie và kiểm tra input theo nghiệp vụ.
+This is a controlled-environment test, not a production-ready POST endpoint. Production endpoints require authentication, authorization, CSRF protection when using cookies, and business input validation.
 
-## 13. Quan sát và chẩn đoán trên Tomcat
+## 13. Observability and Diagnostics on Tomcat
 
-Tomcat có thể cung cấp MBean của session Manager trong JMX, tùy phiên bản và cấu hình, với các chỉ số như active sessions, session creation/expiration hoặc thời gian sống session. Các số liệu này cho biết quy mô và vòng đời session, **không tự đo số request đồng thời trên từng session**.
+Tomcat exposes session Manager MBeans via JMX depending on version and config, reporting active sessions, creation/expiration counts, and lifetimes. These metrics reveal session scale and lifecycle, **not per-session request concurrency**.
 
-Để quan sát vấn đề concurrency, cần kết hợp:
+To diagnose concurrency problems, combine:
 
-| Dữ liệu | Câu hỏi giúp trả lời |
+| Data | Question It Helps Answer |
 |---|---|
-| `currentThreadsBusy` của Tomcat ThreadPool | Có bao nhiêu worker đang bận? Không phải số session active |
-| Request in-flight metric của ứng dụng | Có bao nhiêu HTTP request chưa hoàn tất? |
-| Session Manager JMX | Có bao nhiêu session đang active/hết hạn/được tạo? |
-| Application conflict/lost-update metric | Có bao nhiêu optimistic-lock retry hoặc cập nhật thất bại? |
-| Database transaction/lock metrics | Nơi dữ liệu thật được đồng bộ có bị tranh chấp không? |
-| Distributed session store metrics | Độ trễ, lỗi, xung đột và kết nối tới session store thế nào? |
-| Trace theo request ID | Hai request đã cùng tác động đến một state ở thời điểm nào? |
+| `currentThreadsBusy` of Tomcat ThreadPool | How many workers are busy? Distinct from active sessions |
+| Application in-flight request metric | How many HTTP requests are currently incomplete? |
+| Session Manager JMX | How many sessions are active/expired/created? |
+| Application conflict/lost-update metric | How many optimistic-lock retries or failed updates occurred? |
+| Database transaction/lock metrics | Is the real source-of-truth store experiencing contention? |
+| Distributed session store metrics | What are latency, error rates, conflicts, and store connectivity? |
+| Request-ID traces | When did two requests mutate the same state simultaneously? |
 
-Không dùng `JSESSIONID` raw làm tag metric hoặc log correlation ID: đó là credential cho phiên đăng nhập và cũng gây cardinality cao. Dùng request ID độc lập; khi thực sự cần liên hệ theo session, sử dụng định danh giám sát được tạo/giảm nhạy cảm có chính sách lưu trữ và kiểm soát truy cập thích hợp.
+Never use raw `JSESSIONID` as a metric tag or log correlation ID: it is a session credential and causes high cardinality. Use independent request IDs; when session correlation is truly needed, use a derived/redacted monitoring identifier with strict retention and access controls.
 
-Một số dấu hiệu dễ nhầm:
+Common misdiagnosed symptoms:
 
-- **Thêm vào cart mất một sản phẩm:** lost update trên mutable object hoặc ghi đè snapshot.
-- **Hai lần tạo đơn:** thiếu idempotency/transaction, không đơn thuần vì session chưa đồng bộ.
-- **Chỉ lỗi sau failover:** session replication thiếu attribute, object không serialize được hoặc in-place mutation không được gửi sang node khác.
-- **Logout nhưng request khác vẫn tạo giao dịch:** request A đã bắt đầu trước invalidation; cần kiểm soát authorization tại business commit.
-- **Session biến mất ngẫu nhiên khi nhiều tab mới mở:** nhiều request chưa có cookie cùng tạo session hoặc load balancer không duy trì session đúng cách.
-- **CPU thấp nhưng request đợi lâu:** có thể là lock/session-level serialization do ứng dụng tự áp dụng quá rộng hoặc chờ DB/HTTP pool.
+- **Item missing after adding to cart:** lost update on mutable object or snapshot overwrite.
+- **Duplicate order created:** missing idempotency/transactions, not simply unsynchronized sessions.
+- **Fails only after failover:** attribute omitted from replication, non-serializable object, or in-place mutation skipped propagation.
+- **Logout issued yet transaction still completes:** Request A started before invalidation; enforce authorization at business commit.
+- **Sessions vanish randomly when opening multiple tabs:** parallel cookie-less requests created competing sessions, or load balancer misrouted requests.
+- **Low CPU yet high request latency:** overly coarse app-level session locking or waiting on DB/HTTP pools.
 
-## 14. Chiến lược thiết kế phù hợp từng loại dữ liệu
+## 14. Design Strategies by Data Type
 
-| Dữ liệu hoặc thao tác | Nơi nên quản lý | Chiến lược an toàn |
+| Data or Operation | Where to Manage It | Safe Strategy |
 |---|---|---|
-| Locale, theme, lựa chọn UI ít xung đột | Session attribute đơn giản | Giá trị bất biến, cập nhật rõ ràng; chấp nhận last-writer-wins nếu nghiệp vụ cho phép |
-| Bộ đếm chỉ phục vụ một node, không quan trọng sau failover | Session attribute đã khởi tạo trước | `AtomicInteger` hoặc cập nhật nguyên tử cùng JVM; ghi nhận giới hạn replication |
-| Giỏ hàng nhiều thao tác cùng lúc | Cart service/DB/shared store, hoặc state object được điều phối | Atomic per-item/optimistic version; transaction cho bất biến xuyên item |
-| Checkout, thanh toán, tồn kho | Database/service nghiệp vụ | Transaction, idempotency key, unique constraint, authorization |
-| Trạng thái wizard cần tránh ghi đè | DB hoặc versioned state | Compare-and-set/version check; trả conflict rõ ràng |
-| Session auth và logout | Container + hệ thống xác thực | Session ID rotation, cookie protection, revocation/authorization ở điểm quan trọng |
-| Dữ liệu cần dùng sau restart/failover | Store có persistence/replication được kiểm chứng | Serializable/serialization format phù hợp, consistency và kiểm thử khôi phục |
+| Locale, theme, low-conflict UI preferences | Simple session attribute | Immutable values, explicit updates; accept last-writer-wins if acceptable |
+| Single-node counters unimportant across failover | Pre-initialized session attribute | `AtomicInteger` or single-JVM atomic updates; document replication limits |
+| High-concurrency shopping cart | Cart service/DB/shared store, or coordinated state object | Atomic per-item/optimistic versioning; transactions for cross-item invariants |
+| Checkout, payments, inventory | Database/business service | Transactions, idempotency keys, unique constraints, authorization |
+| Multi-step wizard needing overwrite protection | DB or versioned state | Compare-and-set/version checks; return explicit conflict errors |
+| Session auth and logout | Container + auth system | Session ID rotation, cookie hardening, revocation/authorization at critical points |
+| Data needed across restart/failover | Tested persistent/replicated store | Suitable serialization format, consistency model, and recovery tests |
 
-Một nguyên tắc thiết kế hữu ích là: **giữ session nhỏ, giữ dữ liệu nhạy cảm và cần giao dịch trong nơi lưu trữ có tính đúng đắn rõ ràng, và chỉ để session giữ tham chiếu/định danh khi phù hợp**. Điều này vừa giảm rủi ro race vừa giảm áp lực heap, replication và thời gian failover.
+A useful design principle: **keep sessions small, store sensitive and transactional data in storage with explicit correctness guarantees, and keep only references/identifiers in the session when appropriate**. This cuts both race risks and heap, replication, and failover costs.
 
-## 15. Bảo mật và giới hạn tài nguyên
+## 15. Security and Resource Limits
 
-Session concurrency không chỉ liên quan tới data race. Một kẻ tấn công có session hợp lệ có thể gửi nhiều request cùng lúc để gây áp lực lên memory, DB pool hoặc chạy lại thao tác nhạy cảm. Một số thực hành nên áp dụng:
+Session concurrency is not solely about data races. An attacker holding a valid session can fire parallel bursts to exhaust memory, DB pools, or replay sensitive actions. Apply these practices:
 
-- Bật các thuộc tính cookie phù hợp (`Secure` trên HTTPS, `HttpOnly`, `SameSite` theo kiến trúc và yêu cầu CSRF).
-- Kiểm soát session fixation bằng rotation session ID khi đăng nhập thành công theo quy trình xác thực.
-- Không đặt credential gốc, object giữ connection, thread hoặc lượng dữ liệu lớn trong session.
-- Đặt session timeout và cleanup listener/resource hợp lý; đừng dựa vào timeout để sửa race.
-- Rate limit và giới hạn request/tác vụ đồng thời ở các endpoint đắt tiền.
-- Phân quyền và idempotency cho thao tác có side effect; không tin vào một cờ session như bằng chứng duy nhất đã thực hiện hành động.
-- Với nhiều replica, đánh giá consistency và dữ liệu rò rỉ khi session state bị copy hoặc serialize.
-- Tránh dùng session ID làm khóa nghiệp vụ hoặc log raw cookie/token.
+- Enable appropriate cookie flags (`Secure` over HTTPS, `HttpOnly`, `SameSite` matching architecture and CSRF needs).
+- Mitigate session fixation by rotating session IDs on successful authentication.
+- Never store raw credentials, connection objects, threads, or large payloads in sessions.
+- Set sensible session timeouts and listener/resource cleanup; never rely on timeouts to fix races.
+- Rate-limit and cap concurrent requests/tasks on expensive endpoints.
+- Enforce authorization and idempotency on side-effecting operations; never trust a session flag alone as proof an action completed safely.
+- With multiple replicas, assess consistency and data exposure during state copying or serialization.
+- Never use session IDs as business keys or log raw cookies/tokens.
 
-Khi lưu object lớn trong session, tổng mức dùng heap phụ thuộc số session hoạt động và kích thước state trung bình, không chỉ số worker thread. Ví dụ giỏ hàng giữ toàn bộ DTO sản phẩm, ảnh hoặc cache dễ làm session lớn, gây chậm serialization và GC khi cluster replication.
+When storing large objects in sessions, total heap scales with active session count times average state size—not worker thread count. Keeping full product DTOs, images, or caches inside carts inflates sessions and degrades serialization and GC under cluster replication.
 
-## 16. Checklist trước khi hoàn tất tính năng dựa trên session
+## 16. Pre-Completion Checklist for Session-Backed Features
 
-- [ ] Đã xác định những request nào có thể dùng **cùng session** đồng thời.
-- [ ] Đã phân biệt thread-safe attribute binding của container với mutable attribute value.
-- [ ] Không có thao tác `getAttribute` → compute → `setAttribute` cần nguyên tử nhưng thiếu cơ chế bảo vệ.
-- [ ] Object mutable được thiết kế an toàn hoặc thay bằng snapshot bất biến có atomic update.
-- [ ] Không sử dụng `synchronized(session)` như khóa phân tán hoặc giả định nó tuần tự hóa toàn bộ request.
-- [ ] Khi cần tính đúng đắn nghiệp vụ, có DB transaction, optimistic lock hoặc atomic shared-store operation.
-- [ ] Các thao tác checkout/thanh toán có idempotency key và kiểm tra authorization thích hợp.
-- [ ] Đã kiểm thử hai tab, nhiều XHR, HTTP/2, logout, timeout và callback async.
-- [ ] Đã tạo session trước khi kiểm thử bằng một cookie dùng chung, tránh nhầm hai session mới.
-- [ ] Nếu có cluster, đã kiểm thử sticky routing, replication/persistence, failover và in-place mutation.
-- [ ] Không lưu tài nguyên không thể serialize hoặc object quá lớn nếu session cần được sao chép.
-- [ ] Metrics/log không để lộ `JSESSIONID`, cookie hoặc dữ liệu người dùng nhạy cảm.
+- [ ] Identified which requests can hit **the same session** concurrently.
+- [ ] Distinguished container-safe attribute bindings from mutable attribute values.
+- [ ] No unprotected `getAttribute` → compute → `setAttribute` sequences needing atomicity.
+- [ ] Mutable objects made thread-safe or replaced by immutable snapshots with atomic updates.
+- [ ] `synchronized(session)` never used as a distributed lock or assumed to serialize all requests.
+- [ ] Business correctness backed by DB transactions, optimistic locking, or atomic shared-store operations.
+- [ ] Checkout/payment flows enforce idempotency keys and authorization checks.
+- [ ] Tested with multiple tabs, parallel XHRs, HTTP/2, logout, timeouts, and async callbacks.
+- [ ] Established session prior to concurrency tests so all requests share one cookie.
+- [ ] In clusters, tested sticky routing, replication/persistence, failover, and in-place mutations.
+- [ ] Excluded non-serializable resources and oversized objects if sessions are replicated.
+- [ ] Metrics/logs never expose `JSESSIONID`, cookies, or sensitive user data.
 
-## Kết luận
+## Conclusion
 
-Trong Tomcat, nhiều request mang cùng session ID có thể được xử lý đồng thời. Servlet container bảo vệ cấu trúc attribute của `HttpSession`, nhưng **không tự động đồng bộ các bước đọc–sửa–ghi hoặc object mutable được lưu trong session**. Với trạng thái đơn giản trên một JVM, các phép cập nhật nguyên tử như `AtomicInteger.incrementAndGet()` hoặc `ConcurrentHashMap.merge()` có thể phù hợp khi khởi tạo object đúng cách. Với dữ liệu cần nhất quán qua nhiều Tomcat instance hoặc có tác dụng nghiệp vụ quan trọng, cần giao dịch, versioning và idempotency ở tầng lưu trữ chung. Hãy kiểm thử bằng các request song song mang cùng cookie, theo dõi race cả lúc logout/failover/async, và lựa chọn phạm vi đồng bộ dựa trên **nơi trạng thái thực sự được chia sẻ**, không dựa trên giả định “một session chỉ có một request”.
+In Tomcat, multiple requests carrying the same session ID can execute concurrently. The Servlet container protects `HttpSession`'s internal attribute map, yet **does not synchronize read–modify–write sequences or mutable objects stored inside sessions**. For simple single-JVM state, atomic updates like `AtomicInteger.incrementAndGet()` or `ConcurrentHashMap.merge()` work when objects are initialized once properly. For data requiring cross-instance consistency or business integrity, rely on transactions, versioning, and idempotency in shared storage. Test using parallel requests sharing one cookie, audit races across logout/failover/async boundaries, and scope synchronization to **where state is actually shared**—never assuming "one session means one request at a time."

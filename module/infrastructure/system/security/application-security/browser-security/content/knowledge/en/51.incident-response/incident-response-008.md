@@ -1,406 +1,406 @@
 # Post-incident review
 
-## Mục tiêu
+## Objectives
 
-Post-incident review là buổi đánh giá có cấu trúc sau khi sự cố bảo mật đã được kiểm soát. Nhóm liên quan cùng dựng lại diễn biến, xác định phạm vi ảnh hưởng, phân tích nguyên nhân và chuyển bài học thành thay đổi có thể kiểm chứng. Mục tiêu là cải thiện khả năng phòng vệ và ứng phó của hệ thống, không tìm người để quy trách nhiệm.
+A post-incident review is a structured evaluation after a security incident has been brought under control. Participating teams reconstruct the sequence of events, determine impact scope, analyze causes, and translate lessons into verifiable changes. The goal is to improve system defenses and response capabilities, not to assign individual blame.
 
-Trong bảo mật trình duyệt, một sự cố có thể bắt đầu từ XSS, CSRF, cấu hình CORS sai, lộ cookie hoặc token, clickjacking, cache dùng chung phân phối nhầm dữ liệu, Service Worker bị thay thế hoặc security header bị cấu hình thiếu. Mỗi trường hợp có thể đi qua nhiều thành phần: trình duyệt, origin, ứng dụng web, API, CDN, hệ thống xác thực và hạ tầng vận hành. Review cần nối được các dấu vết này thành một bức tranh thống nhất.
+In browser security, an incident can originate from XSS, CSRF, CORS misconfiguration, cookie or token leaks, clickjacking, shared caches serving wrong data, replaced Service Workers, or missing security headers. Each case can traverse multiple components: the browser, origin, web application, APIs, CDNs, authentication systems, and operational infrastructure. The review must connect these traces into a unified picture.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chuẩn bị và điều phối buổi post-incident review dựa trên bằng chứng.
-- Dựng timeline có mốc thời gian, nguồn và mức độ tin cậy.
-- Đánh giá phạm vi ảnh hưởng đến tài khoản, phiên, dữ liệu và trình duyệt.
-- Phân tích nguyên nhân gốc cùng các yếu tố góp phần mà không dừng ở lỗi trực tiếp.
-- Đánh giá hiệu quả phát hiện, khoanh vùng, loại bỏ nguyên nhân và khôi phục.
-- Chuyển phát hiện thành hành động khắc phục có người phụ trách, thời hạn và tiêu chí xác minh.
+- Prepare and facilitate an evidence-based post-incident review.
+- Construct a timeline with timestamps, sources, and confidence levels.
+- Assess impact scope across accounts, sessions, data, and browsers.
+- Analyze root causes alongside contributing factors without stopping at the immediate bug.
+- Evaluate effectiveness of detection, containment, eradication, and recovery.
+- Convert findings into remediation action items with owners, deadlines, and verification criteria.
 
-## 1. Vì sao cần post-incident review
+## 1. Why post-incident reviews matter
 
-Khi sự cố đã được xử lý, nhóm thường có áp lực quay lại hoạt động bình thường. Nếu chỉ đóng ticket sau khi dịch vụ phục hồi, những điều kiện đã khiến sự cố xảy ra có thể vẫn còn: kiểm tra quyền thiếu ở một endpoint, cookie chưa được xoay vòng, cache chưa được làm sạch, CSP chưa được enforce hoặc telemetry không đủ để phát hiện lần tái diễn.
+Once an incident is handled, teams often feel pressure to return to normal operations. If a ticket is simply closed right after service recovery, the conditions that enabled the incident may persist: missing authorization checks on an endpoint, unrotated cookies, unpurged caches, unenforced CSP, or insufficient telemetry to catch a recurrence.
 
-Post-incident review tạo một vòng phản hồi từ sự cố về thiết kế và vận hành. Kết quả cần trả lời được:
+A post-incident review establishes a feedback loop from incidents back into design and operations. The output must answer:
 
-1. Điều gì đã xảy ra và người dùng hoặc dữ liệu nào bị ảnh hưởng?
-2. Sự cố bắt đầu từ đâu, diễn biến qua những thành phần nào?
-3. Vì sao biện pháp phòng vệ hiện có không ngăn chặn hoặc phát hiện sớm hơn?
-4. Nhóm đã phản ứng như thế nào, điều gì hiệu quả và điều gì gây chậm trễ?
-5. Những thay đổi nào cần thực hiện để giảm khả năng tái diễn hoặc giảm tác động?
-6. Làm thế nào để chứng minh các thay đổi đó hoạt động?
+1. What happened and which users or data were affected?
+2. Where did the incident start and through which components did it propagate?
+3. Why did existing defenses fail to prevent or detect it earlier?
+4. How did the team respond—what worked well and what caused delays?
+5. What changes are needed to reduce recurrence likelihood or limit impact?
+6. How can we prove those changes work?
 
-Review nên được tổ chức sau khi đã kiểm soát tình huống khẩn cấp và có đủ dữ liệu ban đầu. Nếu còn rủi ro đang diễn ra, ưu tiên tiếp tục ứng phó; có thể ghi lại câu hỏi cần xem xét sau. Không trì hoãn biện pháp bảo vệ chỉ để chờ buổi review.
+The review should be held once the emergency is contained and sufficient initial data is available. If active risks remain ongoing, prioritize continued response; questions for later review can be logged. Never delay protective measures merely to wait for the review meeting.
 
-## 2. Nguyên tắc thực hiện
+## 2. Execution principles
 
-### 2.1. Tập trung vào hệ thống và điều kiện làm việc
+### 2.1. Focus on systems and working conditions
 
-Một sự cố hiếm khi chỉ do một thao tác cá nhân. Hãy tìm các điều kiện trong thiết kế, quy trình, cấu hình, công cụ và luồng phối hợp đã cho phép lỗi đi đến production hoặc kéo dài ảnh hưởng.
+An incident rarely stems from a single individual action. Look for conditions in design, processes, configurations, tooling, and coordination flows that allowed the bug to reach production or prolonged its impact.
 
-Thay vì ghi “kỹ sư quên bật CSP”, hãy điều tra sâu hơn:
+Instead of writing "engineer forgot to enable CSP," dig deeper:
 
-- Quy trình phát hành có kiểm tra security header không?
-- CSP có được kiểm thử trên route mới và trên CDN response không?
-- Có cơ chế phát hiện header bị mất sau reverse proxy không?
-- Tài liệu triển khai có chỉ rõ ai phê duyệt thay đổi policy không?
-- Dashboard có cảnh báo khi tỷ lệ vi phạm tăng hoặc header biến mất không?
+- Does the release pipeline validate security headers?
+- Is CSP tested on new routes and on CDN responses?
+- Is there detection for headers stripped behind reverse proxies?
+- Does deployment documentation clearly specify who approves policy changes?
+- Do dashboards alert when violation rates spike or headers disappear?
 
-Mô tả sự kiện cụ thể, tránh phán xét về tính cách hoặc động cơ của người tham gia. Nếu một quyết định đã góp phần tạo ra sự cố, ghi lại bối cảnh, thông tin sẵn có và áp lực vận hành tại thời điểm đó.
+Describe concrete events and avoid judging participants' character or motives. If a decision contributed to the incident, document the context, available information, and operational pressures at that moment.
 
-### 2.2. Phân biệt sự thật, giả thuyết và điều chưa biết
+### 2.2. Distinguish facts, hypotheses, and unknowns
 
-Mỗi kết luận quan trọng phải có bằng chứng hoặc được ghi rõ là giả thuyết. Ví dụ:
+Every major conclusion must be backed by evidence or explicitly labeled as a hypothesis. For example:
 
-- **Đã xác nhận:** access log cho thấy endpoint hồ sơ trả dữ liệu của tài khoản A sau một request được phục vụ từ cache dùng chung.
-- **Giả thuyết:** cache key không phân biệt một header ảnh hưởng đến nội dung.
-- **Chưa xác định:** có bao nhiêu client khác nhận bản sao trước khi cache được làm sạch.
+- **Confirmed:** access logs show the profile endpoint returned account A's data on a request served from a shared cache.
+- **Hypothesis:** the cache key failed to vary on a header affecting content.
+- **Unknown:** how many other clients received cached copies before the cache was purged.
 
-Không chuyển giả thuyết thành sự thật chỉ vì nó hợp lý. Ghi rõ nguồn dữ liệu, khoảng thời gian và giới hạn quan sát.
+Never turn a hypothesis into fact merely because it sounds plausible. State the data source, timeframe, and observation boundaries.
 
-### 2.3. Bảo vệ dữ liệu trong quá trình review
+### 2.3. Protect data during the review
 
-Bằng chứng sự cố có thể chứa cookie, token, URL có mã định danh, thông tin cá nhân, payload hoặc nội dung trang. Chỉ thu thập dữ liệu cần thiết, hạn chế quyền truy cập, che bí mật trong bản báo cáo và tuân thủ thời hạn lưu trữ đã được phê duyệt. Bản HAR, ảnh chụp DevTools và log trình duyệt cần được xử lý như dữ liệu nhạy cảm vì chúng có thể chứa header xác thực hoặc nội dung response.
+Incident evidence may include cookies, tokens, URLs with identifiers, personal information, payloads, or page contents. Collect only necessary data, restrict access, mask secrets in reports, and adhere to approved retention limits. HAR files, DevTools screenshots, and browser logs must be treated as sensitive data because they may contain authentication headers or response bodies.
 
-## 3. Chuẩn bị buổi review
+## 3. Preparing for the review
 
-### 3.1. Xác định phạm vi
+### 3.1. Define scope
 
-Bắt đầu bằng mã sự cố, thời gian xảy ra, hệ thống bị ảnh hưởng và trạng thái hiện tại. Xác định rõ review bao gồm frontend, API, CDN, hệ thống xác thực, Service Worker, quy trình phát hành hay tất cả các thành phần liên quan.
+Start with the incident ID, occurrence timeframe, affected systems, and current status. Clearly state whether the review covers frontend, APIs, CDNs, authentication systems, Service Workers, release pipelines, or all relevant components.
 
-Chọn người tham gia theo vai trò cần thiết: incident commander, kỹ sư ứng dụng, nhóm bảo mật, vận hành hạ tầng/CDN, nhóm identity, hỗ trợ khách hàng và người phụ trách quyền riêng tư/pháp lý khi có dữ liệu người dùng bị ảnh hưởng. Không cần mời toàn bộ tổ chức nếu họ không đóng góp vào việc dựng sự kiện hoặc quyết định hành động.
+Invite participants by required role: incident commander, application engineers, security team, infrastructure/CDN operations, identity team, customer support, and privacy/legal leads when user data is affected. Do not invite the entire organization if they do not contribute to reconstructing events or deciding actions.
 
-### 3.2. Thu thập nguồn bằng chứng
+### 3.2. Gather evidence sources
 
-Các nguồn thường hữu ích với sự cố bảo mật trình duyệt:
+Sources typically useful for browser security incidents:
 
-| Nguồn | Câu hỏi có thể trả lời | Giới hạn |
+| Source | Questions it can answer | Limitations |
 |---|---|---|
-| Access log/API gateway | Request nào đến endpoint, thời điểm, status, route và request ID | Có thể không lưu đầy đủ body hoặc header; cần biết cấu hình masking |
-| Identity provider và auth log | Đăng nhập, refresh, revoke, đổi mật khẩu, MFA và phiên bị thu hồi | Một thiết bị hoặc người dùng có thể có nhiều phiên |
-| CDN/reverse proxy | Cache HIT/MISS, Age, cache key, header được chuyển tiếp và thay đổi cấu hình | Header cache có thể khác nhau giữa các tầng |
-| WAF và hệ thống phát hiện | Request bị chặn, rule kích hoạt, địa chỉ nguồn và mẫu bất thường | Không phải mọi request độc hại đều bị nhận diện |
-| CSP Reporting | Directive vi phạm, route/tài nguyên ở mức trình duyệt báo cáo | Báo cáo có thể bị giả mạo, thiếu hoặc bị trình duyệt gộp |
-| Browser telemetry | Sự kiện runtime, lỗi tải tài nguyên, trạng thái phiên do ứng dụng ghi nhận | Client có thể sửa, bỏ hoặc gửi giả dữ liệu |
-| Service Worker/Cache Storage | Phiên bản worker, lỗi cập nhật, cache do ứng dụng quản lý | Không phải lúc nào cũng có snapshot hoặc log lịch sử |
-| Release/configuration history | Thay đổi code, CSP, cookie, CORS, CDN và feature flag | Cần đối chiếu thời gian triển khai thực tế |
-| Ticket và trao đổi ứng phó | Quyết định, thời điểm phát hiện và hành động đã thực hiện | Ghi chú có thể được tạo muộn hoặc thiếu mốc thời gian |
+| Access logs/API gateway | Which requests hit endpoints, timestamps, status, routes, and request IDs | May omit full bodies or headers; masking config must be understood |
+| Identity provider and auth logs | Logins, refreshes, revocations, password changes, MFA, and revoked sessions | A single device or user may hold multiple sessions |
+| CDN/reverse proxy | Cache HIT/MISS, Age, cache keys, forwarded headers, and config changes | Cache headers may vary across tiers |
+| WAF and detection systems | Blocked requests, triggered rules, source addresses, and anomalous patterns | Not all malicious requests are recognized |
+| CSP Reporting | Violated directives, routes/resources reported at the browser level | Reports can be spoofed, dropped, or coalesced by browsers |
+| Browser telemetry | Runtime events, asset load failures, session states logged by the app | Clients can alter, omit, or spoof data |
+| Service Worker/Cache Storage | Worker versions, update errors, application-managed caches | Historical snapshots or logs are not always available |
+| Release/configuration history | Changes to code, CSP, cookies, CORS, CDNs, and feature flags | Must correlate against actual rollout times |
+| Tickets and response comms | Decisions, detection times, and executed actions | Notes may be written late or lack exact timestamps |
 
-Thu thập bản sao chỉ đọc khi có thể. Giữ nguyên dữ liệu gốc, ghi lại người thu thập, thời điểm, nguồn và thao tác chuyển đổi. Nếu cần trích xuất HAR hoặc log đã lọc, giữ bản gốc theo chính sách evidence handling và ghi rõ quy tắc lọc.
+Collect read-only copies whenever possible. Keep raw data intact, and record collector, timestamp, source, and transformation steps. If extracting filtered HARs or logs, preserve originals per evidence handling policies and document filtering rules.
 
-### 3.3. Đánh giá chất lượng dữ liệu
+### 3.3. Assess data quality
 
-Trước khi dựng timeline, kiểm tra:
+Before building the timeline, verify:
 
-- Múi giờ của từng nguồn và sai lệch đồng hồ.
-- Log có bị sampling, rotate, mất đoạn hoặc lọc bỏ header không.
-- Request ID có được truyền xuyên qua CDN, gateway và API không.
-- Thời gian client gửi có đáng tin không; ưu tiên timestamp tiếp nhận do máy chủ ghi nhận khi so sánh.
-- Báo cáo CSP hoặc telemetry có thể là request giả mạo hay bị gửi lặp không.
-- Có khoảng thời gian mà log không tồn tại hoặc hệ thống giám sát bị gián đoạn không.
+- Timezones of each source and clock skew.
+- Whether logs experienced sampling, rotation, gaps, or header stripping.
+- Whether request IDs propagated across CDN, gateway, and APIs.
+- Whether client-sent timestamps are trustworthy; prefer server-received timestamps when comparing.
+- Whether CSP reports or telemetry could reflect spoofed or duplicate requests.
+- Whether gaps exist where logs were absent or monitoring suffered outages.
 
-Ghi lại khoảng trống dữ liệu thay vì tự nội suy các sự kiện chưa quan sát được.
+Document data gaps rather than interpolating unobserved events.
 
-## 4. Dựng timeline sự cố
+## 4. Building the incident timeline
 
-Timeline là nền tảng để mọi người cùng hiểu diễn biến. Dùng thời gian chuẩn, thường là UTC trong báo cáo kỹ thuật, và ghi thêm múi giờ nếu cần phục vụ đội địa phương. Mỗi mốc nên có thời điểm, sự kiện, nguồn bằng chứng, mức độ tin cậy và tác động.
+The timeline provides a shared understanding of events. Use a standard time format—typically UTC in technical reports—and add local timezones if helpful for regional teams. Each entry should include timestamp, event, evidence source, confidence level, and impact.
 
-| Thời điểm UTC | Sự kiện | Nguồn | Độ tin cậy |
+| UTC Time | Event | Source | Confidence |
 |---|---|---|---|
-| 08:12 | Bản phát hành frontend bắt đầu triển khai | Release log | Cao |
-| 08:19 | Báo cáo CSP `script-src` tăng trên route hồ sơ | CSP collector | Trung bình |
-| 08:24 | Hỗ trợ khách hàng nhận phản ánh nội dung trang bất thường | Support ticket | Cao về thời điểm tiếp nhận |
-| 08:31 | Nhóm ứng phó xác nhận một request bất thường trong access log | API gateway | Cao |
-| 08:46 | Tắt luồng bị ảnh hưởng bằng feature flag | Change log | Cao |
-| 09:05 | Thu hồi phiên nghi bị lộ và bắt đầu làm sạch cache | Identity/CDN log | Cao |
-| 09:42 | Kiểm thử xác nhận luồng bị ảnh hưởng đã được chặn | Test record | Cao |
+| 08:12 | Frontend release rollout begins | Release log | High |
+| 08:19 | `script-src` CSP reports spike on profile route | CSP collector | Medium |
+| 08:24 | Customer support receives report of unusual page content | Support ticket | High for intake time |
+| 08:31 | Response team confirms anomalous request in access logs | API gateway | High |
+| 08:46 | Affected flow disabled via feature flag | Change log | High |
+| 09:05 | Suspected exposed sessions revoked and cache purge started | Identity/CDN log | High |
+| 09:42 | Testing confirms affected flow is blocked | Test record | High |
 
-Bảng trên chỉ là ví dụ minh họa. Trong báo cáo thực tế, không điền thời điểm ước đoán như sự thật. Nếu chỉ biết sự kiện xảy ra trong khoảng 08:00–08:30, ghi thành khoảng và giải thích nguồn nào giới hạn được khoảng đó.
+The table above is illustrative only. In real reports, never enter estimated times as facts. If an event is only known to have occurred within 08:00–08:30, record the range and explain which sources bound that interval.
 
-Timeline cần phân biệt:
+Timelines should distinguish:
 
-- **Thời điểm bắt đầu kỹ thuật:** lần đầu hành vi sai hoặc truy cập trái phép xuất hiện trong dữ liệu có thể xác minh.
-- **Thời điểm phát hiện:** hệ thống hoặc con người nhận ra dấu hiệu.
-- **Thời điểm xác nhận:** nhóm có đủ bằng chứng để phân loại sự cố.
-- **Thời điểm containment:** hành động đầu tiên làm giảm khả năng tiếp tục gây hại.
-- **Thời điểm eradication:** nguyên nhân trực tiếp hoặc đường xâm nhập đã được loại bỏ.
-- **Thời điểm recovery:** dịch vụ trở lại hoạt động an toàn.
-- **Thời điểm closure:** các tiêu chí đóng sự cố được đáp ứng và phần việc còn lại đã được giao.
+- **Technical start time:** earliest verifiable appearance of faulty behavior or unauthorized access in data.
+- **Detection time:** when systems or humans noticed the indicator.
+- **Confirmation time:** when the team had sufficient evidence to classify the incident.
+- **Containment time:** first action reducing ongoing capacity to cause harm.
+- **Eradication time:** when the immediate cause or intrusion vector was eliminated.
+- **Recovery time:** when service returned to safe operation.
+- **Closure time:** when closure criteria were met and remaining work was assigned.
 
-Không gộp “đã triển khai bản vá” với “đã khôi phục an toàn”. Sau khi sửa, vẫn cần xác minh cache, phiên, quyền, dữ liệu tồn dư và khả năng tái diễn.
+Never conflate "patch deployed" with "safely recovered." Post-fix verification of caches, sessions, permissions, residual data, and recurrence risk is still required.
 
-## 5. Xác định phạm vi và tác động
+## 5. Determining scope and impact
 
-Đánh giá tác động cần dựa trên những gì kẻ tấn công hoặc luồng lỗi có thể thực hiện, những gì log xác nhận đã xảy ra và phần nào chưa thể xác định.
+Impact assessment must rely on what an attacker or faulty flow could do, what logs confirm actually occurred, and what remains undeterminable.
 
-### 5.1. Các chiều tác động
+### 5.1. Impact dimensions
 
-| Chiều đánh giá | Câu hỏi |
+| Dimension | Question |
 |---|---|
-| Tính bí mật | Có dữ liệu nào bị đọc, tải xuống, hiển thị cho tài khoản khác hoặc gửi đến origin ngoài dự kiến? |
-| Tính toàn vẹn | Có request thay đổi trạng thái, thao tác tài khoản hoặc nội dung nào bị thực hiện trái phép? |
-| Tính sẵn sàng | Người dùng có bị chặn đăng nhập, tải trang, dùng API hoặc thực hiện giao dịch không? |
-| Tài khoản và phiên | Có cookie, access token, refresh token hoặc session nào bị lộ, sao chép hay sử dụng lại? |
-| Phạm vi người dùng | Bao nhiêu tài khoản, phiên, trình duyệt, route hoặc tenant có khả năng bị ảnh hưởng? |
-| Phạm vi dữ liệu | Loại dữ liệu, khoảng thời gian, số bản ghi và hệ thống lưu trữ liên quan là gì? |
-| Phạm vi hệ thống | Origin, subdomain, API, CDN, Service Worker, ứng dụng nhúng hoặc đối tác nào liên quan? |
+| Confidentiality | Was data read, downloaded, displayed to another account, or sent to an unexpected origin? |
+| Integrity | Were unauthorized state-changing requests, account actions, or content mutations executed? |
+| Availability | Were users blocked from logging in, loading pages, calling APIs, or completing transactions? |
+| Accounts and sessions | Were cookies, access tokens, refresh tokens, or sessions exposed, copied, or replayed? |
+| User scope | How many accounts, sessions, browsers, routes, or tenants were potentially impacted? |
+| Data scope | What data types, timeframes, record counts, and storage systems were involved? |
+| System scope | Which origins, subdomains, APIs, CDNs, Service Workers, embedded apps, or partners were involved? |
 
-Phân biệt rõ:
+Clearly distinguish:
 
-- **Confirmed impact:** bằng chứng trực tiếp cho thấy dữ liệu hoặc chức năng đã bị ảnh hưởng.
-- **Potential exposure:** cấu hình hoặc điều kiện cho phép ảnh hưởng xảy ra, nhưng chưa có bằng chứng xác nhận đã bị khai thác.
-- **Unknown:** dữ liệu không đủ để xác định. Nêu rõ vì sao không thể kết luận và hành động nào giảm rủi ro còn lại.
+- **Confirmed impact:** direct evidence showing data or functionality was affected.
+- **Potential exposure:** configurations or conditions permitting impact, without confirmed evidence of exploitation.
+- **Unknown:** insufficient data to determine. Clearly state why conclusions cannot be drawn and which actions mitigate residual risk.
 
-Không khẳng định “không có dữ liệu bị truy cập” chỉ vì không tìm thấy log nếu hệ thống trước đó không ghi nhận loại request cần thiết.
+Never assert "no data was accessed" solely because logs show nothing if the system previously failed to log the relevant request types.
 
-### 5.2. Kiểm tra theo từng nhóm sự cố trình duyệt
+### 5.2. Checks by browser incident category
 
-**XSS hoặc script không được phép**
+**XSS or unauthorized script**
 
-- Xác định route, origin, nguồn dữ liệu đầu vào và DOM sink liên quan.
-- Đối chiếu CSP violation, Trusted Types violation, access log và bản phát hành.
-- Xác định script có thực thi trong origin ứng dụng hay không, dữ liệu nào có thể đọc và thao tác nào có thể được thực hiện.
-- Kiểm tra khả năng truy cập DOM, API cùng origin, dữ liệu trang và token có thể đọc được bởi JavaScript. Cookie có cờ HttpOnly không đọc trực tiếp được bằng JavaScript, nhưng XSS vẫn có thể thực hiện request trong ngữ cảnh phiên của người dùng.
-- Kiểm tra phạm vi tài khoản, thời gian tồn tại và khả năng payload còn nằm trong nội dung lưu trữ.
+- Identify affected routes, origins, input sources, and DOM sinks.
+- Correlate CSP violations, Trusted Types violations, access logs, and releases.
+- Determine whether scripts executed in the application origin, what data could be read, and what actions could be executed.
+- Check access to the DOM, same-origin APIs, page data, and JavaScript-readable tokens. Cookies with the HttpOnly flag cannot be read directly via JavaScript, yet XSS can still send requests within the user's session context.
+- Assess account scope, persistence duration, and whether payloads remain in stored content.
 
 **CSRF**
 
-- Xác định request thay đổi trạng thái, phương thức, endpoint và điều kiện cookie được gửi.
-- Kiểm tra CSRF token, SameSite, Origin/Referer validation và yêu cầu xác thực lại nếu có.
-- Phân biệt request bị gửi với hành động được máy chủ chấp nhận. Access log và audit log cần chứng minh kết quả thay đổi trạng thái.
-- Kiểm tra các endpoint thay đổi dữ liệu qua GET hoặc endpoint có cơ chế xác thực thiếu nhất quán.
+- Identify state-changing requests, methods, endpoints, and conditions under which cookies were sent.
+- Inspect CSRF tokens, SameSite, Origin/Referer validation, and re-authentication requirements if any.
+- Distinguish sent requests from server-accepted actions. Access logs and audit logs must confirm state mutation outcomes.
+- Audit endpoints mutating data over GET or endpoints with inconsistent validation.
 
-**Lộ cookie hoặc token**
+**Cookie or token exposure**
 
-- Xác định loại credential, thời hạn, phạm vi domain/path, thuộc tính Secure, HttpOnly, SameSite và nơi credential có thể đã xuất hiện.
-- Kiểm tra request sử dụng credential trong access log, identity log và hệ thống phát hiện.
-- Thu hồi phiên, refresh token hoặc credential bị ảnh hưởng; xác minh token cũ không còn được chấp nhận.
-- Kiểm tra log, URL, analytics, error reporting, browser storage và hệ thống hỗ trợ có lưu credential hay không.
+- Identify credential type, lifetime, domain/path scope, Secure, HttpOnly, SameSite attributes, and where credentials could have appeared.
+- Inspect requests using the credentials across access logs, identity logs, and detection systems.
+- Revoke affected sessions, refresh tokens, or credentials; verify old tokens are no longer accepted.
+- Check whether logs, URLs, analytics, error reporting, browser storage, or support systems retain credentials.
 
-**CORS hoặc ranh giới origin sai**
+**CORS or improper origin boundaries**
 
-- Xác định origin gửi request, endpoint nhận, header CORS trả về và dữ liệu mà JavaScript origin khác có thể đọc.
-- Kiểm tra `Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials`, `Vary: Origin` và preflight nếu có.
-- Phân biệt việc trình duyệt cho phép gửi request với việc JavaScript được phép đọc response.
-- Xác minh dữ liệu thực tế bị đọc và tài khoản/phiên nào có thể bị ảnh hưởng.
+- Identify requesting origins, receiving endpoints, returned CORS headers, and data readable by cross-origin JavaScript.
+- Check `Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials`, `Vary: Origin`, and preflights where applicable.
+- Distinguish whether the browser allowed sending the request versus allowing JavaScript to read the response.
+- Verify which data was actually read and which accounts/sessions may be impacted.
 
 **Clickjacking**
 
-- Xác định trang có thể bị nhúng trong frame, header `frame-ancestors` hoặc `X-Frame-Options`, và luồng thao tác nhạy cảm.
-- Kiểm tra có hành động nào được xác nhận mà người dùng không chủ ý thực hiện không.
-- Đánh giá các bước xác nhận, re-authentication và kiểm tra giao dịch ở máy chủ.
+- Identify pages embeddable in frames, `frame-ancestors` or `X-Frame-Options` headers, and sensitive action flows.
+- Check whether any actions were confirmed without user intent.
+- Evaluate confirmation steps, re-authentication, and server-side transaction checks.
 
-**Cache hoặc Service Worker**
+**Cache or Service Worker**
 
-- Kiểm tra cache HTTP riêng tư, shared cache, Cache API và bfcache như các cơ chế khác nhau.
-- Đối chiếu `Cache-Control`, `Vary`, `ETag`, `Age`, trạng thái CDN và nội dung phản hồi.
-- Kiểm tra việc đổi tài khoản, đăng xuất, thu hồi quyền, cập nhật Service Worker và xóa cache.
-- Xác định dữ liệu nào có thể được tái sử dụng bởi người dùng khác hoặc phiên không còn hợp lệ.
+- Inspect private HTTP caches, shared caches, Cache API, and bfcache as distinct mechanisms.
+- Cross-reference `Cache-Control`, `Vary`, `ETag`, `Age`, CDN status, and response payloads.
+- Audit account switching, logouts, permission revocations, Service Worker updates, and cache clearing.
+- Determine what data could be reused by another user or an invalidated session.
 
-## 6. Phân tích nguyên nhân
+## 6. Root cause analysis
 
-Một review tốt phân biệt nguyên nhân trực tiếp, yếu tố góp phần và điểm kiểm soát đã thất bại. Không dừng ở câu “đã có lỗ hổng XSS” hoặc “cookie bị đánh cắp”; đó là mô tả dạng sự cố, chưa giải thích vì sao hệ thống cho phép nó xảy ra và kéo dài.
+A strong review separates immediate causes, contributing factors, and failed control points. Never stop at "there was an XSS vulnerability" or "a cookie was stolen"; that merely describes the incident category without explaining why the system allowed it to happen and persist.
 
-Có thể dùng phương pháp 5 Whys như công cụ đặt câu hỏi, nhưng không ép mọi sự cố thành một chuỗi tuyến tính. Nhiều sự cố có nhiều nhánh nguyên nhân.
+The 5 Whys can serve as a questioning tool, but avoid forcing every incident into a single linear chain. Many incidents have branching causes.
 
-Ví dụ minh họa cho sự cố lộ dữ liệu do XSS:
+Illustrative example for a data leak via XSS:
 
-| Lớp | Phát hiện |
+| Layer | Finding |
 |---|---|
-| Sự kiện trực tiếp | Một chuỗi do người dùng kiểm soát được đưa vào DOM bằng sink diễn giải HTML |
-| Vì sao dữ liệu đến được sink? | Route mới dùng cách render khác với các route cũ và thiếu bước xử lý đầu ra theo ngữ cảnh |
-| Vì sao lỗi không bị phát hiện? | Kiểm thử chỉ bao phủ luồng nhập liệu chính, chưa có ca kiểm thử DOM XSS cho route mới |
-| Vì sao CSP không giảm tác động? | Policy còn cho phép một nguồn script rộng và chưa enforce trên toàn bộ route |
-| Vì sao phản ứng chậm? | CSP report và telemetry không được nhóm theo route/version; dashboard thiếu cảnh báo hồi quy |
-| Yếu tố góp phần | Trang lỗi có một đường render nội dung do người dùng kiểm soát riêng, chưa được bao phủ bởi kiểm thử DOM XSS và rà soát CSP |
+| Immediate event | A user-controlled string was inserted into the DOM via an HTML-interpreting sink |
+| Why did data reach the sink? | A new route used a different rendering method than older routes and lacked contextual output handling |
+| Why wasn't the bug caught? | Tests covered only the primary input flow and lacked DOM XSS test cases for the new route |
+| Why didn't CSP reduce impact? | The policy still allowed a broad script source and was not enforced across all routes |
+| Why was response slow? | CSP reports and telemetry were not grouped by route/version; dashboards lacked regression alerts |
+| Contributing factor | The buggy page had a custom rendering path for user-controlled content uncovered by DOM XSS tests and CSP reviews |
 
-Từ ví dụ này, hành động khắc phục có thể bao gồm sửa sink và encode theo ngữ cảnh, bổ sung test hồi quy, thu hẹp CSP và triển khai enforce theo giai đoạn, thêm cảnh báo theo route/version, cùng kiểm tra cache sau deploy.
+From this example, remediation actions could include fixing the sink and contextual encoding, adding regression tests, tightening CSP and rolling out phased enforcement, adding route/version-grouped alerts, and auditing post-deploy caching.
 
-### 6.1. Phân biệt nguyên nhân gốc và yếu tố góp phần
+### 6.1. Distinguishing root causes and contributing factors
 
-- **Nguyên nhân gốc:** điều kiện hệ thống nếu được loại bỏ hoặc kiểm soát sẽ ngăn sự cố cụ thể xảy ra theo đường đã quan sát.
-- **Yếu tố góp phần:** làm tăng xác suất, phạm vi hoặc thời gian tồn tại của sự cố.
-- **Điểm kiểm soát thất bại:** biện pháp dự kiến phát hiện hoặc ngăn sự cố nhưng không hoạt động, không bao phủ hoặc không được giám sát.
-- **Khoảng trống bằng chứng:** điều cần biết nhưng log hoặc telemetry hiện tại không đủ để trả lời.
+- **Root cause:** systemic condition that, if eliminated or controlled, would prevent the specific incident from occurring along the observed path.
+- **Contributing factor:** increases the probability, scope, or duration of the incident.
+- **Failed control point:** measure intended to detect or prevent the incident that failed to operate, lacked coverage, or went unmonitored.
+- **Evidence gap:** facts needed that current logs or telemetry cannot answer.
 
-Một sự cố có thể có nhiều nguyên nhân gốc. Ví dụ, lỗ hổng render dữ liệu là nguyên nhân cho XSS; policy CSP rộng và thiếu test hồi quy là các yếu tố góp phần; telemetry không đầy đủ là khoảng trống phát hiện.
+An incident may have multiple root causes. For instance, an unsafe data rendering bug causes XSS; a permissive CSP and missing regression tests are contributing factors; inadequate telemetry is a detection gap.
 
-### 6.2. Đánh giá cả cơ chế kỹ thuật và quy trình
+### 6.2. Evaluating both technical mechanisms and processes
 
-Kiểm tra các lớp sau:
+Examine these layers:
 
-- **Thiết kế:** ranh giới origin, trust boundary, mô hình phiên, quyền truy cập và cách xử lý dữ liệu.
-- **Triển khai:** output encoding, Trusted Types, CSRF protection, CORS allowlist, CSP và security headers.
-- **Hạ tầng:** CDN cache key, reverse proxy, TLS, header forwarding, WAF và cấu hình subdomain.
-- **Kiểm thử:** unit/integration/browser tests, test chuyển tài khoản, test thu hồi phiên và test cross-origin.
-- **Phát hành:** review thay đổi policy, canary, feature flag, rollback và đồng bộ cache.
-- **Giám sát:** CSP reports, auth events, client telemetry, access logs, alert và khả năng truy vết xuyên dịch vụ.
-- **Ứng phó:** quyền truy cập công cụ, runbook, người quyết định, phối hợp giữa nhóm và khả năng thu hồi credential.
+- **Design:** origin boundaries, trust boundaries, session models, access controls, and data handling.
+- **Implementation:** output encoding, Trusted Types, CSRF protection, CORS allowlists, CSP, and security headers.
+- **Infrastructure:** CDN cache keys, reverse proxies, TLS, header forwarding, WAF, and subdomain configuration.
+- **Testing:** unit/integration/browser tests, account-switching tests, session revocation tests, and cross-origin tests.
+- **Release:** policy change reviews, canaries, feature flags, rollbacks, and cache synchronization.
+- **Monitoring:** CSP reports, auth events, client telemetry, access logs, alerts, and cross-service traceability.
+- **Response:** tool access, runbooks, decision makers, cross-team coordination, and credential revocation capabilities.
 
-## 7. Đánh giá quá trình ứng phó
+## 7. Evaluating the response process
 
-Post-incident review cần đánh giá quyết định và kết quả trong từng giai đoạn. Mục tiêu là nhận biết điểm nào giúp giảm tác động và điểm nào cần cải thiện.
+The post-incident review must assess decisions and outcomes across each phase. The objective is identifying what reduced impact and what requires improvement.
 
-| Giai đoạn | Câu hỏi đánh giá |
+| Phase | Evaluation questions |
 |---|---|
-| Detection | Tín hiệu đầu tiên là gì? Mất bao lâu để nhận biết? Có cảnh báo nào bị bỏ qua hoặc quá nhiễu? |
-| Triage | Nhóm phân loại mức độ nghiêm trọng và phạm vi như thế nào? Có giả định nào khiến điều tra đi sai hướng? |
-| Containment | Biện pháp nào ngăn tác động tiếp tục? Có làm gián đoạn người dùng hợp lệ không? |
-| Eradication | Nguyên nhân trực tiếp, credential, script, cấu hình hoặc cache bị ảnh hưởng đã được loại bỏ chưa? |
-| Recovery | Hệ thống được khôi phục dựa trên tiêu chí nào? Có kiểm tra phiên, quyền, cache và security headers sau khôi phục không? |
-| Communication | Người dùng, hỗ trợ, vận hành, quản lý và bên liên quan có nhận thông tin đúng lúc không? |
-| Follow-up | Ai sở hữu các hành động còn lại? Có thời hạn và tiêu chí xác minh không? |
+| Detection | What was the first signal? How long did recognition take? Were alerts missed or too noisy? |
+| Triage | How did the team classify severity and scope? Did any assumptions misdirect the investigation? |
+| Containment | Which measures stopped ongoing impact? Did they disrupt legitimate users? |
+| Eradication | Were the immediate cause, compromised credentials, scripts, configs, or caches eliminated? |
+| Recovery | What criteria governed restoration? Were sessions, permissions, caches, and security headers verified afterward? |
+| Communication | Did users, support, operations, leadership, and stakeholders receive timely information? |
+| Follow-up | Who owns remaining actions? Are deadlines and verification criteria defined? |
 
-Đánh giá thời gian theo mốc thực tế:
+Measure timings using factual milestones:
 
-- **Time to detect (TTD):** thời gian từ mốc bắt đầu có thể xác minh đến khi sự cố được phát hiện.
-- **Time to acknowledge:** thời gian từ cảnh báo đến khi có người nhận xử lý.
-- **Time to contain:** thời gian từ khi phát hiện đến khi giảm được tác động đang diễn ra.
-- **Time to recover:** thời gian đến khi dịch vụ trở lại trạng thái vận hành an toàn.
+- **Time to detect (TTD):** duration from verifiable start time until incident detection.
+- **Time to acknowledge:** duration from alert until an owner engages.
+- **Time to contain:** duration from detection until ongoing impact is reduced.
+- **Time to recover:** duration until service returns to a safe operational state.
 
-Các chỉ số này chỉ hữu ích khi định nghĩa mốc bắt đầu nhất quán và dữ liệu có chất lượng. Nếu thời điểm bắt đầu chưa biết, hãy báo cáo giới hạn thay vì tạo ra con số chính xác giả tạo.
+These metrics are meaningful only when start times are defined consistently and data quality is sound. When start times are unknown, report bounds rather than fabricating false precision.
 
-## 8. Chuyển bài học thành hành động khắc phục
+## 8. Turning lessons into remediation actions
 
-Mỗi phát hiện cần dẫn đến hành động có thể thực hiện và xác minh. Tránh các mục chung chung như “tăng cường bảo mật”, “nâng cao nhận thức” hoặc “cải thiện monitoring” mà không có kết quả mong đợi.
+Every finding must lead to an actionable, verifiable change. Avoid vague items like "improve security," "raise awareness," or "enhance monitoring" without expected outcomes.
 
-Một action item tốt cần có:
+A solid action item requires:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| ID | Mã duy nhất của hành động |
-| Finding | Phát hiện hoặc nguyên nhân liên quan |
-| Action | Thay đổi cụ thể cần thực hiện |
-| Owner | Một vai trò hoặc nhóm chịu trách nhiệm chính |
-| Due date | Ngày hoàn thành dự kiến |
-| Priority | Mức ưu tiên dựa trên rủi ro và phạm vi |
-| Dependency | Hệ thống, nhóm hoặc quyết định cần có |
-| Acceptance criteria | Điều kiện có thể kiểm chứng để đóng |
-| Evidence | Test result, log, cấu hình hoặc link PR chứng minh hoàn thành |
-| Status | Open, In progress, Blocked, Done hoặc Risk accepted |
+| ID | Unique identifier for the action |
+| Finding | Related finding or cause |
+| Action | Specific change to implement |
+| Owner | A single primary role or team accountable |
+| Due date | Target completion date |
+| Priority | Priority based on risk and scope |
+| Dependency | Required systems, teams, or decisions |
+| Acceptance criteria | Verifiable condition for closure |
+| Evidence | Test results, logs, configs, or PR links proving completion |
+| Status | Open, In progress, Blocked, Done, or Risk accepted |
 
-Ví dụ:
+Example:
 
-| Phát hiện | Hành động | Tiêu chí nghiệm thu |
+| Finding | Action | Acceptance criteria |
 |---|---|---|
-| Trang hồ sơ có nguy cơ bị lưu ở shared cache | Đặt chính sách cache phù hợp cho response cá nhân và cập nhật rule CDN | Kiểm thử hai tài khoản cùng URL; không có phản hồi của A được trả cho B; header và trạng thái CDN đúng |
-| CSP chưa enforce trên một nhóm route | Thu hẹp allowlist, triển khai report-only rồi enforce theo giai đoạn | Test browser xác nhận script ngoài policy bị chặn; script hợp lệ hoạt động; báo cáo được nhận |
-| Phiên cũ còn hiệu lực sau khi thu hồi | Cập nhật quy trình revoke session/refresh token và kiểm tra phía API | Credential đã thu hồi bị từ chối ở các endpoint được bảo vệ |
-| Telemetry không phân biệt bản phát hành | Bổ sung app version và route ID đã chuẩn hóa | Dashboard phân nhóm đúng theo version/route và alert có thể tái hiện |
-| Kiểm thử CSRF chưa bao phủ endpoint mới | Bổ sung browser integration test cho request thay đổi trạng thái | Test xác nhận request thiếu token hoặc sai origin bị từ chối theo thiết kế |
+| Profile page risks being stored in shared cache | Set proper cache policy for personal responses and update CDN rules | Two-account test on same URL; A's response never served to B; headers and CDN state verified |
+| CSP unenforced on a group of routes | Tighten allowlist, deploy report-only then phased enforcement | Browser tests confirm out-of-policy scripts blocked; valid scripts run; reports received |
+| Old sessions remain valid after revocation | Update session/refresh token revocation flow and add API checks | Revoked credentials rejected across protected endpoints |
+| Telemetry does not distinguish releases | Add normalized app version and route ID | Dashboards group accurately by version/route and alerts are reproducible |
+| CSRF tests omit new endpoints | Add browser integration tests for state-changing requests | Tests confirm requests missing tokens or from invalid origins are rejected per design |
 
-Ưu tiên dựa trên mức độ nghiêm trọng, khả năng tái diễn, số người dùng bị ảnh hưởng, độ khó khai thác và mức độ bất định còn lại. Hành động giảm thiểu ngay và hành động phòng ngừa dài hạn có thể khác nhau; ghi rõ quan hệ giữa chúng.
+Prioritize by severity, recurrence likelihood, affected user count, exploitation difficulty, and residual uncertainty. Immediate mitigations and long-term preventive actions may differ; document their relationship clearly.
 
-Không đóng action item chỉ vì đã merge code. Tiêu chí nghiệm thu cần chứng minh hành vi thực tế đã thay đổi trong môi trường phù hợp.
+Never close an action item merely because code merged. Acceptance criteria must prove actual behavior changed in the target environment.
 
-## 9. Xác minh sau khắc phục
+## 9. Post-remediation verification
 
-Mỗi hành động cần có phương pháp kiểm chứng trước khi đóng. Với thay đổi bảo mật trình duyệt, kiểm tra cả cấu hình và hành vi của trình duyệt.
+Every action needs a verification method prior to closure. For browser security changes, verify both configuration and actual browser behavior.
 
-| Nhóm thay đổi | Cách xác minh |
+| Change category | Verification method |
 |---|---|
-| CSP và Trusted Types | Kiểm tra response header thực tế trên các route; thử hành vi hợp lệ và vi phạm trên trình duyệt hỗ trợ |
-| Cookie/session | Kiểm tra thuộc tính cookie, rotation, logout, revoke và truy cập API bằng credential cũ |
-| CSRF | Thử request hợp lệ, thiếu token, token sai và nguồn gửi không hợp lệ |
-| CORS | Thử origin được phép và không được phép; xác nhận browser có thể đọc response chỉ trong trường hợp được thiết kế |
-| Clickjacking | Thử nhúng route nhạy cảm trong frame từ origin khác và kiểm tra header bảo vệ |
-| Cache | Thử cùng URL với hai tài khoản, sau đăng xuất, sau thu hồi quyền và sau cập nhật cache |
-| Service Worker | Kiểm tra cập nhật worker, cache version, luồng offline và hành vi khi đổi tài khoản |
-| Telemetry | Tạo sự kiện thử nghiệm, xác nhận collector nhận đúng schema và dashboard hiển thị đúng nhóm |
+| CSP and Trusted Types | Inspect live response headers across routes; test valid and violating behavior in supported browsers |
+| Cookies/sessions | Verify cookie attributes, rotation, logout, revocation, and API access using old credentials |
+| CSRF | Test valid requests, missing tokens, invalid tokens, and invalid origins |
+| CORS | Test allowed and disallowed origins; confirm browsers read responses only as designed |
+| Clickjacking | Attempt embedding sensitive routes in cross-origin frames and inspect protective headers |
+| Caches | Test identical URLs across two accounts, after logout, after privilege revocation, and after cache updates |
+| Service Workers | Test worker updates, cache versions, offline flows, and account-switching behavior |
+| Telemetry | Trigger test events, confirm collector receives proper schema, and verify dashboard grouping |
 
-Cần có test hồi quy tự động cho hành vi có thể tái hiện ổn định và kiểm thử thủ công cho các điều kiện phụ thuộc trình duyệt hoặc hạ tầng. Ghi lại phiên bản trình duyệt, môi trường, thời gian và bằng chứng. Nếu chỉ kiểm thử trên staging, xác định bước kiểm soát khi triển khai production.
+Automated regression tests are needed for reliably reproducible behavior, paired with manual verification for browser- or infrastructure-dependent conditions. Record browser versions, environments, timestamps, and evidence. If tested only in staging, define production rollout verification steps.
 
-## 10. Báo cáo post-incident review
+## 10. Post-incident review report
 
-Báo cáo nên ngắn gọn ở phần điều hành nhưng có đủ chi tiết kỹ thuật để nhóm khác hiểu và kiểm chứng. Có thể dùng cấu trúc sau:
+The report should keep its executive summary concise while providing enough technical detail for other teams to understand and verify. The following structure can be used:
 
-### 10.1. Thông tin chung
+### 10.1. General information
 
 - Incident ID:
-- Tiêu đề:
-- Ngày xảy ra:
-- Thời gian bắt đầu/kết thúc (UTC):
-- Hệ thống và origin bị ảnh hưởng:
+- Title:
+- Occurrence date:
+- Start/end time (UTC):
+- Affected systems and origins:
 - Incident commander:
-- Nhóm tham gia:
-- Trạng thái hiện tại:
+- Participating teams:
+- Current status:
 
-### 10.2. Tóm tắt điều hành
+### 10.2. Executive summary
 
-Mô tả ngắn sự cố, tác động đã xác nhận, biện pháp containment chính và trạng thái phục hồi. Nêu rõ phần nào còn chưa xác định.
+Brief description of the incident, confirmed impact, primary containment measures, and recovery status. Explicitly state what remains unknown.
 
-### 10.3. Tác động
+### 10.3. Impact
 
-- Người dùng/tài khoản/tenant bị ảnh hưởng:
-- Loại dữ liệu hoặc chức năng bị ảnh hưởng:
-- Tác động đến tính bí mật, toàn vẹn và sẵn sàng:
-- Khoảng thời gian phơi nhiễm:
+- Affected users/accounts/tenants:
+- Affected data types or features:
+- Impact on confidentiality, integrity, and availability:
+- Exposure window:
 - Confirmed impact:
 - Potential exposure:
-- Unknown và giới hạn dữ liệu:
+- Unknowns and data limitations:
 
 ### 10.4. Timeline
 
-Liệt kê mốc thời gian UTC, sự kiện, nguồn bằng chứng và mức độ tin cậy. Đánh dấu rõ mốc ước lượng.
+List UTC timestamps, events, evidence sources, and confidence levels. Clearly mark estimated milestones.
 
-### 10.5. Nguyên nhân và yếu tố góp phần
+### 10.5. Causes and contributing factors
 
-Mô tả đường diễn biến kỹ thuật, nguyên nhân trực tiếp, nguyên nhân gốc, điểm kiểm soát thất bại và khoảng trống quan sát. Gắn từng kết luận với bằng chứng.
+Describe the technical progression, immediate causes, root causes, failed control points, and observability gaps. Tie each conclusion to evidence.
 
-### 10.6. Đánh giá ứng phó
+### 10.6. Response evaluation
 
-Ghi lại điều gì hoạt động tốt, điều gì làm chậm phản ứng, quyết định quan trọng, trade-off đã chọn và những cải tiến cần thiết trong runbook hoặc phối hợp.
+Record what worked well, what slowed response, key decisions, chosen trade-offs, and needed improvements to runbooks or coordination.
 
-### 10.7. Hành động
+### 10.7. Action items
 
 | ID | Action | Owner | Due date | Priority | Acceptance criteria | Status |
 |---|---|---|---|---|---|---|
 | SEC-001 |  |  |  |  |  | Open |
 | SEC-002 |  |  |  |  |  | Open |
 
-### 10.8. Phê duyệt và theo dõi
+### 10.8. Approval and follow-up
 
-Ghi người xác nhận báo cáo, các quyết định chấp nhận rủi ro còn lại, ngày review lại và nơi lưu bằng chứng theo quyền truy cập được kiểm soát.
+Record report approvers, residual risk acceptance decisions, follow-up review date, and where evidence is stored under controlled access.
 
-## 11. Ví dụ: sự cố lộ dữ liệu qua cache trình duyệt và CDN
+## 11. Example: data leak via browser cache and CDN
 
-Một ứng dụng hiển thị thông tin hồ sơ theo URL cố định. Sau một thay đổi cấu hình CDN, response của endpoint cá nhân được cache dùng chung. Người dùng A truy cập trang trước; một request sau đó từ người dùng B nhận lại response đã cache.
+An application displayed profile details at a fixed URL. Following a CDN configuration change, responses from the personal endpoint were cached in a shared cache. User A visited the page first; a subsequent request from User B received the cached response.
 
-Trong ứng phó, nhóm tắt rule cache có vấn đề, làm sạch các object liên quan, kiểm tra access log và thông báo cho các nhóm phụ trách dữ liệu. Post-incident review cần làm rõ:
+During response, the team disabled the faulty cache rule, purged affected objects, audited access logs, and notified data governance teams. The post-incident review must clarify:
 
-1. **Timeline:** thay đổi CDN được triển khai khi nào, cache bắt đầu HIT khi nào, request đầu tiên có khả năng phân phối chéo và thời điểm containment.
-2. **Phạm vi:** URL/route nào bị ảnh hưởng, object còn trong cache bao lâu, có bao nhiêu request HIT, response có chứa dữ liệu cá nhân nào.
-3. **Bằng chứng:** access log, cache status, Age, request ID, response metadata và test tái hiện bằng hai tài khoản.
-4. **Nguyên nhân:** tại sao endpoint cá nhân được đưa vào rule cache dùng chung; vì sao cache key và response directive không ngăn được việc này.
-5. **Phản ứng:** rule đã được tắt ở tất cả POP chưa, object đã được purge chưa, có cần thu hồi phiên hoặc thực hiện thông báo theo quy định không.
-6. **Phòng ngừa:** chính sách `private, no-store` phù hợp cho endpoint, allowlist cache cho tài nguyên công khai, test hai tài khoản trong release pipeline và cảnh báo khi endpoint cá nhân có HIT.
+1. **Timeline:** when the CDN change deployed, when cache HITs began, the first potentially cross-served request, and containment time.
+2. **Scope:** which URLs/routes were impacted, how long objects remained cached, how many HIT requests occurred, and what personal data responses contained.
+3. **Evidence:** access logs, cache status, Age, request IDs, response metadata, and a two-account reproduction test.
+4. **Cause:** why the personal endpoint matched a shared caching rule; why cache keys and response directives failed to prevent it.
+5. **Response:** whether the rule was disabled across all POPs, whether objects were purged, and whether session revocation or regulatory notifications are required.
+6. **Prevention:** appropriate `private, no-store` policies for endpoints, cache allowlists for public assets, two-account tests in release pipelines, and alerts when personal endpoints record HITs.
 
-Một lần tái hiện thành công trong staging chứng minh lỗi có thể xảy ra, nhưng không tự chứng minh có bao nhiêu người dùng production đã nhận dữ liệu. Phạm vi thực tế phải dựa vào log và thời gian lưu cache; nếu dữ liệu thiếu, báo cáo cần nêu rõ mức độ bất định.
+A single successful reproduction in staging proves the bug can occur, but does not prove how many production users received exposed data. Actual scope must rely on logs and cache lifetimes; if data is missing, the report must explicitly state the uncertainty bounds.
 
-## 12. Những sai lầm thường gặp
+## 12. Common mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to improve |
 |---|---|---|
-| Chỉ ghi lại triệu chứng | Nguyên nhân hệ thống vẫn tồn tại | Dựng đường diễn biến và tìm điểm kiểm soát thất bại |
-| Đổ lỗi cho một cá nhân | Mất thông tin về điều kiện thiết kế và quy trình | Dùng ngôn ngữ trung lập, tập trung vào hệ thống |
-| Xem CSP report là bằng chứng khai thác thành công | Đánh giá sai mức độ nghiêm trọng | Đối chiếu với log request, auth và tác động thực tế |
-| Kết luận không có ảnh hưởng vì log không có dữ liệu | Bỏ sót phạm vi do logging thiếu | Ghi rõ khoảng trống quan sát và phân loại unknown |
-| Chỉ sửa code mà không kiểm tra CDN/cache | Response cũ hoặc cấu hình cũ tiếp tục được phục vụ | Kiểm tra toàn bộ đường phân phối và purge có kiểm chứng |
-| Đóng việc ngay sau khi deploy | Không biết biện pháp có hiệu quả hay không | Yêu cầu acceptance criteria và bằng chứng test |
-| Action item không có owner hoặc hạn | Phát hiện không được xử lý đến cùng | Giao một owner chính, thời hạn và người theo dõi |
-| Lưu nguyên HAR/log vào báo cáo phổ biến | Rò rỉ token, cookie hoặc dữ liệu người dùng | Giữ bản gốc có kiểm soát, tạo bản đã lọc cho người đọc |
+| Recording only symptoms | Systemic causes persist | Reconstruct event chains and identify failed control points |
+| Blaming an individual | Loses insight into design and process conditions | Use neutral language focused on systems |
+| Treating CSP reports as proof of successful exploitation | Misjudges severity | Correlate with request logs, auth logs, and actual impact |
+| Concluding no impact because logs lack data | Misses scope due to logging gaps | Document observation gaps and classify as unknown |
+| Fixing only code without checking CDN/cache | Stale responses or configs continue being served | Inspect entire delivery path and run verified purges |
+| Closing work immediately after deploy | Unclear whether controls actually work | Require acceptance criteria and test evidence |
+| Action items lacking owners or deadlines | Findings never reach completion | Assign a single primary owner, due date, and tracker |
+| Pasting raw HARs/logs into broad reports | Leaks tokens, cookies, or user data | Keep controlled originals and create redacted copies for readers |
 
-## 13. Checklist hoàn tất
+## 13. Completion checklist
 
-- [ ] Sự cố đã được containment và trạng thái rủi ro còn lại được ghi nhận.
-- [ ] Phạm vi review, người tham gia và nguồn bằng chứng đã xác định.
-- [ ] Timeline có múi giờ, nguồn và độ tin cậy cho từng mốc.
-- [ ] Tác động đã được phân loại thành confirmed, potential exposure và unknown.
-- [ ] Các cơ chế trình duyệt liên quan đã được xem xét: origin, cookie/session, CSP, CORS, CSRF, clickjacking, cache và Service Worker.
-- [ ] Nguyên nhân gốc, yếu tố góp phần, điểm kiểm soát thất bại và khoảng trống telemetry đã được phân biệt.
-- [ ] Quá trình detection, triage, containment, eradication và recovery đã được đánh giá.
-- [ ] Mỗi hành động khắc phục có owner, due date, priority và acceptance criteria.
-- [ ] Có test hoặc bằng chứng xác minh hành động đã thay đổi hành vi thực tế.
-- [ ] Bằng chứng được bảo vệ, che bí mật và lưu theo chính sách.
-- [ ] Rủi ro còn lại có quyết định chấp nhận hoặc kế hoạch xử lý.
-- [ ] Có ngày theo dõi để kiểm tra action item và nguy cơ tái diễn.
+- [ ] Incident is contained and residual risk status is documented.
+- [ ] Review scope, participants, and evidence sources are defined.
+- [ ] Timeline includes timezones, sources, and confidence levels per milestone.
+- [ ] Impact is classified into confirmed, potential exposure, and unknown.
+- [ ] Relevant browser mechanisms evaluated: origin, cookies/sessions, CSP, CORS, CSRF, clickjacking, caches, and Service Workers.
+- [ ] Root causes, contributing factors, failed control points, and telemetry gaps are distinguished.
+- [ ] Detection, triage, containment, eradication, and recovery phases are evaluated.
+- [ ] Each remediation action has an owner, due date, priority, and acceptance criteria.
+- [ ] Tests or evidence verify actions altered actual behavior.
+- [ ] Evidence is protected, secrets redacted, and retained per policy.
+- [ ] Residual risks have formal acceptance or remediation plans.
+- [ ] Follow-up date set to review action items and recurrence risk.
 
-Post-incident review hoàn tất khi nhóm có một mô tả sự cố dựa trên bằng chứng, hiểu được các điều kiện đã tạo ra và kéo dài tác động, đồng thời chuyển bài học thành những thay đổi có người chịu trách nhiệm và tiêu chí xác minh rõ ràng. Kết quả quan trọng nhất là hệ thống và quy trình ứng phó được cải thiện, để sự cố tương tự khó xảy ra hơn và nếu xảy ra thì được phát hiện, khoanh vùng và khôi phục nhanh hơn.
+A post-incident review is complete when the team holds an evidence-based narrative of the incident, understands the conditions that created and prolonged its impact, and converts lessons into owned changes with clear verification criteria. The most important outcome is that systems and response processes improve, making similar incidents harder to trigger and faster to detect, contain, and recover from if they occur.

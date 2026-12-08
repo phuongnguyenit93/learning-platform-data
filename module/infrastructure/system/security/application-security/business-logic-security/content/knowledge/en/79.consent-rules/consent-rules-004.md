@@ -1,73 +1,73 @@
-# Consent withdrawal: rút lại sự đồng ý trong luồng nghiệp vụ
+# Consent withdrawal: withdrawing consent in business workflows
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Consent Rules**, consent withdrawal là việc chủ thể có thẩm quyền rút lại sự đồng ý đã cấp cho một phạm vi xử lý cụ thể. Hệ thống phải chuyển quyết định đó thành thay đổi có hiệu lực tại các điểm thực sự sử dụng dữ liệu.
+In the **Consent Rules** chapter, consent withdrawal is the act of an authorized subject revoking previously granted consent for a specific processing scope. The system must turn that decision into an effective change at the points where data is actually used.
 
-Ẩn nút “đăng ký nhận tin” hoặc cập nhật một cột `consent=false` chưa đủ. Công việc cũ có thể còn trong queue, cache vẫn trả trạng thái được phép, hoặc một sự kiện đến muộn có thể ghi đè quyết định mới.
+Hiding a "subscribe to newsletter" button or updating a `consent=false` column is not enough. Old jobs may remain in queues, caches may still return an allowed state, or a late-arriving event may overwrite the newer decision.
 
-Bài học tập trung vào bảo mật logic nghiệp vụ:
+This lesson focuses on business logic security:
 
-- Ai được rút lại sự đồng ý cho ai và trong phạm vi nào?
-- Thời điểm nào quyết định có hiệu lực?
-- Công việc đang chờ, đang chạy và đã gửi ra ngoài được xử lý ra sao?
-- Retry, replay và cấp lại sự đồng ý có làm trạng thái cũ sống lại không?
-- Làm thế nào chứng minh các hệ thống liên quan đã áp dụng thay đổi?
+- Who may withdraw consent, for whom, and in what scope?
+- When does the decision take effect?
+- How are pending, in-flight, and externally dispatched jobs handled?
+- Do retries, replays, and re-grants resurrect old state?
+- How do you prove that relevant systems have applied the change?
 
-Các mục đích, thời hạn và hành động trong bài là mô hình kỹ thuật minh họa. Chính sách áp dụng thật phải được tổ chức xác lập; bài không đặt ra thời hạn hoặc yêu cầu pháp lý cho một bối cảnh cụ thể.
+Purposes, durations, and actions in this lesson are illustrative technical models. Actual applicable policies must be established by the organization; this lesson does not set legal deadlines or requirements for any specific jurisdiction.
 
-Sau bài này, bạn có thể thiết kế state machine, transaction, outbox, điểm kiểm tra quyền và bộ kiểm thử cho một quy trình rút consent có thể truy vết.
+After this lesson, you will be able to design state machines, transactions, outboxes, authorization checkpoints, and test suites for a traceable consent withdrawal workflow.
 
-## 2. Phân biệt consent với các khái niệm liên quan
+## 2. Distinguishing consent from related concepts
 
-### 2.1. Consent không phải quyền truy cập
+### 2.1. Consent is not access control
 
-Một nhân viên có quyền sử dụng công cụ gửi thông báo không có nghĩa mọi người nhận đều đã đồng ý với mọi loại thông báo.
+An employee having permission to use a notification-sending tool does not mean every recipient has consented to every notification type.
 
-Ngược lại, chủ thể đã đồng ý nhận một nội dung không có nghĩa nhân viên được đọc mọi dữ liệu của họ.
+Conversely, a subject agreeing to receive certain content does not mean employees may read all of their data.
 
-Một thao tác có thể cần đồng thời:
+An operation may simultaneously require:
 
 ```text
-đúng tenant
-AND actor có quyền thực hiện thao tác
-AND dữ liệu được dùng đúng mục đích
-AND consent cần thiết đang có hiệu lực cho đúng phạm vi
-AND các điều kiện trạng thái và retention đều đạt
+correct tenant
+AND actor has permission to perform the operation
+AND data is used for the right purpose
+AND required consent is currently valid for the exact scope
+AND state and retention conditions are satisfied
 ```
 
-Rút consent làm thay đổi một điều kiện trong tập điều kiện này. Nó không thay thế kiểm tra quyền theo đối tượng.
+Withdrawing consent changes one condition in this set. It does not replace object-level authorization checks.
 
-### 2.2. Rút consent không tự đồng nghĩa xóa mọi dữ liệu
+### 2.2. Withdrawing consent does not automatically mean deleting all data
 
-Cần phân biệt:
+Distinguish:
 
-| Thao tác | Ý nghĩa kỹ thuật |
+| Operation | Technical meaning |
 |---|---|
-| Rút consent | Không còn cho phép hoạt động dựa trên grant bị rút trong phạm vi xác định |
-| Xóa dữ liệu | Xử lý các bản dữ liệu theo quy trình và chính sách xóa |
-| Hạn chế sử dụng | Ngăn một số mục đích hoặc đường xử lý |
-| Đóng tài khoản | Thay đổi vòng đời tài khoản |
-| Thu hồi quyền nhân viên | Thay đổi quyền thực hiện thao tác của actor |
-| Hủy job | Dừng một ý định xử lý cụ thể |
+| Consent withdrawal | No longer permitting activities based on the withdrawn grant within the specified scope |
+| Data deletion | Processing data records per deletion workflows and policies |
+| Processing restriction | Blocking certain purposes or processing paths |
+| Account closure | Changing account lifecycle |
+| Revoking employee permissions | Changing an actor's permission to perform operations |
+| Job cancellation | Stopping a specific processing intent |
 
-Rút consent có thể kích hoạt các quy trình khác, nhưng không nên gộp tất cả thành một thao tác xóa không có phạm vi.
+Withdrawing consent may trigger other workflows, but should not collapse everything into an unscoped deletion operation.
 
-Lịch sử tối thiểu về việc rút, dấu ngăn gửi lại và dữ liệu nghiệp vụ có chính sách độc lập cần được thiết kế riêng. Không dùng lý do “giữ audit” để giữ nguyên toàn bộ payload không còn cần thiết.
+Minimal withdrawal history, suppression markers, and business data with independent policies must be designed separately. Do not use "keeping audit" as an excuse to retain entire payloads that are no longer needed.
 
-### 2.3. Không tự đổi mục đích để tiếp tục hoạt động
+### 2.3. Do not switch purposes to keep an activity running
 
-Nếu một luồng tiếp thị không còn đủ điều kiện consent, hệ thống không được tự gắn nhãn nó thành “thông báo giao dịch” để tiếp tục gửi.
+If a marketing flow no longer satisfies consent requirements, the system must not relabel it as a "transactional notification" to keep sending.
 
-Một luồng có chính sách độc lập phải có mục đích, nội dung, điều kiện và thẩm quyền được xác lập riêng. Nó không phải nhánh dự phòng tùy tiện khi consent bị rút.
+A flow with an independent policy must have its own established purpose, content, conditions, and authority. It is not an arbitrary fallback branch when consent is withdrawn.
 
-## 3. Xác định phạm vi rút consent
+## 3. Defining withdrawal scope
 
-### 3.1. Một cờ toàn cục thường thiếu ngữ nghĩa
+### 3.1. A global flag usually lacks semantics
 
-Một người có thể đồng ý với mục đích này nhưng không đồng ý với mục đích khác, hoặc chỉ đồng ý qua một kênh.
+A person may consent to one purpose but not another, or only consent through one channel.
 
-Một khóa phạm vi minh họa:
+An illustrative scope key:
 
 ```text
 ConsentScope =
@@ -77,101 +77,101 @@ ConsentScope =
   + channel
 ```
 
-Tùy nghiệp vụ có thể cần thêm loại dữ liệu, nhóm bên nhận hoặc bối cảnh. Không nhất thiết mọi hệ thống dùng cùng số chiều, nhưng ngữ nghĩa phải rõ và ổn định.
+Depending on the business domain, data categories, recipient groups, or context may also be needed. Not every system needs the same number of dimensions, but semantics must be clear and stable.
 
-Ví dụ:
+Example:
 
 ```text
-tenant: cửa hàng A
-subject: khách hàng U
+tenant: Store A
+subject: Customer U
 purpose: product_recommendation
 channel: email
 ```
 
-Rút grant này không tự rút mọi grant qua SMS hoặc cho một mục đích khác. Nếu giao diện có “rút tất cả”, máy chủ phải định nghĩa tập phạm vi mà lựa chọn đó bao phủ.
+Withdrawing this grant does not automatically withdraw all SMS grants or grants for another purpose. If the UI offers "withdraw all", the server must define the exact set of scopes that choice covers.
 
-### 3.2. Phạm vi phải đến từ dữ liệu tin cậy
+### 3.2. Scope must come from trusted data
 
-- Tenant và actor đến từ ngữ cảnh xác thực đã được kiểm chứng.
-- Subject phải là người gọi hoặc đối tượng mà người gọi được phép đại diện.
-- Purpose và channel phải thuộc danh mục được máy chủ hiểu.
-- Quan hệ đại diện phải được kiểm tra theo mô hình quyền của hệ thống.
-- Grant được tham chiếu phải thuộc đúng subject và tenant.
+- Tenant and actor come from verified authentication context.
+- Subject must be the caller or a target the caller is authorized to represent.
+- Purpose and channel must belong to a server-understood catalog.
+- Delegation relationships must be checked against the system's authorization model.
+- Referenced grants must belong to the right subject and tenant.
 
-Không tin trường `subjectId` trong body như bằng chứng người gọi có quyền thay đổi consent của chủ thể đó.
+Do not trust a `subjectId` field in the request body as proof that the caller has authority to modify that subject's consent.
 
-Một nhân viên hỗ trợ có quyền xem trạng thái chưa chắc có quyền rút hoặc cấp lại consent thay khách hàng.
+A support agent permitted to view status does not necessarily have permission to withdraw or re-grant consent on a customer's behalf.
 
-### 3.3. Thay danh mục mục đích cần kế hoạch chuyển đổi
+### 3.3. Changing purpose catalogs requires a migration plan
 
-Nếu hai mục đích được hợp nhất hoặc một mục đích được chia nhỏ, không được tự coi grant cũ là đồng ý cho toàn bộ phạm vi mới.
+If two purposes merge or one purpose splits, old grants must not be assumed to consent to the entire new scope.
 
-Cần chính sách ánh xạ, version và điều kiện chuyển đổi. Tên hiển thị mới không phải bằng chứng phạm vi đồng ý vẫn tương đương.
+Mapping policies, versions, and transition conditions are needed. A new display name is not evidence that the consent scope remains equivalent.
 
-## 4. Mô hình grant, generation và revision
+## 4. Grant, generation, and revision model
 
-### 4.1. Grant là một sự đồng ý cụ thể
+### 4.1. A grant is a specific consent instance
 
-Có thể mô hình hóa:
+It can be modeled as:
 
 ```text
 grant_id
 scope
 purpose_definition_version
 granted_at
-expires_at, nếu chính sách có
+expires_at, if policy specifies
 status
 withdrawn_at
 revision
 evidence_reference
 ```
 
-Trong đó:
+Where:
 
-- `grant_id` nhận diện một lần cấp sự đồng ý cụ thể.
-- `revision` sắp thứ tự thay đổi trong cùng luồng trạng thái có thẩm quyền.
-- `evidence_reference` tham chiếu bằng chứng cần thiết, không nhất thiết chứa bản sao toàn bộ tương tác.
-- Trạng thái hiện tại không được suy ra chỉ từ việc từng có sự kiện grant trong lịch sử.
+- `grant_id` identifies a specific consent grant instance.
+- `revision` orders changes within the same authoritative state stream.
+- `evidence_reference` points to required evidence, not necessarily a full copy of the entire interaction.
+- Current state must not be inferred merely from a historical grant event having existed.
 
-### 4.2. Cấp lại consent tạo generation mới
+### 4.2. Re-granting consent creates a new generation
 
-Một mô hình trạng thái minh họa:
+An illustrative state model:
 
 ```mermaid
 stateDiagram-v2
     [*] --> NO_ACTIVE_GRANT
-    NO_ACTIVE_GRANT --> ACTIVE: cấp grant G1 hợp lệ
-    ACTIVE --> WITHDRAWN: rút grant hiện hành
-    ACTIVE --> EXPIRED: hết hạn theo chính sách
-    WITHDRAWN --> ACTIVE: cấp grant G2 bằng tương tác mới
-    EXPIRED --> ACTIVE: cấp grant mới hợp lệ
+    NO_ACTIVE_GRANT --> ACTIVE: Issue valid grant G1
+    ACTIVE --> WITHDRAWN: Withdraw current grant
+    ACTIVE --> EXPIRED: Expire per policy
+    WITHDRAWN --> ACTIVE: Issue grant G2 via new interaction
+    EXPIRED --> ACTIVE: Issue valid new grant
 ```
 
-Mũi tên từ `WITHDRAWN` sang `ACTIVE` không có nghĩa sửa lịch sử G1 thành chưa từng bị rút. Grant cũ vẫn đã bị rút; trạng thái hiện hành trỏ đến grant mới.
+The arrow from `WITHDRAWN` to `ACTIVE` does not mean altering G1's history to pretend it was never withdrawn. The old grant remains withdrawn; current state points to the new grant.
 
-Nhờ đó, job gắn với G1 không tự được chạy lại khi có G2.
+As a result, jobs bound to G1 do not automatically become eligible to run again under G2.
 
-### 4.3. Revision và grant ID giải quyết hai vấn đề khác nhau
+### 4.3. Revision and grant ID solve two different problems
 
-- Revision giúp bỏ qua sự kiện cũ hoặc phát hiện cạnh tranh.
-- Grant ID giúp phân biệt hai lần đồng ý khác nhau cho cùng scope.
+- Revision helps ignore stale events or detect concurrency conflicts.
+- Grant ID distinguishes two different consent grants for the same scope.
 
-Chỉ so sánh `consent=true` là không đủ. Một job của grant cũ có thể nhìn thấy cờ true của grant mới rồi tiếp tục trái ý định ban đầu.
+Comparing `consent=true` alone is insufficient. A job from an old grant could see the true flag of a new grant and continue against original intent.
 
-Revision chỉ có ý nghĩa trong phạm vi sắp thứ tự đã định nghĩa. Không so một số revision của subject A với subject B như thể đó là đồng hồ toàn cục.
+Revisions only have meaning within their defined ordering scope. Do not compare Subject A's revision number against Subject B's as if it were a global clock.
 
-## 5. Ngữ nghĩa của lệnh withdrawal và retry
+## 5. Semantics of withdrawal commands and retries
 
-### 5.1. Chọn rõ lệnh đang nhắm tới điều gì
+### 5.1. Choose clearly what the command targets
 
-Có hai hợp đồng khác nhau:
+There are two different contracts:
 
-1. Rút một grant cụ thể mà người dùng đã nhìn thấy.
-2. Rút grant đang có hiệu lực trong một tập scope tại thời điểm commit.
+1. Withdraw a specific grant the user saw.
+2. Withdraw whichever grant is currently active across a set of scopes at commit time.
 
-Cả hai đều có thể được thiết kế, nhưng không được dùng lẫn mà thiếu thông tin cho người gọi.
+Both can be designed, but must not be mixed without informing the caller.
 
-Trong ví dụ xuyên suốt, lệnh nhắm vào **grant cụ thể**:
+Throughout this example, the command targets a **specific grant**:
 
 ```text
 scope
@@ -179,116 +179,116 @@ target_grant_id
 idempotency_key
 ```
 
-Nếu grant đó vẫn đang active, lệnh rút nó. Nếu nó đã bị rút, lệnh có thể trả kết quả đã áp dụng mà không tạo tác động mới.
+If that grant is still active, the command withdraws it. If it is already withdrawn, the command can return an already-applied outcome without creating new effects.
 
-Nếu đã có grant mới G2, một lệnh cũ nhắm G1 không được âm thầm rút G2 hoặc báo rằng “không còn consent nào” trong khi G2 đang active. API cần phản hồi phù hợp và cung cấp trạng thái hiện hành theo quyền.
+If a newer grant G2 already exists, a stale command targeting G1 must not silently withdraw G2 or report "no consent remaining" while G2 is active. The API must respond appropriately and provide current state per authorization.
 
-Với hợp đồng “rút mọi scope hiện hành”, cần xử lý tập scope và điểm commit theo chính ngữ nghĩa đó. Không suy diễn từ một request cũ vốn chỉ nói về G1.
+For a "withdraw all current scopes" contract, handle the set of scopes and commit point under that exact semantics. Do not infer it from an old request that only named G1.
 
-### 5.2. Idempotency không phải phép phát lại trạng thái lịch sử
+### 5.2. Idempotency is not replaying historical state
 
-Có thể ràng buộc key theo:
+Keys can be bound by:
 
 ```text
 tenant + authorized_actor + operation + idempotency_key
 ```
 
-và lưu fingerprint gồm subject, scope, grant đích cùng nội dung lệnh cần thiết.
+and store a fingerprint containing subject, scope, target grant, and essential command payload.
 
-- Cùng key và cùng nội dung: không lặp tác động.
-- Cùng key nhưng nội dung khác: lỗi xung đột.
-- Retry không ghi lại `withdrawn_at` thành thời điểm mới.
-- Retry không phát thêm lệnh gửi hoặc tạo grant mới.
-- Trả kết quả lịch sử cần phân biệt với trạng thái consent hiện tại.
+- Same key and same content: do not repeat effects.
+- Same key but different content: conflict error.
+- Retry does not overwrite `withdrawn_at` with a new timestamp.
+- Retry does not emit extra dispatch commands or create new grants.
+- Returning historical results must be distinguished from current consent state.
 
-Ví dụ, một lệnh cấp G1 từng thành công không được trở thành cách kích hoạt lại G1 khi replay sau withdrawal. Kết quả “đã cấp lúc trước” không đồng nghĩa “đang được phép sử dụng”.
+For example, a previously successful command granting G1 must not become a way to reactivate G1 when replayed after withdrawal. An outcome of "granted back then" does not mean "currently permitted to use".
 
-### 5.3. Lệnh cũ và cạnh tranh với cấp lại consent
+### 5.3. Stale commands and races with re-granting
 
-Một lệnh withdrawal bị trễ và một tương tác cấp lại consent có thể cùng tới hệ thống.
+A delayed withdrawal command and a re-grant interaction may arrive at the system together.
 
-Cần thứ tự có thẩm quyền và kiểm tra grant đích. Không dựa vào timestamp client để quyết định tương tác nào mới hơn.
+Authoritative ordering and target-grant checks are required. Do not rely on client timestamps to decide which interaction is newer.
 
-Nếu có xung đột, phản hồi phải phản ánh đúng kết quả. Không báo đã rút toàn bộ trong khi lệnh chỉ được áp dụng lên một grant cũ.
+If a conflict occurs, the response must accurately reflect the outcome. Do not report full withdrawal when the command only applied to an old grant.
 
-Cấp lại consent phải xuất phát từ hành động mới đáp ứng chính sách của luồng cấp. Một message đồng bộ, retry hoặc cập nhật hồ sơ thông thường không được tự tạo sự đồng ý mới.
+Re-granting consent must originate from a new action meeting the grant flow's policy. A sync message, retry, or normal profile update must not create new consent automatically.
 
-## 6. Thời điểm có hiệu lực và giới hạn của propagation
+## 6. Effective time and propagation limits
 
-### 6.1. Tách ba mốc
+### 6.1. Separate three milestones
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 |---|---|
-| `received_at` | Dịch vụ nhận lệnh |
-| `effective_at` | Trạng thái rút được commit tại nguồn có thẩm quyền |
-| `propagation_completed_at` | Các thành phần trong phạm vi đã xác nhận áp dụng theo tiêu chí |
+| `received_at` | Service received the command |
+| `effective_at` | Withdrawn state committed at the authoritative source |
+| `propagation_completed_at` | Components in scope confirmed application per criteria |
 
-Nhận request không có nghĩa đã commit. Commit ở nguồn không có nghĩa mọi queue, cache hoặc đối tác đã xử lý xong.
+Receiving a request does not mean committed. Committing at the source does not mean every queue, cache, or partner has finished processing.
 
-Phản hồi cần phân biệt “đã áp dụng tại nguồn, đang đồng bộ phần còn lại” với “toàn bộ phạm vi đã hoàn tất”.
+Responses must distinguish "applied at source, syncing the rest" from "all scope components completed".
 
-Nếu hệ thống chỉ nhận một tác vụ chưa thực thi, không nên mô tả rằng consent đã được rút có hiệu lực.
+If the system only accepted an unexecuted task, it should not describe consent as effectively withdrawn yet.
 
-### 6.2. Điểm cắt của hành động phải được định nghĩa
+### 6.2. Action cutoff points must be defined
 
-Giả sử hệ thống gửi email:
-
-```text
-T0: job được tạo khi G1 active
-T1: withdrawal G1 được commit
-T2: worker chuẩn bị gửi
-```
-
-Job được tạo trước T1 không tự có quyền gửi tại T2. Worker phải kiểm tra lại và từ chối nếu chưa vượt điểm cắt đã xác lập.
-
-Nhưng nếu một tác động đã đi qua điểm không thể hủy trước T1, không thể hứa nó sẽ biến mất sau withdrawal. Ví dụ, dữ liệu đã được bên nhận chấp nhận không thể bị lấy lại chỉ bằng một cập nhật database.
-
-### 6.3. Đọc trạng thái rồi gửi không tạo tính nguyên tử
-
-Mẫu có cuộc đua:
+Suppose an email-sending system:
 
 ```text
-worker đọc G1 active
-withdrawal commit
-worker gửi ra ngoài dựa trên lần đọc cũ
+T0: job is created while G1 is active
+T1: withdrawal of G1 commits
+T2: worker prepares to send
 ```
 
-Cần định nghĩa thứ tự giữa withdrawal và việc cho phép bắt đầu tác động.
+A job created before T1 does not automatically retain permission to send at T2. The worker must re-check and reject if it has not crossed the established cutoff point.
 
-Một thiết kế có thể tuần tự hóa việc claim quyền dispatch và withdrawal tại nguồn có thẩm quyền:
+However, if an effect already crossed the point of no return before T1, it cannot be promised to vanish after withdrawal. For example, data already accepted by a recipient cannot be taken back with a database update.
 
-- Withdrawal commit trước claim: claim bị từ chối.
-- Claim hợp lệ commit trước withdrawal: tác vụ được phân loại là đang thực hiện theo hợp đồng, với khả năng hủy được xác định riêng.
+### 6.3. Reading state then sending is not atomic
 
-Claim phải sát thời điểm dispatch, có phạm vi nhỏ và thời hạn phù hợp. Không đặt trước quyền gửi cho cả chiến dịch nhiều ngày rồi coi tất cả là đang thực hiện.
+Racy pattern:
 
-Ngay cả cơ chế này cũng không làm transaction trong database bao trùm mạng và hệ thống đối tác. Nó xác lập thứ tự và ranh giới trách nhiệm; khả năng dừng tác động ngoài hệ thống cần giao thức tương ứng.
+```text
+worker reads G1 active
+withdrawal commits
+worker sends externally based on stale read
+```
 
-### 6.4. Không che khoảng trễ bằng lời hứa quá rộng
+Define the ordering between withdrawal and authorizing an effect to start.
 
-Nếu hệ thống cho phép cache cũ trong một khoảng thời gian hoặc chỉ đồng bộ đối tác theo lô, phải mô tả phạm vi bảo đảm tương ứng.
+One design serializes claiming dispatch authority and withdrawal at the authoritative source:
 
-Một sự kiện withdrawal bất đồng bộ giúp truyền thay đổi, nhưng không tự bảo đảm mọi tác động sau `effective_at` bị chặn.
+- Withdrawal commits before claim: claim is rejected.
+- Valid claim commits before withdrawal: task is classified as in-flight per contract, with cancellation capability defined separately.
 
-Với hành động yêu cầu quyết định hiện hành, cần gate tại điểm thực thi hoặc cơ chế cấp phép có bảo đảm nhất quán phù hợp.
+Claims must be close to dispatch time, narrow in scope, and have an appropriate expiration. Do not pre-reserve send permission for an entire multi-day campaign and treat everything as in-flight.
 
-## 7. Transaction tại nguồn có thẩm quyền
+Even this mechanism does not extend a database transaction across the network and partner systems. It establishes ordering and responsibility boundaries; stopping effects outside the system requires corresponding protocols.
 
-### 7.1. Điều kiện trước khi cập nhật
+### 6.4. Do not hide lag behind overly broad promises
 
-Trước transaction, máy chủ cần:
+If the system allows stale caches for a period or syncs with partners in batches, the corresponding guarantee boundaries must be documented.
 
-- Xác thực hoặc kiểm chứng capability của luồng withdrawal.
-- Kiểm tra actor được phép tác động đến subject và scope.
-- Kiểm tra định dạng, kích thước và grant đích.
-- Bảo vệ request khỏi giả mạo tương ứng với cơ chế xác thực.
-- Chuẩn hóa fingerprint theo hợp đồng.
+An asynchronous withdrawal event helps propagate changes, but does not by itself guarantee all effects after `effective_at` are blocked.
 
-Việc rút consent cần có đường thực hiện phù hợp; không nên biến thành yêu cầu quyền quản trị hoặc một chuỗi thao tác không cần thiết. Cách xác minh chủ thể vẫn phải ngăn người khác tùy tiện thay đổi lựa chọn của nạn nhân.
+For actions requiring a current decision, enforce a gate at the point of execution or an authorization mechanism with appropriate consistency guarantees.
+
+## 7. Transaction at the authoritative source
+
+### 7.1. Preconditions before updating
+
+Before the transaction, the server must:
+
+- Authenticate or verify the withdrawal flow's capability.
+- Verify the actor is authorized to affect the subject and scope.
+- Validate format, size, and target grant.
+- Protect the request from forgery matching the authentication mechanism.
+- Normalize the fingerprint per contract.
+
+Withdrawing consent needs an accessible execution path; it should not become an admin-only requirement or an unnecessary chain of steps. Subject verification must still prevent others from arbitrarily changing a victim's choices.
 
 ### 7.2. Pseudocode
 
-Giả sử trạng thái consent, binding idempotency, audit và outbox cùng nằm trong một kho giao dịch phù hợp:
+Assume consent state, idempotency binding, audit, and outbox reside in a single appropriate transactional store:
 
 ```text
 authenticate_or_verify_withdrawal_capability()
@@ -328,15 +328,15 @@ COMMIT
 return effective_result
 ```
 
-Trong một triển khai thật, các nhánh trả kết quả cần được cấu trúc phù hợp với giao dịch của framework. Điểm cốt lõi là không có khoảng trạng thái “đã rút nhưng không còn dấu để phát sự kiện” do ghi riêng rẽ.
+In an actual implementation, return branches must be structured according to the framework's transaction handling. The core point is having no gap state where "withdrawn but missing trace to publish the event" occurs due to separate writes.
 
-Nếu các dữ liệu nằm ở nhiều hệ thống, cần giao thức phối hợp và đối soát riêng; không giả định pseudocode này tạo transaction xuyên dịch vụ.
+If data spans multiple systems, separate coordination and reconciliation protocols are required; do not assume this pseudocode creates a cross-service transaction.
 
-### 7.3. Outbox và consumer
+### 7.3. Outbox and consumers
 
-Outbox giúp gắn thay đổi bền vững với ý định phát sự kiện. Message vẫn có thể được chuyển đến nhiều lần.
+The outbox ties a durable change to the intent to emit an event. Messages can still be delivered multiple times.
 
-Một sự kiện có thể gồm:
+An event can include:
 
 ```text
 event_id
@@ -349,15 +349,15 @@ policy_version
 correlation_reference
 ```
 
-Không đưa toàn bộ hồ sơ cá nhân vào event nếu consumer chỉ cần biết scope và grant đã mất hiệu lực.
+Do not include the entire personal profile in the event if consumers only need to know which scope and grant lost validity.
 
-Consumer cần khử trùng lặp, xử lý đúng thứ tự trong cùng scope và đồng bộ lại khi thấy khoảng trống version. Không ghi đè một trạng thái mới bằng event cũ chỉ vì event đó vừa đến.
+Consumers must deduplicate, process in order within the same scope, and resync when encountering version gaps. Do not overwrite a newer state with an older event just because that event just arrived.
 
-## 8. Xử lý job đang chờ, đang chạy và trạng thái chưa rõ
+## 8. Handling pending, in-flight, and indeterminate jobs
 
-### 8.1. Công việc phải gắn với grant cụ thể
+### 8.1. Work must bind to a specific grant
 
-Một job có thể lưu:
+A job can store:
 
 ```text
 job_id
@@ -370,57 +370,57 @@ job_state
 dispatch_attempt_reference
 ```
 
-Revision lúc tạo giúp truy vết, không phải giấy phép chạy vĩnh viễn.
+The revision at creation helps trace lineage, not act as a perpetual license to run.
 
-Khi xử lý, worker cần xác nhận công việc vẫn phù hợp với scope, grant và trạng thái hiện hành. Không lấy một cờ `eligible=true` trong payload cũ làm bằng chứng cuối cùng.
+When processing, the worker must confirm the work still matches the scope, grant, and current state. Do not treat an `eligible=true` flag in an old payload as final proof.
 
-### 8.2. Cách xử lý theo trạng thái
+### 8.2. Handling by state
 
-| Trạng thái công việc | Phản ứng cần định nghĩa |
+| Job state | Required response to define |
 |---|---|
-| `QUEUED` | Hủy hoặc đánh dấu không còn đủ điều kiện; gate cuối vẫn phải chặn |
-| `PREPARING` | Dừng tại checkpoint, không phát hành kết quả chưa được phép |
-| `DISPATCH_AUTHORIZED` | Xử lý theo hợp đồng điểm cắt và khả năng hủy thực tế |
-| `PROVIDER_ACCEPTED` | Yêu cầu hủy nếu giao thức hỗ trợ; không tự khẳng định đã thu hồi |
-| `DELIVERED` | Không đổi lịch sử thành chưa từng gửi; ngăn hoạt động tiếp theo trong phạm vi |
-| `DELIVERY_UNKNOWN` | Đối soát kết quả; không tự gửi lại chỉ vì timeout |
-| `FAILED_RETRYABLE` | Kiểm tra consent lại trước retry; không mặc định dùng quyền cũ |
+| `QUEUED` | Cancel or mark ineligible; final gate must still block |
+| `PREPARING` | Stop at checkpoint, do not emit unauthorized results |
+| `DISPATCH_AUTHORIZED` | Handle per cutoff contract and actual cancellation capability |
+| `PROVIDER_ACCEPTED` | Request cancellation if protocol supports it; do not claim retracted |
+| `DELIVERED` | Do not rewrite history to unsent; block subsequent activities in scope |
+| `DELIVERY_UNKNOWN` | Reconcile outcome; do not auto-resend just due to timeout |
+| `FAILED_RETRYABLE` | Re-check consent before retrying; do not default to old permission |
 
-Đánh dấu mọi job là `CANCELLED` ngay khi nhận event withdrawal có thể làm báo cáo sai. Có job đã giao ra ngoài hoặc chưa xác định được kết quả.
+Marking every job `CANCELLED` as soon as a withdrawal event arrives can produce inaccurate reporting. Some jobs have already been handed off externally or have indeterminate outcomes.
 
-Trạng thái consent và trạng thái thực hiện phải được liên kết nhưng không được thay thế nhau.
+Consent state and execution state must be linked, not substituted for each other.
 
-### 8.3. Retry ra đối tác và idempotency
+### 8.3. Retries to partners and idempotency
 
-Nếu một lệnh gửi bị timeout, hệ thống chưa chắc biết đối tác đã nhận hay chưa.
+If a send command times out, the system may not know whether the partner received it.
 
-Cần:
+Requirements:
 
-- Giữ định danh ổn định của thao tác gửi.
-- Dùng cơ chế chống lặp của đối tác nếu có và đúng hợp đồng.
-- Đối soát trạng thái thay vì phát lệnh mới tùy tiện.
-- Kiểm tra withdrawal trước khi thực hiện một retry còn có thể tạo tác động.
-- Không dùng idempotency như lý do bỏ qua consent gate.
+- Keep a stable identifier for the send operation.
+- Use the partner's deduplication mechanism if available and per contract.
+- Reconcile status instead of arbitrarily issuing a new command.
+- Check for withdrawal before performing a retry that could still cause an effect.
+- Do not use idempotency as a reason to skip the consent gate.
 
-Một retry chỉ để đọc trạng thái thao tác đã gửi khác với retry có thể gửi nội dung thêm lần nữa.
+A retry merely to read the status of an already-sent operation differs from a retry that might send content a second time.
 
-### 8.4. Không tự làm sống lại job khi có grant mới
+### 8.4. Do not revive jobs when a new grant appears
 
-Giả sử:
+Suppose:
 
 ```text
-G1 active -> tạo job J1
-G1 withdrawn -> J1 bị hủy
-G2 active -> người dùng cấp lại consent
+G1 active -> job J1 created
+G1 withdrawn -> J1 canceled
+G2 active -> user re-grants consent
 ```
 
-J1 không tự trở lại hàng đợi chỉ vì consent hiện tại là active.
+J1 does not automatically return to the queue just because current consent is active.
 
-Nếu hệ thống muốn tạo công việc dưới G2, cần một quyết định đủ điều kiện mới theo chính sách, gắn với grant và phạm vi mới. Nội dung cũ, thời gian gửi và dữ liệu đã hết hạn cũng cần được đánh giá lại.
+If the system wants to create work under G2, it needs a newly qualified decision per policy, bound to the new grant and scope. Stale content, send timing, and expired data must also be re-evaluated.
 
-## 9. Gate kiểm tra grant bằng Java
+## 9. Grant-checking gate in Java
 
-Ví dụ sau biểu diễn một bước đánh giá trước khi xin quyền dispatch. Nó không tự gọi đối tác và không tạo bảo đảm nguyên tử giữa database với mạng.
+The following example expresses an evaluation step before requesting dispatch authority. It does not call partners directly and does not create an atomic guarantee between the database and the network.
 
 ```java
 import java.time.Instant;
@@ -502,7 +502,7 @@ public final class ConsentGate {
             return new Decision(false, "GRANT_NOT_ACTIVE", current.revision());
         }
 
-        // expiresAt == null chi hop le khi policy cho phep grant khong co han.
+        // expiresAt == null is only valid when policy permits non-expiring grants.
         if (current.expiresAt() != null
                 && !serverNow.isBefore(current.expiresAt())) {
             return new Decision(false, "GRANT_EXPIRED", current.revision());
@@ -513,40 +513,40 @@ public final class ConsentGate {
 }
 ```
 
-Những điều kiện tích hợp quan trọng:
+Important integration conditions:
 
-- Snapshot phải đến từ nguồn đủ tin cậy cho mức bảo đảm của hành động.
-- Scope phải được chuẩn hóa và kiểm chứng ở tầng dựng dữ liệu; record không tự xác thực quyền.
-- `expiresAt=null` phải có nghĩa được chính sách cho phép, không phải dữ liệu thiếu được ngầm cho qua.
-- `eligible=true` không phải lệnh gửi ngay hoặc kết luận mọi điều kiện khác đã đạt.
-- Claim dispatch cần kiểm tra lại revision, grant và trạng thái trong cơ chế tuần tự hóa đã chọn.
-- Nếu revision thay đổi giữa evaluate và claim, phải đánh giá lại hoặc từ chối theo hợp đồng.
-- Worker không được dùng kết quả gate từ nhiều giờ trước để gửi.
-- Quyền theo đối tượng, retention và điều kiện nội dung vẫn phải được kiểm tra riêng.
+- Snapshots must come from a source sufficiently trusted for the action's assurance level.
+- Scopes must be normalized and validated at the data-construction layer; the record does not verify authorization itself.
+- `expiresAt=null` must reflect policy permission, not missing data silently passed through.
+- `eligible=true` is not an immediate send command or a conclusion that all other conditions passed.
+- Dispatch claims must re-check revision, grant, and state within the chosen serialization mechanism.
+- If the revision changes between evaluation and claim, re-evaluate or reject per contract.
+- Workers must not send using gate results from hours earlier.
+- Object-level authorization, retention, and content conditions must still be checked separately.
 
-Ví dụ dùng cú pháp record của Java 17. Một unit test cho hàm này không chứng minh cuộc đua giữa withdrawal và dispatch đã được xử lý.
+This example uses Java 17 record syntax. A unit test for this method does not prove that the race between withdrawal and dispatch has been resolved.
 
-## 10. Cache, projection và sự kiện đến sai thứ tự
+## 10. Caches, projections, and out-of-order events
 
-### 10.1. Cache cũ có thể tiếp tục cho phép hoạt động
+### 10.1. Stale caches can continue permitting activities
 
-Sau khi withdrawal commit, một positive cache cũ có thể vẫn nói G1 active.
+After withdrawal commits, a stale positive cache may still claim G1 is active.
 
-Cần xác định rõ:
+Explicitly define:
 
-- Hành động nào được dùng cache và với độ cũ tối đa bao nhiêu.
-- Hành động nào phải dùng quyết định hiện hành tại nguồn.
-- Cách invalidation hoặc version được truyền.
-- Cách xử lý khi không thể xác định độ mới.
-- Hành vi khi dịch vụ consent không sẵn sàng.
+- Which actions may use a cache and at what maximum staleness.
+- Which actions must use a current decision at the source.
+- How invalidation or versions are propagated.
+- How to handle indeterminate freshness.
+- Behavior when the consent service is unavailable.
 
-Đối với hoạt động cần consent hiện hành, không được ngầm chuyển từ lỗi kiểm tra sang “dùng lần active cuối cùng vô thời hạn”.
+For actions requiring current consent, never silently degrade from a check error to "use last active state indefinitely".
 
-Negative cache cũ có thể làm chậm việc dùng grant mới, ảnh hưởng khả năng phục vụ. Đây là vấn đề khác với positive cache cũ tiếp tục cho phép hoạt động đã bị rút. Cả hai đều cần quan sát và hợp đồng rõ.
+A stale negative cache can delay using a new grant, impacting availability. That is a different problem from a stale positive cache continuing to permit a withdrawn activity. Both need monitoring and explicit contracts.
 
-### 10.2. Projection phải chống ghi lùi
+### 10.2. Projections must prevent regression
 
-Ví dụ trong cùng scope:
+Example within the same scope:
 
 ```text
 revision 10: G1 active
@@ -554,45 +554,45 @@ revision 11: G1 withdrawn
 revision 12: G2 active
 ```
 
-Consumer đã có revision 12 không được áp event revision 10 để khôi phục G1.
+A consumer already at revision 12 must not apply a revision 10 event to restore G1.
 
-Tuy nhiên, việc không ghi đè projection hiện tại không đồng nghĩa có thể bỏ mọi tác động điều phối của event cũ. Một event rút G1 vẫn có thể cần hủy job gắn G1 nếu bước dọn đó chưa chạy.
+However, not overwriting the current projection does not mean ignoring all orchestration effects of an old event. A G1 withdrawal event might still need to cancel jobs bound to G1 if that cleanup step has not yet run.
 
-Nên phân biệt:
+Separate:
 
-- Cập nhật trạng thái consent hiện hành theo revision.
-- Xử lý tác vụ theo grant cụ thể với cơ chế idempotency riêng.
+- Updating current consent state by revision.
+- Processing grant-specific tasks with separate idempotency mechanisms.
 
-Gate cuối gắn grant giúp ngăn J1 sử dụng G2, nhưng không thay thế việc dọn backlog và đối soát.
+Final gates bound to a grant help stop J1 from using G2, but do not replace backlog cleanup and reconciliation.
 
-### 10.3. Khoảng trống sự kiện và khôi phục
+### 10.3. Event gaps and recovery
 
-Nếu consumer thấy revision nhảy từ 10 lên 13, nó không nên tự suy đoán rằng mọi bước giữa đã hoàn tất.
+If a consumer sees revisions jump from 10 to 13, it must not assume all intermediate steps completed.
 
-Có thể cần đọc lại trạng thái hiện hành và danh sách tác vụ phải xử lý theo giao thức. Một snapshot active hiện tại cũng chưa đủ để biết job của grant cũ nào cần hủy nếu hệ thống đã làm mất lịch sử điều phối.
+It may need to reload current state and the list of pending tasks per protocol. A current active snapshot alone is also insufficient to know which old-grant jobs need cancellation if the system lost orchestration history.
 
-Backup, import danh sách hoặc đồng bộ hồ sơ không được coi là nguồn tự cấp lại consent. Quyết định hiện hành và generation phải được bảo vệ khi phục hồi.
+Backups, list imports, or profile syncs must not be treated as sources that automatically re-grant consent. Current decisions and generations must be protected during recovery.
 
-## 11. Phối hợp với hệ thống nhận và dữ liệu đã được chuyển
+## 11. Coordinating with receiving systems and transferred data
 
-### 11.1. Lập phạm vi propagation
+### 11.1. Scoping propagation
 
-Một workflow có thể liên quan:
+A workflow may involve:
 
-- Dịch vụ consent có thẩm quyền.
-- Bộ lập lịch và hàng đợi.
-- Worker chuẩn bị nội dung.
-- Cache hoặc projection phục vụ quyết định.
-- Nhà cung cấp truyền thông.
-- Kho phân tích hoặc hệ thống khác sử dụng cùng mục đích.
+- The authoritative consent service.
+- Schedulers and queues.
+- Content-preparation workers.
+- Decision-serving caches or projections.
+- Communication providers.
+- Analytics stores or other systems serving the same purpose.
 
-Cần biết thành phần nào có thể dừng việc mới, hủy việc chờ, xử lý dữ liệu đã nhận hoặc chỉ xác nhận trạng thái.
+Know which components can stop new work, cancel pending work, handle already-received data, or merely confirm status.
 
-Không gửi cùng một lệnh “delete everything” cho mọi thành phần nếu ngữ nghĩa thực tế chỉ là không tiếp tục dùng grant cho một mục đích.
+Do not send the same "delete everything" command to every component when the actual semantics is simply ceasing to use a grant for one purpose.
 
-### 11.2. Xác nhận phải phản ánh đúng điều đã xảy ra
+### 11.2. Confirmations must reflect what actually happened
 
-Có thể theo dõi:
+You can track:
 
 ```text
 withdrawal_operation_id
@@ -606,70 +606,70 @@ verified_at
 unresolved_effects
 ```
 
-Các trạng thái thành phần có thể là chờ, đã áp dụng, lỗi, cần đối soát hoặc không thể hủy tác động đã hoàn tất.
+Component statuses can be pending, applied, failed, needs reconciliation, or unable to cancel completed effects.
 
-Queue xác nhận đã nhận message không đồng nghĩa bên thực thi đã chặn gửi. Đối tác trả thành công cho một yêu cầu cũng cần được diễn giải đúng theo hợp đồng, không tự suy rộng.
+A queue acknowledging receipt of a message does not mean the executor blocked sending. A partner returning success for a request must also be interpreted accurately per contract, not over-generalized.
 
-### 11.3. Dấu chặn và dữ liệu tối thiểu
+### 11.3. Suppression markers and minimal data
 
-Một hệ thống có thể cần giữ một dấu tối thiểu để ngăn import danh sách cũ làm hoạt động bắt đầu lại.
+A system may need to keep a minimal marker to prevent old list imports from restarting an activity.
 
-Dấu này cần mục đích, thời hạn, quyền truy cập và phạm vi rõ ràng. Nó không phải lý do giữ toàn bộ hồ sơ người dùng mãi mãi.
+This marker needs a clear purpose, expiration, access control, and scope. It is not a reason to keep full user profiles forever.
 
-Nếu dùng mã giả danh hoặc HMAC để giảm dữ liệu thô, vẫn phải đánh giá khả năng liên kết và bảo vệ khóa. Không mặc định metadata chống gửi lại là vô danh.
+If using pseudonymous codes or HMACs to reduce raw data, assess linkability and protect keys. Do not assume anti-resend metadata is anonymous by default.
 
-### 11.4. Đừng hứa thu hồi điều không thể thu hồi
+### 11.4. Do not promise retraction of the unretractable
 
-Nội dung đã đến người nhận hoặc đã được xử lý bên ngoài không tự biến mất khi cờ consent đổi trạng thái.
+Content that already reached recipients or was processed externally does not vanish when a consent flag changes state.
 
-Hệ thống cần ngăn hoạt động tiếp theo trong phạm vi, thực hiện các quy trình bổ sung theo chính sách và ghi nhận điều chưa giải quyết được. Không sửa audit để tạo cảm giác chưa từng có hoạt động.
+The system must block subsequent activities within scope, execute follow-up workflows per policy, and record what remains unresolved. Do not alter audits to create the illusion the activity never happened.
 
-## 12. Bảo vệ endpoint withdrawal
+## 12. Protecting the withdrawal endpoint
 
-### 12.1. Quyền theo đối tượng và đại diện
+### 12.1. Object-level authorization and delegation
 
-Các tình huống cần kiểm tra:
+Scenarios to verify:
 
-- Người dùng rút cho chính họ.
-- Người đại diện rút trong phạm vi được ủy quyền.
-- Nhân viên xử lý theo một quy trình có thẩm quyền.
-- Chủ thể dùng luồng không có session qua capability được kiểm chứng.
+- Users withdrawing for themselves.
+- Delegates withdrawing within authorized scope.
+- Employees acting under an authorized workflow.
+- Subjects using sessionless flows via verified capabilities.
 
-Quyền quản trị một tenant không tự động chứng minh được phép tạo sự đồng ý thay mọi chủ thể. Quyền rút và quyền cấp có thể khác nhau.
+Tenant admin rights do not automatically prove authority to create consent on behalf of every subject. Withdrawal permissions and grant permissions may differ.
 
-Mọi thay đổi phải được gắn với actor thực sự, subject và cơ chế thẩm quyền tương ứng.
+All changes must be attributed to the actual actor, subject, and corresponding authority mechanism.
 
-### 12.2. Capability hoặc token rút nhanh
+### 12.2. Fast-withdrawal capability or token
 
-Một luồng rút không đăng nhập có thể dùng token được máy chủ xác minh, giới hạn theo subject, mục đích, kênh và hành động.
+An unauthenticated withdrawal flow can use a server-verified token restricted to subject, purpose, channel, and action.
 
-Token đó không được:
+That token must not:
 
-- Dùng để cấp lại consent.
-- Trở thành token đăng nhập.
-- Cho phép đọc toàn bộ hồ sơ.
-- Mở rộng phạm vi theo body do người gọi sửa.
-- Tác động tenant hoặc grant ngoài hợp đồng.
+- Be usable to re-grant consent.
+- Become a login token.
+- Permit reading the full profile.
+- Expand scope via caller-modified request bodies.
+- Affect tenants or grants outside the contract.
 
-Cần kiểm soát replay theo ngữ nghĩa idempotent, thời hạn và quy trình thay thế khi token không còn dùng được.
+Control replay via idempotent semantics, expiration, and a replacement flow when the token is no longer usable.
 
-Vì token có thể mang quyền thay đổi trạng thái, phải tránh lộ qua log, analytics hoặc các đường thu thập URL không phù hợp.
+Because the token carries state-changing authority, prevent exposure through logs, analytics, or inappropriate URL-collection paths.
 
-Nếu luồng có preview hoặc bước xác nhận, cần xét việc phần mềm tự mở liên kết không được vô tình thực hiện thay đổi ngoài thiết kế. Cách tương tác phải khớp với hợp đồng của kênh đã chọn.
+If the flow includes previews or confirmation steps, ensure software auto-opening links does not accidentally execute changes outside design. Interaction methods must match the chosen channel's contract.
 
-### 12.3. Chống giả mạo và lạm dụng tài nguyên
+### 12.3. Anti-forgery and resource abuse
 
-Với session cookie, cần bảo vệ request thay đổi trạng thái theo mô hình chống giả mạo của ứng dụng.
+With session cookies, protect state-changing requests under the application's anti-forgery model.
 
-Rate limit có thể bảo vệ endpoint khỏi spam, nhưng không được biến thành một cờ làm mất khả năng rút consent trong thời gian không xác định. Cần phản hồi và đường thử lại phù hợp, đặc biệt với nhiều người dùng chung nguồn.
+Rate limits can protect endpoints from spam, but must not become a lock preventing users from withdrawing consent indefinitely. Provide appropriate responses and retry paths, especially when multiple users share a source.
 
-Thông báo lỗi và tra cứu trạng thái không nên làm lộ consent của một subject mà người gọi không có quyền xem.
+Error messages and status lookups should not leak the consent state of a subject the caller is unauthorized to view.
 
-## 13. Audit, receipt và retention
+## 13. Auditing, receipts, and retention
 
-### 13.1. Ghi đủ để giải thích
+### 13.1. Record enough to explain
 
-Một audit tối thiểu có thể gồm:
+A minimal audit record can include:
 
 ```text
 command_reference
@@ -685,154 +685,154 @@ policy_version
 propagation_reference
 ```
 
-Không cần sao chép toàn bộ nội dung đã xử lý, hồ sơ cá nhân hoặc token rút vào audit.
+There is no need to copy full processed content, personal profiles, or withdrawal tokens into audits.
 
-Thời hạn của audit, idempotency binding và dấu chặn cần được thiết kế theo mục đích tương ứng. Xóa chúng quá sớm có thể làm mất khả năng chống replay; giữ nguyên mọi payload vô hạn cũng không phải giải pháp.
+Retention periods for audits, idempotency bindings, and suppression markers must be designed for their respective purposes. Deleting them too soon can break anti-replay; keeping all payloads indefinitely is also not a solution.
 
-### 13.2. Receipt phải có ngữ nghĩa rõ
+### 13.2. Receipts must have clear semantics
 
-Một kết quả cho người dùng có thể phân biệt:
+A user-facing result can distinguish:
 
-- Lệnh đã được nhận nhưng chưa áp dụng.
-- Grant đã bị rút có hiệu lực tại nguồn.
-- Các thành phần còn đang xử lý.
-- Có tác động đã vượt điểm có thể hủy.
-- Có grant mới hiện hành khác grant của lệnh cũ, nếu người gọi được phép biết.
+- Command received but not yet applied.
+- Grant effectively withdrawn at source.
+- Components still processing.
+- Effects already past the cancellation point.
+- A different newer grant is currently active, if the caller is authorized to know.
 
-Không dùng một dấu tích duy nhất để biểu đạt mọi mức hoàn tất.
+Do not use a single checkmark to represent all levels of completion.
 
-Thông tin hiện hành phải đến từ trạng thái hiện hành. Receipt của một lệnh cũ không được hiểu thành bảo đảm rằng không bao giờ có grant mới sau đó.
+Current state information must come from current state. An old command's receipt must not be read as a guarantee that no newer grant will ever follow.
 
-### 13.3. Thay đổi mục đích hoặc dữ liệu sau withdrawal
+### 13.3. Changing purposes or data after withdrawal
 
-Các quy trình xóa, giảm dữ liệu, retention hoặc hạn chế sử dụng cần được liên kết đúng phạm vi và có trạng thái riêng.
+Deletion, data minimization, retention, or usage-restriction workflows must be linked to the right scope and maintain separate states.
 
-Không hủy tùy tiện một giao dịch tài chính đã hoàn tất chỉ vì một consent tiếp thị bị rút. Nếu một loại tác vụ có điều kiện consent riêng, phải định nghĩa quan hệ đó tại chính nghiệp vụ.
+Do not arbitrarily cancel a completed financial transaction just because marketing consent was withdrawn. If a task type has its own consent conditions, define that relationship within the business logic itself.
 
-Sự liên kết giữa các quy trình phải dựa trên chính sách rõ ràng, không dựa vào suy đoán rằng mọi thứ đều là cùng một “consent”.
+Cross-workflow linkage must rely on explicit policy, not assumptions that everything shares the same single "consent".
 
-## 14. Chính sách lỗi, đối soát và quan sát
+## 14. Failure policies, reconciliation, and observability
 
-### 14.1. Chính sách khi phụ thuộc lỗi
+### 14.1. Policies when dependencies fail
 
-| Sự cố | Hành vi cần xác lập |
+| Incident | Behavior to establish |
 |---|---|
-| Nguồn consent chưa commit được | Không báo đã áp dụng có hiệu lực |
-| Không kiểm tra được consent tại gate bắt buộc | Trì hoãn hoặc từ chối hoạt động cần consent theo chính sách |
-| Outbox chưa phát được event | Giữ ý định bền vững, retry và theo dõi độ trễ |
-| Một consumer không áp dụng được | Không báo propagation hoàn tất; có đối soát |
-| Đối tác timeout sau lệnh gửi | Phân loại kết quả chưa rõ, không gửi lại mù quáng |
-| Cache không xác định được độ mới | Không mặc định active vô hạn |
-| Audit hoặc projection lệch | Đối soát từ nguồn có thẩm quyền và lịch sử thao tác |
-| Restore từ bản cũ | Áp quyết định và generation hiện hành trước khi mở xử lý |
+| Consent source fails to commit | Do not report effectively applied |
+| Unable to check consent at mandatory gate | Defer or deny consent-requiring activity per policy |
+| Outbox has not published event | Keep intent durable, retry, and monitor lag |
+| One consumer fails to apply | Do not report propagation complete; reconcile |
+| Partner times out after send command | Classify outcome as unknown; do not blindly resend |
+| Cache cannot determine freshness | Do not default to active indefinitely |
+| Audit or projection drift | Reconcile from authoritative source and operation history |
+| Restore from old backup | Apply current decisions and generations before opening processing |
 
-Với luồng không phụ thuộc consent đang rút, hệ thống vẫn áp dụng chính sách độc lập của luồng đó. Không dùng lỗi consent như lý do bỏ qua quyền hoặc chuyển mục đích một cách tùy tiện.
+For flows independent of the withdrawn consent, the system continues applying those flows' independent policies. Do not use consent errors as a reason to bypass authorization or arbitrarily switch purposes.
 
-### 14.2. Đối soát cần phát hiện điều gì?
+### 14.2. What must reconciliation detect?
 
-- Grant đã rút nhưng còn job có khả năng dispatch.
-- Job gắn grant cũ lại được kích hoạt dưới grant mới.
-- Consumer báo áp dụng nhưng projection hoặc gate vẫn active sai.
-- Lệnh withdrawal không có event cần thiết.
-- Event đã phát nhưng chưa có xác nhận xử lý.
-- Thao tác gửi có kết quả chưa rõ sau withdrawal.
-- Import hoặc restore làm trạng thái active cũ xuất hiện lại.
+- Withdrawn grant that still has dispatchable jobs.
+- Job bound to an old grant re-activated under a new grant.
+- Consumer reporting applied while projection or gate remains falsely active.
+- Withdrawal command missing required event.
+- Published event lacking processing confirmation.
+- Send operation with unknown outcome after withdrawal.
+- Imports or restores causing stale active state to reappear.
 
-Đối soát không được tự tạo grant để “sửa” một trạng thái không khớp. Khi thiếu bằng chứng, không suy ra sự đồng ý.
+Reconciliation must not create grants to "fix" mismatched state. When evidence is missing, do not infer consent.
 
-### 14.3. Chỉ số vận hành
+### 14.3. Operational metrics
 
-| Nhóm | Chỉ số gợi ý |
+| Group | Suggested metrics |
 |---|---|
-| Tiếp nhận | Lệnh thành công, xung đột, retry và lỗi quyền |
-| Hiệu lực | Độ trễ từ nhận đến commit tại nguồn |
-| Propagation | Thành phần chưa xác nhận, tuổi tác vụ và lỗi lặp |
-| Thực thi | Dispatch bị chặn do withdrawn, expired hoặc old grant |
-| Cuộc đua | Tác vụ đã claim trước withdrawal, tác vụ sau boundary bị từ chối |
-| Tác động ngoài hệ thống | Đã chấp nhận, đã hủy, chưa rõ kết quả, không thể thu hồi |
-| Chống replay | Event cũ, grant cũ, import và restore bị ngăn |
-| Khả năng phục vụ | Người dùng không hoàn tất được withdrawal, luồng thử lại và lỗi kéo dài |
+| Ingestion | Successful commands, conflicts, retries, and authorization errors |
+| Effectiveness | Latency from receipt to commit at source |
+| Propagation | Unconfirmed components, task age, and repeated failures |
+| Execution | Dispatches blocked due to withdrawn, expired, or old grant |
+| Races | Tasks claimed before withdrawal, tasks rejected after boundary |
+| External effects | Accepted, canceled, unknown outcome, unretractable |
+| Anti-replay | Blocked stale events, stale grants, imports, and restores |
+| Availability | Users unable to complete withdrawal, retry flows, and prolonged errors |
 
-“Đã xử lý nhiều event withdrawal” không chứng minh đúng. Cần kiểm tra hoạt động thực tế sau boundary và phân loại riêng công việc đã ở trạng thái đang thực hiện theo hợp đồng.
+"Processed many withdrawal events" does not prove correctness. Verify actual post-boundary operations and separately classify tasks already in-flight per contract.
 
-### 14.4. Version hóa và rollback
+### 14.4. Versioning and rollback
 
-Version hóa scope, chính sách, giao thức sự kiện và logic gate.
+Version scopes, policies, event protocols, and gate logic.
 
-Rollback phần mềm không được khôi phục consent đã rút từ một snapshot cũ. Trạng thái người dùng đã lựa chọn phải được bảo toàn qua triển khai.
+Software rollbacks must not restore withdrawn consent from an old snapshot. User-selected state must be preserved across deployments.
 
-Nếu chạy shadow cho logic mới, chỉ ghi quyết định giả định; không tạo grant, withdrawal hoặc lệnh gửi thật lần thứ hai.
+If running new logic in shadow mode, record only hypothetical decisions; do not create a second real grant, withdrawal, or send command.
 
-## 15. Bộ tình huống kiểm thử
+## 15. Test scenario suite
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Outcome to confirm |
 |---|---|
-| Rút đúng grant active | Chuyển trạng thái hợp lệ, có effective revision và outbox |
-| Retry cùng key, cùng nội dung | Không lặp tác động hoặc đổi thời điểm rút |
-| Cùng key, khác scope hoặc grant | Xung đột, không tác động nhầm đối tượng |
-| Hai withdrawal đồng thời | Kết quả nhất quán, không phát tác động trùng ngoài hợp đồng |
-| Rút grant của tenant khác | Bị từ chối theo quyền đối tượng |
-| Actor không có quyền đại diện | Không thay đổi consent của subject khác |
-| Job còn chờ khi withdrawal commit | Không dispatch dựa trên snapshot lúc tạo |
-| Gate đọc active rồi withdrawal xảy ra | Claim cuối giải quyết theo revision và điểm cắt |
-| Claim commit trước withdrawal | Phân loại đúng tác vụ đang thực hiện, kiểm chứng khả năng hủy |
-| Đối tác nhận xong nhưng phản hồi mất | Không tự gửi lại tạo tác động mới |
-| G1 withdrawn rồi G2 active | Job G1 không tự được phép chạy |
-| Withdrawal cũ nhắm G1 đến sau G2 | Thực thi đúng hợp đồng, không báo sai trạng thái G2 |
-| Event active cũ đến sau withdrawal | Không ghi lùi projection |
-| Event rút G1 đến sau event cấp G2 | Không hạ G2; vẫn xử lý việc dọn G1 nếu cần |
-| Consumer bỏ lỡ một revision | Có cơ chế đồng bộ lại, không đoán trạng thái |
-| Cache vẫn giữ active cũ | Gate có mức nhất quán đúng với hành động |
-| Dịch vụ consent lỗi | Không gửi theo active cũ vô hạn trong luồng cần consent hiện hành |
-| Token rút bị sửa scope | Không mở rộng quyền thay đổi |
-| Token rút dùng để cấp lại | Bị từ chối |
-| Import danh sách hoặc restore cũ | Không cấp lại consent từ dữ liệu lịch sử |
-| Replay lệnh grant cũ sau withdrawal | Không kích hoạt lại grant đã rút |
-| Rút email cho một purpose | Không tác động scope khác ngoài lựa chọn được xác lập |
-| Chọn rút tất cả | Phạm vi và mức hoàn tất đúng hợp đồng |
-| Một thành phần propagation lỗi | Không báo hoàn tất toàn bộ, có retry và đối soát |
-| Rollback ứng dụng | Không phục hồi trạng thái active cũ |
-| Receipt cũ được đọc sau cấp lại | Phân biệt lịch sử thao tác và trạng thái hiện hành |
-| Nội dung marketing đổi nhãn thành giao dịch | Máy chủ không cho tự chọn nhãn để né gate |
+| Withdraw exact active grant | Valid state transition, effective revision, and outbox |
+| Retry same key, same content | No repeated effects or altered withdrawal timestamp |
+| Same key, different scope or grant | Conflict, no accidental impact on wrong target |
+| Two concurrent withdrawals | Consistent outcome, no duplicate effects outside contract |
+| Withdraw another tenant's grant | Rejected by object authorization |
+| Actor lacks delegation authority | Does not change another subject's consent |
+| Job still pending when withdrawal commits | Not dispatched based on creation-time snapshot |
+| Gate reads active then withdrawal happens | Final claim resolves by revision and cutoff point |
+| Claim commits before withdrawal | Task classified accurately as in-flight; cancellation capability verified |
+| Partner receives successfully but response drops | Does not auto-resend creating a new effect |
+| G1 withdrawn then G2 active | G1 job is not automatically permitted to run |
+| Stale withdrawal targeting G1 arrives after G2 | Executes per contract, does not misreport G2's state |
+| Old active event arrives after withdrawal | Does not regress projection |
+| G1 withdrawal event arrives after G2 grant event | Does not demote G2; still handles G1 cleanup if needed |
+| Consumer misses a revision | Resync mechanism exists; does not guess state |
+| Cache still holds stale active | Gate has consistency level matching the action |
+| Consent service fails | Does not send using stale active indefinitely in current-consent flows |
+| Withdrawal token scope tampered | Does not expand modification rights |
+| Withdrawal token used to re-grant | Rejected |
+| List import or stale restore | Does not re-grant consent from historical data |
+| Replay old grant command after withdrawal | Does not reactivate withdrawn grant |
+| Withdraw email for one purpose | Does not affect unrelated scopes outside established choice |
+| Choose withdraw all | Scope and completion level match contract |
+| One propagation component fails | Does not report full completion; retries and reconciles |
+| Application rollback | Does not restore stale active state |
+| Old receipt read after re-grant | Separates operation history from current state |
+| Marketing content relabeled as transactional | Server prevents self-selecting labels to evade gate |
 
-Kiểm thử cần bao gồm transaction thật, queue, worker và giao thức đối tác ở mức phù hợp. Mock một hàm luôn trả `eligible=true` hoặc chỉ kiểm tra cột boolean không xác nhận được quy trình.
+Tests must include real transactions, queues, workers, and partner protocols at an appropriate level. Mocking a function to always return `eligible=true` or checking only a boolean column cannot verify the workflow.
 
-Một kịch bản hữu ích là: cấp G1, tạo job, trì hoãn worker, rút G1, replay event active cũ, cấp G2 rồi cho job G1 chạy. Kết quả đúng phải giữ G2 mà vẫn ngăn công việc cũ dựa trên G1.
+A useful scenario is: grant G1, create job, delay worker, withdraw G1, replay old active event, grant G2, then let job G1 run. The right result must keep G2 while still blocking the old work based on G1.
 
-## 16. Những lỗi thiết kế thường gặp
+## 16. Common design mistakes
 
-| Lỗi | Hậu quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ cập nhật boolean | Không phân biệt scope, grant và lịch sử | Mô hình grant, scope, revision |
-| Chỉ kiểm tra lúc tạo job | Việc cũ tiếp tục sau withdrawal | Gate tại điểm thực thi |
-| Đọc active rồi gửi mà không định nghĩa cuộc đua | Không biết withdrawal thắng hay dispatch thắng | Điểm cắt và cơ chế claim có thẩm quyền |
-| Coi transaction database bao trùm đối tác | Hứa khả năng dừng không tồn tại | Giao thức gửi, đối soát và trạng thái in-flight rõ |
-| Grant mới làm sống lại queue cũ | Phát sinh hoạt động không được quyết định mới bao phủ | Gắn job với grant cụ thể |
-| Bỏ mọi event cũ mà không xét tác vụ theo grant | Có thể bỏ sót hủy job G1 | Tách projection hiện tại khỏi tác vụ idempotent theo grant |
-| Nhận message đồng nghĩa hoàn tất | Báo sai propagation | Xác nhận kết quả thực thi theo thành phần |
-| Lỗi kiểm tra thì dùng active cuối cùng mãi | Tiếp tục hoạt động đã bị rút | Chính sách lỗi và giới hạn độ cũ |
-| Rút consent là xóa mọi bản ghi ngay | Có thể phá invariant và mất dấu chống replay | Các workflow riêng, phạm vi và retention riêng |
-| Tự đổi purpose khi bị chặn | Né quyết định của chủ thể | Danh mục và điều kiện do máy chủ kiểm soát |
-| Import hồ sơ được coi là đồng ý mới | Dữ liệu cũ khôi phục consent | Luồng cấp consent có bằng chứng mới |
-| Rollback cả trạng thái người dùng | Consent bị phục hồi trái ý định | Bảo toàn trạng thái có thẩm quyền qua triển khai |
+| Updating only a boolean | Fails to distinguish scope, grant, and history | Grant, scope, and revision model |
+| Checking only at job creation | Old work continues after withdrawal | Gate at point of execution |
+| Reading active then sending without defining the race | Unclear whether withdrawal or dispatch wins | Cutoff point and authoritative claim mechanism |
+| Treating database transaction as spanning partners | Promises non-existent stop capability | Clear sending, reconciliation, and in-flight status protocols |
+| New grant revives old queue | Generates activity not covered by new decision | Bind jobs to specific grants |
+| Ignoring all old events without checking grant tasks | May miss canceling G1 jobs | Separate current projection from grant-idempotent tasks |
+| Receiving message equals completion | Misreports propagation | Confirm execution outcomes per component |
+| Falling back to last active indefinitely on check failure | Continues withdrawn activities | Failure policy and staleness bounds |
+| Withdrawing consent immediately deletes all records | Can break invariants and lose anti-replay traces | Separate workflows, scopes, and retentions |
+| Self-changing purpose when blocked | Evades subject's decision | Server-controlled catalog and conditions |
+| Profile import treated as new consent | Old data restores consent | Grant flow with new evidence |
+| Rolling back user state as well | Consent restored against intent | Preserve authoritative state across deployments |
 
-## 17. Bài tập áp dụng
+## 17. Applied exercise
 
-Bạn vận hành hệ thống đa tenant gửi gợi ý sản phẩm qua email và SMS. Job được xếp hàng, một đối tác thực hiện truyền thông, còn người dùng có thể thay đổi lựa chọn trên nhiều thiết bị.
+You operate a multi-tenant system sending product recommendations via email and SMS. Jobs are queued, a partner handles communication delivery, and users can change choices across multiple devices.
 
-Hãy thiết kế quy trình bằng cách trả lời:
+Design the workflow by answering:
 
-1. Scope có những chiều nào và lựa chọn “rút tất cả” bao phủ gì?
-2. Actor được rút cho subject dựa trên bằng chứng nào?
-3. Grant ID và revision được cấp, lưu và sử dụng ra sao?
-4. Lệnh nhắm grant cụ thể hay trạng thái hiện hành tại commit?
-5. Khi nào được thông báo đã có hiệu lực và khi nào được báo hoàn tất propagation?
-6. Điểm cắt giữa job còn chờ và tác động đang thực hiện nằm ở đâu?
-7. Nếu claim trước withdrawal nhưng đối tác nhận sau withdrawal, hệ thống mô tả và xử lý thế nào?
-8. Một timeout của đối tác có thể được retry mà không lặp tác động ra sao?
-9. G2 được cấp sau khi rút G1 có làm các job G1 chạy lại không?
-10. Consumer nhận event sai thứ tự vừa giữ trạng thái mới vừa dọn job cũ như thế nào?
-11. Audit, dấu chống import lại và dữ liệu liên quan được giữ theo mục đích nào?
-12. Những kiểm thử nào chứng minh rollback, restore và retry không tạo lại sự đồng ý?
+1. Which dimensions does the scope have, and what does a "withdraw all" option cover?
+2. Based on what evidence may an actor withdraw for a subject?
+3. How are grant IDs and revisions issued, stored, and used?
+4. Do commands target a specific grant or current state at commit?
+5. When is it reported as effective, and when is propagation reported complete?
+6. Where does the cutoff sit between pending jobs and in-flight effects?
+7. If claimed before withdrawal but partner receives after withdrawal, how does the system describe and handle it?
+8. How can a partner timeout be retried without duplicating effects?
+9. Does granting G2 after withdrawing G1 re-run G1 jobs?
+10. How do consumers receiving out-of-order events both preserve newer state and clean up old jobs?
+11. For what purposes are audits, anti-reimport markers, and related data retained?
+12. Which tests prove rollbacks, restores, and retries do not recreate consent?
 
-Một thiết kế hoàn chỉnh phải gắn quyết định của chủ thể với đúng scope, đúng grant và đúng thời điểm thực thi. Rút consent chỉ có ý nghĩa vận hành khi các đường xử lý thực sự ngừng dựa vào grant đã bị rút, đồng thời phản ánh trung thực những tác động đã vượt điểm có thể hủy.
+A complete design must bind the subject's decision to the exact scope, exact grant, and exact execution time. Consent withdrawal only has operational meaning when processing paths actually stop relying on the withdrawn grant, while truthfully reflecting effects that already crossed the point of cancellation.

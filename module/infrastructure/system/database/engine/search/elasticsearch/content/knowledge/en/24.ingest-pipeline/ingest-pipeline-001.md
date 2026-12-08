@@ -1,61 +1,61 @@
-# Cấu trúc pipeline, processor và thứ tự thực thi
+# Pipeline Structure, Processors, and Execution Order
 
-Ingest pipeline là chuỗi bước xử lý document ngay trước khi Elasticsearch lập chỉ mục. Mỗi bước được thực hiện bởi một **processor**; processor sau nhận document đã được processor trước thay đổi. Vì vậy, cấu trúc pipeline và thứ tự processor quyết định dữ liệu cuối cùng được lưu như thế nào, cách xử lý lỗi và cả index đích của document.
+An ingest pipeline is a sequence of document processing steps executed immediately before Elasticsearch indexes a document. Each step is performed by a **processor**; a subsequent processor receives the document modified by the preceding processor. Therefore, the pipeline structure and processor order determine how the final data is stored, how errors are handled, and even the destination index of the document.
 
-Một pipeline có thể chuẩn hóa tên field, chuyển kiểu dữ liệu, phân tích chuỗi log, tạo timestamp, bổ sung thông tin tham chiếu, loại field tạm hoặc định tuyến document. Pipeline được lưu trong cluster state và chạy trên các node có role `ingest`. Khi tải ingest lớn, có thể tách các node ingest chuyên trách để giảm cạnh tranh tài nguyên với node data.
+A pipeline can normalize field names, convert data types, parse log strings, generate timestamps, enrich reference information, remove temporary fields, or route documents. Pipelines are stored in the cluster state and run on nodes with the `ingest` role. When ingest load is high, dedicated ingest nodes can be separated to reduce resource contention with data nodes.
 
-Bài học thuộc chương **Ingest pipeline** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục và tìm kiếm document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java/Spring Data Elasticsearch.
+This lesson belongs to the **Ingest pipeline** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers document indexing and searching, from mapping, analyzers, Query DSL, and relevance scoring to aggregations, vector search, shard management, query optimization, security, backups, and Java/Spring Data Elasticsearch integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vị trí của ingest pipeline trong luồng ghi dữ liệu.
-2. Đọc và tạo định nghĩa pipeline với metadata và danh sách processor.
-3. Chọn processor và sắp xếp chúng theo quan hệ phụ thuộc dữ liệu.
-4. Dùng điều kiện `if`, tag và pipeline processor để tổ chức luồng xử lý.
-5. Phân biệt `ignore_failure`, `on_failure`, `drop`, `fail` và `terminate`.
-6. Kiểm tra pipeline bằng Simulate API trước khi index dữ liệu.
-7. Kết hợp request pipeline, `index.default_pipeline` và `index.final_pipeline`.
-8. Theo dõi lỗi, độ trễ và hiệu năng ingest trong môi trường thực tế.
+1. Explain the position of an ingest pipeline in the write data flow.
+2. Read and create a pipeline definition with metadata and a list of processors.
+3. Choose processors and order them according to data dependencies.
+4. Use `if` conditions, tags, and the `pipeline` processor to organize processing flows.
+5. Distinguish `ignore_failure`, `on_failure`, `drop`, `fail`, and `terminate`.
+6. Test a pipeline using the Simulate API before indexing data.
+7. Combine request pipelines, `index.default_pipeline`, and `index.final_pipeline`.
+8. Monitor errors, latency, and ingest performance in real-world environments.
 
-> Các ví dụ REST API dùng cú pháp Elasticsearch 8.19/9.x. Một số tham số mới có thể khác giữa các phiên bản; hãy đối chiếu tài liệu đúng phiên bản cluster.
+> The REST API examples use Elasticsearch 8.19/9.x syntax. Some newer parameters may differ between versions; refer to the documentation for your exact cluster version.
 
-## 1. Ingest pipeline nằm ở đâu trong luồng ghi?
+## 1. Where does an ingest pipeline sit in the write flow?
 
-Pipeline xử lý document sau khi Elasticsearch nhận request ghi và trước khi document được lưu vào shard. Một luồng đơn giản:
+The pipeline processes a document after Elasticsearch receives the write request and before the document is stored in a shard. A simplified flow:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng / Bulk API"] --> B["Chọn pipeline áp dụng"]
+    A["Application / Bulk API"] --> B["Select pipeline to apply"]
     B --> C["Ingest node"]
     C --> D["Processor 1"]
     D --> E["Processor 2"]
-    E --> F["Processor tiếp theo"]
-    F --> G["Index document đã biến đổi"]
-    G --> H["Primary shard và replica"]
+    E --> F["Next processor"]
+    F --> G["Index transformed document"]
+    G --> H["Primary shard and replica"]
 ```
 
-Pipeline phù hợp cho những biến đổi cần được thực hiện thống nhất ở phía Elasticsearch:
+Pipelines are suitable for transformations that need to be performed consistently on the Elasticsearch side:
 
-- Chuẩn hóa field name và định dạng dữ liệu.
-- Parse log hoặc payload JSON thành cấu trúc document.
-- Chuyển chuỗi số/ngày thành kiểu phù hợp với mapping.
-- Bổ sung timestamp ingest, metadata hoặc dữ liệu enrich.
-- Loại dữ liệu tạm, dữ liệu không cần index.
-- Định tuyến document sang index/data stream phù hợp.
+- Normalizing field names and data formats.
+- Parsing logs or JSON payloads into a document structure.
+- Converting numeric/date strings into types compatible with the mapping.
+- Adding ingest timestamps, metadata, or enrichment data.
+- Removing temporary data or data that does not need to be indexed.
+- Routing documents to the appropriate index/data stream.
 
-Pipeline không thay thế mapping. Processor có thể biến đổi source, nhưng mapping vẫn quyết định kiểu dữ liệu mà Elasticsearch index. Ví dụ, processor chuyển `order.total` từ chuỗi `"125.50"` sang số double; mapping nên khai báo field này là numeric để truy vấn range và aggregation đúng.
+A pipeline does not replace mapping. Processors can transform the source, but the mapping still determines the data types that Elasticsearch indexes. For example, a processor converts `order.total` from the string `"125.50"` to a double; the mapping should declare this field as numeric so range queries and aggregations work properly.
 
-Pipeline cũng không thay thế mọi tầng ETL. Những bước cần gọi hệ thống bên ngoài tùy ý, xử lý giao dịch nhiều nguồn, hoặc logic nghiệp vụ dài hạn thường phù hợp hơn ở application/stream processing. Ingest pipeline được tối ưu cho biến đổi document trong lúc index.
+A pipeline also does not replace every ETL layer. Steps that require calling arbitrary external systems, multi-source transaction processing, or long-lived business logic are usually better suited to the application or stream processing layer. Ingest pipelines are optimized for transforming documents during indexing.
 
-### 1.1. Ai thực thi pipeline?
+### 1.1. Who executes the pipeline?
 
-Node có role `ingest` mới thực thi ingest processors. Cluster phải có ít nhất một ingest node. Khi không khai báo `node.roles`, Elasticsearch mặc định gán role ingest; nếu tự khai báo danh sách role, cần giữ role này ở ít nhất một node để ingest pipeline hoạt động.
+Only nodes with the `ingest` role execute ingest processors. A cluster must have at least one ingest node. When `node.roles` is not explicitly declared, Elasticsearch assigns the ingest role by default; if you declare the role list manually, keep this role on at least one node so ingest pipelines can run.
 
-Với workload lớn, cân nhắc node ingest chuyên trách. Tuy nhiên, processor `enrich` có thể cần tra cứu dữ liệu từ index khác; Elastic khuyến nghị đặt role ingest cùng role data trong một số cấu hình để giảm chi phí remote search. Đo workload thực tế trước khi tách role.
+For heavy workloads, consider dedicated ingest nodes. However, the `enrich` processor may need to look up data from another index; Elastic recommends placing the ingest role alongside the data role in certain configurations to reduce remote search overhead. Measure the actual workload before separating roles.
 
-## 2. Cấu trúc định nghĩa pipeline
+## 2. Pipeline definition structure
 
-Một pipeline cơ bản có dạng:
+A basic pipeline looks like this:
 
 ```json
 {
@@ -89,19 +89,19 @@ Một pipeline cơ bản có dạng:
 }
 ```
 
-Các thành phần:
+Components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `description` | Mô tả mục đích pipeline để người vận hành hiểu nhanh |
-| `version` | Số phiên bản do hệ thống triển khai quản lý; Elasticsearch không tự xác thực ý nghĩa số này |
-| `_meta` | Metadata tùy ý, ví dụ owner, ticket, source schema hoặc release |
-| `processors` | Danh sách processor chạy tuần tự theo thứ tự khai báo |
-| `on_failure` | Luồng xử lý lỗi cấp pipeline khi processor lỗi không có handler riêng |
+| `description` | Describes the pipeline purpose so operators can quickly understand it |
+| `version` | Version number managed by the deployment system; Elasticsearch does not automatically validate the meaning of this number |
+| `_meta` | Arbitrary metadata, such as owner, ticket, source schema, or release |
+| `processors` | List of processors executed sequentially in the declared order |
+| `on_failure` | Pipeline-level error handling flow when a failing processor has no local handler |
 
-`processors` là thành phần cốt lõi. Mỗi phần tử của mảng thường chứa đúng một processor cùng cấu hình của processor đó. Processor có thể nhận các tùy chọn chung như `if`, `tag`, `description`, `ignore_failure` và `on_failure`, ngoài các tham số riêng.
+`processors` is the core component. Each element of the array typically contains exactly one processor along with its configuration. A processor can accept common options such as `if`, `tag`, `description`, `ignore_failure`, and `on_failure`, in addition to its own parameters.
 
-Tạo hoặc cập nhật pipeline bằng API:
+Create or update a pipeline via the API:
 
 ```http
 PUT _ingest/pipeline/orders-normalize-v1
@@ -125,7 +125,7 @@ PUT _ingest/pipeline/orders-normalize-v1
 }
 ```
 
-Nếu thành công, Elasticsearch trả về:
+If successful, Elasticsearch returns:
 
 ```json
 {
@@ -133,31 +133,31 @@ Nếu thành công, Elasticsearch trả về:
 }
 ```
 
-Đọc pipeline đã lưu:
+Read a stored pipeline:
 
 ```http
 GET _ingest/pipeline/orders-normalize-v1
 ```
 
-Liệt kê pipeline:
+List pipelines:
 
 ```http
 GET _ingest/pipeline
 ```
 
-Xóa pipeline:
+Delete a pipeline:
 
 ```http
 DELETE _ingest/pipeline/orders-normalize-v1
 ```
 
-Tên pipeline là định danh trong cluster. Đặt tên theo domain, dataset hoặc version để người vận hành nhận ra mục đích; tránh dùng một tên chung như `pipeline1` cho nhiều luồng dữ liệu.
+The pipeline name is an identifier within the cluster. Name it by domain, dataset, or version so operators recognize its purpose; avoid using a generic name like `pipeline1` across multiple data streams.
 
-## 3. Thứ tự processor quyết định kết quả
+## 3. Processor order determines the result
 
-Elasticsearch chạy các processor trong mảng `processors` theo đúng thứ tự khai báo. Mỗi processor nhận document hiện tại, thay đổi document rồi chuyển kết quả cho processor tiếp theo.
+Elasticsearch executes the processors in the `processors` array in the exact order they are declared. Each processor receives the current document, modifies it, and passes the result to the next processor.
 
-Ví dụ, nếu nguồn gửi trường `customer.email` có chữ hoa, ta cần chuẩn hóa trước khi dùng nó làm khóa lookup:
+For example, if the source sends the `customer.email` field with uppercase letters, we must normalize it before using it as a lookup key:
 
 ```json
 {
@@ -177,35 +177,35 @@ Ví dụ, nếu nguồn gửi trường `customer.email` có chữ hoa, ta cần
 }
 ```
 
-Processor thứ hai nhìn thấy giá trị sau lowercase và copy email đã chuẩn hóa sang field riêng. Nếu đổi thứ tự, field normalized có thể nhận giá trị chưa chuẩn hóa.
+The second processor sees the lowercased value and copies the normalized email to a separate field. If the order were reversed, the normalized field could receive the unnormalized value.
 
-Một số quan hệ phụ thuộc thường gặp:
+Some common dependencies:
 
-| Bước trước | Bước sau | Lý do |
+| Earlier step | Later step | Reason |
 |---|---|---|
-| `json`, `grok`, `dissect` | `rename`, `convert`, `date` | Cần parse dữ liệu thô thành field trước khi chuẩn hóa |
-| `rename` | `lowercase`, `trim`, `convert` | Processor sau phải đọc tên field mới |
-| `convert` | Logic phụ thuộc kiểu | Cần dữ liệu numeric/boolean đã chuẩn hóa |
-| `date` | `date_index_name` hoặc định tuyến theo thời gian | Cần timestamp đã parse |
-| `enrich` | `set`, `remove` hoặc mapping chuẩn hóa | Cần enrichment result trước khi chọn field cần giữ |
-| `remove` | Processor cuối hoặc kết thúc | Không xóa field mà processor sau còn cần |
+| `json`, `grok`, `dissect` | `rename`, `convert`, `date` | Raw data must be parsed into fields before normalization |
+| `rename` | `lowercase`, `trim`, `convert` | Subsequent processors must read the new field name |
+| `convert` | Type-dependent logic | Normalized numeric/boolean data is required |
+| `date` | `date_index_name` or time-based routing | Parsed timestamp is required |
+| `enrich` | `set`, `remove`, or normalization mapping | Enrichment result is needed before selecting fields to keep |
+| `remove` | Last processor or end | Do not remove a field still needed by a later processor |
 
-### 3.1. Thiết kế pipeline theo từng giai đoạn
+### 3.1. Designing a pipeline in stages
 
-Một thứ tự dễ bảo trì thường là:
+A maintainable order is usually:
 
-1. **Ghi nhận metadata:** lưu thời điểm ingest, source hoặc schema version.
-2. **Parse:** tách chuỗi thô thành field có cấu trúc.
-3. **Chuẩn hóa:** rename, lowercase, trim, convert và chuẩn hóa format.
-4. **Enrich:** bổ sung thông tin tham chiếu nếu cần.
-5. **Kiểm tra/định tuyến:** xác định loại event, index hoặc data stream đích.
-6. **Dọn dữ liệu:** xóa field tạm, payload không cần index.
+1. **Record metadata:** store ingest time, source, or schema version.
+2. **Parse:** extract raw strings into structured fields.
+3. **Normalize:** rename, lowercase, trim, convert, and standardize formats.
+4. **Enrich:** add reference data if needed.
+5. **Validate/route:** determine event type, destination index, or data stream.
+6. **Clean up data:** remove temporary fields and payloads that do not need to be indexed.
 
-Đây là gợi ý tổ chức, không phải thứ tự bắt buộc của Elasticsearch. Thứ tự đúng phụ thuộc dữ liệu đầu vào và phụ thuộc giữa các field.
+This is an organizational guideline, not a mandatory order enforced by Elasticsearch. The correct order depends on the input data and dependencies between fields.
 
-### 3.2. Processor có điều kiện
+### 3.2. Conditional processors
 
-Processor hỗ trợ tùy chọn `if` dùng biểu thức Painless để quyết định có chạy hay không. Biểu thức truy cập document qua biến `ctx`.
+Processors support the `if` option using a Painless expression to decide whether to run. The expression accesses the document through the `ctx` variable.
 
 ```http
 PUT _ingest/pipeline/orders-conditional-v1
@@ -230,11 +230,11 @@ PUT _ingest/pipeline/orders-conditional-v1
 }
 ```
 
-Dùng điều kiện để xử lý field tùy chọn mà không bắt mọi document phải có cùng cấu trúc. Biểu thức `if` phải được kiểm tra với dữ liệu null, thiếu field và kiểu dữ liệu khác nhau. Đừng viết điều kiện quá phức tạp nếu có thể chia thành processor rõ ràng.
+Use conditions to handle optional fields without forcing every document to share the exact same structure. `if` expressions must be tested against `null` values, missing fields, and different data types. Do not write overly complex conditions if they can be split into clearer processors.
 
-### 3.3. Tag và description
+### 3.3. Tag and description
 
-`tag` gắn nhãn cho processor; `description` ghi lý do của bước xử lý. Hai trường này đặc biệt hữu ích khi xem pipeline, đọc lỗi hoặc theo dõi processor trong node stats.
+`tag` attaches a label to a processor; `description` documents the reason for the processing step. Both fields are especially useful when inspecting pipelines, reading errors, or monitoring processors in node stats.
 
 ```json
 {
@@ -247,25 +247,25 @@ Dùng điều kiện để xử lý field tùy chọn mà không bắt mọi doc
 }
 ```
 
-Dùng tag ổn định, dễ tìm kiếm như `parse-order-date`, `normalize-email` hoặc `remove-raw-payload`. Đừng nhầm tag processor với ID riêng của document hoặc ID của pipeline.
+Use stable, searchable tags such as `parse-order-date`, `normalize-email`, or `remove-raw-payload`. Do not confuse a processor tag with a document ID or pipeline ID.
 
-## 4. Nhóm processor thường dùng
+## 4. Common processor groups
 
-Elasticsearch có nhiều processor tích hợp. Chọn processor nhỏ, rõ mục đích và ghép chúng thành chuỗi có thể kiểm thử.
+Elasticsearch provides many built-in processors. Choose small, single-purpose processors and compose them into a testable chain.
 
-| Nhóm | Processor | Công dụng |
+| Group | Processors | Purpose |
 |---|---|---|
-| Gán và chỉnh sửa field | `set`, `append`, `rename`, `remove` | Gán, nối, đổi tên hoặc xóa field |
-| Chuẩn hóa chuỗi | `lowercase`, `uppercase`, `trim`, `gsub` | Chuẩn hóa chữ và ký tự |
-| Chuyển đổi kiểu | `convert`, `bytes` | Chuyển string sang number/boolean hoặc đơn vị byte |
-| Parse cấu trúc | `json`, `csv`, `kv`, `split` | Phân tích chuỗi thành field/array |
-| Parse log | `grok`, `dissect` | Tách message theo pattern hoặc delimiter |
-| Xử lý ngày | `date`, `date_index_name` | Parse timestamp và chọn index theo thời gian |
-| Bổ sung dữ liệu | `enrich`, `geoip`, `user_agent`, `inference` | Gắn dữ liệu tham chiếu hoặc phân tích |
-| Luồng điều khiển | `pipeline`, `drop`, `fail`, `reroute`, `terminate` | Gọi pipeline con, loại document, báo lỗi, định tuyến hoặc dừng pipeline |
-| Xử lý mảng/logic | `foreach`, `script`, `sort` | Xử lý từng phần tử, logic tùy chỉnh hoặc sắp xếp array |
+| Set and modify fields | `set`, `append`, `rename`, `remove` | Set, append, rename, or delete fields |
+| String normalization | `lowercase`, `uppercase`, `trim`, `gsub` | Normalize casing and characters |
+| Type conversion | `convert`, `bytes` | Convert strings to numbers/booleans or byte units |
+| Structure parsing | `json`, `csv`, `kv`, `split` | Parse strings into fields/arrays |
+| Log parsing | `grok`, `dissect` | Extract message fields by pattern or delimiter |
+| Date processing | `date`, `date_index_name` | Parse timestamps and select time-based indices |
+| Data enrichment | `enrich`, `geoip`, `user_agent`, `inference` | Attach reference data or run analysis |
+| Control flow | `pipeline`, `drop`, `fail`, `reroute`, `terminate` | Call sub-pipelines, drop documents, fail, route, or stop the pipeline |
+| Array/logic processing | `foreach`, `script`, `sort` | Process individual elements, custom logic, or sort arrays |
 
-### 4.1. Set, rename, remove và append
+### 4.1. Set, rename, remove, and append
 
 ```http
 PUT _ingest/pipeline/customer-fields-v1
@@ -300,9 +300,9 @@ PUT _ingest/pipeline/customer-fields-v1
 }
 ```
 
-`set` thay giá trị field theo cấu hình; mặc định có thể ghi đè giá trị hiện tại. Đặt `override: false` khi muốn giữ giá trị nguồn nếu đã có. `rename` chuyển field sang tên khác; field đích không nên xung đột với field đang tồn tại. `append` thêm giá trị vào field array (hoặc tạo array nếu cần). `remove` xóa field; dùng `ignore_missing` nếu field có thể không tồn tại.
+`set` assigns the configured value to a field; by default it can overwrite the current value. Set `override: false` when you want to preserve the source value if it already exists. `rename` moves a field to another name; the target field should not conflict with an existing field. `append` adds a value to an array field (or creates an array if needed). `remove` deletes a field; use `ignore_missing` if the field might not exist.
 
-### 4.2. Convert và chuẩn hóa chuỗi
+### 4.2. Convert and string normalization
 
 ```http
 PUT _ingest/pipeline/normalize-product-v1
@@ -331,19 +331,19 @@ PUT _ingest/pipeline/normalize-product-v1
 }
 ```
 
-`convert` hỗ trợ chuyển sang các kiểu được processor quy định. Chuyển đổi thất bại khi giá trị không thể biểu diễn ở kiểu đích. Dữ liệu cần được xác thực và xử lý lỗi rõ ràng; `ignore_missing` chỉ giải quyết field vắng mặt, không có nghĩa là mọi giá trị sai đều được bỏ qua.
+`convert` supports converting to types defined by the processor. Conversion fails when the value cannot be represented in the target type. Data must be validated and errors handled explicitly; `ignore_missing` only handles absent fields, not invalid values.
 
-### 4.3. Grok, dissect và json
+### 4.3. Grok, dissect, and json
 
-- `grok` dùng pattern để trích field từ chuỗi có cấu trúc tương đối linh hoạt, ví dụ log web server.
-- `dissect` tách chuỗi theo delimiter và vị trí field, thường nhẹ hơn grok khi format cố định.
-- `json` parse một field string chứa JSON thành object/array có cấu trúc.
+- `grok` uses patterns to extract fields from relatively flexible structured strings, such as web server logs.
+- `dissect` splits strings by delimiters and field positions, generally lighter than grok when the format is fixed.
+- `json` parses a string field containing JSON into a structured object/array.
 
-Chọn `dissect` khi định dạng đầu vào ổn định; chọn `grok` khi log có nhiều biến thể nhưng có pattern rõ; dùng `json` khi payload đã là JSON nhưng bị gửi dưới dạng chuỗi.
+Choose `dissect` when the input format is stable; choose `grok` when logs have multiple variations with clear patterns; use `json` when the payload is already JSON but sent as a string.
 
 ### 4.4. Date processor
 
-`date` parse một hoặc nhiều format đầu vào rồi ghi kết quả vào field đích, thường là `@timestamp`.
+`date` parses one or more input formats and writes the result to a target field, commonly `@timestamp`.
 
 ```http
 PUT _ingest/pipeline/parse-event-date-v1
@@ -361,17 +361,17 @@ PUT _ingest/pipeline/parse-event-date-v1
 }
 ```
 
-Field đầu vào phải khớp một trong các format đã khai báo. Nếu nguồn gửi Unix epoch milliseconds, hãy khai báo format phù hợp như `UNIX_MS`; không giả định mọi số timestamp đều tính bằng milliseconds. Kiểm tra timezone và format trên dữ liệu thực trước khi index.
+The input field must match one of the declared formats. If the source sends Unix epoch milliseconds, declare the appropriate format such as `UNIX_MS`; do not assume all numeric timestamps are in milliseconds. Verify timezone and formats against real data before indexing.
 
-### 4.5. Enrich và các processor chuyên biệt
+### 4.5. Enrich and specialized processors
 
-`enrich` tra cứu dữ liệu từ enrich policy đã được chuẩn bị trước, sau đó thêm các field tham chiếu vào document. Ví dụ gắn tên cửa hàng hoặc nhóm sản phẩm từ một mã khóa. Enrich phù hợp với reference data thay đổi không thường xuyên; không nên dùng để lấy dữ liệu giao dịch thời gian thực.
+`enrich` looks up data from a prepared enrich policy and adds reference fields to the document—for example, attaching a store name or product category from a key code. Enrich is suitable for reference data that changes infrequently; it should not be used to fetch real-time transactional data.
 
-`geoip` bổ sung thông tin địa lý từ địa chỉ IP. `user_agent` phân tích chuỗi User-Agent. `inference` gọi mô hình machine learning đã cấu hình để phân loại hoặc gắn nhãn. Những processor này có yêu cầu triển khai và chi phí riêng; cần benchmark trước khi đưa vào luồng ingest có throughput cao.
+`geoip` enriches geographic information from an IP address. `user_agent` parses a User-Agent string. `inference` invokes a configured machine learning model to classify or tag data. These processors have their own deployment requirements and costs; benchmark them before putting them into a high-throughput ingest flow.
 
-## 5. Ví dụ end-to-end: chuẩn hóa order event
+## 5. End-to-end example: normalizing an order event
 
-Giả sử ứng dụng gửi document:
+Suppose the application sends the document:
 
 ```json
 {
@@ -388,16 +388,16 @@ Giả sử ứng dụng gửi document:
 }
 ```
 
-Mục tiêu pipeline:
+Pipeline goals:
 
-- Ghi thời điểm Elasticsearch nhận document vào `event.ingested`.
-- Chuẩn hóa tên khách hàng và email.
-- Chuyển tổng tiền thành double.
-- Parse ngày tạo đơn thành `@timestamp`.
-- Ghi thông tin lỗi riêng nếu convert hoặc date không thành công.
-- Giữ pipeline tiếp tục chạy sau lỗi đã được xử lý ở cấp processor.
+- Record the time Elasticsearch receives the document into `event.ingested`.
+- Normalize the customer name and email.
+- Convert the order total to a double.
+- Parse the order creation date into `@timestamp`.
+- Record dedicated error information if `convert` or `date` fails.
+- Keep the pipeline running after errors handled at the processor level.
 
-Tạo pipeline:
+Create the pipeline:
 
 ```http
 PUT _ingest/pipeline/orders-normalize-v1
@@ -484,11 +484,11 @@ PUT _ingest/pipeline/orders-normalize-v1
 }
 ```
 
-Processor `trim` được đặt trước `lowercase` và các bước sau để các giá trị chuẩn hóa được dùng nhất quán. `convert` và `date` có handler riêng: khi parse thất bại, pipeline ghi lại stage và message, sau đó tiếp tục processor còn lại. Document lỗi vẫn có thể được index; ứng dụng cần quyết định dựa trên field `ingest.error` có chấp nhận document đó hay phải chuyển sang luồng quarantine.
+The `trim` processor is placed before `lowercase` and subsequent steps so normalized values are used consistently. `convert` and `date` have their own handlers: when parsing fails, the pipeline records the stage and message, then continues with the remaining processors. A failing document can still be indexed; the application must decide based on the `ingest.error` field whether to accept the document or move it to a quarantine flow.
 
-Hai handler cùng ghi vào `ingest.error.stage` và `ingest.error.message`; nếu một document có thể lỗi ở cả hai bước, handler chạy sau sẽ ghi đè thông tin trước. Với pipeline production cần lưu nhiều lỗi, hãy ghi mỗi lỗi vào field riêng theo stage hoặc dùng cấu trúc array phù hợp.
+Both handlers write to `ingest.error.stage` and `ingest.error.message`; if a document fails at both steps, the later handler overwrites the earlier information. For a production pipeline that needs to retain multiple errors, write each error to a stage-specific field or use an appropriate array structure.
 
-Với document mẫu hợp lệ, source sau xử lý có dạng khái quát:
+For a valid sample document, the processed source generally looks like this:
 
 ```json
 {
@@ -508,13 +508,13 @@ Với document mẫu hợp lệ, source sau xử lý có dạng khái quát:
 }
 ```
 
-Timestamp thực tế của `event.ingested` do Elasticsearch tạo tại thời điểm request được nhận. `@timestamp` là thời điểm event xảy ra theo dữ liệu nguồn. Hai thời điểm có mục đích khác nhau; không ghi đè event time bằng ingest time nếu nghiệp vụ cần đo độ trễ xử lý.
+The actual timestamp of `event.ingested` is generated by Elasticsearch when the request is received. `@timestamp` is the time the event occurred according to the source data. These two timestamps serve different purposes; do not overwrite event time with ingest time if the business needs to measure processing latency.
 
-## 6. Kiểm tra pipeline bằng Simulate API
+## 6. Testing pipelines with the Simulate API
 
-Không nên đợi tới lúc ghi dữ liệu production mới phát hiện processor sai field hoặc sai thứ tự. Simulate API chạy pipeline trên document mẫu và trả về kết quả đã biến đổi mà không index dữ liệu.
+You should not wait until writing production data to discover a processor targeting the wrong field or running in the wrong order. The Simulate API executes a pipeline on sample documents and returns the transformed result without indexing the data.
 
-Chạy pipeline đã lưu với `verbose=true`:
+Run a stored pipeline with `verbose=true`:
 
 ```http
 POST _ingest/pipeline/orders-normalize-v1/_simulate?verbose=true
@@ -540,9 +540,9 @@ POST _ingest/pipeline/orders-normalize-v1/_simulate?verbose=true
 }
 ```
 
-`verbose=true` yêu cầu response có output của từng processor. Điều này giúp xác định processor nào tạo field, processor nào thay đổi giá trị và bước nào phát sinh lỗi. Nếu không cần output trung gian, bỏ `verbose=true` để response gọn hơn.
+`verbose=true` tells the response to include the output of each processor. This helps identify which processor created a field, which modified a value, and which step produced an error. If intermediate output is not needed, omit `verbose=true` for a more compact response.
 
-Có thể mô phỏng một pipeline inline mà chưa lưu vào cluster:
+You can also simulate an inline pipeline without storing it in the cluster:
 
 ```http
 POST _ingest/pipeline/_simulate
@@ -569,38 +569,38 @@ POST _ingest/pipeline/_simulate
 }
 ```
 
-### 6.1. Kiểm thử cả dữ liệu hợp lệ và lỗi
+### 6.1. Testing both valid and invalid data
 
-Một bộ test pipeline nên có nhiều tình huống:
+A pipeline test suite should cover multiple scenarios:
 
-| Input | Điều cần xác nhận |
+| Input | What to verify |
 |---|---|
-| Document đầy đủ, đúng kiểu | Các field được chuẩn hóa đúng |
-| Thiếu field tùy chọn | Processor có điều kiện hoặc `ignore_missing` xử lý đúng |
-| Chuỗi số không hợp lệ | `convert` đi vào handler hoặc làm request thất bại theo thiết kế |
-| Ngày sai format | `date` đi vào handler hoặc reject document |
-| Field có `null` | Điều kiện `if` không gây lỗi truy cập |
-| Array/object có cấu trúc khác dự kiến | `foreach`, `json`, `grok` hoặc script có hành vi được kiểm soát |
+| Complete document with valid types | Fields are normalized properly |
+| Missing optional field | Conditional processors or `ignore_missing` handle it properly |
+| Invalid numeric string | `convert` enters the handler or fails the request as designed |
+| Malformed date | `date` enters the handler or rejects the document |
+| Field with `null` | `if` condition does not cause an access error |
+| Unexpected array/object shape | `foreach`, `json`, `grok`, or script behaves in a controlled way |
 
-Không chỉ test output cuối. Hãy kiểm tra output trung gian bằng verbose để xác minh thứ tự và phát hiện field bị ghi đè ngoài ý muốn.
+Do not test only the final output. Inspect intermediate outputs with verbose mode to verify order and catch unintended field overwrites.
 
-### 6.2. Simulate không thay thế integration test
+### 6.2. Simulate does not replace integration tests
 
-Simulate API không ghi document vào index. Nó rất phù hợp để kiểm tra logic processor, nhưng không chứng minh mapping đích chấp nhận toàn bộ output, ingest privilege đã đúng, hay index template/default/final pipeline được cấu hình chính xác.
+The Simulate API does not write documents to an index. It is great for verifying processor logic, but it does not prove that the target mapping accepts the entire output, that ingest privileges are configured correctly, or that index templates and default/final pipelines are set up accurately.
 
-Sau simulate, hãy thử index một document vào index lab với mapping giống production. Đọc lại document để kiểm tra kiểu dữ liệu và source cuối cùng.
+After simulating, try indexing a document into a lab index with a production-like mapping. Read the document back to verify data types and the final source.
 
-## 7. Xử lý lỗi: ignore_failure và on_failure
+## 7. Error handling: ignore_failure and on_failure
 
-Mặc định, nếu processor gặp lỗi, pipeline dừng tại bước đó và request index document thất bại. Elasticsearch có ba cách xử lý phổ biến:
+By default, if a processor encounters an error, the pipeline stops at that step and the document index request fails. Elasticsearch offers three common ways to handle this:
 
-- Bỏ qua lỗi của processor cụ thể bằng `ignore_failure`.
-- Chạy handler tại processor bằng `on_failure`.
-- Khai báo handler cấp pipeline để bắt lỗi từ processor không có handler riêng.
+- Ignore the error of a specific processor with `ignore_failure`.
+- Run a processor-level handler with `on_failure`.
+- Declare a pipeline-level handler to catch errors from processors without their own handler.
 
 ### 7.1. ignore_failure
 
-`ignore_failure: true` bỏ qua lỗi processor đó và tiếp tục các processor còn lại. Cách này phù hợp khi bước xử lý mang tính tùy chọn và bỏ qua lỗi không làm document mất ý nghĩa.
+`ignore_failure: true` ignores the error from that processor and continues with the remaining processors. This is suitable when the step is optional and skipping the error does not make the document meaningless.
 
 ```http
 PUT _ingest/pipeline/orders-tolerant-v1
@@ -624,11 +624,11 @@ PUT _ingest/pipeline/orders-tolerant-v1
 }
 ```
 
-`ignore_missing` và `ignore_failure` có mục đích khác nhau. `ignore_missing` xử lý trường hợp field không tồn tại hoặc null theo hỗ trợ của processor; `ignore_failure` xử lý exception khi processor thực thi. Bỏ qua lỗi không tự động ghi lại lý do thất bại, nên chỉ dùng khi mất bước đó vẫn an toàn.
+`ignore_missing` and `ignore_failure` serve different purposes. `ignore_missing` handles missing or `null` fields as supported by the processor; `ignore_failure` handles exceptions thrown during processor execution. Ignoring an error does not automatically record the failure reason, so use it only when losing that step is safe.
 
 ### 7.2. Processor-level on_failure
 
-Khai báo `on_failure` ngay trong processor để xử lý lỗi tại đúng bước:
+Declare `on_failure` directly inside a processor to handle errors right at that step:
 
 ```json
 {
@@ -653,16 +653,16 @@ Khai báo `on_failure` ngay trong processor để xử lý lỗi tại đúng b�
 }
 ```
 
-Các processor trong `on_failure` chạy tuần tự. Sau khi handler hoàn tất, Elasticsearch tiếp tục các processor còn lại của pipeline, kể cả khi danh sách `on_failure` rỗng. Đây là điểm khác biệt quan trọng so với pipeline-level handler.
+The processors inside `on_failure` run sequentially. After the handler completes, Elasticsearch continues with the remaining processors of the pipeline, even if the `on_failure` list is empty. This is an important difference compared to a pipeline-level handler.
 
-Trong failure handler có thể đọc metadata:
+Inside a failure handler, metadata is available:
 
-- `_ingest.on_failure_message`: thông báo lỗi.
-- `_ingest.on_failure_processor_type`: loại processor gây lỗi.
-- `_ingest.on_failure_processor_tag`: tag của processor gây lỗi.
-- `_ingest.on_failure_pipeline`: pipeline đang xử lý khi lỗi xảy ra.
+- `_ingest.on_failure_message`: the error message.
+- `_ingest.on_failure_processor_type`: the type of processor that caused the error.
+- `_ingest.on_failure_processor_tag`: the tag of the processor that caused the error.
+- `_ingest.on_failure_pipeline`: the pipeline being processed when the error occurred.
 
-Các giá trị này chỉ có sẵn bên trong `on_failure`. Có thể dùng Mustache template để ghi chúng vào field audit:
+These values are only available inside `on_failure`. You can use Mustache templates to write them into audit fields:
 
 ```json
 {
@@ -675,7 +675,7 @@ Các giá trị này chỉ có sẵn bên trong `on_failure`. Có thể dùng Mu
 
 ### 7.3. Pipeline-level on_failure
 
-Nếu processor lỗi không khai báo `on_failure`, Elasticsearch dùng `on_failure` cấp pipeline làm fallback. Handler cấp pipeline chạy tuần tự, sau đó pipeline không chạy tiếp các processor còn lại trong danh sách chính.
+If a failing processor does not declare `on_failure`, Elasticsearch uses the pipeline-level `on_failure` as a fallback. The pipeline-level handler runs sequentially, and then the pipeline does not continue running the remaining processors in the main list.
 
 ```http
 PUT _ingest/pipeline/orders-strict-v1
@@ -726,19 +726,19 @@ PUT _ingest/pipeline/orders-strict-v1
 }
 ```
 
-Nếu `convert` hoặc `date` lỗi, pipeline-level handler ghi trạng thái lỗi. Processor `set` cuối cùng trong danh sách chính không chạy, vì luồng chính đã dừng tại processor lỗi. Nếu cần tiếp tục xử lý sau một lỗi có thể phục hồi, đặt `on_failure` ở processor đó hoặc dùng `ignore_failure` với chủ đích.
+If `convert` or `date` fails, the pipeline-level handler records the error status. The final `set` processor in the main list does not run because the main flow stopped at the failing processor. If you need to continue processing after a recoverable error, place `on_failure` on that processor or use `ignore_failure` deliberately.
 
-Nếu các processor trong handler hoàn tất, document vẫn có thể được index với `ingest.status: failed`; handler chỉ đánh dấu lỗi và không tự động reject document. Nếu nghiệp vụ yêu cầu từ chối document, để exception truyền ra hoặc chủ động phát sinh lỗi trong handler bằng processor `fail`.
+If the processors in the handler complete, the document can still be indexed with `ingest.status: failed`; the handler only marks the error and does not automatically reject the document. If business rules require rejecting the document, let the exception propagate or intentionally raise an error inside the handler using the `fail` processor.
 
-### 7.4. Phân biệt drop, fail và terminate
+### 7.4. Distinguishing drop, fail, and terminate
 
-| Processor | Hành vi |
+| Processor | Behavior |
 |---|---|
-| `drop` | Loại document khỏi ingest mà không tạo lỗi |
-| `fail` | Ném exception với message; thao tác index document thất bại nếu không được handler xử lý |
-| `terminate` | Dừng các processor còn lại của pipeline hiện tại; document vẫn đi tiếp tới bước index nếu không có lỗi khác |
+| `drop` | Drops the document from ingest without throwing an error |
+| `fail` | Throws an exception with a message; the document index operation fails if not caught by a handler |
+| `terminate` | Stops the remaining processors of the current pipeline; the document still proceeds to indexing if there are no other errors |
 
-Ví dụ chỉ giữ event của môi trường production:
+Example of keeping only production environment events:
 
 ```json
 {
@@ -748,7 +748,7 @@ Ví dụ chỉ giữ event của môi trường production:
 }
 ```
 
-Ví dụ reject document thiếu mã đơn:
+Example of rejecting a document missing an order ID:
 
 ```json
 {
@@ -759,7 +759,7 @@ Ví dụ reject document thiếu mã đơn:
 }
 ```
 
-Ví dụ dừng pipeline hiện tại khi document đã có cờ bỏ qua:
+Example of stopping the current pipeline when the document has a skip flag:
 
 ```json
 {
@@ -770,13 +770,13 @@ Ví dụ dừng pipeline hiện tại khi document đã có cờ bỏ qua:
 }
 ```
 
-`terminate` chỉ kết thúc pipeline hiện tại. Nếu pipeline hiện tại được gọi từ pipeline khác bằng processor `pipeline`, pipeline gọi bên ngoài vẫn có thể tiếp tục các processor của nó. `drop` là lựa chọn khi không muốn index document; `terminate` chỉ bỏ qua các bước còn lại và vẫn cho document tiếp tục theo luồng ghi.
+`terminate` only ends the current pipeline. If the current pipeline was invoked from another pipeline via the `pipeline` processor, the outer calling pipeline can still continue its own processors. `drop` is the choice when you do not want to index the document; `terminate` only skips the remaining steps and lets the document continue through the write flow.
 
-## 8. Gọi pipeline con và tổ chức pipeline theo module
+## 8. Calling sub-pipelines and modular pipeline organization
 
-Khi nhiều dataset cần dùng chung bước chuẩn hóa, tách pipeline thành các phần nhỏ rồi gọi bằng processor `pipeline`.
+When multiple datasets share normalization steps, split pipelines into smaller pieces and invoke them using the `pipeline` processor.
 
-Ví dụ pipeline con chuẩn hóa thông tin khách hàng:
+Example sub-pipeline for normalizing customer information:
 
 ```http
 PUT _ingest/pipeline/customer-common-v1
@@ -799,7 +799,7 @@ PUT _ingest/pipeline/customer-common-v1
 }
 ```
 
-Pipeline cha gọi pipeline con trước khi tiếp tục:
+The parent pipeline invokes the sub-pipeline before continuing:
 
 ```http
 PUT _ingest/pipeline/orders-composed-v1
@@ -821,15 +821,15 @@ PUT _ingest/pipeline/orders-composed-v1
 }
 ```
 
-Processor `pipeline` chạy pipeline con ngay tại vị trí được khai báo. Khi pipeline con kết thúc thành công, pipeline cha tiếp tục processor tiếp theo. Có thể đặt `if` trên processor `pipeline` để chỉ gọi pipeline con khi document thỏa điều kiện; `ignore_missing_pipeline` có thể cho phép bỏ qua pipeline con chưa tồn tại trong một số trường hợp triển khai có chủ đích.
+The `pipeline` processor executes the sub-pipeline right at its declared position. When the sub-pipeline finishes successfully, the parent pipeline continues to the next processor. You can attach `if` to the `pipeline` processor to invoke the sub-pipeline only when the document meets a condition; `ignore_missing_pipeline` can allow ignoring a sub-pipeline that does not yet exist in intentional deployment scenarios.
 
-Tổ chức pipeline theo module giúp tái sử dụng logic, nhưng đừng chia quá nhỏ khiến khó lần theo thứ tự và failure path. Dùng tên pipeline rõ nghĩa và tag cho processor ở cả pipeline cha lẫn pipeline con.
+Modularizing pipelines helps reuse logic, but do not split them too finely to the point where execution order and failure paths become hard to trace. Use meaningful pipeline names and tags on processors in both parent and child pipelines.
 
-## 9. Định tuyến và chọn index đích
+## 9. Routing and selecting destination indices
 
-Một số pipeline cần đưa document đến index hoặc data stream khác dựa trên nội dung. Có thể dùng `reroute` processor hoặc metadata `_index` trong các tình huống phù hợp.
+Some pipelines need to send documents to different indices or data streams based on their content. You can use the `reroute` processor or `_index` metadata in appropriate situations.
 
-Ví dụ định tuyến event theo dataset:
+Example of routing events by dataset:
 
 ```http
 PUT _ingest/pipeline/route-events-v1
@@ -845,31 +845,31 @@ PUT _ingest/pipeline/route-events-v1
 }
 ```
 
-`reroute` có thể định tuyến tới một index/data stream đích tường minh bằng `destination`, hoặc dùng `dataset`/`namespace` để định tuyến theo quy ước tên data stream. Khi processor này chạy, pipeline hiện tại dừng ngay: các processor còn lại và final pipeline của đích hiện tại bị bỏ qua. Nếu pipeline hiện tại được gọi từ processor `pipeline`, pipeline gọi bên ngoài cũng dừng. Document được xử lý theo pipeline của đích mới; chỉ một reroute được thực thi cho mỗi document trong một luồng. Vì vậy, cấu hình index template và pipeline cho đích mới, rồi kiểm thử cả đích cuối bằng Simulate API.
+`reroute` can route to an explicit destination index/data stream via `destination`, or use `dataset`/`namespace` to route following data stream naming conventions. When this processor runs, the current pipeline stops immediately: remaining processors and the current destination's final pipeline are skipped. If the current pipeline was called from a `pipeline` processor, the outer calling pipeline also stops. The document is processed by the pipeline of the new destination; only one reroute executes per document in a flow. Therefore, configure index templates and pipelines for the new destination and test the final destination as well using the Simulate API.
 
-Một cách khác là dùng `set` để thay đổi metadata `_index` trong pipeline. Cần đặc biệt thận trọng vì thay đổi index đích có thể làm document đi vào mapping hoặc lifecycle policy khác. `index.final_pipeline` không được phép thay đổi `_index`; nếu cố thay đổi, request index sẽ thất bại.
+Another approach is using `set` to modify `_index` metadata inside the pipeline. Be especially cautious because changing the destination index can send the document into a different mapping or lifecycle policy. `index.final_pipeline` is not permitted to modify `_index`; attempting to do so causes the index request to fail.
 
-Không dùng định tuyến để vượt qua tenant isolation hoặc authorization. Giá trị index đích phải được xác định từ logic server-side đáng tin cậy.
+Do not use routing to bypass tenant isolation or authorization. Destination index values must be determined from trusted server-side logic.
 
-## 10. Thứ tự áp dụng request, default và final pipeline
+## 10. Application order of request, default, and final pipelines
 
-Elasticsearch có ba cách chính để chọn pipeline cho một thao tác index:
+Elasticsearch has three main ways to select a pipeline for an index operation:
 
-1. **Request pipeline:** được chỉ định trên request hoặc action metadata của Bulk API.
-2. **Default pipeline:** cấu hình bằng `index.default_pipeline`, chạy khi request không chỉ định pipeline riêng.
-3. **Final pipeline:** cấu hình bằng `index.final_pipeline`, chạy sau request/default pipeline nếu luồng không bị kết thúc bởi processor `reroute`.
+1. **Request pipeline:** specified on the request or in Bulk API action metadata.
+2. **Default pipeline:** configured with `index.default_pipeline`, executed when the request does not specify its own pipeline.
+3. **Final pipeline:** configured with `index.final_pipeline`, executed after the request/default pipeline unless the flow was ended by a `reroute` processor.
 
-Với `index.default_pipeline`, thứ tự ưu tiên chọn pipeline request là:
+With `index.default_pipeline`, the precedence order for selecting the request-stage pipeline is:
 
-1. `pipeline` trong metadata của từng action Bulk.
-2. Query parameter `pipeline` của request index/bulk.
-3. `index.default_pipeline` của index.
+1. `pipeline` in individual Bulk action metadata.
+2. The `pipeline` query parameter of the index/bulk request.
+3. The index's `index.default_pipeline`.
 
-`_none` ở request có thể vô hiệu hóa default pipeline cho thao tác đó. Nếu index có final pipeline, final pipeline vẫn chạy sau request/default pipeline. Ngoại lệ cần nhớ: khi processor `reroute` thực thi, nó dừng pipeline hiện tại và bỏ qua final pipeline của đích ban đầu; document tiếp tục qua pipeline gắn với đích mới.
+`_none` in a request disables the default pipeline for that operation. If the index has a final pipeline, the final pipeline still runs after the request/default pipeline. Exception to remember: when a `reroute` processor executes, it stops the current pipeline and skips the original destination's final pipeline; the document continues through the pipelines attached to the new destination.
 
-### 10.1. Cấu hình default và final pipeline
+### 10.1. Configuring default and final pipelines
 
-Tạo final pipeline trước:
+Create the final pipeline first:
 
 ```http
 PUT _ingest/pipeline/orders-final-audit-v1
@@ -886,7 +886,7 @@ PUT _ingest/pipeline/orders-final-audit-v1
 }
 ```
 
-Sau đó cấu hình settings cho index lab:
+Then configure settings for the lab index:
 
 ```http
 PUT /orders_lab
@@ -927,11 +927,11 @@ PUT /orders_lab
 }
 ```
 
-Ở ví dụ này, request không chỉ định pipeline nên Elasticsearch chạy `orders-normalize-v1`, sau đó chạy `orders-final-audit-v1`. Field `ingest.finalized` được thêm ở bước cuối.
+In this example, the request does not specify a pipeline, so Elasticsearch runs `orders-normalize-v1` followed by `orders-final-audit-v1`. The `ingest.finalized` field is added in the final step.
 
-### 10.2. Chỉ định pipeline ở request và Bulk API
+### 10.2. Specifying a pipeline in requests and the Bulk API
 
-Gọi pipeline trực tiếp:
+Call a pipeline directly:
 
 ```http
 POST /orders_lab/_doc/1001?pipeline=orders-normalize-v1
@@ -948,7 +948,7 @@ POST /orders_lab/_doc/1001?pipeline=orders-normalize-v1
 }
 ```
 
-Bulk action cũng có thể chỉ định pipeline riêng:
+A Bulk action can also specify its own pipeline:
 
 ```http
 POST /_bulk
@@ -956,9 +956,9 @@ POST /_bulk
 {"order":{"id":"ORD-1002","total":"99.90","created_at":"2026-11-29T09:00:00Z"},"customer":{"name":"Tran Thi B","email":"B@example.com"}}
 ```
 
-Bulk body là NDJSON; mỗi action/source phải nằm trên dòng riêng và request phải kết thúc bằng newline. Không pretty-print từng object thành nhiều dòng trong payload NDJSON.
+The Bulk body is NDJSON; each action/source must be on its own line and the request must end with a newline. Do not pretty-print individual objects across multiple lines in an NDJSON payload.
 
-Nếu muốn bỏ qua default pipeline cho một request:
+If you want to skip the default pipeline for a request:
 
 ```http
 POST /orders_lab/_doc/1003?pipeline=_none
@@ -971,25 +971,25 @@ POST /orders_lab/_doc/1003?pipeline=_none
 }
 ```
 
-Trong trường hợp index có `index.final_pipeline`, final pipeline vẫn được áp dụng. Đây là cách phân biệt default pipeline có thể được override với final pipeline luôn chạy theo cấu hình index.
+If the index has `index.final_pipeline`, the final pipeline is still applied. This illustrates the distinction between a default pipeline that can be overridden and a final pipeline that always runs per index configuration.
 
-### 10.3. Áp dụng pipeline qua index template và data stream
+### 10.3. Applying pipelines via index templates and data streams
 
-Với index được tạo tự động hoặc data stream, khai báo `index.default_pipeline` và `index.final_pipeline` trong index template hoặc component template. Nhờ vậy, backing index mới nhận cùng cấu hình khi rollover.
+For auto-created indices or data streams, declare `index.default_pipeline` and `index.final_pipeline` in an index template or component template. That way, new backing indices inherit the same configuration on rollover.
 
-Không gắn pipeline chỉ vào một backing index cụ thể nếu mục tiêu là áp dụng cho toàn bộ data stream trong tương lai. Kiểm tra template nào có precedence cao nhất và settings cuối cùng của index được tạo.
+Do not attach a pipeline solely to a single backing index if the goal is to apply it across the entire future data stream. Verify which template has the highest precedence and check the final settings of the created index.
 
-## 11. Truy cập source, metadata và ingest metadata
+## 11. Accessing source, metadata, and ingest metadata
 
-Processor làm việc với ba nhóm dữ liệu khác nhau:
+Processors work with three distinct groups of data:
 
-- **Source fields:** dữ liệu document mà ứng dụng gửi lên, ví dụ `customer.email` hoặc `order.total`.
-- **Document metadata:** các giá trị như `_index`, `_id`, `_routing` và dynamic templates.
-- **Ingest metadata:** thông tin nội bộ của quá trình ingest, truy cập qua namespace `_ingest`.
+- **Source fields:** document data sent by the application, such as `customer.email` or `order.total`.
+- **Document metadata:** values such as `_index`, `_id`, `_routing`, and dynamic templates.
+- **Ingest metadata:** internal information of the ingest process, accessed through the `_ingest` namespace.
 
-### 11.1. Đọc và ghi source fields
+### 11.1. Reading and writing source fields
 
-Có thể tham chiếu field bằng đường dẫn thông thường:
+You can reference fields using regular paths:
 
 ```json
 {
@@ -1000,11 +1000,11 @@ Có thể tham chiếu field bằng đường dẫn thông thường:
 }
 ```
 
-Có thể dùng tiền tố `_source.` trong một số field path để phân biệt source field với metadata. Không nhầm source field có tên bắt đầu bằng `_ingest` với ingest metadata; nếu source thực tế chứa key này, dùng đường dẫn `_source._ingest` để truy cập.
+You can use the `_source.` prefix in some field paths to distinguish source fields from metadata. Do not confuse a source field whose name starts with `_ingest` with ingest metadata; if the actual source contains this key, use the `_source._ingest` path to access it.
 
-### 11.2. Sử dụng ingest timestamp
+### 11.2. Using the ingest timestamp
 
-Pipeline có ingest metadata `_ingest.timestamp` mặc định, là thời điểm Elasticsearch nhận request index. Có thể copy timestamp này vào source để truy vấn và đo độ trễ:
+Pipelines have default `_ingest.timestamp` metadata, which is the time Elasticsearch receives the index request. You can copy this timestamp into the source for querying and latency measurement:
 
 ```http
 PUT _ingest/pipeline/add-event-ingested-v1
@@ -1021,11 +1021,11 @@ PUT _ingest/pipeline/add-event-ingested-v1
 }
 ```
 
-Ingest metadata không được index mặc định. Chỉ khi processor ghi giá trị vào source field như `event.ingested` thì field đó mới được lưu cùng document và có thể query/aggregate theo mapping tương ứng.
+Ingest metadata is not indexed by default. Only when a processor writes the value to a source field such as `event.ingested` is that field stored with the document and queryable/aggregatable according to its mapping.
 
-### 11.3. Tham chiếu document metadata
+### 11.3. Referencing document metadata
 
-Processor có thể đọc/ghi metadata field như `_index` và `_routing`. Ví dụ, có thể gắn routing từ field đã được chuẩn hóa:
+Processors can read/write metadata fields such as `_index` and `_routing`. For example, routing can be assigned from a normalized field:
 
 ```json
 {
@@ -1036,15 +1036,15 @@ Processor có thể đọc/ghi metadata field như `_index` và `_routing`. Ví 
 }
 ```
 
-Routing ảnh hưởng shard đích và cách truy vấn document. Chỉ thay đổi routing khi ứng dụng đã thiết kế query, update và delete nhất quán với giá trị đó. Không dùng routing như một cơ chế phân quyền.
+Routing affects the target shard and how documents are queried. Change routing only when the application has designed queries, updates, and deletes consistently with that value. Do not use routing as an access control mechanism.
 
-## 12. Tích hợp ứng dụng Java và Spring
+## 12. Integrating Java and Spring applications
 
-Ứng dụng có thể gọi Ingest API để quản lý pipeline, sau đó gửi document qua Index API hoặc Bulk API với pipeline đã cấu hình. Ví dụ dưới đây dùng Spring WebClient để giữ request REST dễ quan sát; trong ứng dụng production, có thể dùng Elasticsearch Java API Client phù hợp với phiên bản server.
+Applications can call the Ingest API to manage pipelines, then send documents via the Index API or Bulk API with configured pipelines. The examples below use Spring `WebClient` to keep the REST requests easy to inspect; in production applications, you can use the Elasticsearch Java API Client matching your server version.
 
-Ví dụ dùng Java text blocks, yêu cầu Java 15 trở lên; các dự án Spring Boot hiện đại thường chạy Java 17 trở lên.
+The examples use Java text blocks, requiring Java 15 or newer; modern Spring Boot projects typically run Java 17 or newer.
 
-### 12.1. Tạo pipeline từ Java
+### 12.1. Creating a pipeline from Java
 
 ```java
 import org.springframework.http.MediaType;
@@ -1084,11 +1084,11 @@ Mono<String> createPipeline = elasticsearch.put()
     .bodyToMono(String.class);
 ```
 
-Đây là ví dụ minh họa request. Trong ứng dụng thật, cấu hình TLS, credentials, timeout, retry và connection pool qua cấu hình tập trung; không hard-code thông tin xác thực hoặc URL production trong source.
+This is an illustrative request example. In real applications, configure TLS, credentials, timeouts, retries, and connection pools via centralized configuration; do not hard-code credentials or production URLs in source code.
 
-`Mono` là publisher lazy: request chỉ được thực thi khi publisher được subscribe hoặc được compose vào reactive chain của controller/service. Trong ứng dụng WebFlux, nên trả publisher cho tầng gọi thay vì tự subscribe và làm mất khả năng compose/backpressure.
+`Mono` is a lazy publisher: the request is executed only when the publisher is subscribed to or composed into the reactive chain of a controller/service. In a WebFlux application, return the publisher to the caller rather than subscribing directly and losing composability and backpressure.
 
-### 12.2. Index document qua pipeline
+### 12.2. Indexing documents through a pipeline
 
 ```java
 String orderJson = """
@@ -1111,231 +1111,231 @@ Mono<String> indexOrder = elasticsearch.post()
     .bodyToMono(String.class);
 ```
 
-Nếu đã cấu hình `index.default_pipeline`, ứng dụng có thể gửi request index bình thường mà không cần lặp pipeline ID trong mọi request. Với Bulk API, cần tạo NDJSON đúng định dạng và bảo đảm mỗi action có pipeline phù hợp nếu dùng pipeline theo từng action.
+If `index.default_pipeline` is already configured, the application can send normal index requests without repeating the pipeline ID in every request. With the Bulk API, build valid NDJSON and ensure each action specifies the appropriate pipeline if using per-action pipelines.
 
-### 12.3. Vai trò của Spring Data Elasticsearch
+### 12.3. Role of Spring Data Elasticsearch
 
-Spring Data Elasticsearch tập trung vào repository, entity mapping và thao tác dữ liệu. Ingest pipeline vẫn là cấu hình phía Elasticsearch. Có thể quản lý pipeline bằng Elasticsearch Java API Client hoặc REST client được cấu hình trong ứng dụng, rồi sử dụng repository/index operations để ghi dữ liệu vào index có default/final pipeline.
+Spring Data Elasticsearch focuses on repositories, entity mapping, and data operations. Ingest pipelines remain an Elasticsearch-side configuration. You can manage pipelines using the Elasticsearch Java API Client or a configured REST client in the application, then use repositories/index operations to write data into indices that have default/final pipelines.
 
-Đừng giả định annotation entity sẽ tự tạo toàn bộ ingest pipeline. Hãy quản lý định nghĩa pipeline như một artifact triển khai có version, kiểm thử bằng simulate và đồng bộ cùng mapping/index template.
-
-
+Do not assume entity annotations will automatically generate the entire ingest pipeline. Manage pipeline definitions as versioned deployment artifacts, test them with simulate, and keep them synchronized with mappings and index templates.
 
 
 
-## 13. Hiệu năng và vận hành
 
-Mỗi processor bổ sung công việc cho luồng ingest. Nếu pipeline có nhiều bước parse, script hoặc enrich, CPU và latency tăng có thể tạo backlog ở write/ingest thread pool.
 
-### 13.1. Các processor cần benchmark kỹ
+## 13. Performance and operations
 
-- `grok` với pattern phức tạp có thể tốn CPU; chỉ parse các field cần thiết và kiểm tra pattern trên dữ liệu thực.
-- `script` linh hoạt nhưng nên dùng khi built-in processors không đáp ứng được yêu cầu. Giữ script ngắn, tránh vòng lặp lớn và logic không cần thiết.
-- `foreach` có chi phí tăng theo số phần tử trong array/object; giới hạn kích thước dữ liệu đầu vào.
-- `enrich` có thể cần lookup dữ liệu tham chiếu; phù hợp hơn với dữ liệu ít thay đổi và cần benchmark theo tải thực.
-- `inference` hoặc processor dựa trên model có chi phí riêng; đo throughput, latency và tài nguyên trước khi đưa vào pipeline đồng bộ.
+Every processor adds work to the ingest path. If a pipeline has many parsing, script, or enrich steps, increased CPU and latency can cause a backlog in the write/ingest thread pool.
 
-Ưu tiên processor tích hợp như `set`, `rename`, `convert`, `date`, `lowercase` hoặc `remove` khi chúng đáp ứng yêu cầu. Chỉ thêm bước parse/enrich phức tạp khi có giá trị nghiệp vụ rõ.
+### 13.1. Processors that require thorough benchmarking
 
-### 13.2. Theo dõi ingest node và processor statistics
+- `grok` with complex patterns can be CPU-intensive; parse only the required fields and test patterns on real data.
+- `script` is flexible, but should be used only when built-in processors cannot meet the requirement. Keep scripts short and avoid large loops and unnecessary logic.
+- `foreach` has cost proportional to the number of elements in the array/object; bound the input data size.
+- `enrich` may need to look up reference data; it is better suited for infrequently changing data and should be benchmarked under realistic load.
+- `inference` or model-based processors have their own costs; measure throughput, latency, and resources before placing them in a synchronous pipeline.
 
-Xem thống kê ingest trên các node:
+Prefer built-in processors like `set`, `rename`, `convert`, `date`, `lowercase`, or `remove` when they meet the requirements. Only add complex parsing/enrichment steps when there is clear business value.
+
+### 13.2. Monitoring ingest nodes and processor statistics
+
+View ingest statistics across nodes:
 
 ```http
 GET _nodes/stats/ingest
 ```
 
-Kết quả bao gồm số lần chạy, số lần thất bại và thời gian xử lý của pipeline/processor trên từng node. Dùng để phát hiện processor có failure rate cao hoặc thời gian thực thi bất thường.
+The output includes execution counts, failure counts, and processing times per pipeline/processor on each node. Use this to detect processors with high failure rates or abnormal execution times.
 
-Liệt kê các processor có sẵn trên cluster:
+List available processors on the cluster:
 
 ```http
 GET _nodes/ingest?filter_path=nodes.*.ingest.processors
 ```
 
-Nếu sử dụng processor từ plugin, plugin tương ứng phải được cài trên mọi node có thể thực thi pipeline. Thiếu plugin có thể khiến pipeline không được tạo hoặc không chạy được trên node cần xử lý.
+If using processors from a plugin, the corresponding plugin must be installed on every node that can execute pipelines. A missing plugin can prevent the pipeline from being created or running on the handling node.
 
-### 13.3. Khi nào cần ingest node chuyên trách?
+### 13.3. When are dedicated ingest nodes needed?
 
-Nếu ingest chiếm nhiều CPU hoặc cạnh tranh tài nguyên với search/index workload, cân nhắc node có role riêng:
+If ingest consumes high CPU or competes for resources with search/index workloads, consider nodes with a dedicated role:
 
 ```yaml
 node.roles: [ ingest ]
 ```
 
-Chỉ dùng cấu hình này khi cluster có đủ các role bắt buộc ở những node khác. Nếu tự khai báo `node.roles`, Elasticsearch chỉ gán đúng các role trong danh sách; bỏ quên role ingest ở mọi node sẽ khiến pipeline không có nơi thực thi.
+Only use this configuration when the cluster has sufficient required roles on other nodes. If you declare `node.roles` manually, Elasticsearch assigns only the roles listed; omitting the ingest role on all nodes leaves pipelines with nowhere to run.
 
-### 13.4. Pipeline definitions và cluster state
+### 13.4. Pipeline definitions and cluster state
 
-Pipeline được lưu trong cluster state và được phân phối trong cluster. Không tạo hàng nghìn pipeline có nội dung gần giống nhau nếu có thể dùng một pipeline chung với `if` hoặc pipeline processor để phân nhánh. Cập nhật pipeline cần được quản lý như thay đổi cấu hình cluster; triển khai đồng bộ với ứng dụng, mapping và index templates.
+Pipelines are stored in the cluster state and distributed across the cluster. Do not create thousands of nearly identical pipelines if a single shared pipeline with `if` conditions or `pipeline` processors can handle branching. Pipeline updates should be managed like cluster configuration changes and deployed in sync with applications, mappings, and index templates.
 
-## 14. Phiên bản, bảo mật và triển khai
+## 14. Versioning, security, and deployment
 
-### 14.1. Quản lý version và cập nhật có điều kiện
+### 14.1. Managing versions and conditional updates
 
-Có thể gắn `version` và `_meta` vào định nghĩa pipeline để hệ thống triển khai theo dõi release, owner và schema tương ứng. Elasticsearch không tự hiểu ý nghĩa của số version trong nội dung pipeline; đây là metadata cho quy trình quản trị.
+You can attach `version` and `_meta` to a pipeline definition so the deployment system tracks releases, owners, and corresponding schemas. Elasticsearch does not automatically interpret the meaning of the version number inside the pipeline body; it is metadata for governance processes.
 
-Khi cập nhật, API hỗ trợ `if_version` để chỉ thay pipeline nếu version hiện tại khớp giá trị mong đợi. Cách này giúp tránh ghi đè thay đổi của một hệ thống triển khai khác. Đọc lại pipeline sau update và ghi nhận version mới trong artifact/configuration management.
+When updating, the API supports `if_version` to replace the pipeline only if the current version matches the expected value. This prevents overwriting changes from another deployment system. Read the pipeline back after updating and record the new version in your artifact/configuration management system.
 
-### 14.2. Quyền truy cập
+### 14.2. Access permissions
 
-Khi security được bật:
+When security is enabled:
 
-- Tạo/cập nhật/xóa pipeline cần cluster privilege `manage_pipeline`.
-- Simulate pipeline cần quyền đọc pipeline phù hợp.
-- Index document vẫn cần index privilege tương ứng với thao tác ghi.
-- Không cấp quyền quản lý pipeline cho ứng dụng chỉ có nhiệm vụ ghi document nếu không cần.
+- Creating, updating, or deleting a pipeline requires the `manage_pipeline` cluster privilege.
+- Simulating a pipeline requires appropriate pipeline read privileges.
+- Indexing documents still requires index privileges corresponding to the write operation.
+- Do not grant pipeline management privileges to applications whose only job is writing documents unless necessary.
 
-Tách quyền deploy pipeline khỏi quyền ingest runtime giúp giảm nguy cơ một ứng dụng ghi dữ liệu tự thay đổi logic xử lý của toàn cluster.
+Separating pipeline deployment privileges from runtime ingest privileges reduces the risk of a data-writing application altering cluster-wide processing logic.
 
-### 14.3. Quy trình triển khai an toàn
+### 14.3. Safe deployment workflow
 
-Một quy trình triển khai có thể thực hiện theo thứ tự:
+A deployment workflow can follow this order:
 
-1. Quản lý pipeline definition trong source control.
-2. Kiểm tra JSON, tên field, processor và thứ tự.
-3. Chạy Simulate API với bộ document mẫu gồm dữ liệu đúng, thiếu field và sai format.
-4. Kiểm tra output cuối và output trung gian.
-5. Tạo hoặc cập nhật pipeline trên môi trường thử nghiệm.
-6. Index vào index lab có mapping giống production.
-7. Đo latency và failure rate bằng dữ liệu đại diện.
-8. Cập nhật index template/default/final pipeline khi cần.
-9. Theo dõi Bulk response, node ingest stats và lỗi sau rollout.
-10. Có kế hoạch rollback pipeline version trước nếu output sai.
+1. Manage pipeline definitions in source control.
+2. Validate JSON, field names, processors, and order.
+3. Run the Simulate API with sample documents covering valid data, missing fields, and malformed formats.
+4. Inspect both final and intermediate outputs.
+5. Create or update the pipeline in a test environment.
+6. Index into a lab index with a production-like mapping.
+7. Measure latency and failure rate using representative data.
+8. Update index templates and default/final pipelines when needed.
+9. Monitor Bulk responses, node ingest stats, and errors after rollout.
+10. Have a plan to roll back to the previous pipeline version if outputs are incorrect.
 
-Khi thay đổi logic field, hãy kiểm tra tác động lên mapping, query, dashboard và downstream consumers. Pipeline có thể làm document mới khác schema so với document cũ trong cùng index.
+When changing field logic, check the impact on mappings, queries, dashboards, and downstream consumers. A pipeline can cause new documents to differ in schema from older documents in the same index.
 
 
 
-## 15. Lỗi thường gặp và cách xử lý
+## 15. Common errors and troubleshooting
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Pipeline không chạy | Request không chỉ định pipeline và index không có default pipeline | Kiểm tra query parameter, Bulk metadata và index settings |
-| Pipeline mặc định bị bỏ qua | Request chỉ định pipeline khác hoặc `_none` | Kiểm tra thứ tự ưu tiên pipeline |
-| Index request báo pipeline không tồn tại | Default/final/request pipeline tham chiếu sai ID hoặc pipeline chưa deploy | Dùng `GET _ingest/pipeline` và kiểm tra thứ tự rollout |
-| Processor báo field không tồn tại | Processor chạy trước bước parse/rename hoặc field tùy chọn bị thiếu | Sắp xếp lại processor, dùng `if` hoặc `ignore_missing` phù hợp |
-| Convert thất bại | Giá trị nguồn không thể chuyển sang kiểu đích | Xác thực dữ liệu, dùng processor-level `on_failure` hoặc reject |
-| Date processor thất bại | Format/timezone không khớp dữ liệu nguồn | Kiểm tra format thực tế và khai báo format đúng |
-| Field bị ghi đè | `set` mặc định override giá trị cũ hoặc pipeline chạy nhiều lần | Cân nhắc `override: false`, thiết kế idempotent |
-| Document bị loại không có lỗi | Có processor `drop` với điều kiện match | Kiểm tra điều kiện và tag của processor |
-| Các processor sau không chạy | Lỗi không được xử lý hoặc `terminate` đã chạy | Kiểm tra `on_failure`, `ignore_failure`, `terminate` và verbose simulate |
-| Pipeline chậm | Grok/script/foreach/enrich nặng hoặc dữ liệu quá lớn | Profile workload, giảm bước và kiểm tra node stats |
-| Simulate thành công nhưng index thất bại | Mapping conflict, privilege hoặc index template không đúng | Thử index vào lab với mapping/setting giống đích |
-| Bulk response có một số item lỗi | Pipeline có thể lỗi riêng trên từng document | Đọc `errors` và từng phần tử `items`, không chỉ nhìn HTTP status |
+| Pipeline does not run | Request does not specify a pipeline and the index has no default pipeline | Check query parameters, Bulk metadata, and index settings |
+| Default pipeline is skipped | Request specifies another pipeline or `_none` | Check pipeline precedence order |
+| Index request reports missing pipeline | Default/final/request pipeline references a wrong ID or pipeline is not deployed yet | Use `GET _ingest/pipeline` and verify rollout order |
+| Processor reports missing field | Processor runs before parse/rename step or optional field is missing | Reorder processors, use `if` or `ignore_missing` appropriately |
+| Convert fails | Source value cannot be converted to target type | Validate data, use processor-level `on_failure`, or reject |
+| Date processor fails | Format/timezone does not match source data | Check actual formats and declare the correct format |
+| Field gets overwritten | `set` overrides existing values by default or pipeline runs multiple times | Consider `override: false` and idempotent design |
+| Document is dropped without error | A `drop` processor matched a condition | Check processor conditions and tags |
+| Subsequent processors do not run | Unhandled error or `terminate` executed | Check `on_failure`, `ignore_failure`, `terminate`, and verbose simulate |
+| Pipeline is slow | Heavy grok/script/foreach/enrich or oversized payloads | Profile workload, reduce steps, and check node stats |
+| Simulate succeeds but indexing fails | Mapping conflict, privileges, or wrong index template | Test indexing into a lab index with target mapping/settings |
+| Bulk response has some failed items | Pipeline can fail individually per document | Inspect `errors` and each item in `items`, not just the HTTP status |
 
-### 15.1. Phân biệt ingest failure và indexing failure
+### 15.1. Distinguishing ingest failures from indexing failures
 
-Ingest pipeline chạy trước khi document được index. `on_failure` trong pipeline xử lý lỗi phát sinh khi processor biến đổi document, ví dụ parse date hoặc convert number.
+An ingest pipeline runs before a document is indexed. `on_failure` inside a pipeline handles errors raised while processors transform the document, such as parsing a date or converting a number.
 
-Nếu document đã qua pipeline nhưng thất bại khi index do mapping conflict hoặc lỗi ở shard, đó là lỗi indexing; ingest pipeline không thể bắt và xử lý lỗi này. Với data streams, có thể dùng failure store nếu phiên bản và cấu hình hỗ trợ để lưu document lỗi indexing rồi xử lý lại.
+If a document passes the pipeline but fails during indexing due to a mapping conflict or shard error, that is an indexing failure; the ingest pipeline cannot catch and handle it. With data streams, you can use a failure store if supported by your version and configuration to save documents that failed indexing for later reprocessing.
 
-### 15.2. Checklist điều tra
+### 15.2. Investigation checklist
 
-1. Lấy pipeline đang áp dụng bằng `GET _ingest/pipeline/<id>`.
-2. Xác nhận request thực tế dùng request/default/final pipeline nào.
-3. Chạy `_simulate?verbose=true` với đúng document gây lỗi.
-4. Kiểm tra tag và processor type trong failure metadata.
-5. Kiểm tra kiểu dữ liệu và mapping của index đích.
-6. Với Bulk API, kiểm tra `errors` và từng item trong response.
-7. Xem `GET _nodes/stats/ingest` để so sánh count, failed và time.
-8. Kiểm tra ingest role, plugin processor và quyền bảo mật.
-9. Nếu dùng pipeline con, kiểm tra định nghĩa và thứ tự thực thi của từng pipeline.
-10. Xác nhận thay đổi pipeline không làm document mới lệch schema mà consumer mong đợi.
+1. Retrieve the applied pipeline with `GET _ingest/pipeline/<id>`.
+2. Confirm which request/default/final pipeline the request actually used.
+3. Run `_simulate?verbose=true` with the exact failing document.
+4. Check the tag and processor type in the failure metadata.
+5. Check the data types and mapping of the target index.
+6. For the Bulk API, inspect `errors` and every item in the response.
+7. View `GET _nodes/stats/ingest` to compare count, failed, and time.
+8. Check ingest role, processor plugins, and security permissions.
+9. If using sub-pipelines, inspect the definition and execution order of each pipeline.
+10. Verify that pipeline changes do not cause new documents to diverge from the schema expected by consumers.
 
-## 16. Nguyên tắc thiết kế pipeline dễ bảo trì
+## 16. Principles for maintainable pipeline design
 
-- Mỗi processor nên có một mục đích rõ ràng.
-- Dùng tag và description cho các bước có thể gây lỗi hoặc quan trọng với nghiệp vụ.
-- Đặt processor theo quan hệ phụ thuộc dữ liệu, không theo thứ tự tùy ý.
-- Dùng `if` cho field tùy chọn; dùng `ignore_missing` khi bỏ qua field thiếu là hợp lệ.
-- Chỉ dùng `ignore_failure` nếu chấp nhận document tiếp tục mà không có kết quả của bước đó.
-- Dùng `on_failure` để ghi lại nguyên nhân và quyết định rõ document có được index tiếp hay không.
-- Không nhầm `drop`, `fail` và `terminate`; chúng có tác động khác nhau đến document.
-- Giữ mapping đồng bộ với output của pipeline.
-- Tránh script/grok/enrich phức tạp nếu built-in processor có thể giải quyết.
-- Kiểm thử với dữ liệu thật và đo hiệu năng trước khi rollout.
-- Quản lý pipeline, index template và mapping như các artifact có version.
-- Không xem pipeline là ranh giới bảo mật hoặc thay thế validation ở application.
+- Each processor should have a single clear purpose.
+- Use `tag` and `description` for error-prone or business-critical steps.
+- Order processors according to data dependencies, not arbitrarily.
+- Use `if` for optional fields; use `ignore_missing` when skipping a missing field is valid.
+- Use `ignore_failure` only if it is acceptable for the document to proceed without that step's result.
+- Use `on_failure` to record the root cause and explicitly decide whether the document continues to indexing.
+- Do not confuse `drop`, `fail`, and `terminate`; they have different impacts on the document.
+- Keep mappings synchronized with pipeline outputs.
+- Avoid complex scripts, grok, or enrich if built-in processors can solve the problem.
+- Test with real data and measure performance before rollout.
+- Manage pipelines, index templates, and mappings as versioned artifacts.
+- Do not treat pipelines as a security boundary or a replacement for application-level validation.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-**Câu 1.** Ingest pipeline chạy ở giai đoạn nào?  
-*Đáp án:* Sau khi Elasticsearch nhận thao tác ghi và trước khi document được index vào shard.
+**Question 1.** At what stage does an ingest pipeline run?  
+*Answer:* After Elasticsearch receives the write operation and before the document is indexed into a shard.
 
-**Câu 2.** Một pipeline gồm thành phần cốt lõi nào?  
-*Đáp án:* Mảng `processors`, cùng các metadata tùy chọn như `description`, `version`, `_meta` và handler `on_failure`.
+**Question 2.** What is the core component of a pipeline?  
+*Answer:* The `processors` array, along with optional metadata such as `description`, `version`, `_meta`, and `on_failure` handlers.
 
-**Câu 3.** Processor chạy theo thứ tự nào?  
-*Đáp án:* Tuần tự theo thứ tự xuất hiện trong mảng `processors`; mỗi processor nhận output của bước trước.
+**Question 3.** In what order do processors execute?  
+*Answer:* Sequentially in the order they appear in the `processors` array; each processor receives the output of the preceding step.
 
-**Câu 4.** `if` trong processor dùng để làm gì?  
-*Đáp án:* Dùng biểu thức Painless trên `ctx` để quyết định có thực thi processor hay không.
+**Question 4.** What is `if` used for in a processor?  
+*Answer:* It uses a Painless expression on `ctx` to decide whether to execute the processor.
 
-**Câu 5.** `tag` có ích gì?  
-*Đáp án:* Nhận diện processor trong debug, lỗi và thống kê.
+**Question 5.** Why is `tag` useful?  
+*Answer:* It identifies processors during debugging, error reporting, and statistics monitoring.
 
-**Câu 6.** `ignore_missing` khác `ignore_failure` như thế nào?  
-*Đáp án:* `ignore_missing` xử lý field vắng mặt/null theo hỗ trợ của processor; `ignore_failure` bỏ qua exception phát sinh khi processor thực thi.
+**Question 6.** How does `ignore_missing` differ from `ignore_failure`?  
+*Answer:* `ignore_missing` handles missing or `null` fields as supported by the processor; `ignore_failure` ignores exceptions thrown while the processor executes.
 
-**Câu 7.** Processor-level `on_failure` có tiếp tục pipeline không?  
-*Đáp án:* Có. Sau khi handler chạy xong, các processor tiếp theo trong pipeline chính vẫn được thực thi.
+**Question 7.** Does a processor-level `on_failure` continue the pipeline?  
+*Answer:* Yes. After the handler finishes, subsequent processors in the main pipeline still execute.
 
-**Câu 8.** Pipeline-level `on_failure` khác gì?  
-*Đáp án:* Nó là handler fallback cho processor không có handler riêng; sau handler, các processor còn lại trong danh sách chính không chạy.
+**Question 8.** How does a pipeline-level `on_failure` differ?  
+*Answer:* It is a fallback handler for processors without their own handler; after the handler runs, the remaining processors in the main list do not execute.
 
-**Câu 9.** `drop`, `fail` và `terminate` khác nhau thế nào?  
-*Đáp án:* `drop` loại document không báo lỗi; `fail` ném exception; `terminate` dừng pipeline hiện tại nhưng document vẫn có thể được index.
+**Question 9.** How do `drop`, `fail`, and `terminate` differ?  
+*Answer:* `drop` discards the document without an error; `fail` throws an exception; `terminate` stops the current pipeline while the document can still be indexed.
 
-**Câu 10.** Simulate API có index document thật không?  
-*Đáp án:* Không. API chạy pipeline trên document mẫu và trả kết quả mô phỏng.
+**Question 10.** Does the Simulate API index actual documents?  
+*Answer:* No. The API executes the pipeline on sample documents and returns the simulated result.
 
-**Câu 11.** `verbose=true` trong Simulate API giúp gì?  
-*Đáp án:* Trả output của từng processor để kiểm tra thứ tự và thay đổi trung gian.
+**Question 11.** How does `verbose=true` help in the Simulate API?  
+*Answer:* It returns the output of each processor to inspect ordering and intermediate changes.
 
-**Câu 12.** Request pipeline được chọn theo thứ tự ưu tiên nào?  
-*Đáp án:* Pipeline trong Bulk action metadata, sau đó query parameter của request, rồi `index.default_pipeline`.
+**Question 12.** In what precedence order is a request pipeline selected?  
+*Answer:* `pipeline` in Bulk action metadata, then the request query parameter, and then `index.default_pipeline`.
 
-**Câu 13.** `index.final_pipeline` chạy khi nào?  
-*Đáp án:* Sau request/default pipeline và vẫn chạy ngay cả khi request không chỉ định pipeline.
+**Question 13.** When does `index.final_pipeline` run?  
+*Answer:* After the request/default pipeline, and it still runs even when the request does not specify a pipeline.
 
-**Câu 14.** `pipeline=_none` có tắt final pipeline không?  
-*Đáp án:* Không. Nó có thể bỏ qua default pipeline của request; final pipeline vẫn được áp dụng nếu index cấu hình.
+**Question 14.** Does `pipeline=_none` disable the final pipeline?  
+*Answer:* No. It can bypass the request's default pipeline; the final pipeline is still applied if configured on the index.
 
-**Câu 15.** Vì sao mapping phải phù hợp với output pipeline?  
-*Đáp án:* Pipeline chỉ biến đổi source; mapping vẫn quyết định kiểu dữ liệu được index. Sai kiểu có thể gây indexing failure.
+**Question 15.** Why must mappings match pipeline outputs?  
+*Answer:* A pipeline only transforms the source; the mapping still decides how data types are indexed. Type mismatches can cause indexing failures.
 
-**Câu 16.** Vì sao cần node role `ingest`?  
-*Đáp án:* Ingest nodes thực thi processors. Cluster phải có ít nhất một node có role này.
+**Question 16.** Why is the `ingest` node role required?  
+*Answer:* Ingest nodes execute processors. A cluster must have at least one node with this role.
 
-**Câu 17.** Có thể dùng `on_failure` để xử lý mapping conflict sau ingest không?  
-*Đáp án:* Không. Mapping conflict phát sinh ở bước index sau pipeline; cần xử lý bằng mapping/data validation hoặc failure store phù hợp.
+**Question 17.** Can `on_failure` handle a post-ingest mapping conflict?  
+*Answer:* No. Mapping conflicts occur at the indexing step after the pipeline; they must be handled through mapping/data validation or an appropriate failure store.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official references
 
-1. [Elasticsearch ingest pipelines — khái niệm, tạo pipeline, default/final và lỗi](https://www.elastic.co/docs/manage-data/ingest/transform-enrich/ingest-pipelines).
-2. [Ingest processor reference — danh sách và cấu hình processor](https://www.elastic.co/docs/reference/ingest-processor).
-3. [Create or update a pipeline API — định nghĩa, version và on_failure](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-ingest-put-pipeline).
-4. [Simulate a pipeline API — kiểm thử document và verbose output](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-ingest-simulate).
-5. [General index settings — index.default_pipeline và index.final_pipeline](https://www.elastic.co/docs/reference/elasticsearch/index-settings/index-modules).
-6. [Pipeline processor — gọi pipeline lồng nhau](https://www.elastic.co/docs/reference/ingest-processor/pipeline-processor).
-7. [Reroute processor — chuyển document sang index/data stream khác](https://www.elastic.co/docs/reference/ingest-processor/reroute-processor).
-8. [Node roles — ingest role và node chuyên trách](https://www.elastic.co/docs/deploy-manage/distributed-architecture/clusters-nodes-shards/node-roles).
-9. [Node statistics API — theo dõi ingest processor](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-nodes-stats).
-10. [Bulk API — NDJSON và pipeline theo request/action](https://www.elastic.co/docs/api/elasticsearch/operation/operation-bulk).
-11. [Ingest error handling — processor failure và indexing failure](https://www.elastic.co/docs/manage-data/ingest/transform-enrich/error-handling).
+1. [Elasticsearch ingest pipelines — concepts, creating pipelines, default/final, and errors](https://www.elastic.co/docs/manage-data/ingest/transform-enrich/ingest-pipelines).
+2. [Ingest processor reference — list and configuration of processors](https://www.elastic.co/docs/reference/ingest-processor).
+3. [Create or update a pipeline API — definition, version, and on_failure](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-ingest-put-pipeline).
+4. [Simulate a pipeline API — testing documents and verbose output](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-ingest-simulate).
+5. [General index settings — index.default_pipeline and index.final_pipeline](https://www.elastic.co/docs/reference/elasticsearch/index-settings/index-modules).
+6. [Pipeline processor — calling nested pipelines](https://www.elastic.co/docs/reference/ingest-processor/pipeline-processor).
+7. [Reroute processor — routing documents to another index/data stream](https://www.elastic.co/docs/reference/ingest-processor/reroute-processor).
+8. [Node roles — ingest role and dedicated nodes](https://www.elastic.co/docs/deploy-manage/distributed-architecture/clusters-nodes-shards/node-roles).
+9. [Node statistics API — monitoring ingest processors](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-nodes-stats).
+10. [Bulk API — NDJSON and per-request/action pipelines](https://www.elastic.co/docs/api/elasticsearch/operation/operation-bulk).
+11. [Ingest error handling — processor failures and indexing failures](https://www.elastic.co/docs/manage-data/ingest/transform-enrich/error-handling).
 
-Đối chiếu tài liệu theo đúng phiên bản Elasticsearch đang triển khai, đặc biệt với processor mới, data stream reroute và failure store.
+Cross-check documentation for your exact Elasticsearch deployment version, especially regarding new processors, data stream rerouting, and failure stores.
 
-## 19. Dọn dữ liệu lab
+## 19. Cleaning up lab data
 
-Sau khi hoàn thành thực hành và không còn cần index lab, có thể xóa index:
+After completing the exercises and when the lab index is no longer needed, you can delete the index:
 
 ```http
 DELETE /orders_lab
 ```
 
-Nếu các pipeline lab không còn được dùng, xóa riêng từng pipeline:
+If the lab pipelines are no longer needed, delete each pipeline individually:
 
 ```http
 DELETE _ingest/pipeline/orders-normalize-v1
@@ -1348,7 +1348,4 @@ DELETE _ingest/pipeline/route-events-v1
 DELETE _ingest/pipeline/customer-normalize-v1
 ```
 
-Chỉ chạy các lệnh xóa trên môi trường lab do bạn tạo. Lệnh xóa index sẽ xóa toàn bộ document trong index; lệnh xóa pipeline có thể làm các request còn tham chiếu pipeline đó thất bại.
-
-
-
+Only run delete commands in the lab environment you created. Deleting an index removes all documents inside it; deleting a pipeline can cause requests still referencing that pipeline to fail.

@@ -1,36 +1,36 @@
-# Nhật ký có cấu trúc cho yêu cầu và hành động
+# Structured Logging for Requests and Actions
 
-Trong ứng dụng MVC, nhật ký (log) giúp nhóm phát triển hiểu request đã đi qua những thành phần nào, thao tác nghiệp vụ nào đã xảy ra và lỗi xuất hiện ở đâu. Khi chỉ ghi các câu tự do như “Request failed” hoặc “Something went wrong”, việc tìm nguyên nhân trong môi trường production rất khó: không biết request nào gây lỗi, người gọi đang thực hiện hành động gì, tài nguyên nào liên quan và các dòng log thuộc cùng một luồng xử lý hay không.
+In an MVC application, logs help the development team understand which components a request passed through, which business operations occurred, and where errors appeared. When only free-form sentences such as “Request failed” or “Something went wrong” are recorded, finding the root cause in production is very difficult: it is unclear which request caused the error, what action the caller was performing, which resources were involved, and whether the log lines belong to the same execution flow.
 
-Nhật ký có cấu trúc (structured logging) ghi mỗi sự kiện dưới dạng các trường dữ liệu có tên và kiểu rõ ràng. Thay vì chỉ lưu một chuỗi văn bản, hệ thống ghi event name, timestamp, severity, request ID, trace ID, route, status, thời gian xử lý và các thuộc tính nghiệp vụ cần thiết. Log có thể được xuất thành JSON để hệ thống tập trung dễ lọc, tìm kiếm, tổng hợp và cảnh báo.
+Structured logging records each event as fields with clear names and types. Instead of storing only a text string, the system records event name, timestamp, severity, request ID, trace ID, route, status, processing duration, and necessary business attributes. Logs can be output as JSON so a centralized system can easily filter, search, aggregate, and alert on them.
 
-Bài học này trình bày cách thiết kế schema log cho ứng dụng MVC, đặt log ở ranh giới request và ca sử dụng, liên kết các sự kiện qua request/trace ID, xử lý context trong luồng bất đồng bộ, bảo vệ dữ liệu nhạy cảm và kiểm thử chất lượng log.
+This lesson explains how to design a log schema for an MVC application, place logs at request and use-case boundaries, link events via request/trace IDs, handle context in asynchronous flows, protect sensitive data, and test log quality.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích structured logging và lợi ích so với log dạng câu tự do.
-- Thiết kế schema sự kiện có tên trường ổn định.
-- Phân biệt request ID, correlation ID, trace ID và span ID.
-- Đặt log ở HTTP boundary, application service và các điểm tích hợp.
-- Chọn mức log phù hợp và tránh ghi trùng cùng một exception.
-- Ghi log JSON trong ứng dụng Java/Spring MVC.
-- Truyền MDC context qua executor và xử lý luồng bất đồng bộ.
-- Giảm rủi ro lộ PII, token, bí mật và log injection.
-- Thiết kế retention, truy cập và kiểm thử log.
+- Explain structured logging and its benefits compared to free-form sentence logs.
+- Design an event schema with stable field names.
+- Distinguish between request ID, correlation ID, trace ID, and span ID.
+- Place logs at the HTTP boundary, application service, and integration points.
+- Choose appropriate log levels and avoid logging the same exception multiple times.
+- Write JSON logs in a Java/Spring MVC application.
+- Propagate MDC context across executors and handle asynchronous flows.
+- Reduce the risk of exposing PII, tokens, secrets, and log injection.
+- Design log retention, access control, and testing.
 
-## 2. Nhật ký có cấu trúc là gì?
+## 2. What Is Structured Logging?
 
-Log truyền thống thường ghi một chuỗi:
+Traditional logging typically writes a single string:
 
 ~~~text
 2026-11-19 10:21:03 ERROR OrderController - Failed to cancel order
 ~~~
 
-Dòng này cho biết có lỗi nhưng thiếu nhiều thông tin. Người vận hành phải tìm thêm dòng liên quan, đoán ID request hoặc đọc message không theo một định dạng thống nhất.
+This line indicates an error occurred, but lacks a lot of information. Operators have to search for additional related lines, guess the request ID, or read messages that do not follow a consistent format.
 
-Structured logging ghi sự kiện thành các trường riêng:
+Structured logging records an event as separate fields:
 
 ~~~json
 {
@@ -49,47 +49,47 @@ Structured logging ghi sự kiện thành các trường riêng:
 }
 ~~~
 
-Các trường có tên ổn định giúp hệ thống log có thể truy vấn theo event.name, trace.id, http.route hoặc error.type mà không cần phân tích lại câu message.
+Fields with stable names allow the logging system to query by `event.name`, `trace.id`, `http.route`, or `error.type` without re-parsing the message sentence.
 
-Structured logging không có nghĩa là nhồi mọi dữ liệu vào JSON. Mỗi sự kiện chỉ nên chứa những thuộc tính cần để trả lời câu hỏi vận hành hoặc điều tra sự cố. Không ghi toàn bộ request body, entity hoặc object graph chỉ vì logger có thể serialize chúng.
+Structured logging does not mean stuffing every piece of data into JSON. Each event should contain only the attributes needed to answer operational questions or investigate incidents. Do not log the entire request body, entity, or object graph just because the logger can serialize them.
 
-### 2.1. So sánh log tự do và log có cấu trúc
+### 2.1. Comparing Free-Form Logs and Structured Logging
 
-| Tiêu chí | Log tự do | Structured logging |
+| Criterion | Free-Form Logs | Structured Logging |
 |---|---|---|
-| Nội dung | Câu văn tùy ý | Trường có tên và kiểu |
-| Tìm kiếm | Thường dựa vào chuỗi | Lọc theo field |
-| Tính nhất quán | Dễ khác nhau giữa lớp | Có schema và event name |
-| Phân tích | Cần parse message | Có thể tổng hợp trực tiếp |
-| Tương quan | Khó nối các dòng | Dùng request ID/trace ID |
-| Cảnh báo | Dễ phụ thuộc từ khóa | Dựa vào event, level và thuộc tính |
+| Content | Arbitrary sentence text | Named and typed fields |
+| Search | Usually string-based | Field-based filtering |
+| Consistency | Easily differs across layers | Has schema and event name |
+| Analysis | Requires message parsing | Can be aggregated directly |
+| Correlation | Hard to link lines together | Uses request ID/trace ID |
+| Alerting | Easily depends on keywords | Based on event, level, and attributes |
 
-Message vẫn hữu ích cho con người đọc, nhưng message không nên là nơi duy nhất chứa thông tin quan trọng.
+The message is still useful for human reading, but the message should not be the only place containing important information.
 
-## 3. Schema của một log event
+## 3. Schema of a Log Event
 
-Một event nên có nhóm trường nền tảng và nhóm trường riêng theo nghiệp vụ.
+An event should have a foundational field group and a business-specific field group.
 
-| Nhóm trường | Ví dụ | Mục đích |
+| Field Group | Example | Purpose |
 |---|---|---|
-| Thời gian | @timestamp | Xác định thời điểm sự kiện |
-| Mức độ | level | Lọc theo severity |
-| Dịch vụ | service.name, environment | Xác định nguồn log |
-| Sự kiện | event.name, message | Diễn giải hành động |
-| Tương quan | request.id, trace.id, span.id | Nối các sự kiện |
-| HTTP | http.request.method, http.route, status_code | Theo dõi request |
-| Thời lượng | duration_ms | Phân tích latency |
-| Actor/scope | actor.id, tenant.id | Xác định ngữ cảnh đã được phép ghi |
-| Nghiệp vụ | order.id, payment.id | Tìm sự kiện liên quan |
-| Lỗi | error.type, error.code | Phân loại lỗi |
+| Time | @timestamp | Identify when the event occurred |
+| Severity | level | Filter by severity |
+| Service | service.name, environment | Identify the log source |
+| Event | event.name, message | Describe the action |
+| Correlation | request.id, trace.id, span.id | Link events together |
+| HTTP | http.request.method, http.route, status_code | Track requests |
+| Duration | duration_ms | Analyze latency |
+| Actor/scope | actor.id, tenant.id | Identify permitted recording context |
+| Business | order.id, payment.id | Find related events |
+| Error | error.type, error.code | Classify errors |
 
-Tên trường nên thống nhất toàn hệ thống. Nếu một service dùng requestId, service khác dùng req_id, còn service thứ ba dùng correlation, việc truy vấn xuyên hệ thống sẽ khó hơn.
+Field names should be consistent across the entire system. If one service uses `requestId`, another uses `req_id`, and a third uses `correlation`, querying across the system becomes harder.
 
-Có thể dùng quy ước nội bộ hoặc một schema chuẩn như Elastic Common Schema (ECS) hay OpenTelemetry semantic conventions. Không nhất thiết phải triển khai toàn bộ schema chuẩn ngay từ đầu; điều quan trọng là chọn một quy ước và giữ ổn định.
+You can use an internal convention or a standard schema such as Elastic Common Schema (ECS) or OpenTelemetry semantic conventions. It is not necessary to implement the entire standard schema from the start; what matters is choosing one convention and keeping it stable.
 
-### 3.1. Chọn event name có ý nghĩa
+### 3.1. Choosing Meaningful Event Names
 
-Event name mô tả điều đã xảy ra, thường ở dạng danh từ/chủ thể + hành động + kết quả:
+An event name describes what happened, usually in the form of noun/subject + action + outcome:
 
 - http.request.completed
 - order.created
@@ -98,22 +98,22 @@ Event name mô tả điều đã xảy ra, thường ở dạng danh từ/chủ 
 - report.export.started
 - report.export.completed
 
-Tránh tên quá chung như event, action, process hoặc error. Tên sự kiện ổn định giúp dashboard và alert không bị vỡ khi câu message thay đổi.
+Avoid overly generic names such as `event`, `action`, `process`, or `error`. Stable event names prevent dashboards and alerts from breaking when the message text changes.
 
-### 3.2. Không đưa dữ liệu biến thiên vào tên event
+### 3.2. Do Not Put Variable Data in Event Names
 
-Không nên tạo event name như order-1042-cancelled hoặc user-42-login. ID phải là field riêng. Nếu ID nằm trong tên event, số lượng loại event tăng liên tục và khó tổng hợp.
+You should not create event names like `order-1042-cancelled` or `user-42-login`. IDs must be separate fields. If IDs are inside event names, the number of distinct event types grows continuously and becomes difficult to aggregate.
 
-## 4. Phân biệt request ID, correlation ID và trace ID
+## 4. Distinguishing Request ID, Correlation ID, and Trace ID
 
-Các mã này liên quan nhưng có phạm vi khác nhau.
+These identifiers are related but have different scopes.
 
-- **Request ID:** định danh một request HTTP cụ thể. Mỗi request mới thường có một ID mới.
-- **Correlation ID:** định danh một luồng nghiệp vụ hoặc chuỗi tương tác có thể đi qua nhiều request và dịch vụ.
-- **Trace ID:** định danh một distributed trace; nhiều span trong các dịch vụ có thể cùng thuộc một trace.
-- **Span ID:** định danh một thao tác cụ thể bên trong trace.
+- **Request ID:** identifies a specific HTTP request. Each new request typically gets a new ID.
+- **Correlation ID:** identifies a business flow or interaction chain that may span multiple requests and services.
+- **Trace ID:** identifies a distributed trace; multiple spans across services can belong to the same trace.
+- **Span ID:** identifies a specific operation within a trace.
 
-Ví dụ người dùng gửi request tạo đơn. Request đi qua gateway, MVC service, payment service và message consumer. Mỗi HTTP request hoặc message handling có thể có span riêng nhưng vẫn nằm trong cùng trace hoặc có liên kết trace tùy cách truyền context.
+For example, a user sends a request to create an order. The request passes through the gateway, MVC service, payment service, and message consumer. Each HTTP request or message handling step can have its own span while still belonging to the same trace or having trace links depending on how context is propagated.
 
 ~~~mermaid
 flowchart LR
@@ -127,15 +127,15 @@ flowchart LR
     MVC -. "Message / trace context" .-> Consumer
 ~~~
 
-Không tự tạo một trace ID ngẫu nhiên thay thế cho distributed tracing nếu ứng dụng đã dùng OpenTelemetry hoặc Micrometer Tracing. Trace context cần được tạo và truyền theo chuẩn, thường là W3C Trace Context (traceparent).
+Do not generate a random trace ID yourself as a replacement for distributed tracing if the application already uses OpenTelemetry or Micrometer Tracing. Trace context should be created and propagated according to standards, typically W3C Trace Context (`traceparent`).
 
-Request ID vẫn hữu ích khi một request không có trace hoặc khi muốn có mã ngắn để đưa vào response header và hỗ trợ người dùng báo lỗi. Correlation ID có thể sống lâu hơn một request, ví dụ xuyên suốt quy trình tạo đơn và xử lý hậu kỳ.
+Request IDs remain useful when a request has no trace or when you want a short identifier to include in a response header and assist users in reporting errors. A correlation ID can outlive a single request, for example spanning the order creation workflow and post-processing.
 
-Không tin mù quáng ID do client gửi. Nếu nhận X-Request-ID từ gateway, chỉ chấp nhận khi gateway nằm trong trust boundary và giá trị được kiểm tra độ dài/ký tự. Nếu không, server nên tự tạo ID mới. Không cho client đưa chuỗi tùy ý vào log hoặc response header.
+Do not blindly trust IDs sent by the client. If accepting `X-Request-ID` from a gateway, accept it only when the gateway is within the trust boundary and the value is validated for length/characters. Otherwise, the server should generate a new ID itself. Do not let clients inject arbitrary strings into logs or response headers.
 
-## 5. Đặt log ở đâu trong kiến trúc MVC?
+## 5. Where to Place Logs in MVC Architecture?
 
-Mỗi tầng nên ghi sự kiện mà nó hiểu rõ, tránh ghi lại cùng một thông tin ở mọi nơi.
+Each layer should log the events it clearly understands, avoiding repeating the same information everywhere.
 
 ~~~mermaid
 flowchart TD
@@ -156,73 +156,73 @@ flowchart TD
     Adapter -. "dependency failure / timing" .-> Log
 ~~~
 
-### 5.1. HTTP boundary
+### 5.1. HTTP Boundary
 
-Ở boundary, log những thông tin liên quan đến request:
+At the boundary, log information related to the request:
 
-- Method và route template.
+- Method and route template.
 - Status code.
-- Thời lượng.
-- Request ID và trace context.
-- Kết quả xác thực ở mức tổng quát nếu cần.
-- Kích thước request/response nếu có giá trị vận hành.
+- Duration.
+- Request ID and trace context.
+- High-level authentication outcome if needed.
+- Request/response size if operationally valuable.
 
-Không log toàn bộ URL có query string nếu query có thể chứa token, email hoặc dữ liệu cá nhân. Ưu tiên route template như /orders/{orderId} thay cho path thực chứa ID, đặc biệt khi cần giảm cardinality.
+Do not log the full URL with query string if the query might contain tokens, emails, or personal data. Prefer a route template like `/orders/{orderId}` instead of the actual path containing an ID, especially when cardinality needs to be reduced.
 
-Một request hoàn tất thường chỉ cần một event http.request.completed. Request bắt đầu chỉ nên log ở DEBUG hoặc khi có lý do điều tra cụ thể; log cả start và complete ở INFO cho mọi request có thể làm tăng lượng log đáng kể.
+A completed request typically needs only one `http.request.completed` event. Request start should only be logged at `DEBUG` or when there is a specific investigative reason; logging both start and complete at `INFO` for every request can significantly increase log volume.
 
 ### 5.2. Controller
 
-Controller hiểu giao thức và cách ánh xạ request thành response. Có thể log khi:
+The Controller understands the protocol and how a request maps to a response. You can log when:
 
-- Request bị từ chối bởi điều kiện ở boundary.
-- Một lỗi đầu vào cần được phân loại.
-- Một response có hành vi đặc biệt cần theo dõi.
+- A request is rejected by boundary conditions.
+- An input error needs to be classified.
+- A response exhibits special behavior that needs monitoring.
 
-Không log cùng một sự kiện order created ở Controller, service, repository và domain. Controller không phải nơi tốt nhất để xác định hành động nghiệp vụ đã commit thành công.
+Do not log the same order created event in the Controller, service, repository, and domain. The Controller is not the best place to determine whether a business action has committed successfully.
 
-### 5.3. Application service / use case
+### 5.3. Application Service / Use Case
 
-Application hiểu mục tiêu nghiệp vụ. Đây thường là nơi phù hợp để ghi các event như:
+The application layer understands the business goal. This is usually the right place to record events such as:
 
 - order.created
 - order.cancelled
 - payment.refund.requested
 - report.export.started
 
-Chỉ ghi sự kiện thành công sau khi thao tác đạt trạng thái thành công theo hợp đồng. Nếu log “created” trước khi transaction commit rồi transaction rollback, log sẽ mô tả sai thực tế.
+Only record a success event after the operation reaches a successful state according to its contract. If you log “created” before the transaction commits and the transaction then rolls back, the log will misrepresent reality.
 
-Nếu cần ghi audit event bền vững cùng transaction, dùng audit store hoặc transactional outbox phù hợp; không coi một dòng log INFO là bằng chứng giao dịch đã commit.
+If durable audit events need to be recorded alongside a transaction, use an appropriate audit store or transactional outbox; do not treat an `INFO` log line as proof that a transaction committed.
 
-### 5.4. Repository và adapter
+### 5.4. Repository and Adapter
 
-Adapter có thể ghi log về lỗi kết nối, timeout hoặc một truy vấn bất thường. Không nên ghi mọi câu SQL và mọi bản ghi ở INFO. Việc ghi SQL chi tiết có thể được bật tạm thời ở môi trường phát triển hoặc khi điều tra, với chính sách che dữ liệu nhạy cảm.
+Adapters can log connection errors, timeouts, or abnormal queries. You should not log every SQL statement and every record at `INFO`. Detailed SQL logging can be enabled temporarily in development or during investigation, with policies for masking sensitive data.
 
-Một query bình thường không nhất thiết cần một log event riêng nếu đã có tracing, metrics hoặc log request đủ thông tin. Tránh lặp lại cùng lỗi ở adapter, service và Controller với ba stack trace giống nhau.
+A normal query does not necessarily need its own log event if tracing, metrics, or request logs already provide sufficient information. Avoid repeating the same error in the adapter, service, and Controller with three identical stack traces.
 
-## 6. Chọn mức log phù hợp
+## 6. Choosing the Right Log Level
 
-Mức log giúp phân loại mức độ cần chú ý.
+Log levels classify the degree of attention required.
 
-| Level | Khi dùng | Ví dụ |
+| Level | When to Use | Example |
 |---|---|---|
-| TRACE | Chi tiết rất nhỏ, thường chỉ bật tạm thời | Bước nội bộ của thuật toán |
-| DEBUG | Thông tin hỗ trợ phát triển/điều tra | Nhánh xử lý hoặc tham số đã được làm sạch |
-| INFO | Sự kiện bình thường có ý nghĩa vận hành | Request hoàn tất, đơn được tạo |
-| WARN | Tình huống bất thường nhưng hệ thống còn xử lý được | Retry thành công, dữ liệu đầu vào bị từ chối |
-| ERROR | Thao tác thất bại cần điều tra hoặc can thiệp | Không thể lưu đơn do lỗi database |
+| TRACE | Very fine-grained details, usually enabled only temporarily | Internal steps of an algorithm |
+| DEBUG | Information supporting development/investigation | Execution branch or sanitized parameters |
+| INFO | Normal events with operational significance | Request completed, order created |
+| WARN | Unusual situation that the system can still handle | Retry succeeded, input data rejected |
+| ERROR | Failed operation requiring investigation or intervention | Unable to save order due to database error |
 
-Không dùng ERROR cho mọi response 4xx. Người dùng gửi dữ liệu sai hoặc thiếu quyền có thể là tình huống dự kiến; thường phù hợp với INFO hoặc WARN tùy mức độ và chính sách bảo mật.
+Do not use `ERROR` for every `4xx` response. A user sending invalid data or lacking permission can be an expected scenario; it is usually appropriate for `INFO` or `WARN` depending on severity and security policy.
 
-Một lỗi 5xx không nhất thiết phải được log ở mọi tầng. Chọn một nơi có đủ ngữ cảnh để ghi stack trace một lần, sau đó các tầng khác có thể bổ sung event có mã lỗi hoặc kết quả mà không lặp stack trace.
+A `5xx` error does not need to be logged at every layer. Choose one place with sufficient context to record the stack trace once, and other layers can add events with error codes or outcomes without repeating the stack trace.
 
-### 6.1. Không dùng level thay cho event type
+### 6.1. Do Not Use Level as a Substitute for Event Type
 
-WARN nói mức độ; order.cancel.rejected nói điều gì xảy ra. Cả hai đều cần thiết. Một request bị từ chối vì người dùng không có quyền có thể là INFO hoặc WARN theo chính sách vận hành, nhưng event name vẫn mô tả chính xác kết quả.
+`WARN` states severity; `order.cancel.rejected` states what happened. Both are necessary. A request rejected because the user lacks permission might be `INFO` or `WARN` according to operational policy, while the event name still accurately describes the outcome.
 
-## 7. Ghi structured log trong Java
+## 7. Writing Structured Logs in Java
 
-Với SLF4J 2.x, fluent API cho phép gắn key-value vào log event:
+With SLF4J 2.x, the fluent API allows attaching key-value pairs to a log event:
 
 ~~~java
 log.atInfo()
@@ -233,13 +233,13 @@ log.atInfo()
     .log("Order cancelled");
 ~~~
 
-Các field được lưu riêng thay vì chỉ nối vào chuỗi message. Cần chọn các field có kiểu đơn giản và có ý nghĩa. Không truyền toàn bộ actor, order hoặc entity vào logger vì serializer có thể ghi quá nhiều dữ liệu hoặc gọi getter gây tác dụng phụ.
+Fields are stored separately rather than concatenated into the message string. Choose fields with simple types and clear meaning. Do not pass the entire `actor`, `order`, or entity to the logger because the serializer might record excessive data or invoke getters with side effects.
 
-Nếu dự án dùng SLF4J phiên bản cũ hơn, có thể dùng structured argument do encoder hỗ trợ hoặc facade nội bộ. Tránh tự ghép JSON bằng chuỗi vì dễ sai escaping và kiểu dữ liệu.
+If the project uses an older SLF4J version, you can use structured arguments supported by the encoder or an internal facade. Avoid manually concatenating JSON strings, as it is error-prone for escaping and data types.
 
-### 7.1. Ghi exception
+### 7.1. Logging Exceptions
 
-Khi một thao tác thất bại:
+When an operation fails:
 
 ~~~java
 try {
@@ -255,15 +255,15 @@ try {
 }
 ~~~
 
-Chỉ ghi exception ở đây nếu adapter là nơi phù hợp nhất để sở hữu lỗi và có đủ ngữ cảnh. Nếu exception sẽ được log ở exception handler cấp cao hơn, adapter có thể chỉ chuyển đổi hoặc bổ sung thông tin mà không ghi stack trace thêm lần nữa.
+Only log the exception here if the adapter is the best owner of the error and has sufficient context. If the exception will be logged in a higher-level exception handler, the adapter can simply translate or enrich the information without logging the stack trace again.
 
-Không ghi exception.getMessage() vào field công khai một cách mặc định. Message có thể chứa SQL, URL nội bộ, dữ liệu request hoặc thông tin xác thực. Stack trace cần được bảo vệ như dữ liệu vận hành nhạy cảm.
+Do not log `exception.getMessage()` into public fields by default. The message may contain SQL, internal URLs, request data, or credentials. Stack traces must be protected as sensitive operational data.
 
-## 8. Gắn request ID vào MDC
+## 8. Attaching Request ID to MDC
 
-MDC (Mapped Diagnostic Context) của SLF4J cho phép gắn một số field vào ngữ cảnh của thread. Logback hoặc encoder có thể đưa các field này vào từng log event mà không cần truyền request ID qua mọi lời gọi logger.
+SLF4J's MDC (Mapped Diagnostic Context) allows attaching fields to the current thread's context. Logback or an encoder can include these fields in each log event without passing the request ID through every logger call.
 
-Một filter có thể tạo request ID và đặt vào MDC:
+A filter can generate a request ID and put it into MDC:
 
 ~~~java
 @Component
@@ -306,17 +306,17 @@ public class RequestIdFilter extends OncePerRequestFilter {
 }
 ~~~
 
-Ví dụ này luôn tạo ID mới ở server. Nếu hệ thống cần nhận ID từ gateway tin cậy, hãy kiểm tra format và độ dài trước khi dùng; không chấp nhận header tùy ý từ Internet. Cần đăng ký filter đúng vị trí trong chuỗi filter và kiểm tra thứ tự với Spring Security.
+This example always generates a new ID on the server. If the system needs to accept an ID from a trusted gateway, validate its format and length before using it; do not accept arbitrary headers from the Internet. Register the filter at the proper position in the filter chain and verify its ordering with Spring Security.
 
-OncePerRequestFilter mặc định có hành vi riêng với async dispatch; ví dụ override để filter chạy lại ở lần dispatch bất đồng bộ và gắn MDC cho thread xử lý dispatch đó. Tuy nhiên, nó không tự truyền MDC vào worker thread đang thực thi tác vụ async trước khi dispatch hoàn tất.
+`OncePerRequestFilter` has default behavior for async dispatch; the example overrides it so the filter runs again on asynchronous dispatch and attaches MDC to the thread handling that dispatch. However, it does not automatically propagate MDC into a worker thread executing an async task before the dispatch completes.
 
-Request ID được lưu trong request attribute để lần async dispatch dùng lại cùng ID, thay vì tạo ID mới cho cùng một HTTP request. Mỗi request HTTP độc lập vẫn nhận một ID riêng.
+The request ID is stored in a request attribute so that async dispatch reuses the same ID instead of creating a new ID for the same HTTP request. Each independent HTTP request still receives its own ID.
 
-MDC dựa trên ThreadLocal. Luôn xóa hoặc khôi phục giá trị trong finally, vì servlet thread được tái sử dụng cho request khác. Nếu không dọn context, log của request sau có thể mang nhầm request ID.
+MDC relies on `ThreadLocal`. Always remove or restore values in `finally`, because servlet threads are reused across requests. If the context is not cleaned up, logs from a subsequent request may carry the wrong request ID.
 
-## 9. Ghi log khi có async task và background job
+## 9. Logging with Async Tasks and Background Jobs
 
-Khi công việc chạy trên thread khác, MDC không tự động đi theo. Nếu dùng executor, có thể chụp context lúc submit và khôi phục trong worker.
+When work runs on another thread, MDC does not follow automatically. If using an executor, you can capture the context at submission time and restore it in the worker.
 
 ~~~java
 public class MdcTaskDecorator implements TaskDecorator {
@@ -347,7 +347,7 @@ public class MdcTaskDecorator implements TaskDecorator {
 }
 ~~~
 
-Đăng ký decorator với executor:
+Register the decorator with the executor:
 
 ~~~java
 @Bean
@@ -362,26 +362,26 @@ ThreadPoolTaskExecutor applicationExecutor() {
 }
 ~~~
 
-Các giá trị pool chỉ là ví dụ. Với CompletableFuture, cần truyền executor đã cấu hình thay vì dùng common pool mặc định nếu muốn kiểm soát context và tài nguyên.
+The pool values are just examples. With `CompletableFuture`, pass the configured executor instead of using the default common pool if you want to control context and resources.
 
-Với job tồn tại lâu hơn request ban đầu, không nên chỉ dựa vào request ID. Lưu job.id, correlation.id và trace context phù hợp trong metadata/message. Khi worker bắt đầu, dựng lại context từ message đã xác thực và xóa nó sau khi xử lý. Không giữ toàn bộ MDC map của request trong một job kéo dài nếu các field đó đã lỗi thời hoặc không cần thiết.
+For jobs that outlive the initial request, do not rely solely on the request ID. Store `job.id`, `correlation.id`, and appropriate trace context in metadata/messages. When a worker starts, reconstruct the context from the validated message and clear it after processing. Do not keep the entire request MDC map in a long-running job if those fields have become stale or unnecessary.
 
-Nếu dùng Reactor/WebFlux, execution có thể đổi thread liên tục; MDC dựa trên ThreadLocal không tự hoạt động như trong mô hình thread-per-request. Dùng Reactor Context và tích hợp tracing/logging tương ứng thay vì giả định MDC luôn hiện diện.
+If using Reactor/WebFlux, execution can switch threads continuously; `ThreadLocal`-based MDC does not work automatically as in the thread-per-request model. Use Reactor Context and the corresponding tracing/logging integration instead of assuming MDC is always present.
 
-## 10. Kết hợp log với distributed tracing
+## 10. Combining Logs with Distributed Tracing
 
-Log trả lời “đã xảy ra điều gì?”; trace trả lời “một request đi qua những thành phần nào và mất thời gian ở đâu?”; metrics trả lời “điều đó xảy ra bao nhiêu lần và xu hướng ra sao?”.
+Logs answer “what happened?”; traces answer “which components did a request pass through and where was time spent?”; metrics answer “how often did it happen and what is the trend?”.
 
-| Tín hiệu | Dùng để trả lời |
+| Signal | Used to Answer |
 |---|---|
-| Logs | Sự kiện, lỗi, ngữ cảnh và kết quả cụ thể |
-| Metrics | Tỷ lệ, số lượng, latency phân vị, mức sử dụng |
-| Traces | Đường đi và thời lượng từng span qua nhiều dịch vụ |
-| Audit records | Ai thực hiện hành động quan trọng, trên đối tượng nào và kết quả ra sao |
+| Logs | Specific events, errors, context, and outcomes |
+| Metrics | Rates, counts, latency percentiles, utilization |
+| Traces | Path and duration of each span across multiple services |
+| Audit records | Who performed a critical action, on which target, and with what outcome |
 
-Trong Spring Boot, Micrometer Observation/Tracing hoặc OpenTelemetry có thể tạo và truyền trace context. Khi được cấu hình, traceId và spanId có thể xuất hiện trong MDC hoặc log exporter. Không nên tự tạo các field này độc lập với tracing SDK vì chúng sẽ không khớp trace backend.
+In Spring Boot, Micrometer Observation/Tracing or OpenTelemetry can create and propagate trace context. When configured, `traceId` and `spanId` can appear in MDC or the log exporter. Do not generate these fields independently of the tracing SDK, as they will not match the trace backend.
 
-Ví dụ log có thể chứa:
+For example, a log may contain:
 
 ~~~json
 {
@@ -395,11 +395,11 @@ Ví dụ log có thể chứa:
 }
 ~~~
 
-Không ghi trace baggage hoặc metadata tùy ý mà chưa đánh giá dữ liệu nhạy cảm và cardinality. Trace sampling cũng có nghĩa không phải mọi request đều có trace đầy đủ; request ID và log event vẫn có thể hữu ích khi trace không được lấy mẫu.
+Do not log arbitrary trace baggage or metadata without evaluating sensitive data and cardinality. Trace sampling also means not every request has a full trace; request IDs and log events remain useful when a trace is not sampled.
 
-## 11. Cấu hình JSON logging
+## 11. Configuring JSON Logging
 
-Logback có thể dùng encoder JSON để xuất mỗi event thành một dòng JSON. Một cấu hình tối giản với logstash-logback-encoder có dạng:
+Logback can use a JSON encoder to output each event as a JSON line. A minimal configuration with `logstash-logback-encoder` looks like:
 
 ~~~xml
 <configuration>
@@ -414,13 +414,13 @@ Logback có thể dùng encoder JSON để xuất mỗi event thành một dòng
 </configuration>
 ~~~
 
-Dự án cần khai báo dependency encoder tương ứng và cấu hình logback-spring.xml phù hợp. Encoder có thể đưa timestamp, level, logger, thread, MDC và structured arguments vào JSON.
+The project needs to declare the corresponding encoder dependency and configure `logback-spring.xml` appropriately. The encoder can include timestamp, level, logger, thread, MDC, and structured arguments in JSON.
 
-Không cần tự serialize log event trong từng lớp. Hãy để logging backend định dạng output nhất quán cho toàn ứng dụng.
+There is no need to serialize log events manually in every class. Let the logging backend format output consistently across the entire application.
 
-### 11.1. Ví dụ output
+### 11.1. Output Example
 
-Một event được ghi bằng SLF4J fluent API có thể được xuất thành:
+An event logged using the SLF4J fluent API may be output as:
 
 ~~~json
 {
@@ -438,13 +438,13 @@ Một event được ghi bằng SLF4J fluent API có thể được xuất thàn
 }
 ~~~
 
-Field chính xác phụ thuộc encoder và cấu hình. Hãy kiểm tra output thật trong môi trường phát triển để bảo đảm MDC và key-value được xuất thành field riêng, không bị gộp vào một chuỗi message.
+Exact fields depend on the encoder and configuration. Verify the actual output in the development environment to ensure MDC and key-value pairs are emitted as separate fields rather than merged into a single message string.
 
-## 12. Log request hoàn tất mà không lộ dữ liệu
+## 12. Logging Completed Requests Without Exposing Data
 
-HTTP access log nên ưu tiên route template, method, status và duration. Không nên log toàn bộ request target hoặc body mặc định.
+HTTP access logs should prefer route template, method, status, and duration. Do not log the full request target or body by default.
 
-Một HandlerInterceptor có thể ghi thời lượng và route sau khi handler hoàn tất:
+A `HandlerInterceptor` can record duration and route after the handler completes:
 
 ~~~java
 @Component
@@ -497,30 +497,30 @@ public class RequestLoggingInterceptor implements HandlerInterceptor {
 }
 ~~~
 
-Interceptor cần được đăng ký qua WebMvcConfigurer. Với async MVC, Spring gọi callback phù hợp cho vòng dispatch bất đồng bộ; cần kiểm thử để chỉ ghi một event hoàn tất sau khi request thực sự kết thúc. Không ghi completion ở lần dispatch ban đầu nếu request vẫn đang xử lý async.
+The interceptor must be registered via `WebMvcConfigurer`. For async MVC, Spring invokes the appropriate callbacks for the asynchronous dispatch lifecycle; test to ensure only a single completion event is logged after the request truly finishes. Do not log completion on the initial dispatch if the request is still being processed asynchronously.
 
-http.route nên là pattern như /orders/{orderId}. Không dùng raw path có ID hoặc query string làm nhãn metric hay field có cardinality không kiểm soát. Nếu request không khớp handler, dùng route marker an toàn như unmatched.
+`http.route` should be a pattern like `/orders/{orderId}`. Do not use a raw path containing IDs or query strings as a metric label or a field with uncontrolled cardinality. If the request does not match a handler, use a safe route marker like `unmatched`.
 
-Không log body, cookie, authorization header hoặc session ID. Nếu cần chẩn đoán payload, chỉ ghi các field allowlist đã được làm sạch và chỉ bật trong phạm vi, thời gian được kiểm soát.
+Do not log the body, cookies, authorization header, or session ID. If payload diagnostics are needed, log only sanitized allowlisted fields and enable them only within a controlled scope and duration.
 
-## 13. Bảo vệ dữ liệu nhạy cảm và chống log injection
+## 13. Protecting Sensitive Data and Preventing Log Injection
 
-Log có thể chứa dữ liệu nhạy cảm và thường được sao chép sang nhiều hệ thống. Hãy xem log là một kho dữ liệu cần được bảo vệ.
+Logs can contain sensitive data and are often replicated across multiple systems. Treat logs as a data store that needs protection.
 
-Không ghi:
+Do not log:
 
-- Password, access token, refresh token, API key hoặc cookie.
-- Authorization header hoặc session identifier.
-- Số thẻ thanh toán, CVV hoặc thông tin xác thực.
-- Toàn bộ request/response body theo mặc định.
-- Dữ liệu cá nhân không cần thiết như địa chỉ, số điện thoại hoặc email đầy đủ.
-- SQL chứa literal nhạy cảm hoặc thông tin kết nối.
+- Passwords, access tokens, refresh tokens, API keys, or cookies.
+- Authorization headers or session identifiers.
+- Payment card numbers, CVVs, or authentication credentials.
+- Full request/response bodies by default.
+- Unnecessary personal data such as full addresses, phone numbers, or emails.
+- SQL containing sensitive literals or connection information.
 
-Nếu cần định danh người dùng, ưu tiên ID nội bộ hoặc giá trị đã pseudonymize theo chính sách. Không dùng email hoặc số điện thoại làm field định danh mặc định.
+If a user needs to be identified, prefer internal IDs or values pseudonymized according to policy. Do not use email or phone number as a default identifier field.
 
-### 13.1. Redaction và allowlist
+### 13.1. Redaction and Allowlisting
 
-Ưu tiên allowlist field được phép log thay vì cố gắng che mọi trường nhạy cảm sau khi serialize object lớn. Ví dụ:
+Prefer an allowlist of fields permitted for logging rather than trying to mask every sensitive field after serializing a large object. For example:
 
 ~~~java
 log.atInfo()
@@ -531,143 +531,142 @@ log.atInfo()
     .log("Profile updated");
 ~~~
 
-Chỉ ghi tên trường thay đổi, không ghi giá trị cũ/mới nếu không có nhu cầu rõ ràng. Nếu buộc phải ghi một phần dữ liệu, cần có chính sách masking đã được kiểm thử.
+Only log the names of changed fields, not the old/new values unless there is a clear requirement. If partial data must be logged, have a tested masking policy in place.
 
-### 13.2. Log injection
+### 13.2. Log Injection
 
-Nếu dữ liệu do người dùng kiểm soát được chèn trực tiếp vào log message, ký tự newline hoặc ký tự điều khiển có thể làm giả nhiều dòng log hoặc phá cấu trúc parser.
+If user-controlled data is inserted directly into a log message, newline or control characters can forge multiple log lines or break parser structure.
 
-Dùng structured field với encoder JSON đúng chuẩn, giới hạn độ dài và làm sạch chuỗi đầu vào. Không nối raw user input vào message. JSON encoder xử lý escaping ký tự, nhưng vẫn cần kiểm soát dữ liệu và kích thước.
+Use structured fields with a compliant JSON encoder, limit lengths, and sanitize input strings. Do not concatenate raw user input into messages. The JSON encoder handles character escaping, but data and size controls are still necessary.
 
-### 13.3. Không log thông tin bí mật trong exception
+### 13.3. Do Not Log Secrets in Exceptions
 
-Một exception từ HTTP client có thể chứa URL, query parameter hoặc header. Exception message từ database có thể chứa câu SQL và giá trị. Hãy chọn loại exception và metadata an toàn để ghi; stack trace đầy đủ chỉ được truy cập bởi người có quyền vận hành phù hợp.
+An exception from an HTTP client can contain URLs, query parameters, or headers. Exception messages from a database can contain SQL statements and values. Choose safe exception types and metadata to log; full stack traces should only be accessible to personnel with appropriate operational permissions.
 
-## 14. Operational log, audit log và metric
+## 14. Operational Logs, Audit Logs, and Metrics
 
-Không dùng một loại log cho mọi mục đích.
+Do not use one log type for every purpose.
 
-- **Operational log:** hỗ trợ vận hành và gỡ lỗi; có thể có sampling, retention ngắn hơn và mức chi tiết thay đổi theo môi trường.
-- **Audit log:** ghi lại hành động quan trọng cần truy vết, như thay đổi quyền, duyệt giao dịch hoặc truy cập dữ liệu nhạy cảm. Cần tính toàn vẹn, quyền truy cập và retention theo yêu cầu chính sách.
-- **Metric:** số liệu tổng hợp như request count, error rate, latency histogram và queue size. Không nên dùng metric label có user ID hoặc order ID vì cardinality sẽ tăng không giới hạn.
+- **Operational logs:** support operations and debugging; may have sampling, shorter retention, and detail levels that vary by environment.
+- **Audit logs:** record critical actions requiring traceability, such as permission changes, transaction approvals, or sensitive data access. Require integrity, access control, and retention per policy requirements.
+- **Metrics:** aggregated figures such as request count, error rate, latency histogram, and queue size. Do not use metric labels containing user IDs or order IDs because cardinality will grow unboundedly.
 
-Một event order.cancelled trong operational log giúp tìm lỗi. Nếu hệ thống cần bằng chứng ai đã hủy đơn, audit record nên được lưu ở cơ chế bền vững và có kiểm soát riêng. Log ứng dụng có thể bị rotate, sampling hoặc mất khi hệ thống gặp sự cố nên không thay thế audit store.
+An `order.cancelled` event in an operational log helps troubleshoot errors. If the system needs evidence of who cancelled an order, an audit record should be stored in a durable mechanism with separate controls. Application logs can be rotated, sampled, or lost when the system fails, so they do not replace an audit store.
 
-## 15. Retention, truy cập và chi phí
+## 15. Retention, Access Control, and Cost
 
-Log có cấu trúc giúp tìm kiếm dễ hơn nhưng cũng có thể tạo lượng dữ liệu lớn. Cần định nghĩa:
+Structured logs make searching easier but can also generate large volumes of data. You need to define:
 
-- Log nào được giữ bao lâu.
-- Môi trường nào được phép ghi DEBUG/TRACE.
-- Ai được đọc log có dữ liệu nhạy cảm.
-- Cách mã hóa khi truyền và lưu trữ.
-- Cách xóa hoặc ẩn danh dữ liệu theo chính sách.
-- Giới hạn kích thước event và tốc độ ingest.
-- Cách sampling hoặc giảm log lặp khi có sự cố lớn.
+- Which logs are kept and for how long.
+- Which environments are allowed to log `DEBUG`/`TRACE`.
+- Who is allowed to read logs containing sensitive data.
+- How logs are encrypted in transit and at rest.
+- How data is deleted or anonymized according to policy.
+- Limits on event size and ingestion rate.
+- How to sample or reduce repeated logs during a major incident.
 
-Không nên bật DEBUG toàn hệ thống trong production vô thời hạn. Một lỗi lặp lại hàng nghìn lần có thể tạo log storm, làm tăng chi phí và khiến sự kiện quan trọng bị chìm. Dùng rate limit, sampling có chủ đích hoặc log một lần theo chu kỳ khi phù hợp; không loại bỏ các sự kiện audit bắt buộc.
+Do not enable `DEBUG` system-wide in production indefinitely. An error repeating thousands of times can create a log storm, increasing costs and drowning out critical events. Use rate limiting, deliberate sampling, or periodic logging when appropriate; do not drop mandatory audit events.
 
-## 16. Kiểm thử structured logging
+## 16. Testing Structured Logging
 
-Log là một phần của khả năng vận hành nên cần kiểm thử ở mức phù hợp.
+Logs are part of operability, so they should be tested at an appropriate level.
 
-### 16.1. Kiểm tra event và field
+### 16.1. Verifying Events and Fields
 
-Có thể dùng appender test hoặc ListAppender của Logback để thu log event, sau đó kiểm tra:
+You can use a test appender or Logback's `ListAppender` to capture log events, then verify:
 
-- Event name đúng.
-- Field bắt buộc có mặt.
-- Request ID/trace ID được gắn đúng.
-- Không có token hoặc dữ liệu bị cấm.
-- Exception được ghi ở đúng nơi.
-- Mức log phù hợp.
+- The event name is correct.
+- Required fields are present.
+- Request ID/trace ID are attached properly.
+- No tokens or prohibited data are present.
+- Exceptions are logged at the right place.
+- Log levels are appropriate.
 
-Không nên kiểm tra toàn bộ câu message nếu nó có thể thay đổi vì lý do diễn đạt. Ưu tiên event name và field ổn định.
+Do not assert on the entire message sentence if it might change for wording reasons. Prioritize the event name and stable fields.
 
-### 16.2. Kiểm tra MDC được dọn
+### 16.2. Verifying MDC Cleanup
 
-Gửi hai request liên tiếp qua cùng executor/thread pool và xác nhận request ID của request thứ nhất không xuất hiện trong log của request thứ hai. Đây là test quan trọng vì thread được tái sử dụng.
+Send two consecutive requests through the same executor/thread pool and verify that the first request's request ID does not appear in the second request's logs. This is an important test because threads are reused.
 
-### 16.3. Kiểm tra async propagation
+### 16.3. Verifying Async Propagation
 
-Tạo một tác vụ qua executor có TaskDecorator và xác nhận request/correlation ID được giữ trong worker. Sau khi task hoàn tất, xác nhận MDC của worker được khôi phục hoặc xóa để không rò context sang task tiếp theo.
+Submit a task via an executor with a `TaskDecorator` and verify that the request/correlation ID is preserved in the worker. After the task completes, verify that the worker's MDC is restored or cleared so context does not leak to the next task.
 
-### 16.4. Kiểm tra dữ liệu nhạy cảm
+### 16.4. Verifying Sensitive Data Protection
 
-Dùng fixture có token giả, email và dữ liệu bí mật; xác nhận chúng không xuất hiện trong serialized log. Test này giúp phát hiện khi một DTO mới vô tình được log toàn bộ.
+Use fixtures with fake tokens, emails, and secret data; verify they do not appear in serialized logs. This test helps detect when a new DTO is accidentally logged in full.
 
-### 16.5. Kiểm tra định dạng JSON
+### 16.5. Verifying JSON Format
 
-Trong integration test hoặc kiểm tra cấu hình logging, parse một dòng output và xác nhận đó là JSON hợp lệ, timestamp và level đúng, các key-value nằm ở field riêng. Không chỉ kiểm tra log bằng mắt.
+In an integration test or logging configuration check, parse an output line and verify it is valid JSON, timestamp and level are correct, and key-value pairs appear as separate fields. Do not rely solely on visual inspection of logs.
 
-## 17. Những lỗi thiết kế thường gặp
+## 17. Common Design Mistakes
 
-### Chỉ ghi message tự do
+### Logging Only Free-Form Messages
 
-Message không có field ổn định khiến việc tìm kiếm và tổng hợp phụ thuộc vào nội dung câu chữ. Đặt event name và thuộc tính riêng.
+Messages without stable fields make searching and aggregation dependent on wording. Define event names and separate attributes.
 
-### Ghi log ở mọi tầng
+### Logging at Every Layer
 
-Một exception bị log ở adapter, service, Controller và global handler sẽ tạo nhiều stack trace giống nhau. Chọn một nơi sở hữu việc ghi lỗi đầy đủ.
+An exception logged in the adapter, service, Controller, and global handler produces multiple identical stack traces. Choose one owner to record the full error.
 
-### Dùng request ID thay cho trace ID
+### Using Request ID Instead of Trace ID
 
-Request ID chỉ định danh một request; nó không tự mô tả các span qua nhiều dịch vụ. Dùng tracing context chuẩn khi cần distributed trace.
+A request ID only identifies a single request; it does not automatically describe spans across multiple services. Use standard tracing context when distributed tracing is needed.
 
-### Để MDC rò giữa các request
+### Letting MDC Leak Between Requests
 
-Không xóa ThreadLocal trong finally khiến thread được tái sử dụng mang context cũ. Luôn khôi phục hoặc xóa.
+Failing to clear `ThreadLocal` in `finally` causes reused threads to carry old context. Always restore or remove it.
 
-### Giả định MDC tự truyền qua async
+### Assuming MDC Propagates Automatically Across Async
 
-Executor hoặc reactive pipeline có thể đổi thread. Cần TaskDecorator, context propagation hoặc cơ chế phù hợp với runtime.
+An executor or reactive pipeline can switch threads. You need a `TaskDecorator`, context propagation, or a mechanism appropriate for the runtime.
 
-### Ghi toàn bộ request body và entity
+### Logging Full Request Bodies and Entities
 
-Việc này có thể lộ PII, token, bí mật và tạo log rất lớn. Chọn field allowlist.
+This can expose PII, tokens, and secrets and produce huge logs. Choose an allowlist of fields.
 
-### Log ID vào metric label
+### Putting IDs into Metric Labels
 
-ID duy nhất tạo cardinality cao và làm hệ thống metric tốn tài nguyên. Dùng ID trong log/trace; metric dùng label có tập giá trị giới hạn.
+Unique IDs create high cardinality and consume heavy metric system resources. Use IDs in logs/traces; metrics should use labels with bounded value sets.
 
-### Dùng operational log làm audit trail
+### Using Operational Logs as an Audit Trail
 
-Log có thể bị rotate, sampling hoặc chỉnh sửa bởi người có quyền hệ thống. Hành động cần bằng chứng phải có audit store và chính sách toàn vẹn riêng.
+Logs can be rotated, sampled, or modified by users with system access. Actions requiring evidence must have a dedicated audit store and integrity policy.
 
-### Không kiểm tra JSON output thực tế
+### Not Verifying Actual JSON Output
 
-Một cấu hình logger có thể chỉ in key-value vào message thay vì field riêng. Hãy parse output thực tế trong môi trường tích hợp.
+A logger configuration might print key-value pairs into the message instead of separate fields. Parse the actual output in an integration environment.
 
-## 18. Quy trình thiết kế structured logging
+## 18. Process for Designing Structured Logging
 
-Khi thêm log cho một chức năng MVC, hãy thực hiện theo trình tự:
+When adding logging for an MVC feature, follow this sequence:
 
-1. **Xác định câu hỏi vận hành.** Cần biết request nào, hành động nào, kết quả gì hoặc phụ thuộc nào thất bại?
-2. **Đặt event name.** Dùng tên ổn định mô tả sự kiện đã xảy ra.
-3. **Chọn field.** Timestamp, level, service, request/trace ID, route, actor/resource ID và duration khi cần.
-4. **Chọn boundary sở hữu event.** HTTP boundary ghi kết quả request; application ghi hành động nghiệp vụ; adapter ghi lỗi tích hợp đặc thù.
-5. **Chọn level.** Không dùng ERROR cho mọi trường hợp dự kiến.
-6. **Truyền context.** Dùng tracing context và request/correlation ID; propagate qua executor hoặc message.
-7. **Giới hạn dữ liệu.** Allowlist, redaction, giới hạn độ dài và không ghi bí mật.
-8. **Xuất JSON nhất quán.** Dùng encoder và schema ổn định.
-9. **Đặt retention và quyền đọc.** Bảo vệ log như dữ liệu vận hành.
-10. **Kiểm thử.** Xác nhận field, JSON, MDC cleanup, async propagation và không rò dữ liệu nhạy cảm.
+1. **Identify the operational questions.** Need to know which request, which action, what outcome, or which dependency failed?
+2. **Define the event name.** Use a stable name describing the event that occurred.
+3. **Select fields.** Timestamp, level, service, request/trace ID, route, actor/resource ID, and duration as needed.
+4. **Choose the boundary that owns the event.** HTTP boundary logs request outcomes; application logs business actions; adapter logs integration-specific errors.
+5. **Choose the level.** Do not use `ERROR` for every expected case.
+6. **Propagate context.** Use tracing context and request/correlation ID; propagate across executors or messages.
+7. **Limit data.** Allowlist, redaction, length limits, and no secrets.
+8. **Output consistent JSON.** Use a stable encoder and schema.
+9. **Set retention and read permissions.** Protect logs as operational data.
+10. **Test.** Verify fields, JSON, MDC cleanup, async propagation, and no sensitive data leakage.
 
-Trước khi hoàn thành, hãy tự hỏi:
+Before finishing, ask yourself:
 
-- Có thể lọc log theo event name, request ID và trace ID không?
-- Tên route có dùng template thay vì URL chứa dữ liệu biến thiên không?
-- Một hành động nghiệp vụ có bị log lặp ở nhiều tầng không?
-- Exception có được ghi stack trace đúng một lần không?
-- MDC có được dọn sau request và task không?
-- Context có được truyền qua executor hoặc message không?
-- Có token, PII hoặc body nhạy cảm trong log không?
-- Audit event có được lưu bằng cơ chế bền vững phù hợp không?
-- JSON output có thể parse và truy vấn bằng field riêng không?
+- Can logs be filtered by event name, request ID, and trace ID?
+- Do route names use templates instead of URLs with variable data?
+- Is a business action logged repeatedly across multiple layers?
+- Is an exception's stack trace logged exactly once?
+- Is MDC cleaned up after requests and tasks?
+- Is context propagated across executors or messages?
+- Are there any tokens, PII, or sensitive bodies in the logs?
+- Are audit events stored with an appropriate durable mechanism?
+- Can the JSON output be parsed and queried by separate fields?
 
-## 19. Kết luận
+## 19. Conclusion
 
-Structured logging biến log từ những câu văn khó tìm kiếm thành các sự kiện có schema rõ ràng. Trong ứng dụng MVC, HTTP boundary ghi thông tin request; application service ghi kết quả hành động nghiệp vụ; adapter ghi lỗi hoặc tình trạng phụ thuộc. Request ID, correlation ID và trace context giúp nối các sự kiện qua nhiều thread và dịch vụ.
+Structured logging turns logs from hard-to-search prose into events with a clear schema. In an MVC application, the HTTP boundary records request information; the application service records business action outcomes; adapters record dependency errors or status. Request IDs, correlation IDs, and trace context help link events across multiple threads and services.
 
-Một hệ thống log hữu ích cần schema ổn định, level hợp lý, JSON output, context propagation và chính sách bảo vệ dữ liệu. Luôn dọn MDC, tránh ghi bí mật, không log trùng exception và không dùng operational log thay audit store. Kết hợp log với metrics và traces giúp nhóm vận hành tìm nguyên nhân sự cố nhanh hơn mà vẫn kiểm soát được chi phí và rủi ro dữ liệu.
-
+A useful logging system needs a stable schema, sensible levels, JSON output, context propagation, and data protection policies. Always clean up MDC, avoid logging secrets, avoid duplicate exception logging, and do not use operational logs instead of an audit store. Combining logs with metrics and traces helps operations teams find incident root causes faster while keeping costs and data risks under control.

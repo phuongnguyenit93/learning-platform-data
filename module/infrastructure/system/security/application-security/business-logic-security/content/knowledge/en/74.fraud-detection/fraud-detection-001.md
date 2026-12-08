@@ -1,134 +1,134 @@
-# Fraud signal collection: thu thập tín hiệu gian lận từ luồng nghiệp vụ
+# Fraud signal collection: collecting fraud signals from business flows
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Fraud signal collection là quá trình thu thập những quan sát có cấu trúc để nhận diện và điều tra hành vi có khả năng gây gian lận. Dữ liệu cần mô tả được người thực hiện, hành động, đối tượng, ngữ cảnh nghiệp vụ, kết quả và độ tin cậy của từng nguồn.
+Fraud signal collection is the process of collecting structured observations to detect and investigate potentially fraudulent behavior. The data must describe the actor, action, target object, business context, outcome, and trustworthiness of each source.
 
-Bài học thuộc chương **Fraud Detection** của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. Phạm vi là thu thập tín hiệu liên quan đến bỏ qua phê duyệt, sửa giá, thao tác sai quyền, gửi yêu cầu trùng và lạm dụng lợi ích của sản phẩm. Các tín hiệu được gắn với business invariants, state machine, quyền theo đối tượng, transaction và idempotency.
+This lesson belongs to the **Fraud Detection** chapter of module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. The scope covers collecting signals related to approval bypass, price tampering, unauthorized actions, duplicate requests, and product benefit abuse. Signals are tied to business invariants, state machines, object-level authorization, transactions, and idempotency.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Chuyển một giả thuyết lạm dụng nghiệp vụ thành danh mục dữ liệu cần thu thập.
-- Phân biệt dữ liệu do client khai báo với sự kiện đã được backend xác nhận.
-- Thiết kế schema, định danh và nguồn gốc dữ liệu phục vụ liên kết sự kiện.
-- Ghi đúng các lượt thử, thay đổi đã commit và kết quả bên ngoài mà không đếm trùng.
-- Xử lý sự kiện đến muộn, dữ liệu thiếu và lỗi pipeline.
-- Hạn chế dữ liệu nhạy cảm và kiểm thử khả năng làm sai lệch tín hiệu.
+- Translate a business abuse hypothesis into a catalog of data to collect.
+- Distinguish client-claimed data from backend-confirmed events.
+- Design schemas, identifiers, and data provenance for event correlation.
+- Accurately record attempts, committed changes, and external outcomes without double-counting.
+- Handle late-arriving events, missing data, and pipeline failures.
+- Minimize sensitive data and test against signal tampering.
 
-Các tên sự kiện, mã định danh, cửa sổ thời gian và số liệu trong bài là ví dụ thiết kế. Chúng cần được điều chỉnh theo sản phẩm; không phải ngưỡng phát hiện gian lận dùng chung.
+The event names, identifiers, time windows, and figures in this lesson are design examples. They must be adapted to each product and are not universal fraud detection thresholds.
 
-## 2. Phân biệt sự kiện, tín hiệu, feature, quyết định và nhãn
+## 2. Distinguishing events, signals, features, decisions, and labels
 
-Nếu gọi mọi bản ghi bất thường là “gian lận”, hệ thống sẽ khó giải thích quyết định và khó đánh giá sai sót. Cần phân biệt các khái niệm:
+If every anomalous record is labeled as "fraud", the system becomes hard to explain and difficult to evaluate for errors. It is necessary to distinguish these concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Sự kiện quan sát | Một việc được nguồn dữ liệu ghi nhận | Backend từ chối một yêu cầu hoàn vì vượt hạn mức |
-| Tín hiệu | Quan sát có thể có ích khi đánh giá rủi ro | Nhiều lượt bị từ chối do vượt hạn mức |
-| Feature | Đại lượng được tính theo định nghĩa cụ thể | Số attempt bị từ chối của một tài khoản trong 15 phút |
-| Quyết định | Kết quả của chính sách hoặc bộ đánh giá | Yêu cầu xác minh thêm hoặc chuyển người xem xét |
-| Nhãn kết quả | Kết luận có nguồn và trạng thái riêng | Hồ sơ đã được điều tra, xác nhận hoặc bác bỏ nghi ngờ |
+| Observed event | Something recorded by a data source | Backend rejects a refund request for exceeding the limit |
+| Signal | An observation potentially useful in risk assessment | Multiple rejections due to exceeding the limit |
+| Feature | A quantity computed according to a specific definition | Number of rejected attempts for an account in 15 minutes |
+| Decision | Outcome of a policy or evaluator | Require additional verification or escalate for human review |
+| Outcome label | A conclusion with its own source and status | Case investigated, suspicion confirmed or refuted |
 
-Một IP được nhiều tài khoản sử dụng có thể đến từ mạng công ty hoặc mạng di động. Một yêu cầu gửi lại có thể do mất kết nối. Các quan sát đó có giá trị khi kết hợp ngữ cảnh, nhưng chưa chứng minh một cá nhân đã gian lận.
+An IP address used by multiple accounts may come from a corporate or mobile network. A resent request may be due to a lost connection. Those observations are valuable with context, but they do not prove an individual committed fraud.
 
-Ngược lại, một bất biến chắc chắn như “không hoàn vượt số tiền được phép” phải được backend thực thi ngay cả khi chưa có tín hiệu đáng ngờ. Thu thập dữ liệu hỗ trợ đánh giá rủi ro và điều tra; nó không thay thế kiểm tra quyền, hạn mức hoặc trạng thái.
+Conversely, a strict invariant such as "never refund beyond the permitted amount" must be enforced by the backend even when no suspicious signals are present. Data collection supports risk assessment and investigation; it does not replace authorization, limit, or state checks.
 
-## 3. Bắt đầu từ giả thuyết lạm dụng nghiệp vụ
+## 3. Starting from business abuse hypotheses
 
-Trước khi thêm log, cần xác định hành vi muốn quan sát và quyết định nào có thể sử dụng dữ liệu đó. Việc ghi toàn bộ request dễ tạo nhiều dữ liệu nhạy cảm mà vẫn thiếu ngữ cảnh nghiệp vụ.
+Before adding logs, identify the behavior to observe and which decisions can use that data. Logging entire requests easily generates large amounts of sensitive data while still lacking business context.
 
-| Giả thuyết lạm dụng | Sự kiện và dữ liệu cần thiết | Điều phải phân biệt |
+| Abuse hypothesis | Required events and data | What must be distinguished |
 | --- | --- | --- |
-| Bỏ qua bước duyệt | Hành động yêu cầu, trạng thái server, phiên bản đề nghị, kết quả kiểm tra duyệt | Gọi sai thứ tự với đề nghị hợp lệ đang chờ |
-| Sửa giá hoặc lợi ích | Giá client khai, giá server tính, phiên bản chính sách, mã lý do từ chối | Giá hiển thị cũ với giá bị cố ý thay đổi |
-| Thao tác sai quyền | Chủ thể đã xác thực, phạm vi tenant được phép, hành động, kết quả cấp quyền | Mã đối tượng do client gửi với đối tượng đã được phép truy cập |
-| Gửi lại để nhận lợi ích nhiều lần | Attempt, command, nghĩa vụ nghiệp vụ, kết quả idempotency | Retry mạng, sự kiện giao lại và giao dịch mới |
-| Nhiều tài khoản nhận cùng ưu đãi | Lượt nhận lợi ích, chiến dịch, các liên kết có nguồn tin cậy | Một người dùng nhiều tài khoản với nhiều người dùng chung mạng |
-| Lạm dụng công cụ nội bộ | Nhân viên thực tế, workload, grant, phê duyệt, đối tượng, kết quả | Người khởi tạo với tài khoản dịch vụ thực thi |
+| Skipping approval steps | Requested action, server state, proposal version, approval check result | Out-of-order calls vs. a valid pending proposal |
+| Tampering with price or benefit | Client-claimed price, server-computed price, policy version, rejection reason code | Stale displayed price vs. intentionally altered price |
+| Unauthorized action | Authenticated principal, allowed tenant scope, action, authorization result | Client-supplied object ID vs. authorized object |
+| Resubmitting to claim benefits multiple times | Attempt, command, business obligation, idempotency result | Network retries, redelivered events, and new transactions |
+| Multiple accounts claiming the same promotion | Benefit claims, campaign, links with trusted provenance | One person with multiple accounts vs. multiple users sharing a network |
+| Abuse of internal tools | Actual employee, workload, grant, approval, target object, outcome | Initiator vs. executing service account |
 
-[OWASP API6:2023](https://api-security.owasp.org/editions/2023/en/0xa6-unrestricted-access-to-sensitive-business-flows/) mô tả rủi ro khi các luồng nhạy cảm bị khai thác quá mức, kể cả qua thao tác kỹ thuật hợp lệ. Vì vậy, danh mục tín hiệu cần bám vào giá trị và quy tắc của luồng, thay vì chỉ đếm lỗi HTTP hoặc mẫu đầu vào độc hại.
+[OWASP API6:2023](https://api-security.owasp.org/editions/2023/en/0xa6-unrestricted-access-to-sensitive-business-flows/) describes the risk when sensitive flows are over-exploited, even through technically valid operations. Therefore, the signal catalog should align with the flow's value and rules, rather than only counting HTTP errors or malicious input patterns.
 
-Với từng giả thuyết, hãy ghi rõ chủ sở hữu dữ liệu, nguồn phát sinh, mức độ quan trọng, thời hạn cần dữ liệu và hậu quả nếu dữ liệu thiếu. Nếu một trường không phục vụ giả thuyết hoặc việc điều tra đã xác định, cần xem xét có thật sự cần thu thập hay không.
+For each hypothesis, explicitly document the data owner, originating source, criticality level, data latency requirements, and impact if data is missing. If a field does not serve a defined hypothesis or investigation, reconsider whether it genuinely needs to be collected.
 
-## 4. Nguồn tín hiệu và mức tin cậy
+## 4. Signal sources and trust levels
 
-### 4.1. Ghi nguồn gốc theo từng nhóm trường
+### 4.1. Recording provenance per field group
 
-Một sự kiện do backend phát vẫn có thể chứa giá trị do client khai. Xác thực producer không biến toàn bộ nội dung thành dữ kiện đã được chứng minh.
+An event emitted by the backend can still contain client-claimed values. Authenticating the producer does not turn its entire payload into proven fact.
 
-| Nguồn | Ví dụ | Mức bảo đảm và giới hạn |
+| Source | Example | Assurances and limitations |
 | --- | --- | --- |
-| Ngữ cảnh xác thực đã kiểm tra | Actor, workload, phiên xác thực nội bộ | Thể hiện danh tính mà hệ thống đã xác thực; vẫn có khả năng tài khoản bị chiếm |
-| Dịch vụ nghiệp vụ | Trạng thái, giá server tính, hạn mức, kết quả kiểm tra | Có thẩm quyền trong miền tương ứng tại thời điểm quan sát |
-| Database hoặc sổ giao dịch | Command, reservation, kết quả đã commit | Phải gắn đúng phiên bản hoặc thời điểm đọc |
-| Ingress được kiểm soát | Địa chỉ nguồn quan sát, route, thời điểm nhận | Phụ thuộc cấu hình chuỗi proxy và điểm kết thúc kết nối |
-| Client | Device ID, user agent, thao tác giao diện, múi giờ | Có thể giả mạo, bỏ gửi hoặc phát lại |
-| Nhà cung cấp bên ngoài | Kết quả giao dịch, tham chiếu phương thức thanh toán | Cần xác thực nguồn, chống phát lại và hiểu ngữ nghĩa dữ liệu |
-| Nhóm điều tra | Nhãn hồ sơ, bằng chứng, lý do kết luận | Có quy trình, thời điểm và khả năng sửa kết luận |
+| Verified auth context | Actor, workload, internal auth session | Represents the identity the system authenticated; account takeover remains possible |
+| Business service | State, server-computed price, limits, check results | Authoritative within its domain at the time of observation |
+| Database or transaction ledger | Command, reservation, committed outcome | Must bind to the right version or read timestamp |
+| Controlled ingress | Observed source address, route, receive timestamp | Depends on proxy chain configuration and connection termination point |
+| Client | Device ID, user agent, UI interactions, timezone | Can be spoofed, omitted, or replayed |
+| External provider | Transaction result, payment method reference | Requires source verification, replay protection, and understanding of data semantics |
+| Investigation team | Case label, evidence, conclusion reason | Has a workflow, timestamp, and possibility of revision |
 
-Một webhook có chữ ký hợp lệ giúp chứng minh nguồn và tính toàn vẹn theo cơ chế của nhà cung cấp. Nó không tự chứng minh người dùng là chủ thẻ hoặc một giao dịch chắc chắn không có gian lận.
+A webhook with a valid signature helps prove the source and integrity under the provider's mechanism. It does not by itself prove the user is the cardholder or that a transaction is guaranteed free of fraud.
 
-OWASP lưu ý rằng dữ liệu từ vùng tin cậy khác có thể bị thiếu, sửa, giả mạo hoặc phát lại trong [Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html). Thiết kế bên dưới sử dụng nguồn gốc dữ liệu để giữ rõ các giới hạn đó.
+OWASP notes that data from other trust boundaries can be missing, modified, forged, or replayed in the [Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html). The design below uses data provenance to keep those boundaries explicit.
 
-### 4.2. IP và thông tin thiết bị
+### 4.2. IP addresses and device information
 
-Địa chỉ nguồn phải được lấy tại điểm quan sát đáng tin cậy. Nếu dùng header chuyển tiếp qua proxy, chỉ tin các proxy đã cấu hình và áp dụng quy tắc phân tích chuỗi nhất quán. Không coi một giá trị `X-Forwarded-For` tùy ý từ Internet là IP đã xác minh.
+The source address must be captured at a trusted observation point. If using forwarded headers through proxies, trust only configured proxies and apply consistent chain parsing rules. Do not treat an arbitrary `X-Forwarded-For` value from the Internet as a verified IP.
 
-Một device ID do trình duyệt gửi là mã liên kết do client cung cấp. Người dùng có thể xóa dữ liệu trình duyệt; kẻ tấn công cũng có thể tạo nhiều mã khác nhau. Device fingerprint có thể thay đổi, va chạm hoặc chịu ảnh hưởng bởi trình duyệt và thiết bị dùng chung. Cần ghi phiên bản phương pháp và độ bảo đảm phù hợp.
+A browser-sent device ID is a client-provided correlation identifier. Users can clear browser storage; attackers can also generate many distinct IDs. Device fingerprints can change, collide, or be affected by browsers and shared devices. Record the method version and appropriate assurance level.
 
-Nếu dịch vụ làm giàu dữ liệu suy ra vị trí từ IP, kết quả đó là suy luận có nguồn và thời điểm riêng. Nó không tương đương vị trí vật lý đã được xác minh của người dùng.
+If an enrichment service infers location from an IP, that result is an inference with its own source and timestamp. It is not equivalent to a user's verified physical location.
 
-### 4.3. Phạm vi tenant phải xuất phát từ kiểm tra quyền
+### 4.3. Tenant scope must come from authorization checks
 
-`tenantId` dùng để phân vùng dữ liệu không được lấy trực tiếp từ header chưa kiểm tra. Backend xác lập tenant qua ngữ cảnh đã xác thực, route đã được ánh xạ tin cậy và quan hệ đối tượng được phép.
+`tenantId` used for data partitioning must not be taken directly from an unverified header. The backend establishes the tenant through the authenticated context, trusted route mapping, and authorized object relationships.
 
-Khi người dùng ở tenant A thử truy cập tài nguyên ngoài quyền, sự kiện từ chối không nên làm lộ chủ sở hữu hay dữ liệu của tenant B. Có thể ghi tham chiếu yêu cầu đã được bảo vệ và mã lý do chung, cùng phạm vi đã được phép của actor.
+When a user in tenant A attempts to access an unauthorized resource, the rejection event should not leak the owner or data of tenant B. A protected request reference and generic reason code may be recorded alongside the actor's authorized scope.
 
-Nếu chưa xác định được tenant, đánh dấu phạm vi chưa phân giải. Không gán một tenant mặc định rồi để sự kiện đi vào kho dữ liệu khách hàng đó.
+If the tenant cannot be determined, mark the scope as unresolved. Do not assign a default tenant and allow the event into that customer's data store.
 
-## 5. Ngữ nghĩa sự kiện và các định danh cần tách
+## 5. Event semantics and identifiers to separate
 
-### 5.1. Đặt tên theo điều đã xảy ra
+### 5.1. Naming by what actually occurred
 
-Một danh mục sự kiện minh họa cho hoàn tiền:
+An illustrative event catalog for refunds:
 
-| Sự kiện | Điều được khẳng định |
+| Event | What is asserted |
 | --- | --- |
-| `refund.attempt.observed` | Backend đã xử lý một lượt thử; outcome chỉ rõ kết quả |
-| `refund.command.submitted` | Một đề nghị hoàn mới đã commit vào trạng thái chờ xem xét |
-| `refund.approval.recorded` | Quyết định duyệt hoặc từ chối đã được lưu |
-| `refund.execution.accepted` | Hệ thống đã chấp nhận một thực thi hợp lệ |
-| `refund.provider.result.verified` | Một kết quả từ nhà cung cấp đã được xác thực và đối chiếu |
-| `refund.succeeded` | Nghiệp vụ đã ghi nhận hoàn thành công theo tiêu chí đã định nghĩa |
+| `refund.attempt.observed` | Backend processed an attempt; outcome specifies the result |
+| `refund.command.submitted` | A new refund proposal committed into pending review state |
+| `refund.approval.recorded` | An approval or rejection decision was persisted |
+| `refund.execution.accepted` | The system accepted a valid execution |
+| `refund.provider.result.verified` | A result from the provider was authenticated and reconciled |
+| `refund.succeeded` | The business domain recorded a successful refund per defined criteria |
 
-`submitted` chưa có nghĩa được duyệt; `accepted` chưa có nghĩa nhà cung cấp đã xử lý xong. Mã HTTP 200 hoặc 202 không đủ để suy ra một khoản tiền đã được hoàn.
+`submitted` does not yet mean approved; `accepted` does not yet mean the provider finished processing. An HTTP 200 or 202 status code is insufficient to infer that funds were refunded.
 
-Outcome của attempt có thể là `ACCEPTED`, `REJECTED`, `IDEMPOTENT_REPLAY` hoặc `SYSTEM_ERROR`, với định nghĩa rõ ràng. Lỗi hạ tầng không nên bị đổi thành từ chối nghiệp vụ vì hai trường hợp tạo tín hiệu khác nhau.
+Attempt outcomes can be `ACCEPTED`, `REJECTED`, `IDEMPOTENT_REPLAY`, or `SYSTEM_ERROR`, with clear definitions. Infrastructure errors should not be converted into business rejections because the two cases produce different signals.
 
-### 5.2. Không dùng một ID cho mọi mục đích
+### 5.2. Do not use a single ID for everything
 
-| Định danh | Đơn vị biểu diễn | Quy tắc quan trọng |
+| Identifier | Unit represented | Key rule |
 | --- | --- | --- |
-| `eventId` | Một bản ghi sự kiện | Giữ nguyên khi broker giao lại cùng sự kiện |
-| `requestId` | Một request đã được server tiếp nhận | Không tin giá trị client gửi nếu dùng cho mục đích bảo mật |
-| `attemptId` | Một lượt xử lý nghiệp vụ tại biên đã định nghĩa | Retry request mới thường là attempt mới |
-| `commandId` | Một lệnh hoặc đề nghị nghiệp vụ | Giữ ổn định khi gửi lại cùng ý định hợp lệ |
-| `obligationId` | Một quyền lợi hoặc nghĩa vụ cần thực hiện | Giúp ngăn nhiều command tiêu thụ cùng một nghĩa vụ |
-| `executionId` | Một thực thi có hiệu ứng cần theo dõi | Liên kết với nhà cung cấp và đối soát |
-| `correlationId` | Một nhóm hoạt động liên quan | Hữu ích cho truy vết; không phải bằng chứng cấp quyền |
-| `aggregateVersion` | Phiên bản của đối tượng nghiệp vụ | Chỉ có thứ tự trong phạm vi đối tượng được định nghĩa |
+| `eventId` | A single event record | Keep unchanged when the broker redelivers the same event |
+| `requestId` | A server-received request | Do not trust client-sent values for security purposes |
+| `attemptId` | One business processing attempt at a defined boundary | A new retry request is typically a new attempt |
+| `commandId` | A business command or proposal | Remain stable when resending the same valid intent |
+| `obligationId` | An entitlement or obligation to fulfill | Helps prevent multiple commands from consuming the same obligation |
+| `executionId` | An execution with side effects to track | Links to the provider and reconciliation |
+| `correlationId` | A group of related activities | Useful for tracing; not proof of authorization |
+| `aggregateVersion` | Version of the business object | Ordered only within the defined object scope |
 
-Một client gửi ba lần cùng yêu cầu có thể tạo ba attempt nhưng chỉ một command. Broker giao cùng sự kiện ba lần vẫn là một event. Một command có nhiều trạng thái trong thời gian dài cũng không trở thành nhiều giao dịch thành công.
+A client sending the same request three times may generate three attempts but only one command. A broker delivering the same event three times is still one event. A long-lived command transitioning through multiple states does not become multiple successful transactions.
 
-Khóa idempotency nguyên bản không nhất thiết cần được đưa vào dữ liệu phân tích. Có thể dùng mã command nội bộ hoặc một tham chiếu được bảo vệ, đủ để liên kết mà không sao chép thông tin không cần thiết.
+The raw idempotency key does not necessarily need to enter analytical data. An internal command ID or protected reference can be used, sufficient for correlation without duplicating unnecessary information.
 
-## 6. Schema sự kiện có ngữ cảnh nghiệp vụ
+## 6. Event schema with business context
 
-### 6.1. Envelope và trường theo loại sự kiện
+### 6.1. Envelope and event-type-specific fields
 
-Một envelope nên có phiên bản schema, loại sự kiện, producer, thời điểm, phạm vi, định danh liên kết và phân loại dữ liệu. Các trường nghiệp vụ được định nghĩa riêng cho từng loại; không nên tạo một bản đồ tùy ý chứa toàn bộ request.
+An envelope should include schema version, event type, producer, timestamps, scope, correlation identifiers, and data classification. Business fields are defined per event type; do not create an arbitrary map dumping the entire request.
 
-Ví dụ giả lập dưới đây ghi nhận một lượt đề nghị hoàn bị từ chối. Số tiền được biểu diễn bằng số nguyên theo đơn vị nhỏ nhất của tiền tệ; trong ví dụ VND, đơn vị đó là một đồng.
+The mock example below records a rejected refund proposal. Monetary amounts are represented as integers in the currency's smallest minor unit; in this VND example, one unit equals one dong.
 
 ```json
 {
@@ -181,62 +181,62 @@ Ví dụ giả lập dưới đây ghi nhận một lượt đề nghị hoàn b
 }
 ```
 
-`requestClaim` ghi điều đã được yêu cầu, không khẳng định số tiền đó hợp lệ. `serverSnapshot` là các giá trị nhất quán mà backend dùng tại thời điểm kiểm tra. Hạn mức còn lại là `1.200.000 - 300.000 - 200.000 = 700.000 VND`, thấp hơn khoản đề nghị 800.000 VND.
+`requestClaim` records what was requested; it does not assert that the amount is valid. `serverSnapshot` contains the consistent values the backend used at check time. The remaining limit is `1,200,000 - 300,000 - 200,000 = 700,000 VND`, lower than the proposed 800,000 VND.
 
-`commandId` là null vì chưa tạo đề nghị mới. `snapshotVersion` chỉ dùng được nếu mô hình dữ liệu thực sự cung cấp phiên bản đại diện cho toàn bộ snapshot; nếu không có, phải dùng cơ chế snapshot nhất quán và metadata phù hợp thay vì tạo một số phiên bản giả.
+`commandId` is null because no new proposal was created. `snapshotVersion` is usable only if the data model genuinely provides a version representing the entire snapshot; otherwise, use a consistent snapshot mechanism and appropriate metadata instead of fabricating a fake version number.
 
-Trong ví dụ, collector bổ sung `ingestedAt` sau khi nhận. Producer không tự quyết định thời điểm tiếp nhận của collector. Các mã IP và thiết bị là giá trị minh họa, không phải IP hoặc thông tin thiết bị thật.
+In the example, the collector adds `ingestedAt` upon receipt. The producer does not self-declare the collector's ingestion time. The IP and device references are illustrative values, not real IP addresses or device information.
 
-### 6.2. Quy tắc schema
+### 6.2. Schema rules
 
-Hợp đồng sự kiện cần quy định:
+Event contracts must specify:
 
-- Trường bắt buộc, kiểu dữ liệu, giới hạn độ dài và tập giá trị cho phép.
-- Nguồn gốc của từng nhóm trường, cách biểu diễn unknown và trường không áp dụng.
-- Tiền tệ, đơn vị tiền, quy tắc chuẩn hóa và xử lý tràn số.
-- Ý nghĩa trạng thái, outcome và mã lý do; không dùng thông báo lỗi tự do làm mã phân loại.
-- Quy tắc tương thích khi thêm trường hoặc thay đổi ngữ nghĩa.
-- Chủ sở hữu schema, phiên bản và hành vi với sự kiện không hợp lệ.
+- Required fields, data types, length limits, and allowed value sets.
+- Provenance of each field group, and how unknown and not-applicable fields are represented.
+- Currency, monetary unit, normalization rules, and overflow handling.
+- Semantics of states, outcomes, and reason codes; do not use free-form error messages as classification codes.
+- Compatibility rules when adding fields or changing semantics.
+- Schema owner, versioning, and handling behavior for invalid events.
 
-Không dùng `0`, chuỗi rỗng hoặc `false` để biểu diễn đồng thời cả “không có”, “không thu được” và “không áp dụng”. Một hệ thống không nhìn thấy dữ liệu thiết bị phải giữ trạng thái thiếu dữ liệu, thay vì tự kết luận thiết bị có độ rủi ro thấp.
+Do not use `0`, an empty string, or `false` to simultaneously represent "none", "could not collect", and "not applicable". A system that did not observe device data must preserve a missing-data state rather than concluding the device is low risk.
 
-## 7. Đặt điểm thu thập gần quyết định nghiệp vụ
+## 7. Placing collection points close to business decisions
 
-### 7.1. Pipeline minh họa
+### 7.1. Illustrative pipeline
 
 ```mermaid
 flowchart TD
-    A[Request và nguồn client] --> B[Ingress và xác thực]
-    B --> C[Dịch vụ nghiệp vụ: quyền, trạng thái, hạn mức]
-    C --> D[(Thay đổi đã commit và outbox)]
-    C --> E[Journal cho attempt bị từ chối]
-    D --> F[Collector xác thực producer và kiểm tra schema]
+    A[Request and client source] --> B[Ingress and authentication]
+    B --> C[Business service: authorization, state, limits]
+    C --> D[(Committed changes and outbox)]
+    C --> E[Journal for rejected attempts]
+    D --> F[Collector authenticates producer and validates schema]
     E --> F
-    G[Webhook đã xác thực và đối soát] --> F
-    F --> H[Chống sự kiện giao lại và chuẩn hóa]
-    H --> I[(Kho sự kiện được phân quyền)]
-    H --> J[Feature có cửa sổ, thời điểm và chất lượng]
-    I --> K[Điều tra và nhãn kết quả]
-    J --> L[Đánh giá rủi ro theo chính sách]
+    G[Verified webhooks and reconciliation] --> F
+    F --> H[Deduplicate redelivered events and normalize]
+    H --> I[(Access-controlled event store)]
+    H --> J[Features with windows, timestamps, and quality]
+    I --> K[Investigation and outcome labels]
+    J --> L[Policy-based risk evaluation]
 ```
 
-Ingress giúp quan sát lưu lượng, nhưng thường không biết giá server tính, phê duyệt đã gắn với phiên bản nào hoặc transaction có commit hay không. Dịch vụ nghiệp vụ cần phát các sự kiện có ngữ nghĩa đó.
+Ingress helps observe traffic, but typically does not know the server-computed price, which version an approval was bound to, or whether a transaction committed. Business services must emit events with those semantics.
 
-[OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html) khuyến nghị ghi nhận chủ thể, tài nguyên, hành động, kết quả và ngữ cảnh nghiệp vụ cho thao tác cấp giá trị, đổi quyền hoặc dịch chuyển tiền. Trong thiết kế này, các trường đó được cụ thể hóa thành hợp đồng sự kiện.
+[OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html) recommends recording the subject, resource, action, result, and business context for operations that grant value, change privileges, or move funds. In this design, those fields are formalized into an event contract.
 
-### 7.2. Thay đổi thành công đi cùng transaction
+### 7.2. Successful changes travel with the transaction
 
-Nếu một đề nghị đã commit nhưng sự kiện bị mất, hệ thống phân tích có thể không nhìn thấy hoạt động quan trọng. Nếu sự kiện được phát trước commit rồi transaction rollback, hệ thống có thể đếm một hoạt động chưa tồn tại.
+If a proposal commits but its event is lost, the analytics system may miss critical activity. If an event is emitted before commit and the transaction rolls back, the system may count an action that never existed.
 
-Transactional outbox giải quyết phần liên kết giữa thay đổi nội bộ và ý định phát sự kiện: cùng transaction lưu bản ghi nghiệp vụ và outbox. Worker gửi outbox sau đó, có retry và theo dõi tồn đọng.
+A transactional outbox resolves the link between internal state changes and the intent to emit an event: the same transaction persists both the business record and the outbox entry. A worker dispatches the outbox afterward with retries and backlog monitoring.
 
-Không cần giữ transaction trong lúc gọi collector hoặc broker từ xa. Outbox cũng không tự bảo đảm consumer chỉ xử lý đúng một lần; lớp nhận vẫn cần xử lý giao lại.
+There is no need to hold the transaction open while calling a remote collector or broker. An outbox also does not by itself guarantee exactly-once consumer processing; the receiving layer must still handle redelivery.
 
-### 7.3. Lượt bị từ chối cần sống ngoài transaction đã rollback
+### 7.3. Rejected attempts must survive rolled-back transactions
 
-Một phép kiểm tra thất bại có thể là tín hiệu quan trọng. Nếu sự kiện từ chối nằm trong chính transaction bị rollback, nó cũng bị xóa.
+A failed check can be an important signal. If a rejection event lives inside the same rolled-back transaction, it gets erased too.
 
-Mã giả Java dưới đây minh họa điểm thu thập cho việc **gửi đề nghị hoàn**, chưa phải thực thi hoàn tiền. Các repository, cơ chế khóa, kiểm tra quyền và journal cần triển khai thực tế; đoạn mã không chạy độc lập.
+The Java pseudocode below illustrates a collection point for **submitting a refund proposal**, not executing the refund. Repositories, locking mechanisms, authorization checks, and the journal require real implementations; this snippet is not standalone runnable code.
 
 ```java
 RefundReceipt submitRefund(
@@ -268,8 +268,8 @@ RefundReceipt submitRefund(
             return command.receipt();
         });
     } catch (ExpectedDecisionRejection rejection) {
-        // Tại đây transaction nghiệp vụ đã rollback.
-        // Chỉ lấy mã lý do và snapshot được phép đưa vào sự kiện.
+        // Here the business transaction has already rolled back.
+        // Extract only permitted reason codes and snapshots for the event.
         attemptJournal.appendDurablyOrApplyFailurePolicy(
                 events.safeRejectedAttempt(requestContext, rejection));
         throw rejection;
@@ -277,112 +277,112 @@ RefundReceipt submitRefund(
 }
 ```
 
-Sự kiện command mới chỉ phát khi tạo đề nghị mới. Một lần gửi lại hợp lệ có thể tạo attempt với outcome `IDEMPOTENT_REPLAY`, nhưng không phát thêm `command.submitted`.
+A new command event is emitted only when a new proposal is created. A valid resubmission may produce an attempt with outcome `IDEMPOTENT_REPLAY`, without emitting another `command.submitted`.
 
-Việc kiểm tra hạn mức lúc gửi đề nghị không đủ để bảo vệ thực thi về sau. Khi duyệt và thực thi, backend phải kiểm tra lại quyền, trạng thái, hạn mức và phê duyệt gắn với dữ liệu hiện tại theo quy tắc nghiệp vụ.
+Checking limits at submission time is insufficient to protect later execution. At approval and execution time, the backend must re-verify permissions, state, limits, and approvals against current data according to business rules.
 
-`safeRejectedAttempt` phải dùng dữ liệu đã được phép ghi, đặc biệt khi nguyên nhân từ chối là quyền truy cập. Không đưa toàn bộ đối tượng, request, stack trace hoặc thông báo ngoại lệ chứa bí mật vào sự kiện. Các lỗi hạ tầng và request không phân tích được cần điểm thu thập tương ứng tại biên xử lý, với phân loại riêng.
+`safeRejectedAttempt` must use data approved for logging, especially when the rejection cause is an authorization failure. Do not put entire objects, raw requests, stack traces, or exception messages containing secrets into events. Infrastructure errors and unparseable requests need corresponding collection points at the processing boundary with separate classification.
 
-Journal từ chối cũng có chính sách lỗi được xác định trước. Nếu không ghi được, hệ thống phải có tín hiệu chất lượng và hành vi phù hợp với mức quan trọng; không âm thầm giả định dữ liệu vẫn đầy đủ.
+The rejection journal must also have a predefined failure policy. If it fails to write, the system must emit a quality signal and behave according to criticality; never silently assume data remains complete.
 
-## 8. Chống đếm trùng và phân biệt đơn vị đo
+## 8. Preventing double-counting and separating units of measurement
 
-### 8.1. Giao lại cùng event
+### 8.1. Redelivery of the same event
 
-Broker hoặc outbox có thể giao cùng sự kiện nhiều lần. Collector hoặc consumer cần định danh producer đã xác thực và `eventId` ổn định, rồi xử lý idempotent theo phạm vi được định nghĩa.
+A broker or outbox may deliver the same event multiple times. Collectors or consumers need an authenticated producer identity and stable `eventId`, then process idempotently within the defined scope.
 
-Một mô hình có thể dùng khóa duy nhất `(producer_id, event_id)`. Producer không được tùy ý phát sự kiện dưới danh tính dịch vụ khác. Nếu cùng khóa có nội dung khác, cần ghi nhận xung đột và đưa vào xử lý kiểm tra; không ghi đè âm thầm.
+One model can use a unique key `(producer_id, event_id)`. A producer must not arbitrarily emit events under another service's identity. If the same key arrives with different content, record a conflict and route it for inspection; do not silently overwrite.
 
-Đánh dấu đã xử lý và cập nhật bộ đếm phải có cơ chế nhất quán. Nếu cập nhật bộ đếm xong nhưng chưa lưu dấu chống trùng, sự kiện giao lại sẽ bị đếm thêm. Nếu lưu dấu trước rồi mất cập nhật, dữ liệu sẽ bị thiếu.
+Marking processed and updating counters must use a consistent mechanism. If a counter updates without persisting the deduplication marker, redelivered events will be counted again. If the marker is saved first and the update is lost, data will be missing.
 
-Thời hạn giữ dữ liệu chống trùng cần tương thích với khả năng replay và độ trễ vận hành. Với replay lịch sử ngoài khoảng đó, dùng quy trình dựng lại có namespace hoặc phiên bản tính toán riêng để tránh cộng vào feature đang chạy một lần nữa.
+Deduplication retention must match replay capabilities and operational latency. For historical replays beyond that window, use a rebuild workflow with a separate namespace or computation version to avoid adding counts back into live features.
 
-### 8.2. Retry request và command khác nhau
+### 8.2. Request retries and commands are different
 
-| Hiện tượng | Đếm attempt | Đếm command mới | Đếm hoàn thành công |
+| Phenomenon | Attempt count | New command count | Successful refund count |
 | --- | --- | --- | --- |
-| Một request tạo đề nghị mới | Tăng một attempt | Tăng một command | Chưa tăng |
-| Request mới gửi lại cùng đề nghị hợp lệ | Tăng một attempt với outcome replay | Không tăng | Không tự tăng |
-| Broker giao lại cùng event | Không tăng thêm do chống trùng event | Không tăng | Không tăng |
-| Callback thành công được xác minh và ghi nhận lần đầu | Theo hợp đồng sự kiện callback riêng | Không tạo lại command | Tăng theo execution đã xác nhận |
-| Callback thành công được phát lại | Không coi là giao dịch mới | Không tăng | Không tăng lần nữa |
+| A request creating a new proposal | Increment by one attempt | Increment by one command | Not incremented yet |
+| New request resending the same valid proposal | Increment by one attempt with replay outcome | No increment | Not automatically incremented |
+| Broker redelivering the same event | No additional increment via event deduplication | No increment | No increment |
+| Verified success callback recorded for the first time | Per separate callback event contract | Does not recreate command | Increment per confirmed execution |
+| Replayed success callback | Not treated as a new transaction | No increment | Do not increment again |
 
-Một client đổi khóa idempotency có thể tạo ý định yêu cầu khác, nhưng vẫn phải chịu kiểm tra nghĩa vụ và bất biến nghiệp vụ. Thu thập tín hiệu cần giữ liên kết command–nghĩa vụ để phát hiện hoặc điều tra những trường hợp nhiều command tranh cùng một quyền lợi.
+A client rotating its idempotency key may create a different request intent, yet it must still pass obligation checks and business invariants. Signal collection must preserve command–obligation links to detect or investigate cases where multiple commands contend for the same entitlement.
 
-Không đặt tên feature chung chung là `refund_count` nếu có thể bị hiểu thành số attempt, số đề nghị, số execution hoặc số khoản hoàn thành công. Đơn vị đo là một phần của hợp đồng dữ liệu.
+Do not name a feature generically as `refund_count` if it could be interpreted as attempts, proposals, executions, or successful refunds. The unit of measurement is part of the data contract.
 
-## 9. Thời gian, thứ tự và dữ liệu đến muộn
+## 9. Time, ordering, and late-arriving data
 
-### 9.1. Các mốc thời gian có ý nghĩa khác nhau
+### 9.1. Timestamps have distinct meanings
 
-- `observedAt`: thời điểm server bắt đầu quan sát hoặc tiếp nhận hành động theo định nghĩa của loại sự kiện.
-- `occurredAt`: thời điểm sự kiện nghiệp vụ hoặc quyết định được ghi nhận tại nguồn có thẩm quyền.
-- `ingestedAt`: thời điểm collector nhận sự kiện.
-- `availableAt`: thời điểm dữ liệu hoặc feature thực sự sẵn sàng cho bộ ra quyết định.
+- `observedAt`: when the server started observing or received the action per the event type's definition.
+- `occurredAt`: when the business event or decision was recorded at the authoritative source.
+- `ingestedAt`: when the collector received the event.
+- `availableAt`: when the data or feature actually became available to the decision engine.
 
-Thời gian do client gửi có thể được giữ như một claim riêng nếu cần, nhưng không thay thế thời gian server. Với nguồn bên ngoài, lưu thêm thời điểm do nhà cung cấp khai và thời điểm hệ thống nhận, kèm trạng thái xác thực.
+Client-supplied timestamps may be kept as a separate claim if needed, but must not replace server time. For external sources, store both the provider-reported timestamp and the system receipt time, along with verification status.
 
-Cần đồng bộ và theo dõi sai lệch đồng hồ giữa dịch vụ. Một timestamp đơn lẻ không tạo được thứ tự tổng thể đáng tin cậy cho mọi đối tượng. Phiên bản aggregate giúp sắp xếp trong phạm vi đối tượng; correlation và causation giúp giải thích quan hệ giữa các sự kiện.
+Synchronize and monitor clock skew across services. A single timestamp cannot establish a reliable global total order across all objects. Aggregate versions order events within an object scope; correlation and causation explain relationships between events.
 
-### 9.2. Định nghĩa cửa sổ rõ ràng
+### 9.2. Explicit window definitions
 
-Một feature minh họa:
+An illustrative feature:
 
 ```text
 refund_limit_rejected_attempts_15m(account, tenant, t)
-  = số attemptId khác nhau có:
+  = count of distinct attemptId values where:
       eventType = refund.attempt.observed
       outcome = REJECTED
       reasonCode = REFUND_LIMIT_EXCEEDED
-      occurredAt thuộc khoảng (t - 15 phút, t]
+      occurredAt in (t - 15 minutes, t]
 ```
 
-Feature này đếm lượt thử riêng biệt; nó không đếm số command thành công. Trước khi tính, dữ liệu giao lại cùng event phải được xử lý chống trùng.
+This feature counts distinct attempts; it does not count successful commands. Before computing, redelivered copies of the same event must be deduplicated.
 
-Thiết kế còn cần quy định mức đến muộn chấp nhận được, cách cập nhật cửa sổ khi sự kiện đến muộn và cách biểu diễn cửa sổ chưa đầy đủ. Có thể có kết quả tạm thời rồi hiệu chỉnh; người dùng feature cần biết trạng thái đó.
+The design must also specify acceptable lateness bounds, how windows update upon late events, and how incomplete windows are represented. Provisional results followed by revisions may exist; feature consumers need to know that status.
 
-Một sự kiện đến sau cửa sổ phục vụ quyết định vẫn có thể hữu ích cho điều tra hoặc tính lại lịch sử. Không tự sửa sự kiện gốc để giả vờ nó đã được biết sớm hơn.
+An event arriving after the decision window can still be useful for investigation or historical recomputation. Never alter the original event to pretend it was known earlier.
 
-### 9.3. Tránh dùng dữ liệu tương lai khi đánh giá lại
+### 9.3. Avoiding future data leakage in backtesting
 
-Khi kiểm tra hiệu quả phát hiện trong quá khứ, chỉ sử dụng dữ liệu đã sẵn sàng tại thời điểm quyết định. Kết quả điều tra hoặc phản hồi thanh toán đến nhiều ngày sau không thể được xem như feature đã có ngay lúc đặt hàng.
+When evaluating historical detection effectiveness, use only data that was available at decision time. Investigation findings or payment chargebacks arriving days later cannot be treated as features available at checkout time.
 
-Vì vậy, cần lưu thời điểm dữ liệu được biết và phiên bản feature, bên cạnh thời điểm sự kiện thực tế. Đây là yêu cầu đối với khả năng tái dựng quyết định, kể cả khi hệ thống chỉ dùng rule và chưa có mô hình học máy.
+Therefore, store when data became known and the feature version alongside the actual event time. This is required for decision reconstruction even when the system uses only rules and has no machine learning models.
 
-## 10. Hợp đồng feature và chất lượng liên kết
+## 10. Feature contracts and linkage quality
 
-Thu thập tín hiệu cần bảo đảm dữ liệu đủ để tạo feature, nhưng không nên gộp luôn kết luận gian lận vào trường đầu vào. Một hợp đồng feature nên chỉ rõ đơn vị đo, nguồn, phạm vi, cửa sổ, độ mới và hành vi khi thiếu.
+Signal collection must ensure sufficient data to build features, without baking fraud conclusions into input fields. A feature contract should specify unit of measurement, source, scope, window, freshness, and missing-data behavior.
 
-| Feature minh họa | Đơn vị và nguồn | Giới hạn cần ghi |
+| Illustrative feature | Unit and source | Limitation to record |
 | --- | --- | --- |
-| Tuổi tài khoản | Chênh lệch từ thời điểm tạo do dịch vụ tài khoản xác nhận | Không lấy ngày tạo do client khai |
-| Lượt sai thứ tự trong 15 phút | Attempt bị từ chối với mã chuyển trạng thái không hợp lệ | Phân biệt lỗi tích hợp hoặc giao diện với lạm dụng |
-| Số accountRef liên kết với deviceRef trong 10 phút | Số accountRef khác nhau, trong cùng phạm vi được phép | Device claim có thể bị đổi hoặc dùng chung |
-| Số nghĩa vụ hoàn có nhiều command | Quan hệ command–obligation từ dịch vụ nghiệp vụ | Cần định nghĩa thế nào là cùng một nghĩa vụ |
-| Tần suất sửa đề nghị sau duyệt | Sự kiện đổi phiên bản và mất hiệu lực duyệt | Một thay đổi có thể là sửa lỗi hợp lệ |
-| Độ mới của trạng thái thanh toán | Khoảng thời gian từ lần xác minh gần nhất | Kết quả cũ hoặc chưa rõ phải có cờ chất lượng |
+| Account age | Elapsed time from creation timestamp confirmed by account service | Do not use client-claimed creation date |
+| Out-of-order attempts in 15m | Attempts rejected with invalid state transition code | Distinguish integration/UI bugs from abuse |
+| `accountRef` linked to `deviceRef` in 10m | Distinct `accountRef` count within permitted scope | Device claims can be altered or shared |
+| Refund obligations with multiple commands | Command–obligation relations from business service | Must define what constitutes the same obligation |
+| Post-approval proposal edit frequency | Version change and approval invalidation events | A change can be a valid error correction |
+| Payment state freshness | Time elapsed since last verification | Stale or unknown results require a quality flag |
 
-Không dùng IP, thiết bị hoặc phương thức thanh toán làm định danh con người tuyệt đối. Một liên kết nên có loại quan hệ, nguồn, thời điểm bắt đầu/kết thúc hoặc thời điểm quan sát và độ bảo đảm phù hợp.
+Do not use IP, device, or payment method as absolute human identifiers. A linkage should carry relationship type, source, start/end or observation timestamps, and appropriate assurance level.
 
-Nếu dùng dấu vân tay phương thức thanh toán do nhà cung cấp cung cấp, cần hiểu phạm vi so sánh của họ. Cùng một phương thức có thể được biểu diễn khác giữa nhà cung cấp hoặc phạm vi dịch vụ; một chuỗi token có thể là bí mật dùng để thanh toán và không nên bị coi như mã phân tích an toàn.
+If using a provider-supplied payment method fingerprint, understand its comparison scope. The same method may be represented differently across providers or service scopes; a token string may be a payment secret and should not be treated as a safe analytical identifier.
 
-Thiếu dữ liệu khác với không có hành vi bất thường. Feature nên có trạng thái như `AVAILABLE`, `MISSING`, `STALE`, `PARTIAL` hoặc `NOT_APPLICABLE`, cùng thời điểm cập nhật. Nếu pipeline bị chậm, bộ đánh giá phải nhận biết chất lượng đó thay vì sử dụng mặc định số 0.
+Missing data is different from zero anomalous behavior. Features should carry states such as `AVAILABLE`, `MISSING`, `STALE`, `PARTIAL`, or `NOT_APPLICABLE`, along with update timestamps. If the pipeline lags, the evaluator must recognize that quality state instead of defaulting to 0.
 
-Việc nhiều tín hiệu cùng xuất hiện cũng cần diễn giải theo nguồn. IP và vị trí suy ra từ chính IP không phải hai bằng chứng độc lập. Các account chung mạng công ty hoặc gia đình là tình huống cần đưa vào kiểm thử sai dương.
+Co-occurring signals also require source-aware interpretation. An IP address and a geolocation inferred from that same IP are not two independent pieces of evidence. Accounts sharing a corporate or household network must be included in false-positive testing.
 
-## 11. Bảo vệ dữ liệu và khả năng liên kết
+## 11. Data protection and linkability
 
-### 11.1. Chỉ thu dữ liệu phục vụ mục đích đã xác định
+### 11.1. Collect only data serving defined purposes
 
-Trường nhạy cảm như mật khẩu, OTP, cookie phiên, access token, khóa bí mật, CVV và thông tin thanh toán nguyên bản không nên đi vào pipeline tín hiệu. Không ghi toàn bộ header hoặc request body chỉ để phòng trường hợp sau này cần.
+Sensitive fields such as passwords, OTPs, session cookies, access tokens, secret keys, CVVs, and raw payment credentials must not enter the signal pipeline. Do not log full headers or request bodies just in case they are needed later.
 
-Đối với thông tin liên hệ, IP hoặc thiết bị, cần xác định mục đích, mức chi tiết, quyền truy cập và thời hạn giữ. Những nhu cầu điều tra cần dữ liệu chi tiết hơn có thể được xử lý bằng kho bằng chứng tách biệt, có quyền truy cập và nhật ký sử dụng riêng.
+For contact info, IPs, or device attributes, define the purpose, granularity, access controls, and retention period. Investigations needing finer details can be served by a separate evidence store with dedicated access controls and access logs.
 
-Dữ liệu trong sự kiện ví dụ được thiết kế bằng tham chiếu nội bộ và giá trị giả lập. Các số tiền vẫn có thể là dữ liệu kinh doanh nhạy cảm, nên không được xem toàn bộ sự kiện là công khai chỉ vì không chứa tên người dùng.
+Data in the example events uses internal references and mock values. Monetary amounts can still be sensitive business data, so never treat an entire event as public merely because it lacks a username.
 
-### 11.2. Tham chiếu có khóa và phạm vi rõ ràng
+### 11.2. Keyed references with explicit scope
 
-Nếu cần liên kết một giá trị nhạy cảm mà không lưu nguyên bản trong feature store, có thể dùng HMAC với khóa được bảo vệ. Cách mã hóa đầu vào phải chuẩn hóa và không mơ hồ, ví dụ:
+If a sensitive value must be linked without storing the raw value in the feature store, HMAC with a protected key may be used. Input encoding must be canonical and unambiguous, for example:
 
 ```text
 reference = HMAC(
@@ -391,132 +391,132 @@ reference = HMAC(
 )
 ```
 
-`Encode` phải phân tách kiểu và độ dài rõ ràng; không nối chuỗi tùy ý dễ tạo cùng biểu diễn cho các bộ giá trị khác nhau. Chuẩn hóa phải phù hợp từng loại dữ liệu, tránh biến hai giá trị khác nhau thành một liên kết sai.
+`Encode` must clearly delimit types and lengths; avoid naive string concatenation that can produce identical encodings for different tuples. Normalization must fit each data type to prevent collapsing two distinct values into a false link.
 
-Hash thường của dữ liệu có không gian nhỏ như số điện thoại có thể bị dò bằng từ điển. HMAC giảm khả năng đó khi khóa được giữ bí mật, nhưng vẫn tạo dữ liệu có thể liên kết. Không gọi dữ liệu này là ẩn danh hoàn toàn.
+Plain hashes of low-entropy data like phone numbers are vulnerable to dictionary lookups. HMAC mitigates that when the key stays secret, yet still creates linkable data. Do not call such data fully anonymous.
 
-`purpose` và tenant giúp giới hạn liên kết theo mục đích, phạm vi. Nếu có nhu cầu phát hiện xuyên tenant, phải thiết kế một phạm vi phân tích riêng được cho phép, thay vì bỏ tenant khỏi khóa và vô tình mở dữ liệu giữa khách hàng.
+`purpose` and tenant limit linkability by purpose and scope. If cross-tenant detection is required, design an explicit, authorized analytical scope rather than dropping tenant from the key and accidentally exposing data across customers.
 
-Cần có `keyVersion`, phân quyền sử dụng khóa và kế hoạch thay khóa. Khi thay khóa, cùng giá trị có thể sinh tham chiếu mới; nếu không xử lý chuyển tiếp, feature theo cửa sổ sẽ bị đứt liên kết. Thời gian chuyển tiếp, khả năng liên kết và yêu cầu xóa phải được thiết kế cùng nhau.
+Maintain `keyVersion`, key-usage authorization, and a key rotation plan. Upon rotation, the same value yields a new reference; without transition handling, windowed features will break links. Transition periods, linkability, and deletion requirements must be designed together.
 
-### 11.3. Vòng đời dữ liệu
+### 11.3. Data lifecycle
 
-Quy định thời hạn riêng cho sự kiện gốc, feature, snapshot phục vụ quyết định, nhãn điều tra và bản xuất dữ liệu. Xử lý hết hạn hoặc yêu cầu xóa phải tính đến cache, bản sao phân tích, dữ liệu dẫn xuất và bản sao lưu theo cơ chế quản lý của hệ thống.
+Define separate retention periods for raw events, features, decision snapshots, investigation labels, and data exports. Expiration or deletion requests must account for caches, analytical replicas, derived data, and backups under the system's management mechanisms.
 
-Mã hóa khi truyền và lưu, phân quyền theo chức năng và tenant, ghi nhận truy cập, kiểm soát export và bảo vệ trước sửa/xóa trái phép là các phần của thiết kế pipeline. Quyền đọc feature tổng hợp không tự bao gồm quyền đọc bằng chứng gốc hoặc truy ngược tham chiếu.
+Encryption in transit and at rest, role- and tenant-based access control, access logging, export controls, and tamper/deletion protection are part of pipeline design. Permission to read aggregated features does not imply permission to read raw evidence or reverse references.
 
-## 12. Độ tin cậy vận hành và chống làm nhiễu dữ liệu
+## 12. Operational reliability and resistance to data poisoning
 
-### 12.1. Phân hạng mức quan trọng
+### 12.1. Criticality tiers
 
-| Loại dữ liệu | Cách thu thập minh họa | Hành vi khi lỗi |
+| Data category | Illustrative collection mechanism | Failure behavior |
 | --- | --- | --- |
-| Sự kiện nghiệp vụ quan trọng đã commit | Outbox cùng transaction | Không commit thay đổi nếu không lưu được outbox bắt buộc trong thiết kế này |
-| Attempt bị từ chối quan trọng | Journal riêng có khả năng lưu bền vững | Áp dụng chính sách lỗi đã định nghĩa và phát cảnh báo chất lượng |
-| Click hoặc thời gian thao tác giao diện | Kênh telemetry riêng, mức tin cậy client | Có thể thiếu hoặc lấy mẫu nếu hợp đồng sử dụng chấp nhận |
-| Kết quả bên ngoài | Xác thực, đối chiếu, lưu và chống phát lại | Giữ trạng thái chưa rõ và retry/đối soát theo hợp đồng nguồn |
+| Critical committed business events | Transactional outbox | Do not commit the change if the required outbox write fails in this design |
+| Critical rejected attempts | Separate durable journal | Apply defined failure policy and emit quality alert |
+| Clicks or UI interaction timing | Separate telemetry channel, client trust level | May be dropped or sampled if usage contract permits |
+| External outcomes | Verify, reconcile, store, and replay-protect | Keep unknown state and retry/reconcile per source contract |
 
-Nếu collector tập trung ngừng nhưng outbox vẫn lưu được, có thể tiếp tục nghiệp vụ theo chính sách và đồng bộ sau. Nếu dữ liệu dùng cho quyết định trực tuyến đã quá cũ, cần biểu diễn độ mới và chọn phương án xử lý được xác định trước cho hành động đó.
+If the central collector goes down while the outbox remains writable, business operations may continue per policy and sync later. If data for online decisions becomes too stale, surface freshness and select the predefined fallback for that action.
 
-Không mặc định bỏ mọi kiểm soát khi dịch vụ đánh giá rủi ro mất kết nối. Các bất biến quyền, trạng thái, tiền và chống trùng vẫn phải được thực thi tại dịch vụ nghiệp vụ.
+Do not default to disabling all controls when the risk assessment service is unreachable. Authorization, state, monetary, and deduplication invariants must still be enforced by the business service.
 
-### 12.2. Tấn công vào collector và feature store
+### 12.2. Attacks against collectors and feature stores
 
-Kẻ tấn công có thể gửi hàng loạt mã thiết bị, trường cực dài, event ID trùng, timestamp tương lai hoặc claim rằng một tài khoản khác đã thực hiện hành vi đáng ngờ. Vì vậy, cần:
+Attackers may send floods of device IDs, oversized fields, duplicate event IDs, future timestamps, or claims that another account performed suspicious activity. Therefore:
 
-- Xác thực producer và giới hạn loại sự kiện mỗi producer được phát.
-- Tách sự kiện client khỏi sự kiện nghiệp vụ có thẩm quyền.
-- Áp dụng schema, giới hạn kích thước, tập trường cho phép và xử lý an toàn khi hiển thị log.
-- Giới hạn tốc độ và cardinality để tránh làm đầy bộ nhớ, kho lưu hoặc cửa sổ tính toán.
-- Theo dõi sự kiện không hợp lệ, xung đột ID, sai lệch đồng hồ và thay đổi bất thường về lượng dữ liệu.
-- Bảo vệ kênh nhận nhãn điều tra để người dùng không tự gắn nhãn xấu cho tài khoản khác.
+- Authenticate producers and restrict which event types each producer may emit.
+- Separate client events from authoritative business events.
+- Enforce schemas, size limits, allowed field sets, and safe log rendering.
+- Apply rate and cardinality limits to prevent exhausting memory, storage, or computation windows.
+- Monitor invalid events, ID conflicts, clock skew, and abnormal volume spikes.
+- Protect investigation label ingestion channels so users cannot assign bad labels to other accounts.
 
-Không loại bỏ toàn bộ một sự kiện bảo mật chỉ vì một trường tùy chọn lỗi nếu có thể giữ phần an toàn và đánh dấu trường lỗi. Ngược lại, sự kiện thiếu định danh hoặc nguồn bắt buộc không nên được đưa thẳng vào bộ đếm có thẩm quyền.
+Do not discard an entire security event over a single malformed optional field if the safe portion can be retained and the bad field flagged. Conversely, events missing mandatory identifiers or provenance must not enter authoritative counters directly.
 
-Client telemetry bị thiếu có thể là hành vi có chủ ý hoặc chỉ là chặn script, lỗi trình duyệt hay mất mạng. Giữ trạng thái thiếu và ngữ cảnh; không tự kết luận gian lận từ việc thiếu một nguồn dễ bị tác động.
+Missing client telemetry may be intentional or simply due to script blockers, browser errors, or network loss. Preserve the missing state and context; do not conclude fraud solely from the absence of an easily tampered source.
 
-### 12.3. Theo dõi chất lượng như một phần của tín hiệu
+### 12.3. Quality monitoring as part of the signal
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Độ trễ từ `occurredAt` đến `ingestedAt` và đến lúc feature sẵn sàng, theo từng nguồn.
-- Số lượng, tuổi lớn nhất và tốc độ tăng của outbox chưa gửi.
-- Tỷ lệ sự kiện thiếu trường bắt buộc, schema không hợp lệ hoặc nguồn chưa xác thực.
-- Số event giao lại, số xung đột cùng ID khác nội dung và số sự kiện đến muộn.
-- Tỷ lệ feature `MISSING`, `STALE` hoặc `PARTIAL`.
-- Đối chiếu số command đã commit với số sự kiện command tương ứng, sau khoảng chờ phát tán đã định nghĩa.
+- Latency from `occurredAt` to `ingestedAt` and to feature availability, by source.
+- Count, oldest age, and growth rate of unsent outbox entries.
+- Rate of events missing required fields, failing schema checks, or from unauthenticated sources.
+- Redelivered event count, same-ID content conflicts, and late-arriving events.
+- Rate of `MISSING`, `STALE`, or `PARTIAL` features.
+- Reconciliation of committed command counts against corresponding command event counts after a defined propagation delay.
 
-Đối chiếu nên có cùng phạm vi tenant, nguồn, loại command và cửa sổ. Một khoảng chậm phát sự kiện chưa chắc là mất dữ liệu; cần phân biệt tồn đọng với thiếu vĩnh viễn.
+Reconciliation should match tenant, source, command type, and window. Event emission lag is not necessarily data loss; distinguish backlog from permanent absence.
 
-Nếu phải lấy mẫu vì quá tải, phải ghi rõ nguồn và tỷ lệ lấy mẫu. Bộ đếm cần số chính xác không được âm thầm đọc dữ liệu đã lấy mẫu như dữ liệu đầy đủ. Các sự kiện quan trọng cho bất biến và điều tra cần chính sách ưu tiên riêng.
+If sampling is forced under overload, explicitly record the source and sampling rate. Counters requiring exact totals must not silently read sampled data as complete data. Events critical for invariants and investigations need dedicated priority policies.
 
-## 13. Ví dụ xuyên suốt: ba lượt gửi, một đề nghị
+## 13. End-to-end example: three submissions, one proposal
 
-Giả sử khách hàng gửi một đề nghị hoàn hợp lệ. Phản hồi đầu tiên bị mất, nên ứng dụng gửi lại hai lần cùng ý định và khóa idempotency có phạm vi phù hợp.
+Suppose a customer submits a valid refund proposal. The first response is lost, so the app resends twice with the same intent and properly scoped idempotency key.
 
-**Lượt thứ nhất:** backend tạo command `RCMD-19` ở trạng thái chờ xem xét. Transaction commit một sự kiện `refund.command.submitted` và một `refund.attempt.observed` với outcome `ACCEPTED`.
+**First attempt:** backend creates command `RCMD-19` in pending review state. The transaction commits one `refund.command.submitted` event and one `refund.attempt.observed` event with outcome `ACCEPTED`.
 
-**Lượt thứ hai và thứ ba:** backend nhận diện command đã có, kiểm tra nội dung cùng ý định và trả kết quả hiện tại. Mỗi lượt tạo một attempt mới với outcome `IDEMPOTENT_REPLAY`; không tạo command mới.
+**Second and third attempts:** backend recognizes the existing command, verifies matching intent, and returns the current result. Each attempt emits a new attempt event with outcome `IDEMPOTENT_REPLAY`; no new command is created.
 
-**Giao lại:** broker giao lại bản ghi `command.submitted` thêm hai lần. Ba lần nhận cùng event được xử lý thành một sự kiện nghiệp vụ duy nhất.
+**Redelivery:** the broker redelivers the `command.submitted` record twice more. All three deliveries of the same event are deduplicated into a single business event.
 
-Kết quả quan sát:
+Observed counts:
 
-| Đại lượng | Giá trị |
+| Metric | Value |
 | --- | --- |
-| Attempt được backend xử lý | 3 |
-| Attempt có outcome replay | 2 |
-| Command mới | 1 |
-| Event `command.submitted` khác nhau | 1 |
-| Khoản hoàn thành công tại thời điểm này | Chưa có kết quả thành công được xác nhận |
+| Attempts processed by backend | 3 |
+| Attempts with replay outcome | 2 |
+| New commands | 1 |
+| Distinct `command.submitted` events | 1 |
+| Successful refunds at this point | No confirmed success outcome yet |
 
-Nếu feature chỉ đếm số message nhận được từ broker, nó có thể báo sai nhiều đề nghị. Nếu chỉ đếm command, nó không nhìn thấy việc client phải retry. Giữ cả hai lớp với đơn vị rõ ràng giúp phân tích đúng.
+If a feature only counts messages received from the broker, it may falsely report multiple proposals. If it only counts commands, it misses that the client had to retry. Keeping both layers with clear units enables accurate analysis.
 
-Một tình huống khác là client đổi khóa để tạo nhiều command cho cùng nghĩa vụ. Khi đó, ràng buộc nghiệp vụ phải ngăn việc tiêu thụ quyền lợi lặp; dữ liệu command–obligation và các attempt bị từ chối giúp điều tra. Chỉ tăng điểm rủi ro mà vẫn cho phép trả tiền nhiều lần sẽ không bảo vệ được bất biến.
+Another scenario is a client changing keys to create multiple commands for the same obligation. Here, business constraints must prevent repeated benefit consumption; command–obligation data and rejected attempts aid investigation. Merely raising a risk score while still allowing repeated payouts fails to protect the invariant.
 
-## 14. Nhãn kết quả và khả năng tái dựng quyết định
+## 14. Outcome labels and decision reconstruction
 
-Nhãn điều tra cần tách khỏi sự kiện quan sát, có người hoặc hệ thống tạo, bằng chứng, thời điểm, phiên bản và trạng thái như đang xem xét, đã xác nhận hoặc đã sửa kết luận.
+Investigation labels must be separated from observed events, carrying human or system creator, evidence, timestamp, version, and statuses such as under review, confirmed, or revised.
 
-Một tranh chấp thanh toán không tự động đồng nghĩa gian lận đã được xác nhận. Một hồ sơ chưa bị khiếu nại cũng chưa chứng minh chắc chắn là hợp lệ. Các loại kết quả cần được định nghĩa theo quy trình của sản phẩm.
+A payment dispute does not automatically equate to confirmed fraud. A record without complaints does not prove legitimacy either. Outcome categories must be defined according to the product's workflow.
 
-Nếu người xem xét kết luận chỉ dựa trên cảnh báo được tạo từ chính feature đó, dùng kết luận ấy làm sự thật độc lập có thể tạo vòng lặp thiên lệch. Cần lưu nguồn bằng chứng và phân biệt nhãn nghiệp vụ với quyết định tự động của hệ thống.
+If reviewers conclude solely based on alerts generated from those very features, using that conclusion as independent ground truth creates a bias loop. Record evidence provenance and separate business labels from automated system decisions.
 
-Để tái dựng một quyết định, nên giữ được phiên bản rule hoặc mô hình, feature đã sử dụng, thời điểm dữ liệu sẵn sàng, trạng thái chất lượng và tham chiếu sự kiện đầu vào theo chính sách lưu trữ. Việc này phục vụ giải thích và đánh giá sai dương/sai âm; không yêu cầu sao chép mọi dữ liệu gốc vào từng quyết định.
+To reconstruct a decision, retain the rule or model version, features used, data availability timestamps, quality status, and input event references per retention policy. This supports explanation and false-positive/false-negative evaluation without requiring every raw input to be copied into every decision record.
 
-## 15. Kiểm thử thu thập tín hiệu và kế hoạch triển khai
+## 15. Testing signal collection and rollout plan
 
-Các kiểm thử cần dùng dữ liệu giả lập trong môi trường kiểm soát. Mục tiêu là chứng minh ngữ nghĩa và chất lượng dữ liệu, bên cạnh việc phát hiện một mẫu nghi ngờ.
+Tests must use mock data in a controlled environment. The goal is to prove data semantics and quality alongside detecting suspicious patterns.
 
-| Tình huống kiểm thử | Kết quả cần chứng minh |
+| Test scenario | Result to verify |
 | --- | --- |
-| Client gửi actor hoặc tenant giả | Actor và phạm vi có thẩm quyền không bị ghi đè |
-| Giả `X-Forwarded-For` ngoài chuỗi proxy tin cậy | Không biến claim đó thành địa chỉ đã xác minh |
-| Client tự gửi event `refund.succeeded` | Không được nhận dưới nguồn nghiệp vụ có thẩm quyền |
-| Truy cập tài nguyên ngoài quyền | Có tín hiệu từ chối an toàn, không làm lộ dữ liệu tenant khác |
-| Transaction tạo command rollback | Không có sự kiện khẳng định command đã commit |
-| Từ chối nghiệp vụ làm rollback | Journal từ chối vẫn lưu theo hợp đồng riêng |
-| Gửi lại cùng request hợp lệ | Có attempt replay, không tạo thêm command |
-| Broker giao lại cùng event | Feature không tăng thêm do bản sao message |
-| Cùng event ID khác nội dung | Có xung đột được theo dõi, không ghi đè âm thầm |
-| Sự kiện đến muộn hoặc lệch đồng hồ | Đánh dấu chất lượng và xử lý cửa sổ theo hợp đồng |
-| Thiếu device claim hoặc nguồn làm giàu dữ liệu | Feature biểu diễn thiếu dữ liệu, không mặc định rủi ro bằng 0 |
-| Nhiều người dùng chung IP hoặc thiết bị | Giữ đúng quan hệ quan sát, không biến liên kết thành cùng một người |
-| Trường quá dài hoặc có ký tự điều khiển | Không gây log injection, lỗi giao diện hay tăng tài nguyên vô hạn |
-| Collector ngừng và phục hồi | Có tồn đọng được giám sát, phát lại an toàn và đối chiếu dữ liệu |
-| Chuyển phiên bản khóa HMAC | Biết phạm vi liên kết còn giữ, bị đứt hoặc được chuyển tiếp |
-| Xóa hoặc hết hạn dữ liệu | Các bản sao và feature được xử lý theo vòng đời đã định nghĩa |
-| Kết quả điều tra đến sau nhiều ngày | Không lọt vào feature được xem là đã biết ở thời điểm quyết định cũ |
-| Producer đổi schema | Consumer tương thích hoặc từ chối có kiểm soát, có tín hiệu vận hành |
+| Client sends forged actor or tenant | Authoritative actor and scope are not overwritten |
+| Spoofed `X-Forwarded-For` outside trusted proxy chain | Claim is not promoted to a verified IP address |
+| Client directly submits `refund.succeeded` event | Rejected from authoritative business sources |
+| Unauthorized resource access | Safe rejection signal emitted without leaking other tenant data |
+| Command creation transaction rolls back | No event asserts the command committed |
+| Business rejection triggers rollback | Rejection journal still persists under its separate contract |
+| Resending the same valid request | Replay attempt recorded, no extra command created |
+| Broker redelivers the same event | Features do not inflate from duplicate messages |
+| Same event ID with different payload | Conflict tracked, not silently overwritten |
+| Late events or clock skew | Quality flagged and windows handled per contract |
+| Missing device claim or enrichment source | Feature represents missing data, not defaulted to zero risk |
+| Multiple users sharing an IP or device | Preserves observed relationship without merging into one person |
+| Oversized fields or control characters | No log injection, UI breakage, or unbounded resource growth |
+| Collector outage and recovery | Backlog monitored, safely replayed, and reconciled |
+| HMAC key version rotation | Knows which linkage scopes persist, break, or transition |
+| Data deletion or expiration | Replicas and features handled per defined lifecycle |
+| Investigation result arrives days later | Does not leak into features treated as known at past decision time |
+| Producer changes schema | Consumer remains compatible or rejects controllably with operational signal |
 
-Một trình tự triển khai thực tế:
+A practical rollout sequence:
 
-1. Chọn một luồng có giá trị cần bảo vệ và viết các giả thuyết lạm dụng.
-2. Định nghĩa sự kiện, định danh, nguồn gốc từng nhóm trường và dữ liệu cần loại bỏ.
-3. Thu thập cả kết quả hợp lệ, từ chối và replay với ngữ nghĩa rõ ràng.
-4. Bổ sung outbox, journal riêng, kiểm tra schema và cơ chế chống sự kiện giao lại.
-5. Đối chiếu độ đầy đủ với dữ liệu nghiệp vụ trước khi dùng cho quyết định gây ảnh hưởng người dùng.
-6. Theo dõi ở chế độ quan sát, đánh giá tình huống hợp lệ có biểu hiện tương tự và điều chỉnh chất lượng.
-7. Kết nối feature với chính sách xử lý, quy trình điều tra và cách sửa nhãn kết quả.
+1. Select a valuable flow to protect and document its abuse hypotheses.
+2. Define events, identifiers, per-field-group provenance, and fields to strip.
+3. Collect valid outcomes, rejections, and replays with clear semantics.
+4. Add outbox, separate journal, schema validation, and redelivery deduplication.
+5. Reconcile completeness against business records before driving user-impacting decisions.
+6. Monitor in observation mode, evaluate legitimate behaviors with similar patterns, and tune quality.
+7. Connect features to enforcement policies, investigation workflows, and label revision processes.
 
-Đầu ra cần đạt là một tập dữ liệu có thể giải thích nguồn, ngữ nghĩa, thời điểm và mức đầy đủ. Khi một tín hiệu tăng, người điều tra phải có khả năng xác định đó là nhiều lượt thử, nhiều ý định nghiệp vụ, hiệu ứng đã xảy ra hay chỉ là lỗi của pipeline.
+The target output is a dataset whose provenance, semantics, timing, and completeness can be explained. When a signal spikes, investigators must be able to tell whether it reflects multiple attempts, multiple business intents, realized effects, or simply a pipeline bug.

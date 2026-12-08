@@ -1,33 +1,33 @@
-# Không gọi tiếp và trách nhiệm bảo toàn hợp đồng trong advice bao quanh
+# Not Calling Proceed and Contract-Preservation Responsibilities in Around Advice
 
-**Around advice (advice bao quanh)** là một dạng can thiệp trong lập trình hướng khía cạnh (**Aspect-Oriented Programming – AOP**) có thể chạy trước, sau và bao quanh một join point. Khác với việc chỉ quan sát một thời điểm, around advice trong những cơ chế hỗ trợ còn có quyền **quyết định có tiếp tục phần thực thi được bao quanh hay không**, và có thể định hình kết quả hoặc ngoại lệ mà bên gọi nhìn thấy.
+**Around advice** is a form of interception in Aspect-Oriented Programming (**AOP**) that can run before, after, and around a join point. Unlike merely observing a single point in time, around advice in supporting mechanisms also has the authority to **decide whether to proceed with the wrapped execution**, and can shape the result or exception seen by the caller.
 
-Điểm khó không nằm ở cú pháp `proceed()`. Nếu một advice **không gọi tiếp** mà tự trả kết quả hoặc ném ngoại lệ, nó đã thay đổi đường thực thi. Người viết phải chứng minh rằng cách thay thế ấy **bảo toàn hợp đồng có thể quan sát của thao tác gốc**, hoặc đang thay đổi hợp đồng theo một chính sách được thiết kế và công bố rõ ràng.
+The difficulty does not lie in `proceed()` syntax. When an advice **does not proceed** and instead returns a result or throws an exception itself, it has altered the execution path. The author must prove that this substitution **preserves the observable contract of the original operation**, or changes the contract according to a clearly designed and documented policy.
 
-Ví dụ: một truy vấn giá chỉ đọc có thể trả kết quả từ cache mà không cần gọi hệ thống lưu trữ. Ngược lại, không thể tùy ý bỏ qua thao tác chuyển tiền rồi trả “thành công” chỉ vì muốn tiết kiệm thời gian; thao tác có tác dụng phụ và ràng buộc nghiệp vụ mà kết quả giả không thỏa mãn.
+For example, a read-only price lookup can return a cached result without calling the storage system. Conversely, you cannot arbitrarily skip a money transfer and return "success" merely to save time; the operation has side effects and business constraints that a fake result does not satisfy.
 
-Bài viết tập trung vào mô hình AOP tổng quát: ý nghĩa của **không gọi tiếp**, các nhánh trả về/từ chối, hợp đồng kiểu và ngoại lệ, tác dụng phụ, thứ tự nhiều advice, tính an toàn và cách kiểm chứng. Tên hàm `proceed` trong các đoạn giả mã là cách gọi khái niệm; tên, khả năng và ngữ nghĩa chính xác phụ thuộc công cụ AOP.
+This article focuses on the general AOP model: the meaning of **not calling proceed**, return/rejection branches, type and exception contracts, side effects, ordering of multiple advice, safety, and verification. The function name `proceed` in pseudocode snippets is a conceptual term; exact names, capabilities, and semantics depend on the AOP tool.
 
-## 1. Ba ngả điều khiển của around advice
+## 1. Three control branches of around advice
 
-Một **pointcut** chọn join point, **weaving/interception** nối advice vào đường thực thi, và **around advice** có thể quyết định có chuyển quyền vào phần bên trong hay không. Phần được tiếp tục có thể chứa thêm advice trước khi tới target; vì thế `proceed()` không mặc nhiên đồng nghĩa với một lời gọi trực tiếp đến phương thức gốc.
+A **pointcut** selects join points, **weaving/interception** connects advice to the execution path, and **around advice** can decide whether to transfer control inward. The continued portion may contain additional advice before reaching the target; hence `proceed()` does not inherently equate to a direct call to the original method.
 
-Trọng tâm bài này là những lần advice **không tiếp tục**. Có ba nhánh cần tách rõ:
+This lesson focuses on cases where advice **does not proceed**. Three branches should be separated clearly:
 
 ~~~text
 Around advice
-  |-- proceed()  → tiếp tục chuỗi bên trong; nhận result hoặc error
-  |-- return R   → kết thúc bình thường, không gọi phần bên trong
-  |-- throw E    → kết thúc bằng lỗi, không gọi phần bên trong
+  |-- proceed()  → continues inner chain; receives result or error
+  |-- return R   → finishes normally without calling inner part
+  |-- throw E    → finishes with error without calling inner part
 ~~~
 
-Hai nhánh cuối đều **short-circuit**; chúng có thể bỏ qua target và mọi advice nằm bên trong. Tuy nhiên, advice bao phía ngoài vẫn có thể nhận giá trị `R` hoặc lỗi `E` và tiếp tục xử lý. Nếu có side effect đã hoàn thành trước khi short-circuit, việc không gọi tiếp **không hoàn tác** những tác động đó.
+The last two branches both **short-circuit**; they can bypass the target and all advice inside it. However, outer wrapping advice can still receive value `R` or error `E` and continue processing. If side effects already completed before short-circuiting, not calling proceed **does not undo** those effects.
 
-Quyền gọi 0/1/nhiều lần, thay đối số hoặc trả giá trị thay thế phụ thuộc công cụ và loại join point. Đánh giá short-circuit dựa trên **hợp đồng kết quả, lỗi và tác dụng phụ** của thao tác, thay vì suy rằng trả một giá trị có vẻ đúng là đã bảo toàn nghiệp vụ.
+Rights to call 0/1/many times, swap arguments, or return replacement values depend on the tool and join point kind. Evaluate short-circuiting against the **result, error, and side-effect contract** of the operation, rather than assuming that returning a plausible-looking value preserves business logic.
 
-## 2. “Không gọi tiếp” có nghĩa chính xác là gì?
+## 2. What does "not calling proceed" mean precisely?
 
-Giả sử nhiều lớp advice lồng nhau:
+Suppose multiple advice layers are nested:
 
 ~~~text
 Caller
@@ -45,115 +45,115 @@ AuditAdvice
 BusinessMethod
 ~~~
 
-Nếu `CacheAdvice` trả một kết quả cache mà **không tiếp tục**:
+If `CacheAdvice` returns a cached result **without proceeding**:
 
-- `BusinessMethod` **không được gọi qua chuỗi này**.
-- `AuditAdvice` nằm trong `CacheAdvice` **không được vào**, vì luồng chưa đi tới nó.
-- `OuterAdvice` đã được vào vẫn có thể quan sát **kết quả trả về bình thường từ CacheAdvice**, rồi chạy xử lý sau/finally của chính nó.
-- Một advice **after returning** ở lớp ngoài có thể thấy “thành công” dù phần thân nghiệp vụ không chạy lần này.
-- Một advice bên trong không có cơ hội ghi log, đo thời gian hoặc kiểm tra quyền trong nhánh bị rút ngắn.
+- `BusinessMethod` **is not called through this chain**.
+- `AuditAdvice` inside `CacheAdvice` **is not entered**, because flow never reached it.
+- `OuterAdvice`, already entered, can still observe **the normal return value from CacheAdvice**, then run its own post-processing/finally.
+- An **after returning** advice at an outer layer may see "success" even though the business body did not run this time.
+- An inner advice gets no chance to log, measure timing, or check permissions on the shortened branch.
 
-**Short-circuit có tính vị trí trong chuỗi lồng nhau.** Nói “nghiệp vụ bị bỏ qua” là chưa đủ; phải xác định những lớp advice **đã vào** và những lớp advice **chưa từng được chạy**.
+**Short-circuiting is positional within the nested chain.** Saying "business logic was skipped" is insufficient; you must determine which advice layers **were entered** and which advice layers **never executed**.
 
-### 2.1 Không gọi tiếp khác với tiếp tục rồi thay kết quả
+### 2.1 Not proceeding differs from proceeding and replacing the result
 
-Hai tình huống khác nhau về tác dụng phụ:
+The two scenarios differ in side effects:
 
 ~~~text
-A. Không gọi tiếp:
+A. Not proceeding:
     return substituteValue
 
-B. Gọi tiếp rồi thay kết quả:
+B. Proceeding then replacing result:
     original = proceed()
     return transform(original)
 ~~~
 
-Ở A, phần bên trong không chạy. Ở B, phần bên trong đã chạy, có thể ghi dữ liệu, gửi sự kiện hoặc mở giao dịch. Việc giá trị trả về cuối cùng giống nhau **không chứng minh** hai đường xử lý tương đương.
+In A, the inner part does not run. In B, the inner part ran and may have written data, emitted events, or opened a transaction. Identical final return values **do not prove** the two paths are equivalent.
 
-Tương tự, một around advice có thể gọi tiếp, bắt ngoại lệ, rồi trả fallback. Lúc đó nghiệp vụ đã được **thử chạy**; đây không phải trường hợp “không gọi tiếp từ đầu”.
+Similarly, an around advice may proceed, catch an exception, and then return a fallback. In that case business logic **was attempted**; this is not a "did not proceed from the start" case.
 
-## 3. Hợp đồng của phương thức bao gồm những gì?
+## 3. What does a method's contract include?
 
-**Hợp đồng (contract)** là tập những điều người gọi, người triển khai và các thành phần liên quan được quyền kỳ vọng về hành vi của một thao tác. Trong phạm vi kỹ thuật AOP, nó không chỉ có kiểu trả về.
+A **contract** is the set of guarantees callers, implementers, and related components are entitled to expect regarding an operation's behavior. In AOP engineering, it is not just the return type.
 
-| Thành phần hợp đồng | Ví dụ | Câu hỏi khi không gọi tiếp |
+| Contract element | Example | Question when not proceeding |
 | --- | --- | --- |
-| Tiền điều kiện | ID phải dương; người gọi phải có quyền | Advice có duy trì hoặc từ chối đúng điều kiện không? |
-| Kiểu và ý nghĩa kết quả | `int` là giá theo đơn vị cent | Giá trị thay thế có đúng kiểu, đơn vị và ý nghĩa không? |
-| Hậu điều kiện | Kết quả tương ứng dữ liệu hiện tại | Kết quả cache có đủ mới và hợp lệ không? |
-| Ngoại lệ | Đầu vào sai bị từ chối; lỗi hạ tầng được thông báo | Advice có ném đúng loại lỗi và giữ thông tin cần thiết không? |
-| Tác dụng phụ | Ghi bản ghi, trừ tiền, gửi thông báo | Bỏ qua thao tác có vi phạm nghĩa vụ tạo tác dụng phụ không? |
-| Bất biến hệ thống | Số dư không âm; trạng thái nhất quán | Short-circuit có phá vỡ bất biến không? |
-| Quyền truy cập | Trả dữ liệu chỉ cho người có quyền | Có bỏ qua một hàng rào kiểm soát nằm bên trong không? |
-| Thời gian và vòng đời | Tài nguyên phải đóng; thao tác có timeout | Nhánh rút ngắn có dọn dẹp và đáp ứng timeout không? |
-| Tính lặp / đồng thời | Không đếm trùng; không trả dữ liệu sai dưới race | Cache, idempotency và trạng thái chia sẻ có được đồng bộ đúng không? |
-| Quan sát và truy vết | Mỗi yêu cầu có trạng thái cuối | Log/metrics phản ánh “cache hit” khác “backend executed” không? |
+| Preconditions | ID must be positive; caller must be authorized | Does the advice enforce or reject conditions accurately? |
+| Result type and meaning | `int` represents price in cents | Does the replacement value have the right type, unit, and meaning? |
+| Postconditions | Result reflects current data | Is the cached result sufficiently fresh and valid? |
+| Exceptions | Invalid input rejected; infra errors reported | Does the advice throw the right error type and keep necessary info? |
+| Side effects | Write record, debit funds, send notification | Does skipping the operation violate required side-effect obligations? |
+| System invariants | Non-negative balance; consistent state | Does short-circuiting break any invariants? |
+| Access control | Return data only to authorized principals | Does it bypass an access barrier located inside? |
+| Timing and lifecycle | Resources must close; operation has timeout | Does the shortened branch clean up and respect timeouts? |
+| Repeatability / concurrency | No double counting; no stale/wrong data under races | Are cache, idempotency, and shared state properly synchronized? |
+| Observability and tracing | Every request has a final status | Do logs/metrics distinguish "cache hit" from "backend executed"? |
 
-Tùy loại phương thức, có thể có ràng buộc khác như transaction, bảo mật, idempotency, tính nhất quán phân tán hoặc chính sách cache. **Trả về đúng Java type là cần, nhưng chưa đủ**.
+Depending on the method, other constraints such as transactions, security, idempotency, distributed consistency, or cache policies may apply. **Returning the right Java type is necessary, but not sufficient.**
 
-### 3.1 Trả về giá trị thay thế khi nào là hợp lý?
+### 3.1 When is returning a replacement value reasonable?
 
-Một around advice không gọi tiếp có thể hợp lệ nếu nó có **cách thực hiện tương đương hoặc được phép thay thế theo hợp đồng**. Những tình huống thường gặp:
+An around advice that does not proceed can be valid if it provides an **equivalent implementation or an authorized substitution under the contract**. Common cases:
 
-- **Cache hit của truy vấn chỉ đọc:** dữ liệu cache hợp lệ về khóa, phiên bản, phân quyền và giới hạn độ mới.
-- **Memoization:** thao tác thuần túy, cùng đầu vào hợp lệ thì cùng kết quả, không phụ thuộc tác dụng phụ ngoài.
-- **Idempotency/deduplication:** cùng yêu cầu đã được xử lý theo một giao thức lưu trạng thái kết quả tin cậy; việc trả kết quả đã ghi nhận tuân thủ hợp đồng.
-- **Circuit breaker / fallback:** hợp đồng công bố rõ chế độ từ chối hoặc kết quả suy giảm khi dịch vụ phụ thuộc không khả dụng.
-- **Validation/authorization:** phát hiện yêu cầu không hợp lệ và ném ngoại lệ từ chối theo chính sách thay vì thực thi tiếp.
-- **Test double:** trong kiểm thử được kiểm soát, thay thế thao tác thật nhằm kiểm tra thành phần khác; không suy rằng hành vi giả phù hợp production.
+- **Cache hit on a read-only query:** cached data is valid in key, version, authorization, and freshness bounds.
+- **Memoization:** a pure operation where identical valid inputs yield identical results with no external side effects.
+- **Idempotency/deduplication:** the same request was already processed under a reliable result-storage protocol; returning the recorded result obeys the contract.
+- **Circuit breaker / fallback:** the contract explicitly publishes rejection modes or degraded results when a dependency is unavailable.
+- **Validation/authorization:** detecting an invalid request and throwing a policy denial exception instead of executing further.
+- **Test double:** in controlled tests, substituting a real operation to test another component; never infer that fake behavior fits production.
 
-Không nên đánh đồng “có giá trị để trả” với “được phép trả giá trị đó”. Cache cũ, khác tài khoản, khác tenant hoặc không đúng phiên bản có thể vi phạm hợp đồng ngay cả khi không gây lỗi kiểu.
+Do not equate "having a value to return" with "being allowed to return that value." Stale caches, different accounts, different tenants, or mismatched versions can violate contracts without causing type errors.
 
-### 3.2 Khi không được tùy ý bỏ qua
+### 3.2 When skipping arbitrarily is forbidden
 
-Những thao tác sau cần thận trọng đặc biệt:
+The following operations require special caution:
 
-- **Ghi giao dịch:** nếu hợp đồng yêu cầu thay đổi trạng thái bền vững, trả “thành công” mà không ghi gì thường là sai.
-- **Gửi thông báo/sự kiện:** nếu có cam kết gửi hoặc ghi nhận gửi, bỏ qua có thể phá luồng downstream.
-- **Cấp số thứ tự/định danh:** trả lại kết quả cũ có thể gây trùng hoặc vi phạm uniqueness.
-- **Kiểm toán bắt buộc:** một lớp cache bên ngoài có thể làm advice audit bên trong không chạy.
-- **Bảo mật:** một lớp trả cache bên ngoài kiểm tra quyền có thể lộ dữ liệu cho người không đủ quyền.
-- **Tài nguyên:** một kết quả thay thế không tự thực hiện cleanup mà phần thực thi gốc chịu trách nhiệm.
+- **Transactional writes:** if the contract requires durable state change, returning "success" without writing is normally wrong.
+- **Sending notifications/events:** if delivery or dispatch logging is promised, skipping can break downstream flows.
+- **Sequence/ID allocation:** returning an old result can cause duplicates or violate uniqueness.
+- **Mandatory auditing:** an outer cache layer can prevent inner audit advice from running.
+- **Security:** an outer cache returning data before permission checks can leak data to unauthorized callers.
+- **Resources:** a replacement result does not automatically perform cleanup that the original execution owns.
 
-Hành vi bỏ qua chỉ hợp lệ khi **được thiết kế là một nhánh của hợp đồng**, không phải khi thuận tiện cho người viết advice.
+Skipping behavior is only valid when **designed as part of the contract**, not merely convenient for the advice author.
 
-## 4. Bảo toàn kiểu trả về
+## 4. Preserving return types
 
-Around advice thường phải trả về một giá trị tương thích với **kiểu và ngữ nghĩa kết quả** của join point.
+Around advice must generally return a value compatible with the **result type and semantics** of the join point.
 
-### 4.1 Kiểu nguyên thủy và boxing
+### 4.1 Primitives and boxing
 
-Một phương thức Java trả `int` thường được một wrapper dựa trên Reflection biểu diễn qua `Integer`. Nếu handler trả `null` cho kết quả primitive, quá trình unboxing của lời gọi proxy có thể gây `NullPointerException`. Nếu trả một giá trị có kiểu boxing không phù hợp, quá trình chuyển kiểu có thể gây lỗi runtime.
+A Java method returning `int` is typically represented via `Integer` in a Reflection-based wrapper. If the handler returns `null` for a primitive result, the proxy call's unboxing step can cause `NullPointerException`. If it returns an incompatible boxed type, casting can cause runtime errors.
 
-Ví dụ:
+Example:
 
 ~~~java
-int countItems();   // Hợp đồng primitive int
-String itemName();  // Có thể cho phép null hoặc cấm null tùy hợp đồng
-void refresh();     // Hợp đồng không trả giá trị
+int countItems();   // Primitive int contract
+String itemName();  // May allow or forbid null depending on contract
+void refresh();     // Contract returns no value
 ~~~
 
-Đây là **mảnh khai báo minh họa**, không phải chương trình độc lập.
+These are **illustrative declaration snippets**, not a standalone program.
 
-Không nên nghĩ “around advice trả `Object` nên trả gì cũng được”. Kiểu ở lớp can thiệp có thể rộng, nhưng bên gọi vẫn được biên dịch dựa trên hợp đồng thật.
+Do not think "around advice returns `Object`, so I can return anything." The type at the interception layer may be broad, yet the caller is compiled against the actual contract.
 
-### 4.2 `null`, tùy chọn và collections
+### 4.2 `null`, optionals, and collections
 
-Với kiểu tham chiếu, `null` chỉ hợp lệ nếu hợp đồng cho phép. Một phương thức hứa trả danh sách không null không được thay bằng `null` dù Java cho phép gán kiểu. Nếu hợp đồng trả `Optional<T>`, giá trị thay thế cần là một `Optional` có ý nghĩa đúng, không tự thay thành `null` hay một `T` trần.
+For reference types, `null` is valid only if the contract permits it. A method promising a non-null list must not be replaced by `null` even though Java allows the assignment. If the contract returns `Optional<T>`, the substitute should be a meaningful `Optional`, never `null` or a bare `T`.
 
-Danh sách trả về từ cache còn phải xét **mutability**: trả cùng một danh sách có thể bị bên gọi chỉnh sửa và làm hỏng cache hoặc làm lộ dữ liệu cho người khác. Bản sao bất biến, snapshot và chính sách sở hữu dữ liệu cần được xem xét.
+Lists returned from a cache must also account for **mutability**: returning the same list instance allows the caller to mutate it, corrupting the cache or leaking changes to others. Immutable copies, snapshots, and data ownership policies must be considered.
 
-### 4.3 Generics và kiểu runtime
+### 4.3 Generics and runtime types
 
-Với phương thức `List<Order> listOrders()`, runtime Java có thể chỉ kiểm tra `List` do type erasure; một danh sách phần tử sai kiểu có thể không bị phát hiện ngay ở ranh giới can thiệp và chỉ gây lỗi khi bên gọi sử dụng. Bảo toàn hợp đồng generic đòi hỏi dữ liệu bên trong cũng đúng kiểu theo khai báo.
+For `List<Order> listOrders()`, Java runtime may check only `List` due to type erasure; a list containing wrong element types might escape detection at the interception boundary and fail only when the caller reads elements. Preserving generic contracts requires inner elements to match the declared type too.
 
-### 4.4 Void và giao thức hoàn thành
+### 4.4 Void and completion protocols
 
-Với `void`, “trả thành công không gọi tiếp” có nghĩa bên gọi quan sát một lần hoàn thành bình thường dù thao tác gốc không chạy. Điều đó vẫn có thể **sai nghiêm trọng** nếu phương thức `void` có trách nhiệm gửi sự kiện, lưu dữ liệu hoặc giải phóng tài nguyên. `void` chỉ nói **không có giá trị trả về**, không có nghĩa **không có hợp đồng hậu điều kiện**.
+For `void`, "returning successfully without proceeding" means the caller observes a normal completion even though the original operation did not run. That can still be **severely wrong** if the `void` method is responsible for emitting events, saving data, or releasing resources. `void` only states **there is no return value**, not that **there is no postcondition contract**.
 
-## 5. Hợp đồng ngoại lệ và lỗi
+## 5. Exception and error contracts
 
-Thay vì trả một giá trị, around advice có thể từ chối bằng cách ném ngoại lệ phù hợp:
+Instead of returning a value, around advice can reject by throwing an appropriate exception:
 
 ~~~text
 around(context, proceed):
@@ -162,70 +162,70 @@ around(context, proceed):
     return proceed()
 ~~~
 
-Điều này có thể là một nhánh hợp lệ của hợp đồng nếu hành vi gốc vốn yêu cầu từ chối đầu vào sai.
+This can be a valid branch of the contract if the original behavior requires rejecting invalid input.
 
-Cần phân biệt:
+Distinguish among:
 
-- **Lỗi đầu vào/chính sách:** ví dụ `IllegalArgumentException`, ngoại lệ phân quyền hoặc kiểu lỗi miền ứng dụng.
-- **Lỗi hạ tầng:** timeout, kết nối lỗi, phụ thuộc không khả dụng.
-- **Ngoại lệ từ nghiệp vụ:** phát sinh sau khi đã gọi tiếp.
-- **Ngoại lệ do chính advice gây ra:** NullPointerException khi dùng context sai, lỗi định dạng, lỗi trong log/cleanup.
+- **Input/policy errors:** e.g., `IllegalArgumentException`, authorization exceptions, or domain error types.
+- **Infrastructure errors:** timeouts, connection failures, unavailable dependencies.
+- **Exceptions from business logic:** raised after calling proceed.
+- **Exceptions caused by the advice itself:** `NullPointerException` from misusing context, formatting bugs, logging/cleanup errors.
 
-Một around advice không nên che giấu lỗi gốc bằng lỗi phụ không liên quan. Nếu cần đổi loại lỗi, hãy xác định rõ ý nghĩa và nguyên nhân `cause`. Với Java, những API dựa trên Reflection có thể bọc lỗi của phương thức đích bằng `InvocationTargetException`; khi chuyển tiếp nên hiểu cách tháo lớp bọc để bên gọi thấy ngoại lệ theo hợp đồng.
+Around advice must not mask the original error with an unrelated secondary error. When changing error types is needed, clarify the meaning and preserve `cause`. In Java, Reflection-based APIs may wrap target method errors in `InvocationTargetException`; when forwarding, know how to unwrap so the caller sees the contracted exception.
 
 ### 5.1 Checked exceptions
 
-Một giao diện Java chỉ khai báo một số checked exceptions nhất định. Một proxy động ném ra checked exception không tương thích với hợp đồng khai báo có thể khiến bên gọi nhận `UndeclaredThrowableException`. Không nên dùng khả năng khai báo `throws Throwable` trong bộ xử lý proxy để suy rằng mọi checked exception đều hợp lệ khi truyền ra ngoài.
+A Java interface declares only specific checked exceptions. A dynamic proxy throwing a checked exception incompatible with the declared contract may cause the caller to receive `UndeclaredThrowableException`. Do not assume that `throws Throwable` on a proxy handler allows every checked exception to pass cleanly outward.
 
-Around advice cần giữ **miền ngoại lệ hợp lệ** đối với phương thức đang can thiệp, hoặc chuyển thành kiểu ngoại lệ mà hợp đồng cho phép một cách có chủ đích.
+Around advice must stay within the **valid exception domain** of the intercepted method, or intentionally translate into an exception type allowed by the contract.
 
-### 5.2 Không gọi tiếp và phương thức bất đồng bộ
+### 5.2 Not proceeding and asynchronous methods
 
-Nếu phương thức trả `CompletionStage<T>`, `Future<T>` hoặc một kiểu đại diện tác vụ, có hai sự kiện khác nhau:
+If a method returns `CompletionStage<T>`, `Future<T>`, or a task handle type, there are two distinct events:
 
-1. **Phương thức trả về đối tượng đại diện**.
-2. **Công việc bất đồng bộ hoàn tất**, thất bại hoặc bị hủy.
+1. **The method returns the handle object**.
+2. **The async work completes**, fails, or is cancelled.
 
-Short-circuit bằng một kết quả **đã hoàn tất** có thể hợp lệ trong một số hợp đồng, nhưng không tương đương với “đã khởi chạy tác vụ”. Cần bảo toàn quy tắc completion, cancellation, timeout, context propagation và chính sách báo lỗi. Trả `null` chỉ để bỏ qua tác vụ thường là sai nếu bên gọi được hứa một completion handle hợp lệ.
+Short-circuiting with an **already-completed** result may be valid under some contracts, but is not equivalent to "having launched the task." You must preserve rules for completion, cancellation, timeouts, context propagation, and error reporting. Returning `null` just to skip work is usually wrong if the caller is promised a valid completion handle.
 
-## 6. Tác dụng phụ và các nghĩa vụ không thể thay bằng một giá trị
+## 6. Side effects and obligations that cannot be replaced by a value
 
-Để chứng minh một nhánh short-circuit hợp lệ, cần trả lời:
+To prove a short-circuit branch valid, answer:
 
-1. Phương thức gốc có **thay đổi trạng thái** nào mà lời gọi đó phải thực hiện không?
-2. Có **gửi sự kiện** hoặc tương tác bên ngoài bắt buộc không?
-3. Có **kiểm tra quyền hoặc audit** ở các lớp bên trong không?
-4. Có **mở rồi đóng tài nguyên** ở lớp bên ngoài không?
-5. Có **cam kết exactly-once, at-least-once hay idempotency** đối với tác vụ này không?
-6. Có yêu cầu **độ mới dữ liệu** hoặc tính nhất quán mà cache/fallback phải giữ không?
+1. Does the original method perform **state changes** that this call is required to execute?
+2. Are there mandatory **event dispatches** or external interactions?
+3. Are there **permission checks or audits** in inner layers?
+4. Are **resources opened and closed** in outer layers?
+5. Is there an **exactly-once, at-least-once, or idempotency commitment** for this task?
+6. Are there **data freshness** or consistency requirements that caches/fallbacks must uphold?
 
-Từ góc nhìn bên gọi, hai hành vi `return 200` có vẻ giống nhau. Nhưng với hệ thống, một hành vi đã đặt hàng thành công và một hành vi chỉ trả hằng số có thể khác hoàn toàn.
+From the caller's perspective, two executions returning `200` look alike. For the system, one that placed an order and one that merely returned a constant differ completely.
 
-### 6.1 Idempotency không có nghĩa tùy ý bỏ qua
+### 6.1 Idempotency does not mean arbitrary skipping
 
-Một yêu cầu có idempotency key có thể được trả lại kết quả đã lưu khi đến lần lặp. Tuy nhiên, hệ thống phải xác minh key thuộc đúng chủ thể/phạm vi, nội dung yêu cầu phù hợp, trạng thái xử lý đã hoàn tất và kết quả có thể tái sử dụng. Chỉ kiểm tra “key tồn tại” rồi trả thành công có thể bỏ qua một lần xử lý đang dở hoặc cho kết quả của yêu cầu khác.
+A request carrying an idempotency key may return a stored result on duplicate arrival. However, the system must verify that the key belongs to the right principal/scope, the request payload matches, processing has completed, and the result is reusable. Simply checking "key exists" and returning success can skip an in-flight process or return another transaction's result.
 
-### 6.2 Cache hit cũng cần hợp đồng
+### 6.2 Cache hits also need contracts
 
-Một kết quả cache hợp lệ thường cần xét:
+A valid cached result typically requires checking:
 
-- **Khóa đầy đủ:** đầu vào, tenant, người dùng hoặc phạm vi quyền khi kết quả phụ thuộc các yếu tố ấy.
-- **Độ mới:** thời hạn sống, phiên bản, invalidation, mức consistency cho phép.
-- **Kết quả đặc biệt:** cache lỗi, cache null, “không tìm thấy” có được phép không?
-- **Thay đổi dữ liệu:** khả năng trả snapshot bất biến hoặc bản sao để tránh chia sẻ đối tượng mutable sai cách.
-- **Đồng thời:** nhiều cache miss có thể cùng gọi nghiệp vụ; HashMap thông thường không an toàn khi truy cập/ghi đồng thời không được đồng bộ.
+- **Complete key:** inputs, tenant, user, or permission scope when the result depends on them.
+- **Freshness:** TTL, version, invalidation, acceptable consistency level.
+- **Special results:** are caching errors, caching nulls, or "not found" permitted?
+- **Data mutation:** returning immutable snapshots or copies to prevent unsafe sharing of mutable objects.
+- **Concurrency:** concurrent cache misses may invoke business logic together; a plain `HashMap` is unsafe under unsynchronized concurrent reads/writes.
 
-## 7. Ví dụ Java 17 chạy độc lập: cache hit và từ chối trước `proceed`
+## 7. Standalone Java 17 example: cache hit and rejection before `proceed`
 
-Chương trình dưới đây dùng **Java dynamic proxy** để tạo một điểm can thiệp qua interface. Hàm `around` có ba nhánh:
+The program below uses a **Java dynamic proxy** to create an interface interception point. The `around` function has three branches:
 
-1. **Đầu vào sai:** ném `IllegalArgumentException`, không gọi tiếp.
-2. **Cache hit:** trả kết quả đã lưu, không gọi tiếp.
-3. **Cache miss:** gọi tiếp đúng một lần rồi lưu kết quả khi thành công.
+1. **Invalid input:** throws `IllegalArgumentException`, does not proceed.
+2. **Cache hit:** returns stored result, does not proceed.
+3. **Cache miss:** proceeds exactly once and stores the result on success.
 
-Phương thức gốc `price(id)` được giả định là **truy vấn chỉ đọc, xác định theo ID**, không cần tạo tác dụng phụ ngoài việc truy vấn. Ví dụ có một biến đếm để chứng minh **số lần thân phương thức thật chạy**; biến đếm này chỉ phục vụ quan sát, không phải trách nhiệm nghiệp vụ của truy vấn giá.
+The original method `price(id)` is assumed to be a **read-only lookup deterministic by ID**, requiring no side effects beyond querying. The example includes a counter to prove **how many times the real method body ran**; this counter is solely for observation, not a business responsibility of price lookup.
 
-Tạo file `AroundShortCircuitDemo.java`:
+Create the file `AroundShortCircuitDemo.java`:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -274,12 +274,12 @@ public class AroundShortCircuitDemo {
         Integer cached = cache.get(productId);
         if (cached != null) {
             System.out.println("CACHE HIT " + productId);
-            return cached; // Không gọi tiếp.
+            return cached; // Do not proceed.
         }
 
         System.out.println("PROCEED " + productId);
         try {
-            Object value = proceed.call(); // Gọi tiếp đúng một lần.
+            Object value = proceed.call(); // Proceed exactly once.
             int price = (Integer) value;
             cache.put(productId, price);
             System.out.println("CACHE STORE " + productId);
@@ -348,7 +348,7 @@ public class AroundShortCircuitDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 hoặc mới hơn:
+Compile and run using JDK 17 or newer:
 
 ~~~bash
 javac AroundShortCircuitDemo.java
@@ -377,37 +377,37 @@ RESULT 300
 EXECUTIONS 3
 ~~~
 
-### 7.1 Phân tích từng nhánh
+### 7.1 Branch-by-branch analysis
 
-| Lần gọi | Quyết định của around advice | Có gọi tiếp? | Thân `CatalogImpl.price` chạy? | Bên gọi quan sát |
+| Call | Around advice decision | Proceeded? | `CatalogImpl.price` body ran? | Caller observes |
 | --- | --- | --- | --- | --- |
-| `price(2)` lần đầu | Cache miss | Có, một lần | Có | `200` |
-| `price(2)` lần hai | Cache hit | **Không** | **Không** | `200` từ cache |
-| `price(-1)` | Từ chối tiền điều kiện | **Không** | **Không** | `IllegalArgumentException` |
-| `price(5)` | Cache miss, nghiệp vụ lỗi | Có, một lần | Có | `IllegalStateException` |
-| `price(3)` | Cache miss | Có, một lần | Có | `300` |
+| `price(2)` first time | Cache miss | Yes, once | Yes | `200` |
+| `price(2)` second time | Cache hit | **No** | **No** | `200` from cache |
+| `price(-1)` | Precondition rejection | **No** | **No** | `IllegalArgumentException` |
+| `price(5)` | Cache miss, business error | Yes, once | Yes | `IllegalStateException` |
+| `price(3)` | Cache miss | Yes, once | Yes | `300` |
 
-Biến đếm `executions` cuối cùng bằng **3** vì chỉ các lần truy vấn ID 2 lần đầu, ID 5 và ID 3 chạy thân nghiệp vụ. Cache hit và đầu vào bị từ chối không làm tăng bộ đếm.
+The final `executions` counter equals **3** because only the first lookup for ID 2, ID 5, and ID 3 ran the business body. Cache hits and rejected inputs did not increment the counter.
 
-Bản thân việc `price(5)` ném lỗi không làm advice cache kết quả, bởi lệnh `cache.put` chỉ chạy sau `proceed.call()` trả về bình thường. Hàm `invokeTarget` tháo lớp bọc `InvocationTargetException` để chuyển tiếp ngoại lệ gốc từ thân phương thức.
+The fact that `price(5)` threw an error prevented the advice from caching the result, since `cache.put` only runs after `proceed.call()` returns normally. `invokeTarget` unwraps `InvocationTargetException` to forward the original exception from the method body.
 
-### 7.2 Điều gì được bảo toàn trong ví dụ?
+### 7.2 What is preserved in the example?
 
-- **Kiểu trả về:** interface hứa `int`, advice trả một `Integer` có thể unbox thành `int`.
-- **Giá trị:** cùng một ID hợp lệ trả một số giá ổn định trong giả định của ví dụ.
-- **Lỗi đầu vào:** ID không dương bị từ chối bằng ngoại lệ đã chọn, không thực thi nghiệp vụ.
-- **Lỗi backend:** lỗi từ thân phương thức được truyền tiếp; nó không bị biến thành giá cache tùy tiện.
-- **Phạm vi:** advice chỉ bao những lời gọi đi qua proxy `catalog`.
+- **Return type:** the interface promises `int`, and advice returns an `Integer` that unboxes to `int`.
+- **Value:** the same valid ID returns a stable price within the example's assumptions.
+- **Input error:** non-positive IDs are rejected with the chosen exception without running business logic.
+- **Backend error:** errors from the method body are propagated; they are not turned into arbitrary cached prices.
+- **Scope:** advice covers only calls passing through the `catalog` proxy.
 
-Ví dụ dùng `HashMap` và biến đếm thường, **chỉ nhằm minh họa luồng đơn luồng**. Nếu truy cập đồng thời, cần chiến lược đồng bộ/cache phù hợp, độ mới dữ liệu, ngữ cảnh phân quyền, cơ chế chống cache stampede và yêu cầu hiệu năng. Ví dụ cũng **không** thể hiện một policy xác thực người dùng thật.
+The example uses a plain `HashMap` and counter, **solely to illustrate single-threaded flow**. Under concurrent access, proper synchronization/caching strategies, data freshness, authorization context, stampede protection, and performance requirements are needed. The example also **does not** represent a real user authentication policy.
 
-### 7.3 Vì sao không được khái quát quá mức?
+### 7.3 Why you must not overgeneralize?
 
-Đây là một lớp bọc Java mô phỏng around advice. Nó **không phải cú pháp của một ngôn ngữ AOP phổ quát**, không tự weave bytecode và không nhìn thấy lời gọi trực tiếp như `implementation.price(2)`. Trong một hệ thống AOP khác, thời điểm join point và cách cung cấp continuation có thể khác. Chỉ điều có thể rút ra chắc chắn là: **nếu đường thực thi trả về hoặc ném lỗi trước khi gọi continuation, phần nằm sau continuation không được gọi qua đường đó**.
+This is a Java wrapper simulating around advice. It is **not the syntax of a universal AOP language**, does not weave bytecode, and does not see direct calls like `implementation.price(2)`. In another AOP system, join point timing and how continuations are provided may differ. What can be concluded with certainty is: **if an execution path returns or throws before invoking the continuation, everything beyond the continuation is not called along that path**.
 
-## 8. Nhiều advice lồng nhau: lớp nào bị bỏ qua?
+## 8. Multiple nested advice: which layers get skipped?
 
-Giả sử thứ tự lồng nhau:
+Suppose the nesting order is:
 
 ~~~text
 Metrics(
@@ -421,14 +421,14 @@ Metrics(
 )
 ~~~
 
-Nếu `Cache` trả kết quả mà không gọi tiếp, `Authorization`, `Audit` và `Business` **bị bỏ qua**, còn `Metrics` ở ngoài có thể ghi nhánh trả về bình thường. Điều này tạo **rủi ro nghiêm trọng về phân quyền**, ngay cả khi `Authorization` được viết chính xác.
+If `Cache` returns a result without proceeding, `Authorization`, `Audit`, and `Business` **are skipped**, while `Metrics` outside may record a normal-return branch. This creates a **serious authorization risk**, even if `Authorization` itself is written correctly.
 
-Hai cách diễn đạt an toàn hơn phải được kiểm chứng theo hợp đồng:
+Two safer expressions must be verified against the contract:
 
-1. Đặt **kiểm tra quyền không thể bỏ qua** ở lớp ngoài trước nhánh cache, để mỗi yêu cầu được kiểm tra trước khi truy xuất dữ liệu.
-2. Hoặc bảo đảm lớp cache **tự áp dụng chính sách phân quyền đáng tin** khi trả dữ liệu và khóa cache đã phân vùng đúng; không thể chỉ dựa vào tên “cache” để chứng minh bảo mật.
+1. Place **unbypassable permission checks** in an outer layer before the cache branch, so every request is authorized before retrieving data.
+2. Or ensure the cache layer **enforces reliable authorization policies itself** when returning data and partitions cache keys properly; security cannot be proven merely by naming something "cache."
 
-Một cấu trúc gợi ý, không phải thứ tự mặc định của bất kỳ công cụ nào:
+A suggested structure—not the default order of any tool:
 
 ~~~text
 Authorization(
@@ -440,29 +440,29 @@ Authorization(
 )
 ~~~
 
-Đối với ví dụ này, mọi yêu cầu đi vào `Authorization` trước. Nhưng cần xác nhận một advice khác nằm ngoài cùng **không trả sớm trước kiểm tra quyền**, và mọi đường vào cần bảo vệ đều được can thiệp. Hợp đồng bảo mật là một **bất biến của toàn luồng**, không phải thuộc tính riêng của tên aspect.
+In this example, every request enters `Authorization` first. Still, verify that no outermost advice **returns early before the permission check**, and that every path requiring protection is intercepted. Security contracts are **whole-flow invariants**, not isolated properties of an aspect's name.
 
-### 8.1 Advice inside và outside không giống nhau
+### 8.1 Advice inside and outside are not the same
 
-Khi `Cache` nằm ngoài `Metrics`:
+When `Cache` sits outside `Metrics`:
 
 ~~~text
 Cache(Metrics(Business))
 ~~~
 
-cache hit làm `Metrics` không chạy; phép đo chỉ thấy cache miss. Khi `Metrics` nằm ngoài `Cache`:
+a cache hit prevents `Metrics` from running; measurements see only cache misses. When `Metrics` sits outside `Cache`:
 
 ~~~text
 Metrics(Cache(Business))
 ~~~
 
-mọi lời gọi qua wrapper đều được đo, kể cả cache hit. Hai hệ thống có thể cùng đúng nếu gọi rõ phép đo: **thời gian xử lý bên trong cache** so với **độ trễ toàn yêu cầu**.
+every call through the wrapper is measured, including cache hits. Both designs can be right if the measurements are named clearly: **processing time inside cache** versus **full-request latency**.
 
-Tương tự, nếu audit bắt buộc đếm **mọi lần người dùng yêu cầu**, nó không thể chỉ nằm trong lớp bị cache bỏ qua. Cần xác định ranh giới đo và ranh giới sự kiện trước khi cấu hình thứ tự advice.
+Similarly, if auditing must count **every user request**, it cannot reside solely inside a layer that caching skips. Define measurement boundaries and event boundaries before configuring advice order.
 
-## 9. Hợp đồng của `proceed`: không lần nào, một lần, nhiều lần
+## 9. Contract of `proceed`: zero times, once, multiple times
 
-### 9.1 Không lần nào — short-circuit
+### 9.1 Zero times — short-circuit
 
 ~~~text
 if validCacheHit:
@@ -471,9 +471,9 @@ if forbidden:
     throw policyError
 ~~~
 
-Phải chứng minh hành vi thay thế đúng hợp đồng; mọi advice và nghiệp vụ bên trong có thể không chạy.
+Must prove the replacement behavior obeys the contract; inner advice and business logic may not run.
 
-### 9.2 Một lần — bao quanh thông thường
+### 9.2 Once — standard wrapping
 
 ~~~text
 before()
@@ -483,9 +483,9 @@ finally:
     after()
 ~~~
 
-Ở đây, phần bên trong được yêu cầu thực thi một lần. Tuy nhiên, một advice khác bên trong vẫn có thể short-circuit, nên “gọi `proceed`” không tự chứng minh thân nghiệp vụ thật chạy.
+Here the inner part is requested to execute once. However, another inner advice can still short-circuit, so "calling `proceed`" alone does not prove the real business body ran.
 
-### 9.3 Nhiều lần — retry hoặc lặp có chủ đích
+### 9.3 Multiple times — intentional retry or repetition
 
 ~~~text
 for attempt in allowedAttempts:
@@ -496,13 +496,13 @@ for attempt in allowedAttempts:
 throw lastFailure
 ~~~
 
-Đây là **giả mã**, và chỉ áp dụng khi cơ chế AOP cho phép gọi lại continuation theo cách phù hợp. Gọi lại có thể lặp tác dụng phụ, gửi yêu cầu trùng hoặc gây sai trạng thái giao dịch. Nếu nghiệp vụ không idempotent, một advice retry đặt sai có thể gây hậu quả nghiêm trọng.
+This is **pseudocode**, applicable only when the AOP mechanism allows re-invoking the continuation appropriately. Re-invoking can repeat side effects, send duplicate requests, or corrupt transaction states. If business logic is not idempotent, a misplaced retry advice can cause severe consequences.
 
-**Phân biệt đơn vị đếm:** một request logic có thể thực hiện nhiều attempt, còn một cache hit có thể thực hiện không attempt nào. Metrics và audit cần phản ánh đúng đơn vị.
+**Distinguish counting units:** one logical request may execute multiple attempts, whereas a cache hit may execute zero attempts. Metrics and audits must reflect the proper unit.
 
-## 10. Trách nhiệm với transaction, locks và tài nguyên
+## 10. Responsibilities toward transactions, locks, and resources
 
-Nếu around advice mở tài nguyên trước khi chọn short-circuit, nó vẫn phải đóng tài nguyên đã mở. Ví dụ:
+If around advice opens a resource before choosing to short-circuit, it still must close the opened resource. For example:
 
 ~~~text
 resource = open()
@@ -514,158 +514,158 @@ finally:
     close(resource)
 ~~~
 
-Ở đây `finally` cần chạy khi rời phạm vi dù nhánh cache có `return`. Nếu người viết return ở ngoài hoặc trước khối quản lý tài nguyên, cần xét xem tài nguyên đã được mở ở đâu.
+Here `finally` runs upon exiting the scope even if the cache branch executes `return`. If the author returns outside or before the resource-management block, check where the resource was opened.
 
-Tuy nhiên, một short-circuit ở lớp ngoài trước giao dịch có thể làm **transaction advice bên trong chưa bao giờ được gọi**. Điều đó có thể tốt nếu không cần transaction cho cache hit, nhưng cũng có thể sai nếu hợp đồng yêu cầu thao tác ghi nhận giao dịch hoặc tính nhất quán cụ thể.
+However, an outer short-circuit before a transaction can leave **an inner transaction advice uninvoked**. That can be fine if no transaction is needed for a cache hit, yet wrong if the contract requires recording transactions or specific consistency guarantees.
 
-Với khóa và đồng bộ, một advice không được tùy tiện giữ khóa khi chuyển sang xử lý bất đồng bộ, bỏ qua `unlock` hoặc thay đổi thứ tự khóa. Nếu advice can thiệp trong vùng đang giữ khóa, việc gọi log hoặc truy cập cache có thể tăng contention hoặc tạo deadlock; phải giữ phần xử lý nhanh và có chiến lược đồng thời đúng.
+With locks and synchronization, an advice must not carelessly hold a lock across async handoffs, skip `unlock`, or alter lock ordering. If advice intervenes inside a lock-held region, calling logging or accessing caches can increase contention or cause deadlocks; keep work fast with proper concurrency strategies.
 
-## 11. Fallback, circuit breaker và tính minh bạch
+## 11. Fallbacks, circuit breakers, and transparency
 
-### 11.1 Fallback không mặc nhiên là thành công
+### 11.1 A fallback is not automatically success
 
-Một around advice có thể trả fallback khi dịch vụ không sẵn sàng, nhưng hợp đồng cần trả lời: fallback là **giá trị cuối cùng hợp lệ**, **dữ liệu suy giảm có đánh dấu**, hay **một sự thất bại được chuyển dạng**?
+An around advice can return a fallback when a service is unavailable, but the contract must clarify: is the fallback a **valid final value**, **explicitly marked degraded data**, or **a transformed failure**?
 
-Ví dụ, API đọc giá có thể cho phép trả giá cache với dấu “stale” nếu tài liệu hợp đồng quy định rõ. API tài chính yêu cầu giá hiện thời có thể **không** được phép làm vậy. Nếu trả giá trị sai mà không thông báo, bên gọi nhận một “thành công giả”.
+For instance, a price-reading API may allow returning cached prices marked "stale" if the contract explicitly permits it. A financial API requiring current quotes may **not** be allowed to do so. Returning wrong data silently gives the caller a "false success."
 
-### 11.2 Circuit breaker có thể từ chối trước khi gọi tiếp
+### 11.2 Circuit breakers can reject before proceeding
 
-Khi circuit đang mở, advice có thể ném một lỗi “dịch vụ tạm thời không khả dụng” trước khi truy cập backend. Đây là một short-circuit hợp lệ nếu là hành vi được cho phép. Phải quy định chính xác loại lỗi, retry hint, timeout, thời gian mở circuit và cách khôi phục.
+When a circuit is open, advice can throw a "service temporarily unavailable" error before hitting the backend. This is a valid short-circuit if allowed. You must specify exact error types, retry hints, timeouts, open-circuit duration, and recovery rules.
 
-### 11.3 Không nuốt ngoại lệ chỉ để giữ đường chạy xanh
+### 11.3 Do not swallow exceptions just to keep the path green
 
-Bắt mọi ngoại lệ rồi trả `null`, `0`, chuỗi rỗng hoặc kết quả mặc định thường **phá hợp đồng** khi các giá trị đó mang ý nghĩa hợp lệ khác. Cần phân loại lỗi có thể khôi phục, trường hợp từ chối, lỗi lập trình và trạng thái không thể suy ra kết quả an toàn.
+Catching all exceptions and returning `null`, `0`, an empty string, or a default result usually **breaks the contract** when those values carry valid domain meanings. Classify recoverable errors, rejection cases, programming bugs, and states where no safe result can be inferred.
 
-## 12. Quan sát và truy vết đúng khi không thực thi nghiệp vụ
+## 12. Observing and tracing accurately when business logic does not execute
 
-Nếu chỉ đo số lần chạy thân phương thức, cache hit không được tính là “backend execution”. Nếu chỉ đo số yêu cầu từ phía người dùng, cache hit **vẫn** là một request.
+If you only count executions of the method body, cache hits are not "backend executions." If you count user-facing requests, a cache hit **is still** a request.
 
-Bộ đo nên có tên và phạm vi rõ:
+Metrics should have clear names and scopes:
 
-| Đại lượng | Có tính cache hit? | Giải thích |
+| Metric | Counts cache hit? | Explanation |
 | --- | --- | --- |
-| `requests` | Có | Số yêu cầu đi vào phạm vi ngoài cùng |
-| `backend_attempts` | Không | Chỉ những lần thực sự gọi tiếp tới backend theo điểm quan sát |
-| `cache_hits` | Có | Số yêu cầu được trả từ cache |
-| `policy_rejections` | Có | Số lần advice từ chối theo chính sách |
-| `backend_errors` | Không với cache hit | Chỉ lỗi của lần backend thực sự được gọi |
-| `end_to_end_latency` | Có | Nếu bộ đo bao ngoài nhánh short-circuit |
-| `backend_latency` | Không | Nếu chỉ đo vùng gọi backend |
+| `requests` | Yes | Number of requests entering the outermost boundary |
+| `backend_attempts` | No | Only executions actually proceeding toward backend per observation point |
+| `cache_hits` | Yes | Requests served from cache |
+| `policy_rejections` | Yes | Times advice rejected according to policy |
+| `backend_errors` | No for cache hits | Errors only from actual backend calls |
+| `end_to_end_latency` | Yes | If instrumentation wraps outside the short-circuit branch |
+| `backend_latency` | No | If measuring only the backend invocation region |
 
-Điều kiện “có/không” ở bảng phụ thuộc các vị trí instrument đã nêu, không phải là mặc định nền tảng.
+"Yes/No" in the table depends on the stated instrumentation locations, not a platform default.
 
-Trace nên thể hiện rõ **cache hit, policy reject, fallback, attempted backend** để người vận hành không nghĩ nghiệp vụ đã chạy khi chưa chạy. Nếu một quanh advice rút ngắn từ ngoài, các span/audit nằm trong có thể không xuất hiện; đó là lý do instrumentation cho yêu cầu tổng thể thường cần đặt bên ngoài các lớp có thể short-circuit.
+Traces should clearly indicate **cache hit, policy reject, fallback, attempted backend** so operators do not assume business code ran when it did not. When an outer around advice short-circuits, inner spans/audits may not appear; that is why overall request instrumentation usually belongs outside layers that can short-circuit.
 
-## 13. Bẫy khi chọn điểm can thiệp
+## 13. Pitfalls when choosing interception points
 
-Một quanh advice chỉ có ý nghĩa ở những **join point thực sự được weave**. Giả sử một cơ chế dùng proxy qua giao diện:
+An around advice is meaningful only at **join points actually woven**. Suppose a mechanism uses interface proxies:
 
-- Lời gọi thông qua proxy có thể được advice can thiệp.
-- Lời gọi trực tiếp tới đối tượng đích có thể bỏ qua proxy.
-- Lời gọi nội bộ từ phương thức này tới phương thức khác trên đối tượng đích có thể không quay qua proxy.
-- Nếu chỉ can thiệp method call mà không hỗ trợ method execution, một số đường vào phần thân có thể nằm ngoài phạm vi quan sát.
-- Kế thừa, overload, bridge/synthetic methods hoặc class được sinh có thể tác động vào chữ ký/đường gọi; phải kiểm chứng theo nền tảng.
+- Calls through the proxy can be intercepted by advice.
+- Direct calls to the target object can bypass the proxy.
+- Internal calls from one method to another on the target object may not route through the proxy.
+- If only method calls are intercepted without supporting method execution, some entry paths to the body may sit outside observation scope.
+- Inheritance, overloads, bridge/synthetic methods, or generated classes can affect signatures/call paths; verify per platform.
 
-Với hệ thống an ninh, đừng đặt mọi bảo vệ vào một around advice chỉ thấy một phần đường gọi. Phải có ranh giới đáng tin **bao phủ tất cả điểm truy cập được bảo vệ**, kết hợp các bất biến nghiệp vụ ở nơi phù hợp. Một pointcut được viết “đúng cú pháp” không chứng minh phạm vi được bảo vệ là đầy đủ.
+For security systems, never place all protection inside an around advice that sees only part of the call paths. Establish trusted boundaries **covering every protected access point**, combined with business invariants where appropriate. A "syntactically valid" pointcut does not prove full protection coverage.
 
-## 14. Những sai lầm phổ biến
+## 14. Common mistakes
 
-1. **“Không gọi `proceed` luôn là lỗi.”** Sai. Cache hit, từ chối hợp lệ hoặc fallback được định nghĩa có thể chủ đích không gọi tiếp.
-2. **“Không gọi tiếp thì chỉ cần trả đúng kiểu.”** Sai. Còn hậu điều kiện, ngoại lệ, tác dụng phụ, consistency, security và quan sát.
-3. **“Cache hit là nghiệp vụ đã chạy thành công lần này.”** Sai. Có thể không có lần thực thi backend nào trong yêu cầu hiện tại.
-4. **“Trả `null` dùng được với mọi phương thức.”** Sai với primitive, `Optional`, non-null contract và completion handle.
-5. **“Return từ advice làm mọi advice khác dừng ngay.”** Sai. Lớp ngoài đã vào có thể tiếp tục after/finally; chỉ phần bên trong bị skip.
-6. **“Một advice gọi `proceed` nghĩa là thân nghiệp vụ chắc chắn chạy.”** Sai nếu một advice bên trong có quyền short-circuit.
-7. **“Mọi lỗi backend đều nên chuyển thành kết quả mặc định.”** Sai nếu fallback không nằm trong hợp đồng.
-8. **“`void` không có tác dụng phụ.”** Sai. Nhiều phương thức void chủ yếu tạo tác dụng phụ.
-9. **“Cứ lưu theo khóa đầu vào là cache an toàn.”** Sai nếu kết quả còn phụ thuộc quyền, người dùng, tenant, phiên bản hoặc thời gian.
-10. **“Advice kiểm tra quyền ở bên trong cache vẫn luôn chạy.”** Sai nếu cache trả sớm trước khi gọi tiếp.
-11. **“Bỏ qua backend nghĩa là đã bảo đảm idempotency.”** Sai nếu thiếu giao thức ghi nhận trạng thái yêu cầu và kết quả tương ứng.
-12. **“Một mô hình around advice áp dụng giống nhau cho mọi framework.”** Sai; phải xem cơ chế hỗ trợ continuation, thay kết quả và ngoại lệ.
+1. **"Not calling `proceed` is always a bug."** False. Cache hits, valid rejections, or defined fallbacks may intentionally skip continuing.
+2. **"When not proceeding, returning the right type is enough."** False. Postconditions, exceptions, side effects, consistency, security, and observability still apply.
+3. **"A cache hit means business ran successfully this time."** False. There may have been zero backend executions for the current request.
+4. **"Returning `null` works for any method."** False for primitives, `Optional`, non-null contracts, and completion handles.
+5. **"Returning from advice stops all other advice immediately."** False. Outer layers already entered can still run after/finally; only inner layers are skipped.
+6. **"An advice calling `proceed` guarantees the business body runs."** False if an inner advice has authority to short-circuit.
+7. **"All backend errors should be converted to a default result."** False unless fallback is part of the contract.
+8. **"`void` has no side effects."** False. Many void methods exist primarily to produce side effects.
+9. **"Keying a cache by input arguments alone is safe."** False if results also depend on permissions, user, tenant, version, or time.
+10. **"Authorization advice inside cache still always runs."** False if cache returns early without proceeding.
+11. **"Skipping the backend guarantees idempotency."** False without a protocol recording request state and corresponding results.
+12. **"One around-advice model works identically in every framework."** False; verify how each mechanism supports continuations, result replacement, and exceptions.
 
-## 15. Checklist thiết kế một nhánh short-circuit
+## 15. Design checklist for a short-circuit branch
 
-Trước khi triển khai around advice có thể không gọi tiếp, hãy trả lời:
+Before implementing an around advice that may skip calling proceed, answer:
 
-1. **Điểm chọn:** pointcut áp dụng tại method call hay method execution? Có bao phủ mọi đường vào mong muốn không?
-2. **Ngữ cảnh:** advice lấy dữ liệu từ đâu? Dữ liệu runtime nào là đáng tin? Có cần phân biệt target, caller và tham số?
-3. **Lý do short-circuit:** cache hit, validation reject, authorization deny, circuit open, fallback hay dedup?
-4. **Hợp đồng kiểu:** kết quả thay thế có đúng kiểu/đơn vị/nullability/generic và trạng thái hoàn tất không?
-5. **Hợp đồng lỗi:** loại ngoại lệ hoặc tín hiệu thất bại có phù hợp bên gọi không? Có giữ cause và không che lỗi quan trọng không?
-6. **Hậu điều kiện:** bên gọi có nhận được trạng thái hợp lệ dù phần thân không thực thi không?
-7. **Tác dụng phụ:** điều gì bắt buộc xảy ra? Điều gì được phép bỏ qua?
-8. **Bảo mật:** kiểm tra quyền có thể bị lớp ngoài skip không? Cache có bị dùng chung qua người dùng/tenant sai cách không?
-9. **Thứ tự advice:** outer/inner nào bị bỏ qua, lớp nào vẫn cleanup hoặc ghi audit?
-10. **Tài nguyên:** khóa, giao dịch, kết nối và context tạm có được dọn dẹp đúng mọi đường không?
-11. **Đồng thời:** có race condition, cache stampede, yêu cầu đang xử lý dở hoặc retry trùng không?
-12. **Quan sát:** log/metrics thể hiện đúng `cache-hit`, `rejected`, `fallback`, `attempted`?
-13. **Bất đồng bộ:** trả completion handle hợp lệ, báo hoàn tất/thất bại/hủy đúng hợp đồng không?
-14. **Khả năng thực thi:** nền tảng AOP có hỗ trợ thật kiểu join point, around advice và continuation mà thiết kế cần không?
+1. **Selection point:** does the pointcut apply to method call or method execution? Does it cover every desired entry path?
+2. **Context:** where does advice get data? Which runtime data are trusted? Need to distinguish target, caller, and parameters?
+3. **Short-circuit reason:** cache hit, validation reject, authorization deny, circuit open, fallback, or dedup?
+4. **Type contract:** does the replacement result match type/unit/nullability/generics and completion state?
+5. **Error contract:** does the exception type or failure signal suit callers? Is cause preserved without masking critical errors?
+6. **Postconditions:** does the caller receive valid state even though the body did not execute?
+7. **Side effects:** what must happen? What is allowed to be skipped?
+8. **Security:** could permission checks be skipped by an outer layer? Could cache be improperly shared across users/tenants?
+9. **Advice order:** which outer/inner layers are skipped, and which still clean up or audit?
+10. **Resources:** are locks, transactions, connections, and temporary contexts cleaned up on every path?
+11. **Concurrency:** are there race conditions, cache stampedes, in-flight requests, or duplicate retries?
+12. **Observability:** do logs/metrics accurately report `cache-hit`, `rejected`, `fallback`, `attempted`?
+13. **Asynchronous behavior:** does it return a valid completion handle reporting completion/failure/cancellation per contract?
+14. **Feasibility:** does the AOP platform truly support the join point kind, around advice, and continuation the design needs?
 
-Nếu không trả lời được một điều khoản quan trọng, **không nên coi một lệnh `return` là đủ để thay thế thực thi gốc**.
+If you cannot answer a critical item, **do not treat a single `return` statement as sufficient to replace original execution**.
 
-## 16. Bài tập tự đánh giá
+## 16. Self-assessment exercises
 
-### Bài tập 1: Bộ nhớ đệm trước kiểm tra quyền
+### Exercise 1: Cache before authorization check
 
-Cho mô hình:
+Given the model:
 
 ~~~text
 Cache(Authorization(Business))
 ~~~
 
-Cache tìm thấy kết quả cho một ID và trả thẳng về, không gọi tiếp. Điều gì xảy ra?
+Cache finds a result for an ID and returns directly without proceeding. What happens?
 
-**Đáp:** `Authorization` và `Business` ở bên trong không chạy. Nếu kiểm tra quyền là bắt buộc trên mọi lần đọc, thiết kế có nguy cơ vi phạm bảo mật. Cần đặt rào chắn quyền ngoài đường short-circuit hoặc tích hợp kiểm soát quyền đáng tin tại nhánh trả cache và phân vùng cache phù hợp.
+**Answer:** `Authorization` and `Business` inside do not run. If permission checking is mandatory on every read, the design risks a security breach. Place the authorization barrier outside the short-circuit path or integrate reliable access control at the cache return branch with properly partitioned cache keys.
 
-### Bài tập 2: Trả sai kiểu
+### Exercise 2: Returning the wrong type
 
-Phương thức gốc trả `int`, nhưng proxy handler trả `null` để “bỏ qua” phần gốc. Đây là một thay thế hợp lệ không?
+The original method returns `int`, yet a proxy handler returns `null` to "skip" the original part. Is this a valid substitution?
 
-**Đáp:** không. Quá trình unboxing kết quả `null` sang `int` có thể phát sinh `NullPointerException`. Ngay cả khi trả `0`, cũng phải chứng minh `0` là kết quả hợp lệ theo ngữ nghĩa nghiệp vụ.
+**Answer:** no. Unboxing `null` to `int` can throw `NullPointerException`. Even if returning `0`, you must prove `0` is a valid result according to business semantics.
 
-### Bài tập 3: Cache của phương thức ghi
+### Exercise 3: Caching a write method
 
-Một phương thức `void submitOrder(Order)` có nghĩa vụ tạo đơn hàng. Có thể dùng cache hit để không gọi tiếp, rồi trả bình thường không?
+A method `void submitOrder(Order)` is responsible for creating an order. Can a cache hit skip proceeding and return normally?
 
-**Đáp:** không thể suy như vậy. Muốn hỗ trợ yêu cầu lặp, cần giao thức idempotency/dedup đáng tin chứng minh yêu cầu tương đương đã hoàn thành và trạng thái được bảo toàn. Bỏ qua thao tác ghi tùy tiện phá hợp đồng.
+**Answer:** you cannot assume so. Supporting repeated requests requires a reliable idempotency/dedup protocol proving the equivalent request completed and state is preserved. Arbitrarily skipping a write operation breaks the contract.
 
-### Bài tập 4: Ngoại lệ sau khi đã gọi tiếp
+### Exercise 4: Exception after proceeding
 
-Advice gọi `proceed`, nghiệp vụ ném lỗi, advice bắt lỗi rồi trả fallback. Đây là trường hợp “không gọi tiếp” không?
+Advice calls `proceed`, business logic throws an error, and advice catches it and returns a fallback. Is this a case of "not proceeding"?
 
-**Đáp:** không. Nó đã gọi phần bên trong rồi **chuyển đổi đường thất bại** thành một kết quả; tác dụng phụ một phần vẫn có thể đã xảy ra. Phải kiểm tra chính sách rollback và ý nghĩa fallback.
+**Answer:** no. It already called the inner part and **converted the failure path** into a result; partial side effects may still have occurred. You must inspect rollback policies and fallback semantics.
 
-### Bài tập 5: Metrics nằm ở trong cache
+### Exercise 5: Metrics inside cache
 
 ~~~text
 Cache(Metrics(Business))
 ~~~
 
-Cache hit thì metrics có ghi không?
+On a cache hit, do metrics record anything?
 
-**Đáp:** nếu cache trả sớm mà không gọi tiếp, `Metrics` bên trong không được thực thi. Nếu cần đo mọi yêu cầu, đặt phép đo ở phạm vi bên ngoài short-circuit.
+**Answer:** if cache returns early without proceeding, inner `Metrics` does not execute. If every request must be measured, place measurement outside the short-circuit scope.
 
-### Bài tập 6: Nhánh trả sớm trong `try/finally`
+### Exercise 6: Early return inside `try/finally`
 
-Một around advice đã mở tài nguyên rồi trả cached value từ trong khối `try`. Điều gì cần bảo đảm?
+An around advice opens a resource and returns a cached value inside the `try` block. What must be guaranteed?
 
-**Đáp:** `finally` của phạm vi đó vẫn chạy để dọn tài nguyên. Mã cleanup cũng không được vô tình làm mất kết quả hoặc che ngoại lệ gốc.
+**Answer:** the `finally` of that scope must still run to clean up the resource. Cleanup code must also not accidentally drop the result or mask an original exception.
 
-### Bài tập 7: Phương thức bất đồng bộ
+### Exercise 7: Asynchronous methods
 
-Một phương thức hứa trả `CompletionStage<Result>`. Trả `null` ngay vì cache hit có tương đương trả kết quả cache không?
+A method promises to return `CompletionStage<Result>`. Is returning `null` immediately on a cache hit equivalent to returning the cached result?
 
-**Đáp:** không. Bên gọi kỳ vọng một đối tượng biểu diễn sự hoàn thành. Nếu short-circuit hợp lệ, cần trả completion handle phù hợp theo hợp đồng, cùng quy tắc lỗi, cancellation và context.
+**Answer:** no. The caller expects an object representing completion. If short-circuiting is valid, return an appropriate completion handle per contract, preserving error, cancellation, and context rules.
 
-## 17. Tổng kết
+## 17. Summary
 
-**Không gọi tiếp trong around advice** có thể là một kỹ thuật thiết kế hợp lệ và hiệu quả: trả kết quả cache, từ chối yêu cầu hoặc cung cấp fallback. Nhưng điều đó chỉ đúng khi chính sách cho phép rút ngắn đường thực thi và kết quả quan sát được **vẫn thỏa hợp đồng**.
+**Not calling proceed in around advice** can be a valid and effective design technique: returning cached results, rejecting requests, or providing fallbacks. Yet that holds only when policy allows shortening the execution path and observable results **still satisfy the contract**.
 
-Hãy luôn tách ba việc:
+Always separate three tasks:
 
-- **Quyết định điều khiển:** có gọi continuation hay short-circuit?
-- **Bảo toàn hợp đồng:** kiểu trả về, giá trị, lỗi, tác dụng phụ, bảo mật, nhất quán và vòng đời tài nguyên có còn đúng?
-- **Phạm vi can thiệp:** join point/pointcut và thứ tự nhiều advice có bảo đảm mọi hành vi bắt buộc vẫn diễn ra không?
+- **Control decision:** call the continuation or short-circuit?
+- **Contract preservation:** are return type, value, errors, side effects, security, consistency, and resource lifecycles still intact?
+- **Interception scope:** do join points/pointcuts and multi-advice ordering ensure all mandatory behaviors still occur?
 
-Điểm cốt lõi: **around advice có quyền thay thế đường thực thi, nhưng quyền đó đi cùng trách nhiệm chứng minh hành vi thay thế là hợp lệ**. Khi còn nghi ngờ về hậu điều kiện hoặc bảo mật, đừng bỏ qua `proceed` chỉ vì một giá trị có vẻ hợp lý.
+Core takeaway: **around advice has the power to replace execution paths, but that power carries the responsibility to prove the replacement behavior is valid**. When in doubt about postconditions or security, never skip `proceed` merely because a return value looks plausible.

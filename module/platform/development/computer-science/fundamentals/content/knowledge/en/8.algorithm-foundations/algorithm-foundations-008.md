@@ -1,93 +1,93 @@
-# Duyệt tuần tự, tìm kiếm và tích lũy kết quả
+# Sequential Traversal, Searching, and Result Accumulation
 
-Khi một hệ thống nhận danh sách đơn hàng, sự kiện mạng hoặc điểm bài kiểm tra, câu hỏi thường rất cụ thể: “Có đơn hàng nào cần xử lý?”, “Đơn hàng đầu tiên đạt ngưỡng nằm ở đâu?”, “Có bao nhiêu đơn đã thanh toán?”, “Tổng doanh thu là bao nhiêu?”. Trước khi dùng cấu trúc dữ liệu phức tạp, ta có thể giải rất nhiều câu hỏi bằng một kỹ thuật nền tảng: **duyệt từng phần tử theo thứ tự, kiểm tra điều kiện và cập nhật kết quả**.
+When a system receives a list of orders, network events, or quiz scores, the questions are usually concrete: "Are there any orders needing processing?", "Where is the first order meeting the threshold?", "How many orders have been paid?", "What is total revenue?". Before reaching for complex data structures, we can answer many such questions with a foundational technique: **traversing each element in order, checking conditions, and updating results**.
 
-Ba thao tác cốt lõi của bài này là **duyệt tuần tự** (*sequential traversal*), **tìm kiếm tuyến tính** (*linear search*) và **tích lũy** (*accumulation*). Hiểu chúng giúp xây dựng thuật toán rõ ràng, chứng minh tính đúng, ước lượng độ phức tạp, đồng thời nhận diện những trường hợp mà truy vấn cơ sở dữ liệu, lập chỉ mục hoặc xử lý theo luồng hiệu quả hơn việc tải toàn bộ dữ liệu vào bộ nhớ.
+The three core operations of this lesson are **sequential traversal**, **linear search**, and **accumulation**. Understanding them helps construct clear algorithms, prove correctness, estimate complexity, and recognize when database queries, indexing, or stream processing are more effective than loading an entire dataset into memory.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả một vòng duyệt tuần tự bằng giả mã, sơ đồ và chương trình; phân biệt phần tử, chỉ số và thứ tự duyệt.
-2. Thiết kế tìm kiếm phần tử đầu tiên, kiểm tra có tồn tại và tìm toàn bộ phần tử thỏa điều kiện.
-3. Tích lũy các đại lượng như số lượng, tổng, giá trị nhỏ nhất/lớn nhất và danh sách kết quả.
-4. Chọn giá trị khởi tạo và cách cập nhật **biến tích lũy** phù hợp, nhất là khi danh sách rỗng.
-5. Chứng minh tính đúng bằng **bất biến vòng lặp**, điều kiện dừng và lập luận trên tiền tố đã xử lý.
-6. Phân tích thời gian **O(n)**, bộ nhớ **O(1)** hoặc **O(k)**, phân biệt tìm kiếm có dừng sớm với phép tổng hợp phải xem toàn bộ đầu vào.
-7. Nhận biết những lỗi thường gặp khi dữ liệu thiếu, trùng, không đúng thứ tự hoặc đến từ cơ sở dữ liệu và API.
+1. Describe a sequential traversal loop via pseudocode, diagrams, and code; distinguish element, index, and traversal order.
+2. Design searches for the first matching element, existence checks, and finding all elements satisfying a condition.
+3. Accumulate quantities such as counts, sums, min/max values, and result lists.
+4. Choose appropriate initial values and update rules for **accumulator variables**, especially on empty lists.
+5. Prove correctness using **loop invariants**, termination conditions, and reasoning over processed prefixes.
+6. Analyze **O(n)** time and **O(1)** or **O(k)** space, distinguishing early-stopping searches from aggregations that must inspect all inputs.
+7. Recognize common pitfalls when data is missing, duplicated, unordered, or sourced from databases and APIs.
 
-## 1. Bài toán xuyên suốt: tổng hợp đơn hàng
+## 1. Running Problem: Order Aggregation
 
-Một cửa hàng có danh sách sáu đơn hàng theo **thứ tự mà hệ thống cần xử lý**. Mỗi đơn có mã, trạng thái và số tiền tính bằng đồng Việt Nam (VND).
+A store has a list of six orders in **the order the system must process them**. Each order has an ID, status, and amount in Vietnamese Dong (VND).
 
-| Vị trí (từ 0) | Mã đơn | Trạng thái | Số tiền (VND) |
+| Position (from 0) | Order ID | Status | Amount (VND) |
 | ---: | --- | --- | ---: |
-| 0 | DH001 | PAID | 250.000 |
-| 1 | DH002 | PENDING | 950.000 |
-| 2 | DH003 | PAID | 700.000 |
-| 3 | DH004 | PAID | 500.000 |
-| 4 | DH005 | CANCELLED | 300.000 |
-| 5 | DH006 | PAID | 125.000 |
+| 0 | DH001 | PAID | 250,000 |
+| 1 | DH002 | PENDING | 950,000 |
+| 2 | DH003 | PAID | 700,000 |
+| 3 | DH004 | PAID | 500,000 |
+| 4 | DH005 | CANCELLED | 300,000 |
+| 5 | DH006 | PAID | 125,000 |
 
-Trong bài, quy ước:
+In this lesson, by convention:
 
-- **PAID:** đã thanh toán; **PENDING:** chờ thanh toán; **CANCELLED:** đã hủy.
-- Chỉ đơn **PAID** được tính vào **tổng tiền đã thanh toán**.
-- Đơn “giá trị cao” là đơn **PAID** có số tiền **từ 500.000 VND trở lên**.
-- Mỗi hàng thể hiện một đơn riêng; mã đơn là duy nhất trong dữ liệu mẫu.
-- Thứ tự danh sách đã được xác lập trước. “Đầu tiên” nghĩa là **xuất hiện sớm nhất trong thứ tự duyệt**, không tự động có nghĩa thời điểm thanh toán sớm nhất.
-- Số tiền là **số nguyên không âm**; bài toán này chưa tính hoàn tiền, chiết khấu, thuế hay thay đổi trạng thái sau khi lấy dữ liệu.
+- **PAID:** paid; **PENDING:** awaiting payment; **CANCELLED:** cancelled.
+- Only **PAID** orders count toward **total paid amount**.
+- A "high-value" order is a **PAID** order with amount **500,000 VND or more**.
+- Each row represents a distinct order; order IDs are unique in the sample data.
+- List ordering is predetermined. "First" means **appearing earliest in traversal order**, not automatically earliest payment timestamp.
+- Amounts are **non-negative integers**; this problem excludes refunds, discounts, taxes, or status changes after data retrieval.
 
-Ta muốn thu được:
+We want to obtain:
 
-| Câu hỏi | Kết quả mong đợi |
+| Question | Expected Result |
 | --- | --- |
-| Có đơn PAID giá trị từ 500.000 không? | Có |
-| Đơn PAID đầu tiên đạt ngưỡng? | DH003 |
-| Số đơn PAID? | 4 |
-| Tổng tiền của các đơn PAID? | 1.575.000 VND |
-| Danh sách mã đơn PAID đạt ngưỡng, giữ thứ tự? | [DH003, DH004] |
-| Đơn PAID có số tiền lớn nhất? | DH003, 700.000 VND |
-| Trung bình số tiền mỗi đơn PAID? | 393.750 VND |
+| Is there a PAID order ≥ 500,000? | Yes |
+| First PAID order meeting threshold? | DH003 |
+| Number of PAID orders? | 4 |
+| Total amount of PAID orders? | 1,575,000 VND |
+| List of PAID order IDs meeting threshold, preserving order? | [DH003, DH004] |
+| PAID order with largest amount? | DH003, 700,000 VND |
+| Average amount per PAID order? | 393,750 VND |
 
-Những kết quả này là **đáp án tính bằng tay** để đối chiếu với thuật toán. Việc xác định rõ đầu vào, điều kiện và kiểu đầu ra là bước bắt buộc trước khi viết mã.
+These results serve as **hand-computed answers** to verify the algorithm against. Clarifying inputs, conditions, and output types is mandatory before writing code.
 
-## 2. Duyệt tuần tự là gì?
+## 2. What Is Sequential Traversal?
 
-**Duyệt tuần tự** nghĩa là xét các phần tử của một tập dữ liệu theo một thứ tự xác định, thường từ đầu đến cuối. Trên một danh sách có n phần tử:
+**Sequential traversal** means examining elements of a dataset in a defined order, typically from start to finish. On a list of `n` elements:
 
 ~~~text
-VỚI MỖI phần_tử TRONG danh_sách:
-    XỬ_LÝ(phần_tử)
+FOR EACH element IN list:
+    PROCESS(element)
 ~~~
 
-Mỗi lượt lặp xử lý **một phần tử hiện tại** và có thể đọc hoặc cập nhật một **trạng thái tích lũy**. Thuật toán kết thúc sau khi đi qua phần tử cuối, trừ khi có nhánh **dừng sớm**.
+Each iteration processes **one current element** and may read or update an **accumulated state**. The algorithm finishes after passing the last element, unless an **early-stop** branch triggers.
 
-### 2.1. Duyệt theo phần tử hay theo chỉ số?
+### 2.1. Traversing by Element or by Index?
 
-Hai cách viết trong Python:
+Two ways to write it in Python:
 
 ~~~python
 numbers = [7, 4, 9]
 
-# Duyệt trực tiếp giá trị.
+# Traverse values directly.
 for number in numbers:
     print(number)
 
-# Duyệt khi cần cả vị trí.
+# Traverse when position is also needed.
 for index, number in enumerate(numbers):
     print(index, number)
 ~~~
 
-Kết quả duyệt theo phần tử lần lượt là 7, 4, 9; duyệt bằng `enumerate` trả các cặp (0, 7), (1, 4), (2, 9).
+Traversing by value prints 7, 4, 9 in order; traversing with `enumerate` yields pairs (0, 7), (1, 4), (2, 9).
 
-- **Giá trị hiện tại** đủ cho các bài toán tính tổng, đếm theo điều kiện hoặc lọc.
-- **Chỉ số** cần khi yêu cầu vị trí, truy cập phần tử bên cạnh hoặc thay thế giá trị tại chỗ.
-- Với danh sách Python, chỉ số hợp lệ là từ **0 đến n − 1**, nếu n > 0. Duyệt `range(n)` không truy cập chỉ số n.
+- **Current value** suffices for summing, conditional counting, or filtering.
+- **Index** is needed when position is required, adjacent elements are accessed, or values are replaced in place.
+- For Python lists, valid indices run from **0 to n − 1**, when `n > 0`. Looping over `range(n)` never accesses index `n`.
 
-Trong các ngôn ngữ khác, cách truy cập theo chỉ số có thể phụ thuộc cấu trúc dữ liệu. Duyệt danh sách liên kết bằng cách lần theo nút khác với truy cập phần tử theo chỉ số của mảng, dù ý tưởng “xét từng phần tử” giống nhau.
+In other languages, indexed access can depend on the data structure. Traversing a linked list by following node pointers differs from array indexing, even though the idea "inspect each element" is the same.
 
-### 2.2. Vòng `for`, `while` và điều kiện dừng
+### 2.2. `for`, `while`, and Termination Conditions
 
 ~~~python
 numbers = [7, 4, 9]
@@ -98,30 +98,30 @@ while index < len(numbers):
     index += 1
 ~~~
 
-Trong ví dụ này, `index` tăng từ 0 tới 3. Trước khi truy cập mỗi phần tử, điều kiện `index < len(numbers)` bảo đảm chỉ số vẫn hợp lệ. Nếu quên `index += 1`, vòng lặp có thể không dừng; nếu dùng `<=`, có thể truy cập vượt giới hạn danh sách.
+In this example, `index` increases from 0 to 3. Before accessing each element, `index < len(numbers)` guarantees the index stays valid. Forgetting `index += 1` can cause an infinite loop; using `<=` can access out of list bounds.
 
-Với danh sách hữu hạn và không bị thay đổi kích thước trong lúc duyệt, số phần tử **chưa xử lý** giảm một đơn vị sau mỗi lượt; đó là một **biến giảm** giúp lập luận vòng lặp kết thúc.
+For a finite list whose size does not change during traversal, the number of **unprocessed** elements decreases by one on each iteration; that is a **decreasing variable** proving loop termination.
 
-### 2.3. Luồng xử lý chung
+### 2.3. General Processing Flow
 
 ~~~mermaid
 flowchart TD
-    A["Khởi tạo chỉ số và kết quả"] --> B{"Còn phần tử?"}
-    B -- "Không" --> Z["Trả kết quả"]
-    B -- "Có" --> C["Đọc phần tử hiện tại"]
-    C --> D["Kiểm tra điều kiện"]
-    D --> E["Cập nhật kết quả nếu cần"]
-    E --> F["Chuyển sang phần tử tiếp"]
+    A["Initialize index and results"] --> B{"Elements left?"}
+    B -- "No" --> Z["Return result"]
+    B -- "Yes" --> C["Read current element"]
+    C --> D["Check condition"]
+    D --> E["Update results if needed"]
+    E --> F["Advance to next element"]
     F --> B
 ~~~
 
-Sơ đồ có thể dùng cho tìm kiếm, đếm, lọc và tính tổng. Những thao tác khác nhau chủ yếu nằm ở **điều kiện** và **quy tắc cập nhật trạng thái**.
+This diagram works for searching, counting, filtering, and summing. Different operations mainly vary in their **condition** and **state-update rules**.
 
-## 3. Tìm kiếm tuyến tính: tìm một phần tử thỏa điều kiện
+## 3. Linear Search: Finding an Element Satisfying a Condition
 
-**Tìm kiếm tuyến tính** (*linear search*) kiểm tra các phần tử lần lượt cho đến khi tìm thấy phần tử thỏa **vị từ** (*predicate*), hoặc duyệt hết mà không tìm thấy.
+**Linear search** checks elements one by one until finding an element satisfying a **predicate**, or finishing the scan without a match.
 
-Với đơn hàng, vị từ:
+For orders, the predicate is:
 
 \[
 \operatorname{match}(o) =
@@ -129,21 +129,21 @@ Với đơn hàng, vị từ:
 \land(o.\text{amount}\ge 500000).
 \]
 
-### 3.1. Tìm phần tử đầu tiên
+### 3.1. Finding the First Matching Element
 
 ~~~text
-TÌM_ĐẦU_TIÊN(danh_sách, điều_kiện):
-    VỚI MỖI phần_tử TRONG danh_sách:
-        NẾU điều_kiện(phần_tử):
-            TRẢ VỀ phần_tử
-    TRẢ VỀ KHÔNG_TÌM_THẤY
+FIND_FIRST(list, condition):
+    FOR EACH element IN list:
+        IF condition(element):
+            RETURN element
+    RETURN NOT_FOUND
 ~~~
 
-Trong ví dụ: DH001 không đủ ngưỡng; DH002 có số tiền cao nhưng **chưa thanh toán**; DH003 thỏa cả hai điều kiện nên được trả về. Việc duyệt có thể **dừng ngay tại DH003** nếu chỉ cần phần tử đầu tiên.
+In the example: DH001 misses the threshold; DH002 has a high amount yet **is not paid**; DH003 satisfies both conditions so it is returned. Traversal can **stop immediately at DH003** when only the first matching element is needed.
 
-### 3.2. Tìm có tồn tại hay không
+### 3.2. Checking Existence
 
-Nếu chỉ hỏi “Có đơn phù hợp không?”, đầu ra là Boolean:
+If only asking "Does a matching order exist?", the output is Boolean:
 
 ~~~python
 def any_paid_high_value(orders, threshold_vnd):
@@ -153,209 +153,209 @@ def any_paid_high_value(orders, threshold_vnd):
     return False
 ~~~
 
-Một nghiệm hợp lệ đã đủ chứng minh câu trả lời **Có**. Ngược lại, muốn trả lời **Không** bằng cách duyệt tuần tự, ta phải xét **tất cả** phần tử có thể thỏa điều kiện.
+One valid instance suffices to prove **Yes**. Conversely, to answer **No** via sequential traversal, one must inspect **every** element that could possibly satisfy the condition.
 
-### 3.3. Tìm một phần tử không giống tìm tất cả
+### 3.3. Finding One Element Differs from Finding All
 
-| Yêu cầu | Kết quả | Có được dừng ở phần tử thỏa đầu tiên không? |
+| Requirement | Result | Can Stop at First Match? |
 | --- | --- | :---: |
-| Có tồn tại đơn phù hợp không? | True/False | Có, khi đã tìm thấy |
-| Đơn phù hợp đầu tiên là gì? | Một đơn hoặc không có | Có |
-| Có bao nhiêu đơn phù hợp? | Số nguyên | Không, nếu cần đếm chính xác |
-| Liệt kê mọi đơn phù hợp | Danh sách | Không |
-| Đơn phù hợp có số tiền lớn nhất | Một đơn tối ưu | Không, trừ khi có chứng minh/cận cho phép dừng |
+| Does any matching order exist? | True/False | Yes, once found |
+| What is the first matching order? | One order or none | Yes |
+| How many matching orders exist? | Integer | No, if exact count needed |
+| List all matching orders | List | No |
+| Matching order with largest amount | One optimal order | No, unless a proof/bound permits stopping |
 
-Điểm khác biệt này xuất hiện rất thường xuyên khi chuyển **đề bài tự nhiên** thành một thuật toán: “Tìm một” và “tìm tất cả” cần cơ chế dừng khác nhau.
+This distinction arises constantly when turning a **natural-language prompt** into an algorithm: "find one" and "find all" require different stopping rules.
 
-### 3.4. Trường hợp không có kết quả
+### 3.4. Not-Found Case
 
-Nếu không có phần tử thỏa điều kiện, thuật toán nên trả về **một giá trị báo không tìm thấy** rõ ràng, chẳng hạn `None` trong Python. Tránh chọn đại một giá trị như 0 hoặc chuỗi rỗng nếu các giá trị ấy cũng có thể là kết quả hợp lệ.
+If no element satisfies the condition, the algorithm should return a clear **not-found indicator**, such as `None` in Python. Avoid picking an arbitrary value like 0 or empty string if those could also be valid answers.
 
-Nếu kết quả phải có **mã đơn** chứ không phải đối tượng đơn, nên quy định rõ cách báo không tìm thấy và cách xử lý mã rỗng. Với một API, có thể dùng kiểu kết quả tùy chọn (*optional*) hoặc phản hồi có trạng thái riêng, thay vì dựa vào mã giả.
+If the output must be an **order ID** rather than an order object, specify clearly how not-found is signaled and how empty IDs are handled. In an API, an optional result type or explicit status response can be used instead of relying on sentinel codes.
 
-## 4. Tích lũy kết quả: đếm và tính tổng
+## 4. Accumulating Results: Counting and Summing
 
-**Biến tích lũy** (*accumulator*) giữ tóm tắt các phần tử đã xử lý. Trong mỗi lượt duyệt, ta cập nhật nó theo một quy tắc nhất quán.
+An **accumulator** variable holds a summary of processed elements. On each pass, we update it according to a consistent rule.
 
-### 4.1. Đếm theo điều kiện
+### 4.1. Conditional Counting
 
-Khởi tạo `count = 0`; với mỗi đơn PAID, tăng `count` lên 1:
+Initialize `count = 0`; for each PAID order, increment `count` by 1:
 
 ~~~text
 count ← 0
-VỚI MỖI đơn TRONG danh_sách:
-    NẾU đơn.status = PAID:
+FOR EACH order IN list:
+    IF order.status = PAID:
         count ← count + 1
-TRẢ VỀ count
+RETURN count
 ~~~
 
-Với bảng ví dụ, `count` lần lượt tăng ở DH001, DH003, DH004 và DH006, nên cuối cùng bằng **4**.
+On the example table, `count` increments at DH001, DH003, DH004, and DH006, finishing at **4**.
 
-**Vì sao bắt đầu bằng 0?** Trước khi duyệt, ta chưa gặp phần tử phù hợp nào. Sau khi xử lý tiền tố gồm i phần tử, `count` phải bằng **số phần tử PAID trong i phần tử đầu tiên**. Đây là một **bất biến vòng lặp**.
+**Why start at 0?** Before traversing, no matching element has been seen. After processing a prefix of `i` elements, `count` must equal **the number of PAID elements in the first `i` elements**. This is a **loop invariant**.
 
-### 4.2. Tính tổng theo điều kiện
+### 4.2. Conditional Summing
 
-Khởi tạo `total = 0`; với mỗi đơn PAID, cộng số tiền:
+Initialize `total = 0`; for each PAID order, add its amount:
 
 ~~~text
 total ← 0
-VỚI MỖI đơn TRONG danh_sách:
-    NẾU đơn.status = PAID:
-        total ← total + đơn.amount
-TRẢ VỀ total
+FOR EACH order IN list:
+    IF order.status = PAID:
+        total ← total + order.amount
+RETURN total
 ~~~
 
-Kết quả là \(250000+700000+500000+125000=1575000\) VND.
+The result is \(250000+700000+500000+125000=1575000\) VND.
 
-Biến `total` thỏa bất biến: sau khi xử lý i phần tử, nó bằng **tổng số tiền của mọi đơn PAID trong i phần tử ấy**. Ban đầu tiền tố rỗng có tổng bằng 0, nên khởi tạo là đúng.
+`total` satisfies the invariant: after processing `i` elements, it equals **the sum of amounts of all PAID orders among those `i` elements**. Initially an empty prefix sums to 0, so the initialization is right.
 
-### 4.3. Tính trung bình: cần cả tổng lẫn số lượng
+### 4.3. Computing the Average: Needs Both Sum and Count
 
-Trung bình của các đơn PAID được tính từ hai biến tích lũy:
+The average of PAID orders is computed from two accumulators:
 
 \[
 \operatorname{avg}=
 \frac{\operatorname{total}}{\operatorname{count}}
-\quad\text{khi }\operatorname{count}>0.
+\quad\text{when }\operatorname{count}>0.
 \]
 
-Với dữ liệu mẫu:
+With sample data:
 
 \[
 \operatorname{avg}=\frac{1575000}{4}=393750\text{ VND}.
 \]
 
-Nếu `count = 0`, phép chia **không xác định**. Đặc tả cần chỉ rõ có trả `None`, trả thông báo “không có đơn đã thanh toán”, hay chọn quy tắc nghiệp vụ khác. **Không nên âm thầm trả 0 như thể đó là giá trị trung bình thực sự.**
+If `count = 0`, division is **undefined**. The specification must state whether to return `None`, report "no paid orders," or follow another business rule. **Never silently return 0 as if it were the true average.**
 
-## 5. Lọc phần tử và tích lũy vào danh sách
+## 5. Filtering Elements and Accumulating into a List
 
-**Lọc** (*filter*) giữ những phần tử thỏa một điều kiện. Trong ví dụ, ta cần danh sách mã các đơn PAID có số tiền từ 500.000 VND trở lên:
+**Filtering** retains elements satisfying a condition. In the example, we want the list of IDs of PAID orders with amount 500,000 VND or higher:
 
 ~~~text
-high_value_ids ← danh sách rỗng
-VỚI MỖI đơn THEO thứ tự đầu vào:
-    NẾU đơn.status = PAID VÀ đơn.amount ≥ 500000:
-        THÊM đơn.id vào cuối high_value_ids
-TRẢ VỀ high_value_ids
+high_value_ids ← empty list
+FOR EACH order IN input order:
+    IF order.status = PAID AND order.amount ≥ 500000:
+        APPEND order.id to end of high_value_ids
+RETURN high_value_ids
 ~~~
 
-Kết quả: `["DH003", "DH004"]`.
+Result: `["DH003", "DH004"]`.
 
-### 5.1. Vì sao danh sách kết quả giữ đúng thứ tự?
+### 5.1. Why Does the Result List Preserve Order?
 
-Ta **duyệt đầu vào theo thứ tự** và **nối thêm** phần tử đạt điều kiện vào cuối danh sách kết quả. Vì thế thứ tự tương đối của các phần tử được giữ nguyên. Đây là tính chất **lọc ổn định** (*stable filtering*).
+We **traverse input in order** and **append** qualifying elements to the end of the result list. Thus relative order of elements is preserved. This is **stable filtering**.
 
-Nếu đầu ra chỉ là **số lượng** hoặc **tổng**, thứ tự duyệt không ảnh hưởng đến kết quả toán học trong điều kiện số học chính xác và không có dữ liệu đặc biệt. Nhưng với **danh sách lọc**, **phần tử đầu tiên**, hoặc **ghép chuỗi**, thứ tự là một phần của đặc tả.
+If the output is merely a **count** or **sum**, traversal order does not change the mathematical answer under exact arithmetic and clean data. Yet for a **filtered list**, **first element**, or **string concatenation**, order is part of the specification.
 
-### 5.2. Bộ nhớ cần để lưu kết quả
+### 5.2. Memory Needed to Store Results
 
-Nếu có **k** phần tử được giữ lại trong danh sách kết quả, danh sách ấy cần **O(k)** vị trí lưu trữ, với \(0\le k\le n\). Nếu chỉ đếm số phần tử đạt điều kiện mà không lưu chúng, có thể dùng **O(1)** bộ nhớ phụ cho biến đếm.
+If **k** elements are kept in the result list, that list requires **O(k)** storage slots, with \(0\le k\le n\). If only counting qualifying elements without storing them, **O(1)** auxiliary space suffices for the counter.
 
-Khi xử lý dữ liệu lớn, không nhất thiết phải lưu toàn bộ kết quả trong bộ nhớ: có thể **phát từng phần tử ra một luồng** hoặc ghi theo lô, miễn là hệ thống nhận dữ liệu xử lý được.
+When processing huge data, storing the entire result in memory is not always necessary: items can be **streamed out one by one** or written in batches, provided the downstream consumer handles them.
 
-## 6. Tích lũy giá trị lớn nhất, nhỏ nhất và vị trí tốt nhất
+## 6. Accumulating Maximum, Minimum, and Best Position
 
-Tìm phần tử có giá trị **lớn nhất** (*maximum*) hoặc **nhỏ nhất** (*minimum*) cũng là một lượt duyệt. Khác với tính tổng, giá trị khởi tạo cần cân nhắc vì không phải lúc nào 0 cũng đúng.
+Finding the **maximum** or **minimum** element is also a single traversal. Unlike summation, initialization requires care because 0 is not always valid.
 
-### 6.1. Tìm đơn PAID lớn nhất
+### 6.1. Finding the Largest PAID Order
 
 ~~~text
-best ← KHÔNG_CÓ
-VỚI MỖI đơn TRONG danh_sách:
-    NẾU đơn.status ≠ PAID:
-        BỎ QUA đơn
-    NẾU best chưa có HOẶC đơn.amount > best.amount:
-        best ← đơn
-TRẢ VỀ best
+best ← NONE
+FOR EACH order IN list:
+    IF order.status ≠ PAID:
+        SKIP order
+    IF best is NONE OR order.amount > best.amount:
+        best ← order
+RETURN best
 ~~~
 
-Đầu ra là **DH003, 700.000 VND**.
+Output is **DH003, 700,000 VND**.
 
-Sử dụng `best = None` lúc khởi tạo giúp xử lý trường hợp **không có đơn PAID**. Nếu khởi tạo `best_amount = 0` và chỉ cập nhật khi giá trị lớn hơn 0, thuật toán có thể bỏ sót đơn hợp lệ có số tiền 0; nếu bài toán cho phép số âm, cách khởi tạo bằng 0 càng sai rõ hơn.
+Using `best = None` initially handles the case with **no PAID orders**. Initializing `best_amount = 0` and updating only when strictly greater than 0 would miss a valid 0-amount order; if negative values are permitted, initializing at 0 fails even more obviously.
 
-### 6.2. Phân biệt giá trị lớn nhất và đối tượng đạt cực trị
+### 6.2. Distinguishing Maximum Value from Maximizing Object
 
-- **Maximum value:** trả số tiền lớn nhất.
-- **Argmax:** trả **đơn hàng** đạt số tiền lớn nhất.
+- **Maximum value:** returns the largest amount.
+- **Argmax:** returns the **order** achieving the largest amount.
 
-Trong ví dụ, maximum value là 700.000 VND, còn argmax là DH003. Nếu có hai đơn cùng mức cao nhất, phải nói rõ trả **đơn xuất hiện đầu tiên**, **đơn xuất hiện cuối cùng**, hay **toàn bộ đơn đồng hạng**.
+In the example, maximum value is 700,000 VND, while argmax is DH003. If two orders tie for highest amount, specify whether to return the **first occurrence**, **last occurrence**, or **all tied orders**.
 
-Giả mã trên dùng dấu `>`, không dùng `>=`, nên giữ **đơn đạt cực đại đầu tiên trong thứ tự duyệt**. Đó là một lựa chọn có chủ đích, không phải một quy tắc đúng cho mọi hệ thống.
+The pseudocode above uses `>`, not `>=`, so it keeps the **first maximizing order in traversal order**. That is a deliberate design choice, not a universal rule for every system.
 
-### 6.3. Vì sao phải duyệt hết khi tìm cực đại?
+### 6.3. Why Must We Scan Everything When Finding a Maximum?
 
-Nếu danh sách không có ràng buộc bổ sung, phần tử sau cùng có thể là phần tử lớn nhất. Thấy 700.000 ở DH003 chưa chứng minh không có đơn 900.000 ở cuối danh sách. Vì vậy thuật toán tìm cực đại bằng duyệt tuyến tính cần xem **mọi phần tử hợp lệ** trước khi kết luận.
+If the list has no extra ordering constraints, the very last element could be the largest. Seeing 700,000 at DH003 does not prove there is no 900,000 order at the end. Therefore, linear-scan extremum finding must inspect **every eligible element** before concluding.
 
-## 7. Một lượt duyệt có thể tính nhiều kết quả cùng lúc
+## 7. A Single Pass Can Compute Multiple Results Simultaneously
 
-Ta có thể duyệt sáu đơn **một lần**, đồng thời thực hiện:
+We can scan the six orders **once** and simultaneously:
 
-- Đếm số đơn PAID.
-- Tính tổng tiền PAID.
-- Tìm đơn PAID đầu tiên đạt ngưỡng.
-- Lọc toàn bộ mã đơn PAID đạt ngưỡng.
-- Tìm đơn PAID có tiền lớn nhất.
+- Count PAID orders.
+- Sum PAID amounts.
+- Find the first PAID order meeting the threshold.
+- Filter all PAID order IDs meeting the threshold.
+- Find the PAID order with the largest amount.
 
-### 7.1. Giả mã kết hợp
+### 7.1. Combined Pseudocode
 
 ~~~text
-ĐẦU VÀO: danh_sách_đơn, ngưỡng T
-YÊU CẦU: mọi đơn hợp lệ; T là số nguyên không âm
+INPUT: order_list, threshold T
+REQUIRE: all orders valid; T is a non-negative integer
 
 paid_count  ← 0
 paid_total  ← 0
-first_high  ← KHÔNG_CÓ
+first_high  ← NONE
 high_ids    ← []
-max_paid    ← KHÔNG_CÓ
+max_paid    ← NONE
 
-VỚI MỖI đơn TRONG danh_sách_đơn:
-    NẾU đơn.status ≠ PAID:
-        CHUYỂN sang đơn tiếp theo
+FOR EACH order IN order_list:
+    IF order.status ≠ PAID:
+        CONTINUE to next order
 
     paid_count ← paid_count + 1
-    paid_total ← paid_total + đơn.amount
+    paid_total ← paid_total + order.amount
 
-    NẾU đơn.amount ≥ T:
-        THÊM đơn.id vào high_ids
-        NẾU first_high chưa có:
-            first_high ← đơn
+    IF order.amount ≥ T:
+        APPEND order.id to high_ids
+        IF first_high is NONE:
+            first_high ← order
 
-    NẾU max_paid chưa có HOẶC đơn.amount > max_paid.amount:
-        max_paid ← đơn
+    IF max_paid is NONE OR order.amount > max_paid.amount:
+        max_paid ← order
 
-NẾU paid_count > 0:
+IF paid_count > 0:
     average ← paid_total / paid_count
-NGƯỢC_LẠI:
-    average ← KHÔNG_CÓ
+ELSE:
+    average ← NONE
 
-TRẢ VỀ các kết quả tích lũy và average
+RETURN accumulated results and average
 ~~~
 
-**Lưu ý:** `first_high` chỉ được gán ở lần đầu tiên thỏa điều kiện. Nếu không có kiểm tra “chưa có”, mỗi lượt sau có thể ghi đè làm mất ý nghĩa “đầu tiên”.
+**Note:** `first_high` is assigned only the first time the condition is met. Without the "is NONE" check, later matches would overwrite it, breaking the meaning of "first."
 
-### 7.2. Sơ đồ luồng của một lượt
+### 7.2. Single-Pass Flowchart
 
 ~~~mermaid
 flowchart TD
-    A["Lấy đơn tiếp theo"] --> B{"Đơn PAID?"}
-    B -- "Không" --> Z["Qua đơn tiếp theo"]
-    B -- "Có" --> C["Tăng count; cộng total"]
-    C --> D{"Số tiền đạt ngưỡng?"}
-    D -- "Có" --> E["Nối mã vào high_ids;<br/>lưu first_high nếu chưa có"]
-    D -- "Không" --> F["Giữ các kết quả theo ngưỡng"]
-    E --> G{"Có best chưa?<br/>Đơn mới lớn hơn best?"}
+    A["Take next order"] --> B{"PAID order?"}
+    B -- "No" --> Z["Next order"]
+    B -- "Yes" --> C["Increment count; add to total"]
+    C --> D{"Amount >= threshold?"}
+    D -- "Yes" --> E["Append ID to high_ids;<br/>save first_high if unset"]
+    D -- "No" --> F["Keep threshold results"]
+    E --> G{"Has best?<br/>New order > best?"}
     F --> G
-    G -- "Có" --> H["Cập nhật max_paid"]
-    G -- "Không" --> I["Giữ max_paid"]
+    G -- "Yes" --> H["Update max_paid"]
+    G -- "No" --> I["Keep max_paid"]
     H --> Z
     I --> Z
 ~~~
 
-Việc kết hợp tiết kiệm số lượt quét toàn bộ danh sách khi cần nhiều chỉ số cùng lúc. Tuy nhiên, nếu chỉ cần **tìm đơn đầu tiên**, một hàm tìm kiếm độc lập có thể **dừng sớm**, trong khi thuật toán tổng hợp chung phải duyệt hết để hoàn tất tổng, danh sách lọc và cực đại.
+Combining saves extra full passes over the list when multiple metrics are needed at once. However, if only **finding the first order** is needed, a dedicated search function can **stop early**, whereas the general aggregation algorithm must scan to the end to finalize sums, filtered lists, and maxima.
 
-## 8. Chương trình Python hoàn chỉnh
+## 8. Complete Python Program
 
-Đoạn mã dưới đây dùng `dataclass` để biểu diễn đơn hàng rõ ràng, kiểu `int` cho tiền VND, và `None` để biểu thị “chưa tìm thấy” hoặc “không xác định”. Đây là **một hiện thực** của giả mã, không phải định nghĩa duy nhất của thuật toán.
+The code below uses `dataclass` to represent orders cleanly, `int` for VND amounts, and `None` to denote "not found" or "undefined." This is **one implementation** of the pseudocode, not the sole definition of the algorithm.
 
 ~~~python
 from dataclasses import dataclass
@@ -380,7 +380,7 @@ class Summary:
 
 def summarize_orders(orders: list[Order], threshold_vnd: int) -> Summary:
     if type(threshold_vnd) is not int or threshold_vnd < 0:
-        raise ValueError("Ngưỡng phải là số nguyên không âm")
+        raise ValueError("Threshold must be a non-negative integer")
 
     paid_count = 0
     paid_total = 0
@@ -389,7 +389,7 @@ def summarize_orders(orders: list[Order], threshold_vnd: int) -> Summary:
     max_paid = None
 
     for order in orders:
-        # Trong ứng dụng thật, kiểm tra cả đầu vào nhận từ bên ngoài.
+        # In a real app, validate external input as well.
         if (
             not isinstance(order.order_id, str)
             or not order.order_id.strip()
@@ -397,7 +397,7 @@ def summarize_orders(orders: list[Order], threshold_vnd: int) -> Summary:
             or type(order.amount_vnd) is not int
             or order.amount_vnd < 0
         ):
-            raise ValueError("Dữ liệu đơn hàng không hợp lệ")
+            raise ValueError("Invalid order data")
 
         if order.status != "PAID":
             continue
@@ -444,20 +444,20 @@ print(summary.max_paid.order_id)            # DH003
 print(summary.average_paid_vnd)             # 393750.0
 ~~~
 
-Hàm trên kiểm tra **định dạng cơ bản** của mỗi đơn và ngưỡng, nhưng giả định các phần tử trong danh sách thực sự có cấu trúc `Order` và mã đơn không bị trùng theo quy tắc nghiệp vụ. Nếu hệ thống cần bảo đảm **mỗi đơn chỉ được tính một lần**, hãy kiểm tra tính duy nhất của mã, hoặc dùng nguồn dữ liệu đã có ràng buộc duy nhất; không được tự động xem nhiều dòng cùng mã là những đơn khác nhau.
+The function checks **basic format** of each order and the threshold, yet assumes list elements truly have `Order` structure and order IDs do not duplicate per business rules. If the system must guarantee **each order is counted only once**, check ID uniqueness or rely on a data source enforcing uniqueness; never automatically treat multiple rows with the same ID as separate orders.
 
-Đối với ví dụ, số tiền là số nguyên; phép tính tổng dùng số nguyên chính xác. Hàm `average` trả `float` để minh họa tỷ lệ trung bình. Nếu ứng dụng tài chính yêu cầu quy tắc làm tròn cụ thể, nên tính bằng số nguyên theo quy tắc nghiệp vụ hoặc kiểu số thập phân phù hợp, thay vì tự động chấp nhận độ chính xác của `float`.
+In this example, amounts are integers; total computation uses exact integers. The `average` field returns a `float` to illustrate the mean rate. If a financial application requires specific rounding rules, compute with integers per business rules or an appropriate decimal type rather than blindly accepting `float` precision.
 
-### 8.1. Hàm tìm phần tử đầu tiên có thể dừng sớm
+### 8.1. A Search Function for the First Element Can Stop Early
 
-Nếu hệ thống chỉ cần **một đơn đầu tiên**, không cần tổng hợp các giá trị khác:
+If the system needs only the **first matching order**, with no other aggregations:
 
 ~~~python
 def find_first_paid_at_least(
     orders: list[Order], threshold_vnd: int
 ) -> Order | None:
     if type(threshold_vnd) is not int or threshold_vnd < 0:
-        raise ValueError("Ngưỡng phải là số nguyên không âm")
+        raise ValueError("Threshold must be a non-negative integer")
 
     for order in orders:
         if order.status == "PAID" and order.amount_vnd >= threshold_vnd:
@@ -469,150 +469,150 @@ first = find_first_paid_at_least(orders, 500_000)
 assert first is not None and first.order_id == "DH003"
 ~~~
 
-Trong bài học, hàm tìm kiếm riêng giả định các bản ghi đã được kiểm tra kiểu và trạng thái ở bước nhận dữ liệu. Nó cho thấy **`return` trong vòng lặp** làm kết thúc hàm ngay sau khi tìm được kết quả đầu tiên.
+In this lesson, the standalone search function assumes records already passed type and status checks at data ingestion. It shows how **`return` inside a loop** ends the function right after finding the first match.
 
-## 9. Mô phỏng bằng tay: trạng thái thay đổi ra sao?
+## 9. Hand Simulation: How Does State Change?
 
-Bằng cách ghi trạng thái sau từng lượt, ta có thể phát hiện lỗi đếm, lọc và cập nhật kết quả trước khi triển khai.
+By recording state after each pass, we can catch counting, filtering, and update bugs before deployment.
 
-| Sau khi xử lý | paid_count | paid_total (VND) | first_high | high_ids | max_paid |
+| After Processing | `paid_count` | `paid_total` (VND) | `first_high` | `high_ids` | `max_paid` |
 | --- | ---: | ---: | --- | --- | --- |
-| Chưa có đơn nào | 0 | 0 | Không có | [] | Không có |
-| DH001, PAID 250.000 | 1 | 250.000 | Không có | [] | DH001 |
-| DH002, PENDING 950.000 | 1 | 250.000 | Không có | [] | DH001 |
-| DH003, PAID 700.000 | 2 | 950.000 | DH003 | [DH003] | DH003 |
-| DH004, PAID 500.000 | 3 | 1.450.000 | DH003 | [DH003, DH004] | DH003 |
-| DH005, CANCELLED 300.000 | 3 | 1.450.000 | DH003 | [DH003, DH004] | DH003 |
-| DH006, PAID 125.000 | 4 | 1.575.000 | DH003 | [DH003, DH004] | DH003 |
+| No orders yet | 0 | 0 | None | [] | None |
+| DH001, PAID 250,000 | 1 | 250,000 | None | [] | DH001 |
+| DH002, PENDING 950,000 | 1 | 250,000 | None | [] | DH001 |
+| DH003, PAID 700,000 | 2 | 950,000 | DH003 | [DH003] | DH003 |
+| DH004, PAID 500,000 | 3 | 1,450,000 | DH003 | [DH003, DH004] | DH003 |
+| DH005, CANCELLED 300,000 | 3 | 1,450,000 | DH003 | [DH003, DH004] | DH003 |
+| DH006, PAID 125,000 | 4 | 1,575,000 | DH003 | [DH003, DH004] | DH003 |
 
-Có ba điểm cần chú ý:
+Three points to notice:
 
-1. **DH002 có số tiền 950.000 nhưng không được chọn**, vì vị từ yêu cầu đồng thời `status == "PAID"` và `amount >= 500_000`.
-2. Sau DH004, `first_high` **không bị ghi đè**; nó vẫn là DH003, phần tử đủ điều kiện đầu tiên.
-3. Danh sách `high_ids` giữ thứ tự DH003 rồi DH004, đúng với thứ tự duyệt.
+1. **DH002 has amount 950,000 yet is not selected**, because the predicate requires both `status == "PAID"` and `amount >= 500_000`.
+2. After DH004, `first_high` is **not overwritten**; it stays DH003, the first qualifying element.
+3. `high_ids` keeps order DH003 then DH004, matching traversal order.
 
-Mô phỏng bằng tay hữu ích đặc biệt với các lỗi **off-by-one** (lệch một vị trí), khởi tạo sai, cộng nhầm phần tử không hợp lệ hoặc cập nhật sai thứ tự.
+Hand simulation is particularly effective against **off-by-one** bugs, wrong initialization, adding invalid elements, or wrong update order.
 
-## 10. Chứng minh tính đúng bằng bất biến vòng lặp
+## 10. Proving Correctness with Loop Invariants
 
-Một thuật toán có thể cho đáp án đúng trên vài ví dụ nhưng vẫn sai trên dữ liệu khác. Để lập luận chặt chẽ hơn, ta đặt **bất biến** cho từng bước.
+An algorithm can answer correctly on a few examples yet still fail on other data. To reason more rigorously, we establish **invariants** at each step.
 
-Gọi \(n\) là số đơn đầu vào và \(i\) là số đơn đã xử lý. Sau mỗi lượt, xét **tiền tố** gồm đúng i đơn đầu tiên.
+Let \(n\) be the number of input orders and \(i\) be the number of orders processed so far. After each pass, consider the **prefix** consisting of the exact first `i` orders.
 
-Các bất biến mong muốn:
+Desired invariants:
 
-1. `paid_count` bằng **số đơn PAID trong tiền tố**.
-2. `paid_total` bằng **tổng số tiền của các đơn PAID trong tiền tố**.
-3. `high_ids` bằng **danh sách mã mọi đơn PAID đạt ngưỡng trong tiền tố**, giữ đúng thứ tự xuất hiện.
-4. `first_high` là **đơn PAID đạt ngưỡng đầu tiên trong tiền tố**, hoặc `None` nếu chưa có.
-5. `max_paid` là **đơn PAID có số tiền lớn nhất trong tiền tố**, ưu tiên đơn xuất hiện đầu tiên nếu có hòa; hoặc `None` nếu chưa gặp đơn PAID.
+1. `paid_count` equals **the count of PAID orders in the prefix**.
+2. `paid_total` equals **the sum of amounts of PAID orders in the prefix**.
+3. `high_ids` equals **the list of IDs of all qualifying PAID orders in the prefix**, preserving occurrence order.
+4. `first_high` is **the first qualifying PAID order in the prefix**, or `None` if none exists yet.
+5. `max_paid` is **the PAID order with largest amount in the prefix**, favoring earliest occurrence on ties; or `None` if no PAID order seen yet.
 
-### 10.1. Khởi tạo
+### 10.1. Initialization
 
-Trước lượt đầu, \(i=0\), tiền tố rỗng:
+Before the first pass, \(i=0\), empty prefix:
 
-- Số lượng đơn PAID = 0.
-- Tổng tiền PAID = 0.
-- Danh sách lọc rỗng.
-- Chưa tồn tại phần tử đầu tiên hoặc cực đại.
+- Number of PAID orders = 0.
+- PAID total amount = 0.
+- Filtered list is empty.
+- No first or maximum element exists yet.
 
-Vì vậy các giá trị khởi tạo `0`, `[]` và `None` làm tất cả bất biến đúng.
+Thus initial values `0`, `[]`, and `None` satisfy all invariants.
 
-### 10.2. Duy trì
+### 10.2. Maintenance
 
-Giả sử bất biến đúng sau i phần tử:
+Assume the invariants hold after `i` elements:
 
-- **Đơn không PAID:** bỏ qua mọi phép cập nhật; tiền tố mới có thêm một đơn không thuộc các tập cần đếm, nên các bất biến vẫn đúng.
-- **Đơn PAID:** tăng biến đếm và cộng đúng số tiền của đơn mới; vì vậy số lượng và tổng theo tiền tố được cập nhật chính xác.
-- Nếu đơn PAID **đạt ngưỡng**, nối mã vào cuối danh sách lọc. Chỉ khi `first_high` chưa có, ta đặt nó bằng đơn hiện tại, bảo toàn ý nghĩa “đầu tiên”.
-- Nếu đơn PAID có số tiền **lớn hơn** cực đại trước, cập nhật `max_paid`; nếu bằng hoặc nhỏ hơn, giữ kết quả cũ. Như vậy cực đại luôn đúng và giữ quy tắc ưu tiên phần tử đầu tiên khi hòa.
+- **Non-PAID order:** skip all updates; the new prefix adds one order belonging to none of the counted sets, so all invariants remain true.
+- **PAID order:** increment the counter and add the exact amount of the new order; thus prefix count and sum update accurately.
+- If the PAID order **meets the threshold**, append its ID to the filtered list. Only if `first_high` is unset do we set it to the current order, preserving the "first" meaning.
+- If the PAID order has an amount **strictly greater** than the previous maximum, update `max_paid`; if less than or equal, keep the existing result. Thus maximum stays accurate and preserves the tie-breaking rule favoring earliest occurrence.
 
-Do đó bất biến đúng sau \(i+1\) lượt.
+Hence the invariants hold after \(i+1\) passes.
 
-### 10.3. Kết thúc và kết luận
+### 10.3. Termination and Conclusion
 
-Vòng `for` duyệt một danh sách hữu hạn, mỗi lượt chuyển sang phần tử tiếp theo; sau n lượt không còn phần tử chưa xử lý. Bất biến với \(i=n\) khẳng định các kết quả đúng với **toàn bộ danh sách**.
+The `for` loop traverses a finite list, advancing to the next element on each iteration; after `n` passes no unprocessed elements remain. The invariants at \(i=n\) confirm the results hold for the **entire list**.
 
-Biến `average` được tính từ `paid_total` và `paid_count` **sau khi vòng lặp kết thúc**, với kiểm tra mẫu số khác 0. Như vậy kết quả trung bình cũng tuân thủ đặc tả.
+`average` is computed from `paid_total` and `paid_count` **after the loop finishes**, with a nonzero-denominator check. Thus the average result also obeys the specification.
 
-Lập luận này chứng minh **độ đúng của thuật toán** theo tiền điều kiện (danh sách hữu hạn, dữ liệu hợp lệ và không thay đổi trong khi đang duyệt). Nó không chứng minh dữ liệu nguồn phản ánh thế giới thực chính xác hoặc rằng hệ thống đã xử lý trùng mã đúng nếu đặc tả không đề cập.
+This argument proves **algorithm correctness** under the preconditions (finite list, valid data, immutable during traversal). It does not prove source data reflects the real world accurately or that the system handled duplicate IDs properly if unmentioned by the specification.
 
-## 11. Độ phức tạp thời gian và bộ nhớ
+## 11. Time and Space Complexity
 
-Cho \(n\) là số phần tử đầu vào, \(k\) là số đơn PAID đạt ngưỡng và \(p\) là vị trí phần tử đầu tiên thỏa điều kiện (đếm từ 1), nếu có.
+Let \(n\) be the number of input elements, \(k\) be the number of qualifying PAID orders, and \(p\) be the 1-based position of the first matching element, if any.
 
-| Bài toán | Thời gian trường hợp xấu nhất | Bộ nhớ phụ | Có thể dừng sớm? |
+| Problem | Worst-Case Time | Auxiliary Space | Can Stop Early? |
 | --- | --- | --- | :---: |
-| Tìm có tồn tại | O(n) | O(1) | Có |
-| Tìm phần tử đầu tiên | O(n) | O(1) | Có |
-| Đếm số phần tử thỏa điều kiện | O(n) | O(1) | Không, nếu cần đếm chính xác |
-| Tính tổng | O(n) | O(1) | Không |
-| Tìm cực đại | O(n) | O(1) | Thường không |
-| Lọc và lưu k kết quả | O(n) | O(k) | Không, nếu cần toàn bộ |
-| Một lượt tính nhiều kết quả như phần 8 | O(n) | O(k) | Không, vì phải hoàn tất tổng hợp |
+| Existence check | O(n) | O(1) | Yes |
+| Find first matching element | O(n) | O(1) | Yes |
+| Count matching elements | O(n) | O(1) | No, if exact count needed |
+| Sum | O(n) | O(1) | No |
+| Find maximum | O(n) | O(1) | Usually no |
+| Filter and store `k` results | O(n) | O(k) | No, if all needed |
+| Single pass computing multiple results as in Sec. 8 | O(n) | O(k) | No, must finish aggregation |
 
-Các chi phí trên giả định việc đọc một phần tử, kiểm tra trạng thái, so sánh số tiền và cập nhật biến đếm/tổng là thao tác chi phí hằng số trong mô hình phân tích, còn việc nối vào cuối danh sách động được tính theo **chi phí khấu hao** thường gặp. Nếu mỗi phần tử có chuỗi rất dài hoặc việc kiểm tra cần truy vấn mạng, phải đưa thêm chi phí tương ứng vào mô hình.
+These costs assume reading an element, checking status, comparing amounts, and updating counters/sums are constant-cost operations in the analysis model, while appending to a dynamic list uses typical **amortized cost**. If elements carry huge strings or checks require network calls, corresponding costs must enter the model.
 
-### 11.1. Trường hợp tốt nhất và xấu nhất của tìm kiếm
+### 11.1. Best and Worst Cases of Search
 
-- Nếu phần tử đầu tiên thỏa điều kiện, tìm kiếm có thể dừng sau **1 phép kiểm tra**: O(1) trong trường hợp tốt nhất.
-- Nếu phần tử thỏa cuối cùng hoặc không có phần tử thỏa, thuật toán kiểm tra **n phần tử**: O(n) trường hợp xấu nhất.
-- Nếu phần tử đầu tiên nằm ở vị trí p, số phần tử được kiểm tra đúng bằng p.
+- If the first element matches, search stops after **1 check**: `O(1)` best case.
+- If the matching element is last or absent, the algorithm inspects **`n` elements**: `O(n)` worst case.
+- If the first matching element sits at position `p`, the number of inspected elements equals `p`.
 
-**O(n)** nói về tốc độ tăng của số thao tác khi n tăng, không phải thời gian tuyệt đối bằng bao nhiêu mili giây. Nó cũng không có nghĩa mọi thuật toán O(n) đều chạy cùng tốc độ thực tế.
+**O(n)** describes how operation count grows as `n` increases, not absolute time in milliseconds. Nor does it mean all `O(n)` algorithms run at the same actual speed.
 
-### 11.2. Tính một lượt hay nhiều lượt?
+### 11.2. One Pass or Multiple Passes?
 
-Nếu tính tổng và số lượng trong **hai lượt riêng**, tổng số phép xét có thể khoảng \(2n\), vẫn là **O(n)**. Tính cùng trong một lượt có thể giảm hằng số, nhưng cũng có thể khiến mã phức tạp hơn.
+Computing sum and count in **two separate passes** takes around \(2n\) checks total, still **O(n)**. Combining into one pass can trim constant factors, yet may make code more complex.
 
-Nên ưu tiên tính rõ ràng; chỉ tối ưu số lượt khi dữ liệu đủ lớn hoặc chi phí đọc dữ liệu đáng kể. Nếu chỉ cần `first_high`, đừng mặc định dùng hàm tổng hợp đầy đủ làm mất lợi ích dừng sớm.
+Favor clarity; optimize pass count only when data is large enough or data-reading cost is significant. If only `first_high` is needed, do not default to a full aggregation function that forfeits early stopping.
 
-### 11.3. Khi nào tìm kiếm nhị phân phù hợp hơn?
+### 11.3. When Is Binary Search Better Suited?
 
-**Tìm kiếm nhị phân** cần dữ liệu được tổ chức theo **thứ tự phù hợp với khóa tìm kiếm** và khả năng truy cập hiệu quả vào vị trí giữa. Danh sách đơn hàng trong ví dụ được lưu theo thứ tự xử lý, không phải sắp theo số tiền hoặc trạng thái, nên không thể dùng tìm kiếm nhị phân một cách tùy tiện để tìm “đơn PAID đầu tiên đạt ngưỡng”.
+**Binary search** requires data organized in **an order matching the search key** plus efficient access to the middle position. The order list in the example is stored in processing order, not sorted by amount or status, so binary search cannot arbitrarily find "the first PAID order meeting the threshold."
 
-Nếu có một danh sách **đã sắp xếp theo khóa thích hợp** và cần thực hiện nhiều truy vấn, tìm kiếm nhị phân có thể chỉ cần O(log n) phép so sánh mỗi lần. Tuy nhiên, việc sắp xếp lại ban đầu có thể tốn O(n log n), làm mất thứ tự nghiệp vụ và chưa chắc kinh tế nếu chỉ tìm một lần.
+If a list is **already sorted by an appropriate key** and many queries are needed, binary search can take just `O(log n)` comparisons per query. However, sorting initially costs `O(n log n)`, destroys business order, and may be uneconomical for a single lookup.
 
-## 12. Những trường hợp biên cần xử lý
+## 12. Edge Cases to Handle
 
-| Tình huống | Cách xử lý phù hợp |
+| Situation | Appropriate Handling |
 | --- | --- |
-| Danh sách rỗng | `count=0`, `total=0`, danh sách lọc rỗng; `first`, `max`, `average` là `None` |
-| Không có đơn PAID | Không có đơn đầu tiên/cực đại; trung bình không xác định |
-| Tất cả đơn PAID dưới ngưỡng | Danh sách lọc rỗng, `first_high=None` nhưng tổng và số lượng vẫn có giá trị |
-| Ngưỡng bằng 0 | Mọi đơn PAID có số tiền không âm đều đạt ngưỡng |
-| Ngưỡng âm hoặc sai kiểu | Báo lỗi trước khi duyệt |
-| Đơn tiền 0 | Vẫn là đơn PAID hợp lệ theo giả định, có thể là cực đại nếu nó là đơn PAID duy nhất |
-| Hai đơn cùng tiền lớn nhất | Trả đơn xuất hiện sớm nhất nếu dùng `>`; quy tắc phải được công bố |
-| Mã đơn lặp | Nếu nghiệp vụ yêu cầu mã duy nhất, cần kiểm tra hoặc ràng buộc nguồn; không tự coi là hai đơn hợp lệ |
-| Đơn bị hủy nhưng số tiền cao | Không được đưa vào tổng hoặc tập PAID |
-| Trạng thái không nhận biết, số tiền âm | Từ chối dữ liệu hoặc xử lý theo chính sách đã định; không tự thêm vào tổng |
-| Danh sách thay đổi khi duyệt | Cần xác định dữ liệu theo thời điểm hoặc snapshot để kết quả có nghĩa |
+| Empty list | `count=0`, `total=0`, empty filtered list; `first`, `max`, `average` are `None` |
+| No PAID orders | No first/max order; average undefined |
+| All PAID orders below threshold | Filtered list empty, `first_high=None`, yet total and count still valid |
+| Threshold equals 0 | Every PAID order with non-negative amount meets threshold |
+| Negative or wrong-type threshold | Raise error before traversing |
+| Order with amount 0 | Still valid PAID order per assumptions; can be maximum if sole PAID order |
+| Two orders tied for largest amount | Return earliest occurrence if using `>`; rule must be stated |
+| Duplicate order IDs | If business requires unique IDs, validate or constrain source; do not treat blindly as two valid orders |
+| Cancelled order with high amount | Must not enter PAID total or set |
+| Unrecognized status, negative amount | Reject data or handle per policy; never silently add to total |
+| List mutated while traversing | Must fix data to a point-in-time snapshot for results to be meaningful |
 
-### Phân biệt đơn vị đếm
+### Distinguishing Counting Units
 
-“Đếm số dòng PAID” khác “đếm số **mã đơn PAID duy nhất**”. Nếu nguồn dữ liệu lặp mã đơn do đồng bộ hoặc phép JOIN, hai đại lượng có thể khác nhau. Muốn đếm duy nhất, có thể cần một `set` mã đã thấy, tăng bộ nhớ lên O(u) với u mã phân biệt, hoặc xử lý tính duy nhất trong cơ sở dữ liệu.
+"Counting PAID rows" differs from "counting **unique PAID order IDs**." If the data source duplicates order IDs due to sync retries or `JOIN`s, the two numbers differ. Counting uniquely may require a `set` of seen IDs, increasing memory to `O(u)` for `u` distinct IDs, or handling uniqueness inside the database.
 
-## 13. Thiết kế kiểm thử theo đặc tả
+## 13. Designing Tests from Specifications
 
-Một vài kết quả đúng trên dữ liệu mẫu không đủ chứng minh thuật toán luôn đúng. Bộ kiểm thử nên bao gồm ví dụ bình thường, dữ liệu rỗng, trường hợp biên và những tình huống phân biệt các cách hiểu.
+A few passing examples on sample data do not prove an algorithm always works. A test suite should include normal examples, empty data, boundary cases, and cases distinguishing interpretations.
 
-### 13.1. Bảng kiểm thử thủ công
+### 13.1. Manual Test Table
 
-| Ca thử | Đầu vào | Kỳ vọng |
+| Test Case | Input | Expected |
 | --- | --- | --- |
-| Bộ dữ liệu mẫu | 6 đơn, ngưỡng 500.000 | Count 4, total 1.575.000, first DH003, high [DH003, DH004], max DH003 |
-| Không có đơn | Danh sách rỗng | Count 0, total 0, first/max/average `None`, high [] |
-| Không có PAID | Chỉ PENDING, CANCELLED | Count 0, total 0, không có cực đại |
-| Một đơn PAID 0 VND | Ngưỡng 0 | Count 1, total 0, first/max chính là đơn đó |
-| Hai đơn PAID bằng tiền tối đa | Cùng tiền 700.000, thứ tự xác định | Max là đơn xuất hiện trước |
-| Đơn PENDING lớn hơn mọi đơn PAID | PENDING 2.000.000, PAID 50.000 | Cực đại chỉ xét PAID 50.000 |
-| Ngưỡng sai | -1 hoặc 2,5 | Báo lỗi |
-| Bản ghi không hợp lệ | Mã rỗng, status lạ, tiền âm | Báo lỗi dữ liệu |
+| Sample dataset | 6 orders, threshold 500,000 | Count 4, total 1,575,000, first DH003, high [DH003, DH004], max DH003 |
+| No orders | Empty list | Count 0, total 0, first/max/average `None`, high [] |
+| No PAID orders | Only PENDING, CANCELLED | Count 0, total 0, no maximum |
+| One 0-VND PAID order | Threshold 0 | Count 1, total 0, first/max is that order |
+| Two PAID orders tied at max | Both 700,000, defined order | Max is the earlier order |
+| PENDING order larger than all PAID | PENDING 2,000,000, PAID 50,000 | Max considers only PAID 50,000 |
+| Invalid threshold | -1 or 2.5 | Raise error |
+| Invalid record | Empty ID, unknown status, negative amount | Raise data error |
 
-### 13.2. Kiểm thử Python
+### 13.2. Python Tests
 
-Đoạn dưới đây có thể đặt **sau phần mã hoàn chỉnh** để đối chiếu:
+The snippet below can be placed **after the complete program** for verification:
 
 ~~~python
 assert summary.paid_count == 4
@@ -654,31 +654,31 @@ try:
 except ValueError:
     pass
 else:
-    raise AssertionError("Phải từ chối ngưỡng âm")
+    raise AssertionError("Must reject negative threshold")
 ~~~
 
-Các phép kiểm tra trên là **mã để người học thực hành**, không đồng nghĩa đã chạy trong môi trường dự án. Bên cạnh kiểm thử ví dụ, có thể bổ sung **kiểm thử theo tính chất**:
+The checks above are **code for learners to practice with**, not a claim they were executed in a project environment. Alongside example tests, one can add **property tests**:
 
 - `0 <= paid_count <= len(orders)`.
 - `len(high_value_ids) <= paid_count`.
-- `first_high_value is None` khi và chỉ khi danh sách `high_value_ids` rỗng, với đầu vào hợp lệ.
-- Nếu `max_paid` tồn tại, nó có số tiền không nhỏ hơn bất kỳ đơn PAID nào trong đầu vào.
-- Khi thêm một đơn PENDING hợp lệ vào cuối danh sách, số lượng, tổng, danh sách lọc và cực đại PAID không đổi.
+- `first_high_value is None` if and only if `high_value_ids` is empty, on valid inputs.
+- If `max_paid` exists, its amount is no smaller than any PAID order in the input.
+- Appending a valid PENDING order to the end leaves PAID count, total, filtered list, and max unchanged.
 
-Các bất biến và tính chất này giúp phát hiện lỗi ngay cả khi chưa biết trước mọi đáp án cụ thể.
+These invariants and properties catch defects even when exact outputs are not precomputed.
 
-## 14. Từ vòng lặp sang `map`, `filter`, `reduce`
+## 14. From Loops to `map`, `filter`, `reduce`
 
-Nhiều hệ thống diễn đạt xử lý tập hợp dữ liệu bằng ba ý tưởng:
+Many systems express collection processing using three ideas:
 
-1. **Map:** biến đổi từng phần tử thành một giá trị khác.
-2. **Filter:** giữ phần tử thỏa một vị từ.
-3. **Reduce/Fold:** tích lũy một kết quả từ nhiều phần tử theo quy tắc cập nhật.
+1. **Map:** transform each element into another value.
+2. **Filter:** keep elements satisfying a predicate.
+3. **Reduce/Fold:** accumulate a result from multiple elements via an update rule.
 
-Ví dụ, với danh sách `orders` đã tạo:
+For example, using the `orders` list created earlier:
 
 ~~~python
-# Lọc các đơn đã thanh toán, rồi lấy số tiền từng đơn.
+# Filter paid orders, then extract each order's amount.
 paid_amounts = [
     order.amount_vnd
     for order in orders
@@ -686,7 +686,7 @@ paid_amounts = [
 ]
 assert paid_amounts == [250_000, 700_000, 500_000, 125_000]
 
-# Tổng có thể tính qua biểu thức sinh, không cần tạo list trung gian.
+# Sum can be computed via generator expression without building an intermediate list.
 total_paid = sum(
     order.amount_vnd
     for order in orders
@@ -694,7 +694,7 @@ total_paid = sum(
 )
 assert total_paid == 1_575_000
 
-# any() có thể dừng khi đã có phần tử đầu tiên thỏa điều kiện.
+# any() can stop once the first qualifying element is found.
 has_high_value = any(
     order.status == "PAID" and order.amount_vnd >= 500_000
     for order in orders
@@ -702,141 +702,141 @@ has_high_value = any(
 assert has_high_value is True
 ~~~
 
-**Tư duy tích lũy vẫn hiện diện** trong những hàm này, dù người lập trình không tự viết `for` bên ngoài. `sum` cập nhật tổng; `any` tích lũy kết quả tồn tại và có thể dừng sớm; list comprehension thực hiện duyệt và lọc.
+**Accumulation thinking is still present** in these functions even if the programmer does not write an explicit `for` loop. `sum` updates a running total; `any` accumulates existence and can stop early; list comprehensions perform traversal and filtering.
 
-### 14.1. Phần tử đơn vị và tính kết hợp
+### 14.1. Identity Elements and Associativity
 
-Một phép tích lũy thường có **giá trị đơn vị** (*identity element*) hợp lý:
+An accumulation operation usually has a natural **identity element**:
 
-| Phép tích lũy | Giá trị khởi tạo thường dùng | Vì sao? |
+| Accumulation | Common Initial Value | Why? |
 | --- | --- | --- |
-| Tổng số học | 0 | \(0+x=x\) |
-| Tích số học | 1 | \(1\times x=x\) |
-| Đếm | 0 | Chưa gặp phần tử nào |
-| Kiểm tra “có ít nhất một” | False | Chưa có bằng chứng tồn tại |
-| Kiểm tra “mọi phần tử đều đạt” | True | Tiền tố rỗng chưa có phản ví dụ |
-| Nối danh sách | [] | Danh sách rỗng không thêm phần tử |
-| Min/max trên tập có thể rỗng | `None` hoặc phần tử đầu hợp lệ | Không mặc định số 0 là cực trị |
+| Arithmetic sum | 0 | \(0+x=x\) |
+| Arithmetic product | 1 | \(1\times x=x\) |
+| Counting | 0 | No elements seen yet |
+| Check "at least one" | False | No evidence of existence yet |
+| Check "all satisfy" | True | Empty prefix has no counterexample |
+| List concatenation | [] | Empty list adds no elements |
+| Min/max on potentially empty set | `None` or first valid element | Never assume 0 is an extremum |
 
-Trong xử lý song song, một phép giảm có **tính kết hợp** có thể được tính từng phần rồi gộp lại. Phép cộng số nguyên có tính kết hợp trong mô hình số học chính xác; phép ghép chuỗi cần giữ **đúng thứ tự** dù có tính kết hợp; phép trừ không có tính kết hợp và không thể tùy tiện chia nhóm để gộp.
+In parallel processing, an **associative** reduction can be computed in chunks and combined. Integer addition is associative under exact arithmetic; string concatenation requires preserving **order** even though it is associative; subtraction is non-associative and cannot be arbitrarily regrouped.
 
-Với số thực dấu chấm động, thứ tự cộng có thể ảnh hưởng kết quả vì làm tròn, dù cộng số thực trong toán học có tính kết hợp. Đây là lý do dữ liệu tài chính và tính toán khoa học cần chọn kiểu số, thứ tự xử lý và sai số cho phù hợp.
+With floating-point numbers, addition order can affect the result due to rounding, even though mathematical real addition is associative. This is why financial data and scientific computing must carefully select numeric types, processing order, and error tolerances.
 
-## 15. Khi dữ liệu đến từ tệp, mạng hoặc cơ sở dữ liệu
+## 15. When Data Comes from Files, Networks, or Databases
 
-Trong ví dụ, toàn bộ đơn hàng đã nằm trong một `list`. Hệ thống thực tế có thể đọc dữ liệu từ:
+In the example, all orders already sat in a `list`. Real systems may read data from:
 
-- **Tệp:** đọc từng dòng hoặc từng bản ghi thay vì tải tất cả vào RAM.
-- **Mạng/API:** nhận dữ liệu theo trang hoặc theo luồng, có khả năng trễ, thất bại hoặc gửi trùng.
-- **Cơ sở dữ liệu:** lọc, tìm kiếm, đếm và tổng hợp ngay trong hệ quản trị dữ liệu, tận dụng chỉ mục và kế hoạch truy vấn.
+- **Files:** read line by line or record by record instead of loading everything into RAM.
+- **Networks/APIs:** receive data paginated or streamed, subject to latency, failures, or duplicate deliveries.
+- **Databases:** filter, search, count, and aggregate right inside the DBMS, leveraging indexes and query plans.
 
 ~~~mermaid
 flowchart LR
-    A["Tệp / API / Cơ sở dữ liệu"] --> B["Đọc từng bản ghi"]
-    B --> C["Kiểm tra dữ liệu<br/>và điều kiện PAID"]
-    C --> D["Cập nhật count, total, max"]
-    C --> E["Phát hoặc lưu danh sách đơn đạt ngưỡng"]
-    D --> F["Bản tóm tắt"]
-    E --> G["Danh sách kết quả"]
+    A["File / API / Database"] --> B["Read record by record"]
+    B --> C["Validate data<br/>and PAID condition"]
+    C --> D["Update count, total, max"]
+    C --> E["Emit or store qualifying order list"]
+    D --> F["Summary"]
+    E --> G["Result list"]
 ~~~
 
-### 15.1. Duyệt theo luồng
+### 15.1. Streaming Traversal
 
-Nếu dữ liệu được **đọc lần lượt** và mỗi phần tử chỉ cần xử lý một lần, bộ đếm, tổng và cực đại có thể cập nhật **trực tuyến** (*streaming*) bằng một lượng bộ nhớ phụ cố định. Việc lưu lại tất cả mã phù hợp vẫn cần bộ nhớ tỷ lệ với số phần tử được giữ, trừ khi phát chúng ra hệ thống nhận kết quả.
+If data is **read sequentially** and each element needs processing only once, counters, sums, and maxima can update **online** (*streaming*) using fixed auxiliary space. Retaining all matching IDs still needs space proportional to kept elements, unless emitted downstream.
 
-Đối với **luồng vô hạn**, không có “kết thúc toàn bộ danh sách”. Cần đổi bài toán thành tổng hợp theo **cửa sổ thời gian**, **số lượng bản ghi**, hoặc mốc chốt dữ liệu cụ thể.
+For **infinite streams**, there is no "end of the entire list." The problem must shift to aggregating over **time windows**, **record counts**, or defined data checkpoints.
 
-### 15.2. Ví dụ truy vấn SQL
+### 15.2. SQL Query Example
 
-Giả sử có bảng `orders` với các cột `order_id`, `status`, `amount_vnd` và một cột `created_at` nếu cần thứ tự thời gian:
+Suppose there is an `orders` table with columns `order_id`, `status`, `amount_vnd`, and a `created_at` column if chronological order is needed:
 
 ~~~sql
--- Đếm và tổng hợp các đơn đã thanh toán.
+-- Count and aggregate paid orders.
 SELECT COUNT(*) AS paid_count,
        COALESCE(SUM(amount_vnd), 0) AS paid_total_vnd,
        MAX(amount_vnd) AS max_paid_amount
 FROM orders
 WHERE status = 'PAID';
 
--- Tìm một đơn PAID đạt ngưỡng; thứ tự phải có quy tắc.
+-- Find one PAID order meeting threshold; order must have a rule.
 SELECT order_id, amount_vnd
 FROM orders
 WHERE status = 'PAID' AND amount_vnd >= 500000
 ORDER BY created_at ASC, order_id ASC
 LIMIT 1;
 
--- Danh sách mã PAID đạt ngưỡng theo thứ tự xác định.
+-- List of qualifying PAID IDs in deterministic order.
 SELECT order_id
 FROM orders
 WHERE status = 'PAID' AND amount_vnd >= 500000
 ORDER BY created_at ASC, order_id ASC;
 ~~~
 
-Điểm cần lưu ý:
+Points to note:
 
-- Truy vấn `SELECT` **không có `ORDER BY`** không bảo đảm thứ tự hàng. Nếu “đơn đầu tiên” có ý nghĩa nghiệp vụ, phải quy định và truy vấn theo một khóa có thứ tự xác định.
-- `COUNT(*)` có thể trả 0 với tập rỗng; `SUM` và `MAX` thường trả `NULL` nếu không có hàng, nên ví dụ dùng `COALESCE` cho tổng. Cần quy định rõ quy tắc dữ liệu rỗng.
-- Khả năng dùng chỉ mục có thể giúp lọc và truy vấn hiệu quả, nhưng không được kết luận cứ có SQL là luôn nhanh hơn vòng lặp trong mọi tình huống.
-- Các câu SQL minh họa cú pháp phổ biến với `LIMIT`; cú pháp tương đương, kiểu số và quy tắc `NULL` cần được kiểm tra trong hệ quản trị cụ thể.
+- A `SELECT` query **without `ORDER BY`** does not guarantee row order. If "first order" has business meaning, specify and query by a deterministically ordered key.
+- `COUNT(*)` can return 0 on an empty set; `SUM` and `MAX` typically return `NULL` when no rows match, so the example uses `COALESCE` for the sum. Define empty-data rules clearly.
+- Indexes can make filtering and queries efficient, yet one must never conclude SQL is always faster than a loop in every situation.
+- These SQL statements illustrate common syntax with `LIMIT`; exact equivalent syntax, numeric types, and `NULL` rules must be verified for the specific DBMS.
 
-### 15.3. Dữ liệu nhất quán và chống đếm trùng
+### 15.3. Consistent Data and Preventing Double-Counting
 
-Nếu một API trả cùng đơn ở hai trang, phép cộng đơn giản sẽ **đếm hai lần**. Nếu đơn đổi từ PENDING sang PAID giữa các lần tải trang, tổng hợp có thể trộn dữ liệu từ các thời điểm khác nhau.
+If an API returns the same order across two pages, naive addition will **double-count**. If an order transitions from PENDING to PAID between page fetches, aggregation may mix data from different points in time.
 
-Một quy trình thật cần xác định:
+A production workflow must clarify:
 
-1. **Đơn vị xử lý**: bản ghi, đơn hàng duy nhất hay sự kiện trạng thái?
-2. **Thời điểm dữ liệu**: toàn bộ danh sách thuộc cùng một snapshot hay dữ liệu đang thay đổi?
-3. **Định danh**: mã đơn có duy nhất và ổn định không?
-4. **Xử lý trùng**: bỏ trùng theo mã, theo sự kiện hay không bỏ trùng?
-5. **Tính lặp an toàn**: thử lại trang hoặc thông điệp có làm tăng tổng hai lần không?
+1. **Processing unit**: row, unique order, or state event?
+2. **Data point in time**: does the entire list belong to a single snapshot, or is data mutating?
+3. **Identifier**: are order IDs unique and stable?
+4. **Deduplication**: deduplicate by ID, by event, or no deduplication?
+5. **Idempotency**: will retrying a page or message add to the sum twice?
 
-Hệ điều hành cung cấp tiến trình, bộ nhớ và I/O; mạng truyền dữ liệu với độ trễ và lỗi; cơ sở dữ liệu có thể bảo đảm một phần tính nhất quán bằng giao dịch và ràng buộc. **Thuật toán duyệt đúng** vẫn cần **đầu vào được xác định đúng** để tạo ra kết quả hữu ích.
+Operating systems provide processes, memory, and I/O; networks transmit data with latency and faults; databases can enforce partial consistency via transactions and constraints. A **correct traversal algorithm** still needs **properly defined inputs** to produce useful outputs.
 
-## 16. Lỗi thường gặp khi duyệt và tích lũy
+## 16. Common Pitfalls in Traversal and Accumulation
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Pitfall | Consequence | Prevention |
 | --- | --- | --- |
-| Khởi tạo biến đếm bằng 1 | Đếm thừa kể cả khi danh sách rỗng | Khởi tạo 0, kiểm tra tiền tố rỗng |
-| Quên tăng chỉ số trong vòng `while` | Có thể lặp vô hạn | Chứng minh biến giảm và điều kiện dừng |
-| Dùng `index <= n` thay vì `index < n` | Truy cập vượt giới hạn | Kiểm thử danh sách rỗng và phần tử cuối |
-| Chỉ kiểm tra số tiền, bỏ qua trạng thái PAID | Tính nhầm PENDING/CANCELLED | Xác định vị từ gồm đủ điều kiện |
-| Ghi đè kết quả `first` mỗi lần thỏa | Trả phần tử cuối thay vì đầu | Chỉ gán khi chưa có kết quả |
-| Dùng `>=` cho cực đại khi muốn giữ phần tử đầu tiên | Hòa điểm sẽ chọn phần tử xuất hiện sau | Quy định rõ cách phá hòa |
-| Tính trung bình khi count bằng 0 | Chia cho 0 hoặc trả giá trị gây hiểu lầm | Kiểm tra điều kiện trước khi chia |
-| Khởi tạo max bằng 0 cho mọi miền dữ liệu | Sai với giá trị âm hoặc trường hợp rỗng | Dùng `None` hoặc phần tử hợp lệ đầu |
-| Dừng ở kết quả đầu tiên dù cần đếm/tổng hợp | Thiếu các phần tử phía sau | Phân biệt tìm một và tìm tất cả |
-| Cho rằng đầu vào luôn có thứ tự thời gian | “Đầu tiên” bị hiểu sai | Đặc tả và cố định thứ tự xử lý |
-| Đếm dòng trùng như các đơn riêng | Đếm và tổng thừa | Làm rõ định danh và xử lý trùng |
-| Tải tất cả dữ liệu lớn dù chỉ cần số đếm | Tăng RAM, thời gian truyền dữ liệu | Dùng tổng hợp ở nguồn hoặc xử lý luồng |
+| Initializing counter to 1 | Overcounts even on empty lists | Initialize to 0, check empty prefix |
+| Forgetting to increment index in `while` | Can loop infinitely | Prove decreasing variable and termination condition |
+| Using `index <= n` instead of `index < n` | Out-of-bounds access | Test empty lists and last element |
+| Checking amount only, skipping PAID status | Miscounts PENDING/CANCELLED | Define predicate with all conditions |
+| Overwriting `first` on every match | Returns last element instead of first | Assign only when result is unset |
+| Using `>=` for max when wanting first element | Ties pick the later occurrence | Specify tie-breaking rule clearly |
+| Dividing for average when count is 0 | Division by zero or misleading value | Check condition before dividing |
+| Initializing max to 0 for all domains | Wrong on negative values or empty cases | Use `None` or first valid element |
+| Stopping at first match when counting/aggregating | Misses later elements | Distinguish find-one from find-all |
+| Assuming input is always time-ordered | "First" gets misinterpreted | Specify and enforce processing order |
+| Counting duplicate rows as separate orders | Inflated counts and totals | Clarify identifiers and deduplication |
+| Loading huge datasets just for a count | Wastes RAM and transfer time | Aggregate at source or stream |
 
-## 17. Bài tập tự luyện
+## 17. Self-Practice Exercises
 
-### Bài 1 — Duyệt và mô phỏng
+### Exercise 1 — Traversal and Simulation
 
-Với sáu đơn hàng ở phần 1, hãy lập bảng `paid_count` và `paid_total` sau mỗi lượt duyệt, không nhìn lại bảng ở phần 9. Tại sao DH002 và DH005 không được tính vào tổng dù có số tiền khác 0?
+For the six orders in Section 1, build a table of `paid_count` and `paid_total` after each pass without looking back at Section 9. Why are DH002 and DH005 excluded from the total despite nonzero amounts?
 
-### Bài 2 — Thay đổi ngưỡng
+### Exercise 2 — Changing the Threshold
 
-Nếu ngưỡng đơn PAID giá trị cao thay từ 500.000 thành **200.000 VND**, hãy cho biết:
+If the high-value PAID threshold changes from 500,000 to **200,000 VND**, state:
 
-1. Đơn PAID đầu tiên đạt ngưỡng.
-2. Danh sách **tất cả** mã đơn đạt ngưỡng.
-3. Số lượng đơn PAID, tổng tiền và cực đại có thay đổi không?
+1. The first PAID order meeting the threshold.
+2. The list of **all** order IDs meeting the threshold.
+3. Do PAID count, total amount, and maximum change?
 
-*Đáp án đối chiếu:* đầu tiên DH001; danh sách [DH001, DH003, DH004]; số đơn PAID 4, tổng 1.575.000 VND và cực đại DH003 không đổi vì không phụ thuộc ngưỡng lọc.
+*Reference answer:* first DH001; list [DH001, DH003, DH004]; PAID count 4, total 1,575,000 VND, and max DH003 are unchanged because they do not depend on the filter threshold.
 
-### Bài 3 — Không có dữ liệu
+### Exercise 3 — Missing Data
 
-Hãy viết một hàm nhận danh sách số nguyên và trả về **số lớn nhất**, hoặc `None` nếu danh sách rỗng. Giải thích vì sao không nên mặc định trả 0.
+Write a function taking a list of integers and returning **the largest number**, or `None` if the list is empty. Explain why returning 0 by default is wrong.
 
-### Bài 4 — Kiểm tra tính đúng
+### Exercise 4 — Checking Correctness
 
-Viết bất biến vòng lặp cho thuật toán đếm số chẵn trong một danh sách. Chứng minh ba bước: khởi tạo, duy trì sau mỗi phần tử, và kết luận khi duyệt xong.
+Write a loop invariant for an algorithm counting even numbers in a list. Prove three steps: initialization, maintenance after each element, and conclusion after traversal finishes.
 
-### Bài 5 — Phát hiện lỗi tìm kiếm
+### Exercise 5 — Spotting a Search Bug
 
-Một lập trình viên viết:
+A programmer writes:
 
 ~~~python
 def bad_first(numbers, target):
@@ -847,50 +847,50 @@ def bad_first(numbers, target):
     return found
 ~~~
 
-Đoạn mã có trả được **giá trị target** khi tìm thấy không? Nó có giúp xác định **vị trí đầu tiên** của target không? Hãy sửa hàm để trả **chỉ số xuất hiện đầu tiên**, hoặc `None` nếu không có, đồng thời dừng sớm.
+Does this return the **target value** when found? Does it identify the **first position** of `target`? Fix the function to return the **first occurrence index**, or `None` if absent, while stopping early.
 
-### Bài 6 — So sánh hai thuật toán
+### Exercise 6 — Comparing Two Algorithms
 
-Cách A duyệt một lần để đếm và tính tổng. Cách B duyệt hai lần, một lần đếm và một lần cộng. Cả hai có độ phức tạp Big-O là gì? Trong hoàn cảnh nào cách A có lợi ích thực tế rõ hơn?
+Approach A traverses once to count and sum. Approach B traverses twice: once to count and once to sum. What is the Big-O complexity of both? Under what circumstances does Approach A offer a clear practical advantage?
 
-### Bài 7 — Cực đại và trường hợp hòa
+### Exercise 7 — Maximum and Ties
 
-Cho danh sách các điểm `[6, 9, 4, 9]`. Viết thuật toán trả **chỉ số của phần tử lớn nhất đầu tiên**, dự đoán kết quả và giải thích vì sao phép so sánh `>` khác `>=` ở bước cập nhật.
+Given score list `[6, 9, 4, 9]`. Write an algorithm returning **the index of the first maximum element**, predict the output, and explain why `>` differs from `>=` in the update step.
 
-### Bài 8 — Duyệt dữ liệu theo trang
+### Exercise 8 — Paginated Data Traversal
 
-Một API trả 100 đơn hàng mỗi trang, nhưng không bảo đảm thứ tự giữa các trang khi có đơn mới. Bạn cần biết thêm điều gì để xác định “đơn PAID đầu tiên theo thời điểm tạo” và để tính tổng không đếm trùng?
+An API returns 100 orders per page, yet does not guarantee cross-page consistency when new orders arrive. What else do you need to know to determine "the first PAID order by creation time" and compute a duplicate-free sum?
 
-### Bài 9 — Tính tổng không giữ toàn bộ dữ liệu
+### Exercise 9 — Summing Without Holding All Data
 
-Giả sử đọc một tệp rất lớn, mỗi dòng là một số nguyên. Hãy mô tả thuật toán một lượt để tính tổng và đếm số dương. Cần bao nhiêu bộ nhớ phụ nếu không giữ lại các dòng? Điều gì thay đổi nếu cần trả toàn bộ những số dương?
+Suppose reading a huge file where each line is an integer. Describe a single-pass algorithm to sum and count positive numbers. How much auxiliary space is needed if lines are not retained? What changes if all positive numbers must be returned?
 
-### Bài 10 — Lựa chọn cấu trúc dữ liệu
+### Exercise 10 — Choosing Data Structures
 
-Vì sao việc tìm kiếm theo thứ tự nhập có thể dùng danh sách, trong khi tìm kiếm lặp đi lặp lại theo mã đơn duy nhất có thể hưởng lợi từ **bảng băm/dictionary**? So sánh chi phí xây dựng cấu trúc tra cứu với lợi ích khi có nhiều truy vấn, và nêu cách xử lý mã đơn trùng.
+Why can searching in insertion order use a list, whereas repeated lookups by unique order ID benefit from a **hash table / dictionary**? Compare index-building cost against multi-query benefit, and state how duplicate order IDs are handled.
 
-## 18. Checklist thiết kế một lượt duyệt
+## 18. Single-Pass Design Checklist
 
-1. **Dữ liệu nào được duyệt?** Danh sách đã cố định, tập dòng trong cơ sở dữ liệu hay một luồng sự kiện?
-2. **“Mỗi phần tử” nghĩa là gì?** Dòng, bản ghi, đối tượng duy nhất hay sự kiện trạng thái?
-3. **Thứ tự duyệt có ý nghĩa không?** Nếu cần “đầu tiên”, thứ tự được xác định bằng đâu?
-4. **Vị từ kiểm tra đủ điều kiện chưa?** Có cần đồng thời nhiều điều kiện Boolean?
-5. **Kết quả cần kiểu gì?** Boolean, một phần tử, vị trí, số đếm, tổng, cực đại hay danh sách?
-6. **Biến tích lũy khởi tạo thế nào?** Có đúng với tiền tố rỗng và dữ liệu đặc biệt không?
-7. **Khi nào được dừng sớm?** Có bỏ sót kết quả mà đặc tả cần không?
-8. **Bất biến là gì?** Sau i phần tử, mỗi biến đại diện chính xác cho đại lượng nào?
-9. **Danh sách rỗng và không có phần tử phù hợp được xử lý ra sao?**
-10. **Chi phí O(n), O(k) có phù hợp quy mô dữ liệu không?** Có cần chỉ mục, xử lý theo luồng hoặc tổng hợp tại nguồn?
-11. **Dữ liệu có nhất quán, hợp lệ và không trùng theo nghiệp vụ không?** Rủi ro do mạng, I/O, DB hay thử lại có được xét?
-12. **Kiểm thử đã bao phủ trường hợp bình thường, ranh giới, hòa, dữ liệu sai và thiếu chưa?**
+1. **What data is traversed?** Fixed list, database rows, or event stream?
+2. **What does "each element" mean?** Row, record, unique entity, or state event?
+3. **Does traversal order matter?** If "first" is needed, how is order defined?
+4. **Is the predicate complete?** Are multiple Boolean conditions needed simultaneously?
+5. **What result type is required?** Boolean, one element, position, count, sum, maximum, or list?
+6. **How are accumulators initialized?** Right for empty prefix and special data?
+7. **When can it stop early?** Could that skip results required by the specification?
+8. **What is the invariant?** After `i` elements, what exact quantity does each variable represent?
+9. **How are empty lists and no-match cases handled?**
+10. **Are O(n) and O(k) costs suitable for data scale?** Are indexes, streaming, or source-side aggregation needed?
+11. **Is data consistent, valid, and duplicate-free per business rules?** Are network, I/O, DB, or retry risks considered?
+12. **Do tests cover normal, boundary, tie, invalid, and missing-data cases?**
 
-## Ghi nhớ
+## Takeaways
 
-- **Duyệt tuần tự** xét các phần tử theo một thứ tự; **tìm kiếm tuyến tính** dùng điều kiện để tìm phần tử; **tích lũy** dùng biến trạng thái để cập nhật tóm tắt đã xử lý.
-- **Tìm phần tử đầu tiên** và **kiểm tra có tồn tại** thường cho phép dừng sớm. **Đếm chính xác, tính tổng, lọc tất cả và tìm cực đại** thường phải xem toàn bộ đầu vào.
-- Khởi tạo đúng rất quan trọng: **đếm/tổng bắt đầu bằng 0**, danh sách lọc bắt đầu rỗng; **min/max với dữ liệu có thể rỗng** nên biểu diễn “chưa có” rõ ràng.
-- **Bất biến vòng lặp** mô tả ý nghĩa đúng của các biến sau khi xử lý từng tiền tố, giúp chứng minh độ đúng và phát hiện lỗi.
-- Một lượt duyệt dữ liệu n phần tử thường tốn **O(n)** thời gian. Bộ nhớ phụ **O(1)** cho các biến tóm tắt, nhưng **O(k)** nếu cần giữ k phần tử phù hợp.
-- Kết quả từ một thuật toán đúng vẫn phụ thuộc vào dữ liệu đầu vào, thứ tự, tính duy nhất và nhất quán. Trong hệ thống thật, cần kết nối kiến thức thuật toán với cấu trúc dữ liệu, hệ điều hành, mạng và cơ sở dữ liệu.
+- **Sequential traversal** inspects elements in order; **linear search** uses a condition to find elements; **accumulation** uses state variables to update a summary of processed items.
+- **Finding the first element** and **existence checks** usually allow early stopping. **Exact counting, summing, filtering all, and finding maxima** generally require inspecting the whole input.
+- Proper initialization matters: **counts/sums start at 0**, filtered lists start empty; **min/max on possibly empty data** should explicitly represent "none yet."
+- **Loop invariants** describe the exact meaning of variables after processing each prefix, helping prove correctness and spot bugs.
+- One pass over `n` elements usually takes **O(n)** time. Auxiliary space is **O(1)** for summary variables, yet **O(k)** if retaining `k` matching items.
+- Results from a correct algorithm still depend on input data, ordering, uniqueness, and consistency. In real systems, algorithmic knowledge must connect with data structures, operating systems, networks, and databases.
 
-**Câu hỏi tự kiểm tra:** Nếu một API trả về hàng triệu bản ghi đơn hàng, bạn chỉ cần biết **có đơn PAID nào từ 500.000 VND trở lên không** và **tổng tiền PAID**, bạn có thể dừng việc đọc dữ liệu ở thời điểm nào, và vì sao hai câu hỏi này có yêu cầu duyệt khác nhau?
+**Self-check question:** If an API returns millions of order records and you only need to know **whether any PAID order is ≥ 500,000 VND** and **the total PAID amount**, at what point can you stop reading data for each, and why do the two questions have different traversal requirements?

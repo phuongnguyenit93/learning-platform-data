@@ -1,22 +1,22 @@
-# Hợp nhất và merge
+# Merging
 
-Trong một DSL (Domain-Specific Language), dữ liệu và cấu hình thường được lưu thành nhiều tệp hoặc trao đổi giữa nhiều hệ thống. Một dự án có thể có cấu hình mặc định, cấu hình theo môi trường, phần ghi đè của từng khách hàng và các bản cập nhật được nhập từ bên ngoài. Khi các nguồn này cùng mô tả một đối tượng hoặc cùng tác động lên một tập dữ liệu, hệ thống cần kết hợp chúng theo những quy tắc nhất quán. Quá trình đó được gọi là **hợp nhất (merge)**.
+In a Domain-Specific Language (DSL), data and configuration are often stored across multiple files or exchanged between multiple systems. A project may have default configuration, environment-specific configuration, per-customer overrides, and updates imported from external sources. When these sources describe the same object or affect the same dataset, the system must combine them under consistent rules. That process is called **merging**.
 
-Merge không đơn giản là nối hai tệp hoặc ghi đè toàn bộ dữ liệu cũ bằng dữ liệu mới. Nó là một phép kết hợp có ngữ nghĩa: xác định phần tử nào đại diện cho cùng một thực thể, trường nào được giữ, trường nào được thay thế, cách xử lý xung đột và cách bảo đảm kết quả hợp lệ theo schema của DSL.
+Merging is not simply concatenating two files or overwriting old data entirely with new data. It is a semantic combination: determining which elements represent the same entity, which fields are kept, which fields are replaced, how conflicts are handled, and how the outcome is guaranteed to be valid under the DSL schema.
 
-Trong chương lưu trữ và trao đổi, merge thường xuất hiện khi ghép nhiều lớp cấu hình, nhập dữ liệu, đồng bộ bản sao, áp dụng patch, hợp nhất snapshot hoặc xử lý thay đổi đồng thời. Thiết kế tốt cần xác định rõ chiến lược cho từng loại dữ liệu, quy tắc ưu tiên, cách xử lý giá trị thiếu và xóa, tính xác định, tính nguyên tử và khả năng truy vết nguồn gốc.
+In the persistence and exchange chapter, merging frequently arises when combining layered configurations, importing data, synchronizing replicas, applying patches, merging snapshots, or handling concurrent edits. Good design clearly specifies strategies per data type, precedence rules, handling of missing values and deletions, determinism, atomicity, and source traceability.
 
-## 1. Merge là gì?
+## 1. What is merging?
 
-Merge là thao tác kết hợp hai hoặc nhiều nguồn dữ liệu thành một kết quả theo một chính sách đã định nghĩa. Có thể ký hiệu:
+Merging is the operation of combining two or more data sources into a single result according to a defined policy. It can be denoted as:
 
 ```text
 result = merge(base, incoming, policy)
 ```
 
-Trong đó `base` là dữ liệu đang có, `incoming` là dữ liệu được đưa vào và `policy` xác định cách kết hợp. Một số hệ thống còn có `local`, `remote` và `commonBase` để xử lý thay đổi đồng thời.
+Where `base` is existing data, `incoming` is new input data, and `policy` determines how they combine. Some systems also have `local`, `remote`, and `commonBase` to handle concurrent changes.
 
-Ví dụ hai tệp cấu hình:
+Example with two configuration files:
 
 ```yaml
 # defaults.yml
@@ -36,7 +36,7 @@ logging:
   level: WARN
 ```
 
-Nếu dùng deep merge với chính sách thay thế scalar, kết quả có thể là:
+Using deep merge with a scalar-replacement policy, the result can be:
 
 ```yaml
 service:
@@ -47,34 +47,34 @@ logging:
   file: app.log
 ```
 
-Các trường không được khai báo trong `production.yml` vẫn được giữ từ cấu hình mặc định. Đây là một cách dùng phổ biến của merge trong DSL cấu hình.
+Fields not declared in `production.yml` are preserved from the default configuration. This is a common use of merging in configuration DSLs.
 
-### 1.1. Merge khác với nối (concatenation)
+### 1.1. Merging differs from concatenation
 
-Nối thường đặt các phần tử của nguồn này sau nguồn kia, ví dụ ghép hai danh sách. Merge phải hiểu cấu trúc dữ liệu và quy tắc trùng lặp. Với map, nó có thể kết hợp theo khóa; với record, theo trường; với danh sách, có thể nối, thay thế hoặc hợp nhất theo identity.
+Concatenation typically places elements of one source after another, such as joining two lists. Merging must understand data structures and duplication rules. For maps, it can combine by key; for records, by field; for lists, it can concatenate, replace, or merge by identity.
 
-### 1.2. Merge khác với overwrite
+### 1.2. Merging differs from overwriting
 
-Overwrite thay toàn bộ giá trị đích bằng giá trị nguồn. Merge chỉ thay đổi những phần mà chính sách cho phép, giữ lại các phần khác và có thể phát hiện xung đột.
+Overwriting replaces the entire target value with the source value. Merging modifies only the parts permitted by policy, keeps other parts intact, and can detect conflicts.
 
-### 1.3. Merge khác với synchronization
+### 1.3. Merging differs from synchronization
 
-Synchronization giữ nhiều bản sao tiến tới cùng trạng thái theo một giao thức. Merge có thể là một bước bên trong đồng bộ, nhưng đồng bộ còn phải xử lý phát hiện thay đổi, truyền dữ liệu, thứ tự cập nhật, xác nhận và xử lý lỗi mạng.
+Synchronization keeps multiple replicas converging toward the same state over a protocol. Merging can be a step within synchronization, yet synchronization must also handle change detection, data transfer, update ordering, acknowledgments, and network error handling.
 
-## 2. Những tình huống cần merge trong DSL
+## 2. Scenarios requiring merging in a DSL
 
-Các tình huống thường gặp gồm:
+Common scenarios include:
 
-- **Cấu hình nhiều lớp:** kết hợp mặc định, môi trường, tenant và cấu hình ghi đè.
-- **Nhập dữ liệu:** ghép bản ghi từ nhiều tệp hoặc nguồn API vào kho dữ liệu.
-- **Cập nhật một phần:** áp dụng patch chỉ chứa những trường thay đổi.
-- **Snapshot:** kết hợp trạng thái đã lưu với thay đổi mới.
-- **Đồng bộ:** xử lý thay đổi từ client, server hoặc nhiều replica.
-- **Schema evolution:** chuyển dữ liệu từ định dạng cũ sang mới rồi hợp nhất.
-- **Mô hình miền:** ghép các thuộc tính của một entity từ nhiều nguồn có thẩm quyền khác nhau.
-- **Workflow:** hợp nhất kết quả từ nhiều bước hoặc nhánh song song.
+- **Layered configuration:** combining defaults, environment, tenant, and override configurations.
+- **Data import:** merging records from multiple files or API sources into a datastore.
+- **Partial updates:** applying patches containing only changed fields.
+- **Snapshots:** combining persisted state with new changes.
+- **Synchronization:** handling changes from clients, servers, or multiple replicas.
+- **Schema evolution:** migrating data from old formats to new formats and then merging.
+- **Domain modeling:** combining attributes of an entity from multiple authoritative sources.
+- **Workflows:** merging outputs from multiple parallel steps or branches.
 
-Ví dụ, một DSL mô tả cấu hình có thể khai báo:
+For example, a DSL describing configuration may declare:
 
 ```text
 config service {
@@ -85,62 +85,62 @@ config service {
 }
 ```
 
-Cú pháp trên chỉ minh họa. Ngữ nghĩa cần nói rõ thứ tự lớp, cách merge map/list, xử lý null, cách xác định khóa và trường hợp hai nguồn cùng thay đổi một giá trị.
+This syntax is illustrative only. Semantics must specify layer ordering, how maps/lists merge, `null` handling, key identification, and what happens when two sources modify the same value.
 
-## 3. Cấu trúc dữ liệu quyết định chiến lược merge
+## 3. Data structures determine the merge strategy
 
-Không có một chính sách merge duy nhất phù hợp với mọi kiểu dữ liệu. Cách kết hợp phải dựa trên cấu trúc và ý nghĩa của từng giá trị.
+There is no single merge policy suited for every data type. How elements combine must depend on the structure and meaning of each value.
 
-| Kiểu dữ liệu | Các chiến lược thường gặp |
+| Data type | Common strategies |
 |---|---|
-| Scalar (số, chuỗi, Boolean, enum) | Thay thế, ưu tiên nguồn, giữ giá trị cũ, báo xung đột |
-| Record/object | Merge theo từng trường, deep merge, merge có schema |
-| Map/dictionary | Hợp nhất theo khóa, xử lý khóa trùng |
-| List/array | Thay thế, nối, hợp nhất theo identity, giữ thứ tự |
-| Set | Hợp, giao, hiệu hoặc thêm/xóa phần tử |
-| Counter | Cộng delta hoặc dùng cấu trúc counter phân tán |
-| Quan hệ tham chiếu | Hợp nhất theo ID và kiểm tra toàn vẹn tham chiếu |
-| Blob/file | Thay thế toàn bộ, so sánh hash hoặc merge theo định dạng chuyên biệt |
+| Scalar (number, string, Boolean, enum) | Replace, prefer source, keep existing, report conflict |
+| Record/object | Field-by-field merge, deep merge, schema-aware merge |
+| Map/dictionary | Merge by key, handle duplicate keys |
+| List/array | Replace, append, merge by identity, preserve order |
+| Set | Union, intersection, difference, or add/remove elements |
+| Counter | Add delta or use distributed counter structure |
+| Reference relationship | Merge by ID and validate referential integrity |
+| Blob/file | Replace whole, compare hash, or format-specific merge |
 
-Ví dụ, hai danh sách người nhận email có thể được hợp nhất bằng union để loại phần tử trùng. Nhưng hai danh sách bước trong workflow có thứ tự thực thi không thể được union tùy tiện vì thứ tự là một phần semantics.
+For instance, two email recipient lists can be merged via union to deduplicate elements. However, two lists of workflow steps with execution order cannot be arbitrarily unioned because order is part of their semantics.
 
-## 4. Các chiến lược merge cơ bản
+## 4. Basic merge strategies
 
-### 4.1. Replace (thay thế)
+### 4.1. Replace
 
-Giá trị mới thay hoàn toàn giá trị cũ:
+The new value completely replaces the old value:
 
 ```text
 merge(oldValue, newValue) = newValue
 ```
 
-Chiến lược này phù hợp với scalar, cấu hình được quản lý như một đơn vị hoặc danh sách mà nguồn mới đại diện cho toàn bộ nội dung mong muốn.
+This strategy suits scalars, configurations managed as a single unit, or lists where the incoming source represents the entire desired content.
 
-Ví dụ:
+Example:
 
 ```yaml
 features: [search, export]
 ```
 
-Nếu nguồn incoming là `[search, audit]`, replace tạo `[search, audit]`; `export` bị loại khỏi kết quả.
+If incoming is `[search, audit]`, replace yields `[search, audit]`; `export` is removed from the result.
 
-### 4.2. Keep existing (giữ giá trị cũ)
+### 4.2. Keep existing
 
-Giá trị cũ được giữ nếu đã tồn tại; incoming chỉ cung cấp giá trị cho trường chưa có. Cách này thường dùng khi nguồn nền có quyền ưu tiên cao hơn nguồn bổ sung, nhưng cần tên chính sách rõ để tránh nhầm với replace.
+The old value is preserved if it already exists; incoming only supplies values for fields not yet present. This is often used when the base source has higher precedence than supplemental sources, though a clear policy name is needed to avoid confusion with replace.
 
-### 4.3. Prefer incoming (ưu tiên nguồn mới)
+### 4.3. Prefer incoming
 
-Incoming thay thế giá trị hiện có khi cả hai cùng cung cấp trường. Đây là chính sách đơn giản cho cấu hình override:
+Incoming replaces the existing value when both supply the field. This is a straightforward policy for configuration overrides:
 
 ```text
-merge(base, incoming) = incoming khi incoming có giá trị
+merge(base, incoming) = incoming when incoming has a value
 ```
 
-Cần phân biệt “không có trường” với “trường có giá trị null”. Nếu incoming không chứa trường, thường giữ base; nếu chứa null, kết quả tùy semantics null đã công bố.
+Distinguish "field absent" from "field has value null". If incoming lacks the field, base is usually kept; if it contains `null`, the outcome depends on published `null` semantics.
 
 ### 4.4. Deep merge
 
-Deep merge đi vào các object lồng nhau và hợp nhất từng trường thay vì thay toàn bộ object.
+Deep merge recurses into nested objects and merges field by field rather than replacing the entire object.
 
 ```yaml
 # base
@@ -160,7 +160,7 @@ database:
     max: 30
 ```
 
-Kết quả deep merge:
+Deep merge result:
 
 ```yaml
 database:
@@ -171,31 +171,31 @@ database:
     max: 30
 ```
 
-Deep merge thường áp dụng cho map hoặc record. Khi gặp hai scalar cùng trường, chính sách scalar như prefer incoming hoặc conflict error sẽ được dùng.
+Deep merge usually applies to maps or records. When encountering two scalars for the same field, scalar policies such as prefer incoming or conflict error apply.
 
-### 4.5. Append (nối danh sách)
+### 4.5. Append (list concatenation)
 
-Append đặt phần tử incoming ở cuối danh sách hiện có:
+Append places incoming elements at the end of the existing list:
 
 ```text
 merge([A, B], [C, D]) = [A, B, C, D]
 ```
 
-Chiến lược này phù hợp với log hoặc danh sách sự kiện có thứ tự, nếu nguồn incoming luôn chứa phần tử mới. Nếu incoming có thể gửi lại cùng dữ liệu, append có nguy cơ tạo bản ghi trùng.
+This strategy suits logs or ordered event lists when the incoming source always carries new elements. If incoming can resend the same data, append risks creating duplicate records.
 
-### 4.6. Union (hợp tập hợp)
+### 4.6. Union (set union)
 
-Union kết hợp các phần tử và loại bỏ trùng theo quy tắc equality hoặc identity:
+Union combines elements and removes duplicates per equality or identity rules:
 
 ```text
 merge({A, B}, {B, C}) = {A, B, C}
 ```
 
-Phải xác định thế nào là hai phần tử giống nhau. So sánh toàn bộ object, khóa ID hay một thuộc tính nghiệp vụ có thể tạo kết quả khác nhau.
+Define what makes two elements equal. Comparing full objects, ID keys, or a business attribute can yield different outcomes.
 
-### 4.7. Merge theo khóa (keyed merge)
+### 4.7. Keyed merge
 
-Với danh sách record, có thể dùng một trường làm identity:
+For lists of records, a field can serve as identity:
 
 ```yaml
 users:
@@ -205,21 +205,21 @@ users:
     role: editor
 ```
 
-Incoming có thể cập nhật `u2` và thêm `u3`. Thay vì nối cả danh sách, resolver tìm phần tử theo `id`, rồi merge các trường của từng record. Chính sách cần xác định xử lý ID trùng, ID thiếu và thứ tự phần tử.
+Incoming may update `u2` and add `u3`. Instead of concatenating the entire list, the resolver matches elements by `id` and merges each record's fields. Policies must define handling of duplicate IDs, missing IDs, and element ordering.
 
-## 5. Xác định identity của dữ liệu
+## 5. Identifying data identity
 
-Merge chỉ có thể kết hợp đúng khi biết hai phần tử có đại diện cho cùng một thực thể hay không.
+Merging can only combine accurately when it knows whether two elements represent the same entity.
 
-Các lựa chọn identity:
+Identity options:
 
-- Khóa chính như `id` hoặc `code`.
-- Khóa ghép từ nhiều trường.
-- Qualified key gồm namespace và tên.
-- Hash nội dung nếu dữ liệu bất biến và equality theo nội dung phù hợp.
-- Natural key như email hoặc mã nghiệp vụ, nếu có tính duy nhất được bảo đảm.
+- Primary keys such as `id` or `code`.
+- Composite keys from multiple fields.
+- Qualified keys consisting of namespace and name.
+- Content hashes if data is immutable and content equality applies.
+- Natural keys such as email or business code, if uniqueness is guaranteed.
 
-Ví dụ hai record:
+Example two records:
 
 ```json
 {"id":"order-42","status":"PAID","total":120000}
@@ -229,37 +229,37 @@ Ví dụ hai record:
 {"id":"order-42","status":"SHIPPED"}
 ```
 
-Nếu `id` là identity, hai record mô tả cùng một order và có thể được merge theo trường. Nếu không có identity ổn định, hệ thống có thể coi chúng là hai phần tử riêng, dẫn đến trùng dữ liệu.
+If `id` is identity, both records describe the same order and can merge field by field. Without stable identity, the system may treat them as two separate elements, causing duplicate data.
 
-### 5.1. Identity không nhất thiết là tên hiển thị
+### 5.1. Identity is not necessarily a display name
 
-Tên khách hàng hoặc nhãn có thể thay đổi và không bảo đảm duy nhất. Dùng chúng làm khóa merge có thể gộp nhầm hai thực thể khác nhau hoặc tách một thực thể sau khi đổi tên.
+Customer names or labels can change and do not guarantee uniqueness. Using them as merge keys can accidentally merge two distinct entities or split one entity after a rename.
 
-### 5.2. Namespace và khóa trùng
+### 5.2. Namespaces and colliding keys
 
-Khi dữ liệu đến từ nhiều hệ thống, ID `123` có thể tồn tại ở cả hai nguồn nhưng đại diện cho hai đối tượng khác nhau. Có thể dùng khóa ghép `(source, id)` hoặc một định danh toàn cục.
+When data arrives from multiple systems, ID `123` may exist in both sources yet represent two different objects. A composite key `(source, id)` or a global identifier can be used.
 
-### 5.3. Identity thay đổi
+### 5.3. Changing identity
 
-Nếu khóa nghiệp vụ có thể đổi, cần cơ chế alias hoặc mapping từ ID cũ sang ID mới. Nếu không, merge có thể tạo một record mới thay vì cập nhật record cũ.
+If a business key can change, an alias or mapping from old ID to new ID is needed. Otherwise, merging may create a new record instead of updating the old one.
 
-## 6. Merge hai chiều và ba chiều
+## 6. Two-way and three-way merging
 
-Có hai mô hình thường gặp: merge hai nguồn trực tiếp và merge ba chiều có common base.
+Two models are common: direct two-source merging and three-way merging with a common base.
 
 ### 6.1. Two-way merge
 
-Two-way merge kết hợp hai phiên bản:
+Two-way merge combines two versions:
 
 ```text
 result = merge(left, right)
 ```
 
-Nó phù hợp khi nguồn có thứ tự ưu tiên rõ, hoặc khi các trường có thể kết hợp độc lập. Nhưng nếu cả hai phía cùng thay đổi một trường, chỉ nhìn hai giá trị hiện tại thường không đủ để biết đó là thay đổi có chủ ý hay giá trị cũ.
+It works when sources have clear precedence or fields combine independently. However, if both sides modified a field, looking only at the two current values is usually insufficient to tell which is an intentional change and which is a stale value.
 
 ### 6.2. Three-way merge
 
-Three-way merge dùng một phiên bản gốc chung (base) cùng hai phiên bản đã thay đổi:
+Three-way merge uses a common original version (`base`) alongside two modified versions:
 
 ```text
               common base
@@ -274,29 +274,29 @@ Three-way merge dùng một phiên bản gốc chung (base) cùng hai phiên b�
                  result
 ```
 
-Với mỗi trường, so sánh local và remote với base:
+For each field, compare `local` and `remote` against `base`:
 
-- Chỉ local thay đổi: chọn local.
-- Chỉ remote thay đổi: chọn remote.
-- Cả hai không thay đổi: giữ base.
-- Cả hai thay đổi thành cùng giá trị: giữ giá trị đó.
-- Cả hai thay đổi khác nhau: phát hiện conflict hoặc gọi resolver.
+- Only `local` changed: pick `local`.
+- Only `remote` changed: pick `remote`.
+- Neither changed: keep `base`.
+- Both changed to the same value: keep that value.
+- Both changed differently: detect conflict or invoke resolver.
 
-Ví dụ base có `status = DRAFT`. Local đổi thành `REVIEW`; remote vẫn `DRAFT`. Kết quả là `REVIEW`, vì chỉ local thay đổi. Nếu remote đổi thành `APPROVED`, cả hai cùng thay đổi khác nhau và cần giải quyết xung đột.
+For example, `base` has `status = DRAFT`. `local` changes to `REVIEW`; `remote` remains `DRAFT`. The result is `REVIEW`, since only `local` changed. If `remote` changed to `APPROVED`, both changed differently and conflict resolution is needed.
 
-### 6.3. Vì sao common base quan trọng?
+### 6.3. Why is a common base important?
 
-Không có base, resolver không biết giá trị nào là thay đổi mới và giá trị nào chỉ là giá trị cũ còn tồn tại. Three-way merge giảm xung đột giả và giữ được thay đổi độc lập ở hai phía.
+Without a base, the resolver cannot tell which value is a new edit and which is merely an unchanged old value. Three-way merge eliminates false conflicts and preserves independent edits from both sides.
 
-### 6.4. Merge không có lịch sử
+### 6.4. Merging without history
 
-Với dữ liệu nhập từ file không có version hoặc base, có thể dùng ưu tiên nguồn, timestamp hoặc conflict error. Cần ghi rõ giới hạn vì timestamp không phải lúc nào cũng phản ánh thứ tự thực sự, đặc biệt khi đồng hồ các hệ thống lệch nhau.
+For data imported from files lacking versions or bases, source precedence, timestamps, or conflict errors can be used. State limitations clearly, as timestamps do not always reflect true ordering, especially when system clocks drift.
 
-## 7. Xung đột merge (merge conflict)
+## 7. Merge conflicts
 
-Conflict xảy ra khi các nguồn đưa ra thay đổi không thể kết hợp tự động theo chính sách hiện tại.
+Conflicts occur when sources provide changes that cannot be combined automatically under the current policy.
 
-Ví dụ base:
+Base example:
 
 ```yaml
 order:
@@ -320,41 +320,41 @@ order:
   note: Original
 ```
 
-Trường `status` bị thay đổi ở cả hai phía thành hai giá trị khác nhau; trường `note` chỉ thay đổi ở local. Three-way merge có thể tự lấy `note` từ local và báo conflict ở `status`.
+The `status` field changed on both sides to different values; the `note` field changed only locally. Three-way merge can automatically take `note` from `local` and report a conflict on `status`.
 
-### 7.1. Các chiến lược giải quyết conflict
+### 7.1. Conflict resolution strategies
 
-| Chiến lược | Cách hoạt động | Khi phù hợp |
+| Strategy | How it works | When appropriate |
 |---|---|---|
-| Reject | Dừng merge và yêu cầu xử lý | Dữ liệu quan trọng, không có ưu tiên rõ |
-| Prefer local | Chọn giá trị local | Local là nguồn có thẩm quyền |
-| Prefer incoming/remote | Chọn giá trị incoming | Nguồn mới được xác định là authoritative |
-| Prefer latest timestamp | Chọn thay đổi có thời gian mới hơn | Timestamp đáng tin và có đồng bộ |
-| Custom resolver | Áp dụng logic nghiệp vụ | Có quy tắc miền rõ ràng |
-| Manual resolution | Người dùng chọn kết quả | Thay đổi có ý nghĩa cần quyết định |
+| Reject | Halt merge and require intervention | Critical data without clear precedence |
+| Prefer local | Pick local value | Local is the authoritative source |
+| Prefer incoming/remote | Pick incoming value | New source is designated authoritative |
+| Prefer latest timestamp | Pick edit with newer timestamp | Timestamps are trustworthy and synchronized |
+| Custom resolver | Apply business logic | Clear domain rules exist |
+| Manual resolution | User selects outcome | Meaningful changes needing human decision |
 
-### 7.2. Conflict ở cấp trường và cấp đối tượng
+### 7.2. Field-level and object-level conflicts
 
-Có thể merge độc lập từng trường nếu chúng không có phụ thuộc ngữ nghĩa. Tuy nhiên, một số thuộc tính cần được xử lý cùng nhau. Ví dụ `startDate` và `endDate` phải thỏa `startDate <= endDate`; merge từng trường có thể tạo cặp ngày không hợp lệ.
+Fields can merge independently if they have no semantic dependencies. However, some properties must be handled together. For example, `startDate` and `endDate` must satisfy `startDate <= endDate`; merging field by field could produce an invalid date pair.
 
-Trong trường hợp này, resolver cần kiểm tra invariant của cả đối tượng sau khi merge và có thể báo conflict ở cấp record.
+In such cases, the resolver must check invariants across the whole object after merging and may report a record-level conflict.
 
-### 7.3. Conflict không phải lúc nào cũng là lỗi
+### 7.3. A conflict is not always an error
 
-Conflict là thông tin cho biết không có kết quả duy nhất theo policy hiện tại. Ứng dụng có thể chờ người dùng giải quyết, đưa vào hàng đợi hoặc áp dụng quy tắc ưu tiên đã được công bố.
+A conflict is information indicating there is no unique outcome under the current policy. An application can await user resolution, queue it, or apply a published precedence rule.
 
-## 8. Giá trị thiếu, null và xóa
+## 8. Missing values, nulls, and deletions
 
-Một trong những nguồn lỗi phổ biến là coi absent, null và delete như cùng một trạng thái.
+A common source of bugs is treating absent, null, and delete as the same state.
 
-Có thể phân biệt:
+Distinguish:
 
-- **Absent:** nguồn không cung cấp trường; thường có nghĩa là không yêu cầu thay đổi trường đó.
-- **Null:** nguồn cung cấp trường với giá trị null; có thể nghĩa là xóa giá trị, chưa biết hoặc không áp dụng.
-- **Delete:** yêu cầu xóa rõ ràng, có thể cần tombstone hoặc thao tác riêng.
-- **Default:** giá trị được lấy từ schema hoặc cấu hình mặc định.
+- **Absent:** source does not provide the field; usually means do not change that field.
+- **Null:** source provides the field with `null`; may mean clear value, unknown, or not applicable.
+- **Delete:** explicit deletion request, potentially requiring tombstones or dedicated operations.
+- **Default:** value taken from schema or default configuration.
 
-Ví dụ patch:
+Patch example:
 
 ```json
 {
@@ -363,25 +363,25 @@ Ví dụ patch:
 }
 ```
 
-Nếu absent có nghĩa giữ nguyên, `middleName: null` có thể xóa hoặc đặt null tùy hợp đồng. Không nên để người dùng đoán.
+If absent means keep unchanged, `middleName: null` may clear or set null depending on the contract. Never leave users guessing.
 
-### 8.1. Tombstone
+### 8.1. Tombstones
 
-Trong đồng bộ phân tán, xóa một record bằng cách chỉ loại nó khỏi một bản sao có thể khiến bản sao khác gửi lại record cũ và làm nó xuất hiện trở lại. Tombstone là dấu xóa được lưu như một thay đổi có version hoặc timestamp để các replica biết record đã bị xóa.
+In distributed synchronization, deleting a record merely by removing it from one replica can cause another replica to resend the old record and resurrect it. A tombstone is a deletion marker stored as a versioned or timestamped change so replicas know the record was deleted.
 
-### 8.2. Default không phải dữ liệu incoming
+### 8.2. Defaults are not incoming data
 
-Nếu trường bị bỏ qua, hệ thống có thể áp dụng default khi tạo object mới. Nhưng khi merge object đã tồn tại, tự động áp dụng default có thể ghi đè dữ liệu cũ. Cần phân biệt quy tắc tạo mới và quy tắc merge.
+If a field is omitted, the system may apply a default when creating a new object. When merging an existing object, however, automatically applying defaults can overwrite old data. Distinguish creation rules from merge rules.
 
 ### 8.3. Patch semantics
 
-Patch mô tả các thay đổi cần áp dụng, không nhất thiết là một snapshot đầy đủ. Ví dụ, một patch có thể có các thao tác `set`, `remove`, `append` hoặc `test`. Merge patch cần định nghĩa rõ thứ tự và cách xử lý khi một thao tác thất bại.
+A patch describes changes to apply, not necessarily a full snapshot. For instance, a patch can have `set`, `remove`, `append`, or `test` operations. Merge patches must explicitly define ordering and handling when an operation fails.
 
-## 9. Merge theo schema và kiểu dữ liệu
+## 9. Merging by schema and data types
 
-Không nên merge dữ liệu chỉ dựa trên tên trường. Schema DSL xác định kiểu, quyền, identity, default và invariant.
+Do not merge data solely by field name. The DSL schema defines types, permissions, identity, defaults, and invariants.
 
-Ví dụ schema:
+Schema example:
 
 ```text
 entity Customer {
@@ -393,181 +393,181 @@ entity Customer {
 }
 ```
 
-Policy có thể quy định:
+A policy can specify:
 
-- `id`: immutable, dùng làm identity.
-- `name`: prefer incoming hoặc conflict nếu hai bên cùng đổi.
-- `email`: null có nghĩa xóa nếu patch khai báo explicit delete.
-- `tags`: union theo giá trị.
-- `addresses`: keyed merge theo `addressId`, không nối mù.
+- `id`: immutable, used as identity.
+- `name`: prefer incoming or conflict if both changed.
+- `email`: `null` means delete if the patch declares explicit delete.
+- `tags`: union by value.
+- `addresses`: keyed merge by `addressId`, not blind append.
 
-### 9.1. Type compatibility trước khi merge
+### 9.1. Type compatibility before merging
 
-Nếu một nguồn gửi `age` dưới dạng chuỗi còn schema yêu cầu Integer, cần validate hoặc chuyển đổi theo quy tắc tường minh trước khi merge. Không nên đưa dữ liệu sai kiểu vào kết quả rồi mới phát hiện ở bước lưu.
+If a source sends `age` as a string while the schema requires `Integer`, validate or convert under explicit rules before merging. Do not place mistyped data into the result only to fail later at persistence time.
 
-### 9.2. Schema version
+### 9.2. Schema versions
 
-Hai nguồn có thể được tạo theo hai phiên bản schema khác nhau. Trước khi merge, hệ thống có thể cần migrate chúng về một phiên bản chuẩn. Nếu một trường đã đổi kiểu hoặc đổi ý nghĩa, merge trực tiếp có thể không an toàn.
+Two sources may be produced under different schema versions. Before merging, the system may need to migrate them to a canonical version. If a field changed type or meaning, direct merging may be unsafe.
 
 ### 9.3. Unknown fields
 
-Khi gặp trường không có trong schema hiện tại, DSL có thể từ chối, bỏ qua, giữ lại như extension data hoặc chuyển tiếp cho phiên bản mới. Quyết định này ảnh hưởng khả năng tương thích ngược và trao đổi giữa hệ thống.
+When encountering a field absent from the current schema, the DSL can reject, ignore, retain as extension data, or forward to a newer version. This decision affects backward compatibility and cross-system interchange.
 
-### 9.4. Invariant sau merge
+### 9.4. Post-merge invariants
 
-Ngay cả khi từng trường đều đúng kiểu, toàn bộ record có thể vi phạm invariant. Ví dụ tổng tiền không khớp các dòng hàng, ngày kết thúc trước ngày bắt đầu hoặc trạng thái `SHIPPED` nhưng thiếu tracking code. Cần validate đối tượng hoàn chỉnh sau khi merge.
+Even when every field has the right type, the complete record can still violate invariants. For instance, total amount does not match line items, end date precedes start date, or status `SHIPPED` lacks a tracking code. Validate the complete object after merging.
 
-## 10. Thứ tự nguồn và precedence
+## 10. Source ordering and precedence
 
-Khi merge nhiều lớp, thứ tự nguồn thường quyết định giá trị cuối cùng. Ví dụ:
+When merging multiple layers, source order often determines the final value. Example:
 
 ```text
 defaults < organization < environment < tenant < request
 ```
 
-Trong mô hình ưu tiên, nguồn bên phải có thể ghi đè nguồn bên trái. Tuy nhiên, thứ tự phải được định nghĩa và hiển thị rõ.
+In a precedence model, sources on the right can override sources on the left. However, the order must be defined and clearly visible.
 
-### 10.1. Precedence không nên dựa vào thứ tự tình cờ
+### 10.1. Precedence must not depend on accidental order
 
-Không nên để kết quả phụ thuộc thứ tự duyệt map, thứ tự file hệ điều hành trả về hoặc thứ tự thread hoàn thành. Danh sách nguồn phải có thứ tự có chủ đích hoặc resolver phải dùng quy tắc ưu tiên độc lập.
+Never let results depend on map iteration order, OS file listing order, or thread completion order. The source list must have an intentional order, or the resolver must use order-independent precedence rules.
 
-### 10.2. Priority theo trường
+### 10.2. Per-field priority
 
-Có thể một nguồn có thẩm quyền với trường này nhưng không có thẩm quyền với trường khác. Ví dụ hệ thống HR là nguồn chính cho `employeeName`, còn hệ thống IAM là nguồn chính cho `accessRoles`.
+One source may be authoritative for one field yet non-authoritative for another. For instance, the HR system is primary for `employeeName`, whereas the IAM system is primary for `accessRoles`.
 
-Khi đó policy có thể gắn priority theo field hoặc domain owner thay vì một thứ tự nguồn chung.
+Policies can then attach priority per field or domain owner rather than a single global source order.
 
-### 10.3. Timestamp và clock skew
+### 10.3. Timestamps and clock skew
 
-Prefer latest có thể hữu ích nhưng timestamp cần đáng tin. Đồng hồ lệch, độ phân giải thời gian thấp hoặc việc import lại dữ liệu cũ có thể khiến thứ tự sai. Có thể dùng version number, logical clock hoặc sequence do nguồn cấp.
+Prefer-latest can be useful, yet timestamps must be reliable. Clock skew, coarse time resolution, or re-importing historical data can scramble ordering. Version numbers, logical clocks, or source-issued sequences can be used instead.
 
-## 11. Tính chất toán học của merge
+## 11. Mathematical properties of merging
 
-Các tính chất của phép merge quyết định cách nó hoạt động khi được áp dụng nhiều lần hoặc theo thứ tự khác nhau.
+Properties of a merge operation determine how it behaves when applied repeatedly or in different orders.
 
 ### 11.1. Idempotence
 
-Một phép merge idempotent khi áp dụng cùng thay đổi nhiều lần không làm kết quả thay đổi thêm:
+A merge is idempotent when applying the same change multiple times produces no further change:
 
 ```text
 merge(merge(A, B), B) = merge(A, B)
 ```
 
-Tính chất này hữu ích khi hệ thống có retry hoặc gửi lại message. Union theo identity thường có thể idempotent; append thông thường thì không.
+This property is useful when systems have retries or message redelivery. Union by identity is usually idempotent; ordinary append is not.
 
 ### 11.2. Commutativity
 
-Một phép merge commutative khi đổi thứ tự nguồn không đổi kết quả:
+A merge is commutative when swapping source order does not alter the outcome:
 
 ```text
 merge(A, B) = merge(B, A)
 ```
 
-Union tập hợp có thể commutative. Prefer incoming hoặc append có thứ tự thường không commutative.
+Set union can be commutative. Prefer incoming or ordered append is usually not commutative.
 
 ### 11.3. Associativity
 
-Một phép merge associative khi cách nhóm các nguồn không ảnh hưởng kết quả:
+A merge is associative when how sources are grouped does not affect the outcome:
 
 ```text
 merge(merge(A, B), C) = merge(A, merge(B, C))
 ```
 
-Tính chất này hữu ích khi hợp nhất dữ liệu theo từng batch hoặc cây giảm song song. Nếu policy dựa vào nguồn ưu tiên hoặc timestamp, cần bảo đảm phép nhóm không làm mất metadata cần thiết.
+This property is useful when merging data in batches or parallel reduction trees. If a policy relies on source precedence or timestamps, ensure grouping does not lose necessary metadata.
 
-### 11.4. Không phải mọi merge cần đủ ba tính chất
+### 11.4. Not every merge needs all three properties
 
-Merge cấu hình theo precedence thường cố ý phụ thuộc thứ tự. Merge trạng thái phân tán có thể cần commutativity và associativity để hội tụ. Chọn tính chất theo mục tiêu hệ thống, không nên tuyên bố merge “an toàn” nếu chưa xác định những thuộc tính thực sự được bảo đảm.
+Precedence-based configuration merges intentionally depend on order. Distributed state merges may need commutativity and associativity to converge. Choose properties based on system goals; never claim a merge is "safe" without stating which properties are actually guaranteed.
 
-## 12. Merge trong hệ thống phân tán
+## 12. Merging in distributed systems
 
-Khi nhiều client hoặc replica có thể cập nhật cùng dữ liệu mà không liên lạc tức thời, merge trở thành vấn đề đồng thời và hội tụ.
+When multiple clients or replicas can update the same data without immediate coordination, merging becomes a concurrency and convergence problem.
 
 ### 12.1. Last-write-wins
 
-Last-write-wins (LWW) chọn thay đổi có timestamp hoặc version lớn nhất. Cách này đơn giản nhưng có thể làm mất cập nhật nếu timestamp không đáng tin hoặc hai thay đổi có ý nghĩa khác nhau.
+Last-write-wins (LWW) selects the change with the highest timestamp or version. This is simple yet can lose updates if timestamps are unreliable or two edits carry distinct meanings.
 
-### 12.2. Version vector và causal order
+### 12.2. Version vectors and causal order
 
-Version vector hoặc metadata nhân quả giúp nhận biết hai thay đổi có quan hệ trước-sau hay phát sinh độc lập. Nếu hai cập nhật độc lập cùng sửa một trường, hệ thống có thể nhận diện concurrent update và áp dụng resolver phù hợp.
+Version vectors or causal metadata help identify whether two changes have a happens-before relationship or occurred concurrently. If two independent updates modify the same field, the system can detect a concurrent update and apply an appropriate resolver.
 
-### 12.3. CRDT
+### 12.3. CRDTs
 
-Conflict-free Replicated Data Type (CRDT) là nhóm cấu trúc dữ liệu được thiết kế để các bản sao có thể hợp nhất theo phép toán có tính chất hội tụ. Ví dụ, grow-only set có thể merge bằng union; một số counter dùng metadata riêng để cộng dồn thay đổi mà không đếm trùng.
+Conflict-free Replicated Data Types (CRDTs) are data structures designed so replicas can merge using operations with convergence properties. For example, grow-only sets merge via union; certain counters use separate metadata to accumulate deltas without double-counting.
 
-CRDT không phải giải pháp cho mọi dữ liệu. Các thao tác nghiệp vụ phức tạp như chuyển trạng thái đơn hàng hoặc thay đổi số dư cần invariants và quy tắc miền riêng.
+CRDTs are not a solution for all data. Complex business operations like order state transitions or balance changes require invariants and custom domain rules.
 
-### 12.4. Event log và merge trạng thái
+### 12.4. Event logs and state merging
 
-Thay vì merge snapshot, hệ thống có thể lưu event bất biến rồi dựng trạng thái bằng cách áp dụng event theo thứ tự. Khi đó, vấn đề chính là ordering, duplicate delivery, idempotency và xử lý event đến muộn.
+Instead of merging snapshots, a system can store immutable events and build state by applying events in order. The primary challenges then become ordering, duplicate delivery, idempotency, and late-arriving events.
 
-## 13. Quy trình merge có kiểm soát
+## 13. Controlled merge workflow
 
-Một pipeline merge có thể chia thành các bước:
+A merge pipeline can be divided into steps:
 
 ```text
-Nhận các nguồn / patch
+Receive sources / patches
           |
           v
-Parse và kiểm tra định dạng
+Parse and validate format
           |
           v
-Xác định schema và version
+Determine schema and version
           |
           v
-Chuẩn hóa dữ liệu
+Normalize data
           |
           v
-Xác định identity và provenance
+Identify identity and provenance
           |
           v
-So sánh base/local/incoming
+Compare base/local/incoming
           |
           v
-Áp dụng merge policy
+Apply merge policy
           |
           v
-Phát hiện và giải quyết conflict
+Detect and resolve conflicts
           |
           v
-Validate kiểu và invariant
+Validate types and invariants
           |
           v
-Commit kết quả nguyên tử
+Commit result atomically
           |
           v
-Ghi audit và version mới
+Record audit and new version
 ```
 
-### 13.1. Parse và validate nguồn
+### 13.1. Parse and validate sources
 
-Không nên merge nội dung chưa parse được hoặc không tuân schema. Nếu một nguồn lỗi, chính sách có thể dừng toàn bộ merge hoặc cách ly nguồn lỗi, nhưng cần xác định rõ tính nguyên tử.
+Do not merge content that fails to parse or conform to schema. If one source fails, policy may abort the entire merge or isolate the faulty source, yet atomicity must be clearly specified.
 
 ### 13.2. Normalize
 
-Chuẩn hóa có thể gồm chuẩn hóa tên trường, đơn vị, enum, định dạng ngày giờ và canonical representation. Chỉ chuẩn hóa khi semantics cho phép; không được làm mất phân biệt có ý nghĩa.
+Normalization can include normalizing field names, units, enums, date-time formats, and canonical representations. Normalize only when semantics allow; never drop meaningful distinctions.
 
-### 13.3. Xác định identity
+### 13.3. Determine identity
 
-Resolver xác định record hoặc phần tử nào ở các nguồn đại diện cho cùng một thực thể. Kết quả cần có metadata về nguồn và khóa được dùng.
+The resolver determines which records or elements across sources represent the same entity. Results must include metadata on sources and keys used.
 
-### 13.4. Áp dụng policy
+### 13.4. Apply policy
 
-Policy có thể khác nhau theo kiểu dữ liệu, trường hoặc loại thao tác. Nên dùng policy khai báo rõ thay vì một hàm merge tổng quát không biết ngữ nghĩa miền.
+Policies can vary by data type, field, or operation kind. Use explicit declarative policies instead of a generic merge function ignorant of domain semantics.
 
-### 13.5. Validate kết quả
+### 13.5. Validate result
 
-Sau merge, kiểm tra type, required fields, uniqueness, reference integrity và invariants của toàn đối tượng hoặc tập dữ liệu.
+After merging, verify types, required fields, uniqueness, referential integrity, and invariants of the entire object or dataset.
 
-### 13.6. Commit nguyên tử
+### 13.6. Atomic commit
 
-Nếu kết quả hợp lệ, ghi vào storage theo transaction hoặc cơ chế atomic replace phù hợp. Nếu một phần thất bại, rollback hoặc giữ trạng thái trước merge để tránh dữ liệu nửa cũ nửa mới.
+If the result is valid, write to storage under a transaction or suitable atomic replace mechanism. If any part fails, roll back or preserve pre-merge state to avoid half-old, half-new data.
 
-## 14. Merge policy có thể khai báo trong DSL
+## 14. Declarative merge policies in a DSL
 
-Một DSL có thể cho người dùng mô tả policy thay vì viết logic merge thủ công.
+A DSL can let users describe policies instead of writing manual merge logic.
 
-Ví dụ cú pháp minh họa:
+Illustrative syntax example:
 
 ```text
 merge policy CustomerMerge {
@@ -581,29 +581,29 @@ merge policy CustomerMerge {
 }
 ```
 
-Policy này xác định identity và cách xử lý từng trường. Compiler có thể kiểm tra tên trường tồn tại, kiểu của trường phù hợp với strategy và policy có đầy đủ quy tắc cần thiết.
+This policy specifies identity and handling for each field. The compiler can verify that field names exist, field types match strategies, and the policy contains all required rules.
 
-### 14.1. Strategy cần tương thích kiểu
+### 14.1. Strategies must be type-compatible
 
-Không phải strategy nào cũng áp dụng cho mọi kiểu. `union` phù hợp với set; `append` phù hợp với list; `sum` có thể phù hợp với counter; `deep` phù hợp với record/map. Nếu người dùng chọn `append` cho scalar, compiler nên báo lỗi.
+Not every strategy applies to every type. `union` suits sets; `append` suits lists; `sum` can suit counters; `deep` suits records/maps. If a user picks `append` for a scalar, the compiler should report an error.
 
-### 14.2. Policy mặc định
+### 14.2. Default policies
 
-Có thể có default strategy, nhưng cần tránh policy quá rộng. Một default như prefer incoming có thể phù hợp với cấu hình override nhưng nguy hiểm với dữ liệu tài chính hoặc trạng thái workflow.
+A default strategy can exist, yet overly broad defaults should be avoided. A default like prefer incoming may fit configuration overrides yet be dangerous for financial data or workflow states.
 
-### 14.3. Resolver tùy chỉnh
+### 14.3. Custom resolvers
 
-Với trường có semantics nghiệp vụ, DSL có thể cho phép gọi resolver đã đăng ký:
+For fields with business semantics, a DSL can allow invoking registered resolvers:
 
 ```text
 field balance resolve with mergeBalance
 ```
 
-Resolver cần có hợp đồng kiểu, quyền và tính xác định. Nếu chạy trong môi trường phân tán, nên xác định resolver có thuần (pure) và idempotent không.
+Resolvers need type contracts, permissions, and determinism. If running in a distributed environment, specify whether the resolver is pure and idempotent.
 
-## 15. Ví dụ merge cấu hình nhiều lớp
+## 15. Example of merging multi-layer configuration
 
-Giả sử có ba nguồn:
+Suppose there are three sources:
 
 ```yaml
 # defaults
@@ -631,7 +631,7 @@ features:
   customBranding: true
 ```
 
-Với deep merge và precedence `defaults < environment < tenant`, kết quả:
+With deep merge and precedence `defaults < environment < tenant`, the result:
 
 ```yaml
 app:
@@ -643,9 +643,9 @@ features:
   customBranding: true
 ```
 
-Kết quả cho thấy mỗi lớp chỉ cần khai báo phần cần override. Khi một trường bị xóa, DSL cần một cú pháp hoặc marker xóa rõ ràng; bỏ trường khỏi file tenant không có nghĩa xóa giá trị kế thừa từ defaults.
+The result shows each layer only needs to declare overrides. When a field is deleted, the DSL needs explicit deletion syntax or a marker; omitting a field from the tenant file does not clear the value inherited from defaults.
 
-## 16. Ví dụ merge danh sách record theo identity
+## 16. Example of merging a record list by identity
 
 Base:
 
@@ -669,7 +669,7 @@ Incoming:
 }
 ```
 
-Với keyed merge theo `id`, kết quả có thể là:
+With keyed merge by `id`, the result can be:
 
 ```json
 {
@@ -681,11 +681,11 @@ Với keyed merge theo `id`, kết quả có thể là:
 }
 ```
 
-Kết quả giả định phần tử incoming có `id = r2` chỉ cập nhật trường được cung cấp và giữ `priority` cũ. Phần tử `r3` được thêm mới. Thứ tự danh sách được giữ theo base rồi thêm phần tử mới theo thứ tự incoming. Những lựa chọn này phải được nêu trong policy.
+This result assumes the incoming element with `id = r2` updates only supplied fields and keeps the old `priority`. Element `r3` is newly added. List order is preserved per base, followed by new elements in incoming order. These choices must be stated in the policy.
 
-## 17. Patch và thao tác merge có điều kiện
+## 17. Patches and conditional merge operations
 
-Patch là tập thao tác mô tả thay đổi. Ví dụ:
+A patch is a set of operations describing changes. Example:
 
 ```text
 patch order-42 {
@@ -696,66 +696,66 @@ patch order-42 {
 }
 ```
 
-Các thao tác có thể gồm:
+Operations can include:
 
-- `test`: chỉ áp dụng nếu điều kiện hiện tại đúng.
-- `set`: đặt giá trị trường.
-- `remove`: xóa trường hoặc phần tử.
-- `append`: thêm phần tử vào danh sách.
-- `increment`: tăng counter.
-- `merge`: hợp nhất object con.
+- `test`: apply only if the current condition holds.
+- `set`: assign a field value.
+- `remove`: delete a field or element.
+- `append`: add an element to a list.
+- `increment`: increase a counter.
+- `merge`: merge a nested object.
 
-### 17.1. Điều kiện precondition
+### 17.1. Preconditions
 
-`test` giúp tránh áp dụng patch lên trạng thái không còn như mong đợi. Ví dụ, nếu `status` đã chuyển từ `PAID` sang `CANCELLED`, patch chỉ hợp lệ khi điều kiện vẫn đúng.
+`test` prevents applying a patch to a state that no longer matches expectations. For instance, if `status` transitioned from `PAID` to `CANCELLED`, the patch is valid only while the precondition still holds.
 
-### 17.2. Thứ tự thao tác
+### 17.2. Operation order
 
-Patch thường có thứ tự; `remove` trước `set` có thể khác `set` trước `remove`. DSL cần quy định thao tác được áp dụng tuần tự hay gom theo field.
+Patches are usually ordered; `remove` before `set` can differ from `set` before `remove`. The DSL must specify whether operations apply sequentially or coalesce by field.
 
-### 17.3. Patch thất bại một phần
+### 17.3. Partial patch failure
 
-Nên xác định patch là atomic hay cho phép partial success. Với cập nhật có nhiều trường phụ thuộc nhau, atomic patch thường dễ bảo đảm invariant hơn.
+Specify whether patches are atomic or allow partial success. For updates involving interdependent fields, atomic patches maintain invariants more reliably.
 
-## 18. Merge, transaction và tính toàn vẹn
+## 18. Merging, transactions, and integrity
 
-Merge thường thay đổi nhiều trường hoặc nhiều record. Nếu chỉ ghi được một phần, dữ liệu có thể rơi vào trạng thái không nhất quán.
+Merges often modify multiple fields or multiple records. If only part is written, data can fall into an inconsistent state.
 
 ### 18.1. Atomicity
 
-Atomic merge nghĩa là toàn bộ thay đổi được commit hoặc không thay đổi gì. Có thể dùng transaction của database, write-ahead log, staging table hoặc ghi ra file tạm rồi atomic rename.
+Atomic merge means all changes commit or none take effect. Database transactions, write-ahead logs, staging tables, or writing to a temporary file followed by atomic rename can be used.
 
 ### 18.2. Consistency
 
-Kết quả sau merge phải thỏa schema và domain invariants. Ví dụ, một đơn hàng không thể có tổng tiền âm nếu miền không cho phép; quan hệ foreign key phải trỏ đến record tồn tại.
+The post-merge result must satisfy schema and domain invariants. For example, an order cannot have a negative total if forbidden by the domain; foreign keys must point to existing records.
 
 ### 18.3. Isolation
 
-Nếu hai merge chạy đồng thời trên cùng dữ liệu, cần cơ chế khóa, optimistic concurrency hoặc version check để tránh lost update.
+If two merges run concurrently on the same data, locking, optimistic concurrency, or version checks are needed to prevent lost updates.
 
 ### 18.4. Durability
 
-Sau khi commit thành công, kết quả cần được lưu bền vững theo bảo đảm của storage. Audit và version metadata nên được ghi cùng transaction nếu chúng là phần bắt buộc của lịch sử thay đổi.
+After a successful commit, results must be persisted durably per storage guarantees. Audit and version metadata should be written in the same transaction if they are mandatory parts of change history.
 
 ### 18.5. Optimistic concurrency
 
-Một client có thể gửi version mà nó đã đọc. Khi merge, storage kiểm tra version hiện tại có còn khớp không. Nếu đã thay đổi, merge phải được tính lại hoặc báo conflict thay vì ghi đè mù.
+A client can submit the version it read. During merge, storage checks whether the current version still matches. If it has changed, the merge must be recomputed or report a conflict rather than blindly overwriting.
 
-## 19. Provenance, audit và khả năng truy vết
+## 19. Provenance, auditing, and traceability
 
-Khi kết quả được tạo từ nhiều nguồn, cần biết giá trị cuối cùng đến từ đâu và vì sao được chọn.
+When a result is built from multiple sources, it is necessary to know where each final value came from and why it was chosen.
 
-Provenance có thể lưu:
+Provenance can store:
 
-- Nguồn dữ liệu và định danh bản ghi.
-- Version hoặc timestamp của từng nguồn.
-- Field nào được lấy từ nguồn nào.
-- Strategy được áp dụng.
-- Conflict nào đã xuất hiện và cách giải quyết.
-- Người dùng hoặc service đã yêu cầu merge.
-- Hash đầu vào và kết quả.
+- Data sources and record identifiers.
+- Versions or timestamps of each source.
+- Which field came from which source.
+- Which strategy was applied.
+- Which conflicts occurred and how they were resolved.
+- User or service that requested the merge.
+- Input and output hashes.
 
-Ví dụ audit:
+Audit example:
 
 ```text
 field: service.timeout
@@ -766,28 +766,28 @@ result: 45
 source: production.yml
 ```
 
-Thông tin này hữu ích khi điều tra cấu hình sai, giải thích dữ liệu sau đồng bộ và đáp ứng yêu cầu kiểm toán.
+This information helps investigate misconfigurations, explain post-sync data, and satisfy audit requirements.
 
-### 19.1. Không ghi secret vào audit
+### 19.1. Do not log secrets in audits
 
-Provenance không có nghĩa phải lưu toàn bộ giá trị nhạy cảm. Có thể lưu source ID, field name, hash hoặc trạng thái thay đổi mà không ghi token, password hay dữ liệu cá nhân không cần thiết.
+Provenance does not require storing all sensitive values. Source IDs, field names, hashes, or change states can be recorded without storing tokens, passwords, or unnecessary personal data.
 
-### 19.2. Lịch sử merge
+### 19.2. Merge history
 
-Có thể lưu merge result cùng input versions để tái tạo hoặc giải thích kết quả. Với dữ liệu lớn, lưu event hoặc metadata thay vì nhân bản toàn bộ snapshot sau mỗi lần merge.
+Merge results can be stored alongside input versions to reproduce or explain outcomes. For large data, store events or metadata instead of duplicating full snapshots after every merge.
 
-## 20. Merge và schema evolution
+## 20. Merging and schema evolution
 
-Khi DSL hoặc format dữ liệu thay đổi, các nguồn có thể không cùng schema version.
+When a DSL or data format changes, sources may not share the same schema version.
 
-Ví dụ phiên bản cũ dùng:
+For example, an old version uses:
 
 ```yaml
 customer:
   fullName: Lan Nguyen
 ```
 
-Phiên bản mới tách thành:
+The new version splits into:
 
 ```yaml
 customer:
@@ -795,25 +795,25 @@ customer:
   lastName: Nguyen
 ```
 
-Trước khi merge, có thể cần migration để đưa dữ liệu về schema canonical. Nếu một nguồn đã có `firstName` và nguồn khác chỉ có `fullName`, migration cần quy tắc phân tách hoặc conflict khi không thể suy ra chính xác.
+Before merging, migration may be needed to bring data into the canonical schema. If one source already has `firstName` while another only has `fullName`, migration needs splitting rules or conflict reporting when exact splitting cannot be inferred.
 
-### 20.1. Migrate trước hay sau merge?
+### 20.1. Migrate before or after merging?
 
-Thông thường nên migrate từng nguồn về cùng schema đích trước khi merge để các field có ý nghĩa tương ứng. Nhưng một số migration cần thông tin từ nhiều nguồn hoặc cần merge dữ liệu trước; khi đó thứ tự phải được thiết kế theo dependency rõ ràng.
+Usually each source should be migrated to the same target schema before merging so fields share corresponding meanings. However, some migrations require information from multiple sources or require merging data first; in such cases, ordering must be designed per clear dependencies.
 
-### 20.2. Backward và forward compatibility
+### 20.2. Backward and forward compatibility
 
-Consumer mới có thể đọc dữ liệu cũ nếu migration hoặc default được định nghĩa. Consumer cũ có thể không hiểu trường mới. Hệ thống trao đổi cần xác định unknown field được giữ, bỏ qua hay từ chối.
+New consumers can read old data if migrations or defaults are defined. Old consumers may not understand new fields. Interchange systems must decide whether unknown fields are kept, ignored, or rejected.
 
-### 20.3. Version của merge policy
+### 20.3. Merge policy versioning
 
-Thay đổi strategy từ replace sang keyed merge có thể làm kết quả khác dù input không đổi. Nên version policy hoặc ghi lại phiên bản compiler/resolver trong metadata để tái lập kết quả.
+Changing a strategy from replace to keyed merge can produce different outcomes for identical inputs. Policy versions or compiler/resolver versions should be recorded in metadata to reproduce results.
 
-## 21. Merge trong workflow và xử lý kết quả song song
+## 21. Merging in workflows and parallel branch handling
 
-Workflow có thể chạy nhiều nhánh cùng lúc rồi hợp nhất kết quả tại một bước join.
+A workflow can run multiple branches concurrently and then combine results at a join step.
 
-Ví dụ:
+Example:
 
 ```text
                  START
@@ -823,7 +823,7 @@ Ví dụ:
             v             v
        checkInventory  checkCredit
             |             |
-            +------+------ +
+            +------+------+
                    |
                    v
                 MERGE
@@ -832,120 +832,120 @@ Ví dụ:
                 decision
 ```
 
-Khi hai nhánh cùng ghi một trường, engine cần policy. Có thể mỗi nhánh ghi vào namespace riêng, sau đó bước merge kết hợp kết quả; hoặc chỉ cho phép một nhánh sở hữu trường cụ thể.
+When two branches write to the same field, the engine needs a policy. Each branch can write to its own namespace and a merge step combines results afterward, or only one branch may be permitted to own a specific field.
 
-### 21.1. Merge kết quả độc lập
+### 21.1. Merging independent results
 
-Nếu hai nhánh cập nhật các trường khác nhau, có thể hợp nhất theo field. Nếu chúng cùng cập nhật `decision`, cần conflict resolver hoặc bước nghiệp vụ quyết định.
+If two branches update different fields, they can merge field by field. If both update `decision`, a conflict resolver or decision-making business step is needed.
 
 ### 21.2. Partial failure
 
-Nếu một nhánh thất bại, workflow cần quy định có chờ, retry, dùng kết quả còn lại hay hủy toàn bộ. Merge không nên tự giả định một kết quả thất bại tương đương với giá trị rỗng.
+If one branch fails, the workflow must specify whether to wait, retry, use remaining results, or cancel entirely. Merging must not assume a failed result equates to an empty value.
 
-### 21.3. Idempotency khi retry
+### 21.3. Idempotency on retries
 
-Workflow engine có thể gửi lại kết quả sau timeout. Các thao tác merge cần có event ID, operation ID hoặc identity ổn định để tránh append trùng hoặc cộng counter nhiều lần.
+Workflow engines may redeliver results after timeouts. Merge operations need event IDs, operation IDs, or stable identities to avoid duplicate appends or repeated counter increments.
 
-## 22. Bảo mật và tin cậy nguồn merge
+## 22. Security and trusting merge sources
 
-Merge có thể kết hợp dữ liệu từ người dùng, file bên ngoài, plugin hoặc hệ thống khác. Nguồn không đáng tin cậy có thể gửi trường lạ, khóa trùng, dữ liệu quá lớn hoặc giá trị gây lỗi.
+Merging can combine data from users, external files, plugins, or other systems. Untrusted sources may submit unknown fields, duplicate keys, oversized data, or malicious values.
 
-Các biện pháp cần xem xét:
+Controls to consider:
 
-- Xác thực nguồn và quyền được phép cập nhật từng field.
-- Kiểm tra schema, kiểu và giới hạn kích thước trước khi merge.
-- Không để nguồn ít tin cậy ghi đè field có thẩm quyền cao.
-- Kiểm tra path và tên file nếu merge artifact.
-- Giới hạn độ sâu object để tránh input lồng quá sâu.
-- Phát hiện duplicate key và dữ liệu không chuẩn hóa.
-- Không thực thi script hoặc resolver tùy ý từ nguồn chưa tin cậy.
-- Ghi audit phù hợp nhưng bảo vệ secret và dữ liệu cá nhân.
+- Authenticate sources and authorize per-field update permissions.
+- Check schemas, types, and size limits before merging.
+- Do not let low-trust sources overwrite high-authority fields.
+- Validate paths and filenames if merging artifacts.
+- Limit object nesting depth to prevent deeply nested input attacks.
+- Detect duplicate keys and unnormalized data.
+- Never execute arbitrary scripts or resolvers from untrusted sources.
+- Record appropriate audits while protecting secrets and personal data.
 
 ### 22.1. Field-level authorization
 
-Một nguồn có thể được phép cập nhật `displayName` nhưng không được phép thay `accountStatus` hoặc `roles`. Quyền cần được kiểm tra ở cấp field hoặc thao tác, không chỉ ở cấp file.
+A source may be authorized to update `displayName` yet forbidden from changing `accountStatus` or `roles`. Permissions must be checked at the field or operation level, not only at the file level.
 
-### 22.2. Trusted resolver
+### 22.2. Trusted resolvers
 
-Resolver tùy chỉnh có thể thực thi logic. Chỉ cho phép resolver đã đăng ký, có chữ ký kiểu rõ và quyền hạn giới hạn. Không tải hoặc thực thi code tùy ý chỉ vì một file merge yêu cầu.
+Custom resolvers can execute logic. Allow only registered resolvers with clear type signatures and bounded permissions. Never load or run arbitrary code merely because a merge file requests it.
 
-## 23. Kiểm thử merge
+## 23. Testing merges
 
-Merge cần được kiểm tra bằng ví dụ và các tính chất của policy.
+Merges must be verified using examples and policy properties.
 
-Các trường hợp nên có:
+Cases to cover:
 
-1. Hai nguồn có field khác nhau.
-2. Hai nguồn cùng cung cấp một scalar.
-3. Object lồng nhau và deep merge.
-4. List có phần tử trùng hoặc thiếu identity.
-5. Set union và thứ tự phần tử.
-6. Absent, null, delete và default.
-7. Conflict khi cả hai phía cùng thay đổi.
-8. Three-way merge với thay đổi độc lập.
-9. Schema version khác nhau và migration.
-10. Reference integrity và domain invariants.
-11. Retry cùng patch để kiểm tra idempotence.
-12. Hai merge đồng thời và optimistic concurrency.
-13. Input sai kiểu hoặc nguồn không có quyền.
-14. Partial failure và rollback.
-15. Kết quả có provenance và audit đúng.
+1. Two sources with disjoint fields.
+2. Two sources supplying the same scalar.
+3. Nested objects and deep merges.
+4. Lists with duplicate elements or missing identity.
+5. Set unions and element ordering.
+6. Absent, `null`, delete, and default.
+7. Conflicts when both sides modify.
+8. Three-way merges with independent edits.
+9. Differing schema versions and migrations.
+10. Referential integrity and domain invariants.
+11. Retrying the same patch to verify idempotence.
+12. Two concurrent merges and optimistic concurrency.
+13. Mistyped inputs or unauthorized sources.
+14. Partial failures and rollbacks.
+15. Results carrying accurate provenance and audits.
 
 ### 23.1. Property-based tests
 
-Với policy có tính chất đã định nghĩa, có thể sinh dữ liệu ngẫu nhiên và kiểm tra:
+For policies with defined properties, generate random data and verify:
 
-- Idempotence nếu policy cam kết.
-- Commutativity nếu thứ tự nguồn không có ý nghĩa.
-- Associativity nếu merge theo batch cần kết quả nhất quán.
-- Schema validity sau mọi merge thành công.
-- Không mất thay đổi độc lập trong three-way merge.
+- Idempotence if promised by policy.
+- Commutativity if source order has no meaning.
+- Associativity if batch merges must yield consistent results.
+- Schema validity after every successful merge.
+- No loss of independent changes in three-way merges.
 
-Không áp dụng một tính chất toán học cho mọi strategy. Ví dụ prefer incoming cố ý không commutative.
+Do not apply one mathematical property to every strategy. For example, prefer incoming is intentionally non-commutative.
 
-### 23.2. Golden tests và conflict fixtures
+### 23.2. Golden tests and conflict fixtures
 
-Có thể lưu input base/local/remote và kết quả mong đợi cho từng conflict scenario. Khi policy thay đổi, test cho thấy hành vi mới khác ở đâu.
+Store `base`/`local`/`remote` inputs and expected outcomes for each conflict scenario. When policies change, tests reveal where new behavior diverges.
 
-## 24. Những lỗi thiết kế thường gặp
+## 24. Common design mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Dùng một strategy cho mọi kiểu | List, set và record bị kết hợp sai semantics | Chọn policy theo kiểu và ý nghĩa miền |
-| Nối list không có identity | Dữ liệu trùng khi retry hoặc import lại | Keyed merge hoặc dedup theo khóa ổn định |
-| Coi absent như null | Trường bị xóa ngoài ý muốn | Tách absent, null và delete marker |
-| Dùng last-write-wins không kiểm soát | Mất cập nhật có ý nghĩa | Version/causal metadata hoặc conflict error |
-| Merge field mà không validate object | Record vi phạm invariant | Validate toàn bộ entity sau merge |
-| Không có common base khi cần 3-way merge | Không phân biệt thay đổi mới và giá trị cũ | Lưu version/base hoặc dùng policy rõ |
-| Dựa vào thứ tự đọc file tình cờ | Kết quả không xác định | Khai báo precedence tường minh |
-| Commit từng phần không có transaction | Dữ liệu ở trạng thái nửa cập nhật | Atomic commit hoặc rollback |
-| Không lưu provenance | Khó giải thích giá trị cuối | Ghi source và policy đã áp dụng |
-| Không xử lý schema version | Trường cũ/mới bị gộp sai | Migrate về schema chuẩn và version policy |
-| Resolver tùy chỉnh không giới hạn | Rủi ro thực thi code và tác dụng phụ | Dùng resolver đã đăng ký, giới hạn quyền |
+| Using one strategy for all types | Lists, sets, and records combine with wrong semantics | Pick policies per type and domain meaning |
+| Appending lists without identity | Duplicate data on retries or re-imports | Keyed merge or deduplication by stable key |
+| Treating absent as `null` | Fields deleted unintentionally | Separate absent, `null`, and delete markers |
+| Using uncontrolled last-write-wins | Meaningful updates lost | Version/causal metadata or conflict errors |
+| Merging fields without object validation | Records violate invariants | Validate entire entity post-merge |
+| Missing common base when 3-way merge needed | Cannot distinguish new edits from old values | Store versions/bases or use explicit policy |
+| Relying on accidental file read order | Non-deterministic results | Declare explicit precedence |
+| Partial commits without transactions | Data left half-updated | Atomic commits or rollbacks |
+| Not storing provenance | Hard to explain final values | Record sources and applied policies |
+| Ignoring schema versions | Old/new fields merged incorrectly | Migrate to canonical schema and version policies |
+| Unrestricted custom resolvers | Code execution and side-effect risks | Use registered resolvers with bounded permissions |
 
-## 25. Nguyên tắc thiết kế merge cho DSL
+## 25. Principles for designing merging in a DSL
 
-Khi thiết kế cơ chế merge, có thể áp dụng các nguyên tắc sau:
+When designing a merge mechanism, apply the following principles:
 
-1. **Định nghĩa semantics trước cú pháp.** Nêu rõ merge kết hợp dữ liệu nào và kết quả có ý nghĩa gì.
-2. **Chọn identity ổn định.** Dùng ID hoặc khóa ghép có tính duy nhất, không dựa vào nhãn dễ thay đổi.
-3. **Chọn strategy theo kiểu.** Scalar, record, list, set, counter và reference có chính sách riêng.
-4. **Phân biệt snapshot với patch.** Nguồn đầy đủ và nguồn chỉ chứa thay đổi không được xử lý giống nhau.
-5. **Tách absent, null và delete.** Định nghĩa rõ hành vi của từng trạng thái.
-6. **Xử lý conflict tường minh.** Reject, ưu tiên nguồn, resolver hoặc manual resolution phải được công bố.
-7. **Dùng common base khi cần three-way merge.** Không đoán thay đổi chỉ từ hai giá trị hiện tại.
-8. **Validate schema và invariant.** Kiểm tra kiểu, identity, reference và toàn bộ object sau merge.
-9. **Bảo đảm transaction.** Không để lỗi giữa chừng tạo dữ liệu nửa cũ nửa mới.
-10. **Thiết kế idempotency và concurrency.** Retry và cập nhật đồng thời không được gây trùng hoặc mất dữ liệu ngoài dự kiến.
-11. **Giữ provenance và audit.** Có thể giải thích nguồn gốc từng giá trị.
-12. **Version schema và policy.** Kết quả có thể tái lập khi dữ liệu hoặc quy tắc thay đổi.
-13. **Bảo vệ ranh giới tin cậy.** Kiểm tra quyền nguồn và giới hạn resolver.
-14. **Kiểm thử theo tính chất đã cam kết.** Không mặc định mọi phép merge đều commutative, associative hoặc idempotent.
+1. **Define semantics before syntax.** State what data merging combines and what the outcome means.
+2. **Choose stable identity.** Use unique IDs or composite keys rather than mutable labels.
+3. **Choose strategies per type.** Scalars, records, lists, sets, counters, and references have distinct policies.
+4. **Distinguish snapshots from patches.** Full sources and change-only sources must not be handled identically.
+5. **Separate absent, null, and delete.** Define behavior for each state clearly.
+6. **Handle conflicts explicitly.** Reject, prefer source, resolver, or manual resolution must be published.
+7. **Use a common base for three-way merges.** Never guess edits from only two current values.
+8. **Validate schemas and invariants.** Check types, identity, references, and full objects post-merge.
+9. **Ensure transactions.** Never let mid-way errors leave half-old, half-new data.
+10. **Design idempotency and concurrency.** Retries and concurrent updates must not cause unintended duplication or data loss.
+11. **Preserve provenance and audits.** Be able to explain the origin of every value.
+12. **Version schemas and policies.** Outcomes remain reproducible when data or rules evolve.
+13. **Protect trust boundaries.** Verify source permissions and restrict resolvers.
+14. **Test promised properties.** Never assume every merge is commutative, associative, or idempotent.
 
-## 26. Kết luận
+## 26. Conclusion
 
-Hợp nhất và merge là cơ chế kết hợp dữ liệu hoặc cấu hình từ nhiều nguồn theo những quy tắc có ngữ nghĩa. Trong DSL, merge cần hiểu kiểu dữ liệu, identity, schema, thứ tự nguồn và mục đích của thay đổi. Replace, deep merge, append, union, keyed merge và three-way merge giải quyết những tình huống khác nhau; không có một chiến lược duy nhất phù hợp cho mọi cấu trúc.
+Merging is a mechanism for combining data or configurations from multiple sources according to semantic rules. In a DSL, merging must understand data types, identity, schemas, source ordering, and change intent. Replace, deep merge, append, union, keyed merge, and three-way merge solve different problems; no single strategy fits every structure.
 
-Một thiết kế đáng tin cậy phải phân biệt snapshot với patch, absent với null và delete, phát hiện conflict, kiểm tra invariant sau khi hợp nhất và ghi kết quả theo transaction. Với hệ thống phân tán hoặc workflow, cần thêm idempotency, versioning, concurrency control và provenance để tránh mất hoặc nhân đôi thay đổi.
+A reliable design distinguishes snapshots from patches, absent from `null` and deletes, detects conflicts, checks invariants after merging, and commits outcomes transactionally. In distributed systems or workflows, add idempotency, versioning, concurrency control, and provenance to prevent lost or duplicated updates.
 
-Khi policy được khai báo rõ và gắn với schema, người dùng DSL có thể kết hợp cấu hình và dữ liệu từ nhiều nguồn một cách dự đoán được. Runtime cũng có thể giải thích vì sao một giá trị được chọn, phát hiện xung đột đúng chỗ và duy trì tính toàn vẹn của dữ liệu sau mỗi lần merge.
+When policies are explicitly declared and tied to schemas, DSL users can combine configurations and data from multiple sources predictably. The runtime can also explain why a value was chosen, catch conflicts at the right place, and maintain data integrity after every merge.

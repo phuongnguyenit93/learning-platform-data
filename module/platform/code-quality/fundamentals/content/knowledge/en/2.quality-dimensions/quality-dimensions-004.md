@@ -1,132 +1,132 @@
-# Khả năng bảo trì và thay đổi an toàn
+# Maintainability and Safe Change
 
-Trong module `CODE_QUALITY_FUNDAMENTALS`, chất lượng mã nguồn được nhìn qua những thuộc tính quyết định phần mềm có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Ở chương **Các chiều chất lượng**, khả năng bảo trì (maintainability) trả lời câu hỏi: *Khi yêu cầu thay đổi, người phát triển có thể hiểu đúng hệ thống, sửa đúng chỗ và kiểm chứng kết quả với mức công sức hợp lý không?* Thay đổi an toàn bổ sung câu hỏi: *Làm thế nào biết rằng thay đổi đó không vô tình làm hỏng hành vi đang được sử dụng?*
+In the `CODE_QUALITY_FUNDAMENTALS` module, source code quality is viewed through the attributes that determine whether software is **reliable, understandable, and easy to change**. In the **Quality Dimensions** chapter, maintainability answers the question: *When requirements change, can developers accurately understand the system, edit the right places, and verify the result with reasonable effort?* Safe change adds the question: *How do we know that the change does not accidentally break behavior currently in use?*
 
-Một hệ thống chạy đúng hôm nay vẫn có thể tốn nhiều ngày để sửa một quy tắc nhỏ vào tháng sau. Ngược lại, mã được chia thành nhiều lớp, có tên gọi đẹp hoặc có nhiều bài kiểm thử chưa chắc đã dễ bảo trì nếu các lớp phụ thuộc chằng chịt, hợp đồng hành vi mơ hồ và không có cách xác minh tác động của thay đổi.
+A system running fine today can still take days to adjust a small rule next month. Conversely, code split into many classes, nicely named, or covered by many tests may still be hard to maintain if classes are tangled in dependencies, behavioral contracts are vague, and there is no way to verify the impact of changes.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt khả năng bảo trì với tính đúng đắn, độ tin cậy và khả năng mở rộng.
-- Nhận biết những đặc điểm làm thay đổi trở nên tốn kém hoặc dễ gây lỗi.
-- Khoanh vùng ảnh hưởng khi sửa nghiệp vụ, hợp đồng API hoặc dữ liệu.
-- Dùng ví dụ Java để tách trách nhiệm mà vẫn giữ hành vi hiện có.
-- Thiết kế kiểm thử, quy trình triển khai và phương án phục hồi phù hợp với rủi ro thay đổi.
-- Đánh giá khả năng bảo trì qua bằng chứng thực tế, tránh phụ thuộc vào một chỉ số đơn lẻ.
+- Distinguish maintainability from correctness, reliability, and scalability.
+- Recognize characteristics that make changes costly or error-prone.
+- Scope the impact when modifying business logic, API contracts, or data.
+- Use Java examples to separate responsibilities while preserving existing behavior.
+- Design tests, deployment workflows, and recovery plans suited to change risk.
+- Evaluate maintainability through real evidence, avoiding reliance on a single metric.
 
-## 1. Khả năng bảo trì là gì?
+## 1. What Is Maintainability?
 
-**Khả năng bảo trì** là mức độ một hệ thống có thể được phân tích, sửa lỗi, điều chỉnh hoặc cải tiến một cách hiệu quả và có thể kiểm soát. “Bảo trì” ở đây không chỉ có nghĩa là vá lỗi sau khi đưa vào sản xuất; nó còn bao gồm đáp ứng yêu cầu mới, cải thiện thiết kế, cập nhật thư viện, tối ưu hiệu năng và điều chỉnh để phù hợp với môi trường vận hành.
+**Maintainability** is the degree to which a system can be analyzed, fixed, adjusted, or improved effectively and controllably. "Maintenance" here does not just mean patching bugs after release to production; it also covers meeting new requirements, improving design, upgrading libraries, optimizing performance, and adapting to operating environments.
 
-Trong thực tế, khả năng bảo trì thể hiện qua một số khía cạnh gắn chặt với nhau:
+In practice, maintainability manifests through several closely linked facets:
 
-| Khía cạnh | Câu hỏi thực tế | Dấu hiệu tích cực |
+| Facet | Practical question | Positive signs |
 | --- | --- | --- |
-| Dễ phân tích (analyzability) | Muốn biết quy tắc đang chạy ở đâu thì phải đọc bao nhiêu nơi? | Tên rõ nghĩa, luồng dữ liệu dễ lần theo, có log và tài liệu về hành vi quan trọng. |
-| Dễ sửa đổi (modifiability) | Đổi một quy tắc có buộc sửa hàng loạt chức năng khác không? | Trách nhiệm có ranh giới rõ, ít phụ thuộc không cần thiết, hợp đồng ổn định. |
-| Dễ kiểm thử (testability) | Có thể tạo đầu vào, quan sát đầu ra và cô lập phụ thuộc để xác minh không? | Logic quyết định tách khỏi I/O, phụ thuộc có thể thay thế, kiểm thử chạy lặp lại được. |
-| Tính mô-đun (modularity) | Một thành phần có thể được hiểu và thay đổi tương đối độc lập không? | Các thành phần có tính gắn kết cao bên trong và ít kết nối bên ngoài. |
-| Khả năng tái sử dụng phù hợp (reusability) | Có thể dùng lại một quy tắc chung mà không sao chép hoặc tạo khớp nối quá mức không? | Trừu tượng hóa dựa trên nhu cầu lặp lại thật sự. |
+| Analyzability | How many places must you read to know where a rule is running? | Meaningful names, traceable data flow, logs and docs for key behavior. |
+| Modifiability | Does changing one rule force edits across many other features? | Clear responsibility boundaries, minimal unnecessary dependencies, stable contracts. |
+| Testability | Can you construct inputs, observe outputs, and isolate dependencies to verify? | Decision logic separated from I/O, replaceable dependencies, repeatable tests. |
+| Modularity | Can a component be understood and changed relatively independently? | Components have high internal cohesion and few external connections. |
+| Appropriate reusability | Can a shared rule be reused without duplication or over-coupling? | Abstractions grounded in genuinely recurring needs. |
 
-Các khía cạnh trên không hoàn toàn độc lập. Tách logic nghiệp vụ khỏi truy cập cơ sở dữ liệu thường làm thay đổi vừa dễ hiểu, vừa dễ thử nghiệm. Nhưng tách mọi câu lệnh thành một lớp riêng có thể khiến người đọc phải nhảy qua quá nhiều tệp, làm giảm khả năng phân tích.
+These facets are not completely independent. Separating business logic from database access typically makes changes both easier to understand and easier to test. Yet splitting every statement into a separate class can force readers to jump across too many files, harming analyzability.
 
-**Thay đổi an toàn** là năng lực đưa một thay đổi từ ý tưởng đến vận hành với bằng chứng đủ tin cậy rằng các hành vi quan trọng vẫn đúng, tác động ngoài ý muốn đã được kiểm soát và có cách phát hiện, xử lý sự cố nếu xảy ra. “An toàn” không có nghĩa là rủi ro bằng không; nó nghĩa là rủi ro được nhận diện, giới hạn và giảm bằng những biện pháp thích hợp.
+**Safe change** is the capability to take a change from idea to production with sufficiently trustworthy evidence that critical behaviors remain correct, unintended side effects are controlled, and ways exist to detect and handle incidents if they occur. "Safe" does not mean zero risk; it means risk is identified, bounded, and reduced through appropriate measures.
 
-### Phân biệt với các chiều chất lượng liên quan
+### Distinguishing from Related Quality Dimensions
 
-- **Tính đúng đắn (correctness):** Chương trình có thực hiện đúng quy tắc và hợp đồng được yêu cầu không? Một đoạn mã đúng vẫn có thể khó sửa.
-- **Độ tin cậy (reliability):** Hệ thống có tiếp tục vận hành đúng trước lỗi, tải hoặc điều kiện bất lợi không? Một thay đổi nhỏ vẫn có thể làm giảm độ tin cậy nếu thiếu kiểm thử tích hợp.
-- **Khả năng bảo trì (maintainability):** Khi cần thay đổi, việc hiểu, thực hiện và xác minh có dễ và ít rủi ro không?
-- **Khả năng mở rộng (scalability):** Hệ thống có đáp ứng khối lượng công việc tăng lên không? Thêm tầng cache có thể cải thiện hiệu năng nhưng cũng làm mã và trạng thái khó bảo trì hơn.
+- **Correctness:** Does the program implement the required rules and contracts accurately? Correct code can still be hard to modify.
+- **Reliability:** Does the system continue operating properly under faults, load, or adverse conditions? Even a small change can degrade reliability if integration testing is missing.
+- **Maintainability:** When changes are needed, are understanding, implementing, and verifying them easy and low-risk?
+- **Scalability:** Can the system handle growing workload? Adding a cache layer can improve performance but also makes code and state harder to maintain.
 
-Chất lượng tốt là sự cân bằng có chủ đích giữa các thuộc tính; không nên tối ưu riêng số lượng lớp, số dòng mã hoặc tỷ lệ bao phủ kiểm thử.
+Good quality is an intentional balance among attributes; do not optimize class count, line count, or test coverage percentage in isolation.
 
-## 2. Vì sao một thay đổi nhỏ có thể gây rủi ro lớn?
+## 2. Why Can a Small Change Carry Big Risks?
 
-Ví dụ: cửa hàng muốn nâng ngưỡng miễn phí vận chuyển từ 500.000 lên 600.000 đồng. Yêu cầu chỉ thay một con số, nhưng quy tắc có thể đang tồn tại trong trang thanh toán, dịch vụ tính tiền, ứng dụng di động, bộ nhớ đệm, báo cáo doanh thu và dữ liệu đơn hàng lưu trước đó.
+Example: a store wants to raise the free-shipping threshold from 500,000 to 600,000 VND. The requirement only changes one number, yet the rule may live in the checkout page, pricing service, mobile app, cache, revenue reports, and previously saved order data.
 
-Phạm vi ảnh hưởng (*blast radius*) phụ thuộc vào nơi quy tắc được sử dụng, kiểu phụ thuộc giữa các thành phần và những giả định ngầm. Rủi ro tăng khi người phát triển không nhìn thấy toàn bộ nơi áp dụng quy tắc hoặc không thể xác minh tác động.
+The *blast radius* depends on where the rule is used, the types of dependencies between components, and implicit assumptions. Risk rises when developers cannot see every place applying the rule or cannot verify the impact.
 
 ```mermaid
 flowchart LR
-    A["Yêu cầu mới"] --> B["Hiểu hành vi hiện tại"]
-    B --> C["Xác định điểm thay đổi"]
-    C --> D["Sửa mã và hợp đồng liên quan"]
-    D --> E["Kiểm thử hồi quy"]
-    E --> F["Triển khai có kiểm soát"]
-    F --> G["Theo dõi và xử lý sự cố"]
-    G -. "Phản hồi" .-> B
+    A["New requirement"] --> B["Understand current behavior"]
+    B --> C["Identify change points"]
+    C --> D["Update code and related contracts"]
+    D --> E["Regression testing"]
+    E --> F["Controlled rollout"]
+    F --> G["Monitor and handle incidents"]
+    G -. "Feedback" .-> B
 ```
 
-Thay đổi có thể gặp vấn đề ở mỗi bước:
+Changes can run into trouble at every step:
 
-1. **Hiểu sai hành vi hiện tại:** không biết chương trình đang miễn phí tại đúng 500.000 đồng hay chỉ khi lớn hơn 500.000 đồng.
-2. **Bỏ sót điểm sử dụng:** sửa backend nhưng frontend vẫn hiển thị thông báo ngưỡng cũ.
-3. **Phá vỡ hợp đồng:** chuyển kiểu dữ liệu hoặc ý nghĩa trường API khiến bên gọi cũ xử lý sai.
-4. **Thiếu bằng chứng:** kiểm thử chỉ dùng đơn hàng 700.000 đồng, không kiểm tra giá trị sát ngưỡng.
-5. **Triển khai không đồng bộ:** nhiều phiên bản dịch vụ hoạt động cùng lúc với giả định khác nhau.
-6. **Không phát hiện sớm:** không có chỉ số theo dõi tỷ lệ lỗi thanh toán hoặc lệch phí vận chuyển sau khi phát hành.
+1. **Misunderstanding current behavior:** not knowing whether the program gives free shipping at exactly 500,000 VND or only strictly above 500,000 VND.
+2. **Missing usage sites:** updating the backend while the frontend still displays the old threshold message.
+3. **Breaking contracts:** changing a data type or API field meaning so legacy callers misbehave.
+4. **Insufficient evidence:** tests only use a 700,000 VND order without checking values near the threshold.
+5. **Unsynchronized deployment:** multiple service versions running simultaneously with different assumptions.
+6. **Late detection:** lacking metrics tracking payment failure rates or shipping-fee discrepancies after release.
 
-Vì vậy, khả năng bảo trì phải được xem xét trên **mã nguồn, phụ thuộc, hợp đồng, kiểm thử và quy trình vận hành**, chứ không chỉ ở hình thức của từng phương thức.
+Therefore, maintainability must be examined across **source code, dependencies, contracts, tests, and operational workflows**, not merely the appearance of individual methods.
 
-## 3. Đặc điểm thiết kế giúp mã dễ thay đổi
+## 3. Design Characteristics That Make Code Easy to Change
 
-### 3.1. Trách nhiệm rõ ràng và tính gắn kết cao
+### 3.1. Clear Responsibilities and High Cohesion
 
-Một thành phần nên có lý do thay đổi đủ rõ. Nếu lớp `CheckoutService` vừa tính phí, kết nối cổng thanh toán, gửi email, ghi log và dựng nội dung giao diện, một yêu cầu nhỏ có thể buộc người sửa phải hiểu toàn bộ các phần này.
+A component should have a sufficiently clear reason to change. If `CheckoutService` calculates fees, connects to the payment gateway, sends emails, writes logs, and builds UI text, a small requirement change may force the modifier to understand all of those parts.
 
-Tách quy tắc tính phí thành `ShippingFeePolicy` giúp người đọc xác định nơi thực hiện thay đổi và thử nghiệm quy tắc bằng dữ liệu đầu vào. Tuy vậy, **trách nhiệm rõ ràng** không đồng nghĩa “mỗi lớp chỉ có một phương thức”. Các thao tác luôn thay đổi cùng nhau có thể thuộc cùng một thành phần.
+Extracting the fee rule into `ShippingFeePolicy` helps readers locate where to make changes and test the rule with input data. However, **clear responsibility** does not mean "one method per class." Operations that always change together can belong to the same component.
 
-### 3.2. Giảm phụ thuộc không cần thiết
+### 3.2. Reducing Unnecessary Dependencies
 
-*Coupling* là mức độ các thành phần phụ thuộc lẫn nhau. Khớp nối cao xuất hiện khi thay một cấu trúc dữ liệu nội bộ buộc sửa hàng loạt lớp hoặc khi logic nghiệp vụ biết chi tiết bảng dữ liệu, giao thức mạng hay cách hiển thị.
+*Coupling* is the degree to which components depend on one another. High coupling appears when changing an internal data structure forces edits across numerous classes, or when business logic knows details of database tables, network protocols, or presentation.
 
-Cách giảm rủi ro thường dùng:
+Common ways to lower risk:
 
-- Đặt một ranh giới rõ giữa quy tắc nghiệp vụ và thao tác I/O.
-- Giao tiếp qua hợp đồng có ý nghĩa nghiệp vụ thay vì chia sẻ đối tượng chứa mọi trường.
-- Chỉ cho phép thành phần bên ngoài truy cập những chi tiết thật sự cần thiết.
-- Đưa phụ thuộc có tác dụng phụ (đồng hồ, truy cập mạng, dữ liệu, gửi thông báo) vào qua giao diện hoặc hàm gọi có thể kiểm soát trong kiểm thử.
+- Establish a clear boundary between business rules and I/O operations.
+- Communicate through contracts with business meaning instead of sharing objects containing every field.
+- Expose only the details external components genuinely need.
+- Pass side-effecting dependencies (clock, network access, data, notifications) via interfaces or callables controllable in tests.
 
-Không cần tạo interface cho mọi lớp. Nếu chỉ có một cách triển khai đơn giản và không có nhu cầu thay thế, interface bổ sung có thể làm tăng số bước phải theo dõi mà không tạo lợi ích.
+There is no need to create an interface for every class. If there is only one simple implementation and no need for substitution, an extra interface can increase indirection without delivering benefit.
 
-### 3.3. Hợp đồng và trạng thái tường minh
+### 3.3. Explicit Contracts and State
 
-Một hợp đồng bao gồm **đầu vào hợp lệ, đầu ra, lỗi có thể xảy ra, tác dụng phụ và những bất biến cần giữ**. Ví dụ, phương thức tính phí phải quy định rõ tiền tệ, ngưỡng miễn phí, vùng giao hàng, cách xử lý dữ liệu không hợp lệ và quy tắc làm tròn nếu có.
+A contract covers **valid inputs, outputs, possible errors, side effects, and invariants to preserve**. For example, a fee-calculation method must specify currency, free-shipping threshold, delivery zone, invalid-data handling, and rounding rules if applicable.
 
-Những điều dễ bị bỏ qua gồm:
+Often overlooked details include:
 
-- Giá trị `null` có hợp lệ không? Nếu không, lỗi nào được trả ra?
-- Số tiền có thể âm hoặc có phần lẻ không?
-- Mã vùng không nhận biết được sẽ bị từ chối hay được gán mặc định?
-- Một thao tác ghi dữ liệu có thể được gọi lại mà không sinh đơn hàng trùng không?
-- Quy tắc có phụ thuộc thời điểm, múi giờ, cấu hình hoặc trạng thái bên ngoài không?
+- Is `null` valid? If not, what error is returned?
+- Can monetary amounts be negative or have fractional parts?
+- Will an unrecognized zone code be rejected or assigned a default?
+- Can a data-writing operation be retried without creating duplicate orders?
+- Does the rule depend on time, time zone, configuration, or external state?
 
-Trong Java, enum, kiểu giá trị phù hợp, hàm bất biến và tên biểu đạt đơn vị thường giúp hợp đồng rõ hơn. Với tiền, `BigDecimal` phù hợp hơn `double` cho phần lớn phép tính tài chính vì tránh sai số biểu diễn nhị phân; nhưng vẫn phải nhất quán về thang số, quy tắc làm tròn và loại tiền tệ ở ranh giới hệ thống.
+In Java, enums, appropriate value types, immutable functions, and unit-revealing names often make contracts clearer. For money, `BigDecimal` is more suitable than `double` for most financial calculations because it avoids binary representation errors; yet scale, rounding rules, and currency must still be consistent across system boundaries.
 
-### 3.4. Tên, cấu trúc và mức độ phức tạp
+### 3.4. Naming, Structure, and Complexity
 
-Tên tốt cho biết *tại sao* một quy tắc tồn tại. `isEligibleForFreeShipping` truyền đạt ý định rõ hơn một điều kiện so sánh lặp đi lặp lại. Hàm ngắn có thể dễ đọc, nhưng nếu mọi dòng chỉ chuyển tiếp sang một hàm khác, sự phân mảnh sẽ gây khó khăn.
+Good names tell *why* a rule exists. `isEligibleForFreeShipping` conveys intent far better than a repeated comparison expression. Short functions can be readable, but if every line merely forwards to another function, fragmentation causes difficulty.
 
-| Tín hiệu | Tác động khi thay đổi | Hướng cải thiện có thể cân nhắc |
+| Signal | Impact when changing | Potential improvement to consider |
 | --- | --- | --- |
-| Một quy tắc được sao chép ở nhiều nơi | Sửa thiếu một bản, hành vi lệch nhau | Đưa về nguồn quyết định chung khi các nơi thực sự dùng cùng quy tắc. |
-| Hàm có nhiều nhánh lồng nhau và nhiều cờ boolean | Khó liệt kê đầy đủ đường đi | Làm rõ tình huống nghiệp vụ, tách các quyết định có tên và kiểm thử các tổ hợp quan trọng. |
-| Một lớp biết chi tiết nhiều hệ thống ngoài | Thay API hoặc kho dữ liệu làm lan rộng bản sửa | Dùng lớp thích ứng ở ranh giới, giữ logic nghiệp vụ độc lập hơn. |
-| Trạng thái thay đổi ngầm qua biến toàn cục | Kết quả phụ thuộc thứ tự gọi và môi trường | Giảm trạng thái dùng chung, truyền phụ thuộc tường minh, định nghĩa vòng đời trạng thái. |
-| Kiểm thử cần khởi động cả hệ thống để thử một phép tính | Phản hồi chậm, khó xác định nguyên nhân | Tách tính toán thuần, bổ sung kiểm thử đơn vị và vẫn giữ kiểm thử tích hợp cần thiết. |
-| Một thay đổi nhỏ thường gây lỗi ở nơi không liên quan | Khớp nối hoặc hợp đồng chưa rõ | Phân tích lịch sử sửa lỗi, bổ sung kiểm thử hồi quy tại ranh giới bị ảnh hưởng. |
+| A rule is duplicated in multiple places | Missing one copy during edits causes behavior drift | Consolidate into a single source of truth when sites truly share the same rule. |
+| Method has deep nesting and many boolean flags | Hard to enumerate all execution paths | Clarify business scenarios, extract named decisions, and test key combinations. |
+| One class knows details of many external systems | Changing an API or datastore spreads edits widely | Use adapter layers at boundaries to keep business logic more independent. |
+| State mutates implicitly via global variables | Results depend on call order and environment | Reduce shared mutable state, pass dependencies explicitly, define state lifecycles. |
+| Tests must boot the entire system to test one calculation | Slow feedback, hard to pinpoint causes | Separate pure calculations, add unit tests, and retain necessary integration tests. |
+| A small edit frequently breaks unrelated areas | Coupling or unclear contracts | Analyze bug-fix history and add regression tests at affected boundaries. |
 
-Những dấu hiệu này giúp định hướng xem xét; chúng không tự động chứng minh thiết kế đang sai.
+These signals guide investigation; they do not automatically prove a design is wrong.
 
-## 4. Ví dụ Java: tách quy tắc và giữ hành vi
+## 4. Java Example: Separating Rules While Preserving Behavior
 
-Giả sử cửa hàng có quy tắc:
+Suppose a store has the following rules:
 
-- Đơn hàng từ **500.000 đồng trở lên** được miễn phí vận chuyển.
-- Đơn dưới ngưỡng trả **30.000 đồng** nếu giao nội thành hoặc **50.000 đồng** nếu giao ngoại thành.
-- Mã vùng giao hàng không hợp lệ bị từ chối.
+- Orders of **500,000 VND or more** receive free shipping.
+- Orders below the threshold pay **30,000 VND** for inner-city delivery or **50,000 VND** for outer-city delivery.
+- Invalid delivery zone codes are rejected.
 
-### 4.1. Thiết kế ban đầu
+### 4.1. Initial Design
 
 ```java
 import java.math.BigDecimal;
@@ -153,13 +153,13 @@ final class CheckoutService {
 }
 ```
 
-Mã trên đủ đơn giản để hoạt động. Vấn đề xuất hiện khi `CheckoutService` tăng thêm nhiều quy tắc như mã ưu đãi, thuế, điều kiện theo ngày hoặc loại khách hàng. Nếu mọi quyết định đều thêm vào cùng phương thức, việc thay đổi sẽ ngày càng khó rà soát. Giá trị tiền và ngưỡng cũng không có tên cho biết ý nghĩa của chúng.
+The code above is simple enough to work. Problems arise as `CheckoutService` accumulates more rules such as promo codes, taxes, date-based conditions, or customer tiers. If every decision is added into the same method, changes become increasingly hard to review. Money values and thresholds also lack names indicating their meaning.
 
-Không cần viết lại toàn bộ chức năng ngay. Trước hết, ghi lại hành vi hiện có thành các trường hợp kiểm thử: dưới ngưỡng, đúng ngưỡng, trên ngưỡng và từng vùng giao hàng.
+There is no need to rewrite the whole feature immediately. First, capture existing behavior as test cases: below threshold, at threshold, above threshold, and each delivery zone.
 
-### 4.2. Refactor với ranh giới trách nhiệm
+### 4.2. Refactoring with Responsibility Boundaries
 
-Giữ nguyên enum `DeliveryZone` và hợp đồng đầu vào `total(BigDecimal, String)` đã có; đưa riêng quy tắc vận chuyển sang một thành phần:
+Keep the existing `DeliveryZone` enum and `total(BigDecimal, String)` input contract intact; extract the shipping rule into its own component:
 
 ```java
 import java.math.BigDecimal;
@@ -197,13 +197,13 @@ final class CheckoutService {
 }
 ```
 
-Trong ví dụ này, `CheckoutService` giữ vai trò kết hợp tổng tiền và phí vận chuyển; `ShippingFeePolicy` quyết định mức phí. Người sửa quy tắc có vị trí rõ ràng để bắt đầu, còn người kiểm thử có thể truyền `subtotal` và `zone` trực tiếp vào logic tính phí.
+In this example, `CheckoutService` retains the role of combining the subtotal and shipping fee; `ShippingFeePolicy` determines the fee amount. Rule modifiers have a clear starting point, and testers can pass `subtotal` and `zone` directly into the fee calculation logic.
 
-**Giới hạn quan trọng:** đây là ví dụ minh họa cách giữ hành vi cho hợp đồng đầu vào hiện có; chưa định nghĩa toàn diện các quy tắc về tiền âm, thuế, đơn vị tiền tệ hoặc quy mô làm tròn. Không nên tự ý thêm kiểm tra dữ liệu mới trong một bản refactor được tuyên bố là “không đổi hành vi”; những thay đổi hợp đồng như vậy cần được quyết định và kiểm thử riêng.
+**Important limitation:** this example illustrates preserving behavior for the existing input contract; it does not comprehensively define rules for negative amounts, taxes, currency units, or rounding scale. Do not arbitrarily add new data checks during a refactor declared as "behavior-preserving"; such contract changes should be decided and tested separately.
 
-### 4.3. Kiểm thử hành vi tại ranh giới
+### 4.3. Testing Behavior at the Boundaries
 
-Ví dụ sử dụng JUnit 5. Bên cạnh việc thử tính phí độc lập, ta kiểm tra rằng lời gọi `CheckoutService.total` vẫn hoạt động với mã vùng dưới dạng chuỗi:
+Example using JUnit 5. Alongside testing fee calculation independently, we verify that calling `CheckoutService.total` still works with string zone codes:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -247,126 +247,126 @@ class ShippingFeePolicyTest {
 }
 ```
 
-Các ca sát ngưỡng phát hiện lỗi dùng `>` thay cho `>=`. Ca vùng không hợp lệ giúp quan sát hợp đồng đầu vào đang có. Trong thực tế cần bổ sung các ca cho điều kiện nghiệp vụ thật, như hoàn tiền, nhiều loại tiền tệ hoặc dữ liệu thiếu, nếu chúng thuộc phạm vi chức năng.
+The near-threshold cases catch bugs that use `>` instead of `>=`. The invalid zone case observes the existing input contract. In practice, add cases for real business conditions such as refunds, multiple currencies, or missing data if they fall within scope.
 
-**Điểm cốt lõi của refactor:** đổi cấu trúc mà giữ hành vi được yêu cầu. Kiểm thử giúp cung cấp bằng chứng trong những tình huống đã được bao phủ, nhưng không thể tự chứng minh mọi hành vi đã giữ nguyên. Nếu sau đó nghiệp vụ **chủ động** đổi ngưỡng miễn phí thành 600.000 đồng, đây là thay đổi yêu cầu: phải sửa tiêu chí mong đợi và thêm ca 599.999/600.000/600.001 đồng, đồng thời rà soát nội dung hiển thị và hợp đồng với các hệ thống liên quan.
+**The core point of refactoring:** change structure while preserving required behavior. Testing provides evidence across covered scenarios, though it cannot alone prove all behavior stayed identical. If the business later **intentionally** changes the free-shipping threshold to 600,000 VND, that is a requirement change: expected criteria must be updated and cases for 599,999/600,000/600,001 VND added, along with reviewing UI copy and contracts with related systems.
 
-## 5. Quy trình thực hiện một thay đổi an toàn
+## 5. Workflow for Executing a Safe Change
 
-Một luồng công việc phù hợp với mức rủi ro có thể gồm các bước sau.
+A workflow proportionate to risk level can consist of the following steps.
 
-### Bước 1 — Xác định hành vi cần thay đổi
+### Step 1 — Define the Behavior to Change
 
-Viết rõ điều kiện trước và sau thay đổi, ai sử dụng chức năng và điều gì phải tiếp tục đúng. Với quy tắc vận chuyển, hãy ghi cụ thể: “Từ 600.000 đồng được miễn phí; dưới ngưỡng, phí nội thành và ngoại thành không đổi”. Xác nhận trường hợp đúng bằng ngưỡng và những trường hợp không hợp lệ trước khi sửa mã.
+Write down the conditions before and after the change, who uses the feature, and what must continue holding true. For the shipping rule, state specifically: "From 600,000 VND is free; below the threshold, inner-city and outer-city fees remain unchanged." Confirm the exact-threshold case and invalid cases before editing code.
 
-Tránh yêu cầu mơ hồ như “cập nhật phí cho hợp lý”; những câu này không cho người triển khai và người kiểm thử cùng một tiêu chí hoàn thành.
+Avoid vague requirements like "update fees reasonably"; these do not give implementers and testers the same completion criteria.
 
-### Bước 2 — Lập bản đồ phạm vi ảnh hưởng
+### Step 2 — Map the Impact Scope
 
-Từ nơi nhận yêu cầu, lần theo:
+Starting from where the requirement arrives, trace through:
 
-- **Đầu vào:** API, form, sự kiện, dữ liệu nhập từ đối tác.
-- **Quy tắc:** hàm tính toán, cấu hình, cờ tính năng, nơi lặp lại điều kiện tương tự.
-- **Đầu ra:** phản hồi API, giao diện, thông báo, hóa đơn, báo cáo.
-- **Trạng thái:** cơ sở dữ liệu, cache, hàng đợi, tác vụ chạy nền.
-- **Người sử dụng hợp đồng:** phiên bản ứng dụng cũ, tích hợp bên thứ ba, job nội bộ.
+- **Inputs:** APIs, forms, events, partner data imports.
+- **Rules:** calculation functions, configurations, feature flags, duplicated similar conditions.
+- **Outputs:** API responses, UI, notifications, invoices, reports.
+- **State:** databases, caches, queues, background jobs.
+- **Contract consumers:** older app versions, third-party integrations, internal jobs.
 
-Mức độ rà soát phụ thuộc vào thay đổi. Một hàm thuần chỉ dùng nội bộ khác với việc sửa ý nghĩa một trường trong sự kiện thanh toán đã được nhiều dịch vụ tiêu thụ.
+The depth of review depends on the change. An internal-only pure function differs from changing the meaning of a field in a payment event consumed by multiple services.
 
-### Bước 3 — Bảo vệ hành vi hiện tại
+### Step 3 — Protect Current Behavior
 
-Nếu hệ thống thiếu kiểm thử, viết **kiểm thử đặc tả hành vi đang chạy** (*characterization test*) ở những điểm quan trọng trước khi refactor. Kiểm thử này ghi nhận điều hệ thống thực sự làm, kể cả khi hành vi đó có vẻ lạ; sau đó nhóm cần quyết định hành vi nào là hợp đồng phải giữ, hành vi nào là lỗi được sửa có chủ đích.
+If the system lacks tests, write **characterization tests** at key points before refactoring. These tests record what the system actually does, even if that behavior looks odd; the team then decides which behaviors are contracts to keep and which are bugs to fix intentionally.
 
-Ưu tiên các ranh giới dữ liệu (0, sát ngưỡng, bằng ngưỡng), tổ hợp có rủi ro cao, lỗi đầu vào và những tình huống từng gây sự cố. Không cần kiểm thử mọi tổ hợp vô nghĩa; chọn trường hợp dựa trên điều kiện và tác động nghiệp vụ.
+Prioritize data boundaries (0, near threshold, at threshold), high-risk combinations, input errors, and scenarios that previously caused incidents. There is no need to test every meaningless combination; choose cases based on conditions and business impact.
 
-### Bước 4 — Thay đổi nhỏ và có mục đích
+### Step 4 — Small, Purposeful Changes
 
-Tách phần chuẩn bị cấu trúc khỏi phần thay đổi nghiệp vụ khi điều đó giúp dễ đánh giá. Ví dụ:
+Separate structural preparation from business-rule changes when doing so eases evaluation. For example:
 
-1. Tạo kiểm thử cho ngưỡng hiện tại 500.000 đồng.
-2. Trích xuất `ShippingFeePolicy` và xác minh hành vi không đổi.
-3. Đổi ngưỡng thành 600.000 đồng, cập nhật kiểm thử theo yêu cầu mới.
-4. Sửa nội dung hiển thị và các nơi sử dụng cùng quy tắc.
+1. Create tests for the current 500,000 VND threshold.
+2. Extract `ShippingFeePolicy` and verify behavior is unchanged.
+3. Change the threshold to 600,000 VND and update tests per the new requirement.
+4. Update display copy and other sites sharing the same rule.
 
-Mỗi bản sửa có một mục tiêu rõ sẽ thuận tiện khi review, xác định lỗi và khôi phục. Tuy nhiên, không nên chia nhỏ đến mức một thay đổi dở dang gây hỏng build hoặc để hệ thống trong trạng thái không tương thích.
+Each edit having one clear goal makes review, fault isolation, and rollback easier. However, do not split so finely that an unfinished change breaks the build or leaves the system in an incompatible state.
 
-### Bước 5 — Kiểm chứng theo nhiều lớp
+### Step 5 — Verify Across Multiple Layers
 
-| Lớp kiểm chứng | Mục tiêu | Ví dụ |
+| Verification layer | Goal | Example |
 | --- | --- | --- |
-| Kiểm thử đơn vị | Xác minh quy tắc và giá trị ranh giới nhanh | `ShippingFeePolicy.calculate` với 599.999 và 600.000 đồng. |
-| Kiểm thử tích hợp | Xác minh các thành phần và phụ thuộc tương tác đúng | Dịch vụ thanh toán đọc cấu hình phí và ghi tổng tiền đơn hàng. |
-| Kiểm thử hợp đồng | Phát hiện thay đổi không tương thích giữa bên gọi và bên cung cấp | API vẫn trả các trường, kiểu dữ liệu và ý nghĩa đã cam kết. |
-| Kiểm thử đầu cuối có chọn lọc | Xác nhận luồng quan trọng của người dùng | Tạo đơn, hiển thị phí, thanh toán và nhận xác nhận. |
-| Kiểm tra phi chức năng khi cần | Bảo vệ thuộc tính có thể bị ảnh hưởng | Hiệu năng, bảo mật, khả năng xử lý đồng thời hoặc giám sát lỗi. |
+| Unit tests | Verify rules and boundary values quickly | `ShippingFeePolicy.calculate` with 599,999 and 600,000 VND. |
+| Integration tests | Verify components and dependencies interact properly | Checkout service reads fee config and writes order total. |
+| Contract tests | Detect incompatible changes between caller and provider | API still returns promised fields, data types, and meanings. |
+| Selective end-to-end tests | Confirm critical user flows | Create order, display fee, pay, and receive confirmation. |
+| Non-functional checks when needed | Protect attributes that could be affected | Performance, security, concurrency handling, or error monitoring. |
 
-Không có một tỷ lệ bao phủ kiểm thử nào tự động bảo đảm an toàn. Kiểm thử có thể đạt độ bao phủ cao nhưng chỉ khẳng định mã đã chạy, không kiểm tra kết quả có đúng hay không. Chất lượng ca kiểm thử phụ thuộc vào các giả định và hành vi được xác minh.
+No test coverage percentage automatically guarantees safety. Tests can reach high coverage while only confirming code executed without checking whether results are right. Test-case quality depends on the assumptions and behaviors verified.
 
-### Bước 6 — Review và triển khai theo tác động
+### Step 6 — Review and Roll Out According to Impact
 
-Review nên tập trung vào các câu hỏi: yêu cầu đã được thể hiện đúng chưa, ảnh hưởng tới những bên gọi nào, ngoại lệ có được xử lý rõ không, có bỏ sót quy tắc ở nơi khác không, kiểm thử có bao phủ điểm rủi ro không?
+Reviews should focus on these questions: are requirements accurately expressed, which callers are affected, are exceptions handled clearly, was the rule missed elsewhere, and do tests cover risk spots?
 
-Với thay đổi liên quan nhiều dịch vụ, dữ liệu hoặc doanh thu, có thể dùng phát hành theo đợt, cờ tính năng, giám sát sau triển khai và phương án phục hồi. Với bản sửa cục bộ ít rủi ro, những bước này có thể đơn giản hơn; quy trình cần tương xứng với mức ảnh hưởng.
+For changes spanning multiple services, data, or revenue, use staged rollouts, feature flags, post-deploy monitoring, and rollback plans. For low-risk local fixes, these steps can be simpler; the process should match the impact level.
 
-## 6. An toàn khi thay đổi hợp đồng và dữ liệu
+## 6. Safety When Changing Contracts and Data
 
-Tách logic thành lớp đẹp chưa đủ nếu thay đổi phá vỡ những bên sử dụng hiện có. Một số vùng cần đặc biệt lưu ý:
+Splitting logic into clean classes is insufficient if a change breaks existing consumers. Several areas demand special care:
 
-**API và sự kiện.** Đổi tên hoặc bỏ một trường có thể làm ứng dụng cũ hoặc dịch vụ khác lỗi. Khi cần chuyển đổi, cân nhắc giai đoạn tương thích: thêm cách biểu diễn mới, hỗ trợ cả cũ và mới trong thời gian chuyển tiếp, cập nhật các bên gọi, rồi mới loại bỏ đường cũ khi có đủ bằng chứng.
+**APIs and events.** Renaming or dropping a field can break legacy apps or other services. When migration is needed, consider a compatibility phase: add the new representation, support both old and new during transition, update callers, and only remove the old path once sufficient evidence exists.
 
-**Cơ sở dữ liệu.** Một quy trình thường dùng là *expand–migrate–contract*: thêm cột/cấu trúc mới theo cách các phiên bản hiện tại vẫn hoạt động; dịch chuyển hoặc điền dữ liệu và cập nhật mã; cuối cùng bỏ cấu trúc cũ sau khi đã xác minh các bên không còn sử dụng. Phải tính đến thời gian chạy migration, dữ liệu lịch sử và các phiên bản ứng dụng chạy đồng thời.
+**Databases.** A common workflow is *expand–migrate–contract*: add new columns/structures so current versions keep working; migrate or backfill data and update code; finally drop old structures after verifying consumers no longer use them. Account for migration runtime, historical data, and concurrently running app versions.
 
-**Tác dụng phụ.** Với thanh toán, gửi email hoặc xử lý sự kiện, kiểm tra khả năng gọi lặp (*idempotency*) khi hệ thống thử lại. Một thay đổi làm tăng số lần gọi API có thể tạo giao dịch trùng dù logic tính phí riêng lẻ vẫn đúng.
+**Side effects.** For payments, emails, or event processing, check *idempotency* under retries. A change that increases API call counts can create duplicate transactions even if individual fee calculation logic remains correct.
 
-**Cache và cấu hình.** Nhiều phiên bản dữ liệu hoặc cấu hình không đồng bộ có thể cho kết quả khác nhau trong một khoảng thời gian. Cần định nghĩa thời điểm áp dụng quy tắc, chính sách làm mới dữ liệu và cách nhận biết phiên bản.
+**Caches and configuration.** Unsynchronized data versions or configurations can produce different results temporarily. Define when rules take effect, cache refresh policies, and version identification.
 
-**Rollback.** Quay lại phiên bản mã trước chưa chắc khôi phục được dữ liệu đã ghi hoặc những sự kiện đã phát ra. Với thay đổi không thể đảo ngược dễ dàng, cần phương án bù trừ, khôi phục dữ liệu hoặc cách tiếp tục an toàn được xác định trước.
+**Rollback.** Reverting to a prior code version does not automatically restore written data or emitted events. For changes not easily reversible, define compensation plans, data recovery, or safe forward-fix paths beforehand.
 
-Để giảm rủi ro trong giai đoạn sau phát hành, theo dõi tín hiệu liên quan trực tiếp đến thay đổi, chẳng hạn tỷ lệ đơn hàng bị từ chối, chênh lệch phí tính toán, lỗi thanh toán và cảnh báo từ bộ xử lý sự kiện. Cảnh báo phải giúp người vận hành biết lúc nào cần điều tra hoặc ngừng triển khai.
+To reduce post-release risk, monitor signals directly tied to the change, such as rejected order rate, calculated fee discrepancies, payment errors, and event-processor alerts. Alerts should tell operators when to investigate or halt rollout.
 
-## 7. Đánh đổi giữa dễ bảo trì và sự phức tạp của thiết kế
+## 7. Trade-offs Between Maintainability and Design Complexity
 
-Khả năng bảo trì không tăng tuyến tính theo số interface, pattern hoặc lớp trừu tượng. Mỗi lớp thêm vào đều có chi phí tìm kiếm, hiểu hợp đồng và truy vết.
+Maintainability does not increase linearly with the number of interfaces, patterns, or abstraction layers. Every added layer carries costs in navigation, understanding contracts, and tracing.
 
-Ví dụ, nếu cửa hàng chỉ có hai vùng giao hàng và một quy tắc ổn định, biểu thức điều kiện trong `ShippingFeePolicy` có thể đủ rõ. Tạo `ShippingStrategyFactory` cùng nhiều lớp triển khai sẽ chưa chắc giúp ích. Nếu các vùng dần có công thức khác nhau, do nhiều nhóm quản lý và thường thay đổi độc lập, một mô hình chiến lược khi đó có thể phù hợp.
+For example, if a store has only two delivery zones and one stable rule, a conditional expression in `ShippingFeePolicy` may be clear enough. Creating a `ShippingStrategyFactory` with multiple implementation classes might not help yet. If zones gradually acquire distinct formulas, managed by different teams and changing independently, a strategy pattern may then fit.
 
-Khi cân nhắc refactor, hỏi:
+When considering refactoring, ask:
 
-- Thay đổi nào thực sự thường xảy ra hoặc đang gây lỗi?
-- Chi phí phải trả hôm nay là gì: thời gian tìm hiểu, lỗi hồi quy, kiểm thử chậm hay mã bị lặp?
-- Giải pháp có giảm số vị trí phải sửa và số phụ thuộc phải hiểu không?
-- Người mới có thể lần theo luồng xử lý dễ hơn sau khi đổi không?
-- Rủi ro chuyển đổi có được kiểm soát bằng các kiểm thử và mốc triển khai không?
+- Which changes actually happen often or are causing bugs?
+- What cost is being paid today: investigation time, regression bugs, slow tests, or duplicated code?
+- Does the solution reduce the number of edit locations and dependencies to understand?
+- Can newcomers trace the processing flow more easily after the change?
+- Is transition risk controlled with tests and rollout milestones?
 
-Một cải tiến hợp lý giải quyết **vấn đề thay đổi đã quan sát được** hoặc một rủi ro có bằng chứng, thay vì làm kiến trúc phức tạp chỉ để dự đoán mọi nhu cầu tương lai.
+A sensible improvement addresses **observed change pain** or evidenced risk, rather than complicating architecture just to anticipate every hypothetical future need.
 
-## 8. Đo và cải thiện khả năng bảo trì
+## 8. Measuring and Improving Maintainability
 
-Khả năng bảo trì khó đo bằng một con số duy nhất. Có thể kết hợp tín hiệu định lượng với phản hồi từ người trực tiếp làm việc với mã:
+Maintainability is hard to measure with a single number. Combine quantitative signals with feedback from those working directly in the code:
 
-| Tín hiệu quan sát | Cách diễn giải thận trọng |
+| Observable signal | Cautious interpretation |
 | --- | --- |
-| Thời gian từ lúc hiểu yêu cầu đến bản sửa đã được xác minh | Nếu tăng liên tục với các thay đổi tương tự, có thể cần xem xét phụ thuộc hoặc mức dễ hiểu. |
-| Số thành phần phải sửa cho một thay đổi nhỏ | Có thể cho thấy quy tắc bị phân tán; đôi khi nhiều vị trí là cần thiết do hợp đồng khác nhau. |
-| Tỷ lệ thay đổi gây lỗi và số lần phải sửa lại | Gợi ý thiếu kiểm thử, hợp đồng hoặc kiểm soát triển khai; cần xem mức độ khó của các thay đổi. |
-| Thời gian tìm nguyên nhân và khôi phục sau sự cố | Phản ánh khả năng quan sát, ranh giới trách nhiệm và quy trình vận hành. |
-| Sự ổn định và tốc độ của bộ kiểm thử | Phản hồi nhanh giúp thay đổi tự tin hơn; kiểm thử chập chờn tạo tín hiệu khó tin. |
-| Độ phức tạp, mức trùng lặp và phụ thuộc vòng | Hữu ích để tìm vùng nên điều tra, nhưng không tự quyết định có nên refactor. |
+| Time from understanding requirement to verified fix | If rising steadily for similar changes, dependencies or understandability may need review. |
+| Number of components edited for a small change | May indicate scattered rules; sometimes multiple locations are required due to different contracts. |
+| Change-failure rate and rework count | Suggests missing tests, contracts, or deployment controls; factor in change difficulty. |
+| Time to find root cause and recover after incidents | Reflects observability, responsibility boundaries, and operational procedures. |
+| Stability and speed of the test suite | Fast feedback builds confidence to change; flaky tests produce untrustworthy signals. |
+| Complexity, duplication, and circular dependencies | Useful for spotting areas to investigate, not for automatically deciding whether to refactor. |
 
-Để cải thiện, chọn một điểm đau cụ thể, đặt giả thuyết và kiểm tra bằng thay đổi có thể quan sát. Ví dụ: “Việc thay ngưỡng vận chuyển thường phải sửa bốn nơi và gây lệch giao diện; tập trung quy tắc ở một nơi sẽ giảm số điểm sửa và tăng độ tin cậy”. Sau khi cải thiện, theo dõi các thay đổi tương tự để biết kết quả có đúng kỳ vọng không.
+To improve, pick one concrete pain point, form a hypothesis, and test it with an observable change. For example: "Changing the shipping threshold routinely requires editing four places and causes UI drift; centralizing the rule in one place will reduce edit points and improve reliability." After improving, track similar subsequent changes to see if results match expectations.
 
-## 9. Tình huống thực hành
+## 9. Practice Scenario
 
-Cho quy tắc vận chuyển trong ví dụ Java ở mục 4, thực hiện các nhiệm vụ sau trên một nhánh làm việc riêng:
+Given the shipping rule in the Java example in Section 4, perform the following tasks on a separate working branch:
 
-1. **Ghi nhận hành vi cũ:** viết kiểm thử cho đơn 499.999, 500.000 và 500.001 đồng ở cả hai vùng. Giải thích vì sao 500.000 đồng là điểm ranh giới cần thử.
-2. **Đổi yêu cầu:** cập nhật ngưỡng miễn phí thành 600.000 đồng. Bổ sung các ca 599.999, 600.000 và 600.001 đồng; xác nhận phí vùng dưới ngưỡng không đổi.
-3. **Phân tích tác động:** giả sử frontend hiển thị dòng “Miễn phí vận chuyển từ 500.000đ” và API có trường `shippingFee`. Nêu vị trí cần rà soát và tiêu chí kiểm chứng sau khi sửa.
-4. **Thiết kế mở rộng:** cửa hàng chuẩn bị thêm vùng giao hàng thứ ba, phí 70.000 đồng khi dưới ngưỡng. Đề xuất cách cập nhật hợp đồng vùng giao hàng và những ca kiểm thử cần có, đồng thời xem xét ứng dụng cũ chưa biết mã vùng mới.
-5. **Đánh giá an toàn phát hành:** giả sử phí vận chuyển được chốt khi đơn hàng tạo thành công. Nêu rủi ro nếu quy tắc mới áp vào cả đơn hàng đã được tạo trước đó; đề xuất cách giữ giá đã chốt và cách theo dõi lỗi sau triển khai.
+1. **Capture old behavior:** write tests for 499,999, 500,000, and 500,001 VND orders in both zones. Explain why 500,000 VND is a boundary point that must be tested.
+2. **Requirement change:** update the free-shipping threshold to 600,000 VND. Add cases for 599,999, 600,000, and 600,001 VND; confirm below-threshold zone fees remain unchanged.
+3. **Impact analysis:** suppose the frontend displays "Free shipping from 500,000đ" and the API includes a `shippingFee` field. List places to review and verification criteria after the edit.
+4. **Extensibility design:** the store prepares to add a third delivery zone with a 70,000 VND fee below threshold. Propose how to update the delivery-zone contract and required tests, while considering older apps unaware of the new zone code.
+5. **Release safety assessment:** suppose the shipping fee is locked when an order is successfully created. State the risk if the new rule applies to previously created orders; propose how to preserve locked prices and monitor errors post-release.
 
-**Tiêu chí tự đánh giá:** người khác đọc bản sửa có xác định được quy tắc nghiệp vụ nằm ở đâu không; có chỉ ra được hành vi cần giữ và hành vi cố ý thay đổi không; kiểm thử có kiểm tra ranh giới không; có giải thích được tác động tới API, giao diện và dữ liệu không; nếu sự cố xảy ra có biết cách phát hiện và xử lý không?
+**Self-assessment criteria:** can someone reading your change identify where the business rule lives; can they tell which behaviors were preserved and which were intentionally changed; do tests cover boundaries; can you explain impacts on APIs, UI, and data; if an incident occurs, do you know how to detect and handle it?
 
-## Ghi nhớ
+## Key Takeaways
 
-**Dễ bảo trì** nghĩa là có thể hiểu và sửa đổi hệ thống với chi phí hợp lý. **Thay đổi an toàn** nghĩa là có bằng chứng phù hợp rằng yêu cầu mới hoạt động đúng, những hành vi cần giữ không bị phá vỡ và hậu quả ngoài ý muốn có thể được giới hạn, phát hiện, xử lý. Hai khả năng này hỗ trợ nhau: thiết kế rõ ràng giúp khoanh vùng bản sửa; kiểm thử, hợp đồng và quan sát khi vận hành giúp kiểm chứng bản sửa. Mục tiêu là giảm sự bất định mỗi khi hệ thống phải thay đổi, chứ không phải tối đa hóa số lượng lớp hay bài kiểm thử.
+**Maintainable** means a system can be understood and modified at reasonable cost. **Safe change** means having appropriate evidence that new requirements work properly, preserved behaviors are unbroken, and unintended consequences can be contained, detected, and handled. Both capabilities reinforce each other: clear design localizes edits; tests, contracts, and operational observability verify edits. The goal is to reduce uncertainty whenever the system must change, not to maximize the number of classes or tests.

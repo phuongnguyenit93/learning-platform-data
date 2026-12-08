@@ -1,64 +1,64 @@
-# Khởi tạo tài nguyên ở pre-integration-test và dọn ở post-integration-test với Maven
+# Provisioning Resources in pre-integration-test and Cleaning Up in post-integration-test with Maven
 
-## 1. Bài toán: integration test cần môi trường sống tạm thời
+## 1. The problem: integration tests need a temporary live environment
 
-Một unit test có thể kiểm tra hàm `add(2, 3)` chỉ bằng bộ nhớ và một vài assertion. Integration test thường khác: ứng dụng cần một cơ sở dữ liệu, một HTTP service, một hàng đợi, một thư mục dữ liệu, một server được deploy hoặc một file cấu hình tạm để kiểm tra sự phối hợp giữa nhiều thành phần.
+A unit test can verify an `add(2, 3)` function using only memory and a few assertions. An integration test is usually different: the application needs a database, an HTTP service, a message queue, a data directory, a deployed server, or a temporary configuration file to test collaboration among multiple components.
 
-Nếu tài nguyên chưa sẵn sàng trước khi test chạy, test có thể lỗi giả:
+If resources are not ready before tests run, tests can produce false failures:
 
-- HTTP client nhận `Connection refused` vì server chưa khởi động.
-- Test đọc file nhưng `NoSuchFileException` vì fixture chưa tạo.
-- Database test nhận `Connection refused` hoặc lỗi schema vì database chưa sẵn sàng.
-- Hai job CI cùng dùng một cổng, database hoặc volume khiến test lúc pass lúc fail.
+- An HTTP client gets `Connection refused` because the server has not started yet.
+- A test reads a file and gets `NoSuchFileException` because the fixture has not been created.
+- A database test gets `Connection refused` or a schema error because the database is not ready.
+- Two CI jobs share the same port, database, or volume, causing tests to pass or fail intermittently.
 
-Nếu tài nguyên không được dọn sau test, những lần build tiếp theo có thể chịu hậu quả:
+If resources are not cleaned up after tests, subsequent builds can suffer:
 
-- Server/process còn chạy chiếm cổng.
-- Container và volume tiêu tốn tài nguyên.
-- Dữ liệu tạm tạo kết quả không ổn định.
-- Secret hoặc dữ liệu test còn nằm trên máy sau khi job kết thúc.
-- CI worker hết dung lượng hoặc nhiễm trạng thái từ lần chạy trước.
+- A leftover server/process keeps occupying a port.
+- Containers and volumes consume resources.
+- Stale temporary data causes flaky results.
+- Secrets or test data remain on the machine after the job ends.
+- The CI worker runs out of disk space or is polluted by state from a previous run.
 
-Maven cung cấp những **phase** trong default lifecycle để tổ chức việc này:
+Maven provides **phases** in the default lifecycle to organize this:
 
 ~~~text
 package
    |
    v
-pre-integration-test   -> chuẩn bị/khởi động tài nguyên
+pre-integration-test   -> prepare/start resources
    |
    v
-integration-test       -> chạy integration tests
+integration-test       -> run integration tests
    |
    v
-post-integration-test  -> dừng và dọn tài nguyên
+post-integration-test  -> stop and clean up resources
    |
    v
-verify                 -> xác nhận integration tests đạt yêu cầu
+verify                 -> verify integration test requirements are met
 ~~~
 
-**Điểm trọng tâm:** ở Maven **3.9.x**, hãy chạy `mvn verify` (hoặc `mvn clean verify` khi cần build sạch), **không** chạy riêng `mvn integration-test` nếu bạn cần chắc chắn post-integration-test và verify được thực hiện.
+**Key point:** in Maven **3.9.x**, run `mvn verify` (or `mvn clean verify` when a clean build is needed); **do not** run `mvn integration-test` alone if you need to ensure `post-integration-test` and `verify` execute.
 
-Bài sử dụng Maven 3.9.x, Java 17, JUnit Jupiter 5, Maven Failsafe Plugin 3.5.4, Maven Surefire Plugin 3.5.4 và Maven AntRun Plugin 3.1.0. Tất cả version đều là ví dụ được ghim, không có nghĩa luôn mới nhất. Có thể áp dụng tư duy tương tự cho database, container và server thật, nhưng ví dụ chạy được chủ ý dùng **file fixture dưới thư mục target** để không cần cài Docker hoặc database.
+This lesson uses Maven 3.9.x, Java 17, JUnit Jupiter 5, Maven Failsafe Plugin 3.5.4, Maven Surefire Plugin 3.5.4, and Maven AntRun Plugin 3.1.0. All versions are pinned examples, not claimed to always be the latest. The same mindset applies to real databases, containers, and servers, while the runnable example deliberately uses a **file fixture under the `target` directory** so Docker or a database is not required.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Nêu đúng nhiệm vụ và thứ tự của `pre-integration-test`, `integration-test`, `post-integration-test` và `verify`.
-2. Phân biệt **phase Maven** với **goal plugin** và biết rằng phase trống sẽ không tự thực hiện thao tác nào.
-3. Viết POM khai một goal tạo tài nguyên ở `pre-integration-test` và goal xóa đúng tài nguyên ấy ở `post-integration-test`.
-4. Dùng **Failsafe** chạy integration tests và **Failsafe verify** báo kết quả sau cleanup, thay vì dùng Surefire để chạy IT sai thời điểm.
-5. Chạy một project Java 17/JUnit 5 hoàn chỉnh, kiểm chứng fixture tồn tại khi test chạy nhưng không tồn tại sau `verify`.
-6. Chứng minh bằng thí nghiệm rằng **assertion failure của Failsafe thường không ngăn phase cleanup**, song Maven lifecycle không phải khối `finally` tuyệt đối.
-7. Nhận diện các lỗi như sai phase, test không được discovery, thiếu server readiness, cổng trùng, test fail mà build báo success tạm thời, lệnh bỏ qua IT nhưng setup vẫn chạy.
-8. Áp dụng cleanup an toàn, idempotent, giới hạn phạm vi tài nguyên và phù hợp CI/multi-module.
+1. Correctly state the purpose and order of `pre-integration-test`, `integration-test`, `post-integration-test`, and `verify`.
+2. Distinguish a **Maven phase** from a **plugin goal** and know that an empty phase performs no actions on its own.
+3. Write a POM binding one goal to create a resource in `pre-integration-test` and another goal to delete that exact resource in `post-integration-test`.
+4. Use **Failsafe** to run integration tests and **Failsafe `verify`** to report results after cleanup, instead of using Surefire to run ITs at the wrong time.
+5. Run a complete Java 17/JUnit 5 project, verifying the fixture exists during the test run and no longer exists after `verify`.
+6. Prove experimentally that a **Failsafe assertion failure usually does not prevent the cleanup phase**, while understanding the Maven lifecycle is not an absolute `finally` block.
+7. Identify errors such as wrong phases, undiscovered tests, missing server readiness, port collisions, tests failing while the build temporarily reports success, and commands skipping ITs while setup still runs.
+8. Apply safe, idempotent cleanup, resource scoping, and patterns suited to CI/multi-module builds.
 
 ---
 
-## 2. Bốn phase và trách nhiệm của từng phase
+## 2. The four phases and their responsibilities
 
-Trong Maven 3 default lifecycle, những phase quan trọng bao gồm:
+In Maven 3's default lifecycle, key phases include:
 
 ~~~text
 validate
@@ -77,26 +77,26 @@ install
 deploy
 ~~~
 
-Khi gọi một phase, Maven chạy các phase cần thiết **từ đầu default lifecycle đến phase đó** theo thứ tự. Một phase không có goal được bind có thể hoàn toàn không có việc gì để thực hiện.
+When invoking a phase, Maven executes all required phases **from the start of the default lifecycle up to that phase** in order. A phase with no bound goals performs no work at all.
 
-| Phase | Mục đích | Tác vụ tiêu biểu |
+| Phase | Purpose | Typical tasks |
 | --- | --- | --- |
-| `pre-integration-test` | Chuẩn bị môi trường sau khi đã tạo package | Start server, tạo database/schema test, provision fixture, bắt đầu container |
-| `integration-test` | Chạy và thu thập kết quả integration tests | Goal `failsafe:integration-test`, request HTTP, query database |
-| `post-integration-test` | Dọn tài nguyên sau khi chạy integration test | Stop server, xóa fixture/volume, thu log, đóng connection, deprovision container |
-| `verify` | Kiểm tra integration test result và các quality gates | Goal `failsafe:verify` kết luận pass/fail, kiểm tra package |
+| `pre-integration-test` | Prepare the environment after packaging | Start server, create test database/schema, provision fixtures, start container |
+| `integration-test` | Run and collect integration test results | `failsafe:integration-test` goal, HTTP requests, database queries |
+| `post-integration-test` | Clean up resources after integration tests run | Stop server, delete fixtures/volumes, collect logs, close connections, deprovision container |
+| `verify` | Verify integration test results and quality gates | `failsafe:verify` goal concludes pass/fail, package checks |
 
-### 2.1. Phase tự nó không tạo database
+### 2.1. A phase does not create a database by itself
 
-Viết:
+Running:
 
 ~~~bash
 mvn pre-integration-test
 ~~~
 
-chỉ đưa Maven tới phase đó. Nếu POM không có plugin goal được bind ở `pre-integration-test`, sẽ **không có database hoặc service nào tự khởi động**.
+only takes Maven to that phase. If the POM has no plugin goal bound to `pre-integration-test`, **no database or service will start automatically**.
 
-Bạn phải cấu hình một plugin cung cấp goal thật, ví dụ AntRun Plugin tạo fixture, plugin của server dùng goal `start`, một plugin container chạy `start` hoặc một script đã được kiểm soát. Gắn goal vào phase đúng vị trí:
+You must configure a plugin providing a real goal—for instance AntRun Plugin creating a fixture, a server plugin running `start`, a container plugin running `start`, or a controlled script. Bind the goal to the appropriate phase:
 
 ~~~xml
 <execution>
@@ -108,49 +108,49 @@ Bạn phải cấu hình một plugin cung cấp goal thật, ví dụ AntRun Pl
 </execution>
 ~~~
 
-Đây là **trích đoạn của một plugin có goal `run`**, trong bài là AntRun; không phải một POM độc lập. Một plugin khác có thể gọi goal là `start` hoặc `up`, không thể tùy ý dùng `run` nếu plugin đó không cung cấp goal ấy.
+This is an **excerpt for a plugin that has a `run` goal**, AntRun in this lesson; it is not a standalone POM. Another plugin might name its goal `start` or `up`; you cannot arbitrarily specify `run` if that plugin does not provide it.
 
-### 2.2. Tại sao pre-integration-test nằm sau package?
+### 2.2. Why does pre-integration-test come after package?
 
-Một integration test có thể cần chính JAR, WAR hoặc image được build. Từ `mvn verify`, Maven đã đi qua `package` trước khi bắt đầu phase chuẩn bị tài nguyên, nên plugin deployment có thể lấy artifact vừa được tạo.
+An integration test may require the actual built JAR, WAR, or image. With `mvn verify`, Maven has already passed `package` before starting the resource preparation phase, so a deployment plugin can pick up the freshly built artifact.
 
-Ngược lại, `mvn test` kết thúc **trước** `package` và `pre-integration-test`. Đừng đòi một integration fixture đã được tạo chỉ bằng lệnh `mvn test` nếu bạn bind nó vào pre-integration-test.
+By contrast, `mvn test` finishes **before** `package` and `pre-integration-test`. Do not expect an integration fixture bound to `pre-integration-test` to be created when running `mvn test`.
 
-### 2.3. Tại sao phải có verify riêng?
+### 2.3. Why is a separate verify phase necessary?
 
-Trong mô hình Maven 3, nếu lỗi assertion làm build dừng ngay tại `integration-test`, những goal ở `post-integration-test` sẽ không được gọi. Maven Failsafe giải quyết tình huống test failure bằng việc **ghi nhận lỗi kiểm thử tại `integration-test` và để `failsafe:verify` đánh dấu build thất bại sau phase cleanup**.
+In Maven 3's model, if an assertion failure halts the build right at `integration-test`, goals in `post-integration-test` will not be invoked. Maven Failsafe solves test failures by **recording test errors at `integration-test` and letting `failsafe:verify` fail the build after the cleanup phase**.
 
-**Quan trọng:** cơ chế này giúp qua được các **test assertion failures** thông thường. Nó không biến mọi lỗi Maven/plugin thành một luồng cleanup đảm bảo. Một plugin start server lỗi ngay tại pre-integration-test, Maven bị kill, máy hết điện hay CI runner bị hủy có thể khiến phase sau không chạy.
+**Important:** this mechanism handles ordinary **test assertion failures**. It does not turn every Maven/plugin failure into a guaranteed cleanup flow. A plugin failing to start a server in `pre-integration-test`, a killed Maven process, power loss, or a cancelled CI runner can prevent subsequent phases from running.
 
 ---
 
-## 3. Vì sao cần Failsafe thay cho Surefire để chạy integration tests?
+## 3. Why use Failsafe instead of Surefire for integration tests?
 
-Trong Maven, hai plugin cùng họ nhưng phục vụ hai mục đích khác nhau:
+In Maven, two plugins in the same family serve two distinct purposes:
 
-| Thành phần | Maven Surefire Plugin | Maven Failsafe Plugin |
+| Component | Maven Surefire Plugin | Maven Failsafe Plugin |
 | --- | --- | --- |
-| Mục tiêu thông thường | Unit tests | Integration tests |
-| Goal | `surefire:test` | `failsafe:integration-test` và `failsafe:verify` |
-| Phase | `test` | `integration-test` và `verify` |
-| File mặc định thường gặp | `*Test.java`, `*Tests.java`, `Test*.java` | `*IT.java`, `IT*.java`, `*ITCase.java` |
+| Common target | Unit tests | Integration tests |
+| Goal | `surefire:test` | `failsafe:integration-test` and `failsafe:verify` |
+| Phase | `test` | `integration-test` and `verify` |
+| Common default files | `*Test.java`, `*Tests.java`, `Test*.java` | `*IT.java`, `IT*.java`, `*ITCase.java` |
 | Reports | `target/surefire-reports` | `target/failsafe-reports` |
-| Khi assertion test thất bại | Thường dừng build tại phase `test` | Ghi kết quả ở integration-test, kết luận thất bại ở verify |
-| Phù hợp tài nguyên IT tạo ở pre? | Không phải thiết kế chuẩn | Có, vì IT nằm giữa pre và post |
+| On test assertion failure | Usually stops the build in `test` | Records results in `integration-test`, concludes failure in `verify` |
+| Suitable for IT resources created in `pre-`? | Not the standard design | Yes, because IT runs between `pre-` and `post-` |
 
-Các pattern là mặc định của plugin, có thể được sửa bằng `includes/excludes`. Một tên test theo đúng quy ước giúp tránh tình huống Surefire chạy integration test quá sớm, lúc fixture chưa tồn tại.
+Patterns are plugin defaults and can be modified via `includes/excludes`. Naming tests per convention prevents Surefire from running an integration test too early, before fixtures exist.
 
-### 3.1. Sai thiết kế: ép integration tests chạy bằng Surefire tại phase IT
+### 3.1. Anti-pattern: forcing integration tests to run with Surefire in the IT phase
 
-Maven Failsafe documentation giải thích lý do tách `integration-test` và `verify`: Surefire được thiết kế cho unit tests. Nếu một goal kiểm thử thất bại làm Maven kết thúc trước `post-integration-test`, môi trường kiểm thử có thể còn chạy.
+Maven Failsafe documentation explains why `integration-test` and `verify` are split: Surefire is designed for unit tests. If a test goal fails and terminates Maven before `post-integration-test`, the test environment can remain running.
 
-Không nên giải quyết vấn đề bằng cách “chạy Surefire lần nữa trong integration-test” mà không hiểu cách fail-fast của goal. Hãy dùng Failsafe được thiết kế cho integration test lifecycle.
+Do not solve this by "running Surefire a second time in `integration-test`" without understanding its fail-fast behavior. Use Failsafe, which is designed for the integration test lifecycle.
 
-### 3.2. Failsafe không được kích hoạt chỉ vì có dependency JUnit
+### 3.2. Failsafe is not activated just by having a JUnit dependency
 
-JUnit là **test framework**. Failsafe là **Maven build plugin**. Dù có lớp `FixtureLifecycleIT.java` được biên dịch, chỉ khai JUnit trong dependencies **không tự bind** hai goal Failsafe vào lifecycle.
+JUnit is a **test framework**. Failsafe is a **Maven build plugin**. Even if `FixtureLifecycleIT.java` exists and compiles, merely declaring JUnit in dependencies **does not automatically bind** the two Failsafe goals to the lifecycle.
 
-Cần có plugin execution tương ứng với `integration-test` và `verify`:
+You need plugin executions for `integration-test` and `verify`:
 
 ~~~xml
 <plugin>
@@ -176,89 +176,89 @@ Cần có plugin execution tương ứng với `integration-test` và `verify`:
 </plugin>
 ~~~
 
-Đoạn này là **snippet plugin**. Chúng ta sẽ đặt một phiên bản cấu hình đầy đủ vào POM runnable ở mục 7. Khai tường minh hai execution/phase giúp thấy rõ trách nhiệm của từng goal, dù plugin descriptors cũng định nghĩa default phase cho các goal.
+This is a **plugin snippet**. We will place a complete configuration in the runnable POM in section 7. Declaring two explicit executions/phases makes each goal's responsibility obvious, even though plugin descriptors also define default phases for the goals.
 
 ---
 
-## 4. Cách thiết kế vòng đời tài nguyên đúng
+## 4. How to design a proper resource lifecycle
 
-Với một resource tạm, hãy xây dựng hợp đồng rõ ràng:
+For any temporary resource, establish a clear contract:
 
 ~~~text
 PREPARE
-  1. xác định tên/path/port tài nguyên riêng cho build
-  2. dọn trạng thái cũ đúng phạm vi nếu cần
-  3. tạo hoặc khởi động tài nguyên
-  4. kiểm tra readiness; chỉ báo thành công khi sẵn sàng
+  1. determine a build-specific resource name/path/port
+  2. clean scoped stale state if necessary
+  3. create or start the resource
+  4. verify readiness; report success only once ready
            |
            v
 TEST
-  5. gọi tài nguyên bằng thông tin kết nối đã công bố
-  6. xác minh hành vi và ghi report
+  5. call the resource using the published connection info
+  6. verify behavior and write reports
            |
            v
 CLEANUP
-  7. thu diagnostic logs cần thiết
-  8. dừng resource nếu đang chạy
-  9. xóa fixture, temporary files, volumes được phép
- 10. xác nhận resource thật sự không còn
+  7. collect necessary diagnostic logs
+  8. stop the resource if running
+  9. delete permitted fixtures, temporary files, volumes
+ 10. verify the resource is genuinely gone
            |
            v
 VERIFY
- 11. báo build PASS/FAIL từ IT report và quality gates
+ 11. report build PASS/FAIL from IT reports and quality gates
 ~~~
 
-Một resource tốt cho IT cần đáp ứng:
+A well-behaved IT resource should be:
 
-- **Isolated**: mỗi build có ID/path/port riêng khi có thể, không làm hỏng test khác.
-- **Deterministic**: cùng đầu vào tạo trạng thái phù hợp, test không phụ thuộc dữ liệu còn từ lần trước.
-- **Ready before use**: không nhầm “process đã spawn” với “HTTP/database đã sẵn sàng”.
-- **Idempotent cleanup**: xóa/dừng một resource đã không còn tồn tại nên là thao tác an toàn trong phạm vi bài test.
-- **Least privilege**: job chỉ được xóa những gì nó tạo; không chạm production database hoặc thư mục dùng chung.
-- **Observable**: log, marker, report hoặc health checks cho thấy thời điểm setup, test, teardown.
-- **Recoverable**: CI có cleanup dự phòng cho tình huống Maven bị hủy cứng, không đặt mọi hy vọng vào post-integration-test.
+- **Isolated**: each build gets its own ID/path/port when possible, without breaking other tests.
+- **Deterministic**: identical inputs yield a consistent state; tests do not depend on leftover data from a prior run.
+- **Ready before use**: do not confuse "process spawned" with "HTTP/database ready".
+- **Idempotent cleanup**: deleting/stopping an already-absent resource should be safe within the test scope.
+- **Least privilege**: a job may only delete what it created; never touch production databases or shared directories.
+- **Observable**: logs, markers, reports, or health checks show when setup, test, and teardown occurred.
+- **Recoverable**: CI has fallback cleanup when Maven is hard-killed, rather than betting everything on `post-integration-test`.
 
-Ví dụ runnable dưới đây minh họa các nguyên tắc bằng **thư mục tạm dưới `target/it-fixture`**. Sau đó bài sẽ giải thích cách chuyển mô hình này thành server/container/database thật.
+The runnable example below illustrates these principles using a **temporary directory under `target/it-fixture`**. Later sections explain how to extend this model to a real server/container/database.
 
 ---
 
-## 5. Vì sao nên đặt fixture dưới target?
+## 5. Why place fixtures under target?
 
-`target` là thư mục build output mặc định của Maven. Dùng:
+`target` is Maven's default build output directory. Using:
 
 ~~~text
 target/it-fixture/
 └── state.txt
 ~~~
 
-có ba lợi ích:
+provides three benefits:
 
-1. `mvn clean` dọn output cũ của build, giúp thí nghiệm rõ ràng.
-2. Đường dẫn dựa trên `${project.build.directory}` nên không hardcode `C:\...` hay `/tmp/...`.
-3. Một module bình thường có `target` riêng, giảm rủi ro ghi đè dữ liệu của module khác.
+1. `mvn clean` removes old build output, keeping experiments clean.
+2. Paths based on `${project.build.directory}` avoid hardcoding `C:\...` or `/tmp/...`.
+3. Each normal module has its own `target`, reducing the risk of overwriting another module's data.
 
-Trong production CI, còn cần tránh dùng cùng working directory cho **hai build chạy đồng thời**. Thư mục `target` riêng giữa module không có nghĩa giữa hai job cùng workspace đã được cách ly. Nếu chạy song song, dùng workspace/container/job ID riêng.
+In production CI, also avoid sharing the same working directory for **two concurrent builds**. Separate `target` directories across modules do not isolate two jobs sharing the same workspace. If running in parallel, use separate workspaces/containers/job IDs.
 
-### 5.1. Fixture có phải integration resource “thật” không?
+### 5.1. Is a file fixture a "real" integration resource?
 
-Một file tạm không cần service/network, nên nó là **bài tập tối giản về vòng đời fixture**, không chứng minh toàn bộ hành vi của một database hay HTTP service. Điểm đáng học là Maven thực thi mục tiêu setup/cleanup **ở đúng phase** và integration test quan sát được trạng thái trung gian.
+A temporary file needs no service/network, so it is a **minimal exercise on fixture lifecycle**, not proof of full database or HTTP service behavior. The takeaway is that Maven runs setup/cleanup goals **in the right phases** and the integration test observes the intermediate state.
 
-Khi ứng dụng thực dùng database, hãy thay goal tạo file bằng goal provision database và thay goal xóa file bằng goal teardown database, kèm readiness, ownership và timeouts. Không giả vờ rằng một marker file là bằng chứng database đã kết nối được.
+When the real application uses a database, replace the file-creation goal with a database provisioning goal and the file-deletion goal with a database teardown goal, complete with readiness, ownership, and timeouts. Do not pretend a marker file proves a database is reachable.
 
 ---
 
-## 6. Ví dụ hoàn chỉnh: một project Maven có unit test và integration test
+## 6. Complete example: a Maven project with unit test and integration test
 
-Dự án sẽ có:
+The project will include:
 
-- Một ứng dụng Java 17 chạy được.
-- Một unit test `AppTest` chạy trong phase `test`.
-- Một integration test `FixtureLifecycleIT` chạy trong `integration-test`.
-- Maven AntRun Plugin tạo fixture ở `pre-integration-test` và xóa nó ở `post-integration-test`.
-- Maven Failsafe Plugin kiểm tra integration test results tại `verify`.
-- Một cờ `it.force.failure` để **cố tình làm một test fail** và kiểm tra rằng cleanup vẫn chạy trong tình huống assertion failure bình thường.
+- A runnable Java 17 application.
+- A unit test `AppTest` running in the `test` phase.
+- An integration test `FixtureLifecycleIT` running in `integration-test`.
+- Maven AntRun Plugin creating the fixture in `pre-integration-test` and deleting it in `post-integration-test`.
+- Maven Failsafe Plugin checking integration test results in `verify`.
+- An `it.force.failure` flag to **intentionally fail a test** and verify cleanup still runs during a normal assertion failure.
 
-### 6.1. Cây thư mục
+### 6.1. Directory tree
 
 ~~~text
 it-resource-lifecycle-demo/
@@ -272,9 +272,9 @@ it-resource-lifecycle-demo/
             └── FixtureLifecycleIT.java
 ~~~
 
-Yêu cầu môi trường: Maven **3.9.x**, JDK **17+**, network/repository Maven đã cấu hình để lấy plugin/JUnit nếu chưa cache.
+Environment requirements: Maven **3.9.x**, JDK **17+**, and configured network/Maven repository to fetch plugins/JUnit if not cached.
 
-### 6.2. POM hoàn chỉnh: pom.xml
+### 6.2. Complete POM: pom.xml
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -403,46 +403,46 @@ Yêu cầu môi trường: Maven **3.9.x**, JDK **17+**, network/repository Mave
 </project>
 ~~~
 
-Đây là POM **hoàn chỉnh**. Hãy giữ nguyên tên class, package và các đường dẫn của source bên dưới để chương trình và tests khớp nhau.
+This POM is **complete**. Keep the exact class names, package, and source paths below so the program and tests match.
 
-### 6.3. Phân tích từng khối POM
+### 6.3. Analyzing each POM block
 
-**Compiler Plugin 3.14.1:** tạo bytecode cho Java 17 theo `maven.compiler.release=17`. Nó không khởi động server hay tạo fixture IT.
+**Compiler Plugin 3.14.1:** produces Java 17 bytecode per `maven.compiler.release=17`. It does not start a server or create IT fixtures.
 
-**Surefire Plugin 3.5.4:** được Maven gắn vào phase `test` của packaging `jar`. Nó chạy `AppTest` (unit test) và theo các include patterns mặc định **không chạy `FixtureLifecycleIT`** trong phase test.
+**Surefire Plugin 3.5.4:** bound by Maven to the `test` phase for `jar` packaging. It runs `AppTest` (unit test) and by default include patterns **does not run `FixtureLifecycleIT`** in the `test` phase.
 
-**JAR Plugin 3.4.2:** tạo JAR ở `package` và thêm `Main-Class`. Khi Maven đi tới `pre-integration-test`, artifact đã được package.
+**JAR Plugin 3.4.2:** builds the JAR in `package` and adds `Main-Class`. When Maven reaches `pre-integration-test`, the artifact is already packaged.
 
-**AntRun Plugin 3.1.0:** được đặt trong `build/plugins` với hai **execution ids khác nhau**, hai phase khác nhau và cùng goal `run`:
+**AntRun Plugin 3.1.0:** declared in `build/plugins` with two **different execution IDs**, two different phases, and the same `run` goal:
 
-- `prepare-it-fixture` chạy ở `pre-integration-test`, tạo thư mục `it-fixture`, ghi `state.txt` bằng `READY` và tạo dấu mốc `it-setup.marker`.
-- `cleanup-it-fixture` chạy ở `post-integration-test`, xóa **đúng** thư mục `it-fixture`, rồi tạo `it-cleanup.marker` để chứng minh goal cleanup đã được thực thi.
+- `prepare-it-fixture` runs in `pre-integration-test`, creates `it-fixture`, writes `READY` to `state.txt`, and creates the `it-setup.marker` file.
+- `cleanup-it-fixture` runs in `post-integration-test`, deletes the **exact** `it-fixture` directory, then creates `it-cleanup.marker` to prove the cleanup goal executed.
 
-**Failsafe Plugin 3.5.4:** chạy integration tests ở `integration-test`. Trong test fork JVM, nó truyền hai system properties:
+**Failsafe Plugin 3.5.4:** runs integration tests in `integration-test`. Into the test fork JVM, it passes two system properties:
 
 ~~~text
-it.fixture.dir = đường dẫn target/it-fixture của project
-it.force.failure = false mặc định
+it.fixture.dir = path to the project's target/it-fixture
+it.force.failure = false by default
 ~~~
 
-`it.fixture.dir` là đường dẫn cấu hình, **không tự tạo file**. File phải được AntRun setup tạo ra. `it.force.failure` chỉ phục vụ thí nghiệm failure, không làm thay đổi logic production app.
+`it.fixture.dir` is a configuration path and **does not create the file itself**. The file must be created by the AntRun setup. `it.force.failure` serves only the failure experiment without altering production application logic.
 
-**Failsafe `failIfNoTests=true`:** trong ví dụ kiểm chứng, nếu không tìm thấy integration test nào thì build phải fail thay vì im lặng qua. Với project thật có một vài module không chứa IT, hãy đặt option này đúng module hoặc profile, không ép vào mọi module aggregator.
+**Failsafe `failIfNoTests=true`:** in this verification example, if no integration test is found, the build must fail rather than silently passing. In real projects with some modules lacking ITs, set this option per module or profile instead of forcing it onto every aggregator module.
 
-### 6.4. Lưu ý về XML tên system properties
+### 6.4. Note on XML system property names
 
-Trong `systemPropertyVariables`, hai tên `it.fixture.dir` và `it.force.failure` là **tên Java system properties** truyền vào test JVM. Dấu chấm là hợp lệ trong tên XML element kiểu này, và test đọc bằng:
+Inside `systemPropertyVariables`, the two names `it.fixture.dir` and `it.force.failure` are **Java system property names** passed to the test JVM. Dots are valid in this kind of XML element name, and tests read them with:
 
 ~~~java
 System.getProperty("it.fixture.dir")
 Boolean.getBoolean("it.force.failure")
 ~~~
 
-Hai giá trị này không tự động trở thành Java environment variables hoặc file config. Muốn truyền endpoint cho server thật, thường khai một property tương tự `it.base.url` rồi test đọc nó, thay vì hardcode URL vào source test.
+These two values do not automatically become OS environment variables or config files. To pass a real server endpoint, typically declare a similar property such as `it.base.url` and read it in tests instead of hardcoding URLs in test sources.
 
 ---
 
-## 7. Mã Java và unit test
+## 7. Java code and unit test
 
 ### 7.1. App.java
 
@@ -465,17 +465,17 @@ public final class App {
 }
 ~~~
 
-Đây là Java 17 hợp lệ, không cần thư viện runtime ngoài JDK.
+This is valid Java 17 requiring no runtime libraries outside the JDK.
 
-Stdout **chính xác** của `App.main`:
+**Exact** stdout of `App.main`:
 
 ~~~text
 BUILD READY
 ~~~
 
-Lưu ý: lệnh `mvn clean verify` không tự gọi `App.main`. Chỉ khi bạn chạy `java` hoặc một plugin execution riêng gọi main thì dòng stdout này mới xuất hiện.
+Note: `mvn clean verify` does not automatically invoke `App.main`. This stdout line appears only when you run `java` or a separate plugin execution invoking `main`.
 
-### 7.2. AppTest.java: unit test không cần fixture
+### 7.2. AppTest.java: unit test without fixtures
 
 File `src/test/java/vn/example/itlifecycle/AppTest.java`:
 
@@ -493,17 +493,17 @@ class AppTest {
 }
 ~~~
 
-Tên `AppTest` khớp quy tắc khám phá mặc định của Surefire. Test này hoàn toàn không đọc `it-fixture`, nên chạy được **trước pre-integration-test** ở phase `test`. Mong đợi **1 unit test PASS**.
+The name `AppTest` matches Surefire's default discovery rules. This test does not read `it-fixture` at all, so it runs cleanly **before `pre-integration-test`** in the `test` phase. Expect **1 unit test PASS**.
 
-Phân tách này quan trọng: nếu unit test bị phụ thuộc vào database/server chưa được setup, bạn đã làm mờ ranh giới giữa unit và integration tests.
+This separation is important: if a unit test depends on a database/server that has not been set up yet, you have blurred the boundary between unit and integration tests.
 
 ---
 
-## 8. Integration test: fixture phải tồn tại trong khi Failsafe chạy
+## 8. Integration test: the fixture must exist while Failsafe runs
 
 ### 8.1. FixtureLifecycleIT.java
 
-Tạo `src/test/java/vn/example/itlifecycle/FixtureLifecycleIT.java`:
+Create `src/test/java/vn/example/itlifecycle/FixtureLifecycleIT.java`:
 
 ~~~java
 package vn.example.itlifecycle;
@@ -543,37 +543,37 @@ class FixtureLifecycleIT {
 }
 ~~~
 
-Có **2 integration tests**:
+There are **2 integration tests**:
 
-1. `fixtureIsReadyDuringIntegrationTest` xác nhận AntRun đã chuẩn bị file trước khi Failsafe bắt đầu.
-2. `optionalFailureDemonstratesCleanupOrder` pass khi `it.force.failure=false`. Khi chạy `-Dit.force.failure=true`, test này cố tình fail, giúp quan sát việc Failsafe không làm gián đoạn cleanup thông thường chỉ vì assertion failure.
+1. `fixtureIsReadyDuringIntegrationTest` confirms AntRun prepared the file before Failsafe started.
+2. `optionalFailureDemonstratesCleanupOrder` passes when `it.force.failure=false`. When running with `-Dit.force.failure=true`, this test intentionally fails, letting us observe that Failsafe does not interrupt normal cleanup just because of an assertion failure.
 
-Tên file kết thúc `IT.java`, thuộc các pattern mặc định của Failsafe. Nó **không kết thúc `Test.java`**, vì vậy Surefire không nhận nó như unit test mặc định.
+The filename ends with `IT.java`, which belongs to Failsafe's default patterns. It **does not end with `Test.java`**, so Surefire does not pick it up as a default unit test.
 
-### 8.2. Vì sao test đọc file thay vì tạo file?
+### 8.2. Why does the test read the file instead of creating it?
 
-Nếu integration test tự gọi `Files.createDirectories` rồi tự ghi `state.txt`, nó sẽ không chứng minh Maven setup phase đã hoạt động. Ở ví dụ này, **test chỉ đọc và kiểm chứng tài nguyên**, không tạo nó.
+If the integration test called `Files.createDirectories` and wrote `state.txt` itself, it would not prove that Maven's setup phase worked. In this example, **the test only reads and verifies the resource**, without creating it.
 
-Tách trách nhiệm:
+Separation of responsibilities:
 
-- POM/AntRun setup → tạo fixture.
-- Failsafe/JUnit → đọc, kiểm chứng fixture đã sẵn sàng.
-- POM/AntRun cleanup → xóa fixture.
-- Failsafe verify → báo kết quả kiểm thử.
+- POM/AntRun setup → creates the fixture.
+- Failsafe/JUnit → reads and verifies the fixture is ready.
+- POM/AntRun cleanup → deletes the fixture.
+- Failsafe `verify` → reports test results.
 
-Đây là tiêu chí quan trọng của một bài thực hành nhằm kiểm tra **vòng đời tài nguyên**, không chỉ kiểm tra API đọc file.
+This is a key criterion of a hands-on exercise checking **resource lifecycle**, not merely file-reading APIs.
 
-### 8.3. Khi tài nguyên thật là HTTP server
+### 8.3. When the real resource is an HTTP server
 
-Thay vì `Path.of(...)`, integration test có thể nhận URL từ `System.getProperty("it.base.url")` rồi gửi HTTP request. Nhưng test vẫn nên **không tự khởi động** server nếu trách nhiệm start/stop được giao cho Maven pre/post phases.
+Instead of `Path.of(...)`, an integration test can obtain the URL from `System.getProperty("it.base.url")` and send HTTP requests. Still, the test should **not start the server itself** if start/stop responsibility belongs to Maven pre/post phases.
 
-Có ngoại lệ hợp lý: một test tự dùng Testcontainers hoặc một extension quản lý resource riêng. Khi đó nên chọn **một owner duy nhất** của vòng đời tài nguyên để tránh Maven cleanup và test framework cùng xóa một container.
+A valid exception: a test directly uses Testcontainers or an extension managing its own resource. In that case, choose a **single owner** of the resource lifecycle so Maven cleanup and the test framework do not both try to delete the same container.
 
 ---
 
-## 9. Thực thi bình thường: mvn clean verify
+## 9. Normal execution: mvn clean verify
 
-Từ thư mục `it-resource-lifecycle-demo` chạy:
+From the `it-resource-lifecycle-demo` directory, run:
 
 ~~~bash
 mvn -version
@@ -581,7 +581,7 @@ java -version
 mvn clean verify
 ~~~
 
-Quy trình mong đợi:
+Expected workflow:
 
 ~~~text
 clean
@@ -591,17 +591,17 @@ compile + test-compile
   |
   v
 test
-  |--> Surefire chạy AppTest (1 PASS)
+  |--> Surefire runs AppTest (1 PASS)
   |
   v
 package
-  |--> JAR plugin tạo it-resource-lifecycle-demo-1.0.0.jar
+  |--> JAR plugin creates it-resource-lifecycle-demo-1.0.0.jar
   |
   v
 pre-integration-test
   |--> antrun:run (prepare-it-fixture)
-  |--> tạo target/it-fixture/state.txt = READY
-  |--> tạo target/it-setup.marker
+  |--> creates target/it-fixture/state.txt = READY
+  |--> creates target/it-setup.marker
   |
   v
 integration-test
@@ -611,8 +611,8 @@ integration-test
   v
 post-integration-test
   |--> antrun:run (cleanup-it-fixture)
-  |--> xóa target/it-fixture/
-  |--> tạo target/it-cleanup.marker
+  |--> deletes target/it-fixture/
+  |--> creates target/it-cleanup.marker
   |
   v
 verify
@@ -622,9 +622,9 @@ verify
 BUILD SUCCESS
 ~~~
 
-Đây là **diễn giải thứ tự và số test mong đợi**, không phải nguyên văn toàn bộ log Maven.
+This is an **explanation of the expected order and test counts**, not verbatim full Maven logs.
 
-### 9.1. Các file sau một lần build sạch thành công
+### 9.1. Files after a successful clean build
 
 ~~~text
 target/
@@ -641,18 +641,18 @@ target/
     └── failsafe-summary.xml
 ~~~
 
-Điều **không được còn** sau khi `post-integration-test` chạy thành công:
+What **must no longer exist** after `post-integration-test` succeeds:
 
 ~~~text
 target/it-fixture/
 target/it-fixture/state.txt
 ~~~
 
-Thư mục `target` vẫn tồn tại để giữ JAR và test reports; cleanup **chỉ xóa subtree `it-fixture`**, không xóa cả `target`. Các file report và dấu mốc giúp điều tra mà không giữ môi trường test còn hoạt động.
+The `target` directory remains to hold the JAR and test reports; cleanup **deletes only the `it-fixture` subtree**, not all of `target`. Report files and markers aid investigation without leaving the test environment active.
 
-### 9.2. Kiểm tra bằng lệnh không cần plugin khác
+### 9.2. Checking with commands without another plugin
 
-Sau `mvn clean verify` trên Linux/macOS:
+After `mvn clean verify` on Linux/macOS:
 
 ~~~bash
 test -f target/it-setup.marker && echo "setup=yes" || echo "setup=no"
@@ -660,7 +660,7 @@ test -f target/it-cleanup.marker && echo "cleanup=yes" || echo "cleanup=no"
 test -e target/it-fixture/state.txt && echo "fixture=present" || echo "fixture=absent"
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 setup=yes
@@ -668,7 +668,7 @@ cleanup=yes
 fixture=absent
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 "setup=$(Test-Path 'target/it-setup.marker')"
@@ -676,11 +676,11 @@ Trên Windows PowerShell:
 "fixture=$(Test-Path 'target/it-fixture/state.txt')"
 ~~~
 
-Giá trị mong đợi lần lượt là `True`, `True` và `False`.
+Expected values are `True`, `True`, and `False` respectively.
 
-Nếu chạy `mvn verify` **không clean** sau những lần chạy cũ, marker cũ có thể còn và gây hiểu nhầm. Vì vậy phần thực hành đối chiếu **luôn dùng `mvn clean verify`**. Ở CI, nên có log phase và một build workspace mới.
+If running `mvn verify` **without `clean`** after previous runs, stale markers may remain and mislead you. Hence the comparison exercise **always uses `mvn clean verify`**. In CI, ensure phase logs and a fresh build workspace.
 
-### 9.3. Đọc reports để biết thực sự có test
+### 9.3. Reading reports to verify tests actually ran
 
 Surefire:
 
@@ -695,45 +695,45 @@ target/failsafe-reports/TEST-vn.example.itlifecycle.FixtureLifecycleIT.xml
 target/failsafe-reports/failsafe-summary.xml
 ~~~
 
-Kết quả kỳ vọng:
+Expected results:
 
-| Báo cáo | Tests run | Failures | Errors |
+| Report | Tests run | Failures | Errors |
 | --- | ---: | ---: | ---: |
-| AppTest ở Surefire | 1 | 0 | 0 |
-| FixtureLifecycleIT ở Failsafe | 2 | 0 | 0 |
-| Tổng | 3 | 0 | 0 |
+| `AppTest` in Surefire | 1 | 0 | 0 |
+| `FixtureLifecycleIT` in Failsafe | 2 | 0 | 0 |
+| Total | 3 | 0 | 0 |
 
-Đừng chỉ nhìn dòng `BUILD SUCCESS`: nếu IT không được discovery hoặc goal chưa bind đúng, một build có thể thành công khi **0 integration tests** đã chạy. Trong POM mẫu, `<failIfNoTests>true</failIfNoTests>` giúp phát hiện trường hợp này.
+Do not just look at `BUILD SUCCESS`: if ITs were not discovered or the goal was not bound properly, a build can succeed when **0 integration tests** ran. In the sample POM, `<failIfNoTests>true</failIfNoTests>` helps catch this condition.
 
-### 9.4. Chạy ứng dụng sau verify
+### 9.4. Running the application after verify
 
-Vì JAR Plugin đã tạo manifest `Main-Class`:
+Because JAR Plugin added the `Main-Class` manifest entry:
 
 ~~~bash
 java -jar target/it-resource-lifecycle-demo-1.0.0.jar
 ~~~
 
-Stdout **chính xác**:
+**Exact** stdout:
 
 ~~~text
 BUILD READY
 ~~~
 
-Ứng dụng không cần `target/it-fixture` để chạy vì logic production không đọc file fixture. Đó là hành vi mong muốn: tài nguyên test **không phải dependency runtime của sản phẩm**.
+The application does not need `target/it-fixture` to run because production logic does not read the fixture file. That is the desired behavior: test resources **are not runtime dependencies of the product**.
 
 ---
 
-## 10. Thí nghiệm quan trọng: integration test fail nhưng cleanup vẫn chạy
+## 10. Important experiment: integration test fails yet cleanup still runs
 
-Chạy lại từ một build sạch và chỉ đổi property:
+Re-run from a clean build, changing only the property:
 
 ~~~bash
 mvn "-Dit.force.failure=true" clean verify
 ~~~
 
-Cờ CLI ghi đè property `it.force.failure=false` của POM trong lần build này, nên Failsafe truyền Java system property `it.force.failure=true` tới integration test JVM.
+The CLI flag overrides the POM's `it.force.failure=false` property for this build, so Failsafe passes Java system property `it.force.failure=true` to the integration test JVM.
 
-Trong `FixtureLifecycleIT`:
+In `FixtureLifecycleIT`:
 
 ~~~java
 assertFalse(
@@ -742,111 +742,111 @@ assertFalse(
 );
 ~~~
 
-Khi property là `true`, assertion này fail. Test kiểm tra fixture vẫn có thể pass; goal `failsafe:integration-test` ghi nhận **1 failure**.
+When the property is `true`, this assertion fails. The fixture-checking test still passes; `failsafe:integration-test` records **1 failure**.
 
-### 10.1. Kết quả mong đợi theo phase
+### 10.1. Expected outcome by phase
 
 ~~~text
 pre-integration-test
-  └── setup tạo fixture                     PASS
+  └── setup creates fixture                     PASS
 
 integration-test
-  └── fixtureIsReadyDuringIntegrationTest   PASS
-  └── optionalFailureDemonstratesCleanupOrder  FAIL (có chủ đích)
-      Failsafe ghi report, không chặn post chỉ vì assertion failure
+  └── fixtureIsReadyDuringIntegrationTest       PASS
+  └── optionalFailureDemonstratesCleanupOrder   FAIL (intentional)
+      Failsafe writes report, does not block post solely for assertion failure
 
 post-integration-test
-  └── cleanup xóa fixture                   RUN
+  └── cleanup deletes fixture                   RUN
 
 verify
-  └── failsafe:verify đọc kết quả            BUILD FAILURE
+  └── failsafe:verify reads result              BUILD FAILURE
 ~~~
 
-Ở lần build này, **BUILD FAILURE là đúng kỳ vọng**. Đừng cố làm build xanh bằng `-Dmaven.test.failure.ignore=true`; mục tiêu là chứng minh cleanup vẫn diễn ra **trước khi trạng thái thất bại được báo ở verify**.
+In this build, **BUILD FAILURE is the expected result**. Do not try to force a green build with `-Dmaven.test.failure.ignore=true`; the goal is to prove cleanup still runs **before the failed status is reported at `verify`**.
 
-### 10.2. Kiểm tra bằng chứng sau khi build thất bại
+### 10.2. Checking evidence after the build fails
 
-Dù Maven trả exit code khác 0:
+Even though Maven exits with a non-zero exit code:
 
 ~~~text
-target/it-setup.marker           tồn tại
-target/it-cleanup.marker         tồn tại
-target/it-fixture/state.txt      không tồn tại
-target/failsafe-reports/         có báo cáo lỗi
+target/it-setup.marker           exists
+target/it-cleanup.marker         exists
+target/it-fixture/state.txt      does not exist
+target/failsafe-reports/         contains failure reports
 ~~~
 
-Dùng lại lệnh kiểm tra file của mục 9.2, đồng thời mở `TEST-vn.example.itlifecycle.FixtureLifecycleIT.xml` và `failsafe-summary.xml` để thấy failure.
+Re-run the file check commands from section 9.2, and open `TEST-vn.example.itlifecycle.FixtureLifecycleIT.xml` and `failsafe-summary.xml` to see the failure.
 
-Đây là lợi ích thiết kế chính của Failsafe: **kết quả assertion failure không bị mất, nhưng teardown có cơ hội chạy**.
+This is the main design benefit of Failsafe: **assertion failure details are preserved, yet teardown gets a chance to run**.
 
-### 10.3. Khôi phục cấu hình bình thường
+### 10.3. Restoring normal configuration
 
-Bỏ cờ CLI gây lỗi:
+Remove the failure-inducing CLI flag:
 
 ~~~bash
 mvn clean verify
 ~~~
 
-Với property mặc định `false`, cả hai IT phải pass và build kết thúc `BUILD SUCCESS`. Không sửa test để xóa assertion minh họa; giữ test ở trạng thái chạy bình thường với default property.
+With the default property `false`, both ITs must pass and the build ends with `BUILD SUCCESS`. Do not edit the test to remove the illustrative assertion; keep the test passing normally with the default property.
 
-### 10.4. Giới hạn: post-integration-test không phải finally tuyệt đối
+### 10.4. Limitation: post-integration-test is not an absolute finally
 
-Không hứa rằng cleanup **luôn** chạy trong mọi lỗi. Các tình huống có thể làm Maven không tới phase cleanup:
+Do not promise that cleanup **always** runs on every kind of error. Situations that can prevent Maven from reaching cleanup:
 
-- Goal setup ném lỗi ngay ở `pre-integration-test`.
-- JVM Maven bị kill cứng, runner bị hủy hoặc máy mất điện.
-- Lỗi phân giải dependency/plugin nghiêm trọng trước hoặc trong integration-test.
-- Một plugin không tuân thủ cách Failsafe hoãn thất bại và làm build ngừng trước post.
-- Đôi khi test fork bị treo vô hạn hoặc hỏng theo cách plugin không thể hoàn tất goal.
+- The setup goal throws an error right in `pre-integration-test`.
+- The Maven JVM is hard-killed, the runner is cancelled, or power is lost.
+- Critical dependency/plugin resolution errors before or during `integration-test`.
+- A plugin that does not follow Failsafe's deferred failure behavior halts the build before `post-`.
+- Sometimes a test fork hangs indefinitely or breaks in a way the plugin cannot finish the goal.
 
-Vì thế, tài nguyên ngoài process như database/container/server cần **timeout, cleanup dự phòng ở tầng CI/orchestrator, ownership ID và TTL**. Failsafe xử lý đường đi bình thường của test assertion failure; nó không thay thế hệ thống thu hồi tài nguyên.
+Therefore, out-of-process resources such as databases/containers/servers need **timeouts, CI/orchestrator-level fallback cleanup, ownership IDs, and TTLs**. Failsafe handles the normal path of test assertion failures; it does not replace a resource reclamation system.
 
 ---
 
-## 11. Vì sao không nên chạy mvn integration-test trực tiếp trong Maven 3?
+## 11. Why should you not run mvn integration-test directly in Maven 3?
 
-Đây là một bẫy lớn:
+This is a major trap:
 
 ~~~bash
 mvn integration-test
 ~~~
 
-Trong **Maven 3.9.x**, lệnh gọi phase `integration-test` chạy default lifecycle đến **hết phase đó** nhưng **không tự chạy phase `post-integration-test` hoặc `verify` đứng sau**.
+In **Maven 3.9.x**, invoking the `integration-test` phase runs the default lifecycle **through that phase**, yet **does not automatically run the subsequent `post-integration-test` or `verify` phases**.
 
-Với POM mẫu:
+With the sample POM:
 
-- AntRun setup tạo `it-fixture`.
-- Failsafe chạy `FixtureLifecycleIT`.
-- **AntRun cleanup không chạy** nếu lệnh kết thúc tại integration-test.
-- Failsafe verify chưa đọc kết quả để quyết định build theo đúng luồng.
+- AntRun setup creates `it-fixture`.
+- Failsafe runs `FixtureLifecycleIT`.
+- **AntRun cleanup does not run** if the command stops at `integration-test`.
+- Failsafe `verify` has not read results to judge the build along the proper flow.
 
-Điều này có thể khiến resource còn sống và trạng thái build bị hiểu sai. Với server thật, tiến trình có thể vẫn chiếm cổng sau khi lệnh Maven kết thúc.
+This can leave resources alive and cause build status to be misinterpreted. With a real server, the process may keep occupying its port after Maven exits.
 
-### 11.1. So sánh các lệnh
+### 11.1. Comparing commands
 
-| Lệnh trên Maven 3.9.x | Unit tests | Package | Setup IT | IT | Cleanup IT | Failsafe verify |
+| Command on Maven 3.9.x | Unit tests | Package | Setup IT | IT | Cleanup IT | Failsafe verify |
 | --- | --- | --- | --- | --- | --- | --- |
-| `mvn test` | Có | Chưa | Không | Không | Không | Không |
-| `mvn package` | Có | Có | Không | Không | Không | Không |
-| `mvn pre-integration-test` | Có | Có | Có | Chưa | Chưa | Chưa |
-| `mvn integration-test` | Có | Có | Có | Có | **Không** | **Không** |
-| `mvn post-integration-test` | Có | Có | Có | Có | Có | Chưa |
-| `mvn verify` | Có | Có | Có | Có | **Có** | **Có** |
-| `mvn clean verify` | Có | Có | Có | Có | **Có** | **Có** |
+| `mvn test` | Yes | Not yet | No | No | No | No |
+| `mvn package` | Yes | Yes | No | No | No | No |
+| `mvn pre-integration-test` | Yes | Yes | Yes | Not yet | Not yet | Not yet |
+| `mvn integration-test` | Yes | Yes | Yes | Yes | **No** | **No** |
+| `mvn post-integration-test` | Yes | Yes | Yes | Yes | Yes | Not yet |
+| `mvn verify` | Yes | Yes | Yes | Yes | **Yes** | **Yes** |
+| `mvn clean verify` | Yes | Yes | Yes | Yes | **Yes** | **Yes** |
 
-Bảng giả định POM mẫu, không có skip flags và các plugin goals thực sự thành công tới phase tương ứng. `clean` thuộc clean lifecycle chạy trước default lifecycle của `verify`.
+The table assumes the sample POM, no skip flags, and plugin goals succeeding up to the respective phase. `clean` belongs to the clean lifecycle and runs before `verify`'s default lifecycle.
 
-### 11.2. Maven 4 có thay đổi quy tắc một số boundary phases
+### 11.2. Maven 4 changes rules for some boundary phases
 
-Tài liệu lifecycle cập nhật của Apache Maven mô tả thay đổi với **Maven 4**, trong đó có các phase bổ sung và hành vi thực thi các `after` phases. **Bài này lấy Maven 3.9.x làm chuẩn**: không suy rộng lập luận “`mvn integration-test` bỏ qua post” thành một tuyên bố không điều kiện về mọi phiên bản Maven tương lai.
+Updated Apache Maven lifecycle documentation describes changes in **Maven 4**, including additional phases and execution behavior for `after` phases. **This lesson takes Maven 3.9.x as the baseline**: do not generalize the statement "`mvn integration-test` skips `post-`" into an unconditional claim about every future Maven version.
 
-Trong dự án cụ thể, luôn ghi nhận `mvn -version` và ưu tiên lệnh `mvn verify` có mục đích rõ ràng.
+In any concrete project, always record `mvn -version` and prefer explicit `mvn verify` invocations.
 
 ---
 
-## 12. Quan sát chính xác setup, test, teardown và verify ở Maven log
+## 12. Observing setup, test, teardown, and verify accurately in Maven logs
 
-Trong POM mẫu, bốn executions/goal trọng yếu có ids hoặc tên goal:
+In the sample POM, the four key executions/goals have IDs or goal names:
 
 ~~~text
 maven-antrun-plugin:3.1.0:run (prepare-it-fixture)
@@ -855,36 +855,36 @@ maven-antrun-plugin:3.1.0:run (cleanup-it-fixture)
 maven-failsafe-plugin:3.5.4:verify (verify-integration-tests)
 ~~~
 
-Dạng hiển thị dòng log thay đổi giữa plugin/Maven versions, nhưng **thứ tự theo phase** phải khớp.
+Log formatting varies across plugin/Maven versions, yet **the order by phase** must match.
 
-Lệnh để kiểm tra effective plugin configuration:
+Commands to inspect effective plugin configuration:
 
 ~~~bash
 mvn help:effective-pom
 mvn help:effective-pom -Dverbose
 ~~~
 
-Tìm:
+Look for:
 
 - `maven-antrun-plugin` version 3.1.0.
-- Execution `prepare-it-fixture` → phase `pre-integration-test`.
-- Execution `cleanup-it-fixture` → phase `post-integration-test`.
-- `maven-failsafe-plugin` version 3.5.4, hai executions tương ứng.
-- `failIfNoTests=true` và `systemPropertyVariables`.
+- Execution `prepare-it-fixture` → `pre-integration-test` phase.
+- Execution `cleanup-it-fixture` → `post-integration-test` phase.
+- `maven-failsafe-plugin` version 3.5.4 with both corresponding executions.
+- `failIfNoTests=true` and `systemPropertyVariables`.
 
-Vì ví dụ không dùng parent inheritance/profiles, effective POM tương đối dễ đọc. Trong dự án thật, nhiều cấp parent và `pluginManagement` có thể bổ sung/cập nhật executions; phải xem effective POM của **module đang chạy integration tests**.
+Because the example uses no parent inheritance/profiles, the effective POM is straightforward to read. In real projects, multiple parent levels and `pluginManagement` can add/update executions; inspect the effective POM of the **module running integration tests**.
 
-### 12.1. Marker không chứng minh process/service đã sẵn sàng
+### 12.1. A marker does not prove a process/service is ready
 
-Trong demo, `it-setup.marker` là một bằng chứng AntRun goal đã chạy. Nhưng trong hệ thống HTTP/database thật, marker “START CALLED” không đủ chứng minh service đã chấp nhận kết nối.
+In the demo, `it-setup.marker` is evidence that the AntRun goal ran. However, in real HTTP/database systems, a "START CALLED" marker is not enough to prove the service is accepting connections.
 
-Giả sử process đã được spawn nhưng cần 15 giây để chạy migration. Goal setup phải **đợi health endpoint/connection readiness**, với **deadline cụ thể**, trước khi trả success. Đừng thay bằng `sleep 30` rồi coi là chắc chắn: trên CI tải nặng service có thể lâu hơn, trên laptop lại mất thời gian thừa.
+Suppose a process spawned yet needs 15 seconds to run migrations. The setup goal must **wait for a health endpoint/connection readiness**, with a **concrete deadline**, before returning success. Do not replace it with `sleep 30` and assume it is reliable: under heavy CI load the service might take longer, while on a laptop it wastes time.
 
 ---
 
-## 13. Mở rộng từ file fixture đến service thật
+## 13. Extending from a file fixture to a real service
 
-Một integration test thường cần một dịch vụ có lifecycle riêng. Mô hình vẫn giữ bốn phase:
+An integration test often requires a service with its own lifecycle. The model keeps the same four phases:
 
 ~~~text
 pre-integration-test:
@@ -907,9 +907,9 @@ verify:
     Failsafe evaluates reports and quality checks
 ~~~
 
-### 13.1. Plugin start/stop phải là plugin thật
+### 13.1. Start/stop plugins must be real plugins
 
-Ví dụ cấu trúc **minh họa** (không phải plugin cụ thể để copy chạy):
+**Illustrative** structural example (not a specific runnable plugin to copy):
 
 ~~~xml
 <execution>
@@ -929,25 +929,25 @@ Ví dụ cấu trúc **minh họa** (không phải plugin cụ thể để copy 
 </execution>
 ~~~
 
-`start` và `stop` chỉ là **tên goal giả định**. Một plugin dùng để điều khiển Jetty, Docker, database hoặc server riêng sẽ có tọa độ, goals, parameters và yêu cầu version riêng. Không thêm hai execution trên vào AntRun plugin của POM mẫu vì AntRun không cung cấp goal `start`/`stop` như hai goal chung đó.
+`start` and `stop` are only **hypothetical goal names**. A plugin controlling Jetty, Docker, a database, or a custom server will have its own coordinates, goals, parameters, and version requirements. Do not add those two executions to the sample POM's AntRun plugin because AntRun does not provide generic `start`/`stop` goals.
 
-Cần đọc plugin docs để biết:
+Read the plugin docs to learn:
 
-- Cách khởi động **không chiếm foreground** (daemon/background), nếu integration-test còn phải chạy tiếp.
-- Cách lấy ID của process/container đã tạo.
-- Cách chờ readiness và đặt timeout.
-- Cách dừng **đúng resource của build**.
-- Cách giữ/thu logs khi test fail.
+- How to start **without blocking the foreground** (daemon/background), so `integration-test` can proceed.
+- How to capture the ID of the created process/container.
+- How to wait for readiness and set timeouts.
+- How to stop **only the resource owned by this build**.
+- How to preserve/collect logs when tests fail.
 
-### 13.2. Vì sao không dùng shell background một cách tùy tiện?
+### 13.2. Why not arbitrarily background with a shell command?
 
-Một lệnh như `java -jar server.jar &` có thể hoạt động trong một shell Unix, nhưng sẽ không tương đương trên PowerShell/CMD và có thể để lại process con khi Maven bị kill. Nếu cần một service thật, dùng plugin/container orchestration đã hỗ trợ lifecycle hoặc script có quản lý PID/port và cleanup đáng tin.
+A command like `java -jar server.jar &` may work in a Unix shell, yet is not equivalent in PowerShell/CMD and can orphan child processes if Maven is killed. When needing a real service, use a lifecycle-aware plugin/container orchestration or scripts with reliable PID/port management and cleanup.
 
-Không dùng lệnh dọn kiểu “kill tất cả process java”, “xóa mọi container” hoặc “xóa hết /tmp” để xử lý resource IT. Những tác vụ đó có thể ảnh hưởng người dùng và job khác.
+Never use broad cleanup commands like "kill all java processes", "delete all containers", or "wipe all of `/tmp`" to clean up IT resources. Such actions can disrupt other users and jobs.
 
-### 13.3. Resource ownership và CI isolation
+### 13.3. Resource ownership and CI isolation
 
-Một thiết kế tốt nên đặt tên resource theo build ID, ví dụ:
+A good design names resources using the build ID, for example:
 
 ~~~text
 service-it-<build-id>
@@ -956,110 +956,110 @@ network-it-<build-id>
 volume-it-<build-id>
 ~~~
 
-Các giá trị có dấu `<...>` là **các trường cần thay bằng ID thực**, không phải lệnh để chạy. Trước cleanup, xác minh ID này thuộc job hiện tại. Với database, xóa chỉ schema/database **do test tạo ra**; tuyệt đối không cấu hình connection tới production rồi chạy teardown vô điều kiện.
+Bracketed `<...>` values are **placeholders to replace with real IDs**, not literal commands. Before cleanup, verify the ID belongs to the current job. For databases, drop only schemas/databases **created by the test**; never point a connection at production and run unconditional teardown.
 
 ---
 
-## 14. Readiness, timeouts và kiểm tra sức khỏe
+## 14. Readiness, timeouts, and health checks
 
-Một resource “đã start” chưa chắc “đã ready”.
+A resource being "started" does not guarantee it is "ready".
 
-Với HTTP service:
+For an HTTP service:
 
-1. Start service và nhận process/container ID.
-2. Chờ endpoint health trả mã thành công theo chính sách.
-3. Giới hạn thời gian chờ, ví dụ 60 giây (chọn theo SLO của ứng dụng).
-4. Nếu quá deadline, xuất log và đánh dấu **setup failure**.
-5. Chỉ cho phép Maven đi tới `integration-test` sau khi setup goal xác nhận ready.
+1. Start the service and obtain its process/container ID.
+2. Wait for the health endpoint to return a success status per policy.
+3. Bound the wait time, e.g., 60 seconds (chosen per the application's SLO).
+4. If the deadline expires, dump logs and mark a **setup failure**.
+5. Allow Maven to proceed to `integration-test` only after the setup goal confirms readiness.
 
-Với database:
+For a database:
 
-1. Đảm bảo network và database instance đã có.
-2. Chờ kết nối mở được; không chỉ kiểm tra process tồn tại.
-3. Chờ migration/schema version mà test cần.
-4. Tạo dữ liệu seed có ID riêng.
-5. Đóng kết nối/rollback/xóa dữ liệu theo mô hình test khi cleanup.
+1. Ensure the network and database instance exist.
+2. Wait until connections succeed; do not merely check that the process exists.
+3. Wait for migrations/schema version required by tests.
+4. Seed data with isolated IDs.
+5. Close connections/rollback/delete data per test model during cleanup.
 
-### 14.1. Không đợi vô hạn
+### 14.1. Do not wait indefinitely
 
-Một health check không có timeout làm CI bị treo. Một loop tự viết có thể làm log rất lớn. Thiết kế nên gồm **deadline, retry interval có giới hạn và error report rõ**.
+A health check without a timeout hangs CI. A tight custom loop can flood logs. Design with **a deadline, bounded retry intervals, and clear error reporting**.
 
-Nếu setup không sẵn sàng, goal ở pre-integration-test nên fail nhanh với thông tin về lỗi resource, nhưng phải có **cleanup dự phòng ngoài Maven** vì phase post có thể không chạy sau setup failure.
+If setup fails readiness, the `pre-integration-test` goal should fail fast with resource diagnostics, while relying on **fallback cleanup outside Maven** because `post-` may not run after a setup failure.
 
-### 14.2. Không lộ secrets qua log
+### 14.2. Do not leak secrets in logs
 
-Một integration environment có thể cần credentials. Tránh ghi password/token trong Maven command, POM được commit, Ant `echo` hoặc reports công khai. Dùng secret store/CI secret injection và giới hạn quyền; test có thể nhận environment variables được cấp, nhưng phải tránh đưa chúng vào stack trace hoặc stdout.
+An integration environment may require credentials. Avoid putting passwords/tokens in Maven commands, committed POMs, Ant `echo`, or public reports. Use a secret store/CI secret injection with minimal privileges; tests can read provided environment variables while keeping them out of stack traces and stdout.
 
 ---
 
-## 15. Thiết kế cleanup: an toàn, idempotent và có bằng chứng
+## 15. Designing cleanup: safe, idempotent, and verifiable
 
-Ví dụ runnable dùng:
+The runnable example uses:
 
 ~~~xml
 <delete dir="${project.build.directory}/it-fixture"
         quiet="true"/>
 ~~~
 
-Mục tiêu được ràng buộc trong thư mục output **của project hiện hành**. Nếu thư mục không tồn tại, Ant không nên làm workflow fail chỉ vì một resource vốn đã dọn; thuộc tính `quiet` hỗ trợ xử lý việc này. Sau đó:
+The target is scoped inside the **current project's** output directory. If the directory does not exist, Ant should not fail the workflow just because a resource was already removed; `quiet` supports that. Next:
 
 ~~~xml
 <echo file="${project.build.directory}/it-cleanup.marker"
       message="CLEANUP_DONE"/>
 ~~~
 
-Dấu mốc chỉ được tạo **sau lệnh delete** trong target của ví dụ, nên cho thấy thứ tự các task đã chạy. Tuy nhiên, một file marker không chứng minh Docker container/database thật đã dừng nếu lệnh stop ở plugin khác trả success sai.
+The marker is created **after the delete task** inside `target`, showing the task order executed. However, a marker file does not prove a real Docker container/database stopped if another plugin's stop command returned a false success.
 
-### 15.1. Những điều không nên làm
+### 15.1. What not to do
 
-- **Không** xóa toàn bộ `${project.build.directory}` ở post-integration-test vì nó chứa JAR và reports dùng trong verify.
-- **Không** dùng đường dẫn tương đối dựa vào current working directory nếu project là reactor và plugin có thể chạy ở những module khác nhau.
-- **Không** dừng service bằng tên chung có thể trùng với process/job khác.
-- **Không** xóa logs trước khi đã thu thập evidence cần điều tra test fail.
-- **Không** cho cleanup chạy với credentials production hoặc quyền admin không cần thiết.
-- **Không** coi `quiet=true` là lý do nuốt mọi lỗi khi cần xác minh resource đã được thu hồi. Với service thật, phải kiểm tra stop status/health/ownership rõ hơn.
+- **Do not** delete all of `${project.build.directory}` in `post-integration-test`, because it holds the JAR and reports used by `verify`.
+- **Do not** use relative paths assuming the current working directory if the project is a reactor where plugins can run across modules.
+- **Do not** stop services using generic names that can collide with other processes/jobs.
+- **Do not** delete logs before collecting evidence needed to investigate test failures.
+- **Do not** run cleanup with production credentials or unnecessary admin privileges.
+- **Do not** treat `quiet=true` as an excuse to swallow errors when you must verify a resource was reclaimed. For real services, explicitly verify stop status/health/ownership.
 
-### 15.2. Dọn riêng, log riêng
+### 15.2. Clean resources separately, preserve logs separately
 
-Trong hệ thống thật, thường thu logs vào artifact CI **trước** khi xóa container/volume. Với ví dụ file, `target/failsafe-reports` và `target/surefire-reports` được giữ lại; chỉ `target/it-fixture` bị xóa.
+In real systems, logs are typically archived into CI artifacts **before** removing containers/volumes. In the file example, `target/failsafe-reports` and `target/surefire-reports` are preserved; only `target/it-fixture` is deleted.
 
-Một workflow thực tế có thể lưu diagnostics khi test fail, nhưng vẫn thu hồi resource trong mọi đường đi có thể. Giữ một container sống sau failure để debug chỉ nên làm theo policy có thời hạn/ownership rõ ràng, không để chiếm tài nguyên vô hạn.
+A practical workflow can save diagnostics on test failure while still reclaiming resources on every possible path. Keeping a container alive after a failure for debugging should only be done under an explicit TTL/ownership policy, never leaving resources running indefinitely.
 
 ---
 
-## 16. Failure modes: cleanup có chạy trong mọi trường hợp không?
+## 16. Failure modes: does cleanup run in every scenario?
 
-| Tình huống | Dự đoán cleanup ở Maven 3 | Cần làm gì? |
+| Scenario | Cleanup expectation in Maven 3 | Action needed |
 | --- | --- | --- |
-| Tất cả IT PASS, `mvn verify` | **Có**, nếu post goal cấu hình đúng | Kiểm tra log, marker, reports |
-| Một JUnit assertion FAIL khi dùng Failsafe | **Thông thường có**, do Failsafe hoãn kết luận đến verify | Xác nhận post goal chạy, verify trả failure |
-| Test code tự ghi report failure | **Thông thường có** nếu Failsafe goal hoàn thành bình thường | Đọc failsafe-summary |
-| Setup plugin FAIL ở pre | **Không đảm bảo** post chạy | CI cleanup dự phòng, cleanup partial resources |
-| Maven bị kill cứng | **Không đảm bảo** | Job finalizer, TTL, external resource janitor |
-| Server không ready và pre timeout | **Không đảm bảo** | Timeout + external cleanup |
-| Goal plugin khác FAIL tại integration-test | **Không đảm bảo** | Thiết kế goal và cleanup dự phòng |
-| Chỉ gọi `mvn integration-test` (Maven 3) | **Không**, phase post đứng sau | Dùng `mvn verify` |
-| Chạy `mvn package` | Không đến pre/post | Bình thường vì IT chưa yêu cầu |
-| Chạy `mvn -DskipITs verify` | Failsafe có thể skip, **nhưng pre/post goals khác vẫn có thể chạy** | Đưa cả lifecycle IT vào profile/điều kiện nếu muốn skip toàn môi trường |
-| Chạy `mvn test` | Không đến pre/post | Chỉ unit test ở phase test |
+| All ITs PASS, `mvn verify` | **Yes**, if post goal is properly configured | Inspect logs, markers, reports |
+| A JUnit assertion FAILS under Failsafe | **Normally yes**, as Failsafe defers verdict to `verify` | Confirm post goal ran, `verify` returns failure |
+| Test code records a report failure | **Normally yes** if Failsafe goal finishes normally | Read `failsafe-summary` |
+| Setup plugin FAILS in `pre-` | **Not guaranteed** that `post-` runs | CI fallback cleanup, clean partial resources |
+| Maven is hard-killed | **Not guaranteed** | Job finalizer, TTL, external resource janitor |
+| Server not ready and `pre-` times out | **Not guaranteed** | Timeout + external cleanup |
+| Another plugin goal FAILS at `integration-test` | **Not guaranteed** | Goal design and fallback cleanup |
+| Invoking `mvn integration-test` only (Maven 3) | **No**, `post-` phase comes after | Use `mvn verify` |
+| Running `mvn package` | Does not reach `pre-`/`post-` | Normal since ITs were not requested |
+| Running `mvn -DskipITs verify` | Failsafe may skip, **yet other pre/post goals can still run** | Put entire IT lifecycle in a profile/condition if skipping the whole environment |
+| Running `mvn test` | Does not reach `pre-`/`post-` | Unit tests only in `test` phase |
 
-### 16.1. Failsafe hoãn assertion failure, không “bỏ qua lỗi”
+### 16.1. Failsafe defers assertion failures, it does not "ignore errors"
 
-Nếu Failsafe thấy integration test fail, goal `integration-test` ghi report rồi cho phép lifecycle đi qua post theo thiết kế. Goal `verify` đọc kết quả và **đánh dấu Maven build failure**. Vì thế test fail **không được coi là pass**, dù tại thời điểm kết thúc phase integration-test Maven chưa dừng.
+If Failsafe sees an integration test fail, `integration-test` writes the report and allows the lifecycle to pass through `post-` by design. `verify` reads the result and **marks the Maven build as failed**. Therefore failed tests **are not treated as passing**, even though Maven has not halted yet at the end of `integration-test`.
 
-`failsafe:verify` phải được bind và được chạy. Bỏ goal verify có thể khiến build trông thành công dù reports đã có failures.
+`failsafe:verify` must be bound and executed. Omitting `verify` can make a build appear successful even though reports recorded failures.
 
-### 16.2. Đừng nhầm với -DskipITs
+### 16.2. Do not confuse with -DskipITs
 
-Trong Failsafe, `-DskipITs` có thể bỏ chạy IT và verification tùy version/config. Nhưng Maven lifecycle vẫn đi qua `pre-integration-test` và `post-integration-test` nếu một plugin khác đã bind goals ở hai phase này.
+In Failsafe, `-DskipITs` can skip running ITs and verification depending on version/config. Yet the Maven lifecycle still passes through `pre-integration-test` and `post-integration-test` if another plugin has goals bound to those two phases.
 
-Một project chạy server thật có thể tốn chi phí khởi động server **dù bạn đã skip IT**. Nếu muốn bỏ cả **provisioning + IT + teardown** theo một lựa chọn, hãy đặt **các executions liên quan trong cùng một Maven profile** được bật/tắt cùng nhau, hoặc dùng cơ chế skip của chính plugin provisioning. Đừng giả định skip flag của Failsafe tự kiểm soát AntRun, Docker plugin hoặc Jetty plugin.
+A project launching a real server can still pay the cost of starting the server **even when you skipped ITs**. To disable **provisioning + IT + teardown** together under a single toggle, put **related executions into a single Maven profile** enabled/disabled together, or use the provisioning plugin's own skip mechanism. Do not assume Failsafe's skip flag controls AntRun, Docker plugins, or Jetty plugins.
 
 ---
 
-## 17. Profile để kích hoạt cả vòng đời integration test
+## 17. Profiles to activate the entire integration test lifecycle
 
-Với sản phẩm lớn, một chiến lược hợp lý là đặt các plugin executions liên quan IT trong một **profile** chung, ví dụ `with-it`:
+For large products, a sound strategy is grouping IT-related plugin executions into a shared **profile**, such as `with-it`:
 
 ~~~xml
 <profiles>
@@ -1067,32 +1067,32 @@ Với sản phẩm lớn, một chiến lược hợp lý là đặt các plugin
         <id>with-it</id>
         <build>
             <plugins>
-                <!-- Plugin provisioning: pre-integration-test -->
-                <!-- Failsafe: integration-test và verify -->
-                <!-- Plugin cleanup: post-integration-test -->
+                <!-- Provisioning plugin: pre-integration-test -->
+                <!-- Failsafe: integration-test and verify -->
+                <!-- Cleanup plugin: post-integration-test -->
             </plugins>
         </build>
     </profile>
 </profiles>
 ~~~
 
-Đây là **sơ đồ vị trí trong POM**, không phải cấu hình runnable. Muốn dùng profile thật, phải chuyển nguyên các plugin/execution từ `build/plugins` vào `profile/build/plugins` đúng cấu trúc XML.
+This is a **POM structural outline**, not a runnable configuration. To use an actual profile, move the complete plugin/execution blocks from `build/plugins` into `profile/build/plugins` with valid XML.
 
-Sau đó CI hoặc developer chọn:
+Then CI or developers select:
 
 ~~~bash
 mvn -Pwith-it clean verify
 ~~~
 
-Nếu không bật profile, những goal IT chỉ có trong profile sẽ không được kích hoạt. Đây là cách điều phối cả resource lifecycle thống nhất hơn việc chỉ truyền `-DskipITs` rồi để plugin server tự chạy.
+When the profile is inactive, IT-only goals inside it are not triggered. This coordinates the entire resource lifecycle more cleanly than passing `-DskipITs` while leaving server plugins running.
 
-**Cảnh báo:** Maven profiles có thể được kích hoạt qua settings, JDK, file hoặc property, nên muốn biết chúng có hiệu lực thật hãy kiểm tra `mvn help:active-profiles` và `mvn help:effective-pom`, không chỉ nhìn POM.
+**Warning:** Maven profiles can be activated via settings, JDK, files, or properties, so to know what is actually active inspect `mvn help:active-profiles` and `mvn help:effective-pom`, not just the POM.
 
 ---
 
-## 18. Multi-module: module nào nên sở hữu tài nguyên IT?
+## 18. Multi-module: which module should own IT resources?
 
-Trong reactor:
+In a reactor:
 
 ~~~text
 platform/
@@ -1105,84 +1105,84 @@ platform/
     └── pom.xml
 ~~~
 
-Có hai kiểu thiết kế phổ biến:
+Two common designs:
 
-1. **Mỗi module tự sở hữu fixture** dưới `${project.build.directory}` của nó và có pre/post bindings riêng.
-2. **Một module chuyên integration-tests** sở hữu môi trường dùng cho một nhóm module, tránh nhiều module đồng thời khởi động/giải phóng cùng database hoặc service.
+1. **Each module owns its own fixtures** under its `${project.build.directory}` with its own pre/post bindings.
+2. **A dedicated `integration-tests` module** owns the shared environment for a group of modules, avoiding multiple modules starting/stopping the same database or service simultaneously.
 
-Không đặt một execution provision database **mặc định inherited cho mọi module** nếu thực tế chỉ một module cần database. Các module có thể chạy build song song và tranh cổng, schema hoặc volume.
+Do not set a database provisioning execution to **be inherited by default across all modules** if only one module needs the database. Modules may build in parallel and contend over ports, schemas, or volumes.
 
-### 18.1. Aggregation khác inheritance
+### 18.1. Aggregation vs. inheritance
 
-`<modules>` chỉ đưa module vào reactor; việc truyền plugin configuration qua parent cần quan hệ `<parent>`. Một plugin được khai `build/plugins` ở parent có thể được kế thừa sang child theo model Maven; một execution tạo service hoặc xóa file ở parent vì thế có thể chạy nhiều lần nếu không giới hạn.
+`<modules>` only adds modules to the reactor; propagating plugin configuration from a parent requires a `<parent>` relationship. A plugin declared in `build/plugins` in a parent can be inherited by children per Maven's model; an execution creating a service or deleting files in the parent could therefore run multiple times unless constrained.
 
-Nếu một execution chỉ phục vụ parent, có thể xem xét `<inherited>false</inherited>` ở đúng plugin/execution. Nếu chỉ phục vụ module IT, đặt nó trong POM module đó. Đừng sửa bằng cách hardcode mọi module vào cùng một `target/it-fixture`; điều này làm tăng rủi ro dữ liệu/cleanup chồng chéo.
+If an execution is intended only for the parent, consider `<inherited>false</inherited>` on that plugin/execution. If it serves only the IT module, place it in that module's POM. Do not work around this by hardcoding all modules to the same `target/it-fixture`; that increases overlapping data/cleanup risks.
 
-### 18.2. -pl và -am có thể thay phạm vi resource lifecycle
+### 18.2. -pl and -am can alter resource lifecycle scope
 
-Ví dụ (chỉ khi reactor thật có artifactId `integration-tests`):
+Example (only when the reactor actually has artifactId `integration-tests`):
 
 ~~~bash
 mvn -pl :integration-tests verify
 ~~~
 
-Chỉ chọn module integration-tests. Nếu module này phụ thuộc artifact nội bộ chưa install, build có thể không resolve dependency.
+Selects only the `integration-tests` module. If it depends on internal artifacts not yet installed, the build may fail to resolve dependencies.
 
 ~~~bash
 mvn -pl :integration-tests -am verify
 ~~~
 
-`-am` build thêm các dependency modules trong reactor. Nếu các module đó cũng bind pre/post/IT goals, chúng có thể chạy resource lifecycle riêng và gây tranh chấp.
+`-am` also builds upstream dependency modules in the reactor. If those modules also bind pre/post/IT goals, they may run their own resource lifecycles and contend.
 
-Hãy kiểm tra effective POM, phase bindings và resource names của **từng module được chọn** trước khi bật parallel build.
+Check effective POMs, phase bindings, and resource names of **every selected module** before enabling parallel builds.
 
-### 18.3. Đừng dùng một port cố định cho nhiều build song song
+### 18.3. Do not use a fixed port across concurrent builds
 
-Hai job cùng đòi `localhost:8080` có thể gây `Address already in use`. Giải pháp: cấp port động, network isolation, CI workspace riêng, hoặc một service sandbox riêng theo build ID. Tham số endpoint đã xác định phải được truyền tới integration tests theo cách nhất quán.
+Two jobs both claiming `localhost:8080` can trigger `Address already in use`. Solutions: dynamic port allocation, network isolation, separate CI workspaces, or a dedicated service sandbox per build ID. Determined endpoint parameters must be passed consistently to integration tests.
 
 ---
 
-## 19. Dùng Testcontainers hoặc JUnit extension có phù hợp không?
+## 19. Is using Testcontainers or a JUnit extension appropriate?
 
-Có. Nếu một integration test trực tiếp sở hữu resource, chẳng hạn tạo PostgreSQL container trong JUnit `@BeforeAll` và dừng trong `@AfterAll` hoặc Testcontainers extension, bạn **có thể không cần** plugin provisioning ở pre/post.
+Yes. If an integration test directly owns its resource—for example, starting a PostgreSQL container in JUnit `@BeforeAll` and stopping it in `@AfterAll` or via the Testcontainers extension—you **may not need** pre/post provisioning plugins.
 
-Hai mô hình:
+Comparison of models:
 
-| Vòng đời do ai sở hữu? | Khi nào dùng? | Lưu ý |
+| Who owns the lifecycle? | When to use? | Notes |
 | --- | --- | --- |
-| Maven pre/post | Resource cấp build, cần sẵn trước khi Failsafe chạy, ví dụ deploy WAR/service chung | Cần binding setup/teardown, readiness, CI cleanup dự phòng |
-| JUnit extension/Testcontainers | Resource gắn với test class/suite, cần fixture isolated theo tests | Đảm bảo JUnit/Testcontainers dọn resource và không xung đột Maven cleanup |
-| CI orchestration | Resource cấp pipeline hoặc cấp nhiều project | Maven test chỉ nhận endpoint, CI chịu trách nhiệm setup/teardown ngoài Maven |
+| Maven `pre`/`post` | Build-level resources needed before Failsafe runs, e.g., deploying a shared WAR/service | Needs setup/teardown bindings, readiness, CI fallback cleanup |
+| JUnit extension/Testcontainers | Resources tied to a test class/suite needing per-test isolated fixtures | Ensure JUnit/Testcontainers cleans up and does not clash with Maven cleanup |
+| CI orchestration | Pipeline-level or cross-project resources | Maven tests only receive endpoints; CI handles setup/teardown outside Maven |
 
-Không nên đồng thời để Maven `post-integration-test` xóa container mà JUnit extension vẫn coi là resource do nó quản lý, hoặc ngược lại. Chọn **một owner chính**, các lớp khác chỉ làm cleanup dự phòng có kiểm soát.
+Do not simultaneously have Maven `post-integration-test` delete a container that a JUnit extension still considers its managed resource, or vice versa. Pick **one primary owner**, with other layers acting only as controlled fallback cleanup.
 
-### 19.1. Testcontainers không tự giải quyết tất cả vấn đề
+### 19.1. Testcontainers does not solve everything automatically
 
-Một container test có thể cần Docker runtime phù hợp, quyền mạng, image có sẵn và timeout. Nó cũng cần cơ chế cleanup khi CI bị kill. Việc chọn Testcontainers là một quyết định kiến trúc, không phải điều kiện bắt buộc để hiểu Maven phases.
+A test container still requires a compatible Docker runtime, network permissions, available images, and timeouts. It also needs cleanup mechanisms when CI is killed. Choosing Testcontainers is an architectural decision, not a prerequisite to understanding Maven phases.
 
 ---
 
-## 20. Kiểm tra test discovery và report khi resource vẫn không được dùng
+## 20. Checking test discovery and reports when resources go unused
 
-Nếu bạn chạy `mvn clean verify` và thấy:
+If you run `mvn clean verify` and see:
 
 ~~~text
 target/it-setup.marker
 target/it-cleanup.marker
 ~~~
 
-nhưng Failsafe report không có `FixtureLifecycleIT`, có thể gặp:
+yet Failsafe reports lack `FixtureLifecycleIT`, possible causes include:
 
-- Failsafe plugin chưa được bind đúng phase.
-- Lớp test bị đặt sai thư mục `src/test/java`.
-- Tên không khớp `*IT.java`/`IT*.java`/`*ITCase.java`.
-- JUnit dependency/engine hoặc test classpath sai.
-- Profile chứa plugin chưa được bật.
-- `-DskipITs` hoặc một skip flag khác đang có hiệu lực.
-- Runtime IT bị loại bằng includes/excludes.
-- Test không biên dịch được nên Maven dừng tại `test-compile`.
+- Failsafe plugin is not bound to the right phases.
+- The test class is in the wrong directory outside `src/test/java`.
+- The name does not match `*IT.java`/`IT*.java`/`*ITCase.java`.
+- JUnit dependency/engine or test classpath is wrong.
+- A profile containing the plugin is inactive.
+- `-DskipITs` or another skip flag is in effect.
+- The IT was excluded via `includes/excludes`.
+- The test failed compilation so Maven stopped at `test-compile`.
 
-### 20.1. Đọc đúng reports
+### 20.1. Reading the right reports
 
 Surefire:
 
@@ -1197,7 +1197,7 @@ target/failsafe-reports/
 target/failsafe-reports/failsafe-summary.xml
 ~~~
 
-Một report XML Failsafe từ bài thực hành có thể chứa:
+A Failsafe XML report from this exercise might contain:
 
 ~~~xml
 <testsuite name="vn.example.itlifecycle.FixtureLifecycleIT"
@@ -1205,73 +1205,73 @@ Một report XML Failsafe từ bài thực hành có thể chứa:
            failures="0"
            errors="0"
            skipped="0">
-    <!-- testcase và properties khác do plugin sinh -->
+    <!-- testcase and other properties generated by the plugin -->
 </testsuite>
 ~~~
 
-Đây là **snippet minh họa**, không phải toàn bộ XML cố định mà plugin bắt buộc xuất đúng như vậy. Một lần test fail có thể cho `tests=2, failures=1`. Quan trọng là đọc kết quả của lần build hiện tại.
+This is an **illustrative snippet**, not fixed complete XML that the plugin must emit verbatim. A failing run might show `tests=2, failures=1`. What matters is reading the current build's results.
 
-### 20.2. failIfNoTests=true để kiểm soát test zero
+### 20.2. failIfNoTests=true to catch zero-test runs
 
-POM mẫu khai:
+The sample POM declares:
 
 ~~~xml
 <failIfNoTests>true</failIfNoTests>
 ~~~
 
-trong Failsafe configuration. Nếu không có IT được phát hiện, plugin được yêu cầu xử lý theo chính sách fail, tránh báo xanh giả.
+in Failsafe configuration. If no ITs are discovered, the plugin is instructed to fail per policy, avoiding a false green build.
 
-Với hệ thống nhiều module mà chỉ một module chứa IT, không nên copy `failIfNoTests=true` sang tất cả module rồi khiến module library vô cớ fail. Thay vào đó, bind Failsafe ở module IT hoặc profile thích hợp.
+In a multi-module system where only one module contains ITs, do not copy `failIfNoTests=true` to every module and cause library modules to fail needlessly. Instead, bind Failsafe in the IT module or an appropriate profile.
 
 ---
 
-## 21. Chẩn đoán tình huống phổ biến
+## 21. Diagnosing common situations
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| `mvn test` không tạo fixture | Chưa đến phase pre-integration-test | Chạy `mvn clean verify` |
-| `mvn package` tạo JAR nhưng không chạy IT | Package đứng trước pre/IT | Chạy `verify` |
-| Fixture vẫn còn sau `mvn integration-test` | Maven 3 dừng ở phase IT, chưa đến post | Không dùng lệnh phase này để chạy vòng đời đầy đủ; chọn `verify` |
-| Test fail và cleanup không chạy | Dùng plugin fail-fast hoặc lỗi plugin/JVM trước post | Đọc log; dùng Failsafe và external cleanup |
-| IT fail dù resource “đã start” | Resource chưa ready | Thêm health/readiness check có deadline |
-| JUnit IT chạy sớm ở phase test | Tên test khớp Surefire patterns hoặc includes sai | Đổi tên `*IT`, tách Surefire/Failsafe |
-| IT không chạy | Không bind Failsafe hoặc includes sai | Effective POM, failsafe reports, failIfNoTests |
-| Failsafe integration-test ghi failure nhưng Maven chưa dừng | Kết quả được defer để post chạy | Đảm bảo `failsafe:verify` bind ở verify |
-| Test failed nhưng `BUILD SUCCESS` | Bỏ goal verify, skip flags hoặc ignore failures | Kiểm tra CLI, effective POM và summary |
-| Sau cleanup mất luôn JAR/reports | Goal delete nhầm cả `target` | Giới hạn xóa đúng `target/it-fixture` |
-| Marker cleanup vẫn tồn tại sau lần failed build cũ | File stale vì không clean | Dùng `mvn clean verify` và đọc log |
-| Service/DB test bị tranh chấp | Hai job dùng cùng port/name/schema | Isolation theo job ID, dynamic ports |
-| `-DskipITs` nhưng service vẫn start | Skip flag chỉ áp dụng Failsafe | Đặt setup/teardown trong profile hoặc skip tương ứng |
-| Windows chạy shell script Unix thất bại | Script hoặc background process không portable | Dùng plugin hỗ trợ OS hoặc script riêng đúng shell |
-| Test dùng sai endpoint | Hardcode host/port hoặc system property không được truyền | Kiểm tra Failsafe systemPropertyVariables |
-| IT bị lỗi mất class | Test dependency/classpath không đủ | Xem Failsafe report, dependency tree |
-| Setup fail làm resource còn lại | Maven không tự chạy post sau pre failure | External CI cleanup và TTL |
-| Parallel modules cùng stop một service | Không rõ resource owner | Chọn một owner module hoặc isolation theo module |
+| `mvn test` does not create fixture | Did not reach `pre-integration-test` phase | Run `mvn clean verify` |
+| `mvn package` builds JAR yet does not run ITs | `package` precedes `pre-`/IT | Run `verify` |
+| Fixture remains after `mvn integration-test` | Maven 3 stopped at IT phase, before `post-` | Do not use that phase command for full lifecycle; choose `verify` |
+| Test fails and cleanup does not run | Using fail-fast plugin or plugin/JVM error before `post-` | Check logs; use Failsafe and external cleanup |
+| IT fails even though resource "started" | Resource not ready yet | Add health/readiness check with deadline |
+| JUnit IT runs early in `test` phase | Test name matches Surefire patterns or wrong `includes` | Rename `*IT`, separate Surefire/Failsafe |
+| IT does not run | Failsafe not bound or wrong `includes` | Effective POM, failsafe reports, `failIfNoTests` |
+| `failsafe:integration-test` records failure yet Maven keeps going | Verdict is deferred so `post-` can run | Ensure `failsafe:verify` is bound at `verify` |
+| Test failed yet `BUILD SUCCESS` | Omitted `verify` goal, skip flags, or ignored failures | Check CLI, effective POM, and summary |
+| Cleanup wipes out JAR/reports too | `delete` goal targeted all of `target` | Scope deletion strictly to `target/it-fixture` |
+| Cleanup marker still present after old failed build | Stale file from not cleaning | Use `mvn clean verify` and read logs |
+| Test service/DB contention | Two jobs share port/name/schema | Isolate by job ID, dynamic ports |
+| `-DskipITs` yet service still starts | Skip flag applies only to Failsafe | Put setup/teardown in a profile or apply corresponding skips |
+| Windows fails running Unix shell script | Non-portable script or background process | Use OS-aware plugin or shell-specific script |
+| Test hits wrong endpoint | Hardcoded host/port or system property not passed | Check Failsafe `systemPropertyVariables` |
+| IT fails with missing class | Insufficient test dependencies/classpath | Inspect Failsafe report, dependency tree |
+| Setup fails leaving partial resources | Maven does not automatically run `post-` after `pre-` failure | External CI cleanup and TTL |
+| Parallel modules stop the same service | Unclear resource ownership | Assign one owner module or per-module isolation |
 
-### 21.1. Sáu bước điều tra
+### 21.1. Six-step investigation
 
-1. Ghi nguyên văn Maven command, Maven version và module chạy lệnh.
-2. Xác định phase lỗi ở `pre-integration-test`, `integration-test`, `post-integration-test` hay `verify`.
-3. Đọc effective POM: plugin nào bind goal nào, execution ids và profiles.
-4. Kiểm tra setup logs/health, sau đó IT reports và test count.
-5. Kiểm tra post cleanup logs và resource còn lại; không chỉ nhìn marker có thể stale.
-6. Sửa đúng nguyên nhân rồi chạy lại `mvn clean verify` trong workspace an toàn; với resource thật, xác nhận không có container/volume/process của build còn sót.
+1. Record the exact Maven command, Maven version, and module executed.
+2. Identify whether the failure occurred in `pre-integration-test`, `integration-test`, `post-integration-test`, or `verify`.
+3. Inspect effective POM: which plugins bind which goals, execution IDs, and profiles.
+4. Check setup logs/health, then IT reports and test counts.
+5. Check `post-` cleanup logs and remaining resources; do not trust potentially stale markers alone.
+6. Fix the root cause and re-run `mvn clean verify` in a safe workspace; for real resources, confirm no build containers/volumes/processes remain.
 
-Không xóa toàn bộ Docker resources hoặc Maven repository một cách mù quáng để “làm sạch”; cleanup phải đúng resource do test tạo ra.
+Do not blindly delete all Docker resources or the Maven repository to "clean up"; cleanup must target only resources created by the test.
 
 ---
 
-## 22. Chiến lược setup/teardown trong CI
+## 22. Setup/teardown strategy in CI
 
-Một pipeline integration test thường có ít nhất hai lớp cleanup:
+An integration test pipeline typically has at least two cleanup layers:
 
-**Lớp 1 — Maven lifecycle:**
+**Layer 1 — Maven lifecycle:**
 
 ~~~text
 pre-integration-test -> integration-test -> post-integration-test -> verify
 ~~~
 
-**Lớp 2 — CI finalizer:**
+**Layer 2 — CI finalizer:**
 
 ~~~text
 job finishes / fails / is cancelled
@@ -1283,125 +1283,125 @@ cleanup only resources tagged with this job/build ID
 collect logs + report cleanup outcome
 ~~~
 
-CI finalizer không cần can thiệp vào đường đi bình thường khi Maven đã cleanup đủ, nhưng có thể thu hồi resource khi Maven bị hủy trước post. Nên thiết kế cleanup **idempotent**: gọi lại không gây mất dữ liệu ngoài scope.
+The CI finalizer does not interfere with the normal path when Maven cleans up sufficiently, yet reclaims resources if Maven is aborted before `post-`. Design cleanup to be **idempotent**: calling it again will not destroy out-of-scope data.
 
-### 22.1. Những gì nên lưu vào CI artifact
+### 22.1. What to archive in CI artifacts
 
-- Maven/JDK versions, source revision và profile/flags được dùng.
-- Surefire/Failsafe reports, nhất là `failsafe-summary.xml`.
-- Log của plugin start/stop resource, readiness và timeout.
-- Resource ID/namespace ở dạng an toàn, không lộ credentials.
-- Kiểm tra cuối rằng resource của build đã dừng/xóa.
-- Hash của artifact được test và deploy.
+- Maven/JDK versions, source revision, and profiles/flags used.
+- Surefire/Failsafe reports, especially `failsafe-summary.xml`.
+- Logs of resource start/stop plugins, readiness, and timeouts.
+- Resource ID/namespace in safe form without exposing credentials.
+- Final confirmation that the build's resources stopped/were deleted.
+- Hash of the tested and deployed artifact.
 
-Một build `BUILD FAILURE` nhưng cleanup đã thành công là **một kết quả có giá trị**: thất bại kiểm thử được giữ nguyên, môi trường vẫn được thu hồi.
+A `BUILD FAILURE` build where cleanup succeeded is **a valuable outcome**: test failures are surfaced accurately while the environment is reclaimed.
 
-### 22.2. Không giao quyền phá hủy quá mức cho test runner
+### 22.2. Do not grant excessive destructive privileges to test runners
 
-Một tài khoản test chỉ nên provision và delete resource trong namespace dành riêng cho test. Nếu tài khoản có quyền xóa production database, một lỗi POM/script có thể gây mất dữ liệu nghiêm trọng. Dùng credentials scoped và endpoint test, verify guardrails trước khi cleanup.
+A test account should only provision and delete resources within a dedicated test namespace. If the account has permission to drop a production database, a POM/script bug can cause catastrophic data loss. Use scoped credentials and test endpoints, verifying guardrails before cleanup.
 
 ---
 
-## 23. Bài tập thực hành
+## 23. Hands-on exercises
 
-### Bài A — Giải thích thứ tự phase
+### Exercise A — Explain phase order
 
-Không nhìn lại bảng, vẽ thứ tự `package → pre-integration-test → integration-test → post-integration-test → verify`. Nêu một loại công việc cho mỗi phase. Giải thích vì sao một phase không được bind goal thì tự nó không tạo tài nguyên.
+Without looking back at the table, draw the order `package → pre-integration-test → integration-test → post-integration-test → verify`. Name one kind of task for each phase. Explain why a phase with no bound goal does not create resources by itself.
 
-### Bài B — Chạy thành công
+### Exercise B — Successful run
 
-Dựng `it-resource-lifecycle-demo` từ mục 6–8. Chạy:
+Build `it-resource-lifecycle-demo` from sections 6–8. Run:
 
 ~~~bash
 mvn clean verify
 ~~~
 
-Xác nhận **1 unit test và 2 integration tests PASS**. Kiểm tra cả `it-setup.marker`, `it-cleanup.marker` và việc không còn `it-fixture/state.txt`.
+Confirm **1 unit test and 2 integration tests PASS**. Check `it-setup.marker`, `it-cleanup.marker`, and the absence of `it-fixture/state.txt`.
 
-### Bài C — Đọc state trong lúc integration-test
+### Exercise C — Reading state during integration-test
 
-Trong `FixtureLifecycleIT`, giải thích vì sao `fixtureIsReadyDuringIntegrationTest` phải tìm được `state.txt`, dù sau verify file đó bị xóa. Nếu nó mất trước khi test chạy, phase binding nào có thể bị đặt sai?
+In `FixtureLifecycleIT`, explain why `fixtureIsReadyDuringIntegrationTest` must find `state.txt`, even though that file is deleted after `verify`. If it is missing before the test runs, which phase binding might be wrong?
 
-### Bài D — Cố ý làm test fail
+### Exercise D — Intentionally fail the test
 
-Chạy:
+Run:
 
 ~~~bash
 mvn "-Dit.force.failure=true" clean verify
 ~~~
 
-Kỳ vọng `failsafe:verify` làm build FAIL. Kiểm tra cleanup marker vẫn tồn tại và thư mục it-fixture đã bị xóa. Vì sao trạng thái build thất bại **không mâu thuẫn** với cleanup thành công?
+Expect `failsafe:verify` to FAIL the build. Verify `it-cleanup.marker` still exists and `it-fixture` was deleted. Why does a failed build status **not contradict** a successful cleanup?
 
-### Bài E — Đặt cleanup sai phase
+### Exercise E — Misplacing cleanup in the wrong phase
 
-Trong bản sao project, thử đổi `cleanup-it-fixture` từ `post-integration-test` sang `pre-integration-test`. Dự đoán fixture có thể bị xóa ngay trước khi integration-test chạy, khiến `fixtureIsReadyDuringIntegrationTest` fail. Khôi phục phase đúng sau khi quan sát.
+In a copy of the project, try changing `cleanup-it-fixture` from `post-integration-test` to `pre-integration-test`. Predict that the fixture may be deleted right before `integration-test` runs, causing `fixtureIsReadyDuringIntegrationTest` to fail. Restore the proper phase after observing.
 
-### Bài F — Bỏ verify
+### Exercise F — Omitting verify
 
-Trong bản sao POM, tạm bỏ execution `verify-integration-tests` rồi chạy failure scenario. Vì sao báo cáo IT lỗi có thể tồn tại mà Maven không kết luận như mong muốn? Khôi phục execution và xác nhận Failsafe verify đánh dấu lỗi.
+In a copy of the POM, temporarily remove the `verify-integration-tests` execution and run the failure scenario. Why can the failing IT report exist without Maven concluding as expected? Restore the execution and confirm Failsafe `verify` flags the error.
 
-### Bài G — Chạy integration-test trực tiếp
+### Exercise G — Running integration-test directly
 
-Phân tích lệnh `mvn integration-test` trong **Maven 3.9.x**: phase nào đã chạy, phase nào chưa? Vì sao không an toàn khi resource là server vẫn chiếm cổng? Không cố tình chạy kịch bản này trên server thật mà không có kế hoạch teardown dự phòng.
+Analyze `mvn integration-test` in **Maven 3.9.x**: which phases ran and which did not? Why is this unsafe when the resource is a server still holding a port? Do not intentionally run this scenario against a real server without a fallback teardown plan.
 
-### Bài H — Bỏ qua integration tests
+### Exercise H — Skipping integration tests
 
-Chạy:
+Run:
 
 ~~~bash
 mvn -DskipITs clean verify
 ~~~
 
-Quan sát liệu AntRun setup/cleanup có còn chạy dù Failsafe skip. Thiết kế một profile để bật/tắt **cả ba nhóm hành động**: setup, integration tests và cleanup.
+Observe whether AntRun setup/cleanup still runs even though Failsafe skipped. Design a profile to toggle **all three action groups** together: setup, integration tests, and cleanup.
 
-### Bài I — Từ fixture sang database
+### Exercise I — From fixture to database
 
-Đề xuất một thiết kế database IT có namespace theo build ID, schema migration, readiness timeout, connection property, test queries và cleanup idempotent. Phân biệt **đã tạo container** với **database đã sẵn sàng phục vụ query**.
+Propose a database IT design with build-ID namespacing, schema migration, readiness timeout, connection properties, test queries, and idempotent cleanup. Distinguish **container created** from **database ready to serve queries**.
 
-### Bài J — Multi-module
+### Exercise J — Multi-module
 
-Reactor có `core`, `api` và `integration-tests`. Chọn module nào sở hữu database test? Vì sao plugin start database không nên inherited tự động bởi mọi module? Phân tích `-pl :integration-tests -am verify` khi các modules khác cũng bind resource lifecycle.
+A reactor has `core`, `api`, and `integration-tests`. Choose which module owns the test database. Why should the database-start plugin not be automatically inherited by every module? Analyze `-pl :integration-tests -am verify` when other modules also bind resource lifecycles.
 
-### Bài K — Lỗi không chạy post
+### Exercise K — Failure preventing post-phase execution
 
-Một CI runner bị kill giữa `integration-test`. Vì sao Failsafe không thể bảo đảm post cleanup? Đề xuất cơ chế CI finalizer + resource TTL và cách chứng minh chỉ xóa tài nguyên do build sở hữu.
+A CI runner is killed mid-`integration-test`. Why can Failsafe not guarantee post cleanup? Propose a CI finalizer + resource TTL mechanism and how to prove it deletes only resources owned by that build.
 
-### Bài L — Review một PR
+### Exercise L — Reviewing a PR
 
-Một PR đổi từ `mvn clean verify` sang `mvn integration-test` để “nhanh hơn”. Hãy review tác động trong Maven 3: resource cleanup, Failsafe verify và nguy cơ báo xanh giả. Đề xuất lệnh phù hợp và cách tối ưu hợp lệ, ví dụ lựa chọn module hoặc profile, không bỏ lifecycle hậu kiểm.
+A PR changes `mvn clean verify` to `mvn integration-test` to be "faster". Review the impact in Maven 3: resource cleanup, Failsafe `verify`, and false-green risk. Propose the right command and valid optimizations, such as module selection or profiles, without dropping post-verification lifecycle phases.
 
 ---
 
-## 24. Checklist trước khi dùng trên dự án thực
+## 24. Pre-production checklist
 
-- [ ] Phân loại đúng unit test và integration test; IT có tên phù hợp Failsafe.
-- [ ] Đã ghim version Surefire, Failsafe và plugin provisioning/cleanup.
-- [ ] Goal setup được bind đúng `pre-integration-test`.
-- [ ] Goal chạy test được bind đúng `integration-test` bằng Failsafe.
-- [ ] Goal cleanup được bind đúng `post-integration-test`.
-- [ ] Goal `failsafe:verify` được bind đúng `verify`.
-- [ ] Maven command thực sự chạy tới `verify` trên Maven 3.
-- [ ] Không coi `mvn integration-test` đơn lẻ là hoàn tất resource lifecycle.
-- [ ] Setup kiểm tra resource readiness có timeout rõ, không chỉ spawn process.
-- [ ] Resource có tên/path/port/namespace riêng và một owner rõ ràng.
-- [ ] Cleanup chỉ dừng/xóa tài nguyên do build tạo, không xóa cả target/reports.
-- [ ] Cleanup có thể gọi lại an toàn, có timeout và evidence.
-- [ ] Có cleanup dự phòng khi pre fail, runner bị kill hoặc job cancelled.
-- [ ] Biết `-DskipITs` không tự động tắt goals của plugin khác.
-- [ ] Kiểm tra số test thực sự chạy từ Failsafe Reports và `failsafe-summary.xml`.
-- [ ] Đã thử một assertion failure thông thường và xác nhận post cleanup vẫn chạy.
-- [ ] Đã thử runtime/container/CI môi trường thật trước khi đưa vào pipeline sản phẩm.
-- [ ] Secrets và quyền xóa tài nguyên test đã được giới hạn phù hợp.
+- [ ] Unit tests and integration tests are properly classified; ITs follow Failsafe naming.
+- [ ] Versions of Surefire, Failsafe, and provisioning/cleanup plugins are pinned.
+- [ ] Setup goal is bound properly to `pre-integration-test`.
+- [ ] Test execution goal is bound properly to `integration-test` via Failsafe.
+- [ ] Cleanup goal is bound properly to `post-integration-test`.
+- [ ] `failsafe:verify` goal is bound properly to `verify`.
+- [ ] The Maven command actually runs up to `verify` on Maven 3.
+- [ ] Standalone `mvn integration-test` is never treated as completing the resource lifecycle.
+- [ ] Setup checks resource readiness with an explicit timeout, not just spawning a process.
+- [ ] Resources have isolated names/paths/ports/namespaces and a clear owner.
+- [ ] Cleanup stops/deletes only build-created resources, never wiping all of `target`/reports.
+- [ ] Cleanup is safe to re-run, bounded by timeouts, and produces evidence.
+- [ ] Fallback cleanup exists if `pre-` fails, the runner is killed, or the job is cancelled.
+- [ ] Team knows `-DskipITs` does not automatically disable other plugins' goals.
+- [ ] Actual executed test counts are verified via Failsafe reports and `failsafe-summary.xml`.
+- [ ] An ordinary assertion failure was tested and `post-` cleanup was confirmed to still run.
+- [ ] Tested in a real runtime/container/CI environment before placing in a product pipeline.
+- [ ] Secrets and test resource deletion permissions are appropriately restricted.
 
-**Kết luận:** Trong Maven 3, `pre-integration-test` là nơi **chuẩn bị tài nguyên**, `integration-test` là nơi **Failsafe chạy kiểm thử**, `post-integration-test` là nơi **thu hồi tài nguyên**, còn `verify` là nơi **xác nhận kết quả kiểm thử sau cleanup**. Để cả bốn bước được thực hiện theo đúng thứ tự, dùng `mvn verify`. Đây là một quy trình an toàn hơn cho assertion failures thông thường, nhưng vẫn cần cleanup dự phòng ở CI cho lỗi hạ tầng hoặc Maven bị hủy đột ngột.
+**Conclusion:** In Maven 3, `pre-integration-test` is where **resources are prepared**, `integration-test` is where **Failsafe runs tests**, `post-integration-test` is where **resources are reclaimed**, and `verify` is where **test results are confirmed after cleanup**. To execute all four steps in order, use `mvn verify`. This is a safer workflow for ordinary assertion failures, though CI fallback cleanup is still necessary for infrastructure failures or abrupt Maven termination.
 
-## 25. Tài liệu chính thức
+## 25. Official documentation
 
-- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): thứ tự default lifecycle, nhiệm vụ `pre-integration-test`, `integration-test`, `post-integration-test`, `verify` và cảnh báo về lời gọi phase trực tiếp trong Maven 3.
-- [Apache Maven Failsafe Plugin — Introduction](https://maven.apache.org/surefire/maven-failsafe-plugin/): vì sao Failsafe hoãn integration-test assertion failure để cleanup chạy và giới thiệu hai goals `integration-test`/`verify`.
-- [Maven Failsafe Plugin 3.5.4 — Usage](https://maven.apache.org/surefire-archives/surefire-3.5.4/maven-failsafe-plugin/usage.html): cấu hình executions và cách chạy `mvn verify`.
-- [Maven Failsafe Plugin 3.5.4 — Plugin Details](https://maven.apache.org/surefire-archives/surefire-3.5.4/maven-failsafe-plugin/plugin-info.html): yêu cầu Maven/JDK, goals và tham số plugin.
-- [Maven Failsafe Plugin — Inclusions and Exclusions](https://maven.apache.org/surefire/maven-failsafe-plugin/examples/inclusion-exclusion.html): tên lớp IT mặc định và cấu hình discovery.
-- [Maven Failsafe Plugin — Using JUnit Platform](https://maven.apache.org/surefire/maven-failsafe-plugin/examples/junit-platform.html): tích hợp JUnit Jupiter engine.
-- [Apache Maven AntRun Plugin 3.1.0 — Usage](https://maven.apache.org/plugins-archives/maven-antrun-plugin-3.1.0/usage.html): Ant `target`, `mkdir`, `echo` và `delete` trong Maven build.
-- [Apache Maven Help Plugin — effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): kiểm tra plugin executions và configurations sau parent/profile merge.
+- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): default lifecycle ordering, roles of `pre-integration-test`, `integration-test`, `post-integration-test`, `verify`, and warnings about direct phase invocations in Maven 3.
+- [Apache Maven Failsafe Plugin — Introduction](https://maven.apache.org/surefire/maven-failsafe-plugin/): why Failsafe defers integration-test assertion failures so cleanup runs, and introduction to the two goals `integration-test`/`verify`.
+- [Maven Failsafe Plugin 3.5.4 — Usage](https://maven.apache.org/surefire-archives/surefire-3.5.4/maven-failsafe-plugin/usage.html): configuring executions and running `mvn verify`.
+- [Maven Failsafe Plugin 3.5.4 — Plugin Details](https://maven.apache.org/surefire-archives/surefire-3.5.4/maven-failsafe-plugin/plugin-info.html): Maven/JDK requirements, goals, and plugin parameters.
+- [Maven Failsafe Plugin — Inclusions and Exclusions](https://maven.apache.org/surefire/maven-failsafe-plugin/examples/inclusion-exclusion.html): default IT class names and discovery configuration.
+- [Maven Failsafe Plugin — Using JUnit Platform](https://maven.apache.org/surefire/maven-failsafe-plugin/examples/junit-platform.html): JUnit Jupiter engine integration.
+- [Apache Maven AntRun Plugin 3.1.0 — Usage](https://maven.apache.org/plugins-archives/maven-antrun-plugin/usage.html): binding Ant `target`, `mkdir`, `echo`, and `delete` into Maven builds.
+- [Apache Maven Help Plugin — effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): inspecting plugin executions and configurations after parent/profile merging.

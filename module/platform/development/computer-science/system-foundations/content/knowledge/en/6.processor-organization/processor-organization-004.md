@@ -1,120 +1,120 @@
-# Chuyển tiếp dữ liệu, dừng pipeline và dự đoán rẽ nhánh
+# Data Forwarding, Pipeline Stalls, and Branch Prediction
 
-## Vì sao pipeline cần cơ chế xử lý hazard?
+## Why Does a Pipeline Need Hazard Handling Mechanisms?
 
-Pipeline chia quá trình thực thi chỉ thị thành các giai đoạn để nhiều chỉ thị có thể tiến hành đồng thời. Trong mô hình năm giai đoạn quen thuộc, một chỉ thị đi qua IF (lấy chỉ thị), ID (giải mã và đọc thanh ghi), EX (thực thi hoặc tính địa chỉ), MEM (truy cập bộ nhớ) và WB (ghi kết quả).
+Pipelining splits instruction execution into stages so multiple instructions can progress concurrently. In the familiar five-stage model, an instruction passes through IF (instruction fetch), ID (instruction decode and register read), EX (execute or address calculation), MEM (memory access), and WB (write back).
 
-Lịch pipeline lý tưởng giả định các chỉ thị độc lập và mọi giai đoạn đều sẵn sàng. Chương trình thực tế thường có phụ thuộc dữ liệu và nhánh rẽ. Một chỉ thị có thể cần kết quả mà chỉ thị trước chưa tạo xong; CPU có thể chưa biết địa chỉ của chỉ thị tiếp theo; hoặc hai giai đoạn có thể tranh chấp cùng một tài nguyên. Những tình huống này được gọi chung là **hazard**.
+An ideal pipeline schedule assumes independent instructions and all stages ready. Real programs typically have data dependencies and branches. One instruction may need a result that an earlier instruction has not yet finished producing; the CPU may not know the address of the next instruction yet; or two stages may contend for the same resource. Together, these situations are called **hazards**.
 
-Bài học tập trung vào ba cơ chế quan trọng để giữ pipeline hoạt động chính xác và hiệu quả:
+This lesson focuses on three key mechanisms that keep a pipeline operating accurately and efficiently:
 
-- **Chuyển tiếp dữ liệu (forwarding/bypassing):** đưa kết quả vừa được tạo trực tiếp đến chỉ thị đang cần, không phải chờ ghi rồi đọc lại từ tập thanh ghi.
-- **Dừng pipeline (stall) và chèn bubble:** trì hoãn chỉ thị phụ thuộc khi dữ liệu hoặc tài nguyên chưa sẵn sàng.
-- **Dự đoán rẽ nhánh (branch prediction):** dự đoán luồng chỉ thị tiếp theo để CPU tiếp tục lấy và thực thi chỉ thị trong lúc chờ biết kết quả nhánh.
+- **Data forwarding (forwarding/bypassing):** delivers a newly produced result directly to the instruction that needs it, without waiting to write it to and read it back from the register file.
+- **Pipeline stalling (stall) and bubble insertion:** delays a dependent instruction when data or resources are not yet ready.
+- **Branch prediction:** predicts the next instruction stream so the CPU can continue fetching and executing instructions while waiting for a branch outcome.
 
-Các cơ chế này liên hệ trực tiếp với tổ chức bộ xử lý, đường dữ liệu, tập thanh ghi, bộ điều khiển, cache và hiệu năng chương trình. Chúng giải thích vì sao một CPU có thể có pipeline sâu và tần số cao nhưng vẫn mất chu kỳ khi chương trình có nhiều phụ thuộc hoặc nhánh khó dự đoán.
+These mechanisms relate directly to processor organization, the datapath, the register file, the control unit, caches, and program performance. They explain why a CPU can have a deep pipeline and high clock frequency yet still lose cycles when a program has many dependencies or hard-to-predict branches.
 
-## Ôn lại pipeline năm giai đoạn
+## Reviewing the Five-Stage Pipeline
 
-Bảng sau nhắc lại vai trò của từng giai đoạn trong mô hình đơn giản:
+The following table recalls the role of each stage in the simple model:
 
-| Giai đoạn | Tên | Công việc chính |
+| Stage | Name | Main Task |
 |---|---|---|
-| IF | Instruction Fetch | Lấy chỉ thị tại địa chỉ do PC chỉ ra |
-| ID | Instruction Decode / Register Read | Giải mã, xác định thanh ghi nguồn và đọc toán hạng |
-| EX | Execute / Address Calculation | Thực hiện ALU, tính địa chỉ hiệu dụng hoặc điều kiện nhánh |
-| MEM | Memory Access | Đọc hoặc ghi dữ liệu qua hệ thống bộ nhớ |
-| WB | Write Back | Ghi kết quả về thanh ghi đích |
+| IF | Instruction Fetch | Fetch the instruction at the address pointed to by the PC |
+| ID | Instruction Decode / Register Read | Decode, identify source registers, and read operands |
+| EX | Execute / Address Calculation | Perform ALU operation, compute effective address, or evaluate branch condition |
+| MEM | Memory Access | Read or write data via the memory system |
+| WB | Write Back | Write the result back to the destination register |
 
-Giữa các giai đoạn có các thanh ghi pipeline giữ dữ liệu và tín hiệu điều khiển. Ví dụ, thanh ghi EX/MEM giữ kết quả ALU hoặc địa chỉ đã tính; thanh ghi MEM/WB giữ dữ liệu sẽ được ghi về thanh ghi đích.
+Between stages sit pipeline registers holding data and control signals. For example, the EX/MEM register holds the ALU result or computed address; the MEM/WB register holds the data to be written back to the destination register.
 
 ~~~mermaid
 flowchart LR
-    IF["IF<br/>Lấy chỉ thị"] --> ID["ID<br/>Giải mã / đọc thanh ghi"]
-    ID --> EX["EX<br/>ALU / địa chỉ"]
-    EX --> MEM["MEM<br/>Đọc / ghi dữ liệu"]
-    MEM --> WB["WB<br/>Ghi thanh ghi"]
+    IF["IF<br/>Instruction fetch"] --> ID["ID<br/>Decode / register read"]
+    ID --> EX["EX<br/>ALU / address"]
+    EX --> MEM["MEM<br/>Read / write data"]
+    MEM --> WB["WB<br/>Write register"]
     IF -.-> R1[("IF/ID")]
     ID -.-> R2[("ID/EX")]
     EX -.-> R3[("EX/MEM")]
     MEM -.-> R4[("MEM/WB")]
 ~~~
 
-Đây là mô hình giáo khoa để giải thích nguyên lý. CPU thực tế có thể có nhiều giai đoạn hơn, thực thi ngoài thứ tự, nhiều đơn vị thực thi hoặc các đường xử lý riêng. Vị trí chính xác của bộ so sánh nhánh, forwarding và điểm phát hiện hazard phụ thuộc kiến trúc.
+This is a textbook model for explaining principles. Real CPUs may have more stages, out-of-order execution, multiple execution units, or separate processing paths. The exact locations of branch comparators, forwarding paths, and hazard detection points depend on the architecture.
 
-### Lịch lý tưởng khi không có phụ thuộc
+### Ideal Schedule Without Dependencies
 
-Giả sử ba chỉ thị độc lập I1, I2 và I3 đi qua pipeline năm giai đoạn. Không có stall, mỗi giai đoạn mất một chu kỳ:
+Suppose three independent instructions I1, I2, and I3 go through a five-stage pipeline. Without stalls, each stage takes one cycle:
 
-| Chỉ thị / Chu kỳ | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+| Instruction / Cycle | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
 |---|---|---|---|---|---|---|---|
 | I1 | IF | ID | EX | MEM | WB |  |  |
 | I2 |  | IF | ID | EX | MEM | WB |  |
 | I3 |  |  | IF | ID | EX | MEM | WB |
 
-Sau khi pipeline đầy, pipeline đơn phát hành lý tưởng có thể hoàn tất một chỉ thị mỗi chu kỳ. Nếu có hazard, một số vị trí sẽ phải chờ hoặc chứa bubble; nhịp hoàn tất thực tế sẽ thấp hơn.
+Once the pipeline is full, an ideal single-issue pipeline can complete one instruction per cycle. If hazards occur, some slots must wait or hold bubbles; actual completion rate will be lower.
 
-## Phụ thuộc dữ liệu và data hazard
+## Data Dependencies and Data Hazards
 
-Một chỉ thị có thể đọc thanh ghi hoặc dữ liệu do chỉ thị trước tạo ra. Nếu chỉ thị tiêu thụ cần giá trị trước khi giá trị đó sẵn sàng, pipeline gặp **data hazard**.
+An instruction may read a register or data produced by an earlier instruction. If the consuming instruction needs the value before it is ready, the pipeline encounters a **data hazard**.
 
-Ví dụ:
+Example:
 
 ~~~asm
 ADD R1, R2, R3    ; R1 = R2 + R3
-SUB R4, R1, R5    ; đọc R1 do ADD vừa tạo
+SUB R4, R1, R5    ; reads R1 just produced by ADD
 ~~~
 
-SUB cần giá trị R1 mới. Trong pipeline năm giai đoạn, ADD tạo kết quả ALU ở cuối giai đoạn EX rồi ghi về tập thanh ghi ở giai đoạn WB. SUB đọc thanh ghi ở ID. Nếu chỉ đơn thuần đọc tập thanh ghi ở ID, SUB có thể đọc giá trị cũ trước khi ADD ghi giá trị mới.
+SUB needs the new value of R1. In a five-stage pipeline, ADD produces its ALU result at the end of EX and writes it back to the register file in WB. SUB reads registers in ID. If it simply read the register file in ID, SUB could read the old value before ADD writes the new one.
 
-### Ba loại phụ thuộc thường được nhắc đến
+### Three Frequently Mentioned Types of Dependencies
 
-| Loại | Tên đầy đủ | Ý nghĩa | Có phải phụ thuộc dữ liệu thật? |
+| Type | Full Name | Meaning | True data dependency? |
 |---|---|---|---|
-| RAW | Read After Write | Chỉ thị sau đọc một giá trị trước khi chỉ thị trước ghi giá trị mới | Có |
-| WAR | Write After Read | Chỉ thị sau ghi đè vị trí trước khi chỉ thị trước đọc giá trị cũ | Không, là phụ thuộc tên |
-| WAW | Write After Write | Hai chỉ thị ghi cùng vị trí và thứ tự ghi có thể làm sai kết quả cuối | Không, là phụ thuộc tên |
+| RAW | Read After Write | A later instruction reads a value before an earlier instruction writes the new value | Yes |
+| WAR | Write After Read | A later instruction overwrites a location before an earlier instruction reads the old value | No, it is a name dependency |
+| WAW | Write After Write | Two instructions write the same location, and write order could corrupt the final result | No, it is a name dependency |
 
-**RAW** là phụ thuộc dữ liệu thật: chỉ thị sau cần kết quả của chỉ thị trước. **WAR** và **WAW** thường được gọi là phụ thuộc tên (*name dependencies*), vì chúng phát sinh do nhiều chỉ thị dùng cùng tên thanh ghi hoặc vị trí lưu trữ.
+**RAW** is a true data dependency: the later instruction needs the earlier instruction's result. **WAR** and **WAW** are often called *name dependencies*, because they arise from multiple instructions reusing the same register name or storage location.
 
-Trong pipeline đơn giản phát hành theo thứ tự và đọc/ghi thanh ghi theo các giai đoạn cố định, WAR và WAW thường được tránh nhờ thứ tự thực thi. Trong CPU ngoài thứ tự, nhiều chỉ thị có thể hoàn tất nội bộ theo thứ tự khác; kỹ thuật **đổi tên thanh ghi (register renaming)** dùng các thanh ghi vật lý khác nhau để loại bỏ phụ thuộc tên WAR và WAW. RAW vẫn là phụ thuộc thật và cần được bảo đảm.
+In a simple pipeline that issues in order and reads/writes registers in fixed stages, WAR and WAW are generally avoided by execution order. In out-of-order CPUs, multiple instructions can finish internally in a different order; **register renaming** uses distinct physical registers to eliminate WAR and WAW name dependencies. RAW remains a true dependency and must be preserved.
 
-## Chuyển tiếp dữ liệu (forwarding / bypassing)
+## Data Forwarding (Forwarding / Bypassing)
 
-### Ý tưởng
+### Idea
 
-Thay vì chờ ADD ghi R1 vào tập thanh ghi ở WB rồi SUB mới đọc lại, CPU có thể lấy kết quả ADD từ một thanh ghi pipeline và đưa thẳng đến đầu vào ALU của SUB. Đường dữ liệu này gọi là **forwarding** hoặc **bypassing**.
+Instead of waiting for ADD to write R1 to the register file in WB and having SUB read it back, the CPU can take ADD's result from a pipeline register and send it directly to SUB's ALU input. This datapath is called **forwarding** or **bypassing**.
 
-Trong ví dụ ADD rồi SUB, kết quả ADD có sẵn sau EX. Ở chu kỳ kế tiếp, khi SUB cần toán hạng tại EX, mạch forwarding có thể chuyển kết quả từ thanh ghi EX/MEM đến đầu vào ALU của SUB.
+In the ADD-then-SUB example, ADD's result is available after EX. In the very next cycle, when SUB needs the operand at EX, forwarding circuitry can route the result from the EX/MEM register to SUB's ALU input.
 
 ~~~mermaid
 flowchart LR
-    A["ADD<br/>Tạo kết quả R1 ở EX"] --> X[("EX/MEM")]
-    X -->|"Forwarding"| M["MUX đầu vào ALU"]
-    RF[("Tập thanh ghi")] -->|"Giá trị đọc thông thường"| M
-    M --> B["SUB<br/>Dùng R1 ở EX"]
+    A["ADD<br/>Produces R1 in EX"] --> X[("EX/MEM")]
+    X -->|"Forwarding"| M["ALU input MUX"]
+    RF[("Register file")] -->|"Normal read value"| M
+    M --> B["SUB<br/>Uses R1 in EX"]
     A -.-> W[("MEM/WB")]
-    W -.->|"Ghi kết quả"| RF
+    W -.->|"Write result"| RF
 ~~~
 
-Forwarding giúp xử lý nhiều RAW hazard mà không phải dừng pipeline. Nó rút ngắn đường chờ của dữ liệu bằng cách chuyển giá trị từ nơi kết quả đang có đến nơi cần dùng.
+Forwarding resolves many RAW hazards without stalling the pipeline. It shortens the data wait path by routing the value from where the result already exists to where it is needed.
 
-### Các đường forwarding phổ biến
+### Common Forwarding Paths
 
-Trong pipeline năm giai đoạn, các đường thường gặp gồm:
+In a five-stage pipeline, common paths include:
 
-- **EX/MEM → EX:** chuyển kết quả của chỉ thị ngay trước từ thanh ghi EX/MEM đến đầu vào ALU của chỉ thị hiện tại.
-- **MEM/WB → EX:** chuyển kết quả đã đi xa hơn trong pipeline từ MEM/WB đến đầu vào ALU.
-- **Đến bộ so sánh nhánh:** chuyển toán hạng mới đến logic so sánh nếu nhánh cần dùng kết quả vừa được tạo.
-- **Đến dữ liệu store:** chuyển giá trị cần ghi vào bộ nhớ cho chỉ thị store, tùy cách pipeline bố trí đường dữ liệu.
+- **EX/MEM → EX:** forwards the result of the immediately preceding instruction from the EX/MEM register to the ALU input of the current instruction.
+- **MEM/WB → EX:** forwards a result that has traveled further down the pipeline from MEM/WB to the ALU input.
+- **To the branch comparator:** forwards a newly computed operand to comparison logic if a branch needs a freshly produced result.
+- **To store data:** forwards the value to be written to memory for a store instruction, depending on how the pipeline arranges its datapaths.
 
-Mạch điều khiển chọn đúng nguồn bằng các bộ chọn (*multiplexer – MUX*). Khi toán hạng trong ID/EX trùng với thanh ghi đích của chỉ thị đang ở EX/MEM hoặc MEM/WB và chỉ thị đó thực sự ghi thanh ghi, logic hazard có thể kích hoạt đường forwarding tương ứng.
+Control logic selects the right source using multiplexers (*MUX*). When an operand in ID/EX matches the destination register of an instruction currently in EX/MEM or MEM/WB and that instruction actually writes a register, hazard logic can activate the corresponding forwarding path.
 
-Nếu cả EX/MEM và MEM/WB đều có kết quả ghi cùng thanh ghi nguồn, thường phải ưu tiên kết quả mới hơn từ EX/MEM. Điều này bảo đảm chỉ thị tiêu thụ nhận phiên bản giá trị gần nhất theo thứ tự chương trình. Các chi tiết so khớp thanh ghi và tín hiệu điều khiển phụ thuộc ISA và thiết kế; một số ISA có thanh ghi zero cố định thì không cần forward giá trị ghi vào thanh ghi zero đó.
+If both EX/MEM and MEM/WB contain results writing to the same source register, priority is typically given to the newer result from EX/MEM. This guarantees the consuming instruction receives the most recent value version in program order. Specific register-matching details and control signals depend on the ISA and design; some ISAs have a hardwired zero register that does not need writes to that zero register forwarded.
 
-### Ví dụ: forwarding giải quyết RAW mà không stall
+### Example: Forwarding Resolves RAW Without Stalling
 
-Xét:
+Consider:
 
 ~~~asm
 ADD R1, R2, R3
@@ -122,79 +122,79 @@ SUB R4, R1, R5
 AND R6, R4, R7
 ~~~
 
-Trong lịch sau, forwarding cung cấp kết quả ADD cho SUB và kết quả SUB cho AND. Giả sử các chỉ thị đều có độ trễ EX một chu kỳ và không có hazard khác:
+In the schedule below, forwarding supplies ADD's result to SUB and SUB's result to AND. Assume all instructions have a one-cycle EX latency and there are no other hazards:
 
-| Chỉ thị / Chu kỳ | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+| Instruction / Cycle | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
 |---|---|---|---|---|---|---|---|
 | ADD | IF | ID | EX | MEM | WB |  |  |
 | SUB |  | IF | ID | EX | MEM | WB |  |
 | AND |  |  | IF | ID | EX | MEM | WB |
 
-Ở chu kỳ 4, SUB thực hiện EX và nhận R1 qua đường forwarding từ kết quả ADD. Ở chu kỳ 5, AND thực hiện EX và nhận R4 từ kết quả SUB. Pipeline vẫn tiến triển mỗi chu kỳ mà không cần bubble.
+In cycle 4, SUB executes EX and receives R1 via the forwarding path from ADD's result. In cycle 5, AND executes EX and receives R4 from SUB's result. The pipeline continues advancing every cycle with no bubbles needed.
 
-Forwarding không thay đổi thứ tự logic của chương trình và không bỏ qua việc tạo kết quả. Nó chỉ đưa kết quả đã sẵn sàng đến nơi cần dùng sớm hơn thời điểm ghi về tập thanh ghi.
+Forwarding does not alter the logical order of the program and does not skip producing results. It simply delivers an already-ready result to where it is needed earlier than the register-file write-back point.
 
-## Khi forwarding chưa đủ: load-use hazard
+## When Forwarding Is Not Enough: Load-Use Hazard
 
-### Vì sao lệnh load đặc biệt?
+### Why Are Load Instructions Special?
 
-Một chỉ thị ALU như ADD thường tạo kết quả ở cuối EX. Một chỉ thị LOAD phải tính địa chỉ trong EX rồi lấy dữ liệu ở MEM. Vì vậy, dữ liệu được tải thường chỉ sẵn sàng muộn hơn kết quả ALU.
+An ALU instruction like ADD usually produces its result at the end of EX. A LOAD instruction must compute the address in EX and then fetch data in MEM. Thus, loaded data is usually ready later than ALU results.
 
-Xét:
+Consider:
 
 ~~~asm
-LOAD R1, 0(R2)    ; đọc dữ liệu từ địa chỉ R2
-ADD  R3, R1, R4   ; dùng ngay R1 vừa tải
+LOAD R1, 0(R2)    ; read data from address R2
+ADD  R3, R1, R4   ; immediately uses loaded R1
 SUB  R5, R3, R6
 ~~~
 
-ADD cần R1 ở đầu vào EX. Nhưng LOAD chỉ nhận được dữ liệu sau khi hoàn tất MEM. Nếu LOAD ở MEM trong chu kỳ 4, ADD không thể sử dụng dữ liệu đó ở EX ngay trong cùng chu kỳ theo đường forwarding EX/MEM thông thường, vì EX/MEM lúc này chứa địa chỉ hoặc thông tin của LOAD chứ chưa chứa dữ liệu đã tải ở đầu chu kỳ cần thiết.
+ADD needs R1 at the EX input. However, LOAD only receives the data after completing MEM. If LOAD is in MEM during cycle 4, ADD cannot use that data in EX in that same cycle via the ordinary EX/MEM forwarding path, because EX/MEM at that moment holds LOAD's address or metadata rather than the loaded data at the start of the needed cycle.
 
-Đây là **load-use hazard**. CPU cần trì hoãn chỉ thị tiêu thụ ít nhất một chu kỳ trong pipeline năm giai đoạn đơn giản, sau đó có thể chuyển dữ liệu từ MEM/WB đến EX.
+This is a **load-use hazard**. The CPU must delay the consuming instruction by at least one cycle in a simple five-stage pipeline, after which it can forward the data from MEM/WB to EX.
 
-### Lịch có một chu kỳ stall
+### Schedule with One Stall Cycle
 
-| Chỉ thị / Chu kỳ | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| Instruction / Cycle | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
 |---|---|---|---|---|---|---|---|---|
 | LOAD | IF | ID | EX | MEM | WB |  |  |  |
-| ADD phụ thuộc |  | IF | ID | ID (stall) | EX | MEM | WB |  |
+| Dependent ADD |  | IF | ID | ID (stall) | EX | MEM | WB |  |
 | SUB |  |  | IF | IF (stall) | ID | EX | MEM | WB |
 
-Ở chu kỳ 4, LOAD đang truy cập bộ nhớ. ADD được giữ ở ID và không tiến lên EX; việc lấy chỉ thị phía sau cũng được giữ lại. Bộ điều khiển chèn một bubble vào vị trí EX. Sang chu kỳ 5, ADD có thể thực hiện EX và nhận dữ liệu LOAD qua đường forwarding từ MEM/WB.
+In cycle 4, LOAD is accessing memory. ADD is held in ID and prevented from advancing to EX; fetching of the following instruction is also held back. The control unit inserts a bubble into the EX position. In cycle 5, ADD can perform EX and receive LOAD's data via forwarding from MEM/WB.
 
 ~~~mermaid
 flowchart TD
-    A["LOAD tính địa chỉ ở EX"] --> B["LOAD đọc dữ liệu ở MEM"]
-    B --> C["Dữ liệu sẵn sàng"]
-    C --> D["Forward đến EX của ADD"]
-    E["ADD cần toán hạng R1"] --> F["Interlock giữ ADD một chu kỳ"]
+    A["LOAD computes address in EX"] --> B["LOAD reads data in MEM"]
+    B --> C["Data ready"]
+    C --> D["Forward to EX of ADD"]
+    E["ADD needs operand R1"] --> F["Interlock holds ADD for one cycle"]
     F --> D
 ~~~
 
-Số chu kỳ stall không phải hằng số cho mọi CPU. Nó phụ thuộc số giai đoạn, thời điểm dữ liệu load sẵn sàng, vị trí forwarding, độ trễ cache và thiết kế bộ nhớ. Cache miss có thể làm thao tác load kéo dài nhiều chu kỳ; CPU hiện đại có thể tiếp tục thực thi các chỉ thị độc lập khác trong lúc chờ.
+The number of stall cycles is not a universal constant across all CPUs. It depends on pipeline stage count, when load data becomes ready, forwarding points, cache latency, and memory design. A cache miss can make a load take many cycles; modern CPUs can continue executing other independent instructions while waiting.
 
-### Hazard detection unit và interlock
+### Hazard Detection Unit and Interlock
 
-**Hazard detection unit** là logic phát hiện tình huống mà chỉ thị phía sau chưa thể sử dụng toán hạng. Trong mô hình năm giai đoạn, logic có thể kiểm tra:
+The **hazard detection unit** is the logic that detects situations where a subsequent instruction cannot yet use an operand. In the five-stage model, this logic can check:
 
-- chỉ thị ở ID có cần một thanh ghi nguồn hay không;
-- chỉ thị LOAD ở EX có ghi vào đúng thanh ghi nguồn đó hay không;
-- dữ liệu LOAD có thể được forwarding đến giai đoạn tiêu thụ ở chu kỳ kế tiếp hay chưa.
+- whether the instruction in ID needs a source register;
+- whether the LOAD instruction in EX writes to that same source register;
+- whether the LOAD data can already be forwarded to the consuming stage in the next cycle.
 
-Khi phát hiện load-use hazard, bộ điều khiển có thể:
+When a load-use hazard is detected, the control unit can:
 
-1. giữ PC để không lấy chỉ thị mới;
-2. giữ thanh ghi IF/ID để chỉ thị đang giải mã không bị thay thế;
-3. chèn một bubble vào ID/EX bằng cách đặt các tín hiệu điều khiển của giai đoạn EX thành trạng thái không thực hiện thao tác ghi có tác động;
-4. tiếp tục kiểm tra ở chu kỳ kế tiếp.
+1. hold the PC so no new instruction is fetched;
+2. hold the IF/ID register so the instruction being decoded is not overwritten;
+3. insert a bubble into ID/EX by setting the EX-stage control signals to a state that performs no effective write operations;
+4. continue checking in the next cycle.
 
-Cơ chế tự động giữ pipeline để đợi điều kiện dữ liệu được gọi là **interlock**. Interlock bảo đảm chương trình chạy đúng mà không cần lập trình viên tự chèn lệnh chờ cho mọi phụ thuộc.
+A mechanism that automatically holds the pipeline to wait for data conditions is called an **interlock**. Interlocks ensure programs run correctly without requiring programmers to manually insert wait instructions for every dependency.
 
-### Compiler scheduling có thể giảm stall
+### Compiler Scheduling Can Reduce Stalls
 
-Trình biên dịch có thể sắp xếp lại các chỉ thị độc lập để lấp khoảng trống giữa LOAD và chỉ thị sử dụng dữ liệu, nếu việc sắp xếp không làm thay đổi ngữ nghĩa chương trình.
+The compiler can reorder independent instructions to fill the gap between a LOAD and the instruction using the data, provided the reordering does not change program semantics.
 
-Ví dụ ban đầu:
+Original example:
 
 ~~~asm
 LOAD R1, 0(R2)
@@ -202,7 +202,7 @@ ADD  R3, R1, R4
 MUL  R8, R9, R10
 ~~~
 
-Nếu MUL độc lập với LOAD và ADD, trình biên dịch có thể sắp xếp:
+If MUL is independent of LOAD and ADD, the compiler can schedule:
 
 ~~~asm
 LOAD R1, 0(R2)
@@ -210,31 +210,31 @@ MUL  R8, R9, R10
 ADD  R3, R1, R4
 ~~~
 
-Trong một pipeline phù hợp, chỉ thị MUL có thể sử dụng chu kỳ mà ADD phải chờ dữ liệu. Đây là **instruction scheduling**. Việc sắp xếp cần bảo toàn phụ thuộc dữ liệu, phụ thuộc bộ nhớ, ngoại lệ và thứ tự quan sát được của chương trình. Không thể tùy ý đổi vị trí các thao tác đọc/ghi có thể tương tác với nhau.
+In a suitable pipeline, the MUL instruction can use the cycle during which ADD would have waited for data. This is **instruction scheduling**. Scheduling must preserve data dependencies, memory dependencies, exceptions, and observable program order. Read/write operations that may interact cannot be arbitrarily swapped.
 
-## Stall, bubble và flush khác nhau thế nào?
+## How Do Stall, Bubble, and Flush Differ?
 
-Ba khái niệm thường đi cùng nhau nhưng có ý nghĩa khác nhau:
+These three concepts frequently appear together but have distinct meanings:
 
-- **Stall:** giữ một hoặc nhiều giai đoạn/đơn vị pipeline lại để chờ điều kiện cần thiết. Chỉ thị chưa được phép tiến lên.
-- **Bubble:** một vị trí trống trong pipeline, tương đương một chu kỳ mà một giai đoạn không thực hiện chỉ thị hữu ích. Bubble có thể được chèn do stall.
-- **Flush:** loại bỏ các chỉ thị đã được đưa vào pipeline nhưng không còn hợp lệ, thường vì dự đoán nhánh sai hoặc ngoại lệ làm thay đổi luồng thực thi.
+- **Stall:** holding one or more pipeline stages/units back to wait for a required condition. Instructions are not yet allowed to advance.
+- **Bubble:** an empty slot in the pipeline, equivalent to one cycle where a stage performs no useful instruction. A bubble can be inserted due to a stall.
+- **Flush:** discarding instructions already admitted into the pipeline that are no longer valid, typically because a mispredicted branch or an exception altered execution flow.
 
-Ví dụ load-use hazard thường cần stall front-end và chèn bubble ở EX. Dự đoán nhánh sai thường cần flush các chỉ thị trên đường sai, rồi nạp lại từ địa chỉ đúng.
+For example, a load-use hazard typically requires stalling the front-end and inserting a bubble at EX. A branch misprediction typically requires flushing wrong-path instructions, then refilling from the correct address.
 
-| Cơ chế | Mục đích | Điều xảy ra với chỉ thị |
+| Mechanism | Purpose | What Happens to Instructions |
 |---|---|---|
-| Stall | Chờ dữ liệu hoặc tài nguyên | Giữ chỉ thị tại chỗ, chưa tiến lên |
-| Bubble | Biểu diễn chu kỳ trống trong đường ống | Không có công việc hữu ích ở vị trí đó |
-| Flush | Loại bỏ công việc không còn hợp lệ | Hủy các chỉ thị sai luồng hoặc không được phép hoàn tất |
+| Stall | Wait for data or resources | Holds instruction in place, not yet advancing |
+| Bubble | Represents an idle cycle in the pipeline | No useful work at that position |
+| Flush | Discards work that is no longer valid | Cancels wrong-path or disallowed instructions |
 
-Stall và bubble không phải lỗi chương trình. Chúng là cách phần cứng bảo đảm kết quả chính xác khi pipeline chưa thể tiến triển theo lịch lý tưởng.
+Stalls and bubbles are not program bugs. They are how hardware guarantees correct results when the pipeline cannot progress on the ideal schedule.
 
-## Control hazard: khi CPU chưa biết chỉ thị tiếp theo
+## Control Hazards: When the CPU Does Not Know the Next Instruction
 
-### Nhánh làm thay đổi luồng thực thi
+### Branches Alter Execution Flow
 
-Một chỉ thị rẽ nhánh có thể thay đổi PC. Ví dụ:
+A branch instruction can change the PC. Example:
 
 ~~~asm
 CMP R1, R2
@@ -244,75 +244,75 @@ equal_label:
 SUB R4, R4, #1
 ~~~
 
-Nếu điều kiện bằng đúng, CPU chuyển đến equal_label. Nếu không, CPU tiếp tục chỉ thị tuần tự ngay sau BEQ. Trong lúc chưa biết kết quả, CPU không chắc địa chỉ của chỉ thị tiếp theo.
+If the equality condition holds, the CPU jumps to equal_label. If not, the CPU continues with the sequential instruction immediately after BEQ. While the outcome is unknown, the CPU is uncertain about the next instruction's address.
 
-Đây là **control hazard**. Nếu CPU đợi nhánh được giải quyết rồi mới lấy chỉ thị tiếp theo, các giai đoạn IF và có thể cả những giai đoạn khác sẽ bị nhàn rỗi. Với pipeline sâu, chi phí chờ có thể lớn. Vì vậy, CPU thường dự đoán hướng nhánh và/hoặc địa chỉ đích để tiếp tục lấy chỉ thị.
+This is a **control hazard**. If the CPU waits for the branch to resolve before fetching the next instruction, IF and possibly other stages will sit idle. In deep pipelines, the wait cost can be large. Therefore, CPUs typically predict branch direction and/or target address to keep fetching instructions.
 
-### Branch resolution và branch penalty
+### Branch Resolution and Branch Penalty
 
-**Branch resolution** là thời điểm CPU xác định nhánh có được lấy hay không và địa chỉ đích chính xác. Vị trí giải quyết nhánh phụ thuộc thiết kế:
+**Branch resolution** is the point when the CPU determines whether the branch is taken and its exact target address. Where branches resolve depends on the design:
 
-- giải quyết ở ID có thể giảm số chỉ thị sai luồng được lấy, nhưng cần đưa logic so sánh/địa chỉ vào giai đoạn sớm;
-- giải quyết ở EX thường có thêm thời gian cho phép so sánh và tính đích, nhưng có thể làm nhiều chỉ thị phía sau đã vào pipeline;
-- CPU hiện đại có thể dự đoán sớm và dùng nhiều cấu trúc chuyên dụng để giảm thời gian chờ.
+- resolving in ID can reduce the number of wrong-path instructions fetched, but requires placing comparison/address logic in an early stage;
+- resolving in EX usually provides more time for comparison and target calculation, but allows more trailing instructions into the pipeline;
+- modern CPUs can predict early and use dedicated structures to reduce wait time.
 
-**Branch penalty** là chi phí hiệu năng khi dự đoán sai hoặc phải chờ kết quả nhánh. CPU phải loại bỏ các chỉ thị trên đường sai, khôi phục luồng lấy chỉ thị đúng và nạp lại pipeline. Penalty phụ thuộc độ sâu pipeline, vị trí phát hiện sai, độ trễ lấy chỉ thị và kiến trúc front-end.
+**Branch penalty** is the performance cost when mispredicting or waiting on a branch outcome. The CPU must discard wrong-path instructions, restore the correct fetch stream, and refill the pipeline. The penalty depends on pipeline depth, where misprediction is detected, fetch latency, and front-end architecture.
 
-Ví dụ, trong một pipeline năm giai đoạn đơn giản giải quyết nhánh ở EX, nếu CPU tiếp tục lấy chỉ thị tuần tự mà không dự đoán, khi nhánh được xác định ở EX có thể đã có các chỉ thị trẻ hơn ở ID và IF. Nếu nhánh được lấy, các chỉ thị sai luồng đó phải bị flush. Số chu kỳ phạt cụ thể tùy cách xử lý nhánh và thời điểm cập nhật PC; không nên coi một con số cố định là đúng cho mọi CPU.
+For example, in a simple five-stage pipeline resolving branches in EX, if the CPU keeps fetching sequentially without prediction, by the time a branch is determined in EX there may already be younger instructions in ID and IF. If the branch is taken, those wrong-path instructions must be flushed. The exact number of penalty cycles depends on branch handling and when the PC is updated; no single fixed number should be treated as true for every CPU.
 
-## Dự đoán rẽ nhánh (branch prediction)
+## Branch Prediction
 
-### Dự đoán hướng và địa chỉ đích
+### Predicting Direction and Target Address
 
-Branch prediction cố gắng dự đoán trước:
+Branch prediction attempts to predict in advance:
 
-1. **Hướng nhánh (direction):** nhánh sẽ được lấy (*taken*) hay không lấy (*not taken*)?
-2. **Địa chỉ đích (target):** nếu taken, PC sẽ chuyển đến địa chỉ nào?
+1. **Direction:** will the branch be *taken* or *not taken*?
+2. **Target:** if taken, which address will the PC jump to?
 
-Dự đoán hướng đúng nhưng không có địa chỉ đích đúng vẫn có thể làm front-end chờ. Vì vậy, CPU thường kết hợp bộ dự đoán hướng với **Branch Target Buffer (BTB)** để lưu thông tin địa chỉ đích của các nhánh đã gặp.
+Predicting direction right without the right target address can still stall the front-end. Thus, CPUs commonly combine a direction predictor with a **Branch Target Buffer (BTB)** to store target addresses of previously encountered branches.
 
-Khi lấy một chỉ thị, front-end tra cứu PC trong cấu trúc dự đoán. Nếu nhận diện được nhánh và dự đoán taken, nó có thể lấy chỉ thị tại địa chỉ đích trước khi nhánh được thực thi. Nếu dự đoán not taken, nó tiếp tục lấy chỉ thị tuần tự.
+When fetching an instruction, the front-end looks up the PC in the prediction structures. If a branch is recognized and predicted taken, it can fetch the instruction at the target address before the branch executes. If predicted not taken, it continues fetching sequential instructions.
 
-### Dự đoán tĩnh (static prediction)
+### Static Prediction
 
-Dự đoán tĩnh dùng quy tắc cố định hoặc thông tin do trình biên dịch cung cấp, không cần cập nhật trạng thái dự đoán theo lịch sử chạy của nhánh.
+Static prediction uses fixed rules or compiler-supplied hints without updating prediction state from runtime branch history.
 
-Các chiến lược đơn giản:
+Simple strategies:
 
-- **Always not taken:** mặc định tiếp tục theo PC tuần tự. Dễ triển khai, có thể hiệu quả với nhánh ít được lấy.
-- **Always taken:** mặc định nhảy đến địa chỉ đích. Có thể hữu ích với nhánh vòng lặp thường được lấy.
-- **Backward taken, forward not taken (BTFNT):** dự đoán nhánh lùi (thường dùng làm cuối vòng lặp) là taken, nhánh tiến là not taken.
-- **Compiler hint/profile:** trình biên dịch dùng cấu trúc chương trình hoặc dữ liệu profile để cung cấp gợi ý hướng nhánh.
+- **Always not taken:** defaults to continuing with the sequential PC. Easy to implement, effective when branches are rarely taken.
+- **Always taken:** defaults to jumping to the target address. Useful for loop branches that are usually taken.
+- **Backward taken, forward not taken (BTFNT):** predicts backward branches (typically loop-closing branches) as taken, and forward branches as not taken.
+- **Compiler hint/profile:** the compiler uses program structure or profile data to provide branch direction hints.
 
-Dự đoán tĩnh đơn giản nhưng không thích ứng tốt với hành vi thay đổi theo dữ liệu hoặc giai đoạn chạy.
+Static prediction is simple but does not adapt well to behavior that changes with data or execution phases.
 
-### Dự đoán động (dynamic prediction)
+### Dynamic Prediction
 
-Dự đoán động ghi nhớ lịch sử của nhánh và cập nhật dự đoán sau khi biết kết quả thật. Một cấu trúc phổ biến là **Branch History Table (BHT)**, có thể dùng các bộ đếm bão hòa để dự đoán hướng nhánh.
+Dynamic prediction remembers a branch's history and updates predictions once the true outcome is known. A common structure is the **Branch History Table (BHT)**, which may use saturating counters to predict branch direction.
 
-#### Bộ dự đoán 1-bit
+#### 1-Bit Predictor
 
-Mỗi nhánh hoặc mục dự đoán lưu một bit ghi nhớ kết quả gần nhất:
+Each branch or predictor entry stores one bit recording the most recent outcome:
 
-- 1: lần trước nhánh taken, dự đoán taken;
-- 0: lần trước nhánh not taken, dự đoán not taken.
+- 1: last time the branch was taken, predict taken;
+- 0: last time the branch was not taken, predict not taken.
 
-Sau mỗi lần nhánh được giải quyết, bit được cập nhật bằng kết quả thật.
+After each branch resolves, the bit is updated with the actual outcome.
 
-Bộ dự đoán 1-bit đơn giản nhưng có thể dự đoán sai hai lần quanh ranh giới của vòng lặp. Ví dụ, một vòng lặp thường taken nhiều lần rồi not taken một lần khi thoát. Kết quả thoát có thể đổi bit sang not taken; khi vòng lặp chạy lại, lần taken đầu tiên có thể bị dự đoán sai.
+A 1-bit predictor is simple but can mispredict twice around loop boundaries. For instance, a loop is usually taken many times and not taken once upon exit. The exit outcome flips the bit to not taken; when the loop runs again, the first taken iteration can be mispredicted.
 
-#### Bộ dự đoán 2-bit saturating counter
+#### 2-Bit Saturating Counter Predictor
 
-Bộ dự đoán 2-bit dùng bốn trạng thái để tránh đổi dự đoán chỉ vì một kết quả bất thường:
+A 2-bit predictor uses four states to avoid flipping the prediction on a single anomalous outcome:
 
-| Trạng thái | Dự đoán |
+| State | Prediction |
 |---|---|
 | Strongly not taken (00) | Not taken |
 | Weakly not taken (01) | Not taken |
 | Weakly taken (10) | Taken |
 | Strongly taken (11) | Taken |
 
-Khi nhánh thực tế taken, bộ đếm tăng một mức nhưng không vượt 11. Khi nhánh thực tế not taken, bộ đếm giảm một mức nhưng không thấp hơn 00. Dự đoán đổi hướng khi bộ đếm đi qua ranh giới giữa hai nhóm trạng thái.
+When the branch is actually taken, the counter increments by one step without exceeding 11. When actually not taken, the counter decrements by one step without going below 00. The prediction switches direction when the counter crosses the boundary between the two state groups.
 
 ~~~mermaid
 stateDiagram-v2
@@ -331,96 +331,96 @@ stateDiagram-v2
     ST --> ST: taken
 ~~~
 
-Ví dụ, nếu bộ đếm đang ở Strongly Taken và một lần nhánh bất ngờ not taken, bộ đếm chỉ chuyển về Weakly Taken. Dự đoán tiếp theo vẫn là taken. Nhờ đó, một lần lệch nhịp không lập tức đảo dự đoán.
+For example, if the counter is at Strongly Taken and a branch is unexpectedly not taken once, the counter only moves back to Weakly Taken. The next prediction is still taken. Thus, a single deviation does not immediately invert the prediction.
 
-Bộ đếm 2-bit thường phù hợp với vòng lặp có nhiều lần taken và một lần not taken lúc thoát. Tuy nhiên, nó không dự đoán hoàn hảo mọi mẫu nhánh. Các mẫu luân phiên hoặc phụ thuộc vào lịch sử nhiều nhánh có thể cần bộ dự đoán phức tạp hơn.
+A 2-bit counter generally fits loops with many taken iterations and one not-taken exit. However, it does not predict every branch pattern perfectly. Alternating patterns or branches correlated with multiple prior branches may require more sophisticated predictors.
 
-### Lịch sử cục bộ và lịch sử toàn cục
+### Local History and Global History
 
-Các bộ dự đoán hiện đại có thể khai thác nhiều loại lịch sử:
+Modern predictors can exploit multiple kinds of history:
 
-- **Local history:** ghi nhớ chuỗi kết quả gần đây của một nhánh cụ thể. Hữu ích khi mỗi nhánh có mẫu riêng, chẳng hạn một nhánh lặp theo chu kỳ.
-- **Global history:** ghi nhớ kết quả của các nhánh gần đây trên toàn chương trình. Hữu ích khi kết quả một nhánh tương quan với các nhánh trước đó.
-- **Hybrid/tournament predictor:** kết hợp nhiều bộ dự đoán và chọn bộ dự đoán có khả năng phù hợp hơn với nhánh hiện tại.
+- **Local history:** records the recent outcome sequence of a specific branch. Useful when each branch has its own pattern, such as a periodic branch.
+- **Global history:** records the outcomes of recent branches across the whole program. Useful when one branch's outcome correlates with preceding branches.
+- **Hybrid/tournament predictor:** combines multiple predictors and selects whichever predictor is more likely to fit the current branch.
 
-Các cấu trúc thường được dùng cùng nhau gồm BHT, bảng lịch sử nhánh, BTB và bộ đệm địa chỉ trả về. Chúng có thể chia sẻ hoặc băm chỉ số từ PC và lịch sử; va chạm giữa các nhánh có thể làm giảm độ chính xác.
+Structures commonly used together include the BHT, branch history tables, BTB, and return address buffer. They may share or hash indices from the PC and history; aliasing/collisions between branches can reduce accuracy.
 
 ### Branch Target Buffer (BTB)
 
-BTB lưu thông tin về các nhánh đã gặp, thường gồm tag/địa chỉ nhận diện nhánh, địa chỉ đích và một phần trạng thái dự đoán. Khi PC hiện tại khớp mục trong BTB, front-end có thể lấy chỉ thị tại địa chỉ đích ngay.
+The BTB stores information about previously seen branches, typically including a tag/identifying branch address, target address, and partial prediction state. When the current PC matches an entry in the BTB, the front-end can fetch instructions at the target address immediately.
 
-BTB giúp giảm thời gian chờ tính địa chỉ nhánh. Nếu hướng dự đoán là not taken, CPU có thể tiếp tục theo địa chỉ tuần tự. Nếu hướng là taken và BTB có target phù hợp, CPU có thể chuyển PC đến target dự đoán.
+The BTB reduces waiting time to compute branch targets. If the predicted direction is not taken, the CPU can continue at the sequential address. If the direction is taken and the BTB has a matching target, the CPU can redirect the PC to the predicted target.
 
-BTB có dung lượng hữu hạn. Nếu một nhánh không có mục trong BTB, CPU có thể phải chờ giải mã/tính target hoặc dùng một cơ chế khác. Một target cũ hoặc mục bị thay thế cũng có thể gây dự đoán sai.
+The BTB has finite capacity. If a branch has no entry in the BTB, the CPU may have to wait for decode/target calculation or use another mechanism. A stale target or an evicted entry can also cause a misprediction.
 
 ### Return Address Stack (RAS)
 
-Lời gọi hàm thường có chỉ thị call và return. Địa chỉ quay về của return thường phụ thuộc vị trí sau call gần nhất chưa được return tương ứng. **Return Address Stack (RAS)** ghi nhớ các địa chỉ quay về dự kiến theo hành vi call/return lồng nhau.
+Function calls typically involve call and return instructions. A return's return address usually depends on the location after the most recent unmatched call. The **Return Address Stack (RAS)** records expected return addresses for nested call/return behavior.
 
-Khi front-end nhận diện call, nó đẩy địa chỉ sau call vào RAS; khi gặp return, nó dự đoán địa chỉ đích bằng phần tử trên đỉnh stack. RAS cải thiện dự đoán return, đặc biệt khi chương trình có nhiều lời gọi hàm lồng nhau. Đệ quy sâu, luồng điều khiển bất thường hoặc giới hạn dung lượng RAS có thể làm dự đoán kém chính xác.
+When the front-end recognizes a call, it pushes the address after the call onto the RAS; when encountering a return, it predicts the target address using the element on top of the stack. The RAS improves return prediction, especially when programs have deeply nested function calls. Deep recursion, unusual control flow, or RAS capacity limits can reduce prediction accuracy.
 
-## Thực thi suy đoán và xử lý dự đoán sai
+## Speculative Execution and Misprediction Handling
 
-### Speculative execution
+### Speculative Execution
 
-Khi dự đoán nhánh, CPU có thể tiếp tục lấy, giải mã và thực thi các chỉ thị trên đường dự đoán trước khi biết chắc nhánh sẽ đi theo hướng nào. Đây là **thực thi suy đoán (speculative execution)**.
+When predicting a branch, the CPU can continue fetching, decoding, and executing instructions along the predicted path before knowing for sure which way the branch will go. This is **speculative execution**.
 
-Mục tiêu là giữ các đơn vị thực thi bận rộn và che giấu độ trễ giải quyết nhánh. Nếu dự đoán đúng, công việc trên đường đó có thể tiếp tục đến khi hoàn tất. Nếu dự đoán sai, các chỉ thị sai luồng phải bị hủy trước khi tạo ra trạng thái kiến trúc không hợp lệ.
+The goal is to keep execution units busy and hide branch resolution latency. If the prediction is right, work on that path can proceed to completion. If the prediction is wrong, wrong-path instructions must be canceled before creating invalid architectural state.
 
-CPU hiện đại thường dùng cấu trúc như reorder buffer để giữ kết quả tạm thời. Chỉ thị được commit/retire theo quy tắc bảo toàn thứ tự kiến trúc; các kết quả trên đường dự đoán sai bị loại bỏ. Điều này cho phép phần cứng thực thi nội bộ linh hoạt mà chương trình vẫn quan sát được kết quả đúng theo ngữ nghĩa ISA.
+Modern CPUs typically use structures like a reorder buffer to hold temporary results. Instructions are committed/retired under rules that preserve architectural order; results on mispredicted paths are discarded. This allows flexible internal hardware execution while programs still observe results conforming to ISA semantics.
 
-Việc không commit kết quả sai luồng không đồng nghĩa mọi tác động vi kiến trúc đều bị xóa hoàn toàn. Cache, TLB hoặc bộ dự đoán có thể đã bị ảnh hưởng. Một số tấn công kênh kề khai thác dấu vết vi kiến trúc của thực thi suy đoán; vì vậy CPU và hệ điều hành có thể cần các biện pháp giảm thiểu riêng. Đây là chủ đề bảo mật liên quan đến speculation.
+Not committing wrong-path results does not mean all microarchitectural effects are completely erased. Caches, TLBs, or predictors may have been altered. Some side-channel attacks exploit microarchitectural traces of speculative execution; therefore, CPUs and operating systems may require dedicated mitigations. This is a security topic related to speculation.
 
-### Misprediction và flush pipeline
+### Misprediction and Pipeline Flush
 
-Khi kết quả nhánh thật khác dự đoán:
+When the actual branch outcome differs from the prediction:
 
-1. CPU xác định nhánh bị dự đoán sai và biết hướng/địa chỉ đích đúng.
-2. Các chỉ thị trẻ hơn trên đường sai bị đánh dấu không hợp lệ.
-3. Kết quả tạm thời của các chỉ thị đó không được commit vào trạng thái kiến trúc.
-4. Front-end cập nhật PC và bắt đầu lấy chỉ thị từ luồng đúng.
-5. Pipeline dần được lấp đầy lại.
+1. The CPU identifies that the branch was mispredicted and knows the correct direction/target address.
+2. Younger instructions on the wrong path are marked invalid.
+3. Temporary results of those instructions are not committed to architectural state.
+4. The front-end updates the PC and begins fetching instructions from the correct stream.
+5. The pipeline gradually refills.
 
-Quá trình loại bỏ các chỉ thị sai luồng gọi là **flush**. Nó làm mất công việc đã tiêu tốn tài nguyên nhưng không được dùng. Số chu kỳ bị mất là branch misprediction penalty.
+The process of discarding wrong-path instructions is called a **flush**. It wastes work that consumed resources without being used. The cycles lost constitute the branch misprediction penalty.
 
 ~~~mermaid
 flowchart TD
-    A["Gặp chỉ thị branch"] --> B["Predictor dự đoán hướng và target"]
-    B --> C["Lấy / thực thi suy đoán"]
-    C --> D{"Kết quả thật khớp dự đoán?"}
-    D -->|"Có"| E["Tiếp tục và commit theo thứ tự"]
-    D -->|"Không"| F["Flush chỉ thị sai luồng"]
-    F --> G["Khôi phục PC đúng"]
-    G --> H["Nạp lại pipeline"]
+    A["Encounter branch instruction"] --> B["Predictor predicts direction and target"]
+    B --> C["Fetch / execute speculatively"]
+    C --> D{"Actual outcome matches prediction?"}
+    D -->|"Yes"| E["Continue and commit in order"]
+    D -->|"No"| F["Flush wrong-path instructions"]
+    F --> G["Restore correct PC"]
+    G --> H["Refill pipeline"]
 ~~~
 
-### Ước lượng ảnh hưởng của nhánh dự đoán sai
+### Estimating the Impact of Branch Mispredictions
 
-Một mô hình gần đúng cho chi phí CPI do nhánh:
+An approximate model for the CPI cost from branches:
 
 \[
 CPI \approx CPI_{\text{base}} +
 f_{\text{branch}} \times p_{\text{mispredict}} \times P_{\text{penalty}}
 \]
 
-Trong đó:
+Where:
 
-- \(CPI_{\text{base}}\) là CPI cơ sở nếu không có phạt nhánh;
-- \(f_{\text{branch}}\) là tỷ lệ chỉ thị nhánh trong tổng số chỉ thị;
-- \(p_{\text{mispredict}}\) là tỷ lệ nhánh bị dự đoán sai;
-- \(P_{\text{penalty}}\) là số chu kỳ phạt trung bình cho mỗi lần dự đoán sai.
+- \(CPI_{\text{base}}\) is the base CPI without branch penalties;
+- \(f_{\text{branch}}\) is the fraction of branch instructions out of total instructions;
+- \(p_{\text{mispredict}}\) is the fraction of branches mispredicted;
+- \(P_{\text{penalty}}\) is the average penalty cycles per misprediction.
 
-Ví dụ, giả sử 20% chỉ thị là nhánh, predictor sai 5% số nhánh và mỗi lần sai mất 10 chu kỳ. Phần CPI tăng xấp xỉ:
+For example, suppose 20% of instructions are branches, the predictor mispredicts 5% of branches, and each miss costs 10 cycles. The CPI increase is approximately:
 
 \[
 0.20 \times 0.05 \times 10 = 0.10
 \]
 
-Nếu CPI cơ sở là 1, CPI ước lượng là 1.10 theo mô hình đơn giản. Đây chỉ là ước lượng: CPU thực tế có thể chồng lấp các stall, xử lý nhiều nhánh đồng thời, có nhiều loại penalty và các giới hạn khác.
+If base CPI is 1, estimated CPI is 1.10 under the simple model. This is only an estimate: real CPUs can overlap stalls, process multiple branches concurrently, and exhibit other penalty types and constraints.
 
-## Ví dụ tổng hợp: loop và branch prediction
+## Combined Example: Loops and Branch Prediction
 
-Xét vòng lặp:
+Consider the loop:
 
 ~~~c
 for (int i = 0; i < 100; i++) {
@@ -428,55 +428,54 @@ for (int i = 0; i < 100; i++) {
 }
 ~~~
 
-Ở mức mã máy, vòng lặp thường có một nhánh kiểm tra điều kiện lặp. Với cách biểu diễn dùng nhánh quay lại đầu vòng lặp, nhánh này được lấy ở mỗi vòng lặp còn tiếp tục và không được lấy ở lần kiểm tra cuối để thoát. Nếu trình biên dịch dùng nhánh điều kiện theo hướng ngược lại, taken/not taken sẽ đảo; điểm quan trọng là một hướng lặp lại nhiều lần, còn hướng kia xuất hiện khi thoát.
+At the machine-code level, the loop usually has a branch checking the loop condition. In a representation using a branch jumping back to the loop header, this branch is taken on every continuing iteration and not taken on the final check to exit. If the compiler uses a conditional branch in the opposite direction, taken/not taken flips; the key point is that one direction repeats many times, while the other occurs on exit.
 
-Một predictor đơn giản có thể học rằng nhánh thường taken. Với bộ đếm 2-bit, một lần thoát vòng lặp thường chỉ làm bộ đếm giảm một mức; khi vòng lặp chạy lại, predictor vẫn có thể dự đoán taken. Nếu số lần lặp thay đổi thường xuyên, lịch sử vẫn giúp dự đoán tốt hơn một quy tắc luôn not taken.
+A simple predictor can learn that the branch is usually taken. With a 2-bit counter, a single loop exit usually decrements the counter by only one step; when the loop runs again, the predictor can still predict taken. If iteration counts vary frequently, history still helps predict better than an always-not-taken rule.
 
-Trong thân vòng lặp, CPU cũng cần xử lý phụ thuộc dữ liệu. Nếu mỗi vòng lặp cần kết quả của vòng trước, forwarding có thể chuyển kết quả giữa các lần lặp; nếu có load-use hazard, interlock hoặc instruction scheduling có thể cần thêm chu kỳ. Branch prediction giải quyết luồng điều khiển, còn forwarding giải quyết việc cung cấp toán hạng. Hai cơ chế phối hợp nhưng xử lý hai nguyên nhân khác nhau.
+Inside the loop body, the CPU also needs to handle data dependencies. If each iteration needs the previous iteration's result, forwarding can pass results between iterations; if there is a load-use hazard, interlocks or instruction scheduling may require additional cycles. Branch prediction addresses control flow, whereas forwarding addresses operand delivery. The two mechanisms cooperate while handling two different causes.
 
-## Tác động đến hiệu năng và cách tối ưu
+## Performance Impact and Optimization Approaches
 
-### Vì sao pipeline sâu nhạy với nhánh?
+### Why Are Deep Pipelines Sensitive to Branches?
 
-Pipeline sâu có nhiều giai đoạn giữa lúc lấy nhánh và lúc xác định kết quả thật. Nếu dự đoán sai, nhiều chỉ thị có thể đã được lấy hoặc thực thi suy đoán và phải bị loại bỏ. Vì vậy, branch penalty có xu hướng tăng khi điểm giải quyết nhánh xa front-end, dù thiết kế thực tế có thể dùng nhiều kỹ thuật để giảm tác động.
+A deep pipeline has many stages between when a branch is fetched and when its true outcome is determined. If mispredicted, many instructions may have already been fetched or speculatively executed and must be discarded. Hence, branch penalties tend to increase when the branch resolution point is far from the front-end, though real designs employ many techniques to reduce the impact.
 
-### Vì sao forwarding có giới hạn?
+### Why Does Forwarding Have Limits?
 
-Forwarding chỉ giúp khi kết quả đã sẵn sàng trước thời điểm toán hạng cần được tiêu thụ. Nó không thể chuyển một giá trị chưa được tạo ra. LOAD cần thời gian lấy dữ liệu; phép chia hoặc phép toán nhiều chu kỳ có thể cần lâu hơn; cache miss có thể làm dữ liệu đến muộn. Trong các trường hợp đó, CPU phải stall, thực thi chỉ thị độc lập khác hoặc dùng cơ chế lập lịch ngoài thứ tự.
+Forwarding only helps when a result is ready before the operand must be consumed. It cannot forward a value that has not been produced yet. LOAD needs time to fetch data; division or multi-cycle operations may take longer; cache misses can make data arrive late. In such cases, the CPU must stall, execute other independent instructions, or use out-of-order scheduling.
 
-### Trình biên dịch có thể giúp gì?
+### How Can the Compiler Help?
 
-Trình biên dịch có thể:
+The compiler can:
 
-- sắp xếp các chỉ thị độc lập để giảm khoảng trống do load-use;
-- giữ các giá trị thường dùng trong thanh ghi;
-- giảm số nhánh khó dự đoán khi có cách viết tương đương và hiệu quả;
-- dùng thông tin profile để bố trí nhánh thường xảy ra thuận lợi hơn;
-- vector hóa hoặc mở rộng vòng lặp khi phần cứng và ngữ nghĩa cho phép.
+- schedule independent instructions to reduce load-use gaps;
+- keep frequently used values in registers;
+- reduce hard-to-predict branches when equivalent, efficient alternatives exist;
+- use profile information to lay out frequently taken paths more favorably;
+- vectorize or unroll loops when hardware and semantics permit.
 
-Tối ưu phải được đo trên workload thực tế. Viết mã ít nhánh hơn không tự động nhanh hơn: một phép toán chọn có thể làm tăng công việc, vectorization có thể thay đổi áp lực thanh ghi, còn sắp xếp lại thao tác bộ nhớ cần bảo toàn ngữ nghĩa.
+Optimizations must be measured on real workloads. Writing fewer branches does not automatically run faster: a conditional select operation might increase work, vectorization can alter register pressure, and reordering memory operations must preserve semantics.
 
-### Đo lường
+### Measurement
 
-Khi phân tích hiệu năng, có thể quan sát các bộ đếm phần cứng như số chỉ thị, số chu kỳ, branch instructions, branch misses, cache misses và stall cycles nếu CPU/OS cung cấp. Các công cụ như perf trên Linux hoặc bộ profiler của nhà cung cấp CPU có thể giúp xác định chương trình mất thời gian do nhánh sai, phụ thuộc dữ liệu hay bộ nhớ.
+When analyzing performance, one can observe hardware counters such as instruction count, cycles, branch instructions, branch misses, cache misses, and stall cycles if provided by the CPU/OS. Tools such as perf on Linux or CPU vendor profilers can help determine whether a program loses time to mispredicted branches, data dependencies, or memory.
 
-Cần đo trên cùng workload và điều kiện tương đương. Một tỷ lệ branch miss thấp chưa chắc đồng nghĩa chương trình nhanh nếu số nhánh rất lớn hoặc mỗi lần miss có penalty cao. Ngược lại, tỷ lệ miss cao ở một đoạn hiếm khi chạy có thể không ảnh hưởng đáng kể đến tổng thời gian.
+Measurements must use the same workload and comparable conditions. A low branch miss rate does not guarantee a fast program if branch count is very high or each miss carries a steep penalty. Conversely, a high miss rate in rarely executed code may have negligible impact on total runtime.
 
-## Những hiểu lầm thường gặp
+## Common Misconceptions
 
-- **“Forwarding làm kết quả được tạo sớm hơn.”** Forwarding chỉ chuyển kết quả đã sẵn sàng đến nơi tiêu thụ; nó không rút ngắn độ trễ tạo ra kết quả.
-- **“Có forwarding thì không còn data hazard.”** Load-use và các phép toán có độ trễ dài vẫn có thể cần stall.
-- **“Stall và bubble là một.”** Stall là hành động giữ pipeline; bubble là khoảng trống được đưa vào pipeline do chờ hoặc điều khiển.
-- **“Flush giống stall.”** Flush loại bỏ chỉ thị sai luồng; stall giữ chỉ thị hợp lệ lại để chờ.
-- **“Dự đoán nhánh luôn đúng.”** Predictor dựa trên mẫu lịch sử hoặc quy tắc; dữ liệu và hành vi thay đổi có thể làm dự đoán sai.
-- **“Dự đoán hướng đúng là đủ.”** CPU còn cần địa chỉ đích; BTB và RAS hỗ trợ cung cấp target sớm.
-- **“Dự đoán sai làm thay đổi kết quả chương trình.”** Chỉ thị sai luồng bị loại khỏi trạng thái kiến trúc; chúng làm mất tài nguyên và chu kỳ, nhưng không được commit như kết quả đúng.
-- **“CPU càng sâu thì luôn nhanh hơn.”** Pipeline sâu có thể tăng tần số nhưng làm tăng số giai đoạn, chi phí điều khiển và penalty khi nhánh sai.
-- **“Trình biên dịch có thể sắp xếp mọi chỉ thị tùy ý.”** Mọi thay đổi thứ tự phải bảo toàn phụ thuộc dữ liệu, phụ thuộc bộ nhớ, ngoại lệ và hành vi quan sát được.
+- **"Forwarding makes results get produced earlier."** Forwarding only transfers an already-ready result to where it is consumed; it does not shorten the latency of generating the result.
+- **"With forwarding, there are no data hazards."** Load-use and long-latency operations can still require stalls.
+- **"Stall and bubble are the same."** A stall is the action of holding the pipeline; a bubble is an empty slot introduced into the pipeline due to waiting or control.
+- **"Flush is the same as stall."** Flushing discards wrong-path instructions; stalling holds valid instructions to wait.
+- **"Branch prediction is always right."** Predictors rely on historical patterns or rules; changing data and behavior can cause mispredictions.
+- **"Predicting direction right is enough."** The CPU also needs the target address; BTB and RAS help supply targets early.
+- **"Misprediction changes program results."** Wrong-path instructions are removed from architectural state; they waste resources and cycles, but are not committed as valid results.
+- **"A deeper CPU is always faster."** A deep pipeline can raise clock frequency but increases stage count, control overhead, and misprediction penalties.
+- **"The compiler can reorder any instructions arbitrarily."** All reorderings must preserve data dependencies, memory dependencies, exceptions, and observable behavior.
 
-## Ghi nhớ
+## Takeaways
 
-Forwarding chuyển kết quả đã sẵn sàng từ các thanh ghi pipeline đến giai đoạn cần toán hạng, giúp xử lý nhiều RAW hazard mà không phải chờ ghi rồi đọc lại tập thanh ghi. Khi dữ liệu chưa sẵn sàng, như phụ thuộc ngay sau LOAD, hazard detection và interlock giữ chỉ thị lại, chèn bubble để bảo đảm kết quả chính xác.
+Forwarding transfers ready results from pipeline registers to the stage needing the operands, resolving many RAW hazards without waiting to write back and re-read the register file. When data is not yet ready, such as a dependency immediately after LOAD, hazard detection and interlocks hold the instruction and insert bubbles to ensure correct results.
 
-Nhánh rẽ tạo control hazard vì CPU chưa biết chắc địa chỉ chỉ thị tiếp theo. Branch prediction dự đoán hướng và target để front-end tiếp tục hoạt động; BHT có thể dùng bộ đếm 1-bit hoặc 2-bit, BTB lưu target và RAS dự đoán địa chỉ return. Nếu dự đoán sai, CPU flush các chỉ thị sai luồng, khôi phục PC đúng và chịu branch penalty. Hiểu cách forwarding, stall và branch prediction phối hợp giúp giải thích CPI, thông lượng và hiệu năng thực tế của pipeline.
-
+Branches create control hazards because the CPU does not yet know the next instruction address for certain. Branch prediction predicts direction and target so the front-end can keep working; a BHT can use 1-bit or 2-bit counters, a BTB stores targets, and an RAS predicts return addresses. If a prediction is wrong, the CPU flushes wrong-path instructions, restores the correct PC, and pays a branch penalty. Understanding how forwarding, stalls, and branch prediction coordinate helps explain CPI, throughput, and real pipeline performance.

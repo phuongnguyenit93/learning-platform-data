@@ -1,73 +1,73 @@
-# Luồng có cận dưới và bài toán tuần hoàn
+# Flows with Lower Bounds and the Circulation Problem
 
-**Luồng có cận dưới** (*flow with lower bounds*) mở rộng luồng mạng thông thường: thay vì chỉ yêu cầu lượng luồng trên mỗi cung không âm và không vượt quá sức chứa, ta còn bắt buộc phải vận chuyển **ít nhất một lượng tối thiểu** qua từng cung. **Bài toán luồng tuần hoàn khả thi** (*feasible circulation*) hỏi liệu có thể gán luồng cho **tất cả cung có hướng**, thỏa cận dưới, cận trên và **cân bằng luồng tại mọi đỉnh** hay không.
+**Flows with lower bounds** extend standard network flows: instead of requiring only that flow on each arc be nonnegative and at most capacity, we also mandate sending **at least a minimum amount** through each arc. The **feasible circulation** problem asks whether we can assign flow to **all directed arcs**, satisfying lower bounds, upper bounds, and **flow balance at every vertex**.
 
-Đây là công cụ quan trọng trong bài toán phân phối, lịch làm việc, vận tải, ràng buộc tối thiểu–tối đa, cân đối cung–cầu và bài toán luồng từ nguồn tới đích có những cung bắt buộc dùng ít nhất L đơn vị.
+This is an essential tool in distribution, scheduling, transportation, min–max constraints, supply–demand balancing, and s–t flow problems where certain arcs must carry at least L units.
 
-Ý tưởng giải chuẩn biến bài toán có cận dưới thành **một bài max flow thông thường** bằng cách:
+The standard solution transforms a lower-bounded problem into **an ordinary max-flow problem** as follows:
 
-1. Với mỗi cung \(u\to v\) có cận dưới L và cận trên U, đặt **luồng bù** \(x(u,v)=f(u,v)-L\), nên \(0\le x\le U-L\).
-2. Tính **độ mất cân bằng do phần luồng bắt buộc** tại mỗi đỉnh:
+1. For each arc \(u\to v\) with lower bound L and upper bound U, define **excess/residual flow** \(x(u,v)=f(u,v)-L\), so \(0\le x\le U-L\).
+2. Compute the **imbalance caused by the mandatory lower-bound flow** at each vertex:
    \[
    b(v)=\sum_{u\to v}L(u,v)-\sum_{v\to w}L(v,w).
    \]
-3. Thêm **siêu nguồn** SS, **siêu đích** TT và các cung điều chỉnh mất cân bằng.
-4. Chạy max flow SS→TT trên mạng phụ trợ; **tuần hoàn khả thi khi và chỉ khi mọi cung rời SS được bão hòa**.
-5. Phục hồi luồng gốc bằng \(f=L+x\), rồi kiểm tra các cận và phương trình bảo toàn.
+3. Add **super-source** SS, **super-sink** TT, and imbalance-correcting arcs.
+4. Run max flow SS→TT on the auxiliary network; a **circulation is feasible if and only if every arc leaving SS is saturated**.
+5. Recover the original flow via \(f=L+x\), then verify bounds and conservation equations.
 
-Bài này giải thích kỹ **chiều của các cung SS/TT**, chứng minh tính tương đương, ví dụ có cả nghiệm và vô nghiệm, mở rộng có **yêu cầu cân đối tại đỉnh**, cách quy về tuần hoàn cho **luồng s–t có cận dưới**, chứng chỉ vô nghiệm qua min-cut, độ phức tạp và chương trình **Java 17+ chạy độc lập** sử dụng Dinic.
+This lesson explains **the orientation of SS/TT arcs** carefully, proves equivalence, gives both feasible and infeasible examples, extends to **vertex supply/demand balances**, shows how to reduce **lower-bounded s–t flow** to circulation, discusses infeasibility certificates via min-cut, complexity, and a **standalone Java 17+ program** using Dinic.
 
-## 1. Bài toán chính xác: cận dưới, cận trên, bảo toàn
+## 1. Exact Problem: Lower Bounds, Upper Bounds, Conservation
 
-Cho mạng có hướng \(G=(V,E)\). Mỗi cung e=(u,v) có hai số nguyên:
+Given a directed network \(G=(V,E)\). Each arc e=(u,v) has two integers:
 
 \[
 0\le L_e\le U_e.
 \]
 
-**Luồng gốc** \(f_e\) phải thỏa:
+The **original flow** \(f_e\) must satisfy:
 
 \[
 \boxed{L_e\le f_e\le U_e.}
 \]
 
-Với **tuần hoàn thuần túy** (*circulation without external demands*), mọi đỉnh v thỏa **bảo toàn**:
+For a **pure circulation** (*circulation without external demands*), every vertex v satisfies **conservation**:
 
 \[
 \boxed{\sum_{u\to v} f(u,v)=\sum_{v\to w} f(v,w).}
 \]
 
-Vế trái là **tổng luồng vào**, vế phải là **tổng luồng ra**. Khác bài max flow s–t truyền thống, **không có hai đỉnh nguồn/đích được miễn điều kiện bảo toàn**: mọi đỉnh đều là nút trung chuyển về mặt phương trình.
+The left side is **total inflow**, and the right side is **total outflow**. Unlike traditional s–t max flow, **no two source/sink vertices are exempt from conservation**: every vertex acts as a balanced transit node in the equations.
 
-### Điều cần tìm là tính khả thi, chưa phải tối ưu
+### The Goal Is Feasibility, Not Optimization Yet
 
-Đề bài có thể chỉ hỏi **có tồn tại nghiệm không**; nếu có, xuất **một bộ luồng f hợp lệ**. Tối đa hóa tổng luồng, giảm chi phí, hay tối ưu tổng vận chuyển là **bài toán khác** cần thêm mục tiêu.
+A problem may ask only **whether a valid assignment exists**; if so, output **one valid flow vector f**. Maximizing total flow, minimizing cost, or optimizing total throughput are **separate problems** requiring an added objective.
 
-Trong bài toán tuần hoàn khả thi **không gắn chi phí**, ta không cần chọn nghiệm nhỏ nhất/lớn nhất theo bất kỳ thứ tự nào. Nhiều bộ luồng khác nhau có thể đều đúng. Thuật toán max flow phụ trợ trả một nghiệm phụ thuộc thứ tự cung và cách tìm đường tăng, nhưng **tính khả thi** không phụ thuộc thứ tự đó.
+In pure feasible circulation **without costs**, we need not pick a smallest or largest solution under any ordering. Many distinct flow assignments can all be valid. The auxiliary max-flow solver returns one assignment depending on arc ordering and path search, yet **feasibility** does not depend on that order.
 
-### Cận dưới khiến luồng toàn 0 có thể sai
+### Lower Bounds Can Make All-Zero Flow Invalid
 
-Với mạng chỉ có một cung:
+Consider a network with just one arc:
 
 ~~~text
 0 --[L=2,U=2]--> 1
 ~~~
 
-Bắt buộc `f(0,1)=2`. Khi đó đỉnh 0 có luồng ra 2 nhưng vào 0; đỉnh 1 có luồng vào 2 nhưng ra 0. Vì yêu cầu **tuần hoàn tại cả hai đỉnh**, **không có nghiệm**, dù cung hoàn toàn hợp lệ về giới hạn.
+This forces `f(0,1)=2`. Then vertex 0 has outflow 2 and inflow 0; vertex 1 has inflow 2 and outflow 0. Because **circulation requires balance at both vertices**, **no solution exists**, even though the arc's bounds are valid.
 
-Ngược lại, nếu thêm cung `1→0` có cận `[0,3]`, ta có thể chọn `f(0,1)=2`, `f(1,0)=2`; mọi đỉnh cân bằng và bài toán trở thành khả thi.
+Conversely, if we add arc `1→0` with bounds `[0,3]`, we can choose `f(0,1)=2`, `f(1,0)=2`; every vertex balances and the problem becomes feasible.
 
-**Luồng có cận dưới** không đồng nghĩa “đường đi ngắn nhất có trọng số âm”: các cận ở đây là **lượng tối thiểu và tối đa**, không phải độ dài hay chi phí của cung.
+**Flows with lower bounds** do not mean “shortest path with negative weights”: the bounds here are **minimum and maximum quantities**, not arc lengths or costs.
 
-## 2. Loại bỏ cận dưới bằng biến luồng bù
+## 2. Eliminating Lower Bounds with Offset Flow Variables
 
-Xét một cung \(u\to v\) có cận \([L,U]\). Đặt:
+Consider an arc \(u\to v\) with bounds \([L,U]\). Set:
 
 \[
 \boxed{x(u,v)=f(u,v)-L(u,v).}
 \]
 
-Khi đó:
+Then:
 
 \[
 L\le f\le U
@@ -75,162 +75,162 @@ L\le f\le U
 \boxed{0\le x\le U-L.}
 \]
 
-Như vậy ta có thể thay mỗi cung gốc bằng một cung **dung lượng dư ban đầu** \(U-L\). Từ đây thuật toán max flow thông thường có thể làm việc với x **không âm**.
+Thus we can replace each original arc with an arc of **initial residual capacity** \(U-L\). From here, ordinary max-flow algorithms can operate on nonnegative x.
 
-Nhưng một vấn đề mới xuất hiện: **mỗi đỉnh không nhất thiết cân bằng trên riêng luồng x**. Phần L bắt buộc đã tự tạo chênh lệch vào/ra; x phải bù đúng chênh lệch ấy.
+However, a new issue arises: **each vertex is no longer balanced with respect to x alone**. The mandatory L portion created inflow/outflow discrepancies; x must compensate for exactly those discrepancies.
 
-Đặt:
+Set:
 
 \[
-b(v)=\sum_{\text{cung vào }v} L_e-\sum_{\text{cung ra }v} L_e.
+b(v)=\sum_{\text{arcs entering }v} L_e-\sum_{\text{arcs leaving }v} L_e.
 \]
 
-Lấy phương trình tuần hoàn của f:
+Take the circulation equation for f:
 
 \[
-\sum_{\text{vào }v}(L+x)
+\sum_{\text{entering }v}(L+x)
 =
-\sum_{\text{ra }v}(L+x).
+\sum_{\text{leaving }v}(L+x).
 \]
 
-Chuyển vế, ta được:
+Rearranging terms gives:
 
 \[
-\sum_{\text{ra }v}x-\sum_{\text{vào }v}x
+\sum_{\text{leaving }v}x-\sum_{\text{entering }v}x
 =
-\sum_{\text{vào }v}L-\sum_{\text{ra }v}L
+\sum_{\text{entering }v}L-\sum_{\text{leaving }v}L
 =
 \boxed{b(v)}.
 \]
 
-**Công thức phải nhớ:**
+**Formula to remember:**
 
 \[
 \boxed{out_x(v)-in_x(v)=b(v).}
 \]
 
-### Diễn giải dấu
+### Sign Interpretation
 
-- **b(v) > 0**: phần L bắt buộc làm v **nhận vào nhiều hơn đi ra**. Phần x phải **đi ra thêm b(v)** để cân bằng.
-- **b(v) < 0**: phần L bắt buộc làm v **đi ra nhiều hơn nhận vào**. Phần x phải **đi vào thêm −b(v)**.
-- **b(v) = 0**: riêng phần L đã cân bằng tại v; phần x cần bảo toàn tại v.
+- **b(v) > 0**: mandatory L causes v to **receive more than it sends out**. Offset flow x must **send out b(v) more** to balance.
+- **b(v) < 0**: mandatory L causes v to **send out more than it receives**. Offset flow x must **receive −b(v) more**.
+- **b(v) = 0**: L alone already balances at v; x must conserve flow at v.
 
-Đây là nguồn gốc của hướng các cạnh từ siêu nguồn và tới siêu đích. Không nên học thuộc chiều cạnh mà không dẫn xuất phương trình, vì các tài liệu có thể dùng quy ước biến cân bằng **ngược dấu**.
+This is the origin of the edge orientations from super-source and to super-sink. Never memorize edge directions without deriving the equation, because other references may use the **opposite sign** convention for balance variables.
 
-### Tổng b luôn bằng 0
+### Sum of b Always Equals 0
 
-Mỗi cận dưới L được cộng đúng một lần vào b ở **đỉnh nhận** và trừ đúng một lần ở b tại **đỉnh gửi**. Vì vậy:
+Each lower bound L is added once to b at the **receiving vertex** and subtracted once from b at the **sending vertex**. Hence:
 
 \[
 \boxed{\sum_{v\in V}b(v)=0.}
 \]
 
-Điều này cũng đúng với **self-loop u→u**, vì L vừa đi vào vừa đi ra cùng một đỉnh và hai đóng góp triệt tiêu.
+This holds even for **self-loops u→u**, because L both enters and leaves the same vertex and the two terms cancel.
 
-Tổng b dương luôn bằng trị tuyệt đối của tổng b âm. Tuy nhiên **đẳng thức tổng không đủ bảo đảm khả thi**: còn cần các đường đi có đủ dung lượng dư để truyền luồng bù.
+The sum of positive b always equals the absolute sum of negative b. However, **sum equality alone does not guarantee feasibility**: paths with enough residual capacity must still exist to carry the compensating flow.
 
-## 3. Tạo mạng phụ trợ với SS và TT
+## 3. Building the Auxiliary Network with SS and TT
 
-Sau khi thay mọi dung lượng cung gốc thành \(U-L\), thêm hai đỉnh mới:
+After replacing every original arc capacity with \(U-L\), add two new vertices:
 
-- **SS**: siêu nguồn (*super source*).
-- **TT**: siêu đích (*super sink*).
+- **SS**: super-source.
+- **TT**: super-sink.
 
-Với từng đỉnh v trong mạng gốc:
+For each vertex v in the original network:
 
-- Nếu \(b(v)>0\), thêm cung **\(\boxed{SS\to v}\)** với sức chứa b(v).
-- Nếu \(b(v)<0\), thêm cung **\(\boxed{v\to TT}\)** với sức chứa −b(v).
-- Nếu b(v)=0, không thêm cung điều chỉnh cho v.
+- If \(b(v)>0\), add arc **\(\boxed{SS\to v}\)** with capacity b(v).
+- If \(b(v)<0\), add arc **\(\boxed{v\to TT}\)** with capacity −b(v).
+- If b(v)=0, add no adjusting arc for v.
 
-Đặt:
+Set:
 
 \[
 \boxed{B=\sum_{b(v)>0} b(v).}
 \]
 
-Chạy **max flow từ SS tới TT** trên mạng phụ trợ. Kết luận:
+Run **max flow from SS to TT** on the auxiliary network. Conclusion:
 
 \[
-\boxed{\text{Circulation khả thi}\iff\text{MaxFlow}(SS,TT)=B.}
+\boxed{\text{Circulation is feasible}\iff\text{MaxFlow}(SS,TT)=B.}
 \]
 
-Tương đương: **mọi cung rời SS phải được bão hòa**. Do \(\sum b=0\), tổng dung lượng cung vào TT cũng bằng B. Nếu toàn bộ B được gửi đi, các cung điều chỉnh ở cả hai phía đều được sử dụng hết.
+Equivalently: **every arc leaving SS must be saturated**. Since \(\sum b=0\), the total capacity entering TT also equals B. If all B units are pushed, adjusting arcs on both sides are completely saturated.
 
-### Vì sao b dương nối từ SS?
+### Why Does Positive b Connect from SS?
 
-Ở một đỉnh v có b(v)>0, ta cần:
+At a vertex v with b(v)>0, we need:
 
 \[
 out_x(v)-in_x(v)=b(v).
 \]
 
-Trong mạng phụ trợ, nếu ta đưa **b(v) đơn vị vào v từ SS**, bảo toàn luồng tổng tại v buộc:
+In the auxiliary network, injecting **b(v) units into v from SS** forces total conservation at v to satisfy:
 
 \[
 in_x(v)+b(v)=out_x(v).
 \]
 
-Suy ra đúng \(out_x-in_x=b(v)\).
+Rearranging yields exactly \(out_x-in_x=b(v)\).
 
-Tương tự, khi b(v)<0, thêm cạnh v→TT với luồng −b(v) để:
+Similarly, when b(v)<0, adding edge v→TT carrying −b(v) enforces:
 
 \[
 in_x(v)=out_x(v)+(-b(v)),
 \]
 
-tức \(out_x-in_x=b(v)\).
+i.e., \(out_x-in_x=b(v)\).
 
-Do đó quy tắc SS→v khi b dương và v→TT khi b âm là **kết quả của phương trình**, không phải một quy ước tùy ý.
+Therefore the rule `SS→v` for positive b and `v→TT` for negative b is a **direct consequence of the equation**, not an arbitrary convention.
 
-### Một bảng dấu ngắn gọn
+### Quick Sign Table
 
-| b(v) | Ý nghĩa của các cận dưới | Luồng bù cần thiết | Cung phụ trợ |
+| b(v) | Meaning of Lower Bounds | Needed Compensating Flow | Auxiliary Arc |
 |---:|---|---|---|
-| +3 | Đã vào dư 3 | Phải gửi bù ra ngoài 3 | SS→v, capacity 3 |
-| −2 | Đã ra dư 2 | Phải nhận bù vào 2 | v→TT, capacity 2 |
-| 0 | Phần bắt buộc cân bằng | out_x=in_x | Không thêm cung |
+| +3 | Excess inflow of 3 | Must send 3 more out | SS→v, capacity 3 |
+| −2 | Excess outflow of 2 | Must receive 2 more in | v→TT, capacity 2 |
+| 0 | Mandatory part balanced | out_x=in_x | No arc added |
 
-**Sai dấu là lỗi rất phổ biến.** Một số tài liệu đặt \(\Delta(v)=out_L-in_L=-b(v)\), khi ấy chiều SS/TT được mô tả bằng \(\Delta\) với điều kiện ngược. Không có mâu thuẫn nếu công thức nhất quán. Bài này luôn dùng **b=in_L−out_L**.
+**Sign errors are very common.** Some texts define \(\Delta(v)=out_L-in_L=-b(v)\), in which case SS/TT directions are stated in terms of \(\Delta\) with reversed conditions. There is no contradiction if the formula is consistent. This lesson always uses **`b=in_L−out_L`**.
 
-## 4. Chứng minh tính tương đương hai chiều
+## 4. Two-Way Equivalence Proof
 
-Cần chứng minh phương pháp trên không bỏ mất nghiệm và không tạo nghiệm giả.
+We must prove this method misses no valid solution and produces no invalid solution.
 
-### Chiều 1: nếu có tuần hoàn f hợp lệ thì gửi được B
+### Direction 1: If a Valid Circulation f Exists, We Can Push B
 
-Giả sử có một luồng f thỏa toàn bộ \([L,U]\) và cân bằng ở mọi đỉnh. Đặt \(x=f-L\). Khi ấy:
+Suppose f satisfies all \([L,U]\) and balances at every vertex. Set \(x=f-L\). Then:
 
 \[
 0\le x_e\le U_e-L_e.
 \]
 
-Với mỗi v, phương trình đã dẫn xuất cho:
+For every v, the derived equation gives:
 
 \[
 out_x(v)-in_x(v)=b(v).
 \]
 
-Ta đặt luồng trên các cung phụ trợ SS→v đúng b(v) khi b>0, và v→TT đúng −b(v) khi b<0. Khi đó **mọi đỉnh gốc đều cân bằng trong mạng phụ trợ**.
+Set flow on auxiliary arcs SS→v to b(v) when b>0, and v→TT to −b(v) when b<0. Then **every original vertex is balanced in the auxiliary network**.
 
-Tổng luồng rời SS bằng B. Vậy tồn tại một luồng SS→TT có giá trị B. Vì tổng sức chứa rời SS chỉ bằng B, max flow không thể lớn hơn B, nên **MaxFlow=B**.
+Total flow leaving SS equals B. Thus a feasible SS→TT flow of value B exists. Since total capacity leaving SS is only B, max flow cannot exceed B, so **MaxFlow=B**.
 
-### Chiều 2: nếu gửi được B thì có tuần hoàn f hợp lệ
+### Direction 2: If B Can Be Pushed, a Valid Circulation f Exists
 
-Giả sử max flow phụ trợ đạt B. Tất cả cung rời SS phải bão hòa, và vì tổng vào TT cũng B, tất cả cung điều chỉnh ở phía TT cũng bão hòa.
+Suppose auxiliary max flow reaches B. Every arc leaving SS must be saturated, and since total capacity entering TT is also B, every adjusting arc on the TT side is also saturated.
 
-Gọi x_e là luồng gửi trên cung gốc sau khi giảm sức chứa xuống \(U-L\). Mỗi x thỏa \(0\le x\le U-L\). Bảo toàn ở v trong mạng phụ trợ với các cung SS/TT đã bão hòa cho đúng:
+Let `x_e` be the flow sent on the original arc after reducing capacity to \(U-L\). Every x satisfies \(0\le x\le U-L\). Conservation at v in the auxiliary network with saturated SS/TT arcs yields exactly:
 
 \[
 out_x(v)-in_x(v)=b(v).
 \]
 
-Đặt \(f_e=L_e+x_e\), ta có:
+Set \(f_e=L_e+x_e\); we have:
 
 \[
 L_e\le f_e\le U_e
 \]
 
-và:
+and:
 
 \[
 in_f(v)-out_f(v)
@@ -240,21 +240,21 @@ b(v)+in_x(v)-out_x(v)
 b(v)-b(v)=0.
 \]
 
-Vậy f là một **tuần hoàn hợp lệ** của mạng gốc.
+Hence f is a **valid circulation** of the original network.
 
-Hai chiều chứng minh **điều kiện MaxFlow=B vừa cần vừa đủ**.
+Both directions prove **`MaxFlow=B` is both necessary and sufficient**.
 
-### Nếu B=0 thì sao?
+### What If B=0?
 
-Nếu tất cả b(v)=0, các cận dưới **đã cân bằng** tại mọi đỉnh. Chọn \(x_e=0\) cho mọi cung, tức \(f_e=L_e\), là một nghiệm tuần hoàn ngay lập tức.
+If all b(v)=0, the lower bounds are **already balanced** at every vertex. Choosing \(x_e=0\) on every arc, i.e. \(f_e=L_e\), is immediately a valid circulation.
 
-Mạng phụ trợ không cần gửi luồng nào; **MaxFlow=0=B**, nên kết quả phải là khả thi. Không được coi “max flow bằng 0” là thất bại một cách máy móc.
+The auxiliary network needs to send zero flow; **MaxFlow=0=B**, so the result must be feasible. Never blindly treat “max flow equals 0” as failure.
 
-## 5. Ví dụ khả thi: bốn đỉnh và bảy cung
+## 5. Feasible Example: Four Vertices and Seven Arcs
 
-Xét mạng có hướng với các đỉnh 0,1,2,3. Các cung được liệt kê **theo đúng thứ tự** để đối chiếu luồng phục hồi trong Java:
+Consider a directed network with vertices 0,1,2,3. Arcs are listed **in exact order** to cross-check recovered flows in Java:
 
-| STT | Cung | Cận dưới L | Cận trên U | Dung lượng dư U−L |
+| # | Arc | Lower bound L | Upper bound U | Residual capacity U−L |
 |---:|---|---:|---:|---:|
 | 1 | 0→1 | 3 | 5 | 2 |
 | 2 | 1→2 | 1 | 4 | 3 |
@@ -264,247 +264,247 @@ Xét mạng có hướng với các đỉnh 0,1,2,3. Các cung được liệt k
 | 6 | 0→2 | 0 | 2 | 2 |
 | 7 | 2→3 | 0 | 2 | 2 |
 
-Mạng có nhiều đường đi vòng về 0 nên có khả năng bù các luồng bắt buộc.
+The network has multiple return routes to 0, enabling compensation for mandatory flows.
 
-### Bước 1 — Chọn trước f=L
+### Step 1 — Pre-assign f=L
 
-Nếu tạm đặt f bằng cận dưới trên mọi cung:
+Temporarily setting f to the lower bound on all arcs:
 
 ~~~text
 f_lower = [3, 1, 1, 1, 1, 0, 0]
 ~~~
 
-Tại từng đỉnh:
+At each vertex:
 
-- Đỉnh 0: vào \(L(2,0)+L(3,0)=1+1=2\), ra \(L(0,1)+L(0,2)=3+0=3\). Vậy **b(0)=−1**.
-- Đỉnh 1: vào \(L(0,1)=3\), ra \(L(1,2)+L(1,3)=1+1=2\). Vậy **b(1)=+1**.
-- Đỉnh 2: vào \(L(1,2)+L(0,2)=1\), ra \(L(2,0)+L(2,3)=1\). Vậy **b(2)=0**.
-- Đỉnh 3: vào \(L(1,3)+L(2,3)=1\), ra \(L(3,0)=1\). Vậy **b(3)=0**.
+- Vertex 0: in \(L(2,0)+L(3,0)=1+1=2\), out \(L(0,1)+L(0,2)=3+0=3\). Thus **b(0)=−1**.
+- Vertex 1: in \(L(0,1)=3\), out \(L(1,2)+L(1,3)=1+1=2\). Thus **b(1)=+1**.
+- Vertex 2: in \(L(1,2)+L(0,2)=1\), out \(L(2,0)+L(2,3)=1\). Thus **b(2)=0**.
+- Vertex 3: in \(L(1,3)+L(2,3)=1\), out \(L(3,0)=1\). Thus **b(3)=0**.
 
-Tóm tắt:
+Summary:
 
 ~~~text
 b = [-1, +1, 0, 0]
 B = 1
 ~~~
 
-### Bước 2 — Dựng mạng phụ trợ
+### Step 2 — Build the Auxiliary Network
 
-Các cung gốc có dung lượng bằng cột U−L. Thêm:
+Original arcs get capacities from the U−L column. Add:
 
 ~~~text
 SS -> 1   capacity 1    // b(1)=+1
 0  -> TT  capacity 1    // b(0)=-1
 ~~~
 
-Muốn gửi một đơn vị từ SS tới TT, mạng phải tìm đường từ 1 tới 0 trên **các cung dư**. Một đường hợp lệ là:
+To send one unit from SS to TT, the network must find a path from 1 to 0 on **residual arcs**. One valid path is:
 
 ~~~text
 SS --1--> 1 --1--> 2 --1--> 0 --1--> TT
 ~~~
 
-Dung lượng dư của 1→2 là 3 và của 2→0 là 2, nên có thể truyền một đơn vị. Do đó **max flow phụ trợ đạt B=1**, tức có nghiệm tuần hoàn.
+Residual capacities are 3 on 1→2 and 2 on 2→0, so one unit can be pushed. Thus **auxiliary max flow reaches B=1**, proving a circulation exists.
 
-### Bước 3 — Phục hồi f=L+x
+### Step 3 — Recover f=L+x
 
-Chọn luồng bù \(x(1,2)=1\), \(x(2,0)=1\), các x khác bằng 0. Khi đó:
+Take compensating flow \(x(1,2)=1\), \(x(2,0)=1\), all other x equal to 0. Then:
 
 ~~~text
 f = [3, 2, 2, 1, 1, 0, 0]
 ~~~
 
-Kiểm tra tại từng đỉnh:
+Check at each vertex:
 
-| Đỉnh | Tổng f vào | Tổng f ra | Kết luận |
+| Vertex | Total f in | Total f out | Conclusion |
 |---:|---:|---:|---|
-| 0 | 2+1=3 | 3+0=3 | Cân bằng |
-| 1 | 3 | 2+1=3 | Cân bằng |
-| 2 | 2+0=2 | 2+0=2 | Cân bằng |
-| 3 | 1+0=1 | 1 | Cân bằng |
+| 0 | 2+1=3 | 3+0=3 | Balanced |
+| 1 | 3 | 2+1=3 | Balanced |
+| 2 | 2+0=2 | 2+0=2 | Balanced |
+| 3 | 1+0=1 | 1 | Balanced |
 
-Mọi f cũng nằm trong đoạn \([L,U]\) của cung tương ứng. Đây là một **chứng cứ nghiệm cụ thể**: không chỉ tuyên bố tồn tại mà còn chỉ ra lượng luồng trên từng cung.
+Every f also lies in \([L,U]\) of its arc. This is a **concrete solution certificate**: not merely claiming existence, but exhibiting flow on every arc.
 
-### Có thể có nghiệm khác không?
+### Can Other Solutions Exist?
 
-Có. Ta cũng có thể đưa x theo đường **1→3→0** nếu dung lượng dư cho phép. Khi ấy f trên các cung khác sẽ thay đổi nhưng mọi điều kiện vẫn đúng.
+Yes. We could also push x along **1→3→0** since residual capacity allows it. Then f on other arcs changes while all constraints remain satisfied.
 
-Vì không có hàm mục tiêu, **không cần cố chọn nghiệm này hay nghiệm kia**. Kết quả in trong Java phản ánh thứ tự duyệt cung của Dinic, và cả hai dạng đều là đáp án đúng nếu thỏa cận/bảo toàn.
+Because there is no cost objective, **there is no need to force one solution over another**. The Java output reflects Dinic's arc traversal order, and both forms are valid answers as long as bounds and conservation hold.
 
-## 6. Ví dụ vô nghiệm và cách nhận ra nhanh
+## 6. Infeasible Example and Quick Detection
 
-Xét mạng hai đỉnh:
+Consider a two-vertex network:
 
 ~~~text
 0 --[2,2]--> 1
 ~~~
 
-Ta có \(b=[-2,+2]\), tổng B=2. Cung gốc sau khi trừ cận dưới có dung lượng \(U-L=0\), và các cung phụ trợ là:
+We have \(b=[-2,+2]\), total B=2. The original arc after subtracting lower bound has capacity \(U-L=0\), and auxiliary arcs are:
 
 ~~~text
 SS -> 1  capacity 2
 0  -> TT capacity 2
 ~~~
 
-**Không có đường đi từ đỉnh 1 về đỉnh 0** trong mạng dư, nên SS không thể gửi luồng tới TT. Kết quả:
+**There is no path from vertex 1 back to vertex 0** in the residual network, so SS cannot send flow to TT. Result:
 
 \[
 \boxed{\text{MaxFlow}=0 < B=2}.
 \]
 
-Do đó **không có tuần hoàn khả thi**.
+Therefore **no feasible circulation exists**.
 
-Điểm dễ nhầm: mạng này có thể gửi **hai đơn vị luồng từ 0 tới 1** trong một bài **luồng s–t**, nhưng nó **không** là tuần hoàn. Bài tuần hoàn yêu cầu **bảo toàn ở cả đỉnh 0 và 1**, trong khi bài s–t cho phép nguồn có luồng ra ròng và đích có luồng vào ròng.
+Common confusion: this network can send **two units of flow from 0 to 1** in an **s–t flow** problem, yet it is **not** a circulation. Circulation requires **balance at both 0 and 1**, whereas s–t flow allows net outflow at the source and net inflow at the sink.
 
-### Chứng chỉ thất bại qua đường cắt
+### Failure Certificate via Cut
 
-Nếu max flow phụ trợ không đạt B, định lý **max-flow min-cut** cho một đường cắt phụ trợ có dung lượng nhỏ hơn B. Nó là chứng cứ không có đủ khả năng đưa luồng bù từ các đỉnh cần thoát b sang các đỉnh cần nhận b.
+If auxiliary max flow fails to reach B, the **max-flow min-cut** theorem gives an auxiliary cut of capacity strictly less than B. This certifies insufficient capacity to move compensating flow from vertices with excess outflow to vertices needing extra outflow.
 
-Một cách nhận biết bằng bất đẳng thức tập đỉnh: với \(X\subseteq V\), đặt:
+A set-inequality check: for \(X\subseteq V\), define:
 
-- \(L(\delta^-(X))\): tổng cận dưới của các cung **đi vào X từ ngoài X**.
-- \(U(\delta^+(X))\): tổng cận trên của các cung **đi ra X tới ngoài X**.
+- \(L(\delta^-(X))\): sum of lower bounds of arcs **entering X from outside X**.
+- \(U(\delta^+(X))\): sum of upper bounds of arcs **leaving X to outside X**.
 
-Trong tuần hoàn không có cung–cầu ngoài, để cân bằng X phải có:
+In a circulation without external supply/demand, balancing X requires:
 
 \[
 \boxed{L(\delta^-(X))\le U(\delta^+(X)).}
 \]
 
-Nếu lượng bắt buộc đi vào X đã vượt quá khả năng tối đa đi ra X, **không thể có nghiệm**, bất kể những cung nội bộ X được điều chỉnh thế nào.
+If the mandatory amount entering X already exceeds the maximum capacity leaving X, **no solution can exist**, no matter how internal arcs of X are adjusted.
 
-Ví dụ vô nghiệm với X={1}: cận dưới đi vào X bằng 2, còn cận trên đi ra X bằng 0, nên \(2\le0\) là sai. Đây là một chứng cứ vô nghiệm dễ hiểu không cần liệt kê mọi bộ luồng.
+In the infeasible example with X={1}: lower bound entering X is 2, while upper bound leaving X is 0, so \(2\le0\) fails. This is an intuitive infeasibility certificate without enumerating all flow vectors.
 
-Cũng cần kiểm tra chiều đối ngẫu (hoặc lấy tập bù của X). Hệ bất đẳng thức đường cắt cho mọi X là nền của định lý tồn tại **feasible circulation**.
+One must also check the opposite direction (or take the complement of X). This system of cut inequalities over all X underlies the **feasible circulation existence theorem**.
 
-## 7. Có cung–cầu ngoài ở các đỉnh: quy ước và công thức tổng quát
+## 7. External Vertex Supply/Demand: Conventions and General Formula
 
-Một biến thể phổ biến yêu cầu tại mỗi đỉnh v:
+A common variant requires at each vertex v:
 
 \[
 \boxed{in_f(v)-out_f(v)=d(v).}
 \]
 
-Trong bài học này:
+In this lesson:
 
-- **d(v)>0**: đỉnh **nhận ròng** d(v) đơn vị (*demand/sink of supply*).
-- **d(v)<0**: đỉnh **gửi ròng** −d(v) đơn vị (*supply/source of supply*).
-- **d(v)=0**: đỉnh trung chuyển, bảo toàn bình thường.
+- **d(v)>0**: vertex **net receives** d(v) units (*demand/sink of supply*).
+- **d(v)<0**: vertex **net sends** −d(v) units (*supply/source of supply*).
+- **d(v)=0**: transit vertex, normal flow conservation.
 
-Vì mỗi cung đóng góp một lần luồng vào và một lần luồng ra trên toàn mạng, **điều kiện bắt buộc** là:
+Because every arc contributes one inflow and one outflow across the network, a **mandatory precondition** is:
 
 \[
 \boxed{\sum_v d(v)=0.}
 \]
 
-Nếu tổng d khác 0 và không có nguồn/sink bên ngoài mô hình, **không có nghiệm**. Có thể báo đầu vào mâu thuẫn trước khi chạy max flow.
+If total d is nonzero with no external source/sink outside the model, **no solution exists**. Contradictory input can be rejected before running max flow.
 
-### Sửa phương trình cho luồng bù
+### Adjusting the Equation for Offset Flow
 
-Với f=L+x:
+With f=L+x:
 
 \[
 in_f(v)-out_f(v)=b(v)+in_x(v)-out_x(v)=d(v).
 \]
 
-Suy ra:
+Hence:
 
 \[
 \boxed{out_x(v)-in_x(v)=b(v)-d(v).}
 \]
 
-Đặt:
+Set:
 
 \[
 \boxed{a(v)=b(v)-d(v).}
 \]
 
-**Quy tắc phụ trợ tổng quát** giống hệt trường hợp tuần hoàn:
+The **general auxiliary rule** mirrors the pure circulation case:
 
-- Nếu **a(v)>0**: thêm **SS→v** với capacity a(v).
-- Nếu **a(v)<0**: thêm **v→TT** với capacity −a(v).
-- Nếu a(v)=0: không thêm cạnh.
-- Tổng cần bão hòa là \(\sum_{a(v)>0}a(v)\).
+- If **a(v)>0**: add **SS→v** with capacity a(v).
+- If **a(v)<0**: add **v→TT** with capacity −a(v).
+- If a(v)=0: add no arc.
+- Total required saturation is \(\sum_{a(v)>0}a(v)\).
 
-Khi tất cả d=0, ta có a=b và trở về thuật toán tuần hoàn thuần túy.
+When all d=0, we get a=b and recover the pure circulation algorithm.
 
-### Ví dụ mở rộng từ mạng 4 đỉnh
+### Extended Example on the 4-Vertex Network
 
-Giữ nguyên b=[−1,+1,0,0], nhưng yêu cầu:
+Keep b=[−1,+1,0,0], but require:
 
 ~~~text
 d = [+1, -1, 0, 0]
 ~~~
 
-Đỉnh 0 cần **nhận ròng 1**, đỉnh 1 cần **gửi ròng 1**. Khi đó:
+Vertex 0 must **net receive 1**, vertex 1 must **net send 1**. Then:
 
 ~~~text
 a = b - d = [-2, +2, 0, 0]
 B = 2
 ~~~
 
-Cần đẩy **hai đơn vị luồng bù** từ 1 tới 0. Đường dư 1→2→0 có sức chứa nhỏ nhất là 2, nên đạt được B=2 và có nghiệm:
+We need to push **two units of compensating flow** from 1 to 0. Residual path 1→2→0 has minimum capacity 2, so B=2 is achieved and yields a solution:
 
 ~~~text
 f = [3, 3, 3, 1, 1, 0, 0]
 ~~~
 
-Kiểm tra:
+Check:
 
-- Đỉnh 0: vào \(3+1=4\), ra \(3\), nên **in−out=+1**.
-- Đỉnh 1: vào \(3\), ra \(3+1=4\), nên **in−out=−1**.
-- Đỉnh 2 và 3 cân bằng.
+- Vertex 0: in \(3+1=4\), out \(3\), so **in−out=+1**.
+- Vertex 1: in \(3\), out \(3+1=4\), so **in−out=−1**.
+- Vertices 2 and 3 balance.
 
-**Đừng đảo nghĩa d khi đọc tài liệu khác.** Có tài liệu định nghĩa d dương là **supply** (out−in), trái với định nghĩa của bài này. Muốn áp dụng công thức phải xác định rõ **d là in−out hay out−in** trước.
+**Do not flip the meaning of d when reading other references.** Some texts define positive d as **supply** (out−in), opposite to this lesson. Always confirm whether **d is in−out or out−in** before applying formulas.
 
-## 8. Phục hồi luồng từ đồ thị dư
+## 8. Recovering Flow from the Residual Graph
 
-Trong một cài đặt max flow như Dinic, mỗi cung phụ trợ được biểu diễn bằng **cung thuận** với sức chứa còn lại và **cung ngược** lưu quyền hủy phần luồng đã gửi.
+In a max-flow implementation like Dinic, each auxiliary arc is represented by a **forward arc** with remaining capacity and a **reverse arc** storing the right to cancel pushed flow.
 
-Với cung gốc e có sức chứa dư ban đầu:
+For an original arc e with initial offset capacity:
 
 \[
 C_e=U_e-L_e,
 \]
 
-gọi \(\operatorname{remaining}_e\) là dung lượng còn lại trên **cung thuận gốc** sau max flow. Lượng luồng bù là:
+let \(\operatorname{remaining}_e\) be the capacity left on the **original forward arc** after max flow. The compensating flow is:
 
 \[
 \boxed{x_e=C_e-\operatorname{remaining}_e.}
 \]
 
-Luồng phục hồi:
+Recovered flow:
 
 \[
 \boxed{f_e=L_e+C_e-\operatorname{remaining}_e.}
 \]
 
-**Quan trọng:** phải lưu **tham chiếu đúng cung thuận của từng cung gốc**. Nếu mạng có **hai cung song song u→v**, không được cố truy vấn một ô `capacity[u][v]` rồi gán cùng một lưu lượng cho cả hai cung. Mỗi cung có **một vị trí riêng** trong adjacency list của mạng dư.
+**Important:** store a **handle referencing the exact forward arc of each original arc**. If the network has **two parallel arcs u→v**, never look up a matrix entry `capacity[u][v]` and assign the same flow to both arcs. Each arc has **its own slot** in the residual graph's adjacency list.
 
-### Cung phụ trợ không phải dữ liệu đầu ra
+### Auxiliary Arcs Are Not Output Data
 
-Cung SS→v, v→TT phục vụ **điều chỉnh cân bằng**, không phải một cung của mạng gốc. Khi xuất nghiệm, chỉ in **f trên đúng E cung gốc**, theo thứ tự đầu vào. Không thêm hai đỉnh SS/TT vào tập đỉnh mạng mà người dùng nhận được.
+Arcs SS→v and v→TT serve only for **balance adjustment**, not as original network arcs. When printing the solution, print **f on only the E original arcs** in input order. Do not include vertices SS/TT in the network vertices returned to the caller.
 
-### Nếu max flow không đạt B
+### What If Max Flow Fails to Reach B?
 
-Nếu phụ trợ không gửi đủ B, phần x đang có **không** thể bảo đảm ràng buộc gốc. **Không được xuất \(f=L+x\) như một nghiệm hợp lệ** trong trường hợp thất bại.
+If the auxiliary network fails to push B, the current x **cannot** satisfy the original constraints. **Never output \(f=L+x\) as a valid solution** in the failure case.
 
-Chương trình trong bài trả `feasible=false`, `flows=null`, kèm `required` và `pushed` để giải thích kiểm tra. Đó là kết luận **không có nghiệm**, không phải lỗi của Dinic.
+The program here returns `feasible=false`, `flows=null`, alongside `required` and `pushed` to explain the check. That means **no solution exists**, not a Dinic bug.
 
-## 9. Chương trình Java 17: tuần hoàn cận dưới bằng Dinic
+## 9. Java 17 Program: Lower-Bounded Circulation with Dinic
 
-Mã sau cài một bộ giải cho cả hai trường hợp:
+The code below implements a solver for both cases:
 
-- `circulation(n, arcs)`: tuần hoàn thuần túy, **d=0**.
-- `circulation(n, arcs, demand)`: yêu cầu **in−out=d[v]**, với \(\sum d=0\).
-- Có thể có **cạnh song song** hoặc **self-loop**.
-- Sức chứa và luồng dùng **`long`**, số học quan trọng dùng `Math.addExact`, `Math.subtractExact`, `Math.negateExact` để báo tràn thay vì trả lời sai.
-- Mỗi cung gốc được giữ qua **EdgeHandle** để phục hồi đúng luồng kể cả khi có nhiều cung cùng cặp đỉnh.
-- Mạng dư tự thêm cung ngược với sức chứa đầu 0; riêng self-loop cần tính **chỉ số cung ngược** cẩn thận vì cung thuận/ngược nằm trong **cùng một danh sách kề**.
-- Dinic dùng BFS xây level graph và DFS gửi blocking flow. **DFS gửi luồng là đệ quy**; với đồ thị đường dài rất lớn cần bản Dinic lặp/giới hạn call stack phù hợp.
-- Cài đặt kiểm tra 0≤L≤U, đầu mút hợp lệ, tổng nhu cầu d bằng 0 và định dạng mạng không có đỉnh ngoài miền.
-- **N=0 với E=0** được xem là tuần hoàn rỗng khả thi; mảng kết quả rỗng.
+- `circulation(n, arcs)`: pure circulation, **d=0**.
+- `circulation(n, arcs, demand)`: requires **in−out=d[v]**, with \(\sum d=0\).
+- Supports **parallel edges** and **self-loops**.
+- Capacities and flows use **`long`**, with critical arithmetic using `Math.addExact`, `Math.subtractExact`, and `Math.negateExact` to detect overflow rather than returning wrong answers.
+- Each original arc is tracked via **`EdgeHandle`** to recover flow accurately even with multiple arcs sharing endpoints.
+- The residual network automatically adds reverse arcs starting at 0; self-loops specifically adjust the **reverse arc index** carefully since forward and reverse arcs sit in **the same adjacency list**.
+- Dinic uses BFS for the level graph and DFS for blocking flow. **Flow-sending DFS is recursive**; for graphs with huge path lengths, use iterative Dinic or size the call stack appropriately.
+- Implementation validates 0≤L≤U, valid endpoints, zero demand sum, and no out-of-range vertices.
+- **N=0 with E=0** is treated as a feasible empty circulation; empty result arrays.
 
-Lưu tệp **LowerBoundCirculationDemo.java**:
+Save file **LowerBoundCirculationDemo.java**:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -831,14 +831,14 @@ public class LowerBoundCirculationDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng **JDK 17 trở lên**:
+Compile/run using **JDK 17 or newer**:
 
 ~~~bash
 javac LowerBoundCirculationDemo.java
 java LowerBoundCirculationDemo
 ~~~
 
-**Stdout kỳ vọng chính xác theo thứ tự cung và cách duyệt Dinic trên:**
+**Exact expected stdout for the arc order and Dinic traversal above:**
 
 ~~~text
 Feasible circulation: true
@@ -860,140 +860,140 @@ Empty network feasible: true
 Invalid bound rejected: invalid lower/upper bound
 ~~~
 
-### Đọc code theo phép biến đổi toán học
+### Reading the Code Against the Mathematical Transformation
 
-**Lưu từng cung riêng.** `BoundEdge` biểu diễn một cung có hướng và hai cận. `EdgeHandle` lưu vị trí của **cung thuận** trong mạng dư. Điều này đặc biệt quan trọng với cung song song cùng cặp đỉnh và self-loop.
+**Storing each arc separately.** `BoundEdge` represents a directed arc with two bounds. `EdgeHandle` records the position of the **forward arc** in the residual network. This is especially important for parallel arcs sharing endpoints and self-loops.
 
-**Mạng dư dùng sức chứa U−L.** Cung thuận có `remaining=U-L`, cung ngược đầu 0. Sau khi max flow hoàn tất, `used=(U-L)-remaining`; từ đó phục hồi `f=L+used`.
+**Residual network uses capacity U−L.** Forward arc has `remaining=U-L`, reverse arc starts at 0. After max flow finishes, `used=(U-L)-remaining`; from there recover `f=L+used`.
 
-**Bảng cân bằng b.** Khi duyệt cung u→v cận dưới L, mã **trừ L khỏi b[u]**, **cộng L vào b[v]**. Vì vậy b chính xác là `sumLowerIn-sumLowerOut`, không bị đảo dấu.
+**Balance table b.** When scanning arc u→v with lower bound L, the code **subtracts L from b[u]** and **adds L to b[v]**. Thus b is exact `sumLowerIn-sumLowerOut`, with no sign inversion.
 
-**Nhu cầu ngoài d.** Mã đặt `a=b-demand`. Đỉnh a dương nhận cung SS→v; a âm phát cung v→TT. Khi d=0, a=b.
+**External demand d.** The code sets `a=b-demand`. Vertices with positive a receive `SS→v`; negative a send `v→TT`. When d=0, a=b.
 
-**Điều kiện khả thi.** `pushed==required` là điều kiện đủ và cần; kết quả thất bại trả **không có vector f**, không phát tán nghiệm tạm thời.
+**Feasibility condition.** `pushed==required` is both necessary and sufficient; failure returns **no vector f**, never leaking partial flows.
 
-**Cộng số exact.** Tính tổng dung lượng, cận dưới và khôi phục kết quả bằng toán tử có kiểm tra. Nếu dữ liệu đòi số học lớn hơn long, chương trình **không âm thầm cho kết quả tràn**; cần chuyển sang kiểu lớn hơn hoặc áp giới hạn đầu vào phù hợp.
+**Exact integer arithmetic.** Capacity totals, lower bounds, and recovered flows use overflow-checked operators. If data requires integers wider than `long`, the program **never silently returns an overflowed answer**; switch to a wider numeric type or enforce suitable input bounds.
 
-**Self-loop.** Mạng gốc có thể có cung u→u. Nó vừa vào vừa ra u nên không ảnh hưởng b. Trong mạng dư, cung thuận và cung ngược của self-loop nằm **cùng adjacency list**; `addEdge` điều chỉnh `reverseIndex` để hai cung trỏ đúng tới nhau. Bỏ qua chi tiết này dễ làm sai mạng dư ở trường hợp biên.
+**Self-loops.** Original network may contain arc u→u. It both enters and leaves u, so it does not affect b. In the residual network, the forward and reverse arcs of a self-loop sit in **the same adjacency list**; `addEdge` adjusts `reverseIndex` so both arcs point accurately to each other. Missing this detail easily corrupts the residual graph in edge cases.
 
-**Kiểm tra nghiệm.** `netInMinusOut` hoàn toàn không dùng SS/TT hay b; nó tính lại tổng vào–ra trên các cung gốc, đồng thời kiểm tra `L<=f<=U`. Khi d=0, mảng phải toàn 0; khi có demand, mảng phải bằng d.
+**Solution verification.** `netInMinusOut` uses neither SS/TT nor b; it recomputes inflow minus outflow on original arcs while verifying `L<=f<=U`. When d=0, the array must be all zeros; with demand, it must equal d.
 
-## 10. Dinic trên mạng phụ trợ: tính đúng và hạn chế
+## 10. Dinic on the Auxiliary Network: Correctness and Limitations
 
-Mạng phụ trợ có \(N+2\) đỉnh và tối đa \(E+N\) cung thuận mới, ngoài các cung ngược trong biểu diễn residual. Từng cung gốc được biến đổi thành sức chứa không âm U−L, nên có thể dùng **bất kỳ thuật toán max flow đúng** (Dinic, Edmonds–Karp, Push–Relabel, ...).
+The auxiliary network has \(N+2\) vertices and at most \(E+N\) new forward arcs, in addition to reverse arcs in the residual representation. Each original arc is converted to nonnegative capacity U−L, so **any correct max-flow algorithm** (Dinic, Edmonds–Karp, Push–Relabel, etc.) can be used.
 
-Mã minh họa dùng Dinic:
+The sample code uses Dinic:
 
-1. **BFS** xây mức `level[v]` trên các cung dư có `remaining>0`.
-2. **DFS** chỉ đi tới đỉnh có level lớn hơn đúng 1, để gửi luồng trong mạng mức.
-3. Khi hết đường tăng trong mạng mức, BFS mới.
-4. Dừng khi TT không còn tới được từ SS trong mạng dư.
+1. **BFS** builds `level[v]` over residual arcs with `remaining>0`.
+2. **DFS** advances only to vertices with level larger by 1 to push flow in the level graph.
+3. When no augmenting path remains in the level graph, rerun BFS.
+4. Stop when TT is no longer reachable from SS in the residual network.
 
-Giá trị `maxFlow` là lượng đã gửi từ SS tới TT. Nếu bằng B, khôi phục nghiệm tuần hoàn; nếu nhỏ hơn B, vô nghiệm theo chứng minh phần 4.
+`maxFlow` is the amount sent from SS to TT. If equal to B, recover the circulation solution; if less than B, infeasible by the proof in Section 4.
 
-### Vì sao reverse edge quan trọng?
+### Why Are Reverse Edges Important?
 
-Một đường tăng trong giai đoạn đầu có thể dùng cung mà về sau cần **giảm lại lượng đã gửi** để tạo đường tăng khác. Cung ngược cho phép hủy một phần luồng đã đưa đi, bảo đảm thuật toán không “kẹt” vì quyết định đường tăng ban đầu.
+An augmenting path in an early stage might use an arc whose pushed amount later needs to be **reduced** to open up another augmenting path. Reverse edges allow canceling part of pushed flow, ensuring the algorithm never gets “stuck” due to an early path choice.
 
-Đối với cung gốc có cận dưới, **quyền giảm** trên phần x đã gửi tương ứng với dung lượng **x**, không phải toàn bộ f. Ta không được dùng cung ngược để giảm f xuống **dưới L**. Việc giải trên x trong \([0,U-L]\) tự bảo đảm giới hạn này.
+For an original arc with a lower bound, the **right to reduce** on the offset part x corresponds to capacity **x**, not all of f. We must never use a reverse edge to reduce f **below L**. Solving over x in \([0,U-L]\) enforces this bound automatically.
 
-### Độ phức tạp
+### Complexity
 
-Gọi \(V'=N+2\) và \(E'=E+O(N)\) là số **cung thuận** của mạng phụ trợ (chưa kể các cung ngược trong residual).
+Let \(V'=N+2\) and \(E'=E+O(N)\) be the number of **forward** arcs in the auxiliary network (excluding reverse residual arcs).
 
-- Tính b và dựng mạng phụ trợ: **O(N+E)**.
-- Dinic có cận tổng quát **O(V'^2 E')** trên mạng sức chứa tổng quát.
-- Phục hồi E giá trị f: **O(E)**.
+- Computing b and building the auxiliary network: **O(N+E)**.
+- Dinic has general bound **O(V'^2 E')** on general-capacity networks.
+- Recovering E values of f: **O(E)**.
 
-Vì vậy cận xấu nhất thông dụng của pipeline:
+Hence the standard worst-case bound for the pipeline is:
 
 \[
 \boxed{O((N+2)^2(E+N))}
 \]
 
-theo Dinic tổng quát, và bộ nhớ đồ thị dư, level, current-edge và danh sách kết quả **O(N+E)**. Một số loại mạng/capacity có cận tốt hơn, nhưng không nên tự tuyên bố O(E√V) trong mọi trường hợp khi không có giả thiết đặc biệt.
+by general Dinic, with residual graph, level, current-edge, and result arrays using **O(N+E)** memory. Some network/capacity classes have tighter bounds, though O(E√V) should not be claimed universally without special assumptions.
 
-**DFS đệ quy của Dinic** có thể sâu tới O(N), nên trên JVM cần cân nhắc stack. Java có thể ném `StackOverflowError` cho mạng rất dài dù độ phức tạp lý thuyết đúng; phiên bản Dinic lặp hoặc kỹ thuật max flow khác phù hợp sẽ an toàn hơn ở quy mô cực lớn.
+**Dinic's recursive DFS** can reach depth O(N), so JVM stack size must be considered. Java can throw `StackOverflowError` on very long networks even though theoretical complexity holds; iterative Dinic or another suitable max-flow technique is safer at extreme scales.
 
-**Số học:** B và giá trị luồng có thể vượt phạm vi 64-bit nếu mạng quá lớn hoặc có nhiều cung dung lượng gần `Long.MAX_VALUE`; mã ném lỗi nếu tràn. Không dùng sentinel “INF” không được chứng minh cho tổng capacity.
+**Arithmetic:** B and flow values can exceed 64-bit range if the network is huge or has many arcs near `Long.MAX_VALUE`; the code throws on overflow. Never use an unproven “INF” sentinel for capacity totals.
 
-## 11. Luồng từ s tới t có cận dưới: thêm cạnh ngược t→s
+## 11. s–t Flow with Lower Bounds: Adding a Return Arc t→s
 
-Bài toán luồng s–t với cận dưới khác tuần hoàn thuần túy:
+The s–t flow problem with lower bounds differs from pure circulation:
 
-- Có hai đỉnh đặc biệt s,t.
-- Các đỉnh khác phải bảo toàn luồng.
-- Giá trị luồng thường định nghĩa:
+- Two special vertices s,t exist.
+- All other vertices must conserve flow.
+- Flow value is typically defined as:
   \[
   F=out_f(s)-in_f(s)=in_f(t)-out_f(t).
   \]
-- Mọi cung gốc vẫn thỏa \(L_e\le f_e\le U_e\).
+- Every original arc still satisfies \(L_e\le f_e\le U_e\).
 
-Muốn dùng phép giảm về **feasible circulation**, ta có thể thêm một **cung nhân tạo**:
+To reduce to **feasible circulation**, add a **synthetic arc**:
 
 \[
 \boxed{t\to s,\quad [0,M]},
 \]
 
-với M là một **giới hạn trên hữu hạn đủ lớn** của giá trị F không âm cần xét. Khi tìm một tuần hoàn trên mạng mở rộng, luồng chạy trên cung t→s đóng vai trò **hoàn trả** đúng F để cân bằng s và t.
+where M is a **sufficiently large finite upper bound** on the nonnegative value F considered. When finding a circulation on the extended network, the flow along t→s **returns** exact F to balance s and t.
 
-### Vì sao cách này đúng?
+### Why Does This Work?
 
-Tại s, trước khi thêm cạnh nhân tạo, luồng gốc có **out−in=F**. Cạnh t→s đưa F vào s, nên sau khi thêm:
+At s, before adding the synthetic edge, original flow has **out−in=F**. Edge t→s brings F into s, so after adding it:
 
 \[
-in_{\text{mở rộng}}(s)=out_{\text{mở rộng}}(s).
+in_{\text{extended}}(s)=out_{\text{extended}}(s).
 \]
 
-Tại t, luồng gốc có **in−out=F**. Cạnh nhân tạo lấy F đơn vị ra t, nên t cũng cân bằng. Các đỉnh khác vốn đã bảo toàn.
+At t, original flow has **in−out=F**. The synthetic edge takes F units out of t, so t also balances. All other vertices already conserve flow.
 
-Chiều ngược cũng đúng: từ một tuần hoàn trên mạng có t→s, bỏ cạnh nhân tạo ta có một luồng s–t gốc với giá trị **F bằng luồng trên t→s**, không âm vì cận dưới của cung nhân tạo bằng 0.
+The converse also holds: from a circulation on the network with t→s, removing the synthetic edge yields an original s–t flow with value **F equal to the flow on t→s**, nonnegative since the synthetic arc's lower bound is 0.
 
-**Giới hạn của phép giảm này:** nó chỉ cho nghiệm s–t với **F≥0**. Nếu mô hình cho phép/quan tâm giá trị F âm (thực chất luồng ngược từ t về s), phải xử lý riêng hoặc biến đổi lại bài toán.
+**Limitation of this reduction:** it only finds s–t solutions with **F≥0**. If a model allows or cares about negative F (net reverse flow from t to s), handle it separately or reformulate.
 
-### Chọn M thế nào?
+### How to Choose M?
 
-Không nên dùng bừa `Long.MAX_VALUE` rồi cộng tổng capacity không kiểm tra overflow. Với cận gốc không âm, mọi giá trị s–t không âm đều thỏa:
+Never blindly set `Long.MAX_VALUE` and sum capacities without checking overflow. With nonnegative original bounds, every nonnegative s–t value satisfies:
 
 \[
 F\le \sum_{e:\,from(e)=s} U_e,
 \]
 
-vì \(F=out(s)-in(s)\le out(s)\). Do đó có thể chọn tổng cận trên cung đi ra s làm một M hợp lệ **nếu tính được trong miền số học**. Có thể chọn cận trên chặt hơn khi biết thêm điều kiện.
+since \(F=out(s)-in(s)\le out(s)\). Hence the sum of upper bounds leaving s is a valid M **provided it fits within numeric range**. Tighter upper bounds can be used when known.
 
-### Muốn tối đa hóa F sau khi tìm nghiệm khả thi
+### Maximizing F After Finding a Feasible Solution
 
-Việc thêm cạnh t→s và giải feasible circulation **chỉ tìm một luồng s–t hợp lệ**, **chưa chắc là luồng lớn nhất**.
+Adding edge t→s and solving feasible circulation **only finds one valid s–t flow**, **not necessarily the maximum flow**.
 
-Một quy trình hai pha đúng:
+A proper two-phase procedure:
 
-1. Thêm cung nhân tạo t→s [0,M] và giải tuần hoàn khả thi trên mạng mở rộng.
-2. Nếu vô nghiệm, không có luồng s–t thỏa ràng buộc và F≥0 theo mô hình ấy.
-3. Nếu khả thi, lưu `F0=f(t,s)` trên cung nhân tạo. Bỏ cung nhân tạo và **toàn bộ cung SS/TT phụ trợ** khỏi bài toán tối ưu tiếp theo.
-4. Giữ luồng f hiện tại trên **các cung gốc**. Dựng **mạng dư theo chính luồng f có cận dưới**:
-   - Cung thuận u→v có dung lượng **\(U_e-f_e\)**.
-   - Cung ngược v→u có dung lượng **\(f_e-L_e\)**.
-5. Chạy max flow tăng thêm từ **s tới t** trên mạng dư này. Nếu tăng được \(\Delta\), giá trị lớn nhất là **\(F_0+\Delta\)**, và các cung gốc vẫn không ra ngoài \([L,U]\).
+1. Add synthetic arc t→s [0,M] and solve feasible circulation on the extended network.
+2. If infeasible, no s–t flow satisfies the constraints with F≥0 under that model.
+3. If feasible, save `F0=f(t,s)` from the synthetic arc. Remove the synthetic arc and **all SS/TT auxiliary arcs** before the optimization phase.
+4. Keep current flow f on **original arcs**. Build the **residual network around f respecting lower bounds**:
+   - Forward arc u→v has capacity **\(U_e-f_e\)**.
+   - Reverse arc v→u has capacity **\(f_e-L_e\)**.
+5. Run augmenting max flow from **s to t** on this residual network. If `\Delta` more is pushed, the maximum value is **\(F_0+\Delta\)**, and original arcs never leave \([L,U]\).
 
-**Tuyệt đối không để cung t→s nhân tạo hoặc cung SS/TT trong mạng dư của pha tối đa hóa**. Nếu còn chúng, đường tăng có thể thao tác với cạnh giả, tạo giá trị không phản ánh một luồng s–t hợp lệ của mạng gốc.
+**Never leave the synthetic t→s arc or SS/TT arcs inside the residual network of the maximization phase**. If left in, augmenting paths could route through fake arcs, producing values that do not represent a valid s–t flow in the original network.
 
-### Nếu yêu cầu F ít nhất A hoặc chính xác A
+### Requiring F At Least A or Exactly A
 
-- **Ít nhất A≥0:** có thể đặt cận nhân tạo t→s là **[A,M]**, rồi giải tuần hoàn khả thi.
-- **Chính xác A≥0:** đặt cạnh nhân tạo t→s là **[A,A]**.
-- Sau đó kiểm tra như tuần hoàn cận dưới thông thường.
+- **At least A≥0:** set the synthetic t→s bounds to **[A,M]**, then solve feasible circulation.
+- **Exactly A≥0:** set the synthetic t→s edge to **[A,A]**.
+- Then verify as an ordinary lower-bounded circulation.
 
-Với mô hình có cung–cầu ngoài tại các đỉnh, cần kết hợp đúng dấu và bảo toàn tại từng đỉnh; không được dùng cạnh t→s tùy tiện nếu định nghĩa F/demand khác đã thay đổi.
+With external vertex supply/demand, combine signs and per-vertex balance carefully; never use t→s blindly if the definition of F/demand has changed.
 
-## 12. Điều kiện cut tổng quát và chứng chỉ vô nghiệm
+## 12. General Cut Condition and Infeasibility Certificate
 
-Với ràng buộc cung–cầu theo quy ước:
+With supply/demand constraints under the convention:
 
 \[
 in_f(v)-out_f(v)=d(v),\quad \sum_vd(v)=0,
 \]
 
-lấy một tập đỉnh X. Mọi cung **nội bộ X** triệt tiêu khi cộng phương trình tại các đỉnh trong X. Do đó:
+take any vertex set X. All arcs **internal to X** cancel when summing equations over vertices in X. Thus:
 
 \[
 d(X):=\sum_{v\in X}d(v)
@@ -1001,7 +1001,7 @@ d(X):=\sum_{v\in X}d(v)
 f(\delta^-(X))-f(\delta^+(X)).
 \]
 
-Vì các cung đi vào X có cận dưới/trên, các cung đi ra X cũng vậy, ta có:
+Because arcs entering X have lower/upper bounds and arcs leaving X do too, we get:
 
 \[
 \boxed{
@@ -1012,232 +1012,232 @@ U(\delta^-(X))-L(\delta^+(X)).
 }
 \]
 
-Đây là điều kiện cần trực tiếp từ cận cung. Với mọi tập X cùng với \(\sum d=0\) và cận hợp lệ, hệ bất đẳng thức cut còn liên hệ với **định lý tồn tại tuần hoàn khả thi**; phép giảm về max flow cung cấp một cách kiểm tra hữu hạn và thuật toán để dựng nghiệm.
+This is a direct necessary condition from arc bounds. Across all X together with \(\sum d=0\) and valid bounds, this system of cut inequalities connects to the **feasible circulation existence theorem**; the reduction to max flow gives a finite test and an algorithm to construct a solution.
 
-Trong trường hợp d=0, bất đẳng thức trái cho:
+In the case d=0, the left inequality gives:
 
 \[
 L(\delta^-(X))\le U(\delta^+(X)),
 \]
 
-và bất đẳng thức phải cho:
+and the right inequality gives:
 
 \[
 L(\delta^+(X))\le U(\delta^-(X)).
 \]
 
-Điều kiện cho X và cho tập bù X phản ánh nhau. Không phải chỉ cần kiểm một tập X tùy chọn là đủ kết luận khả thi; nhưng **chỉ một tập vi phạm** đã là chứng cứ vô nghiệm.
+The conditions for X and for the complement of X mirror each other. Checking one arbitrary set X is insufficient to prove feasibility; however, **a single violated set** is already an infeasibility certificate.
 
-### Quan hệ với min-cut phụ trợ
+### Relationship to the Auxiliary Min-Cut
 
-Nếu max flow SS→TT không đạt B, thuật toán max-flow min-cut xác định một tập đỉnh phía SS của một cut tối thiểu. Cut này chứng minh mạng dư không có đủ khả năng chuyển luồng điều chỉnh từ những nơi thiếu cân bằng sang nơi dư cân bằng. Từ nó có thể suy ra một bất đẳng thức không thỏa trên một tập đỉnh gốc.
+If SS→TT max flow falls short of B, max-flow min-cut identifies the SS-side vertex set of a minimum cut. This cut proves the residual network lacks enough capacity to move compensating flow from imbalanced sources to imbalanced sinks. From it, one can derive a violated inequality on an original vertex set.
 
-Đây là góc nhìn **đối ngẫu** với phép dựng nghiệm: một mặt max flow cho ta f hợp lệ; mặt khác min-cut cho ta lý do thiếu dung lượng và không tồn tại f nào.
+This is the **dual** perspective to constructing a solution: max flow produces a valid f; min-cut explains the capacity shortage when no f exists.
 
-## 13. Bài toán tuần hoàn có chi phí: đừng nhầm với feasible circulation
+## 13. Minimum-Cost Circulation: Do Not Confuse with Feasible Circulation
 
-Có những bài thêm chi phí \(cost_e\) trên mỗi đơn vị luồng và muốn:
+Some problems add per-unit cost \(cost_e\) and ask for:
 
 \[
 \min\sum_e cost_e f_e
 \]
 
-dưới cùng các cận và phương trình bảo toàn. Đây là **minimum-cost circulation with lower bounds**, không chỉ là bài kiểm tra khả thi.
+under the same bounds and conservation equations. This is **minimum-cost circulation with lower bounds**, not merely a feasibility check.
 
-Vẫn có thể viết \(f=L+x\), và:
+We can still write \(f=L+x\), and:
 
 \[
 \sum_e cost_e f_e
 =
-\underbrace{\sum_e cost_e L_e}_{\text{chi phí phần bắt buộc}}
+\underbrace{\sum_e cost_e L_e}_{\text{mandatory baseline cost}}
 +
 \sum_e cost_e x_e.
 \]
 
-Bước trừ cận dưới vẫn đúng cho constraints. Nhưng khi giải cần dùng **min-cost flow/circulation** hoặc thuật toán tối ưu thích hợp thay vì Dinic max flow thông thường.
+Subtracting lower bounds still holds for the constraints. Yet solving requires **min-cost flow/circulation** or an appropriate optimization algorithm instead of plain Dinic max flow.
 
-Dinic có thể tìm một nghiệm khả thi rất nhanh trên nhiều mạng, nhưng **không bảo đảm chi phí nhỏ nhất** nếu các cung có chi phí khác nhau. Nếu trong đồ thị chi phí có chu trình giảm chi phí, bài tối ưu còn cần xử lý tính tối ưu theo chi phí; điều đó khác với **chu trình âm của đường đi ngắn nhất** khi không có ràng buộc cận luồng.
+Dinic can find a feasible solution very quickly on many networks, yet **does not guarantee minimum cost** when arcs have varying costs. If cost-reducing cycles exist in the residual graph, cost optimization must resolve them; this differs from **negative-cost cycles in shortest paths** without flow-bound constraints.
 
-### Tách ba câu hỏi
+### Separating Three Questions
 
-1. **Có nghiệm không?** → feasible circulation với cận dưới, SS/TT và max flow.
-2. **Giá trị luồng s–t lớn nhất là bao nhiêu?** → feasible s–t dưới cận dưới + mạng dư tăng luồng như phần 11.
-3. **Chi phí tổng thấp nhất là bao nhiêu?** → thuật toán min-cost flow/circulation, chú ý phần chi phí cố định \(\sum cost\cdot L\).
+1. **Does a solution exist?** → feasible circulation with lower bounds, SS/TT, and max flow.
+2. **What is the maximum s–t flow value?** → feasible s–t under lower bounds + augmenting residual network as in Section 11.
+3. **What is the minimum total cost?** → min-cost flow/circulation algorithm, remembering the fixed \(\sum cost\cdot L\) cost term.
 
-Không được thay mục tiêu số 2 hoặc 3 bằng kết quả `required` của mạng phụ trợ. `required=B` chỉ là tổng mất cân bằng cần bù do cận dưới/demand, **không phải** giá trị tối ưu của mạng gốc.
+Never substitute the auxiliary network's `required` result for objective 2 or 3. `required=B` is only the total imbalance caused by lower bounds/demands, **not** the optimal value of the original network.
 
-## 14. Tình huống biên và quyết định thiết kế
+## 14. Edge Cases and Design Decisions
 
-| Trường hợp | Cách xử lý |
+| Case | Handling |
 |---|---|
-| E=0, mọi d=0 | f rỗng/0 là tuần hoàn khả thi |
-| N=0,E=0 | Theo ví dụ: tuần hoàn rỗng khả thi |
-| Một cung L=U | Dung lượng dư 0, f bắt buộc bằng L |
-| Tất cả cận dưới bằng 0, d=0 | f=0 khả thi, B=0 |
-| Cận trên nhỏ hơn cận dưới | Đầu vào không hợp lệ; báo lỗi |
-| Cận dưới âm | Không thuộc hợp đồng \(0\le L\le U\) của bài; phải mở rộng mô hình nếu muốn cho phép |
-| Cung song song | Mỗi cung có cận/luồng riêng, không gộp ngầm |
-| Self-loop u→u | Không ảnh hưởng cân bằng b; f vẫn phải nằm trong \([L,U]\) |
-| Mạng không liên thông | Vẫn xử lý toàn mạng; mỗi thành phần phải tự thỏa các cân bằng có liên quan |
-| Đỉnh cô lập, d=0 | Không cần gửi luồng, không gây vô nghiệm |
-| Đỉnh cô lập, d≠0 | Thường vô nghiệm nếu không có cung vào/ra để đáp ứng yêu cầu |
-| \(\sum d\ne0\) | Ràng buộc toàn mạng mâu thuẫn; từ chối |
-| b=0 khắp nơi | Chọn x=0, f=L đã khả thi |
-| MaxFlow SS→TT nhỏ hơn B | Không có nghiệm tuần hoàn; không phục hồi f như nghiệm |
-| Nhiều nghiệm | Trả bất kỳ nghiệm nào thỏa cận và cân bằng |
-| Dữ liệu trọng số chi phí | Không ảnh hưởng feasible, nhưng phải dùng thuật toán khác nếu tối ưu chi phí |
-| Tổng dung lượng vượt long | Báo overflow hoặc dùng số học lớn hơn; không để tràn im lặng |
+| E=0, all d=0 | Empty/0 f is a feasible circulation |
+| N=0, E=0 | Per demo: empty circulation is feasible |
+| An arc with L=U | Residual capacity 0, f forced equal to L |
+| All lower bounds 0, d=0 | f=0 is feasible, B=0 |
+| Upper bound less than lower bound | Invalid input; throw error |
+| Negative lower bound | Outside the lesson's \(0\le L\le U\) contract; extend model if needed |
+| Parallel arcs | Each arc keeps its own bounds/flow, never merged silently |
+| Self-loop u→u | Does not affect balance b; f must still stay in \([L,U]\) |
+| Disconnected network | Still processed whole; each component must satisfy its own balances |
+| Isolated vertex, d=0 | Needs no flow, causes no infeasibility |
+| Isolated vertex, d≠0 | Usually infeasible with no incident arcs to meet demand |
+| \(\sum d\ne0\) | Contradictory network constraints; reject |
+| b=0 everywhere | Choosing x=0, f=L is already feasible |
+| MaxFlow SS→TT less than B | No feasible circulation; do not recover f as a solution |
+| Multiple solutions | Return any solution satisfying bounds and balance |
+| Cost-weighted arcs | Does not affect feasibility, though a different algorithm is needed to optimize cost |
+| Total capacity exceeds `long` | Report overflow or use wider arithmetic; never silently overflow |
 
-### Cạnh song song và tự nối
+### Parallel Edges and Self-Loops
 
-**Cung song song** có thể có cùng from/to nhưng cận khác nhau, nên cần được xem là những biến luồng riêng. Nếu tùy tiện gộp thành một cung với tổng cận mà sau đó bài yêu cầu xuất f cho từng cung gốc, ta không còn cách phục hồi phân bổ mà không giải một bài toán bổ sung.
+**Parallel arcs** may share `from`/`to` yet have different bounds, so they must be treated as distinct flow variables. Arbitrarily merging them into one arc with summed bounds makes it impossible to recover per-original-arc `f` if required without solving an extra step.
 
-**Self-loop u→u** có cùng một đóng góp vào và ra tại u. Nó **không giúp chuyển mất cân bằng giữa các đỉnh**, nhưng có thể có cận dưới dương như \([2,2]\) và vẫn không làm mạng vô nghiệm. Trường hợp này khác MST, nơi self-loop không bao giờ là cạnh của cây.
+**Self-loop u→u** contributes equally to inflow and outflow at u. It **does not transfer imbalance between vertices**, yet can have positive lower bounds like \([2,2]\) without making the network infeasible. This differs from MST, where self-loops are never tree edges.
 
-### Cẩn thận với chữ “INF”
+### Be Careful with “INF”
 
-Khi giảm bài s–t thành tuần hoàn, nhiều hướng dẫn thêm cạnh t→s với cận trên **INF**. Trong một chương trình số nguyên, INF là một giá trị **hữu hạn đã chọn**. Nếu chọn quá nhỏ, có thể loại nghiệm hợp lệ; nếu chọn quá lớn và tổng vượt kiểu số, có thể tạo overflow. Tốt hơn là xác định một **cận trên toán học** cho F trong bài cụ thể, rồi biểu diễn cận ấy an toàn.
+When reducing s–t flow to circulation, many guides add edge t→s with upper bound **INF**. In an integer program, INF is a chosen **finite** value. If chosen too small, it excludes valid solutions; if chosen too large and sums exceed numeric range, it causes overflow. Better to derive a **mathematical upper bound** for F in the given problem and represent it safely.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-1. **Nhầm luồng tuần hoàn với luồng s–t**, cho phép hai đỉnh có vào≠ra dù bài circulation yêu cầu mọi đỉnh cân bằng.
-2. **Không trừ cận dưới** trước khi chạy max flow, rồi phục hồi f sai hoặc tạo cung không có capacity không âm.
-3. **Tính b bằng outLower−inLower** nhưng vẫn dùng quy tắc SS→v khi b>0 dành cho quy ước ngược dấu.
-4. **Cộng L hai lần** khi phục hồi f, hoặc quên cộng L và chỉ in x.
-5. **Không lưu tham chiếu từng cung gốc**, khiến các cung song song bị gộp hoặc đọc nhầm cung ngược.
-6. **So sánh max flow với số cung, với tổng cận trên hoặc với 0**, thay vì \(\sum_{b>0}b\) hoặc \(\sum_{a>0}a\).
-7. **Bỏ các đỉnh cô lập khỏi mảng cân bằng**, làm dữ liệu d tại những đỉnh ấy bị quên.
-8. **Đánh đồng b=0 với mạng không có cung**, trong khi b=0 chỉ nói phần L đã cân bằng.
-9. **Đảo chiều SS và TT** mà không đổi định nghĩa b/d, tạo bài toán khác.
-10. **Quên kiểm tra tổng d=0**, trong khi không cung nào có thể tạo/tiêu hủy tổng luồng ròng trên toàn mạng.
-11. **Cho rằng maxflow dương là đủ**, dù cần bão hòa **toàn bộ** yêu cầu B.
-12. **Xuất f=L+x khi maxflow<B**, dù x chưa bù đủ mất cân bằng.
-13. **Không thêm reverse edges cho max flow**, khiến các quyết định đường tăng cũ không thể được hủy và thuật toán có thể sai.
-14. **Bị lỗi chỉ số cung ngược với self-loop**, khi cung thuận và ngược cùng nằm trong một adjacency list.
-15. **Không cho phép L=U**, dù đây là trường hợp cung có luồng bắt buộc chính xác.
-16. **Cho rằng cạnh có capacity U−L=0 phải bị bỏ khỏi nghiệm gốc**, trong khi nó vẫn có thể mang f=L>0.
-17. **Tự gộp cung song song** mà không giữ khả năng phục hồi các biến f ban đầu.
-18. **Không kiểm tra tràn số** của b, d, B hoặc `f=L+used`.
-19. **Quên bỏ cung t→s giả** trước pha tối đa hóa luồng s–t, dẫn tới augment sai.
-20. **Cho rằng gửi được B là đã có max s–t**, nhầm nghiệm khả thi với nghiệm tối ưu.
-21. **Không kiểm tra F≥0** khi dùng cạnh t→s cận [0,M]; nghiệm s–t có giá trị âm không nằm trong mô hình ấy.
-22. **Nhầm nhu cầu d dương là supply** trong khi code quy định d dương là **in−out**.
-23. **Tự gán INF trong ma trận năng lực** mà không chứng minh giới hạn số tối đa.
-24. **Áp điều kiện không có cạnh âm của Dijkstra** vào bài cận luồng, trong khi đây là các đại lượng sức chứa, không phải chi phí.
-25. **Quên điều kiện cân bằng ở thành phần không liên thông**, dẫn tới kết luận “có đường ở một thành phần” là đủ cho toàn mạng.
-26. **Không kiểm tra nghiệm bằng tổng vào–ra trên cung gốc**, chỉ dựa vào kết quả trả của max flow phụ trợ.
+1. **Confusing circulation with s–t flow**, letting two vertices have inflow≠outflow even though circulation requires balance everywhere.
+2. **Not subtracting lower bounds** before running max flow, then recovering f wrong or getting negative capacities.
+3. **Computing `b` as `outLower−inLower`** yet still using `SS→v` for `b>0` meant for the opposite sign convention.
+4. **Adding L twice** when recovering f, or forgetting to add L and printing only x.
+5. **Not storing handles per original arc**, merging parallel arcs or reading the wrong reverse arc.
+6. **Comparing max flow against arc count, total upper bound, or 0**, instead of \(\sum_{b>0}b\) or \(\sum_{a>0}a\).
+7. **Dropping isolated vertices from balance arrays**, forgetting d values at those vertices.
+8. **Equating b=0 with an edgeless network**, whereas b=0 only means the L part already balances.
+9. **Swapping SS and TT directions** without flipping the b/d sign convention, solving a different problem.
+10. **Forgetting to check `sum(d)=0`**, when no arc can create or destroy total net flow across the whole network.
+11. **Thinking positive maxflow suffices**, when **full** saturation of B is required.
+12. **Outputting `f=L+x` when `maxflow<B`**, even though x failed to compensate all imbalances.
+13. **Omitting reverse edges in max flow**, preventing early path decisions from being undone and causing wrong answers.
+14. **Getting reverse arc indices wrong on self-loops**, when forward and reverse sit in the same adjacency list.
+15. **Disallowing L=U**, when that simply represents a fixed mandatory flow.
+16. **Thinking an arc with capacity U−L=0 must be dropped from the original solution**, when it can still carry f=L>0.
+17. **Silently merging parallel arcs** without preserving recovery of the initial f variables.
+18. **Not checking arithmetic overflow** in b, d, B, or `f=L+used`.
+19. **Forgetting to remove synthetic t→s** before the s–t flow maximization phase, leading to invalid augmentations.
+20. **Thinking pushing B already gives max s–t flow**, confusing a feasible solution with an optimal one.
+21. **Not checking `F≥0`** when using t→s with bounds [0,M]; negative s–t flow values lie outside that model.
+22. **Confusing positive demand d with supply** when the code defines positive d as **in−out**.
+23. **Hardcoding INF in a capacity matrix** without proving an upper bound.
+24. **Applying Dijkstra's non-negative-edge rule** to flow-bound problems, when bounds are capacities, not costs.
+25. **Forgetting balance conditions in disconnected components**, wrongly assuming “a path in one component” suffices for the entire network.
+26. **Not verifying the solution by inflow–outflow sums on original arcs**, trusting only the auxiliary max-flow return value.
 
-## 16. Quy trình giải chuẩn để áp dụng trong bài mới
+## 16. Standard Solving Procedure for New Problems
 
-1. **Đọc đúng định nghĩa bài.** Đây là circulation tất cả đỉnh cân bằng, hay s–t flow có nguồn/đích được phép mất cân bằng? Có nhu cầu ngoài d không?
-2. **Chốt dấu d.** Nếu dùng \(in-out=d\), d>0 là đỉnh nhận ròng, d<0 là đỉnh gửi ròng. Ghi rõ nếu đề dùng quy ước khác.
-3. **Kiểm tra mọi cung có hướng.** Xác nhận ID đỉnh, \(0\le L\le U\), self-loop và cạnh song song.
-4. **Tính b.** Với mỗi cung u→v cận dưới L: `b[u]-=L`, `b[v]+=L`.
-5. **Giảm capacity.** Tạo cung phụ trợ cùng hướng u→v, sức chứa U−L, lưu handle của cung thuận để phục hồi f.
-6. **Tính a=b−d** (nếu d=0 thì a=b). Kiểm tra \(\sum d=0\).
-7. **Tạo SS và TT.** Với a>0 thêm SS→v capacity a; với a<0 thêm v→TT capacity −a. Tổng cần bão hòa \(B=\sum_{a>0}a\).
-8. **Chạy max flow.** Dùng thuật toán phù hợp quy mô: Dinic, Edmonds–Karp, Push–Relabel, v.v.
-9. **Kiểm điều kiện MaxFlow=B.** Nếu nhỏ hơn B, kết luận **không có nghiệm**; có thể cung cấp min-cut làm chứng cứ.
-10. **Nếu khả thi, phục hồi từng cung gốc** bằng `f=L+initialResidual-remainingForward`.
-11. **Đối chiếu cận và cân bằng** trên graph gốc: `L<=f<=U`, `in−out=d` tại mọi đỉnh.
-12. **Nếu bài thêm mục tiêu tối ưu**, chuyển sang pha thích hợp (max s–t, min-cost) và không nhầm thuật toán khả thi với thuật toán tối ưu.
-13. **Đánh giá độ phức tạp và số học.** Chú ý số đỉnh/cung phụ, bộ nhớ residual, sâu đệ quy Dinic, overflow.
-14. **Kiểm thử bằng mạng nhỏ** với B=0, mạng không thông, cung bắt buộc nhưng không có đường bù, self-loop, cạnh song song và nhu cầu có dấu.
+1. **Read the problem definition carefully.** Is it circulation with all vertices balanced, or s–t flow allowing imbalance at terminals? Are there external demands d?
+2. **Fix the sign of d.** If using \(in-out=d\), d>0 means net receiver, d<0 means net sender. Note explicitly if a problem uses the opposite convention.
+3. **Validate every directed arc.** Check vertex IDs, \(0\le L\le U\), self-loops, and parallel arcs.
+4. **Compute b.** For each arc u→v with lower bound L: `b[u]-=L`, `b[v]+=L`.
+5. **Reduce capacities.** Create an auxiliary arc in the same direction u→v with capacity U−L, keeping a handle to the forward arc to recover f.
+6. **Compute `a=b−d`** (if d=0 then a=b). Check \(\sum d=0\).
+7. **Add SS and TT.** For a>0 add SS→v capacity a; for a<0 add v→TT capacity −a. Total required saturation is \(B=\sum_{a>0}a\).
+8. **Run max flow.** Use an algorithm fitting the scale: Dinic, Edmonds–Karp, Push–Relabel, etc.
+9. **Check `MaxFlow=B`.** If less than B, conclude **infeasible**; a min-cut can serve as an infeasibility certificate.
+10. **If feasible, recover every original arc** via `f=L+initialResidual-remainingForward`.
+11. **Verify bounds and balances** on the original graph: `L<=f<=U`, `in−out=d` at every vertex.
+12. **If an optimization objective is also present**, move to the appropriate phase (max s–t, min-cost) without confusing feasibility with optimality.
+13. **Assess complexity and arithmetic.** Watch auxiliary node/arc counts, residual memory, Dinic recursion depth, and overflow.
+14. **Test on small networks** with B=0, disconnected graphs, mandatory arcs with no return path, self-loops, parallel edges, and signed demands.
 
-### Oracle độc lập cho mạng rất nhỏ
+### Independent Oracle for Very Small Networks
 
-Với V và E rất nhỏ, có thể **liệt kê mọi lượng luồng nguyên** \(f_e\in[L_e,U_e]\), rồi kiểm tra:
+For tiny V and E, **enumerate every integral flow vector** \(f_e\in[L_e,U_e]\), then check:
 
 \[
 in_f(v)-out_f(v)=d(v)
 \]
 
-cho mọi v. Nếu có ít nhất một cấu hình hợp lệ, oracle trả feasible. So sánh boolean này với kết quả của phép giảm max flow SS→TT trên nhiều đồ thị nhỏ ngẫu nhiên.
+for all v. If at least one valid configuration exists, the oracle returns feasible. Compare this boolean against the SS→TT max-flow reduction across many small random graphs.
 
-Cách brute force có chi phí tích các độ rộng \((U-L+1)\), chỉ phù hợp kiểm thử chứ không phù hợp dữ liệu lớn. Nhưng nó **độc lập với cách dựng SS/TT**, nên rất hữu ích để phát hiện lỗi đảo dấu hoặc sai việc khôi phục luồng.
+Brute force costs the product of interval widths \((U-L+1)\), making it suitable only for testing, not large inputs. However, it is **independent of the SS/TT construction**, making it very useful for catching sign flips or flow-recovery bugs.
 
-Nếu feasible, kiểm thêm từng `f_e` do chương trình trả để bảo đảm nó nằm đúng khoảng và thỏa tất cả phương trình. Nếu infeasible, có thể kiểm bằng bất đẳng thức cut ở mạng nhỏ để giải thích nguyên nhân.
+When feasible, also check every returned `f_e` to ensure it lies in bounds and satisfies all equations. When infeasible, a cut inequality on small networks can explain why.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-**Bài 1 — Một cung bắt buộc.** Mạng 0→1 cận [2,2], không có cung khác. Có tuần hoàn không?
+**Exercise 1 — One mandatory arc.** Network 0→1 bounds [2,2], no other arcs. Does a circulation exist?
 
-*Đáp án:* **Không**. f bắt buộc là 2, nhưng đỉnh 0 và 1 không cân bằng. Mạng phụ trợ cần B=2 nhưng không có đường bù từ 1 về 0.
+*Answer:* **No**. f is forced to 2, leaving vertices 0 and 1 unbalanced. Auxiliary network requires B=2 yet has no return path from 1 to 0.
 
-**Bài 2 — Thêm cung hoàn trả.** Giữ 0→1 [2,2], thêm 1→0 [0,3]. Một nghiệm tuần hoàn là gì?
+**Exercise 2 — Adding a return arc.** Keep 0→1 [2,2], add 1→0 [0,3]. Give a feasible circulation.
 
-*Đáp án:* **f(0,1)=2, f(1,0)=2**, tất cả cận hợp lệ và hai đỉnh cân bằng.
+*Answer:* **f(0,1)=2, f(1,0)=2**, all bounds valid and both vertices balanced.
 
-**Bài 3 — Định nghĩa b.** Với một cung u→v cận dưới L=5, nó đóng góp bao nhiêu vào b[u] và b[v]?
+**Exercise 3 — Definition of b.** For an arc u→v with lower bound L=5, how does it contribute to b[u] and b[v]?
 
-*Đáp án:* **b[u] giảm 5**, **b[v] tăng 5**, vì \(b=inLower-outLower\).
+*Answer:* **b[u] decreases by 5**, **b[v] increases by 5**, since \(b=inLower-outLower\).
 
-**Bài 4 — b dương.** Nếu b[v]=+3, nên thêm cung nào?
+**Exercise 4 — Positive b.** If b[v]=+3, what arc should be added?
 
-*Đáp án:* **SS→v capacity 3**. Phần luồng bù x phải có out−in=+3 ở v.
+*Answer:* **SS→v capacity 3**. Compensating flow x must have `out−in=+3` at v.
 
-**Bài 5 — b âm.** Nếu b[v]=−2, cung phụ trợ là gì?
+**Exercise 5 — Negative b.** If b[v]=−2, what is the auxiliary arc?
 
-*Đáp án:* **v→TT capacity 2**. Phần x cần nhận ròng 2 vào v.
+*Answer:* **v→TT capacity 2**. Offset flow x needs net inflow 2 into v.
 
-**Bài 6 — Khả thi.** Nếu tổng dung lượng rời SS là B=7 nhưng max flow SS→TT chỉ đạt 6, có thể phục hồi một nghiệm circulation không?
+**Exercise 6 — Feasibility.** If total capacity leaving SS is B=7 yet SS→TT max flow reaches only 6, can a circulation be recovered?
 
-*Đáp án:* **Không**. Ít nhất một cung điều chỉnh không bão hòa; bài tuần hoàn vô nghiệm.
+*Answer:* **No**. At least one adjusting arc is unsaturated; the circulation problem is infeasible.
 
-**Bài 7 — f từ x.** Cung gốc [L=3,U=9] có luồng dư bù x=4. Luồng gốc f là bao nhiêu?
+**Exercise 7 — Recovering f from x.** Original arc [L=3,U=9] gets offset flow x=4. What is original flow f?
 
-*Đáp án:* **7**, vì f=L+x=3+4; vẫn nằm trong [3,9].
+*Answer:* **7**, because f=L+x=3+4; stays within [3,9].
 
-**Bài 8 — Capacity dư.** Cung gốc [L=3,U=9] được đưa vào mạng phụ trợ với capacity bao nhiêu?
+**Exercise 8 — Residual capacity.** Original arc [L=3,U=9] enters the auxiliary network with what capacity?
 
-*Đáp án:* **6**, bằng U−L, không phải 9.
+*Answer:* **6**, equal to U−L, not 9.
 
-**Bài 9 — Ví dụ bốn đỉnh.** Với b=[−1,+1,0,0], B bằng bao nhiêu, và có thể dùng đường bù nào?
+**Exercise 9 — Four-vertex example.** With b=[−1,+1,0,0], what is B, and what compensating path can be used?
 
-*Đáp án:* **B=1**, một đường bù là **SS→1→2→0→TT**.
+*Answer:* **B=1**, one compensating path is **SS→1→2→0→TT**.
 
-**Bài 10 — Nhu cầu ngoài.** Theo quy ước d dương là in−out, với b[v]=+3 và d[v]=+1, a[v]=b−d bằng bao nhiêu và nối gì?
+**Exercise 10 — External demand.** Under the convention positive d means `in−out`, with b[v]=+3 and d[v]=+1, what is `a[v]=b−d` and what arc is added?
 
-*Đáp án:* **a=+2**, thêm **SS→v capacity 2**.
+*Answer:* **a=+2**, add **SS→v capacity 2**.
 
-**Bài 11 — Tổng d.** Nếu \(\sum_v d(v)\ne0\), mạng có thể có nghiệm theo phương trình in−out=d ở mọi v không?
+**Exercise 11 — Sum of d.** If \(\sum_v d(v)\ne0\), can the network have a solution satisfying `in−out=d` at every v?
 
-*Đáp án:* **Không**, vì tổng vào và tổng ra của mọi cung trên toàn mạng triệt tiêu nhau.
+*Answer:* **No**, because total inflow and total outflow across all arcs cancel out globally.
 
-**Bài 12 — B=0.** Nếu b[v]=0 tại mọi đỉnh trong circulation d=0, có cần gửi luồng từ SS sang TT không?
+**Exercise 12 — B=0.** If b[v]=0 at every vertex in a d=0 circulation, must any flow be sent from SS to TT?
 
-*Đáp án:* **Không**. Chọn `f=L` đã là nghiệm, max flow phụ trợ bằng 0=B.
+*Answer:* **No**. Choosing `f=L` is already a solution, auxiliary max flow equals 0=B.
 
-**Bài 13 — Self-loop.** Một mạng một đỉnh và cung 0→0 [2,2] có khả thi không?
+**Exercise 13 — Self-loop.** Is a one-vertex network with arc 0→0 [2,2] feasible?
 
-*Đáp án:* **Có**. Cung tự nối vừa vào vừa ra cùng một đỉnh, nên f=2 cân bằng.
+*Answer:* **Yes**. The self-loop both enters and leaves the same vertex, so f=2 balances.
 
-**Bài 14 — S–t flow.** Muốn kiểm tra tồn tại luồng s–t có cận dưới và giá trị không âm, vì sao thêm cung nhân tạo t→s?
+**Exercise 14 — s–t flow.** To test existence of a nonnegative lower-bounded s–t flow, why add synthetic arc t→s?
 
-*Đáp án:* Cung t→s hoàn trả lượng luồng ròng F, khiến s và t trở thành đỉnh cân bằng trong tuần hoàn mở rộng. Luồng trên cung nhân tạo bằng F.
+*Answer:* Arc t→s returns net flow F, turning s and t into balanced vertices inside an extended circulation. Flow on the synthetic arc equals F.
 
-**Bài 15 — Tối đa hóa.** Sau khi tìm được tuần hoàn trên mạng có t→s, có thể lấy ngay luồng t→s và gọi đó là giá trị cực đại không?
+**Exercise 15 — Maximization.** After finding a circulation on the network with t→s, can we take flow on t→s and call it maximum?
 
-*Đáp án:* **Không**. Đó chỉ là **một giá trị khả thi**. Để tối đa, bỏ các cung giả, dựng mạng dư trên các cung gốc với thuận U−f và ngược f−L rồi tăng luồng s→t.
+*Answer:* **No**. That is only **one feasible value**. To maximize, remove synthetic arcs, build the residual network on original arcs with forward U−f and reverse f−L, and augment from s to t.
 
-**Bài 16 — Bất đẳng thức cut.** Với X={1} trong mạng chỉ có 0→1 [2,2], tại sao vô nghiệm?
+**Exercise 16 — Cut inequality.** With X={1} in a network having only 0→1 [2,2], why is it infeasible?
 
-*Đáp án:* Bắt buộc đi vào X ít nhất 2 nhưng không có cung ra X, tức \(L(\delta^-(X))=2>U(\delta^+(X))=0\).
+*Answer:* At least 2 must enter X yet no arc leaves X, i.e., \(L(\delta^-(X))=2>U(\delta^+(X))=0\).
 
-**Bài 17 — Nhiều cung song song.** Vì sao không nên phục hồi luồng bằng một biến `flow[u][v]` nếu input có nhiều cung u→v?
+**Exercise 17 — Parallel arcs.** Why shouldn't flow be recovered via a `flow[u][v]` table if input has multiple u→v arcs?
 
-*Đáp án:* Mỗi cung có cận riêng và là một biến luồng riêng; phải giữ đúng handle của **từng cung thuận** trong residual graph.
+*Answer:* Each arc has its own bounds and is a distinct flow variable; you must keep a handle to **each forward arc** in the residual graph.
 
-**Bài 18 — Chi phí.** Thuật toán Dinic SS→TT có tìm được circulation chi phí thấp nhất không?
+**Exercise 18 — Cost.** Does the SS→TT Dinic algorithm find a minimum-cost circulation?
 
-*Đáp án:* **Không được bảo đảm**. Nó chỉ kiểm tra tính khả thi. Muốn tối ưu chi phí, cần phương pháp min-cost flow/circulation với hàm mục tiêu.
+*Answer:* **Not guaranteed**. It checks only feasibility. To optimize cost, a min-cost flow/circulation method with a cost objective is needed.
 
-**Bài 19 — Nghiệm có demand.** Với d=[+1,−1,0,0] và các cung của ví dụ, `[3,3,3,1,1,0,0]` có hợp lệ không?
+**Exercise 19 — Solution with demand.** With d=[+1,−1,0,0] and the example's arcs, is `[3,3,3,1,1,0,0]` valid?
 
-*Đáp án:* **Có**. Đỉnh 0 có in−out=+1, đỉnh 1 có in−out=−1, hai đỉnh còn lại cân bằng; tất cả luồng trong cận.
+*Answer:* **Yes**. Vertex 0 has `in−out=+1`, vertex 1 has `in−out=−1`, the other two balance; all flows are within bounds.
 
-**Bài 20 — Bảo toàn và cận.** Có thể xác nhận nghiệm chỉ bằng cách thấy mọi f nằm trong [L,U] không?
+**Exercise 20 — Conservation and bounds.** Can a solution be certified valid solely by seeing every f lies in [L,U]?
 
-*Đáp án:* **Không**. Phải kiểm tra thêm `in−out=d` tại từng đỉnh. Cận hợp lệ không tự bảo đảm tuần hoàn.
+*Answer:* **No**. You must also check `in−out=d` at every vertex. Valid bounds do not automatically guarantee circulation.
 
-**Tổng kết:** Để giải **tuần hoàn có cận dưới**, đặt **\(f=L+x\)**, giảm sức chứa từng cung thành **U−L**, tính **\(b=inLower−outLower\)** và, nếu có nhu cầu ngoài, **\(a=b−d\)** theo quy ước \(in−out=d\). Với a>0 thêm **SS→v**, với a<0 thêm **v→TT**; chạy max flow SS→TT. Bài toán khả thi **khi và chỉ khi** max flow đạt **\(B=\sum_{a>0}a\)**. Khi thành công, phục hồi **\(f=L+x\)** và kiểm tra mọi cận/bảo toàn; khi thất bại, không xuất luồng tạm như nghiệm. Muốn giải **luồng s–t có cận dưới**, thêm cạnh hoàn trả **t→s** để kiểm tra tính khả thi rồi dùng mạng dư đúng các cận nếu cần tối đa hóa; muốn tối ưu chi phí, cần thuật toán min-cost riêng.
+**Summary:** To solve **circulation with lower bounds**, set **\(f=L+x\)**, reduce each arc's capacity to **U−L**, compute **\(b=inLower−outLower\)** and, with external demands, **\(a=b−d\)** under \(in−out=d\). For a>0 add **SS→v**, for a<0 add **v→TT**; run SS→TT max flow. The problem is feasible **if and only if** max flow reaches **\(B=\sum_{a>0}a\)**. On success, recover **\(f=L+x\)** and verify all bounds/conservation; on failure, never output partial flows as a solution. To solve **lower-bounded s–t flow**, add return arc **t→s** to test feasibility and then run residual augmentation respecting bounds to maximize; to optimize cost, a separate min-cost algorithm is needed.

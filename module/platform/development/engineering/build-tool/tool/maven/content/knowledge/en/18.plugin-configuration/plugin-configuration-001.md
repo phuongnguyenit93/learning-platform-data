@@ -1,40 +1,40 @@
-# build/plugins và build/pluginManagement: vai trò và cách áp dụng
+# build/plugins and build/pluginManagement: Roles and Application
 
-## 1. Câu hỏi cốt lõi: khai báo plugin để chạy hay quản lý cấu hình dùng chung?
+## 1. The Core Question: Declaring a Plugin to Run or Managing Shared Configuration?
 
-Trong Maven, phần lớn công việc của một build — copy resources, compile Java, chạy test, tạo JAR, kiểm tra code, đóng gói và deploy — đều được thực hiện bằng **plugin goals**. Một file `pom.xml` có hai vị trí quan trọng, dễ nhầm lẫn:
+In Maven, most of a build's work — copying resources, compiling Java, running tests, creating a JAR, checking code, packaging, and deploying — is performed by **plugin goals**. A `pom.xml` file has two important, easily confused locations:
 
-- **`<build><plugins>`**: khai báo các build plugin **được sử dụng trong project**, cùng cấu hình và các `<executions>` nếu có. Execution được bind vào lifecycle có thể thực thi khi Maven đi đến phase tương ứng.
-- **`<build><pluginManagement><plugins>`**: cung cấp **version, cấu hình, dependencies và executions mặc định/được quản lý** cho plugin *khi plugin ấy được sử dụng*. Đặt một plugin tùy ý trong `pluginManagement` **không tự kích hoạt goal của nó**.
+- **`<build><plugins>`**: declares the build plugins **used in the project**, along with their configuration and `<executions>`, if any. An execution bound to a lifecycle can execute when Maven reaches the corresponding phase.
+- **`<build><pluginManagement><plugins>`**: provides **default/managed versions, configuration, dependencies, and executions** for a plugin *when that plugin is used*. Placing an arbitrary plugin in `pluginManagement` **does not automatically activate its goals**.
 
-Phân biệt này đặc biệt quan trọng khi project có **parent POM** hoặc reactor nhiều module. Một công ty có thể quản lý version và policy của Compiler, Surefire, Checkstyle, JaCoCo, Shade... ở parent, trong khi từng module quyết định plugin nào cần thực sự áp dụng.
+This distinction is especially important when a project has a **parent POM** or a multi-module reactor. A company can manage the versions and policies of Compiler, Surefire, Checkstyle, JaCoCo, Shade, and others in the parent, while each module decides which plugins need to actually be applied.
 
-**Quy tắc ngắn gọn:**
+**Short rule:**
 
-> `pluginManagement` nói “**nếu dùng plugin này thì dùng version/cấu hình/execution nào**”; `plugins` nói “**project này sử dụng plugin này**”. Ngoài ra, packaging có thể tạo **lifecycle bindings mặc định**, nên plugin như Compiler/Jar/Surefire vẫn có thể chạy mà không cần được viết tường minh trong `build/plugins`.
+> `pluginManagement` says "**if this plugin is used, use this version/configuration/execution**"; `plugins` says "**this project uses this plugin**". In addition, packaging can create **default lifecycle bindings**, so plugins such as Compiler/Jar/Surefire can still run without being explicitly written in `build/plugins`.
 
-Ngoại lệ lifecycle mặc định này rất quan trọng: không nên nói “không có dòng trong `<plugins>` thì tuyệt đối không chạy plugin”. Với packaging `jar`, Maven vốn đã bind một số plugin goals để compile, test và package.
+This default lifecycle exception is very important: you should not say "if there is no line in `<plugins>`, a plugin will never run." With `jar` packaging, Maven already binds several plugin goals to compile, test, and package.
 
-### Sau bài này bạn sẽ làm được gì?
+### What will you be able to do after this lesson?
 
-1. Xác định đúng vị trí của `build/plugins` và `build/pluginManagement`.
-2. Giải thích **plugin, goal, execution, phase và packaging lifecycle binding**.
-3. Quản lý versions và tham số build chung tại parent POM mà không vô tình kích hoạt plugin ở mọi module.
-4. Áp dụng một plugin được quản lý bằng khai báo tối giản trong child.
-5. Biết khi nào Maven vẫn chạy compiler dù compiler chỉ hiện diện dưới `pluginManagement`.
-6. Tránh chạy lặp goal, cấu hình sai execution ID hoặc nhầm plugin dependencies với project dependencies.
-7. Dùng `help:effective-pom` và build log để xác minh plugin version/configuration/execution thực tế.
+1. Correctly distinguish the roles of `build/plugins` and `build/pluginManagement`.
+2. Explain **plugin, goal, execution, phase, and packaging lifecycle binding**.
+3. Manage shared versions and build parameters in a parent POM without accidentally activating plugins in every module.
+4. Apply a managed plugin using a minimal declaration in a child.
+5. Know when Maven still runs the compiler even though the compiler only appears under `pluginManagement`.
+6. Avoid duplicate goal runs, misconfigured execution IDs, or confusing plugin dependencies with project dependencies.
+7. Use `help:effective-pom` and the build log to verify the actual plugin version, configuration, and execution.
 
-## 2. Cấu trúc POM chính xác
+## 2. Exact POM Structure
 
-Hai khối là **anh em trong phần `<build>`**, không phải hai cách viết tương đương:
+The two blocks are **siblings inside `<build>`**, not two equivalent ways of writing the same thing:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0">
-    <!-- ... các thông tin project ... -->
+    <!-- ... project metadata ... -->
 
     <build>
-        <!-- Những build plugins mà project khai sử dụng -->
+        <!-- Build plugins that the project declares to use -->
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -43,7 +43,7 @@ Hai khối là **anh em trong phần `<build>`**, không phải hai cách viết
             </plugin>
         </plugins>
 
-        <!-- Những phiên bản và cấu hình được quản lý -->
+        <!-- Managed versions and configurations -->
         <pluginManagement>
             <plugins>
                 <plugin>
@@ -57,45 +57,45 @@ Hai khối là **anh em trong phần `<build>`**, không phải hai cách viết
 </project>
 ```
 
-Đây là một **đoạn POM minh họa**: có dấu chú thích thay cho các thành phần bắt buộc như `modelVersion/groupId/artifactId/version`, nên chưa phải project độc lập. Cấu trúc lồng nhau mới là trọng tâm.
+This is an **illustrative POM snippet**: it has comments in place of required elements such as `modelVersion/groupId/artifactId/version`, so it is not yet a standalone project. The nested structure is the focus.
 
-Với cả hai vị trí, `<plugin>` thường nhận các trường:
+In both locations, `<plugin>` typically accepts the following fields:
 
-| Trường | Chức năng |
+| Field | Function |
 | --- | --- |
-| `<groupId>` | Group của plugin; với plugin chính thức thường là `org.apache.maven.plugins` |
-| `<artifactId>` | Tên artifact plugin như `maven-compiler-plugin` |
-| `<version>` | Phiên bản plugin, nên pin để build tái lập |
-| `<configuration>` | Cấu hình dùng chung ở **plugin level**; tham số phải đúng goal/plugin đó hỗ trợ |
-| `<executions>` | Một hoặc nhiều execution, có `id`/`phase`/`goals`/`configuration` |
-| `<dependencies>` | Dependency **của chính plugin**, tách với project dependency |
-| `<inherited>` | Điều khiển việc truyền cấu hình plugin từ parent sang child trong ngữ cảnh phù hợp |
-| `<extensions>` | Cho phép plugin đóng vai trò build extension nếu cần; không dùng tùy tiện |
+| `<groupId>` | Plugin group; for official plugins, usually `org.apache.maven.plugins` |
+| `<artifactId>` | Plugin artifact name, such as `maven-compiler-plugin` |
+| `<version>` | Plugin version; should be pinned for reproducible builds |
+| `<configuration>` | Shared configuration at the **plugin level**; parameters must match what that goal/plugin supports |
+| `<executions>` | One or more executions, with `id`/`phase`/`goals`/`configuration` |
+| `<dependencies>` | Dependencies **of the plugin itself**, separate from project dependencies |
+| `<inherited>` | Controls passing plugin configuration from parent to child in appropriate contexts |
+| `<extensions>` | Allows the plugin to act as a build extension if needed; do not use arbitrarily |
 
-Nên khai `groupId` và `version` tường minh để người khác đọc dễ hiểu, dù Maven có quy tắc mặc định đối với một số plugin chính thức.
+You should declare `groupId` and `version` explicitly so others can read it easily, even though Maven has default rules for some official plugins.
 
-## 3. So sánh `plugins` và `pluginManagement`
+## 3. Comparing `plugins` and `pluginManagement`
 
-| Tiêu chí | `build/plugins` | `build/pluginManagement` |
+| Criterion | `build/plugins` | `build/pluginManagement` |
 | --- | --- | --- |
-| Mục đích | Khai báo plugin sử dụng cho project | Quản lý version/configuration/executions khi plugin được sử dụng |
-| Tự tạo một plugin execution bất kỳ? | Có thể, khi execution được bind hợp lệ | **Không**, chỉ đứng trong management chưa đủ |
-| Có thể chứa `<version>`? | Có | Có, thường dùng để pin version ở parent |
-| Có thể chứa `<configuration>`? | Có | Có, như cấu hình mặc định áp dụng khi plugin hoạt động |
-| Có thể chứa `<executions>`? | Có | Có, nhưng execution được quản lý chỉ có hiệu lực khi plugin được kích hoạt |
-| Hay đặt ở đâu? | POM project hoặc parent khi muốn áp dụng cho các child | Parent POM hoặc POM hiện tại để tập trung policy |
-| Child có thể override? | Có, theo merge/inheritance rules | Có, bằng plugin declaration/configuration cụ thể |
-| Có thể cùng tồn tại? | Có | Có, và Maven hợp nhất thông tin khi plugin được sử dụng |
+| Purpose | Declares plugins used by the project | Manages version/configuration/executions when the plugin is used |
+| Creates an arbitrary plugin execution by itself? | Yes, when the execution is validly bound | **No**, merely appearing in management is not enough |
+| Can contain `<version>`? | Yes | Yes, commonly used to pin versions in the parent |
+| Can contain `<configuration>`? | Yes | Yes, as default configuration applied when the plugin is active |
+| Can contain `<executions>`? | Yes | Yes, but a managed execution only takes effect when the plugin is activated |
+| Where is it usually placed? | Project POM, or parent when applying to children | Parent POM or current POM to centralize policy |
+| Can a child override? | Yes, according to merge/inheritance rules | Yes, via a specific plugin declaration/configuration |
+| Can both coexist? | Yes | Yes, and Maven merges the information when the plugin is used |
 
-**Tình huống ứng dụng:** parent quản lý `maven-antrun-plugin`, execution `validate` để in thông điệp. Chỉ module cần bước ấy mới khai `maven-antrun-plugin` dưới `build/plugins`; các module không khai plugin sẽ không tự chạy execution này.
+**Application scenario:** the parent manages `maven-antrun-plugin` with a `validate` execution to print a message. Only the module that needs that step declares `maven-antrun-plugin` under `build/plugins`; modules that do not declare the plugin will not automatically run this execution.
 
-Nhưng với `maven-compiler-plugin` trong project `jar`, packaging đã cung cấp lifecycle binding `compiler:compile`. Cấu hình/version trong `pluginManagement` **vẫn có thể áp dụng cho plugin được gọi từ binding mặc định**. Điều đó không mâu thuẫn với nguyên tắc management không tự thêm **execution tùy ý**.
+However, with `maven-compiler-plugin` in a `jar` project, packaging already provides the `compiler:compile` lifecycle binding. Configuration/version in `pluginManagement` **can still apply to a plugin invoked by a default binding**. That does not contradict the rule that management does not automatically add an **arbitrary execution**.
 
-## 4. Hiểu plugin → goal → execution → phase
+## 4. Understanding plugin → goal → execution → phase
 
-Maven có khái niệm **lifecycle phase** như `validate`, `compile`, `test`, `package` và `verify`. Plugin cung cấp **goals**. Một `execution` chỉ cách và thời điểm chạy goal.
+Maven has the concept of a **lifecycle phase**, such as `validate`, `compile`, `test`, `package`, and `verify`. Plugins provide **goals**. An `execution` specifies how and when to run a goal.
 
-Ví dụ:
+Example:
 
 ```xml
 <plugin>
@@ -119,19 +119,19 @@ Ví dụ:
 </plugin>
 ```
 
-Đây là **đoạn plugin** cần đặt dưới `build/plugins` (hoặc `build/pluginManagement/plugins` nếu chỉ muốn quản lý). Đọc nó như sau:
+This is a **plugin snippet** to place under `build/plugins` (or `build/pluginManagement/plugins` if you only want to manage it). Read it as follows:
 
-- Plugin `maven-antrun-plugin` cung cấp goal `run`.
-- `<id>print-build-banner</id>` định danh execution để Maven merge/override khi có parent và profiles.
-- `<phase>validate</phase>` liên kết execution với phase `validate`.
-- `<goals><goal>run</goal>` chọn goal thực hiện.
-- `<configuration><target><echo .../></target>` là cấu hình AntRun goal.
-- Nếu execution ở **`build/plugins`**, `mvn validate` sẽ đi đến phase `validate` và có thể chạy goal đó.
-- Nếu **chỉ** có execution này ở `pluginManagement` và chưa có một cơ chế nào sử dụng plugin, `mvn validate` **không tự kích hoạt** AntRun.
+- The `maven-antrun-plugin` plugin provides the `run` goal.
+- `<id>print-build-banner</id>` identifies the execution so Maven can merge/override when a parent and profiles are present.
+- `<phase>validate</phase>` binds the execution to the `validate` phase.
+- `<goals><goal>run</goal>` selects the goal to execute.
+- `<configuration><target><echo .../></target>` is the configuration for the AntRun goal.
+- If the execution is in **`build/plugins`**, `mvn validate` will reach the `validate` phase and can run that goal.
+- If this execution is **only** in `pluginManagement` and no mechanism uses the plugin yet, `mvn validate` **does not automatically activate** AntRun.
 
-### Chỉ thêm plugin vào `build/plugins` chưa chắc đã có hành vi mới
+### Simply adding a plugin to `build/plugins` does not guarantee new behavior
 
-Một plugin có thể không được bind sẵn vào lifecycle; nếu chỉ viết:
+A plugin might not be pre-bound to a lifecycle; if you only write:
 
 ```xml
 <plugin>
@@ -141,11 +141,11 @@ Một plugin có thể không được bind sẵn vào lifecycle; nếu chỉ vi
 </plugin>
 ```
 
-thì chưa có execution/phase/goal cụ thể để Maven biết AntRun cần chạy khi nào. Việc khai trong `build/plugins` là **điều kiện cấu hình/sử dụng plugin**, nhưng với những goal không có lifecycle binding thích hợp, bạn vẫn cần `<executions>` hoặc gọi goal trực tiếp.
+there is no specific execution/phase/goal for Maven to know when AntRun should run. Declaring it in `build/plugins` is a **condition for configuring/using the plugin**, but for goals without an appropriate lifecycle binding, you still need `<executions>` or to invoke the goal directly.
 
-Ngược lại, plugin `maven-compiler-plugin` đã được packaging `jar` bind ở `compile` và `test-compile`. Chỉ thêm một execution `compiler:compile` tùy ý mà không xét default binding có thể khiến compile chạy **hai lần**.
+Conversely, `maven-compiler-plugin` is already bound by `jar` packaging at `compile` and `test-compile`. Simply adding an arbitrary `compiler:compile` execution without considering the default binding can cause compilation to run **twice**.
 
-### Cấu hình plugin level so với execution level
+### Plugin-level vs. execution-level configuration
 
 ```xml
 <plugin>
@@ -153,7 +153,7 @@ Ngược lại, plugin `maven-compiler-plugin` đã được packaging `jar` bin
     <artifactId>maven-antrun-plugin</artifactId>
     <version>3.1.0</version>
     <configuration>
-        <!-- tham số dùng chung cho plugin khi phù hợp -->
+        <!-- shared parameters for the plugin when appropriate -->
     </configuration>
     <executions>
         <execution>
@@ -172,13 +172,13 @@ Ngược lại, plugin `maven-compiler-plugin` đã được packaging `jar` bin
 </plugin>
 ```
 
-`<configuration>` **trực tiếp dưới plugin** cung cấp cấu hình chung; `<configuration>` **bên trong execution** chuyên biệt cho execution đó. Cấu hình hiệu lực được merge theo model/plugin rules, không chỉ đơn giản thay nguyên toàn bộ block bất kể tham số.
+`<configuration>` **directly under `<plugin>`** provides shared configuration; `<configuration>` **inside `<execution>`** specializes it for that execution. The effective configuration is merged according to model/plugin rules, rather than simply replacing the entire block regardless of parameters.
 
-## 5. Binding mặc định từ `packaging`: nguyên nhân nhiều người hiểu sai
+## 5. Default Bindings from `packaging`: A Common Cause of Misunderstanding
 
-Maven không cần bạn viết từng plugin trong POM để một build `jar` cơ bản hoạt động. Packaging cung cấp **default lifecycle bindings**:
+Maven does not require you to write every plugin in the POM for a basic `jar` build to work. Packaging provides **default lifecycle bindings**:
 
-| Phase | Goal thường được bind khi packaging `jar` |
+| Phase | Goal typically bound for `jar` packaging |
 | --- | --- |
 | `process-resources` | `resources:resources` |
 | `compile` | `compiler:compile` |
@@ -189,9 +189,9 @@ Maven không cần bạn viết từng plugin trong POM để một build `jar` 
 | `install` | `install:install` |
 | `deploy` | `deploy:deploy` |
 
-Vì vậy nếu `pom.xml` có `<packaging>jar</packaging>`, `mvn package` sẽ thực hiện các phase trước `package` cùng những goals tương ứng, dù POM không khai compiler, resources, surefire hoặc jar plugin ở `build/plugins`.
+Therefore, if `pom.xml` has `<packaging>jar</packaging>`, `mvn package` will execute the phases prior to `package` along with their corresponding goals, even if the POM does not declare the compiler, resources, surefire, or jar plugin in `build/plugins`.
 
-**Cách dùng chuẩn:** parent có thể pin:
+**Standard usage:** the parent can pin:
 
 ```xml
 <pluginManagement>
@@ -213,17 +213,17 @@ Vì vậy nếu `pom.xml` có `<packaging>jar</packaging>`, `mvn package` sẽ t
 </pluginManagement>
 ```
 
-Khi child `jar` chạy lifecycle, compiler và jar plugins có thể lấy version/cấu hình từ plugin management. **Management không tự tạo một lifecycle khác**; nó điều chỉnh plugin đã được packaging dùng.
+When a `jar` child runs the lifecycle, the compiler and jar plugins can obtain their version/configuration from plugin management. **Management does not create a different lifecycle by itself**; it configures plugins already used by packaging.
 
-Ngược lại, với packaging `pom`, lifecycle mặc định không bind các goal compile/JAR như project `jar`. Root aggregator/parent POM thường dùng packaging `pom` và có thể chỉ quản lý các plugin, trong khi child `jar` thực hiện compile/package.
+Conversely, with `pom` packaging, the default lifecycle does not bind compile/JAR goals like a `jar` project does. A root aggregator/parent POM usually uses `pom` packaging and may only manage plugins, while `jar` children perform compilation and packaging.
 
-**Không lẫn lộn:** `<dependencyManagement>` quản lý version/scope **project dependencies**; `<pluginManagement>` quản lý **build plugins**. Import BOM qua `scope=import` không mang plugin management của BOM vào project.
+**Do not confuse them:** `<dependencyManagement>` manages versions/scopes of **project dependencies**; `<pluginManagement>` manages **build plugins**. Importing a BOM via `scope=import` does not bring the BOM's plugin management into the project.
 
-## 6. Thực hành Java 17: parent quản lý, một child kích hoạt, một child không
+## 6. Java 17 Hands-on Practice: Parent Manages, One Child Activates, One Child Does Not
 
-Đây là ví dụ có thể tạo đầy đủ trên máy có **JDK 17+ và Maven 3.6.3+**, không dùng dependency Java bên ngoài. Lần đầu chạy Maven có thể cần tải các plugins từ repository/mirror.
+This is an example that can be created in full on a machine with **JDK 17+ and Maven 3.6.3+**, using no external Java dependencies. On the first run, Maven may need to download the plugins from a repository/mirror.
 
-### 6.1. Cấu trúc
+### 6.1. Structure
 
 ```text
 plugin-lab/
@@ -236,13 +236,13 @@ plugin-lab/
     └── src/main/java/dev/training/active/Main.java
 ```
 
-Mục tiêu:
+Goals:
 
-- Root POM vừa là **parent** vừa là **aggregator**, khai `<modules>` và `<pluginManagement>`.
-- Cả hai child đều là `jar`, sử dụng managed compiler plugin version/configuration do lifecycle mặc định.
-- Chỉ `active-app` khai `maven-antrun-plugin` tại `<build><plugins>`.
-- Root **chỉ quản lý** AntRun execution trong `pluginManagement`, không có AntRun ở `build/plugins`.
-- Kết quả: khi chạy `validate`, chỉ `active-app` có log echo của AntRun; các ứng dụng Java vẫn có thể compile và chạy.
+- The root POM is both **parent** and **aggregator**, declaring `<modules>` and `<pluginManagement>`.
+- Both children are `jar`, using the managed compiler plugin version/configuration via the default lifecycle.
+- Only `active-app` declares `maven-antrun-plugin` under `<build><plugins>`.
+- Root **only manages** the AntRun execution in `pluginManagement`, with no AntRun in `build/plugins`.
+- Result: when running `validate`, only `active-app` has the AntRun echo log; both Java applications can still compile and run.
 
 ### 6.2. Root POM — `plugin-lab/pom.xml`
 
@@ -310,15 +310,15 @@ Mục tiêu:
 </project>
 ```
 
-Những điểm phải chú ý:
+Points to note:
 
-1. Parent dùng `<packaging>pom</packaging>` vì nó quản lý build của nhiều child; nó không tự tạo JAR cho source Java.
-2. `<pluginManagement>` **không nằm dưới `<plugins>`** mà trực tiếp dưới `<build>`.
-3. Compiler và Jar Plugin có phiên bản pin trong management; các default lifecycle bindings của `jar` có thể nhận cấu hình này.
-4. AntRun goal `run` có execution `managed-validate-banner` ở phase `validate`, nhưng **vẫn chỉ là managed execution**.
-5. Thông điệp `MANAGED_BANNER: active-app` là text cố định trong config: nếu module khác kích hoạt AntRun cùng managed execution, nó cũng sẽ in nội dung ấy. Ở bài thực hành, chỉ `active-app` kích hoạt.
+1. The parent uses `<packaging>pom</packaging>` because it manages the build of multiple children; it does not produce a JAR for Java source itself.
+2. `<pluginManagement>` **is not nested under `<plugins>`**, but directly under `<build>`.
+3. Compiler and Jar Plugin have pinned versions in management; `jar` default lifecycle bindings can receive this configuration.
+4. AntRun goal `run` has execution `managed-validate-banner` at the `validate` phase, but it is **still only a managed execution**.
+5. The message `MANAGED_BANNER: active-app` is static text in the config: if another module activates AntRun with the same managed execution, it will also print that content. In this practice exercise, only `active-app` activates it.
 
-### 6.3. Child không kích hoạt AntRun — `passive-app/pom.xml`
+### 6.3. Child that does not activate AntRun — `passive-app/pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -338,7 +338,7 @@ Những điểm phải chú ý:
 </project>
 ```
 
-Child **không có `<build><plugins>`** và không khai AntRun. Nhưng nó vẫn có compiler/JAR lifecycle vì packaging `jar` và nhận được management của parent.
+The child **has no `<build><plugins>`** and does not declare AntRun. Yet it still has the compiler/JAR lifecycle because of `jar` packaging and receives management from the parent.
 
 File `passive-app/src/main/java/dev/training/passive/Main.java`:
 
@@ -355,7 +355,7 @@ public final class Main {
 }
 ```
 
-### 6.4. Child kích hoạt AntRun — `active-app/pom.xml`
+### 6.4. Child that activates AntRun — `active-app/pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -384,7 +384,7 @@ public final class Main {
 </project>
 ```
 
-Lưu ý **không khai `<version>`, `<executions>` hoặc `<configuration>` ở AntRun trong child**. Maven lấy các giá trị này từ `pluginManagement` đã kế thừa từ parent. Điều này minh họa đúng vai trò “managed defaults”.
+Notice that **`<version>`, `<executions>`, or `<configuration>` are not declared on AntRun in the child**. Maven takes these values from the `pluginManagement` inherited from the parent. This accurately illustrates the role of "managed defaults".
 
 File `active-app/src/main/java/dev/training/active/Main.java`:
 
@@ -401,46 +401,46 @@ public final class Main {
 }
 ```
 
-### 6.5. Chạy Maven theo phase
+### 6.5. Running Maven by phase
 
-Từ thư mục `plugin-lab/`, chạy:
+From the `plugin-lab/` directory, run:
 
 ```bash
 mvn -version
 mvn -B -ntp clean verify
 ```
 
-Khi Maven vào phase `validate`:
+When Maven enters the `validate` phase:
 
-- Root `plugin-lab` có packaging `pom` và chỉ quản lý AntRun, nên không tự in managed banner.
-- `passive-app` không kích hoạt AntRun, nên không có execution AntRun do project yêu cầu.
-- `active-app` khai AntRun trong `build/plugins`, nên managed execution ở `validate` được áp dụng.
+- Root `plugin-lab` has `pom` packaging and only manages AntRun, so it does not print the managed banner itself.
+- `passive-app` does not activate AntRun, so there is no project-requested AntRun execution.
+- `active-app` declares AntRun in `build/plugins`, so the managed execution at `validate` is applied.
 
-Trong log build của `active-app`, bạn **kỳ vọng thấy thông điệp có nội dung**:
+In the build log of `active-app`, you **expect to see a message containing**:
 
 ```text
 MANAGED_BANNER: active-app
 ```
 
-Đây là **chuỗi nội dung do Ant `echo` in vào log**, không phải stdout toàn bộ của Maven: terminal còn có các dòng plugin header, `[INFO]`, tên module và trạng thái build; cách prefix log có thể khác theo Maven/AntRun version.
+This is the **text content printed into the log by Ant `echo`**, not Maven's entire stdout: the terminal also includes plugin header lines, `[INFO]`, module names, and build status; log prefix formatting may vary by Maven/AntRun version.
 
-Maven cũng chạy các goal mặc định của packaging `jar` như compiler và jar packaging để tạo:
+Maven also runs the default goals of `jar` packaging such as compiler and jar packaging to produce:
 
 ```text
 passive-app/target/passive-app-1.0.0.jar
 active-app/target/active-app-1.0.0.jar
 ```
 
-### 6.6. Chạy Java để xác nhận project biên dịch được
+### 6.6. Running Java to confirm the projects compile
 
-**Bash/Linux/macOS**, đứng tại `plugin-lab/`:
+**Bash/Linux/macOS**, from `plugin-lab/`:
 
 ```bash
 java -cp passive-app/target/passive-app-1.0.0.jar dev.training.passive.Main
 java -cp active-app/target/active-app-1.0.0.jar dev.training.active.Main
 ```
 
-**Stdout chính xác từ hai chương trình Java theo thứ tự hai lệnh:**
+**Exact stdout from the two Java programs in order of the two commands:**
 
 ```text
 Passive app ready
@@ -454,57 +454,57 @@ java -cp passive-app\target\passive-app-1.0.0.jar dev.training.passive.Main
 java -cp active-app\target\active-app-1.0.0.jar dev.training.active.Main
 ```
 
-Hai project chưa cấu hình `Main-Class` trong manifest; `java -cp ... <fully-qualified-class>` là cách phù hợp. Không mặc định dùng `java -jar` với hai JAR này.
+Neither project configures `Main-Class` in the manifest; `java -cp ... <fully-qualified-class>` is the appropriate way. Do not assume `java -jar` works with these two JARs.
 
-### 6.7. Thử nghiệm tách riêng để thấy sự khác biệt
+### 6.7. Testing separately to see the difference
 
-Từ `plugin-lab/`:
+From `plugin-lab/`:
 
 ```bash
 mvn -B -ntp -pl passive-app validate
 mvn -B -ntp -pl active-app validate
 ```
 
-- Lệnh đầu **không** nên có `MANAGED_BANNER: active-app` do AntRun, vì `passive-app` chưa khai AntRun trong `plugins`.
-- Lệnh thứ hai **nên có** thông điệp đó, do `active-app` đã kích hoạt AntRun.
+- The first command **should not** have `MANAGED_BANNER: active-app` from AntRun, because `passive-app` has not declared AntRun in `plugins`.
+- The second command **should** have that message, because `active-app` activated AntRun.
 
-Nếu không thấy banner ở `active-app`, trước tiên kiểm tra `help:effective-pom` và error logs: parent có resolve đúng không, plugin có cấu hình execution `managed-validate-banner` không, POM child có thật sự khai AntRun không, Maven có chạy đến phase `validate` không.
+If you do not see the banner in `active-app`, first check `help:effective-pom` and error logs: is the parent resolved properly, does the plugin have the `managed-validate-banner` execution configured, does the child POM actually declare AntRun, and did Maven run up to the `validate` phase?
 
-## 7. Vì sao `pluginManagement` có thể xuất hiện trong effective POM nhưng không chạy?
+## 7. Why Can `pluginManagement` Appear in the Effective POM Without Running?
 
-Chạy từ `plugin-lab/`:
+Run from `plugin-lab/`:
 
 ```bash
 mvn -f passive-app/pom.xml help:effective-pom
 mvn -f active-app/pom.xml help:effective-pom
 ```
 
-So sánh:
+Compare:
 
-- **Passive child:** effective POM có thể hiển thị `pluginManagement` của parent, trong đó có AntRun configuration. Việc quản lý hiện diện **không đồng nghĩa AntRun sẽ chạy** trong lifecycle.
-- **Active child:** effective POM có phần plugin AntRun đang được sử dụng và các cấu hình/executions được quản lý đã hợp nhất; Maven có execution liên kết với `validate`.
-- **Cả hai:** được kế thừa `maven.compiler.release=17` và quản lý phiên bản compiler/jar plugins; lifecycle của packaging `jar` vẫn hoạt động.
+- **Passive child:** the effective POM can display the parent's `pluginManagement`, including the AntRun configuration. The presence of management **does not mean AntRun will run** in the lifecycle.
+- **Active child:** the effective POM has the AntRun plugin section being used with its managed configuration/executions merged; Maven has an execution bound to `validate`.
+- **Both:** inherit `maven.compiler.release=17` and version management for the compiler/jar plugins; the `jar` packaging lifecycle still operates.
 
-Bạn có thể tạo effective POM vào file để xem dễ hơn (đặt file ngoài thư mục cần commit nếu phù hợp):
+You can output the effective POM to a file for easier reading (place the file outside the directory to be committed if appropriate):
 
 ```bash
 mvn -f passive-app/pom.xml help:effective-pom -Doutput=passive-effective-pom.xml
 mvn -f active-app/pom.xml help:effective-pom -Doutput=active-effective-pom.xml
 ```
 
-Đường dẫn `-Doutput` được plugin xử lý theo môi trường/working directory đang gọi; không nên giả định file sẽ xuất hiện trong một thư mục nhất định khi chạy từ script khác. Với phiên bản Help Plugin hỗ trợ, `-Dverbose` có thể bổ sung chỉ dẫn nguồn cho các phần trong effective POM:
+The `-Doutput` path is handled by the plugin relative to the invoking environment/working directory; you should not assume the file will appear in a fixed directory when invoked from another script. On Help Plugin versions that support it, `-Dverbose` can add source-origin hints for sections in the effective POM:
 
 ```bash
 mvn -f active-app/pom.xml help:effective-pom -Dverbose
 ```
 
-Khi kiểm tra, tìm `maven-antrun-plugin`, `managed-validate-banner`, `maven-compiler-plugin` và các phiên bản `3.1.0` / `3.13.0`.
+When inspecting, look for `maven-antrun-plugin`, `managed-validate-banner`, `maven-compiler-plugin`, and the versions `3.1.0` / `3.13.0`.
 
-**Quan trọng:** effective POM là **model cấu hình hiệu lực**; nó không phải bản log “plugin đã chạy ở thời điểm này”. Muốn biết execution thực sự chạy, cần xem build log, output và kết quả test/packaging.
+**Important:** the effective POM is the **effective configuration model**; it is not a log stating "this plugin ran at this moment." To know whether an execution actually ran, you must inspect the build log, output, and test/packaging results.
 
-## 8. Parent POM và inheritance: cách quản lý một lần cho nhiều module
+## 8. Parent POM and Inheritance: Managing Once for Many Modules
 
-Trong tổ chức có nhiều module, parent POM thường đặt phiên bản plugin ở `pluginManagement`:
+In an organization with many modules, the parent POM typically places plugin versions in `pluginManagement`:
 
 ```xml
 <build>
@@ -528,13 +528,13 @@ Trong tổ chức có nhiều module, parent POM thường đặt phiên bản p
 </build>
 ```
 
-Nếu các child có packaging `jar`, Maven gọi compiler/surefire theo default lifecycle. Parent-management giúp dùng cùng phiên bản và cấu hình được chọn, ngay cả khi child không viết plugin tường minh. Với plugin **không thuộc default binding**, child chủ động khai trong `build/plugins` để nhận cấu hình được quản lý.
+If children have `jar` packaging, Maven invokes compiler/surefire via the default lifecycle. Parent management ensures the same chosen versions and configuration are used, even when a child does not explicitly declare the plugin. For plugins **not belonging to a default binding**, the child actively declares them in `build/plugins` to receive the managed configuration.
 
-### Parent có `build/plugins` thì sao?
+### What if the parent has `build/plugins`?
 
-Nếu parent POM khai một plugin có executions trực tiếp dưới `build/plugins`, cấu hình đó **thường được kế thừa xuống child** (trừ khi có `<inherited>false</inherited>` hoặc quy tắc inheritance khác).
+If the parent POM declares a plugin with executions directly under `build/plugins`, that configuration **is typically inherited down to children** (unless `<inherited>false</inherited>` or other inheritance rules apply).
 
-Ví dụ:
+Example:
 
 ```xml
 <build>
@@ -562,9 +562,9 @@ Ví dụ:
 </build>
 ```
 
-Đây là **đoạn POM minh họa thay thế**, không thêm nguyên xi vào ví dụ thực hành vì sẽ thay đổi kết quả so sánh. Nếu đặt ở `build/plugins` của parent mà không hạn chế inheritance, execution có thể chạy trong cả hai child khi chúng đạt phase `validate`. Khác với quản lý ở `pluginManagement`, cách này **mang tính áp đặt** hơn.
+This is an **alternative illustrative POM snippet**; do not paste it verbatim into the practice example because it will change the comparison results. If placed in the parent's `build/plugins` without restricting inheritance, the execution can run in both children when they reach the `validate` phase. Unlike managing in `pluginManagement`, this approach is more **enforcing**.
 
-### `<inherited>false</inherited>` dùng khi nào?
+### When to use `<inherited>false</inherited>`?
 
 ```xml
 <plugin>
@@ -572,29 +572,29 @@ Ví dụ:
     <artifactId>maven-antrun-plugin</artifactId>
     <version>3.1.0</version>
     <inherited>false</inherited>
-    <!-- phần cấu hình cần dùng riêng ở parent -->
+    <!-- configuration used exclusively in the parent -->
 </plugin>
 ```
 
-Đoạn trên minh họa tùy chọn điều khiển inheritance ở **plugin level**; `<inherited>false</inherited>` có thể dùng để tránh truyền cấu hình plugin từ parent xuống child. Một `<execution>` cũng có tùy chọn `<inherited>` trong mô hình plugin execution.
+The snippet above illustrates the inheritance-control option at the **plugin level**; `<inherited>false</inherited>` can be used to prevent passing a plugin configuration from parent to child. An `<execution>` also has an `<inherited>` option in the plugin execution model.
 
-Đừng dùng tùy chọn này như biện pháp chữa mọi lỗi plugin chạy nhầm: cần phân biệt thực sự muốn plugin ở parent, chỉ muốn quản lý version, hay chỉ muốn kích hoạt ở một số child.
+Do not use this option as a cure-all for every misbehaving plugin run: you need to distinguish whether you genuinely want the plugin in the parent, only want to manage its version, or only want to activate it in certain children.
 
-### Aggregator khác parent
+### Aggregator vs. Parent
 
-Root `plugin-lab/pom.xml` có cả `<modules>` và được child dùng làm `<parent>`:
+Root `plugin-lab/pom.xml` both has `<modules>` and is used by children as `<parent>`:
 
-- `<modules>` quyết định các module được đưa vào **reactor** khi chạy build từ root.
-- `<parent>` quyết định **inheritance của POM**.
-- `<pluginManagement>` không tự tạo dependency reactor hoặc quyết định thứ tự build.
+- `<modules>` determines which modules are included in the **reactor** when running a build from the root.
+- `<parent>` determines **POM inheritance**.
+- `<pluginManagement>` does not create reactor dependencies or determine build order.
 
-Một module có thể tham gia aggregator mà kế thừa parent khác. Một project cũng có thể dùng parent POM đã publish ở remote repository mà không tham gia reactor nào cùng parent đó.
+A module can participate in an aggregator while inheriting from a different parent. A project can also use a parent POM published in a remote repository without participating in any reactor alongside that parent.
 
-## 9. Khi child override cấu hình được quản lý
+## 9. When a Child Overrides Managed Configuration
 
-`pluginManagement` là **cấu hình mặc định để dùng lại**, không phải luật bất biến. Child có thể thêm hoặc override các trường.
+`pluginManagement` is a **reusable default configuration**, not an immutable law. A child can add or override fields.
 
-Giả sử parent quản lý Compiler Plugin:
+Suppose the parent manages the Compiler Plugin:
 
 ```xml
 <pluginManagement>
@@ -611,7 +611,7 @@ Giả sử parent quản lý Compiler Plugin:
 </pluginManagement>
 ```
 
-Nếu child có yêu cầu Java 21 và môi trường thực sự cấp JDK/toolchain tương ứng, child có thể chủ động cấu hình:
+If a child requires Java 21 and the environment actually provides the corresponding JDK/toolchain, the child can explicitly configure:
 
 ```xml
 <build>
@@ -627,15 +627,15 @@ Nếu child có yêu cầu Java 21 và môi trường thực sự cấp JDK/tool
 </build>
 ```
 
-Đây chỉ là **đoạn minh họa**, không dùng với ví dụ JDK 17 đang chạy ở trên. Maven có thể nhận **version plugin `3.13.0` từ parent management**, còn tham số `release` tại child ghi đè giá trị được quản lý phù hợp.
+This is only an **illustrative snippet**; do not use it with the JDK 17 example running above. Maven can take **plugin version `3.13.0` from parent management**, while the `release` parameter in the child overrides the managed value appropriately.
 
-**Lưu ý:** `<release>21</release>` không có nghĩa JDK 17 bỗng có thể tạo bytecode Java 21. Nếu không dùng toolchain/JDK phù hợp, build sẽ lỗi kiểu “release version 21 not supported”.
+**Note:** `<release>21</release>` does not mean JDK 17 suddenly becomes able to produce Java 21 bytecode. Without a matching toolchain/JDK, the build will fail with an error like "release version 21 not supported".
 
-### Merge configuration phức tạp
+### Merging complex configurations
 
-Maven có các quy tắc hợp nhất DOM configuration giữa parent/child hoặc management/usage. Với phần tử XML lồng nhau, các thuộc tính như `combine.self="override"` và `combine.children="append"` đôi khi được sử dụng để điều khiển cách merge thay vì suy đoán rằng toàn bộ config được replace.
+Maven has rules for merging DOM configurations between parent/child or management/usage. For nested XML elements, attributes like `combine.self="override"` and `combine.children="append"` are sometimes used to control how merging behaves instead of assuming the entire config is replaced.
 
-Ví dụ minh họa một phần configuration được override:
+Illustrative example of overriding a configuration section:
 
 ```xml
 <configuration combine.self="override">
@@ -643,11 +643,11 @@ Ví dụ minh họa một phần configuration được override:
 </configuration>
 ```
 
-Đoạn này phải đặt trong đúng cấu trúc plugin, không phải POM độc lập. Không nên sử dụng các chỉ thị combine một cách tùy tiện; đọc **effective POM** và kiểm tra plugin behavior sau khi đổi.
+This snippet must be placed inside the proper plugin structure, not as a standalone POM. Do not use combine directives arbitrarily; read the **effective POM** and verify plugin behavior after making changes.
 
-## 10. Execution ID: cùng tên có thể merge, khác tên tạo execution khác
+## 10. Execution ID: Same Name Merges, Different Name Creates Another Execution
 
-Một plugin có thể có nhiều executions:
+A plugin can have multiple executions:
 
 ```xml
 <executions>
@@ -661,15 +661,15 @@ Một plugin có thể có nhiều executions:
 </executions>
 ```
 
-Đây là đoạn minh họa **chỉ hợp lệ khi plugin cụ thể có goal `check`**, không phải execution runnable độc lập.
+This illustrative snippet is **only valid when the specific plugin has a `check` goal**, not a standalone runnable execution.
 
-Trong inheritance:
+In inheritance:
 
-- Execution **cùng `id`** trong parent và child được hợp nhất/child có thể override các thành phần phù hợp, tùy cấu trúc và merge rules.
-- Execution có **`id` khác nhau** thường vẫn tồn tại riêng, nên có thể khiến **hai goals cùng chạy** nếu chúng cùng bind vào một phase.
-- Nếu không khai `id`, Maven có cơ chế ID mặc định; khi cần override có chủ đích, hãy khai ID rõ ràng.
+- Executions with the **same `id`** in parent and child are merged/the child can override the appropriate fields, depending on structure and merge rules.
+- Executions with **different `id`s** typically remain separate, which can cause **two goals to both run** if they are bound to the same phase.
+- If `id` is omitted, Maven has a default ID mechanism; when you need to override intentionally, declare an explicit ID.
 
-Ví dụ parent quản lý:
+Example managed by parent:
 
 ```xml
 <execution>
@@ -682,7 +682,7 @@ Ví dụ parent quản lý:
 </execution>
 ```
 
-Child kích hoạt plugin và muốn đổi thông điệp của **chính execution này** có thể khai **cùng ID**:
+A child that activates the plugin and wants to change the message of **this exact execution** can declare the **same ID**:
 
 ```xml
 <execution>
@@ -693,17 +693,17 @@ Child kích hoạt plugin và muốn đổi thông điệp của **chính execut
 </execution>
 ```
 
-Hai đoạn là ví dụ về **thành phần trong executions của cùng một plugin**, không dùng độc lập. Maven hợp nhất theo ID, giữ/bổ sung các trường không bị override theo effective configuration. Hãy xem `help:effective-pom` để xác nhận phase/goal thực tế, vì details có thể phụ thuộc merge và những cấu hình khác.
+These two snippets are examples of **elements inside `<executions>` of the same plugin**, not for standalone use. Maven merges by ID, keeping/supplementing non-overridden fields according to effective configuration. Inspect `help:effective-pom` to confirm the actual phase/goal, because details can depend on merging and other configurations.
 
-### Chú ý `default-compile`, `default-testCompile` và `default-cli`
+### Watch out for `default-compile`, `default-testCompile`, and `default-cli`
 
-Một số execution đến từ lifecycle bindings mặc định, có ID như `default-compile` hoặc `default-testCompile`. Khi cần điều chỉnh riêng execution mặc định, có thể có cách khai cùng ID trong cấu hình plugin. Direct CLI goal invocation cũng có cơ chế execution ID riêng như `default-cli` hoặc cú pháp `plugin:goal@executionId` trong Maven tương thích.
+Some executions come from default lifecycle bindings, with IDs like `default-compile` or `default-testCompile`. When you need to customize a default execution specifically, you can declare that same ID in the plugin configuration. Direct CLI goal invocation also has its own execution ID mechanism such as `default-cli` or the `plugin:goal@executionId` syntax in compatible Maven versions.
 
-**Không nên** tự thêm một execution `compiler:compile` mới với ID khác vào `compile` khi mặc định packaging `jar` đã có compiler goal. Việc đó có thể khiến Maven compile hai lần; hãy điều chỉnh configuration/ID của execution đã có hoặc plugin-level configuration cho nhu cầu đơn giản.
+**Do not** add a new `compiler:compile` execution with a different ID to `compile` when `jar` packaging already provides the compiler goal by default. Doing so can cause Maven to compile twice; adjust the configuration/ID of the existing execution or use plugin-level configuration for simple needs.
 
-## 11. Hai kiểu cấu hình thường gặp trong thực tế
+## 11. Common Real-World Configuration Patterns
 
-### Kiểu A — quản lý version ở parent, kích hoạt khi cần
+### Pattern A — Manage versions in parent, activate when needed
 
 Parent:
 
@@ -731,7 +731,7 @@ Parent:
 </build>
 ```
 
-Child **cần** task:
+Child that **needs** the task:
 
 ```xml
 <build>
@@ -744,17 +744,17 @@ Child **cần** task:
 </build>
 ```
 
-Child **không cần** thì không thêm plugin ấy. Đây là thiết kế phù hợp khi chỉ một số module chạy code generation, special packaging, static analysis hoặc deploy-specific task.
+Children that **do not need** it do not add that plugin. This design fits when only some modules run code generation, special packaging, static analysis, or deploy-specific tasks.
 
-### Kiểu B — áp dụng plugin/execution cho mọi child qua parent
+### Pattern B — Apply a plugin/execution to every child via the parent
 
-Đặt plugin thực sự dưới `build/plugins` của parent (với inheritance mặc định). Dùng khi policy cần chạy nhất quán tại mọi module: ví dụ license check, code quality hoặc verification. Tuy nhiên, nhớ đánh giá packaging `pom` của parent, vì chính root cũng có thể chạy execution đã bind nếu không được giới hạn hợp lý.
+Place the plugin directly under the parent's `build/plugins` (with default inheritance). Use this when a policy must run consistently in every module: for example, license checking, code quality, or verification. However, remember to evaluate the parent's `pom` packaging, because the root itself may also run the bound execution if not appropriately scoped.
 
-**Chọn kiểu B có chủ đích**; nếu một plugin không áp dụng cho tất cả module, thường nên quản lý ở `pluginManagement` rồi cho module cần thiết khai `plugins`.
+**Choose Pattern B intentionally**; if a plugin does not apply to all modules, it is usually better to manage it in `pluginManagement` and let the needed modules declare it in `plugins`.
 
-### Kiểu C — dùng plugin mặc định của lifecycle, quản lý version ở parent
+### Pattern C — Use default lifecycle plugins, manage versions in parent
 
-Các plugin như Compiler, Resources, Surefire và Jar được gọi thông qua lifecycle của `jar`. Một `pluginManagement` ở parent có thể pin version và cấu hình chung mà child không phải khai lại:
+Plugins like Compiler, Resources, Surefire, and Jar are invoked through the `jar` lifecycle. A `pluginManagement` section in the parent can pin versions and shared configurations without children having to redeclare them:
 
 ```xml
 <pluginManagement>
@@ -779,16 +779,16 @@ Các plugin như Compiler, Resources, Surefire và Jar được gọi thông qua
 </pluginManagement>
 ```
 
-Điều này **không** chứng minh mọi loại test tự động có execution phù hợp: nếu bạn dùng Maven Failsafe cho integration tests, các executions `integration-test`/`verify` vẫn cần cấu hình riêng khi muốn thực sự chạy.
+This does **not** mean every type of automated test already has an appropriate execution: if you use Maven Failsafe for integration tests, the `integration-test`/`verify` executions still need separate configuration to actually run.
 
-## 12. Vì sao không được nhầm với dependency management hoặc plugin dependencies?
+## 12. Why Not Confuse This with Dependency Management or Plugin Dependencies?
 
-Một project có hai classpath chính cần phân biệt:
+A project has two main classpaths to distinguish:
 
-1. **Project dependencies**: những thư viện mà ứng dụng dùng để compile/test/run.
-2. **Plugin dependencies**: các thư viện mà Maven plugin cần để thực hiện goal của chính plugin.
+1. **Project dependencies**: libraries that the application uses to compile/test/run.
+2. **Plugin dependencies**: libraries that a Maven plugin needs to execute the plugin's own goal.
 
-Ví dụ, khai một project dependency:
+For example, declaring a project dependency:
 
 ```xml
 <dependencies>
@@ -800,9 +800,9 @@ Ví dụ, khai một project dependency:
 </dependencies>
 ```
 
-Không làm Compiler Plugin tự đổi phiên bản.
+does not cause the Compiler Plugin to change its own version.
 
-Ngược lại, dependency nằm **bên trong plugin**:
+Conversely, a dependency nested **inside a plugin**:
 
 ```xml
 <plugin>
@@ -810,52 +810,52 @@ Ngược lại, dependency nằm **bên trong plugin**:
     <artifactId>maven-antrun-plugin</artifactId>
     <version>3.1.0</version>
     <dependencies>
-        <!-- plugin-specific dependencies, nếu có nhu cầu hợp lệ -->
+        <!-- plugin-specific dependencies, if legitimately needed -->
     </dependencies>
 </plugin>
 ```
 
-không tương đương việc thêm dependency ấy vào classpath của mã ứng dụng. Đoạn trên là minh họa cấu trúc, không phải cấu hình plugin dependency hoàn chỉnh.
+is not equivalent to adding that dependency to the application code's classpath. The snippet above illustrates structure, not a complete plugin dependency configuration.
 
-Cơ chế **`<dependencyManagement>` của project không bảo đảm quản lý transitive dependencies của plugin**. Nếu lỗi thuộc plugin classpath, hãy kiểm tra plugin version, plugin dependency declarations, Maven/plugin compatibility và plugin repository.
+A project's **`<dependencyManagement>` mechanism is not guaranteed to manage a plugin's transitive dependencies**. If an error belongs to the plugin classpath, check the plugin version, plugin dependency declarations, Maven/plugin compatibility, and plugin repositories.
 
-## 13. Phân biệt trực tiếp gọi plugin goal với chạy lifecycle
+## 13. Distinguishing Direct Plugin Goal Invocation from Running a Lifecycle
 
-Hai command:
+Two commands:
 
 ```bash
 mvn clean verify
 mvn org.apache.maven.plugins:maven-antrun-plugin:3.1.0:run
 ```
 
-không cùng nghĩa:
+do not mean the same thing:
 
-- `mvn clean verify` chạy lifecycle phases cho tới verify (và clean lifecycle), bao gồm các goals được bind bởi packaging và POM executions.
-- Lệnh thứ hai **gọi trực tiếp một goal** của AntRun Plugin. Nó không mặc nhiên chạy tất cả phases trước verify. Goal có thể cần configuration phù hợp; khi gọi trực tiếp, execution/configuration được chọn còn tùy cách bạn khai và cách Maven xử lý `default-cli` hoặc execution ID.
-- Muốn chạy một execution cụ thể đã cấu hình, Maven hỗ trợ cú pháp `plugin:goal@executionId` trong các phiên bản tương thích, nhưng cần hiểu plugin configuration thực tế.
+- `mvn clean verify` runs lifecycle phases up to `verify` (and the `clean` lifecycle), including goals bound by packaging and POM executions.
+- The second command **directly invokes a goal** of the AntRun Plugin. It does not automatically run all phases prior to `verify`. The goal may need appropriate configuration; when invoked directly, which execution/configuration is chosen depends on how you declare it and how Maven handles `default-cli` or execution IDs.
+- To run a specific configured execution, Maven supports the `plugin:goal@executionId` syntax in compatible versions, though you need to understand the actual plugin configuration.
 
-Ví dụ:
+Example:
 
 ```bash
 mvn -f active-app/pom.xml validate
 mvn -f active-app/pom.xml help:effective-pom
 ```
 
-Command `validate` ở ví dụ làm AntRun execution được bind chạy; `help:effective-pom` chỉ **hiển thị mô hình**, không tương đương thực thi các goals build.
+In this example, the `validate` command runs the bound AntRun execution; `help:effective-pom` only **displays the model**, which is not equivalent to executing the build goals.
 
-### Plugin prefix và version
+### Plugin prefix and version
 
-`mvn compiler:compile` dùng prefix resolution; nếu muốn cố định chính xác plugin:
+`mvn compiler:compile` uses prefix resolution; if you want to pin the exact plugin:
 
 ```bash
 mvn org.apache.maven.plugins:maven-compiler-plugin:3.13.0:compile
 ```
 
-Cách gọi đầy đủ giúp bỏ qua mơ hồ prefix/phiên bản, nhưng **vẫn không tự chạy tất cả lifecycle prerequisite**. Vì vậy thông thường hãy chọn phase `mvn compile`/`mvn test`/`mvn verify` để Maven thực hiện thứ tự build đúng; chỉ gọi goal trực tiếp khi biết lý do.
+The fully qualified form avoids prefix/version ambiguity, but **still does not automatically run all lifecycle prerequisites**. Therefore, normally choose phases like `mvn compile`/`mvn test`/`mvn verify` so Maven performs the build order properly; only invoke a goal directly when you know why.
 
-## 14. Kiểm tra plugin đang dùng version nào
+## 14. Checking Which Plugin Version Is Being Used
 
-Các lệnh hữu ích:
+Useful commands:
 
 ```bash
 mvn help:effective-pom
@@ -864,12 +864,12 @@ mvn help:active-profiles
 mvn help:describe -Dplugin=org.apache.maven.plugins:maven-compiler-plugin -Dgoal=compile -Ddetail
 ```
 
-- **Effective POM**: kiểm tra thông tin kế thừa/merge của `build/plugins` và `pluginManagement`; xem version và executions hiệu lực.
-- **Verbose effective POM**: ở plugin version hỗ trợ, các chú thích có thể giúp truy nguồn cấu hình từ parent/profile/POM.
-- **Active profiles**: profile có thể thêm plugin hoặc thay đổi cấu hình.
-- **`help:describe`**: xem goal/parameters của plugin; rất hữu ích khi không rõ tên tham số trong `configuration`.
+- **Effective POM**: inspects inheritance/merge information of `build/plugins` and `pluginManagement`; sees effective versions and executions.
+- **Verbose effective POM**: in supporting plugin versions, comments can help trace configuration sources from parent/profile/POM.
+- **Active profiles**: profiles can add plugins or alter configuration.
+- **`help:describe`**: views plugin goals/parameters; very useful when parameter names in `configuration` are unclear.
 
-Với bài thực hành, nên so sánh hai child bằng:
+For the hands-on lab, compare the two children using:
 
 ```bash
 mvn -f passive-app/pom.xml help:effective-pom
@@ -878,57 +878,57 @@ mvn -B -ntp -pl passive-app validate
 mvn -B -ntp -pl active-app validate
 ```
 
-Nếu một execution có vẻ không chạy, hãy kiểm tra xem nó:
+If an execution does not seem to run, check whether it:
 
-1. Chỉ tồn tại dưới `pluginManagement` hay đã có plugin được kích hoạt?
-2. Có `<goals>` không, và goal đó có thật sự thuộc plugin?
-3. Có `<phase>` phù hợp hoặc goal có default phase binding không?
-4. Build đã chạy đến phase đó chưa?
-5. `<inherited>false</inherited>` hoặc profile có ngăn/đổi cấu hình không?
-6. Có bị merge/override bằng execution `id` cùng tên không?
-7. Có đang xem đúng module và POM thực tế không?
+1. Exists only under `pluginManagement` or has the plugin already activated?
+2. Has `<goals>`, and does that goal actually belong to the plugin?
+3. Has a suitable `<phase>` or does the goal have a default phase binding?
+4. Has the build reached that phase?
+5. Has `<inherited>false</inherited>` or a profile blocked/altered the configuration?
+6. Was merged/overridden by an execution `id` with the same name?
+7. Are you looking at the right module and actual POM?
 
-Khi cần, dùng `mvn -e` để có stacktrace hoặc `mvn -X` để debug plugin resolution/execution. Không đăng nguyên debug logs chứa đường dẫn, private repository URL hay secrets lên nơi công khai.
+When needed, use `mvn -e` for stack traces or `mvn -X` to debug plugin resolution/execution. Do not post raw debug logs containing file paths, private repository URLs, or secrets in public places.
 
-## 15. Lỗi phổ biến và hướng xử lý
+## 15. Common Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân hay gặp | Cách xử lý |
+| Symptom | Common Cause | How to Fix |
 | --- | --- | --- |
-| Khai plugin trong `pluginManagement` nhưng không chạy | Chỉ quản lý, chưa có plugin usage/binding | Thêm plugin vào `build/plugins` khi cần; với goal tự chọn, cấu hình execution |
-| Module bất ngờ chạy plugin | Parent khai plugin/execution trong `build/plugins` và kế thừa | Kiểm tra parent, `inherited`, effective POM và profiles |
-| Maven Compiler vẫn chạy dù child không có `plugins` | Default lifecycle binding của packaging `jar` | Đây là hành vi đúng; dùng pluginManagement để quản lý version/config |
-| Plugin sai version | Không pin version, parent override, profile hoặc effective management khác kỳ vọng | Kiểm tra effective POM và pin plugin version có chủ đích |
-| `No plugin found for prefix` | Prefix/pluginGroups/pluginRepositories hoặc metadata resolution | Kiểm tra plugin repo/settings; thử tọa độ plugin đầy đủ |
-| `PluginResolutionException` | Plugin artifact/dependencies không resolve được | Kiểm tra `pluginRepositories`, mirror, quyền và network |
-| Plugin thực thi hai lần | Goal đã có default lifecycle binding, lại thêm custom execution hoặc IDs khác nhau | Kiểm tra các executions và lifecycle mapping |
-| Child không override đúng | Config merge, execution ID không khớp hoặc parent inheritance | Dùng đúng `id`, xem effective POM và `combine.*` nếu cần |
-| Chỉnh `dependencyManagement` mà plugin không thay | Hai cơ chế khác nhau | Đổi `pluginManagement`/`build/plugins` |
-| Module chỉ dùng Maven 17? | Nhầm version của JDK, compiler target và Maven | Kiểm tra `mvn -version`, `java -version`, `release`/toolchains |
-| Plugin chạy khi bạn gọi goal trực tiếp nhưng không chạy khi `verify` | Chưa bind goal vào phase hoặc chưa kích hoạt plugin | Tạo execution với `phase/goals` phù hợp |
-| Plugin configuration không có tác dụng | Tham số đặt sai level hoặc không được goal hỗ trợ | Xem `help:describe`/plugin docs và effective POM |
+| Plugin declared in `pluginManagement` but does not run | Only managed; no plugin usage/binding yet | Add the plugin to `build/plugins` when needed; for custom goals, configure an execution |
+| Module unexpectedly runs a plugin | Parent declared plugin/execution in `build/plugins` and it was inherited | Check parent, `inherited`, effective POM, and profiles |
+| Maven Compiler still runs even though child has no `plugins` | Default lifecycle binding of `jar` packaging | This is correct behavior; use `pluginManagement` to manage version/config |
+| Wrong plugin version | Version not pinned, parent override, profile, or effective management differs from expectation | Check effective POM and intentionally pin plugin version |
+| `No plugin found for prefix` | Prefix/`pluginGroups`/`pluginRepositories` or metadata resolution issue | Check plugin repo/settings; try full plugin coordinates |
+| `PluginResolutionException` | Plugin artifact/dependencies cannot be resolved | Check `pluginRepositories`, mirrors, permissions, and network |
+| Plugin executes twice | Goal already has a default lifecycle binding, and a custom execution or different IDs were added | Inspect executions and lifecycle mapping |
+| Child does not override properly | Config merge, mismatched execution ID, or parent inheritance | Use the right `id`, check effective POM and `combine.*` if needed |
+| Changing `dependencyManagement` does not affect plugin | Two different mechanisms | Change `pluginManagement`/`build/plugins` |
+| Module only uses Maven 17? | Confusing JDK version, compiler target, and Maven version | Check `mvn -version`, `java -version`, `release`/toolchains |
+| Plugin runs when invoking goal directly but not during `verify` | Goal not bound to a phase or plugin not activated | Create an execution with appropriate `phase`/`goals` |
+| Plugin configuration has no effect | Parameter placed at wrong level or unsupported by goal | Check `help:describe`/plugin docs and effective POM |
 
-**Không nên “chữa” một plugin không chạy bằng cách copy toàn bộ `pluginManagement` vào `plugins` trong tất cả modules.** Điều đó dễ tạo duplicate executions, thay đổi lifecycle không mong muốn và tăng chi phí bảo trì. Xác định module nào cần chạy plugin trước.
+**Do not "fix" a non-running plugin by copying all of `pluginManagement` into `plugins` across every module.** That easily creates duplicate executions, unwanted lifecycle changes, and higher maintenance costs. Determine which modules need to run the plugin first.
 
-## 16. Cách thiết kế một parent POM có trách nhiệm
+## 16. Designing a Responsible Parent POM
 
-Một parent POM ổn định thường nên:
+A stable parent POM should usually:
 
-1. **Pin version của plugins** trong `pluginManagement` để CI/laptop không phụ thuộc version Maven tự chọn. Ưu tiên phiên bản plugin được tổ chức kiểm thử.
-2. **Quản lý Java release/encoding** và những tham số không có sự khác biệt giữa modules.
-3. Đặt plugin tùy chọn trong `pluginManagement`, để child khai `build/plugins` khi cần.
-4. Đặt policy bắt buộc cho mọi child trong `build/plugins` có chủ đích, và hiểu tác dụng của inheritance.
-5. Không gắn mục tiêu tùy chọn vào phase quá sớm nếu nó gây build chậm hoặc fail trên module không cần.
-6. Giữ **execution IDs có tên rõ**, để child override có kiểm soát.
-7. Không khai trùng cùng một plugin nhiều lần trong một danh sách `build/plugins`; Maven 3 có thể cảnh báo và Maven 4 có thể coi đây là lỗi.
-8. Chạy `help:effective-pom` và build smoke tests trên cả module dùng và không dùng plugin khi nâng parent.
-9. Tách dependency version policy (`dependencyManagement`/BOM) khỏi plugin version policy (`pluginManagement`) khi các nhóm có vòng đời nâng cấp khác nhau.
-10. Tài liệu hóa những plugin thực sự chạy ở mỗi lifecycle phase và những plugin chỉ được quản lý.
+1. **Pin plugin versions** in `pluginManagement` so CI/laptops do not depend on versions chosen automatically by Maven. Prefer plugin versions tested by the organization.
+2. **Manage Java release/encoding** and parameters that do not differ across modules.
+3. Place optional plugins in `pluginManagement`, letting children declare `build/plugins` when needed.
+4. Intentionally place mandatory policies for all children in `build/plugins`, and understand the effect of inheritance.
+5. Do not bind optional goals to overly early phases if they slow down or fail builds on modules that do not need them.
+6. Keep **execution IDs clearly named**, allowing controlled child overrides.
+7. Do not declare the same plugin twice in a single `build/plugins` list; Maven 3 may warn and Maven 4 may treat this as an error.
+8. Run `help:effective-pom` and build smoke tests on both modules that use and do not use the plugin when upgrading the parent.
+9. Separate dependency version policy (`dependencyManagement`/BOM) from plugin version policy (`pluginManagement`) when teams have different upgrade cycles.
+10. Document which plugins actually run in each lifecycle phase and which plugins are only managed.
 
-**Về bảo mật:** một plugin được kích hoạt trong CI có thể chạy code và truy cập filesystem/network theo quyền của runner. Không thêm plugin lạ vào `build/plugins` chỉ để tránh một warning; thẩm định nguồn plugin và version, giới hạn quyền CI và không cấp secrets cho job không đáng tin cậy.
+**Regarding security:** a plugin activated in CI can execute code and access the filesystem/network under the runner's permissions. Do not add unfamiliar plugins to `build/plugins` just to silence a warning; vet the plugin source and version, restrict CI permissions, and do not grant secrets to untrusted jobs.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-**Bài 1:** Parent chỉ có:
+**Exercise 1:** The parent only has:
 
 ```xml
 <pluginManagement>
@@ -952,45 +952,45 @@ Một parent POM ổn định thường nên:
 </pluginManagement>
 ```
 
-Child `jar` không có AntRun trong `build/plugins`. Chạy `mvn validate` có tự chạy AntRun không?
+A `jar` child does not have AntRun in `build/plugins`. Does running `mvn validate` automatically run AntRun?
 
-**Đáp án:** Không, vì AntRun chỉ được **quản lý** và không có lifecycle default binding cho AntRun trong packaging `jar`. Muốn chạy execution này, khai plugin AntRun trong `build/plugins` của child (hoặc cấu hình usage tương đương). Đây là snippet plugin management, chưa phải POM đầy đủ.
+**Answer:** No, because AntRun is only **managed** and has no default lifecycle binding for AntRun in `jar` packaging. To run this execution, declare the AntRun plugin in the child's `build/plugins` (or an equivalent usage configuration). This is a plugin management snippet, not a full POM.
 
-**Bài 2:** Child `jar` không khai `maven-compiler-plugin` trong `build/plugins` nhưng parent `pluginManagement` pin Compiler `3.13.0` với release `17`. Chạy `mvn compile` có compile Java không?
+**Exercise 2:** A `jar` child does not declare `maven-compiler-plugin` in `build/plugins`, but the parent's `pluginManagement` pins Compiler `3.13.0` with release `17`. Does running `mvn compile` compile Java?
 
-**Đáp án:** Có, theo lifecycle default binding của packaging `jar`. Managed version/config được dùng cho compiler khi Maven thực thi plugin đó. Điều kiện là JDK/toolchain và plugin tương thích, source hợp lệ và các dependency resolve thành công.
+**Answer:** Yes, according to the default lifecycle binding of `jar` packaging. The managed version/config is used for the compiler when Maven executes that plugin. This assumes JDK/toolchain and plugin compatibility, valid source, and successful dependency resolution.
 
-**Bài 3:** Parent khai AntRun execution trong `build/plugins`, không đặt `<inherited>false</inherited>`. Child không tự khai AntRun. Có thể plugin ấy chạy trong child không?
+**Exercise 3:** The parent declares an AntRun execution in `build/plugins` without setting `<inherited>false</inherited>`. The child does not declare AntRun itself. Can that plugin run in the child?
 
-**Đáp án:** Có. `build/plugins` của parent thường được kế thừa, gồm các executions theo quy tắc Maven model. Cần xem effective POM để chắc chắn trong tình huống cụ thể.
+**Answer:** Yes. The parent's `build/plugins` is normally inherited, including executions per Maven model rules. Inspect the effective POM to be certain in your specific situation.
 
-**Bài 4:** Một plugin có hai executions có `id` khác nhau, cả hai bind cùng goal vào `validate`. Có thể goal bị chạy hai lần không?
+**Exercise 4:** A plugin has two executions with different `id`s, both binding the same goal to `validate`. Can the goal run twice?
 
-**Đáp án:** Có. Hai execution khác nhau có thể đều tham gia lifecycle. Nếu bạn đang muốn override execution từ parent, dùng cùng ID có chủ đích và xác minh effective POM.
+**Answer:** Yes. Two distinct executions can both participate in the lifecycle. If you intend to override an execution from the parent, intentionally use the same ID and verify the effective POM.
 
-**Bài 5:** Bạn muốn áp dụng JaCoCo/Checkstyle cho một số module nhưng không phải toàn bộ reactor. Nên làm gì?
+**Exercise 5:** You want to apply JaCoCo/Checkstyle to some modules but not the entire reactor. What should you do?
 
-**Đáp án:** Đặt version/config/executions được quản lý tại parent `pluginManagement`, cho những child được chọn khai plugin trong `build/plugins`; hoặc dùng profile/parent phù hợp nếu chính sách khác. Đừng áp đặt một execution ở `build/plugins` của parent rồi kỳ vọng tất cả child tự loại nó.
+**Answer:** Place the managed version/config/executions in the parent's `pluginManagement`, and let the selected children declare the plugin in `build/plugins`; or use an appropriate profile/parent if the policy differs. Do not enforce an execution in the parent's `build/plugins` and expect every child to opt out on its own.
 
-## 18. Checklist trước khi kết luận cấu hình plugin đúng
+## 18. Checklist Before Concluding a Plugin Configuration Is Correct
 
-- [ ] Plugin được khai tại đúng chỗ: `build/plugins` hay `build/pluginManagement/plugins`?
-- [ ] Biết plugin đó được gọi bởi **default lifecycle binding** hay bởi **custom execution**.
-- [ ] Mọi plugin quan trọng có version pin, không dựa vào version tùy chọn.
-- [ ] Nếu là plugin tùy chọn, module cần dùng đã khai plugin trong `build/plugins` chưa?
-- [ ] Execution có `id`, `goals`, `phase` phù hợp chưa?
-- [ ] Có nguy cơ goal chạy hai lần vì default binding và custom execution không?
-- [ ] Plugin-level configuration và execution-level configuration đặt đúng nơi chưa?
-- [ ] Parent inheritance, `<inherited>`, active profiles và merge rules đã được xét chưa?
-- [ ] `dependencyManagement`/BOM không bị nhầm với `pluginManagement`.
-- [ ] Các plugin dependencies không bị nhầm với classpath dependencies của ứng dụng.
-- [ ] Đã so sánh `help:effective-pom` với log build ở đúng module.
-- [ ] Đã kiểm tra `mvn -version` và Java release/toolchain khi gặp lỗi compiler.
-- [ ] Đã chạy `mvn clean verify` và kiểm tra output/test phù hợp sau khi thay đổi policy.
+- [ ] Is the plugin declared in the right place: `build/plugins` or `build/pluginManagement/plugins`?
+- [ ] Know whether the plugin is invoked by a **default lifecycle binding** or by a **custom execution**.
+- [ ] Every important plugin has a pinned version, not relying on an arbitrary version.
+- [ ] If it is an optional plugin, have the modules that need it declared the plugin in `build/plugins`?
+- [ ] Does the execution have an appropriate `id`, `goals`, and `phase`?
+- [ ] Is there a risk of a goal running twice due to default binding plus custom execution?
+- [ ] Are plugin-level configuration and execution-level configuration placed in the right spots?
+- [ ] Have parent inheritance, `<inherited>`, active profiles, and merge rules been accounted for?
+- [ ] `dependencyManagement`/BOM is not confused with `pluginManagement`.
+- [ ] Plugin dependencies are not confused with application classpath dependencies.
+- [ ] Compared `help:effective-pom` against the build log in the right module.
+- [ ] Checked `mvn -version` and Java release/toolchain when encountering compiler errors.
+- [ ] Ran `mvn clean verify` and verified appropriate output/tests after changing policy.
 
-**Ghi nhớ:** `build/plugins` là nơi **sử dụng build plugin** và cấu hình các executions mong muốn; `build/pluginManagement` là nơi **quản lý những thông số sẽ được áp dụng khi plugin được sử dụng**. Những plugin **đã được packaging bind mặc định** (như Compiler cho `jar`) vẫn có thể thực thi và nhận cấu hình từ management. Muốn hiểu chính xác build chạy gì, xem **effective POM + lifecycle mapping + build log**, không chỉ đếm số dòng plugin trong POM.
+**Remember:** `build/plugins` is where you **use build plugins** and configure desired executions; `build/pluginManagement` is where you **manage parameters that will be applied when a plugin is used**. Plugins **already bound by packaging by default** (such as Compiler for `jar`) can still execute and receive configuration from management. To know precisely what a build runs, inspect **effective POM + lifecycle mapping + build log**, not just by counting plugin lines in the POM.
 
-## Tài liệu Apache Maven chính thức
+## Official Apache Maven Documentation
 
 - [POM Reference — Build, Plugins, Plugin Management](https://maven.apache.org/pom.html)
 - [Guide to Configuring Plug-ins — Configuration, Executions, Inheritance](https://maven.apache.org/guides/mini/guide-configuring-plugins.html)

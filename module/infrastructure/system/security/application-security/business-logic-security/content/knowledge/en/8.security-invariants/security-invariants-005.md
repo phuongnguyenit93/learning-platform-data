@@ -1,63 +1,63 @@
-# Invariant monitoring — Giám sát bất biến bảo mật
+# Invariant monitoring
 
-Một hệ thống có thể có guard kiểm tra quyền, transaction và ràng buộc dữ liệu nhưng vẫn cần phát hiện khi quy tắc bị phá qua đường ghi mới, lỗi triển khai, tác vụ vận hành hoặc sai lệch giữa các dịch vụ. Ngược lại, một dashboard không báo lỗi chưa chứng minh quy tắc đang được giữ nếu dữ liệu giám sát đã ngừng cập nhật.
+A system may have authorization guards, transactions, and data constraints yet still need to detect when rules are broken via new write paths, deployment bugs, operational tasks, or cross-service drift. Conversely, a dashboard reporting no errors does not prove rules are holding if monitoring data has stopped updating.
 
-**Invariant monitoring** là việc quan sát và đánh giá các điều kiện nghiệp vụ hoặc bảo mật trên trạng thái, quyết định và tác động thực tế. Mục tiêu là phát hiện vi phạm hoặc thiếu bằng chứng đúng lúc, cung cấp dữ liệu điều tra và hỗ trợ phản ứng có kiểm soát.
+**Invariant monitoring** is observing and evaluating business or security conditions over actual state, decisions, and effects. The goal is timely detection of violations or missing evidence, providing investigation data, and supporting controlled responses.
 
-Trong chương **Security Invariants**, bài học này tập trung vào giám sát quy tắc liên quan đến phê duyệt, giá, quyền theo đối tượng, transaction, idempotency và giới hạn tài nguyên. Ví dụ xuyên suốt là giám sát tiền hoàn và các cam kết hoàn tiền, vì nó thể hiện rõ nhu cầu có dữ liệu nhất quán, xử lý bất đồng bộ và phân biệt vi phạm với trạng thái chưa rõ.
+In the **Security Invariants** chapter, this lesson focuses on monitoring rules related to approvals, pricing, object-level authorization, transactions, idempotency, and resource limits. The running example is monitoring refunds and refund commitments, as it clearly shows the need for consistent data, asynchronous handling, and distinguishing violations from unknown states.
 
-## 1. Giám sát, thực thi và audit có vai trò khác nhau
+## 1. Monitoring, enforcement, and audit serve different roles
 
-| Cơ chế | Câu hỏi chính | Ví dụ |
+| Mechanism | Primary question | Example |
 | --- | --- | --- |
-| Enforcement | Có cho phép tác động này xảy ra không? | Không cấp giữ chỗ khi ngân sách hoàn không đủ |
-| Audit | Điều gì đã xảy ra và được quy cho chủ thể nào? | Ghi người yêu cầu, số tiền, quyết định và transaction liên quan |
-| Invariant monitoring | Trạng thái hoặc tác động quan sát được có thỏa quy tắc không? | Phát hiện tổng đã hoàn và đang giữ chỗ vượt giới hạn |
-| Giám sát vận hành | Thành phần có hoạt động và có đủ năng lực không? | Worker ngừng chạy, backlog tăng hoặc cơ sở dữ liệu chậm |
-| Phát hiện bất thường | Hành vi có khác mô hình thường gặp không? | Số lần hoàn tăng đột biến ở một nhóm tài khoản |
+| Enforcement | Should this effect be allowed to happen? | Refuse reservation when refund budget is insufficient |
+| Audit | What happened and to which principal is it attributed? | Record requester, amount, decision, and related transaction |
+| Invariant monitoring | Does observed state or effect satisfy the rules? | Detect confirmed refunds plus active reservations exceeding limit |
+| Operational monitoring | Are components running with enough capacity? | Worker stopped, backlog growing, or database slowing down |
+| Anomaly detection | Does behavior deviate from typical patterns? | Sudden spike in refunds on a group of accounts |
 
-Các cơ chế bổ trợ nhau. Giám sát không thay thế điểm thực thi chủ động, và một dòng audit không tự chứng minh invariant đã được giữ.
+These mechanisms complement each other. Monitoring does not replace proactive enforcement points, and an audit row alone does not prove an invariant was preserved.
 
-Một kiểm tra sau commit có thể phát hiện vi phạm nhưng không tự rollback tác động đã xảy ra. Nếu kiểm tra nằm trước commit và chặn thay đổi khi sai, nó đang tham gia thực thi invariant chứ không chỉ quan sát.
+A post-commit check can detect a violation without rolling back already-executed effects. If a check runs before commit and blocks invalid writes, it participates in enforcing the invariant rather than merely observing it.
 
-### 1.1. Không đồng nhất vi phạm với tín hiệu đáng ngờ
+### 1.1. Do not equate violations with suspicious signals
 
-Nhiều lần bị từ chối có thể là dấu hiệu tấn công, lỗi client hoặc thao tác nhầm. Chúng chưa chứng minh tiền đã bị hoàn vượt giới hạn.
+Frequent rejections may signal an attack, a buggy client, or user mistakes. They do not prove money was refunded beyond the limit.
 
-Ngược lại, chỉ một bản ghi được xác minh là vi phạm điều kiện cứng cũng có thể quan trọng dù tỷ lệ lỗi toàn hệ thống rất thấp. Không nên đợi đủ nhiều lần vi phạm mới công nhận rằng quy tắc không được giữ.
+Conversely, even a single verified record violating a hard condition can be critical despite a very low system-wide error rate. Do not wait for a high count of violations before acknowledging a rule is not being preserved.
 
-## 2. Chuyển invariant thành hợp đồng giám sát
+## 2. Turning an invariant into a monitoring contract
 
-Một monitor chỉ hữu ích khi biết chính xác nó đang đánh giá điều gì và kết luận có hiệu lực trong phạm vi nào.
+A monitor is useful only when you know precisely what it evaluates and within what scope conclusions hold.
 
-| Nội dung hợp đồng | Điều cần ghi |
+| Contract element | What to specify |
 | --- | --- |
-| Mã và mục đích | Quy tắc nào, tài sản nào được bảo vệ |
-| Predicate | Điều kiện cụ thể hoặc quan hệ phải thỏa |
-| Phạm vi | Tổ chức, đối tượng, tiền tệ, loại thao tác hoặc kỳ tính |
-| Nguồn có thẩm quyền | Bảng, bản ghi quyết định, sự kiện hoặc xác nhận bên ngoài nào |
-| Ranh giới thời gian | Tại commit, tại quyết định, sau một mốc xử lý hay trong thời hạn nào |
-| Tính đầy đủ cần có | Những phần dữ liệu nào phải hiện diện để kết luận |
-| Độ trễ cho phép | Vì sao có độ trễ và khi nào dữ liệu phải hội tụ |
-| Trạng thái đánh giá | Đạt, vi phạm, đang chờ, chưa đủ dữ liệu hoặc ngoài phạm vi |
-| Bằng chứng | Giá trị, phiên bản và liên kết nào cần giữ |
-| Phản ứng | Ai xử lý, cần xác minh gì và có được tự động chặn phạm vi nào không |
+| ID and purpose | Which rule and which asset are protected |
+| Predicate | Concrete condition or relation that must hold |
+| Scope | Organization, object, currency, operation type, or period |
+| Authoritative sources | Which tables, decision records, events, or external confirmations |
+| Time boundary | At commit, at decision, after a processing milestone, or within what deadline |
+| Required completeness | Which data pieces must be present to conclude |
+| Allowed lag | Why lag exists and when data must converge |
+| Evaluation states | Pass, violation, pending, insufficient data, or out of scope |
+| Evidence | Which values, versions, and links to retain |
+| Response | Who handles it, what to verify, and whether any scoped auto-block is allowed |
 
-Ví dụ yếu:
+Weak example:
 
-> Cảnh báo khi hoàn tiền có vấn đề.
+> Alert when refunds have issues.
 
-Ví dụ cụ thể:
+Concrete example:
 
-> Với mỗi khoản thanh toán và tiền tệ trong mô hình đã chọn, kiểm tra tại một ảnh chụp nhất quán rằng số tiền đã hoàn cộng số tiền đang giữ chỗ không vượt giới hạn hoàn. Nếu thiếu dữ liệu nguồn hoặc chưa biết ảnh chụp có đầy đủ hay không, không kết luận đạt.
+> For each payment and currency in the chosen model, verify at a consistent snapshot that total refunded plus total currently reserved does not exceed the refund limit. If source data is missing or snapshot completeness is unknown, do not conclude pass.
 
-Hợp đồng còn phải phân biệt thời gian phát sinh, thời gian ghi nhận, thời gian monitor đọc và thời gian phát cảnh báo. Một timestamp duy nhất thường không đủ giải thích độ trễ.
+The contract must also distinguish event occurrence time, recording time, monitor read time, and alert emission time. A single timestamp rarely suffices to explain lag.
 
-## 3. Ví dụ: giám sát giới hạn hoàn tiền
+## 3. Example: monitoring refund limits
 
-Giả sử hệ thống có giới hạn hoàn `P`, tổng đã hoàn thành công `F` và tổng đang giữ chỗ `R` cho một khoản thanh toán.
+Suppose the system has refund limit `P`, confirmed successful refund total `F`, and currently reserved total `R` for a payment.
 
-Invariant số học:
+Arithmetic invariants:
 
 ```text
 P >= 0
@@ -66,128 +66,128 @@ R >= 0
 F + R <= P
 ```
 
-Các lần hoàn chưa xác định kết quả vẫn có thể phải giữ chỗ. Trong ví dụ, các trạng thái `RESERVED`, `SUBMITTING` và `UNKNOWN` đều được tính vào `R`. `SUCCEEDED` được tính vào `F`. `FAILED_FINAL` không còn chiếm giữ chỗ khi đã đủ căn cứ kết thúc theo hợp đồng.
+Refunds with undetermined outcomes may still need to hold budget. In this example, `RESERVED`, `SUBMITTING`, and `UNKNOWN` states all count toward `R`. `SUCCEEDED` counts toward `F`. `FAILED_FINAL` no longer holds reservation once sufficient termination grounds exist per contract.
 
-Ví dụ này không mô hình hóa chargeback hoặc điều chỉnh làm giảm giới hạn sau khi đã có cam kết. Nếu sản phẩm hỗ trợ, monitor phải dùng quy tắc chuyển đổi và chính sách áp dụng tương ứng.
+This example does not model chargebacks or adjustments reducing the limit after commitments exist. If supported, the monitor must apply corresponding transition rules and policies.
 
-### 3.1. Ba câu hỏi giám sát khác nhau
+### 3.1. Three distinct monitoring questions
 
-| Câu hỏi | Dữ liệu cần | Ý nghĩa kết quả |
+| Question | Required data | Meaning of result |
 | --- | --- | --- |
-| Số dư có vi phạm `F + R <= P` không? | Bản ghi số dư tại một ranh giới nhất quán | Phát hiện vi phạm số học ở nguồn đó |
-| Số dư có khớp sổ operation không? | Số dư và trạng thái chuẩn của các operation | Phát hiện sai lệch giữa bộ đếm và chi tiết |
-| Tiền thực sự đã hoàn có khớp nguồn bên ngoài không? | Operation và bằng chứng nhà cung cấp | Phát hiện chênh lệch tác động thực tế |
+| Does balance violate `F + R <= P`? | Balance record at a consistent boundary | Detects arithmetic violation at that source |
+| Does balance match the operation ledger? | Balance and canonical operation states | Detects drift between counters and details |
+| Do actual refunded funds match external sources? | Operations and provider evidence | Detects divergence in real-world effects |
 
-Ba câu hỏi không thay thế nhau. Một bộ đếm tự nhất quán nhưng bỏ sót một khoản hoàn ngoài luồng vẫn có thể không phản ánh đầy đủ tác động thực tế.
+These three questions do not replace each other. A self-consistent counter that misses an out-of-band refund still fails to reflect actual effects.
 
-Nếu số dư và sổ operation do cùng một writer kiểm soát, đối chiếu chúng giúp phát hiện nhiều lỗi nhưng không phải bằng chứng hoàn toàn độc lập trước việc writer đó bị kiểm soát.
+If balance and operation ledger are controlled by the same writer, reconciling them catches many bugs yet is not fully independent evidence against compromise of that writer.
 
-## 4. Các loại quy tắc cần giám sát
+## 4. Categories of rules to monitor
 
-### 4.1. Invariant trạng thái
+### 4.1. State invariants
 
-Đánh giá trên một trạng thái có ngữ nghĩa rõ:
+Evaluated on a state with clear semantics:
 
-- Các bộ đếm không âm.
-- Tổng cam kết không vượt hạn mức.
-- Đơn đang có thẩm quyền thanh toán phải tham chiếu quyết định hợp lệ theo mô hình.
-- Reservation phải thuộc đúng khoản thanh toán và tiền tệ.
+- Counters are non-negative.
+- Total commitments do not exceed limits.
+- Orders authorized for payment reference a valid decision under the model.
+- Reservations belong to the right payment and currency.
 
-### 4.2. Invariant chuyển trạng thái hoặc quyết định
+### 4.2. Transition or decision invariants
 
-Đánh giá dựa trên trạng thái trước, hành động và trạng thái sau:
+Evaluated from prior state, action, and resulting state:
 
-- Chỉ có quyết định phù hợp mới cấp được payment intent.
-- Sửa nội dung quan trọng phải làm mất hiệu lực duyệt theo chính sách.
-- Kết quả hoàn thành chỉ được áp dụng một lần.
-- Lệnh từ dịch vụ không được mở rộng phạm vi tổ chức của người khởi xướng.
+- Only appropriate decisions grant a payment intent.
+- Material content edits invalidate approval per policy.
+- Completion results are applied only once.
+- Service commands do not expand the initiator's organization scope.
 
-Những quy tắc này thường cần sự kiện có phiên bản hoặc dữ liệu quyết định được lưu. Chỉ nhìn trạng thái hiện tại có thể không biết một chuyển đổi sai đã xảy ra rồi bị ghi đè hay chưa.
+These rules typically require versioned events or stored decision records. Inspecting current state alone may miss whether an invalid transition happened and was later overwritten.
 
-### 4.3. Quy tắc đối chiếu
+### 4.3. Reconciliation rules
 
-So sánh các biểu diễn của cùng một sự thật:
+Compare different representations of the same truth:
 
-- Bộ đếm và sổ reservation.
-- Operation nội bộ và giao dịch nhà cung cấp.
-- Quyết định phê duyệt và điều khoản intent.
-- Trạng thái nghiệp vụ và audit chuẩn bắt buộc.
+- Counters and reservation ledger.
+- Internal operations and provider transactions.
+- Approval decisions and intent terms.
+- Business state and mandatory standardized audit.
 
-### 4.4. Điều kiện thời gian
+### 4.4. Timing conditions
 
-Một reservation tồn lâu có thể cần được xử lý. Nhưng cần biết đây là vi phạm hợp đồng thời gian, vi phạm mục tiêu vận hành hay chỉ là tín hiệu cần xem xét.
+A long-lived reservation may need attention. Know whether it is a timing contract breach, an operational target miss, or just a signal to inspect.
 
-“Không được vượt giới hạn” là thuộc tính an toàn. “Mọi job phải hoàn tất trong một thời hạn” là yêu cầu về tiến triển có giới hạn thời gian. Có thể giám sát cả hai, nhưng không nên gọi mọi job chậm là một vi phạm tài chính đã xác nhận.
+"Never exceed the limit" is a safety property. "Every job completes within a deadline" is a time-bounded liveness requirement. You can monitor both, yet should not label every slow job a confirmed financial violation.
 
-## 5. Đặt monitor ở đâu và nó nhìn thấy được gì?
+## 5. Where to place monitors and what can they see?
 
-Một thiết kế thường phối hợp nhiều cách:
+Designs typically combine multiple approaches:
 
 ```mermaid
 flowchart LR
-    C[Đường xử lý nghiệp vụ] --> D[Trạng thái và sổ chuẩn]
-    C --> O[Audit hoặc outbox đã commit]
-    D --> S[Quét ảnh chụp và đối chiếu]
-    O --> E[Đánh giá theo sự kiện]
-    P[Nguồn xác nhận bên ngoài] --> R[Đối soát tác động]
+    C[Business processing path] --> D[Authoritative state and ledger]
+    C --> O[Committed audit or outbox]
+    D --> S[Snapshot scans and reconciliation]
+    O --> E[Event-driven evaluation]
+    P[External confirmation source] --> R[Effect reconciliation]
     D --> R
-    S --> F[Kết quả có bằng chứng]
+    S --> F[Findings with evidence]
     E --> F
     R --> F
-    H[Giám sát độ mới và độ phủ] --> F
+    H[Freshness and coverage monitoring] --> F
 ```
 
-| Cách quan sát | Ưu điểm | Giới hạn cần biết |
+| Observation method | Advantages | Limitations to understand |
 | --- | --- | --- |
-| Quan sát gần đường xử lý | Có ngữ cảnh hành động và quyết định | Có thể cùng chịu lỗi với ứng dụng hoặc mất dữ liệu nếu phát không bền vững |
-| Đánh giá theo sự kiện | Phát hiện nhanh và theo dõi chuyển đổi | Cần xử lý lặp, trễ, sai thứ tự và mất sự kiện |
-| Quét nguồn dữ liệu | Thấy trạng thái đã lưu, phát hiện đường ghi không phát sự kiện | Có độ trễ, chi phí và yêu cầu nhất quán khi đọc |
-| Đối soát bên ngoài | Kiểm tra tác động ngoài ứng dụng | Phụ thuộc độ trễ, phạm vi và độ đầy đủ của nguồn đối soát |
+| Observing near processing path | Has action and decision context | Can share faults with app or lose data if emitted non-durably |
+| Event-driven evaluation | Fast detection and transition tracking | Must handle duplicates, lag, out-of-order, and lost events |
+| Scanning data stores | Sees stored state; catches write paths emitting no events | Has latency, cost, and read-consistency requirements |
+| External reconciliation | Verifies effects outside the application | Depends on lag, scope, and completeness of external feeds |
 
-Một sự kiện tạo trong bộ nhớ rồi gửi trước commit có thể mô tả thay đổi sau đó bị rollback. Sự kiện chỉ gửi sau commit bằng một bước không bền vững lại có thể mất khi tiến trình dừng.
+An event built in memory and sent before commit can describe a change later rolled back. An event sent post-commit via a non-durable step can vanish if the process crashes.
 
-Audit hoặc outbox gắn với transaction có thể cung cấp nguồn chuyển tiếp bền vững theo thiết kế, nhưng pipeline nhận vẫn cần giám sát tồn đọng và lỗi.
+Transactionally coupled audit or outbox records can provide a durable forwarding source by design, yet the consuming pipeline still needs backlog and error monitoring.
 
-Không có một vị trí duy nhất thấy mọi sự thật. Cần mô tả giới hạn quan sát của từng monitor thay vì chỉ nói “đã bật monitoring”.
+No single location sees every truth. Document each monitor's observation limits instead of simply claiming "monitoring is enabled."
 
-## 6. Đọc dữ liệu tại một ranh giới nhất quán
+## 6. Reading data at a consistent boundary
 
-Giả sử một transaction chuyển hoàn tiền thành công:
+Suppose a transaction settles a successful refund:
 
 ```text
-Trước: F = 0, R = 600.000.
-Sau:   F = 600.000, R = 0.
+Before: F = 0, R = 600,000.
+After:  F = 600,000, R = 0.
 ```
 
-Nếu monitor đọc `F` sau transaction nhưng đọc `R` từ một nguồn trễ còn giữ giá trị cũ, nó có thể tính nhầm tổng 1.200.000. Đây là dữ liệu bị ghép từ hai thời điểm, chưa phải bằng chứng số dư chuẩn đã vi phạm.
+If a monitor reads `F` after the transaction but reads `R` from a lagged source still holding the old value, it can erroneously sum 1,200,000. That data is stitched across two points in time, not evidence that the authoritative balance violated the rule.
 
-### 6.1. Cùng cơ sở dữ liệu
+### 6.1. Within the same database
 
-Các phép so sánh cần ảnh chụp phù hợp với bảo đảm của hệ quản trị và cách truy vấn. Một transaction chỉ đánh dấu “read only” không tự chứng minh nhiều lệnh đọc thấy cùng một snapshot.
+Comparisons require snapshots matching the database engine's guarantees and query structure. A transaction merely marked "read only" does not prove multiple queries see the same snapshot.
 
-Có thể dùng một truy vấn nhất quán hoặc mức cô lập, cơ chế snapshot tương ứng. Cần hiểu điều kiện thực tế thay vì suy ra từ tên annotation.
+Use a single consistent query or appropriate isolation level and snapshot mechanism. Understand real behavior instead of inferring from annotation names.
 
-Với quét phân trang, phải xác định mỗi đối tượng được đánh giá ở thời điểm nào. Không nên cộng các phần đọc ở nhiều thời điểm thành một tổng toàn cục rồi diễn giải như một ảnh chụp duy nhất.
+For paginated scans, determine at what time each object is evaluated. Do not sum pages read at different times into a global total and interpret it as a single snapshot.
 
-### 6.2. Nhiều nguồn hoặc nhiều dịch vụ
+### 6.2. Multiple sources or services
 
-Hai nguồn có thể cập nhật với độ trễ khác nhau. Cần biết vị trí xử lý, phiên bản hoặc mốc dữ liệu mà mỗi nguồn đã bao phủ.
+Two sources can update with different latencies. Know the processing position, version, or data watermark each source has covered.
 
-Một timestamp trông giống nhau không tự tạo snapshot phân tán. Đồng hồ có thể lệch và thời điểm ghi nhận có thể khác thời điểm nghiệp vụ.
+Matching-looking timestamps do not create a distributed snapshot. Clocks can skew, and recording time can differ from business time.
 
-Nếu chưa đủ dữ liệu cho cùng một quyết định hoặc phạm vi đối chiếu, kết quả nên là đang chờ hoặc chưa đủ bằng chứng, theo hợp đồng.
+If data is insufficient for the same decision or reconciliation scope, report pending or insufficient evidence per contract.
 
-### 6.3. Không dùng giá trị hiện tại để xét sai quyết định lịch sử
+### 6.3. Do not use current values to judge historical decisions invalid
 
-Một người duyệt bị thu hồi quyền hôm nay không tự làm quyết định hợp lệ hôm qua trở thành sai. Ngược lại, một chính sách yêu cầu quyền hiện tại khi thực thi cần được kiểm tra theo ranh giới đó.
+An approver losing permissions today does not retroactively make yesterday's valid decision invalid. Conversely, a policy requiring current permissions at execution time must be checked at that boundary.
 
-Monitor phải dùng phiên bản chính sách và dữ liệu có ý nghĩa tại quyết định liên quan. Cần giữ được snapshot hoặc tham chiếu còn đọc hiểu, không chỉ một cờ trạng thái cuối.
+Monitors must use the policy version and data meaningful at the relevant decision. Retain readable snapshots or references rather than only a final status flag.
 
-## 7. Ví dụ SQL: kiểm tra số dư và đối chiếu sổ chi tiết
+## 7. SQL examples: checking balances and reconciling detail ledgers
 
-Các truy vấn dưới minh họa ý tưởng. Chúng giả định dữ liệu có thẩm quyền, tiền được lưu theo đơn vị nguyên đã thống nhất và việc đọc đáp ứng yêu cầu snapshot của hệ thống.
+The queries below illustrate concepts. They assume authoritative data, consistent integer minor units for money, and reads meeting the system's snapshot requirements.
 
-### 7.1. Tìm số dư vi phạm trực tiếp
+### 7.1. Finding direct balance violations
 
 ```sql
 SELECT tenant_id,
@@ -204,13 +204,13 @@ WHERE captured_minor < 0
    OR reserved_minor > captured_minor - refunded_minor;
 ```
 
-Trong mô hình đơn giản này, `captured_minor` biểu diễn giới hạn hoàn. Các cột được giả định bắt buộc có giá trị; nếu schema cho phép thiếu, cần monitor riêng cho dữ liệu thiếu thay vì để cách xử lý `NULL` che khuất vấn đề.
+In this simple model, `captured_minor` represents the refund limit. Columns are assumed non-nullable; if the schema allows nulls, monitor missing values separately rather than letting `NULL` comparison semantics mask issues.
 
-Một kết quả trả về cho thấy bản ghi được quan sát vi phạm predicate. Nó chưa tự xác định tác nhân, nguyên nhân hay số tiền thực sự đã đi ra ngoài.
+Returned rows indicate observed records violating the predicate. They do not automatically identify the actor, root cause, or money actually sent externally.
 
-### 7.2. Đối chiếu bộ đếm với operation chuẩn
+### 7.2. Reconciling counters against canonical operations
 
-Giả sử mỗi operation có một bản ghi chuẩn với trạng thái hiện tại, số tiền dương và tiền tệ rõ ràng. Không dùng trực tiếp các lần giao message làm sổ operation vì chúng có thể lặp.
+Assume each operation has one canonical record with current status, positive amount, and explicit currency. Do not use raw message deliveries as the operation ledger since they may repeat.
 
 ```sql
 WITH operation_totals AS (
@@ -245,114 +245,114 @@ WHERE b.refunded_minor <> COALESCE(o.expected_refunded, 0)
    OR b.reserved_minor <> COALESCE(o.expected_reserved, 0);
 ```
 
-Việc gộp operation trước khi join giúp tránh nhân bản số tiền khi nối với các bảng có nhiều dòng liên quan. Phạm vi tổ chức và tiền tệ phải được giữ trong cả group lẫn join.
+Aggregating operations before joining avoids multiplying amounts when joining tables with multiple related rows. Tenant and currency scope must be preserved in both `GROUP BY` and `JOIN`.
 
-`COALESCE` về 0 chỉ có ý nghĩa khi đã biết nguồn operation đầy đủ và không có dòng thực sự nghĩa là không có số tiền tương ứng. Nếu dữ liệu chưa đồng bộ hoặc đã được lưu trữ sang nơi khác mà chưa đưa số dư nền vào đối chiếu, không được mặc định phần thiếu bằng 0.
+`COALESCE` to 0 is meaningful only when the operation source is known to be complete and missing rows genuinely mean zero amount. If data is unsynced or archived elsewhere without including baseline balances in reconciliation, do not default missing parts to 0.
 
-### 7.3. Những phần truy vấn chưa bao phủ
+### 7.3. What these queries do not cover
 
-Truy vấn bắt đầu từ bảng số dư sẽ không tự phát hiện mọi operation mồ côi không có số dư tương ứng. Cần thêm kiểm tra chiều ngược, tính duy nhất, trạng thái lạ và quan hệ tham chiếu.
+Queries starting from the balance table will not automatically detect orphaned operations lacking a corresponding balance row. Add reverse-direction checks, uniqueness checks, unknown-status checks, and referential checks.
 
-Nếu operation cũ được lưu trữ hoặc tổng hợp, phép đối chiếu phải cộng đúng số liệu nền và dữ liệu còn lại. Không nên quét một phần lịch sử rồi so với bộ đếm toàn bộ vòng đời.
+If old operations are archived or rolled up, reconciliation must include baseline figures plus remaining rows accurately. Do not scan a slice of history and compare it against lifetime counters.
 
-Kiểu dữ liệu tính tổng phải đủ lớn. Nếu phép tổng bị tràn, truy vấn lỗi hoặc một partition bị bỏ qua, lần đánh giá đó không được ghi là đạt.
+Summation data types must be large enough. If summation overflows, a query errors, or a partition is skipped, that evaluation run must not be recorded as passing.
 
-## 8. Giám sát theo sự kiện: lặp, trễ và sai thứ tự
+## 8. Event-based monitoring: duplicates, lag, and out-of-order delivery
 
-Một monitor nhận sự kiện có thể kiểm tra:
+An event-consuming monitor can check:
 
-- Trạng thái trước có cho phép chuyển đổi không.
-- Quyết định tham chiếu đúng đối tượng và nội dung không.
-- Một nghĩa vụ có bị ghi nhận tác động thêm không.
-- Có thay đổi quan trọng nhưng thiếu sự kiện liên quan theo hợp đồng không.
+- Whether prior state permitted the transition.
+- Whether the decision references the right object and content.
+- Whether an obligation recorded extra effects.
+- Whether sensitive changes lack contractually required events.
 
-Cần nhận diện sự kiện bằng định danh ổn định. Cùng một sự kiện được giao hai lần không phải hai lần hoàn tiền.
+Identify events with stable IDs. The same event delivered twice is not two refunds.
 
-### 8.1. Định danh thao tác khác định danh sự kiện
+### 8.1. Operation identity differs from event identity
 
-Một thao tác có thể có nhiều sự kiện như giữ chỗ, gửi nhà cung cấp và xác nhận thành công. Không được gộp chúng thành một chỉ vì cùng `operationId`.
+An operation can emit multiple events such as reserved, submitted to provider, and confirmed succeeded. Do not collapse them into one merely because they share an `operationId`.
 
-Ngược lại, một sự kiện được chuyển tiếp nhiều lần nên giữ cách nhận diện để monitor không cộng lại tác động.
+Conversely, an event forwarded multiple times should retain identity so the monitor does not double-count effects.
 
-### 8.2. Thứ tự cần dựa trên ngữ nghĩa nguồn
+### 8.2. Ordering must rely on source semantics
 
-Phiên bản aggregate, số thứ tự hoặc vị trí nguồn có thể hỗ trợ khôi phục thứ tự trong phạm vi tương ứng. Không nên dùng thời gian nhận làm bằng chứng duy nhất.
+Aggregate version, sequence number, or source stream offset can reconstruct order within the corresponding scope. Do not rely solely on receipt timestamp.
 
-Nếu một phiên bản có nhiều sự kiện, chỉ lưu “đã thấy version 13” rồi bỏ mọi sự kiện version 13 tiếp theo có thể làm mất thông tin hợp lệ. Cơ chế chống trùng phải phù hợp mô hình định danh và thứ tự thật.
+If one version emits multiple events, storing only "seen version 13" and dropping all subsequent version-13 events can lose valid data. Deduplication must match true identity and ordering semantics.
 
-Một khoảng trống phiên bản cần được giải thích theo hợp đồng nguồn. Không phải mọi số phiên bản đều nhất thiết có một loại sự kiện mà monitor đang subscribe.
+Version gaps must be interpreted per source contract. Not every version number necessarily corresponds to an event type the monitor subscribes to.
 
-### 8.3. Bộ nhớ trạng thái và replay
+### 8.3. State retention and replay
 
-Nếu monitor cần nhớ operation đã thành công hoặc sự kiện đã xử lý, phải có chính sách lưu trạng thái phù hợp thời gian có thể nhận lại dữ liệu.
+If the monitor remembers completed operations or processed events, retain state for at least the window over which redeliveries can arrive.
 
-Xóa bộ nhớ chống trùng quá sớm có thể khiến sự kiện cũ bị tính lại. Replay để khôi phục monitor cũng không nên tạo một đợt cảnh báo mới cho cùng một vấn đề đang mở nếu không có thay đổi ý nghĩa.
+Expiring deduplication state too early can cause old events to be counted again. Replaying to rebuild monitor state should also avoid generating fresh alert waves for the same open issue when nothing meaningful changed.
 
-## 9. Phân loại kết quả: đạt, vi phạm và chưa đủ dữ liệu
+## 9. Classifying outcomes: pass, violation, and insufficient data
 
-Một monitor nên biểu diễn nhiều trạng thái thay vì chỉ có boolean.
+A monitor should represent multiple states rather than just a boolean.
 
-| Kết quả | Ý nghĩa |
+| Outcome | Meaning |
 | --- | --- |
-| `PASS` | Predicate thỏa trên phạm vi và dữ liệu đủ điều kiện đã đánh giá |
-| `VIOLATION` | Có bằng chứng đủ theo hợp đồng rằng predicate bị phá |
-| `PENDING` | Đang chờ dữ liệu hoặc bước xử lý hợp lệ trong thời hạn xác định |
-| `UNKNOWN` | Không đủ dữ liệu, nguồn lỗi hoặc không thể đánh giá đáng tin |
-| `NOT_APPLICABLE` | Đối tượng không thuộc quy tắc, với lý do xác định |
+| `PASS` | Predicate satisfied across evaluated scope and sufficient data |
+| `VIOLATION` | Sufficient evidence per contract that predicate was broken |
+| `PENDING` | Awaiting data or valid processing steps within defined window |
+| `UNKNOWN` | Insufficient data, source failure, or cannot evaluate reliably |
+| `NOT_APPLICABLE` | Object excluded from rule for a defined reason |
 
-Đây là quy ước minh họa. Nhóm có thể chọn tên khác nhưng cần giữ phân biệt ngữ nghĩa.
+These names are illustrative. Teams may pick other names while preserving semantic distinctions.
 
-### 9.1. Khoảng chờ phải có căn cứ
+### 9.1. Wait windows must be justified
 
-Một projection bất đồng bộ có thể cần thời gian để bắt kịp. Có thể dùng khoảng chờ dựa trên hợp đồng dữ liệu và mục tiêu phát hiện, kèm giới hạn theo dõi.
+An async projection may need time to catch up. Use wait windows grounded in data contracts and detection goals, paired with tracking limits.
 
-Không nên thêm một khoảng chờ dài tùy ý để làm biến mất cảnh báo của một invariant vốn phải đúng ngay tại nguồn chuẩn. Nếu số dư chuẩn đã thể hiện vượt giới hạn trong một snapshot nhất quán, độ trễ dashboard không giải thích được vi phạm đó.
+Do not add an arbitrary long wait to make alerts disappear for an invariant that must hold immediately at the authoritative source. If the authoritative balance already shows overcommitment in a consistent snapshot, dashboard lag does not explain that violation away.
 
-### 9.2. Hết thời gian chờ chưa luôn là vi phạm nghiệp vụ đã xác nhận
+### 9.2. Timing out does not always confirm a business violation
 
-Nếu chưa thấy sự kiện kết quả sau thời hạn, điều được biết có thể là pipeline chậm hoặc operation chưa rõ. Cần phân biệt với bằng chứng rằng tiền đã hoàn vượt giới hạn.
+If an outcome event has not arrived past the deadline, what is known may be a slow pipeline or an unknown operation. Distinguish this from proof that money was refunded over the limit.
 
-Có thể phát cảnh báo về mất độ mới, thiếu dữ liệu hoặc vi phạm hợp đồng thời gian, rồi nâng mức xử lý. Không được tự điền một kết quả nghiệp vụ chưa quan sát được.
+Raise alerts for staleness, missing data, or timing-contract breaches and escalate. Never fill in an unobserved business outcome yourself.
 
-### 9.3. Không có kết quả không phải là đạt
+### 9.3. Zero findings is not a pass
 
-Một vòng quét xử lý 0 đối tượng vì nguồn lỗi không được báo “0 vi phạm” như một lần kiểm tra toàn bộ thành công.
+A scan processing 0 objects because the source failed must not report "0 violations" as a successful full check.
 
-Kết quả `PASS` phải gắn với phạm vi đã đọc, mốc dữ liệu, phiên bản monitor và thời điểm đánh giá. Nó không chứng minh mọi đối tượng ở mọi thời điểm đều an toàn.
+A `PASS` result must bind to the read scope, data checkpoint, monitor version, and evaluation timestamp. It does not prove every object at every time is safe.
 
-## 10. Giám sát chính pipeline và độ phủ
+## 10. Monitoring the pipeline itself and its coverage
 
-Monitor cũng có thể dừng, bỏ partition, không đọc được schema mới hoặc mất quyền truy cập. Vì vậy cần quan sát cơ chế giám sát.
+Monitors can also stall, drop partitions, fail to parse new schemas, or lose access. Observe the monitoring mechanism itself.
 
-Các thông tin hữu ích:
+Useful telemetry:
 
-- Thời điểm đánh giá thành công gần nhất.
-- Vị trí nguồn đã xử lý và độ trễ theo partition hoặc phạm vi.
-- Số đối tượng đủ điều kiện và số đối tượng đã được đánh giá ở mốc tương ứng.
-- Số kết quả `UNKNOWN`, lỗi đọc và lỗi tính toán.
-- Số sự kiện chưa giải mã được hoặc bị đưa sang hàng lỗi.
-- Tuổi vấn đề chưa được đánh giá lại.
-- Tình trạng gửi cảnh báo và khả năng người xử lý nhận được.
+- Last successful evaluation timestamp.
+- Processed source offset and lag per partition or scope.
+- Eligible object count versus actually evaluated object count at the checkpoint.
+- Count of `UNKNOWN` outcomes, read errors, and computation errors.
+- Count of unparseable or dead-lettered events.
+- Age of unresolved re-evaluations.
+- Alert delivery health and responder reachability.
 
-Một tỷ lệ độ phủ cần mẫu số có ý nghĩa. Tổng số lần kiểm tra lặp không phải số đối tượng khác nhau đã được bao phủ. Kiểm tra một khoản thanh toán 1.000 lần không thay thế việc chưa kiểm tra 999 khoản khác.
+A coverage ratio needs a meaningful denominator. Total repeated checks is not the number of distinct objects covered. Checking one payment 1,000 times does not substitute for leaving 999 others unchecked.
 
-### 10.1. Độ mới không chỉ là trung bình
+### 10.1. Freshness is not just an average
 
-Độ trễ trung bình thấp có thể che một partition đã đứng lâu. Cần quan sát những phạm vi bị bỏ lại và tuổi dữ liệu lớn nhất có ý nghĩa với hợp đồng.
+Low average lag can hide one stalled partition. Monitor lagging scopes and maximum meaningful data age under the contract.
 
-Nếu nguồn không cung cấp mốc đầy đủ, phải biết giới hạn đó. Không nên tự gọi dữ liệu là “toàn bộ tới thời điểm T” chỉ vì monitor đã nhận một sự kiện có timestamp T.
+If the source provides no completeness watermark, know that limitation. Do not label data "complete up to time T" merely because the monitor saw one event timestamped T.
 
-### 10.2. Đồng hồ và thời gian quan sát
+### 10.2. Clocks and observation time
 
-Chênh lệch giữa thời gian do producer gửi và thời gian nhận có thể chịu ảnh hưởng lệch đồng hồ. Cần phân biệt độ trễ đo được theo nguồn với thời gian xử lý đo trong một thành phần.
+Differences between producer-sent time and receipt time can suffer clock skew. Distinguish source-measured lag from processing time measured inside one component.
 
-Khi yêu cầu phát hiện rất chặt, phải xác định mốc nào đáng tin và cách kiểm tra đồng bộ thời gian tương ứng. Một biểu đồ âm hoặc nhảy bất thường có thể là vấn đề đo lường, không nhất thiết là dữ liệu đi ngược thời gian nghiệp vụ.
+When detection SLAs are tight, define which clock is trusted and how clock sync is verified. Negative or spiking lag charts can reflect measurement issues rather than business data traveling backward in time.
 
-## 11. Thiết kế finding và cảnh báo có thể xử lý
+## 11. Designing actionable findings and alerts
 
-Một finding cần đủ bằng chứng để xác minh mà không buộc người trực phải suy ra từ một con số tổng.
+A finding must carry enough evidence to verify without forcing on-call responders to infer from an aggregate number.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -382,119 +382,119 @@ Ví dụ:
 }
 ```
 
-Ví dụ xác nhận vượt cam kết ở nguồn số dư, không tự khẳng định 100.000 VND đã bị hoàn thừa thực tế. Cần đối chiếu reservation và nhà cung cấp để biết tác động đã xảy ra.
+This example confirms overcommitment at the balance source without asserting 100,000 VND was actually over-refunded externally. Reconcile reservations and provider records to establish real effects.
 
-Mốc snapshot hoặc tham chiếu bằng chứng phải có ngữ nghĩa thực sự trong hệ thống. Không nên tạo một trường “complete” từ cảm tính rồi dùng nó để hợp thức hóa kết luận.
+Snapshot checkpoints or evidence references must carry real meaning in the system. Do not set a `complete` field by intuition and use it to validate conclusions.
 
-### 11.1. Chống cảnh báo trùng theo một đợt vấn đề
+### 11.1. Deduplicating alerts per violation episode
 
-Cùng một vi phạm được quét thấy nhiều lần có thể cập nhật một finding đang mở: thời điểm thấy đầu/cuối, số lần quan sát và bằng chứng mới.
+Repeated scans seeing the same violation can update an open finding: first/last seen timestamps, observation count, and latest evidence.
 
-Khóa gom cần phản ánh invariant và phạm vi phù hợp, có thể thêm định danh đợt vấn đề. Không nên gộp mọi khoản thanh toán của tổ chức vào một finding nếu điều đó làm mất đối tượng cần xử lý.
+Grouping keys must reflect the invariant and appropriate scope, optionally adding an episode identifier. Do not collapse all payments of an organization into one finding if doing so obscures which objects need remediation.
 
-Xác nhận đã tiếp nhận cảnh báo khác với giải quyết vi phạm. Chỉ đóng theo điều kiện có bằng chứng: nguồn đã tiến tới mốc phù hợp, đánh giá lại đạt hoặc có quyết định xử lý được ghi rõ.
+Acknowledging an alert differs from resolving a violation. Close findings only upon verified conditions: source advanced to a valid checkpoint, re-evaluation passed, or an approved remediation decision was recorded.
 
-### 11.2. Giữ metric có số lượng nhãn kiểm soát được
+### 11.2. Keep metric label cardinality bounded
 
-Metric tổng hợp có thể dùng các chiều như invariant, kết quả, dịch vụ và môi trường. Đưa mọi `paymentId`, `operationId` hoặc người dùng thành nhãn có thể tạo quá nhiều chuỗi đo và gây tốn tài nguyên.
+Aggregate metrics can include dimensions like invariant, outcome, service, and environment. Putting every `paymentId`, `operationId`, or user into metric labels creates excessive time-series cardinality and resource exhaustion.
 
-Chi tiết theo đối tượng nên nằm ở finding, log hoặc kho tra cứu được bảo vệ. Nếu cần chia metric theo tổ chức, phải có thiết kế giới hạn số lượng và mục đích rõ ràng.
+Per-object details belong in findings, logs, or protected query stores. If splitting metrics per organization is needed, set explicit cardinality bounds and purpose.
 
-Các tên như `evaluation_total`, `violation_total` và `last_successful_evaluation_at` có thể dùng để minh họa. Cần phân biệt số lần đánh giá, số đối tượng vi phạm và số finding đang mở; chúng không phải cùng một đại lượng.
+Names like `evaluation_total`, `violation_total`, and `last_successful_evaluation_at` work as illustrations. Distinguish evaluation count, violating object count, and open finding count; they are not the same quantity.
 
-## 12. Phân loại mức xử lý và điều tra
+## 12. Triaging severity and investigating
 
-Không nên xử lý mọi tín hiệu như nhau:
+Do not treat every signal identically:
 
-| Tín hiệu | Hướng xác minh đầu tiên |
+| Signal | Initial verification direction |
 | --- | --- |
-| Vi phạm số học trên nguồn chuẩn nhất quán | Kiểm tra operation, cam kết và đường ghi liên quan |
-| Sai lệch giữa số dư và sổ operation | Kiểm tra transaction, quyết toán lặp, dữ liệu thiếu và lưu trữ lịch sử |
-| Sai lệch với nhà cung cấp | Kiểm tra trạng thái chưa rõ, liên kết và phạm vi đối soát |
-| Tăng nhiều lần bị từ chối | Xem client lỗi, thay đổi sản phẩm và dấu hiệu lạm dụng |
-| Monitor thiếu dữ liệu hoặc ngừng tiến | Kiểm tra pipeline, nguồn, schema và độ phủ |
-| Reservation quá lâu | Kiểm tra worker, nhà cung cấp và chính sách thời gian; chưa tự giải phóng |
+| Arithmetic violation on consistent authoritative source | Inspect operations, commitments, and write paths |
+| Drift between balance and operation ledger | Inspect transactions, duplicate settlements, missing data, and archival |
+| Drift against provider | Inspect unknown states, links, and reconciliation scope |
+| Surge in rejections | Check buggy clients, product changes, and abuse signs |
+| Monitor missing data or stalled progress | Check pipeline, sources, schemas, and coverage |
+| Long-lived reservations | Check workers, provider, and timing policy; do not auto-release |
 
-Một quy trình điều tra có thể là:
+An investigation workflow can follow:
 
-1. Xác định invariant, tổ chức, đối tượng, phiên bản và mốc nguồn.
-2. Kiểm tra dữ liệu đủ và nhất quán cho kết luận chưa.
-3. Phân biệt vi phạm thật với sự chờ hợp lệ hoặc sai cấu hình monitor.
-4. Tìm operation, request, job, quyết định và audit liên quan.
-5. Đối chiếu tác động bên ngoài nếu tài sản đã ra khỏi hệ thống cục bộ.
-6. Áp dụng biện pháp giới hạn phạm vi theo quyền và quy trình đã định.
-7. Đánh giá lại sau xử lý và giữ bằng chứng nguyên nhân.
+1. Identify invariant, organization, object, version, and source checkpoint.
+2. Verify data is sufficient and consistent to conclude.
+3. Distinguish genuine violation from valid pending work or monitor misconfiguration.
+4. Trace related operations, requests, jobs, decisions, and audits.
+5. Reconcile external effects if assets left the local system.
+6. Apply scoped containment per defined authority and workflow.
+7. Re-evaluate after remediation and preserve root-cause evidence.
 
-Nếu cần chặn thêm hoàn tiền cho một khoản đang nghi vấn, hành động đó nên đi qua một lệnh có thẩm quyền, phạm vi hẹp và audit phù hợp. Không nên để monitor có quyền sửa mọi bộ đếm chỉ để tự làm cảnh báo biến mất.
+If further refunds on a suspect payment must be blocked, route that action through an authorized, narrowly scoped, audited command. Do not give monitors permission to overwrite counters just to clear alerts.
 
-Cũng không nên giải phóng reservation hoặc đặt lại tổng tiền dựa trên một nguồn trễ. Việc sửa dữ liệu là hành động nghiệp vụ nhạy cảm, cần bằng chứng và cơ chế phối hợp riêng.
+Likewise, never release reservations or reset totals based on a lagged source. Modifying data is a sensitive business action requiring independent evidence and coordination.
 
-## 13. Kiểm thử monitor bằng cả vi phạm và thiếu bằng chứng
+## 13. Testing monitors with both violations and missing evidence
 
-Bộ kiểm thử nên có những trạng thái hợp lệ khó phân biệt với lỗi, thay vì chỉ một ví dụ số âm.
+Test suites should include valid states that look tricky to distinguish from bugs, rather than only one negative-number sample.
 
-| Tình huống | Kết quả cần kiểm tra |
+| Scenario | Expected test result |
 | --- | --- |
-| Số dư và sổ chuẩn khớp, trong giới hạn | `PASS` cho đúng phạm vi và mốc dữ liệu |
-| `F + R > P` ở snapshot chuẩn | `VIOLATION` với giá trị và đối tượng chính xác |
-| Số dư âm hoặc dữ liệu bắt buộc thiếu | Phát hiện lỗi dữ liệu theo quy tắc tương ứng |
-| `F` và `R` được chuyển nguyên tử | Không báo sai do monitor tự ghép hai thời điểm |
-| Projection còn trễ trong thời hạn | `PENDING` theo hợp đồng, không khẳng định vi phạm tiền |
-| Nguồn không truy cập được | `UNKNOWN` hoặc lỗi đánh giá, không ghi đạt |
-| Event bị giao lặp | Không nhân đôi tổng hoặc finding |
-| Event đến sai thứ tự | Khôi phục hoặc chờ đúng quy tắc, không kết luận từ thứ tự nhận đơn thuần |
-| Thiếu một partition hoặc khoảng dữ liệu | Độ phủ và độ mới phản ánh phần thiếu |
-| Operation không có số dư tương ứng | Kiểm tra chiều ngược phát hiện bản ghi mồ côi |
-| Dữ liệu cũ đã lưu trữ | Đối chiếu có số dư nền đúng, không coi phần thiếu bằng 0 |
-| Nhiều dòng join làm nhân số tiền | Phép tổng không tạo vi phạm giả |
-| Tổng số vượt kiểu dữ liệu | Báo lỗi đánh giá, không âm thầm bỏ qua |
-| Monitor dừng rồi replay | Không mất trạng thái cần thiết hoặc tạo cảnh báo mới vô nghĩa |
-| Chính sách thay đổi | Quyết định lịch sử được đánh giá theo chính sách áp dụng |
-| Bộ gửi cảnh báo lỗi | Có tín hiệu về lỗi chuyển tiếp và cơ chế tiếp tục xử lý |
+| Authoritative balance and ledger match within limits | `PASS` for exact scope and data checkpoint |
+| `F + R > P` at authoritative snapshot | `VIOLATION` with exact values and object |
+| Negative balance or missing required data | Data error detected per matching rule |
+| `F` and `R` shifted atomically | No false alert from monitor stitching two timestamps |
+| Projection lagged within deadline | `PENDING` per contract; does not claim monetary violation |
+| Source unreachable | `UNKNOWN` or evaluation error; does not report pass |
+| Duplicate event delivery | Does not double-count totals or findings |
+| Out-of-order events | Recovers or waits per rule; does not conclude solely from arrival order |
+| Missing partition or data range | Coverage and freshness reflect the gap |
+| Operation without matching balance | Reverse check detects orphan record |
+| Archived historical data | Reconciliation includes proper baseline balance; does not default missing to 0 |
+| Multi-row join multiplying amounts | Summation does not create phantom violations |
+| Sum overflows data type | Reports evaluation error; never silently skips |
+| Monitor stops and replays | Neither drops needed state nor raises meaningless new alerts |
+| Policy changes | Historical decisions evaluated under applicable policy |
+| Alert sender fails | Signals forwarding failure and provides continuation mechanism |
 
-Có thể dùng dữ liệu thử nghiệm và fault injection trong môi trường được thiết kế cho kiểm thử. Không cần tạo một khoản hoàn sai thật để chứng minh detector nhận ra bộ dữ liệu vi phạm.
+Use test data and fault injection in environments designed for testing. You do not need to trigger a real bad refund to prove a detector recognizes violating datasets.
 
-Unit test phù hợp với predicate và trạng thái đánh giá. Integration test cần cho snapshot, truy vấn, aggregation, nguồn sự kiện và lưu finding. Kiểm thử cả đường gửi cảnh báo giúp xác minh phát hiện có tới được nơi xử lý.
+Unit tests suit predicates and evaluation states. Integration tests are needed for snapshots, queries, aggregations, event sources, and finding persistence. Testing the alert delivery path verifies detections actually reach responders.
 
-Một kiểm thử tổng thể hữu ích có thể đưa một sự kiện hoặc đối tượng thử nghiệm được nhận diện rõ qua pipeline rồi xác minh monitor đã đánh giá ở đúng thời hạn. Nó chứng minh đường quan sát hoạt động cho trường hợp đó, không chứng minh bao phủ mọi dữ liệu nghiệp vụ.
+A useful end-to-end test sends a clearly tagged test event or object through the pipeline and verifies the monitor evaluates it within the deadline. That proves the observation path works for that case, without proving coverage of all production data.
 
-## 14. Triển khai và thay đổi monitor có kiểm soát
+## 14. Rolling out and evolving monitors safely
 
-Một monitor mới có thể hiểu sai trạng thái, bỏ sót dữ liệu nền hoặc dùng chính sách không đúng phiên bản. Có thể chạy ở chế độ chỉ ghi kết quả để đối chiếu trước khi dùng cho cảnh báo khẩn hoặc phản ứng tự động.
+A new monitor can misinterpret statuses, miss baseline data, or apply the wrong policy version. Run it in shadow/log-only mode to cross-check before wiring it to urgent pages or automated responses.
 
-Cần xác định:
+Specify:
 
-- Phạm vi đối tượng và phiên bản chính sách áp dụng.
-- Bộ dữ liệu nền hoặc lịch sử cần nạp.
-- Cách xử lý dữ liệu đến muộn.
-- Ngưỡng cho điều kiện thời gian và tín hiệu vận hành.
-- Nơi lưu bằng chứng và quyền truy cập.
-- Chi phí truy vấn, tác động lên nguồn và lịch chạy.
-- Cách đổi phiên bản monitor và đánh giá lại finding.
+- Target object scope and applicable policy versions.
+- Baseline dataset or historical backfill required.
+- Late-arriving data handling.
+- Thresholds for timing conditions and operational signals.
+- Evidence storage location and access control.
+- Query cost, source impact, and run schedule.
+- How monitor versions change and findings are re-evaluated.
 
-Không nên dùng ngưỡng tỷ lệ để làm nhẹ một invariant tuyệt đối mà không đổi cách diễn đạt. Có thể điều chỉnh mức thông báo theo phạm vi và tác động, nhưng một vi phạm đã xác nhận vẫn là vi phạm.
+Do not use percentage thresholds to water down an absolute invariant without changing its definition. You can tune notification urgency by scope and impact, yet a confirmed violation remains a violation.
 
-Quét nặng có thể cạnh tranh với hệ thống nghiệp vụ. Có thể chia lô, dùng nguồn đọc phù hợp hoặc dữ liệu chuyển tiếp, nhưng phải ghi rõ ảnh hưởng đến độ mới, tính đầy đủ và khả năng phát hiện.
+Heavy scans can contend with operational workloads. You can batch, use appropriate read sources, or use forwarded streams, while explicitly documenting effects on freshness, completeness, and detection capability.
 
-Khi thay schema hoặc thêm trạng thái, monitor cần được cập nhật tương ứng. Một trạng thái không hiểu nên tạo tín hiệu cần xử lý, không mặc định được bỏ khỏi tổng.
+When schemas change or new statuses are added, update monitors accordingly. Unknown statuses should raise an actionable signal rather than being silently excluded from sums.
 
-## 15. Cách thiết kế một hợp đồng giám sát thực dụng
+## 15. How to design a practical monitoring contract
 
-Với mỗi invariant quan trọng, có thể đi theo trình tự:
+For each critical invariant, follow this sequence:
 
-1. Phát biểu predicate, phạm vi và thời điểm cần đúng.
-2. Chọn nguồn có thẩm quyền cho trạng thái, quyết định và tác động.
-3. Xác định dữ liệu đủ để kết luận cùng ranh giới nhất quán.
-4. Chọn đánh giá theo sự kiện, quét hoặc đối soát, có thể kết hợp.
-5. Định nghĩa `PASS`, `VIOLATION`, `PENDING` và `UNKNOWN`.
-6. Xử lý lặp, trễ, sai thứ tự, lưu trữ lịch sử và thay đổi chính sách.
-7. Đo độ mới, độ phủ và tình trạng của chính pipeline.
-8. Thiết kế finding có bằng chứng, gom trùng và đường xử lý.
-9. Kiểm thử vi phạm, dữ liệu thiếu và các trạng thái hợp lệ dễ gây nhầm.
-10. Giữ phản ứng tự động trong phạm vi đã được cấp quyền và có thể kiểm chứng.
+1. State the predicate, scope, and timing when it must hold.
+2. Select authoritative sources for state, decisions, and effects.
+3. Define sufficient data to conclude along with consistency boundaries.
+4. Choose event-driven evaluation, scans, reconciliation, or a combination.
+5. Define `PASS`, `VIOLATION`, `PENDING`, and `UNKNOWN`.
+6. Handle duplicates, lag, out-of-order delivery, historical archival, and policy changes.
+7. Measure freshness, coverage, and health of the pipeline itself.
+8. Design findings with evidence, deduplication, and triage paths.
+9. Test violations, missing data, and tricky valid states.
+10. Keep automated reactions within authorized, verifiable scopes.
 
-Một hợp đồng cụ thể có thể là:
+A concrete contract might read:
 
-> Monitor hoàn tiền đánh giá số dư và sổ operation theo tổ chức, khoản thanh toán và tiền tệ trên dữ liệu đủ điều kiện. Vi phạm giới hạn ở nguồn chuẩn tạo finding có bằng chứng. Độ trễ hoặc thiếu dữ liệu được biểu diễn riêng, không được tính là đạt. Các lần quan sát cùng vấn đề được liên kết, và mọi thao tác sửa hoặc chặn tiếp theo đi qua lệnh nghiệp vụ có thẩm quyền.
+> The refund monitor evaluates balances and the operation ledger per organization, payment, and currency on sufficient data. Limit violations at the authoritative source create findings with evidence. Lag or missing data is represented separately and never counted as passing. Repeated observations of the same issue are linked, and any subsequent repair or block runs through authorized business commands.
 
-Giám sát invariant có giá trị khi kết luận đi cùng phạm vi, mốc dữ liệu và bằng chứng đáng tin. Nó giúp phát hiện những quy tắc đã bị phá, những đường thực thi chưa được bao phủ và cả những thời điểm hệ thống chưa đủ thông tin để khẳng định an toàn.
+Invariant monitoring creates value when conclusions carry scope, data checkpoints, and trustworthy evidence. It helps uncover broken rules, uncovered execution paths, and moments when the system lacks enough information to assert safety.

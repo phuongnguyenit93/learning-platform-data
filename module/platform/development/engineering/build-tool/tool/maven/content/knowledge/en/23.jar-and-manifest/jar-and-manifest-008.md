@@ -1,15 +1,15 @@
-# Đính kèm mã nguồn bằng Maven Source Plugin
+# Attaching Source Code with the Maven Source Plugin
 
-## 1. Tại sao một thư viện Java cần source JAR?
+## 1. Why Does a Java Library Need a Source JAR?
 
-Một dự án Java thường sinh ra JAR chứa các file `.class`. Khi dự án khác dùng JAR đó như dependency, JVM chạy bytecode nhưng người lập trình sẽ khó đọc phần triển khai nếu không có mã nguồn. Một **sources JAR** cho phép IDE tải đúng mã `.java` tương ứng với binary dependency, xem implementation, đặt breakpoint và đối chiếu stack trace.
+A Java project normally produces a JAR containing `.class` files. When another project uses that JAR as a dependency, the JVM executes bytecode, yet developers struggle to read the implementation without source code. A **sources JAR** lets IDEs download the matching `.java` files for a binary dependency, inspect implementations, set breakpoints, and correlate stack traces.
 
-Trong nhóm **JAR và manifest**, cần phân biệt hai artifact:
+Under **JAR and manifest**, distinguish two artifacts:
 
-- **Binary JAR** từ Maven JAR Plugin: thường chứa `.class`, resources và `META-INF/MANIFEST.MF`.
-- **Sources JAR** từ Maven Source Plugin: chứa các source files mà plugin tập hợp từ source roots và một số metadata/resources theo cấu hình; thường có tên kết thúc bằng `-sources.jar`.
+- **Binary JAR** from the Maven JAR Plugin: typically contains `.class` files, resources, and `META-INF/MANIFEST.MF`.
+- **Sources JAR** from the Maven Source Plugin: contains source files gathered from source roots plus selected metadata/resources per configuration; filenames normally end with `-sources.jar`.
 
-Ví dụ Maven project có:
+For example, a Maven project with:
 
 ```text
 groupId    = dev.course
@@ -18,36 +18,36 @@ version    = 1.0.0-SNAPSHOT
 packaging  = jar
 ```
 
-Nếu cấu hình Source Plugin phù hợp, sau `mvn clean package` bạn sẽ thấy:
+If the Source Plugin is properly configured, after `mvn clean package` you will see:
 
 ```text
 target/source-attach-demo-1.0.0-SNAPSHOT.jar
 target/source-attach-demo-1.0.0-SNAPSHOT-sources.jar
 ```
 
-Hai tệp có cùng tọa độ gốc nhưng **source JAR có classifier `sources`**. Mặc định Source Plugin 3.4.0 sử dụng `<attach>true</attach>`, để Maven có thể xử lý source JAR như một **attached artifact** trong những phase tiếp theo.
+Both files share the same base coordinates, yet the **source JAR has classifier `sources`**. By default, Source Plugin 3.4.0 uses `<attach>true</attach>` so Maven can treat the source JAR as an **attached artifact** in subsequent phases.
 
-Mục đích của bài là tạo cả hai artifact, kiểm tra nội dung và hiểu vì sao một source JAR đã được tạo **chưa chắc đã được attach** nếu người viết POM tắt attachment.
+The aim of this lesson is to produce both artifacts, inspect their contents, and understand why a generated source JAR **might not be attached** if POM configuration disables attachment.
 
-## 2. Source Plugin không thay thế JAR Plugin hoặc Javadoc Plugin
+## 2. Source Plugin Does Not Replace JAR Plugin or Javadoc Plugin
 
-| Artifact | Ví dụ tệp | Thành phần thường có | Công cụ |
+| Artifact | File Example | Typical Contents | Tool |
 | --- | --- | --- | --- |
 | Binary JAR | `demo-1.0.jar` | `.class`, manifest, resources | `maven-jar-plugin` |
-| Sources JAR | `demo-1.0-sources.jar` | Source `.java` và mục liên quan | `maven-source-plugin` |
-| Javadoc JAR | `demo-1.0-javadoc.jar` | HTML tài liệu API | `maven-javadoc-plugin` |
-| Compiled test JAR | `demo-1.0-tests.jar` | Test `.class` | `maven-jar-plugin:test-jar` |
-| Test sources JAR | `demo-1.0-test-sources.jar` | Test `.java` | `maven-source-plugin:test-jar-no-fork` |
+| Sources JAR | `demo-1.0-sources.jar` | `.java` sources and related items | `maven-source-plugin` |
+| Javadoc JAR | `demo-1.0-javadoc.jar` | HTML API documentation | `maven-javadoc-plugin` |
+| Compiled test JAR | `demo-1.0-tests.jar` | Test `.class` files | `maven-jar-plugin:test-jar` |
+| Test sources JAR | `demo-1.0-test-sources.jar` | Test `.java` files | `maven-source-plugin:test-jar-no-fork` |
 
-**Sources JAR không phải executable JAR.** Không dùng `java -jar ...-sources.jar` với hy vọng JVM tự dịch các file Java bên trong. JVM thông thường cần bytecode và runtime classpath phù hợp. Source JAR cũng không phải một công cụ giải mã bytecode thành source gốc: nó đóng gói các file mã nguồn mà project có tại thời điểm build.
+**A sources JAR is not an executable JAR.** Do not run `java -jar ...-sources.jar` expecting the JVM to compile the Java files inside on the fly. A standard JVM requires bytecode and an appropriate runtime classpath. Nor is a source JAR a bytecode decompiler: it packages the actual source files present in the project at build time.
 
-IDE có thể tự liên kết bản `sources` với binary artifact dựa trên groupId/artifactId/version/classifier; consumer **không nên thêm sources JAR vào runtime dependencies** để việc mở code hoạt động.
+IDEs can automatically associate the `sources` artifact with the binary artifact using `groupId/artifactId/version/classifier`; consumers **should not add the sources JAR to runtime dependencies** just to browse code.
 
-## 3. “Tạo source JAR” và “attach source JAR” là hai thao tác
+## 3. “Creating a Source JAR” and “Attaching a Source JAR” Are Two Operations
 
-Maven có một **primary artifact** và có thể có nhiều **attached artifacts**.
+Maven has one **primary artifact** and can have multiple **attached artifacts**.
 
-Ví dụ:
+For example:
 
 ```text
 Primary artifact
@@ -55,7 +55,7 @@ Primary artifact
   artifactId = source-attach-demo
   version    = 1.0.0-SNAPSHOT
   type       = jar
-  classifier = (không có)
+  classifier = (none)
 
 Attached sources artifact
   groupId    = dev.course
@@ -65,39 +65,39 @@ Attached sources artifact
   classifier = sources
 ```
 
-Lúc Source Plugin chạy:
+When the Source Plugin runs:
 
-1. Nó tìm các source roots và đóng gói source files thành archive trong thư mục build.
-2. Khi `attach=true`, nó đăng ký archive như một attached artifact thuộc Maven project.
-3. Các phase `install`/`deploy` và plugin phù hợp sau đó có thể mang theo artifact đính kèm này.
+1. It locates source roots and packages source files into an archive in the build directory.
+2. When `attach=true`, it registers the archive as an attached artifact of the Maven project.
+3. Subsequent `install`/`deploy` phases and supporting plugins can then include this attached artifact.
 
-Nếu `attach=false`, plugin vẫn có thể tạo tệp sources JAR ở `target/`, nhưng **không đăng ký nó như attachment**. Do đó, chỉ dùng `jar tf` để xác nhận file tồn tại là **chưa đủ** để kết luận Maven đã cài/xuất bản nó.
+If `attach=false`, the plugin can still write the sources JAR into `target/`, yet **does not register it as an attachment**. Thus, merely checking file existence with `jar tf` is **not enough** to conclude Maven installed or published it.
 
-Không “attach” bằng cách copy sources JAR vào bên trong binary JAR. Maven quản lý hai artifact độc lập, liên hệ với nhau qua tọa độ.
+Do not “attach” by copying the sources JAR inside the binary JAR. Maven manages them as two independent artifacts linked by coordinates.
 
-## 4. Các goal của Maven Source Plugin
+## 4. Goals of the Maven Source Plugin
 
-Maven Source Plugin 3.4.0 có những goal đáng biết:
+Maven Source Plugin 3.4.0 offers notable goals:
 
-| Goal | Vai trò | Đặc điểm |
+| Goal | Role | Characteristics |
 | --- | --- | --- |
-| `source:jar` | Tạo sources JAR cho mã chính | Có cơ chế **fork** lifecycle tới `generate-sources` trước khi chạy |
-| `source:jar-no-fork` | Tạo sources JAR cho mã chính | **Không fork** lifecycle; phù hợp để bind vào build |
-| `source:test-jar` | Tạo JAR mã nguồn test | Dành cho test sources, có cơ chế fork |
-| `source:test-jar-no-fork` | Tạo JAR mã nguồn test | Không fork; phù hợp để bind khi cần test sources |
-| `source:aggregate` | Tổng hợp nguồn từ các modules | Dành cho use case aggregator, không thay mặc định mỗi module sources JAR |
+| `source:jar` | Creates main sources JAR | **Forks** the lifecycle up to `generate-sources` before running |
+| `source:jar-no-fork` | Creates main sources JAR | **Does not fork** the lifecycle; suited for binding into builds |
+| `source:test-jar` | Creates test sources JAR | For test sources; forks lifecycle |
+| `source:test-jar-no-fork` | Creates test sources JAR | Does not fork; suited for binding when test sources are needed |
+| `source:aggregate` | Aggregates sources across modules | For aggregator use cases; does not replace per-module source JARs by default |
 
-Điểm quan trọng là phân biệt `jar` và `jar-no-fork`:
+The key distinction is between `jar` and `jar-no-fork`:
 
-- Goal `jar` phù hợp khi người dùng chủ động gọi từ CLI và muốn plugin đảm bảo các công việc ở `generate-sources` được thực hiện trước.
-- Goal **`jar-no-fork`** không sinh ra một vòng lifecycle riêng, nên **nên dùng trong POM khi bind vào `package` hoặc `verify`**.
-- Nếu đã cấu hình Source Plugin tự chạy ở package, không nên gọi thêm một lần goal tạo source cùng classifier trong một lifecycle mà không hiểu cơ chế attachment; có thể xảy ra lỗi attach trùng.
+- The `jar` goal suits direct CLI invocations where the user wants the plugin to ensure `generate-sources` tasks run beforehand.
+- The **`jar-no-fork`** goal avoids spawning a separate lifecycle loop, making it **the right choice in a POM when binding to `package` or `verify`**.
+- If you already bound Source Plugin to run during `package`, avoid invoking another source-packaging goal with the same classifier in the same lifecycle without understanding attachment handling; duplicate-attachment errors can occur.
 
-**Theo tài liệu Maven Source Plugin, goal `jar-no-fork` có default phase `package`.** Bài thực hành vẫn ghi phase rõ ràng để không phụ thuộc vào người học nhớ default này.
+**Per Maven Source Plugin documentation, goal `jar-no-fork` has default phase `package`.** This lab still specifies `<phase>` explicitly so you do not have to rely on memorizing the default.
 
-## 5. Cấu hình tối thiểu để attach mã nguồn
+## 5. Minimal Configuration to Attach Sources
 
-Đặt đoạn sau trong `<build><plugins>` của POM:
+Place the following inside `<build><plugins>` of the POM:
 
 ```xml
 <plugin>
@@ -116,15 +116,15 @@ Maven Source Plugin 3.4.0 có những goal đáng biết:
 </plugin>
 ```
 
-Đây là **đoạn plugin**, không phải POM hoàn chỉnh.
+This is a **plugin snippet**, not a complete POM.
 
-- `groupId`, `artifactId`, `version` xác định plugin.
-- `execution id=attach-sources` là tên một lần chạy được Maven ghi vào log; nó **không phải classifier**.
-- `phase=package` đưa goal vào lifecycle trước `install` và `deploy`.
-- `goal=jar-no-fork` dùng source roots sẵn có mà không fork vòng build khác.
-- Classifier mặc định là `sources`; `attach` mặc định là `true`, nên không bắt buộc phải khai báo hai thẻ này.
+- `groupId`, `artifactId`, `version` identify the plugin.
+- `execution id=attach-sources` names the execution in Maven logs; it is **not a classifier**.
+- `phase=package` places the goal into the lifecycle before `install` and `deploy`.
+- `goal=jar-no-fork` uses existing source roots without forking another build cycle.
+- Classifier defaults to `sources` and `attach` defaults to `true`, so declaring those two tags is optional.
 
-Nếu muốn tường minh, có thể thêm vào cùng phần tử `<plugin>`:
+To be explicit, you can add to the same `<plugin>` element:
 
 ```xml
 <configuration>
@@ -133,26 +133,26 @@ Nếu muốn tường minh, có thể thêm vào cùng phần tử `<plugin>`:
 </configuration>
 ```
 
-**Không tạo một `<plugin>` thứ hai chỉ để chứa cấu hình này.** Với project mẫu bên dưới, ta ghi `attach=true` rõ ràng và giữ default classifier.
+**Do not create a second `<plugin>` block solely for this configuration.** In the sample project below, we explicitly set `attach=true` and keep the default classifier.
 
-## 6. Gắn tại package hay verify?
+## 6. Binding at package or verify?
 
-Cả hai phase đều nằm trước `install` trong default lifecycle. Khác biệt là thời điểm tạo file:
+Both phases precede `install` in the default lifecycle. The difference is when the file is generated:
 
 | Binding | `mvn clean package` | `mvn clean verify` | `mvn clean install` |
 | --- | --- | --- | --- |
-| `<phase>package</phase>` | Có sources JAR | Có | Có và có thể install |
-| `<phase>verify</phase>` | Chưa tạo nguồn từ execution này | Có sources JAR | Có và có thể install |
+| `<phase>package</phase>` | Sources JAR produced | Present | Present and installable |
+| `<phase>verify</phase>` | Not yet created by this execution | Sources JAR produced | Present and installable |
 
-Trang Usage của Source Plugin có ví dụ attach tại phase `verify`. Với bài này, dùng **package** để quan sát binary JAR và source JAR ngay sau một lệnh build ngắn.
+The Source Plugin Usage page illustrates attaching in the `verify` phase. In this lesson, we use **`package`** so both binary JAR and source JAR appear right after a short build command.
 
-Nếu bạn chỉ đặt Source Plugin vào `build/plugins` mà **không có execution**, Maven không tự chạy `source:jar-no-fork` chỉ bởi packaging là `jar`. Default lifecycle tạo binary JAR nhờ JAR Plugin, nhưng **không tự attach sources**.
+If you merely declare the Source Plugin in `build/plugins` **without an execution**, Maven does not run `source:jar-no-fork` automatically just because packaging is `jar`. The default lifecycle builds the binary JAR via JAR Plugin, yet **does not attach sources automatically**.
 
-## 7. Dự án Java 17 thực hành đầy đủ
+## 7. Complete Hands-On Java 17 Project
 
-Ta tạo một Maven project có mã chính, mã test và Source Plugin. Nội dung runnable từ đầu, không giả định tệp ở bài học khác.
+We create a Maven project with main code, test code, and the Source Plugin. Everything is runnable from scratch, assuming no files from other lessons.
 
-### 7.1. Cấu trúc
+### 7.1. Structure
 
 ```text
 source-attach-demo/
@@ -167,11 +167,11 @@ source-attach-demo/
             └── GreeterTest.java
 ```
 
-Yêu cầu: JDK 17+, Maven 3.9.x hoặc phiên bản tương thích, network hoặc cache có sẵn các plugin/dependencies. Các phiên bản đã được ghim để phục vụ bài thực hành, **không phải phiên bản mới nhất được khẳng định cho mọi thời điểm**.
+Requirements: JDK 17+, Maven 3.9.x or compatible, network or cached plugins/dependencies. Versions are pinned for reproducibility in this exercise, **not claimed to be the latest versions for all time**.
 
-### 7.2. pom.xml hoàn chỉnh
+### 7.2. Complete pom.xml
 
-Tạo `source-attach-demo/pom.xml`:
+Create `source-attach-demo/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -247,17 +247,17 @@ Tạo `source-attach-demo/pom.xml`:
 </project>
 ```
 
-POM hoàn chỉnh này có các vai trò:
+This complete POM serves these roles:
 
-1. Compiler Plugin cùng `maven.compiler.release=17` chọn Java Platform mục tiêu.
-2. `project.build.sourceEncoding=UTF-8` giúp compiler đọc đúng file có tiếng Việt.
-3. JUnit Jupiter scope `test` và Surefire Plugin chạy kiểm thử ở phase `test`.
-4. JAR Plugin đóng binary JAR từ mã đã compile.
-5. Source Plugin `jar-no-fork` chạy ở phase `package`, tạo và attach source JAR.
+1. Compiler Plugin with `maven.compiler.release=17` selects the target Java Platform.
+2. `project.build.sourceEncoding=UTF-8` lets the compiler read files containing Vietnamese text consistently.
+3. JUnit Jupiter (`test` scope) and Surefire Plugin run tests in the `test` phase.
+4. JAR Plugin packages the binary JAR from compiled code.
+5. Source Plugin `jar-no-fork` runs in `package`, creating and attaching the source JAR.
 
-### 7.3. Source code Greeter.java
+### 7.3. Greeter.java Source Code
 
-Tạo `src/main/java/dev/course/Greeter.java`:
+Create `src/main/java/dev/course/Greeter.java`:
 
 ```java
 package dev.course;
@@ -276,11 +276,11 @@ public final class Greeter {
 }
 ```
 
-Lớp `Greeter` không dùng thư viện bên ngoài JDK. `String.isBlank` và `String.strip` có trong Java 17, nên code biên dịch được theo release 17.
+`Greeter` uses no libraries outside the JDK. `String.isBlank` and `String.strip` are in Java 17, so the code compiles under release 17.
 
-### 7.4. Source code App.java
+### 7.4. App.java Source Code
 
-Tạo `src/main/java/dev/course/App.java`:
+Create `src/main/java/dev/course/App.java`:
 
 ```java
 package dev.course;
@@ -295,15 +295,15 @@ public final class App {
 }
 ```
 
-Stdout **do ứng dụng tạo** khi chạy đúng:
+Exact stdout **produced by the application** when run properly:
 
 ```text
 Xin chào, Lan!
 ```
 
-### 7.5. JUnit tests
+### 7.5. JUnit Tests
 
-Tạo `src/test/java/dev/course/GreeterTest.java`:
+Create `src/test/java/dev/course/GreeterTest.java`:
 
 ```java
 package dev.course;
@@ -333,26 +333,26 @@ class GreeterTest {
 }
 ```
 
-Surefire chạy **3 unit tests**. Source Plugin được cấu hình với `jar-no-fork` cho **main sources**, nên `GreeterTest.java` không tự trở thành nội dung của **main sources JAR**. Muốn kèm mã nguồn test, phải dùng `test-jar-no-fork` riêng.
+Surefire runs **3 unit tests**. The Source Plugin is configured with `jar-no-fork` for **main sources**, so `GreeterTest.java` does not end up in the **main sources JAR**. To include test sources, use `test-jar-no-fork` separately.
 
-## 8. Build và xác minh hai file JAR
+## 8. Building and Verifying Both JAR Files
 
-Tại thư mục `source-attach-demo`, chạy:
+In `source-attach-demo`, run:
 
 ```bash
 mvn -version
 mvn clean package
 ```
 
-Kết quả mong đợi khi JDK/Maven và repository hợp lệ:
+Expected results with valid JDK/Maven and repositories:
 
-- Maven compile được `Greeter.java` và `App.java`.
-- Surefire chạy 3 JUnit tests, tất cả pass.
-- JAR Plugin tạo binary JAR.
-- Source Plugin chạy execution `attach-sources` và tạo sources JAR.
-- Maven in `BUILD SUCCESS`.
+- Maven compiles `Greeter.java` and `App.java`.
+- Surefire runs 3 JUnit tests; all pass.
+- JAR Plugin creates the binary JAR.
+- Source Plugin runs execution `attach-sources` and creates the sources JAR.
+- Maven prints `BUILD SUCCESS`.
 
-Một số đường dẫn cần tìm:
+Key paths to look for:
 
 ```text
 target/classes/dev/course/Greeter.class
@@ -363,7 +363,7 @@ target/source-attach-demo-1.0.0-SNAPSHOT-sources.jar
 target/surefire-reports/
 ```
 
-Log minh họa có thể chứa:
+Illustrative log lines may include:
 
 ```text
 Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
@@ -371,80 +371,80 @@ Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
-Các dòng trên là **kết quả đại diện**, không phải nguyên văn toàn bộ log.
+These lines are **representative results**, not verbatim full logs.
 
-### 8.1. Quan sát nội dung bằng jar tf
+### 8.1. Inspecting Contents with jar tf
 
-JDK có công cụ `jar`, chạy được trên Bash/zsh và PowerShell:
+The JDK provides `jar`, runnable in Bash/zsh and PowerShell:
 
 ```bash
 jar tf target/source-attach-demo-1.0.0-SNAPSHOT.jar
 jar tf target/source-attach-demo-1.0.0-SNAPSHOT-sources.jar
 ```
 
-Trong binary JAR, tìm:
+In the binary JAR, find:
 
 ```text
 dev/course/Greeter.class
 dev/course/App.class
 ```
 
-Trong sources JAR, tìm:
+In the sources JAR, find:
 
 ```text
 dev/course/Greeter.java
 dev/course/App.java
 ```
 
-Đây là những entries cần quan sát, **không phải output đầy đủ**, vì còn có thể có `META-INF/MANIFEST.MF`, Maven descriptors và các thư mục trong archive.
+These are the entries to inspect, **not the complete output**, as `META-INF/MANIFEST.MF`, Maven descriptors, and directories may also appear in the archive.
 
-Điểm phân biệt chính là `.class` thuộc binary JAR còn `.java` thuộc source JAR. Chỉ nhìn hai tên file mà không kiểm tra contents có thể bỏ sót vấn đề đóng gói.
+The core distinction is `.class` belongs in the binary JAR while `.java` belongs in the source JAR. Looking only at filenames without inspecting contents can miss packaging mistakes.
 
-### 8.2. Chạy ứng dụng
+### 8.2. Running the Application
 
-Vì mã chính chỉ dùng Java Standard Library, chạy:
+Since main code uses only the Java Standard Library, run:
 
 ```bash
 java -cp target/classes dev.course.App
 ```
 
-Stdout **chính xác**:
+**Exact stdout:**
 
 ```text
 Xin chào, Lan!
 ```
 
-Không dùng `java -jar ...-sources.jar` để chạy chương trình. POM ví dụ cũng chưa cấu hình `Main-Class` trong binary JAR, nên lệnh thử đúng là `java -cp target/classes ...`.
+Do not use `java -jar ...-sources.jar` to run the program. The example POM does not configure `Main-Class` in the binary JAR either, so the proper test command is `java -cp target/classes ...`.
 
-### 8.3. Xác minh mã nguồn vẫn là văn bản Unicode
+### 8.3. Verifying Packaged Source Remains Unicode Text
 
-Bạn có thể giải nén sources JAR bằng công cụ ZIP/JAR, sau đó mở `dev/course/Greeter.java` bằng editor UTF-8. Bản mã nguồn được đóng gói phải vẫn có chuỗi `"Xin chào, "` và `"Tên không được để trống"`.
+You can extract the sources JAR with a ZIP/JAR tool and open `dev/course/Greeter.java` in a UTF-8 editor. The packaged source should still show `"Xin chào, "` and `"Tên không được để trống"`.
 
-Source Plugin không “dịch” `.java` thành `.class` khi tạo sources JAR. Nó đóng gói file source, còn Compiler Plugin tạo bytecode trong bước compile riêng.
+The Source Plugin does not “compile” `.java` into `.class` when creating a sources JAR. It packages source files, while the Compiler Plugin generates bytecode in its separate compile step.
 
-## 9. Đính kèm và cài vào Maven local repository
+## 9. Attaching and Installing into the Maven Local Repository
 
-`mvn clean package` tạo hai tệp dưới `target/`, nhưng **chưa cài chúng vào local repository**. Để cài primary artifact và những artifacts đã attach:
+`mvn clean package` creates both files under `target/`, yet **has not installed them into the local repository**. To install the primary artifact and attached artifacts:
 
 ```bash
 mvn clean install
 ```
 
-Phần Source Plugin đã chạy ở `package` trước khi Maven tới `install`, vì vậy Install Plugin có thể cài cả binary JAR và sources JAR.
+Because the Source Plugin ran during `package` before Maven reached `install`, the Install Plugin installs both the binary JAR and the sources JAR.
 
-Với local repository mặc định, một số file bạn cần tìm:
+With the default local repository, files to look for:
 
 ```text
 ~/.m2/repository/dev/course/source-attach-demo/1.0.0-SNAPSHOT/
     source-attach-demo-1.0.0-SNAPSHOT.jar
     source-attach-demo-1.0.0-SNAPSHOT-sources.jar
     source-attach-demo-1.0.0-SNAPSHOT.pom
-    metadata khác của Maven
+    other Maven metadata
 ```
 
-Nếu settings hoặc CLI đặt `maven.repo.local` riêng, thư mục thực tế có thể khác. Không giả định máy nào cũng dùng `~/.m2/repository`.
+If settings or CLI flags set a custom `maven.repo.local`, the actual directory will differ. Do not assume every machine uses `~/.m2/repository`.
 
-### 9.1. Dùng local repository riêng để thực hành
+### 9.1. Using an Isolated Local Repository for Practice
 
 Bash/zsh:
 
@@ -459,24 +459,24 @@ $repo = Join-Path (Get-Location).Path ".maven-repo-lab"
 mvn clean install "-Dmaven.repo.local=$repo"
 ```
 
-Kiểm tra sau khi cài thành công tại:
+Verify after installation succeeds at:
 
 ```text
 .maven-repo-lab/dev/course/source-attach-demo/1.0.0-SNAPSHOT/
 ```
 
-Lưu ý: việc dùng một local repository **trống** có thể khiến Maven tải lại JUnit và plugins trong pha online. Đưa cache này vào `.gitignore`:
+Note: using an **empty** local repository will cause Maven to re-download JUnit and plugins while online. Add this cache to `.gitignore`:
 
 ```gitignore
 target/
 .maven-repo-lab/
 ```
 
-Đây là nội dung file `.gitignore` chứ không phải lệnh terminal. Không commit Maven local repository hoặc artifacts tạm vào Git để “giải quyết” dependency.
+This is `.gitignore` file content, not terminal commands. Never commit Maven local repositories or temporary artifacts to Git to “solve” dependencies.
 
-### 9.2. Khi nào IDE tải nguồn?
+### 9.2. When Do IDEs Download Sources?
 
-Một consumer bình thường khai báo dependency ở POM **không có classifier**:
+A normal consumer declares the dependency in its POM **without a classifier**:
 
 ```xml
 <dependency>
@@ -486,11 +486,11 @@ Một consumer bình thường khai báo dependency ở POM **không có classif
 </dependency>
 ```
 
-Khi IDE biết Maven repository chứa cả binary và sources artifact, chức năng **Download Sources / Attach Sources** có thể tìm classifier `sources` của cùng groupId/artifactId/version.
+When an IDE knows the Maven repository holds both binary and sources artifacts, its **Download Sources / Attach Sources** feature looks up classifier `sources` for the same `groupId/artifactId/version`.
 
-Nếu người học dùng `.maven-repo-lab` khác với kho mà IDE đang đọc, IDE có thể chưa nhìn thấy sources. Khi đó cần cấu hình repository tương ứng, không tự thêm sources JAR vào runtime classpath của chương trình.
+If you installed into `.maven-repo-lab` instead of the repository your IDE reads, the IDE will not see the sources yet. Point it to the matching repository rather than manually adding the sources JAR to the program's runtime classpath.
 
-Để hiểu classifier, một dependency XML như sau chỉ **minh họa cách yêu cầu sources artifact**, không nên dùng để thay dependency binary bình thường:
+To understand classifiers, the following XML dependency only **illustrates requesting the sources artifact** and should not replace a normal binary dependency:
 
 ```xml
 <dependency>
@@ -502,20 +502,20 @@ Nếu người học dùng `.maven-repo-lab` khác với kho mà IDE đang đọ
 </dependency>
 ```
 
-Dependency có classifier `sources` mang mã nguồn, không cung cấp bytecode cho chương trình tiêu thụ trong build Java thông thường.
+A dependency with classifier `sources` delivers source code, not bytecode for a consumer in a standard Java build.
 
-## 10. Deploy source JAR lên repository từ xa
+## 10. Deploying a Source JAR to a Remote Repository
 
-Khi đã có attached artifact, Maven Deploy Plugin có thể publish cùng POM, binary JAR và các attached artifacts lên một remote repository được cấu hình và được phép.
+Once attached, the Maven Deploy Plugin can publish the POM, binary JAR, and attached artifacts together to an authorized remote repository.
 
-Điều kiện:
+Prerequisites:
 
-- Repository releases/snapshots được cấu hình phù hợp trong `distributionManagement` hoặc quy trình deployment.
-- Credentials được quản lý qua Maven settings/secret store; không hard-code mật khẩu trong POM.
-- CI có quyền publish và đã hoàn tất kiểm tra source archive trước khi phát hành.
-- Version artifact nguồn và binary tương ứng, không đổi nguồn của một release sau khi publish.
+- Release/snapshot repositories properly configured in `distributionManagement` or deployment workflows.
+- Credentials managed via Maven settings/secret store; never hardcode passwords in POMs.
+- CI has publish permissions and completed checks on the source archive prior to release.
+- Source and binary artifact versions match; never alter sources of an already-published release.
 
-Một ví dụ **chỉ minh họa cú pháp, không phải server có thật**:
+An example **illustrating syntax only, not a real server**:
 
 ```xml
 <distributionManagement>
@@ -530,37 +530,37 @@ Một ví dụ **chỉ minh họa cú pháp, không phải server có thật**:
 </distributionManagement>
 ```
 
-**Không chạy `mvn deploy` vào repository thật chỉ để làm bài tập**. Deploy là thao tác tạo/cập nhật artifacts cho người khác sử dụng và phải đi qua quy trình phát hành được cấp quyền.
+**Never run `mvn deploy` against a real repository just as an exercise.** Deploying creates/updates shared artifacts for others and must follow authorized release procedures.
 
-Không nhầm `mvn install` (cài vào máy hiện tại) với `mvn deploy` (đẩy artifact tới repository từ xa). Cả hai cần source archive được attach đúng, nhưng nơi lưu và quyền tác động rất khác nhau.
+Do not confuse `mvn install` (installs locally on the current machine) with `mvn deploy` (pushes artifacts to a remote repository). Both rely on proper attachment of the source archive, yet their target location and impact differ greatly.
 
-## 11. Các tham số của jar-no-fork
+## 11. Parameters of jar-no-fork
 
-Theo tài liệu Maven Source Plugin 3.4.0:
+Per Maven Source Plugin 3.4.0 documentation:
 
-| Tham số | Mặc định | Tác dụng |
+| Parameter | Default | Effect |
 | --- | --- | --- |
-| `attach` | `true` | Đính kèm archive vào project |
-| `classifier` | `sources` | Classifier dùng phân biệt sources artifact |
-| `outputDirectory` | `${project.build.directory}` | Thư mục chứa archive đầu ra |
-| `finalName` | `${project.build.finalName}` | Phần tên tệp output trước hậu tố `-sources` |
-| `excludeResources` | `false` | Có bỏ resources khỏi source archive hay không |
-| `includePom` | `false` | Có yêu cầu gói thêm POM qua tham số này hay không |
-| `includes` / `excludes` | Không tùy chỉnh | Patterns lọc file trong archive |
-| `skipSource` | `false` | Bỏ qua tạo source archive khi được bật |
-| `forceCreation` | `false` | Có ép tạo lại archive không |
-| `outputTimestamp` | `${project.build.outputTimestamp}` | Timestamp cho entries, hỗ trợ reproducibility |
+| `attach` | `true` | Attaches the archive to the project |
+| `classifier` | `sources` | Classifier distinguishing the sources artifact |
+| `outputDirectory` | `${project.build.directory}` | Directory receiving the output archive |
+| `finalName` | `${project.build.finalName}` | Base filename before the `-sources` suffix |
+| `excludeResources` | `false` | Whether to exclude resources from the source archive |
+| `includePom` | `false` | Whether to package the POM via this parameter |
+| `includes` / `excludes` | Uncustomized | Patterns filtering files inside the archive |
+| `skipSource` | `false` | Skips creating the source archive when enabled |
+| `forceCreation` | `false` | Forces recreating the archive |
+| `outputTimestamp` | `${project.build.outputTimestamp}` | Timestamp for entries, supporting reproducibility |
 
-### 11.1. attach=false không giống skipSource=true
+### 11.1. attach=false Differs from skipSource=true
 
-Hai lựa chọn này rất dễ nhầm:
+These two options are easy to confuse:
 
-- `attach=false`: mục tiêu **không gắn** archive đã tạo vào project; file vẫn có thể tồn tại trong output.
-- `skipSource=true`: goal **bỏ qua việc tạo sources archive** theo policy.
-- `excludeResources=true`: vẫn tạo source archive nhưng có thể bỏ resources khỏi nội dung.
-- `classifier` tùy chỉnh: đổi identity của artifact; nếu consumer/IDE kỳ vọng `sources` mà plugin đặt tên khác, việc tự tải sources có thể không hoạt động.
+- `attach=false`: skips **attaching** the created archive to the project; the file may still exist in output.
+- `skipSource=true`: skips **creating the sources archive** altogether per policy.
+- `excludeResources=true`: still creates the source archive yet omits resources from its contents.
+- Custom `classifier`: changes the artifact's identity; if consumers/IDEs expect `sources` and the plugin sets another name, automatic source fetching may fail.
 
-Đoạn minh họa cấu hình không attach:
+Snippet illustrating non-attached configuration:
 
 ```xml
 <configuration>
@@ -568,11 +568,11 @@ Hai lựa chọn này rất dễ nhầm:
 </configuration>
 ```
 
-Chỉ thay **cấu hình của Source Plugin** trong POM chính rồi thử nghiệm. Sau đó khôi phục `attach=true`; không giữ `attach=false` trong một pipeline phát hành vốn yêu cầu source attachment.
+Change only the **Source Plugin's configuration** in the main POM to experiment, then restore `attach=true`; do not leave `attach=false` in a release pipeline that expects source attachment.
 
-### 11.2. Resources và POM metadata
+### 11.2. Resources and POM Metadata
 
-Mặc định `excludeResources=false`, nên resources có thể được đưa vào source archive tùy cấu trúc project và cấu hình plugin. Nếu có ảnh/video lớn không cần thiết, có thể dùng:
+By default `excludeResources=false`, so resources can be included in the source archive depending on project layout and plugin settings. If large unneeded images/videos exist, you can use:
 
 ```xml
 <configuration>
@@ -580,13 +580,13 @@ Mặc định `excludeResources=false`, nên resources có thể được đưa 
 </configuration>
 ```
 
-Đây là đoạn **thay thế/bổ sung** dưới Source Plugin, không phải thiết lập của Maven Resources Plugin. Việc loại resources khỏi **source JAR** không có nghĩa binary JAR sẽ mất resources.
+This is an **alternative/supplemental snippet** under Source Plugin, not a Maven Resources Plugin setting. Excluding resources from the **source JAR** does not strip resources from the binary JAR.
 
-Mặc định `includePom=false`, nhưng từ Source Plugin 3.x, sources JAR có thể vẫn chứa Maven descriptor trong `META-INF/maven/...`. Vì vậy không nên khẳng định sources JAR chỉ chứa `.java`, cũng không coi sự xuất hiện của một file POM trong descriptor là bằng chứng `includePom=true`.
+By default `includePom=false`, yet since Source Plugin 3.x, the sources JAR can still contain a Maven descriptor under `META-INF/maven/...`. Therefore, never claim a sources JAR holds only `.java` files, nor take the presence of a POM inside the descriptor as proof that `includePom=true`.
 
-### 11.3. Đổi finalName và classifier
+### 11.3. Changing finalName and classifier
 
-Ví dụ:
+Example:
 
 ```xml
 <configuration>
@@ -595,13 +595,13 @@ Ví dụ:
 </configuration>
 ```
 
-Tên file dưới `target/` có thể thành `custom-source-file-sources.jar`, nhưng **tọa độ Maven để install/deploy vẫn dựa trên project GAV và classifier**. Đổi filename không đổi groupId/artifactId/version.
+The file under `target/` becomes `custom-source-file-sources.jar`, yet **the Maven coordinates used during install/deploy still derive from the project's GAV and classifier**. Changing the filename does not change `groupId/artifactId/version`.
 
-Không đổi classifier `sources` thành tên tùy ý nếu bạn muốn IDE hoặc build tooling tiêu chuẩn tìm nguồn theo convention. Classifier là một phần quan trọng của identity khi phân giải artifact.
+Do not rename the `sources` classifier arbitrarily if you want IDEs and standard build tools to resolve sources by convention. The classifier is a key part of artifact resolution identity.
 
-### 11.4. Đường dẫn lọc và bảo mật
+### 11.4. Filtering Paths and Security
 
-Ví dụ cấu hình lọc file:
+Example file-filtering configuration:
 
 ```xml
 <configuration>
@@ -611,13 +611,13 @@ Ví dụ cấu hình lọc file:
 </configuration>
 ```
 
-Đây là ví dụ về **pattern**, không phải biện pháp bảo mật chắc chắn. Một tên tệp không được đưa vào sources JAR vẫn có thể tồn tại trong Git hoặc trong binary artifact dưới dạng chuỗi/metadata. Trước khi công khai source archive, cần review nội dung source, licenses, secrets và thông tin nội bộ.
+This illustrates a **pattern**, not a reliable security control. A file omitted from the sources JAR can still live in Git or inside the binary artifact as strings/metadata. Before publishing a source archive, audit source contents, licenses, secrets, and internal information.
 
-## 12. Đính kèm source test khi có nhu cầu
+## 12. Attaching Test Sources When Needed
 
-Main sources và test sources thuộc hai source roots khác nhau. Goal `jar-no-fork` đóng gói main sources; để tạo thêm **test source JAR**, dùng `test-jar-no-fork`.
+Main sources and test sources reside in separate source roots. `jar-no-fork` packages main sources; to also create a **test source JAR**, use `test-jar-no-fork`.
 
-Thay phần `<executions>` trong Source Plugin bằng:
+Replace `<executions>` in the Source Plugin with:
 
 ```xml
 <executions>
@@ -638,71 +638,71 @@ Thay phần `<executions>` trong Source Plugin bằng:
 </executions>
 ```
 
-Đây là **cấu hình thay thế**, không được thêm lặp execution nguồn chính nếu đã có một execution khác cùng classifier.
+This is a **replacement configuration**; do not add a duplicate main-sources execution if another execution with the same classifier already exists.
 
-Kết quả thường có thêm:
+Output typically adds:
 
 ```text
 target/source-attach-demo-1.0.0-SNAPSHOT-test-sources.jar
 ```
 
-Khi xem bằng `jar tf`, có thể tìm `dev/course/GreeterTest.java`.
+When inspected with `jar tf`, you should find `dev/course/GreeterTest.java`.
 
-**Không nhầm:**
+**Do not confuse:**
 
-- Maven Source Plugin `test-jar-no-fork` tạo test sources JAR, classifier thường là `test-sources`.
-- Maven JAR Plugin `jar:test-jar` tạo compiled test classes JAR, classifier thường là `tests`.
-- Một archive chứa test sources **không tự tải JUnit, không tự chạy test**, và không nên được đưa vào production runtime.
+- Maven Source Plugin `test-jar-no-fork` creates a test sources JAR, normally with classifier `test-sources`.
+- Maven JAR Plugin `jar:test-jar` creates a compiled test classes JAR, normally with classifier `tests`.
+- An archive containing test sources **does not fetch JUnit, does not run tests**, and must not be placed on a production runtime classpath.
 
-Một tổ chức có thể không muốn phát hành test fixtures hoặc nguồn test nội bộ; không phải project nào cũng nên attach test sources.
+Organizations may not want to publish internal test fixtures or test sources; not every project should attach test sources.
 
-## 13. Khi dùng jar và khi dùng jar-no-fork
+## 13. When to Use jar vs. jar-no-fork
 
-Tài liệu Source Plugin khuyến nghị goal `jar-no-fork` cho **binding vào lifecycle** vì nó không fork một vòng build mới.
+Source Plugin documentation recommends `jar-no-fork` for **lifecycle bindings** because it avoids forking a new build cycle.
 
-Với một project chưa có execution attach sources, lệnh gọi trực tiếp có thể là:
+For a project without an attach-sources execution configured, a direct CLI invocation can be:
 
 ```bash
 mvn org.apache.maven.plugins:maven-source-plugin:3.4.0:jar
 ```
 
-Goal `jar` có cơ chế fork tới `generate-sources`. Khi bind nó vào `package`, một phần source generation có thể chạy lặp hoặc tạo tác dụng phụ, nhất là dự án có code generators.
+The `jar` goal forks to `generate-sources`. When bound to `package`, parts of source generation may execute twice or trigger side effects, especially in projects with code generators.
 
-Nếu đã cấu hình POM runnable ở mục 7, hãy dùng:
+With the runnable POM from Section 7 configured, use:
 
 ```bash
 mvn clean package
 ```
 
-Không thêm `source:jar` trực tiếp vào cùng lượt build trừ khi hiểu rõ classifier/attachment sẽ được xử lý ra sao.
+Do not invoke `source:jar` directly in the same build unless you know how duplicate classifiers/attachments will be handled.
 
-Goal `jar-no-fork` gọi từ CLI một mình **không bảo đảm** các source generation goals ở lifecycle đã chạy; đó là lý do nên gọi một phase như `package` khi project có generated code.
+Calling `jar-no-fork` alone from the CLI **does not guarantee** lifecycle source-generation goals have run; that is why invoking a phase like `package` is best when a project has generated code.
 
-## 14. Generated sources và compileSourceRoots
+## 14. Generated Sources and compileSourceRoots
 
-Một số dự án sinh Java code từ OpenAPI, protobuf, JAXB hoặc annotation processors:
+Some projects generate Java code from OpenAPI, protobuf, JAXB, or annotation processors:
 
 ```text
 generate-sources
     -> target/generated-sources/...
-    -> plugin đăng ký source root (khi phù hợp)
+    -> plugin registers source root (when appropriate)
     -> compile
     -> package: source:jar-no-fork
 ```
 
-Có ba điều kiện cần kiểm tra:
+Three conditions to verify:
 
-1. Generator chạy **trước** phase đóng source archive.
-2. Thư mục generated sources được đăng ký/nhìn thấy trong source roots mà Source Plugin sử dụng, khi plugin yêu cầu.
-3. File generated code tồn tại trước khi goal source chạy.
+1. The generator runs **before** the phase that packages the source archive.
+2. The generated-sources directory is registered/visible in the source roots used by the Source Plugin, when required by the plugin.
+3. Generated code files exist before the source goal executes.
 
-**Không mặc định mọi file dưới `target/generated-sources` sẽ có trong sources JAR.** Một generator có thể chỉ tạo file mà chưa đăng ký nó làm Maven source root. Dùng `mvn clean package` rồi `jar tf ...-sources.jar` để kiểm chứng.
+**Do not assume every file under `target/generated-sources` automatically lands in the sources JAR.** A generator might write files without registering them as a Maven source root. Run `mvn clean package` then `jar tf ...-sources.jar` to verify.
 
-Nếu generated sources thiếu, kiểm tra generator hoặc Maven Build Helper Plugin và thứ tự phases. Không đổi bừa từ `jar-no-fork` sang `jar` để “kích hoạt” generate; đó có thể gây hai vòng generation.
+If generated sources are missing, check the generator or Maven Build Helper Plugin and phase ordering. Do not blindly switch from `jar-no-fork` to `jar` to “trigger” generation; that can run generation twice.
 
-## 15. Dự án multi-module và aggregate sources
+## 15. Multi-Module Projects and Aggregate Sources
 
-Giả sử reactor:
+Suppose a reactor has:
 
 ```text
 parent/
@@ -713,7 +713,7 @@ parent/
     └── pom.xml        (packaging=jar)
 ```
 
-Thông thường mỗi module nên có source attachment riêng:
+Normally each module should have its own source attachment:
 
 ```text
 api-1.0.0.jar
@@ -722,20 +722,20 @@ service-1.0.0.jar
 service-1.0.0-sources.jar
 ```
 
-Source Plugin có goal `source:aggregate` để tập hợp nguồn của nhiều modules cho nhu cầu distribution riêng. **Archive tổng hợp không tự thay source attachment cho từng dependency module**. IDE thường tìm sources theo tọa độ của từng module.
+The Source Plugin provides `source:aggregate` to bundle sources across modules for specialized distributions. **An aggregate archive does not replace per-module source attachments for dependency modules.** IDEs look up sources using each module's individual coordinates.
 
-Ở POM cha:
+In the parent POM:
 
-- `pluginManagement` giúp quản lý Source Plugin version/configuration.
-- `build/plugins` có thể cung cấp execution được kế thừa theo Maven model.
-- Module con có thể cần khai báo plugin thực tế nếu parent chỉ có pluginManagement.
-- Project aggregator `packaging=pom` không có source có thể không cần source archive; nên tránh ép mọi module chạy cùng goal mà không review.
+- `pluginManagement` manages the Source Plugin version/configuration.
+- `build/plugins` can supply an execution inherited per the Maven model.
+- Child modules may need to declare the plugin explicitly if the parent only uses `pluginManagement`.
+- An aggregator `packaging=pom` project with no sources may not need a source archive; avoid forcing empty modules to run the goal without reviewing.
 
-Khi không rõ module nào đang attach sources, dùng `mvn help:effective-pom` trên module đó và đọc log phase `package`.
+When unsure which modules attach sources, run `mvn help:effective-pom` on the module and inspect `package` phase logs.
 
-## 16. Profile chỉ attach sources khi phát hành
+## 16. Profile to Attach Sources Only on Release
 
-Một tổ chức có thể chỉ publish source JAR khi release. Khi đó có thể chuyển cấu hình Source Plugin sang profile:
+Organizations may publish source JARs only during releases. In that case, move the Source Plugin configuration into a profile:
 
 ```xml
 <profiles>
@@ -763,27 +763,27 @@ Một tổ chức có thể chỉ publish source JAR khi release. Khi đó có t
 </profiles>
 ```
 
-**Đây là cấu hình thay thế** cho execution luôn chạy trong POM mẫu; không thêm cả hai mà chưa hiểu việc merge/execution ID. Để bật profile và đi tới phase verify:
+**This is an alternative configuration** to the always-on execution in the sample POM; do not include both without understanding execution ID merging. To activate the profile and reach `verify`:
 
 ```bash
 mvn -Prelease-sources clean verify
 ```
 
-Nếu profile không active, Source Plugin từ đoạn profile **không chạy**. Nếu chỉ chạy `package` nhưng goal bind ở `verify`, nó **chưa được gọi**. Khi phát hành, pipeline cần chọn phase/profile đúng và đảm bảo nguồn được attach trước install/deploy.
+If the profile is inactive, the Source Plugin inside that profile **does not run**. If you stop at `package` while the goal binds to `verify`, it **has not been invoked yet**. During releases, ensure the pipeline activates the right phase/profile so sources are attached prior to install/deploy.
 
-## 17. Reproducibility, licenses và dữ liệu nhạy cảm
+## 17. Reproducibility, Licenses, and Sensitive Data
 
-Source JAR được phát hành có thể tiết lộ code và comments mà tác giả không muốn công khai. Đừng coi Source Plugin là công cụ kiểm soát quyền truy cập.
+Published source JARs expose source code and comments that authors might not want public. Never treat the Source Plugin as an access-control boundary.
 
-Trước khi publish:
+Before publishing:
 
-- Kiểm tra entries của source archive bằng `jar tf`.
-- Đảm bảo không có secrets, tokens, credentials, tài liệu nội bộ hoặc dữ liệu người dùng trong mã nguồn/resources.
-- Kiểm tra license/NOTICE và nghĩa vụ phân phối mã nguồn nếu có.
-- Đảm bảo version source JAR khớp với binary JAR, và generated sources khớp commit/release.
-- Không thay nội dung một release artifact sau khi đã publish; dùng version mới khi cần sửa.
+- Inspect source archive entries with `jar tf`.
+- Ensure no secrets, tokens, credentials, internal documents, or user data appear in sources/resources.
+- Verify license/NOTICE files and any source-distribution obligations.
+- Verify the source JAR version matches the binary JAR, and generated sources match the commit/release.
+- Never overwrite a published release artifact's contents; issue a new version for fixes.
 
-Source Plugin có tham số `outputTimestamp` để hỗ trợ việc tạo archive tái lập:
+The Source Plugin provides `outputTimestamp` to support reproducible archives:
 
 ```xml
 <properties>
@@ -791,32 +791,32 @@ Source Plugin có tham số `outputTimestamp` để hỗ trợ việc tạo arch
 </properties>
 ```
 
-Đây là ví dụ định dạng, không có nghĩa mọi build phải dùng ngày này. Một timestamp cố định **chưa đủ để bảo đảm bit-for-bit reproducibility** nếu generated content, thứ tự entries hoặc môi trường thay đổi.
+This is a format example, not a mandate that all builds use this date. A fixed timestamp **is not enough to guarantee bit-for-bit reproducibility** if generated contents, entry ordering, or build environments vary.
 
-Đừng chèn source code vào fat JAR chỉ vì muốn người tiêu thụ đọc nguồn. Source attachment và runtime packaging là hai nhu cầu độc lập.
+Never stuff source code into a fat JAR just so consumers can read source. Source attachment and runtime packaging are independent concerns.
 
-## 18. Lỗi thường gặp và chẩn đoán
+## 18. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `mvn package` không tạo sources JAR | Chưa bind goal, profile chưa active hoặc bind ở `verify` | Kiểm tra execution/phase và active profiles |
-| Có file `-sources.jar` nhưng không xuất hiện sau install | `attach=false` hoặc repo khác | Kiểm tra tham số attach, local repo thực và log |
-| Source archive thiếu `.java` | Source roots rỗng/sai hoặc đang build module khác | Xem source roots và `jar tf` |
-| Dùng `source:jar` làm generation chạy lại | Goal có fork lifecycle | Ưu tiên `jar-no-fork` trong execution |
-| Lỗi duplicate attached artifact | Hai goals/executions cùng classifier | Bỏ attachment trùng, giữ một execution rõ |
-| IDE không thể download sources | Chưa install/deploy, khác GAV/classifier hoặc repo | Xem tọa độ binary và attachment |
-| Source JAR chứa resource quá lớn | Default `excludeResources=false` | Bật `excludeResources=true` nếu phù hợp |
-| `GreeterTest.java` không ở main source archive | Chỉ chạy `jar-no-fork` | Dùng `test-jar-no-fork` khi thật sự cần |
-| Build tạo archive với tên khác | Có `finalName` hoặc outputDirectory tùy chỉnh | Kiểm tra POM và log |
-| Sources JAR không có generated Java | Generator chưa chạy/đăng ký source root | Kiểm tra generate-sources, build helper và archive |
-| `packaging=pom` module không tạo nguồn | Module aggregator không có source | Không ép tạo source archive cho module rỗng |
-| `mvn deploy` thất bại | Remote repository/credential/policy sai | Kiểm tra distributionManagement, settings, quyền |
-| Source và binary khác version | Build inputs hoặc release process không nhất quán | Ghim version, kiểm tra commit và pipeline |
-| Build pass nhưng không có file POM ở root source archive | `includePom=false` mặc định | Phân biệt includePom với Maven descriptor |
-| Source bị hiển thị sai dấu | File source/editor không đồng bộ UTF-8 | Kiểm tra byte nguồn và encoding |
-| Tạo test source JAR nhưng không có test class | Test source không phải compiled tests | Dùng Maven JAR Plugin test-jar nếu cần .class |
+| `mvn package` builds no sources JAR | Goal not bound, profile inactive, or bound to `verify` | Check executions/phase and active profiles |
+| `-sources.jar` exists yet missing after install | `attach=false` or different repo | Check `attach`, actual local repo, and logs |
+| Source archive lacks `.java` files | Empty/wrong source roots or wrong module built | Check source roots and `jar tf` |
+| Using `source:jar` runs generation twice | Goal forks the lifecycle | Prefer `jar-no-fork` in executions |
+| Duplicate attached artifact error | Two goals/executions share the same classifier | Remove duplicate attachment, keep one clear execution |
+| IDE cannot download sources | Not installed/deployed, GAV/classifier mismatch, or wrong repo | Verify binary and attachment coordinates |
+| Source JAR contains overly large resources | Default `excludeResources=false` | Enable `excludeResources=true` if appropriate |
+| `GreeterTest.java` missing from main source archive | Only `jar-no-fork` ran | Use `test-jar-no-fork` when genuinely needed |
+| Build outputs archive with different filename | Custom `finalName` or `outputDirectory` | Check POM and logs |
+| Sources JAR lacks generated Java | Generator did not run or register source root | Check `generate-sources`, build helper, and archive |
+| `packaging=pom` module creates no sources | Aggregator module has no source | Do not force source archives on empty modules |
+| `mvn deploy` fails | Wrong remote repo/credentials/policy | Check `distributionManagement`, settings, permissions |
+| Source and binary versions differ | Inconsistent build inputs or release process | Pin versions, verify commit and pipeline |
+| Build passes yet no POM at source archive root | Default `includePom=false` | Distinguish `includePom` from Maven descriptor |
+| Garbled Vietnamese characters in source | Source/editor not consistently UTF-8 | Inspect source bytes and encoding |
+| Built test source JAR yet lacks test classes | Test sources are not compiled tests | Use Maven JAR Plugin `test-jar` if `.class` needed |
 
-Một cách chẩn đoán đáng tin:
+A reliable diagnostic sequence:
 
 ```bash
 mvn -version
@@ -826,53 +826,53 @@ mvn clean package
 jar tf target/source-attach-demo-1.0.0-SNAPSHOT-sources.jar
 ```
 
-Nếu cần chi tiết execution ID, dùng `mvn -X clean package`, nhưng kiểm tra log trước khi chia sẻ vì có thể chứa đường dẫn và thông tin môi trường nội bộ.
+If execution ID details are needed, run `mvn -X clean package`, reviewing logs before sharing since they may contain internal paths and environment details.
 
-## 19. Checklist khi hoàn tất
+## 19. Completion Checklist
 
-1. Source Plugin đúng version và được kích hoạt tại `build/plugins`.
-2. Execution `jar-no-fork` bind đúng phase cần chạy.
-3. `attach=true`; không có execution trùng classifier `sources`.
-4. `mvn clean package` báo 3 unit tests PASS và tạo cả binary lẫn sources JAR trong ví dụ.
-5. `jar tf` của binary JAR thấy `Greeter.class` và `App.class`.
-6. `jar tf` của sources JAR thấy `Greeter.java` và `App.java`.
-7. Không hiểu nhầm test source, source JAR, Javadoc và compiled test classes.
-8. `mvn clean install` cài cả binary/sources vào đúng local repository.
-9. Nếu dùng CI/release profile, đúng phase và profile đã được kích hoạt.
-10. Generated sources/resources có hoặc không theo đúng chủ đích.
-11. Source archive không chứa dữ liệu bí mật, có license phù hợp.
-12. Không tự deploy lên remote repository khi chưa được cấp quyền.
+1. Source Plugin has a pinned version and is configured under `build/plugins`.
+2. Execution `jar-no-fork` is bound to the desired phase.
+3. `attach=true`; no duplicate executions share classifier `sources`.
+4. `mvn clean package` reports 3 unit tests PASS and builds both binary and sources JARs in the example.
+5. `jar tf` on the binary JAR shows `Greeter.class` and `App.class`.
+6. `jar tf` on the sources JAR shows `Greeter.java` and `App.java`.
+7. Did not confuse test sources, source JARs, Javadoc, and compiled test classes.
+8. `mvn clean install` installs both binary and sources into the right local repository.
+9. If using a CI/release profile, the right phase and profile are activated.
+10. Generated sources/resources are included or excluded intentionally.
+11. Source archive contains no confidential data and includes proper licensing.
+12. Did not deploy to a remote repository without authorization.
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-Check Exercises
 
-1. Vì sao source JAR không phải binary JAR và không thể dùng nó để chạy JVM bình thường?
-2. Hãy viết một execution Source Plugin chạy `jar-no-fork` tại phase `package` và giải thích từng thẻ.
-3. Version 3.4.0 của Source Plugin mặc định `classifier` và `attach` là gì?
-4. Nếu `attach=false`, tệp source archive có thể tồn tại ở đâu? Vì sao nó không tự được install như attachment?
-5. Tạo dự án `source-attach-demo`, chạy `mvn clean package` và chỉ ra hai JAR.
-6. Dùng `jar tf` để tìm `Greeter.java` trong archive nguồn và `Greeter.class` trong binary.
-7. Chạy `java -cp target/classes dev.course.App` và ghi stdout chính xác.
-8. Chạy `mvn clean install` và xác minh classifier `sources` trong local repository.
-9. Chuyển execution sang phase `verify`. Khi nào `-sources.jar` được tạo?
-10. Vì sao `jar-no-fork` phù hợp lifecycle hơn goal `jar` có fork?
-11. Thử thêm execution nguồn thứ hai cùng classifier. Điều gì có thể xảy ra?
-12. Tạo test sources archive bằng `test-jar-no-fork`; so sánh với Maven JAR Plugin `test-jar`.
-13. Nếu IDE không thể attach sources, cần kiểm tra groupId/artifactId/version/classifier và kho nào?
-14. Vì sao parent `pluginManagement` không tự tạo source archive cho mọi module?
-15. Nếu generated code nằm ở `target/generated-sources` nhưng thiếu trong source JAR, bạn kiểm tra những phase/source roots nào?
-16. Nếu một resource chứa secret và default Source Plugin có `excludeResources=false`, bạn sẽ review rủi ro công khai như thế nào?
-17. Source Plugin có thể tạo Javadoc JAR trực tiếp không? Công cụ nào làm việc đó?
-18. Khi nào nên dùng một release profile để attach sources thay vì luôn chạy ở package?
-19. Nếu đổi `finalName`, tọa độ GAV có thay không? Classifier có vai trò gì?
-20. Vì sao `outputTimestamp` chỉ là một phần của reproducible build?
+1. Why isn't a source JAR a binary JAR, and why can't it run a normal JVM?
+2. Write a Source Plugin execution running `jar-no-fork` in the `package` phase and explain each XML tag.
+3. What are the default `classifier` and `attach` values in Source Plugin 3.4.0?
+4. If `attach=false`, where can the source archive file still exist? Why is it not installed as an attachment?
+5. Create `source-attach-demo`, run `mvn clean package`, and identify both JARs.
+6. Use `jar tf` to find `Greeter.java` in the source archive and `Greeter.class` in the binary.
+7. Run `java -cp target/classes dev.course.App` and record the exact stdout.
+8. Run `mvn clean install` and verify the `sources` classifier in the local repository.
+9. Move the execution to the `verify` phase. When is `-sources.jar` created?
+10. Why is `jar-no-fork` better suited for lifecycle bindings than the forking `jar` goal?
+11. Try adding a second source execution with the same classifier. What can happen?
+12. Build a test sources archive using `test-jar-no-fork`; compare with Maven JAR Plugin `test-jar`.
+13. If an IDE cannot attach sources, which `groupId/artifactId/version/classifier` and repository should you check?
+14. Why doesn't parent `pluginManagement` automatically create source archives for every module?
+15. If generated code exists in `target/generated-sources` yet is missing from the source JAR, which phases/source roots do you inspect?
+16. If a resource contains a secret and default Source Plugin has `excludeResources=false`, how would you review the exposure risk?
+17. Can the Source Plugin create a Javadoc JAR directly? Which tool does that?
+18. When should a release profile attach sources instead of running on every `package`?
+19. If `finalName` changes, do GAV coordinates change? What role does the classifier play?
+20. Why is `outputTimestamp` only one piece of a reproducible build?
 
-## 21. Tóm tắt
+## 21. Summary
 
-**Maven Source Plugin** tạo archive mã nguồn của project; để phân phối đúng cùng binary JAR, hãy **bind `jar-no-fork` vào phase thích hợp và giữ `attach=true`**. Plugin mặc định tạo classifier `sources`, vì vậy IDE và repository tooling có thể liên kết bản mã nguồn với dependency binary cùng version.
+**Maven Source Plugin** builds a project's source archive; to distribute it properly alongside the binary JAR, **bind `jar-no-fork` to the appropriate phase and keep `attach=true`**. The plugin defaults to classifier `sources`, enabling IDEs and repository tools to pair the source archive with the same-version binary dependency.
 
-Trong ví dụ Java 17, `mvn clean package` tạo binary JAR và sources JAR; `mvn clean install` cài các artifacts vào local repository; ba JUnit tests xác minh mã hoạt động, và `jar tf` cho biết archive nào chứa `.java` hay `.class`. Với dự án nhiều module, generated code, release profiles hoặc requirements bảo mật, hãy kiểm chứng source roots, execution bindings và nội dung archive thực tế thay vì chỉ nhìn `BUILD SUCCESS`.
+In the Java 17 example, `mvn clean package` builds both the binary JAR and sources JAR; `mvn clean install` installs the artifacts into the local repository; three JUnit tests verify code behavior; and `jar tf` shows which archive holds `.java` vs. `.class`. For multi-module builds, generated code, release profiles, or security policies, verify source roots, execution bindings, and actual archive contents rather than relying solely on `BUILD SUCCESS`.
 
-## 22. Tham khảo
+## 22. References
 
 - [Maven Source Plugin — Introduction](https://maven.apache.org/plugins/maven-source-plugin/)
 - [Maven Source Plugin — Usage](https://maven.apache.org/plugins/maven-source-plugin/usage.html)

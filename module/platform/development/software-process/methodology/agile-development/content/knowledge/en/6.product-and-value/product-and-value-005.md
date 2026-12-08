@@ -1,537 +1,537 @@
-# Xác định phần sản phẩm nhỏ nhất để kiểm chứng một giả định
+# Identifying the Smallest Product Slice to Validate an Assumption
 
-> **Thông điệp chính:** Trong Agile, xây dựng ít hơn chỉ có ý nghĩa khi phần được xây dựng giúp nhóm **học sớm một điều quan trọng về giá trị sản phẩm**. Phạm vi tối thiểu không phải phiên bản thiếu chất lượng của một sản phẩm lớn; đó là phần đủ để quan sát hành vi thật, kiểm tra một giả định cụ thể và quyết định bước tiếp theo.
+> **Core message:** In Agile, building less is meaningful only when what is built helps the team **learn something important about product value early**. Minimum scope is not a low-quality version of a large product; it is the smallest piece sufficient to observe real behavior, test a specific assumption, and decide the next step.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **vấn đề người dùng, giả định, giả thuyết kiểm chứng được, thử nghiệm, Increment và kết quả sản phẩm**.
-2. Chọn giả định rủi ro cao cần kiểm chứng trước khi xây dựng nhiều tính năng.
-3. Xác định **phần sản phẩm nhỏ nhất** có đủ luồng sử dụng và khả năng đo lường để tạo ra bằng chứng đáng tin.
-4. Viết **user story, acceptance criteria và tiêu chí thành công** cho một phép thử có giới hạn.
-5. Chọn cách thử phù hợp như phỏng vấn, nguyên mẫu, thực hiện thủ công có kiểm soát, phát hành cho nhóm nhỏ hoặc thử nghiệm A/B.
-6. Diễn giải phản hồi sớm, chỉ số và giới hạn của bằng chứng để **tiếp tục, thay đổi hướng hoặc dừng** một ý tưởng.
-7. Kết hợp Scrum, Kanban và các thực hành kỹ thuật XP để giao giá trị tăng dần mà vẫn bảo đảm chất lượng.
+1. Distinguish **user problem, assumption, testable hypothesis, experiment, Increment, and product outcome**.
+2. Select high-risk assumptions to validate before building extensive features.
+3. Identify the **smallest product slice** with enough usable flow and measurability to produce reliable evidence.
+4. Write a **user story, acceptance criteria, and success criteria** for a bounded experiment.
+5. Choose suitable validation methods such as interviews, prototypes, controlled manual execution, limited-group releases, or A/B tests.
+6. Interpret early feedback, metrics, and evidence limits to **continue, change direction, or stop** an idea.
+7. Combine Scrum, Kanban, and XP engineering practices to deliver value incrementally while protecting quality.
 
-## 2. Vì sao cần tìm "phần nhỏ nhất"?
+## 2. Why Look for the "Smallest Piece"?
 
-Hãy tưởng tượng một đội phát triển nền tảng đặt lịch tư vấn. Khách hàng thường không đến buổi hẹn, khiến chuyên viên phải để trống nhiều khung giờ. Nhóm đề xuất một hệ thống lớn gồm nhắc lịch qua email, SMS, chatbot, lịch đồng bộ hai chiều, ứng dụng di động và công cụ dự báo tỷ lệ vắng mặt.
+Imagine a team building a consultation booking platform. Customers frequently miss their appointments, leaving specialists with empty time slots. The team proposes a large system featuring email reminders, SMS, a chatbot, two-way calendar sync, a mobile app, and a no-show prediction engine.
 
-Đề xuất nghe hợp lý nhưng chứa nhiều giả định chưa kiểm chứng:
+The proposal sounds reasonable yet rests on many untested assumptions:
 
-- Người dùng **quên lịch** thực sự là nguyên nhân chính khiến họ vắng mặt.
-- Một tin nhắn nhắc trước buổi hẹn sẽ giúp họ có mặt nhiều hơn.
-- Email là kênh mà nhóm người dùng mục tiêu thường đọc.
-- Người dùng có thể đổi hoặc hủy lịch mà không cần hỗ trợ trực tiếp.
-- Hiệu quả giảm vắng mặt đủ lớn để bù chi phí triển khai và vận hành.
+- Users **forgetting appointments** is actually the main reason they miss them.
+- A reminder message before the session will get more of them to attend.
+- Email is a channel the target user group regularly reads.
+- Users can reschedule or cancel without live support.
+- The drop in no-shows is large enough to justify implementation and operating costs.
 
-Nếu xây cả hệ thống trước rồi mới đo, nhóm có thể tốn hàng tháng giải quyết một vấn đề **chưa hiểu rõ nguyên nhân**. Cách tiếp cận Agile là làm rõ nhu cầu, chọn giả định có tác động lớn và tạo **vòng phản hồi ngắn nhất đủ đáng tin**.
+If the team builds the whole system first and measures later, it may spend months solving a problem whose **root cause it never understood**. The Agile approach clarifies the need, picks high-impact assumptions, and creates the **shortest reliable feedback loop**.
 
-Đôi khi một cuộc phỏng vấn hoặc nguyên mẫu là đủ để bác bỏ giả định về cách sử dụng. Đôi khi phải có **một phần sản phẩm chạy thật** mới biết người dùng có hành động như kỳ vọng hay không. Mục tiêu không phải tìm mọi cách giảm số dòng mã; mục tiêu là **giảm công sức và thời gian đến bằng chứng hữu ích**.
+Sometimes an interview or prototype suffices to refute an assumption about usability. Other times, **a working slice of the product** is needed to see whether users behave as expected. The aim is not minimizing lines of code at all costs; it is **reducing effort and time to useful evidence**.
 
-## 3. Những khái niệm không nên nhầm lẫn
+## 3. Concepts Not to Confuse
 
-| Khái niệm | Câu hỏi nó trả lời | Ví dụ trong sản phẩm đặt lịch |
+| Concept | Question it answers | Example in the booking product |
 |---|---|---|
-| **Vấn đề (problem)** | Người dùng hoặc tổ chức đang gặp khó khăn gì? | Nhiều buổi hẹn bị bỏ lỡ, chuyên viên khó tận dụng lịch |
-| **Giả định (assumption)** | Điều gì chúng ta tin là đúng nhưng chưa chứng minh? | Phần lớn người vắng mặt vì quên lịch |
-| **Giả thuyết (hypothesis)** | Dự đoán có thể bị bác bỏ bằng quan sát nào? | Gửi nhắc lịch trước 24 giờ sẽ giảm tỷ lệ không đến trong nhóm thử |
-| **Thử nghiệm (experiment)** | Ta làm gì để thu thập bằng chứng? | Gửi thông báo tới nhóm hẹn đủ điều kiện và theo dõi kết quả |
-| **Đầu ra (output)** | Ta đã tạo hoặc giao cái gì? | Chức năng gửi email nhắc lịch |
-| **Kết quả (outcome)** | Hành vi hay trạng thái nào thay đổi? | Tỷ lệ người đến đúng lịch tăng; tỷ lệ vắng giảm |
-| **Tác động/giá trị (impact/value)** | Vì sao kết quả đó quan trọng? | Người dùng được phục vụ đúng giờ, giảm giờ trống và công xử lý lại |
-| **Increment** | Phần sản phẩm tích hợp, đạt Definition of Done và sử dụng được là gì? | Luồng email nhắc lịch đáng tin cậy được tích hợp vào hệ thống |
+| **Problem** | What difficulty is the user or organization facing? | Many appointments are missed; specialists struggle to utilize schedules |
+| **Assumption** | What do we believe is true without proof yet? | Most no-shows happen because people forget their appointments |
+| **Hypothesis** | What falsifiable prediction can be tested by observation? | Sending a reminder 24 hours prior will reduce no-show rates in the test group |
+| **Experiment** | What do we do to gather evidence? | Send notifications to eligible appointments and monitor attendance |
+| **Output** | What did we build or deliver? | Reminder email sending capability |
+| **Outcome** | What behavior or condition changed? | On-time attendance rises; no-show rate falls |
+| **Impact / value** | Why does that outcome matter? | Users are served on time, fewer idle slots and rebooking overhead |
+| **Increment** | What integrated, DoD-compliant, usable piece of product was created? | Reliable reminder email flow integrated into the system |
 
-**Giả định** là một niềm tin cần kiểm tra; **giả thuyết** là cách diễn đạt niềm tin ấy để có thể đánh giá đúng/sai trong một bối cảnh cụ thể.
+An **assumption** is a belief requiring testing; a **hypothesis** expresses that belief so it can be judged true or false in a specific context.
 
-**Minimum Viable Product (MVP)** thường được hiểu là phiên bản giúp nhóm thu được tối đa kiến thức đã được kiểm chứng về khách hàng với công sức ít nhất. Đây là một khái niệm trong tư duy Lean Startup; **MVP không phải một sự kiện, vai trò hoặc tạo tác bắt buộc trong Scrum**. Trong thực tế, có nơi gọi MVP là sản phẩm phát hành đầu tiên, có nơi dùng để chỉ một thử nghiệm rất nhỏ. Vì vậy, khi dùng từ này cần nói rõ **giả định nào sẽ được kiểm chứng và bằng chứng nào được chấp nhận**.
+**Minimum Viable Product (MVP)** is commonly understood as the version allowing a team to gain the maximum validated learning about customers with the least effort. It comes from Lean Startup thinking; **MVP is not a mandatory event, role, or artifact in Scrum**. In practice, some organizations call an MVP their first public release, while others use it for a tiny experiment. Therefore, whenever using the term, specify **which assumption is being validated and what evidence is accepted**.
 
-**Minimum Marketable Product (MMP)** hoặc một bản có thể bán/giao rộng rãi trả lời câu hỏi khác: “Phạm vi tối thiểu đủ giá trị để phát hành cho thị trường mục tiêu là gì?”. Bản thử nghiệm đầu tiên có thể **chưa** đáp ứng yêu cầu phát hành rộng rãi.
+**Minimum Marketable Product (MMP)**—or a broadly shippable release—answers a different question: "What is the minimum scope valuable enough to release to the target market?" An initial test slice may **not yet** meet criteria for broad public launch.
 
-**Prototype (nguyên mẫu)** giúp kiểm tra cách hiểu, thiết kế hoặc khả năng sử dụng; nó có thể không có dữ liệu thật hay xử lý nghiệp vụ hoàn chỉnh. **Spike** thường là công việc khám phá có giới hạn thời gian nhằm giảm bất định kỹ thuật, chẳng hạn kiểm tra API gửi thông báo có hỗ trợ độ trễ mong muốn không. Prototype và spike tạo bằng chứng hữu ích, nhưng **không tự động là Increment có thể phát hành**.
+A **Prototype** checks comprehension, design, or usability; it may lack real data or full business logic. A **Spike** is typically timeboxed exploratory work to reduce technical uncertainty, such as testing whether a notification API meets latency needs. Prototypes and spikes generate useful evidence, yet **neither automatically counts as a releasable Increment**.
 
-## 4. "Nhỏ nhất" phải đủ để trả lời một câu hỏi
+## 4. "Smallest" Must Still Be Enough to Answer One Question
 
-Một phần sản phẩm quá lớn khiến thời gian học chậm; quá nhỏ thì người dùng không thể hoàn thành hành vi cần đo. Hãy dùng ba tiêu chí đồng thời:
+A slice that is too large slows down learning; one that is too small prevents users from completing the behavior we need to measure. Apply three criteria together:
 
-1. **Đủ để xảy ra hành vi quan trọng:** người dùng thực hiện được hành động cốt lõi trong bối cảnh phù hợp.
-2. **Đủ để quan sát:** hệ thống hoặc người nghiên cứu có thể nhận biết kết quả thật, không chỉ biết nút bấm đã hiển thị.
-3. **Đủ an toàn và đáng tin:** phần đã giao đáp ứng tiêu chuẩn chất lượng, quyền riêng tư, bảo mật và ràng buộc vận hành tương ứng.
+1. **Enough for the critical behavior to occur:** users can perform the core action in an appropriate context.
+2. **Enough to observe:** the system or researcher can capture real results, not merely that a button rendered.
+3. **Safe and trustworthy enough:** delivered software meets corresponding quality, privacy, security, and operational constraints.
 
-### Ví dụ phần quá nhỏ, vừa đủ và quá lớn
+### Example: Too Small, Just Enough, and Too Large
 
-| Phạm vi | Học được gì? | Hạn chế |
+| Scope | What is learned? | Limitations |
 |---|---|---|
-| Chỉ thêm nút “Nhắc tôi” nhưng nút không hoạt động | Có thể thấy người dùng chú ý hoặc muốn tìm hiểu, nếu có đo đúng | **Không** xác nhận được tin nhắn có giúp người dùng đến đúng hẹn |
-| Gửi email nhắc lịch thực sự trước 24 giờ cho một nhóm hẹn đủ điều kiện | Có thể quan sát việc email gửi thành công, người dùng phản hồi và tỷ lệ đến hẹn | Chưa kiểm chứng kênh SMS, chatbot hay tối ưu hóa thời điểm |
-| Xây cả hệ sinh thái nhắc lịch đa kênh, phân tích dự báo, ứng dụng mới | Có thể kiểm chứng nhiều khả năng sau khi xây xong | Thời gian và chi phí trước phản hồi đầu tiên rất lớn; khó biết yếu tố nào tạo tác động |
+| Adding only a "Remind me" button that does nothing | May show whether users notice or explore it, if tracked properly | **Cannot** confirm whether reminders actually help users show up on time |
+| Actually sending a reminder email 24 hours prior for eligible appointments | Can observe delivery success, user reactions, and attendance rates | Does not yet test SMS, chatbot, or optimal send timing |
+| Building an entire multi-channel ecosystem, predictive analytics, and a new app | Can validate many capabilities once finished | Long delay and high cost before first feedback; hard to isolate what caused any effect |
 
-**Kết luận quan trọng:** nếu câu hỏi là “Người dùng có hiểu nút nhắc lịch không?”, nguyên mẫu có thể đủ. Nếu câu hỏi là “Nhắc lịch có giảm vắng mặt không?”, cần quan sát hành vi đặt lịch thực tế hoặc một phép thử có khả năng đại diện cho hành vi đó.
+**Key takeaway:** if the question is "Do users understand the reminder toggle?", a prototype may suffice. If the question is "Do reminders reduce no-shows?", real booking behavior—or an experiment capable of representing that behavior—must be observed.
 
-## 5. Bắt đầu từ giả định có rủi ro cao nhất
+## 5. Start with the Highest-Risk Assumption
 
-Đừng chọn tính năng dễ làm nhất theo phản xạ. Trước tiên, hãy liệt kê những điều **phải đúng** để ý tưởng tạo giá trị.
+Do not reflexively pick the easiest feature to code. First list what **must be true** for the idea to create value.
 
-### 5.1. Bốn nhóm giả định nên xem xét
+### 5.1. Four Assumption Categories to Review
 
-| Nhóm | Câu hỏi | Cách kiểm chứng ban đầu |
+| Category | Question | Initial validation methods |
 |---|---|---|
-| **Giá trị (value)** | Người dùng có cần giải pháp và sẵn sàng dùng hay trả tiền cho nó không? | Quan sát hành vi, thử luồng thật, trao đổi có ví dụ |
-| **Khả dụng (usability)** | Người dùng có hiểu và sử dụng được giải pháp không? | Kiểm thử khả dụng với nguyên mẫu hoặc chức năng đơn giản |
-| **Khả thi kỹ thuật (feasibility)** | Hệ thống có thể đáp ứng yêu cầu kỹ thuật, dữ liệu và tích hợp không? | Spike, thử API, kiểm thử tải hoặc thử tích hợp giới hạn |
-| **Khả năng duy trì (viability)** | Chi phí, vận hành, quy định và mô hình kinh doanh có chấp nhận được không? | Ước lượng chi phí có kiểm chứng, thử vận hành nhỏ, trao đổi với bộ phận chịu trách nhiệm |
+| **Value** | Do users need the solution and will they use or pay for it? | Behavior observation, real-flow trials, example-anchored interviews |
+| **Usability** | Can users understand and operate the solution? | Usability tests with prototypes or simple functionality |
+| **Feasibility** | Can the system satisfy technical, data, and integration demands? | Spikes, API trials, load tests, or bounded integration tests |
+| **Viability** | Are costs, operations, regulations, and business model acceptable? | Verified cost estimates, small operational trials, stakeholder alignment |
 
-Các nhóm này có quan hệ với nhau. Một tính năng được người dùng yêu thích nhưng vi phạm quyền riêng tư hoặc có chi phí vận hành không bền vững chưa phải giải pháp phù hợp.
+These categories interact. A feature users love that violates privacy or carries unsustainable operating costs is not yet an appropriate solution.
 
-### 5.2. Ma trận độ bất định và hậu quả
+### 5.2. Uncertainty vs. Consequence Matrix
 
-Chấm điểm đơn giản chỉ để **ưu tiên trao đổi**, không phải phép tính chính xác:
+Simple ratings exist only to **prioritize conversation**, not as exact math:
 
-| Giả định | Độ bất định | Hậu quả nếu sai | Nên kiểm chứng |
+| Assumption | Uncertainty | Consequence if wrong | Validate when |
 |---|---|---|---|
-| Người dùng vắng mặt chủ yếu vì quên lịch | Cao | Cao | **Đầu tiên** |
-| Email đến đúng hộp thư và được đọc kịp thời | Trung bình | Cao | Sớm, trước khi mở rộng |
-| Giao diện có cần hình minh họa lớn không | Trung bình | Thấp | Sau hoặc thử nhanh bằng nguyên mẫu |
-| API có thể gửi 100.000 tin/ngày | Cao | Trung bình nếu giai đoạn đầu chỉ có 100 lịch/ngày | Khi quy mô thực tế yêu cầu |
+| Users miss appointments mainly because they forget | High | High | **First** |
+| Emails land in the right inbox and are read on time | Medium | High | Early, before scaling |
+| UI needs large custom illustrations | Medium | Low | Later or quick prototype check |
+| API can send 100,000 messages/day | High | Medium if early volume is 100 appointments/day | When actual scale demands it |
 
-Một giả định vừa **khó chắc chắn** vừa **gây hậu quả lớn nếu sai** là ứng viên ưu tiên cho bước kiểm chứng tiếp theo. Không cần xây đầy đủ sản phẩm để kiểm tra mọi giả định cùng lúc.
+An assumption that is both **highly uncertain** and **high-consequence if wrong** is the top candidate for the next validation step. There is no need to build the entire product to test every assumption simultaneously.
 
-### 5.3. Phân biệt bằng chứng với ý kiến
+### 5.3. Distinguish Evidence from Opinion
 
-Một khách hàng nói “Tôi rất thích tính năng này” là tín hiệu quan tâm, chưa phải bằng chứng họ **sẽ dùng thường xuyên**. Một người nói “Tôi chắc chắn trả tiền” cũng chưa tương đương giao dịch thật.
+A customer saying "I love this feature" signals interest, not proof they **will use it regularly**. Someone saying "I would definitely pay" is not equivalent to an actual transaction.
 
-Có thể xếp các loại bằng chứng theo mức độ liên quan tới câu hỏi:
+Evidence can be viewed by relevance to the question:
 
-- **Ý kiến hoặc dự đoán:** người tham gia diễn đạt điều họ nghĩ mình sẽ làm.
-- **Quan sát thao tác:** họ có thực hiện được nhiệm vụ trên nguyên mẫu hoặc bản dùng thử không?
-- **Hành vi thực tế:** họ có sử dụng, quay lại, hoàn thành tác vụ hoặc thanh toán trong bối cảnh thật không?
-- **Kết quả duy trì:** tác động có tồn tại sau lần dùng đầu, trên nhóm phù hợp và trong điều kiện vận hành thông thường không?
+- **Opinions or predictions:** participants state what they think they would do.
+- **Observed task execution:** can they complete tasks on a prototype or trial build?
+- **Actual behavior:** do they use it, return, complete tasks, or pay in real contexts?
+- **Sustained results:** does the effect persist beyond first use, across the right segment, under normal operations?
 
-Không có thứ bậc tuyệt đối cho mọi câu hỏi. Một kiểm thử tải là bằng chứng phù hợp để trả lời **khả thi kỹ thuật**, nhưng không thể thay thế bằng chứng **người dùng cần tính năng**.
+There is no rigid hierarchy across all questions. A load test is appropriate evidence for **technical feasibility**, yet cannot replace evidence that **users actually want the feature**.
 
-## 6. Viết giả thuyết kiểm chứng được
+## 6. Write a Testable Hypothesis
 
-Một mẫu thực dụng:
+A practical template:
 
-> **Chúng tôi tin rằng** [nhóm người dùng cụ thể] gặp [vấn đề], và nếu [thay đổi nhỏ], thì [hành vi/kết quả đo được] sẽ thay đổi theo [hướng kỳ vọng] trong [bối cảnh/khoảng thời gian]. **Chúng tôi sẽ kiểm tra bằng** [phương pháp], đồng thời theo dõi [rủi ro/tín hiệu bảo vệ].
+> **We believe that** [specific user group] faces [problem], and if [small change], then [measurable behavior/outcome] will change in [expected direction] within [context/timeframe]. **We will test this via** [method], while monitoring [risks/guardrail signals].
 
-Ví dụ:
+Example:
 
-> “Đối với người đã đặt lịch tư vấn trước ít nhất hai ngày, nếu gửi email nhắc trước 24 giờ, tỷ lệ không đến hẹn có thể giảm so với những lịch tương đương không nhận email. Nhóm sẽ đo tỷ lệ vắng mặt theo định nghĩa thống nhất, đồng thời theo dõi lỗi gửi, yêu cầu hủy, phản hồi không mong muốn và quyền từ chối nhận thông báo.”
+> "For users who booked a consultation at least two days in advance, sending a reminder email 24 hours prior may reduce no-show rates compared to comparable bookings receiving no email. The team will measure no-show rates under an agreed definition while monitoring send errors, cancellation requests, complaints, and opt-out respect."
 
-Giả thuyết này tốt hơn câu **“Làm hệ thống nhắc lịch để nâng trải nghiệm”** vì nó chỉ rõ người dùng, can thiệp, outcome và cách quan sát. Tuy nhiên, **mức giảm cụ thể và cỡ mẫu** vẫn cần xác định theo dữ liệu nền, mức tác động có ý nghĩa và năng lực đo lường.
+This hypothesis beats **"Build a reminder system to improve experience"** because it names users, intervention, outcome, and observation method. However, **specific target lift and sample size** still require checking baseline data, meaningful effect size, and tracking capability.
 
-### 6.1. Lập kế hoạch trước khi nhìn số liệu
+### 6.1. Plan Before Looking at the Data
 
-Trước khi triển khai, nhóm nên thống nhất:
+Before launching, align on:
 
-| Thành phần | Câu hỏi cần quyết định |
+| Element | Decision required |
 |---|---|
-| **Đối tượng** | Ai đủ điều kiện tham gia? Có loại trừ trường hợp nào không? |
-| **Hành vi mục tiêu** | Cần thấy điều gì thay đổi để giả thuyết đáng tiếp tục? |
-| **Cách đo** | Sự kiện, nguồn dữ liệu, thời điểm và mẫu số là gì? |
-| **Mốc so sánh** | So với hiện trạng, nhóm tương đương hay thử nghiệm có phân nhóm? |
-| **Tín hiệu bảo vệ** | Lỗi gửi, phiền nhiễu, bảo mật, chi phí, công sức hỗ trợ có tăng không? |
-| **Thời điểm đánh giá** | Khi nào có đủ quan sát để xem lại? |
-| **Quyết định có thể đưa ra** | Nếu kết quả tốt, xấu hoặc không rõ ràng thì làm gì? |
+| **Audience** | Who is eligible? Are any cases excluded? |
+| **Target behavior** | What change must occur for the hypothesis to warrant continuing? |
+| **Measurement** | What are the events, data sources, timing, and denominators? |
+| **Comparison baseline** | Compare against historical baseline, equivalent group, or randomized split? |
+| **Guardrail signals** | Are delivery errors, annoyance, security issues, cost, or support load rising? |
+| **Evaluation checkpoint** | When will enough observations exist to review? |
+| **Possible decisions** | What will we do if results are positive, negative, or inconclusive? |
 
-Đừng nhìn dữ liệu rồi tùy ý chọn một ngưỡng làm bằng chứng “đã thành công”. Cũng tránh chốt số lượt nhấp hoặc lượt xem làm mục tiêu khi điều thực sự muốn biết là **tỷ lệ có mặt đúng hẹn**.
+Never inspect data first and invent a threshold afterward to declare "success." Likewise, avoid treating clicks or opens as the goal when what truly matters is **on-time attendance rate**.
 
-## 7. Chọn phép thử ít tốn kém nhất nhưng đủ sức trả lời
+## 7. Pick the Least Expensive Test Able to Answer the Question
 
-Không phải mọi giả định đều cần viết code. Hãy chọn thử nghiệm theo **điều chưa biết**, mức rủi ro và mức độ bằng chứng cần thiết.
+Not every assumption needs code. Choose tests according to the **unknown**, risk level, and needed strength of evidence.
 
-| Phép thử | Phù hợp để học | Chưa đủ để kết luận |
+| Test | Good for learning | Insufficient to conclude |
 |---|---|---|
-| **Phỏng vấn có tình huống cụ thể** | Vấn đề, bối cảnh, động cơ, quy trình hiện tại | Người dùng chắc chắn sẽ sử dụng hay trả tiền |
-| **Phác thảo hoặc nguyên mẫu có thể bấm** | Người dùng hiểu giao diện và tìm được bước cần làm không | Tính ổn định, hiệu năng hoặc kết quả sử dụng lâu dài |
-| **Wizard of Oz / concierge có thông báo rõ** | Người dùng có chấp nhận trải nghiệm dịch vụ khi một phần hậu trường làm thủ công không | Khả năng vận hành tự động ở quy mô lớn |
-| **Landing page / đăng ký quan tâm trung thực** | Người dùng có thể hiện mối quan tâm đủ để để lại thông tin hoặc đăng ký thử không | Họ chắc chắn sẽ sử dụng đều đặn sau phát hành |
-| **Spike kỹ thuật** | API, tích hợp, chi phí xử lý hoặc giới hạn công nghệ có khả thi không | Nhu cầu thực của người dùng |
-| **Increment dọc (vertical slice) cho nhóm nhỏ** | Người dùng thực hiện hành vi cốt lõi trên phần mềm hoạt động được không | Các trường hợp hoặc phân khúc chưa được thử |
-| **Thử nghiệm có nhóm so sánh/A-B** | Một thay đổi có liên quan đến khác biệt outcome trong điều kiện kiểm soát phù hợp không | Tác động chắc chắn nếu chọn nhóm sai, đo sai hoặc mẫu quá ít |
+| **Situation-anchored interviews** | Problems, context, motives, current workflows | Whether users will definitely use or pay |
+| **Sketches or clickable prototypes** | Whether users understand UI and find the next step | Stability, performance, or long-term usage outcomes |
+| **Transparent Wizard of Oz / concierge** | Whether users value the service outcome when backend work is manual | Automated scalability at high volume |
+| **Honest landing page / waitlist signup** | Whether users show genuine interest by signing up or requesting access | Whether they will use it regularly post-launch |
+| **Technical spike** | Whether APIs, integrations, processing costs, or tech limits are feasible | Real user demand |
+| **Vertical slice Increment for a small group** | Whether users perform the core behavior on working software | Untested edge cases or unserved segments |
+| **Comparative / A-B experiment** | Whether a change relates to an outcome shift under proper controls | Causal impact if grouping, tracking, or sample size are flawed |
 
-**Lưu ý đạo đức và tin cậy:** các thử nghiệm như “fake door” (hiển thị lựa chọn trước khi chức năng sẵn sàng) chỉ nên dùng nếu không đánh lừa người dùng về việc đã thực hiện, thu thập dữ liệu đúng thỏa thuận và không gây thiệt hại. Cần thông báo rõ tính năng chưa sẵn sàng hoặc là chương trình đăng ký quan tâm. Không mô phỏng giao dịch, xác nhận lịch hay xử lý dữ liệu nhạy cảm như thể đã hoàn tất nếu hệ thống chưa thực hiện.
+**Ethics and trust note:** tests like "fake doors" (showing an option before the feature exists) should be used only if they do not deceive users into believing an action succeeded, respect data agreements, and cause no harm. State clearly when a feature is coming soon or an interest signup. Never simulate completed transactions, confirmed bookings, or sensitive data processing when the system did not actually perform them.
 
-### Cây quyết định đơn giản
+### Simple Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A["Ta đang chưa biết điều gì?"] --> B{"Có cần quan sát sản phẩm chạy thật?"}
-    B -->|"Không"| C["Chọn phỏng vấn, nguyên mẫu hoặc spike phù hợp"]
-    B -->|"Có"| D{"Hành vi có thể xuất hiện trong một luồng nhỏ?"}
-    D -->|"Có"| E["Xây vertical slice đạt chuẩn, thử trên phạm vi hẹp"]
-    D -->|"Chưa"| F["Tách giả định hoặc tìm phép thử trung gian"]
-    C --> G["Thu thập bằng chứng và ghi giới hạn"]
+    A["What do we still not know?"] --> B{"Must we observe a real running product?"}
+    B -->|"No"| C["Choose appropriate interview, prototype, or spike"]
+    B -->|"Yes"| D{"Can the behavior appear in a small flow?"}
+    D -->|"Yes"| E["Build a compliant vertical slice, test in narrow scope"]
+    D -->|"Not yet"| F["Split assumptions or find an intermediate test"]
+    C --> G["Gather evidence and record limits"]
     E --> G
     F --> G
-    G --> H{"Đã đủ thông tin cho quyết định kế tiếp?"}
-    H -->|"Chưa"| A
-    H -->|"Đủ"| I["Tiếp tục / điều chỉnh / dừng"]
+    G --> H{"Enough info for the next decision?"}
+    H -->|"Not yet"| A
+    H -->|"Enough"| I["Continue / adjust / stop"]
 ~~~
 
-“Nhỏ nhất” là **nhỏ nhất để đưa ra quyết định kế tiếp**, chứ không phải nhỏ nhất có thể đưa lên một slide.
+"Smallest" means **smallest to support the next decision**, not smallest to fit on a slide.
 
-## 8. Thiết kế một vertical slice có thể kiểm chứng
+## 8. Designing a Testable Vertical Slice
 
-Khi cần phần mềm hoạt động được, hãy **cắt phạm vi theo luồng giá trị từ đầu đến cuối** thay vì chỉ hoàn thiện từng lớp kỹ thuật.
+When working software is needed, **slice scope end-to-end along the value flow** rather than finishing entire technical layers one by one.
 
-### 8.1. Cắt theo hành vi người dùng
+### 8.1. Slice by User Behavior
 
-Với hệ thống đặt lịch, một cách chia theo tầng công nghệ có thể là:
+For a booking system, a technology-layer split might look like:
 
-1. Làm toàn bộ cấu trúc bảng thông báo.
-2. Làm toàn bộ API.
-3. Làm mọi màn hình quản trị.
-4. Cuối cùng mới gửi được thông báo thật.
+1. Build the entire notification database schema.
+2. Build all APIs.
+3. Build every admin screen.
+4. Finally send a real notification.
 
-Nhóm phải chờ đến bước cuối mới biết người dùng có hưởng lợi. Một lát cắt dọc có giá trị kiểm chứng sớm hơn:
+The team must wait until the last step to learn if users benefit. A vertical slice validates value sooner:
 
-> **Với những lịch hẹn đã xác nhận và có địa chỉ email hợp lệ, hệ thống gửi một email nhắc trước 24 giờ, ghi nhận kết quả gửi và cho phép người dùng xem chi tiết lịch đã đặt.**
+> **For confirmed appointments with a valid email address, the system sends one reminder email 24 hours ahead, logs delivery status, and lets the user view booked appointment details.**
 
-Lát cắt này có thể đi qua dữ liệu, logic thời điểm, dịch vụ gửi email và ghi nhận sự kiện, nhưng chỉ phục vụ **một kênh, một thời điểm và một nhóm trường hợp rõ ràng**.
+This slice traverses data, timing logic, email delivery, and event logging, yet serves only **one channel, one timing rule, and one clear set of cases**.
 
-### 8.2. User story và acceptance criteria
+### 8.2. User Story and Acceptance Criteria
 
 **User story:**
 
-> Là người đã đặt lịch tư vấn, tôi muốn nhận một thông báo trước buổi hẹn để không vô tình quên thời gian và địa điểm.
+> As a user with a booked consultation, I want to receive a notification ahead of my appointment so that I do not accidentally forget the time and location.
 
-**Các kịch bản minh họa:**
+**Illustrative scenarios:**
 
 ~~~gherkin
-Tính năng: Gửi email nhắc lịch hẹn
+Feature: Send appointment reminder email
 
-Kịch bản: Lịch đã xác nhận và đủ điều kiện nhận nhắc
-  Cho trước một lịch hẹn đã được xác nhận
-  Và người dùng đã đồng ý nhận email nhắc
-  Và thời gian hẹn còn 24 giờ theo quy tắc đã thống nhất
-  Khi tác vụ gửi thông báo được thực hiện
-  Thì hệ thống tạo email với thời gian và địa điểm chính xác
-  Và ghi nhận kết quả xử lý gửi
+Scenario: Confirmed appointment eligible for reminder
+  Given an appointment is confirmed
+  And the user has consented to email reminders
+  And the appointment is 24 hours away per agreed timing rules
+  When the notification job executes
+  Then the system sends an email with accurate time and location
+  And records the delivery result
 
-Kịch bản: Lịch đã bị hủy
-  Cho trước một lịch hẹn đã bị hủy trước thời điểm gửi
-  Khi tác vụ gửi thông báo được thực hiện
-  Thì hệ thống không gửi email nhắc cho lịch đó
+Scenario: Cancelled appointment
+  Given an appointment was cancelled before the send time
+  When the notification job executes
+  Then the system sends no reminder email for that appointment
 
-Kịch bản: Thử lại khi dịch vụ gửi gặp lỗi tạm thời
-  Cho trước một lịch hẹn đủ điều kiện gửi
-  Và dịch vụ gửi email trả lỗi có thể thử lại
-  Khi hệ thống xử lý lại theo chính sách đã thống nhất
-  Thì tránh tạo nhiều thông báo trùng không cần thiết
-  Và lưu trạng thái để vận hành có thể theo dõi
+Scenario: Retry on transient mail service error
+  Given an appointment is eligible to send
+  And the mail service returns a retryable error
+  When the system retries per agreed policy
+  Then duplicate unnecessary notifications are avoided
+  And status is logged for operational monitoring
 
-Kịch bản: Người dùng đã từ chối nhận nhắc
-  Cho trước người dùng không cho phép nhận email nhắc
-  Khi tác vụ xử lý lịch hẹn chạy
-  Thì hệ thống không gửi email nhắc cho người dùng đó
+Scenario: User opted out of reminders
+  Given the user disallowed reminder emails
+  When the appointment job runs
+  Then the system sends no reminder email to that user
 ~~~
 
-Các quy tắc về thời điểm, đồng ý nhận thông báo, xử lý lỗi và quyền riêng tư phải được thống nhất theo sản phẩm thực tế. Các kịch bản giúp nhóm biết **phần nhỏ này đã hoạt động đúng hay chưa**; chúng không tự chứng minh giả thuyết **người dùng sẽ bớt vắng mặt**.
+Rules on timing, notification consent, error handling, and privacy must align with the real product. These scenarios confirm **whether this small slice works accurately**; they do not by themselves prove the hypothesis that **users will miss fewer appointments**.
 
-### 8.3. Definition of Done không thu nhỏ theo tham vọng thử nghiệm
+### 8.3. Definition of Done Does Not Shrink with Experiment Ambition
 
-Có thể thu nhỏ **phạm vi tính năng**, nhưng một Increment vẫn cần đáp ứng Definition of Done phù hợp và tiêu chuẩn chất lượng áp dụng. Ví dụ:
+**Feature scope** can shrink, yet an Increment must still satisfy an appropriate Definition of Done and applicable quality standards. For instance:
 
-- Trường hợp chính và trường hợp lỗi quan trọng đã được kiểm thử.
-- Không gửi thông báo sai lịch, sai người hoặc trái lựa chọn của người dùng.
-- Có log/sự kiện cần thiết để biết hệ thống gửi thành công hay thất bại; tránh lưu dữ liệu nhạy cảm không cần thiết.
-- Có khả năng tắt tính năng hoặc dừng phát hành thử khi phát hiện tác động xấu.
-- Những người vận hành liên quan biết phạm vi, người chịu trách nhiệm và cách phản hồi sự cố.
+- Main flow and critical failure cases are tested.
+- Never send reminders for wrong appointments, to wrong people, or against user consent.
+- Logs/events record send success or failure without storing unnecessary sensitive data.
+- Ability to disable the feature or halt the test rollout if negative effects appear.
+- Operators know the scope, owner, and incident response path.
 
-**Không chấp nhận “MVP nên được phép lỗi nhiều” như một nguyên tắc chung.** Một phép thử phạm vi nhỏ vẫn có thể gây mất dữ liệu, lộ thông tin hoặc làm phiền khách hàng. Giới hạn của trải nghiệm cần được công khai và rủi ro phải được kiểm soát.
+**"An MVP is allowed to be buggy" is unacceptable as a general principle.** Even a narrow test can lose data, leak information, or annoy customers. Experiment limits should be disclosed openly and risks controlled.
 
-## 9. Ví dụ xuyên suốt: từ giả định đến quyết định sản phẩm
+## 9. End-to-End Example: From Assumption to Product Decision
 
-### Giai đoạn A — Làm rõ vấn đề
+### Phase A — Clarify the Problem
 
-Đội đặt lịch thống kê các lịch đã hoàn thành và các lịch bị bỏ lỡ. Dữ liệu cho thấy một phần lịch không có mặt, nhưng chưa giải thích được nguyên nhân. Nhóm phỏng vấn người dùng từng bỏ lỡ lịch và nhân viên hỗ trợ; một số nói đã quên, số khác gặp việc đột xuất hoặc chưa thấy địa điểm rõ ràng.
+The booking team tallies completed vs. missed appointments. Data shows a portion are missed, without explaining why. Interviews with users who missed sessions and support staff reveal some forgot, while others had sudden conflicts or found location details unclear.
 
-**Điều học được:** quên lịch là giả định có cơ sở để thử, nhưng **không phải nguyên nhân duy nhất**. Hệ thống nhắc có thể giúp một nhóm người, còn nhóm khác cần cơ chế đổi/hủy lịch.
+**Learning:** forgetting is a plausible assumption to test, yet **not the sole cause**. Reminders may help one group, while another needs easy rescheduling/cancellation.
 
-### Giai đoạn B — Chọn một giả thuyết
+### Phase B — Choose One Hypothesis
 
-> “Với lịch hẹn tư vấn đã xác nhận trước ít nhất hai ngày, một email nhắc gửi trước 24 giờ có thể làm giảm tỷ lệ không đến mà không làm tăng đáng kể khiếu nại hoặc yêu cầu hỗ trợ.”
+> "For consultations confirmed at least two days in advance, one reminder email sent 24 hours beforehand can lower no-show rates without noticeably increasing complaints or support requests."
 
-Nhóm chọn **email** vì người dùng hiện đã cung cấp email và dịch vụ gửi hiện có. Đây là lựa chọn phụ thuộc bối cảnh, không phải khẳng định email luôn tốt hơn SMS.
+The team selects **email** because users already provide email addresses and a sending service exists. This is a context-dependent choice, not a claim that email always beats SMS.
 
-### Giai đoạn C — Xây lát cắt tối thiểu
+### Phase C — Build the Minimal Slice
 
-Phạm vi ban đầu:
+Initial scope:
 
-| Có trong thử nghiệm | Chưa đưa vào |
+| Included in experiment | Excluded for now |
 |---|---|
-| Một mẫu email ngắn, rõ thời gian và địa điểm | Nhiều mẫu quảng bá hoặc cá nhân hóa phức tạp |
-| Gửi một lần theo quy tắc thời gian | Chuỗi nhắc nhiều lần, đa kênh |
-| Kiểm tra lịch chưa hủy và quyền nhận thông báo | Chatbot, tự động gợi ý khung giờ khác |
-| Theo dõi lỗi gửi và tình trạng đến hẹn | Hệ thống dự báo không đến bằng AI |
-| Giới hạn nhóm hẹn và cơ chế tắt khi cần | Phát hành đồng loạt tới toàn bộ người dùng |
+| One short email template with clear time and location | Promotional templates or complex personalization |
+| Single send under one timing rule | Multi-step, multi-channel reminder sequences |
+| Checks for active status and notification consent | Chatbot, automated slot re-suggestion |
+| Tracking send errors and attendance status | AI no-show prediction engine |
+| Bounded appointment group and kill switch | Broad rollout to all users |
 
-Nhóm vẫn phải giải quyết trường hợp lỗi gửi, lịch bị hủy và độ chính xác thời gian. **Cắt bớt khả năng không cần thiết** khác với **bỏ qua các trường hợp gây hại**.
+The team still handles send failures, cancellations, and time accuracy. **Trimming unneeded capabilities** differs from **ignoring harmful edge cases**.
 
-### Giai đoạn D — Lập phương án đo
+### Phase D — Plan the Measurement
 
-Ví dụ minh họa, nhóm phân chia ngẫu nhiên **những lịch đủ điều kiện** thành hai nhóm nếu điều kiện kinh doanh và đạo đức cho phép: nhóm có email nhắc và nhóm vẫn nhận cách hỗ trợ hiện tại. Mỗi lịch chỉ thuộc một nhóm; định nghĩa “không đến” và thời điểm chốt kết quả được thống nhất trước.
+As an illustrative design, the team randomly splits **eligible appointments** into two groups where business and ethical rules allow: one receiving the reminder email and one receiving standard support. Each appointment belongs to only one group; definitions of "no-show" and result cutoffs are agreed upfront.
 
-**Chỉ số chính:** tỷ lệ lịch đủ điều kiện mà người dùng không đến trong khoảng thời gian theo quy tắc xác nhận có mặt.
+**Primary metric:** share of eligible appointments where the user does not attend within the agreed attendance-confirmation window.
 
-**Tín hiệu bảo vệ:** số email gửi lỗi, phản hồi phàn nàn, yêu cầu hủy/đổi lịch và chi phí xử lý.
+**Guardrail signals:** email send failures, user complaints, cancellation/reschedule requests, and handling costs.
 
-**Thông tin nền:** loại lịch, thời điểm đặt lịch, người dùng mới/cũ và các thay đổi dịch vụ có thể ảnh hưởng kết quả.
+**Context variables:** appointment type, booking lead time, new vs. returning users, and service changes that might affect results.
 
-**Điều không nên làm:** so sánh các lịch của tuần có email với một tuần bất kỳ trước đó rồi khẳng định email chắc chắn gây ra thay đổi; khác biệt có thể đến từ mùa vụ, cơ cấu khách hàng hoặc thay đổi vận hành.
+**What not to do:** compare a week with reminders against an arbitrary prior week and claim emails caused the shift; differences could stem from seasonality, customer mix, or operational changes.
 
-### Giai đoạn E — Đọc bằng chứng
+### Phase E — Read the Evidence
 
-Giả sử nhóm thử nghiệm được các số liệu **hoàn toàn giả định** sau:
+Suppose the team obtains these **purely hypothetical** figures:
 
-| Nhóm | Số lịch đủ điều kiện | Số lịch không đến | Tỷ lệ không đến |
+| Group | Eligible appointments | Missed appointments | No-show rate |
 |---|---:|---:|---:|
-| Không có email nhắc mới | 60 | 18 | 30% |
-| Có email nhắc mới | 60 | 13 | Khoảng 21,7% |
+| Without new reminder email | 60 | 18 | 30% |
+| With new reminder email | 60 | 13 | About 21.7% |
 
-Chênh lệch quan sát là khoảng **8,3 điểm phần trăm**, hoặc khoảng **giảm 27,8% theo tỷ lệ tương đối** so với nhóm không có email nhắc. Hai cách diễn đạt này khác nhau; không nên viết “giảm 27,8 điểm phần trăm”.
+Observed difference is roughly **8.3 percentage points**, or about a **27.8% relative reduction** compared to the no-email group. Those two expressions differ; never write "a 27.8 percentage-point reduction."
 
-Đây mới là **tín hiệu ban đầu**, không đủ để tuyên bố tác động chắc chắn cho mọi người dùng. Với 60 lịch mỗi nhóm, sai số ngẫu nhiên có thể đáng kể; còn cần xem tính tương đồng nhóm, cách phân bổ, lịch bị loại, phản hồi tiêu cực và mức tác động tối thiểu có ý nghĩa với sản phẩm.
+This is only an **early signal**, insufficient to declare guaranteed impact for all users. With 60 appointments per group, random noise can be substantial; check group balance, allocation method, excluded appointments, negative feedback, and minimum practically meaningful effect.
 
-Nếu chênh lệch chưa đủ rõ, nhóm có thể kéo dài phép thử, cải thiện đo lường hoặc kiểm tra phân khúc phù hợp **theo kế hoạch minh bạch**, thay vì liên tục chọn nhóm con cho ra số đẹp. Nếu xuất hiện rủi ro như gửi sai lịch hoặc làm phiền người dùng, nhóm phải xử lý trước khi mở rộng.
+If differences remain inconclusive, the team can extend the test, improve tracking, or examine relevant segments **under a transparent plan**, rather than fishing across subgroups for flattering numbers. If risks such as misdirected emails or user annoyance emerge, fix them before scaling.
 
-### Giai đoạn F — Quyết định tiếp theo
+### Phase F — Next Decision
 
-| Kết quả quan sát | Quyết định hợp lý cần cân nhắc |
+| Observed result | Reasonable decision to consider |
 |---|---|
-| Có tín hiệu giảm vắng mặt, rủi ro chấp nhận được, bằng chứng đủ cho quyết định hiện tại | Tiếp tục thử ở phạm vi rộng hơn hoặc triển khai có kiểm soát |
-| Email ít được nhận/đọc hoặc không làm thay đổi hành vi | Xem lại giả định về nguyên nhân, thời điểm, kênh hoặc nội dung |
-| Người dùng quan tâm nhưng nhiều trường hợp cần đổi lịch | Ưu tiên kiểm chứng luồng đổi/hủy lịch thay vì tự động thêm nhiều tin nhắc |
-| Dữ liệu chưa đủ rõ hoặc nhóm thử khác biệt đáng kể | Cải thiện thiết kế phép thử, thu thập thêm bằng chứng phù hợp |
-| Phát sinh lỗi nghiêm trọng, sai người nhận hoặc vi phạm quyền riêng tư | Dừng phạm vi thử ảnh hưởng, khắc phục và đánh giá lại rủi ro |
+| Signal of fewer no-shows, acceptable risk, sufficient evidence for current choice | Continue testing more broadly or roll out with control |
+| Emails rarely opened/read or no behavior change | Revisit assumptions on root cause, timing, channel, or wording |
+| Users engage yet many need to reschedule | Prioritize validating reschedule/cancel flows instead of adding more reminders |
+| Data unclear or groups imbalanced | Improve test design and collect better evidence |
+| Serious defects, wrong recipients, or privacy breach | Halt affected test scope, fix, and reassess risk |
 
-Mỗi quyết định nên ghi rõ **điều đã học, giới hạn dữ liệu và giả định còn lại**. Đó là cách phản hồi sớm dẫn đến phát triển tăng dần, thay vì chạy theo một danh sách tính năng không thay đổi.
+Every decision should record **what was learned, data limits, and remaining assumptions**. That is how early feedback drives incremental development instead of blindly following an unchanging feature list.
 
-## 10. Kỹ thuật cắt nhỏ phạm vi mà vẫn giữ giá trị học hỏi
+## 10. Techniques to Narrow Scope Without Losing Learning Value
 
-Không phải cứ giảm số dòng code hoặc số màn hình là phạm vi thử tốt hơn. Những cách cắt sau giúp duy trì câu hỏi kiểm chứng:
+Reducing lines of code or screen count does not automatically make a better test. These slicing techniques preserve the learning question:
 
-| Kỹ thuật | Cách áp dụng | Điều cần tránh |
+| Technique | How to apply | What to avoid |
 |---|---|---|
-| **Một phân khúc người dùng** | Thử với lịch tư vấn tại một cơ sở hoặc một nhóm khách hàng đủ điều kiện | Suy rộng kết quả ngay sang mọi cơ sở, mọi phân khúc |
-| **Một tình huống chính** | Chỉ nhắc lịch đã xác nhận, chưa hủy, đặt trước đủ thời gian | Không xử lý lỗi có thể gây gửi sai thông tin |
-| **Một kênh giao tiếp** | Email trước, chưa tích hợp SMS và chatbot | Kết luận một kênh hiệu quả cho mọi người dùng |
-| **Một quy tắc đơn giản** | Nhắc trước 24 giờ theo quy tắc được thống nhất | Xây engine cấu hình lịch phức tạp trước khi biết cần hay không |
-| **Một lát cắt dọc** | Lưu điều kiện → gửi email → ghi nhận kết quả → đo outcome | Xây xong nhiều API nhưng người dùng chưa thể trải nghiệm |
-| **Thực hiện thủ công có kiểm soát** | Chuyên viên xử lý một phần hậu trường trong thử nghiệm minh bạch | Giả vờ đã tự động hóa hoàn toàn hoặc bỏ kiểm soát dữ liệu |
-| **Giới hạn thời gian/thể tích thử** | Giới hạn số lịch hoặc thời gian để sớm xem lại quyết định | Cắt thử quá ngắn khiến không có đủ tín hiệu để phân biệt biến động |
+| **Single user segment** | Pilot with consultations at one clinic or one eligible group | Immediately generalizing results to all clinics and segments |
+| **Single primary scenario** | Remind only confirmed, uncancelled appointments booked far enough ahead | Skipping error handling that could send wrong info |
+| **Single communication channel** | Start with email before integrating SMS and chatbot | Concluding one channel works for every user |
+| **Simple rule** | Remind 24 hours prior under an agreed rule | Building a complex scheduling rules engine before knowing if needed |
+| **Vertical slice** | Store rule → send email → log result → measure outcome | Building many APIs before users can experience anything |
+| **Controlled manual execution** | Specialists handle part of the backend transparently during pilot | Pretending it is fully automated or dropping data controls |
+| **Capped time/volume** | Limit appointments or days to revisit decisions early | Cutting tests so short that signals vanish into noise |
 
-### Cắt theo đầu–cuối, không chỉ theo lớp công nghệ
+### Slice End-to-End, Not Just by Technical Layer
 
-Một slice theo kiểu **backend xong trước → frontend xong sau → vận hành xong cuối** có thể tạo nhiều output kỹ thuật nhưng chưa có kết quả kiểm chứng. Nếu cần chứng minh khách hàng có thể thực hiện tác vụ, hãy tìm một đường đi **tối thiểu từ hành động người dùng đến phản hồi quan sát được**.
+A slice shaped **backend first → frontend second → ops last** produces technical output with no validated learning. When verifying whether customers can complete a task, find a **minimal path from user action to observable feedback**.
 
-Tuy nhiên, các năng lực nền như kiểm soát truy cập hoặc tích hợp bắt buộc đôi khi phải xây trước. Khi đó nên nói rõ đây là **điều kiện kỹ thuật cần thiết** hoặc spike để giảm bất định, chứ không tự gọi nó là giá trị đã được kiểm chứng với người dùng.
+Still, foundational capabilities like access control or mandatory integrations must sometimes come first. Label them clearly as **required technical enablers** or uncertainty-reducing spikes, rather than calling them user-validated value.
 
-### Đừng đánh đồng "đơn giản" với "cẩu thả"
+### Never Confuse "Simple" with "Sloppy"
 
-Độ đơn giản mong muốn nằm ở **số giả định được kiểm tra cùng lúc**, **phạm vi hành vi** và **chi phí học hỏi**. Chất lượng của kết quả và độ tin cậy của phép đo vẫn cần bảo vệ.
+Desired simplicity applies to **the number of assumptions tested at once**, **behavioral scope**, and **cost of learning**. Result quality and measurement reliability still require protection.
 
-## 11. Viết backlog theo câu hỏi cần học
+## 11. Write the Backlog Around Questions to Learn
 
-Một Product Backlog có thể lưu cả tính năng, cải tiến, lỗi và công việc giảm rủi ro. Khi chọn bước tiếp theo, thay vì tạo hàng loạt task triển khai hệ thống hoàn chỉnh, hãy liên kết từng mục với giả định:
+A Product Backlog can hold features, enhancements, bugs, and risk-reduction work. When picking next steps, rather than creating dozens of tasks for a full system, link each item to an assumption:
 
-| Product Backlog Item | Giá trị hoặc câu hỏi học hỏi | Dấu hiệu hoàn thành |
+| Product Backlog Item | Value or learning question | Completion indicator |
 |---|---|---|
-| Làm rõ nguyên nhân vắng mặt qua phỏng vấn có cấu trúc | Quên lịch có phải một vấn đề có thật với nhóm mục tiêu? | Có ghi nhận các tình huống thực tế, giả định và khoảng trống hiểu biết |
-| Kiểm tra tích hợp dịch vụ gửi email | Có thể gửi đúng lịch và theo dõi lỗi đáng tin cậy không? | Spike tạo bằng chứng kỹ thuật và danh sách rủi ro |
-| Gửi email nhắc cho lịch đủ điều kiện | Người dùng có được thông báo và hệ thống có ghi nhận chính xác không? | Slice đáp ứng acceptance criteria và DoD |
-| Thiết lập đo tỷ lệ vắng mặt theo nhóm | Có thể xem thay đổi outcome và tác dụng phụ không? | Định nghĩa chỉ số, sự kiện, kiểm tra tính đầy đủ dữ liệu |
-| Quyết định mở rộng hoặc điều chỉnh ý tưởng | Bằng chứng hỗ trợ hướng đi nào? | Có kết luận, giới hạn và quyết định được ghi lại |
+| Clarify no-show causes via structured interviews | Is forgetting truly a real problem for the target group? | Documented real scenarios, assumptions, and knowledge gaps |
+| Test email service integration | Can we send reliably on schedule and track errors? | Spike yields technical evidence and risk list |
+| Send reminder emails for eligible bookings | Are users notified and results logged accurately? | Slice meets acceptance criteria and DoD |
+| Set up cohort no-show tracking | Can we observe outcome shifts and side effects? | Defined metrics, events, verified data completeness |
+| Decide to expand or adjust idea | Which direction does evidence support? | Recorded conclusion, limits, and decision |
 
-Không phải tất cả các mục này đều là **Increment**. Phỏng vấn và spike tạo kiến thức, còn Increment là phần sản phẩm tích hợp đáp ứng DoD. Phân biệt rõ giúp nhóm báo cáo thành thực về loại giá trị đã tạo ra.
+Not all of these items are **Increments**. Interviews and spikes create knowledge, whereas an Increment is an integrated piece of product meeting DoD. Distinguishing them keeps progress reporting honest about the type of value produced.
 
-Trong Scrum, Product Owner chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý hiệu quả Product Backlog; Developers quyết định cách thực hiện công việc trong Sprint. Scrum Team cùng kiểm tra giả định và có thể điều chỉnh Sprint Backlog khi hiểu biết tăng lên, miễn không làm nguy hại Sprint Goal và không hạ chất lượng.
+In Scrum, the Product Owner is accountable for maximizing product value and effective Product Backlog management; Developers decide how to execute work within the Sprint. Together the Scrum Team tests assumptions and adapts the Sprint Backlog as understanding grows, without endangering the Sprint Goal or lowering quality.
 
-## 12. Tận dụng Scrum, Kanban và XP cho vòng học hỏi ngắn
+## 12. Leveraging Scrum, Kanban, and XP for Short Learning Loops
 
-| Cách tiếp cận | Vai trò trong việc kiểm chứng giả định | Câu hỏi thực hành |
+| Approach | Role in validating assumptions | Practical question |
 |---|---|---|
-| **Scrum** | Tổ chức phát triển tăng dần qua Sprint; Sprint Review giúp trao đổi với bên liên quan về Increment và điều mới học | “Sprint Goal gắn với kết quả hoặc giả định quan trọng nào? Increment này giúp kiểm tra điều gì?” |
-| **Kanban** | Hiển thị thời gian chờ, số việc đang làm, điểm tắc giữa ý tưởng và bằng chứng; kiểm soát WIP | “Có bao nhiêu thử nghiệm đang mở? Giả định nào bị chặn vì chúng ta làm quá nhiều việc song song?” |
-| **Extreme Programming (XP)** | TDD, CI, refactoring và các thực hành kỹ thuật giúp giao slice nhỏ, kiểm thử được, thay đổi an toàn | “Khi giả định sai, việc đổi hành vi có phá vỡ hệ thống không? Chúng ta phát hiện lỗi nhanh đến đâu?” |
+| **Scrum** | Organizes incremental delivery across Sprints; Sprint Review engages stakeholders on the Increment and learnings | "Which key outcome or assumption does this Sprint Goal address? What does this Increment help test?" |
+| **Kanban** | Exposes wait times, active work, bottlenecks between idea and evidence; controls WIP | "How many experiments are open? Which assumption is stalled because we started too much in parallel?" |
+| **Extreme Programming (XP)** | TDD, CI, refactoring, and engineering practices enable small, testable slices and safe change | "When an assumption fails, will changing behavior break the system? How fast do we spot defects?" |
 
-### 12.1. Dùng Sprint Goal để bảo vệ mục đích học
+### 12.1. Use the Sprint Goal to Protect Learning Purpose
 
-Thay vì mục tiêu “Hoàn thành 10 ticket email, 8 ticket chatbot”, một mục tiêu khả thi hơn trong tình huống minh họa có thể là:
+Instead of "Complete 10 email tickets and 8 chatbot tickets," a more workable goal in our example might be:
 
-> “Có Increment nhắc lịch qua email vận hành an toàn cho nhóm thử và đủ dữ liệu để bắt đầu kiểm tra tác động lên tỷ lệ vắng mặt.”
+> "Deliver a safely operating email reminder Increment for the pilot group with enough telemetry to begin checking impact on no-shows."
 
-Kết quả cuối Sprint có thể là **hạ tầng và dữ liệu để bắt đầu quan sát**, chưa chắc đủ thời gian kết luận tỷ lệ vắng mặt. Hãy phân biệt **đạt mục tiêu giao Increment** với **xác nhận giả thuyết về outcome**.
+The end-of-Sprint result may be **the working capability and tracking needed to start observing**, before enough time has passed to conclude on no-show rates. Distinguish **achieving the Increment delivery goal** from **confirming the outcome hypothesis**.
 
-### 12.2. Quan sát thời gian từ ý tưởng đến bằng chứng
+### 12.2. Watch Lead Time from Idea to Evidence
 
-Kanban có thể giúp nhóm theo dõi công việc từ **Cần làm rõ → Sẵn sàng thử → Đang xây/thực hiện → Đang quan sát → Đã quyết định**.
+Kanban helps teams track work through **To Clarify → Ready to Test → Building/Executing → Observing → Decided**.
 
-Giới hạn công việc đang thực hiện (**WIP**) giúp tránh việc mở hàng loạt thử nghiệm nhưng không có ai tổng hợp kết quả. Tuy nhiên, không nên coi một bảng có đủ mọi cột là quy định bắt buộc; workflow phải phù hợp loại việc, có chính sách rõ và phản ánh trạng thái thật.
+Limiting work in progress (**WIP**) prevents launching dozens of experiments with nobody synthesizing results. Do not treat a particular multi-column board as mandatory; workflows must fit the work types, have explicit policies, and mirror reality.
 
-### 12.3. Kỷ luật kỹ thuật giúp thử nhỏ nhiều lần
+### 12.3. Engineering Discipline Enables Repeated Small Tests
 
-Một slice nhỏ nhưng thiếu kiểm thử có thể làm nhóm tốn công sửa lỗi hơn là học về nhu cầu. Các thực hành như:
+A small slice lacking tests can cost more in bug fixes than it saves in learning. Practices such as:
 
-- **Automated testing:** kiểm tra đường đi chính và những điều kiện rủi ro cao.
-- **Continuous integration:** tích hợp và nhận phản hồi kỹ thuật sớm.
-- **Feature flags và phát hành theo nhóm:** kiểm soát phạm vi thử khi phù hợp.
-- **Telemetry phù hợp:** ghi nhận hành vi và lỗi cần thiết, tránh thu thập quá mức.
-- **Refactoring:** giữ cấu trúc mã đủ linh hoạt để thay đổi khi giả thuyết bị bác bỏ.
+- **Automated testing:** cover main paths and high-risk conditions.
+- **Continuous integration:** integrate and get technical feedback early.
+- **Feature flags and cohort releases:** control test exposure when appropriate.
+- **Targeted telemetry:** record needed behaviors and errors without over-collecting.
+- **Refactoring:** keep code flexible enough to adapt when hypotheses fail.
 
-Không phải mọi phép thử cần thêm một nền tảng kỹ thuật lớn. Hãy tái sử dụng cơ chế hiện có, nhưng vẫn bảo đảm an toàn và khả năng quan sát để tin vào kết quả.
+Not every test needs heavy new infrastructure. Reuse existing mechanisms while maintaining safety and observability so results can be trusted.
 
-## 13. Đánh giá bằng chứng và quyết định sau thử nghiệm
+## 13. Evaluating Evidence and Deciding After the Experiment
 
-Một báo cáo thử nghiệm tốt không chỉ ghi “tính năng đã làm xong” hoặc “mọi người thích”. Nó phải làm rõ:
+A good experiment report does not just say "feature done" or "people liked it." It clarifies:
 
-1. **Giả thuyết ban đầu** và vì sao quan trọng.
-2. **Đối tượng, phạm vi và thay đổi** đã được triển khai.
-3. **Dữ liệu thực tế** và chất lượng thu thập: cỡ mẫu, mốc thời gian, định nghĩa chỉ số.
-4. **Tín hiệu bảo vệ** và tác dụng phụ.
-5. **Giải thích thay thế:** yếu tố nào khác có thể tạo kết quả?
-6. **Quyết định tiếp theo:** mở rộng, tiếp tục học, đổi hướng hoặc dừng, kèm lý do.
+1. **Initial hypothesis** and why it mattered.
+2. **Audience, scope, and changes** deployed.
+3. **Actual data** and collection quality: sample size, timeframe, metric definitions.
+4. **Guardrail signals** and side effects.
+5. **Alternative explanations:** what else could have produced the results?
+6. **Next decision:** scale, keep learning, pivot, or stop, with rationale.
 
-### Mẫu ghi nhận kết quả
+### Result Recording Template
 
 ~~~text
-Giả định:
-  Người vắng mặt chủ yếu vì quên lịch.
+Assumption:
+  Users miss appointments mainly because they forget.
 
-Giả thuyết thử:
-  Email nhắc trước 24 giờ giúp giảm tỷ lệ không đến ở nhóm đủ điều kiện.
+Tested hypothesis:
+  Reminder email 24h prior lowers no-show rate in eligible group.
 
-Phạm vi:
-  Một nhóm lịch đã xác nhận, gửi qua một kênh và một thời điểm.
+Scope:
+  One group of confirmed bookings, single channel and timing rule.
 
-Bằng chứng thu được:
-  Tỷ lệ đến/vắng theo định nghĩa thống nhất,
-  số email lỗi, phản hồi người dùng và tình huống ngoại lệ.
+Evidence gathered:
+  Attendance/no-show rates under agreed definition,
+  send failures, user feedback, and exceptions.
 
-Điều chưa chắc chắn:
-  Cỡ mẫu, khác biệt phân khúc, tác động mùa vụ,
-  liệu thay đổi có duy trì lâu dài không.
+Remaining uncertainties:
+  Sample size, segment differences, seasonal effects,
+  whether change persists long term.
 
-Quyết định:
-  Tiếp tục / thay đổi / dừng (ghi lý do và người chịu trách nhiệm).
+Decision:
+  Continue / change / stop (record rationale and owner).
 
-Bước tiếp:
-  Thử mở rộng có kiểm soát hoặc kiểm chứng một giả định mới.
+Next step:
+  Controlled expansion or test a new assumption.
 ~~~
 
-### Tránh những sai lầm suy luận phổ biến
+### Avoid Common Inference Pitfalls
 
-- **Lượt nhấp không phải giá trị cuối:** người dùng có thể mở email nhưng vẫn bỏ lỡ cuộc hẹn.
-- **Tương quan không luôn là nhân quả:** tỷ lệ vắng mặt giảm trong cùng thời gian gửi email không tự chứng minh email là nguyên nhân.
-- **Số trung bình che giấu phân khúc:** tác động có thể khác giữa người dùng mới và người dùng cũ.
-- **Dữ liệu quá ít tạo cảm giác chắc chắn giả:** vài người khen tính năng không chứng minh nhu cầu toàn thị trường.
-- **Đổi tiêu chí sau khi xem kết quả dễ tạo thiên lệch:** cần ghi lại rõ thay đổi kế hoạch đo và phân biệt phát hiện khám phá với kết luận đã định trước.
-- **Thử nghiệm thất bại về giả thuyết vẫn có giá trị:** nếu nhóm học được rằng vấn đề không đến từ quên lịch, có thể tránh xây thêm hệ thống nhắc vô ích.
+- **Clicks are not the end value:** users can open an email and still miss the session.
+- **Correlation is not always causation:** falling no-shows during the same week emails ran does not prove emails caused it.
+- **Averages hide segments:** effects may differ between new and returning users.
+- **Tiny samples create false certainty:** a few compliments do not prove market-wide demand.
+- **Changing criteria after seeing results invites bias:** document measurement changes clearly and separate exploratory findings from pre-planned conclusions.
+- **A disproved hypothesis still has value:** learning that forgetting is not the problem saves building useless reminder systems.
 
-## 14. Các sai lầm khi xác định phần sản phẩm nhỏ nhất
+## 14. Mistakes When Identifying the Smallest Slice
 
-| Sai lầm | Vì sao gây hại | Cách sửa |
+| Mistake | Why it hurts | Fix |
 |---|---|---|
-| “MVP là bản đầy đủ nhưng ít tính năng hơn.” | Vẫn có thể xây nhiều thứ trước khi kiểm tra giả định quan trọng | Viết rõ câu hỏi cần học, chọn phần đủ trả lời |
-| “Càng ít code càng tốt.” | Một nút bấm không có luồng thật có thể không tạo bằng chứng về hành vi | Chọn lát cắt đủ end-to-end khi cần |
-| “Khách hàng nói thích là ý tưởng đã được chứng minh.” | Ý định tự báo cáo có thể khác hành vi thật | Bổ sung quan sát hành vi hoặc cam kết thực |
-| “Phải có A/B test cho mọi ý tưởng.” | Tốn công hoặc bất khả thi với nhóm nhỏ, rủi ro kỹ thuật | Chọn phương pháp hợp với câu hỏi và mức bằng chứng cần thiết |
-| “Phát hành thử nghĩa là không cần kiểm thử.” | Lỗi nghiêm trọng có thể phá hủy dữ liệu, niềm tin và kết quả đo | Giữ DoD, bảo mật, khả năng dừng thử và kiểm soát rủi ro |
-| “Nhóm nhỏ thấy tốt thì toàn thị trường sẽ tốt.” | Tác động có thể phụ thuộc phân khúc hoặc điều kiện vận hành | Nêu giới hạn, mở rộng từng bước |
-| “Không đạt chỉ số thì cố xây thêm tính năng.” | Có thể giải quyết sai vấn đề trong thời gian dài | Xem lại giả định gốc và bằng chứng người dùng |
-| “Đã hoàn thành nhiều story thì đã xác thực nhu cầu.” | Story hoàn thành đo output, không chứng minh outcome | Liên kết Product Backlog với mục tiêu học và hành vi |
-| “Một con số tốt là đủ.” | Có thể bỏ qua lỗi, chi phí hoặc tác dụng phụ | Dùng tín hiệu chính cùng guardrails |
-| “Đã thử rồi thì phải theo ý tưởng đến cùng.” | Chi phí chìm làm nhóm chậm thay đổi | Ghi tiêu chí quyết định trước và sẵn sàng dừng |
+| "MVP is the full product with fewer features." | Still builds too much before testing core assumptions | Write down the learning question; pick what suffices to answer it |
+| "Less code is always better." | A dead button without a real flow yields no behavioral evidence | Choose an end-to-end slice when behavior matters |
+| "Customers saying they like it proves the idea." | Self-reported intent diverges from real action | Add observed behavior or real commitment |
+| "Every idea requires an A/B test." | Costly or infeasible at low volume or technical risk | Match method to question and evidence threshold |
+| "Test release means skipping testing." | Severe bugs destroy data, trust, and measurement validity | Maintain DoD, security, kill switches, and risk controls |
+| "Worked for a small group, so it works for everyone." | Impact may depend on segment or operating conditions | State limits and expand step by step |
+| "Metrics missed, so add more features." | Risks solving the wrong problem for longer | Revisit root assumptions and user evidence |
+| "Finished many stories, so demand is validated." | Story count measures output, not outcome | Link Product Backlog to learning goals and behavior |
+| "One good metric is enough." | Misses errors, cost, or side effects | Pair primary signal with guardrails |
+| "We started it, so see it through." | Sunk cost slows adaptation | Pre-define decision criteria and be ready to stop |
 
-## 15. Bài tập vận dụng
+## 15. Practice Exercises
 
-### Bài tập 1 — Chọn giả định rủi ro nhất
+### Exercise 1 — Pick the Riskiest Assumption
 
-Một nhóm muốn thêm gợi ý khóa học bằng AI vào nền tảng học trực tuyến. Họ đưa ra bốn giả định:
+A team wants to add AI course recommendations to an online learning platform. They list four assumptions:
 
-1. Người học khó chọn khóa phù hợp vì quá nhiều lựa chọn.
-2. Gợi ý tự động sẽ khiến người học bắt đầu học thường xuyên hơn.
-3. Mô hình có thể xử lý một triệu yêu cầu mỗi phút.
-4. Giao diện gợi ý cần có hoạt ảnh phức tạp mới hấp dẫn.
+1. Learners struggle to pick suitable courses due to too many choices.
+2. Automated recommendations will make learners start studying more often.
+3. The model can handle one million requests per minute.
+4. The recommendation UI needs complex animations to feel engaging.
 
-**Yêu cầu:** chọn giả định nên kiểm chứng trước, giải thích theo **độ bất định và hậu quả nếu sai**, rồi đề xuất một phép thử nhỏ.
+**Task:** choose which assumption to test first, justify using **uncertainty and consequence if wrong**, and propose a small test.
 
-**Gợi ý:** thường nên làm rõ vấn đề lựa chọn và hành vi học trước khi xây hạ tầng AI quy mô lớn. Có thể thử gợi ý do người phụ trách nội dung tuyển chọn cho một nhóm nhỏ, minh bạch về cách gợi ý, rồi đo tỷ lệ bắt đầu và tiếp tục học; đừng mặc định AI cần thiết.
+**Hint:** usually clarify the selection problem and learning behavior before building massive AI infrastructure. Try manually curated recommendations by content specialists for a small group, be transparent about how they are chosen, and measure start and continuation rates; do not assume AI is necessary upfront.
 
-### Bài tập 2 — Tìm lát cắt dọc tối thiểu
+### Exercise 2 — Find the Minimal Vertical Slice
 
-Nhóm muốn làm tính năng **đăng ký nhận bản tin hàng tuần**. Danh sách ban đầu gồm đăng ký, hủy đăng ký, gợi ý chủ đề cá nhân hóa, AI viết nội dung, dashboard phân tích, nhắc qua SMS và thiết kế nhiều mẫu email.
+A team wants to build a **weekly newsletter subscription** feature. Initial scope includes subscribing, unsubscribing, personalized topic suggestions, AI-written content, an analytics dashboard, SMS reminders, and multiple email templates.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Viết một giả thuyết có thể kiểm chứng về nhu cầu nhận bản tin.
-2. Chọn phạm vi cho bản thử đầu tiên có luồng dùng được.
-3. Nêu ít nhất ba acceptance criteria, bao gồm xử lý quyền nhận email và hủy nhận.
-4. Chọn tín hiệu hành vi liên quan đến giá trị; đừng chỉ đếm số email đã gửi.
+1. Write one testable hypothesis about newsletter demand.
+2. Select the scope for the first usable trial slice.
+3. List at least three acceptance criteria, including email consent and unsubscribe handling.
+4. Pick behavioral signals tied to value; do not merely count emails sent.
 
-**Gợi ý:** có thể thử đăng ký chủ động, gửi bản tin qua một kênh và hủy đăng ký rõ ràng. Tùy câu hỏi, theo dõi tỷ lệ đăng ký, phản hồi và tỷ lệ quay lại học có thể hữu ích hơn số email phát ra.
+**Hint:** test opt-in signup, sending via one channel, and clear unsubscribing. Depending on the question, tracking signup rate, replies, and return-to-study rate may be far more informative than total emails sent.
 
-### Bài tập 3 — Phân biệt output và outcome
+### Exercise 3 — Distinguish Output and Outcome
 
-Trong một Sprint, nhóm hoàn thành 12 story point về trang tìm kiếm. Sau phát hành, người dùng vẫn thường không tìm được sản phẩm mong muốn.
+In one Sprint, a team completes 12 story points on the search page. After release, users still frequently fail to find the products they want.
 
-**Yêu cầu:** chỉ rõ output, outcome mong muốn, giả định chưa kiểm chứng và hai loại bằng chứng cần thu thập. Đề xuất một thay đổi nhỏ trong Product Backlog.
+**Task:** identify output, desired outcome, untested assumptions, and two types of evidence to collect. Propose one small Product Backlog adjustment.
 
-**Gợi ý:** story point không cho biết người dùng tìm đúng thứ họ cần. Có thể quan sát truy vấn không kết quả, tỷ lệ chọn đúng sản phẩm hoặc thực hiện kiểm thử tìm kiếm trên nhiệm vụ cụ thể.
+**Hint:** story points do not show whether users find what they need. Track zero-result queries, right-product selection rate, or run task-based search usability tests.
 
-### Bài tập 4 — Đọc số liệu thử nghiệm đúng mức
+### Exercise 4 — Read Experiment Numbers Appropriately
 
-Giả sử nhóm nhắc lịch bằng email có 13/60 lịch vắng; nhóm so sánh có 18/60 lịch vắng.
+Suppose the reminder-email group has 13/60 missed appointments; the comparison group has 18/60 missed appointments.
 
-**Yêu cầu:** tính hai tỷ lệ, chênh lệch theo **điểm phần trăm** và mức giảm **tương đối**; rồi nêu ít nhất ba lý do chưa được tuyên bố tác động chắc chắn cho toàn bộ người dùng.
+**Task:** compute both rates, difference in **percentage points**, and **relative** reduction; then list at least three reasons you still cannot claim guaranteed impact for all users.
 
-**Gợi ý:** khoảng 21,7% so với 30%; chênh khoảng 8,3 điểm phần trăm và giảm tương đối khoảng 27,8%. Cần xem cỡ mẫu, cách phân nhóm, phân khúc, thời gian đo và tác dụng phụ.
+**Hint:** about 21.7% vs. 30%; difference about 8.3 percentage points and relative reduction about 27.8%. Inspect sample size, randomization method, segments, measurement window, and side effects.
 
-### Bài tập 5 — Viết một thẻ thử nghiệm
+### Exercise 5 — Write an Experiment Card
 
-Điền mẫu cho tính năng bạn đang xây dựng:
+Fill in the template for a feature you are building:
 
 ~~~text
-Vấn đề người dùng:
-Giả định có rủi ro cao:
-Giả thuyết có thể kiểm chứng:
-Nhóm người dùng đủ điều kiện:
-Phần sản phẩm nhỏ nhất cần thiết:
-Những gì chủ động chưa xây:
-Acceptance criteria và Definition of Done liên quan:
-Tín hiệu outcome chính:
-Tín hiệu bảo vệ:
-Thời điểm xem lại và giới hạn bằng chứng:
-Quyết định tiếp theo nếu tốt / chưa rõ / không tốt:
+User problem:
+High-risk assumption:
+Testable hypothesis:
+Eligible user group:
+Smallest product slice needed:
+What is intentionally left unbuilt:
+Relevant acceptance criteria and Definition of Done:
+Primary outcome signal:
+Guardrail signals:
+Review timing and evidence limits:
+Next decision if positive / unclear / negative:
 ~~~
 
-**Cách tự kiểm tra:** nếu xóa đi tính năng phụ mà vẫn thu được bằng chứng về giả thuyết, nên cân nhắc để tính năng đó sang bước sau. Ngược lại, nếu không thể quan sát điều giả thuyết dự đoán, phạm vi thử có thể còn **quá nhỏ hoặc đo sai đối tượng**.
+**Self-check:** if removing a secondary feature still lets you gather evidence on the hypothesis, consider deferring that feature. Conversely, if you cannot observe what the hypothesis predicts, the test scope may be **too small or measuring the wrong audience**.
 
-## 16. Tổng kết
+## 16. Summary
 
-Tìm **phần sản phẩm nhỏ nhất để kiểm chứng một giả định** là kỹ năng cốt lõi của phát triển Agile dựa trên phản hồi sớm và giao giá trị tăng dần.
+Finding the **smallest product slice to validate an assumption** is a core skill of Agile development driven by early feedback and incremental value delivery.
 
-Hãy nhớ trình tự:
+Remember the sequence:
 
-1. **Bắt đầu từ vấn đề và giá trị người dùng**, không bắt đầu từ danh sách công nghệ hoặc tính năng.
-2. **Liệt kê giả định** và chọn điều vừa bất định vừa gây hậu quả đáng kể nếu sai.
-3. **Viết giả thuyết có thể kiểm chứng**, xác định hành vi mục tiêu và giới hạn bằng chứng.
-4. **Chọn phép thử tối thiểu nhưng đủ sức trả lời**; phỏng vấn hoặc prototype khi phù hợp, vertical slice chạy thật khi cần quan sát hành vi thực.
-5. **Giữ chất lượng và sự tin cậy**: DoD, quyền riêng tư, tính minh bạch và khả năng xử lý lỗi không bị bỏ qua vì thử nhỏ.
-6. **Đọc dữ liệu cùng bối cảnh**, so sánh outcome với output và quan sát tác dụng phụ.
-7. **Đưa ra quyết định mới** từ điều vừa học: mở rộng, thử giả định kế tiếp, điều chỉnh hướng hoặc dừng.
+1. **Start from user problems and value**, not a list of technologies or features.
+2. **List assumptions** and pick the one that is both uncertain and costly if wrong.
+3. **Write a testable hypothesis**, stating target behavior and evidence limits.
+4. **Pick the minimal test capable of answering**; interviews or prototypes where suitable, working vertical slices when real behavior must be observed.
+5. **Protect quality and trust**: DoD, privacy, transparency, and error handling are never skipped for small tests.
+6. **Read data in context**, comparing outcomes against outputs and checking side effects.
+7. **Make a fresh decision** from what was learned: scale, test the next assumption, pivot, or stop.
 
-Scrum giúp nhóm kiểm tra Increment theo nhịp, Kanban giúp quan sát dòng công việc đến bằng chứng, còn XP hỗ trợ thay đổi phần mềm an toàn. Không phương pháp nào thay thế cho câu hỏi trung tâm:
+Scrum helps inspect Increments on a cadence, Kanban exposes flow from idea to evidence, and XP enables safe code changes. No method replaces the central question:
 
-> **“Điều quan trọng nhất mà ta chưa biết là gì, và phần nhỏ nhất nào đủ giúp ta đưa ra quyết định tiếp theo một cách có trách nhiệm?”**
+> **"What is the most important thing we do not yet know, and what is the smallest slice sufficient to make our next decision responsibly?"**
 
-### Tài liệu tham khảo và đọc thêm
+### References and Further Reading
 
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [12 Principles](https://agilemanifesto.org/principles.html): giao giá trị sớm, chào đón thay đổi và điều chỉnh qua phản hồi.
-- [The Scrum Guide](https://scrumguides.org/scrum-guide.html): Product Goal, Product Backlog, Increment, Definition of Done, kiểm tra và thích ứng.
-- [The Lean Startup — Eric Ries](https://theleanstartup.com/): tư duy thử giả thuyết và học hỏi được kiểm chứng, khái niệm MVP.
-- [The Kanban Guide](https://kanbanguides.org/): quản lý dòng công việc và các phép đo hỗ trợ khả năng dự báo.
-- [Agile Alliance — Extreme Programming](https://agilealliance.org/glossary/xp/): thực hành kỹ thuật giúp tạo thay đổi nhỏ, có phản hồi sớm.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [12 Principles](https://agilemanifesto.org/principles.html): delivering value early, welcoming change, and adapting through feedback.
+- [The Scrum Guide](https://scrumguides.org/scrum-guide.html): Product Goal, Product Backlog, Increment, Definition of Done, inspection and adaptation.
+- [The Lean Startup — Eric Ries](https://theleanstartup.com/): hypothesis-driven testing, validated learning, and the MVP concept.
+- [The Kanban Guide](https://kanbanguides.org/): workflow management and metrics supporting predictability.
+- [Agile Alliance — Extreme Programming](https://agilealliance.org/glossary/xp/): engineering practices supporting small changes and rapid feedback.

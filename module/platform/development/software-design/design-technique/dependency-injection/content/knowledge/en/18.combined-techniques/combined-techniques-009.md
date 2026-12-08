@@ -1,59 +1,59 @@
-# Lựa chọn kỹ thuật theo vấn đề thay vì kết hợp nhiều mẫu một cách máy móc
+# Choosing Techniques by Problem Instead of Mechanically Combining Patterns
 
-Trong một ứng dụng Java, **Dependency Injection (DI)** có thể được sử dụng cùng *Strategy*, *Factory*, *Provider*, *Decorator*, *Adapter*, *Composition Root*, quản lý scope và DI container. Những kỹ thuật này bổ trợ nhau, nhưng **kết hợp càng nhiều mẫu không có nghĩa thiết kế càng tốt**. Mỗi lớp, interface và điểm cấu hình bổ sung đều có chi phí đọc hiểu, kiểm thử và quản lý vòng đời.
+In a Java application, **Dependency Injection (DI)** can be used alongside *Strategy*, *Factory*, *Provider*, *Decorator*, *Adapter*, *Composition Root*, scope management, and a DI container. These techniques reinforce each other, yet **combining more patterns does not mean a better design**. Every extra class, interface, and configuration point carries costs in readability, testing, and lifecycle management.
 
-Ví dụ, khi yêu cầu chỉ là “tính phí vận chuyển bằng một công thức tiêu chuẩn”, ta có thể đơn giản truyền một `FeePolicy` qua constructor. Nếu lập tức thêm `PolicyRegistry`, `PolicySelector`, `PolicyFactory`, `PolicyDecoratorChain` và container, mã lắp ghép dễ phức tạp hơn cả nghiệp vụ mà chưa giải quyết vấn đề thực tế nào.
+For instance, when the requirement is simply “calculate shipping fees with one standard formula,” you can just pass a `FeePolicy` via constructor. Immediately adding a `PolicyRegistry`, `PolicySelector`, `PolicyFactory`, `PolicyDecoratorChain`, and container makes wiring more complex than the business logic without solving any real problem.
 
-Nguyên tắc xuyên suốt bài học thuộc chương **Kỹ thuật kết hợp**:
+The guiding principle of this lesson in the **Combined Techniques** chapter:
 
-> **Chọn kỹ thuật theo biến động có thật: điều gì có thể thay đổi, thay đổi lúc nào, ai quyết định, ai sở hữu tài nguyên và ràng buộc nào cần được giữ đúng.**
+> **Choose techniques according to real variation: what can change, when it changes, who decides, who owns resources, and which constraints must hold.**
 
-Ta sẽ phát triển một ví dụ Java 17 theo các yêu cầu tăng dần, bắt đầu từ constructor injection và composition root bằng Java thuần, rồi chỉ đưa Strategy/selector, decorator hoặc factory vào khi có nhu cầu rõ ràng.
+We will evolve a Java 17 example across growing requirements, starting from constructor injection and a plain-Java composition root, then introducing Strategy/selector, decorator, or factory only when a clear need arises.
 
-## 1. Các kỹ thuật giải quyết những vấn đề khác nhau
+## 1. Different Techniques Solve Different Problems
 
-| Kỹ thuật | Câu hỏi chính | Không tự giải quyết |
+| Technique | Core question | Does not solve automatically |
 |---|---|---|
-| **Constructor injection** | Đối tượng nhận collaborator bắt buộc từ đâu? | Chọn implementation, scope, giải phóng tài nguyên |
-| **Composition root** | Nơi nào chọn, tạo và lắp graph? | Mọi thay đổi theo request hoặc tất cả lỗi runtime |
-| **Strategy** | Có những thuật toán thay thế nhau qua cùng hợp đồng không? | Nơi chọn và tạo strategy |
-| **Selector** | Với một tiêu chí, lấy implementation nào? | Tạo resource mới hoặc quản lý transaction |
-| **Factory/provider** | Khi nào cần cấp instance mới? | Tự bảo đảm owner sẽ đóng resource |
-| **Adapter** | Làm thế nào đổi API ngoài thành contract ứng dụng cần? | Tự bảo đảm semantics của API bên ngoài tương đương |
-| **Decorator** | Cần bọc hành vi mà không sửa implementation gốc? | Tự quyết định thứ tự bọc, retry và cách xử lý lỗi |
-| **Scope/lifecycle** | Instance được chia sẻ tới đâu và đóng khi nào? | Làm mọi state mutable trở nên thread-safe |
-| **DI container** | Làm sao tự động hóa việc lắp object graph lớn? | Xác định đúng ranh giới nghiệp vụ hoặc ownership |
+| **Constructor injection** | Where does an object receive required collaborators? | Choosing implementations, scopes, releasing resources |
+| **Composition root** | Where is the graph selected, created, and wired? | Per-request variation or all runtime errors |
+| **Strategy** | Are there interchangeable algorithms behind the same contract? | Where strategies are chosen and instantiated |
+| **Selector** | Given a criterion, which implementation should be retrieved? | Creating new resources or managing transactions |
+| **Factory/provider** | When do we need to issue a fresh instance? | Guaranteeing the owner closes the resource |
+| **Adapter** | How do we convert an external API into the contract the app needs? | Guaranteeing semantic parity of the external API |
+| **Decorator** | Need to wrap behavior without modifying the original implementation? | Deciding wrapping order, retries, or error handling |
+| **Scope/lifecycle** | How broadly is an instance shared and when does it close? | Making arbitrary mutable state thread-safe |
+| **DI container** | How do we automate wiring a large object graph? | Defining proper business boundaries or ownership |
 
-Một interface có hai implementation không bắt buộc phải có selector. Nếu cấu hình chọn một implementation **khi startup**, composition root có thể tạo đối tượng đó và inject trực tiếp. Ngược lại, một hệ thống chỉ có **một loại transaction session** vẫn có thể cần factory vì session phải được mở và đóng theo từng đơn vị công việc.
+Having two implementations of an interface does not mandate a selector. If configuration picks one implementation **at startup**, the composition root can instantiate that object and inject it directly. Conversely, a system with only **one kind of transaction session** may still need a factory because sessions must be opened and closed per unit of work.
 
-Vì vậy, hãy tách ba câu hỏi:
+Therefore, separate three questions:
 
-1. **Chọn loại implementation nào?** Ví dụ `STANDARD` hay `EXPRESS`.
-2. **Chọn instance nào?** Dùng chung một object hay tạo instance mới?
-3. **Sử dụng và kết thúc vào thời điểm nào?** Mỗi request, mỗi transaction hoặc toàn ứng dụng?
+1. **Which implementation kind?** E.g., `STANDARD` vs. `EXPRESS`.
+2. **Which instance?** Share one object or create a fresh instance?
+3. **When is it used and retired?** Per request, per transaction, or application-wide?
 
-Nhầm ba câu hỏi này thường dẫn tới registry tổng quát, đối tượng dùng chung giữ dữ liệu request hoặc factory tạo lại những policy hoàn toàn bất biến.
+Confusing these three questions commonly leads to generic registries, shared objects retaining request data, or factories recreating completely immutable policies.
 
-## 2. Từ yêu cầu tới quyết định kỹ thuật
+## 2. From Requirements to Technical Decisions
 
-Một bảng phân loại giúp xác định lý do thêm abstraction:
+A classification table helps justify adding abstractions:
 
-| Yêu cầu được xác nhận | Nhu cầu thực | Cách đơn giản đáng thử trước |
+| Confirmed requirement | Real need | Simplest approach to try first |
 |---|---|---|
-| Cả ứng dụng dùng một công thức tính phí | Một collaborator ổn định | Constructor injection; chọn tại root |
-| Chọn STANDARD hoặc EXPRESS bằng biến cấu hình lúc khởi động | Thay implementation ở startup | Parse config rồi `new` implementation phù hợp tại root |
-| Khách chọn mode theo từng đơn hàng | Strategy theo request | Inject selector; method nhận mode |
-| Đối tác cung cấp SDK với API không khớp | Chuyển đổi API | Adapter |
-| Mọi lời gọi tới đối tác cần metrics | Hành vi cắt ngang | Decorator hoặc instrumentation tại biên phù hợp |
-| Mỗi transaction cần connection/session riêng | Tạo và đóng theo scope | Inject factory, dùng `try-with-resources` |
-| Nhiều module có graph và lifecycle phức tạp | Tự động hóa composition | Cân nhắc DI container |
-| Chưa có thay đổi hoặc rủi ro mới | Không có vấn đề bổ sung | Không thêm mẫu chỉ vì dự phòng |
+| Whole app uses one fee formula | One stable collaborator | Constructor injection; select at root |
+| Choose STANDARD or EXPRESS via startup config | Swap implementation at startup | Parse config, then `new` appropriate implementation at root |
+| Customer picks mode per order | Per-request Strategy | Inject selector; method receives mode |
+| Partner supplies an SDK with mismatched API | API translation | Adapter |
+| Every partner call needs metrics | Cross-cutting behavior | Decorator or instrumentation at appropriate boundary |
+| Each transaction needs its own connection/session | Create and close per scope | Inject factory, use `try-with-resources` |
+| Many modules with complex graphs and lifecycles | Automate composition | Consider a DI container |
+| No new variation or risk yet | No extra problem | Do not add patterns just in case |
 
-Không phải cứ có câu lệnh `if` là cần Strategy. Một nhánh kiểm tra dữ liệu hoặc quy tắc nghiệp vụ có thể thuộc đúng trách nhiệm của service. Chỉ cần tách phần **chọn/tạo cộng tác viên có cấu hình, implementation hoặc vòng đời riêng** khi sự trộn lẫn đang làm service khó thay đổi hoặc kiểm thử.
+Having an `if` statement does not automatically call for Strategy. A branch checking data or business rules may belong directly in the service's responsibilities. Separate **selecting/creating collaborators with distinct configs, implementations, or lifecycles** only when mixing them makes the service hard to change or test.
 
-## 3. Phản ví dụ: chồng nhiều mẫu khi chưa có nhu cầu
+## 3. Counter-Example: Stacking Patterns Without Need
 
-Giả sử yêu cầu duy nhất là “tính phí tiêu chuẩn”. Một thiết kế quá sớm có thể tạo graph:
+Suppose the only requirement is “calculate the standard fee.” A premature design might build this graph:
 
 ```text
 ShippingService
@@ -77,19 +77,19 @@ PolicyDecoratorChain
 StandardFeePolicy
 ```
 
-Các tên trên không sai tự thân. Vấn đề là không thể giải thích **từng tầng đang bảo vệ ranh giới nào hoặc giải quyết biến động nào**. Hệ quả:
+None of those names is wrong in isolation. The problem is being unable to explain **which boundary each layer protects or what variation it solves**. Consequences:
 
-- Muốn đọc logic báo giá phải lần qua nhiều lớp chỉ chuyển tiếp.
-- Test phải cấu hình nhiều phụ thuộc không liên quan tới hành vi đang kiểm tra.
-- Khi một factory có resource riêng, phải xác định thêm owner và đường cleanup.
-- Mỗi registration có thể đưa tới lỗi thiếu binding, nhầm scope hoặc chọn implementation sai.
-- Review code có nguy cơ kiểm tra “đủ mẫu thiết kế” thay vì tính đúng đắn của nghiệp vụ.
+- Reading quote logic requires tracing through multiple pass-through layers.
+- Tests must configure dependencies unrelated to the behavior under test.
+- When a factory owns resources, you must also track owners and cleanup paths.
+- Every registration introduces risks of missing bindings, wrong scopes, or picking the wrong implementation.
+- Code reviews risk checking for “enough design patterns” instead of business correctness.
 
-Ngược lại, không nên xóa mọi lớp trung gian chỉ để giảm số class. Một adapter ngắn có thể giữ nghiệp vụ độc lập với SDK biến động; một decorator nhỏ có thể giảm logic metrics bị sao chép. **Chi phí phức tạp phải được so với lợi ích thật**.
+Conversely, do not delete every intermediate layer solely to minimize class count. A short adapter can shield business logic from a shifting SDK; a small decorator can eliminate duplicated metrics code. **Complexity cost must be weighed against real benefit.**
 
-## 4. Khởi đầu: constructor injection là đủ
+## 4. Starting Point: Constructor Injection Is Enough
 
-Yêu cầu đầu tiên: “Mọi đơn dùng cùng chính sách phí tiêu chuẩn.”
+First requirement: “Every order uses the same standard fee policy.”
 
 ```java
 interface FeePolicy {
@@ -109,38 +109,38 @@ final class FixedQuoteService {
 }
 ```
 
-*Đoạn trên minh họa cấu trúc; `Shipment` và import `Objects` được định nghĩa trong ví dụ hoàn chỉnh ở mục 6.*
+*This snippet illustrates structure; `Shipment` and the `Objects` import are defined in the complete example in section 6.*
 
-Composition root chỉ cần:
+The composition root needs only:
 
 ```java
 FeePolicy standard = new StandardFeePolicy();
 FixedQuoteService service = new FixedQuoteService(standard);
 ```
 
-Điều này đã đạt được các mục tiêu quan trọng:
+This already achieves the key goals:
 
-- Service không tự lựa chọn/tạo cộng tác viên.
-- Constructor nói rõ dependency bắt buộc.
-- Có thể inject fake `FeePolicy` trong unit test.
-- Thời điểm tạo và lựa chọn implementation nằm ở composition root.
-- Không cần container, selector, factory hoặc reflection.
+- The service does not select or create its collaborator.
+- The constructor explicitly declares required dependencies.
+- Unit tests can inject a fake `FeePolicy`.
+- Instantiation timing and implementation choice live in the composition root.
+- No container, selector, factory, or reflection is needed.
 
-Đây là DI thủ công hợp lệ. **DI không bắt buộc có interface**: nếu một concrete collaborator có ranh giới rõ, nhận nó qua constructor vẫn là DI. Interface được dùng ở đây vì ta chuẩn bị minh họa một nhu cầu thay đổi thuật toán thực sự.
+This is valid manual DI. **DI does not require interfaces**: if a concrete collaborator has a clean boundary, receiving it via constructor is still DI. An interface is used here because we are about to illustrate a real algorithm-swapping requirement.
 
-## 5. Yêu cầu mới: mode thay đổi theo từng request
+## 5. New Requirement: Mode Varies Per Request
 
-Sau đó hệ thống cần: “Khách có thể chọn `STANDARD` hoặc `EXPRESS` cho **mỗi đơn**.”
+Next, the system needs: “Customers can choose `STANDARD` or `EXPRESS` for **each order**.”
 
-Sự biến động đã thay đổi:
+The axis of variation has changed:
 
 ```text
-Trước:
-  Composition root ── chọn STANDARD ──► FixedQuoteService
-                                        │
-                                        └── quote(shipment)
+Before:
+  Composition root ── chooses STANDARD ──► FixedQuoteService
+                                               │
+                                               └── quote(shipment)
 
-Sau:
+After:
   Composition root ──► FeePolicySelector
                            │
                            ▼
@@ -149,26 +149,26 @@ Sau:
                      quote(shipment, mode)
                            │
                            ▼
-                  Chọn đúng FeePolicy
+                  Selects right FeePolicy
 ```
 
-Có hai cách dễ gây lỗi:
+Two error-prone approaches:
 
-**Cách 1: một singleton có method `setPolicy(...)` trước mỗi lần quote.** Khi hai request đồng thời thay policy, request A có thể bị tính giá theo lựa chọn của request B.
+**Approach 1: a singleton with `setPolicy(...)` called before each quote.** When two concurrent requests swap the policy, request A can be quoted using request B's selection.
 
-**Cách 2: service tự `new StandardFeePolicy()` hoặc `new ExpressFeePolicy()`.** Business service vừa xử lý use case vừa chọn và khởi tạo implementation, dễ phụ thuộc vào cấu hình hạ tầng khi policy trở nên phức tạp.
+**Approach 2: the service calls `new StandardFeePolicy()` or `new ExpressFeePolicy()` itself.** The business service handles both the use case and choosing/instantiating implementations, easily becoming coupled to infrastructure configuration as policies grow.
 
-Ta có thể inject `FeePolicySelector` vào constructor và truyền `ServiceLevel` theo lời gọi. Nhờ vậy **mode là dữ liệu per-call**, không phải trạng thái mutable của singleton. Các policy bất biến có thể tiếp tục dùng chung; không cần tạo policy mới mỗi request.
+We can inject `FeePolicySelector` via constructor and pass `ServiceLevel` per call. That makes **mode per-call data**, not mutable singleton state. Immutable policies can continue to be shared without recreating policies on every request.
 
-## 6. Ví dụ Java 17: tăng kỹ thuật theo đúng yêu cầu
+## 6. Java 17 Example: Adding Techniques Only as Requirements Demand
 
-Chương trình sau thể hiện ba giai đoạn:
+The program below demonstrates three stages:
 
-1. Chỉ có một `FeePolicy`: `FixedQuoteService`.
-2. Cần chọn mode theo request: `MultiModeQuoteService` + `FeePolicySelector`.
-3. Cần đếm số lần gọi EXPRESS: thêm `CountingFeePolicy` như một decorator, **không sửa use case**.
+1. Only one `FeePolicy`: `FixedQuoteService`.
+2. Need per-request mode selection: `MultiModeQuoteService` + `FeePolicySelector`.
+3. Need to count EXPRESS calls: add `CountingFeePolicy` as a decorator, **without modifying the use case**.
 
-Lưu toàn bộ trong `TechniqueChoiceDemo.java`:
+Save everything in `TechniqueChoiceDemo.java`:
 
 ```java
 import java.util.EnumSet;
@@ -220,7 +220,7 @@ public final class TechniqueChoiceDemo {
         }
     }
 
-    // Chỉ dùng một implementation được chọn khi lắp graph.
+    // Uses a single implementation chosen during graph assembly.
     static final class FixedQuoteService {
         private final FeePolicy policy;
 
@@ -239,7 +239,7 @@ public final class TechniqueChoiceDemo {
         FeePolicy select(ServiceLevel level);
     }
 
-    // Chỉ cần selector khi mode thay đổi theo request.
+    // Selector needed only when mode varies per request.
     static final class MapBasedSelector
             implements FeePolicySelector {
 
@@ -288,7 +288,7 @@ public final class TechniqueChoiceDemo {
         }
     }
 
-    // Decorator chỉ thêm khi cần quan sát số lần gọi.
+    // Decorator added only when call counts need observation.
     static final class CountingFeePolicy implements FeePolicy {
         private final FeePolicy delegate;
         private final AtomicInteger calls = new AtomicInteger();
@@ -312,7 +312,7 @@ public final class TechniqueChoiceDemo {
     public static void main(String[] args) {
         Shipment shipment = new Shipment("ORD-100", 3);
 
-        // Giai đoạn 1: không cần selector hay container.
+        // Stage 1: no selector or container needed.
         FeePolicy standard = new StandardFeePolicy();
         FixedQuoteService fixed =
             new FixedQuoteService(standard);
@@ -320,7 +320,7 @@ public final class TechniqueChoiceDemo {
         System.out.println(
             "fixed=" + fixed.quote(shipment));
 
-        // Giai đoạn 2: chọn theo từng request.
+        // Stage 2: selection per request.
         CountingFeePolicy countedExpress =
             new CountingFeePolicy(new ExpressFeePolicy());
 
@@ -340,21 +340,21 @@ public final class TechniqueChoiceDemo {
             "express=" + multiple.quote(
                 shipment, ServiceLevel.EXPRESS));
 
-        // Giai đoạn 3: decorator ghi nhận đúng nhánh EXPRESS.
+        // Stage 3: decorator tracks only the EXPRESS branch.
         System.out.println(
             "express-calls=" + countedExpress.calls());
     }
 }
 ```
 
-Chạy bằng JDK 17 trở lên:
+Run with JDK 17 or later:
 
 ```bash
 javac TechniqueChoiceDemo.java
 java TechniqueChoiceDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 fixed=18000
@@ -363,21 +363,21 @@ express=42000
 express-calls=1
 ```
 
-### Vì sao ví dụ này thể hiện đúng tinh thần “chỉ thêm khi cần”?
+### Why Does This Example Capture “Add Only When Needed”?
 
-Ở giai đoạn đầu, chỉ cần `FixedQuoteService` và một policy. Thêm selector khi không có lựa chọn runtime sẽ làm graph dài hơn mà không cải thiện hành vi.
+In stage 1, only `FixedQuoteService` and one policy are needed. Adding a selector when no runtime choice exists lengthens the graph without improving behavior.
 
-Đến giai đoạn hai, người dùng thật sự được chọn `ServiceLevel` trên từng request. Selector mang một nhiệm vụ mới: ánh xạ mode sang policy, từ chối mapping thiếu và giữ service không phụ thuộc lớp cụ thể. `MapBasedSelector` dùng `Map.copyOf(...)` để cố định cấu hình. Hai policy có trạng thái bất biến, không giữ dữ liệu request, nên dùng chung trong ví dụ này là hợp lý.
+By stage 2, users genuinely select `ServiceLevel` per request. The selector takes on a new job: mapping mode to policy, rejecting missing mappings, and keeping the service decoupled from concrete classes. `MapBasedSelector` uses `Map.copyOf(...)` to freeze configuration. Both policies are stateless/immutable and store no request data, making sharing sensible here.
 
-Đến giai đoạn ba, yêu cầu quan sát chỉ áp dụng cho EXPRESS. Composition root bọc `ExpressFeePolicy` bằng `CountingFeePolicy`, không sửa `MultiModeQuoteService`. Khi không còn cần metrics, ta có thể bỏ decorator mà không sửa giao diện báo giá.
+By stage 3, observability is required only for EXPRESS. The composition root wraps `ExpressFeePolicy` with `CountingFeePolicy` without touching `MultiModeQuoteService`. When metrics are no longer needed, you can remove the decorator without altering the quoting API.
 
-`CountingFeePolicy` tăng counter **trước khi** gọi delegate, vì vậy nó đo **lượt gọi**, kể cả khi delegate ném exception. Nếu muốn đếm **lượt thành công**, phải tăng counter sau khi lời gọi trả về. Đây là minh chứng rằng một decorator đúng về cấu trúc chưa chắc đã đúng về ngữ nghĩa.
+`CountingFeePolicy` increments the counter **before** calling its delegate, so it measures **invocation attempts**, even if the delegate throws. To count **successful computations**, increment after the call returns. This demonstrates that a structurally valid decorator is not automatically semantically accurate.
 
-Trong ví dụ, phí dùng `long` với đơn vị VND nguyên, `Math.multiplyExact` và `Math.addExact` để phát hiện tràn số. Hệ thống tiền tệ thật có thể có yêu cầu riêng về thuế, làm tròn và giới hạn miền giá trị.
+In the example, fees use `long` in whole VND units with `Math.multiplyExact` and `Math.addExact` to catch overflow. Real monetary systems may have specific requirements for taxes, rounding, and domain bounds.
 
-## 7. Kiểm thử bằng fake: chứng minh giá trị của từng kỹ thuật
+## 7. Testing with Fakes: Proving Each Technique's Value
 
-Lưu `TechniqueChoiceCheck.java` cạnh chương trình trên:
+Save `TechniqueChoiceCheck.java` next to the program above:
 
 ```java
 import java.util.Map;
@@ -388,7 +388,7 @@ public final class TechniqueChoiceCheck {
         var shipment =
             new TechniqueChoiceDemo.Shipment("TEST-1", 2);
 
-        // 1. Service đơn giản vẫn dễ kiểm thử với fake.
+        // 1. Simple service is already easy to test with a fake.
         AtomicInteger directCalls = new AtomicInteger();
 
         TechniqueChoiceDemo.FeePolicy fake = request -> {
@@ -409,7 +409,7 @@ public final class TechniqueChoiceCheck {
                 "Fixed service ignored injected policy");
         }
 
-        // 2. Chọn hai implementation theo từng lời gọi.
+        // 2. Select between two implementations per call.
         AtomicInteger standardCalls = new AtomicInteger();
         AtomicInteger expressCalls = new AtomicInteger();
 
@@ -443,7 +443,7 @@ public final class TechniqueChoiceCheck {
                 "Per-request selection was incorrect");
         }
 
-        // 3. Decorator ủy quyền và thêm hành vi đo.
+        // 3. Decorator delegates and adds measurement behavior.
         var counted =
             new TechniqueChoiceDemo.CountingFeePolicy(fake);
 
@@ -455,7 +455,7 @@ public final class TechniqueChoiceCheck {
                 "Decorator did not delegate and count");
         }
 
-        // 4. Cấu hình thiếu nhánh cần bị từ chối sớm.
+        // 4. Configuration missing a branch must be rejected early.
         boolean rejected = false;
         try {
             new TechniqueChoiceDemo.MapBasedSelector(
@@ -477,27 +477,27 @@ public final class TechniqueChoiceCheck {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac TechniqueChoiceDemo.java TechniqueChoiceCheck.java
 java TechniqueChoiceCheck
 ```
 
-Kết quả dự kiến: `PASS`.
+Expected output: `PASS`.
 
-Bài kiểm tra cho thấy:
+The checks demonstrate:
 
-- Constructor injection đã đủ để kiểm thử service ban đầu.
-- Selector thực sự thay đổi thuật toán theo dữ liệu của lời gọi.
-- Decorator bổ sung hành vi mà không thay đổi giá trị gốc.
-- Mapping thiếu được phát hiện khi lắp graph, trước khi request chạy.
+- Constructor injection was already enough to test the initial service.
+- The selector genuinely switches algorithms based on per-call data.
+- The decorator adds behavior without changing the underlying value.
+- Missing mappings are caught during graph assembly, before any request runs.
 
-Trong ứng dụng dùng hạ tầng thực, test này không thay thế integration test cho HTTP/database; nó chỉ chứng minh các quyết định về composition và điều phối.
+In applications using real infrastructure, these tests do not replace HTTP/database integration tests; they prove composition and orchestration decisions.
 
-## 8. Factory/provider chỉ nên xuất hiện khi cần kiểm soát thời điểm tạo
+## 8. Factory/Provider Should Appear Only When Creation Timing Needs Control
 
-Trong ví dụ báo giá, policy không sở hữu tài nguyên ngoài nên không cần tạo mới mỗi lần gọi. Nhưng nếu yêu cầu mới là: “Mỗi lần giữ chỗ trong kho phải mở một session riêng, và đóng session sau khi xử lý”, thì **lifetime mới là vấn đề**.
+In the quoting example, policies own no external resources, so they do not need fresh instances per call. However, if a new requirement says: “Each inventory reservation must open its own session and close it after processing,” then **lifetime is the issue**.
 
 ```text
 Composition root
@@ -514,7 +514,7 @@ StockReservationService
            └── session.close()
 ```
 
-Ví dụ thiết kế:
+Design example:
 
 ```java
 interface ReservationSession extends AutoCloseable {
@@ -545,15 +545,15 @@ final class StockReservationService {
 }
 ```
 
-*Đây là một đoạn kiến trúc riêng, giả định `import java.util.Objects;` và các implementation đã được cung cấp. Với transaction thật, cần quy định commit/rollback và cách xử lý ngoại lệ; không suy ra transaction thành công chỉ từ `close()`.*
+*This is a standalone architectural snippet assuming `import java.util.Objects;` and provided implementations. With real transactions, specify commit/rollback and exception handling; never infer transaction success merely from `close()`.*
 
-`ReservationSessionFactory` giải quyết **việc mở tài nguyên mỗi thao tác**, không giải quyết chọn thuật toán phí giao hàng. Session là tài nguyên ngắn hạn, còn connection pool nền có thể được composition root sở hữu và dùng chung.
+`ReservationSessionFactory` solves **opening a resource per operation**, not selecting a shipping-fee algorithm. Sessions are short-lived resources, while an underlying connection pool may be owned and shared by the composition root.
 
-Ngược lại, nếu use case cần tạo `new QuoteResult(...)` hoặc `new ShippingRequest(...)` là dữ liệu per-call, việc tạo dữ liệu đó không trái với DI. **Không cần một factory cho mọi lệnh `new`**.
+Conversely, if a use case creates `new QuoteResult(...)` or `new ShippingRequest(...)` as per-call data, constructing those data objects does not violate DI. **You do not need a factory for every `new`.**
 
-## 9. Adapter chỉ cần khi API hoặc ngữ nghĩa giữa hai phía khác nhau
+## 9. Adapter Is Needed Only When APIs or Semantics Differ Between Sides
 
-Giả sử hợp đồng nội bộ của ứng dụng là:
+Suppose the application's internal contract is:
 
 ```java
 interface FeePolicy {
@@ -561,13 +561,13 @@ interface FeePolicy {
 }
 ```
 
-Nhưng một SDK bên ngoài có API:
+Yet an external SDK exposes:
 
 ```java
 long priceFor(String destinationCode, int weightGrams);
 ```
 
-Nếu business service phải biết các kiểu lỗi, mã vùng và đơn vị gram của SDK, mức độ phụ thuộc vào đối tác đã tăng. Một **Adapter** có thể chuyển đổi API:
+If the business service must know the SDK's error types, zone codes, and gram units, coupling to the partner increases. An **Adapter** can convert the API:
 
 ```java
 final class PartnerFeeAdapter implements FeePolicy {
@@ -587,15 +587,15 @@ final class PartnerFeeAdapter implements FeePolicy {
 }
 ```
 
-*Đây là pseudocode về ranh giới tích hợp: `PartnerShippingSdk` và `lookupDestination(...)` chưa được định nghĩa. Hệ thống thực tế phải cung cấp mã vùng đích đúng, không suy ra từ order ID nếu miền nghiệp vụ không cho phép.*
+*This is integration-boundary pseudocode: `PartnerShippingSdk` and `lookupDestination(...)` are undefined. Real systems must supply the proper destination code rather than deriving it from an order ID unless the domain permits.*
 
-Adapter đáng có nếu nó **ngăn chi tiết SDK lan vào use case**. Nhưng việc chỉ có một interface chưa tự chứng minh cần thêm Adapter. Một implementation `FeePolicy` bình thường có thể đã là ranh giới đủ tốt.
+An adapter is worthwhile when it **keeps SDK details out of the use case**. Yet simply having an interface does not by itself prove an Adapter is needed. A plain `FeePolicy` implementation may already be an adequate boundary.
 
-Khi adapter truy cập network, cần xác định timeout, retry được phép, lỗi dữ liệu, client dùng chung và quyền đóng tài nguyên. Những quyết định đó không phải hệ quả tự động của tên “Adapter”.
+When an adapter accesses the network, specify timeouts, permitted retries, data errors, shared clients, and resource closing ownership. Those decisions are not automatic consequences of naming something “Adapter.”
 
-## 10. Decorator: chỉ bọc hành vi có hợp đồng rõ
+## 10. Decorator: Wrap Only Behaviors with Explicit Contracts
 
-Decorator phù hợp khi cần thêm hành vi như metrics hoặc tracing, mà không sửa logic bên trong mỗi implementation.
+Decorator fits when adding behaviors like metrics or tracing without modifying logic inside each implementation.
 
 ```text
 QuoteService
@@ -607,79 +607,79 @@ CountingFeePolicy
 ExpressFeePolicy
 ```
 
-Tuy nhiên, không phải mọi hành vi đều nên bọc:
+However, not every behavior belongs in a wrapper:
 
-| Yêu cầu | Vị trí nên xem xét |
+| Requirement | Where to consider placing it |
 |---|---|
-| Quy tắc giảm giá là một phần nghiệp vụ | Một `FeePolicy` cụ thể hoặc use case |
-| Cần đo lượt gọi tới policy | Decorator hoặc instrumentation |
-| Chuyển SDK bên ngoài sang API nội bộ | Adapter |
-| Chọn STANDARD/EXPRESS theo request | Selector |
-| Mở resource ngắn hạn mỗi lần | Factory và scope |
-| Phân quyền truy cập đơn | Boundary nghiệp vụ hoặc cơ chế security đã định nghĩa |
-| Timeout HTTP | Client/transport adapter |
-| Transaction nhất quán | Transaction boundary |
+| Discount rules as part of domain logic | A concrete `FeePolicy` or use case |
+| Counting calls to a policy | Decorator or instrumentation |
+| Translating an external SDK to internal API | Adapter |
+| Choosing STANDARD/EXPRESS per request | Selector |
+| Opening a short-lived resource each time | Factory and scope |
+| Authorizing access to an order | Business boundary or defined security mechanism |
+| HTTP timeouts | Client/transport adapter |
+| Consistent transactions | Transaction boundary |
 
-**Thứ tự bọc có thể thay đổi ý nghĩa.** Ví dụ:
+**Wrapping order can change meaning.** For example:
 
 ```text
 Measured(Retrying(RemoteGateway))
 ```
 
-Có thể đo một lần gọi logic bao gồm nhiều lần thử. Trong khi đó:
+measures one logical call including multiple attempts. Meanwhile:
 
 ```text
 Retrying(Measured(RemoteGateway))
 ```
 
-có thể đo từng lần gọi tới remote. Hai graph dùng cùng decorator nhưng số metrics khác nhau. Retry với thao tác có side effect còn cần chính sách idempotency, giới hạn số lần và timeout tổng; không được tự bọc chỉ để “có khả năng chịu lỗi”.
+measures each individual remote call. Both graphs use the same decorators yet report different metrics. Retrying operations with side effects also needs idempotency policies, attempt limits, and total timeouts; never wrap merely for “fault tolerance.”
 
-Nếu logging/metrics có thể lỗi, cần quyết định liệu lỗi đo đạc có làm thất bại nghiệp vụ hay không. Với telemetry tùy chọn, chính sách thường khác với một bước audit bắt buộc về mặt pháp lý hoặc nghiệp vụ.
+If logging/metrics can fail, decide whether measurement failures fail the business action. For optional telemetry, policy usually differs from a legally or business-mandated audit step.
 
-## 11. Scope và lifecycle phải được lựa chọn theo đối tượng
+## 11. Scope and Lifecycle Must Be Chosen Per Object
 
-Khi có factory, adapter hoặc client ngoài, cần cân nhắc **scope**:
+Once factories, adapters, or external clients enter the picture, consider **scope**:
 
 ```text
 ApplicationRoot
-   ├── FeePolicy bất biến          (dùng chung)
-   ├── ClientPool thread-safe      (dùng chung theo hợp đồng)
+   ├── Immutable FeePolicy         (shared)
+   ├── Thread-safe ClientPool      (shared per contract)
    │
    └── RequestScope
-         ├── RequestContext        (theo request)
-         └── UnitOfWork            (theo transaction)
-                └── mượn client từ pool
+         ├── RequestContext        (per request)
+         └── UnitOfWork            (per transaction)
+                └── borrows client from pool
 ```
 
-Một policy bất biến không cần được tạo lại theo request. Một transaction session ngắn hạn không nên bị inject trực tiếp vào singleton rồi giữ lâu. Một client dùng chung không nên bị đóng bởi một request chỉ vì request ấy nhận tham chiếu đến client.
+An immutable policy does not need per-request recreation. A short-lived transaction session should not be injected directly into a singleton and held long-term. A shared client should not be closed by one request merely because that request received a reference to it.
 
-Những câu hỏi phải trả lời:
+Questions that must be answered:
 
-- Ai **tạo** resource và ai **đóng** nó?
-- Consumer còn dùng resource sau khi scope kết thúc không?
-- Resource có thread-safe để chia sẻ không?
-- Khi shutdown, có cần ngừng nhận request và drain công việc trước khi đóng pool không?
-- Nếu startup thất bại giữa chừng, ai dọn tài nguyên đã mở?
+- Who **creates** the resource and who **closes** it?
+- Can consumers still use the resource after its scope ends?
+- Is the resource thread-safe to share?
+- On shutdown, do we stop accepting requests and drain active work before closing pools?
+- If startup fails midway, who cleans up already-opened resources?
 
-Với object graph đơn giản, composition root có thể tự quản lý bằng Java `AutoCloseable` và `try-with-resources`. DI container có thể hỗ trợ scope, nhưng **không tự chữa sai thiết kế khi singleton giữ dependency request-scoped**.
+For simple object graphs, the composition root can manage lifecycles directly with Java `AutoCloseable` and `try-with-resources`. A DI container can assist with scopes, yet **never fixes a broken design where a singleton holds a request-scoped dependency**.
 
-## 12. Khi nhiều kỹ thuật kết hợp là lựa chọn đúng
+## 12. When Combining Multiple Techniques Is the Right Choice
 
-Giả sử hệ thống trưởng thành có tất cả yêu cầu thật sau:
+Suppose a mature system has all of these confirmed requirements:
 
-- Khách chọn STANDARD hoặc EXPRESS theo request.
-- Một mode dùng SDK đối tác với API khác.
-- Mỗi giao dịch ghi đơn cần session riêng.
-- Lời gọi tới đối tác cần metrics.
-- Client SDK được dùng chung và đóng đúng lúc shutdown.
+- Customers select STANDARD or EXPRESS per request.
+- One mode uses a partner SDK with a different API.
+- Each order write transaction requires its own session.
+- Partner calls require metrics.
+- The SDK client is shared and closed cleanly on shutdown.
 
-Graph tương ứng có thể là:
+The resulting graph might be:
 
 ```text
 Composition Root
    │
    ├── StandardFeePolicy
-   ├── PartnerShippingClient             (dùng chung)
+   ├── PartnerShippingClient             (shared)
    │        │
    │        ▼
    │   PartnerFeeAdapter
@@ -692,153 +692,153 @@ Composition Root
    │       └── EXPRESS  → MeasuredFeePolicy
    │
    ├── UnitOfWorkFactory
-   │       └── tạo UnitOfWork theo transaction
+   │       └── creates UnitOfWork per transaction
    │
    └── CheckoutService
            ├── FeePolicySelector
            └── UnitOfWorkFactory
 ```
 
-Khi ấy mỗi kỹ thuật có lý do:
+Here each technique has a clear justification:
 
-1. **DI** đưa selector và factory vào `CheckoutService` qua constructor.
-2. **Strategy/selector** chọn thuật toán theo mode được caller yêu cầu.
-3. **Adapter** bảo vệ nghiệp vụ khỏi API của đối tác.
-4. **Decorator** đo riêng hành vi tích hợp.
-5. **Factory** cấp session theo transaction.
-6. **Composition root/lifecycle** sở hữu client dài hạn và đóng nó sau khi các consumer ngừng sử dụng.
+1. **DI** supplies the selector and factory to `CheckoutService` via constructor.
+2. **Strategy/selector** chooses the algorithm matching the caller's requested mode.
+3. **Adapter** shields business logic from the partner's API.
+4. **Decorator** measures integration calls specifically.
+5. **Factory** issues per-transaction sessions.
+6. **Composition root/lifecycle** owns the long-lived client and closes it after consumers stop using it.
 
-Graph này phức tạp hơn `FixedQuoteService`, nhưng **độ phức tạp đến từ các yêu cầu độc lập đã được xác nhận**. Không có lý do dùng cả graph cho một ứng dụng chỉ tính phí bằng một công thức.
+This graph is more complex than `FixedQuoteService`, yet **the complexity comes from confirmed, independent requirements**. There is no reason to use the whole graph for an application computing fees with one formula.
 
-Khi review, hãy hỏi: “Lớp X được thêm do yêu cầu Y thay đổi ở thời điểm Z; nó ngăn thay đổi lan tới các phần nào?” Nếu không trả lời rõ, abstraction mới có thể chưa cần thiết.
+During review, ask: “Class X was added because requirement Y varies at time Z; which parts does it prevent changes from spreading to?” If you cannot answer clearly, the new abstraction may not be needed yet.
 
-## 13. Quy trình ra quyết định trước khi thêm một mẫu
+## 13. Decision Workflow Before Adding a Pattern
 
-### Bước 1 — Viết yêu cầu có thể kiểm chứng
+### Step 1 — Write a Testable Requirement
 
-Ví dụ: “Cùng một service phải báo giá STANDARD và EXPRESS theo từng request, không làm mode của request này ảnh hưởng request khác.”
+Example: “The same service must quote STANDARD and EXPRESS per request without one request's mode affecting another.”
 
-Đó là yêu cầu. “Phải dùng Strategy + Factory + Container” chỉ là đề xuất giải pháp.
+That is a requirement. “Must use Strategy + Factory + Container” is merely a proposed solution.
 
-### Bước 2 — Xác định điểm biến động
+### Step 2 — Identify the Point of Variation
 
-- **Implementation** thay đổi hay chỉ **dữ liệu đầu vào** thay đổi?
-- Lựa chọn xảy ra khi **startup**, **request**, hay **transaction**?
-- Cần **chọn từ instance có sẵn** hay **tạo resource mới**?
-- Thay đổi là thuật toán, giao diện SDK hay vấn đề ownership?
-- Có yêu cầu thread safety, retry, audit hoặc shutdown nào cụ thể?
+- Does the **implementation** vary or only **input data**?
+- Does selection happen at **startup**, **request**, or **transaction** time?
+- Do we need to **select among existing instances** or **create fresh resources**?
+- Is the variation an algorithm, an SDK interface, or an ownership concern?
+- Are there specific thread-safety, retry, audit, or shutdown requirements?
 
-Nếu chỉ là dữ liệu theo lời gọi, có thể cần thêm tham số method chứ không cần Strategy hay Factory.
+If only per-call data varies, adding a method parameter may suffice instead of Strategy or Factory.
 
-### Bước 3 — Tạo mốc thiết kế đơn giản
+### Step 3 — Establish a Simple Baseline Design
 
 ```java
 FeePolicy policy = new StandardFeePolicy();
 FixedQuoteService service = new FixedQuoteService(policy);
 ```
 
-Kiểm thử được đường này trước. Không cần đợi tới khi có DI container để sử dụng constructor injection.
+Test this path first. You do not need to wait for a DI container to use constructor injection.
 
-### Bước 4 — Chỉ mở rộng phần chưa đáp ứng yêu cầu
+### Step 4 — Expand Only the Unmet Part of the Requirement
 
-Khi có lựa chọn theo request, thêm selector. Khi có session ngắn hạn, thêm factory. Khi dùng SDK khác contract, thêm adapter. Khi đo đạc thật sự cần tách khỏi nghiệp vụ, thêm decorator.
+When per-request selection appears, add a selector. When short-lived sessions appear, add a factory. When using an SDK with a different contract, add an adapter. When measurement truly needs separation from business code, add a decorator.
 
-Không thêm đồng thời mọi tầng “phòng khi tương lai cần”, trừ khi hợp đồng sản phẩm hoặc nền tảng hiện tại đã đòi hỏi chúng.
+Do not add every layer simultaneously “just in case the future needs them,” unless current product or platform contracts already demand them.
 
-### Bước 5 — Kiểm tra những ràng buộc ngoài sơ đồ class
+### Step 5 — Check Constraints Outside the Class Diagram
 
-Một sơ đồ design pattern không tự chứng minh:
+A design-pattern diagram does not prove on its own:
 
-- Request state có bị giữ trong singleton không?
-- Shared client có an toàn khi dùng từ nhiều thread không?
-- Ai đóng session và pool?
-- Khi constructor hoặc startup lỗi, resource đã mở có được cleanup không?
-- Retry sau timeout có thể lặp side effect không?
-- Khi thêm mode mới, cấu hình thiếu có được phát hiện sớm không?
+- Is request state held in a singleton?
+- Is a shared client safe across concurrent threads?
+- Who closes sessions and pools?
+- If a constructor or startup fails, are opened resources cleaned up?
+- Can retries after timeouts repeat side effects?
+- When adding a new mode, is missing configuration caught early?
 
-Những ràng buộc này thường quan trọng hơn việc đặt đúng tên mẫu.
+These constraints often matter more than naming patterns correctly.
 
-### Bước 6 — Đo chi phí thay đổi
+### Step 6 — Measure the Cost of Change
 
-Nếu muốn thêm mode mới, cần sửa bao nhiêu lớp? Khi test lỗi hạ tầng, có thể inject fake không? Khi debug, phải lần qua mấy tầng chuyển tiếp? Khi thêm một abstraction, chi phí registration và test tăng bao nhiêu?
+To add a new mode, how many classes must change? When testing infrastructure errors, can fakes be injected? When debugging, how many forwarding layers must you step through? When adding an abstraction, how much do registration and test costs grow?
 
-**Một abstraction có giá trị khi nó giảm thay đổi lan truyền, giảm lặp lại hoặc bảo vệ bất biến**, không chỉ vì nó giống sơ đồ trong sách.
+**An abstraction has value when it limits change propagation, eliminates duplication, or protects invariants**, not merely because it resembles a textbook diagram.
 
-## 14. Khi nào cân nhắc DI container?
+## 14. When to Consider a DI Container?
 
-Một DI container có thể giúp khi:
+A DI container can help when:
 
-- Object graph lớn và nhiều module có registration riêng.
-- Có nhiều implementation cần qualifier, cấu hình và validation.
-- Scope/lifecycle phức tạp hoặc framework đã tích hợp container.
-- Việc viết wiring lặp lại trở thành nguồn lỗi.
-- Cần tự động hóa việc xây graph nhưng vẫn muốn giữ constructor injection.
+- The object graph is large and many modules maintain separate registrations.
+- Multiple implementations require qualifiers, configuration, and validation.
+- Scopes/lifecycles are complex or the framework already integrates a container.
+- Writing repetitive manual wiring becomes error-prone.
+- You want to automate graph construction while preserving constructor injection.
 
-Container không bắt buộc vì số lượng class vượt một ngưỡng cố định. Hãy kiểm tra:
+A container is not mandatory simply because class counts pass a threshold. Check:
 
-| Câu hỏi | Lý do |
+| Question | Reason |
 |---|---|
-| Service vẫn khai báo collaborator qua constructor không? | Tránh chuyển thành Service Locator |
-| Có nhiều implementation thì binding nào được chọn? | Tránh mơ hồ hoặc default sai |
-| Scope của các dependency có tương thích không? | Tránh giữ tài nguyên request quá lâu |
-| Ai sở hữu bean có `close()`? | Tránh leak và double-close |
-| Khi startup lỗi, graph đã tạo được cleanup thế nào? | Đảm bảo vòng đời đáng tin cậy |
-| Unit test use case còn chạy với fake Java thuần không? | Giữ phần nghiệp vụ độc lập framework |
+| Do services still declare collaborators via constructors? | Avoid drifting into Service Locator |
+| With multiple implementations, which binding wins? | Prevent ambiguity or wrong defaults |
+| Are dependency scopes compatible? | Prevent retaining per-request resources too long |
+| Who owns beans with `close()`? | Avoid leaks and double closes |
+| If startup fails, how is the partially built graph cleaned up? | Ensure reliable lifecycle handling |
+| Do use-case unit tests still run with plain-Java fakes? | Keep business logic framework-independent |
 
-Container giúp tự động hóa **composition**, không tự quyết định có nên dùng Strategy, Adapter hoặc Decorator hay không. Một ứng dụng dùng container vẫn có thể hoàn toàn không cần các mẫu đó.
+A container automates **composition**; it does not decide whether you need Strategy, Adapter, or Decorator. An application using a container may need none of those patterns at all.
 
-## 15. Dấu hiệu kết hợp kỹ thuật một cách máy móc
+## 15. Signs of Mechanically Combining Techniques
 
-| Dấu hiệu | Cần hỏi lại | Khi nào có thể chấp nhận |
+| Sign | Question to ask again | When it can be acceptable |
 |---|---|---|
-| Một policy nhưng có nhiều tầng selector/factory | Có biến động thực tế không? | Framework/plugin contract bắt buộc |
-| Một façade chỉ chuyển tiếp mọi method | Nó bảo vệ boundary gì? | Boundary công khai ổn định, phục vụ API khác nhau |
-| Business service inject `GlobalRegistry` | Có thể inject collaborator trực tiếp không? | Plugin host thực sự cần discovery động, nhưng nên giới hạn ở host |
-| Mọi dependency đều được bọc retry/cache | Có SLO và quy tắc lỗi riêng không? | Chính sách được đo, kiểm soát và có test |
-| DTO từng request được đưa vào container | Có thể truyền qua method không? | Request context có trách nhiệm rõ do framework quản lý |
-| Mọi object đều đi qua factory | Có quy tắc tạo/ownership đáng kể không? | Tạo resource phức tạp với invariant quan trọng |
-| Container được dùng chỉ để bỏ bốn lệnh `new` | Wiring thủ công đang gây vấn đề gì? | Dự án đã dùng một framework bắt buộc container |
-| Không dùng interface nào để “ít code” | Business có đang tạo thẳng chi tiết hạ tầng không? | Concrete dependency thật sự ổn định và phù hợp |
+| One policy wrapped in multiple selector/factory layers | Is there real variation? | Mandated by a framework/plugin contract |
+| A façade forwarding every method verbatim | What boundary does it protect? | Stable public boundary serving distinct APIs |
+| Business service injects `GlobalRegistry` | Can collaborators be injected directly? | Plugin host genuinely needs dynamic discovery, bounded to host |
+| Every dependency wrapped with retry/cache | Do they have distinct SLOs and error rules? | Policies are measured, controlled, and tested |
+| Per-request DTOs placed inside the container | Can they be passed as method parameters? | Framework-managed request context with clear responsibility |
+| Every object goes through a factory | Are there meaningful creation/ownership rules? | Complex resource creation with key invariants |
+| Container introduced only to eliminate four `new` calls | What problem was manual wiring causing? | Project already uses a framework requiring the container |
+| Zero interfaces anywhere “for less code” | Is business logic instantiating infrastructure directly? | Concrete dependency is genuinely stable and appropriate |
 
-**Đơn giản không có nghĩa tối thiểu số class bằng mọi giá.** Một class vừa xử lý nghiệp vụ vừa mở network, chọn implementation và đóng pool có thể ít file nhưng rất khó thay đổi. Mục tiêu là **ít phức tạp hơn mà vẫn tách đúng trách nhiệm**, không phải loại bỏ mọi abstraction.
+**Simplicity does not mean minimizing class count at all costs.** One class that handles business rules, opens network connections, picks implementations, and closes pools may be a single file yet very hard to change. The goal is **less unnecessary complexity while still separating responsibilities cleanly**, not eliminating every abstraction.
 
-## 16. Bài tập thực hành
+## 16. Hands-On Exercises
 
-**Bài tập 1 — Bắt đầu đơn giản.** Một chương trình CLI chỉ tính phí STANDARD. Viết `FixedQuoteService` nhận `FeePolicy` qua constructor, tạo `StandardFeePolicy` tại `main` và kiểm thử bằng fake trả 999 VND. Giải thích vì sao selector hoặc DI container chưa cần thiết.
+**Exercise 1 — Start simple.** A CLI program only calculates STANDARD fees. Write `FixedQuoteService` accepting `FeePolicy` via constructor, instantiate `StandardFeePolicy` in `main`, and test with a fake returning 999 VND. Explain why neither a selector nor a DI container is needed yet.
 
-**Bài tập 2 — Chọn theo request.** Sửa use case để xử lý luân phiên EXPRESS, STANDARD, EXPRESS. Không được có `setPolicy(...)` trên singleton. Dùng `FeePolicySelector`, assert ba kết quả và chứng minh lựa chọn không phụ thuộc thứ tự gọi.
+**Exercise 2 — Per-request selection.** Update the use case to handle alternating EXPRESS, STANDARD, EXPRESS calls. No `setPolicy(...)` allowed on a singleton. Use `FeePolicySelector`, assert all three results, and prove selection does not depend on call order.
 
-**Bài tập 3 — Chỉ bọc nhánh cần đo.** Dùng `CountingFeePolicy` cho EXPRESS, không bọc STANDARD. Kiểm tra giá gốc không đổi và counter chỉ tăng ở nhánh EXPRESS. Nếu yêu cầu chuyển sang đo *số lần tính thành công*, cần đổi dòng tăng counter ở đâu?
+**Exercise 3 — Wrap only the branch that needs measurement.** Use `CountingFeePolicy` for EXPRESS, leaving STANDARD unwrapped. Verify base prices stay unchanged and the counter increments only for EXPRESS. If requirements change to count *successful calculations*, which line must move?
 
-**Bài tập 4 — Factory hay dữ liệu của lời gọi?** So sánh `Shipment` (DTO chứa mã đơn và cân nặng) với `PaymentSession` (giữ connection cần đóng sau mỗi transaction). Đối tượng nào cần factory? Đối tượng nào nên tạo/truyền trực tiếp? Giải thích theo ownership thay vì theo tên lớp.
+**Exercise 4 — Factory or per-call data?** Compare `Shipment` (DTO containing order ID and weight) with `PaymentSession` (holding a connection that must close after each transaction). Which needs a factory? Which should be created/passed directly? Explain in terms of ownership rather than class names.
 
-**Bài tập 5 — Chỉ ra overengineering.** Một graph `Service → Registry → Factory → Provider → Policy` được dùng chỉ cho một policy cố định. Đề xuất phiên bản dùng constructor injection và composition root; liệt kê hành vi nào phải được kiểm thử trước và sau refactor để đảm bảo không đổi nghiệp vụ.
+**Exercise 5 — Spot overengineering.** A `Service → Registry → Factory → Provider → Policy` graph is used for a single fixed policy. Propose a constructor-injection + composition-root version; list which behaviors must be tested before and after refactoring to ensure business logic stays intact.
 
-**Bài tập 6 — Khi nhiều mẫu thật sự cần.** Hệ thống có STANDARD/EXPRESS, SDK ngoài, timeout, metrics và transaction ngắn hạn. Vẽ graph chỉ gồm những thành phần giải quyết các vấn đề đó. Xác định ai chọn implementation, ai tạo transaction, ai sở hữu HTTP client và thứ tự đóng.
+**Exercise 6 — When multiple patterns are genuinely needed.** A system has STANDARD/EXPRESS, an external SDK, timeouts, metrics, and short-lived transactions. Draw a graph containing only the components solving those exact problems. Identify who selects implementations, who creates transactions, who owns the HTTP client, and the closing order.
 
-**Bài tập 7 — Đánh giá hai phương án đối cực.** Phương án A dùng 15 lớp factory/registry cho phép tính 20 dòng; phương án B đặt toàn bộ tính phí, network và resource cleanup vào một service tự `new` tất cả. Đề xuất phương án thứ ba đủ tách ranh giới nhưng không tạo tầng chuyển tiếp vô nghĩa.
+**Exercise 7 — Evaluate two extremes.** Option A uses 15 factory/registry classes for a 20-line formula; Option B puts fee calculation, networking, and resource cleanup inside one service that `new`s everything. Propose a third option that cleanly separates boundaries without creating pointless pass-through layers.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Có một implementation cố định thì selector có là điều kiện bắt buộc của DI không?
-2. Strategy và Factory khác nhau về vấn đề chúng giải quyết ở đâu?
-3. Khi một singleton phục vụ nhiều request, vì sao không nên đổi field `currentPolicy` ở mỗi request?
-4. Tạo DTO bằng `new` có vi phạm DI không?
-5. Một decorator đếm số lần gọi có tự tương đương decorator đếm số lần thành công không?
-6. Một session có tuổi thọ transaction có nên được inject trực tiếp vào singleton không?
-7. Tại sao có interface chưa đủ để kết luận cần Adapter?
-8. Có thể dùng DI container mà không có Decorator hoặc Selector không?
-9. Khi nào một graph dùng năm kỹ thuật có thể hợp lý?
-10. Dựa vào tiêu chí nào để quyết định giữ hay bỏ abstraction?
+1. If there is one fixed implementation, is a selector mandatory for DI?
+2. How do Strategy and Factory differ in the problems they solve?
+3. When a singleton serves many requests, why shouldn't you mutate a `currentPolicy` field on each request?
+4. Does creating a DTO with `new` violate DI?
+5. Is a decorator counting invocations automatically equivalent to a decorator counting successes?
+6. Should a transaction-scoped session be injected directly into a singleton?
+7. Why is having an interface not enough to conclude you need an Adapter?
+8. Can you use a DI container without Decorators or Selectors?
+9. When can a graph using five combined techniques be justified?
+10. What criteria help decide whether to keep or remove an abstraction?
 
-**Gợi ý:** (1) Không; (2) Strategy đại diện thuật toán thay thế được, Factory quản lý cấp instance; (3) các request có thể ghi đè lựa chọn; (4) không, DTO là dữ liệu per-call; (5) không, vị trí đo khác nhau; (6) thường không, cần scope/factory phù hợp; (7) Adapter chỉ có ý nghĩa khi có sự khác biệt API/semantics cần chuyển đổi; (8) có; (9) khi từng kỹ thuật giải quyết yêu cầu độc lập; (10) trách nhiệm, chi phí thay đổi, testability, lifetime và ownership.
+**Hints:** (1) No; (2) Strategy represents interchangeable algorithms, Factory manages issuing instances; (3) concurrent requests can overwrite each other's choice; (4) no, DTOs are per-call data; (5) no, measurement timing differs; (6) usually no, use proper scope/factory; (7) Adapter matters when API/semantic translation is needed; (8) yes; (9) when each technique addresses an independent requirement; (10) responsibilities, cost of change, testability, lifetime, and ownership.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Đi từ vấn đề, không đi từ danh sách mẫu.** Xác định điều gì thay đổi, thời điểm lựa chọn và quyền sở hữu tài nguyên.
-- **Constructor injection và composition root** thường là điểm khởi đầu đủ rõ để lắp object graph bằng Java thuần.
-- **Strategy/selector** phù hợp cho nhiều thuật toán có tiêu chí lựa chọn; **factory/provider** phù hợp khi cần kiểm soát thời điểm tạo và vòng đời instance.
-- **Adapter** bảo vệ hợp đồng ứng dụng khỏi API ngoài; **Decorator** thêm hành vi bọc với ngữ nghĩa rõ. Chỉ thêm khi yêu cầu có thật.
-- **Scope và lifecycle** phải dựa vào trạng thái, thread-safety và ownership, không dựa vào số lượng pattern được sử dụng.
-- **DI container tự động hóa việc lắp ghép**, không phải thước đo chất lượng kiến trúc. Unit test bằng fake nên vẫn đơn giản.
-- **Thiết kế tốt đủ phức tạp để đúng, nhưng không phức tạp hơn mức cần thiết.**
+- **Start from the problem, not a pattern checklist.** Identify what varies, when selection occurs, and who owns resources.
+- **Constructor injection and a composition root** are usually a clear enough starting point for wiring an object graph in plain Java.
+- **Strategy/selector** fits multiple algorithms with selection criteria; **factory/provider** fits controlling creation timing and instance lifecycles.
+- **Adapter** shields application contracts from external APIs; **Decorator** adds wrapping behavior with clear semantics. Add them only for real requirements.
+- **Scope and lifecycle** must be driven by state, thread safety, and ownership—not by how many patterns are used.
+- **A DI container automates wiring**, not architectural quality. Fake-based unit tests should remain simple.
+- **Good design is complex enough to be right, and no more complex than necessary.**

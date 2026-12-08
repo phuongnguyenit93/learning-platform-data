@@ -1,28 +1,28 @@
-# Workflow step ordering: bảo vệ thứ tự các bước nghiệp vụ
+# Workflow step ordering: protecting the order of business steps
 
-Trong chương **Workflow Security**, bảo vệ thứ tự các bước có nghĩa là máy chủ chỉ cho thực hiện một hành động khi những điều kiện tiên quyết của hành động đó đã được hoàn tất hợp lệ. Việc người dùng đã đi qua các màn hình theo đúng thứ tự không chứng minh quy trình phía máy chủ đã được tuân thủ.
+In the **Workflow Security** chapter, protecting step ordering means the server only allows an action to be executed when the prerequisites for that action have been validly completed. The fact that a user has navigated through screens in the right order does not prove that the server-side workflow has been followed.
 
-Trong module bảo vệ logic nghiệp vụ, vấn đề này xuất hiện khi người dùng bỏ qua phê duyệt, thay giá sau khi kiểm tra, dùng kết quả của hồ sơ này cho hồ sơ khác hoặc gửi nhiều yêu cầu để thực hiện một bước nhiều lần. Một endpoint có xác thực vẫn có thể gây tổn thất nếu nó cho phép thực hiện đúng hành động nhưng sai thời điểm hoặc trên sai phiên bản dữ liệu.
+In the business logic protection module, this issue arises when a user skips approval, changes the price after validation, uses the result of one case for another case, or sends multiple requests to execute a step multiple times. An authenticated endpoint can still cause damage if it allows the right action to be performed at the wrong time or on the wrong version of data.
 
-Bài học sử dụng quy trình hoàn tiền để giải thích cách biểu diễn thứ tự bằng quan hệ phụ thuộc, bằng chứng đáng tin cậy và ranh giới transaction. Ví dụ chỉ mô tả thiết kế ứng dụng; các điều kiện hoàn tiền cụ thể phải do nghiệp vụ của hệ thống xác định.
+This lesson uses a refund workflow to explain how to represent ordering through dependency relationships, trustworthy evidence, and transaction boundaries. The example only describes application design; specific refund eligibility conditions must be defined by the system's business domain.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt thứ tự màn hình với thứ tự nghiệp vụ được máy chủ thực thi.
-- Xác định bước nào là tiền đề bắt buộc, bước nào có điều kiện và bước nào có thể thực hiện song song.
-- Gắn bằng chứng kiểm tra hoặc phê duyệt với đúng đối tượng, tổ chức và phiên bản nội dung.
-- Ngăn việc bỏ bước, đảo bước, tái sử dụng kết quả cũ và gọi lặp bước có tác dụng phụ.
-- Thiết kế xử lý khi nhiều yêu cầu chạy đồng thời hoặc sự kiện đến sai thứ tự.
+- Distinguish screen ordering from server-enforced business ordering.
+- Identify which steps are mandatory prerequisites, which are conditional, and which can be executed in parallel.
+- Bind verification or approval evidence to the exact object, organization, and content version.
+- Prevent step skipping, step reordering, reuse of stale results, and repeated calls to steps with side effects.
+- Design handling when multiple requests run concurrently or events arrive out of order.
 
-## 1. Endpoint hợp lệ chưa chắc được gọi vào lúc hợp lệ
+## 1. A valid endpoint is not necessarily called at a valid time
 
-Giả sử giao diện hoàn tiền có các màn hình:
+Suppose the refund UI has the following screens:
 
 ```text
-Chọn giao dịch → Kiểm tra điều kiện → Xin duyệt → Thực hiện hoàn tiền
+Select transaction → Check eligibility → Request approval → Execute refund
 ```
 
-Người dùng phát hiện endpoint cuối và gọi trực tiếp:
+A user discovers the final endpoint and calls it directly:
 
 ```http
 POST /refunds/rf-123/execute
@@ -36,117 +36,117 @@ Content-Type: application/json
 }
 ```
 
-Nếu máy chủ tin các cờ trong body, nó đang để client tự khai rằng các tiền đề đã hoàn tất. Kiểm tra người gọi đã đăng nhập hoặc có quyền xem giao dịch gốc không chứng minh người đó được duyệt hay được thực hiện hoàn tiền.
+If the server trusts the flags in the body, it is letting the client self-assert that prerequisites have been completed. Checking that the caller is logged in or has permission to view the original transaction does not prove that the caller is authorized to approve or execute a refund.
 
-Một biến thể khó thấy hơn là máy chủ thực sự từng kiểm tra điều kiện, nhưng sau đó client sửa mặt hàng, số lượng hoặc số tiền trước khi gọi bước thực hiện. “Đã kiểm tra” vẫn đúng về mặt lịch sử, nhưng kết quả kiểm tra không còn áp dụng cho nội dung hiện tại.
+A subtler variant is when the server actually did check eligibility earlier, but the client subsequently modifies the items, quantities, or amount before calling the execution step. "Checked" is still historically true, but the check result no longer applies to the current content.
 
-Mỗi hành động cần trả lời bốn câu hỏi:
+Each action must answer four questions:
 
-1. Các tiền đề bắt buộc cho hành động này là gì?
-2. Bằng chứng hoàn tất tiền đề đến từ nguồn nào?
-3. Bằng chứng có thuộc đúng lần chạy quy trình và đúng nội dung hiện tại không?
-4. Điều gì ngăn tiền đề mất hiệu lực hoặc bị sử dụng nhiều lần trong lúc thực hiện?
+1. What are the mandatory prerequisites for this action?
+2. Which source does the evidence of prerequisite completion come from?
+3. Does the evidence belong to the right workflow run and the current content?
+4. What prevents a prerequisite from becoming invalid or being used multiple times during execution?
 
-## 2. Thứ tự nghiệp vụ là quan hệ phụ thuộc
+## 2. Business ordering is a dependency relationship
 
-Không nên đồng nhất quy trình với một biến `currentStep = 3`. Một con số chỉ cho biết vị trí dự kiến; nó không cho biết bước trước đã được ai thực hiện, dữ liệu nào đã được kiểm tra và kết quả còn hiệu lực hay không.
+A workflow should not be equated with a single `currentStep = 3` variable. A number only indicates an expected position; it does not tell who performed the previous step, what data was checked, or whether the result is still valid.
 
-Gọi `A ≺ B` là quan hệ “A phải hoàn tất hợp lệ trước khi B được bắt đầu”. Ví dụ:
-
-```text
-Chốt phương án hoàn tiền ≺ Phê duyệt phương án
-Phê duyệt phương án ≺ Dành hạn mức và lên lịch hoàn tiền
-Xác nhận hoàn tiền từ nguồn đáng tin cậy ≺ Ghi nhận hoàn tất
-```
-
-Trong một quy trình có nhánh, không phải mọi bước đều có thứ tự tuyệt đối. Chẳng hạn kiểm tra hàng hoàn và kiểm tra dấu hiệu lạm dụng có thể chạy song song, nhưng cả hai đều phải đạt trước khi duyệt nếu chính sách yêu cầu.
-
-Một điều kiện thực thi có thể viết:
+Let `A ≺ B` denote the relationship "A must validly complete before B can begin." For example:
 
 ```text
-canExecute(step, workflow, actor, now) khi:
-  actor được phép thực hiện step trên workflow này
-  AND mọi tiền đề bắt buộc của nhánh hiện tại đều có bằng chứng hợp lệ
-  AND bằng chứng gắn với đúng nội dung và phiên bản chính sách
-  AND dữ liệu hiện tại vẫn thỏa business invariants
-  AND thao tác chưa được thực hiện theo cách loại trừ lần thực thi mới
+Finalize refund plan ≺ Approve plan
+Approve plan ≺ Reserve limit and schedule refund
+Confirm refund from trusted source ≺ Record completion
 ```
 
-Hệ thống nên lưu dữ liệu nghiệp vụ và bằng chứng đủ để đánh giá điều kiện này. Một trường trạng thái tổng hợp có thể hỗ trợ truy vấn và chặn nhanh, nhưng không thay thế toàn bộ điều kiện thực thi.
+In a branching workflow, not every step has a strict total order. For example, return inspection and abuse-signal checks can run in parallel, but both must pass before approval if policy requires it.
 
-## 3. Quy trình ví dụ: hoàn tiền có kiểm tra và phê duyệt
+An execution condition can be written as:
 
-Giả định ứng dụng có các quy tắc sau:
+```text
+canExecute(step, workflow, actor, now) when:
+  actor is authorized to execute step on this workflow
+  AND all mandatory prerequisites of the current branch have valid evidence
+  AND the evidence is bound to the exact content and policy version
+  AND current data still satisfies business invariants
+  AND the operation has not already been executed in a way that excludes a new execution
+```
 
-- Người yêu cầu chỉ tạo yêu cầu hoàn tiền cho giao dịch thuộc phạm vi được phép của mình.
-- Máy chủ tính số tiền đề xuất từ giao dịch gốc, mặt hàng, số lượng và chính sách; không nhận tổng tiền client khai báo làm căn cứ cuối cùng.
-- Một số trường hợp bắt buộc xác minh đã nhận hàng hoàn. Quyết định có cần bước này do chính sách phía máy chủ xác định.
-- Người duyệt phải có quyền với yêu cầu cụ thể, đủ hạn mức và khác người yêu cầu trong quy trình ví dụ.
-- Trước khi gửi lệnh ra ngoài, hệ thống dành một phần hạn mức còn được hoàn của giao dịch gốc.
-- Chỉ bằng chứng kết quả đáng tin cậy mới cho phép ghi nhận đã hoàn tiền thành công.
+The system should store business data and evidence sufficient to evaluate this condition. An aggregate status field can help with querying and quick rejection, but it does not replace the full execution condition.
 
-Các bước và bằng chứng chính:
+## 3. Example workflow: refund with verification and approval
 
-| Bước | Hành động | Đầu ra đáng tin cậy |
+Assume the application has the following rules:
+
+- The requester can only create a refund request for a transaction within their permitted scope.
+- The server calculates the proposed amount from the original transaction, items, quantities, and policy; it does not accept a client-declared total amount as the final basis.
+- Some cases require verifying that the returned goods have been received. The decision on whether this step is required is determined by server-side policy.
+- The approver must have permission for the specific request, sufficient approval limit, and must differ from the requester in the example workflow.
+- Before sending an external command, the system reserves part of the remaining refundable limit of the original transaction.
+- Only trustworthy outcome evidence allows recording the refund as successfully completed.
+
+Main steps and evidence:
+
+| Step | Action | Trustworthy output |
 | --- | --- | --- |
-| B1 | Tạo yêu cầu và liên kết giao dịch gốc | Yêu cầu có ID riêng, tổ chức, người yêu cầu và giao dịch gốc đã được xác minh |
-| B2 | Tính và chốt phương án hoàn tiền | Bản phương án bất biến gồm mặt hàng, số lượng, số tiền, loại tiền và phiên bản chính sách |
-| B3 | Xác minh điều kiện hàng hoàn nếu bắt buộc | Bằng chứng áp dụng cho đúng yêu cầu và phạm vi hàng cần hoàn |
-| B4 | Phê duyệt phương án | Quyết định duyệt gắn với đúng bản phương án, người duyệt và thời hạn áp dụng |
-| B5 | Kiểm tra cuối, dành hạn mức và lên lịch | Bản dành hạn mức cùng định danh thao tác gửi tiền được ghi bền vững |
-| B6 | Gửi lệnh và xác nhận kết quả bên ngoài | Kết quả đối chiếu được với đúng thao tác và giao dịch hoàn tiền |
-| B7 | Ghi nhận hoàn tất | Trạng thái và số liệu nội bộ phản ánh kết quả đã xác nhận |
+| B1 | Create request and link original transaction | Request with its own ID, organization, requester, and verified original transaction |
+| B2 | Calculate and finalize refund plan | Immutable plan record containing items, quantities, amount, currency, and policy version |
+| B3 | Verify return condition if mandatory | Evidence applicable to the right request and scope of items to refund |
+| B4 | Approve plan | Approval decision bound to the exact plan record, approver, and validity period |
+| B5 | Final checks, reserve limit, and schedule | Limit reservation record together with payout operation identifier durably recorded |
+| B6 | Send command and confirm external result | Result reconcilable with the exact operation and refund transaction |
+| B7 | Record completion | Internal state and figures reflecting the confirmed result |
 
-Nếu không cần hàng hoàn, quy trình được bỏ B3 theo quyết định chính sách có căn cứ. Nếu có yêu cầu hàng hoàn, B4 không được coi là hoàn tất hợp lệ khi thiếu B3.
+If goods return is not required, the workflow may skip B3 based on a substantiated policy decision. If goods return is required, B4 must not be considered validly completed when B3 is missing.
 
 ```mermaid
 flowchart TD
-    B1["B1: Tạo yêu cầu đúng phạm vi"] --> B2["B2: Chốt phương án"]
-    B2 --> Q{"Chính sách yêu cầu hàng hoàn?"}
-    Q -->|Có| B3["B3: Xác minh hàng hoàn"]
-    Q -->|Không| B4["B4: Phê duyệt đúng phương án"]
+    B1["B1: Create request in valid scope"] --> B2["B2: Finalize plan"]
+    B2 --> Q{"Policy requires goods return?"}
+    Q -->|Yes| B3["B3: Verify returned goods"]
+    Q -->|No| B4["B4: Approve exact plan"]
     B3 --> B4
-    B4 --> B5["B5: Dành hạn mức và lên lịch"]
-    B5 --> B6["B6: Gửi và xác nhận kết quả"]
-    B6 --> B7["B7: Ghi nhận hoàn tất"]
+    B4 --> B5["B5: Reserve limit and schedule"]
+    B5 --> B6["B6: Send and confirm result"]
+    B6 --> B7["B7: Record completion"]
 ```
 
-Sơ đồ mô tả phụ thuộc nghiệp vụ, không phải danh sách URL mà trình duyệt buộc phải truy cập. Các thao tác có thể đến từ giao diện, API, worker hoặc callback nhưng vẫn phải thỏa cùng các tiền đề.
+The diagram describes business dependencies, not a list of URLs that the browser is forced to visit. Operations may arrive from the UI, API, workers, or callbacks, yet still must satisfy the same prerequisites.
 
-## 4. Ràng buộc bằng chứng với đúng lần chạy và đúng nội dung
+## 4. Bind evidence to the exact run and exact content
 
-Một giao dịch gốc có thể có nhiều yêu cầu hoàn tiền từng phần. Vì vậy, chỉ kiểm tra “giao dịch này từng được duyệt hoàn tiền” là quá rộng.
+An original transaction may have multiple partial refund requests. Therefore, merely checking "this transaction was once approved for a refund" is too broad.
 
-Ví dụ có hai yêu cầu:
+For example, suppose there are two requests:
 
 ```text
-Giao dịch PAY-9
-  ├─ Yêu cầu RF-A: hoàn mặt hàng X, 100.000 VND
-  └─ Yêu cầu RF-B: hoàn mặt hàng Y, 900.000 VND
+Transaction PAY-9
+  ├─ Request RF-A: refund item X, 100,000 VND
+  └─ Request RF-B: refund item Y, 900,000 VND
 ```
 
-Quyết định duyệt RF-A không được dùng để thực hiện RF-B, dù cả hai cùng thuộc một người dùng và một giao dịch gốc.
+The approval decision for RF-A must not be used to execute RF-B, even if both belong to the same user and the same original transaction.
 
-Một bằng chứng phê duyệt cần ràng buộc ít nhất với những dữ liệu quyết định phạm vi của nó:
+Approval evidence should be bound at least to the data that defines its scope:
 
-| Dữ liệu ràng buộc | Mục đích |
+| Bound data | Purpose |
 | --- | --- |
-| Tổ chức hoặc tenant | Ngăn dùng bằng chứng giữa các phạm vi tổ chức |
-| ID yêu cầu hoàn tiền | Ngăn dùng quyết định của yêu cầu A cho yêu cầu B |
-| ID giao dịch gốc | Ngăn đổi nguồn tiền sau khi duyệt |
-| ID hoặc phiên bản phương án | Gắn quyết định với đúng nội dung đã xét |
-| Số tiền và loại tiền, trực tiếp hoặc qua phương án bất biến | Ngăn thay số tiền hoặc đơn vị tiền mà vẫn giữ phê duyệt |
-| Phạm vi mặt hàng và số lượng | Ngăn dùng bằng chứng hàng hoàn của mặt hàng khác |
-| Phiên bản chính sách áp dụng | Giải thích vì sao bước bắt buộc hoặc được miễn |
-| Chủ thể, kết quả và thời hạn | Xác định nguồn thẩm quyền và thời gian hiệu lực |
+| Organization or tenant | Prevent using evidence across organizational scopes |
+| Refund request ID | Prevent using request A's decision for request B |
+| Original transaction ID | Prevent switching the funding source after approval |
+| Plan ID or revision | Tie the decision to the exact content reviewed |
+| Amount and currency, directly or via an immutable plan | Prevent changing the amount or currency while keeping the approval |
+| Item scope and quantities | Prevent using return evidence from another item |
+| Applicable policy version | Explain why a step was mandatory or exempted |
+| Actor, outcome, and expiration | Identify the source of authority and validity window |
 
-Có thể lưu bằng chứng trỏ tới một bản phương án bất biến thay vì lặp lại tất cả trường. Điều kiện quan trọng là ID hoặc phiên bản đó phải xác định duy nhất nội dung; không được sửa âm thầm bản phương án mà quyết định cũ đang tham chiếu.
+Evidence can be stored pointing to an immutable plan record instead of repeating all fields. The critical requirement is that the ID or revision uniquely identifies the content; an existing plan record referenced by an older decision must never be silently modified.
 
-Một hash nội dung có thể hỗ trợ đối chiếu khi được tính từ dữ liệu chuẩn hóa phía máy chủ. Hash do client tự gửi không chứng minh ai đã duyệt hoặc nội dung nào thực sự được kiểm tra.
+A content hash can assist with reconciliation when computed from server-canonicalized data. A hash sent by the client does not prove who approved it or what content was actually inspected.
 
-## 5. Máy chủ phải giữ quyền quyết định bước tiếp theo
+## 5. The server must retain authority over the next step
 
-Một thiết kế API có thể sử dụng:
+An API design might use:
 
 ```http
 POST /refunds
@@ -156,9 +156,9 @@ POST /refunds/rf-123/schedule-execution
 GET  /refunds/rf-123
 ```
 
-Mỗi endpoint biểu diễn ý định cụ thể và có chính sách quyền riêng. Khách hàng được tạo yêu cầu không mặc nhiên có quyền phê duyệt hoặc lên lịch thực hiện. Việc xử lý kết quả từ bên ngoài thuộc luồng dịch vụ hoặc callback đã xác thực.
+Each endpoint represents a specific intent and has its own authorization policy. A customer allowed to create a request does not implicitly have permission to approve or schedule execution. Processing external results belongs to an authenticated service flow or callback.
 
-Ví dụ một chủ thể có quyền thực hiện gửi yêu cầu lên lịch:
+For example, an authorized actor sends a scheduling request:
 
 ```http
 POST /refunds/rf-123/schedule-execution
@@ -171,70 +171,70 @@ Content-Type: application/json
 }
 ```
 
-Các giá trị phiên bản thể hiện phiên bản mà người gọi định thao tác. Máy chủ phải tải dữ liệu thật rồi so sánh; không lấy chúng làm bằng chứng rằng phiên bản đã được duyệt.
+The version values express the version the caller intends to act upon. The server must load the real data and compare; it must not treat them as evidence that the version has been approved.
 
-Máy chủ tự xác định:
+The server itself determines:
 
-- Danh tính và phạm vi tổ chức đã được xác minh.
-- Phương án hiện tại và bằng chứng áp dụng cho phương án đó.
-- Chính sách nào yêu cầu bước hàng hoàn và bước phê duyệt.
-- Số tiền cuối cùng, hạn mức còn lại và định danh thao tác bên ngoài.
-- Trạng thái có thể ghi sau khi hoàn tất transaction.
+- Verified identity and organization scope.
+- The current plan and the evidence applicable to that plan.
+- Which policy requires the return step and approval step.
+- Final amount, remaining limit, and external operation identifier.
+- The state that may be written once the transaction completes.
 
-Không cho phép body ghi trực tiếp `approved`, `stepsCompleted`, `returnVerified`, `executedBy`, `providerConfirmed` hoặc trạng thái thành công. Với trường không được hỗ trợ, API có thể từ chối theo hợp đồng của nó; dù chọn cách báo lỗi nào, những trường đó không được điều khiển dữ liệu do máy chủ quản lý.
+Do not allow the body to directly set `approved`, `stepsCompleted`, `returnVerified`, `executedBy`, `providerConfirmed`, or a success status. For unsupported fields, the API may reject them according to its contract; regardless of how errors are reported, those fields must not control server-managed data.
 
-## 6. Bằng chứng phải đến từ nguồn có thẩm quyền
+## 6. Evidence must come from an authoritative source
 
-Mỗi tiền đề có một nguồn sự thật phù hợp:
+Each prerequisite has an appropriate source of truth:
 
-| Tiền đề | Nguồn có thể được tin cậy sau khi xác minh | Nguồn không đủ để kết luận |
+| Prerequisite | Source that can be trusted after verification | Source insufficient to conclude |
 | --- | --- | --- |
-| Người gọi có quyền với giao dịch | Dữ liệu quyền và giao dịch do máy chủ truy vấn | `ownerId` trong body |
-| Phương án có số tiền hợp lệ | Tính toán từ dữ liệu giao dịch và chính sách | Tổng tiền trên giao diện |
-| Đã nhận hàng hoàn cần thiết | Dữ liệu kho hoặc kết quả nghiệp vụ được xác thực, đúng mặt hàng và số lượng | Cờ `returned=true` từ khách hàng |
-| Đã được phê duyệt | Quyết định được tạo qua luồng duyệt có kiểm tra quyền | URL của màn hình “Duyệt thành công” |
-| Đã gửi lệnh bền vững | Thao tác và outbox đã commit | Worker vừa bắt đầu xử lý trong bộ nhớ |
-| Đã hoàn tiền thành công | Kết quả từ nhà cung cấp đã xác thực và đối chiếu | Trang chuyển hướng của trình duyệt hoặc timeout |
+| Caller has rights to transaction | Permission and transaction data queried by the server | `ownerId` in the body |
+| Plan has valid amount | Calculated from transaction data and policy | Total amount in the UI |
+| Required returned goods received | Verified warehouse data or business outcome, matching items and quantities | `returned=true` flag from the customer |
+| Approved | Decision created through an authorization-checked approval flow | URL of the "Approval successful" screen |
+| Command durably dispatched | Committed operation and outbox | Worker just started processing in memory |
+| Refund succeeded | Verified and reconciled result from the provider | Browser redirect page or timeout |
 
-Nhật ký audit có thể giải thích chuyện đã xảy ra, nhưng không nên tùy tiện dùng một dòng log văn bản làm dữ liệu điều khiển bước tiếp theo. Bằng chứng thực thi cần cấu trúc, định danh, nguồn và quy tắc hiệu lực rõ ràng.
+Audit logs can explain what happened, but a plain-text log line should not arbitrarily be used as control data for the next step. Execution evidence needs clear structure, identifiers, source, and validity rules.
 
-Nếu dùng một token để chuyển bằng chứng giữa các dịch vụ, token cần được kiểm chứng về tính xác thực, mục đích, đối tượng nhận, đối tượng nghiệp vụ và thời hạn. Chữ ký hợp lệ chỉ chứng minh dữ liệu do bên giữ khóa phát hành; nó không tự chứng minh token chưa bị thu hồi hoặc chưa được sử dụng.
+If a token is used to pass evidence between services, the token must be verified for authenticity, purpose, audience, business object, and expiration. A valid signature only proves that the data was issued by the key holder; it does not by itself prove the token has not been revoked or already consumed.
 
-Với bước chỉ được tiêu thụ một lần, cần lưu và tiêu thụ định danh tương ứng bằng thao tác nguyên tử hoặc cơ chế bền vững tương đương. Không xem “token khó đoán” là toàn bộ cơ chế bảo vệ thứ tự.
+For a single-use step, the corresponding identifier must be persisted and consumed using an atomic operation or an equivalent durable mechanism. Do not treat an "unguessable token" as the entire ordering protection mechanism.
 
-## 7. Thay đổi nội dung có thể làm mất hiệu lực các bước trước
+## 7. Content changes can invalidate previous steps
 
-Giả sử RF-123 có phương án phiên bản 3, đã kiểm tra và duyệt hoàn 100.000 VND. Sau đó số lượng thay đổi và máy chủ tạo phương án phiên bản 4 trị giá 500.000 VND.
+Suppose RF-123 has plan revision 3, checked and approved to refund 100,000 VND. Later, the quantity changes and the server creates plan revision 4 worth 500,000 VND.
 
-Không được giữ một cờ toàn cục `approved=true` rồi thực hiện phiên bản 4. Quyết định cũ chỉ có hiệu lực cho phạm vi mà nó đã duyệt.
+Do not keep a global flag `approved=true` and then execute revision 4. An old decision is only valid for the scope it approved.
 
 ```text
-Phương án v3 → Kiểm tra v3 → Phê duyệt v3
-                  |
-                  └─ không phải bằng chứng cho phương án v4
+Plan v3 → Verify v3 → Approve v3
+                |
+                └─ not evidence for plan v4
 
-Phương án v4 → Kiểm tra lại phần bị ảnh hưởng → Phê duyệt v4
+Plan v4 → Re-verify affected parts → Approve v4
 ```
 
-Có hai hướng thiết kế thường gặp:
+There are two common design approaches:
 
-1. Khóa nội dung sau khi gửi duyệt. Muốn thay đổi, người dùng rút hoặc tạo một bản sửa đổi theo quy trình rõ ràng.
-2. Cho tạo phiên bản nội dung mới, đồng thời làm mất hiệu lực những bằng chứng phụ thuộc vào phần đã đổi.
+1. Lock content after submitting for approval. To make changes, the user withdraws or creates a revision through an explicit workflow.
+2. Allow creating a new content revision while invalidating evidence that depends on the changed parts.
 
-Hướng thứ hai cần một quy tắc phụ thuộc cụ thể. Nếu chỉ đổi ghi chú nội bộ không ảnh hưởng số tiền, hệ thống có thể giữ một số kết quả theo chính sách. Nếu đổi giao dịch gốc, mặt hàng, số lượng, loại tiền hoặc số tiền, các quyết định liên quan không được tự động kế thừa.
+The second approach requires explicit dependency rules. If only an internal note changes without affecting the amount, the system may retain certain results per policy. If the original transaction, items, quantities, currency, or amount change, related decisions must not be automatically inherited.
 
-Không nhất thiết xóa bằng chứng cũ. Có thể giữ nó cho audit và đánh dấu rằng nó thuộc phiên bản trước, không còn cấp quyền cho lần thực hiện hiện tại.
+Old evidence does not necessarily have to be deleted. It can be retained for audit and marked as belonging to an earlier revision, no longer granting authority for the current execution.
 
-Phân biệt hai loại phiên bản:
+Distinguish two types of versions:
 
-- `planRevision`: phiên bản nội dung nghiệp vụ được kiểm tra và phê duyệt.
-- `workflowVersion`: phiên bản dùng để phát hiện cập nhật cạnh tranh trên tiến trình.
+- `planRevision`: the version of business content that is verified and approved.
+- `workflowVersion`: the version used to detect concurrent updates on the workflow progression.
 
-Một ghi chú vận hành có thể làm tăng `workflowVersion` mà không đổi `planRevision`. Ngược lại, thay nội dung phải tạo quan hệ rõ ràng với hiệu lực của bằng chứng, không chỉ tăng một bộ đếm kỹ thuật.
+An operational note might increment `workflowVersion` without changing `planRevision`. Conversely, changing content must establish a clear relationship with evidence validity, not merely increment a technical counter.
 
-## 8. Minh họa Java: kiểm tra tiền đề của bước dành hạn mức
+## 8. Java illustration: checking prerequisites of the limit reservation step
 
-Đoạn mã dưới đây minh họa việc đối chiếu bằng chứng với một phương án bất biến. Các record là mô hình nội bộ được dựng từ dữ liệu tin cậy, không phải DTO để client tự gửi. Ví dụ dùng record của Java 16 trở lên và chủ ý chỉ kiểm tra một phần chính sách thứ tự bước.
+The snippet below illustrates matching evidence against an immutable plan. The records are internal models built from trusted data, not DTOs for the client to submit directly. The example uses Java 16+ records and intentionally checks only part of the step-ordering policy.
 
 ```java
 import java.time.Instant;
@@ -313,278 +313,278 @@ final class WorkflowStepPolicy {
 }
 ```
 
-Trong mô hình này, mỗi phương án là bất biến và `equals()` đối chiếu đầy đủ các trường. Vì vậy, bằng chứng của một yêu cầu, tổ chức, số tiền hoặc phiên bản khác không được chấp nhận. Trong ứng dụng thật, thường chỉ cần đối chiếu ID bản phương án cùng các quan hệ được cơ sở dữ liệu bảo vệ.
+In this model, each plan is immutable and `equals()` compares all fields. Therefore, evidence from a different request, organization, amount, or revision is rejected. In a real application, matching by plan ID along with database-enforced relationships is often sufficient.
 
-Đoạn mã không thay thế các trách nhiệm còn lại:
+The snippet does not replace the remaining responsibilities:
 
-- Việc tạo bằng chứng duyệt phải kiểm tra quyền người duyệt, phạm vi đối tượng và hạn mức.
-- Dữ liệu phải bảo đảm các trường bắt buộc không rỗng; ví dụ không trình bày toàn bộ constructor validation và ánh xạ lỗi.
-- Bằng chứng bị thu hồi hoặc dữ liệu điều kiện đã thay đổi phải được phát hiện khi tải và kiểm tra trạng thái có thẩm quyền.
-- Chủ thể gọi bước dành hạn mức vẫn cần quyền thực hiện bước đó.
-- Tiền đề phải được kiểm tra cùng cơ chế transaction và kiểm soát cạnh tranh phù hợp.
-- Hạn mức còn được hoàn của giao dịch gốc chưa được kiểm tra trong hàm này.
+- Creating approval evidence must verify the approver's permissions, object scope, and limit.
+- Data must ensure required fields are non-null; the example does not show full constructor validation and error mapping.
+- Revoked evidence or changed condition data must be detected when loading and checking authoritative state.
+- The actor calling the limit reservation step still needs permission to execute that step.
+- Prerequisites must be checked together with an appropriate transaction and concurrency control mechanism.
+- The remaining refundable limit of the original transaction is not checked in this function.
 
-Nếu chỉ gọi `requireReadyToReserve()` rồi ghi dữ liệu ở một thời điểm không được bảo vệ khác, ứng dụng vẫn có thể gặp lỗi kiểm tra trước, sử dụng sau.
+If you only call `requireReadyToReserve()` and then write data at another unprotected point, the application can still suffer from check-then-use vulnerabilities.
 
-## 9. Bảo vệ ranh giới giữa phê duyệt và thực hiện
+## 9. Protecting the boundary between approval and execution
 
-Phê duyệt xác nhận một phương án được chấp nhận theo chính sách. Nó không tự dành phần tiền còn được hoàn. Hai yêu cầu khác nhau có thể cùng hợp lệ khi kiểm tra riêng lẻ nhưng vượt tổng hạn mức khi thực hiện đồng thời.
+Approval confirms that a plan is acceptable under policy. It does not itself reserve the remaining refundable amount. Two different requests may each be valid when checked individually, yet exceed the total limit when executed concurrently.
 
-Ví dụ giao dịch gốc còn được hoàn 1.000.000 VND:
+For example, suppose the original transaction has 1,000,000 VND remaining refundable:
 
 ```text
-Yêu cầu A: 700.000 VND
-Yêu cầu B: 600.000 VND
+Request A: 700,000 VND
+Request B: 600,000 VND
 
-A đọc hạn mức còn lại = 1.000.000
-B đọc hạn mức còn lại = 1.000.000
-A và B cùng kết luận đủ tiền
+A reads remaining limit = 1,000,000
+B reads remaining limit = 1,000,000
+Both A and B conclude funds are sufficient
 ```
 
-Khóa riêng từng yêu cầu hoàn tiền không ngăn được tình huống này, vì A và B là hai bản ghi khác nhau. Cần bảo vệ hạn mức dùng chung ở cấp giao dịch gốc hoặc một cấu trúc số dư có thẩm quyền tương đương.
+Locking each refund request separately does not prevent this scenario, because A and B are two distinct records. Shared limits must be protected at the original transaction level or an equivalent authoritative balance structure.
 
-Trong mô hình minh họa, đặt:
+In the illustrative model, define:
 
 ```text
-C = số tiền giao dịch đã thu được phép làm cơ sở hoàn
-R = tổng tiền đã xác nhận hoàn thành
-H = tổng tiền đang được dành cho các thao tác chưa có kết quả cuối cùng
+C = captured transaction amount eligible as the refund base
+R = total amount confirmed as completed refunds
+H = total amount currently reserved for operations without a final result
 
 Invariant: R + H <= C
 
-Chỉ dành thêm x khi: x > 0 AND x <= C - R - H
+Only reserve additional x when: x > 0 AND x <= C - R - H
 ```
 
-Tất cả giá trị phải cùng loại tiền và theo quy tắc độ chính xác đã xác định. Ví dụ `amountMinor` dùng số nguyên theo đơn vị nhỏ nhất của loại tiền; không mặc định mọi loại tiền đều có hai chữ số thập phân. Tính toán cần giới hạn miền giá trị để tránh tràn số.
+All values must use the same currency and follow defined precision rules. For example, `amountMinor` uses an integer in the currency's smallest unit; do not assume every currency has two decimal places. Calculations must bound the value domain to avoid overflow.
 
-Một transaction B5 có thể thực hiện:
+A B5 transaction might perform:
 
 ```text
 BEGIN
-  nhận quyền xử lý idempotency key
-  khóa giao dịch gốc và yêu cầu theo thứ tự khóa thống nhất
-  tải phương án hiện tại và các bằng chứng liên quan
-  kiểm tra quyền, phiên bản, phụ thuộc bước và hiệu lực bằng chứng
-  kiểm tra lại dữ liệu giao dịch gốc ảnh hưởng điều kiện hoàn
-  kiểm tra x <= C - R - H
-  tạo bản dành hạn mức cho đúng phương án
-  tạo định danh thao tác hoàn tiền duy nhất
-  ghi outbox yêu cầu gửi lệnh
-  cập nhật tiến trình sang trạng thái chờ xử lý
-  ghi audit và kết quả idempotency tương ứng
+  claim processing right for idempotency key
+  lock original transaction and request in a consistent lock order
+  load current plan and related evidence
+  verify permissions, versions, step dependencies, and evidence validity
+  re-check original transaction data affecting refund eligibility
+  verify x <= C - R - H
+  create limit reservation record for the exact plan
+  create unique refund operation identifier
+  write outbox command dispatch request
+  update workflow to pending state
+  write audit and corresponding idempotency result
 COMMIT
 ```
 
-Đây là một chiến lược dùng khóa, không phải yêu cầu phải dùng chính xác loại khóa đó. Có thể dùng cập nhật có điều kiện hoặc mức cô lập phù hợp nếu chúng thực thi cùng invariant. Mọi đường thay đổi `R`, `H` hoặc `C` phải tuân thủ giao thức nhất quán; một tác vụ nền bỏ qua nó có thể phá vỡ bảo đảm.
+This is one locking strategy, not a requirement to use that exact lock type. Conditional updates or an appropriate isolation level may be used if they enforce the same invariant. Every path modifying `R`, `H`, or `C` must follow a consistent protocol; a background job bypassing it can break the guarantee.
 
-Nếu bằng chứng duyệt có thể bị thu hồi đồng thời, cần xác định lúc nào quyết định được coi là đã được tiêu thụ để thực hiện. Tải bằng chứng, kiểm tra hiệu lực và nhận quyền thực hiện phải được bảo vệ theo ranh giới đó; không chỉ kiểm tra một bản sao cũ trong bộ nhớ đệm.
+If approval evidence can be revoked concurrently, define when the decision is considered consumed for execution. Loading evidence, checking validity, and claiming execution must be protected under that boundary; do not merely inspect a stale cached copy.
 
-Không giữ transaction mở từ lúc người dùng tạo yêu cầu đến lúc người duyệt thao tác. Các bước dài được liên kết bằng dữ liệu bền vững và transaction ngắn tại từng ranh giới thực thi.
+Do not hold a transaction open from the time the user creates the request until the approver acts. Long-running steps are linked via durable data and short transactions at each execution boundary.
 
-## 10. Yêu cầu lặp không được tạo một lần thực hiện mới
+## 10. Repeated requests must not create a new execution
 
-Thứ tự đúng vẫn có thể bị lạm dụng nếu bước cuối được gọi nhiều lần. Sau khi B5 thành công nhưng phản hồi bị mất, client thường cần retry. Hệ thống cần nhận diện cùng một ý định thay vì dành hạn mức và tạo lệnh mới.
+Correct ordering can still be abused if the final step is called multiple times. After B5 succeeds but the response is lost, the client often needs to retry. The system must recognize the same intent rather than reserving limits and creating a new command.
 
-Một thiết kế có thể dùng:
+A design may use:
 
-- Idempotency key có phạm vi theo tổ chức, chủ thể và loại thao tác.
-- Dấu vân tay gồm ID yêu cầu, phiên bản phương án và dữ liệu có ý nghĩa của lệnh.
-- Ràng buộc duy nhất bảo vệ việc nhận quyền xử lý key.
-- Ràng buộc nghiệp vụ bảo đảm một lần thực hiện đang có hiệu lực cho một phương án theo chính sách đã chọn.
-- Kết quả và định danh thao tác được lưu cùng transaction tạo tác dụng phụ nội bộ.
+- An idempotency key scoped by organization, actor, and operation type.
+- A fingerprint consisting of the request ID, plan revision, and meaningful command data.
+- A unique constraint protecting the claim of the key's processing right.
+- A business constraint ensuring only one active execution exists for a plan under the chosen policy.
+- Result and operation identifier persisted in the same transaction that creates internal side effects.
 
-| Tình huống | Hành vi cần thiết |
+| Scenario | Required behavior |
 | --- | --- |
-| Cùng key, cùng lệnh, lần trước đã commit | Trả cùng kết quả lên lịch và định danh thao tác; không dành hạn mức thêm |
-| Cùng key nhưng đổi phương án hoặc đối tượng | Từ chối vì key không còn biểu diễn cùng ý định |
-| Key khác nhưng cùng cố thực hiện một phương án đã lên lịch | Quy tắc nghiệp vụ và ràng buộc duy nhất chặn lần thực hiện mới |
-| Hai lần gửi cùng key đến đồng thời | Chỉ một lần nhận quyền thực thi; lần còn lại nhận trạng thái xử lý hoặc kết quả theo hợp đồng |
-| Transaction trước rollback | Không trả một kết quả thành công chưa từng commit |
+| Same key, same command, previous attempt committed | Return the same scheduling result and operation identifier; do not reserve additional limit |
+| Same key but changed plan or target object | Reject because the key no longer represents the same intent |
+| Different key but attempting to execute an already scheduled plan | Business rules and unique constraint block a new execution |
+| Two submissions with the same key arrive concurrently | Only one claims execution right; the other receives processing status or result per contract |
+| Previous transaction rolled back | Do not return a success result that never committed |
 
-Phản hồi đã lưu cũng cần được bảo vệ bằng kiểm tra quyền truy cập hiện tại. Biết idempotency key không đồng nghĩa được đọc kết quả của người khác.
+Saved responses must also be protected by current access control checks. Knowing an idempotency key does not grant permission to read someone else's result.
 
-Không thêm đường “nếu đã duyệt thì cho thực hiện lại” chỉ để làm retry dễ hơn. Retry là tiếp tục hoặc truy vấn cùng thao tác đã định danh; một yêu cầu nghiệp vụ mới cần quyền và điều kiện riêng.
+Do not add an "if already approved, allow re-execution" path just to make retries easier. A retry continues or queries the same identified operation; a new business request requires its own permissions and conditions.
 
-## 11. Sự kiện đến sai thứ tự và callback đến muộn
+## 11. Out-of-order events and late callbacks
 
-Trong hệ thống có hàng đợi hoặc dịch vụ bên ngoài, thứ tự nhận thông điệp có thể khác thứ tự phát sinh. Thông điệp cũng có thể được gửi lại.
+In systems with queues or external services, message arrival order can differ from emission order. Messages may also be redelivered.
 
-Ví dụ:
+For example:
 
 ```text
-Sự kiện E1: xác nhận đã nhận hàng hoàn
-Sự kiện E2: xác nhận lệnh hoàn tiền thành công
+Event E1: confirmation that returned goods were received
+Event E2: confirmation that the refund command succeeded
 
-Consumer có thể nhận lại E1 nhiều lần hoặc thấy E2
-trước khi một bản chiếu phục vụ giao diện cập nhật trạng thái đang xử lý.
+A consumer may receive E1 multiple times or see E2
+before a UI projection updates its in-progress status.
 ```
 
-Không nên dùng timestamp client hoặc số thứ tự hiển thị trên màn hình làm căn cứ duy nhất. Mỗi sự kiện cần đủ định danh để đối chiếu với tiến trình có thẩm quyền:
+Do not rely solely on client timestamps or screen display sequence numbers. Each event needs enough identifiers to reconcile against the authoritative workflow:
 
-- Tổ chức và đối tượng nghiệp vụ.
-- Định danh thao tác đang chờ kết quả.
-- Phiên bản hoặc bản phương án liên quan.
-- Nguồn phát và loại sự kiện được nguồn đó phép xác nhận.
-- ID sự kiện để xử lý lặp.
-- Trình tự hoặc phiên bản nguồn nếu giao thức thực sự cung cấp và bảo đảm ý nghĩa đó.
+- Organization and business object.
+- Identifier of the operation awaiting a result.
+- Related version or plan revision.
+- Emitter source and event types that source is authorized to confirm.
+- Event ID for deduplication.
+- Source sequence or version if the protocol genuinely provides and guarantees that meaning.
 
-Quy tắc xử lý nên phân biệt:
+Processing rules should distinguish:
 
-| Tình huống | Hướng xử lý |
+| Scenario | Handling approach |
 | --- | --- |
-| Sự kiện hợp lệ cho thao tác đang chờ | Kiểm tra invariant rồi cập nhật nguyên tử và ghi nhận đã xử lý |
-| Bản sao của sự kiện đã áp dụng | Không áp dụng hiệu ứng lần nữa |
-| Sự kiện của phương án hoặc thao tác cũ | Không dùng để hoàn tất thao tác mới; lưu kết quả đối chiếu phù hợp |
-| Sự kiện chưa thể khớp vì dữ liệu đến trước tiền đề | Lưu chờ, retry hoặc đối soát theo thiết kế; không tự tạo tiền đề giả |
-| Hai kết quả cuối cùng mâu thuẫn | Đưa vào đối soát và kiểm tra nguồn có thẩm quyền; không tùy tiện cho thông điệp đến sau ghi đè |
-| Sự kiện không được xác thực hoặc không thuộc phạm vi | Từ chối trước khi thay đổi nghiệp vụ |
+| Valid event for a pending operation | Verify invariants, then atomically update and mark processed |
+| Duplicate of an already applied event | Do not apply the effect again |
+| Event for an old plan or old operation | Do not use to complete a new operation; store appropriate reconciliation result |
+| Event cannot be matched yet because data arrived before prerequisite | Park/wait, retry, or reconcile by design; do not fabricate a fake prerequisite |
+| Two final outcomes conflict | Route to reconciliation and check authoritative source; do not let a later message blindly overwrite |
+| Unauthenticated or out-of-scope event | Reject before mutating business state |
 
-Không được bỏ qua một bằng chứng thành công thật chỉ vì bản chiếu giao diện chưa theo kịp. Cần kiểm tra thao tác có thẩm quyền đã được ghi ở B5, đối chiếu kết quả và cập nhật hoặc lên lịch đối soát. Ngược lại, cũng không được đánh dấu thành công chỉ vì callback có trường `success=true`.
+Do not discard genuine success evidence just because a UI projection has lagged behind. Check the authoritative operation recorded in B5, reconcile the result, and update or schedule reconciliation. Conversely, do not mark success solely because a callback contains `success=true`.
 
-Nếu dùng bảng inbox để chống lặp, việc ghi “đã xử lý sự kiện” và áp dụng thay đổi cần nằm trong cùng transaction cục bộ. Nếu hai việc này tách rời, crash có thể làm mất hiệu ứng hoặc làm hiệu ứng chạy lại.
+If using an inbox table for deduplication, recording "event processed" and applying the mutation must occur in the same local transaction. If these two actions are separated, a crash can lose the effect or replay it.
 
-## 12. Timeout không chứng minh bước bên ngoài thất bại
+## 12. Timeout does not prove the external step failed
 
-Sau khi B6 gửi yêu cầu, kết nối có thể timeout trong khi nhà cung cấp đã hoàn tiền. Nếu hệ thống lập tức giải phóng phần dành hạn mức rồi cho tạo một lệnh mới, cùng khoản tiền có thể bị sử dụng hai lần.
+After B6 sends the request, the connection may time out while the provider has already issued the refund. If the system immediately releases the limit reservation and allows creating a new command, the same funds can be used twice.
 
-Một mô hình kết quả cần phân biệt:
-
-```text
-Chưa gửi
-Đang chờ gửi
-Đã gửi, chưa biết kết quả
-Đã xác nhận thành công
-Đã xác nhận thất bại cuối cùng
-```
-
-Khi kết quả chưa rõ, giữ định danh thao tác và phần hạn mức liên quan cho tới khi có quy tắc đối soát an toàn. Chỉ giải phóng phần dành hạn mức khi đủ bằng chứng rằng thao tác không thành công và không thể tiếp tục tạo hiệu ứng, hoặc theo một quy trình xử lý ngoại lệ đã xác định rõ trách nhiệm.
-
-Khi đã xác nhận thành công, chuyển khoản tương ứng từ `H` sang `R` bằng cập nhật nhất quán, không cộng vào `R` nhiều lần cho các callback lặp.
-
-Outbox giúp việc ghi ý định gửi gắn với commit cục bộ. Nó không tự bảo đảm phía ngoài chỉ hoàn tiền đúng một lần. Cần phối hợp định danh thao tác ổn định, cơ chế idempotency của bên nhận nếu có và đối soát khi kết quả không rõ.
-
-Bù trừ cũng là hành động nghiệp vụ mới có điều kiện riêng. Không thể coi việc đặt lại `status` là hoàn tác một khoản tiền đã được chuyển ra ngoài.
-
-## 13. Nhánh tùy chọn, bước song song và vòng sửa đổi
-
-### 13.1. Bước có điều kiện
-
-Nếu chính sách cho phép miễn nhận hàng hoàn với một số mặt hàng, máy chủ cần lưu hoặc tái lập được căn cứ miễn đó. Client không được gửi `skipReturnCheck=true` để tự chọn nhánh ngắn hơn.
-
-Quy tắc phải xác định phiên bản chính sách nào áp dụng: tại lúc tạo yêu cầu, gửi duyệt hay thực hiện. Nếu quy định thay đổi giữa chừng, hệ thống cần quyết định rõ giữ quyết định cũ hay yêu cầu đánh giá lại; không để các dịch vụ tự chọn các phiên bản khác nhau.
-
-### 13.2. Bước song song
-
-Giả sử có hai tiền đề độc lập:
+An outcome model should distinguish:
 
 ```text
-Kiểm tra hàng hoàn ───────┐
-                        ├─> Cho phép phê duyệt
-Kiểm tra dấu hiệu lạm dụng ┘
+Not sent
+Pending dispatch
+Sent, outcome unknown
+Confirmed success
+Confirmed final failure
 ```
 
-Điều kiện phải là phép **AND** nếu cả hai đều bắt buộc. Thiết kế “có bất kỳ một kết quả kiểm tra nào thì tăng step” có thể cho phép một callback lặp thay thế tiền đề còn thiếu.
+While the outcome is unknown, retain the operation identifier and the associated limit reservation until a safe reconciliation rule resolves it. Only release the reservation when there is sufficient evidence that the operation did not succeed and can no longer take effect, or under an exception-handling process with clearly defined accountability.
 
-Mỗi kết quả cần có loại kiểm tra và phạm vi riêng. Không chỉ đếm `completedChecks = 2` khi hai bản ghi có thể là bản sao của cùng một kiểm tra.
+Once confirmed successful, move the corresponding amount from `H` to `R` using a consistent update, without adding to `R` multiple times on duplicate callbacks.
 
-### 13.3. Vòng sửa đổi
+An outbox ties recording the intent to send with the local commit. It does not by itself guarantee the external side only refunds once. It must be combined with a stable operation identifier, recipient idempotency if available, and reconciliation when the outcome is unclear.
 
-Nếu người duyệt yêu cầu chỉnh sửa, quy trình có thể quay về bước chuẩn bị. Việc quay lại phải xác định những bằng chứng nào mất hiệu lực và có được giữ phần dành hạn mức hay không.
+Compensation is also a new business action with its own conditions. Resetting `status` cannot be treated as undoing money already transferred externally.
 
-Sau khi đã gửi thao tác ra ngoài, không mở lại phương án như thể chưa từng thực hiện. Muốn thay đổi cần quy trình phù hợp với kết quả thực tế và các thao tác đang chờ; nếu không, callback cũ có thể hoàn tất nhầm phiên bản mới.
+## 13. Optional branches, parallel steps, and revision loops
 
-## 14. Những cơ chế dễ bị nhầm là bảo vệ thứ tự
+### 13.1. Conditional steps
 
-| Cơ chế | Vì sao chưa đủ | Việc cần bổ sung |
+If policy allows waiving goods return for certain items, the server must persist or reconstruct the basis for that exemption. The client must not send `skipReturnCheck=true` to self-select a shorter branch.
+
+Rules must specify which policy version applies: at request creation, submission for approval, or execution. If regulations change mid-flight, the system must decide clearly whether to keep the old decision or require re-evaluation; do not let different services independently pick different versions.
+
+### 13.2. Parallel steps
+
+Suppose there are two independent prerequisites:
+
+```text
+Return inspection ────────┐
+                          ├─> Allow approval
+Abuse signal check ───────┘
+```
+
+The condition must be a logical **AND** if both are mandatory. A design that says "whenever any check result arrives, increment step" can allow a duplicate callback to substitute for the missing prerequisite.
+
+Each result must have its own check type and scope. Do not merely count `completedChecks = 2` when two records could be duplicates of the same check.
+
+### 13.3. Revision loops
+
+If an approver requests changes, the workflow may return to preparation. Going back must define which evidence becomes invalid and whether any limit reservation is kept.
+
+Once an operation has been sent externally, do not reopen the plan as if it had never been executed. Any change requires a process aligned with the actual outcome and pending operations; otherwise, an old callback may mistakenly complete the new revision.
+
+## 14. Mechanisms easily mistaken for ordering protection
+
+| Mechanism | Why it is insufficient | What must be added |
 | --- | --- | --- |
-| Ẩn nút và vô hiệu hóa màn hình tiếp theo | Client có thể gọi API trực tiếp | Kiểm tra tiền đề ở máy chủ |
-| Lưu `currentStep` trong trình duyệt hoặc body | Người dùng tự sửa được | Dữ liệu và bằng chứng có thẩm quyền phía máy chủ |
-| Lưu một cờ `verified=true` trong session | Có thể bị dùng lẫn giữa nhiều tab hoặc nhiều yêu cầu | Ràng buộc với ID quy trình và phiên bản nội dung |
-| URL hoặc ID khó đoán | Người đã biết URL vẫn có thể gọi sai bước | Quyền theo đối tượng và kiểm tra phụ thuộc |
-| Token ký số | Có thể đúng chữ ký nhưng sai phạm vi, cũ hoặc bị replay | Kiểm tra mục đích, ràng buộc, hiệu lực và tiêu thụ khi cần |
-| Chỉ kiểm tra bước trước từng xảy ra | Nội dung hoặc chính sách có thể đã đổi | Đối chiếu bằng chứng với nội dung hiện tại |
-| Chỉ có transaction trên từng yêu cầu hoàn tiền | Không bảo vệ hạn mức chung của giao dịch gốc | Cơ chế nhất quán trên tài nguyên dùng chung |
-| CSRF token | Bảo vệ một loại yêu cầu giả mạo, không chứng minh tiền đề nghiệp vụ | Giữ cơ chế chống CSRF cần thiết và thêm bảo vệ thứ tự riêng |
+| Hiding buttons and disabling the next screen | Client can call the API directly | Server-side prerequisite checks |
+| Storing `currentStep` in browser or body | User can modify it directly | Authoritative server-side data and evidence |
+| Storing a `verified=true` flag in session | Can be mixed across tabs or requests | Bind to workflow ID and content version |
+| Unguessable URLs or IDs | Someone who knows the URL can still call the wrong step | Object-level authorization and dependency checks |
+| Signed tokens | Can have a valid signature yet wrong scope, stale, or replayed | Check purpose, bindings, validity, and consume when needed |
+| Only checking that a previous step ever occurred | Content or policy may have changed | Match evidence against current content |
+| Transactions only on individual refund requests | Does not protect the shared limit on the original transaction | Consistency mechanism across shared resources |
+| CSRF token | Protects against one class of forged requests, does not prove business prerequisites | Keep needed CSRF protection and add separate ordering protection |
 
-Công cụ quản trị, chức năng xử lý hàng loạt và worker nền cũng là đường thực thi workflow. Nếu chúng cập nhật trực tiếp cờ “đã duyệt” hoặc “đã hoàn tất”, người dùng có quyền truy cập các chức năng đó có thể đi vòng quy trình.
+Admin tools, batch operations, and background workers are also workflow execution paths. If they directly update "approved" or "completed" flags, users with access to those features can bypass the workflow.
 
-Quyền xử lý ngoại lệ nên được mô hình hóa thành hành động cụ thể với lý do, giới hạn và audit. Một quyền chung “bỏ qua mọi bước” làm mất khả năng đánh giá invariant ở các ranh giới quan trọng.
+Exception-handling permissions should be modeled as specific actions with reason, limits, and audit. A broad "skip all steps" permission destroys the ability to evaluate invariants at critical boundaries.
 
-## 15. Kiểm thử bằng cách cố tình làm sai thứ tự
+## 15. Testing by deliberately violating ordering
 
-Một bộ kiểm thử chỉ đi hết luồng thành công theo đúng màn hình sẽ khó phát hiện lỗi ordering. Cần gọi trực tiếp các hành động và thay đổi lịch thực thi.
+A test suite that only runs through the happy path following the UI screens will rarely catch ordering bugs. It is necessary to call actions directly and alter execution schedules.
 
-### 15.1. Bỏ bước và đổi nhánh
+### 15.1. Step skipping and branch switching
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Result to verify |
 | --- | --- |
-| Gọi lên lịch ngay sau khi tạo yêu cầu | Bị từ chối; không dành hạn mức, không có outbox gửi lệnh |
-| Gọi phê duyệt khi chưa có phương án hợp lệ | Không tạo bằng chứng duyệt có hiệu lực |
-| Bỏ kiểm tra hàng hoàn trong trường hợp bắt buộc | Không được duyệt hoặc thực hiện theo chính sách đã định |
-| Gửi cờ miễn kiểm tra từ client | Không thay đổi nhánh mà máy chủ đã quyết định |
-| Dùng quyền tạo yêu cầu để gọi endpoint duyệt | Bị từ chối quyền, kể cả dữ liệu đủ tiền đề khác |
-| Người yêu cầu có thêm vai trò duyệt tự duyệt | Vẫn bị chặn theo quy tắc phân tách trách nhiệm của ví dụ |
+| Call schedule immediately after creating request | Rejected; no limit reserved, no dispatch outbox written |
+| Call approve before a valid plan exists | No valid approval evidence created |
+| Skip return inspection in a mandatory case | Not approved or executed per defined policy |
+| Send check-exemption flag from client | Does not alter the server-decided branch |
+| Use request-creation permission to call approve endpoint | Permission denied, even if other prerequisite data is present |
+| Requester who also has approver role self-approves | Still blocked by separation-of-duties rule in the example |
 
-### 15.2. Đổi đối tượng, đổi nội dung và tái sử dụng bằng chứng
+### 15.2. Swapping objects, altering content, and reusing evidence
 
-- Dùng quyết định duyệt RF-A để lên lịch RF-B, kể cả khi cùng giao dịch gốc.
-- Giữ nguyên ID yêu cầu nhưng đổi giao dịch gốc, tổ chức hoặc loại tiền.
-- Tăng số lượng hoặc số tiền sau khi phê duyệt rồi gửi phiên bản mới để thực hiện.
-- Dùng kết quả nhận một mặt hàng để thay cho toàn bộ các mặt hàng phải hoàn.
-- Thực hiện bằng quyết định đã hết hạn hoặc bị thu hồi.
-- Đổi phiên bản chính sách theo hướng làm mất một tiền đề bắt buộc.
-- Mở hai tab cho hai yêu cầu rồi thử dùng trạng thái session của tab này cho tab kia.
+- Use RF-A's approval decision to schedule RF-B, even on the same original transaction.
+- Keep the request ID unchanged while swapping original transaction, organization, or currency.
+- Increase quantity or amount after approval, then submit the new revision for execution.
+- Use a receipt result for one item to substitute for all items requiring return.
+- Execute using an expired or revoked decision.
+- Change policy version in a direction that adds a mandatory prerequisite.
+- Open two tabs for two requests and try using one tab's session state for the other.
 
-Trong mọi trường hợp, kiểm tra cả dữ liệu phụ. Một phản hồi lỗi không đủ nếu outbox hoặc phần dành hạn mức đã được tạo trước khi lỗi xảy ra.
+In all cases, inspect side data as well. An error response is insufficient if an outbox entry or limit reservation was created before the error occurred.
 
-### 15.3. Đồng thời, yêu cầu lặp và điểm crash
+### 15.3. Concurrency, repeated requests, and crash points
 
-| Kịch bản | Invariant hoặc hành vi phải giữ |
+| Scenario | Invariant or behavior that must hold |
 | --- | --- |
-| Hai yêu cầu khác nhau cùng dành phần hạn mức còn lại | `R + H <= C` sau mọi commit |
-| Hai lần lên lịch cùng phương án bằng key khác nhau | Không tạo hai thao tác thực hiện trái chính sách |
-| Retry cùng key sau khi mất phản hồi | Trả định danh thao tác cũ; không tăng phần dành hạn mức |
-| Đổi phương án đồng thời với phê duyệt | Quyết định chỉ có hiệu lực cho đúng bản đã được duyệt |
-| Thu hồi duyệt đồng thời với lên lịch | Kết quả tuân theo ranh giới tiêu thụ quyết định đã thiết kế |
-| Crash trước commit B5 | Không có một phần tiến trình được coi là đã lên lịch thành công |
-| Crash sau commit B5 nhưng trước gửi lệnh | Outbox cho phép tiếp tục cùng thao tác, không tạo thao tác mới |
-| Nhà cung cấp thành công nhưng phản hồi timeout | Giữ trạng thái chưa rõ kết quả phù hợp; đối soát trước khi giải phóng hoặc tạo lại |
-| Callback thành công gửi lại nhiều lần | Chỉ chuyển phần hạn mức và ghi nhận hoàn tất một lần |
-| Callback cũ đến sau vòng sửa đổi | Không được hoàn tất nhầm phương án hoặc thao tác mới |
+| Two different requests concurrently reserve remaining limit | `R + H <= C` after every commit |
+| Two attempts to schedule the same plan with different keys | Do not create two execution operations violating policy |
+| Retry with the same key after lost response | Return the old operation identifier; do not increase reserved limit |
+| Modify plan concurrently with approval | Decision is only valid for the exact revision approved |
+| Revoke approval concurrently with scheduling | Outcome follows the designed decision-consumption boundary |
+| Crash before B5 commit | No partial state is considered successfully scheduled |
+| Crash after B5 commit but before command dispatch | Outbox allows continuing the same operation without creating a new one |
+| Provider succeeds but response times out | Retain appropriate unknown-outcome state; reconcile before releasing or recreating |
+| Success callback delivered multiple times | Move reserved limit and record completion only once |
+| Old callback arrives after a revision loop | Must not mistakenly complete the new plan or operation |
 
-Các kiểm thử cạnh tranh cần điều khiển được thời điểm đọc, cập nhật và commit để tạo ra lịch thực thi cần kiểm tra. Chỉ gọi hai hàm tuần tự hoặc mock repository không chứng minh invariant được giữ khi chạy đồng thời trên cơ sở dữ liệu thực tế.
+Concurrency tests must control the timing of reads, updates, and commits to produce the target execution schedules. Merely calling two functions sequentially or mocking repositories does not prove invariants hold under concurrent execution on a real database.
 
-## 16. Audit để tái dựng được thứ tự có ý nghĩa
+## 16. Auditing to reconstruct meaningful ordering
 
-Audit cho một bước nên ghi được:
+An audit entry for a step should record:
 
 ```text
 workflowId / refundId
-tenantId và paymentId
-hành động, kết quả, chủ thể và loại chủ thể
-planRevision và workflowVersion liên quan
-ID bằng chứng tiền đề đã sử dụng
-ID thao tác bên ngoài hoặc sự kiện tương ứng
-thời điểm máy chủ, mã tương quan và lý do nghiệp vụ khi cần
+tenantId and paymentId
+action, outcome, actor, and actor type
+relevant planRevision and workflowVersion
+IDs of prerequisite evidence used
+corresponding external operation ID or event ID
+server timestamp, correlation ID, and business reason when applicable
 ```
 
-Thứ tự dòng log theo thời gian không đủ để suy ra quan hệ nhân quả giữa các dịch vụ. Định danh thao tác, phiên bản và tham chiếu bằng chứng giúp xác định bước nào thực sự cấp điều kiện cho bước nào.
+Chronological order of log lines is not enough to infer causality across services. Operation identifiers, versions, and evidence references determine which step actually satisfied the condition for which step.
 
-Audit thành công cần phản ánh thao tác đã commit. Những lần bị từ chối vì thiếu tiền đề có thể được ghi vào nhật ký an ninh với kết quả riêng, không được đọc nhầm thành bằng chứng bước đó đã hoàn tất.
+Success audits must reflect committed operations. Rejections due to missing prerequisites can be logged to security logs with a distinct outcome and must not be misread as evidence that the step completed.
 
-Các tín hiệu đáng quan sát gồm nhiều lần gọi bước cuối khi chưa duyệt, sử dụng bằng chứng sai phiên bản, xung đột idempotency và callback không khớp thao tác. Chỉ ghi thông tin cần thiết; tránh đưa token, bí mật xác thực hoặc toàn bộ dữ liệu nhạy cảm vào log.
+Observable signals include repeated calls to the final step before approval, use of evidence from a wrong version, idempotency conflicts, and callbacks not matching any operation. Log only necessary information; avoid placing tokens, authentication secrets, or full sensitive data into logs.
 
-## 17. Cách áp dụng vào một quy trình khác
+## 17. How to apply this to another workflow
 
-Với quy trình đặt hàng, đổi tài khoản nhận tiền, cấp quyền hay phát hành chứng từ, có thể thiết kế theo các bước sau:
+For an order placement, payout account change, permission grant, or document issuance workflow, design with the following steps:
 
-1. Xác định hành động tạo hậu quả quan trọng và mọi tiền đề phải đúng trước hành động đó.
-2. Vẽ quan hệ phụ thuộc, ghi rõ điều kiện chọn nhánh và điểm hội tụ của các bước song song.
-3. Với mỗi tiền đề, chỉ ra nguồn có thẩm quyền, phạm vi đối tượng, nội dung được kiểm tra và quy tắc hết hiệu lực.
-4. Xác định dữ liệu nào trở nên bất biến sau kiểm tra hoặc phê duyệt; thiết kế lại việc kiểm tra khi dữ liệu thay đổi.
-5. Đặt ranh giới transaction tại lúc tiêu thụ bằng chứng và tạo ý định thực hiện; bảo vệ cả tài nguyên dùng chung.
-6. Thiết kế idempotency, nhận diện thao tác, xử lý sự kiện lặp và đối soát kết quả chưa rõ.
-7. Kiểm tra mọi đường thực thi, gồm API, worker, callback, công cụ quản trị và xử lý hàng loạt.
-8. Viết ca kiểm thử bỏ bước, đảo bước, dùng bằng chứng chéo, sửa phiên bản và thực thi đồng thời.
+1. Identify actions that create significant consequences and all prerequisites that must be true before each action.
+2. Draw the dependency relationships, noting branch selection conditions and convergence points of parallel steps.
+3. For each prerequisite, specify the authoritative source, object scope, checked content, and expiration rules.
+4. Determine which data becomes immutable after verification or approval; redesign re-verification when data changes.
+5. Place transaction boundaries where evidence is consumed and execution intent is created; also protect shared resources.
+6. Design idempotency, operation identification, duplicate event handling, and reconciliation of unknown outcomes.
+7. Check every execution path, including APIs, workers, callbacks, admin tools, and batch processing.
+8. Write test cases for step skipping, step reordering, cross-evidence reuse, version modification, and concurrent execution.
 
-Bảo vệ thứ tự workflow đòi hỏi máy chủ chứng minh các tiền đề còn đúng cho chính hành động sắp thực hiện. Khi bằng chứng được ràng buộc với đúng nội dung và được tiêu thụ trong ranh giới nhất quán, việc đổi thứ tự gọi API không thể tự tạo ra quyền đi tiếp trong quy trình.
+Protecting workflow step ordering requires the server to prove that prerequisites remain true for the exact action about to be executed. When evidence is bound to exact content and consumed within a consistent boundary, changing the order of API calls cannot manufacture authority to advance through the workflow.

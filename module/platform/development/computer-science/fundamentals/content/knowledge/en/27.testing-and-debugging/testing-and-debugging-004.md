@@ -1,116 +1,116 @@
-# Đối chiếu kết quả với đặc tả và vấn đề xác định đáp án đúng
+# Verifying Results Against Specifications and the Test Oracle Problem
 
-Khi kiểm thử một chương trình, chúng ta thường chạy một đầu vào, nhận một kết quả rồi hỏi: **“Kết quả này có đúng không?”** Câu hỏi tưởng như đơn giản, nhưng câu trả lời chỉ có ý nghĩa khi biết chương trình **được yêu cầu làm gì** và có cách xác định **kết quả mong đợi**.
+When testing a program, we usually feed in an input, observe an output, and ask: **"Is this result correct?"** The question seems simple, yet the answer is only meaningful when we know what the program **is required to do** and have a way to determine the **expected result**.
 
-Ví dụ, chương trình tính phí vận chuyển trả về `30_000` đồng cho đơn hàng 499.000 đồng. Giá trị đó đúng hay sai? Nếu đặc tả quy định miễn phí vận chuyển cho đơn từ 500.000 đồng, kết quả này có vẻ đúng. Nhưng nếu đơn hàng là 500.000 đồng mà chương trình vẫn trả `30_000`, ta đã tìm thấy một sai lệch ở ranh giới. Nếu đặc tả chỉ viết “đơn hàng lớn được miễn phí vận chuyển”, ta **chưa có đủ thông tin** để biết kết quả nào đúng.
+For example, a shipping-fee calculator returns `30_000` VND for a 499,000 VND order. Is that value right or wrong? If the specification grants free shipping for orders from 500,000 VND, this result looks right. However, if the order is 500,000 VND and the program still returns `30_000`, we have found a boundary discrepancy. If the specification merely states "large orders get free shipping," we **do not yet have enough information** to know which result is right.
 
-Trong kiểm thử phần mềm, khả năng đưa ra phán quyết như vậy được gọi là **test oracle** (cơ chế xác định kết quả kiểm thử). Bài học này giải thích cách chuyển đặc tả thành tiêu chí kiểm chứng, so sánh kết quả thực tế với kết quả kỳ vọng và xử lý **oracle problem**: làm thế nào kiểm thử khi khó hoặc không thể biết trước đáp án đúng tuyệt đối.
+In software testing, the ability to render such a verdict is called a **test oracle**. This lesson explains how to turn specifications into verifiable criteria, compare actual results with expected results, and address the **oracle problem**: how to test when the exact right answer is hard or impossible to know in advance.
 
-Đây là một kỹ năng nền tảng của khoa học máy tính vì nó kết nối **logic và mệnh đề**, **thuật toán**, **biểu diễn dữ liệu**, **hợp đồng giao diện**, **cơ sở dữ liệu** và **hành vi hệ thống** với hoạt động phát triển, kiểm thử và gỡ lỗi.
+This is a foundational computer science skill because it connects **logic and predicates**, **algorithms**, **data representation**, **interface contracts**, **databases**, and **system behavior** with development, testing, and debugging.
 
-## 1. Thế nào là “đúng” trong kiểm thử phần mềm?
+## 1. What does "correct" mean in software testing?
 
-### 1.1. Đúng so với một tiêu chuẩn xác định
+### 1.1. Correct relative to a defined standard
 
-Trong kiểm thử, **expected result** là hành vi hoặc kết quả được chờ đợi theo một tiêu chuẩn; **actual result** là những gì hệ thống thực sự thực hiện. Kiểm thử đối chiếu hai bên và đưa ra kết luận theo tiêu chí được xác định trước.
+In testing, the **expected result** is the behavior or output anticipated under a standard; the **actual result** is what the system actually produces. Testing compares the two and draws a conclusion according to predefined criteria.
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| Đầu vào (input) | Dữ liệu và điều kiện đưa vào hệ thống | Tổng tiền đơn hàng 500.000 đồng |
-| Điều kiện ban đầu (precondition) | Trạng thái cần có trước khi chạy | Đơn hàng chưa thanh toán, dữ liệu hợp lệ |
-| Đặc tả (specification) | Quy tắc hệ thống phải tuân thủ | Từ 500.000 đồng được miễn phí giao hàng |
-| Kết quả kỳ vọng (expected) | Đầu ra hoặc trạng thái phù hợp đặc tả | Phí vận chuyển = 0 đồng |
-| Kết quả thực tế (actual) | Đầu ra, lỗi, trạng thái hay tác dụng phụ thực tế | Phí vận chuyển = 30.000 đồng |
-| Tiêu chí so sánh (oracle/check) | Quy tắc quyết định phù hợp hay không | Hai giá trị phí phải bằng nhau |
+| Input | Data and conditions supplied to the system | Order subtotal 500,000 VND |
+| Precondition | State required before execution | Unpaid order, valid data |
+| Specification | Rules the system must follow | Orders from 500,000 VND get free delivery |
+| Expected result | Output or state matching the specification | Shipping fee = 0 VND |
+| Actual result | Observed output, error, state, or side effects | Shipping fee = 30,000 VND |
+| Comparison criterion (oracle/check) | Rule deciding whether they match | Both fee values must be equal |
 
-Nếu kỳ vọng là 0 nhưng thực tế là 30.000, phép đối chiếu phát hiện **sự không phù hợp với đặc tả đang dùng**.
+If the expectation is 0 but actual is 30,000, the comparison detects **non-conformance with the specification in use**.
 
-Tuy nhiên, một kiểm thử đạt **không chứng minh phần mềm đúng với mọi đầu vào**. Nó chỉ cung cấp bằng chứng rằng hệ thống đáp ứng những điều kiện đã được kiểm tra. Kiểm thử không chạy có thể bỏ sót lỗi; đặc tả sai hoặc oracle sai có thể khiến kết quả kiểm thử gây hiểu lầm.
+However, a passing test **does not prove the software is right for all inputs**. It only provides evidence that the system meets the tested conditions. Untested cases can harbor bugs; a wrong specification or wrong oracle can make test results misleading.
 
-### 1.2. Ba lớp đúng đắn cần phân biệt
+### 1.2. Three layers of correctness to distinguish
 
-- **Đúng theo yêu cầu (conformance):** hành vi phù hợp hợp đồng, quy tắc và tiêu chí chấp nhận đã công bố.
-- **Đúng theo mục đích sử dụng (fitness for purpose):** phần mềm thực sự giải quyết được nhu cầu của người dùng. Yêu cầu có thể được mô tả sai, thiếu hoặc không phản ánh tình huống thực tế.
-- **Đúng trong bối cảnh vận hành:** ngoài giá trị đầu ra, hệ thống còn đáp ứng ràng buộc về thời gian, tính nhất quán dữ liệu, quyền truy cập, khả năng phục hồi và những yêu cầu phi chức năng khác.
+- **Conformance:** behavior matches published contracts, rules, and acceptance criteria.
+- **Fitness for purpose:** the software genuinely solves user needs. Requirements may be misstated, incomplete, or fail to reflect real scenarios.
+- **Operational correctness:** beyond output values, the system satisfies timing constraints, data consistency, access control, resilience, and other non-functional requirements.
 
-Một chức năng có thể vượt mọi bài kiểm thử dựa trên yêu cầu hiện tại nhưng vẫn gây sai sót nghiệp vụ nếu yêu cầu viết thiếu. Vì vậy, chất lượng kiểm thử phụ thuộc cả **chất lượng đặc tả**.
+A feature can pass every test written against current requirements yet still cause business errors if the requirements are incomplete. Therefore, test quality depends on **specification quality** as well.
 
-## 2. Đặc tả là gì và lấy từ đâu?
+## 2. What is a specification and where does it come from?
 
-**Đặc tả phần mềm** mô tả hành vi hệ thống phải có trong những điều kiện xác định. Đặc tả không nhất thiết là một tài liệu dài; nó có thể xuất hiện dưới nhiều hình thức.
+A **software specification** describes the behavior a system must exhibit under defined conditions. A specification need not be a lengthy document; it can take many forms.
 
-| Hình thức | Ví dụ | Lưu ý |
+| Form | Example | Note |
 | --- | --- | --- |
-| Yêu cầu bằng ngôn ngữ tự nhiên | “Đơn từ 500.000 đồng miễn phí vận chuyển” | Có thể mơ hồ, thiếu trường hợp biên |
-| Bảng quyết định | Các mức đơn hàng → mức phí | Dễ kiểm tra đủ tổ hợp điều kiện |
-| Hợp đồng API | HTTP status, schema JSON, quy tắc lỗi | Cần mô tả ngữ nghĩa, không chỉ kiểu |
-| Tiền điều kiện/hậu điều kiện | Đầu vào hợp lệ → đầu ra không âm | Hữu ích khi lập luận hình thức |
-| Bất biến (invariant) | Số dư tài khoản không âm trong phạm vi quy định | Thường cần kiểm tra qua nhiều trạng thái |
-| Quy tắc nghiệp vụ | Không cho hoàn tiền vượt khoản đã thanh toán | Cần xác định trạng thái và ngoại lệ |
-| Tiêu chí chấp nhận | Given–When–Then cho một luồng | Giúp liên hệ với mục đích người dùng |
-| Chuẩn bên ngoài | Chuẩn giao thức, định dạng, quy định áp dụng | Phải xác định phiên bản và phạm vi áp dụng |
+| Natural-language requirement | "Orders from 500,000 VND get free shipping" | Can be vague or lack boundary cases |
+| Decision table | Order tiers → fee levels | Easy to check completeness of condition combinations |
+| API contract | HTTP status, JSON schema, error rules | Must describe semantics, not only types |
+| Preconditions/postconditions | Valid input → non-negative output | Useful for formal reasoning |
+| Invariants | Account balance non-negative within rules | Often needs checking across multiple states |
+| Business rules | Disallow refunds exceeding paid amount | Needs defined states and exceptions |
+| Acceptance criteria | Given–When–Then for a flow | Connects directly to user goals |
+| External standards | Protocol, format, regulatory standards | Must specify version and scope |
 
-**Mã nguồn hiện tại không tự động là đặc tả đúng.** Nếu viết kiểm thử với kỳ vọng sao chép chính cách mã hiện tại tính toán, lỗi trong mã có thể được sao chép vào bài kiểm thử và trở thành “đáp án” sai.
+**Existing source code is not automatically the right specification.** Writing tests whose expectations copy how current code computes risks copying bugs into the tests, turning them into false "answers."
 
-### 2.1. Làm rõ các chỗ mơ hồ trước khi chọn đáp án
+### 2.1. Clarifying ambiguities before choosing answers
 
-Đặc tả “Miễn phí giao hàng cho đơn từ 500.000 đồng” vẫn cần trả lời:
+The specification "Free delivery for orders from 500,000 VND" still needs answers to:
 
-1. Tổng tiền tính **trước hay sau giảm giá**?
-2. Đơn hàng đúng **500.000 đồng** có miễn phí không?
-3. Đơn hàng gồm nhiều sản phẩm thì tính trên tổng nào?
-4. Phí vận chuyển có phụ thuộc vùng giao hàng hoặc phương thức giao không?
-5. Nếu tổng tiền âm, không phải số nguyên hoặc thiếu dữ liệu thì xử lý thế nào?
-6. Đơn vị là VND hay một loại tiền tệ khác?
-7. Quy tắc áp dụng ở thời điểm tạo giỏ hàng hay thời điểm chốt đơn?
+1. Is subtotal calculated **before or after discounts**?
+2. Is an order of exactly **500,000 VND** free?
+3. For multi-item orders, which total is used?
+4. Does the shipping fee depend on delivery zone or shipping method?
+5. How are negative totals, non-integers, or missing data handled?
+6. Is the currency VND or another currency?
+7. Does the rule apply when adding to cart or at checkout confirmation?
 
-Nếu chưa có câu trả lời, đừng “đoán cho hợp lý” rồi coi đoán định là yêu cầu đã được phê duyệt. Hãy ghi nhận điểm chưa rõ và thống nhất với người chịu trách nhiệm nghiệp vụ.
+If answers are missing, do not "guess what sounds reasonable" and treat guesses as approved requirements. Record ambiguities and align with the business owner.
 
-### 2.2. Chuyển câu tự nhiên thành một đặc tả có thể kiểm thử
+### 2.2. Turning natural language into a testable specification
 
-Để minh họa, **giả sử** nhóm đã thống nhất quy tắc sau:
+To illustrate, **suppose** the team agrees on the following rule:
 
-> Với tổng tiền sản phẩm sau giảm giá, trước phí vận chuyển, tính bằng số nguyên đồng Việt Nam: nếu tổng tiền nhỏ hơn 500.000 đồng thì phí vận chuyển là 30.000 đồng; nếu tổng tiền từ 500.000 đồng trở lên thì phí vận chuyển là 0 đồng. Tổng tiền không phải số nguyên an toàn hoặc âm là đầu vào không hợp lệ và phải bị từ chối.
+> For product subtotal after discounts and before shipping, expressed as integer Vietnamese dong: if subtotal is strictly less than 500,000 VND, shipping fee is 30,000 VND; if subtotal is 500,000 VND or more, shipping fee is 0 VND. A subtotal that is not a safe integer or is negative is invalid input and must be rejected.
 
-Ta có thể biểu diễn hàm tính phí bằng biểu thức:
+We can express the fee function mathematically:
 
 \[
 \operatorname{fee}(s)=
 \begin{cases}
-\text{lỗi đầu vào}, & s\notin\mathbb{Z},\;s<0,\text{ hoặc }s\text{ ngoài miền số nguyên an toàn},\\
+\text{input error}, & s\notin\mathbb{Z},\;s<0,\text{ or }s\text{ outside safe integer range},\\
 30{,}000, & 0\leq s<500{,}000,\\
 0, & 500{,}000\leq s\leq \mathrm{MAX\_SAFE\_INTEGER}.
 \end{cases}
 \]
 
-Biểu thức xác định rõ ba nhóm đầu vào và các điểm biên. Nó cung cấp cơ sở để xây dựng các trường hợp kiểm thử.
+The formula clearly defines three input groups and boundary points. It provides a basis for constructing test cases.
 
-## 3. Quy trình đối chiếu expected và actual
+## 3. Workflow for comparing expected and actual results
 
-Một bài kiểm thử thường gồm bốn hành động quen thuộc: **Arrange → Act → Assert**, đôi khi bổ sung Cleanup.
+A test typically follows four familiar actions: **Arrange → Act → Assert**, sometimes followed by Cleanup.
 
-1. **Arrange (chuẩn bị):** xây dựng dữ liệu, trạng thái, thời gian và phụ thuộc cần thiết.
-2. **Act (thực hiện):** gọi chức năng, API hoặc thao tác người dùng.
-3. **Assert (đối chiếu):** so sánh giá trị, lỗi, trạng thái và tác dụng phụ với đặc tả.
-4. **Cleanup (dọn dẹp):** giải phóng tài nguyên hoặc khôi phục trạng thái kiểm thử khi cần.
+1. **Arrange:** set up data, state, time, and required dependencies.
+2. **Act:** invoke the function, API, or user action.
+3. **Assert:** compare values, errors, states, and side effects against the specification.
+4. **Cleanup:** release resources or restore test state when needed.
 
 ```mermaid
 flowchart TD
-    SPEC["Đặc tả / hợp đồng"] --> ORACLE["Xác định kết quả hoặc thuộc tính kỳ vọng"]
-    INPUT["Dữ liệu và điều kiện ban đầu"] --> RUN["Thực thi hệ thống"]
-    RUN --> ACTUAL["Quan sát kết quả thực tế"]
-    ORACLE --> CMP{"So sánh theo tiêu chí"}
+    SPEC["Specification / contract"] --> ORACLE["Determine expected result or property"]
+    INPUT["Input data and preconditions"] --> RUN["Execute system"]
+    RUN --> ACTUAL["Observe actual result"]
+    ORACLE --> CMP{"Compare against criteria"}
     ACTUAL --> CMP
-    CMP -->|"Phù hợp"| PASS["PASS trong phạm vi kiểm tra"]
-    CMP -->|"Không phù hợp"| FAIL["FAIL: điều tra sai lệch"]
-    CMP -->|"Chưa thể kết luận"| UNK["INCONCLUSIVE: cần thêm bằng chứng"]
+    CMP -->|"Matches"| PASS["PASS within tested scope"]
+    CMP -->|"Mismatches"| FAIL["FAIL: investigate deviation"]
+    CMP -->|"Inconclusive"| UNK["INCONCLUSIVE: more evidence needed"]
 ```
 
-Trạng thái **không thể kết luận** quan trọng trong những hệ thống mà kiểm tra bị gián đoạn, môi trường không ổn định, kết quả có xác suất hoặc kỳ vọng còn mơ hồ. Không nên tự động đổi “không quan sát được kết quả” thành “đạt”.
+The **inconclusive** status is important in systems where execution is interrupted, environments are unstable, results are probabilistic, or expectations remain ambiguous. Never automatically turn "could not observe result" into "pass."
 
-### 3.1. Ví dụ với TypeScript và Vitest
+### 3.1. Example with TypeScript and Vitest
 
-Triển khai mẫu theo đặc tả đã thống nhất:
+Sample implementation following the agreed specification:
 
 ```ts
 // shipping.ts
@@ -123,7 +123,7 @@ export function shippingFeeVnd(subtotalVnd: number): number {
 }
 ```
 
-Kiểm thử đối chiếu từ bảng kỳ vọng độc lập với mã thực thi:
+Verification test using an expectation table independent of the implementation code:
 
 ```ts
 // shipping.test.ts
@@ -138,17 +138,17 @@ describe("shippingFeeVnd", () => {
     { subtotal: 500_000, expected: 0 },
     { subtotal: 500_001, expected: 0 },
     { subtotal: 1_000_000, expected: 0 }
-  ])("phí cho $subtotal là $expected", ({ subtotal, expected }) => {
-    // Arrange: giá trị subtotal, expected từ đặc tả
-    // Act: chạy hàm
+  ])("fee for $subtotal is $expected", ({ subtotal, expected }) => {
+    // Arrange: subtotal value, expected from specification
+    // Act: run function
     const actual = shippingFeeVnd(subtotal);
 
-    // Assert: kết quả thực tế phải bằng kết quả kỳ vọng
+    // Assert: actual result must equal expected result
     expect(actual).toBe(expected);
   });
 
   it.each([-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
-    "từ chối subtotal không hợp lệ: %s",
+    "rejects invalid subtotal: %s",
     (subtotal) => {
       expect(() => shippingFeeVnd(subtotal)).toThrow(RangeError);
     }
@@ -156,11 +156,11 @@ describe("shippingFeeVnd", () => {
 });
 ```
 
-Điểm cần nhận ra: giá trị `expected` được viết từ **quy tắc nghiệp vụ**, không được tính bằng cách sao chép biểu thức điều kiện trong hàm `shippingFeeVnd`. Nhờ vậy, một lỗi như thay `>=` bằng `>` có thể bị phát hiện tại đầu vào đúng 500.000 đồng.
+Key takeaway: the `expected` values are written from **business rules**, not computed by copying the conditional expression inside `shippingFeeVnd`. Thus, a bug such as replacing `>=` with `>` is caught at the exact 500,000 VND input.
 
-### 3.2. Một bài kiểm thử có thể cho kết quả “xanh” nhưng vô nghĩa
+### 3.2. A test that turns "green" yet proves nothing
 
-Ví dụ sau có vấn đề:
+The following example is flawed:
 
 ```ts
 const actual = shippingFeeVnd(500_000);
@@ -168,60 +168,60 @@ const expected = shippingFeeVnd(500_000);
 expect(actual).toBe(expected);
 ```
 
-Hai vế gọi cùng hàm với cùng dữ liệu; nếu hàm sai một cách nhất quán thì bài kiểm thử vẫn đạt. Đây là ví dụ của **oracle không độc lập**.
+Both sides call the same function with the same data; if the function is consistently wrong, the test still passes. This is an example of a **non-independent oracle**.
 
-Tương tự, không nên viết:
+Similarly, do not write:
 
 ```ts
 const actual = shippingFeeVnd(500_000);
 expect(actual === 0 || actual === 30_000).toBe(true);
 ```
 
-Nếu đặc tả yêu cầu kết quả phải bằng 0, phép kiểm tra cho phép cả 30.000 quá lỏng và không phát hiện được lỗi mà ta quan tâm.
+If the specification requires 0, a check accepting both 0 and 30,000 is too weak and misses the bug we care about.
 
-## 4. Kỹ thuật tạo dữ liệu kiểm thử từ đặc tả
+## 4. Techniques for creating test data from specifications
 
-Dữ liệu kiểm thử nên được chọn có chủ đích để kiểm tra các quy tắc, không chỉ vài giá trị ngẫu nhiên.
+Test data should be deliberately chosen to exercise rules, not just a few random values.
 
-### 4.1. Phân lớp tương đương (equivalence partitioning)
+### 4.1. Equivalence partitioning
 
-Chia miền đầu vào thành những nhóm dự kiến có cùng kiểu hành vi:
+Divide the input domain into groups expected to exhibit the same type of behavior:
 
-| Lớp | Điều kiện | Kết quả kỳ vọng |
+| Class | Condition | Expected result |
 | --- | --- | --- |
-| Không hợp lệ: âm | `s < 0` | Bị từ chối |
-| Không hợp lệ: sai kiểu số | `NaN`, vô cực, số thập phân, số vượt miền an toàn | Bị từ chối |
-| Hợp lệ: chưa đạt ngưỡng | `0 ≤ s < 500_000` | Phí 30.000 |
-| Hợp lệ: đạt ngưỡng | `s ≥ 500_000` trong miền an toàn | Phí 0 |
+| Invalid: negative | `s < 0` | Rejected |
+| Invalid: wrong numeric form | `NaN`, infinity, decimals, unsafe integers | Rejected |
+| Valid: below threshold | `0 ≤ s < 500_000` | Fee 30,000 |
+| Valid: at/above threshold | `s ≥ 500_000` within safe range | Fee 0 |
 
-Kiểm tra một hoặc một số đại diện mỗi lớp giúp bao phủ các hành vi khác nhau. Tuy nhiên, không được tự cho rằng mọi đầu vào trong cùng một lớp thực sự hoạt động như nhau: đây là một **giả thuyết thiết kế kiểm thử** cần có cơ sở từ đặc tả và mã nguồn.
+Testing one or more representatives from each class covers distinct behaviors. Still, never assume all inputs in the same class necessarily behave identically: it is a **test-design hypothesis** grounded in the specification and code.
 
-### 4.2. Phân tích giá trị biên (boundary value analysis)
+### 4.2. Boundary value analysis
 
-Nếu điều kiện sử dụng ngưỡng 500.000, hãy ưu tiên:
+If a condition uses the 500,000 threshold, prioritize:
 
-- `499_999`: ngay dưới ngưỡng.
-- `500_000`: đúng tại ngưỡng.
-- `500_001`: ngay trên ngưỡng.
+- `499_999`: immediately below threshold.
+- `500_000`: right at threshold.
+- `500_001`: immediately above threshold.
 
-Những điểm này dễ lộ lỗi `>` so với `>=`, sai một đơn vị hoặc làm tròn sai. Cũng nên xem các biên của miền hợp lệ như 0, giá trị âm, `Number.MAX_SAFE_INTEGER` và giá trị ngoài miền.
+These points readily expose `>` vs. `>=`, off-by-one, or rounding bugs. Also inspect valid domain edges such as 0, negatives, `Number.MAX_SAFE_INTEGER`, and out-of-range values.
 
-### 4.3. Bảng quyết định khi có nhiều điều kiện
+### 4.3. Decision tables for multiple conditions
 
-Nếu công ty thêm miễn phí vận chuyển cho thành viên VIP, phép kiểm tra giờ phụ thuộc ít nhất hai yếu tố. Một bảng quyết định minh họa:
+If the company adds free shipping for VIP members, the check now depends on at least two factors. An illustrative decision table:
 
-| Tổng tiền hợp lệ | VIP | Phí mong đợi |
+| Valid subtotal | VIP | Expected fee |
 | --- | --- | --- |
-| Dưới 500.000 | Không | 30.000 |
-| Dưới 500.000 | Có | 0 |
-| Từ 500.000 | Không | 0 |
-| Từ 500.000 | Có | 0 |
+| Below 500,000 | No | 30,000 |
+| Below 500,000 | Yes | 0 |
+| From 500,000 | No | 0 |
+| From 500,000 | Yes | 0 |
 
-Bảng giúp phát hiện tổ hợp còn thiếu. Chỉ tạo bảng sau khi quy tắc VIP đã được xác nhận, vì đặc tả ban đầu **không quy định** về VIP.
+Tables uncover missing combinations. Only build the table after the VIP rule is confirmed, because the initial specification **did not mention** VIPs.
 
-### 4.4. Kiểm thử theo chuyển trạng thái
+### 4.4. State-transition testing
 
-Với đối tượng có trạng thái, một cặp đầu vào/đầu ra thường chưa đủ. Ví dụ đơn hàng có chuỗi:
+For stateful objects, a single input/output pair is often insufficient. For example, an order follows:
 
 ```text
 DRAFT --submit--> SUBMITTED --pay--> PAID --ship--> SHIPPED
@@ -229,68 +229,68 @@ DRAFT --submit--> SUBMITTED --pay--> PAID --ship--> SHIPPED
                     +--cancel--> CANCELLED
 ```
 
-Cần xác định các chuyển trạng thái hợp lệ, không hợp lệ và tác dụng phụ đi kèm. Nếu đặc tả nói “đơn đã giao không thể hủy”, test oracle phải kiểm tra **trạng thái sau thao tác**, mã lỗi và dữ liệu lưu trữ chứ không chỉ nội dung thông báo trên giao diện.
+Identify valid transitions, invalid transitions, and accompanying side effects. If the specification states "a shipped order cannot be cancelled," the test oracle must inspect **post-operation state**, error codes, and persisted data rather than only UI message text.
 
-## 5. Test oracle: nguồn nào quyết định kết quả đúng?
+## 5. Test oracle: which source decides the right result?
 
-**Test oracle** là cơ chế cung cấp kỳ vọng hoặc nhận định mà ta dùng để phân loại kết quả kiểm thử. Oracle có thể là một hàm tính đáp án, một bộ quy tắc, một hệ thống tham chiếu, một bảng dữ liệu hoặc con người có chuyên môn.
+A **test oracle** is the mechanism providing expectations or judgments used to classify test outcomes. An oracle can be an answer-computing function, rule set, reference system, lookup table, or human expert.
 
-| Loại oracle | Ví dụ | Ưu điểm | Rủi ro hoặc giới hạn |
+| Oracle type | Example | Advantages | Risks or limitations |
 | --- | --- | --- | --- |
-| **Đáp án chính xác** | `2 + 3 = 5`; phí đúng bằng 0 | Dễ tự động hóa | Phải có đặc tả chính xác |
-| **Quy tắc/bất biến** | Tổng tiền không âm; kết quả sắp xếp tăng dần | Không cần biết toàn bộ đầu ra | Thuộc tính có thể quá yếu |
-| **Hệ thống tham chiếu** | So sánh parser mới với parser chuẩn | Bao phủ nhiều tình huống | Bản tham chiếu cũng có thể sai |
-| **Phiên bản trước (regression)** | Snapshot JSON đã duyệt | Phát hiện thay đổi bất ngờ | Dễ giữ nguyên hành vi cũ vốn sai |
-| **Con người đánh giá** | Chất lượng bản dịch hoặc giao diện | Xem xét được ngữ cảnh | Tốn chi phí và có tính chủ quan |
-| **Thống kê/ngưỡng** | Tỉ lệ lỗi dưới mức chấp nhận | Phù hợp kết quả có biến động | Cần mẫu đủ đại diện và tiêu chí rõ |
-| **Quan hệ biến đổi (metamorphic)** | Khi nhân dữ liệu đầu vào, quan hệ đầu ra phải được giữ | Dùng được khi đáp án chính xác khó tính | Chỉ kiểm tra một quan hệ, không chứng minh đúng hoàn toàn |
+| **Exact answer** | `2 + 3 = 5`; fee equals 0 | Easy to automate | Requires an exact specification |
+| **Rules/invariants** | Non-negative total; non-decreasing sorted output | No need to know full output | Property may be too weak |
+| **Reference system** | Comparing new parser to standard parser | Covers many scenarios | Reference implementation may also have bugs |
+| **Previous version (regression)** | Approved JSON snapshot | Catches unexpected changes | Risks preserving old buggy behavior |
+| **Human evaluation** | Translation quality or UI clarity | Accounts for context | Costly and subjective |
+| **Statistical/threshold** | Error rate below acceptable limit | Suits variable outcomes | Needs representative samples and clear criteria |
+| **Metamorphic relations** | Scaling inputs preserves output relation | Usable when exact answer is hard | Tests only one relation, not full correctness |
 
-Oracle càng phù hợp với **rủi ro cần phát hiện**, kết luận của kiểm thử càng đáng tin. Không có oracle tốt cho mọi bài toán và mọi loại đầu vào.
+The better an oracle aligns with the **risks to detect**, the more reliable the test conclusion. No single oracle works best for every problem and input type.
 
-### 5.1. Oracle có thể sai hoặc mâu thuẫn
+### 5.1. Oracles can be wrong or contradictory
 
-Giả sử tài liệu mô tả “miễn phí từ 500.000” nhưng bảng ví dụ lại ghi 500.000 → 30.000. Hai nguồn mâu thuẫn. Không thể sửa bằng cách ưu tiên tùy tiện nguồn dễ kiểm tra hơn. Cần làm rõ với người có thẩm quyền và ghi lại quy tắc được xác nhận.
+Suppose documentation states "free from 500,000" while an example table shows `500,000 → 30,000`. Two sources conflict. Do not resolve it by arbitrarily picking whichever is easier to test. Clarify with the decision-maker and record the confirmed rule.
 
-Ngay cả oracle được tự động hóa cũng là **mã phần mềm**, có thể chứa lỗi do dùng sai đơn vị, sai làm tròn, đọc nhầm đặc tả hoặc tính trên dữ liệu đã bị biến đổi.
+Even an automated oracle is **software code**, which can contain bugs from wrong units, wrong rounding, misread specs, or computing over mutated data.
 
-### 5.2. Độ mạnh của oracle
+### 5.2. Oracle strength
 
-Một oracle chỉ kiểm tra `actual !== undefined` yếu hơn oracle kiểm tra đúng kết quả và trạng thái. Tuy nhiên, oracle mạnh hơn thường tốn công xây dựng và dễ phụ thuộc vào chi tiết triển khai.
+An oracle checking only `actual !== undefined` is weaker than one verifying exact outputs and state. However, stronger oracles cost more to build and can become coupled to implementation details.
 
-Ví dụ, với API tạo đơn:
+For example, with an order-creation API:
 
-- Chỉ kiểm tra HTTP 200: rất yếu.
-- Kiểm tra status 201 và mã đơn hợp lệ: tốt hơn.
-- Kiểm tra tổng tiền, tồn kho, trạng thái lưu, sự kiện nghiệp vụ và không có giao dịch trùng: phù hợp hơn cho một luồng quan trọng.
+- Checking only HTTP 200: very weak.
+- Checking status 201 and valid order ID: better.
+- Checking total amount, inventory, persisted status, business events, and no duplicate transactions: more appropriate for a critical flow.
 
-**Kiểm tra đúng hành vi đã cam kết**, tránh khóa kiểm thử vào những chi tiết nội bộ không cần thiết như thứ tự hàm được gọi hoặc tên biến cục bộ.
+**Verify promised behavior**, avoiding coupling tests to unnecessary internal details like helper call order or local variable names.
 
-## 6. Oracle problem: khi không biết trước đáp án đúng
+## 6. The oracle problem: when the exact answer is not known beforehand
 
-Trong nhiều bài toán, tính được đáp án kỳ vọng có thể **khó ngang hoặc khó hơn** việc chạy chương trình cần kiểm tra:
+In many problems, computing the expected answer can be **as hard as or harder than** running the program under test:
 
-- Một thuật toán tối ưu tìm tuyến đường gần tốt nhất giữa rất nhiều điểm.
-- Mô hình học máy trả lời một câu hỏi bằng ngôn ngữ tự nhiên.
-- Hệ thống gợi ý xếp hạng hàng nghìn sản phẩm.
-- Chương trình mô phỏng thời tiết hoặc các hiện tượng vật lý phức tạp.
-- Hệ thống phân tán xử lý các yêu cầu đến đồng thời.
-- Thuật toán xử lý ảnh, âm thanh hay dữ liệu đo lường có sai số.
+- An optimization algorithm finding near-optimal routes among many points.
+- A machine learning model answering a natural-language question.
+- A recommender system ranking thousands of products.
+- Software simulating weather or complex physical phenomena.
+- A distributed system processing concurrent incoming requests.
+- Image, audio, or noisy measurement processing algorithms.
 
-Với các trường hợp này, đôi khi **không tồn tại một giá trị expected đơn giản** để ghi vào `expect(actual).toBe(expected)`. Đây là **vấn đề xác định test oracle**.
+In these cases, sometimes **no simple expected value exists** to plug into `expect(actual).toBe(expected)`. This is the **test oracle problem**.
 
-Điều đó **không có nghĩa phần mềm không thể kiểm thử**. Ta có thể kiểm tra từng phần của hành vi bằng thuộc tính, quan hệ giữa các lần chạy, hệ thống tham chiếu, mẫu dữ liệu đã được chuyên gia gán nhãn hoặc kiểm tra dựa trên hợp đồng.
+That **does not mean the software is untestable**. We can verify aspects of behavior through properties, cross-run relationships, reference systems, expert-labeled datasets, or contract-based checks.
 
-### 6.1. Kiểm tra thuộc tính thay vì tính sẵn toàn bộ đáp án
+### 6.1. Checking properties instead of precomputing the full answer
 
-Giả sử cần kiểm thử hàm `sortNumbers` với đầu vào dài hàng triệu phần tử. Ta có thể không muốn tự viết một mảng kỳ vọng khổng lồ.
+Suppose we need to test `sortNumbers` on inputs with millions of elements. We may not want to hand-write a giant expected array.
 
-Một kết quả được sắp xếp tăng dần phải thỏa mãn ít nhất:
+An ascending sorted output must satisfy at least:
 
-1. Độ dài đầu ra bằng độ dài đầu vào.
-2. Mỗi phần tử xuất hiện với **số lần bằng nhau** ở đầu vào và đầu ra.
-3. Các phần tử kề nhau theo thứ tự không giảm.
+1. Output length equals input length.
+2. Each element appears the **exact same number of times** in input and output.
+3. Adjacent elements are in non-decreasing order.
 
-Với miền số nguyên hữu hạn, các thuộc tính này **đủ để đặc trưng** một kết quả sắp xếp không giảm đúng; với dữ liệu có comparator tùy biến hoặc giá trị đặc biệt như `NaN`, phải xác định lại quan hệ thứ tự và ngữ nghĩa so sánh.
+For finite integer domains, these properties **suffice to characterize** a valid non-decreasing sort; with custom comparators or special values like `NaN`, ordering relations and comparison semantics must be redefined.
 
 ```ts
 function isNonDecreasing(xs: readonly number[]): boolean {
@@ -331,41 +331,41 @@ function checkSortResult(
 }
 ```
 
-Ví dụ này áp dụng cho mảng số không chứa `NaN`; để đơn giản nên dùng số nguyên an toàn. Với nhiều bản ghi có khóa trùng, còn phải xác định **stability** (thứ tự tương đối của các bản ghi bằng khóa có cần giữ nguyên hay không) nếu đặc tả yêu cầu sắp xếp ổn định.
+This example applies to numeric arrays free of `NaN`; for simplicity, use safe integers. When multiple records share keys, **stability** (whether relative order of equal-key records must be preserved) must also be checked if required by the specification.
 
 ### 6.2. Property-based testing
 
-Thay vì chỉ chạy vài mẫu tự viết, **property-based testing** tạo nhiều đầu vào, kiểm tra cùng một thuộc tính và thường cố thu nhỏ đầu vào gây lỗi.
+Instead of running only a few hand-written examples, **property-based testing** generates many inputs, checks the same property, and usually tries to shrink failing inputs.
 
-Ví dụ mã giả với thư viện tạo dữ liệu:
+Pseudocode example with a data-generation library:
 
 ```ts
-// Pseudocode: tên API minh họa, không gắn với thư viện cụ thể.
+// Pseudocode: illustrative API names, not tied to a specific library.
 for (const input of generateIntegerArrays()) {
   const output = sortNumbers(input);
   checkSortResult(input, output);
 }
 ```
 
-Một thư viện property-based thật còn có tính năng tạo dữ liệu trong miền, seed để tái lập và shrinking để rút gọn trường hợp thất bại. **Sinh nhiều đầu vào không thay thế oracle**; nếu thuộc tính kiểm tra sai hoặc quá yếu, hàng nghìn lần chạy vẫn có thể bỏ sót lỗi.
+A real property-based library also provides domain-constrained generation, seeds for reproducibility, and shrinking to minimize failing cases. **Generating many inputs does not replace an oracle**; if the checked property is wrong or too weak, thousands of runs can still miss defects.
 
-### 6.3. Metamorphic testing: so sánh các lần chạy với nhau
+### 6.3. Metamorphic testing: comparing executions against each other
 
-**Metamorphic testing** kiểm tra quan hệ giữa đầu ra khi đầu vào được biến đổi theo một quy tắc đã biết. Ta có thể chưa biết đáp án cụ thể cho từng đầu vào nhưng biết quan hệ nào phải được giữ.
+**Metamorphic testing** checks relationships between outputs when inputs are transformed according to a known rule. We might not know the exact answer for any single input, yet we know how outputs must relate.
 
-Ví dụ chuyển độ C sang độ F theo công thức `F(C) = 9C/5 + 32`. Nếu tăng nhiệt độ đầu vào lên 10°C thì kết quả Fahrenheit phải tăng 18°F:
+For instance, converting Celsius to Fahrenheit using `F(C) = 9C/5 + 32`. Increasing input temperature by 10°C must increase Fahrenheit output by 18°F:
 
 \[
 F(C+10)-F(C)=18.
 \]
 
-Mã kiểm thử:
+Test code:
 
 ```ts
 import { expect, it } from "vitest";
 import { celsiusToFahrenheit } from "./temperature";
 
-it("tăng 10°C làm tăng 18°F", () => {
+it("increasing by 10°C increases by 18°F", () => {
   const values = [-40, -10, 0, 20, 100];
 
   for (const c of values) {
@@ -377,72 +377,72 @@ it("tăng 10°C làm tăng 18°F", () => {
 });
 ```
 
-Quan hệ này giúp phát hiện một số lỗi nhưng **không đủ** để chứng minh công thức hoàn toàn đúng. Chẳng hạn `F(C) = 1.8C + 31` cũng thỏa mãn quan hệ tăng 10°C → tăng 18°F nhưng sai ở mọi giá trị đúng một độ. Vì vậy, nên kết hợp với một **điểm neo** độc lập như `F(0) = 32`.
+This relation catches certain defects, yet **is insufficient** to prove the formula completely right. For instance, `F(C) = 1.8C + 31` satisfies the +10°C → +18°F relation while being off by one degree everywhere. Hence, pair it with an independent **anchor point** such as `F(0) = 32`.
 
-Một quan hệ biến đổi khác cho hàm sắp xếp: hoán vị thứ tự đầu vào không được thay đổi **đa tập** kết quả, và việc sắp xếp lần thứ hai phải cho cùng kết quả nếu đầu ra đã đúng thứ tự.
+Another metamorphic relation for sorting: permuting input order must not change the output **multiset**, and sorting a second time must yield the same result if the output is already ordered.
 
-### 6.4. Differential testing: so sánh các triển khai
+### 6.4. Differential testing: comparing implementations
 
-Khi có hai hoặc nhiều triển khai độc lập của cùng một hợp đồng, ta có thể chạy cùng đầu vào và so sánh kết quả đã chuẩn hóa.
+When two or more independent implementations of the same contract exist, we can feed them the same input and compare normalized outputs.
 
-Ví dụ một bộ phân tích cú pháp JSON tự viết được đối chiếu với thư viện đáng tin cậy trên những chuỗi JSON hợp lệ. Nếu hai bộ phân tích cho kết quả khác nhau, đó là **dấu hiệu cần điều tra**.
+For example, a custom JSON parser is compared against a trusted library on valid JSON strings. If the two parsers disagree, that is a **signal to investigate**.
 
-Cần thận trọng:
+Be cautious:
 
-- Các thư viện có thể áp dụng phiên bản chuẩn hoặc chế độ tương thích khác nhau.
-- Hai triển khai có thể có lỗi giống nhau.
-- Bản tham chiếu không tự động là chân lý tuyệt đối.
-- Khác nhau về cách biểu diễn đối tượng, thứ tự khóa hay làm tròn không nhất thiết là lỗi nếu hợp đồng cho phép.
+- Libraries may follow different standard versions or compatibility modes.
+- Both implementations may share the same bug.
+- The reference implementation is not automatically absolute truth.
+- Differences in object formatting, key order, or rounding are not necessarily bugs if allowed by the contract.
 
-Việc so sánh cần dựa vào **ngữ nghĩa** được yêu cầu thay vì luôn so sánh chuỗi byte đầu ra.
+Comparisons should rely on required **semantics** rather than always comparing raw output byte strings.
 
-### 6.5. Con người và hệ thống có tính xác suất
+### 6.5. Humans and probabilistic systems
 
-Với phân loại ảnh, chatbot hay hệ gợi ý, một kết quả “đúng” có thể phụ thuộc nhãn từ con người, đánh giá chuyên gia, tiêu chuẩn an toàn và thước đo thống kê.
+For image classification, chatbots, or recommenders, a "correct" outcome may depend on human labels, expert judgment, safety standards, and statistical metrics.
 
-Có thể áp dụng:
+Applicable practices include:
 
-- Bộ dữ liệu đánh giá đã được gán nhãn và xem xét chất lượng.
-- Nhiều người chấm độc lập khi kết quả có tính chủ quan.
-- Metric như precision, recall hoặc tỉ lệ sai theo nhóm tình huống.
-- Kiểm tra vi phạm các quy tắc cứng (ví dụ đầu ra không được lộ dữ liệu nhạy cảm).
-- Thử nghiệm trên các kịch bản đại diện và giám sát sau triển khai.
+- Reviewed, labeled evaluation datasets.
+- Multiple independent raters when outputs are subjective.
+- Metrics like precision, recall, or error rates segmented by scenario group.
+- Hard-rule violation checks (e.g., output must never leak sensitive data).
+- Testing on representative scenarios and post-deployment monitoring.
 
-Không nên dùng một điểm số tổng hợp để kết luận mọi phản hồi đều đúng. Đặc biệt, mô hình có thể đạt điểm trung bình cao nhưng mắc lỗi nghiêm trọng ở nhóm tình huống hiếm hoặc có tác động lớn.
+Do not use a single aggregate score to conclude every response is right. In particular, a model may score high on average while failing severely on rare or high-impact scenarios.
 
-## 7. So sánh đúng loại kết quả: bằng nhau có nghĩa gì?
+## 7. Comparing the right types of results: what does equality mean?
 
-Một phép `actual === expected` có thể đúng với số nguyên đơn giản, nhưng không đủ hoặc không phù hợp cho mọi dữ liệu.
+A check like `actual === expected` may work for simple integers, yet be insufficient or wrong for other data.
 
-### 7.1. Số nguyên, số thực và đơn vị đo
+### 7.1. Integers, floats, and measurement units
 
-- Với **số lượng**, **số tiền biểu diễn bằng số nguyên** hoặc mã trạng thái, thường cần so sánh chính xác.
-- Với **số thực dấu phẩy động**, các phép tính có thể phát sinh sai số làm tròn.
-- Với **tiền tệ có phần thập phân**, có thể dùng số nguyên theo đơn vị nhỏ nhất hoặc thư viện thập phân phù hợp quy tắc tài chính; không tự ý đặt dung sai lớn che lỗi làm tròn tiền.
+- For **counts**, **integer-represented money**, or status codes, exact equality is usually required.
+- For **floating-point numbers**, arithmetic can introduce rounding errors.
+- For **decimal currencies**, use integer minor units or a decimal library matching financial rules; never set a loose tolerance that hides currency rounding bugs.
 
-Ví dụ JavaScript:
+JavaScript example:
 
 ```ts
 const actual = 0.1 + 0.2;
 
-// Có thể thất bại do cách biểu diễn số thực nhị phân:
+// Can fail due to binary floating-point representation:
 console.assert(actual === 0.3);
 
-// Hợp lý hơn cho phép tính dấu phẩy động thông thường:
+// More reasonable for ordinary floating-point math:
 console.assert(Math.abs(actual - 0.3) < 1e-12);
 ```
 
-Một so sánh số thực thực tế thường dùng **dung sai tuyệt đối hoặc tương đối**, tùy quy mô:
+Practical float comparisons often combine **absolute and relative tolerances** depending on magnitude:
 
 \[
 |a-e|\leq \max(\epsilon_\text{abs},\epsilon_\text{rel}\cdot |e|).
 \]
 
-Dung sai phải được lựa chọn từ sai số thuật toán, đơn vị đo và mức chính xác nghiệp vụ, không phải chọn tùy tiện để “cho test xanh”. Với kết quả gần 0, dung sai tuyệt đối thường cần thiết.
+Tolerances must be chosen from algorithmic error bounds, measurement units, and business precision—not arbitrarily picked "to turn tests green." Near zero, absolute tolerance is usually needed.
 
-### 7.2. Danh sách có cần đúng thứ tự?
+### 7.2. Does a list need exact order?
 
-Giả sử API tìm kiếm trả về các mục:
+Suppose a search API returns items:
 
 ```json
 [
@@ -451,225 +451,224 @@ Giả sử API tìm kiếm trả về các mục:
 ]
 ```
 
-Nếu đặc tả yêu cầu sắp xếp theo điểm giảm dần, thứ tự là phần của hợp đồng. Nếu đặc tả chỉ nói trả về **tập các ID phù hợp**, so sánh mảng theo vị trí có thể báo lỗi giả. Khi đó cần chuẩn hóa và so sánh tập hoặc đa tập theo đúng yêu cầu, đồng thời phân biệt dữ liệu trùng có được chấp nhận hay không.
+If the specification requires sorting by descending score, order is part of the contract. If it only states returning the **set of matching IDs**, positional array comparison can produce false failures. Normalize and compare as sets or multisets per requirements, while distinguishing whether duplicates are allowed.
 
-### 7.3. JSON, cấu trúc dữ liệu và schema
+### 7.3. JSON, data structures, and schemas
 
-Nhiều phép đối chiếu cần:
+Many comparisons need to:
 
-- Kiểm tra đủ trường bắt buộc và kiểu dữ liệu.
-- Kiểm tra ràng buộc miền giá trị, ví dụ `totalVnd >= 0`.
-- Kiểm tra giá trị chính xác ở các trường mang ý nghĩa nghiệp vụ.
-- Bỏ qua trường biến động nếu **hợp đồng cho phép**, chẳng hạn `requestId`.
-- Phân biệt trường không tồn tại, giá trị `null` và chuỗi rỗng nếu API quy định khác nhau.
+- Verify all required fields and data types.
+- Check value-range constraints, e.g. `totalVnd >= 0`.
+- Verify exact values on business-meaningful fields.
+- Ignore volatile fields if **permitted by contract**, such as `requestId`.
+- Distinguish missing fields, `null` values, and empty strings if the API treats them differently.
 
-Không nên xóa quá nhiều trường trước khi so sánh, vì như vậy có thể bỏ qua lỗi cần phát hiện.
+Do not strip too many fields before comparing, as doing so can mask bugs that should be caught.
 
-### 7.4. Thời gian, ngẫu nhiên và bất định
+### 7.4. Time, randomness, and nondeterminism
 
-Với thời gian hiện tại hoặc mã định danh ngẫu nhiên, không nên khẳng định một giá trị cố định không thể dự đoán. Có thể:
+For current timestamps or random IDs, avoid asserting unpredictable fixed values. Instead:
 
-- **Tiêm đồng hồ giả (fake clock)** vào đơn vị được kiểm thử để kiểm soát thời gian.
-- Kiểm tra định dạng, độ dài, tính duy nhất trong phạm vi được yêu cầu đối với ID.
-- Kiểm tra khoảng thời gian cho phép thay vì một timestamp tuyệt đối.
-- Cố định seed khi cần tái lập thử nghiệm có yếu tố ngẫu nhiên.
+- **Inject a fake clock** into the unit under test to control time.
+- Verify format, length, and uniqueness within required scope for IDs.
+- Check an allowed time window instead of an exact absolute timestamp.
+- Fix a random seed when reproducibility is needed in randomized tests.
 
-Tuy nhiên, **dùng seed cố định không tự động chứng minh bộ sinh ngẫu nhiên an toàn cho mật mã**. Đó là vấn đề khác, cần tiêu chuẩn và phương pháp đánh giá phù hợp.
+However, **using a fixed seed does not automatically prove a random generator is cryptographically secure**. That is a separate concern requiring suitable standards and evaluation methods.
 
-## 8. Khi kết quả bao gồm trạng thái và tác dụng phụ
+## 8. When results include state and side effects
 
-Nhiều chức năng không chỉ trả về một giá trị. Ví dụ thao tác chuyển tiền có thể trả `success: true` nhưng ghi sai số dư hoặc trừ tiền hai lần. Khi đó, kết quả cần kiểm tra là **hành vi tổng thể**:
+Many operations do more than return a value. For example, a money transfer might return `success: true` yet record the wrong balance or deduct money twice. Here, the outcome to verify is **overall behavior**:
 
 \[
-\text{Kết quả quan sát}=(\text{response},\ \text{state sau},\ \text{tác dụng phụ},\ \text{lỗi},\ \text{thời gian}).
+\text{Observed outcome}=(\text{response},\ \text{post-state},\ \text{side effects},\ \text{errors},\ \text{timing}).
 \]
 
-### 8.1. Ví dụ chuyển tiền
+### 8.1. Money transfer example
 
-Giả sử hợp đồng yêu cầu với giao dịch chuyển thành công số tiền `m` từ tài khoản A sang B:
+Suppose a contract requires for a successful transfer of amount `m` from account A to B:
 
 - `balanceA_after = balanceA_before - m`.
 - `balanceB_after = balanceB_before + m`.
-- Tổng số dư A và B không đổi nếu không có phí và không có giao dịch khác.
-- Không được tạo hai giao dịch ghi nhận cho một yêu cầu có khóa idempotency giống nhau theo hợp đồng.
+- Sum of balances A and B is unchanged if there are no fees or other transactions.
+- No duplicate transaction record is created for requests sharing the same idempotency key per contract.
 
-Kiểm thử có thể đọc lại dữ liệu trong kho sau khi thực hiện, chứ không chỉ kiểm tra response. Cũng phải xác định rõ trạng thái khi một bước thất bại: giao dịch có được rollback nguyên tử không, có thông báo lỗi phù hợp không?
+Tests can read data back from the store afterward rather than checking only the response. State on failure must also be specified: is the transaction atomically rolled back, and is an appropriate error returned?
 
-### 8.2. Hệ thống bất đồng bộ và nhất quán cuối cùng
+### 8.2. Asynchronous systems and eventual consistency
 
-Trong hệ thống phân tán, tác dụng phụ có thể xuất hiện sau một khoảng trễ:
+In distributed systems, side effects may appear after a delay:
 
 ```text
-HTTP nhận yêu cầu → hàng đợi thông điệp → worker xử lý → cập nhật cơ sở dữ liệu
+HTTP receives request → message queue → worker processes → database updated
 ```
 
-Kiểm tra ngay lập tức “bản ghi phải tồn tại” có thể thất bại dù hệ thống hoạt động đúng theo hợp đồng **eventual consistency**. Ngược lại, chờ vô hạn cũng không đúng.
+Immediately asserting "record must exist" can fail even when the system works correctly under **eventual consistency**. Conversely, waiting indefinitely is also wrong.
 
-Cần xác định:
+Determine:
 
-- Điều kiện nào phải đúng **ngay khi API phản hồi**?
-- Điều kiện nào được phép đúng **trong một khoảng thời gian hữu hạn**?
-- Khoảng thời gian và tỷ lệ hoàn thành nào là mục tiêu được chấp nhận?
-- Thao tác lặp lại hoặc trùng thông điệp phải có kết quả gì?
+- Which conditions must hold **immediately upon API response**?
+- Which conditions are allowed to hold **within a bounded time**?
+- What time window and completion rate are acceptable targets?
+- What outcome must repeated operations or duplicate messages produce?
 
-Ví dụ với điều kiện “đơn được đánh dấu xử lý trong tối đa 5 giây”, bài kiểm thử có thể polling theo khoảng ngắn đến khi điều kiện đúng hoặc hết hạn. Mốc 5 giây phải lấy từ yêu cầu đã thống nhất, không được tự nghĩ ra rồi xem là lỗi hệ thống.
+For example, with "order is marked processed within at most 5 seconds," tests can poll at short intervals until the condition holds or time expires. The 5-second bound must come from agreed requirements, not be invented and treated as a system bug.
 
-## 9. Xử lý kết quả kiểm thử mơ hồ hoặc không ổn định
+## 9. Handling ambiguous or unstable test results
 
-### 9.1. Phân biệt lỗi phần mềm, lỗi kiểm thử và giới hạn oracle
+### 9.1. Distinguishing software bugs, test bugs, and oracle limits
 
-Giả sử kiểm thử thất bại một lần nhưng chạy lại thì đạt. Có thể do:
+Suppose a test fails once and passes on rerun. Possible causes:
 
-- Lỗi tranh chấp hoặc race condition thật trong chương trình.
-- Dữ liệu kiểm thử bị dùng chung giữa các lần chạy.
-- Phụ thuộc mạng hoặc dịch vụ ngoài không ổn định.
-- Thời gian chờ quá ngắn so với hợp đồng.
-- Oracle sai, so sánh nhầm thứ tự hoặc kỳ vọng nhầm thời gian.
-- Nhiều thao tác nền làm thay đổi trạng thái ngoài dự kiến.
+- A real concurrency conflict or race condition in the program.
+- Test data shared across executions.
+- Unstable network or external dependencies.
+- Wait timeout shorter than promised by the contract.
+- Faulty oracle, wrong ordering comparison, or wrong timing expectation.
+- Background jobs mutating state unexpectedly.
 
-**Flaky test** là phép kiểm thử có kết quả không ổn định khi điều kiện kiểm tra được xem là tương đương. Không nên tự động loại bỏ kiểm thử flaky; cần xác định nguồn bất định và thiết kế khả năng tái lập.
+A **flaky test** produces inconsistent outcomes under conditions treated as equivalent. Do not automatically discard flaky tests; identify sources of nondeterminism and design for reproducibility.
 
-### 9.2. Một quy trình điều tra khi expected khác actual
+### 9.2. Investigation workflow when expected differs from actual
 
-1. **Ghi lại bằng chứng:** đầu vào, precondition, phiên bản mã, cấu hình, seed, đồng hồ, log và kết quả thực tế.
-2. **Xác minh oracle:** kỳ vọng được suy ra từ quy tắc nào; quy tắc có đủ rõ và còn hiệu lực không?
-3. **Tái hiện với trường hợp nhỏ nhất:** rút gọn dữ liệu hoặc chuỗi thao tác gây sai lệch.
-4. **Kiểm tra ranh giới:** số nguyên/float, múi giờ, thứ tự, trạng thái ban đầu, tính đồng thời.
-5. **Khoanh vùng mã:** truy ngược từ quan sát đến nơi xử lý, dùng breakpoint hoặc log có cấu trúc khi phù hợp.
-6. **Sửa đúng nguyên nhân:** sửa logic hoặc làm rõ đặc tả; nếu oracle sai thì sửa kiểm thử và ghi nhận lý do.
-7. **Tăng bảo vệ hồi quy:** thêm bài kiểm thử cho tình huống vừa được phát hiện.
+1. **Record evidence:** inputs, preconditions, code version, configuration, seed, clock, logs, and actual outcome.
+2. **Verify the oracle:** which rule yields the expectation; is the rule clear and still current?
+3. **Reproduce with a minimal case:** shrink the data or action sequence causing the mismatch.
+4. **Check boundaries:** integer/float math, timezones, ordering, initial state, concurrency.
+5. **Localize in code:** trace backward from observation to processing logic using breakpoints or structured logs where appropriate.
+6. **Fix the actual cause:** fix logic or clarify specs; if the oracle was wrong, fix the test and record why.
+7. **Strengthen regression protection:** add a test covering the newly uncovered scenario.
 
-Đừng sửa giá trị `expected` thành `actual` chỉ để làm bài kiểm thử đạt. Việc đổi đáp án chỉ đúng khi đã xác minh rằng **đặc tả hoặc test oracle cũ không chính xác**.
+Do not change `expected` to match `actual` merely to make a test pass. Changing the expected answer is only valid after verifying that **the old specification or test oracle was wrong**.
 
-### 9.3. Ba loại kết luận nên được phân biệt
+### 9.3. Three verdicts to distinguish
 
-| Kết luận | Khi nào dùng | Hành động tiếp theo |
+| Verdict | When to use | Next action |
 | --- | --- | --- |
-| **Pass** | Quan sát thỏa các điều kiện đã định | Ghi nhận phạm vi kiểm chứng |
-| **Fail** | Có sai lệch rõ với đặc tả/oracle hợp lệ | Điều tra lỗi, bổ sung dữ liệu tái hiện |
-| **Inconclusive/Blocked** | Không chạy được, đặc tả mâu thuẫn, thiếu bằng chứng | Sửa môi trường hoặc làm rõ yêu cầu rồi kiểm tra lại |
+| **Pass** | Observations satisfy defined criteria | Record verified scope |
+| **Fail** | Clear mismatch against a valid spec/oracle | Investigate defect, add reproduction data |
+| **Inconclusive/Blocked** | Cannot run, conflicting spec, missing evidence | Fix environment or clarify requirements, then retest |
 
-Các framework có thể chỉ hỗ trợ trạng thái pass/fail/skip; nhóm phát triển vẫn nên giữ rõ nguyên nhân trong báo cáo, thay vì coi test bị skip là đã xác nhận đúng.
+Frameworks may only support pass/fail/skip statuses; development teams should still preserve actual reasons in reports rather than treating skipped tests as confirmed passes.
 
-## 10. Cách xây dựng oracle đáng tin cậy
+## 10. How to build reliable oracles
 
-Một quy trình có thể áp dụng trong nhiều dự án:
+A workflow applicable across many projects:
 
-**Bước 1 — Xác định mục tiêu của phép kiểm tra.** Muốn xác minh công thức, hợp đồng API, bất biến dữ liệu, chính sách bảo mật hay mục tiêu hiệu năng?
+**Step 1 — Identify the check's goal.** Are we verifying a formula, API contract, data invariant, security policy, or performance target?
 
-**Bước 2 — Tìm nguồn đặc tả có thẩm quyền.** Đọc quy tắc nghiệp vụ, hợp đồng hệ thống hoặc tiêu chuẩn áp dụng; ghi lại phạm vi phiên bản.
+**Step 2 — Locate authoritative specifications.** Read business rules, system contracts, or applicable standards; record version scope.
 
-**Bước 3 — Liệt kê điều kiện và trường hợp ngoại lệ.** Xác định đầu vào hợp lệ, không hợp lệ, biên, trạng thái và điều kiện môi trường.
+**Step 3 — Enumerate conditions and exceptions.** Identify valid inputs, invalid inputs, boundaries, states, and environmental conditions.
 
-**Bước 4 — Chọn loại oracle phù hợp.** Dùng expected chính xác khi tính được; thuộc tính/bất biến, quan hệ biến đổi hoặc tham chiếu độc lập khi không có đáp án đầy đủ.
+**Step 4 — Choose the right oracle type.** Use exact expected values when computable; use properties/invariants, metamorphic relations, or independent references when full answers are unavailable.
 
-**Bước 5 — Thiết kế phép so sánh theo ngữ nghĩa.** Số thực có dung sai phù hợp; tập và đa tập phải được so sánh đúng ý nghĩa; dữ liệu bất đồng bộ cần điều kiện thời gian.
+**Step 5 — Design semantic comparisons.** Floats need justified tolerances; sets and multisets must be compared appropriately; async data needs time bounds.
 
-**Bước 6 — Tách việc tính kỳ vọng khỏi mã đang kiểm thử khi có thể.** Bảng dữ liệu được duyệt, công thức độc lập và ví dụ thủ công giúp tránh lỗi chung giữa code và test.
+**Step 6 — Separate expectation calculation from code under test when possible.** Approved data tables, independent formulas, and manual examples prevent shared mistakes between code and tests.
 
-**Bước 7 — Xem xét trường hợp test có thể “đạt nhầm”.** Thử hình dung một lỗi cụ thể (đảo dấu `>=`, bỏ một bản ghi, trả lại dữ liệu cũ) và hỏi oracle hiện tại có phát hiện được không.
+**Step 7 — Check whether tests could "pass by accident."** Imagine a concrete bug (flip `>=` to `>`, drop a record, return stale data) and ask if the current oracle would catch it.
 
-**Bước 8 — Lưu bằng chứng có thể tái lập.** Kèm commit, phiên bản môi trường, input và nguyên nhân kiểm thử thất bại để hỗ trợ gỡ lỗi.
+**Step 8 — Store reproducible evidence.** Attach commits, environment versions, inputs, and failure reasons to aid debugging.
 
-### 10.1. Kiểm thử kiểm thử bằng mutation testing
+### 10.1. Testing the tests with mutation testing
 
-**Mutation testing** chủ động tạo các biến thể lỗi nhỏ trong mã, ví dụ đổi `>=` thành `>`, thay `+` bằng `-` hoặc xóa một điều kiện. Nếu bộ test vẫn đạt với phiên bản lỗi, có thể bộ test thiếu ca kiểm tra hoặc oracle quá yếu.
+**Mutation testing** deliberately injects small faulty changes into code—e.g., changing `>=` to `>`, `+` to `-`, or deleting a condition. If the test suite still passes on the mutated version, tests may lack cases or have weak oracles.
 
-Với ví dụ tính phí vận chuyển:
+In the shipping-fee example:
 
 ```diff
 - return subtotalVnd >= 500_000 ? 0 : 30_000;
 + return subtotalVnd > 500_000 ? 0 : 30_000;
 ```
 
-Ca kiểm thử tại đúng `500_000` phải phát hiện khác biệt này. Mutation testing không thay thế phân tích yêu cầu: một mutation sống sót có thể tương đương về hành vi trong miền đang xét, hoặc bộ kiểm thử chưa bao phủ đường đi đó.
+The test at `500_000` must catch this difference. Mutation testing does not replace requirement analysis: a surviving mutant may be behaviorally equivalent on the valid domain, or the suite may not yet cover that path.
 
-### 10.2. Traceability: nối yêu cầu với kiểm thử
+### 10.2. Traceability: linking requirements to tests
 
-Với hệ thống lớn, bảng truy vết cho biết yêu cầu nào được kiểm tra bởi bài nào:
+For larger systems, a traceability table shows which requirement is checked by which test:
 
-| Mã yêu cầu | Đặc tả | Bài kiểm thử |
+| Requirement ID | Specification | Test case |
 | --- | --- | --- |
-| SHIP-01 | Tổng dưới 500.000 → phí 30.000 | `subtotal=499_999` |
-| SHIP-02 | Tổng từ 500.000 → phí 0 | `subtotal=500_000` |
-| SHIP-03 | Tổng âm hoặc sai định dạng → lỗi | `subtotal=-1`, `NaN` |
-| SHIP-04 | Tiền dùng số nguyên an toàn | `subtotal=1.5`, số quá lớn |
+| SHIP-01 | Subtotal under 500,000 → fee 30,000 | `subtotal=499_999` |
+| SHIP-02 | Subtotal from 500,000 → fee 0 | `subtotal=500_000` |
+| SHIP-03 | Negative or invalid format → error | `subtotal=-1`, `NaN` |
+| SHIP-04 | Money uses safe integers | `subtotal=1.5`, oversized values |
 
-Mã yêu cầu ở bảng chỉ là ví dụ minh họa, không phải danh sách yêu cầu của một sản phẩm có thật. Khi yêu cầu thay đổi, bảng giúp tìm test nào cần được xem xét lại.
+Requirement IDs in the table are illustrative examples, not a real product's requirement list. When requirements change, the table helps locate tests needing review.
 
-## 11. Những sai lầm phổ biến
+## 11. Common pitfalls
 
-| Sai lầm | Vì sao nguy hiểm | Cách khắc phục |
+| Pitfall | Why it is dangerous | Mitigation |
 | --- | --- | --- |
-| Sao chép chính thuật toán đang kiểm thử để tính expected | Oracle có thể mắc cùng lỗi | Dùng bảng ví dụ, công thức độc lập, quy tắc nghiệp vụ |
-| Xem đầu ra hiện tại là đáp án đúng | Hợp thức hóa hành vi sai | Đối chiếu đặc tả và tiêu chí chấp nhận |
-| Chỉ kiểm tra “không ném lỗi” | Bỏ qua sai giá trị, trạng thái và tác dụng phụ | Assert hành vi quan trọng |
-| Không kiểm tra biên | Dễ bỏ sót lỗi dấu so sánh và làm tròn | Dùng boundary value analysis |
-| So sánh float bằng tuyệt đối trong mọi trường hợp | Có thể báo lỗi do sai số biểu diễn | Dùng dung sai được thiết kế theo bài toán |
-| Bỏ qua thứ tự hoặc dữ liệu trùng không đúng hợp đồng | Kết quả sai vẫn được chấp nhận | Chọn so sánh danh sách/tập/đa tập phù hợp |
-| Chốt expected khi đặc tả mơ hồ | Test có thể “đúng” theo giả định cá nhân | Làm rõ yêu cầu, ghi lại quyết định |
-| Dùng snapshot không được xem xét | Ghi nhớ hành vi sai như chuẩn hồi quy | Review thay đổi snapshot theo ngữ nghĩa |
-| Cố định một thời gian hoặc ID ngẫu nhiên không kiểm soát | Kiểm thử không ổn định | Tiêm đồng hồ, cố định seed, kiểm tra thuộc tính |
-| Giả định hệ thống bất đồng bộ cập nhật tức thì | Báo lỗi giả hoặc test flaky | Kiểm tra giới hạn thời gian theo hợp đồng |
-| Chỉ kiểm tra response, không kiểm tra dữ liệu | Bỏ sót tác dụng phụ sai | Assert trạng thái, sự kiện và bản ghi khi cần |
+| Copying the tested algorithm to compute expected values | Oracle can share the exact same bug | Use example tables, independent formulas, business rules |
+| Treating current output as the right answer | Institutionalizes buggy behavior | Verify against specs and acceptance criteria |
+| Checking only "throws no error" | Misses wrong values, state, and side effects | Assert key behaviors |
+| Omitting boundary checks | Easily misses comparison operator and rounding bugs | Apply boundary value analysis |
+| Comparing floats with exact equality everywhere | False failures from representation error | Use problem-justified tolerances |
+| Ignoring order or duplicates against contract | Wrong results get accepted | Match list/set/multiset comparison to spec |
+| Locking expected outcomes under vague specs | Tests "pass" based on personal assumptions | Clarify requirements, record decisions |
+| Accepting unreviewed snapshots | Locks buggy behavior as regression baseline | Review snapshot diffs semantically |
+| Hardcoding uncontrolled clocks or random IDs | Unstable tests | Inject clocks, fix seeds, check properties |
+| Assuming async systems update instantaneously | False failures or flaky tests | Poll within contract-defined time limits |
+| Checking only response, ignoring persisted data | Misses wrong side effects | Assert state, events, and records as needed |
 
-## 12. Bài tập vận dụng
+## 12. Applied exercises
 
-### Bài tập 1 — Viết bảng expected từ đặc tả
+### Exercise 1 — Writing an expected table from specifications
 
-Đặc tả: “Khách hàng được giảm 10% trên tổng tiền sản phẩm nếu tổng tiền ít nhất 1.000.000 đồng; mức giảm làm tròn xuống đến đồng; tổng tiền âm bị từ chối.”
+Specification: "Customers get a 10% discount on item subtotal if the subtotal is at least 1,000,000 VND; discount is rounded down to the nearest dong; negative subtotals are rejected."
 
-Hãy lập bảng expected cho tổng tiền `999_999`, `1_000_000`, `1_000_001`, `0` và `-1`. Nêu rõ expected đang là **mức giảm** hay **số tiền cần thanh toán**.
+Create an expected-results table for subtotals `999_999`, `1_000_000`, `1_000_001`, `0`, and `-1`. State clearly whether expected values represent the **discount amount** or **amount payable**.
 
-*Gợi ý:* Nếu kiểm tra **mức giảm**, các kết quả tương ứng là 0, 100.000, 100.000, 0 và lỗi đầu vào. Trường hợp 1.000.001 được giảm 100.000 đồng sau khi làm tròn xuống.
+*Hint:* If checking the **discount amount**, corresponding outputs are 0, 100,000, 100,000, 0, and input error. For 1,000,001, the discount is 100,000 VND after rounding down.
 
-### Bài tập 2 — Nhận diện oracle yếu
+### Exercise 2 — Identifying a weak oracle
 
-Xem kiểm thử:
+Inspect this test:
 
 ```ts
 const actual = normalizeEmail("TEST@EXAMPLE.COM");
 expect(actual.length).toBeGreaterThan(0);
 ```
 
-Điều gì vẫn có thể sai dù kiểm thử đạt? Hãy đưa ra một kiểm tra mạnh hơn **sau khi xác nhận quy tắc chuẩn hóa email**.
+What could still be wrong even when the test passes? Propose a stronger check **after confirming email normalization rules**.
 
-*Gợi ý:* Kiểm tra độ dài không cho biết địa chỉ có được chuẩn hóa đúng. Không được tự giả định rằng mọi phần trước dấu `@` phải đổi thành chữ thường: quy tắc áp dụng cần được xác nhận theo sản phẩm và chuẩn giao tiếp.
+*Hint:* Checking length does not show whether the address was normalized properly. Never assume the local part before `@` must always be lowercased: applicable rules must be confirmed against product and protocol standards.
 
-### Bài tập 3 — Bài toán khó biết đáp án
+### Exercise 3 — A problem where answers are hard to know
 
-Một hệ thống tìm đường đi trên đồ thị trọng số không âm. Với đồ thị rất lớn, bạn khó tính trước đường đi ngắn nhất cho từng cặp đỉnh. Hãy đề xuất ít nhất ba cách kiểm tra kết quả.
+A system finds paths on a graph with non-negative edge weights. On very large graphs, precomputing shortest paths for every vertex pair is difficult. Propose at least three ways to verify outputs.
 
-*Gợi ý:* Kiểm tra đường đi gồm các cạnh hợp lệ và bắt đầu/kết thúc đúng đỉnh; tổng trọng số được tính đúng; kiểm tra trên đồ thị nhỏ có đáp án đã biết; so sánh với thuật toán tham chiếu độc lập; kiểm tra quan hệ khi nhân đồng đều các trọng số dương với một hệ số dương. Một đường đi hợp lệ không nhất thiết là ngắn nhất.
+*Hint:* Verify the path uses valid edges and starts/ends at the right vertices; verify total weight calculation; test on small graphs with known answers; compare against an independent reference algorithm; verify the relation when scaling all positive weights uniformly by a positive factor. A valid path is not automatically the shortest one.
 
-### Bài tập 4 — Phát hiện oracle mâu thuẫn
+### Exercise 4 — Detecting conflicting oracles
 
-Tài liệu yêu cầu viết “đơn từ 500.000 đồng miễn phí vận chuyển”, nhưng một bảng test mẫu lại ghi `subtotal=500_000, expected=30_000`. Là người kiểm thử, bạn sẽ xử lý thế nào trước khi cập nhật test?
+Requirements state "orders from 500,000 VND get free shipping," while a sample test table lists `subtotal=500_000, expected=30_000`. As a tester, how do you handle this before updating the test?
 
-*Gợi ý:* Ghi nhận mâu thuẫn, tìm người phụ trách yêu cầu, thống nhất quy tắc và sửa tài liệu/test liên quan có lý do rõ ràng. Không tùy tiện chọn một trong hai vì thuận tiện.
+*Hint:* Document the conflict, consult the requirement owner, align on the rule, and update the relevant doc/test with a clear rationale. Do not arbitrarily pick one out of convenience.
 
-### Bài tập 5 — Đánh giá một API bất đồng bộ
+### Exercise 5 — Evaluating an asynchronous API
 
-Đặc tả nói: “Sau khi tạo đơn thành công, trạng thái xác nhận phải xuất hiện trong tối đa 3 giây.” API trả HTTP 202 ngay lập tức và worker cập nhật cơ sở dữ liệu trong nền. Vì sao một assertion chạy ngay sau HTTP 202 có thể không phù hợp? Thiết kế cách kiểm tra tốt hơn.
+The specification states: "After creating an order successfully, confirmed status must appear within at most 3 seconds." The API returns HTTP 202 immediately and a worker updates the database in the background. Why can an assertion running immediately after HTTP 202 be inappropriate? Design a better check.
 
-*Gợi ý:* Poll trạng thái với thời hạn 3 giây, xác nhận đơn đúng ID, phân biệt timeout, lỗi dữ liệu và request thất bại. Mốc 3 giây lấy trực tiếp từ đặc tả của bài tập.
+*Hint:* Poll status up to a 3-second deadline, verify the right order ID, and distinguish timeout, data errors, and failed requests. The 3-second bound comes directly from the exercise's specification.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-1. Test oracle khác với hàm mà ta đang kiểm thử ở điểm nào?
-2. Vì sao một bài kiểm thử vượt qua không chứng minh chương trình đúng với mọi đầu vào?
-3. Khi đặc tả thiếu quy tắc cho một trường hợp biên, điều gì cần làm trước khi viết expected?
-4. Phân lớp tương đương và phân tích giá trị biên hỗ trợ tạo test thế nào?
-5. Khi không có đáp án chính xác, có thể dùng bất biến, metamorphic testing và differential testing ra sao?
-6. Vì sao một thuộc tính đúng vẫn có thể không đủ mạnh để phát hiện lỗi?
-7. Trong kiểm thử API bất đồng bộ, cần phân biệt kết quả nào là tức thời và kết quả nào cần chờ?
-8. Khi expected khác actual, vì sao cần kiểm tra cả đặc tả và oracle trước khi quyết định sửa mã?
+1. How does a test oracle differ from the function being tested?
+2. Why does a passing test not prove a program is right for all inputs?
+3. When a specification omits a rule for a boundary case, what must happen before writing expected values?
+4. How do equivalence partitioning and boundary value analysis assist test creation?
+5. When exact answers are unavailable, how can invariants, metamorphic testing, and differential testing help?
+6. Why can a true property still be too weak to catch defects?
+7. When testing an async API, what needs to be distinguished between immediate outcomes and outcomes requiring waiting?
+8. When expected differs from actual, why check both the specification and oracle before modifying code?
 
-## 14. Tổng kết
+## 14. Summary
 
-**Kiểm thử là đối chiếu hành vi thực tế với một kỳ vọng có căn cứ.** Giá trị của kết quả kiểm thử phụ thuộc đồng thời vào ba yếu tố: đặc tả đủ rõ, phép quan sát phản ánh đúng hành vi cần kiểm tra và oracle có khả năng phân biệt đúng/sai theo tiêu chí đã chọn.
+**Testing is comparing actual behavior against a grounded expectation.** The value of test results depends simultaneously on three factors: sufficiently clear specifications, observations reflecting the behavior under test, and an oracle capable of distinguishing right from wrong under chosen criteria.
 
-Với bài toán đơn giản, oracle có thể là một giá trị expected chính xác. Với bài toán phức tạp, kết quả bất định hoặc không thể tính trước, ta cần kết hợp thuộc tính, bất biến, quan hệ giữa các lần chạy, hệ thống tham chiếu và đánh giá chuyên môn. Không có oracle nào thay thế được việc hiểu **hợp đồng và rủi ro thực sự của phần mềm**.
+For simple problems, the oracle may be an exact expected value. For complex problems, nondeterministic outcomes, or uncomputable pre-answers, combine properties, invariants, cross-run relations, reference systems, and expert evaluation. No oracle replaces understanding **the software's actual contracts and risks**.
 
-Khi rèn luyện kiểm thử và gỡ lỗi, hãy luôn hỏi: **“Đáp án đúng đến từ đâu, trong điều kiện nào, và kiểm tra hiện tại có thể bỏ sót những sai lệch gì?”** Câu hỏi ấy giúp biến một phép so sánh tự động thành bằng chứng có ý nghĩa về chất lượng chương trình.
-
+When practicing testing and debugging, always ask: **"Where does the right answer come from, under which conditions, and what discrepancies might the current check miss?"** That question turns an automated comparison into meaningful evidence of program quality.

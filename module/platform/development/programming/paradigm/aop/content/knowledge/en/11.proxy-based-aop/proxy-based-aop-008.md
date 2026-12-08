@@ -1,50 +1,50 @@
-# Khác biệt về phạm vi can thiệp giữa proxy và biến đổi mã
+# Differences in Interception Scope Between Proxies and Code Transformation
 
-## 1. Bài toán: một advice được khai báo nhưng không chạy ở mọi nơi
+## 1. The Problem: Advice Is Declared Yet Does Not Run Everywhere
 
-Trong **Aspect-Oriented Programming (AOP)**, **pointcut** chọn những *join point* mà hệ thống có thể can thiệp; **advice** là hành vi được thực thi tại những điểm được chọn. Tuy nhiên, từ “pointcut khớp một phương thức” tới “lần thực thi đó thật sự có advice” còn một điều kiện quan trọng: **cơ chế AOP phải nhìn thấy và can thiệp được đường thực thi ấy**.
+In **Aspect-Oriented Programming (AOP)**, a **pointcut** selects the *join points* where the system can intervene; **advice** is the behavior executed at the selected points. However, between “the pointcut matches a method” and “that execution actually runs advice” stands an essential condition: **the AOP mechanism must be able to see and intercept that execution path**.
 
-Hai nhóm triển khai thường gặp có phạm vi khác nhau:
+Two common implementation families have different scopes:
 
-- **Proxy/interceptor:** caller gọi vào **một đối tượng trung gian**. Chỉ những lời gọi đi qua trung gian, thuộc những phương thức nó hỗ trợ, mới được xử lý.
-- **Biến đổi mã (code/bytecode weaving/instrumentation):** công cụ bổ sung logic vào những điểm được chọn trong mã hoặc bytecode. Nếu một method execution thực sự đã được biến đổi, lời gọi vào method đó có thể kích hoạt advice **dù caller không đi qua một proxy ngoài**.
+- **Proxy/interceptor:** the caller invokes an **intermediary object**. Only calls going through that intermediary, belonging to the methods it supports, are handled.
+- **Code transformation (code/bytecode weaving/instrumentation):** a tool injects logic into selected points in source or bytecode. Once a method execution has actually been transformed, calls into that method can trigger advice **even if the caller does not go through an external proxy**.
 
-Vì vậy, cùng một ý định “ghi audit mỗi lần thực thi `process()`” có thể đem lại kết quả khác:
+Therefore, the same intent “audit every execution of `process()`” can produce different results:
 
 ~~~text
-Proxy ở ranh giới:
-  caller -> proxy.process() -> target.process() -> audit chạy
-  caller -> target.process()                 -> proxy audit KHÔNG chạy
-  target -> this.process()                   -> proxy audit KHÔNG chạy
+Boundary proxy:
+  caller -> proxy.process() -> target.process() -> audit runs
+  caller -> target.process()                 -> proxy audit DOES NOT run
+  target -> this.process()                   -> proxy audit DOES NOT run
 
-Giả sử đã woven đúng method execution process:
-  caller -> process()                        -> advice trong execution chạy
-  target -> this.process()                   -> advice trong execution chạy
+Assuming execution process is properly woven:
+  caller -> process()                        -> execution advice runs
+  target -> this.process()                   -> execution advice runs
 ~~~
 
-Các dòng “đã woven” chỉ đúng **nếu loại join point ấy được engine hỗ trợ và class/method thực sự nằm trong phạm vi biến đổi**. Không được suy ra mọi công cụ weaving sẽ thấy mọi thao tác Java.
+The “woven” lines hold **only if that join-point kind is supported by the engine and the class/method actually lies within transformation scope**. You must not infer that every weaving tool sees every Java operation.
 
-**Mục tiêu của bài:** nhận diện độ phủ theo đường gọi, phân biệt `call` và `execution`, hiểu self-invocation, phương thức `private/final/static`, constructor/field, giới hạn classloader/agent, và thiết kế kiểm thử để không nhầm **“có khai báo pointcut”** với **“được instrument thật”**.
+**Goal of this lesson:** identify coverage by call path, distinguish `call` and `execution`, understand self-invocation, `private`/`final`/`static` methods, constructors/fields, classloader/agent limits, and design tests so **“declaring a pointcut”** is never confused with **“actually being instrumented.”**
 
-## 2. Phân biệt rõ proxy, weaving và instrumentation
+## 2. Clearly Distinguishing Proxies, Weaving, and Instrumentation
 
-| Thành phần | Trách nhiệm | Điều kiện để can thiệp |
+| Component | Responsibility | Condition for Interception |
 | --- | --- | --- |
-| **JDK interface proxy** | Triển khai một interface, chuyển mỗi lời gọi trên proxy qua `InvocationHandler` | Caller dùng proxy; method thuộc interface mà proxy expose |
-| **Subclass proxy** | Dùng subclass ghi đè những method được phép override | Lời gọi đi qua subclass instance và cơ chế dispatch phù hợp |
-| **Compile-time weaving** | Kết hợp advice khi biên dịch | Source/class và join point được dệt vào artifact build |
-| **Post-compile/binary weaving** | Sửa class/JAR đã biên dịch | Đúng artifact và bytecode được weaver xử lý |
-| **Load-time weaving** | Biến đổi class khi JVM nạp/định nghĩa nó | Transformer/weaver có mặt đúng lúc và class được chọn |
-| **Runtime retransformation** | Biến đổi lại class đã định nghĩa, nếu JVM/agent hỗ trợ | Phải thỏa capability và giới hạn thay đổi class |
-| **Interceptor chain** | Tập handler bao quanh một lời gọi đi qua một ranh giới | Đường gọi nằm trong chuỗi interceptors được thiết lập |
+| **JDK interface proxy** | Implements an interface, routing each call on the proxy through `InvocationHandler` | Caller uses proxy; method belongs to an interface exposed by proxy |
+| **Subclass proxy** | Uses a subclass overriding overridable methods | Call enters subclass instance and uses eligible dispatch |
+| **Compile-time weaving** | Combines advice during compilation | Source/classes and join points are woven into the built artifact |
+| **Post-compile/binary weaving** | Modifies already-compiled classes/JARs | Right artifact and bytecode are processed by the weaver |
+| **Load-time weaving** | Transforms classes when JVM loads/defines them | Transformer/weaver is present in time and class is selected |
+| **Runtime retransformation** | Re-transforms already-defined classes if JVM/agent supports it | Must satisfy JVM capabilities and class-modification limits |
+| **Interceptor chain** | Set of handlers wrapping a call crossing a boundary | Call path passes through the configured interceptor chain |
 
-**Proxy có thể triển khai hành vi AOP mà không sửa bytecode của target.** Vì thế “AOP qua proxy” không nên bị gọi bừa là “đã dệt bytecode vào class”. Ngược lại, một class có bytecode được biến đổi vẫn có thể được gọi trực tiếp mà advice ở method execution chạy đúng, không cần proxy như điểm vào bắt buộc.
+**A proxy can implement AOP behavior without modifying the target's bytecode.** Hence “proxy-based AOP” should not loosely be called “bytecode-woven into the class.” Conversely, a class with transformed bytecode can still be called directly with method-execution advice running properly, without requiring a proxy as a mandatory entry point.
 
-**Thời điểm kết hợp** và **phạm vi pointcut** là hai trục độc lập: weaving trong build không tự cho phép can thiệp mọi join point; dùng proxy lúc runtime cũng không tự giới hạn advice chỉ ở kiểu `before` — proxy có thể bao quanh kết quả và ngoại lệ của những lời gọi nó nhìn thấy.
+**Binding time** and **pointcut scope** are two independent axes: weaving at build time does not automatically allow intercepting every join point; using runtime proxies does not automatically restrict advice to `before` only — a proxy can wrap results and exceptions of calls it sees.
 
-## 3. Đơn vị cốt lõi: lời gọi qua proxy hay method execution thật?
+## 3. Core Unit: Call Through Proxy or Actual Method Execution?
 
-Giả sử:
+Suppose:
 
 ~~~java
 interface Service {
@@ -56,52 +56,52 @@ class ServiceCore implements Service {
 }
 ~~~
 
-Đây chỉ là đoạn khai báo minh họa, không phải chương trình Java độc lập.
+This is merely an illustrative declaration snippet, not a standalone Java program.
 
-Nếu `Service proxy = makeProxy(new ServiceCore())` thì:
+If `Service proxy = makeProxy(new ServiceCore())`, then:
 
-- `proxy.save()` đi qua lớp proxy và có thể kích hoạt handler.
-- `new ServiceCore().save()` đi trực tiếp vào target khác; proxy không nhìn thấy.
-- `core.save()` với một tham chiếu giữ chính target bên trong proxy cũng bỏ qua handler.
-- Nếu `save()` từ chính `ServiceCore` gọi `this.save()` ở một phương thức khác, đường gọi nội bộ thường không đi qua proxy bên ngoài.
+- `proxy.save()` goes through the proxy layer and can trigger the handler.
+- `new ServiceCore().save()` goes directly to another target; the proxy never sees it.
+- `core.save()` using a reference holding the inner target directly also skips the handler.
+- If `ServiceCore` calls `this.save()` from another method, the internal call path usually does not go through the outer proxy.
 
-Ngược lại, nếu một **execution join point của `ServiceCore.save()` đã được woven vào bytecode**, thì lần nào JVM đi vào thân `save()` cũng có thể kích hoạt đoạn đã chèn, kể cả khi caller dùng tham chiếu trực tiếp hay gọi `this.save()`.
+Conversely, if an **execution join point of `ServiceCore.save()` has been woven into bytecode**, then every time the JVM enters the `save()` body, the injected code can trigger—even when the caller uses a direct reference or calls `this.save()`.
 
-**Không đánh đồng:** “proxy chặn lời gọi vào một interface method” với “ngôn ngữ AOP chọn mọi `method call join point`”. JDK `InvocationHandler` đứng ở **ranh giới lời gọi đi qua proxy**, còn một bytecode weaver có thể biểu đạt `call` tại từng vị trí gọi hoặc `execution` trong thân callee, tùy mô hình của công cụ.
+**Do not equate:** “a proxy intercepts calls to an interface method” with “an AOP language selects every `method call join point`.” JDK `InvocationHandler` sits at **the boundary of calls passing through the proxy**, whereas a bytecode weaver can express `call` at individual call sites or `execution` in the callee's body, depending on the tool's model.
 
-## 4. Bảng độ phủ so sánh
+## 4. Coverage Comparison Table
 
-| Tình huống | Interface proxy điển hình | Subclass proxy điển hình | Bytecode weaving khi hỗ trợ điểm đó |
+| Situation | Typical Interface Proxy | Typical Subclass Proxy | Bytecode Weaving When Supporting That Point |
 | --- | --- | --- | --- |
-| Gọi public method qua proxy | Có thể intercept | Có thể intercept nếu method override hợp lệ | Có thể, nếu callee/call site đã woven |
-| Gọi trực tiếp target bỏ qua proxy | Không qua handler proxy | Không qua instance subclass proxy | Có thể tại execution đã woven |
-| `this.otherMethod()` bên trong target | Thường bypass proxy ngoài | Có thể khác tùy thiết kế subclass và dispatch; không khái quát mọi trường hợp | Có thể tại execution/call đã woven |
-| Private method | Không là public interface method để JDK proxy chặn trực tiếp | Không override được private method | Có thể nếu pointcut/weaver hỗ trợ |
-| Final instance method | **Có thể intercept** lời gọi qua interface proxy | Không override final method | Có thể instrument body/call site nếu engine hỗ trợ |
-| Static method | Không có dispatch instance qua interface proxy | Không override method static | Có thể với engine hỗ trợ static execution/call |
-| Constructor execution | Không phải lời gọi method qua proxy đã tồn tại | Không tương đương một method override | Có thể với engine hỗ trợ constructor join point |
-| Field get/set trực tiếp | Không tự chặn field access | Không tự intercept field opcode | Có thể khi field join point được hỗ trợ |
-| Một lệnh `throw` hoặc `catch` trong thân method | Handler có thể quan sát exception thoát khỏi method, không tự thấy từng `catch` | Tương tự ở ranh giới override | Phụ thuộc engine có loại join point tương ứng |
-| Method trả `CompletableFuture` | Có thể thấy đối tượng Future được trả từ method qua proxy | Có thể ở method được override | Có thể thấy method return; không tự có task completion |
-| Mã thuộc JDK/native hoặc thư viện ngoài | Chỉ API/đường gọi proxy expose | Phụ thuộc subclassing/access | Tùy quyền biến đổi, phạm vi và giới hạn JVM/tool |
+| Call public method via proxy | Can intercept | Can intercept if method override is valid | Possible, if callee/call site is woven |
+| Call target directly bypassing proxy | Does not go through proxy handler | Does not go through subclass proxy instance | Possible at woven execution |
+| `this.otherMethod()` inside target | Usually bypasses outer proxy | Can differ by subclass design and dispatch; do not overgeneralize | Possible at woven execution/call |
+| Private method | Not a public interface method for JDK proxy to intercept directly | Cannot override private method | Possible if pointcut/weaver supports |
+| Final instance method | **Can intercept** calls via interface proxy | Cannot override final method | Can instrument body/call site if engine supports |
+| Static method | No instance dispatch via interface proxy | Cannot override static method | Possible with engine supporting static execution/call |
+| Constructor execution | Not a method call through an existing proxy | Not equivalent to a method override | Possible with engine supporting constructor join points |
+| Direct field get/set | Does not automatically intercept field access | Does not automatically intercept field opcodes | Possible when field join points are supported |
+| A `throw` or `catch` statement inside method body | Handler can observe exceptions escaping the method, not every inner `catch` | Similar at override boundary | Depends on engine having matching join-point kinds |
+| Method returning `CompletableFuture` | Can observe the Future object returned through proxy | Possible on overridden methods | Can observe method return; does not automatically capture task completion |
+| Code in JDK/native or external libraries | Only API/paths exposed by proxy | Depends on subclassing/access | Depends on transformation rights, scope, and JVM/tool limits |
 
-Bảng thể hiện **khả năng**, không phải lời hứa mọi AOP engine sẽ cung cấp đủ. Với bytecode weaving, cần kiểm tra **mô hình join point, phạm vi class, classloader, module, quyền công cụ và thời điểm biến đổi**. Với proxy, phải biết caller thực tế có sử dụng proxy hay không.
+The table shows **possibilities**, not a promise that every AOP engine provides all of them. With bytecode weaving, verify **join-point model, class scope, classloaders, modules, tool permissions, and transformation timing**. With proxies, know whether the caller actually uses the proxy.
 
-### 4.1. “Final method proxy không chặn được” có luôn đúng?
+### 4.1. Is “Proxies Cannot Intercept Final Methods” Always True?
 
-Không. Một **subclass proxy** cần override target method, nên `final` cản việc override. Nhưng một **JDK interface proxy** đứng trước lời gọi trên interface: handler vẫn có thể chạy rồi gọi vào implementation mà method là `final`. Hai kỹ thuật đều được gọi là proxy nhưng hạn chế khác nhau.
+No. A **subclass proxy** needs to override the target method, so `final` blocks overriding. Yet a **JDK interface proxy** sits in front of interface calls: the handler can still run and then invoke an implementation whose method is `final`. Both techniques are called proxies, yet their restrictions differ.
 
-### 4.2. “Private method không thể có advice” có luôn đúng?
+### 4.2. Is “Private Methods Cannot Have Advice” Always True?
 
-Không. JDK interface proxy không intercept trực tiếp private method vì nó không thuộc interface public mà proxy expose. Song một **weaver có hỗ trợ bytecode execution join point** có thể chèn logic vào private method. Quyết định có thực sự chèn được còn phụ thuộc class và công cụ.
+No. JDK interface proxies do not directly intercept private methods because they are not part of the public interface exposed by the proxy. However, a **weaver supporting bytecode execution join points** can inject logic into private methods. Whether injection actually happens also depends on the class and tool.
 
-### 4.3. Constructor có kết quả trả về không?
+### 4.3. Do Constructors Have Return Values?
 
-Constructor là một loại điểm riêng với lifecycle khởi tạo đối tượng, không đơn thuần là một phương thức instance trả về object qua interface proxy. Một weaving model có thể định nghĩa constructor call/execution hoặc initialization; **không suy ra** từ việc proxy chặn `run()` rằng nó cũng chặn mọi `new Target()`.
+A constructor is a distinct kind of point tied to object initialization lifecycle, not simply an instance method returning an object through an interface proxy. A weaving model may define constructor call/execution or initialization; **do not infer** from a proxy intercepting `run()` that it also intercepts every `new Target()`.
 
-## 5. Self-invocation: nguyên nhân phổ biến nhất của “advice biến mất”
+## 5. Self-Invocation: The Most Common Cause of “Disappearing Advice”
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 class InvoiceService {
@@ -115,27 +115,27 @@ class InvoiceService {
 }
 ~~~
 
-Đây là mã minh họa không độc lập. Nếu caller gọi `proxy.submit()`, proxy ngoài có thể intercept `submit`. Nhưng `submit()` gọi `validate()` và `persist()` trên **`this` của target**. Trong mô hình wrapper bên ngoài, hai lời gọi đó không đi qua proxy nên những interceptor chỉ gắn trên method qua proxy có thể không chạy.
+This is non-standalone illustrative code. If the caller calls `proxy.submit()`, the outer proxy can intercept `submit`. Yet `submit()` invokes `validate()` and `persist()` on **the target's `this`**. In an external-wrapper model, those two calls do not cross the proxy, so interceptors attached only to proxy-invoked methods may not run.
 
-Ngược lại, nếu bytecode của `validate()` và `persist()` thực sự được woven ở **execution join point**, các lần gọi nội bộ vẫn có thể đi qua mã chèn.
+Conversely, if the bytecode of `validate()` and `persist()` was genuinely woven at **execution join points**, internal calls can still traverse the injected code.
 
-### Giải pháp với proxy
+### Solutions With Proxies
 
-- Đặt chính sách tại **ranh giới public API** thực sự đi qua proxy, nếu chính sách cho phép.
-- Tổ chức lại các thao tác cần interception thành hợp đồng service/đối tượng khác và gọi qua **proxy được quản lý**, không qua tham chiếu target thô.
-- Tránh dùng self-reference/proxy injection không minh bạch chỉ để “ép” advice chạy; dễ tạo vòng phụ thuộc và khó test.
-- Nếu một chính sách bảo mật hoặc tính nhất quán bắt buộc không được phép bypass, cân nhắc thực thi bất biến ấy ngay trong domain boundary hoặc dùng cơ chế can thiệp có độ phủ được xác minh.
+- Place policy at a **public API boundary** that actually goes through the proxy, if policy permits.
+- Reorganize operations needing interception into another service/object contract and invoke through a **managed proxy**, not a raw target reference.
+- Avoid opaque self-reference/proxy injection just to “force” advice to run; it easily introduces circular dependencies and testing pain.
+- If a mandatory security or consistency policy must never be bypassed, enforce that invariant directly within the domain boundary or use an interception mechanism with verified coverage.
 
-Điều không nên làm là giả định **mọi lời gọi nội bộ luôn bị bypass trong mọi kỹ thuật proxy**: subclass dispatch và những cơ chế proxy đặc biệt có thể khác. Hãy mô tả **chính xác wrapper, target instance và đường dispatch** được dùng.
+What not to do is assume **all internal calls are always bypassed in every proxy technique**: subclass dispatch and specialized proxy mechanisms can behave differently. Describe the **exact wrapper, target instance, and dispatch path** being used.
 
-## 6. Method call và method execution khác nhau ra sao?
+## 6. How Do Method Call and Method Execution Differ?
 
-Trong những mô hình AOP phân biệt hai loại join point:
+In AOP models distinguishing these two join-point kinds:
 
-- **Call join point:** một điểm **gọi** phương thức, gắn với call site của caller.
-- **Execution join point:** một lần **thực thi thân** phương thức, gắn với callee.
+- **Call join point:** a point **calling** a method, tied to the caller's call site.
+- **Execution join point:** an **execution of the body** of a method, tied to the callee.
 
-Một method `Service.process()` có thể được gọi từ hai caller khác nhau:
+A method `Service.process()` can be invoked from two different callers:
 
 ~~~text
 ControllerA ---- call site A ----+
@@ -147,32 +147,32 @@ ControllerA ---- call site A ----+
 ControllerB ---- call site B ----+
 ~~~
 
-Nếu pointcut chọn **call sites**, việc dệt có thể cần áp dụng trên code caller tương ứng; nếu chọn **execution**, nó cần đặt tại thân implementation thực sự.
+If a pointcut selects **call sites**, weaving may need to apply to the respective caller code; if it selects **execution**, it must sit at the actual implementation body.
 
-Hệ quả:
+Consequences:
 
-1. Bạn có thể kiểm soát code callee nhưng không kiểm soát mọi caller. Execution weaving tại callee có thể có độ phủ thích hợp hơn khi engine hỗ trợ.
-2. Bạn có thể chỉ muốn can thiệp lời gọi từ một nhóm caller; một mô hình call join point có thể biểu đạt ngữ cảnh khác với việc bao mọi execution.
-3. Nếu một đường đi gồm một call join point và một execution join point, hai advice khác nhau có thể cùng chạy **một cách hợp lệ**. Không kết luận double weaving chỉ vì có hai event.
-4. Interface method declaration, method implementation và overload có thể làm bộ chọn ký hiệu/hàm khác nhau; kiểm tra chữ ký thực thay vì chỉ tên.
+1. You may control callee code yet not every caller. Execution weaving at the callee can give better coverage when supported by the engine.
+2. You may only want to intercept calls from a subset of callers; a call join-point model can express caller context differently than wrapping every execution.
+3. If one path contains both a call join point and an execution join point, two distinct advice blocks can **legitimately** run together. Do not assume double weaving solely because two events appear.
+4. Interface declarations, implementations, and overloads can make symbol/method matchers differ; verify exact signatures rather than names alone.
 
-**JDK dynamic proxy trong ví dụ sau không phải một implementation của toàn bộ ngôn ngữ pointcut call/execution.** Nó chỉ chặn các lời gọi đến object proxy theo interface, nên đừng dùng nó để suy luận mọi tính năng của bytecode-based AOP.
+**The JDK dynamic proxy in the next example is not an implementation of a full call/execution pointcut language.** It only intercepts calls to the proxy object via its interface, so do not use it to extrapolate every feature of bytecode-based AOP.
 
-## 7. Ví dụ Java 17 chạy được: thấy ranh giới proxy
+## 7. Runnable Java 17 Example: Seeing Proxy Boundaries
 
-Chương trình dùng Java Reflection và `java.lang.reflect.Proxy`:
+The program uses Java Reflection and `java.lang.reflect.Proxy`:
 
-- Interface `Service` có `work()` và `internally()`.
-- `Target.work()` được khai báo **`final`** nhưng vẫn có thể được JDK proxy quan sát khi caller gọi qua interface proxy.
-- `Target.internally()` dùng `this.work()`, bỏ qua handler của proxy ở **lời gọi `work` nội bộ**.
-- `Target.helper()` là `private` và `Target.utility()` là `static`, không có method tương ứng được expose qua interface proxy.
-- Constructor in `BODY constructor`; nó xảy ra trước khi proxy được tạo.
-- Lần gọi trực tiếp `target.work()` không đi qua proxy.
-- Nhánh target ném ngoại lệ được bóc khỏi `InvocationTargetException` để caller nhìn thấy đúng lỗi gốc.
+- Interface `Service` has `work()` and `internally()`.
+- `Target.work()` is declared **`final`** yet can still be observed by the JDK proxy when callers invoke through the interface proxy.
+- `Target.internally()` uses `this.work()`, skipping the proxy handler on **the internal `work` call**.
+- `Target.helper()` is `private` and `Target.utility()` is `static`, with no corresponding methods exposed on the interface proxy.
+- The constructor prints `BODY constructor`; it happens before the proxy is created.
+- Direct call `target.work()` does not go through the proxy.
+- The branch where the target throws an exception unwraps `InvocationTargetException` so the caller sees the exact original error.
 
-**Ranh giới mô phỏng:** các dòng `BODY ...` là những câu lệnh `println` được **viết tay trong mã target** để chỉ ra chỗ thực thi. Chúng **không phải kết quả bytecode weaving**. Nếu một bytecode weaver thực sự chèn advice vào body/call site được hỗ trợ, nó có thể thực hiện những quan sát tương tự ở các điểm đã dệt.
+**Simulation boundary:** the `BODY ...` lines are **hand-written `println` statements in target code** indicating where execution occurs. They are **not the output of bytecode weaving**. If an actual bytecode weaver inserts advice at supported bodies/call sites, it can perform similar observations at the woven points.
 
-Tạo file `AopCoverageDemo.java`:
+Create `AopCoverageDemo.java`:
 
 ~~~java
 import java.lang.reflect.*;
@@ -257,14 +257,14 @@ public class AopCoverageDemo {
 }
 ~~~
 
-Biên dịch với target Java 17 và chạy trên JDK 17 trở lên:
+Compile targeting Java 17 and run on JDK 17 or newer:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 AopCoverageDemo.java
 java AopCoverageDemo
 ~~~
 
-Đầu ra đã được kiểm chứng bằng trình biên dịch Java với `--release 17` và chạy thực:
+Output verified with the Java compiler using `--release 17` and executed:
 
 ~~~text
 BODY constructor
@@ -287,37 +287,37 @@ PROXY throwing IllegalArgumentException
 CALLER invalid code
 ~~~
 
-### 7.1. Lời gọi `proxy.work("A")`
+### 7.1. Call `proxy.work("A")`
 
-Lời gọi đi vào `InvocationHandler`. Handler in `PROXY before`, chuyển tiếp tới `Target.work`, target in `BODY work` và `BODY private`, handler in `PROXY after`, cuối cùng caller nhận `ok:A`.
+The call enters `InvocationHandler`. The handler prints `PROXY before`, forwards to `Target.work`, the target prints `BODY work` and `BODY private`, the handler prints `PROXY after`, and finally the caller receives `ok:A`.
 
-Dù implementation `work` là **`final`**, JDK interface proxy vẫn intercept vì proxy nhận **lời gọi qua interface**, không phải subclass override method `final` của `Target`.
+Even though `work`'s implementation is **`final`**, the JDK interface proxy still intercepts because the proxy receives **the call through the interface**, rather than subclass-overriding `Target`'s `final` method.
 
-### 7.2. Lời gọi `proxy.internally("B")`
+### 7.2. Call `proxy.internally("B")`
 
-Handler vẫn nhận lời gọi `internally`, nhưng bộ lọc của ví dụ chỉ ghi `PROXY` cho tên `work`. Sau khi chuyển tiếp tới `Target.internally`, target gọi `this.work("B")` **trực tiếp trên chính target**. Vì vậy có `BODY internally`, `BODY work` và `BODY private`, nhưng không có `PROXY before/after` của `work`.
+The handler does receive the `internally` call, yet the example's filter only logs `PROXY` for the name `work`. After forwarding to `Target.internally`, the target invokes `this.work("B")` **directly on the target itself**. Thus `BODY internally`, `BODY work`, and `BODY private` appear, without `PROXY before/after` for `work`.
 
-Đây là **self-invocation bypass** ở proxy ngoài. Nếu `Target.work` đã được weaving tại execution, body instrumentation có thể chạy cho lời gọi này (tùy mô hình công cụ).
+This is **self-invocation bypass** at the outer proxy. If `Target.work` had been woven at execution, body instrumentation could run for this call (depending on the tool's model).
 
-### 7.3. Lời gọi `target.work("C")`
+### 7.3. Call `target.work("C")`
 
-Caller giữ tham chiếu `target` thật. Dù proxy `proxy` đã tồn tại, **việc tạo một proxy không tự sửa target**. `target.work("C")` đi thẳng vào `Target.work` nên có dòng `BODY` nhưng không có dòng `PROXY`.
+The caller holds the real `target` reference. Even though `proxy` exists, **creating a proxy does not alter the target**. `target.work("C")` goes straight into `Target.work`, producing `BODY` lines with no `PROXY` lines.
 
-### 7.4. `Target.utility()` và constructor
+### 7.4. `Target.utility()` and Constructor
 
-Constructor của `Target` chạy khi gọi `new Target()`, trước lúc `wrap(target)` trả proxy. Method `static utility()` được gọi qua class, không qua interface proxy; chương trình chỉ in marker `BODY static` viết tay.
+`Target`'s constructor runs when `new Target()` is called, before `wrap(target)` returns the proxy. Static method `utility()` is called via the class, not the interface proxy; the program prints only the hand-written `BODY static` marker.
 
-Một weaver có hỗ trợ constructor/static join points **có thể** thêm behavior ở những nơi đó. Nhưng ví dụ không chứng minh mọi weaver đều làm được, và không thể lấy một handler method trên interface để thay thế sự hỗ trợ constructor/field join point.
+A weaver supporting constructor/static join points **could** add behavior at those points. Yet this example does not prove every weaver can do so, nor can an interface method handler substitute for constructor/field join-point support.
 
-### 7.5. `proxy.work("bad")` và ngoại lệ
+### 7.5. `proxy.work("bad")` and Exceptions
 
-Handler in `PROXY before`, target in `BODY work` rồi ném `IllegalArgumentException`. Reflection bọc ngoại lệ trong `InvocationTargetException`; `dispatch` bóc `getCause()` và ném lại. Handler in `PROXY throwing IllegalArgumentException`, caller bắt ngoại lệ nghiệp vụ gốc.
+The handler prints `PROXY before`, the target prints `BODY work` and throws `IllegalArgumentException`. Reflection wraps the exception in `InvocationTargetException`; `dispatch` unwraps `getCause()` and rethrows. The handler prints `PROXY throwing IllegalArgumentException`, and the caller catches the original business exception.
 
-Quan sát chỉ khi **lời gọi đi qua proxy**. Một advice sau trả về bình thường không nên chạy ở nhánh này; một around wrapper có thể quan sát exceptional exit. Không được tự thay lỗi gốc chỉ vì bọc target qua Reflection.
+Observation happens only when **the call goes through the proxy**. Normal after-returning advice should not run on this branch; an around wrapper can observe the exceptional exit. Never alter the original error merely because Reflection wrapped the target.
 
-## 8. Weaving thật có thể làm được gì hơn proxy?
+## 8. What Can Real Weaving Do Beyond Proxies?
 
-Một bytecode weaver có thể biến đổi **class định nghĩa method** hoặc **call site** theo mô hình join point:
+A bytecode weaver can transform the **class defining a method** or **call sites** per the join-point model:
 
 ~~~text
 Source / class bytes
@@ -335,33 +335,33 @@ Woven class bytes:
 JVM executes woven code
 ~~~
 
-Đây là **sơ đồ ý niệm**, không phải trình tự bytecode bắt buộc. Một engine có thể dùng helper method, jump, injected dispatch, synthetic members hoặc kỹ thuật khác để hiện thực advice.
+This is a **conceptual diagram**, not a mandatory bytecode sequence. An engine may use helper methods, jumps, injected dispatch, synthetic members, or other techniques to implement advice.
 
-Nếu `Target.work()` đã được dệt ở execution join point, mọi lần vào body của bản class **đã dệt** có thể tạo advice: qua proxy, qua lời gọi trực tiếp hoặc qua `this.work()`. Do đó độ phủ không phụ thuộc riêng object proxy.
+If `Target.work()` is woven at its execution join point, every entry into the **woven** class's body can trigger advice: via proxy, via direct call, or via `this.work()`. Coverage therefore does not depend solely on a proxy object.
 
-Nhưng khả năng đó bị giới hạn bởi:
+Yet that capability is bounded by:
 
-1. **Engine có định nghĩa loại join point không?** Một engine chỉ hỗ trợ method execution không tự có field access hoặc constructor call.
-2. **Class có nằm trong phạm vi dệt không?** Thư viện ngoài, class sinh động hoặc các module riêng có thể không được xử lý.
-3. **Công cụ có thể thay đổi bytecode hợp lệ không?** Bytecode verifier, classfile version, stack maps và giới hạn JVM rất quan trọng.
-4. **Dệt được chạy đúng thời điểm không?** Với load-time, class đã nạp trước transformer có thể không nằm trong lần dệt.
-5. **Có ràng buộc module/classloader không?** Class từ loader khác có thể bỏ qua agent policy.
-6. **Native method hoặc runtime internals có giới hạn không?** Không suy luận sửa được thân phương thức không có Java bytecode.
-7. **Có nhiều tầng instrumentation không?** Weaving cộng proxy có thể ghi sự kiện trùng nếu thiếu policy ownership.
+1. **Does the engine define that join-point kind?** An engine supporting only method execution does not automatically provide field access or constructor calls.
+2. **Is the class within weaving scope?** External libraries, dynamically generated classes, or separate modules may go unprocessed.
+3. **Can the tool produce valid bytecode?** Bytecode verifier, classfile version, stack maps, and JVM constraints all matter.
+4. **Does weaving run at the right time?** With load-time weaving, classes loaded before the transformer may miss transformation.
+5. **Are there module/classloader constraints?** Classes from another loader may escape agent policies.
+6. **Are there native method or runtime-internal limits?** You cannot transform the body of a method lacking Java bytecode.
+7. **Are multiple instrumentation layers stacked?** Weaving plus proxies can emit duplicate events without clear policy ownership.
 
-Từ “weaving mạnh hơn proxy” nên được thay bằng nhận định cụ thể: **weaving có thể nhìn những loại join point/đường gọi mà proxy ngoài không thấy, nếu công cụ và môi trường thật sự hỗ trợ**. Đổi lại là chi phí build/deployment/compatibility và yêu cầu kiểm thử khác.
+Replace “weaving is stronger than proxies” with a precise statement: **weaving can see join-point kinds/call paths that external proxies miss, if the tool and environment genuinely support them**. The trade-off is build/deployment/compatibility cost and different testing needs.
 
-## 9. Dùng các modifier để xác định *vị trí* can thiệp
+## 9. Using Modifiers to Identify *Where* Interception Happens
 
-Một method `final` cấm **subclass override**, nhưng một interface proxy vẫn có thể intercept lời gọi **trước khi** chuyển tiếp đến implementation final; bytecode weaving có thể xử lý execution/call tương ứng nếu engine hỗ trợ.
+A `final` method forbids **subclass overriding**, yet an interface proxy can still intercept calls **before** forwarding to the final implementation; bytecode weaving can handle the corresponding execution/call if supported by the engine.
 
-Method `private` không được subclass override và không phải API của JDK interface proxy, nhưng một execution hook được dệt trong method private vẫn có thể chạy. Method `static` không dùng virtual instance dispatch để đi qua proxy, song call-site hoặc execution weaving có thể có khả năng riêng.
+`private` methods cannot be subclass-overridden and are not part of a JDK interface proxy's API, yet an execution hook woven inside a private method can still run. `static` methods do not use virtual instance dispatch to pass through a proxy, though call-site or execution weaving may offer separate capabilities.
 
-Đây không phải bảng xếp hạng công cụ. Khi thiếu advice, hãy ghi rõ **modifier → loại join point → ranh giới proxy hoặc class bytes đã weave → đường gọi thật**; việc biết một modifier đơn lẻ không chứng minh advice sẽ chạy hay không.
+This is not a tool ranking. When advice is missing, trace **modifier → join-point kind → proxy boundary or woven class bytes → actual call path**; knowing a single modifier alone never proves whether advice will run.
 
-## 10. Constructor, field, exception handler: khác hẳn method wrapper
+## 10. Constructors, Fields, Exception Handlers: Very Different From Method Wrappers
 
-Ví dụ:
+Example:
 
 ~~~java
 class Counter {
@@ -373,49 +373,49 @@ class Counter {
 }
 ~~~
 
-Đây là mã minh họa chưa có `main`. Có ba loại thao tác khác nhau:
+This is illustrative code without `main`. Three distinct kinds of operations appear:
 
-- `new Counter()` và constructor initialization.
-- `Counter.increment()` là method execution.
-- `value++` gồm field read/write ở bytecode, nếu không bị tối ưu/biến đổi đặc biệt.
+- `new Counter()` and constructor initialization.
+- `Counter.increment()` is method execution.
+- `value++` involves field read/write at bytecode level, absent special optimization/transformation.
 
-JDK interface proxy của một `CounterService` có thể quan sát method `increment()` **nếu caller đi qua proxy**, nhưng không tự nhìn từng opcode đọc/ghi `value`. Một weaver hỗ trợ field get/set join point có thể làm việc sâu hơn nếu class/call site trong phạm vi.
+A JDK interface proxy for a `CounterService` can observe `increment()` **if callers use the proxy**, yet does not automatically see individual opcodes reading/writing `value`. A weaver supporting field get/set join points can reach deeper if the class/call sites are in scope.
 
-Tương tự, proxy handler có thể quan sát exception được **ném ra khỏi lời gọi mà nó bao**, nhưng không biết mọi lần có `throw` hoặc `catch` nằm sâu trong thân target. Một exception được ném rồi bắt **bên trong target** có thể không làm method kết thúc ngoại lệ từ góc nhìn proxy. Một weaving model có các điểm exception handler có thể cho quan sát khác, nếu có hỗ trợ.
+Similarly, a proxy handler can observe an exception **thrown out of the wrapped call**, yet does not know every `throw` or `catch` occurring deep inside the target body. An exception thrown and caught **inside the target** can appear as a normal return from the proxy's viewpoint. A weaving model with exception-handler points can provide different visibility, if supported.
 
-Đừng dùng phương pháp intercept method để tuyên bố đã thực thi policy tại **mọi field mutation**. Nếu đó là yêu cầu nghiệp vụ bắt buộc, cần xây điểm enforcement tin cậy hoặc kiểm tra khả năng instrument đầy đủ.
+Do not use method interception to claim policy enforcement on **every field mutation**. If that is a mandatory business requirement, build a trusted enforcement point or verify full instrumentation capability.
 
-## 11. Proxy identity, object graph và phạm vi thật
+## 11. Proxy Identity, Object Graphs, and Real Scope
 
-Không chỉ method modifier ảnh hưởng độ phủ, mà còn **tham chiếu nào được đưa tới caller**:
+Not only method modifiers affect coverage, but also **which reference is handed to callers**:
 
 ~~~text
-Factory tạo:
+Factory creates:
   Target raw = new Target()
   Service proxy = wrap(raw)
 
-Caller A giữ proxy -> có interception
-Caller B giữ raw   -> không có interception qua proxy ấy
+Caller A holds proxy -> intercepted
+Caller B holds raw   -> not intercepted by that proxy
 ~~~
 
-Một vài tình huống phải kiểm tra:
+Situations to verify:
 
-- **Dependency wiring:** lớp cần advice nhận proxy hay target?
-- **Object creation ngoài factory:** người khác gọi `new Target()` và giữ raw reference?
-- **Callback và lambda:** callback có giữ `this` của target hay giữ proxy?
-- **Serialization/deserialization:** object được phục hồi có còn wrapper không?
-- **Equals/hashCode/toString:** proxy có forwarding contract riêng hay không?
-- **Dynamic dispatch:** class cast sang concrete implementation có hợp lệ với interface proxy không? Thường **không** vì proxy chỉ implements interfaces.
-- **Subclass proxy:** có giới hạn constructor/final class/final method không?
-- **Multiple proxies:** cùng policy có vô tình bọc hai lần, khiến advice chạy hai lần không?
+- **Dependency wiring:** do classes requiring advice receive the proxy or the target?
+- **Object creation outside the factory:** does other code call `new Target()` and retain raw references?
+- **Callbacks and lambdas:** does a callback capture target `this` or the proxy?
+- **Serialization/deserialization:** does a restored object still carry the wrapper?
+- **`equals`/`hashCode`/`toString`:** does the proxy have an explicit forwarding contract?
+- **Dynamic dispatch:** is casting to a concrete implementation valid with an interface proxy? Usually **no**, because the proxy only implements interfaces.
+- **Subclass proxies:** are there constructor / final-class / final-method restrictions?
+- **Multiple proxies:** is the same policy accidentally wrapped twice, running advice twice?
 
-Đối với một **advice chỉ quan sát**, tiêu chí tốt là giá trị trả về, loại ngoại lệ và số lần target chạy không đổi ngoài các sự kiện quan sát được. Nhưng một proxy dùng cho authorization/retry/cache có thể có chính sách thay đổi luồng; phải công bố rõ để kiểm thử.
+For **purely observational advice**, a good criterion is that return values, exception types, and target execution counts remain unchanged aside from recorded events. By contrast, a proxy for authorization/retry/caching can intentionally alter control flow; declare this explicitly for testing.
 
-## 12. Weaving và thời điểm class loading
+## 12. Weaving and Class-Loading Timing
 
-**Compile-time hoặc binary weaving** xử lý class trước runtime, có thể kiểm tra artifact cuối trong pipeline. **Load-time weaving** biến đổi class khi nó đang được JVM định nghĩa và yêu cầu agent/weaver/config có mặt đúng lúc.
+**Compile-time or binary weaving** processes classes before runtime, allowing inspection of the final artifact in the pipeline. **Load-time weaving** transforms classes as the JVM defines them and requires the agent/weaver/config to be active in time.
 
-Với LTW:
+With LTW:
 
 ~~~text
 raw class bytes
@@ -431,34 +431,34 @@ JVM defines class
 future method executions may carry advice
 ~~~
 
-Các lỗi phổ biến:
+Common pitfalls:
 
-- Agent khởi động quá muộn: class đã được định nghĩa trước khi transformer xuất hiện.
-- Sai classloader: cùng binary name nhưng object runtime thuộc loader khác.
-- Pointcut đúng về cú pháp nhưng class ngoài exclude/include policy.
-- Bytecode version, module access hoặc JVM verifier không chấp nhận transformation.
-- Chỉ một số phương thức được biến đổi, nhưng test giả định toàn class đã được instrument.
-- Có transformer khác chèn logic tương đương gây double instrumentation.
+- Agent starts too late: classes were already defined before the transformer appeared.
+- Wrong classloader: same binary name, yet runtime object belongs to another loader.
+- Syntactically valid pointcut, yet class falls outside include/exclude policy.
+- Bytecode version, module access, or JVM verifier rejects the transformation.
+- Only certain methods were transformed, while tests assume the entire class was instrumented.
+- Another transformer injects equivalent logic, causing double instrumentation.
 
-**Retransformation/redefinition** là khả năng riêng của JVM instrumentation. Không suy luận rằng gọi retransform nhiều lần sẽ luôn thêm một lớp advice, hoặc tháo agent sẽ hoàn nguyên class ngay lập tức. Phải tuân theo hợp đồng engine/JVM và kiểm thử bytes/behavior thực.
+**Retransformation/redefinition** is a specific capability of JVM instrumentation. Do not infer that calling retransform multiple times always stacks another advice layer, or that detaching an agent immediately reverts loaded classes. Follow engine/JVM contracts and test the actual bytes and behavior.
 
-## 13. Method call vs execution: thêm góc nhìn theo artifact
+## 13. Method Call vs. Execution: Another Perspective by Artifact
 
-Điểm `call` nằm ở **call site**; điểm `execution` nằm ở **callee**. Điều này ảnh hưởng khả năng áp dụng weaving khi code trải trên nhiều artifacts:
+A `call` point resides at the **call site**; an `execution` point resides at the **callee**. This affects where weaving applies when code spans multiple artifacts:
 
-- Nếu chỉ được phép dệt **module callee**, một execution join point có thể dễ kiểm soát hơn những call sites ở các module caller không sửa được.
-- Nếu mục tiêu chỉ là lời gọi từ một nhóm caller nhất định, một engine hỗ trợ call join points có thể biểu đạt chính sách chọn theo caller.
-- Với proxy, caller không cần được bytecode-weave nhưng phải gọi qua **đúng proxy reference**.
-- Một thư viện được load hai phiên bản từ hai classloaders có thể khiến chỉ một bản callee được weaving.
-- Method overload, bridge/synthetic methods có thể làm pointcut chọn khác với điều người đọc chỉ nhìn source nghĩ tới.
+- If you are only allowed to weave the **callee module**, an execution join point can be easier to control than call sites in unmodifiable caller modules.
+- If the goal is only intercepting calls from a specific group of callers, an engine supporting call join points can express caller-scoped policies.
+- With proxies, callers do not need bytecode weaving, yet must invoke through **the right proxy reference**.
+- Two versions of a library loaded by two classloaders can result in only one callee version being woven.
+- Method overloads and bridge/synthetic methods can make pointcuts match differently than a reader looking only at source code expects.
 
-**Lựa chọn đúng là lựa chọn dựa trên join point cần bao phủ**, không phải chọn phương pháp vì tên “weaving” nghe rộng hơn.
+**The right choice is driven by which join points must be covered**, not by picking a method because the word “weaving” sounds broader.
 
-## 14. Generic bridge và synthetic methods
+## 14. Generic Bridge and Synthetic Methods
 
-Java compiler có thể tạo **bridge method** do type erasure và covariant return. Một đường gọi có thể đi qua bridge rồi chuyển tới implementation.
+The Java compiler can emit **bridge methods** due to type erasure and covariant returns. A call path may traverse a bridge and then forward to the implementation.
 
-Ví dụ:
+Example:
 
 ~~~java
 class Parent<T> {
@@ -471,191 +471,191 @@ class Child extends Parent<String> {
 }
 ~~~
 
-Đây là đoạn minh họa, không phải chương trình độc lập. Compiler có thể tạo bridge method trong `Child` để bảo toàn đa hình ở bytecode level. Nếu một weaver chọn **method executions** trên cả bridge và implementation, một logical API call có thể kích hoạt advice ở hai join points khác nhau, dù không hề có double weaving.
+This is an illustrative snippet, not a standalone program. The compiler may emit a bridge method in `Child` to preserve polymorphism at the bytecode level. If a weaver matches **method executions** on both the bridge and the implementation, one logical API call can trigger advice at two distinct join points, even with no double weaving.
 
-Với Reflection có thể kiểm tra `Method.isBridge()` và `Method.isSynthetic()` khi phù hợp. Nhưng không loại mọi synthetic method mù quáng: cần hiểu cách engine ánh xạ source pointcut sang bytecode và các đường caller thực sự đi qua.
+Reflection can check `Method.isBridge()` and `Method.isSynthetic()` where appropriate. Yet do not blindly exclude all synthetic methods: understand how the engine maps source pointcuts to bytecode and which paths callers actually traverse.
 
-Proxy handler nhận `Method` đại diện cho lời gọi qua interface; metadata này chưa chắc trùng với method implementation bên dưới ở mọi tình huống override/bridge. Cần test contract thay vì chỉ so tên.
+A proxy handler receives the `Method` representing the interface call; this metadata does not necessarily match the underlying implementation method in all override/bridge scenarios. Test contracts rather than matching names alone.
 
-## 15. Ngoại lệ, kết quả trả về và loại advice
+## 15. Exceptions, Return Values, and Advice Kinds
 
-Proxy có thể gắn hành vi `before`, `after returning`, `after throwing` hoặc `around` **ở ranh giới lời gọi mà nó thấy**. Bytecode weaving cũng có thể hỗ trợ những loại advice ấy trên tập join point lớn hơn.
+A proxy can attach `before`, `after returning`, `after throwing`, or `around` behavior **at the call boundary it sees**. Bytecode weaving can likewise support those advice kinds across a larger set of join points.
 
-Nhưng độ phủ không được đánh giá chỉ bằng việc có log `before`:
+Yet coverage must not be judged solely by seeing a `before` log:
 
-- **Normal return:** target trả `null`, `false` hoặc `Result.failure(...)` vẫn có thể là normal completion; after-returning có thể chạy nếu pointcut khớp.
-- **Exceptional exit:** target ném ngoại lệ ra khỏi ranh giới, advice ở nhánh throwing/around có thể quan sát.
-- **Target tự catch lỗi:** ở ranh giới proxy có thể chỉ thấy normal return, không có thông tin về exception nội bộ.
-- **Advice tự ném lỗi:** caller có thể nhìn lỗi của advice thay vì lỗi target; cần chính sách fail-open/fail-closed rõ.
-- **Around retry:** có thể gọi `proceed` nhiều lần khiến target thực thi nhiều lần; phải tách số advice entries và business invocations.
-- **Async return:** một method trả `CompletableFuture` normal chưa chứng minh task bên trong đã hoàn tất; cả proxy lẫn method-execution weaving đều có thể chỉ thấy handle.
+- **Normal return:** a target returning `null`, `false`, or `Result.failure(...)` is still a normal completion; after-returning can run if the pointcut matches.
+- **Exceptional exit:** when the target throws an exception out of the boundary, throwing/around advice can observe it.
+- **Target catches errors internally:** the proxy boundary may see only a normal return, with no visibility into the internal exception.
+- **Advice itself throws:** the caller may see the advice's error instead of the target's; clear fail-open/fail-closed policies are needed.
+- **Around retry:** calling `proceed` multiple times executes the target multiple times; separate advice entry counts from business invocation counts.
+- **Async return:** a method returning `CompletableFuture` normally does not prove the inner task finished; both proxies and method-execution weaving may only see the handle.
 
-Nếu cần quan sát completion của tác vụ bất đồng bộ, phải gắn vào lifecycle của task/Future hoặc một điểm thích hợp khác, không giả định một after-returning của method có kết quả cuối.
+To observe completion of async work, hook into the task/Future lifecycle or another appropriate point, rather than assuming method after-returning sees the final outcome.
 
-## 16. Bảo mật: độ phủ không phải tính năng phụ
+## 16. Security: Coverage Is Not a Secondary Feature
 
-Hãy giả sử advice có nhiệm vụ kiểm tra quyền truy cập. Nếu chính sách chỉ chạy qua proxy, mọi đường dùng **target raw** có thể bypass chính sách đó. Dù code người gọi bình thường đều dùng proxy, một factory khác, bài test, extension hoặc callback có thể vô tình giữ raw reference.
+Suppose advice is responsible for checking access rights. If the policy runs solely through a proxy, any path using a **raw target** can bypass that check. Even if normal caller code uses the proxy, another factory, test, extension, or callback can accidentally retain a raw reference.
 
-Cần cân nhắc:
+Consider:
 
-1. **Ranh giới tin cậy:** caller không tin cậy có thể tự tạo/giữ target không?
-2. **Policy bắt buộc hay chỉ hỗ trợ:** metrics thiếu một số lời gọi có thể là hạn chế quan sát; kiểm quyền bị bypass có thể là lỗi bảo mật.
-3. **Đường gọi nội bộ:** self-invocation có thể bỏ qua proxy; audit/enforcement có cần thấy nó không?
-4. **Các method không expose qua proxy:** tác động dữ liệu có thể xảy ra ở `private`, `static`, constructor, field access?
-5. **Fail-open/fail-closed:** khi engine hoặc policy không áp được, hệ thống xử lý thế nào?
-6. **Version/config drift:** production có thực sự instrument class và đường gọi dự kiến không?
+1. **Trust boundary:** can untrusted callers instantiate or hold the target themselves?
+2. **Mandatory policy vs. mere observation:** missing some calls in metrics may be an observability gap; bypassing permission checks can be a security vulnerability.
+3. **Internal call paths:** self-invocation can skip proxies; does auditing/enforcement need to see it?
+4. **Methods not exposed by the proxy:** can data mutations happen in `private`, `static`, constructors, or field accesses?
+5. **Fail-open/fail-closed:** how does the system behave when the engine or policy fails to apply?
+6. **Version/config drift:** does production genuinely instrument the expected classes and call paths?
 
-Không nên biến AOP thành cơ chế bảo vệ duy nhất cho những bất biến nghiệp vụ quan trọng nếu không thể chứng minh phạm vi áp dụng đầy đủ. Có thể kết hợp kiểm tra ngay trong domain/service boundary, database constraints và cơ chế authorization tại API đáng tin, tùy bài toán.
+Do not make AOP the sole safeguard for critical business invariants if full coverage cannot be proved. Combine checks right inside domain/service boundaries, database constraints, and trusted API authorization mechanisms depending on the problem.
 
-Weaving sâu hơn có thể giúp độ phủ nhưng cũng cần chẩn đoán **những lớp/điểm không dệt được**; không có “bảo đảm phủ 100%” mặc định từ một công cụ.
+Deeper weaving can increase coverage yet also requires diagnosing **which classes/points failed to weave**; no tool provides an automatic “100% coverage guarantee.”
 
-## 17. Hiệu năng và quan sát
+## 17. Performance and Observability
 
-So sánh hiệu năng không chỉ dựa vào “proxy hay bytecode”:
+Performance comparisons depend on more than “proxy vs. bytecode”:
 
-| Thành phần chi phí | Proxy | Bytecode weaving |
+| Cost Component | Proxy | Bytecode Weaving |
 | --- | --- | --- |
-| Khởi tạo | Tạo proxy, handler, metadata | Build-time transform hoặc load-time transform |
-| Mỗi lời gọi | Dispatch qua wrapper, kiểm pointcut, Reflection tùy cách triển khai | Mã đã chèn, dispatch/helper và advice tương ứng |
-| Bộ nhớ | Proxy instances, handler chain, cached metadata | Class bytes biến đổi, metadata, helper/instrumentation state |
-| JIT | Inlining phụ thuộc shape và số tầng dispatch | JIT có thể tối ưu nhưng code instrumentation cũng có chi phí |
-| I/O | Ghi log/metrics/network có thể là phần chi phí lớn nhất | Tương tự |
-| Độ phủ | Giới hạn ở đường gọi proxy | Giới hạn ở class/join point thực sự được woven |
+| Startup | Creating proxies, handlers, metadata | Build-time transform or load-time transform |
+| Per invocation | Wrapper dispatch, pointcut checks, Reflection depending on implementation | Injected code, dispatch/helpers, and advice |
+| Memory | Proxy instances, handler chains, cached metadata | Transformed class bytes, metadata, helper/instrumentation state |
+| JIT | Inlining depends on shape and dispatch depth | JIT can optimize, yet instrumentation code also carries cost |
+| I/O | Logging/metrics/network can dominate cost | Same |
+| Coverage | Limited to proxy call paths | Limited to classes/join points actually woven |
 
-Nếu pointcut quá rộng, cả hai cách đều có thể khiến hot path chậm. Nên đo overhead trên workload thật, có warm-up, đo số lần advice thực thi và tình huống đồng thời. Không tuyên bố một mô hình “luôn nhanh hơn” mô hình khác nếu chưa có benchmark tương ứng.
+If pointcuts are overly broad, both approaches can slow down hot paths. Measure overhead on realistic workloads with warm-up, measuring advice execution counts and concurrency. Do not declare one model “always faster” than the other without matching benchmarks.
 
-**Trùng instrumentation** là rủi ro khi kết hợp proxy và weaver: một lượt operation có thể chạy hai audit/metrics. Cần thống nhất policy ownership và đo số lần target thực thi độc lập với số lần advice.
+**Duplicate instrumentation** is a risk when combining proxies and weavers: a single operation can emit two audits/metrics. Unify policy ownership and measure target execution counts independently from advice counts.
 
-## 18. Quy trình kiểm thử độ phủ đáng tin
+## 18. Reliable Coverage Testing Procedure
 
-Một phép kiểm thử chỉ gọi `adviceMethod()` trực tiếp có thể xác minh logic của advice, nhưng **không chứng minh hệ thống AOP thật sự áp dụng nó**. Hãy có integration test đi qua đúng ranh giới.
+A test calling `adviceMethod()` directly verifies the advice's logic, yet **does not prove the AOP system actually applies it**. Write integration tests crossing the real boundary.
 
-### 18.1. Ma trận kiểm thử
+### 18.1. Test Matrix
 
-| Ca thử | Kỳ vọng với interface proxy minh họa | Điều cần xác minh với weaving |
+| Test Case | Expectation With Illustrative Interface Proxy | What to Verify With Weaving |
 | --- | --- | --- |
-| `proxy.work("A")` | Handler `work` chạy một lần | Cùng invocation có thể còn woven advice nếu class được dệt |
-| `proxy.internally("B")` | Không có handler `work` trên `this.work()` | Execution `work` đã woven có thể chạy |
-| `target.work("C")` | Không có handler proxy | Execution đã woven có thể chạy |
-| Method `final` qua interface proxy | Handler vẫn thấy interface invocation | Bytecode method execution tùy engine |
-| Private helper | Proxy không intercept trực tiếp | Weaving private execution nếu hỗ trợ |
-| Static method | Proxy instance không intercept trực tiếp | Weaving static join point nếu hỗ trợ |
-| Constructor | Proxy không thấy construction của target trước đó | Weaving constructor join point nếu hỗ trợ |
-| Field access | Proxy không thấy trực tiếp | Weaving field get/set nếu hỗ trợ |
-| Target ném exception | Handler thấy exceptional exit của lời gọi đã chọn | Advice throwing tại đúng join point có thể chạy |
-| Internal exception được catch | Handler ngoài có thể chỉ thấy normal return | Inner exception points nếu engine hỗ trợ |
-| Proxy bị bypass | Không có advice của proxy | Weaving coverage không phụ thuộc proxy nếu callee dệt |
-| Two pointcuts match | Tùy handler chain được lắp | Có thể có nhiều advice hợp lệ, cần đếm |
-| Future trả pending | Chỉ thấy handle được return | Method weaving cũng không tự chứng minh task completion |
+| `proxy.work("A")` | `work` handler runs once | Same invocation may also run woven advice if class is woven |
+| `proxy.internally("B")` | No `work` handler on `this.work()` | Woven `work` execution may run |
+| `target.work("C")` | No proxy handler | Woven execution may run |
+| `final` method via interface proxy | Handler still sees interface invocation | Bytecode method execution depends on engine |
+| Private helper | Proxy does not intercept directly | Private execution weaving if supported |
+| Static method | Instance proxy does not intercept directly | Static join-point weaving if supported |
+| Constructor | Proxy does not see earlier target construction | Constructor join-point weaving if supported |
+| Field access | Proxy does not see directly | Field get/set weaving if supported |
+| Target throws exception | Handler sees exceptional exit of selected call | Throwing advice at matching join point may run |
+| Internal caught exception | Outer handler may see only normal return | Inner exception points if engine supports |
+| Proxy bypassed | No proxy advice | Weaving coverage independent of proxy if callee is woven |
+| Two pointcuts match | Depends on wired handler chain | Multiple valid advice blocks may apply; count them |
+| Pending Future returned | Sees only returned handle | Method weaving does not prove task completion either |
 
-### 18.2. Các assertion cần thiết
+### 18.2. Essential Assertions
 
-- **Matching:** join point được chọn và không được chọn hoạt động đúng.
-- **Interception:** method thật có đi qua proxy hoặc bytecode đã woven không?
-- **Behavior preservation:** kết quả trả về, ngoại lệ gốc và side effect nghiệp vụ giữ nguyên nếu advice chỉ quan sát.
-- **Call count:** advice entry và target execution count được đo **riêng**.
-- **Ordering:** hai advice cùng chọn một điểm có thứ tự như hợp đồng engine.
-- **Class identity:** target runtime class có đúng loader, version, artifact được instrument không?
-- **Lifecycle:** với LTW, classload/transformer thực sự xảy ra vào thời điểm mong đợi.
-- **Negative coverage:** lời gọi không qua proxy phải không bị ghi nhầm là đã intercept; những method ngoài weaving scope không được coi là đã bảo vệ.
+- **Matching:** selected and unselected join points behave properly.
+- **Interception:** did the real method actually pass through the proxy or woven bytecode?
+- **Behavior preservation:** return values, original exceptions, and business side effects remain unchanged for observational advice.
+- **Call count:** advice entries and target execution counts measured **separately**.
+- **Ordering:** two advice blocks selecting the same point follow the engine's precedence contract.
+- **Class identity:** runtime target class matches the expected loader, version, and instrumented artifact.
+- **Lifecycle:** with LTW, classloading/transformation actually runs at the expected time.
+- **Negative coverage:** non-proxied calls must not be misrecorded as intercepted; out-of-scope methods must not be assumed protected.
 
-### 18.3. Thử nghiệm đối chứng
+### 18.3. Controlled Experiments
 
-Có thể chạy một test harness theo các trạng thái:
+A test harness can compare states:
 
 ~~~text
-Case A: target raw, không bytecode weaving
+Case A: raw target, no bytecode weaving
 Case B: proxy(raw target)
-Case C: woven target, gọi trực tiếp
+Case C: woven target, direct call
 Case D: proxy(woven target)
 
-Đếm riêng:
-- số lần business chạy
-- số proxy handler entries
-- số woven advice entries
-- kết quả caller
+Count separately:
+- business execution count
+- proxy handler entry count
+- woven advice entry count
+- caller result
 - exception type
 ~~~
 
-Đây là thiết kế kiểm thử giả định, **không phải bốn chế độ có sẵn** của ví dụ Java. Ở `Case D`, cùng chính sách được cài cả proxy và woven code có thể sinh event trùng; nếu chủ đích khác nhau, cần phân biệt event semantics.
+This is a hypothetical test design, **not four built-in modes** of the Java example. In `Case D`, installing the same policy in both proxy and woven code can produce duplicate events; if their purposes differ, distinguish event semantics.
 
-## 19. Checklist lựa chọn kiến trúc theo độ phủ
+## 19. Architecture Selection Checklist by Coverage
 
-Trước khi chọn cơ chế AOP, tự hỏi:
+Before choosing an AOP mechanism, ask:
 
-1. **Cần quan sát những loại join point nào?** Public API calls hay cả private/static/constructor/field/exception handler?
-2. **Đường gọi đi qua đâu?** Mọi caller có thể được buộc dùng một proxy đáng tin không?
-3. **Có self-invocation không?** Method nội bộ cần advice không?
-4. **Cần can thiệp class không sở hữu source không?** Có quyền/capability biến đổi bytecode không?
-5. **Cần chọn call site hay method execution?** Muốn hạn chế theo caller hay bao mọi lần callee chạy?
-6. **Modifier có quan trọng không?** Final/private/static/constructor nằm trong scope chứ?
-7. **Có nhiều classloader/module không?** Cùng class name có thể được nạp nhiều bản?
-8. **Khi nào instrumentation chạy?** Build, classload hoặc runtime proxy?
-9. **Có yêu cầu hot update không?** Policy runtime khác với retransform class đã load.
-10. **Các advice có thay đổi luồng không?** Retry/caching/authorization yêu cầu contract và test khác logging.
-11. **Có yêu cầu bảo mật/audit bắt buộc không?** Đã loại mọi đường bypass chưa?
-12. **Làm sao chứng minh coverage?** Integration test + negative test + production observability.
-13. **Nếu weaving thất bại thì sao?** Fail-open/fail-closed theo chính sách.
-14. **Có trùng tầng không?** Proxy và woven code có đang áp cùng một logical event hai lần?
-15. **Chi phí vận hành nào chấp nhận được?** Build complexity, agent compatibility, debugging hay per-call overhead?
+1. **Which join-point kinds need observation?** Public API calls or also private/static/constructor/field/exception handlers?
+2. **Where do call paths go?** Can every caller be forced to use a trusted proxy?
+3. **Is there self-invocation?** Do internal methods need advice?
+4. **Do you need to intercept classes whose source you don't own?** Do you have rights/capability to transform bytecode?
+5. **Do you need call sites or method execution?** Restrict by caller or cover every callee run?
+6. **Do modifiers matter?** Are `final`/`private`/`static`/constructors in scope?
+7. **Are there multiple classloaders/modules?** Can the same class name be loaded in multiple copies?
+8. **When does instrumentation run?** Build time, classload time, or runtime proxy?
+9. **Are hot updates required?** Runtime policy flags differ from retransforming loaded classes.
+10. **Do advice blocks alter control flow?** Retries/caching/authorization require different contracts and tests than logging.
+11. **Are there mandatory security/audit requirements?** Have all bypass paths been eliminated?
+12. **How will coverage be proven?** Integration tests + negative tests + production observability.
+13. **What if weaving fails?** Fail-open/fail-closed per policy.
+14. **Could layers overlap?** Are proxies and woven code applying the same logical event twice?
+15. **What operational costs are acceptable?** Build complexity, agent compatibility, debugging, or per-call overhead?
 
-Chỉ chọn proxy khi **ranh giới API được kiểm soát** đủ thỏa yêu cầu; chọn biến đổi mã khi cần những điểm sâu hơn và có khả năng kiểm chứng đúng scope. Cũng có thể kết hợp hai mô hình, nhưng cần bản đồ instrumentation và quy tắc tránh duplicate policy.
+Choose proxies only when **a controlled API boundary** satisfies requirements; choose code transformation when deeper points are needed and scope can be verified. Both models can also be combined, provided there is an instrumentation map and rules preventing duplicate policies.
 
-## 20. Những lỗi hiểu sai phổ biến
+## 20. Common Misconceptions
 
-1. **“Đã khai báo pointcut khớp tên method là chắc chắn có advice.”** Sai: còn phải có đường proxy hoặc class/join point thực sự woven.
-2. **“Có proxy thì mọi method của target được chặn.”** Sai: interface/override/scope và đường gọi giới hạn độ phủ.
-3. **“Self-invocation luôn đi qua proxy.”** Sai trong wrapper bên ngoài như ví dụ.
-4. **“Final method không bao giờ intercept được.”** Sai: interface proxy vẫn có thể nhận call đến implementation `final`.
-5. **“Bytecode weaving không thể áp dụng cho private method.”** Không có quy tắc chung; phụ thuộc engine/pointcut.
-6. **“Proxy tự nhìn constructor/field access.”** Không: method proxy thông thường không chặn các opcode ấy.
-7. **“Weaving chắc chắn instrument mọi constructor và field.”** Sai: phải xem mô hình join point và phạm vi thực.
-8. **“Method call và execution là cùng một điểm.”** Sai: vị trí caller và callee khác nhau.
-9. **“Chỉ cần có `-javaagent` là mọi class được dệt.”** Sai: timing, filters, classloader và capability ảnh hưởng.
-10. **“Tắt agent sẽ tự tháo advice khỏi class đã load.”** Không mặc định; phụ thuộc redefinition/restart.
-11. **“Proxy biến đổi bytecode target mỗi lần gọi.”** Không phải hoạt động bắt buộc của proxy; JDK `Proxy` có thể chỉ là wrapper.
-12. **“Nhìn hai log chứng minh double weaving.”** Không: có thể hai join points, hai proxies, retry hoặc redelivery ở sink.
-13. **“Mọi exception nội bộ đều được after-throwing của proxy nhìn thấy.”** Sai nếu target đã catch trước khi thoát ra.
-14. **“Future return đồng nghĩa task đã hoàn tất.”** Sai: cần quan sát completion riêng.
-15. **“Unit test của advice chứng minh coverage.”** Không: phải test đường can thiệp thật.
-16. **“Weaving luôn nhanh hơn proxy.”** Không có kết luận chung khi chưa benchmark.
-17. **“Bảo mật có thể đặt hoàn toàn ở một proxy dễ bypass.”** Nguy hiểm nếu người gọi có thể giữ target raw.
-18. **“Tên method là đủ xác định join point.”** Không: overload, bridge/synthetic, declaring type và kind cũng có ý nghĩa.
+1. **“Once a pointcut matches the method name, advice definitely runs.”** False: a proxy path or actually woven class/join point is still required.
+2. **“With a proxy, every target method is intercepted.”** False: interfaces/overrides/scope and call paths limit coverage.
+3. **“Self-invocation always goes through the proxy.”** False for an outer wrapper as shown.
+4. **“Final methods can never be intercepted.”** False: an interface proxy can still receive calls to a `final` implementation.
+5. **“Bytecode weaving cannot apply to private methods.”** No general rule; depends on engine/pointcut.
+6. **“Proxies automatically see constructors/field accesses.”** No: ordinary method proxies do not intercept those opcodes.
+7. **“Weaving definitely instruments every constructor and field.”** False: verify the join-point model and actual scope.
+8. **“Method call and execution are the same point.”** False: caller and callee locations differ.
+9. **“Just adding `-javaagent` weaves every class.”** False: timing, filters, classloaders, and capabilities all matter.
+10. **“Removing an agent automatically strips advice from loaded classes.”** Not by default; depends on redefinition/restart.
+11. **“A proxy transforms target bytecode on every call.”** Not required for proxies; JDK `Proxy` can simply be a wrapper.
+12. **“Seeing two logs proves double weaving.”** No: could be two join points, two proxies, retries, or sink redelivery.
+13. **“Every internal exception is seen by a proxy's after-throwing.”** False if the target caught it before escaping.
+14. **“Returning a Future means the task finished.”** False: completion must be observed separately.
+15. **“A unit test of advice proves coverage.”** No: test real interception paths.
+16. **“Weaving is always faster than proxies.”** No blanket conclusion without benchmarks.
+17. **“Security can rest entirely on an easily bypassed proxy.”** Dangerous if callers can hold raw targets.
+18. **“Method name alone uniquely identifies a join point.”** No: overloads, bridge/synthetic methods, declaring types, and kinds all matter.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-**Câu 1.** Một JDK proxy bọc `Service`; caller gọi thẳng `target.work()`. Handler có chạy không?  
-**Đáp án:** Không qua handler của proxy đó. Caller đã bỏ qua đối tượng trung gian.
+**Question 1.** A JDK proxy wraps `Service`; the caller calls `target.work()` directly. Does the handler run?  
+**Answer:** Not through that proxy's handler. The caller bypassed the intermediary object.
 
-**Câu 2.** `Target.work()` khai báo `final`, nhưng implements method của `Service`. Proxy interface có quan sát call `proxy.work()` được không?  
-**Đáp án:** Có thể. Nó nhận interface invocation trước khi gọi target; không cần subclass override final method.
+**Question 2.** `Target.work()` is declared `final`, yet implements a `Service` method. Can an interface proxy observe `proxy.work()` calls?  
+**Answer:** Yes. It receives the interface invocation before calling the target; no subclass override of the final method is needed.
 
-**Câu 3.** `proxy.internally()` chuyển tới target, target gọi `this.work()`. Vì sao không có proxy event của `work`?  
-**Đáp án:** Đây là self-invocation trên target, không đi qua tham chiếu proxy ở lời gọi nội bộ.
+**Question 3.** `proxy.internally()` forwards to the target, and the target calls `this.work()`. Why is there no proxy event for `work`?  
+**Answer:** It is a self-invocation on the target, not passing through the proxy reference on the internal call.
 
-**Câu 4.** Một class đã woven ở `execution(work)`. `this.work()` có thể kích hoạt advice không?  
-**Đáp án:** Có, nếu bytecode thực thi của `work` đã được biến đổi đúng và engine hỗ trợ điểm ấy.
+**Question 4.** A class is woven at `execution(work)`. Can `this.work()` trigger advice?  
+**Answer:** Yes, if `work`'s execution bytecode was properly transformed and the engine supports that point.
 
-**Câu 5.** Bytecode weaving có luôn thấy constructor, private method, field write không?  
-**Đáp án:** Không. Phải kiểm tra join point model, class scope, transformer và giới hạn JVM/công cụ.
+**Question 5.** Does bytecode weaving always see constructors, private methods, and field writes?  
+**Answer:** No. Check the join-point model, class scope, transformer, and JVM/tool constraints.
 
-**Câu 6.** Tại sao một proxy không thấy exception đã bị target tự catch?  
-**Đáp án:** Vì lời gọi ngoài có thể hoàn tất bình thường; exception không thoát khỏi ranh giới mà handler quan sát.
+**Question 6.** Why does a proxy miss an exception already caught by the target itself?  
+**Answer:** Because the external call can complete normally; the exception does not escape the boundary observed by the handler.
 
-**Câu 7.** Khi `call` và `execution` advice đều chạy, có chắc dệt lặp không?  
-**Đáp án:** Không. Chúng là hai loại join point; có thể cùng được chọn hợp lệ.
+**Question 7.** When both `call` and `execution` advice run, is that definitely duplicate weaving?  
+**Answer:** No. They are two distinct join-point kinds; both can be legitimately matched.
 
-**Câu 8.** Chạy Java agent sau khi target class đã load thì LTW thông thường có chắc áp dụng không?  
-**Đáp án:** Không; có thể cần khả năng retransformation riêng và vẫn bị giới hạn của JVM/tool.
+**Question 8.** If a Java agent attaches after the target class is already loaded, will ordinary LTW definitely apply?  
+**Answer:** No; dedicated retransformation capability may be required, still subject to JVM/tool limits.
 
-**Câu 9.** Hai lớp audit cùng chạy khi proxy bọc một target đã woven. Nên làm gì?  
-**Đáp án:** Xác định policy ownership, tầng và đơn vị event; loại trừ trùng ngoài ý định nhưng giữ những advice khác mục đích.
+**Question 9.** Two audit layers both fire when a proxy wraps an already-woven target. What should you do?  
+**Answer:** Clarify policy ownership, layers, and event units; eliminate unintended duplication while preserving advice with distinct purposes.
 
-**Câu 10.** Điều nào chứng minh an toàn cho một policy quan trọng: test hàm advice hay integration test đường gọi?  
-**Đáp án:** Cần integration test qua đường instrumentation thật, cả đường bypass/không khớp và các loại join point quan trọng; unit test advice là cần nhưng không đủ.
+**Question 10.** What proves safety for a critical policy: testing the advice function or integration-testing call paths?  
+**Answer:** Integration tests through the real instrumentation paths, including bypass/non-matching paths and critical join-point kinds; advice unit tests are necessary yet insufficient.
 
-## 22. Tổng kết
+## 22. Summary
 
-**Khác biệt căn bản giữa AOP qua proxy và biến đổi mã là vị trí đặt điểm can thiệp.** Proxy nhìn thấy **lời gọi qua đối tượng trung gian**; weaving/instrumentation có thể đặt logic tại **call site, method execution hoặc các join point sâu hơn** nếu công cụ hỗ trợ và class thực sự được biến đổi. Vì vậy, self-invocation, direct target calls, `private`, `final`, `static`, constructor và field access có thể có độ phủ khác nhau.
+**The fundamental difference between proxy-based AOP and code transformation is where interception sits.** A proxy sees **calls passing through an intermediary object**; weaving/instrumentation can place logic at **call sites, method executions, or deeper join points** if supported by the tool and the class is actually transformed. Consequently, self-invocation, direct target calls, `private`, `final`, `static`, constructors, and field accesses can have different coverage.
 
-Không có mô hình nào tự bảo đảm “bao mọi thao tác”. Để chọn đúng, hãy xác định join point cần kiểm soát, đường đi thực tế, modifier, classloader/lifecycle, policy lỗi và yêu cầu bảo mật. **Kiểm thử integration với cả đường được chọn và đường bypass** là bằng chứng quan trọng nhất; đánh giá thêm performance, double instrumentation và tính tương thích runtime để advice vận hành đúng ý định mà không thay đổi kết quả, ngoại lệ hoặc số lần thực thi nghiệp vụ ngoài hợp đồng.
+No model automatically guarantees “covering every operation.” To choose rightly, identify required join points, real call paths, modifiers, classloaders/lifecycles, error policies, and security requirements. **Integration testing across both matched and bypassed paths** is the most vital evidence; also evaluate performance, double instrumentation, and runtime compatibility so advice operates as intended without altering results, exceptions, or business execution counts beyond contract.

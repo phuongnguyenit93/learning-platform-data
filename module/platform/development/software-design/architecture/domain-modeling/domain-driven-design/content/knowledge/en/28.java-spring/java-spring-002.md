@@ -1,22 +1,22 @@
-# Định danh có kiểu riêng để tránh nhầm lẫn giữa các aggregate
+# Strongly Typed IDs to Prevent Confusion Between Aggregates
 
-Trong DDD, mỗi Aggregate có một định danh để phân biệt nó với các Aggregate khác. Trong Java, nếu mọi định danh đều được biểu diễn bằng cùng một kiểu như UUID, Long hoặc String, compiler không thể phát hiện khi lập trình viên truyền nhầm ID của Aggregate này sang thao tác dành cho Aggregate khác.
+In DDD, every Aggregate has an identifier to distinguish it from other Aggregates. In Java, if all identifiers are represented using the same type such as `UUID`, `Long`, or `String`, the compiler cannot detect when a developer accidentally passes the ID of one Aggregate to an operation meant for a different Aggregate.
 
-Ví dụ, Order và Customer đều có ID kiểu UUID. Một phương thức tìm Order nhưng nhận UUID vẫn có thể bị gọi với customerId. Giá trị có thể hợp lệ về cú pháp, nhưng sai về ngữ nghĩa. Lỗi thường chỉ xuất hiện khi chạy chương trình hoặc khi dữ liệu bị truy cập nhầm.
+For example, both Order and Customer have UUID IDs. A method that looks up an Order but takes a `UUID` can still be called with a `customerId`. The value may be syntactically valid, yet semantically wrong. The bug often only surfaces at runtime or when the wrong data is accessed.
 
-**Strongly Typed ID** (định danh có kiểu riêng) giải quyết vấn đề bằng cách tạo một kiểu Java cho từng loại định danh: OrderId, CustomerId, PaymentId. Dù bên trong chúng đều chứa UUID, compiler xem chúng là những kiểu khác nhau. Nhờ đó, một phương thức nhận OrderId không thể nhận CustomerId một cách vô tình.
+A **Strongly Typed ID** solves this problem by creating a dedicated Java type for each kind of identifier: `OrderId`, `CustomerId`, `PaymentId`. Even though they all wrap a `UUID` internally, the compiler treats them as distinct types. As a result, a method expecting an `OrderId` cannot accidentally receive a `CustomerId`.
 
-Trong Java và Spring, cách làm này có thể được áp dụng xuyên suốt Domain Model, Application Service, Repository, Controller và Persistence Adapter. API hoặc database vẫn có thể trao đổi/lưu giá trị UUID thông thường; lớp chuyển đổi ở ranh giới sẽ tạo lại kiểu định danh tương ứng.
+In Java and Spring, this approach can be applied consistently across the Domain Model, Application Service, Repository, Controller, and Persistence Adapter. APIs or databases can still exchange or store plain UUID values; conversion layers at the boundaries reconstruct the corresponding identifier types.
 
-## 1. Vấn đề khi dùng cùng một kiểu cho mọi ID
+## 1. The Problem with Using the Same Type for Every ID
 
-Giả sử hệ thống bán hàng có ba Aggregate:
+Suppose a sales system has three Aggregates:
 
-- Order: đơn hàng.
-- Customer: khách hàng.
-- Payment: khoản thanh toán.
+- Order: purchase order.
+- Customer: customer.
+- Payment: payment record.
 
-Mỗi Aggregate có một ID UUID. Cách triển khai ban đầu có thể như sau:
+Each Aggregate has a UUID ID. An initial implementation might look like this:
 
 ~~~java
 public class OrderService {
@@ -31,7 +31,7 @@ public class OrderService {
 }
 ~~~
 
-Đoạn gọi dưới đây vẫn biên dịch:
+The following calls still compile:
 
 ~~~java
 UUID orderId = UUID.randomUUID();
@@ -41,9 +41,9 @@ service.getOrder(customerId);
 service.assignCustomer(customerId, orderId);
 ~~~
 
-Compiler chỉ biết cả hai tham số đều là UUID. Nó không biết UUID đầu tiên đại diện cho Order hay Customer. Việc đổi thứ tự hai tham số cũng không bị phát hiện.
+The compiler only knows that both parameters are `UUID`. It does not know whether the first `UUID` represents an Order or a Customer. Swapping the two arguments also goes undetected.
 
-Lỗi tương tự xuất hiện khi repository nhận ID chung:
+The same issue occurs when repositories accept a generic ID:
 
 ~~~java
 public interface OrderRepository {
@@ -55,23 +55,23 @@ public interface CustomerRepository {
 }
 ~~~
 
-Chữ ký phương thức không thể hiện đầy đủ ngữ nghĩa. Tên biến giúp người đọc hiểu phần nào, nhưng tên biến không tạo ra bảo vệ ở compile time.
+Method signatures do not express full semantics. Variable names help readers somewhat, but variable names provide no compile-time protection.
 
-### 1.1. Lỗi nhầm ID thường khó phát hiện
+### 1.1. ID Mix-ups Are Often Hard to Spot
 
-Nhầm ID có thể dẫn đến:
+Confusing IDs can lead to:
 
-- Truy vấn nhầm Aggregate và nhận kết quả không tồn tại.
-- Gắn một Order vào sai Customer.
-- Cập nhật hoặc hủy nhầm Payment.
-- Ghi một tham chiếu sai nhưng vẫn vượt qua kiểm tra kiểu dữ liệu.
-- Truyền nhầm ID giữa các Bounded Context khi nhiều hệ thống cùng dùng UUID.
+- Querying the wrong Aggregate and getting a not-found result.
+- Attaching an Order to the wrong Customer.
+- Updating or cancelling the wrong Payment.
+- Writing an incorrect reference that still passes data-type checks.
+- Passing the wrong ID between Bounded Contexts when multiple systems all use UUIDs.
 
-Nếu UUID không tồn tại trong bảng đích, lỗi có thể chỉ là 404 hoặc dữ liệu không tìm thấy. Nguy hiểm hơn, nếu tình cờ có cùng UUID trong bảng khác, hệ thống có thể thao tác nhầm một đối tượng hợp lệ.
+If the UUID does not exist in the target table, the error may only look like a 404 or missing record. More dangerously, if the same UUID happens to exist in another table, the system may operate on the wrong valid object.
 
-## 2. Strongly Typed ID là gì?
+## 2. What Is a Strongly Typed ID?
 
-Strongly Typed ID là một kiểu riêng biểu diễn một loại định danh cụ thể. Giá trị bên trong có thể là UUID, Long, String hoặc một kiểu khác, nhưng kiểu bên ngoài thể hiện ý nghĩa miền.
+A Strongly Typed ID is a dedicated type representing a specific kind of identifier. The underlying value can be a `UUID`, `Long`, `String`, or another type, while the outer type expresses domain meaning.
 
 ~~~java
 public record OrderId(UUID value) {}
@@ -81,7 +81,7 @@ public record CustomerId(UUID value) {}
 public record PaymentId(UUID value) {}
 ~~~
 
-Ba kiểu này đều chứa UUID nhưng không thể thay thế cho nhau:
+These three types all contain a `UUID` yet are not interchangeable:
 
 ~~~java
 public Order findOrder(OrderId id) {
@@ -92,15 +92,15 @@ public Order findOrder(OrderId id) {
 OrderId orderId = new OrderId(UUID.randomUUID());
 CustomerId customerId = new CustomerId(UUID.randomUUID());
 
-findOrder(orderId);     // Hợp lệ
-findOrder(customerId);  // Lỗi biên dịch
+findOrder(orderId);     // Valid
+findOrder(customerId);  // Compile error
 ~~~
 
-Compiler phát hiện sai loại định danh trước khi chương trình chạy. Đây là lợi ích chính của kiểu riêng.
+The compiler catches the wrong identifier type before the program runs. This is the primary benefit of dedicated types.
 
-### 2.1. Kiểu riêng làm rõ ngôn ngữ miền
+### 2.1. Dedicated Types Clarify Domain Language
 
-So sánh hai chữ ký:
+Compare two signatures:
 
 ~~~java
 void refund(UUID id);
@@ -108,7 +108,7 @@ void refund(UUID id);
 void refund(PaymentId paymentId);
 ~~~
 
-Chữ ký thứ hai cho biết chính xác hành động nhận định danh nào. Điều này đặc biệt hữu ích khi một use case có nhiều tham số cùng biểu diễn UUID:
+The second signature tells you exactly which identifier the action expects. This is especially helpful when a use case takes multiple parameters that share the same underlying UUID representation:
 
 ~~~java
 void transfer(
@@ -118,16 +118,16 @@ void transfer(
 );
 ~~~
 
-Tên kiểu làm rõ vai trò của từng giá trị và giảm phụ thuộc vào thứ tự tham số hoặc tên biến.
+Type names clarify the role of each value and reduce reliance on parameter order or variable naming.
 
-### 2.2. Khác biệt giữa Strongly Typed ID và Value Object
+### 2.2. Difference Between Strongly Typed ID and Value Object
 
-Strongly Typed ID thường được cài đặt bằng Value Object trong Java, nhưng cần phân biệt ý nghĩa:
+A Strongly Typed ID is typically implemented as a Value Object in Java, but their roles should be distinguished:
 
-- ID trả lời câu hỏi: đây là Aggregate hoặc Entity nào?
-- Value Object khác biểu diễn một giá trị có ý nghĩa miền, chẳng hạn Money, Quantity, EmailAddress hoặc CreditLimit.
+- An ID answers the question: which Aggregate or Entity is this?
+- Other Value Objects represent a domain-meaningful value, such as `Money`, `Quantity`, `EmailAddress`, or `CreditLimit`.
 
-ID có equality dựa trên giá trị định danh trong cùng loại ID. Hai OrderId có cùng UUID là bằng nhau; một OrderId và CustomerId có cùng UUID vẫn là hai kiểu khác nhau và không bằng nhau.
+An ID's equality is based on the identifier value within the same ID type. Two `OrderId` instances with the same `UUID` are equal; an `OrderId` and a `CustomerId` with the same `UUID` remain two different types and are not equal.
 
 ~~~java
 OrderId orderA = new OrderId(UUID.fromString(
@@ -142,19 +142,19 @@ orderA.equals(orderB); // true
 orderA.equals(customer); // false
 ~~~
 
-Với Java record, equals() và hashCode() được sinh dựa trên kiểu record và các component. Điều này phù hợp với định danh có một giá trị duy nhất.
+With Java `record`, `equals()` and `hashCode()` are generated from the record class and its components. This fits an identifier holding a single value.
 
-## 3. Tạo ID type an toàn trong Java
+## 3. Creating Safe ID Types in Java
 
-Một kiểu ID cần bảo vệ các đặc tính cơ bản:
+An ID type should protect basic properties:
 
-- Giá trị bên trong không null.
-- Có cách tạo ID mới nếu hệ thống tự sinh ID.
-- Có cách parse từ biểu diễn bên ngoài.
-- Có thể lấy giá trị nguyên thủy khi cần mapping.
-- Equality dựa trên loại ID và giá trị.
+- The underlying value is non-null.
+- There is a way to create a new ID if the system generates IDs itself.
+- There is a way to parse from an external representation.
+- The underlying primitive value can be retrieved when mapping is needed.
+- Equality is based on both the ID type and value.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.Objects;
@@ -179,7 +179,7 @@ public record OrderId(UUID value) {
 }
 ~~~
 
-Các ID khác có cấu trúc tương tự:
+Other IDs follow a similar structure:
 
 ~~~java
 public record CustomerId(UUID value) {
@@ -195,16 +195,16 @@ public record PaymentId(UUID value) {
 }
 ~~~
 
-Có thể tạo factory hoặc helper dùng chung để tránh lặp, nhưng không nên hy sinh tính rõ ràng của từng kiểu chỉ để giảm vài dòng code.
+You can create shared factories or helpers to avoid duplication, but do not sacrifice the clarity of each type just to save a few lines of code.
 
-### 3.1. ID nên bất biến
+### 3.1. IDs Should Be Immutable
 
-Một định danh không nên thay đổi sau khi Aggregate được tạo. Java record mặc định là immutable đối với component tham chiếu; UUID cũng là immutable. Vì vậy record là lựa chọn ngắn gọn cho kiểu ID.
+An identifier should not change after an Aggregate is created. A Java `record` is immutable with respect to its component references by default; `UUID` is also immutable. Thus `record` is a concise choice for ID types.
 
-Không nên cung cấp setter để thay đổi value:
+Do not provide a setter to mutate `value`:
 
 ~~~java
-// Không nên
+// Avoid
 public class OrderId {
     private UUID value;
 
@@ -214,23 +214,23 @@ public class OrderId {
 }
 ~~~
 
-Nếu ID của Aggregate thay đổi tùy ý, các tham chiếu, repository key, event và liên kết giữa context có thể trở nên không nhất quán.
+If an Aggregate's ID can change arbitrarily, references, repository keys, events, and cross-context links can become inconsistent.
 
-### 3.2. Chọn UUID, Long hay String
+### 3.2. Choosing UUID, Long, or String
 
-Strong typing độc lập với cách sinh giá trị:
+Strong typing is independent of how values are generated:
 
-| Giá trị nền | Khi phù hợp | Ví dụ |
+| Underlying Value | When Appropriate | Example |
 |---|---|---|
-| UUID | Sinh ID phân tán, không cần sequence trung tâm | OrderId(UUID) |
-| Long | Hệ thống dùng sequence/database identity | CustomerId(Long) |
-| String | Mã nghiệp vụ có cấu trúc hoặc do hệ thống ngoài cấp | ShipmentId(String) |
+| UUID | Distributed ID generation without a central sequence | OrderId(UUID) |
+| Long | Systems using sequences or database identity | CustomerId(Long) |
+| String | Structured business codes or IDs issued by external systems | ShipmentId(String) |
 
-Không nên chọn UUID chỉ vì đang dùng Strongly Typed ID. Hãy giữ chiến lược định danh hiện tại nếu nó đáp ứng yêu cầu. Kiểu riêng vẫn đem lại an toàn ngay cả khi giá trị bên trong là Long.
+Do not switch to `UUID` solely because you are using Strongly Typed IDs. Keep your existing identification strategy if it meets your needs. Dedicated types still provide safety even when the inner value is a `Long`.
 
-## 4. Đặt Strongly Typed ID trong Domain Model
+## 4. Placing Strongly Typed IDs in the Domain Model
 
-Aggregate Root nên khai báo ID đúng loại:
+The Aggregate Root should declare its ID with the proper type:
 
 ~~~java
 public final class Order {
@@ -254,11 +254,11 @@ public final class Order {
 }
 ~~~
 
-Order giữ CustomerId như một tham chiếu đến Aggregate Customer. Nó không cần giữ toàn bộ Customer object nếu Customer là Aggregate Root độc lập.
+`Order` holds `CustomerId` as a reference to the `Customer` Aggregate. It does not need to hold the entire `Customer` object if `Customer` is an independent Aggregate Root.
 
-### 4.1. Tham chiếu Aggregate bằng ID
+### 4.1. Referencing Aggregates by ID
 
-Một nguyên tắc phổ biến trong DDD là Aggregate tham chiếu Aggregate khác bằng identity, thay vì giữ object graph lớn.
+A common rule in DDD is that Aggregates reference other Aggregates by identity rather than holding large object graphs.
 
 ~~~java
 public final class Order {
@@ -268,9 +268,9 @@ public final class Order {
 }
 ~~~
 
-Order sở hữu vòng đời của OrderLine, nhưng không sở hữu vòng đời của Customer. Customer có repository và consistency boundary riêng.
+`Order` owns the lifecycle of `OrderLine`, but it does not own the lifecycle of `Customer`. `Customer` has its own repository and consistency boundary.
 
-Strongly Typed ID làm rõ ranh giới đó:
+Strongly Typed IDs clarify that boundary:
 
 ~~~java
 public interface OrderRepository {
@@ -282,23 +282,23 @@ public interface CustomerRepository {
 }
 ~~~
 
-Một phương thức tìm Order không thể vô tình nhận CustomerId. Đồng thời, chữ ký repository thể hiện rõ Aggregate nào đang được truy xuất.
+A method looking up an `Order` cannot accidentally receive a `CustomerId`. At the same time, the repository signature makes clear which Aggregate is being retrieved.
 
-### 4.2. Tránh một ID chung cho toàn hệ thống
+### 4.2. Avoid a Single Generic ID Across the Whole System
 
-Một class như EntityId hoặc AggregateId có thể hữu ích ở một số hạ tầng tổng quát, nhưng nếu mọi phương thức nghiệp vụ đều nhận EntityId thì lợi ích phân biệt loại ID bị mất.
+A class like `EntityId` or `AggregateId` can be useful in certain generic infrastructure layers, but if every business method accepts `EntityId`, the benefit of distinguishing ID kinds is lost.
 
 ~~~java
-// Quá tổng quát cho API nghiệp vụ
+// Too generic for domain APIs
 Order findOrder(EntityId id);
 Customer findCustomer(EntityId id);
 ~~~
 
-Hãy dùng OrderId và CustomerId tại các chữ ký miền. Có thể chuyển sang kiểu chung ở một abstraction kỹ thuật thực sự cần xử lý mọi loại ID, nhưng cần giữ ranh giới đó hẹp.
+Use `OrderId` and `CustomerId` in domain signatures. You may convert to a common type at a technical abstraction that genuinely needs to handle all ID kinds, while keeping that boundary narrow.
 
-## 5. Dùng Strongly Typed ID trong Application Service
+## 5. Using Strongly Typed IDs in Application Services
 
-Application Service nhận ID đã có kiểu:
+Application Services accept typed IDs:
 
 ~~~java
 public final class ConfirmOrderService {
@@ -320,17 +320,17 @@ public final class ConfirmOrderService {
 public record ConfirmOrderCommand(OrderId orderId) {}
 ~~~
 
-Nếu code tạo command bằng CustomerId, compiler báo lỗi:
+If code constructs the command with a `CustomerId`, the compiler reports an error:
 
 ~~~java
-new ConfirmOrderCommand(customerId); // Không biên dịch
+new ConfirmOrderCommand(customerId); // Does not compile
 ~~~
 
-Lỗi được phát hiện ngay tại nơi xây dựng command, thay vì đợi đến lúc truy vấn database.
+The error is caught where the command is constructed instead of waiting until the database query runs.
 
-### 5.1. Nhiều tham số cùng kiểu nền
+### 5.1. Multiple Parameters with the Same Base Type
 
-Một use case chuyển tiền có thể nhận:
+A money transfer use case might accept:
 
 ~~~java
 public record TransferMoneyCommand(
@@ -341,7 +341,7 @@ public record TransferMoneyCommand(
 ) {}
 ~~~
 
-Compiler không thể thay sourceAccountId bằng TransferId hoặc CustomerId. Với hai tham số cùng loại AccountId, compiler vẫn không biết tài khoản nào là nguồn hay đích nếu lập trình viên đảo thứ tự. Có thể cải thiện bằng factory có tên hoặc object riêng:
+The compiler prevents substituting `sourceAccountId` with `TransferId` or `CustomerId`. For two parameters of the same `AccountId` type, the compiler still cannot tell which account is source or destination if a developer reverses the order. You can improve this with named factories or a dedicated object:
 
 ~~~java
 public record TransferRoute(
@@ -358,19 +358,19 @@ public record TransferRoute(
 }
 ~~~
 
-Strong typing giải quyết nhầm loại định danh; nó không tự giải quyết mọi sai sót về vai trò giữa hai giá trị cùng loại.
+Strong typing solves identifier-kind mix-ups; it does not automatically solve every role mix-up between two values of the same type.
 
-## 6. Tích hợp với Spring MVC
+## 6. Integrating with Spring MVC
 
-HTTP path thường truyền ID dưới dạng chuỗi:
+HTTP paths typically pass IDs as strings:
 
 ~~~http
 GET /orders/550e8400-e29b-41d4-a716-446655440000
 ~~~
 
-Spring MVC cần chuyển chuỗi path thành OrderId. Có thể làm bằng Converter.
+Spring MVC needs to convert the path string into an `OrderId`. This can be done with a `Converter`.
 
-### 6.1. Tạo Converter
+### 6.1. Creating a Converter
 
 ~~~java
 import org.springframework.core.convert.converter.Converter;
@@ -387,7 +387,7 @@ public final class StringToOrderIdConverter
 }
 ~~~
 
-Trong cấu hình Spring MVC thông thường, converter bean có thể được đăng ký vào hệ thống conversion tùy cách ứng dụng cấu hình. Nếu muốn khai báo tường minh, dùng WebMvcConfigurer:
+In standard Spring MVC configuration, converter beans can be registered with the conversion system depending on how the application is configured. To declare it explicitly, use `WebMvcConfigurer`:
 
 ~~~java
 @Configuration
@@ -405,9 +405,9 @@ public class WebConfig implements WebMvcConfigurer {
 }
 ~~~
 
-Tạo converter tương ứng cho CustomerId hoặc các ID khác. Có thể dùng một converter tổng quát nếu cách parse thống nhất và đăng ký rõ ràng, nhưng không được biến kết quả thành một ID type chung.
+Create corresponding converters for `CustomerId` or other IDs. You can use a generic converter if parsing conventions are uniform and registration is explicit, but do not turn the result into a single common ID type.
 
-### 6.2. Controller nhận kiểu ID trực tiếp
+### 6.2. Controllers Receiving ID Types Directly
 
 ~~~java
 @RestController
@@ -429,19 +429,19 @@ public final class OrderController {
 }
 ~~~
 
-Controller không cần nhận UUID rồi tự chuyển ở nhiều nơi. Spring conversion xử lý ranh giới HTTP, còn Application chỉ nhận OrderId.
+The controller does not need to accept a `UUID` and convert it in many places. Spring conversion handles the HTTP boundary, while Application receives `OrderId`.
 
-### 6.3. Xử lý ID sai định dạng
+### 6.3. Handling Malformed IDs
 
-Nếu UUID trong path sai định dạng, converter có thể ném IllegalArgumentException hoặc lỗi chuyển đổi. API nên ánh xạ lỗi đó thành 400 Bad Request với thông điệp ổn định, không trả stack trace.
+If a UUID in the path is malformed, the converter may throw `IllegalArgumentException` or a conversion error. The API should map that error to `400 Bad Request` with a stable message and without returning a stack trace.
 
-Đây là lỗi cú pháp đầu vào. Nó khác với ID hợp lệ nhưng không tồn tại, thường được xử lý thành 404 Not Found theo hợp đồng API.
+This is an input syntax error. It differs from a syntactically valid ID that does not exist, which is typically handled as `404 Not Found` per the API contract.
 
-## 7. JSON serialization và deserialization
+## 7. JSON Serialization and Deserialization
 
-Nếu DTO dùng OrderId trực tiếp, cần quyết định JSON sẽ biểu diễn ID như chuỗi UUID hay object có field value.
+If DTOs use `OrderId` directly, you must decide whether JSON will represent the ID as a UUID string or as an object with a `value` field.
 
-Thường hợp đồng API đơn giản hơn nếu ID được biểu diễn bằng chuỗi:
+Usually the API contract is simpler if the ID is represented as a string:
 
 ~~~json
 {
@@ -449,7 +449,7 @@ Thường hợp đồng API đơn giản hơn nếu ID được biểu diễn b�
 }
 ~~~
 
-Không nên vô tình trả:
+Avoid accidentally returning:
 
 ~~~json
 {
@@ -459,11 +459,11 @@ Không nên vô tình trả:
 }
 ~~~
 
-nếu API contract mong đợi chuỗi.
+when the API contract expects a string.
 
-### 7.1. Giữ DTO dùng String ở ranh giới
+### 7.1. Keeping Strings in Boundary DTOs
 
-Một lựa chọn đơn giản là Request/Response DTO dùng String:
+A simple option is for Request/Response DTOs to use `String`:
 
 ~~~java
 public record OrderResponse(
@@ -472,7 +472,7 @@ public record OrderResponse(
 ) {}
 ~~~
 
-Mapper chuyển đổi:
+Mapper conversion:
 
 ~~~java
 public OrderResponse toResponse(Order order) {
@@ -483,11 +483,11 @@ public OrderResponse toResponse(Order order) {
 }
 ~~~
 
-Ưu điểm là API contract không phụ thuộc Jackson configuration của domain type. Domain vẫn giữ Strongly Typed ID.
+The advantage is that the API contract does not depend on Jackson configuration on domain types. The domain still preserves Strongly Typed IDs.
 
-### 7.2. Dùng Jackson annotation khi muốn serialize ID type trực tiếp
+### 7.2. Using Jackson Annotations When Serializing ID Types Directly
 
-Nếu muốn DTO dùng OrderId và JSON vẫn là chuỗi, có thể định nghĩa creator/value:
+If you want DTOs to use `OrderId` while JSON remains a string, you can define creator/value annotations:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonCreator;
@@ -510,13 +510,13 @@ public record OrderId(UUID value) {
 }
 ~~~
 
-Jackson có thể đọc và ghi kiểu ID như một giá trị chuỗi đơn. Cách này phụ thuộc Jackson được dùng trong ứng dụng; hãy có serialization test để khóa hợp đồng JSON.
+Jackson can read and write the ID type as a single string value. This approach depends on the Jackson setup used in the application; write serialization tests to lock down the JSON contract.
 
-Không nhất thiết phải annotate Domain Model nếu muốn Domain độc lập với thư viện web. Khi đó giữ DTO String và mapper thường là lựa chọn ít coupling hơn.
+You do not necessarily need to annotate the Domain Model if you want the Domain independent of web libraries. In that case, keeping `String` in DTOs with a mapper is usually the lower-coupling option.
 
-## 8. Mapping Strongly Typed ID với JPA
+## 8. Mapping Strongly Typed IDs with JPA
 
-Domain Model dùng OrderId, nhưng database có thể tiếp tục lưu UUID trong cột:
+The Domain Model uses `OrderId`, yet the database can continue storing `UUID` in columns:
 
 ~~~sql
 CREATE TABLE orders (
@@ -526,14 +526,14 @@ CREATE TABLE orders (
 );
 ~~~
 
-Không cần tạo bảng riêng cho OrderId. Kiểu riêng là bảo vệ ở code; database vẫn dùng kiểu lưu trữ phù hợp.
+There is no need to create a separate table for `OrderId`. Dedicated types are a protection in code; the database continues using an appropriate storage type.
 
-Có hai hướng mapping phổ biến:
+There are two common mapping approaches:
 
-1. Persistence Entity dùng UUID, mapper chuyển sang Domain OrderId.
-2. Persistence Entity dùng ID type cho thuộc tính tham chiếu và JPA AttributeConverter chuyển đổi; với primary key, cân nhắc @EmbeddedId hoặc giữ UUID trong persistence model.
+1. Persistence Entities use `UUID`, and a mapper converts to Domain `OrderId`.
+2. Persistence Entities use ID types for reference attributes converted via a JPA `AttributeConverter`; for primary keys, consider `@EmbeddedId` or keep `UUID` in the persistence model.
 
-### 8.1. Persistence Entity giữ UUID
+### 8.1. Persistence Entity Keeping UUID
 
 ~~~java
 @Entity
@@ -550,7 +550,7 @@ public class OrderJpaEntity {
 }
 ~~~
 
-Repository của Spring Data:
+Spring Data repository:
 
 ~~~java
 public interface SpringDataOrderRepository
@@ -558,7 +558,7 @@ public interface SpringDataOrderRepository
 }
 ~~~
 
-Adapter chuyển đổi giữa persistence model và domain model:
+Adapter converting between the persistence model and the domain model:
 
 ~~~java
 public final class JpaOrderRepository implements OrderRepository {
@@ -577,11 +577,11 @@ public final class JpaOrderRepository implements OrderRepository {
 }
 ~~~
 
-Hướng này giữ Domain độc lập với JPA. Spring Data làm việc với UUID; Domain repository nhận OrderId. Đây là lựa chọn rõ ràng khi persistence model đã được tách khỏi Domain Model.
+This approach keeps the Domain independent of JPA. Spring Data works with `UUID`; the Domain repository accepts `OrderId`. This is a clean option when the persistence model is already separated from the Domain Model.
 
-### 8.2. Dùng AttributeConverter cho thuộc tính tham chiếu
+### 8.2. Using AttributeConverter for Reference Properties
 
-Nếu Persistence Entity muốn dùng CustomerId cho cột customer_id, có thể viết converter:
+If a Persistence Entity wants to use `CustomerId` for the `customer_id` column, you can write a converter:
 
 ~~~java
 @Converter
@@ -600,7 +600,7 @@ public class CustomerIdJpaConverter
 }
 ~~~
 
-Áp dụng trên field:
+Apply on the field:
 
 ~~~java
 @Entity
@@ -615,23 +615,23 @@ public class OrderJpaEntity {
 }
 ~~~
 
-Không dùng CustomerIdJpaConverter cho mọi loại ID chỉ vì chúng cùng chứa UUID.
+Do not use `CustomerIdJpaConverter` for every kind of ID just because they all wrap a `UUID`.
 
-Theo quy tắc JPA portable, AttributeConverter không được áp dụng cho thuộc tính primary key. Vì vậy ví dụ giữ UUID ở khóa chính trong Persistence Entity rồi chuyển sang OrderId ở adapter. Nếu muốn kiểu ID làm primary key ngay trong persistence model, hãy xem xét @EmbeddedId/@Embeddable tương thích với phiên bản JPA provider đang dùng; không dựa vào @Convert trên @Id mà chưa xác minh.
+Under portable JPA rules, `AttributeConverter` does not apply to primary key attributes. Therefore, the example keeps `UUID` on the primary key in the Persistence Entity and converts to `OrderId` in the adapter. If you want the ID type as the primary key directly in the persistence model, consider `@EmbeddedId`/`@Embeddable` compatible with your JPA provider version; do not rely on `@Convert` on `@Id` without verifying.
 
-### 8.3. Không để JPA quyết định ngữ nghĩa ID
+### 8.3. Do Not Let JPA Dictate ID Semantics
 
-JPA chỉ chuyển đổi cách lưu trữ. Nó không thay thế việc thiết kế loại ID trong Domain. Repository domain vẫn nên có chữ ký:
+JPA only handles storage conversion. It does not replace designing ID types in the Domain. The domain repository should still have the signature:
 
 ~~~java
 Optional<Order> findById(OrderId id);
 ~~~
 
-Ngay cả khi Spring Data repository nội bộ nhận UUID, Application không nên phải chuyển mọi ID sang UUID chỉ để truy cập dữ liệu.
+Even if the internal Spring Data repository accepts `UUID`, Application should not have to convert every ID to `UUID` just to access data.
 
-## 9. Foreign key và quan hệ giữa Aggregate
+## 9. Foreign Keys and Relationships Between Aggregates
 
-Strongly Typed ID ở Java không loại bỏ foreign key ở database:
+Strongly Typed IDs in Java do not eliminate foreign keys in the database:
 
 ~~~sql
 CREATE TABLE customers (
@@ -646,15 +646,15 @@ CREATE TABLE orders (
 );
 ~~~
 
-Database bảo vệ tính toàn vẹn tham chiếu. Java bảo vệ việc dùng đúng loại ID trong code. Hai lớp bảo vệ bổ sung cho nhau.
+The database protects referential integrity. Java protects using the right ID kind in code. The two layers of protection complement each other.
 
-Nếu Order tham chiếu Customer thuộc Bounded Context khác, cách triển khai thực tế có thể không dùng foreign key vật lý xuyên service/database. Dù vậy, Order vẫn có thể giữ CustomerId như một opaque reference theo contract đã thống nhất.
+If `Order` references a `Customer` in a different Bounded Context, the actual implementation may not use a physical cross-service/cross-database foreign key. Even then, `Order` can still hold `CustomerId` as an opaque reference according to an agreed contract.
 
-Không nên nhầm Strongly Typed ID với authorization. Biết CustomerId đúng kiểu không có nghĩa actor được phép xem hoặc sửa Customer đó.
+Do not confuse Strongly Typed IDs with authorization. Knowing a properly typed `CustomerId` does not mean the actor is allowed to view or modify that Customer.
 
-## 10. Strongly Typed ID trong Spring Data repository
+## 10. Strongly Typed IDs in Spring Data Repositories
 
-Có thể phân biệt repository theo Aggregate:
+Repositories can be separated by Aggregate:
 
 ~~~java
 public interface OrderRepository {
@@ -668,7 +668,7 @@ public interface PaymentRepository {
 }
 ~~~
 
-Nếu dùng Spring Data trực tiếp ở infrastructure:
+If using Spring Data directly in infrastructure:
 
 ~~~java
 public interface SpringDataOrderRepository
@@ -680,29 +680,29 @@ public interface SpringDataPaymentRepository
 }
 ~~~
 
-Hai interface có thể cùng nhận UUID ở tầng persistence. Domain-facing repository adapter chuyển đổi từ OrderId hoặc PaymentId. Điều này không làm mất type safety ở Application và Domain.
+Both interfaces can accept `UUID` at the persistence layer. The domain-facing repository adapters convert from `OrderId` or `PaymentId`. This preserves type safety in Application and Domain.
 
-### 10.1. Đừng để Application gọi repository với UUID
+### 10.1. Do Not Let Application Call Repositories with UUID
 
-Một thiết kế kém nhất quán:
+An inconsistent design:
 
 ~~~java
 Order order = orderRepository.findById(command.orderId().value());
 ~~~
 
-Nếu Application thường xuyên phải gọi value(), kiểu riêng chỉ còn là lớp bọc trang trí. Hãy giữ chuyển đổi ở adapter hoặc ranh giới persistence.
+If Application frequently has to call `value()`, the dedicated type becomes merely a decorative wrapper. Keep the conversion in the adapter or at the persistence boundary.
 
-## 11. Tạo ID ở đâu?
+## 11. Where Should IDs Be Generated?
 
-Có một số cách sinh ID:
+There are several ways to generate IDs:
 
-- Aggregate factory gọi OrderId.newId().
-- Application truyền ID được tạo bởi một ID generator port.
-- Database cấp ID theo sequence và repository trả ID sau khi lưu.
+- An Aggregate factory calls `OrderId.newId()`.
+- Application passes an ID created by an ID generator port.
+- The database assigns an ID via sequence and the repository returns the ID after saving.
 
-Chọn theo yêu cầu của hệ thống.
+Choose based on system requirements.
 
-### 11.1. Tự sinh UUID trong Domain factory
+### 11.1. Generating UUIDs in a Domain Factory
 
 ~~~java
 public static Order place(CustomerId customerId) {
@@ -710,11 +710,11 @@ public static Order place(CustomerId customerId) {
 }
 ~~~
 
-Phù hợp khi Domain được phép sử dụng UUID và không cần phụ thuộc dịch vụ sinh ID bên ngoài.
+Suitable when the Domain is permitted to use `UUID` and does not depend on an external ID generation service.
 
-### 11.2. Truyền ID generator
+### 11.2. Passing an ID Generator
 
-Nếu muốn kiểm soát việc sinh ID hoặc dễ deterministic test:
+If you want control over ID generation or deterministic tests:
 
 ~~~java
 public interface OrderIdGenerator {
@@ -722,17 +722,17 @@ public interface OrderIdGenerator {
 }
 ~~~
 
-Application có thể yêu cầu generator tạo ID rồi truyền vào factory. Domain chỉ biết OrderId, không biết UUID generator hoặc framework.
+Application can request an ID from the generator and pass it into the factory. The Domain only knows `OrderId`, not the UUID generator or framework.
 
-### 11.3. Database-generated ID
+### 11.3. Database-Generated IDs
 
-Nếu ID được tạo bởi database, adapter có thể nhận ID sau insert và chuyển thành OrderId. Tuy nhiên, nếu Aggregate cần ID trước khi phát Domain Event hoặc tạo các tham chiếu liên quan, application-generated ID có thể thuận tiện hơn.
+If the ID is generated by the database, the adapter can receive the ID after insert and convert it to `OrderId`. However, if an Aggregate needs its ID before emitting a Domain Event or creating related references, an application-generated ID can be more convenient.
 
-Không có lựa chọn duy nhất cho mọi hệ thống. Điều cần giữ là kiểu ID trong Domain không bị mất chỉ vì cách sinh ID khác nhau.
+There is no single choice for every system. What must be preserved is that the ID type in the Domain is not lost simply due to different generation mechanisms.
 
-## 12. Generic ID wrapper có nên dùng không?
+## 12. Should You Use a Generic ID Wrapper?
 
-Có thể viết một kiểu tổng quát:
+You can write a generic type:
 
 ~~~java
 public record Id<T>(UUID value) {}
@@ -744,22 +744,22 @@ Id<OrderTag> orderId;
 Id<CustomerTag> customerId;
 ~~~
 
-Về mặt compile time, hai kiểu tham số khác nhau giúp phân biệt một số trường hợp. Tuy nhiên, cách này có trade-off:
+At compile time, two different type arguments help distinguish certain cases. However, this approach has trade-offs:
 
-- Type erasure khiến generic type không tồn tại đầy đủ ở runtime.
-- Serialization và reflection có thể cần cấu hình bổ sung.
-- Tên kiểu trong log hoặc debugger ít diễn đạt ngôn ngữ miền.
-- Marker type có thể làm code phức tạp hơn.
-- Raw type hoặc unchecked cast có thể làm suy yếu bảo vệ.
-- Hai tham số generic khác nhau vẫn có cùng raw class ở runtime; equals() của record Id chỉ so sánh UUID, không tự phân biệt OrderTag và CustomerTag.
+- Type erasure means the generic type does not fully exist at runtime.
+- Serialization and reflection may require extra configuration.
+- Type names in logs or debuggers are less expressive of the domain language.
+- Marker types can complicate the code.
+- Raw types or unchecked casts can weaken protection.
+- Two different generic type arguments still share the same raw class at runtime; `equals()` on `record Id` only compares the `UUID` and does not automatically distinguish `OrderTag` from `CustomerTag`.
 
-Với đa số mô hình nghiệp vụ, các record riêng như OrderId, CustomerId và PaymentId dễ đọc, dễ debug và dễ mapping hơn.
+For most domain models, dedicated records like `OrderId`, `CustomerId`, and `PaymentId` are easier to read, debug, and map.
 
-Generic wrapper phù hợp khi đội ngũ có một abstraction chung thực sự cần thiết và đã chuẩn hóa cách serialize, persist, validate. Không nên chọn chỉ để giảm số lượng file.
+A generic wrapper fits when the team has a genuinely necessary common abstraction and has standardized serialization, persistence, and validation. Do not choose it merely to reduce the number of files.
 
-## 13. ID có tiền tố hoặc mã nghiệp vụ
+## 13. IDs with Prefixes or Business Codes
 
-Không phải ID nào cũng là UUID. Một số hệ thống dùng mã có tiền tố:
+Not every ID is a UUID. Some systems use prefixed codes:
 
 ~~~text
 ORD-2026-000123
@@ -767,7 +767,7 @@ CUST-000045
 PAY-2026-009876
 ~~~
 
-Có thể tạo kiểu riêng:
+You can create a dedicated type:
 
 ~~~java
 public record ShipmentId(String value) {
@@ -779,65 +779,65 @@ public record ShipmentId(String value) {
 }
 ~~~
 
-Validation format nên phản ánh quy ước thật của mã. Nếu mã có thể thay đổi format theo thời gian hoặc được cấp bởi hệ thống ngoài, hãy cân nhắc validation ở adapter và giữ domain constructor theo quy tắc ổn định phù hợp.
+Format validation should reflect the true convention of the code. If formats can change over time or are issued by external systems, consider validating at the adapter and keeping the domain constructor aligned with stable appropriate rules.
 
-### 13.1. Không suy ra loại ID từ tiền tố ở mọi nơi
+### 13.1. Do Not Infer ID Type from Prefix Everywhere
 
-Một chuỗi bắt đầu bằng ORD không nên được truyền khắp codebase rồi kiểm tra prefix thủ công. Khi parse xong, hãy chuyển thành OrderId. Từ đó các phương thức nhận đúng loại kiểu.
+A string starting with `ORD` should not be passed throughout the codebase and checked manually by prefix. Once parsed, convert it into an `OrderId`. From there on, methods accept the proper type.
 
-## 14. Strongly Typed ID và Bounded Context
+## 14. Strongly Typed IDs and Bounded Contexts
 
-Trong DDD, một định danh thường có ngữ nghĩa trong một Bounded Context. Hai context có thể dùng cùng một giá trị UUID nhưng hiểu đối tượng theo mô hình khác nhau.
+In DDD, an identifier typically carries meaning within a Bounded Context. Two contexts can use the same UUID value while interpreting the subject under different models.
 
-Ví dụ:
+For example:
 
-- Sales Context có CustomerId.
-- Billing Context có BillingAccountId.
-- Identity Context có PrincipalId.
+- Sales Context has `CustomerId`.
+- Billing Context has `BillingAccountId`.
+- Identity Context has `PrincipalId`.
 
-Không nên giả định ba ID này có thể thay thế cho nhau chỉ vì đều trỏ về cùng một người hoặc cùng một UUID.
+Do not assume these three IDs are interchangeable just because they point to the same person or share the same UUID.
 
-Nếu Billing cần tham chiếu khách hàng của Sales, contract tích hợp cần nói rõ giá trị đó là SalesCustomerId hay một global customer reference đã được thống nhất. Strong typing buộc code phải thể hiện quyết định này.
+If Billing needs to reference a Sales customer, the integration contract should state clearly whether that value is a `SalesCustomerId` or an agreed-upon global customer reference. Strong typing forces the code to express this decision.
 
-### 14.1. Không tạo shared kernel ID tùy tiện
+### 14.1. Do Not Create Arbitrary Shared Kernel IDs
 
-Một thư viện dùng chung chứa mọi ID của mọi context có thể làm các context phụ thuộc vào nhau. Chỉ chia sẻ kiểu khi hai bên thật sự thống nhất ownership và vòng đời contract.
+A shared library holding every ID from every context can couple contexts together. Share a type only when both sides truly agree on ownership and contract lifecycle.
 
-Trong nhiều trường hợp, context tiêu thụ nên có kiểu reference riêng và mapper chuyển từ integration contract sang kiểu cục bộ. Điều đó giữ tính độc lập của mô hình.
+In many cases, the consuming context should have its own reference type and a mapper converting from the integration contract to the local type. This preserves model independence.
 
-## 15. Validation và lỗi ID
+## 15. ID Validation and Errors
 
-ID có thể sai ở nhiều mức:
+An ID can be invalid at multiple levels:
 
-| Lỗi | Ví dụ | Nơi xử lý |
+| Error | Example | Where to Handle |
 |---|---|---|
-| Sai cú pháp | Chuỗi không parse được UUID | HTTP/message adapter |
-| Null | OrderId không có value | Constructor/factory của ID |
-| Không tồn tại | UUID hợp lệ nhưng không có Order | Application/Repository |
-| Sai loại | Truyền CustomerId vào use case Order | Compiler |
-| Không có quyền | ID đúng nhưng actor không được truy cập | Authorization policy |
-| Sai ngữ cảnh | ID của hệ thống khác chưa được ánh xạ | Integration adapter |
+| Malformed syntax | String cannot be parsed as UUID | HTTP/message adapter |
+| Null | OrderId has no value | ID constructor/factory |
+| Not found | Valid UUID but no matching Order | Application/Repository |
+| Wrong kind | Passing CustomerId into Order use case | Compiler |
+| Unauthorized | Valid ID but actor lacks access | Authorization policy |
+| Wrong context | ID from another system has not been mapped | Integration adapter |
 
-Không nên dùng một exception chung cho mọi trường hợp. Phân biệt lỗi parse, not found, type mismatch và access denied giúp API trả phản hồi chính xác hơn.
+Do not use one generic exception for every case. Distinguishing parse errors, not found, type mismatch, and access denied helps the API return more accurate responses.
 
-### 15.1. ID đúng kiểu không đồng nghĩa ID đáng tin
+### 15.1. A Properly Typed ID Does Not Mean a Trusted ID
 
-Một caller có thể gửi một OrderId đúng định dạng nhưng thuộc về người dùng khác. Strong typing không chứng minh quyền sở hữu.
+A caller can submit a well-formed `OrderId` that belongs to another user. Strong typing does not prove ownership.
 
-Application vẫn phải kiểm tra:
+Application must still verify:
 
-- Actor đã xác thực chưa?
-- Actor có quyền trên Aggregate này không?
-- Aggregate có thuộc tenant hoặc tổ chức của actor không?
-- Hành động có hợp lệ theo trạng thái miền không?
+- Is the actor authenticated?
+- Does the actor have permission on this Aggregate?
+- Does the Aggregate belong to the actor's tenant or organization?
+- Is the action valid in the current domain state?
 
-Không nên coi UUID khó đoán là cơ chế phân quyền.
+Never treat hard-to-guess UUIDs as an authorization mechanism.
 
-## 16. Kiểm thử Strongly Typed ID
+## 16. Testing Strongly Typed IDs
 
-Nên kiểm tra cả hành vi kiểu ID và cách tích hợp.
+Both ID type behavior and integration should be tested.
 
-### 16.1. Unit test cho ID
+### 16.1. Unit Tests for IDs
 
 ~~~java
 class OrderIdTest {
@@ -859,7 +859,7 @@ class OrderIdTest {
 }
 ~~~
 
-### 16.2. Kiểm tra khác loại ID
+### 16.2. Testing Different ID Types
 
 ~~~java
 @Test
@@ -873,142 +873,142 @@ void differentIdTypesAreNotEqual() {
 }
 ~~~
 
-Test này xác nhận equality ở runtime. Việc compiler từ chối truyền CustomerId vào phương thức nhận OrderId là bảo vệ ở compile time; không cần tạo một unit test cố biên dịch code sai trong bộ test thông thường.
+This test verifies runtime equality. The compiler's rejection of passing `CustomerId` to a method expecting `OrderId` is a compile-time safeguard; you do not need a unit test trying to compile broken code in a normal test suite.
 
-### 16.3. Spring MVC converter test
+### 16.3. Spring MVC Converter Tests
 
-Kiểm tra path string được chuyển thành đúng kiểu ID và chuỗi sai định dạng được ánh xạ thành lỗi 400 theo API contract.
+Verify that a path string is converted to the right ID type and that malformed strings are mapped to a 400 error per the API contract.
 
-### 16.4. Jackson serialization test
+### 16.4. Jackson Serialization Tests
 
-Nếu Domain ID được serialize trực tiếp, xác nhận JSON là chuỗi UUID theo hợp đồng, không phải object có field value. Nếu DTO dùng String, kiểm tra mapper chuyển đổi đúng.
+If Domain IDs are serialized directly, verify that JSON is a UUID string per the contract, not an object with a `value` field. If DTOs use `String`, verify that the mapper converts properly.
 
-### 16.5. JPA integration test
+### 16.5. JPA Integration Tests
 
-Nếu dùng AttributeConverter cho CustomerId, lưu và đọc lại Persistence Entity để xác nhận UUID trong database được chuyển về đúng CustomerId. Với OrderId nằm ở primary key, kiểm tra mapper hoặc cơ chế @EmbeddedId đã chọn. Cần kiểm tra riêng các ID type khác nhau có mapping phù hợp.
+If using an `AttributeConverter` for `CustomerId`, persist and reload the Persistence Entity to verify that the UUID in the database converts back to the right `CustomerId`. For `OrderId` in the primary key, test the mapper or chosen `@EmbeddedId` mechanism. Verify separately that different ID types have appropriate mappings.
 
-## 17. Migration từ UUID/Long sang Strongly Typed ID
+## 17. Migrating from UUID/Long to Strongly Typed IDs
 
-Không nhất thiết phải thay đổi schema database để đưa Strongly Typed ID vào code.
+You do not necessarily have to alter the database schema to introduce Strongly Typed IDs in code.
 
-Một lộ trình an toàn:
+A safe migration path:
 
-1. Chọn một Aggregate có ranh giới rõ, ví dụ Order.
-2. Tạo OrderId bọc kiểu ID hiện tại.
-3. Đổi field ID trong Domain Aggregate.
-4. Đổi chữ ký Repository từ UUID sang OrderId.
-5. Cập nhật Application Command/Query và use case.
-6. Chuyển đổi tại persistence adapter hoặc AttributeConverter.
-7. Cập nhật Controller converter và DTO mapper.
-8. Thêm test cho parse, equality, mapping và repository.
-9. Tiếp tục với CustomerId, PaymentId theo từng lát cắt.
+1. Pick an Aggregate with clear boundaries, such as `Order`.
+2. Create `OrderId` wrapping the existing ID type.
+3. Change the ID field in the Domain Aggregate.
+4. Change Repository signatures from `UUID` to `OrderId`.
+5. Update Application Commands/Queries and use cases.
+6. Convert at the persistence adapter or `AttributeConverter`.
+7. Update Controller converters and DTO mappers.
+8. Add tests for parsing, equality, mapping, and repositories.
+9. Proceed with `CustomerId` and `PaymentId` in incremental slices.
 
-Database có thể tiếp tục lưu UUID ở cột hiện tại. Vì vậy migration này thường là thay đổi code và mapping, không nhất thiết cần đổi dữ liệu.
+The database can continue storing `UUID` in existing columns. Therefore, this migration is mostly code and mapping changes and does not necessarily require data migration.
 
-### 17.1. Giữ tương thích API
+### 17.1. Keeping API Compatibility
 
-Nếu API đang nhận UUID dạng chuỗi, vẫn có thể giữ nguyên JSON và URL:
+If the API currently accepts UUID strings, you can keep the same JSON and URLs:
 
 ~~~http
 GET /orders/550e8400-e29b-41d4-a716-446655440000
 ~~~
 
-Strong typing là chi tiết nội bộ của code. Không cần bắt client gửi object mới hoặc thay đổi định dạng ID nếu hợp đồng hiện tại đã phù hợp.
+Strong typing is an internal code detail. There is no need to force clients to send a new object shape or change ID formats if the current contract works well.
 
-## 18. Các sai lầm thường gặp
+## 18. Common Mistakes
 
-### Dùng UUID ở mọi tầng
+### Using UUID Across Every Layer
 
-Nếu Domain, Application và Repository đều nhận UUID, compiler không thể phân biệt loại ID. Hãy giữ ID type ở các chữ ký miền.
+If Domain, Application, and Repository all accept `UUID`, the compiler cannot distinguish ID types. Keep ID types in domain signatures.
 
-### Tạo một EntityId dùng chung
+### Creating a Shared EntityId
 
-Một kiểu chung làm mất ngữ nghĩa của Aggregate. Chỉ dùng abstraction tổng quát ở tầng thực sự cần xử lý nhiều loại ID.
+A generic type loses Aggregate semantics. Use general abstractions only at layers that genuinely need to process multiple ID kinds.
 
-### Bọc ID nhưng liên tục gọi value()
+### Wrapping IDs Only to Repeatedly Call value()
 
-Nếu Application phải tháo wrapper trước mọi lần gọi Repository, kiểu riêng chưa được áp dụng xuyên suốt. Chuyển đổi tại adapter.
+If Application has to unwrap the ID before every Repository call, dedicated types have not been applied end to end. Convert at the adapter.
 
-### Tạo một ID class quá tổng quát
+### Creating an Overly Generic ID Class
 
-Generic ID có thể tăng độ phức tạp của serialization, reflection và mapping. Dùng record riêng khi nó làm code rõ hơn.
+Generic IDs can increase complexity in serialization, reflection, and mapping. Use dedicated records when they make the code clearer.
 
-### Để ID mutable
+### Making IDs Mutable
 
-ID thay đổi sau khi Aggregate được tạo có thể phá vỡ identity và tham chiếu. Dùng kiểu immutable.
+Changing an ID after an Aggregate is created can break identity and references. Use immutable types.
 
-### Nhầm Strongly Typed ID với bảo mật
+### Confusing Strongly Typed IDs with Security
 
-Kiểu ID ngăn nhầm loại trong code, không ngăn caller truy cập dữ liệu không thuộc quyền của họ.
+ID types prevent type mix-ups in code; they do not prevent callers from accessing data they are not authorized to access.
 
-### Dùng cùng một kiểu cho các ID của context khác nhau
+### Using the Same Type for IDs from Different Contexts
 
-Hai Bounded Context có thể có cùng giá trị UUID nhưng khác ngữ nghĩa và ownership. Dùng kiểu reference theo context.
+Two Bounded Contexts may share the same UUID value while having different semantics and ownership. Use per-context reference types.
 
-### Tạo wrapper cho mọi chuỗi không có lý do
+### Creating Wrappers for Every String Without Reason
 
-Không phải mọi chuỗi đều cần một class. Ưu tiên các ID và giá trị có ngữ nghĩa, rủi ro nhầm lẫn hoặc quy tắc riêng.
+Not every string needs a dedicated class. Prioritize IDs and values with domain meaning, risk of confusion, or specific rules.
 
-## 19. Khi nào nên áp dụng?
+## 19. When Should You Apply This?
 
-Strongly Typed ID đặc biệt hữu ích khi:
+Strongly Typed IDs are especially useful when:
 
-- Một use case nhận nhiều ID cùng kiểu nền.
-- Hệ thống có nhiều Aggregate và Repository.
-- Nhiều Bounded Context trao đổi định danh.
-- Codebase lớn, nhiều nhóm cùng phát triển.
-- Nhầm loại ID có hậu quả nghiệp vụ hoặc bảo mật.
-- Muốn chữ ký API nội bộ tự mô tả ý nghĩa tham số.
+- A use case accepts multiple IDs with the same underlying type.
+- The system has many Aggregates and Repositories.
+- Multiple Bounded Contexts exchange identifiers.
+- The codebase is large and multiple teams develop together.
+- Confusing ID types has business or security consequences.
+- You want internal API signatures to self-document parameter meaning.
 
-Có thể chưa cần áp dụng cho một script nhỏ hoặc một CRUD đơn giản chỉ có một loại ID. Hãy cân nhắc chi phí mapping, serialization và sự phức tạp của dự án. Khi số lượng Aggregate và use case tăng, lợi ích compile-time thường rõ hơn.
+They may not be necessary yet for a small script or simple CRUD with only one ID kind. Weigh mapping, serialization, and project complexity costs. As the number of Aggregates and use cases grows, compile-time benefits usually become clearer.
 
-## 20. Quy trình thiết kế ID type trong Java/Spring
+## 20. Workflow for Designing ID Types in Java/Spring
 
-Khi thêm một Aggregate mới:
+When adding a new Aggregate:
 
-1. Xác định định danh thuộc Aggregate và Bounded Context nào.
-2. Chọn kiểu giá trị nền: UUID, Long hay String.
-3. Tạo record ID riêng, immutable và kiểm tra null/format phù hợp.
-4. Dùng ID type trong Aggregate và tham chiếu đến Aggregate khác.
-5. Dùng ID type trong Repository interface và Application Command/Query.
-6. Chuyển đổi HTTP path/query ở Spring Converter.
-7. Chuyển đổi JSON ở DTO mapper hoặc Jackson configuration.
-8. Chuyển đổi persistence bằng adapter hoặc JPA AttributeConverter.
-9. Kiểm tra database foreign key và integration contract nếu có.
-10. Viết unit test, serialization test, MVC test và persistence integration test phù hợp.
+1. Identify which Aggregate and Bounded Context the identifier belongs to.
+2. Choose the underlying value type: `UUID`, `Long`, or `String`.
+3. Create a dedicated, immutable ID record with appropriate null/format checks.
+4. Use the ID type in the Aggregate and in references to other Aggregates.
+5. Use the ID type in Repository interfaces and Application Commands/Queries.
+6. Convert HTTP paths/queries in Spring Converters.
+7. Convert JSON in DTO mappers or Jackson configuration.
+8. Convert persistence using adapters or JPA `AttributeConverter`.
+9. Verify database foreign keys and integration contracts if applicable.
+10. Write appropriate unit tests, serialization tests, MVC tests, and persistence integration tests.
 
 ~~~mermaid
 flowchart TD
-    A[Aggregate mới] --> B[Xác định ngữ nghĩa định danh]
-    B --> C[Tạo OrderId/CustomerId riêng]
-    C --> D[Dùng trong Domain và Repository]
+    A[New Aggregate] --> B[Identify identifier semantics]
+    B --> C[Create dedicated OrderId/CustomerId]
+    C --> D[Use in Domain and Repository]
     D --> E[Application Command/Query]
     E --> F[Spring MVC Converter / DTO Mapper]
     D --> G[Persistence Adapter / JPA Converter]
-    F --> H[HTTP contract giữ dạng chuỗi]
-    G --> I[Database giữ UUID/Long/String]
+    F --> H[HTTP contract stays string]
+    G --> I[Database keeps UUID/Long/String]
 ~~~
 
 ## 21. Checklist
 
-- [ ] Mỗi Aggregate có ID type riêng khi việc phân biệt mang lại giá trị.
-- [ ] ID type immutable và không chấp nhận giá trị null.
-- [ ] Equality phân biệt cả loại ID và giá trị.
-- [ ] Aggregate tham chiếu Aggregate khác bằng ID phù hợp.
-- [ ] Repository domain nhận đúng ID type.
-- [ ] Application Command/Query không tháo wrapper thành UUID một cách tùy tiện.
-- [ ] Spring MVC chuyển đổi path/query thành đúng ID type.
-- [ ] JSON serialization giữ đúng API contract.
-- [ ] JPA adapter/converter ánh xạ đúng kiểu lưu trữ.
-- [ ] Foreign key và integrity constraint vẫn được bảo vệ ở database khi phù hợp.
-- [ ] ID type của Bounded Context khác nhau không bị dùng thay thế tùy tiện.
-- [ ] Authorization được kiểm tra riêng; Strongly Typed ID không được xem là bảo mật.
-- [ ] Có test cho parse, equality, MVC, JSON và persistence mapping.
+- [ ] Each Aggregate has its own ID type where differentiation adds value.
+- [ ] ID types are immutable and reject null values.
+- [ ] Equality distinguishes both ID type and value.
+- [ ] Aggregates reference other Aggregates using the appropriate ID type.
+- [ ] Domain repositories accept the proper ID type.
+- [ ] Application Commands/Queries do not arbitrarily unwrap IDs into UUIDs.
+- [ ] Spring MVC converts path/query parameters into the proper ID type.
+- [ ] JSON serialization preserves the API contract.
+- [ ] JPA adapters/converters map cleanly to storage types.
+- [ ] Foreign keys and integrity constraints remain protected in the database where appropriate.
+- [ ] ID types from different Bounded Contexts are not used interchangeably.
+- [ ] Authorization is checked separately; Strongly Typed IDs are not treated as security.
+- [ ] Tests cover parsing, equality, MVC, JSON, and persistence mapping.
 
-## 22. Kết luận
+## 22. Conclusion
 
-Strongly Typed ID giúp Java thể hiện ngữ nghĩa của định danh ngay trong hệ thống kiểu. Thay vì dùng UUID hoặc Long cho mọi Aggregate, hãy tạo OrderId, CustomerId, PaymentId và dùng chúng trong Domain Model, Application Service và Repository. Compiler sẽ phát hiện nhiều lỗi truyền nhầm ID trước khi chương trình chạy.
+Strongly Typed IDs let Java express identifier semantics directly in the type system. Instead of using `UUID` or `Long` for every Aggregate, create `OrderId`, `CustomerId`, and `PaymentId`, and use them across Domain Models, Application Services, and Repositories. The compiler catches many ID mix-up bugs before the program runs.
 
-Spring và JPA vẫn có thể làm việc với biểu diễn thông thường ở ranh giới: Spring MVC chuyển chuỗi thành ID type, DTO mapper hoặc Jackson kiểm soát JSON, Persistence Adapter hoặc AttributeConverter chuyển ID thành UUID/Long trong database. Cách làm này không yêu cầu thay đổi định dạng API hay schema dữ liệu nếu chúng đang phù hợp.
+Spring and JPA can still work with ordinary representations at the boundaries: Spring MVC converts strings to ID types, DTO mappers or Jackson control JSON, and Persistence Adapters or `AttributeConverter` convert IDs to `UUID`/`Long` in the database. This approach does not require changing API formats or data schemas if they are already appropriate.
 
-Điều quan trọng là giữ kiểu riêng xuyên suốt nơi thể hiện ý nghĩa nghiệp vụ, chỉ chuyển sang kiểu nền tại ranh giới kỹ thuật. Strongly Typed ID không thay thế authorization hoặc foreign key, nhưng bổ sung một lớp bảo vệ compile-time giúp mô hình rõ ràng, an toàn và dễ bảo trì hơn.
+What matters is keeping dedicated types wherever business meaning is expressed, converting to underlying types only at technical boundaries. Strongly Typed IDs do not replace authorization or foreign keys, but they add a compile-time layer of protection that makes models clearer, safer, and easier to maintain.

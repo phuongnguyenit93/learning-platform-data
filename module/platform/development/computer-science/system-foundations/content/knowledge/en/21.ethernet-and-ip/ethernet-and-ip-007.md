@@ -1,126 +1,126 @@
-# Chuyển tiếp gói và định tuyến: phân biệt mặt phẳng dữ liệu, điều khiển
+# Packet Forwarding and Routing: Distinguishing the Data Plane and Control Plane
 
-Trong một mạng IP, hai công việc thường diễn ra đồng thời nhưng có mục đích khác nhau. **Định tuyến (routing)** tìm đường đi đến các mạng đích và quyết định tuyến nào nên được sử dụng. **Chuyển tiếp gói (forwarding)** xử lý từng packet đến, tra cứu thông tin đã được cài đặt và gửi packet ra giao diện hoặc next hop phù hợp. Hai công việc này tương ứng chủ yếu với **control plane (mặt phẳng điều khiển)** và **data plane (mặt phẳng dữ liệu)**.
+In an IP network, two tasks happen concurrently with distinct purposes. **Routing** finds paths to destination networks and decides which routes should be used. **Forwarding** processes each incoming packet, looks up the installed state, and sends the packet out the appropriate interface or next hop. These two tasks correspond primarily to the **control plane** and the **data plane**.
 
-Control plane học topology, trao đổi thông tin định tuyến, tính toán đường đi và xây dựng trạng thái forwarding. Data plane dùng trạng thái đó để xử lý packet với tốc độ cao. Một router có thể vẫn chuyển tiếp packet bằng các tuyến đã cài dù tiến trình định tuyến tạm thời gặp sự cố; ngược lại, control plane có thể hoạt động nhưng packet vẫn không đi được nếu data plane, giao diện, hàng đợi hoặc đường truyền bị lỗi.
+The control plane learns topology, exchanges routing information, computes paths, and builds forwarding state. The data plane uses that state to process packets at high speed. A router may continue forwarding packets using installed routes even if the routing process temporarily encounters an issue; conversely, the control plane may work properly while packets still fail to pass if the data plane, interfaces, queues, or links are broken.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt routing và forwarding, control plane và data plane.
-- Giải thích vai trò của management plane và cách nó cấu hình hai mặt phẳng còn lại.
-- Mô tả cách control plane học tuyến, chọn đường và tạo RIB/FIB.
-- Theo dõi pipeline xử lý packet từ ingress đến egress.
-- Giải thích longest-prefix match, next-hop resolution và adjacency.
-- Phân biệt packet được chuyển tiếp với packet dành cho chính router.
-- Mô tả cách CPU, ASIC, TCAM, switching fabric và hàng đợi tham gia forwarding.
-- Giải thích ECMP, ACL, QoS và các hành động forwarding phổ biến.
-- Phân tích tác động khi control plane hoặc data plane gặp lỗi.
-- Giải thích cách SDN tách logic điều khiển khỏi thiết bị chuyển tiếp.
-- Dùng công cụ Linux để quan sát route, neighbor, interface, queue và packet.
+- Distinguish routing and forwarding, control plane and data plane.
+- Explain the role of the management plane and how it configures the other two planes.
+- Describe how the control plane learns routes, selects paths, and builds the RIB/FIB.
+- Trace the packet-processing pipeline from ingress to egress.
+- Explain longest-prefix match, next-hop resolution, and adjacency.
+- Distinguish transit packets forwarded through the router from packets destined for the router itself.
+- Describe how CPU, ASIC, TCAM, switching fabric, and queues participate in forwarding.
+- Explain ECMP, ACLs, QoS, and common forwarding actions.
+- Analyze the impact when either the control plane or data plane fails.
+- Explain how SDN separates control logic from forwarding devices.
+- Use Linux tools to inspect routes, neighbors, interfaces, queues, and packets.
 
-## 1. Routing và forwarding giải quyết hai câu hỏi khác nhau
+## 1. Routing and Forwarding Answer Two Different Questions
 
-Giả sử Host A gửi packet đến Server B qua hai router. Mạng cần biết đường đến prefix chứa Server B; sau đó mỗi router cần xử lý từng packet và gửi nó sang hop kế tiếp.
+Suppose Host A sends packets to Server B across two routers. The network needs to know a path to the prefix containing Server B; then each router must process each packet and send it to the next hop.
 
-- **Routing:** “Có những đường nào đến mạng đích, và đường nào được chọn?”
-- **Forwarding:** “Với packet đang đến có địa chỉ đích này, phải gửi ra đâu ngay bây giờ?”
+- **Routing:** "What paths exist to the destination network, and which path is selected?"
+- **Forwarding:** "For this arriving packet with this destination address, where must it be sent right now?"
 
-Ở lớp Ethernet, switch cũng có data plane: nó tra bảng MAC/FDB theo VLAN và địa chỉ MAC đích để chuyển frame trong miền lớp 2. Router lớp 3 tra FIB theo địa chỉ IP đích để chuyển packet giữa các mạng. Một thiết bị switch lớp 3 có thể thực hiện cả hai loại lookup; cần xác định packet đang được bridge hay route.
+At the Ethernet layer, a switch also has a data plane: it looks up the MAC/FDB table by VLAN and destination MAC to forward frames in a Layer 2 domain. A Layer 3 router looks up the FIB by destination IP to forward packets between networks. A Layer 3 switch can perform both lookups; you must identify whether a packet is being bridged or routed.
 
 ```mermaid
 flowchart LR
     A[Host A] --> R1[Router R1]
     R1 --> R2[Router R2]
     R2 --> B[Server B]
-    CP[Control plane<br/>học tuyến, chọn đường] --> R1
+    CP[Control plane<br/>learns routes, selects paths] --> R1
     CP --> R2
-    DP[Data plane<br/>tra FIB và chuyển packet] -.-> R1
+    DP[Data plane<br/>looks up FIB and forwards packets] -.-> R1
     DP -.-> R2
 ```
 
-Sơ đồ cho thấy control plane tạo và cập nhật trạng thái mà data plane sử dụng. Trong một thiết bị router truyền thống, control plane thường chạy trên CPU của router còn data plane có thể chạy trên ASIC hoặc phần cứng forwarding chuyên dụng. Trong hệ SDN, logic điều khiển có thể nằm ở controller riêng và lập trình các switch/router qua giao diện điều khiển.
+The diagram shows that the control plane creates and updates the state used by the data plane. In a traditional router, the control plane typically runs on the router's CPU while the data plane may run on ASICs or specialized forwarding hardware. In an SDN system, control logic may reside in a separate controller that programs switches/routers through a control interface.
 
-### Ví dụ đơn giản
+### Simple example
 
-Router R1 có tuyến đến `10.40.0.0/16` qua next hop `192.0.2.2` trên `eth1`. Control plane đã học tuyến này và cài kết quả vào FIB. Khi packet có địa chỉ đích `10.40.2.15` đến, data plane tra FIB, chọn `eth1` và adjacency tương ứng, đóng frame mới rồi gửi packet đi.
+Router R1 has a route to `10.40.0.0/16` via next hop `192.0.2.2` on `eth1`. The control plane has learned this route and installed the result in the FIB. When a packet destined for `10.40.2.15` arrives, the data plane looks up the FIB, selects `eth1` and the corresponding adjacency, builds a new frame, and transmits the packet.
 
-Data plane không cần chạy lại OSPF hoặc BGP cho từng packet. Các giao thức định tuyến cập nhật trạng thái khi topology hoặc chính sách thay đổi; forwarding dùng trạng thái đã được chuẩn bị để xử lý từng packet.
+The data plane does not rerun OSPF or BGP for every packet. Routing protocols update state when topology or policy changes; forwarding uses the prepared state to handle each packet.
 
-## 2. Ba mặt phẳng: data, control và management
+## 2. Three Planes: Data, Control, and Management
 
-Mô hình thường gặp phân chia chức năng thành ba mặt phẳng:
+A common model divides functions into three planes:
 
-| Mặt phẳng | Nhiệm vụ | Ví dụ hoạt động |
+| Plane | Responsibility | Example activities |
 |---|---|---|
-| Data plane | Xử lý và chuyển tiếp packet/frame | Tra FIB, rewrite header lớp 2, áp ACL, xếp hàng egress |
-| Control plane | Tính toán trạng thái mạng và quyết định tuyến | Chạy OSPF/BGP, chọn best path, cập nhật RIB/FIB |
-| Management plane | Cho quản trị viên cấu hình, giám sát và vận hành thiết bị | CLI, SSH, NETCONF, REST API, telemetry, SNMP |
+| Data plane | Processes and forwards packets/frames | FIB lookup, L2 header rewrite, ACL enforcement, egress queueing |
+| Control plane | Computes network state and routing decisions | Running OSPF/BGP, selecting best paths, updating RIB/FIB |
+| Management plane | Enables administrators to configure, monitor, and operate devices | CLI, SSH, NETCONF, REST API, telemetry, SNMP |
 
-Management plane cung cấp giao diện để con người hoặc hệ thống tự động thay đổi cấu hình, xem trạng thái và thu thập số liệu. Control plane dùng cấu hình và thông tin nhận được để tính trạng thái mạng. Data plane thực thi hành động trên packet.
+The management plane provides interfaces for humans or automation systems to change configuration, inspect state, and collect metrics. The control plane uses configuration and learned information to compute network state. The data plane executes actions on packets.
 
-Ví dụ: quản trị viên thêm một static route qua CLI (management plane); hệ điều hành/router cài route vào bảng định tuyến và FIB (control plane hoặc cơ chế cấu hình tương ứng); packet đến prefix đó được chuyển qua giao diện đã chọn (data plane).
+Example: an administrator adds a static route via CLI (management plane); the OS/router installs the route into the routing table and FIB (control plane or corresponding configuration mechanism); incoming packets for that prefix are forwarded out the chosen interface (data plane).
 
-Các mặt phẳng là cách phân loại chức năng. Chúng không nhất thiết tương ứng với ba thiết bị vật lý riêng. Một router có thể chạy cả ba trên cùng thiết bị nhưng dùng CPU, ASIC, bộ nhớ và giao diện quản trị khác nhau.
+The planes are a functional classification. They do not necessarily correspond to three separate physical devices. A single router can run all three on the same chassis using distinct CPUs, ASICs, memory, and management interfaces.
 
-## 3. Control plane: học tuyến và xây dựng trạng thái định tuyến
+## 3. Control Plane: Learning Routes and Building Routing State
 
-Control plane thu thập thông tin về các mạng có thể đến được. Nguồn thông tin có thể là:
+The control plane gathers information about reachable networks. Information sources can include:
 
-- **Connected routes:** sinh ra từ địa chỉ và trạng thái của interface.
-- **Static routes:** do quản trị viên hoặc hệ thống quản lý cấu hình khai báo.
-- **Dynamic routing protocols:** OSPF, IS-IS, BGP, RIP và các giao thức khác.
-- **Policy:** route preference, route maps, prefix filters, VRF và các điều kiện chọn đường.
+- **Connected routes:** generated from interface addresses and link state.
+- **Static routes:** configured by administrators or configuration management systems.
+- **Dynamic routing protocols:** OSPF, IS-IS, BGP, RIP, and other protocols.
+- **Policy:** route preference, route maps, prefix filters, VRFs, and path-selection rules.
 
-### Routing protocol làm gì?
+### What do routing protocols do?
 
-Giao thức định tuyến trao đổi thông tin để router xây dựng hiểu biết về topology và khả năng đến các prefix.
+Routing protocols exchange information so routers build knowledge of topology and prefix reachability.
 
-- **OSPF/IS-IS:** giao thức IGP thường dùng trong một autonomous system; router trao đổi thông tin topology hoặc trạng thái liên kết và tính đường theo thuật toán tương ứng.
-- **BGP:** giao thức định tuyến dùng để trao đổi route giữa các autonomous system qua eBGP và phân phối route bên trong một AS qua iBGP; lựa chọn đường dựa trên thuộc tính và chính sách như AS_PATH, LOCAL_PREF, MED và các quy tắc khác.
-- **RIP:** giao thức vector khoảng cách dùng hop count làm metric trong mô hình cơ bản.
+- **OSPF/IS-IS:** IGP protocols typically used within an autonomous system; routers exchange topology or link-state information and compute paths via corresponding algorithms.
+- **BGP:** routing protocol used to exchange routes between autonomous systems via eBGP and distribute routes inside an AS via iBGP; path selection relies on attributes and policies such as AS_PATH, LOCAL_PREF, MED, and other rules.
+- **RIP:** distance-vector protocol using hop count as its metric in its basic model.
 
-Giao thức định tuyến không chuyển packet ứng dụng thay cho data plane. Nó trao đổi thông tin control protocol để control plane có thể tính và cập nhật tuyến.
+Routing protocols do not forward application packets on behalf of the data plane. They exchange control protocol messages so the control plane can compute and update routes.
 
-### Best path và chính sách
+### Best path and policy
 
-Một prefix có thể được học từ nhiều nguồn hoặc qua nhiều next hop. Control plane áp dụng quy tắc ưu tiên của nền tảng và giao thức để chọn tuyến phù hợp. Kết quả còn phụ thuộc cấu hình, metric, administrative distance/route preference và policy.
+A prefix can be learned from multiple sources or through multiple next hops. The control plane applies platform and protocol preference rules to choose the appropriate route. Outcomes also depend on configuration, metric, administrative distance/route preference, and policy.
 
-Lưu ý: best-path selection trong control plane và longest-prefix match trong forwarding là hai bước khác nhau. Best-path selection chọn tuyến ứng viên cho một prefix; forwarding chọn prefix khớp cụ thể nhất với địa chỉ đích trong bảng tra cứu được áp dụng.
+Note: best-path selection in the control plane and longest-prefix match in forwarding are two separate steps. Best-path selection picks a candidate route for a given prefix; forwarding picks the most specific matching prefix for a destination address in the applied lookup table.
 
-### Hội tụ và cập nhật FIB
+### Convergence and FIB updates
 
-Khi một link down hoặc một route mới được học, control plane cần phát hiện thay đổi, trao đổi thông tin với router liên quan, tính lại đường đi và cập nhật RIB. Sau đó kết quả được cài vào FIB/kernel hoặc phần cứng forwarding. Khoảng thời gian từ lúc topology thay đổi đến khi các thiết bị dùng được đường mới gọi là **convergence time**.
+When a link goes down or a new route is learned, the control plane must detect the change, exchange updates with peer routers, recompute paths, and update the RIB. Results are then installed into the FIB/kernel or forwarding hardware. The interval between a topology change and devices using the new path is called **convergence time**.
 
-Trong thời gian hội tụ, một số router có thể đã cập nhật FIB trong khi router khác vẫn dùng đường cũ. Packet có thể bị drop tạm thời, đi vòng hoặc gặp đường không đối xứng. Cơ chế như fast reroute, BFD, graceful restart và tối ưu timer có thể giảm thời gian gián đoạn, nhưng hiệu quả phụ thuộc giao thức, topology và thiết bị.
+During convergence, some routers may have updated their FIBs while others still use old paths. Packets may be temporarily dropped, loop, or follow asymmetric paths. Mechanisms such as fast reroute, BFD, graceful restart, and timer tuning can reduce disruption, though effectiveness depends on protocol, topology, and device.
 
-## 4. RIB và FIB
+## 4. RIB and FIB
 
-Hai cấu trúc quan trọng nối control plane với data plane là RIB và FIB.
+Two critical structures connect the control plane and data plane: the RIB and the FIB.
 
 ### RIB — Routing Information Base
 
-RIB là cơ sở dữ liệu logic về các tuyến mà router biết. Nó có thể chứa nhiều tuyến ứng viên cho cùng một prefix, kèm thông tin như:
+The RIB is the logical database of routes known to the router. It may hold multiple candidate routes for the same prefix, along with details such as:
 
-- Prefix đích và prefix length.
-- Next hop và giao diện dự kiến.
-- Nguồn tuyến: connected, static, OSPF, BGP...
-- Metric, route preference và thuộc tính của giao thức.
-- Trạng thái hợp lệ và thông tin phục vụ lựa chọn best path.
+- Destination prefix and prefix length.
+- Next hop and expected interface.
+- Route source: connected, static, OSPF, BGP, etc.
+- Metric, route preference, and protocol attributes.
+- Validity state and metadata for best-path selection.
 
-RIB chủ yếu phục vụ control plane tính toán và quản lý tuyến. Một tuyến có trong cơ sở dữ liệu ứng viên không nhất thiết được sử dụng để chuyển packet.
+The RIB primarily serves the control plane for route computation and management. A route present in the candidate database is not necessarily used to forward packets.
 
 ### FIB — Forwarding Information Base
 
-FIB là cấu trúc được tối ưu cho tra cứu forwarding. Nó chứa kết quả cần thiết để data plane quyết định hành động cho packet, thường gồm:
+The FIB is the structure optimized for forwarding lookups. It contains the outcome required for the data plane to decide an action for a packet, typically including:
 
-- Prefix hoặc cấu trúc tra cứu tương đương.
-- Next hop đã được phân giải hoặc thông tin để chọn adjacency.
-- Giao diện ra.
-- Hành động như forward, drop, punt hoặc chuyển đến một xử lý đặc biệt.
+- Prefix or equivalent lookup structure.
+- Resolved next hop or information to select an adjacency.
+- Outgoing interface.
+- Actions such as forward, drop, punt, or redirect to special processing.
 
-FIB thường được cài vào phần cứng forwarding hoặc cấu trúc tra cứu nhanh trong kernel. Không phải mọi route trong RIB đều có mặt trong FIB: route có thể không được chọn, next hop chưa reachable hoặc tài nguyên phần cứng không đủ.
+The FIB is commonly installed in forwarding hardware or a fast lookup structure in the kernel. Not every route in the RIB is in the FIB: a route may not be selected, its next hop may be unreachable, or hardware resources may be exhausted.
 
 ```mermaid
 flowchart TD
@@ -128,52 +128,52 @@ flowchart TD
     S[Static routes] --> RIB
     O[OSPF / IS-IS] --> RIB
     B[BGP] --> RIB
-    RIB --> BEST[Best path và policy]
-    BEST --> RESOLVE[Phân giải next hop]
+    RIB --> BEST[Best path and policy]
+    BEST --> RESOLVE[Next-hop resolution]
     RESOLVE --> FIB[FIB]
-    PACKET[Packet đến] --> LOOKUP[Data plane tra FIB]
+    PACKET[Incoming packet] --> LOOKUP[Data plane FIB lookup]
     FIB --> LOOKUP
     LOOKUP --> ACTION[Forward / drop / punt]
 ```
 
-### FIB không chỉ là bản sao nguyên trạng của RIB
+### The FIB is not simply a raw copy of the RIB
 
-RIB giữ thông tin phục vụ lựa chọn và quản trị tuyến. FIB được tổ chức theo cách phù hợp với đường xử lý packet, có thể gộp, nén hoặc ánh xạ sang bảng phần cứng. Một số thiết bị duy trì thêm adjacency table, neighbor table hoặc next-hop group riêng để hoàn tất hành động forwarding.
+The RIB holds information for route selection and administration. The FIB is organized to fit the packet-processing path and may be merged, compressed, or mapped into hardware tables. Some devices also maintain separate adjacency tables, neighbor tables, or next-hop groups to complete forwarding actions.
 
-## 5. Data plane: pipeline xử lý một packet
+## 5. Data Plane: Packet-Processing Pipeline
 
-Một packet đi qua router thường trải qua một chuỗi thao tác. Chi tiết cụ thể phụ thuộc kiến trúc thiết bị và tính năng được bật, nhưng pipeline khái quát gồm:
+A packet traversing a router typically goes through a sequence of operations. Exact details depend on device architecture and enabled features, but a conceptual pipeline includes:
 
-1. **Ingress:** frame đến cổng vào; MAC/PHY nhận tín hiệu và chuyển dữ liệu vào thiết bị.
-2. **Parse:** phân tích header Ethernet, VLAN, IP, transport hoặc tunnel cần thiết.
-3. **Ingress processing:** kiểm tra lỗi, ACL, phân loại, policing hoặc metadata.
-4. **Lookup:** tra FIB theo địa chỉ đích và các trường/policy liên quan.
-5. **Resolve action:** chọn next hop, adjacency, interface ra và hành động rewrite.
-6. **Switching fabric:** chuyển packet/buffer đến cổng ra hoặc pipeline tương ứng.
-7. **Egress processing:** áp QoS, shaping, queue scheduling, ACL hoặc encapsulation cần thiết.
-8. **Transmit:** NIC/port gửi frame ra đường truyền.
+1. **Ingress:** the frame arrives at an ingress port; MAC/PHY receives the signal and passes data into the device.
+2. **Parse:** parses Ethernet, VLAN, IP, transport, or tunnel headers as needed.
+3. **Ingress processing:** error checks, ACLs, classification, policing, or metadata tagging.
+4. **Lookup:** queries the FIB by destination address and relevant fields/policies.
+5. **Resolve action:** selects next hop, adjacency, outgoing interface, and rewrite actions.
+6. **Switching fabric:** transfers the packet/buffer to the outgoing port or pipeline.
+7. **Egress processing:** applies QoS, shaping, queue scheduling, ACLs, or required encapsulation.
+8. **Transmit:** the NIC/port transmits the frame onto the wire.
 
 ```mermaid
 flowchart TD
-    IN[Ingress port nhận frame] --> PARSE[Parse header và phân loại]
+    IN[Ingress port receives frame] --> PARSE[Parse headers and classify]
     PARSE --> ACL[Ingress ACL / policing]
-    ACL --> LOOKUP[Tra FIB: LPM và policy]
-    LOOKUP --> DECIDE{Hành động}
-    DECIDE -->|Forward| ADJ[Chọn next hop và adjacency]
-    DECIDE -->|Drop| DROP[Loại packet và đếm counter]
-    DECIDE -->|Punt| CPU[Chuyển CPU/control plane xử lý]
+    ACL --> LOOKUP[FIB lookup: LPM and policy]
+    LOOKUP --> DECIDE{Action}
+    DECIDE -->|Forward| ADJ[Select next hop and adjacency]
+    DECIDE -->|Drop| DROP[Drop packet and increment counter]
+    DECIDE -->|Punt| CPU[Send to CPU/control plane]
     ADJ --> FABRIC[Switching fabric]
-    FABRIC --> QUEUE[Egress queue và QoS]
-    QUEUE --> OUT[Transmit qua cổng ra]
+    FABRIC --> QUEUE[Egress queue and QoS]
+    QUEUE --> OUT[Transmit out egress port]
 ```
 
-Không phải packet nào cũng đi qua toàn bộ pipeline theo cùng cách. Packet dành cho chính router có thể được đưa đến local input/control plane; packet cần xử lý đặc biệt có thể được punt lên CPU; packet bị ACL chặn sẽ bị drop trước khi đến cổng ra.
+Not every packet traverses the entire pipeline in the same way. Packets addressed to the router itself can be sent to local input/control plane; packets needing special handling can be punted to the CPU; packets blocked by ACLs are dropped before reaching the egress port.
 
-## 6. Longest-prefix match trong data plane
+## 6. Longest-Prefix Match in the Data Plane
 
-Khi tra FIB IPv4/IPv6 theo địa chỉ đích, router thường chọn tuyến có prefix khớp dài nhất (**Longest Prefix Match — LPM**). Prefix dài hơn mô tả mạng cụ thể hơn.
+When querying an IPv4/IPv6 FIB by destination address, a router typically picks the route with the longest matching prefix (**Longest Prefix Match — LPM**). A longer prefix describes a more specific network.
 
-Ví dụ FIB có:
+Suppose the FIB contains:
 
 | Prefix | Next hop |
 |---|---|
@@ -182,31 +182,31 @@ Ví dụ FIB có:
 | `10.20.30.0/24` | R3 |
 | `0.0.0.0/0` | R4 |
 
-Packet đến `10.20.30.45` khớp `/8`, `/16` và `/24`; data plane chọn `/24` qua R3. Packet đến `10.20.40.10` khớp `/8` và `/16`; chọn `/16` qua R2. Packet đến `8.8.8.8` chỉ khớp default route `/0`.
+A packet to `10.20.30.45` matches `/8`, `/16`, and `/24`; the data plane picks `/24` via R3. A packet to `10.20.40.10` matches `/8` and `/16`; it picks `/16` via R2. A packet to `8.8.8.8` matches only the default route `/0`.
 
-LPM là quyết định forwarding trên FIB. Nó khác với việc control plane chọn best path giữa nhiều tuyến cùng prefix. Nếu có nhiều next hop tương đương cho cùng prefix, data plane có thể dùng ECMP để chọn một next hop theo flow hash.
+LPM is a forwarding decision on the FIB. It differs from control-plane best-path selection among multiple routes for the same prefix. If multiple equivalent next hops exist for the same prefix, the data plane can use ECMP to pick one next hop via a flow hash.
 
-## 7. Next-hop resolution và adjacency
+## 7. Next-Hop Resolution and Adjacency
 
-FIB có thể cho biết packet phải đi qua next-hop IP nào. Để gửi frame trên Ethernet, router cần địa chỉ MAC của next hop trên link ra.
+The FIB indicates which next-hop IP the packet must go through. To transmit an Ethernet frame, the router needs the next hop's MAC address on the outgoing link.
 
-- IPv4 dùng **ARP** để tìm MAC tương ứng với IPv4 next hop.
-- IPv6 dùng **Neighbor Discovery (NDP)** qua ICMPv6 để tìm địa chỉ lớp liên kết.
-- **Adjacency** là thông tin chuyển tiếp lớp liên kết đã được chuẩn bị, chẳng hạn MAC đích, MAC nguồn, VLAN/encapsulation và cổng ra.
+- IPv4 uses **ARP** to find the MAC corresponding to the next-hop IPv4 address.
+- IPv6 uses **Neighbor Discovery (NDP)** via ICMPv6 to find the link-layer address.
+- **Adjacency** is the precomputed link-layer forwarding information, such as destination MAC, source MAC, VLAN/encapsulation, and outgoing port.
 
-Ví dụ tuyến đến `10.40.0.0/16` qua `192.0.2.2` trên `eth1`. Router cần biết cách đến `192.0.2.2`, rồi phân giải MAC của next hop đó trên `eth1`. Router không ARP địa chỉ MAC của server nằm ở mạng xa.
+For example, consider a route to `10.40.0.0/16` via `192.0.2.2` on `eth1`. The router must know how to reach `192.0.2.2`, then resolve that next hop's MAC on `eth1`. The router does not ARP for the MAC address of a server on a remote network.
 
-Nếu neighbor chưa được phân giải, packet có thể được giữ tạm, kích hoạt ARP/NDP hoặc bị drop sau khi hết thời gian chờ. Việc phân giải neighbor có thể tạo packet control cần CPU hoặc phần cứng hỗ trợ; không phải mỗi packet dữ liệu đều phải gửi ARP/NDP.
+If the neighbor is not yet resolved, the packet may be buffered briefly, trigger ARP/NDP, or be dropped after a timeout. Neighbor resolution can generate control packets requiring CPU or hardware support; not every data packet triggers ARP/NDP.
 
-## 8. Router thay đổi gì khi forwarding?
+## 8. What Does a Router Modify When Forwarding?
 
-Với forwarding IP thông thường không có NAT:
+For standard IP forwarding without NAT:
 
-- Địa chỉ IP nguồn và đích thường được giữ nguyên qua các router.
-- Header Ethernet của frame nhận vào được tháo bỏ; frame mới được tạo cho link ra.
-- MAC nguồn/đích thay đổi theo từng hop.
-- IPv4 TTL giảm ít nhất một đơn vị và header checksum được cập nhật.
-- IPv6 Hop Limit giảm; IPv6 không có header checksum.
+- Source and destination IP addresses generally remain unchanged across routers.
+- The incoming frame's Ethernet header is stripped; a new frame is built for the outgoing link.
+- Source/destination MAC addresses change at every hop.
+- IPv4 TTL is decremented by at least one and the header checksum is updated.
+- IPv6 Hop Limit is decremented; IPv6 has no header checksum.
 
 ```text
 Host A -> Router R1:
@@ -222,77 +222,77 @@ Router R2 -> Host B:
   IP:       IP_A       -> IP_B
 ```
 
-NAT có thể thay đổi địa chỉ hoặc port; tunnel thêm/bỏ header đóng gói; proxy có thể kết thúc một kết nối rồi tạo kết nối khác; firewall có thể lọc packet và trong một số cấu hình kết hợp NAT. Những thao tác đó là chức năng bổ sung, không phải hành vi bắt buộc của forwarding IP cơ bản.
+NAT can rewrite addresses or ports; tunnels add/remove encapsulation headers; proxies can terminate one connection and open another; firewalls can filter packets and in some setups combine NAT. Those operations are additional functions, not required behavior of basic IP forwarding.
 
-### MTU và packet quá lớn
+### MTU and oversized packets
 
-Nếu packet lớn hơn MTU của link ra, cách xử lý phụ thuộc phiên bản IP và cờ liên quan:
+If a packet exceeds the outgoing link's MTU, handling depends on the IP version and related flags:
 
-- IPv4 có thể fragment tại router nếu DF không được đặt; nếu không thể fragment, router có thể gửi ICMP Destination Unreachable — Fragmentation Needed.
-- IPv6 router không fragment packet transit. Nếu packet quá lớn, router loại packet và gửi ICMPv6 Packet Too Big để nguồn điều chỉnh kích thước.
+- IPv4 may fragment at the router if DF is not set; if fragmentation is disallowed, the router can drop it and send ICMP Destination Unreachable — Fragmentation Needed.
+- IPv6 routers do not fragment transit packets. If a packet is too large, the router drops it and sends ICMPv6 Packet Too Big so the source can adjust packet size.
 
-Đây là một ví dụ cho thấy data plane không chỉ chọn cổng ra; nó còn thực thi các quy tắc forwarding và xử lý ngoại lệ của giao thức.
+This illustrates that the data plane does more than pick an outgoing port; it also enforces forwarding rules and protocol exception handling.
 
-## 9. CPU, ASIC, TCAM và switching fabric
+## 9. CPU, ASIC, TCAM, and Switching Fabric
 
-Trong router tốc độ cao, xử lý từng packet bằng CPU đa dụng có thể không đáp ứng throughput yêu cầu. Thiết bị thường dùng phần cứng chuyên dụng để xử lý fast path.
+In high-speed routers, processing every packet on a general-purpose CPU may fail to meet required throughput. Devices typically rely on specialized hardware for the fast path.
 
-### CPU/control processor
+### CPU / control processor
 
-CPU thường chạy hệ điều hành mạng, giao thức định tuyến, quản lý cấu hình và các tác vụ điều khiển. Nó cũng có thể xử lý packet đặc biệt được punt lên, ví dụ một số control protocol, packet dành cho chính router hoặc lỗi cần phần mềm xử lý.
+The CPU typically runs the network OS, routing protocols, configuration management, and control tasks. It can also process special packets punted upward, such as certain control protocols, packets addressed to the router itself, or exceptions requiring software handling.
 
-### ASIC/NPU
+### ASIC / NPU
 
-ASIC hoặc Network Processing Unit (NPU) có thể thực hiện các thao tác packet ở tốc độ cao, chẳng hạn parse header, tra bảng, rewrite, ACL, QoS và chuyển qua switching fabric. Cách phân chia chính xác phụ thuộc thiết kế thiết bị.
+An ASIC or Network Processing Unit (NPU) can perform packet operations at high speed, such as header parsing, table lookups, rewrites, ACLs, QoS, and transfer across the switching fabric. Exact partitioning depends on device design.
 
-### TCAM và bảng tra cứu
+### TCAM and lookup tables
 
-TCAM (*Ternary Content-Addressable Memory*) hỗ trợ tra cứu theo mẫu bit có thể gồm 0, 1 hoặc “don't care”, hữu ích cho một số loại ACL, policy và prefix lookup. Không phải mọi router đều dùng TCAM cho toàn bộ FIB; có thiết bị dùng SRAM, hash table, trie hoặc kết hợp nhiều cấu trúc.
+TCAM (*Ternary Content-Addressable Memory*) supports bit-pattern lookups containing 0, 1, or "don't care," useful for certain ACLs, policies, and prefix lookups. Not all routers use TCAM for the entire FIB; devices may use SRAM, hash tables, tries, or combinations of structures.
 
-FIB có giới hạn dung lượng phần cứng. Khi số route, ACL hoặc adjacency vượt khả năng tài nguyên, một số mục có thể không được cài vào fast path, phải dùng xử lý chậm hơn hoặc không được hỗ trợ. Vì vậy dung lượng FIB là một đặc tính vận hành quan trọng.
+The FIB has hardware capacity limits. When route, ACL, or adjacency counts exceed hardware resources, some entries may fail to install into the fast path, fall back to slower processing, or be unsupported. Thus, FIB capacity is a critical operational metric.
 
 ### Switching fabric
 
-Switching fabric kết nối các cổng vào và ra bên trong thiết bị. Có thể triển khai bằng bus, crossbar hoặc fabric nhiều tầng. Khi nhiều ingress cùng gửi đến một egress, tranh chấp và buffering có thể xảy ra.
+The switching fabric interconnects ingress and egress ports inside the device. It can be implemented as a bus, crossbar, or multi-stage fabric. When multiple ingress ports send to one egress port simultaneously, contention and buffering can occur.
 
-## 10. Hàng đợi, QoS và congestion
+## 10. Queues, QoS, and Congestion
 
-Ngay cả khi FIB chọn đúng cổng ra, packet vẫn có thể phải chờ trong egress queue. Nếu tốc độ tổng của ingress vượt tốc độ cổng ra, buffer tích lũy và có thể đầy.
+Even when the FIB selects the right outgoing port, packets may still wait in an egress queue. If aggregate ingress rate exceeds egress port speed, buffers accumulate and can fill up.
 
-- **Queueing:** lưu packet tạm thời trước khi truyền.
-- **Scheduling:** quyết định queue nào được phục vụ tiếp theo, ví dụ strict priority hoặc weighted fair queuing.
-- **Shaping:** điều tiết tốc độ phát theo profile.
-- **Policing:** đo và xử lý traffic vượt ngưỡng, có thể drop hoặc remark.
-- **QoS classification/marking:** phân loại traffic và gắn mức ưu tiên.
+- **Queueing:** temporarily buffers packets before transmission.
+- **Scheduling:** decides which queue is served next, e.g., strict priority or weighted fair queuing.
+- **Shaping:** smooths transmission rate to match a profile.
+- **Policing:** meters and handles excess traffic, potentially dropping or remarking it.
+- **QoS classification/marking:** classifies traffic and assigns priority levels.
 
-Forwarding đúng tuyến không bảo đảm packet luôn được chuyển ngay. Queue congestion có thể làm tăng latency, jitter hoặc packet loss. Khi chẩn đoán, cần phân biệt lỗi route với nghẽn cổng ra.
+Having the right route does not guarantee immediate packet delivery. Queue congestion can increase latency, jitter, or packet loss. When diagnosing issues, distinguish routing errors from egress congestion.
 
-## 11. Control packet, transit packet và punt to CPU
+## 11. Control Packets, Transit Packets, and Punt to CPU
 
-Không phải mọi packet đến router đều là packet cần chuyển tiếp đến mạng khác.
+Not every packet arriving at a router is meant to be forwarded to another network.
 
-- **Transit packet:** packet có đích nằm phía sau router; data plane tra FIB để forward.
-- **Local-destination packet:** packet có địa chỉ đích thuộc chính router; được xử lý ở local stack/control plane tùy loại dịch vụ.
-- **Routing/control packet:** ví dụ OSPF Hello hoặc BGP TCP session hướng đến router; thường được đưa đến control plane thay vì forward như traffic transit.
-- **Exception packet:** packet cần xử lý đặc biệt, ví dụ TTL/Hop Limit hết hoặc neighbor resolution; có thể được punt lên CPU.
+- **Transit packet:** a packet whose destination lies beyond the router; the data plane looks up the FIB to forward it.
+- **Local-destination packet:** a packet addressed to the router itself; processed by the local stack/control plane depending on service type.
+- **Routing/control packet:** e.g., OSPF Hello or a BGP TCP session targeting the router; delivered to the control plane rather than forwarded like transit traffic.
+- **Exception packet:** a packet requiring special processing, such as expired TTL/Hop Limit or neighbor resolution; may be punted to the CPU.
 
-Punt không có nghĩa toàn bộ traffic đi qua CPU. Nếu quá nhiều packet bị punt, CPU có thể quá tải và làm chậm giao thức định tuyến hoặc management. Thiết bị thường có cơ chế rate limit/control-plane policing để bảo vệ CPU.
+Punting does not mean all traffic passes through the CPU. If too many packets are punted, the CPU can overload and slow down routing protocols or management. Devices typically implement rate limiting or control-plane policing to protect the CPU.
 
 ### Control-plane policing (CoPP)
 
-CoPP giới hạn hoặc phân loại traffic gửi đến control plane. Ví dụ, router có thể giới hạn tốc độ packet ICMP hoặc routing protocol được xử lý bởi CPU. Cấu hình quá chặt có thể làm hỏng giao thức điều khiển; cấu hình quá lỏng có thể để CPU chịu tải lớn khi bị flood.
+CoPP limits or classifies traffic destined for the control plane. For example, a router can rate-limit ICMP or routing protocol packets handled by the CPU. Too strict a policy can break control protocols; too loose a policy leaves the CPU exposed under floods.
 
-## 12. ECMP và next-hop group
+## 12. ECMP and Next-Hop Groups
 
-Nếu control plane cài nhiều đường có cost tương đương đến cùng prefix, FIB có thể chứa nhóm next hop (**ECMP — Equal-Cost Multi-Path**).
+When the control plane installs multiple equal-cost paths to the same prefix, the FIB can contain a next-hop group (**ECMP — Equal-Cost Multi-Path**).
 
-Data plane thường dùng hash trên tuple flow, chẳng hạn địa chỉ IP nguồn/đích, port nguồn/đích và protocol, để chọn next hop. Hash per-flow giúp packet của cùng flow thường đi cùng một đường và giảm nguy cơ đảo thứ tự. Thuật toán hash và các trường được dùng tùy thiết bị.
+The data plane typically hashes on flow tuples, such as source/destination IP, source/destination port, and protocol, to select a next hop. Per-flow hashing keeps packets of the same flow on the same path, reducing packet reordering. Hash algorithms and included fields vary by device.
 
-ECMP có thể tăng tổng băng thông và cung cấp đường thay thế. Tuy nhiên, các flow có thể phân bố không đều do hash collision hoặc lưu lượng flow lớn; ECMP không bảo đảm chia tải chính xác từng byte.
+ECMP can increase aggregate bandwidth and provide alternate paths. However, flows may distribute unevenly due to hash collisions or large elephant flows; ECMP does not guarantee exact byte-for-byte load balancing.
 
-## 13. SDN: tách logic điều khiển khỏi thiết bị forwarding
+## 13. SDN: Separating Control Logic from Forwarding Devices
 
-**Software-Defined Networking (SDN)** tổ chức control plane và data plane theo cách tách biệt rõ hơn. Một controller có thể duy trì topology và chính sách ở góc nhìn toàn mạng, rồi cài flow rule hoặc forwarding entry vào switch.
+**Software-Defined Networking (SDN)** organizes the control plane and data plane with a clearer separation. A controller can maintain network-wide topology and policy, then program flow rules or forwarding entries into switches.
 
 ```mermaid
 flowchart TD
@@ -303,40 +303,40 @@ flowchart TD
     SW1 <-->|Data traffic| SW2
 ```
 
-Trong một số kiến trúc, OpenFlow là giao thức southbound cho phép controller cài flow entry vào switch. Các kiến trúc khác dùng P4Runtime, NETCONF, gNMI hoặc API riêng. “Control plane tập trung” thường là tập trung về logic/chính sách; controller có thể được triển khai thành cụm phân tán để tăng độ sẵn sàng.
+In some architectures, OpenFlow serves as the southbound protocol allowing the controller to install flow entries in switches. Other architectures use P4Runtime, NETCONF, gNMI, or proprietary APIs. A "centralized control plane" usually means logically centralized policy/state; the controller itself may be deployed as a distributed cluster for high availability.
 
-### Lợi ích và đánh đổi
+### Benefits and trade-offs
 
-- Chính sách có thể được điều phối nhất quán trên nhiều thiết bị.
-- Controller có góc nhìn toàn mạng để tối ưu đường đi.
-- Data plane có thể đơn giản hơn và tập trung vào thực thi rule.
-- Controller hoặc kênh southbound trở thành thành phần cần bảo vệ và dự phòng.
-- Khi mất kết nối controller, switch có thể tiếp tục dùng flow/FIB đã cài hoặc hành xử theo chính sách fallback; điều này phụ thuộc nền tảng.
+- Policies can be coordinated consistently across multiple devices.
+- The controller has a network-wide view to optimize paths.
+- The data plane can be simpler and focused on executing rules.
+- The controller and southbound channel become critical assets requiring protection and redundancy.
+- If controller connectivity is lost, switches may continue using installed flows/FIBs or act according to fallback policy depending on the platform.
 
-SDN không xóa bỏ nhu cầu forwarding trong switch. Nó thay đổi cách control logic được xây dựng và phân phối.
+SDN does not eliminate the need for forwarding in switches. It changes how control logic is structured and distributed.
 
-## 14. Điều gì xảy ra khi một mặt phẳng gặp lỗi?
+## 14. What Happens When One Plane Fails?
 
-Control plane và data plane có thể hỏng độc lập ở một mức độ nhất định.
+The control plane and data plane can fail independently to a certain degree.
 
-| Tình huống | Ảnh hưởng có thể thấy | Cách điều tra |
+| Scenario | Observable impact | How to investigate |
 |---|---|---|
-| Routing daemon dừng, FIB cũ còn hoạt động | Packet vẫn đi theo route cũ; route mới không được học hoặc cập nhật | Kiểm tra process, neighbor adjacency, RIB và log protocol |
-| FIB không được cài hoặc bị thiếu entry | RIB có route nhưng packet bị drop/punt hoặc đi sai đường | So sánh RIB với FIB, kiểm tra resource/counter phần cứng |
-| Interface/cáp/optic lỗi | Route có thể bị rút khỏi FIB; link down hoặc packet loss | Kiểm tra link state, error counter, optic và neighbor |
-| Egress queue đầy | Route đúng nhưng packet drop, latency tăng | Kiểm tra queue, QoS, congestion và interface counter |
-| CPU bị flood bởi packet punt | Routing/management phản hồi chậm; data fast path có thể vẫn hoạt động | Kiểm tra CPU, CoPP, punt counter và loại packet |
-| Controller SDN mất kết nối | Switch có thể tiếp tục flow cũ nhưng không nhận policy mới | Kiểm tra controller cluster, channel và flow table |
+| Routing daemon stops, old FIB still active | Packets keep following old routes; new routes are not learned or updated | Check process, neighbor adjacency, RIB, and protocol logs |
+| FIB fails to install or misses entries | RIB has route, but packets drop/punt or take wrong path | Compare RIB vs. FIB, check hardware resources/counters |
+| Interface/cable/optic fault | Route may be withdrawn from FIB; link down or packet loss | Check link state, error counters, optics, and neighbors |
+| Egress queue full | Route is right, but packets drop and latency rises | Check queues, QoS, congestion, and interface counters |
+| CPU flooded by punted packets | Routing/management responds slowly; data fast path may still work | Check CPU, CoPP, punt counters, and packet types |
+| SDN controller disconnected | Switches may keep old flows but stop receiving new policies | Check controller cluster, channel, and flow tables |
 
-### Control plane failure không nhất thiết làm data plane dừng ngay
+### A control-plane failure does not necessarily halt the data plane immediately
 
-Nếu FIB đã được cài trong ASIC, ASIC có thể tiếp tục forward theo entry hiện tại khi routing process hoặc CPU bị lỗi. Nhưng hệ thống không còn cập nhật tuyến khi topology thay đổi. Khi một link hỏng, entry cũ có thể trở nên không hợp lệ hoặc không còn đường thay thế.
+If the FIB is already programmed in an ASIC, the ASIC can continue forwarding on existing entries while the routing process or CPU is impaired. However, the system can no longer update routes when topology changes. When a link fails, old entries may become invalid or lack backup paths.
 
-Ngược lại, control plane có thể tính được route tốt nhưng data plane không chuyển được packet vì FIB programming thất bại, adjacency chưa có, cổng lỗi hoặc hàng đợi bị nghẽn.
+Conversely, the control plane may compute good routes while the data plane fails to forward packets due to FIB programming failures, missing adjacencies, faulty ports, or congested queues.
 
-## 15. Ví dụ xuyên suốt: packet qua hai router
+## 15. End-to-End Example: Packet Through Two Routers
 
-Topology minh họa:
+Illustrative topology:
 
 ```text
 Host A                R1                    R2                Server B
@@ -344,24 +344,24 @@ Host A                R1                    R2                Server B
                       10.0.12.1/30          10.0.12.2/30      10.40.2.1
 ```
 
-Giả sử R1 học tuyến `10.40.2.0/24` qua R2 bằng OSPF. Các bước:
+Suppose R1 learns route `10.40.2.0/24` via R2 using OSPF. Steps:
 
-1. R1 nhận LSA từ OSPF và cập nhật topology database.
-2. OSPF tính đường đến `10.40.2.0/24`; route được đưa vào RIB nếu thắng quy tắc lựa chọn.
-3. Next hop `10.0.12.2` được phân giải qua interface transit.
-4. Control plane cài prefix, next hop và adjacency vào FIB/forwarding hardware.
-5. Host A gửi packet đến `10.40.2.15`; default gateway của host là `192.168.10.1`.
-6. R1 tra FIB, chọn route `/24` và gửi packet qua `10.0.12.2`.
-7. R2 tra FIB, thấy mạng `10.40.2.0/24` connected, phân giải MAC của Server B rồi gửi frame trên LAN.
-8. Server B nhận packet với IP nguồn/đích ban đầu nếu không có NAT.
+1. R1 receives OSPF LSAs and updates its topology database.
+2. OSPF computes the path to `10.40.2.0/24`; the route enters the RIB if it wins selection rules.
+3. Next hop `10.0.12.2` is resolved over the transit interface.
+4. The control plane installs the prefix, next hop, and adjacency into the FIB/forwarding hardware.
+5. Host A sends a packet to `10.40.2.15`; the host's default gateway is `192.168.10.1`.
+6. R1 looks up the FIB, selects the `/24` route, and forwards the packet via `10.0.12.2`.
+7. R2 looks up the FIB, sees `10.40.2.0/24` is connected, resolves Server B's MAC, and sends the frame on the LAN.
+8. Server B receives the packet with the original source/destination IPs if no NAT is present.
 
-Trong suốt quá trình, OSPF không cần xử lý lại từng packet. OSPF duy trì thông tin control plane; FIB và phần cứng forwarding xử lý data plane.
+Throughout this process, OSPF does not reprocess individual packets. OSPF maintains control-plane state; the FIB and forwarding hardware handle the data plane.
 
-## 16. Quan sát control plane và data plane trên Linux
+## 16. Observing Control Plane and Data Plane on Linux
 
-Linux không nhất thiết có ASIC rời như router chuyên dụng; kernel networking stack thực hiện nhiều chức năng forwarding bằng software. Tuy vậy, cách phân biệt control và data plane vẫn hữu ích: route/protocol daemon cập nhật trạng thái định tuyến, kernel FIB tra route cho packet.
+Linux does not necessarily have discrete ASICs like dedicated routers; the kernel networking stack performs many forwarding functions in software. Nevertheless, distinguishing the control and data planes remains useful: route/protocol daemons update routing state, and the kernel FIB looks up routes for packets.
 
-### Xem interface và địa chỉ
+### View interfaces and addresses
 
 ```bash
 ip -br link
@@ -369,9 +369,9 @@ ip -br address
 ip -s link show dev eth0
 ```
 
-Kiểm tra interface có UP không, địa chỉ/prefix có đúng không và counter có lỗi/dropped tăng không.
+Verify whether interfaces are UP, addresses/prefixes are right, and error/dropped counters are increasing.
 
-### Xem RIB/kernel routes và policy rules
+### View RIB/kernel routes and policy rules
 
 ```bash
 ip -4 route show table all
@@ -379,26 +379,26 @@ ip -6 route show table all
 ip rule show
 ```
 
-Các lệnh này hiển thị route trong các bảng kernel và rule chọn bảng. Trên máy chạy FRRouting hoặc daemon định tuyến khác, RIB của daemon có thể chứa route ứng viên chưa được cài vào kernel; cần dùng công cụ tương ứng của daemon để so sánh.
+These commands display routes in kernel tables and rule selection. On hosts running FRRouting or another routing daemon, the daemon's RIB may hold candidate routes not installed in the kernel; use the daemon's tools to compare.
 
-### Hỏi kernel về quyết định forwarding
+### Query the kernel for forwarding decisions
 
 ```bash
 ip route get 10.40.2.15
 ip -6 route get 2001:db8:40::15
 ```
 
-`ip route get` mô phỏng tra cứu route cho packet có đích chỉ định và cho biết giao diện, next hop hoặc source được chọn. Với policy routing, có thể bổ sung source, mark hoặc interface phù hợp để kiểm tra đúng ngữ cảnh.
+`ip route get` simulates a route lookup for the specified destination and prints the chosen interface, next hop, or source. With policy routing, add source, mark, or interface options as appropriate to match the real context.
 
-### Xem neighbor/adjacency
+### View neighbors/adjacencies
 
 ```bash
 ip neigh show
 ```
 
-Kiểm tra ARP/NDP entry và trạng thái neighbor. Route đúng nhưng neighbor ở trạng thái `INCOMPLETE` hoặc `FAILED` có thể khiến packet không được gửi ra link.
+Inspect ARP/NDP entries and neighbor states. A valid route with a neighbor in `INCOMPLETE` or `FAILED` state can prevent packets from being transmitted onto the link.
 
-### Xem queue và traffic control
+### View queues and traffic control
 
 ```bash
 tc -s qdisc show dev eth0
@@ -406,9 +406,9 @@ tc -s class show dev eth0
 tc -s filter show dev eth0
 ```
 
-Các lệnh này hiển thị qdisc, class, filter và counter do traffic control quản lý. Queue drop hoặc backlog có thể chỉ ra nghẽn ở egress/host path thay vì lỗi route.
+These commands show qdiscs, classes, filters, and counters managed by traffic control. Queue drops or backlogs may indicate egress/host-path congestion rather than routing errors.
 
-### Xem firewall và packet
+### View firewall and packets
 
 ```bash
 nft list ruleset
@@ -416,116 +416,116 @@ tcpdump -ni eth0
 tcpdump -ni eth1
 ```
 
-`nft list ruleset` đọc ruleset nftables hiện tại. `tcpdump` có thể so sánh packet ở ingress và egress để xác định packet có vào router, có ra interface dự kiến hay bị mất ở giữa. Quyền capture và tên interface phụ thuộc môi trường.
+`nft list ruleset` reads the active nftables ruleset. `tcpdump` can compare packets at ingress and egress to determine whether packets enter the router, exit the expected interface, or disappear in between. Capture permissions and interface names depend on the environment.
 
-### Kiểm tra forwarding IPv4/IPv6
+### Check IPv4/IPv6 forwarding
 
 ```bash
 sysctl net.ipv4.ip_forward
 sysctl net.ipv6.conf.all.forwarding
 ```
 
-Các giá trị này cho biết kernel có bật forwarding theo họ địa chỉ tương ứng hay không. Đây là thông tin cấu hình, không phải bằng chứng duy nhất rằng toàn bộ data path đang hoạt động; vẫn cần kiểm tra route, firewall, neighbor và interface.
+These values show whether the kernel has forwarding enabled for each address family. This is a configuration check, not proof by itself that the entire data path works; routes, firewalls, neighbors, and interfaces still must be checked.
 
-## 17. Quy trình chẩn đoán: route đúng nhưng packet không đến
+## 17. Troubleshooting Procedure: Route Exists but Packets Do Not Arrive
 
-1. **Xác nhận đường vào:** packet có xuất hiện ở ingress bằng `tcpdump` hoặc counter không?
-2. **Kiểm tra trạng thái interface:** link, địa chỉ, MTU, error/drop counter.
-3. **Kiểm tra control plane:** route có được học không, protocol neighbor có ổn định không, best path là gì?
-4. **Kiểm tra RIB và FIB:** tuyến được chọn có được cài vào forwarding table không?
-5. **Kiểm tra lookup:** `ip route get` hoặc công cụ thiết bị cho biết next hop/giao diện nào được chọn?
-6. **Kiểm tra adjacency:** ARP/NDP có phân giải được MAC next hop không?
-7. **Kiểm tra ACL/firewall:** packet có bị drop bởi policy ở ingress hoặc egress không?
-8. **Kiểm tra queue/QoS:** có queue drop, shaping hoặc policing làm mất packet không?
-9. **Xác nhận đường ra:** packet có xuất hiện ở egress với MAC/TTL/Hop Limit mong đợi không?
-10. **Kiểm tra đường về:** route chiều ngược, NAT và stateful firewall có cho response quay lại không?
+1. **Confirm ingress:** do packets appear at ingress via `tcpdump` or counters?
+2. **Check interface state:** link status, addresses, MTU, error/drop counters.
+3. **Check control plane:** is the route learned, are protocol neighbors stable, what is the best path?
+4. **Compare RIB and FIB:** is the selected route actually installed in the forwarding table?
+5. **Check lookup:** what next hop/interface does `ip route get` or device tooling choose?
+6. **Check adjacency:** does ARP/NDP resolve the next hop's MAC?
+7. **Check ACLs/firewalls:** are packets dropped by ingress or egress policy?
+8. **Check queues/QoS:** are queue drops, shaping, or policing dropping packets?
+9. **Confirm egress:** do packets appear at egress with expected MAC, TTL/Hop Limit?
+10. **Check return path:** do reverse routes, NAT, and stateful firewalls allow responses back?
 
-Đừng thay đổi route hoặc firewall trước khi xác định vị trí mất packet. Một thay đổi vội có thể làm mất kết nối quản trị hoặc che khuất nguyên nhân gốc.
+Do not alter routes or firewalls before pinpointing where packets are lost. Hasty edits can break management access or obscure the root cause.
 
-## 18. Những nhầm lẫn thường gặp
+## 18. Common Misconceptions
 
-**Coi routing và forwarding là một thao tác.** Routing tính đường; forwarding tra kết quả và xử lý packet.
+**Treating routing and forwarding as one operation.** Routing computes paths; forwarding looks up results and processes packets.
 
-**Cho rằng router chạy BGP/OSPF cho từng packet.** Giao thức định tuyến cập nhật trạng thái control plane; data plane dùng FIB đã cài.
+**Thinking routers run BGP/OSPF for every packet.** Routing protocols update control-plane state; the data plane uses the installed FIB.
 
-**Cho rằng RIB và FIB luôn giống nhau.** RIB có thể chứa route ứng viên; FIB chứa kết quả forwarding đã cài và có thể bị giới hạn bởi khả năng phần cứng.
+**Thinking RIB and FIB are always identical.** The RIB may hold candidate routes; the FIB holds installed forwarding results and may be constrained by hardware capacity.
 
-**Cho rằng control plane hỏng là packet lập tức dừng.** Fast path có thể tiếp tục dùng FIB cũ, nhưng không còn cập nhật theo thay đổi topology.
+**Thinking a control-plane failure instantly stops packets.** The fast path can keep using the old FIB, though it stops adapting to topology changes.
 
-**Cho rằng FIB có route là packet chắc chắn đi được.** Interface, adjacency, ACL, MTU, queue, link và đường về đều có thể gây lỗi.
+**Thinking a FIB route guarantees packet delivery.** Interfaces, adjacencies, ACLs, MTU, queues, links, and the return path can all cause failures.
 
-**Cho rằng mọi packet đến router đều được CPU xử lý.** Transit packet thường được xử lý trên fast path; chỉ local/control/exception traffic mới cần CPU hoặc slow path tùy thiết bị.
+**Thinking every packet arriving at a router is processed by the CPU.** Transit packets are typically handled in the fast path; only local/control/exception traffic requires the CPU or slow path depending on the device.
 
-**Cho rằng TCAM chứa mọi route trên mọi router.** Thiết kế lookup có thể dùng TCAM, SRAM, trie, hash hoặc kết hợp.
+**Thinking TCAM holds every route on every router.** Lookup designs can use TCAM, SRAM, tries, hashes, or combinations.
 
-**Cho rằng SDN loại bỏ data plane.** Switch vẫn cần data plane để thực thi flow/forwarding entry; SDN thay đổi cách control logic được tổ chức.
+**Thinking SDN eliminates the data plane.** Switches still need a data plane to execute flow/forwarding entries; SDN changes how control logic is organized.
 
-## 19. Bài tập áp dụng
+## 19. Practice Exercise
 
-Một router có các route trong RIB:
+A router has the following routes in its RIB:
 
-| Prefix | Nguồn | Next hop | Metric |
+| Prefix | Source | Next hop | Metric |
 |---|---|---|---:|
 | `10.0.0.0/8` | OSPF | `192.0.2.1` | 20 |
 | `10.20.0.0/16` | OSPF | `192.0.2.2` | 30 |
 | `10.20.30.0/24` | Static | `192.0.2.3` | 5 |
 | `0.0.0.0/0` | Static | `192.0.2.254` | 1 |
 
-Giả sử các tuyến đều hợp lệ, next hop reachable và được cài vào cùng bảng forwarding. Trả lời:
+Assume all routes are valid, next hops are reachable, and all are installed in the same forwarding table. Answer:
 
-1. Packet đến `10.20.30.50` dùng prefix nào?
-2. Packet đến `10.20.40.50` dùng prefix nào?
-3. Vì sao metric 1 của default route không khiến nó thắng route `/24`?
-4. Nếu static `/24` có trong RIB nhưng không cài được vào FIB, packet có thể dùng tuyến nào? Cần kiểm tra trạng thái FIB và chính sách của thiết bị để trả lời chính xác.
-5. Nếu `ip route get` chọn đúng next hop nhưng neighbor ở trạng thái `FAILED`, cần điều tra mặt phẳng/chức năng nào tiếp theo?
+1. Which prefix does a packet to `10.20.30.50` use?
+2. Which prefix does a packet to `10.20.40.50` use?
+3. Why does metric 1 on the default route not beat the `/24` route?
+4. If the static `/24` is in the RIB but fails to install in the FIB, which route might the packet use? You must inspect the device's actual FIB state and policy to answer accurately.
+5. If `ip route get` picks the right next hop but the neighbor is in `FAILED` state, which plane/function should you investigate next?
 
-### Gợi ý trả lời
+### Answer hints
 
-- `10.20.30.50` chọn `10.20.30.0/24` theo LPM.
-- `10.20.40.50` chọn `10.20.0.0/16`.
-- Metric của các tuyến khác prefix không thay thế quy tắc LPM; default route chỉ là fallback.
-- Nếu `/24` không có trong FIB, kết quả thực tế phụ thuộc entry đã cài và loại lỗi; cần đọc FIB/counter, không suy ra chỉ từ RIB.
-- Neighbor resolution/adjacency ở data path cần được điều tra: kiểm tra ARP/NDP, VLAN, interface và kết nối lớp 2.
+- `10.20.30.50` selects `10.20.30.0/24` per LPM.
+- `10.20.40.50` selects `10.20.0.0/16`.
+- Metrics across different prefixes do not override LPM; the default route is only a fallback.
+- If `/24` is absent from the FIB, the actual outcome depends on installed entries and failure mode; inspect the FIB/counters rather than inferring solely from the RIB.
+- Neighbor resolution/adjacency in the data path must be investigated: inspect ARP/NDP, VLANs, interfaces, and Layer 2 connectivity.
 
-## 20. Checklist vận hành
+## 20. Operational Checklist
 
-- Xác định rõ lỗi nằm ở control plane, data plane hay management plane.
-- So sánh route ứng viên trong RIB với entry thực tế trong FIB.
-- Theo dõi trạng thái routing neighbor, route update và convergence time.
-- Kiểm tra FIB/TCAM/adjacency utilization nếu thiết bị cung cấp.
-- Theo dõi punt rate và CPU load để phát hiện control-plane overload.
-- Theo dõi interface error, queue drop, congestion và QoS counter.
-- Kiểm tra MTU, TTL/Hop Limit, ARP/NDP và firewall policy.
-- Với SDN, theo dõi controller health, southbound session và flow-table programming.
-- Kiểm thử failover để xác nhận data plane cập nhật khi tuyến hoặc link hỏng.
-- Lưu cấu hình, trạng thái route và packet capture trước khi thay đổi để có thể đối chiếu.
+- Identify clearly whether the fault lies in the control plane, data plane, or management plane.
+- Compare candidate routes in the RIB against live entries in the FIB.
+- Monitor routing neighbor states, route updates, and convergence time.
+- Check FIB/TCAM/adjacency utilization if exposed by the device.
+- Monitor punt rates and CPU load to catch control-plane overload.
+- Monitor interface errors, queue drops, congestion, and QoS counters.
+- Verify MTU, TTL/Hop Limit, ARP/NDP, and firewall policies.
+- For SDN, monitor controller health, southbound sessions, and flow-table programming.
+- Test failover to verify the data plane updates when routes or links fail.
+- Save configuration, route state, and packet captures before making changes for comparison.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Routing khác forwarding ở câu hỏi mà mỗi chức năng giải quyết như thế nào?
-2. Control plane và management plane khác nhau ra sao?
-3. Vì sao router có thể tiếp tục forward một thời gian sau khi routing daemon dừng?
-4. RIB và FIB khác nhau về mục đích và nội dung như thế nào?
-5. Kể các bước chính trong pipeline xử lý packet từ ingress đến egress.
-6. Longest-prefix match được thực hiện ở đâu và khác best-path selection ra sao?
-7. Adjacency cung cấp thông tin gì sau khi FIB chọn next hop?
-8. Router thay đổi những trường nào khi chuyển tiếp IPv4 và IPv6 thông thường?
-9. Vì sao route đúng vẫn có thể đi kèm packet loss do egress queue?
-10. Trong SDN, controller và switch data plane chịu trách nhiệm gì?
+1. How do routing and forwarding differ in the questions they solve?
+2. How do the control plane and management plane differ?
+3. Why can a router continue forwarding for a while after a routing daemon stops?
+4. How do the RIB and FIB differ in purpose and contents?
+5. Name the main stages in the packet-processing pipeline from ingress to egress.
+6. Where is longest-prefix match performed, and how does it differ from best-path selection?
+7. What information does an adjacency provide after the FIB selects a next hop?
+8. Which fields does a router modify during normal IPv4 and IPv6 forwarding?
+9. Why can a valid route still suffer packet loss due to egress queues?
+10. In SDN, what are the controller and switch data plane each responsible for?
 
-### Gợi ý trả lời
+### Answer hints
 
-- Routing tìm/chọn đường; forwarding xử lý packet cụ thể dựa trên trạng thái đã cài.
-- Management plane là giao diện cấu hình/giám sát; control plane tính trạng thái mạng và tuyến.
-- ASIC/FIB có thể giữ entry cũ trong khi control process không hoạt động; tuyến cũ chỉ mất hiệu lực khi có thay đổi hoặc bị xóa.
-- RIB giữ các tuyến mà control plane biết; FIB tối ưu để data plane tra cứu và chuyển packet.
-- Ingress, parse, policy, lookup, next-hop/adjacency, switching fabric, egress queue và transmit.
-- LPM chọn prefix khớp dài nhất trong forwarding; best-path chọn tuyến ứng viên cho một prefix trong control plane.
-- Adjacency có thông tin lớp liên kết như MAC, VLAN/encapsulation và cổng ra.
-- IPv4 giảm TTL và cập nhật header checksum; IPv6 giảm Hop Limit, không có header checksum.
-- Queue có thể đầy khi tốc độ vào vượt tốc độ ra, làm packet drop dù route đúng.
-- Controller tính/chỉ đạo chính sách; switch data plane thực thi flow và forwarding entry trên packet.
+- Routing finds/selects paths; forwarding handles individual packets using installed state.
+- Management plane provides configuration/monitoring interfaces; control plane computes network state and routes.
+- ASICs/FIBs can retain old entries while a control process is down; old entries fail only when changes occur or entries are removed.
+- RIB stores routes known to the control plane; FIB is optimized for data-plane lookups and packet forwarding.
+- Ingress, parse, policy, lookup, next-hop/adjacency, switching fabric, egress queue, and transmit.
+- LPM picks the longest matching prefix during forwarding; best-path picks a candidate route for a prefix in the control plane.
+- Adjacency holds link-layer details such as MAC, VLAN/encapsulation, and outgoing port.
+- IPv4 decrements TTL and updates header checksum; IPv6 decrements Hop Limit and has no header checksum.
+- Queues can fill when ingress rate exceeds egress rate, dropping packets despite a valid route.
+- The controller computes/directs policy; the switch data plane enforces flow and forwarding entries on packets.
 
-## Ghi nhớ
+## Key Takeaways
 
-Routing và forwarding là hai chức năng bổ sung. Control plane học topology, chạy giao thức định tuyến, chọn tuyến và xây dựng RIB/FIB; data plane dùng FIB cùng adjacency để xử lý packet từ ingress đến egress. Management plane cung cấp cách cấu hình và giám sát thiết bị. Trong router tốc độ cao, ASIC/NPU và switching fabric thường xử lý fast path, trong khi CPU đảm nhiệm routing protocol, quản lý và một số packet ngoại lệ. Route đúng vẫn chưa đủ để bảo đảm chuyển tiếp thành công: neighbor, ACL, MTU, queue, link và đường về đều quan trọng. Khi chẩn đoán, hãy tách lỗi control plane khỏi lỗi data plane, so sánh RIB với FIB và theo dõi packet qua từng điểm ingress/egress.
+Routing and forwarding are complementary functions. The control plane learns topology, runs routing protocols, selects routes, and builds the RIB/FIB; the data plane uses the FIB and adjacencies to process packets from ingress to egress. The management plane provides configuration and monitoring access. In high-speed routers, ASICs/NPUs and the switching fabric typically handle the fast path, while the CPU manages routing protocols, control tasks, and certain exception packets. A valid route alone is not enough to guarantee delivery: neighbors, ACLs, MTU, queues, links, and return paths all matter. When diagnosing faults, separate control-plane issues from data-plane issues, compare the RIB with the FIB, and trace packets across ingress and egress points.

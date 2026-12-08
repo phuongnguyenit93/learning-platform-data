@@ -1,27 +1,27 @@
-# Đăng ký nhận
+# Subscriptions
 
-## Đăng ký bên trong toán tử và nguyên nhân tạo luồng tách rời
+## Subscribing Inside Operators and Why It Creates Detached Streams
 
-Trong mô-đun **REACTIVE_PROGRAMMING**, ta xây dựng ứng dụng quanh các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams. Với Java Reactor, `Mono` và `Flux` cho phép mô tả các bước xử lý bằng toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline. Một quy tắc quan trọng để giữ pipeline có thể dự đoán là: **đừng tự ý gọi `subscribe()` bên trong một toán tử khi công việc đó thuộc cùng quy trình nghiệp vụ**.
+In the **REACTIVE_PROGRAMMING** module, we build applications around asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure. With Java Reactor, `Mono` and `Flux` allow describing processing steps using operators, controlling schedulers, handling errors, and testing pipelines. An important rule for keeping pipelines predictable is: **do not arbitrarily call `subscribe()` inside an operator when that work belongs to the same business workflow**.
 
-Lời gọi `subscribe()` bắt đầu một phiên xử lý độc lập. Nếu đặt nó bên trong `map`, `doOnNext` hoặc callback của một toán tử khác, ta thường tạo ra một luồng con tách khỏi luồng bên ngoài. Luồng ngoài có thể hoàn tất trong khi luồng con vẫn đang chạy; lỗi và cancellation của luồng con cũng không tự động truyền về luồng ngoài. Hiểu cơ chế này giúp tránh lỗi mất thông tin, tác dụng phụ chạy trùng, quá tải và các bài toán khó kiểm thử.
+A `subscribe()` call starts an independent processing session. Placing it inside `map`, `doOnNext`, or another operator's callback typically creates a child stream detached from the outer stream. The outer stream may complete while the child stream is still running; errors and cancellation of the child stream also do not automatically propagate back to the outer stream. Understanding this mechanism helps avoid lost information, duplicate side effects, overload, and hard-to-test code.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao `subscribe()` bên trong toán tử tạo ra một subscription độc lập.
-- Phân biệt callback quan sát với tác vụ bất đồng bộ cần được ghép vào pipeline.
-- Chọn `flatMap`, `concatMap`, `flatMapSequential`, `then` hoặc `when` để kết hợp Publisher con.
-- Nhận diện các vấn đề về lỗi, backpressure, thứ tự, cancellation và vòng đời do nested subscription gây ra.
-- Xác định vị trí phù hợp để subscribe ở ranh giới của ứng dụng.
-- Biết cách quản lý một tác vụ nền tách rời khi nghiệp vụ thực sự yêu cầu.
+- Explain why calling `subscribe()` inside an operator creates an independent subscription.
+- Distinguish observation callbacks from asynchronous tasks that must be composed into the pipeline.
+- Choose `flatMap`, `concatMap`, `flatMapSequential`, `then`, or `when` to compose child Publishers.
+- Identify error, backpressure, ordering, cancellation, and lifecycle issues caused by nested subscriptions.
+- Determine the appropriate place to subscribe at application boundaries.
+- Know how to manage a detached background task when the business logic genuinely requires one.
 
-## 1. Subscription là điểm bắt đầu thực thi
+## 1. Subscription Is the Starting Point of Execution
 
-Một Publisher mô tả nguồn tín hiệu và cách phát dữ liệu. Khi có Subscriber đăng ký, Publisher thiết lập một Subscription; Subscriber sau đó có thể yêu cầu dữ liệu bằng `request(n)` hoặc hủy bằng `cancel()`.
+A Publisher describes a source of signals and how data is emitted. When a Subscriber subscribes, the Publisher establishes a Subscription; the Subscriber can then request data via `request(n)` or cancel via `cancel()`.
 
-Trong Reactor, các toán tử như `map`, `filter`, `flatMap` tạo ra Publisher mới. Chúng thường chỉ mô tả cách tín hiệu sẽ được biến đổi hoặc kết hợp. Việc thực thi bắt đầu khi một Subscriber subscribe vào chuỗi.
+In Reactor, operators such as `map`, `filter`, and `flatMap` create new Publishers. They usually only describe how signals will be transformed or combined. Execution begins when a Subscriber subscribes to the chain.
 
 ~~~java
 Mono<Order> order = orderRepository.findById(orderId)
@@ -29,22 +29,22 @@ Mono<Order> order = orderRepository.findById(orderId)
     .map(this::enrich);
 ~~~
 
-Đoạn mã trên lắp ráp một pipeline. Chưa có Subscriber nào được tạo bởi chính đoạn mã đó. Khi caller subscribe hoặc framework reactive subscribe thay caller, các bước trong chuỗi mới được thực thi theo demand.
+The code above assembles a pipeline. No Subscriber is created by that code alone. When the caller subscribes or a reactive framework subscribes on the caller's behalf, the steps in the chain execute according to demand.
 
-`subscribe()` là một thao tác kết thúc (terminal operation) ở API sử dụng thông thường: nó đăng ký Subscriber và bắt đầu tiêu thụ Publisher. Ví dụ:
+`subscribe()` is a terminal operation in typical usage APIs: it registers a Subscriber and starts consuming the Publisher. Example:
 
 ~~~java
 orderRepository.findById(orderId)
     .subscribe(order -> log.info("Order: {}", order.id()));
 ~~~
 
-Lời gọi này tạo một subscription. Trong Reactor, các overload tiện lợi của `subscribe` thường yêu cầu dữ liệu không giới hạn (`Long.MAX_VALUE`) và trả về một `Disposable` để có thể hủy subscription. Nếu không giữ `Disposable`, mã gọi thường không còn handle trực tiếp để điều khiển vòng đời của phiên đó.
+This call creates a subscription. In Reactor, convenience overloads of `subscribe` typically request unbounded data (`Long.MAX_VALUE`) and return a `Disposable` so the subscription can be cancelled. Without retaining the `Disposable`, the calling code usually has no direct handle left to control that session's lifecycle.
 
-Vì vậy, vị trí gọi `subscribe()` có ý nghĩa kiến trúc. Một subscription ở biên ứng dụng có thể là điểm bắt đầu hợp lý. Một subscription được tạo lặp lại bên trong callback của từng phần tử thường là dấu hiệu một phần workflow đang bị tách khỏi pipeline chính.
+Therefore, where `subscribe()` is called carries architectural significance. A subscription at the application boundary can be a sensible starting point. A subscription created repeatedly inside a per-element callback is usually a sign that part of a workflow is being detached from the main pipeline.
 
-## 2. Nested subscription tạo ra luồng tách rời
+## 2. Nested Subscriptions Create Detached Streams
 
-Xét một pipeline xử lý đơn hàng. Với mỗi đơn, ứng dụng cần gọi dịch vụ tồn kho để đặt chỗ:
+Consider an order processing pipeline. For each order, the application needs to call an inventory service to reserve stock:
 
 ~~~java
 Flux<Order> orders = orderRepository.findPending();
@@ -54,58 +54,58 @@ orders.doOnNext(order ->
 );
 ~~~
 
-Giả sử `inventory.reserve(order)` trả về `Mono<Void>`. Khi `doOnNext` nhận một đơn hàng, callback gọi `subscribe()` trên Publisher con. Lời gọi này tạo một subscription khác và bắt đầu tác vụ đặt chỗ. Pipeline `orders` không nhận Publisher con như một phần kết quả của nó.
+Suppose `inventory.reserve(order)` returns `Mono<Void>`. When `doOnNext` receives an order, the callback calls `subscribe()` on the child Publisher. This call creates another subscription and starts the reservation task. The `orders` pipeline does not receive the child Publisher as part of its outcome.
 
 ~~~mermaid
 flowchart TD
-    A[Publisher orders] --> B[doOnNext callback]
-    B --> C[subscribe vào inventory.reserve]
-    C --> D[Subscription con độc lập]
-    D --> E[Đặt chỗ tồn kho]
-    A --> F[Pipeline ngoài tiếp tục]
-    F --> G[Hoàn tất luồng orders]
+    A[orders Publisher] --> B[doOnNext callback]
+    B --> C[subscribe to inventory.reserve]
+    C --> D[Independent child subscription]
+    D --> E[Reserve inventory]
+    A --> F[Outer pipeline continues]
+    F --> G[orders stream completes]
 ~~~
 
-Hai nhánh trong sơ đồ có vòng đời riêng. Pipeline ngoài chỉ biết callback đã gọi `subscribe()`; nó không biết Publisher con hoàn tất lúc nào, có lỗi hay bị hủy ra sao.
+The two branches in the diagram have separate lifecycles. The outer pipeline only knows that the callback called `subscribe()`; it does not know when the child Publisher finishes, whether it errors, or how it gets cancelled.
 
-Điều này gây ra một số hệ quả:
+This leads to several consequences:
 
-- **Không chờ công việc con:** `doOnNext` trả về ngay sau khi gọi `subscribe()`. Luồng ngoài có thể phát đơn tiếp theo hoặc hoàn tất trước khi thao tác tồn kho xong.
-- **Lỗi bị tách khỏi luồng ngoài:** lỗi của `inventory.reserve` phát trong subscription con. Nó không tự trở thành `onError` của `orders`, vì Publisher con không được ghép vào chuỗi ngoài.
-- **Cancellation không truyền xuống:** khi subscription ngoài bị hủy, subscription con không tự động bị hủy theo. Tác vụ con có thể tiếp tục chạy.
-- **Backpressure không phối hợp:** demand của Subscriber ngoài không giới hạn số subscription con được tạo theo cách mong muốn. Mỗi `subscribe()` tiện lợi có thể yêu cầu không giới hạn dữ liệu từ Publisher con.
-- **Khó bảo đảm thứ tự:** các thao tác con có thể hoàn tất theo thứ tự khác với thứ tự đơn hàng đầu vào.
-- **Khó kiểm thử và quan sát:** kiểm thử Publisher ngoài có thể hoàn tất trước khi tác vụ con hoàn tất, nên kết quả kiểm thử không còn đại diện đầy đủ cho workflow.
+- **Not waiting for child work:** `doOnNext` returns immediately after calling `subscribe()`. The outer stream can emit the next order or complete before the inventory operation finishes.
+- **Errors detached from the outer stream:** an error from `inventory.reserve` is emitted in the child subscription. It does not automatically become an `onError` on `orders`, because the child Publisher is not composed into the outer chain.
+- **Cancellation does not propagate downward:** when the outer subscription is cancelled, the child subscription is not automatically cancelled along with it. The child task may keep running.
+- **Uncoordinated backpressure:** the outer Subscriber's demand does not bound how many child subscriptions are created in the intended way. Each convenience `subscribe()` can request unbounded data from its child Publisher.
+- **Hard to guarantee ordering:** child operations may finish in a different order than the incoming order sequence.
+- **Hard to test and observe:** tests on the outer Publisher may complete before child tasks finish, so test results no longer fully represent the workflow.
 
-Nested subscription không phải lúc nào cũng sai về mặt cú pháp. Nó có thể tạo ra một tác vụ tách rời có chủ đích. Vấn đề là dùng nó vô tình cho công việc vẫn cần thuộc cùng một quy trình nghiệp vụ.
+A nested subscription is not always syntactically wrong. It can intentionally create a detached task. The issue is using it unintentionally for work that still needs to belong to the same business process.
 
-## 3. Vì sao `doOnNext` không phải nơi ghép Publisher con?
+## 3. Why `doOnNext` Is Not the Place to Compose Child Publishers
 
-Các toán tử `doOn...` được thiết kế để quan sát tín hiệu hoặc thực hiện hành động đồng bộ nhỏ như ghi log, tăng metric hay cập nhật một bộ đếm. Callback của `doOnNext` nhận phần tử và trả về `void`; nó không sử dụng giá trị Publisher mà callback có thể tạo ra.
+`doOn...` operators are designed to observe signals or perform small synchronous actions such as logging, incrementing a metric, or updating a counter. The callback of `doOnNext` takes an element and returns `void`; it does not use any Publisher value the callback might create.
 
 ~~~java
 orders
     .doOnNext(order -> {
         metrics.incrementOrders();
-        inventory.reserve(order); // Chỉ tạo Publisher; chưa được subscribe.
+        inventory.reserve(order); // Only creates a Publisher; not yet subscribed.
     });
 ~~~
 
-Nếu `reserve` trả về `Mono<Void>`, lời gọi phương thức có thể chỉ tạo một Publisher mô tả thao tác. Vì không subscribe hoặc ghép Publisher đó, công việc có thể không chạy. Nếu callback viết `inventory.reserve(order).subscribe()`, công việc bắt đầu nhưng tách khỏi pipeline ngoài.
+If `reserve` returns `Mono<Void>`, the method call may merely create a Publisher describing the operation. Because that Publisher is neither subscribed to nor composed, the work may never run. If the callback writes `inventory.reserve(order).subscribe()`, the work starts but is detached from the outer pipeline.
 
-Hai cách trên đều không biểu diễn quan hệ bất đồng bộ mà workflow cần. Hãy phân biệt:
+Neither approach expresses the asynchronous relationship the workflow needs. Distinguish among these:
 
-| Nhu cầu | Toán tử hoặc cách làm phù hợp |
+| Requirement | Appropriate operator or approach |
 |---|---|
-| Ghi log, tăng metric đồng bộ khi nhận phần tử | `doOnNext` |
-| Biến đổi phần tử đồng bộ | `map` |
-| Với mỗi phần tử, gọi Publisher con và chờ kết quả | `flatMap` |
-| Chạy Publisher con tuần tự theo thứ tự nguồn | `concatMap` |
-| Chạy Publisher con đồng thời nhưng giữ thứ tự phát kết quả | `flatMapSequential` |
-| Chờ một Publisher hoàn tất rồi chạy Publisher tiếp theo | `then` |
-| Chờ nhiều Publisher độc lập cùng hoàn tất | `Mono.when` |
+| Log or increment synchronous metrics upon receiving an element | `doOnNext` |
+| Transform an element synchronously | `map` |
+| For each element, invoke a child Publisher and await the result | `flatMap` |
+| Run child Publishers sequentially in source order | `concatMap` |
+| Run child Publishers concurrently while preserving emission order | `flatMapSequential` |
+| Wait for one Publisher to complete, then run the next Publisher | `then` |
+| Wait for multiple independent Publishers to all complete | `Mono.when` |
 
-Ví dụ, `map` phù hợp khi hàm trả về một giá trị thường:
+For example, `map` is appropriate when the function returns a regular value:
 
 ~~~java
 Mono<OrderView> view =
@@ -113,7 +113,7 @@ Mono<OrderView> view =
         .map(orderMapper::toView);
 ~~~
 
-Nếu hàm trả về một Publisher, `map` tạo kiểu lồng nhau:
+If the function returns a Publisher, `map` produces a nested type:
 
 ~~~java
 Mono<Mono<Reservation>> nested =
@@ -121,7 +121,7 @@ Mono<Mono<Reservation>> nested =
         .map(inventory::reserve);
 ~~~
 
-Kết quả là `Mono<Mono<Reservation>>`. Pipeline ngoài phát ra một Publisher con như một giá trị; nó không tự động subscribe Publisher con đó. Muốn hợp nhất luồng, dùng `flatMap`:
+The result is `Mono<Mono<Reservation>>`. The outer pipeline emits a child Publisher as a value; it does not automatically subscribe to that child Publisher. To merge the streams, use `flatMap`:
 
 ~~~java
 Mono<Reservation> reservation =
@@ -129,11 +129,11 @@ Mono<Reservation> reservation =
         .flatMap(inventory::reserve);
 ~~~
 
-`flatMap` nhận Publisher do hàm ánh xạ trả về, subscribe vào Publisher con và chuyển các tín hiệu của nó vào luồng kết quả. Đây là cách ghép bất đồng bộ thông thường trong Reactor.
+`flatMap` receives the Publisher returned by the mapping function, subscribes to the child Publisher, and forwards its signals into the resulting stream. This is the standard way to compose asynchronous operations in Reactor.
 
-## 4. Dùng flatMap để ghép tác vụ bất đồng bộ
+## 4. Using flatMap to Compose Asynchronous Tasks
 
-Với ví dụ đơn hàng, có thể viết:
+For the order example, you can write:
 
 ~~~java
 Flux<Order> reservedOrders =
@@ -145,13 +145,13 @@ Flux<Order> reservedOrders =
         );
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `flatMap` nhận mỗi `Order` và gọi `inventory.reserve(order)`.
-- `thenReturn(order)` chờ `Mono<Void>` đặt chỗ hoàn tất rồi phát lại đơn hàng.
-- Tham số `16` giới hạn số Publisher con được subscribe đồng thời.
-- Lỗi của một Publisher con đi vào kênh lỗi của `reservedOrders`, trừ khi được xử lý ở vị trí phù hợp.
-- Cancellation của subscription kết quả được truyền qua toán tử để hủy các subscription con mà toán tử quản lý.
+- `flatMap` receives each `Order` and calls `inventory.reserve(order)`.
+- `thenReturn(order)` waits for the reservation `Mono<Void>` to complete and then re-emits the order.
+- The argument `16` limits the number of child Publishers subscribed to concurrently.
+- An error from a child Publisher enters the error channel of `reservedOrders`, unless handled at an appropriate point.
+- Cancellation of the resulting subscription propagates through the operator to cancel the child subscriptions it manages.
 
 ~~~mermaid
 flowchart TD
@@ -159,15 +159,15 @@ flowchart TD
     B --> C1[reserve order 1]
     B --> C2[reserve order 2]
     B --> C3[reserve order 3]
-    C1 --> D[Hợp nhất tín hiệu]
+    C1 --> D[Merge signals]
     C2 --> D
     C3 --> D
     D --> E[reservedOrders]
 ~~~
 
-Giới hạn concurrency phải dựa trên năng lực dịch vụ tồn kho, connection pool và mục tiêu độ trễ. Con số 16 chỉ là ví dụ. Nếu bỏ qua giới hạn trong một pipeline có lượng phần tử lớn, hệ thống có thể mở quá nhiều thao tác I/O đồng thời và gây áp lực lên dịch vụ phụ thuộc.
+The concurrency limit should be based on the inventory service's capacity, connection pools, and latency targets. The number 16 is only an example. Omitting the limit in a pipeline with many elements can open too many concurrent I/O operations and put pressure on dependent services.
 
-Nếu mỗi thao tác cần giữ thứ tự và không được chạy song song, dùng `concatMap`:
+If each operation must preserve order and must not run in parallel, use `concatMap`:
 
 ~~~java
 Flux<Order> reservedInOrder =
@@ -178,9 +178,9 @@ Flux<Order> reservedInOrder =
         );
 ~~~
 
-`concatMap` chỉ xử lý Publisher con tiếp theo sau khi Publisher con hiện tại kết thúc. Cách này giữ thứ tự và giới hạn số tác vụ con đang hoạt động, nhưng thông lượng có thể thấp hơn khi mỗi thao tác chờ I/O lâu.
+`concatMap` processes the next child Publisher only after the current child Publisher finishes. This preserves order and bounds the number of active child tasks, though throughput may be lower when each operation waits a long time on I/O.
 
-Nếu muốn xử lý đồng thời nhưng phát kết quả theo thứ tự nguồn, có thể dùng `flatMapSequential`:
+If you want concurrent processing while emitting results in source order, you can use `flatMapSequential`:
 
 ~~~java
 Flux<Order> reservedInSourceOrder =
@@ -192,11 +192,11 @@ Flux<Order> reservedInSourceOrder =
         );
 ~~~
 
-Các thao tác vẫn có thể hoàn tất không theo thứ tự, nhưng kết quả được xếp lại theo thứ tự phần tử nguồn. Điều này có thể cần thêm bộ đệm nếu phần tử đầu tiên chậm trong khi các phần tử sau đã hoàn tất.
+Operations can still finish out of order, but results are reordered according to source element order. This may require additional buffering if an early element is slow while later elements have already completed.
 
-## 5. Ghép nhiều bước trong cùng workflow
+## 5. Composing Multiple Steps Within the Same Workflow
 
-Một tác vụ nghiệp vụ thường gồm nhiều Publisher. Ví dụ, sau khi lấy đơn hàng, ứng dụng đặt chỗ tồn kho rồi mới yêu cầu thanh toán:
+A business task often involves multiple Publishers. For example, after fetching an order, the application reserves inventory before requesting payment:
 
 ~~~java
 Mono<OrderReceipt> processOrder(String orderId) {
@@ -212,17 +212,17 @@ Mono<OrderReceipt> processOrder(String orderId) {
 }
 ~~~
 
-Chuỗi này mô tả thứ tự phụ thuộc:
+This chain expresses the dependency order:
 
-1. Lấy đơn hàng.
-2. Nếu không có đơn, phát lỗi nghiệp vụ.
-3. Đặt chỗ tồn kho.
-4. Chờ đặt chỗ hoàn tất rồi mới gọi thanh toán.
-5. Chuyển kết quả thành biên nhận.
+1. Fetch the order.
+2. If the order does not exist, emit a business error.
+3. Reserve inventory.
+4. Wait for reservation to complete before calling payment.
+5. Transform the result into a receipt.
 
-Không có subscription con bị bỏ rơi. Mỗi Publisher con được ghép bằng toán tử, nên kết quả chỉ hoàn tất khi các bước tương ứng hoàn tất.
+No child subscription is orphaned. Each child Publisher is composed via operators, so the result completes only when the corresponding steps complete.
 
-Nếu hai thao tác độc lập và có thể chạy song song, có thể dùng `Mono.when`:
+If two operations are independent and can run in parallel, `Mono.when` can be used:
 
 ~~~java
 Mono<Order> prepare(Order order) {
@@ -234,9 +234,9 @@ Mono<Order> prepare(Order order) {
 }
 ~~~
 
-`Mono.when` hoàn tất khi các Publisher đầu vào hoàn tất. Nếu một Publisher phát lỗi, luồng kết quả báo lỗi và các Publisher còn lại do toán tử quản lý có thể bị hủy. Nếu nghiệp vụ yêu cầu thu thập lỗi từ tất cả tác vụ, hãy cân nhắc toán tử delay-error tương ứng và xác định rõ cách tổng hợp lỗi.
+`Mono.when` completes when all input Publishers complete. If one Publisher emits an error, the resulting stream signals an error and the remaining Publishers managed by the operator may be cancelled. If business rules require collecting errors from all tasks, consider the corresponding delay-error operator and clearly define how errors are aggregated.
 
-Dùng `then` khi giá trị của bước trước không cần giữ lại và ta chỉ cần chờ nó hoàn tất trước bước kế tiếp:
+Use `then` when the previous step's value does not need to be kept and you only need to wait for it to finish before the next step:
 
 ~~~java
 Mono<Void> workflow =
@@ -245,11 +245,11 @@ Mono<Void> workflow =
         .then();
 ~~~
 
-Các toán tử này làm rõ quan hệ phụ thuộc và vòng đời giữa các tác vụ. Đó chính là thông tin bị mất khi ta gọi `subscribe()` độc lập trong callback.
+These operators clarify dependencies and lifecycles among tasks. That is precisely the information lost when calling `subscribe()` independently inside a callback.
 
-## 6. Xử lý lỗi ở đúng luồng
+## 6. Handling Errors in the Right Stream
 
-Với nested subscription, lỗi của Publisher con không tự truyền tới subscriber của Publisher ngoài. Ví dụ:
+With nested subscriptions, errors from a child Publisher do not automatically propagate to subscribers of the outer Publisher. Example:
 
 ~~~java
 orders.doOnNext(order ->
@@ -257,9 +257,9 @@ orders.doOnNext(order ->
 );
 ~~~
 
-Nếu `reserve` thất bại, callback lỗi của subscription con hoặc cơ chế xử lý lỗi mặc định của Reactor nhận lỗi đó. Các toán tử `onErrorResume` đặt ở `orders` không nhìn thấy lỗi này vì subscription ngoài không nhận tín hiệu lỗi từ Publisher con.
+If `reserve` fails, the error callback of the child subscription or Reactor's default error handler receives that error. `onErrorResume` operators placed on `orders` do not see this error because the outer subscription receives no error signal from the child Publisher.
 
-Khi ghép bằng `flatMap`, lỗi đi vào chuỗi kết quả:
+When composed with `flatMap`, errors enter the resulting chain:
 
 ~~~java
 Flux<Order> result =
@@ -273,7 +273,7 @@ Flux<Order> result =
     });
 ~~~
 
-Ở đây, `onErrorResume` có thể thay thế luồng lỗi bằng một Publisher khác. Tuy nhiên, đặt xử lý lỗi sau `flatMap` thường có nghĩa lỗi của một phần tử có thể kết thúc cả luồng tổng hợp. Nếu muốn xử lý lỗi riêng cho từng đơn hàng và tiếp tục phần còn lại, đặt recovery bên trong hàm ánh xạ:
+Here, `onErrorResume` can replace the failed stream with another Publisher. However, placing error handling after `flatMap` usually means a single element's error can terminate the entire combined stream. If you want to handle errors per order and continue with the rest, place recovery inside the mapping function:
 
 ~~~java
 Flux<OrderResult> results =
@@ -287,11 +287,11 @@ Flux<OrderResult> results =
     );
 ~~~
 
-Khi đó lỗi của một đơn được chuyển thành kết quả lỗi tương ứng; các đơn khác vẫn có thể tiếp tục. Chọn vị trí recovery theo quy tắc nghiệp vụ: lỗi nào làm hỏng toàn bộ workflow, lỗi nào chỉ ảnh hưởng một phần tử.
+Then an error on one order is turned into a corresponding failure result; other orders can still proceed. Choose the recovery placement based on business rules: which errors abort the whole workflow, and which affect only a single element.
 
-## 7. Backpressure và cancellation khi ghép Publisher
+## 7. Backpressure and Cancellation When Composing Publishers
 
-Backpressure chỉ có ích khi quan hệ giữa các bước được giữ trong cùng chuỗi tín hiệu. Nếu callback ngoài tự gọi `subscribe()` cho mỗi phần tử, subscription ngoài và các subscription con có demand riêng. Subscriber ngoài không còn điều khiển trực tiếp số tác vụ con đang hoạt động.
+Backpressure is only effective when the relationship between steps is preserved within the same signal chain. If an outer callback calls `subscribe()` itself for each element, the outer subscription and child subscriptions have separate demands. The outer Subscriber no longer directly controls how many child tasks are active.
 
 ~~~java
 orders.doOnNext(order ->
@@ -299,9 +299,9 @@ orders.doOnNext(order ->
 );
 ~~~
 
-Với `Flux` có thể phát nhiều đơn, mỗi phần tử có thể tạo một subscription mới. Các lời gọi con có thể tích tụ, tiêu thụ connection, thread hoặc bộ nhớ. Việc subscription ngoài nhận demand không tự giới hạn số lời gọi con đang chạy.
+With a `Flux` that can emit many orders, each element can create a new subscription. Child calls can pile up, consuming connections, threads, or memory. The outer subscription receiving demand does not automatically bound the number of running child calls.
 
-Khi dùng `flatMap` với concurrency hữu hạn, toán tử điều phối số Publisher con được subscribe đồng thời và phối hợp với demand của upstream. Đây là cách phổ biến để kiểm soát lượng I/O bất đồng bộ đang diễn ra:
+When using `flatMap` with bounded concurrency, the operator regulates how many child Publishers are subscribed concurrently and coordinates with upstream demand. This is a common way to control the volume of concurrent asynchronous I/O:
 
 ~~~java
 orders.flatMap(
@@ -310,13 +310,13 @@ orders.flatMap(
 );
 ~~~
 
-Nếu Subscriber cuối hủy subscription kết quả, cancellation truyền qua chuỗi toán tử để Publisher con do `flatMap` quản lý nhận yêu cầu hủy. Một thao tác đã được gửi đến dịch vụ từ xa có thể vẫn hoàn tất ở phía dịch vụ; cancellation không phải rollback. Vì vậy, các tác vụ ghi dữ liệu vẫn cần idempotency, timeout và quy tắc xử lý trạng thái chưa rõ kết quả.
+If the final Subscriber cancels the resulting subscription, cancellation propagates through the operator chain so child Publishers managed by `flatMap` receive cancellation requests. An operation already sent to a remote service may still finish on the service side; cancellation is not rollback. Therefore, write operations still need idempotency, timeouts, and rules for handling unknown outcome states.
 
-## 8. Đặt subscribe ở ranh giới phù hợp
+## 8. Placing subscribe at the Appropriate Boundary
 
-Trong ứng dụng reactive, một tầng thường xây dựng và trả về Publisher để tầng gọi quyết định cách kết hợp. Điểm subscribe nằm ở nơi ứng dụng thực sự bắt đầu tiêu thụ luồng, chẳng hạn một tác nhân chạy độc lập hoặc runtime/framework chịu trách nhiệm điều phối.
+In reactive applications, one layer typically builds and returns a Publisher so the calling layer decides how to compose it. The subscribe point sits where the application actually begins consuming the stream, such as an independently running actor or the runtime/framework responsible for orchestration.
 
-Một service nên trả về Publisher:
+A service should return a Publisher:
 
 ~~~java
 @Service
@@ -334,7 +334,7 @@ class OrderService {
 }
 ~~~
 
-Trong ứng dụng Spring WebFlux, controller có thể trả về Publisher cho framework:
+In a Spring WebFlux application, a controller can return the Publisher to the framework:
 
 ~~~java
 @RestController
@@ -348,9 +348,9 @@ class OrderController {
 }
 ~~~
 
-Framework sẽ subscribe và quản lý vòng đời phản hồi HTTP. Service không cần tự subscribe rồi trả về một giá trị rỗng hoặc một handle không liên quan.
+The framework subscribes and manages the HTTP response lifecycle. The service does not need to subscribe itself and return an empty value or an unrelated handle.
 
-Với một tiến trình nền được khởi động từ entry point, subscribe có thể xuất hiện ở biên đó:
+For a background process started from an entry point, `subscribe` may appear at that boundary:
 
 ~~~java
 Disposable job = orderService.processPendingOrders()
@@ -360,24 +360,24 @@ Disposable job = orderService.processPendingOrders()
     );
 ~~~
 
-Ở đây subscription là một tác vụ độc lập có chủ đích. Mã quản lý tiến trình cần giữ handle nếu cần hủy, theo dõi lỗi và gắn vòng đời job với vòng đời ứng dụng. Không nên sao chép cách này vào từng callback của pipeline chỉ để kích hoạt Publisher con.
+Here the subscription is an intentionally independent task. Process management code should hold the handle if cancellation is needed, monitor errors, and tie the job lifecycle to the application lifecycle. Do not copy this pattern into per-element pipeline callbacks just to trigger child Publishers.
 
-## 9. Khi nào tác vụ tách rời là chủ đích?
+## 9. When Is a Detached Task Intentional?
 
-Một số nghiệp vụ thực sự yêu cầu khởi chạy công việc nền mà không chờ kết quả trong phản hồi hiện tại. Ví dụ, sau khi ghi nhận một thao tác người dùng, hệ thống có thể đưa yêu cầu gửi email vào một worker riêng.
+Some business cases genuinely require launching background work without waiting for its result in the current response. For example, after recording a user action, the system might enqueue an email request to a separate worker.
 
-Ngay cả trong trường hợp đó, gọi `subscribe()` trực tiếp trong `doOnNext` thường không đủ để tạo một cơ chế nền đáng tin cậy. Cần trả lời các câu hỏi:
+Even in that case, calling `subscribe()` directly inside `doOnNext` is usually insufficient to build a reliable background mechanism. Questions to answer include:
 
-- Ai sở hữu vòng đời của tác vụ sau khi request ban đầu kết thúc?
-- Có giới hạn số tác vụ đang chờ và đang chạy hay không?
-- Nếu ứng dụng dừng, tác vụ đang chạy hoặc đang chờ được xử lý thế nào?
-- Lỗi được ghi nhận, retry và cảnh báo ở đâu?
-- Tác vụ có thể chạy lặp lại không, và cơ chế idempotency nào bảo vệ nó?
-- Ai có quyền hủy tác vụ và cancellation có ý nghĩa gì với hệ thống từ xa?
+- Who owns the task's lifecycle after the initial request ends?
+- Is there a limit on queued and running tasks?
+- If the application stops, how are running or pending tasks handled?
+- Where are errors recorded, retried, and alerted?
+- Can the task run repeatedly, and what idempotency mechanism protects it?
+- Who has authority to cancel the task, and what does cancellation mean for remote systems?
 
-Với công việc quan trọng, thường nên gửi một command/event vào hàng đợi bền vững và để worker quản lý việc tiêu thụ, retry và xác nhận. Nếu tác vụ tách rời chỉ là công việc nội bộ nhẹ và vòng đời được quản lý trong cùng tiến trình, cần ít nhất giữ `Disposable`, truyền callback lỗi rõ ràng, giới hạn concurrency và có chính sách shutdown.
+For critical work, it is usually better to send a command/event to a durable queue and let a worker manage consumption, retries, and acknowledgments. If a detached task is purely lightweight internal work whose lifecycle is managed within the same process, at minimum keep the `Disposable`, pass an explicit error callback, bound concurrency, and define a shutdown policy.
 
-Ví dụ minh họa quản lý một subscription độc lập ở tầng điều phối:
+Example illustrating management of an independent subscription in an orchestration layer:
 
 ~~~java
 Disposable backgroundTask = notificationService.sendDigest(userId)
@@ -386,15 +386,15 @@ Disposable backgroundTask = notificationService.sendDigest(userId)
         error -> log.error("Digest failed for {}", userId)
     );
 
-// Khi vòng đời thành phần kết thúc, tầng sở hữu quyết định dispose.
+// When the component lifecycle ends, the owning layer decides to dispose.
 backgroundTask.dispose();
 ~~~
 
-Ví dụ này chỉ minh họa việc lưu handle và hủy một subscription. Nó không thay thế hàng đợi bền vững, retry hay bảo đảm giao nhận. Nếu cần bảo đảm tác vụ được xử lý sau khi tiến trình khởi động lại, hãy dùng cơ chế lưu trữ và worker phù hợp.
+This example only illustrates storing a handle and cancelling a subscription. It does not replace durable queues, retries, or delivery guarantees. If a task must be guaranteed to be processed after a process restart, use appropriate persistence and worker mechanisms.
 
-## 10. Kiểm thử để phát hiện luồng tách rời
+## 10. Testing to Detect Detached Streams
 
-Một kiểm thử tốt nên chứng minh rằng Publisher kết quả chỉ hoàn tất sau khi Publisher con hoàn tất. Có thể dùng `StepVerifier` và một Publisher con có độ trễ giả lập:
+A good test should prove that the resulting Publisher completes only after child Publishers complete. You can use `StepVerifier` and a child Publisher with simulated delay:
 
 ~~~java
 AtomicBoolean completed = new AtomicBoolean();
@@ -414,7 +414,7 @@ StepVerifier.create(composed)
 assertThat(completed).isTrue();
 ~~~
 
-Với nested subscription, kiểm thử Publisher ngoài có thể kết thúc ngay cả khi Publisher con chưa xong:
+With a nested subscription, a test on the outer Publisher can finish even when the child Publisher is not done yet:
 
 ~~~java
 AtomicBoolean innerCompleted = new AtomicBoolean();
@@ -431,35 +431,35 @@ Mono<Void> outer =
 StepVerifier.create(outer)
     .verifyComplete();
 
-// Không thể giả định innerCompleted đã true ở đây.
+// Cannot assume innerCompleted is true here.
 ~~~
 
-Kiểm thử thứ hai minh họa sự tách rời: `outer` không chờ subscription con. Không nên viết assertion phụ thuộc vào việc tác vụ con đã hoàn tất sau khi outer hoàn tất, trừ khi kiểm thử chủ động đồng bộ hoặc chờ tác vụ con riêng.
+The second test demonstrates the detachment: `outer` does not wait for the child subscription. Do not write assertions assuming the child task has completed after outer completes, unless the test explicitly synchronizes or awaits the child task separately.
 
-Các khía cạnh nên kiểm thử cho workflow thực tế:
+Aspects that should be tested for real workflows:
 
-- Luồng kết quả chỉ hoàn tất sau các tác vụ Publisher con bắt buộc.
-- Lỗi của Publisher con truyền đến nơi xử lý lỗi dự kiến.
-- Recovery theo từng phần tử không làm dừng các phần tử độc lập còn lại.
-- Concurrency không vượt giới hạn được thiết kế.
-- Cancellation của subscriber cuối được truyền tới các Publisher con.
-- Nhiều subscription không vô tình tạo tác dụng phụ trùng.
-- Một tác vụ nền tách rời có callback lỗi và chính sách vòng đời rõ ràng.
+- The resulting stream completes only after mandatory child Publisher tasks finish.
+- Child Publisher errors propagate to the expected error handler.
+- Per-element recovery does not stop other independent elements.
+- Concurrency does not exceed the designed limit.
+- Cancellation from the final subscriber propagates to child Publishers.
+- Multiple subscriptions do not accidentally produce duplicate side effects.
+- A detached background task has an error callback and a clear lifecycle policy.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-- **Gọi `subscribe()` trong `doOnNext` là cách ghép hai Publisher:** lời gọi này tạo một subscription độc lập; dùng `flatMap` hoặc toán tử kết hợp phù hợp.
-- **`doOnNext` chờ Publisher trả về từ callback:** callback chỉ nhận phần tử và thực hiện hành động quan sát; Publisher con bị bỏ qua nếu không được ghép.
-- **Lỗi của Publisher con sẽ đi tới `onErrorResume` bên ngoài:** lỗi chỉ truyền qua quan hệ Publisher đã được ghép; subscription tách rời có kênh lỗi riêng.
-- **Hủy luồng ngoài sẽ dừng tất cả công việc đã khởi chạy:** cancellation không tự truyền đến subscription con được tạo độc lập.
-- **`map` tự flatten Publisher:** `map` tạo Publisher lồng nhau; `flatMap` mới kết hợp Publisher con.
-- **Tạo nhiều subscription con không ảnh hưởng tải:** mỗi subscription có thể tạo I/O, tài nguyên và công việc đồng thời riêng.
-- **Có thể bỏ qua lỗi trong tác vụ nền:** lỗi không được xử lý có thể trở thành lỗi không được tiêu thụ hoặc chỉ xuất hiện ở log; tác vụ nền cần cơ chế quan sát rõ ràng.
-- **Subscribe ở tầng service giúp workflow chạy chắc chắn hơn:** service nên trả về Publisher để caller hoặc framework quản lý subscription ở ranh giới phù hợp.
+- **Calling `subscribe()` in `doOnNext` is a way to compose two Publishers:** this call creates an independent subscription; use `flatMap` or an appropriate composition operator.
+- **`doOnNext` waits for a Publisher returned from its callback:** the callback only receives the element and performs an observation action; a child Publisher is ignored if not composed.
+- **A child Publisher's error goes to an outer `onErrorResume`:** errors only propagate across composed Publisher relationships; a detached subscription has its own error channel.
+- **Cancelling the outer stream stops all launched work:** cancellation does not automatically propagate to independently created child subscriptions.
+- **`map` automatically flattens a Publisher:** `map` creates nested Publishers; `flatMap` composes child Publishers.
+- **Creating many child subscriptions has no load impact:** each subscription can create separate I/O, resources, and concurrent work.
+- **Errors in background tasks can be ignored:** unhandled errors may become undelivered errors or only appear in logs; background tasks need explicit observability.
+- **Subscribing in the service layer makes the workflow run more reliably:** services should return Publishers so callers or frameworks manage subscriptions at the proper boundary.
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercise
 
-Một service xử lý các yêu cầu hoàn tiền:
+A service processes refund requests:
 
 ~~~java
 Flux<RefundRequest> requests = refundRepository.findPending();
@@ -470,18 +470,18 @@ Flux<RefundRequest> result =
     );
 ~~~
 
-Hãy phân tích và thiết kế lại:
+Analyze and redesign it:
 
-1. Mỗi yêu cầu hoàn tiền tạo ra bao nhiêu subscription? Publisher ngoài có chờ kết quả hoàn tiền không?
-2. Nếu cổng thanh toán trả về lỗi, tầng nào nhận lỗi đó? Một `onErrorResume` đặt sau `doOnNext` có xử lý được không?
-3. Nếu người gọi hủy `result`, các thao tác hoàn tiền đã khởi chạy có bị hủy theo không?
-4. Hãy viết lại bằng `flatMap` với concurrency hữu hạn để giới hạn số yêu cầu hoàn tiền đồng thời.
-5. Nếu cần xử lý tuần tự để bảo đảm thứ tự nghiệp vụ, nên chọn toán tử nào?
-6. Nếu một yêu cầu hoàn tiền thất bại nhưng các yêu cầu khác vẫn cần xử lý, nên đặt recovery ở đâu?
-7. Nếu hoàn tiền là tác vụ nền phải được bảo đảm sau khi ứng dụng khởi động lại, nên dùng cơ chế nào để lưu và quản lý công việc?
+1. How many subscriptions does each refund request create? Does the outer Publisher wait for the refund result?
+2. If the payment gateway returns an error, which layer receives that error? Can an `onErrorResume` placed after `doOnNext` handle it?
+3. If the caller cancels `result`, are already-launched refund operations cancelled as well?
+4. Rewrite it using `flatMap` with bounded concurrency to limit concurrent refund requests.
+5. If sequential processing is needed to preserve business order, which operator should be chosen?
+6. If one refund request fails while other requests still need processing, where should recovery be placed?
+7. If refunding is a background task that must be guaranteed across application restarts, what mechanism should be used to store and manage the work?
 
-**Gợi ý:** thay `doOnNext` bằng `flatMap(request -> paymentGateway.refund(request).thenReturn(request), concurrency)`. Dùng `concatMap` nếu cần xử lý lần lượt. Đặt `onErrorResume` bên trong hàm ánh xạ nếu chỉ muốn chuyển lỗi của từng yêu cầu thành kết quả riêng. Với công việc phải sống qua lần khởi động lại, hãy cân nhắc hàng đợi bền vững và worker có cơ chế retry/idempotency.
+**Hint:** replace `doOnNext` with `flatMap(request -> paymentGateway.refund(request).thenReturn(request), concurrency)`. Use `concatMap` if sequential one-by-one processing is required. Place `onErrorResume` inside the mapping function if you only want to turn each request's error into an individual outcome. For work that must survive restarts, consider a durable queue and a worker with retry/idempotency mechanisms.
 
-## Kết luận
+## Conclusion
 
-Mỗi lời gọi `subscribe()` tạo một phiên tiêu thụ Publisher. Khi gọi nó bên trong toán tử, ta có thể vô tình tạo một luồng con không còn nằm trong vòng đời, kênh lỗi, demand và cancellation của pipeline ngoài. Hãy dùng `doOn...` cho tác dụng phụ quan sát đồng bộ, `map` cho biến đổi đồng bộ và `flatMap` hoặc các toán tử kết hợp khác cho tác vụ bất đồng bộ. Đặt subscription ở ranh giới sở hữu việc tiêu thụ luồng; nếu cần công việc nền tách rời, quản lý rõ handle, lỗi, concurrency và vòng đời của nó. Cách tổ chức này giúp pipeline `Mono`/`Flux` có hành vi nhất quán, kiểm thử được và dễ vận hành hơn.
+Every call to `subscribe()` creates a Publisher consumption session. Calling it inside an operator can inadvertently create a child stream that is no longer part of the outer pipeline's lifecycle, error channel, demand, or cancellation. Use `doOn...` for synchronous observation side effects, `map` for synchronous transformations, and `flatMap` or other composition operators for asynchronous tasks. Place subscriptions at the boundary that owns stream consumption; if detached background work is needed, explicitly manage its handle, errors, concurrency, and lifecycle. Organizing code this way keeps `Mono`/`Flux` pipelines consistent, testable, and easier to operate.

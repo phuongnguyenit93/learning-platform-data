@@ -1,77 +1,77 @@
 # Constraint bypass testing
 
-## 1. Mục tiêu: tìm đường làm sai invariant dù hệ thống có constraint
+## 1. Goal: find paths that break invariants despite existing constraints
 
-Trong chương **Database Constraints** của module bảo vệ logic nghiệp vụ, khai báo một constraint chưa đủ để kết luận quy tắc nghiệp vụ đã được bảo vệ. Cần kiểm tra xem mọi đường tạo tác động có thực sự đi qua đúng ràng buộc, đúng phạm vi dữ liệu và đúng ranh giới transaction hay không.
+In the **Database Constraints** chapter of the business logic security module, declaring a constraint is not enough to conclude a business rule is protected. You must verify whether every effect-producing path actually passes through the right constraint, the right data scope, and the right transaction boundary.
 
-**Constraint bypass testing** là kiểm thử nhằm tìm những cách dữ liệu hoặc thao tác đi qua các lớp kiểm soát nhưng vẫn tạo ra trạng thái trái với invariant cần bảo vệ.
+**Constraint bypass testing** is testing aimed at finding ways data or operations pass through control layers while still producing a state that violates the invariant to be protected.
 
-Ví dụ:
+Examples:
 
-- UNIQUE tồn tại nhưng cho phép nhiều NULL trong business key.
-- Foreign key kiểm tra ID tồn tại nhưng không ràng buộc cùng tenant.
-- CHECK kiểm tra số tiền dương nhưng cột vẫn nhận NULL.
-- API từ chối sửa trạng thái trực tiếp nhưng job import lại ghi theo dữ liệu client.
-- Database từ chối bản ghi trùng sau khi application đã gọi dịch vụ cấp quyền lợi bên ngoài.
-- Transaction rollback dữ liệu nội bộ nhưng một thông điệp hoặc lần thu tiền đã được gửi trước đó.
+- UNIQUE exists yet allows multiple NULLs in the business key.
+- Foreign key checks that an ID exists yet fails to constrain the same tenant.
+- CHECK enforces positive amounts yet the column still accepts NULL.
+- API rejects direct state edits yet an import job writes directly from client data.
+- Database rejects a duplicate record after the application has already called an external benefit-issuing service.
+- Transaction rolls back internal data yet a message or payment capture was already sent earlier.
 
-Từ “bypass” không nhất thiết có nghĩa database bỏ qua một constraint hợp lệ. Nhiều lỗi xuất phát từ việc constraint chỉ diễn đạt một phần quy tắc, được đặt sai bảng, hoặc được áp dụng sau thời điểm tác động đã xảy ra.
+The word "bypass" does not necessarily mean the database ignored a valid constraint. Many bugs stem from a constraint expressing only part of a rule, sitting on the wrong table, or running after the side effect already happened.
 
-Bài học hướng dẫn thiết kế các tình huống kiểm thử trong môi trường được phép, với dữ liệu và dịch vụ giả lập có kiểm soát. Các ví dụ SQL là fixture minh họa, không phải yêu cầu sửa schema hay thử payload trên hệ thống đang hoạt động.
+This lesson guides designing test scenarios in authorized environments using controlled mock data and services. SQL examples are illustrative fixtures, not instructions to alter schemas or test payloads against live production systems.
 
-## 2. Phân biệt bốn loại kết quả kiểm thử
+## 2. Distinguish four test outcome types
 
-Trước mỗi test, phải biết lớp nào có trách nhiệm chặn hành vi:
+Before each test, know which layer is responsible for blocking the behavior:
 
-| Loại kết quả | Ví dụ | Cách đánh giá |
-| --- | --- | --- |
-| Constraint phải chặn | Chèn số tiền âm vào cột có CHECK phù hợp | Nếu commit được thì hàng rào dữ liệu không đáp ứng thiết kế |
-| Constraint không diễn đạt đủ invariant | Tắt hai admin ở hai hàng khác nhau | Cần kiểm tra khóa, isolation hoặc mô hình dữ liệu bổ sung |
-| Constraint thỏa nhưng quyền sai | Ghi vào order hợp lệ của khách hàng khác | Authorization phải chặn; FK không chứng minh quyền của actor |
-| Dữ liệu bị chặn nhưng tác động đã xảy ra | INSERT trùng bị từ chối sau khi đã gửi lệnh thu tiền | Test vẫn thất bại về nghiệp vụ |
+| Outcome type | Example | Evaluation |
+|---|---|---|
+| Constraint must block | Inserting a negative amount into a column with a matching CHECK | If it commits, the data barrier fails the design |
+| Constraint does not express full invariant | Disabling two admins in two different rows | Requires locks, isolation, or additional data modeling |
+| Constraint passes but authorization is wrong | Writing to another customer's valid order | Authorization must block; FK does not prove actor permission |
+| Data blocked yet side effect occurred | Duplicate INSERT rejected after payment capture was sent | Test still fails on business grounds |
 
-Không coi mọi INSERT thành công là bypass. Nếu dữ liệu hợp lệ và hành động đúng quyền, nó phải thành công. Một bộ test chỉ có ca từ chối có thể che lỗi “chặn tất cả”.
+Do not treat every successful INSERT as a bypass. If data is valid and the action is authorized, it must succeed. A test suite containing only negative cases can hide a "block everything" bug.
 
-Cũng không coi một exception là bằng chứng thành công của test. Cần xác định lỗi từ đâu, transaction có commit phần nào không và tác động cuối có đúng invariant không.
+Nor should an exception be treated as proof that the test passed. Determine where the error came from, whether the transaction committed partially, and whether the final side effect upholds the invariant.
 
-## 3. Lập bản đồ invariant, constraint và đường ghi
+## 3. Map invariants, constraints, and write paths
 
-Một bảng thiết kế test nên có ít nhất:
+A test design table should include at least:
 
-| Thành phần | Câu hỏi |
-| --- | --- |
-| Invariant | Điều gì phải đúng sau những thao tác đã commit? |
-| Constraint | Tên, loại, cột, predicate và trạng thái validation là gì? |
-| Phạm vi | Tenant, tài khoản, tài nguyên và vòng đời nào được bảo vệ? |
-| Đường ghi | API, job, import, SQL nội bộ, consumer hay công cụ quản trị? |
-| Actor kỹ thuật | Connection dùng quyền ứng dụng, quyền job hay quyền migration? |
-| Thời điểm chặn | Trước tác động, khi statement chạy hay tại commit? |
-| Oracle | Dựa vào đâu để xác nhận invariant và số tác động thực tế? |
+| Component | Question |
+|---|---|
+| Invariant | What must hold true after committed operations? |
+| Constraint | What are its name, type, columns, predicate, and validation state? |
+| Scope | Which tenant, account, resource, and lifecycle are protected? |
+| Write path | API, job, import, internal SQL, consumer, or admin tool? |
+| Technical actor | Does the connection use app privileges, job privileges, or migration privileges? |
+| Enforcement timing | Before side effect, at statement execution, or at commit? |
+| Oracle | How do you verify the invariant and actual effect count? |
 
-Ví dụ ánh xạ:
+Mapping example:
 
 ```text
 Invariant:
-  Trong một tenant và account, một client_reference chỉ nhận một request.
+  Within a tenant and account, one client_reference receives at most one request.
 
-Hàng rào:
+Barrier:
   UNIQUE (tenant_id, account_id, client_reference)
-  Các thành phần business key đều NOT NULL.
+  All business key components are NOT NULL.
 
-Đường ghi:
-  API tạo request, consumer, batch import.
+Write paths:
+  Request-creation API, consumer, batch import.
 
 Oracle:
-  Tối đa một request đã commit cho business key.
-  Tối đa một command nghiệp vụ được cấp cho cùng ý định.
-  Không có tác động trước khi giành quyền ghi thành công.
+  At most one committed request per business key.
+  At most one business command issued for the same intent.
+  No side effect before successfully claiming write rights.
 ```
 
-Nếu không tìm được một constraint diễn đạt invariant, ghi nhận đó là khoảng trống cần lớp khác bảo vệ. Không đặt tên test là “unique bảo vệ tổng tiền” khi UNIQUE chỉ kiểm tra một mã tham chiếu.
+If no constraint expresses the invariant, record that as a gap requiring another layer to protect. Do not name a test "unique protects total amount" when UNIQUE only checks a reference code.
 
-## 4. Fixture minh họa có nhiều lớp ràng buộc
+## 4. Multi-layer constraint fixture example
 
-Các ví dụ dùng PostgreSQL để chỉ rõ hành vi NULL, mã lỗi và transaction. Không giả định mọi database hoặc thư viện test có cùng ngữ nghĩa.
+Examples use PostgreSQL to make NULL behavior, error codes, and transactions explicit. Do not assume all databases or test libraries share identical semantics.
 
 ```sql
 CREATE TABLE business_account (
@@ -133,56 +133,56 @@ CREATE TABLE payment_request (
 );
 ```
 
-Fixture cố ý đơn giản:
+The fixture is intentionally simple:
 
-- Chỉ hỗ trợ hai loại tiền cho bài kiểm thử, không đại diện danh mục tiền tệ đầy đủ.
-- `requested_by` và `approved_by` cần được application gắn với actor được xác thực; schema này chưa mô hình hóa toàn bộ danh tính và vai trò.
-- CHECK trên version chỉ yêu cầu giá trị dương, không tự buộc version tăng qua mỗi UPDATE.
-- CHECK trên state chỉ kiểm tra trạng thái hàng hiện tại, không tự ngăn mọi chuyển trạng thái trái phép.
-- Không có invariant về tổng hạn mức trong fixture; nếu nghiệp vụ cần thì phải bổ sung cơ chế riêng.
+- Supports only two currencies for testing, not a complete currency catalog.
+- `requested_by` and `approved_by` must be bound by the application to authenticated actors; this schema does not model full identities and roles.
+- The CHECK on version requires only a positive value, without enforcing version increments across every UPDATE.
+- The CHECK on state checks only the current row's status, without preventing all invalid transitions.
+- No aggregate quota invariant exists in the fixture; if the business requires one, a separate mechanism must be added.
 
-Những giới hạn này là mục tiêu để test phân biệt đúng giữa ràng buộc cấu trúc và quy tắc cần lớp khác thực thi.
+These boundaries are deliberate targets so tests accurately distinguish structural constraints from rules that other layers must enforce.
 
-## 5. Kiểm thử từng constraint bằng dữ liệu gần hợp lệ
+## 5. Test each constraint with near-valid data
 
-Chuẩn bị một request hợp lệ làm baseline. Mỗi ca âm chỉ thay đổi một điều kiện chính để biết chính xác vì sao nó phải bị chặn.
+Prepare one valid baseline request. Each negative case changes only one primary condition so you know precisely why it must be blocked.
 
-| Biến thể từ baseline | Kỳ vọng ở fixture |
-| --- | --- |
-| `amount_minor = 0` hoặc âm | CHECK số tiền từ chối |
-| `amount_minor = NULL` | NOT NULL từ chối |
-| `client_reference = NULL` | NOT NULL từ chối |
-| Reference rỗng, có khoảng trắng hoặc chữ thường | CHECK định dạng từ chối theo hợp đồng của fixture |
-| Cùng business key nhưng ID request khác | UNIQUE từ chối |
-| Account không tồn tại trong tenant | Foreign key từ chối |
-| Account thuộc tenant khác, không có cặp tương ứng ở tenant hiện tại | Foreign key ghép từ chối |
-| `currency = 'XXX'` | CHECK loại tiền của fixture từ chối |
-| `state = 'ADMIN_APPROVED'` | CHECK state từ chối |
-| `APPROVED` nhưng thiếu `approved_by` hoặc `approved_at` | CHECK cấu trúc phê duyệt từ chối |
-| `PENDING` nhưng có dữ liệu phê duyệt | CHECK cấu trúc phê duyệt từ chối |
-| Người duyệt bằng người yêu cầu | CHECK phân tách danh tính trên hàng từ chối |
-| `version = 0` | CHECK version từ chối |
+| Variation from baseline | Expectation in fixture |
+|---|---|
+| `amount_minor = 0` or negative | Rejected by amount CHECK |
+| `amount_minor = NULL` | Rejected by NOT NULL |
+| `client_reference = NULL` | Rejected by NOT NULL |
+| Empty reference, spaces, or lowercase | Rejected by format CHECK per fixture contract |
+| Same business key with different request ID | Rejected by UNIQUE |
+| Account does not exist in tenant | Rejected by foreign key |
+| Account belongs to another tenant with no match in current tenant | Rejected by composite foreign key |
+| `currency = 'XXX'` | Rejected by fixture currency CHECK |
+| `state = 'ADMIN_APPROVED'` | Rejected by state CHECK |
+| `APPROVED` missing `approved_by` or `approved_at` | Rejected by approval-structure CHECK |
+| `PENDING` containing approval data | Rejected by approval-structure CHECK |
+| Approver equals requester | Rejected by row-level identity-separation CHECK |
+| `version = 0` | Rejected by version CHECK |
 
-Các ca dương tương ứng cũng cần tồn tại: số tiền dương, reference đúng chuẩn, account đúng tenant và trạng thái APPROVED có người duyệt khác người yêu cầu phải qua được lớp constraint. Quyền thực sự của người duyệt vẫn cần được kiểm tra ở application.
+Corresponding positive cases must also exist: positive amounts, compliant references, accounts in the right tenant, and `APPROVED` states with a different approver from the requester must pass the constraint layer. Actual approval authority of the approver must still be checked in the application.
 
-Trong PostgreSQL, một số SQLSTATE hữu ích để phân loại test là:
+In PostgreSQL, useful SQLSTATEs for classifying tests include:
 
-| SQLSTATE | Loại lỗi |
-| --- | --- |
+| SQLSTATE | Error type |
+|---|---|
 | `23502` | NOT NULL violation |
 | `23503` | Foreign key violation |
 | `23505` | Unique violation |
 | `23514` | CHECK violation |
 
-Nên xác nhận mã lỗi và constraint dự kiến khi driver cung cấp được thông tin đó. Không kiểm tra bằng cách tìm một từ trong thông báo lỗi và không giả định thứ tự database kiểm tra nếu payload vi phạm nhiều constraint cùng lúc.
+Verify the error code and expected constraint when the driver provides that metadata. Do not check by searching for a word inside an error message, and do not assume database check ordering if a payload violates multiple constraints simultaneously.
 
-Dữ liệu vượt miền `bigint` có thể bị chặn ở bước parse hoặc chuyển kiểu, không nhất thiết tạo `23514`. Test phải phân biệt lỗi kiểu dữ liệu với lỗi CHECK nhưng vẫn xác minh không có tác động nghiệp vụ.
+Values overflowing `bigint` may be rejected during parsing or type conversion rather than producing `23514`. Tests must distinguish data-type errors from CHECK errors while still verifying no business side effect occurred.
 
-## 6. Những khoảng trống ngữ nghĩa dễ bị bỏ sót
+## 6. Semantic gaps easily overlooked
 
-### 6.1. CHECK có thể chấp nhận UNKNOWN
+### 6.1. CHECK can accept UNKNOWN
 
-Một fixture yếu hơn có thể khai báo:
+A weaker fixture might declare:
 
 ```sql
 CREATE TABLE weak_amount_example (
@@ -192,51 +192,51 @@ CREATE TABLE weak_amount_example (
 );
 ```
 
-Trong PostgreSQL, CHECK không từ chối chỉ vì biểu thức có giá trị UNKNOWN do NULL. Vì vậy, `amount_minor = NULL` có thể được chấp nhận ở bảng này.
+In PostgreSQL, CHECK does not reject merely because the expression evaluates to UNKNOWN due to NULL. Hence, `amount_minor = NULL` can be accepted on this table.
 
-Test cần chứng minh sự khác nhau giữa “số tiền dương nếu có giá trị” và “số tiền bắt buộc, luôn dương”. Trường hợp thứ hai cần NOT NULL cùng CHECK hoặc một mô hình tương đương đúng ngữ nghĩa.
+Tests should prove the difference between "positive amount if present" and "required, always-positive amount". The second case needs NOT NULL alongside CHECK or an equivalent semantically accurate model.
 
-### 6.2. UNIQUE không mặc định coi mọi NULL là một giá trị trùng
+### 6.2. UNIQUE does not treat all NULLs as duplicates by default
 
-Nếu bỏ NOT NULL khỏi một thành phần business key, nhiều record có NULL có thể lọt qua UNIQUE theo ngữ nghĩa mặc định của PostgreSQL.
+If NOT NULL is omitted from a business key component, multiple records with NULL can slip past UNIQUE under PostgreSQL's default semantics.
 
-Ca test nên thay lần lượt từng thành phần bằng NULL, không chỉ thử hai chuỗi reference giống nhau. Nếu trường thực sự tùy chọn, kỳ vọng phải phản ánh chính sách đó; không gán mọi NULL là lỗi khi nghiệp vụ cho phép.
+Test cases should replace each component with NULL one by one rather than only testing two identical reference strings. If a field is truly optional, expectations must reflect that policy; do not treat every NULL as a bug when the business allows it.
 
-### 6.3. Foreign key ghép có thành phần NULL
+### 6.3. Composite foreign keys with NULL components
 
-Với cách kiểm tra mặc định `MATCH SIMPLE`, một foreign key ghép có thành phần NULL có thể không yêu cầu tìm thấy hàng cha cho bộ tham chiếu đó.
+Under default `MATCH SIMPLE` checking, a composite foreign key with a NULL component may not require finding a parent row for that reference tuple.
 
-Nếu quan hệ bắt buộc, kiểm tra NOT NULL trên các thành phần cần thiết. Nếu quan hệ là tùy chọn, phải thiết kế rõ trạng thái thiếu toàn bộ hoặc thiếu một phần; `MATCH FULL` chỉ là lựa chọn phù hợp trong những mô hình có ngữ nghĩa tương ứng, không thay thế mọi NOT NULL.
+If the relationship is mandatory, verify NOT NULL on the required components. If the relationship is optional, design completely missing versus partially missing states explicitly; `MATCH FULL` is appropriate only in models with matching semantics, not a universal substitute for NOT NULL.
 
-Đặc biệt, khi tenant luôn bắt buộc nhưng parent ID được phép vắng mặt, không áp dụng máy móc một quy tắc yêu cầu cả bộ foreign key cùng NULL mà chưa xét mô hình.
+In particular, when tenant is always mandatory while parent ID may be absent, do not mechanically require the entire foreign key tuple to be NULL together without considering the model.
 
-### 6.4. Canonicalization khác nhau giữa các đường ghi
+### 6.4. Divergent canonicalization across write paths
 
-API có thể chuẩn hóa ` ref-1 ` thành `REF-1`, nhưng import ghi nguyên chuỗi hoặc cắt ngắn theo cách khác. Khi đó “một reference” ở application có thể trở thành nhiều giá trị khác nhau ở database.
+The API might normalize ` ref-1 ` to `REF-1`, whereas an import writes the raw string or truncates differently. "One reference" in the application can then become multiple distinct values in the database.
 
-Kiểm thử hoa thường, khoảng trắng, độ dài, Unicode và biểu diễn số theo đúng hợp đồng của trường. Fixture dùng reference ASCII viết hoa để làm kỳ vọng rõ; không áp quy tắc này tùy tiện cho mọi loại định danh.
+Test letter case, whitespace, length, Unicode, and numeric representations per the field's contract. The fixture uses uppercase ASCII references for clear expectations; do not apply that rule arbitrarily to every identifier type.
 
-Nếu lưu cả giá trị gốc và giá trị chuẩn, cần test rằng caller không thể tự đặt cột chuẩn thành một giá trị khác để né uniqueness.
+If storing both original and canonical values, test that callers cannot directly supply a different canonical column value to evade uniqueness.
 
-### 6.5. Constraint đúng tên nhưng sai cột hoặc predicate
+### 6.5. Right constraint name with wrong columns or predicate
 
-`UNIQUE (tenant_id, account_id, client_reference, id)` thường không bảo vệ mục tiêu vì mỗi request có ID mới. Một partial index chỉ xét `ACTIVE` cũng không bảo vệ các record `PENDING` đã bắt đầu chiếm quyền.
+`UNIQUE (tenant_id, account_id, client_reference, id)` usually fails to protect the goal because each request gets a new ID. A partial index checking only `ACTIVE` also fails to protect `PENDING` records already claiming a slot.
 
-Test phải dựa vào định nghĩa thực tế và trạng thái cuối, không dựa vào tên như `uq_request_once` để kết luận ràng buộc đúng.
+Tests must verify against actual definitions and final persisted states, not rely on names like `uq_request_once` to conclude the constraint is right.
 
-## 7. Kiểm thử quyền và state machine bên cạnh constraint
+## 7. Testing authorization and state machines alongside constraints
 
-### 7.1. Dữ liệu hợp lệ vẫn có thể được tạo bởi người không có quyền
+### 7.1. Valid data can still be created by unauthorized users
 
-Tạo một customer hoặc actor hợp lệ khác trong cùng tenant, rồi gọi API với account ID của họ. Foreign key có thể hoàn toàn thỏa mãn. Test cần xác nhận application từ chối thao tác trái quyền và không tạo record, audit gây hiểu nhầm hoặc command downstream.
+Create another valid customer or actor in the same tenant, then call the API using their account ID. Foreign keys may be completely satisfied. Tests must verify the application rejects the unauthorized operation and creates no records, misleading audits, or downstream commands.
 
-Thử cả actor cùng tenant nhưng sai đối tượng và actor thuộc tenant khác. Hai tình huống kiểm tra những ranh giới khác nhau.
+Test both an actor in the same tenant targeting the wrong object and an actor from a different tenant. Those two cases test different boundaries.
 
-Không coi SQL trực tiếp bằng tài khoản database của ứng dụng là cách mô phỏng đầy đủ một người dùng API. Đó là một lớp test riêng để kiểm tra hàng rào dữ liệu và đặc quyền kỹ thuật.
+Do not treat direct SQL under the application's database account as a full simulation of an API user. That is a separate test layer for verifying data barriers and technical privileges.
 
-### 7.2. Mass assignment các trường nội bộ
+### 7.2. Mass assignment of internal fields
 
-Gửi payload tạo request có thêm các trường như:
+Send a request-creation payload containing extra fields such as:
 
 ```json
 {
@@ -251,15 +251,15 @@ Gửi payload tạo request có thêm các trường như:
 }
 ```
 
-Mục tiêu không phải làm database hiểu actor. Test cần xác nhận API từ chối hoặc bỏ qua các trường không thuộc command được phép, rồi tạo dữ liệu từ ngữ cảnh server theo hợp đồng.
+The goal is not to make the database understand the actor. Tests must verify the API rejects or ignores fields outside the permitted command and populates data from server context per contract.
 
-Nếu toàn bộ payload được map trực tiếp vào entity, attacker có thể tạo một hàng thỏa CHECK nhưng sai quyền hoặc bỏ qua bước phê duyệt. Constraint bổ sung phòng vệ, không thay việc giới hạn trường được phép ghi.
+If the entire payload maps directly onto an entity, an attacker could create a row passing CHECK yet violating permissions or skipping approval steps. Constraints add defense in depth; they do not replace field-level write restrictions.
 
-### 7.3. Trạng thái hợp lệ không đồng nghĩa chuyển trạng thái hợp lệ
+### 7.3. Valid state does not mean valid state transition
 
-Với fixture, UPDATE từ APPROVED về PENDING kèm xóa các trường phê duyệt có thể thỏa mọi CHECK của hàng mới. Tuy nhiên, nếu chính sách cấm mở lại quyết định đã chốt, thao tác đó phải bị state machine chặn.
+With the fixture, updating from `APPROVED` back to `PENDING` while clearing approval fields can satisfy every CHECK on the new row. However, if policy forbids reopening finalized decisions, the state machine must block that operation.
 
-Test cần gọi đường ghi thực tế và xác minh điều kiện trạng thái cũ hoặc version được áp dụng:
+Tests must call the actual write path and verify prior-state or version conditions are enforced:
 
 ```sql
 UPDATE payment_request
@@ -274,164 +274,164 @@ WHERE tenant_id = :tenantId
 RETURNING id, version;
 ```
 
-Authorization và các điều kiện nghiệp vụ vẫn phải được kiểm tra tại ranh giới phù hợp. Nếu UPDATE không trả hàng, không bỏ điều kiện rồi chạy lại để cưỡng ép thành công.
+Authorization and business conditions must still be verified at the appropriate boundary. If UPDATE returns zero rows, never drop the condition and retry just to force success.
 
-CHECK thông thường không tự so sánh OLD và NEW của mọi lần cập nhật. Khi chọn bảo vệ chuyển trạng thái ở database bằng trigger hoặc thủ tục, cần test chính cơ chế đó cùng transaction và quyền thực thi; không chỉ test danh sách state hợp lệ.
+Regular CHECKs do not automatically compare OLD and NEW across every update. If choosing to enforce state transitions in the database via triggers or procedures, test that mechanism directly alongside transactions and execution privileges—not only the valid state list.
 
-## 8. Kiểm thử mọi đường ghi có thể chạm dữ liệu
+## 8. Test every write path that can touch the data
 
-Một ma trận theo đường ghi giúp phát hiện bảo vệ chỉ có ở endpoint chính:
+A write-path matrix uncovers protections placed only on the main endpoint:
 
-| Đường ghi | Điều cần kiểm tra |
-| --- | --- |
-| REST hoặc RPC chính | Validation, authorization, whitelist trường và transaction |
-| API batch | Một phần tử sai có ảnh hưởng phần tử khác ra sao; có partial success được định nghĩa không |
-| Import file | Chuẩn hóa, tenant, business key và cấu hình commit theo lô |
-| Consumer sự kiện | Event trùng, sai thứ tự, payload thiếu trường và retry |
-| SQL trực tiếp qua repository | Constraint vẫn chặn khi bỏ qua validator của ORM |
-| Bulk update của ORM | Không phụ thuộc vào callback hoặc validation chỉ chạy khi lưu từng entity |
-| Job quản trị hoặc đối soát | Không ghi tắt trạng thái, đổi scope hoặc xóa hàng rào nhận diện |
-| Migration/backfill | Không đưa dữ liệu cũ không hợp lệ vào sau khi API đã được sửa |
+| Write path | What to check |
+|---|---|
+| Main REST or RPC | Validation, authorization, field allowlist, and transaction |
+| Batch API | How one bad item affects others; whether partial success is defined |
+| File import | Normalization, tenant, business key, and batch commit behavior |
+| Event consumer | Duplicate events, out-of-order events, missing payload fields, and retries |
+| Direct SQL via repository | Constraints still block when ORM validators are bypassed |
+| ORM bulk updates | Does not depend on callbacks or validation that run only on per-entity saves |
+| Admin or reconciliation jobs | Does not shortcut states, alter scope, or delete anti-duplication barriers |
+| Migration/backfill | Does not reintroduce invalid legacy data after the API was fixed |
 
-Native SQL hoặc bulk API có thể bỏ qua validation và callback ở application nhưng không tự bỏ qua database constraint. Phải thử đúng đường thực tế thay vì mặc định mọi bulk load đều tắt ràng buộc.
+Native SQL or bulk APIs can bypass application validators and callbacks without bypassing database constraints. Test the actual path rather than assuming every bulk load disables constraints.
 
-Với batch, cần phân biệt hợp đồng all-or-nothing với partial success. Nếu cả lô phải atomic, một hàng lỗi không được để những hàng khác commit. Nếu cho phép thành công từng phần, response và trạng thái retry phải chỉ rõ phần nào đã ghi, tránh gửi lại gây tác động trùng.
+For batches, distinguish all-or-nothing contracts from partial success. If the whole batch must be atomic, one bad row must never let other rows commit. If partial success is allowed, responses and retry states must clarify what was written to avoid duplicate effects on retry.
 
-Không dùng API tạo để kiểm tra rồi bỏ qua đường UPDATE. Một bản ghi được tạo hợp lệ có thể bị sửa thành sai account, sai business key hoặc trạng thái không còn được phép.
+Never test only the creation API and skip UPDATE paths. A validly created record can be mutated into having the wrong account, wrong business key, or a disallowed state.
 
-## 9. Kiểm thử cạnh tranh thay vì chỉ gửi lặp tuần tự
+## 9. Concurrency testing instead of sequential repetition
 
-### 9.1. Cùng business key, hai transaction độc lập
+### 9.1. Same business key, two independent transactions
 
-Thiết kế test dùng hai connection thực sự độc lập:
-
-```text
-Chuẩn bị:
-    business account hợp lệ
-    chưa có request cho reference R
-
-Worker A và B:
-    bắt đầu transaction riêng
-    chuẩn bị INSERT cùng tenant, account, reference R
-    dùng ID request khác nhau
-    chờ tại barrier trước INSERT
-    thực hiện INSERT và cố commit
-
-Xác minh bằng connection mới:
-    đúng một request đã commit cho business key
-    bên còn lại nhận conflict hoặc kết quả duplicate theo hợp đồng
-    chỉ có một tác động nghiệp vụ tương ứng
-```
-
-Không đặt barrier yêu cầu cả hai INSERT phải trả về trước khi một bên được commit. Một INSERT có thể đang đợi transaction còn lại kết thúc; cách đồng bộ sai đó khiến test tự mắc kẹt thay vì kiểm tra hành vi database.
-
-### 9.2. Các biến thể cần có
-
-- Transaction giành key đầu tiên rollback ở bước sau; transaction còn lại có thể tiếp tục đúng.
-- Cùng key, cùng command: replay hoặc duplicate theo hợp đồng, không thêm tác động.
-- Cùng key, command khác: không ghi đè record gốc và không trả thành công giả cho nội dung mới.
-- Khác key nhưng cùng tài nguyên có giới hạn: invariant tổng vẫn phải giữ bằng cơ chế riêng.
-- Hai transaction cùng UPDATE version hoặc trạng thái: chỉ các chuyển hợp lệ được chấp nhận.
-- Tạo record ở các trạng thái nằm trong hoặc ngoài predicate của partial unique index.
-- Hai đường ghi khác nhau, chẳng hạn API và consumer, cùng nhắm một business identity.
-
-Nếu lựa chọn isolation cho phép serialization failure hoặc deadlock được retry, test cần phân loại abort hợp lệ với lỗi nghiệp vụ. Một transaction bị hủy có thể là hành vi bảo vệ đúng; trạng thái cuối sai thì không.
-
-Trong PostgreSQL, `40001` là serialization failure và `40P01` là deadlock detected. Retry phải chạy lại toàn bộ transaction theo thiết kế, không tiếp tục từ một câu lệnh đã dùng snapshot cũ.
-
-## 10. Kiểm thử thời điểm lỗi: flush, statement và commit
-
-### 10.1. ORM chưa gửi SQL không phải database đã chấp nhận
-
-Một lệnh lưu entity có thể chỉ đưa dữ liệu vào bộ nhớ hoặc hàng đợi của ORM. Lỗi constraint có thể xuất hiện khi flush hoặc commit.
-
-Test gọi phương thức lưu rồi kết thúc mà không flush, trong một transaction tự rollback, có thể chưa kiểm tra điều nó tuyên bố. Cần đi đến ranh giới thực thi phù hợp và xác minh bằng một connection mới sau khi transaction kết thúc.
-
-Flush gửi các thay đổi tới database nhưng không đồng nghĩa commit thành công. Nếu constraint được hoãn kiểm tra, commit vẫn có thể thất bại.
-
-### 10.2. Constraint deferred có thể cố ý cho phép trạng thái tạm thời
-
-Trong một fixture riêng có foreign key được cấu hình `DEFERRABLE INITIALLY DEFERRED`, ứng dụng có thể chèn hàng con trước rồi chèn hàng cha trong cùng transaction và commit hợp lệ.
-
-Hai ca khác nhau:
+Design tests using two genuinely independent connections:
 
 ```text
-Chèn hàng con, sau đó chèn cha phù hợp, COMMIT -> có thể hợp lệ.
-Chèn hàng con, không tạo cha, COMMIT -> phải bị từ chối.
+Setup:
+    valid business account
+    no existing request for reference R
+
+Workers A and B:
+    begin separate transactions
+    prepare INSERT with same tenant, account, reference R
+    use different request IDs
+    wait at barrier before INSERT
+    execute INSERT and attempt commit
+
+Verify on a fresh connection:
+    exactly one request committed for the business key
+    the other side receives conflict or duplicate result per contract
+    only one corresponding business side effect occurred
 ```
 
-Trạng thái tạm thời trước commit không phải bypass nếu hợp đồng cho phép và không có tác động ngoài nào dựa trên trạng thái chưa hợp lệ đó.
+Do not set a barrier requiring both INSERTs to return before either side commits. One INSERT may be waiting on the other transaction to finish; that faulty synchronization deadlocks the test instead of testing database behavior.
 
-Không giả định mọi loại constraint đều hỗ trợ deferral. Cũng không dùng một cơ chế xử lý conflict với constraint deferred nếu database không hỗ trợ cách kết hợp đó.
+### 9.2. Variations to include
 
-### 10.3. Transaction đã lỗi phải được xử lý đúng
+- First key-claiming transaction rolls back at a later step; remaining transaction proceeds cleanly.
+- Same key, same command: replay or duplicate per contract, no extra side effects.
+- Same key, different command: never overwrites original record and never returns fake success for new content.
+- Different keys sharing a capped resource: aggregate invariant still holds via dedicated mechanism.
+- Two transactions concurrently updating version or state: only valid transitions succeed.
+- Creating records in states inside versus outside a partial unique index predicate.
+- Two different write paths, such as API and consumer, targeting the same business identity.
 
-Khi một INSERT thông thường vi phạm constraint trong PostgreSQL, transaction thường cần rollback hoặc rollback về savepoint hợp lệ trước khi dùng tiếp.
+If the chosen isolation level allows retryable serialization failures or deadlocks, tests must distinguish valid aborts from business errors. An aborted transaction can be valid defensive behavior; an invalid final state is not.
 
-Test nên kiểm tra cả đường xử lý exception: application có rollback đúng không, có trả thành công sau lỗi không và connection trả về pool có được quản lý đúng không.
+In PostgreSQL, `40001` is serialization failure and `40P01` is deadlock detected. Retries must re-run the entire transaction as designed, never continue from a statement using a stale snapshot.
 
-Một lỗi rollback hoặc timeout không được che mất lỗi chính trong báo cáo test. Với mất kết nối lúc commit, cần phân biệt kết quả chưa xác định với rollback đã biết; tra cứu bằng intent ổn định thay vì mặc định command chưa chạy.
+## 10. Testing failure timing: flush, statement, and commit
 
-## 11. Xác minh tác động ngoài database và rollback toàn bộ
+### 10.1. ORM not sending SQL yet is not database acceptance
 
-Một test quan trọng là cố tình tạo xung đột constraint sau một bước mà application có thể đã tạo tác động:
+Saving an entity may only stage data in ORM memory or queues. Constraint errors can surface at flush or commit.
+
+A test calling a save method and exiting without flushing inside an auto-rolled-back transaction may not actually test what it claims. Reach the appropriate execution boundary and verify on a fresh connection after the transaction closes.
+
+Flushing sends changes to the database but does not equal successful commit. If constraints are deferred, commit can still fail.
+
+### 10.2. Deferred constraints can intentionally permit transient states
+
+In a separate fixture with a foreign key configured `DEFERRABLE INITIALLY DEFERRED`, the application can insert a child row before its parent row in the same transaction and commit validly.
+
+Two distinct cases:
+
+```text
+Insert child, then insert matching parent, COMMIT -> may be valid.
+Insert child, do not create parent, COMMIT -> must be rejected.
+```
+
+A transient pre-commit state is not a bypass if the contract permits it and no external side effect depends on that unvalidated state.
+
+Never assume every constraint type supports deferral. Nor use a conflict-handling clause with deferred constraints if the database does not support that combination.
+
+### 10.3. Failed transactions must be handled properly
+
+When a standard INSERT violates a constraint in PostgreSQL, the transaction typically must roll back or roll back to a valid savepoint before further use.
+
+Tests should cover the exception-handling path too: does the application roll back cleanly, avoid returning success after failure, and properly manage connections returned to the pool?
+
+A rollback failure or timeout must never mask the primary failure in test reports. On connection loss at commit, distinguish indeterminate outcomes from known rollbacks; look up by stable intent instead of assuming the command never ran.
+
+## 11. Verifying external side effects and full rollback
+
+An important test intentionally triggers a constraint conflict after a step where the application might already have produced a side effect:
 
 ```mermaid
 sequenceDiagram
     participant T as Test client
     participant A as Application
-    participant E as Dịch vụ ngoài giả lập
+    participant E as Mock external service
     participant D as Database
-    T->>A: Request trùng business key
-    A->>E: Gọi cấp quyền hoặc thu tiền quá sớm
-    E-->>A: Tác động đã được ghi nhận
-    A->>D: INSERT bản ghi
+    T->>A: Request with duplicate business key
+    A->>E: Calls grant or charge too early
+    E-->>A: Side effect recorded
+    A->>D: INSERT record
     D-->>A: Unique violation
-    A-->>T: Trả lỗi
-    Note over T,E: HTTP lỗi nhưng tác động đã xảy ra: test phải thất bại
+    A-->>T: Returns error
+    Note over T,E: HTTP fails yet side effect happened: test must fail
 ```
 
-Oracle cần kiểm tra:
+The oracle must verify:
 
-- Số lần gọi dịch vụ giả lập và định danh ý định đã gửi.
-- Số record nghiệp vụ đã commit và trạng thái hiện tại.
-- Số outbox record tương ứng, không chỉ số message đã được consumer nhìn thấy.
-- Tác động của email, cấp quyền, giữ hàng hoặc thanh toán theo phạm vi test.
-- Khả năng phục hồi khi process chết giữa các bước.
+- Call count to the mock service and intent identifiers sent.
+- Committed business record count and current state.
+- Corresponding outbox record count, not just messages observed by consumers.
+- Effects across emails, entitlements, inventory holds, or payments within test scope.
+- Recovery behavior if the process crashes between steps.
 
-Với thiết kế outbox, kiểm tra việc giành business identity, ghi thay đổi nội bộ và outbox nằm trong cùng transaction. Nếu transaction bị constraint chặn, không được có outbox đã commit cho tác động bị từ chối.
+With an outbox design, verify that claiming business identity, writing internal changes, and writing the outbox share one transaction. If the transaction is blocked by a constraint, no outbox record may commit for the rejected effect.
 
-Worker có thể giao lại message. Test phải xác nhận downstream hoặc consumer xử lý trùng đúng; unique ở bảng nguồn không tự bảo đảm tác động ngoài xảy ra đúng một lần.
+Workers can redeliver messages. Tests must confirm downstream or consumers deduplicate properly; uniqueness on the source table does not guarantee an external effect runs only once.
 
-Chỉ dùng dịch vụ giả lập hoặc sandbox được phép cho những ca này. Không cần tạo giao dịch thật để chứng minh ứng dụng đã gọi sai thời điểm.
+Use only authorized mocks or sandboxes for these cases. There is no need to generate real transactions to prove the application called at the wrong time.
 
-## 12. Kiểm thử vòng đời, xóa dữ liệu và trạng thái chưa xác định
+## 12. Testing lifecycles, deletions, and indeterminate states
 
-Một constraint có thể đúng khi tạo nhưng mất hiệu lực nghiệp vụ sau thao tác vòng đời:
+A constraint may be right at creation yet lose business effectiveness after lifecycle operations:
 
-| Tình huống | Điều cần xác minh |
-| --- | --- |
-| Xóa mềm record đã dùng quyền lợi | Có được cấp lại hay không theo chính sách, không theo tiện lợi của predicate |
-| Chuyển ACTIVE sang CANCEL_PENDING | Suất có được giữ đến khi hủy chắc chắn không? |
-| Tác động ngoài timeout rồi record thành UNKNOWN | Không mở lượt mới khi tác động cũ có thể đã xảy ra |
-| Archive hoặc xóa record chống trùng | Dấu vết còn đủ để giữ invariant dài hạn không? |
-| Xóa hàng cha | Foreign key chặn hoặc cascade đúng chính sách, không xóa mất lịch sử ngoài ý muốn |
-| Đổi tenant, account hoặc business key bằng UPDATE | Không chuyển hoặc giải phóng quyền trái phép |
-| Tạo lại tài nguyên sau khi xóa | Không dùng lại định danh để thừa hưởng hoặc né lịch sử không được phép |
+| Scenario | What to verify |
+|---|---|
+| Soft-delete a benefit-used record | Whether re-granting follows policy, not predicate convenience |
+| Transition ACTIVE to CANCEL_PENDING | Is the slot held until cancellation is certain? |
+| External effect times out and record turns UNKNOWN | No new turn opened while old effect might have happened |
+| Archive or delete anti-duplication record | Do enough traces remain to preserve the long-term invariant? |
+| Delete parent row | Foreign key blocks or cascades per policy without unintended history loss |
+| Change tenant, account, or business key via UPDATE | Does not transfer or release rights unauthorizedly |
+| Recreate resource after deletion | Does not reuse identifiers to inherit or evade disallowed history |
 
-Với partial unique index, thử từng trạng thái được phép, kể cả NULL nếu schema yếu có thể nhận NULL. Predicate không match một trạng thái có thể làm record đó nằm ngoài hàng rào uniqueness.
+With partial unique indexes, test every allowed state, including NULL if a weak schema accepts NULL. A state not matched by the predicate can place that record outside the uniqueness barrier.
 
-Không dùng predicate thời gian như thể index tự đổi phạm vi theo đồng hồ mà không có thiết kế hỗ trợ. Cần kiểm thử cơ chế chuyển trạng thái, mốc hết hạn và việc giải phóng quyền thực tế.
+Do not use time predicates as if the index adjusts scope with the clock without supporting design. Test actual state transitions, expiration timestamps, and slot releases.
 
-Nếu xóa dữ liệu để test, chỉ thao tác dữ liệu fixture do test sở hữu trong môi trường đã cô lập. Mục tiêu là kiểm chứng vòng đời, không phải dùng quyền quản trị để vô hiệu hóa hàng rào trên dữ liệu thật.
+When deleting data in tests, operate only on test-owned fixture data in an isolated environment. The goal is verifying lifecycle behavior, not using admin privileges to disable barriers on real data.
 
-## 13. Kiểm tra schema thực tế, quyền kỹ thuật và negative control
+## 13. Inspecting live schema, technical privileges, and negative controls
 
-### 13.1. Đối chiếu schema đang chạy với kỳ vọng
+### 13.1. Verify the running schema against expectations
 
-File migration đúng không chứng minh database đang test đã được migrate đúng. Có thể test trỏ nhầm schema, dùng bản cũ hoặc chỉ có một index cùng tên nhưng khác định nghĩa.
+Correct migration files do not prove the database under test was migrated properly. Tests might point to the wrong schema, use an older version, or only have an index sharing the same name with a different definition.
 
-Ví dụ truy vấn PostgreSQL để xem constraint của đúng bảng và schema:
+Example PostgreSQL query to inspect constraints on the exact table and schema:
 
 ```sql
 SELECT c.conname,
@@ -447,7 +447,7 @@ WHERE n.nspname = :schemaName
   AND t.relname = 'payment_request';
 ```
 
-Kiểm tra riêng nullability trong catalog phù hợp hoặc `information_schema.columns`. Partial unique index cũng cần được kiểm tra trong catalog index, không chỉ tìm trong danh sách constraint:
+Verify nullability separately in the appropriate catalog or `information_schema.columns`. Partial unique indexes must also be inspected in the index catalog, not only in the constraint list:
 
 ```sql
 SELECT schemaname, tablename, indexname, indexdef
@@ -456,75 +456,75 @@ WHERE schemaname = :schemaName
   AND tablename = :tableName;
 ```
 
-Với index đang xây dựng hoặc migration thất bại, cần kiểm tra trạng thái thực tế theo database và công cụ migration. Chỉ có tên index không chứng minh hàng rào đã sẵn sàng theo thiết kế.
+For in-progress index builds or failed migrations, check actual state per database and migration tool. Merely having an index name does not prove the barrier is ready per design.
 
-Constraint chưa validate đối với dữ liệu cũ cần được diễn giải đúng. Chẳng hạn, một CHECK hoặc foreign key được thêm theo chế độ chưa kiểm tra dữ liệu cũ có thể vẫn kiểm soát các lần ghi mới. Test mới bị chặn không chứng minh toàn bộ dữ liệu lịch sử đã hợp lệ.
+Constraints not yet validated against legacy data must be interpreted accurately. For example, a CHECK or foreign key added without validating legacy rows may still enforce on new writes. Tests seeing new writes blocked do not prove all historical data is valid.
 
-### 13.2. Test bằng đúng loại tài khoản
+### 13.2. Test with the right account type
 
-Các test đường ứng dụng nên dùng quyền tương đương tài khoản ứng dụng, không mặc định dùng chủ sở hữu database hoặc superuser.
+Application-path tests should run with privileges equivalent to the application account, not default to database owner or superuser.
 
-Kiểm tra tài khoản ứng dụng không có quyền thay schema, bỏ ràng buộc hoặc thay cấu hình kiểm soát không thuộc nhiệm vụ của nó. Nếu công cụ quản trị có đặc quyền khác, đánh giá riêng cùng audit và phạm vi được phép.
+Verify the application account lacks privileges to alter schema, drop constraints, or modify control settings outside its duties. If admin tools hold different privileges, assess them separately alongside audits and permitted scope.
 
-Không coi “superuser có thể thay schema” là phát hiện mới về cách người dùng thông thường bypass constraint. Phải phân biệt khả năng đặc quyền đã biết với một đường leo quyền hoặc cấu hình dư quyền có thể bị lạm dụng.
+Do not treat "a superuser can alter schema" as a novel finding for how regular users bypass constraints. Distinguish known privileged capabilities from an exploitable privilege escalation or excessive-privilege configuration.
 
-### 13.3. Negative control để biết test có phát hiện được lỗi thật
+### 13.3. Negative controls to know tests catch real bugs
 
-Trong một fixture dùng riêng, có thể dựng biến thể cố ý sai: bỏ NOT NULL, thiếu tenant trong quan hệ, hoặc unique thêm ID ngẫu nhiên. Bộ test tương ứng phải phát hiện invariant không còn được bảo vệ.
+In an isolated fixture, build intentionally broken variants: drop NOT NULL, omit tenant in relationships, or append a random ID to unique. The corresponding test suite must detect that the invariant is no longer protected.
 
-Đây là cách kiểm tra độ nhạy của test, không phải bước tắt ràng buộc ở hệ thống đang vận hành. Dựng schema biến thể riêng thường rõ ràng hơn việc sửa schema dùng chung trong lúc nhiều test cùng chạy.
+This checks test sensitivity, not disabling constraints on a running system. Building separate variant schemas is usually cleaner than mutating a shared schema while parallel tests run.
 
-Nếu bỏ hàng rào mục tiêu mà test vẫn luôn xanh, có thể test chưa thực sự gửi SQL, chưa commit, chỉ kiểm tra lỗi validator hoặc không đo trạng thái cuối.
+If removing the target barrier leaves tests passing, the tests might not actually send SQL, might not commit, might only check validator errors, or might not measure final persisted state.
 
-## 14. Ma trận kiểm thử tổng hợp và cách báo cáo
+## 14. Comprehensive test matrix and reporting
 
-| Nhóm | Ca đại diện | Oracle chính |
-| --- | --- | --- |
-| NOT NULL và CHECK | Số tiền NULL, 0, âm; state thiếu hoặc sai | Lỗi đúng lớp, không commit dữ liệu hoặc tác động |
-| UNIQUE | Cùng business key, khác UUID và request key | Tối đa một kết quả nghiệp vụ |
-| Phạm vi tenant | ID tồn tại ở tenant khác | Không liên kết sai tenant và không lộ dữ liệu |
-| Quan hệ đối tượng | Account hợp lệ nhưng caller không được thao tác | Authorization chặn trước tác động |
-| Canonicalization | Hoa thường, khoảng trắng, độ dài, dạng chuẩn | Một danh tính nghiệp vụ không tách thành nhiều danh tính ngoài ý muốn |
-| State machine | Mở lại quyết định đã chốt, bỏ bước phê duyệt | Đường ghi chặn chuyển trái phép dù hàng mới thỏa CHECK |
-| Mass assignment | Client tự đặt actor, state hoặc version | Trường nội bộ không bị caller chi phối |
-| Cạnh tranh | Hai transaction cùng business key | Một bên giành quyền, trạng thái cuối đúng |
-| Invariant nhiều hàng | Hai key khác nhau cùng tiêu hạn mức | Hàng rào tổng bảo vệ, không dựa nhầm vào UNIQUE |
-| Commit và deferral | Lỗi xuất hiện khi flush hoặc commit | Test đi hết ranh giới và xác minh sau transaction |
-| Batch và import | Một hàng lỗi trong lô | Atomicity hoặc partial success đúng hợp đồng |
-| Tác động ngoài | Dịch vụ ngoài được gọi trước lỗi constraint | Không có tác động cho command bị từ chối |
-| Vòng đời | Xóa mềm, archive, UNKNOWN, hủy đang chờ | Không giải phóng quyền ngoài chính sách |
-| Phân tán | Cùng identity đến nhiều shard hoặc region | Phạm vi uniqueness toàn hệ thống được giữ nếu đã cam kết |
-| Schema và quyền | Trỏ nhầm schema, thiếu migration, dư quyền | Test phát hiện cấu hình khác kỳ vọng |
+| Group | Representative case | Primary oracle |
+|---|---|---|
+| NOT NULL and CHECK | Amount NULL, 0, negative; state missing or invalid | Error at right layer; no data or effects committed |
+| UNIQUE | Same business key, different UUID and request key | At most one business outcome |
+| Tenant scope | ID exists in another tenant | No cross-tenant linkage and no data disclosure |
+| Object relationship | Valid account but caller lacks permission | Authorization blocks before side effect |
+| Canonicalization | Case, whitespace, length, canonical form | One business identity does not split into multiple unintended identities |
+| State machine | Reopening finalized decision, skipping approval | Write path blocks invalid transition even if new row satisfies CHECK |
+| Mass assignment | Client sets actor, state, or version | Internal fields are not controlled by caller |
+| Concurrency | Two transactions with same business key | One claims slot; final state is valid |
+| Multi-row invariants | Two different keys consuming the same quota | Aggregate barrier protects; do not mis-rely on UNIQUE |
+| Commit and deferral | Failure occurs at flush or commit | Tests cross boundary and verify post-transaction |
+| Batch and import | One bad row in a batch | Atomicity or partial success matches contract |
+| External side effects | External service called before constraint failure | Zero side effects for rejected command |
+| Lifecycle | Soft delete, archive, UNKNOWN, cancel pending | Does not release rights outside policy |
+| Distributed | Same identity sent to multiple shards or regions | System-wide uniqueness scope upheld if promised |
+| Schema and privileges | Wrong schema, missing migration, excessive privileges | Tests detect configuration differing from expectation |
 
-Một báo cáo phát hiện nên có:
+A finding report should include:
 
-1. Invariant bị vi phạm và phạm vi tenant/tài nguyên liên quan.
-2. Điều kiện tiền đề cùng đường ghi dùng để tái hiện.
-3. Payload hoặc lịch cạnh tranh tối thiểu đã loại dữ liệu nhạy cảm.
-4. Kết quả mong đợi và dữ liệu/tác động thực tế sau commit.
-5. Constraint thực tế cùng giới hạn của nó, không chỉ tên khai báo trong mã nguồn.
-6. Lớp cần sửa: schema, authorization, transaction, state machine, routing hay điều phối tác động.
-7. Ca hồi quy chứng minh invariant được giữ sau khi sửa.
+1. Violated invariant and affected tenant/resource scope.
+2. Preconditions and the write path used to reproduce.
+3. Minimal sanitized payload or concurrency schedule with sensitive data removed.
+4. Expected outcome versus actual post-commit data/side effects.
+5. Actual live constraint and its limits, not just the name declared in source code.
+6. Layer requiring remediation: schema, authorization, transaction, state machine, routing, or effect coordination.
+7. Regression test proving the invariant holds after the fix.
 
-Tránh báo cáo chỉ có “API trả 500 khi gửi dữ liệu sai”. Cần phân biệt lỗi xử lý phản hồi với việc trạng thái sai đã được commit hoặc tác động ngoài đã xảy ra.
+Avoid reports stating merely "API returned 500 on bad input". Distinguish response-handling bugs from invalid state actually committing or external side effects occurring.
 
-## 15. Quy trình thực hành và các điểm cần nhớ
+## 15. Practice workflow and key takeaways
 
-Một vòng kiểm thử có thể đi theo thứ tự:
+A testing cycle can follow this order:
 
 ```text
-1. Viết invariant và phạm vi trách nhiệm của từng lớp.
-2. Dựng fixture gần database mục tiêu, có baseline hợp lệ.
-3. Xác minh schema, nullability, predicate và quyền thực tế.
-4. Thử từng giá trị biên, NULL và sai quan hệ bằng một biến đổi mỗi ca.
-5. Thử INSERT, UPDATE và toàn bộ đường ghi được phép.
-6. Tạo lịch cạnh tranh bằng connection độc lập và barrier đúng chỗ.
-7. Đi tới flush/commit và kiểm tra bằng connection mới.
-8. Đo cả dữ liệu nội bộ, outbox và dịch vụ ngoài giả lập.
-9. Thử vòng đời, retry, mất kết nối và trạng thái chưa xác định.
-10. Dùng negative control riêng để kiểm tra test phát hiện được hàng rào bị thiếu.
+1. Write invariants and responsibility boundaries for each layer.
+2. Build a fixture close to the target database with a valid baseline.
+3. Verify live schema, nullability, predicates, and real privileges.
+4. Test boundary values, NULLs, and bad relationships one mutation per case.
+5. Test INSERT, UPDATE, and all permitted write paths.
+6. Construct concurrency schedules with independent connections and proper barriers.
+7. Proceed through flush/commit and verify on a fresh connection.
+8. Measure internal data, outbox, and mock external services.
+9. Test lifecycles, retries, connection drops, and indeterminate states.
+10. Use dedicated negative controls to verify tests detect missing barriers.
 ```
 
-Không cần chứng minh database “bỏ qua” một ràng buộc để tìm ra lỗi nghiêm trọng. Một constraint đúng nhưng thiếu tenant, cho phép NULL ngoài ý muốn, không bao phủ đường UPDATE hoặc nằm sau tác động bên ngoài vẫn có thể để invariant bị phá vỡ.
+You do not need to prove the database "ignored" a constraint to uncover a severe flaw. A valid constraint missing tenant scope, allowing unintended NULLs, missing UPDATE paths, or sitting after external side effects can still let invariants break.
 
-Nguyên tắc cốt lõi: **kiểm thử kết quả nghiệp vụ ở ranh giới đã commit và tác động thực tế, không chỉ kiểm thử exception**. Constraint, quyền, state machine, transaction và idempotency phải phối hợp để một yêu cầu bị từ chối không để lại tác động sai, dù caller đổi đường ghi, sửa payload hoặc tạo cạnh tranh có chủ đích.
+Core principle: **test business outcomes at the committed boundary and actual side effects, not just exceptions**. Constraints, authorization, state machines, transactions, and idempotency must work together so a rejected request leaves no invalid side effects behind—even if callers switch write paths, alter payloads, or intentionally induce contention.

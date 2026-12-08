@@ -1,47 +1,47 @@
-# Tổ chức gói theo ngữ cảnh và khả năng nghiệp vụ
+# Organizing Packages by Context and Business Capability
 
-Trong Domain-Driven Design (DDD), cách tổ chức package nên giúp người đọc nhận ra phần mềm đang mô hình hóa những năng lực nghiệp vụ nào, mỗi mô hình thuộc về bounded context nào và thành phần nào có quyền sở hữu quy tắc. Nếu mã nguồn chỉ được chia thành các package kỹ thuật chung như `controller`, `service`, `repository` và `entity`, các khái niệm của nhiều nghiệp vụ dễ bị trộn lẫn. Một thay đổi nhỏ có thể phải đi qua nhiều thư mục, trong khi ranh giới trách nhiệm vẫn không rõ.
+In Domain-Driven Design (DDD), package organization should help readers see which business capabilities the software models, which bounded context each model belongs to, and which component owns the rules. If source code is divided only into generic technical packages such as `controller`, `service`, `repository`, and `entity`, concepts from multiple business areas easily mix together. A small change may require navigating many directories while responsibility boundaries remain unclear.
 
-Tổ chức package theo **bounded context** và **business capability** đưa cấu trúc mã nguồn gần với cách doanh nghiệp hoạt động. Mỗi khu vực mã nguồn thể hiện một năng lực hoặc mô hình nghiệp vụ có trách nhiệm rõ ràng; bên trong nó, nhóm có thể tiếp tục chia thành domain, application, infrastructure và giao diện. Cách tổ chức này đặc biệt phù hợp với modular monolith, nơi nhiều module nghiệp vụ cùng chạy trong một ứng dụng nhưng cần giữ ranh giới độc lập.
+Organizing packages by **bounded context** and **business capability** aligns source-code structure with how the business operates. Each area of the codebase represents a capability or business model with clear responsibilities; inside it, the team can further divide into domain, application, infrastructure, and interface layers. This organization is especially suited to a modular monolith, where multiple business modules run inside one application yet must keep independent boundaries.
 
-Bài học này trình bày mối quan hệ giữa domain, subdomain, bounded context, business capability và package; các cách tổ chức mã nguồn; quy tắc phụ thuộc; ví dụ Java; cách kiểm soát ranh giới và lộ trình tái cấu trúc.
+This lesson covers the relationships among domain, subdomain, bounded context, business capability, and package; ways to organize source code; dependency rules; Java examples; boundary enforcement; and a refactoring roadmap.
 
-## 1. Vì sao cấu trúc package có ý nghĩa kiến trúc?
+## 1. Why Does Package Structure Have Architectural Significance?
 
-Package không chỉ là nơi gom các file có tên gần nhau. Cấu trúc package ảnh hưởng đến cách đội phát triển tìm kiếm, hiểu trách nhiệm, kiểm soát phụ thuộc và thay đổi hệ thống.
+Packages are not just folders for grouping files with similar names. Package structure affects how the development team searches, understands responsibilities, controls dependencies, and modifies the system.
 
-Một cấu trúc package tốt giúp:
+A good package structure helps:
 
-- Nhìn thấy các năng lực nghiệp vụ chính của ứng dụng.
-- Biết mô hình và quy tắc nào thuộc về bounded context nào.
-- Giữ các chi tiết triển khai gần với nơi sử dụng chúng.
-- Hạn chế việc truy cập trực tiếp vào cấu trúc nội bộ của module khác.
-- Làm rõ hướng phụ thuộc giữa domain, application và infrastructure.
-- Hỗ trợ kiểm thử, triển khai và thay đổi từng phần với phạm vi ảnh hưởng dễ dự đoán.
+- Reveal the primary business capabilities of the application.
+- Show which models and rules belong to which bounded context.
+- Keep implementation details close to where they are used.
+- Restrict direct access to the internal structures of other modules.
+- Clarify dependency directions among domain, application, and infrastructure.
+- Support testing, deploying, and changing individual parts with predictable blast radius.
 
-Ngược lại, cấu trúc chỉ phản ánh loại công nghệ thường tạo ra các package có quá nhiều trách nhiệm. Ví dụ, mọi controller nằm trong một package, mọi repository nằm trong một package khác. Khi cần hiểu năng lực đặt hàng, lập trình viên phải tìm qua nhiều thư mục và tự ghép các lớp liên quan. Theo thời gian, các package kỹ thuật chung có thể trở thành nơi chứa nhiều nghiệp vụ không liên quan.
+Conversely, a structure reflecting only technology categories often produces packages with too many responsibilities. For example, all controllers sit in one package and all repositories sit in another. To understand the ordering capability, a developer must search across multiple folders and mentally assemble related classes. Over time, generic technical packages become dumping grounds for unrelated business areas.
 
-## 2. Phân biệt các khái niệm trước khi chọn cấu trúc
+## 2. Distinguishing Concepts Before Choosing a Structure
 
-Một số khái niệm DDD có liên quan nhưng không đồng nghĩa. Cần phân biệt chúng để tránh lấy một sơ đồ nghiệp vụ làm cấu trúc package một cách máy móc.
+Several DDD concepts are related but not synonymous. Distinguish them to avoid mechanically turning a business diagram into a package tree.
 
-| Khái niệm | Ý nghĩa | Tác động đến tổ chức mã nguồn |
+| Concept | Meaning | Impact on Source-Code Organization |
 |---|---|---|
-| Domain | Lĩnh vực hoạt động và tri thức nghiệp vụ của tổ chức | Xác định phạm vi tổng thể mà ứng dụng hỗ trợ |
-| Subdomain | Một phần nghiệp vụ có mục tiêu và tri thức tương đối riêng | Gợi ý các năng lực lớn cần được nhận diện |
-| Business capability | Khả năng tổ chức cần có để tạo hoặc cung cấp giá trị | Có thể dùng làm trục nhóm các module nghiệp vụ |
-| Bounded context | Ranh giới mà một mô hình và ngôn ngữ có ý nghĩa nhất quán | Là ứng viên quan trọng để xác định module hoặc package boundary |
-| Package | Cơ chế tổ chức và đóng gói mã nguồn | Thể hiện cấu trúc trách nhiệm và quyền truy cập ở mức code |
-| Module | Đơn vị tổ chức có ranh giới và hợp đồng phụ thuộc | Có thể được bảo vệ bằng package, build module hoặc JPMS |
-| Deployable/service | Đơn vị được triển khai và vận hành | Có thể chứa một hoặc nhiều module tùy kiến trúc |
+| Domain | Field of operation and business knowledge of the organization | Defines the overall scope supported by the application |
+| Subdomain | A part of the business with relatively distinct goals and knowledge | Suggests major capabilities that need to be identified |
+| Business capability | An ability the organization needs in order to create or deliver value | Can serve as an axis for grouping business modules |
+| Bounded context | Boundary within which a model and language have consistent meaning | A primary candidate for defining module or package boundaries |
+| Package | Mechanism for organizing and encapsulating source code | Expresses responsibility structure and access rights at the code level |
+| Module | Organizational unit with boundaries and dependency contracts | Can be enforced via packages, build modules, or JPMS |
+| Deployable/service | Unit that is deployed and operated | May contain one or more modules depending on architecture |
 
-Business capability mô tả tổ chức cần làm được điều gì, ví dụ quản lý đơn hàng, quản lý tồn kho hoặc xử lý thanh toán. Subdomain mô tả phần tri thức của domain. Bounded context xác định phạm vi hiệu lực của một mô hình. Package là cấu trúc mã nguồn được chọn để hiện thực hóa các ranh giới đó.
+A business capability describes what the organization needs to be able to do, such as order management, inventory management, or payment processing. A subdomain describes a slice of domain knowledge. A bounded context defines the boundary of validity for a model. Packages are the source-code structure chosen to realize those boundaries.
 
-Không nên mặc định mỗi subdomain, bounded context, package, module build và microservice luôn tương ứng một-một. Một bounded context có thể được triển khai bằng nhiều package hoặc module nội bộ. Một ứng dụng có thể chứa nhiều bounded context. Quyết định tách thành deployable riêng còn phụ thuộc vào nhu cầu triển khai, vận hành, mở rộng và quyền tự chủ của đội ngũ.
+Do not assume a mandatory one-to-one mapping among subdomain, bounded context, package, build module, and microservice. One bounded context can be implemented with multiple internal packages or modules. One application can contain multiple bounded contexts. Deciding to split into separate deployables also depends on deployment, operational, scaling, and team autonomy needs.
 
-## 3. Hạn chế của cách tổ chức chỉ theo tầng kỹ thuật
+## 3. Limitations of Organizing Purely by Technical Layers
 
-Một cấu trúc thường gặp ở ứng dụng nhỏ là:
+A common structure in small applications is:
 
 ```text
 com.example.shop
@@ -53,24 +53,24 @@ com.example.shop
 └── config
 ```
 
-Cách này cho biết loại lớp nhưng không cho biết chúng phục vụ năng lực nghiệp vụ nào. Khi ứng dụng lớn dần, các package có thể chứa lớp từ bán hàng, kho, thanh toán và chăm sóc khách hàng cùng lúc.
+This reveals class types but not which business capability they serve. As the application grows, packages can simultaneously contain classes from sales, inventory, payments, and customer support.
 
-Ví dụ, `OrderController`, `InventoryController` và `PaymentController` nằm trong cùng `controller`; `OrderService`, `InventoryService` và `PaymentService` nằm trong cùng `service`. Một thay đổi về đơn hàng có thể cần tìm qua nhiều package và dễ dẫn đến việc một service gọi trực tiếp repository của nghiệp vụ khác.
+For example, `OrderController`, `InventoryController`, and `PaymentController` sit in the same `controller` package; `OrderService`, `InventoryService`, and `PaymentService` sit in the same `service` package. An order change may require looking across many packages and easily leads to one service directly calling another business area's repository.
 
-Những hệ quả thường thấy:
+Common consequences:
 
-- Khó xác định module nào sở hữu một quy tắc.
-- Các lớp cùng phục vụ một use case bị phân tán.
-- Package `common`, `util` hoặc `service` phình to và trở thành nơi chia sẻ tùy tiện.
-- Mô hình `Customer`, `Order` hoặc `Product` được dùng chung dù mỗi nghiệp vụ có ý nghĩa khác nhau.
-- Phụ thuộc vòng xuất hiện giữa các service hoặc package.
-- Việc chia nhóm phát triển theo năng lực nghiệp vụ khó thực hiện vì mã nguồn không phản ánh quyền sở hữu.
+- Difficulty determining which module owns a rule.
+- Classes serving the same use case are scattered.
+- `common`, `util`, or `service` packages bloat and become arbitrary sharing spots.
+- Models like `Customer`, `Order`, or `Product` are shared even though each business area gives them different meanings.
+- Circular dependencies emerge between services or packages.
+- Organizing development teams by business capability is harder because code does not reflect ownership.
 
-Tổ chức theo tầng kỹ thuật vẫn có thể phù hợp với ứng dụng rất nhỏ hoặc một thành phần kỹ thuật độc lập. Vấn đề xuất hiện khi nó trở thành trục tổ chức chính cho một hệ thống có nhiều năng lực và mô hình nghiệp vụ.
+Organizing by technical layers can still fit very small applications or standalone technical components. Problems arise when it becomes the primary organizing axis for a system with multiple business capabilities and models.
 
-## 4. Tổ chức package theo business capability
+## 4. Organizing Packages by Business Capability
 
-Thay vì gom tất cả lớp cùng loại vào một nơi, hãy nhóm mã nguồn theo năng lực mà doanh nghiệp cần thực hiện. Ví dụ:
+Instead of grouping all classes of the same technical kind in one place, group source code by the capabilities the business needs to perform. For example:
 
 ```text
 com.example.shop
@@ -82,53 +82,53 @@ com.example.shop
 └── identity
 ```
 
-Mỗi khu vực thể hiện một năng lực. Khi cần hiểu luồng bán hàng, người đọc bắt đầu từ `sales`; khi cần hiểu việc giữ hàng và số lượng khả dụng, họ tìm ở `inventory`.
+Each area represents a capability. To understand the sales flow, a reader starts in `sales`; to understand stock reservation and available quantities, they look in `inventory`.
 
-### 4.1. Ưu điểm của nhóm theo năng lực
+### 4.1. Advantages of Grouping by Capability
 
-- **Tính gắn kết cao hơn:** các lớp phục vụ cùng một nghiệp vụ nằm gần nhau.
-- **Dễ tìm kiếm:** tên package mô tả mục đích nghiệp vụ thay vì chỉ loại lớp.
-- **Giảm phụ thuộc chéo:** mỗi capability có thể công bố một số điểm truy cập rõ ràng.
-- **Dễ giao quyền sở hữu:** nhóm phụ trách năng lực có thể làm việc trong phạm vi xác định.
-- **Hỗ trợ tiến hóa:** có thể tách một capability thành module hoặc deployable riêng khi có lý do.
+- **Higher cohesion:** classes serving the same business area sit close together.
+- **Easier discovery:** package names describe business purpose rather than just class kinds.
+- **Reduced cross-dependencies:** each capability can expose a small set of clear entry points.
+- **Clearer ownership:** a team owning a capability can work within a defined scope.
+- **Supports evolution:** a capability can be extracted into a separate module or deployable when justified.
 
-### 4.2. Chọn tên theo nghiệp vụ
+### 4.2. Naming in Business Terms
 
-Ưu tiên tên mà chuyên gia nghiệp vụ hiểu được, chẳng hạn `sales`, `inventory`, `pricing`, `fulfillment` hoặc `customercare`. Tránh tên gắn với framework hay cách triển khai như `springservices`, `database` hoặc `restcontrollers` ở cấp package nghiệp vụ cao nhất.
+Prefer names that domain experts understand, such as `sales`, `inventory`, `pricing`, `fulfillment`, or `customercare`. Avoid framework- or implementation-tied names like `springservices`, `database`, or `restcontrollers` at the top business package level.
 
-Tên cần ổn định và thể hiện trách nhiệm. Nếu một package `order` chứa cả xử lý thanh toán, tồn kho, giao hàng và chăm sóc khách hàng, đó có thể là dấu hiệu phạm vi đang quá rộng hoặc tên không phản ánh trách nhiệm thực tế.
+Names should be stable and express responsibility. If an `order` package contains payment processing, inventory, shipping, and customer support, that may signal the scope is too broad or the name fails to reflect real responsibilities.
 
-## 5. Kết hợp bounded context với cấu trúc package
+## 5. Combining Bounded Contexts with Package Structure
 
-Business capability là trục hữu ích để nhóm các phần chức năng, nhưng bounded context mới là nơi xác định mô hình và ngôn ngữ có hiệu lực. Khi một capability có mô hình riêng, có thể dùng bounded context làm ranh giới package hoặc module.
+Business capability is a useful axis for grouping functional areas, while bounded context is where a valid model and language are defined. When a capability has its own model, bounded contexts can serve as package or module boundaries.
 
-Ví dụ, hệ thống bán lẻ có thể có các bounded context:
+For example, a retail system might have these bounded contexts:
 
-- **Sales Context:** giỏ hàng, đơn hàng, điều kiện xác nhận đơn và chính sách bán hàng.
-- **Inventory Context:** số lượng tồn, giữ hàng, giải phóng hàng và điều chỉnh tồn.
-- **Payment Context:** giao dịch, ghi nhận thanh toán, hoàn tiền và đối soát.
-- **Fulfillment Context:** đóng gói, bàn giao vận chuyển và theo dõi giao hàng.
-- **Customer Support Context:** yêu cầu hỗ trợ, trao đổi và xử lý khiếu nại.
+- **Sales Context:** shopping cart, orders, order confirmation conditions, and sales policies.
+- **Inventory Context:** stock quantities, stock reservation, stock release, and stock adjustments.
+- **Payment Context:** transactions, payment recording, refunds, and reconciliation.
+- **Fulfillment Context:** packing, shipping handover, and delivery tracking.
+- **Customer Support Context:** support tickets, communications, and complaint handling.
 
-Trong code, các context có thể được tổ chức thành package cấp cao tương ứng. Mỗi context giữ mô hình của mình và trao đổi qua các hợp đồng được công bố.
+In code, contexts can be organized into corresponding top-level packages. Each context keeps its own model and communicates through published contracts.
 
-### 5.1. Không dùng một model chung chỉ vì tên giống nhau
+### 5.1. Do Not Share One Model Merely Because Names Match
 
-Ví dụ, `Customer` có thể có nghĩa khác nhau:
+For example, `Customer` can mean different things:
 
-- Sales cần người mua, địa chỉ nhận hóa đơn và lịch sử đặt hàng.
-- Payment cần chủ thể thanh toán, phương thức thanh toán và thông tin đối soát.
-- Support cần người liên hệ, kênh trao đổi và lịch sử yêu cầu hỗ trợ.
+- Sales needs the buyer, billing address, and order history.
+- Payment needs the payer, payment methods, and reconciliation details.
+- Support needs the contact person, communication channels, and support ticket history.
 
-Không nên tạo một lớp `Customer` trong package `common` rồi để mọi context phụ thuộc vào nó nếu các mô hình có quy tắc và vòng đời khác nhau. Mỗi context có thể có kiểu dữ liệu riêng, hoặc dùng một định danh tham chiếu chung được định nghĩa rõ nếu đó thực sự là hợp đồng ổn định.
+Do not create a single `Customer` class in a `common` package and have every context depend on it if the models have different rules and lifecycles. Each context can have its own data types, or use a clearly defined shared reference identifier if that is genuinely a stable contract.
 
-### 5.2. Một capability có thể bao gồm nhiều context
+### 5.2. One Capability Can Include Multiple Contexts
 
-Một năng lực như quản lý khách hàng doanh nghiệp có thể bao gồm nhiều mô hình hoặc context khi có các quy tắc và quyền sở hữu khác nhau. Ngược lại, một bounded context có thể hỗ trợ nhiều capability liên quan. Hãy phân tích ngôn ngữ, trách nhiệm và invariant trước khi quyết định cấu trúc package.
+A capability like enterprise customer management may encompass multiple models or contexts when rules and ownership differ. Conversely, one bounded context can support multiple related capabilities. Analyze language, responsibilities, and invariants before finalizing package structure.
 
-## 6. Mẫu tổ chức bên trong một bounded context
+## 6. Organizational Pattern Inside a Bounded Context
 
-Sau khi xác định package cấp cao theo context, có thể tổ chức phần bên trong theo các lớp trách nhiệm. Một mẫu phổ biến là tách domain, application, infrastructure và giao diện vào các package con.
+After defining top-level packages by context, the internals can be organized by responsibility layers. A common pattern separates domain, application, infrastructure, and interface into sub-packages.
 
 ```text
 com.example.shop
@@ -161,47 +161,47 @@ com.example.shop
     └── presentation
 ```
 
-Đây là một cách tổ chức tham khảo, không phải cấu trúc bắt buộc. Context đơn giản có thể dùng ít package hơn; context lớn có thể chia theo use case hoặc capability nội bộ. Điều quan trọng là giữ trách nhiệm và hướng phụ thuộc rõ ràng.
+This is a reference layout, not a mandatory structure. Simple contexts can use fewer packages; large contexts can divide by internal use case or capability. What matters is keeping responsibilities and dependency directions clear.
 
 ### 6.1. Domain
 
-Package `domain` chứa mô hình và quy tắc nghiệp vụ của bounded context:
+The `domain` package contains the bounded context's business model and rules:
 
-- Entity và Value Object.
-- Aggregate và invariant.
-- Domain Service khi hành vi không tự nhiên thuộc một entity/value object.
-- Domain Event.
-- Policy hoặc specification nghiệp vụ.
-- Repository interface nếu domain/application cần trừu tượng hóa việc lưu aggregate.
+- Entities and Value Objects.
+- Aggregates and invariants.
+- Domain Services when behavior does not naturally belong to an entity/value object.
+- Domain Events.
+- Business policies or specifications.
+- Repository interfaces if domain/application needs to abstract aggregate persistence.
 
-Domain không nên phụ thuộc vào framework web, ORM, message broker hoặc chi tiết cơ sở dữ liệu. Nó cần thể hiện nghiệp vụ bằng ngôn ngữ của context.
+Domain should not depend on web frameworks, ORMs, message brokers, or database details. It should express business logic in the context's language.
 
 ### 6.2. Application
 
-Package `application` điều phối use case. Nó nhận yêu cầu từ bên ngoài, nạp mô hình cần thiết qua port, gọi hành vi domain, lưu kết quả và phát các thông điệp tích hợp theo quy trình đã xác định.
+The `application` package orchestrates use cases. It receives external requests, loads required models via ports, invokes domain behavior, persists results, and emits integration messages according to defined workflows.
 
-Application service không nên trở thành nơi chứa toàn bộ quy tắc nghiệp vụ. Nếu điều kiện hoặc quyết định thuộc mô hình miền, hãy đặt nó trong domain model hoặc policy phù hợp. Application chủ yếu điều phối trình tự và ranh giới giao dịch.
+Application services should not become the home for all business rules. If a condition or decision belongs to the domain model, place it in the domain model or appropriate policy. Application primarily coordinates sequencing and transaction boundaries.
 
 ### 6.3. Infrastructure
 
-Package `infrastructure` hiện thực các chi tiết kỹ thuật:
+The `infrastructure` package implements technical details:
 
-- Repository implementation dùng JPA, JDBC hoặc công nghệ lưu trữ khác.
-- Adapter cho message broker và hệ thống bên ngoài.
-- Cấu hình client, serialization và transaction.
-- Outbox, inbox hoặc cơ chế tích hợp kỹ thuật.
+- Repository implementations using JPA, JDBC, or another storage technology.
+- Adapters for message brokers and external systems.
+- Client, serialization, and transaction configurations.
+- Outbox, inbox, or technical integration mechanisms.
 
-Infrastructure phụ thuộc vào abstraction mà domain/application định nghĩa. Domain không nên import ngược implementation của infrastructure.
+Infrastructure depends on abstractions defined by domain/application. Domain should not import infrastructure implementations in return.
 
-### 6.4. Presentation hoặc inbound adapter
+### 6.4. Presentation or Inbound Adapters
 
-Package `presentation` chứa REST controller, GraphQL resolver, consumer endpoint hoặc giao diện đầu vào khác. Nó chuyển đổi request thành command/query của application và chuyển kết quả thành response phù hợp.
+The `presentation` package contains REST controllers, GraphQL resolvers, consumer endpoints, or other input interfaces. It converts requests into application commands/queries and translates results into appropriate responses.
 
-Controller nên mỏng: kiểm tra định dạng đầu vào, xác thực quyền truy cập ở lớp phù hợp, gọi use case và ánh xạ kết quả. Không đặt quy tắc miền quan trọng trong controller.
+Controllers should remain thin: validate input formats, verify access at the appropriate layer, call the use case, and map results. Do not place critical domain rules in controllers.
 
-## 7. Ví dụ Java: cấu trúc theo context
+## 7. Java Example: Structuring by Context
 
-Giả sử ứng dụng Java triển khai modular monolith cho bán lẻ. Cấu trúc package có thể như sau:
+Suppose a Java application implements a modular monolith for retail. The package structure might look like:
 
 ```text
 src/main/java/com/acme/retail
@@ -235,7 +235,7 @@ src/main/java/com/acme/retail
     └── presentation
 ```
 
-Một use case trong Sales Context có thể phụ thuộc vào một port do chính Sales sở hữu:
+A use case in the Sales Context can depend on a port owned by Sales itself:
 
 ```java
 package com.acme.retail.sales.application.port;
@@ -252,13 +252,13 @@ public interface StockReservation {
 }
 ```
 
-Port diễn đạt nhu cầu của Sales: nó cần yêu cầu giữ hàng. Nó không nhất thiết phải biết Inventory dùng REST, messaging hay gọi một module Java khác.
+The port expresses Sales's need: it needs to request stock reservation. It does not need to know whether Inventory uses REST, messaging, or calls another Java module.
 
-Inventory công bố một API riêng, chỉ chứa Published Language và facade cần thiết. Ví dụ, package `inventory.api` có thể cung cấp:
+Inventory exposes a dedicated API containing only the Published Language and needed facade. For example, the `inventory.api` package may provide:
 
-Trong Java, mỗi kiểu top-level khai báo `public` dưới đây được đặt trong file riêng có tên tương ứng.
+In Java, each `public` top-level type declared below is placed in its own correspondingly named file.
 
-Các ví dụ dùng `record` và `Stream.toList()`, phù hợp với Java 16 trở lên. Với phiên bản Java cũ hơn, có thể dùng lớp bất biến thông thường và collector tương ứng.
+The examples use `record` and `Stream.toList()`, suitable for Java 16 and later. For older Java versions, regular immutable classes and corresponding collectors can be used.
 
 ```java
 package com.acme.retail.inventory.api;
@@ -283,7 +283,7 @@ public record ReservationResponse(
 ) {}
 ```
 
-Ở phía Sales, adapter thuộc `sales.infrastructure` hiện thực port mà application cần và chuyển đổi kiểu dữ liệu của Sales sang Published Language của Inventory:
+On the Sales side, an adapter in `sales.infrastructure` implements the port needed by application and translates Sales types to Inventory's Published Language:
 
 ```java
 package com.acme.retail.sales.infrastructure.inventory;
@@ -324,9 +324,9 @@ public final class InventoryStockReservationAdapter
 }
 ```
 
-Trong ví dụ, `InventoryApi` và các record thuộc Published Language do Inventory sở hữu; `StockReservation` và `ReservationResult` thuộc nhu cầu của Sales; adapter nối hai mô hình. Giá trị địa điểm và đơn vị trong ví dụ chỉ là minh họa, hệ thống thật phải lấy chúng từ dữ liệu nghiệp vụ phù hợp. Khi chạy trong cùng tiến trình, adapter có thể gọi facade công khai của Inventory. Khi tách tiến trình, implementation của `InventoryApi` có thể gọi HTTP hoặc message broker mà không làm thay đổi domain model của Sales.
+In the example, `InventoryApi` and the records belong to Inventory's Published Language; `StockReservation` and `ReservationResult` belong to Sales's needs; the adapter bridges the two models. Location and unit values in the example are illustrative; a real system must obtain them from appropriate business data. When running in the same process, the adapter can call Inventory's public facade. When split across processes, the `InventoryApi` implementation can use HTTP or a message broker without changing Sales's domain model.
 
-Ví dụ về application service trong Sales phụ thuộc vào port do Sales sở hữu:
+Example of an application service in Sales depending on a Sales-owned port:
 
 ```java
 package com.acme.retail.sales.application;
@@ -344,30 +344,30 @@ public final class PlaceOrderHandler {
     }
 
     public PlaceOrderResult handle(PlaceOrderCommand command) {
-        // Tạo và kiểm tra đơn bằng mô hình Sales.
-        // Gọi port của Sales; adapter sẽ chuyển đổi sang API của Inventory.
-        // Lưu và trả kết quả theo quy tắc use case.
+        // Create and validate the order using the Sales model.
+        // Call the Sales port; the adapter converts to Inventory's API.
+        // Save and return results per use-case rules.
         return PlaceOrderResult.accepted();
     }
 }
 ```
 
-Phần thân được rút gọn để tập trung vào cấu trúc package. Trong hệ thống thực tế, cần xử lý giao dịch, timeout, kết quả chưa xác định, idempotency và quy trình bù trừ theo yêu cầu nghiệp vụ.
+The body is abbreviated to focus on package structure. In a real system, transactions, timeouts, uncertain results, idempotency, and compensating workflows must be handled according to business requirements.
 
-## 8. Quy tắc phụ thuộc giữa các package
+## 8. Dependency Rules Between Packages
 
-Tổ chức package theo context chỉ có ý nghĩa nếu các ranh giới được giữ trong mã nguồn. Nếu `sales` có thể import mọi lớp nội bộ của `inventory`, hai package vẫn phụ thuộc chặt dù nằm ở hai thư mục khác nhau.
+Organizing packages by context is meaningful only if boundaries are enforced in source code. If `sales` can import every internal class of `inventory`, the two packages remain tightly coupled even though they sit in different directories.
 
-### 8.1. Nguyên tắc cơ bản
+### 8.1. Fundamental Rules
 
-- Domain chỉ phụ thuộc vào các abstraction và kiểu miền cần thiết.
-- Application điều phối domain và phụ thuộc vào các port mà use case cần.
-- Infrastructure hiện thực port và phụ thuộc vào thư viện hoặc hệ thống bên ngoài.
-- Presentation gọi application, không tự thực hiện quy tắc nghiệp vụ.
-- Context khác chỉ sử dụng hợp đồng công khai được cho phép.
-- Không truy cập trực tiếp repository, entity hoặc bảng dữ liệu nội bộ của context khác.
+- Domain depends only on necessary abstractions and domain types.
+- Application orchestrates domain and depends on ports required by use cases.
+- Infrastructure implements ports and depends on libraries or external systems.
+- Presentation calls application and does not enforce business rules itself.
+- Other contexts use only permitted public contracts.
+- Never directly access internal repositories, entities, or data tables of another context.
 
-Hướng phụ thuộc trong một context thường có thể mô tả như sau:
+Dependency direction inside a context can typically be illustrated as:
 
 ```mermaid
 flowchart TD
@@ -378,47 +378,47 @@ flowchart TD
     I -. implements .-> PORT
 ```
 
-Mũi tên biểu diễn phụ thuộc mã nguồn ở mức khái quát. Cách tổ chức cụ thể có thể khác, nhưng domain không nên bị buộc phụ thuộc vào framework hoặc chi tiết lưu trữ.
+Arrows represent source-code dependencies at a high level. Concrete layouts may vary, yet domain should not be forced to depend on frameworks or storage details.
 
-### 8.2. Không gọi repository của context khác
+### 8.2. Do Not Call Another Context's Repository
 
-Ví dụ không nên làm:
+Example of what not to do:
 
 ```java
-// Sales truy cập thẳng repository nội bộ của Inventory.
+// Sales directly accesses Inventory's internal repository.
 InventoryStockEntity stock = inventoryJpaRepository.findBySku(sku);
 ```
 
-Cách này khiến Sales phụ thuộc vào persistence model và cách lưu trữ của Inventory. Nếu Inventory đổi schema hoặc cách tính tồn khả dụng, Sales có thể phải thay đổi theo.
+This couples Sales to Inventory's persistence model and storage implementation. If Inventory changes its schema or available-stock calculation, Sales may have to change as well.
 
-Thay vào đó, Sales nên gọi một use case hoặc contract công khai như `InventoryGateway`, nhận kết quả có ngữ nghĩa và tự chuyển đổi sang mô hình của mình.
+Instead, Sales should call a use case or public contract like `InventoryGateway`, receive a semantically meaningful result, and translate it into its own model.
 
-### 8.3. Tránh phụ thuộc vòng
+### 8.3. Avoid Circular Dependencies
 
-Nếu Sales import Inventory, đồng thời Inventory import Sales, hai context không còn độc lập. Cần xem lại quyền sở hữu hợp đồng và hướng phụ thuộc. Một số cách giải quyết:
+If Sales imports Inventory while Inventory imports Sales, the two contexts are no longer independent. Review contract ownership and dependency direction. Ways to resolve this:
 
-- Đặt Published Language hoặc integration contract ở package/API có chủ sở hữu rõ.
-- Dùng port do bên gọi định nghĩa và adapter để nối với provider.
-- Dùng event để thông báo thay đổi khi không cần phản hồi đồng bộ.
-- Dùng ACL khi mô hình hai bên khác nhau đáng kể.
+- Place the Published Language or integration contract in a package/API with a clear owner.
+- Use a port defined by the caller and an adapter connecting to the provider.
+- Use events to notify of changes when synchronous replies are not needed.
+- Use an ACL when the two models differ substantially.
 
-Không nên tạo một package `shared` khổng lồ chỉ để phá vòng phụ thuộc. Chỉ chia sẻ các kiểu thực sự ổn định, có ý nghĩa chung và có quy tắc quản trị rõ ràng.
+Do not create a giant `shared` package just to break circular dependencies. Only share types that are truly stable, have common meaning, and have clear governance rules.
 
-## 9. Kiểm soát ranh giới trong Java
+## 9. Enforcing Boundaries in Java
 
-Java cung cấp một số cơ chế giúp kiểm soát truy cập, nhưng package name đơn thuần không tạo ra module boundary tuyệt đối.
+Java provides several mechanisms to help control access, though package names alone do not create strict module boundaries.
 
-### 9.1. Dùng package-private có chủ đích
+### 9.1. Use Package-Private Intentionally
 
-Trong Java, thành phần không khai báo `public`, `protected` hoặc `private` có package-private access. Các lớp trong cùng package có thể truy cập chúng, còn lớp ở package khác không thể sử dụng trực tiếp.
+In Java, members without `public`, `protected`, or `private` have package-private access. Classes in the same package can access them, while classes in other packages cannot use them directly.
 
-Điều này hữu ích để giữ implementation nội bộ. Ví dụ, chỉ công bố facade hoặc interface cần thiết ở mức `public`; giữ các handler, mapper và helper nội bộ ở phạm vi package khi phù hợp.
+This helps keep implementations internal. For example, expose only necessary facades or interfaces as `public`; keep internal handlers, mappers, and helpers package-scoped when appropriate.
 
-Tuy nhiên, package-private không tự bảo vệ toàn bộ bounded context nếu mọi package con đều công khai quá nhiều lớp hoặc nếu các context cùng nằm trong một package tổng có nhiều quyền truy cập.
+However, package-private alone does not protect an entire bounded context if sub-packages expose too many public classes or if contexts share an overly permissive parent package.
 
-### 9.2. Dùng Java Platform Module System khi phù hợp
+### 9.2. Use the Java Platform Module System When Appropriate
 
-JPMS cho phép định nghĩa module bằng `module-info.java` và chỉ export những package cần công bố. Ví dụ:
+JPMS lets you define modules with `module-info.java` and export only the packages meant to be public. For example:
 
 ```java
 module com.acme.retail.inventory {
@@ -428,21 +428,21 @@ module com.acme.retail.inventory {
 }
 ```
 
-Các package nội bộ của Inventory không được export sẽ không thể được module khác truy cập theo quy tắc JPMS thông thường. JPMS có thể tăng cường ranh giới compile-time, nhưng cần cân nhắc framework, reflection, test và cách đóng gói ứng dụng.
+Internal Inventory packages that are not exported cannot be accessed by other modules under standard JPMS rules. JPMS strengthens compile-time boundaries, though frameworks, reflection, tests, and application packaging must be considered.
 
-### 9.3. Dùng build module để tăng mức cô lập
+### 9.3. Use Build Modules for Stronger Isolation
 
-Một modular monolith có thể chia thành nhiều Gradle/Maven module trong cùng repository. Mỗi module công bố API và khai báo dependency rõ ràng. Cách này giúp phát hiện phụ thuộc sai sớm hơn so với chỉ dùng package convention.
+A modular monolith can be divided into multiple Gradle/Maven modules in the same repository. Each module publishes an API and declares dependencies explicitly. This catches invalid dependencies earlier than package conventions alone.
 
-Không cần tạo build module cho mọi package. Chỉ nên nâng một bounded context thành module build khi lợi ích về quyền sở hữu, kiểm soát dependency, build hoặc tái sử dụng lớn hơn chi phí cấu hình và bảo trì.
+There is no need to create a build module for every package. Promote a bounded context to a build module only when benefits in ownership, dependency control, builds, or reuse outweigh configuration and maintenance overhead.
 
-## 10. Chọn mức độ phân rã phù hợp
+## 10. Choosing an Appropriate Granularity
 
-Không có một cây package duy nhất đúng cho mọi ứng dụng. Có thể chọn cấu trúc đơn giản hoặc chi tiết tùy kích thước context, số lượng use case, độ phức tạp nghiệp vụ và cách đội ngũ làm việc.
+There is no single package tree right for every application. You can choose a simpler or more detailed structure depending on context size, number of use cases, business complexity, and how the team works.
 
-### 10.1. Context nhỏ
+### 10.1. Small Context
 
-Một context có ít hành vi có thể dùng cấu trúc gọn:
+A context with few behaviors can use a compact structure:
 
 ```text
 inventory
@@ -453,11 +453,11 @@ inventory
 └── JpaInventoryRepository.java
 ```
 
-Khi trách nhiệm còn đơn giản, việc tạo nhiều tầng package rỗng có thể làm tăng điều hướng mà không tăng tính rõ ràng.
+When responsibilities are still simple, creating many empty package layers can increase navigation without increasing clarity.
 
-### 10.2. Context vừa
+### 10.2. Medium Context
 
-Khi xuất hiện nhiều use case và adapter, có thể tách:
+As more use cases and adapters appear, you can separate:
 
 ```text
 inventory
@@ -468,9 +468,9 @@ inventory
 └── presentation
 ```
 
-### 10.3. Context lớn
+### 10.3. Large Context
 
-Context lớn có thể tiếp tục chia theo capability hoặc nhóm use case bên trong, sau đó đặt các tầng trách nhiệm ở phạm vi cần thiết:
+A large context can split further by internal capability or use-case group, then place responsibility layers within each scope as needed:
 
 ```text
 inventory
@@ -489,13 +489,13 @@ inventory
 └── api
 ```
 
-Chỉ chia nhỏ khi các phần có mục tiêu, quy tắc, vòng đời hoặc nhịp thay đổi đủ khác nhau. Nếu mọi package con vẫn phải truy cập mọi thứ của nhau, việc phân rã có thể chỉ làm cây thư mục sâu hơn.
+Only split further when parts have sufficiently distinct goals, rules, lifecycles, or rates of change. If every sub-package still needs to access everything in the others, further decomposition may only deepen the directory tree.
 
-## 11. Package theo capability và package theo layer có thể kết hợp
+## 11. Capability-Based and Layer-Based Packaging Can Be Combined
 
-Không cần chọn tuyệt đối một trong hai. Một cách phổ biến là **package theo capability/context ở cấp cao**, sau đó **package theo layer hoặc adapter ở bên trong**.
+You do not have to choose strictly one over the other. A common approach is **packaging by capability/context at the top level**, then **packaging by layer or adapter inside**.
 
-Ví dụ:
+For example:
 
 ```text
 com.acme.retail
@@ -516,37 +516,37 @@ com.acme.retail
     └── presentation
 ```
 
-Cấu trúc này giữ các lớp liên quan đến một nghiệp vụ gần nhau, đồng thời vẫn thể hiện hướng phụ thuộc bên trong context. Nó cũng giúp một context có thể được chuyển sang module build hoặc deployable riêng khi cần mà không phải di chuyển toàn bộ mã nguồn từ các package kỹ thuật dùng chung.
+This structure keeps classes related to a business area close together while still showing dependency direction inside each context. It also makes moving a context to a separate build module or deployable easier when needed without having to extract code out of shared technical packages.
 
-## 12. Đặt tên và quản lý package `shared`, `common` và `kernel`
+## 12. Naming and Managing `shared`, `common`, and `kernel` Packages
 
-Các package dùng chung thường bắt đầu nhỏ nhưng dễ trở thành nơi chứa mọi thứ không biết đặt ở đâu. Cần có tiêu chí rõ trước khi đưa một kiểu dữ liệu vào đó.
+Shared packages often start small yet easily become catch-alls for anything without a clear home. Set clear criteria before putting a type there.
 
-### 12.1. Khi nào có thể chia sẻ?
+### 12.1. When Is Sharing Appropriate?
 
-Một kiểu có thể phù hợp để chia sẻ khi:
+A type may be suitable for sharing when:
 
-- Nó thực sự có cùng ý nghĩa trong các context sử dụng.
-- Nó ổn định và thay đổi có quy trình phối hợp rõ.
-- Không kéo theo quy tắc nghiệp vụ riêng của một context.
-- Có chủ sở hữu và mục đích sử dụng được xác định.
-- Chi phí chia sẻ thấp hơn chi phí chuyển đổi hoặc duy trì bản sao.
+- It truly has the same meaning across consuming contexts.
+- It is stable and changes follow a clear coordination process.
+- It does not pull in business rules specific to one context.
+- It has a defined owner and usage purpose.
+- The cost of sharing is lower than the cost of translation or maintaining duplicates.
 
-Ví dụ, một kiểu `CorrelationId` thuần kỹ thuật có thể được dùng chung. Nhưng `Money`, `Customer`, `Product` hoặc `Address` không tự động là khái niệm chung; mỗi context có thể cần quy tắc, đơn vị hoặc vòng đời khác nhau.
+For example, a purely technical `CorrelationId` type can be shared. However, `Money`, `Customer`, `Product`, or `Address` are not automatically shared concepts; each context may require different rules, units, or lifecycles.
 
-### 12.2. Shared Kernel trong DDD
+### 12.2. Shared Kernel in DDD
 
-Shared Kernel là một phần mô hình được hai hoặc nhiều context/nhóm thống nhất chia sẻ. Nó khác với một package `common` tùy tiện. Phần dùng chung cần có phạm vi nhỏ, quyền sở hữu chung, quy trình thay đổi và kiểm thử tương thích.
+A Shared Kernel is a part of a model agreed upon and shared by two or more contexts/teams. It differs from an arbitrary `common` package. The shared portion must have a small scope, shared ownership, a change process, and compatibility tests.
 
-Nếu hai nhóm không thể phối hợp khi thay đổi, Shared Kernel có thể tạo ra phụ thuộc lớn hơn lợi ích. Trong trường hợp đó, hai mô hình riêng với adapter hoặc mapping có thể an toàn hơn.
+If two teams cannot coordinate changes, a Shared Kernel can create more coupling than benefit. In that case, two separate models with adapters or mappings may be safer.
 
-### 12.3. Tránh package tiện ích không có ranh giới
+### 12.3. Avoid Unbounded Utility Packages
 
-Một package `util` hoặc `common` không nên chứa logic nghiệp vụ chỉ vì nhiều nơi gọi nó. Hãy đặt quy tắc ở context sở hữu nó. Nếu một hàm có vẻ dùng chung nhưng ý nghĩa khác nhau, giữ các implementation riêng và đặt tên theo nghiệp vụ.
+A `util` or `common` package should not contain business logic merely because multiple places call it. Place rules in the context that owns them. If a function looks shared yet has different meanings, keep separate implementations and name them after the business domain.
 
-## 13. Tổ chức test theo bounded context
+## 13. Organizing Tests by Bounded Context
 
-Cấu trúc test nên giúp xác định nhanh phạm vi hành vi đang được kiểm tra. Có thể phản chiếu cấu trúc package chính:
+Test structure should make it quick to identify the scope of behavior under test. It can mirror the main package structure:
 
 ```text
 src/test/java/com/acme/retail
@@ -563,22 +563,22 @@ src/test/java/com/acme/retail
     └── payment_sales
 ```
 
-Các nhóm kiểm thử có thể gồm:
+Test groups can include:
 
-- **Domain unit tests:** kiểm tra invariant, hành vi entity, value object và policy.
-- **Application tests:** kiểm tra điều phối use case và các port.
-- **Adapter tests:** kiểm tra repository, API client, message publisher/consumer.
-- **Contract tests:** xác nhận Published Language và hợp đồng giữa context.
-- **Architecture tests:** kiểm tra dependency rule, package access và cấm phụ thuộc chéo.
-- **End-to-end tests:** kiểm tra một số luồng nghiệp vụ quan trọng xuyên nhiều context.
+- **Domain unit tests:** verify invariants, entity behavior, value objects, and policies.
+- **Application tests:** verify use-case orchestration and ports.
+- **Adapter tests:** verify repositories, API clients, and message publishers/consumers.
+- **Contract tests:** verify Published Language and contracts between contexts.
+- **Architecture tests:** verify dependency rules, package access, and disallow cross-dependencies.
+- **End-to-end tests:** verify selected critical business flows across multiple contexts.
 
-Không nên chỉ dựa vào end-to-end test để kiểm tra mọi quy tắc. Domain test thường nhanh và chỉ rõ hành vi sai ở đâu; contract test giúp phát hiện lệch hợp đồng giữa các context.
+Do not rely solely on end-to-end tests to verify every rule. Domain tests are usually fast and pinpoint where behavior fails; contract tests catch contract drift between contexts.
 
-## 14. Kiểm soát dependency bằng kiểm thử kiến trúc
+## 14. Enforcing Dependencies with Architecture Tests
 
-Quy tắc package cần được kiểm tra tự động khi hệ thống đủ lớn. Một số công cụ như ArchUnit có thể diễn đạt dependency rule trong test Java.
+Package rules should be verified automatically once a system grows large enough. Tools like ArchUnit can express dependency rules in Java tests.
 
-Ví dụ ý tưởng: domain không được phụ thuộc vào presentation hoặc infrastructure:
+Conceptual example: domain must not depend on presentation or infrastructure:
 
 ```java
 @AnalyzeClasses(packages = "com.acme.retail")
@@ -593,7 +593,7 @@ class DomainDependencyTest {
 }
 ```
 
-Có thể bổ sung quy tắc cho context:
+Rules for contexts can be added:
 
 ```java
 @ArchTest
@@ -604,47 +604,47 @@ static final ArchRule salesMustNotUseInventoryInternals =
         .resideInAnyPackage("..inventory.domain..", "..inventory.infrastructure..");
 ```
 
-Ví dụ này minh họa ý tưởng, cần điều chỉnh package pattern theo cấu trúc thật. Nếu Sales được phép dùng `inventory.api`, hãy chỉ cấm các package nội bộ và cho phép API công khai. Kiểm thử kiến trúc nên phản ánh hợp đồng thực tế, không cấm mọi phụ thuộc một cách máy móc.
+This example illustrates the idea; adjust package patterns to match the actual structure. If Sales is allowed to use `inventory.api`, forbid only internal packages and permit the public API. Architecture tests should reflect real contracts rather than blocking every dependency mechanically.
 
-## 15. Lộ trình tái cấu trúc từ package theo layer sang package theo context
+## 15. Roadmap for Refactoring from Layer Packages to Context Packages
 
-Không nhất thiết phải viết lại toàn bộ ứng dụng. Có thể di chuyển dần theo một năng lực nghiệp vụ có phạm vi rõ.
+You do not have to rewrite the entire application. You can migrate incrementally starting with a business capability that has a clear boundary.
 
-### Bước 1: Khảo sát dependency hiện tại
+### Step 1: Audit Current Dependencies
 
-Lập danh sách use case, lớp chính, repository, entity, controller và các phụ thuộc giữa chúng. Xác định lớp nào thuộc năng lực nào và nơi nào đang chứa nhiều nghiệp vụ khác nhau.
+List key use cases, classes, repositories, entities, controllers, and dependencies among them. Identify which classes belong to which capabilities and where unrelated business areas are mixed together.
 
-### Bước 2: Chọn một capability để thử
+### Step 2: Pick a Capability to Pilot
 
-Chọn phần có ranh giới tương đối rõ, ít phụ thuộc ngoài hoặc đang có nhu cầu thay đổi. Không nhất thiết chọn module lớn nhất. Một thử nghiệm nhỏ giúp nhóm kiểm tra quy ước package trước khi mở rộng.
+Choose an area with a relatively clear boundary, few external dependencies, or active need for change. It does not have to be the largest module. A small pilot lets the team validate package conventions before scaling out.
 
-### Bước 3: Xác định bounded context và mô hình
+### Step 3: Define the Bounded Context and Model
 
-Làm rõ thuật ngữ, quy tắc, dữ liệu và quyền sở hữu. Không chỉ di chuyển file theo tên bảng hoặc controller. Một lớp cần được đặt theo trách nhiệm nghiệp vụ và mô hình mà nó phục vụ.
+Clarify terminology, rules, data, and ownership. Do not simply move files by table name or controller. Each class should be placed according to business responsibility and the model it serves.
 
-### Bước 4: Tạo package cấp context
+### Step 4: Create the Context-Level Package
 
-Đưa các thành phần của capability vào package mới. Trong giai đoạn đầu có thể giữ adapter cũ hoặc facade tương thích để tránh làm thay đổi hành vi bên ngoài.
+Move the capability's components into the new package. Early on, old adapters or compatibility facades can be kept to avoid changing external behavior.
 
-### Bước 5: Đưa quy tắc về đúng domain model
+### Step 5: Move Rules Back to the Right Domain Model
 
-Tách quy tắc khỏi controller hoặc service kỹ thuật khi chúng thực sự thuộc nghiệp vụ. Đảm bảo domain không phụ thuộc vào framework và persistence.
+Extract rules from controllers or technical services when they truly belong to the business. Ensure domain does not depend on frameworks or persistence.
 
-### Bước 6: Thiết lập API và dependency rule
+### Step 6: Establish APIs and Dependency Rules
 
-Chỉ công bố các kiểu và use case cần thiết. Chuyển truy cập trực tiếp giữa các package thành contract, port hoặc event phù hợp. Thêm kiểm thử kiến trúc để ngăn phụ thuộc sai quay trở lại.
+Expose only necessary types and use cases. Convert direct calls across packages into appropriate contracts, ports, or events. Add architecture tests to prevent unwanted dependencies from creeping back.
 
-### Bước 7: Cập nhật test và tài liệu
+### Step 7: Update Tests and Documentation
 
-Di chuyển hoặc bổ sung test theo context, cập nhật sơ đồ package, hướng dẫn và ownership. Kiểm tra các luồng xuyên context sau mỗi đợt thay đổi.
+Move or add context-scoped tests, and update package diagrams, guidelines, and ownership. Verify cross-context flows after each wave of changes.
 
-### Bước 8: Lặp lại và loại bỏ đường cũ
+### Step 8: Iterate and Remove Legacy Paths
 
-Khi capability đầu tiên ổn định, áp dụng quy ước cho phần tiếp theo. Xóa facade hoặc package cũ khi không còn consumer. Không giữ song song hai cấu trúc vô thời hạn.
+Once the first capability stabilizes, apply conventions to the next area. Remove legacy facades or packages once no consumers remain. Do not maintain two structures in parallel indefinitely.
 
-## 16. Ví dụ so sánh trước và sau
+## 16. Before-and-After Comparison Example
 
-Giả sử một ứng dụng ban đầu có:
+Suppose an application initially has:
 
 ```text
 com.acme.retail
@@ -666,7 +666,7 @@ com.acme.retail
     └── PaymentEntity.java
 ```
 
-Sau khi phân tích bounded context, có thể tổ chức:
+After bounded context analysis, it can be organized as:
 
 ```text
 com.acme.retail
@@ -690,31 +690,31 @@ com.acme.retail
     └── presentation
 ```
 
-Sự khác biệt quan trọng là người đọc có thể xác định trách nhiệm theo nghiệp vụ và xem API công khai của mỗi context. Tuy nhiên, chỉ đổi tên thư mục chưa đủ. Cần chuyển quyền sở hữu mô hình, giảm truy cập chéo và thực thi dependency rule để ranh giới có hiệu lực.
+The key difference is that readers can identify responsibilities by business area and inspect each context's public API. However, renaming folders alone is not enough. Model ownership must be transferred, cross-access reduced, and dependency rules enforced for boundaries to take effect.
 
-## 17. Checklist đánh giá cấu trúc package
+## 17. Package Structure Evaluation Checklist
 
-Trước khi xem cấu trúc package là phù hợp với DDD, hãy kiểm tra:
+Before considering a package structure well-suited to DDD, verify:
 
-- [ ] Package cấp cao thể hiện năng lực hoặc bounded context có ý nghĩa nghiệp vụ.
-- [ ] Tên package dùng ngôn ngữ mà chuyên gia nghiệp vụ có thể nhận ra.
-- [ ] Mỗi context sở hữu mô hình và quy tắc riêng.
-- [ ] Các lớp cùng phục vụ một use case được nhóm gần nhau.
-- [ ] Domain không phụ thuộc framework, database hoặc giao diện.
-- [ ] Application điều phối use case, không trở thành nơi chứa mọi quy tắc.
-- [ ] Infrastructure hiện thực adapter và port ở đúng ranh giới.
-- [ ] Context khác chỉ truy cập hợp đồng công khai.
-- [ ] Không có truy cập trực tiếp vào repository hoặc entity nội bộ của context khác.
-- [ ] Không có phụ thuộc vòng giữa các context.
-- [ ] Package `common` hoặc `shared` có phạm vi và chủ sở hữu rõ.
-- [ ] Test và architecture rule bảo vệ các dependency quan trọng.
-- [ ] Mức phân rã không tạo ra quá nhiều package rỗng hoặc abstraction không cần thiết.
-- [ ] Cấu trúc hỗ trợ cách nhóm phát triển sở hữu và thay đổi nghiệp vụ.
+- [ ] Top-level packages represent business capabilities or bounded contexts with clear business meaning.
+- [ ] Package names use terminology domain experts can recognize.
+- [ ] Each context owns its own model and rules.
+- [ ] Classes serving the same use case are grouped close together.
+- [ ] Domain does not depend on frameworks, databases, or UIs.
+- [ ] Application orchestrates use cases rather than becoming a container for all rules.
+- [ ] Infrastructure implements adapters and ports at the proper boundaries.
+- [ ] Other contexts access only public contracts.
+- [ ] No direct access to internal repositories or entities of other contexts exists.
+- [ ] No circular dependencies exist between contexts.
+- [ ] Any `common` or `shared` package has a clear scope and owner.
+- [ ] Tests and architecture rules protect critical dependencies.
+- [ ] Granularity does not create excessive empty packages or unnecessary abstractions.
+- [ ] The structure supports how development teams own and evolve the business.
 
-## 18. Kết nối với các phần khác của DDD
+## 18. Connecting with Other Parts of DDD
 
-Tổ chức package theo bounded context là cách đưa kết quả **Strategic Design** vào cấu trúc mã nguồn. Domain, subdomain và business capability giúp hiểu các phần nghiệp vụ; bounded context xác định nơi mô hình và ngôn ngữ có hiệu lực; Context Map mô tả quan hệ giữa các context. Từ đó, package và module có thể được thiết kế để phản ánh quyền sở hữu và hợp đồng tích hợp.
+Organizing packages by bounded context is how the outcomes of **Strategic Design** are reflected in source-code structure. Domains, subdomains, and business capabilities help understand business areas; bounded contexts define where a model and language apply; a Context Map describes relationships between contexts. From there, packages and modules can be designed to reflect ownership and integration contracts.
 
-Ở bên trong từng context, **Tactical Design** cung cấp các khái niệm entity, value object, aggregate, repository và domain event để biểu diễn quy tắc. Cấu trúc package nên giúp các khái niệm này nằm trong phạm vi đúng, đồng thời giữ chi tiết hạ tầng ở bên ngoài domain model.
+Inside each context, **Tactical Design** provides concepts like entities, value objects, aggregates, repositories, and domain events to express rules. Package structure should keep these concepts within the right scope while keeping infrastructure details outside the domain model.
 
-Một cấu trúc package tốt không được đánh giá bằng số tầng hay số thư mục. Nó có giá trị khi người phát triển tìm được đúng nghiệp vụ, hiểu được quyền sở hữu, thay đổi một mô hình với phạm vi ảnh hưởng có thể dự đoán và giữ các bounded context giao tiếp qua hợp đồng rõ ràng.
+A good package structure is not judged by the number of layers or directories. It has value when developers can find the right business area, understand ownership, modify a model with a predictable blast radius, and keep bounded contexts communicating through clear contracts.

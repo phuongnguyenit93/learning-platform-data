@@ -1,65 +1,65 @@
-# Quantity parameter tampering — Chống sửa tham số số lượng để lạm dụng nghiệp vụ
+# Quantity parameter tampering — Defending against quantity manipulation to abuse business logic
 
-## 1. Khi số lượng trở thành công cụ tấn công logic
+## 1. When quantity becomes a logic attack vector
 
-**Quantity parameter tampering** là việc sửa, nhân bản hoặc tạo cách diễn giải khác nhau cho tham số số lượng nhằm làm hệ thống tính tiền, giữ tồn, áp quota, hoàn trả hoặc giao hàng trái quy tắc nghiệp vụ.
+**Quantity parameter tampering** is the modification, duplication, or creation of differing interpretations of a quantity parameter to make the system calculate payments, reserve inventory, enforce quotas, process refunds, or fulfill deliveries in violation of business rules.
 
-Không phải mọi thay đổi quantity đều là tấn công. Người dùng có thể hợp lệ khi đổi giỏ hàng từ 2 sang 3 sản phẩm. Lỗ hổng xuất hiện khi backend tin số lượng do client gửi mà không kiểm tra ý nghĩa, thẩm quyền, trạng thái và tính nhất quán qua toàn bộ quy trình.
+Not every quantity change is an attack. A user can legitimately update a cart from 2 to 3 items. A vulnerability arises when the backend trusts client-submitted quantities without checking semantics, authority, state, and consistency across the entire workflow.
 
-Bài thuộc chương **Parameter Tampering** của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. Trọng tâm là giữ cùng một ý nghĩa số lượng từ request đến giá, reservation, đơn đã commit và tác dụng tiếp theo; đồng thời ngăn bypass bằng số âm, dòng trùng, replay hoặc xử lý đồng thời.
+This lesson belongs to the **Parameter Tampering** chapter of the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module. The focus is on preserving the same quantity semantics from the request through pricing, reservation, committed orders, and downstream effects—while preventing bypasses via negative numbers, duplicate lines, replays, or concurrency.
 
-OWASP mô tả parameter tampering là thao túng các tham số trao đổi giữa client và server, trong đó giá và số lượng là những dữ liệu có thể bị sửa. Hidden field, cookie hoặc giá trị do JavaScript gửi không trở thành đáng tin chỉ vì người dùng bình thường không thấy ô nhập. [OWASP: Web Parameter Tampering](https://community.owasp.org/attacks/Web_Parameter_Tampering).
+OWASP describes parameter tampering as manipulating parameters exchanged between client and server, with price and quantity among the data susceptible to modification. Hidden fields, cookies, or JavaScript-sent values do not become trustworthy simply because normal users do not see an input box. [OWASP: Web Parameter Tampering](https://community.owasp.org/attacks/Web_Parameter_Tampering).
 
-Ví dụ xuyên suốt là một giỏ hàng có các sản phẩm bán theo đơn vị nguyên:
+The running example is a shopping cart with items sold in integer units:
 
-- Chỉ cho sửa quantity khi cart ở `DRAFT`.
-- API đặt quantity nhận giá trị tuyệt đối, không tự hiểu là cộng thêm.
-- Quantity mỗi dòng trong `[1, 1000]`; xóa dòng dùng action riêng.
-- Tổng cùng SKU chịu cap trên đơn, còn tổng mua trong một cửa sổ chịu quota riêng.
-- Giá, quy cách đóng gói, warehouse và giá trị tồn có thẩm quyền do server xác định.
-- Checkout chốt một tập nhu cầu duy nhất để tính giá, giữ tồn và tạo order.
+- Quantity edits are allowed only when the cart is in `DRAFT`.
+- The set-quantity API accepts an absolute value, never implicitly treated as an increment.
+- Per-line quantity is within `[1, 1000]`; line removal uses a separate action.
+- Total per SKU is subject to an order cap, while total purchases within a window are subject to a separate quota.
+- Authoritative prices, packaging specs, warehouses, and stock levels are determined by the server.
+- Checkout locks a single demand set to calculate pricing, reserve inventory, and create the order.
 
-Các giới hạn là policy minh họa, cần thay bằng quy tắc thực tế khi triển khai.
+These limits are illustrative policies and should be replaced with actual rules during implementation.
 
-## 2. Những cách sửa quantity và hậu quả nghiệp vụ
+## 2. Ways quantity is tampered with and business consequences
 
-| Cách sửa | Lỗi thiết kế có thể bị lợi dụng | Hậu quả |
+| Tampering method | Exploitable design flaw | Consequence |
 | --- | --- | --- |
-| Quantity âm | Chỉ kiểm tra cận trên hoặc trừ tồn trực tiếp | Tổng tiền âm, tăng tồn/quota thay vì tiêu thụ |
-| Quantity bằng 0 | Dùng 0 như một nhánh đặc biệt không được định nghĩa | Nhận ưu đãi, reservation hoặc trạng thái không tương ứng |
-| Số lẻ cho hàng bán theo cái | Ép kiểu hoặc làm tròn im lặng | Trả tiền một lượng, xử lý một lượng khác |
-| Số rất lớn | Phép cộng/nhân tràn hoặc parser không có giới hạn | Tổng tiền sai, tốn tài nguyên, vượt cap |
-| Tham số cùng tên xuất hiện nhiều lần | Các lớp lấy lần đầu/lần cuối khác nhau | Validator kiểm tra một số, nghiệp vụ dùng số khác |
-| Nhiều dòng cùng SKU | Kiểm tra cap riêng từng dòng | Vượt giới hạn sản phẩm trên đơn |
-| Hai request đồng thời | Đọc lượng còn lại rồi ghi tách rời | Bán hoặc dùng quota vượt mức |
-| Retry một lệnh cộng quantity | Không có idempotency | Tăng quantity, giữ tồn hoặc tạo order nhiều lần |
-| Đổi quantity sau khi chốt quote/phê duyệt | Không bind dữ liệu quyết định với nội dung thực thi | Dùng giá hoặc phê duyệt của lượng cũ cho lượng mới |
-| Giả quantity ở action hủy/trả | Tin lượng client khai để hoàn tài nguyên | Hoàn nhiều hơn lượng thực sự đã giữ/mua |
+| Negative quantity | Checking only the upper bound or subtracting stock directly | Negative totals; increasing inventory/quota instead of consuming |
+| Zero quantity | Using 0 as an undefined special branch | Receiving undeserved promotions, reservations, or states |
+| Fractional numbers for discrete items | Silent casting or rounding | Paying for one amount, processing another |
+| Extremely large numbers | Overflowing addition/multiplication or unbounded parsers | Incorrect totals, resource exhaustion, bypassing caps |
+| Same parameter name appearing multiple times | Different layers picking first vs. last value | Validator checks one number, business logic uses another |
+| Multiple lines with the same SKU | Checking caps per line individually | Exceeding product limit per order |
+| Two concurrent requests | Reading remaining amount then writing separately | Overselling or exceeding quota |
+| Retrying an increment-quantity command | Missing idempotency | Increasing quantity, reserving stock, or creating orders repeatedly |
+| Changing quantity after locking quote/approval | Failing to bind decision data to execution contents | Using old quantity's price or approval for new quantity |
+| Faking quantity in cancel/return actions | Trusting client-claimed amount to release resources | Returning more than actually reserved/purchased |
 
-Một ví dụ lỗi ngắn:
+A short buggy example:
 
 ```java
 long subtotal = trustedUnitPriceMinor * quantity;
 stock.availableUnits -= quantity;
 ```
 
-Nếu `quantity = -5` lọt vào, việc trừ tồn có thể thành cộng thêm tồn, còn subtotal có thể âm. Nếu hệ thống chỉ kiểm tra subtotal không vượt hạn mức, giá trị âm thậm chí còn qua kiểm tra đó.
+If `quantity = -5` slips through, deducting stock turns into adding stock, and subtotal becomes negative. If the system only checks that subtotal does not exceed a limit, a negative value even passes that check.
 
-Với nhiều dòng, tổng tiền cuối cùng vẫn dương chưa chứng minh từng quantity hợp lệ. Một dòng âm có thể bù một phần tiền của dòng dương và để lại nghĩa vụ giao hàng không tương ứng.
+With multiple lines, a positive final total does not prove every line's quantity is valid. One negative line can offset part of a positive line's cost while leaving behind unbacked fulfillment obligations.
 
-## 3. Định nghĩa rõ quantity có ý nghĩa gì
+## 3. Clearly defining what quantity means
 
-### 3.1. Giá trị tuyệt đối và delta là hai loại lệnh
+### 3.1. Absolute values and deltas are two distinct command types
 
 ```text
-SetQuantity(5): quantity sau thao tác phải là 5.
-AddQuantity(5): quantity sau thao tác bằng quantity cũ cộng 5.
-RemoveLine: xóa dòng theo policy của cart.
+SetQuantity(5): quantity after the operation must be 5.
+AddQuantity(5): quantity after the operation equals old quantity plus 5.
+RemoveLine: remove the line according to cart policy.
 ```
 
-Không để cùng endpoint lúc thì hiểu `quantity` là tổng mới, lúc lại là lượng tăng thêm. Một retry `AddQuantity(5)` có thể cộng lần nữa nếu không được nhận diện là cùng thao tác.
+Do not let the same endpoint treat `quantity` as a new total in one situation and an increment in another. A retry of `AddQuantity(5)` can add again if not recognized as the same operation.
 
-Ví dụ API đặt quantity:
+Example set-quantity API:
 
 ```http
 PUT /carts/{cartId}/lines/{lineId}/quantity
@@ -72,35 +72,35 @@ Content-Type: application/json
 }
 ```
 
-Trong hợp đồng này, quantity là số nguyên dương tuyệt đối. `0` không tự trở thành xóa dòng; số âm không trở thành trả hàng. Nếu sản phẩm cho một quy ước khác, phải định nghĩa và kiểm tra riêng, không để từng adapter suy đoán.
+In this contract, quantity is an absolute positive integer. `0` does not implicitly delete the line; negative numbers do not become returns. If a product uses another convention, it must be defined and checked separately, without letting individual adapters guess.
 
-### 3.2. Đơn vị và quy cách phải có nguồn tin cậy
+### 3.2. Units and packaging must have a trusted source
 
-`quantity = 2` có thể nghĩa là hai cái, hai hộp hoặc hai kilogram. Nếu quy cách hộp gồm 12 cái, client không được tự thay `pack_size` từ 12 xuống 1 để tính tiền ít nhưng warehouse vẫn giao hai hộp.
+`quantity = 2` could mean two pieces, two boxes, or two kilograms. If a box contains 12 pieces, the client must not override `pack_size` from 12 down to 1 to pay less while the warehouse still ships two boxes.
 
-Ví dụ chính dùng đơn vị nguyên và một quy cách server đã xác định cho SKU. Nếu bán theo khối lượng, có thể chọn đơn vị nhỏ nhất như gram hoặc một decimal contract có scale rõ, rồi áp dụng thống nhất cho giá, cap và tồn. Không dùng phép ép từ `0.9` sang `0` làm bước chuẩn hóa.
+The main example uses integer units and a server-determined packaging spec per SKU. If selling by weight, one may choose the smallest unit like grams or a decimal contract with an explicit scale, then apply it uniformly to pricing, caps, and inventory. Do not cast `0.9` to `0` as a normalization step.
 
-Những trường như warehouse, đơn vị, hệ số quy đổi và lượng giao không được lấy tùy ý từ body để ghi đè dữ liệu sản phẩm/đơn đã xác minh.
+Fields like warehouse, unit, conversion factor, and fulfillment quantity must not be arbitrarily taken from the body to override verified product/order data.
 
-### 3.3. Chọn khóa đúng để cộng dồn
+### 3.3. Choosing the right key for aggregation
 
-Cap theo SKU phải cộng các dòng cùng SKU. Quota theo nhóm sản phẩm có thể còn phải cộng nhiều biến thể cùng nhóm, trong khi reservation có thể tách theo warehouse.
+Per-SKU caps must sum lines of the same SKU. Product-group quotas may need to sum multiple variants in the same group, while reservations may split by warehouse.
 
-Vì vậy không có một phép group chung cho mọi giới hạn. Cần chỉ rõ:
+Thus, there is no single grouping for all limits. One must specify:
 
-- Khóa tổng hợp để tính cap theo đơn.
-- Khóa quota theo chủ thể/tenant/cửa sổ.
-- Khóa allocation theo SKU, đơn vị cơ sở và vị trí tồn.
+- Aggregation key for per-order caps.
+- Quota key by subject/tenant/window.
+- Allocation key by SKU, base unit, and stock location.
 
-Trong ví dụ đơn giản, một cart dùng warehouse được server chọn và quantity cùng SKU được tổng hợp trước khi checkout.
+In the simplified example, a cart uses a server-selected warehouse and same-SKU quantities are aggregated before checkout.
 
-## 4. Một biểu diễn quantity được kiểm tra và sử dụng thống nhất
+## 4. One quantity representation validated and used consistently
 
-### 4.1. Từ chối đầu vào mơ hồ
+### 4.1. Rejecting ambiguous inputs
 
-Với hợp đồng JSON integer, cần xử lý rõ các trường hợp thiếu, null, số âm, quá lớn, số lẻ hoặc số dưới dạng chuỗi. Không trông chờ mỗi tầng tự ép kiểu về một giá trị “có vẻ hợp lý”.
+With a JSON integer contract, clearly handle missing values, nulls, negative numbers, overly large numbers, decimals, or numbers formatted as strings. Do not expect each layer to coerce them into a "plausible" value.
 
-Các ví dụ cần đưa vào kiểm thử:
+Cases to include in tests:
 
 ```http
 quantity=1&quantity=10000
@@ -113,13 +113,13 @@ quantity=1&quantity=10000
 }
 ```
 
-Hoặc URL khai quantity 1, body khai quantity 10. Nếu một lớp kiểm tra query còn lớp tính tiền dùng body, kết quả không còn được bảo vệ bởi lần validation đầu tiên.
+Or the URL specifies quantity 1 while the body specifies quantity 10. If one layer checks the query while the billing layer uses the body, the result is no longer protected by the first validation.
 
-Hợp đồng ví dụ chọn một nguồn duy nhất cho field quantity và từ chối giá trị lặp khi chỉ mong đợi một giá trị. OWASP WSTG nêu rủi ro parameter pollution khi các thành phần diễn giải cùng tham số lặp khác nhau; phải kiểm tra hành vi thực tế của stack, không giả định framework nào cũng giống nhau. [OWASP WSTG: HTTP Parameter Pollution](https://wstg.owasp.org/latest/11-Injection/03-HTTP_Parameter_Pollution/).
+The example contract picks a single source for the quantity field and rejects repeated values when a scalar is expected. OWASP WSTG highlights parameter pollution risks when components interpret repeated parameters differently; actual stack behavior must be tested rather than assuming all frameworks behave alike. [OWASP WSTG: HTTP Parameter Pollution](https://wstg.owasp.org/latest/11-Injection/03-HTTP_Parameter_Pollution/).
 
-### 4.2. Không sửa giá trị sai để tiếp tục
+### 4.2. Do not mutate bad values to continue
 
-Tránh các cách như:
+Avoid practices like:
 
 ```java
 quantity = Math.abs(quantity);
@@ -127,21 +127,21 @@ quantity = Math.max(1, Math.min(quantity, maxQuantity));
 quantity = (int) parsedDecimal;
 ```
 
-Chúng có thể thay đổi ý định, che dữ liệu bất thường hoặc tạo chênh lệch giữa lớp hash idempotency, lớp tính giá và lớp giao hàng. Một giá trị vượt miền nên bị từ chối hoặc đi qua quy trình ngoại lệ đã định nghĩa.
+These can alter intent, mask anomalous data, or create discrepancies across the idempotency hash layer, pricing layer, and fulfillment layer. An out-of-range value should be rejected or routed through a defined exception workflow.
 
-Chuẩn hóa hợp lệ, nếu có, phải được quy định trước và cùng dùng một kết quả đã chuẩn hóa. Không decode, parse hoặc diễn giải lại raw parameter ở một service phía sau theo quy tắc khác.
+Valid normalization, if any, must be pre-specified and the normalized result shared consistently. Do not re-decode, re-parse, or re-interpret the raw parameter in a downstream service using different rules.
 
-### 4.3. Kiểm soát chi phí parse và kích thước request
+### 4.3. Controlling parse cost and request size
 
-Giới hạn body, độ dài số, số dòng và độ sâu object trước hoặc trong parse. Chặn một số hàng triệu chữ số sau khi parser đã tiêu tốn hết bộ nhớ là quá muộn.
+Limit body size, number length, line count, and object depth before or during parsing. Blocking a million-digit number after the parser has exhausted memory is too late.
 
-Tránh regex hoặc chuyển đổi số không có giới hạn trên dữ liệu rất dài. Lỗi parse không được làm fallback quantity về 0 hoặc 1 rồi thực hiện đơn hàng.
+Avoid unbounded regexes or number conversions on very long inputs. Parse failures must not fall back to quantity 0 or 1 and proceed with the order.
 
-## 5. Kiểm tra quyền trên cart và state trước khi đổi lượng
+## 5. Checking cart permissions and state before changing quantity
 
-### 5.1. Line ID phải thuộc đúng cart và tenant
+### 5.1. Line ID must belong to the right cart and tenant
 
-Một quantity hoàn toàn hợp lệ vẫn có thể nhắm tới dòng hàng của người khác. Backend cần xác minh tenant context, quyền thao tác cart và quan hệ line–cart trước khi ghi.
+A completely valid quantity can still target someone else's cart line. The backend must verify tenant context, cart operation permissions, and line–cart relationship before writing.
 
 ```sql
 SELECT l.*
@@ -154,23 +154,23 @@ WHERE c.tenant_id = :verified_tenant_id
   AND l.id = :line_id;
 ```
 
-Quan hệ dữ liệu đúng chưa thay thế quyền actor trên cart. SKU thực sự của line lấy từ dữ liệu server; request đổi quantity không được đồng thời đổi `sku_id`, tenant, owner hoặc giá.
+Valid data relationships do not replace actor permissions on the cart. The line's actual SKU comes from server data; a quantity update request must not simultaneously change `sku_id`, tenant, owner, or price.
 
-### 5.2. Sửa quantity chỉ ở trạng thái cho phép
+### 5.2. Edit quantity only in permitted states
 
-Policy ví dụ chỉ cho sửa cart ở `DRAFT`. Sau checkout, quantity đã trở thành một phần của order/reservation bất biến theo luồng này. Thay đổi sau đó phải qua action điều chỉnh/hủy/trả phù hợp.
+The example policy allows cart edits only in `DRAFT`. After checkout, quantity becomes part of an immutable order/reservation under this flow. Subsequent changes must go through appropriate adjustment/cancellation/return actions.
 
-Không để API generic update line tiếp tục hoạt động với một cart đã `CHECKED_OUT` chỉ vì user vẫn là owner. Owner hợp lệ không có quyền bỏ qua state machine.
+Do not let a generic update-line API continue working on a `CHECKED_OUT` cart simply because the user is still the owner. A valid owner does not have the right to bypass the state machine.
 
-### 5.3. Version chặn lệnh cũ ghi đè ngữ cảnh mới
+### 5.3. Versioning prevents stale commands from overwriting newer context
 
-Hai tab cùng sửa một line hoặc một request cũ tới trễ có thể làm quantity quay về dữ liệu đã lỗi thời. `expected_cart_version` giúp phát hiện client đang thao tác trên bản khác.
+Two tabs editing the same line or a delayed old request arriving late can revert quantity to stale data. `expected_cart_version` helps detect when the client is acting on a different version.
 
-Mọi thay đổi line có ý nghĩa phải cùng tham gia quy tắc version của cart. Đổi quantity phải làm quote cũ mất hiệu lực hoặc không còn khớp version/hash; không giữ giá/phê duyệt cũ như thể nội dung chưa thay đổi.
+Every meaningful line change must participate in the cart's versioning rules. Changing quantity must invalidate an old quote or make it no longer match the version/hash; do not retain old prices or approvals as if the contents had not changed.
 
-## 6. Ví dụ Java cho action SetQuantity
+## 6. Java example for the SetQuantity action
 
-### 6.1. DTO giới hạn những trường client được gửi
+### 6.1. DTO restricting fields the client can submit
 
 ```java
 public record SetQuantityInput(
@@ -179,13 +179,13 @@ public record SetQuantityInput(
 ) {}
 ```
 
-Các annotation thuộc Jakarta Validation. Điểm vào phải thật sự chạy validation, có cấu hình parse theo hợp đồng và xử lý field thừa phù hợp. Annotation không tự bảo vệ lời gọi service/job bỏ qua cơ chế đó.
+Annotations belong to Jakarta Validation. The entry point must actually run validation, configure parsing per contract, and handle extra fields appropriately. Annotations do not automatically protect service/job calls that bypass that mechanism.
 
-DTO không có `unit_price`, `line_total`, `reserved_quantity`, `fulfillment_quantity` hoặc `skip_stock_check`. Những dữ liệu này không được client đặt qua action sửa quantity.
+The DTO has no `unit_price`, `line_total`, `reserved_quantity`, `fulfillment_quantity`, or `skip_stock_check`. These data points must not be set by the client via a quantity edit action.
 
-### 6.2. Khung application service
+### 6.2. Application service skeleton
 
-Ví dụ dùng `TransactionTemplate` của Spring; các dependency là hợp đồng minh họa, chưa phải ứng dụng hoàn chỉnh.
+The example uses Spring's `TransactionTemplate`; dependencies are illustrative contracts, not a complete application.
 
 ```java
 public QuantityReceipt setQuantity(
@@ -232,22 +232,22 @@ public QuantityReceipt setQuantity(
 }
 ```
 
-Những giả định bắt buộc:
+Mandatory assumptions:
 
-- `cmd.tenantId()` là selector, được resolver xác minh trước khi tạo context. Cart và line được truy vấn trong cùng tenant, cùng parent.
-- `inputRules` chặn quantity sai miền và command không đúng cấu trúc; không chỉ kiểm tra ở frontend.
-- `requireAllowedReplacement` tính trạng thái dự kiến sau khi **thay** quantity của line, không cộng quantity mới thêm vào quantity cũ nếu action là set. Nó xét cap theo SKU/đơn và các điều kiện ngữ cảnh phù hợp.
-- Mọi writer thay cart line đều khóa cart trước, tăng version nhất quán và không bỏ qua state. Nếu hỗ trợ nhiều dòng cùng SKU, phép kiểm tra phải tổng hợp tất cả dòng; nếu cấm, schema cần ràng buộc tính duy nhất tương ứng.
-- Giá/quote provisional nếu được trả về phải do server tính theo policy. Luồng ví dụ chưa giữ tồn khi sửa draft; kiểm tra cuối và reservation diễn ra ở checkout.
-- Line, cart version, quote invalidation, audit, outbox và kết quả idempotency cùng commit hoặc cùng rollback.
+- `cmd.tenantId()` is a selector, verified by the resolver before building the context. Cart and line are queried within the same tenant and parent.
+- `inputRules` blocks out-of-range quantities and malformed commands; checks do not happen solely on the frontend.
+- `requireAllowedReplacement` computes the projected state after **replacing** the line's quantity, not adding the new quantity onto the old quantity if the action is set. It evaluates SKU/order caps and relevant contextual conditions.
+- Every writer mutating cart lines locks the cart first, increments the version consistently, and never bypasses state. If multiple lines of the same SKU are supported, checks must aggregate all lines; if prohibited, the schema needs a corresponding uniqueness constraint.
+- Provisional prices/quotes, if returned, must be computed by the server per policy. The example flow does not reserve stock while editing a draft; final checks and reservations happen at checkout.
+- Line, cart version, quote invalidation, audit, outbox, and idempotency result commit or roll back together.
 
-Trong audit, line snapshot trước thay đổi và quantity mới phải được lấy đúng để không ghi sai before/after. Receipt replay là kết quả của lần set trước, không phải lời khẳng định quantity hiện tại không thể đã được thay bởi action khác.
+In the audit, the pre-change line snapshot and new quantity must be captured accurately to avoid recording incorrect before/after values. A replayed receipt reflects the prior set operation's outcome, not an assertion that the current quantity could not have been changed by another action.
 
-## 7. Checkout phải dùng một tập nhu cầu có thẩm quyền
+## 7. Checkout must use a single authoritative demand set
 
-### 7.1. Không cho tính tiền một lượng, giữ tồn một lượng khác
+### 7.1. Do not bill one quantity and reserve another
 
-Một request có thể cố gửi nhiều field tương tự:
+A request might try sending multiple similar fields:
 
 ```json
 {
@@ -258,38 +258,38 @@ Một request có thể cố gửi nhiều field tương tự:
 }
 ```
 
-Action thông thường không được tự cho client điều khiển độc lập các lượng này. Nếu các loại quantity tồn tại hợp lệ, quan hệ giữa chúng phải được mô hình hóa; không chuyển raw body sang từng service để mỗi nơi chọn một field.
+Normal actions must not let the client independently control these quantities. If multiple quantity types validly exist, their relationships must be modeled; do not pass the raw body to separate services so each picks a different field.
 
-Trong mô hình checkout không backorder của bài, tạo một `Demand` chuẩn hóa từ cart đang khóa, gồm SKU, đơn vị cơ sở, vị trí tồn được server xác định và tổng quantity hợp lệ.
+In this lesson's no-backorder checkout model, build a normalized `Demand` from the locked cart, containing SKU, base unit, server-determined stock location, and valid total quantity.
 
 ```text
-Demand đã xác minh
-    -> dữ liệu đầu vào tính giá
-    -> cap và quota
+Verified Demand
+    -> pricing input data
+    -> caps and quotas
     -> reservation
-    -> order lines đã commit
-    -> sự kiện dùng cho fulfillment.
+    -> committed order lines
+    -> events used for fulfillment.
 ```
 
-Các bước dùng cùng Demand hoặc bản ghi bất biến tương ứng. Không tính tổng từ list A rồi giữ tồn bằng list B vẫn lấy từ payload client.
+Subsequent steps use the same `Demand` or corresponding immutable record. Do not calculate totals from list A while reserving stock using list B still drawn from the client payload.
 
-### 7.2. Dòng trùng không được né cap
+### 7.2. Duplicate lines must not bypass caps
 
-Nếu cap của SKU P là 100, hai dòng 60 và 60 phải bị từ chối hoặc được hợp nhất thành 120 rồi từ chối. Việc mỗi dòng qua giới hạn 1.000 không đủ.
+If SKU P's cap is 100, two lines of 60 and 60 must be rejected or merged into 120 and rejected. Each line passing a 1,000 limit is insufficient.
 
-Nếu schema chọn một dòng mỗi SKU/cart, unique constraint `(tenant_id, cart_id, sku_id)` hỗ trợ invariant. API add line vẫn phải xử lý cạnh tranh và semantics khi SKU đã có, không bắt lỗi unique rồi tự cộng một lượng không được kiểm tra.
+If the schema elects one line per SKU/cart, a unique constraint `(tenant_id, cart_id, sku_id)` reinforces the invariant. The add-line API must still handle concurrency and semantics when the SKU already exists, rather than catching a unique violation and blindly adding an unchecked amount.
 
-Cap có thể áp dụng cho cả nhóm biến thể hoặc principal trong nhiều order. Chỉ deduplicate dòng trong một cart không giải quyết quota cộng dồn hoặc hành vi tạo nhiều cart/key khác nhau.
+Caps may apply across a variant group or principal across multiple orders. Deduplicating lines within one cart alone does not solve cumulative quotas or behavior creating multiple carts/keys.
 
-### 7.3. Quote hoặc phê duyệt phải bind đúng quantity
+### 7.3. Quotes or approvals must bind to the exact quantity
 
-Quote cần gắn với tenant, cart, version/nội dung nhu cầu, currency, dữ liệu giá/policy, điều kiện hiệu lực và các tham chiếu cần thiết. Một chữ ký bảo vệ quote không ngăn dùng nó sai object hoặc replay nếu backend không kiểm tra binding/state.
+Quotes must be bound to tenant, cart, demand version/contents, currency, pricing/policy data, validity conditions, and required references. A signature protecting a quote does not prevent misusing it on another object or replaying it if the backend skips binding/state checks.
 
-Checkout có thể chỉ nhận cart ID, quote ID và version kỳ vọng, rồi đọc quantity từ cart đã khóa. Nếu vẫn nhận quantity trong command, phải có hợp đồng đối chiếu rõ; không ưu tiên một bản tùy service.
+Checkout may accept only cart ID, quote ID, and expected version, reading quantities from the locked cart. If quantities are still accepted in the command, a strict reconciliation contract is needed; do not let services arbitrarily pick one copy over another.
 
-Khi quantity làm thay đổi hạn mức hoặc nội dung đã được duyệt, kết quả phê duyệt cũ không tự áp dụng. Phải xét đúng snapshot/version hoặc đưa đơn qua quy trình lại theo policy.
+When quantity changes exceed limits or alter approved contents, old approval outcomes do not automatically apply. The right snapshot/version must be evaluated or the order routed back through the process per policy.
 
-### 7.4. Khung checkout thể hiện nguồn dữ liệu duy nhất
+### 7.4. Checkout skeleton demonstrating a single source of truth
 
 ```java
 return transactions.execute(tx -> {
@@ -324,17 +324,17 @@ return transactions.execute(tx -> {
 });
 ```
 
-Đây là khung minh họa, không phải một implementation allocation hoàn chỉnh. `allocation` phải áp cap/quota và giữ tồn đúng transaction, theo thứ tự khóa thống nhất. Các bản ghi reservation tạm trong transaction được gắn order hoặc rollback; không để reservation không có chủ thể nghiệp vụ sau commit.
+This is an illustrative skeleton, not a complete allocation implementation. `allocation` must enforce caps/quotas and reserve inventory in the same transaction, following a deterministic lock order. Temporary reservation records inside the transaction are attached to the order or rolled back; never leave reservations without a business owner after commit.
 
-Mô hình một order trên một cart còn có thể dùng unique constraint `(tenant_id, cart_id)` ở bảng order để chặn tạo đơn trùng. Consumer fulfillment đọc quantity đã commit hoặc event tạo từ dữ liệu đó, không dùng một bản request gốc chưa được xác minh.
+A one-order-per-cart model can also use a unique constraint `(tenant_id, cart_id)` on the order table to block duplicate order creation. Fulfillment consumers read committed quantities or events derived from that data, rather than an unverified original request payload.
 
-## 8. Giữ tồn nguyên tử và bảo vệ các thao tác đồng thời
+## 8. Atomic reservations and protecting concurrent operations
 
-### 8.1. “Còn đủ” phải đúng tại lần ghi
+### 8.1. "Sufficient stock" must hold at write time
 
-Nếu tồn khả dụng là 8 và hai checkout cùng mua 6, hai phép đọc riêng đều có thể thấy 8. Không được chỉ kiểm tra trong Java rồi tăng reservation bằng lệnh không có điều kiện.
+If available stock is 8 and two checkouts both buy 6, two separate reads may both see 8. Do not merely check in Java and then increment reservation with an unconditional update.
 
-Ví dụ bảng tồn:
+Example stock table:
 
 ```sql
 CREATE TABLE inventory_stock (
@@ -349,7 +349,7 @@ CREATE TABLE inventory_stock (
 );
 ```
 
-Update giữ tồn:
+Reservation update:
 
 ```sql
 UPDATE inventory_stock
@@ -361,21 +361,21 @@ WHERE tenant_id = :verified_tenant_id
   AND :verified_quantity <= on_hand_units - reserved_units;
 ```
 
-Kiểm tra đúng một hàng cập nhật. Không có hàng hoặc thiếu tồn không có nghĩa được bỏ qua reservation. Quantity truyền vào là lượng đã xác minh từ Demand, không phải field giữ tồn riêng do client khai.
+Verify that exactly one row was updated. Zero matching rows or insufficient stock never means skipping reservation. The quantity passed in is the verified amount from `Demand`, not a separate client-asserted reservation field.
 
-Trong PostgreSQL `READ COMMITTED`, khi một update phải chờ transaction khác sửa cùng hàng, điều kiện được đánh giá lại trên bản cập nhật phù hợp trước khi tiếp tục. Đây là cơ sở để lệnh có điều kiện như trên bảo vệ hàng tồn cùng với các constraint và giao thức transaction. [PostgreSQL: Read Committed](https://www.postgresql.org/docs/current/transaction-iso.html#XACT-READ-COMMITTED).
+In PostgreSQL `READ COMMITTED`, when an update waits for another transaction modifying the same row, the condition is re-evaluated against the updated row before proceeding. This underpins how conditional statements like the above protect inventory alongside constraints and transaction protocols. [PostgreSQL: Read Committed](https://www.postgresql.org/docs/current/transaction-iso.html#XACT-READ-COMMITTED).
 
-### 8.2. Nhiều SKU và quota cần cùng một ranh giới
+### 8.2. Multiple SKUs and quotas require a shared boundary
 
-Khóa/cập nhật các bucket theo thứ tự xác định; mọi đường giữ, tiêu thụ và hoàn trả cùng tài nguyên cần tuân giao thức tương thích. Một SKU thất bại phải rollback các phần đã giữ trước đó nếu API cam kết checkout nguyên tử.
+Lock/update buckets in a deterministic order; every path reserving, consuming, and releasing the same resource must follow a compatible protocol. Failure on one SKU must roll back previously reserved parts if the API promises atomic checkout.
 
-Quota theo buyer, tenant hoặc cửa sổ cũng phải cập nhật có điều kiện hoặc dưới khóa phù hợp. Tách nhiều cart hoặc dùng key khác nhau không làm quota được nhân lên.
+Buyer, tenant, or window quotas must also update conditionally or under appropriate locks. Splitting across multiple carts or using different keys must not multiply the quota.
 
-Nếu kho ở service khác, transaction database cục bộ không tự giữ được nguyên tử xuyên service. Cần reservation protocol, idempotency và xử lý thất bại/bù trừ phù hợp; không gọi hai hệ thống liên tiếp rồi coi không còn cửa sổ lỗi.
+If inventory lives in another service, local database transactions cannot maintain cross-service atomicity. A reservation protocol, idempotency, and failure/compensation handling are required; do not call two systems sequentially and assume no failure window exists.
 
-### 8.3. Cộng, nhân và quy đổi phải không tràn
+### 8.3. Addition, multiplication, and conversion must not overflow
 
-Quantity dương rất lớn có thể làm phép tính tiền hoặc số đơn vị cơ sở bị wrap. Dùng kiểu có giới hạn được định nghĩa, kiểm tra cả kết quả và phép toán exact khi cần:
+Very large positive quantities can wrap monetary calculations or base unit counts. Use bounded types, checking both results and exact arithmetic when needed:
 
 ```java
 long baseUnits = Math.multiplyExact(packageCount, serverUnitsPerPackage);
@@ -383,27 +383,27 @@ long lineGross = Math.multiplyExact(serverUnitPriceMinor, baseUnits);
 long orderGross = Math.addExact(previousGross, lineGross);
 ```
 
-Kiểm tra operand hợp lệ trước, xử lý overflow bằng không thực hiện operation; không thay bằng 0 hoặc số mặc định. Chính sách giá theo bậc phải được server tính từ đúng Demand, không từ một quantity do client gửi ở request báo giá khác.
+Validate operands first and handle overflow by aborting the operation; do not substitute 0 or a default number. Tiered pricing policies must be calculated by the server from the exact `Demand`, not from a quantity submitted by the client in another quote request.
 
-## 9. Hủy, trả hàng và fulfillment không được tin lại quantity client
+## 9. Cancellations, returns, and fulfillment must not re-trust client quantities
 
-### 9.1. Hủy toàn bộ reservation dùng lượng đã lưu
+### 9.1. Full reservation cancellation uses the stored quantity
 
-Giả sử một reservation thật sự giữ 2 đơn vị. Client gọi cancel kèm `quantity = 200` không được làm hệ thống trả 200 đơn vị về kho.
+Suppose a reservation actually holds 2 units. A client calling cancel with `quantity = 200` must not cause the system to return 200 units to stock.
 
-Action hủy toàn bộ nên lấy lượng từ reservation có thẩm quyền. Trong cùng transaction, chuyển reservation từ trạng thái còn hiệu lực sang đã giải phóng và cập nhật tồn tương ứng đúng một lần.
+A full cancellation action should take the quantity from the authoritative reservation. In the same transaction, transition the reservation from active to released and update inventory once accordingly.
 
-Nếu message cancel được giao lại, state/version hoặc deduplication ngăn giải phóng lần nữa. Không chỉ kiểm tra rằng reservation ID có tồn tại rồi cộng tài nguyên mỗi lần nhận lệnh.
+If the cancel message is redelivered, state/version or deduplication prevents releasing again. Do not merely check that the reservation ID exists and add resources back every time the command arrives.
 
-### 9.2. Điều chỉnh hoặc hủy một phần có invariant riêng
+### 9.2. Partial adjustments or cancellations have distinct invariants
 
-Nếu hỗ trợ partial cancellation/return, lượng đề nghị vẫn là số dương trong action riêng và phải không vượt lượng còn đủ điều kiện. Cần kiểm tra tổng tích lũy đã hủy, đã giao, đã trả hoặc đang xử lý dưới concurrency.
+If partial cancellation/return is supported, the proposed quantity remains positive in a dedicated action and must not exceed the remaining eligible quantity. Cumulative cancelled, shipped, returned, or in-flight quantities must be checked under concurrency.
 
-Không dùng quantity âm ở endpoint mua hàng như shortcut cho hoàn trả. Quyền, trạng thái, nguồn giá và tác dụng tiền/tồn của các action này khác nhau.
+Do not use negative quantities on a purchase endpoint as a shortcut for returns. Permissions, states, pricing sources, and monetary/inventory effects differ across these actions.
 
-### 9.3. Giữ được phương trình bảo toàn số lượng
+### 9.3. Preserving the quantity conservation equation
 
-Trong một mô hình đơn giản không backorder, với mọi lượng được theo dõi cùng đơn vị và chưa xét return:
+In a simple no-backorder model, for all quantities tracked in the same unit before considering returns:
 
 ```text
 ordered_quantity
@@ -411,115 +411,115 @@ ordered_quantity
       + shipped_quantity
       + cancelled_quantity.
 
-Các thành phần không âm;
-một đơn vị không đồng thời vừa được giao vừa được hủy.
+Components are non-negative;
+one unit cannot simultaneously be both shipped and cancelled.
 ```
 
-Nếu có backorder, partial fulfillment hoặc return, bổ sung các trạng thái/ledger phù hợp. Return không được xóa sự thật lịch sử rằng hàng từng được giao; cần lượng trả và hiệu lực tài nguyên riêng.
+If backorders, partial fulfillment, or returns exist, add corresponding states/ledgers. Returns must not erase the historical fact that goods were previously shipped; separate returned quantities and resource effects are needed.
 
-Sự kiện cho warehouse phải xuất phát từ order/allocation đã commit. Quantity trên shipping label hoặc callback không tự có quyền thay quantity đã đặt; chênh lệch phải được xác minh và xử lý theo workflow rõ.
+Warehouse events must originate from committed orders/allocations. Quantities on shipping labels or callbacks do not automatically have authority to alter ordered quantities; discrepancies must be verified and handled via a defined workflow.
 
-## 10. Replay, idempotency và quote cũ
+## 10. Replays, idempotency, and stale quotes
 
-### 10.1. Ba loại lặp không giống nhau
+### 10.1. Three distinct kinds of repetition
 
-| Loại lặp | Bảo vệ cần có |
+| Repetition type | Protection needed |
 | --- | --- |
-| Gửi lại cùng command sau khi mất response | Idempotency key có fingerprint và kết quả bền vững |
-| Gửi command mới/key mới nhắm cùng cart | State/version và ràng buộc một order trên cart theo mô hình |
-| Broker giao lại event giữ/hủy/giao hàng | Consumer idempotency và transition reservation/order có điều kiện |
+| Resending the same command after lost response | Idempotency key with fingerprint and durable result |
+| Sending a new command/new key targeting the same cart | State/version and one-order-per-cart constraint per model |
+| Broker redelivering reserve/cancel/ship events | Consumer idempotency and conditional order/reservation transitions |
 
-Absolute SetQuantity giảm rủi ro cộng dồn so với một lệnh delta khi bị gửi lại, nhưng vẫn có thể tạo thêm version, audit hoặc repricing nếu implementation xử lý như command mới. Cần hợp đồng replay rõ, không chỉ dựa vào tên HTTP method.
+Absolute `SetQuantity` reduces cumulative risk compared to a delta command when resent, yet can still create extra versions, audits, or repricing if handled as a new command. An explicit replay contract is required, rather than relying solely on the HTTP method name.
 
-### 10.2. Cùng key nhưng đổi quantity phải bị phát hiện
+### 10.2. Same key with a changed quantity must be detected
 
-Fingerprint cần chứa quantity hoặc binding nội dung tương đương, cart/line, version và các trường nghiệp vụ liên quan. Key đã dùng cho quantity 1 không được lấy lại cho quantity 10 rồi nhận một kết quả mơ hồ.
+The fingerprint must include quantity or equivalent content binding, cart/line, version, and relevant business fields. A key already used for quantity 1 must not be reused for quantity 10 and receive an ambiguous result.
 
-Namespace idempotency cần giữ tenant, principal và action phù hợp. Không trả receipt của cart/người khác chỉ vì cùng key.
+Idempotency namespaces must preserve appropriate tenant, principal, and action scopes. Do not return another cart's or person's receipt just because the key matches.
 
-### 10.3. Chữ ký không thay thế state và quyền hiện tại
+### 10.3. Signatures do not replace current state and permissions
 
-Một quote đúng chữ ký có thể đã hết hạn, thuộc cart khác, dùng quantity khác hoặc đã được tiêu thụ theo policy. Kiểm tra integrity là cần thiết khi dùng token/quote được bảo vệ, nhưng không tự giải quyết replay hay chuyển trạng thái.
+A validly signed quote may have expired, belong to another cart, use a different quantity, or already have been consumed under policy. Integrity checks are necessary when using protected tokens/quotes, yet they do not by themselves handle replays or state transitions.
 
-Sau quantity change, quote cũ phải không còn được dùng cho checkout nếu không khớp nội dung hiện tại. Không cho một field `reuse_quote = true` từ client bỏ qua kiểm tra này.
+After a quantity change, an old quote must no longer be usable for checkout if it does not match current contents. Do not let a client-sent `reuse_quote = true` field bypass this check.
 
-## 11. Phát hiện, ghi log và phản hồi đúng ngữ cảnh
+## 11. Detection, logging, and context-aware responses
 
-Các tín hiệu đáng theo dõi gồm quantity ngoài miền, duplicate field, nhiều line trùng nhằm vượt cap, nhiều cart/key cùng nhắm quota, sửa quantity sau quote hoặc yêu cầu hủy vượt lượng đã giữ.
+Signals worth monitoring include out-of-range quantities, duplicate fields, multiple duplicate lines attempting to exceed caps, multiple carts/keys targeting the same quota, modifying quantity after quoting, or cancel requests exceeding reserved amounts.
 
-Một request lỗi có thể do client cũ hoặc thao tác không tương thích, chưa phải bằng chứng chắc chắn của tấn công. Kết hợp tần suất, actor, tài nguyên và chuỗi hành vi để đánh giá.
+A failed request may stem from an outdated client or incompatible operation, not conclusive proof of an attack. Combine frequency, actor, resource, and behavior sequences to evaluate.
 
-Log có thể giữ action, principal/tenant đã xác minh, cart/line/SKU, version, lượng trước và lượng đề nghị trong giới hạn cho phép, lượng chuẩn hóa, reason code và policy version. Không ghi nguyên một chuỗi số hoặc payload cực lớn để gây chi phí lần hai.
+Logs may record action, verified principal/tenant, cart/line/SKU, version, prior quantity and proposed quantity within safe limits, normalized quantity, reason code, and policy version. Do not log massive number strings or payloads verbatim and trigger secondary resource exhaustion.
 
-Chỉ trả giới hạn/tồn/quota mà caller được phép biết. Người không có quyền trên SKU hoặc tenant không nên nhận thông báo chứa tồn kho chi tiết chỉ vì quantity policy được gọi trước authorization.
+Expose only limits, stock, or quotas the caller is permitted to know. Someone without permissions on a SKU or tenant should not receive error messages revealing detailed inventory just because quantity policy ran before authorization.
 
-Request bị từ chối không được tạo order, trừ/hoàn tồn hoặc phát fulfillment event. Attempt audit có thể được lưu theo thiết kế riêng. Audit thành công phải phản ánh state và quantity đã commit, không chỉ dữ liệu đã nhận từ client.
+Rejected requests must not create orders, deduct/restore stock, or emit fulfillment events. Attempt audits may be stored per a separate design. Success audits must reflect committed state and quantities, not merely client-received inputs.
 
-## 12. Kiểm thử từ payload đến tác dụng cuối
+## 12. Testing from payload to final side effects
 
-### 12.1. Lập baseline rồi thay từng giả định
+### 12.1. Establish a baseline then vary each assumption
 
-Bắt đầu với một cart hợp lệ, giá server rõ, tồn/quota biết trước và một checkout có thể đối soát. Sau đó thay quantity hoặc cách biểu diễn và so sánh response, dữ liệu đã lưu, reservation, order và công việc nền.
+Start with a valid cart, clear server prices, known stock/quota, and a reconcilable checkout. Then vary quantities or representations and compare responses, persisted data, reservations, orders, and background jobs.
 
-OWASP WSTG nhấn mạnh kiểm tra dữ liệu có vẻ đúng hình thức nhưng không hợp lệ về nghiệp vụ, gồm dấu, range và những thay đổi trực tiếp ngoài điều frontend thường gửi. [OWASP WSTG: Business Logic Data Validation](https://wstg.owasp.org/latest/14-Business_Logic/01-Business_Logic_Data_Validation/).
+OWASP WSTG emphasizes testing data that looks syntactically valid yet is invalid for business rules, including signs, ranges, and direct alterations outside what the frontend normally sends. [OWASP WSTG: Business Logic Data Validation](https://wstg.owasp.org/latest/14-Business_Logic/01-Business_Logic_Data_Validation/).
 
-### 12.2. Ma trận tình huống
+### 12.2. Scenario matrix
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Outcome to observe |
 | --- | --- |
-| Quantity `-1`, giá trị âm nhỏ nhất của kiểu | Không tạo tổng âm hoặc tăng tài nguyên |
-| Quantity `0` tại SetQuantity của mô hình | Bị từ chối, không ngầm remove hoặc nhận ưu đãi |
-| Quantity `1`, `1000` và ngoài cận | Đúng hard range, còn kiểm tra cap thấp hơn theo ngữ cảnh |
-| Số lẻ, chuỗi số, exponent khi hợp đồng không cho | Không bị coercion/truncate làm sai ý nghĩa |
-| Số vượt kiểu, số quá dài hoặc array quá lớn | Bị chặn mà không có side effect hoặc chi phí không kiểm soát |
-| Query/form có quantity lặp, thứ tự đảo ngược | Không có parser differential cho phép bypass |
-| JSON trùng key hoặc query/body mâu thuẫn | Bị xử lý đúng một hợp đồng rõ |
-| Product bán theo hộp với pack size tự khai | Không đổi đơn vị server để tính/giao sai |
-| Hai dòng cùng SKU mỗi dòng dưới cap nhưng tổng vượt | Bị từ chối theo tổng nhu cầu |
-| Nhiều biến thể cùng quota group | Không né quota nhóm qua khóa quá hẹp |
-| Cùng SKU nhiều line tạo đồng thời | Không vượt policy uniqueness/tổng hợp |
-| Line ID của cart hoặc tenant khác | Không đọc/ghi ngoài quyền |
-| SetQuantity bị hiểu nhầm thành AddQuantity | Kết quả đúng semantics tuyệt đối đã công bố |
-| Hai tab sửa với cùng expected version | Phát hiện stale/conflict theo policy, không ghi ngữ cảnh cũ |
-| Quantity đổi sau quote hoặc phê duyệt | Quote/approval cũ không được dùng sai nội dung |
-| Tính tiền 1 nhưng cố yêu cầu giao/giữ 10 | Một Demand có thẩm quyền chi phối các tác dụng |
-| Hai checkout cùng tranh lượng tồn còn lại | Tổng reservation commit không vượt on hand |
-| Hai key/cart cùng tranh quota người mua | Tổng tác dụng không vượt quota |
-| Retry SetQuantity/checkout cùng key | Trả kết quả cũ, không cộng lượng hoặc tạo order mới |
-| Cùng key nhưng quantity khác | Từ chối xung đột |
-| Lỗi sau khi giữ SKU đầu, SKU sau thất bại | Rollback checkout nguyên tử và phần đã giữ |
-| Hủy giữ 2 nhưng client khai hoàn 200 | Chỉ dùng lượng reservation có thẩm quyền |
-| Message hủy/giao hàng được giao lại | Không hoàn hoặc tiêu thụ cùng lượng hai lần |
-| Partial cancel/return đồng thời | Lượng tích lũy không vượt phần còn đủ điều kiện |
-| Job fulfillment nhận raw payload khác order | Không dùng payload chưa xác minh để thay lượng đã commit |
+| Quantity `-1`, minimum negative value of type | Does not create negative totals or increase resources |
+| Quantity `0` on model's `SetQuantity` | Rejected; does not silently remove or grant promotions |
+| Quantity `1`, `1000`, and beyond bounds | Honors hard range while still checking lower contextual caps |
+| Decimals, numeric strings, exponents when contract disallows | Not coerced/truncated into altered meanings |
+| Type overflow, overly long numbers, or huge arrays | Blocked with no side effects or unbounded cost |
+| Query/form with repeated quantity, reversed order | No parser differential permitting bypass |
+| JSON duplicate keys or conflicting query/body | Handled under one clear contract |
+| Box-sold product with self-asserted pack size | Does not change server unit to misbill/misship |
+| Two lines same SKU each under cap, total exceeds | Rejected by total demand |
+| Multiple variants sharing quota group | Does not bypass group quota via overly narrow keys |
+| Multiple lines same SKU created concurrently | Does not bypass uniqueness/aggregation policy |
+| Line ID from another cart or tenant | No read/write outside permissions |
+| `SetQuantity` misinterpreted as `AddQuantity` | Result matches published absolute semantics |
+| Two tabs edit with same expected version | Detects stale/conflict per policy; no overwriting newer context |
+| Quantity modified after quote or approval | Old quote/approval cannot be used for mismatched contents |
+| Billed for 1 while trying to request ship/reserve 10 | Single authoritative `Demand` governs all effects |
+| Two checkouts race for remaining inventory | Total committed reservations do not exceed on-hand |
+| Two keys/carts race for buyer quota | Total effects do not exceed quota |
+| Retry `SetQuantity`/checkout with same key | Returns old result; does not add quantity or create new order |
+| Same key but different quantity | Conflict rejected |
+| Error after reserving first SKU, subsequent SKU fails | Rolls back checkout atomically along with reserved portions |
+| Cancel reservation of 2 while client claims 200 | Uses only authoritative reservation quantity |
+| Cancel/ship message redelivered | Does not restore or consume the same quantity twice |
+| Concurrent partial cancel/return | Cumulative quantity does not exceed remaining eligible amount |
+| Fulfillment job receives raw payload differing from order | Does not use unverified payload to override committed quantity |
 
-### 12.3. Các tính chất giúp phát hiện lỗi rộng hơn
+### 12.3. Properties that catch broader defects
 
-Trong phạm vi mô hình đã chọn, có thể kiểm tra:
+Within the chosen model, verify:
 
-- Tách/gộp cùng SKU không làm thay đổi quyết định cap theo tổng SKU.
-- Tất cả lượng ở order, reservation và fulfillment có cùng đơn vị được định nghĩa.
-- `0 <= reserved_units <= on_hand_units` luôn đúng với trạng thái đã commit.
-- Thay đổi quantity hợp lệ làm quote nội dung cũ không còn được chấp nhận.
-- Một request bị từ chối không đổi tổng tiền, state, reservation hoặc outbox nghiệp vụ.
-- Cùng một command được gửi lại chỉ có một hiệu ứng nghiệp vụ.
+- Splitting/merging the same SKU does not change total-SKU cap decisions.
+- All quantities across order, reservation, and fulfillment share the same defined unit.
+- `0 <= reserved_units <= on_hand_units` always holds for committed state.
+- Valid quantity changes render old-content quotes unacceptable.
+- A rejected request does not change totals, state, reservations, or business outbox.
+- Resending the same command produces at most one business effect.
 
-Với race condition, dùng hai connection/transaction thật cùng tranh chấp cart, quota hoặc hàng tồn. Đọc kết quả commit bằng connection khác và đối soát nhiều bảng; chỉ gọi hai lần tuần tự hoặc kiểm tra mock validator không chứng minh được invariant đồng thời.
+For race conditions, use two real connections/transactions contending over cart, quota, or inventory. Read committed results via another connection and reconcile across tables; sequential calls or checking a mocked validator do not prove concurrency invariants.
 
-Các khung Java, DDL và tình huống trong bài mang tính thiết kế; chúng chưa được chạy như một ứng dụng hoàn chỉnh.
+Java skeletons, DDL, and scenarios in this lesson are design illustrations; they have not been executed as a complete application.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Một cart có cap 100 cho SKU P và dùng quote của quantity 1. Client gửi hai dòng P, mỗi dòng 60; một adapter còn nhận `billing_quantity = 1` và `fulfillment_quantity = 120`. Sau một checkout bị timeout, client retry bằng key mới. Khi hủy, client khai quantity 200 dù reservation thực tế nhỏ hơn.
+A cart has a cap of 100 for SKU P and uses a quote for quantity 1. The client submits two lines of P, 60 each; an adapter also receives `billing_quantity = 1` and `fulfillment_quantity = 120`. After a checkout timeout, the client retries using a new key. Upon cancellation, the client claims quantity 200 even though the actual reservation is smaller.
 
-Hãy thiết kế:
+Design:
 
-1. Những field nào được phép nhận và field nào phải lấy/tính từ server?
-2. Một Demand chuẩn hóa cần chứa những khóa, lượng và đơn vị nào?
-3. Đường SetQuantity và AddQuantity được phân biệt, version và deduplicate như thế nào?
-4. Quote phải bind dữ liệu gì để không được dùng cho quantity khác?
-5. Tồn/quota, reservation, order và outbox được commit/rollback theo giao thức nào?
-6. Hủy hoặc trả một phần dùng lượng có thẩm quyền và state nào để không hoàn thừa/lặp?
-7. Những phép đối soát và kiểm thử nào chứng minh quantity được dùng thống nhất đến fulfillment?
+1. Which fields are allowed as input and which must be fetched/calculated by the server?
+2. Which keys, quantities, and units must a normalized `Demand` contain?
+3. How are `SetQuantity` and `AddQuantity` paths distinguished, versioned, and deduplicated?
+4. What data must the quote bind so it cannot be reused for a different quantity?
+5. Under what protocol are stock/quota, reservation, order, and outbox committed or rolled back?
+6. Which authoritative quantity and state do cancellations or partial returns use to avoid over-refunding or duplication?
+7. What reconciliations and tests prove quantity is used consistently through fulfillment?
 
-Chống quantity tampering cần bảo vệ cả giá trị đầu vào lẫn ý nghĩa của nó qua các bước nghiệp vụ. Hệ thống chỉ an toàn khi lượng đã xác minh, quyền trên đối tượng, snapshot giá/phê duyệt, reservation và tác dụng cuối cùng cùng tuân một mô hình nhất quán, kể cả khi có request trùng hoặc xử lý đồng thời.
+Defending against quantity tampering requires protecting both the input value and its meaning across business steps. A system is secure only when verified quantities, object permissions, price/approval snapshots, reservations, and final effects adhere to one consistent model, even under duplicate requests or concurrent processing.

@@ -1,121 +1,121 @@
-# Điều kiện biên, chỉ số và lỗi lệch một đơn vị
+# Boundary Conditions, Indexing, and Off-by-One Errors
 
-Một chương trình tìm kiếm duyệt danh sách gồm 5 phần tử bằng các chỉ số từ 0 đến 5, thay vì từ 0 đến 4. Nó chỉ sai **một đơn vị**, nhưng lần truy cập cuối cùng có thể gây lỗi, đọc ngoài vùng nhớ hoặc tạo kết quả không đúng. Ngược lại, nếu dừng quá sớm, chương trình có thể **bỏ sót** phần tử cuối. Những sai sót tưởng nhỏ ấy được gọi chung là **lỗi lệch một đơn vị** (*off-by-one error*, OBOE).
+A search program traverses a 5-element list using indices 0 through 5 instead of 0 through 4. It is off by **just one unit**, yet the last access can raise an error, read out-of-bounds memory, or produce an incorrect result. Conversely, if it stops too early, the program can **miss** the last element. Such seemingly small slips are collectively called **off-by-one errors** (OBOE).
 
-Trong chương **Độ đúng chương trình** của nền tảng khoa học máy tính, hiểu điều kiện biên là yêu cầu nền tảng để chuyển đặc tả thành chương trình đáng tin: từ vòng lặp, mảng, chuỗi và tìm kiếm nhị phân đến thuật toán cửa sổ trượt, phân trang dữ liệu, bộ đệm và khoảng thời gian. Vấn đề không chỉ là nhớ dùng dấu `<` thay cho `<=`; điều quan trọng là **định nghĩa chính xác miền chỉ số, quy ước đoạn và bất biến của thuật toán**.
+In the **Program Correctness** chapter of computer science fundamentals, understanding boundary conditions is essential for turning specifications into reliable code: from loops, arrays, strings, and binary search to sliding windows, data pagination, buffers, and time intervals. The issue is not merely remembering `<` instead of `<=`; what matters is **precisely defining index domains, interval conventions, and algorithm invariants**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Xác định miền chỉ số hợp lệ cho cấu trúc dữ liệu có `n` phần tử và phân biệt **vị trí phần tử** với **ranh giới giữa các phần tử**.
-2. Dùng nhất quán các khoảng **đóng**, **mở** và **nửa mở**; chuyển đổi quy ước chỉ số bắt đầu từ 0 và từ 1.
-3. Phát hiện và sửa lỗi lệch một đơn vị trong vòng lặp, lát cắt, tìm kiếm nhị phân, mảng hai chiều và phân trang.
-4. Giải thích vì sao đầu vào rỗng, một phần tử, phần tử đầu/cuối và giá trị đúng bằng ngưỡng là những trường hợp kiểm thử thiết yếu.
-5. Phát biểu bất biến vòng lặp, điều kiện dừng và chứng minh ngắn gọn để bảo đảm chương trình không bỏ sót hay truy cập vượt phạm vi.
-6. Liên hệ ranh giới chỉ số với kích thước bộ đệm, khoảng thời gian, truy vấn cơ sở dữ liệu và các lỗi tài nguyên trong hệ thống thực.
+1. Determine the valid index domain for a data structure of `n` elements and distinguish **element positions** from **boundaries between elements**.
+2. Use **closed**, **open**, and **half-open** intervals consistently; convert between 0-based and 1-based indexing conventions.
+3. Detect and fix off-by-one errors in loops, slices, binary search, 2D arrays, and pagination.
+4. Explain why empty inputs, single elements, first/last elements, and exact threshold values are essential test cases.
+5. State loop invariants, termination conditions, and brief proofs to guarantee a program neither omits elements nor reads out of range.
+6. Connect index boundaries to buffer sizes, time intervals, database queries, and resource bugs in real systems.
 
-## 1. Điều kiện biên là gì, và tại sao «sai một» lại nghiêm trọng?
+## 1. What Are Boundary Conditions, and Why Is “Off by One” Serious?
 
-**Điều kiện biên** (*boundary condition*) mô tả hành vi của thuật toán tại các giá trị sát giới hạn miền đầu vào hoặc miền trạng thái. Ví dụ:
+**Boundary conditions** describe algorithm behavior at values near limits of the input or state domain. Examples:
 
-- Một danh sách có `0`, `1` hay `n` phần tử.
-- Một chỉ số bằng `0`, bằng `n-1` hoặc bằng `n`.
-- Một giá trị đúng bằng ngưỡng `50` thay vì `49` hay `51`.
-- Một đoạn có độ dài `0`, `1` hoặc kết thúc ngay ở ranh giới dữ liệu.
-- Một trang dữ liệu đầu tiên, trang cuối không đầy hoặc trang nằm ngoài phạm vi.
+- A list with `0`, `1`, or `n` elements.
+- An index equal to `0`, `n-1`, or `n`.
+- A value equal to threshold `50` instead of `49` or `51`.
+- A segment of length `0`, `1`, or ending right at the data boundary.
+- A first data page, a partially filled last page, or an out-of-range page.
 
-**Lỗi lệch một đơn vị** xảy ra khi số lần lặp, chỉ số đầu/cuối, độ dài hoặc điều kiện so sánh sai **đúng một bước hoặc một phần tử** so với yêu cầu. Một số dạng:
+**Off-by-one errors** happen when iteration counts, start/end indices, lengths, or comparison conditions differ by **exactly one step or one element** from requirements. Common forms:
 
-| Ý định | Lỗi có thể mắc | Hệ quả |
+| Intent | Possible mistake | Consequence |
 | --- | --- | --- |
-| Duyệt `n` phần tử ở chỉ số `0..n-1` | Duyệt đến `i <= n` | Thêm một lần, có thể đọc `A[n]` |
-| Xét cả phần tử cuối | Dừng ở `i < n-1` | Bỏ sót `A[n-1]` |
-| Lấy `k` phần tử từ chỉ số `start` | Kết thúc tại `start+k-1` với slice loại trừ điểm cuối | Chỉ lấy `k-1` phần tử |
-| Cho phép giá trị bằng ngưỡng | Dùng `>` thay cho `>=` | Sai đúng tại giá trị ngưỡng |
-| Trả vị trí đầu tiên trong danh sách | Trộn số thứ tự bắt đầu từ 1 với chỉ số bắt đầu từ 0 | Hiển thị hoặc truy cập sai vị trí |
+| Traverse `n` elements at `0..n-1` | Loop up to `i <= n` | One extra step, may read `A[n]` |
+| Include last element | Stop at `i < n-1` | Misses `A[n-1]` |
+| Take `k` elements from `start` | End at `start+k-1` with exclusive-end slice | Takes only `k-1` elements |
+| Allow value equal to threshold | Use `>` instead of `>=` | Wrong right at threshold value |
+| Return first position in list | Mix 1-based ordinal with 0-based index | Displays or accesses wrong position |
 
-Tùy ngôn ngữ và môi trường, truy cập sai có thể gây **ngoại lệ được kiểm soát**, **hành vi không xác định**, **hỏng dữ liệu**, hoặc một lỗi khó nhận thấy vì vẫn tạo được kết quả. Vì vậy cần kiểm tra cả **tính hợp lệ của chỉ số** lẫn **tính đúng đắn của kết quả**.
+Depending on language and environment, invalid access can trigger **controlled exceptions**, **undefined behavior**, **data corruption**, or subtle bugs that still yield plausible results. Thus we must verify both **index validity** and **result correctness**.
 
-## 2. Phần tử và ranh giới: ý tưởng quan trọng nhất
+## 2. Elements and Boundaries: The Most Important Idea
 
-Xét một danh sách gồm bốn phần tử:
+Consider a four-element list:
 
 ```text
-Phần tử:       A       B       C       D
-Chỉ số:        0       1       2       3
-Ranh giới:  0      1       2       3       4
+Elements:      A       B       C       D
+Indices:       0       1       2       3
+Boundaries: 0      1       2       3       4
 ```
 
-Danh sách có **4 phần tử** nhưng có **5 vị trí ranh giới**, từ 0 đến 4. Ranh giới 4 nằm **sau phần tử cuối cùng**, không phải chỉ số của một phần tử hợp lệ.
+The list has **4 elements** yet **5 boundary positions**, from 0 to 4. Boundary 4 lies **after the last element**, not as a valid element index.
 
-Với `n` phần tử trong cách đánh chỉ số từ 0:
+With `n` elements under 0-based indexing:
 
-- **Chỉ số phần tử hợp lệ:** `0 ≤ i < n`.
-- **Chỉ số phần tử cuối:** `n - 1`, **chỉ khi `n > 0`**.
-- **Ranh giới đoạn hợp lệ:** `0 ≤ b ≤ n`.
-- **Ranh giới cuối:** `n`; nó được dùng làm điểm kết thúc **loại trừ** nhưng **không được truy cập như `A[n]`**.
+- **Valid element indices:** `0 ≤ i < n`.
+- **Last element index:** `n - 1`, **only when `n > 0`**.
+- **Valid segment boundaries:** `0 ≤ b ≤ n`.
+- **End boundary:** `n`; used as an **exclusive** end point yet **must not be accessed as `A[n]`**.
 
-Đây là lý do khoảng nửa mở `[0,n)` rất tự nhiên: nó chứa đúng các chỉ số `0,1,\ldots,n-1`; còn giá trị `n` biểu thị ranh giới ngay sau phần tử cuối.
+This is why half-open interval `[0,n)` is so natural: it contains exact indices `0,1,\ldots,n-1`, while `n` represents the boundary right after the last element.
 
-### Trường hợp đặc biệt của `n = 0`
+### Special Case of `n = 0`
 
-Khi danh sách rỗng:
+When the list is empty:
 
 ```text
 n = 0
-Các chỉ số phần tử hợp lệ: không có.
-Các ranh giới hợp lệ: chỉ có 0.
-Khoảng chỉ số: [0,0), là khoảng rỗng.
+Valid element indices: none.
+Valid boundaries: only 0.
+Index interval: [0,0), an empty interval.
 ```
 
-Do đó không thể truy cập `A[0]`, cũng không thể dùng `A[n-1]` để lấy «phần tử cuối» nếu chưa kiểm tra `n > 0`. Trong Python, `A[-1]` cũng phát sinh `IndexError` khi `A` rỗng.
+Hence we cannot access `A[0]`, nor use `A[n-1]` for the “last element” without first checking `n > 0`. In Python, `A[-1]` also raises `IndexError` when `A` is empty.
 
-## 3. Khoảng đóng, khoảng mở và khoảng nửa mở
+## 3. Closed, Open, and Half-Open Intervals
 
-Ký hiệu toán học giúp nói chính xác điểm đầu/cuối có được bao gồm hay không.
+Mathematical notation states precisely whether endpoints are included or excluded.
 
-| Ký hiệu | Điều kiện đối với `i` | Các số nguyên với `l=2, r=5` | Số phần tử |
+| Notation | Condition on `i` | Integers for `l=2, r=5` | Element count |
 | --- | --- | --- | --- |
-| `[l,r]` | `l ≤ i ≤ r` | `2,3,4,5` | `r-l+1` nếu `l ≤ r` |
-| `[l,r)` | `l ≤ i < r` | `2,3,4` | `r-l` nếu `l ≤ r` |
-| `(l,r]` | `l < i ≤ r` | `3,4,5` | `r-l` nếu `l ≤ r` |
-| `(l,r)` | `l < i < r` | `3,4` | `max(0,r-l-1)` trên miền số nguyên |
+| `[l,r]` | `l ≤ i ≤ r` | `2,3,4,5` | `r-l+1` if `l ≤ r` |
+| `[l,r)` | `l ≤ i < r` | `2,3,4` | `r-l` if `l ≤ r` |
+| `(l,r]` | `l < i ≤ r` | `3,4,5` | `r-l` if `l ≤ r` |
+| `(l,r)` | `l < i < r` | `3,4` | `max(0,r-l-1)` over integers |
 
-Các công thức trên áp dụng khi đầu/cuối và các phần tử được đếm theo **đơn vị nguyên**, với giả định thứ tự tương ứng. Với khoảng số thực, «độ dài» không phải số lượng phần tử — một đoạn có thể chứa vô số số thực.
+The formulas above apply when endpoints and elements are counted in **integer units**, assuming corresponding order. For real intervals, “length” is not element count — a segment can hold infinitely many real numbers.
 
-### 3.1. Vì sao `[l,r)` thường thuận tiện trong lập trình?
+### 3.1. Why `[l,r)` Is Often Convenient in Programming
 
-Đối với khoảng nửa mở có `0 ≤ l ≤ r ≤ n`:
+For a half-open interval with `0 ≤ l ≤ r ≤ n`:
 
-1. **Số phần tử bằng `r-l`** — không phải thêm 1.
-2. **Khoảng rỗng** được viết `[l,l)`, không cần ranh giới đặc biệt.
-3. **Hai khoảng kề nhau không chồng lắp:** `[a,b)` và `[b,c)`.
-4. **Toàn bộ mảng** là `[0,n)`, dùng đúng ranh giới cuối `n`.
-5. Có thể chia đoạn `[l,r)` tại `m` thành `[l,m)` và `[m,r)`.
+1. **Element count equals `r-l`** — no need to add 1.
+2. **Empty interval** is written `[l,l)`, needing no special sentinel boundary.
+3. **Adjacent intervals do not overlap:** `[a,b)` and `[b,c)`.
+4. **Entire array** is `[0,n)`, using exact end boundary `n`.
+5. Interval `[l,r)` can be split at `m` into `[l,m)` and `[m,r)`.
 
 ```text
-Đoạn gốc:   [0, 8)
-Phần trái:  [0, 3)    -> các chỉ số 0,1,2
-Phần phải:  [3, 8)    -> các chỉ số 3,4,5,6,7
+Original:   [0, 8)
+Left part:  [0, 3)    -> indices 0,1,2
+Right part: [3, 8)    -> indices 3,4,5,6,7
 
-Độ dài: 3 + 5 = 8.
-Không bị thiếu và không đếm lặp phần tử ở ranh giới 3.
+Lengths: 3 + 5 = 8.
+No element missed and none double-counted at boundary 3.
 ```
 
-### 3.2. Chuyển từ khoảng đóng sang nửa mở
+### 3.2. Converting from Closed to Half-Open
 
-Nếu yêu cầu «lấy các chỉ số từ `l` **đến hết** `r`», thì khoảng đóng là `[l,r]`. Muốn dùng slice theo quy ước nửa mở, chuyển thành `[l,r+1)`, với điều kiện các ranh giới nằm trong phạm vi hợp lệ.
+If asked to “take indices from `l` **through** `r`”, the closed interval is `[l,r]`. To slice under half-open conventions, convert to `[l,r+1)`, provided boundaries stay within valid bounds.
 
-Ngược lại, một đoạn `[l,r)` không rỗng có các chỉ số từ `l` đến `r-1`. **Không được tự lấy `r-1` khi đoạn rỗng** rồi hiểu nó là phần tử cuối.
+Conversely, a non-empty interval `[l,r)` has indices `l` through `r-1`. **Do not take `r-1` when the interval is empty** and treat it as a last element.
 
-### 3.3. Đừng chuyển đổi một cách máy móc với mọi miền giá trị
+### 3.3. Do Not Convert Mechanically Across Every Domain
 
-Trên số nguyên giới hạn, cách viết `r+1` còn cần xét **tràn số** nếu `r` ở sát giá trị lớn nhất mà kiểu dữ liệu biểu diễn được. Trên **thời gian**, không có «đơn vị nhỏ nhất» chung áp dụng cho mọi hệ thống để cộng vào thời điểm cuối. Bởi vậy, khoảng nửa mở có lợi vì cho phép biểu diễn trực tiếp ranh giới mà không cần đoán «cộng 1» theo đơn vị nào.
+On bounded integers, writing `r+1` also requires checking **overflow** if `r` is near the maximum representable value. On **time**, there is no universal “smallest unit” across systems to add to an end timestamp. Thus half-open intervals excel by expressing boundaries directly without guessing “add 1” in some unit.
 
-## 4. Vòng lặp đúng phạm vi: từ `range` đến ranh giới C
+## 4. Loops with Exact Ranges: From `range` to C Boundaries
 
-### 4.1. Duyệt mọi phần tử trong Python
+### 4.1. Traversing Every Element in Python
 
 ```python
 def tong_danh_sach(a: list[int]) -> int:
@@ -130,9 +130,9 @@ print(tong_danh_sach([7]))         # 7
 print(tong_danh_sach([2, 5, 8]))   # 15
 ```
 
-Với `n = len(a)`, `range(n)` sinh các chỉ số từ `0` đến `n-1`. Khi `n=0`, vòng lặp chạy **0 lần**, nên không xảy ra truy cập `a[0]`.
+With `n = len(a)`, `range(n)` generates indices `0` through `n-1`. When `n=0`, the loop runs **0 times**, so `a[0]` is never accessed.
 
-Hai đoạn sau khác nhau:
+These two snippets differ:
 
 ```python
 n = 4
@@ -140,33 +140,33 @@ print(list(range(n)))       # [0, 1, 2, 3]
 print(list(range(n + 1)))   # [0, 1, 2, 3, 4]
 ```
 
-Đoạn thứ hai chạy **5 lần**, không phải 4 lần. `range(start, stop)` trong Python dùng **điểm dừng loại trừ** nếu bước tăng dương; với bước tùy chọn, quy tắc loại trừ điểm dừng vẫn được giữ theo hướng duyệt.
+The second runs **5 times**, not 4 times. `range(start, stop)` in Python uses an **exclusive stop** for positive step; with arbitrary step, the stop-exclusion rule is preserved along the traversal direction.
 
-### 4.2. Lỗi `<=` khi chỉ số bắt đầu từ 0
+### 4.2. The `<=` Bug with 0-Based Indexing
 
-Ví dụ **sai** trong mã giả:
+**Wrong** pseudocode example:
 
 ```text
 i ← 0
 WHILE i ≤ n DO
-    XỬ_LÝ A[i]
+    PROCESS A[i]
     i ← i + 1
 END WHILE
 ```
 
-Với `n` phần tử, vòng này cố truy cập `A[n]` ở lần cuối. Phiên bản đúng:
+For `n` elements, this loop tries to access `A[n]` on the last step. Right version:
 
 ```text
 i ← 0
 WHILE i < n DO
-    XỬ_LÝ A[i]
+    PROCESS A[i]
     i ← i + 1
 END WHILE
 ```
 
-Không phải `<=` luôn sai. Nếu một yêu cầu **đếm từ 1 đến `n`, gồm cả `n`**, thì `i ≤ n` có thể đúng — nhưng khi đó `i` đại diện cho **giá trị đếm**, không phải chỉ số truy cập mảng từ 0. Lỗi xảy ra khi **trộn hai quy ước**.
+`<=` is not always wrong. If a requirement **counts from 1 to `n`, inclusive of `n`**, then `i ≤ n` can be right — yet then `i` represents a **counting value**, not a 0-based array index. Bugs happen when **mixing two conventions**.
 
-### 4.3. Duyệt ngược từ cuối về đầu
+### 4.3. Traversing Backward from End to Start
 
 ```python
 def dao_nguoc_bang_chi_so(a: list[int]) -> list[int]:
@@ -180,25 +180,25 @@ print(dao_nguoc_bang_chi_so([4, 9, 2]))  # [2, 9, 4]
 print(dao_nguoc_bang_chi_so([]))         # []
 ```
 
-Trong `range(n-1,-1,-1)`:
+In `range(n-1,-1,-1)`:
 
-- Bắt đầu tại `n-1`.
-- Bước `-1` làm chỉ số giảm.
-- Điểm dừng `-1` **không được đưa vào dãy**; vì vậy chỉ số cuối được duyệt là `0`.
-- Với `n=0`, lời gọi thành `range(-1,-1,-1)`, một dãy rỗng.
+- Starts at `n-1`.
+- Step `-1` decrements the index.
+- Stop `-1` **is excluded from the sequence**; thus the last visited index is `0`.
+- For `n=0`, the call becomes `range(-1,-1,-1)`, an empty sequence.
 
-Ngược lại, `range(n-1,0,-1)` bỏ qua **chỉ số 0**. Đây là lỗi lệch một đơn vị thường gặp khi duyệt ngược.
+In contrast, `range(n-1,0,-1)` skips **index 0**. This is a common off-by-one error in reverse traversal.
 
-### 4.4. Khác biệt giữa chỉ số và số thứ tự
+### 4.4. Difference Between Index and Ordinal Number
 
-Một giao diện có thể đánh số mục là **1, 2, 3**, còn danh sách trong Python đánh chỉ số **0, 1, 2**. Nếu người dùng chọn mục thứ `k` (đánh số từ 1), chỉ số mảng là `k-1`, với điều kiện `1 ≤ k ≤ n`.
+A UI may number items **1, 2, 3**, while Python lists index **0, 1, 2**. If a user picks the `k`-th item (1-based), the array index is `k-1`, provided `1 ≤ k ≤ n`.
 
-Ví dụ:
+Example:
 
 ```python
 def muc_theo_so_thu_tu(a: list[str], k: int) -> str:
     if type(k) is not int or not 1 <= k <= len(a):
-        raise ValueError("Số thứ tự phải từ 1 đến số phần tử")
+        raise ValueError("Ordinal must be from 1 to element count")
     return a[k - 1]
 
 
@@ -206,13 +206,13 @@ print(muc_theo_so_thu_tu(["A", "B", "C"], 1))  # A
 print(muc_theo_so_thu_tu(["A", "B", "C"], 3))  # C
 ```
 
-Đầu ra nên nói rõ là **chỉ số** hay **số thứ tự**. Trả chỉ số `0` rồi hiện trực tiếp thành «mục 0» có thể không phù hợp với quy ước của giao diện.
+Outputs should state clearly whether they are **indices** or **ordinals**. Returning index `0` and displaying it directly as “item 0” may conflict with UI conventions.
 
-## 5. Chứng minh vòng lặp không lệch biên bằng bất biến
+## 5. Proving Loops Are Not Off-by-One Using Invariants
 
-Một cách hiệu quả để vượt qua việc «chạy thử thấy đúng» là xác định **bất biến vòng lặp** (*loop invariant*) và **đại lượng tiến triển**.
+An effective way beyond “test-run looks right” is identifying a **loop invariant** and a **progress quantity**.
 
-Xét thuật toán tính tổng:
+Consider summation:
 
 ```text
 n ← length(A)
@@ -227,31 +227,31 @@ END WHILE
 RETURN tong
 ```
 
-Ta phát biểu bất biến tại **đầu mỗi lần kiểm tra điều kiện**:
+We state the invariant at the **start of each condition check**:
 
-> `0 ≤ i ≤ n`, và `tong` bằng tổng của những phần tử có chỉ số thuộc `[0,i)`.
+> `0 ≤ i ≤ n`, and `tong` equals the sum of elements with indices in `[0,i)`.
 
-### 5.1. Khởi tạo
+### 5.1. Initialization
 
-Khi `i=0`, đoạn `[0,0)` rỗng và tổng các phần tử trong đoạn rỗng theo quy ước là 0. Do đó `tong=0` đúng; `0 ≤ i ≤ n` cũng đúng khi `n ≥ 0`.
+When `i=0`, segment `[0,0)` is empty and the sum of an empty segment is 0 by convention. Thus `tong=0` holds; `0 ≤ i ≤ n` also holds when `n ≥ 0`.
 
-### 5.2. Duy trì
+### 5.2. Maintenance
 
-Nếu `i < n`, chỉ số `i` là hợp lệ. Thuật toán cộng `A[i]` vào tổng, rồi tăng `i` một đơn vị. Kết quả mới là tổng của đoạn `[0,i+1)`; vì thế bất biến tiếp tục đúng.
+If `i < n`, index `i` is valid. The algorithm adds `A[i]` to the sum, then increments `i` by one. The new result is the sum of `[0,i+1)`; thus the invariant continues to hold.
 
-### 5.3. Kết thúc
+### 5.3. Termination
 
-Khi `i < n` sai, ta có `i ≥ n`. Kết hợp `i ≤ n` từ bất biến, suy ra `i=n`. Vì vậy `tong` là tổng của `[0,n)`, tức **toàn bộ danh sách, không thiếu không thừa**.
+When `i < n` is false, we have `i ≥ n`. Combined with `i ≤ n` from the invariant, `i=n`. Therefore `tong` is the sum of `[0,n)`, i.e., **the whole list, nothing missed and nothing extra**.
 
-### 5.4. Tại sao dừng?
+### 5.4. Why Does It Halt?
 
-Ở mỗi vòng thực hiện, `n-i` là số nguyên không âm và giảm đi 1. Vì `n` hữu hạn và không thay đổi, vòng lặp không thể tiếp tục mãi.
+On each executed iteration, `n-i` is a non-negative integer and decreases by 1. Since `n` is finite and constant, the loop cannot continue forever.
 
-Lập luận này chứng minh được cả **tính đúng đắn từng phần** khi vòng lặp kết thúc và **tính kết thúc** với các giả định đã nêu. Đó là một phương pháp kiểm tra ranh giới mạnh hơn việc chỉ nhìn giá trị `i` trong vài ví dụ.
+This argument proves both **partial correctness** upon loop termination and **termination** under the stated assumptions. It is a boundary-checking method far stronger than inspecting `i` in a few examples.
 
-## 6. Tìm kiếm tuyến tính: vị trí đầu, vị trí cuối và trường hợp không tìm thấy
+## 6. Linear Search: First Position, Last Position, and Not-Found Cases
 
-**Yêu cầu:** cho danh sách `A` và giá trị `x`, trả chỉ số nhỏ nhất `i` sao cho `A[i] = x`; nếu không có, trả `-1`.
+**Requirement:** given list `A` and value `x`, return the smallest index `i` such that `A[i] = x`; if absent, return `-1`.
 
 ```python
 def tim_dau_tien(a: list[int], x: int) -> int:
@@ -267,50 +267,50 @@ print(tim_dau_tien([4, 9, 2, 9], 9))  # 1
 print(tim_dau_tien([4, 9, 2, 9], 8))  # -1
 ```
 
-Nếu thay `range(len(a))` bằng `range(len(a)-1)`, thuật toán **bỏ sót phần tử cuối cùng**. Lỗi đôi khi không xuất hiện trong các ví dụ mà giá trị cần tìm nằm gần đầu; cần cố ý thử trường hợp chỉ khớp ở **vị trí cuối**.
+Replacing `range(len(a))` with `range(len(a)-1)` **misses the last element**. The bug may stay hidden in examples where the target lies near the front; deliberately test cases matching only at the **last position**.
 
-### Các ca kiểm thử phân biệt rõ lỗi
+### Test Cases Clearly Distinguishing Bugs
 
-| Danh sách | Giá trị tìm | Kết quả đúng | Lỗi có thể phát hiện |
+| List | Target | Right result | Bug it can expose |
 | --- | ---: | ---: | --- |
-| `[]` | 5 | -1 | Truy cập phần tử khi danh sách rỗng |
-| `[5]` | 5 | 0 | Bỏ sót danh sách một phần tử |
-| `[1,2,5]` | 5 | 2 | Không xét phần tử cuối |
-| `[5,1,2]` | 5 | 0 | Bỏ sót phần tử đầu |
-| `[1,5,5]` | 5 | 1 | Trả lần khớp cuối thay vì đầu |
-| `[1,2,3]` | 5 | -1 | Truy cập `A[n]` sau khi duyệt hết |
+| `[]` | 5 | -1 | Accessing element when list is empty |
+| `[5]` | 5 | 0 | Missing single-element list |
+| `[1,2,5]` | 5 | 2 | Failing to check last element |
+| `[5,1,2]` | 5 | 0 | Skipping first element |
+| `[1,5,5]` | 5 | 1 | Returning last match instead of first |
+| `[1,2,3]` | 5 | -1 | Accessing `A[n]` after full scan |
 
-Đừng gộp «không tìm thấy» với «đầu vào không hợp lệ»: nếu danh sách hoặc phép so sánh có hợp đồng riêng, cần xác thực và báo lỗi một cách rõ ràng trước khi trả vị trí.
+Do not conflate “not found” with “invalid input”: if the list or comparison has its own contract, validate and report errors explicitly before returning positions.
 
-## 7. Tìm kiếm nhị phân: ranh giới đóng/mở quyết định thuật toán
+## 7. Binary Search: Open/Closed Boundaries Determine the Algorithm
 
-Tìm kiếm nhị phân đặc biệt dễ mắc lỗi lệch một vì mỗi lần lặp phải loại bỏ đúng một phần của **khoảng ứng viên**. Trước hết, giả sử `A` đã được **sắp xếp không giảm**.
+Binary search is especially prone to off-by-one bugs because each iteration must discard the right part of the **candidate interval**. First, assume `A` is **sorted non-decreasingly**.
 
-Ta sẽ xây dựng một hàm **`lower_bound`**: tìm chỉ số đầu tiên có phần tử **lớn hơn hoặc bằng** `x`. Nếu không có phần tử nào như vậy, trả về `n` — **ranh giới sau phần tử cuối**, không phải chỉ số truy cập hợp lệ.
+We build **`lower_bound`**: find the first index whose element is **greater than or equal to** `x`. If no such element exists, return `n` — the **boundary after the last element**, not a valid access index.
 
-### 7.1. Quy ước khoảng nửa mở `[lo,hi)`
+### 7.1. Half-Open Interval Convention `[lo,hi)`
 
-Khởi tạo:
+Initialize:
 
 ```text
 lo = 0
 hi = n
 
-Ứng viên đang xét: [lo, hi)
+Candidates under consideration: [lo, hi)
 ```
 
-Mỗi lần chọn `mid = (lo + hi) // 2` trong ngữ cảnh Python (số nguyên không bị tràn theo kiểu cố định).
+Each time choose `mid = (lo + hi) // 2` in Python context (integers do not overflow fixed widths).
 
-- Nếu `A[mid] < x`, mọi chỉ số `≤ mid` đều có giá trị **nhỏ hơn `x`** vì mảng đã sắp xếp. Loại chúng bằng `lo = mid + 1`.
-- Nếu `A[mid] ≥ x`, `mid` có thể là vị trí đầu tiên phù hợp. Giữ `mid` trong khoảng ứng viên bằng `hi = mid`.
+- If `A[mid] < x`, all indices `≤ mid` have values **smaller than `x`** since the array is sorted. Discard them with `lo = mid + 1`.
+- If `A[mid] ≥ x`, `mid` could be the first qualifying position. Keep `mid` inside candidates with `hi = mid`.
 
-**Không** dùng `hi = mid - 1` trong phiên bản này, vì `hi` là **ranh giới loại trừ** và `mid` vẫn có thể là đáp án.
+**Do not** use `hi = mid - 1` in this version, because `hi` is an **exclusive boundary** and `mid` could still be the answer.
 
-### 7.2. Cài đặt
+### 7.2. Implementation
 
 ```python
 def lower_bound(a: list[int], x: int) -> int:
-    """Chỉ số đầu tiên có a[i] >= x; trả len(a) nếu không có."""
+    """First index with a[i] >= x; returns len(a) if absent."""
     lo, hi = 0, len(a)
 
     while lo < hi:
@@ -336,53 +336,53 @@ print(tim_nhi_phan_dau_tien([1, 3, 3, 7], 3))  # 1
 print(tim_nhi_phan_dau_tien([1, 3, 3, 7], 8))  # -1
 ```
 
-Đối với mảng rỗng, `lo=hi=0`, vòng lặp không chạy và `lower_bound` trả ranh giới `0` hợp lệ. Hàm tìm chính xác kiểm tra `i < len(a)` **trước khi đọc `a[i]`**, nên không truy cập ngoài mảng khi `i=n`.
+For an empty array, `lo=hi=0`, the loop skips and `lower_bound` returns valid boundary `0`. The exact-match function checks `i < len(a)` **before reading `a[i]`**, avoiding out-of-bounds reads when `i=n`.
 
-### 7.3. Bảng lần vết khi có phần tử trùng
+### 7.3. Trace Table with Duplicate Elements
 
-Cho `A = [1,3,3,7]` và `x=3`:
+Given `A = [1,3,3,7]` and `x=3`:
 
-| Lần | `lo` | `hi` | `mid` | `A[mid]` | Điều kiện `A[mid] < 3` | Cập nhật |
+| Step | `lo` | `hi` | `mid` | `A[mid]` | Condition `A[mid] < 3` | Update |
 | ---: | ---: | ---: | ---: | ---: | --- | --- |
-| 1 | 0 | 4 | 2 | 3 | Sai | `hi = 2` |
-| 2 | 0 | 2 | 1 | 3 | Sai | `hi = 1` |
-| 3 | 0 | 1 | 0 | 1 | Đúng | `lo = 1` |
-| Kết thúc | 1 | 1 | — | — | `lo < hi` sai | Trả `1` |
+| 1 | 0 | 4 | 2 | 3 | False | `hi = 2` |
+| 2 | 0 | 2 | 1 | 3 | False | `hi = 1` |
+| 3 | 0 | 1 | 0 | 1 | True | `lo = 1` |
+| Exit | 1 | 1 | — | — | `lo < hi` false | Return `1` |
 
-Hai phần tử bằng 3 nằm ở chỉ số 1 và 2, nhưng `lower_bound` trả **1**. Nếu dùng một bản tìm kiếm nhị phân «gặp bằng thì return ngay», chương trình có thể trả **2**, không thỏa đặc tả *vị trí đầu tiên*.
+Two elements equal 3 at indices 1 and 2, yet `lower_bound` returns **1**. A binary search returning immediately on equality might return **2**, failing the *first position* specification.
 
-### 7.4. Bất biến và điều kiện dừng
+### 7.4. Invariant and Termination Condition
 
-Trong suốt vòng lặp, ta duy trì:
+Throughout the loop, we maintain:
 
 - `0 ≤ lo ≤ hi ≤ n`.
-- Mọi chỉ số `i < lo` có `A[i] < x`.
-- Mọi chỉ số `i ≥ hi` và `i < n` có `A[i] ≥ x`.
+- Every index `i < lo` has `A[i] < x`.
+- Every index `i ≥ hi` with `i < n` has `A[i] ≥ x`.
 
-Khi `lo=hi`, vị trí `lo` chính là ranh giới đầu tiên giữa các phần tử nhỏ hơn `x` và phần tử lớn hơn hoặc bằng `x`. Mỗi vòng khi `lo<hi` đều giảm độ dài `hi-lo`: nếu `A[mid]<x` thì `lo` tăng, ngược lại `hi` giảm vì `mid<hi`. Do đó thuật toán kết thúc.
+When `lo=hi`, position `lo` is the exact first boundary between elements smaller than `x` and elements greater than or equal to `x`. Whenever `lo<hi`, each iteration shrinks `hi-lo`: if `A[mid]<x` then `lo` increases, else `hi` decreases since `mid<hi`. Thus the algorithm terminates.
 
-Số lần lặp tăng theo `O(log(n+1))`; bộ nhớ phụ `O(1)` với giả định so sánh và truy cập phần tử có chi phí hằng số. Điều kiện **mảng đã sắp xếp** là thiết yếu; nếu bỏ giả định đó, bất biến «các phần tử nằm trước/sau ranh giới có quan hệ thứ tự» không còn đúng.
+Iteration count grows as `O(log(n+1))`; auxiliary space is `O(1)` assuming constant-cost comparisons and element accesses. The **sorted array** condition is essential; dropping it breaks the invariant that elements before/after boundaries obey ordering.
 
-### 7.5. Một quy ước khác: đoạn đóng `[lo,hi]`
+### 7.5. Another Convention: Closed Interval `[lo,hi]`
 
-Có thể viết tìm kiếm nhị phân với `lo=0`, `hi=n-1`, điều kiện lặp `lo <= hi`, cập nhật `hi = mid - 1` hoặc `lo = mid + 1` tùy nhánh. Đó là **quy ước đóng** và cũng có thể đúng.
+Binary search can be written with `lo=0`, `hi=n-1`, loop condition `lo <= hi`, updating `hi = mid - 1` or `lo = mid + 1` per branch. That is the **closed convention** and can also be right.
 
-Điểm mấu chốt: **không trộn** các thành phần của hai quy ước. Ví dụ dùng `hi=n` (nửa mở) nhưng xét `lo <= hi` (đóng) có nguy cơ truy cập `A[n]`; còn dùng `hi=mid-1` trong một thuật toán `lower_bound` nửa mở có thể bỏ qua vị trí đang là đáp án.
+Key point: **never mix** pieces of the two conventions. Using `hi=n` (half-open) with `lo <= hi` (closed) risks accessing `A[n]`; using `hi=mid-1` inside a half-open `lower_bound` can skip the true answer position.
 
-Trong ngôn ngữ có số nguyên cố định, biểu thức `lo + (hi-lo)//2` thường được ưu tiên so với `(lo+hi)//2` để tránh tràn ở phép cộng hai cận lớn; vẫn cần xác định phạm vi của kiểu số và phép trừ theo ngôn ngữ đang dùng.
+In languages with fixed-width integers, `lo + (hi-lo)//2` is often preferred over `(lo+hi)//2` to prevent overflow when adding two large bounds; still verify type ranges and subtraction behavior in your language.
 
-## 8. Lát cắt, độ dài đoạn và mảng tổng tiền tố
+## 8. Slicing, Segment Lengths, and Prefix Sum Arrays
 
-### 8.1. Lấy đúng `k` phần tử
+### 8.1. Taking Exactly `k` Elements
 
-Python slice `a[l:r]` lấy các phần tử trong khoảng `[l,r)`. Muốn lấy đúng `k` phần tử bắt đầu từ `start`:
+Python slice `a[l:r]` selects elements in `[l,r)`. To take exactly `k` elements starting from `start`:
 
 ```python
 def cat_dung_k(a: list[int], start: int, k: int) -> list[int]:
     if type(start) is not int or type(k) is not int:
-        raise TypeError("start và k phải là số nguyên")
+        raise TypeError("start and k must be integers")
     if not (0 <= start <= len(a) and 0 <= k <= len(a) - start):
-        raise ValueError("Đoạn yêu cầu nằm ngoài danh sách")
+        raise ValueError("Requested slice is out of list bounds")
     return a[start : start + k]
 
 
@@ -391,20 +391,20 @@ print(cat_dung_k(a, 1, 3))  # [20, 30, 40]
 print(cat_dung_k(a, 5, 0))  # []
 ```
 
-Hàm kiểm tra ranh giới rõ ràng vì Python slice mặc định **không báo lỗi nếu ranh giới vượt danh sách**; nó có thể âm thầm trả ít phần tử hơn dự định. Ví dụ `a[3:999]` không ném lỗi chỉ vì `999` lớn hơn `len(a)`. Trong API cần «lấy đúng 3 phần tử», cách cắt âm thầm này có thể che mất lỗi của bên gọi.
+The function checks boundaries explicitly because Python slicing by default **raises no error if bounds exceed list length**; it silently returns fewer elements than intended. E.g., `a[3:999]` does not throw just because `999` exceeds `len(a)`. In an API requiring “exactly 3 elements”, silent clamping can hide caller bugs.
 
-Với `[start,start+k)`, độ dài bằng `k`. Nếu dùng `a[start:start+k-1]`, ta lấy `k-1` phần tử trong tình huống thông thường.
+For `[start,start+k)`, length equals `k`. Using `a[start:start+k-1]` takes `k-1` elements in normal cases.
 
-### 8.2. Tổng tiền tố (*prefix sum*)
+### 8.2. Prefix Sum
 
-Cho mảng số nguyên `a` có `n` phần tử. Định nghĩa `prefix` dài `n+1`:
+Given integer array `a` of `n` elements, define `prefix` of length `n+1`:
 
 $$
 prefix[0]=0,\qquad prefix[i+1]=prefix[i]+a[i]
 \quad(0\le i<n).
 $$
 
-Khi đó tổng các phần tử thuộc khoảng **nửa mở** `[l,r)` là:
+Then the sum of elements in the **half-open** interval `[l,r)` is:
 
 $$
 \operatorname{sum}(a[l:r])=prefix[r]-prefix[l].
@@ -421,31 +421,31 @@ def tao_prefix(a: list[int]) -> list[int]:
 def tong_doan(prefix: list[int], l: int, r: int) -> int:
     n = len(prefix) - 1
     if type(l) is not int or type(r) is not int:
-        raise TypeError("Hai ranh giới phải là số nguyên")
+        raise TypeError("Both bounds must be integers")
     if not 0 <= l <= r <= n:
-        raise ValueError("Yêu cầu 0 <= l <= r <= n")
+        raise ValueError("Require 0 <= l <= r <= n")
     return prefix[r] - prefix[l]
 
 
 a = [2, 5, 8, 1]
 p = tao_prefix(a)          # [0, 2, 7, 15, 16]
 print(tong_doan(p, 1, 3)) # 5 + 8 = 13
-print(tong_doan(p, 2, 2)) # 0 (đoạn rỗng)
-print(tong_doan(p, 0, 4)) # 16 (cả mảng)
+print(tong_doan(p, 2, 2)) # 0 (empty segment)
+print(tong_doan(p, 0, 4)) # 16 (entire array)
 ```
 
-**Vì sao có `n+1` ô?** `prefix[i]` biểu diễn tổng của **`i` phần tử đầu**, nên ngoài `n` ranh giới phần tử còn cần giá trị ở ranh giới 0. Chỉ số `prefix[n]` hợp lệ dù `a[n]` không hợp lệ. Đây là ví dụ quan trọng cho thấy **giới hạn chỉ số phụ thuộc cấu trúc đang được truy cập**, không chỉ phụ thuộc vào `n` gốc.
+**Why `n+1` cells?** `prefix[i]` represents the sum of the **first `i` elements**, so beyond `n` element ends it needs a value at boundary 0. Index `prefix[n]` is valid even though `a[n]` is invalid. This clearly shows **index limits depend on the structure being accessed**, not just on original `n`.
 
-### 8.3. Độ dài cửa sổ và sai sót khi cập nhật
+### 8.3. Window Length and Update Mistakes
 
-Với cửa sổ nửa mở `[l,r)`, số phần tử đang nằm trong cửa sổ là `r-l`. Nếu cần cửa sổ **độ dài chính xác `k`**, điều kiện là `r-l=k`.
+For a half-open window `[l,r)`, the number of elements inside the window is `r-l`. If a window of **exact length `k`** is needed, the condition is `r-l=k`.
 
-Khi chuyển từ `[l,r)` sang `[l+1,r+1)`, ta **loại `a[l]`** và **thêm `a[r]`**. Đối với cửa sổ cuối cùng kết thúc ở `n`, không được cố thêm `a[n]`.
+When sliding from `[l,r)` to `[l+1,r+1)`, we **remove `a[l]`** and **add `a[r]`**. At the final window ending at `n`, we must not try to add `a[n]`.
 
 ```python
 def tong_tung_cua_so(a: list[int], k: int) -> list[int]:
     if type(k) is not int or not 1 <= k <= len(a):
-        raise ValueError("k phải từ 1 đến độ dài danh sách")
+        raise ValueError("k must be from 1 to list length")
 
     tong = sum(a[:k])
     ket_qua = [tong]
@@ -458,17 +458,17 @@ def tong_tung_cua_so(a: list[int], k: int) -> list[int]:
 print(tong_tung_cua_so([2, 5, 8, 1], 2))  # [7, 13, 9]
 ```
 
-Với `n` phần tử và `1 ≤ k ≤ n`, số cửa sổ độ dài `k` là **`n-k+1`**. Trường hợp `k=n` có đúng **một** cửa sổ, `k=1` có `n` cửa sổ. Công thức `n-k` sẽ thiếu cửa sổ cuối.
+With `n` elements and `1 ≤ k ≤ n`, the count of length-`k` windows is **`n-k+1`**. Case `k=n` has **one** window; `k=1` has `n` windows. Formula `n-k` misses the last window.
 
-## 9. Mảng hai chiều: hàng và cột có ranh giới riêng
+## 9. Two-Dimensional Arrays: Rows and Columns Have Separate Bounds
 
-Một lưới có `R` hàng và `C` cột, đánh chỉ số từ 0, có miền tọa độ:
+A 0-indexed grid with `R` rows and `C` columns has coordinate domain:
 
 $$
 0\le r<R,\qquad 0\le c<C.
 $$
 
-Với ma trận:
+For matrix:
 
 ```text
       c=0  c=1  c=2
@@ -476,9 +476,9 @@ r=0    1    2    3
 r=1    4    5    6
 ```
 
-Ta có `R=2`, `C=3`. Ô cuối là `(1,2)`; không tồn tại ô hàng `2` hay cột `3`. Nhầm `R` với `C` có thể không bị phát hiện khi chỉ thử **ma trận vuông**, nên cần kiểm thử cả trường hợp **2×3** và **3×2**.
+We have `R=2`, `C=3`. The last cell is `(1,2)`; row `2` and column `3` do not exist. Mixing up `R` and `C` can go undetected if testing only **square matrices**, so always test both **2×3** and **3×2** cases.
 
-### 9.1. Duyệt tất cả ô
+### 9.1. Traversing All Cells
 
 ```python
 def tong_ma_tran(grid: list[list[int]]) -> int:
@@ -486,7 +486,7 @@ def tong_ma_tran(grid: list[list[int]]) -> int:
         return 0
     cols = len(grid[0])
     if any(len(row) != cols for row in grid):
-        raise ValueError("Ma trận phải có số cột bằng nhau")
+        raise ValueError("Matrix must have equal column counts")
 
     tong = 0
     for r in range(len(grid)):
@@ -499,18 +499,18 @@ print(tong_ma_tran([[1, 2, 3], [4, 5, 6]]))  # 21
 print(tong_ma_tran([]))                      # 0
 ```
 
-Trường hợp `grid=[]` không có hàng nào. Trường hợp `grid=[[],[]]` có hai hàng nhưng **không có cột**, nên hai vòng lặp bên trong cũng không truy cập ô nào. Kiểm tra hình chữ nhật giúp tránh lỗi khi một hàng ngắn hơn các hàng khác.
+Case `grid=[]` has no rows. Case `grid=[[],[]]` has two rows yet **zero columns**, so the inner loops access no cells either. Checking rectangular shape prevents errors when one row is shorter than others.
 
-### 9.2. Kiểm tra ô láng giềng
+### 9.2. Checking Neighboring Cells
 
-Khi duyệt lưới hay đồ thị ô, cần kiểm tra cả hai tọa độ:
+When traversing a grid or cell graph, check both coordinates:
 
 ```python
 def lang_gieng_bon_huong(
     r: int, c: int, rows: int, cols: int
 ) -> list[tuple[int, int]]:
     if not (0 <= r < rows and 0 <= c < cols):
-        raise ValueError("Ô gốc phải nằm trong lưới không rỗng")
+        raise ValueError("Origin cell must lie in a non-empty grid")
 
     ket_qua = []
     for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
@@ -523,86 +523,86 @@ def lang_gieng_bon_huong(
 print(lang_gieng_bon_huong(0, 0, 2, 3))  # [(1, 0), (0, 1)]
 ```
 
-Ở góc trên bên trái, hai hướng **trên** và **trái** vượt biên, vì thế chỉ có hai láng giềng. Nếu thay `nr < rows` bằng `nr <= rows`, chương trình có thể tạo tọa độ hàng `rows` không tồn tại.
+At the top-left corner, both **up** and **left** directions go out of bounds, leaving only two neighbors. Replacing `nr < rows` with `nr <= rows` can generate nonexistent row coordinate `rows`.
 
-## 10. Chỉ số, byte và ký tự: ranh giới không phải lúc nào cũng trùng nhau
+## 10. Indices, Bytes, and Characters: Boundaries Do Not Always Coincide
 
-Với văn bản Unicode, phải phân biệt:
+For Unicode text, distinguish:
 
-- **Byte:** đơn vị lưu hoặc truyền dữ liệu.
-- **Unicode code point:** điểm mã trừu tượng, ví dụ ký tự `A` là U+0041.
-- **Grapheme cluster:** đơn vị ký tự được người dùng cảm nhận, có thể gồm nhiều code point.
+- **Byte:** storage or transmission unit.
+- **Unicode code point:** abstract code point, e.g., character `A` is U+0041.
+- **Grapheme cluster:** user-perceived character unit, potentially spanning multiple code points.
 
-Ví dụ trong Python:
+Python example:
 
 ```python
-chu = "é"     # U+00E9, một code point
+chu = "é"     # U+00E9, one code point
 print(len(chu))                  # 1
-print(len(chu.encode("utf-8")))  # 2 byte
+print(len(chu.encode("utf-8")))  # 2 bytes
 
-to_hop = "e\u0301"  # chữ e và dấu sắc kết hợp
-print(len(to_hop))               # 2 code point
-print(len(to_hop.encode("utf-8")))  # 3 byte
+to_hop = "e\u0301"  # letter e plus combining acute accent
+print(len(to_hop))               # 2 code points
+print(len(to_hop.encode("utf-8")))  # 3 bytes
 ```
 
-Hai chuỗi có thể hiển thị rất giống nhau nhưng độ dài theo **code point** và theo **byte** khác nhau. Python `len(str)` đếm code point của chuỗi, không phải số byte UTF-8 hay số grapheme cluster hiển thị. Vì vậy, một yêu cầu «cắt 10 ký tự người dùng nhìn thấy» cần quy tắc phân đoạn khác với «lấy 10 byte» hoặc «lấy 10 code point».
+Two strings can render nearly identically while differing in **code point** length and **byte** length. Python `len(str)` counts string code points, not UTF-8 bytes or displayed grapheme clusters. Thus “truncate to 10 user-visible characters” needs different segmentation rules from “take 10 bytes” or “take 10 code points”.
 
-Lỗi lệch một đơn vị ở ranh giới byte có thể cắt **giữa chuỗi byte UTF-8** của một ký tự, khiến bộ giải mã không thể phân tích đoạn đó thành văn bản hợp lệ. Trên những ngôn ngữ hoặc API dùng **UTF-16 code units**, ranh giới lại khác; cần tìm hiểu rõ đơn vị mà API đang đánh chỉ số.
+An off-by-one bug at a byte boundary can slice **mid-UTF-8 byte sequence** of a character, making decoders unable to parse valid text. In languages or APIs using **UTF-16 code units**, boundaries differ again; verify exact units indexed by the API.
 
-### Chỉ số âm trong Python là quy tắc riêng
+### Negative Indices in Python Are a Language-Specific Rule
 
-Python cho phép `a[-1]` lấy phần tử cuối **khi danh sách không rỗng**. Nhưng không nên dùng điều đó để suy ra `-1` là chỉ số hợp lệ phổ quát trong mọi ngôn ngữ, hoặc rằng một công thức truy cập ngoài miền `[0,n)` là an toàn. Nếu tài liệu thuật toán quy ước chỉ số không âm, cần giữ đúng quy ước đó khi chứng minh.
+Python permits `a[-1]` for the last element **when the list is non-empty**. Do not infer from this that `-1` is a universally valid index across all languages, or that an indexing formula outside `[0,n)` is safe. If an algorithm specification assumes non-negative indices, adhere to that convention in proofs.
 
-## 11. Phân trang dữ liệu: số trang và offset là hai quy ước khác nhau
+## 11. Data Pagination: Page Numbers and Offsets Use Different Conventions
 
-Nhiều API hoặc giao diện đánh số trang **từ 1**, còn bộ lọc dữ liệu và SQL `OFFSET` lại đếm số bản ghi bỏ qua **từ 0**.
+Many APIs or UIs number pages **from 1**, whereas data filters and SQL `OFFSET` count skipped records **from 0**.
 
-Nếu:
+If:
 
-- `page` là số trang bắt đầu từ 1;
-- `size` là số phần tử tối đa mỗi trang, phải `size>0`;
-- `n` là tổng số phần tử;
+- `page` is the 1-based page number;
+- `size` is maximum items per page, with `size>0`;
+- `n` is total items;
 
-thì:
+then:
 
 $$
 offset=(page-1)\cdot size.
 $$
 
-Trong mảng đánh chỉ số từ 0, trang `page` ứng với khoảng:
+In a 0-indexed array, page `page` corresponds to interval:
 
 $$
 [\,offset,\ \min(offset+size,n)\,).
 $$
 
-Khi `offset\ge n`, trang không có phần tử. Theo một quy ước phổ biến, tổng số trang với `n>0` là:
+When `offset\ge n`, the page has no elements. Under a common convention, total pages for `n>0` is:
 
 $$
 pages=\left\lceil\frac{n}{size}\right\rceil
 =\left\lfloor\frac{n+size-1}{size}\right\rfloor.
 $$
 
-Khi `n=0`, có thể định nghĩa `pages=0`; một số giao diện vẫn hiển thị «trang 1 trống», nhưng đó là **quy tắc trình bày**, không phải có một trang dữ liệu chứa phần tử.
+When `n=0`, one may define `pages=0`; some UIs still show “empty page 1”, yet that is a **presentation rule**, not a data page containing items.
 
-### 11.1. Ví dụ 23 phần tử, mỗi trang 10 phần tử
+### 11.1. Example: 23 Elements, 10 Elements Per Page
 
-| Trang người dùng | `offset` | Khoảng chỉ số | Số phần tử |
+| User page | `offset` | Index interval | Element count |
 | ---: | ---: | --- | ---: |
 | 1 | 0 | `[0,10)` | 10 |
 | 2 | 10 | `[10,20)` | 10 |
 | 3 | 20 | `[20,23)` | 3 |
-| 4 | 30 | Rỗng vì bắt đầu sau dữ liệu | 0 |
+| 4 | 30 | Empty because starting after data | 0 |
 
-Số trang dữ liệu là **3**. Nếu tính `offset = page*size`, «trang 1» sẽ bắt đầu ở chỉ số 10 và **bỏ mất 10 bản ghi đầu tiên**.
+Total data pages is **3**. Computing `offset = page*size` starts “page 1” at index 10 and **drops the first 10 records**.
 
-### 11.2. Hiện thực Python
+### 11.2. Python Implementation
 
 ```python
 def lay_trang(a: list[int], page: int, size: int) -> list[int]:
     if type(page) is not int or page < 1:
-        raise ValueError("page phải là số nguyên từ 1")
+        raise ValueError("page must be an integer >= 1")
     if type(size) is not int or size <= 0:
-        raise ValueError("size phải là số nguyên dương")
+        raise ValueError("size must be a positive integer")
 
     start = (page - 1) * size
     end = min(start + size, len(a))
@@ -615,7 +615,7 @@ print(lay_trang(a, 3, 10))  # [20, 21, 22]
 print(lay_trang(a, 4, 10))  # []
 ```
 
-Trong SQL, logic tương tự có thể là:
+In SQL, analogous logic can be:
 
 ```sql
 SELECT id, title
@@ -624,21 +624,21 @@ ORDER BY id
 LIMIT 10 OFFSET 20;
 ```
 
-Truy vấn minh họa lấy tối đa 10 bản ghi sau khi bỏ qua 20 bản ghi đầu tiên theo thứ tự `id`. **`ORDER BY` cần thiết** nếu muốn các trang có thứ tự ổn định theo một quy tắc xác định; trong ứng dụng thực, nên chọn khóa sắp xếp đủ duy nhất để tránh thứ tự không xác định khi các giá trị bằng nhau.
+The illustrative query fetches up to 10 records after skipping the first 20 ordered by `id`. **`ORDER BY` is required** for stable deterministic page ordering; in real applications, choose a sufficiently unique sort key to avoid nondeterministic ordering on ties.
 
-**Ranh giới thực tế:** khi dữ liệu bị thêm/xóa giữa hai lần lấy trang, phân trang bằng `OFFSET` vẫn có thể tạo bản ghi bị lặp hoặc bỏ sót do tập kết quả thay đổi. Đây không còn đơn thuần là lỗi `+1/-1` trong công thức mà là vấn đề **ảnh chụp dữ liệu, tính nhất quán và lựa chọn chiến lược phân trang** (ví dụ phân trang theo khóa/cursor khi phù hợp).
+**Practical boundary:** when records are inserted/deleted between page fetches, `OFFSET` pagination can still produce duplicate or skipped records as the result set shifts. This is no longer merely a `+1/-1` formula bug, but a problem of **data snapshots, consistency, and pagination strategy choice** (such as keyset/cursor pagination when appropriate).
 
-## 12. Khoảng thời gian: nên xác định ranh giới nửa mở
+## 12. Time Intervals: Prefer Half-Open Boundaries
 
-Giả sử tính số yêu cầu API xảy ra trong một ngày theo **múi giờ đã xác định**. Nếu dùng khoảng:
+Suppose we count API requests occurring on a day in a **specified time zone**. Using the interval:
 
 ```text
 [2026-11-29 00:00, 2026-11-30 00:00)
 ```
 
-thì sự kiện đúng vào **đầu ngày 29** được tính; sự kiện đúng vào **đầu ngày 30** không được tính. Khoảng của ngày tiếp theo bắt đầu tại đúng ranh giới đó, vì thế không bị đếm trùng.
+an event right at the **start of the 29th** is counted; an event right at the **start of the 30th** is not. The next day's interval begins right at that boundary, preventing double counting.
 
-Viết truy vấn minh họa:
+Illustrative query:
 
 ```sql
 SELECT COUNT(*)
@@ -647,84 +647,84 @@ WHERE observed_at >= :from_time
   AND observed_at < :to_time;
 ```
 
-Hai tham số phải cùng quy ước biểu diễn thời điểm (ví dụ UTC) và có giá trị cụ thể phù hợp miền dữ liệu. Nếu báo cáo dựa trên ngày địa phương, cần chuyển **hai ranh giới đầu ngày địa phương** sang thời điểm UTC tương ứng; không phải ngày nào ở mọi múi giờ cũng dài đúng 24 giờ do quy tắc đổi giờ mùa hè ở một số nơi.
+Both parameters must share the same timestamp convention (e.g., UTC) and concrete values matching the domain. For local-day reports, convert **both local day-start boundaries** to corresponding UTC instants; not every day in every time zone is exactly 24 hours due to daylight saving transitions in some regions.
 
-### Vì sao không nên kết thúc ở «23:59:59»?
+### Why Avoid Ending at “23:59:59”?
 
-Một hệ thống có thể lưu thời điểm chính xác tới mili giây, micro giây hoặc đơn vị khác. Nếu dùng `<= 23:59:59`, các sự kiện như `23:59:59.500` có thể bị **bỏ sót**. Thay bằng `< 00:00` của ngày hôm sau giúp tránh phải đoán **đơn vị thời gian nhỏ nhất** của hệ thống.
+A system may store timestamps down to milliseconds, microseconds, or finer units. Using `<= 23:59:59` can **miss** events like `23:59:59.500`. Using `< 00:00` of the next day avoids guessing the system's **smallest time unit**.
 
-### Khi nào cần biên đóng?
+### When Is a Closed Bound Needed?
 
-Nếu quy định nghiệp vụ nói «nộp bài **đến đúng 17:00:00 vẫn hợp lệ**», điều kiện có thể là `submitted_at <= deadline`. Dùng `< deadline` sẽ từ chối trường hợp đúng bằng hạn chót. **Không có toán tử nào luôn đúng trong mọi bài toán**: cần dựa vào ý nghĩa «trước», «trước hoặc bằng», «từ», «đến hết» trong đặc tả.
+If a business rule states “submissions **up to exact 17:00:00 remain valid**”, the condition can be `submitted_at <= deadline`. Using `< deadline` rejects submissions right on the deadline. **No single operator is universally right**: follow the exact meaning of “before”, “on or before”, “from”, and “through” in the specification.
 
-## 13. Độ dài bộ đệm, ranh giới lưu trữ và nguy cơ vượt phạm vi
+## 13. Buffer Lengths, Storage Bounds, and Out-of-Range Risks
 
-Với bộ đệm chứa `n` byte, miền địa chỉ hợp lệ để truy cập **các byte dữ liệu** thường được mô tả tương đối là `[0,n)`. Ghi hoặc đọc phần tử tại độ lệch `n` nằm **ngoài vùng `n` byte**, trừ khi vùng thực sự được cấp phát lớn hơn và hợp đồng cho phép truy cập.
+For a buffer holding `n` bytes, valid relative addresses to access **data bytes** are usually `[0,n)`. Writing or reading at offset `n` lies **outside the `n`-byte region**, unless the region was actually allocated larger and the contract permits access.
 
-### 13.1. Chuỗi kết thúc bằng byte 0
+### 13.1. Null-Terminated Strings
 
-Trong C, một chuỗi theo quy ước **NUL-terminated** có `n` byte nội dung cần thêm **một byte `'\0'`** để đánh dấu kết thúc. Vì vậy vùng chứa tối thiểu phải có `n+1` byte:
+In C, a **NUL-terminated** string with `n` content bytes needs one extra **`'\0'` byte** to mark the end. Thus the buffer must have at least `n+1` bytes:
 
 ```c
-/* Ví dụ ý tưởng: "cat" có 3 byte nội dung ASCII
-   cộng 1 byte kết thúc. */
+/* Conceptual example: "cat" has 3 ASCII content bytes
+   plus 1 terminating byte. */
 char word[4] = {'c', 'a', 't', '\0'};
 ```
 
-Kích thước của bộ đệm `word` là 4; chỉ số `0,1,2,3` đều nằm trong bộ đệm. Chỉ số `3` là byte kết thúc chứ **không phải một chữ cái của từ**. Nếu chỉ cấp phát 3 byte mà vẫn ghi `'\0'` vào `word[3]`, chương trình ghi ngoài phạm vi.
+Buffer `word` has size 4; indices `0,1,2,3` all lie inside the buffer. Index `3` is the terminator byte, **not a letter of the word**. Allocating only 3 bytes and still writing `'\0'` at `word[3]` writes out of bounds.
 
-**Cần phân biệt:** số byte nội dung, số ô nhớ đã cấp phát và chỉ số ranh giới cuối không phải luôn bằng nhau. Các API hệ thống có thể dùng những quy ước khác nhau về **kích thước dung lượng**, **số byte thực đọc/ghi** và **có bao gồm byte kết thúc hay không**; phải đọc đúng hợp đồng API.
+**Distinguish carefully:** content byte count, allocated cell count, and final boundary index are not always equal. System APIs may use different conventions for **capacity size**, **actual bytes read/written**, and **whether the terminator is included**; read each API contract carefully.
 
-### 13.2. Sai biên có thể là lỗi bảo mật
+### 13.2. Off-by-One Errors Can Be Security Vulnerabilities
 
-Trong các ngôn ngữ cho phép thao tác bộ nhớ trực tiếp, vượt ranh giới có thể dẫn đến hỏng dữ liệu hoặc nguy cơ an toàn thông tin. Một số ngôn ngữ quản lý kiểm tra biên và phát sinh ngoại lệ thay vì đọc/ghi ngoài vùng được phép. Cả hai trường hợp đều là **vi phạm đặc tả**, chỉ khác cơ chế phát hiện và hậu quả.
+In languages permitting direct memory manipulation, out-of-bounds access can cause data corruption or information-security risks. Managed languages perform bounds checks and raise exceptions instead of reading/writing outside allowed regions. Both cases are **specification violations**, differing only in detection mechanism and consequences.
 
-Trong tính toán kích thước cần cấp phát, còn phải xét **tràn số nguyên**: phép tính `n+1` hoặc `count*element_size` có thể không biểu diễn được trong kiểu số hữu hạn. Kiểm tra `0 ≤ index < capacity` chỉ an toàn khi `capacity` thực sự là dung lượng đã cấp phát và các phép tính chỉ số/kích thước được thực hiện đúng quy tắc kiểu dữ liệu.
+When computing allocation sizes, also check **integer overflow**: `n+1` or `count*element_size` may exceed finite numeric types. Checking `0 ≤ index < capacity` is safe only when `capacity` truly equals allocated capacity and index/size arithmetic obeys type rules.
 
-## 14. Kiểm thử điều kiện biên có hệ thống
+## 14. Systematic Boundary-Condition Testing
 
-Kiểm thử chỉ bằng vài dữ liệu «bình thường» có thể không phát hiện lỗi lệch một. Phương pháp hiệu quả là **phân hoạch lớp tương đương** rồi **chọn giá trị ở sát biên**.
+Testing only a few “normal” inputs may miss off-by-one bugs. An effective method is **equivalence partitioning** followed by **selecting values right at boundaries**.
 
-### 14.1. Bộ mẫu cho miền giá trị
+### 14.1. Sample Set for Value Domains
 
-Nếu điều kiện đầu vào là `0 ≤ x ≤ 100`, chọn:
+If the input condition is `0 ≤ x ≤ 100`, pick:
 
-| Nhóm | Giá trị minh họa | Mục đích |
+| Group | Illustrative value | Purpose |
 | --- | --- | --- |
-| Ngay dưới biên dưới | `-1` | Phải bị từ chối |
-| Đúng biên dưới | `0` | Phải được chấp nhận |
-| Ngay trên biên dưới | `1` | Giá trị hợp lệ |
-| Bên trong miền | `50` | Trường hợp thông thường |
-| Ngay dưới biên trên | `99` | Giá trị hợp lệ |
-| Đúng biên trên | `100` | Phải được chấp nhận |
-| Ngay trên biên trên | `101` | Phải bị từ chối |
+| Just below lower bound | `-1` | Must be rejected |
+| Exact lower bound | `0` | Must be accepted |
+| Just above lower bound | `1` | Valid value |
+| Inside domain | `50` | Typical case |
+| Just below upper bound | `99` | Valid value |
+| Exact upper bound | `100` | Must be accepted |
+| Just above upper bound | `101` | Must be rejected |
 
-Nếu quy tắc lại là **`x > 50`** thì bộ ba cần thử là `49,50,51`. Giá trị `50` là ca phân biệt giữa `>` và `>=`.
+If the rule is instead **`x > 50`**, the triplet to test is `49,50,51`. Value `50` distinguishes `>` from `>=`.
 
-### 14.2. Bộ mẫu cho cấu trúc dữ liệu
+### 14.2. Sample Set for Data Structures
 
-Đối với thuật toán có mảng và chỉ số:
+For algorithms with arrays and indices:
 
-- **Độ dài `n`:** thử 0, 1, 2 và một kích thước lớn hơn.
-- **Vị trí mục tiêu:** phần tử đầu, phần tử cuối, ở giữa, không có.
-- **Trùng lặp:** nhiều phần tử cùng giá trị; yêu cầu vị trí **đầu** hay **cuối**?
-- **Đoạn:** `[0,0)`, `[0,1)`, `[0,n)`, `[n,n)`, `[n-1,n)` khi `n>0`.
-- **Biến thể hai chiều:** lưới 1×1, 1×N, N×1, N×M không vuông và các ô ở góc.
-- **Phân trang:** trang 1, trang cuối đầy, trang cuối không đầy, trang ngay sau cuối.
+- **Length `n`:** test 0, 1, 2, and a larger size.
+- **Target position:** first element, last element, middle, absent.
+- **Duplicates:** multiple equal elements; is **first** or **last** position required?
+- **Segments:** `[0,0)`, `[0,1)`, `[0,n)`, `[n,n)`, `[n-1,n)` when `n>0`.
+- **2D variants:** 1×1, 1×N, N×1, non-square N×M grids, and corner cells.
+- **Pagination:** page 1, full last page, partial last page, page right after last.
 
-### 14.3. Kiểm thử theo đặc tính (*property-based thinking*)
+### 14.3. Property-Based Testing Mindset
 
-Ngoài so sánh từng đầu ra cụ thể, ta còn có thể kiểm tra **tính chất phải luôn đúng**.
+Beyond comparing concrete outputs, we can check **properties that must always hold**.
 
-Ví dụ với hàm `lower_bound` trên mảng đã sắp xếp:
+For `lower_bound` on a sorted array:
 
-1. Kết quả `i` phải thỏa `0 ≤ i ≤ n`.
-2. Mọi phần tử trước `i` phải nhỏ hơn `x`.
-3. Nếu `i < n`, phần tử tại `i` phải lớn hơn hoặc bằng `x`.
+1. Result `i` must satisfy `0 ≤ i ≤ n`.
+2. All elements before `i` must be smaller than `x`.
+3. If `i < n`, element at `i` must be greater than or equal to `x`.
 
-Đây là những thuộc tính đủ để nhận diện **ranh giới đầu tiên**; chúng phản ánh bất biến của thuật toán. Ta có thể dùng công cụ sinh dữ liệu kiểm thử hoặc viết vòng kiểm tra nhỏ, nhưng phải bảo đảm **đầu vào sinh ra thỏa tiền điều kiện sắp xếp**.
+These properties suffice to characterize the **first boundary**; they mirror the algorithm's invariant. We can use test-data generators or small test loops, ensuring **generated inputs satisfy the sorted precondition**.
 
-### 14.4. Thí dụ kiểm thử Python với thư viện chuẩn
+### 14.4. Python Testing Example with Standard Library
 
 ```python
 from bisect import bisect_left
@@ -748,76 +748,76 @@ def kiem_tra_lower_bound():
             assert all(v >= x for v in a[i:])
 
 
-# Sau khi định nghĩa lower_bound, có thể gọi kiem_tra_lower_bound().
+# After defining lower_bound, kiem_tra_lower_bound() can be called.
 ```
 
-`bisect_left` là hàm chuẩn của Python để tìm điểm chèn phía trái trong dãy đã sắp xếp, nên có thể dùng làm **nguồn đối chiếu trong kiểm thử** cho hàm tự viết. Nhưng việc kết quả khớp trên tập dữ liệu kiểm thử hữu hạn **không thay thế** chứng minh bất biến và điều kiện dừng cho mọi đầu vào hợp lệ.
+`bisect_left` is Python's standard function for finding the left insertion point in a sorted sequence, making it a useful **reference oracle in tests** for custom code. Still, matching outputs over a finite test set **does not replace** proving invariants and termination for all valid inputs.
 
-### 14.5. Bảng quyết định và đánh giá tự động
+### 14.5. Decision Tables and Automated Grading
 
-Đôi khi cần kiểm tra một ranh giới không liên quan đến mảng. Ví dụ chính sách chấm điểm minh họa:
+Sometimes we must check a non-array boundary. Illustrative grading policy:
 
 ```text
-Nếu điểm >= 60: Đạt.
-Ngược lại: Không đạt.
+If score >= 60: Pass.
+Else: Fail.
 ```
 
-Bảng kiểm thử tối thiểu nên có `59`, `60`, `61`, cùng dữ liệu không hợp lệ nếu hệ thống giới hạn điểm. Việc chỉ thử `40` và `80` không phân biệt được triển khai dùng `>=60` hay `>60`.
+A minimal test table should include `59`, `60`, `61`, plus invalid inputs if scores are bounded. Testing only `40` and `80` fails to distinguish `>=60` from `>60`.
 
-## 15. Quy trình phát hiện và sửa một lỗi lệch một đơn vị
+## 15. Workflow for Finding and Fixing an Off-by-One Error
 
-Khi nghi có sai số lượng phần tử, vòng lặp hoặc ranh giới, hãy làm theo quy trình:
+When suspecting an element-count, loop, or boundary error, follow this workflow:
 
-1. **Viết lại hợp đồng:** hàm cần xử lý bao nhiêu phần tử, có bao gồm đầu/cuối không, trả chỉ số hay số thứ tự?
-2. **Chọn một quy ước đoạn:** `[l,r)` hoặc `[l,r]`; ghi rõ nghĩa của `l,r,n`.
-3. **Viết bất biến:** sau mỗi bước, những phần tử nào đã xử lý, những phần tử nào chưa?
-4. **Kiểm tra khởi tạo:** giá trị đầu tiên của chỉ số có nằm đúng tại ranh giới bắt đầu không?
-5. **Kiểm tra điều kiện lặp:** có đi đúng tới ranh giới cuối và dừng trước truy cập không hợp lệ không?
-6. **Kiểm tra cập nhật:** sau mỗi lần lặp, trạng thái tiến đúng một bước hay đúng độ dài cửa sổ cần thiết không?
-7. **Lần vết ba loại đầu vào:** rỗng, một phần tử và đầu vào có phần tử kết quả ở cuối.
-8. **Kiểm thử cả hai phía ngưỡng:** `b-1,b,b+1` với miền số nguyên; với thời gian dùng các thời điểm ngay trước, đúng bằng và sau ngưỡng theo độ chính xác hệ thống.
-9. **Kiểm tra hậu điều kiện:** trả về có nằm trong miền kết quả, mọi phần tử cần xét đã xét đủ, các đoạn ghép có thiếu/trùng không?
+1. **Rewrite the contract:** how many elements must the function process, are endpoints included/excluded, does it return an index or ordinal?
+2. **Pick one interval convention:** `[l,r)` or `[l,r]`; explicitly record meanings of `l,r,n`.
+3. **Write the invariant:** after each step, which elements are processed and which remain?
+4. **Check initialization:** does the initial index sit right at the starting boundary?
+5. **Check loop condition:** does it reach the end boundary accurately and stop before invalid access?
+6. **Check update:** after each iteration, does state advance by exact step or needed window length?
+7. **Trace three input types:** empty, single-element, and target-at-end inputs.
+8. **Test both sides of thresholds:** `b-1,b,b+1` on integer domains; for time, test instants just before, exactly on, and after thresholds at system precision.
+9. **Check postcondition:** is the return value in valid range, were all required elements visited, and do joined segments neither miss nor overlap?
 
-### Sơ đồ kiểm tra ranh giới
+### Boundary Inspection Flowchart
 
 ```mermaid
 flowchart TD
-    S["Phát hiện nghi vấn lệch biên"] --> A["Định nghĩa miền và quy ước khoảng"]
-    A --> B["Ghi rõ giá trị khởi tạo, điều kiện, cập nhật"]
-    B --> C{"Mọi truy cập đều thuộc [0,n)?"}
-    C -- "Không" --> F["Sửa chỉ số hoặc thứ tự kiểm tra"]
-    C -- "Có" --> D{"Có xét đủ các phần tử cần xử lý?"}
-    D -- "Không" --> F
-    D -- "Có" --> E["Lần vết rỗng, một phần tử, cuối mảng và ngưỡng"]
-    E --> G{"Hậu điều kiện và bất biến đúng?"}
-    G -- "Không" --> F
+    S["Suspect boundary error"] --> A["Define domain and interval convention"]
+    A --> B["State initial values, condition, update"]
+    B --> C{"Are all accesses in [0,n)?"}
+    C -- "No" --> F["Fix indices or check order"]
+    C -- "Yes" --> D{"Are all needed elements processed?"}
+    D -- "No" --> F
+    D -- "Yes" --> E["Trace empty, single, end-of-array, thresholds"]
+    E --> G{"Postcondition and invariant hold?"}
+    G -- "No" --> F
     F --> B
-    G -- "Có" --> H["Kiểm thử thêm và hoàn tất"]
+    G -- "Yes" --> H["Add tests and finish"]
 ```
 
-Đôi khi lỗi đến từ việc mô hình hóa sai yêu cầu chứ không phải từ toán tử. Ví dụ một đặc tả nói «10 bản ghi gần nhất» nhưng mã lại dùng ngày bắt đầu/kết thúc không đúng múi giờ; lúc này cần sửa **định nghĩa ranh giới dữ liệu**, không chỉ thay `<` bằng `<=`.
+Sometimes bugs arise from mismodeling requirements rather than operators. For example, a specification says “last 10 records” yet code uses start/end dates in the wrong time zone; then fix the **data boundary definition**, not merely `<` to `<=`.
 
-## 16. Những nhầm lẫn thường gặp
+## 16. Common Misconceptions
 
-| Nhầm lẫn | Vì sao sai | Cách hiểu đúng |
+| Misconception | Why wrong | Right understanding |
 | --- | --- | --- |
-| «Mảng có `n` phần tử thì `A[n]` là phần tử cuối» | Chỉ số từ 0 chỉ đi tới `n-1` | `n` là ranh giới sau cuối |
-| «Luôn dùng `<=` để không bỏ sót phần tử cuối» | Có thể tạo thêm lần lặp với `i=n` | Đặt điều kiện theo quy ước chỉ số |
-| «Khoảng `[l,r)` có `r-l+1` phần tử» | Đầu cuối `r` bị loại trừ | Độ dài là `r-l` |
-| «Đoạn rỗng luôn là lỗi» | `[l,l)` có nghĩa hợp lệ trong nhiều thuật toán | Phân biệt khoảng rỗng với truy cập sai |
-| «Slice Python vượt biên sẽ luôn báo lỗi» | Slice thường được cắt về miền hợp lệ | Tự xác thực nếu hợp đồng yêu cầu đúng số phần tử |
-| «Tìm nhị phân gặp bằng thì chắc chắn là vị trí đầu» | Có thể gặp một phần tử trùng ở giữa | Dùng lower_bound nếu yêu cầu phần tử đầu tiên |
-| «`hi=mid-1` đúng cho mọi tìm kiếm nhị phân» | Phụ thuộc khoảng đóng hay nửa mở | Giữ nhất quán quy ước đầu/cuối |
-| «Số trang và offset đều bắt đầu từ 1» | Offset là số bản ghi bỏ qua từ 0 | `offset=(page-1)*size` với page từ 1 |
-| «Một ngày luôn kết thúc ở 23:59:59» | Có độ chính xác dưới giây; múi giờ có quy tắc riêng | Dùng ranh giới đầu ngày kế tiếp, khoảng nửa mở |
-| «Số byte luôn bằng số ký tự» | UTF-8 và grapheme cluster có độ dài khác nhau | Chỉ rõ đơn vị đang được đánh chỉ số |
-| «Thử vài dữ liệu đủ để chứng minh không có lỗi biên» | Lỗi có thể chỉ xuất hiện ở rỗng/đầu/cuối | Dùng ca biên và bất biến vòng lặp |
+| “An `n`-element array has `A[n]` as last element” | 0-based indices only go up to `n-1` | `n` is the post-end boundary |
+| “Always use `<=` to avoid missing the last element” | May cause extra iteration with `i=n` | Set condition per index convention |
+| “Interval `[l,r)` has `r-l+1` elements” | Right endpoint `r` is excluded | Length is `r-l` |
+| “An empty segment is always an error” | `[l,l)` is valid in many algorithms | Distinguish empty interval from invalid access |
+| “Out-of-bounds Python slices always raise errors” | Slices usually clamp to valid range | Validate explicitly if exact count is required |
+| “Binary search hitting equality guarantees first position” | May land on a middle duplicate | Use lower_bound if first element is required |
+| “`hi=mid-1` works for every binary search” | Depends on closed vs half-open interval | Keep endpoint conventions consistent |
+| “Page numbers and offsets both start at 1” | Offset is count of skipped records from 0 | `offset=(page-1)*size` for 1-based page |
+| “A day always ends at 23:59:59” | Sub-second precision exists; time zones have rules | Use next-day start boundary, half-open interval |
+| “Byte count always equals character count” | UTF-8 and grapheme clusters vary in length | Clarify which unit is indexed |
+| “Testing a few inputs proves no boundary bugs” | Bugs may trigger only on empty/start/end | Use boundary cases and loop invariants |
 
-## 17. Bài tập tự luyện có gợi ý
+## 17. Self-Practice Exercises with Hints
 
-### Bài 1 — Đếm số lần lặp
+### Exercise 1 — Counting Loop Iterations
 
-Với `n=5`, các vòng sau chạy bao nhiêu lần? Chỉ số nào được sinh ra?
+For `n=5`, how many times do the following loops run? Which indices are generated?
 
 ```python
 for i in range(n):        # A
@@ -830,17 +830,17 @@ for i in range(n - 1):    # C
     pass
 ```
 
-**Đáp án:** A sinh `0,1,2,3,4` (5 lần); B sinh `1,2,3,4,5` (5 lần, phù hợp số thứ tự từ 1 nhưng không phải chỉ số mảng 0-based); C sinh `0,1,2,3` (4 lần).
+**Answer:** A generates `0,1,2,3,4` (5 times); B generates `1,2,3,4,5` (5 times, fits 1-based ordinals yet not 0-based array indices); C generates `0,1,2,3` (4 times).
 
-### Bài 2 — Chuyển khoảng
+### Exercise 2 — Converting Intervals
 
-Cho mảng dài 10 và yêu cầu lấy các phần tử có chỉ số từ 3 **đến hết** 7. Hãy viết khoảng đóng, khoảng nửa mở và slice Python; tính số phần tử.
+Given an array of length 10, take elements with indices from 3 **through** 7. Write the closed interval, half-open interval, and Python slice; compute element count.
 
-**Đáp án:** `[3,7]` tương đương `[3,8)`, slice `a[3:8]`; có `8-3=5` phần tử.
+**Answer:** `[3,7]` equals `[3,8)`, slice `a[3:8]`; there are `8-3=5` elements.
 
-### Bài 3 — Phát hiện lỗi tìm kiếm
+### Exercise 3 — Detecting a Search Bug
 
-Cho:
+Given:
 
 ```python
 def sai(a, x):
@@ -850,58 +850,58 @@ def sai(a, x):
     return -1
 ```
 
-Hãy đưa ra một phản ví dụ ngắn nhất chứng minh hàm sai, rồi sửa.
+Give the shortest counterexample proving the function wrong, then fix it.
 
-**Gợi ý:** `a=[7]`, `x=7`. Vòng lặp `range(0)` không chạy nên trả `-1` thay vì `0`. Sửa thành `range(len(a))`; thử thêm `a=[]` và `a=[3,7]`.
+**Hint:** `a=[7]`, `x=7`. Loop `range(0)` never executes and returns `-1` instead of `0`. Fix to `range(len(a))`; also test `a=[]` and `a=[3,7]`.
 
-### Bài 4 — Lần vết tìm kiếm nhị phân
+### Exercise 4 — Tracing Binary Search
 
-Với `a=[1,3,3,7]`, hãy lần vết hàm `lower_bound` ở phần 7 cho `x=5` và `x=8`. Kết quả trả về có luôn là chỉ số phần tử hợp lệ không?
+With `a=[1,3,3,7]`, trace `lower_bound` from Section 7 for `x=5` and `x=8`. Is the return value always a valid element index?
 
-**Đáp án đối chiếu:** `lower_bound(a,5)=3`; `lower_bound(a,8)=4`. Giá trị 4 bằng độ dài mảng là **ranh giới hợp lệ**, nhưng **không phải chỉ số được phép truy cập**. Khi kiểm tra sự tồn tại của giá trị, phải xác nhận `i < len(a)` trước khi đọc `a[i]`.
+**Reference answer:** `lower_bound(a,5)=3`; `lower_bound(a,8)=4`. Value 4 equals array length, a **valid boundary**, yet **not an accessible element index**. When checking value presence, confirm `i < len(a)` before reading `a[i]`.
 
-### Bài 5 — Cửa sổ có độ dài cố định
+### Exercise 5 — Fixed-Length Windows
 
-Cho `a=[2,5,8,1]` và `k=3`. Có bao nhiêu cửa sổ con liên tiếp độ dài 3? Liệt kê chúng và tính tổng.
+Given `a=[2,5,8,1]` and `k=3`. How many contiguous sub-windows of length 3 exist? List them and compute sums.
 
-**Đáp án:** có `4-3+1=2` cửa sổ: `[2,5,8]` có tổng 15 và `[5,8,1]` có tổng 14. Nếu lặp `range(n-k)` sẽ chỉ có một lần, làm mất cửa sổ thứ hai.
+**Answer:** there are `4-3+1=2` windows: `[2,5,8]` summing to 15 and `[5,8,1]` summing to 14. Looping `range(n-k)` runs only once, losing the second window.
 
-### Bài 6 — Phân trang
+### Exercise 6 — Pagination
 
-Có 25 bản ghi, `size=10`, số trang bắt đầu từ 1. Tính `offset` và khoảng chỉ số cho các trang 1, 2, 3 và 4; tổng số trang có dữ liệu là bao nhiêu?
+With 25 records, `size=10`, 1-based page numbers, compute `offset` and index intervals for pages 1, 2, 3, and 4; how many pages contain data?
 
-**Đáp án:** các offset lần lượt `0,10,20,30`; khoảng có dữ liệu lần lượt `[0,10),[10,20),[20,25)` và rỗng; có **3** trang dữ liệu.
+**Answer:** offsets are `0,10,20,30`; data intervals are `[0,10),[10,20),[20,25)` and empty; there are **3** data pages.
 
-### Bài 7 — Đoạn thời gian
+### Exercise 7 — Time Intervals
 
-Một sự kiện được ghi lúc `2026-11-30T00:00:00Z`. Nó có thuộc báo cáo ngày `2026-11-29` theo khoảng `[2026-11-29T00:00:00Z,2026-11-30T00:00:00Z)` không? Nếu dùng `<=` cho ranh giới cuối thì điều gì xảy ra?
+An event is logged at `2026-11-30T00:00:00Z`. Does it belong to the `2026-11-29` daily report under `[2026-11-29T00:00:00Z,2026-11-30T00:00:00Z)`? What happens if `<=` is used for the end boundary?
 
-**Đáp án:** sự kiện **không thuộc** ngày 29. Nếu cả hai ngày dùng ranh giới cuối `<=`, sự kiện đúng 00:00 có nguy cơ bị **đếm ở cả hai ngày**. Khoảng nửa mở giúp các kỳ báo cáo liền nhau không chồng lắp.
+**Answer:** the event **does not belong** to the 29th. If both days use `<=` at the end, an event at exact 00:00 risks being **counted on both days**. Half-open intervals keep adjacent reporting periods non-overlapping.
 
-### Bài 8 — Chứng minh bất biến
+### Exercise 8 — Proving an Invariant
 
-Với vòng lặp tính tổng ở phần 5, hãy chứng minh ba bước **khởi tạo–duy trì–kết thúc** cho bất biến «`tong` là tổng các phần tử thuộc `[0,i)`». Vì sao chỉ kiểm tra `i<n` mà **không tăng `i`** khiến chứng minh kết thúc thất bại?
+For the summation loop in Section 5, prove the three steps **initialization–maintenance–termination** for invariant “`tong` is the sum of elements in `[0,i)`”. Why does checking `i<n` **without incrementing `i`** break the termination proof?
 
-**Gợi ý:** không có bước tăng, đại lượng `n-i` không giảm sau mỗi vòng; chương trình có thể lặp vô hạn dù mỗi lần truy cập `A[i]` đều nằm trong phạm vi hợp lệ.
+**Hint:** without incrementing, `n-i` does not decrease after each iteration; the program can loop forever even though every `A[i]` access stays within valid range.
 
-### Bài 9 — Phạm vi ở mảng hai chiều
+### Exercise 9 — Bounds in 2D Arrays
 
-Cho lưới 2 hàng, 3 cột. Hãy liệt kê mọi cặp chỉ số hợp lệ; nêu các láng giềng bốn hướng của ô `(1,2)` và giải thích tại sao cần kiểm tra `rows` và `cols` riêng.
+Given a 2-row, 3-column grid, list all valid index pairs; give the 4-way neighbors of cell `(1,2)` and explain why `rows` and `cols` must be checked separately.
 
-**Đáp án:** các ô `(0,0),(0,1),(0,2),(1,0),(1,1),(1,2)`. Ô `(1,2)` có láng giềng hợp lệ `(0,2)` và `(1,1)`. Hàng 2 và cột 3 không tồn tại.
+**Answer:** cells `(0,0),(0,1),(0,2),(1,0),(1,1),(1,2)`. Cell `(1,2)` has valid neighbors `(0,2)` and `(1,1)`. Row 2 and column 3 do not exist.
 
-## 18. Bảng kiểm trước khi kết luận chương trình đúng
+## 18. Checklist Before Concluding a Program Is Correct
 
-1. **Miền dữ liệu:** danh sách có `n` phần tử hay số thứ tự từ 1 đến `n`? Có thể rỗng không?
-2. **Quy ước đoạn:** đầu/cuối được bao gồm hay loại trừ? Độ dài đoạn tính bằng công thức nào?
-3. **Truy cập an toàn:** mọi lần đọc/ghi `A[i]` có chứng minh được `0 ≤ i < n` không?
-4. **Khởi tạo:** chỉ số ban đầu và ranh giới cuối có đúng với quy ước đã chọn không?
-5. **Điều kiện lặp:** có kiểm tra đúng dấu `<,≤,>,≥` và đúng thời điểm không?
-6. **Cập nhật:** vòng lặp có tiến triển và có dừng trước lần truy cập ngoài phạm vi không?
-7. **Trường hợp biên:** đã xét 0, 1, phần tử đầu/cuối, giá trị đúng ngưỡng và không có kết quả chưa?
-8. **Đơn vị:** chỉ số đang đếm phần tử, byte, code point, grapheme, bản ghi hay mốc thời gian?
-9. **Chuyển quy ước:** khi nối với API, SQL hoặc giao diện, đã chuyển đổi 0-based/1-based và đóng/mở đúng chưa?
-10. **Bất biến và hậu điều kiện:** khi thuật toán dừng, có chắc đã xử lý đủ và không xử lý thừa không?
-11. **Giới hạn thực tế:** bộ đệm, kiểu số, phép cấp phát, độ chính xác thời gian và dữ liệu đồng thời có được xét không?
+1. **Data domain:** does the list have `n` elements or 1-to-`n` ordinals? Can it be empty?
+2. **Interval convention:** are start/end included or excluded? Which formula gives segment length?
+3. **Safe access:** can every read/write `A[i]` be proven to satisfy `0 ≤ i < n`?
+4. **Initialization:** do initial index and end boundary match the chosen convention?
+5. **Loop condition:** are `<,≤,>,≥` checked accurately and at the right point?
+6. **Update:** does the loop make progress and stop before any out-of-bounds access?
+7. **Boundary cases:** were 0, 1, first/last elements, exact threshold values, and not-found tested?
+8. **Units:** are indices counting elements, bytes, code points, graphemes, records, or timestamps?
+9. **Convention conversion:** when connecting to APIs, SQL, or UIs, were 0-based/1-based and closed/open conversions done rightly?
+10. **Invariant and postcondition:** when the algorithm halts, is it guaranteed to have processed everything needed and nothing extra?
+11. **Practical limits:** were buffers, numeric types, allocations, time precision, and concurrent data considered?
 
-**Ghi nhớ:** lỗi lệch một đơn vị hiếm khi được giải quyết bền vững chỉ bằng cách «thêm hoặc bớt 1 cho đến khi hết lỗi». Hãy **định nghĩa đúng miền chỉ số**, tách **phần tử** khỏi **ranh giới**, chọn một quy ước khoảng nhất quán và chứng minh **khởi tạo–duy trì–kết thúc**. Với những cơ sở ấy, các bài toán vòng lặp, tìm kiếm, phân trang, xử lý chuỗi và dữ liệu hệ thống trở nên dễ kiểm tra hơn, kể cả khi kích thước đầu vào hoặc môi trường thực thi thay đổi.
+**Remember:** off-by-one bugs are rarely solved sustainably by merely “adding or subtracting 1 until the error goes away”. **Define the index domain properly**, separate **elements** from **boundaries**, pick a consistent interval convention, and prove **initialization–maintenance–termination**. With those foundations, loops, searching, pagination, string processing, and system data tasks become far easier to verify, even as input sizes or runtime environments change.

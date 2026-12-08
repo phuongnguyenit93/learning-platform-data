@@ -1,60 +1,60 @@
-# Di chuyển mapping sang index mới bằng reindex và alias
+# Migrating Mappings to a New Index Using Reindex and Aliases
 
-Khi một index Elasticsearch đã có dữ liệu, nhiều thay đổi mapping không thể áp dụng trực tiếp. Chẳng hạn, đổi kiểu field từ double sang scaled_float, đổi analyzer của field text hoặc chuyển một field từ text sang keyword thường cần tạo index mới và lập chỉ mục lại dữ liệu.
+Once an Elasticsearch index holds data, many mapping changes cannot be applied in place. For example, changing a field type from double to scaled_float, changing a text field's analyzer, or converting a field from text to keyword typically requires creating a new index and reindexing the data.
 
-Bài thực hành này thuộc chương **Bài thực hành tổng hợp** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Ta sẽ di chuyển dữ liệu sản phẩm từ products-v1 sang products-v2, thay đổi mapping, dùng Reindex API để sao chép document, xác minh kết quả và chuyển ứng dụng sang index mới bằng alias. Bài cũng trình bày cách giữ dữ liệu nhất quán khi hệ thống vẫn có ghi mới trong lúc reindex.
+This hands-on lab belongs to the **Integrated Labs** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. We will migrate product data from products-v1 to products-v2, modify the mapping, use the Reindex API to copy documents, verify the results, and switch the application to the new index using aliases. The guide also covers keeping data consistent when new writes continue occurring during reindexing.
 
-## 1. Khi nào cần reindex?
+## 1. When Is Reindexing Required?
 
-Mapping quyết định Elasticsearch phân tích và lưu trữ field như thế nào. Một số thuộc tính mapping có thể bổ sung hoặc điều chỉnh, nhưng thay đổi kiểu dữ liệu của field đã tồn tại thường không được phép vì dữ liệu đã index theo cấu trúc cũ.
+Mappings determine how Elasticsearch analyzes and stores fields. Some mapping properties can be added or adjusted, yet changing the data type of an existing field is usually disallowed because existing data has already been indexed under the old structure.
 
-Ví dụ, index cũ có field price kiểu double. Ứng dụng muốn lưu giá tiền theo độ chính xác cố định bằng scaled_float, hoặc field name cần analyzer mới để phù hợp với ngôn ngữ. Ta không thể chỉ sửa mapping của index cũ rồi mong Elasticsearch xây lại inverted index từ _source.
+For instance, an old index has a price field typed as double. The application wants to store prices with fixed decimal precision using scaled_float, or the name field needs a new analyzer tailored to a language. You cannot simply edit the old index's mapping and expect Elasticsearch to rebuild inverted indices from _source.
 
-Quy trình thông thường là:
+The standard workflow is:
 
-1. Tạo index đích với settings và mapping mới.
-2. Sao chép document từ index cũ sang index mới bằng Reindex API.
-3. Kiểm tra số lượng, mapping, dữ liệu và truy vấn.
-4. Chuyển alias đọc/ghi sang index mới.
-5. Theo dõi ứng dụng, giữ index cũ để có thể phục hồi theo kế hoạch.
-6. Chỉ xóa index cũ khi hết thời gian lưu giữ và đã xác nhận không cần quay lui.
+1. Create the target index with new settings and mappings.
+2. Copy documents from the source index to the target index via the Reindex API.
+3. Verify document counts, mappings, data, and queries.
+4. Switch read/write aliases to the new index.
+5. Monitor the application while keeping the old index for planned rollback.
+6. Delete the old index only after the retention window expires and rollback is confirmed unnecessary.
 
-Reindex sao chép document từ _source của index nguồn. API này không tự sao chép settings, mapping, template, alias hay chính sách ILM của index nguồn. Những thành phần đó phải được chuẩn bị riêng ở index đích.
+Reindex copies documents from the source index's _source. This API does not automatically copy settings, mappings, templates, aliases, or ILM policies from the source index. Those components must be provisioned separately on the target index.
 
-Index nguồn phải có `_source` khả dụng vì Reindex API đọc nội dung document từ đây. Nếu `_source` bị tắt hoặc dữ liệu cần chuyển không còn trong `_source`, hãy xác định một nguồn dữ liệu khác và quy trình nhập phù hợp trước khi migration.
+The source index must have `_source` enabled because the Reindex API reads document contents from it. If `_source` is disabled or required data is no longer in `_source`, identify another data source and an appropriate ingestion pipeline before starting migration.
 
-## 2. Kiến trúc trước và sau di chuyển
+## 2. Pre- and Post-Migration Architecture
 
-Dùng tên index có version giúp nhận biết index vật lý đang phục vụ ứng dụng. Ứng dụng truy cập thông qua alias ổn định, ví dụ products-read và products-write.
+Using versioned index names identifies which physical index serves the application. Applications access data through stable aliases, such as products-read and products-write.
 
-Trước khi di chuyển:
+Before migration:
 
 ```mermaid
 flowchart LR
-    App["Ứng dụng"] --> ReadAlias["products-read"]
+    App["Application"] --> ReadAlias["products-read"]
     App --> WriteAlias["products-write"]
     ReadAlias --> V1["products-v1"]
     WriteAlias --> V1
 ```
 
-Sau khi cutover:
+After cutover:
 
 ```mermaid
 flowchart LR
-    App["Ứng dụng"] --> ReadAlias["products-read"]
+    App["Application"] --> ReadAlias["products-read"]
     App --> WriteAlias["products-write"]
     ReadAlias --> V2["products-v2"]
     WriteAlias --> V2
-    V1["products-v1<br/>giữ để phục hồi"]
+    V1["products-v1<br/>retained for rollback"]
 ```
 
-Alias cho phép đổi index vật lý mà không cần thay endpoint trong toàn bộ ứng dụng. Thao tác cập nhật nhiều alias bằng một request _aliases được Elasticsearch áp dụng nguyên tử ở cấp cluster state: các action trong request được xử lý như một thay đổi alias duy nhất.
+Aliases let you swap physical indices without changing endpoints across the entire application. Updating multiple aliases in a single _aliases request is applied atomically by Elasticsearch at the cluster state level: all actions in the request are processed as one alias update.
 
-Hai alias đọc và ghi có thể cùng trỏ tới một index. Tách riêng chúng giúp sau này có thể điều chỉnh luồng đọc và ghi độc lập, đồng thời tránh ứng dụng ghi nhầm vào một alias đọc nhiều index.
+Both read and write aliases can point to the same index. Separating them allows adjusting read and write paths independently later and prevents applications from accidentally writing to a multi-index read alias.
 
-## 3. Chuẩn bị index nguồn và alias
+## 3. Preparing the Source Index and Aliases
 
-Ví dụ sử dụng dữ liệu sản phẩm. Index nguồn có mapping đơn giản:
+This example uses product data. The source index has a simple mapping:
 
 ```json
 PUT /products-v1
@@ -88,9 +88,9 @@ PUT /products-v1
 }
 ```
 
-Cấu hình một shard và không có replica phù hợp với lab một node. Trong production, hãy chọn số shard, replica, refresh interval và allocation theo quy mô dữ liệu, topology và mục tiêu phục hồi thực tế.
+One shard and zero replicas fit a single-node lab. In production, choose shard counts, replicas, refresh intervals, and allocation based on data size, topology, and recovery goals.
 
-Nạp một vài document mẫu:
+Load a few sample documents:
 
 ```json
 POST /products-v1/_bulk?refresh=wait_for
@@ -102,7 +102,7 @@ POST /products-v1/_bulk?refresh=wait_for
 {"product_id":"p-1003","name":"USB-C Hub","description":"Bộ chuyển đổi USB-C nhiều cổng","category":"accessory","price":49.0,"updated_at":"2025-01-12T08:15:00Z"}
 ```
 
-Tạo alias đọc và ghi trên index nguồn:
+Create read and write aliases on the source index:
 
 ```json
 POST /_aliases
@@ -125,9 +125,9 @@ POST /_aliases
 }
 ```
 
-Từ thời điểm này, ứng dụng nên dùng products-read cho truy vấn và products-write cho thao tác ghi. Trước khi thực hiện migration, xác nhận ứng dụng và các job nền không còn truy cập trực tiếp products-v1; nếu còn đường ghi trực tiếp, alias switch sẽ không chuyển được các ghi đó sang index mới.
+From this point forward, the application should use products-read for queries and products-write for writes. Before migrating, verify applications and background jobs no longer access products-v1 directly; if any direct write path remains, switching the alias will fail to redirect those writes to the new index.
 
-Kiểm tra alias và số document:
+Inspect aliases and document count:
 
 ```http
 GET /_alias/products-read
@@ -136,19 +136,19 @@ GET /products-v1/_count
 GET /products-v1/_mapping
 ```
 
-Ghi lại count, mapping, settings, alias, truy vấn quan trọng và thời điểm chụp làm baseline để so sánh sau migration.
+Record the count, mapping, settings, aliases, key queries, and capture timestamp as a baseline for post-migration comparison.
 
-## 4. Thiết kế mapping mới
+## 4. Designing the New Mapping
 
-Giả sử phiên bản mới cần các thay đổi:
+Assume the new version requires these changes:
 
-- name có multi-field name.raw để sort và so khớp chính xác.
-- name và description dùng analyzer tùy chỉnh để chuẩn hóa chữ hoa/thường và dấu tiếng Việt trong ví dụ.
-- price chuyển từ double sang scaled_float với hệ số 100 để biểu diễn hai chữ số thập phân.
-- category tiếp tục là keyword.
-- updated_at dùng format ngày giờ được khai báo rõ.
+- name gets a multi-field name.raw for sorting and exact matching.
+- name and description use a custom analyzer to normalize letter casing and Vietnamese diacritics in the example.
+- price changes from double to scaled_float with a factor of 100 to represent two decimal places.
+- category remains keyword.
+- updated_at uses explicitly declared date formats.
 
-Tạo index đích trước khi chạy reindex:
+Create the target index before running reindex:
 
 ```json
 PUT /products-v2
@@ -209,24 +209,24 @@ PUT /products-v2
 }
 ```
 
-Mapping đích có thể khác mapping nguồn, nhưng phải tương thích với mọi giá trị trong _source sẽ được sao chép. Analyzer folded_text dùng standard tokenizer, lowercase và asciifolding để chuẩn hóa chữ hoa/thường và dấu; đây là ví dụ cho tìm kiếm văn bản đơn giản, còn ứng dụng tiếng Việt cần kiểm tra thêm nhu cầu tách từ và analyzer chuyên biệt. Với scaled_float, Elasticsearch nhân giá trị với scaling_factor và lưu dưới dạng số nguyên đã scale; khi đọc, giá trị được biểu diễn theo thang đo tương ứng. Chọn hệ số phù hợp với độ chính xác nghiệp vụ và kiểm tra cách làm tròn ở các giá trị biên.
+The target mapping may differ from the source mapping, yet must be compatible with all values in `_source` being copied. The folded_text analyzer uses the standard tokenizer, lowercase, and asciifolding to normalize letter casing and accents; this is an example for basic text search, whereas Vietnamese applications should evaluate word segmentation and specialized analyzers further. With scaled_float, Elasticsearch multiplies the value by scaling_factor and stores it as a scaled integer; upon reading, the value is represented according to that scale. Choose a factor matching business precision and verify rounding behavior at boundary values.
 
-dynamic: strict khiến Elasticsearch từ chối document có field ngoài mapping. Cách này hữu ích cho fixture có cấu trúc cố định vì lỗi đánh máy tên field được phát hiện ngay khi nạp dữ liệu. Với ứng dụng cần field động, hãy kiểm thử chính sách đó ở một bộ test riêng hoặc dùng dynamic mapping phù hợp.
+dynamic: strict causes Elasticsearch to reject documents containing unmapped fields. This is useful for fixed-schema fixtures because field-name typos are caught immediately upon indexing. For applications requiring dynamic fields, test that policy in a separate suite or use an appropriate dynamic mapping.
 
-Normalizer category_normalizer chỉ áp dụng cho field keyword. Nó chuẩn hóa giá trị để so khớp và aggregation, nhưng không biến field thành text để tìm kiếm toàn văn.
+The category_normalizer applies only to keyword fields. It normalizes values for matching and aggregations without turning the field into text for full-text search.
 
-Kiểm tra mapping đích trước khi nạp dữ liệu:
+Check the target mapping before loading data:
 
 ```http
 GET /products-v2/_mapping
 GET /products-v2/_settings
 ```
 
-Không tạo alias tên products-read hoặc products-write trỏ tới index đích trước khi cutover. Trong thời gian migration, alias ứng dụng vẫn phục vụ index nguồn.
+Do not point aliases named products-read or products-write to the target index before cutover. During migration, application aliases continue serving the source index.
 
-## 5. Chạy Reindex API
+## 5. Running the Reindex API
 
-Với bộ dữ liệu nhỏ, có thể chạy reindex đồng bộ để quan sát kết quả ngay:
+For small datasets, you can run reindex synchronously to observe results immediately:
 
 ```json
 POST /_reindex?wait_for_completion=true
@@ -242,24 +242,24 @@ POST /_reindex?wait_for_completion=true
 }
 ```
 
-Reindex đọc _source của từng document ở index nguồn và ghi document sang index đích. Khi không chỉ định script, nội dung document được giữ nguyên. ID document được giữ lại, vì vậy các ID p-1001, p-1002 và p-1003 vẫn được dùng ở index mới. `routing: keep` giữ routing tùy chỉnh của document nguồn; nếu ứng dụng dùng custom routing hoặc quan hệ parent/child, phải xác minh routing và join field sau khi reindex.
+Reindex reads `_source` from each document in the source index and writes it to the target index. Without a script, document contents remain unchanged. Document IDs are preserved, so IDs p-1001, p-1002, and p-1003 remain in the new index. `routing: keep` preserves custom routing of source documents; if the application uses custom routing or parent/child relationships, verify routing and join fields after reindexing.
 
-op_type: create yêu cầu Elasticsearch chỉ tạo document mới ở đích. Nếu ID đã tồn tại, thao tác đó phát sinh version conflict. Với một index đích mới và rỗng, số conflict kỳ vọng là 0. Không dùng conflicts=proceed để che lỗi dữ liệu; chỉ dùng khi đã xác định rõ việc bỏ qua các ID trùng là hành vi mong muốn và có cách báo cáo số lượng bị bỏ qua.
+op_type: create instructs Elasticsearch to create only new documents at the destination. If an ID already exists, that operation raises a version conflict. For a fresh empty target index, expected conflicts equal 0. Do not use conflicts=proceed to mask data errors; use it only when skipping duplicate IDs is explicitly intended and you have reporting for skipped counts.
 
-Response reindex có các thông tin quan trọng:
+The reindex response contains key fields:
 
-- total: số document được xử lý.
-- created: số document được tạo ở index đích.
-- updated: số document đã cập nhật nếu dùng chế độ ghi cho phép update.
-- version_conflicts: số xung đột version.
-- failures: lỗi theo từng thao tác ghi hoặc đọc.
-- batches: số batch được xử lý.
+- total: total documents processed.
+- created: documents created in the target index.
+- updated: documents updated when using a write mode permitting updates.
+- version_conflicts: count of version conflicts.
+- failures: per-operation read or write errors.
+- batches: number of batches processed.
 
-Với ví dụ lab, kỳ vọng total và created bằng 3, version_conflicts bằng 0 và failures rỗng.
+For the lab example, expect total and created equal to 3, version_conflicts equal to 0, and empty failures.
 
-### Chạy reindex bất đồng bộ cho dữ liệu lớn
+### Running Reindex Asynchronously for Large Datasets
 
-Với dữ liệu lớn, không nên giữ một HTTP request mở cho đến khi công việc hoàn tất. Chạy task nền:
+For large datasets, do not hold an HTTP request open until the job finishes. Run it as a background task:
 
 ```json
 POST /_reindex?wait_for_completion=false
@@ -275,25 +275,25 @@ POST /_reindex?wait_for_completion=false
 }
 ```
 
-Response trả về task ID. Dùng ID này để theo dõi:
+The response returns a task ID. Use this ID to monitor progress:
 
 ```http
 GET /_tasks/<task_id>
 ```
 
-Có thể hủy task nếu cần:
+You can cancel the task if needed:
 
 ```http
 POST /_tasks/<task_id>/_cancel
 ```
 
-Task đã hủy có thể đã ghi một phần document vào đích. Trước khi chạy lại, hãy xác định cách xử lý dữ liệu đã ghi: xóa và tạo lại index đích, hoặc dùng chiến lược ghi có kiểm soát để tiếp tục. Không coi việc hủy task là rollback tự động.
+A canceled task may have already written a subset of documents to the target. Before rerunning, determine how to handle already-written data: delete and recreate the target index, or use a controlled write strategy to resume. Do not treat task cancellation as an automatic rollback.
 
-Với index lớn, slices: auto cho phép chia công việc thành các slice để tăng song song. Số slice quá lớn có thể tăng tải CPU, heap và I/O trên cả nguồn lẫn đích. Hãy bắt đầu với mức tải phù hợp, theo dõi search/indexing latency, thread pool và disk, rồi điều chỉnh. Có thể giới hạn tốc độ bằng tham số requests_per_second của Reindex API để giảm áp lực lên cluster.
+For large indices, slices: auto splits the work into slices for parallel execution. Too many slices can spike CPU, heap, and I/O load on both source and destination. Start with a moderate load, monitor search/indexing latency, thread pools, and disk, then tune. You can throttle throughput with the Reindex API's requests_per_second parameter to reduce cluster pressure.
 
-### Chuyển đổi dữ liệu trong lúc reindex
+### Transforming Data During Reindex
 
-Nếu mapping mới cần đổi cấu trúc document, Reindex API hỗ trợ script trong request. Ví dụ dưới đây minh họa đổi field cũ legacy_category thành category khi ghi sang index đích:
+If the new mapping requires reshaping documents, the Reindex API supports a script in the request. The example below illustrates renaming an old legacy_category field to category when writing to the target index:
 
 ```json
 POST /_reindex
@@ -311,51 +311,51 @@ POST /_reindex
 }
 ```
 
-Chỉ dùng script khi đã xác định rõ quy tắc chuyển đổi và kiểm thử với các document có đủ trường hợp: field cũ có giá trị, field mới đã tồn tại, cả hai cùng tồn tại và cả hai đều thiếu. Script có thể làm thay đổi dữ liệu nguồn trong bản sao đích; nó không sửa document ở index nguồn.
+Use scripts only after defining exact transformation rules and testing documents covering all cases: old field populated, new field already present, both present, and both missing. A script alters data in the destination copy; it does not modify documents in the source index.
 
-## 6. Reindex không tự đồng bộ các ghi mới
+## 6. Reindex Does Not Automatically Sync New Writes
 
-Reindex không phải một luồng replication liên tục. Nó đọc dữ liệu nguồn theo một snapshot search context được tạo khi công việc bắt đầu. Những document được thêm hoặc cập nhật sau thời điểm đó không tự động được chuyển sang đích; thao tác xóa sau thời điểm đó cũng không tự phản ánh ở index mới.
+Reindex is not continuous replication. It reads source data from a snapshot search context created when the job starts. Documents added or updated after that moment are not automatically copied to the target; deletes occurring after that moment are not reflected in the new index either.
 
-Đây là điểm quan trọng nhất khi migration diễn ra trong lúc ứng dụng vẫn hoạt động.
+This is the single most critical detail when migrating while the application remains live.
 
-### Cách đơn giản: tạm dừng ghi
+### Simple Approach: Pause Writes
 
-Với hệ thống nhỏ hoặc có cửa sổ bảo trì, quy trình đơn giản nhất là:
+For small systems or during a maintenance window, the simplest workflow is:
 
-1. Chặn hoặc tạm dừng mọi luồng ghi vào index nguồn.
-2. Chờ các request ghi đang chạy hoàn tất.
-3. Chạy reindex.
-4. Kiểm tra count, mapping và truy vấn.
-5. Chuyển alias đọc/ghi sang index mới.
-6. Mở lại luồng ghi.
+1. Block or pause all writes to the source index.
+2. Wait for in-flight write requests to complete.
+3. Run reindex.
+4. Verify counts, mappings, and queries.
+5. Switch read/write aliases to the new index.
+6. Resume writes.
 
-Cách này dễ kiểm chứng vì nguồn không thay đổi trong lúc reindex. Đổi lại, thời gian dừng ghi kéo dài theo thời gian sao chép và xác minh dữ liệu.
+This is easy to verify because the source does not change during reindexing. The trade-off is that write downtime lasts as long as data copying and verification take.
 
-### Hạn chế downtime: reindex nền và phát lại thay đổi
+### Minimizing Downtime: Background Reindex and Change Replay
 
-Với hệ thống cần tiếp tục nhận ghi, có thể chạy reindex ban đầu trong khi ứng dụng vẫn ghi vào index nguồn, đồng thời ghi nhận mọi thay đổi phát sinh sau mốc bắt đầu reindex.
+For systems that must continue accepting writes, you can run initial reindexing while the application writes to the source index, while capturing every change occurring after reindexing begins.
 
-Một cách triển khai là dùng transactional outbox hoặc change data capture:
+One implementation uses a transactional outbox or change data capture:
 
-1. Bắt đầu ghi nhận sự kiện tạo, cập nhật và xóa vào outbox hoặc log có thứ tự.
-2. Ghi lại watermark hoặc offset bắt đầu migration.
-3. Chạy reindex toàn bộ dữ liệu nền từ products-v1 sang products-v2.
-4. Phát lại các sự kiện sau watermark lên index đích theo đúng thứ tự.
-5. Tạm dừng ghi trong một khoảng ngắn, chờ các request đang chạy hoàn tất.
-6. Phát lại phần sự kiện còn lại đến watermark cuối.
-7. Kiểm tra count và dữ liệu quan trọng, sau đó chuyển alias.
-8. Mở lại ghi qua alias mới và tiếp tục consumer theo luồng bình thường.
+1. Start recording create, update, and delete events into an outbox or ordered log.
+2. Record the migration start watermark or offset.
+3. Run full background reindex from products-v1 to products-v2.
+4. Replay events after the watermark onto the target index in order.
+5. Briefly pause writes and wait for in-flight requests to finish.
+6. Replay remaining events up to the final watermark.
+7. Verify counts and critical data, then switch aliases.
+8. Resume writes through the new alias and continue normal consumer processing.
 
-Với event cập nhật, sự kiện nên chứa trạng thái document đầy đủ hoặc đủ thông tin để cập nhật chính xác. Với event xóa, phải phát lệnh xóa tương ứng ở index đích. Nếu hệ thống không có outbox hoặc CDC, có thể dùng một cơ chế delta dựa trên updated_at trong điều kiện phù hợp, nhưng cần xử lý cẩn thận document bị xóa, timestamp trùng, độ trễ đồng hồ và cập nhật xảy ra trong lúc quét delta.
+For update events, events should contain full document state or sufficient data to update accurately. For delete events, issue matching delete operations against the target index. If the system lacks an outbox or CDC, an updated_at-based delta scan may work under appropriate conditions, though you must carefully handle deleted documents, identical timestamps, clock skew, and updates occurring during the delta scan.
 
-Dual-write trực tiếp từ ứng dụng vào hai index cũng là một lựa chọn, nhưng tạo ra rủi ro ghi thành công ở index này và thất bại ở index còn lại. Nếu dùng dual-write, cần cơ chế retry, idempotency, đối soát và xử lý lỗi một phía. Outbox hoặc log sự kiện bền vững thường giúp kiểm soát và phát lại thay đổi rõ ràng hơn.
+Direct dual-writes from the application to both indices are another option, but introduce the risk of succeeding on one index while failing on the other. Dual-writes require retries, idempotency, reconciliation, and handling partial failures. An outbox or durable event log usually provides clearer control and replayability.
 
-Không chuyển alias chỉ vì task reindex đã hoàn tất. Phải xử lý xong các thay đổi phát sinh trong thời gian reindex và xác nhận không còn khoảng dữ liệu chưa đồng bộ.
+Never switch aliases solely because the reindex task finished. You must finish processing changes generated during reindexing and confirm no unsynchronized data gap remains.
 
-## 7. Kiểm tra dữ liệu sau reindex
+## 7. Verifying Data After Reindex
 
-Trước khi cutover, kiểm tra count ở cả hai index:
+Before cutover, check document counts on both indices:
 
 ```http
 POST /products-v1/_refresh
@@ -364,16 +364,16 @@ GET /products-v1/_count
 GET /products-v2/_count
 ```
 
-Với lab không có ghi đồng thời, hai count phải bằng nhau. Trong hệ thống có ghi mới, chỉ so sánh count sau khi đã đồng bộ delta hoặc tạm dừng ghi và xác định cùng một watermark.
+In a lab with no concurrent writes, both counts must be equal. In systems receiving new writes, compare counts only after syncing deltas or pausing writes and aligning on the same watermark.
 
-So sánh mapping:
+Compare mappings:
 
 ```http
 GET /products-v1/_mapping
 GET /products-v2/_mapping
 ```
 
-Kiểm tra settings quan trọng, alias, template và chính sách vòng đời:
+Inspect key settings, aliases, templates, and lifecycle policies:
 
 ```http
 GET /products-v1/_settings
@@ -384,9 +384,9 @@ GET /_index_template
 GET /_ilm/policy
 ```
 
-Mapping đích được thiết kế có chủ đích nên không cần giống hệt mapping nguồn. Hãy kiểm tra từng thay đổi dự kiến: price là scaled_float, name.raw là keyword, description dùng analyzer mong muốn và field bắt buộc không bị thiếu.
+The target mapping is intentionally modified, so it need not match the source mapping verbatim. Verify each planned change: price is scaled_float, name.raw is keyword, description uses the intended analyzer, and required fields are not missing.
 
-Kiểm tra nội dung một số document bằng ID:
+Inspect several documents by ID:
 
 ```json
 GET /products-v2/_doc/p-1001
@@ -394,7 +394,7 @@ GET /products-v2/_doc/p-1002
 GET /products-v2/_doc/p-1003
 ```
 
-Kiểm tra các truy vấn mà ứng dụng thực sự sử dụng:
+Test queries the application actually runs:
 
 ```json
 POST /products-v2/_search
@@ -407,7 +407,7 @@ POST /products-v2/_search
 }
 ```
 
-Kiểm tra lọc theo category và sắp xếp theo giá:
+Test filtering by category and sorting by price:
 
 ```json
 POST /products-v2/_search
@@ -424,9 +424,9 @@ POST /products-v2/_search
 }
 ```
 
-Do mapping mới dùng scaled_float, hãy kiểm tra giá trị trước và sau migration ở các trường hợp có nhiều chữ số thập phân. Chọn quy tắc làm tròn phù hợp với nghiệp vụ và ghi nhận sai số chấp nhận được. Không chỉ so sánh số lượng document; cần so sánh cả giá trị quan trọng và kết quả truy vấn.
+Because the new mapping uses scaled_float, compare values before and after migration for cases with many decimal places. Choose rounding rules appropriate for business requirements and document acceptable tolerances. Do not compare only document counts; verify key field values and query outputs as well.
 
-Có thể dùng aggregation để so sánh phân bố category hoặc khoảng giá:
+You can use aggregations to compare category distributions or price ranges:
 
 ```json
 POST /products-v2/_search
@@ -447,13 +447,13 @@ POST /products-v2/_search
 }
 ```
 
-Nếu có analyzer mới, dùng Analyze API để kiểm tra token và chạy bộ truy vấn đánh giá relevance. Nếu mapping có nested field, vector field, geo field hoặc runtime field, cần thêm assertion riêng cho từng loại.
+If there is a new analyzer, use the Analyze API to inspect tokens and run relevance evaluation queries. If the mapping has nested fields, vector fields, geo fields, or runtime fields, add dedicated assertions for each type.
 
-## 8. Chuyển alias nguyên tử sang index mới
+## 8. Atomically Switching Aliases to the New Index
 
-Chỉ thực hiện cutover khi index đích đã hoàn tất reindex, dữ liệu đã đồng bộ đến watermark cuối, các truy vấn quan trọng đã đạt và ứng dụng sẵn sàng sử dụng alias.
+Perform cutover only after the target index finishes reindexing, data is synced up to the final watermark, key queries pass, and the application is ready to use the aliases.
 
-Chuyển cả alias đọc và ghi bằng một request:
+Switch both read and write aliases in a single request:
 
 ```json
 POST /_aliases
@@ -488,9 +488,9 @@ POST /_aliases
 }
 ```
 
-Nếu một alias đang trỏ tới nhiều index, cần xác định tất cả quan hệ alias hiện tại và chỉ remove những liên kết thuộc migration này. Không dùng action xóa alias rộng nếu alias được chia sẻ với các index khác.
+If an alias points to multiple indices, identify all existing alias associations and remove only the links belonging to this migration. Do not use a broad alias deletion action if the alias is shared across other indices.
 
-Xác minh sau cutover:
+Verify after cutover:
 
 ```http
 GET /_alias/products-read
@@ -499,15 +499,15 @@ GET /products-read/_count
 GET /products-write/_mapping
 ```
 
-Sau đó chạy smoke test qua alias, không chỉ truy vấn trực tiếp products-v2. Tạo một document kiểm thử qua products-write, đọc lại qua products-read, xác nhận dữ liệu đi vào index đích và các request ứng dụng không còn dùng tên index vật lý cũ.
+Next, run smoke tests through the aliases, not just directly against products-v2. Write a test document via products-write, read it back via products-read, confirm data lands in the target index, and verify application requests no longer reference the old physical index name.
 
-Alias ghi chỉ nên có một index đích rõ ràng. Nếu alias ghi trỏ tới nhiều index, cần khai báo is_write_index để Elasticsearch biết nơi nhận thao tác ghi. Với alias đọc nhiều index, truy vấn có thể hợp nhất kết quả từ các index; hãy xác minh đó có phải hành vi mong muốn không.
+A write alias should have a single unambiguous destination index. If a write alias spans multiple indices, declare is_write_index so Elasticsearch knows where writes go. For multi-index read aliases, queries merge results from all backing indices; verify that is the intended behavior.
 
-## 9. Cập nhật index template và chính sách vòng đời
+## 9. Updating Index Templates and Lifecycle Policies
 
-Nếu ứng dụng tạo index mới theo ngày, tenant hoặc rollover, việc chỉ tạo products-v2 chưa đủ. Cần cập nhật index template hoặc component template để index phát sinh sau migration có mapping và settings mới.
+If the application creates new indices daily, per tenant, or on rollover, creating products-v2 alone is insufficient. Update index templates or component templates so indices created after migration receive the new mapping and settings.
 
-Ví dụ index template cho các index sản phẩm:
+Example index template for product indices:
 
 ```json
 PUT /_index_template/products-template
@@ -570,21 +570,21 @@ PUT /_index_template/products-template
 }
 ```
 
-Trong một template thực tế, hãy đưa đầy đủ mapping, analyzer, alias, settings, component template và lifecycle policy cần thiết. Kiểm tra template nào khớp pattern và priority nào thắng trước khi tạo index mới. Nếu nhiều template cùng khớp, các phần cấu hình có thể được hợp nhất theo quy tắc composable template; cần kiểm tra kết quả mô phỏng trước khi áp dụng.
+In a real template, include all required mappings, analyzers, aliases, settings, component templates, and lifecycle policies. Check which template matches the pattern and which priority wins before creating new indices. If multiple templates match, configurations may merge according to composable template rules; verify the simulated output before applying.
 
-Template chỉ được áp dụng khi tạo index mới; nó không cập nhật mapping của products-v1 hoặc products-v2 đã tồn tại. Ví dụ không bật replica để phù hợp lab một node; production cần điều chỉnh replica và shard theo topology thực tế.
+Templates apply only when creating new indices; they do not update mappings of existing products-v1 or products-v2 indices. The example keeps replicas disabled to fit a single-node lab; production must configure replicas and shards for actual topology.
 
-Có thể mô phỏng cấu hình cho một tên index:
+You can simulate the resulting configuration for an index name:
 
 ```http
 POST /_index_template/_simulate_index/products-v3
 ```
 
-Nếu dùng ILM, hãy xác minh policy mới và cách alias rollover hoạt động với index version mới. Tránh để một alias ứng dụng trỏ vào index mới nhưng rollover policy vẫn tạo index theo mapping cũ.
+If using ILM, verify the new policy and how rollover aliases behave with the new index version. Avoid leaving an application alias pointing to the new index while a rollover policy still creates subsequent indices with the old mapping.
 
-## 10. Kế hoạch quay lui
+## 10. Rollback Plan
 
-Giữ products-v1 trong khoảng thời gian quan sát. Nếu phát hiện lỗi mapping hoặc truy vấn sau cutover, việc đổi alias về index cũ có thể khôi phục đường đọc nhanh chóng:
+Retain products-v1 during an observation window. If mapping or query issues appear after cutover, switching aliases back to the old index quickly restores the read path:
 
 ```json
 POST /_aliases
@@ -619,61 +619,60 @@ POST /_aliases
 }
 ```
 
-Tuy nhiên, alias rollback chỉ đổi đích đọc/ghi. Nó không chuyển ngược các document được ghi vào products-v2 sau cutover. Nếu có ghi mới, chuyển alias về products-v1 có thể làm mất những thay đổi đó đối với ứng dụng.
+However, an alias rollback only switches the read/write target. It does not copy documents written to products-v2 after cutover back to the old index. If new writes occurred, pointing the alias back to products-v1 can hide those changes from the application.
 
-Trước migration, cần chọn một phương án đồng bộ ngược:
+Before migrating, choose a reverse-sync strategy:
 
-- Tạm dừng ghi sau cutover trong thời gian quan sát và chỉ cho phép rollback trước khi mở lại ghi.
-- Duy trì outbox/CDC để phát lại các thay đổi từ sau cutover sang index cũ nếu cần quay lui.
-- Khi rollback, tạm dừng ghi, đồng bộ delta từ index mới về index cũ theo quy tắc đã kiểm thử, xác minh rồi mới chuyển alias.
-- Nếu không thể đồng bộ ngược, xác định rõ điều kiện rollback và chấp nhận dữ liệu có thể mất trước khi triển khai.
+- Pause writes after cutover during the observation period and permit rollback only before resuming writes.
+- Maintain an outbox/CDC stream to replay post-cutover changes to the old index if rollback is needed.
+- On rollback, pause writes, sync deltas from the new index back to the old index using tested rules, verify, and then switch aliases.
+- If reverse sync is not possible, define explicit rollback criteria and accept potential data loss before deploying.
 
-Không xóa index cũ ngay sau khi alias đã chuyển. Chỉ xóa sau khi hết thời gian quan sát, backup đã được xác minh và chủ sở hữu dịch vụ chấp nhận migration.
+Do not delete the old index immediately after switching aliases. Delete it only after the observation window ends, backups are verified, and the service owner signs off on the migration.
 
-## 11. Các lỗi thường gặp
+## 11. Common Issues
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Reindex thất bại vì mapping | Field nguồn không phù hợp kiểu hoặc strict mapping đích thiếu field | Kiểm tra _source, mapping và danh sách lỗi trong response |
-| version_conflicts lớn hơn 0 | ID đã tồn tại ở đích hoặc job được chạy lặp | Xác định chính sách ghi; dọn index đích hoặc xử lý conflict có chủ đích |
-| Count hai index khác nhau | Reindex chưa xong, có ghi đồng thời hoặc dữ liệu bị loại | Chờ task, đồng bộ delta và so sánh cùng watermark |
-| Alias switch thất bại | Alias không tồn tại hoặc quan hệ index/alias hiện tại khác giả định | Đọc _alias trước khi tạo request cutover |
-| Ứng dụng vẫn ghi vào index cũ | Một client hoặc job còn hard-code tên index vật lý | Tìm và chuyển mọi producer sang write alias |
-| Truy vấn sau migration trả kết quả khác | Analyzer, normalizer, mapping hoặc dữ liệu đã thay đổi | Chạy Analyze API, kiểm tra mapping và bộ truy vấn đánh giá |
-| Rollback làm mất document mới | Ghi sau cutover chỉ đi vào index mới | Đồng bộ ngược delta hoặc dừng ghi trước rollback |
-| Reindex làm cluster quá tải | Quá nhiều slice hoặc tốc độ ghi vượt khả năng cluster | Giảm concurrency, đặt requests_per_second, theo dõi heap và I/O |
+| Reindex fails due to mapping | Source field incompatible with target type or strict target mapping lacks field | Inspect `_source`, mapping, and error list in response |
+| `version_conflicts` greater than 0 | ID already exists in target or job was run twice | Define write policy; clean target index or handle conflicts intentionally |
+| Counts differ between indices | Reindex incomplete, concurrent writes, or documents rejected | Wait for task, sync deltas, and compare at the same watermark |
+| Alias switch fails | Alias missing or current index/alias links differ from assumptions | Inspect `_alias` before constructing the cutover request |
+| App still writes to old index | A client or job hardcodes the physical index name | Locate and move all producers to the write alias |
+| Post-migration queries return different results | Analyzer, normalizer, mapping, or data changed | Run Analyze API, check mapping, and run query evaluation suite |
+| Rollback loses new documents | Post-cutover writes went only to the new index | Reverse-sync deltas or halt writes before rolling back |
+| Reindex overloads cluster | Too many slices or write rate exceeds cluster capacity | Reduce concurrency, set `requests_per_second`, monitor heap and I/O |
 
-Khi Reindex API trả về failures, cần đọc từng lỗi thay vì chỉ nhìn created. Một request có thể xử lý được phần lớn document nhưng vẫn có một nhóm document không được ghi. Không cutover khi còn lỗi chưa được giải thích và xử lý.
+When the Reindex API returns failures, read every error rather than checking only created. A request can process most documents while failing to write a subset. Never cut over while unexplained failures remain.
 
-## 12. Checklist hoàn thành migration
+## 12. Migration Completion Checklist
 
-- [ ] Đã ghi nhận count, mapping, settings, alias và truy vấn baseline của index nguồn.
-- [ ] Đã kiểm tra ứng dụng và job nền dùng alias thay vì tên index vật lý.
-- [ ] Đã tạo index đích với mapping, analyzer và settings đã xác minh.
-- [ ] Đã kiểm tra các field trong _source đều tương thích mapping đích.
-- [ ] Reindex hoàn tất, failures rỗng và conflict được giải thích.
-- [ ] Đã đồng bộ các thay đổi phát sinh sau thời điểm reindex bắt đầu.
-- [ ] Đã so sánh count, document mẫu, truy vấn và aggregation.
-- [ ] Đã kiểm tra template, ILM, data stream hoặc alias rollover liên quan.
-- [ ] Đã chuyển alias đọc và ghi trong một request _aliases.
-- [ ] Đã chạy smoke test thông qua alias sau cutover.
-- [ ] Đã xác minh kế hoạch rollback và cách xử lý ghi mới.
-- [ ] Index cũ được giữ lại theo thời gian lưu giữ đã thống nhất.
+- [ ] Recorded baseline counts, mappings, settings, aliases, and queries of the source index.
+- [ ] Verified applications and background jobs use aliases instead of physical index names.
+- [ ] Created target index with verified mappings, analyzers, and settings.
+- [ ] Checked that all `_source` fields are compatible with the target mapping.
+- [ ] Reindex completed with empty failures and explained conflicts.
+- [ ] Synced changes occurring after reindex began.
+- [ ] Compared counts, sample documents, queries, and aggregations.
+- [ ] Checked related templates, ILM policies, data streams, or rollover aliases.
+- [ ] Switched read and write aliases in a single `_aliases` request.
+- [ ] Ran smoke tests through aliases after cutover.
+- [ ] Verified rollback plan and handling of post-cutover writes.
+- [ ] Retained old index for the agreed retention period.
 
-## 13. Quy trình thực hành đề xuất
+## 13. Suggested Practice Workflow
 
-Để thực hành trong lab, có thể chạy theo thứ tự:
+To practice in the lab, follow this order:
 
-1. Tạo products-v1, nạp ba document mẫu và cấu hình alias đọc/ghi.
-2. Ghi nhận count, mapping và kết quả truy vấn trên index nguồn.
-3. Tạo products-v2 với scaled_float, multi-field và analyzer mới.
-4. Chạy Reindex API với op_type: create.
-5. Kiểm tra response, count, document theo ID và các truy vấn đại diện.
-6. Thử nghiệm tình huống ghi mới trong lúc reindex và thiết kế cách đồng bộ delta.
-7. Chuyển alias đọc/ghi bằng một request _aliases.
-8. Gửi một document mới qua write alias và đọc lại qua read alias.
-9. Thực hành rollback trong môi trường lab, bao gồm xử lý document phát sinh sau cutover.
-10. Chỉ xóa index nguồn sau khi migration đã được xác nhận và hết thời gian lưu giữ.
+1. Create products-v1, load three sample documents, and configure read/write aliases.
+2. Record counts, mappings, and query results on the source index.
+3. Create products-v2 with scaled_float, multi-fields, and the new analyzer.
+4. Run the Reindex API with `op_type: create`.
+5. Inspect the response, counts, documents by ID, and representative queries.
+6. Simulate new writes occurring during reindexing and design a delta sync strategy.
+7. Switch read/write aliases in a single `_aliases` request.
+8. Send a new document through the write alias and read it back through the read alias.
+9. Practice rollback in the lab environment, including handling documents created after cutover.
+10. Delete the source index only after migration is confirmed and the retention period ends.
 
-Bài thực hành hoàn tất khi index mới có mapping đúng, dữ liệu được chuyển đầy đủ, ứng dụng truy cập qua alias, các ghi phát sinh được đồng bộ và phương án quay lui đã được kiểm chứng. Reindex chuyển dữ liệu giữa hai cấu trúc index; alias điều khiển điểm truy cập của ứng dụng. Kết hợp hai cơ chế này tạo ra quy trình migration có thể kiểm soát và giảm gián đoạn khi thay đổi mapping.
-
+The lab is complete once the new index has the right mapping, data is fully transferred, the application accesses it via aliases, concurrent writes are synchronized, and the rollback plan is verified. Reindex moves data between two index structures; aliases control the application's access point. Combining these two mechanisms establishes a controlled migration workflow that minimizes downtime during mapping changes.

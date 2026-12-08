@@ -1,56 +1,56 @@
-# Bộ render văn bản, bảng và biểu đồ cho các định dạng tài liệu khác nhau
+# Text, Table, and Chart Renderers for Different Document Formats
 
-## 1. Bối cảnh: xuất cùng một báo cáo ra nhiều định dạng
+## 1. Context: Exporting the Same Report to Multiple Formats
 
-Một hệ thống báo cáo có thể phải xuất **cùng một dữ liệu** thành nhiều loại tài liệu: HTML để xem trên trình duyệt, Markdown để lưu trong kho tài liệu, hoặc PDF để in và gửi khách hàng. Mỗi báo cáo đều có ba loại nội dung:
+A reporting system may have to export **the same data** into multiple document types: HTML for viewing in a browser, Markdown for storing in a documentation repository, or PDF for printing and sending to customers. Every report contains three types of content:
 
-- **Văn bản:** tiêu đề, lời giới thiệu, nhận xét, ghi chú.
-- **Bảng:** cột tiêu đề và các hàng dữ liệu, ví dụ số đơn hàng từng tháng.
-- **Biểu đồ:** các nhãn và giá trị thể hiện xu hướng hoặc phân bố.
+- **Text:** headings, introductions, remarks, notes.
+- **Table:** column headers and data rows, such as monthly order counts.
+- **Chart:** labels and values showing trends or distributions.
 
-Yêu cầu quan trọng là **các thành phần trong cùng một tài liệu phải tuân theo cùng một định dạng đầu ra**. Một báo cáo HTML cần đoạn văn HTML, bảng HTML và biểu đồ có thể hiển thị trong HTML; một báo cáo Markdown cần văn bản, bảng và cách biểu diễn biểu đồ phù hợp với khả năng của Markdown.
+A key requirement is that **components within the same document must follow the same output format**. An HTML report needs HTML paragraphs, an HTML table, and a chart renderable in HTML; a Markdown report needs text, tables, and a chart representation suited to Markdown's capabilities.
 
-Nếu mỗi nơi tạo báo cáo đều viết:
+If every place that generates a report wrote:
 
 ```java
 if ("html".equals(format)) {
-    // Dựng đoạn văn HTML
-    // Dựng bảng HTML
-    // Dựng biểu đồ HTML
+    // Build HTML paragraph
+    // Build HTML table
+    // Build HTML chart
 } else if ("markdown".equals(format)) {
-    // Dựng đoạn văn Markdown
-    // Dựng bảng Markdown
-    // Dựng biểu đồ có thể đọc trong Markdown
+    // Build Markdown paragraph
+    // Build Markdown table
+    // Build Markdown-readable chart
 }
 ```
 
-thì lựa chọn định dạng bị trộn với logic tổng hợp báo cáo. Việc bổ sung PDF hoặc chỉnh sửa cách xuất biểu đồ sẽ kéo theo thay đổi ở nhiều phần của ứng dụng.
+then format selection becomes mixed with report aggregation logic. Adding PDF or adjusting chart export would trigger changes across many parts of the application.
 
-Đây là tình huống ứng dụng phù hợp với **Abstract Factory**: một factory đại diện cho **cả họ renderer tương thích** của một định dạng. Mã xây dựng báo cáo chỉ cần yêu cầu factory tạo renderer cho văn bản, bảng và biểu đồ.
+This is a suitable application scenario for **Abstract Factory**: one factory represents **an entire family of compatible renderers** for a format. Report-building code simply asks the factory to create renderers for text, tables, and charts.
 
-## 2. Xác định các họ sản phẩm
+## 2. Identifying the Product Families
 
-Ta chọn hai định dạng để minh họa bằng mã Java chạy độc lập, không dùng thư viện ngoài:
+We choose two formats to demonstrate with standalone Java code using no external libraries:
 
-1. **HTML:** văn bản được đặt trong phần tử `<p>`, bảng dùng `<table>` và biểu đồ dùng các thanh được bố trí bằng HTML/CSS.
-2. **Markdown:** văn bản dùng cú pháp Markdown, bảng dùng dấu `|` và biểu đồ được biểu diễn bằng các thanh ký tự trong khối mã. Cách này đọc được ở mọi trình xem Markdown hỗ trợ fenced code block.
+1. **HTML:** text is placed in `<p>` elements, tables use `<table>`, and charts use bars laid out with HTML/CSS.
+2. **Markdown:** text uses Markdown syntax, tables use `|` pipes, and charts are represented with character bars inside a code block. This is readable in any Markdown viewer supporting fenced code blocks.
 
-Vì Markdown cơ bản **không có cú pháp biểu đồ chuẩn**, bộ renderer Markdown chủ động chọn biểu đồ ký tự. Trong sản phẩm thật, có thể thay bằng ảnh, SVG được tham chiếu, hoặc một cú pháp mở rộng như Mermaid nếu nền tảng hiển thị hỗ trợ.
+Because basic Markdown **has no standard chart syntax**, the Markdown renderer suite deliberately chooses a character-based chart. In a real product, this could be replaced with images, referenced SVGs, or an extended syntax such as Mermaid if the display platform supports it.
 
-| Loại sản phẩm | Họ HTML | Họ Markdown |
+| Product Type | HTML Family | Markdown Family |
 | --- | --- | --- |
-| Văn bản | `HtmlTextRenderer` → `<p>...` | `MarkdownTextRenderer` → đoạn Markdown |
-| Bảng | `HtmlTableRenderer` → `<table>...` | `MarkdownTableRenderer` → bảng dấu `|` |
-| Biểu đồ | `HtmlChartRenderer` → các thanh HTML/CSS | `MarkdownChartRenderer` → biểu đồ ký tự |
+| Text | `HtmlTextRenderer` → `<p>...` | `MarkdownTextRenderer` → Markdown paragraph |
+| Table | `HtmlTableRenderer` → `<table>...` | `MarkdownTableRenderer` → `|`-delimited table |
+| Chart | `HtmlChartRenderer` → HTML/CSS bars | `MarkdownChartRenderer` → character chart |
 | Factory | `HtmlRendererFactory` | `MarkdownRendererFactory` |
 
-Ba **abstract products** tương ứng là:
+The three corresponding **abstract products** are:
 
-- `TextRenderer` nhận văn bản và trả về nội dung đã render.
-- `TableRenderer` nhận tiêu đề cột và các hàng dữ liệu.
-- `ChartRenderer` nhận cặp nhãn–giá trị của chuỗi số liệu.
+- `TextRenderer` takes text and returns rendered content.
+- `TableRenderer` takes column headers and data rows.
+- `ChartRenderer` takes label–value pairs of a numeric series.
 
-**Abstract factory** `RendererFactory` khai báo ba phương thức tạo renderer. Nó còn có phương thức ghép các phần đã render thành một tài liệu hoàn chỉnh theo định dạng; bước ghép này cũng phải thuộc về cơ chế của định dạng để tránh trộn, chẳng hạn đưa Markdown trực tiếp vào thẻ `<body>`.
+**Abstract factory** `RendererFactory` declares three renderer-creation methods. It also has a method to assemble rendered sections into a complete document in that format; this assembly step must also belong to the format mechanism to avoid mixing, such as placing Markdown directly inside a `<body>` tag.
 
 ```mermaid
 classDiagram
@@ -87,18 +87,18 @@ classDiagram
     RendererFactory ..> ChartRenderer : creates
 ```
 
-**Ranh giới trách nhiệm:**
+**Responsibility boundaries:**
 
-- `ReportService` quyết định **báo cáo cần có những phần nào** và thứ tự của chúng.
-- `RendererFactory` quyết định **tạo bộ renderer của định dạng nào** và **ghép chúng thành tài liệu ra sao**.
-- Mỗi renderer quyết định **cách biểu diễn một loại nội dung**.
-- Điểm khởi tạo ứng dụng (*composition root*) quyết định sử dụng `HtmlRendererFactory` hay `MarkdownRendererFactory`.
+- `ReportService` decides **which sections a report needs** and their order.
+- `RendererFactory` decides **which format's renderer suite to create** and **how to assemble them into a document**.
+- Each renderer decides **how to represent one content type**.
+- The application startup point (*composition root*) decides whether to use `HtmlRendererFactory` or `MarkdownRendererFactory`.
 
-Dữ liệu báo cáo (tiêu đề, bảng, số liệu) vẫn là dữ liệu thuần, không cần mang theo thẻ HTML hoặc cú pháp Markdown.
+Report data (title, table, metrics) remains plain data without carrying HTML tags or Markdown syntax.
 
-## 3. Ví dụ Java 17 chạy độc lập
+## 3. Standalone Java 17 Example
 
-Tạo tệp `ReportRendererDemo.java` theo mã sau. Ví dụ dùng các functional interface cho ba loại abstract product; hai concrete factory cung cấp **ba cách triển khai riêng** cho HTML và Markdown. Các renderer trả về chuỗi để dễ quan sát; trong hệ thống thực, chúng có thể ghi ra stream, tạo DOM hoặc sinh đối tượng của thư viện PDF.
+Create a file `ReportRendererDemo.java` with the following code. The example uses functional interfaces for the three abstract product types; the two concrete factories provide **three dedicated implementations** for HTML and Markdown. Renderers return strings for easy inspection; in a real system, they could write to streams, build a DOM, or produce PDF library objects.
 
 ```java
 import java.util.LinkedHashMap;
@@ -108,7 +108,7 @@ import java.util.Map;
 
 public final class ReportRendererDemo {
 
-    // Abstract products: đầu vào là dữ liệu, đầu ra là một phần tài liệu.
+    // Abstract products: input is data, output is a document section.
     @FunctionalInterface
     interface TextRenderer {
         String render(String text);
@@ -124,7 +124,7 @@ public final class ReportRendererDemo {
         String render(Map<String, Integer> values);
     }
 
-    // Abstract factory: tạo trọn bộ renderer và ghép tài liệu.
+    // Abstract factory: creates the full renderer suite and assembles the document.
     interface RendererFactory {
         TextRenderer createTextRenderer();
         TableRenderer createTableRenderer();
@@ -132,7 +132,7 @@ public final class ReportRendererDemo {
         String assemble(String title, List<String> sections);
     }
 
-    // Dữ liệu độc lập với định dạng đầu ra.
+    // Data independent of output format.
     record Report(
         String title,
         String introduction,
@@ -141,7 +141,7 @@ public final class ReportRendererDemo {
         Map<String, Integer> chartValues
     ) {}
 
-    // Client không cần biết tên renderer cụ thể.
+    // Client does not need to know concrete renderer names.
     static final class ReportService {
         private final RendererFactory factory;
 
@@ -164,14 +164,14 @@ public final class ReportRendererDemo {
         }
     }
 
-    // Những thao tác dùng chung để tránh lỗi dữ liệu trong ví dụ.
+    // Shared helpers to prevent data errors in the example.
     static void checkTable(List<String> headers, List<List<String>> rows) {
         if (headers.isEmpty()) {
-            throw new IllegalArgumentException("Bảng phải có ít nhất một cột");
+            throw new IllegalArgumentException("Table must have at least one column");
         }
         for (List<String> row : rows) {
             if (row.size() != headers.size()) {
-                throw new IllegalArgumentException("Số ô phải bằng số cột");
+                throw new IllegalArgumentException("Cell count must equal column count");
             }
         }
     }
@@ -181,14 +181,14 @@ public final class ReportRendererDemo {
         for (Integer value : values.values()) {
             if (value == null || value < 0) {
                 throw new IllegalArgumentException(
-                    "Giá trị biểu đồ phải là số nguyên không âm");
+                    "Chart values must be non-negative integers");
             }
             max = Math.max(max, value);
         }
-        return Math.max(1, max); // Tránh chia cho 0 nếu biểu đồ rỗng/toàn 0.
+        return Math.max(1, max); // Avoid division by 0 if chart is empty/all 0.
     }
 
-    // Escape dữ liệu khi đưa vào nội dung HTML.
+    // Escape data when placing into HTML content.
     static String html(String value) {
         return value.replace("&", "&amp;")
             .replace("<", "&lt;")
@@ -196,7 +196,7 @@ public final class ReportRendererDemo {
             .replace("\"", "&quot;");
     }
 
-    // Escape các ký tự Markdown thường gặp ở đoạn văn.
+    // Escape common Markdown characters in paragraphs.
     static String markdown(String value) {
         return value.replace("\\", "\\\\")
             .replace("*", "\\*")
@@ -209,7 +209,7 @@ public final class ReportRendererDemo {
             .replace(">", "&gt;");
     }
 
-    // Ô bảng còn phải escape dấu phân cách cột và bỏ xuống dòng.
+    // Table cells must also escape column separators and strip line breaks.
     static String markdownCell(String value) {
         return markdown(value)
             .replace("|", "\\|")
@@ -217,7 +217,7 @@ public final class ReportRendererDemo {
             .replace("\n", " ");
     }
 
-    // Họ sản phẩm HTML.
+    // HTML product family.
     static final class HtmlRendererFactory implements RendererFactory {
 
         @Override
@@ -251,7 +251,7 @@ public final class ReportRendererDemo {
             return values -> {
                 int max = chartMaximum(values);
                 StringBuilder out =
-                    new StringBuilder("<section><h2>Biểu đồ số đơn hàng</h2>\n");
+                    new StringBuilder("<section><h2>Order Count Chart</h2>\n");
                 for (Map.Entry<String, Integer> entry : values.entrySet()) {
                     int width = (int) Math.round(
                         entry.getValue() * 100.0 / max
@@ -271,7 +271,7 @@ public final class ReportRendererDemo {
 
         @Override
         public String assemble(String title, List<String> sections) {
-            return "<!doctype html>\n<html lang=\"vi\">\n<head>"
+            return "<!doctype html>\n<html lang=\"en\">\n<head>"
                 + "<meta charset=\"UTF-8\"><title>"
                 + html(title)
                 + "</title></head>\n<body>\n<h1>"
@@ -282,7 +282,7 @@ public final class ReportRendererDemo {
         }
     }
 
-    // Họ sản phẩm Markdown.
+    // Markdown product family.
     static final class MarkdownRendererFactory implements RendererFactory {
 
         @Override
@@ -319,7 +319,7 @@ public final class ReportRendererDemo {
             return values -> {
                 int max = chartMaximum(values);
                 StringBuilder out = new StringBuilder(
-                    "## Biểu đồ số đơn hàng\n\n```text\n"
+                    "## Order Count Chart\n\n```text\n"
                 );
                 for (Map.Entry<String, Integer> entry : values.entrySet()) {
                     int count = entry.getValue() == 0
@@ -348,11 +348,11 @@ public final class ReportRendererDemo {
         }
     }
 
-    // Composition root: đây là nơi duy nhất chọn họ renderer.
+    // Composition root: the single place where the renderer family is chosen.
     public static void main(String[] args) {
         if (args.length > 1) {
             throw new IllegalArgumentException(
-                "Cú pháp: java ReportRendererDemo [html|markdown]");
+                "Usage: java ReportRendererDemo [html|markdown]");
         }
         String format = args.length == 0
             ? "html" : args[0].toLowerCase(Locale.ROOT);
@@ -361,22 +361,22 @@ public final class ReportRendererDemo {
             case "html" -> new HtmlRendererFactory();
             case "markdown" -> new MarkdownRendererFactory();
             default -> throw new IllegalArgumentException(
-                "Định dạng không hỗ trợ: " + format);
+                "Unsupported format: " + format);
         };
 
         Map<String, Integer> chart = new LinkedHashMap<>();
-        chart.put("Tháng 1", 12);
-        chart.put("Tháng 2", 20);
-        chart.put("Tháng 3", 16);
+        chart.put("Month 1", 12);
+        chart.put("Month 2", 20);
+        chart.put("Month 3", 16);
 
         Report report = new Report(
-            "Báo cáo bán hàng",
-            "Số đơn hàng trong ba tháng đầu năm.",
-            List.of("Tháng", "Đơn hàng"),
+            "Sales Report",
+            "Order count in the first three months of the year.",
+            List.of("Month", "Orders"),
             List.of(
-                List.of("Tháng 1", "12"),
-                List.of("Tháng 2", "20"),
-                List.of("Tháng 3", "16")
+                List.of("Month 1", "12"),
+                List.of("Month 2", "20"),
+                List.of("Month 3", "16")
             ),
             chart
         );
@@ -386,83 +386,83 @@ public final class ReportRendererDemo {
 }
 ```
 
-**Lưu ý về ví dụ:** các interface sản phẩm được hiện thực bằng lambda do concrete factory tạo ra. Đây vẫn là một họ các renderer cụ thể: mỗi factory cung cấp đủ ba hành vi tương ứng với định dạng của nó. Khi logic renderer lớn, nên chuyển các lambda thành `HtmlTextRenderer`, `HtmlTableRenderer`, `HtmlChartRenderer` (và bộ Markdown tương ứng) để mỗi lớp có trách nhiệm rõ hơn.
+**Note on the example:** the product interfaces are implemented using lambdas created by the concrete factories. This is still a family of concrete renderers: each factory provides all three behaviors corresponding to its format. When renderer logic grows large, the lambdas should be promoted to `HtmlTextRenderer`, `HtmlTableRenderer`, `HtmlChartRenderer` (and the corresponding Markdown set) so each class has clearer responsibilities.
 
-### Chạy và quan sát kết quả
+### Running and Observing the Output
 
-Biên dịch:
+Compile:
 
 ```bash
 javac -encoding UTF-8 ReportRendererDemo.java
 ```
 
-Xuất HTML:
+Export HTML:
 
 ```bash
 java ReportRendererDemo html > report.html
 ```
 
-Mở `report.html` bằng trình duyệt. Tài liệu sẽ có tiêu đề, một đoạn giới thiệu, bảng ba tháng và các thanh biểu đồ HTML/CSS. Phần quan trọng của kết quả là:
+Open `report.html` in a browser. The document will have a title, an introductory paragraph, a three-month table, and HTML/CSS chart bars. The key part of the output is:
 
 ```html
-<p>Số đơn hàng trong ba tháng đầu năm.</p>
+<p>Order count in the first three months of the year.</p>
 <table border="1">
-  <thead><tr><th>Tháng</th><th>Đơn hàng</th></tr></thead>
-  <!-- Các hàng dữ liệu -->
+  <thead><tr><th>Month</th><th>Orders</th></tr></thead>
+  <!-- Data rows -->
 </table>
 <section>
-  <h2>Biểu đồ số đơn hàng</h2>
-  <!-- Các thanh biểu đồ -->
+  <h2>Order Count Chart</h2>
+  <!-- Chart bars -->
 </section>
 ```
 
-Đoạn trên là phần **minh họa rút gọn**; chương trình phát ra đầy đủ các hàng, thẻ và thuộc tính kiểu dáng.
+The snippet above is an **abbreviated illustration**; the program emits all rows, tags, and styling attributes.
 
-Xuất Markdown:
+Export Markdown:
 
 ```bash
 java ReportRendererDemo markdown > report.md
 ```
 
-Nội dung Markdown sẽ tương tự:
+The Markdown content will look similar to:
 
 ````markdown
-# Báo cáo bán hàng
+# Sales Report
 
-Số đơn hàng trong ba tháng đầu năm.
+Order count in the first three months of the year.
 
-| Tháng | Đơn hàng |
+| Month | Orders |
 | --- | --- |
-| Tháng 1 | 12 |
-| Tháng 2 | 20 |
-| Tháng 3 | 16 |
+| Month 1 | 12 |
+| Month 2 | 20 |
+| Month 3 | 16 |
 
-## Biểu đồ số đơn hàng
+## Order Count Chart
 
 ```text
-Tháng 1 | ############ (12)
-Tháng 2 | #################### (20)
-Tháng 3 | ################ (16)
+Month 1 | ############ (12)
+Month 2 | #################### (20)
+Month 3 | ################ (16)
 ```
 ````
 
-Biểu đồ Markdown sử dụng tối đa 20 dấu `#` cho giá trị lớn nhất. Giá trị thực luôn được in bên cạnh, nên việc làm tròn chiều dài thanh không làm mất dữ liệu số. Định dạng HTML sử dụng thanh có độ rộng tính bằng phần trăm của giá trị lớn nhất.
+The Markdown chart uses up to 20 `#` characters for the largest value. The actual value is always printed beside it, so rounding bar lengths does not lose numeric data. The HTML format uses bars whose width is calculated as a percentage of the maximum value.
 
-## 4. Tại sao đây là Abstract Factory chứ không chỉ là một if/switch?
+## 4. Why Is This Abstract Factory and Not Just an if/switch?
 
-Bản thân `switch (format)` trong `main` không phải vấn đề: ứng dụng **phải có một nơi** chuyển yêu cầu cấu hình thành đối tượng cụ thể. Giá trị của Abstract Factory nằm ở việc `ReportService`:
+The `switch (format)` inside `main` itself is not a problem: an application **must have one place** that turns a configuration request into a concrete object. The value of Abstract Factory lies in the fact that `ReportService`:
 
-1. Không gọi `new Html...` hoặc `new Markdown...` cho từng thành phần.
-2. Không kiểm tra `format` khi render từng đoạn văn, bảng hoặc biểu đồ.
-3. Nhận đúng một `RendererFactory` và tạo toàn bộ bộ sản phẩm qua hợp đồng chung.
-4. Có thể được kiểm thử bằng một factory giả lập mà không cần tạo file HTML hoặc Markdown thực.
+1. Does not call `new Html...` or `new Markdown...` for each component.
+2. Does not check `format` when rendering each paragraph, table, or chart.
+3. Receives exactly one `RendererFactory` and creates the entire product kit through a shared contract.
+4. Can be tested with a mock factory without generating actual HTML or Markdown files.
 
-Nhờ đó, khi thêm định dạng mới, thay đổi chủ yếu nằm ở **họ renderer mới và điểm chọn factory**, trong khi thứ tự và logic nội dung báo cáo vẫn giữ nguyên.
+As a result, when adding a new format, changes are mainly confined to **the new renderer family and the factory selection point**, while the order and logic of report content remain intact.
 
 ```mermaid
 flowchart LR
-    DATA["Report: dữ liệu chung"] --> SERVICE["ReportService"]
-    CONFIG["format=html hoặc markdown"] --> SELECT["Chọn RendererFactory"]
+    DATA["Report: shared data"] --> SERVICE["ReportService"]
+    CONFIG["format=html or markdown"] --> SELECT["Select RendererFactory"]
     SELECT -->|HTML| HTML["HtmlRendererFactory"]
     SELECT -->|Markdown| MD["MarkdownRendererFactory"]
     HTML --> SERVICE
@@ -470,27 +470,27 @@ flowchart LR
     SERVICE --> TXT["TextRenderer"]
     SERVICE --> TABLE["TableRenderer"]
     SERVICE --> CHART["ChartRenderer"]
-    TXT --> RESULT["Tài liệu cùng định dạng"]
+    TXT --> RESULT["Same-format document"]
     TABLE --> RESULT
     CHART --> RESULT
 ```
 
-Một điểm tinh tế: **Abstract Factory bảo đảm cấu trúc chọn đúng bộ renderer, nhưng không tự động bảo đảm mọi kết quả đều hợp lệ**. Chất lượng HTML/Markdown vẫn phụ thuộc vào từng concrete renderer, cách escape dữ liệu, bộ quy tắc định dạng và các bài kiểm thử.
+A subtle point: **Abstract Factory structurally guarantees choosing the right renderer suite, but does not automatically guarantee every output is valid**. HTML/Markdown quality still depends on each concrete renderer, data escaping, formatting rules, and test suites.
 
-## 5. Mở rộng sang PDF, DOCX hoặc định dạng khác
+## 5. Extending to PDF, DOCX, or Other Formats
 
-Giả sử ứng dụng cần thêm `PdfRendererFactory`. Về mặt thiết kế, factory mới phải cung cấp:
+Suppose the application needs to add `PdfRendererFactory`. Design-wise, the new factory must provide:
 
-- `PdfTextRenderer`: dùng API thư viện PDF để viết đoạn văn với font, căn lề, ngắt trang.
-- `PdfTableRenderer`: xây bảng, độ rộng cột, header, ngắt trang.
-- `PdfChartRenderer`: vẽ biểu đồ bằng vector hoặc thêm ảnh biểu đồ vào tài liệu.
-- Cơ chế ghép nội dung vào một tài liệu PDF có vòng đời rõ ràng.
+- `PdfTextRenderer`: uses a PDF library API to write paragraphs with fonts, alignment, and page breaks.
+- `PdfTableRenderer`: builds tables, column widths, headers, and page breaks.
+- `PdfChartRenderer`: draws vector charts or inserts chart images into the document.
+- A mechanism to assemble content into a PDF document with a clear lifecycle.
 
-**Khác biệt quan trọng:** PDF là định dạng nhị phân, không thể biểu diễn chính xác chỉ bằng một chuỗi Markdown hoặc HTML. Để hỗ trợ PDF trong sản phẩm thực, hợp đồng `String render(...)` của ví dụ nên được thiết kế lại thành hợp đồng độc lập với cách lưu trữ, chẳng hạn:
+**Important difference:** PDF is a binary format and cannot be accurately represented by a single Markdown or HTML string. To support PDF in a real product, the example's `String render(...)` contract should be redesigned into a storage-independent contract, for example:
 
 ```java
 interface DocumentContext {
-    // Chứa tài nguyên và trạng thái của tài liệu đang tạo.
+    // Holds resources and state of the document being generated.
 }
 
 interface TextRenderer {
@@ -518,83 +518,83 @@ interface RendererFactory {
 }
 ```
 
-Đây là **phác thảo kiến trúc**, không phải API PDF hoàn chỉnh hay một đoạn chương trình độc lập có thể chạy ngay. Trong triển khai thực tế, phải bổ sung quản lý tài nguyên (đóng stream/tài liệu), phông chữ Unicode, kích thước trang, phân trang, hình ảnh và lỗi I/O. Tùy thư viện, có thể cần factory tạo renderer gắn với cùng một document context để tránh trộn các tài liệu.
+This is an **architectural sketch**, not a complete PDF API or a standalone runnable program. In a real implementation, you must add resource management (closing streams/documents), Unicode fonts, page sizes, pagination, images, and I/O error handling. Depending on the library, the factory may need to create renderers bound to the same document context to avoid mixing documents.
 
-Bài học thiết kế: **không ép mọi định dạng khác nhau vào một kiểu trả về thiếu phù hợp**. Mẫu Abstract Factory giữ ý tưởng “tạo các thành phần thuộc một họ”; hợp đồng render cụ thể phải phản ánh đúng cách xuất dữ liệu của hệ thống.
+Design lesson: **do not force disparate formats into an ill-fitting return type**. The Abstract Factory pattern keeps the idea of "creating components belonging to a family"; the concrete rendering contract must accurately reflect how the system outputs data.
 
-## 6. Tính nhất quán và những rủi ro thực tế
+## 6. Consistency and Practical Risks
 
-### 6.1. Không trộn các renderer khác họ
+### 6.1. Do not mix renderers from different families
 
-Ví dụ dưới đây biểu thị cấu hình không nhất quán:
+The snippet below illustrates an inconsistent configuration:
 
 ```java
-// Phản ví dụ: nội dung đầu ra trộn hai định dạng.
+// Anti-example: output content mixes two formats.
 TextRenderer text = new HtmlRendererFactory().createTextRenderer();
 TableRenderer table =
     new MarkdownRendererFactory().createTableRenderer();
 ```
 
-Nếu ghép hai kết quả vào tài liệu HTML, bảng Markdown có thể chỉ hiện như văn bản thô; nếu ghép vào Markdown, các thẻ HTML có thể hiển thị khác nhau giữa các trình xem. Hãy truyền **một** concrete factory cho cả phiên xuất báo cáo để giữ đúng họ sản phẩm.
+If both outputs are assembled into an HTML document, the Markdown table may appear only as raw text; if assembled into Markdown, HTML tags may render differently across viewers. Pass **one** concrete factory for the entire report export session to preserve the product family.
 
-### 6.2. Escape dữ liệu theo định dạng và theo ngữ cảnh
+### 6.2. Escape data by format and by context
 
-Dữ liệu người dùng có thể chứa `&`, `<`, dấu `|` hoặc ký tự có ý nghĩa trong markup. Ví dụ dùng `html()` và `markdownCell()` để tránh phá cấu trúc cơ bản của HTML và bảng Markdown.
+User data may contain `&`, `<`, `|`, or characters with markup meaning. The example uses `html()` and `markdownCell()` to avoid breaking basic HTML and Markdown table structures.
 
-Trong hệ thống thật, cần escape theo **ngữ cảnh cụ thể**: phần tử HTML, thuộc tính HTML, URL, CSS, chuỗi JavaScript, khối Markdown hoặc dữ liệu biểu đồ có quy tắc khác nhau. Ví dụ chỉ đưa giá trị động vào **nội dung văn bản** và dùng số đã kiểm tra cho độ rộng thanh; không nên đưa chuỗi tùy ý của người dùng trực tiếp vào `style` hoặc một chuỗi HTML.
+In a real system, escaping must match **specific contexts**: HTML elements, HTML attributes, URLs, CSS, JavaScript strings, Markdown blocks, or chart data each have different rules. For instance, insert dynamic values only into **text content** and use validated numbers for bar widths; do not place arbitrary user strings directly inside `style` or an HTML string.
 
-### 6.3. Bảo đảm dữ liệu và thứ tự hiển thị
+### 6.3. Ensure data integrity and display order
 
-Bảng cần có cùng số ô trên mọi hàng. Biểu đồ số lượng đơn hàng cần chặn giá trị âm nếu nghiệp vụ không cho phép. Trật tự của chuỗi dữ liệu cũng quan trọng: ví dụ dùng `LinkedHashMap` để giữ thứ tự các tháng; nếu cần sắp xếp theo thời gian, nên thực hiện ở lớp chuẩn bị dữ liệu, không để mỗi renderer tự chọn thứ tự khác nhau.
+Tables must have the same number of cells on every row. Order-count charts must block negative values if the business rules disallow them. Data series order also matters: the example uses `LinkedHashMap` to preserve month order; if chronological sorting is required, perform it in the data preparation layer rather than letting each renderer pick a different order.
 
-### 6.4. Quản lý tài nguyên và tài liệu lớn
+### 6.4. Resource management and large documents
 
-Cách cộng chuỗi phù hợp với ví dụ nhỏ. Khi sinh hàng nghìn dòng hoặc hình ảnh độ phân giải cao, nên cân nhắc ghi luồng, xử lý phân trang, giới hạn bộ nhớ, font và cơ chế đóng tài nguyên. Tránh để từng renderer độc lập ghi vào các file khác nhau rồi ghép thủ công nếu định dạng yêu cầu một trạng thái tài liệu chung.
+String concatenation fits small examples. When generating thousands of rows or high-resolution images, consider streaming writes, pagination, memory limits, fonts, and resource closing mechanisms. Avoid letting independent renderers write to separate files and stitching them manually if the format requires shared document state.
 
-## 7. Kiểm thử theo họ renderer
+## 7. Testing by Renderer Family
 
-Một kế hoạch kiểm thử có thể bao gồm:
+A test plan may include:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Xuất HTML | Có `<p>`, `<table>`, các thanh biểu đồ HTML và thẻ đóng tài liệu |
-| Xuất Markdown | Có đoạn văn, bảng đúng cú pháp và biểu đồ ký tự trong fenced code |
-| Cùng bộ dữ liệu sang hai định dạng | Các số lượng, nhãn và thứ tự dữ liệu không thay đổi |
-| Ô bảng chứa dấu `|` | Bảng Markdown vẫn đúng cấu trúc |
-| Văn bản chứa `<` hoặc `&` | Kết quả HTML không làm hỏng cấu trúc thẻ |
-| Một hàng có số ô không đúng | Báo lỗi sớm trước khi xuất tài liệu sai |
-| Biểu đồ có giá trị âm | Báo lỗi vì trái quy ước ví dụ |
-| Biểu đồ toàn số 0 | Không chia cho 0; độ dài thanh bằng 0 |
-| Yêu cầu định dạng chưa hỗ trợ | Báo lỗi rõ ràng ở điểm chọn factory |
-| Thêm concrete factory mới | `ReportService` không cần sửa nếu hợp đồng chung giữ nguyên |
+| Export HTML | Contains `<p>`, `<table>`, HTML chart bars, and closing document tags |
+| Export Markdown | Contains paragraphs, valid table syntax, and a character chart in fenced code |
+| Same dataset across both formats | Counts, labels, and data order remain unchanged |
+| Table cell containing `|` | Markdown table preserves valid structure |
+| Text containing `<` or `&` | HTML output does not break tag structure |
+| Row with mismatched cell count | Fails fast before emitting a malformed document |
+| Chart with negative value | Reports an error as it violates the example's invariant |
+| Chart with all zeros | No division by zero; bar length equals 0 |
+| Unsupported format requested | Clear error at the factory selection point |
+| Add new concrete factory | `ReportService` needs no edits if shared contracts stay unchanged |
 
-**Kiểm thử khả năng thay thế factory:** có thể tạo `FakeRendererFactory` để trả về chuỗi xác định như `TEXT`, `TABLE`, `CHART`. Sau đó xác nhận `ReportService` gọi đúng ba loại renderer theo thứ tự mà không cần quan tâm HTML hoặc Markdown được tạo như thế nào.
+**Testing factory substitutability:** you can create a `FakeRendererFactory` returning deterministic strings such as `TEXT`, `TABLE`, `CHART`. Then assert that `ReportService` invokes the right three renderers in order regardless of how HTML or Markdown is generated.
 
-Đây là một lợi ích trực tiếp của dependency injection: kiểm thử hành vi tổng hợp báo cáo độc lập với chi tiết xuất tệp.
+This is a direct benefit of dependency injection: testing report aggregation behavior independently of file-export details.
 
-## 8. Khi nào mẫu này phù hợp hoặc quá mức cần thiết?
+## 8. When Does This Pattern Fit or Become Overkill?
 
-Abstract Factory đặc biệt hữu ích khi:
+Abstract Factory is especially useful when:
 
-- Có **nhiều định dạng** cùng yêu cầu **nhiều loại thành phần** liên quan (văn bản, bảng, biểu đồ, chú thích...).
-- Cần giữ **tính tương thích** giữa renderer và bộ đóng gói tài liệu.
-- Mã nghiệp vụ tạo báo cáo nên độc lập với thư viện xuất HTML/PDF/DOCX hoặc với biến thể đầu ra.
-- Một định dạng mới phải được bổ sung mà không thay đổi các client tạo báo cáo.
+- There are **multiple formats** all requiring **multiple related component types** (text, tables, charts, annotations...).
+- **Compatibility** between renderers and the document assembler must be preserved.
+- Report generation business code should stay independent of HTML/PDF/DOCX export libraries or output variants.
+- A new format must be added without changing report-generating clients.
 
-Có thể chưa cần Abstract Factory nếu ứng dụng chỉ xuất một chuỗi văn bản theo một định dạng hoặc chỉ có **một** renderer. Một interface `ReportExporter` với các triển khai `HtmlExporter` và `MarkdownExporter` có thể đơn giản và dễ duy trì hơn khi không cần tách ba loại sản phẩm. Nếu thay đổi thường xuyên nhất là **thêm loại thành phần** (ví dụ bảng chéo, bản đồ, video), Abstract Factory sẽ đòi hỏi thêm phương thức và cập nhật tất cả concrete factory. Hãy cân nhắc phạm vi và tốc độ thay đổi của hệ thống.
+Abstract Factory may be unnecessary if the application only exports a single text string in one format or has only **one** renderer. A `ReportExporter` interface with `HtmlExporter` and `MarkdownExporter` implementations can be simpler and easier to maintain when separating three product types is unnecessary. If the most frequent change is **adding component types** (e.g., pivot tables, maps, video), Abstract Factory will require adding methods and updating every concrete factory. Weigh the system's scope and rate of change.
 
-## 9. Bài tập áp dụng
+## 9. Practice Exercise
 
-Một nền tảng phân tích cần xuất báo cáo quản trị ở hai định dạng: **Web Dashboard** và **PDF**. Mỗi báo cáo gồm phần mô tả, bảng KPI và biểu đồ xu hướng.
+An analytics platform needs to export executive reports in two formats: **Web Dashboard** and **PDF**. Each report contains a description section, a KPI table, and a trend chart.
 
-1. Hãy liệt kê ba abstract product và hai họ concrete product.
-2. Xác định lớp nào nên nhận `RendererFactory` để dựng báo cáo và lớp nào chọn biến thể theo cấu hình.
-3. Nếu thêm `CsvRendererFactory`, biểu đồ cần được biểu diễn thế nào khi CSV không hỗ trợ đồ họa trực tiếp? Đây có còn là cùng một hợp đồng renderer hợp lý không?
-4. Nếu mỗi renderer PDF yêu cầu cùng một `PdfDocumentContext`, hãy chỉ ra nơi quản lý vòng đời và đóng tài liệu.
-5. Thiết kế một phép thử xác nhận bộ render không làm thay đổi số liệu giữa HTML và PDF.
+1. List the three abstract products and two concrete product families.
+2. Identify which class should receive `RendererFactory` to build the report and which class selects the variant from configuration.
+3. If `CsvRendererFactory` is added, how should the chart be represented when CSV does not directly support graphics? Is this still the same reasonable renderer contract?
+4. If every PDF renderer requires the same `PdfDocumentContext`, indicate where document lifecycle and closing should be managed.
+5. Design a test verifying that the renderer suite does not alter numeric figures between HTML and PDF.
 
-**Gợi ý:** CSV là trường hợp cần cân nhắc lại yêu cầu sản phẩm: có thể xuất bảng dữ liệu làm nguồn cho biểu đồ thay vì tạo đồ họa. Khi một định dạng không thể biểu diễn một loại sản phẩm theo yêu cầu, cần xác định rõ chính sách thay thế, báo không hỗ trợ hoặc tách hợp đồng, thay vì giả vờ tất cả định dạng có cùng khả năng.
+**Hint:** CSV is a case that warrants revisiting product requirements: you might export the data table serving as the chart's source rather than generating graphics. When a format cannot represent a requested product type, explicitly define a fallback policy, report unsupported capability, or split the contract instead of pretending all formats share identical capabilities.
 
 ---
 
-**Ghi nhớ:** trong tình huống này, **định dạng tài liệu là trục biến thể**, còn **văn bản, bảng và biểu đồ là các loại sản phẩm trong một họ**. Abstract Factory giúp nơi tạo báo cáo sử dụng một bộ renderer tương thích, tập trung việc lựa chọn định dạng và giữ dữ liệu nghiệp vụ tách khỏi chi tiết trình bày.
+**Takeaway:** in this scenario, **document format is the variation axis**, while **text, table, and chart are product types within a family**. Abstract Factory lets the report builder use a compatible suite of renderers, centralizes format selection, and keeps business data decoupled from presentation details.

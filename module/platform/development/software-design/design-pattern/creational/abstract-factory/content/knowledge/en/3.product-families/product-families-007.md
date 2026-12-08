@@ -1,103 +1,103 @@
-# Mô tả bất biến mà mọi sản phẩm trong cùng một họ phải tuân thủ
+# Describing Invariants That Every Product in the Same Family Must Obey
 
-Trong module `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` (*Học về abstract factory trong design pattern*), khái niệm **họ sản phẩm (product family)** là nền tảng của mẫu **Abstract Factory**. Một họ không đơn thuần là tập hợp các lớp có tên giống nhau như `LightButton` và `LightDialog`: các sản phẩm trong họ phải tuân thủ những **quy tắc chung** để có thể được sử dụng cùng nhau một cách nhất quán.
+In the module `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` (*Learning about Abstract Factory in design patterns*), the concept of a **product family** is the foundation of the **Abstract Factory** pattern. A family is not merely a collection of classes with similar names like `LightButton` and `LightDialog`: products in a family must obey **shared rules** so they can be used together consistently.
 
-Bài học thuộc chương **Họ sản phẩm**. Ta sẽ xác định **bất biến cấp họ**, phân biệt chúng với hợp đồng của từng loại sản phẩm, diễn đạt các bất biến thành tiêu chí kiểm chứng và dùng một ví dụ Java để minh họa cách concrete factory duy trì chúng khi tạo `Button` và `Dialog`.
+This lesson belongs to the **Product Families** chapter. We will define **family-level invariants**, distinguish them from individual product-type contracts, express invariants as verifiable criteria, and use a Java example to demonstrate how concrete factories uphold them when creating `Button` and `Dialog`.
 
-## 1. Bất biến của một họ sản phẩm là gì?
+## 1. What is an invariant of a product family?
 
-**Bất biến (invariant)** là một điều kiện phải luôn đúng trong phạm vi đã xác định. Với Abstract Factory, ta quan tâm đến các điều kiện cần đúng đối với **bộ sản phẩm được tạo bởi một concrete factory**.
+An **invariant** is a condition that must always hold true within a defined scope. With Abstract Factory, we care about the conditions that must hold for **the suite of products created by a single concrete factory**.
 
-Giả sử một ứng dụng hỗ trợ giao diện **Light** và **Dark**, mỗi giao diện gồm hai loại sản phẩm:
+Suppose an application supports **Light** and **Dark** themes, each consisting of two product types:
 
-| Loại sản phẩm | Họ Light | Họ Dark |
+| Product Type | Light Family | Dark Family |
 | --- | --- | --- |
 | `Button` | `LightButton` | `DarkButton` |
 | `Dialog` | `LightDialog` | `DarkDialog` |
-| Factory của họ | `LightFactory` | `DarkFactory` |
+| Family Factory | `LightFactory` | `DarkFactory` |
 
-Với một concrete factory `F`, đặt:
+For a concrete factory `F`, let:
 
-- `b = F.createButton()` là nút bấm do factory tạo ra;
-- `d = F.createDialog()` là hộp thoại do cùng factory tạo ra;
-- `family(x)` là thông tin họ mà một đối tượng thuộc về.
+- `b = F.createButton()` be the button created by the factory;
+- `d = F.createDialog()` be the dialog created by the same factory;
+- `family(x)` be the family identity to which an object belongs.
 
-Bất biến quan trọng đầu tiên có thể diễn đạt:
+The first key invariant can be expressed as:
 
 ```text
 family(b) = family(d) = family(F)
 ```
 
-Nói cách khác, **mọi loại sản phẩm liên quan phải thuộc cùng họ đã chọn**. Nếu dùng `LightFactory` mà nhận được `LightButton` và `DarkDialog`, bất biến bị vi phạm mặc dù cả hai đối tượng đều có thể triển khai đúng interface.
+In other words, **every related product type must belong to the chosen family**. If `LightFactory` returns a `LightButton` and a `DarkDialog`, the invariant is violated even though both objects implement the right interfaces.
 
-Một họ thường còn có những **bất biến về thiết kế và hành vi**, chẳng hạn cùng bộ màu, cùng quy ước tương tác và cùng chính sách xử lý khả năng truy cập. Các bất biến cụ thể phải xuất phát từ **yêu cầu hệ thống**. Bản thân Abstract Factory **không tự quy định** màu nào là hợp lệ hoặc cách một hộp thoại phải hiển thị.
+A family typically also has **design and behavioral invariants**, such as a shared color palette, interaction conventions, and accessibility policies. Concrete invariants must come from **system requirements**. Abstract Factory itself **does not dictate** which colors are valid or how a dialog must render.
 
-> Cần phân biệt: **“thuộc cùng họ”** không có nghĩa mọi sản phẩm phải **giống hệt nhau**. Button và Dialog có chức năng và kích thước khác nhau; điều bắt buộc là những thuộc tính cần phối hợp giữa chúng phải **tương thích theo hợp đồng của họ**.
+> Distinguish carefully: **"belonging to the same family"** does not mean all products must be **identical**. Button and Dialog have different functions and dimensions; what is mandatory is that attributes needing coordination between them are **compatible according to the family's contract**.
 
-## 2. Những bất biến thường cần xác định
+## 2. Invariants that commonly need to be defined
 
-Đối với một bộ giao diện, nhóm phát triển có thể mô tả bất biến theo bảng sau:
+For a UI suite, the development team can document invariants as follows:
 
-| Nhóm bất biến | Ví dụ yêu cầu trong cùng họ | Cách kiểm chứng |
+| Invariant Category | Example Requirement Within the Same Family | How to Verify |
 | --- | --- | --- |
-| **Danh tính họ** | Factory Light không tạo sản phẩm Dark | Kiểm tra từng phương thức tạo sản phẩm |
-| **Theme và design tokens** | Button và Dialog cùng sử dụng phiên bản bảng màu/kiểu chữ của theme đã chọn | So sánh cấu hình style; kiểm thử giao diện |
-| **Quy tắc tương tác** | Cùng quy ước focus, disabled, thao tác bàn phím và phản hồi trạng thái | Kiểm thử hành vi và tích hợp |
-| **Khả năng cộng tác** | Button có thể yêu cầu Dialog thực hiện thao tác thông qua interface chung | Kiểm thử hợp đồng và luồng tương tác |
-| **Tài nguyên phụ thuộc** | Các thành phần dùng bộ icon, định dạng hoặc adapter tương thích | Kiểm tra cấu hình/tài nguyên mà factory cung cấp |
-| **Khả năng truy cập** | Thành phần đáp ứng các yêu cầu truy cập đã đặt ra cho cùng bộ giao diện | Kiểm tra tương phản, nhãn, focus, bàn phím bằng công cụ phù hợp |
-| **Vòng đời và môi trường** | Widget được tạo trong context/toolkit phù hợp, không dùng tài nguyên đã đóng | Kiểm thử tích hợp và quản lý vòng đời |
+| **Family identity** | Light factory never creates Dark products | Inspect each product creation method |
+| **Theme and design tokens** | Button and Dialog use the same palette/typography version of the chosen theme | Compare style config; UI testing |
+| **Interaction rules** | Shared focus, disabled, keyboard navigation, and state feedback conventions | Behavioral and integration testing |
+| **Collaboration capability** | Button can trigger Dialog operations via shared interfaces | Contract tests and interaction flows |
+| **Dependent resources** | Components use compatible icon sets, formats, or adapters | Check resources/config supplied by factory |
+| **Accessibility** | Components meet accessibility criteria defined for the UI suite | Contrast, labels, focus, keyboard checks with proper tools |
+| **Lifecycle and environment** | Widgets are created in the matching context/toolkit without using closed resources | Integration testing and lifecycle checks |
 
-Không phải dự án nào cũng cần áp dụng đầy đủ mọi dòng. Chẳng hạn, một họ parser/serializer có thể cần bất biến về **định dạng dữ liệu và phiên bản giao thức** thay vì màu sắc. Nguyên tắc chung là tìm ra những đặc điểm **nếu không thống nhất sẽ khiến các sản phẩm trong cùng bộ không thể làm việc đúng với nhau**.
+Not every project needs every row. For example, a parser/serializer family might require invariants on **data format and protocol version** instead of colors. The general rule is to identify attributes **whose mismatch would prevent products in the same suite from working properly together**.
 
-### Ba lớp hợp đồng nên tách rõ
+### Three contract layers to separate clearly
 
-1. **Hợp đồng loại sản phẩm:** `Button` có khả năng hiển thị/xử lý nút; `Dialog` có khả năng hiển thị hộp thoại. Hợp đồng này áp dụng cho **mọi họ**.
-2. **Hợp đồng cấp họ:** các sản phẩm cùng factory dùng đúng **bối cảnh và chính sách của họ**; ví dụ cả Button và Dialog đều thuộc theme Dark.
-3. **Hợp đồng nghiệp vụ của client:** màn hình có thể thực hiện công việc, ví dụ “Lưu cài đặt và hiển thị xác nhận”, thông qua các interface mà không kiểm tra tên lớp cụ thể.
+1. **Product-type contract:** `Button` can render/handle button clicks; `Dialog` can render a dialog. This contract applies to **every family**.
+2. **Family-level contract:** products from the same factory use the right **context and policies of that family**; e.g., both Button and Dialog belong to the Dark theme.
+3. **Client business contract:** the screen can perform its task, e.g., "Save settings and show confirmation," through interfaces without checking concrete class names.
 
-Nếu chỉ kiểm tra lớp có `implements Button` hoặc `implements Dialog`, ta mới kiểm tra được **một phần của hợp đồng loại sản phẩm**. Điều đó chưa chứng minh được bất biến cấp họ.
+Checking only whether a class `implements Button` or `implements Dialog` verifies only **part of the product-type contract**. It does not prove the family-level invariant.
 
-## 3. Nơi định nghĩa và duy trì bất biến
+## 3. Where invariants are defined and maintained
 
 ```mermaid
 flowchart TD
-    A["Composition root chọn một concrete factory"] --> B["LightFactory hoặc DarkFactory"]
-    B --> C["Cùng cấu hình UiTokens của họ"]
-    C --> D["Button thuộc họ đã chọn"]
-    C --> E["Dialog thuộc họ đã chọn"]
-    D --> F["Client sử dụng Button qua interface"]
+    A["Composition root selects a concrete factory"] --> B["LightFactory or DarkFactory"]
+    B --> C["Shared UiTokens config for the family"]
+    C --> D["Button belonging to chosen family"]
+    C --> E["Dialog belonging to chosen family"]
+    D --> F["Client uses Button via interface"]
     E --> F
-    F --> G["Kiểm tra hợp đồng tương tác"]
-    B --> H["Kiểm thử: factory tạo đúng bộ sản phẩm"]
+    F --> G["Verify interaction contract"]
+    B --> H["Test: factory creates the right product suite"]
 ```
 
-Trong thiết kế này:
+In this design:
 
-- **Abstract product** quy định những thao tác chung mà client có thể gọi.
-- **Abstract factory** quy định những **loại** sản phẩm nào phải được tạo.
-- **Concrete product** thực thi hành vi và quy ước của họ.
-- **Concrete factory** giữ vai trò tập trung việc tạo bộ sản phẩm phù hợp, có thể cấp **chung một cấu hình bất biến** cho các sản phẩm.
-- **Client** yêu cầu toàn bộ đối tượng liên quan thông qua cùng một factory, tránh tự trộn sản phẩm từ hai họ.
-- **Kiểm thử** xác nhận cả việc tuân thủ hợp đồng kiểu và những yêu cầu mà trình biên dịch không thể biết.
+- **Abstract product** defines common operations the client can call.
+- **Abstract factory** defines which **types** of products must be created.
+- **Concrete product** implements the family's behavior and conventions.
+- **Concrete factory** centralizes creating the matching suite and can pass **a shared immutable configuration** to its products.
+- **Client** requests all related objects through the same factory, avoiding mixing products from two families.
+- **Tests** verify both type-contract adherence and rules the compiler cannot see.
 
-Việc dùng một đối tượng cấu hình chung là **một kỹ thuật hiện thực**, không phải điều kiện bắt buộc của mẫu Abstract Factory. Dự án khác có thể sử dụng các giá trị cấu hình tương đương thay vì chia sẻ đúng một tham chiếu.
+Using a shared configuration object is **an implementation technique**, not a mandatory condition of Abstract Factory. Other projects might pass equivalent configuration values rather than sharing a single reference.
 
-## 4. Ví dụ Java: Light và Dark dùng chung cấu hình của từng họ
+## 4. Java example: Light and Dark sharing per-family configuration
 
-Ta định nghĩa `UiTokens` lưu thông tin theme, màu nền, màu chữ và màu nhấn. Mỗi concrete factory giữ **một đối tượng `UiTokens` bất biến** và cấp cùng đối tượng đó cho cả Button lẫn Dialog của mình.
+We define `UiTokens` holding theme, background, foreground, and accent colors. Each concrete factory holds **one immutable `UiTokens` object** and passes that same object to both its Button and Dialog.
 
-Vì vậy, ví dụ lựa chọn một bất biến **có thể kiểm chứng tự động**:
+Thus, the example chooses an invariant that **can be verified automatically**:
 
 ```text
 button.tokens().theme == factory.family()
 dialog.tokens().theme == factory.family()
-button.tokens() == dialog.tokens()   // Cùng tham chiếu trong ví dụ này
+button.tokens() == dialog.tokens()   // Same reference in this example
 ```
 
-Hàng thứ ba là **quy ước riêng của cách cài đặt đang học**. Trong hệ thống khác, hai đối tượng token riêng nhưng có giá trị tương đương cũng có thể hợp lệ. Việc cùng tham chiếu còn an toàn ở đây vì `UiTokens` không có phương thức thay đổi trạng thái.
+The third line is a **convention specific to this lesson's implementation**. In another system, two separate token objects with equal values could also be valid. Sharing a reference is safe here because `UiTokens` has no state-mutating methods.
 
-Lưu toàn bộ đoạn mã sau thành `ProductFamilyInvariantsDemo.java`:
+Save the entire listing below as `ProductFamilyInvariantsDemo.java`:
 
 ```java
 import java.util.Locale;
@@ -109,7 +109,7 @@ public class ProductFamilyInvariantsDemo {
         LIGHT, DARK
     }
 
-    // Cấu hình style bất biến, được chia sẻ trong từng factory.
+    // Immutable style config shared within each factory.
     static final class UiTokens {
         final Theme theme;
         final String background;
@@ -127,7 +127,7 @@ public class ProductFamilyInvariantsDemo {
         }
     }
 
-    // Các abstract product công bố hành vi và style dùng chung.
+    // Abstract products expose behavior and shared style.
     interface StyledProduct {
         UiTokens tokens();
     }
@@ -146,7 +146,7 @@ public class ProductFamilyInvariantsDemo {
         Dialog createDialog();
     }
 
-    // Lớp hỗ trợ tái sử dụng cấu hình trong concrete product.
+    // Helper base class to reuse configuration in concrete products.
     static abstract class TokenizedProduct implements StyledProduct {
         private final UiTokens tokens;
 
@@ -160,7 +160,7 @@ public class ProductFamilyInvariantsDemo {
         }
     }
 
-    // Concrete product của họ Light.
+    // Concrete products of the Light family.
     static final class LightButton
             extends TokenizedProduct implements Button {
         LightButton(UiTokens tokens) {
@@ -187,7 +187,7 @@ public class ProductFamilyInvariantsDemo {
         }
     }
 
-    // Concrete product của họ Dark.
+    // Concrete products of the Dark family.
     static final class DarkButton
             extends TokenizedProduct implements Button {
         DarkButton(UiTokens tokens) {
@@ -214,7 +214,7 @@ public class ProductFamilyInvariantsDemo {
         }
     }
 
-    // Hai concrete factory tạo trọn bộ sản phẩm đúng theme.
+    // Two concrete factories creating complete theme-consistent product suites.
     static final class LightFactory implements UiFactory {
         private final UiTokens tokens =
                 new UiTokens(Theme.LIGHT, "#FFFFFF", "#111111", "#0055AA");
@@ -255,7 +255,7 @@ public class ProductFamilyInvariantsDemo {
         }
     }
 
-    // Client chỉ biết các interface, không biết tên lớp Light/Dark.
+    // Client knows only interfaces, not Light/Dark class names.
     static final class SettingsScreen {
         private final UiFactory factory;
 
@@ -266,12 +266,12 @@ public class ProductFamilyInvariantsDemo {
         String render() {
             Button save = factory.createButton();
             Dialog confirm = factory.createDialog();
-            return save.render("Lưu cài đặt") + "\n"
-                    + confirm.render("Xác nhận lưu?");
+            return save.render("Save settings") + "\n"
+                    + confirm.render("Confirm save?");
         }
     }
 
-    // Kiểm tra các bất biến cụ thể của ví dụ.
+    // Verify specific invariants of this example.
     static void verifyFamilyInvariant(UiFactory factory) {
         Button button = Objects.requireNonNull(
                 factory.createButton(), "button");
@@ -280,21 +280,21 @@ public class ProductFamilyInvariantsDemo {
 
         if (button.tokens().theme != factory.family()
                 || dialog.tokens().theme != factory.family()) {
-            throw new AssertionError("Sản phẩm sai theme của factory");
+            throw new AssertionError("Product does not match factory theme");
         }
 
         if (button.tokens() != dialog.tokens()) {
             throw new AssertionError(
-                    "Hai sản phẩm không cùng bộ UiTokens");
+                    "Two products do not share the same UiTokens instance");
         }
 
-        if (button.render("Lưu").isEmpty()
-                || dialog.render("Xác nhận").isEmpty()) {
-            throw new AssertionError("Hành vi sản phẩm không hợp lệ");
+        if (button.render("Save").isEmpty()
+                || dialog.render("Confirm").isEmpty()) {
+            throw new AssertionError("Invalid product behavior");
         }
     }
 
-    // Kiểm tra thêm ánh xạ concrete product tại ranh giới factory.
+    // Additional check for concrete product mapping at factory boundary.
     static void verifyConcreteFamilies() {
         UiFactory light = new LightFactory();
         UiFactory dark = new DarkFactory();
@@ -304,11 +304,11 @@ public class ProductFamilyInvariantsDemo {
 
         if (!(light.createButton() instanceof LightButton)
                 || !(light.createDialog() instanceof LightDialog)) {
-            throw new AssertionError("LightFactory trộn họ sản phẩm");
+            throw new AssertionError("LightFactory mixed product families");
         }
         if (!(dark.createButton() instanceof DarkButton)
                 || !(dark.createDialog() instanceof DarkDialog)) {
-            throw new AssertionError("DarkFactory trộn họ sản phẩm");
+            throw new AssertionError("DarkFactory mixed product families");
         }
     }
 
@@ -322,13 +322,13 @@ public class ProductFamilyInvariantsDemo {
                 return new DarkFactory();
             default:
                 throw new IllegalArgumentException(
-                        "Theme không hỗ trợ: " + theme);
+                        "Unsupported theme: " + theme);
         }
     }
 
     public static void main(String[] args) {
         verifyConcreteFamilies();
-        System.out.println("PASS: Light và Dark giữ các bất biến đã định nghĩa");
+        System.out.println("PASS: Light and Dark preserve defined invariants");
 
         String theme = args.length == 0 ? "light" : args[0];
         UiFactory factory = selectFactory(theme);
@@ -337,7 +337,7 @@ public class ProductFamilyInvariantsDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 ProductFamilyInvariantsDemo.java
@@ -345,32 +345,32 @@ java ProductFamilyInvariantsDemo light
 java ProductFamilyInvariantsDemo dark
 ```
 
-Đầu ra dự kiến với `light`:
+Expected output for `light`:
 
 ```text
-PASS: Light và Dark giữ các bất biến đã định nghĩa
-[Light] Button (accent=#0055AA): Lưu cài đặt
-[Light] Dialog (fg=#111111, bg=#FFFFFF): Xác nhận lưu?
+PASS: Light and Dark preserve defined invariants
+[Light] Button (accent=#0055AA): Save settings
+[Light] Dialog (fg=#111111, bg=#FFFFFF): Confirm save?
 ```
 
-Đầu ra dự kiến với `dark`:
+Expected output for `dark`:
 
 ```text
-PASS: Light và Dark giữ các bất biến đã định nghĩa
-[Dark] Button (accent=#84B6FF): Lưu cài đặt
-[Dark] Dialog (fg=#F5F5F5, bg=#161616): Xác nhận lưu?
+PASS: Light and Dark preserve defined invariants
+[Dark] Button (accent=#84B6FF): Save settings
+[Dark] Dialog (fg=#F5F5F5, bg=#161616): Confirm save?
 ```
 
-Ở cả hai lần chạy, **cùng mã `SettingsScreen`** nhận một concrete factory thông qua interface. Factory đó đưa **cùng `UiTokens`** cho mọi sản phẩm thuộc bộ do nó tạo. Các concrete product vẫn có các chức năng riêng: `Button` hiển thị nhãn thao tác, còn `Dialog` hiển thị câu hỏi xác nhận.
+In both runs, **the exact same `SettingsScreen` code** receives a concrete factory through the interface. That factory passes **the same `UiTokens`** to every product in the suite it creates. The concrete products still retain distinct responsibilities: `Button` displays an action label, while `Dialog` displays a confirmation prompt.
 
-Ví dụ dùng màu chỉ để minh họa việc **chia sẻ bộ cấu hình của một họ**. Không thể khẳng định một giao diện đáp ứng tiêu chuẩn accessibility chỉ từ những chuỗi mã màu này; ứng dụng thực cần kiểm tra độ tương phản, trạng thái focus, trạng thái lỗi và các yêu cầu tương ứng.
+This example uses colors solely to illustrate **sharing a family's configuration**. You cannot claim a UI meets accessibility standards based solely on these color codes; real applications must verify contrast ratios, focus states, error states, and corresponding requirements.
 
-## 5. Vì sao interface không tự bảo đảm bất biến cấp họ?
+## 5. Why don't interfaces automatically guarantee family-level invariants?
 
-Giả sử viết nhầm:
+Suppose someone mistakenly writes:
 
 ```java
-// Phản ví dụ: giả định đặt trong LightFactory.
+// Anti-example: hypothetically placed inside LightFactory.
 @Override
 public Dialog createDialog() {
     return new DarkDialog(
@@ -378,61 +378,61 @@ public Dialog createDialog() {
 }
 ```
 
-Đoạn này vẫn **phù hợp về kiểu** vì `DarkDialog implements Dialog`. Trình biên dịch Java không biết rằng `LightFactory` chỉ được phép tạo thành phần Light. Tuy nhiên, `verifyFamilyInvariant()` sẽ phát hiện token của dialog thuộc họ Dark và không dùng cùng bộ token với button; `verifyConcreteFamilies()` còn phát hiện loại concrete product bị trộn.
+This snippet is still **type-valid** because `DarkDialog implements Dialog`. The Java compiler does not know that `LightFactory` is only permitted to create Light components. However, `verifyFamilyInvariant()` will detect that the dialog's tokens belong to Dark and do not match the button's token set; `verifyConcreteFamilies()` will also catch the mixed concrete product type.
 
-Điều này minh họa ba mức độ khác nhau:
+This illustrates three distinct levels:
 
-| Mức độ | Ai bảo đảm chính? | Giới hạn |
+| Level | Primary Enforcer | Limitation |
 | --- | --- | --- |
-| **Tương thích chữ ký phương thức** | Hệ thống kiểu và trình biên dịch Java | Không kiểm tra ý nghĩa của “cùng họ” |
-| **Đúng bộ sản phẩm** | Hiện thực concrete factory, cùng các kiểm thử hợp đồng cấp họ | Vẫn có thể bị sai logic hoặc cấu hình |
-| **Nhất quán hành vi/thiết kế thực tế** | Định nghĩa yêu cầu, kiểm thử tích hợp/visual/accessibility | Không suy ra được từ tên class hoặc mã màu |
+| **Method signature compatibility** | Java type system and compiler | Does not check the meaning of "same family" |
+| **Correct product suite** | Concrete factory implementation and family-level contract tests | Can still contain wrong logic or configuration |
+| **Real behavioral/design consistency** | Requirements definitions and integration/visual/accessibility testing | Cannot be inferred from class names or color codes |
 
-Hơn nữa, việc hai sản phẩm cùng báo `theme = LIGHT` cũng chưa đủ để chứng minh các thuộc tính khác tương thích. Nếu một Button dùng phiên bản token cũ còn Dialog dùng bộ mới, hoặc một widget không tôn trọng hành vi disabled, **bất biến thực tế** vẫn có thể bị phá vỡ. Những quy tắc cần được viết thành tiêu chí rõ ràng và kiểm tra riêng.
+Furthermore, two products both reporting `theme = LIGHT` is still not enough to prove other attributes are compatible. If a Button uses an older token revision while Dialog uses a newer one, or one widget ignores disabled behavior, **actual invariants** can still be broken. Rules must be written as explicit criteria and verified separately.
 
-## 6. Bất biến phải phản ánh nhu cầu phối hợp, không phải sự đồng nhất tuyệt đối
+## 6. Invariants must reflect collaboration needs, not absolute uniformity
 
-Một lỗi thiết kế thường gặp là yêu cầu mọi thuộc tính của Button và Dialog phải bằng nhau. Trong khi đó:
+A common design mistake is demanding every attribute of Button and Dialog be identical. In practice:
 
-- Button và Dialog có **vai trò khác nhau**: một thành phần khởi phát thao tác, thành phần kia trình bày xác nhận.
-- Font size, padding hoặc độ rộng có thể khác nhau theo **quy tắc thiết kế của từng loại sản phẩm**.
-- Trạng thái focus/disabled có thể có biểu hiện khác nhau nhưng vẫn cần tuân thủ **một hệ thống tương tác chung**.
-- Cùng một bộ theme không có nghĩa hai đối tượng phải là **cùng một instance**; chúng thường là những đối tượng khác nhau.
+- Button and Dialog have **different roles**: one initiates an action, the other presents a confirmation.
+- Font size, padding, or width may differ according to **each product type's design rules**.
+- Focus/disabled states may have different visual expressions while still adhering to **a shared interaction system**.
+- Sharing a theme does not mean two objects must be **the same instance**; they are usually separate objects.
 
-Do đó, nên viết một yêu cầu như:
+Therefore, write a requirement such as:
 
-> “Mọi Button và Dialog do `DarkFactory` tạo đều sử dụng các token thuộc theme Dark; trạng thái focus của từng thành phần phải có chỉ báo rõ theo quy ước của bộ giao diện.”
+> "Every Button and Dialog created by `DarkFactory` uses tokens from the Dark theme; each component's focus state must have a clear indicator consistent with the UI suite's conventions."
 
-Thay vì:
+Instead of:
 
-> “Mọi thành phần Dark phải có đúng cùng một màu nền, font size và padding.”
+> "Every Dark component must have the exact same background color, font size, and padding."
 
-Yêu cầu đầu tiên mô tả **tính tương thích của họ**, còn yêu cầu thứ hai có thể áp đặt sự giống nhau không phù hợp giữa các loại sản phẩm.
+The first requirement describes **family compatibility**, whereas the second can impose inappropriate sameness across distinct product types.
 
-### Không lạm dụng một đối tượng cấu hình dùng chung
+### Do not misuse a shared configuration object
 
-Ví dụ Java chọn chia sẻ `UiTokens` vì nó là đối tượng **bất biến**. Nếu một factory chia sẻ đối tượng cấu hình **có thể thay đổi**, một sản phẩm có thể vô ý chỉnh màu hoặc trạng thái chung làm ảnh hưởng sản phẩm khác. Khi cần hỗ trợ đổi theme lúc runtime, hãy thiết kế rõ cách cập nhật, tạo lại hoặc theo dõi sự thay đổi của các widget.
+The Java example shares `UiTokens` because it is an **immutable** object. If a factory shares a **mutable** configuration object, one product could accidentally alter shared colors or state, affecting other products. When runtime theme switching is required, explicitly design how widgets update, recreate, or observe changes.
 
-Việc chia sẻ **giá trị cấu hình** không đồng nghĩa phải chia sẻ **trạng thái tương tác**: một checkbox đang được chọn hay một dialog đang mở thường có vòng đời riêng. Bất biến cần bao quát tính tương thích mà không gom mọi trạng thái vào factory.
+Sharing **configuration values** does not mean sharing **interactive state**: a checked checkbox or an open dialog typically has its own lifecycle. Invariants should cover compatibility without bundling all runtime state into the factory.
 
-## 7. Xác định bất biến cho một họ sản phẩm khác GUI
+## 7. Defining invariants for a non-GUI product family
 
-Abstract Factory không giới hạn ở widget. Giả sử một hệ thống cần tạo một bộ `Parser` và `Serializer` cho hai phiên bản định dạng dữ liệu V1 và V2:
+Abstract Factory is not limited to UI widgets. Suppose a system needs to create a `Parser` and `Serializer` pair for two data format versions, V1 and V2:
 
-| Loại sản phẩm | Họ V1 | Họ V2 |
+| Product Type | V1 Family | V2 Family |
 | --- | --- | --- |
 | Parser | `V1Parser` | `V2Parser` |
 | Serializer | `V1Serializer` | `V2Serializer` |
 | Factory | `V1CodecFactory` | `V2CodecFactory` |
 
-Những bất biến có thể bao gồm:
+Possible invariants include:
 
-1. **Cùng phiên bản định dạng:** `V1CodecFactory` tạo parser và serializer đều tương thích V1.
-2. **Cùng quy ước dữ liệu:** encoding, naming, xử lý giá trị null hoặc định dạng ngày tháng thống nhất theo hợp đồng đã công bố.
-3. **Cộng tác được:** dữ liệu hợp lệ do serializer của họ đó tạo ra có thể được parser cùng họ đọc lại theo quy tắc hệ thống.
-4. **Xử lý lỗi phù hợp:** các sản phẩm thể hiện lỗi theo những quy ước mà client hiểu được.
+1. **Same format version:** `V1CodecFactory` creates a parser and serializer that are both V1-compatible.
+2. **Same data conventions:** encoding, naming, null handling, or date formats align with the published contract.
+3. **Interoperable:** valid data produced by the family's serializer can be parsed back by the same family's parser under system rules.
+4. **Consistent error handling:** products report errors using conventions the client understands.
 
-Một kiểm tra bất biến cấp họ có thể viết ở mức ý tưởng:
+A conceptual family-level invariant check might look like:
 
 ```text
 factory = V2CodecFactory
@@ -442,56 +442,56 @@ data = serializer.serialize(sample)
 assert parser.parse(data) == sample
 ```
 
-Kết quả so sánh cần theo **quy tắc tương đương dữ liệu** của ứng dụng (ví dụ bỏ qua thứ tự trường khi thứ tự không có ý nghĩa). Đây là minh họa về **hợp đồng ngữ nghĩa giữa các sản phẩm**, không phải cam kết mọi parser và serializer đều bảo đảm round-trip tuyệt đối cho mọi dữ liệu.
+The comparison must follow the application's **data equivalence rules** (for example, ignoring field order when order is insignificant). This illustrates a **semantic contract between products**, not a claim that every parser and serializer guarantees an absolute byte-for-byte round-trip for all inputs.
 
-Ví dụ này cho thấy bất biến cấp họ có thể là **tính tương thích giao thức**, khác hoàn toàn với sự nhất quán màu sắc của các widget.
+This example shows that family-level invariants can be **protocol compatibility**, quite different from color consistency across UI widgets.
 
-## 8. Kiểm thử bất biến theo các lớp trách nhiệm
+## 8. Testing invariants across responsibility layers
 
-Một chiến lược kiểm tra thực tế nên tách ba nhóm:
+A practical verification strategy should separate three groups:
 
-### 8.1. Kiểm thử từng loại sản phẩm
+### 8.1. Testing each product type
 
-Kiểm tra rằng mỗi `Button` hoặc `Dialog` thực hiện đúng phương thức công khai của nó. Trong ví dụ, `render()` phải trả kết quả phù hợp với dữ liệu đầu vào. Với GUI thực, cần kiểm tra các tương tác và trạng thái quan trọng của từng widget.
+Verify that every `Button` or `Dialog` implements its public methods properly. In the example, `render()` must return output matching its input. For real GUIs, verify critical interactions and states of each widget.
 
-### 8.2. Kiểm thử concrete factory và bộ sản phẩm
+### 8.2. Testing concrete factories and product suites
 
-Với **mỗi factory**, gọi **mọi phương thức tạo sản phẩm**, xác nhận chúng trả về đối tượng hợp lệ, thuộc cùng họ và dùng đúng cấu hình/phiên bản. Hàm `verifyFamilyInvariant()` và `verifyConcreteFamilies()` trong ví dụ thuộc nhóm này.
+For **every factory**, call **every product creation method**, verify they return valid objects belonging to the same family and using the right configuration/version. `verifyFamilyInvariant()` and `verifyConcreteFamilies()` in the example belong to this group.
 
-Khi thêm loại sản phẩm thứ ba, ví dụ `Checkbox`, cần bổ sung kiểm tra cho `createCheckbox()` ở cả LightFactory lẫn DarkFactory. Để tự động hóa trong dự án lớn, có thể tạo **bộ kiểm thử hợp đồng dùng chung** nhận một factory và chạy cùng tiêu chí cho mọi họ.
+When adding a third product type, such as `Checkbox`, add checks for `createCheckbox()` in both LightFactory and DarkFactory. To automate this in larger projects, build a **shared contract test suite** that accepts a factory and runs the same criteria across every family.
 
-### 8.3. Kiểm thử luồng client và tích hợp
+### 8.3. Testing client flows and integration
 
-Truyền lần lượt các factory vào **cùng một client**, xác nhận luồng nghiệp vụ không cần phụ thuộc tên lớp Light/Dark và các sản phẩm cộng tác đúng. Khi liên quan UI, kiểm thử bằng mắt hoặc công cụ automation còn cần xác nhận tương phản, focus, phím tắt và cách hiển thị thật.
+Pass each factory in turn into **the same client**, verifying that business logic has no dependency on Light/Dark class names and that the products collaborate properly. When UI is involved, visual or automated UI tests must also confirm contrast, focus, keyboard shortcuts, and actual rendering.
 
-Không nên đưa các nhánh `instanceof LightButton` hoặc `instanceof DarkDialog` vào **mã nghiệp vụ** để xử lý khác nhau theo họ. Chúng có thể xuất hiện hợp lý **trong kiểm thử factory**, nhưng client nên làm việc qua `Button`, `Dialog` và `UiFactory`.
+Avoid putting `instanceof LightButton` or `instanceof DarkDialog` branches into **business code** to vary behavior by family. They may legitimately appear **in factory tests**, while the client should operate solely through `Button`, `Dialog`, and `UiFactory`.
 
-## 9. Những lỗi thường gặp khi thiết kế bất biến
+## 9. Common mistakes when designing invariants
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| Chỉ kiểm tra `implements` interface | Không phát hiện factory tạo sản phẩm sai họ | Kiểm tra toàn bộ bộ sản phẩm do factory tạo |
-| Factory tự trộn Light và Dark | Giao diện thiếu nhất quán dù vẫn biên dịch | Tập trung cấu hình của một họ và kiểm thử mapping |
-| Bất biến quá mơ hồ (“phải đồng bộ”) | Không có tiêu chí chấp nhận hoặc kiểm thử rõ | Diễn đạt thuộc tính, quan hệ và phạm vi cụ thể |
-| Bất biến quá cứng (mọi padding phải bằng nhau) | Ngăn các loại sản phẩm phát huy vai trò riêng | Phân biệt giống hệt với tương thích theo quy ước |
-| Chia sẻ cấu hình mutable giữa mọi sản phẩm | Thay đổi không dự kiến, khó dự đoán trạng thái | Dùng cấu hình bất biến hoặc vòng đời cập nhật rõ |
-| Kiểm tra chỉ một phương thức của factory | Bỏ sót sản phẩm khác cùng họ | Duyệt hết các loại sản phẩm mà factory công bố |
-| Coi tên `HighContrast` là bằng chứng accessibility | Giao diện có thể không đạt yêu cầu thực tế | Định nghĩa/đo tiêu chí truy cập và kiểm thử UI thật |
+| Checking only `implements` interface | Fails to catch factories producing wrong-family products | Verify the entire product suite produced by each factory |
+| Factory mixes Light and Dark internally | Inconsistent UI despite compiling cleanly | Centralize per-family config and test mappings |
+| Vague invariants ("must stay in sync") | No clear acceptance or test criteria | Specify concrete attributes, relationships, and scopes |
+| Overly rigid invariants (every padding must match) | Prevents product types from serving their distinct roles | Distinguish identical values from convention compatibility |
+| Sharing mutable config across all products | Unexpected mutations, hard-to-predict state | Use immutable config or clear update lifecycles |
+| Testing only one factory method | Misses other products in the same family | Exercise all product types exposed by the factory |
+| Treating the name `HighContrast` as proof of accessibility | UI may fail real-world requirements | Define/measure accessibility criteria and test real UI |
 
-Khi mở rộng một họ mới, hãy viết tiêu chí bất biến **trước** khi chỉ chú ý tới việc tạo lớp. Ví dụ, thêm `HighContrastFactory` không chỉ là tạo `HighContrastButton` và `HighContrastDialog`; cần xác định những yêu cầu về tương phản, focus và tương tác mà các sản phẩm mới phải cùng tuân thủ.
+When introducing a new family, write the invariant criteria **before** focusing purely on creating classes. For example, adding `HighContrastFactory` is not just creating `HighContrastButton` and `HighContrastDialog`; you must specify the contrast, focus, and interaction requirements that all new products must jointly satisfy.
 
-## 10. Bài tập thực hành
+## 10. Practice exercises
 
-**Bài tập 1 — Cố tình phá vỡ họ.** Đổi `LightFactory.createDialog()` để trả về `DarkDialog` với token Dark. Dự đoán kết quả biên dịch và kết quả chạy `verifyConcreteFamilies()`. Giải thích tại sao interface `Dialog` không phát hiện lỗi ở thời điểm biên dịch.
+**Exercise 1 — Deliberately break a family.** Change `LightFactory.createDialog()` to return a `DarkDialog` with Dark tokens. Predict the compilation outcome and the result of running `verifyConcreteFamilies()`. Explain why the `Dialog` interface does not catch this error at compile time.
 
-**Bài tập 2 — Thêm loại sản phẩm.** Định nghĩa `Checkbox extends StyledProduct` và thêm `createCheckbox()` vào `UiFactory`. Cài đặt `LightCheckbox` và `DarkCheckbox`, cấp cho chúng cấu hình của factory. Mở rộng kiểm thử để khẳng định cả ba loại sản phẩm thuộc cùng một họ.
+**Exercise 2 — Add a product type.** Define `Checkbox extends StyledProduct` and add `createCheckbox()` to `UiFactory`. Implement `LightCheckbox` and `DarkCheckbox`, passing them the factory's config. Extend tests to assert all three product types belong to the same family.
 
-**Bài tập 3 — Thêm họ High Contrast.** Viết `HighContrastFactory` với các sản phẩm tương ứng. Đặt ra ít nhất ba bất biến có thể quan sát hoặc đo lường. Phân biệt những điều có thể kiểm tra bằng unit test và những điều cần kiểm thử giao diện thực.
+**Exercise 3 — Add a High Contrast family.** Write `HighContrastFactory` with its corresponding products. Define at least three observable or measurable invariants. Distinguish what can be checked via unit tests from what requires real UI testing.
 
-**Bài tập 4 — Áp dụng ngoài GUI.** Thiết kế cặp `Parser`/`Serializer` cho V1 và V2. Viết hợp đồng về phiên bản và một kịch bản round-trip. Chỉ ra các trường hợp cần chuẩn hóa hoặc so sánh theo ngữ nghĩa thay vì so sánh byte đầu ra.
+**Exercise 4 — Apply outside GUI.** Design a `Parser`/`Serializer` pair for V1 and V2. Write a versioning contract and a round-trip test scenario. Identify cases requiring normalization or semantic comparison instead of raw byte comparison.
 
-**Câu hỏi tự đánh giá:** Vì sao mọi sản phẩm trong cùng họ **không nhất thiết có cùng mọi thuộc tính**? Bất biến nào được kiểm tra bởi kiểu Java, bất biến nào do factory và các phép thử phải bảo đảm? Khi thêm họ mới, làm sao xác nhận cả sản phẩm mới lẫn client cũ vẫn tuân thủ các quy tắc tương thích?
+**Self-assessment questions:** Why do products in the same family **not have to share every attribute identically**? Which invariants are checked by Java's type system, and which must be enforced by factories and tests? When adding a new family, how do you verify that both new products and existing clients still obey compatibility rules?
 
-## Kết luận
+## Conclusion
 
-Một **họ sản phẩm** trong Abstract Factory cần được mô tả bằng các **bất biến có ý nghĩa và có thể kiểm chứng**: các sản phẩm được tạo thuộc đúng họ, dùng các quy tắc chung thích hợp và cộng tác được theo hợp đồng đã đặt ra. Abstract Factory tập trung quyền tạo bộ sản phẩm, còn độ đúng của các bất biến phụ thuộc vào **hiện thực concrete factory, concrete product và kiểm thử**. Khi thiết kế rõ những bất biến này, việc mở rộng thêm một họ mới trở nên an toàn và dễ đánh giá hơn là chỉ dựa vào tên lớp hoặc sự tương thích về kiểu dữ liệu.
+A **product family** in Abstract Factory should be specified by **meaningful, verifiable invariants**: created products belong to the right family, follow appropriate shared conventions, and collaborate according to the established contract. Abstract Factory centralizes creation of the product suite, while invariant correctness depends on **concrete factory implementations, concrete products, and tests**. When these invariants are clearly designed, expanding to a new family becomes safer and easier to evaluate than relying solely on class names or type compatibility.

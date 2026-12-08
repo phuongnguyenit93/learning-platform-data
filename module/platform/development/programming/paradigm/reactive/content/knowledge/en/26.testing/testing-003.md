@@ -1,32 +1,32 @@
-# Kiểm thử nguồn rỗng, nguồn lỗi và nguồn không kết thúc
+# Testing Empty, Errored, and Non-Terminating Sources
 
-Một publisher reactive không chỉ phát dữ liệu. Nó còn có thể hoàn tất bình thường mà không phát phần tử, kết thúc bằng lỗi hoặc tiếp tục tồn tại mà không phát bất kỳ tín hiệu kết thúc nào. Ba hành vi này ảnh hưởng trực tiếp tới cách service, controller và pipeline xử lý request. Nếu chỉ kiểm thử trường hợp có dữ liệu, nhiều lỗi quan trọng sẽ bị bỏ sót: một `Mono` rỗng bị hiểu nhầm thành 404, lỗi bị nuốt thành hoàn tất, hoặc một nguồn không bao giờ kết thúc giữ request và tài nguyên vô thời hạn.
+A reactive publisher does not only emit data. It can also complete normally without emitting elements, terminate with an error, or remain alive without emitting any terminal signal. These three behaviors directly affect how services, controllers, and pipelines handle requests. If you test only the happy path with data, important bugs go unnoticed: an empty `Mono` gets mistaken for a 404, errors get swallowed as completions, or a non-terminating source holds requests and resources indefinitely.
 
-Trong Project Reactor, `StepVerifier` cho phép kiểm tra chính xác chuỗi tín hiệu mà subscriber quan sát được. `TestPublisher` tạo nguồn có thể điều khiển trong test; `PublisherProbe` xác minh nhánh publisher thay thế có được subscribe, request hoặc cancel hay không. Kết hợp các công cụ này giúp kiểm thử cả hành vi bình thường lẫn những đường biên quan trọng của ứng dụng reactive.
+In Project Reactor, `StepVerifier` lets you verify the exact signal sequence observed by a subscriber. `TestPublisher` creates controllable sources in tests; `PublisherProbe` verifies whether an alternative publisher branch was subscribed to, requested, or cancelled. Combining these tools helps test both normal behavior and critical edge cases of a reactive application.
 
-## 1. Phân biệt ba trạng thái của publisher
+## 1. Distinguishing Three Publisher States
 
-Reactive Streams định nghĩa các tín hiệu chính mà subscriber nhận được: `onSubscribe`, không hoặc nhiều `onNext`, sau đó là đúng một tín hiệu kết thúc `onComplete` hoặc `onError`. Publisher cũng có thể chưa phát tín hiệu kết thúc trong khoảng thời gian quan sát.
+Reactive Streams defines the primary signals a subscriber receives: `onSubscribe`, zero or more `onNext` signals, followed by exactly one terminal signal, either `onComplete` or `onError`. A publisher may also emit no terminal signal within the observation window.
 
-| Trạng thái | Ví dụ Reactor | Tín hiệu quan sát | Ý nghĩa |
+| State | Reactor Example | Observed Signals | Meaning |
 | --- | --- | --- | --- |
-| Rỗng | `Mono.empty()`, `Flux.empty()` | `onSubscribe`, `onComplete` | Hoàn tất bình thường, không có phần tử |
-| Lỗi | `Mono.error(e)`, `Flux.error(e)` | `onSubscribe`, `onError(e)` | Kết thúc bất thường với nguyên nhân lỗi |
-| Không kết thúc | `Mono.never()`, `Flux.never()` | `onSubscribe`, không có `onNext`/terminal signal | Subscription tiếp tục mở cho tới khi bị hủy hoặc nguồn tự thay đổi |
+| Empty | `Mono.empty()`, `Flux.empty()` | `onSubscribe`, `onComplete` | Normal completion, no elements |
+| Errored | `Mono.error(e)`, `Flux.error(e)` | `onSubscribe`, `onError(e)` | Abnormal termination with an error cause |
+| Non-terminating | `Mono.never()`, `Flux.never()` | `onSubscribe`, no `onNext`/terminal signal | Subscription stays open until cancelled or the source changes |
 
-Nguồn rỗng không phải nguồn lỗi. Nguồn không kết thúc cũng không phải nguồn lỗi; nó chỉ chưa phát tín hiệu nào để kết thúc. Nếu cần giới hạn thời gian chờ, ứng dụng phải áp dụng timeout hoặc cơ chế hủy phù hợp.
+An empty source is not an errored source. A non-terminating source is also not an errored source; it simply has not emitted any signal to end yet. If a wait limit is needed, the application must apply an appropriate timeout or cancellation mechanism.
 
 ```text
-Rỗng:             onSubscribe ---------------- onComplete
-Lỗi:              onSubscribe ---------------- onError(error)
-Không kết thúc:   onSubscribe ---------------- (không có tín hiệu tiếp theo)
+Empty:            onSubscribe ---------------- onComplete
+Errored:          onSubscribe ---------------- onError(error)
+Non-terminating:  onSubscribe ---------------- (no further signals)
 ```
 
-Với `Mono<T>`, publisher có thể phát tối đa một phần tử. Với `Flux<T>`, publisher có thể phát nhiều phần tử trước complete hoặc error. Một `Flux` cũng có thể hoàn tất rỗng hoặc không bao giờ kết thúc.
+With `Mono<T>`, the publisher can emit at most one element. With `Flux<T>`, the publisher can emit multiple elements before completion or error. A `Flux` can also complete empty or never terminate.
 
-## 2. Kiểm thử nguồn rỗng bằng StepVerifier
+## 2. Testing Empty Sources with StepVerifier
 
-`StepVerifier` mô tả các tín hiệu mà test mong đợi theo đúng thứ tự. Với nguồn rỗng, dùng `verifyComplete()`:
+`StepVerifier` describes the signals a test expects in exact order. For an empty source, use `verifyComplete()`:
 
 ```java
 @Test
@@ -42,9 +42,9 @@ void fluxEmptyCompletesWithoutValue() {
 }
 ```
 
-Hai test xác nhận publisher hoàn tất mà không phát `onNext`. Không dùng `expectNext` cho trường hợp này. Nếu pipeline có kiểu `Mono<Void>`, `verifyComplete()` cũng là cách kiểm tra thành công vì `Mono<Void>` không phát payload.
+Both tests confirm that the publisher completes without emitting `onNext`. Do not use `expectNext` in this case. If the pipeline has type `Mono<Void>`, `verifyComplete()` is also the way to check success because `Mono<Void>` emits no payload.
 
-Nguồn có thể trở nên rỗng sau khi lọc:
+A source can become empty after filtering:
 
 ```java
 Flux<Integer> positiveValues = Flux.just(-3, -1, 0)
@@ -54,31 +54,31 @@ StepVerifier.create(positiveValues)
     .verifyComplete();
 ```
 
-Test này quan trọng vì publisher ban đầu có dữ liệu nhưng kết quả của pipeline không có phần tử. Hãy kiểm tra trạng thái sau toàn bộ các operator mà ứng dụng thực sự trả cho caller, thay vì chỉ kiểm tra nguồn ban đầu.
+This test matters because the initial publisher has data, yet the pipeline result has no elements. Verify the state after all operators that the application actually returns to callers, rather than checking only the initial source.
 
-## 3. Kiểm thử defaultIfEmpty và switchIfEmpty
+## 3. Testing defaultIfEmpty and switchIfEmpty
 
-Khi empty là một trạng thái nghiệp vụ hợp lệ, pipeline có thể thay nó bằng giá trị mặc định hoặc một publisher dự phòng:
+When empty is a valid business state, the pipeline can replace it with a default value or a fallback publisher:
 
 ```java
 Mono<String> displayName = userRepository.findName(userId)
-    .defaultIfEmpty("Khách");
+    .defaultIfEmpty("Guest");
 
 StepVerifier.create(displayName)
-    .expectNext("Khách")
+    .expectNext("Guest")
     .verifyComplete();
 ```
 
-`defaultIfEmpty` phát một giá trị mặc định nếu nguồn hoàn tất mà không phát phần tử. `switchIfEmpty` đăng ký publisher thay thế trong trường hợp đó:
+`defaultIfEmpty` emits a default value if the source completes without emitting an element. `switchIfEmpty` subscribes to an alternative publisher in that case:
 
 ```java
 Mono<User> user = userRepository.findById(userId)
     .switchIfEmpty(Mono.defer(() -> userRepository.createGuest(userId)));
 ```
 
-Dùng `Mono.defer` khi muốn chỉ tạo publisher dự phòng sau khi biết nguồn chính rỗng. Điều này cũng tránh thực thi sớm một lời gọi có tác dụng phụ trong lúc lắp ráp pipeline.
+Use `Mono.defer` when you want to create the fallback publisher only after knowing the primary source is empty. This also avoids eager execution of a call with side effects during pipeline assembly.
 
-`PublisherProbe` giúp xác minh nhánh dự phòng thực sự được subscribe:
+`PublisherProbe` helps verify that the fallback branch was actually subscribed to:
 
 ```java
 @Test
@@ -97,7 +97,7 @@ void subscribesToFallbackWhenSourceIsEmpty() {
 }
 ```
 
-Nên có test đối chứng khi nguồn chính có dữ liệu để xác minh fallback không được subscribe:
+You should add a control test when the primary source has data to verify that the fallback is not subscribed to:
 
 ```java
 @Test
@@ -112,11 +112,11 @@ void doesNotSubscribeToFallbackWhenSourceHasValue() {
 }
 ```
 
-Nếu `Mono<Void>` hoàn tất thành công, nó cũng không phát `onNext`. Vì vậy, `switchIfEmpty` đặt sau `Mono<Void>` sẽ xem completion thành công đó là empty và kích hoạt fallback. Không dùng `switchIfEmpty` để kiểm tra thành công của một thao tác completion-only.
+If `Mono<Void>` completes successfully, it also emits no `onNext`. Therefore, `switchIfEmpty` placed after a `Mono<Void>` treats that successful completion as empty and triggers the fallback. Do not use `switchIfEmpty` to check the success of a completion-only operation.
 
-## 4. Empty trong phép kết hợp nhiều publisher
+## 4. Empty in Multi-Publisher Combinations
 
-`Mono.zip` cần mỗi nguồn phát một phần tử để tạo tuple. Nếu một nguồn hoàn tất rỗng trước khi có đủ phần tử, kết quả zip có thể hoàn tất rỗng và không phát tuple:
+`Mono.zip` requires each source to emit an element to produce a tuple. If one source completes empty before enough elements arrive, the zipped result can complete empty without emitting a tuple:
 
 ```java
 Mono<Tuple2<String, Integer>> combined = Mono.zip(
@@ -128,7 +128,7 @@ StepVerifier.create(combined)
     .verifyComplete();
 ```
 
-Nếu mỗi trường dữ liệu đều bắt buộc, hãy chuyển empty thành lỗi hoặc giá trị miền nghiệp vụ rõ ràng trước khi zip:
+If each data field is mandatory, convert empty into an error or an explicit domain value before zipping:
 
 ```java
 Mono<Customer> customer = customerRepository.findById(customerId)
@@ -141,11 +141,11 @@ Mono<OrderDetails> details = Mono.zip(customer, payment)
     .map(tuple -> new OrderDetails(tuple.getT1(), tuple.getT2()));
 ```
 
-Test cần xác minh chính sách của từng dependency: dữ liệu bắt buộc biến empty thành lỗi; dữ liệu tùy chọn có thể dùng giá trị mặc định. Không để một `Mono.empty()` vô tình làm toàn bộ endpoint hoàn tất rỗng nếu caller cần phân biệt không tìm thấy tài nguyên với kết quả hợp lệ.
+Tests must verify the policy for each dependency: mandatory data turns empty into an error; optional data can use a default value. Do not let an accidental `Mono.empty()` cause an entire endpoint to complete empty if callers need to distinguish a missing resource from a valid result.
 
-## 5. Kiểm thử nguồn lỗi
+## 5. Testing Errored Sources
 
-Với nguồn lỗi, `StepVerifier` có thể kiểm tra kiểu lỗi, thông điệp hoặc điều kiện trên exception:
+For errored sources, `StepVerifier` can verify the error type, message, or predicate on the exception:
 
 ```java
 @Test
@@ -166,7 +166,7 @@ void checksErrorMessage() {
 }
 ```
 
-Nếu cần kiểm tra nhiều thuộc tính của lỗi, dùng `expectErrorSatisfies` hoặc `expectErrorMatches`:
+If you need to check multiple properties of the error, use `expectErrorSatisfies` or `expectErrorMatches`:
 
 ```java
 StepVerifier.create(service.load("missing"))
@@ -177,7 +177,7 @@ StepVerifier.create(service.load("missing"))
     .verify();
 ```
 
-Với `Flux`, publisher có thể phát một số phần tử trước khi lỗi xảy ra. Test phải xác minh cả phần tử đã phát và terminal error:
+With `Flux`, the publisher may emit several elements before an error occurs. Tests must verify both the emitted elements and the terminal error:
 
 ```java
 Flux<String> source = Flux.just("first", "second")
@@ -189,11 +189,11 @@ StepVerifier.create(source)
     .verify();
 ```
 
-Lỗi là terminal signal. Sau `onError`, nguồn không tiếp tục phát thêm phần tử. Nếu pipeline phục hồi lỗi bằng `onErrorResume`, test phải xác minh hành vi mới mà subscriber quan sát được, không chỉ kiểm tra exception của nguồn ban đầu.
+An error is a terminal signal. After `onError`, the source cannot continue emitting further elements. If the pipeline recovers from the error with `onErrorResume`, the test must verify the new behavior observed by the subscriber, not just the exception of the original source.
 
-## 6. Kiểm thử chính sách phục hồi lỗi
+## 6. Testing Error Recovery Policies
 
-`onErrorReturn` thay lỗi bằng một giá trị cố định; `onErrorResume` chuyển sang publisher dự phòng; `onErrorMap` đổi loại lỗi nhưng vẫn kết thúc bằng error:
+`onErrorReturn` replaces an error with a fixed value; `onErrorResume` switches to a fallback publisher; `onErrorMap` transforms the error type while still terminating with an error:
 
 ```java
 Mono<String> fallbackValue = Mono.<String>error(
@@ -205,7 +205,7 @@ StepVerifier.create(fallbackValue)
     .verifyComplete();
 ```
 
-Kiểm tra fallback bất đồng bộ:
+Testing an asynchronous fallback:
 
 ```java
 Mono<Customer> customer = primaryClient.find(customerId)
@@ -217,9 +217,9 @@ StepVerifier.create(customer)
     .verifyComplete();
 ```
 
-Nên kiểm tra cả hai nhánh: lỗi thuộc nhóm được phép phục hồi thì fallback được subscribe; lỗi không thuộc nhóm đó phải tiếp tục đi xuống. `PublisherProbe` phù hợp để xác minh fallback được hoặc không được dùng. Tránh phục hồi mọi `Throwable` thành empty vì điều đó có thể che lỗi lập trình, lỗi dữ liệu hoặc lỗi hạ tầng cần được quan sát.
+You should test both branches: errors belonging to the recoverable group subscribe to the fallback; errors outside that group continue downstream. `PublisherProbe` is suitable for verifying whether the fallback was used or not. Avoid recovering every `Throwable` into empty because that can hide programming errors, data errors, or infrastructure failures that should be observed.
 
-Ví dụ kiểm tra loại lỗi không được phục hồi:
+Example testing an unrecoverable error type:
 
 ```java
 PublisherProbe<Customer> fallback = PublisherProbe.of(Mono.just(cachedCustomer));
@@ -234,9 +234,9 @@ StepVerifier.create(result)
 fallback.assertWasNotSubscribed();
 ```
 
-## 7. Nguồn không kết thúc với Mono.never và Flux.never
+## 7. Non-Terminating Sources with Mono.never and Flux.never
 
-`Mono.never()` không phát `onNext`, `onComplete` hoặc `onError`. `Flux.never()` có hành vi tương tự nhưng có kiểu publisher nhiều phần tử. Chúng hữu ích để mô phỏng một nguồn bị treo hoặc một subscription chỉ kết thúc khi downstream chủ động hủy.
+`Mono.never()` emits no `onNext`, `onComplete`, or `onError`. `Flux.never()` behaves similarly but has the multi-element publisher type. They are useful for simulating a hung source or a subscription that ends only when downstream actively cancels.
 
 ```java
 StepVerifier.create(Mono.<String>never())
@@ -246,20 +246,20 @@ StepVerifier.create(Mono.<String>never())
     .verify(Duration.ofSeconds(1));
 ```
 
-`expectSubscription()` tiêu thụ sự kiện subscription trước khi gọi `expectNoEvent`. Nếu không, `expectNoEvent` có thể thất bại ngay vì subscription chính là một sự kiện. Sau khoảng quan sát không có tín hiệu, `thenCancel()` chủ động hủy nguồn để test không giữ subscription mở.
+`expectSubscription()` consumes the subscription event before calling `expectNoEvent`. Otherwise, `expectNoEvent` can fail immediately because subscription itself is an event. After an observation window with no signals, `thenCancel()` actively cancels the source so the test does not keep the subscription open.
 
-Không gọi `verifyComplete()` cho `never()` vì publisher không có điều kiện hoàn tất; test sẽ chờ mãi nếu không có timeout bên ngoài. Với mọi test có thể không nhận terminal signal, hãy dùng `thenCancel()` hoặc giới hạn thời gian xác minh bằng `verify(Duration)`.
+Do not call `verifyComplete()` on `never()` because the publisher has no completion condition; the test will wait forever without an external timeout. For any test that might not receive a terminal signal, use `thenCancel()` or bound verification time with `verify(Duration)`.
 
-## 8. Phân biệt nguồn không kết thúc với timeout
+## 8. Distinguishing Non-Terminating Sources from Timeouts
 
-Nguồn `never()` tự nó không lỗi. Toán tử `timeout` biến việc không nhận được tín hiệu trong khoảng thời gian cho phép thành lỗi timeout:
+A `never()` source does not error on its own. The `timeout` operator turns the absence of signals within the allowed duration into a timeout error:
 
 ```java
 Mono<String> guarded = Mono.<String>never()
     .timeout(Duration.ofSeconds(5));
 ```
 
-Có thể kiểm thử mà không phải chờ thật năm giây bằng virtual time:
+You can test this without waiting five real seconds using virtual time:
 
 ```java
 StepVerifier.withVirtualTime(() ->
@@ -272,13 +272,13 @@ StepVerifier.withVirtualTime(() ->
     .verify(Duration.ofSeconds(1));
 ```
 
-`withVirtualTime` cung cấp scheduler thời gian ảo cho các operator dùng scheduler mặc định được hỗ trợ. Hãy tạo publisher bên trong supplier truyền cho `withVirtualTime`; nếu tạo `Mono.delay`, `Flux.interval` hoặc timeout trước đó, publisher có thể đã giữ scheduler thật và không được điều khiển bởi virtual clock.
+`withVirtualTime` provides a virtual-time scheduler for operators that use supported default schedulers. Create the publisher inside the supplier passed to `withVirtualTime`; if you create `Mono.delay`, `Flux.interval`, or timeout beforehand, the publisher may capture the real scheduler and ignore the virtual clock.
 
-Virtual time phù hợp cho timeout, retry backoff, delay và interval. Nếu pipeline dùng scheduler tùy chỉnh được truyền tường minh, test cần điều khiển scheduler đó riêng hoặc thiết kế dependency thời gian có thể thay thế.
+Virtual time works well for timeouts, retry backoff, delays, and intervals. If the pipeline uses an explicitly passed custom scheduler, the test must control that scheduler separately or design the time dependency to be replaceable.
 
-## 9. Dùng TestPublisher để điều khiển nguồn trong test
+## 9. Using TestPublisher to Control Sources in Tests
 
-`TestPublisher` cho phép test chủ động phát phần tử, complete hoặc error sau khi subscriber đã đăng ký. Điều này hữu ích khi cần mô phỏng nguồn bất đồng bộ mà không dùng thread hoặc thời gian thật:
+`TestPublisher` lets a test actively emit elements, complete, or error after the subscriber has registered. This is useful for simulating asynchronous sources without real threads or real time:
 
 ```java
 @Test
@@ -291,7 +291,7 @@ void handlesEmptyCompletionFromControlledSource() {
 }
 ```
 
-Có thể điều khiển lỗi:
+You can control errors:
 
 ```java
 @Test
@@ -306,13 +306,13 @@ void propagatesErrorFromControlledSource() {
 }
 ```
 
-Với nguồn không kết thúc, chỉ subscribe rồi kiểm tra không có tín hiệu trong khoảng quan sát, sau đó hủy. `TestPublisher` cũng cung cấp các assertion về subscriber và cancellation để xác minh pipeline đã ngừng tiêu thụ nguồn khi downstream không còn cần dữ liệu.
+For a non-terminating source, simply subscribe, verify no signals occur during an observation window, and then cancel. `TestPublisher` also provides assertions for subscribers and cancellation to verify that the pipeline stopped consuming the source when downstream no longer needed data.
 
-Không dùng `TestPublisher.createNoncompliant(...)` cho test thông thường. Các chế độ non-compliant cố ý vi phạm quy tắc Reactive Streams, chỉ phù hợp khi kiểm thử cách operator bảo vệ trước publisher không tuân thủ hợp đồng.
+Do not use `TestPublisher.createNoncompliant(...)` for ordinary tests. Non-compliant modes intentionally violate Reactive Streams rules and are only appropriate when testing how operators guard against non-compliant publishers.
 
-## 10. Kiểm thử cancellation và cleanup
+## 10. Testing Cancellation and Cleanup
 
-Cancellation là một hành động từ subscriber, không phải `onComplete` hay `onError`. Khi test một pipeline có thể bị hủy, cần xác minh nguồn nhận được cancellation và tài nguyên được giải phóng:
+Cancellation is an action from the subscriber, not `onComplete` or `onError`. When testing a pipeline that can be cancelled, verify that the source receives cancellation and resources are released:
 
 ```java
 @Test
@@ -328,15 +328,15 @@ void takeCancelsSourceAfterEnoughValues() {
 }
 ```
 
-`take(2)` hoàn tất downstream sau hai phần tử và hủy subscription upstream. `TestPublisher.assertCancelled()` xác minh cancellation đã tới nguồn.
+`take(2)` completes downstream after two elements and cancels the upstream subscription. `TestPublisher.assertCancelled()` verifies that cancellation reached the source.
 
-Với cleanup đồng bộ, có thể dùng cờ hoặc bộ đếm trong callback `doFinally`/`using`. Với cleanup bất đồng bộ bằng `usingWhen`, tạo publisher cleanup có thể quan sát và xác minh nhánh cancel được subscribe. Không chỉ kiểm tra rằng downstream đã cancel; cần xác minh listener, cursor, connection hoặc subscription tới broker được giải phóng theo hợp đồng của nguồn.
+For synchronous cleanup, you can use a flag or counter inside `doFinally`/`using` callbacks. For asynchronous cleanup using `usingWhen`, create an observable cleanup publisher and verify that the cancel branch is subscribed to. Do not verify only that downstream cancelled; verify that listeners, cursors, connections, or broker subscriptions are released according to the source's contract.
 
-Lưu ý rằng cancellation không bảo đảm một API blocking bên dưới dừng ngay. Test adapter blocking cần kiểm tra timeout/cancellation của chính client và không giả định `thenCancel()` có thể ngắt một lời gọi Java đồng bộ không hỗ trợ interrupt.
+Note that cancellation does not guarantee an underlying blocking API stops immediately. Tests for blocking adapters must verify client timeouts/cancellation and should not assume `thenCancel()` can interrupt a synchronous Java call that does not support interruption.
 
-## 11. Kiểm thử nguồn không kết thúc trong service component
+## 11. Testing Non-Terminating Sources in Service Components
 
-Một service có thể kết hợp nhiều nguồn, trong đó một nguồn không kết thúc. Ví dụ service chờ dữ liệu cấu hình và dữ liệu hồ sơ:
+A service may combine multiple sources where one source never terminates. For example, a service waiting on configuration data and profile data:
 
 ```java
 Mono<ProfileView> profile = Mono.zip(
@@ -346,56 +346,56 @@ Mono<ProfileView> profile = Mono.zip(
     .map(tuple -> ProfileView.from(tuple.getT1(), tuple.getT2()));
 ```
 
-Nếu `configurationService.current()` trả `Mono.never()`, kết quả zip cũng không phát giá trị dù repository đã có profile. Test component nên xác minh service có timeout hoặc fallback nếu hợp đồng yêu cầu response hữu hạn:
+If `configurationService.current()` returns `Mono.never()`, the zip result also emits no value even if the repository already has the profile. Component tests should verify that the service has a timeout or fallback if the contract requires a finite response:
 
 ```java
 Mono<ProfileView> guarded = profile
     .timeout(Duration.ofSeconds(2));
 ```
 
-Không nên viết test chỉ bằng cách chờ vài giây trên scheduler thật. Dùng virtual time cho timeout và mock dependency bằng `Mono.never()` để test chính sách thời gian một cách xác định. Nếu service được thiết kế cho stream dài hạn, hãy kiểm thử cancellation và cleanup thay vì áp timeout tùy tiện.
+Do not write tests that wait several seconds on a real scheduler. Use virtual time for timeouts and mock the dependency with `Mono.never()` to test timing policies deterministically. If the service is designed for long-lived streams, test cancellation and cleanup instead of applying arbitrary timeouts.
 
-## 12. Phân lớp kiểm thử theo phạm vi
+## 12. Layering Tests by Scope
 
-Không cần dùng một loại test cho mọi hành vi. Chọn lớp test theo câu hỏi cần trả lời:
+You do not need one test type for every behavior. Choose the test layer according to the question you need to answer:
 
-| Lớp kiểm thử | Đối tượng | Công cụ phù hợp | Điều cần xác minh |
+| Test Layer | Target | Suitable Tools | What to Verify |
 | --- | --- | --- | --- |
-| Operator/pipeline nhỏ | Một chuỗi `map`, `filter`, `switchIfEmpty`, `timeout` | `StepVerifier`, virtual time | Tín hiệu, thứ tự, empty/error/never và fallback |
-| Component/service | Phối hợp repository/client và chính sách phục hồi | `StepVerifier`, Mockito, `PublisherProbe`, `TestPublisher` | Nhánh nào được gọi, lỗi nào được phục hồi, cancellation có truyền không |
-| Adapter/integration | Database, HTTP client, broker hoặc framework | Testcontainers, WebTestClient, test server thật | Codec, timeout, resource cleanup, transaction và transport behavior |
+| Operator/small pipeline | A chain of `map`, `filter`, `switchIfEmpty`, `timeout` | `StepVerifier`, virtual time | Signals, order, empty/error/never, and fallbacks |
+| Component/service | Repository/client coordination and recovery policies | `StepVerifier`, Mockito, `PublisherProbe`, `TestPublisher` | Which branch is called, which errors recover, whether cancellation propagates |
+| Adapter/integration | Database, HTTP client, broker, or framework | Testcontainers, WebTestClient, real test server | Codecs, timeouts, resource cleanup, transactions, and transport behavior |
 
-Operator test nên nhỏ và nhanh, tập trung vào semantics của pipeline. Component test thay dependency bằng publisher điều khiển được để xác minh cách service phối hợp chúng. Integration test dùng adapter hoặc hạ tầng thật để kiểm tra những điều mock không thể chứng minh, chẳng hạn driver có thực sự hủy query, transaction có rollback hay server có đóng response stream khi client disconnect.
+Operator tests should be small and fast, focusing on pipeline semantics. Component tests replace dependencies with controllable publishers to verify how the service coordinates them. Integration tests use real adapters or infrastructure to verify what mocks cannot prove, such as whether a driver actually cancels a query, a transaction rolls back, or a server closes a response stream when a client disconnects.
 
-## 13. Quy tắc viết test không bị treo
+## 13. Rules for Writing Tests That Do Not Hang
 
-Một test reactive có thể tự treo nếu publisher không phát terminal signal hoặc nếu test chờ một nhánh không được kích hoạt. Hãy áp dụng các quy tắc sau:
+A reactive test can hang if the publisher emits no terminal signal or if the test waits on an untriggered branch. Follow these rules:
 
-- Dùng `verifyComplete()` khi kỳ vọng complete và `verify()` sau `expectError...` khi kỳ vọng lỗi.
-- Với nguồn không kết thúc, dùng `thenCancel()` sau khi xác minh subscription và khoảng không có tín hiệu.
-- Đặt giới hạn bằng `verify(Duration)` cho test có nguy cơ chờ vô hạn.
-- Dùng virtual time cho timeout/delay/retry thay vì `Thread.sleep`.
-- Không gọi `.block()` hoặc tự `subscribe()` trong test để quan sát cùng publisher; để `StepVerifier` sở hữu subscription.
-- Nếu cần kiểm tra nhánh publisher, dùng `PublisherProbe` thay vì suy luận chỉ từ giá trị cuối.
-- Nếu cần điều khiển thời điểm phát, dùng `TestPublisher` thay vì tạo thread thủ công.
+- Use `verifyComplete()` when expecting completion and `verify()` after `expectError...` when expecting an error.
+- For non-terminating sources, use `thenCancel()` after verifying subscription and an event-free window.
+- Set a limit with `verify(Duration)` for tests at risk of waiting forever.
+- Use virtual time for timeout/delay/retry instead of `Thread.sleep`.
+- Do not call `.block()` or manually `subscribe()` in the test to observe the same publisher; let `StepVerifier` own the subscription.
+- When needing to inspect a publisher branch, use `PublisherProbe` rather than inferring from the final value alone.
+- When needing to control emission timing, use `TestPublisher` instead of spawning threads manually.
 
-`StepVerifier.verify()` có thể chờ vô hạn nếu kịch bản không tạo terminal signal và không có bước cancel. Với test của `Mono.never()` hoặc `Flux.never()`, hãy luôn kết thúc kịch bản bằng cancellation hoặc timeout xác minh hữu hạn.
+`StepVerifier.verify()` can wait forever if the scenario produces no terminal signal and has no cancel step. For tests of `Mono.never()` or `Flux.never()`, always end the scenario with cancellation or a finite verification timeout.
 
-## 14. Checklist chọn assertion theo trạng thái nguồn
+## 14. Checklist for Choosing Assertions by Source State
 
-| Trạng thái cần kiểm thử | Kịch bản StepVerifier | Assertion bổ sung |
+| State to Test | StepVerifier Scenario | Additional Assertions |
 | --- | --- | --- |
-| Empty completion | `verifyComplete()` mà không `expectNext` | Kiểm tra `defaultIfEmpty`/`switchIfEmpty` nếu có |
-| Error ngay lập tức | `expectError...` | Kiểm tra loại, message và cause |
-| Error sau một số phần tử | `expectNext...` rồi `expectError...` | Xác minh không có phần tử sau terminal error |
-| Never | `expectSubscription`, `expectNoEvent`, `thenCancel` | Kiểm tra nguồn nhận cancellation |
-| Never có timeout | Virtual time rồi `expectError(TimeoutException.class)` | Kiểm tra thời hạn và fallback |
-| Fallback được chọn | Kỳ vọng giá trị từ publisher thay thế | `PublisherProbe.assertWasSubscribed()` |
-| Fallback không được chọn | Kỳ vọng dữ liệu nguồn chính | `PublisherProbe.assertWasNotSubscribed()` |
-| Cleanup khi cancel | `thenCancel()` | Probe/test resource xác minh cleanup |
+| Empty completion | `verifyComplete()` without `expectNext` | Check `defaultIfEmpty`/`switchIfEmpty` if present |
+| Immediate error | `expectError...` | Check type, message, and cause |
+| Error after some elements | `expectNext...` then `expectError...` | Verify no elements after terminal error |
+| Never | `expectSubscription`, `expectNoEvent`, `thenCancel` | Verify source received cancellation |
+| Never with timeout | Virtual time then `expectError(TimeoutException.class)` | Check deadline and fallback |
+| Fallback chosen | Expect value from alternative publisher | `PublisherProbe.assertWasSubscribed()` |
+| Fallback not chosen | Expect primary source data | `PublisherProbe.assertWasNotSubscribed()` |
+| Cleanup on cancel | `thenCancel()` | Probe/test resource verifies cleanup |
 
-## 15. Áp dụng vào ứng dụng reactive
+## 15. Applying This to Reactive Applications
 
-Hãy xem empty, error và never là ba hợp đồng khác nhau cần được biểu diễn và kiểm thử rõ. Empty thường là kết quả nghiệp vụ hợp lệ như không tìm thấy dữ liệu hoặc không có sự kiện; error biểu diễn thất bại; never có thể phù hợp với stream dài hạn nhưng cần quản lý timeout, cancellation và tài nguyên. Dùng `StepVerifier` để xác minh terminal signal, `PublisherProbe` để xác minh nhánh được chọn và `TestPublisher` để điều khiển nguồn trong test.
+Treat empty, error, and never as three distinct contracts that must be explicitly modeled and tested. Empty is often a valid business result such as record not found or no events; error represents failure; never can suit long-lived streams but requires timeout, cancellation, and resource management. Use `StepVerifier` to verify terminal signals, `PublisherProbe` to verify the chosen branch, and `TestPublisher` to control sources in tests.
 
-Phân lớp test giúp phát hiện vấn đề ở đúng nơi: operator test xác minh semantics, component test xác minh chính sách phối hợp, integration test xác minh hành vi của database, HTTP client và transport thật. Với nguồn không kết thúc, luôn xác định ai sở hữu subscription và điều kiện dừng. Khi các trạng thái rỗng, lỗi và không kết thúc được kiểm thử có chủ đích, pipeline Project Reactor sẽ dễ dự đoán hơn và ít có nguy cơ giữ request hoặc tài nguyên vô thời hạn.
+Test layering helps catch issues in the right place: operator tests verify semantics, component tests verify coordination policies, and integration tests verify real database, HTTP client, and transport behavior. For non-terminating sources, always identify who owns the subscription and the stopping condition. When empty, errored, and non-terminating states are tested deliberately, Project Reactor pipelines become more predictable and far less likely to hold requests or resources indefinitely.

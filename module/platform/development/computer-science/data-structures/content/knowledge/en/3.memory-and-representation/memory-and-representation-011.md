@@ -1,152 +1,152 @@
-# So sánh bằng nhau, thứ tự toàn phần và tính nhất quán của khóa
+# Equality Comparison, Total Order, and Key Consistency
 
-## 1. Vì sao chủ đề này quan trọng?
+## 1. Why Is This Topic Important?
 
-Giả sử một kho hàng nhận hai mã sản phẩm **SP-001** và **sp-001**. Chúng có phải cùng một sản phẩm không? Nếu nghiệp vụ quyết định rằng chữ hoa/chữ thường không tạo mã khác nhau, cả **hash map**, **hash set**, **cây tìm kiếm**, **hàm sắp xếp** và **bộ chỉ mục** đều phải hiểu cùng một quy tắc. Nếu bộ so sánh của cây coi hai khóa là một nhưng phép so sánh của bảng băm lại cho rằng chúng khác nhau, dữ liệu có thể bị gộp hoặc nhân đôi ngoài ý muốn.
+Suppose a warehouse receives two product codes **SP-001** and **sp-001**. Do they refer to the same product? If business rules decide that letter case does not distinguish codes, then the **hash map**, **hash set**, **search tree**, **sorting function**, and **indexer** must all follow the exact same rule. If the tree's comparator treats both keys as identical while the hash table's equality considers them distinct, data can be merged or duplicated unintentionally.
 
-Module **COMPUTER_SCIENCE_DATA_STRUCTURES** xây dựng nền tảng qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; tập trung vào bất biến, thao tác, độ phức tạp thời gian và bộ nhớ để lựa chọn cấu trúc phù hợp. Trong chương **Bộ nhớ và biểu diễn**, ba khái niệm **equality**, **total order** và **key consistency** kết nối mô hình dữ liệu trong bộ nhớ với tính đúng đắn của các cấu trúc đó.
+The **COMPUTER_SCIENCE_DATA_STRUCTURES** module builds foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; focusing on invariants, operations, time complexity, and space complexity to select suitable structures. In the **Memory and Representation** chapter, the three concepts **equality**, **total order**, and **key consistency** connect in-memory data models to the correctness of those structures.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt hai tham chiếu trỏ cùng đối tượng, hai đối tượng bằng nhau về giá trị và hai bản ghi có cùng khóa nghiệp vụ.
-2. Phát biểu tính chất của quan hệ tương đương và thứ tự toàn phần.
-3. Giải thích hợp đồng giữa phép bằng nhau, hàm băm và bộ so sánh thứ tự.
-4. Thiết kế khóa bất biến, chuẩn hóa có chủ đích và xử lý trường hợp đặc biệt như NaN, Unicode và null.
-5. Xây các phép kiểm thử tính nhất quán và nhận ra tác động tới hash map, binary search, cây, heap và đồ thị.
+1. Distinguish two references pointing to the same object, two objects equal by value, and two records sharing the same business key.
+2. State the properties of an equivalence relation and a total order.
+3. Explain the contract linking equality, hash functions, and order comparators.
+4. Design immutable keys, perform deliberate canonicalization, and handle edge cases like NaN, Unicode, and null.
+5. Build consistency tests and recognize impacts on hash maps, binary search, trees, heaps, and graphs.
 
-## 2. Ba ý nghĩa khác nhau của “bằng nhau”
+## 2. Three Different Meanings of “Equal”
 
-### 2.1. Identity và value equality
+### 2.1. Identity and Value Equality
 
-**Identity** hỏi hai tham chiếu có trỏ tới cùng một đối tượng trong bộ nhớ không. **Value equality** hỏi nội dung của hai đối tượng có bằng nhau theo quy tắc của kiểu dữ liệu không.
+**Identity** asks whether two references point to the exact same object in memory. **Value equality** asks whether the contents of two objects are equal under the data type's rules.
 
 ~~~python
 a = ["x", "y"]
 b = ["x", "y"]
 c = a
 
-assert a == b       # Danh sách có nội dung bằng nhau
-assert a is not b   # Nhưng là hai đối tượng khác nhau
-assert a is c       # Cùng một đối tượng
+assert a == b       # Lists have equal contents
+assert a is not b   # Yet they are two distinct objects
+assert a is c       # The exact same object
 ~~~
 
-Trong Python, toán tử **is** kiểm tra identity; **==** gọi quy tắc bằng nhau của kiểu dữ liệu. Không nên tự suy rằng hai đối tượng khác identity thì khác khóa, hoặc hai bản ghi giống tên hiển thị thì là cùng thực thể.
+In Python, the **is** operator checks identity; **==** invokes the data type's equality rule. One should not assume two objects with different identities have different keys, nor that two records sharing a display name represent the same entity.
 
-### 2.2. Equality theo khóa nghiệp vụ
+### 2.2. Equality by Business Key
 
-Một bản ghi sản phẩm có thể gồm **tenant_id**, **sku**, **display_name** và **stock**. Khóa định danh có thể chỉ là cặp **(tenant_id, sku)**. Khi cập nhật tên hiển thị hoặc số lượng tồn kho, sản phẩm vẫn giữ nguyên định danh.
+A product record may contain **tenant_id**, **sku**, **display_name**, and **stock**. The identifying key might simply be the pair **(tenant_id, sku)**. When updating the display name or stock count, the product retains the same identity.
 
-Hãy định nghĩa hàm **K(x)** trả về dạng khóa chuẩn. Quan hệ “cùng khóa” được xác định:
+Define a function **K(x)** returning the canonical key form. The “same key” relation is defined as:
 
 \[
 x \sim y \iff K(x)=K(y).
 \]
 
-Để dùng như **equality của khóa**, quan hệ này cần là một **quan hệ tương đương**:
+To serve as **key equality**, this relation must be an **equivalence relation**:
 
-| Tính chất | Phát biểu | Vì sao cần |
+| Property | Statement | Why Required |
 | --- | --- | --- |
-| Phản xạ (reflexive) | \(x \sim x\) | Một khóa phải bằng chính nó |
-| Đối xứng (symmetric) | \(x \sim y \Rightarrow y \sim x\) | Đảo thứ tự hai toán hạng không đổi kết quả |
-| Bắc cầu (transitive) | \(x \sim y\) và \(y \sim z\) suy ra \(x \sim z\) | Có thể gom các giá trị thành nhóm khóa nhất quán |
+| Reflexive | \(x \sim x\) | A key must equal itself |
+| Symmetric | \(x \sim y \Rightarrow y \sim x\) | Swapping operands does not change the result |
+| Transitive | \(x \sim y\) and \(y \sim z\) imply \(x \sim z\) | Values can be grouped into consistent key equivalence classes |
 
-**Phản ví dụ:** Nếu cho rằng hai số bằng nhau khi chênh lệch dưới 0,1, ta có 0,00 gần 0,09 và 0,09 gần 0,18, nhưng 0,00 không gần 0,18. Quan hệ “gần bằng” này **không bắc cầu**, vì vậy không thích hợp làm equality cho khóa của hash map hoặc set.
+**Counterexample:** Defining two numbers as equal when their difference is under 0.1 gives 0.00 close to 0.09 and 0.09 close to 0.18, yet 0.00 is not close to 0.18. This “approximately equal” relation is **not transitive**, so it is unsuitable as key equality for a hash map or set.
 
-**Nguyên tắc:** Định nghĩa khóa theo quy tắc nghiệp vụ rõ ràng. Nếu cần làm tròn hoặc chuẩn hóa, hãy tạo ra **giá trị khóa chuẩn** trước, rồi dùng phép bằng nhau trên giá trị đó.
+**Principle:** Define keys according to clear business rules. If rounding or normalization is needed, produce a **canonical key value** first, then apply equality on that value.
 
-### 2.3. Equality không nhất thiết so toàn bộ trường
+### 2.3. Equality Does Not Need to Compare Every Field
 
-Hai bản ghi có cùng user_id nhưng khác display_name có thể đại diện **cùng một người dùng**. Hai bản ghi có cùng display_name nhưng user_id khác nhau có thể đại diện **hai người dùng**. Vì vậy thiết kế tốt thường tách:
+Two records sharing `user_id` with different `display_name`s can represent **the same user**. Two records sharing `display_name` with different `user_id`s can represent **two different users**. Good design therefore separates:
 
-- **Key:** những trường tạo định danh, nên nhỏ và ổn định.
-- **Value/record:** những trường nghiệp vụ có thể thay đổi.
-- **Sort key:** những trường dùng để quyết định thứ tự hiển thị, có thể khác key định danh.
+- **Key:** identifying fields, kept small and stable.
+- **Value/record:** mutable domain fields.
+- **Sort key:** fields governing display order, which may differ from the identifying key.
 
-Ví dụ, định danh đơn hàng là **(tenant_id, order_id)**; thứ tự hiển thị đơn hàng có thể theo **(created_at, tenant_id, order_id)**. Không nên vô tình dùng created_at như một phần của equality định danh.
+For example, an order's identifier is **(tenant_id, order_id)**; display sort order may use **(created_at, tenant_id, order_id)**. Never accidentally include `created_at` in identifying equality.
 
-## 3. Thứ tự toàn phần: một phép so sánh được coi là hợp lệ khi nào?
+## 3. Total Order: When Is a Comparison Considered Valid?
 
-Một quan hệ **không lớn hơn** \(\le\) là **thứ tự toàn phần (total order)** nếu thỏa:
+A **less-than-or-equal** relation \(\le\) is a **total order** if it satisfies:
 
-1. **Phản xạ:** \(a\le a\).
-2. **Phản đối xứng:** nếu \(a\le b\) và \(b\le a\) thì \(a=b\), với equality đang xét.
-3. **Bắc cầu:** nếu \(a\le b\) và \(b\le c\) thì \(a\le c\).
-4. **So sánh được mọi cặp:** với mọi a, b, ít nhất một trong \(a\le b\) và \(b\le a\) là đúng.
+1. **Reflexive:** \(a\le a\).
+2. **Antisymmetric:** if \(a\le b\) and \(b\le a\) then \(a=b\), under the equality in use.
+3. **Transitive:** if \(a\le b\) and \(b\le c\) then \(a\le c\).
+4. **Total (comparable for all pairs):** for all `a, b`, at least one of \(a\le b\) and \(b\le a\) holds.
 
-Nếu dùng quan hệ **nhỏ hơn** \(<\), một cách phát biểu tương đương là **không phản xạ**, **bắc cầu** và **tam phân**: với mọi a, b, đúng một trong \(a<b\), \(a=b\), \(b<a\) đúng.
+Using a strict **less-than** relation \(<\), an equivalent formulation is **irreflexive**, **transitive**, and **trichotomous**: for all `a, b`, exactly one of \(a<b\), \(a=b\), or \(b<a\) holds.
 
-Số nguyên có thứ tự tự nhiên. Khóa đa trường có thể so sánh theo **thứ tự từ điển**: so trường thứ nhất, nếu bằng so trường thứ hai, tiếp tục đến khi phân biệt được hai khóa. Chẳng hạn, trên cặp **(tenant_id, sku)** với các trường có thứ tự hợp lệ, thứ tự từ điển cho phép tìm kiếm và sắp xếp nhất quán.
+Integers have a natural order. Multi-field keys can be compared via **lexicographical order**: compare the first field; if equal, compare the second field, continuing until two keys are distinguished. For instance, on **(tenant_id, sku)** with validly ordered fields, lexicographical order enables consistent searching and sorting.
 
-### 3.1. Bộ so sánh ba chiều
+### 3.1. Three-Way Comparators
 
-Nhiều thư viện biểu diễn thứ tự bằng hàm **compare(a, b)**:
+Many libraries represent order via a function **compare(a, b)**:
 
-| Giá trị trả về | Diễn giải |
+| Return Value | Interpretation |
 | --- | --- |
-| Âm | a đứng trước b |
-| 0 | a và b tương đương **theo comparator** |
-| Dương | a đứng sau b |
+| Negative | `a` comes before `b` |
+| 0 | `a` and `b` are equivalent **according to the comparator** |
+| Positive | `a` comes after `b` |
 
-Thông thường chỉ **dấu** của kết quả quan trọng; không cần trả đúng -1 và 1. Một comparator hợp lệ phải đảo chiều đúng khi đổi hai toán hạng, có tính bắc cầu và nhất quán khi gặp giá trị ngang hạng. Một phép so sánh phụ thuộc ngẫu nhiên hoặc thay đổi theo thời gian có thể phá vỡ bất biến của cấu trúc có thứ tự.
+Usually only the **sign** of the result matters; returning exact -1 and 1 is unnecessary. A valid comparator must reverse sign cleanly when operands swap, be transitive, and remain consistent on tied values. A comparison relying on randomness or changing over time breaks ordered-structure invariants.
 
-### 3.2. Thứ tự yếu nghiêm ngặt và các nhóm ngang hạng
+### 3.2. Strict Weak Ordering and Tied Equivalence Groups
 
-Một số API như comparator cho container có thứ tự trong C++ yêu cầu **strict weak ordering**, có thể coi hai đối tượng khác nhau là **tương đương theo comparator** nếu không đối tượng nào đứng trước đối tượng kia. Phép so sánh vẫn xác định thứ tự trên các **lớp tương đương**, nhưng không buộc phân biệt từng đối tượng.
+Some APIs, such as comparators for ordered containers in C++, require **strict weak ordering**, which may treat two distinct objects as **comparator-equivalent** if neither precedes the other. The comparison still establishes an order over **equivalence classes**, without forcing individual objects to be distinguished.
 
-Điều đó phù hợp để **sắp xếp danh sách theo giá**: hai sản phẩm cùng giá vẫn có thể cùng tồn tại. Nhưng nếu dùng chính comparator chỉ theo giá trong **ordered set** phân biệt khóa, hai sản phẩm có giá bằng nhau có thể bị coi là cùng một khóa và một mục không được giữ lại. Nếu muốn chúng là hai khóa khác nhau, cần bổ sung tiêu chí phân biệt, chẳng hạn **product_id**.
+This suits **sorting a list by price**: two products with the same price can coexist. However, using that price-only comparator inside an **ordered set** that deduplicates keys can treat two equally priced products as the same key and drop one entry. To keep them as distinct keys, add a tie-breaking criterion such as **product_id**.
 
-## 4. Ba hợp đồng: equality, hash và comparator
+## 4. Three Contracts: Equality, Hash, and Comparator
 
-### 4.1. Bằng nhau thì bắt buộc có cùng hash
+### 4.1. Equal Keys Must Have Equal Hashes
 
-Hợp đồng nền tảng của bảng băm là:
+The foundational contract of a hash table is:
 
 \[
 a=b \Rightarrow \operatorname{hash}(a)=\operatorname{hash}(b).
 \]
 
-Đây là điều kiện **một chiều**. Hai khóa khác nhau có thể có cùng hash vì **va chạm**. Bảng băm cần so sánh equality thực sự sau khi xác định vùng lưu trữ ứng viên; trùng hash không đủ để kết luận trùng khóa.
+This is a **one-way** condition. Two distinct keys may share the same hash due to **collisions**. A hash table must perform actual equality comparison after locating candidate storage slots; matching hashes alone never suffice to conclude matching keys.
 
-Nếu equality coi **ABC** và **abc** là bằng nhau, nhưng hash được tính từ chuỗi gốc có phân biệt chữ hoa, chúng có thể tới hai bucket khác nhau. Khi đó tra cứu, chèn hoặc xóa có thể thất bại. Phải dùng cùng **khóa chuẩn hóa** cho cả equality và hash.
+If equality treats **ABC** and **abc** as equal, yet the hash is computed from the case-sensitive raw string, they can land in different buckets. Lookups, insertions, or deletions can then fail. Both equality and hash must operate on the same **canonical key**.
 
-### 4.2. Quan hệ giữa comparator và equality
+### 4.2. Relationship Between Comparator and Equality
 
-Khi **một kiểu khóa dùng chung** trong hash map và ordered map/set với mong muốn hai cấu trúc hiểu định danh giống nhau, quy tắc thiết kế dễ kiểm chứng là:
+When **one key type is shared** across a hash map and an ordered map/set with the expectation that both structures agree on identity, a verifiable design rule is:
 
 \[
 \operatorname{compare}(a,b)=0 \iff a=b.
 \]
 
-- Nếu equality coi a và b là một khóa, comparator cũng phải trả 0.
-- Nếu comparator trả 0, hash map và ordered map cũng phải đồng ý đó là một khóa logic.
-- Nếu comparator phân biệt hai khóa, chúng phải có khả năng cùng tồn tại khi kiểu container cho phép hai khóa phân biệt.
+- If equality considers `a` and `b` the same key, the comparator must also return 0.
+- If the comparator returns 0, the hash map and ordered map must agree it is a single logical key.
+- If the comparator distinguishes two keys, they should be able to coexist when the container type permits distinct keys.
 
-Đây là **quy ước nhất quán cần chọn khi dùng chung một kiểu khóa**, không phải điều kiện bắt buộc cho mọi phép **sắp xếp bản ghi**. Ví dụ, sort theo giá được phép đặt hai sản phẩm khác ID ngang hạng. Vấn đề phát sinh khi chính quy tắc sort theo giá ấy được dùng làm **quy tắc duy nhất của ordered set/map**.
+This is a **consistency convention to choose when sharing one key type**, not a mandatory rule for every **record sorting** operation. For instance, sorting by price is allowed to tie two products with different IDs. Problems arise when that price-only sort rule becomes the **sole key rule of an ordered set/map**.
 
-### 4.3. Bất biến trong thời gian cấu trúc tồn tại
+### 4.3. Invariance Throughout Structure Lifetime
 
-Khóa cần giữ **giá trị equality/hash/order ổn định** khi đang được lưu. Nếu thay đổi một trường tham gia hash sau khi thêm vào hash set, phần tử có thể nằm ở bucket cũ nhưng lần tra cứu tiếp theo dùng hash mới. Nếu sửa khóa nút BST trực tiếp, nút có thể nằm sai nhánh. Nếu sửa mức ưu tiên trong heap mà không sắp lại, gốc có thể không còn là phần tử ưu tiên nhất.
+Keys must keep **stable equality/hash/order values** while stored. If a field participating in hashing changes after insertion into a hash set, the element stays in the old bucket while subsequent lookups probe the new hash. Mutating a BST node's key directly can leave the node in the wrong branch. Mutating a heap priority without re-heapifying can leave the root no longer highest priority.
 
-Khi cần thay khóa: **xóa theo khóa cũ → tạo khóa mới → chèn lại → cập nhật chỉ mục phụ**. Nếu chỉ sửa trường không thuộc khóa, có thể cập nhật value mà không thay đổi định danh.
+When a key must change: **remove by old key → create new key → re-insert → update secondary indices**. If only non-key fields change, the value can be updated without altering identity.
 
 ~~~mermaid
 flowchart TD
-    A["Dữ liệu nhập: tenant và SKU"] --> B["Kiểm tra kiểu và quy tắc nghiệp vụ"]
-    B --> C["Chuẩn hóa thành khóa K bất biến"]
-    C --> D["Equality dựa trên K"]
-    C --> E["Hash dựa trên K"]
-    C --> F["Order dựa trên K"]
+    A["Input data: tenant and SKU"] --> B["Validate types and business rules"]
+    B --> C["Normalize into immutable key K"]
+    C --> D["Equality based on K"]
+    C --> E["Hash based on K"]
+    C --> F["Order based on K"]
     D --> G["Hash map / hash set"]
     E --> G
     F --> H["BST / ordered map / binary search"]
-    C --> I["Lưu định danh chuẩn và phiên bản quy tắc"]
+    C --> I["Store canonical ID and rule version"]
 ~~~
 
-**Thiết kế cốt lõi:** một nơi chịu trách nhiệm tạo khóa chuẩn; equality, hash và comparator đều dựa trên kết quả của nơi đó, tránh ba phép chuẩn hóa được viết độc lập và vô tình khác nhau.
+**Core design:** one single place produces the canonical key; equality, hash, and comparator all derive from its output, preventing three independently written normalizations from silently diverging.
 
-## 5. Ví dụ Python: kiểu khóa bất biến và tự nhất quán
+## 5. Python Example: Immutable and Self-Consistent Key Type
 
-Giả sử nghiệp vụ quy định SKU cùng mã nếu chỉ khác **khoảng trắng biên**, **hoa/thường** hoặc **cách biểu diễn Unicode tương đương**. Đây là chính sách cụ thể của ví dụ, không phải quy tắc đúng cho mọi loại mã.
+Suppose business rules define SKUs as identical if they differ only in **leading/trailing whitespace**, **letter case**, or **equivalent Unicode representations**. This is a specific policy for this example, not a universal rule for all code types.
 
 ~~~python
 from dataclasses import dataclass
@@ -154,7 +154,7 @@ import unicodedata
 
 def canonical_sku(raw: str) -> str:
     if not isinstance(raw, str):
-        raise TypeError("SKU phải là chuỗi")
+        raise TypeError("SKU must be a string")
     normalized = unicodedata.normalize("NFC", raw.strip())
     return unicodedata.normalize("NFC", normalized.casefold())
 
@@ -165,7 +165,7 @@ class ProductKey:
 
     def __post_init__(self):
         if type(self.tenant_id) is not int:
-            raise TypeError("tenant_id phải là số nguyên")
+            raise TypeError("tenant_id must be an integer")
         object.__setattr__(self, "sku", canonical_sku(self.sku))
 
 a = ProductKey(7, "  ÁO-01 ")
@@ -182,38 +182,38 @@ assert stock[b] == 15
 assert len({a, b, c}) == 2
 ~~~
 
-Giải thích thiết kế:
+Design explanation:
 
-- **frozen=True** ngăn gán lại các trường khóa theo cách thông thường.
-- **order=True** tạo so sánh thứ tự theo các trường đã khai báo; **equality** và **hash** cũng xuất phát từ những trường này.
-- Vì **int** và **str** là kiểu bất biến, thành phần của ProductKey không âm thầm đổi giá trị trong thời gian được dùng làm khóa.
-- Kiểm tra **type(tenant_id) is int** tránh việc Python coi boolean True bằng số nguyên 1 trong bối cảnh định danh cần phân biệt kiểu.
-- SKU được chuẩn hóa ngay khi tạo khóa; trong ví dụ này, cả hash, equality và thứ tự đều nhìn thấy **cùng giá trị chuẩn**.
+- **frozen=True** prevents normal reassignment of key fields.
+- **order=True** generates ordering comparisons from declared fields; **equality** and **hash** likewise derive from those fields.
+- Because **int** and **str** are immutable types, components of `ProductKey` cannot silently change while used as a key.
+- Checking **type(tenant_id) is int** prevents Python from treating boolean `True` as equal to integer `1` in contexts where identity requires distinguishing types.
+- SKU is canonicalized upon key creation; in this example, hash, equality, and ordering all see **the exact same canonical value**.
 
-**Giới hạn:** Việc đóng băng lớp bên ngoài **không đủ** nếu bên trong có trường chứa đối tượng có thể sửa mà vẫn tham gia equality/hash. Ngoài ra, hash của chuỗi và các giá trị hợp thành trong Python có thể khác giữa các tiến trình do cơ chế ngẫu nhiên hóa; không dùng hash runtime như mã định danh lưu bền.
+**Limitation:** Freezing the outer class **is insufficient** if an inner field holds a mutable object participating in equality/hash. Additionally, Python hashes for strings and composite values can vary across processes due to hash randomization; never persist runtime hashes as durable identifiers.
 
-## 6. Khi khóa có thể thay đổi: lỗi về bộ nhớ và chỉ mục
+## 6. When Keys Are Mutable: Memory and Index Bugs
 
-Giả sử một đối tượng được hash theo trường **sku**. Sau khi thêm vào set với sku = A, ứng dụng sửa sku thành B. Phần tử đã được đặt theo hash cũ; tra cứu bằng hash mới có thể không tìm thấy nó.
+Suppose an object is hashed by its **sku** field. After inserting into a set with `sku = A`, the application changes `sku` to `B`. The element was placed under the old hash; looking it up with the new hash can fail to find it.
 
 ~~~text
-Trước: sku = "A"  -> hash(A) -> bucket 3
-Lưu đối tượng vào bucket 3
-Sau:   sku = "B"  -> hash(B) -> bucket 9
-Tra cứu theo B tới bucket 9, nhưng đối tượng vẫn ở bucket 3
+Before: sku = "A"  -> hash(A) -> bucket 3
+Object stored in bucket 3
+After:  sku = "B"  -> hash(B) -> bucket 9
+Lookup by B probes bucket 9, while the object sits in bucket 3
 ~~~
 
-Các số bucket chỉ minh họa tình huống hash khác nhau, không phải giá trị thật của một runtime. Dù đôi khi hai hash tình cờ vào cùng bucket, kiểu khóa có thể sửa vẫn **không bảo đảm hợp đồng**.
+Bucket numbers merely illustrate differing hashes, not actual runtime values. Even if two hashes occasionally collide into the same bucket, mutable keys **violate the contract**.
 
-Trong **cây tìm kiếm**, thay khóa một nút trực tiếp có thể làm sai quy tắc trái nhỏ hơn gốc, phải lớn hơn gốc. Trong **heap**, thay priority trực tiếp có thể vi phạm quan hệ cha–con. Vì vậy các API thường phải thực hiện **remove + insert**, **decrease/increase key** có phục hồi cấu trúc, hoặc duy trì **chỉ mục phụ** rồi sửa vị trí đúng.
+In a **search tree**, changing a node's key directly can break the rule that left is smaller than root and right is larger than root. In a **heap**, changing priority directly can violate parent–child relationships. Thus APIs typically perform **remove + insert**, **decrease/increase key** with structural restoration, or maintain **secondary indices** to relocate positions properly.
 
-Giữa định danh và giá trị dữ liệu phải có ranh giới rõ: đổi **stock** của sản phẩm không đổi **ProductKey**; đổi chính **sku** là đổi định danh và có thể tác động đến mọi quan hệ tham chiếu tới sản phẩm đó.
+Keep a clear boundary between identity and data values: changing a product's **stock** does not change **ProductKey**; changing **sku** itself changes identity and impacts every relationship referencing that product.
 
-## 7. Số thực đặc biệt: NaN, -0.0 và sai số
+## 7. Special Floating-Point Values: NaN, -0.0, and Precision Error
 
-### 7.1. NaN không có thứ tự số học thông thường
+### 7.1. NaN Lacks Ordinary Numeric Order
 
-Theo ngữ nghĩa số thực IEEE 754, **NaN (Not a Number)** không bằng chính nó trong phép so sánh số học thông thường. Kết quả so sánh nhỏ hơn/lớn hơn với NaN cũng đều sai:
+Under IEEE 754 floating-point semantics, **NaN (Not a Number)** does not equal itself in standard arithmetic comparisons. Less-than and greater-than comparisons with NaN also both evaluate to false:
 
 ~~~python
 import math
@@ -225,73 +225,73 @@ assert not (x > 10.0)
 assert math.isnan(x)
 ~~~
 
-Vì vậy, phép so sánh số thực mặc định **không tạo thứ tự toàn phần** trên tập chứa NaN. Cây tìm kiếm và heap không thể dựa vào thứ tự ấy một cách an toàn nếu đầu vào có NaN.
+Therefore, default floating-point comparison **does not form a total order** over sets containing NaN. Search trees and heaps cannot safely rely on that ordering if inputs may contain NaN.
 
-Cách xử lý:
+Remedies:
 
-1. **Từ chối NaN** khi miền nghiệp vụ chỉ chấp nhận giá trị số hợp lệ.
-2. Hoặc **định nghĩa riêng chính sách NaN**: ví dụ gom mọi NaN thành một lớp tương đương và đặt lớp ấy sau tất cả giá trị số thường; áp dụng chính sách nhất quán cho equality, hash và comparator.
+1. **Reject NaN** when the domain accepts only valid numeric values.
+2. Or **define an explicit NaN policy**: e.g., collapse all NaNs into one equivalence class placed after all ordinary numbers; apply this policy consistently across equality, hash, and comparator.
 
-Không suy từ hành vi một thư viện với NaN rằng tất cả ngôn ngữ và cấu trúc dữ liệu hoạt động giống nhau.
+Do not assume from one library's NaN behavior that every language and data structure behaves identically.
 
-### 7.2. +0.0 và -0.0
+### 7.2. +0.0 and -0.0
 
-Trong so sánh số học, **+0.0 bằng -0.0**, dù biểu diễn bit của chúng có thể khác. Nếu khóa nghiệp vụ coi chúng là cùng một số, hàm hash phải cho **cùng kết quả**. Một hàm băm tùy biến dựa trên byte thô mà không chuẩn hóa có thể vi phạm hợp đồng.
+In numeric comparison, **+0.0 equals -0.0**, even though their bit representations may differ. If business keys treat them as the same number, the hash function must produce the **same result**. A custom hash function operating on raw bytes without normalization can violate this contract.
 
-### 7.3. Không dùng so sánh gần bằng làm equality
+### 7.3. Never Use Approximate Comparison as Equality
 
-Quan hệ “sai số tuyệt đối dưới epsilon” có thể **không bắc cầu**, nên không thích hợp làm equality của hash key. Khi cần nhóm các giá trị theo độ chính xác cố định, hãy xác định **quy tắc lượng tử hóa/làm tròn** rồi dùng kết quả đã lượng tử hóa làm khóa. Phải công bố cả cách xử lý điểm biên. Với tiền tệ, thường nên dùng **số nguyên đơn vị nhỏ nhất** hoặc kiểu thập phân có quy tắc làm tròn rõ ràng.
+The relation “absolute difference under epsilon” can be **non-transitive**, making it unfit as hash-key equality. When grouping values at a fixed precision, define a **quantization/rounding rule** and use the quantized result as the key. Document boundary tie-breaking explicitly. For currency, prefer **integer minor units** or decimal types with explicit rounding rules.
 
-## 8. Unicode, chữ hoa/thường và thứ tự theo ngôn ngữ
+## 8. Unicode, Letter Case, and Locale-Sensitive Ordering
 
-### 8.1. Hiển thị giống nhau vẫn có thể khác dãy code point
+### 8.1. Visually Identical Strings Can Differ in Code Point Sequences
 
-Một chữ Unicode có dấu có thể dùng **code point dựng sẵn** hoặc **chữ cơ sở kèm dấu kết hợp**. Hai cách viết có thể hiển thị như nhau nhưng khác nhau ở cấp byte và cấp chuỗi nếu chưa chuẩn hóa:
+An accented Unicode character can use a **precomposed code point** or a **base letter with combining mark**. Both forms look identical yet differ at the byte and string level unless normalized:
 
 ~~~python
 import unicodedata
 
-composed = "\u00e9"      # é: một code point
-decomposed = "e\u0301"   # e và dấu sắc kết hợp
+composed = "\u00e9"      # é: single code point
+decomposed = "e\u0301"   # e plus combining acute accent
 
 assert composed != decomposed
 assert unicodedata.normalize("NFC", composed) == \
        unicodedata.normalize("NFC", decomposed)
 ~~~
 
-**NFC** thường dùng để chuẩn hóa những biểu diễn Unicode tương đương. **NFKC** còn gộp một số ký tự tương thích và có thể làm mất sự phân biệt mà nghiệp vụ muốn giữ. Không tự động bỏ dấu, loại khoảng trắng trong chuỗi hoặc thay mọi ký tự nhìn giống nhau nếu chưa có yêu cầu.
+**NFC** is commonly used to normalize canonically equivalent Unicode forms. **NFKC** additionally merges compatibility characters and can erase distinctions the business logic wants to preserve. Do not automatically strip accents, remove internal spaces, or replace look-alike characters unless specified.
 
-### 8.2. Quy tắc hoa/thường là quyết định nghiệp vụ
+### 8.2. Case Folding Is a Business Decision
 
-Một số SKU có thể không phân biệt **ABC** với **abc**; mật khẩu hoặc mã kỹ thuật khác lại có thể cần phân biệt. **casefold** hỗ trợ so sánh chuỗi Unicode không phân biệt hoa/thường rộng hơn phép **lowercase** đơn giản, nhưng nó có thể gộp những chuỗi nghiệp vụ cần phân biệt.
+Some SKUs are case-insensitive between **ABC** and **abc**; passwords or technical tokens may need to remain case-sensitive. **casefold** supports broader Unicode case-insensitive comparison than simple **lowercase**, though it may merge strings that a domain needs distinct.
 
-Đặc tả phải trả lời: có phân biệt hoa/thường, có bỏ khoảng trắng biên, có cho phép rỗng, có chuẩn hóa Unicode và có phân biệt theo tenant không? Nếu cần giữ cách viết người dùng nhập để hiển thị, hãy lưu **chuỗi gốc** riêng và dùng **khóa chuẩn** riêng để tra cứu.
+Specifications must answer: is comparison case-sensitive, should outer whitespace be trimmed, are empty strings permitted, is Unicode normalized, and is uniqueness scoped per tenant? If the user's original spelling must be preserved for display, store the **raw string** separately and use the **canonical key** for lookup.
 
-### 8.3. Thứ tự code point không phải thứ tự ngôn ngữ
+### 8.3. Code Point Order Is Not Linguistic Order
 
-Sắp xếp theo code point Unicode có thể khác sắp xếp tên theo tiếng Việt hoặc locale khác. Bộ quy tắc **collation** theo ngôn ngữ còn có thể xem một số chuỗi là ngang hạng dù chúng khác byte.
+Sorting by Unicode code points can differ from sorting names in Vietnamese or other locales. Linguistic **collation** rules may also rank distinct byte sequences as tied.
 
-Nên phân biệt:
+Distinguish:
 
-- **Thứ tự định danh/index:** xác định và ổn định; dùng để giữ bất biến BST hoặc chỉ mục.
-- **Thứ tự hiển thị:** dùng collation theo ngôn ngữ, có thể thêm ID làm tiêu chí cuối để kết quả ổn định.
+- **Identifier/index order:** deterministic and stable; used to uphold BST or index invariants.
+- **Display order:** uses linguistic collation, optionally adding ID as a final tie-breaker for stability.
 
-Nếu đổi comparator hoặc phiên bản collation của một cây đã chứa dữ liệu mà không xây lại, các nút có thể không còn ở vị trí hợp lệ. Vì vậy thay đổi quy tắc sắp xếp cần **migration hoặc rebuild chỉ mục**.
+Changing a comparator or collation version on a populated tree without rebuilding leaves nodes in invalid positions. Ordering rule changes therefore require **index migration or rebuilds**.
 
-## 9. Null, kiểu hỗn hợp và thứ tự đa trường
+## 9. Null, Mixed Types, and Multi-Field Ordering
 
-Một tổng thứ tự chỉ có ý nghĩa trên **miền dữ liệu được định nghĩa rõ**. Nếu một trường có thể là số, chuỗi hoặc null, quy tắc so sánh phải xử lý tất cả trường hợp được phép.
+A total order is only meaningful over a **well-defined data domain**. If a field can be a number, string, or null, comparison rules must handle every permitted case.
 
-| Trường hợp | Quyết định cần ghi trong đặc tả |
+| Case | Decision to Record in Spec |
 | --- | --- |
-| **null/None** | Từ chối hay đặt trước/sau các giá trị hợp lệ? |
-| **Số và chuỗi lẫn nhau** | Kiểm tra và từ chối kiểu sai hay chuyển về cùng kiểu chuẩn? |
-| **Chuỗi rỗng** | Là định danh hợp lệ hay lỗi dữ liệu? |
-| **Khóa nhiều trường** | Trường nào so trước, trường nào làm tie-breaker? |
-| **Khóa trùng** | Cập nhật, từ chối hay giữ nhiều bản ghi cho một khóa? |
-| **Thời gian** | Chuẩn hóa múi giờ, đơn vị và độ chính xác thế nào? |
+| **null/None** | Reject, or order before/after all valid values? |
+| **Mixed numbers and strings** | Validate and reject wrong types, or coerce to a common canonical type? |
+| **Empty string** | Valid identifier or data error? |
+| **Multi-field keys** | Which field compares first, and which acts as tie-breaker? |
+| **Duplicate keys** | Update, reject, or retain multiple records per key? |
+| **Timestamps** | How are time zones, units, and precision normalized? |
 
-Ví dụ hệ thống cần sắp đơn hàng theo **created_at_utc**, sau đó theo tenant và ID để ổn định khi nhiều đơn có cùng thời gian:
+For example, suppose a system sorts orders by **created_at_utc**, then by tenant and ID to stay deterministic when timestamps tie:
 
 ~~~python
 orders = [
@@ -307,33 +307,33 @@ by_time = sorted(
 assert [x["id"] for x in by_time] == [2, 5, 9]
 ~~~
 
-Khóa **định danh** đơn hàng có thể vẫn chỉ là **(tenant, id)**. Bộ ba có thêm thời gian là **khóa sắp xếp**, không nhất thiết là equality. Khi cần lookup theo ID và liệt kê theo thời gian, có thể dùng hash map và một chỉ mục sắp xếp riêng, nhưng phải cập nhật cả hai khi trường liên quan thay đổi.
+The order's **identifying key** can remain **(tenant, id)**. The timestamped triple is the **sort key**, not necessarily equality. When both ID lookup and chronological listing are required, maintain a hash map and a separate sorted index, updating both whenever relevant fields change.
 
-## 10. Ảnh hưởng tới từng cấu trúc dữ liệu
+## 10. Impact on Individual Data Structures
 
-| Cấu trúc | Hợp đồng phải giữ | Hậu quả nếu sai |
+| Structure | Contract to Uphold | Consequence if Broken |
 | --- | --- | --- |
-| **Mảng** | Equality đúng khi tìm/loại trùng; nếu binary search thì cùng comparator đã dùng để sort | Tìm thiếu phần tử dù dữ liệu có tồn tại |
-| **Linked list** | Equality đúng khi chọn nút cần tìm/xóa | Sửa hoặc xóa nhầm nút |
-| **Stack/queue** | LIFO/FIFO không cần tổng thứ tự; chỉ mục phụ theo ID vẫn cần equality/hash | Chỉ mục không đồng bộ với phần tử |
-| **Hash map/set** | Equality là tương đương; bằng nhau thì hash bằng nhau; key ổn định | Tra cứu sai hoặc nhân đôi khóa logic |
-| **BST/ordered map/set** | Comparator bắc cầu, nhất quán, xác định khóa ngang hạng | Tìm sai nhánh hoặc gộp nhầm khóa |
-| **Heap/priority queue** | Quy tắc ưu tiên nhất quán; heap property được phục hồi sau cập nhật | Không lấy đúng phần tử ưu tiên |
-| **Đồ thị dùng map/set làm đỉnh** | Định danh đỉnh nhất quán trong map và visited | Tách một đỉnh logic thành nhiều đỉnh |
+| **Array** | Accurate equality for search/deduplication; for binary search, same comparator used to sort | Misses elements even when present in data |
+| **Linked list** | Accurate equality when locating nodes to inspect/delete | Modifies or deletes the wrong node |
+| **Stack/queue** | LIFO/FIFO needs no total order; secondary ID indices still need equality/hash | Index drifts out of sync with elements |
+| **Hash map/set** | Equivalence equality; equal keys give equal hashes; stable keys | Failed lookups or duplicate logical keys |
+| **BST/ordered map/set** | Transitive, consistent comparator; clear handling of tied keys | Searches wrong branch or merges distinct keys |
+| **Heap/priority queue** | Consistent priority rule; heap property restored after updates | Fails to extract the highest-priority element |
+| **Graph using map/set for vertices** | Consistent vertex identity across maps and `visited` | Splits one logical vertex into multiple vertices |
 
-### 10.1. Binary search phải dùng cùng thứ tự với sort
+### 10.1. Binary Search Must Use the Same Order as Sort
 
-Nếu mảng được sắp xếp không phân biệt hoa/thường nhưng hàm binary search lại so sánh phân biệt hoa/thường, tiền điều kiện “dữ liệu được sắp theo comparator của phép tìm” không còn đúng. Thuật toán có thể loại nhầm nửa mảng chứa giá trị cần tìm. Hãy dùng cùng **key extractor/comparator** cho cả sort và search, và sắp lại dữ liệu nếu quy tắc đổi.
+If an array was sorted case-insensitively while binary search compares case-sensitively, the precondition “data is sorted under the search's comparator” no longer holds. The algorithm can discard the half containing the target. Always share the same **key extractor/comparator** between sort and search, and re-sort if rules change.
 
-### 10.2. Ordered map và hash map có thể khác nhau về khóa
+### 10.2. Ordered Maps and Hash Maps Can Disagree on Keys
 
-Nếu equality dựa trên **user_id** nhưng comparator của ordered map chỉ dựa trên **display_name**, hai người khác ID nhưng trùng tên sẽ là hai khóa trong hash map và có thể bị coi là cùng khóa trong ordered map.
+If equality uses **user_id** while an ordered map's comparator uses only **display_name**, two people with different IDs and identical names form two keys in a hash map yet may be treated as a single key in the ordered map.
 
-Muốn hai container chứa cùng tập định danh, hãy dùng chính **ID** để phân biệt khóa. Muốn sắp theo tên, tạo một chỉ mục hiển thị riêng với tie-breaker ID. Nếu nghiệp vụ muốn hợp nhất các tên trùng, phải quy định rõ cách gộp dữ liệu.
+For both containers to hold the same set of identities, include **ID** to distinguish keys. To sort by name, build a separate display index with ID as tie-breaker. If business rules want matching names merged, specify the merge policy explicitly.
 
-### 10.3. Heap có thể cho phép nhiều phần tử cùng ưu tiên
+### 10.3. Heaps Can Permit Multiple Elements with Equal Priority
 
-Heap không nhất thiết cần phân biệt **ID** để so mức ưu tiên. Nếu muốn ổn định khi ngang hạng, thêm **sequence number** vào khóa ưu tiên:
+A heap does not necessarily need **ID** distinction to compare priorities. To preserve stability on ties, append a **sequence number** to the priority key:
 
 ~~~python
 import heapq
@@ -348,50 +348,50 @@ assert heapq.heappop(pending)[2] == "task-A"
 assert heapq.heappop(pending)[2] == "task-C"
 ~~~
 
-**(priority, sequence)** là khóa thứ tự, còn **task_id** là khóa định danh. Nếu cần sửa mức ưu tiên của phần tử đang trong heap, phải sửa vị trí đúng hoặc chèn phiên bản mới và bỏ qua mục cũ để bảo toàn heap property.
+**(priority, sequence)** is the ordering key, while **task_id** is the identifying key. If an in-heap element's priority changes, relocate it properly or insert a new version and skip the stale entry to preserve the heap property.
 
-### 10.4. Đồ thị cũng phụ thuộc equality của định danh đỉnh
+### 10.4. Graphs Also Depend on Vertex Identifier Equality
 
-Đồ thị lưu danh sách kề bằng hash map và thuật toán BFS/DFS dùng **visited set**. Nếu một biến thể ID như **Node-A** và **node-a** được coi là cùng đỉnh ở lúc thêm cạnh nhưng khác đỉnh ở lúc duyệt, kết quả có thể sai dù độ phức tạp vẫn được phân tích là O(V + E). Cùng một quy tắc khóa chuẩn phải được dùng khi tạo đỉnh, thêm cạnh và tra cứu visited.
+A graph stores adjacency lists in a hash map and BFS/DFS uses a **visited set**. If variants like **Node-A** and **node-a** are treated as the same vertex when adding edges yet distinct during traversal, results break even though complexity remains O(V + E). The exact same canonical key rule must apply when creating vertices, adding edges, and checking `visited`.
 
-## 11. Bộ nhớ, biểu diễn và tính nhất quán giữa các hệ thống
+## 11. Memory, Representation, and Cross-System Consistency
 
-### 11.1. Cùng giá trị logic có thể có biểu diễn byte khác nhau
+### 11.1. The Same Logical Value Can Have Different Byte Representations
 
-Khi truyền khóa qua mạng, lưu vào cơ sở dữ liệu hay chuyển giữa ngôn ngữ lập trình, phải xác định chi tiết biểu diễn:
+When sending keys over a network, persisting to a database, or passing across programming languages, specify representation details:
 
-| Thành phần | Quy tắc cần đặc tả | Rủi ro nếu thiếu |
+| Component | Rule to Specify | Risk if Omitted |
 | --- | --- | --- |
-| Số nguyên | Độ rộng, signed/unsigned, byte order | Tràn số hoặc đổi cách hiểu giá trị |
-| Chuỗi | Encoding UTF-8 hay loại khác, Unicode normalization, chữ hoa/thường | Hai hệ thống xem hai biến thể là các khóa khác nhau |
-| Số thực | NaN, ±0.0, vô hạn, cách làm tròn | Equality, hash hoặc thứ tự không khớp |
-| Ngày giờ | Múi giờ, độ chính xác, định dạng | Hai thời điểm tương đương bị so như hai giá trị khác |
-| Khóa nhiều trường | Thứ tự trường, loại kiểu, ranh giới giữa trường | Hai bộ trường khác nhau có cùng chuỗi ghép |
-| Quy tắc chuẩn hóa | Phiên bản và cách nâng cấp | Dữ liệu cũ và dữ liệu mới bất đồng định danh |
+| Integers | Bit width, signed/unsigned, byte order | Overflow or misread values |
+| Strings | UTF-8 vs. other encoding, Unicode normalization, casing | Systems treat variants as separate keys |
+| Floats | NaN, ±0.0, infinity, rounding mode | Equality, hash, or order mismatch |
+| Datetimes | Time zone, precision, format | Equivalent instants compare as distinct |
+| Multi-field keys | Field order, types, field boundaries | Distinct field tuples produce identical concatenated bytes |
+| Normalization rules | Version and upgrade path | Old and new data disagree on identity |
 
-**Ví dụ nhập nhằng:** Ghép hai chuỗi không có độ dài hay dấu phân cách sẽ làm cặp **("ab", "c")** và **("a", "bc")** đều thành **"abc"**. Hãy dùng tuple có kiểu rõ ràng, một định dạng có trường riêng hoặc serialization đặc tả ranh giới của từng trường.
+**Ambiguity example:** Concatenating two strings without lengths or delimiters turns **("ab", "c")** and **("a", "bc")** both into **"abc"**. Use typed tuples, structured fields, or serialization formats explicitly delimiting each field.
 
-Khi phải thay quy tắc canonicalization của dữ liệu đã lưu, hệ thống cần xem xét **migration**: chuẩn hóa lại khóa, phát hiện va chạm logic mới và xây lại chỉ mục hash hoặc chỉ mục thứ tự. Không thể chỉ sửa comparator ở đầu đọc rồi giả định chỉ mục cũ vẫn hợp lệ.
+When canonicalization rules for stored data must change, plan a **migration**: re-canonicalize keys, detect newly colliding logical keys, and rebuild hash or ordered indices. You cannot merely change the reader's comparator and assume old indices remain valid.
 
-### 11.2. Hash runtime không phải ID lâu dài
+### 11.2. Runtime Hashes Are Not Persistent IDs
 
-Một số runtime ngẫu nhiên hóa seed hash hoặc thay đổi thuật toán giữa phiên bản. Vì vậy, kết quả **hash mặc định** có thể khác giữa các tiến trình dù khóa logic giống nhau.
+Some runtimes randomize hash seeds or alter algorithms across versions. Consequently, **default hash** outputs can vary across processes for identical logical keys.
 
-- Để **tra cứu nội bộ**, dùng hash do thư viện quản lý và tuân hợp đồng equality/hash.
-- Để **lưu định danh lâu dài**, dùng chính khóa chuẩn hoặc một ID nghiệp vụ bền vững.
-- Để **phân vùng ổn định giữa máy**, cần định nghĩa serialization, thuật toán hash và phiên bản riêng. Không dùng mặc định hash của object làm giao thức giữa các dịch vụ.
+- For **in-memory lookups**, use library-managed hashes and obey equality/hash contracts.
+- For **persistent identifiers**, store the canonical key itself or a durable domain ID.
+- For **deterministic cross-machine partitioning**, define explicit serialization, hash algorithms, and versioning. Never use default object hashes as a cross-service protocol.
 
-Hash dùng trong bảng băm cũng không tự là một cơ chế xác thực hay bảo vệ dữ liệu. Các yêu cầu an toàn cần cơ chế mật mã thích hợp, ngoài phạm vi phép băm cấu trúc dữ liệu của bài học.
+Hash-table hashes also do not provide authentication or data integrity protection. Security requirements demand proper cryptographic mechanisms, outside the scope of data-structure hashing in this lesson.
 
-### 11.3. Độ phức tạp còn phụ thuộc chi phí của khóa
+### 11.3. Complexity Also Depends on Key Cost
 
-Với khóa số nguyên có kích thước cố định, phép hash và so sánh thường được coi **O(1)**. Nhưng khi khóa là chuỗi dài **L**, chuẩn hóa, hash và so sánh có thể tốn **O(L)**. Vì thế, kết luận tra cứu hash map **O(1) kỳ vọng** thường ngầm giả định xử lý khóa có chi phí hằng số hoặc được tính riêng.
+With fixed-size integer keys, hashing and comparison are typically treated as **O(1)**. When keys are strings of length **L**, normalization, hashing, and comparison can cost **O(L)**. Thus, **expected O(1)** hash-map lookup implicitly assumes constant-cost key operations or accounts for `L` separately.
 
-Tương tự, trong BST cân bằng, tìm kiếm đi qua O(log n) mức; nếu mỗi lần so sánh hai chuỗi tốn tối đa O(L), tổng chi phí xấu nhất trong mô hình đơn giản là **O(L log n)**. Khi chọn cấu trúc, hãy tính cả chi phí **biểu diễn và thao tác trên khóa**, đặc biệt với khóa chuỗi lớn.
+Similarly, in a balanced BST, searches traverse O(log n) levels; if each string comparison costs up to O(L), worst-case total cost in a simple model is **O(L log n)**. When selecting structures, include **key representation and manipulation costs**, especially for large string keys.
 
-## 12. Kiểm thử thuộc tính cho equality, hash và thứ tự
+## 12. Property Testing for Equality, Hash, and Order
 
-Với lớp **ProductKey** ở mục 5, có thể dùng một bộ mẫu kiểm tra các hợp đồng. Tập kiểm thử hữu hạn chỉ chứng minh các mẫu đã chọn hoạt động đúng; chưa thay thế được lập luận tổng quát hoặc **property-based testing**.
+For the **ProductKey** class in Section 5, a sample matrix can verify contracts. Finite test suites only prove selected samples pass; they do not substitute for general proofs or **property-based testing**.
 
 ~~~python
 from itertools import product
@@ -404,91 +404,91 @@ samples = [
 ]
 
 for a, b in product(samples, repeat=2):
-    assert a == a                        # Phản xạ
-    assert (a == b) == (b == a)           # Đối xứng
+    assert a == a                        # Reflexive
+    assert (a == b) == (b == a)           # Symmetric
     if a == b:
-        assert hash(a) == hash(b)        # Hợp đồng hash
-    assert sum((a < b, a == b, a > b)) == 1  # Tam phân
+        assert hash(a) == hash(b)        # Hash contract
+    assert sum((a < b, a == b, a > b)) == 1  # Trichotomy
 
 for a, b, c in product(samples, repeat=3):
     if a == b and b == c:
-        assert a == c                    # Bắc cầu equality
+        assert a == c                    # Equality transitivity
     if a < b and b < c:
-        assert a < c                     # Bắc cầu thứ tự
+        assert a < c                     # Order transitivity
 
 assert len(set(samples)) == 3
 assert sorted(set(samples))[0] == ProductKey(1, "sp-01")
 ~~~
 
-### 12.1. Các ca biên quan trọng
+### 12.1. Important Edge Cases
 
-| Tình huống | Điều cần xác nhận |
+| Case | What to Verify |
 | --- | --- |
-| Hai object khác identity nhưng cùng ID | Cùng khóa trong map/set |
-| Hai ID khác nhau nhưng cùng tên hiển thị | Không bị gộp nếu tên không thuộc định danh |
-| Unicode dựng sẵn và dấu kết hợp | Cùng/khác đúng theo quy tắc chuẩn hóa |
-| Chữ hoa/chữ thường | Nhất quán giữa equality, hash và comparator |
-| Null, chuỗi rỗng và kiểu sai | Từ chối hoặc xử lý theo đặc tả |
-| NaN, ±0.0 và số cực lớn | Không âm thầm làm sai quan hệ thứ tự |
-| Cập nhật trường ngoài khóa | Không thay đổi kết quả tra cứu bằng key |
-| Thay đổi khóa thật sự | Có remove/insert và đồng bộ chỉ mục |
-| Serialize rồi deserialize | Dạng chuẩn và phiên bản còn đúng |
-| Sort rồi binary search | Cùng phép so sánh và tìm ra khóa đã lưu |
+| Two objects with different identities, same ID | Collapse to one key in map/set |
+| Two different IDs, same display name | Do not merge if name is outside identity |
+| Precomposed Unicode vs. combining marks | Match/differ per normalization rule |
+| Uppercase/lowercase | Consistent across equality, hash, and comparator |
+| Null, empty string, wrong type | Rejected or handled per specification |
+| NaN, ±0.0, extreme numbers | Never silently corrupt ordering |
+| Updating non-key fields | Does not alter key lookup results |
+| Actual key change | Performs remove/insert and syncs indices |
+| Serialize then deserialize | Canonical form and version preserved |
+| Sort then binary search | Shared comparator finds stored keys |
 
-Không viết kiểm thử yêu cầu **hai khóa khác nhau luôn phải có hash khác nhau**, bởi va chạm hash được phép xảy ra. Thay vào đó, kiểm rằng **khóa bằng nhau có hash bằng nhau** và các thao tác map/set hoạt động đúng ngay cả khi có va chạm.
+Do not write tests asserting **distinct keys must always have distinct hashes**, since hash collisions are valid. Instead, verify that **equal keys have equal hashes** and that map/set operations remain correct even under collisions.
 
-## 13. Mini project: chỉ mục sản phẩm có nhiều cách truy cập
+## 13. Mini Project: Multi-Access Product Index
 
-**Bối cảnh:** Ứng dụng nhiều tenant có thể tìm sản phẩm theo SKU, xem danh sách mã SKU tăng dần và thay đổi tên hoặc số lượng. Hệ thống cần giữ cách viết hiển thị gốc nhưng chống nhập trùng SKU theo quy tắc nghiệp vụ.
+**Context:** A multi-tenant application searches products by SKU, lists SKUs in ascending order, and updates names or stock counts. The system must retain original display spelling while preventing duplicate SKUs per business rules.
 
-**Giai đoạn 1 — Đặc tả định danh.** Chọn khóa **(tenant_id, sku chuẩn hóa)**, định nghĩa rõ kiểu tenant, khoảng trắng, Unicode, hoa/thường và chuỗi rỗng. Lưu **display_sku** riêng nếu cần hiển thị cách viết gốc.
+**Phase 1 — Identity Spec.** Choose key **(tenant_id, canonical sku)**; specify tenant type, whitespace, Unicode, casing, and empty-string rules. Store **display_sku** separately if preserving original spelling for display.
 
-**Giai đoạn 2 — Hash map.** Xây map từ ProductKey đến bản ghi sản phẩm. Thử thêm cùng mã ở hai tenant khác nhau; thêm hai SKU chỉ khác hoa/thường; kiểm tra quyết định từ chối/cập nhật trùng khóa. Phân tích chi phí lookup kỳ vọng O(1), lưu ý độ dài chuỗi khóa.
+**Phase 2 — Hash Map.** Build a map from `ProductKey` to product record. Test adding the same code in two tenants; adding two SKUs differing only by case; verify duplicate-key rejection/update rules. Analyze expected O(1) lookup, noting key string length.
 
-**Giai đoạn 3 — Truy vấn có thứ tự.** Tạo danh sách key được sort theo comparator trên ProductKey, hoặc duy trì BST cân bằng nếu có nhiều lần thêm/xóa và truy vấn theo khoảng. Ghi nhận chi phí xây danh sách sắp xếp O(n log n) so với chi phí cập nhật cây cân bằng O(log n) theo mô hình khóa có chi phí so sánh hằng số.
+**Phase 3 — Ordered Queries.** Maintain a sorted key list using the comparator on `ProductKey`, or a balanced BST if insertions/deletions and range queries are frequent. Note the O(n log n) cost to build a sorted list vs. O(log n) balanced-tree updates under constant-time key comparison assumptions.
 
-**Giai đoạn 4 — Cập nhật.** Đổi display_name và stock không đổi khóa. Đổi SKU phải xóa key cũ, tạo key mới và cập nhật đồng bộ map cùng chỉ mục có thứ tự. Với quy tắc mới khiến hai mã cũ được coi là một, hệ thống phải có chính sách giải quyết va chạm nghiệp vụ.
+**Phase 4 — Updates.** Changing `display_name` or `stock` leaves keys intact. Changing SKU must delete the old key, create the new key, and synchronize both map and ordered index. If new rules merge two legacy codes into one, establish a business collision-resolution policy.
 
-**Giai đoạn 5 — Kiểm chứng.** Viết ca thử cho Unicode, hai tenant, thay key, lưu/đọc lại và hai mã phân biệt bởi các trường hợp biên. Xác nhận phép so sánh ở dữ liệu lưu trữ và ở thuật toán tìm kiếm vẫn là một quy tắc.
+**Phase 5 — Verification.** Write tests for Unicode, two tenants, key changes, round-trip persistence, and edge-case distinguishing pairs. Confirm stored data and search algorithms share the exact same comparison rule.
 
-**Tiêu chí hoàn thành:** Bảo vệ được định nghĩa khóa trước các phương án khác, phân biệt đúng equality/hash/order, giữ bất biến của mỗi chỉ mục sau cập nhật và giải thích chi phí thời gian/bộ nhớ đi kèm.
+**Completion criteria:** Justify the key definition against alternatives, clearly separate equality/hash/order, preserve every index's invariants after updates, and explain accompanying time/memory costs.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-- **“Khác đối tượng thì khác khóa.”** Nhầm identity với equality theo giá trị và định danh nghiệp vụ.
-- **“Hash giống nhau nghĩa là hai khóa giống nhau.”** Bỏ qua khả năng hash collision.
-- **“Comparator trả 0 nghĩa là hai bản ghi giống toàn bộ.”** Comparator chỉ theo giá hoặc tên có thể gom nhiều ID vào một nhóm ngang hạng.
-- **“Có thể dùng epsilon để xác định hai khóa số thực bằng nhau.”** Quan hệ gần bằng có thể không bắc cầu.
-- **“Mọi float đều có thứ tự toàn phần mặc định.”** NaN khiến các phép so sánh thông thường không đáp ứng điều kiện.
-- **“Sửa trường của key trong map không sao.”** Việc sửa trường dùng để hash/order có thể làm mất khả năng tra cứu.
-- **“Các chuỗi nhìn giống nhau luôn bằng nhau.”** Unicode có nhiều cách biểu diễn; cần chính sách chuẩn hóa.
-- **“Đổi quy tắc so sánh không cần xây lại chỉ mục.”** BST hoặc mảng đã sắp theo quy tắc cũ có thể không còn đúng.
-- **“Hash của ngôn ngữ luôn giữ nguyên sau khi khởi động lại.”** Không phải hợp đồng chung của runtime.
+- **“Different objects mean different keys.”** Confuses identity with value equality and business identity.
+- **“Matching hashes mean matching keys.”** Overlooks hash collisions.
+- **“Comparator returning 0 means two records are completely identical.”** A price-only or name-only comparator groups multiple IDs into one equivalence tier.
+- **“Epsilon can define floating-point key equality.”** Approximate equality can fail transitivity.
+- **“All floats have a default total order.”** NaN breaks ordinary comparison properties.
+- **“Mutating a key field inside a map is fine.”** Mutating fields used in hash/order can break lookup reachability.
+- **“Visually identical strings are always equal.”** Unicode has multiple representations; normalization policy is needed.
+- **“Changing comparison rules needs no index rebuild.”** BSTs or arrays sorted under old rules become invalid.
+- **“Language hashes persist across restarts.”** Not a general runtime guarantee.
 
-## 15. Câu hỏi tự đánh giá
+## 15. Self-Assessment Questions
 
-1. Vì sao hai bản ghi người dùng khác identity nhưng cùng user_id vẫn có thể được coi là cùng khóa?
-2. Ba tính chất của quan hệ tương đương là gì? Phép gần bằng theo epsilon vi phạm tính chất nào?
-3. Bốn tính chất của thứ tự toàn phần là gì? Comparator chỉ theo giá có thể tạo nhóm ngang hạng như thế nào?
-4. Phát biểu đúng mối quan hệ giữa equality và hash. Tại sao chiều ngược lại không đúng?
-5. Nếu hash map và ordered map bất đồng về việc hai SKU có trùng nhau hay không, nên kiểm tra những thành phần nào?
-6. Tại sao binary search có thể thất bại trên mảng vốn đã được sắp xếp?
-7. NaN và -0.0 tạo ra những vấn đề khác nhau nào với khóa số thực?
-8. Khi nào cần tách định danh bản ghi, khóa sắp xếp và chuỗi hiển thị?
-9. Tại sao không nên dùng hash mặc định của Python làm ID lưu lâu dài?
-10. Trong một ứng dụng có cả hash map và BST, cần làm gì khi thay đổi giá trị thuộc khóa?
+1. Why can two user records with different object identities yet the same `user_id` still count as the same key?
+2. What are the three properties of an equivalence relation? Which property does epsilon proximity violate?
+3. What are the four properties of a total order? How can a price-only comparator create tied groups?
+4. State the exact relationship between equality and hash. Why does the converse not hold?
+5. If a hash map and an ordered map disagree on whether two SKUs collide, which components should be inspected?
+6. Why can binary search fail on an array that is already sorted?
+7. What distinct problems do NaN and -0.0 create for floating-point keys?
+8. When should record identifier, sort key, and display string be separated?
+9. Why should Python's default hash not be stored as a long-term ID?
+10. In an application maintaining both a hash map and a BST, what must be done when changing a key's value?
 
-## 16. Checklist thiết kế khóa nhất quán
+## 16. Key-Consistency Design Checklist
 
-1. **Định danh:** có phát biểu rõ ràng khi nào hai dữ liệu là cùng khóa?
-2. **Equality:** có phản xạ, đối xứng, bắc cầu và không phụ thuộc trạng thái có thể đổi?
-3. **Hash:** mọi khóa bằng nhau có hash bằng nhau; có hiểu va chạm hợp lệ?
-4. **Comparator:** có thứ tự bắc cầu, nhất quán, cách xử lý ngang hạng rõ ràng?
-5. **Container dùng chung:** comparator trả 0 có tương thích equality khi cần cùng tập định danh?
-6. **Bất biến:** khóa không đổi khi nằm trong hash map, BST, heap hoặc chỉ mục phụ?
-7. **Chuẩn hóa:** Unicode, chữ hoa/thường, kiểu, null, chuỗi rỗng và số đặc biệt được xử lý nhất quán?
-8. **Biểu diễn:** có đặc tả serialization, encoding, khóa đa trường và phiên bản?
-9. **Cập nhật:** thay đổi khóa có xóa/chèn lại và cập nhật mọi chỉ mục liên quan?
-10. **Kiểm thử:** có ca biên, kiểm tra tính chất và chạy trên thao tác cấu trúc thực tế?
+1. **Identity:** Is there an explicit definition of when two items share the same key?
+2. **Equality:** Is it reflexive, symmetric, transitive, and independent of mutable state?
+3. **Hash:** Do all equal keys produce equal hashes; are collisions handled validly?
+4. **Comparator:** Is ordering transitive, consistent, with clear tie handling?
+5. **Shared containers:** Does `compare == 0` align with equality when the same identity set is expected?
+6. **Invariance:** Are keys immutable while stored in hash maps, BSTs, heaps, or secondary indices?
+7. **Canonicalization:** Are Unicode, casing, types, null, empty strings, and special numbers handled consistently?
+8. **Representation:** Are serialization, encoding, multi-field boundaries, and versioning specified?
+9. **Updates:** Do key edits remove/re-insert and update all related indices?
+10. **Testing:** Are edge cases, algebraic properties, and real container operations covered?
 
-**Kết luận:** Quyết định **khi nào hai khóa bằng nhau** là một phần của đặc tả dữ liệu. Quan hệ tương đương quyết định định danh; hash phải tôn trọng quan hệ đó; comparator phải tạo thứ tự nhất quán cho cây và thuật toán sắp xếp. Khóa chuẩn hóa, bất biến và được kiểm tra đúng hợp đồng giúp giữ bất biến của các cấu trúc dữ liệu, tránh sai lệch tra cứu và làm cho phân tích chi phí có ý nghĩa.
+**Conclusion:** Deciding **when two keys are equal** is part of data specification. Equivalence relations define identity; hashing must respect that relation; comparators must provide consistent ordering for trees and sorting algorithms. Canonicalized, immutable, contract-tested keys uphold data structure invariants, prevent lookup mismatches, and keep cost analyses meaningful.

@@ -1,38 +1,38 @@
-# Tích hợp hệ thống cũ dùng ThreadLocal theo phạm vi kiểm soát
+# Integrating legacy systems using ThreadLocal within a controlled scope
 
-Nhiều thư viện Java được viết cho mô hình xử lý đồng bộ lưu thông tin theo thread bằng `ThreadLocal`. Ví dụ phổ biến là mã tenant, correlation ID, thông tin người dùng hiện tại hoặc MDC dùng để gắn dữ liệu vào log. Trong ứng dụng reactive, một pipeline có thể chuyển qua nhiều thread khi dùng scheduler hoặc khi chờ I/O. `ThreadLocal` gắn với thread hiện tại nên giá trị được thiết lập ở thread nhận request không tự động đi theo tín hiệu khi pipeline tiếp tục trên thread khác.
+Many Java libraries written for synchronous execution store per-thread information using `ThreadLocal`. Common examples include tenant IDs, correlation IDs, current user information, or MDC used to attach data to logs. In a reactive application, a pipeline can switch across multiple threads when using schedulers or waiting for I/O. `ThreadLocal` is bound to the current thread, so a value set on the request-receiving thread does not automatically follow signals when the pipeline resumes on another thread.
 
-Reactor cung cấp `Context` để mang dữ liệu theo subscription, độc lập với thread thực thi. Khi cần gọi thư viện cũ vẫn đọc `ThreadLocal`, có thể tạo một cầu nối có kiểm soát giữa Reactor Context và ThreadLocal bằng Micrometer Context Propagation. Cách tích hợp an toàn là giữ Reactor Context làm nơi truyền dữ liệu trong pipeline, chỉ khôi phục ThreadLocal tại ranh giới gọi thư viện cũ và bảo đảm giá trị trên thread được dọn sạch sau callback.
+Reactor provides `Context` to carry data per subscription, independent of the executing thread. When calling a legacy library that still reads `ThreadLocal`, a controlled bridge between Reactor Context and ThreadLocal can be built using Micrometer Context Propagation. A safe integration pattern keeps Reactor Context as the data-transport mechanism within the pipeline, restores ThreadLocal only at the boundary calling the legacy library, and guarantees the thread's value is cleaned up after the callback.
 
-## 1. Vì sao ThreadLocal không tự đi theo pipeline reactive?
+## 1. Why does ThreadLocal not automatically follow a reactive pipeline?
 
-`ThreadLocal<T>` lưu một giá trị riêng cho từng thread. Khi thread A gọi `set`, thread B không nhìn thấy giá trị đó. Trong mô hình reactive, một request có thể bắt đầu trên event-loop thread A, tiếp tục sau I/O trên thread B và chạy callback tiếp theo trên thread C. Vì vậy, không thể giả định ThreadLocal đã thiết lập ở đầu request vẫn tồn tại ở mọi toán tử.
+`ThreadLocal<T>` stores a separate value for each thread. When thread A calls `set`, thread B does not see that value. In the reactive model, a request may start on event-loop thread A, continue after I/O on thread B, and execute the next callback on thread C. Therefore, you cannot assume a ThreadLocal set at the start of a request remains present in every operator.
 
 ```java
 static final ThreadLocal<String> TENANT_ID = new ThreadLocal<>();
 
 Mono<Customer> loadCustomer(String customerId) {
     return Mono.fromCallable(() -> {
-        // Có thể chạy trên worker thread khác thread nhận request.
+        // May run on a worker thread different from the request-receiving thread.
         String tenantId = TENANT_ID.get();
         return legacyCustomerDao.find(tenantId, customerId);
     }).subscribeOn(Schedulers.boundedElastic());
 }
 ```
 
-Nếu `TENANT_ID` được thiết lập trên thread nhận request, worker thread của `boundedElastic` thường không có giá trị đó. Kết quả có thể là `null`, truy vấn sai tenant hoặc lỗi bảo mật khó phát hiện. Việc đổi `subscribeOn` hay `publishOn` không tự sao chép ThreadLocal.
+If `TENANT_ID` was set on the request-receiving thread, the `boundedElastic` worker thread usually does not have that value. The result can be `null`, querying the wrong tenant, or a subtle security bug. Switching `subscribeOn` or `publishOn` does not automatically copy ThreadLocal.
 
-Reactor Context có vòng đời khác:
+Reactor Context has a different lifecycle:
 
-- `ThreadLocal` thuộc về một thread và được đọc qua thread hiện tại.
-- `Context` thuộc về một subscription và được truyền theo chuỗi tín hiệu, dù các callback chạy trên thread nào.
-- `Context` là cấu trúc bất biến; muốn thêm hoặc thay giá trị, toán tử tạo một Context mới.
+- `ThreadLocal` belongs to a thread and is read via the current thread.
+- `Context` belongs to a subscription and propagates along the signal chain regardless of which thread executes the callbacks.
+- `Context` is an immutable structure; to add or modify a value, an operator creates a new Context.
 
-Với code reactive mới, ưu tiên đọc dữ liệu từ Reactor Context bằng `deferContextual`. ThreadLocal chỉ nên được duy trì tại biên tích hợp với thư viện chưa hỗ trợ truyền context tường minh.
+For new reactive code, prefer reading data from Reactor Context using `deferContextual`. ThreadLocal should only be maintained at the integration boundary with libraries that do not yet support explicit context passing.
 
-## 2. Đăng ký ThreadLocalAccessor
+## 2. Registering ThreadLocalAccessor
 
-Micrometer Context Propagation cần biết cách đọc, đặt và xóa từng ThreadLocal. Đăng ký một accessor cho mỗi giá trị legacy mà ứng dụng muốn truyền:
+Micrometer Context Propagation needs to know how to read, set, and remove each ThreadLocal. Register an accessor for each legacy value the application wants to propagate:
 
 ```java
 private static final ThreadLocal<String> LEGACY_TENANT = new ThreadLocal<>();
@@ -47,24 +47,24 @@ static void registerLegacyAccessors() {
 }
 ```
 
-Accessor khai báo một khóa (`legacyTenant`) để liên kết giá trị trong Reactor Context với ThreadLocal tương ứng. Các hàm getter, setter và resetter lần lượt đọc giá trị, đặt giá trị và xóa giá trị trên thread hiện tại. Dùng `remove()` làm resetter giúp thread worker không giữ lại dữ liệu của request trước sau khi callback kết thúc.
+The accessor declares a key (`legacyTenant`) to link the value in Reactor Context with the corresponding ThreadLocal. The getter, setter, and resetter functions respectively read, set, and delete the value on the current thread. Using `remove()` as the resetter ensures worker threads do not retain data from a previous request after the callback completes.
 
-Đăng ký accessor một lần trong giai đoạn khởi tạo ứng dụng, trước khi các pipeline cần nó được subscribe. Không đăng ký lại cùng accessor ở mỗi request hoặc mỗi lần gọi service. Nếu tích hợp MDC hoặc một thư viện có accessor được cung cấp sẵn, hãy dùng accessor tương ứng và tránh đăng ký hai accessor cùng quản lý một ThreadLocal.
+Register accessors once during application initialization, before pipelines requiring them are subscribed to. Do not re-register the same accessor on every request or every service call. If integrating MDC or a library that already provides an accessor, use the provided accessor and avoid registering two accessors managing the same ThreadLocal.
 
-Tên khóa phải nhất quán giữa accessor và giá trị được đặt trong Reactor Context. Không đặt nhiều dữ liệu khác nhau dưới cùng một khóa, và không dùng một ThreadLocal chung cho tenant, security principal và correlation ID vì chúng có vòng đời và chính sách bảo mật khác nhau.
+Key names must be consistent between the accessor and values placed in Reactor Context. Do not store unrelated data under the same key, and do not share one ThreadLocal for tenant, security principal, and correlation ID since they have different lifecycles and security policies.
 
-## 3. Đưa dữ liệu vào Reactor Context tại ranh giới request
+## 3. Putting data into Reactor Context at the request boundary
 
-Ở đầu pipeline, hãy đưa dữ liệu request vào Reactor Context bằng `contextWrite`:
+At the start of the pipeline, place request data into Reactor Context using `contextWrite`:
 
 ```java
 Mono<Customer> customer = customerService.load(customerId)
     .contextWrite(context -> context.put("legacyTenant", tenantId));
 ```
 
-Context được gắn với subscription và có thể được các toán tử upstream đọc thông qua `deferContextual`. Cách này không phụ thuộc vào thread nào thực thi pipeline sau đó.
+Context is attached to the subscription and can be read by upstream operators via `deferContextual`. This does not depend on which thread executes the pipeline afterward.
 
-Một service reactive mới có thể đọc trực tiếp Context mà không cần ThreadLocal:
+A new reactive service can read Context directly without ThreadLocal:
 
 ```java
 Mono<Customer> load(String customerId) {
@@ -75,35 +75,35 @@ Mono<Customer> load(String customerId) {
 }
 ```
 
-`contextWrite` tác động tới Context mà các toán tử upstream nhìn thấy. Khi đặt nó ở ranh giới request, các service được gọi phía trong pipeline có thể đọc cùng khóa. Nếu một toán tử tạo subscription độc lập bằng `subscribe()` bên trong, subscription mới không tự động thuộc cùng chuỗi Context; hãy compose publisher bằng `flatMap`, `then` hoặc toán tử phù hợp.
+`contextWrite` affects the Context seen by upstream operators. Placing it at the request boundary allows services called inside the pipeline to read the same key. If an operator creates an independent subscription via an inner `subscribe()`, the new subscription does not automatically belong to the same Context chain; compose publishers with `flatMap`, `then`, or an appropriate operator.
 
-## 4. Khôi phục ThreadLocal cho thư viện cũ
+## 4. Restoring ThreadLocal for legacy libraries
 
-Khi thư viện cũ chỉ có API như `legacyDao.findForCurrentTenant(id)` và tự đọc ThreadLocal, cần khôi phục giá trị từ Reactor Context quanh đúng callback gọi thư viện. Micrometer Context Propagation cùng Reactor hỗ trợ hai chế độ chính: chế độ mặc định và chế độ automatic.
+When a legacy library only offers an API such as `legacyDao.findForCurrentTenant(id)` and reads ThreadLocal itself, the value must be restored from Reactor Context around the exact callback invoking the library. Micrometer Context Propagation together with Reactor supports two main modes: default mode and automatic mode.
 
-### Chế độ mặc định
+### Default mode
 
-Ở chế độ mặc định, Reactor khôi phục ThreadLocal từ Context tại một số ranh giới operator được hỗ trợ, tiêu biểu là callback của `handle` và `tap`. Có thể đặt lời gọi legacy trong `handle`:
+In default mode, Reactor restores ThreadLocal from Context at certain supported operator boundaries, notably `handle` and `tap` callbacks. You can place the legacy call inside `handle`:
 
 ```java
 Mono<Customer> customer = Mono.deferContextual(context ->
     Mono.just(customerId)
         .<Customer>handle((id, sink) -> {
-            // Accessor khôi phục LEGACY_TENANT từ Context
-            // trong phạm vi callback handle.
+            // The accessor restores LEGACY_TENANT from Context
+            // within the scope of the handle callback.
             Customer value = legacyCustomerDao.findForCurrentTenant(id);
             sink.next(value);
         })
 ).contextWrite(context -> context.put("legacyTenant", tenantId));
 ```
 
-Trong ví dụ, accessor có khóa `legacyTenant` đã được đăng ký. Callback `handle` nhận ThreadLocal đã được khôi phục trong lúc thực thi, nên thư viện cũ có thể đọc tenant hiện tại. Sau callback, giá trị ThreadLocal được khôi phục về trạng thái trước đó hoặc được xóa theo accessor.
+In this example, the accessor with key `legacyTenant` is already registered. The `handle` callback receives the restored ThreadLocal during execution, so the legacy library can read the current tenant. After the callback, the ThreadLocal value is restored to its previous state or removed according to the accessor.
 
-Chế độ mặc định không có nghĩa mọi callback đều tự động thấy ThreadLocal. Nếu lời gọi legacy nằm trong `fromCallable`, `map` hoặc callback khác không thuộc ranh giới được hỗ trợ, không nên giả định ThreadLocal sẽ được khôi phục. Hãy dùng operator được hỗ trợ hoặc chuyển sang automatic mode khi cần phạm vi khôi phục rộng hơn.
+Default mode does not mean every callback automatically sees ThreadLocal. If the legacy call resides inside `fromCallable`, `map`, or another callback outside supported boundaries, do not assume ThreadLocal will be restored. Use a supported operator or switch to automatic mode when a broader restoration scope is needed.
 
-### Chế độ automatic
+### Automatic mode
 
-Nếu ứng dụng cần khôi phục ThreadLocal trên tất cả operator callback được Reactor quản lý, có thể bật automatic context propagation khi khởi động:
+If the application needs ThreadLocal restored across all Reactor-managed operator callbacks, automatic context propagation can be enabled at startup:
 
 ```java
 @PostConstruct
@@ -113,9 +113,9 @@ void configureContextPropagation() {
 }
 ```
 
-Trong chế độ này, Reactor khôi phục các ThreadLocal đã đăng ký từ Context quanh callback trên các operator, bao gồm lời gọi được chuyển sang scheduler khác. Cấu hình hook là cấu hình toàn cục của Reactor trong process; hãy bật một lần ở giai đoạn bootstrap, trước khi tạo các subscription cần áp dụng. Hook áp dụng cho các subscription được tạo sau khi bật.
+In this mode, Reactor restores registered ThreadLocals from Context around operator callbacks, including calls shifted to another scheduler. Hook configuration is global to Reactor within the process; enable it once during bootstrap before creating subscriptions to which it should apply. The hook applies to subscriptions created after enabling it.
 
-Khi dùng automatic mode, pipeline có thể bọc lời gọi blocking như sau:
+When using automatic mode, the pipeline can wrap blocking calls as follows:
 
 ```java
 Mono<Customer> customer = Mono.fromCallable(
@@ -125,13 +125,13 @@ Mono<Customer> customer = Mono.fromCallable(
     .contextWrite(context -> context.put("legacyTenant", tenantId));
 ```
 
-Khi callable chạy trên worker thread, Reactor khôi phục `LEGACY_TENANT` từ Context để thư viện cũ đọc được. Sau callback, giá trị ThreadLocal được reset để worker thread có thể phục vụ request khác an toàn.
+When the callable runs on a worker thread, Reactor restores `LEGACY_TENANT` from Context so the legacy library can read it. After the callback, the ThreadLocal value is reset so the worker thread can safely serve another request.
 
-Automatic mode tiện lợi nhưng có chi phí khôi phục ThreadLocal tại nhiều ranh giới callback hơn. Hãy bật khi ứng dụng thực sự cần tương thích rộng với thư viện legacy; nếu chỉ có một vài điểm tích hợp, chế độ mặc định hoặc một cầu nối tường minh tại đúng ranh giới có thể dễ kiểm soát hơn.
+Automatic mode is convenient but incurs the cost of restoring ThreadLocals at more callback boundaries. Enable it when the application genuinely needs broad compatibility with legacy libraries; if there are only a few integration points, default mode or an explicit bridge right at the boundary may be easier to control.
 
-## 5. contextCapture dùng khi giá trị hiện có nằm trong ThreadLocal
+## 5. contextCapture is used when existing values reside in ThreadLocal
 
-Đôi khi ứng dụng nhận request từ một framework đồng bộ đã đặt tenant hoặc correlation ID vào ThreadLocal. Nếu subscription được tạo ngay trong phạm vi mà ThreadLocal còn giá trị, `contextCapture()` có thể chụp các ThreadLocal đã đăng ký và đưa chúng vào Reactor Context:
+Sometimes an application receives requests from a synchronous framework that has already set tenant or correlation ID in ThreadLocal. If subscription happens right within the scope where ThreadLocal still holds the value, `contextCapture()` can capture registered ThreadLocals and place them into Reactor Context:
 
 ```java
 Mono<Response> response = Mono.fromCallable(
@@ -141,17 +141,17 @@ Mono<Response> response = Mono.fromCallable(
     .contextCapture();
 ```
 
-`contextCapture()` chụp trạng thái ThreadLocal tại thời điểm subscription, không phải tại thời điểm lắp ráp publisher. Do đó, nó chỉ hữu ích nếu ThreadLocal còn được thiết lập ở thread thực hiện subscribe. Nếu publisher được trả về rồi framework subscribe trên một thread khác sau khi ThreadLocal ban đầu đã bị xóa, giá trị cần thiết sẽ không được capture.
+`contextCapture()` snapshots ThreadLocal state at subscription time, not at publisher assembly time. Hence, it is only useful if ThreadLocal is still set on the thread performing the subscribe. If the publisher is returned and the framework subscribes on another thread after the original ThreadLocal has been cleared, the needed value will not be captured.
 
-Trong ứng dụng reactive end-to-end, cách rõ ràng hơn thường là đọc dữ liệu request tại ranh giới vào và đặt nó vào Context bằng `contextWrite`. Dùng `contextCapture()` như adapter cho một ranh giới đồng bộ cụ thể, không dựa vào nó để truyền trạng thái xuyên suốt một request nếu thời điểm subscribe không được kiểm soát.
+In an end-to-end reactive application, a clearer approach is usually reading request data at the ingress boundary and placing it into Context with `contextWrite`. Use `contextCapture()` as an adapter for a specific synchronous boundary rather than relying on it to propagate state across a request when subscription timing is not controlled.
 
-Khi automatic mode được bật, Reactor tự capture ThreadLocal đã đăng ký vào Context tại subscription; trong trường hợp đó không cần thêm `contextCapture()` chỉ để lặp lại cùng một bước capture. Tránh thêm nhiều cơ chế capture/restore chồng nhau nếu không có lý do rõ ràng.
+When automatic mode is enabled, Reactor automatically captures registered ThreadLocals into Context upon subscription; in that case there is no need to add `contextCapture()` just to repeat the same capture step. Avoid stacking multiple capture/restore mechanisms without a clear reason.
 
-## 6. Phạm vi ThreadLocal phải ngắn và có cleanup
+## 6. ThreadLocal scope must be short and include cleanup
 
-ThreadLocal được đặt trên worker thread có thể bị giữ lại khi thread quay về pool. Nếu không xóa hoặc khôi phục giá trị sau callback, request tiếp theo có thể đọc nhầm tenant, user hoặc correlation ID của request trước. Đây là rủi ro rò rỉ dữ liệu giữa các request, không chỉ là lỗi log.
+A ThreadLocal set on a worker thread can remain there when the thread returns to the pool. If the value is not deleted or restored after the callback, the next request may read the wrong tenant, user, or correlation ID from the previous request. This is a cross-request data leak risk, not merely a logging glitch.
 
-Một accessor phải cung cấp resetter đúng:
+An accessor must supply a proper resetter:
 
 ```java
 ContextRegistry.getInstance().registerThreadLocalAccessor(
@@ -162,7 +162,7 @@ ContextRegistry.getInstance().registerThreadLocalAccessor(
 );
 ```
 
-Context Propagation quản lý việc đặt giá trị trước callback và khôi phục trạng thái sau callback. Nếu tự đặt ThreadLocal thủ công, luôn dùng `try/finally` để khôi phục giá trị trước đó:
+Context Propagation manages setting the value before the callback and restoring state afterward. If setting ThreadLocal manually, always use `try/finally` to restore the previous value:
 
 ```java
 String previous = LEGACY_TENANT.get();
@@ -178,11 +178,11 @@ try {
 }
 ```
 
-Đoạn mã thủ công phù hợp khi một adapter đồng bộ tự kiểm soát trọn callback. Không đặt ThreadLocal ở đầu pipeline rồi hy vọng nó tồn tại qua `publishOn` hoặc `subscribeOn`. Cũng không xóa ThreadLocal của thread caller một cách tùy tiện nếu giá trị đó thuộc về framework hoặc một scope bên ngoài; hãy khôi phục đúng trạng thái trước khi trả quyền điều khiển.
+Manual code is suitable when a synchronous adapter controls the entire callback itself. Do not set ThreadLocal at the start of a pipeline expecting it to survive across `publishOn` or `subscribeOn`. Nor should you arbitrarily clear a caller thread's ThreadLocal if that value belongs to the framework or an outer scope; restore the prior state cleanly before returning control.
 
-## 7. Đặt ranh giới legacy càng hẹp càng tốt
+## 7. Keep the legacy boundary as narrow as possible
 
-Một adapter tốt cô lập API cũ trong một phương thức nhỏ, nhận dữ liệu nghiệp vụ rõ ràng và trả publisher cho caller:
+A good adapter isolates the legacy API inside a small method, takes explicit business arguments, and returns a publisher to the caller:
 
 ```java
 final class LegacyCustomerAdapter {
@@ -205,21 +205,21 @@ final class LegacyCustomerAdapter {
 }
 ```
 
-Adapter này dùng scope thủ công vì chính callback sở hữu trọn việc đặt và khôi phục ThreadLocal. Nó không yêu cầu phần còn lại của ứng dụng biết tên ThreadLocal hoặc phụ thuộc vào cách thư viện cũ lấy context. Nếu có nhiều ThreadLocal cần truyền, accessor và Context Propagation giúp tránh lặp lại logic thủ công cho từng trường.
+This adapter uses a manual scope because the callback itself owns setting and restoring the ThreadLocal completely. It does not require the rest of the application to know ThreadLocal names or depend on how the legacy library retrieves context. If many ThreadLocals must be propagated, accessors and Context Propagation help avoid repeating manual boilerplate for each field.
 
-Không để `ThreadLocal` lan ra domain model hoặc repository reactive mới. Các lớp mới nên nhận tenant ID hoặc principal qua tham số, hoặc đọc từ Reactor Context tại ranh giới phù hợp. Chỉ adapter legacy mới cần biết cách chuyển giá trị sang ThreadLocal.
+Do not let `ThreadLocal` leak into domain models or new reactive repositories. New classes should accept tenant ID or principal via parameters, or read from Reactor Context at the appropriate boundary. Only the legacy adapter needs to know how to transfer values into ThreadLocal.
 
-## 8. Trường hợp MDC và thông tin bảo mật
+## 8. The case of MDC and security information
 
-MDC của một số logging framework lưu dữ liệu theo ThreadLocal. Khi log trong callback chạy trên thread khác, MDC có thể rỗng hoặc chứa dữ liệu còn sót lại từ công việc trước. Có thể dùng accessor tương thích MDC để chuyển các key được chọn giữa Reactor Context và MDC. Chỉ đưa các trường cần thiết như trace ID hoặc request ID; tránh sao chép toàn bộ MDC nếu nó chứa dữ liệu nhạy cảm hoặc giá trị không thuộc request hiện tại.
+Some logging frameworks store MDC data via ThreadLocal. When logging in callbacks running on another thread, MDC may be empty or contain leftover data from prior work. You can use an MDC-compatible accessor to transfer selected keys between Reactor Context and MDC. Forward only required fields such as trace ID or request ID; avoid copying the entire MDC if it holds sensitive data or values unrelated to the current request.
 
-Với thông tin xác thực và principal, ưu tiên cơ chế reactive context của framework bảo mật đang dùng. Ví dụ, trong ứng dụng Spring Security reactive, dùng `ReactiveSecurityContextHolder` và các API bảo mật reactive thay vì tạo một ThreadLocal principal riêng. Cầu nối ThreadLocal chỉ nên phục vụ một thư viện cũ cụ thể không có API nhận principal tường minh.
+For authentication information and principals, prefer the reactive context mechanism of your security framework. For example, in a reactive Spring Security application, use `ReactiveSecurityContextHolder` and reactive security APIs instead of creating a custom principal ThreadLocal. A ThreadLocal bridge should only serve a specific legacy library that lacks an API accepting an explicit principal.
 
-Không xem việc khôi phục ThreadLocal là cơ chế cấp quyền. Giá trị được truyền phải được xác thực và kiểm tra quyền ở tầng bảo mật. Context propagation chỉ vận chuyển dữ liệu; nó không xác minh dữ liệu đó đúng, còn hạn hay thuộc request hiện tại.
+Do not treat ThreadLocal restoration as an authorization mechanism. Propagated values must be authenticated and authorized at the security layer. Context propagation only transports data; it does not verify that the data is valid, unexpired, or belongs to the current request.
 
-## 9. Lỗi và cancellation ở ranh giới legacy
+## 9. Errors and cancellation at the legacy boundary
 
-Khi lời gọi legacy ném exception, `Mono.fromCallable` chuyển exception thành `onError`. Context được khôi phục chỉ trong phạm vi callback; sau khi callback kết thúc, ThreadLocal được reset dù lời gọi thành công hay lỗi. Nếu cần chuyển exception thành lỗi miền nghiệp vụ, dùng `onErrorMap` ở ngoài adapter:
+When a legacy call throws an exception, `Mono.fromCallable` converts the exception into an `onError` signal. Context is restored only for the scope of the callback; after the callback finishes, ThreadLocal is reset whether the call succeeds or fails. If an exception needs to be translated into a business domain error, use `onErrorMap` outside the adapter:
 
 ```java
 Mono<Customer> customer = legacyAdapter.find(tenantId, customerId)
@@ -227,13 +227,13 @@ Mono<Customer> customer = legacyAdapter.find(tenantId, customerId)
         error -> new CustomerLookupException(customerId, error));
 ```
 
-Nếu subscriber cancel trong khi một lời gọi blocking đang chạy, cancellation không đảm bảo thư viện cũ dừng ngay. Worker thread có thể tiếp tục bị giữ cho tới khi lời gọi trả về, trừ khi API hỗ trợ interrupt hoặc timeout riêng. Hãy cấu hình timeout ở chính client/database driver và chỉ dùng bounded elastic để cô lập thời gian chờ.
+If the subscriber cancels while a blocking call is running, cancellation does not guarantee the legacy library stops immediately. The worker thread may remain occupied until the call returns, unless the API supports interrupts or dedicated timeouts. Configure timeouts on the underlying client/database driver itself and use bounded elastic solely to isolate wait time.
 
-Không gọi `subscribe()` trong adapter để tự chạy công việc. Trả `Mono` cho caller để lỗi và cancellation thuộc cùng subscription. Nếu adapter tự subscribe, caller không thể compose bước tiếp theo hoặc quản lý vòng đời công việc theo request.
+Do not call `subscribe()` inside the adapter to run work on its own. Return the `Mono` to the caller so errors and cancellation belong to the same subscription. If the adapter subscribes itself, the caller cannot compose subsequent steps or manage work lifecycles per request.
 
-## 10. Kiểm thử việc truyền và khôi phục context
+## 10. Testing context propagation and restoration
 
-Kiểm thử nên xác minh ba điều: giá trị được đưa vào Context đúng, thư viện legacy nhìn thấy giá trị đó trong callback và ThreadLocal được dọn sau callback. Với automatic mode, có thể viết test tích hợp nhỏ dùng scheduler khác thread:
+Tests should verify three things: the value is placed into Context properly, the legacy library sees that value inside the callback, and ThreadLocal is cleaned up after the callback. For automatic mode, you can write a small integration test using a cross-thread scheduler:
 
 ```java
 private static final ThreadLocal<String> TENANT = new ThreadLocal<>();
@@ -255,33 +255,33 @@ void restoresThreadLocalForLegacyCallback() {
 }
 ```
 
-Ví dụ trên minh họa việc Context được khôi phục thành ThreadLocal cho callable chạy trên bounded elastic. Trong test suite thực tế, đăng ký accessor và bật hook toàn cục một lần ở fixture phù hợp; tránh để nhiều test cạnh tranh thay đổi global hook hoặc đăng ký trùng accessor. Có thể dùng một scheduler/test fixture cô lập và dọn cấu hình sau test theo API Reactor tương ứng.
+The example above illustrates Context being restored as ThreadLocal for a callable running on bounded elastic. In a real test suite, register accessors and enable global hooks once in an appropriate fixture; avoid having multiple tests race to mutate global hooks or register duplicate accessors. You can use an isolated scheduler/test fixture and clean up configuration after tests using the corresponding Reactor APIs.
 
-Để kiểm tra cleanup, cho callback ghi lại ThreadLocal sau khi scope kết thúc hoặc thực hiện một callback kế tiếp trên cùng worker thread và xác minh nó không thấy tenant cũ. Không chỉ kiểm tra kết quả publisher; cần xác minh không rò rỉ giá trị qua lần thực thi tiếp theo.
+To verify cleanup, have a callback record ThreadLocal after the scope finishes or run a subsequent callback on the same worker thread and verify it does not see the stale tenant. Do not check only the publisher's output; verify that values do not leak across subsequent executions.
 
-Các trường hợp nên có trong test:
+Cases that should be covered in tests:
 
-1. Context chứa giá trị: legacy callback đọc đúng giá trị trên thread khác.
-2. Context không có khóa: ThreadLocal được reset, không lấy giá trị từ request trước.
-3. Callback thành công và callback ném lỗi: cả hai đều dọn ThreadLocal.
-4. Subscription bị cancel: xác minh hành vi của nguồn và giới hạn của API blocking.
-5. Hai subscription với tenant khác nhau: mỗi callback chỉ thấy tenant của subscription tương ứng.
+1. Context contains the value: the legacy callback reads the right value on another thread.
+2. Context lacks the key: ThreadLocal is reset and does not pick up a value from a previous request.
+3. Both succeeding and throwing callbacks: both clean up ThreadLocal.
+4. Cancelled subscription: verify source behavior and blocking API limitations.
+5. Two subscriptions with different tenants: each callback sees only its corresponding subscription's tenant.
 
-## 11. Những lỗi tích hợp thường gặp
+## 11. Common integration pitfalls
 
-- Đọc ThreadLocal trong callback sau `publishOn` hoặc `subscribeOn` mà không có cơ chế propagation.
-- Đặt ThreadLocal ở thread nhận request rồi giả định nó được sao chép sang worker thread.
-- Dùng `contextCapture()` nhưng subscription thực tế xảy ra sau khi ThreadLocal đã bị xóa.
-- Cho rằng chế độ mặc định khôi phục ThreadLocal trong mọi operator callback.
-- Bật automatic mode sau khi các subscription đã bắt đầu và kỳ vọng chúng tự áp dụng hook mới.
-- Đăng ký accessor nhưng dùng khóa khác với khóa trong Reactor Context.
-- Không cung cấp resetter hoặc không khôi phục giá trị trước đó, làm rò rỉ tenant/MDC giữa các tác vụ trên thread pool.
-- Dùng ThreadLocal để mang security principal trong toàn bộ ứng dụng reactive thay vì API reactive của framework.
+- Reading ThreadLocal in a callback after `publishOn` or `subscribeOn` without a propagation mechanism.
+- Setting ThreadLocal on the request-receiving thread and assuming it is copied to worker threads.
+- Using `contextCapture()` when actual subscription happens after ThreadLocal has already been cleared.
+- Assuming default mode restores ThreadLocal in every operator callback.
+- Enabling automatic mode after subscriptions have started and expecting them to retroactively apply the new hook.
+- Registering an accessor with a different key than the one used in Reactor Context.
+- Failing to provide a resetter or restore prior values, leaking tenant/MDC between tasks on a thread pool.
+- Using ThreadLocal to carry the security principal across the entire reactive application instead of the framework's reactive APIs.
 
-Khi điều tra lỗi, hãy xác định thread thực hiện callback, nơi Context được đặt, thời điểm subscription diễn ra, accessor đang dùng và chế độ propagation đã bật. Sau đó kiểm tra resetter và vòng đời của subscription. Những thông tin này thường đủ để phân biệt lỗi thiếu capture, lỗi khôi phục sai phạm vi và lỗi rò rỉ ThreadLocal.
+When troubleshooting, identify the thread executing the callback, where Context was set, when subscription occurred, which accessor is in use, and which propagation mode is enabled. Then inspect the resetter and subscription lifecycle. That information is usually enough to distinguish missing capture, mis-scoped restoration, and ThreadLocal leakage.
 
-## 12. Quy tắc thiết kế khi cần tương thích với hệ thống cũ
+## 12. Design rules when legacy compatibility is required
 
-Giữ Reactor Context làm phương tiện truyền dữ liệu trong pipeline. Đưa tenant, trace ID hoặc metadata request vào Context tại ranh giới vào bằng `contextWrite`; đăng ký accessor cho ThreadLocal mà thư viện cũ cần; chọn chế độ mặc định với các điểm `handle`/`tap` được kiểm soát hoặc automatic mode khi cần khôi phục rộng hơn. Nếu giá trị chỉ tồn tại trong ThreadLocal của một framework đồng bộ trước subscription, dùng `contextCapture()` tại ranh giới có thời điểm subscribe được bảo đảm.
+Keep Reactor Context as the pipeline's transport medium. Place tenant, trace ID, or request metadata into Context at ingress using `contextWrite`; register accessors for ThreadLocals required by legacy libraries; choose default mode with controlled `handle`/`tap` points or automatic mode when broader restoration is required. If values exist only in a synchronous framework's ThreadLocal prior to subscription, use `contextCapture()` at a boundary where subscription timing is guaranteed.
 
-Đặt lời gọi legacy trong adapter hẹp, cô lập blocking I/O bằng `fromCallable` và `boundedElastic` khi cần, bảo đảm ThreadLocal được reset sau callback và trả publisher cho caller quản lý lỗi/cancellation. Không để ThreadLocal trở thành state truyền thông chính của ứng dụng reactive. Cầu nối này là lớp tương thích có phạm vi rõ ràng để hệ thống cũ tiếp tục hoạt động trong khi phần mới sử dụng Reactor Context và các API bất đồng bộ một cách nhất quán.
+Place legacy calls in narrow adapters, isolate blocking I/O with `fromCallable` and `boundedElastic` when needed, guarantee ThreadLocal is reset after callbacks, and return publishers so callers manage errors and cancellation. Do not let ThreadLocal become the main communication state of a reactive application. This bridge is a clearly scoped compatibility layer allowing legacy systems to keep working while new components use Reactor Context and asynchronous APIs consistently.

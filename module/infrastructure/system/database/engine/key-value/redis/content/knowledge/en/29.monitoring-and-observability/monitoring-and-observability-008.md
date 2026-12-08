@@ -1,30 +1,30 @@
-# Ngưỡng cảnh báo, xu hướng tăng trưởng và ngân sách lỗi trong giám sát Redis
+# Alert Thresholds, Growth Trends, and Error Budgets in Redis Monitoring
 
-## 1. Từ biểu đồ Redis đến quyết định vận hành
+## 1. From Redis Charts to Operational Decisions
 
-Trong nền tảng học tập sử dụng Redis để cache nội dung, session, Redis Streams, bộ đếm và Sorted Set, dashboard có thể hiển thị hàng trăm chỉ số. Nhưng người trực vận hành vẫn phải trả lời ba câu hỏi:
+In an online learning platform using Redis for content caching, sessions, Redis Streams, counters, and Sorted Sets, dashboards can display hundreds of metrics. Yet on-call engineers still must answer three core questions:
 
-1. **Có cần hành động ngay không?** Ví dụ API không đọc được cache và đang timeout, Stream worker mất khả năng ACK, hay Redis primary đã chuyển vai.
-2. **Có rủi ro trong tương lai không?** Ví dụ memory tăng đều 3 GiB/tuần, AOF phình nhanh hơn khả năng cấp đĩa hoặc backlog job dài hơn theo từng ngày.
-3. **Hệ thống đang tiêu bao nhiêu mức lỗi được phép?** Một spike 30 giây có thể nằm trong ngân sách lỗi; một tình trạng lỗi nhỏ nhưng kéo dài có thể đốt hết ngân sách trong vài giờ.
+1. **Is immediate action needed?** For instance, the API cannot read cache and is timing out, Stream workers cannot `ACK`, or a Redis primary changed roles.
+2. **Is there a future capacity risk?** For example, memory grows steadily by 3 GiB/week, the AOF grows faster than disk provisioning, or job backlogs grow day by day.
+3. **How much of our allowed error allowance are we consuming?** A 30-second spike may sit comfortably within the error budget, whereas a small persistent error rate can burn through the entire budget in hours.
 
-Một ngưỡng đơn lẻ như `used_memory > 80%` không tự nói lên mức nghiêm trọng. Cache có eviction chủ động có thể bình thường ở mức sử dụng RAM cao; Redis Stream chứa nhiệm vụ không được mất có thể rủi ro ngay cả khi RAM mới đạt 60% nhưng tăng rất nhanh.
+An isolated threshold like `used_memory > 80%` says nothing on its own about urgency. A cache with active eviction can operate normally at high RAM usage, while a Redis Stream holding non-droppable tasks can be at risk at 60% RAM if growing rapidly.
 
-**Mục tiêu học tập**
+**Learning Objectives**
 
-- Xác định **SLI**, **SLO**, **SLA**, **error budget** và sự khác nhau giữa triệu chứng người dùng với tín hiệu hạ tầng.
-- Thiết kế ngưỡng cảnh báo tĩnh, động, đa điều kiện và theo **tốc độ tiêu hao ngân sách lỗi** (*burn rate*).
-- Dùng các lệnh Redis và metrics từ ứng dụng Java để giám sát latency, lỗi, bộ nhớ, eviction, replication, persistence, Stream backlog.
-- Phân tích tăng trưởng theo ngày/tuần, dự báo thời điểm chạm ngưỡng và cảnh báo còn bao nhiêu **thời gian để hành động**.
-- Hạn chế nhiễu, cardinality, thiếu dữ liệu giám sát và cảnh báo trùng lặp.
-- Viết cảnh báo có người sở hữu, runbook và điều kiện kết thúc; gắn lựa chọn ngưỡng với tác động nghiệp vụ.
-- Thiết kế bài thực hành đọc metrics, lập dashboard, cảnh báo và báo cáo error budget.
+- Define **SLI**, **SLO**, **SLA**, and **error budget**, separating user-facing symptoms from infrastructure signals.
+- Design static, dynamic, multi-condition, and **burn-rate** alert thresholds.
+- Use Redis commands and Java application metrics to monitor latency, errors, memory, evictions, replication, persistence, and Stream backlogs.
+- Analyze daily/weekly growth trends, forecast time-to-threshold, and alert with enough **lead time to act**.
+- Reduce alert noise, high cardinality, telemetry blind spots, and duplicate alerts.
+- Write alerts with clear owners, runbooks, and recovery conditions, tying thresholds to business impact.
+- Practice reading metrics, building dashboards, defining alerts, and reporting error budgets.
 
-Phạm vi: module `DATABASE_ENGINE_KEY_VALUE_REDIS`, ngôn ngữ `vi`. Tham số và tên metric của Prometheus exporter phụ thuộc exporter, Redis version, edition và cấu hình; các số minh họa **không phải ngưỡng mặc định cho mọi Redis**.
+Scope: `DATABASE_ENGINE_KEY_VALUE_REDIS` module, English translation. Prometheus exporter parameters and metric names depend on exporter, Redis version, edition, and configuration; illustrative figures **are not universal defaults for every Redis deployment**.
 
-## 2. Phân biệt giám sát hạ tầng và trải nghiệm nghiệp vụ
+## 2. Separating Infrastructure Monitoring from Business Experience
 
-Một Redis node có thể trả `PONG` trong khi API học bài bị timeout. Ngược lại, một replica lag 200 ms có thể chưa ảnh hưởng người dùng nếu API quan trọng chỉ đọc primary.
+A Redis node can reply `PONG` while lesson-reading APIs time out. Conversely, 200 ms of replica lag might not affect users if critical APIs read solely from the primary.
 
 ```text
 Redis process / infrastructure
@@ -42,41 +42,41 @@ Java Redis client
   |- retries, MOVED/ASK, circuit breaker
            |
            v
-Ứng dụng / nghiệp vụ
+Application / business layer
   |- API success / error
-  |- p95/p99 theo endpoint
-  |- tỷ lệ đọc nội dung học thành công
-  |- thời gian xử lý job và tỷ lệ job hoàn tất
+  |- p95/p99 by endpoint
+  |- lesson content read success rate
+  |- job processing time and completion rate
            |
            v
-SLI -> SLO -> error budget -> alert / quyết định
+SLI -> SLO -> error budget -> alerts / decisions
 ```
 
-**Triệu chứng trực tiếp** (*symptom*) thường là người dùng không thể học, đăng nhập hoặc nhận kết quả. **Nguyên nhân tiềm năng** (*cause*) có thể là OOM, Redis role change, network packet loss, chậm fsync hoặc Java connection pool cạn.
+**Direct symptoms** (*symptom*) mean users cannot study, log in, or get results. **Potential causes** (*cause*) include OOM, Redis role changes, network packet loss, slow fsync, or exhausted Java connection pools.
 
-Thiết kế tốt dùng **SLI hướng người dùng để kích hoạt cảnh báo quan trọng**; metrics Redis giúp định vị nguyên nhân và tạo cảnh báo sớm phù hợp. Không đặt hàng chục pager alert cho mỗi fluctuation của CPU nếu không gắn với một vấn đề cần hành động.
+Good alerting uses **user-facing SLIs to trigger urgent pages**, while Redis infrastructure metrics pinpoint root causes and provide early warnings. Never create dozens of pager alerts for every CPU fluctuation unrelated to actionable risk.
 
-### Ví dụ ba loại Redis workload
+### Examples Across Three Redis Workloads
 
-| Workload | Điều người dùng thực sự cần | Tín hiệu Redis để hỗ trợ |
+| Workload | What Users Actually Need | Supporting Redis Signals |
 | --- | --- | --- |
-| Cache danh mục khóa học | API trả kết quả đúng và nhanh | Hit ratio, GET latency, eviction, Redis errors, database fallback |
-| Session đăng nhập | Đăng nhập/duy trì phiên hợp lệ, không mất phiên bất thường | Key expiration, noeviction, memory, replication, Java errors |
-| Stream gửi thông báo học tập | Job được xử lý trong thời hạn, không mất/không làm trùng tác dụng | Stream lag, PEL, pending age, retry/DLQ, worker health |
+| Course catalog cache | Fast, accurate API responses | Hit ratio, `GET` latency, evictions, Redis errors, DB fallback |
+| Login sessions | Valid login/session continuity without unexpected logouts | Key expiration, `noeviction`, memory, replication, Java errors |
+| Learning notification Streams | Jobs processed on time without loss or duplicate side effects | Stream lag, PEL, pending age, retries/DLQ, worker health |
 
-Một SLO chung cho cả ba có thể che vấn đề quan trọng: lỗi gửi email cần đo **thời gian hoàn tất và tính đúng**, không chỉ thời gian `XADD` thành công.
+A single shared SLO across all three hides critical failures: email notifications must measure **completion time and correctness**, not merely `XADD` latency.
 
-## 3. SLI, SLO, SLA và error budget
+## 3. SLI, SLO, SLA, and Error Budgets
 
-**SLI (Service Level Indicator)** là phép đo chất lượng dịch vụ, ví dụ tỷ lệ API đáp ứng thành công hoặc tỷ lệ job hoàn thành dưới một ngưỡng thời gian.
+**SLI (Service Level Indicator)** measures service quality, such as the ratio of successful API responses or jobs completed within a deadline.
 
-**SLO (Service Level Objective)** là mức mục tiêu được đặt trên SLI trong một **cửa sổ đo** cụ thể, ví dụ ít nhất 99,9% các API đọc tài liệu hợp lệ thành công trong 30 ngày trượt.
+**SLO (Service Level Objective)** is the target set for an SLI over a defined **measurement window**, e.g., at least 99.9% of eligible lesson-reading API calls succeed over a rolling 30-day window.
 
-**SLA (Service Level Agreement)** là thỏa thuận dịch vụ, có thể kèm nghĩa vụ/hệ quả theo hợp đồng. Không dùng SLA như từ đồng nghĩa với một ngưỡng cảnh báo kỹ thuật.
+**SLA (Service Level Agreement)** is a formal service contract carrying business/legal consequences. Never use SLA as a synonym for a technical alert threshold.
 
-**Error budget** là lượng trải nghiệm không đạt SLO mà dịch vụ **được phép tiêu** trong cửa sổ đánh giá trước khi vi phạm mục tiêu.
+**Error budget** is the amount of SLO non-compliance a service is **allowed to consume** within the evaluation window before breaching its objective.
 
-Ví dụ:
+Example:
 
 ```text
 Service: learning-api
@@ -92,33 +92,33 @@ Observed bad requests = 300
 => consumed = 30%
 ```
 
-**Điều kiện bắt buộc:** phải thống nhất thế nào là request hợp lệ/eligible, thế nào là lỗi, cách xử lý retries, cancellation, client errors, vùng dịch vụ và thời điểm tính. 400 Bad Request do người dùng nhập sai thường không nên tính như lỗi vận hành API, còn timeout và HTTP 5xx do dịch vụ nên được tính theo chính sách SLI.
+**Mandatory prerequisite:** agree explicitly on what counts as an eligible request, what counts as an error, and how retries, cancellations, client errors, regions, and measurement points are handled. A `400 Bad Request` from invalid user input should generally not count as an API reliability failure, whereas timeouts and HTTP 5xx from the service should count per SLI policy.
 
-### Dữ liệu ít thì ngân sách request khác ý nghĩa thời gian
+### Low Traffic Makes Request Budgets Differ from Time Budgets
 
-Với một **time-based availability SLO** 99,9% trên 30 ngày (giả sử 30×24 giờ):
+For a **time-based availability SLO** of 99.9% over 30 days (assuming 30 × 24 hours):
 
 ```text
 Total window = 30 × 24 × 60 = 43,200 minutes
 Error budget = 0.1% × 43,200 = 43.2 minutes
 ```
 
-Đây là ngân sách thời gian **chỉ cho SLI đo theo phút**, không thể tự động đổi 1.000 bad requests thành 43,2 phút downtime. Hai mô hình có mẫu số và ý nghĩa khác nhau.
+This time budget applies **only to time-sampled SLIs** and cannot be converted arbitrarily into 1,000 bad requests. Both models have distinct denominators and meanings.
 
-| SLO 30 ngày | Tỷ lệ lỗi được phép | Ngân sách thời gian tương đương nếu đo mọi thời điểm |
+| 30-Day SLO | Allowed Error Ratio | Equivalent Time Budget (if sampled continuously) |
 | --- | ---: | ---: |
-| 99,0% | 1,0% | 7 giờ 12 phút |
-| 99,9% | 0,1% | 43 phút 12 giây |
-| 99,95% | 0,05% | 21 phút 36 giây |
-| 99,99% | 0,01% | 4 phút 19,2 giây |
+| 99.0% | 1.0% | 7 hours 12 minutes |
+| 99.9% | 0.1% | 43 minutes 12 seconds |
+| 99.95% | 0.05% | 21 minutes 36 seconds |
+| 99.99% | 0.01% | 4 minutes 19.2 seconds |
 
-Những số này chỉ minh họa công thức và **không phải SLO mặc định của Redis**.
+These figures illustrate the math and **are not Redis default SLOs**.
 
-## 4. Chọn SLI phù hợp cho Redis và ứng dụng Java
+## 4. Choosing Appropriate SLIs for Redis and Java Applications
 
-Một SLI tốt cần có **tử số, mẫu số, cửa sổ** và ý nghĩa nghiệp vụ rõ ràng.
+A solid SLI defines its **numerator, denominator, window**, and business semantics clearly.
 
-### Availability SLI theo request
+### Request-Based Availability SLI
 
 ```text
 Good requests = eligible requests completed successfully
@@ -128,11 +128,11 @@ availability SLI =
   good requests / (good requests + bad requests)
 ```
 
-Định nghĩa bad request có thể bao gồm Redis timeout làm API 5xx, không bao gồm client 4xx hợp lệ và traffic kiểm thử, tùy hợp đồng.
+Bad requests may include Redis timeouts causing API 5xx while excluding valid client 4xx and synthetic test traffic, per contract.
 
-### Latency SLI theo ngưỡng
+### Threshold-Based Latency SLI
 
-Thay vì dùng một p99 rời rạc làm numerator, có thể định nghĩa:
+Instead of using a raw windowed p99 as a numerator, define:
 
 ```text
 Good latency events =
@@ -142,11 +142,11 @@ Latency SLI =
   good latency events / eligible requests
 ```
 
-Ví dụ mục tiêu **99% các request hợp lệ hoàn tất dưới 200 ms** trong 30 ngày. Hình thức *threshold-based event SLI* này thuận tiện để đếm good/bad events và tính error budget.
+For example, targeting **99% of eligible requests finishing under 200 ms** over 30 days. This *threshold-based event SLI* cleanly counts good/bad events for error budgets.
 
-**p99 và threshold event SLI không hoàn toàn cùng cách tổng hợp:** p99 của một vài phút là quantile từ phân phối; SLO dựa trên sự kiện tốt/xấu có thể cộng số lượng theo thời gian/instance chính xác nếu có counters phù hợp.
+**p99 and threshold-event SLIs aggregate differently:** p99 over a few minutes is a distribution quantile, whereas event-based SLOs sum exact good/bad counters validly across time and instances.
 
-### Freshness/processing SLI cho Redis Streams
+### Freshness/Processing SLI for Redis Streams
 
 ```text
 Good jobs =
@@ -156,62 +156,62 @@ Stream processing SLI =
   good jobs / eligible jobs
 ```
 
-Cần quyết định cách xử lý job mới tạo chưa đủ 60 giây, duplicate, DLQ, pending recovery và source of truth. Chỉ đếm `XREADGROUP` thành công hoặc `XACK` trả 1 **không chứng minh** email đã đến người dùng.
+Define handling for newly queued jobs under 60 seconds old, duplicates, DLQs, pending recovery, and sources of truth. Successful `XREADGROUP` or `XACK` returning `1` **does not prove** an email reached the learner.
 
-### SLI có thể dựa trên synthetic probes
+### SLIs from Synthetic Probes
 
-Synthetic check có thể liên tục gọi API học bài hoặc ghi/đọc key thử nghiệm, đo thành công/latency từ các vùng mạng. Phải ghi rõ đây là **synthetic availability**, không mặc nhiên bằng tỷ lệ request thật của toàn bộ người dùng.
+Synthetic checks continuously call lesson APIs or write/read test keys across network zones, measuring availability and latency. Label these clearly as **synthetic availability**, never equating them directly with real user request ratios.
 
-## 5. Chọn ngưỡng cảnh báo theo rủi ro và khả năng hành động
+## 5. Selecting Alert Thresholds by Risk and Actionability
 
-Một cảnh báo tốt phải mô tả: **vấn đề gì, ảnh hưởng gì, mức độ nào, ai xử lý, trong bao lâu phải hành động, và cách xác minh khôi phục**.
+Every good alert communicates: **what failed, what is impacted, severity, who owns it, how fast to respond, and how to confirm recovery**.
 
-### Ba tầng ngưỡng
+### Three Threshold Tiers
 
-| Tầng | Khi nào dùng | Ví dụ |
+| Tier | When to Use | Example |
 | --- | --- | --- |
-| **Thông tin/dashboard** | Diễn biến cần theo dõi, chưa đòi hành động. | Redis used_memory tăng sau khi nạp dataset. |
-| **Warning/ticket** | Rủi ro còn thời gian xử lý theo giờ/ngày. | Dự báo dung lượng còn 7 ngày trước ngưỡng. |
-| **Critical/page** | Ảnh hưởng đang xảy ra hoặc sắp ảnh hưởng, cần phản ứng tức thì. | API SLO burn nhanh, Redis primary không ghi được, job deadline liên tục thất bại. |
+| **Informational / dashboard** | Trends to watch, no immediate action | Redis `used_memory` rises after dataset warm-up |
+| **Warning / ticket** | Risk with hours or days of lead time | Capacity forecast hits threshold in 7 days |
+| **Critical / page** | Active or imminent user impact requiring immediate response | Fast API SLO burn, primary cannot accept writes, jobs missing deadlines |
 
-Không gán `used_memory > 80%` là critical cho mọi server. Với cache `allkeys-lru`, eviction có thể là hoạt động mong muốn; với job queue `noeviction`, áp lực memory và ghi lỗi có thể là sự cố ngay lập tức.
+Never make `used_memory > 80%` critical across all servers. An `allkeys-lru` cache may run high intentionally, while a `noeviction` job queue hitting memory pressure and rejecting writes is an immediate outage.
 
-### Ngưỡng tĩnh, động và phối hợp
+### Static, Dynamic, and Composite Thresholds
 
-**Ngưỡng tĩnh:** `p99 API > 200 ms` trong ít nhất 10 phút; đơn giản nhưng có thể bỏ qua đặc điểm tải.
+**Static threshold:** `API p99 > 200 ms` for at least 10 minutes; simple yet blind to workload shifts.
 
-**Ngưỡng theo baseline:** tỷ lệ lỗi hiện tại vượt nhiều lần mức bình thường ở cùng khung giờ. Dễ hữu ích cho cảnh báo phụ, nhưng baseline của một hệ thống đang lỗi kéo dài cũng có thể bị “bình thường hóa”.
+**Baseline-relative threshold:** current error rate exceeds multiples of the normal baseline for that hour. Helpful for secondary alerts, though prolonged degradation can poison adaptive baselines.
 
-**Ngưỡng có nhiều điều kiện:** memory > 85% **và** tốc độ tăng nhanh **và** không còn headroom RSS; hoặc Stream pending age > 5 phút **và** tỷ lệ xử lý đang giảm.
+**Multi-condition threshold:** memory > 85% **and** high growth rate **and** low RSS headroom; or Stream pending age > 5 minutes **and** processing rate dropping.
 
-**Ngưỡng theo ngân sách lỗi:** Page nếu phần trăm error budget đang bị tiêu ở tốc độ khiến dịch vụ có nguy cơ vi phạm SLO trước khi kịp phục hồi.
+**Error-budget threshold:** page if error budget is burning fast enough to exhaust the SLO before engineers can intervene.
 
-Ưu tiên tổ hợp **symptom + evidence** khi quyết định gửi pager; theo dõi chỉ số nguyên nhân để root-cause và capacity planning.
+Prefer **symptom + evidence** when deciding to page; use causal infrastructure metrics for root-cause isolation and capacity planning.
 
-## 6. Ngưỡng có điều kiện và chống nhiễu
+## 6. Composite Thresholds and Noise Reduction
 
-Một cảnh báo tĩnh:
+A bare static rule:
 
 ```text
 Redis memory use > 85%
 ```
 
-sẽ liên tục bật/tắt nếu metric dao động quanh 85%. Các kỹ thuật giảm nhiễu:
+will flap continuously if usage hovers around 85%. Noise-reduction techniques:
 
-1. **For/persistence:** chỉ bắn cảnh báo nếu điều kiện kéo dài 5–10 phút theo yêu cầu.
-2. **Hysteresis:** bật cảnh báo tại 90%, chỉ đóng sau khi giảm dưới 80%, nếu hệ thống alerting có mô hình phù hợp.
-3. **Gating theo traffic:** chỉ cảnh báo p99 hoặc error ratio khi số quan sát đủ lớn.
-4. **Multi-window:** kết hợp cửa sổ dài và ngắn để phân biệt vấn đề bền vững với spike.
-5. **Grouping/dedup:** nếu cùng primary làm 30 Java instances lỗi, đừng page 30 lần với cùng incident.
-6. **Maintenance context:** ghi nhận kế hoạch failover/reshard, không tắt mọi cảnh báo SLO nếu người dùng thật đang bị ảnh hưởng.
+1. **For / sustained duration:** fire only if the condition persists for 5–10 minutes as required.
+2. **Hysteresis:** trigger at 90%, resolve only below 80%, if supported by the alerting engine.
+3. **Traffic gating:** alert on p99 or error ratios only when sample volume is sufficient.
+4. **Multi-window:** pair long and short windows to separate sustained issues from transient blips.
+5. **Grouping / deduplication:** if one primary causes 30 Java instances to fail, never send 30 separate pages for the same incident.
+6. **Maintenance context:** annotate planned failovers/reshards, yet never mute all user-facing SLO alerts if real users are broken.
 
-`for: 5m` trong Prometheus yêu cầu biểu thức tiếp tục thỏa trong thời gian đó theo evaluation cadence; nó không phải lệnh Redis và không thể được dùng như timeout cho kết nối.
+Prometheus `for: 5m` requires the expression to evaluate true continuously over that duration; it is not a Redis command or connection timeout.
 
-**Cảnh báo không báo kết thúc được là cảnh báo chưa hoàn chỉnh.** Phải có điều kiện recover và cách xác minh (ví dụ error budget burn trở lại ngưỡng, Stream age giảm, API p99 phục hồi), không chỉ một notification mở.
+**An alert without clear resolution criteria is incomplete.** Define explicit recovery checks (e.g., burn rate drops back below threshold, Stream age drops, API p99 recovers), not just an open-ended notification.
 
-## 7. Tính error budget và phần đã tiêu
+## 7. Calculating Error Budgets and Consumption
 
-Giả sử SLO request-based là 99,9% trong 30 ngày. Số request eligible là `N`, bad requests là `B`:
+Suppose a request-based 30-day SLO is 99.9%. With `N` eligible requests and `B` bad requests:
 
 ```text
 AllowedBadRatio = 1 - 0.999 = 0.001
@@ -220,7 +220,7 @@ ConsumedFraction = B / BudgetCount
 RemainingFraction = max(0, 1 - ConsumedFraction)
 ```
 
-Ví dụ:
+Example:
 
 ```text
 N = 2,000,000 eligible requests
@@ -231,19 +231,19 @@ Consumed = 1,400 / 2,000 = 70%
 Remaining = 600 requests = 30%
 ```
 
-Trong một **rolling 30-day window**, cả N và B thay đổi khi traffic mới đi vào và dữ liệu cũ rời cửa sổ. Vì vậy budget count không cố định theo tháng khi số requests thay đổi; dashboard phải tính dựa trên tập dữ liệu thực tế.
+In a **rolling 30-day window**, both `N` and `B` shift continuously as new traffic arrives and old traffic ages out. Total `BudgetCount` is not fixed monthly when volume changes; dashboards must compute it from live window data.
 
-### Trường hợp budget âm
+### Negative Remaining Budget
 
-Nếu B > BudgetCount, budget còn lại về mặt số học là số âm, nghĩa là SLO đã bị vượt quá. Dashboard có thể hiển thị **remaining = 0%** và **overspend = 20%** riêng để người dùng không nhầm “đã âm thì không cần hành động nữa”.
+If `B > BudgetCount`, arithmetic remaining budget turns negative, meaning the SLO is already breached. Dashboards can display **remaining = 0%** alongside **overspend = 20%** so teams do not mistakenly think "it's already negative, no action needed."
 
-### Một ngân sách chung hay nhiều ngân sách?
+### One Global Budget or Multiple Budgets?
 
-Một nền tảng học tập có thể có SLO khác nhau cho login, reading API, Stream job freshness và payment workflow. **Không dùng cùng một budget** để bù lỗi payment bằng thời gian cache hoạt động tốt. Mỗi SLO cần owner, eligible population, cửa sổ và chính sách vận hành riêng.
+A learning platform may enforce separate SLOs for login, reading APIs, Stream job freshness, and payments. **Never lump them into one budget** where healthy caching hides broken payments. Each SLO needs its own owner, eligible population, window, and operational policy.
 
-## 8. Burn rate: tốc độ tiêu ngân sách lỗi
+## 8. Burn Rate: How Fast the Error Budget Is Consuming
 
-Burn rate so sánh **tỷ lệ lỗi thực tế** với **tỷ lệ lỗi được phép theo SLO**:
+Burn rate compares the **observed error ratio** to the **SLO-allowed error ratio**:
 
 ```text
 BurnRate = ObservedBadEventRatio / AllowedBadEventRatio
@@ -256,64 +256,64 @@ Actual bad ratio 0.006 = 0.6% -> burn = 6×
 Actual bad ratio 0.0144 = 1.44% -> burn = 14.4×
 ```
 
-Burn rate `1×` nghĩa là tại tốc độ lỗi hiện tại, hệ thống đang tiêu ngân sách **đúng tốc độ trung bình được phép**; không có nghĩa SLO đang thất bại ngay. Burn `14.4×` cho thấy nếu kéo dài, ngân sách cạn nhanh hơn nhiều.
+A `1×` burn rate means errors are consuming the budget **at the exact steady pace that exhausts 100% by the end of the 30-day window**—not that the SLO has failed already. A `14.4×` burn exhausts budget far faster if sustained.
 
-### Ước lượng phần budget bị đốt trong một cửa sổ
+### Estimating Budget Burned in a Window
 
-Khi traffic tương đối ổn định và mẫu số là thời gian (hoặc request arrival rate gần như đều), có thể ước lượng:
+When traffic is relatively steady and time-based (or arrival rate is nearly uniform), approximate:
 
 ```text
 BudgetConsumedFraction ≈
   BurnRate × WindowDuration / SLOEvaluationDuration
 
-Ví dụ rolling 30 ngày = 720 giờ
-Burn 14.4× trong 1 giờ:
+Example rolling 30 days = 720 hours
+Burn 14.4× for 1 hour:
   14.4 × 1 / 720 = 0.02 = 2% budget
 
-Burn 6× trong 6 giờ:
+Burn 6× for 6 hours:
   6 × 6 / 720 = 0.05 = 5% budget
 ```
 
-**Cảnh báo quan trọng:** với SLO **request-based** và traffic biến thiên mạnh, công thức dựa trên thời gian chỉ là **xấp xỉ**. Cách chính xác hơn là đếm bad events và tổng eligible events trong cửa sổ liên quan, chia cho budget count thực tế. Không gắn cứng “burn 14.4× trong 1h = đúng 2% bad request budget” cho một workload có traffic mỗi giờ chênh nhau 100 lần.
+**Important caveat:** for **request-based** SLOs with spiky traffic, time-fraction approximations are **rough estimates only**. Exact accounting divides observed bad events by total budget count across the relevant window. Never assume "14.4× burn for 1h = exactly 2% bad-request budget" when hourly traffic varies 100× between day and night.
 
-## 9. Multi-window burn-rate alert: phát hiện cả lỗi nhanh và lỗi kéo dài
+## 9. Multi-Window Burn-Rate Alerts: Catching Both Fast and Slow Failures
 
-Một chiến lược thường dùng cho SLO 30 ngày là phối hợp **cửa sổ dài** và **cửa sổ ngắn**, tránh page vì một spike quá ngắn nhưng vẫn phát hiện outage thật.
+A common 30-day SLO alerting strategy pairs a **long window** with a **short window** to catch real outages without paging on brief spikes.
 
-Ví dụ mang tính thiết kế ban đầu:
+Initial design example:
 
-| Cấp cảnh báo | Burn rate | Cửa sổ dài + ngắn | Ý tưởng |
+| Alert Tier | Burn Rate | Long + Short Windows | Purpose |
 | --- | ---: | --- | --- |
-| Critical fast burn | > 14,4× | 1 giờ và 5 phút | Tìm sự cố tiêu budget rất nhanh. |
-| Critical sustained burn | > 6× | 6 giờ và 30 phút | Tìm lỗi kéo dài nhiều giờ. |
-| Warning slow burn | > 3× | 1 ngày và 2 giờ | Tạo ticket để xử lý trước khi cạn budget. |
-| Warning chronic | > 1× | 3 ngày và 6 giờ | Nhận ra lỗi nhỏ nhưng dai dẳng. |
+| Critical fast burn | > 14.4× | 1 hour and 5 minutes | Catch rapid budget-draining outages |
+| Critical sustained burn | > 6× | 6 hours and 30 minutes | Catch multi-hour degradation |
+| Warning slow burn | > 3× | 1 day and 2 hours | Open tickets before budget runs out |
+| Warning chronic | > 1× | 3 days and 6 hours | Catch small persistent errors |
 
-Các cặp trên là **ví dụ chiến lược SRE thường gặp**, cần điều chỉnh theo quy mô traffic, giờ trực, tác động nghiệp vụ, evaluation window và thời gian có thể phản ứng. Với dịch vụ volume thấp, burn-rate ratio có thể rất dao động; cần lượng mẫu tối thiểu và có thể thêm synthetic probes/longer windows.
+These pairs follow **common SRE patterns** and should be tuned to traffic scale, on-call shifts, business impact, evaluation cadence, and response times. For low-traffic services, burn ratios fluctuate widely; require minimum sample counts and add synthetic probes or longer windows.
 
-### Vì sao cần hai cửa sổ?
+### Why Two Windows?
 
-- Cửa sổ **dài** chứng minh tác động có ý nghĩa trong một khoảng đáng kể.
-- Cửa sổ **ngắn** xác nhận sự cố **vẫn đang diễn ra**, tránh page do một lỗi lớn đã kết thúc.
+- The **long window** confirms sustained impact over a meaningful period.
+- The **short window** confirms the outage **is still active**, preventing pages for an issue that already resolved.
 
-Ví dụ lỗi 100% kéo dài 10 phút rồi tự phục hồi: cửa sổ 1 giờ còn tỷ lệ lỗi cao, nhưng 5 phút mới nhất sau phục hồi có thể đã sạch; **không nên đánh thức trực ca chỉ vì cửa sổ dài vẫn xấu** nếu không còn việc cần làm.
+For example, if a 100% outage lasted 10 minutes and recovered: the 1-hour window still shows high error rates, while the latest 5-minute window is clean; **do not wake on-call just because the long window still carries history** when nothing remains broken.
 
-### Đừng chỉ dựa vào burn rate khi không có request
+### Do Not Rely Only on Burn Rate When Traffic Drops to Zero
 
-Một dịch vụ ngừng nhận traffic có thể có error ratio không xác định do denominator bằng 0, trong khi outage rất nghiêm trọng. Cần **black-box probe**, traffic drop monitor hoặc availability checks độc lập để không “biến mất khỏi dashboard” khi không có yêu cầu nào được ghi nhận.
+A service receiving zero requests produces an undefined `0/0` error ratio even during a total outage. Pair burn-rate rules with **black-box probes**, traffic-drop detectors, and independent availability checks so services cannot silently vanish from dashboards.
 
-## 10. Ví dụ Prometheus: tạo tỷ lệ lỗi và burn-rate rules
+## 10. Prometheus Examples: Error Ratios and Burn-Rate Rules
 
-Giả sử Java service xuất counter **đã chuẩn hóa và xác thực**:
+Suppose a Java service exports **standardized, verified** counters:
 
 ```text
 learning_api_requests_total{service="learning-api", outcome="success"}
 learning_api_requests_total{service="learning-api", outcome="error"}
 ```
 
-Tên metric chỉ là **đề xuất cho bài học**, không phải tên mặc định của Spring Boot, Micrometer hay Redis exporter. Ứng dụng phải định nghĩa success/error và tập eligible thống nhất; không tính các requests không eligible vào denominator.
+These metric names are **illustrative proposals**, not built-in defaults of Spring Boot, Micrometer, or Redis exporters. Applications must define success/error and eligible sets consistently, excluding ineligible traffic from denominators.
 
-Ví dụ Prometheus recording rules:
+Illustrative Prometheus recording and alerting rules:
 
 ```yaml
 groups:
@@ -342,57 +342,57 @@ groups:
           severity: critical
           service: learning-api
         annotations:
-          summary: "Learning API đang tiêu error budget quá nhanh"
-          description: "Kiểm tra API SLI và Redis/Java dependencies"
+          summary: "Learning API burning error budget too fast"
+          description: "Inspect API SLI and Redis/Java dependencies"
 ```
 
-**Phải review trước khi dùng production:**
+**Review carefully before production use:**
 
-- Ví dụ này giả định các counter success/error là **toàn bộ request eligible**; nếu exporter còn gắn `outcome="cancelled"`, hãy quyết định đúng SLI.
-- `clamp_min(..., 1e-9)` tránh phép chia cho 0 nhưng không tạo dữ liệu hợp lệ khi traffic bằng 0. Cần **gating theo tổng request**, health probes và alert missing metrics riêng.
-- Đây chỉ là **nhánh fast-burn**; triển khai đủ chiến lược còn các cặp 6h/30m, 1d/2h và rule slow-burn/ticket.
-- Khi dùng nhiều region/tenant, phải xác định SLO có cần alert theo từng vùng/tenant hay aggregate; một vùng lỗi có thể bị vùng lớn khỏe che mất.
-- Counter reset do JVM restart phải được xử lý bằng các hàm phù hợp như `rate`, không dùng hiệu trực tiếp của counter raw.
-- Cần thử rule bằng historical data, synthetic faults và kiểm tra Alertmanager routing trước khi kích hoạt paging.
+- This assumes `success` and `error` cover **all eligible requests**; if exporters also emit `outcome="cancelled"`, align with your SLI contract.
+- `clamp_min(..., 1e-9)` prevents division by zero yet creates no valid signal when traffic is zero. Add **total-request volume gating**, health probes, and separate missing-metrics alerts.
+- This shows only the **fast-burn branch**; a complete setup includes 6h/30m, 1d/2h, and slow-burn/ticket rules.
+- Across multiple regions or tenants, decide whether SLOs must alert per region/tenant or aggregated; one failing region can be masked by healthy high-volume regions.
+- Counter resets on JVM restarts must be handled via `rate()`, never raw counter subtraction.
+- Test rules against historical data, synthetic faults, and Alertmanager routing before enabling paging.
 
-### Volume gating minh họa
+### Illustrative Volume Gating
 
-Có thể thêm điều kiện lượt request trong 5 phút:
+You can add a 5-minute request-volume guard:
 
 ```promql
 sum(increase(learning_api_requests_total{service="learning-api"}[5m])) > 100
 ```
 
-**100** là số ví dụ tùy mức traffic. `increase` có thể nội suy theo khoảng scrape, nên không coi nó là một truy vấn chính xác tuyệt đối số sự kiện nguyên. Tránh đặt gate khiến một vùng ít người dùng có outage toàn phần bị bỏ qua; dùng black-box checks và chính sách cho low-traffic services.
+`100` is an example based on traffic scale. Because `increase` extrapolates across scrape boundaries, it is not an exact integer event count. Ensure gating does not hide total outages in low-volume regions; back those up with black-box probes and low-traffic policies.
 
-## 11. Ngưỡng cho Redis: symptom, saturation và nguyên nhân
+## 11. Redis Thresholds: Symptoms, Saturation, and Causes
 
-Redis có nhiều metrics quan trọng, nhưng ngưỡng cần xuất phát từ hành vi nghiệp vụ và capacity test.
+Redis exposes many key metrics, yet thresholds must derive from business behavior and capacity tests.
 
-| Vùng giám sát | Tín hiệu | Ngưỡng/điều kiện khởi đầu để thử |
+| Monitoring Area | Signals | Starting Threshold / Condition Ideas |
 | --- | --- | --- |
-| Khả dụng | Redis exporter/probe không kết nối được | Page nếu API SLI cũng lỗi hoặc node primary critical; monitor mất dữ liệu telemetry riêng. |
-| Client latency | Redis command RTT p95/p99 ở Java | So với baseline/SLO của operation, gate bằng sample count. |
-| Memory | used_memory/maxmemory và RSS/cgroup memory | Warning tại headroom giảm; critical khi có OOM/noeviction hoặc nguy cơ gần hạn. |
-| Eviction | Rate của evicted keys | Chấp nhận được cho cache; nghiêm trọng cho state không được mất. |
-| Expiration | expired keys, TTL pattern | Không tự là lỗi; cảnh báo nếu expiration bất thường gây mất phiên. |
-| CPU | CPU main thread/host, command rate | Kết hợp p99, queueing và expected load. |
-| Connections | connected clients, blocked clients, rejected connections | Cảnh báo cùng timeout/pool exhaustion. |
-| Replication | replica link/lag, failover state | Tùy RPO/RTO và khả năng promote; quan trọng cho queue/state. |
-| AOF/RDB | bgsave/rewrite errors, fsync delays | Alert dữ liệu có yêu cầu durability; review disk và backup. |
-| Streams | pending/oldest pending/consumer lag | Theo deadline processing và tỷ lệ hoàn tất job. |
-| Cluster | slot coverage, FAIL/PFAIL, MOVED/ASK | Phân biệt resharding có kế hoạch và mất khả dụng. |
+| Availability | Exporter/probe cannot connect | Page if API SLI also degrades or primary is critical; monitor telemetry loss separately |
+| Client latency | Java-side Redis command RTT p95/p99 | Compare against operation baseline/SLO, gated by sample count |
+| Memory | `used_memory`/`maxmemory` and RSS/cgroup | Warn as headroom shrinks; critical on OOM/`noeviction` or near hard limit |
+| Eviction | Rate of evicted keys | Acceptable for caches; severe for non-droppable state |
+| Expiration | Expired keys, TTL patterns | Not an error alone; alert if abnormal expirations drop sessions |
+| CPU | Main-thread/host CPU, command rate | Correlate with p99, queuing, and expected load |
+| Connections | Connected, blocked, rejected connections | Alert alongside timeouts and pool exhaustion |
+| Replication | Replica link/lag, failover state | Tune to RPO/RTO and promotability; vital for queues/state |
+| AOF/RDB | `bgsave`/rewrite errors, fsync delays | Alert on durable datasets; inspect disks and backups |
+| Streams | Pending count, oldest pending age, consumer lag | Align with processing deadlines and job completion rate |
+| Cluster | Slot coverage, `FAIL`/`PFAIL`, `MOVED`/`ASK` | Separate planned resharding from lost availability |
 
-Một cảnh báo Redis hạ tầng không nên được dùng để **thay thế** SLI end-to-end. Nếu Java pool chờ connection 500 ms, p99 API tăng mà Redis command runtime vẫn nhỏ, tập trung điều tra client/pool chứ không tự tăng Redis CPU.
+Infrastructure alerts on Redis must never **replace** end-to-end SLIs. If Java waits 500 ms for a pool connection, API p99 jumps while Redis command runtime stays tiny—fix client pooling rather than scaling Redis CPU.
 
-## 12. Ngưỡng bộ nhớ: dùng headroom thật, không chỉ phần trăm maxmemory
+## 12. Memory Thresholds: Use Real Headroom, Not Just % of maxmemory
 
-Redis có `used_memory`, `used_memory_rss`, `used_memory_peak`, `maxmemory` và `mem_not_counted_for_evict`. Khi lập cảnh báo phải phân biệt:
+Redis tracks `used_memory`, `used_memory_rss`, `used_memory_peak`, `maxmemory`, and `mem_not_counted_for_evict`. Alerting must distinguish:
 
-- **maxmemory**: giới hạn eviction theo semantics Redis, không phải trần RSS/cgroup tuyệt đối.
-- **used_memory**: allocation Redis hạch toán, có một số buffers không được tính vào ngưỡng eviction.
-- **RSS/cgroup**: RAM thực tế resident và hạn container có thể chịu allocator fragmentation/COW.
-- **headroom**: phần trống còn đủ cho spikes, AOF rewrite, replication resync, RDB fork và Java/network load.
+- **maxmemory**: Redis's logical eviction cap, not a hard ceiling on RSS/cgroup memory.
+- **used_memory**: Redis allocator accounting, excluding certain non-evictable buffers.
+- **RSS/cgroup**: actual resident RAM and container limit subject to fragmentation and CoW.
+- **headroom**: spare memory required for traffic spikes, AOF rewrites, replication resyncs, RDB forks, and Java/network load.
 
 ```redis
 INFO memory
@@ -402,31 +402,31 @@ CONFIG GET maxmemory
 CONFIG GET maxmemory-policy
 ```
 
-### Hai ngưỡng khác nhau cho hai workload
+### Two Distinct Thresholds for Two Workloads
 
-**Cache có `allkeys-lru`:** used_memory có thể gần maxmemory trong trạng thái ổn định; một mức eviction thấp cùng cache hit ratio tốt vẫn có thể chấp nhận. Cảnh báo quan trọng hơn khi hit rate giảm, database fallback quá tải hoặc API p99 xấu.
+**Cache with `allkeys-lru`:** `used_memory` may hover near `maxmemory` in steady state; moderate eviction with healthy hit ratio is fine. Focus alerts on falling hit rate, overloaded DB fallback, or degraded API p99.
 
-**Stream job queue với `noeviction`:** khi memory tiến sát maxmemory, write mới có thể lỗi OOM. Page sớm khi growth rate + time to limit nhỏ hơn thời gian đội vận hành có thể tăng capacity; ưu tiên SLI xử lý job và số write rejected.
+**Stream job queue with `noeviction`:** approaching `maxmemory` causes OOM rejections on writes. Page early when growth rate + time-to-limit drops below engineering lead time to expand capacity; prioritize job-processing SLIs and rejected writes.
 
-### Khi maxmemory bằng 0
+### When maxmemory Equals 0
 
-Trên một số cấu hình Redis, `maxmemory=0` nghĩa là **không đặt giới hạn maxmemory theo Redis** (có khác biệt ở các bản/kiến trúc cũ). Khi đó **không chia used_memory/maxmemory**; phải theo dõi RSS và memory limit của OS/container.
+In some Redis configurations, `maxmemory=0` means **no Redis-enforced memory cap** (behavior varies on older builds/platforms). Never divide `used_memory / maxmemory` then; monitor RSS against OS/container limits instead.
 
-### Tỷ lệ không là toàn bộ câu chuyện
+### Percentages Alone Do Not Tell the Whole Story
 
 ```text
 Node A: used_memory/maxmemory = 92%
-        tăng 0.1%/tuần, cache hit tốt, eviction theo policy
+        growing 0.1%/week, good cache hits, normal policy eviction
 
 Node B: used_memory/maxmemory = 65%
-        tăng 5%/giờ, AOF rewrite sắp chạy, noeviction
+        growing 5%/hour, AOF rewrite pending, noeviction
 
-Node B có thể cần hành động sớm hơn A.
+Node B may require urgent action sooner than Node A.
 ```
 
-## 13. Ngưỡng connection, output buffer và blocked clients
+## 13. Connection, Output Buffer, and Blocked Client Thresholds
 
-Redis cần quản lý số client, query buffers, output buffers và connections phục vụ Pub/Sub/replica. Các lệnh đọc hữu ích:
+Redis manages client counts, query buffers, output buffers, and Pub/Sub or replica sockets. Useful read commands:
 
 ```redis
 INFO clients
@@ -436,23 +436,23 @@ CONFIG GET maxclients
 CONFIG GET client-output-buffer-limit
 ```
 
-**Tín hiệu warning/critical cần xét:**
+**Warning/critical signals to watch:**
 
-| Metric/triệu chứng | Ý nghĩa | Hành động |
+| Metric / Symptom | Meaning | Action |
 | --- | --- | --- |
-| connected_clients tăng nhanh | Connection leak hoặc traffic tăng | So sánh app instances, pool config, reconnects. |
-| rejected_connections tăng | Redis từ chối kết nối do giới hạn/tài nguyên | Kiểm tra maxclients, file descriptors, API errors. |
-| blocked_clients cao | Nhiều lệnh blocking như XREADGROUP/BLPOP hoặc chờ khác | Phân biệt blocking **dự kiến** với thiếu capacity. |
-| client output buffer tăng | Client/replica/PubSub consumer đọc quá chậm | Giảm payload, backpressure, xử lý slow consumer. |
-| Java pool wait tăng | Pool không đủ/chia sẻ sai hoặc traffic spike | Đo contention, không chỉ tăng maxclients. |
+| `connected_clients` rising fast | Connection leak or traffic surge | Compare app instances, pool configs, reconnects |
+| `rejected_connections` rising | Redis rejecting connections at limits | Check `maxclients`, file descriptors, API errors |
+| High `blocked_clients` | Blocking calls like `XREADGROUP`/`BLPOP` or waits | Separate **expected** blocking from capacity starvation |
+| Client output buffers growing | Slow client, replica, or Pub/Sub consumer | Shrink payloads, add backpressure, fix slow consumer |
+| Java pool wait rising | Undersized/shared pool or traffic burst | Measure contention before touching `maxclients` |
 
-**Không alert chỉ vì `blocked_clients > 0`** nếu hệ thống có 100 worker đang sử dụng `XREADGROUP BLOCK` như thiết kế. Alert khi tỷ lệ vượt baseline bất thường, job latency tăng hoặc throughput xử lý giảm.
+**Never alert solely on `blocked_clients > 0`** when 100 workers run `XREADGROUP BLOCK` by design. Alert when counts exceed normal worker baselines, job latency rises, or throughput falls.
 
-Pub/Sub subscriber quá chậm có thể bị Redis ngắt do output-buffer limits, sau đó **mất thông báo khi offline**; nếu delivery bắt buộc cần dùng Stream/queue với cơ chế recovery thay vì chỉ tăng buffer vô hạn.
+Slow Pub/Sub subscribers can be disconnected by `client-output-buffer-limit` and **miss messages while offline**; when guaranteed delivery is required, use Streams with recovery rather than raising buffer limits indefinitely.
 
-## 14. Replication, failover và durability: cảnh báo theo RPO/RTO
+## 14. Replication, Failover, and Durability: Alerting by RPO/RTO
 
-Replication ở Redis thường bất đồng bộ. Replica lag có thể làm tăng nguy cơ mất write đã ACK nếu primary lỗi. Nhưng metric lag một mình không cho biết số write mất chắc chắn; cần đối soát RPO trong diễn tập.
+Redis replication is asynchronous by default. Replica lag raises the risk of losing ACKed writes if the primary dies. Yet lag metrics alone cannot specify exact write loss; validate RPO through drills.
 
 ```redis
 INFO replication
@@ -460,36 +460,36 @@ INFO persistence
 INFO server
 ```
 
-**Nên theo dõi:**
+**Monitor:**
 
-- Replica link up/down, offset/lag và số replica khỏe/đủ điều kiện promote.
-- Primary role thay đổi, Sentinel/Cluster failover events.
-- `rdb_last_bgsave_status`, lỗi snapshot và thời gian snapshot gần nhất.
-- AOF enabled, rewrite status, fsync pending/delayed, disk saturation.
-- Backup age, backup checksum/restore drill và offsite copy status.
-- API reconnect/timeout, observed business RTO và dữ liệu write đã ACK còn hay mất.
+- Replica link up/down, offsets/lag, and count of healthy promotable replicas.
+- Primary role flips and Sentinel/Cluster failover events.
+- `rdb_last_bgsave_status`, snapshot errors, and last successful snapshot time.
+- `aof_enabled`, rewrite status, pending/delayed fsyncs, and disk saturation.
+- Backup age, checksum/restore drill status, and offsite copies.
+- API reconnects/timeouts, observed business RTO, and reconciliation of ACKed writes.
 
-### Những cảnh báo đáng phân cấp
+### Tiering Replication and Durability Alerts
 
-**Page ngay:** API không thể ghi vào Redis state quan trọng; Redis Cluster thiếu slot và phục vụ lỗi; failover thất bại khiến ứng dụng vi phạm SLO.
+**Page immediately:** API cannot write critical state to Redis; Redis Cluster lacks slots and returns errors; failover fails and breaches API SLO.
 
-**Warning/ticket:** replica lag tăng liên tục hoặc backup age vượt chính sách nhưng API đang khỏe; có đủ thời gian xử lý theo RPO/DR plan.
+**Warning/ticket:** replica lag climbs steadily or backup age exceeds policy while APIs remain healthy, leaving time to respond within RPO/DR plans.
 
-**Không page chỉ vì một sự kiện RDB save bắt đầu:** đó có thể là hoạt động bình thường. Page nếu thất bại kéo dài, ảnh hưởng SLO, hay mất khả năng bảo vệ dữ liệu theo RPO cam kết.
+**Do not page just because an RDB save started:** that is normal background work. Page on sustained failures, SLO impact, or RPO exposure.
 
-### Redis Sentinel và Cluster không giống nhau
+### Redis Sentinel vs. Cluster
 
-- Sentinel theo dõi nhóm primary–replica và bầu primary mới qua quorum/majority.
-- Redis Cluster chia keyspace theo hash slots và tự có failover/membership.
-- Cảnh báo Cluster cần xét `cluster_state`, `cluster_slots_fail/pfail`; Sentinel cần kiểm `SENTINEL CKQUORUM` và tình trạng replica.
-- **Không dùng một metric Sentinel cho Cluster không chạy Sentinel**, hoặc coi một Sentinel healthy là bằng chứng API đang phục vụ tốt.
+- Sentinel monitors primary–replica groups and elects a new primary via quorum/majority.
+- Redis Cluster shards keys by hash slots and runs built-in failover/membership.
+- Cluster alerts evaluate `cluster_state` and `cluster_slots_fail`/`pfail`; Sentinel alerts inspect `SENTINEL CKQUORUM` and replica health.
+- **Never apply Sentinel metrics to a Cluster without Sentinel**, nor treat a healthy Sentinel as proof the API is serving traffic.
 
-## 15. Stream backlog, consumer group và thời gian chờ xử lý
+## 15. Stream Backlog, Consumer Groups, and Processing Lag
 
-Redis Streams có hai nhóm số liệu cần phân biệt:
+Redis Streams have two distinct metrics to separate:
 
-1. **Entry còn lưu:** `XLEN` hoặc metadata Stream cho biết có bao nhiêu entry trong key.
-2. **Entry đang chờ hoàn tất của consumer group:** `XPENDING` và `XINFO GROUPS/CONSUMERS` cung cấp thông tin delivery/pending/consumer.
+1. **Stored entries:** `XLEN` or Stream metadata reports total entries retained in the key.
+2. **Entries awaiting consumer-group completion:** `XPENDING` and `XINFO GROUPS`/`CONSUMERS` track delivery, pending counts, and consumers.
 
 ```redis
 XLEN lab:monitor:jobs
@@ -499,52 +499,52 @@ XINFO CONSUMERS lab:monitor:jobs group:worker
 XPENDING lab:monitor:jobs group:worker
 ```
 
-**Các lệnh cần key/group thực sự tồn tại.** Ví dụ trên minh họa namespace lab; không chạy `XINFO CONSUMERS` hoặc `XPENDING` với group không có.
+**Commands require existing keys/groups.** These examples illustrate a lab namespace; do not run `XINFO CONSUMERS` or `XPENDING` on nonexistent groups.
 
-### Vì sao XLEN không bằng backlog chưa xử lý?
+### Why XLEN Does Not Equal Unprocessed Backlog
 
-`XLEN` là **số entry còn trong Stream**. Một entry đã được `XACK` vẫn có thể nằm trong Stream tới khi trim/delete, nên `XLEN=1.000.000` không có nghĩa group còn 1 triệu job chưa xử lý. Ngược lại, một entry có thể bị trim nhưng group vẫn có thông tin pending ID tùy phiên bản/chính sách xóa, khiến việc phục hồi payload trở nên khó khăn.
+`XLEN` counts **total entries still in the Stream**. Entries already `XACK`ed stay in the Stream until trimmed or deleted, so `XLEN=1,000,000` does not mean 1 million jobs await processing. Conversely, entries trimmed away may still leave pending IDs in consumer groups depending on version/trim policy, complicating payload recovery.
 
-### Cảnh báo phù hợp với job queue
+### Useful Alerts for Job Queues
 
-- **Oldest unprocessed job age** vượt thời hạn nghiệp vụ (ví dụ email cần xử lý trong 2 phút).
-- **Pending idle time** tăng quá ngưỡng recovery khi một consumer biến mất.
-- **Retry rate**, số job vào DLQ, failure của handler và tỷ lệ job hoàn tất.
-- **Consumer lag/growth** so với arrival rate, có xét Redis version và cách XINFO tính lag.
-- **Retention horizon** còn đủ cho consumer chậm nhất; không trim bừa để dashboard đẹp.
+- **Oldest unprocessed job age** exceeds business deadlines (e.g., emails must go out within 2 minutes).
+- **Pending idle time** exceeds recovery threshold after a consumer crash.
+- **Retry rate**, DLQ volume, handler failures, and job completion ratio.
+- **Consumer lag/growth** relative to arrival rate, accounting for Redis version and `XINFO` lag semantics.
+- **Retention horizon** remains longer than the slowest consumer lag—never trim blindly just to tidy charts.
 
-Nếu process xử lý chậm nhưng còn khỏe, chỉ tăng worker có thể làm nghẽn database hoặc email provider. Cần đo throughput bên ngoài Redis và giới hạn concurrency, retry/backoff, idempotency.
+If workers are slow downstream, adding more workers can overwhelm the database or email provider. Measure external downstream capacity and enforce concurrency limits, retries/backoff, and idempotency.
 
-## 16. Xu hướng tăng trưởng: đừng chỉ xem giá trị hiện tại
+## 16. Growth Trends: Don't Look Only at Current Values
 
-Một Redis instance có thể hôm nay chạy tốt nhưng sẽ chạm giới hạn trong 10 ngày. Việc giám sát chỉ giá trị hiện tại như `used_memory = 70%` thường không cho biết **thời gian còn lại để hành động**.
+A Redis instance running fine today may hit limits in 10 days. Looking only at instantaneous gauges like `used_memory = 70%` fails to show **how much time remains to act**.
 
-Những tín hiệu nên lập chuỗi thời gian:
+Signals to track as time series:
 
-| Tài nguyên/trạng thái | Chỉ số hiện tại | Xu hướng cần biết |
+| Resource / State | Current Metric | Trend Needed |
 | --- | --- | --- |
-| RAM | used_memory, RSS, maxmemory | Tăng bytes/ngày, đỉnh theo giờ, thay đổi sau deploy |
-| Keyspace | số key, key sizes, TTL distribution | Tăng số key/ngày, hot key, tenant phát triển |
-| AOF/RDB | file size, fsync delays, backup age | Tăng dung lượng disk/tuần, thời gian restore |
-| Streams | XLEN, pending, oldest job age | Arrival rate trừ processing rate, retention horizon |
-| Clients | connected_clients, output-buffer memory | Số kết nối theo instances/tenants và peak concurrency |
-| Replication | lag/offset, reconnects, full resync | Tăng network load, giảm khả năng failover |
-| Redis Cluster | memory/CPU theo primary, slot distribution | Hot shard hoặc một vùng tăng nhanh hơn |
-| Java | pool wait, p95/p99, retry/error | Latency tăng theo traffic và saturation |
+| RAM | `used_memory`, RSS, `maxmemory` | Bytes/day growth, hourly peaks, post-deploy jumps |
+| Keyspace | Key count, key sizes, TTL distribution | New keys/day, hot keys, tenant growth |
+| AOF/RDB | File sizes, fsync delays, backup age | Disk growth/week, restore duration |
+| Streams | `XLEN`, pending, oldest job age | Arrival rate minus completion rate, retention horizon |
+| Clients | `connected_clients`, output-buffer memory | Connections per instance/tenant and peak concurrency |
+| Replication | Lag/offsets, reconnects, full resyncs | Network load growth, shrinking failover margin |
+| Redis Cluster | Per-primary memory/CPU, slot distribution | Hot shards or fast-growing segments |
+| Java | Pool wait, p95/p99, retries/errors | Latency scaling under traffic and saturation |
 
-### Phân biệt growth với seasonality
+### Distinguishing Growth from Seasonality
 
-Một hệ thống học tập có thể có traffic gấp 5 lần trong giờ học buổi tối và gần như rảnh vào ban đêm. Nếu chỉ lấy hai điểm 9:00 và 21:00, sẽ nhầm **dao động theo mùa/giờ** với **xu hướng tăng dài hạn**.
+An e-learning platform may see 5× higher traffic during evening study hours than overnight. Comparing just 09:00 and 21:00 mistakes **diurnal seasonality** for **long-term growth**.
 
-Cách tiếp cận:
+Approach:
 
-1. Đo trên ít nhất một số chu kỳ có ý nghĩa (ngày/tuần), phù hợp lịch workload.
-2. So sánh cùng khung giờ, hoặc so weekly percentile/rolling medians.
-3. Gắn mốc deploy, backfill dữ liệu, thay đổi TTL/retention, shard movement.
-4. Phân tách **growth do dữ liệu thật** với memory leak, exporter reset hoặc tăng buffers.
-5. Không dùng mô hình tuyến tính làm chân lý khi nhu cầu tăng theo sự kiện chiến dịch/ra mắt khóa học.
+1. Measure across multiple full cycles (days/weeks) aligned with workload rhythms.
+2. Compare matching hours of the day, or track weekly peak percentiles and rolling medians.
+3. Annotate deploys, data backfills, TTL/retention changes, and shard moves.
+4. Separate **organic data growth** from memory leaks, exporter resets, or buffer bloat.
+5. Never extrapolate linear trends blindly across marketing campaigns or course-launch spikes.
 
-### Một chuỗi số liệu minh họa
+### Illustrative Time Series
 
 ```text
 Week 1 (same weekday peak):  4.0 GiB
@@ -555,22 +555,22 @@ Week 4 (same weekday peak):  6.1 GiB
 Approx weekly growth = 0.7 GiB/week
 ```
 
-Đây là một xu hướng **gần tuyến tính** trong bốn điểm giả định. Nếu sau khi đổi TTL Redis tăng thêm 1,5 GiB nhưng từ đó ổn định, không nên kéo đường thẳng qua tất cả điểm rồi dự báo mãi.
+This shows a **roughly linear** trend across four hypothetical points. If Redis jumps 1.5 GiB once after a TTL change and plateaus thereafter, do not fit a straight line across the step jump and forecast endless growth.
 
-## 17. Dự báo thời điểm chạm ngưỡng: time-to-exhaustion
+## 17. Forecasting Time-to-Threshold: Time-to-Exhaustion
 
-Một công thức đơn giản cho chỉ số tăng gần tuyến tính:
+Simple linear forecast formula:
 
 ```text
-UsedNow = lượng đang dùng
-Limit = ngưỡng cần tránh
-GrowthPerDay = tốc độ tăng dương bình quân sau làm sạch dữ liệu
+UsedNow = current usage
+Limit = threshold to avoid
+GrowthPerDay = positive average growth rate after cleaning anomalies
 
 TimeToLimitDays =
   (Limit - UsedNow) / GrowthPerDay
 ```
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
 UsedNow = 6 GiB
@@ -581,70 +581,70 @@ Headroom = 12 - 6 = 6 GiB
 TimeToLimit = 6 / 0.5 = 12 days
 ```
 
-Nếu đội vận hành cần ít nhất 7 ngày để mua RAM, di chuyển shard hoặc thay schema, **cảnh báo trước 7 ngày không phải thừa**: nó là điều kiện để tránh chạm giới hạn trước khi xử lý xong.
+If operations need 7 days to provision RAM, reshard, or refactor schemas, **an alert 7 days out is not noise**—it is the minimum lead time needed to act before saturation.
 
-### Bẫy của công thức
+### Formula Pitfalls
 
-- Khi `GrowthPerDay <= 0`, phép chia không có ý nghĩa dự báo “hết dung lượng” kiểu này.
-- Khi workload có peaks theo ngày, dùng **peak baseline** phù hợp chứ không chỉ lấy giá trị trung bình.
-- Nếu Redis có eviction bình thường, used_memory có thể không tăng dù key churn/DB fallback tăng.
-- `maxmemory` không phải trần OS RSS; AOF/RDB COW và buffers có thể tạo memory peak vượt mức dự đoán.
-- Nếu chỉ số đang gần limit và growth không ổn định, cần cảnh báo từ **giá trị hiện tại + sai số dự báo** thay vì chờ model đủ mẫu.
+- When `GrowthPerDay <= 0`, dividing produces no meaningful exhaustion forecast.
+- With strong daily peaks, forecast from **peak baselines** rather than daily averages.
+- Under steady cache eviction, `used_memory` stays flat even while key churn and DB fallback climb.
+- `maxmemory` is not OS RSS; AOF/RDB CoW and buffers can spike RAM above linear projections.
+- When usage sits close to limit and growth is erratic, alert on **current usage + forecast error margin** rather than waiting for smooth regression lines.
 
-### PromQL predict_linear
+### PromQL `predict_linear`
 
-Trong Prometheus có thể dùng:
+In Prometheus:
 
 ```promql
 predict_linear(redis_memory_used_bytes{job="redis"}[7d], 14 * 24 * 3600)
 ```
 
-Hàm dự đoán giá trị của chuỗi tại thời điểm **14 ngày trong tương lai** theo hồi quy tuyến tính trên 7 ngày lịch sử. Metric `redis_memory_used_bytes` là ví dụ phổ biến ở một số Redis exporter; cần xác nhận tên và labels thực tế.
+This forecasts the series **14 days into the future** using linear regression over the trailing 7 days. `redis_memory_used_bytes` is a common example metric name; verify exact names and labels in your setup.
 
-Không dùng dự báo này để **tự động scale vô điều kiện**. Nó có thể bị lệch do restart, memory churn, reset metric, reshard, snapshot hoặc thay đổi workload. Với Redis Cluster, phân tích **từng primary/shard** thay vì cộng tổng rồi che mất hot shard.
+Never wire this forecast directly to **unconditional autoscaling**. Restarts, churn, metric resets, reshards, snapshots, or workload shifts skew regressions. In Redis Cluster, forecast **per primary/shard** rather than summing across shards and masking a hot shard.
 
-## 18. Dự báo không chỉ cho RAM: AOF, Streams và connection pools
+## 18. Forecasting Beyond RAM: AOF, Streams, and Connection Pools
 
-### AOF và disk
+### AOF and Disk
 
-Theo dõi dung lượng AOF (thường qua `INFO persistence`) cùng dung lượng đĩa còn trống trên host/container. AOF có thể tăng nhanh trước rewrite rồi giảm sau compact, nên dự báo đơn giản từ file size hiện tại có thể gây báo động giả.
+Track AOF size (typically from `INFO persistence`) alongside free host/container disk space. AOF files grow before compaction and shrink abruptly after rewrite, causing naive linear file-size forecasts to false-alarm.
 
-Các điều kiện nguy hiểm:
+Dangerous conditions:
 
-- Disk free giảm đều, time-to-full ngắn hơn thời gian mở rộng.
-- AOF rewrite thất bại, file lớn mãi không được compact theo policy.
-- Fsync delays tăng, write p99 xấu cùng disk saturation.
-- RDB backup snapshot tốn disk nhưng không còn headroom cho rewrite/temp files.
+- Free disk shrinks steadily with time-to-full shorter than expansion lead time.
+- AOF rewrites fail, leaving files growing uncompacted.
+- Fsync delays increase and write p99 degrades alongside disk saturation.
+- RDB backups consume disk without leaving headroom for rewrite/temp files.
 
-**Không đặt alert chỉ theo `aof_current_size` tuyệt đối** khi các instance có dataset khác nhau. Theo dõi growth, disk headroom, restore time và lỗi persistence.
+**Never alert on a single absolute `aof_current_size`** across instances with different dataset sizes. Watch growth, free disk headroom, restore times, and persistence errors.
 
-### Streams và backlog
+### Streams and Backlogs
 
-Giả sử arrival rate là 8.000 events/minute, worker processing rate là 7.500 events/minute:
+Suppose arrival rate is 8,000 events/minute and worker completion rate is 7,500 events/minute:
 
 ```text
 Net backlog growth ≈ 8,000 - 7,500 = 500 events/minute
 After 60 minutes: 30,000 additional unprocessed events
 ```
 
-Đây là phép tính đúng khi arrival và processing được đo theo cùng khái niệm event và không có retry/dup gây nhiễu. **Không lấy `XLEN` thay cho unprocessed backlog** nếu Stream giữ cả các entry đã ACK.
+This holds when arrivals and completions count the same logical events without retry/duplicate noise. **Never substitute `XLEN` for unprocessed backlog** if the Stream retains ACKed entries.
 
-Nên đo:
+Measure:
 
-- Arrival rate từ producer.
-- Completion rate của worker **sau side effect hợp lệ**.
-- Oldest unprocessed age và deadline jobs.
-- Retry/DLQ rate.
-- Stream retention và pending state.
-- Sức chứa hệ thống đích (email provider, SQL, object storage), không chỉ Redis CPU.
+- Producer arrival rate.
+- Worker completion rate **after valid business side effects**.
+- Oldest unprocessed age and job deadlines.
+- Retry/DLQ rates.
+- Stream retention and pending state.
+- Downstream system capacity (email provider, SQL, object storage), not just Redis CPU.
 
-### Connection pools
+### Connection Pools
 
-Theo dõi số Java instances × max pool size và số kết nối Redis server đang thấy. Sau scale-out, mỗi instance mới có thể thêm nhiều connection; dự báo tổng kết nối theo số pod/VM và thiết kế pool. Đừng chỉ tăng `maxclients` nếu RAM client buffers hoặc file descriptors đang là giới hạn thực.
+Track `Java instances × max pool size` against server `connected_clients`. After scaling out, each new pod adds connections; forecast totals from pod/VM counts and pool settings. Never raise `maxclients` blindly when client-buffer RAM or file descriptors are the real limit.
 
-## 19. Prometheus: ví dụ quy tắc cảnh báo Redis theo hạ tầng
+## 19. Prometheus: Illustrative Redis Infrastructure Alert Rules
 
-Dưới đây là **ví dụ có điều kiện** sử dụng tên metric thường thấy ở một số Redis exporter. Phải đối chiếu endpoint `/metrics` thực tế: metric names, labels, counter/gauge semantics và cách exporter thu thập có thể khác.
+Below are **conditional examples** using common Redis exporter metric names. Verify your `/metrics` output: metric names, labels, counter/gauge semantics, and exporter behavior may differ.
 
 ```yaml
 groups:
@@ -664,8 +664,8 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Redis memory gần maxmemory"
-          description: "Kiểm tra policy, RSS/COW, trend và SLO ứng dụng"
+          summary: "Redis memory near maxmemory"
+          description: "Inspect policy, RSS/CoW, trend, and application SLO"
 
       - alert: RedisMemoryForecastHigh
         expr: |
@@ -679,28 +679,28 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Dự báo Redis chạm 95% maxmemory trong 7 ngày"
-          description: "Review growth, workload, headroom và kế hoạch mở rộng"
+          summary: "Redis forecast to reach 95% maxmemory within 7 days"
+          description: "Review growth, workload, headroom, and scaling plan"
 ```
 
-### Giải thích giới hạn ví dụ
+### Explaining Example Limitations
 
-- Các rule là **mẫu tham khảo**, không bảo đảm parser của mọi bản Prometheus/exporter có cùng labels, hoặc metric `redis_memory_max_bytes` luôn tồn tại.
-- Toán tử `and on(instance)` yêu cầu series có cùng nhãn `instance`; nếu nhiều Redis jobs cùng instance/port, labels cần đủ để không ghép nhầm. Tốt hơn là dùng labels thống nhất như `cluster`/`instance`/`role` hoặc recording rules được cấu hình riêng.
-- Đối với `maxmemory=0` không dùng tỉ lệ; cảnh báo khác phải dựa trên RSS/container limits.
-- `predict_linear` trên 7 ngày yêu cầu historical samples phù hợp; nếu mới scrape 10 phút, kết quả không có ý nghĩa dự báo 7 ngày.
-- Threshold 90%, 95%, 7 ngày là **ví dụ**, không phải khuyến cáo an toàn chung.
-- Prometheus không thay một **công cụ kiểm tra cấu hình và rule tests**; phải chạy kiểm thử trên hệ thống thật trước khi bật paging.
+- These rules are **reference templates**; not every Prometheus/exporter build shares identical labels or guarantees `redis_memory_max_bytes` exists.
+- `and on(instance)` assumes matching `instance` labels; if multiple Redis jobs share hosts/ports, include unambiguous `cluster`/`instance`/`role` labels or recording rules.
+- When `maxmemory=0`, skip the ratio and alert against RSS and container limits instead.
+- A 7-day `predict_linear` needs sufficient history; after only 10 minutes of scraping, a 7-day projection is meaningless.
+- `90%`, `95%`, and `7d` are **examples**, not universal safety thresholds.
+- Prometheus rules require **syntax validation and unit/integration rule tests** against realistic data before enabling paging.
 
-### Counter rate và gauge trend
+### Counter Rates vs. Gauge Trends
 
-Dùng `rate(counter[5m])` cho số sự kiện tích lũy như connection rejections, evictions hay API errors; dùng giá trị hiện tại, `avg_over_time`, `max_over_time` hoặc dự báo cho **gauges** như used_memory, connected_clients.
+Use `rate(counter[5m])` for cumulative events like connection rejections, evictions, or API errors; use current value, `avg_over_time`, `max_over_time`, or forecasts for **gauges** like `used_memory` and `connected_clients`.
 
-**Đừng áp `rate` trực tiếp vào gauge dung lượng** rồi coi đó là counter semantics. Nếu cần slope của gauge, dùng `deriv`/regression hoặc tính delta với giả định rõ ràng; đánh dấu reset/reshard và xu hướng âm không nên được diễn giải là “sự kiện âm”.
+**Never apply `rate` directly to capacity gauges** assuming counter semantics. For gauge slope, use `deriv`/regression with explicit assumptions; flag resets/reshards so negative drops are never misread as "negative events."
 
-## 20. Redis metrics exporter không thay thế lệnh gốc và kiểm tra chất lượng dữ liệu
+## 20. Exporters Do Not Replace Native Commands or Data-Quality Checks
 
-Các nguồn Redis trực tiếp:
+Direct Redis inspection commands:
 
 ```redis
 INFO server
@@ -714,7 +714,7 @@ LATENCY HISTOGRAM
 SLOWLOG GET 10
 ```
 
-Trong Redis Cluster:
+In Redis Cluster:
 
 ```redis
 CLUSTER INFO
@@ -722,30 +722,30 @@ CLUSTER NODES
 CLUSTER SHARDS
 ```
 
-Trong Redis Sentinel (gửi tới **Sentinel port**):
+In Redis Sentinel (sent to the **Sentinel port**):
 
 ```redis
 SENTINEL CKQUORUM mymaster
 SENTINEL MASTER mymaster
 ```
 
-Không dùng tất cả lệnh ở mỗi scrape nếu exporter đã thu đủ thông tin: cần tính chi phí thu thập, quyền ACL, tần suất và khả năng version. Một số lệnh có kết quả lớn, gây overhead khi thu thập quá thường xuyên.
+Do not run every command on every scrape if the exporter already gathers what is needed: weigh scrape cost, ACLs, frequency, and version support. Some commands return large payloads and create overhead if polled too aggressively.
 
-### Chất lượng telemetry cũng cần SLO
+### Telemetry Quality Needs Its Own SLO
 
-- Scrape endpoint có hoạt động? Có bị thiếu samples trong lúc Redis/Exporter chết?
-- Timestamp/clock giữa Java, Redis, Prometheus, Alertmanager có đủ đồng bộ?
-- Target labels có ổn định qua restart, failover/reshard không?
-- Exporter có đo primary/replica chính xác khi role đổi không?
-- Các counters có reset hoặc bị “đếm lại” sau exporter restart không?
-- Metrics có bị drop vì cardinality, scrape timeout hay config giới hạn?
-- Trạng thái `up=0` là lỗi exporter/network hay Redis thật sự down?
+- Are scrape endpoints healthy? Were samples dropped during Redis or exporter restarts?
+- Are clocks synchronized across Java, Redis, Prometheus, and Alertmanager?
+- Do target labels stay stable across restarts, failovers, and reshards?
+- Does the exporter track primary/replica accurately after role flips?
+- Do counters reset or double-count across exporter restarts?
+- Are metrics dropped due to cardinality limits, scrape timeouts, or config caps?
+- Does `up=0` mean an exporter/network fault or an actual Redis outage?
 
-**Không mặc định metric biến mất = giá trị 0.** Nếu không scrape được, dashboard có thể trông như lỗi bằng 0 trong khi hệ thống đang mất khả năng quan sát. Cần alert **no data** và black-box probes riêng.
+**Never assume missing metrics equal 0.** When scrapes fail, charts can show zero errors while visibility is completely blind. Maintain dedicated **no-data** alerts and black-box probes.
 
-## 21. Java Micrometer: gắn Redis với SLI của ứng dụng
+## 21. Java Micrometer: Connecting Redis to Application SLIs
 
-Trong service Java/Spring, có thể ghi các counters và timers của nghiệp vụ bằng Micrometer (hoặc instrumentation tương đương). Ví dụ minh họa:
+In Java/Spring services, record business counters and timers using Micrometer (or equivalent instrumentation). Illustrative example:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -802,22 +802,22 @@ public class LearningApiTelemetry {
 }
 ```
 
-### Cách đọc ví dụ
+### How to Read This Example
 
-- Metrics `learning.api.requests` và `learning.redis.read` thường được Prometheus registry đổi sang tên/suffix theo quy tắc Micrometer, ví dụ `learning_api_requests_total`; phải kiểm tra output thật thay vì suy từ tên Java.
-- Đây là **demo instrumentation** cho một thao tác GET. Ở hệ thống thật, SLI phải đo tại **HTTP/service boundary**; đếm thành công ngay sau một Redis GET chưa đủ chứng minh toàn bộ API response đã thành công.
-- Trong `finally`, Timer ghi **latency cả lần gọi Redis lỗi** trong ví dụ; khi biểu diễn dashboard phải có thêm trạng thái outcome hoặc timer riêng theo success/failure nếu cần.
-- Không gắn `userId`, `sessionId`, `requestId`, `redisKey` duy nhất lên metric labels: cardinality bùng nổ, tăng chi phí và có thể rò dữ liệu nhạy cảm.
-- Với Java framework đã có automatic instrumentation cho Redis client, tránh **đếm trùng** một lời gọi cùng nhiều timers rồi lấy tổng throughput sai.
-- Histogram được kích hoạt bằng `publishPercentileHistogram()` nhưng export buckets và tên label phụ thuộc registry/config; cần soát số bucket, boundary, memory overhead và precision của p99.
+- Micrometer's Prometheus registry rewrites names like `learning.api.requests` and `learning.redis.read` according to naming conventions (e.g., `learning_api_requests_total`); inspect actual `/metrics` output rather than guessing from Java strings.
+- This is a **demo instrumentation** around a single `GET`. In real systems, measure SLIs at the **HTTP/service boundary**; counting success immediately after a Redis `GET` does not prove the entire API response succeeded.
+- In `finally`, the timer records **latency for failed calls too**; on dashboards, separate success/failure outcomes via tags or dedicated timers if needed.
+- Never attach `userId`, `sessionId`, `requestId`, or unique `redisKey` values as metric labels: cardinality explodes, costs soar, and sensitive data leaks.
+- If your Java framework already auto-instruments the Redis client, avoid **double-counting** a single call across multiple timers and inflating throughput.
+- `publishPercentileHistogram()` enables buckets, yet actual bucket boundaries and labels depend on registry configuration; verify bucket counts, boundaries, memory overhead, and p99 precision.
 
-### Timing pool wait và API latency
+### Timing Pool Wait and API Latency
 
-Nếu muốn phân tích p99, ngoài Timer Redis command nên đo **connection acquisition wait**, client retries/backoff và API end-to-end. Những phần này có thể giải thích vì sao Redis server latency thấp nhưng người dùng gặp timeout.
+To diagnose p99 thoroughly, pair Redis command timers with **connection acquisition wait**, client retries/backoff, and end-to-end API duration. Those reveal why users time out even when Redis server latency stays low.
 
-## 22. Hạn chế high-cardinality labels và chi phí giám sát
+## 22. Limiting High-Cardinality Labels and Monitoring Cost
 
-Redis keys thường chứa tenant, course ID, user ID, session ID, email, hoặc UUID. Nếu gắn toàn bộ key vào metric label:
+Redis keys often embed tenants, course IDs, user IDs, session IDs, emails, or UUIDs. Putting full keys into metric labels:
 
 ```text
 redis_get_duration_seconds{key="session:user:1"}
@@ -826,7 +826,7 @@ redis_get_duration_seconds{key="session:user:2"}
 redis_get_duration_seconds{key="session:user:1000000"}
 ```
 
-Một triệu series có thể làm Prometheus/TSDB quá tải, tăng RAM/disk và độ trễ query. Cần dùng **nhóm khóa** hoặc loại operation:
+creates a million time series that can overload Prometheus/TSDB, inflating RAM, disk, and query latency. Group by **key class** or operation instead:
 
 ```text
 key_class="session"
@@ -838,76 +838,76 @@ cluster="learning-prod"
 region="region-a"
 ```
 
-Những dimensions này vẫn phải được kiểm soát để tổng số combinations không quá lớn. Redis Cluster có thể có nhiều slot, nhưng **không nhất thiết gắn slotId làm label cho từng request**; có thể aggregate theo primary/shard hoặc một tập slot được giám sát chuyên biệt.
+Keep even these dimensions bounded so total combinations stay modest. Redis Cluster has 16,384 slots, so **avoid tagging every request with `slotId`**; aggregate by primary/shard or monitor specific target slots selectively.
 
-### Dữ liệu chi tiết để tìm lỗi ở đâu?
+### Where Should Detailed Per-Request Context Live?
 
-- Metrics: số đo tổng hợp với cardinality thấp.
-- Traces: request cụ thể, Redis span với dữ liệu đã làm sạch.
-- Logs: lỗi và workflow ID phù hợp retention/ACL, không log token hoặc plaintext nhạy cảm.
-- Profiling: xác định CPU/allocator/GC hotspots khi cần.
+- Metrics: low-cardinality aggregates.
+- Traces: individual request paths with sanitized Redis spans.
+- Logs: errors and safe workflow IDs under strict retention/ACLs—never tokens or sensitive plaintext.
+- Profiling: CPU/allocator/GC hotspots when needed.
 
-Không dùng Prometheus label như một nơi lưu log chi tiết. Ngược lại, chỉ có metrics aggregate cũng không thể xác định nguyên nhân một message độc nhất bị kẹt.
+Never abuse Prometheus labels as a detailed log store. Conversely, aggregate metrics alone cannot pinpoint why one individual message got stuck.
 
-## 23. Ngưỡng theo mùa, phát hiện bất thường và thời gian phản ứng
+## 23. Seasonal Thresholds, Anomaly Detection, and Lead Time
 
-Một cảnh báo ví dụ:
-
-```text
-Memory > 80% trong 5 phút -> warning
-Memory > 90% trong 5 phút -> critical
-```
-
-có thể tạo nhiễu khi app thường đạt 90% vào 20:00 rồi giảm xuống 50% sau TTL expiry. Một giải pháp tốt hơn:
-
-- Dùng baseline theo thứ/ngày/khung giờ khi có seasonality mạnh.
-- Kết hợp **mức hiện tại**, **độ dốc**, **headroom**, **time-to-limit** và **SLO symptoms**.
-- Xem các thay đổi có kế hoạch: backfill, release, reshard, BGSAVE, AOF rewrite.
-- Đặt cảnh báo theo **lead time cần thiết**: 30 phút để failover, 2 ngày để tune TTL, 14 ngày để đặt thêm RAM/cluster node.
-- Kiểm chứng false-positive/false-negative dựa trên incident history.
-
-**Tuy nhiên**, baseline của một lỗi kéo dài có thể trở thành “bình thường” nếu adaptive threshold cập nhật liên tục. Giữ một số **ngưỡng tuyệt đối bảo vệ an toàn** như disk free minimum, error budget burn, no data và job deadline; adaptive detection chỉ là lớp hỗ trợ.
-
-### Time-to-action quan trọng hơn một con số đẹp
+A static alert like:
 
 ```text
-TimeToLimit = 5 ngày
-OperationalLeadTime = 7 ngày
-=> Cần tạo ticket/escalation NGAY, dù used_memory mới 72%.
-
-TimeToLimit = 60 ngày
-OperationalLeadTime = 7 ngày
-=> Có thể theo dõi tăng trưởng, chưa cần page.
+Memory > 80% for 5 minutes -> warning
+Memory > 90% for 5 minutes -> critical
 ```
 
-Khi growth không ổn định hoặc dữ liệu ít, báo “độ tin cậy dự báo thấp” và hành động dựa trên headroom thực hơn là tin một đường hồi quy.
+gets noisy if an app predictably peaks at 90% every evening at 20:00 before TTLs expire it back to 50%. Better approaches:
 
-## 24. Error budget policy: ngân sách lỗi dùng để quyết định điều gì?
+- Use day-of-week / hour-of-day baselines when seasonality is strong.
+- Combine **current level**, **slope**, **headroom**, **time-to-limit**, and **SLO symptoms**.
+- Account for planned events: backfills, releases, reshards, `BGSAVE`, AOF rewrites.
+- Set alerts around **required operational lead time**: 30 minutes for failover, 2 days to tune TTLs, 14 days to procure RAM/cluster nodes.
+- Tune false-positive and false-negative rates against incident history.
 
-Error budget không chỉ là dashboard “đã tiêu 40%”. Nó giúp cân bằng **tốc độ phát triển tính năng** với **độ tin cậy** dựa trên mục tiêu đã thống nhất.
+**However**, continuously updating adaptive baselines can normalize a prolonged failure. Always retain **hard safety guardrails** like minimum free disk, error budget burn, no-data, and job deadlines; adaptive detection should only supplement them.
 
-Một chính sách tổ chức có thể quy định:
+### Time-to-Action Beats Any Single Pretty Number
 
-| Mức sử dụng budget | Hành động vận hành phù hợp |
+```text
+TimeToLimit = 5 days
+OperationalLeadTime = 7 days
+=> Open ticket / escalate NOW, even if used_memory is only 72%.
+
+TimeToLimit = 60 days
+OperationalLeadTime = 7 days
+=> Monitor growth trend; no page needed yet.
+```
+
+When growth is unstable or data is sparse, flag "low forecast confidence" and act on concrete headroom rather than trusting a shaky regression line.
+
+## 24. Error Budget Policy: What Decisions Does the Budget Drive?
+
+Error budgets are not just "40% consumed" dashboard badges. They balance **feature velocity** against **reliability** using pre-agreed rules.
+
+Example organizational policy:
+
+| Budget Status | Appropriate Operational Action |
 | --- | --- |
-| Budget còn dồi dào, burn ổn | Tiếp tục release bình thường, cải tiến độ tin cậy theo backlog. |
-| Burn tăng hoặc mất phần lớn budget trong thời gian ngắn | Điều tra nguyên nhân, đẩy cảnh báo và hotfix đúng mức. |
-| Budget gần cạn trước khi hết cửa sổ | Tăng kiểm soát thay đổi rủi ro cao, ưu tiên sửa vấn đề ảnh hưởng SLI. |
-| Budget đã bị vượt | Incident review, cân nhắc tạm dừng release rủi ro, ưu tiên khôi phục chất lượng; xử lý ngoại lệ có chủ đích. |
+| Ample budget remaining, burn steady | Continue normal releases; invest in reliability items on backlog |
+| Burn rising or large share lost rapidly | Investigate root cause; prioritize alerts and hotfixes |
+| Budget nearly exhausted before window ends | Tighten change controls on high-risk releases; prioritize SLI fixes |
+| Budget exceeded | Incident review; consider freezing risky releases until quality recovers; handle exceptions explicitly |
 
-Đây là **ví dụ policy**, không phải một quy tắc bắt buộc với mọi đội. Những thay đổi phục vụ bảo mật, khắc phục lỗi nghiêm trọng hoặc yêu cầu pháp lý vẫn cần được đánh giá theo rủi ro, ngay cả khi budget đã cạn.
+This is an **example policy**, not a rigid mandate for every team. Security patches, critical bug fixes, and legal/compliance updates still require risk-based review even when budgets are exhausted.
 
-### Tránh “chơi số” để giữ SLO đẹp
+### Avoid "Gaming the Numbers" to Keep SLOs Green
 
-Không loại các request thất bại thật khỏi denominator sau sự cố chỉ để budget trông ít bị tiêu. Không tăng timeout đến 30 giây để giảm số lỗi 5xx nếu SLO latency và trải nghiệm người dùng bị phá. Không tự chuyển một sự cố “không có dữ liệu scrape” thành tỷ lệ lỗi bằng 0.
+Never strip real failed requests from the denominator post-incident just to make budgets look healthier. Never raise timeouts to 30 seconds just to reduce HTTP 5xx counts while breaking latency SLOs and user experience. Never treat "missing scrape data" as zero errors.
 
-Một SLI tốt phải có **định nghĩa ổn định**, kiểm toán được và có history cho thay đổi định nghĩa.
+A trustworthy SLI has a **stable, auditable definition** with versioned history for any changes.
 
-## 25. Alertmanager: routing, grouping, inhibition và runbook
+## 25. Alertmanager: Routing, Grouping, Inhibition, and Runbooks
 
-Alertmanager nhận cảnh báo từ Prometheus và điều phối notification theo mức nghiêm trọng, nhóm, lịch trực và trạng thái đang xử lý.
+Alertmanager receives Prometheus alerts and routes notifications by severity, team, on-call rotation, and active silences.
 
-### Ví dụ logic điều phối
+### Example Routing Logic
 
 ```text
 Critical burn-rate (learning-api)
@@ -915,62 +915,62 @@ Critical burn-rate (learning-api)
         v
 Page primary on-call + incident channel
         |
-        +-- group service=learning-api, cluster=redis-learning
+        +-- group by service=learning-api, cluster=redis-learning
         |
-        +-- dedupe nhiều pod cùng lỗi
+        +-- deduplicate across multiple failing pods
         |
         +-- link dashboard, runbook, trace exemplar
         |
-        +-- sau phục hồi: close + incident review
+        +-- post-recovery: close + incident review
 
 Warning forecast headroom low
         |
         v
-Ticket / Slack ops channel, không page lúc 2 giờ sáng
+Ticket / ops Slack channel; do not page at 2:00 AM
 ```
 
-**Không nên page và ticket cùng sự cố cho 30 pods độc lập** nếu cùng một Redis primary làm chúng lỗi. Grouping/inhibition giúp giảm trùng lặp, nhưng không được che một lỗi riêng biệt nghiêm trọng.
+**Never page and open separate tickets for 30 independent pods** all failing due to the same Redis primary. Grouping and inhibition suppress duplicates without hiding distinct critical failures.
 
-### Mỗi alert nên có annotations hữu dụng
+### Every Alert Needs Actionable Annotations
 
-Một alert đáng dùng cần:
+A useful alert includes:
 
-- Tên/tác động rõ ràng, ví dụ “API học bài đang tiêu budget 14.4×”.
-- Link dashboard được lọc theo service/cluster/region.
-- Link runbook và người/đội sở hữu.
-- SLI và time window, current value/threshold, sample count.
-- Các kiểm tra đầu tiên và tiêu chí escalation.
-- Cách xác minh recover, không chỉ “restart Redis”.
+- Clear impact-focused title, e.g., "Learning API burning error budget at 14.4×".
+- Dashboard link pre-filtered by `service`/`cluster`/`region`.
+- Runbook link and owning team/person.
+- SLI, time window, current value/threshold, and sample count.
+- Initial checks and escalation criteria.
+- Explicit recovery criteria—never just "restart Redis."
 
-Alerting configuration là **production code**: kiểm tra syntax, rule evaluation và gửi thử notifications. Không bật paging từ một YAML mẫu chưa được hiệu chỉnh và kiểm thử.
+Alerting configuration is **production code**: lint syntax, test rule evaluations, and test notification delivery. Never turn on paging from untested sample YAML.
 
-## 26. Runbook mẫu: API chậm do Redis, lỗi burn nhanh
+## 26. Sample Runbook: API Slow Due to Redis, Fast Error-Budget Burn
 
-**Trigger:** learning-api error-budget burn vượt ngưỡng fast-burn; Redis client p99 cũng tăng.
+**Trigger:** `learning-api` error-budget burn exceeds fast-burn threshold; Redis client p99 also rising.
 
-### Mục tiêu đầu tiên
+### First Objective
 
-Xác định người dùng có bị ảnh hưởng thật không, độ rộng phạm vi, tình trạng lỗi hiện tại và điều kiện khôi phục. Không bắt đầu bằng `FLUSHALL`, restart mọi Redis nodes hoặc tăng `maxmemory` tùy tiện.
+Confirm real user impact, blast radius, active error state, and recovery criteria. Never start by running `FLUSHALL`, restarting all Redis nodes, or arbitrarily bumping `maxmemory`.
 
-### Các bước điều tra
+### Investigation Steps
 
-1. **SLI:** xác minh tỷ lệ lỗi, latency, số requests, vùng, endpoints, bắt đầu từ lúc nào.
-2. **Java:** connection pool wait, retries, GC, Redis client reconnect, timeout và số inflight.
-3. **Redis:** `INFO stats`, `INFO clients`, `INFO memory`, `LATENCY HISTOGRAM`, `SLOWLOG GET 10`.
-4. **Storage/persistence:** `INFO persistence`, AOF fsync, snapshot/rewrite, OS disk latency.
-5. **Replication/cluster:** `INFO replication`; trong Cluster xem `CLUSTER INFO`, slot coverage/FAIL và MOVED/ASK; Sentinel xem quorum từ Sentinel endpoints nếu dùng.
-6. **Workload:** hot keys, batch sizes, Lua/Function, `HGETALL`/`LRANGE` lớn, Stream pending và timeouts.
-7. **Mitigation an toàn:** rate limit, rollback deployment, giảm concurrency, xử lý pool, failover theo runbook nếu có, tăng capacity có kiểm chứng.
-8. **Verify:** API SLI và burn-rate trở lại ngưỡng, Redis/Java p95/p99 hồi phục, các job chưa xử lý được đối soát.
-9. **Post-incident:** ghi số budget đã tiêu, root cause, timeline, action items và cập nhật alert thresholds.
+1. **SLI:** confirm error ratio, latency, request volume, affected regions, endpoints, and start time.
+2. **Java:** check connection pool wait, retries, GC, Redis client reconnects, timeouts, and in-flight counts.
+3. **Redis:** check `INFO stats`, `INFO clients`, `INFO memory`, `LATENCY HISTOGRAM`, `SLOWLOG GET 10`.
+4. **Storage/persistence:** check `INFO persistence`, AOF fsyncs, snapshots/rewrites, and OS disk latency.
+5. **Replication/cluster:** check `INFO replication`; in Cluster check `CLUSTER INFO`, slot coverage/`FAIL`, and `MOVED`/`ASK`; in Sentinel check quorum from Sentinel endpoints.
+6. **Workload:** check hot keys, batch sizes, Lua/Functions, large `HGETALL`/`LRANGE`, Stream pending counts, and timeouts.
+7. **Safe mitigation:** rate-limit, roll back recent deploy, trim concurrency, fix pooling, fail over per runbook if warranted, or scale capacity with verification.
+8. **Verify:** API SLI and burn rate return within bounds, Redis/Java p95/p99 recover, and pending jobs reconcile.
+9. **Post-incident:** record budget burned, root cause, timeline, action items, and threshold refinements.
 
-Đặc biệt chú ý: restart Redis có thể làm mất cache, tăng DB load, thay đổi pending job state và kéo dài RTO. Không coi restart là bước sửa mọi loại p99.
+Remember: restarting Redis wipes caches, spikes DB load, disrupts pending job states, and lengthens RTO. Never treat restart as a universal fix for high p99.
 
-## 27. Runbook mẫu: dung lượng Redis tăng nhanh
+## 27. Sample Runbook: Rapid Redis Capacity Growth
 
-**Trigger:** dự báo chạm ngưỡng RAM/disk trong 7 ngày, hoặc thực tế còn ít headroom hơn lead time cần thiết.
+**Trigger:** RAM or disk forecast to saturate within 7 days, or current headroom falls below operational lead time.
 
-### Điều tra theo nhóm
+### Grouped Investigation
 
 ```redis
 INFO memory
@@ -983,175 +983,174 @@ CONFIG GET maxmemory
 CONFIG GET maxmemory-policy
 ```
 
-Câu hỏi cần trả lời:
+Questions to answer:
 
-- Tăng `used_memory_dataset` hay chỉ RSS/fragmentation/buffers?
-- Key count và size distribution thay đổi do retention, TTL hoặc release mới?
-- Stream chưa trim, pending chưa ACK hay Pub/Sub subscriber chậm?
-- Replica resync/AOF rewrite có đang tăng memory tạm thời không?
-- Một Redis Cluster primary có nhiều hot slots hơn các primary khác?
-- Eviction là bình thường hay đang ảnh hưởng hit rate/SLI?
-- Có thể giảm retention an toàn mà vẫn không mất job quan trọng?
+- Is `used_memory_dataset` growing, or only RSS/fragmentation/buffers?
+- Did key counts or sizes shift due to retention, TTLs, or a recent release?
+- Are Streams untrimmed, pending un-ACKed, or Pub/Sub subscribers slow?
+- Are replica resyncs or AOF rewrites temporarily inflating memory?
+- Does one Redis Cluster primary hold more hot slots than others?
+- Is eviction normal, or harming hit rate and SLIs?
+- Can retention be shortened safely without losing critical jobs?
 
-### Biện pháp theo thời gian
+### Phased Mitigations
 
-| Trước mắt | Sau đó | Dài hạn |
+| Immediate | Follow-Up | Long-Term |
 | --- | --- | --- |
-| Giảm backlog do lỗi, giới hạn burst, xác minh không mất dữ liệu. | Tối ưu encoding/key schema, TTL/retention, output buffer và pool. | Thêm RAM/primary, reshard, tách cache khỏi state quan trọng, quản trị capacity. |
+| Trim error-driven backlogs, throttle bursts, verify zero data loss | Optimize encodings/key schemas, TTL/retention, output buffers, and pools | Add RAM/primaries, reshard, separate caches from critical state, formalize capacity reviews |
 
-Không chọn `allkeys-lru` cho Redis chứa Stream nhiệm vụ quan trọng chỉ để “hạ used_memory”. Nếu loại key job chưa xử lý, hệ thống có thể mất dữ liệu nghiệp vụ.
+Never switch a Redis instance holding critical Stream jobs to `allkeys-lru` just to "lower `used_memory`." Evicting unprocessed job keys causes business data loss.
 
-## 28. Báo cáo tuần: xu hướng, SLO và rủi ro dung lượng
+## 28. Weekly Report: Trends, SLOs, and Capacity Risks
 
-Một bảng tổng hợp tuần có thể gồm:
+A weekly operational summary can cover:
 
-| Nhóm | Chỉ số cần báo | Cách đánh giá |
+| Area | Metrics to Report | Evaluation |
 | --- | --- | --- |
-| SLO | Availability SLI, latency SLI, error budget remaining | Có đạt rolling window? Burn-rate/incident nào tiêu nhiều budget? |
-| Throughput | API requests/s, Redis ops/s | Tăng trưởng so với tuần trước; tải đỉnh? |
-| Latency | p50/p95/p99 theo endpoint/Redis command | Đuôi tăng khi traffic tăng hay do deploy? |
-| Reliability | Replica lag/failovers, persistence/backup status | Có vượt RPO/RTO hoặc mất khả năng recovery? |
-| Capacity | Memory/RSS/maxmemory, disk, connections, COW | Time-to-limit so với lead time? |
-| Cache | Hit ratio, eviction, downstream fallback load | Eviction có làm xấu API SLI? |
-| Streams | Oldest pending age, completion rate, DLQ | Có backlog lâu hơn deadline? |
-| Alert quality | Pages hữu ích, false positives, MTTD/MTTR | Có cần chỉnh threshold hoặc runbook? |
+| SLO | Availability SLI, latency SLI, remaining error budget | Met rolling target? Which burn/incidents consumed the most budget? |
+| Throughput | API requests/s, Redis ops/s | Week-over-week growth; peak load? |
+| Latency | p50/p95/p99 by endpoint / Redis command | Did tails grow with traffic or after a deploy? |
+| Reliability | Replica lag/failovers, persistence/backup status | Any RPO/RTO breaches or recovery gaps? |
+| Capacity | Memory/RSS/`maxmemory`, disk, connections, CoW | Time-to-limit vs. lead time? |
+| Cache | Hit ratio, evictions, downstream DB fallback | Did evictions hurt API SLIs? |
+| Streams | Oldest pending age, completion rate, DLQ | Any backlog exceeding deadlines? |
+| Alert quality | Actionable pages, false positives, MTTD/MTTR | Do thresholds or runbooks need tuning? |
 
-**Ví dụ phần kết luận của báo cáo tuần:**
+**Example weekly summary conclusion:**
 
-> Learning API vẫn đạt availability SLO 99,9% nhưng đã tiêu 65% error budget do hai đợt timeout. Redis memory tăng trung bình 0,4 GiB/ngày trên primary B; với giới hạn vận hành đang chọn, dự báo còn 9 ngày. Nhóm ưu tiên sửa connection-pool contention và rà soát TTL/retention trước khi mở rộng capacity. Đây là tình huống giả định để minh họa định dạng báo cáo, không phải số liệu của một hệ thống thật.
+> Learning API maintained its 99.9% availability SLO, yet consumed 65% of its error budget across two timeout incidents. Redis memory grew by an average of 0.4 GiB/day on primary B; against the chosen operational cap, 9 days of runway remain. The team will prioritize fixing connection-pool contention and reviewing TTL/retention before expanding capacity. This is a hypothetical scenario illustrating report format, not data from a real system.
 
-Một báo cáo hữu ích phải gắn **đề xuất với owner, deadline và bằng chứng**. Tránh dashboard có hàng trăm biểu đồ nhưng không có kết luận hoặc quyết định được giao.
+Every useful report ties **recommendations to owners, deadlines, and evidence**. Avoid dashboards with hundreds of charts that produce zero decisions or assigned actions.
 
-## 29. Bài thực hành: thiết kế cảnh báo theo bằng chứng
+## 29. Hands-On Practice: Designing Evidence-Based Alerts
 
-Chỉ dùng Redis lab/staging được phép. Không gây failover, tăng tải rất lớn, chỉnh eviction/persistence hoặc xóa dữ liệu trên production/shared Redis để thử cảnh báo.
+Use only authorized lab or staging Redis. Never trigger failovers, inject heavy load, alter eviction/persistence, or delete data in shared/production Redis to test alerts.
 
-### Bài A — Tính error budget
+### Exercise A — Calculating Error Budget
 
-SLO là 99,9% trên 30 ngày với 3 triệu requests eligible. Trong cửa sổ có 1.800 bad requests.
+SLO is 99.9% over 30 days across 3 million eligible requests. The window currently has 1,800 bad requests.
 
-1. Tính budget count và phần còn lại.
-2. Tính budget đã tiêu theo phần trăm.
-3. Nếu thêm 1.500 bad requests trước khi những request cũ rời cửa sổ, SLO còn đạt không, giả sử tổng eligible requests không đổi?
-4. Vì sao không được dùng 43,2 phút downtime để thay cho ngân sách bad request count?
+1. Compute the total budget count and remaining requests.
+2. Compute percentage of budget consumed.
+3. If another 1,500 bad requests occur before old requests age out (assuming total eligible requests stay constant), does the SLO still pass?
+4. Why can you not substitute 43.2 minutes of downtime for a request-count budget?
 
-**Đáp án hướng dẫn:** budget count 3.000; đã tiêu 60%, còn 1.200. Nếu tổng bad thành 3.300 và N vẫn 3 triệu, budget vượt 300 bad requests, không đạt.
+**Guided Answer:** budget count 3,000; 60% consumed, 1,200 remaining. Adding 1,500 brings bad requests to 3,300 against 3M, overspending by 300 requests—SLO fails.
 
-### Bài B — Tính burn rate
+### Exercise B — Calculating Burn Rate
 
-SLO là 99,9%. Trong 1 giờ đo được 0,6% bad events.
+SLO is 99.9%. Over 1 hour, 0.6% bad events are observed.
 
-1. Allowed bad ratio bằng bao nhiêu?
-2. Burn rate bao nhiêu?
-3. Nếu workload ổn định và error rate kéo dài 6 giờ trên cửa sổ 30 ngày, ước lượng phần budget tiêu đi?
-4. Vì sao tính theo time fraction có thể sai nếu traffic đột biến theo giờ?
+1. What is the allowed bad ratio?
+2. What is the burn rate?
+3. If workload stays steady and that error rate lasts 6 hours within a 30-day window, estimate the share of budget burned.
+4. Why can time-fraction estimates fail when hourly traffic fluctuates sharply?
 
-**Đáp án:** allowed ratio 0,1%; burn 6×; 6×6/720=5% budget theo giả định tốc độ/traffic ổn định.
+**Guided Answer:** allowed ratio 0.1%; burn rate 6×; `6 × 6 / 720 = 5%` of budget assuming steady traffic/rate.
 
-### Bài C — Multi-window alert
+### Exercise C — Multi-Window Alert
 
-Một sự cố API trả 5xx liên tục trong 10 phút rồi hồi phục. Thiết kế logic:
+An API outage returns continuous 5xx for 10 minutes and then recovers. Design alert logic:
 
-- Cửa sổ dài 1 giờ kiểm tra burn > 14,4×.
-- Cửa sổ ngắn 5 phút kiểm tra burn > 14,4×.
-- Có volume gate và no-data probe.
-- Quy định severity, owner và cách xác minh đóng cảnh báo.
+- 1-hour long window checking burn > 14.4×.
+- 5-minute short window checking burn > 14.4×.
+- Include volume gating and a no-data probe.
+- Specify severity, owner, and alert-closure verification.
 
-Vì sao chỉ xem 1 giờ có thể tiếp tục báo sự cố đã hết, còn chỉ xem 5 phút có thể quá nhạy khi ít request?
+Why does checking only the 1-hour window keep paging after recovery, while checking only 5 minutes is overly sensitive under low volume?
 
-### Bài D — Dự báo memory
+### Exercise D — Memory Forecasting
 
-Một Redis primary dùng 6 GiB, operational limit 12 GiB và tăng gần tuyến tính 0,5 GiB/ngày.
+A Redis primary uses 6 GiB against a 12 GiB operational limit, growing nearly linearly at 0.5 GiB/day.
 
-1. Tính headroom.
-2. Tính time-to-limit.
-3. Nếu mở rộng mất 7 ngày, cảnh báo nên tạo ticket khi còn bao nhiêu ngày?
-4. Kể ra ít nhất ba giả định có thể làm dự báo không còn đúng.
+1. Calculate headroom.
+2. Calculate time-to-limit.
+3. If scaling takes 7 days, at how many days remaining should the alert open a ticket?
+4. List at least three assumptions that could invalidate this forecast.
 
-**Đáp án:** headroom 6 GiB, 12 ngày; ticket phải có lead time đủ dài trước khi chạm limit, tối thiểu 7 ngày cộng margin theo rủi ro.
+**Guided Answer:** 6 GiB headroom, 12 days; tickets must open with sufficient lead time—at least 7 days plus risk margin.
 
-### Bài E — Cache eviction và Stream backlog
+### Exercise E — Cache Eviction vs. Stream Backlog
 
-Một node cache có `used_memory/maxmemory=95%`, eviction tăng nhưng API p99, cache hit rate ổn. Một node khác giữ Stream queue ở 70% nhưng job backlog tăng 500/min và oldest pending vượt deadline.
+A cache node sits at `used_memory/maxmemory=95%` with rising evictions, yet API p99 and cache hit rate stay steady. Another node holds a Stream queue at 70% RAM, yet job backlog grows by 500/min and oldest pending exceeds its deadline.
 
-Chọn cảnh báo nào nên Page, cái nào nên tạo Ticket. Giải thích lý do từ **user-facing SLI** và loại dữ liệu, không chỉ so 95% > 70%.
+Decide which alert should Page and which should open a Ticket. Justify from **user-facing SLIs** and data criticality rather than comparing `95% > 70%`.
 
-### Bài F — PromQL và no data
+### Exercise F — PromQL and No-Data Detection
 
-Dựng một sơ đồ exporter → Prometheus → Alertmanager → on-call. Viết các biểu thức/logic cho:
+Diagram an exporter -> Prometheus -> Alertmanager -> on-call pipeline. Write expressions/logic for:
 
-1. Tỷ lệ API 5xx trong 5 phút.
-2. Burn-rate 14,4× với cửa sổ dài 1h + ngắn 5m.
-3. Warning memory dự báo vượt 95% trong 7 ngày.
-4. Alert scrape Redis mất dữ liệu; phân biệt exporter down với Redis down.
-5. Giới hạn nhãn `service`, `cluster`, `instance`, `operation` để không nổ cardinality.
+1. 5-minute API 5xx error ratio.
+2. 14.4× burn rate using 1h long + 5m short windows.
+3. Warning when memory is forecast to exceed 95% within 7 days.
+4. Missing Redis scrape alert distinguishing exporter down from Redis down.
+5. Bounded `service`, `cluster`, `instance`, and `operation` labels preventing cardinality explosion.
 
-Kiểm tra rule trên dữ liệu giả lập, không áp dụng thẳng production.
+Test rules against simulated data; never deploy untested rules straight to production.
 
-### Bài G — Incident review và budget policy
+### Exercise G — Incident Review and Budget Policy
 
-Cho incident timeline giả định:
+Given this hypothetical timeline:
 
 ```text
-09:00  API 5xx bắt đầu tăng
-09:04  Fast burn alert mở
-09:06  On-call xác nhận Redis pool exhausted
-09:14  Rollback release
-09:18  API SLI hồi phục
-09:30  Redis client p99 trở lại baseline
+09:00  API 5xx starts rising
+09:04  Fast burn alert fires
+09:06  On-call confirms Redis pool exhausted
+09:14  Release rolled back
+09:18  API SLI recovers
+09:30  Redis client p99 returns to baseline
 ```
 
-Hãy tính MTTD theo mốc phát hiện giả định, thời gian tới mitigation, đề xuất cách lưu timeline và nêu một biện pháp ngăn tái diễn. Nếu SLO bị tiêu mất 40% budget trong một incident, release policy có nên thay đổi không? Giải thích theo rủi ro.
+Calculate MTTD from hypothetical onset, time to mitigation, propose how to store the timeline, and list one preventive control. If this incident burned 40% of the SLO budget, should release policy adjust? Explain in terms of risk.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-Check Questions
 
-1. SLI, SLO, SLA và error budget khác nhau thế nào?
-2. Vì sao Redis `PING` thành công chưa chứng minh API đáp ứng SLO?
-3. Với SLO request-based, denominator có nên bao gồm mọi HTTP 4xx do người dùng gây ra không?
-4. Latency SLI threshold-based khác p99 trong một dashboard điểm nào?
-5. SLO 99,9% trong 30 ngày có bao nhiêu phút ngân sách lỗi time-based?
-6. Tại sao ngân sách time-based không tự bằng request-based?
-7. Burn rate 1× và 14,4× có ý nghĩa gì?
-8. Vì sao một burn alert nên dùng cửa sổ dài và ngắn?
-9. Cửa sổ dài còn lỗi nhưng cửa sổ ngắn khỏe thì nên xử lý paging ra sao?
-10. Vì sao low-traffic service cần volume gating và synthetic probe?
-11. `used_memory` khác RSS và maxmemory thế nào?
-12. Tại sao used_memory/maxmemory 95% đôi khi bình thường với cache?
-13. Tại sao 70% memory vẫn có thể nguy hiểm với queue noeviction?
-14. Redis `expired_keys` tăng có luôn là lỗi không?
-15. Blocked clients có thể là bình thường ở workload nào?
-16. Vì sao `XLEN` không đồng nghĩa số Stream jobs chưa xử lý?
-17. Cần đo gì ngoài `XPENDING` để biết job thực sự hoàn tất?
-18. Khi một primary Redis Cluster nóng, vì sao tổng memory Cluster có thể đánh lừa?
-19. `predict_linear` giả định gì khi dự báo time-to-exhaustion?
-20. Tại sao AOF rewrite làm file size dự báo tuyến tính kém chính xác?
-21. Tại sao metrics scrape bị mất không được tính như tỷ lệ lỗi bằng 0?
-22. Chỉ số nào phân biệt Redis node down và exporter down?
-23. Vì sao không đặt `userId` hay tên đầy đủ Redis key vào metric label?
-24. Global p99 có thể tính bằng trung bình p99 của các JVM không?
-25. Tại sao Alertmanager nên group và dedupe các pod cùng lỗi?
-26. Một cảnh báo cần runbook và owner vì lý do gì?
-27. Khi budget gần cạn, doanh nghiệp có thể thay release policy như thế nào?
-28. Vì sao không nên bỏ requests lỗi khỏi SLI để dashboard đẹp hơn?
-29. Khi p99 Java xấu mà Redis server execution nhanh, nên tìm vấn đề ở đâu?
-30. Báo cáo tuần cần gì để biến một xu hướng tăng thành hành động cụ thể?
+1. How do SLI, SLO, SLA, and error budget differ?
+2. Why does a successful Redis `PING` not prove the API meets its SLO?
+3. For a request-based SLO, should the denominator include every user-caused HTTP 4xx?
+4. How does a threshold-based latency SLI differ from a dashboard p99 chart?
+5. How many minutes of time-based error budget does a 99.9% 30-day SLO allow?
+6. Why is a time-based budget not automatically interchangeable with a request-based budget?
+7. What do burn rates of `1×` and `14.4×` mean?
+8. Why should burn-rate alerts pair a long window with a short window?
+9. If the long window still fails while the short window is healthy, how should paging behave?
+10. Why do low-traffic services need volume gating and synthetic probes?
+11. How do `used_memory`, RSS, and `maxmemory` differ?
+12. Why can 95% `used_memory/maxmemory` sometimes be normal for a cache?
+13. Why can 70% memory still be dangerous for a `noeviction` queue?
+14. Are rising Redis `expired_keys` always an error?
+15. Under which workloads are `blocked_clients` normal?
+16. Why does `XLEN` not equal unprocessed Stream jobs?
+17. What must be measured beyond `XPENDING` to verify jobs actually completed?
+18. When one Redis Cluster primary is hot, why can Cluster-wide total memory mislead you?
+19. What does `predict_linear` assume when forecasting time-to-exhaustion?
+20. Why do AOF rewrites make linear file-size forecasts inaccurate?
+21. Why must failed scrapes never be treated as a 0% error rate?
+22. Which metrics separate a dead Redis node from a dead exporter?
+23. Why should `userId` or full Redis keys never appear in metric labels?
+24. Can global p99 be computed by averaging per-JVM p99 values?
+25. Why should Alertmanager group and deduplicate pods failing for the same reason?
+26. Why does every alert need a runbook and an owner?
+27. When an error budget is nearly spent, how might an organization adjust release policy?
+28. Why should failing requests never be dropped from an SLI just to make dashboards look green?
+29. When Java p99 degrades while Redis server execution stays fast, where should you look?
+30. What must a weekly report include to convert a growth trend into concrete action?
 
-## 31. Tổng kết
+## 31. Summary
 
-**Giám sát Redis hiệu quả không dừng ở những ngưỡng CPU, RAM và số lượng connections.** Bắt đầu từ **SLI hướng người dùng**, thống nhất SLO theo cửa sổ và tập request/job, từ đó tính **error budget** và **burn rate** để phân biệt sự cố phải phản ứng ngay với biến động nhỏ đã kết thúc. Với lỗi nghiêm trọng, cảnh báo đa cửa sổ và volume gating giúp giảm false positives mà vẫn phát hiện tiêu ngân sách nhanh.
+**Effective Redis monitoring goes beyond bare CPU, RAM, and connection thresholds.** Start from **user-facing SLIs**, define SLOs with explicit windows and eligible populations, and use **error budgets** and **burn rates** to separate urgent incidents from brief resolved blips. For critical issues, multi-window alerts and volume gating cut false positives while still catching rapid budget drain.
 
-Với **xu hướng tăng trưởng**, quan sát tốc độ tăng memory/RSS, backlog Stream, AOF/disk, replica lag và số kết nối theo chu kỳ nghiệp vụ. Dự báo **time-to-limit** cùng lead time mở rộng quan trọng hơn một giá trị hiện tại đơn lẻ; không tin tuyệt đối vào đường hồi quy khi có seasonality, reshard hoặc thay đổi workload.
+For **growth trends**, track memory/RSS slopes, Stream backlogs, AOF/disk growth, replica lag, and connection growth across business cycles. Forecasting **time-to-limit** against provisioning lead times matters more than any single point-in-time number—yet never trust linear regressions blindly across seasonality, reshards, or workload shifts.
 
-Kết hợp Redis `INFO`, `MEMORY STATS`, `LATENCY HISTOGRAM`, `CLUSTER INFO`, Stream metrics với Java request/Redis client instrumentation, Prometheus/Alertmanager và runbooks. Mỗi alert cần **tác động, severity, owner, ngưỡng/cửa sổ, nguồn số liệu, cách xử lý và điều kiện khôi phục**. Tối ưu theo **độ tin cậy, tính đúng của dữ liệu và khả năng hành động**, không tối ưu để dashboard có nhiều tín hiệu xanh.
+Combine Redis `INFO`, `MEMORY STATS`, `LATENCY HISTOGRAM`, `CLUSTER INFO`, and Stream metrics with Java request/client instrumentation, Prometheus/Alertmanager, and runbooks. Every alert needs **impact, severity, owner, threshold/window, metric source, remediation steps, and recovery criteria**. Optimize for **reliability, data correctness, and actionability**, never just for making dashboards look green.
 
-### Tài liệu tham khảo
+### References
 
-- Redis Docs — [INFO command](https://redis.io/docs/latest/commands/info/): thống kê Redis server, clients, stats, memory, replication, persistence.
-- Redis Docs — [LATENCY HISTOGRAM](https://redis.io/docs/latest/commands/latency-histogram/) và [Latency monitoring](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency-monitor/).
-- Redis Docs — [Memory optimization](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/memory-optimization/) và [Key eviction](https://redis.io/docs/latest/develop/reference/eviction/).
-- Redis Docs — [Redis Streams](https://redis.io/docs/latest/develop/data-types/streams/) và [XINFO GROUPS](https://redis.io/docs/latest/commands/xinfo-groups/).
-- Redis Docs — [Replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/) và [Persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/).
+- Redis Docs — [INFO command](https://redis.io/docs/latest/commands/info/): statistics for server, clients, stats, memory, replication, and persistence.
+- Redis Docs — [LATENCY HISTOGRAM](https://redis.io/docs/latest/commands/latency-histogram/) and [Latency monitoring](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency-monitor/).
+- Redis Docs — [Memory optimization](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/memory-optimization/) and [Key eviction](https://redis.io/docs/latest/develop/reference/eviction/).
+- Redis Docs — [Redis Streams](https://redis.io/docs/latest/develop/data-types/streams/) and [XINFO GROUPS](https://redis.io/docs/latest/commands/xinfo-groups/).
+- Redis Docs — [Replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/) and [Persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/).
 - Prometheus documentation — [Query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/), [Alerting rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/), [Recording rules](https://prometheus.io/docs/prometheus/latest/configuration/recording_rules/).
-- Google SRE Workbook — [Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/) và [Error Budget Policy](https://sre.google/workbook/error-budget-policy/).
-- Micrometer — [Documentation](https://docs.micrometer.io/micrometer/reference/): Java counters, timers, histograms và exporter instrumentation.
-
+- Google SRE Workbook — [Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/) and [Error Budget Policy](https://sre.google/workbook/error-budget-policy/).
+- Micrometer — [Documentation](https://docs.micrometer.io/micrometer/reference/): Java counters, timers, histograms, and exporter instrumentation.

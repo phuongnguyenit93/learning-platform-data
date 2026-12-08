@@ -1,14 +1,14 @@
-# Phân biệt giao diện trừu tượng và thành phần cụ thể
+# Distinguishing Abstract Interfaces and Concrete Components
 
-Trong module **MODEL_VIEW_CONTROLLER**, MVC tổ chức ứng dụng web thành các trách nhiệm Model, View và Controller: quản lý trạng thái và nghiệp vụ, trình bày thông tin, tiếp nhận tương tác. Khi các trách nhiệm phối hợp, chúng cần những ranh giới trao đổi rõ ràng. Một bên có thể mô tả điều mình cần bằng **giao diện trừu tượng**; bên còn lại cung cấp **thành phần cụ thể** thực hiện hợp đồng đó.
+In the **MODEL_VIEW_CONTROLLER** module, MVC organizes a web application into Model, View, and Controller responsibilities: managing state and business logic, presenting information, and receiving interactions. When these responsibilities collaborate, they need clear exchange boundaries. One side can describe what it needs through an **abstract interface**; the other side supplies a **concrete component** that fulfills that contract.
 
-Phân biệt hai khái niệm này giúp ta thiết kế các phần ít phụ thuộc vào chi tiết triển khai. Controller có thể gọi một use case mà không cần biết dữ liệu được lưu bằng JPA hay một hệ quản trị cơ sở dữ liệu khác. View có thể nhận một hợp đồng dữ liệu ổn định mà không cần biết Model lấy dữ liệu từ đâu. Nhờ vậy, nhóm phát triển dễ thay đổi công nghệ, thay thế thành phần và kiểm thử từng phần.
+Distinguishing these two concepts helps us design parts with minimal coupling to implementation details. A Controller can call a use case without knowing whether data is stored via JPA or another database management system. A View can receive a stable data contract without knowing where the Model fetched the data from. Consequently, teams can more easily swap technologies, replace components, and test parts independently.
 
-## 1. Giao diện trừu tượng là gì?
+## 1. What Is an Abstract Interface?
 
-Giao diện trừu tượng mô tả **một thành phần cung cấp khả năng gì và những điều kiện trao đổi dữ liệu ra sao**, nhưng không buộc bên sử dụng phải biết cách khả năng đó được thực hiện. Nó là một hợp đồng giữa bên yêu cầu và bên cung cấp.
+An abstract interface describes **what capability a component provides and under what data-exchange conditions**, without forcing the consumer to know how that capability is implemented. It serves as a contract between the requester and the provider.
 
-Trong Java, từ khóa **interface** là cách phổ biến để biểu diễn hợp đồng ở mức kiểu dữ liệu:
+In Java, the **interface** keyword is the common way to express a contract at the type level:
 
 ~~~java
 public interface OrderRepository {
@@ -17,25 +17,25 @@ public interface OrderRepository {
 }
 ~~~
 
-Hợp đồng trên cho biết bên gọi có thể lưu một đơn hàng và tìm đơn hàng theo mã. Nó không nói dữ liệu được lưu trong PostgreSQL, MongoDB, bộ nhớ hay một dịch vụ bên ngoài. Bên gọi chỉ cần dựa vào những thao tác đã công bố.
+The contract above tells the caller it can save an order and find an order by ID. It does not say whether data is stored in PostgreSQL, MongoDB, memory, or an external service. The caller only relies on the published operations.
 
-Khái niệm trừu tượng rộng hơn từ khóa Java **interface**. Một hợp đồng có thể được biểu diễn bằng:
+The concept of abstraction is broader than the Java **interface** keyword. A contract can be expressed by:
 
-- Interface hoặc abstract class trong mã nguồn.
-- Kiểu dữ liệu đầu vào và đầu ra như request DTO, command, response DTO hoặc view model.
-- API HTTP với endpoint, phương thức, cấu trúc request, response và mã lỗi được quy định.
-- Sự kiện hoặc thông điệp có cấu trúc mà các thành phần trao đổi.
-- Một giao thức hoặc quy ước gọi giữa hai thành phần.
+- An interface or abstract class in source code.
+- Input and output data types such as request DTO, command, response DTO, or view model.
+- An HTTP API with specified endpoints, methods, request/response structures, and error codes.
+- Structured events or messages exchanged between components.
+- A protocol or calling convention between two components.
 
-Không phải mọi DTO đều là interface Java. DTO là hợp đồng dữ liệu: nó quy định thông tin được truyền đi. Interface Java thường mô tả các thao tác mà một đối tượng có thể cung cấp. Hai hình thức này có thể bổ trợ cho nhau.
+Not every DTO is a Java interface. A DTO is a data contract: it specifies the information transmitted. A Java interface typically describes operations an object can provide. These two forms can complement each other.
 
-Một hợp đồng tốt cần nói rõ ý nghĩa của thao tác, dữ liệu đầu vào, kết quả, lỗi có thể xảy ra và những điều kiện mà bên sử dụng được phép kỳ vọng. Chỉ khai báo tên phương thức mà không xác định ngữ nghĩa thì chưa đủ để các bên phối hợp an toàn.
+A good contract clearly states the meaning of operations, input data, results, possible errors, and preconditions/guarantees the consumer may rely on. Merely declaring method names without defining semantics is not enough for safe collaboration.
 
-## 2. Thành phần cụ thể là gì?
+## 2. What Is a Concrete Component?
 
-Thành phần cụ thể là phần mã hoặc dịch vụ thực sự thực hiện công việc. Nó cung cấp hành vi theo một hợp đồng đã xác định, đồng thời có thể sử dụng các chi tiết kỹ thuật như cơ sở dữ liệu, framework, template engine, file system hoặc HTTP client.
+A concrete component is the code or service that actually performs the work. It delivers behavior according to a defined contract while using technical details such as databases, frameworks, template engines, file systems, or HTTP clients.
 
-Ví dụ, một lớp có thể triển khai hợp đồng lưu trữ đơn hàng:
+For example, a class can implement the order persistence contract:
 
 ~~~java
 public final class JpaOrderRepository implements OrderRepository {
@@ -58,55 +58,55 @@ public final class JpaOrderRepository implements OrderRepository {
 }
 ~~~
 
-**JpaOrderRepository** là một triển khai cụ thể. Nó chuyển đổi đối tượng nghiệp vụ sang entity lưu trữ và sử dụng một repository của Spring Data. Lớp gọi thông qua **OrderRepository** không cần biết những chi tiết đó.
+**JpaOrderRepository** is a concrete implementation. It converts domain objects into persistence entities and uses a Spring Data repository. Callers interacting through **OrderRepository** do not need to know those details.
 
-Một hợp đồng có thể có một hoặc nhiều triển khai cụ thể. Ví dụ, ứng dụng có thể dùng **JpaOrderRepository** trong môi trường chạy thật và **InMemoryOrderRepository** trong kiểm thử. Các triển khai có thể khác nhau về công nghệ nhưng phải giữ cùng ý nghĩa hợp đồng.
+One contract can have one or more concrete implementations. For instance, an application might use **JpaOrderRepository** in production and **InMemoryOrderRepository** in tests. Implementations can differ technologically yet must preserve the same contract semantics.
 
-## 3. So sánh hai khái niệm
+## 3. Comparing the Two Concepts
 
-| Khía cạnh | Giao diện trừu tượng | Thành phần cụ thể |
+| Aspect | Abstract interface | Concrete component |
 | --- | --- | --- |
-| Trả lời câu hỏi | Cần cung cấp khả năng gì? | Khả năng đó được thực hiện thế nào? |
-| Nội dung | Hợp đồng, thao tác, kiểu dữ liệu, ngữ nghĩa | Thuật toán, truy vấn, gọi framework, xử lý thực tế |
-| Phụ thuộc | Cố gắng ổn định trước thay đổi triển khai | Có thể phụ thuộc vào công nghệ hoặc hạ tầng |
-| Thay đổi | Thay đổi khi nhu cầu hoặc hợp đồng thay đổi | Thay đổi khi cách thực hiện hoặc công nghệ thay đổi |
-| Ví dụ | OrderRepository, PlaceOrderUseCase, OrderPageData | JpaOrderRepository, PlaceOrderService, Thymeleaf template |
+| Answers the question | What capability needs to be provided? | How is that capability carried out? |
+| Content | Contract, operations, data types, semantics | Algorithms, queries, framework calls, actual execution |
+| Dependencies | Strives to remain stable against implementation changes | May depend on technologies or infrastructure |
+| Changes | Changes when requirements or contracts change | Changes when implementation details or technologies change |
+| Examples | OrderRepository, PlaceOrderUseCase, OrderPageData | JpaOrderRepository, PlaceOrderService, Thymeleaf template |
 
-Hai khái niệm này không phải hai loại thành phần tách biệt tuyệt đối. Một lớp cụ thể có thể cung cấp nhiều interface; một interface có thể được nhiều lớp triển khai. Một lớp cũng có thể là thành phần cụ thể của MVC và đồng thời phụ thuộc vào các hợp đồng trừu tượng khác.
+These two concepts are not mutually exclusive kinds of components. A concrete class can provide multiple interfaces; an interface can be implemented by multiple classes. A class can also be a concrete MVC component while depending on other abstract contracts.
 
-## 4. Phân biệt ở từng phần của MVC
+## 4. Distinguishing Them in Each Part of MVC
 
-Model, View và Controller trước hết là **vai trò kiến trúc**, không phải tên bắt buộc của ba interface Java. Khi thiết kế một ứng dụng, ta xác định hợp đồng tại những ranh giới cần tách biệt và chọn thành phần cụ thể thực hiện hợp đồng đó.
+Model, View, and Controller are first and foremost **architectural roles**, not mandatory names of three Java interfaces. When designing an application, we identify contracts at boundaries requiring isolation and select concrete components to fulfill them.
 
-### Model và các hợp đồng nghiệp vụ
+### Model and Business Contracts
 
-Model giữ dữ liệu và quy tắc có ý nghĩa nghiệp vụ. Những lớp miền như **Order** hoặc **Product** thường là các lớp cụ thể thể hiện trạng thái và hành vi. Khi cần tách nghiệp vụ khỏi lưu trữ, ta định nghĩa một hợp đồng repository hoặc use case.
+The Model holds data and rules with business meaning. Domain classes such as **Order** or **Product** are usually concrete classes expressing state and behavior. When business logic must be decoupled from storage, we define a repository or use-case contract.
 
-- Hợp đồng **OrderRepository** mô tả thao tác lưu và truy xuất đơn hàng.
-- Triển khai **JpaOrderRepository** dùng JPA để truy cập cơ sở dữ liệu.
-- Triển khai **InMemoryOrderRepository** giữ dữ liệu trong bộ nhớ để kiểm thử hoặc dùng trong một tình huống phù hợp.
-- Hợp đồng **PlaceOrderUseCase** mô tả hành động đặt hàng.
-- Triển khai **PlaceOrderService** điều phối các quy tắc và thao tác cần thiết để đặt hàng.
+- The **OrderRepository** contract describes operations to save and retrieve orders.
+- The **JpaOrderRepository** implementation uses JPA to access the database.
+- The **InMemoryOrderRepository** implementation keeps data in memory for testing or suitable scenarios.
+- The **PlaceOrderUseCase** contract describes the order placement action.
+- The **PlaceOrderService** implementation coordinates the rules and operations needed to place an order.
 
-Không nên nhầm Model với interface. Một đối tượng miền có thể là lớp cụ thể vì nó chứa trạng thái và quy tắc trực tiếp. Việc tạo interface cho mọi entity không làm mô hình nghiệp vụ tự động tốt hơn.
+Do not confuse the Model with an interface. A domain object can be a concrete class because it directly holds state and rules. Creating an interface for every entity does not automatically make a business model better.
 
-### Controller và hợp đồng use case
+### Controller and Use-Case Contracts
 
-Controller là nơi tiếp nhận request HTTP. Controller thường là một lớp cụ thể gắn với framework web, route và HTTP method. Để không phụ thuộc vào một dịch vụ nghiệp vụ cụ thể, Controller có thể gọi qua hợp đồng use case.
+The Controller is where HTTP requests are received. A Controller is typically a concrete class tied to a web framework, routes, and HTTP methods. To avoid coupling to a specific business service implementation, the Controller can invoke through a use-case contract.
 
-Ví dụ, Controller chỉ cần biết rằng nó có thể gọi **PlaceOrderUseCase** với một lệnh đặt hàng và nhận lại mã đơn hàng. Nó không cần biết dịch vụ đang dùng JPA, gửi thông điệp hay gọi một hệ thống khác.
+For example, the Controller only needs to know that it can call **PlaceOrderUseCase** with an order command and receive an order ID back. It does not need to know whether the service uses JPA, sends messages, or calls an external system.
 
-### View và hợp đồng trình bày
+### View and Presentation Contracts
 
-View là vai trò trình bày dữ liệu. Hợp đồng ở ranh giới này thường là view model hoặc response DTO, quy định chính xác các trường cần hiển thị. Một template Thymeleaf, JSP hoặc một component giao diện phía client là cách triển khai trình bày cụ thể.
+The View is the data presentation role. The contract at this boundary is usually a view model or response DTO specifying the exact fields to display. A Thymeleaf template, JSP, or client-side UI component is a concrete presentation implementation.
 
-Ví dụ, **OrderPageData** có thể cung cấp mã đơn, nhãn trạng thái và tổng tiền đã định dạng. Template nhận các trường đó để dựng HTML. Template không cần biết phép tính tổng tiền được thực hiện ở đâu hoặc dữ liệu được lưu trong bảng nào.
+For example, **OrderPageData** can provide the order number, status label, and formatted total. The template receives those fields to render HTML. The template does not need to know where the total was computed or which table stores the data.
 
-Một template không nhất thiết phải triển khai interface Java. Trong nhiều framework, hợp đồng trình bày được thể hiện bằng tên view, các thuộc tính trong model hoặc cấu trúc JSON. Cần xem xét cơ chế cụ thể của framework thay vì áp đặt cùng một hình thức interface cho mọi View.
+A template does not necessarily implement a Java interface. In many frameworks, the presentation contract is expressed via view names, model attributes, or JSON structures. Consider each framework's specific mechanism instead of forcing the same interface form onto every View.
 
-## 5. Ví dụ: Controller phụ thuộc vào hợp đồng, dịch vụ thực hiện nghiệp vụ
+## 5. Example: Controller Depends on Contract, Service Executes Business Logic
 
-Giả sử ứng dụng có chức năng tạo đơn hàng. Ta định nghĩa hợp đồng use case:
+Suppose the application has an order creation feature. We define the use-case contract:
 
 ~~~java
 public interface PlaceOrderUseCase {
@@ -114,7 +114,7 @@ public interface PlaceOrderUseCase {
 }
 ~~~
 
-Lệnh đầu vào là một hợp đồng dữ liệu:
+The input command is a data contract:
 
 ~~~java
 public record PlaceOrderCommand(
@@ -123,7 +123,7 @@ public record PlaceOrderCommand(
 ) {}
 ~~~
 
-Một dịch vụ cụ thể triển khai hợp đồng và sử dụng Model cùng repository:
+A concrete service implements the contract and uses the Model and repository:
 
 ~~~java
 public final class PlaceOrderService implements PlaceOrderUseCase {
@@ -143,7 +143,7 @@ public final class PlaceOrderService implements PlaceOrderUseCase {
 }
 ~~~
 
-Controller tiếp nhận form, chuyển dữ liệu sang command và gọi hợp đồng:
+The Controller receives the form, converts data into a command, and calls the contract:
 
 ~~~java
 @Controller
@@ -168,20 +168,20 @@ public class OrderController {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- **PlaceOrderUseCase** là hợp đồng trừu tượng mà Controller cần.
-- **PlaceOrderService** là triển khai cụ thể thực hiện use case.
-- **OrderRepository** là hợp đồng lưu trữ mà dịch vụ cần.
-- **JpaOrderRepository** có thể là triển khai cụ thể dùng JPA.
-- **OrderForm** là dữ liệu nhận từ biểu mẫu; nó được chuyển thành command trước khi đi vào use case.
-- **OrderController** là thành phần web cụ thể; nó tiếp nhận HTTP và chọn response chuyển hướng.
+- **PlaceOrderUseCase** is the abstract contract that the Controller requires.
+- **PlaceOrderService** is the concrete implementation executing the use case.
+- **OrderRepository** is the storage contract required by the service.
+- **JpaOrderRepository** can be a concrete implementation using JPA.
+- **OrderForm** is data received from the form; it is converted to a command before entering the use case.
+- **OrderController** is a concrete web component; it receives HTTP requests and selects a redirect response.
 
-Điểm quan trọng là Controller không gọi trực tiếp một lớp JPA hoặc tự thực hiện quy tắc tạo đơn. Hợp đồng làm rõ nhu cầu của Controller; dịch vụ cụ thể chịu trách nhiệm thực hiện nghiệp vụ.
+The key point is that the Controller does not call a JPA class directly or execute order creation rules itself. The contract clarifies what the Controller needs; the concrete service handles executing the business logic.
 
-## 6. Quan hệ phụ thuộc và luồng thực thi
+## 6. Dependency Relationships and Execution Flow
 
-Khi đọc sơ đồ kiến trúc, cần phân biệt **hướng phụ thuộc trong mã nguồn** và **luồng gọi khi chương trình chạy**. Controller biên dịch dựa trên kiểu **PlaceOrderUseCase**. Khi ứng dụng khởi động, bộ tiêm phụ thuộc có thể cung cấp đối tượng **PlaceOrderService** cho Controller. Khi người dùng gửi request, Controller gọi phương thức trên đối tượng cụ thể đó.
+When reading architecture diagrams, distinguish **source-code dependency direction** from **runtime call flow**. The Controller compiles against the **PlaceOrderUseCase** type. When the application starts, the dependency injector can provide a **PlaceOrderService** instance to the Controller. When a user sends a request, the Controller invokes the method on that concrete instance.
 
 ~~~mermaid
 classDiagram
@@ -204,50 +204,50 @@ classDiagram
     class JpaOrderRepository {
         +save(Order order)
     }
-    OrderController --> PlaceOrderUseCase : phụ thuộc vào
-    PlaceOrderService ..|> PlaceOrderUseCase : triển khai
-    PlaceOrderService --> OrderRepository : phụ thuộc vào
-    JpaOrderRepository ..|> OrderRepository : triển khai
+    OrderController --> PlaceOrderUseCase : depends on
+    PlaceOrderService ..|> PlaceOrderUseCase : implements
+    PlaceOrderService --> OrderRepository : depends on
+    JpaOrderRepository ..|> OrderRepository : implements
 ~~~
 
-Trong sơ đồ lớp, mũi tên nét đứt với tam giác rỗng biểu diễn quan hệ triển khai interface. Mũi tên phụ thuộc cho thấy lớp sử dụng một hợp đồng. Khi chạy, lời gọi đi qua đối tượng cụ thể đã được cấu hình:
+In the class diagram, dashed arrows with hollow triangles denote interface implementation. Dependency arrows show which contract a class uses. At runtime, calls travel through the configured concrete objects:
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant C as OrderController
     participant U as PlaceOrderService
     participant R as JpaOrderRepository
-    participant DB as Cơ sở dữ liệu
+    participant DB as Database
     User->>C: POST /orders
     C->>U: execute(command)
-    U->>U: Tạo và kiểm tra Order
+    U->>U: Create and validate Order
     U->>R: save(order)
     R->>DB: INSERT / UPDATE
-    DB-->>R: Kết quả lưu
-    R-->>U: Hoàn tất
+    DB-->>R: Save result
+    R-->>U: Done
     U-->>C: OrderId
-    C-->>User: Redirect đến trang đơn hàng
+    C-->>User: Redirect to order page
 ~~~
 
-Sơ đồ trình tự mô tả một cách triển khai cụ thể. Nếu thay repository JPA bằng repository trong bộ nhớ, Controller và hợp đồng use case không cần thay đổi, miễn là triển khai mới đáp ứng đúng hợp đồng.
+The sequence diagram describes one concrete execution. If the JPA repository is swapped for an in-memory repository, the Controller and use-case contract do not need to change, provided the new implementation satisfies the contract.
 
-## 7. Thành phần cụ thể được chọn như thế nào?
+## 7. How Are Concrete Components Selected?
 
-Ứng dụng cần một cơ chế gắn hợp đồng với triển khai. Cách phổ biến là **dependency injection** (tiêm phụ thuộc): thành phần cần sử dụng khai báo kiểu hợp đồng trong constructor; cấu hình ứng dụng hoặc framework cung cấp đối tượng triển khai phù hợp.
+The application needs a mechanism to bind contracts to implementations. The common way is **dependency injection**: the consuming component declares the contract type in its constructor; application configuration or the framework supplies the appropriate implementation object.
 
-Ví dụ với Spring, một lớp triển khai có thể được đăng ký làm bean:
+With Spring, an implementation class can be registered as a bean:
 
 ~~~java
 @Service
 public final class PlaceOrderService implements PlaceOrderUseCase {
-    // Constructor và phần xử lý nghiệp vụ
+    // Constructor and business logic
 }
 ~~~
 
-Nếu chỉ có một bean phù hợp, Spring có thể tiêm bean đó vào constructor của Controller. Khi có nhiều triển khai, cấu hình cần xác định rõ bean nào được chọn, chẳng hạn bằng qualifier hoặc cấu hình có điều kiện. Không nên dựa vào lựa chọn ngầm nếu nhiều triển khai có ý nghĩa khác nhau.
+If only one matching bean exists, Spring can inject that bean into the Controller's constructor. When multiple implementations exist, configuration must explicitly identify which bean is selected, for instance via qualifiers or conditional configuration. Do not rely on implicit selection when multiple implementations carry different meanings.
 
-Tiêm phụ thuộc cũng có thể thực hiện thủ công trong composition root của ứng dụng:
+Dependency injection can also be performed manually in the application's composition root:
 
 ~~~java
 OrderRepository repository = new JpaOrderRepository(dataRepository);
@@ -255,45 +255,45 @@ PlaceOrderUseCase useCase = new PlaceOrderService(repository);
 OrderController controller = new OrderController(useCase);
 ~~~
 
-Ví dụ này cho thấy nơi khởi tạo ứng dụng biết các lớp cụ thể và kết nối chúng với nhau. Các lớp nghiệp vụ vẫn có thể phụ thuộc vào hợp đồng.
+This example shows that the application startup site knows the concrete classes and wires them together. Business classes can still depend solely on contracts.
 
-## 8. Lợi ích và giới hạn
+## 8. Benefits and Limitations
 
-Sử dụng hợp đồng trừu tượng tại ranh giới phù hợp mang lại một số lợi ích:
+Using abstract contracts at appropriate boundaries provides several benefits:
 
-- **Giảm phụ thuộc vào công nghệ.** Controller không cần biết chi tiết JPA, SQL hoặc nhà cung cấp dịch vụ.
-- **Dễ thay thế triển khai.** Có thể dùng adapter khác khi đổi cơ sở dữ liệu, tích hợp API hoặc môi trường chạy.
-- **Dễ kiểm thử.** Có thể thay phụ thuộc thật bằng fake hoặc stub để kiểm tra hành vi của thành phần đang xét.
-- **Làm rõ trách nhiệm.** Hợp đồng cho biết thành phần cần gì và cung cấp gì, giúp việc đọc mã và phân chia công việc dễ hơn.
-- **Giữ ranh giới dữ liệu.** DTO và view model giới hạn thông tin đi qua mỗi ranh giới, giảm nguy cơ làm lộ cấu trúc nội bộ.
+- **Reduced coupling to technology.** The Controller does not need to know details of JPA, SQL, or service providers.
+- **Easier implementation replacement.** Different adapters can be used when switching databases, API integrations, or runtime environments.
+- **Easier testing.** Real dependencies can be replaced with fakes or stubs to verify the behavior of the component under test.
+- **Clearer responsibilities.** Contracts state what a component requires and provides, making code easier to read and work easier to divide.
+- **Preserved data boundaries.** DTOs and view models restrict information crossing each boundary, reducing the risk of exposing internal structure.
 
-Tuy vậy, mỗi interface cũng tạo thêm một hợp đồng phải duy trì. Nếu một lớp chỉ có một triển khai ổn định, không có ranh giới cần bảo vệ và không có nhu cầu thay thế hoặc kiểm thử độc lập, việc tạo interface riêng có thể chỉ làm mã nguồn dài hơn. Trừu tượng hóa quá sớm dễ tạo ra nhiều lớp chuyển tiếp, tên gọi chung chung và hợp đồng không phản ánh nhu cầu thật.
+However, every interface also introduces another contract to maintain. If a class has only one stable implementation, no boundary needing protection, and no requirement for swapping or isolated testing, creating a separate interface may merely lengthen the codebase. Premature abstraction easily produces pass-through layers, generic names, and contracts that do not reflect real needs.
 
-Không nên tạo interface chỉ vì một lớp có hậu tố **Service**, **Controller** hoặc **Repository**. Hãy tạo hợp đồng khi có một ranh giới có ý nghĩa: bên sử dụng cần một khả năng ổn định, còn cách cung cấp khả năng đó có thể thay đổi hoặc cần được cô lập.
+Do not create an interface solely because a class has a **Service**, **Controller**, or **Repository** suffix. Create a contract when there is a meaningful boundary: the consumer needs a stable capability, while the way that capability is provided may change or needs isolation.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Controller phụ thuộc trực tiếp vào lớp lưu trữ cụ thể | Đổi công nghệ lưu trữ có thể kéo theo sửa Controller | Đặt hợp đồng tại ranh giới phù hợp và để adapter cụ thể triển khai |
-| Interface công khai các kiểu của framework hoặc ORM | Hợp đồng bị khóa vào một công nghệ | Dùng kiểu dữ liệu có ý nghĩa ở ranh giới, chuyển đổi ở adapter |
-| Tạo interface cho mọi lớp dù không có nhu cầu tách biệt | Tăng số lượng kiểu và chi phí bảo trì | Chỉ trừu tượng hóa ranh giới có lý do rõ ràng |
-| Nhiều triển khai nhưng không có quy tắc chọn | Ứng dụng có thể tiêm nhầm thành phần hoặc khởi động thất bại | Cấu hình rõ bean, qualifier hoặc factory |
-| Các triển khai cùng interface nhưng hành vi khác nghĩa | Bên gọi không thể tin cậy hợp đồng | Quy định ngữ nghĩa, lỗi và điều kiện; kiểm thử mọi triển khai theo cùng hợp đồng |
-| Đưa quy tắc nghiệp vụ vào adapter kỹ thuật | Nghiệp vụ có thể bị bỏ qua khi đổi đường gọi | Đặt quy tắc trong Model hoặc use case, giữ adapter tập trung vào chuyển đổi và giao tiếp |
+| Controller depends directly on concrete persistence class | Changing storage technology can force Controller edits | Place a contract at the appropriate boundary and have a concrete adapter implement it |
+| Interface exposes framework or ORM types | Contract is locked to a single technology | Use meaningful types at the boundary and convert inside the adapter |
+| Creating interfaces for every class without needing separation | Increases type count and maintenance overhead | Only abstract boundaries that have a clear justification |
+| Multiple implementations without selection rules | Application may inject the wrong component or fail startup | Explicitly configure beans, qualifiers, or factories |
+| Implementations of the same interface have conflicting semantics | Callers cannot rely on the contract | Specify semantics, errors, and conditions; test every implementation against the same contract |
+| Putting business rules into technical adapters | Business logic may be bypassed when call paths change | Place rules in Model or use case; keep adapters focused on translation and communication |
 
-Một interface chỉ hữu ích khi các triển khai có thể thay thế nhau theo đúng kỳ vọng của bên gọi. Nếu một triển khai âm thầm bỏ qua thao tác lưu, trả kết quả không đúng quy ước hoặc dùng cách xử lý lỗi khác nghĩa, nó không thực hiện đúng hợp đồng dù vẫn biên dịch thành công.
+An interface is only useful when implementations are substitutable according to caller expectations. If one implementation silently ignores a save operation, returns results violating convention, or uses semantically different error handling, it fails to fulfill the contract even if it compiles cleanly.
 
-## 10. Kiểm thử hợp đồng và triển khai
+## 10. Testing Contracts and Implementations
 
-Có thể kiểm thử ở nhiều mức:
+Tests can be written at multiple levels:
 
-- **Kiểm thử thành phần sử dụng hợp đồng:** truyền một fake hoặc mock vào Controller/use case để xác nhận lời gọi, dữ liệu và phản hồi được xử lý đúng.
-- **Kiểm thử triển khai cụ thể:** kiểm tra adapter JPA lưu và đọc dữ liệu đúng, ánh xạ entity sang domain object đúng, và xử lý trường hợp không tìm thấy.
-- **Kiểm thử hợp đồng dùng chung:** chạy cùng một bộ tình huống trên các triển khai của một interface. Ví dụ, cả repository trong bộ nhớ và repository JPA đều phải giữ đúng quy ước lưu, tìm và trả kết quả.
-- **Kiểm thử tích hợp:** khởi tạo cấu hình thật để xác nhận framework đã nối đúng Controller, use case, repository và View.
+- **Testing consumers of a contract:** pass a fake or mock into the Controller/use case to verify calls, data, and responses are handled properly.
+- **Testing concrete implementations:** verify the JPA adapter saves and reads data accurately, maps entities to domain objects correctly, and handles not-found cases.
+- **Shared contract tests:** run the same suite of scenarios across implementations of an interface. For example, both an in-memory repository and a JPA repository must uphold the same conventions for saving, finding, and returning results.
+- **Integration tests:** initialize real configuration to verify the framework wires Controller, use case, repository, and View correctly.
 
-Ví dụ một fake repository đơn giản:
+Example of a simple fake repository:
 
 ~~~java
 public final class InMemoryOrderRepository implements OrderRepository {
@@ -311,21 +311,21 @@ public final class InMemoryOrderRepository implements OrderRepository {
 }
 ~~~
 
-Fake này có thể hỗ trợ kiểm thử use case mà không cần khởi động cơ sở dữ liệu. Khi dùng trong kiểm thử, nó vẫn cần tuân thủ cùng ngữ nghĩa của **OrderRepository** mà triển khai thật phải đáp ứng.
+This fake supports testing use cases without starting a database. When used in tests, it must still adhere to the same **OrderRepository** semantics that the real implementation must satisfy.
 
-## 11. Cách quyết định có cần một giao diện trừu tượng hay không
+## 11. How to Decide Whether an Abstract Interface Is Needed
 
-Trước khi tạo interface hoặc một lớp adapter, hãy trả lời các câu hỏi sau:
+Before creating an interface or adapter class, answer these questions:
 
-1. Thành phần sử dụng cần khả năng nào? Viết hợp đồng bằng ngôn ngữ nghiệp vụ hoặc ngôn ngữ của use case.
-2. Có chi tiết kỹ thuật nào cần được giữ bên ngoài thành phần sử dụng không? Nếu có, đặt ranh giới tại nơi chi tiết đó bắt đầu.
-3. Có khả năng cần nhiều triển khai, thay đổi công nghệ hoặc thay thế trong kiểm thử không? Nếu có, hợp đồng trừu tượng có thể mang lại giá trị.
-4. Các triển khai có thể tuân thủ cùng một ý nghĩa và điều kiện không? Nếu không, có thể chúng đang đại diện cho những hợp đồng khác nhau.
-5. Hợp đồng có đang để lộ kiểu của framework, ORM hoặc chi tiết lưu trữ không? Nếu có, xem xét chuyển đổi dữ liệu tại adapter.
-6. Chi phí duy trì interface có tương xứng với lợi ích của ranh giới không? Nếu không, một lớp cụ thể với constructor rõ ràng có thể đã đủ.
+1. What capability does the consuming component need? Write the contract in business or use-case language.
+2. Are there technical details that must be kept outside the consuming component? If yes, place a boundary where those details begin.
+3. Is there a likelihood of needing multiple implementations, changing technologies, or swapping in tests? If yes, an abstract contract can add value.
+4. Can all implementations adhere to the same semantics and conditions? If not, they may actually represent different contracts.
+5. Is the contract leaking framework, ORM, or storage types? If yes, consider converting data at the adapter.
+6. Is the cost of maintaining the interface proportionate to the benefit of the boundary? If not, a concrete class with a clear constructor may suffice.
 
-Với MVC, có thể bắt đầu bằng cách xác định nơi Controller giao tiếp với use case, nơi use case giao tiếp với lưu trữ hoặc dịch vụ bên ngoài, và nơi dữ liệu được chuyển sang View. Sau đó chỉ tạo các hợp đồng cần thiết cho những ranh giới có khả năng thay đổi hoặc cần kiểm thử độc lập.
+In MVC, you can start by identifying where the Controller communicates with use cases, where use cases communicate with storage or external services, and where data is handed to Views. Then create contracts only for boundaries likely to change or needing independent testing.
 
-## Kết luận
+## Conclusion
 
-Giao diện trừu tượng mô tả hợp đồng mà bên sử dụng có thể dựa vào; thành phần cụ thể cung cấp cách thực hiện hợp đồng đó. Trong MVC, Controller có thể gọi use case qua interface, Model có thể dùng repository contract để tách nghiệp vụ khỏi lưu trữ, còn View nhận dữ liệu trình bày qua DTO hoặc view model. Khi đặt trừu tượng hóa đúng ranh giới và giữ cho mọi triển khai tuân thủ cùng ngữ nghĩa, ứng dụng dễ thay đổi, kiểm thử và phát triển theo từng phần hơn.
+An abstract interface describes a contract that consumers can rely on; a concrete component supplies the implementation of that contract. In MVC, the Controller can invoke use cases via interfaces, the Model can use repository contracts to decouple business logic from storage, and the View receives presentation data via DTOs or view models. When abstractions sit at the right boundaries and every implementation honors the same semantics, the application becomes easier to evolve, test, and grow piece by piece.

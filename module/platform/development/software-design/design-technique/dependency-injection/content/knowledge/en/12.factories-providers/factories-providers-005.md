@@ -1,23 +1,23 @@
-# Provider, Supplier và ngữ nghĩa tạo mới hoặc trả về instance dùng chung
+# Provider, Supplier, and Semantics of Fresh Creation vs. Returning a Shared Instance
 
-Trong **Dependency Injection (DI)**, truyền trực tiếp một dependency qua constructor là cách đơn giản để nói rằng service cần đối tượng ấy để làm việc. Tuy nhiên, có lúc service cần **lấy một đối tượng khi thực hiện nghiệp vụ**, chẳng hạn mở một phiên xuất tệp riêng cho từng lần chạy, tạo một đơn vị công việc theo request, hoặc trì hoãn việc khởi tạo một client tốn tài nguyên. Khi đó, ta có thể truyền **Supplier**, **Provider** hoặc **factory** thay cho một instance có sẵn.
+In **Dependency Injection (DI)**, passing a dependency directly via a constructor is a simple way to state that a service needs that object to do its job. However, sometimes a service needs to **obtain an object while performing business work**, such as opening a separate file export session per run, creating a unit of work per request, or deferring the initialization of a resource-heavy client. In those cases, you can pass a **Supplier**, **Provider**, or **factory** instead of a pre-built instance.
 
-Điểm dễ nhầm là: **việc nhận một `Supplier<T>` hoặc `Provider<T>` không tự nói lên mỗi lần gọi `get()` sẽ tạo đối tượng mới hay trả về cùng một đối tượng**. Quy tắc đó nằm ở cách đăng ký, cách triển khai, scope, và hợp đồng mà composition root cung cấp.
+A common pitfall is: **receiving a `Supplier<T>` or `Provider<T>` does not by itself state whether each call to `get()` creates a new object or returns the same object**. That rule resides in the registration, implementation, scope, and contract supplied by the composition root.
 
-Bài học thuộc chương **Factory và Provider** của module Dependency Injection. Ta sẽ thực hành **constructor injection, composition root, quản lý scope và vòng đời bằng Java thuần**, sau đó liên hệ cách DI container giải quyết Provider theo cấu hình. Trọng tâm là xác định đúng **danh tính đối tượng, thời điểm cấp phát và quyền sở hữu tài nguyên**.
+This lesson belongs to the **Factory and Provider** chapter of the Dependency Injection module. We will practice **constructor injection, composition root, scope, and lifecycle management in plain Java**, then connect those concepts to how a DI container resolves Providers based on configuration. The focus is on accurately determining **object identity, allocation timing, and resource ownership**.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt một **dependency instance** với một **đối tượng có khả năng cung cấp dependency**.
-- Giải thích chính xác vai trò của `java.util.function.Supplier<T>` và Provider trong các DI framework.
-- Phân biệt **tạo mới mỗi lần**, **dùng chung**, **khởi tạo lười rồi dùng chung** và **tái sử dụng trong một scope xác định**.
-- Viết contract rõ ràng cho factory/provider, tránh lỗi lấy nhầm instance hoặc đóng một tài nguyên dùng chung.
-- Lắp ghép chương trình Java thuần, kiểm thử số instance được tạo và trạng thái đóng tài nguyên.
-- Nhận biết khi nào nên inject thẳng dependency qua constructor, khi nào nên dùng Supplier/Provider/factory.
+- Distinguish a **dependency instance** from an **object capable of providing a dependency**.
+- Explain accurately the roles of `java.util.function.Supplier<T>` and Provider in DI frameworks.
+- Distinguish **fresh creation every time**, **shared instance**, **lazy initialization then shared**, and **reuse within a defined scope**.
+- Write clear contracts for factories/providers, avoiding retrieving the wrong instance or closing a shared resource.
+- Assemble a plain Java program, and test the number of created instances and resource closing states.
+- Recognize when to inject a dependency directly via constructor and when to use a Supplier/Provider/factory.
 
-## 1. Inject một instance khác với inject khả năng lấy instance
+## 1. Injecting an Instance Differs from Injecting the Capability to Obtain an Instance
 
-Với constructor injection trực tiếp:
+With direct constructor injection:
 
 ~~~java
 final class ReportService {
@@ -29,9 +29,9 @@ final class ReportService {
 }
 ~~~
 
-Composition root đưa **một tham chiếu cụ thể** vào `ReportService` khi tạo service. Trong suốt vòng đời của service, trường `repository` trỏ đến tham chiếu đó, trừ khi thiết kế có cơ chế thay đổi riêng.
+The composition root passes **one concrete reference** into `ReportService` when constructing the service. Throughout the service's lifetime, the `repository` field points to that reference, unless the design includes a separate replacement mechanism.
 
-Nếu thay bằng `Supplier<ReportRepository>`:
+If replaced with `Supplier<ReportRepository>`:
 
 ~~~java
 import java.util.Objects;
@@ -47,23 +47,23 @@ final class ReportService {
     void generate() {
         ReportRepository repository =
                 Objects.requireNonNull(repositories.get());
-        // Sử dụng repository cho lần generate hiện tại.
+        // Use repository for the current generate invocation.
     }
 }
 ~~~
 
-Service giờ giữ một **đối tượng cung cấp dependency**. Nó quyết định **khi nào** cần gọi `get()`, nhưng **chưa biết** `get()` có tạo mới hay tái sử dụng một instance.
+The service now holds a **dependency-providing object**. It decides **when** to call `get()`, yet **does not know** whether `get()` creates a new instance or reuses one.
 
-Có hai cấp danh tính cần phân biệt:
+There are two levels of identity to distinguish:
 
-1. **Danh tính của Supplier/Provider**: service có thể giữ nguyên một object Supplier trong nhiều lần gọi.
-2. **Danh tính của object được trả về**: Supplier có thể trả về cùng instance, tạo mới, hoặc lấy từ context hiện hành.
+1. **Identity of the Supplier/Provider**: the service may keep the exact same Supplier object across many calls.
+2. **Identity of the returned object**: the Supplier may return the same instance, create a new one, or fetch from the current context.
 
-Vì vậy, việc thấy `this.repositories` là một field `final` **không** có nghĩa mọi kết quả `repositories.get()` đều là cùng một repository. `final` chỉ cố định tham chiếu tới Supplier.
+Thus, seeing `this.repositories` as a `final` field **does not** mean every result of `repositories.get()` is the same repository. `final` only fixes the reference to the Supplier itself.
 
-## 2. `Supplier<T>` có và không có những bảo đảm gì?
+## 2. What Does `Supplier<T>` Guarantee and Not Guarantee?
 
-`Supplier<T>` là functional interface của Java chuẩn, thuộc gói `java.util.function`. Nó có một phương thức:
+`Supplier<T>` is a standard Java functional interface in the `java.util.function` package. It has a single method:
 
 ~~~java
 @FunctionalInterface
@@ -72,35 +72,35 @@ public interface Supplier<T> {
 }
 ~~~
 
-Đó là chữ ký tối giản để **cung cấp một giá trị khi được yêu cầu**. Java **không mặc định cam kết**:
+That is the minimal signature for **supplying a value when requested**. Java **does not inherently guarantee**:
 
-- Mỗi `get()` tạo một object mới.
-- Mỗi `get()` trả cùng một instance.
-- Đối tượng chỉ được khởi tạo đúng một lần.
-- Supplier tự an toàn khi nhiều thread gọi đồng thời.
-- `get()` không trả `null` hoặc không ném exception.
-- Supplier sở hữu, đóng hoặc tự giải phóng tài nguyên đã trả về.
+- Each `get()` creates a new object.
+- Each `get()` returns the same instance.
+- The object is initialized only once.
+- The Supplier is automatically safe when multiple threads call it concurrently.
+- `get()` will not return `null` or throw an exception.
+- The Supplier owns, closes, or automatically releases the returned resource.
 
-Đặc tính trên phải được mô tả trong **hợp đồng sử dụng** và hiện thực tại **composition root** hoặc factory cụ thể.
+Those properties must be described in **the usage contract** and implemented at the **composition root** or specific factory.
 
-### Ba Supplier cùng kiểu, ba ý nghĩa khác nhau
+### Three Suppliers of the Same Type, Three Different Meanings
 
 ~~~java
 import java.util.function.Supplier;
 
-// 1. Tạo mới trong mỗi lần get().
+// 1. Creates a new object on each get().
 Supplier<Object> fresh = Object::new;
 
-// 2. Trả về đối tượng đã tạo từ trước.
+// 2. Returns a previously created object.
 Object sharedInstance = new Object();
 Supplier<Object> shared = () -> sharedInstance;
 
-// 3. Chỉ tạo khi get() lần đầu, rồi trả lại cùng instance.
-// Memoized được định nghĩa trong phần sau.
+// 3. Creates only on the first get(), then returns the same instance.
+// Memoized is defined in a later section.
 Supplier<Object> lazyShared = new Memoized<>(Object::new);
 ~~~
 
-Khi gọi:
+When invoked:
 
 ~~~java
 System.out.println(fresh.get() == fresh.get());      // false
@@ -108,73 +108,73 @@ System.out.println(shared.get() == shared.get());    // true
 System.out.println(lazyShared.get() == lazyShared.get()); // true
 ~~~
 
-Trong ví dụ này, `Object::new` thực sự gọi constructor mỗi lần được thực thi, còn `shared` đã chụp lại tham chiếu tạo sẵn. `Memoized` thực hiện cơ chế nhớ giá trị để tránh gọi lại factory sau lần đầu.
+In this example, `Object::new` actually calls the constructor each time it executes, whereas `shared` captures a pre-built reference. `Memoized` implements a caching mechanism to avoid calling the factory again after the first call.
 
-**Không nên suy đoán từ kiểu `Supplier<Object>`**. Cả ba biến trên cùng kiểu biên dịch, nhưng tạo ra hành vi danh tính khác nhau. Nếu nghiệp vụ cần một session mới mỗi lần, hợp đồng phải ghi rõ yêu cầu đó và kiểm thử phải phát hiện một Supplier trả lại session cũ.
+**Do not guess from the `Supplier<Object>` type.** All three variables above have the same compile-time type, yet produce different identity behaviors. If business logic requires a fresh session every time, the contract must state that requirement clearly and tests must catch a Supplier returning an old session.
 
-## 3. Provider khác Supplier như thế nào?
+## 3. How Does a Provider Differ from a Supplier?
 
-Trong ngữ cảnh DI, **Provider** thường là hợp đồng lấy dependency qua một API như `get()` và có thể được container quản lý. Ví dụ, một API theo Jakarta Inject sử dụng kiểu `jakarta.inject.Provider<T>`; một số framework còn có cơ chế provider riêng.
+In a DI context, a **Provider** is typically a contract for obtaining a dependency via an API like `get()` and may be managed by a container. For instance, a Jakarta Inject-based API uses `jakarta.inject.Provider<T>`; some frameworks also offer their own provider mechanisms.
 
-Điểm chung:
+Common points:
 
-- Bên sử dụng giữ một **handle** để lấy dependency khi cần.
-- `get()` trả một object theo chính sách được cấu hình hoặc hiện thực.
-- Việc lấy dependency có thể diễn ra muộn hơn lúc tạo consumer.
+- The consumer holds a **handle** to fetch the dependency when needed.
+- `get()` returns an object according to a configured or implemented policy.
+- Dependency retrieval can happen later than consumer construction.
 
-Điểm khác biệt quan trọng:
+Important differences:
 
-| Tiêu chí | Java `Supplier<T>` | Provider do DI framework cung cấp |
+| Criterion | Java `Supplier<T>` | Provider supplied by a DI framework |
 | --- | --- | --- |
-| Nơi định nghĩa | Thư viện chuẩn Java | API hoặc framework DI tương ứng |
-| API cốt lõi | `T get()` | Thường là `T get()`; khả năng khác tùy API |
-| Nguồn object | Lambda, method reference hoặc class tùy ý | Thường gắn với binding/registration của container |
-| Ngữ nghĩa scope | Do code cấp Supplier quyết định | Do cấu hình scope và cách resolve của container quyết định |
-| Cần DI container? | Không | Thường có nếu muốn container resolve; interface tự thân không cần một container cụ thể |
-| Bảo đảm tạo mới mỗi `get()`? | Không | **Không mặc định**: phụ thuộc scope và framework |
-| Kiểm thử Java thuần | Có thể truyền lambda/fake trực tiếp | Có thể dựng fake nếu API cho phép; không bắt buộc khởi động toàn bộ container cho unit test |
+| Where defined | Java standard library | Corresponding DI API or framework |
+| Core API | `T get()` | Usually `T get()`; additional capabilities vary by API |
+| Object source | Lambda, method reference, or arbitrary class | Usually tied to container bindings/registrations |
+| Scope semantics | Determined by code supplying the Supplier | Determined by container scope configuration and resolution rules |
+| Requires a DI container? | No | Usually yes if you want the container to resolve it; the interface itself does not require a specific container |
+| Guarantees new instance per `get()`? | No | **Not by default**: depends on scope and framework |
+| Plain Java testing | Can pass lambdas/fakes directly | Can build fakes if the API permits; no need to boot the full container for unit tests |
 
-Không nên đồng nhất Provider với “factory luôn tạo mới”. Chẳng hạn, một container có thể được cấu hình cung cấp:
+Do not equate Provider with "a factory that always creates new objects". For example, a container can be configured to provide:
 
-- **Singleton**: nhiều lần lấy một dependency trả cùng instance đã đăng ký.
-- **Unscoped/transient**: có thể tạo instance mới trong mỗi lần resolve, theo quy tắc container.
-- **Request-scoped**: trong một request trả đối tượng gắn với request đó; request khác có thể nhận instance khác.
-- **Custom scope**: đối tượng được chia sẻ theo transaction, job hoặc phạm vi mà ứng dụng định nghĩa.
+- **Singleton**: multiple retrievals of a dependency return the same registered instance.
+- **Unscoped/transient**: may create a new instance on each resolution, per container rules.
+- **Request-scoped**: within one request returns the object bound to that request; another request may receive a different instance.
+- **Custom scope**: the object is shared per transaction, job, or application-defined boundary.
 
-Chi tiết về khi nào provider trả proxy, object thật hoặc báo lỗi ngoài scope phụ thuộc framework. **Cần đọc hợp đồng scope của công nghệ đang dùng**, thay vì dùng kiểu Provider để tự suy ra hành vi.
+Details on when a provider returns a proxy, a real object, or fails outside a scope depend on the framework. **Read the scope contract of the technology you use**, rather than inferring behavior from the Provider type alone.
 
-## 4. Bốn ngữ nghĩa cần phân biệt: mới, chung, lazy và scoped
+## 4. Four Semantics to Distinguish: Fresh, Shared, Lazy, and Scoped
 
-Hai câu hỏi độc lập là:
+Two independent questions are:
 
-1. **Đối tượng được tạo/lấy khi nào?** Ngay khi bootstrap, khi gọi `get()` lần đầu hay ở mỗi lần cần?
-2. **Đối tượng được tái sử dụng trong phạm vi nào?** Không tái sử dụng, toàn ứng dụng, trong một request, hay một unit of work?
+1. **When is the object created/retrieved?** At bootstrap, on the first `get()` call, or on each need?
+2. **Within what boundary is the object reused?** Not reused, application-wide, within one request, or within one unit of work?
 
-| Cách cung cấp | Ví dụ cách tạo | Mỗi lần gọi nhận gì? | Khi nào thường phù hợp? |
+| Provisioning style | Creation example | What does each call receive? | When is it usually appropriate? |
 | --- | --- | --- | --- |
-| **Per-call / fresh** | `() -> new ExportSessionImpl()` | Instance mới cho từng `get()` | Phiên làm việc độc lập theo thao tác |
-| **Shared / eager** | `T one = new T(); () -> one` | Cùng instance đã tạo từ trước | Cấu hình bất biến, collaborator dùng chung an toàn |
-| **Lazy shared** | `new Memoized<>(T::new)` | Lần đầu tạo, các lần sau dùng lại | Khởi tạo tốn chi phí nhưng chỉ cần một instance |
-| **Scoped** | Provider do scope quản lý | Có thể cùng instance trong một scope và khác giữa các scope | Request context, unit of work, session theo tác vụ |
+| **Per-call / fresh** | `() -> new ExportSessionImpl()` | New instance per `get()` | Independent working sessions per operation |
+| **Shared / eager** | `T one = new T(); () -> one` | Same pre-created instance | Immutable configuration, safely shared collaborators |
+| **Lazy shared** | `new Memoized<>(T::new)` | Created on first call, reused afterward | Expensive initialization where only one instance is needed |
+| **Scoped** | Scope-managed provider | Same instance within a scope, different across scopes | Request context, unit of work, per-task session |
 
-Một Supplier **tạo lười** chưa chắc **dùng chung**: `() -> new T()` cũng chỉ tạo đối tượng khi gọi, nhưng có thể tạo mới mọi lần. Ngược lại, một **singleton** có thể được tạo sớm hoặc tạo lười.
+A **lazily creating** Supplier is not necessarily **shared**: `() -> new T()` also creates objects only when called, yet may create a new one every time. Conversely, a **singleton** may be created eagerly or lazily.
 
 ~~~mermaid
 flowchart TD
-    S["Consumer gọi get()"] --> P{"Chính sách cấp đối tượng?"}
-    P -->|"Mỗi lần tạo mới"| A["Instance A, rồi B, rồi C"]
-    P -->|"Dùng chung"| B["Cùng instance đã tạo"]
-    P -->|"Lazy + memoize"| C["Tạo ở lần đầu, sau đó cùng instance"]
-    P -->|"Theo scope"| D["Cùng instance trong scope hiện tại"]
+    S["Consumer calls get()"] --> P{"Object provisioning policy?"}
+    P -->|"Create new each time"| A["Instance A, then B, then C"]
+    P -->|"Shared"| B["Same pre-created instance"]
+    P -->|"Lazy + memoize"| C["Created on first call, then same instance"]
+    P -->|"Scoped"| D["Same instance within current scope"]
 ~~~
 
-Dấu hiệu cần xem xét là **tính đúng của hợp đồng**. Một service xử lý hai bước thuộc cùng một unit of work có thể cần cùng session; một service xuất hai báo cáo độc lập có thể cần hai session. Không có một quy tắc “Provider luôn tốt hơn Supplier” hay “luôn tạo mới” cho mọi trường hợp.
+The criterion to evaluate is **contract correctness**. A service performing two steps within the same unit of work may need the same session; a service exporting two independent reports may need two sessions. There is no universal rule that "Provider is always better than Supplier" or "always create new".
 
-## 5. Ví dụ hoàn chỉnh: một phiên mới cho mỗi lượt xuất tài liệu
+## 5. Complete Example: One New Session Per Document Export
 
-Giả sử mỗi lần xuất tài liệu cần một `ExportSession` riêng vì session giữ trạng thái công việc và phải đóng khi xong. `ExportService` sống lâu hơn các lần xuất, do đó inject một **Supplier tạo session mới** thay vì một instance session cụ thể.
+Suppose each document export requires its own `ExportSession` because the session holds job state and must close when finished. `ExportService` outlives individual exports, so we inject a **Supplier that creates a new session** instead of a specific session instance.
 
-Lưu chương trình **Java 17+** sau vào `Main.java`. Không cần DI container hoặc thư viện ngoài.
+Save the following **Java 17+** program as `Main.java`. No DI container or external libraries are needed.
 
 ~~~java
 import java.util.ArrayList;
@@ -202,7 +202,7 @@ interface ExportLog {
     void record(String documentId);
 }
 
-// Adapter mô phỏng: in ra console, không xuất file thật.
+// Simulated adapter: prints to console, does not export a real file.
 final class ConsoleExportSession implements ExportSession {
     private final int sequence;
     private boolean closed;
@@ -242,7 +242,7 @@ final class InMemoryExportLog implements ExportLog {
     }
 }
 
-// Consumer: nhận khả năng mở session, không tự chọn implementation.
+// Consumer: receives capability to open a session, does not choose implementation.
 final class ExportService {
     private final Supplier<ExportSession> sessionFactory;
     private final ExportLog log;
@@ -258,7 +258,7 @@ final class ExportService {
     void export(Document document) {
         Objects.requireNonNull(document, "document");
 
-        // Hợp đồng của factory: trả session MỚI, do caller sở hữu.
+        // Factory contract: returns a NEW session, owned by the caller.
         try (ExportSession session = Objects.requireNonNull(
                 sessionFactory.get(), "sessionFactory.get()")) {
             session.write(document);
@@ -267,16 +267,16 @@ final class ExportService {
     }
 }
 
-// Composition root: chọn, tạo và lắp ghép các collaborator.
+// Composition root: chooses, creates, and wires collaborators.
 public class Main {
     public static void main(String[] args) {
         AtomicInteger nextId = new AtomicInteger();
 
-        // Mỗi lời gọi get() tạo một session độc lập.
+        // Each get() call creates an independent session.
         Supplier<ExportSession> perExport =
                 () -> new ConsoleExportSession(nextId.incrementAndGet());
 
-        // Một log dùng chung cho cả hai lần xuất trong ví dụ console.
+        // One shared log for both exports in the console example.
         InMemoryExportLog log = new InMemoryExportLog();
         ExportService service = new ExportService(perExport, log);
 
@@ -288,14 +288,14 @@ public class Main {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac Main.java
 java Main
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 WRITE DOC-1 via session 1
@@ -305,21 +305,21 @@ CLOSE session 2
 Log entries: 2
 ~~~
 
-### Đọc luồng tạo và đóng đối tượng
+### Reading the Object Creation and Closing Flow
 
-1. `Main` tạo `perExport`, một Supplier giữ công thức khởi tạo session. Bản thân việc tạo Supplier **chưa** tạo `ConsoleExportSession`.
-2. `Main` inject Supplier và `ExportLog` vào constructor `ExportService`. Đây là **DI thủ công** tại composition root.
-3. Khi `export(DOC-1)` chạy, `sessionFactory.get()` tạo session 1. `try-with-resources` đóng session 1 sau khi hoàn tất.
-4. Khi `export(DOC-2)` chạy, `get()` tạo **session 2 khác**. Hai thao tác không chia sẻ trạng thái session.
-5. `ExportLog` được tạo một lần và dùng chung; đây là lựa chọn scope của composition root, không do cú pháp Supplier quyết định.
+1. `Main` creates `perExport`, a Supplier holding the recipe to instantiate a session. Creating the Supplier itself **does not** create a `ConsoleExportSession`.
+2. `Main` injects the Supplier and `ExportLog` into `ExportService`'s constructor. This is **manual DI** at the composition root.
+3. When `export(DOC-1)` runs, `sessionFactory.get()` creates session 1. `try-with-resources` closes session 1 upon completion.
+4. When `export(DOC-2)` runs, `get()` creates **a different session 2**. The two operations do not share session state.
+5. `ExportLog` is created once and shared; this is a scope choice made by the composition root, not dictated by Supplier syntax.
 
-`InMemoryExportLog` dùng `ArrayList` trong ví dụ chạy tuần tự. Nếu `ExportService` được dùng chung ở server nhiều thread, log adapter phải được thiết kế an toàn đồng thời hoặc thay bằng implementation thích hợp.
+`InMemoryExportLog` uses `ArrayList` in this sequential example. If `ExportService` is shared on a multi-threaded server, the log adapter must be designed to be concurrency-safe or replaced with an appropriate implementation.
 
-**Quy tắc ownership rất quan trọng:** trong ví dụ, `ExportService` được phép đóng session vì hợp đồng `sessionFactory.get()` hứa trả một session mới mà lượt xuất hiện tại sở hữu. Nếu ai đó thay factory bằng `() -> sharedSession`, lần xuất đầu sẽ đóng session dùng chung và lần xuất sau có thể thất bại. Đó là **vi phạm hợp đồng** ngay cả khi code vẫn biên dịch.
+**Ownership rule is critical:** in the example, `ExportService` is allowed to close the session because `sessionFactory.get()`'s contract promises a fresh session owned by the current export. If someone swapped the factory for `() -> sharedSession`, the first export would close the shared session and the next export would fail. That is a **contract violation** even though the code still compiles.
 
-## 6. Khi muốn trả một instance dùng chung
+## 6. When You Want to Return a Shared Instance
 
-Không phải mọi dependency nên được tạo lại khi gọi `get()`. Ví dụ, một chính sách tính phí **bất biến** và không giữ trạng thái của request có thể được dùng chung an toàn.
+Not every dependency should be recreated when `get()` is called. For example, an **immutable** fee policy that holds no per-request state can be safely shared.
 
 ~~~java
 record FeePolicy(long fixedCents) {
@@ -338,13 +338,13 @@ record FeePolicy(long fixedCents) {
 FeePolicy policy = new FeePolicy(500);
 java.util.function.Supplier<FeePolicy> shared = () -> policy;
 
-// Bất kể gọi bao lần, kết quả là cùng tham chiếu.
+// Regardless of how many times called, the result is the same reference.
 System.out.println(shared.get() == shared.get()); // true
 ~~~
 
-Mã này là ví dụ về **chia sẻ được quyết định trước**, không phải lazy creation: `policy` được tạo ngay khi chạy composition root. `record` với giá trị bất biến giúp chia sẻ đơn giản hơn.
+This code illustrates **predetermined sharing**, not lazy creation: `policy` is created immediately when the composition root runs. Using a `record` with immutable values makes sharing simpler.
 
-Tuy nhiên, nếu consumer **luôn** cần đúng một `FeePolicy`, constructor injection trực tiếp thường rõ hơn:
+However, if the consumer **always** needs a single `FeePolicy`, direct constructor injection is usually clearer:
 
 ~~~java
 final class PriceService {
@@ -356,11 +356,11 @@ final class PriceService {
 }
 ~~~
 
-Dùng `Supplier<FeePolicy>` chỉ để che một dependency bắt buộc không có lý do trì hoãn hay scope thường làm API khó hiểu hơn. Hãy dùng Supplier khi consumer thực sự cần **quyền quyết định thời điểm lấy** giá trị.
+Using `Supplier<FeePolicy>` just to wrap a mandatory dependency with no deferral or scoping reason generally makes the API harder to read. Use Supplier when the consumer truly needs **control over when to retrieve** the value.
 
-### Memoization: lần đầu tạo, về sau dùng lại
+### Memoization: Create on First Call, Reuse Thereafter
 
-Một cách viết Java thuần để khởi tạo lười và dùng chung:
+A plain Java way to lazily initialize and share:
 
 ~~~java
 import java.util.Objects;
@@ -387,37 +387,37 @@ final class Memoized<T> implements Supplier<T> {
 }
 ~~~
 
-Với implementation này:
+With this implementation:
 
-- Nếu khởi tạo thành công, mọi lần `get()` tiếp theo trả **cùng tham chiếu**.
-- `synchronized` giúp nhiều thread không đồng thời chạy bước khởi tạo thành công; nó **không khiến đối tượng T trở nên thread-safe** khi các thread sử dụng T.
-- Nếu `source.get()` ném exception hoặc trả `null`, lần lấy đó thất bại và lần lấy sau có thể thử tạo lại vì `initialized` vẫn là `false`.
-- `Memoized` **không tự đóng** đối tượng đã tạo. Nếu T sở hữu socket, connection hoặc thread pool, phải bổ sung cơ chế ownership và shutdown phù hợp.
+- Once initialization succeeds, all subsequent `get()` calls return **the same reference**.
+- `synchronized` prevents multiple threads from concurrently running a successful initialization; it **does not make `T` itself thread-safe** when threads use `T`.
+- If `source.get()` throws an exception or returns `null`, that attempt fails and subsequent calls can retry because `initialized` remains `false`.
+- `Memoized` **does not automatically close** the created object. If `T` owns sockets, connections, or thread pools, you must add appropriate ownership and shutdown mechanisms.
 
-Không dùng kiểu memoize này cho session bắt buộc **mới mỗi lần**. Memoization chủ động biến chính sách từ “tạo mới” thành “dùng chung sau lần đầu”.
+Do not use this memoization pattern for sessions that must be **fresh every time**. Memoization intentionally changes the policy from "create new" to "share after first creation".
 
-## 7. Provider theo scope: cùng instance trong một công việc, khác giữa các công việc
+## 7. Scoped Provider: Same Instance Within One Task, Different Across Tasks
 
-Khác với hai thái cực “mới mỗi lần” và “chung toàn ứng dụng”, nhiều hệ thống cần **cùng một đối tượng trong một unit of work**. Ví dụ, dịch vụ giảm giá và dịch vụ duyệt đơn phải dùng cùng một context đang quản lý trạng thái đơn hàng cho một thao tác.
+Between the two extremes of "new every time" and "application-wide shared", many systems need **the same object within a single unit of work**. For example, a discount service and an approval service must use the same context managing order state for one operation.
 
 ~~~text
-Công việc A:
+Task A:
   provider.get() -> WorkContext #A
   provider.get() -> WorkContext #A
 
-Công việc B:
+Task B:
   provider.get() -> WorkContext #B
   provider.get() -> WorkContext #B
 
 #A != #B
 ~~~
 
-Trong các DI framework có scope, provider có thể được cấu hình để resolve từ context của công việc hiện tại. **Không nên coi `Provider.get()` tự động có ngữ nghĩa này**: kết quả phụ thuộc binding và scope. Việc gọi ngoài scope còn có thể báo lỗi, hoặc trả proxy theo cơ chế riêng của framework.
+In DI frameworks with scopes, a provider can be configured to resolve from the current task's context. **Do not assume `Provider.get()` automatically has this semantics**: the outcome depends on binding and scope. Calling it outside an active scope may even throw an error, or return a framework-specific proxy.
 
-Với Java thuần, cách dễ nhìn thấy nhất là **tạo một context ở ranh giới công việc rồi truyền cùng tham chiếu**:
+In plain Java, the clearest approach is to **create a context at the task boundary and pass the same reference**:
 
 ~~~java
-// Giả định có WorkContext và hai service nhận nó qua constructor.
+// Assuming WorkContext exists and both services receive it via constructor.
 try (WorkContext context = new WorkContext(store)) {
     DiscountService discounts = new DiscountService(context);
     ApprovalService approvals = new ApprovalService(context);
@@ -429,37 +429,37 @@ try (WorkContext context = new WorkContext(store)) {
 }
 ~~~
 
-Đây là mã minh họa ranh giới scope, chưa phải ví dụ Java độc lập. Cùng một `context` được chia sẻ trong công việc, dù hai service có thể sống trong thời gian ngắn. Khi bắt đầu công việc mới, composition root tạo `WorkContext` khác.
+This snippet illustrates a scope boundary, not a standalone Java example. The same `context` is shared during the task, even though the two services may be short-lived. When starting a new task, the composition root creates another `WorkContext`.
 
-**Lỗi phổ biến:** mỗi bước tự gọi một Supplier tạo mới:
+**Common mistake:** each step independently calls a fresh-creating Supplier:
 
 ~~~java
-// Nếu factory tạo mới mỗi lần, hai service nhận hai context khác nhau.
+// If the factory creates a new one every time, the two services get two different contexts.
 DiscountService discounts =
         new DiscountService(contextFactory.get());
 ApprovalService approvals =
         new ApprovalService(contextFactory.get());
 ~~~
 
-Điều này có thể phá tính nhất quán danh tính của entity trong cùng thao tác. Nếu hợp đồng yêu cầu **một context mỗi công việc**, hãy lấy **một lần** tại ranh giới bắt đầu công việc rồi truyền cùng instance cho mọi bước.
+This can break entity identity consistency within the same operation. If the contract requires **one context per task**, obtain it **once** at the task-start boundary and pass the same instance to all steps.
 
-Ngược lại, nếu provider của container đã quản lý unit-of-work scope, gọi `get()` nhiều lần có thể trả cùng instance khi scope còn hoạt động. Cần xác định điều đó bằng đặc tả scope và kiểm thử hành vi có ý nghĩa, tránh dựa vào giả định về số lần gọi.
+Conversely, if a container's provider already manages the unit-of-work scope, calling `get()` multiple times may return the same instance while the scope is active. Verify that via the scope specification and meaningful behavioral tests rather than relying on assumptions about call counts.
 
-## 8. Factory có tên rõ ràng giúp diễn đạt hợp đồng tạo đối tượng
+## 8. Explicitly Named Factories Help Express Object Creation Contracts
 
-`Supplier<T>` chỉ có `get()`, nên khi yêu cầu mạnh về vòng đời, có thể viết interface **theo ngôn ngữ của ứng dụng**:
+`Supplier<T>` has only `get()`, so when lifecycle requirements are strong, you can write an interface **in the language of the application**:
 
 ~~~java
 interface ExportSessionFactory {
     /**
-     * Mở một session mới, độc lập, thuộc quyền sở hữu của caller.
-     * Caller phải gọi close() sau khi sử dụng.
+     * Opens a new, independent session owned by the caller.
+     * Caller must call close() after use.
      */
     ExportSession open();
 }
 ~~~
 
-So với `Supplier<ExportSession>`, tên `open()` và Javadoc có thể giúp người đọc nhận ra việc tạo session có **tác dụng cấp phát tài nguyên** cùng nghĩa vụ đóng. Nếu việc tạo cần dữ liệu lúc chạy, factory có thể nhận tham số:
+Compared to `Supplier<ExportSession>`, the name `open()` and Javadoc help readers recognize that creating a session **allocates resources** along with a closing obligation. If creation requires runtime data, the factory can take parameters:
 
 ~~~java
 interface ExportSessionFactory {
@@ -467,36 +467,36 @@ interface ExportSessionFactory {
 }
 ~~~
 
-Một `Supplier<T>` phù hợp khi không cần tham số runtime và `get()` đủ diễn đạt. Factory chuyên biệt phù hợp khi cần nhiều tham số, phân biệt loại kết quả hoặc cần hợp đồng ownership rõ ràng. Cả hai đều có thể được inject qua constructor.
+A `Supplier<T>` fits when no runtime parameters are needed and `get()` is expressive enough. A specialized factory fits when multiple parameters, distinct result types, or an explicit ownership contract are required. Both can be injected via constructors.
 
-**Không cần tạo interface factory cho mọi `new`.** Nếu đối tượng là giá trị ngắn hạn như `new Document(id)`, việc tạo nó trong nghiệp vụ có thể hoàn toàn bình thường. Điều quan trọng là tách **việc chọn, cấu hình và sở hữu collaborator** khỏi mã nghiệp vụ, không cấm mọi phép tạo object.
+**You do not need a factory interface for every `new`.** If an object is a short-lived value like `new Document(id)`, creating it inside business code can be completely normal. What matters is separating **choosing, configuring, and owning collaborators** from business code, not forbidding all object instantiation.
 
-## 9. Ranh giới ownership và cách xử lý lỗi
+## 9. Ownership Boundaries and Error Handling
 
-Khi một factory trả về tài nguyên có thể đóng, ứng dụng phải nói rõ **ai sở hữu** kết quả:
+When a factory returns a closeable resource, the application must state clearly **who owns** the result:
 
-| Hợp đồng provider/factory | Bên nào thường đóng? | Điều cần tránh |
+| Provider/factory contract | Which party usually closes? | What to avoid |
 | --- | --- | --- |
-| Mở **instance mới do caller sở hữu** | Caller dùng `try-with-resources` hoặc đóng đúng lúc | Quên đóng khi lỗi xảy ra |
-| Trả **instance dùng chung thuộc application runtime** | Composition root hoặc lifecycle manager | Consumer tự đóng sau một thao tác |
-| Trả **instance theo request/work scope** | Bên quản lý scope | Giữ tham chiếu và dùng sau khi scope hết hạn |
-| Trả **giá trị bất biến, không có tài nguyên** | Không cần đóng | Thêm cơ chế đóng không cần thiết |
+| Opens **a new instance owned by caller** | Caller using `try-with-resources` or closing at the right time | Forgetting to close when an error occurs |
+| Returns **a shared instance belonging to application runtime** | Composition root or lifecycle manager | Consumer closing it after one operation |
+| Returns **an instance bound to request/work scope** | Scope manager | Keeping a reference and using it after the scope expires |
+| Returns **an immutable value with no resources** | No need to close | Adding unnecessary closing mechanisms |
 
-Trong ví dụ `ExportService`, `try-with-resources` bảo đảm phiên được đóng nếu `write` hoặc `log.record` ném exception. Việc đóng session **không có nghĩa** xuất tài liệu đã được rollback hoặc không có tác dụng phụ bên ngoài. Nếu thao tác ghi một phần rồi thất bại, chính sách retry và tính nhất quán phải được thiết kế riêng.
+In the `ExportService` example, `try-with-resources` ensures the session is closed if `write` or `log.record` throws an exception. Closing the session **does not mean** the document export was rolled back or had no external side effects. If a partial write fails, retry policy and consistency must be designed separately.
 
-Hãy cân nhắc thêm:
+Consider also:
 
-- **Null:** provider có được trả `null` hay phải luôn trả một instance hợp lệ? Ví dụ trên dùng `Objects.requireNonNull` để phát hiện lỗi ở ranh giới lấy tài nguyên.
-- **Lỗi tạo:** nếu `get()` thất bại, consumer có retry không, hay báo lỗi? Không tự retry khi việc tạo có tác dụng phụ hoặc không bảo đảm idempotency.
-- **Lỗi đóng:** tài nguyên có thể phát sinh lỗi khi `close()`. `try-with-resources` bảo toàn exception chính và lưu exception từ close dưới dạng suppressed theo quy tắc Java.
-- **Scope:** một long-lived singleton không được giữ tham chiếu tới đối tượng ngắn hạn sau khi scope của nó kết thúc.
-- **Concurrency:** nếu dùng chung một dependency mutable, phải xác minh tính an toàn luồng; `Supplier` hoặc Provider không tự đồng bộ những lời gọi tới object nhận được.
+- **Null:** may the provider return `null`, or must it always return a valid instance? The example above uses `Objects.requireNonNull` to catch errors right at the resource retrieval boundary.
+- **Creation failure:** if `get()` fails, should the consumer retry or fail? Never retry blindly when creation has side effects or lacks idempotency.
+- **Closing failure:** resources may fail during `close()`. `try-with-resources` preserves the primary exception and attaches close exceptions as suppressed exceptions per Java rules.
+- **Scope:** a long-lived singleton must not retain a reference to a short-lived object after its scope ends.
+- **Concurrency:** if sharing a mutable dependency, verify thread safety; `Supplier` or Provider does not automatically synchronize calls to the obtained object.
 
-## 10. Kiểm thử hợp đồng: mới mỗi lượt, đóng đúng và không ghi log khi thất bại
+## 10. Testing the Contract: Fresh Every Time, Properly Closed, and Not Logged on Failure
 
-Một test tốt cho provider cần kiểm tra **ngữ nghĩa mong đợi**, chứ không chỉ xác minh rằng `get()` trả về một object. Với `ExportService`, ta muốn mỗi lần xuất nhận một session mới; mỗi session được đóng; và session vẫn được đóng ngay cả khi `write` thất bại.
+A good test for a provider checks **expected semantics**, not just that `get()` returns a non-null object. For `ExportService`, we want each export to get a new session; each session to be closed; and the session still closed even when `write` fails.
 
-Lưu `ExportServiceTest.java` bên cạnh `Main.java` của phần 5:
+Save `ExportServiceTest.java` alongside `Main.java` from section 5:
 
 ~~~java
 import java.util.ArrayList;
@@ -586,70 +586,70 @@ public class ExportServiceTest {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac Main.java ExportServiceTest.java
 java ExportServiceTest
 ~~~
 
-Kết quả dự kiến: `PASS`.
+Expected output: `PASS`.
 
-Test này xác minh **hợp đồng tạo mới và đóng tài nguyên** của một Supplier được cấp cho `ExportService`. Nếu vô tình thay `fresh` bằng một Supplier trả session dùng chung, điều kiện `opened.get(0) != opened.get(1)` hoặc kiểm tra thao tác trên session đã đóng sẽ giúp phát hiện sai lệch.
+This test verifies the **fresh-creation and resource-closing contract** of a Supplier given to `ExportService`. If someone accidentally replaced `fresh` with a Supplier returning a shared session, `opened.get(0) != opened.get(1)` or the check on operating on a closed session would catch the discrepancy.
 
-Lưu ý: test dùng `ArrayList` và trạng thái mutable trong một chương trình đơn luồng; nó không phải kiểm thử đồng thời của production provider. Nếu triển khai có nhiều thread gọi `get()`, cần bổ sung những tình huống cạnh tranh và scope phù hợp.
+Note: the test uses `ArrayList` and mutable state in a single-threaded program; it is not a concurrency test of a production provider. If an implementation has multiple threads calling `get()`, add race condition and scope tests accordingly.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-| Dấu hiệu | Vấn đề | Hướng xử lý |
+| Symptom | Problem | How to fix |
 | --- | --- | --- |
-| Inject `Supplier<T>` rồi mặc định mọi `get()` là object mới | Kiểu Supplier không có cam kết đó | Ghi rõ contract per-call và kiểm thử identity |
-| Dùng Supplier `() -> sharedClient` nhưng consumer đóng mỗi lần dùng | Đóng nhầm tài nguyên dùng chung | Để owner tại composition root quản lý close |
-| Inject `Provider<RequestContext>` vào singleton, gọi ngoài request | Scope hiện tại có thể không tồn tại | Chỉ resolve trong ranh giới scope hợp lệ |
-| Consumer gọi provider hai lần trong một giao dịch cần chung session | Có thể nhận hai instance khác nhau | Lấy một lần tại ranh giới công việc, truyền cùng tham chiếu |
-| Memoize một object mutable không an toàn luồng | Nhiều request dùng chung trạng thái nguy hiểm | Dùng object bất biến/thread-safe hoặc thay đổi scope |
-| Dùng Provider chỉ để che chu trình A → B → A | Dời lỗi khởi tạo; phụ thuộc vòng vẫn còn | Xem lại ranh giới trách nhiệm và luồng dữ liệu |
-| Để nghiệp vụ gọi `GlobalContainer.get(...)` | Biến provider thành service locator, ẩn dependency | Inject factory/provider có kiểu rõ ràng qua constructor |
-| Dùng factory cho mọi giá trị nhỏ, kể cả DTO tạm thời | Tăng gián tiếp không cần thiết | Chỉ tạo abstraction khi có chính sách tạo hoặc scope thực sự |
-| Test kiểm tra `get() != null` rồi coi đủ | Không xác nhận danh tính, ownership, lỗi hoặc scope | Kiểm tra số lần tạo, đóng, retry và hành vi theo scope |
+| Injecting `Supplier<T>` and assuming every `get()` is a new object | The Supplier type makes no such promise | Document a per-call contract and test identity |
+| Using `() -> sharedClient` yet consumer closes on every use | Accidentally closes shared resource | Let the composition root owner manage closing |
+| Injecting `Provider<RequestContext>` into a singleton and calling outside a request | Current scope may not exist | Resolve only within valid scope boundaries |
+| Consumer calls provider twice in one transaction that needs a shared session | May receive two different instances | Retrieve once at task boundary and pass the same reference |
+| Memoizing a mutable non-thread-safe object | Multiple requests share unsafe state | Use an immutable/thread-safe object or change scope |
+| Using Provider only to hide cycle `A → B → A` | Defers initialization error; circular dependency remains | Revisit responsibility boundaries and data flow |
+| Letting business logic call `GlobalContainer.get(...)` | Turns provider into service locator, hides dependencies | Inject strongly typed factories/providers via constructor |
+| Using factories for every tiny value, including temporary DTOs | Adds needless indirection | Introduce abstraction only for real creation policies or scopes |
+| Test checks `get() != null` and stops | Fails to verify identity, ownership, errors, or scope | Test creation counts, closing, retries, and scoped behavior |
 
-### Phân biệt provider với cách né vòng phụ thuộc
+### Distinguishing a Provider from Dodging a Dependency Cycle
 
-Một chu trình như `A -> Provider<B> -> B -> A` có thể không cản trở khởi tạo ngay lập tức nếu việc lấy B bị trì hoãn. Tuy nhiên, **quan hệ nghiệp vụ hai chiều vẫn còn**, và lời gọi `get()` có thể chạm lại vòng ở runtime. Chỉ dùng provider khi nó giải quyết **nhu cầu tạo/lấy đối tượng hợp lệ**, không coi việc container khởi động thành công là bằng chứng chu trình đã được sửa.
+A cycle like `A -> Provider<B> -> B -> A` may not block immediate startup if obtaining `B` is deferred. However, **the bidirectional business relationship still exists**, and calling `get()` may hit the cycle at runtime. Use a provider only when it solves **a valid object creation/retrieval need**; do not treat successful container startup as proof that the cycle has been fixed.
 
-## 12. Quy trình chọn Provider, Supplier hay instance trực tiếp
+## 12. Process for Choosing Provider, Supplier, or Direct Instance
 
-1. **Nêu rõ nhiệm vụ của collaborator:** dependency có bắt buộc ngay từ khi consumer được tạo không?
-2. **Đặt câu hỏi về danh tính:** mỗi thao tác cần instance mới, cùng một instance toàn ứng dụng hay một instance trong scope?
-3. **Đặt câu hỏi về thời điểm:** khởi tạo sớm, chỉ ở lần đầu sử dụng, hay mỗi lần gọi?
-4. **Nêu rõ ownership:** ai đóng tài nguyên khi thành công hoặc thất bại?
-5. **Chọn API đơn giản nhất:** truyền instance trực tiếp cho dependency ổn định; Supplier cho thao tác cung cấp đơn giản; factory có tên cho hợp đồng tạo phức tạp hoặc tham số runtime.
-6. **Đưa quyết định vào composition root:** tạo, cấu hình, lắp ghép và chọn scope tại ranh giới ứng dụng; giữ service nghiệp vụ phụ thuộc vào hợp đồng phù hợp.
-7. **Kiểm thử hợp đồng lifetime:** kiểm tra `==` khi cần cùng object, `!=` khi cần khác object, số lần tạo, ranh giới scope và hành vi `close()`.
-8. **Mở rộng sang container một cách có chủ đích:** đăng ký binding/scope theo hợp đồng đã thống nhất; không mặc định ngữ nghĩa của Provider chỉ từ tên kiểu.
+1. **State the collaborator's role:** is the dependency required right when the consumer is constructed?
+2. **Ask about identity:** does each operation need a new instance, one application-wide instance, or one instance per scope?
+3. **Ask about timing:** initialize eagerly, only on first use, or on every call?
+4. **State ownership:** who closes the resource on success or failure?
+5. **Choose the simplest API:** pass the instance directly for stable dependencies; Supplier for simple parameterless provisioning; named factory for complex creation contracts or runtime parameters.
+6. **Put decisions in the composition root:** create, configure, wire, and choose scopes at the application boundary; keep business services depending on appropriate contracts.
+7. **Test lifetime contracts:** verify `==` when same object is needed, `!=` when different objects are needed, creation counts, scope boundaries, and `close()` behavior.
+8. **Scale intentionally to a container:** register bindings/scopes according to the agreed contract; never assume a Provider's semantics from its type name alone.
 
-### Tự kiểm tra
+### Self-Check
 
-**Tình huống A:** `Supplier<Worker> workers = Worker::new;`. Hai lần `workers.get()` có cho cùng Worker không?
+**Scenario A:** `Supplier<Worker> workers = Worker::new;`. Do two calls to `workers.get()` yield the same Worker?
 
-**Không**, nếu `Worker::new` thực sự gọi constructor mới mỗi lần và không có lớp bọc khác. Nhưng đó là ngữ nghĩa của **implementation này**, không phải của interface Supplier nói chung.
+**No**, if `Worker::new` actually calls a new constructor each time with no wrapping layer. Yet that is the semantics of **this implementation**, not of the Supplier interface in general.
 
-**Tình huống B:** `Supplier<Client> clients = () -> sharedClient;` được inject vào một service dùng chung. Service có thể gọi `close()` sau mỗi lượt xử lý không?
+**Scenario B:** `Supplier<Client> clients = () -> sharedClient;` is injected into a shared service. May the service call `close()` after each processing pass?
 
-**Không nếu sharedClient thuộc sở hữu của application runtime.** Consumer chỉ được sử dụng và cần để owner đóng ở cuối vòng đời; việc dùng Supplier không chuyển quyền sở hữu tài nguyên.
+**No if `sharedClient` is owned by the application runtime.** The consumer may only use it and must let the owner close it at the end of its lifecycle; using a Supplier does not transfer resource ownership.
 
-**Tình huống C:** `Provider<Context>` được container đăng ký theo request scope. Trong một request, hai lần `get()` luôn tạo mới?
+**Scenario C:** `Provider<Context>` is registered by the container with request scope. Within one request, do two `get()` calls always create new instances?
 
-**Không nên kết luận như vậy.** Với một request-scoped binding thông thường, các lần resolve trong cùng request có thể nhận cùng scoped instance. Cần xem hợp đồng scope, proxy và quy tắc của framework cụ thể.
+**You should not conclude that.** With a normal request-scoped binding, resolutions within the same request can receive the same scoped instance. Check the scope contract, proxy behavior, and rules of your specific framework.
 
-**Tình huống D:** Service chỉ cần một cấu hình bất biến đã có sẵn, nhưng constructor nhận `Supplier<Config>` để tiết kiệm vài dòng wiring. Có cần thiết không?
+**Scenario D:** A service only needs an already available immutable configuration, yet its constructor takes `Supplier<Config>` to save a few lines of wiring. Is that necessary?
 
-**Thường không.** Truyền `Config` trực tiếp thể hiện dependency bắt buộc rõ ràng hơn. Supplier chỉ có lợi nếu thực sự cần trì hoãn hoặc thay đổi cách lấy theo scope.
+**Usually no.** Passing `Config` directly expresses a mandatory dependency more clearly. A Supplier helps only if deferral or scope-based retrieval is genuinely needed.
 
-**Tình huống E:** Một factory dùng `Memoized<ExportSession>` trong ví dụ xuất tài liệu. Lượt xuất thứ hai gặp lỗi “Session already closed”. Vì sao?
+**Scenario E:** A factory uses `Memoized<ExportSession>` in the document export example. The second export throws `"Session already closed"`. Why?
 
-**Vì memoization làm mọi lượt nhận lại một session đã được đóng sau lượt đầu.** Hợp đồng “mới mỗi lần, caller sở hữu” đã bị thay bằng “dùng chung”. Cần bỏ memoization và cấp một session mới cho từng lần xuất.
+**Because memoization caused every export to receive back a session already closed after the first export.** The "fresh every time, caller-owned" contract was replaced with "shared". Remove memoization and issue a new session for each export.
 
-## Ghi nhớ
+## Remember
 
-**`Supplier<T>` và Provider biểu diễn khả năng cung cấp dependency; ngữ nghĩa danh tính và vòng đời nằm ở implementation, scope và hợp đồng lắp ghép.** Một `get()` có thể tạo mới, trả object dùng chung, khởi tạo lười rồi tái sử dụng, hoặc resolve từ scope hiện tại. Hãy lựa chọn dựa trên **đơn vị công việc, quyền sở hữu, nhu cầu đồng thời và thời điểm sử dụng**, truyền qua constructor injection và giữ composition root chịu trách nhiệm lắp ghép. Khi mở rộng sang DI container, các quy tắc đó vẫn cần được đặc tả và kiểm thử bằng hành vi cụ thể.
+**`Supplier<T>` and Provider represent the capability to supply a dependency; identity and lifecycle semantics live in the implementation, scope, and wiring contract.** One `get()` might create fresh instances, return a shared object, lazily initialize and reuse, or resolve from the current scope. Choose based on **unit of work, ownership, concurrency needs, and usage timing**, inject via constructor injection, and keep the composition root responsible for wiring. When moving to a DI container, those rules still need to be specified and verified through concrete behavioral tests.

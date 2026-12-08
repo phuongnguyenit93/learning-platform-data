@@ -1,193 +1,193 @@
-# Các mức nhất quán dữ liệu và nhất quán cuối cùng
+# Data Consistency Levels and Eventual Consistency
 
-## 1. Bối cảnh: vì sao microservices phải nói rõ về nhất quán?
+## 1. Context: Why Must Microservices Be Explicit About Consistency?
 
-Trong một ứng dụng đơn khối (monolith), một số thao tác có thể đọc và cập nhật nhiều bảng trong cùng một giao dịch cơ sở dữ liệu. Khi các năng lực được tách thành microservices, mỗi service thường sở hữu dữ liệu của mình; lời gọi qua mạng, thông điệp và bản sao dữ liệu không còn cập nhật tại cùng một thời điểm. Người dùng có thể đặt hàng thành công nhưng màn hình lịch sử đơn hàng chưa xuất hiện đơn mới ngay; tồn kho đã bị giữ chỗ trong hệ thống đặt hàng nhưng chỉ mục tìm kiếm vẫn hiển thị số lượng cũ trong vài giây.
+In a monolithic application, an operation can read and update multiple tables inside a single database transaction. Once capabilities are split into microservices, each service usually owns its own data; network calls, messages, and replicas no longer update at the exact same moment. A user may place an order successfully yet not see the new order in order history immediately; stock may be reserved in the ordering system while the search index still shows the old quantity for several seconds.
 
-Sự chậm trễ này không nhất thiết là lỗi. Nó trở thành vấn đề khi hệ thống **hứa một mức nhất quán mạnh hơn mức thực tế** hoặc khi nghiệp vụ không thể chịu được sự chênh lệch dữ liệu.
+This delay is not necessarily a bug. It becomes a problem when the system **promises a stronger consistency level than it actually delivers** or when the business cannot tolerate data divergence.
 
-Câu hỏi thiết kế là: **Đối với từng dữ liệu và từng thao tác, người dùng có thể quan sát trạng thái cũ trong bao lâu, những bất biến nào phải luôn đúng, và hệ thống sẽ xử lý thế nào khi các bản sao chưa đồng bộ?**
+The design question is: **For each piece of data and each operation, how long can users observe stale state, which invariants must always hold, and how will the system behave while replicas are not yet synchronized?**
 
-Mục tiêu sau bài học:
-- Phân biệt tính nhất quán (consistency) với tính đúng đắn của quy tắc nghiệp vụ, tính cô lập giao dịch và độ bền dữ liệu.
-- Hiểu các mức bảo đảm thường gặp: tuyến tính (linearizability), thứ tự tuần tự (sequential consistency), nhân quả (causal consistency), nhất quán cuối cùng (eventual consistency), độ cũ dữ liệu có giới hạn (bounded staleness) và các bảo đảm theo phiên (session guarantees).
-- Phân tích cách đồng bộ/bất đồng bộ, bản sao đọc, sự kiện, bộ nhớ đệm và mạng ảnh hưởng đến quan sát của người dùng.
-- Thiết kế luồng nghiệp vụ chấp nhận trạng thái đang xử lý, sự kiện trễ/trùng/sai thứ tự, khả năng thử lại và đối soát.
-- Chọn mức nhất quán bằng bất biến và bằng chứng đo lường, thay vì dùng nhãn “strong” hoặc “eventual” cho toàn hệ thống.
+Learning objectives:
+- Distinguish consistency from business-rule correctness, transaction isolation, and data durability.
+- Understand common guarantees: linearizability, sequential consistency, causal consistency, eventual consistency, bounded staleness, and session guarantees.
+- Analyze how sync/async replication, read replicas, events, caches, and networks shape user observations.
+- Design business flows that tolerate in-progress states, delayed/duplicate/out-of-order events, retries, and reconciliation.
+- Choose consistency levels using invariants and measured evidence rather than applying a blanket "strong" or "eventual" label to the whole system.
 
-**Định hướng:** Không có yêu cầu mọi dữ liệu trong một hệ thống dùng cùng mức nhất quán. Số dư khả dụng, hạn mức giao dịch, giỏ hàng, chỉ mục tìm kiếm, số lượt xem và email xác nhận có thể cần những bảo đảm khác nhau.
+**Guiding Principle:** There is no requirement for all data in a system to share the same consistency level. Available balance, transaction limits, shopping carts, search indexes, view counts, and confirmation emails can require very different guarantees.
 
-## 2. Các khái niệm nền tảng cần phân biệt
+## 2. Foundational Concepts to Distinguish
 
-### 2.1. Trạng thái chuẩn, bản sao và góc nhìn quan sát
+### 2.1. Authoritative State, Replicas, and Observation Views
 
-- **Nguồn sự thật (source of truth):** Nơi có quyền quyết định trạng thái có hiệu lực của một dữ liệu hoặc bất biến. Ví dụ service Tồn kho quản lý số lượng khả dụng của từng SKU.
-- **Bản sao (replica):** Một bản dữ liệu được đồng bộ từ nơi khác để tăng khả năng đọc, chịu lỗi hoặc phục vụ khu vực địa lý.
-- **Bản chiếu phục vụ đọc (read projection/materialized view):** Dữ liệu được biến đổi cho mục đích truy vấn, chẳng hạn bảng tổng hợp đơn hàng trong trang cá nhân. Nó có thể cập nhật sau khi nguồn sự thật đã cam kết giao dịch.
-- **Bộ nhớ đệm (cache):** Bản sao có thời hạn hoặc chính sách vô hiệu hóa. Cache cũ có thể xuất hiện ngay cả khi cơ sở dữ liệu gốc bảo đảm đọc mạnh.
-- **Quan sát (observation):** Kết quả mà client nhìn thấy theo thời gian. Mức nhất quán là cam kết về những lịch sử đọc/ghi nào được phép quan sát.
+- **Source of truth:** Where authoritative state and invariants for a data item are decided. For example, Inventory Service governs available quantities for each SKU.
+- **Replica:** A copy synchronized from elsewhere to scale reads, tolerate faults, or serve geographic regions.
+- **Read projection / materialized view:** Data transformed for querying, such as an order summary table on a profile page. It may update after the source of truth commits.
+- **Cache:** A copy governed by expiration or invalidation policies. Stale caches can appear even when the backing database enforces strong reads.
+- **Observation:** The outcomes a client sees over time. A consistency level is a contract specifying which read/write histories are permissible to observe.
 
-Một hình dung đơn giản:
+A simple visualization:
 
-    10:00:00.000  Service A ghi trạng thái đơn = PAID vào dữ liệu sở hữu
-    10:00:00.020  Giao dịch của A commit thành công
-    10:00:00.035  A phát sự kiện OrderPaid vào luồng truyền
-    10:00:00.120  Service B cập nhật read model lịch sử đơn hàng
-    10:00:00.150  Client đọc B và thấy PAID
+    10:00:00.000  Service A writes order status = PAID to owned storage
+    10:00:00.020  A's transaction commits successfully
+    10:00:00.035  A publishes OrderPaid event into stream
+    10:00:00.120  Service B updates order history read model
+    10:00:00.150  Client reads B and sees PAID
 
-Trong khoảng 20–120 ms, A đã xác nhận trạng thái mới nhưng B vẫn có thể hiển thị trạng thái cũ. Con số chỉ để minh họa; trễ thực tế còn phụ thuộc hàng đợi, mạng, retry, lỗi và tải hệ thống.
+Between 20 and 120 ms, A has already confirmed the new state while B may still display the old state. Numbers are illustrative; actual lag also depends on queues, networks, retries, errors, and load.
 
-### 2.2. Nhất quán không đồng nghĩa với tính đúng đắn
+### 2.2. Consistency Is Not Equivalent to Correctness
 
-Trong lý thuyết hệ phân tán, “nhất quán” thường nói về **thứ tự và tính mới của giá trị quan sát được**. Trong ACID, chữ **C – Consistency** nói về việc một giao dịch đưa cơ sở dữ liệu từ trạng thái hợp lệ sang trạng thái hợp lệ theo ràng buộc đã định nghĩa. Hai cách dùng có liên quan nhưng **không đồng nhất**.
+In distributed systems theory, "consistency" usually refers to **the ordering and recency of observed values**. In ACID, the **C — Consistency** refers to a transaction moving a database from one valid state to another per defined constraints. The two meanings are related but **not identical**.
 
-Ví dụ: Một ứng dụng có thể cung cấp đọc tuyến tính với giá trị tồn kho là -3, nếu hệ thống cho phép các thao tác sai quy tắc được commit. Đọc “mới nhất” không sửa được lỗi thiếu kiểm soát oversell. Ngược lại, một bản chiếu có độ trễ vài giây vẫn có thể phục vụ tốt việc xem thống kê, miễn mọi nghiệp vụ có ràng buộc tiền bạc dùng nguồn sự thật để quyết định.
+For example, an application can offer linearizable reads returning stock `-3` if it allows invalid operations to commit. Reading the "latest" value does not fix missing oversell checks. Conversely, a projection lagging by a few seconds can serve analytics dashboards fine, provided money-critical operations use the source of truth for decisions.
 
-Cũng cần phân biệt:
-- **Isolation (cô lập giao dịch):** Các transaction đồng thời tác động lẫn nhau và được quan sát như thế nào trong một hệ dữ liệu.
-- **Durability (bền vững):** Giao dịch đã được xác nhận có tồn tại sau lỗi/khởi động lại hay không theo cam kết của hệ lưu trữ.
-- **Availability (khả dụng):** Hệ thống có trả được phản hồi hợp lệ khi có yêu cầu hay không.
-- **Consistency model (mô hình nhất quán):** Quy tắc về giá trị và thứ tự mà các thao tác đọc/ghi có thể thấy.
+Also distinguish:
+- **Isolation:** How concurrent transactions affect and observe one another inside a datastore.
+- **Durability:** Whether committed transactions survive crashes/restarts per the storage engine's commitment.
+- **Availability:** Whether the system returns valid responses when requested.
+- **Consistency model:** Rules governing values and orderings visible to reads and writes.
 
-Một cơ sở dữ liệu hỗ trợ transaction ACID không tự động bảo đảm mọi replica hoặc mọi read model trong hệ thống có cùng trạng thái ngay sau commit.
+A database supporting ACID transactions does not automatically ensure every replica or read model in the system shares the exact same state immediately upon commit.
 
-### 2.3. Độ tươi dữ liệu và độ hội tụ
+### 2.3. Data Freshness and Convergence
 
-**Độ tươi (freshness)** trả lời “Giá trị này chậm so với nguồn chuẩn bao lâu?”. Có thể đo bằng thời gian kể từ lần cập nhật cuối, tuổi phiên bản, hoặc lag của dòng sự kiện. **Hội tụ (convergence)** nghĩa là những bản sao sẽ đi về một kết quả tương thích theo quy tắc hợp nhất khi ngừng có ghi mới và quá trình đồng bộ cuối cùng được thực hiện thành công.
+**Freshness** answers "How far behind the authoritative source is this value?" It can be measured by time since last update, version age, or event-stream lag. **Convergence** means replicas arrive at a compatible result under merge rules once new writes stop and synchronization completes successfully.
 
-Không nên dùng “eventual” để ngụ ý “chắc chắn đồng bộ trong 5 giây”. Nhất quán cuối cùng cơ bản không cung cấp giới hạn thời gian cố định; muốn có cam kết như p99 trễ dưới 2 giây thì cần **SLO riêng, đo lường và cơ chế xử lý vi phạm**.
+Never use "eventual" to imply "guaranteed synced within 5 seconds". Basic eventual consistency provides no fixed time bound; if you promise p99 lag under 2 seconds, you need **explicit SLOs, measurement, and violation handling**.
 
-## 3. Nhìn các mức nhất quán qua hành vi đọc và ghi
+## 3. Viewing Consistency Levels Through Read and Write Behavior
 
-Mức bảo đảm có thể được mô tả theo hai khía cạnh: **mức toàn cục** áp dụng cho mọi client và **mức theo phiên** áp dụng cho một client hoặc một chuỗi thao tác. Các mô hình không nhất thiết xếp thành một hàng từ yếu đến mạnh; bảo đảm nhân quả, độ cũ có giới hạn và bảo đảm phiên giải quyết các loại yêu cầu khác nhau.
+Guarantees can be described along two dimensions: **global guarantees** across all clients and **session guarantees** for a single client or sequence of operations. Models do not strictly form a single linear hierarchy from weak to strong; causal consistency, bounded staleness, and session guarantees address different requirements.
 
-### 3.1. Nhất quán tuyến tính — linearizability
+### 3.1. Linearizability
 
-Một hệ tuyến tính cho phép hình dung mỗi thao tác thành công xảy ra tại **một điểm tức thời** giữa lúc bắt đầu và lúc trả kết quả. Nếu ghi X=2 đã hoàn tất trước khi một lần đọc X bắt đầu, lần đọc đó phải thấy 2 hoặc giá trị của một thao tác ghi xảy ra sau đó. Nó tôn trọng thứ tự thời gian thực giữa các thao tác không chồng lấn.
+A linearizable system allows picturing every successful operation as taking effect at **an instantaneous point** between its invocation and response. If writing `X=2` completed before a read of `X` begins, that read must return `2` or a value written later. It respects real-time ordering across non-overlapping operations.
 
-Ví dụ:
+Example:
 
-    Client A: write(balance=90) --- trả thành công
+    Client A: write(balance=90) --- returns success
                                       |
-    Client B:                          +--- read(balance) => 90 hoặc mới hơn
+    Client B:                          +--- read(balance) => 90 or newer
 
-Nếu Client B bắt đầu đọc **sau** khi A nhận xác nhận ghi thành công, kết quả 100 cũ sẽ vi phạm tính tuyến tính đối với cùng đối tượng, giả sử không có ghi khác làm giá trị trở lại 100.
+If Client B starts reading **after** A receives confirmation of a successful write, returning the stale `100` violates linearizability for that object, assuming no other write reverted it to `100`.
 
-Phù hợp với:
-- Điều khiển quyền sở hữu độc quyền, khóa, bộ đếm số chỗ còn lại cần quyết định tại một nguồn.
-- Kiểm soát số lượng tồn kho khả dụng theo ràng buộc cứng.
-- Cập nhật cấu hình an toàn hoặc chuyển trạng thái mà việc đọc cũ dẫn tới quyết định nguy hiểm.
+Suitable for:
+- Exclusive ownership control, locks, or remaining-seat counters requiring single-source decisions.
+- Controlling available stock under strict invariants.
+- Critical configuration updates or state transitions where stale reads cause dangerous decisions.
 
-Đổi lại: thường cần phối hợp giữa các nút và phải quyết định cách hành xử khi mạng chia cắt; latency và khả dụng cho một số thao tác có thể bị ảnh hưởng.
+Trade-offs: typically requires inter-node coordination and explicit behavior during network partitions; latency and availability for certain operations can be affected.
 
-**Lưu ý:** Một transaction có isolation serializable chưa chắc linearizable theo thời gian thực. Serializable yêu cầu có lịch sắp xếp tương đương tuần tự cho các giao dịch; linearizability còn ràng buộc thứ tự thực giữa các thao tác không chồng lấn. Muốn kết hợp cả hai đối với giao dịch, có khái niệm strict serializability.
+**Note:** A transaction with `serializable` isolation is not automatically `linearizable` in real time. Serializability requires equivalence to some serial execution order of transactions; linearizability additionally enforces real-time ordering across non-overlapping operations. Combining both for transactions is known as strict serializability.
 
-### 3.2. Nhất quán tuần tự — sequential consistency
+### 3.2. Sequential Consistency
 
-Các thao tác của mọi client có thể được giải thích bằng **một thứ tự tuần tự chung**, trong đó thứ tự các thao tác của **mỗi client** được giữ. Tuy nhiên, thứ tự đó không nhất thiết phải tôn trọng thời gian thực giữa các client.
+Operations across all clients can be explained by **a single common sequential order** that preserves the program order of **each individual client**. However, that global order need not respect real-time order across different clients.
 
-Ví dụ A hoàn tất ghi rồi B mới bắt đầu đọc, B vẫn có thể thấy giá trị cũ nếu thứ tự tuần tự được giải thích phù hợp với thứ tự nội bộ của từng client. Đây là điểm khác linearizability.
+For example, A finishes a write and B starts reading afterward, yet B could still see an older value if the chosen serial explanation remains consistent with each client's local order. This distinguishes it from linearizability.
 
-Trong thực hành ứng dụng, ít khi chỉ dựa vào nhãn “sequential”; hãy xác định chính xác phạm vi, đối tượng và cơ chế hệ lưu trữ thực sự cam kết.
+In practical application engineering, teams rarely rely solely on the label "sequential"; verify the exact scope, objects, and guarantees your datastore actually provides.
 
-### 3.3. Nhất quán nhân quả — causal consistency
+### 3.3. Causal Consistency
 
-Nếu thao tác B **phụ thuộc nhân quả** vào thao tác A, mọi người quan sát B phải có thể quan sát A trước hoặc cùng lúc theo quy tắc của hệ thống. Các thao tác độc lập, đồng thời có thể được các bản sao nhìn thấy theo thứ tự khác nhau.
+If operation B **causally depends** on operation A, anyone observing B must be able to observe A before or together with B per system rules. Independent, concurrent operations may be observed in different orders by different replicas.
 
-Ví dụ:
-1. Người dùng đăng bài P.
-2. Người dùng khác đọc P và tạo bình luận C trả lời P.
-3. Một client đã thấy C không nên thấy “bình luận về bài chưa tồn tại” vì P chưa hiện diện trong góc nhìn của client ấy.
+Example:
+1. A user publishes post P.
+2. Another user reads P and writes comment C replying to P.
+3. A client that sees C should not observe "a comment on a non-existent post" because P is absent from that client's view.
 
-Quan hệ nhân quả không chỉ là timestamp gần nhau. Hệ thống phải theo dõi hoặc truyền thông tin phụ thuộc, chẳng hạn thông qua phiên bản, logical clocks hay context được hỗ trợ bởi cơ sở dữ liệu/giao thức. Nếu không có cơ chế này, xử lý sự kiện theo thời gian đến không đảm bảo causal consistency.
+Causality is not mere timestamp proximity. The system must track or propagate dependency metadata, such as via versions, logical clocks, or database/protocol contexts. Without that tracking, processing events by arrival time does not guarantee causal consistency.
 
-### 3.4. Nhất quán cuối cùng — eventual consistency
+### 3.4. Eventual Consistency
 
-Nếu **không còn cập nhật mới** và thông điệp cùng cơ chế đồng bộ cuối cùng được truyền, áp dụng thành công, các replica sẽ **hội tụ** về trạng thái được xác định. Trong khi đang đồng bộ, các replica có thể cho kết quả khác nhau và một lần đọc có thể thấy dữ liệu cũ.
+If **new updates stop** and synchronization messages/mechanisms are delivered and applied successfully, replicas **converge** to a defined state. While synchronization is in flight, replicas may return different values and reads may see stale data.
 
-Ví dụ:
+Example:
 
-    T0:      Giá sản phẩm ở nguồn chuẩn = 120
-    T0+10ms: Bản chiếu tìm kiếm vẫn = 100
-    T0+2s:   Bản chiếu nhận sự kiện, cập nhật = 120
+    T0:      Product price at source of truth = 120
+    T0+10ms: Search projection still = 100
+    T0+2s:   Projection receives event, updates = 120
 
-Trường hợp này phù hợp nếu giá hiển thị trong tìm kiếm chỉ để tham khảo và giá xác nhận cuối cùng được kiểm tra ở Pricing/Checkout. Nếu dùng giá 100 cũ để chốt số tiền trong giao dịch mà không kiểm tra, hệ thống đã áp dụng sai mức nhất quán.
+This is acceptable if search prices are purely informational and final checkout price is verified at Pricing/Checkout. Using the stale `100` to lock in a charge without verification applies the wrong consistency level.
 
-**Điều kiện cần nói rõ:** “Eventual” không có nghĩa mọi lỗi tự được sửa. Nếu message mất, consumer bị kẹt vô hạn, thao tác merge không xác định hoặc bản ghi bị xóa sai, dữ liệu có thể không hội tụ. Hệ thống cần cơ chế chuyển phát, retry, khôi phục và đối soát đủ cho cam kết thực tế.
+**Conditions to state explicitly:** "Eventual" does not mean all errors self-heal. If messages are lost, consumers stall indefinitely, merges are non-deterministic, or records are erroneously deleted, data may fail to converge. You need delivery, retry, recovery, and reconciliation mechanisms matched to real commitments.
 
-### 3.5. Độ cũ có giới hạn — bounded staleness
+### 3.5. Bounded Staleness
 
-Hệ thống có thể cam kết bản đọc không cũ hơn **một khoảng thời gian K** hoặc **một số phiên bản cập nhật** theo giao thức cụ thể. Cam kết này mạnh hơn lời hứa “sau cùng sẽ đúng” ở khía cạnh độ cũ, nhưng chưa nhất thiết tạo thứ tự tuyến tính toàn cục.
+A system may guarantee reads are never staler than **a time window K** or **a number of update versions** per a specific protocol. This strengthens "eventually right" regarding staleness bounds, without necessarily imposing a global linearizable order.
 
-Ví dụ hợp đồng đọc dashboard: “Độ trễ cập nhật tối đa được phép là 30 giây; nếu không xác minh được độ trễ, hiển thị trạng thái dữ liệu chưa cập nhật và không dùng kết quả để ra quyết định thanh toán”.
+Example dashboard contract: "Maximum allowed update lag is 30 seconds; if lag cannot be verified, indicate stale status and never use results for payment decisions."
 
-Phải phân biệt **đảm bảo kỹ thuật** của hạ tầng dữ liệu với **mục tiêu SLO**. Việc quan sát p99 lag 3 giây không chứng minh mọi lần đọc đều bị giới hạn trong 3 giây.
+Distinguish **technical enforcement** by the data platform from **SLO targets**. Observing a p99 lag of 3 seconds does not prove every single read is strictly bounded to 3 seconds.
 
-### 3.6. Các bảo đảm nhất quán theo phiên — session guarantees
+### 3.6. Session Guarantees
 
-Một người dùng thường kỳ vọng ứng dụng ổn định trong phiên của mình, dù dữ liệu toàn hệ thống đồng bộ bất đồng bộ:
+Users expect a stable experience within their own session even while global replication runs asynchronously:
 
-| Bảo đảm | Ý nghĩa đối với một phiên | Ví dụ |
+| Guarantee | Meaning Within a Session | Example |
 |---|---|---|
-| **Read-your-writes** | Sau khi chính bạn ghi thành công, các lần đọc tiếp theo của bạn không thấy trạng thái trước ghi | Vừa sửa tên hồ sơ, tải lại vẫn thấy tên mới |
-| **Monotonic reads** | Một khi phiên đã thấy phiên bản mới hơn, không quay về phiên bản cũ hơn ở lần đọc sau | Chuyển giữa các replica vẫn không “mất” đơn hàng đã nhìn thấy |
-| **Monotonic writes** | Những lần ghi liên tiếp của cùng phiên được áp dụng theo thứ tự phù hợp | Đổi ảnh đại diện A rồi B, B không bị A ghi đè về sau |
-| **Writes-follow-reads** | Ghi dựa trên dữ liệu đã đọc được đặt sau các cập nhật mà phiên đã quan sát | Trả lời một bình luận mà client đã nhìn thấy |
+| **Read-your-writes** | After your own write succeeds, your subsequent reads do not see pre-write state | Edit profile name, refresh, still see new name |
+| **Monotonic reads** | Once a session has seen a newer version, later reads do not revert to an older version | Switching replicas does not make an already-seen order "vanish" |
+| **Monotonic writes** | Sequential writes from the same session apply in proper order | Update avatar A then B; B is not later overwritten by A |
+| **Writes-follow-reads** | Writes based on previously read data are ordered after the updates the session observed | Replying to a comment the client already saw |
 
-Ví dụ lỗi read-your-writes:
+Example read-your-writes bug:
 
-    09:00:00  POST /profile   → ghi primary, trả 200
-    09:00:01  GET /profile    → đọc replica đang chậm, trả tên cũ
-    09:00:03  GET /profile    → replica bắt kịp, trả tên mới
+    09:00:00  POST /profile   → writes primary, returns 200
+    09:00:01  GET /profile    → hits lagging replica, returns old name
+    09:00:03  GET /profile    → replica catches up, returns new name
 
-Giải pháp có thể là đọc từ primary trong cửa sổ ngắn, dùng session token/phiên bản tối thiểu, chờ replica bắt kịp có timeout, hoặc dùng kết quả vừa ghi để cập nhật giao diện tạm thời với trạng thái được chỉ rõ. Mỗi lựa chọn có chi phí và rủi ro riêng.
+Remedies include reading from primary briefly, carrying session/minimum-version tokens, waiting for replica catch-up with a timeout, or temporarily displaying the just-written result in UI with clear status. Each option carries specific costs and risks.
 
-## 4. Bảng so sánh sử dụng trong thiết kế
+## 4. Design Comparison Table
 
-| Mức/bảo đảm | Quan sát được phép | Điểm có giá trị | Cần làm rõ |
+| Level / Guarantee | Permitted Observations | Where Valuable | What Must Be Clarified |
 |---|---|---|---|
-| Linearizable | Đọc bắt đầu sau ghi hoàn tất phải thấy ghi đó hoặc mới hơn | Quyết định tại dữ liệu có ràng buộc cứng | Phạm vi đối tượng/transaction, partition, latency |
-| Sequential | Có một thứ tự chung giữ thứ tự thao tác từng client | Thứ tự thao tác hợp lý theo client | Không nhất thiết giữ thứ tự thời gian thực |
-| Causal | Không thấy hậu quả trước nguyên nhân | Thảo luận, cộng tác, chuỗi cập nhật có phụ thuộc | Theo dõi quan hệ nhân quả và merge |
-| Eventual | Có thể thấy dữ liệu cũ; hội tụ khi đồng bộ hoàn tất | Search index, feed, analytics, read model | Không bảo đảm thời gian hội tụ cố định |
-| Bounded staleness | Dữ liệu không vượt ngưỡng cũ được cam kết | Báo cáo có độ tươi tối thiểu | Cơ chế áp ngưỡng và hành vi khi vượt |
-| Read-your-writes | Chính phiên không thấy trạng thái trước ghi vừa hoàn tất | Hồ sơ, giỏ hàng, cập nhật trực tiếp | Token phiên, route đọc, thời hạn |
-| Monotonic reads | Phiên không bị lùi về phiên bản cũ | Giao diện ổn định khi đổi replica | Theo dõi phiên bản đã thấy |
+| Linearizable | Reads starting after write completes see that write or newer | Decisions on strict invariants | Object/transaction scope, partitions, latency |
+| Sequential | Common order preserving each client's local order | Logical per-client ordering | Need not honor cross-client real time |
+| Causal | Effect never seen before cause | Discussions, collaboration, dependent update chains | Causal tracking and merge rules |
+| Eventual | Stale reads possible; converges once sync finishes | Search indexes, feeds, analytics, read models | No fixed convergence time guarantee |
+| Bounded staleness | Staleness does not exceed committed threshold | Reports needing minimum freshness | Enforcement mechanism and breach behavior |
+| Read-your-writes | Same session does not see state prior to its completed write | Profiles, carts, interactive edits | Session tokens, read routing, duration |
+| Monotonic reads | Session never regresses to older version | Stable UI across replica switches | Tracking highest seen version |
 
-**Không xem đây là thang điểm**: linearizability mạnh theo thời gian thực, còn causal và session guarantees áp vào những quan hệ khác nhau. Luôn ghi rõ bảo đảm áp dụng cho **một key, một collection, một transaction, một service hay toàn hệ thống**.
+**Do not treat this as a linear ranking scale**: linearizability is strong in real time, whereas causal and session guarantees constrain different relationships. Always state whether a guarantee applies to **a single key, a collection, a transaction, a service, or the entire system**.
 
-## 5. Những lựa chọn hạ tầng tạo ra khác biệt nhất quán
+## 5. Infrastructure Choices Creating Consistency Differences
 
-### 5.1. Replication đồng bộ và bất đồng bộ
+### 5.1. Synchronous vs. Asynchronous Replication
 
-**Đồng bộ (synchronous replication):** Bên ghi có thể chờ số bản sao hoặc đa số cần thiết xác nhận trước khi trả thành công. Điều này có thể giảm khoảng cách dữ liệu giữa các replica đủ điều kiện, nhưng không bảo đảm mọi follower trả đọc tuyến tính; hành vi đọc phụ thuộc giao thức, quorum, leader lease và cách xử lý thành viên mạng.
+**Synchronous replication:** A write waits for confirmations from a required number or majority of replicas before returning success. This reduces divergence among eligible replicas, yet does not automatically make all follower reads linearizable; read behavior depends on protocol, quorums, leader leases, and cluster membership handling.
 
-**Bất đồng bộ (asynchronous replication):** Primary có thể xác nhận ghi trước khi follower nhận được cập nhật. Đọc follower có thể thấy dữ liệu cũ, và khi primary gặp lỗi ngay sau khi xác nhận, hệ thống có thể có rủi ro mất dữ liệu ở replica được bầu mới nếu cơ chế failover không bảo toàn những ghi đã xác nhận.
+**Asynchronous replication:** Primary acknowledges writes before followers receive updates. Follower reads can observe stale data, and if the primary fails right after acknowledging, newly elected replicas risk losing acknowledged writes unless failover preserves them.
 
-**Điểm cần hỏi nhà cung cấp/thiết kế:** Ghi thành công nghĩa là đã bền vững ở đâu? Replica nào được phép nhận đọc? Có cam kết read-after-write không? Failover có thể bỏ mất ghi nào đã ACK? Khi mạng chia cắt, thao tác nào bị từ chối?
+**Questions to ask your datastore/design:** Where is a successful write durable? Which replicas may serve reads? Is read-after-write guaranteed? Can failover drop ACKed writes? Under partitions, which operations get rejected?
 
-### 5.2. Leader, follower và quorum
+### 5.2. Leaders, Followers, and Quorums
 
-Hệ thống kiểu leader-based thường gửi ghi qua leader và nhân bản sang follower. Để đọc mới nhất theo mô hình có leader, có thể cần đọc qua leader hoặc xác nhận leader còn hợp lệ; đọc follower tùy ý có thể cũ.
+Leader-based systems typically route writes through a leader and replicate to followers. To read the latest state in a leader model, you may need to read through the leader or verify leader validity; arbitrary follower reads can be stale.
 
-Trong một số mô hình nhân bản theo quorum với N bản sao, W xác nhận ghi và R xác nhận đọc, điều kiện thường được nhắc là **R + W > N**. Đây chỉ là trực giác về tập bản sao giao nhau dưới **các giả định cụ thể**; nó không tự bảo đảm linearizability trong mọi hệ thống. Các biến thể như sloppy quorum, hinted handoff, xung đột phiên bản, ghi đồng thời, failure detection và cơ chế chọn bản mới nhất có thể làm kết luận đơn giản bị sai.
+In some quorum replication models with `N` replicas, `W` write acks, and `R` read responses, the condition **`R + W > N`** is often cited. This is merely an intuition about overlapping replica sets under **specific assumptions**; it does not guarantee linearizability in every system. Sloppy quorums, hinted handoff, version conflicts, concurrent writes, failure detection, and latest-version selection can invalidate naive conclusions.
 
-Ví dụ N=3, W=2, R=2 có thể có một nút nằm trong cả nhóm đọc và ghi. Nhưng ứng dụng vẫn phải biết node/phiên bản nào được chọn, thông tin ghi đã được bền vững ra sao và thuật toán xử lý xung đột có đúng điều kiện không. **Không cấu hình quorum chỉ bằng công thức mà bỏ qua tài liệu của datastore cụ thể.**
+For example, `N=3, W=2, R=2` ensures at least one node overlaps between read and write sets. Yet the application still must know how nodes/versions are selected, how writes are persisted, and whether conflict resolution matches requirements. **Never configure quorums solely from the formula while ignoring the specific datastore's documentation.**
 
-### 5.3. Cache và replica đọc
+### 5.3. Caches and Read Replicas
 
-Một primary mạnh vẫn có thể tạo trải nghiệm eventual consistency khi kết quả đi qua:
-- Cache có TTL chưa hết.
-- CDN phục vụ tài liệu hoặc API response cũ.
-- Read replica trễ theo dòng ghi.
-- Read model cập nhật từ sự kiện.
-- Trình duyệt giữ dữ liệu lạc hậu hoặc bỏ qua kết quả ghi.
+A strong primary still produces an eventual-consistency user experience when data passes through:
+- Caches with unexpired TTLs.
+- CDNs serving older documents or API responses.
+- Read replicas lagging behind writes.
+- Read models updated asynchronously from events.
+- Browsers caching stale data or ignoring write responses.
 
-Vì vậy phải thiết kế **end-to-end consistency** cho đường đi thực tế. Không đủ để nói “database của chúng ta ACID” khi UI đọc một cache chưa bị vô hiệu hóa.
+Design **end-to-end consistency** across the real request path. Saying "our database is ACID" means little if the UI reads an uninvalidated cache.
 
-### 5.4. Sự kiện và bản chiếu đọc (CQRS)
+### 5.4. Events and Read Projections (CQRS)
 
-Với CQRS, đường ghi và đường đọc có thể dùng mô hình khác nhau. Thông thường:
+With CQRS, write and read paths can use distinct models. Typically:
 
     Client -> Command API -> Source of Truth -> Commit
                                              |
@@ -201,65 +201,65 @@ Với CQRS, đường ghi và đường đọc có thể dùng mô hình khác n
                                                   |
     Client <- Query API <-------------------------+
 
-Đường ghi có thể bảo vệ các bất biến trong một transaction cục bộ; đường đọc từ projection có thể cập nhật sau. Điều này không làm CQRS mặc nhiên cần event sourcing, cũng không có nghĩa mọi truy vấn CQRS phải bất đồng bộ.
+The write path protects invariants inside a local transaction; the read projection updates asynchronously afterward. This neither requires event sourcing nor forces every CQRS query to be asynchronous.
 
-Cần mô tả trong hợp đồng: khi lệnh ghi trả thành công thì **đã hoàn tất phần nào**, khi nào projection có thể thấy dữ liệu mới, và client cần xử lý trạng thái chờ thế nào.
+Contracts should state: when a write returns success, **which part completed**, when projections may reflect new data, and how clients should handle intermediate states.
 
-## 6. CAP và PACELC: dùng đúng phạm vi
+## 6. CAP and PACELC: Using Them Within Scope
 
-### 6.1. CAP nói gì?
+### 6.1. What Does CAP State?
 
-Trong một hệ lưu trữ phân tán có khả năng xảy ra **network partition**, mô hình CAP chỉ ra căng thẳng giữa:
-- **C — Consistency:** Nhất quán kiểu single-copy/linearizable theo mô hình CAP.
-- **A — Availability:** Yêu cầu gửi tới một nút không lỗi phải nhận được phản hồi hợp lệ (không chỉ là trang lỗi) trong mô hình.
-- **P — Partition tolerance:** Hệ thống phải xét trường hợp mạng bị chia cắt khiến các nhóm nút không giao tiếp được.
+In a distributed data store subject to **network partitions**, CAP highlights the tension between:
+- **C — Consistency:** Single-copy / linearizable consistency in the CAP sense.
+- **A — Availability:** Requests reaching non-failing nodes must receive valid responses (not merely error pages) per the model.
+- **P — Partition tolerance:** The system must account for network partitions splitting nodes so they cannot communicate.
 
-Khi partition xảy ra, một thiết kế không thể đồng thời hứa phản hồi thành công mọi yêu cầu và duy trì tính nhất quán mạnh ấy ở mọi phía. Hệ thống có thể từ chối/treo một số thao tác để bảo toàn nhất quán, hoặc cho phép thao tác tiến triển rồi hòa giải xung đột theo chính sách.
+During a partition, a design cannot simultaneously promise valid success responses everywhere and maintain that strong consistency across all sides. Systems either reject/block some operations to preserve consistency, or allow operations to proceed and reconcile conflicts per policy.
 
-Không suy diễn:
-- “Microservices bắt buộc chọn AP” là sai: lựa chọn có thể khác theo từng thao tác, từng dữ liệu.
-- “CA tồn tại bình thường trên mạng có partition mà không đánh đổi” là thiếu điều kiện.
-- “CP nghĩa là hệ thống luôn ngừng hoạt động khi có một lỗi bất kỳ” là quá đơn giản.
-- “CAP cho biết mọi chuyện về độ trễ” là sai: CAP không giải thích đầy đủ lựa chọn trong thời gian mạng khỏe.
+Do not over-extrapolate:
+- "Microservices must pick AP" is false: choices can vary per operation and data item.
+- "CA exists normally across partitioned networks without trade-offs" omits preconditions.
+- "CP means the entire system halts on any failure" is an oversimplification.
+- "CAP tells us everything about latency" is false: CAP does not fully explain trade-offs during healthy network operation.
 
-### 6.2. PACELC bổ sung điều gì?
+### 6.2. What Does PACELC Add?
 
-PACELC là cách ghi nhớ rằng **nếu có partition (P), cân nhắc availability (A) và consistency (C); còn bình thường (Else), cân nhắc latency (L) và consistency (C)**.
+PACELC reminds us that **if there is a Partition (P), trade off Availability (A) and Consistency (C); Else (normal operation), trade off Latency (L) and Consistency (C)**.
 
-Ví dụ việc chờ xác nhận qua vùng địa lý xa có thể giúp bảo đảm ghi mạnh hơn nhưng tăng thời gian phản hồi. Một read model gần người dùng có thể giảm latency nhưng nhận cập nhật sau vài trăm ms hoặc vài giây.
+For instance, waiting for cross-region write acknowledgment strengthens guarantees at the expense of response latency. Reading from a nearby read model cuts latency while accepting updates a few hundred milliseconds or seconds later.
 
-Đây là **khung tư duy**, không phải sơ đồ tự động phân loại hệ thống. Các datastore có nhiều chế độ đọc/ghi và giao thức khác nhau; cần xác minh hành vi thực tế theo cấu hình và thất bại cụ thể.
+This is a **mental framework**, not an automatic system classifier. Datastores expose diverse read/write modes and protocols; verify real behavior under specific configurations and fault scenarios.
 
-## 7. Chọn mức nhất quán từ quy tắc nghiệp vụ
+## 7. Choosing Consistency Levels from Business Rules
 
-Một tiêu chí quan trọng là **bất biến nghiệp vụ (business invariant)**: điều bắt buộc luôn đúng trong phạm vi một quyết định.
+A key criterion is the **business invariant**: a condition that must always hold within a decision boundary.
 
-| Năng lực / tình huống | Bất biến hoặc kỳ vọng | Lựa chọn thường phù hợp |
+| Capability / Scenario | Invariant or Expectation | Commonly Suitable Choice |
 |---|---|---|
-| Trừ số lượng vé cuối cùng | Không xác nhận bán vượt số vé được phép | Quyết định nguyên tử tại nơi sở hữu tồn kho; đọc mạnh hoặc cơ chế phân bổ chặt |
-| Ghi nhận thanh toán | Không ghi nhận hai lần cùng một giao dịch; trạng thái không nhảy lùi sai | Transaction cục bộ + idempotency + state machine; đối soát |
-| Hiển thị số lượt xem | Có thể trễ vài giây hoặc phút | Eventual consistency; cộng dồn theo lô |
-| Trang tìm kiếm sản phẩm | Kết quả có thể chậm, nhưng checkout xác minh giá/tồn | Index eventual + kiểm tra tại nguồn chuẩn trước chốt |
-| Sửa hồ sơ cá nhân | Người sửa mong nhìn thấy thay đổi ngay | Read-your-writes hoặc phản hồi lưu trạng thái rõ |
-| Bảng điều khiển doanh thu | Số liệu cần có thời điểm chốt và mức trễ công bố | Snapshot/bounded-staleness SLO + dấu thời gian |
-| Danh sách bạn bè và bình luận | Một bình luận không nên xuất hiện trước bài mà nó tham chiếu | Causal/ordering phù hợp, hoặc UI xử lý dữ liệu chưa đủ |
-| Khóa phân tán, cấp lease | Một thời điểm chỉ một chủ sở hữu hợp lệ | Cơ chế đồng thuận/lease có fencing token và kiểm soát hiệu lực |
+| Deducting last remaining tickets | Never confirm sales exceeding permitted ticket count | Atomic decision at inventory authority; strong reads or tight pre-allocation |
+| Recording payment | Never record the same transaction twice; status never regresses | Local transaction + idempotency + state machine; reconciliation |
+| Displaying view counts | Seconds or minutes of lag acceptable | Eventual consistency; batched aggregation |
+| Product search page | Results may lag, but checkout verifies price/stock | Eventual index + authoritative check before commit |
+| Editing personal profile | Editor expects to see changes right away | Read-your-writes or explicit saved-state response |
+| Revenue dashboard | Metrics need clear cutoff time and published lag | Snapshot / bounded-staleness SLO + timestamp |
+| Friends list and comments | A comment should not appear before the post it references | Appropriate causal/ordering rules, or UI handling incomplete state |
+| Distributed locks, leases | At most one valid owner at a time | Consensus/lease mechanism with fencing tokens and validity checks |
 
-Quan trọng: **Không cần toàn hệ thống linearizable để bảo toàn một bất biến.** Có thể dùng lệnh ghi có điều kiện tại aggregate sở hữu quy tắc, optimistic concurrency hoặc phân bổ quota trước; các màn hình và projections liên quan vẫn eventual.
+Important: **The entire system does not need linearizability to protect a single invariant.** You can use conditional writes at the rule-owning aggregate, optimistic concurrency, or quota pre-allocation while related screens and projections remain eventual.
 
-### Phân biệt trạng thái hiển thị với quyền ra quyết định
+### Distinguishing Display State from Decision Authority
 
-Ví dụ trang sản phẩm hiển thị “Còn 1 chiếc” từ cache 2 giây trước. Đây có thể chấp nhận được nếu đó là **thông tin tham khảo** và hệ thống xác nhận lại tồn kho tại lúc giữ hàng.
+Suppose a product page shows "1 left in stock" from a 2-second-old cache. That is acceptable if treated as **informational**, and the system re-verifies stock during reservation.
 
-Ngược lại, nếu checkout tin vào cache để khẳng định “đặt hàng thành công”, nó có thể vi phạm bất biến dù cache chỉ chậm 100 ms. Tốc độ trễ thấp không thay thế được thẩm quyền dữ liệu.
+Conversely, if checkout trusts that cache to confirm "order placed", it can violate invariants even if the cache is only 100 ms stale. Low latency never substitutes for data authority.
 
-## 8. Thiết kế một luồng eventual consistency có kiểm soát
+## 8. Designing a Controlled Eventual Consistency Flow
 
-Giả sử nghiệp vụ đặt hàng gồm **Order**, **Inventory** và **Payment**. Mỗi service sở hữu một phần dữ liệu và không chia sẻ transaction ACID xuyên cả ba.
+Suppose an order flow involves **Order**, **Inventory**, and **Payment**. Each owns its data without a shared ACID transaction across all three.
 
-### 8.1. Vạch rõ trạng thái nghiệp vụ
+### 8.1. Defining Explicit Business States
 
-Một luồng minh họa:
+An illustrative flow:
 
     OrderCreated
          |
@@ -272,34 +272,34 @@ Một luồng minh họa:
 
     CANCELLING --(release reservation / refund if necessary)--> CANCELLED
 
-Đây là **một mô hình khả thi**, không phải trạng thái tiêu chuẩn cho mọi sản phẩm. Trạng thái phải thể hiện điều nghiệp vụ đã biết, điều đang chờ và điều có thể khôi phục. Không nên báo “Đơn hàng hoàn tất” ngay khi chỉ mới ghi OrderCreated, trừ khi hợp đồng sản phẩm định nghĩa rõ “đã nhận yêu cầu” là hoàn tất phần nào.
+This is **one possible model**, not a universal standard. States must capture what the business knows, what is pending, and what is recoverable. Do not report "Order complete" upon merely recording `OrderCreated`, unless the product contract explicitly defines what "accepted" guarantees.
 
-### 8.2. Tách cam kết cục bộ khỏi hiệu ứng xuyên service
+### 8.2. Separating Local Commits from Cross-Service Effects
 
-- Order commit đơn ở trạng thái **PENDING** trong transaction của Order.
-- Một sự kiện hoặc lệnh đáng tin cậy yêu cầu Inventory giữ chỗ.
-- Inventory dùng transaction cục bộ để kiểm tra số lượng và giữ chỗ; trả kết quả dưới dạng thông điệp.
-- Order cập nhật trạng thái dựa trên kết quả và tiếp tục yêu cầu Payment khi phù hợp.
-- Nếu Payment thất bại, quy trình cần trả lại số lượng giữ chỗ hoặc chuyển sang xử lý có kiểm soát.
+- Order commits the order in `PENDING` state inside Order's transaction.
+- A reliable event or command requests Inventory to reserve stock.
+- Inventory runs a local transaction to verify quantity and reserve; returns the outcome via message.
+- Order updates state based on the result and requests Payment when appropriate.
+- If Payment fails, the workflow releases the reservation or routes to controlled exception handling.
 
-Không có “một transaction duy nhất” xuyên ba service chỉ vì một API bên ngoài trả một mã HTTP. Hãy xem quy trình như **nhiều trạng thái trung gian hữu hạn**, mỗi trạng thái có chủ sở hữu và đường phục hồi.
+There is no "single transaction" spanning three services merely because an external API returns one HTTP status. Treat the workflow as **finite intermediate states**, each with an owner and recovery path.
 
-### 8.3. Nguồn sự thật của từng dữ liệu
+### 8.3. Source of Truth per Data Item
 
-| Dữ liệu | Service quyết định | Bản sao chấp nhận trễ |
+| Data | Authoritative Service | Replicas Tolerating Lag |
 |---|---|---|
-| Đơn hàng và trạng thái đặt hàng | Order | Lịch sử đơn ở trang cá nhân, báo cáo |
-| Khả dụng và giữ chỗ tồn kho | Inventory | Badge “còn hàng”, chỉ mục tìm kiếm |
-| Giao dịch, xác nhận và hoàn tiền | Payment | Trang tổng hợp đơn, thống kê |
-| Gửi email/SMS | Notification | Báo cáo trạng thái gửi |
+| Orders and order status | Order | Profile order history, reporting |
+| Stock availability and reservations | Inventory | "In stock" badges, search index |
+| Payment transactions, confirmations, refunds | Payment | Order summary screens, analytics |
+| Email/SMS delivery | Notification | Delivery status reports |
 
-Consumer không nên sửa trực tiếp bảng thuộc service khác. Bản chiếu nhận cập nhật qua hợp đồng, nhưng khi cần ra quyết định có bất biến, phải dùng service sở hữu hoặc một cơ chế được ủy quyền có bảo đảm tương đương.
+Consumers should never directly mutate tables owned by another service. Projections update via contracts, while invariant-bearing decisions consult the owning service or an authorized mechanism with equivalent guarantees.
 
-## 9. Đảm bảo phát sự kiện: tránh bài toán ghi kép
+## 9. Guaranteeing Event Emission: Avoiding the Dual-Write Problem
 
-### 9.1. Lỗi dual write
+### 9.1. The Dual-Write Bug
 
-Đoạn giả mã sau có lỗ hổng:
+This pseudocode has a flaw:
 
 ~~~text
 BEGIN transaction
@@ -308,11 +308,11 @@ COMMIT
 publish("OrderPaid", orderId=42);
 ~~~
 
-Nếu ứng dụng chết giữa COMMIT và publish, database có đơn PAID nhưng hệ thống đọc hoặc service khác không bao giờ biết sự kiện. Đảo thứ tự publish trước commit lại có thể tạo sự kiện cho một giao dịch cuối cùng rollback.
+If the process crashes between `COMMIT` and `publish`, the database holds a `PAID` order yet readers and other services never learn of the event. Publishing before commit flips the bug: an event can be emitted for a transaction that ultimately rolls back.
 
-### 9.2. Transactional outbox
+### 9.2. Transactional Outbox
 
-Một cách thực hành phổ biến là **ghi bản ghi nghiệp vụ và bản ghi cần phát** trong cùng transaction của **một datastore**:
+A standard practice is **writing the business record and the outbound event record** within the same transaction of **one datastore**:
 
 ~~~sql
 BEGIN;
@@ -331,25 +331,25 @@ INSERT INTO outbox (
 COMMIT;
 ~~~
 
-Đây chỉ là mã minh họa, không phải SQL chạy nguyên trạng cho mọi dialect. Trong triển khai thực tế, cần kiểm tra số hàng UPDATE để bảo đảm chuyển trạng thái hợp lệ, dùng event ID duy nhất, và ghi outbox chỉ khi thay đổi nghiệp vụ thật sự xảy ra. Event ID không nên suy ra cố định từ order ID nếu một đơn có thể tạo nhiều sự kiện cùng loại qua các lần chuyển trạng thái hợp lệ.
+This is illustrative SQL, not verbatim syntax for every dialect. In production, verify the `UPDATE` affected-row count to ensure valid transition, generate unique event IDs, and insert into outbox only when a real business state change occurred. Do not derive `event_id` statically from `orderId` if an order can emit multiple events of the same type across valid transitions.
 
-Một publisher riêng đọc outbox và gửi thông điệp. Publisher có thể gửi thành công rồi chết trước khi đánh dấu đã gửi, dẫn tới **gửi lại cùng sự kiện**. Vì vậy outbox giúp tránh mất sự kiện do dual write, nhưng **không tạo exactly-once processing end-to-end**.
+A separate publisher reads the outbox and dispatches messages. The publisher can succeed in sending and crash before marking sent, causing **duplicate emissions**. Thus outbox prevents losing events due to dual writes, yet **does not create end-to-end exactly-once processing**.
 
-Cần có:
-- Quy tắc chọn/bảo vệ bản ghi outbox khi nhiều publisher chạy song song.
-- Cơ chế retry có giới hạn, backoff, quan sát độ trễ và bản ghi lỗi.
-- Chỉ xóa hoặc lưu trữ outbox khi điều kiện khôi phục đã rõ.
-- Phân biệt “đã publish cho broker” và “mọi consumer đã áp dụng”.
+Requirements include:
+- Claiming/locking rules for outbox rows when multiple publishers run concurrently.
+- Bounded retries, backoff, lag monitoring, and error records.
+- Deleting or archiving outbox rows only when recovery conditions are clear.
+- Distinguishing "published to broker" from "applied by every consumer".
 
-Có thể phát outbox qua polling hoặc change data capture (CDC) nếu hạ tầng phù hợp. Hợp đồng nghiệp vụ không nên phụ thuộc vào cơ chế chuyển tải cụ thể.
+Outbox dispatching can use polling or change data capture (CDC) if infrastructure supports it. Business contracts should not depend on the specific transport mechanism.
 
-## 10. Consumer an toàn trước trùng lặp và sai thứ tự
+## 10. Consumers Safe Against Duplicates and Out-of-Order Events
 
-### 10.1. At-least-once delivery và idempotency
+### 10.1. At-Least-Once Delivery and Idempotency
 
-Nhiều hệ truyền thông điệp có thể phát lại sau timeout, reconnect, rebalance hoặc crash. Consumer nên xử lý trùng an toàn trong phạm vi effect của mình.
+Messaging systems frequently redeliver after timeouts, reconnects, rebalances, or crashes. Consumers must handle duplicates safely within their effect scope.
 
-Một mẫu giản lược:
+A simplified pattern:
 
 ~~~text
 onMessage(event):
@@ -367,20 +367,20 @@ onMessage(event):
     ack message
 ~~~
 
-**Điểm mấu chốt:** Ghi nhận đã xử lý và tác động lên dữ liệu **phải cùng transaction cục bộ** khi có thể, nếu không vẫn có cửa sổ crash. Bảng processed_events cần unique constraint trên event ID theo phạm vi thích hợp; khi hai consumer đua nhau xử lý cùng ID, unique constraint hoặc khóa giao dịch phải ngăn effect nhân đôi.
+**Key insight:** Recording "processed" and mutating local data **must happen in the same local transaction** whenever possible; otherwise a crash window remains. The `processed_events` table needs a unique constraint on `eventId` within the appropriate scope; if two consumers race on the same ID, unique constraints or transaction locks must prevent doubled effects.
 
-Nếu tác động là API tới bên ngoài (ví dụ gửi SMS hoặc thực hiện thanh toán), transaction cục bộ không bao trùm được hệ bên ngoài. Cần **idempotency key**, trạng thái yêu cầu, retry cẩn trọng và cơ chế đối soát theo bảo đảm của nhà cung cấp. Giao thức end-to-end thường đạt “effectively once” trong phạm vi định nghĩa, không nên hứa exactly once tuyệt đối qua mọi ranh giới.
+When the effect calls an external API (e.g., sending SMS or capturing payment), local transactions cannot span the external system. Use **idempotency keys**, request state tracking, careful retries, and reconciliation aligned with the provider's guarantees. End-to-end protocols usually achieve "effectively once" within defined bounds rather than absolute exactly-once across every boundary.
 
-### 10.2. Message ordering và version guard
+### 10.2. Message Ordering and Version Guards
 
-Một hàng đợi có thể đảm bảo thứ tự **trong một partition/key** nhưng không đảm bảo giữa mọi key, mọi consumer hoặc qua retry/rehydration. Nếu sự kiện của một đơn đến như sau:
+A queue may guarantee order **within a single partition/key**, yet not across all keys, consumers, or replays/rehydrations. If events for one order arrive as:
 
     OrderStatusChanged(order=42, version=7, status=PAID)
     OrderStatusChanged(order=42, version=6, status=PENDING_PAYMENT)
 
-Consumer cập nhật mù theo thứ tự nhận sẽ làm trạng thái lùi về PENDING_PAYMENT.
+A consumer blindly overwriting by arrival order will regress status back to `PENDING_PAYMENT`.
 
-Có thể thiết kế read model với **version tăng đơn điệu theo aggregate**:
+Read models can use **monotonically increasing per-aggregate versions**:
 
 ~~~sql
 UPDATE order_projection
@@ -390,34 +390,34 @@ WHERE order_id = :order_id
   AND source_version < :incoming_version;
 ~~~
 
-Tùy trường hợp cần xử lý record chưa tồn tại bằng UPSERT có điều kiện. Cũng cần quyết định khi nhận version 7 nhưng thiếu version 6: nếu sự kiện là **snapshot trạng thái đầy đủ**, có thể cho phép bỏ qua version cũ; nếu là **delta phụ thuộc trình tự**, phải chờ/replay đúng thứ tự hoặc tái xây dựng từ nguồn.
+Depending on the case, handle missing records via conditional UPSERT. Also decide what to do when version 7 arrives without version 6: if events carry **full state snapshots**, skipping older versions may be fine; if events carry **sequential deltas**, wait/replay in order or rebuild from source.
 
-Không nên dùng timestamp máy chủ để xác định thứ tự nếu đồng hồ có thể lệch, trừ khi hệ thống đã định nghĩa được clock và chính sách hợp nhất đáng tin cậy.
+Never rely on server timestamps to establish order when clocks may skew, unless your system has rigorously defined clock bounds and merge policies.
 
-### 10.3. Xóa dữ liệu và bản ghi đánh dấu (tombstone)
+### 10.3. Deletions and Tombstones
 
-Nếu nguồn xóa một thực thể nhưng sự kiện cập nhật cũ đến sau, read model có thể “hồi sinh” dữ liệu đã xóa. Dùng version/sequence và tombstone, hoặc chính sách dọn dẹp có bảo đảm replay để ngăn hiện tượng này.
+If the source deletes an entity and a stale update event arrives afterward, the read model could "resurrect" deleted data. Use versions/sequences and tombstones, or replay-safe cleanup policies, to prevent resurrection.
 
-Khi có yêu cầu xóa dữ liệu nhạy cảm, tombstone cũng phải thiết kế tương thích với yêu cầu lưu trữ và xóa; không giữ payload nhạy cảm vô thời hạn chỉ để hỗ trợ đồng bộ.
+When sensitive-data deletion is mandated, design tombstones to comply with retention and erasure policies; do not retain sensitive payloads indefinitely merely for synchronization.
 
-## 11. Xung đột ghi và hợp nhất dữ liệu
+## 11. Write Conflicts and Data Merging
 
-Eventual consistency có thể phát sinh **nhiều ghi đồng thời** khi nhiều bản sao chấp nhận cập nhật. Nếu chỉ có một nguồn ghi tuần tự hóa các lệnh, bài toán xung đột khác với hệ đa chủ ghi (multi-primary).
+Eventual consistency can produce **concurrent writes** when multiple replicas accept updates. A single-writer system serializing commands faces different conflict mechanics than a multi-primary system.
 
-Các chiến lược:
+Strategies:
 
-| Chiến lược | Mô tả | Nguy cơ |
+| Strategy | Description | Risk |
 |---|---|---|
-| Single writer/leader | Mọi thay đổi cho cùng key đi qua nơi điều phối | Giới hạn khả dụng hoặc độ trễ khi leader lỗi |
-| Optimistic concurrency | Ghi chỉ thành công nếu version đọc trước vẫn đúng | Client phải xử lý conflict/retry |
-| Last-write-wins | Một cập nhật “mới hơn” thắng theo timestamp/phiên bản được chọn | Có thể mất thay đổi hợp lệ; timestamp lệch |
-| Merge theo quy tắc miền | Kết hợp dựa trên ngữ nghĩa nghiệp vụ | Cần xác định tính kết hợp/giao hoán và xử lý trường hợp khó |
-| CRDT | Kiểu dữ liệu với phép hợp nhất đảm bảo hội tụ dưới giả định phù hợp | Không phù hợp mọi bất biến; cấu trúc và metadata có chi phí |
-| Điều phối thủ công | Con người hoặc quy trình đối soát chọn kết quả | Trễ, chi phí vận hành, cần nhật ký kiểm toán |
+| Single writer/leader | All changes for a given key pass through a single coordinator | Reduced availability or added latency if leader fails |
+| Optimistic concurrency | Write succeeds only if previously read version still matches | Client must handle conflicts/retries |
+| Last-write-wins | A "newer" update wins per chosen timestamp/version | Can lose valid updates; vulnerable to clock skew |
+| Domain-rule merge | Combines changes using business semantics | Requires defining associativity/commutativity and edge cases |
+| CRDT | Data types whose merge operation converges under its model assumptions | Does not fit every invariant; structural and metadata overhead |
+| Manual resolution | Humans or reconciliation workflows select the outcome | Latency, operational cost, requires audit trails |
 
-**Ví dụ:** Số lượt “like” có thể phù hợp kiểu bộ đếm hỗ trợ gộp. Nhưng số vé còn lại là bất biến *không được bán quá số lượng*; không thể cứ cộng/gộp mọi cập nhật rồi tin rằng eventual consistency tự bảo toàn giới hạn. Nếu cho nhiều vùng tự cấp vé khi mất mạng, cần phân bổ quota/quyền trước và quy tắc thu hồi/điều hòa.
+**Example:** "Like" counts fit mergeable counters well. Remaining ticket count is a strict invariant *never oversell capacity*; you cannot simply sum updates and expect eventual consistency to enforce the cap. If multiple regions allocate tickets offline, pre-allocate quotas/escrows and define reclamation/reconciliation rules.
 
-Với optimistic concurrency, có thể hình dung:
+For optimistic concurrency, envision:
 
 ~~~sql
 UPDATE inventory
@@ -428,54 +428,54 @@ WHERE sku = :sku
   AND version = :expected_version;
 ~~~
 
-Nếu số dòng cập nhật bằng 0, thao tác **chưa được xác nhận**: phải đọc lại và quyết định retry, báo hết hàng, hoặc trả kết quả có điều kiện. Đây là bảo vệ bất biến tại nguồn được phép quyết định, dù các read model khác còn trễ.
+If affected rows equal 0, the operation is **not confirmed**: re-read and decide whether to retry, report out of stock, or return a conditional result. This protects the invariant at the authoritative decision point even while read models lag.
 
-## 12. Nhất quán giao dịch và nhất quán giữa service
+## 12. Transaction Consistency vs. Inter-Service Consistency
 
-### 12.1. Isolation levels không phải replication consistency levels
+### 12.1. Isolation Levels Are Not Replication Consistency Levels
 
-Trong một database, các mức isolation quen thuộc gồm:
-- **Read committed:** Tránh đọc dữ liệu chưa commit; không tự bảo đảm lặp lại cùng truy vấn sẽ thấy cùng giá trị.
-- **Repeatable read:** Tùy hệ quản trị, giúp lặp lại đọc theo snapshot/khóa; hành vi phantom và write skew khác nhau giữa sản phẩm.
-- **Serializable:** Các transaction đồng thời có kết quả tương đương một thứ tự thực thi tuần tự hợp lệ; có thể yêu cầu retry khi phát hiện xung đột.
+Inside a database, common isolation levels include:
+- **Read committed:** Prevents dirty reads of uncommitted data; does not guarantee repeating a query sees identical values.
+- **Repeatable read:** Engine-dependent; stabilizes reads via snapshots/locks, with varying phantom and write-skew semantics across products.
+- **Serializable:** Concurrent transactions produce results equivalent to some valid serial execution order; may require retries on serialization conflicts.
 
-Những mức trên nói về **giao dịch đồng thời**. Một request đọc từ replica cách primary vài giây không trở thành “serializable mới nhất” chỉ vì cơ sở dữ liệu nền có transaction serializable. Phải xác định đường đọc và thời điểm commit.
+These govern **concurrent transactions**. Reading from a replica seconds behind the primary does not become "latest serializable" merely because the database supports serializable transactions. You must specify read paths and commit points.
 
-### 12.2. Nhất quán mạnh trong một ranh giới, eventual qua ranh giới
+### 12.2. Strong Consistency Inside a Boundary, Eventual Across Boundaries
 
-Một chiến lược phổ biến là:
-1. Đặt các bất biến cần nguyên tử trong **một ranh giới sở hữu** nếu hợp lý.
-2. Giải quyết lệnh tại nguồn chuẩn bằng transaction cục bộ, điều kiện cập nhật và khóa/phiên bản phù hợp.
-3. Phát kết quả cho các service khác qua hợp đồng có thể thử lại.
-4. Cho phép read model hoặc tác vụ không quan trọng hội tụ theo thời gian.
-5. Thể hiện trạng thái chưa hoàn thành cho người dùng thay vì che giấu.
+A common strategy:
+1. Keep invariants requiring atomicity within **one ownership boundary** where sensible.
+2. Resolve commands at the authoritative source using local transactions, conditional updates, and appropriate locks/versions.
+3. Emit outcomes to other services via retryable contracts.
+4. Allow read models and non-critical work to converge over time.
+5. Expose intermediate states to users rather than hiding them.
 
-Ví dụ giữ chỗ tồn kho cần quyết định nguyên tử ở Inventory; bảng tổng hợp “Đơn đang được chuẩn bị” có thể cập nhật sau qua sự kiện. **Strong tại điểm ra quyết định** và **eventual ở màn hình tổng hợp** hoàn toàn có thể tồn tại cùng lúc.
+For example, stock reservation decides atomically at Inventory; an "Orders in preparation" summary updates asynchronously via events. **Strong at decision points** and **eventual on summary views** coexist naturally.
 
-### 12.3. Saga không phải transaction ACID xuyên hệ thống
+### 12.3. Sagas Are Not Cross-System ACID Transactions
 
-Saga điều phối một chuỗi transaction cục bộ, có hoạt động bù trừ (compensation) khi cần. Bù trừ **không nhất thiết đảo ngược hoàn hảo** một tác động đã xảy ra. Một email đã gửi không thể thu hồi khỏi hộp thư; giao dịch chuyển tiền có thể yêu cầu nghiệp vụ hoàn tiền riêng; một chỗ đã đặt giữ có thể không còn trống khi thực hiện bù trừ.
+A Saga coordinates a chain of local transactions with compensating actions when needed. Compensation **does not necessarily undo cleanly** an effect that already happened. An already-sent email cannot be pulled back from a mailbox; a funds transfer may require a separate refund workflow; a released seat might no longer remain free when compensating.
 
-Khi thiết kế saga, cần xác định:
-- Trạng thái trung gian, timeout, điều kiện hoàn tất.
-- Idempotency cho từng bước và từng thao tác bù trừ.
-- Retry có điểm dừng, dead-letter queue, báo động và con đường xử lý thủ công.
-- Điều kiện thất bại tạm thời so với thất bại nghiệp vụ cuối cùng.
-- Cách chống tác động đến trễ làm đảo ngược trạng thái đã quyết định.
+When designing a saga, specify:
+- Intermediate states, timeouts, and completion conditions.
+- Idempotency for every forward step and every compensating action.
+- Bounded retries, dead-letter queues, alerts, and manual intervention paths.
+- Transient failures versus final business failures.
+- Guards preventing late messages from overturning already-decided states.
 
-Một saga có thể hỗ trợ tính đúng đắn cuối cùng của **quy trình**, nhưng không biến mọi dữ liệu xuyên service thành một transaction nguyên tử.
+A saga can support eventual correctness of a **workflow**, without turning data across services into a single atomic transaction.
 
-## 13. Trải nghiệm người dùng khi dữ liệu chưa hội tụ
+## 13. User Experience While Data Has Not Yet Converged
 
-### 13.1. Đặt tên trạng thái chính xác
+### 13.1. Naming States Accurately
 
-Thay vì trả ngay “Thành công” cho toàn bộ quy trình, hệ thống có thể phân biệt:
-- **Đã nhận yêu cầu:** Request hợp lệ, hệ thống đã lưu bền vững đủ để xử lý tiếp.
-- **Đang xử lý:** Một hoặc nhiều bước ngoài ranh giới cục bộ đang chờ.
-- **Đã xác nhận:** Những bất biến cần thiết để cam kết nghiệp vụ đã hoàn tất.
-- **Không thực hiện được / cần xử lý:** Quy trình thất bại, cần bù trừ hoặc đối soát.
+Instead of immediately returning "Success" for an entire workflow, distinguish:
+- **Request accepted:** Valid request durably recorded for further processing.
+- **Processing:** One or more steps outside the local boundary are pending.
+- **Confirmed:** Required invariants to commit the business action have succeeded.
+- **Failed / action needed:** Workflow failed and needs compensation or reconciliation.
 
-Ví dụ API tạo đơn:
+Example order-creation API:
 
 ~~~http
 POST /orders
@@ -491,27 +491,27 @@ Location: /orders/ord-123
 }
 ~~~
 
-Đây là ví dụ hợp đồng có thể chọn, không bắt buộc mọi hệ dùng HTTP 202. Nếu tại thời điểm trả phản hồi hệ thống đã hoàn tất cam kết cục bộ/hiệu lực nghiệp vụ như hợp đồng định nghĩa, một mã 201/200 cũng có thể phù hợp. Điều quan trọng là không đánh đồng “đã nhận” với “đã hoàn tất”.
+This is an optional contract example; not every system must use HTTP 202. If local/business commitments defined by the contract are already complete at response time, 201/200 can fit. What matters is not equating "accepted" with "completed".
 
-### 13.2. Read-your-writes ở giao diện
+### 13.2. Read-Your-Writes in the UI
 
-Khi vừa sửa địa chỉ giao hàng, client thường mong thấy dữ liệu vừa sửa. Các cách:
-1. API ghi trả lại giá trị và version đã commit; UI tạm thời hiển thị kết quả đó.
-2. Lần đọc ngay sau ghi đi tới nguồn chuẩn hoặc replica có version tối thiểu.
-3. Client gửi token phiên/causal token đến dịch vụ đọc.
-4. Nếu read model chưa kịp, hiển thị “Đang đồng bộ” và thăm dò lại với timeout.
+Right after updating a shipping address, clients expect to see the updated value. Approaches:
+1. Write API returns the committed value and version; UI temporarily renders that response.
+2. Reads immediately following a write route to primary or a replica meeting the minimum version.
+3. Client passes a session/causal token to the read service.
+4. If the read model lags, show "Syncing" and poll with a timeout.
 
-**Cẩn trọng với optimistic UI:** Không hiển thị “đã thanh toán” khi mới chỉ yêu cầu chuyển tiền. Với thao tác có tác động tài chính, trạng thái phải dựa trên xác nhận đáng tin cậy từ nguồn có thẩm quyền; UI có thể báo “đang xác minh kết quả”.
+**Be cautious with optimistic UI:** Never display "paid" when a transfer was merely requested. For financially sensitive actions, status must rest on authoritative confirmation; the UI can display "verifying result".
 
-### 13.3. Không để một trang “giật lùi” thời gian
+### 13.3. Preventing Pages from "Jumping Backward" in Time
 
-Nếu load đầu tiên thấy đơn là SHIPPED, lần load thứ hai từ một replica cũ lại trả PACKING, UI bị lùi trạng thái. Có thể giữ **version mới nhất đã thấy trong phiên**, yêu cầu đọc version tối thiểu hoặc hiển thị trạng thái đã biết kèm ghi chú đang đồng bộ.
+If the first load shows an order as `SHIPPED` and a second load hits a lagging replica returning `PACKING`, the UI regresses. Keep the **highest version seen in the session**, request reads at or above that minimum version, or display the known state alongside a syncing notice.
 
-Không sử dụng so sánh thứ tự chuỗi trạng thái đơn giản cho state machine có các nhánh độc lập, hoàn tiền hoặc sửa lỗi. Cần **version có trật tự** hoặc quy tắc chuyển trạng thái được định nghĩa trên cùng aggregate.
+Do not rely on naive string comparison of state names for state machines with independent branches, refunds, or corrections. Use **ordered versions** or explicit state transition rules per aggregate.
 
-## 14. Đo lường và vận hành eventual consistency
+## 14. Measuring and Operating Eventual Consistency
 
-Một hệ thống eventual consistency mà không biết mình đang trễ bao lâu rất khó vận hành. Nên đo tách biệt các giai đoạn:
+An eventual consistency system that cannot measure how far behind it is running is hard to operate. Measure pipeline stages separately:
 
     DB commit
        -> outbox ready
@@ -520,159 +520,159 @@ Một hệ thống eventual consistency mà không biết mình đang trễ bao 
        -> projection committed
        -> query sees version
 
-Các chỉ số hữu ích:
-- **Outbox backlog/age:** Số sự kiện chờ phát và tuổi sự kiện lâu nhất.
-- **Broker consumer lag:** Độ trễ vị trí/offset hoặc thời gian theo nguồn đo phù hợp.
-- **End-to-end propagation delay:** Thời gian từ lúc commit nguồn đến lúc projection áp dụng thành công.
-- **Version gap:** Chênh lệch phiên bản đã áp dụng và phiên bản nguồn ở phạm vi có thể quan sát.
-- **Retry, duplicate, poison event, DLQ:** Lượng sự kiện thử lại, xử lý trùng hoặc phải can thiệp.
-- **Reconciliation mismatch:** Số lượng bản chiếu sai nguồn và thời gian khôi phục.
-- **Read-your-writes violation:** Số phiên nhận lại phiên bản cũ sau khi ghi thành công.
-- **Business impact:** Đơn bị treo, giữ chỗ quá hạn, số tiền phải đối soát, sự cố hiển thị sai.
+Useful metrics:
+- **Outbox backlog/age:** Pending event count and oldest event age.
+- **Broker consumer lag:** Offset or time lag from appropriate metrics.
+- **End-to-end propagation delay:** Elapsed time from source commit until projection commit.
+- **Version gap:** Difference between applied projection version and observable source version.
+- **Retries, duplicates, poison events, DLQ:** Counts of retried, deduplicated, or escalated events.
+- **Reconciliation mismatches:** Number of projections diverging from source and time to repair.
+- **Read-your-writes violations:** Sessions receiving stale versions after confirmed writes.
+- **Business impact:** Stuck orders, expired holds, amounts pending reconciliation, wrong-display incidents.
 
-### Một ví dụ hợp đồng đo lường
+### Example Measurement Contract
 
-Với lịch sử đơn hàng:
-- Mục tiêu vận hành (ví dụ) p99 propagation lag dưới **3 giây**.
-- Khi lag vượt **10 giây**, cảnh báo hệ thống và hiển thị dấu hiệu dữ liệu đang cập nhật.
-- Khi lag quá lớn hoặc chưa đo được, không dùng projection để quyết định hoàn tiền hoặc xuất kho.
-- Có thể tái xây dựng projection từ nguồn xác thực hoặc sự kiện lưu trữ được kiểm soát.
+For order history:
+- Operational target (example): p99 propagation lag under **3 seconds**.
+- When lag exceeds **10 seconds**, alert operations and render a "data updating" indicator.
+- When lag is excessive or unmeasured, never use the projection to decide refunds or fulfillment.
+- Projections can be rebuilt from authoritative sources or retained event logs under controlled procedures.
 
-Đây là **ngưỡng minh họa**, không phải thời gian phổ quát. Mục tiêu p99 cũng không đồng nghĩa với giới hạn cứng cho mọi lần cập nhật. Nếu nghiệp vụ đòi giới hạn cứng, giải pháp phải cưỡng chế hoặc từ chối thao tác khi không bảo đảm.
+These are **illustrative thresholds**, not universal timings. A p99 target is also not a hard upper bound for every single update. If business rules demand hard bounds, the solution must enforce or reject operations when unguaranteed.
 
-### Sự kiện lỗi, DLQ và đối soát
+### Failed Events, DLQs, and Reconciliation
 
-Dead-letter queue giúp không để một message lỗi chặn vĩnh viễn toàn bộ luồng. Tuy nhiên, “đã chuyển vào DLQ” **chưa phải là hội tụ thành công**. Cần người sở hữu, thời hạn xử lý, khả năng sửa/replay an toàn và kiểm soát thứ tự.
+Dead-letter queues prevent one malformed message from blocking an entire stream forever. However, "moved to DLQ" **is not successful convergence**. You need owners, handling SLAs, safe repair/replay tooling, and ordering controls.
 
-Đối soát có thể thực hiện định kỳ bằng so sánh version, tổng hợp theo khóa hoặc kiểm tra nghiệp vụ tại nguồn. Quy trình sửa chữa phải idempotent và có nhật ký kiểm toán; không nên coi xóa toàn bộ projection và tạo lại là cách duy nhất nếu khối lượng dữ liệu lớn hoặc có yêu cầu sẵn sàng cao.
+Reconciliation can run periodically comparing versions, keyed aggregates, or business checks at sources of truth. Repair procedures must be idempotent with audit trails; do not rely solely on wiping and rebuilding entire projections when data volumes are large or availability requirements are high.
 
-## 15. Thử nghiệm sự cố để chứng minh bảo đảm
+## 15. Fault Testing to Prove Guarantees
 
-Không nên chỉ kiểm thử “gửi event xong và có dữ liệu”. Thiết kế tình huống lỗi:
+Do not test only "send event and verify data appears". Design fault scenarios:
 
-| Tình huống | Cần quan sát | Kết quả mong muốn |
+| Scenario | What to Observe | Desired Outcome |
 |---|---|---|
-| Publisher chết sau commit, trước publish | Outbox còn dữ liệu không? | Event được phát lại khi phục hồi |
-| Publisher chết sau broker ACK, trước đánh dấu outbox | Có bản sao event không? | Consumer chịu trùng an toàn |
-| Consumer chết sau cập nhật projection, trước ACK | Có apply lại không? | Trạng thái không tăng hiệu ứng hai lần |
-| Event version 8 đến trước version 7 | Có lùi trạng thái hoặc mất delta không? | Version guard/replay theo ngữ nghĩa |
-| Một replica hoặc cache chậm | Client vừa ghi có thấy dữ liệu cũ? | Hành vi đúng cam kết phiên |
-| Broker bị ngắt trong 2 phút | Backlog, retry, SLO hiển thị ra sao? | Hệ thống suy giảm có kiểm soát và hội tụ sau khôi phục |
-| Giao dịch thanh toán trả timeout | Có vô tình gọi thu tiền lại? | Truy vấn/đối soát bằng idempotency key |
-| Bản chiếu mất một khoảng dữ liệu | Có rebuild/reconcile được không? | Phục hồi nhất quán với nguồn |
+| Publisher crashes after commit, before publish | Does outbox retain record? | Event publishes upon recovery |
+| Publisher crashes after broker ACK, before marking outbox | Is a duplicate event emitted? | Consumer handles duplicate safely |
+| Consumer crashes after updating projection, before ACK | Does it re-apply? | State effects do not double |
+| Event version 8 arrives before version 7 | Does status regress or lose deltas? | Version guard/replay preserves semantics |
+| Replica or cache lags | Does a just-written client see stale data? | Behavior honors session contract |
+| Broker interrupted for 2 minutes | How do backlog, retries, and SLOs behave? | Controlled degradation and convergence after recovery |
+| Payment transaction times out | Does caller accidentally re-charge? | Status queried/reconciled via idempotency key |
+| Projection misses a slice of data | Can it be rebuilt/reconciled? | Recovers consistently with source |
 
-Thực hiện trên môi trường thử nghiệm phù hợp hoặc qua fault injection có kiểm soát. Tránh thử nghiệm làm mất dữ liệu hoặc ảnh hưởng thanh toán thật trong sản xuất nếu không có kế hoạch vận hành được phê duyệt.
+Run tests in appropriate staging environments or via controlled fault injection. Never risk corrupting production data or triggering real financial charges outside approved operational plans.
 
-## 16. Các sai lầm phổ biến
+## 16. Common Misconceptions
 
-**“Eventual consistency nghĩa là không quan tâm dữ liệu chính xác.”** Không đúng. Nó cho phép một số góc nhìn trễ; các bất biến quan trọng vẫn cần được bảo vệ tại nơi ra quyết định.
+**"Eventual consistency means we don't care about data accuracy."** False. It permits temporary lag on certain views; critical invariants must still be protected at decision points.
 
-**“Sau 5 giây mọi replica chắc chắn giống nhau.”** Chỉ đúng nếu đó là cam kết được giao thức hoặc vận hành kiểm soát. Eventual consistency cơ bản không có giới hạn thời gian mặc định.
+**"After 5 seconds every replica is guaranteed to match."** True only if enforced by protocol or operational controls. Basic eventual consistency carries no default time bound.
 
-**“Sự kiện được broker nhận thì nghiệp vụ đã hoàn tất.”** Broker ACK không đồng nghĩa consumer đã áp dụng hoặc khách hàng đã nhận email.
+**"Once the broker accepts an event, the business operation is done."** A broker ACK does not mean consumers applied it or customers received emails.
 
-**“Sử dụng Kafka/queue là có exactly-once trên mọi hệ thống.”** Một nền tảng có thể có bảo đảm xử lý cụ thể bên trong phạm vi giao dịch của nó; cơ sở dữ liệu ngoài, webhook và nhà cung cấp thanh toán vẫn cần idempotency/đối soát.
+**"Using Kafka/queues gives exactly-once across every system."** A platform may provide specific guarantees within its own transaction scope; external databases, webhooks, and payment gateways still need idempotency and reconciliation.
 
-**“Đảm bảo thứ tự toàn cục là miễn phí.”** Thứ tự thường chỉ có hiệu lực trong một khóa/partition hoặc nhóm giao dịch; tăng phối hợp toàn cục có chi phí latency và throughput.
+**"Global total ordering is free."** Ordering usually holds within a key/partition or transaction group; widening coordination globally costs latency and throughput.
 
-**“Cứ dùng timestamp lớn nhất là đúng.”** LWW có thể làm mất cập nhật hợp lệ, đặc biệt khi đồng hồ khác nhau hoặc nghiệp vụ có thao tác không giao hoán.
+**"Just pick the largest timestamp."** Last-write-wins (LWW) can drop valid updates, especially with skewed clocks or non-commutative business operations.
 
-**“Đọc từ primary thì mọi màn hình luôn nhất quán.”** Trang có thể còn cache, read model, dữ liệu tổng hợp hoặc quy trình nhiều service chưa hoàn tất.
+**"Reading from primary makes every screen consistent."** Pages can still hit caches, read models, aggregated metrics, or incomplete multi-service workflows.
 
-**“Nếu dùng eventual consistency thì không cần transaction.”** Transaction cục bộ, conditional update, unique constraint và state machine thường càng quan trọng để bảo vệ điểm ra quyết định.
+**"If using eventual consistency, we don't need transactions."** Local transactions, conditional updates, unique constraints, and state machines become even more essential to protect decision boundaries.
 
-**“Một service riêng nghĩa là một consistency model riêng cho mọi dữ liệu.”** Một service có thể đưa ra API đọc mạnh cho lệnh quyết định và endpoint đọc bản chiếu trễ; hợp đồng phải nêu rõ.
+**"One separate service means one consistency model for all its data."** One service can expose strongly consistent APIs for decision commands alongside lagging projection endpoints; contracts must make the distinction explicit.
 
-**“Có retry là sẽ xử lý đúng.”** Retry không kiểm soát có thể tạo trùng thanh toán, làm quá tải hệ phụ thuộc, thay đổi thứ tự hoặc kéo dài vô hạn. Mọi retry cần chính sách, nhận diện trùng và điểm dừng.
+**"Retries will make everything right."** Uncontrolled retries can duplicate payments, overload dependencies, reorder updates, or spin endlessly. Retries need policies, duplicate detection, and stop bounds.
 
-## 17. Quy trình ra quyết định cho một luồng nghiệp vụ cụ thể
+## 17. Decision Process for a Specific Business Flow
 
-### Bước 1 — Liệt kê thao tác và dữ liệu
+### Step 1 — List Operations and Data
 
-Ví dụ “đặt hàng” gồm: tạo yêu cầu, giữ chỗ tồn kho, tính tiền, xác nhận thanh toán, phát hành đơn, gửi thông báo, cập nhật dashboard. Ghi rõ dữ liệu nào là nguồn sự thật và ai có quyền thay đổi.
+For example, "placing an order" includes: creating request, reserving stock, calculating price, confirming payment, issuing order, sending notifications, and updating dashboards. Record which data is the source of truth and who owns mutating it.
 
-### Bước 2 — Viết bất biến bằng câu có thể kiểm thử
+### Step 2 — Write Testable Invariant Statements
 
-Thay vì “tồn kho phải nhất quán”, viết: “Với mỗi SKU, tổng số lượng đã bán và đã giữ chỗ có hiệu lực không vượt quá số lượng được phép phân bổ, trừ khi nghiệp vụ chấp nhận bán vượt theo chính sách xác định”. Với thanh toán: “Mỗi yêu cầu nghiệp vụ có một định danh idempotency; thử lại cùng định danh không tạo thêm khoản thu tương đương”.
+Instead of "inventory must be consistent", write: "For each SKU, the sum of sold units and active valid reservations never exceeds allocatable stock, unless business rules explicitly permit controlled overbooking." For payments: "Each business request carries an idempotency ID; retrying with the same ID creates no additional equivalent charge."
 
-### Bước 3 — Xác định giới hạn chấp nhận quan sát cũ
+### Step 3 — Define Staleness Tolerance Limits
 
-Hỏi trực tiếp:
-- Ai đang đọc dữ liệu, ở thời điểm nào, để hiển thị hay **để quyết định**?
-- Nếu người dùng thấy dữ liệu cũ trong 1 giây, 10 giây hay 1 phút thì hậu quả gì?
-- Có yêu cầu read-your-writes hoặc monotonic reads trong phiên không?
-- Khi nguồn chuẩn không truy cập được, nên từ chối giao dịch hay tạm chấp nhận yêu cầu?
+Ask directly:
+- Who reads this data, when, and is it for display or **for making a decision**?
+- If users see data stale by 1 second, 10 seconds, or 1 minute, what is the consequence?
+- Are read-your-writes or monotonic reads required within a session?
+- When the authoritative source is unreachable, reject transactions or accept pending intents?
 
-### Bước 4 — Chọn cơ chế nhỏ nhất đáp ứng yêu cầu
+### Step 4 — Pick the Simplest Mechanism Meeting Requirements
 
-Với bất biến cứng: transaction, conditional write, optimistic locking, leader/quorum hoặc một authority cụ thể tùy bài toán. Với hiển thị chấp nhận trễ: cache/replica/read model, sự kiện và giao diện trạng thái. Với nhiều bước nghiệp vụ: state machine và phối hợp/bù trừ có khả năng khôi phục.
+For hard invariants: transactions, conditional writes, optimistic locking, leader/quorum, or a designated authority as appropriate. For lag-tolerant displays: caches/replicas/read models, events, and explicit UI states. For multi-step workflows: state machines and recoverable coordination/compensation.
 
-Đừng áp dụng cơ chế đắt nhất cho toàn bộ luồng chỉ vì một thao tác cần bảo đảm mạnh.
+Do not apply the costliest mechanism to the entire flow just because one step needs strong guarantees.
 
-### Bước 5 — Xác định hợp đồng và cửa sổ bất đồng bộ
+### Step 5 — Define Contracts and Asynchronous Windows
 
-Ghi rõ:
-- Một lệnh được coi là chấp nhận hoặc hoàn tất ở bước nào?
-- Sự kiện được nhận ít nhất một lần hay có bảo đảm nào khác?
-- Consumer xử lý trùng, sai thứ tự và version cũ ra sao?
-- Một bản chiếu được phép trễ đến mức nào theo SLO?
-- Khi không đáp ứng SLO, API và giao diện hiển thị gì?
+Specify:
+- At which step is a command considered accepted versus completed?
+- Are events delivered at least once or under another guarantee?
+- How do consumers handle duplicates, out-of-order events, and stale versions?
+- How much lag is permitted for projections under SLOs?
+- When SLOs are breached, what do APIs and UIs display?
 
-### Bước 6 — Thử nghiệm và đo sau triển khai
+### Step 6 — Test Faults and Measure Post-Deploy
 
-Chạy thử sự cố, đối soát dữ liệu, đo lag p95/p99 và theo dõi số lần vi phạm bảo đảm theo phiên. Cập nhật lựa chọn khi chi phí hoặc ràng buộc nghiệp vụ thay đổi. Không đánh đồng “triển khai chạy được” với “đã chứng minh đúng mức nhất quán đã hứa”.
+Run fault injection, reconcile data, track p95/p99 lag, and monitor session-guarantee violations. Revisit choices when traffic, costs, or business constraints change. Never equate "deployed and running" with "proven to satisfy promised consistency".
 
-## 18. Mẫu quyết định kiến trúc (ADR)
+## 18. Architecture Decision Record (ADR) Template
 
 ~~~text
-ADR: Mức nhất quán cho <dữ liệu/luồng>
-Ngày / người sở hữu:
-Nguồn sự thật:
-Các bên ghi và các bên đọc:
-Bất biến không được vi phạm:
-Những trường hợp cho phép đọc cũ:
-Bảo đảm theo thời gian thực hoặc theo phiên:
-Giới hạn độ trễ / SLO và cách đo:
-Hành vi khi mạng chia cắt hoặc service đích lỗi:
-Cơ chế: transaction, quorum, outbox, event, projection, cache...
-Idempotency, version, ordering và conflict resolution:
-Trạng thái trung gian, timeout và bù trừ:
-Cảnh báo, DLQ, đối soát và thủ tục phục hồi:
-Các phương án đã cân nhắc:
-Rủi ro và chi phí:
-Phép thử chấp nhận:
-Tín hiệu đánh giá lại:
+ADR: Consistency Level for <data/flow>
+Date / Owner:
+Source of Truth:
+Writers and Readers:
+Invariants That Must Never Break:
+Cases Where Stale Reads Are Permitted:
+Real-Time or Session Guarantees:
+Latency / Lag SLOs and Measurement Method:
+Behavior During Network Partitions or Target Failures:
+Mechanisms: transactions, quorums, outbox, events, projections, caches...
+Idempotency, Versioning, Ordering, and Conflict Resolution:
+Intermediate States, Timeouts, and Compensation:
+Alerts, DLQ, Reconciliation, and Recovery Procedures:
+Alternatives Considered:
+Risks and Costs:
+Acceptance Tests:
+Triggers to Revisit:
 ~~~
 
-**Ví dụ quyết định có phạm vi:** “Trang tìm kiếm sản phẩm đọc từ index cập nhật bất đồng bộ với SLO p99 trễ dưới 5 giây. Giá và số lượng tồn tại màn hình tìm kiếm chỉ để tham khảo; lệnh đặt hàng sẽ xác minh lại tại nguồn chuẩn. Khi index lag vượt ngưỡng, trang hiển thị trạng thái dữ liệu đang cập nhật. Không dùng index để duyệt thanh toán hoặc giữ chỗ tồn kho.” Những con số chỉ là giả định minh họa.
+**Example Scoped Decision:** "The product search page reads from an asynchronously updated index with an SLO p99 lag under 5 seconds. Prices and stock counts on search are informational only; checkout verifies both against authoritative sources. When index lag exceeds threshold, the UI indicates updating data. Never use the search index to approve payments or reserve inventory." Numbers here are illustrative only.
 
-## 19. Bài thực hành: ứng dụng bán vé
+## 19. Practice Exercise: Ticketing Application
 
-Một nền tảng bán vé có 500 chỗ cho sự kiện và ba thành phần:
-- **Reservation** nhận yêu cầu giữ chỗ.
-- **Payment** thực hiện thanh toán qua nhà cung cấp.
-- **TicketView** xây dựng màn hình “Vé của tôi” từ sự kiện.
+A ticketing platform has 500 seats for an event and three components:
+- **Reservation** handles seat hold requests.
+- **Payment** processes charges via an external provider.
+- **TicketView** builds the "My Tickets" screen from events.
 
-Giả định 2.000 người truy cập cùng lúc; projection có thể trễ 4 giây; một message được giao trùng sau khi consumer restart; một sự kiện “ReservationExpired” đến sau “PaymentSucceeded”; và trang chi tiết vé có cache 10 giây.
+Assume 2,000 concurrent users; projections may lag 4 seconds; a message is redelivered after a consumer restart; a `ReservationExpired` event arrives after `PaymentSucceeded`; and ticket details have a 10-second cache.
 
-**Yêu cầu:**
-1. Chỉ ra nguồn sự thật và bất biến khi cấp chỗ. Vì sao không thể dựa trên số chỗ còn lại từ TicketView?
-2. Nêu mức nhất quán cần ở thao tác **giữ chỗ**, mức chấp nhận được cho **danh sách vé**, và bảo đảm phiên nên có sau khi thanh toán.
-3. Thiết kế state machine tối thiểu cho PENDING, RESERVED, PAID, EXPIRED, FAILED. Nêu điều kiện chuyển để sự kiện cũ không đảo ngược trạng thái đã xác nhận.
-4. Đề xuất event ID, version theo reservation và idempotency key ở bên Payment. Mô tả xử lý khi message trùng.
-5. Nêu ít nhất hai metric để biết TicketView đang hội tụ đúng và đúng SLO.
-6. Giải thích hệ thống sẽ làm gì khi xảy ra network partition: từ chối cấp vé mới, tiếp nhận yêu cầu chờ, hay cho phép tạm giữ theo quota được phân bổ?
+**Requirements:**
+1. Identify the source of truth and invariant for issuing seats. Why cannot you rely on remaining seats shown by `TicketView`?
+2. State the required consistency level for **seat reservation**, acceptable consistency for **ticket listings**, and session guarantees helpful after payment.
+3. Design a minimal state machine for `PENDING`, `RESERVED`, `PAID`, `EXPIRED`, `FAILED`. Specify transition guards so stale events cannot overturn confirmed states.
+4. Propose event IDs, per-reservation versioning, and Payment idempotency keys. Describe duplicate-message handling.
+5. Name at least two metrics confirming `TicketView` converges properly within SLO.
+6. Explain system behavior during a network partition: reject new seat assignments, accept pending requests, or allow temporary holds within pre-allocated quotas?
 
-### Gợi ý đối chiếu
+### Reference Guidance
 
-Một cách tiếp cận phù hợp là giữ chỗ tại Reservation bằng transaction/conditional update để không vượt giới hạn cấp chỗ; Payment bảo vệ thao tác thu tiền bằng định danh idempotency và đối soát; TicketView là projection eventual, có thể trễ nhưng phải xử lý version và trùng lặp. Sau khi thanh toán, giao diện có thể dùng trạng thái trả từ nguồn có thẩm quyền hoặc token phiên để tránh hiển thị lùi. Sự kiện hết hạn đến trễ không được xóa một vé PAID khi quy tắc nghiệp vụ đã xác nhận thanh toán có hiệu lực. Nếu yêu cầu không thể bảo đảm cấp chỗ trong partition, hệ thống cần trả trạng thái chưa xác nhận hoặc từ chối cam kết, theo chính sách đã công bố.
+A sound approach enforces seat limits inside Reservation using transactions/conditional updates so capacity is never oversold; Payment protects charges with idempotency IDs and reconciliation; `TicketView` is an eventual projection tolerating lag while guarding against versions and duplicates. After payment, UI can display authoritative return state or use session tokens to avoid backward status jumps. Late expiration events must not cancel a `PAID` ticket once business rules confirm payment validity. When seat assignment cannot be guaranteed during a partition, return an unconfirmed status or decline commitment according to published policy.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-1. **Nhất quán là một hợp đồng quan sát**: Ai đọc gì, sau ghi nào, trong phạm vi và thời gian nào?
-2. **Bất biến nghiệp vụ quyết định mức bảo đảm tại điểm ra quyết định**; read model hiển thị có thể nhận bản sao trễ.
-3. **Eventual consistency cho phép hội tụ theo thời gian**, không tự tạo cam kết vài giây, không tự sửa mất sự kiện hay xung đột sai.
-4. **Outbox, idempotency, version, retry có kiểm soát, state machine và đối soát** là các công cụ thực hành để xử lý nhiều transaction cục bộ.
-5. **Bảo đảm theo phiên** như read-your-writes và monotonic reads ảnh hưởng trực tiếp đến trải nghiệm người dùng.
-6. **CAP/PACELC là khung đánh đổi theo điều kiện**, không phải nhãn để gán cứng toàn bộ microservices.
-7. **Đo lag, thử lỗi và diễn đạt trạng thái trung gian** là một phần của thiết kế nhất quán, không chỉ là việc vận hành về sau.
+1. **Consistency is an observation contract**: who reads what, after which write, within what scope and time?
+2. **Business invariants dictate guarantees at decision points**; display read models can consume lagging copies.
+3. **Eventual consistency promises convergence over time**, not automatic multi-second SLAs, lost-event healing, or conflict-free merges.
+4. **Outbox, idempotency, versions, bounded retries, state machines, and reconciliation** are practical tools for coordinating multiple local transactions.
+5. **Session guarantees** such as read-your-writes and monotonic reads directly shape user experience.
+6. **CAP/PACELC are conditional trade-off frameworks**, not rigid labels applied across all microservices.
+7. **Measuring lag, injecting faults, and expressing intermediate states** belong inside consistency design, not as an operational afterthought.

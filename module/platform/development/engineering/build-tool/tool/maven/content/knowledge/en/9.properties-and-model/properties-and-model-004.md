@@ -1,16 +1,16 @@
-# Thuộc tính dòng lệnh và khả năng ghi đè cấu hình trong Maven
+# Command-Line Properties and Configuration Overriding in Maven
 
-## 1. Vấn đề: cùng một POM, nhiều lần build khác nhau
+## 1. Problem: Same POM, Many Different Builds
 
-Dự án Maven thường có một cấu hình mặc định trong `pom.xml`, nhưng máy lập trình viên, pipeline CI và môi trường thử nghiệm không phải lúc nào cũng dùng cùng giá trị. Có lúc bạn muốn đổi phiên bản Java dùng để biên dịch, chọn bộ kiểm thử, đặt chuỗi hiển thị trong tài nguyên, bật một profile hoặc dùng kho local khác **cho một lần chạy**, mà không muốn sửa rồi commit `pom.xml`.
+A Maven project usually has a default configuration in `pom.xml`, yet a developer's machine, a CI pipeline, and a staging environment do not always use the same values. Sometimes you want to change the Java version used for compilation, pick a test suite, set a display string in resources, enable a profile, or use a different local repository **for a single run**, without editing and committing `pom.xml`.
 
-Maven cung cấp **user properties** qua tùy chọn dòng lệnh:
+Maven provides **user properties** via a command-line option:
 
 ```bash
-mvn -Dten.thuoc.tinh=gia-tri clean verify
+mvn -Dproperty.name=value clean verify
 ```
 
-Ví dụ:
+Examples:
 
 ```bash
 mvn -Dmaven.compiler.release=17 clean package
@@ -18,36 +18,36 @@ mvn -DskipTests=true package
 mvn -Dtest=AppTest test
 ```
 
-Cách diễn giải đúng: `-D` đưa một cặp **tên = giá trị** vào phiên chạy Maven. Thành phần nào của Maven hoặc plugin **đọc đúng tên property đó** mới chịu ảnh hưởng. Nó không phải một nút “ghi đè mọi trường POM” và không tự thay cấu trúc XML cố định.
+The right interpretation: `-D` supplies a **name = value** pair to the Maven invocation. Only components of Maven or plugins that **read that exact property name** are affected. It is not a magic button to "override any POM field" and does not alter fixed XML structure on its own.
 
-Kết quả học tập của bài: bạn sẽ khai báo property mặc định trong POM, ghi đè bằng `-D`, quan sát hiệu ứng bằng chương trình Java 17 và resource filtering, kiểm chứng effective model, phân biệt `-D` với `-P` và `-s`, đồng thời nhận biết giới hạn của việc ghi đè cấu hình.
+Learning outcomes for this lesson: you will declare default properties in the POM, override them with `-D`, observe the effect with a Java 17 program and resource filtering, inspect the effective model, distinguish `-D` from `-P` and `-s`, and recognize the limits of configuration overriding.
 
-## 2. Bản đồ các nguồn cấu hình
+## 2. Map of Configuration Sources
 
-Khi Maven xây dựng một dự án, các giá trị có thể đến từ nhiều nơi:
+When Maven builds a project, values can come from many places:
 
-| Nguồn | Ví dụ | Vai trò |
+| Source | Example | Role |
 | --- | --- | --- |
-| Thuộc tính dự án trong POM | `<properties><app.greeting>Xin chào</app.greeting></properties>` | Giá trị mặc định được quản lý trong mã nguồn |
-| POM cha và profile đang hoạt động | `<profiles>...<properties>...` | Giá trị hoặc cấu hình áp dụng tùy dự án/môi trường |
-| Thuộc tính người dùng (user properties) | `-Dapp.greeting=Chào` | Giá trị do người gọi Maven cung cấp cho lần chạy |
-| Thuộc tính hệ thống của JVM chạy Maven | `java.version`, `user.home` | Thông tin môi trường Java/Maven |
-| Biến môi trường | `${env.JAVA_HOME}` | Giá trị lấy từ môi trường của tiến trình Maven |
-| Cấu hình Maven settings | `~/.m2/settings.xml`, `-s settings-ci.xml` | Mirror, proxy, server, profile settings, local repository |
-| Cấu hình plugin | `<configuration><release>17</release></configuration>` | Giá trị cụ thể của tham số plugin/goal |
+| Project properties in POM | `<properties><app.greeting>Xin chào</app.greeting></properties>` | Default values managed in source control |
+| Parent POM and active profiles | `<profiles>...<properties>...` | Values or configuration applied per project/environment |
+| User properties | `-Dapp.greeting=Chào` | Values supplied by the Maven caller for the run |
+| System properties of the JVM running Maven | `java.version`, `user.home` | Java/Maven environment info |
+| Environment variables | `${env.JAVA_HOME}` | Values retrieved from the Maven process environment |
+| Maven settings configuration | `~/.m2/settings.xml`, `-s settings-ci.xml` | Mirrors, proxies, servers, settings profiles, local repository |
+| Plugin configuration | `<configuration><release>17</release></configuration>` | Specific values of plugin/goal parameters |
 
-Không có một **bảng thứ tự ưu tiên duy nhất** áp dụng cho mọi trường và mọi plugin. Với **những biểu thức/property được hỗ trợ**, user properties từ `-D` thường ưu tiên hơn giá trị cùng tên trong `<properties>` khi Maven hay plugin giải quyết biểu thức. Với **Maven Resources Plugin filtering** ở ví dụ bên dưới, tài liệu chính thức xác nhận tham số `-D` thay được property mặc định từ POM.
+There is no single **universal precedence table** that applies to every field and every plugin. For **supported expressions/properties**, user properties from `-D` generally take precedence over same-named values in `<properties>` when Maven or a plugin resolves expressions. For **Maven Resources Plugin filtering** in the example below, the official documentation confirms that `-D` arguments replace default properties from the POM.
 
-Tuy nhiên, cần tách hai trường hợp:
+However, two cases must be separated:
 
-1. **Giá trị được tham chiếu bằng property**: ví dụ tài nguyên chứa `@app.greeting@`, hoặc plugin dùng property `maven.compiler.release`. Đây là điểm ghi đè phù hợp.
-2. **Giá trị được ghi cố định hoặc cấu trúc XML**: ví dụ POM đặt `<artifactId>my-library</artifactId>`, plugin có một cấu hình cứng không đọc property, hay `<modules>`. Tự tạo `-DartifactId=other` không có nghĩa Maven đổi danh tính dự án.
+1. **Values referenced via a property**: e.g., a resource containing `@app.greeting@`, or a plugin using the `maven.compiler.release` property. These are appropriate override points.
+2. **Hardcoded values or XML structure**: e.g., the POM specifies `<artifactId>my-library</artifactId>`, a plugin has a hardcoded configuration that does not read a property, or `<modules>`. Inventing `-DartifactId=other` does not make Maven change the project's identity.
 
-Vì thế phải trả lời ba câu: **tên property chính xác là gì, thành phần nào đọc nó, và lúc nào nó được đánh giá?**
+Thus you must answer three questions: **what is the exact property name, which component reads it, and when is it evaluated?**
 
-## 3. Cú pháp CLI và quy tắc truyền tham số
+## 3. CLI Syntax and Argument-Passing Rules
 
-Cấu trúc thông dụng:
+Common forms:
 
 ```bash
 mvn -Dkey=value clean verify
@@ -55,41 +55,41 @@ mvn clean verify -Dkey=value
 mvn -Dkey1=one -Dkey2=two test
 ```
 
-Thông thường Maven chấp nhận tùy chọn trước hoặc sau phase/goal. Cần phân biệt:
+Maven normally accepts options before or after phases/goals. Distinguish:
 
-- `-Dkey=value`: truyền một giá trị tên `key` vào Maven.
-- `-Dkey`: viết tắt thường được dùng để bật một cờ boolean được plugin hỗ trợ. Khi cần tính rõ ràng, dùng `-Dkey=true` hoặc `-Dkey=false`.
-- `-Pprofile-id`: yêu cầu kích hoạt profile Maven, không phải khai báo property có tên `profile-id`.
-- `-s /path/settings.xml`: chọn user settings, không phải ghi đè một property POM.
-- `-f /path/pom.xml`: chọn POM cần chạy.
-- `-o`: chạy offline, không phải user property.
-- `-Dtest=AppTest`: truyền tên property `test` được Maven Surefire Plugin sử dụng để lọc test; không phải chọn tệp POM.
+- `-Dkey=value`: passes a value named `key` to Maven.
+- `-Dkey`: shorthand commonly used to enable a boolean flag supported by a plugin. When clarity is needed, use `-Dkey=true` or `-Dkey=false`.
+- `-Pprofile-id`: requests activating a Maven profile, not declaring a property named `profile-id`.
+- `-s /path/settings.xml`: selects user settings, not overriding a POM property.
+- `-f /path/pom.xml`: selects the POM to run.
+- `-o`: runs offline, not a user property.
+- `-Dtest=AppTest`: passes the `test` property used by the Maven Surefire Plugin to filter tests; not selecting a POM file.
 
-### 3.1. Đường dẫn hoặc giá trị có khoảng trắng
+### 3.1. Paths or Values with Spaces
 
-Trên Bash/zsh, bao toàn bộ đối số:
+On Bash/zsh, quote the entire argument:
 
 ```bash
 mvn "-Dapp.greeting=Chào buổi sáng" clean package
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 mvn '-Dapp.greeting=Chào buổi sáng' clean package
 ```
 
-Cả hai cách nhằm truyền **một argument** có dạng `-Dapp.greeting=Chào buổi sáng`. Nếu không đặt dấu nháy và shell tách thành các từ, Maven có thể hiểu nhầm những từ còn lại là phase hoặc goal. Không dựa vào ví dụ quote của Bash để chạy nguyên xi trong Windows CMD, PowerShell hoặc hệ thống CI có shell khác.
+Both approaches aim to pass **a single argument** of the form `-Dapp.greeting=Chào buổi sáng`. Without quotes, if the shell splits it into words, Maven may misinterpret the remaining words as phases or goals. Do not rely on Bash quoting examples to work verbatim in Windows CMD, PowerShell, or CI systems using a different shell.
 
-### 3.2. Dấu dollar và biểu thức trong shell
+### 3.2. Dollar Signs and Expressions in the Shell
 
-Trong POM, cú pháp như `${app.greeting}` được **Maven** diễn giải ở nơi hỗ trợ interpolation. Nhưng trong shell Bash, chuỗi chứa `$` có thể bị shell mở rộng trước khi Maven nhìn thấy. Nếu cần truyền **nguyên văn** biểu thức `${...}` trong một đối số Bash, dùng dấu nháy đơn hoặc escape phù hợp.
+In a POM, syntax like `${app.greeting}` is interpreted by **Maven** where interpolation is supported. However, in a Bash shell, a string containing `$` can be expanded by the shell before Maven sees it. If you need to pass a **literal** `${...}` expression in a Bash argument, use single quotes or appropriate escaping.
 
-PowerShell cũng có quy tắc mở rộng chuỗi, và CMD dùng cú pháp biến môi trường khác. Trong bài thực hành, ta truyền giá trị thực qua `-D` thay vì gửi chuỗi `${...}` từ CLI để tránh nhầm lẫn.
+PowerShell also has string expansion rules, and CMD uses a different environment variable syntax. In the hands-on exercise, we pass real values through `-D` rather than sending `${...}` strings from the CLI to avoid confusion.
 
-## 4. Khai báo property mặc định trong pom.xml
+## 4. Declaring Default Properties in `pom.xml`
 
-Đặt giá trị dùng chung trong `<properties>`:
+Place shared values in `<properties>`:
 
 ```xml
 <properties>
@@ -99,19 +99,19 @@ PowerShell cũng có quy tắc mở rộng chuỗi, và CMD dùng cú pháp bi�
 </properties>
 ```
 
-Đoạn trên là **một phần của POM**, không phải POM đầy đủ.
+The snippet above is **part of a POM**, not a complete POM.
 
-- `maven.compiler.release` là tên property được Maven Compiler Plugin hỗ trợ khi cấu hình của plugin cho phép.
-- `project.build.sourceEncoding` thường được các plugin liên quan dùng làm encoding mặc định.
-- `app.greeting` là **property do dự án tự đặt**. Maven không tự hiểu nó là lời chào: phải tham chiếu property đó trong resource, POM hoặc plugin thì mới có hiệu lực.
+- `maven.compiler.release` is a property name supported by the Maven Compiler Plugin when the plugin's configuration permits.
+- `project.build.sourceEncoding` is commonly used by relevant plugins as the default encoding.
+- `app.greeting` is a **project-defined property**. Maven does not automatically recognize it as a greeting: you must reference that property in a resource, POM, or plugin for it to take effect.
 
-Khi viết một property cho nhóm dùng chung, chọn tên rõ nghĩa và giá trị mặc định an toàn. Những lựa chọn quan trọng như phiên bản Java, dependency/plugin version và thông số phát hành vẫn nên được review trong cấu hình mã nguồn, thay vì âm thầm dựa vào tham số chỉ tồn tại trên máy một người.
+When writing a property for team-wide use, pick a meaningful name and a safe default value. Important choices such as Java version, dependency/plugin versions, and release parameters should still be reviewed in source-controlled configuration rather than silently relying on arguments that exist only on one person's machine.
 
-## 5. Ví dụ độc lập: -D thay giá trị được lọc vào tài nguyên
+## 5. Standalone Example: `-D` Changes the Value Filtered into a Resource
 
-Trong bài này ta dùng **Maven Resources Plugin** để lọc một tài nguyên văn bản. Ví dụ cụ thể giúp quan sát sự khác biệt giữa property trong POM và giá trị ở lần chạy, thay vì chỉ suy đoán Maven đã ghi đè.
+In this lesson we use the **Maven Resources Plugin** to filter a text resource. A concrete example lets you observe the difference between the POM property and the per-run value, rather than merely guessing that Maven overrode it.
 
-Cấu trúc dự án:
+Project structure:
 
 ```text
 property-demo/
@@ -124,9 +124,9 @@ property-demo/
         └── java/dev/example/AppTest.java
 ```
 
-### 5.1. pom.xml hoàn chỉnh
+### 5.1. Complete `pom.xml`
 
-Dùng Java 17+, Maven 3.9.x và các phiên bản plugin khai báo rõ:
+Uses Java 17+, Maven 3.9.x, and explicitly declared plugin versions:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -182,41 +182,41 @@ Dùng Java 17+, Maven 3.9.x và các phiên bản plugin khai báo rõ:
 </project>
 ```
 
-Tệp này có ba thành phần thiết yếu cho bài:
+This file has three essential components for the lesson:
 
-1. Property mặc định `<app.greeting>Xin chào</app.greeting>`.
-2. `<filtering>true</filtering>` để Maven Resources Plugin xử lý các placeholder trong `src/main/resources`. Nếu không bật, resource sẽ được sao chép nguyên văn.
-3. Compiler Plugin và Surefire Plugin để build Java 17 và chạy JUnit Jupiter.
+1. Default property `<app.greeting>Xin chào</app.greeting>`.
+2. `<filtering>true</filtering>` so the Maven Resources Plugin processes placeholders in `src/main/resources`. Without it enabled, resources are copied verbatim.
+3. Compiler Plugin and Surefire Plugin to build Java 17 and run JUnit Jupiter.
 
-Lưu ý: không nên đặt tài nguyên nhị phân như PNG, ảnh, PDF vào vùng lọc text một cách thiếu kiểm soát; lọc chúng có thể làm hỏng nội dung. Trong dự án thật, chỉ lọc các tệp văn bản cần thay biến.
+Note: do not place binary resources such as PNGs, images, or PDFs into an uncontrolled text filtering scope; filtering them can corrupt their contents. In real projects, only filter text files that require variable substitution.
 
-### 5.2. Tệp resource được Maven thay biến
+### 5.2. Resource File Replaced by Maven
 
-Tạo `src/main/resources/application.properties`:
+Create `src/main/resources/application.properties`:
 
 ```properties
 greeting=@app.greeting@
 ```
 
-Dấu `@...@` là một cú pháp placeholder được Maven Resources Plugin hỗ trợ. Khi xử lý resource, plugin thay nó bằng giá trị property `app.greeting`. Ở đây ta cố ý dùng `@...@` để phân biệt rõ placeholder được Maven lọc lúc build với cách Java đọc tệp ở runtime.
+The `@...@` syntax is a placeholder supported by the Maven Resources Plugin. When processing resources, the plugin replaces it with the value of the `app.greeting` property. Here we intentionally use `@...@` to clearly distinguish placeholders filtered by Maven at build time from how Java reads the file at runtime.
 
-Sau `mvn process-resources` (và khi không có `-D` ghi đè), Maven sẽ tạo:
+After `mvn process-resources` (and with no `-D` override), Maven generates:
 
 ```text
 target/classes/application.properties
 ```
 
-Nội dung tệp đó sẽ là:
+The file's content will be:
 
 ```properties
 greeting=Xin chào
 ```
 
-**Tệp trong `src/main/resources` vẫn giữ nguyên placeholder.** Bản đã lọc nằm trong `target/classes` và thường được đóng vào JAR của dự án. Đây là dữ liệu tạo ra **lúc build**, không phải giá trị tự động thay đổi khi ứng dụng đang chạy.
+**The file in `src/main/resources` keeps its placeholder intact.** The filtered copy resides in `target/classes` and is normally packaged into the project's JAR. This is data produced **at build time**, not a value that changes dynamically while the application is running.
 
-### 5.3. Mã Java đọc resource một cách đúng encoding
+### 5.3. Java Code Reading the Resource with Proper Encoding
 
-Tạo `src/main/java/dev/example/App.java`:
+Create `src/main/java/dev/example/App.java`:
 
 ```java
 package dev.example;
@@ -262,9 +262,9 @@ public final class App {
 }
 ```
 
-Điểm kỹ thuật quan trọng: `Properties.load(InputStream)` theo quy ước cũ đọc byte ở dạng ISO-8859-1; ví dụ này dùng `Properties.load(Reader)` với `StandardCharsets.UTF_8` để giữ đúng chữ tiếng Việt trong resource đã lọc. Đây cũng là lý do phải khai báo encoding của Resources Plugin và lưu tệp nguồn bằng UTF-8.
+Important technical detail: `Properties.load(InputStream)` by legacy convention reads bytes as ISO-8859-1; this example uses `Properties.load(Reader)` with `StandardCharsets.UTF_8` to preserve Vietnamese characters in the filtered resource. This is also why encoding must be declared for the Resources Plugin and source files must be saved as UTF-8.
 
-Tạo `src/test/java/dev/example/AppTest.java`:
+Create `src/test/java/dev/example/AppTest.java`:
 
 ```java
 package dev.example;
@@ -288,102 +288,102 @@ class AppTest {
 }
 ```
 
-Kiểm thử thứ nhất không cố định phần lời chào vì mục đích bài tập là cho phép thay nó qua `-D`. Kiểm thử thứ hai đảm bảo tên chỉ có khoảng trắng bị từ chối. Hai kiểm thử này vẫn đúng dù phần mở đầu là `Xin chào` hay `Chào buổi sáng`.
+The first test does not hardcode the greeting prefix because the goal of the exercise is to allow changing it via `-D`. The second test ensures whitespace-only names are rejected. Both tests remain valid whether the prefix is `Xin chào` or `Chào buổi sáng`.
 
-### 5.4. Chạy mặc định và xác nhận stdout
+### 5.4. Run with Defaults and Verify Stdout
 
-Ở thư mục `property-demo` có `pom.xml`, chạy:
+In the `property-demo` directory containing `pom.xml`, run:
 
 ```bash
 mvn clean package
 java -cp target/classes dev.example.App
 ```
 
-Đầu ra **chính xác của chương trình Java** (không tính log Maven):
+**Exact output of the Java program** (excluding Maven logs):
 
 ```text
 Xin chào, Lan!
 ```
 
-Lúc này, bạn có thể mở `target/classes/application.properties` và xác nhận:
+At this point, you can open `target/classes/application.properties` and confirm:
 
 ```properties
 greeting=Xin chào
 ```
 
-### 5.5. Ghi đè trong một lần build bằng -D
+### 5.5. Override in a Single Build with `-D`
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 mvn "-Dapp.greeting=Chào buổi sáng" clean package
 java -cp target/classes dev.example.App
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 mvn '-Dapp.greeting=Chào buổi sáng' clean package
 java -cp target/classes dev.example.App
 ```
 
-Kết quả của lệnh `java` trong cả hai trường hợp:
+Result of the `java` command in both cases:
 
 ```text
 Chào buổi sáng, Lan!
 ```
 
-Dòng bên trong `target/classes/application.properties` giờ là:
+The line inside `target/classes/application.properties` is now:
 
 ```properties
 greeting=Chào buổi sáng
 ```
 
-Chỉ một lần build được đổi giá trị. `pom.xml` vẫn có giá trị mặc định `Xin chào` và `src/main/resources/application.properties` vẫn chứa `@app.greeting@`. Khi chạy lại `mvn clean package` **không truyền `-D`**, kết quả quay về giá trị mặc định.
+Only that single build's value changed. `pom.xml` still has the default `Xin chào` and `src/main/resources/application.properties` still contains `@app.greeting@`. When you re-run `mvn clean package` **without passing `-D`**, the result reverts to the default.
 
-Lệnh `clean` trước `package` giúp tránh nhầm bản tài nguyên cũ với bản vừa được xử lý. Trong CI, các tệp build trong `target/` không nên được xem như cấu hình nguồn cần commit.
+Running `clean` before `package` prevents confusing an old resource copy with the newly processed one. In CI, built files inside `target/` should not be treated as source configuration to commit.
 
-## 6. Ba tầng cần phân biệt: build time, runtime và JVM properties
+## 6. Three Layers to Distinguish: Build Time, Runtime, and JVM Properties
 
-Ví dụ trên **không truyền property từ Maven tới một Java process đang chạy**. Nó làm hai bước tách biệt:
+The example above **does not pass a property from Maven to a running Java process**. It performs two separate steps:
 
-1. Maven nhận `-Dapp.greeting=...`, Maven Resources Plugin dùng giá trị đó để tạo resource trong `target/classes` lúc build.
-2. Java chạy sau đó đọc resource đã tạo, nên nhìn thấy giá trị mới.
+1. Maven receives `-Dapp.greeting=...`, and the Maven Resources Plugin uses that value to generate the resource in `target/classes` at build time.
+2. Java runs afterward and reads the generated resource, thereby seeing the new value.
 
-Điều này khác với:
+This differs from:
 
 ```bash
 java -Dapp.greeting=Hello -cp target/classes dev.example.App
 ```
 
-Lệnh `java -D...` đặt JVM system property cho tiến trình ứng dụng, nhưng **mã `App` trong ví dụ không gọi `System.getProperty("app.greeting")`**, nên nó không thay nội dung `application.properties` đã được Maven tạo. Chỉ khi mã ứng dụng chủ động đọc system property thì tùy chọn JVM đó mới có ý nghĩa đối với logic chạy.
+The `java -D...` command sets a JVM system property for the application process, but **the `App` code in the example does not call `System.getProperty("app.greeting")`**, so it does not change the contents of `application.properties` already generated by Maven. Only when application code explicitly reads a system property does that JVM option matter to runtime logic.
 
-Tương tự, `mvn -Dapp.greeting=Hello package` không tự đảm bảo một chương trình Java chạy trong tương lai nhìn thấy `System.getProperty("app.greeting")` bằng `Hello`. Tác dụng của `-D` phụ thuộc cách Maven/plugin sử dụng thuộc tính.
+Similarly, `mvn -Dapp.greeting=Hello package` does not automatically guarantee that a Java program run later will see `System.getProperty("app.greeting")` equal to `Hello`. The effect of `-D` depends on how Maven/plugins use the property.
 
-Đừng dùng resource filtering để đưa token hoặc password vào JAR: đó sẽ biến secret thành dữ liệu có thể trích xuất từ artifact, ngay cả khi bạn không commit secret vào Git.
+Do not use resource filtering to inject tokens or passwords into a JAR: that turns secrets into data extractable from the artifact, even if you never commit secrets to Git.
 
-## 7. Ghi đè một tham số plugin: phải biết property name mà plugin hỗ trợ
+## 7. Overriding a Plugin Parameter: You Must Know the Property Name the Plugin Supports
 
-Nhiều plugin Maven công bố property cho tham số cấu hình của chúng:
+Many Maven plugins publish properties for their configuration parameters:
 
-| Property CLI | Plugin/thành phần thường dùng | Ý nghĩa điển hình |
+| CLI Property | Commonly Used Plugin/Component | Typical Meaning |
 | --- | --- | --- |
-| `-Dmaven.compiler.release=17` | Maven Compiler Plugin | Chọn mục tiêu Java `--release` khi plugin lấy giá trị từ property |
-| `-DskipTests=true` | Maven Surefire Plugin | Bỏ qua thực thi test, thông thường vẫn biên dịch mã test |
-| `-Dmaven.test.skip=true` | Compiler Plugin và plugin test liên quan | Bỏ qua cả biên dịch lẫn chạy test trong cấu hình thông dụng |
-| `-Dtest=AppTest` | Maven Surefire Plugin | Chỉ chọn những unit test phù hợp mẫu |
-| `-Dmaven.repo.local=/abs/path` | Maven Core | Dùng kho Maven local chỉ định |
-| `-Dapp.greeting=Hello` | Dự án tự khai báo | Có tác dụng khi được POM/plugin/resource sử dụng |
+| `-Dmaven.compiler.release=17` | Maven Compiler Plugin | Sets Java `--release` target when the plugin takes its value from the property |
+| `-DskipTests=true` | Maven Surefire Plugin | Skips test execution, normally still compiles test code |
+| `-Dmaven.test.skip=true` | Compiler Plugin and related test plugins | Skips both test compilation and test execution in standard configuration |
+| `-Dtest=AppTest` | Maven Surefire Plugin | Selects only unit tests matching the pattern |
+| `-Dmaven.repo.local=/abs/path` | Maven Core | Uses the specified local Maven repository |
+| `-Dapp.greeting=Hello` | Project-declared | Takes effect when used by POM/plugin/resource |
 
-**Các property không phải tên tùy ý.** Để xác định tham số plugin nào có thể thay bằng `-D`, xem tài liệu về plugin goal và trường **User Property** của tham số đó.
+**Properties are not arbitrary names.** To determine which plugin parameters can be changed via `-D`, check the plugin goal documentation and the **User Property** field of that parameter.
 
-Ví dụ đọc thông tin plugin Surefire:
+Example reading Surefire plugin info:
 
 ```bash
 mvn help:describe -Dplugin=org.apache.maven.plugins:maven-surefire-plugin -Dgoal=test -Ddetail
 ```
 
-Nếu POM chỉ viết:
+If the POM only writes:
 
 ```xml
 <plugin>
@@ -393,7 +393,7 @@ Nếu POM chỉ viết:
 </plugin>
 ```
 
-và khai báo `maven.compiler.release` trong `<properties>` như dự án mẫu, property đó thường là cách thích hợp để thay target. Nhưng nếu POM có:
+and declares `maven.compiler.release` in `<properties>` as in the sample project, that property is typically the right way to change the target. However, if the POM has:
 
 ```xml
 <configuration>
@@ -401,7 +401,7 @@ và khai báo `maven.compiler.release` trong `<properties>` như dự án mẫu,
 </configuration>
 ```
 
-thì đây là **một cấu hình trực tiếp**, có thể được plugin xem là giá trị đã chỉ định. Không nên khẳng định `-Dmaven.compiler.release=11` luôn thay được giá trị `17` đã viết cứng. Nếu muốn cố ý cho phép thay, có thể đưa property vào cấu hình:
+then this is **a direct configuration**, which the plugin may treat as an explicitly specified value. Do not assert that `-Dmaven.compiler.release=11` can always replace a hardcoded `17`. If you intentionally want to allow overriding, pass the property into the configuration:
 
 ```xml
 <configuration>
@@ -409,23 +409,23 @@ thì đây là **một cấu hình trực tiếp**, có thể được plugin xe
 </configuration>
 ```
 
-Các đoạn cấu hình vừa nêu là **đoạn con** của Compiler Plugin, không phải POM hoàn chỉnh. Và yêu cầu `--release` không đồng nghĩa Maven tự chuyển sang một JDK khác: JDK đang chạy Maven vẫn phải hỗ trợ target được yêu cầu.
+The configuration snippets shown above are **sub-elements** of the Compiler Plugin, not a complete POM. Also, requesting `--release` does not mean Maven automatically switches to a different JDK: the JDK running Maven must still support the requested target.
 
-## 8. Thứ tự ưu tiên: hiểu theo nơi giải quyết biểu thức, không học thuộc một công thức toàn cục
+## 8. Precedence: Understand Where Expressions Resolve Rather Than Memorizing a Global Formula
 
-Xét property `app.greeting` được khai báo ở POM với `Xin chào`.
+Consider the `app.greeting` property declared in the POM as `Xin chào`.
 
-| Tình huống | Giá trị mà resource filtering dùng trong ví dụ |
+| Scenario | Value Used by Resource Filtering in Example |
 | --- | --- |
-| Chỉ dùng POM mặc định | `Xin chào` |
-| Chạy với `-Dapp.greeting=Hello` | `Hello` |
-| Chạy với `-Dapp.greeting="Chào bạn"` | `Chào bạn` |
-| Profile đặt `app.greeting=Chào từ profile` và đang active, không có CLI override | Giá trị của profile đang active, theo mô hình/profile có hiệu lực |
-| Profile active và CLI truyền `-Dapp.greeting=Hello` | `Hello` đối với resource filtering trong ví dụ |
+| Default POM only | `Xin chào` |
+| Run with `-Dapp.greeting=Hello` | `Hello` |
+| Run with `-Dapp.greeting="Chào bạn"` | `Chào bạn` |
+| Profile sets `app.greeting=Chào từ profile` and is active, no CLI override | Value from the active profile, per the effective model/profile |
+| Profile active and CLI passes `-Dapp.greeting=Hello` | `Hello` for resource filtering in the example |
 
-Cần kiểm chứng thực tế khi nhiều profile khai báo cùng tên. Maven hợp nhất model, kế thừa từ POM cha và tính profile active; kết quả cuối cùng cũng phụ thuộc nơi property được dùng. Với **resource filtering**, user properties thường được ưu tiên hơn project properties. Nhưng một field XML cố định, thông tin được tính bởi Maven Core, plugin không hỗ trợ property hoặc bước chạy không tham chiếu giá trị đó sẽ không thể thay đổi chỉ bằng cách đặt tên `-D` giống field.
+Verify in practice when multiple profiles declare the same key. Maven merges the model, inherits from the parent POM, and computes active profiles; the final result also depends on where the property is used. For **resource filtering**, user properties generally take precedence over project properties. However, a fixed XML field, information computed by Maven Core, a plugin that does not support the property, or a step that does not reference that value cannot be changed simply by naming `-D` after the field.
 
-Một phản ví dụ:
+A counterexample:
 
 ```xml
 <groupId>dev.example</groupId>
@@ -433,21 +433,21 @@ Một phản ví dụ:
 <version>1.0.0-SNAPSHOT</version>
 ```
 
-Chạy:
+Running:
 
 ```bash
 mvn -Dproject.version=9.9.9 help:evaluate -Dexpression=project.version -q -DforceStdout
 ```
 
-Không nên xem `-Dproject.version=9.9.9` là lệnh chỉnh tọa độ artifact trong POM: `project.version` là **biểu thức truy cập model**. Việc đặt một user property có cùng chuỗi tên không tự viết lại `<version>1.0.0-SNAPSHOT</version>` đã khai báo. Muốn thay phiên bản theo pipeline, dùng một cơ chế được Maven hỗ trợ như **CI-friendly version** với placeholder `${revision}` được cấu hình đúng, hoặc quy trình cập nhật version (ví dụ Maven Versions Plugin) có review.
+Do not treat `-Dproject.version=9.9.9` as a command to edit artifact coordinates in the POM: `project.version` is a **model access expression**. Setting a user property with that same string name does not rewrite the declared `<version>1.0.0-SNAPSHOT</version>`. To vary versions across a pipeline, use a Maven-supported mechanism such as **CI-friendly versions** with a properly configured `${revision}` placeholder, or a reviewed version-update workflow (e.g., Maven Versions Plugin).
 
-Ngoài ra, một CLI property viết sai tên có thể được Maven chấp nhận mà không báo lỗi nhưng không thay đổi gì vì không thành phần nào đọc nó. Phải xác minh bằng kết quả plugin, resource đã xử lý hoặc effective model.
+Moreover, a misspelled CLI property can be accepted by Maven without error yet change nothing because no component reads it. Always verify via plugin results, processed resources, or the effective model.
 
-## 9. Profile (-P) so với user properties (-D)
+## 9. Profiles (`-P`) vs. User Properties (`-D`)
 
-Profile là một tập cấu hình có tên. Có thể bật qua `-P<id>` hoặc điều kiện kích hoạt (JDK, OS, property, file...). Profile có thể đóng góp dependencies, plugins, repositories và properties.
+A profile is a named set of configuration. It can be enabled via `-P<id>` or activation conditions (JDK, OS, property, file, etc.). A profile can contribute dependencies, plugins, repositories, and properties.
 
-Thêm ví dụ **đoạn con ở cấp `<project>` trong POM**:
+Add an example **sub-snippet at the `<project>` level in the POM**:
 
 ```xml
 <profiles>
@@ -460,33 +460,33 @@ Thêm ví dụ **đoạn con ở cấp `<project>` trong POM**:
 </profiles>
 ```
 
-Bây giờ chạy:
+Now run:
 
 ```bash
 mvn -Pdemo clean process-resources
 ```
 
-Khi profile `demo` đang active, tài nguyên ví dụ sẽ chứa:
+When the `demo` profile is active, the example resource will contain:
 
 ```properties
 greeting=Chào từ profile
 ```
 
-Nếu tiếp tục thêm property CLI:
+If you also add the CLI property:
 
 ```bash
 mvn -Pdemo "-Dapp.greeting=Chào từ CLI" clean process-resources
 ```
 
-Trong resource filtering, đầu ra sẽ là:
+In resource filtering, the output will be:
 
 ```properties
 greeting=Chào từ CLI
 ```
 
-**Điểm khác biệt:** `-Pdemo` kích hoạt cả profile (có thể đổi cấu trúc và plugin), còn `-Dapp.greeting=...` chỉ đặt property. Đặt `-Ddemo=true` không đồng nghĩa kích hoạt profile có ID `demo`.
+**Key difference:** `-Pdemo` activates an entire profile (which can alter structure and plugins), while `-Dapp.greeting=...` only sets a property. Passing `-Ddemo=true` does not mean activating a profile whose ID is `demo`.
 
-Tuy vậy, profile **có thể được kích hoạt bằng property nếu POM khai báo rõ điều kiện kích hoạt**:
+That said, a profile **can be activated by a property if the POM explicitly declares an activation condition**:
 
 ```xml
 <activation>
@@ -497,60 +497,60 @@ Tuy vậy, profile **có thể được kích hoạt bằng property nếu POM k
 </activation>
 ```
 
-Nếu đặt đoạn này bên trong profile, Maven có thể kích hoạt profile khi gọi `mvn -Denv.demo=true ...`. Đây là một cơ chế rõ ràng của profile; không phải tính năng tự động gắn `-D` với tên profile. Xem profile active bằng:
+If placed inside a profile, Maven can activate the profile when called with `mvn -Denv.demo=true ...`. This is an explicit profile mechanism; it is not an automatic feature linking `-D` to profile names. Check active profiles with:
 
 ```bash
 mvn help:active-profiles
 mvn -Pdemo help:active-profiles
 ```
 
-**Lưu ý:** các đặc điểm của profile được giải quyết trong lúc xây dựng model. Không nên giả định một property do chính profile A tạo ra luôn có thể kích hoạt profile B theo cùng một cách trên mọi phiên bản Maven. Với nhu cầu kiểm soát rõ ràng, ưu tiên kích hoạt trực tiếp `-P` hoặc điều kiện đã được tài liệu hóa.
+**Note:** profile characteristics are resolved while building the model. Do not assume a property produced by profile A can always activate profile B the same way across all Maven versions. When explicit control is needed, prefer direct `-P` activation or documented conditions.
 
-## 10. Settings, biến môi trường và model: những điểm -D không thay thế được
+## 10. Settings, Environment Variables, and Model: Where `-D` Is Not a Substitute
 
-Không nhầm `-D` với việc thay đổi những đầu vào khác của Maven:
+Do not confuse `-D` with changing other Maven inputs:
 
-- **Settings:** `mvn -s settings-ci.xml verify` chọn user settings, ví dụ cấu hình mirror, proxy hoặc credentials. Một user property thông thường không thay được toàn bộ settings file.
-- **Local repository:** `mvn "-Dmaven.repo.local=/abs/maven-cache" test` là property **đặc biệt Maven Core hiểu**; đây không phải một tên do dự án tự định nghĩa. Trên Windows cần dùng đường dẫn hợp lệ của máy.
-- **POM:** `mvn -f subproject/pom.xml verify` chọn tệp mô hình build. `-Dpom.xml=...` không tương đương.
-- **Môi trường/JDK:** `JAVA_HOME` và cấu hình toolchain/JDK quyết định công cụ Java nào có thể được sử dụng. `-Djava.version=21` không phải cách cài hoặc đổi JDK thực.
-- **Dependency/plugin version:** khi version viết cố định ở POM, `-Dsome.version=...` chỉ có tác dụng nếu cấu hình thực sự tham chiếu property `${some.version}` ở vị trí được Maven hỗ trợ.
-- **Khả năng truy cập repository:** token, quyền và địa chỉ repository thuộc settings/CI/remote server; một tên `-D` bất kỳ không làm Maven tự có quyền.
-- **Plugin configuration:** những giá trị không có User Property có thể cần được cấu hình trực tiếp trong POM hoặc qua profile.
+- **Settings:** `mvn -s settings-ci.xml verify` selects user settings, such as mirror, proxy, or credentials configuration. An ordinary user property cannot replace an entire settings file.
+- **Local repository:** `mvn "-Dmaven.repo.local=/abs/maven-cache" test` is a **special property understood by Maven Core**; it is not a project-defined custom name. On Windows, use a valid local machine path.
+- **POM:** `mvn -f subproject/pom.xml verify` selects the build model file. `-Dpom.xml=...` is not equivalent.
+- **Environment/JDK:** `JAVA_HOME` and toolchain/JDK setup determine which Java tools can be used. `-Djava.version=21` is not a way to install or switch the actual JDK.
+- **Dependency/plugin versions:** when a version is hardcoded in the POM, `-Dsome.version=...` only works if the configuration actually references `${some.version}` in a Maven-supported position.
+- **Repository access:** tokens, permissions, and repository URLs belong to settings/CI/remote server; an arbitrary `-D` name does not grant Maven permissions.
+- **Plugin configuration:** values without a User Property may need to be configured directly in the POM or via a profile.
 
-Với giá trị nhạy cảm, tránh truyền token dưới dạng `-Dpassword=...` trên CLI vì chúng có thể lộ trong lịch sử shell, thông tin tiến trình hoặc log. Dùng kho bí mật và cách truyền thông tin an toàn theo nền tảng CI.
+For sensitive values, avoid passing tokens as `-Dpassword=...` on the CLI because they can leak in shell history, process listings, or logs. Use secret vaults and secure injection methods provided by the CI platform.
 
-## 11. Cách xem giá trị Maven thật sự sử dụng
+## 11. How to Inspect What Value Maven Actually Uses
 
-### 11.1. Kiểm tra một biểu thức bằng Help Plugin
+### 11.1. Inspecting One Expression with the Help Plugin
 
-Từ thư mục chứa `pom.xml`:
+From the directory containing `pom.xml`:
 
 ```bash
 mvn help:evaluate -Dexpression=app.greeting -q -DforceStdout
 ```
 
-Nếu dùng POM ví dụ chưa có profile ghi đè, output là:
+Using the example POM with no overriding profile, the output is:
 
 ```text
 Xin chào
 ```
 
-Khi thêm user property:
+When adding a user property:
 
 ```bash
 mvn "-Dapp.greeting=Hello" help:evaluate -Dexpression=app.greeting -q -DforceStdout
 ```
 
-Kết quả mong đợi:
+Expected result:
 
 ```text
 Hello
 ```
 
-Các lệnh Help Plugin có thể cần tải plugin/dependency lần đầu. Đầu ra console thực tế có thể có thông báo từ launcher, đặc biệt nếu một IDE hoặc wrapper cung cấp log bổ sung; điều quan trọng là giá trị biểu thức mà Help Plugin trả về.
+Help Plugin commands may need to download plugins/dependencies on first run. Actual console output may include launcher messages, especially if an IDE or wrapper adds logs; what matters is the expression value returned by the Help Plugin.
 
-### 11.2. Xem effective POM và active profiles
+### 11.2. Viewing Effective POM and Active Profiles
 
 ```bash
 mvn help:effective-pom
@@ -558,60 +558,60 @@ mvn -Pdemo help:effective-pom
 mvn -Pdemo help:active-profiles
 ```
 
-`help:effective-pom` cho thấy mô hình sau khi xử lý kế thừa và profile đang hoạt động. Nhưng **không nên xem việc một dòng XML xuất hiện trong effective POM là bằng chứng duy nhất về runtime effect của plugin**: một số user properties được plugin đọc trực tiếp khi thực thi goal; chúng có thể không làm thay đổi mọi trường XML hiển thị.
+`help:effective-pom` shows the model after processing inheritance and active profiles. However, **do not treat a line of XML appearing in the effective POM as the sole proof of a plugin's runtime effect**: some user properties are read directly by a plugin during goal execution; they may not alter every displayed XML field.
 
-Dùng `help:describe` để tìm User Property được plugin công bố, và chạy thử chính goal rồi quan sát kết quả tạo ra:
+Use `help:describe` to find User Properties published by a plugin, and run the actual goal to observe the generated result:
 
 ```bash
 mvn "-Dapp.greeting=Chào thử" clean process-resources
 ```
 
-Sau đó mở `target/classes/application.properties` để kiểm tra dòng `greeting=Chào thử`. Đây là bằng chứng trực tiếp về giá trị mà Resources Plugin đã xử lý.
+Then open `target/classes/application.properties` to verify the line `greeting=Chào thử`. That is direct evidence of the value processed by the Resources Plugin.
 
-Nếu cần debug sâu:
+If deep debugging is needed:
 
 ```bash
 mvn -X "-Dapp.greeting=Hello" test
 ```
 
-`-X` in nhiều log, có thể chứa URL nội bộ hoặc chi tiết môi trường; không chia sẻ nguyên log ra nơi công khai.
+`-X` prints extensive logs that may include internal URLs or environment details; do not share raw logs publicly.
 
-## 12. Những lỗi thường gặp
+## 12. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `-Dapp.greeting=...` không tác dụng | Resource chưa bật filtering hoặc sai tên property | Kiểm tra `<filtering>true</filtering>`, placeholder và property name |
-| Chuỗi có khoảng trắng gây lỗi “Unknown lifecycle phase” | Shell tách giá trị thành nhiều đối số | Quote toàn bộ `"-Dapp.greeting=..."` |
-| Văn bản tiếng Việt sai dấu khi Java đọc resource | Dùng `Properties.load(InputStream)` không phù hợp với UTF-8 | Đọc bằng `InputStreamReader(..., UTF_8)` |
-| Tưởng `-Dfoo=bar` đổi `<artifactId>` | `foo` không được model/plugin sử dụng để đặt artifactId | Dùng cấu hình model hoặc cơ chế đổi version phù hợp |
-| `-Dmaven.compiler.release` bị bỏ qua | Plugin có cấu hình trực tiếp, tên property sai hoặc plugin cũ | Xem cấu hình thực tế, tài liệu plugin, debug log |
-| `-DskipTests` nhưng kiểm thử vẫn có lỗi biên dịch | `skipTests` thường bỏ bước chạy test, không bỏ test-compile | Sửa test hoặc hiểu đúng `maven.test.skip`; không tắt test để qua QA |
-| `-Pdemo` không bật | Sai ID profile hoặc profile không được khai báo trong phạm vi Maven đang chạy | Xem `help:active-profiles` |
-| `-Ddemo=true` không bật profile `demo` | Profile không khai báo activation theo property | Dùng `-Pdemo` hoặc thêm activation đúng |
-| Giá trị chỉ thay đổi trong JAR, không đổi ứng dụng đang chạy | Resource filtering diễn ra lúc build, không phải runtime | Build lại và chạy artifact mới |
-| Tham số chạy đúng trên Bash nhưng lỗi PowerShell | Quote và quy tắc mở rộng biến khác nhau | Dùng cú pháp tương ứng với shell |
-| Muốn đổi local repo bằng property tự đặt | Maven chỉ nhận key đặc biệt `maven.repo.local` | Dùng `-Dmaven.repo.local=...` hoặc settings |
-| Các máy CI cho kết quả khác nhau | Truyền user properties khác nhau, JDK/plugin/profiles khác | Ghi lại lệnh CI, effective config và phiên bản tool |
+| `-Dapp.greeting=...` has no effect | Resource filtering not enabled or wrong property name | Check `<filtering>true</filtering>`, placeholder, and property name |
+| String with spaces causes "Unknown lifecycle phase" error | Shell split the value into multiple arguments | Quote the entire `"-Dapp.greeting=..."` |
+| Vietnamese text has broken accents when Java reads resource | Used `Properties.load(InputStream)`, incompatible with UTF-8 | Read with `InputStreamReader(..., UTF_8)` |
+| Thought `-Dfoo=bar` changed `<artifactId>` | `foo` is not used by model/plugin to set `artifactId` | Use model configuration or a supported versioning mechanism |
+| `-Dmaven.compiler.release` is ignored | Plugin has direct configuration, wrong property name, or older plugin | Check actual config, plugin docs, debug logs |
+| `-DskipTests` passed but tests still fail compilation | `skipTests` normally skips running tests, not `test-compile` | Fix tests or understand `maven.test.skip`; do not disable tests to bypass QA |
+| `-Pdemo` does not activate | Wrong profile ID or profile not declared within Maven's active scope | Check `help:active-profiles` |
+| `-Ddemo=true` does not enable profile `demo` | Profile does not declare property activation | Use `-Pdemo` or add the proper activation |
+| Value changes only in JAR, not in running application | Resource filtering happens at build time, not runtime | Rebuild and run the new artifact |
+| Argument works on Bash but fails in PowerShell | Quoting and variable expansion rules differ | Use syntax appropriate for the shell |
+| Tried to change local repo with a custom-named property | Maven only recognizes special key `maven.repo.local` | Use `-Dmaven.repo.local=...` or settings |
+| Different CI machines yield different results | Different user properties passed, or different JDK/plugin/profiles | Record CI command, effective config, and tool versions |
 
-Không nên kết luận “Maven bỏ qua `-D`” chỉ vì `pom.xml` không bị sửa. **User property có hiệu lực trong phiên build**, và POM nguồn thường giữ nguyên. Kiểm tra đúng output: resource đã lọc, tham số plugin hoặc báo cáo test.
+Do not conclude "Maven ignored `-D`" simply because `pom.xml` was not edited. **User properties take effect during the build session**, while the source POM stays untouched. Check the right outputs: filtered resources, plugin parameters, or test reports.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-1. Chạy `mvn clean package` và xác nhận Java in `Xin chào, Lan!`. Kiểm tra `src/main/resources/application.properties` và `target/classes/application.properties`; tệp nào chứa placeholder?
-2. Chạy `mvn "-Dapp.greeting=Chúc mừng" clean package` rồi chạy `App`. Dự đoán chuỗi `Chúc mừng, Lan!` và giải thích từng bước chuyển giá trị.
-3. Chạy lại `mvn clean package` không có `-D`; chứng minh giá trị quay về mặc định mà POM chưa từng bị sửa.
-4. Thêm profile `demo` trong mục 9, thử `-Pdemo` và thử đồng thời `-Pdemo -Dapp.greeting=Hello`; so sánh kết quả filtering.
-5. Sửa `@app.greeting@` thành `@app.greetng@` (sai chính tả) trong resource thử nghiệm. Tại sao lệnh `-Dapp.greeting=...` không còn thay đúng chỗ? Khôi phục tên đúng sau thử nghiệm.
-6. Đặt `-Dmaven.compiler.release=11` khi đang dùng JDK 17 và nguồn Java chỉ sử dụng API hỗ trợ từ Java 11; quan sát có thể biên dịch không. Giải thích vì sao điều này không đồng nghĩa đổi JVM đang chạy Maven.
-7. Chạy `mvn help:evaluate -Dexpression=app.greeting -q -DforceStdout` và lệnh có bổ sung `-Dapp.greeting=Hello`. So sánh hai giá trị.
-8. Tìm một tham số của Surefire Plugin trong tài liệu, ghi lại **User Property** chính xác và chỉ rõ có tác dụng ở goal nào.
-9. Một đồng nghiệp nói “thêm `-Dproject.version=2.0` là đủ phát hành bản 2.0” trong khi POM cố định `<version>1.0.0-SNAPSHOT</version>`. Hãy giải thích vì sao nhận định đó thiếu căn cứ và cách kiểm chứng tọa độ artifact.
+1. Run `mvn clean package` and confirm Java prints `Xin chào, Lan!`. Check `src/main/resources/application.properties` and `target/classes/application.properties`; which file contains the placeholder?
+2. Run `mvn "-Dapp.greeting=Chúc mừng" clean package` and then run `App`. Predict the string `Chúc mừng, Lan!` and explain each step of how the value traveled.
+3. Re-run `mvn clean package` without `-D`; prove that the value reverts to the default even though the POM was never modified.
+4. Add the `demo` profile from section 9, test `-Pdemo`, and test `-Pdemo -Dapp.greeting=Hello` together; compare the filtering results.
+5. Change `@app.greeting@` to `@app.greetng@` (typo) in the test resource. Why does `-Dapp.greeting=...` no longer substitute in the right place? Restore the correct name after testing.
+6. Set `-Dmaven.compiler.release=11` while using JDK 17 and Java sources that only use APIs supported since Java 11; observe whether it compiles. Explain why this does not mean switching the JVM running Maven.
+7. Run `mvn help:evaluate -Dexpression=app.greeting -q -DforceStdout` and the command with `-Dapp.greeting=Hello` added. Compare the two values.
+8. Find a parameter of the Surefire Plugin in the documentation, note its exact **User Property**, and state which goal(s) it affects.
+9. A colleague says "adding `-Dproject.version=2.0` is enough to release version 2.0" while the POM hardcodes `<version>1.0.0-SNAPSHOT</version>`. Explain why that claim is unfounded and how to verify artifact coordinates.
 
-## 14. Tóm tắt và tài liệu tham khảo
+## 14. Summary and References
 
-Ghi nhớ ba quy tắc: **(1)** dùng `-Dkey=value` để cung cấp một user property **trong lần chạy Maven**; **(2)** property chỉ có tác dụng khi Maven/model/plugin/resource thực sự sử dụng nó; **(3)** với các cấu hình kết cấu, profile, settings và giá trị plugin cố định, cần kiểm tra cách hỗ trợ override thay vì giả định `-D` thay đổi mọi thứ.
+Remember three rules: **(1)** use `-Dkey=value` to provide a user property **for that Maven invocation**; **(2)** a property only takes effect when Maven/model/plugin/resource actually consumes it; **(3)** for structural settings, profiles, settings, and hardcoded plugin values, check how overrides are supported instead of assuming `-D` changes everything.
 
-Nguồn tài liệu chính thức:
+Official documentation sources:
 - [Maven — Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html)
 - [Maven — Introduction to Build Profiles](https://maven.apache.org/guides/introduction/introduction-to-profiles.html)
 - [Maven — Guide to Filtering Resources](https://maven.apache.org/guides/mini/guide-filtering-resources.html)

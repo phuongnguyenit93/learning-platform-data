@@ -1,52 +1,52 @@
-# Lợi ích của việc tách logic nghiệp vụ khỏi quyết định chọn biến thể
+# Benefits of Separating Business Logic from Variant Selection Decisions
 
-Trong một ứng dụng, **logic nghiệp vụ** trả lời câu hỏi *hệ thống cần làm gì theo quy tắc của miền bài toán?*; còn **quyết định chọn biến thể** trả lời câu hỏi *sử dụng bộ implementation nào để thực hiện công việc đó?* Khi hai trách nhiệm này bị trộn với nhau, mỗi lần thêm một nền tảng, nhà cung cấp hoặc cách triển khai mới đều có nguy cơ buộc lập trình viên sửa các lớp nghiệp vụ vốn không thay đổi về quy tắc.
+In an application, **business logic** answers the question *what does the system need to do according to the rules of the problem domain?*; whereas **variant selection decisions** answer the question *which suite of implementations should be used to perform that work?* When these two responsibilities are mixed together, every time a new platform, provider, or implementation is added, developers risk having to modify business classes whose rules have not changed at all.
 
-**Abstract Factory** là một cách giải quyết khi ứng dụng cần tạo **nhiều loại đối tượng liên quan trong cùng một họ sản phẩm**. Thay vì để mã nghiệp vụ chọn từng lớp cụ thể, ứng dụng chọn một concrete factory ở ranh giới khởi tạo và cung cấp factory ấy cho phần cần sử dụng sản phẩm. Phần nghiệp vụ làm việc với **interface sản phẩm**; các factory cụ thể chịu trách nhiệm tạo ra bộ sản phẩm phù hợp với biến thể đã chọn.
+**Abstract Factory** is one solution when an application needs to create **multiple related object types within the same product family**. Instead of letting business code choose individual concrete classes, the application picks a concrete factory at the initialization boundary and supplies that factory to the part that uses the products. Business logic works with **product interfaces**; concrete factories are responsible for creating the suite of products matching the selected variant.
 
-Bài thuộc phần **Tổng quan** của module `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` trong lộ trình **Học về abstract factory trong design pattern**. Trọng tâm là hiểu **lợi ích và giới hạn** của việc tách hai trách nhiệm, không chỉ học cách viết các lớp có hậu tố `Factory`.
+This lesson belongs to the **Overview** section of module `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` in the **Learning About Abstract Factory in Design Patterns** track. The focus is on understanding the **benefits and limitations** of separating these two responsibilities, not merely learning how to write classes ending with `Factory`.
 
-Sau bài này, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Nhận biết phần nào là quy tắc nghiệp vụ, phần nào là logic chọn implementation.
-- Giải thích tác động của sự phụ thuộc vào lớp cụ thể đối với bảo trì, mở rộng và kiểm thử.
-- Trình bày cách Abstract Factory tập trung việc chọn một họ sản phẩm tại điểm cấu hình.
-- Đọc ví dụ Java trước và sau khi tách trách nhiệm, chỉ ra những chỗ thay đổi khi thêm biến thể.
-- Nhận ra khi Abstract Factory có ích và khi một cơ chế đơn giản hơn là đủ.
+- Identify which parts are business rules and which parts are implementation selection logic.
+- Explain the impact of concrete class dependencies on maintenance, extensibility, and testing.
+- Describe how Abstract Factory centralizes the selection of a product family at the configuration point.
+- Read a Java example before and after separating responsibilities, pointing out where changes occur when adding a variant.
+- Recognize when Abstract Factory is helpful and when a simpler mechanism suffices.
 
-## 1. Phân biệt hai loại quyết định
+## 1. Distinguishing Two Types of Decisions
 
-Giả sử hệ thống bán hàng gửi thông báo khi một đơn hàng được bàn giao cho đơn vị vận chuyển. Có hai kênh gửi: **Email** và **SMS**.
+Suppose a sales system sends a notification when an order is handed over to a shipping carrier. There are two delivery channels: **Email** and **SMS**.
 
-Để gửi một thông báo, ứng dụng cần thực hiện ba việc:
+To send a notification, the application needs to perform three tasks:
 
-1. Xác định **sự kiện nghiệp vụ**: đơn hàng đã được bàn giao và cần thông báo cho khách.
-2. Soạn **nội dung nghiệp vụ**: mã đơn hàng và thông tin trạng thái cần báo.
-3. **Định dạng và chuyển phát** nội dung theo kênh được chọn: Email cần cách định dạng và bộ gửi Email; SMS cần cách định dạng và bộ gửi SMS.
+1. Identify the **business event**: the order has been handed over and the customer needs to be notified.
+2. Compose the **business content**: the order ID and status information to report.
+3. **Format and deliver** the content according to the selected channel: Email needs Email formatting and an Email sender; SMS needs SMS formatting and an SMS sender.
 
-Hai công việc đầu trả lời *nội dung và thời điểm nào phải thông báo*. Công việc thứ ba trả lời *bộ công nghệ nào thực hiện thông báo*. Một thay đổi như “thông báo thêm mã vận đơn” tác động tới nội dung nghiệp vụ; còn “chuyển từ SMS sang Email” chủ yếu thay đổi cách định dạng, gửi và chọn kênh.
+The first two tasks answer *what information must be notified and when*. The third task answers *which technology suite performs the notification*. A change such as "also include the tracking number in the notification" affects business content; whereas "switching from SMS to Email" mainly changes formatting, sending, and channel selection.
 
-| Câu hỏi cần giải quyết | Trách nhiệm chính | Ví dụ |
+| Question to resolve | Primary responsibility | Example |
 | --- | --- | --- |
-| Khi nào khách được thông báo? | Nghiệp vụ / điều phối ca sử dụng | Khi đơn chuyển sang trạng thái đã bàn giao |
-| Khách cần biết thông tin gì? | Nghiệp vụ | Mã đơn, trạng thái, mã vận đơn nếu có |
-| Nội dung hiển thị theo định dạng nào? | Sản phẩm của một biến thể | Tiêu đề và thân Email hoặc thông điệp SMS |
-| Nội dung được chuyển phát bằng gì? | Sản phẩm của một biến thể | Email transport hoặc SMS gateway |
-| Dùng bộ Email hay SMS cho lần gửi này? | Cấu hình / ranh giới điều phối | Cấu hình hệ thống hoặc tùy chọn của khách |
+| When is the customer notified? | Business logic / use-case orchestration | When the order transitions to the handed-over status |
+| What information does the customer need to know? | Business logic | Order ID, status, tracking number if any |
+| In what format is the content displayed? | Product of a variant | Email subject and body, or SMS message |
+| Through what is the content delivered? | Product of a variant | Email transport or SMS gateway |
+| Use the Email or SMS suite for this send? | Configuration / orchestration boundary | System configuration or customer preference |
 
-Ví dụ có **hai loại sản phẩm liên quan**: bộ định dạng (`MessageFormatter`) và bộ gửi (`MessageSender`). Chúng cần thuộc cùng kênh để tránh việc định dạng thành Email rồi lại chuyển phát qua SMS.
+The example has **two related product types**: formatter (`MessageFormatter`) and sender (`MessageSender`). They must belong to the same channel to avoid formatting as an Email and then delivering over SMS.
 
-> Việc chọn một họ sản phẩm không phải lúc nào cũng là quyết định cố định khi khởi động: nếu kênh do từng khách hàng lựa chọn, ứng dụng có thể chọn factory tại ranh giới của **mỗi yêu cầu**. Điều quan trọng là quyết định chọn implementation nằm ở nơi thích hợp, không bị lặp trong mọi lớp nghiệp vụ.
+> Selecting a product family is not always a fixed decision made at startup: if the channel is chosen by each customer, the application can select the factory at the boundary of **each request**. What matters is that the implementation selection decision lives in an appropriate place, rather than being duplicated across every business class.
 
-## 2. Trước khi tách: mã nghiệp vụ tự chọn từng implementation
+## 2. Before Separation: Business Code Picks Each Implementation Directly
 
-Một triển khai ban đầu có thể vừa soạn nội dung vừa khởi tạo các thành phần cụ thể:
+An initial implementation might both compose the content and instantiate concrete components:
 
 ~~~java
 final class OrderNotificationService {
 
     void notifyShipped(Order order, Recipient recipient, Channel channel) {
-        String content = "Don " + order.id() + " da duoc ban giao.";
+        String content = "Order " + order.id() + " has been handed over.";
 
         if (channel == Channel.EMAIL) {
             MessageFormatter formatter = new EmailFormatter();
@@ -63,29 +63,29 @@ final class OrderNotificationService {
 }
 ~~~
 
-Đoạn trên là **một phần của ví dụ**: `Order`, `Recipient`, `Channel`, các interface và implementation sẽ được khai báo ở các phần sau.
+The snippet above is **part of the example**: `Order`, `Recipient`, `Channel`, the interfaces, and implementations will be declared in later sections.
 
-Nhìn vào một phương thức, có thể thấy nó đang chịu đồng thời hai nhóm trách nhiệm:
+Looking at a single method, you can see it simultaneously carries two groups of responsibilities:
 
-- **Nghiệp vụ:** xây dựng nội dung thông báo cho đơn vừa bàn giao.
-- **Chọn và khởi tạo biến thể:** phân nhánh `channel`, biết tên các lớp `EmailFormatter`, `EmailSender`, `SmsFormatter`, `SmsSender`.
+- **Business logic:** building the notification content for a newly handed-over order.
+- **Selecting and instantiating variants:** branching on `channel`, knowing the class names `EmailFormatter`, `EmailSender`, `SmsFormatter`, `SmsSender`.
 
-Khi thêm kênh thứ ba, chẳng hạn thông báo đẩy (Push), lập trình viên phải cập nhật nhánh chọn implementation ngay trong `OrderNotificationService`. Nếu hệ thống còn các ca sử dụng *đơn bị hủy*, *đơn giao thành công* hoặc *yêu cầu xác nhận*, rất dễ xuất hiện lại cùng một logic chọn kênh ở nhiều nơi.
+When adding a third channel, such as push notifications (Push), a developer must update the implementation-selection branch directly inside `OrderNotificationService`. If the system also has use cases like *order cancelled*, *order delivered*, or *confirmation requested*, the exact same channel selection logic can easily reappear in multiple places.
 
-Điểm đáng chú ý không chỉ là có một câu lệnh `if`. Vấn đề là **lớp nghiệp vụ đang biết những lớp hạ tầng cụ thể nào phải đi cùng nhau**. Khi cấu trúc ứng dụng lớn lên, kiến thức đó có thể bị nhân bản và sinh lỗi trộn biến thể.
+What stands out is not merely having an `if` statement. The issue is that **the business class knows which concrete infrastructure classes must go together**. As the application structure grows, that knowledge can get duplicated and introduce variant-mixing bugs.
 
 ~~~java
-// Biên dịch vẫn có thể hợp lệ vì cả hai đối tượng
-// đều đáp ứng các interface tương ứng:
+// Compilation may still succeed because both objects
+// satisfy their respective interfaces:
 MessageFormatter formatter = new EmailFormatter();
-MessageSender sender = new SmsSender(); // Không cùng họ
+MessageSender sender = new SmsSender(); // Not in the same family
 ~~~
 
-Ví dụ trên là lỗi về **tính nhất quán của họ sản phẩm**. Trình biên dịch Java không biết rằng `EmailFormatter` và `SmsSender` không nên được ghép với nhau; đó là một quy tắc thiết kế phải được thể hiện rõ trong kiến trúc và kiểm thử.
+The example above is a bug regarding **product family consistency**. The Java compiler does not know that `EmailFormatter` and `SmsSender` should not be paired together; that is a design rule that must be made explicit in the architecture and tests.
 
-## 3. Cấu trúc Abstract Factory tách quyết định lựa chọn như thế nào?
+## 3. How Does the Abstract Factory Structure Separate the Selection Decision?
 
-Đầu tiên, định nghĩa hai **interface sản phẩm** mà phần nghiệp vụ cần sử dụng:
+First, define the two **product interfaces** that the business logic needs to use:
 
 ~~~java
 interface MessageFormatter {
@@ -97,7 +97,7 @@ interface MessageSender {
 }
 ~~~
 
-Sau đó khai báo **Abstract Factory** cho cả hai loại sản phẩm:
+Then declare the **Abstract Factory** for both product types:
 
 ~~~java
 interface NotificationFactory {
@@ -106,7 +106,7 @@ interface NotificationFactory {
 }
 ~~~
 
-Mỗi **Concrete Factory** tạo một bộ implementation tương ứng:
+Each **Concrete Factory** creates a matching set of implementations:
 
 ~~~java
 final class EmailNotificationFactory implements NotificationFactory {
@@ -134,7 +134,7 @@ final class SmsNotificationFactory implements NotificationFactory {
 }
 ~~~
 
-Sơ đồ quan hệ:
+Relationship diagram:
 
 ~~~mermaid
 classDiagram
@@ -169,9 +169,9 @@ classDiagram
     SmsNotificationFactory ..> SmsSender : creates
 ~~~
 
-`NotificationFactory` mô tả **cần tạo những loại sản phẩm nào**, trong khi `EmailNotificationFactory` và `SmsNotificationFactory` quyết định **tạo phiên bản nào của từng loại**.
+`NotificationFactory` describes **which product types need to be created**, while `EmailNotificationFactory` and `SmsNotificationFactory` decide **which version of each type to create**.
 
-Mã nghiệp vụ có thể nhận factory từ bên ngoài rồi sử dụng qua abstraction:
+Business code can receive a factory from the outside and use it through abstractions:
 
 ~~~java
 final class OrderNotificationService {
@@ -184,19 +184,19 @@ final class OrderNotificationService {
     }
 
     void notifyShipped(Order order, Recipient recipient) {
-        String content = "Don " + order.id() + " da duoc ban giao.";
+        String content = "Order " + order.id() + " has been handed over.";
         sender.send(recipient, formatter.format(content));
     }
 }
 ~~~
 
-Phần nghiệp vụ giờ **không biết tên lớp Email hoặc SMS**, cũng không hỏi `channel` để chọn implementation. Nó chỉ biết nội dung cần thông báo và hai hoạt động trừu tượng: định dạng, chuyển phát.
+The business logic now **does not know Email or SMS class names**, nor does it inspect `channel` to pick implementations. It only knows the content to notify and two abstract operations: formatting and delivering.
 
-Ở cách viết này, sản phẩm được tạo trong constructor và sử dụng suốt vòng đời của `OrderNotificationService`. Đây là lựa chọn phù hợp nếu mỗi instance được gắn với **một kênh ổn định**. Nếu kênh thay đổi giữa các lần gọi, hãy tạo service/factory tương ứng theo từng yêu cầu hoặc thiết kế lại ranh giới để nhận factory của yêu cầu đó.
+In this way of writing, products are created in the constructor and used throughout the lifecycle of `OrderNotificationService`. This is a suitable choice if each instance is bound to **a stable channel**. If the channel varies between calls, create the corresponding service/factory per request or redesign the boundary to accept that request's factory.
 
-## 4. Ví dụ Java tự chứa: chọn biến thể ở điểm khởi tạo
+## 4. Self-Contained Java Example: Selecting Variants at the Initialization Point
 
-Ví dụ sau chứa đầy đủ các kiểu cần thiết trong **một file `Demo.java`** để bạn có thể đọc toàn bộ luồng. Các lớp hỗ trợ được khai báo package-private, chỉ `Demo` là `public`. Ví dụ dùng các cú pháp có trong Java 8+ và mô phỏng thao tác gửi bằng `System.out.println` để không cần dịch vụ mạng.
+The following example includes all necessary types in **a single `Demo.java` file** so you can read the entire flow. Helper classes are declared package-private; only `Demo` is `public`. The example uses syntax available in Java 8+ and simulates sending with `System.out.println` so no network service is needed.
 
 ~~~java
 import java.util.Objects;
@@ -334,7 +334,7 @@ final class OrderNotificationService {
         Objects.requireNonNull(order, "order");
         Objects.requireNonNull(recipient, "recipient");
 
-        String content = "Don " + order.id() + " da duoc ban giao.";
+        String content = "Order " + order.id() + " has been handed over.";
         sender.send(recipient, formatter.format(content));
     }
 }
@@ -356,99 +356,99 @@ public final class Demo {
 }
 ~~~
 
-Với `Channel.EMAIL`, đầu ra mô phỏng dự kiến:
+With `Channel.EMAIL`, expected simulated output:
 
 ~~~text
 EMAIL to customer@example.test: Subject: Order update
 
-Don A-123 da duoc ban giao.
+Order A-123 has been handed over.
 ~~~
 
-Đổi duy nhất `selectedChannel` thành `Channel.SMS` tại `Demo.main()`, đầu ra dự kiến thành:
+Changing only `selectedChannel` to `Channel.SMS` in `Demo.main()`, the expected output becomes:
 
 ~~~text
-SMS to +84900000000: SMS: Don A-123 da duoc ban giao.
+SMS to +84900000000: SMS: Order A-123 has been handed over.
 ~~~
 
-Điểm quan sát quan trọng là **phương thức `notifyShipped()` không đổi** giữa hai lần sử dụng. Nó vẫn xây dựng thông điệp nghiệp vụ và gọi hai interface như trước. Việc chuyển kênh được giải quyết tại nơi chọn factory.
+The important observation is that **the `notifyShipped()` method does not change** between the two runs. It still builds the business message and calls the two interfaces as before. Switching the channel is handled at the factory selection site.
 
-Trong hệ thống thực, `EmailSender` và `SmsSender` có thể dùng SMTP, API bên thứ ba hoặc hàng đợi. Nếu nội dung phải hỗ trợ tiếng Việt có dấu, quốc tế hóa, giới hạn chiều dài SMS hoặc chính sách retry, cần xác định chúng thuộc hợp đồng của formatter/sender hay thuộc quy tắc nghiệp vụ chung trước khi triển khai. `System.out.println` chỉ là cơ chế mô phỏng.
+In a real system, `EmailSender` and `SmsSender` might use SMTP, third-party APIs, or queues. If content must support accented Vietnamese, internationalization, SMS length limits, or retry policies, you need to determine whether those belong to the formatter/sender contract or shared business rules before implementing. `System.out.println` is only a simulation mechanism.
 
-## 5. Luồng phụ thuộc trước và sau khi tách
+## 5. Dependency Flow Before and After Separation
 
-Trước khi refactor, lớp nghiệp vụ thường phụ thuộc trực tiếp vào các implementation:
+Before refactoring, the business class usually depends directly on implementations:
 
 ~~~mermaid
 flowchart TD
-    A["OrderNotificationService"] --> B{"Chọn Channel"}
+    A["OrderNotificationService"] --> B{"Select Channel"}
     B --> C["EmailFormatter + EmailSender"]
     B --> D["SmsFormatter + SmsSender"]
 ~~~
 
-Sau khi refactor, quyết định chọn kênh được đưa ra ngoài `OrderNotificationService`:
+After refactoring, the channel selection decision is moved outside `OrderNotificationService`:
 
 ~~~mermaid
 flowchart TD
-    A["Cấu hình / ca sử dụng"] --> B["NotificationFactorySelector"]
+    A["Configuration / use case"] --> B["NotificationFactorySelector"]
     B --> C["Concrete NotificationFactory"]
     C --> D["OrderNotificationService"]
     D --> E["MessageFormatter"]
     D --> F["MessageSender"]
-    C -.-> G["Bộ sản phẩm cùng họ"]
+    C -.-> G["Same-family product suite"]
     G -.-> E
     G -.-> F
 ~~~
 
-Ở góc nhìn phụ thuộc trong mã nguồn:
+From the source-code dependency perspective:
 
-- `OrderNotificationService` chỉ **tham chiếu đến interface** `NotificationFactory`, `MessageFormatter` và `MessageSender`.
-- `EmailNotificationFactory` và `SmsNotificationFactory` biết **các lớp cụ thể** để lắp ráp bộ sản phẩm.
-- `NotificationFactorySelector` là nơi biết ánh xạ `Channel.EMAIL → EmailNotificationFactory` và `Channel.SMS → SmsNotificationFactory`.
-- Điểm tạo service cung cấp một concrete factory đã chọn; service sử dụng nó mà không chứa nhánh chọn biến thể.
+- `OrderNotificationService` only **references the interfaces** `NotificationFactory`, `MessageFormatter`, and `MessageSender`.
+- `EmailNotificationFactory` and `SmsNotificationFactory` know **the concrete classes** to assemble the product suite.
+- `NotificationFactorySelector` is where the mapping `Channel.EMAIL -> EmailNotificationFactory` and `Channel.SMS -> SmsNotificationFactory` is known.
+- The service creation point supplies a chosen concrete factory; the service uses it without containing variant-selection branches.
 
-Đây là ứng dụng của **phụ thuộc vào abstraction** và **đảo chiều phụ thuộc (Dependency Inversion Principle)**: logic mức cao không cần nhập các tên lớp hạ tầng cụ thể, trong khi các implementation tuân theo hợp đồng mà logic mức cao sử dụng.
+This applies **depending on abstractions** and **the Dependency Inversion Principle**: high-level logic does not need to import concrete infrastructure class names, while implementations conform to the contracts that high-level logic uses.
 
-Lưu ý: quan hệ giữa **đối tượng tại runtime** và **phụ thuộc trong mã nguồn** là hai thứ khác nhau. Khi chạy, service vẫn sử dụng một `EmailSender` hoặc `SmsSender` cụ thể; điểm khác biệt là **mã nguồn của service không phụ thuộc trực tiếp vào tên lớp** ấy.
+Note: **runtime object relationships** and **source-code dependencies** are two different things. At runtime, the service still uses a concrete `EmailSender` or `SmsSender`; the difference is that **the service's source code does not directly depend on that class name**.
 
-## 6. Các lợi ích thực tế của việc tách trách nhiệm
+## 6. Practical Benefits of Separating Responsibilities
 
-### 6.1. Giảm coupling giữa nghiệp vụ và hạ tầng
+### 6.1. Reducing Coupling Between Business Logic and Infrastructure
 
-Nếu mã nghiệp vụ chứa `new EmailSender()`, nó cần biết lớp triển khai, có thể cả tham số khởi tạo và thư viện hạ tầng. Một thay đổi ở SDK gửi Email có thể kéo theo sửa mã nghiệp vụ.
+If business code contains `new EmailSender()`, it must know the implementation class, possibly constructor parameters, and the infrastructure library. A change in the Email sending SDK can force edits to business code.
 
-Khi chuyển sang `MessageSender` và `NotificationFactory`, thay đổi liên quan đến cấu hình kết nối và constructor chủ yếu nằm ở factory hoặc implementation của sender. Lớp nghiệp vụ chỉ bị ảnh hưởng nếu **hợp đồng sản phẩm hoặc quy tắc nghiệp vụ thật sự thay đổi**.
+When switching to `MessageSender` and `NotificationFactory`, changes regarding connection configuration and constructors stay primarily in the factory or sender implementation. The business class is only affected if **the product contract or business rules genuinely change**.
 
-Điều này giảm mức độ biết nhau giữa các lớp, nhưng không xóa hết phụ thuộc: các thành phần vẫn phụ thuộc vào **hợp đồng chung**. Đổi interface `MessageSender` vẫn có thể làm thay đổi nhiều nơi sử dụng nó.
+This reduces how much classes know about one another, though it does not erase all dependencies: components still depend on **the shared contracts**. Changing the `MessageSender` interface can still require changes in many places that use it.
 
-### 6.2. Dễ mở rộng theo **họ sản phẩm**
+### 6.2. Easier Extension by **Product Family**
 
-Nếu thêm biến thể `PUSH` với `PushFormatter` và `PushSender`, có thể:
+If adding a `PUSH` variant with `PushFormatter` and `PushSender`, you can:
 
-1. Tạo hai lớp sản phẩm implement `MessageFormatter` và `MessageSender`.
-2. Tạo `PushNotificationFactory implements NotificationFactory` trả về cặp sản phẩm đó.
-3. Bổ sung ánh xạ `Channel.PUSH` tại điểm lựa chọn factory, cùng cấu hình liên quan.
+1. Create two product classes implementing `MessageFormatter` and `MessageSender`.
+2. Create `PushNotificationFactory implements NotificationFactory` returning that product pair.
+3. Add the `Channel.PUSH` mapping at the factory selection point, along with related configuration.
 
-`OrderNotificationService.notifyShipped()` có thể giữ nguyên nếu yêu cầu nghiệp vụ vẫn là “tạo và gửi thông báo đơn đã bàn giao”.
+`OrderNotificationService.notifyShipped()` can remain unchanged if the business requirement is still "create and send a notification that the order was handed over".
 
-Đây là lợi ích thường được gắn với **Open/Closed Principle**: mở rộng theo biến thể mới nhưng giảm nhu cầu sửa các lớp sử dụng sản phẩm. Tuy nhiên, **không có nghĩa là toàn hệ thống hoàn toàn không cần sửa**. Enum `Channel`, lớp chọn factory, cấu hình, tài liệu và bộ test vẫn có thể phải cập nhật.
+This benefit is often associated with the **Open/Closed Principle**: extending for new variants while reducing the need to modify classes that use the products. However, **it does not mean the entire system requires zero edits**. The `Channel` enum, factory selector class, configuration, documentation, and test suites may still need updates.
 
-### 6.3. Hạn chế phân tán điều kiện chọn biến thể
+### 6.3. Limiting Scattered Variant Selection Conditionals
 
-Nếu nhiều nơi dùng cùng cấu hình kênh, việc lặp các nhánh `if (channel == ...)` khiến mỗi lần bổ sung biến thể phải tìm và sửa nhiều điểm. Một factory được lựa chọn tại ranh giới thích hợp giúp **tập trung quy tắc ánh xạ biến thể → bộ sản phẩm**.
+If multiple places use the same channel configuration, repeating `if (channel == ...)` branches forces you to hunt down and edit many locations whenever adding a variant. A factory selected at an appropriate boundary helps **centralize the variant -> product suite mapping rule**.
 
-Lợi ích không đến từ việc triệt tiêu toàn bộ câu lệnh `if` hoặc `switch`. Một đoạn `switch` ở `NotificationFactorySelector` là hợp lý, vì **chọn implementation chính là trách nhiệm của thành phần đó**.
+The benefit does not come from eliminating every `if` or `switch` statement. A `switch` inside `NotificationFactorySelector` is reasonable, because **selecting the implementation is precisely that component's responsibility**.
 
-### 6.4. Giảm nguy cơ trộn nhầm các sản phẩm không tương thích
+### 6.4. Reducing the Risk of Mixing Incompatible Products
 
-Khi một yêu cầu chọn `EmailNotificationFactory`, cả `createFormatter()` lẫn `createSender()` đều được định nghĩa cho họ Email. Mã nghiệp vụ không cần tự nhớ “dùng `EmailFormatter` thì phải dùng `EmailSender`”.
+When a request selects `EmailNotificationFactory`, both `createFormatter()` and `createSender()` are defined for the Email family. Business code does not have to remember on its own "if using `EmailFormatter`, you must use `EmailSender`".
 
-Điều này **giảm điểm có thể gây lỗi**, nhưng không phải sự bảo đảm tuyệt đối: một lập trình viên vẫn có thể viết nhầm `EmailNotificationFactory.createSender()` trả `new SmsSender()`. Kiểu trả về `MessageSender` không ngăn được lỗi đó. Cần kiểm thử **mỗi concrete factory** và kiểm tra tương thích thực tế giữa các sản phẩm.
+This **reduces failure points**, though it is not an absolute guarantee: a developer could still mistakenly write `EmailNotificationFactory.createSender()` to return `new SmsSender()`. The `MessageSender` return type does not prevent that bug. You need to test **each concrete factory** and verify actual compatibility between products.
 
-### 6.5. Dễ thay implementation và viết unit test
+### 6.5. Easier Implementation Swapping and Unit Testing
 
-Một lớp nghiệp vụ biết interface có thể nhận **test double** thay vì hạ tầng thật. Chẳng hạn, ta có thể quan sát nội dung mà `OrderNotificationService` gửi mà không cần tài khoản Email hay SMS.
+A business class that knows interfaces can receive **test doubles** instead of real infrastructure. For example, you can observe the content that `OrderNotificationService` sends without needing an Email or SMS account.
 
-Ví dụ minh họa sau dùng JUnit Jupiter (JUnit 5); các lớp `Order`, `Recipient`, `NotificationFactory` và `OrderNotificationService` đã được định nghĩa ở ví dụ trên. Đặt bài test trong cùng một project với mã chính và cấu hình JUnit Jupiter phù hợp:
+The illustrative example below uses JUnit Jupiter (JUnit 5); the `Order`, `Recipient`, `NotificationFactory`, and `OrderNotificationService` classes were already defined in the example above. Place the test in the same project as the main code and configure JUnit Jupiter accordingly:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -489,47 +489,47 @@ class OrderNotificationServiceTest {
                 new Order("A-123"),
                 new Recipient("customer@example.test", "+84900000000"));
 
-        assertEquals("Don A-123 da duoc ban giao.",
+        assertEquals("Order A-123 has been handed over.",
                 sender.sentContent);
     }
 }
 ~~~
 
-Test chỉ tập trung vào **thông điệp nghiệp vụ cần gửi**. Nó không gọi API gửi Email hay SMS và cũng không cần sửa class nghiệp vụ để gắn `CapturingSender`.
+The test focuses solely on **the business message to be sent**. It does not invoke Email or SMS APIs, nor does it need to modify the business class to attach `CapturingSender`.
 
-Nên có **nhóm test thứ hai** cho từng concrete factory: kiểm tra factory trả sản phẩm khác `null`, tạo đúng họ, đồng thời formatter và sender tương thích theo yêu cầu. Unit test của service và unit test của factory kiểm tra **hai trách nhiệm khác nhau**.
+There should be a **second group of tests** for each concrete factory: checking that the factory returns non-`null` products, creates the right family, and that the formatter and sender are compatible as required. Service unit tests and factory unit tests verify **two different responsibilities**.
 
-### 6.6. Rõ ràng hơn khi thay đổi và giao việc
+### 6.6. Greater Clarity When Making Changes and Assigning Work
 
-Khi phân chia công việc, đội nghiệp vụ có thể tập trung vào điều kiện thông báo, nội dung và luồng đặt hàng; đội tích hợp xử lý provider, timeout, retry và cơ chế gửi. Hợp đồng `MessageFormatter`, `MessageSender` và `NotificationFactory` giúp các phần gặp nhau tại ranh giới rõ ràng.
+When dividing work, the business team can focus on notification conditions, content, and ordering workflows; the integration team handles providers, timeouts, retries, and delivery mechanisms. The `MessageFormatter`, `MessageSender`, and `NotificationFactory` contracts allow the pieces to meet at a clear boundary.
 
-Đây không phải bảo đảm tổ chức nhóm tự động tốt hơn; lợi ích đến khi ranh giới kỹ thuật phản ánh đúng **trách nhiệm có lý do thay đổi khác nhau**.
+This is not an automatic guarantee of better team organization; the benefit emerges when technical boundaries accurately reflect **responsibilities with different reasons to change**.
 
-## 7. So sánh tác động khi yêu cầu thay đổi
+## 7. Comparing Impact When Requirements Change
 
-| Tình huống thay đổi | Khi lớp nghiệp vụ tự chọn lớp cụ thể | Khi chọn Abstract Factory ở ranh giới |
+| Change scenario | When business class chooses concrete classes itself | When selecting Abstract Factory at the boundary |
 | --- | --- | --- |
-| Thêm kênh Push | Có thể phải sửa từng nhánh chọn trong nhiều service | Thêm họ sản phẩm và concrete factory; sửa nơi chọn factory |
-| Thay SDK gửi SMS | Các chỗ khởi tạo `SmsSender` có thể bị ảnh hưởng | Thường tập trung ở `SmsSender` và `SmsNotificationFactory` |
-| Đổi nội dung “đơn đã bàn giao” | Sửa logic soạn nội dung nghiệp vụ | Vẫn sửa logic soạn nội dung nghiệp vụ |
-| Đổi định dạng Email | Logic định dạng có thể lẫn trong service | Sửa `EmailFormatter` nếu hợp đồng không đổi |
-| Test nội dung thông báo mà không gửi thật | Khó cô lập nếu service trực tiếp `new` các sender | Tiêm factory/test double để ghi nhận nội dung |
-| Giữ formatter và sender thuộc cùng kênh | Mỗi chỗ khởi tạo phải tự giữ quy tắc ghép cặp | Concrete factory quản lý quy tắc ghép cặp, vẫn cần test |
-| Thêm loại sản phẩm thứ ba, ví dụ `DeliveryReceipt` | Có thể phải điều chỉnh các nhánh tự tạo | Phải bổ sung phương thức vào Abstract Factory và cập nhật **mọi** concrete factory |
+| Add Push channel | May have to edit selection branches in multiple services | Add product family and concrete factory; edit factory selection point |
+| Replace SMS sending SDK | Places instantiating `SmsSender` may be affected | Usually isolated to `SmsSender` and `SmsNotificationFactory` |
+| Change "order handed over" message | Edit business content composition logic | Still edit business content composition logic |
+| Change Email formatting | Formatting logic may be mixed into the service | Edit `EmailFormatter` if the contract stays unchanged |
+| Test notification content without real sending | Hard to isolate if service directly `new`s senders | Inject fake factory/test double to capture content |
+| Keep formatter and sender on the same channel | Every creation site must maintain the pairing rule itself | Concrete factory manages the pairing rule; still needs tests |
+| Add a third product type, e.g. `DeliveryReceipt` | May have to adjust self-instantiation branches | Must add method to Abstract Factory and update **every** concrete factory |
 
-Hàng cuối là một **đánh đổi quan trọng**: Abstract Factory thuận tiện cho **thêm biến thể mới của một bộ loại sản phẩm đã ổn định**, nhưng không nhất thiết thuận tiện khi **thêm một loại sản phẩm hoàn toàn mới** vào bộ đó.
+The last row is an **important trade-off**: Abstract Factory is convenient for **adding new variants of a stable set of product types**, but not necessarily convenient when **adding an entirely new product type** to that set.
 
-## 8. Ranh giới chọn biến thể cần đặt ở đâu?
+## 8. Where Should the Variant Selection Boundary Be Placed?
 
-“Tách logic nghiệp vụ khỏi quyết định chọn biến thể” không có nghĩa mọi ứng dụng phải chọn factory **một lần khi khởi động**.
+"Separating business logic from variant selection decisions" does not mean every application must pick a factory **once at startup**.
 
-**Trường hợp 1: biến thể cố định cho toàn ứng dụng.** Ví dụ chương trình desktop chạy trên Windows hoặc macOS. Thành phần khởi tạo ứng dụng có thể chọn `WindowsGUIFactory` hoặc `MacGUIFactory` một lần và đưa factory đó vào các màn hình.
+**Case 1: variant fixed for the entire application.** For example, a desktop program running on Windows or macOS. The application startup component can choose `WindowsGUIFactory` or `MacGUIFactory` once and pass that factory into the screens.
 
-**Trường hợp 2: biến thể cố định cho một phiên hoặc tenant.** Ví dụ một tổ chức sử dụng nhà cung cấp thanh toán đã cấu hình. Tại điểm tạo request scope/tenant scope, ứng dụng chọn một factory phù hợp cho phiên hoặc tenant đó.
+**Case 2: variant fixed for a session or tenant.** For example, an organization using a configured payment provider. At the request-scope/tenant-scope creation point, the application chooses an appropriate factory for that session or tenant.
 
-**Trường hợp 3: biến thể thay đổi theo từng yêu cầu.** Ví dụ người dùng chọn Email cho một thông báo và SMS cho thông báo khác. Lớp điều phối ở **biên của ca sử dụng** đọc tùy chọn, chọn concrete factory rồi tạo hoặc gọi service được cung cấp factory phù hợp. Tránh giữ một factory toàn cục nếu điều đó khiến request của người dùng này ảnh hưởng request của người dùng khác.
+**Case 3: variant changes per request.** For example, a user chooses Email for one notification and SMS for another. The orchestration class at the **use-case boundary** reads the preference, selects the concrete factory, and creates or invokes the service supplied with the appropriate factory. Avoid holding a global factory if doing so causes one user's request to affect another's.
 
-Ví dụ sơ đồ cho trường hợp chọn theo yêu cầu:
+Example diagram for per-request selection:
 
 ~~~mermaid
 sequenceDiagram
@@ -547,37 +547,37 @@ sequenceDiagram
     N->>M: send(recipient, formattedContent)
 ~~~
 
-Điểm chọn nằm ngoài mã nghiệp vụ, nhưng **nguồn quyết định** có thể vẫn là dữ liệu nghiệp vụ (ví dụ khách đã đăng ký nhận SMS). Nếu quy tắc chọn kênh dựa trên mức độ ưu tiên, chi phí hay quyền riêng tư, chính **quy tắc chọn đó có thể là một chính sách nghiệp vụ**; cần có abstraction hoặc policy phù hợp, thay vì tự động chuyển toàn bộ quy tắc sang tầng hạ tầng.
+The selection point sits outside business code, yet the **source of the decision** may still be business data (for instance, the customer opted into SMS). If the channel selection rule depends on priority, cost, or privacy, **that selection rule itself may be a business policy**; an appropriate abstraction or policy is needed, rather than automatically pushing all rules down into infrastructure.
 
-## 9. Không nhầm “tách trách nhiệm” với “thêm factory cho mọi đối tượng”
+## 9. Do Not Confuse "Separating Responsibilities" with "Adding a Factory for Every Object"
 
-Không phải hệ thống nào có nhiều `new` hoặc nhiều `if` cũng cần Abstract Factory.
+Not every system with many `new` calls or many `if` statements needs Abstract Factory.
 
-| Tình huống | Hướng cân nhắc |
+| Scenario | Direction to consider |
 | --- | --- |
-| Có **nhiều loại sản phẩm** phải được chọn đồng bộ theo cùng một biến thể | Abstract Factory thường phù hợp |
-| Chỉ thay đổi **một loại đối tượng**, ví dụ một cách tính phí | Factory đơn giản, Dependency Injection hoặc Strategy có thể đủ |
-| Điều kiện phân nhánh chính là **quy tắc nghiệp vụ** | Giữ trong lớp nghiệp vụ/policy phù hợp; không đẩy nhầm sang factory |
-| Cơ chế DI đã lắp ráp đúng bộ sản phẩm tại composition root | Có thể dùng trực tiếp DI, chỉ thêm Abstract Factory khi nó làm rõ trách nhiệm hoặc hỗ trợ nhu cầu runtime |
-| Hệ thống chỉ có một biến thể và không có ràng buộc giữa các sản phẩm | Có thể chưa cần thêm nhiều interface/concrete factory |
+| There are **multiple product types** that must be selected synchronously by the same variant | Abstract Factory is usually fitting |
+| Only **one object type** varies, such as a fee calculation method | Simple factory, Dependency Injection, or Strategy may suffice |
+| The branching condition is actually a **business rule** | Keep it in an appropriate business/policy class; do not misplace it into a factory |
+| A DI mechanism already wires the right product suite at the composition root | You can use DI directly; only add Abstract Factory if it clarifies responsibilities or supports runtime needs |
+| The system has only one variant and no constraints among products | Adding multiple interfaces/concrete factories may not be needed yet |
 
-Một **Factory Method** thường tập trung vào cách chọn một đối tượng để tạo (thường thông qua cơ chế ghi đè của lớp con); **Abstract Factory** diễn đạt một hợp đồng tạo **cả nhóm loại sản phẩm liên quan**. Cần lựa chọn mẫu theo **cấu trúc biến thể và yêu cầu của hệ thống**, không theo sự xuất hiện của từ khóa `new`.
+A **Factory Method** typically focuses on how to pick one object to create (often via subclass overriding); **Abstract Factory** expresses a contract for creating **an entire group of related product types**. Choose the pattern based on **variant structure and system requirements**, not on the mere presence of the `new` keyword.
 
-Tạo quá nhiều abstraction có chi phí: nhiều lớp hơn, nhiều nơi để tra cứu và thêm công việc khi mở rộng một loại sản phẩm mới. Mục tiêu là **giảm chi phí thay đổi tổng thể**, không phải tối đa số lượng interface.
+Creating too many abstractions has a cost: more classes, more places to look up, and extra work when adding a new product type. The goal is **reducing overall cost of change**, not maximizing the number of interfaces.
 
-## 10. Giới hạn và điều cần bảo toàn khi refactor
+## 10. Limitations and Things to Preserve When Refactoring
 
-Tách cấu trúc phụ thuộc là một thay đổi kiến trúc; khi thực hiện trên mã đang chạy, cần lưu ý:
+Separating dependency structures is an architectural change; when performing it on running code, keep in mind:
 
-1. **Tính tương thích của sản phẩm:** kiểm tra tất cả concrete factory tạo đúng bộ sản phẩm. Java chỉ kiểm tra kiểu interface, không tự bảo đảm cùng họ.
-2. **Hợp đồng về `null` và ngoại lệ:** khai báo `MessageSender createSender()` không ngăn implementation trả `null`. Ghi rõ và kiểm thử chính sách xử lý.
-3. **Vòng đời đối tượng:** factory có thể tạo mới hoặc dùng lại sản phẩm. Nếu sender có trạng thái mutable hoặc không thread-safe, việc chia sẻ instance giữa các request có thể gây lỗi.
-4. **Thời điểm tạo đối tượng:** chuyển constructor từ mỗi lần gửi sang lúc tạo service có thể thay đổi thời điểm mở kết nối, cấp tài nguyên và ném lỗi. Chỉ cache sản phẩm nếu vòng đời phù hợp.
-5. **Cấu hình thay đổi trong runtime:** chọn factory lúc khởi động không đáp ứng việc người dùng đổi kênh theo từng thông báo; phải đưa quyết định chọn đến đúng scope.
-6. **Độ ổn định của interface:** nếu mọi biến thể cần thêm loại sản phẩm mới, tất cả concrete factory phải cập nhật. Đừng vội đưa vào factory các phương thức không thuộc cùng một họ trách nhiệm.
-7. **Đặc thù thực tế:** định dạng Email và SMS có thể có nhu cầu khác nhau (title, encoding, segment SMS, retry). Cần giữ hợp đồng chung có ý nghĩa mà không che mất những khác biệt quan trọng. Nếu hai loại sản phẩm không thật sự hình thành một bộ tương thích, không nên ép chúng vào một Abstract Factory.
+1. **Product compatibility:** verify that all concrete factories create the right product suite. Java only checks interface types, not family membership.
+2. **Contracts for `null` and exceptions:** declaring `MessageSender createSender()` does not stop an implementation from returning `null`. Document and test the handling policy.
+3. **Object lifecycle:** a factory can create new products or reuse them. If a sender has mutable state or is not thread-safe, sharing an instance across requests can cause bugs.
+4. **Instantiation timing:** moving construction from every send call to service creation time can change when connections are opened, resources are allocated, and exceptions are thrown. Only cache products if the lifecycle fits.
+5. **Configuration changing at runtime:** choosing a factory at startup does not support users changing channels per notification; the selection decision must be moved to the proper scope.
+6. **Interface stability:** if every variant needs a new product type added, all concrete factories must be updated. Avoid rushing unrelated methods into a factory outside its responsibility family.
+7. **Practical specifics:** Email and SMS formatting may have different needs (subject, encoding, SMS segments, retries). Keep shared contracts meaningful without obscuring important differences. If two product types do not truly form a compatible suite, do not force them into an Abstract Factory.
 
-Một phản ví dụ đơn giản:
+A simple counter-example:
 
 ~~~java
 if (order.total() >= 1_000_000) {
@@ -587,13 +587,13 @@ if (order.total() >= 1_000_000) {
 }
 ~~~
 
-Đây là **quy tắc nghiệp vụ về chiết khấu**. Nó không tạo họ sản phẩm nào và không tự trở thành ứng viên cho Abstract Factory chỉ vì có `if/else`. Nếu quy tắc ngày càng phức tạp, cân nhắc tách thành một `DiscountPolicy` hoặc Strategy phù hợp với mục đích thực tế.
+This is a **business rule about discounts**. It creates no product family and does not become an Abstract Factory candidate merely because it has `if/else`. If the rule grows complex, consider extracting it into a `DiscountPolicy` or Strategy aligned with its actual purpose.
 
-## 11. Bài tập phân tích
+## 11. Analysis Exercises
 
-### Tình huống A: giao diện đa nền tảng
+### Scenario A: Cross-Platform UI
 
-Một màn hình có:
+A screen has:
 
 ~~~java
 if (os == OS.WINDOWS) {
@@ -605,38 +605,38 @@ if (os == OS.WINDOWS) {
 }
 ~~~
 
-**Hãy xác định:** quy tắc nghiệp vụ của màn hình là gì; phần chọn biến thể nằm ở đâu; hai loại sản phẩm có nên chung một factory không; nếu thêm Linux, những phần nào cần sửa sau khi tách trách nhiệm?
+**Identify:** what is the screen's business rule; where does variant selection belong; should both product types share one factory; if Linux is added, which parts need edits after separating responsibilities?
 
-*Gợi ý:* màn hình cần hành vi của `Button` và `Checkbox`; một `GUIFactory` với `createButton()` và `createCheckbox()` có thể tạo bộ sản phẩm cùng nền tảng, còn màn hình chỉ dùng interface.
+*Hint:* the screen needs the behavior of `Button` and `Checkbox`; a `GUIFactory` with `createButton()` and `createCheckbox()` can create the platform-consistent product suite, while the screen only uses interfaces.
 
-### Tình huống B: thanh toán với hai nhà cung cấp
+### Scenario B: Payments with Two Providers
 
-Một hệ thống cần tạo `PaymentClient` và `RefundClient` tương thích theo nhà cung cấp A hoặc B. `CheckoutService` đang chứa `switch(provider)` để tự tạo cả hai client.
+A system needs to create compatible `PaymentClient` and `RefundClient` for provider A or B. `CheckoutService` currently contains `switch(provider)` to instantiate both clients itself.
 
-**Hãy trả lời:** khi chuyển sang `PaymentFactory`, quy tắc nào còn thuộc `CheckoutService` (ví dụ xác định khi nào hoàn tiền), và quy tắc nào thuộc `PaymentFactory` (ví dụ ghép client thanh toán và hoàn tiền của cùng nhà cung cấp)? Việc chọn provider nên đặt ở đâu nếu mỗi merchant dùng một provider riêng?
+**Answer:** when moving to `PaymentFactory`, which rules still belong to `CheckoutService` (for example, determining when to refund), and which rules belong to `PaymentFactory` (for example, pairing payment and refund clients of the same provider)? Where should provider selection be placed if each merchant uses its own provider?
 
-### Tình huống C: một loại sản phẩm
+### Scenario C: A Single Product Type
 
-Một hệ thống chỉ cần tạo `PdfExporter` **hoặc** `CsvExporter`, không có loại sản phẩm liên quan nào khác.
+A system only needs to create `PdfExporter` **or** `CsvExporter`, with no other related product types.
 
-**Hãy đánh giá:** một Abstract Factory nhiều phương thức có mang lại lợi ích không, hay có thể chỉ cần interface `Exporter` cùng một factory đơn giản hoặc DI?
+**Evaluate:** does a multi-method Abstract Factory bring benefits, or would an `Exporter` interface with a simple factory or DI suffice?
 
-### Tình huống D: phản biện lợi ích
+### Scenario D: Critiquing the Benefit
 
-Có ý kiến: “Sau khi áp dụng Abstract Factory, thêm biến thể mới sẽ không phải sửa bất kỳ dòng mã cũ nào.”
+Someone claims: "After applying Abstract Factory, adding a new variant will not require modifying any existing line of code."
 
-**Hãy phản biện:** ngoài những concrete factory/sản phẩm mới, vẫn có thể phải cập nhật nơi chọn factory, enum/cấu hình, bộ test, mapping dependency và tài liệu. Lợi ích chính là **giữ ổn định những lớp nghiệp vụ không liên quan đến lựa chọn implementation**.
+**Critique:** besides the new concrete factory/products, you may still need to update the factory selection point, enums/configuration, test suites, dependency mappings, and documentation. The main benefit is **keeping business classes unrelated to implementation selection stable**.
 
-## 12. Checklist trước khi chọn cách tách
+## 12. Checklist Before Choosing How to Separate
 
-- [ ] Đã phân biệt quy tắc nghiệp vụ với quyết định tạo implementation.
-- [ ] Có **ít nhất hai loại sản phẩm liên quan** cần được chọn nhất quán theo cùng một biến thể.
-- [ ] Mã nghiệp vụ hiện phụ thuộc vào lớp cụ thể hoặc lặp điều kiện chọn biến thể ở nhiều vị trí.
-- [ ] Có thể viết interface sản phẩm ổn định mà lớp nghiệp vụ sử dụng.
-- [ ] Có ranh giới phù hợp để chọn concrete factory theo application/request/tenant scope.
-- [ ] Các concrete factory có trách nhiệm tạo đúng họ sản phẩm và có kiểm thử bảo vệ quy tắc ấy.
-- [ ] Đã cân nhắc ảnh hưởng của thời điểm khởi tạo, vòng đời, tài nguyên và thread safety.
-- [ ] Đã nhận diện các quy tắc chọn kênh thực sự thuộc nghiệp vụ để không chuyển sai trách nhiệm.
-- [ ] Đã so sánh chi phí thêm abstraction với giải pháp đơn giản hơn như DI, factory thông thường hoặc Strategy.
+- [ ] Distinguished business rules from implementation creation decisions.
+- [ ] Confirmed there are **at least two related product types** that must be selected consistently according to the same variant.
+- [ ] Identified that business code currently depends on concrete classes or repeats variant selection conditionals in multiple places.
+- [ ] Confirmed stable product interfaces can be written for business classes to use.
+- [ ] Identified an appropriate boundary to select the concrete factory by application/request/tenant scope.
+- [ ] Ensured concrete factories are responsible for creating the right product family and have tests guarding that rule.
+- [ ] Considered the impact of instantiation timing, lifecycle, resources, and thread safety.
+- [ ] Identified any channel selection rules that actually belong to business logic so responsibilities are not misplaced.
+- [ ] Compared the cost of adding abstractions against simpler solutions like DI, regular factories, or Strategy.
 
-**Ghi nhớ:** Tách logic nghiệp vụ khỏi quyết định chọn biến thể giúp **giảm coupling, tập trung nơi lắp ráp các sản phẩm cùng họ, làm rõ điểm thay đổi và tăng khả năng kiểm thử độc lập**. Abstract Factory phát huy hiệu quả nhất khi ứng dụng phải chuyển đổi giữa **những họ gồm nhiều loại sản phẩm liên quan**, trong khi nghiệp vụ sử dụng các sản phẩm ấy có thể tiếp tục làm việc qua cùng một bộ interface.
+**Remember:** Separating business logic from variant selection decisions helps **reduce coupling, centralize the assembly of same-family products, clarify points of change, and increase independent testability**. Abstract Factory shines brightest when an application must switch between **families of multiple related product types**, while the business logic using those products can keep working through the same set of interfaces.

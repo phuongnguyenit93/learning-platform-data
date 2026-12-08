@@ -1,100 +1,100 @@
-# Khoảng trắng và chú thích
+# Whitespace and Comments
 
-## Vai trò của khoảng trắng và chú thích trong cú pháp DSL
+## Role of Whitespace and Comments in DSL Syntax
 
-Khi thiết kế ngôn ngữ chuyên miền (domain-specific language, DSL), nhóm phát triển thường tập trung vào từ khóa, biểu thức, kiểu dữ liệu và cấu trúc câu lệnh. Tuy nhiên, khoảng trắng và chú thích cũng là một phần của cú pháp tổng thể. Chúng ảnh hưởng đến cách lexer nhận diện token, cách parser xác định ranh giới câu lệnh, khả năng đọc của mã nguồn, thông báo lỗi và trải nghiệm sử dụng ngôn ngữ.
+When designing a domain-specific language (DSL), teams often focus on keywords, expressions, data types, and statement structures. However, whitespace and comments are also part of the overall syntax. They affect how the lexer recognizes tokens, how the parser determines statement boundaries, source readability, error messages, and the overall language experience.
 
-**Khoảng trắng (whitespace)** là các ký tự dùng để phân tách hoặc trình bày nội dung, thường gồm dấu cách, tab, xuống dòng và ký tự trả về đầu dòng. **Chú thích (comment)** là phần văn bản được đặt trong mã nguồn để giải thích ý định, cung cấp tài liệu hoặc ghi chú cho người đọc. Trong nhiều DSL, chú thích không trực tiếp tham gia vào ngữ nghĩa thực thi, nhưng một số loại chú thích có thể được công cụ sử dụng làm metadata hoặc chỉ thị.
+**Whitespace** refers to characters used to separate or lay out content, typically spaces, tabs, newlines, and carriage returns. A **comment** is text placed in source code to explain intent, provide documentation, or leave notes for readers. In many DSLs, comments do not directly participate in execution semantics, though certain comment forms may be consumed by tools as metadata or directives.
 
-Đặc tả DSL cần trả lời rõ:
+A DSL specification should clearly answer:
 
-- Khoảng trắng nào được chấp nhận?
-- Khoảng trắng có ý nghĩa phân tách token, kết thúc câu lệnh hay xác định cấu trúc khối không?
-- Có cho phép nhiều dòng và dòng trống ở mọi vị trí không?
-- Tab được xử lý như dấu cách hay có ý nghĩa riêng?
-- Comment có dạng một dòng, nhiều dòng hoặc tài liệu không?
-- Comment có thể xuất hiện ở đâu và có thể lồng nhau không?
-- Comment có bị loại bỏ hoàn toàn hay được giữ lại để phục vụ tài liệu và công cụ?
-- Formatter có được phép thay đổi cách xuống dòng và thụt lề mà vẫn bảo toàn ý nghĩa không?
+- Which whitespace characters are accepted?
+- Does whitespace serve solely to separate tokens, terminate statements, or define block structure?
+- Are multi-line constructs and blank lines allowed everywhere?
+- Are tabs treated like spaces or given distinct meaning?
+- Are comments single-line, multi-line, or documentation comments?
+- Where can comments appear, and can they nest?
+- Are comments stripped completely or retained for documentation and tooling?
+- Can a formatter modify line breaks and indentation while preserving meaning?
 
-Những quy tắc này nên được xác định trước khi triển khai lexer và parser. Nếu mỗi thành phần tự xử lý khoảng trắng theo một cách khác nhau, cùng một tệp DSL có thể được phân tích hoặc hiển thị không nhất quán.
+These rules should be settled before implementing the lexer and parser. If each component handles whitespace differently, the same DSL file may be parsed or displayed inconsistently.
 
-## Khoảng trắng là gì?
+## What Is Whitespace?
 
-Trong văn bản nguồn, khoảng trắng là các ký tự thường không hiển thị thành ký hiệu riêng khi đọc. Các ký tự phổ biến gồm:
+In source text, whitespace consists of characters that normally do not render as visible symbols when read. Common characters include:
 
-| Ký tự | Tên | Cách dùng thường gặp |
+| Character | Name | Common Use |
 |---|---|---|
-| Space (` `) | Dấu cách | Phân tách từ khóa, định danh, literal và toán tử |
-| Tab (`\t`) | Tab ngang | Thụt lề hoặc căn chỉnh nội dung |
-| LF (`\n`) | Line Feed | Kết thúc dòng trên nhiều hệ thống hiện đại |
-| CR (`\r`) | Carriage Return | Thường xuất hiện cùng LF trong CRLF |
-| CRLF (`\r\n`) | Kết thúc dòng kiểu Windows | Biểu diễn một lần xuống dòng |
-| Form feed (`\f`) | Ngắt trang | Hiếm dùng trong DSL hiện đại; cần quy định nếu chấp nhận |
+| Space (` `) | Space | Separates keywords, identifiers, literals, and operators |
+| Tab (`\t`) | Horizontal tab | Indentation or aligning content |
+| LF (`\n`) | Line Feed | Line ending on many modern systems |
+| CR (`\r`) | Carriage Return | Commonly paired with LF in CRLF |
+| CRLF (`\r\n`) | Windows line ending | Represents a single line break |
+| Form feed (`\f`) | Page break | Rare in modern DSLs; document explicitly if accepted |
 
-Unicode còn định nghĩa nhiều ký tự có tính chất khoảng trắng khác, chẳng hạn non-breaking space. Một DSL có thể chỉ chấp nhận tập ký tự khoảng trắng ASCII để giảm nhầm lẫn, hoặc hỗ trợ một tập Unicode được xác định rõ. Không nên để hành vi phụ thuộc vào việc một thư viện runtime có coi ký tự nào đó là whitespace hay không.
+Unicode defines additional whitespace characters, such as non-breaking spaces. A DSL may accept only ASCII whitespace to avoid confusion, or support a clearly specified Unicode subset. Behavior should never depend arbitrarily on whether a runtime library happens to classify a character as whitespace.
 
-### Khoảng trắng giữa các token
+### Whitespace Between Tokens
 
-Trong phần lớn ngôn ngữ, khoảng trắng được dùng để tách các token. Ví dụ:
+In most languages, whitespace separates tokens. For example:
 
 ```text
 WHEN order.total >= 1000000
 ```
 
-Lexer có thể nhận diện các token `WHEN`, `order`, `.`, `total`, `>=` và `1000000` nhờ quy tắc từ vựng cùng các dấu phân cách. Nhiều dấu cách liên tiếp thường tương đương một dấu cách:
+The lexer recognizes `WHEN`, `order`, `.`, `total`, `>=`, and `1000000` via lexical rules and delimiters. Multiple consecutive spaces usually behave identically to a single space:
 
 ```text
 WHEN    order.total    >=    1000000
 ```
 
-Nếu DSL quy định khoảng trắng giữa token là không đáng kể, hai cách viết trên có cùng cấu trúc và ngữ nghĩa. Formatter có thể chuẩn hóa chúng về một cách trình bày thống nhất.
+If the DSL defines inter-token whitespace as insignificant, both forms share identical structure and semantics. A formatter can normalize them to a uniform layout.
 
-Tuy nhiên, khoảng trắng có thể cần thiết để phân tách hai chuỗi ký tự vốn có thể bị hiểu thành một token. Ví dụ, `order total` có thể là hai định danh, còn `ordertotal` là một định danh duy nhất. Tương tự, `>=` có thể là một toán tử, trong khi `> =` có thể là hai token khác nhau hoặc là lỗi cú pháp tùy grammar.
+However, whitespace may be required to separate two character sequences that would otherwise merge into one token. For instance, `order total` represents two identifiers, whereas `ordertotal` is a single identifier. Similarly, `>=` is one operator, while `> =` may be two separate tokens or a syntax error depending on the grammar.
 
-### Khoảng trắng bên trong literal
+### Whitespace Inside Literals
 
-Khoảng trắng bên trong chuỗi ký tự thường là dữ liệu và phải được giữ nguyên:
+Whitespace inside string literals is normally data and must be preserved verbatim:
 
 ```text
 message = "Payment is waiting for confirmation"
 ```
 
-Chuỗi có một dấu cách giữa các từ. Nếu lexer hoặc preprocessor tự ý xóa mọi khoảng trắng, giá trị sẽ bị thay đổi thành `Paymentiswaitingforconfirmation`, làm sai dữ liệu.
+The string has single spaces between words. If a lexer or preprocessor blindly strips all whitespace, the value collapses into `Paymentiswaitingforconfirmation`, corrupting data.
 
-Khoảng trắng trong literal số, ngày tháng hoặc đơn vị cần được quy định riêng. Ví dụ, DSL có thể cho phép `1000 VND` như một giá trị tiền tệ, nhưng không cho phép `1 000 VND` nếu ngữ pháp số không định nghĩa dấu cách phân nhóm hàng nghìn. Người thiết kế không nên suy luận rằng mọi khoảng trắng đều có thể bỏ qua.
+Whitespace in numeric, date, or unit literals must be specified separately. For example, a DSL might allow `1000 VND` as a currency literal while disallowing `1 000 VND` if the number grammar does not permit spaces as thousands separators. Designers should never assume all whitespace can be ignored.
 
-### Khoảng trắng quanh toán tử và dấu phân cách
+### Whitespace Around Operators and Delimiters
 
-DSL có thể cho phép hoặc khuyến nghị khoảng trắng quanh toán tử để tăng khả năng đọc:
+A DSL may permit or recommend whitespace around operators to improve readability:
 
 ```text
 order.total >= minimumTotal
 ```
 
-So với:
+Compared with:
 
 ```text
 order.total>=minimumTotal
 ```
 
-Hai cách viết có thể tương đương nếu lexer nhận diện được token `>=` và các định danh ở hai bên. Đặc tả nên nói rõ đây là quy tắc cú pháp bắt buộc hay chỉ là quy ước định dạng. Việc tách hai lớp này giúp parser không phụ thuộc vào phong cách trình bày.
+Both can be equivalent if the lexer recognizes `>=` and the identifiers on either side. The specification should clarify whether spacing is a mandatory syntax rule or merely a formatting convention. Separating those two concerns keeps the parser independent of layout style.
 
-## Hai mô hình xử lý khoảng trắng
+## Two Models for Handling Whitespace
 
-Một quyết định quan trọng là khoảng trắng chỉ để trình bày hay còn mang ý nghĩa cấu trúc.
+An important design choice is whether whitespace is purely presentational or structurally significant.
 
-### Khoảng trắng không có ý nghĩa cấu trúc
+### Structurally Insignificant Whitespace
 
-Trong mô hình này, dấu cách, tab và phần lớn xuống dòng được xem là ký tự phân tách hoặc trivia (thông tin phụ). Parser dựa vào dấu ngoặc, từ khóa, dấu kết thúc câu lệnh và các token khác để xác định cấu trúc.
+In this model, spaces, tabs, and most newlines are treated as separators or trivia. The parser relies on brackets, keywords, statement terminators, and other tokens to determine structure.
 
-Ví dụ:
+For example:
 
 ```text
 RULE "VIP discount" WHEN customer.segment IS VIP THEN discount.rate = 10%
 ```
 
-Có thể được trình bày trên nhiều dòng:
+Can be formatted across multiple lines:
 
 ```text
 RULE "VIP discount"
@@ -102,15 +102,15 @@ WHEN customer.segment IS VIP
 THEN discount.rate = 10%
 ```
 
-Nếu ngữ pháp cho phép, cả hai dạng đều biểu diễn cùng một rule. Mô hình này dễ định dạng lại, thuận lợi khi tạo mã và thường ít nhạy với cách người dùng xuống dòng.
+If the grammar permits it, both forms express the same rule. This model is easy to reformat, convenient for code generation, and largely insensitive to how authors break lines.
 
-Tuy nhiên, DSL vẫn cần một quy tắc kết thúc câu lệnh rõ ràng. Nếu không dùng newline, dấu `;` hoặc cấu trúc khối để phân tách, parser có thể không biết một biểu thức kết thúc ở đâu.
+However, the DSL still needs an explicit statement termination rule. Without newlines, `;`, or block boundaries to separate them, the parser may not know where one expression ends.
 
-### Khoảng trắng có ý nghĩa cấu trúc
+### Structurally Significant Whitespace
 
-Một số DSL sử dụng xuống dòng để kết thúc câu lệnh hoặc dùng mức thụt lề để biểu diễn khối lệnh. Khi đó, khoảng trắng không chỉ là định dạng mà là thành phần của cú pháp.
+Some DSLs use newlines to terminate statements or indentation levels to define blocks. In that case, whitespace is not merely formatting—it is part of the syntax.
 
-Ví dụ một DSL giả định dùng thụt lề:
+Example of a hypothetical indentation-based DSL:
 
 ```text
 RULE "VIP discount":
@@ -119,49 +119,49 @@ RULE "VIP discount":
         shipment.fee = 0
 ```
 
-Nếu mức thụt lề xác định phạm vi khối, dòng cuối cùng phải có quan hệ thụt lề đúng với dòng mở khối. Một dòng lùi vào sai mức có thể làm thay đổi cấu trúc hoặc gây lỗi parser.
+When indentation determines block scope, the final line must align properly with the line opening its block. Mis-indenting a line can alter structure or trigger a parse error.
 
-Khi chọn mô hình này, cần xác định:
+When adopting this model, specify:
 
-- Tab và dấu cách có được dùng thay thế nhau không?
-- Có yêu cầu số lượng dấu cách cố định cho mỗi cấp không?
-- Có cho phép tab trộn với dấu cách không?
-- Dòng trống có ảnh hưởng đến mức thụt lề hiện tại không?
-- Comment có được phép đứng riêng trong một khối không?
-- Dòng nối tiếp biểu thức được nhận diện như thế nào?
-- Khi thụt lề sai, thông báo lỗi chỉ ra dòng và cấp khối ra sao?
+- Can tabs and spaces be used interchangeably?
+- Is a fixed number of spaces required per level?
+- Are mixed tabs and spaces allowed?
+- Do blank lines affect current indentation tracking?
+- Can comments stand alone inside a block?
+- How are multi-line expression continuations recognized?
+- On bad indentation, how do error messages indicate line and block level?
 
-Mô hình thụt lề có thể tạo cú pháp gọn và dễ đọc, nhưng đòi hỏi lexer hoặc parser theo dõi cấu trúc dòng. Formatter cũng phải giữ đúng quan hệ thụt lề, không thể tùy ý căn chỉnh như trong ngôn ngữ bỏ qua whitespace.
+Indentation-based models yield clean, concise syntax, yet require the lexer or parser to track line structure. Formatters must also respect indentation relationships rather than re-aligning arbitrarily as in whitespace-insensitive languages.
 
-## Vai trò của xuống dòng
+## Role of Newlines
 
-Xuống dòng là trường hợp đặc biệt vì nó có thể vừa là khoảng trắng vừa là dấu phân tách câu lệnh. Có một số lựa chọn thiết kế thường gặp.
+Newlines are a special case because they can function both as whitespace and as statement separators. Several common design options exist.
 
-### Newline chỉ là whitespace
+### Newlines Purely as Whitespace
 
-Trong DSL dùng dấu kết thúc câu lệnh hoặc dấu ngoặc, newline có thể tương đương dấu cách:
+In DSLs using explicit statement terminators or braces, newlines act just like spaces:
 
 ```text
 SET order.priority = "HIGH";
 SET shipment.fee = 0;
 ```
 
-Người dùng có thể xuống dòng giữa biểu thức nếu grammar cho phép. Lexer có thể bỏ qua newline như whitespace thông thường.
+Authors can wrap lines mid-expression if the grammar allows it. The lexer can skip newlines like ordinary whitespace.
 
-### Newline kết thúc câu lệnh
+### Newlines Terminating Statements
 
-Một DSL có thể quy định mỗi dòng là một câu lệnh, trừ khi biểu thức được nối tiếp bằng dấu hoặc cấu trúc rõ ràng:
+A DSL may treat each line as a statement unless continued via explicit symbols or constructs:
 
 ```text
 SET order.priority = "HIGH"
 SET shipment.fee = 0
 ```
 
-Lexer có thể phát sinh token `NEWLINE` hoặc parser dùng ranh giới dòng để nhận diện câu lệnh. Cần xác định cách xử lý dòng trống, comment cuối dòng và biểu thức nhiều dòng.
+The lexer may emit `NEWLINE` tokens or the parser may use line boundaries to delimit statements. Define handling for blank lines, trailing comments, and multi-line expressions.
 
-### Newline chỉ kết thúc khi biểu thức đã hoàn chỉnh
+### Newlines Terminate Only Complete Expressions
 
-Một số DSL cho phép biểu thức tiếp tục qua dòng nếu cấu trúc đang mở, chẳng hạn sau toán tử hoặc trong dấu ngoặc:
+Some DSLs allow expressions to continue across lines when a construct remains open, such as after an operator or inside parentheses:
 
 ```text
 WHEN order.total >= minimumTotal
@@ -169,29 +169,29 @@ WHEN order.total >= minimumTotal
 THEN shipment.fee = 0
 ```
 
-Ngữ pháp cần quy định trường hợp nào được tiếp tục. Nếu chỉ dựa vào phán đoán của lexer, người dùng có thể gặp hành vi khó đoán khi chuyển một biểu thức từ một dòng sang nhiều dòng.
+The grammar must define exactly which cases allow continuation. Relying solely on lexer heuristics can surprise users when splitting a single-line expression across multiple lines.
 
-## Tab, thụt lề và căn chỉnh
+## Tabs, Indentation, and Alignment
 
-Tab thường được dùng để thụt lề, nhưng chiều rộng hiển thị có thể khác nhau giữa editor. Một tab có thể chiếm 2, 4 hoặc 8 cột tùy cấu hình. Nếu DSL dùng indentation có ý nghĩa, khác biệt này có thể gây nhầm lẫn.
+Tabs are often used for indentation, yet their rendered width varies across editors. One tab may span 2, 4, or 8 columns depending on configuration. In indentation-sensitive DSLs, this discrepancy causes confusion.
 
-### Chọn quy tắc thụt lề
+### Choosing an Indentation Policy
 
-Đối với DSL không dùng indentation làm cú pháp, nhóm có thể khuyến nghị 2 hoặc 4 dấu cách cho mỗi cấp và để formatter chuẩn hóa. Tab có thể được chấp nhận như whitespace nhưng không được xem là một cấp cấu trúc.
+For DSLs that do not use indentation syntactically, teams can recommend 2 or 4 spaces per level and let a formatter normalize code. Tabs may be accepted as whitespace without counting as structural levels.
 
-Đối với DSL dùng indentation, nên chọn một chính sách nhất quán. Ví dụ:
+For indentation-sensitive DSLs, pick one consistent policy. For example:
 
-- Chỉ dùng dấu cách để xác định cấp thụt lề.
-- Mỗi cấp tương ứng đúng 4 dấu cách.
-- Tab ở đầu dòng cấu trúc bị từ chối hoặc được chuẩn hóa theo quy tắc được công bố.
-- Không cho phép trộn tab và dấu cách trong cùng một khối.
-- Formatter luôn sinh ra dạng chuẩn.
+- Use spaces only to define indentation levels.
+- Each level equals exactly 4 spaces.
+- Leading tabs are rejected or normalized according to a published rule.
+- Mixing tabs and spaces within the same block is forbidden.
+- The formatter always emits canonical indentation.
 
-Chính sách cụ thể có thể khác, nhưng cần tránh trường hợp cùng một tệp hiển thị giống nhau trong editor nhưng parser hiểu khác nhau.
+Exact policies may vary, but avoid cases where a file looks identical in an editor yet parses differently.
 
-### Căn chỉnh không đồng nghĩa với cấu trúc
+### Alignment Is Not Structure
 
-Nếu DSL không dùng indentation làm cú pháp, người dùng có thể căn chỉnh dấu `=` hoặc giá trị để dễ đọc:
+If the DSL does not use indentation syntactically, authors may align `=` signs or values for readability:
 
 ```text
 name        = "VIP"
@@ -199,167 +199,167 @@ discount    = 10%
 freeShipping = true
 ```
 
-Các khoảng trắng bổ sung ở giữa có thể chỉ phục vụ trình bày. Parser nên hiểu cấu trúc dựa trên token và dấu phân cách, không dựa vào số cột căn chỉnh. Formatter có thể tạo lại căn chỉnh mà không ảnh hưởng đến ngữ nghĩa.
+Extra internal spaces serve only visual layout. The parser should determine structure from tokens and delimiters, never from alignment column numbers. A formatter can regenerate alignment without affecting semantics.
 
-## Quy tắc comment trong DSL
+## Comment Rules in DSLs
 
-Comment giúp người đọc hiểu mục đích của quy tắc, giải thích một quyết định nghiệp vụ hoặc ghi chú thông tin liên quan. Cú pháp comment cần đủ đơn giản, dễ nhận diện và không xung đột với toán tử hoặc literal.
+Comments help readers grasp a rule's purpose, document business decisions, or record related notes. Comment syntax should be simple, easy to spot, and free of collisions with operators or literals.
 
-### Comment một dòng
+### Single-Line Comments
 
-Một kiểu phổ biến là bắt đầu comment bằng ký hiệu `#` hoặc `//` và kéo dài đến hết dòng:
+A common style begins comments with `#` or `//` and runs to the end of the line:
 
 ```text
-# Áp dụng ưu đãi cho khách hàng VIP
+# Apply promotion for VIP customers
 RULE "VIP discount"
 WHEN customer.segment IS VIP
-THEN discount.rate = 10%  # Mức giảm theo chính sách hiện hành
+THEN discount.rate = 10%  # Discount rate under current policy
 ```
 
-Nếu DSL dùng `#`, lexer có thể bỏ qua từ dấu `#` đến trước newline. Nếu dùng `//`, cần xem xét xung đột với toán tử chia hoặc URL trong literal. Không nên chọn ký hiệu comment mà người dùng thường xuyên cần dùng trong biểu thức nếu không có cách escape rõ ràng.
+If the DSL uses `#`, the lexer can skip from `#` up to the newline. If using `//`, watch for conflicts with division operators or URLs inside literals. Avoid choosing comment markers that users frequently need in expressions unless escaping is clear.
 
-### Comment nhiều dòng
+### Multi-Line Comments
 
-Comment khối thường bắt đầu bằng một dấu mở và kết thúc bằng một dấu đóng:
+Block comments typically begin with an opening marker and end with a closing marker:
 
 ```text
 /*
-  Quy tắc này áp dụng cho nhóm khách hàng VIP.
-  Không áp dụng cho sản phẩm thuộc chương trình thanh lý.
+  This rule applies to the VIP customer segment.
+  Excludes items in clearance campaigns.
 */
 RULE "VIP discount"
 WHEN customer.segment IS VIP
 THEN discount.rate = 10%
 ```
 
-Comment nhiều dòng hữu ích khi cần giải thích một khối quy tắc hoặc tạm thời ghi chú nhiều dòng. Đặc tả phải quy định comment khối có thể đi qua dòng, có được lồng nhau không và hành vi khi thiếu dấu đóng.
+Multi-line comments are helpful for explaining a block of rules or temporarily commenting out multiple lines. The spec must define whether block comments span lines, whether they nest, and how unclosed comments are handled.
 
-### Comment cuối dòng
+### End-of-Line Comments
 
-Comment có thể đứng sau một câu lệnh:
+Comments can follow a statement:
 
 ```text
-SET retry.limit = 3  # Giới hạn số lần thử lại
+SET retry.limit = 3  # Maximum retry attempts
 ```
 
-Nếu newline kết thúc câu lệnh, lexer phải nhận diện comment trước khi xác định phần còn lại của dòng. Comment cuối dòng không nên làm mất dấu kết thúc câu lệnh hoặc thay đổi cách parser nhóm các token phía trước.
+If newlines terminate statements, the lexer must recognize the comment before consuming the rest of the line. Trailing comments must never swallow the statement terminator or alter how the parser groups preceding tokens.
 
-### Comment tài liệu
+### Documentation Comments
 
-Một số DSL cần comment có cấu trúc để sinh tài liệu hoặc hiển thị mô tả trong IDE. Ví dụ:
+Some DSLs need structured comments to generate docs or show tooltips in IDEs. For example:
 
 ```text
-/// Áp dụng ưu đãi miễn phí vận chuyển cho khách hàng VIP.
-/// Điều kiện: tổng đơn hàng đạt ngưỡng tối thiểu.
+/// Grant free shipping to VIP customers.
+/// Condition: order total meets the minimum threshold.
 RULE "VIP shipping"
 WHEN customer.segment IS VIP
 THEN shipment.fee = 0
 ```
 
-Comment tài liệu có thể được gắn với khai báo ngay sau nó. Nếu có loại comment này, cần quy định comment gắn với rule, thuộc tính hay module nào; comment bị ngăn cách bởi dòng trống có còn được gắn hay không; công cụ lấy nội dung nào để sinh tài liệu.
+Doc comments can attach to the immediately following declaration. If supported, define which declarations (rules, properties, modules) they attach to, whether blank lines sever attachment, and what content doc tools extract.
 
-### Comment có chỉ thị cho công cụ
+### Comments Carrying Tool Directives
 
-Một số hệ thống dùng comment để truyền chỉ thị đặc biệt, chẳng hạn bỏ qua một cảnh báo, đánh dấu TODO hoặc yêu cầu công cụ sinh mã. Ví dụ giả định:
+Some systems use comments to pass special directives, such as suppressing a warning, marking TODOs, or guiding code generators. Hypothetical example:
 
 ```text
-// dsl:ignore RULE-UNREACHABLE -- Điều kiện được cung cấp từ cấu hình ngoài
+// dsl:ignore RULE-UNREACHABLE -- Condition provided from external configuration
 RULE "Legacy fallback"
 WHEN legacyMode IS true
 THEN route = "compatibility"
 ```
 
-Nếu comment có chỉ thị máy đọc được, nó không còn hoàn toàn là văn bản tự do. Đặc tả cần xác định cú pháp, phạm vi, quyền sử dụng và cách công cụ báo chỉ thị không hợp lệ. Không nên để các chuỗi giống chỉ thị trong comment thông thường vô tình làm thay đổi hành vi.
+When comments hold machine-readable directives, they are no longer purely freeform text. The spec must define directive syntax, scope, permissions, and how invalid directives are reported. Ordinary comment text that happens to resemble a directive should never accidentally change behavior.
 
-## Comment có được lồng nhau không?
+## Can Comments Nest?
 
-Comment lồng nhau (nested comments) là trường hợp một comment khối chứa một comment khối khác. Ví dụ:
+Nested comments occur when a block comment encloses another block comment. For example:
 
 ```text
-/* Mô tả ngoài
-   /* Ghi chú bên trong */
-   Tiếp tục mô tả ngoài
+/* Outer description
+   /* Inner note */
+   Continue outer description
 */
 ```
 
-Nếu DSL hỗ trợ lồng nhau, lexer phải theo dõi độ sâu comment. Mỗi dấu mở tăng độ sâu và mỗi dấu đóng giảm độ sâu; comment kết thúc khi độ sâu trở về 0. Cần giới hạn độ sâu hoặc xử lý đầu vào quá sâu để tránh tiêu thụ tài nguyên bất thường.
+If the DSL supports nesting, the lexer must track comment depth. Each opener increments depth and each closer decrements it; the comment ends when depth reaches 0. Cap depth or handle deeply nested inputs safely to prevent abnormal resource usage.
 
-Nếu DSL không hỗ trợ lồng nhau, dấu mở thứ hai có thể được xem là văn bản bình thường bên trong comment, hoặc bị báo lỗi theo quy tắc đã định. Điều này cần được mô tả rõ vì người dùng thường có thói quen đặt một đoạn mã đã comment bên trong một comment khác khi gỡ lỗi.
+If the DSL forbids nesting, a second opener can be treated as plain text inside the comment, or flagged as an error per defined rules. Document this clearly, because users often comment out a block that already contains block comments while debugging.
 
-Một lựa chọn đơn giản là chỉ hỗ trợ comment một dòng và comment khối không lồng nhau. Lựa chọn này dễ triển khai, nhưng người dùng cần hiểu cách xử lý khi muốn tạm vô hiệu hóa một vùng có sẵn comment khối.
+A simple choice is supporting only single-line comments and non-nested block comments. This is easy to implement, provided users understand how to disable sections containing existing block comments.
 
-## Khoảng trắng và comment trong lexer
+## Whitespace and Comments in the Lexer
 
-Lexer là thành phần chuyển chuỗi ký tự thành token. Nó phải phân biệt token có ý nghĩa với khoảng trắng và comment được bỏ qua hoặc lưu lại.
+The lexer converts a character stream into tokens. It must distinguish meaningful tokens from whitespace and comments that are skipped or stored.
 
-### Trivia và token stream
+### Trivia and Token Streams
 
-Khoảng trắng và comment thường được gọi chung là *trivia*: thông tin phụ không trực tiếp tham gia vào cấu trúc ngữ nghĩa. Một lexer có thể bỏ trivia khi tạo token stream cho parser, nhưng vẫn lưu nó nếu cần formatter, tài liệu hoặc IDE.
+Whitespace and comments are collectively referred to as *trivia*: auxiliary information that does not directly participate in semantic structure. A lexer may strip trivia when producing a token stream for the parser, while retaining it if needed by formatters, doc generators, or IDEs.
 
-Ví dụ nguồn:
+Example source:
 
 ```text
-RULE "VIP"  # nhóm ưu tiên
+RULE "VIP"  # priority segment
 WHEN customer.segment IS VIP
 THEN discount.rate = 10%
 ```
 
-Token stream phục vụ parser có thể chỉ chứa `RULE`, chuỗi `"VIP"`, `WHEN`, các token biểu thức và `THEN`. Comment `# nhóm ưu tiên` và khoảng trắng có thể được lưu thành trivia gắn với token hoặc khoảng nguồn.
+The parser's token stream might include only `RULE`, string `"VIP"`, `WHEN`, the expression tokens, and `THEN`. The `# priority segment` comment and whitespace can be stored as trivia attached to adjacent tokens or source spans.
 
-### Comment không được làm dính hai token
+### Comments Must Not Merge Adjacent Tokens
 
-Khi bỏ comment, lexer hoặc preprocessor phải giữ đúng ranh giới token. Ví dụ:
+When stripping comments, the lexer or preprocessor must preserve token boundaries. For example:
 
 ```text
-customer/* ghi chú */segment
+customer/* note */segment
 ```
 
-Nếu comment bị xóa thành chuỗi rỗng, kết quả có thể thành `customersegment`, tức một định danh khác. Cách xử lý an toàn thường là coi comment như một vùng phân tách tương đương whitespace, hoặc xử lý comment ở lexer trong khi vẫn giữ token hai bên riêng biệt.
+If a comment were deleted into an empty string, the result would collapse into `customersegment`, a completely different identifier. Safe handling treats comments as separators equivalent to whitespace, or handles comments inside the lexer while keeping surrounding tokens distinct.
 
-Đặc tả cần quy định comment có thể xuất hiện giữa hai token hay chỉ ở ranh giới token. Với DSL thông thường, cho phép comment tại vị trí whitespace thường dễ sử dụng hơn.
+The spec should state whether comments may appear between any two tokens or only at token boundaries. For typical DSLs, allowing comments anywhere whitespace is allowed is easiest to use.
 
-### Thứ tự nhận diện comment và chuỗi literal
+### Recognition Order for Comments and String Literals
 
-Ký hiệu comment có thể xuất hiện bên trong chuỗi. Ví dụ:
+Comment markers can appear inside strings. For example:
 
 ```text
 url = "https://service.example/api"
 message = "Use // to start a comment in this example"
 ```
 
-Lexer phải nhận diện chuỗi literal theo quy tắc của nó để `//` hoặc `/*` bên trong chuỗi không bị hiểu nhầm là comment. Tương tự, chuỗi escape và raw string cần được xử lý đúng trước khi nhận diện ký hiệu comment nằm trong nội dung literal.
+The lexer must tokenize string literals per string rules so `//` or `/*` inside strings is not misread as starting a comment. Likewise, escaped quotes and raw strings must be handled accurately before checking for comment markers.
 
-Không nên triển khai comment bằng thao tác xóa chuỗi từ `//` đến hết dòng trên toàn bộ văn bản mà không hiểu trạng thái chuỗi. Cách làm đó có thể phá hỏng URL, nội dung văn bản và biểu thức chứa ký hiệu tương tự.
+Never implement comments by running a blind text search-and-replace from `//` to end-of-line without understanding string states. Doing so corrupts URLs, text payloads, and expressions containing similar characters.
 
-## Giữ comment trong AST, CST và công cụ
+## Retaining Comments in AST, CST, and Tooling
 
-Comment thường không ảnh hưởng đến kết quả thực thi, nhưng có giá trị đối với người đọc và các công cụ phát triển. Việc có giữ chúng hay không phụ thuộc mục tiêu của DSL.
+Comments rarely affect execution outcomes, yet hold real value for readers and developer tools. Whether to retain them depends on the DSL's goals.
 
-### Bỏ comment sau khi phân tích
+### Discarding Comments After Parsing
 
-Với một DSL cấu hình đơn giản chỉ cần nạp dữ liệu, lexer có thể loại bỏ comment trước khi parser xử lý. Cách này làm AST gọn hơn và giảm bộ nhớ. Tuy nhiên, công cụ không thể khôi phục comment khi định dạng lại hoặc ghi nội dung về tệp.
+For a simple configuration DSL that only loads data, the lexer can drop comments before parsing. This keeps the AST compact and lowers memory usage. However, tools cannot reconstruct comments when reformatting or writing back to files.
 
-### Giữ comment như trivia
+### Retaining Comments as Trivia
 
-Một cách phổ biến là giữ comment và khoảng trắng trong cấu trúc phụ, gắn với token hoặc node gần nhất. Parser vẫn làm việc với token ngữ nghĩa, còn formatter và IDE có thể lấy lại trivia để hiển thị hoặc ghi lại nguồn.
+A common pattern stores comments and whitespace in auxiliary structures attached to the nearest token or node. The parser still operates on semantic tokens, while formatters and IDEs read trivia to display or rewrite source.
 
-### Dùng concrete syntax tree
+### Using a Concrete Syntax Tree
 
-Concrete Syntax Tree (CST) giữ các chi tiết cú pháp như dấu ngoặc, dấu phân cách, comment và khoảng trắng. Từ CST, hệ thống có thể tạo AST gọn hơn cho phân tích ngữ nghĩa.
+A Concrete Syntax Tree (CST) preserves syntactic details such as brackets, delimiters, comments, and whitespace. From a CST, the system can derive a leaner AST for semantic analysis.
 
-Mô hình này hữu ích cho IDE, refactoring, formatter và công cụ chỉnh sửa mã nguồn vì nó giữ được cấu trúc gần với văn bản ban đầu. Đổi lại, CST thường phức tạp và lớn hơn AST.
+This architecture benefits IDEs, refactoring tools, formatters, and source editors because it preserves fidelity to original source text. In exchange, a CST is larger and more complex than an AST.
 
-### Gắn comment tài liệu với khai báo
+### Attaching Doc Comments to Declarations
 
-Nếu comment tài liệu được gắn vào rule hoặc module, frontend cần xác định quy tắc liên kết. Một cách thường dùng là comment tài liệu phải đứng ngay trước khai báo, có thể có một số dòng comment liên tiếp và không có dòng trống ngăn cách. Cách khác là dùng annotation hoặc metadata riêng.
+When doc comments attach to rules or modules, the frontend must define binding rules. A common convention attaches contiguous doc-comment lines immediately preceding a declaration with no blank line between them. Another approach uses dedicated annotations or metadata.
 
-Không nên dựa vào vị trí gần nhất một cách mơ hồ. Nếu comment nằm giữa hai khai báo hoặc sau một block, công cụ phải biết nó mô tả khai báo nào.
+Avoid ambiguous nearest-neighbor guessing. If a comment sits between two declarations or after a block, tools must know unambiguously which declaration it documents.
 
-## Quy tắc định dạng và phong cách viết
+## Formatting Rules and Writing Style
 
-Đặc tả cú pháp mô tả điều gì hợp lệ; quy ước định dạng (style guide) mô tả cách viết được khuyến nghị. Hai lớp này nên được phân biệt.
+A syntax specification defines what is valid; a style guide defines recommended formatting. Keep these two layers distinct.
 
-Ví dụ, parser có thể chấp nhận cả hai dạng:
+For example, the parser may accept both forms:
 
 ```text
 WHEN order.total>=minimumTotal AND customer.segment IS VIP
@@ -370,28 +370,28 @@ WHEN order.total >= minimumTotal
   AND customer.segment IS VIP
 ```
 
-Style guide có thể khuyến nghị dấu cách quanh toán tử, một điều kiện trên mỗi dòng khi biểu thức dài và thụt lề cố định. Formatter tự động có thể chuyển biểu thức về dạng chuẩn.
+The style guide may recommend spaces around operators, one condition per line for long expressions, and fixed indentation. An automated formatter can normalize expressions to the canonical form.
 
-Một style guide thường quy định:
+A style guide typically covers:
 
-- Số dấu cách cho mỗi cấp thụt lề.
-- Vị trí xuống dòng trong biểu thức dài.
-- Khoảng trắng quanh toán tử và sau dấu phẩy.
-- Vị trí dấu ngoặc mở và đóng.
-- Cách viết tên từ khóa, định danh và literal.
-- Vị trí comment đầu dòng và comment cuối dòng.
-- Độ dài dòng khuyến nghị nếu cần.
-- Cách nhóm các rule, khai báo và phần cấu hình.
+- Spaces per indentation level.
+- Line-break placement in long expressions.
+- Spacing around operators and after commas.
+- Placement of opening and closing brackets.
+- Casing for keywords, identifiers, and literals.
+- Placement of standalone and trailing comments.
+- Recommended line-length limits if needed.
+- Grouping of rules, declarations, and configuration sections.
 
-Formatter nên ổn định và có tính lặp lại: chạy nhiều lần trên cùng một nguồn đã định dạng không tiếp tục tạo ra thay đổi. Với DSL dùng indentation làm cú pháp, formatter phải bảo toàn cấu trúc khối và không chỉ căn chỉnh theo thẩm mỹ.
+A formatter should be stable and idempotent: running it repeatedly on already formatted source makes no further changes. For indentation-sensitive DSLs, the formatter must preserve block structure rather than aligning purely for aesthetics.
 
-## Tác động đến parser và ngữ pháp
+## Impact on the Parser and Grammar
 
-Lexer thường xử lý phần lớn whitespace và comment trước khi parser nhận token. Tuy nhiên, nếu newline hoặc indentation mang ý nghĩa, parser cần nhận được thông tin đó.
+Lexers normally process most whitespace and comments before the parser receives tokens. However, if newlines or indentation carry meaning, the parser must receive that information.
 
-### Bỏ qua whitespace thông thường
+### Ignoring Ordinary Whitespace
 
-Một lexer có thể bỏ qua dấu cách và tab giữa token, nhưng vẫn giữ newline nếu newline dùng để kết thúc câu lệnh. Ví dụ, grammar có thể mô tả:
+A lexer can skip spaces and tabs between tokens while preserving newlines if newlines terminate statements. For instance, a grammar might describe:
 
 ```ebnf
 program      = { statement, NEWLINE } ;
@@ -399,13 +399,13 @@ statement    = assignment | ruleDeclaration ;
 assignment   = identifier, "=", expression ;
 ```
 
-Đây là EBNF minh họa. Nếu newline không có ý nghĩa, token `NEWLINE` có thể không cần xuất hiện trong grammar và dấu phân cách khác phải xác định ranh giới statement.
+This is illustrative EBNF. If newlines are insignificant, `NEWLINE` drops out of the grammar and another delimiter must mark statement boundaries.
 
-### Indentation-sensitive lexer
+### Indentation-Sensitive Lexers
 
-Với DSL dùng indentation, lexer có thể phát sinh token `INDENT` và `DEDENT` khi mức thụt lề tăng hoặc giảm. Parser sau đó xử lý chúng như dấu mở và đóng block.
+For indentation-based DSLs, a lexer can emit `INDENT` and `DEDENT` tokens as indentation grows or shrinks. The parser then handles them just like block opening and closing delimiters.
 
-Ví dụ:
+For example:
 
 ```text
 RULE "VIP":
@@ -415,7 +415,7 @@ RULE "VIP":
         discount.rate = 0%
 ```
 
-Token stream khái quát:
+Conceptual token stream:
 
 ```text
 RULE STRING COLON NEWLINE
@@ -431,71 +431,71 @@ DEDENT
 DEDENT
 ```
 
-Chi tiết token phụ thuộc lexer và grammar. Cần xử lý dòng trống, comment đầu dòng, dòng nối tiếp và cuối tệp sao cho không phát sinh `INDENT` hoặc `DEDENT` sai.
+Exact token details depend on the lexer and grammar. Handle blank lines, leading comments, line continuations, and end-of-file carefully so spurious `INDENT` or `DEDENT` tokens are never emitted.
 
-### Comment trong grammar
+### Comments in the Grammar
 
-Comment thông thường thường không được đưa vào grammar như một cấu trúc ngữ nghĩa. Lexer nhận diện rồi bỏ qua hoặc lưu dưới dạng trivia. Nếu có doc comment hoặc directive comment, chúng có thể được chuyển thành token hoặc metadata riêng để parser và các bước sau xử lý.
+Ordinary comments usually do not appear in the grammar as semantic constructs. The lexer recognizes and either skips them or saves them as trivia. Doc comments or directive comments, if supported, may be emitted as dedicated tokens or metadata for the parser and downstream stages.
 
-Điều quan trọng là xác định loại comment nào ảnh hưởng đến AST hoặc công cụ. Nếu tất cả comment đều bị bỏ trước parser, các bước sau không thể suy ra doc comment hoặc directive từ nguồn gốc trừ khi lexer đã lưu thông tin đó ở nơi khác.
+Make sure to define which comment kinds influence the AST or tooling. If all comments are stripped before parsing, later passes cannot recover doc comments or directives from source unless the lexer stored them elsewhere.
 
-## Vấn đề Unicode và ký tự dễ nhầm
+## Unicode and Confusable Characters
 
-Whitespace Unicode có thể gây ra khác biệt khó nhận biết bằng mắt. Ví dụ, dấu cách thông thường và non-breaking space có thể trông giống nhau nhưng có mã ký tự khác nhau. Một số ký tự zero-width không hiển thị rõ nhưng có thể xuất hiện trong văn bản được sao chép từ web hoặc tài liệu.
+Unicode whitespace can introduce differences invisible to the naked eye. For instance, a normal space and a non-breaking space look identical yet have distinct code points. Zero-width characters are invisible altogether yet often sneak into text copied from the web or documents.
 
-DSL cần quyết định:
+A DSL must decide:
 
-- Chấp nhận những code point nào làm whitespace.
-- Có từ chối ký tự điều khiển hoặc zero-width không.
-- Có chuẩn hóa Unicode (ví dụ NFC) trong identifier hay chỉ trong literal.
-- Cách hiển thị ký tự không hợp lệ trong diagnostics.
-- Formatter có chuyển whitespace Unicode về dạng chuẩn hay không.
+- Which code points count as whitespace.
+- Whether control characters or zero-width characters are rejected.
+- Whether Unicode normalization (e.g., NFC) applies to identifiers or only literals.
+- How invalid characters are displayed in diagnostics.
+- Whether a formatter normalizes Unicode whitespace to canonical spaces.
 
-Không nên âm thầm chuẩn hóa nội dung chuỗi literal, vì các ký tự đó có thể là dữ liệu có ý nghĩa. Quy tắc chuẩn hóa identifier và quy tắc xử lý string literal cần được phân biệt.
+Do not silently normalize content inside string literals, as those characters may be meaningful data. Keep identifier normalization rules distinct from string literal rules.
 
-## Tương tác giữa comment, tiền xử lý và chỉ thị
+## Interaction Between Comments, Preprocessing, and Directives
 
-Một DSL có thể có preprocessor xử lý `include`, macro hoặc điều kiện môi trường. Nếu comment được loại bỏ trước khi preprocessor chạy, chỉ thị nằm trong comment sẽ không còn tác dụng. Nếu preprocessor xử lý văn bản trước khi lexer hiểu chuỗi, nó có thể vô tình thay đổi nội dung literal.
+A DSL may include a preprocessor handling `include`, macros, or environment conditionals. If comments are stripped before preprocessing, directives inside comments lose effect. If a preprocessor transforms raw text before the lexer understands strings, it may inadvertently alter literal contents.
 
-Do đó, thứ tự các bước cần được xác định:
+Thus, establish an explicit stage order:
 
-1. Nhận diện encoding và chuẩn hóa phần đầu nguồn nếu được phép.
-2. Nhận diện chuỗi literal, comment và chỉ thị theo quy tắc từ vựng đã định nghĩa.
-3. Xử lý directive hoặc include ở đúng ngữ cảnh.
-4. Giữ source map và ranh giới token sau biến đổi.
-5. Chuyển token cho parser và các bước phân tích tiếp theo.
+1. Detect encoding and normalize source headers if permitted.
+2. Recognize string literals, comments, and directives per lexical rules.
+3. Process directives or includes in proper context.
+4. Preserve source maps and token boundaries after transformations.
+5. Pass tokens to the parser and subsequent analysis passes.
 
-Thứ tự cụ thể có thể khác tùy thiết kế. Chẳng hạn, directive có thể là token cú pháp thông thường được parser xử lý, thay vì một tầng preprocessor riêng. Điều quan trọng là tránh xử lý văn bản thuần túy theo kiểu thay thế chuỗi khi chưa phân biệt comment, string và token.
+Exact order varies by design. For instance, directives may be regular syntactic tokens handled by the parser rather than a separate preprocessor pass. Avoid naive string-replacement passes that do not distinguish comments, strings, and tokens.
 
-Comment cũng có thể chứa chỉ thị cho formatter hoặc linter. Cần quy định công cụ nào đọc chúng và chúng có tác động đến quá trình build hay không. Một comment `TODO` thường chỉ là ghi chú; một comment `ignore` có thể thay đổi kết quả kiểm tra tĩnh. Hai trường hợp này cần chính sách và phạm vi rõ ràng.
+Comments may also contain directives for formatters or linters. Specify which tools read them and whether they affect build outcomes. A `TODO` comment is usually just a note; an `ignore` directive changes static checking results. Both need clear policies and scopes.
 
-## Ví dụ thiết kế quy tắc whitespace và comment cho một DSL
+## Example Design of Whitespace and Comment Rules for a DSL
 
-Giả sử xây dựng DSL khai báo quy tắc đơn hàng. Một đặc tả nhỏ có thể chọn:
+Suppose we are building a DSL to declare order rules. A compact specification might choose:
 
-- Dấu cách và tab giữa token là không đáng kể.
-- Newline kết thúc câu lệnh ở cấp cao nhất.
-- Biểu thức có thể tiếp tục dòng sau toán tử logic hoặc khi ngoặc chưa đóng.
-- Indentation chỉ dùng để trình bày, không quyết định phạm vi block.
-- Comment một dòng bắt đầu bằng `#` và kéo dài đến hết dòng.
-- Comment khối dùng `/* ... */`, không hỗ trợ lồng nhau.
-- Doc comment bắt đầu bằng `///` và gắn với khai báo tiếp theo nếu không có dòng trống.
-- Comment được giữ trong trivia để formatter và IDE sử dụng.
-- String literal giữ nguyên mọi khoảng trắng bên trong.
+- Spaces and tabs between tokens are insignificant.
+- Newlines terminate statements at top level.
+- Expressions can continue across lines after logical operators or inside unclosed parentheses.
+- Indentation is purely cosmetic and does not define block scope.
+- Single-line comments begin with `#` and run to the end of the line.
+- Block comments use `/* ... */` and do not support nesting.
+- Doc comments begin with `///` and attach to the following declaration if no blank line intervenes.
+- Comments are retained in trivia for formatters and IDEs.
+- String literals preserve all internal whitespace verbatim.
 
-Ví dụ:
+For example:
 
 ```text
-/// Miễn phí vận chuyển cho khách hàng VIP đạt ngưỡng.
+/// Free shipping for qualifying VIP customers.
 RULE "VIP shipping"
 WHEN order.total >= 1000000 VND
   AND customer.segment IS VIP
-THEN shipment.fee = 0 VND  # Không áp dụng với hàng cồng kềnh
+THEN shipment.fee = 0 VND  # Excludes oversized items
 ```
 
-Một phiên bản khác có thể viết cùng rule trên một dòng hoặc căn lề khác. Nếu grammar không dùng indentation, các cách trình bày này có cùng ý nghĩa. Comment tài liệu vẫn gắn với rule và comment cuối dòng chỉ giải thích action.
+Another version might place the entire rule on one line or indent differently. Since the grammar ignores indentation, both layouts share the same meaning. The doc comment stays attached to the rule, and the trailing comment explains the action.
 
-Ví dụ grammar rút gọn:
+Abbreviated example grammar:
 
 ```ebnf
 program          = { docComment | statement | NEWLINE } ;
@@ -506,13 +506,13 @@ ruleDeclaration  = "RULE", STRING, NEWLINE,
                    "THEN", action, NEWLINE ;
 ```
 
-Grammar trên chỉ minh họa cấu trúc cấp cao. Lexer sẽ bỏ qua whitespace thông thường và comment thường, đồng thời lưu doc comment thành token hoặc metadata. Cần bổ sung quy tắc continuation, comment cuối dòng và biểu thức nhiều dòng trong grammar thực tế.
+The grammar above illustrates only top-level structure. The lexer discards ordinary whitespace and normal comments while emitting doc comments as tokens or metadata. Real grammars must add continuation rules, trailing comments, and multi-line expressions.
 
-## Thông báo lỗi liên quan đến whitespace và comment
+## Error Messages Related to Whitespace and Comments
 
-Lỗi whitespace thường khó nhìn thấy vì ký tự gây lỗi có thể vô hình hoặc trông giống ký tự hợp lệ. Diagnostics nên nêu rõ ký tự và vị trí.
+Whitespace errors are hard to see because offending characters may be invisible or look like valid characters. Diagnostics should name the character and location clearly.
 
-Ví dụ thông báo:
+Example message:
 
 ```text
 rules.dsl:8:1: error DSL-LEX-012
@@ -520,24 +520,24 @@ Unexpected indentation: expected 4 spaces, found a tab.
 Replace the tab with spaces or run the DSL formatter.
 ```
 
-Hoặc:
+Or:
 
 ```text
 rules.dsl:14:1: error DSL-LEX-021
 Unterminated block comment. Expected '*/' before end of file.
 ```
 
-Nếu một ký tự Unicode không được phép, công cụ có thể hiển thị tên hoặc mã code point của nó để người dùng nhận ra. Với comment chưa đóng, diagnostics nên trỏ đến vị trí mở comment và có thể chỉ thêm vị trí cuối tệp.
+If a disallowed Unicode character appears, tools can display its character name or code point so users can spot it. For unclosed comments, diagnostics should point to the comment opener and optionally note end-of-file.
 
-Với indentation-sensitive DSL, lỗi thụt lề nên chỉ rõ mức hiện tại và mức mong đợi, thay vì chỉ báo “syntax error”. Nếu tab và dấu cách trộn lẫn, thông báo cần giúp người dùng tìm ra ký tự không hiển thị.
+For indentation-sensitive DSLs, indentation errors should state the current level and expected level instead of merely reporting "syntax error." If tabs and spaces are mixed, messages should help users locate the invisible characters.
 
-## Kiểm thử whitespace và comment
+## Testing Whitespace and Comments
 
-Các quy tắc whitespace và comment cần có kiểm thử lexer, parser, formatter và tích hợp. Không nên chỉ kiểm tra một ví dụ đơn giản có dấu cách chuẩn.
+Whitespace and comment rules need lexer, parser, formatter, and integration tests. Never rely solely on clean, single-space happy-path inputs.
 
-### Kiểm thử tương đương định dạng
+### Formatting Equivalence Tests
 
-Nếu whitespace không có ý nghĩa cấu trúc, tạo nhiều biến thể trình bày của cùng chương trình và xác nhận chúng tạo ra AST hoặc kết quả tương đương:
+If whitespace is structurally insignificant, create layout variants of the same program and verify they produce identical ASTs or outcomes:
 
 ```text
 WHEN order.total >= 1000 AND customer.active
@@ -553,11 +553,11 @@ WHEN order.total >= 1000
 AND customer.active
 ```
 
-Chỉ những biến thể được grammar cho phép mới cần được xem là tương đương. Nếu newline kết thúc câu lệnh, ví dụ thứ ba có thể không hợp lệ và đó là kết quả cần kiểm tra.
+Only variants permitted by the grammar should be treated as equivalent. If newlines terminate statements, the third example may be invalid, and that behavior must be tested explicitly.
 
-### Kiểm thử literal và ranh giới token
+### Literal and Token Boundary Tests
 
-Kiểm tra khoảng trắng trong chuỗi, số, định danh, comment nằm giữa token và ký hiệu comment xuất hiện bên trong chuỗi:
+Test spaces inside strings, numbers, identifiers, comments between tokens, and comment markers inside strings:
 
 ```text
 message = "A  B"
@@ -565,40 +565,40 @@ url = "https://service.example/path"
 name = customer/* note */segment
 ```
 
-Xác nhận chuỗi giữ nguyên hai dấu cách giữa `A` và `B`; `//` trong URL không mở comment; comment giữa hai token không làm chúng dính thành một token.
+Verify the string keeps both spaces between `A` and `B`, `//` in the URL does not start a comment, and a comment between two tokens does not fuse them into one token.
 
-### Kiểm thử comment
+### Comment Tests
 
-Bao gồm comment đầu dòng, comment cuối dòng, comment khối nhiều dòng, comment rỗng, comment chưa đóng, ký hiệu comment trong chuỗi và trường hợp lồng nhau nếu được hỗ trợ.
+Cover leading comments, trailing comments, multi-line block comments, empty comments, unclosed comments, comment markers inside strings, and nested comments if supported.
 
-Nếu có doc comment, kiểm tra comment được gắn đúng khai báo, xử lý dòng trống và hành vi khi có nhiều comment liên tiếp.
+If doc comments exist, verify attachment to declarations, handling of blank lines, and behavior across consecutive comment lines.
 
-### Kiểm thử line ending và Unicode
+### Line Ending and Unicode Tests
 
-Chạy cùng nội dung với LF và CRLF nếu cả hai được hỗ trợ. Kiểm tra BOM, tab, dấu cách Unicode, ký tự zero-width và vị trí lỗi sau ký tự nhiều byte. Đảm bảo line/column được hiển thị nhất quán trong editor và diagnostics.
+Run identical inputs with LF and CRLF if both are supported. Test BOMs, tabs, Unicode spaces, zero-width characters, and error positions following multi-byte characters. Ensure line/column coordinates stay consistent across editors and diagnostics.
 
-### Kiểm thử formatter
+### Formatter Tests
 
-Formatter cần bảo toàn ngữ nghĩa, giữ comment ở đúng vị trí và không làm thay đổi string literal. Với DSL dùng indentation, cần kiểm tra formatter không đổi quan hệ khối. Chạy formatter lần thứ hai trên kết quả đã định dạng nên không tạo thêm thay đổi.
+Verify the formatter preserves semantics, keeps comments in the right places, and leaves string literals untouched. For indentation-sensitive DSLs, verify block relationships remain unchanged. Running the formatter a second time on already formatted output must yield zero changes.
 
-## Nguyên tắc thiết kế thực tế
+## Practical Design Principles
 
-Khi xây dựng quy tắc whitespace và comment, nên ưu tiên tính nhất quán và khả năng dự đoán. Một số nguyên tắc hữu ích:
+When establishing whitespace and comment rules, prioritize consistency and predictability. Useful principles include:
 
-1. **Phân biệt cú pháp với phong cách:** chỉ biến whitespace thành thành phần cú pháp khi nó thực sự giúp mô hình ngôn ngữ rõ hơn.
-2. **Giữ quy tắc đơn giản:** hạn chế nhiều ngoại lệ cho tab, dòng nối tiếp và comment.
-3. **Bảo toàn nội dung literal:** không áp dụng thao tác xóa hoặc chuẩn hóa whitespace một cách mù quáng.
-4. **Không làm mất ranh giới token:** comment và phép biến đổi nguồn phải giữ được khoảng phân tách cần thiết.
-5. **Giữ source location:** lỗi sau preprocessing vẫn cần truy ngược về tệp và vị trí ban đầu.
-6. **Tách comment thường khỏi directive:** chỉ những comment có cú pháp đặc biệt được công cụ xử lý như chỉ thị.
-7. **Hỗ trợ formatter:** cung cấp cách viết chuẩn để các nhóm chia sẻ và review mã thuận tiện.
-8. **Kiểm thử ký tự khó nhìn:** tab, Unicode whitespace, line ending và comment trong string cần được kiểm tra riêng.
-9. **Tài liệu hóa hành vi:** người dùng cần biết comment có bị giữ, bị loại bỏ hay được xuất ra tài liệu; khoảng trắng có ý nghĩa ở vị trí nào.
+1. **Separate syntax from style:** make whitespace syntactically significant only when it genuinely clarifies the language model.
+2. **Keep rules simple:** minimize special cases for tabs, line continuations, and comments.
+3. **Preserve literal content:** never apply blind whitespace stripping or normalization.
+4. **Preserve token boundaries:** comments and source transformations must maintain necessary separation.
+5. **Preserve source locations:** errors after preprocessing must trace back to original files and positions.
+6. **Separate normal comments from directives:** only specially marked comments should act as tool directives.
+7. **Support a formatter:** provide a canonical style so teams can share and review code smoothly.
+8. **Test invisible characters:** test tabs, Unicode whitespace, line endings, and comment markers in strings explicitly.
+9. **Document behavior:** users need to know whether comments are kept, stripped, or exported as docs, and where whitespace matters.
 
-Một DSL dễ đọc không nhất thiết phải chấp nhận mọi loại whitespace Unicode hoặc mọi kiểu comment. Điều quan trọng là tập quy tắc được lựa chọn có chủ đích, được công bố rõ và được công cụ thực thi nhất quán.
+A readable DSL does not need to accept every kind of Unicode whitespace or comment syntax. What matters is choosing rules deliberately, documenting them clearly, and enforcing them consistently across tools.
 
-## Kết luận
+## Conclusion
 
-Khoảng trắng và chú thích là thành phần quan trọng của cú pháp tổng thể DSL. Khoảng trắng có thể chỉ dùng để phân tách và trình bày, hoặc mang ý nghĩa cấu trúc thông qua newline và indentation. Comment có thể là ghi chú thuần túy, tài liệu gắn với khai báo hoặc chỉ thị cho công cụ; mỗi loại cần quy tắc riêng.
+Whitespace and comments are essential parts of overall DSL syntax. Whitespace may serve purely to separate and lay out code, or carry structural meaning through newlines and indentation. Comments may be plain notes, declaration docs, or tool directives; each kind requires explicit rules.
 
-Lexer và parser phải xử lý đúng ranh giới token, chuỗi literal, comment và dòng mới. Frontend nên giữ trivia, source location và source map khi cần phục vụ diagnostics, formatter và IDE. Một đặc tả rõ ràng cùng bộ kiểm thử cho whitespace, comment, Unicode và định dạng sẽ giúp DSL nhất quán, dễ đọc và dễ bảo trì.
+The lexer and parser must handle token boundaries, string literals, comments, and newlines accurately. The frontend should preserve trivia, source locations, and source maps whenever needed for diagnostics, formatters, and IDEs. A clear specification paired with thorough tests for whitespace, comments, Unicode, and formatting keeps a DSL consistent, readable, and maintainable.

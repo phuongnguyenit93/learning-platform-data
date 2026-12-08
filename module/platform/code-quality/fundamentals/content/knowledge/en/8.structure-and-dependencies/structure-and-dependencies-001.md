@@ -1,41 +1,41 @@
-# Ranh giới trách nhiệm của phương thức, lớp và mô-đun
+# Responsibility Boundaries of Methods, Classes, and Modules
 
-Một tính năng có thể chạy đúng nhưng rất khó thay đổi nếu mọi quy tắc đều nằm trong một phương thức lớn, một lớp vừa xử lý nghiệp vụ vừa gửi email, hoặc các mô-đun liên tục truy cập chi tiết nội bộ của nhau. Khi ấy, yêu cầu nhỏ như “đổi mức miễn phí giao hàng” có thể dẫn đến sửa mã lưu dữ liệu và gửi thông báo, dù những phần đó không liên quan đến chính sách phí.
+A feature may work correctly yet be very difficult to change if all rules live inside one large method, a single class both handles business logic and sends emails, or modules continuously access each other's internal details. When that happens, a small request such as "change the free-shipping threshold" can lead to modifying data persistence and notification code, even though those parts have nothing to do with the fee policy.
 
-Trong chương **Cấu trúc và phụ thuộc** của `CODE_QUALITY_FUNDAMENTALS`, chúng ta tìm hiểu cách xác định **ranh giới trách nhiệm của phương thức, lớp và mô-đun**. Đây là cơ sở để đánh giá mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Tư duy quan trọng là đặt hành vi ở nơi có trách nhiệm rõ ràng, giới hạn những chi tiết mỗi phần cần biết, và giữ các thay đổi thường gặp trong phạm vi hợp lý.
+In the **Structure and Dependencies** chapter of `CODE_QUALITY_FUNDAMENTALS`, we learn how to define **responsibility boundaries for methods, classes, and modules**. This is the foundation for evaluating whether source code is **reliable, understandable, and easy to change**. The key mindset is placing behavior where responsibility is clear, limiting the details each part needs to know, and keeping common changes within a reasonable scope.
 
-Sau bài này, bạn có thể phân biệt trách nhiệm ở ba cấp độ, nhận diện dấu hiệu một ranh giới đang bị vượt qua, thiết kế lại ví dụ Java đơn giản và giải thích vì sao **chia nhiều lớp hơn** chưa chắc tạo ra cấu trúc tốt hơn.
+After this lesson, you will be able to distinguish responsibilities across three levels, recognize signs that a boundary is being crossed, redesign a simple Java example, and explain why **splitting into more classes** does not necessarily produce a better structure.
 
-## 1. Ranh giới trách nhiệm là gì?
+## 1. What Is a Responsibility Boundary?
 
-**Trách nhiệm (responsibility)** là phần công việc, quy tắc hoặc quyết định mà một đơn vị mã được giao thực hiện và duy trì. **Ranh giới trách nhiệm** xác định phần nào thuộc đơn vị đó, phần nào thuộc đơn vị khác và hai bên tương tác thông qua hợp đồng nào.
+**Responsibility** is the portion of work, rules, or decisions that a unit of code is assigned to execute and maintain. A **responsibility boundary** defines what belongs to that unit, what belongs to other units, and which contract the two sides interact through.
 
-Lấy ví dụ tính năng đặt hàng của một cửa hàng:
+Take an online store's order placement feature as an example:
 
-- Xác định phí giao hàng theo tổng giá trị đơn và quyền lợi khách VIP.
-- Tính số tiền phải trả.
-- Lưu kết quả đặt hàng.
-- Gửi thông báo xác nhận.
+- Determine the shipping fee based on the order subtotal and VIP customer status.
+- Calculate the total amount payable.
+- Persist the order result.
+- Send a confirmation notification.
 
-Các công việc có liên hệ trong một quy trình nhưng **không nhất thiết thuộc cùng một trách nhiệm ở mọi cấp**. Một phương thức điều phối có thể gọi cả bốn bước để hoàn tất đơn hàng, nhưng quy tắc phí giao hàng, cách lưu cơ sở dữ liệu và cách gửi thông báo vẫn có thể do các thành phần khác sở hữu.
+These tasks are related within one workflow, yet they **do not necessarily belong to the same responsibility at every level**. An orchestration method may call all four steps to complete an order, while the shipping fee rules, database persistence mechanism, and notification delivery mechanism can still be owned by different components.
 
-Ba cấp độ thường gặp:
+Three common levels:
 
-| Cấp độ | Câu hỏi cần trả lời | Ranh giới nên thể hiện |
+| Level | Question to Answer | What the Boundary Should Express |
 | --- | --- | --- |
-| **Phương thức (method)** | Một lời gọi này thực hiện hành vi có tên gì? | Đầu vào, đầu ra, tác dụng phụ và những bước phục vụ trực tiếp hành vi đó |
-| **Lớp (class)** | Đối tượng hoặc dịch vụ này chịu trách nhiệm cho nhóm quy tắc nào? | Trạng thái, bất biến, phương thức liên quan và đối tượng được phép cộng tác |
-| **Mô-đun (module)** | Phần chức năng/miền nghiệp vụ này sở hữu khả năng gì và công bố cho bên ngoài điều gì? | API công khai, các kiểu dữ liệu trao đổi, phụ thuộc và chi tiết triển khai nội bộ |
+| **Method** | What named behavior does a single call to this perform? | Inputs, outputs, side effects, and steps that directly serve that behavior |
+| **Class** | Which group of rules is this object or service responsible for? | State, invariants, related methods, and allowed collaborator objects |
+| **Module** | What capability does this functional/business-domain part own, and what does it expose externally? | Public API, exchanged data types, dependencies, and internal implementation details |
 
-Trong Java, một mô-đun theo nghĩa thiết kế có thể là **package, nhóm package, thư viện hoặc thành phần triển khai**. Java cũng có **Java Platform Module System (JPMS)** với `module-info.java`; đó là một cơ chế tổ chức và khai báo phụ thuộc cụ thể. Không phải mọi ranh giới mô-đun về mặt thiết kế đều phải được triển khai bằng JPMS hay tách thành microservice.
+In Java, a module in the design sense can be a **package, a group of packages, a library, or a deployable component**. Java also has the **Java Platform Module System (JPMS)** with `module-info.java`; that is one specific mechanism for organizing code and declaring dependencies. Not every design-level module boundary must be implemented using JPMS or split into a microservice.
 
-**Mục đích của ranh giới là giảm những điều người bảo trì phải giữ trong đầu khi thay đổi một phần mã.** Khi hiểu một quy tắc, họ nên biết cần tìm ở đâu, cần kiểm tra gì và những thành phần nào có thể bị ảnh hưởng.
+**The purpose of boundaries is to reduce what a maintainer must keep in mind when changing a piece of code.** When understanding a rule, they should know where to look, what to test, and which components might be affected.
 
-## 2. Ranh giới ở cấp phương thức: một hành vi dễ gọi và dễ hiểu
+## 2. Method-Level Boundaries: A Behavior That Is Easy to Call and Understand
 
-Phương thức nên có **mục đích nhất quán** mà tên gọi, tham số và kết quả diễn đạt rõ. Một phương thức tốt không nhất thiết chỉ có một câu lệnh; nó có thể bao gồm nhiều bước nếu tất cả cùng phục vụ một hành vi ở cùng mức trừu tượng.
+A method should have a **consistent purpose** that its name, parameters, and return value clearly express. A good method does not necessarily have only one statement; it can include multiple steps if all of them serve a single behavior at the same level of abstraction.
 
-Ví dụ phương thức tính phí giao hàng:
+Example of a shipping fee calculation method:
 
 ```java
 final class ShippingFeePolicy {
@@ -56,9 +56,9 @@ final class ShippingFeePolicy {
 }
 ```
 
-Phương thức `calculate` có một nhiệm vụ có thể giải thích ngắn gọn: **tính phí giao hàng từ tổng tiền hàng và trạng thái VIP**. Việc kiểm tra giá trị âm và lựa chọn mức phí đều phục vụ trực tiếp nhiệm vụ đó. Không cần tách mỗi câu lệnh `if` thành một phương thức khác chỉ để đạt “một việc”.
+The `calculate` method has a task that can be explained concisely: **calculate the shipping fee from the merchandise subtotal and VIP status**. Checking for negative values and selecting the fee tier both directly serve that task. There is no need to extract every `if` statement into another method just to achieve "one thing."
 
-Ngược lại, phương thức dưới đây bắt đầu vượt ranh giới:
+Conversely, the method below begins crossing boundaries:
 
 ```java
 void calculateAndSaveAndEmail(OrderDraft order) {
@@ -69,55 +69,55 @@ void calculateAndSaveAndEmail(OrderDraft order) {
 }
 ```
 
-Các đối tượng `OrderDraft`, `database` và `smtp` trong ví dụ này được giả định đã tồn tại; đây là đoạn minh họa cấu trúc. Phương thức pha trộn **tính quy tắc nghiệp vụ**, **ghi dữ liệu** và **giao tiếp bên ngoài**. Một thay đổi ở cách tính phí có thể buộc người bảo trì mở mã chứa kết nối cơ sở dữ liệu và email.
+The `OrderDraft`, `database`, and `smtp` objects in this example are assumed to already exist; this is a structural illustration. The method mixes **business rule calculation**, **data persistence**, and **external communication**. A change in how the fee is calculated could force a maintainer to open code containing database connections and email sending.
 
-Nhưng cũng cần phân biệt: một phương thức cấp cao tên `checkout` *có thể* gọi lần lượt những thành phần tính phí, lưu đơn và gửi xác nhận. Nếu nhiệm vụ của nó là **điều phối quy trình đặt hàng**, việc gọi nhiều thành phần có thể chính là trách nhiệm của nó.
+However, a distinction is also needed: a higher-level method named `checkout` *can* sequentially call components that calculate the fee, save the order, and send the confirmation. If its job is **orchestrating the checkout workflow**, calling multiple components may itself be its responsibility.
 
-### 2.1. Khi nào nên tách một phương thức?
+### 2.1. When Should You Split a Method?
 
-Hãy xem xét tách khi một hoặc nhiều dấu hiệu xuất hiện:
+Consider splitting when one or more of these signs appear:
 
-1. **Khó diễn đạt bằng một tên có ý nghĩa:** Tên phải ghép quá nhiều động từ thuộc những mục tiêu khác nhau.
-2. **Các khối mã có lý do thay đổi độc lập:** Cập nhật quy tắc tính phí không nên cần sửa logic định dạng email.
-3. **Mức trừu tượng lẫn lộn:** Nửa đầu mô tả nghiệp vụ, nửa sau điều khiển từng trường SQL hoặc từng header giao thức.
-4. **Phụ thuộc khó kiểm soát:** Muốn kiểm tra một phép tính thuần túy phải kết nối mạng hoặc mở cơ sở dữ liệu.
-5. **Đầu vào, tác dụng phụ hoặc luồng lỗi khó theo dõi:** Một phương thức vừa trả kết quả, vừa âm thầm thay đổi trạng thái ở nhiều nơi.
+1. **Hard to express with a meaningful name:** The name has to string together too many verbs belonging to different goals.
+2. **Code blocks with independent reasons to change:** Updating the fee calculation rule should not require modifying email formatting logic.
+3. **Mixed levels of abstraction:** The first half describes business rules, while the second half manipulates individual SQL fields or protocol headers.
+4. **Hard-to-control dependencies:** Testing a pure calculation requires opening a network connection or database.
+5. **Hard-to-trace inputs, side effects, or error flows:** A method both returns a result and silently mutates state in multiple places.
 
-Trước khi tách, thử **đổi tên biến, gom điều kiện có ý nghĩa, dùng kiểu dữ liệu rõ và giảm nhánh không cần thiết**. Việc tách quá nhiều phương thức nhỏ có thể khiến người đọc phải nhảy qua hàng chục lời gọi để hiểu một thuật toán đơn giản.
+Before splitting, try **renaming variables, grouping meaningful conditions, using clear data types, and reducing unnecessary branches**. Extracting too many tiny methods can force readers to jump through dozens of calls just to understand a simple algorithm.
 
-### 2.2. Hợp đồng phương thức là một phần của ranh giới
+### 2.2. The Method Contract Is Part of the Boundary
 
-Một phương thức có ranh giới rõ cần làm sáng tỏ:
+A method with a clear boundary needs to make explicit:
 
-- **Đầu vào:** kiểu dữ liệu, tính hợp lệ và điều kiện tiền đề.
-- **Đầu ra:** kết quả có nghĩa gì, có thể rỗng hay không.
-- **Tác dụng phụ:** có ghi dữ liệu, gửi thông báo, thay đổi trạng thái hay gọi mạng không.
-- **Lỗi:** khi nào ném exception hoặc trả trạng thái thất bại.
-- **Đảm bảo:** dữ liệu và bất biến nào vẫn đúng sau khi kết thúc thành công.
+- **Inputs:** data types, validity constraints, and preconditions.
+- **Outputs:** what the result means, and whether it can be empty/null.
+- **Side effects:** whether it writes data, sends notifications, mutates state, or makes network calls.
+- **Errors:** when it throws an exception or returns a failure state.
+- **Guarantees:** which data and invariants remain true after successful completion.
 
-Ví dụ `ShippingFeePolicy.calculate` không ghi dữ liệu và không gọi mạng. Vì vậy, ta có thể kiểm thử quy tắc bằng các đầu vào cụ thể và không cần dựng toàn bộ hệ thống bán hàng.
+For example, `ShippingFeePolicy.calculate` neither writes data nor makes network calls. Therefore, we can test the rule using concrete inputs without spinning up the entire sales system.
 
-## 3. Ranh giới ở cấp lớp: nhóm các hành vi cùng lý do thay đổi
+## 3. Class-Level Boundaries: Grouping Behaviors That Share a Reason to Change
 
-Một lớp có thể chứa nhiều phương thức nhưng vẫn có **một trách nhiệm nhất quán**. Thuộc tính liên quan là **cohesion (tính gắn kết nội bộ)**: các phần của lớp có cùng phục vụ một mục đích hay không.
+A class can contain multiple methods and still have **one cohesive responsibility**. The related property is **cohesion (internal unity)**: do the parts of the class together serve one purpose?
 
-Ví dụ, lớp `ShippingFeePolicy` có thể có phương thức tính phí và phương thức xác định đủ điều kiện miễn phí. Cả hai liên quan cùng chính sách giao hàng. Ngược lại, lớp `OrderManager` vừa tính thuế, quản lý SMTP, xây câu SQL, định dạng PDF và kiểm tra phân quyền có thể đang gom nhiều trách nhiệm có vòng đời thay đổi khác nhau.
+For example, `ShippingFeePolicy` can have a method to calculate the fee and a method to determine free-shipping eligibility. Both relate to the same shipping policy. By contrast, an `OrderManager` class that calculates tax, manages SMTP, builds SQL statements, formats PDFs, and checks authorization is likely bundling multiple responsibilities with different change lifecycles.
 
-Nguyên tắc **Single Responsibility Principle (SRP)** thường được diễn đạt ngắn là một lớp nên có **một lý do để thay đổi**. Cách diễn đạt thực tế hơn là: một lớp nên phục vụ một nhóm quy tắc hoặc nhu cầu thay đổi có **chủ sở hữu rõ ràng**, thay vì trộn các quyết định đến từ những nhóm trách nhiệm độc lập.
+The **Single Responsibility Principle (SRP)** is often stated briefly as: a class should have **one reason to change**. A more practical phrasing is: a class should serve one group of rules or change needs with a **clear owner**, rather than mixing decisions coming from independent responsibility groups.
 
-| Thay đổi phát sinh từ đâu? | Thành phần nên chịu trách nhiệm chính |
+| Where Does the Change Originate? | Component That Should Bear Primary Responsibility |
 | --- | --- |
-| Chính sách miễn phí giao hàng đổi ngưỡng | `ShippingFeePolicy` |
-| Cách lưu đơn chuyển từ JDBC sang một công nghệ khác | Adapter/repository triển khai lưu trữ |
-| Nội dung hoặc nhà cung cấp gửi xác nhận thay đổi | Thành phần thông báo |
-| Trình tự quy trình đặt hàng thay đổi | Thành phần điều phối checkout |
-| Điều kiện dữ liệu đầu vào được chấp nhận thay đổi | Hợp đồng/validation ở nơi sở hữu quy tắc đó |
+| The free-shipping policy changes its threshold | `ShippingFeePolicy` |
+| Order storage migrates from JDBC to another technology | Storage adapter/repository implementation |
+| Confirmation content or delivery provider changes | Notification component |
+| Checkout workflow sequence changes | Checkout orchestration component |
+| Acceptance criteria for input data change | Contract/validation where that rule is owned |
 
-Không thể suy ra ranh giới chỉ bằng **số dòng** hoặc **số phương thức**. Một lớp 200 dòng với một trách nhiệm rõ ràng có thể dễ bảo trì hơn năm lớp chỉ chuyển tiếp dữ liệu cho nhau. Ngược lại, một lớp 50 dòng vẫn có thể chứa ba loại quy tắc không liên quan.
+Boundaries cannot be inferred solely from **line count** or **method count**. A 200-line class with one clear responsibility can be easier to maintain than five classes that merely forward data to one another. Conversely, a 50-line class can still contain three unrelated sets of rules.
 
-### 3.1. Che giấu chi tiết triển khai
+### 3.1. Hiding Implementation Details
 
-Một lớp tốt không chỉ gom hàm mà còn **giữ quyền kiểm soát dữ liệu và bất biến do nó sở hữu**. Ví dụ:
+A good class does not merely group functions—it also **retains control over the data and invariants it owns**. For example:
 
 ```java
 import java.util.Objects;
@@ -139,15 +139,15 @@ final class CustomerEmail {
 }
 ```
 
-Đây là ví dụ tối giản về một kiểu dữ liệu mang ý nghĩa nghiệp vụ, **không phải** bộ xác thực đầy đủ địa chỉ email theo mọi chuẩn. Điểm cần học là bên ngoài không được sửa trực tiếp trường `value`, còn constructor là nơi giữ điều kiện đã xác định. Nếu yêu cầu xác thực phức tạp hơn, cần cập nhật hợp đồng và logic phù hợp.
+This is a minimal example of a domain-meaningful data type, **not** a full validator for email addresses under every standard. The takeaway is that outsiders cannot directly modify the `value` field, and the constructor enforces the defined condition. If validation requirements become more complex, the contract and logic should be updated accordingly.
 
-Che giấu chi tiết không có nghĩa là mọi trường phải có getter/setter tự động. Việc công bố thao tác có **ý nghĩa trong miền nghiệp vụ** thường giúp giữ ranh giới tốt hơn so với mở toàn bộ trạng thái để bất cứ nơi nào cũng sửa được.
+Hiding details does not mean every field must automatically get a getter/setter. Exposing operations that carry **meaning in the business domain** usually preserves boundaries better than opening all state for arbitrary modification anywhere.
 
-## 4. Ví dụ Java: từ lớp làm tất cả đến các trách nhiệm rõ ràng
+## 4. Java Example: From a Do-Everything Class to Clear Responsibilities
 
-Giả sử yêu cầu minh họa: khách VIP được miễn phí giao hàng; khách thường có tổng tiền hàng từ **300.000 VND** được miễn phí; các trường hợp hợp lệ còn lại chịu **30.000 VND**. Khi checkout, hệ thống tính tổng tiền, lưu kết quả và gửi thông báo xác nhận.
+Suppose the illustrative requirements are: VIP customers get free shipping; regular customers with a merchandise subtotal of **300,000 VND** or more get free shipping; all remaining valid cases pay **30,000 VND**. During checkout, the system calculates the total amount, saves the result, and sends a confirmation notification.
 
-### 4.1. Phiên bản gộp quy tắc, lưu trữ và thông báo
+### 4.1. Version Combining Rules, Storage, and Notification
 
 ```java
 final class CheckoutManager {
@@ -169,18 +169,18 @@ final class CheckoutManager {
 }
 ```
 
-Đây là **minh họa cách tổ chức ban đầu**: các kiểu `OrderDraft`, `OrderReceipt`, `JdbcOrderRepository` và `SmtpReceiptSender` được giả định có sẵn, không phải một đoạn mã chạy độc lập. Ngay cả khi hành vi hiện tại đúng, lớp `CheckoutManager` phụ thuộc trực tiếp vào chính sách phí, lớp lưu trữ và lớp gửi email.
+This is an **illustration of an initial organization**: the types `OrderDraft`, `OrderReceipt`, `JdbcOrderRepository`, and `SmtpReceiptSender` are assumed to exist, not a standalone runnable snippet. Even if current behavior is correct, `CheckoutManager` depends directly on the fee policy, the storage class, and the email sender class.
 
-Có những bất lợi cụ thể:
+There are concrete drawbacks:
 
-- Muốn đổi ngưỡng miễn phí giao hàng phải sửa một lớp cũng chứa việc điều phối I/O.
-- Muốn thay SMTP hoặc cơ sở dữ liệu phải thay chính lớp nghiệp vụ.
-- Muốn kiểm thử trường hợp VIP được miễn phí có thể bị phụ thuộc vào việc khởi tạo và kết nối hạ tầng thật.
-- Quy tắc phí có nguy cơ bị sao chép nếu nơi khác cũng cần tính phí giao hàng.
+- Changing the free-shipping threshold requires editing a class that also contains I/O orchestration.
+- Replacing SMTP or the database requires changing the business logic class itself.
+- Testing that VIPs get free shipping may become coupled to instantiating and connecting real infrastructure.
+- The fee rule risks being duplicated if another place also needs to calculate shipping fees.
 
-### 4.2. Phiên bản phân định rõ trách nhiệm
+### 4.2. Version with Clearly Separated Responsibilities
 
-Đoạn Java 17 dưới đây có thể đặt trong một package để minh họa và tách thành các file tương ứng khi đưa vào dự án thực tế:
+The Java 17 snippet below can be placed in a single package for illustration and split into corresponding files in a real project:
 
 ```java
 import java.util.Objects;
@@ -249,26 +249,26 @@ final class CheckoutService {
 }
 ```
 
-Ở đây có những ranh giới cụ thể:
+Here are the concrete boundaries:
 
-| Đơn vị | Trách nhiệm chính | Điều không cần biết |
+| Unit | Primary Responsibility | What It Does Not Need to Know |
 | --- | --- | --- |
-| `OrderDraft` | Mang dữ liệu đầu vào và giữ điều kiện hợp lệ tối thiểu của một đơn nháp | SQL, SMTP, cách tính phí |
-| `ShippingFeePolicy` | Chọn mức phí từ quy tắc miễn phí giao hàng | Cơ sở dữ liệu, email, quy trình lưu đơn |
-| `OrderReceipt` | Mang kết quả tính toán cần chuyển giữa các bước | Cách lưu, cách gửi |
-| `OrderRepository` | Hợp đồng lưu kết quả đơn | Công nghệ lưu trữ cụ thể |
-| `ReceiptSender` | Hợp đồng gửi xác nhận | Nhà cung cấp email hoặc thông báo cụ thể |
-| `CheckoutService` | Điều phối các bước để hoàn tất tác vụ checkout | Chi tiết JDBC, SMTP, công thức phí cụ thể |
+| `OrderDraft` | Carry input data and enforce minimum validity rules of a draft order | SQL, SMTP, how fees are calculated |
+| `ShippingFeePolicy` | Select the fee tier from the free-shipping policy | Database, email, order saving workflow |
+| `OrderReceipt` | Carry calculation results needed between steps | How it is saved, how it is sent |
+| `OrderRepository` | Contract for persisting an order receipt | Specific storage technology |
+| `ReceiptSender` | Contract for sending confirmation | Specific email or notification provider |
+| `CheckoutService` | Orchestrate steps to complete the checkout task | JDBC details, SMTP, specific fee formula |
 
-`CheckoutService.checkout` vẫn có nhiều bước: tính phí, tạo kết quả, lưu rồi gửi. Điều đó **phù hợp** nếu trách nhiệm của lớp là điều phối use case checkout. Không nên ép mỗi lời gọi thành một lớp mới chỉ vì muốn “một trách nhiệm”.
+`CheckoutService.checkout` still has multiple steps: calculate fee, create receipt, save, then send. That is **appropriate** if the class's responsibility is orchestrating the checkout use case. You should not force every call into a new class just to chase "single responsibility."
 
-Các triển khai hạ tầng như `JdbcOrderRepository` hoặc `SmtpReceiptSender` có thể thực hiện hai interface. Ứng dụng lựa chọn triển khai nào được truyền vào constructor ở nơi lắp ghép (composition root). Cách cấp phụ thuộc này gọi là **constructor injection**; không cần framework DI để áp dụng nguyên tắc.
+Infrastructure implementations such as `JdbcOrderRepository` or `SmtpReceiptSender` can implement the two interfaces. The application selects which implementations are passed into the constructor at the wiring location (composition root). This way of providing dependencies is called **constructor injection**; you do not need a DI framework to apply the principle.
 
-**Lưu ý phạm vi:** Ví dụ tập trung vào ranh giới trách nhiệm, chưa triển khai transaction, xử lý lỗi mạng hay idempotency. Nếu lưu đơn thành công nhưng gửi thông báo thất bại, hệ thống có thể rơi vào trạng thái chưa đồng nhất và phương thức ném lỗi sau khi dữ liệu đã được ghi. Khi vận hành thật, cần thiết kế cơ chế phù hợp như outbox, hàng đợi, retry có kiểm soát hoặc cách tách gửi thông báo khỏi giao dịch đặt hàng.
+**Scope note:** This example focuses on responsibility boundaries and does not yet implement transactions, network error handling, or idempotency. If saving the order succeeds but sending the notification fails, the system could end up in an inconsistent state and the method throws an error after data has already been written. In real production systems, an appropriate mechanism must be designed—such as an outbox, queue, controlled retries, or decoupling notification delivery from the order transaction.
 
-### 4.3. Kiểm thử cho thấy ranh giới mới hỗ trợ kiểm chứng
+### 4.3. Tests Demonstrate How the New Boundaries Aid Verification
 
-Vì phép tính phí nằm riêng và các tác động phụ thuộc được đưa vào qua interface, có thể kiểm tra hành vi mà không cần SMTP hay cơ sở dữ liệu thật.
+Because the fee calculation sits separately and side-effecting dependencies are injected through interfaces, behavior can be verified without a real SMTP server or database.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -312,15 +312,15 @@ class CheckoutServiceTest {
 }
 ```
 
-Các test JUnit 5 trên kiểm tra phép tính, trường hợp biên và thứ tự **lời gọi trong quy trình điều phối**. Chúng không kiểm chứng bản thân adapter cơ sở dữ liệu hay dịch vụ gửi thông báo thật; các thành phần đó cần kiểm thử tích hợp tương ứng.
+These JUnit 5 tests check the calculation, boundary cases, and **call ordering in the orchestration flow**. They do not verify the real database adapter or real notification service themselves; those components require corresponding integration tests.
 
-Cấu trúc mới giúp kiểm tra: **“Quy tắc miễn phí có đúng không?”** mà không phải biết chi tiết cách lưu, và **“Checkout gọi các bước theo thứ tự nào?”** mà không cần kết nối hạ tầng. Đây là bằng chứng cụ thể cho lợi ích của ranh giới, thay vì chỉ nhận xét chung rằng “mã sạch hơn”.
+The new structure lets us test **"Is the free-shipping rule right?"** without knowing storage details, and **"In what order does checkout invoke its steps?"** without connecting to infrastructure. That is concrete evidence of the benefit of boundaries, rather than a vague remark that "the code is cleaner."
 
-## 5. Ranh giới ở cấp mô-đun: ai sở hữu hợp đồng và phụ thuộc?
+## 5. Module-Level Boundaries: Who Owns Contracts and Dependencies?
 
-Khi nhiều lớp cộng tác, cần thêm một tầng tổ chức: **mô-đun**. Ranh giới mô-đun phân định một nhóm khả năng, kiểu dữ liệu và API mà phần khác được phép sử dụng, đồng thời che giấu cách triển khai bên trong.
+When many classes collaborate, another layer of organization is needed: **modules**. A module boundary delineates a group of capabilities, data types, and APIs that other parts are allowed to use, while hiding internal implementation.
 
-Trong hệ thống nhỏ, có thể bắt đầu từ cách phân chia logic như sau:
+In a small system, you can start with a logical organization like this:
 
 ```text
 checkout/
@@ -339,9 +339,9 @@ checkout/
     CheckoutController.java
 ```
 
-Đây là **một cách tổ chức minh họa**, không phải cấu trúc bắt buộc. Trong sản phẩm thật, vị trí của kiểu dữ liệu và hợp đồng phụ thuộc vào miền nghiệp vụ, quy mô module và quy ước kiến trúc. Các file ở ví dụ 4.2 sẽ cần `package` và phạm vi truy cập thích hợp khi tách sang package khác.
+This is an **illustrative organization**, not a mandatory layout. In real products, where data types and contracts live depends on the business domain, module size, and architectural conventions. The files in section 4.2 will need appropriate `package` declarations and visibility modifiers when split across packages.
 
-Điểm cần chú ý là **hướng phụ thuộc ở mức mã nguồn**:
+The key point to notice is **source-code dependency direction**:
 
 ```mermaid
 flowchart LR
@@ -351,134 +351,134 @@ flowchart LR
     MSG["Infrastructure / Notification adapter"] --> APP
 ```
 
-Trong sơ đồ, mũi tên biểu thị **một bên cần biết hợp đồng hoặc kiểu của bên kia khi biên dịch**, không nhất thiết là hướng chạy của lời gọi tại runtime. Lớp `CheckoutService` gọi `OrderRepository.save`; adapter JDBC triển khai interface do application công bố và do đó phụ thuộc mã nguồn vào hợp đồng application. Nơi lắp ghép truyền một đối tượng adapter cho service. Tư duy này giúp giữ phần ứng dụng khỏi phải import trực tiếp loại kết nối cụ thể.
+In the diagram, arrows indicate **which side needs to know the other's contract or types at compile time**, not necessarily the runtime call direction. `CheckoutService` calls `OrderRepository.save`; the JDBC adapter implements the interface published by application and therefore has a source-code dependency on the application contract. The composition root passes an adapter instance to the service. This mindset keeps the application layer from directly importing concrete connection types.
 
-### 5.1. Những gì nên công bố và những gì nên giấu
+### 5.1. What to Expose and What to Hide
 
-Một mô-đun giao tiếp tốt nên công bố **khả năng cần dùng**, ví dụ:
+A well-communicating module should expose **needed capabilities**, for example:
 
-- `checkout(orderDraft)`: nhận yêu cầu checkout với hợp đồng rõ ràng.
-- `calculate(orderDraft)`: tính phí theo quy tắc do module sở hữu.
-- `save(orderReceipt)`: hợp đồng lưu kết quả với ý nghĩa lỗi đã định nghĩa.
+- `checkout(orderDraft)`: accepts a checkout request with a clear contract.
+- `calculate(orderDraft)`: calculates fees according to rules owned by the module.
+- `save(orderReceipt)`: persistence contract with defined error semantics.
 
-Các phần khác không nên cần biết tên bảng SQL, cách dựng email, biến cấu hình nội bộ hay trạng thái tạm bên trong thuật toán. Nếu sửa những chi tiết này mà vẫn phải cập nhật hàng loạt module khác, ranh giới có thể đang bị xuyên thủng.
+Other parts should not need to know SQL table names, how emails are constructed, internal configuration variables, or temporary internal algorithm state. If changing those details still forces updates across multiple other modules, the boundary may be leaking.
 
-**Khả năng che giấu thông tin (information hiding)** không có nghĩa mọi thứ đều bọc bằng interface. Mục tiêu là cô lập những quyết định có khả năng thay đổi và chỉ công bố những điều mà bên sử dụng thực sự cần.
+**Information hiding** does not mean wrapping everything in an interface. The goal is to isolate decisions that are likely to change and expose only what callers genuinely need.
 
-### 5.2. Đừng nhầm ranh giới mô-đun với việc tách tiến trình
+### 5.2. Do Not Confuse Module Boundaries with Process Splitting
 
-Tách một package Java thành module build hay microservice có thể tạo thêm khả năng triển khai độc lập, nhưng đồng thời tăng chi phí giao tiếp, giám sát, phiên bản API và xử lý lỗi phân tán. **Ranh giới trách nhiệm có thể được thực hiện ngay trong một ứng dụng đơn khối (monolith)**.
+Splitting a Java package into a build module or microservice can enable independent deployment, but it simultaneously increases communication overhead, monitoring complexity, API versioning, and distributed error handling. **Responsibility boundaries can be enforced right inside a monolith application.**
 
-Khi chưa có lý do triển khai độc lập, một monolith có tổ chức module rõ ràng thường đủ để đạt mục tiêu dễ hiểu và dễ bảo trì. Nếu phải tách thành các dịch vụ khác nhau, cần xét thêm quyền sở hữu dữ liệu, hợp đồng mạng, tính nhất quán và quy trình vận hành.
+When there is no reason for independent deployment, a monolith with clear modular organization is often sufficient to achieve understandability and maintainability. If you must split into separate services, you also need to evaluate data ownership, network contracts, consistency, and operational workflows.
 
-## 6. Liên hệ giữa cohesion, coupling và trách nhiệm
+## 6. Relationship Between Cohesion, Coupling, and Responsibility
 
-Hai khái niệm thường xuất hiện khi đánh giá ranh giới:
+Two concepts frequently appear when evaluating boundaries:
 
-- **Cohesion (tính gắn kết bên trong):** Các phương thức và dữ liệu cùng phục vụ một trách nhiệm có ý nghĩa hay không?
-- **Coupling (mức độ phụ thuộc giữa các phần):** Một phần phải biết bao nhiêu chi tiết của phần khác và thay đổi ở một bên lan sang bên kia đến đâu?
+- **Cohesion (internal unity):** Do the methods and data together serve one meaningful responsibility?
+- **Coupling (degree of interdependence between parts):** How many details of another part must a part know, and how far do changes on one side ripple into the other?
 
-Thông thường, chúng ta hướng tới **cohesion cao** và **coupling được kiểm soát**. Nhưng “coupling thấp” không có nghĩa không có phụ thuộc. `CheckoutService` vẫn cần hợp đồng repository và gửi xác nhận; những phụ thuộc đó phản ánh yêu cầu thật của quy trình.
+Typically, we aim for **high cohesion** and **controlled coupling**. Yet "low coupling" does not mean zero dependencies. `CheckoutService` still needs the repository and receipt-sender contracts; those dependencies reflect real workflow requirements.
 
-Một số dạng phụ thuộc cần chú ý:
+Several dependency patterns to watch out for:
 
-| Dạng phụ thuộc | Ví dụ | Hệ quả có thể xảy ra |
+| Dependency Pattern | Example | Possible Consequence |
 | --- | --- | --- |
-| Phụ thuộc vào chi tiết hạ tầng | Service tự mở JDBC connection hoặc tự cấu hình SMTP | Khó thay công nghệ, khó kiểm thử riêng |
-| Phụ thuộc vào dữ liệu nội bộ | Module khác đọc trực tiếp bảng hoặc trường nội bộ | Thay đổi cấu trúc dữ liệu lan rộng |
-| Phụ thuộc vòng | Package A import B, B import C, C import A | Khó xác định quyền sở hữu, khó tách và kiểm thử |
-| Phụ thuộc vào quy ước ngầm | Bắt buộc gọi `init()` trước `send()` nhưng API không thể hiện | Dùng sai thứ tự gây lỗi khó tìm |
-| Phụ thuộc hợp đồng hợp lý | Service dùng `OrderRepository` với phương thức `save` rõ nghĩa | Cộng tác được mà không cần biết chi tiết triển khai |
+| Dependency on infrastructure details | Service opens JDBC connections or configures SMTP itself | Hard to swap technology, hard to test in isolation |
+| Dependency on internal data | Another module directly reads internal tables or fields | Data structure changes ripple widely |
+| Circular dependency | Package A imports B, B imports C, C imports A | Unclear ownership, hard to split and test |
+| Dependency on implicit convention | Must call `init()` before `send()`, though the API does not show it | Wrong call order causes hard-to-find bugs |
+| Reasonable contract dependency | Service uses `OrderRepository` with a clear `save` method | Collaborates without knowing implementation details |
 
-Không thể đếm `import` rồi kết luận chất lượng. Hai module không import nhau vẫn có thể phụ thuộc chặt qua **cùng sửa một bảng dữ liệu** hoặc dựa vào một thứ tự gọi ngầm. Ngược lại, nhiều lớp cùng import một hợp đồng ổn định có thể là thiết kế hợp lý.
+You cannot count `import` statements and conclude code quality. Two modules that do not import each other can still be tightly coupled by **mutating the same database table** or relying on an implicit call order. Conversely, multiple classes importing one stable contract can be a sound design.
 
-## 7. Nhận diện khi ranh giới đặt sai
+## 7. Recognizing Misplaced Boundaries
 
-Trong code review, nên tìm bằng chứng qua **những yêu cầu thay đổi thực tế**, thay vì đánh giá thuần túy bằng kích thước file.
+During code review, look for evidence in **actual change requests** rather than judging purely by file size.
 
-| Dấu hiệu | Câu hỏi điều tra | Hướng cải thiện |
+| Symptom | Investigation Question | Improvement Direction |
 | --- | --- | --- |
-| Một phương thức xử lý nhiều loại tác dụng phụ | Có thể mô tả một hành vi chính rõ ràng không? | Tách bước thuộc trách nhiệm khác, giữ phương thức điều phối nếu cần |
-| Một lớp có nhiều lý do thay đổi độc lập | Những quy tắc này có cùng chủ sở hữu và vòng đời không? | Nhóm lại các trách nhiệm có sự gắn kết thật |
-| Mỗi lần đổi database phải sửa mã nghiệp vụ | Thành phần nghiệp vụ có biết quá nhiều chi tiết lưu trữ không? | Đặt hợp đồng phù hợp và adapter ở ranh giới hạ tầng |
-| Module A và B liên tục sửa trạng thái của nhau | Ai thực sự sở hữu dữ liệu hoặc bất biến đó? | Rõ quyền sở hữu và các thao tác được phép |
-| Muốn test một phép tính phải khởi động toàn bộ ứng dụng | Có phụ thuộc không cần thiết hoặc bị tạo cứng không? | Cô lập tính toán và làm rõ phụ thuộc |
-| Một thay đổi nhỏ phải sửa nhiều nơi | Quy tắc bị sao chép hay hợp đồng quá rộng? | Gom quy tắc về nguồn sở hữu, thu gọn giao diện |
-| Nhiều lớp chỉ gọi chuyển tiếp một dòng | Việc phân lớp có mang lại ranh giới hữu ích không? | Gộp lớp hoặc bỏ trừu tượng không tạo giá trị |
+| One method handles multiple kinds of side effects | Can a single primary behavior be described clearly? | Extract steps belonging to other responsibilities; keep an orchestration method if needed |
+| One class has multiple independent reasons to change | Do these rules share an owner and lifecycle? | Regroup responsibilities that have genuine cohesion |
+| Every database change requires editing business logic | Does the business component know too many storage details? | Define an appropriate contract and adapter at the infrastructure boundary |
+| Modules A and B constantly mutate each other's state | Who truly owns that data or invariant? | Clarify ownership and permitted operations |
+| Testing a calculation requires booting the whole app | Are there unnecessary or hardcoded dependencies? | Isolate the calculation and make dependencies explicit |
+| One small change requires editing many places | Is a rule duplicated or is a contract too broad? | Consolidate the rule at its authoritative owner; narrow the interface |
+| Many classes are just one-line pass-throughs | Does this layering provide a useful boundary? | Merge classes or remove abstractions that add no value |
 
-### Bài tập tưởng tượng một thay đổi
+### Thought Exercise: Imagine a Change
 
-Hãy hỏi: **“Ngày mai giảm ngưỡng miễn phí giao hàng xuống 250.000 đồng thì phải sửa những đâu?”**
+Ask: **"If tomorrow we lower the free-shipping threshold to 250,000 VND, where do we have to make edits?"**
 
-Với cấu trúc ở mục 4.2, nơi chịu trách nhiệm chính là `ShippingFeePolicy` cùng các test quy tắc. `CheckoutService` vẫn gọi chính sách phí qua cùng hợp đồng và không cần biết con số ngưỡng cụ thể.
+With the structure in section 4.2, the primary place responsible is `ShippingFeePolicy` along with its rule tests. `CheckoutService` still calls the fee policy through the same contract and does not need to know the concrete threshold number.
 
-Nếu đổi nơi gửi thông báo từ email sang một dịch vụ khác nhưng vẫn giữ hợp đồng `ReceiptSender`, thay đổi có thể tập trung tại adapter và nơi lắp ghép. Nếu yêu cầu mới chuyển từ “gửi email” sang “gửi theo kênh khách hàng đã chọn”, hợp đồng cũng có thể phải đổi; **một ranh giới tốt không bảo đảm mọi thay đổi đều chỉ ở một file**.
+If you switch notification delivery from email to another service while keeping the `ReceiptSender` contract, the change can stay concentrated in the adapter and composition root. If a new requirement shifts from "send email" to "send via the customer's chosen channel," the contract itself may also need to change; **a good boundary does not guarantee every change touches only a single file**.
 
-## 8. Những sai lầm khi cố chia trách nhiệm
+## 8. Common Mistakes When Trying to Split Responsibilities
 
-### 8.1. Hiểu “một trách nhiệm” là “một dòng” hoặc “một phương thức”
+### 8.1. Treating "Single Responsibility" as "One Line" or "One Method"
 
-Không cần chia mỗi phép cộng, mỗi điều kiện và mỗi dòng gọi hàm thành một lớp. Điều đó làm tăng số nơi phải tìm kiếm và khiến người đọc mất bối cảnh. Trách nhiệm được xác định theo **mục tiêu và lý do thay đổi**, không theo số câu lệnh.
+There is no need to turn every addition, condition, and function call into its own class. Doing so increases the number of places to search and causes readers to lose context. Responsibility is defined by **purpose and reason to change**, not statement count.
 
-### 8.2. Tạo lớp `Utils` gom mọi thứ không biết đặt ở đâu
+### 8.2. Creating a `Utils` Class to Dump Everything Without a Home
 
-Tên `Utils`, `CommonHelper` hoặc `Manager` có thể hợp lý nếu phạm vi thật sự được định nghĩa rõ, nhưng thường che giấu trách nhiệm quá rộng. Đừng chuyển mọi đoạn mã khó phân loại vào một nơi; hãy hỏi **quy tắc thuộc miền nào và ai chịu trách nhiệm duy trì**.
+Names like `Utils`, `CommonHelper`, or `Manager` can be reasonable if their scope is genuinely well defined, but they often hide overly broad responsibilities. Do not move every hard-to-categorize snippet into one bucket; ask **which domain the rule belongs to and who is responsible for maintaining it**.
 
-### 8.3. Dùng interface cho mọi lớp dù không tạo ranh giới
+### 8.3. Adding an Interface for Every Class Without Creating a Boundary
 
-Việc thêm một interface chỉ có một triển khai không tự động làm coupling giảm. Interface có ích khi **diễn đạt nhu cầu của bên sử dụng**, cô lập chi tiết thay đổi hoặc cho phép kiểm thử và thay thế phù hợp. Nếu không đem lại ích lợi rõ, một lớp cụ thể với API nhỏ có thể dễ hiểu hơn.
+Adding an interface with only one implementation does not automatically reduce coupling. An interface is useful when it **expresses a consumer's need**, isolates changing details, or enables appropriate testing and substitution. If it brings no clear benefit, a concrete class with a small API can be easier to understand.
 
-### 8.4. Che giấu việc phụ thuộc bằng một tầng trung gian vô nghĩa
+### 8.4. Hiding Dependencies Behind a Pointless Wrapper
 
-Một wrapper chỉ chuyển tiếp nguyên mọi tham số và hành vi của thư viện bên ngoài có thể không tạo ra ranh giới tốt. Nếu interface mới sao chép toàn bộ API hạ tầng, mã nghiệp vụ vẫn bị ràng buộc vào mô hình của thư viện đó. Hợp đồng nên phản ánh **nhu cầu của nghiệp vụ**, không chỉ đổi tên lớp.
+A wrapper that forwards every parameter and behavior of an external library verbatim may fail to create a good boundary. If the new interface mirrors the entire infrastructure API, business code remains tied to that library's model. A contract should reflect **business needs**, not merely rename a class.
 
-### 8.5. Chia module quá sớm
+### 8.5. Splitting Modules Too Early
 
-Một hệ thống nhỏ có thể bắt đầu với vài package rõ nghĩa. Việc xây dựng hàng chục module build, tạo sơ đồ dependency phức tạp và quy trình publish riêng có thể vượt quá lợi ích đạt được. Thiết kế nên tương xứng với quy mô, tần suất thay đổi và năng lực vận hành của nhóm.
+A small system can start with a few clearly named packages. Setting up dozens of build modules, complex dependency graphs, and separate publishing pipelines can outweigh the benefits gained. Design should match the team's scale, change frequency, and operational capacity.
 
-### 8.6. Tách lớp nhưng không giải quyết tính đúng của giao dịch
+### 8.6. Splitting Classes Without Addressing Transaction Correctness
 
-Ví dụ `CheckoutService` ghi đơn rồi gửi xác nhận. Tách repository và sender giúp quản lý phụ thuộc nhưng **không tự động bảo đảm** hai thao tác thành công cùng nhau. Phải xem xét mức đảm bảo nghiệp vụ, lỗi mạng, giao dịch, khả năng thử lại và idempotency. Ranh giới tốt là điều kiện hỗ trợ thiết kế đáng tin cậy; nó không thay thế việc xử lý lỗi.
+For example, `CheckoutService` saves the order and then sends confirmation. Separating the repository and sender helps manage dependencies, yet **does not automatically guarantee** both operations succeed together. You must consider business guarantees, network failures, transactions, retries, and idempotency. Good boundaries support reliable design; they do not replace error handling.
 
-## 9. Quy trình đặt ranh giới trách nhiệm trong thực tế
+## 9. A Practical Process for Setting Responsibility Boundaries
 
-Khi thiết kế mới hoặc cải thiện mã đang có, có thể làm theo trình tự:
+When designing new code or improving existing code, you can follow this sequence:
 
-1. **Viết mục tiêu bằng ngôn ngữ nghiệp vụ.** Ví dụ: “Tính phí giao hàng”, “Ghi nhận đơn”, “Gửi xác nhận”.
-2. **Xác định điều gì có thể thay đổi độc lập.** Chính sách phí, nơi lưu, kênh gửi và luồng điều phối có những nguồn thay đổi khác nhau.
-3. **Chọn trách nhiệm ở cấp phương thức.** Tên gọi nói lên hành vi; tránh trộn bước kỹ thuật rất thấp với quy tắc nghiệp vụ cao.
-4. **Nhóm phương thức và dữ liệu thành lớp có cohesion rõ.** Lớp sở hữu những bất biến hoặc quy tắc có liên quan chặt chẽ.
-5. **Xác định API và quyền sở hữu ở cấp mô-đun.** Công bố khả năng cần thiết, che giấu chi tiết nội bộ, chọn hướng phụ thuộc có chủ đích.
-6. **Kiểm tra đường đi của một yêu cầu thay đổi.** Thử tình huống đổi ngưỡng phí, đổi nhà cung cấp hoặc thêm kênh thông báo: phải sửa những nơi nào?
-7. **Kiểm chứng bằng bài test và thực tế bảo trì.** Có thể kiểm thử chính sách riêng, điều phối riêng, adapter riêng không? Người mới có tìm được đúng nơi sửa không?
-8. **Điều chỉnh mức chia khi có bằng chứng.** Nếu nhiều lớp trung gian gây rối hơn giúp ích, đơn giản hóa. Nếu thay đổi lan rộng liên tục, xem xét ranh giới còn sai.
+1. **Write goals in business language.** For example: "Calculate shipping fee," "Record order," "Send confirmation."
+2. **Identify what can change independently.** Fee policy, storage location, delivery channel, and orchestration flow have different change sources.
+3. **Choose method-level responsibilities.** Names should state behavior; avoid mixing very low-level technical steps with high-level business rules.
+4. **Group methods and data into classes with clear cohesion.** A class owns closely related invariants or rules.
+5. **Define module-level APIs and ownership.** Expose needed capabilities, hide internal details, and choose intentional dependency directions.
+6. **Trace the path of a change request.** Test scenarios like changing the fee threshold, switching providers, or adding a notification channel: which places must be edited?
+7. **Verify with tests and real maintenance practice.** Can the policy be tested alone, orchestration alone, and adapter alone? Can a newcomer find the right place to edit?
+8. **Adjust granularity based on evidence.** If many intermediate layers cause more confusion than help, simplify. If changes keep spreading, revisit misplaced boundaries.
 
-Không cần tối ưu mọi cấu trúc ngay từ lần viết đầu. Với phần mã ít thay đổi, một thiết kế đơn giản và rõ ràng thường tốt hơn việc dự báo quá nhiều trường hợp tương lai chưa có căn cứ.
+You do not need to optimize every structure on the first draft. For code that rarely changes, a simple and clear design is usually better than anticipating too many unsubstantiated future cases.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-**Câu 1.** Một phương thức `checkout()` gọi `calculateFee()`, `save()` và `send()`. Có chắc nó vi phạm nguyên tắc một trách nhiệm không?
+**Question 1.** A `checkout()` method calls `calculateFee()`, `save()`, and `send()`. Does it definitely violate the Single Responsibility Principle?
 
-*Gợi ý:* Không. Nếu trách nhiệm của `checkout()` là điều phối use case đặt hàng, ba lời gọi có thể thuộc cùng nhiệm vụ cấp cao. Điều cần xem xét là mỗi bước có che giấu chi tiết riêng và thứ tự, tác dụng phụ, lỗi có được kiểm soát không.
+*Hint:* No. If `checkout()`'s responsibility is orchestrating the order placement use case, the three calls can belong to the same high-level task. What to examine is whether each step hides its own details and whether ordering, side effects, and errors are controlled.
 
-**Câu 2.** Lớp `OrderManager` dài 40 dòng nhưng vừa viết SQL vừa định dạng email. Lớp `ShippingFeePolicy` dài 180 dòng nhưng chỉ xử lý nhiều quy tắc phí. Lớp nào đáng xem xét lại ranh giới trước?
+**Question 2.** `OrderManager` is 40 lines long but both writes SQL and formats emails. `ShippingFeePolicy` is 180 lines long but only handles multiple fee rules. Which class deserves a boundary review first?
 
-*Gợi ý:* `OrderManager` có dấu hiệu trộn trách nhiệm độc lập dù ít dòng. `ShippingFeePolicy` có thể vẫn gắn kết nếu tất cả phương thức cùng phục vụ chính sách phí.
+*Hint:* `OrderManager` shows signs of mixing independent responsibilities despite having fewer lines. `ShippingFeePolicy` can still be cohesive if all methods serve the shipping fee policy together.
 
-**Câu 3.** Sau khi tạo interface `OrderRepository`, đổi công nghệ lưu trữ không làm `CheckoutService` thay đổi. Điều đó chứng minh điều gì và chưa chứng minh điều gì?
+**Question 3.** After introducing the `OrderRepository` interface, swapping storage technology no longer changes `CheckoutService`. What does that prove, and what does it not prove?
 
-*Gợi ý:* Đây là dấu hiệu tách được mã điều phối khỏi chi tiết lưu trữ. Nhưng chưa chứng minh adapter mới hoạt động đúng, hợp đồng xử lý lỗi phù hợp hay giao dịch đáng tin cậy.
+*Hint:* It indicates that orchestration code has been decoupled from storage details. However, it does not prove that the new adapter works correctly, that the error-handling contract is adequate, or that the transaction is reliable.
 
-**Câu 4.** Hai mô-đun không import nhau, nhưng đều ghi trực tiếp vào cùng bảng đơn hàng. Có thể kết luận coupling thấp không?
+**Question 4.** Two modules do not import each other, yet both write directly to the same orders table. Can we conclude coupling is low?
 
-*Gợi ý:* Không. Chúng còn phụ thuộc vào cấu trúc dữ liệu và quy tắc thay đổi trạng thái. Cần xác định chủ sở hữu dữ liệu và hợp đồng thao tác.
+*Hint:* No. They still depend on the data structure and state transition rules. Data ownership and operational contracts need to be defined.
 
-**Câu 5.** Có nên tách `ShippingFeePolicy` thành một microservice ngay khi muốn dễ kiểm thử hơn không?
+**Question 5.** Should `ShippingFeePolicy` be extracted into a microservice right away just to make it easier to test?
 
-*Gợi ý:* Thường không cần. Một lớp hoặc module trong cùng ứng dụng với API rõ và kiểm thử riêng đã có thể đạt mục tiêu. Tách thành dịch vụ độc lập làm tăng độ phức tạp mạng, vận hành và tính nhất quán.
+*Hint:* Usually unnecessary. A class or module within the same application with a clear API and dedicated tests can already achieve that goal. Splitting into an independent service adds network, operational, and consistency complexity.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Ranh giới trách nhiệm tốt cho biết một phương thức thực hiện hành vi gì, một lớp sở hữu nhóm quy tắc nào và một mô-đun cung cấp khả năng nào cho phần còn lại của hệ thống.** Phương thức nên có mục đích rõ, lớp nên có cohesion cao, mô-đun nên công bố hợp đồng cần thiết và che giấu chi tiết triển khai.
+**Good responsibility boundaries clarify what behavior a method performs, which group of rules a class owns, and what capability a module provides to the rest of the system.** Methods should have clear purposes, classes should have high cohesion, and modules should expose necessary contracts while hiding implementation details.
 
-Hãy đánh giá ranh giới bằng một câu hỏi cụ thể: **Khi một yêu cầu thay đổi, những phần nào thật sự cần thay đổi theo?** Nếu thay đổi thường xuyên lan sang những phần không liên quan, đó là dấu hiệu phải xem lại trách nhiệm và hướng phụ thuộc. Một cấu trúc hợp lý giúp mã nguồn **dễ hiểu, dễ kiểm thử và dễ thay đổi an toàn** trong quá trình phát triển lâu dài.
+Evaluate boundaries with one concrete question: **When a requirement changes, which parts truly need to change with it?** If changes frequently ripple into unrelated parts, that is a sign to revisit responsibilities and dependency directions. A sound structure makes source code **easier to understand, easier to test, and safer to change** over long-term development.

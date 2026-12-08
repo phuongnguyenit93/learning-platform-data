@@ -1,81 +1,81 @@
-# Cross-cluster replication, leader và follower
+# Cross-Cluster Replication, Leader, and Follower
 
-Cross-cluster replication (CCR) cho phép một Elasticsearch cluster sao chép dữ liệu từ index trên cluster khác. Cluster chứa dữ liệu gốc đóng vai trò **leader**; cluster nhận bản sao chứa **follower index**. Follower cập nhật bất đồng bộ theo các thay đổi trên leader và có thể phục vụ truy vấn tìm kiếm tại một vị trí khác, hỗ trợ đọc gần nguồn người dùng hoặc chuẩn bị dữ liệu cho kịch bản disaster recovery.
+Cross-cluster replication (CCR) allows an Elasticsearch cluster to replicate data from indices on another cluster. The cluster holding the source data acts as the **leader**; the cluster receiving copies holds the **follower index**. The follower asynchronously updates according to changes on the leader and can serve search queries in another location, supporting local reads close to users or preparing data for disaster recovery scenarios.
 
-CCR là cơ chế sao chép một chiều ở cấp index. Nó không tự tạo một hệ thống multi-master, không giải quyết xung đột khi hai cluster cùng ghi và không tự động chuyển ứng dụng sang cluster dự phòng. Muốn dùng CCR cho tính sẵn sàng liên cluster, cần thiết kế kết nối, quyền truy cập, độ trễ sao chép và quy trình promotion follower thành index có thể ghi.
+CCR is a unidirectional replication mechanism at the index level. It does not automatically create a multi-master system, does not resolve conflicts when two clusters write simultaneously, and does not automatically switch applications to a standby cluster. To use CCR for cross-cluster availability, you must design connections, access permissions, replication lag monitoring, and the procedure for promoting a follower into a writable index.
 
-Bài học này thuộc module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục, tìm kiếm toàn văn và phân tích dữ liệu document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java hoặc Spring Data Elasticsearch. Trong chương **Sẵn sàng và liên cluster**, bài này tập trung vào mô hình leader/follower, thiết lập remote cluster, tạo follower index, theo dõi replication lag và xử lý failover.
+This lesson belongs to the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module teaches indexing, full-text search, and document data analysis, from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search, alongside hands-on shard administration, query optimization, security, backups, and Java or Spring Data Elasticsearch integration. Within the **Cross-Cluster Availability** chapter, this lesson focuses on the leader/follower model, configuring remote clusters, creating follower indices, monitoring replication lag, and handling failover.
 
-## 1. Mô hình leader và follower
+## 1. Leader and follower model
 
-Một CCR topology cơ bản có hai cluster:
+A basic CCR topology involves two clusters:
 
-- **Leader cluster:** tiếp nhận thao tác ghi của ứng dụng và lưu dữ liệu chuẩn trong leader index.
-- **Follower cluster:** kết nối đến leader cluster, đọc các operation đã được ghi trên leader và áp dụng chúng vào follower index.
-- **Remote cluster alias:** tên kết nối mà follower cluster dùng để tham chiếu leader cluster.
-- **Follower index:** index nhận dữ liệu sao chép. Khi đang follow, index này được Elasticsearch quản lý và không nhận thao tác ghi document trực tiếp từ ứng dụng.
+- **Leader cluster:** receives application write operations and stores authoritative data in the leader index.
+- **Follower cluster:** connects to the leader cluster, reads operations written on the leader, and applies them to the follower index.
+- **Remote cluster alias:** connection name used by the follower cluster to reference the leader cluster.
+- **Follower index:** index receiving replicated data. While following, this index is managed by Elasticsearch and rejects direct document write operations from applications.
 
-Luồng dữ liệu:
+Data flow:
 
 ~~~mermaid
 flowchart LR
-    APP[Ứng dụng ghi] --> LI[Leader index]
-    LI -->|Operation history và checkpoint| CCR[CCR trên follower cluster]
+    APP[Write application] --> LI[Leader index]
+    LI -->|Operation history and checkpoints| CCR[CCR on follower cluster]
     CCR --> FI[Follower index]
-    QUERY[Ứng dụng đọc tại vùng B] --> FI
-    QUERY2[Ứng dụng đọc tại vùng A] --> LI
+    QUERY[Read application in Region B] --> FI
+    QUERY2[Read application in Region A] --> LI
 ~~~
 
-Leader tiếp tục nhận ghi trong khi follower đọc các thay đổi mới và cập nhật dần. Vì sao chép bất đồng bộ, follower có thể chậm hơn leader một khoảng thời gian. Khoảng chậm này phụ thuộc tốc độ ghi, mạng, tải CPU/đĩa, số shard và khả năng xử lý của follower cluster.
+The leader continues accepting writes while the follower reads new changes and updates incrementally. Because replication is asynchronous, the follower can lag behind the leader by some duration. That delay depends on write rate, networking, CPU/disk load, shard count, and the follower cluster's processing capacity.
 
-Một leader index có thể được nhiều follower index trên các cluster khác nhau theo dõi. Mỗi follower index có một leader index nguồn tại một thời điểm. Nếu cần thay đổi hướng replication, phải thực hiện quy trình dừng follow và cấu hình lại có kiểm soát.
+A single leader index can be followed by multiple follower indices on different clusters. Each follower index has one source leader index at a time. If you need to reverse replication direction, you must execute a controlled unfollow and reconfiguration procedure.
 
-### Những gì CCR giải quyết và không giải quyết
+### What CCR solves and does not solve
 
-CCR sao chép dữ liệu index và operation history cần thiết để follower bắt kịp leader. Mapping update được đồng bộ theo cơ chế CCR; các index settings và tài nguyên cấp cluster cần được kiểm tra và quản lý riêng theo phiên bản.
+CCR replicates index data and the operation history required for the follower to catch up with the leader. Mapping updates are synchronized by CCR; index settings and cluster-level resources must be verified and managed separately per version.
 
-CCR không tự động sao chép toàn bộ cấu hình của cluster. Những thành phần sau cần có kế hoạch triển khai riêng:
+CCR does not automatically replicate the entire cluster configuration. The following components require separate deployment plans:
 
-- Index templates và component templates.
-- Ingest pipelines và các script phụ thuộc.
-- ILM/SLM policies, lifecycle và retention.
-- Users, roles, API keys, certificates và security settings.
-- Cluster settings, node roles, allocation awareness và repository.
-- Cấu hình ứng dụng, alias routing và secrets.
+- Index templates and component templates.
+- Ingest pipelines and dependent scripts.
+- ILM/SLM policies, lifecycle, and retention.
+- Users, roles, API keys, certificates, and security settings.
+- Cluster settings, node roles, allocation awareness, and repositories.
+- Application configurations, alias routing, and secrets.
 
-Vì vậy, một follower index có dữ liệu đầy đủ vẫn có thể chưa sẵn sàng phục vụ ứng dụng nếu template, pipeline, quyền truy cập hoặc cấu hình truy vấn phụ thuộc chưa được chuẩn bị.
+Therefore, a follower index with complete data may still not be ready to serve applications if templates, pipelines, access permissions, or dependent query configurations have not been prepared.
 
-## 2. Điều kiện trước khi bật CCR
+## 2. Prerequisites before enabling CCR
 
-Trước khi tạo follower index, kiểm tra các điều kiện ở cả hai cluster.
+Before creating a follower index, check the conditions on both clusters.
 
-**Phiên bản và subscription.** Xác nhận phiên bản leader và follower nằm trong ma trận tương thích CCR của phiên bản Elasticsearch đang triển khai. CCR là tính năng phụ thuộc subscription/license; cần xác nhận quyền sử dụng ở cả môi trường liên quan trước khi triển khai production.
+**Version and subscription.** Confirm that the leader and follower versions fall within the CCR compatibility matrix for your Elasticsearch version. CCR is a subscription/license-dependent feature; verify entitlement across all involved environments before production deployment.
 
-**Leader index đang hoạt động.** Index nguồn phải tồn tại và ở trạng thái có thể đọc. Xác nhận index không bị đóng, không bị xóa và có shard primary hoạt động bình thường.
+**Active leader index.** The source index must exist and be readable. Confirm the index is not closed, not deleted, and has normally functioning primary shards.
 
-**Soft deletes.** CCR dựa vào lịch sử operation được giữ trong Lucene soft deletes để follower có thể đọc thay đổi kể từ checkpoint trước. Các index được tạo trên Elasticsearch hiện đại thường bật soft deletes theo mặc định. Kiểm tra index nguồn:
+**Soft deletes.** CCR relies on operation history retained in Lucene soft deletes so the follower can read changes since the prior checkpoint. Indices created on modern Elasticsearch versions typically enable soft deletes by default. Inspect the source index:
 
 ~~~http
 GET orders/_settings?filter_path=*.settings.index.soft_deletes.enabled,*.settings.index.soft_deletes.retention_lease.period
 ~~~
 
-Nếu index cũ không đáp ứng yêu cầu soft deletes, cần đánh giá khả năng tạo index mới và reindex dữ liệu trước khi dùng CCR. Không tự thay đổi một setting nền tảng trên index đang hoạt động mà chưa xác minh điều kiện và tác động theo phiên bản.
+If an older index does not meet soft deletes requirements, evaluate creating a new index and reindexing data before using CCR. Do not modify a foundational setting on a live index without verifying version-specific conditions and impacts.
 
-**History retention và retention lease.** Follower dùng retention lease để yêu cầu leader giữ lại operation history cần thiết cho quá trình đồng bộ. Nếu follower bị ngắt kết nối lâu hơn khoảng thời gian lịch sử còn có thể khôi phục, nó có thể không tiếp tục incremental replication theo cách thông thường và cần recovery hoặc khởi tạo lại. Cần đặt thời gian giữ lịch sử phù hợp với thời gian gián đoạn dự kiến và theo dõi lease.
+**History retention and retention leases.** The follower uses retention leases to ask the leader to keep the operation history needed for synchronization. If the follower disconnects longer than the recoverable history window, it may not be able to resume incremental replication normally and will require recovery or re-initialization. Set history retention appropriately for expected outages and monitor leases.
 
-**Mạng và bảo mật.** Follower cluster phải kết nối được tới remote cluster interface của leader. Cấu hình TLS, trust chain, chứng thư hoặc cơ chế xác thực được phiên bản hỗ trợ. Dùng quyền tối thiểu cần thiết cho replication và không chia sẻ tài khoản quản trị cluster cho ứng dụng.
+**Network and security.** The follower cluster must be able to reach the leader's remote cluster interface. Configure TLS, trust chains, certificates, or authentication mechanisms supported by the version. Use least-privilege permissions for replication and do not share cluster admin accounts with applications.
 
-**Tài nguyên.** Dự trù CPU, heap, disk I/O và network cho leader lẫn follower. CCR tạo thêm công việc đọc operation history ở leader và ghi dữ liệu trên follower. Nhiều follower hoặc nhiều index được follow có thể làm tăng đáng kể tải.
+**Resources.** Provision CPU, heap, disk I/O, and network for both leader and follower. CCR adds work to read operation history on the leader and write data on the follower. Many followers or many followed indices can significantly increase load.
 
-## 3. Thiết lập remote cluster từ follower
+## 3. Setting up the remote cluster from the follower
 
-Remote cluster connection được cấu hình trên cluster đóng vai trò follower, vì follower chủ động kết nối tới leader để lấy thay đổi.
+The remote cluster connection is configured on the cluster acting as the follower, because the follower actively connects to the leader to pull changes.
 
-Trước hết, chọn một alias dễ nhận biết, chẳng hạn **leader-prod**. Alias này chỉ là tên tham chiếu trong cấu hình; nó không nhất thiết phải trùng cluster name.
+First, choose a recognizable alias, such as **leader-prod**. This alias is merely a reference name in configuration; it does not have to match the cluster name.
 
-Elasticsearch hỗ trợ các chế độ kết nối remote cluster tùy phiên bản và topology. Với chế độ sniff, follower dùng một hoặc nhiều seed address để khám phá các node có thể phục vụ remote cluster connection. Địa chỉ và port phải trỏ tới remote cluster interface được cấu hình trên leader.
+Elasticsearch supports remote cluster connection modes depending on version and topology. In sniff mode, the follower uses one or more seed addresses to discover nodes capable of serving remote cluster connections. Addresses and ports must point to the remote cluster interface configured on the leader.
 
-Ví dụ cấu hình seed trong follower cluster:
+Example seed configuration in the follower cluster:
 
 ~~~json
 PUT _cluster/settings
@@ -96,9 +96,9 @@ PUT _cluster/settings
 }
 ~~~
 
-Các địa chỉ và port ở trên chỉ là ví dụ. Port của remote cluster interface phụ thuộc cấu hình và phiên bản; không mặc định dùng HTTP REST port 9200. Một số triển khai cũ sử dụng transport port, trong khi các phiên bản mới có remote cluster interface riêng.
+The addresses and ports above are examples only. The remote cluster interface port depends on configuration and version; do not default to the HTTP REST port 9200. Some older deployments use the transport port, whereas newer versions use a dedicated remote cluster interface.
 
-Trong mạng chỉ cho phép kết nối qua một proxy, có thể dùng proxy mode nếu phiên bản hỗ trợ:
+In networks allowing connections only through a proxy, you can use proxy mode if supported by the version:
 
 ~~~json
 PUT _cluster/settings
@@ -111,34 +111,34 @@ PUT _cluster/settings
 }
 ~~~
 
-Chỉ cấu hình một mode phù hợp với topology thực tế. Với sniff mode, các node được khám phá phải có địa chỉ mà follower truy cập được. Với proxy mode, proxy phải chuyển tiếp đúng giao thức remote cluster và port được leader công bố.
+Configure only one mode matching your actual topology. With sniff mode, discovered nodes must have addresses reachable by the follower. With proxy mode, the proxy must properly forward the remote cluster protocol and port advertised by the leader.
 
-Sau khi cập nhật cấu hình, kiểm tra kết nối:
+After updating settings, verify the connection:
 
 ~~~http
 GET _remote/info
 ~~~
 
-Phản hồi cho biết alias, trạng thái kết nối và các thông tin remote cluster mà phiên bản hiện tại cung cấp. Nếu alias không xuất hiện hoặc trạng thái kết nối không ổn định, kiểm tra DNS, firewall, port, TLS certificate, xác thực và log của cả hai cluster.
+The response indicates the alias, connection status, and remote cluster details provided by the current version. If the alias does not appear or connection status is unstable, check DNS, firewalls, ports, TLS certificates, authentication, and logs on both clusters.
 
-### Bảo mật kết nối liên cluster
+### Securing cross-cluster connections
 
-Không mở remote cluster interface ra Internet công cộng nếu không có lớp bảo vệ phù hợp. Ưu tiên private network, firewall allowlist, TLS và xác thực hai phía theo khả năng của phiên bản.
+Do not expose the remote cluster interface to the public Internet without proper protection. Prefer private networks, firewall allowlists, TLS, and mutual authentication as supported by the version.
 
-Nếu phiên bản hỗ trợ remote cluster API key, tạo key với quyền cross-cluster replication tối thiểu và cấu hình credential bằng secure settings. Không đặt secret trong persistent cluster settings, file Markdown, shell history hoặc metadata snapshot. Với cơ chế chứng thư, bảo đảm follower tin cậy CA và danh tính của remote endpoint được xác minh đúng.
+If the version supports remote cluster API keys, create a key with minimal cross-cluster replication permissions and configure credentials using secure settings. Never place secrets in persistent cluster settings, Markdown files, shell history, or snapshot metadata. With certificate-based mechanisms, ensure the follower trusts the CA and verifies the remote endpoint's identity properly.
 
-Phân tách quyền theo vai trò:
+Segregate privileges by role:
 
-- Trên leader: chỉ cấp quyền đọc và quyền remote replication cần thiết cho follower.
-- Trên follower: chỉ cấp quyền quản lý CCR và follower index cho operator hoặc automation cần thiết.
-- Với ứng dụng đọc: cấp quyền search trên follower index; không cấp quyền quản lý replication.
-- Với ứng dụng ghi: ghi vào leader index theo kiến trúc đã chọn; không ghi trực tiếp vào follower index đang follow.
+- On the leader: grant only the read and remote replication privileges required by the follower.
+- On the follower: grant CCR and follower index management privileges only to operators or required automation.
+- For read applications: grant search permissions on follower indices; do not grant replication management permissions.
+- For write applications: write to the leader index per the chosen architecture; never write directly to an active follower index.
 
-## 4. Tạo follower index
+## 4. Creating a follower index
 
-Sau khi remote cluster connection hoạt động, tạo follower index trên follower cluster bằng Follow Index API. Follower index thường được tạo tự động bởi API; tên follower phải chưa tồn tại và không xung đột với index hoặc alias hiện có.
+Once the remote cluster connection is active, create the follower index on the follower cluster using the Follow Index API. The follower index is normally created automatically by the API; the follower name must not already exist or conflict with existing indices or aliases.
 
-Ví dụ, follower cluster tạo index **orders-replica** theo dõi index **orders** trên remote cluster alias **leader-prod**:
+For example, the follower cluster creates index **orders-replica** following index **orders** on remote cluster alias **leader-prod**:
 
 ~~~json
 PUT orders-replica/_ccr/follow
@@ -151,21 +151,21 @@ PUT orders-replica/_ccr/follow
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- **remote_cluster** là alias đã cấu hình trên follower cluster.
-- **leader_index** là tên index nguồn trên leader cluster.
-- **settings** là settings dành cho follower index khi khởi tạo; hãy chọn replica count phù hợp với topology của follower cluster.
+- **remote_cluster** is the alias configured on the follower cluster.
+- **leader_index** is the source index name on the leader cluster.
+- **settings** are settings for the follower index upon creation; choose a replica count appropriate for the follower cluster's topology.
 
-Khi API chấp nhận request, Elasticsearch bắt đầu tạo và đồng bộ follower index. Request khởi tạo thành công không có nghĩa toàn bộ dữ liệu đã được sao chép xong. Cần theo dõi CCR stats và chờ follower bắt kịp checkpoint mong muốn trước khi đưa vào phục vụ.
+When the API accepts the request, Elasticsearch begins creating and synchronizing the follower index. A successful initiation request does not mean all data has finished copying. Monitor CCR stats and wait for the follower to reach the desired checkpoint before serving production traffic.
 
-Follower index đang follow được quản lý bởi CCR và chỉ đọc đối với thao tác ghi document thông thường. Nếu ứng dụng cần ghi dữ liệu, phải thực hiện promotion theo quy trình unfollow trước.
+An active follower index is managed by CCR and is read-only for normal document writes. If applications need to write data, you must promote it via the unfollow procedure first.
 
-### Tạo follower cho nhiều index
+### Creating followers for multiple indices
 
-Có thể tạo từng follower index bằng Follow Index API hoặc dùng auto-follow để tự động theo dõi các leader index mới khớp pattern. Auto-follow hữu ích cho log hoặc index được tạo định kỳ theo ngày.
+You can create follower indices individually via the Follow Index API or use auto-follow to automatically follow new leader indices matching a pattern. Auto-follow is useful for logs or indices rolled over periodically by day.
 
-Ví dụ tạo auto-follow pattern:
+Example creating an auto-follow pattern:
 
 ~~~json
 PUT _ccr/auto_follow/logs-from-leader
@@ -179,104 +179,104 @@ PUT _ccr/auto_follow/logs-from-leader
 }
 ~~~
 
-Với cấu hình này, các leader index mới khớp pattern sẽ được follower cluster tự động theo dõi và tạo follower index theo tên mẫu. Tên follower trong ví dụ được thêm prefix **replica-**.
+With this configuration, new leader indices matching the pattern are automatically followed by the follower cluster, creating follower indices using the target name pattern. The follower name in this example gets the **replica-** prefix.
 
-Xem các auto-follow pattern:
+List auto-follow patterns:
 
 ~~~http
 GET _ccr/auto_follow
 ~~~
 
-Xem chi tiết một pattern:
+Inspect a specific pattern:
 
 ~~~http
 GET _ccr/auto_follow/logs-from-leader
 ~~~
 
-Xóa pattern khi không muốn tự động theo dõi các index mới:
+Delete a pattern when you no longer want to automatically follow new indices:
 
 ~~~http
 DELETE _ccr/auto_follow/logs-from-leader
 ~~~
 
-Xóa auto-follow pattern không đồng nghĩa xóa những follower index đã được tạo trước đó. Cần quản lý vòng đời các follower index hiện có bằng quy trình riêng.
+Deleting an auto-follow pattern does not delete follower indices created previously. Manage the lifecycle of existing follower indices through a separate process.
 
-## 5. Theo dõi trạng thái và replication lag
+## 5. Monitoring status and replication lag
 
-Sau khi tạo follower index, kiểm tra trạng thái bằng CCR stats:
+After creating a follower index, inspect status using CCR stats:
 
 ~~~http
 GET orders-replica/_ccr/stats
 ~~~
 
-Có thể xem thống kê của các follower index trên cluster:
+You can view statistics for follower indices across the cluster:
 
 ~~~http
 GET _ccr/stats
 ~~~
 
-Thông tin thường dùng để điều tra gồm:
+Commonly inspected diagnostic fields include:
 
-- **leader_global_checkpoint:** checkpoint cao nhất đã được leader xác nhận cho shard.
-- **follower_global_checkpoint:** checkpoint đã được follower áp dụng.
-- **last_requested_seq_no:** sequence number gần nhất follower yêu cầu từ leader.
-- **operations_read / operations_written:** số operation đã đọc hoặc ghi trong khoảng thống kê được API cung cấp.
-- **read_exceptions / write_exceptions:** lỗi phát sinh trong quá trình đọc từ leader hoặc ghi vào follower.
-- **fatal_exception:** lỗi nghiêm trọng khiến shard follower không thể tiếp tục theo dõi bình thường.
-- **time_since_last_read_millis:** thời gian kể từ lần đọc gần nhất, nếu trường này có trong phiên bản đang chạy.
+- **leader_global_checkpoint:** highest checkpoint confirmed by the leader for the shard.
+- **follower_global_checkpoint:** checkpoint applied by the follower.
+- **last_requested_seq_no:** most recent sequence number requested by the follower from the leader.
+- **operations_read / operations_written:** count of operations read or written within the statistics scope provided by the API.
+- **read_exceptions / write_exceptions:** errors encountered while reading from the leader or writing to the follower.
+- **fatal_exception:** severe error preventing the follower shard from continuing normal following.
+- **time_since_last_read_millis:** time since the last read, if present in the running version.
 
-Tên và cấu trúc trường có thể thay đổi theo phiên bản Elasticsearch. Hãy đọc phản hồi đầy đủ của API đang triển khai và thiết lập dashboard dựa trên các trường thực tế.
+Field names and structures can vary by Elasticsearch version. Inspect the full API response of your deployed version and build dashboards around the actual fields.
 
-### Đọc checkpoint đúng cách
+### Interpreting checkpoints properly
 
-Chênh lệch giữa leader global checkpoint và follower global checkpoint giúp ước lượng lượng operation follower còn phải áp dụng. Đây là độ trễ theo sequence number, không phải số giây chậm chính xác. Tốc độ ghi trên leader có thể thay đổi rất lớn, vì vậy cần kết hợp checkpoint lag với thời gian từ lần đọc gần nhất, timestamp của document mới nhất và metric mạng.
+The difference between the leader global checkpoint and follower global checkpoint helps estimate the number of operations the follower still needs to apply. This is a sequence-number lag, not an exact number of seconds behind. Write rates on the leader can fluctuate dramatically, so combine checkpoint lag with time since last read, timestamps of the newest documents, and network metrics.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Chỉ số | Leader | Follower |
+| Metric | Leader | Follower |
 |---|---:|---:|
 | Global checkpoint | 125000 | 124700 |
-| Chênh lệch |  | 300 operation |
+| Difference |  | 300 operations |
 
-Trong ví dụ, follower đang cách leader khoảng 300 operation tại shard được đo. Nếu leader ghi 10 operation/giây, lag này có thể được xử lý nhanh; nếu leader đang ghi 10.000 operation/giây, con số 300 có thể rất nhỏ so với tốc độ hiện tại. Luôn theo dõi xu hướng lag qua nhiều lần đo.
+In this example, the follower trails the leader by roughly 300 operations on the measured shard. If the leader writes 10 operations/second, this lag clears quickly; if the leader writes 10,000 operations/second, 300 is negligible relative to the current write rate. Always track lag trends across multiple observations.
 
-### Phân biệt replication lag và search freshness
+### Distinguishing replication lag from search freshness
 
-Follower index có thể nhận operation nhưng ứng dụng chưa nhìn thấy document ngay lập tức do refresh interval và refresh behavior. Do đó:
+A follower index may receive operations while applications do not see documents immediately due to refresh intervals and refresh behavior. Therefore:
 
-- Replication lag phản ánh mức follower chưa áp dụng kịp lịch sử ghi từ leader.
-- Search freshness phản ánh thời điểm dữ liệu mới trở nên nhìn thấy qua search.
-- End-to-end freshness còn phụ thuộc pipeline ingest, thời gian xử lý ở leader và mạng.
+- Replication lag reflects how far behind the follower is in applying write history from the leader.
+- Search freshness reflects when new data becomes visible via search.
+- End-to-end freshness also depends on ingest pipelines, processing time on the leader, and networking.
 
-Nếu follower checkpoint đã bắt kịp nhưng truy vấn vẫn chưa thấy document mới, kiểm tra refresh và cách ứng dụng đọc. Nếu checkpoint lag tăng liên tục, điều tra kết nối, tốc độ xử lý follower và tải leader.
+If follower checkpoints have caught up but queries still miss new documents, check refreshes and how applications read. If checkpoint lag grows continuously, investigate connectivity, follower processing throughput, and leader load.
 
-## 6. Vận hành follower index
+## 6. Operating follower indices
 
-CCR có các thao tác điều khiển để tạm dừng, tiếp tục hoặc chấm dứt việc follow.
+CCR provides control operations to pause, resume, or terminate following.
 
-### Tạm dừng replication
+### Pausing replication
 
-Dùng Pause Follow API khi cần bảo trì hoặc chuẩn bị thay đổi có kiểm soát:
+Use the Pause Follow API when maintenance is needed or when preparing a controlled change:
 
 ~~~http
 POST orders-replica/_ccr/pause_follow
 ~~~
 
-Pause follow ngăn follower tiếp tục lấy operation mới trong lúc tạm dừng. Follower vẫn giữ dữ liệu đã nhận và có thể tiếp tục phục vụ truy vấn theo chính sách của ứng dụng. Trong thời gian pause, lag sẽ tăng nếu leader tiếp tục ghi.
+Pause follow prevents the follower from pulling new operations while paused. The follower retains already-received data and can continue serving queries per application policy. During a pause, lag increases if the leader continues accepting writes.
 
-### Tiếp tục replication
+### Resuming replication
 
-Sau khi xử lý xong nguyên nhân tạm dừng, tiếp tục:
+After resolving the cause of the pause, resume:
 
 ~~~http
 POST orders-replica/_ccr/resume_follow
 ~~~
 
-Sau khi resume, kiểm tra CCR stats để xác nhận follower tiếp tục đọc operation và lag giảm dần. Nếu lịch sử cần thiết không còn trên leader hoặc có fatal exception, resume có thể không đủ; cần điều tra nguyên nhân và đánh giá recovery.
+After resuming, inspect CCR stats to confirm the follower resumes reading operations and lag decreases. If the required history is no longer available on the leader or a fatal exception occurred, resuming may be insufficient; investigate the cause and evaluate recovery.
 
-### Chấm dứt follow để chuyển thành index độc lập
+### Terminating follow to convert into a standalone index
 
-Khi muốn follower trở thành index độc lập có thể ghi, cần hoàn thành quy trình unfollow. Trước tiên pause replication, sau đó đóng follower index và gọi Unfollow API:
+When you want the follower to become an independent writable index, complete the unfollow procedure. First pause replication, then close the follower index and call the Unfollow API:
 
 ~~~http
 POST orders-replica/_ccr/pause_follow
@@ -290,104 +290,104 @@ POST orders-replica/_close
 POST orders-replica/_ccr/unfollow
 ~~~
 
-Unfollow chuyển follower index thành index thông thường và chấm dứt quan hệ replication. Thao tác này cần được thực hiện theo đúng thứ tự và điều kiện của phiên bản Elasticsearch. Sau đó kiểm tra trạng thái index và mở lại nếu quy trình phiên bản yêu cầu trước khi ứng dụng bắt đầu ghi.
+Unfollow turns the follower index into a regular index and terminates the replication relationship. This operation must be executed in the exact sequence and preconditions required by your Elasticsearch version. Afterward, check index status and reopen it if required by your version's procedure before applications start writing.
 
-Không ghi document vào follower index khi nó vẫn đang follow. Không gọi unfollow khi chưa pause và close theo yêu cầu API. Đây là thay đổi kiến trúc có ảnh hưởng đến khả năng tiếp tục replication, vì vậy cần có kế hoạch promotion, traffic switch và đường lui.
+Never write documents to a follower index while it is still following. Never call unfollow without pausing and closing first as required by the API. This is an architectural change that affects replication continuity, so plan promotion, traffic switching, and rollback paths carefully.
 
-## 7. Promotion follower khi leader gặp sự cố
+## 7. Promoting a follower during a leader outage
 
-CCR có thể cung cấp bản dữ liệu ở cluster khác, nhưng không tự động quyết định cluster nào được phép nhận ghi. Promotion follower là một quy trình vận hành và cần tránh split brain.
+CCR can provide a copy of data in another cluster, but it does not automatically decide which cluster is permitted to accept writes. Follower promotion is an operational procedure that must avoid split brain.
 
-Một kịch bản disaster recovery có thể gồm:
+A disaster recovery scenario may include:
 
-1. **Xác nhận sự cố leader:** xác định leader thực sự không thể phục vụ và phân biệt sự cố mạng tạm thời với mất cluster.
-2. **Fencing leader:** bảo đảm leader cũ không tiếp tục nhận ghi từ ứng dụng trong lúc promotion. Có thể cần chặn traffic, thu hồi route hoặc dùng cơ chế điều phối hạ tầng.
-3. **Đánh giá replication lag:** kiểm tra checkpoint cuối cùng của follower và xác định mức dữ liệu có thể mất so với leader.
-4. **Pause follow:** tạm dừng quan hệ replication để cố định trạng thái follower.
-5. **Close và unfollow:** chuyển follower index thành index độc lập theo quy trình CCR.
-6. **Kiểm tra index:** xác nhận index mở, mapping, số document, alias, quyền truy cập và truy vấn cần thiết.
-7. **Chuyển traffic:** cập nhật alias, service discovery hoặc cấu hình ứng dụng để đọc/ghi tại cluster được promotion.
-8. **Theo dõi sau chuyển đổi:** giám sát lỗi ghi, search latency, cluster health và dung lượng.
-9. **Lập kế hoạch tái lập replication:** khi leader cũ phục hồi, không cho hai phía cùng nhận ghi. Chọn một nguồn dữ liệu chuẩn rồi thiết kế hướng replication mới hoặc đồng bộ lại bằng quy trình có kiểm soát.
+1. **Confirm leader outage:** determine that the leader is genuinely unable to serve and distinguish a transient network issue from cluster loss.
+2. **Fence the leader:** ensure the old leader stops accepting writes from applications during promotion. This may require blocking traffic, revoking routes, or using infrastructure orchestration.
+3. **Assess replication lag:** inspect the follower's last checkpoint and determine potential data loss relative to the leader.
+4. **Pause follow:** pause the replication relationship to freeze the follower state.
+5. **Close and unfollow:** convert the follower index into an independent index following the CCR procedure.
+6. **Verify the index:** confirm the index is open, and check mappings, document counts, aliases, permissions, and required queries.
+7. **Switch traffic:** update aliases, service discovery, or application configurations to read/write against the promoted cluster.
+8. **Monitor post-cutover:** monitor write errors, search latency, cluster health, and disk capacity.
+9. **Plan replication re-establishment:** when the old leader recovers, never allow both sides to write simultaneously. Choose one authoritative data source and design the new replication direction or resynchronize via a controlled procedure.
 
-Điểm quan trọng là bước fencing. Nếu leader cũ và follower đã promotion cùng nhận ghi, hai bản dữ liệu sẽ phân kỳ. CCR không tự hợp nhất các thay đổi hoặc giải quyết conflict giữa hai cluster.
+The critical step is fencing. If both the old leader and the promoted follower accept writes, the two datasets will diverge. CCR does not automatically merge changes or resolve conflicts between two clusters.
 
-### Ước lượng RPO và RTO
+### Estimating RPO and RTO
 
-- **RPO** phụ thuộc thời điểm operation cuối cùng đã được follower áp dụng trước khi leader gặp sự cố. Checkpoint lag và timestamp dữ liệu giúp ước lượng phần dữ liệu có thể mất.
-- **RTO** phụ thuộc thời gian phát hiện sự cố, fencing, pause/unfollow, xác minh index, chuyển traffic và kiểm tra ứng dụng.
+- **RPO** depends on the timestamp of the last operation applied by the follower before the leader failed. Checkpoint lag and data timestamps help estimate potential data loss.
+- **RTO** depends on incident detection time, fencing, pause/unfollow, index verification, traffic switching, and application validation.
 
-Hãy diễn tập failover định kỳ trong môi trường kiểm thử. Một follower index có trạng thái healthy chưa chứng minh quy trình promotion và chuyển traffic có thể hoàn thành trong RTO yêu cầu.
+Practice failover regularly in a testing environment. A healthy follower index does not prove that promotion and traffic switching can complete within the required RTO.
 
-## 8. Các lỗi CCR thường gặp
+## 8. Common CCR errors
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Remote alias không kết nối | DNS, firewall, port hoặc TLS sai | Remote info, log node, certificate và remote interface |
-| Follow API bị từ chối | Thiếu quyền, sai alias hoặc leader index không khả dụng | Security privileges, tên index và cluster health |
-| Follower không bắt kịp | Mạng chậm, leader ghi nhanh hoặc follower thiếu tài nguyên | CCR stats, CPU, disk I/O và network |
-| Lag tăng liên tục | Throughput follower thấp hơn tốc độ ghi leader | So sánh operation rate, shard distribution và node capacity |
-| Có fatal exception | Lỗi không thể retry theo trạng thái hiện tại | Đọc exception chi tiết và log hai cluster |
-| Resume không tiếp tục | Operation history không còn hoặc lỗi cấu hình vẫn tồn tại | Retention lease, soft deletes và CCR stats |
-| Ứng dụng không thấy dữ liệu mới | Refresh delay hoặc replication lag | Checkpoint, refresh và timestamp document |
-| Không ghi được vào follower | Index vẫn đang follow | Pause, close, unfollow theo quy trình promotion |
+| Remote alias fails to connect | Misconfigured DNS, firewall, port, or TLS | Remote info, node logs, certificates, and remote interface |
+| Follow API rejected | Insufficient privileges, wrong alias, or leader index unavailable | Security privileges, index name, and cluster health |
+| Follower cannot keep up | Slow network, high leader write rate, or under-provisioned follower | CCR stats, CPU, disk I/O, and network |
+| Lag increases continuously | Follower throughput is lower than leader write rate | Compare operation rates, shard distribution, and node capacity |
+| Fatal exception present | Non-retryable error in current state | Read detailed exception and logs from both clusters |
+| Resume fails to continue | Operation history expired or configuration error persists | Retention leases, soft deletes, and CCR stats |
+| Applications miss new data | Refresh delay or replication lag | Checkpoints, refresh, and document timestamps |
+| Cannot write to follower | Index is still following | Pause, close, unfollow per promotion procedure |
 
-Một số nguyên nhân cụ thể:
+Specific root causes include:
 
-- Leader index không bật soft deletes hoặc history retention không đủ cho thời gian gián đoạn.
-- Remote cluster connection bị mất do certificate hết hạn hoặc thay đổi mạng.
-- Follower cluster hết dung lượng, shard unassigned hoặc node quá tải.
-- Leader index bị xóa, đóng hoặc thay đổi ngoài quy trình.
-- Follower index bị ứng dụng cố ghi trực tiếp.
-- Subscription hoặc quyền cross-cluster replication không còn hợp lệ.
-- Phiên bản hai cluster không nằm trong ma trận tương thích.
+- The leader index lacks soft deletes enabled or history retention is too short for the outage duration.
+- Remote cluster connectivity was lost due to expired certificates or network changes.
+- The follower cluster ran out of disk space, has unassigned shards, or has overloaded nodes.
+- The leader index was deleted, closed, or altered out of band.
+- Applications attempted to write directly to the follower index.
+- Subscription or cross-cluster replication privileges became invalid.
+- Versions of the two clusters are not in the compatibility matrix.
 
-Khi điều tra, thu thập CCR stats, cluster health, remote info và log của node liên quan. Không xóa follower index hoặc tạo lại follow một cách vội vàng trước khi xác định dữ liệu nào đã được sao chép và liệu operation history còn đủ để tiếp tục.
+When investigating, collect CCR stats, cluster health, remote info, and logs from relevant nodes. Never hastily delete the follower index or recreate the follow relationship before determining what data has been replicated and whether sufficient operation history remains to continue.
 
-## 9. Thiết kế topology và capacity
+## 9. Topology and capacity design
 
-CCR làm tăng tải trên cả leader và follower. Cần tính capacity cho các thành phần sau:
+CCR increases load on both the leader and follower. Provision capacity for the following components:
 
 **Leader cluster:**
 
-- Disk read để cung cấp operation history và phục vụ search hiện tại.
-- CPU và heap cho replication request, indexing và search.
-- Network outbound đến các follower.
-- Retention lease và lượng lịch sử cần giữ trong thời gian follower gián đoạn.
+- Disk reads to serve operation history alongside active search traffic.
+- CPU and heap for replication requests, indexing, and search.
+- Outbound network traffic to followers.
+- Retention leases and historical data retained during follower outages.
 
 **Follower cluster:**
 
-- Network inbound từ leader.
-- CPU, heap, disk write và merge để áp dụng operation.
-- Dung lượng cho follower primary và replica.
-- Search workload của ứng dụng đọc tại vùng follower.
-- Headroom cho recovery và backlog khi follower bắt kịp.
+- Inbound network traffic from the leader.
+- CPU, heap, disk writes, and segment merges to apply operations.
+- Storage capacity for follower primaries and replicas.
+- Search workload from read applications in the follower's region.
+- Headroom for recovery and backlog catch-up.
 
-Một leader có nhiều follower có thể tạo tải đọc và network đáng kể. Hãy đo throughput, lag và tài nguyên khi tăng số follower thay vì suy ra năng lực chỉ từ một thử nghiệm nhỏ.
+One leader serving multiple followers can generate substantial read and network load. Measure throughput, lag, and resource utilization as follower counts increase rather than extrapolating capacity from a small test.
 
-### Phân vùng theo workload
+### Partitioning by workload
 
-Không nhất thiết phải replicate mọi index. Chọn index theo yêu cầu:
+Not every index needs to be replicated. Select indices based on requirements:
 
-- Dữ liệu cần đọc gần người dùng ở vùng địa lý khác.
-- Dữ liệu cần có bản sao ở cluster DR.
-- Index cần tách tải search khỏi cluster ghi.
-- Dữ liệu cần phục vụ báo cáo hoặc analytics ở môi trường riêng.
+- Data needed for low-latency reads close to users in another region.
+- Data requiring copies on a DR cluster.
+- Indices needing search load offloaded from the write cluster.
+- Data needed for reporting or analytics in a separate environment.
 
-Không replicate system index hoặc dữ liệu nội bộ của Elasticsearch theo cách tùy tiện. Dùng cơ chế backup/restore feature state hoặc triển khai cấu hình phù hợp với từng tính năng.
+Do not arbitrarily replicate system indices or internal Elasticsearch data. Use feature-state backup/restore mechanisms or deploy appropriate configurations per feature.
 
-## 10. Ví dụ triển khai end-to-end
+## 10. End-to-end deployment example
 
-Giả sử hệ thống có hai cluster:
+Suppose a system has two clusters:
 
-- **cluster-a:** nhận ghi đơn hàng và chứa index orders.
-- **cluster-b:** phục vụ truy vấn ở vùng khác và dự phòng khi cluster-a gặp sự cố.
-- **leader-prod:** remote cluster alias được cấu hình trên cluster-b.
-- **orders-replica:** follower index trên cluster-b.
+- **cluster-a:** handles order writes and holds the `orders` index.
+- **cluster-b:** serves queries in another region and acts as standby when cluster-a fails.
+- **leader-prod:** remote cluster alias configured on cluster-b.
+- **orders-replica:** follower index on cluster-b.
 
-Quy trình thực hiện:
+Implementation steps:
 
-**Bước 1 — Xác minh leader index trên cluster-a**
+**Step 1 — Verify the leader index on cluster-a**
 
 ~~~http
 GET _cluster/health/orders
@@ -397,7 +397,7 @@ GET _cluster/health/orders
 GET orders/_settings?filter_path=*.settings.index.soft_deletes.enabled,*.settings.index.soft_deletes.retention_lease.period
 ~~~
 
-**Bước 2 — Cấu hình remote cluster trên cluster-b**
+**Step 2 — Configure the remote cluster on cluster-b**
 
 ~~~json
 PUT _cluster/settings
@@ -411,13 +411,13 @@ PUT _cluster/settings
 }
 ~~~
 
-**Bước 3 — Xác minh kết nối trên cluster-b**
+**Step 3 — Verify connection on cluster-b**
 
 ~~~http
 GET _remote/info
 ~~~
 
-**Bước 4 — Tạo follower index trên cluster-b**
+**Step 4 — Create the follower index on cluster-b**
 
 ~~~json
 PUT orders-replica/_ccr/follow
@@ -430,13 +430,13 @@ PUT orders-replica/_ccr/follow
 }
 ~~~
 
-**Bước 5 — Theo dõi replication**
+**Step 5 — Monitor replication**
 
 ~~~http
 GET orders-replica/_ccr/stats
 ~~~
 
-**Bước 6 — Kiểm tra dữ liệu đọc trên follower**
+**Step 6 — Verify read queries on the follower**
 
 ~~~json
 GET orders-replica/_search
@@ -455,25 +455,24 @@ GET orders-replica/_search
 }
 ~~~
 
-Sau khi follower bắt kịp, ứng dụng đọc có thể được cấu hình truy vấn trên cluster-b. Ứng dụng ghi tiếp tục ghi vào leader cluster-a. Khi failover, phải thực hiện fencing và promotion theo quy trình đã kiểm thử trước khi chuyển luồng ghi sang cluster-b.
+Once the follower catches up, read applications can be configured to query cluster-b. Write applications continue writing to leader cluster-a. Upon failover, perform fencing and promotion per tested procedures before shifting write traffic to cluster-b.
 
-## 11. Checklist vận hành CCR
+## 11. CCR operational checklist
 
-- [ ] Phiên bản và subscription hỗ trợ CCR đã được xác nhận.
-- [ ] Leader index đáp ứng điều kiện soft deletes và retention lease.
-- [ ] Remote cluster alias được cấu hình trên follower cluster.
-- [ ] Mạng, remote cluster interface, TLS và xác thực đã được kiểm tra.
-- [ ] Quyền replication và quyền quản lý follower tuân theo least privilege.
-- [ ] Follower index được tạo bằng Follow Index API.
-- [ ] Ứng dụng không ghi trực tiếp vào follower index đang follow.
-- [ ] CCR stats được thu thập và có cảnh báo cho lag, exception, fatal exception.
-- [ ] Replication lag được đánh giá cùng tốc độ ghi và search freshness.
-- [ ] Dung lượng và throughput được kiểm tra ở cả leader lẫn follower.
-- [ ] Index templates, pipelines, lifecycle và security configuration có kế hoạch đồng bộ riêng.
-- [ ] Auto-follow pattern được giới hạn theo đúng naming convention.
-- [ ] Quy trình pause, close và unfollow đã được thử nghiệm.
-- [ ] Kịch bản fencing, promotion và traffic switch đã được diễn tập.
-- [ ] Có kế hoạch tái lập replication sau khi leader cũ phục hồi.
+- [ ] Version and subscription support for CCR confirmed.
+- [ ] Leader index satisfies soft deletes and retention lease requirements.
+- [ ] Remote cluster alias configured on the follower cluster.
+- [ ] Network, remote cluster interface, TLS, and authentication verified.
+- [ ] Replication and follower management permissions follow least privilege.
+- [ ] Follower index created via the Follow Index API.
+- [ ] Applications never write directly to an active follower index.
+- [ ] CCR stats collected with alerts for lag, exceptions, and fatal exceptions.
+- [ ] Replication lag evaluated alongside write rate and search freshness.
+- [ ] Storage and throughput capacity verified on both leader and follower.
+- [ ] Separate synchronization plans exist for index templates, pipelines, lifecycle policies, and security configurations.
+- [ ] Auto-follow patterns restricted to strict naming conventions.
+- [ ] Pause, close, and unfollow procedures tested.
+- [ ] Fencing, promotion, and traffic switch scenarios rehearsed.
+- [ ] Plan ready to re-establish replication once the old leader recovers.
 
-CCR giúp đưa dữ liệu đến cluster khác và giảm thời gian chuẩn bị khi cần chuyển dịch vụ. Hiệu quả phụ thuộc vào kết nối ổn định, operation history được giữ đủ lâu, follower có capacity để bắt kịp và quy trình promotion được diễn tập. Hãy xem leader là nguồn ghi chuẩn trong vận hành bình thường, theo dõi lag liên tục và chỉ chuyển quyền ghi sau khi đã cô lập nguồn cũ.
-
+CCR brings data to another cluster and reduces preparation time when shifting services. Effectiveness depends on stable connections, sufficiently retained operation history, follower capacity to keep up, and rehearsed promotion workflows. Treat the leader as the authoritative write source in normal operations, monitor lag continuously, and shift write authority only after isolating the old source.

@@ -1,46 +1,46 @@
-# Nguồn nóng và lạnh
+# Hot and Cold Publishers
 
-## Lựa chọn nguồn nóng hoặc lạnh cho sự kiện, I/O và trạng thái
+## Choosing Hot or Cold Sources for Events, I/O, and State
 
-Trong mô-đun **REACTIVE_PROGRAMMING**, ta học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Với Reactor, `Mono` và `Flux` giúp mô tả nguồn dữ liệu, kết hợp toán tử, điều khiển scheduler, xử lý lỗi và kiểm thử pipeline. Khi thiết kế một nguồn dữ liệu, một quyết định có ảnh hưởng lớn đến hành vi toàn hệ thống là chọn **Publisher cold (nguồn lạnh)** hay **Publisher hot (nguồn nóng)**.
+In the **REACTIVE_PROGRAMMING** module, we learn reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure. With Reactor, `Mono` and `Flux` help describe data sources, compose operators, control schedulers, handle errors, and test pipelines. When designing a data source, a decision with major impact on overall system behavior is choosing a **cold Publisher** or a **hot Publisher**.
 
-Nguồn cold thường tạo một lần thực thi độc lập cho mỗi Subscriber. Nguồn hot thường chia sẻ một quá trình phát tín hiệu giữa nhiều Subscriber; người đăng ký muộn có thể chỉ nhận phần sự kiện phát từ thời điểm họ tham gia, trừ khi nguồn có cơ chế lưu hoặc phát lại. Không có lựa chọn nào luôn đúng. Ta cần xem xét ý nghĩa của dữ liệu, thời điểm Subscriber xuất hiện, chi phí I/O, yêu cầu không bỏ lỡ sự kiện, hành vi khi retry và cách quản lý trạng thái dùng chung.
+A cold source typically creates an independent execution for each Subscriber. A hot source typically shares a single signal-emission process across multiple Subscribers; late subscribers may receive only events emitted from the time they join, unless the source has a storage or replay mechanism. Neither option is always right. We must consider the meaning of the data, when Subscribers appear, I/O cost, requirements against losing events, retry behavior, and how shared state is managed.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt cold và hot Publisher dựa trên vòng đời phát dữ liệu và hành vi khi có nhiều Subscriber.
-- Chọn nguồn phù hợp cho tác vụ I/O, luồng sự kiện trực tiếp và trạng thái mới nhất.
-- Dự đoán ảnh hưởng của nhiều subscription đối với truy vấn, tác dụng phụ và chi phí tài nguyên.
-- Sử dụng `share`, `replay`, `cache` và `Sinks.Many` đúng mục đích.
-- Chọn chính sách cho Subscriber đến muộn, Subscriber xử lý chậm và sự kiện không được phép mất.
-- Kiểm thử hành vi cold/hot, chia sẻ, phát lại và cancellation bằng Reactor Test.
+- Distinguish cold and hot Publishers based on data emission lifecycle and multi-Subscriber behavior.
+- Choose the appropriate source for I/O operations, live event streams, and latest state.
+- Predict the impact of multiple subscriptions on queries, side effects, and resource costs.
+- Use `share`, `replay`, `cache`, and `Sinks.Many` for their intended purposes.
+- Choose policies for late-arriving Subscribers, slow Subscribers, and events that must not be lost.
+- Test cold/hot behavior, sharing, replay, and cancellation using Reactor Test.
 
-## 1. Cold và hot mô tả vòng đời của nguồn
+## 1. Cold and Hot Describe Source Lifecycles
 
-Điểm khác biệt quan trọng nhất là mối quan hệ giữa subscription và quá trình phát dữ liệu.
+The most important difference is the relationship between subscriptions and the data emission process.
 
-**Cold Publisher** thường bắt đầu một lần thực thi mới khi mỗi Subscriber đăng ký. Mỗi Subscriber nhận một luồng riêng, thường bắt đầu từ đầu nguồn. Ví dụ quen thuộc là `Flux.fromIterable(list)`, `Mono.fromCallable(...)` hoặc một Publisher truy vấn dữ liệu được tạo theo từng subscription.
+A **Cold Publisher** usually starts a new execution when each Subscriber subscribes. Each Subscriber receives its own stream, typically starting from the beginning of the source. Familiar examples are `Flux.fromIterable(list)`, `Mono.fromCallable(...)`, or a data-querying Publisher created per subscription.
 
-**Hot Publisher** chia sẻ một nguồn phát đang diễn ra hoặc một quá trình phát chung giữa các Subscriber. Nguồn có thể đã phát trước khi một Subscriber đăng ký. Subscriber mới thường chỉ quan sát những tín hiệu từ thời điểm tham gia, trừ khi nguồn có chính sách replay hoặc lưu lịch sử.
+A **Hot Publisher** shares an ongoing emitter or a common emission process across Subscribers. The source may already have emitted before a Subscriber subscribes. New Subscribers typically observe only signals from the time they join, unless the source has a replay or history retention policy.
 
-| Đặc điểm | Cold Publisher | Hot Publisher |
+| Characteristic | Cold Publisher | Hot Publisher |
 |---|---|---|
-| Quan hệ với subscription | Mỗi subscription thường khởi động một lần thực thi riêng | Các Subscriber có thể cùng quan sát một quá trình phát |
-| Subscriber đến muộn | Thường nhận luồng từ đầu | Có thể bỏ lỡ phần đã phát trước khi đăng ký |
-| Tác dụng phụ ở nguồn | Có thể lặp lại theo số subscription | Thường thuộc một quá trình phát chung |
-| Demand và cancellation | Mỗi subscription có nhu cầu và vòng đời riêng | Nguồn cần chính sách phối hợp nhiều Subscriber |
-| Trường hợp thường gặp | Truy vấn, tính toán, request/response | Sự kiện trực tiếp, cập nhật trạng thái chung, nguồn dùng chung |
-| Điều cần quyết định | Có chấp nhận chạy lại công việc cho mỗi Subscriber không? | Cần replay, buffer, drop hay lưu bền vững không? |
+| Relationship with subscription | Each subscription typically starts its own execution | Subscribers can observe a single emission process together |
+| Late-arriving Subscriber | Typically receives the stream from the beginning | May miss items emitted before subscribing |
+| Side effects at source | May repeat according to subscription count | Typically belong to one shared emission process |
+| Demand and cancellation | Each subscription has its own demand and lifecycle | Source needs a policy coordinating multiple Subscribers |
+| Common use cases | Queries, computations, request/response | Live events, shared state updates, shared sources |
+| Decision required | Is re-running the work per Subscriber acceptable? | Is replay, buffering, dropping, or durable storage needed? |
 
-Cold/hot là đặc tính hành vi của Publisher, không chỉ là tên của một lớp. Một nguồn có thể bắt đầu cold rồi được chia sẻ bằng toán tử để nhiều Subscriber dùng chung một subscription upstream. Một nguồn hot cũng có thể cung cấp replay để Subscriber đến muộn nhận lại một phần lịch sử.
+Cold/hot is a behavioral property of a Publisher, not merely a class name. A source may start cold and then be shared via operators so multiple Subscribers share one upstream subscription. A hot source may also provide replay so late Subscribers receive a portion of history.
 
-## 2. Chọn nguồn cho tác vụ I/O
+## 2. Choosing Sources for I/O Operations
 
-Với một thao tác request/response, cold Publisher thường là lựa chọn tự nhiên. Mỗi subscription biểu diễn một lần thực hiện yêu cầu. Điều này phù hợp khi mỗi lần gọi cần kết quả độc lập hoặc cần đọc trạng thái mới nhất từ hệ thống bên ngoài.
+For a request/response operation, a cold Publisher is usually the natural choice. Each subscription represents one execution of the request. This fits when each call needs an independent result or needs to read the latest state from an external system.
 
-Ví dụ, một request WebClient được mô tả bằng Publisher:
+For example, a WebClient request described as a Publisher:
 
 ~~~java
 Mono<Customer> customer =
@@ -50,20 +50,20 @@ Mono<Customer> customer =
         .bodyToMono(Customer.class);
 ~~~
 
-Với cách dùng thông thường, HTTP request được thực hiện khi Publisher được subscribe. Nếu cùng biến `customer` được subscribe hai lần, ứng dụng có thể gửi hai HTTP request. Vì thế, không nên giả định một biến `Mono` chỉ chạy một lần.
+With standard usage, the HTTP request executes when the Publisher is subscribed. If the same `customer` variable is subscribed twice, the application may send two HTTP requests. Therefore, never assume a `Mono` variable executes only once.
 
-Một nguồn repository reactive cũng thường được tiêu thụ theo subscription:
+A reactive repository source is also typically consumed per subscription:
 
 ~~~java
 Flux<Order> pendingOrders =
     orderRepository.findByStatus(OrderStatus.PENDING);
 ~~~
 
-Mỗi subscription có thể mở một lần truy vấn hoặc một lần đọc mới tùy adapter và cách triển khai repository. Điều này hữu ích nếu hai tác vụ cần đọc dữ liệu độc lập, nhưng có thể gây tải lặp nếu vô tình subscribe nhiều lần.
+Each subscription may open a new query or read depending on the adapter and repository implementation. This is useful if two tasks need to read data independently, but can cause duplicate load if subscribed multiple times inadvertently.
 
-### Khi cần chia sẻ một lần gọi I/O
+### When You Need to Share One I/O Call
 
-Giả sử hai thành phần cần cùng một kết quả cấu hình và việc gọi dịch vụ cấu hình tốn kém. Có thể chia sẻ kết quả bằng `cache()`:
+Suppose two components need the same configuration result and calling the configuration service is expensive. You can share the result using `cache()`:
 
 ~~~java
 Mono<Configuration> configuration =
@@ -71,26 +71,26 @@ Mono<Configuration> configuration =
         .cache();
 ~~~
 
-Trong ví dụ, nguồn được tạo khi subscription đầu tiên đến; `cache()` lưu tín hiệu đã phát để các Subscriber sau dùng lại kết quả đã cache. Điều này thay đổi ngữ nghĩa từ việc mỗi Subscriber thực hiện nguồn độc lập sang việc chia sẻ một kết quả.
+In this example, the source is created when the first subscription arrives; `cache()` stores the emitted signal so subsequent Subscribers reuse the cached result. This changes semantics from each Subscriber executing the source independently to sharing a single result.
 
-Trước khi dùng cache, cần xác định:
+Before using cache, determine:
 
-- Dữ liệu có thay đổi thường xuyên không và thời gian hiệu lực là bao lâu?
-- Kết quả rỗng hoặc lỗi có được lưu lại không?
-- Cache có được làm mới khi có thay đổi hay chỉ tồn tại trong vòng đời đối tượng?
-- Có chấp nhận dùng cùng một kết quả cho nhiều request không?
+- Does the data change frequently, and how long is it valid?
+- Are empty results or errors cached?
+- Is the cache refreshed upon change, or does it exist only for the object's lifetime?
+- Is using the same result across multiple requests acceptable?
 
-Không nên cache một thao tác có tác dụng phụ như thanh toán hoặc ghi nhận giao dịch chỉ để tránh nhiều subscription. Cần thiết kế idempotency và chính sách nghiệp vụ riêng. Chia sẻ kết quả không thay thế bảo đảm chống thực hiện trùng ở phía dịch vụ.
+Do not cache an operation with side effects such as payment or transaction recording merely to avoid multiple subscriptions. Design idempotency and dedicated business policies. Sharing a result does not replace duplicate-execution protection at the service layer.
 
-### Khi cần chia sẻ một request đang chạy
+### When You Need to Share an In-Flight Request
 
-Đôi khi nhiều Subscriber đến gần như cùng lúc và cần cùng theo dõi một lần gọi đang diễn ra. Các toán tử chia sẻ có thể giúp tránh tạo nhiều subscription upstream. Tuy nhiên, phải phân biệt chia sẻ một lần thực thi đang hoạt động với cache kết quả trong thời gian dài. Hãy chọn chính sách dựa trên số lượng Subscriber, thời điểm tham gia, hành vi khi tất cả Subscriber rời đi và việc có cần phát lại kết quả cho người đến sau hay không.
+Sometimes multiple Subscribers arrive nearly simultaneously and need to observe a single ongoing call together. Sharing operators can help avoid creating multiple upstream subscriptions. However, distinguish sharing an active execution from caching results over a long period. Choose the policy based on Subscriber count, arrival timing, behavior when all Subscribers leave, and whether results must be replayed to latecomers.
 
-## 3. Chọn nguồn cho sự kiện trực tiếp
+## 3. Choosing Sources for Live Events
 
-Sự kiện từ giao diện, cảm biến, WebSocket, callback hệ thống hoặc một luồng thông báo đang chạy thường có đặc tính hot. Nguồn phát sự kiện theo thời gian, còn Subscriber có thể tham gia hoặc rời đi ở những thời điểm khác nhau.
+Events from UIs, sensors, WebSockets, system callbacks, or a running notification stream usually have hot characteristics. The source emits events over time, while Subscribers can join or leave at different moments.
 
-Ví dụ, một bộ phát sự kiện trong ứng dụng có thể dùng `Sinks.Many`:
+For example, an in-application event emitter can use `Sinks.Many`:
 
 ~~~java
 Sinks.Many<OrderEvent> sink =
@@ -115,24 +115,24 @@ if (result.isFailure()) {
 }
 ~~~
 
-Với sink multicast, các Subscriber đang tham gia cùng quan sát những sự kiện được phát. `tryEmitNext` trả về kết quả để ứng dụng có thể nhận biết trường hợp phát không thành công, chẳng hạn do trạng thái sink hoặc quy tắc phát đồng thời. Trong ứng dụng thực tế, cần xử lý kết quả phát thay vì bỏ qua.
+With a multicast sink, participating Subscribers observe emitted events together. `tryEmitNext` returns a result so the application can detect cases where emission fails—for example, due to sink state or concurrent emission rules. In real applications, handle emission results instead of ignoring them.
 
-Một Subscriber đăng ký sau khi sự kiện đã phát thường không nhận lại sự kiện cũ từ multicast sink này. Nếu dashboard cần trạng thái hiện tại ngay khi mở màn hình, chỉ dùng một luồng sự kiện trực tiếp có thể chưa đủ. Ta cần gửi thêm snapshot trạng thái hoặc chọn nguồn có replay giá trị mới nhất.
+A Subscriber subscribing after an event was emitted generally does not receive older events from this multicast sink. If a dashboard needs current state as soon as the screen opens, using only a live event stream may not suffice. You need to supply a state snapshot as well or choose a source that replays the latest value.
 
-### Không phải mọi sự kiện hot đều không thể phát lại
+### Not All Hot Events Are Unreplayable
 
-Hot không đồng nghĩa dữ liệu chắc chắn mất khi Subscriber đến muộn. Một message broker có thể lưu sự kiện trong thời gian dài và cho consumer đọc lại từ offset hoặc vị trí đã lưu. Một nguồn có thể replay một số phần tử gần nhất. Một adapter có thể tạo Publisher cold cho mỗi consumer dù dữ liệu gốc đến từ broker.
+Hot does not mean data is inevitably lost when a Subscriber arrives late. A message broker can store events long-term and let consumers read again from an offset or saved position. A source can replay a number of recent elements. An adapter can create a cold Publisher for each consumer even though underlying data comes from a broker.
 
-Vì vậy, khi tích hợp Kafka, message broker, WebSocket hoặc event bus, cần đọc rõ hợp đồng của adapter: subscription mới bắt đầu từ đâu, offset được quản lý thế nào, sự kiện có retention không, ack xảy ra lúc nào và Subscriber chậm sẽ ảnh hưởng đến nguồn ra sao. Nhãn hot/cold một mình không trả lời được các câu hỏi về độ bền và giao nhận.
+Therefore, when integrating Kafka, message brokers, WebSockets, or event buses, read the adapter's contract carefully: where does a new subscription start, how are offsets managed, do events have retention, when do acknowledgements occur, and how does a slow Subscriber affect the source? The hot/cold label alone does not answer durability and delivery questions.
 
-## 4. Chọn nguồn cho trạng thái dùng chung
+## 4. Choosing Sources for Shared State
 
-Trạng thái và sự kiện có mục đích khác nhau:
+State and events serve different purposes:
 
-- **Sự kiện** cho biết một điều gì đó đã xảy ra: đơn hàng được thanh toán, cảm biến phát hiện thay đổi, người dùng nhấn nút.
-- **Trạng thái** mô tả tình hình hiện tại: đơn hàng đang ở trạng thái nào, nhiệt độ hiện tại là bao nhiêu, cấu hình hiện đang áp dụng.
+- **Events** indicate that something happened: an order was paid, a sensor detected a change, a user clicked a button.
+- **State** describes the current situation: what status an order is currently in, what the current temperature is, what configuration currently applies.
 
-Nếu Subscriber mới cần biết giá trị hiện tại, ta thường cần một nguồn trạng thái có thể phát lại giá trị mới nhất. Trong Reactor, có thể minh họa bằng replay sink chỉ giữ giá trị gần nhất:
+If new Subscribers need to know the current value, we typically need a state source capable of replaying the latest value. In Reactor, this can be illustrated with a replay sink holding only the most recent value:
 
 ~~~java
 Sinks.Many<DeviceState> stateSink =
@@ -142,26 +142,26 @@ Flux<DeviceState> stateUpdates = stateSink.asFlux();
 
 stateSink.tryEmitNext(initialState);
 
-// Subscriber đến sau cũng nhận trạng thái gần nhất.
+// Late-arriving Subscribers also receive the most recent state.
 stateUpdates.subscribe(state ->
     dashboard.showState(state)
 );
 
-// Khi trạng thái thay đổi:
+// When state changes:
 stateSink.tryEmitNext(updatedState);
 ~~~
 
-`replay().latest()` giữ tín hiệu mới nhất để Subscriber đến sau nhận được snapshot gần nhất rồi tiếp tục theo dõi cập nhật mới. Đây là cách phù hợp cho trạng thái mà giá trị mới thay thế giá trị cũ.
+`replay().latest()` retains the newest signal so late-arriving Subscribers receive the most recent snapshot and then continue observing new updates. This fits state where a newer value supersedes older values.
 
-Nếu cần giữ nhiều giá trị gần nhất, có thể cân nhắc replay với giới hạn kích thước. Nếu cần lịch sử đầy đủ, một replay sink trong bộ nhớ không thay thế kho lưu trữ bền vững hoặc event log. Cần cân nhắc dung lượng, thời hạn lưu và hành vi khi ứng dụng khởi động lại.
+If multiple recent values must be kept, consider size-bounded replay. If complete history is needed, an in-memory replay sink does not replace durable storage or an event log. Consider capacity, retention duration, and behavior upon application restarts.
 
-Không nên dùng chính sách latest cho sự kiện mà mỗi phần tử đều có ý nghĩa nghiệp vụ. Ví dụ, bỏ qua một cập nhật nhiệt độ trung gian có thể chấp nhận được nếu màn hình chỉ cần giá trị mới nhất; bỏ qua một lệnh hoàn tiền hoặc một sự kiện kiểm toán thì có thể không chấp nhận được.
+Do not use a latest policy for events where every element carries business meaning. For instance, skipping an intermediate temperature update may be acceptable if a screen needs only the newest value; skipping a refund command or an audit event may be unacceptable.
 
-## 5. Chuyển một nguồn cold thành nguồn chia sẻ
+## 5. Converting a Cold Source into a Shared Source
 
-Một nguồn cold có thể được chia sẻ để tránh thực hiện lại upstream cho mỗi Subscriber. Reactor cung cấp các toán tử như `share()`, `publish()` và `replay()`.
+A cold source can be shared to avoid re-executing upstream for each Subscriber. Reactor provides operators such as `share()`, `publish()`, and `replay()`.
 
-### `share()`: chia sẻ tín hiệu giữa Subscriber đang tham gia
+### `share()`: Sharing Signals Among Participating Subscribers
 
 ~~~java
 Flux<Price> sharedPrices =
@@ -169,11 +169,11 @@ Flux<Price> sharedPrices =
         .share();
 ~~~
 
-`share()` chia sẻ một subscription upstream giữa các Subscriber cùng tham gia. Nguồn thường được kết nối khi Subscriber đầu tiên đăng ký; Subscriber đến sau nhận tín hiệu từ thời điểm tham gia, không được phát lại lịch sử đã đi qua. Vòng đời kết nối phụ thuộc số Subscriber và chính sách ref-count của toán tử.
+`share()` shares one upstream subscription among concurrently participating Subscribers. The source usually connects when the first Subscriber subscribes; late Subscribers receive signals from the time they join without replaying past history. Connection lifecycle depends on Subscriber count and the operator's ref-count policy.
 
-Dùng `share()` khi nhiều thành phần cần quan sát cùng luồng trực tiếp và không cần replay lịch sử. Ví dụ, hai thành phần cùng theo dõi giá thị trường trong thời gian chúng đang hoạt động.
+Use `share()` when multiple components need to observe the same live stream and do not need history replay. For example, two components tracking market prices together while active.
 
-### `replay()`: chia sẻ và phát lại một phần lịch sử
+### `replay()`: Sharing and Replaying Partial History
 
 ~~~java
 Flux<Price> latestPrices =
@@ -182,53 +182,53 @@ Flux<Price> latestPrices =
         .autoConnect(1);
 ~~~
 
-Ví dụ tạo một nguồn chia sẻ có replay một phần tử gần nhất. Subscriber mới có thể nhận giá trị đã phát gần nhất rồi tiếp tục nhận dữ liệu mới. `autoConnect(1)` bắt đầu kết nối khi có ít nhất một Subscriber và giữ kết nối sau khi đã được thiết lập. Do đó, nếu tất cả Subscriber rời đi, nguồn upstream vẫn có thể tiếp tục chạy. Cần có chủ sở hữu vòng đời và chính sách dừng rõ ràng cho kiểu kết nối này.
+This example creates a shared source that replays the single most recent element. New Subscribers can receive the most recently emitted value and then continue receiving new data. `autoConnect(1)` starts connecting when at least one Subscriber is present and keeps the connection alive once established. Consequently, if all Subscribers leave, the upstream source may continue running. Explicit lifecycle ownership and a shutdown policy are needed for this connection style.
 
-Các chính sách cần phân biệt:
+Policies to distinguish:
 
-| Cách dùng | Subscriber mới nhận gì? | Vòng đời nguồn |
+| Usage | What New Subscribers Receive | Source Lifecycle |
 |---|---|---|
-| Cold Publisher gốc | Thường nhận luồng mới từ đầu | Mỗi subscription có thực thi riêng |
-| `share()` | Tín hiệu từ lúc tham gia | Chia sẻ kết nối theo ref-count |
-| `replay(1).autoConnect(1)` | Giá trị gần nhất và tín hiệu mới | Kết nối sau Subscriber đầu tiên, tiếp tục chạy |
-| `cache()` trên Mono | Tín hiệu đã cache | Giữ kết quả theo chính sách cache |
+| Original Cold Publisher | Typically receives a fresh stream from the start | Each subscription has its own execution |
+| `share()` | Signals from the time of joining | Shares connection via ref-count |
+| `replay(1).autoConnect(1)` | Most recent value and new signals | Connects after first Subscriber, keeps running |
+| `cache()` on Mono | Cached signal | Retains result according to cache policy |
 
-Các toán tử này thay đổi số lần subscription upstream, cách phát lại và vòng đời kết nối. Chúng không tự tạo ra bảo đảm lưu trữ bền vững hoặc xử lý exactly-once.
+These operators alter upstream subscription count, replay behavior, and connection lifecycle. They do not automatically create durable storage guarantees or exactly-once processing.
 
-## 6. Backpressure và Subscriber xử lý chậm
+## 6. Backpressure and Slow Subscribers
 
-Với cold Publisher, mỗi Subscriber thường có demand riêng và nguồn có thể tạo dữ liệu theo nhu cầu của Subscriber đó. Với nguồn hot, tốc độ phát có thể do bên ngoài quyết định. Một cảm biến hoặc callback UI có thể phát sự kiện mà không chờ Subscriber yêu cầu thêm.
+With a cold Publisher, each Subscriber typically has its own demand and the source can produce data according to that Subscriber's demand. With a hot source, emission rate may be determined externally. A sensor or UI callback can emit events without waiting for Subscribers to request more.
 
-Khi nguồn hot nhanh hơn khả năng tiêu thụ, cần chọn chính sách rõ ràng:
+When a hot source outpaces consumption capacity, choose an explicit policy:
 
-- **Buffer:** giữ sự kiện để Subscriber xử lý sau. Cần giới hạn dung lượng và quy tắc khi đầy.
-- **Drop:** bỏ một số phần tử khi Subscriber không theo kịp. Chỉ dùng khi nghiệp vụ cho phép mất phần tử.
-- **Latest:** chỉ giữ giá trị mới nhất. Phù hợp với trạng thái hoặc dữ liệu cập nhật liên tục mà giá trị cũ không còn cần thiết.
-- **Error:** báo lỗi khi không thể tiếp nhận thêm dữ liệu, để tầng gọi xử lý quá tải.
-- **Durable queue/log:** lưu sự kiện bền vững để consumer có thể tiếp tục hoặc đọc lại sau lỗi, phù hợp với yêu cầu giao nhận quan trọng.
+- **Buffer:** hold events for Subscribers to process later. Requires capacity bounds and rules when full.
+- **Drop:** discard some elements when Subscribers cannot keep up. Use only when business rules permit losing elements.
+- **Latest:** keep only the newest value. Fits continuous state or updates where older values are no longer needed.
+- **Error:** signal an error when unable to accept more data, so the caller handles overload.
+- **Durable queue/log:** store events durably so consumers can resume or reread after failures, suitable for critical delivery requirements.
 
-Không nên chọn buffer vô hạn chỉ để tránh lỗi phát. Nếu tốc độ đầu vào luôn cao hơn tốc độ xử lý, hàng đợi sẽ tăng cho tới khi tiêu thụ hết bộ nhớ hoặc làm độ trễ vượt giới hạn. Với nguồn hot multicast, cần xem xét cả Subscriber chậm nhất và cách sink phân phối demand/buffer giữa các Subscriber.
+Do not choose an unbounded buffer just to avoid emission errors. If input rate persistently exceeds processing rate, the queue grows until memory is exhausted or latency exceeds limits. With hot multicast sources, consider both the slowest Subscriber and how the sink distributes demand/buffers across Subscribers.
 
-Ví dụ, nếu dashboard chỉ cần trạng thái mới nhất thì có thể dùng latest. Nếu audit phải ghi mọi sự kiện, không nên dùng drop/latest cho nhánh audit. Có thể tách hai nhu cầu: lưu sự kiện vào một cơ chế bền vững cho audit, đồng thời phát snapshot/latest cho dashboard.
+For example, if a dashboard needs only the latest state, latest can be used. If audit must record every event, do not use drop/latest on the audit branch. You can separate the two needs: persist events into a durable mechanism for audit while emitting snapshots/latest for the dashboard.
 
-## 7. Bảng quyết định theo loại dữ liệu
+## 7. Decision Table by Data Type
 
-| Tình huống | Lựa chọn khởi đầu | Lý do và điểm cần kiểm tra |
+| Scenario | Starting Choice | Rationale and Checks Needed |
 |---|---|---|
-| Đọc hồ sơ khách hàng theo request | Cold `Mono` | Mỗi request cần kết quả độc lập; cân nhắc cache nếu có yêu cầu dùng chung |
-| Truy vấn danh sách đơn chờ xử lý | Cold `Flux` | Mỗi lần chạy job có thể cần một lần đọc riêng; kiểm soát số subscription |
-| Gọi dịch vụ thanh toán | Cold Publisher theo từng lệnh | Mỗi lệnh là tác vụ riêng; bảo vệ bằng idempotency, timeout và retry có giới hạn |
-| Giá thị trường trực tiếp cho nhiều màn hình | Hot shared `Flux` | Tránh mở nhiều kết nối upstream; quyết định Subscriber đến muộn cần replay hay không |
-| Trạng thái thiết bị mới nhất | Hot replay latest | Subscriber mới cần snapshot hiện tại và các thay đổi tiếp theo |
-| Sự kiện kiểm toán không được mất | Durable event log/queue | Cần retention, offset/ack và khả năng đọc lại; chỉ hot in-memory không đủ |
-| Tính toán thuần túy trên mỗi request | Cold `Mono`/`Flux` | Mỗi Subscriber có kết quả độc lập, dễ kiểm thử |
-| Một lần tải cấu hình dùng chung | Cold upstream kết hợp cache có TTL | Tránh gọi lặp nhưng cần xác định thời hạn và cách làm mới |
+| Reading customer profile per request | Cold `Mono` | Each request needs an independent result; consider cache if sharing is required |
+| Querying list of pending orders | Cold `Flux` | Each job run may need a fresh read; control subscription count |
+| Calling payment service | Cold Publisher per command | Each command is a distinct task; protect with idempotency, timeouts, and bounded retries |
+| Live market prices for multiple screens | Hot shared `Flux` | Avoid opening multiple upstream connections; decide whether late Subscribers need replay |
+| Latest device state | Hot replay latest | New Subscribers need current snapshot and subsequent changes |
+| Audit events that must not be lost | Durable event log/queue | Needs retention, offset/ack, and reread capability; in-memory hot alone is insufficient |
+| Pure computation per request | Cold `Mono`/`Flux` | Each Subscriber gets an independent result, easy to test |
+| Single configuration load shared across callers | Cold upstream combined with TTL cache | Avoids repeated calls, though expiration and refresh behavior must be defined |
 
-Bảng này là điểm xuất phát. Một hệ thống có thể kết hợp nhiều kiểu: một nguồn cold thực hiện truy vấn, sau đó chia sẻ luồng kết quả; một event log bền vững cung cấp dữ liệu cho worker cold riêng; một trạng thái hot replay snapshot mới nhất.
+This table is a starting point. A system can combine multiple patterns: a cold source executes a query and then shares the result stream; a durable event log feeds separate cold workers; a hot replay state emits the latest snapshot.
 
-## 8. Rủi ro khi lựa chọn sai
+## 8. Risks of Choosing Wrong
 
-### Lặp tác dụng phụ do nhiều subscription
+### Repeated Side Effects from Multiple Subscriptions
 
 ~~~java
 Mono<Receipt> receipt =
@@ -238,7 +238,7 @@ receipt.subscribe(this::recordReceipt);
 receipt.subscribe(this::sendConfirmation);
 ~~~
 
-Nếu `charge` là cold Publisher, hai subscription có thể gửi hai lệnh thanh toán. Việc hai Subscriber cần cùng kết quả không có nghĩa họ nên thực hiện hai giao dịch. Có thể ghép các bước trong một pipeline:
+If `charge` is a cold Publisher, two subscriptions can send two payment commands. Just because two Subscribers need the same result does not mean they should execute two transactions. You can compose the steps into a single pipeline:
 
 ~~~java
 Mono<Void> workflow =
@@ -251,25 +251,25 @@ Mono<Void> workflow =
         );
 ~~~
 
-Nếu hai thành phần thực sự cần quan sát cùng một kết quả, có thể chia sẻ hoặc cache kết quả với chính sách phù hợp. Với thao tác thanh toán, vẫn cần idempotency key ở phía dịch vụ để bảo vệ trước retry, timeout và request trùng.
+If two components genuinely need to observe the same result independently, you can share or cache the result with an appropriate policy. For payment operations, an idempotency key on the service side is still necessary to guard against retries, timeouts, and duplicate requests.
 
-### Subscriber đến muộn bỏ lỡ dữ liệu
+### Late Subscribers Missing Data
 
-Nếu dùng `share()` cho luồng sự kiện và dashboard chỉ subscribe sau khi nguồn đã phát một số phần tử, dashboard không tự nhận lịch sử. Hãy xác định liệu nó cần snapshot, replay một số sự kiện hay đọc lại từ event log.
+If `share()` is used for an event stream and a dashboard subscribes only after the source has emitted some elements, the dashboard does not automatically receive history. Determine whether it needs a snapshot, replay of several events, or rereading from an event log.
 
-### Hot source sống lâu hơn thành phần sử dụng
+### Hot Source Outliving Consuming Components
 
-Một nguồn kết nối bằng `autoConnect` có thể tiếp tục chạy sau khi Subscriber cuối cùng rời đi. Nếu không quản lý vòng đời, ứng dụng có thể giữ kết nối mạng hoặc tài nguyên nền lâu hơn dự kiến. Dùng cơ chế ref-count hoặc giữ handle kết nối ở thành phần có trách nhiệm shutdown.
+A source connected via `autoConnect` can keep running after the last Subscriber leaves. Without lifecycle management, the application may keep network connections or background resources alive longer than intended. Use ref-count mechanisms or hold the connection handle in a component responsible for shutdown.
 
-### Dùng latest cho sự kiện cần xử lý đầy đủ
+### Using Latest for Events Requiring Complete Processing
 
-Chính sách latest có thể làm mất các phần tử trung gian. Điều này phù hợp khi chỉ quan tâm trạng thái mới nhất, nhưng không phù hợp với giao dịch, kiểm toán, lệnh hoặc thông điệp cần xử lý từng phần tử.
+A latest policy can drop intermediate elements. This fits when only the newest state matters, but is unsuitable for transactions, auditing, commands, or messages where every element must be processed.
 
-## 9. Kiểm thử để xác nhận hành vi cold và hot
+## 9. Testing to Verify Cold and Hot Behavior
 
-Không nên chỉ kiểm tra giá trị cuối. Hãy kiểm tra số lần nguồn được thực thi và những gì Subscriber mới nhận.
+Do not check only final values. Verify how many times the source executes and what new Subscribers receive.
 
-### Cold Publisher chạy riêng theo subscription
+### Cold Publisher Running Separately per Subscription
 
 ~~~java
 AtomicInteger executions = new AtomicInteger();
@@ -291,9 +291,9 @@ StepVerifier.create(cold)
 assertThat(executions.get()).isEqualTo(2);
 ~~~
 
-Hai subscription tạo hai lần thực thi nguồn. Đây là hành vi mong đợi của ví dụ cold Publisher.
+Two subscriptions produce two source executions. This is the expected behavior of the cold Publisher example.
 
-### Hot multicast không phát lại sự kiện đã qua
+### Hot Multicast Not Replaying Past Events
 
 ~~~java
 Sinks.Many<Integer> sink =
@@ -314,9 +314,9 @@ StepVerifier.create(hot)
     .verify();
 ~~~
 
-Ví dụ minh họa hai subscription lần lượt tham gia nguồn multicast. Subscriber thứ hai không nhận lại phần tử 1 đã phát trước đó. Trong kiểm thử thực tế, cần kiểm tra `EmitResult` của sink và thiết kế tín hiệu hoàn tất/hủy theo vòng đời nguồn.
+This example demonstrates two subscriptions joining a multicast source sequentially. The second Subscriber does not receive element 1 emitted earlier. In real tests, inspect the sink's `EmitResult` and design completion/cancellation signals according to the source's lifecycle.
 
-### Replay giá trị gần nhất cho Subscriber mới
+### Replaying the Latest Value to a New Subscriber
 
 ~~~java
 Sinks.Many<String> state =
@@ -332,54 +332,54 @@ StepVerifier.create(states)
     .verify();
 ~~~
 
-Subscriber đăng ký sau khi trạng thái đã được phát vẫn nhận giá trị mới nhất. Đây là khác biệt cần xác minh khi thiết kế nguồn trạng thái.
+A Subscriber subscribing after the state was emitted still receives the newest value. This is a key distinction to verify when designing state sources.
 
-Khi kiểm thử nguồn theo thời gian, có thể dùng `StepVerifier.withVirtualTime` để tiến thời gian ảo mà không phải chờ thực tế. Với nguồn hot có vòng đời dài, hãy xác định rõ lúc kết nối, lúc subscribe, lúc hủy và lúc kết thúc để test không bị phụ thuộc thứ tự chạy ngẫu nhiên.
+When testing time-based sources, use `StepVerifier.withVirtualTime` to advance virtual time without waiting in real time. For long-lived hot sources, clearly control connection, subscription, cancellation, and completion timing so tests do not depend on random execution order.
 
-## 10. Quy trình chọn nguồn
+## 10. Source Selection Process
 
-Khi bắt đầu thiết kế một Publisher, hãy lần lượt trả lời các câu hỏi sau:
+When starting to design a Publisher, answer the following questions in order:
 
-1. **Dữ liệu là gì?** Một kết quả request/response, một chuỗi sự kiện hay trạng thái mới nhất?
-2. **Subscriber đến lúc nào?** Có cần nhận dữ liệu từ đầu, từ thời điểm đăng ký hay cần snapshot hiện tại?
-3. **Có bao nhiêu Subscriber?** Mỗi người cần một lần thực thi riêng hay tất cả cần cùng một nguồn?
-4. **Tác dụng phụ có được phép lặp lại không?** Nếu không, phải kiểm soát số subscription và dùng idempotency khi cần.
-5. **Subscriber chậm thì sao?** Nguồn có thể giảm tốc, buffer, drop, giữ latest, báo lỗi hay phải lưu bền vững?
-6. **Cancellation có ý nghĩa gì?** Một Subscriber rời đi có được dừng nguồn chung không, hay các Subscriber khác vẫn cần nó?
-7. **Lỗi và phục hồi được quản lý ở đâu?** Cần retry nguồn, đọc lại offset, tái kết nối hay phát snapshot mới?
-8. **Cần kiểm thử điều gì?** Số lần thực thi, dữ liệu phát lại, hành vi khi Subscriber muộn, overflow và vòng đời kết nối.
+1. **What is the data?** A request/response result, an event sequence, or the latest state?
+2. **When do Subscribers arrive?** Do they need data from the beginning, from subscription time, or a current snapshot?
+3. **How many Subscribers are there?** Does each need an independent execution, or do all need the same source?
+4. **Are side effects safe to repeat?** If not, control subscription counts and use idempotency where needed.
+5. **What about slow Subscribers?** Can the source slow down, buffer, drop, keep latest, signal an error, or must it persist durably?
+6. **What does cancellation mean?** Should one Subscriber leaving stop the shared source, or do other Subscribers still need it?
+7. **Where are errors and recovery managed?** Retry the source, reread from offset, reconnect, or emit a new snapshot?
+8. **What needs to be tested?** Execution count, replayed data, late-Subscriber behavior, overflow, and connection lifecycle.
 
-Chỉ sau khi trả lời các câu hỏi này mới chọn `defer`, `share`, `replay`, `cache`, `Sinks.Many` hoặc adapter nguồn bên ngoài. Cú pháp tạo Publisher nên phản ánh chính sách dữ liệu mà nghiệp vụ yêu cầu.
+Only after answering these questions should you select `defer`, `share`, `replay`, `cache`, `Sinks.Many`, or an external source adapter. The syntax creating a Publisher should reflect the data policy required by business logic.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-- **Cold luôn tốt hơn hot:** cold phù hợp với thực thi độc lập; hot phù hợp với sự kiện hoặc trạng thái chia sẻ. Chọn theo ngữ nghĩa dữ liệu.
-- **Hot nghĩa là không thể replay:** hot source vẫn có thể giữ và phát lại một phần lịch sử hoặc giá trị mới nhất.
-- **Một biến `Mono` chỉ thực hiện một lần:** cold Mono có thể thực hiện lại theo từng subscription.
-- **`share()` tương đương cache:** share phân phối tín hiệu đang diễn ra; cache lưu tín hiệu theo chính sách cache.
-- **`replay(1)` là kho lịch sử bền vững:** replay giữ tín hiệu theo bộ nhớ và vòng đời của Publisher, không thay thế event log hoặc database.
-- **Hot multicast tự xử lý mọi Subscriber chậm:** cần chọn buffer, drop, latest, error hoặc lưu bền vững và theo dõi overflow.
-- **Mọi nguồn từ message broker đều hot theo cùng một cách:** hành vi phụ thuộc adapter, offset, retention và cách tạo consumer.
-- **Dùng cache sẽ ngăn mọi tác dụng phụ trùng:** cache chỉ thay đổi hành vi trong phạm vi Publisher instance và chính sách cache; nó không thay thế idempotency ở ranh giới nghiệp vụ.
+- **Cold is always better than hot:** cold suits independent execution; hot suits shared events or state. Choose according to data semantics.
+- **Hot means replay is impossible:** a hot source can still retain and replay partial history or the latest value.
+- **A `Mono` variable executes only once:** a cold Mono can re-execute per subscription.
+- **`share()` equals cache:** share distributes ongoing signals; cache retains signals according to a caching policy.
+- **`replay(1)` is durable history storage:** replay retains signals in memory for the Publisher's lifetime and does not replace an event log or database.
+- **Hot multicast handles all slow Subscribers automatically:** you must choose buffer, drop, latest, error, or durable persistence and monitor overflow.
+- **Every message broker source is hot in the same way:** behavior depends on the adapter, offsets, retention, and consumer creation.
+- **Using cache prevents all duplicate side effects:** cache alters behavior only within the Publisher instance and cache policy; it does not replace idempotency at business boundaries.
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercise
 
-Một hệ thống theo dõi thiết bị có hai yêu cầu:
+A device monitoring system has two requirements:
 
-- Màn hình quản trị cần hiển thị trạng thái nhiệt độ hiện tại và các thay đổi tiếp theo. Khi người vận hành mở màn hình muộn, họ vẫn cần thấy giá trị mới nhất.
-- Dịch vụ kiểm toán cần lưu mọi cảnh báo nhiệt độ vượt ngưỡng. Không được bỏ mất cảnh báo khi dịch vụ kiểm toán tạm thời xử lý chậm.
+- An admin screen must display the current temperature state and subsequent changes. When an operator opens the screen late, they still need to see the latest value.
+- An audit service must store every threshold-exceeding temperature alert. Alerts must not be dropped when the audit service is temporarily slow.
 
-Hãy đề xuất cách tổ chức nguồn:
+Propose how to organize the sources:
 
-1. Phần nào nên được mô hình hóa như luồng sự kiện, phần nào là trạng thái?
-2. Màn hình quản trị nên dùng multicast trực tiếp, replay latest hay đọc snapshot từ kho trạng thái?
-3. Vì sao chính sách latest có thể phù hợp với màn hình nhưng không phù hợp với kiểm toán?
-4. Nếu kiểm toán chậm, cần buffer có giới hạn hay hàng đợi bền vững? Điều gì xảy ra khi dung lượng đầy?
-5. Làm sao để hai Subscriber không vô tình tạo hai kết nối cảm biến hoặc hai lần đọc cùng một nguồn upstream?
-6. Hãy đề xuất các kiểm thử xác nhận Subscriber muộn nhận được trạng thái mới nhất và mọi cảnh báo được lưu đúng một lần theo khóa sự kiện.
+1. Which part should be modeled as an event stream, and which part as state?
+2. Should the admin screen use live multicast, replay latest, or read a snapshot from a state store?
+3. Why might a latest policy suit the screen but not audit?
+4. If audit is slow, is a bounded buffer or a durable queue needed? What happens when capacity fills?
+5. How do you prevent two Subscribers from accidentally creating two sensor connections or two reads from the same upstream source?
+6. Propose tests verifying that a late Subscriber receives the latest state and every alert is stored exactly once by event key.
 
-**Gợi ý:** có thể dùng một nguồn sự kiện được quản lý tập trung cho các cập nhật trực tiếp, một Publisher replay latest hoặc snapshot cho trạng thái màn hình, và một event log/queue bền vững cho cảnh báo kiểm toán. Dùng `share()` hoặc cơ chế kết nối phù hợp nếu cần chia sẻ một subscription upstream; kiểm tra vòng đời, demand, overflow và idempotency ở từng nhánh.
+**Hint:** you can use a centrally managed event source for live updates, a replay-latest Publisher or snapshot for screen state, and a durable event log/queue for audit alerts. Use `share()` or an appropriate connection mechanism if an upstream subscription must be shared; verify lifecycle, demand, overflow, and idempotency on each branch.
 
-## Kết luận
+## Conclusion
 
-Cold Publisher phù hợp khi mỗi subscription cần một lần thực thi độc lập, thường gặp ở truy vấn và request/response. Hot Publisher phù hợp khi nhiều Subscriber cùng quan sát một quá trình phát sự kiện hoặc trạng thái đang thay đổi. Khi chọn nguồn, cần xác định Subscriber đến muộn nhận gì, Subscriber chậm được xử lý ra sao, tác dụng phụ có thể lặp lại không và ai sở hữu vòng đời kết nối. `share`, `replay`, `cache` và `Sinks.Many` cung cấp những chính sách khác nhau; chúng cần được chọn theo yêu cầu dữ liệu, kết hợp với backpressure, lưu trữ bền vững và kiểm thử hành vi nhiều subscription để pipeline Reactor vận hành đúng.
+Cold Publishers fit when each subscription needs an independent execution, common in queries and request/response operations. Hot Publishers fit when multiple Subscribers observe an ongoing event emission or changing state together. When choosing a source, define what late Subscribers receive, how slow Subscribers are handled, whether side effects can repeat, and who owns the connection lifecycle. `share`, `replay`, `cache`, and `Sinks.Many` offer different policies; select them according to data requirements, combined with backpressure, durable storage, and multi-subscription behavior tests so Reactor pipelines operate correctly.

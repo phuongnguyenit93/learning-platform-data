@@ -1,34 +1,34 @@
-# Chi phí cập nhật tài liệu lớn và giới hạn kích thước trong Redis JSON
+# Large-Document Update Costs and Size Limits in Redis JSON
 
-Redis có thể lưu một tài liệu JSON hoàn chỉnh, ví dụ hồ sơ người dùng, cấu hình sản phẩm hoặc trạng thái đơn hàng. Khi ứng dụng cần sửa một thuộc tính nhỏ bên trong tài liệu lớn, cách lưu và lệnh cập nhật được chọn sẽ quyết định lượng dữ liệu phải truyền qua mạng, chi phí xử lý ở Redis và ở Java, mức sử dụng RAM, cũng như rủi ro tranh chấp giữa các request đồng thời.
+Redis can store a complete JSON document, such as a user profile, product configuration, or order status. When an application needs to modify a small attribute inside a large document, the chosen storage model and update command determine how much data travels across the network, processing cost in Redis and Java, RAM consumption, and contention risk across concurrent requests.
 
-Có **hai cách rất khác nhau** thường bị gọi chung là “lưu JSON trong Redis”:
+There are **two very different approaches** often loosely called “storing JSON in Redis”:
 
-1. **Redis String chứa văn bản JSON**: dùng `GET`/`SET` thông thường, ứng dụng thường phải lấy cả chuỗi, sửa JSON rồi ghi lại toàn bộ.
-2. **Redis JSON (RedisJSON/JSON capability)**: dùng nhóm lệnh như `JSON.SET`, `JSON.GET`, `JSON.NUMINCRBY` để thao tác theo đường dẫn bên trong tài liệu.
+1. **Redis String containing JSON text**: using regular `GET`/`SET`, where the application usually must fetch the entire string, edit the JSON, and rewrite the whole string.
+2. **Redis JSON (RedisJSON/JSON capability)**: using commands like `JSON.SET`, `JSON.GET`, and `JSON.NUMINCRBY` to operate on paths inside the document.
 
-Cách thứ hai giúp nhiều thao tác tránh phải truyền toàn bộ tài liệu giữa Redis và client, **nhưng không có nghĩa mọi cập nhật một field đều có chi phí O(1)**. Redis vẫn phải quản lý cây JSON, bộ nhớ, phân bổ lại dữ liệu, ghi nhận thay đổi và phục vụ các client khác. Tài liệu quá lớn cũng có thể trở thành **hot key**, gây tăng độ trễ và làm khó việc phân chia tải trong Redis Cluster.
+The second approach lets many operations avoid transferring the entire document between Redis and client, **but does not mean every single-field update has O(1) cost**. Redis still has to manage the JSON tree, memory, data reallocation, change tracking, and other connected clients. An oversized document can also become a **hot key**, increasing latency and making load distribution across Redis Cluster difficult.
 
-Bài thuộc chương **JSON** của mô-đun Redis về String, Hash, Set, Sorted Set, Streams, TTL, lưu bền, cache, giao dịch, replication, clustering, Java client và chẩn đoán hiệu năng. Trọng tâm là **chi phí cập nhật tài liệu lớn và giới hạn kích thước**, không phải xây dựng một trình truy vấn JSON đầy đủ.
+This lesson belongs to the **JSON** chapter of the Redis module covering String, Hash, Set, Sorted Set, Streams, TTL, persistence, caching, transactions, replication, clustering, Java clients, and performance diagnostics. The focus is **large-document update costs and size limits**, not building a full JSON query engine.
 
-> **Điều kiện môi trường:** Các lệnh có tiền tố `JSON.` cần một phiên bản/kiểu triển khai Redis **có hỗ trợ tính năng Redis JSON**, chẳng hạn Redis Stack hoặc bản phân phối có tích hợp chức năng phù hợp. Một Redis Server không có JSON capability sẽ báo `ERR unknown command 'JSON.SET'`. Không nhầm lệnh `JSON.SET` với `SET` của String.
+> **Environment prerequisite:** Commands prefixed with `JSON.` require a Redis version/deployment **with Redis JSON capability**, such as Redis Stack or a distribution integrating compatible functionality. A Redis Server without JSON capability will return `ERR unknown command 'JSON.SET'`. Do not confuse `JSON.SET` with String `SET`.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt chi phí cập nhật **String JSON nguyên khối** với **Redis JSON cập nhật theo path**.
-2. Hiểu các tầng chi phí: phân tích JSON, tìm path, thay node, phân bổ RAM, serialize response, truyền mạng, persistence và replication.
-3. Dùng `JSON.SET` ở **root** và **path**, `JSON.GET` chọn lọc, `JSON.NUMINCRBY` cùng các lệnh mảng trong bài lab.
-4. Giải thích vì sao cập nhật một nhánh nhỏ không có nghĩa kích thước tài liệu tổng thể được giới hạn hoặc mọi thao tác có chi phí hằng số.
-5. Nhận diện rủi ro của mảng lớn, document lồng nhau sâu, nhiều path match và truy vấn trả về toàn bộ tài liệu.
-6. Phân biệt giới hạn **theo byte**, số field/phần tử, độ sâu, tổng số key, RAM và thông lượng; không áp đặt nhầm giới hạn String cho JSON.
-7. Chọn khi nào nên giữ nguyên tài liệu, khi nào nên chia thành nhiều key/Hash/Stream và điều đó tác động gì tới Redis Cluster.
-8. Thiết kế benchmark, metric và chính sách vận hành để tránh cập nhật JSON lớn làm giảm p95/p99 latency.
+1. Distinguish the update cost of **monolithic String JSON** from **path-based Redis JSON updates**.
+2. Understand cost layers: JSON parsing, path lookup, node replacement, RAM allocation, response serialization, network transfer, persistence, and replication.
+3. Use `JSON.SET` at **root** and **path**, selective `JSON.GET`, `JSON.NUMINCRBY`, and array commands in lab exercises.
+4. Explain why updating a small branch does not guarantee bounded overall document size or constant-time operations.
+5. Identify risks of large arrays, deeply nested documents, multi-match paths, and full-document reads.
+6. Distinguish limits by **bytes**, field/element counts, nesting depth, total keys, RAM, and throughput; avoid mistakenly applying String limits to JSON.
+7. Decide when to keep a single document vs. split into multiple keys/Hashes/Streams and understand the impact on Redis Cluster.
+8. Design benchmarks, metrics, and operational policies to prevent large JSON updates from degrading p95/p99 latency.
 
-## 2. Mô hình dữ liệu và hai cách lưu JSON
+## 2. Data Model and Two Ways to Store JSON
 
-Giả sử hệ thống thương mại lưu một đơn hàng:
+Suppose an e-commerce system stores an order:
 
 ```json
 {
@@ -48,11 +48,11 @@ Giả sử hệ thống thương mại lưu một đơn hàng:
 }
 ```
 
-Cấu trúc này chứa một số field nhỏ như `status`, nhưng cũng có các phần có thể tăng dần như `items` hoặc `events`. Nếu một đơn hàng có hàng chục nghìn events hoặc nội dung mô tả cực dài, kích thước document có thể vượt xa phần dữ liệu mà mỗi API thực sự cần.
+This structure contains small fields like `status`, but also parts that can grow over time such as `items` or `events`. If an order accumulates tens of thousands of events or huge description fields, document size can far exceed what any individual API actually needs.
 
-### 2.1. String chứa JSON
+### 2.1. String Containing JSON
 
-Với String thường:
+With a standard String:
 
 ```bash
 redis-cli SET demo:json:string:order:1001 '{"id":"order-1001","status":"created","total":350000}'
@@ -60,24 +60,24 @@ redis-cli GET demo:json:string:order:1001
 redis-cli TYPE demo:json:string:order:1001
 ```
 
-`TYPE` trả `string`. Redis xem JSON trên đây là **một dãy byte**; `GET` không tự hiểu field `status`, còn `SET` ghi một giá trị String mới.
+`TYPE` returns `string`. Redis treats this JSON as **a sequence of bytes**; `GET` has no knowledge of the `status` field, and `SET` writes a new String value.
 
-Luồng sửa `status` phổ biến:
+Common workflow to update `status`:
 
 ```text
 GET key
-  -> tải chuỗi JSON về Java
-  -> parse toàn bộ chuỗi thành object
-  -> đổi status
-  -> serialize object thành chuỗi JSON
+  -> download JSON string to Java
+  -> parse entire string into an object
+  -> change status
+  -> serialize object back to JSON string
 SET key newJson
 ```
 
-**Chi phí đáng chú ý:** Dù chỉ thay vài byte của `status`, client có thể đọc/ghi **toàn bộ chuỗi**, parse/serialize toàn bộ và tăng nguy cơ ghi đè thay đổi của request khác nếu không dùng cơ chế kiểm soát đồng thời.
+**Notable cost:** Even when changing only a few bytes of `status`, the client may read/write **the entire string**, parse/serialize everything, and increase the risk of overwriting concurrent changes from other requests unless concurrency control is used.
 
-### 2.2. Redis JSON lưu dạng tài liệu có thể truy cập theo path
+### 2.2. Redis JSON Stored as a Path-Accessible Document
 
-Khi Redis có JSON capability:
+When Redis has JSON capability:
 
 ```bash
 redis-cli JSON.SET demo:json:order:1001 '$' '{"id":"order-1001","userId":"user-42","status":"created","total":350000,"shipping":{"city":"Da Nang","priority":false},"items":[{"sku":"sku-1","qty":2,"price":100000},{"sku":"sku-2","qty":1,"price":150000}],"events":[]}'
@@ -85,215 +85,215 @@ redis-cli JSON.GET demo:json:order:1001 '$.status'
 redis-cli TYPE demo:json:order:1001
 ```
 
-Với Redis JSONPath `$.status`, `JSON.GET` thường trả **mảng chứa các kết quả khớp**, ví dụ `["created"]`, ngay cả khi chỉ có một field được chọn. `TYPE` trả loại dữ liệu tương ứng với Redis JSON của bản triển khai, không phải `string` như cách lưu văn bản JSON ở mục trước.
+With Redis JSONPath `$.status`, `JSON.GET` typically returns an **array containing matched results**, e.g., `["created"]`, even when only one field is selected. `TYPE` returns the Redis JSON data type for that deployment, not `string` like the previous text-storage approach.
 
-Để thay field nhỏ:
+To change a small field:
 
 ```bash
 redis-cli JSON.SET demo:json:order:1001 '$.status' '"packed"'
 redis-cli JSON.GET demo:json:order:1001 '$.status'
 ```
 
-`'"packed"'` là **một giá trị JSON string hợp lệ**. Nếu truyền `packed` không có dấu nháy JSON, Redis có thể báo lỗi parse value vì đó không phải chuỗi JSON hợp lệ.
+`'"packed"'` is **a valid JSON string value**. Passing `packed` without JSON quotes can cause Redis to return a value parse error because it is not a valid JSON string.
 
-**Lợi ích chính:** Client gửi path và giá trị mới nhỏ, không phải gửi toàn bộ document qua network. Nhưng Redis vẫn thực hiện công việc trên cấu trúc dữ liệu JSON bên trong; không suy ra rằng chi phí CPU/RAM của thao tác luôn chỉ tỷ lệ đúng số byte của giá trị mới.
+**Primary benefit:** the client sends a small path and new value instead of transferring the full document over the network. However, Redis still performs work on the internal JSON data structure; do not assume CPU/RAM cost of the operation is always proportional solely to the new value's byte length.
 
-## 3. Một lần cập nhật thực tế tốn những gì?
+## 3. What Does a Real Update Actually Cost?
 
-Giả sử:
+Suppose:
 
-- `D` là kích thước tài liệu khi serialize thành JSON, tính bằng byte.
-- `d` là kích thước nhánh/giá trị cần cập nhật.
-- `P` là chi phí tìm và đánh giá đường dẫn JSONPath.
-- `M` là số vị trí mà JSONPath khớp.
-- `R` là kích thước dữ liệu trả về cho client.
+- `D` is the serialized JSON document size in bytes.
+- `d` is the size of the branch/value being updated.
+- `P` is the cost of locating and evaluating the JSONPath.
+- `M` is the number of locations matched by the JSONPath.
+- `R` is the size of data returned to the client.
 
-Các tầng chi phí có thể cùng xuất hiện:
+Multiple cost layers can add up together:
 
-| Tầng | String JSON với GET/SET | Redis JSON theo path |
+| Layer | String JSON with GET/SET | Path-based Redis JSON |
 | --- | --- | --- |
-| **Client → Redis** | Gửi lại document đầy đủ khi `SET` | Thường chỉ gửi path và giá trị cập nhật |
-| **Redis → client** | `GET` trả toàn bộ document | `JSON.GET` có thể chỉ trả nhánh được hỏi |
-| **CPU Java** | Parse và serialize document đầy đủ | Có thể chỉ parse giá trị/response nhỏ |
-| **CPU Redis** | Ghi String mới; xử lý bộ nhớ giá trị | Đánh giá path, thay đổi cây/nút JSON và quản lý cấu trúc nội bộ |
-| **RAM Redis** | Giá trị String và overhead key | Cây JSON/nút con, overhead cấu trúc và phân bổ bộ nhớ |
-| **Persistence/replication** | Ghi nhận lệnh/dữ liệu thay thế toàn khối tùy cấu hình | Ghi nhận lệnh thay đổi JSON và ảnh hưởng của dữ liệu/khung giao thức; RDB vẫn cần lưu trạng thái |
-| **Đồng thời** | Chuỗi GET–sửa–SET riêng lẻ có thể mất cập nhật | Một lệnh cập nhật path có tính nguyên tử cấp lệnh; quy trình nhiều lệnh vẫn cần kiểm soát |
+| **Client → Redis** | Resends full document on `SET` | Usually sends only path and updated value |
+| **Redis → client** | `GET` returns full document | `JSON.GET` can return only the queried branch |
+| **Java CPU** | Parses and serializes full document | Can parse only small value/response |
+| **Redis CPU** | Writes new String; handles value memory | Evaluates path, mutates JSON tree/nodes, manages internal structure |
+| **Redis RAM** | String value and key overhead | JSON tree/subnodes, structural overhead, allocator overhead |
+| **Persistence/replication** | Records full-replacement command/data per config | Records JSON mutation command and data/protocol impact; RDB still persists state |
+| **Concurrency** | Separate GET–modify–SET can lose updates | Single path-update command is command-atomic; multi-command flows still need control |
 
 ```mermaid
 flowchart LR
-    Client["Java API"] --> Choice{"Lưu JSON bằng gì?"}
-    Choice -->|"String"| Full["GET toàn bộ<br/>parse + sửa + serialize<br/>SET toàn bộ"]
-    Choice -->|"Redis JSON"| Path["JSON.SET key $.status value<br/>gửi path + giá trị mới"]
+    Client["Java API"] --> Choice{"How is JSON stored?"}
+    Choice -->|"String"| Full["GET entire doc<br/>parse + modify + serialize<br/>SET entire doc"]
+    Choice -->|"Redis JSON"| Path["JSON.SET key $.status value<br/>send path + new value"]
     Full --> Redis["Redis server"]
     Path --> Redis
     Redis --> Memory["CPU / RAM / allocator"]
     Redis --> Durable["Persistence / replication"]
 ```
 
-### 3.1. Ước lượng traffic để thấy khác biệt
+### 3.1. Traffic Estimate to See the Difference
 
-Giả sử một tài liệu JSON serialize dài **1 MiB**, trong khi cập nhật `status` chỉ cần một payload dưới **100 byte**.
+Suppose a serialized JSON document is **1 MiB**, whereas updating `status` needs a payload under **100 bytes**.
 
-- Với cách `GET + SET` String, nếu không nén và không có tối ưu khác, một lần cập nhật có thể truyền **xấp xỉ 1 MiB từ Redis về Java và 1 MiB từ Java về Redis**. Tổng dữ liệu payload khoảng 2 MiB, chưa tính metadata giao thức.
-- Với `JSON.SET key '$.status' ...`, request chứa path và giá trị mới nhỏ, và phản hồi thường nhỏ. **Traffic trên đường cập nhật** có thể giảm rất nhiều.
-- Nếu ứng dụng vẫn gọi `JSON.GET key '$'` để tải cả document ngay sau đó, ưu thế tiết kiệm traffic sẽ bị giảm tương ứng.
+- With String `GET + SET`, without compression or other optimizations, one update can transfer **roughly 1 MiB from Redis to Java and 1 MiB from Java to Redis**. Total payload is around 2 MiB, excluding protocol metadata.
+- With `JSON.SET key '$.status' ...`, the request carries a small path and new value, and the reply is tiny. **Update-path traffic** can drop dramatically.
+- If the application immediately calls `JSON.GET key '$'` to download the entire document afterwards, those traffic savings are reduced accordingly.
 
-Ở tải 100 cập nhật/giây, **chỉ phần payload GET + SET** theo giả định String có thể lên tới khoảng **200 MiB/giây** tổng hai chiều, chưa tính truy vấn khác. Đây là phép tính minh họa, không phải benchmark hoặc con số giới hạn của Redis.
+At 100 updates/second, **just the GET + SET payload** under the String assumption reaches about **200 MiB/second** combined bidirectional traffic, before counting other queries. This is an illustrative calculation, not a benchmark or Redis limit.
 
-### 3.2. Đừng đồng nhất kích thước JSON serialize với RAM nội bộ
+### 3.2. Do Not Equate Serialized JSON Size with Internal RAM
 
-Một JSON serialize dài 1 MiB **không có nghĩa** chính xác 1 MiB RAM Redis:
+A 1 MiB serialized JSON **does not equal** exactly 1 MiB of Redis RAM:
 
-- Redis JSON có thể dùng cấu trúc cây và nhiều đối tượng nội bộ.
-- Field name, node, số, array/object và allocator có overhead.
-- Giá trị có thể bị phân mảnh bộ nhớ; `used_memory_rss` có thể khác `used_memory`.
-- String JSON cũng có overhead, nhưng thường có mô hình lưu khác với cây Redis JSON.
-- Bản sao trên replica, buffer, AOF và snapshot RDB còn tăng tổng nhu cầu tài nguyên của hệ thống.
+- Redis JSON may use tree structures and multiple internal objects.
+- Field names, nodes, numbers, arrays/objects, and the allocator carry overhead.
+- Memory can fragment; `used_memory_rss` can differ from `used_memory`.
+- String JSON also has overhead, though typically with a different storage layout than a Redis JSON tree.
+- Replicas, buffers, AOF, and RDB snapshots further increase total system resource requirements.
 
-Vì thế, giới hạn thiết kế phải dựa trên **kích thước quan sát thực tế**, không chỉ độ dài file JSON trước khi ghi.
+Therefore, design limits must be based on **actually observed sizes**, not solely JSON file length before writing.
 
-## 4. `JSON.SET` ở root và cập nhật theo path
+## 4. `JSON.SET` at Root vs. Path Updates
 
-### 4.1. Thay **toàn bộ document** ở root
+### 4.1. Replacing **the Entire Document** at Root
 
 ```bash
 redis-cli JSON.SET demo:json:order:1001 '$' '{"id":"order-1001","status":"shipped","total":350000,"shipping":{"city":"Da Nang","priority":false,"address":"A1"},"items":[],"events":[]}'
 ```
 
-Đường dẫn `'$'` đại diện cho **root document**. Lệnh này thay giá trị root bằng object mới. Các field không nằm trong document mới **không còn tồn tại** ở root.
+The `'$'` path represents the **root document**. This command replaces the root value with the new object. Any fields omitted from the new document **no longer exist** at root.
 
-**Rủi ro:** Nếu request gửi lại bản object thiếu `shipping` hoặc `userId` vì dùng DTO không đầy đủ, thay root có thể **làm mất field** mà một service khác đang dùng. Đây là lỗi thiết kế dữ liệu, không phải lỗi JSON parser.
+**Risk:** If a request sends back an object missing `shipping` or `userId` due to an incomplete DTO, replacing root can **drop fields** relied upon by another service. This is a data-design bug, not a JSON parser bug.
 
-### 4.2. Sửa một giá trị nhỏ ở path đã tồn tại
+### 4.2. Editing a Small Value at an Existing Path
 
 ```bash
 redis-cli JSON.SET demo:json:order:1001 '$.status' '"delivered"'
 redis-cli JSON.GET demo:json:order:1001 '$.status'
 ```
 
-Ở ví dụ, `status` là field đã tồn tại trong document. Một lệnh `JSON.SET` theo path chỉ nhắm giá trị khớp. Với những document có nhánh rất lớn nhưng chỉ phải đổi trạng thái nhỏ, cách này thường tránh tải toàn bộ document qua network.
+In this example, `status` already exists in the document. A path-based `JSON.SET` targets only the matching value. For documents with huge branches that only need small status updates, this typically avoids sending the whole document over the network.
 
-Tuy nhiên, Redis vẫn có thể cần:
+Still, Redis may need to:
 
-1. Tìm path trong cây JSON.
-2. Xác định node/nhánh được thay.
-3. Cấp phát hoặc giải phóng bộ nhớ khi giá trị mới khác kích thước.
-4. Cập nhật metadata cần thiết để cây còn hợp lệ.
-5. Phục vụ các thao tác persistence/replication liên quan.
+1. Locate the path in the JSON tree.
+2. Identify the replaced node/branch.
+3. Allocate or free memory when the new value differs in size.
+4. Update required metadata so the tree remains valid.
+5. Handle related persistence/replication work.
 
-**Không khẳng định:** “Thay một field mất O(1) với mọi document và mọi path”. Chi phí thay đổi tùy cấu trúc, số node, path và phiên bản triển khai. Cần đo với kích thước document thực tế.
+**Never claim:** “Changing one field is O(1) for every document and every path.” Cost varies by structure, node count, path, and implementation version. Measure with realistic document sizes.
 
-### 4.3. Cập nhật một nhánh object thay vì một scalar
+### 4.3. Updating an Object Branch Instead of a Scalar
 
-Ví dụ:
+Example:
 
 ```bash
 redis-cli JSON.SET demo:json:order:1001 '$.shipping' '{"city":"Hue","priority":true}'
 ```
 
-Lệnh thay **toàn bộ nhánh `shipping`**, không chỉ field `city`. Với dữ liệu ở mục 4.1, field `address` trong nhánh này bị loại bỏ vì object mới không có nó; nếu nhánh còn chứa `postalCode`, field đó cũng bị loại bỏ.
+This replaces **the entire `shipping` branch**, not just `city`. Given the data from Section 4.1, the `address` field inside that branch is removed because the new object omits it; if the branch also held `postalCode`, that disappears too.
 
-Nếu chỉ cần sửa một trường, ưu tiên path sâu hơn khi cấu trúc hiện có cho phép:
+When only one field needs updating, prefer a deeper path whenever the existing structure permits:
 
 ```bash
 redis-cli JSON.SET demo:json:order:1001 '$.shipping.city' '"Hue"'
 ```
 
-Mục tiêu là cập nhật **đơn vị dữ liệu nhỏ nhất có ý nghĩa nghiệp vụ**, không vô tình thay cả nhánh hoặc root.
+The goal is updating **the smallest business-meaningful unit of data**, without accidentally replacing an entire branch or root.
 
-### 4.4. Path không tồn tại và tạo mới field
+### 4.4. Nonexistent Paths and Creating New Fields
 
-Các đường dẫn JSONPath có quy tắc match/ghi khác với một số API thao tác object của Java. Khi muốn tạo field mới, **parent phải hợp lệ theo khả năng của Redis JSON**; không giả định `JSON.SET key '$.a.b.c' value` sẽ tự tạo mọi object trung gian nếu `a` hoặc `b` chưa tồn tại.
+JSONPath rules for matching/writing differ from some Java object-manipulation APIs. To create a new field, **the parent must be valid according to Redis JSON capabilities**; do not assume `JSON.SET key '$.a.b.c' value` will automatically create intermediate objects if `a` or `b` does not exist.
 
-Sau thao tác có điều kiện, kiểm tra phản hồi `OK`/null hoặc lỗi theo command và phiên bản; không diễn giải một thao tác không match path là đã cập nhật thành công.
+After a conditional operation, inspect `OK`/nil or errors according to the command and version; never interpret an unmatched path as a successful update.
 
-## 5. Độ phức tạp: phân biệt thao tác nhỏ và cấu trúc lớn
+## 5. Complexity: Distinguishing Small Operations From Large Structures
 
-Các lệnh JSON không có **một mức độ phức tạp duy nhất cho mọi trường hợp**. Mục tiêu học là nhận ra **phần dữ liệu phải duyệt, thay đổi hoặc trả về**.
+JSON commands do not have **one single complexity figure for all cases**. The learning goal is recognizing **which portion of data must be traversed, mutated, or returned**.
 
-| Thao tác | Chi phí cần quan tâm | Nguy cơ khi document lớn |
+| Operation | Cost to watch | Risk when document is large |
 | --- | --- | --- |
-| `JSON.SET key '$' bigDoc` | Parse, tạo/cập nhật document lớn, thay root | CPU, RAM, ghi/cấp phát nhiều dữ liệu |
-| `JSON.SET key '$.status' '"ok"'` | Tìm path và sửa node khớp | Thường nhỏ hơn thay root, nhưng không bảo đảm O(1) toàn cục |
-| `JSON.GET key '$'` | Serialize và trả **toàn bộ document** | Phản hồi lớn, băng thông, Java heap/GC |
-| `JSON.GET key '$.status'` | Tìm và trả giá trị khớp | Tốt cho projection nhỏ; path phức tạp vẫn có chi phí |
-| `JSON.GET key '$..status'` | Truy vấn đệ quy có thể khớp nhiều vị trí | Có thể phải duyệt nhiều node và tạo response lớn |
-| `JSON.ARRAPPEND` | Tìm array và thêm phần tử | Array tăng liên tục, làm tăng RAM và chi phí các lần đọc |
-| `JSON.ARRINSERT` | Chèn vào vị trí trong array | Có thể phải dịch/điều chỉnh nhiều phần tử phía sau |
-| `JSON.ARRTRIM` / `JSON.ARRPOP` | Xóa hoặc giữ đoạn phần tử | Thao tác trên array lớn có thể tốn đáng kể |
-| `JSON.NUMINCRBY` | Tìm số và tăng giá trị | Tránh read–modify–write từ client; vẫn là lệnh JSON |
-| `JSON.DEL` | Xóa node/nhánh hoặc toàn bộ key theo path | Xóa nhánh lớn có thể liên quan giải phóng nhiều đối tượng |
+| `JSON.SET key '$' bigDoc` | Parse, build/update large document, replace root | High CPU, RAM, heavy allocation/writes |
+| `JSON.SET key '$.status' '"ok"'` | Locate path and update matched node | Usually cheaper than root replacement, not guaranteed global O(1) |
+| `JSON.GET key '$'` | Serialize and return **entire document** | Large response, bandwidth, Java heap/GC |
+| `JSON.GET key '$.status'` | Locate and return matched value | Good for small projections; complex paths still cost |
+| `JSON.GET key '$..status'` | Recursive query can match multiple locations | May traverse many nodes and generate large responses |
+| `JSON.ARRAPPEND` | Locate array and append element | Unbounded array growth inflates RAM and future reads |
+| `JSON.ARRINSERT` | Insert at array position | May shift/adjust many trailing elements |
+| `JSON.ARRTRIM` / `JSON.ARRPOP` | Remove or keep slice of elements | Operations on large arrays can carry notable cost |
+| `JSON.NUMINCRBY` | Locate number and increment | Avoids client read–modify–write; still a JSON command |
+| `JSON.DEL` | Delete node/branch or whole key by path | Deleting a large branch frees many objects |
 
-**Lưu ý về Big-O:** Độ phức tạp công bố của từng command có thể phụ thuộc việc JSONPath khớp **một giá trị** hay **nhiều giá trị**, cũng như kích thước nhánh gốc/nhánh đích. Không áp dụng một công thức đơn giản như `O(log N)` hay `O(1)` cho mọi command JSON. Đối với truy vấn trả `M` byte, riêng serialize và truyền `M` byte đã tạo phần chi phí tối thiểu tỷ lệ với kích thước phản hồi.
+**Note on Big-O:** Published complexity for each command can depend on whether the JSONPath matches **one value** or **multiple values**, as well as the size of the source/target branch. Do not apply a blanket formula like `O(log N)` or `O(1)` to all JSON commands. For a query returning `M` bytes, serializing and transmitting `M` bytes alone creates a minimum cost proportional to response size.
 
-### 5.1. JSONPath trả nhiều match có thể làm chi phí tăng đột biến
+### 5.1. Multi-Match JSONPaths Can Cause Cost Spikes
 
-Ví dụ:
+Example:
 
 ```bash
 redis-cli JSON.GET demo:json:order:1001 '$.items[*].sku'
 redis-cli JSON.GET demo:json:order:1001 '$..status'
 ```
 
-- `'$.items[*].sku'` duyệt các phần tử trong mảng `items` để lấy `sku`.
-- `'$..status'` tìm `status` ở nhiều cấp lồng nhau; với document có hàng nghìn node, phạm vi tìm kiếm có thể rộng hơn rất nhiều so với `'$.status'`.
-- Nếu một lệnh update sử dụng path khớp **nhiều node**, có thể phải cập nhật nhiều vị trí trong cùng một lệnh.
+- `'$.items[*].sku'` iterates through elements of `items` to extract `sku`.
+- `'$..status'` searches for `status` across multiple nesting levels; on documents with thousands of nodes, the search scope can be far broader than `'$.status'`.
+- If an update command uses a path matching **multiple nodes**, it may mutate multiple locations in one command.
 
-Đừng coi đường dẫn có wildcard là một “index” giúp Redis bỏ qua các node không liên quan. Redis JSON là mô hình tài liệu; nhu cầu lọc thường xuyên theo thuộc tính trên **nhiều key** có thể cần một chỉ mục riêng/công cụ truy vấn phù hợp thay vì quét document tùy ý.
+Do not mistake wildcard paths for an “index” allowing Redis to skip irrelevant nodes. Redis JSON is a document model; frequent filtering by attribute across **many keys** likely needs a dedicated index/query engine instead of arbitrary document scans.
 
-## 6. Tài liệu lớn: những loại kích thước cần giới hạn
+## 6. Large Documents: Which Dimensions Must Be Bounded
 
-Không nên hỏi duy nhất “JSON của Redis tối đa bao nhiêu MB?” rồi thiết kế đến sát con số đó. Các giới hạn khác nhau có thể trở thành nút thắt sớm hơn nhiều.
+Do not ask solely “how many MB max can Redis JSON hold?” and design right up to that number. Different limits can become bottlenecks much earlier.
 
-| Loại giới hạn | Cách biểu hiện | Điều cần kiểm tra |
+| Limit category | How it manifests | What to verify |
 | --- | --- | --- |
-| **Kích thước payload serialize** | Chuỗi JSON gửi/nhận có nhiều byte | Giới hạn request/response của API, client, gateway |
-| **RAM cho một JSON key** | Cây JSON, field name, array, overhead allocator | `MEMORY USAGE key` và phép đo phù hợp với Redis JSON |
-| **Tổng RAM instance** | Nhiều document nhân lên, cộng các buffer và dữ liệu khác | `maxmemory`, `INFO memory`, headroom |
-| **Giới hạn giao thức/đầu vào** | Một argument JSON quá lớn bị từ chối | Cấu hình và giới hạn bản Redis/capability |
-| **Giới hạn số node và độ sâu** | Object/array lồng rất sâu hoặc chứa quá nhiều phần tử | Giới hạn parser, triển khai, stack/CPU, test theo phiên bản |
-| **Băng thông mạng** | `JSON.GET '$'` trả hàng MB trên hot path | Network throughput, client timeout, ingress/egress |
-| **CPU và event-loop latency** | Command JSON lớn chạy lâu | p95/p99, `SLOWLOG`, `INFO commandstats` |
-| **Replication/persistence** | Snapshot, AOF rewrite, replica catch-up tốn tài nguyên | RDB/AOF config, fork/COW, replication backlog |
-| **Redis Cluster** | Một document là một key thuộc một hash slot | Hot key/hot slot, giới hạn mở rộng ngang |
-| **Client Java** | Parse phản hồi lớn gây cấp phát và GC | Heap, allocation rate, pause time, OOM |
+| **Serialized payload size** | Huge JSON strings sent/received | Request/response limits of API, client, gateway |
+| **RAM for one JSON key** | JSON tree, field names, arrays, allocator overhead | `MEMORY USAGE key` and Redis JSON-appropriate metrics |
+| **Total instance RAM** | Multiplied across many documents, plus buffers and other data | `maxmemory`, `INFO memory`, headroom |
+| **Protocol/input limits** | Oversized JSON argument rejected | Configuration and limits of Redis release/capability |
+| **Node count and depth limits** | Deeply nested or overly wide objects/arrays | Parser/implementation/stack/CPU limits, version tests |
+| **Network bandwidth** | `JSON.GET '$'` returning megabytes on hot paths | Network throughput, client timeouts, ingress/egress |
+| **CPU and event-loop latency** | Heavy JSON commands blocking execution | p95/p99, `SLOWLOG`, `INFO commandstats` |
+| **Replication/persistence** | Snapshot, AOF rewrite, replica catch-up overhead | RDB/AOF config, fork/COW, replication backlog |
+| **Redis Cluster** | One document is one key on one hash slot | Hot key/hot slot, horizontal scaling limits |
+| **Java client** | Parsing large responses drives allocations and GC | Heap, allocation rate, pause times, OOM |
 
-### 6.1. Không dùng nhầm giới hạn của String làm “giới hạn JSON cố định”
+### 6.1. Do Not Misuse String's Limit as a “Fixed JSON Limit”
 
-Trong nhiều bản Redis, một **String value** có giới hạn kích thước mặc định quen thuộc như **512 MiB**. Nhưng Redis JSON có mô hình dữ liệu, giao thức và các ràng buộc thực thi riêng; **không tự kết luận** mọi tài liệu JSON luôn có thể ghi tới 512 MiB, hoặc mọi document lớn hơn mức đó đều bị từ chối theo cùng cơ chế.
+In many Redis releases, a **String value** has a familiar default limit such as **512 MiB**. However, Redis JSON has its own data model, protocol handling, and execution constraints; **never assume** every JSON document can always reach 512 MiB, or that every larger document fails via the exact same mechanism.
 
-Mức tối đa khả dụng phụ thuộc phiên bản Redis và JSON capability, giới hạn argument giao thức, cấu hình máy chủ, RAM còn lại, client và platform hosting. Bài này **không đưa ra một “hard limit JSON” chung không có căn cứ**. Hãy kiểm tra tài liệu đúng phiên bản và thực hiện phép thử có giới hạn trên môi trường tách biệt.
+Actual usable limits depend on the Redis version and JSON capability, protocol argument limits, server configuration, available RAM, client, and hosting platform. This lesson **does not state an unverified universal “JSON hard limit”**. Check version-specific documentation and run bounded tests in an isolated environment.
 
-Trong production, **ngưỡng document được ứng dụng cho phép** thường nên **nhỏ hơn rất nhiều** so với giới hạn kỹ thuật cao nhất có thể ghi. Một document chấp nhận được để lưu chưa chắc an toàn khi đọc/ghi hàng trăm lần mỗi giây.
+In production, **application-enforced document caps** should usually be **far smaller** than the highest technically writable limit. A document that happens to fit in storage is not necessarily safe to read/write hundreds of times per second.
 
-### 6.2. Số byte của JSON không phản ánh số key
+### 6.2. JSON Byte Size Does Not Reflect Key Count
 
-Ví dụ hệ thống có **50.000 document**, mỗi document khoảng **500 KB khi serialize**:
+Suppose a system holds **50,000 documents**, each about **500 KB serialized**:
 
 \[
 50{,}000 \times 500{,}000
-= 25{,}000{,}000{,}000\text{ byte}
+= 25{,}000{,}000{,}000\text{ bytes}
 \approx 25\text{ GB}
 \]
 
-Đây mới là **25 GB payload JSON theo hệ thập phân**, chưa tính cây nội bộ, overhead key, buffer và replication. Việc “mỗi key chỉ 500 KB” không có nghĩa một instance có vài GB RAM có thể giữ số lượng này.
+This is already **25 GB of decimal JSON payload** before counting internal trees, key overhead, buffers, and replication. “Each key is only 500 KB” does not mean an instance with a few GB of RAM can hold that quantity.
 
-### 6.3. Giới hạn theo số field hoặc phần tử cũng quan trọng
+### 6.3. Field and Element Count Limits Also Matter
 
-Hai document cùng dung lượng 1 MiB có thể có đặc tính rất khác:
+Two 1 MiB documents can behave very differently:
 
-- Document A có một field `description` chứa một chuỗi cực dài.
-- Document B có 30.000 object con và 100.000 key name nhỏ.
-- Document C có một mảng chứa hàng chục nghìn sự kiện được append liên tục.
+- Document A has one `description` field containing a very long string.
+- Document B has 30,000 sub-objects and 100,000 small key names.
+- Document C has an array containing tens of thousands of continuously appended events.
 
-CPU parse, overhead cấu trúc, hiệu quả truy vấn và chi phí thao tác array có thể khác nhau đáng kể. Vì thế nên đặt **nhiều ngưỡng**: tổng byte serialize, số phần tử tối đa của array, độ sâu document, số đối tượng con và kích thước tối đa từng field.
+Parsing CPU, structural overhead, query cost, and array operation costs can differ dramatically. Set **multiple bounds**: total serialized bytes, max array elements, document depth, child object count, and max per-field size.
 
-## 7. Mảng lớn là nguồn tăng chi phí dễ bị bỏ qua
+## 7. Large Arrays Are an Easily Overlooked Source of Cost Growth
 
-Giả sử ứng dụng lưu lịch sử trạng thái vào `events` bên trong cùng document đơn hàng. Ban đầu chỉ có vài sự kiện, nhưng sau nhiều tháng mảng tăng lên hàng chục nghìn phần tử.
+Suppose an application appends status history into `events` inside the order document. Initially there are only a few events, but over months the array grows to tens of thousands of elements.
 
-### 7.1. Append liên tục vào array
+### 7.1. Continuous Appends to an Array
 
 ```bash
 redis-cli JSON.ARRAPPEND demo:json:order:1001 '$.events' '{"type":"packed","at":1730000000000}'
@@ -301,54 +301,54 @@ redis-cli JSON.ARRAPPEND demo:json:order:1001 '$.events' '{"type":"shipped","at"
 redis-cli JSON.ARRLEN demo:json:order:1001 '$.events'
 ```
 
-Mỗi `JSON.ARRAPPEND` thay đổi cấu trúc mảng ở path. Dù API Java gửi chỉ một event nhỏ, **document và RAM tăng dần**; `JSON.GET '$'` sau này phải trả thêm toàn bộ lịch sử.
+Each `JSON.ARRAPPEND` alters the array structure at the path. Even though the Java API sends only one tiny event, **the document and RAM keep growing**; future `JSON.GET '$'` calls must return the entire accumulated history.
 
-Với mảng rất lớn, cả việc chèn tại giữa (`JSON.ARRINSERT`), cắt (`JSON.ARRTRIM`) hoặc lấy toàn bộ mảng có thể tạo chi phí đáng kể.
+With very large arrays, mid-array insertion (`JSON.ARRINSERT`), trimming (`JSON.ARRTRIM`), or reading the whole array can all incur substantial cost.
 
-### 7.2. Trimming array không đơn giản là “giữ N sự kiện mới nhất”
+### 7.2. Trimming an Array Is Not Automatically “Keep Latest N Events”
 
-Ví dụ:
+Example:
 
 ```bash
 redis-cli JSON.ARRTRIM demo:json:order:1001 '$.events' 0 1
 ```
 
-Lệnh giữ **vị trí 0 đến 1** của array, tức hai phần tử **đầu tiên** nếu chúng tồn tại. Nếu ứng dụng **append phần tử mới vào cuối**, đây là cách giữ **các phần tử cũ nhất**, không phải giữ **hai phần tử mới nhất**.
+This keeps **positions 0 through 1** of the array—the **first** two elements if they exist. If the application **appends new elements to the end**, this retains **the oldest elements**, not **the two newest elements**.
 
-Muốn giới hạn theo N sự kiện gần nhất, ứng dụng phải xác định vị trí dựa trên độ dài hiện tại hoặc chọn cấu trúc phù hợp hơn. Nếu nhiều writer append đồng thời, chuỗi thao tác `ARRLEN → tính chỉ số → ARRTRIM` riêng rẽ có thể gặp race condition. Cần thiết kế atomic update khi bắt buộc giữ giới hạn cứng.
+To cap to the latest N events, the application must compute positions from current length or pick a better-suited data structure. If multiple writers append concurrently, a separate `ARRLEN → compute indexes → ARRTRIM` sequence can race. Design an atomic update when strict caps are required.
 
-### 7.3. Khi lịch sử tăng liên tục: nên tách khỏi document
+### 7.3. When History Grows Continuously: Split It Out of the Document
 
-Một thiết kế thường hợp lý hơn:
+A cleaner design is often:
 
 ```text
-order:{1001}:doc      -> Redis JSON, thông tin đơn hàng hiện tại
-order:{1001}:events   -> Redis Stream (hoặc List giới hạn kích thước)
+order:{1001}:doc      -> Redis JSON, current order details
+order:{1001}:events   -> Redis Stream (or bounded List)
 ```
 
-- JSON lưu trạng thái hiện tại và thuộc tính cần đọc cùng nhau.
-- Stream giữ sự kiện có ID, có thể `XADD`/`XRANGE`/consumer group theo nhu cầu.
-- List phù hợp với **N sự kiện gần nhất**, ví dụ `LPUSH + LTRIM`.
-- Sorted Set phù hợp khi cần tra cứu/cắt theo score timestamp.
-- Database nguồn phù hợp với lịch sử có yêu cầu lưu giữ lâu dài, truy vết hoặc kiểm toán.
+- JSON stores current state and attributes commonly read together.
+- Stream holds events with IDs, supporting `XADD`/`XRANGE`/consumer groups as needed.
+- List fits **the latest N events**, e.g., `LPUSH + LTRIM`.
+- Sorted Set fits timestamp-score lookups and range trimming.
+- Primary database fits long-term retention, auditing, and compliance histories.
 
-Việc tách cũng cần quy định cách giữ nhất quán giữa document và event stream, nhất là nếu hai thao tác nằm ở các key khác slot trong Cluster.
+Splitting also requires defining consistency between the document and event stream, especially if the keys map to different Cluster slots.
 
-## 8. Cập nhật số và tranh chấp nhiều writer
+## 8. Numeric Updates and Multi-Writer Contention
 
-Một lỗi phổ biến là dùng nhiều lệnh riêng để tăng số:
+A common mistake is using multiple separate commands to increment a number:
 
 ```text
 Worker A: JSON.GET '$.retryCount' -> [2]
 Worker B: JSON.GET '$.retryCount' -> [2]
 Worker A: JSON.SET '$.retryCount' 3
 Worker B: JSON.SET '$.retryCount' 3
-Kết quả cuối = 3 thay vì 4
+Final result = 3 instead of 4
 ```
 
-Mỗi lệnh đơn lẻ của Redis được thực thi nguyên tử trên node, nhưng **quy trình đọc–tính–ghi gồm nhiều lệnh không tự nguyên tử**.
+Each single Redis command executes atomically on the node, but **a multi-command read–compute–write flow is not atomic**.
 
-Nếu field là số và chỉ cần tăng:
+If the field is numeric and only needs an increment:
 
 ```bash
 redis-cli JSON.SET demo:json:order:1001 '$.retryCount' '2'
@@ -357,55 +357,55 @@ redis-cli JSON.NUMINCRBY demo:json:order:1001 '$.retryCount' 1
 redis-cli JSON.GET demo:json:order:1001 '$.retryCount'
 ```
 
-Trong điều kiện không có cập nhật khác, giá trị cuối là **4**. `JSON.NUMINCRBY` thực hiện phép tăng trong một lệnh Redis, nên tránh được lost update của cặp `JSON.GET` rồi `JSON.SET` cho trường hợp cộng đơn giản.
+Assuming no other updates intervene, the final value is **4**. `JSON.NUMINCRBY` performs the increment in a single Redis command, avoiding the lost update of `JSON.GET` then `JSON.SET` for simple increments.
 
-**Không suy rộng:** Phép tăng nguyên tử một field không thay thế được các quy tắc nghiệp vụ phức tạp như “nếu status đang là created thì chuyển sang packed và đồng thời ghi một event” khi yêu cầu kiểm tra–thay đổi nhiều field. Trường hợp đó có thể cần giao thức version, transaction với `WATCH`, script/Redis Functions nếu các command/capability được hỗ trợ, hoặc xử lý nhất quán ở cơ sở dữ liệu nguồn.
+**Do not overgeneralize:** Atomic single-field increments do not replace complex business rules like “if status is created, transition to packed and record an event together” when multiple fields must be checked and modified atomically. That may require versioning, `WATCH` transactions, scripts/Redis Functions if supported, or transactional handling in the primary database.
 
-### 8.1. Cập nhật JSONPath có thể match nhiều node
+### 8.1. JSONPath Updates Can Match Multiple Nodes
 
-Một path có wildcard hoặc truy vấn đệ quy có thể match nhiều vị trí. Nếu cập nhật nhằm vào đúng **một trạng thái đơn hàng**, đừng dùng các path rộng kiểu `'$..status'` khi trong document có cả `shipping.status` và `payment.status`.
+A path with wildcards or recursive descent can match multiple positions. If an update targets **one order status**, never use broad paths like `'$..status'` when the document also contains `shipping.status` and `payment.status`.
 
-Thao tác rộng có thể ảnh hưởng nhiều node không dự kiến, tiêu tốn nhiều CPU và làm khó khả năng kiểm tra thay đổi. Nên dùng path tường minh, đúng schema và xác minh số match/response của lệnh khi thích hợp.
+Broad updates can modify unintended nodes, burn extra CPU, and complicate change verification. Use explicit schema-aligned paths and verify command match counts/responses when appropriate.
 
-## 9. Không phải mọi truy vấn đều nên lấy cả document
+## 9. Not Every Query Should Fetch the Whole Document
 
-### 9.1. Projection chỉ lấy field cần dùng
+### 9.1. Project Only Needed Fields
 
-Nếu một màn hình danh sách chỉ cần trạng thái đơn hàng và tổng tiền:
+If a list screen only needs order status and total amount:
 
 ```bash
 redis-cli JSON.GET demo:json:order:1001 '$.status' '$.total'
 ```
 
-Redis JSON có thể trả các giá trị khớp path thay vì toàn bộ trường `items` và `events`. Định dạng phản hồi khi chỉ định **nhiều path** không nhất thiết giống một document JSON gốc, vì RedisJSON phải biểu diễn kết quả theo từng path và số match.
+Redis JSON can return only the values matching those paths instead of `items` and `events`. The response format when specifying **multiple paths** does not necessarily match the original root JSON document, because RedisJSON must key results by path and match array.
 
-Trong Java, phải parse phản hồi theo đúng định dạng JSONPath/phiên bản client; đừng giả định `JSON.GET '$.status'` luôn trả một scalar string thuần.
+In Java, parse responses according to the JSONPath format and client version; do not assume `JSON.GET '$.status'` always returns a bare scalar string.
 
-### 9.2. Đọc toàn bộ document chỉ khi thật sự cần
+### 9.2. Read the Full Document Only When Genuinely Needed
 
 ```bash
 redis-cli JSON.GET demo:json:order:1001 '$'
 ```
 
-Truy vấn này hợp lý với màn hình chi tiết cần gần như tất cả field trên một document **nhỏ và có kích thước được kiểm soát**. Với document chứa hàng nghìn sự kiện, kết quả có thể làm tăng:
+This query makes sense for a detail view needing nearly all fields of a **small, size-bounded** document. With documents holding thousands of events, fetching root can drive up:
 
-- Latency tại Redis do serialize/đóng gói phản hồi.
-- Băng thông và buffer của Redis/client.
-- Heap allocation, parse JSON và GC trên Java.
-- Độ trễ tổng thể của request.
-- Rủi ro timeout khi gọi lặp lại ở nhiều request đồng thời.
+- Redis latency from serializing/packaging the response.
+- Bandwidth and buffers on both Redis and client.
+- Heap allocation, JSON parsing, and GC on Java.
+- Overall request latency.
+- Timeout risk when called repeatedly under concurrency.
 
-Một **path update nhẹ** không cứu được hệ thống nếu **mọi request đọc vẫn tải toàn bộ document khổng lồ**.
+A **lightweight path update** cannot save a system if **every read request still downloads the entire oversized document**.
 
-### 9.3. JSON không tự tạo chỉ mục theo mọi field trên mọi key
+### 9.3. JSON Does Not Automatically Index Every Field Across Keys
 
-`JSON.GET key path` tìm dữ liệu trong **một key đã biết**. Nếu nghiệp vụ hỏi “tìm tất cả đơn có status=packed”, RedisJSON cơ bản không tự cung cấp một truy vấn quét/chỉ mục toàn hệ thống tương đương SQL.
+`JSON.GET key path` looks up data inside **one known key**. If business logic asks “find all orders with status=packed”, core RedisJSON does not automatically provide a system-wide index/scan equivalent to SQL.
 
-Có thể duy trì Set/ZSET index riêng hoặc dùng tính năng tìm kiếm/chỉ mục tương thích nếu platform hỗ trợ. Nhưng chỉ mục phát sinh chi phí cập nhật và cần chính sách đồng bộ; **đừng trộn chi phí index với chi phí JSON document mà không đo cả hai**.
+You can maintain separate Set/ZSET indexes or use a compatible search/indexing capability if your platform provides it. However, indexes carry update overhead and require synchronization rules; **do not conflate index cost with JSON document cost without measuring both**.
 
-## 10. TTL, retention và xóa nhánh lớn
+## 10. TTL, Retention, and Deleting Large Branches
 
-Redis quản lý TTL thường ở **cấp key**, không phải tự đặt TTL cho từng field JSON trong document.
+Redis normally manages TTL at the **key level**, rather than automatically assigning independent TTLs to individual JSON fields inside a document.
 
 ```bash
 redis-cli EXPIRE demo:json:order:1001 3600
@@ -414,50 +414,50 @@ redis-cli JSON.SET demo:json:order:1001 '$.status' '"ready"'
 redis-cli TTL demo:json:order:1001
 ```
 
-Sau khi sửa document, hãy **kiểm tra TTL thực tế** theo phiên bản và các đường ghi được ứng dụng sử dụng; không giả định cách hoạt động của `SET` cho String tự động áp dụng y hệt cho mọi lệnh RedisJSON. Nếu nghiệp vụ muốn làm mới thời hạn, cần đặt chính sách `EXPIRE` rõ ràng.
+After modifying a document, **verify actual TTL behavior** on your version and write paths; do not assume String `SET` behavior applies identically to every JSON command. If business logic requires refreshing expiration, apply an explicit `EXPIRE` policy.
 
-### 10.1. Xóa một nhánh khác với xóa key
+### 10.1. Deleting a Branch Differs From Deleting a Key
 
 ```bash
 redis-cli JSON.DEL demo:json:order:1001 '$.shipping'
 redis-cli JSON.GET demo:json:order:1001 '$'
 ```
 
-`JSON.DEL` theo path xóa node tương ứng trong document nếu tồn tại. Nếu xóa ở root, kết quả có thể là **xóa toàn bộ JSON key**; phải xem path một cách cẩn thận.
+`JSON.DEL` by path removes the corresponding node in the document if present. Deleting at root can **delete the entire JSON key**; check paths carefully.
 
-Khi xóa một nhánh rất lớn:
+When deleting a very large branch:
 
-- Redis phải xử lý các node liên quan và giải phóng/quản lý bộ nhớ.
-- Mức giảm `MEMORY USAGE` có thể không tương ứng tức thì với việc hệ điều hành thu hồi RSS.
-- Persistence, replication và những client khác có thể chịu tác động.
-- Nếu nhiều API đọc path đã xóa, ứng dụng phải xử lý trường hợp path thiếu một cách rõ ràng.
+- Redis must process the affected nodes and free/reclaim memory.
+- Drops in `MEMORY USAGE` may not immediately translate to OS RSS reclamation.
+- Persistence, replication, and other clients can feel the impact.
+- If APIs read the deleted path, applications must handle missing paths cleanly.
 
-Với dữ liệu có yêu cầu xóa chính xác theo thời gian hoặc quy định bảo mật, TTL/key deletion không tự thay thế kiểm soát backup, replica, retention hoặc quy trình kiểm chứng xóa.
+For data with strict timed deletion or compliance mandates, TTL/key deletion does not replace backup, replica, retention, or deletion-verification controls.
 
-## 11. Redis Cluster: tài liệu lớn không tự chia qua nhiều shard
+## 11. Redis Cluster: Large Documents Do Not Auto-Split Across Shards
 
-Trong Redis Cluster, một **key thuộc một hash slot**. Một tài liệu JSON, dù có hàng triệu node, vẫn nằm dưới **một key** và được lưu tại node sở hữu slot đó.
+In Redis Cluster, **one key maps to one hash slot**. A JSON document, even with millions of nodes, still lives under **one key** stored on the node owning that slot.
 
 ```mermaid
 flowchart TB
-    App["Ứng dụng Java"] --> Cluster["Redis Cluster"]
+    App["Java Application"] --> Cluster["Redis Cluster"]
     Cluster --> A["Primary A"]
     Cluster --> B["Primary B"]
     Cluster --> C["Primary C"]
-    A --> Hot["order:{tenant42}:big-document<br/>toàn bộ cây JSON trong một key"]
+    A --> Hot["order:{tenant42}:big-document<br/>entire JSON tree in one key"]
     B --> Other["order:{tenant99}:doc:*"]
     C --> More["order:{tenant10}:doc:*"]
 ```
 
-Hệ quả:
+Consequences:
 
-1. Thêm nhiều primary **không chia nhỏ một JSON key** trên các shard.
-2. Một document lớn bị đọc/ghi rất nhiều có thể thành **hot key**, làm primary sở hữu slot bị nghẽn.
-3. Phân chia dữ liệu thành nhiều key theo đối tượng, tenant, module hoặc phạm vi thay đổi có thể giúp giảm kích thước mỗi document và phân tán tải.
-4. Nếu một transaction/script phải thao tác **nhiều key** trong Cluster, các key đó phải đáp ứng ràng buộc **cùng hash slot** với các lệnh được dùng.
-5. Hash tag như `{order1001}` giúp đặt nhiều key liên quan vào cùng slot, nhưng lạm dụng cùng tag `{global}` ép toàn hệ thống vào một slot gây mất lợi ích phân tán.
+1. Adding more primaries **does not split a single JSON key** across shards.
+2. A heavily read/written large document can become a **hot key**, saturating the primary owning its slot.
+3. Splitting data into multiple keys by entity, tenant, module, or mutability can shrink each document and spread load.
+4. If a transaction/script must operate on **multiple keys** in Cluster, those keys must satisfy **same-hash-slot** requirements for the commands used.
+5. Hash tags like `{order1001}` co-locate related keys in one slot, but overusing a single `{global}` tag pins everything onto one slot and defeats horizontal scaling.
 
-Ví dụ mô hình tách theo vòng đời:
+Example lifecycle split:
 
 ```text
 order:{1001}:summary
@@ -465,91 +465,91 @@ order:{1001}:shipping
 order:{1001}:events
 ```
 
-Ở đây cùng hash tag giúp dễ phối hợp **những thao tác cần cùng-slot**, nhưng nếu yêu cầu scale cả một order rất nóng vượt một primary, phải cân nhắc không gom mọi phần vào cùng slot. Đó là một **trade-off giữa atomicity đơn giản và khả năng phân tán**.
+Here, a shared hash tag makes **operations needing same-slot placement** easy to coordinate, though if a single hot order outgrows one primary, consider avoiding forcing every piece into the same slot. That is a **trade-off between simple atomicity and horizontal scalability**.
 
-### 11.1. Tránh tách tài liệu một cách máy móc
+### 11.1. Avoid Mechanical Over-Splitting
 
-Không phải cứ tài liệu vượt vài KB là phải tách thành mười key. Việc tách quá nhỏ có thể khiến một request phải đọc nhiều key, tăng round-trip, quản lý TTL khó hơn và làm ứng dụng phải tự ghép dữ liệu.
+Do not split a document into ten keys the moment it crosses a few kilobytes. Over-splitting forces a single request to read many keys, increases round trips, complicates TTL management, and pushes join logic onto the application.
 
-Chọn ranh giới theo **cùng tần suất đọc/ghi**, **cùng vòng đời**, **cùng tính nhất quán** và **khả năng mở rộng**. Một object nhỏ được đọc trọn thường xuyên có thể vẫn phù hợp làm một JSON key.
+Choose boundaries by **shared read/write frequency**, **shared lifecycle**, **consistency scope**, and **scaling requirements**. A small object frequently read whole may remain a single JSON key.
 
-## 12. So sánh Redis JSON, Hash và các cấu trúc khác
+## 12. Comparing Redis JSON, Hash, and Other Structures
 
-| Yêu cầu | Redis JSON | Redis Hash | Cấu trúc/nguồn dữ liệu khác |
+| Requirement | Redis JSON | Redis Hash | Other structure/store |
 | --- | --- | --- | --- |
-| Object lồng nhau, array, schema JSON quen thuộc | **Phù hợp** | Phải tự biểu diễn cấu trúc lồng nhau | Document DB nếu cần truy vấn/durability sâu |
-| Cập nhật một scalar field | `JSON.SET` theo path | `HSET` theo field | String JSON thường phải thay toàn chuỗi |
-| Đọc vài field đã biết | `JSON.GET` theo path | `HMGET` | Tùy nhu cầu |
-| Bộ đếm thường xuyên cập nhật | `JSON.NUMINCRBY` | `HINCRBY` | String integer và `INCR` |
-| Lịch sử sự kiện tăng không giới hạn | **Không nên nhồi mãi vào array** | Không phù hợp để thay hàng đợi | **Stream**, kho sự kiện hoặc DB |
-| Danh sách N bản ghi mới nhất | Có thể làm nhưng dễ phức tạp với array | Không phù hợp | List + `LPUSH/LTRIM` |
-| Bảng xếp hạng theo điểm | Không tự có truy vấn rank | Không tự có rank | **Sorted Set** |
-| Tìm theo thuộc tính trên nhiều object | Cần chỉ mục/truy vấn bổ sung | Cần chỉ mục bổ sung | Search engine/DB hoặc index phù hợp |
-| Một object chứa rất nhiều blob nhị phân | Không lý tưởng | Không lý tưởng | Object storage + ID/link trong Redis |
-| TTL riêng cho từng phần | Không tự có theo JSON field | TTL cấp key, khả năng field expiry phụ thuộc phiên bản | Tách key theo vòng đời hoặc mô hình khác |
+| Nested objects, arrays, familiar JSON schema | **Good fit** | Must encode nested structures manually | Document DB if deep queries/durability needed |
+| Update one scalar field | `JSON.SET` by path | `HSET` by field | String JSON typically requires replacing whole string |
+| Read a few known fields | `JSON.GET` by path | `HMGET` | Depends on workload |
+| Frequently updated counter | `JSON.NUMINCRBY` | `HINCRBY` | Integer String and `INCR` |
+| Unbounded event history | **Do not cram endlessly into an array** | Poor fit for queues | **Stream**, event store, or DB |
+| Latest N records list | Possible, but array management gets awkward | Poor fit | List + `LPUSH/LTRIM` |
+| Score-based leaderboard | No built-in rank queries | No built-in rank | **Sorted Set** |
+| Attribute search across many objects | Requires extra index/query support | Requires extra index | Search engine/DB or dedicated index |
+| Object with large binary blobs | Not ideal | Not ideal | Object storage + ID/URL in Redis |
+| Independent TTL per part | Not built-in per JSON field | Key-level TTL; field expiry depends on version | Split keys by lifecycle or another model |
 
-### 12.1. Đừng chọn JSON chỉ vì payload HTTP là JSON
+### 12.1. Do Not Choose JSON Just Because the HTTP Payload Is JSON
 
-HTTP API có thể trả JSON nhưng Redis không bắt buộc phải lưu nguyên document ấy. Ví dụ endpoint chỉ cần `order.status` và `order.total`, cập nhật trạng thái hàng trăm lần mỗi giây, trong khi phần `auditEvents` rất lớn.
+An HTTP API may return JSON, but Redis does not have to store that exact monolithic document. For example, an endpoint may need `order.status` and `order.total`, updating status hundreds of times per second, while `auditEvents` is massive.
 
-Một kiến trúc dễ tối ưu là:
+An easily optimized architecture is:
 
 ```text
-order:{1001}:summary      -> Hash hoặc Redis JSON nhỏ
-order:{1001}:items        -> Redis JSON/Hash riêng, cập nhật ít
-order:{1001}:events       -> Stream hoặc nguồn lịch sử chính
-order:{1001}:attachments  -> ID/URL tham chiếu tới object storage
+order:{1001}:summary      -> Hash or small Redis JSON
+order:{1001}:items        -> Separate Redis JSON/Hash, updated rarely
+order:{1001}:events       -> Stream or primary history store
+order:{1001}:attachments  -> ID/URL references to object storage
 ```
 
-API vẫn có thể tổng hợp dữ liệu từ nhiều nguồn thành JSON trong response, **không cần giữ mọi thứ trong một JSON key khổng lồ**.
+The API can still assemble data from multiple sources into JSON for the response, **without keeping everything inside one giant JSON key**.
 
-## 13. Java client: tránh đọc–sửa–ghi toàn document
+## 13. Java Client: Avoiding Full-Document Read–Modify–Write
 
-Trong Java, nhiều thư viện có API Redis JSON hoặc hỗ trợ gửi command trực tiếp khi server có JSON capability. Tên class, cú pháp path và kiểu response khác nhau theo bản **Jedis/Lettuce/Redis Stack client**, nên phải kiểm tra dependency thực tế.
+In Java, many libraries offer Redis JSON APIs or allow sending commands directly when the server has JSON capability. Class names, path syntax, and return types vary across **Jedis/Lettuce/Redis Stack client** versions, so verify your actual dependencies.
 
-### 13.1. Mẫu dễ gặp vấn đề: String JSON với GET/SET
+### 13.1. Problem-Prone Pattern: String JSON with GET/SET
 
-Pseudocode Java:
+Java pseudocode:
 
 ```java
-// Redis lưu String chứa JSON:
+// Redis stores a String containing JSON:
 String raw = redis.get("order:1001");
 Order order = objectMapper.readValue(raw, Order.class);
 order.setStatus("packed");
 redis.set("order:1001", objectMapper.writeValueAsString(order));
 ```
 
-Đoạn này minh họa đường đi dữ liệu, **không phải chương trình hoàn chỉnh**. Các vấn đề:
+This snippet illustrates the data flow, **not a complete program**. Issues:
 
-- `GET` và `SET` truyền toàn bộ document.
-- `ObjectMapper` phải parse/serialize document đầy đủ.
-- Nếu một client khác cập nhật `total` giữa `GET` và `SET`, giá trị `total` mới có thể bị ghi đè bằng giá trị cũ.
-- `SET` String không kèm TTL phù hợp có thể ảnh hưởng TTL đang có; phải quy định đường ghi rõ ràng.
+- `GET` and `SET` transfer the entire document.
+- `ObjectMapper` must parse and serialize the entire document.
+- If another client updates `total` between `GET` and `SET`, the new `total` can be overwritten with the stale value.
+- String `SET` without proper TTL handling can drop existing expiration; write paths must define TTL behavior explicitly.
 
-### 13.2. Mẫu sử dụng Redis JSON path
+### 13.2. Pattern Using Redis JSON Paths
 
-Pseudocode client-agnostic:
+Client-agnostic pseudocode:
 
 ```java
 String key = "order:1001";
 
-// Ý tưởng: client gửi đúng command Redis JSON sau.
+// Idea: client sends the corresponding Redis JSON command.
 // JSON.SET order:1001 $.status "\"packed\""
 redisJson.set(key, "$.status", "\"packed\"");
 
-// Chỉ lấy trường cần dùng, không tải toàn bộ document.
+// Fetch only the needed field without downloading the whole document.
 // JSON.GET order:1001 $.status
 String statusJson = redisJson.get(key, "$.status");
 ```
 
-Trong đó `redisJson` là **adapter giả định ở tầng ứng dụng**, không phải tên API mặc định của Lettuce/Jedis. Mẫu nhằm làm rõ sự khác biệt về kích thước request. Khi hiện thực, chọn thư viện hỗ trợ RedisJSON theo phiên bản, kiểm tra API trả array JSONPath và xử lý null/exception/timeout.
+Here `redisJson` is a **hypothetical application-layer adapter**, not a default Lettuce/Jedis API name. The example highlights request-size differences. When implementing, pick a library supporting RedisJSON for your version, check how JSONPath arrays are returned, and handle nulls/exceptions/timeouts.
 
-### 13.3. Quy ước về kích thước và đồng thời ở Java
+### 13.3. Size and Concurrency Guardrails in Java
 
-Một service production nên có các guardrail:
+A production service should enforce guardrails:
 
 ```java
-// Pseudocode - cơ chế giới hạn trước khi ghi JSON document.
+// Pseudocode - bounding check before writing a JSON document.
 void validateDocument(JsonNode document) {
     if (estimateSerializedBytes(document) > MAX_DOC_BYTES) {
         throw new IllegalArgumentException("Document too large");
@@ -563,23 +563,23 @@ void validateDocument(JsonNode document) {
 }
 ```
 
-`estimateSerializedBytes`, `depth` và các hằng số là **hàm/chính sách ứng dụng cần tự triển khai**, không phải API có sẵn của Redis. Nếu cần giới hạn chính xác, kiểm tra byte sau serialize bằng UTF-8 và xử lý trường hợp dữ liệu đã đổi kể từ lúc kiểm tra.
+`estimateSerializedBytes`, `depth`, and the constants are **application functions/policies you implement**, not built-in Redis APIs. For strict bounds, measure UTF-8 bytes after serialization and account for concurrent modifications occurring since validation.
 
-Với nhiều writer, quan tâm:
+With multiple writers, ensure:
 
-- Dùng lệnh tăng nguyên tử hoặc path mutation khi chỉ cần thay một field.
-- Sử dụng **version/optimistic locking** cho quy trình đọc–tính–ghi phức tạp.
-- Đặt timeout, retry có kiểm soát và tránh retry mù những thao tác không idempotent.
-- Giới hạn kích thước response mà client nhận và tránh log toàn bộ document nhạy cảm.
-- Theo dõi Java heap, allocation rate và thời gian GC khi serialize JSON.
+- Use atomic increments or path mutations when changing a single field.
+- Use **versioning/optimistic locking** for multi-step read–compute–write flows.
+- Configure timeouts, bounded retries, and avoid blindly retrying non-idempotent operations.
+- Limit client response sizes and avoid logging full sensitive documents.
+- Monitor Java heap, allocation rate, and GC pauses during JSON serialization.
 
-## 14. Lab: so sánh root update với path update
+## 14. Lab: Comparing Root Update vs. Path Update
 
-**Mục tiêu:** thấy sự khác nhau về dữ liệu gửi và phạm vi sửa, không cố đo benchmark chính xác từ vài lệnh CLI.
+**Goal:** observe differences in payload size and mutation scope, not to treat a handful of CLI commands as a rigorous benchmark.
 
-Chạy trong Redis **có JSON capability**, trên instance lab; các ví dụ dưới đây dùng shell theo kiểu Bash (dấu nháy đơn bảo vệ JSON). Với PowerShell hoặc shell khác, cần điều chỉnh quoting.
+Run against a **JSON-capable** lab Redis instance; the examples below assume Bash-style quoting (single quotes protecting JSON). Adjust quoting for PowerShell or other shells.
 
-### Bước 1. Tạo document mẫu
+### Step 1. Create the sample document
 
 ```bash
 redis-cli JSON.SET demo:json:lab:doc '$' '{"id":"doc-1","status":"new","price":100,"metadata":{"source":"demo","region":"north"},"items":[{"sku":"a","qty":2},{"sku":"b","qty":1}],"events":[]}'
@@ -587,9 +587,9 @@ redis-cli JSON.GET demo:json:lab:doc '$'
 redis-cli JSON.TYPE demo:json:lab:doc '$'
 ```
 
-`JSON.TYPE` trả loại JSON ở path; root của document này là object. `JSON.GET '$'` trả array chứa root object theo ngữ nghĩa JSONPath.
+`JSON.TYPE` returns the JSON type at the path; this document's root is an object. `JSON.GET '$'` returns an array containing the root object per JSONPath semantics.
 
-### Bước 2. Sửa field nhỏ
+### Step 2. Edit a small field
 
 ```bash
 redis-cli JSON.SET demo:json:lab:doc '$.status' '"packed"'
@@ -597,9 +597,9 @@ redis-cli JSON.GET demo:json:lab:doc '$.status'
 redis-cli JSON.GET demo:json:lab:doc '$.metadata'
 ```
 
-`status` chuyển thành `packed`, nhánh `metadata` không bị thay khi cập nhật đúng path.
+`status` changes to `packed`, while `metadata` remains untouched when updating the exact path.
 
-### Bước 3. Thay cả root với một document khác
+### Step 3. Replace the whole root with another document
 
 ```bash
 redis-cli JSON.SET demo:json:lab:doc '$' '{"id":"doc-1","status":"shipped","events":[]}'
@@ -607,9 +607,9 @@ redis-cli JSON.GET demo:json:lab:doc '$'
 redis-cli JSON.GET demo:json:lab:doc '$.metadata'
 ```
 
-`metadata`, `items` và `price` **không còn** vì root đã bị thay bằng object mới chỉ chứa ba field. Đó là nguy cơ của root update khi service gửi DTO không đầy đủ.
+`metadata`, `items`, and `price` **are gone** because root was replaced by a new object holding only three fields. That is the hazard of root updates when a service submits a partial DTO.
 
-### Bước 4. Đo bộ nhớ một cách có kiểm soát
+### Step 4. Measure memory in a controlled way
 
 ```bash
 redis-cli MEMORY USAGE demo:json:lab:doc
@@ -618,44 +618,44 @@ redis-cli INFO memory
 redis-cli INFO commandstats
 ```
 
-`MEMORY USAGE` ước lượng bộ nhớ Redis đang gán cho key. `JSON.DEBUG MEMORY` là lệnh chuyên biệt trong các triển khai RedisJSON hỗ trợ, giúp quan sát bộ nhớ JSON; cú pháp/kiểu output cần kiểm tra theo phiên bản. Không mặc định con số phải bằng kích thước chuỗi `JSON.GET`.
+`MEMORY USAGE` estimates the RAM Redis assigns to the key. `JSON.DEBUG MEMORY` is a specialized command in supporting RedisJSON implementations for inspecting JSON memory; verify syntax and output format for your version. Never assume the number matches the string length of `JSON.GET`.
 
-Để kiểm thử tác động của tài liệu lớn, hãy dùng **dữ liệu sinh có kiểm soát ở môi trường thử nghiệm**, không tạo một document hàng trăm MB trên production chỉ để “xem Redis chịu được bao nhiêu”.
+To test large-document impact, use **controlled synthetic data in a test environment**—never create a multi-hundred-MB document in production just to “see how much Redis can take”.
 
-### Bước 5. Kiểm tra kết quả và dọn key lab
+### Step 5. Verify results and clean up lab key
 
 ```bash
 redis-cli JSON.GET demo:json:lab:doc '$.status'
 redis-cli DEL demo:json:lab:doc
 ```
 
-Chỉ xóa đúng key lab. Không dùng `FLUSHDB`/`FLUSHALL` trên instance đang chia sẻ.
+Delete only the lab key. Do not run `FLUSHDB`/`FLUSHALL` on a shared instance.
 
-## 15. Thiết kế benchmark và quy tắc xác định ngưỡng
+## 15. Designing Benchmarks and Threshold Rules
 
-Đánh giá chi phí JSON nên so sánh **ít nhất ba workload** trên dữ liệu cùng phân phối thực tế:
+Evaluating JSON costs should compare **at least three workloads** using realistic data distributions:
 
-1. **String GET–parse–SET nguyên khối**.
-2. **Redis JSON SET path nhỏ**, không đọc toàn bộ document.
-3. **Redis JSON GET root / cập nhật root** khi API thực sự phải sử dụng document đầy đủ.
+1. **Monolithic String GET–parse–SET**.
+2. **Small-path Redis JSON SET**, without reading the whole document.
+3. **Redis JSON root GET / root update** when APIs truly must use the full document.
 
-### 15.1. Ma trận kiểm thử
+### 15.1. Test Matrix
 
-| Biến số | Những mức nên thử | Điều cần quan sát |
+| Variable | Levels to test | What to observe |
 | --- | --- | --- |
-| Kích thước document | Nhỏ, trung bình, lớn theo dữ liệu thật | p50/p95/p99, memory, timeout |
-| Kiểu document | Chuỗi lớn, nhiều field, nhiều mảng/lồng sâu | CPU và overhead khác nhau |
-| Phạm vi update | Scalar, nhánh object, array, root | Chi phí phụ thuộc phần bị tác động |
-| Tần suất | Ít, vừa và tải cao điểm | Hot key, queueing, saturating CPU |
-| Concurrent writers | 1, 10, 100 client tùy môi trường | Lost update, response time, retry |
-| Read pattern | Projection nhỏ vs root lớn | Network, Java heap và GC |
-| Retention | Tài liệu ổn định vs array tăng liên tục | RAM growth, fragmentation |
-| Redis mode | Standalone, primary/replica, Cluster | Tải node, replication, failover |
-| Persistence | RDB, AOF theo cấu hình vận hành | Latency, disk, fork/COW, khôi phục |
+| Document size | Small, medium, large matching real data | p50/p95/p99, memory, timeouts |
+| Document shape | Long strings, many fields, large arrays/deep nesting | Varying CPU and structural overhead |
+| Update scope | Scalar, object branch, array, root | Cost depends on modified portion |
+| Frequency | Low, moderate, and peak load | Hot keys, queueing, CPU saturation |
+| Concurrent writers | 1, 10, 100 clients per environment | Lost updates, response time, retries |
+| Read pattern | Small projection vs. large root | Network, Java heap, and GC |
+| Retention | Fixed-size documents vs. continuously growing arrays | RAM growth, fragmentation |
+| Redis mode | Standalone, primary/replica, Cluster | Node load, replication, failover |
+| Persistence | RDB, AOF matching operational config | Latency, disk, fork/COW, recovery |
 
-Các con số client chỉ là ví dụ cấp độ tải; chọn workload không vượt khả năng môi trường lab. Đo bằng công cụ load test phù hợp với hệ thống đang chạy, không suy kết luận từ một request `redis-cli` đơn lẻ.
+Client counts are only example load levels; pick workloads that fit your lab capacity. Measure with a proper load-testing tool against the actual architecture rather than extrapolating from a single `redis-cli` request.
 
-### 15.2. Chỉ số quan trọng
+### 15.2. Key Metrics
 
 ```bash
 redis-cli INFO memory
@@ -667,155 +667,154 @@ redis-cli LATENCY LATEST
 redis-cli MEMORY USAGE demo:json:lab:doc
 ```
 
-| Metric | Ý nghĩa | Cảnh báo |
+| Metric | Meaning | Warning sign |
 | --- | --- | --- |
-| **p95/p99 latency client** | Trải nghiệm request thực tế | Tăng mạnh khi root GET hoặc root SET lớn |
-| **Command time/`SLOWLOG`** | Thời gian chạy lệnh ở Redis | Lệnh JSON nặng có thể trì hoãn các lệnh khác |
-| **`used_memory` / `used_memory_rss`** | Bộ nhớ Redis và RSS process | Phân mảnh hoặc tăng document |
-| **`maxmemory` / eviction** | Áp lực giới hạn RAM | Key có thể bị loại theo policy nếu áp lực bộ nhớ |
-| **Network in/out** | Payload JSON đọc/ghi | Root fetch lớn có thể bão hòa network |
-| **AOF/RDB activity** | Chi phí lưu bền, fork/IO | Việc ghi JSON lớn làm tăng tải nền |
-| **Replica lag** | Replica theo kịp primary hay không | Đọc replica có thể stale |
-| **Java GC / heap** | Chuyển đổi JSON phía client | Parse toàn bộ document nhiều lần |
-| **Document-size distribution** | Percentile byte/field/array trong keyspace | Một số outlier document cực lớn gây p99 xấu |
+| **Client p95/p99 latency** | Real request experience | Spikes sharply on large root GET or root SET |
+| **Command time/`SLOWLOG`** | Redis command execution duration | Heavy JSON commands stall other commands |
+| **`used_memory` / `used_memory_rss`** | Redis memory and process RSS | Fragmentation or growing documents |
+| **`maxmemory` / evictions** | RAM pressure | Keys may be evicted per policy under memory pressure |
+| **Network in/out** | JSON read/write payload traffic | Large root fetches can saturate network |
+| **AOF/RDB activity** | Persistence cost, fork/IO | Large JSON writes increase background load |
+| **Replica lag** | Whether replicas keep up with primary | Replica reads become stale |
+| **Java GC / heap** | Client-side JSON conversion | Repeated full-document parsing |
+| **Document-size distribution** | Byte/field/array percentiles across keyspace | Huge outlier documents degrade p99 |
 
-`SLOWLOG` ghi thời gian thực thi lệnh ở server, **không** bao gồm toàn bộ network hoặc thời gian xử lý tại Java. `LATENCY LATEST` chỉ có dữ liệu hữu ích cho loại sự kiện đã được cấu hình theo dõi; không dùng một lệnh quan sát để kết luận toàn bộ latency end-to-end.
+`SLOWLOG` records server-side execution time, **excluding** network transit and Java processing. `LATENCY LATEST` only has data for configured monitored events; never rely on a single observability command to judge end-to-end latency.
 
-### 15.3. Đặt guardrail dựa trên kết quả đo
+### 15.3. Setting Guardrails From Measurements
 
-Các quy tắc vận hành nên được định nghĩa rõ bằng cấu hình ứng dụng:
+Operational rules should be codified in application configuration:
 
-- Ngưỡng **maxSerializedBytes** mỗi JSON document.
-- Ngưỡng **maxArrayElements**, **maxDepth** và số field/node.
-- Ngưỡng **maxResponseBytes** cho API đọc.
-- Tốc độ cập nhật tối đa cho một **hot key** hoặc nhóm document.
-- Cảnh báo khi document ở p95/p99 lớn dần theo thời gian.
-- Backpressure/timeout cho request đọc root lớn.
-- Ngân sách RAM, disk, replication lag và khoảng dự trữ cho RDB/AOF.
+- Threshold **maxSerializedBytes** per JSON document.
+- Thresholds **maxArrayElements**, **maxDepth**, and field/node counts.
+- Threshold **maxResponseBytes** for read APIs.
+- Maximum update rate for a **hot key** or document group.
+- Alerts when p95/p99 document sizes drift upward over time.
+- Backpressure/timeouts for requests reading large roots.
+- Budgets for RAM, disk, replication lag, and RDB/AOF headroom.
 
-**Không có một giá trị giới hạn MB “chuẩn chung” cho mọi ứng dụng.** Ngưỡng cần được xác định từ SLA, hardware, topology và cách truy cập thật. Một document 2 MiB được đọc mỗi ngày có thể chấp nhận được trong môi trường nhất định; cùng document đó bị tải hàng nghìn lần mỗi giây lại là vấn đề khác.
+**There is no universal “standard MB limit” for every application.** Limits depend on SLAs, hardware, topology, and actual access patterns. A 2 MiB document read once a day may be fine in a given setup; the exact same document downloaded thousands of times per second is a serious problem.
 
-## 16. Case study: đơn hàng có lịch sử lớn và nhiều lần cập nhật
+## 16. Case Study: An Order with Growing History and Frequent Updates
 
-**Bối cảnh:** ứng dụng thương mại có document đơn hàng ban đầu 20 KB, gồm trạng thái, tổng tiền, metadata giao hàng và các dòng sản phẩm. Mỗi lần workflow chuyển trạng thái, service append một event vào `events` nằm trong cùng JSON. Sau vài tháng, một số document tăng lên 3 MB; API chỉ muốn đổi `status` nhưng có nơi vẫn đọc/trả cả document.
+**Context:** an e-commerce app starts with 20 KB order documents holding status, totals, shipping metadata, and line items. Every workflow state transition appends an event to `events` inside the same JSON. Months later, some documents reach 3 MB; one API only wants to update `status`, while other endpoints still fetch/return the whole document.
 
-### 16.1. Triệu chứng
+### 16.1. Symptoms
 
-- Request cập nhật trạng thái có p99 latency tăng khi gặp order lâu năm.
-- Java heap/GC tăng vì deserialize JSON 3 MB nhiều lần.
-- Redis network out tăng vì nhiều endpoint dùng `JSON.GET '$'`.
-- `MEMORY USAGE` của một số key cao hơn đáng kể payload serialize.
-- Khi hai worker cùng lưu root document từ những bản đọc khác nhau, cập nhật của worker này có thể ghi đè dữ liệu mới của worker kia.
+- Status-update requests show rising p99 latency on older orders.
+- Java heap/GC spikes from deserializing 3 MB JSON repeatedly.
+- Redis outbound network climbs because several endpoints call `JSON.GET '$'`.
+- `MEMORY USAGE` on several keys significantly exceeds serialized payload size.
+- When two workers save the root document from different reads, one worker overwrites the other's newer changes.
 
-### 16.2. Giải pháp theo từng lớp
+### 16.2. Layered Solutions
 
-**Lớp 1 — Sửa đường đọc/ghi:** Dùng `JSON.SET '$.status'` hoặc lệnh nguyên tử phù hợp, `JSON.GET` projection nhỏ; không tải root chỉ để đổi một field.
+**Layer 1 — Fix read/write paths:** Use `JSON.SET '$.status'` or appropriate atomic commands, plus small `JSON.GET` projections; stop downloading root just to change one field.
 
-**Lớp 2 — Giới hạn tăng trưởng:** Dừng append lịch sử mãi vào `events` của JSON chính. Chuyển lịch sử sang **Redis Stream** hoặc kho sự kiện bền vững, giữ summary trong JSON nhỏ.
+**Layer 2 — Bound growth:** Stop appending endless history into `events` on the main JSON. Move history to a **Redis Stream** or durable event store, keeping a compact summary in JSON.
 
-**Lớp 3 — Chia key theo vòng đời:** Thông tin shipping cập nhật với tần suất khác order summary có thể tách thành key riêng nếu số lần truy cập và ngữ nghĩa nhất quán cho phép.
+**Layer 3 — Split keys by lifecycle:** Shipping info updated at a different cadence than order summary can move to its own key if round trips and consistency semantics allow.
 
-**Lớp 4 — Quản lý đồng thời:** Dùng event ID/version, tránh root overwrite từ DTO cũ; với thay đổi có nhiều field liên quan, thiết kế transaction/update có điều kiện.
+**Layer 4 — Manage concurrency:** Use event IDs/versions and avoid overwriting root from stale DTOs; for correlated multi-field updates, design conditional/transactional updates.
 
-**Lớp 5 — Quan sát và bảo vệ:** Đo p99, network, memory và số document vượt ngưỡng; thiết lập alert và quy trình migration/rebuild an toàn.
+**Layer 5 — Observe and guard:** Track p99, network, memory, and threshold-exceeding documents; configure alerts and safe migration/rebuild workflows.
 
-### 16.3. Điều không nên làm
+### 16.3. What Not to Do
 
-- Chỉ tăng `maxmemory` mà không giới hạn document có thể phình lên vô hạn.
-- Chỉ dùng `JSON.SET path` nhưng vẫn trả cả document ở mỗi request.
-- Dùng `JSON.ARRTRIM` với index không kiểm tra, làm mất lịch sử cần kiểm toán.
-- Tự chia document thành nhiều key mà không xác định quy tắc nhất quán và Cluster.
-- Xóa document có dữ liệu nghiệp vụ để “giải phóng RAM” khi chưa có bản nguồn/backup thích hợp.
+- Simply raising `maxmemory` while allowing documents to grow without bound.
+- Switching to `JSON.SET path` while still returning the full document on every read request.
+- Calling `JSON.ARRTRIM` with unchecked indexes, dropping audit history.
+- Arbitrarily splitting a document into many keys without defining consistency and Cluster rules.
+- Deleting business documents to “free RAM” without an authoritative source or backup.
 
-## 17. Lỗi thường gặp và hướng xử lý
+## 17. Common Errors and Resolutions
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `ERR unknown command JSON.SET` | Redis thiếu JSON capability hoặc lệnh không được bật | Kiểm tra loại triển khai, phiên bản, module/tính năng và quyền |
-| `WRONGTYPE` khi gọi JSON command | Key là String/Hash/kiểu khác | Kiểm tra `TYPE` và sửa xung đột mô hình dữ liệu |
-| `JSON.SET ... status packed` báo parse lỗi | `packed` không phải JSON string literal | Gửi giá trị JSON là `'"packed"'` |
-| Cập nhật root làm mất field | Document mới không chứa các field cũ | Dùng path update hoặc hợp đồng thay root đầy đủ |
-| `JSON.GET '$.field'` trả array chứ không phải scalar | JSONPath trả danh sách match | Parse theo JSONPath và version client |
-| Sửa `$.shipping` làm mất `shipping.address` | Đã thay toàn nhánh bằng object thiếu field | Cập nhật path sâu cần thiết |
-| Path không tồn tại mà không có thay đổi | Parent/path không hợp lệ hoặc không match | Kiểm tra schema/path và phản hồi lệnh |
-| `JSON.ARRAPPEND` làm RAM tăng đều | Array sự kiện không có giới hạn | Đặt chính sách retention hoặc chuyển sang Stream/List |
-| `JSON.ARRTRIM 0 N-1` làm mất sự kiện mới | Với append vào cuối, giữ phần tử **đầu tiên** | Xác định đúng chiều dữ liệu, dùng cấu trúc phù hợp |
-| Đổi một field vẫn chậm | Path phức tạp, document rất sâu, áp lực CPU/RAM hoặc hot key | Đo command time/path và phân phối kích thước |
-| Redis dùng RAM cao hơn kích thước JSON | Overhead cây, allocator, key metadata | Đo `MEMORY USAGE`, fragmentation và total memory |
-| Java OOM khi đọc document lớn | `JSON.GET '$'` truyền quá nhiều dữ liệu | Dùng projection, size cap và phân tách |
-| Hai worker cùng cập nhật bị mất một lần thay đổi | Read–modify–write từ bản document cũ | Dùng mutation nguyên tử hoặc version/transaction |
-| JSON key không chia được trên Cluster | Một key thuộc một hash slot | Chia theo object/vòng đời/truy cập nếu cần |
-| Đặt TTL và field vẫn tồn tại quá lâu | TTL là cấp key; đường ghi/gia hạn không thống nhất | Kiểm tra `TTL` và chính sách expire/invalidation |
-| Truy vấn theo field trên mọi document quá chậm | Không có chỉ mục đa key phù hợp | Thiết kế index/truy vấn theo workload |
-| Key cũ rất lớn làm rewrite/snapshot tốn tài nguyên | Persistence phải xử lý trạng thái dữ liệu | Đánh giá AOF/RDB, headroom, migration và tải nền |
-| Update hợp lệ nhưng dữ liệu sai schema | RedisJSON không tự áp mọi quy tắc nghiệp vụ | Validate schema/field và version ở ứng dụng |
+| `ERR unknown command JSON.SET` | Redis lacks JSON capability or command is disabled | Check deployment type, version, modules/features, and permissions |
+| `WRONGTYPE` when calling JSON command | Key is String/Hash/another type | Check `TYPE` and resolve data-model conflict |
+| `JSON.SET ... status packed` fails parsing | `packed` is not a JSON string literal | Send JSON value as `'"packed"'` |
+| Root update drops fields | New document omitted existing fields | Use path updates or complete-root replacement contracts |
+| `JSON.GET '$.field'` returns array instead of scalar | JSONPath returns match list | Parse per JSONPath and client version |
+| Updating `$.shipping` drops `shipping.address` | Replaced entire branch with incomplete object | Update the deeper required path |
+| Path missing with no changes applied | Invalid parent/path or no match | Check schema/path and command reply |
+| `JSON.ARRAPPEND` drives steady RAM growth | Unbounded event array | Enforce retention policy or move to Stream/List |
+| `JSON.ARRTRIM 0 N-1` drops newest events | With end-appends, keeps **first** elements | Align direction/indexes or switch data structure |
+| Single-field update is still slow | Complex path, very deep document, CPU/RAM pressure, or hot key | Measure command time/paths and size distributions |
+| Redis RAM exceeds JSON size | Tree overhead, allocator, key metadata | Measure `MEMORY USAGE`, fragmentation, and total memory |
+| Java OOM reading large documents | `JSON.GET '$'` transfers too much data | Use projections, size caps, and splitting |
+| Two concurrent workers lose one change | Read–modify–write from old document snapshot | Use atomic mutations or versioning/transactions |
+| JSON key cannot spread across Cluster | One key belongs to one hash slot | Split by entity/lifecycle/access pattern if needed |
+| Key has TTL yet fields live too long | Key-level TTL; inconsistent write/extend paths | Check `TTL` and expiry/invalidation policies |
+| Field search across all documents is slow | Lacks appropriate multi-key index | Design indexes/queries around workload |
+| Huge old keys make rewrite/snapshot expensive | Persistence must serialize full state | Evaluate AOF/RDB, headroom, migration, and background load |
+| Valid update yet wrong schema | RedisJSON does not enforce all business rules | Validate schemas/fields and versions in the app |
 
-## 18. Bài tập vận dụng có đáp án
+## 18. Practice Exercises with Answers
 
-**Câu 1.** Một document 2 MiB chỉ cần đổi `status` từ `new` thành `paid`. Vì sao `JSON.SET key '$.status' '"paid"'` thường tốt hơn `GET + SET` String?
+**Q1.** A 2 MiB document only needs `status` changed from `new` to `paid`. Why is `JSON.SET key '$.status' '"paid"'` usually better than String `GET + SET`?
 
-**Đáp án:** Nó tránh truyền/parse/serialize toàn bộ 2 MiB ở phía Java cho mục tiêu cập nhật một field. Redis vẫn có chi phí đánh giá path và quản lý cây, nên không kết luận độ phức tạp luôn O(1).
+**Answer:** It avoids transferring, parsing, and serializing all 2 MiB in Java for a single-field edit. Redis still incurs path-evaluation and tree-management costs, so do not claim universal O(1) complexity.
 
-**Câu 2.** `JSON.SET key '$' '{"status":"paid"}'` có giống `JSON.SET key '$.status' '"paid"'` không?
+**Q2.** Is `JSON.SET key '$' '{"status":"paid"}'` equivalent to `JSON.SET key '$.status' '"paid"'`?
 
-**Đáp án:** Không. Lệnh đầu thay cả root bằng object chỉ có field `status`, có thể làm mất các field khác. Lệnh sau nhắm vào field `status` của document hiện có.
+**Answer:** No. The first replaces the entire root with an object containing only `status`, dropping all other fields. The second targets only the `status` field of the existing document.
 
-**Câu 3.** Vì sao `JSON.GET key '$'` có thể chậm dù các lần cập nhật path nhỏ rất nhanh?
+**Q3.** Why can `JSON.GET key '$'` be slow even when small path updates are fast?
 
-**Đáp án:** `JSON.GET '$'` vẫn phải serialize và trả cả document. Khi document lớn, network, buffer và Java parse/GC có thể chiếm chi phí lớn.
+**Answer:** `JSON.GET '$'` still must serialize and return the entire document. For large documents, network, buffers, and Java parsing/GC dominate cost.
 
-**Câu 4.** Một array `events` được append ở cuối. `JSON.ARRTRIM key '$.events' 0 49` giữ 50 event mới nhất hay cũ nhất?
+**Q4.** An `events` array is appended at the end. Does `JSON.ARRTRIM key '$.events' 0 49` keep the 50 newest or oldest events?
 
-**Đáp án:** Nó giữ tối đa 50 phần tử **đầu tiên** (thường là cũ nhất nếu append ở cuối). Muốn giữ event mới nhất phải tính lại đoạn cần giữ hoặc dùng cấu trúc phù hợp hơn.
+**Answer:** It keeps up to the **first** 50 elements (usually the oldest when appending at the end). To keep the newest events, calculate the slice from the tail or use a better-suited structure.
 
-**Câu 5.** Một tài liệu JSON dài 200 KB khi serialize có chắc chiếm đúng 200 KB RAM Redis không?
+**Q5.** Does a JSON document that serializes to 200 KB occupy exactly 200 KB of Redis RAM?
 
-**Đáp án:** Không. Overhead cấu trúc JSON, key và allocator khiến RAM thực tế khác kích thước chuỗi. Dùng `MEMORY USAGE`/metric phù hợp để đo.
+**Answer:** No. JSON tree overhead, key metadata, and allocator overhead make actual RAM differ from string size. Use `MEMORY USAGE` and appropriate metrics to measure.
 
-**Câu 6.** Đặt 50.000 document × 500 KB vào một instance có 8 GB RAM có an toàn không?
+**Q6.** Is putting 50,000 documents × 500 KB into an 8 GB RAM instance safe?
 
-**Đáp án:** Không. Payload đã khoảng **25 GB** trước overhead; vượt xa 8 GB. Cần tính ngân sách keyspace, memory, replica/persistence và phân vùng tài nguyên phù hợp.
+**Answer:** No. Raw payload alone is roughly **25 GB** before overhead, far exceeding 8 GB. Budget keyspace, memory, replicas/persistence, and resource partitioning properly.
 
-**Câu 7.** Redis Cluster có 10 primary. Một JSON document 50 MB có được tự chia 5 MB trên mỗi primary không?
+**Q7.** Redis Cluster has 10 primaries. Is a 50 MB JSON document automatically split as 5 MB on each primary?
 
-**Đáp án:** Không. Một key thuộc một hash slot, nằm trên một node sở hữu slot. Phải thiết kế chia thành nhiều key nếu muốn phân tán document logic.
+**Answer:** No. One key maps to one hash slot on the single node owning that slot. You must split into multiple keys by design to distribute logical data.
 
-**Câu 8.** Hai worker cùng đọc JSON rồi cùng ghi lại root, điều gì có thể xảy ra?
+**Q8.** Two workers read a JSON document concurrently and both write back root. What can happen?
 
-**Đáp án:** **Lost update**: worker thứ hai ghi đè trường mới của worker thứ nhất vì giữ document cũ. Dùng path mutation nguyên tử cho thay đổi độc lập hoặc optimistic locking/transaction phù hợp cho thay đổi phụ thuộc trạng thái.
+**Answer:** **Lost update**: the second worker overwrites fields updated by the first because it wrote back an old snapshot. Use atomic path mutations for independent edits or optimistic locking/transactions for state-dependent edits.
 
-**Câu 9.** Có thể khẳng định tài liệu Redis JSON luôn có hard limit đúng bằng String value 512 MiB?
+**Q9.** Can you assume Redis JSON documents always have a hard limit equal to the 512 MiB String limit?
 
-**Đáp án:** Không. Giới hạn khả dụng phụ thuộc JSON capability, phiên bản, cấu hình, giao thức và tài nguyên. Không lấy một giới hạn của String làm giới hạn duy nhất của JSON; áp dụng mức trần nghiệp vụ đã đo và kiểm chứng.
+**Answer:** No. Usable limits depend on JSON capability, version, configuration, protocol, and resources. Do not treat a String limit as JSON's single limit; enforce measured business ceilings.
 
-**Câu 10.** Sản phẩm cần lưu 10 triệu event lịch sử cho một order. Có nên đưa tất cả vào `events` của một JSON document để thuận tiện `JSON.GET '$'`?
+**Q10.** A product needs 10 million historical events for one order. Should all of them go into `events` inside a single JSON document for convenient `JSON.GET '$'`?
 
-**Đáp án:** Không phù hợp. Document sẽ phình lớn, đọc/ghi tốn kém và khó giữ retention. Nên tách lịch sử sang Stream/kho sự kiện hay hệ thống lưu dữ liệu bền vững theo yêu cầu, chỉ giữ summary trong document chính.
+**Answer:** Poor fit. The document will bloat, reads/writes will become expensive, and retention becomes hard. Move history to a Stream/event store or durable database per requirements, keeping only a summary in the main document.
 
-## 19. Checklist triển khai và ghi nhớ
+## 19. Deployment Checklist and Key Takeaways
 
-Trước khi đưa Redis JSON vào production, hãy trả lời:
+Before deploying Redis JSON to production, answer:
 
-1. **Có JSON capability đúng phiên bản** trên server và thư viện Java chưa? Các lệnh `JSON.` có sẵn và ACL cho phép không?
-2. **Tài liệu tăng trưởng đến đâu?** Có ngưỡng byte, depth, array count và số node hay không?
-3. **Đường request thực sự cần field nào?** Có thể dùng `JSON.GET` projection thay vì root không?
-4. **Đường ghi nào đang thay root?** Có nguy cơ xóa field hoặc ghi đè dữ liệu mới không?
-5. **Nhánh nào thay đổi thường xuyên?** Có nên tách khỏi document ít thay đổi không?
-6. **Lịch sử có tăng không giới hạn?** Nếu có, dùng Stream/List/kho dữ liệu khác.
-7. **Phép cập nhật nào cần nguyên tử?** Dùng lệnh trực tiếp, tăng số nguyên tử, version hoặc transaction phù hợp.
-8. **TTL và retention đã rõ chưa?** TTL của key khác hạn riêng theo node/field.
-9. **Có một hot key hoặc hot slot không?** Một JSON key không tự chia qua nhiều primary.
-10. **Đã đo p95/p99, RAM, network, persistence và Java GC chưa?** Chỉ số này quan trọng hơn một “giới hạn MB” lý thuyết.
+1. **Are JSON capabilities at the right version** on both the server and Java library? Are `JSON.` commands available and permitted by ACLs?
+2. **How large can documents grow?** Are byte, depth, array count, and node count caps enforced?
+3. **Which fields do request paths actually need?** Can `JSON.GET` projections replace root fetches?
+4. **Which write paths overwrite root?** Is there risk of dropping fields or clobbering concurrent updates?
+5. **Which branches change frequently?** Should they be separated from rarely changing parts?
+6. **Does history grow unbounded?** If so, move it to Streams/Lists/another store.
+7. **Which updates require atomicity?** Use direct commands, atomic increments, versioning, or suitable transactions.
+8. **Are TTL and retention clear?** Key TTL differs from per-node/per-field lifetimes.
+9. **Is there a hot key or hot slot?** One JSON key never splits across primaries automatically.
+10. **Have p95/p99, RAM, network, persistence, and Java GC been measured?** These metrics matter far more than a theoretical “MB limit”.
 
-### Tóm tắt cuối bài
+### Final Summary
 
-- **Redis String chứa JSON:** cập nhật một field thường cần **GET–parse–serialize–SET toàn bộ**, tốn network/CPU và dễ lost update.
-- **Redis JSON theo path:** giảm payload của thao tác cập nhật/đọc chọn lọc, nhưng **không bảo đảm mọi path mutation có chi phí hằng số** và không tự giải quyết mọi vấn đề đồng thời.
-- **Root update, path match rộng và array lớn** có thể làm chi phí tăng mạnh; phải hiểu rõ phần dữ liệu bị thay đổi/serialize.
-- **Kích thước serialize không bằng RAM thực tế**. Giới hạn an toàn dựa trên workload, cấu trúc JSON, RAM, network, persistence, Java heap và SLA.
-- **Không lấy giới hạn mặc định của Redis String làm hard limit phổ quát của Redis JSON**; kiểm tra đúng phiên bản và tự đặt guardrail nhỏ hơn ngưỡng tối đa kỹ thuật.
-- **Một JSON document vẫn là một Redis key trên một hash slot**, nên hot key và document lớn cần được giải quyết bằng thiết kế dữ liệu, không chỉ thêm shard.
-- **Tối ưu bền vững:** đọc đúng path, cập nhật đúng nhánh, tách lịch sử tăng trưởng, đo hiệu năng và chọn cấu trúc Redis khác khi mô hình truy vấn phù hợp hơn.
+- **Redis String containing JSON:** updating a single field usually requires **full GET–parse–serialize–SET**, consuming network/CPU and risking lost updates.
+- **Path-based Redis JSON:** shrinks payloads on selective updates/reads, **but does not guarantee constant-time path mutations** or solve all concurrency issues automatically.
+- **Root updates, broad path matches, and huge arrays** can drive steep cost spikes; understand what data is mutated or serialized.
+- **Serialized size does not equal actual RAM.** Safe bounds depend on workload, JSON structure, RAM, network, persistence, Java heap, and SLAs.
+- **Do not treat Redis String's default limit as a universal Redis JSON hard limit**; verify your exact version and set application guardrails below technical maximums.
+- **A JSON document is still one Redis key in one hash slot**, so hot keys and large documents must be solved through data modeling, not merely adding shards.
+- **Sustainable optimization:** read targeted paths, update targeted branches, split growing histories, benchmark workloads, and pick another Redis structure when query patterns fit better.
 
-Redis JSON hữu ích khi dữ liệu có cấu trúc lồng nhau và cần cập nhật từng phần. Nhưng để giữ được lợi thế của Redis như một kho dữ liệu truy cập nhanh, cần giới hạn kích thước tài liệu, tránh đưa lịch sử không giới hạn vào một key, kiểm soát concurrent writes và đo chi phí của cả đường đọc lẫn đường ghi.
-
+Redis JSON is valuable when data has nested structures and needs partial updates. Yet to preserve Redis's speed advantage, bound document sizes, keep unbounded history out of single keys, control concurrent writes, and measure the cost of both read and write paths.

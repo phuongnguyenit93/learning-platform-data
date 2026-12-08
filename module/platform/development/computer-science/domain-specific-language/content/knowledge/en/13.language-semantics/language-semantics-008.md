@@ -1,12 +1,12 @@
-# Lỗi trong quá trình thực thi
+# Runtime Errors
 
-## 1. Lỗi thực thi trong ngữ nghĩa của DSL
+## 1. Execution Errors in DSL Semantics
 
-Ngôn ngữ miền chuyên biệt (Domain-Specific Language — DSL) mô tả các thao tác, quy tắc hoặc trạng thái thuộc một miền xác định. Sau khi văn bản DSL được phân tích cú pháp và kiểm tra các quy tắc có thể xác minh trước khi chạy, công cụ có thể bắt đầu thực thi chương trình. Trong giai đoạn này, hệ thống tương tác với dữ liệu thật, tài nguyên, dịch vụ bên ngoài và môi trường đang hoạt động. Những điều kiện chỉ xuất hiện tại thời điểm đó có thể khiến một thao tác không hoàn thành như dự kiến.
+A Domain-Specific Language (DSL) expresses operations, rules, or states within a specific domain. Once the DSL text has been parsed and verified against rules checkable prior to execution, tooling can begin running the program. During this phase, the system interacts with live data, resources, external services, and the active environment. Conditions that emerge only at that moment can prevent an operation from completing as expected.
 
-**Lỗi trong quá trình thực thi (runtime error)** là lỗi được phát hiện khi DSL đang được diễn giải, thực thi hoặc chuyển một thao tác đến hệ thống đích. Lỗi có thể phát sinh do dữ liệu thực tế, trạng thái môi trường, giới hạn tài nguyên, quyền truy cập, sự cố mạng hoặc một quy tắc miền không thể thỏa mãn tại thời điểm chạy.
+A **runtime error** is an error detected while the DSL is being interpreted, executed, or translated into operations against target systems. Errors can arise from actual data, environment state, resource limits, access permissions, network failures, or a domain rule that cannot be satisfied at execution time.
 
-Ví dụ, một pipeline có cú pháp hợp lệ:
+For example, a syntactically valid pipeline:
 
 ~~~text
 pipeline "daily-revenue" {
@@ -17,197 +17,197 @@ pipeline "daily-revenue" {
 }
 ~~~
 
-Parser có thể chấp nhận cấu trúc này. Bộ kiểm tra ngữ nghĩa cũng có thể xác nhận các trường đã được khai báo trong schema dự kiến. Nhưng khi chạy, tệp orders.csv có thể không tồn tại, người chạy có thể không có quyền đọc tệp, hoặc một bản ghi thực tế có giá trị amount không thể chuyển thành số. Đây là những tình huống có thể chỉ được phát hiện khi thực thi.
+The parser may accept this structure. The semantic checker may also confirm that all fields are declared in the expected schema. Yet at runtime, `orders.csv` might not exist, the runner might lack read permissions, or an actual record might contain an `amount` value that cannot be converted into a number. These situations may be discovered only during execution.
 
-Ngữ nghĩa của DSL không chỉ định nghĩa kết quả của trường hợp thành công. Nó còn cần xác định khi thao tác thất bại thì hệ thống phải làm gì: dừng toàn bộ chương trình, bỏ qua một bản ghi, thử lại, chuyển sang nhánh xử lý lỗi, hoàn tác tác dụng phụ hay trả về kết quả một phần.
+DSL semantics must define not only the outcome of successful cases. It must also define what the system does when an operation fails: halt the entire program, skip a record, retry, branch to error handling, roll back side effects, or return a partial result.
 
-## 2. Phân biệt lỗi cú pháp, lỗi ngữ nghĩa tĩnh và lỗi thực thi
+## 2. Distinguishing Syntax Errors, Static Semantic Errors, and Runtime Errors
 
-Ba nhóm lỗi này xuất hiện ở các giai đoạn khác nhau và cần được chẩn đoán theo cách khác nhau.
+These three error groups arise at different stages and require different diagnostic approaches.
 
-| Nhóm lỗi | Thời điểm phát hiện | Ví dụ | Cách xử lý thường gặp |
+| Error Category | When Detected | Example | Common Handling |
 |---|---|---|---|
-| Lỗi cú pháp (syntax error) | Khi lexer hoặc parser đọc nguồn | Thiếu dấu đóng khối, viết sai cấu trúc câu lệnh | Sửa văn bản DSL |
-| Lỗi ngữ nghĩa tĩnh (static semantic error) | Sau khi parse, trước khi chạy | Tham chiếu tên không tồn tại, kiểu đối số không phù hợp | Sửa khai báo, kiểu hoặc ràng buộc |
-| Lỗi thực thi (runtime error) | Khi diễn giải hoặc thực hiện thao tác | Tệp không tồn tại, hết thời gian chờ, dịch vụ từ chối yêu cầu | Xử lý dữ liệu hoặc môi trường, thử lại khi phù hợp, hoặc dừng có kiểm soát |
+| Syntax error | When lexer or parser reads source | Missing closing brace, malformed statement structure | Fix the DSL text |
+| Static semantic error | After parsing, before running | Reference to nonexistent name, incompatible argument type | Fix declarations, types, or constraints |
+| Runtime error | During interpretation or operation execution | File not found, timeout, service rejects request | Fix data or environment, retry when appropriate, or halt cleanly |
 
-Ví dụ:
+Example:
 
 ~~~text
 aggregate total = sum(amount)
 ~~~
 
-- Nếu thiếu dấu ngoặc đóng của lời gọi hàm, parser báo lỗi cú pháp.
-- Nếu schema đã biết và amount là trường kiểu chuỗi không được sum hỗ trợ, bộ kiểm tra tĩnh có thể báo lỗi ngữ nghĩa trước khi chạy.
-- Nếu schema khai báo amount là số nhưng dữ liệu thực tế chứa chuỗi không hợp lệ, lỗi chuyển đổi có thể xuất hiện khi xử lý bản ghi.
+- If the closing parenthesis of the function call is missing, the parser reports a syntax error.
+- If the schema is known and `amount` is a string field unsupported by `sum`, the static checker can report a semantic error before execution.
+- If the schema declares `amount` as numeric but actual data contains an invalid string, a conversion error may appear while processing records.
 
-Ranh giới giữa các nhóm phụ thuộc vào thông tin mà công cụ có sẵn. Nếu DSL có schema đầy đủ và dữ liệu được kiểm tra trước, nhiều lỗi dữ liệu có thể phát hiện sớm. Nếu dữ liệu chỉ được đọc từ nguồn động tại thời điểm chạy, cùng một vấn đề có thể trở thành lỗi thực thi.
+The boundary between groups depends on what information tooling has available. If the DSL has a complete schema and data is pre-validated, many data errors can be caught early. If data is read dynamically from live sources at runtime, the same issue becomes a runtime error.
 
-Một lỗi runtime cũng không nhất thiết là lỗi lập trình của engine. Cần phân biệt **lỗi miền hoặc lỗi vận hành có thể dự kiến** (ví dụ dữ liệu không hợp lệ, quyền bị từ chối) với **lỗi nội bộ ngoài dự kiến** (ví dụ NullPointerException do bug trong interpreter). Người dùng DSL cần thông tin có thể hành động; nhóm phát triển engine cần dấu vết kỹ thuật để sửa lỗi nội bộ.
+A runtime error is not necessarily a bug in the engine itself. Distinguish **expected domain or operational errors** (e.g., invalid data, permission denied) from **unexpected internal errors** (e.g., a `NullPointerException` caused by an interpreter bug). DSL users need actionable diagnostics; engine maintainers need technical stack traces to fix internal bugs.
 
-## 3. Các nhóm nguyên nhân gây lỗi thực thi
+## 3. Common Root Causes of Runtime Errors
 
-Không có một danh sách duy nhất áp dụng cho mọi DSL. Tuy nhiên, các nguyên nhân sau thường gặp trong ngôn ngữ mô tả pipeline, truy vấn, build, triển khai và workflow.
+No single list applies to every DSL. However, the following causes frequently occur in pipeline, query, build, deployment, and workflow languages.
 
-### 3.1. Lỗi dữ liệu đầu vào
+### 3.1. Input Data Errors
 
-Dữ liệu thực tế có thể khác với schema hoặc giả định được dùng khi thiết kế DSL:
+Actual data may differ from the schema or assumptions used when designing the DSL:
 
-- Tệp rỗng hoặc thiếu bản ghi bắt buộc.
-- Giá trị không thể chuyển đổi sang kiểu mong đợi.
-- Trường có giá trị null trong khi phép toán không hỗ trợ null.
-- Bản ghi bị thiếu trường hoặc chứa giá trị ngoài miền cho phép.
-- Dữ liệu bị cắt cụt, sai encoding hoặc sai định dạng.
-- Dữ liệu trùng lặp làm vi phạm ràng buộc duy nhất.
+- Empty file or missing required records.
+- Value cannot be converted to the expected type.
+- Field is `null` when the operation does not support `null`.
+- Record is missing fields or contains out-of-range values.
+- Truncated data, wrong encoding, or malformed formatting.
+- Duplicate data violating uniqueness constraints.
 
-Ví dụ:
+Example:
 
 ~~~text
 amount = "one hundred"
 total = sum(amount)
 ~~~
 
-Nếu dữ liệu chỉ được kiểm tra khi đọc, engine có thể phát hiện rằng chuỗi one hundred không thể chuyển thành số. DSL cần xác định lỗi được gắn với bản ghi, trường dữ liệu hay toàn bộ phép tổng hợp.
+If data is validated only when read, the engine may discover that `"one hundred"` cannot be parsed as a number. The DSL must define whether the error attaches to the record, the field, or the entire aggregation.
 
-### 3.2. Lỗi tài nguyên và hệ thống tệp
+### 3.2. Resource and Filesystem Errors
 
-Thao tác có thể thất bại vì tài nguyên không sẵn có:
+Operations can fail because resources are unavailable:
 
-- Tệp nguồn hoặc thư mục đích không tồn tại.
-- Ổ đĩa hết dung lượng.
-- Tệp bị khóa hoặc đang được tiến trình khác sử dụng.
-- Hệ thống tệp chỉ đọc.
-- Bộ nhớ hoặc số lượng file descriptor vượt giới hạn.
-- Tên đường dẫn không hợp lệ trên hệ điều hành hiện tại.
+- Source file or destination directory does not exist.
+- Disk out of space.
+- File is locked or held by another process.
+- Read-only filesystem.
+- Memory or file descriptor limits exceeded.
+- Path name invalid on the current operating system.
 
-Một DSL khai báo output hợp lệ không thể bảo đảm rằng hệ thống sẽ ghi được kết quả. Khả năng ghi còn phụ thuộc trạng thái thiết bị lưu trữ và quyền tại thời điểm chạy.
+A DSL declaring a valid output path cannot guarantee the system will succeed in writing results. Write capability depends on storage state and permissions at runtime.
 
-### 3.3. Lỗi quyền truy cập
+### 3.3. Access Permission Errors
 
-Một thao tác có thể đúng về cú pháp và ngữ nghĩa nhưng người thực thi không có quyền:
+An operation can be syntactically and semantically valid while the executor lacks authorization:
 
-- Đọc nguồn dữ liệu.
-- Ghi tệp kết quả.
-- Truy cập bảng hoặc schema trong cơ sở dữ liệu.
-- Gọi một dịch vụ.
-- Tạo, cập nhật hoặc xóa tài nguyên hạ tầng.
-- Đọc secret hoặc thông tin cấu hình được bảo vệ.
+- Reading a data source.
+- Writing an output file.
+- Accessing a database table or schema.
+- Calling a service.
+- Creating, updating, or deleting infrastructure resources.
+- Reading secrets or protected configuration values.
 
-Lỗi quyền nên được báo rõ là thao tác nào bị từ chối và tài nguyên nào liên quan. Không nên đưa thông tin xác thực hoặc dữ liệu bí mật vào thông báo lỗi.
+Permission errors should clearly report which operation was denied and which resource was involved. Never embed credentials or secret values in error messages.
 
-### 3.4. Lỗi mạng và dịch vụ bên ngoài
+### 3.4. Network and External Service Errors
 
-DSL có thể gọi API, truy vấn cơ sở dữ liệu hoặc gửi công việc đến một engine khác. Các nguyên nhân thường gặp gồm:
+DSLs may invoke APIs, query databases, or dispatch jobs to another engine. Common causes include:
 
-- Không phân giải được tên máy chủ.
-- Không thiết lập được kết nối.
-- Kết nối bị đóng giữa chừng.
-- Dịch vụ trả về mã lỗi.
-- Dịch vụ quá tải hoặc giới hạn tần suất.
-- Phản hồi không đúng định dạng hoặc không đáp ứng schema.
-- Dịch vụ hoàn thành thao tác nhưng phản hồi bị mất trên đường truyền.
+- Hostname resolution failure.
+- Connection establishment failure.
+- Connection closed mid-stream.
+- Service returns an error status code.
+- Service overloaded or rate-limited.
+- Malformed response or schema mismatch.
+- Service completes the operation but the response is lost in transit.
 
-Trường hợp cuối đặc biệt quan trọng: timeout không chứng minh thao tác ở hệ thống đích chưa xảy ra. Nếu engine gửi yêu cầu tạo tài nguyên rồi mất kết nối trước khi nhận phản hồi, thử lại mù quáng có thể tạo tài nguyên trùng lặp.
+The last case is especially critical: a timeout does not prove the operation failed on the target system. If the engine sends a resource-creation request and loses connectivity before receiving the response, blind retries can create duplicate resources.
 
-### 3.5. Lỗi quy tắc miền tại thời điểm chạy
+### 3.5. Runtime Domain Rule Errors
 
-Một số quy tắc chỉ có thể kiểm tra khi biết trạng thái hiện tại:
+Some rules can be verified only when current state is known:
 
-- Số dư không đủ để thực hiện giao dịch.
-- Đơn hàng đã bị hủy trước khi bước xử lý bắt đầu.
-- Tài nguyên đã được một tiến trình khác thay đổi.
-- Một trạng thái không cho phép chuyển sang trạng thái tiếp theo.
-- Hạn mức đã bị sử dụng hết.
-- Điều kiện nghiệp vụ thay đổi giữa lúc lập kế hoạch và lúc thực thi.
+- Insufficient balance to execute a transaction.
+- Order already cancelled before the processing step begins.
+- Resource modified concurrently by another process.
+- Current state forbids transitioning to the next state.
+- Quota exhausted.
+- Business conditions changed between planning and execution.
 
-Đây có thể là kết quả thất bại được dự kiến trong miền, không nhất thiết là bug. DSL cần phân biệt từ chối nghiệp vụ với sự cố hạ tầng để người dùng chọn cách xử lý phù hợp.
+These may be expected domain rejections rather than bugs. The DSL must distinguish business rejections from infrastructure outages so users can choose appropriate handling.
 
-### 3.6. Lỗi tài nguyên thực thi
+### 3.6. Execution Resource Errors
 
-Ngay cả khi đầu vào hợp lệ, tác vụ có thể không hoàn thành do:
+Even with valid inputs, a task may fail to complete due to:
 
-- Hết bộ nhớ.
-- Hết thời gian thực thi.
-- Bị hủy bởi người dùng hoặc hệ thống điều phối.
-- Quá nhiều tác vụ đồng thời.
-- Vượt giới hạn số bản ghi, kích thước dữ liệu hoặc độ sâu đệ quy.
-- Deadlock hoặc tranh chấp khóa.
+- Out of memory.
+- Execution timeout.
+- Cancellation by user or orchestrator.
+- Too many concurrent tasks.
+- Exceeding record counts, data size, or recursion depth limits.
+- Deadlocks or lock contention.
 
-Các giới hạn này nên được biểu diễn trong cấu hình runtime hoặc chính sách của DSL khi chúng là một phần của hợp đồng thực thi.
+These limits should be expressed in runtime configuration or DSL policies when they are part of the execution contract.
 
-### 3.7. Lỗi nội bộ của engine
+### 3.7. Engine Internal Errors
 
-Lỗi nội bộ là những tình huống công cụ không dự kiến hoặc không xử lý đúng, chẳng hạn:
+Internal errors are unexpected or improperly handled tool conditions, such as:
 
-- Bug trong interpreter hoặc code generator.
-- Trạng thái AST/IR không hợp lệ lọt qua bước kiểm tra.
-- Lỗi chuyển đổi kiểu do triển khai sai.
-- Vi phạm bất biến trong runtime.
-- Thư viện phụ thuộc phát sinh exception không được ánh xạ.
+- Bugs in the interpreter or code generator.
+- Invalid AST/IR state slipping past checks.
+- Type conversion failures from faulty implementation.
+- Runtime invariant violations.
+- Unmapped exceptions thrown by dependencies.
 
-Engine nên ghi stack trace và thông tin chẩn đoán dành cho người phát triển ở log phù hợp, đồng thời hiển thị cho người dùng mã lỗi ổn định và thông báo không tiết lộ chi tiết nhạy cảm.
+The engine should log stack traces and developer diagnostics in appropriate internal logs while showing users a stable error code and a message that does not leak sensitive internals.
 
-## 4. Mô hình lỗi và chẩn đoán
+## 4. Error Models and Diagnostics
 
-Một thông báo lỗi hữu ích cần cung cấp đủ thông tin để người dùng hiểu chuyện gì đã xảy ra và quyết định bước tiếp theo. Chỉ hiển thị tên exception hoặc dòng chữ Failed thường không đủ.
+A helpful error report provides enough context for users to understand what happened and decide next steps. Displaying only an exception class name or `Failed` is rarely sufficient.
 
-### 4.1. Các trường thông tin của lỗi
+### 4.1. Error Diagnostic Fields
 
-Một mô hình chẩn đoán có thể gồm:
+A diagnostic model may include:
 
-| Trường | Mục đích | Ví dụ |
+| Field | Purpose | Example |
 |---|---|---|
-| Error code | Mã ổn định để tra cứu và xử lý tự động | DSL-IO-004 |
-| Category | Nhóm nguyên nhân | DATA, PERMISSION, NETWORK, RESOURCE |
-| Message | Mô tả ngắn cho người dùng | Không thể đọc nguồn dữ liệu |
-| Source location | Vị trí câu lệnh DSL liên quan | daily.pipe, dòng 2, cột 5 |
-| Operation | Thao tác đang thực hiện | Đọc orders.csv |
-| Resource | Tài nguyên liên quan | /data/orders.csv |
-| Retryability | Có thể thử lại hay không | TRANSIENT, NON_RETRYABLE, UNKNOWN |
-| Execution ID | Mã lần chạy để truy vết | run-2026-11-15-001 |
-| Cause | Nguyên nhân kỹ thuật hoặc lỗi gốc | Permission denied |
-| Context | Bối cảnh an toàn để hỗ trợ xử lý | Bước source, partition 3 |
+| Error code | Stable code for lookup and automated handling | `DSL-IO-004` |
+| Category | Root-cause group | `DATA`, `PERMISSION`, `NETWORK`, `RESOURCE` |
+| Message | Concise user-facing description | Unable to read data source |
+| Source location | Related DSL statement location | `daily.pipe`, line 2, column 5 |
+| Operation | Operation being executed | Reading `orders.csv` |
+| Resource | Involved resource | `/data/orders.csv` |
+| Retryability | Whether retrying is safe/appropriate | `TRANSIENT`, `NON_RETRYABLE`, `UNKNOWN` |
+| Execution ID | Run identifier for tracing | `run-2026-11-15-001` |
+| Cause | Technical cause or root error | Permission denied |
+| Context | Safe metadata aiding investigation | Step `source`, partition 3 |
 
-Không phải mọi lỗi đều có đầy đủ các trường. Ví dụ, lỗi quy tắc miền có thể không có resource path; lỗi timeout có thể không biết trạng thái cuối cùng của thao tác bên ngoài.
+Not every error populates every field. For example, a domain rule error might have no resource path; a timeout error might have unknown final status for an external operation.
 
-### 4.2. Mã lỗi ổn định
+### 4.2. Stable Error Codes
 
-Mã lỗi giúp tài liệu, log, dashboard và chương trình gọi DSL nhận diện lỗi mà không phải phân tích chuỗi thông báo. Nội dung message có thể được cải thiện hoặc dịch sang ngôn ngữ khác, trong khi error code nên giữ ổn định trong phạm vi tương thích đã công bố.
+Error codes enable documentation, logs, dashboards, and host programs to recognize errors without parsing message strings. Message wording can be improved or localized, while error codes should remain stable within published compatibility guarantees.
 
-Ví dụ nhóm mã:
+Example code prefixes:
 
-| Tiền tố | Nhóm lỗi |
+| Prefix | Error Group |
 |---|---|
-| DSL-SYNTAX | Lỗi phân tích cú pháp |
-| DSL-STATIC | Lỗi kiểm tra ngữ nghĩa tĩnh |
-| DSL-DATA | Dữ liệu không hợp lệ khi chạy |
-| DSL-IO | Đọc hoặc ghi tài nguyên |
-| DSL-AUTH | Xác thực hoặc quyền truy cập |
-| DSL-NET | Kết nối hoặc dịch vụ bên ngoài |
-| DSL-RESOURCE | Giới hạn tài nguyên, timeout hoặc hủy |
-| DSL-DOMAIN | Quy tắc nghiệp vụ không thỏa mãn |
-| DSL-INTERNAL | Lỗi nội bộ của engine |
+| `DSL-SYNTAX` | Syntax parsing error |
+| `DSL-STATIC` | Static semantic validation error |
+| `DSL-DATA` | Invalid runtime data |
+| `DSL-IO` | Resource read or write failure |
+| `DSL-AUTH` | Authentication or authorization error |
+| `DSL-NET` | Connectivity or external service error |
+| `DSL-RESOURCE` | Resource limit, timeout, or cancellation |
+| `DSL-DOMAIN` | Unsatisfied business rule |
+| `DSL-INTERNAL` | Internal engine error |
 
-Đây là quy ước minh họa. Dự án nên định nghĩa registry mã lỗi và tài liệu cho từng mã.
+This convention is illustrative. Projects should maintain an error-code registry and document each code.
 
-### 4.3. Liên kết lỗi với nguồn DSL
+### 4.3. Mapping Errors Back to DSL Source
 
-Lỗi runtime nên được ánh xạ về câu lệnh, biểu thức hoặc khai báo DSL đã tạo ra thao tác. Điều này cần thông tin source span hoặc source map từ các giai đoạn parser và sinh mã.
+Runtime errors should map back to the DSL statement, expression, or declaration that triggered the operation. This requires source spans or source maps carried through parsing and code generation.
 
-Ví dụ:
+Example:
 
 ~~~text
 daily.pipe:2:5: DSL-IO-004
-Không thể đọc nguồn "orders.csv".
-Nguyên nhân: Không tìm thấy tệp tại vị trí đã cấu hình.
+Cannot read source "orders.csv".
+Cause: File not found at configured path.
 Execution: run-2026-11-15-001
 ~~~
 
-Thông báo chỉ ra câu lệnh nguồn, nguyên nhân có thể xử lý và mã lần chạy để tra cứu log. Nếu DSL sinh SQL hoặc mã Java, công cụ nên ánh xạ lỗi từ backend trở lại đoạn DSL tương ứng.
+The report identifies the source statement, actionable cause, and execution ID for log correlation. If the DSL compiles to SQL or Java code, tooling should map backend errors back to the corresponding DSL snippet.
 
-### 4.4. Lỗi gốc và chuỗi nguyên nhân
+### 4.4. Root Cause and Causal Chains
 
-Một lỗi có thể được bọc qua nhiều tầng:
+An error may be wrapped across multiple layers:
 
 ~~~text
 PipelineExecutionError
@@ -215,18 +215,18 @@ PipelineExecutionError
     caused by FileSystemException
 ~~~
 
-Lớp ngoài cung cấp ngữ cảnh miền; lớp trong giữ nguyên nguyên nhân kỹ thuật. Việc bọc lỗi nên bảo toàn cause và stack trace cho log nội bộ. Không nên thay thế mọi nguyên nhân bằng một exception chung khiến việc điều tra không thể truy vết.
+Outer layers provide domain context; inner layers preserve the technical cause. Error wrapping should retain causes and stack traces in internal logs. Never replace every root cause with a generic exception that destroys traceability.
 
-## 5. Lỗi miền và lỗi hạ tầng
+## 5. Domain Failures vs. Infrastructure Failures
 
-Phân biệt hai nhóm này giúp quyết định cách xử lý:
+Distinguishing these two groups guides handling decisions:
 
-- **Lỗi miền (domain failure):** một điều kiện của nghiệp vụ hoặc mô hình miền không được thỏa mãn. Ví dụ đơn hàng đã bị hủy nên không thể thanh toán.
-- **Lỗi hạ tầng (infrastructure failure):** thao tác không thể hoàn thành do hệ thống hỗ trợ. Ví dụ cơ sở dữ liệu không kết nối được hoặc ổ đĩa đầy.
+- **Domain failure:** a business or domain-model condition is unsatisfied. For example, an order was cancelled and therefore cannot be paid.
+- **Infrastructure failure:** an operation cannot complete due to supporting systems. For example, the database is unreachable or disk is full.
 
-Một lỗi miền thường cần thay đổi dữ liệu đầu vào, trạng thái hoặc quyết định nghiệp vụ. Một lỗi hạ tầng có thể tạm thời và đôi khi có thể thử lại.
+A domain failure typically requires changing input data, state, or business decisions. An infrastructure failure may be transient and sometimes retryable.
 
-Ví dụ:
+Example:
 
 ~~~text
 workflow "approve-order" {
@@ -236,17 +236,17 @@ workflow "approve-order" {
 }
 ~~~
 
-Nếu trạng thái đơn là CANCELLED, điều kiện require không thỏa mãn. Đây là lỗi miền hoặc kết quả từ chối nghiệp vụ. Nếu dịch vụ đơn hàng không phản hồi, đó là lỗi hạ tầng. Không nên báo cả hai bằng một message chung “Approval failed” nếu người dùng cần biết cách xử lý.
+If the order status is `CANCELLED`, the `require` condition fails. That is a domain failure or business rejection. If the order service stops responding, that is an infrastructure failure. Do not report both with a generic `"Approval failed"` message when users need to know how to respond.
 
-Một số hệ thống chọn biểu diễn lỗi miền như kết quả bình thường của một nhánh điều khiển, chẳng hạn Rejected hoặc NotEligible, thay vì exception. Lựa chọn này phụ thuộc vào việc kết quả đó có phải một khả năng thường gặp trong luồng nghiệp vụ hay là tình huống bất thường cần làm gián đoạn tác vụ.
+Some systems model domain failures as normal control-flow outcomes such as `Rejected` or `NotEligible` instead of exceptions. This choice depends on whether that outcome is a routine possibility in the business flow or an exceptional condition that should abort execution.
 
-## 6. Cách lỗi lan truyền qua các bước
+## 6. How Errors Propagate Across Steps
 
-Một DSL có thể thực hiện một câu lệnh đơn, một pipeline tuần tự hoặc một đồ thị workflow. Khi một bước thất bại, engine cần xác định phạm vi ảnh hưởng.
+A DSL may execute a single statement, a sequential pipeline, or a workflow graph. When a step fails, the engine must define the blast radius.
 
-### 6.1. Dừng ngay khi có lỗi (fail-fast)
+### 6.1. Fail-Fast
 
-Với fail-fast, lỗi không được xử lý tại bước hiện tại sẽ làm dừng đơn vị thực thi đang chứa bước đó.
+Under fail-fast, an unhandled error in the current step halts the containing execution unit.
 
 ~~~text
 pipeline "report" {
@@ -257,11 +257,11 @@ pipeline "report" {
 }
 ~~~
 
-Nếu bước source thất bại, các bước filter, aggregate và output không chạy. Cách này dễ hiểu và phù hợp khi kết quả chỉ có ý nghĩa nếu toàn bộ đầu vào được xử lý thành công.
+If `source` fails, `filter`, `aggregate`, and `output` do not run. This is straightforward and suits cases where results are valid only if all inputs process successfully.
 
-### 6.2. Tiếp tục khi lỗi được cô lập
+### 6.2. Continuing When Errors Are Isolated
 
-Một số tác vụ xử lý từng bản ghi có thể bỏ qua bản ghi lỗi và tiếp tục:
+Some record-processing tasks can skip failing records and continue:
 
 ~~~text
 for each row in source("orders.csv") {
@@ -271,26 +271,26 @@ for each row in source("orders.csv") {
 }
 ~~~
 
-Đây là cú pháp giả định. Nếu DSL hỗ trợ bỏ qua bản ghi, nó cần định nghĩa rõ lỗi nào được phép bỏ qua, số lượng lỗi tối đa, cách ghi lại bản ghi lỗi và cách xác định kết quả cuối cùng có phải partial success hay không.
+This is hypothetical syntax. If a DSL supports record skipping, it must explicitly define which errors are skippable, maximum error counts, how skipped records are logged, and whether the final outcome counts as partial success.
 
-Không nên bỏ qua mọi exception. Lỗi mất kết nối nguồn, hết dung lượng hoặc vi phạm bất biến có thể khiến tiếp tục xử lý không còn an toàn.
+Not every exception should be skipped. Source disconnection, disk exhaustion, or invariant violations can make continuing unsafe.
 
-### 6.3. Phạm vi lỗi
+### 6.3. Error Scopes
 
-Lỗi có thể được xử lý ở nhiều cấp:
+Errors can be handled at multiple levels:
 
-- **Biểu thức:** một phép chuyển đổi hoặc hàm thất bại.
-- **Bản ghi:** một phần tử dữ liệu không xử lý được.
-- **Bước:** một câu lệnh trong pipeline không hoàn thành.
-- **Khối:** một nhóm thao tác cần được xem như đơn vị.
-- **Workflow:** toàn bộ quy trình bị dừng hoặc chuyển trạng thái lỗi.
-- **Lần chạy:** execution kết thúc với trạng thái thất bại, bị hủy hoặc hoàn thành một phần.
+- **Expression:** a conversion or function fails.
+- **Record:** a single data item cannot be processed.
+- **Step:** a pipeline statement fails to complete.
+- **Block:** a group of operations treated as a unit.
+- **Workflow:** the entire process halts or transitions to an error state.
+- **Run:** execution terminates as failed, cancelled, or partially completed.
 
-Phạm vi xử lý nên được quy định rõ. Ví dụ, bắt lỗi tại một biểu thức không có nghĩa là có thể bỏ qua lỗi của cả workflow.
+Handling scopes should be clearly defined. For example, catching an error inside an expression does not imply ignoring a workflow-level failure.
 
-### 6.4. Phụ thuộc giữa các bước
+### 6.4. Step Dependencies
 
-Trong workflow dạng đồ thị, lỗi của một bước có thể làm các bước phụ thuộc không thể chạy:
+In graph-based workflows, failure of one step can block dependent steps from running:
 
 ~~~text
        Read source
@@ -305,15 +305,15 @@ Trong workflow dạng đồ thị, lỗi của một bước có thể làm các
         Output
 ~~~
 
-Nếu Read source thất bại, các bước Validate và Enrich không có đầu vào. Engine cần đánh dấu các bước đó là skipped hoặc blocked, đồng thời phân biệt chúng với bước thực sự chạy và thất bại.
+If `Read source` fails, `Validate` and `Enrich` lack inputs. The engine must mark them as `skipped` or `blocked`, distinguishing them from steps that actually ran and failed.
 
-## 7. Các chiến lược xử lý lỗi trong DSL
+## 7. Error-Handling Strategies in a DSL
 
-DSL có thể cung cấp cấu trúc để người viết chỉ định cách xử lý một số lỗi dự kiến. Những cấu trúc này phải có ngữ nghĩa rõ ràng và không nên biến mọi thao tác thành một khối try/catch phức tạp.
+A DSL may offer constructs allowing authors to specify how expected errors are handled. Such constructs must have clear semantics and avoid turning every operation into a complex `try/catch` block.
 
-### 7.1. Truyền lỗi lên cấp gọi (propagation)
+### 7.1. Propagation to Caller
 
-Đây là cách đơn giản: thao tác phát sinh lỗi, nếu không có handler phù hợp thì lỗi truyền lên khối hoặc workflow gọi nó. Runtime giữ nguyên nguyên nhân và gắn thêm ngữ cảnh.
+This is the simplest approach: an operation raises an error, and without a matching handler it propagates to the enclosing block or workflow. The runtime preserves the cause and attaches context.
 
 ~~~text
 pipeline "daily" {
@@ -323,11 +323,11 @@ pipeline "daily" {
 }
 ~~~
 
-Nếu không khai báo xử lý lỗi riêng, pipeline có thể dừng khi một bước thất bại. Đây thường là mặc định dễ dự đoán cho các thao tác có phụ thuộc tuần tự.
+Without explicit error handling, the pipeline stops when a step fails. This is usually a predictable default for sequentially dependent operations.
 
-### 7.2. Bắt lỗi và xử lý thay thế
+### 7.2. Catching Errors and Fallback Handling
 
-Một DSL có thể cung cấp cấu trúc tương tự try/catch:
+A DSL may provide constructs similar to `try/catch`:
 
 ~~~text
 try {
@@ -337,19 +337,19 @@ try {
 }
 ~~~
 
-Cú pháp trên chỉ minh họa. Ngữ nghĩa cần xác định:
+The syntax above is illustrative. Semantics must determine:
 
-- Handler bắt theo mã lỗi, nhóm lỗi hay kiểu lỗi?
-- Handler có bắt cả lỗi nội bộ không?
-- Biến error chứa trường thông tin nào?
-- Nếu handler cũng thất bại thì lỗi nào được truyền lên?
-- Có cho phép handler tiếp tục từ bước lỗi hay phải bắt đầu lại một đơn vị?
+- Does the handler catch by error code, category, or type?
+- Does the handler also catch internal errors?
+- Which fields does the `error` variable expose?
+- If the handler itself fails, which error propagates?
+- Can the handler resume from the failing step or must it restart a unit?
 
-Nên ưu tiên bắt các nhóm lỗi cụ thể. Bắt mọi lỗi rồi tiếp tục có thể che giấu bug hoặc làm hệ thống tạo ra kết quả sai.
+Prefer catching specific error categories. Catching all errors and continuing can hide bugs or cause the system to emit corrupted outputs.
 
-### 7.3. Nhánh thành công và thất bại
+### 7.3. Success and Failure Branches
 
-Một số DSL biểu diễn kết quả bằng hai nhánh:
+Some DSLs model outcomes with two explicit branches:
 
 ~~~text
 result = execute_payment(order)
@@ -364,21 +364,21 @@ match result {
 }
 ~~~
 
-Mô hình này phù hợp khi thất bại là một kết quả nghiệp vụ có thể dự kiến và cần được xử lý tường minh. Các kiểu kết quả có thể được kiểm tra tĩnh để bảo đảm người dùng xử lý đủ các trường hợp quan trọng.
+This model fits when failure is an expected business outcome that must be handled explicitly. Result types can be statically checked to ensure authors handle all critical cases.
 
-### 7.4. Giá trị mặc định hoặc fallback
+### 7.4. Default Values or Fallbacks
 
-Một phép đọc cấu hình có thể cho phép giá trị mặc định:
+Configuration lookups may permit default values:
 
 ~~~text
 timeout = config("service.timeout") default 30s
 ~~~
 
-Fallback phù hợp khi giá trị thay thế có ý nghĩa rõ và an toàn. Không nên dùng giá trị mặc định để che giấu lỗi nghiêm trọng, ví dụ thay dữ liệu tài chính bị lỗi bằng số 0 mà không ghi nhận.
+Fallbacks suit situations where replacement values are clearly meaningful and safe. Do not use default values to mask serious errors, such as substituting `0` for corrupted financial data without recording the failure.
 
-### 7.5. Bỏ qua hoặc cách ly phần tử lỗi
+### 7.5. Skipping or Quarantining Failing Items
 
-Trong xử lý batch, DSL có thể đưa bản ghi lỗi vào vùng cách ly:
+In batch processing, a DSL can route invalid records to quarantine:
 
 ~~~text
 process source "orders.csv" {
@@ -388,35 +388,35 @@ process source "orders.csv" {
 }
 ~~~
 
-Kết quả cần ghi nhận số bản ghi thành công, số bản ghi bị từ chối và nguyên nhân. Nếu có dữ liệu bị loại, trạng thái cuối không nên được báo là hoàn toàn thành công mà không có thông tin bổ sung.
+Outputs must record succeeded counts, rejected counts, and rejection reasons. If data was dropped, the final status should not report pure success without additional context.
 
-## 8. Thử lại (retry) và lỗi tạm thời
+## 8. Retries and Transient Errors
 
-Retry là việc thực hiện lại một thao tác sau khi nó thất bại. Retry có ích với một số lỗi tạm thời như timeout, mất kết nối ngắn hạn hoặc dịch vụ trả về trạng thái quá tải. Retry không phải giải pháp chung cho mọi lỗi.
+Retrying means re-executing an operation after it fails. Retries help for transient issues such as timeouts, brief disconnects, or overload responses. Retries are not a universal fix for every error.
 
-### 8.1. Phân loại khả năng thử lại
+### 8.1. Classifying Retryability
 
-| Loại lỗi | Có nên retry? | Lý do |
+| Error Type | Should Retry? | Rationale |
 |---|---|---|
-| DNS hoặc kết nối tạm thời | Có thể | Sự cố có thể tự hết |
-| HTTP 429 hoặc 503 | Có thể, theo hướng dẫn dịch vụ | Cần tôn trọng Retry-After và giới hạn tần suất |
-| Timeout không rõ trạng thái | Chỉ khi có cơ chế an toàn | Thao tác có thể đã hoàn thành ở hệ thống đích |
-| Sai dữ liệu đầu vào | Thường không | Chạy lại cùng dữ liệu không sửa được nguyên nhân |
-| Quyền bị từ chối | Thường không | Cần thay đổi quyền hoặc cấu hình |
-| Thiếu tài nguyên kéo dài | Không nên retry liên tục | Có thể làm hệ thống quá tải hơn |
-| Lỗi nội bộ không xác định | Không tự động retry mặc định | Có thể lặp lại bug hoặc tác dụng phụ |
+| Transient DNS or connection error | Possible | Issue may resolve on its own |
+| HTTP 429 or 503 | Possible, following service guidance | Respect `Retry-After` and rate limits |
+| Timeout with unknown state | Only with safety mechanisms | Operation may already have completed on target |
+| Invalid input data | Generally no | Re-running identical data does not fix the cause |
+| Permission denied | Generally no | Requires permission or configuration change |
+| Sustained resource exhaustion | Avoid continuous retries | Can worsen system overload |
+| Unknown internal error | Do not auto-retry by default | May repeat bugs or side effects |
 
-### 8.2. Backoff và giới hạn thử lại
+### 8.2. Backoff and Retry Limits
 
-Nếu thử lại ngay liên tục, nhiều tiến trình có thể cùng gây tải lớn lên một dịch vụ đang gặp sự cố. Exponential backoff tăng khoảng chờ giữa các lần thử:
+Immediate continuous retries from multiple workers can overwhelm a struggling service. Exponential backoff increases wait intervals between attempts:
 
 ~~~text
 delay = min(maxDelay, baseDelay * 2^attempt)
 ~~~
 
-Có thể thêm jitter (độ lệch ngẫu nhiên) để các tiến trình không đồng loạt thử lại cùng thời điểm. DSL hoặc runtime cần giới hạn số lần thử, tổng thời gian chờ và thời gian thực thi tối đa.
+Jitter (random offset) can be added so workers do not retry in synchronized spikes. The DSL or runtime must cap retry counts, total wait duration, and maximum execution time.
 
-Ví dụ cú pháp giả định:
+Hypothetical syntax example:
 
 ~~~text
 retry 3 times {
@@ -424,45 +424,45 @@ retry 3 times {
 }
 ~~~
 
-Ngữ nghĩa cần nói rõ con số 3 là tổng số lần gọi hay số lần thử lại sau lần đầu, lỗi nào được retry, và khi nào dừng.
+Semantics must clarify whether `3` means total attempts or retries after the initial attempt, which errors are retried, and when to stop.
 
 ### 8.3. Idempotency
 
-Một thao tác là idempotent nếu thực hiện nhiều lần với cùng đầu vào và điều kiện tương ứng tạo ra cùng trạng thái cuối như thực hiện một lần. Đọc dữ liệu thường có tính chất gần như vậy; tạo thanh toán hoặc gửi email thường không tự động idempotent.
+An operation is idempotent if executing it multiple times with identical inputs and matching conditions produces the same final state as executing it once. Reads usually behave this way; creating payments or sending emails generally are not automatically idempotent.
 
-Nếu retry một yêu cầu tạo giao dịch sau timeout, có thể giao dịch đầu đã thành công nhưng phản hồi bị mất. Gửi lại yêu cầu có thể tạo giao dịch thứ hai. Để retry an toàn, hệ thống đích có thể hỗ trợ idempotency key hoặc cơ chế tra cứu trạng thái trước khi gửi lại.
+If a transaction-creation request retries after a timeout, the first request might have succeeded while the response was lost. Resending can create a duplicate transaction. To retry safely, target systems can support idempotency keys or status-lookup checks before resending.
 
-Không nên cho phép retry tự động đối với thao tác có tác dụng phụ không idempotent nếu không có cơ chế bảo vệ hoặc quy tắc bù trừ phù hợp.
+Never permit automatic retries for non-idempotent side-effecting operations without protective safeguards or compensating rules.
 
-## 9. Timeout, hủy và giới hạn tài nguyên
+## 9. Timeouts, Cancellation, and Resource Limits
 
-Một thao tác có thể không thất bại ngay mà kéo dài quá lâu. Timeout giới hạn thời gian chờ; cancellation cho phép yêu cầu dừng công việc đang chạy.
+An operation may hang instead of failing immediately. Timeouts cap waiting time; cancellation allows requesting that running work stop.
 
-### 9.1. Timeout
+### 9.1. Timeouts
 
 ~~~text
 call service "shipping" with timeout 5s
 ~~~
 
-Khi hết thời gian, runtime cần xác định:
+When the timeout expires, the runtime must determine:
 
-- Hủy yêu cầu ở phía client có khả thi không?
-- Hệ thống đích có thể vẫn tiếp tục xử lý không?
-- Kết quả cuối cùng có thể được truy vấn lại không?
-- Tài nguyên hoặc khóa nào cần được giải phóng?
-- Lỗi được xem là timeout hay trạng thái không xác định?
+- Is client-side request cancellation feasible?
+- Might the target system continue processing?
+- Can the final outcome be queried later?
+- Which resources or locks must be released?
+- Is the failure recorded as a timeout or an indeterminate state?
 
-Timeout phía client không đồng nghĩa thao tác ở phía server đã bị hủy. Với thao tác có tác dụng phụ, cần có cách xác nhận trạng thái hoặc idempotency.
+A client-side timeout does not imply the server-side operation was cancelled. For effectful operations, provide state reconciliation or idempotency.
 
-### 9.2. Hủy
+### 9.2. Cancellation
 
-Một lần chạy có thể bị hủy bởi người dùng, scheduler hoặc chính sách hệ thống. Engine nên truyền tín hiệu hủy đến các bước có hỗ trợ, dừng khởi tạo công việc mới và giải phóng tài nguyên trong phạm vi an toàn.
+A run may be cancelled by a user, scheduler, or system policy. The engine should propagate cancellation signals to supporting steps, stop launching new work, and release resources safely.
 
-Trạng thái CANCELLED nên được phân biệt với FAILED. Hủy có thể là hành động chủ động, không phải sự cố.
+The `CANCELLED` status should be distinguished from `FAILED`. Cancellation can be an intentional control action rather than an error.
 
-### 9.3. Giới hạn tài nguyên
+### 9.3. Resource Limits
 
-DSL hoặc runtime có thể đặt giới hạn:
+The DSL or runtime can enforce limits:
 
 ~~~text
 execution {
@@ -472,15 +472,15 @@ execution {
 }
 ~~~
 
-Đây là ví dụ cú pháp. Khi vượt giới hạn, engine cần báo loại tài nguyên, giới hạn áp dụng và bước đang tiêu thụ. Không nên tự động tăng giới hạn vô hạn hoặc tiếp tục retry một tác vụ đã bị chặn vì vượt quota.
+This is an example syntax. When a limit is exceeded, the engine must report the resource type, enforced limit, and consuming step. Never raise limits infinitely or keep retrying a task rejected for exceeding quotas.
 
-## 10. Tính nhất quán, giao dịch và tác dụng phụ
+## 10. Consistency, Transactions, and Side Effects
 
-Xử lý lỗi trở nên phức tạp khi DSL có thao tác thay đổi trạng thái bên ngoài, như ghi cơ sở dữ liệu, tạo tài nguyên, gửi thông báo hoặc cập nhật hệ thống khác.
+Error handling grows complex when a DSL mutates external state—writing databases, provisioning resources, sending notifications, or updating external systems.
 
-### 10.1. Giao dịch nguyên tử
+### 10.1. Atomic Transactions
 
-Trong một giao dịch nguyên tử, các thao tác thuộc giao dịch được cam kết cùng nhau hoặc không có thay đổi nào được giữ lại, theo bảo đảm của hệ thống giao dịch.
+Inside an atomic transaction, participating operations commit together or retain no changes, subject to the transaction manager's guarantees.
 
 ~~~text
 transaction {
@@ -489,13 +489,13 @@ transaction {
 }
 ~~~
 
-Nếu debit thành công nhưng credit thất bại, giao dịch có thể rollback để tránh mất cân bằng. Tuy nhiên, rollback chỉ khả thi khi backend hỗ trợ giao dịch và mọi thao tác nằm trong cùng phạm vi giao dịch được quản lý.
+If `debit` succeeds and `credit` fails, the transaction can roll back to avoid imbalance. However, rollback is possible only when the backend supports transactions and every operation participates in the managed transaction scope.
 
-Không nên giả định một khối DSL có từ khóa transaction sẽ tự tạo được tính nguyên tử nếu các thao tác đi qua nhiều dịch vụ độc lập.
+Do not assume a DSL block with a `transaction` keyword automatically guarantees atomicity when operations span independent external services.
 
-### 10.2. Bù trừ (compensation)
+### 10.2. Compensation
 
-Với workflow phân tán, không phải thao tác nào cũng có thể rollback. Khi đó, hệ thống có thể dùng hành động bù trừ:
+In distributed workflows, not every action can roll back. Instead, systems can use compensating actions:
 
 ~~~text
 workflow "book-trip" {
@@ -507,33 +507,33 @@ workflow "book-trip" {
 }
 ~~~
 
-Ví dụ này giản lược: nếu đặt khách sạn thất bại sau khi đặt vé máy bay, hệ thống gọi thao tác hủy đặt vé để bù lại. Hành động bù trừ không phải lúc nào cũng khôi phục chính xác trạng thái trước đó; nó là một thao tác nghiệp vụ mới và cũng có thể thất bại.
+This simplified example shows that if hotel booking fails after booking a flight, the system invokes flight cancellation to compensate. A compensating action does not always restore the exact prior state; it is a new business operation and can itself fail.
 
-### 10.3. Kết quả một phần
+### 10.3. Partial Results
 
-Một pipeline có thể hoàn thành một số bước rồi thất bại ở bước cuối. Engine cần lưu trạng thái từng bước và cho biết tác dụng phụ nào đã xảy ra.
+A pipeline may finish several steps and fail on the last one. The engine should persist step-level status and report which side effects occurred.
 
-Ví dụ, ba tệp kết quả đã ghi thành công nhưng tệp thứ tư không ghi được vì hết dung lượng. Trạng thái lần chạy có thể là PARTIAL_FAILURE, kèm danh sách đầu ra đã tạo và bước thất bại.
+For example, three output files succeeded while the fourth failed due to disk space. The run status may be `PARTIAL_FAILURE`, accompanied by the list of created outputs and the failing step.
 
-Nếu không ghi lại trạng thái từng bước, người vận hành khó biết có nên chạy lại toàn bộ pipeline hay chỉ tiếp tục từ bước lỗi.
+Without per-step state tracking, operators cannot tell whether to re-run the entire pipeline or resume from the failed step.
 
-### 10.4. Checkpoint và resume
+### 10.4. Checkpoints and Resume
 
-Checkpoint lưu trạng thái đủ để tiếp tục một công việc từ điểm đã hoàn thành. Khi resume, engine cần xác định:
+Checkpoints store enough state to resume work from the last completed point. When resuming, the engine must determine:
 
-- Bước nào đã hoàn thành và kết quả còn hợp lệ không?
-- Đầu vào có thay đổi từ lần chạy trước không?
-- Có tác dụng phụ nào cần tránh lặp lại không?
-- Phiên bản DSL, runtime và cấu hình có giống lần chạy trước không?
-- Có thể khôi phục trạng thái sau khi engine hoặc máy chủ khởi động lại không?
+- Which steps completed and whether their outputs remain valid?
+- Have inputs changed since the previous run?
+- Are there side effects that must not be repeated?
+- Do DSL, runtime, and configuration versions match the prior run?
+- Can state be recovered after an engine or server restart?
 
-Resume cần được thiết kế cùng với tính idempotent và tính nhất quán. Chỉ lưu số thứ tự bước là chưa đủ nếu các bước có tác dụng phụ hoặc phụ thuộc dữ liệu thay đổi.
+Resume must be designed alongside idempotency and consistency. Storing only a step index is insufficient when steps produce side effects or depend on changing data.
 
-## 11. Lỗi trong xử lý dữ liệu theo bản ghi
+## 11. Errors in Record-Oriented Data Processing
 
-DSL xử lý batch thường phải lựa chọn giữa dừng toàn bộ, bỏ qua bản ghi hoặc cách ly bản ghi lỗi.
+Batch processing DSLs commonly choose between failing the whole batch, skipping bad records, or quarantining failing records.
 
-Giả sử nguồn có các bản ghi:
+Suppose a source contains the records:
 
 | order_id | amount | status |
 |---|---:|---|
@@ -542,17 +542,17 @@ Giả sử nguồn có các bản ghi:
 | O-03 | 75.00 | PENDING |
 | O-04 | 50.00 | PAID |
 
-Nếu phép tổng hợp yêu cầu amount là số, bản ghi O-02 không hợp lệ. Các chính sách có thể gồm:
+If aggregation requires `amount` to be numeric, record `O-02` is invalid. Policies may include:
 
-| Chính sách | Hành vi | Hệ quả |
+| Policy | Behavior | Consequence |
 |---|---|---|
-| Fail batch | Dừng toàn bộ khi gặp O-02 | Bảo đảm không phát hành kết quả thiếu nhưng một bản ghi lỗi chặn cả batch |
-| Skip record | Bỏ O-02 và tiếp tục | Có kết quả một phần; cần thống kê số bản ghi bị bỏ |
-| Quarantine | Chuyển O-02 sang tệp hoặc hàng đợi lỗi | Có thể sửa và xử lý lại riêng |
-| Coerce | Thử chuyển giá trị theo quy tắc được định nghĩa | Chỉ an toàn nếu chuyển đổi có ý nghĩa miền |
-| Default | Dùng giá trị thay thế | Có nguy cơ làm sai số liệu nếu mặc định không có căn cứ |
+| Fail batch | Stop entire run upon hitting `O-02` | Prevents publishing incomplete data, though one bad row blocks the batch |
+| Skip record | Skip `O-02` and continue | Partial output; requires reporting skipped record counts |
+| Quarantine | Route `O-02` to an error file or dead-letter queue | Can be repaired and reprocessed separately |
+| Coerce | Attempt conversion per defined rules | Safe only when conversion is domain-meaningful |
+| Default | Substitute a fallback value | Risks distorting metrics if defaults lack justification |
 
-Một DSL có thể cho phép khai báo chính sách:
+A DSL may allow declaring policies:
 
 ~~~text
 read "orders.csv" {
@@ -561,13 +561,13 @@ read "orders.csv" {
 }
 ~~~
 
-Nếu số bản ghi lỗi vượt max_rejected, engine có thể dừng batch. Cần định nghĩa cách đếm, thời điểm kiểm tra và liệu các bản ghi đã xử lý trước đó có được ghi ra output hay không.
+If invalid records exceed `max_rejected`, the engine can abort the batch. Define counting rules, check timing, and whether previously processed records are written to output.
 
-## 12. Trạng thái thực thi
+## 12. Execution States
 
-Không nên biểu diễn toàn bộ kết quả bằng một cờ Boolean success/failure. Một workflow có thể đang chạy, chờ, bị hủy, hoàn thành một phần hoặc thất bại ở một bước.
+Do not represent entire execution outcomes with a single Boolean `success/failure` flag. A workflow may be running, waiting, cancelled, partially completed, or failed at a step.
 
-Một mô hình trạng thái minh họa:
+An illustrative state model:
 
 ~~~text
 PENDING
@@ -585,29 +585,29 @@ RUNNING ---------> CANCELLING
    +----> PARTIAL_FAILURE
 ~~~
 
-Ý nghĩa trạng thái:
+State meanings:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| PENDING | Đã được tạo nhưng chưa bắt đầu |
-| RUNNING | Đang thực thi |
-| SUCCEEDED | Hoàn thành theo chính sách đã định nghĩa |
-| FAILED | Thất bại, không đạt điều kiện hoàn thành |
-| PARTIAL_FAILURE | Có phần công việc hoàn thành nhưng một phần thất bại |
-| CANCELLING | Đang xử lý yêu cầu hủy |
-| CANCELLED | Đã dừng theo yêu cầu hủy |
+| `PENDING` | Created but not yet started |
+| `RUNNING` | Currently executing |
+| `SUCCEEDED` | Completed per defined policy |
+| `FAILED` | Failed; completion criteria unmet |
+| `PARTIAL_FAILURE` | Part of the work succeeded while another part failed |
+| `CANCELLING` | Processing a cancellation request |
+| `CANCELLED` | Stopped per cancellation request |
 
-Một hệ thống có thể có thêm RETRYING, WAITING hoặc BLOCKED. Cần định nghĩa chuyển trạng thái hợp lệ và ghi lại lý do mỗi lần chuyển.
+A system may also include `RETRYING`, `WAITING`, or `BLOCKED`. Define valid transitions and record the reason for each transition.
 
-Nếu chính sách cho phép bỏ qua một số bản ghi lỗi, trạng thái cuối có thể vẫn là SUCCEEDED_WITH_WARNINGS hoặc PARTIAL_SUCCESS. Tên trạng thái không quan trọng bằng việc ý nghĩa được công bố và người dùng không bị hiểu nhầm rằng toàn bộ dữ liệu đã được xử lý.
+If policy allows skipping some invalid records, final status might be `SUCCEEDED_WITH_WARNINGS` or `PARTIAL_SUCCESS`. Exact state names matter less than publishing clear meanings so users are never misled into believing all data succeeded.
 
-## 13. Log, trace và quan sát lỗi
+## 13. Logs, Traces, and Error Observability
 
-Một thông báo lỗi tại giao diện không thay thế được khả năng quan sát của hệ thống. Với DSL chạy trong môi trường tự động, cần ghi log và trace để tìm nguyên nhân sau khi lần chạy kết thúc.
+A UI error message does not replace system observability. For DSLs executing in automated environments, record logs and traces to diagnose failures after runs finish.
 
-### 13.1. Log theo sự kiện
+### 13.1. Event-Structured Logging
 
-Log nên ghi các sự kiện có cấu trúc:
+Logs should capture structured events:
 
 ~~~text
 execution.started
@@ -617,36 +617,36 @@ step.failed
 execution.partial_failure
 ~~~
 
-Mỗi sự kiện có thể chứa execution ID, step ID, thời điểm, error code, thời lượng, nguồn DSL và thông tin tài nguyên phù hợp. Dùng log có cấu trúc giúp tìm kiếm và tổng hợp dễ hơn so với chỉ ghi chuỗi văn bản tự do.
+Each event can carry execution ID, step ID, timestamp, error code, duration, DSL source, and relevant resource info. Structured logs make search and aggregation far easier than unstructured text lines.
 
-### 13.2. Trace theo bước
+### 13.2. Step-Level Tracing
 
-Trace liên kết các bước trong một lần chạy, đặc biệt khi workflow phân tán qua nhiều dịch vụ. Một trace có thể cho biết bước nào chờ lâu, bước nào retry, lỗi bắt đầu ở đâu và thời gian được tiêu thụ tại thành phần nào.
+Traces connect steps within a run, especially when workflows span multiple services. A trace reveals which step waited longest, which retried, where failure originated, and which component consumed time.
 
 ### 13.3. Metrics
 
-Một số chỉ số có ích:
+Useful metrics include:
 
-- Số lần chạy thành công, thất bại, bị hủy và hoàn thành một phần.
-- Tỷ lệ lỗi theo mã lỗi hoặc loại bước.
-- Số lần retry trung bình.
-- Thời gian thực thi theo bước và toàn workflow.
-- Số bản ghi bị từ chối hoặc cách ly.
-- Số lần timeout hoặc vượt giới hạn tài nguyên.
+- Counts of succeeded, failed, cancelled, and partially failed runs.
+- Error rates by error code or step type.
+- Average retry counts.
+- Execution duration per step and overall workflow.
+- Counts of rejected or quarantined records.
+- Counts of timeouts or resource-limit violations.
 
-Metrics giúp nhận biết xu hướng. Chúng không thay thế log chi tiết của một execution cụ thể.
+Metrics highlight trends. They do not replace detailed logs for a specific execution.
 
-### 13.4. Bảo vệ dữ liệu nhạy cảm
+### 13.4. Protecting Sensitive Data
 
-Không nên ghi mật khẩu, token, secret hoặc toàn bộ bản ghi nhạy cảm vào thông báo lỗi. Log chỉ nên chứa dữ liệu tối thiểu cần thiết để điều tra. Nếu cần tham chiếu bản ghi, có thể dùng ID hoặc mã định danh đã được kiểm soát quyền truy cập.
+Never write passwords, tokens, secrets, or full sensitive records into error messages. Logs should store only the minimum data needed to investigate. When referencing records, use IDs or access-controlled identifiers.
 
-## 14. Thiết kế API lỗi trong runtime
+## 14. Designing Runtime Error APIs
 
-Runtime có thể dùng exception, kiểu kết quả hoặc kết hợp cả hai để biểu diễn thất bại.
+Runtimes can use exceptions, typed result values, or a combination of both to represent failures.
 
-### 14.1. Exception cho tình huống bất thường
+### 14.1. Exceptions for Exceptional Situations
 
-Exception phù hợp khi thao tác không thể tiếp tục theo luồng thông thường và lỗi cần truyền lên tầng gọi. Ví dụ:
+Exceptions fit when an operation cannot continue along the normal flow and the error must unwind to the caller. Example:
 
 ~~~java
 try {
@@ -656,11 +656,11 @@ try {
 }
 ~~~
 
-Exception của DSL nên mang mã lỗi, vị trí nguồn, execution context và cause. Không nên chỉ mang một message không cấu trúc.
+DSL exceptions should carry an error code, source location, execution context, and cause. Never throw an unstructured string message alone.
 
-### 14.2. Kiểu kết quả cho thất bại dự kiến
+### 14.2. Typed Results for Expected Failures
 
-Nếu thất bại là một kết quả nghiệp vụ thường gặp, có thể dùng kiểu kết quả tường minh:
+When failure is a routine business outcome, use explicit typed results:
 
 ~~~java
 sealed interface PaymentResult {
@@ -669,135 +669,135 @@ sealed interface PaymentResult {
 }
 ~~~
 
-Người gọi phải xử lý các trường hợp theo kiểu dữ liệu. Cách này phù hợp với các kết quả như từ chối, không đủ điều kiện hoặc không tìm thấy, nếu đó là kết quả bình thường của miền.
+Callers must handle all cases enforced by the type system. This fits outcomes like `Rejected`, `NotEligible`, or `NotFound` when those are normal domain possibilities.
 
-### 14.3. Không dùng exception cho mọi nhánh điều khiển
+### 14.3. Avoid Using Exceptions for Every Control Branch
 
-Nếu một workflow thường xuyên nhận kết quả NotFound hoặc NotEligible, việc ném và bắt exception cho mọi trường hợp có thể làm luồng xử lý khó đọc và tốn chi phí. Ngược lại, không nên trả về một giá trị null chung cho mọi lỗi vì mất thông tin nguyên nhân.
+If a workflow routinely sees `NotFound` or `NotEligible`, throwing and catching exceptions for every branch degrades readability and performance. Conversely, do not return a generic `null` for every error, which discards root-cause details.
 
-Quy ước thực tế:
+Practical convention:
 
-- Dùng kết quả có kiểu cho các trạng thái nghiệp vụ dự kiến.
-- Dùng exception có cấu trúc cho lỗi làm gián đoạn thao tác.
-- Giữ nguyên nguyên nhân kỹ thuật khi bọc lỗi.
-- Không để exception nội bộ rò rỉ như hợp đồng công khai của DSL.
+- Use typed results for expected business states.
+- Use structured exceptions for errors interrupting operations.
+- Preserve technical causes when wrapping errors.
+- Do not leak internal exceptions as part of the public DSL contract.
 
-## 15. Bảo đảm an toàn khi xử lý lỗi
+## 15. Safety Principles for Error Handling
 
-Xử lý lỗi có thể tạo ra rủi ro nếu handler quá rộng hoặc thực hiện hành động thay thế thiếu kiểm soát.
+Error handling itself introduces risk if handlers are overly broad or perform uncontrolled fallback actions.
 
-Những nguyên tắc cần xem xét:
+Principles to follow:
 
-1. **Không nuốt lỗi âm thầm.** Nếu bỏ qua, phải ghi nhận số lượng, phạm vi và lý do.
-2. **Không retry vô hạn.** Mọi chính sách retry cần có giới hạn lần thử và thời gian.
-3. **Không retry thao tác có tác dụng phụ một cách mù quáng.** Cần idempotency hoặc cơ chế xác nhận trạng thái.
-4. **Không dùng fallback làm sai dữ liệu.** Giá trị thay thế phải có ý nghĩa nghiệp vụ rõ ràng.
-5. **Không bắt mọi lỗi rồi đánh dấu thành công.** Trạng thái cuối phải phản ánh đúng kết quả.
-6. **Giải phóng tài nguyên.** Đóng file, kết nối, transaction và lock trong cả đường thành công lẫn thất bại.
-7. **Giới hạn thông tin lỗi hiển thị.** Không để lộ secret, dữ liệu nhạy cảm hoặc chi tiết nội bộ không cần thiết.
-8. **Giữ dấu vết nguyên nhân.** Bảo toàn cause, execution ID và source location.
-9. **Phân biệt hủy với thất bại.** Hủy có thể là kết quả điều khiển hợp lệ.
-10. **Không thực thi tiếp trên trạng thái không nhất quán.** Nếu không thể xác định trạng thái sau lỗi, cần dừng hoặc chuyển sang quy trình khôi phục an toàn.
+1. **Never swallow errors silently.** When skipping, record counts, scope, and reasons.
+2. **Never retry indefinitely.** Every retry policy needs attempt limits and time caps.
+3. **Never blindly retry side-effecting operations.** Require idempotency or state verification.
+4. **Never use fallbacks that corrupt data.** Replacement values must have clear business justification.
+5. **Never catch everything and mark success.** Final status must reflect actual outcomes.
+6. **Release resources.** Close files, connections, transactions, and locks on both success and failure paths.
+7. **Bound exposed error details.** Never expose secrets, sensitive payloads, or unnecessary internals.
+8. **Preserve root-cause trails.** Retain cause, execution ID, and source location.
+9. **Distinguish cancellation from failure.** Cancellation can be a valid control result.
+10. **Never continue on inconsistent state.** If post-error state cannot be determined, halt or enter a safe recovery procedure.
 
-## 16. Kiểm thử hành vi lỗi
+## 16. Testing Error Behavior
 
-Kiểm thử DSL không chỉ xác nhận trường hợp thành công. Cần kiểm tra các lỗi dự kiến và hành vi sau lỗi.
+DSL testing must verify more than happy paths. Expected failures and post-error behavior must also be tested.
 
-### 16.1. Kiểm thử theo loại lỗi
+### 16.1. Testing by Error Category
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to Verify |
 |---|---|
-| Nguồn không tồn tại | Error code và source location chính xác |
-| Thiếu quyền đọc | Không đọc dữ liệu; log không làm lộ thông tin xác thực |
-| Dữ liệu sai kiểu | Bản ghi hoặc bước được xác định đúng theo chính sách |
-| Timeout | Thời gian chờ được giới hạn và trạng thái không bị hiểu sai |
-| Dịch vụ trả lỗi tạm thời | Retry theo số lần và backoff đã khai báo |
-| Retry thao tác tạo tài nguyên | Không tạo trùng khi có idempotency key |
-| Bước giữa workflow thất bại | Các bước phụ thuộc được đánh dấu đúng |
-| Hủy trong khi chạy | Công việc dừng có kiểm soát và tài nguyên được giải phóng |
-| Handler cũng thất bại | Lỗi gốc và lỗi handler được giữ trong chẩn đoán |
-| Engine phát sinh lỗi nội bộ | Người dùng nhận mã lỗi phù hợp; log có thông tin kỹ thuật để điều tra |
+| Missing source | Accurate error code and source location |
+| Missing read permission | No data read; logs do not leak credentials |
+| Type mismatch in data | Failing record or step handled according to policy |
+| Timeout | Wait time bounded and state not misinterpreted |
+| Transient service error | Retried per configured count and backoff |
+| Retry of resource-creation operation | No duplicates created with idempotency key |
+| Mid-workflow step failure | Dependent steps marked properly |
+| In-flight cancellation | Work halts cleanly and resources are released |
+| Error handler also fails | Both original error and handler error preserved in diagnostics |
+| Internal engine error | User gets appropriate error code; internal logs hold technical details |
 
-### 16.2. Fault injection
+### 16.2. Fault Injection
 
-Fault injection là cách chủ động tạo sự cố trong môi trường kiểm thử, chẳng hạn làm dịch vụ trả timeout, ngắt kết nối, giới hạn dung lượng hoặc trả dữ liệu sai định dạng. Cách này giúp xác nhận engine thực sự tuân theo chính sách lỗi thay vì chỉ hoạt động tốt khi mọi hệ thống đều ổn định.
+Fault injection deliberately induces failures in test environments—such as forcing service timeouts, dropping connections, exhausting disk space, or returning malformed payloads. This confirms the engine truly honors error policies rather than merely working when every system is healthy.
 
-### 16.3. Kiểm thử tính nhất quán sau lỗi
+### 16.3. Testing Post-Error Consistency
 
-Với thao tác có tác dụng phụ, cần xác nhận trạng thái sau lỗi:
+For effectful operations, verify state after failure:
 
-- Transaction có rollback như dự kiến không?
-- File tạm có được dọn dẹp không?
-- Tài nguyên tạo dở có được ghi nhận không?
-- Retry có tạo bản ghi trùng không?
-- Resume có bỏ qua đúng các bước đã hoàn thành không?
-- Trạng thái execution có phản ánh partial failure không?
+- Did transactions roll back as expected?
+- Were temporary files cleaned up?
+- Were partially created resources recorded?
+- Did retries create duplicate records?
+- Did resume skip already-completed steps properly?
+- Does execution status reflect partial failure?
 
-Kiểm thử chỉ xác nhận exception được ném ra là chưa đủ. Cần kiểm tra cả trạng thái dữ liệu và tác dụng phụ còn lại.
+Verifying only that an exception was thrown is insufficient. Verify remaining data state and side effects as well.
 
-## 17. Quy trình thiết kế chính sách lỗi cho một DSL
+## 17. Process for Designing an Error Policy for a DSL
 
-Có thể dùng quy trình sau khi đặc tả ngữ nghĩa thực thi:
+Use the following workflow when specifying execution semantics:
 
-1. **Liệt kê thao tác có thể thất bại.** Ví dụ đọc, ghi, truy vấn, gọi dịch vụ, chuyển đổi dữ liệu và cập nhật trạng thái.
-2. **Xác định nguyên nhân và khả năng quan sát.** Phân biệt lỗi dữ liệu, miền, quyền, hạ tầng, tài nguyên và nội bộ.
-3. **Chọn phạm vi lỗi.** Xác định lỗi ảnh hưởng đến biểu thức, bản ghi, bước, khối hay toàn workflow.
-4. **Đặt chính sách mặc định.** Quy định fail-fast, tiếp tục, rollback hoặc trạng thái partial success khi không có handler.
-5. **Xác định lỗi có thể xử lý.** Chọn mã lỗi hoặc nhóm lỗi mà người dùng được phép bắt.
-6. **Định nghĩa retry và timeout.** Ghi rõ số lần, backoff, giới hạn thời gian và điều kiện idempotency.
-7. **Định nghĩa hành vi khôi phục.** Quy định transaction, compensation, checkpoint và resume khi có tác dụng phụ.
-8. **Thiết kế mô hình chẩn đoán.** Bao gồm error code, source location, execution ID và cause.
-9. **Thiết kế trạng thái lần chạy.** Phân biệt thành công, thất bại, hủy và kết quả một phần.
-10. **Kiểm thử fault path.** Tạo dữ liệu lỗi và sự cố môi trường để xác minh hành vi.
-11. **Tài liệu hóa cho người dùng.** Giải thích lỗi nào có thể bắt, lỗi nào nên truyền lên và cách đọc chẩn đoán.
+1. **List operations that can fail.** E.g., reads, writes, queries, service calls, data conversions, and state updates.
+2. **Identify causes and observability.** Distinguish data, domain, permission, infrastructure, resource, and internal errors.
+3. **Choose error scopes.** Determine whether errors affect an expression, record, step, block, or whole workflow.
+4. **Set default policies.** Define fail-fast, continue, rollback, or partial-success behavior when no handler exists.
+5. **Identify handleable errors.** Select error codes or categories authors are allowed to catch.
+6. **Define retries and timeouts.** Specify attempt counts, backoff, time limits, and idempotency requirements.
+7. **Define recovery behavior.** Specify transactions, compensation, checkpoints, and resume for side effects.
+8. **Design the diagnostic model.** Include error codes, source locations, execution IDs, and causes.
+9. **Design execution states.** Distinguish succeeded, failed, cancelled, and partial outcomes.
+10. **Test fault paths.** Inject malformed data and environment faults to verify behavior.
+11. **Document for users.** Explain which errors are catchable, which propagate, and how to read diagnostics.
 
-Các chính sách cần được kiểm tra với người dùng miền và người vận hành. Một mặc định hợp lý cho DSL cấu hình có thể không phù hợp với DSL giao dịch hoặc workflow phân tán.
+Policies must be reviewed with domain users and operators. A sensible default for a configuration DSL may be inappropriate for a transactional or distributed workflow DSL.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-### 18.1. Xem mọi lỗi là một loại exception chung
+### 18.1. Treating Every Failure as One Generic Exception
 
-Nếu mọi tình huống đều thành ExecutionFailed, người dùng không thể phân biệt dữ liệu sai với dịch vụ tạm thời không sẵn sàng. Hãy dùng mã lỗi và nhóm nguyên nhân ổn định.
+If every situation turns into `ExecutionFailed`, users cannot tell malformed data from a temporarily unavailable service. Use stable error codes and cause categories.
 
-### 18.2. Chỉ thiết kế đường chạy thành công
+### 18.2. Designing Only the Happy Path
 
-Một DSL có thể thực thi tốt với dữ liệu mẫu nhưng thất bại khó dự đoán khi gặp tệp thiếu, quyền bị từ chối hoặc dịch vụ timeout. Hãy đặc tả lỗi ngay khi xác định ngữ nghĩa của từng thao tác.
+A DSL may run smoothly on sample data yet fail unpredictably on missing files, denied permissions, or service timeouts. Specify error behavior alongside each operation's semantics.
 
-### 18.3. Bắt lỗi quá rộng
+### 18.3. Catching Too Broadly
 
-Handler bắt mọi lỗi rồi tiếp tục có thể che giấu lỗi nội bộ hoặc làm kết quả sai. Chỉ xử lý các nhóm lỗi mà người viết DSL có đủ thông tin để phục hồi.
+A handler that catches all errors and continues can hide internal bugs or emit wrong results. Handle only error categories for which DSL authors have enough context to recover.
 
-### 18.4. Retry không giới hạn
+### 18.4. Unbounded Retries
 
-Retry liên tục có thể làm tăng tải lên hệ thống đang gặp sự cố và khiến workflow không bao giờ kết thúc. Cần giới hạn số lần, thời gian và loại lỗi được thử lại.
+Continuous retries amplify load on struggling systems and can prevent workflows from ever terminating. Cap attempt counts, durations, and retryable error types.
 
-### 18.5. Không tính đến tác dụng phụ
+### 18.5. Ignoring Side Effects
 
-Chạy lại một thao tác tạo giao dịch, gửi email hoặc tạo tài nguyên có thể lặp tác dụng phụ. Cần idempotency key, kiểm tra trạng thái hoặc thao tác bù trừ.
+Re-running an operation that creates transactions, sends emails, or provisions resources can repeat side effects. Require idempotency keys, state checks, or compensating actions.
 
-### 18.6. Báo thành công khi đã bỏ qua dữ liệu
+### 18.6. Reporting Success After Dropping Data
 
-Nếu một số bản ghi bị bỏ qua, kết quả có thể không đầy đủ. Trạng thái và thống kê phải thể hiện điều đó.
+If some records were skipped, outputs may be incomplete. Statuses and metrics must reflect that.
 
-### 18.7. Mất vị trí nguồn khi sinh mã
+### 18.7. Losing Source Locations During Code Generation
 
-Nếu lỗi backend không thể ánh xạ về DSL, người dùng phải đọc SQL hoặc mã được sinh để tìm nguyên nhân. Hãy duy trì source span hoặc source map.
+If backend errors cannot map back to DSL code, users are forced to read generated SQL or target code to diagnose issues. Preserve source spans or source maps.
 
-### 18.8. Ghi log quá nhiều thông tin nhạy cảm
+### 18.8. Logging Excessive Sensitive Data
 
-Log đầy đủ không có nghĩa là log mọi dữ liệu. Cần giới hạn nội dung, che thông tin xác thực và kiểm soát quyền truy cập log.
+Comprehensive logging does not mean logging every payload. Limit logged content, mask credentials, and restrict log access.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Phân biệt lỗi cú pháp, lỗi ngữ nghĩa tĩnh và lỗi trong quá trình thực thi bằng ví dụ.
-2. Nêu ít nhất năm nhóm nguyên nhân có thể gây runtime error trong một DSL.
-3. Vì sao lỗi miền cần được phân biệt với lỗi hạ tầng?
-4. Một thông báo lỗi runtime hữu ích nên có những trường thông tin nào?
-5. Giải thích fail-fast, xử lý lỗi ở cấp bản ghi và xử lý lỗi ở cấp workflow.
-6. Khi nào nên retry? Vì sao timeout không chứng minh thao tác ở hệ thống đích chưa hoàn thành?
-7. Idempotency giúp retry an toàn như thế nào? Nêu một thao tác có thể tạo tác dụng phụ trùng lặp.
-8. Phân biệt rollback với compensation trong workflow phân tán.
-9. Vì sao trạng thái PARTIAL_FAILURE cần được phân biệt với SUCCEEDED?
-10. Hãy đề xuất chính sách lỗi cho một DSL xử lý dữ liệu batch, gồm lỗi dữ liệu, giới hạn số bản ghi lỗi, retry và kết quả đầu ra.
-11. Một handler bắt mọi lỗi rồi tiếp tục có thể gây ra những vấn đề gì?
-12. Hãy mô tả cách kiểm thử runtime khi dịch vụ bên ngoài timeout sau khi đã nhận yêu cầu tạo tài nguyên.
+1. Distinguish syntax errors, static semantic errors, and runtime errors with examples.
+2. List at least five categories of root causes for runtime errors in a DSL.
+3. Why should domain failures be distinguished from infrastructure failures?
+4. What fields should a helpful runtime error diagnostic include?
+5. Explain fail-fast, record-level error handling, and workflow-level error handling.
+6. When should you retry? Why does a timeout not prove the target operation failed to complete?
+7. How does idempotency make retries safe? Give an example of an operation that can produce duplicate side effects.
+8. Distinguish rollback from compensation in distributed workflows.
+9. Why should `PARTIAL_FAILURE` be distinguished from `SUCCEEDED`?
+10. Propose an error policy for a batch data-processing DSL covering data errors, invalid-record limits, retries, and final outputs.
+11. What problems can arise from a handler that catches all errors and continues?
+12. Describe how to test a runtime when an external service times out after already receiving a resource-creation request.

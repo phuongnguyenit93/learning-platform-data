@@ -1,141 +1,141 @@
-# Client chậm, mạng chậm và sự tích tụ dữ liệu
+# Slow Clients, Slow Networks, and Data Buildup
 
-Trong module `RUNTIME_NETWORK_ENGINE_NETTY`, chúng ta xây dựng client/server bất đồng bộ với Netty, làm việc với `EventLoop`, `Channel`, pipeline handler, codec và các transport TCP/UDP; đồng thời học quản lý `ByteBuf`, reference counting, backpressure, TLS và kiểm thử bằng `EmbeddedChannel`. Một vấn đề xuyên suốt các kỹ năng này là: **ứng dụng có thể tạo dữ liệu nhanh hơn tốc độ đường truyền hoặc phía nhận tiêu thụ dữ liệu**.
+In the `RUNTIME_NETWORK_ENGINE_NETTY` module, we build asynchronous clients/servers with Netty, working with `EventLoop`, `Channel`, pipeline handlers, codecs, and TCP/UDP transports; we also learn `ByteBuf` management, reference counting, backpressure, TLS, and testing with `EmbeddedChannel`. One issue cuts across all of these skills: **an application can produce data faster than the network link or the receiver can consume it**.
 
-Bài học thuộc chương **Nền tảng mạng**. Ta sẽ giải thích điều gì xảy ra khi client đọc chậm, khi đường truyền giảm tốc độ, vì sao bộ đệm tích tụ, và cách thiết kế luồng gửi phù hợp trong Netty.
+This lesson belongs to the **Networking Fundamentals** chapter. We will explain what happens when a client reads slowly, when network bandwidth drops, why buffers accumulate, and how to design a proper sending flow in Netty.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **tốc độ sản xuất dữ liệu**, **tốc độ gửi được qua mạng**, và **tốc độ phía nhận xử lý**.
-- Chỉ ra những vị trí dữ liệu có thể nằm chờ: hàng đợi ứng dụng, outbound buffer của Netty, bộ đệm socket của hệ điều hành, dữ liệu đang truyền và bộ đệm phía nhận.
-- Hiểu quan hệ giữa TCP flow control, tình trạng nghẽn mạng, client chậm và tăng bộ nhớ phía server.
-- Giải thích ý nghĩa của `Channel.isWritable()`, `ChannelOption.WRITE_BUFFER_WATER_MARK` và `channelWritabilityChanged()`.
-- Tạo một bộ phát dữ liệu có giới hạn trong Netty; biết khi nào tạm ngừng sản xuất, tạm ngừng đọc nguồn, giảm tốc độ, bỏ dữ liệu hoặc đóng kết nối.
-- Xác định đúng các dấu hiệu backpressure và tránh chặn `EventLoop`.
+- Distinguish **data production rate**, **network transmission rate**, and **receiver processing rate**.
+- Identify where data can queue up: application queues, Netty's outbound buffer, OS socket buffers, in-flight network data, and receiver buffers.
+- Understand the relationship between TCP flow control, network congestion, slow clients, and server memory growth.
+- Explain the meaning of `Channel.isWritable()`, `ChannelOption.WRITE_BUFFER_WATER_MARK`, and `channelWritabilityChanged()`.
+- Build a bounded data producer in Netty; know when to pause production, pause reading from a source, throttle rates, drop data, or close the connection.
+- Spot backpressure signals accurately and avoid blocking the `EventLoop`.
 
-## 2. Tốc độ không cân bằng: dữ liệu phải chờ ở đâu đó
+## 2. Rate Mismatch: Data Has to Wait Somewhere
 
-Giả sử một server đẩy thông báo tới client:
+Suppose a server pushes notifications to a client:
 
-- Server tạo dữ liệu ở tốc độ **4 MiB/s**.
-- Client và đường truyền chỉ tiêu thụ được **1 MiB/s** trong một khoảng thời gian.
-- Chênh lệch **3 MiB/s** phải được lưu ở đâu đó, bị giới hạn lại hoặc bị loại bỏ.
+- The server produces data at **4 MiB/s**.
+- The client and network link can only consume **1 MiB/s** over a period.
+- The **3 MiB/s** difference must be buffered somewhere, throttled back, or dropped.
 
-Nếu ứng dụng vẫn cứ tạo và xếp dữ liệu mà không có giới hạn, mức tăng hàng đợi trong mô hình đơn giản là:
+If the application keeps generating and queueing data without bounds, queue growth in a simple model is:
 
 ```text
-Tốc độ tăng hàng đợi ≈ max(0, tốc độ dữ liệu đến - tốc độ dữ liệu đi)
+Queue growth rate ≈ max(0, ingress rate - egress rate)
 
 4 MiB/s - 1 MiB/s = 3 MiB/s
-Sau 60 giây: 3 MiB/s × 60 s = 180 MiB
+After 60 seconds: 3 MiB/s × 60 s = 180 MiB
 ```
 
-Với **100 kết nối** có cùng chênh lệch tốc độ, lượng dữ liệu chờ theo mô hình trên đạt khoảng **17,6 GiB** sau một phút. Đây là phép tính minh họa cho **hàng đợi không giới hạn**; thực tế TCP và các giới hạn buffer có thể làm nghẽn hoặc buộc ứng dụng phải giảm tốc độ sớm hơn.
+With **100 connections** sharing the same rate mismatch, queued data in that model reaches roughly **17.6 GiB** after one minute. This is an illustrative calculation for an **unbounded queue**; in practice, TCP and buffer limits can stall or force the application to slow down earlier.
 
-Một cách diễn đạt tổng quát:
+Stated generally:
 
 ```text
-Nếu tốc độ tạo > tốc độ tiêu thụ trong thời gian dài:
-    hàng đợi tăng liên tục, cho đến khi có cơ chế điều tiết hoặc gặp giới hạn.
-Nếu tốc độ tạo < tốc độ tiêu thụ:
-    phần dữ liệu đang chờ có cơ hội được giải phóng.
+If production rate > consumption rate for a sustained period:
+    queues grow continuously until a throttling mechanism acts or a limit breaks.
+If production rate < consumption rate:
+    queued data has an opportunity to drain.
 ```
 
-Tốc độ mạng không ổn định: client có thể đang tải tệp, chuyển Wi-Fi sang mạng di động, bị CPU bận, ngừng đọc socket, hoặc mạng có RTT cao và mất gói. Vì vậy, một kết nối được thiết lập thành công **không đồng nghĩa** nó luôn có đủ khả năng nhận dữ liệu.
+Network speed fluctuates: a client may be downloading files, switching from Wi-Fi to cellular, CPU-starved, pausing socket reads, or facing high RTT and packet loss. Thus, an established connection **does not mean** it always has capacity to receive data.
 
-## 3. “Client chậm” và “mạng chậm” có khác nhau không?
+## 3. Are "Slow Client" and "Slow Network" Different?
 
-| Tình huống | Điều xảy ra | Tác động thường thấy |
+| Scenario | What happens | Typical symptoms |
 |---|---|---|
-| **Client đọc chậm** | Ứng dụng client không gọi đọc đủ nhanh hoặc xử lý message quá lâu | Receive buffer phía client đầy dần; TCP giới hạn lượng dữ liệu server được gửi |
-| **Đường truyền chậm** | Băng thông nhỏ hơn tốc độ phát dữ liệu | Dữ liệu phía server chờ lâu hơn; thông lượng hoàn thành thấp |
-| **RTT cao/mất gói** | ACK tới muộn, TCP truyền lại hoặc giảm congestion window | Nhiều dữ liệu đang truyền; thông lượng có thể giảm dù CPU hai phía rảnh |
-| **Server sản xuất quá nhanh** | Bộ phát/handler tạo dữ liệu nhanh hơn khả năng outbound của channel | Hàng đợi ứng dụng hoặc outbound của Netty tăng |
-| **Nhiều client chậm cùng lúc** | Mỗi channel có bộ đệm và trạng thái độc lập | Tổng bộ nhớ, file descriptor và tải event loop tăng theo số kết nối |
+| **Slow-reading client** | Client app fails to call read fast enough or processes messages too slowly | Client receive buffer fills; TCP restricts how much data server can send |
+| **Slow link** | Bandwidth is below data emission rate | Server-side data waits longer; completed throughput stays low |
+| **High RTT / packet loss** | ACKs arrive late; TCP retransmits or shrinks congestion window | Lots of data in flight; throughput can drop even with idle CPUs on both sides |
+| **Overly fast server producer** | Producer/handler emits data faster than Channel outbound capacity | Application queue or Netty outbound buffer grows |
+| **Many slow clients at once** | Each channel holds independent buffers and state | Total memory, file descriptors, and event loop load scale with connection count |
 
-“Chậm” phải xét theo **hướng dữ liệu**. Với server gửi dữ liệu cho client, client chậm là phía **nhận chậm**, dẫn tới backpressure trên **outbound channel của server**. Với server nhận dữ liệu do client gửi lên, vấn đề tương tự có thể xuất hiện ở **inbound** nếu server không xử lý kịp.
+"Slow" must be viewed by **data direction**. For a server sending data to a client, a slow client is a **slow receiver**, causing backpressure on the **server's outbound channel**. For a server receiving data from a client, the analogous issue arises on **inbound** if the server cannot keep up.
 
-### Sơ đồ đường đi của dữ liệu TCP
+### TCP Data Path Diagram
 
 ```mermaid
 flowchart LR
-    P["Bộ phát trong ứng dụng<br/>producer / handler"] --> A["Hàng đợi ứng dụng<br/>(nếu có)"]
+    P["Application producer<br/>producer / handler"] --> A["Application queue<br/>(if present)"]
     A --> N["Netty outbound buffer<br/>write / flush"]
-    N --> K["Bộ đệm gửi TCP<br/>của hệ điều hành"]
-    K --> W["Mạng: giới hạn<br/>băng thông, RTT, mất gói"]
-    W --> R["Bộ đệm nhận TCP<br/>của client"]
-    R --> C["Ứng dụng client<br/>đọc và xử lý"]
+    N --> K["OS TCP send buffer"]
+    K --> W["Network: bandwidth limits,<br/>RTT, packet loss"]
+    W --> R["Client TCP receive buffer"]
+    R --> C["Client application<br/>reads and processes"]
 ```
 
-Không phải ứng dụng nào cũng tạo đủ mọi hàng đợi trong sơ đồ: một producer có thể ghi trực tiếp vào Netty và không dùng hàng đợi ứng dụng. Tuy nhiên, **đẩy áp lực sang lớp kế tiếp không làm mất đi chênh lệch tốc độ**.
+Not every application creates all queues shown: a producer might write straight to Netty with no app queue. However, **pushing pressure into the next layer never eliminates a rate mismatch**.
 
-Một số dữ liệu đã được TCP tiếp nhận vẫn có thể đang nằm trong send buffer của hệ điều hành hoặc đang truyền. Một số dữ liệu phía nhận đã được kernel nhận nhưng ứng dụng client vẫn chưa đọc. Các lớp này không được đo bởi một bộ đếm duy nhất.
+Some bytes accepted by TCP may sit in the OS send buffer or in flight on the wire. Some bytes on the receiving side have already been accepted by the kernel while the client app has not read them yet. These layers are not measured by any single counter.
 
-## 4. TCP flow control và congestion control giới hạn tốc độ truyền
+## 4. TCP Flow Control and Congestion Control Limit Transmission Rate
 
-TCP giải quyết hai vấn đề khác nhau:
+TCP solves two distinct problems:
 
-**Flow control (điều khiển luồng)** bảo vệ bộ đệm nhận của peer. Trong TCP, phía nhận quảng bá một **receive window** cho biết nó còn có thể tiếp nhận bao nhiêu dữ liệu chưa được xác nhận phù hợp với cơ chế TCP hiện tại. Nếu client ngừng đọc khiến receive buffer đầy, cửa sổ nhận có thể thu hẹp, thậm chí về **zero window**. Khi đó, TCP server không thể tiếp tục đẩy dữ liệu mới vô hạn qua đường truyền như bình thường.
+**Flow control** protects the peer's receive buffer. In TCP, the receiver advertises a **receive window** showing how much unacknowledged data it can still accept under current TCP state. If the client stops reading and its receive buffer fills, the receive window can shrink, even down to **zero window**. At that point, the server's TCP stack cannot keep pushing new bytes onto the wire normally.
 
-**Congestion control (điều khiển tắc nghẽn)** điều chỉnh tốc độ theo dấu hiệu tắc nghẽn trên đường mạng; ví dụ ảnh hưởng của ACK, mất gói, RTT và thuật toán TCP trên hệ điều hành. Nó có thể hạn chế lượng dữ liệu chưa được xác nhận ngay cả khi client vẫn đọc nhanh.
+**Congestion control** adapts sending rates to network congestion signals—such as ACKs, packet loss, RTT, and the OS's TCP congestion algorithm. It can constrain unacknowledged in-flight data even when the client reads quickly.
 
-Hai cơ chế này giúp **tránh làm ngập mạng hoặc bộ đệm TCP**, nhưng không tự quyết định ứng dụng nên làm gì với dữ liệu còn chờ ở cấp cao hơn. Nếu server tiếp tục gọi `writeAndFlush()` hàng triệu lần dù kết nối đang nghẽn, dữ liệu có thể tích tụ trong **outbound buffer của Netty** hoặc hàng đợi do ứng dụng tự tạo.
+Both mechanisms **prevent flooding the network or TCP buffers**, yet they do not decide what the application should do with queued higher-level data. If the server keeps calling `writeAndFlush()` millions of times on a congested connection, data accumulates inside **Netty's outbound buffer** or application-created queues.
 
-> **Điểm cốt lõi:** TCP flow control là cơ chế ở tầng vận chuyển. **Application backpressure** là quyết định của chương trình: ngừng tạo, giảm tốc độ, trì hoãn đọc nguồn hoặc xử lý dữ liệu theo chính sách. Hai lớp cần phối hợp.
+> **Core takeaway:** TCP flow control is a transport-layer mechanism. **Application backpressure** is a program decision: stop generating, slow down, delay reading from the source, or drop/handle data per policy. Both layers must cooperate.
 
-### “Ghi thành công” không đồng nghĩa “client đã xử lý”
+### "Write Succeeded" Does Not Mean "Client Processed"
 
-Với Netty, `channel.write(...)` xếp dữ liệu vào pipeline/outbound; `flush()` yêu cầu đẩy các bản ghi đang chờ tới transport. `writeAndFlush(msg)` kết hợp cả hai. Tất cả có thể hoạt động bất đồng bộ.
+In Netty, `channel.write(...)` queues data into the pipeline/outbound; `flush()` requests pushing pending writes to the transport. `writeAndFlush(msg)` combines both. All of these can run asynchronously.
 
-Một `ChannelFuture` của thao tác ghi thành công **không phải bằng chứng client đã đọc, giải mã hoặc xử lý dữ liệu**. Trong TCP thông thường, dữ liệu có thể chỉ vừa được bàn giao cho socket/send buffer theo khả năng vận chuyển. Cần một **ACK ở tầng ứng dụng** nếu nghiệp vụ yêu cầu xác nhận client thực sự đã xử lý message.
+A successful write `ChannelFuture` **is not proof that the client read, decoded, or processed the data**. In standard TCP, the data may merely have been handed off to the socket/send buffer within transport limits. You need an **application-layer ACK** if business logic requires proof that the client actually processed the message.
 
-Ngược lại, socket TCP chưa đóng và future chưa báo lỗi **không bảo đảm** tiến độ gửi sẽ đủ nhanh.
+Conversely, an open TCP socket and error-free future **do not guarantee** sending will progress fast enough.
 
-## 5. Backpressure là gì?
+## 5. What Is Backpressure?
 
-**Backpressure** là cơ chế để phía tiêu thụ chậm khiến phía tạo dữ liệu phải điều chỉnh tốc độ hoặc lượng dữ liệu đang chờ. Với Netty server:
+**Backpressure** is the mechanism allowing a slow consumer to make the data producer adjust its rate or pending volume. For a Netty server:
 
 ```text
 Producer / upstream
        |
        v
-  Netty TCP Channel -- outbound bị nghẽn --> client
+  Netty TCP Channel -- outbound congested --> slow client
        |
-       +-- Channel trở thành không writable
+       +-- Channel becomes unwritable
                |
-               +-- Ngừng phát thêm dữ liệu
-               +-- Chờ dấu hiệu writable trở lại
-               +-- Tiếp tục với số lượng có giới hạn
+               +-- Stop emitting more data
+               +-- Wait for writable signal again
+               +-- Resume with a bounded batch
 ```
 
-Các cách ứng dụng đáp lại áp lực gồm:
+Application responses to pressure include:
 
-1. **Tạm ngừng producer có thể điều khiển:** ngừng đọc tiếp file, ngừng yêu cầu bản ghi từ nguồn, giảm nhu cầu từ reactive stream.
-2. **Giảm tốc độ hoặc gom lô:** gửi từng batch nhỏ, hạn chế dữ liệu mỗi tick, chỉ flush khi thích hợp.
-3. **Hàng đợi có giới hạn:** đặt trần số message/byte và quy định cách xử lý khi đầy.
-4. **Bỏ dữ liệu cũ/mới, gộp trạng thái:** phù hợp với cập nhật tiến độ, giá trị cảm biến hoặc snapshot có thể thay thế; **không phù hợp** với dữ liệu nghiệp vụ đòi hỏi giao đủ.
-5. **Đóng kết nối chậm kéo dài:** khi SLA hoặc giới hạn tài nguyên bị vượt; cần quy tắc rõ ràng và thông báo/lưu vết phù hợp.
+1. **Pausing a controllable producer:** stop reading more from disk, stop requesting records from a source, reduce reactive-stream demand.
+2. **Throttling or batching:** send small batches, cap data per tick, flush only when appropriate.
+3. **Bounded queues:** enforce maximum message/byte caps and define full-queue behavior.
+4. **Dropping stale/new data or coalescing state:** suitable for progress updates, sensor readings, or replaceable snapshots; **unsuitable** for business records requiring guaranteed delivery.
+5. **Closing persistently slow connections:** when SLAs or resource limits are exceeded, with clear rules and proper logging/notifications.
 
-Phương án cụ thể phụ thuộc ngữ nghĩa: luồng telemetry có thể chấp nhận bỏ mẫu; chuyển tiền, đơn hàng hoặc dữ liệu audit thì thường phải dùng lưu trữ bền vững, xác nhận và cơ chế retry/idempotency thích hợp.
+The exact choice depends on semantics: telemetry streams may tolerate dropped samples; money transfers, orders, or audit logs usually require durable storage, acknowledgments, and proper retry/idempotency mechanisms.
 
-**Rate limiting** và **backpressure** liên quan nhưng khác nhau: rate limiting áp trần tốc độ theo chính sách; backpressure phản ứng với khả năng xử lý của phía dưới. Một hệ thống thực tế có thể dùng cả hai.
+**Rate limiting** and **backpressure** are related yet distinct: rate limiting enforces a policy ceiling; backpressure reacts to downstream capacity. Real systems often use both.
 
-## 6. Netty xác định outbound đang có áp lực như thế nào?
+## 6. How Does Netty Detect Outbound Pressure?
 
-Trong Netty 4.1.x, các API quan trọng trên TCP `Channel`:
+In Netty 4.1.x, key APIs on a TCP `Channel`:
 
-| API | Ý nghĩa khi dùng để điều tiết |
+| API | Meaning when used for throttling |
 |---|---|
-| `channel.isWritable()` | Cho biết channel hiện được Netty coi là có thể nhận thêm ghi theo trạng thái writability |
-| `ChannelOption.WRITE_BUFFER_WATER_MARK` | Cấu hình ngưỡng thấp/cao cho lượng dữ liệu outbound đang chờ trong buffer của channel |
-| `channelWritabilityChanged(ctx)` | Sự kiện báo trạng thái writable của channel đã thay đổi |
-| `channel.bytesBeforeUnwritable()` | Số byte ước tính còn có thể thêm trước khi channel trở thành không writable theo cơ chế của Netty |
-| `channel.bytesBeforeWritable()` | Khi không writable, số byte pending ước tính phải giảm trước khi writable trở lại |
-| `ChannelFuture` | Cho biết kết quả hoàn thành của một thao tác ghi cụ thể; không thay thế tín hiệu nhu cầu của consumer |
+| `channel.isWritable()` | Indicates whether Netty currently deems the channel writable per writability state |
+| `ChannelOption.WRITE_BUFFER_WATER_MARK` | Configures low/high thresholds for pending outbound data in the channel's buffer |
+| `channelWritabilityChanged(ctx)` | Event notifying that the channel's writable state has changed |
+| `channel.bytesBeforeUnwritable()` | Estimated bytes that can still be added before the channel turns unwritable per Netty |
+| `channel.bytesBeforeWritable()` | When unwritable, estimated pending bytes that must drain before becoming writable again |
+| `ChannelFuture` | Reports completion outcome of a specific write; does not replace consumer demand signals |
 
-Một cấu hình ví dụ cho **mỗi accepted TCP child channel**:
+An example configuration for **each accepted TCP child channel**:
 
 ```java
 serverBootstrap.childOption(
@@ -147,43 +147,43 @@ serverBootstrap.childOption(
 );
 ```
 
-Đường đi trạng thái về mặt ý tưởng:
+Conceptual state transitions:
 
 ```text
-pending outbound bytes tăng vượt high watermark
+pending outbound bytes exceed high watermark
                       |
                       v
              isWritable() == false
                       |
-                      | Netty tiếp tục đẩy dữ liệu cũ ra transport
+                      | Netty continues flushing older data to transport
                       v
-pending outbound bytes giảm xuống dưới low watermark
+pending outbound bytes drop below low watermark
                       |
                       v
              isWritable() == true
 ```
 
-**Hai ngưỡng** tạo ra vùng đệm để tránh bật/tắt liên tục khi lượng pending dao động quanh một con số. Trong thực tế, còn có những lý do khác khiến channel không writable (chẳng hạn trạng thái writability do ứng dụng/handler đặt), nên đừng mặc định mọi lần đổi trạng thái đều do watermark.
+**Two thresholds** create a hysteresis band to avoid rapid toggling when pending bytes hover near a single value. In practice, other factors can also make a channel unwritable (such as writability flags controlled by handlers/apps), so never assume every transition comes solely from watermarks.
 
-Ba điều cần nhớ:
+Three things to remember:
 
-- **`isWritable() == false` không tự động từ chối lệnh `write`.** Nếu code tiếp tục ghi, buffer vẫn có thể tăng; **ứng dụng phải tự ngừng tạo dữ liệu**.
-- **High watermark không phải giới hạn bộ nhớ cứng.** Một message lớn có thể làm pending vượt ngưỡng; còn có các queue khác và overhead của từng message.
-- **Ngưỡng này không đo tổng bộ nhớ TCP, TLS hay ứng dụng.** `SO_SNDBUF` quản lý send buffer ở hệ điều hành, khác với write-buffer watermark ở Netty. Tăng hai thông số lên rất lớn thường chỉ trì hoãn việc áp lực lộ ra.
+- **`isWritable() == false` does not automatically reject `write` calls.** If your code keeps writing, the buffer still grows; **the application itself must stop generating data**.
+- **The high watermark is not a hard memory cap.** One huge message can push pending bytes past it; other queues and per-message metadata also consume memory.
+- **These thresholds do not measure total TCP, TLS, or application memory.** `SO_SNDBUF` governs the OS send buffer, unlike Netty's write-buffer watermark. Cranking both numbers way up usually only delays when pressure surfaces.
 
-Với server Netty, cấu hình `childOption(...)` áp dụng cho từng accepted child; `option(...)` trên server bootstrap có phạm vi khác. Khi điều tiết dữ liệu gửi cho một client, hãy quan sát **đúng child channel đang phục vụ client đó**.
+In a Netty server, `childOption(...)` applies to each accepted child; `option(...)` on the server bootstrap has a different scope. When throttling data sent to a client, check the **specific child channel serving that client**.
 
-## 7. Ví dụ Netty: producer phát từng batch và dừng khi không writable
+## 7. Netty Example: Producer Emitting Batches and Pausing When Unwritable
 
-Ví dụ dưới đây tạo một TCP server trên `127.0.0.1:8080`. Mỗi client được gắn một handler riêng với bộ phát dữ liệu giả lập:
+The example below creates a TCP server on `127.0.0.1:8080`. Each client gets a dedicated handler with a simulated producer:
 
-- Mỗi lần phát nhiều nhất **16 frame**, mỗi frame **1024 byte**.
-- Mỗi lần phát cách nhau ít nhất **20 ms** trong trạng thái bình thường, tương đương mức phát danh nghĩa tối đa khoảng **800 KiB/s** cho mỗi client.
-- Khi `isWritable() == false`, không xếp thêm frame; khi có `channelWritabilityChanged` và writable trở lại, mới đặt lịch phát tiếp.
-- Sau **30 giây**, server kết thúc demo.
-- Dữ liệu giả lập có **frame cố định 1024 byte**, 8 byte đầu lưu sequence number. TCP chỉ cung cấp **dòng byte**, nên phía nhận phải tự giữ ranh giới frame nếu muốn giải mã.
+- Emits at most **16 frames** per turn, **1024 bytes** per frame.
+- Waits at least **20 ms** between turns under normal conditions, equivalent to a nominal ceiling of roughly **800 KiB/s** per client.
+- When `isWritable() == false`, stops queueing frames; only schedules the next batch upon `channelWritabilityChanged` turning writable again.
+- After **30 seconds**, the demo server shuts down.
+- Simulated data uses **fixed 1024-byte frames**, with the first 8 bytes storing a sequence number. TCP only delivers a **byte stream**, so the receiver must handle frame boundaries to decode them.
 
-Đây là ví dụ minh họa cho dự án Java đã khai báo dependency **Netty 4.1.x**.
+This illustrates a Java project with **Netty 4.1.x** dependencies declared.
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -223,13 +223,13 @@ public final class SlowClientBackpressureDemo {
                 .childHandler(new ChannelInitializer<SocketChannel>() {
                     @Override
                     protected void initChannel(SocketChannel child) {
-                        // Mỗi kết nối có producer và trạng thái riêng.
+                        // Each connection has its own producer and state.
                         child.pipeline().addLast(new BoundedProducer());
                     }
                 });
 
             Channel listener = bootstrap.bind("127.0.0.1", 8080)
-                .sync() // Chỉ chờ trong main, không chờ trong handler.
+                .sync() // Wait only in main, never inside a handler.
                 .channel();
 
             System.out.println("Server listening: " + listener.localAddress());
@@ -258,7 +258,7 @@ public final class SlowClientBackpressureDemo {
         private void scheduleNext(ChannelHandlerContext ctx, long delayMs) {
             Channel channel = ctx.channel();
 
-            // Không bao giờ đặt nhiều lịch phát song song cho một channel.
+            // Never schedule overlapping batches for the same channel.
             if (nextBatch != null || !channel.isActive()
                     || !channel.isWritable()) {
                 return;
@@ -278,26 +278,26 @@ public final class SlowClientBackpressureDemo {
 
             int produced = 0;
 
-            // Giới hạn số frame trong mỗi lần chạy EventLoop.
+            // Cap frame count per EventLoop turn.
             while (produced < FRAMES_PER_BATCH && channel.isWritable()) {
                 ByteBuf frame = ctx.alloc().buffer(FRAME_BYTES);
                 frame.writeLong(sequence++);
                 frame.writeZero(FRAME_BYTES - Long.BYTES);
 
-                // Sau write, quyền sở hữu message chuyển vào pipeline.
-                // Không release thủ công chính frame này ở đây.
+                // After write, message ownership transfers to the pipeline.
+                // Do not manually release this frame here.
                 ctx.write(frame).addListener(
                     ChannelFutureListener.FIRE_EXCEPTION_ON_FAILURE
                 );
                 produced++;
             }
 
-            // Flush một lần cho cả batch, thay vì mỗi frame một lần.
+            // Flush once for the whole batch instead of per frame.
             if (produced > 0) {
                 ctx.flush();
             }
 
-            // Chỉ đặt lịch tiếp khi outbound vẫn có khả năng nhận dữ liệu.
+            // Schedule next turn only if outbound can still accept data.
             scheduleNext(ctx, TICK_MILLIS);
         }
 
@@ -313,7 +313,7 @@ public final class SlowClientBackpressureDemo {
             );
 
             if (channel.isWritable()) {
-                // Nếu bị tạm ngưng, writable trở lại sẽ đánh thức producer.
+                // If paused, becoming writable wakes the producer up.
                 scheduleNext(ctx, 0);
             }
             ctx.fireChannelWritabilityChanged();
@@ -338,20 +338,20 @@ public final class SlowClientBackpressureDemo {
 }
 ```
 
-**Vì sao cấu trúc này không làm tràn producer nội bộ?**
+**Why does this structure avoid overflowing an internal producer?**
 
-1. `produceBatch()` chỉ tạo tối đa 16 frame, đồng thời kiểm tra `isWritable()` sau từng lần `write`. Không sinh ra danh sách hàng nghìn message rồi mới kiểm tra.
-2. Producer **không tự lưu hàng đợi vô hạn**. Khi channel không writable, nó dừng và đợi tín hiệu thay đổi.
-3. Chỉ có **một scheduled task đang chờ** cho mỗi channel; handler chạy tuần tự trên `EventLoop` của channel, không tạo thread riêng cho từng kết nối.
-4. Khi kết nối đóng, tác vụ định kỳ đang chờ bị hủy. Lỗi bất đồng bộ từ write được chuyển về pipeline để handler xử lý.
+1. `produceBatch()` creates at most 16 frames while checking `isWritable()` after every `write`. It does not pre-generate thousands of messages before checking.
+2. The producer **holds no unbounded queue**. When the channel is unwritable, it stops and waits for the change signal.
+3. Only **one scheduled task is pending** per channel; the handler runs sequentially on the channel's `EventLoop` without spawning threads per connection.
+4. When the connection closes, any pending periodic task is canceled. Asynchronous write errors are forwarded into the pipeline for handler cleanup.
 
-Ví dụ cố ý tạo tải nhỏ theo batch để minh họa. Trong sản phẩm thực, nguồn dữ liệu có thể là file, DB, Kafka, message queue hoặc HTTP upstream; **phải tạm ngừng việc đọc/phát ở nguồn đó**, thay vì chỉ ngừng bước cuối rồi để queue phía trước tăng vô hạn.
+The example intentionally generates small batches to illustrate the pattern. In real production systems, the data source might be a file, DB, Kafka, message queue, or HTTP upstream; **you must pause reading/producing at that source**, rather than stopping only the final write step while letting an upstream queue grow without bound.
 
-**Lưu ý về tốc độ:** 800 KiB/s là **mức tạo dữ liệu danh nghĩa tối đa**, không phải thông lượng mạng được bảo đảm. Ghi log bằng `System.out.printf` ngay trên event loop chỉ nên dùng để học; hệ thống sản xuất nên dùng metrics/logging phù hợp để tránh I/O console làm chậm event loop.
+**Rate note:** 800 KiB/s is a **nominal maximum generation rate**, not guaranteed network throughput. Logging via `System.out.printf` directly on the event loop is only for learning; production systems should use non-blocking metrics/logging to avoid stalling the event loop with console I/O.
 
-## 8. Tạo client đọc chậm để quan sát
+## 8. Building a Slow-Reading Client to Observe
 
-Đoạn sau là một chương trình Java socket thông thường, cố tình chỉ đọc tối đa 512 byte mỗi 200 ms. Chạy nó trong **tiến trình riêng**, sau khi đã mở server ở mục 7.
+The snippet below is a plain Java socket program that intentionally reads at most 512 bytes every 200 ms. Run it in a **separate process** after starting the server from Section 7.
 
 ```java
 import java.io.InputStream;
@@ -374,7 +374,7 @@ public final class SlowReaderClient {
                     break;
                 }
                 totalRead += bytes;
-                Thread.sleep(200); // Chỉ trong test client, KHÔNG trong Netty EventLoop.
+                Thread.sleep(200); // Only in test client, NEVER in a Netty EventLoop.
             }
 
             System.out.println("Client read bytes = " + totalRead);
@@ -383,38 +383,38 @@ public final class SlowReaderClient {
 }
 ```
 
-Tốc độ đọc ứng dụng của client ở đây xấp xỉ **2,5 KiB/s** khi các lần đọc nhận đủ 512 byte. Tuy nhiên, kernel client có thể tiếp nhận và đệm dữ liệu **nhanh hơn** tốc độ ứng dụng đọc trong một giai đoạn đầu. Do đó, thời điểm xuất hiện `writable=false` phụ thuộc kích thước socket buffer, hệ điều hành và tiến độ truyền; **không nên kỳ vọng log đổi trạng thái ở một mốc thời gian cố định**.
+The client application's read rate here is roughly **2.5 KiB/s** when reads return the full 512 bytes. However, the client's kernel can accept and buffer data **faster** than the application reads during an initial window. Consequently, when `writable=false` appears depends on socket buffer sizes, OS, and transfer progress; **do not expect state transitions at a fixed timestamp**.
 
-Cần quan sát:
+What to observe:
 
-- Lúc mới kết nối, channel có thể writable và producer phát bình thường.
-- Khi các buffer ở phía nhận/đường truyền không tiêu thụ kịp, Netty có thể tích tụ pending outbound rồi báo không writable.
-- Trong thời gian không writable, code **không sản xuất thêm frame** cho channel đó.
-- Khi dữ liệu cũ được đẩy đi đủ để pending xuống dưới low watermark, producer được phép tiếp tục.
+- Right after connect, the channel is writable and the producer emits normally.
+- Once receiver/path buffers fail to drain fast enough, Netty's pending outbound grows and flips to unwritable.
+- While unwritable, the code **produces zero new frames** for that channel.
+- Once existing data drains below the low watermark, the producer is allowed to resume.
 
-Client đọc từng khối 512 byte **không có nghĩa** server đã gửi “message 512 byte”. TCP là byte stream: ranh giới các lần `read` không giữ nguyên ranh giới các lần `write`. Để xử lý frame 1024 byte trong Netty client, có thể dùng `FixedLengthFrameDecoder(1024)` hoặc tự xây bộ giải mã tương đương.
+Reading 512-byte chunks on the client **does not mean** the server sent "512-byte messages." TCP is a byte stream: `read` boundaries do not preserve `write` boundaries. To parse 1024-byte frames in a Netty client, use `FixedLengthFrameDecoder(1024)` or an equivalent decoder.
 
-## 9. Khi nguồn dữ liệu nằm ở một Channel khác: cần lan truyền backpressure ngược dòng
+## 9. When the Source Is Another Channel: Propagate Backpressure Upstream
 
-Trong TCP proxy hoặc gateway có hai kết nối:
+In a TCP proxy or gateway with two connections:
 
 ```text
-upstream TCP Channel  -- đọc dữ liệu -->  ứng dụng Netty
-                                             |
-                                             v
-                                      downstream TCP Channel
-                                             |
-                                             v
-                                        client chậm
+upstream TCP Channel  -- reads data -->  Netty application
+                                               |
+                                               v
+                                       downstream TCP Channel
+                                               |
+                                               v
+                                          slow client
 ```
 
-Chỉ kiểm tra `downstream.isWritable()` rồi lưu mọi message nhận từ upstream vào `ArrayDeque` vô hạn **không giải quyết được áp lực**. Khi downstream không writable, ứng dụng cần **tạm ngừng đọc thêm upstream** (hoặc gửi tín hiệu giảm nhu cầu tới nguồn). Với TCP, việc tạm dừng đọc dần làm TCP receive window phía upstream thu hẹp, giúp áp lực đi ngược dòng.
+Merely checking `downstream.isWritable()` and storing every upstream message in an unbounded `ArrayDeque` **does not relieve pressure**. When downstream becomes unwritable, the application must **pause reading further from upstream** (or signal reduced demand to the source). With TCP, pausing reads gradually shrinks the upstream TCP receive window, pushing pressure back upstream.
 
-Định hướng thiết kế (pseudocode, không phải handler Java hoàn chỉnh):
+Design sketch (pseudocode, not a complete Java handler):
 
 ```text
 on_upstream_data(message):
-    downstream.writeAndFlush(message)  // chuyển quyền sở hữu message
+    downstream.writeAndFlush(message)  // transfer message ownership
     if !downstream.isWritable():
         upstream.config().setAutoRead(false)
 
@@ -423,137 +423,137 @@ on_downstream_writability_changed():
         upstream.config().setAutoRead(true)
 
 on_channel_closed_or_write_failed():
-    kết thúc/giải phóng tài nguyên cả hai hướng theo chính sách
+    close/release resources on both sides per policy
 ```
 
-Các điểm bắt buộc khi triển khai thực:
+Mandatory details for real implementations:
 
-- `AUTO_READ=false` **không xóa** dữ liệu đã đến hoặc đã được đọc/buffering; việc giảm đọc cần thời gian để ảnh hưởng tới cửa sổ nhận TCP.
-- Trong proxy **hai chiều**, mỗi hướng đọc/ghi và mỗi channel có trạng thái riêng. Không dùng nhầm `isWritable()` của upstream để quyết định khả năng gửi của downstream.
-- Nếu hai channel chạy trên **hai EventLoop khác nhau**, cập nhật state và thao tác điều khiển channel phải được tổ chức an toàn theo execution context, thường lên lịch qua `channel.eventLoop().execute(...)` để dễ bảo đảm thứ tự.
-- Chuyển một `ByteBuf` sang write bất đồng bộ đòi hỏi **quyền sở hữu/reference count** chính xác. Không tự `release` quá sớm; nếu cần giữ thêm tham chiếu phải `retain` và cân bằng `release`.
-- Cần xử lý lỗi `ChannelFuture`, half-close, hủy, timeout và đóng peer; bật lại `AUTO_READ` không thể tự khôi phục kết nối đã mất.
-- Nếu upstream là Kafka, database cursor, reactive stream hoặc nguồn ứng dụng, phải điều khiển **nhu cầu đọc của chính nguồn đó**; `AUTO_READ` chỉ tác động lên inbound socket của Netty.
+- `AUTO_READ=false` **does not discard** data already arrived or buffered; pausing reads takes time to affect the TCP receive window.
+- In a **bidirectional** proxy, each read/write direction and each channel has independent state. Never mistakenly check upstream's `isWritable()` to decide whether downstream can send.
+- If the two channels run on **different EventLoops**, state updates and channel control must be coordinated safely for their execution contexts—typically scheduled via `channel.eventLoop().execute(...)` to preserve ordering.
+- Passing a `ByteBuf` to an async write requires exact **ownership/reference-count** discipline. Do not `release` too early; if keeping an extra reference, `retain` and balance with `release`.
+- Handle `ChannelFuture` errors, half-closes, cancellations, timeouts, and peer disconnects; toggling `AUTO_READ` back on cannot revive a closed connection.
+- If upstream is Kafka, a database cursor, a reactive stream, or an application source, you must control **that source's own read demand**; `AUTO_READ` only affects Netty's inbound socket.
 
-Trong ứng dụng phân tầng, backpressure hiệu quả nhất khi có **đường truyền tín hiệu từ consumer về producer**. Nếu producer tiếp tục đổ dữ liệu vào một hàng đợi riêng không giới hạn, writable của TCP channel chỉ phản ánh một phần nguy cơ.
+In layered applications, backpressure works best with an **end-to-end signal path from consumer back to producer**. If a producer keeps pouring into a separate unbounded queue, the TCP channel's writability reflects only part of the risk.
 
-## 10. Vì sao `writeAndFlush` trong vòng lặp vô hạn là nguy hiểm?
+## 10. Why `writeAndFlush` in an Infinite Loop Is Dangerous
 
-Xét mã sau:
+Consider this code:
 
 ```java
-// SAI: không có giới hạn sản xuất, không xét isWritable.
+// WRONG: unbounded production, ignoring isWritable.
 while (channel.isActive()) {
     ByteBuf msg = createMessage();
     channel.writeAndFlush(msg);
 }
 ```
 
-Nếu peer không đọc kịp, vòng lặp vẫn tạo message; `writeAndFlush` không phải lời gọi “chờ cho client đọc xong”. Kết quả có thể là:
+If the peer cannot read fast enough, the loop keeps creating messages; `writeAndFlush` is not a call that "waits for the client to finish reading." Outcomes can include:
 
-- Bộ nhớ heap/direct memory tăng, GC tăng hoặc `OutOfMemoryError`.
-- Nhiều write futures còn pending, độ trễ tăng.
-- Nếu chạy ngay trên `EventLoop`, vòng lặp không nhường quyền xử lý cho I/O và các channel khác; các sự kiện flush/writability/close có thể không được xử lý kịp.
-- Nếu chuyển sang thread pool mà vẫn ghi vô hạn, áp lực bị dịch sang queue của thread pool hoặc outbound buffer.
+- Growing heap/direct memory, heavy GC, or `OutOfMemoryError`.
+- Thousands of pending write futures and rising latency.
+- If running directly on the `EventLoop`, the loop never yields to process I/O or other channels; flush/writability/close events can starve.
+- If moved to a thread pool while still writing unboundedly, pressure merely shifts to the thread pool queue or outbound buffer.
 
-Một số lỗi tương tự:
+Similar anti-patterns:
 
-| Anti-pattern | Vấn đề | Hướng sửa |
+| Anti-pattern | Problem | Fix |
 |---|---|---|
-| Gọi `writeAndFlush` liên tục không giới hạn | Netty không tự giảm tốc độ producer | Kiểm tra writable, phát batch nhỏ, quản lý nhu cầu |
-| Gọi `sync()`, `await()` trên write future trong handler | Có thể chặn hoặc gây deadlock trên event loop | Dùng `addListener(...)`/callback |
-| `Thread.sleep(...)` trong handler | Chặn mọi channel dùng chung event loop | Dùng `ctx.executor().schedule(...)` hoặc tác vụ phù hợp |
-| Tự xếp `ByteBuf` vào queue không giới hạn | Áp lực nằm ở queue ngoài Netty; khó quản lý release | Giới hạn queue và vòng đời reference count |
-| Chỉ tăng `SO_SNDBUF`/watermark | Trì hoãn điểm bị nghẽn, tăng mức bộ nhớ có thể chiếm | Tính toán tổng ngân sách bộ nhớ và chính sách khi quá tải |
-| Tắt `AUTO_READ` trên outbound channel rồi cho producer chạy tiếp | Nhầm hướng của cơ chế đọc | Điều tiết producer hoặc tạm ngừng inbound nguồn |
-| Coi `writeFuture.isSuccess()` là “client đã xử lý” | Sai về bảo đảm nghiệp vụ | Dùng ACK ở tầng ứng dụng khi cần |
+| Calling `writeAndFlush` continuously without bounds | Netty does not throttle the producer automatically | Check writability, emit small batches, manage demand |
+| Calling `sync()` or `await()` on write futures in handlers | Can block or deadlock the event loop | Use `addListener(...)` / callbacks |
+| `Thread.sleep(...)` inside handlers | Stalls every channel sharing that event loop | Use `ctx.executor().schedule(...)` or async tasks |
+| Pushing `ByteBuf` into unbounded custom queues | Pressure builds outside Netty; hard to track releases | Bound queues and reference-count lifecycles |
+| Only increasing `SO_SNDBUF`/watermarks | Delays overload visibility, increases max memory footprint | Budget total memory and define overload policies |
+| Turning off `AUTO_READ` on outbound channel while producer runs | Wrong direction for read throttling | Throttle the producer or pause inbound source |
+| Treating `writeFuture.isSuccess()` as "client processed it" | Wrong business guarantee | Use application-layer ACKs when required |
 
-Đặc biệt: **đừng dùng `writeAndFlush` trên cùng một message sau khi đã giao quyền sở hữu của `ByteBuf` cho pipeline**, trừ khi xử lý reference counting đúng cách.
+Specifically: **do not call `writeAndFlush` again with the same message after handing `ByteBuf` ownership to the pipeline**, unless reference counting is handled properly.
 
-## 11. Hàng đợi hữu hạn và lựa chọn chính sách quá tải
+## 11. Bounded Queues and Choosing Overload Policies
 
-Backpressure không chỉ là một câu lệnh `if (!channel.isWritable())`. Ở quy mô lớn, mỗi kết nối cần **ngân sách tài nguyên**, và hệ thống cần chính sách khi producer không thể dừng ngay.
+Backpressure is more than a single `if (!channel.isWritable())`. At scale, every connection needs a **resource budget**, and the system needs a policy when a producer cannot stop immediately.
 
-| Loại dữ liệu | Hướng xử lý khi client chậm | Điều cần thận trọng |
+| Data type | Handling when client is slow | Caution |
 |---|---|---|
-| Cập nhật trạng thái mới nhất (ví dụ vị trí, tiến độ) | Giữ snapshot mới nhất, bỏ snapshot cũ | Chỉ áp dụng nếu trạng thái mới thay thế được trạng thái cũ |
-| Telemetry thời gian thực có thể lấy mẫu | Sampling, coalescing, rate limiting | Ghi rõ dữ liệu nào có thể mất và tác động phân tích |
-| Tệp tải xuống | Tạm ngừng đọc tệp/chunk mới khi outbound nghẽn | Không giữ cả tệp trong RAM |
-| Event nghiệp vụ cần giao đủ | Queue hữu hạn, lưu bền vững hoặc cơ chế delivery/ACK | Xử lý duplicate, retry, thứ tự và idempotency |
-| Client không phản hồi kéo dài | Timeout/giới hạn thời gian writable=false, đóng kết nối | Cần tránh đóng nhầm client chỉ chậm tạm thời |
+| Latest state updates (e.g., position, progress) | Keep newest snapshot, drop older ones | Only valid if newer state supersedes older state |
+| Sampleable real-time telemetry | Sampling, coalescing, rate limiting | Document what data can drop and analytics impact |
+| File downloads | Pause reading next file/chunks when outbound backs up | Never load the whole file into RAM |
+| Must-deliver business events | Bounded queue, durable persistence, or delivery/ACK protocol | Handle duplicates, retries, ordering, and idempotency |
+| Persistently unresponsive client | Timeout/cap duration of `writable=false`, close connection | Avoid killing clients that are only briefly slow |
 
-Khi thiết kế quota, hãy tính theo **tổng các lớp đang giữ dữ liệu**, chẳng hạn:
+When budgeting quotas, sum **all layers holding data**, for example:
 
 ```text
 Memory budget ≈
     application queues
-  + Netty outbound pending data và metadata
+  + Netty outbound pending data and metadata
   + TLS/codec buffers
-  + các vùng nhớ khác của tiến trình
+  + other process allocations
 
-Socket send/receive buffers nằm ở kernel và cũng tiêu thụ tài nguyên
-hệ thống, dù không nhất thiết xuất hiện trong heap/direct memory của JVM.
+Kernel socket send/receive buffers also consume system resources,
+even though they may not show up in JVM heap/direct memory.
 ```
 
-Bản thân watermark **không thay thế** các giới hạn tổng: số kết nối tối đa, kích thước message, số request đang xử lý, thời gian chờ và quota theo client.
+Watermarks alone **do not replace** global caps: max connections, max message size, max in-flight requests, timeouts, and per-client quotas.
 
-## 12. TLS, codec và ByteBuf làm bài toán nhiều lớp hơn
+## 12. TLS, Codecs, and `ByteBuf` Add Extra Layers
 
-Trong một pipeline Netty có `SslHandler`, encoder, compressor hoặc aggregator:
+In a Netty pipeline with `SslHandler`, encoders, compressors, or aggregators:
 
-- Một message ứng dụng có thể biến thành nhiều mảnh dữ liệu mạng, hoặc nhiều message được gom thành một frame.
-- TLS/codec có thể giữ buffer riêng hoặc làm thay đổi số byte cần gửi so với payload ban đầu.
-- `WriteBufferWaterMark` đo trạng thái outbound của channel theo cơ chế Netty, **không đo toàn bộ dữ liệu chờ ở mọi handler hoặc hệ thống bên ngoài**.
-- Khi giữ dữ liệu `ByteBuf` chờ xử lý, mỗi tham chiếu phải có vòng đời rõ ràng. Handler như `SimpleChannelInboundHandler` thường tự release inbound message sau callback theo mặc định; giữ dữ liệu cho công việc bất đồng bộ cần `retain` hoặc copy có chủ đích và release đúng lúc.
+- One application message may expand into multiple network chunks, or multiple messages may merge into one frame.
+- TLS/codecs may hold internal buffers or change the byte count written relative to the original payload.
+- `WriteBufferWaterMark` measures the channel's outbound state per Netty's accounting, **not all bytes waiting inside every handler or external system**.
+- When keeping a `ByteBuf` pending, every reference needs an explicit lifecycle. Handlers like `SimpleChannelInboundHandler` auto-release inbound messages after the callback by default; holding data for async work requires intentional `retain` or copy and timely release.
 
-Nếu áp dụng `Channel.isWritable()` sau pipeline TLS/codec, hãy coi đó là **một tín hiệu quan trọng**, nhưng vẫn cần quan sát queue phía ứng dụng, thời gian xử lý của handler và dung lượng pending ở các tầng khác.
+When applying `Channel.isWritable()` behind TLS/codec pipelines, treat it as an **important signal**, while still monitoring application queues, handler execution times, and backlogs at other layers.
 
-## 13. TCP và UDP phản ứng khác nhau trước client chậm
+## 13. TCP and UDP React Differently to Slow Clients
 
-Netty hỗ trợ cả TCP (`NioSocketChannel`) và UDP (`NioDatagramChannel`), nhưng bản chất điều tiết khác nhau.
+Netty supports both TCP (`NioSocketChannel`) and UDP (`NioDatagramChannel`), yet their throttling characteristics differ.
 
-| Thuộc tính | TCP | UDP |
+| Property | TCP | UDP |
 |---|---|---|
-| Kết nối | Có luồng byte hướng kết nối | Datagrams, không bắt buộc kết nối |
-| Flow control tới peer | Có receive window của TCP | Không có cơ chế tương đương được UDP bảo đảm |
-| Congestion/retransmission | TCP tích hợp cơ chế tắc nghẽn, truyền lại | UDP thuần không tự truyền lại hay bảo đảm giao gói |
-| Phía gửi phát quá nhanh | Có thể gây pending writes/buffer và backpressure | Có thể làm đầy socket buffer, mất datagram ở mạng/receiver |
-| Cách ứng dụng xử lý | Quan sát writable, điều tiết producer, tạm ngừng upstream | Tự pacing/rate limit, giới hạn queue, đo loss; thêm ACK/congestion control ở ứng dụng nếu cần |
+| Connection | Connection-oriented byte stream | Datagrams, no connection required |
+| Flow control to peer | TCP receive window | No equivalent guaranteed by UDP |
+| Congestion/retransmission | Built-in congestion control and retransmission | Raw UDP does not retransmit or guarantee delivery |
+| Sender emits too fast | Causes pending writes/buffers and backpressure | Can overflow socket buffers and drop datagrams on network/receiver |
+| Application handling | Monitor writability, throttle producer, pause upstream | Implement pacing/rate limits, bound queues, measure loss; add app ACK/congestion control if needed |
 
-Không nên áp dụng máy móc kết luận “peer sẽ đọc hết nếu đợi đủ lâu” của TCP sang UDP. Với UDP, một lệnh gửi thành công **không chứng minh** datagram đã đến nơi, và không có receive window TCP để tự buộc producer giảm tốc. Nếu nghiệp vụ cần độ tin cậy, hãy chọn giao thức ứng dụng có các bảo đảm tương ứng hoặc dùng TCP/giao thức transport phù hợp.
+Never mechanically transfer TCP's "peer will eventually read it all if we wait" assumption to UDP. With UDP, a successful send **does not prove** the datagram arrived, and there is no TCP receive window forcing a producer to slow down. If business logic needs reliability, pick an application protocol with those guarantees or use TCP/an appropriate transport.
 
-## 14. Quan sát và kiểm thử backpressure
+## 14. Observing and Testing Backpressure
 
-Hãy đo **diễn biến theo thời gian**, không chỉ trạng thái kết nối:
+Measure **behavior over time**, not just connection status:
 
-- **Thông lượng đến/đi**: byte/s được producer tạo, byte/s hoàn thành ở tầng ghi, và nếu có thể, byte/s phía peer xác nhận xử lý.
-- **Tình trạng writable**: số lần chuyển sang không writable, tổng thời gian không writable, thời gian chờ write future.
-- **Tài nguyên**: heap, direct memory, GC, số kết nối, chiều dài và dung lượng queue riêng của ứng dụng.
-- **Chất lượng mạng**: RTT, retransmission, nhận/gửi socket buffer, packet loss, thông số hệ điều hành phù hợp.
-- **Hành vi tải**: client đóng bất thường, timeout, tốc độ phục hồi sau khi client đọc trở lại.
+- **Ingress/egress rates**: bytes/s generated by producer, bytes/s completed at write layer, and where possible bytes/s acknowledged by peer.
+- **Writability state**: count of transitions to unwritable, total time unwritable, write future wait times.
+- **Resources**: heap, direct memory, GC, connection count, length and byte size of custom app queues.
+- **Network quality**: RTT, retransmissions, send/receive socket buffers, packet loss, relevant OS stats.
+- **Load behavior**: abnormal client disconnects, timeouts, recovery speed once the client resumes reading.
 
-Có thể chia kiểm thử thành ba tình huống:
+Testing can be split into three scenarios:
 
-**Tình huống A — Client đọc bình thường.** Producer phát đều. Quan sát thông lượng ổn định, writable thường là true, không có queue lớn kéo dài.
+**Scenario A — Normal-reading client.** Producer emits steadily. Observe stable throughput, writable mostly true, no sustained large queues.
 
-**Tình huống B — Client đọc rất chậm hoặc tạm ngừng đọc.** Producer ban đầu vẫn có thể phát được vì kernel còn buffer. Sau đó, writable có thể chuyển false. Xác minh producer dừng xếp dữ liệu mới cho channel đó; bộ nhớ không tăng không giới hạn do queue ứng dụng của chính producer.
+**Scenario B — Very slow or paused client.** Producer can initially still emit while kernel buffers have room. Then writable flips false. Verify the producer stops queueing new data for that channel; memory does not grow unboundedly in the producer's own queues.
 
-**Tình huống C — Client đọc trở lại.** Khi outbound drain xuống dưới low watermark, sự kiện writable có thể trở lại true. Xác minh producer tiếp tục mà không mất tính nhất quán của sequence/payload.
+**Scenario C — Client resumes reading.** Once outbound drains below the low watermark, writable returns to true. Verify the producer resumes cleanly without corrupting sequence numbers or payloads.
 
-Với Netty, `EmbeddedChannel` có ích để **kiểm thử logic handler, codec và vòng đời `ByteBuf` một cách xác định**. Tuy nhiên, nó không mô phỏng đầy đủ kernel TCP send buffer, RTT hay receive window của client thật. Do đó:
+With Netty, `EmbeddedChannel` is useful to **deterministically test handler logic, codecs, and `ByteBuf` lifecycles**. However, it does not simulate kernel TCP send buffers, RTT, or a real client's receive window. Therefore:
 
-- Dùng unit test/`EmbeddedChannel` để kiểm tra state machine, việc không sinh batch mới khi có tín hiệu unwritable, xử lý đóng channel và quản lý reference count.
-- Dùng integration test qua TCP thật cùng client đọc chậm để thấy cơ chế backlog, network/OS buffers và các thay đổi writable xảy ra trong điều kiện thực.
-- Tránh viết assertion phụ thuộc một thời điểm chính xác mà `isWritable()` phải đổi; sự kiện đó phụ thuộc hệ điều hành và cấu hình mạng.
+- Use unit tests/`EmbeddedChannel` to check state machines, verifying no new batches are produced on unwritable signals, channel close handling, and reference-count management.
+- Use integration tests over real TCP with a slow-reading client to observe real backlogs, network/OS buffers, and writability transitions under real conditions.
+- Avoid asserting on exact timestamps when `isWritable()` must flip; timing depends on OS and network configuration.
 
-## 15. Bài tập củng cố
+## 15. Reinforcement Exercises
 
-1. **Tính backlog:** Server tạo 6 MiB/s, client tiêu thụ 2 MiB/s trong 45 giây. Trong mô hình không giới hạn, dữ liệu chờ tăng thêm bao nhiêu? (**Đáp án:** 180 MiB.)
-2. **Đọc trạng thái:** `isWritable() == false` có khiến các lần `writeAndFlush()` tiếp theo tự động bị từ chối không? (**Không.** Ứng dụng phải chủ động giảm hoặc dừng ghi.)
-3. **Phân biệt lớp:** Vì sao write future thành công chưa đủ để xác nhận client đã xử lý một đơn hàng? (**Vì write future phản ánh thao tác ghi của transport, không phải ACK nghiệp vụ từ client.**)
-4. **Đọc code:** Nếu bỏ điều kiện `channel.isWritable()` và giới hạn `FRAMES_PER_BATCH` trong ví dụ, điều gì có thể xảy ra khi client ngừng đọc? (**Pending writes/bộ nhớ tăng; event loop có nguy cơ bị chiếm quá lâu.**)
-5. **Thiết kế proxy:** Downstream của TCP proxy không writable. Tại sao chỉ tăng `SO_SNDBUF` không giải quyết vấn đề gốc? (**Nguồn còn tạo dữ liệu nhanh hơn khả năng tiêu thụ; cần lan truyền backpressure hoặc giới hạn dữ liệu.**)
-6. **Đánh giá tính đúng:** Telemetry có thể bỏ dữ liệu cũ nhưng log giao dịch không được mất. Hãy chọn chính sách queue/ACK/retry khác nhau và giải thích lý do.
-7. **Thực nghiệm:** Chạy demo với client đọc nhanh và client đọc chậm, ghi nhận trạng thái writable, pending/timeouts và thời điểm hồi phục; giải thích vì sao kết quả giữa các máy có thể khác nhau.
+1. **Calculate backlog:** A server generates 6 MiB/s while a client consumes 2 MiB/s for 45 seconds. Under an unbounded model, how much extra data queues up? (**Answer:** 180 MiB.)
+2. **Read state:** Does `isWritable() == false` cause subsequent `writeAndFlush()` calls to be automatically rejected? (**No.** The application must proactively throttle or stop writing.)
+3. **Separate layers:** Why isn't a successful write future enough to confirm a client processed an order? (**Because the write future reflects the transport write operation, not a business ACK from the client.**)
+4. **Trace code:** If you remove the `channel.isWritable()` check and `FRAMES_PER_BATCH` cap in the example, what can happen when a client stops reading? (**Pending writes/memory grow; the event loop risks being hogged too long.**)
+5. **Proxy design:** Downstream of a TCP proxy becomes unwritable. Why won't merely raising `SO_SNDBUF` solve the root problem? (**The source still emits faster than consumption; you must propagate backpressure or limit data.**)
+6. **Evaluate correctness:** Telemetry can drop old readings, whereas transaction logs must never be lost. Choose distinct queue/ACK/retry policies for each and explain why.
+7. **Experiment:** Run the demo with both a fast reader and a slow reader, recording writability states, pending/timeouts, and recovery times; explain why exact numbers vary across machines.
 
-Khi xây dựng hệ thống Netty, **tốc độ tạo dữ liệu phải được gắn với khả năng tiêu thụ thực tế**. Sự kiện bất đồng bộ, `ChannelFuture` và event loop giúp tránh chặn thread nhưng không tự bảo đảm bộ nhớ hữu hạn. Thiết kế đúng cần quản lý dữ liệu đang chờ, truyền tín hiệu backpressure về nguồn, giữ vòng đời `ByteBuf` chính xác và kiểm thử cả trường hợp phía nhận trở nên chậm.
+When building Netty systems, **data production rate must be tied to actual consumption capacity**. Asynchronous events, `ChannelFuture`, and event loops prevent blocking threads, but they do not automatically keep memory bounded. Sound design requires managing pending data, propagating backpressure back to the source, maintaining exact `ByteBuf` lifecycles, and testing slow-consumer cases.

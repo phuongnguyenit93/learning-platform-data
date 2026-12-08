@@ -1,76 +1,76 @@
-# Cây nhị phân và giới hạn tối đa hai nút con
+# Binary Trees and the Maximum-Two-Children Limit
 
-> **Học phần:** COMPUTER_SCIENCE_DATA_STRUCTURES  
-> **Phạm vi:** Xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Học bất biến, thao tác và độ phức tạp về thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp với từng bài toán.  
-> **Chương:** Cây cơ bản
+> **Course:** COMPUTER_SCIENCE_DATA_STRUCTURES  
+> **Scope:** Build data structure foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. Learn invariants, operations, and time/space complexity to choose the right structure for each problem.  
+> **Chapter:** Basic Trees
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa **cây nhị phân (binary tree)** và giải thích chính xác vì sao **mỗi nút có tối đa hai nút con**, phân biệt con trái, con phải và trường hợp không có con.
-2. Nhận biết **gốc, cha, con, lá, nút trong, cạnh, độ sâu, mức, chiều cao và cây con**; xác định một hình vẽ có thỏa các bất biến của cây hay không.
-3. Áp dụng các giới hạn về số nút ở độ sâu d, số nút theo chiều cao h và quan hệ giữa số lá với số nút có hai con.
-4. Phân biệt **cây nhị phân bất kỳ** với cây nhị phân **full/proper, perfect, complete, cân bằng**, cây tìm kiếm nhị phân (BST) và heap.
-5. Biểu diễn cây bằng **các nút chứa left/right** hoặc **mảng có chỉ số con**, nhận ra đánh đổi về bộ nhớ và hình dạng cây.
-6. Cài các phép duyệt **preorder, inorder, postorder, level-order**, tính số nút/chiều cao và phân tích chi phí thời gian, bộ nhớ.
+1. Define a **binary tree** and explain accurately why **each node has at most two child nodes**, distinguishing left child, right child, and the no-child case.
+2. Recognize **root, parent, child, leaf, internal node, edge, depth, level, height, and subtree**; determine whether a diagram satisfies tree invariants.
+3. Apply bounds on node count at depth d, node count by height h, and the relationship between leaves and two-child nodes.
+4. Distinguish an **arbitrary binary tree** from **full/proper, perfect, complete, balanced** binary trees, binary search trees (BSTs), and heaps.
+5. Represent trees using **nodes with left/right** or **arrays with child index formulas**, recognizing trade-offs in memory and tree shape.
+6. Implement **preorder, inorder, postorder, and level-order** traversals, count nodes/compute height, and analyze time and space costs.
 
-## 1. Từ cấu trúc tuyến tính sang cấu trúc phân nhánh
+## 1. From Linear Structures to Branching Structures
 
-Mảng, danh sách liên kết, stack và queue thường biểu diễn một **dãy** phần tử theo một thứ tự tuyến tính. Cây biểu diễn **quan hệ phân cấp**, trong đó một nút có thể nối tới nhiều nút con ở tầng tiếp theo.
+Arrays, linked lists, stacks, and queues typically represent a **sequence** of elements in a linear order. Trees represent **hierarchical relationships**, where one node can connect to multiple child nodes at the next layer.
 
-Ví dụ một cây danh mục tài liệu:
+Example document category tree:
 
 ~~~text
-                     Tài liệu
-                     /      \
-                Học tập      Công việc
-                /    \            \
-              Toán   Tin          Báo cáo
+                     Documents
+                     /        \
+                  Study       Work
+                 /    \           \
+              Math    CS         Reports
 ~~~
 
-Trong ví dụ này, mỗi mục có **không quá hai nhánh con trực tiếp**. Cấu trúc ấy có thể được biểu diễn thành **cây nhị phân**.
+In this example, each item has **at most two direct child branches**. That structure can be represented as a **binary tree**.
 
-Điểm quan trọng không phải là tên gọi “nhị phân” hay sự xuất hiện của hai nhánh trong một hình vẽ; điều quan trọng là **mỗi nút chỉ có hai vị trí con phân biệt: trái và phải**. Mỗi vị trí có thể chứa một cây con hoặc rỗng.
+The key point is not the name "binary" or whether two branches appear in a drawing; what matters is that **each node has exactly two distinct child slots: left and right**. Each slot can hold a subtree or be empty.
 
-Một cây nhị phân hoàn toàn hợp lệ có nút chỉ có một con hoặc không có con nào. Chẳng hạn:
+A binary tree can legitimately have nodes with only one child or no children at all. For instance:
 
 ~~~text
        A              A             A
       /                \           / \
      B                  B         B   C
 
-  Một con trái     Một con phải    Hai con
+  One left child   One right child  Two children
 ~~~
 
-Hai cây đầu tiên **khác nhau về cấu trúc**, dù đều chứa hai giá trị A và B: B ở bên trái hay bên phải là một phần của biểu diễn.
+The first two trees are **structurally different**, even though both contain values A and B: whether B is on the left or right is part of the representation.
 
-## 2. Định nghĩa chính xác cây nhị phân
+## 2. Exact Definition of a Binary Tree
 
-Một **cây nhị phân có gốc** được định nghĩa đệ quy:
+A **rooted binary tree** is defined recursively:
 
-1. **Cây rỗng** là cây nhị phân.
-2. Một **nút gốc**, cùng **một cây nhị phân bên trái** và **một cây nhị phân bên phải**, tạo thành một cây nhị phân. Hai cây con có thể rỗng.
+1. An **empty tree** is a binary tree.
+2. A **root node**, together with a **left binary tree** and a **right binary tree**, forms a binary tree. Either subtree may be empty.
 
 ~~~text
 BinaryTree :=
     EMPTY
-    hoặc
+    or
     Node(value, left: BinaryTree, right: BinaryTree)
 ~~~
 
-Vì mỗi nút có đúng hai **vị trí liên kết** left/right nhưng vị trí có thể trống, số **nút con thực tế** chỉ có thể là **0, 1 hoặc 2**.
+Because each node has two **link slots** left/right, each of which may be empty, the **actual child count** can only be **0, 1, or 2**.
 
-| Số con thực | Biểu diễn | Ý nghĩa |
+| Actual children | Representation | Meaning |
 | ---: | --- | --- |
-| **0** | left = None, right = None | Nút lá |
-| **1** | Chỉ một trong left/right khác None | Nút có một con trái **hoặc** một con phải |
-| **2** | Cả left và right khác None | Nút có hai con |
-| **3 trở lên** | Không biểu diễn được bằng hai vị trí left/right trực tiếp | **Không phải** cây nhị phân theo đặc tả |
+| **0** | left = None, right = None | Leaf node |
+| **1** | Only one of left/right is not None | Node with one left child **or** one right child |
+| **2** | Both left and right are not None | Node with two children |
+| **3 or more** | Cannot be represented directly by two left/right slots | **Not** a binary tree under this specification |
 
-**Tối đa hai con không có nghĩa tối đa hai hậu duệ.** Một nút có hai con trực tiếp, và mỗi con lại có thể có hai con nữa. Vì vậy, toàn bộ cây vẫn có thể gồm hàng triệu nút.
+**At most two children does not mean at most two descendants.** A node has up to two direct children, and each child can itself have two children. Thus the whole tree can still contain millions of nodes.
 
-### Cây có một nhánh dài vẫn là cây nhị phân
+### A Long Single-Branch Tree Is Still a Binary Tree
 
 ~~~text
     A
@@ -82,9 +82,9 @@ Vì mỗi nút có đúng hai **vị trí liên kết** left/right nhưng vị t
           D
 ~~~
 
-Mỗi nút có tối đa một con, nên cấu trúc này là **cây nhị phân**, dù nó trông gần giống một danh sách liên kết.
+Each node has at most one child, so this structure is a **binary tree**, even though it looks much like a linked list.
 
-### Một nút có ba con trực tiếp thì sao?
+### What About a Node with Three Direct Children?
 
 ~~~text
           A
@@ -92,13 +92,13 @@ Mỗi nút có tối đa một con, nên cấu trúc này là **cây nhị phân
        B  C  D
 ~~~
 
-Nếu B, C và D đều là **con trực tiếp của A**, đây **không phải** cây nhị phân. Nó có thể là cây tổng quát (general tree) hoặc một dạng cây có bậc cho phép ít nhất ba con.
+If B, C, and D are all **direct children of A**, this is **not** a binary tree. It can be a general tree or a tree type whose degree permits at least three children.
 
-Không thể “gán D thành cháu” mà vẫn tuyên bố giữ nguyên quan hệ cha–con ban đầu: đó là **thay đổi cấu trúc logic**. Trong một số ứng dụng có thể **mã hóa** cây tổng quát bằng biểu diễn con đầu–anh em kế tiếp (*left-child/right-sibling*), nhưng các con trỏ khi đó mang ý nghĩa khác với hai con trái/phải của cây nhị phân thông thường.
+You cannot "reassign D as a grandchild" while claiming to preserve the original parent–child relationships: that **changes the logical structure**. In some applications, a general tree can be **encoded** via first-child/next-sibling (*left-child/right-sibling*), yet the pointers then carry different meanings than left/right children of an ordinary binary tree.
 
-## 3. Các thuật ngữ cấu trúc cần nắm
+## 3. Structural Terminology to Master
 
-Xét cây xuyên suốt bài:
+Consider the running tree used throughout the lesson:
 
 ~~~text
                  A
@@ -108,43 +108,43 @@ Xét cây xuyên suốt bài:
             D   E     F
 ~~~
 
-Ta quy ước:
+By convention:
 
-- **A** là **gốc (root)**; gốc không có cha.
-- **B và C** là **con trực tiếp** của A, A là **cha (parent)** của B và C.
-- **B** là con **trái** của A; **C** là con **phải** của A.
-- **D và E** là con của B; **F** là con phải của C.
-- **D, E, F** là **lá (leaf)** vì không có con.
-- **A, B, C** là các **nút trong (internal nodes)** vì có ít nhất một con.
-- Đường đi **A → B → E** gồm hai **cạnh (edges)**.
-- **Cây con gốc B** gồm B, D, E; cây con gốc C gồm C, F.
+- **A** is the **root**; the root has no parent.
+- **B and C** are **direct children** of A; A is the **parent** of B and C.
+- **B** is the **left** child of A; **C** is the **right** child of A.
+- **D and E** are children of B; **F** is the right child of C.
+- **D, E, F** are **leaves** because they have no children.
+- **A, B, C** are **internal nodes** because each has at least one child.
+- Path **A → B → E** consists of two **edges**.
+- **Subtree rooted at B** consists of B, D, E; subtree rooted at C consists of C, F.
 
-| Khái niệm | Định nghĩa trong bài | Ví dụ |
+| Concept | Definition in this lesson | Example |
 | --- | --- | --- |
-| **Gốc** | Nút bắt đầu của cây không rỗng | A |
-| **Cha** | Nút có liên kết trực tiếp tới một nút con | Cha của E là B |
-| **Lá** | Nút không có con | D, E, F |
-| **Anh chị em (siblings)** | Các nút có cùng cha | B và C; D và E |
-| **Tổ tiên** | Nút trên đường từ gốc tới một nút, không tính nút ấy | A và B là tổ tiên của D |
-| **Hậu duệ** | Nút nằm dưới một nút theo một hay nhiều cạnh | D, E là hậu duệ của B |
-| **Độ sâu (depth)** | Số cạnh từ gốc đến nút | depth(A)=0, depth(F)=2 |
-| **Mức (level)** | Trong bài dùng bằng depth, mức gốc = 0 | D, E, F ở mức 2 |
-| **Chiều cao (height)** | Số cạnh trên đường dài nhất từ một nút đến một lá | height(A)=2, height(B)=1 |
+| **Root** | Starting node of a non-empty tree | A |
+| **Parent** | Node with a direct link to a child node | Parent of E is B |
+| **Leaf** | Node with no children | D, E, F |
+| **Siblings** | Nodes sharing the same parent | B and C; D and E |
+| **Ancestor** | Node on the path from root to a node, excluding the node itself | A and B are ancestors of D |
+| **Descendant** | Node lying below a node along one or more edges | D, E are descendants of B |
+| **Depth** | Number of edges from root to node | depth(A)=0, depth(F)=2 |
+| **Level** | Used equal to depth here, root level = 0 | D, E, F are at level 2 |
+| **Height** | Number of edges on longest path from a node to a leaf | height(A)=2, height(B)=1 |
 
-**Chú ý quy ước:** Có tài liệu đánh số mức gốc là **1** hoặc định nghĩa chiều cao bằng **số nút** thay vì **số cạnh**. Bài này cố định **depth(root)=0**, **height(leaf)=0**, **height(empty tree)=-1**. Khi dùng công thức phải ghi rõ quy ước.
+**Convention note:** Some references number root level as **1** or define height by **node count** instead of **edge count**. This lesson fixes **depth(root)=0**, **height(leaf)=0**, **height(empty tree)=-1**. Always state your convention when using formulas.
 
-## 4. Bất biến: không phải mọi đồ thị có tối đa hai cạnh đi xuống đều là cây
+## 4. Invariants: Not Every Graph with At Most Two Downward Edges Is a Tree
 
-Điều kiện “mỗi nút có tối đa hai con” là **cần**, nhưng chưa đủ nếu dữ liệu con trỏ bị nối tùy tiện. Một cây nhị phân hợp lệ còn có các bất biến cấu trúc:
+The condition "each node has at most two children" is **necessary**, yet not sufficient if pointer data is wired arbitrarily. A valid binary tree also has structural invariants:
 
-1. Nếu cây không rỗng, có **đúng một gốc**.
-2. Mỗi nút ngoài gốc có **đúng một cha** trong cây; gốc không có cha.
-3. **Không có chu trình**: lần theo liên kết con không bao giờ quay về một nút tổ tiên.
-4. Mỗi nút thuộc cây **đến được từ gốc** qua một đường đi duy nhất.
-5. Mỗi nút có tối đa **một con trái** và **một con phải**; nếu có hai con thì đó phải là **hai nút khác nhau**.
-6. Hai cây con trái/phải của một nút không chia sẻ cùng nút theo cách tạo **nhiều cha**.
+1. If non-empty, there is **exactly one root**.
+2. Every non-root node has **exactly one parent** within the tree; the root has no parent.
+3. **No cycles**: following child links never returns to an ancestor node.
+4. Every node in the tree is **reachable from the root** via a unique path.
+5. Each node has at most **one left child** and **one right child**; if both exist, they must be **two distinct nodes**.
+6. A node's left and right subtrees do not share the same node in a way that creates **multiple parents**.
 
-### Lỗi 1 — Chu trình
+### Error 1 — Cycle
 
 ~~~text
 A.left = B
@@ -155,60 +155,60 @@ A -> B
 |____|
 ~~~
 
-Mỗi nút vẫn có không quá hai tham chiếu con, nhưng cấu trúc chứa **chu trình** nên không phải cây hợp lệ. Một phép duyệt đệ quy ngây thơ có thể chạy đến khi tràn ngăn xếp.
+Each node still has at most two child references, yet the structure contains a **cycle**, so it is not a valid tree. A naive recursive traversal can run until stack overflow.
 
-### Lỗi 2 — Hai đường dẫn tới cùng một nút
+### Error 2 — Two Paths to the Same Node
 
 ~~~text
        A
       / \
      B   C
       \ /
-       D       (D là cùng MỘT đối tượng)
+       D       (D is the SAME object)
 ~~~
 
-Nếu B.right và C.left cùng trỏ đến **cùng nút D**, thì D có **hai cha**. Đây là một **đồ thị có hướng** dùng chung nút, không phải cây theo định nghĩa trên.
+If B.right and C.left both point to the **same node D**, then D has **two parents**. This is a **directed graph** with node sharing, not a tree under the definition above.
 
-### Lỗi 3 — Một đối tượng làm cả con trái và con phải
+### Error 3 — One Object as Both Left and Right Child
 
 ~~~text
 A.left  = X
 A.right = X
 ~~~
 
-A có hai **liên kết**, nhưng cả hai cùng trỏ tới **một đối tượng X**. X nhận hai đường đi từ A, nên đây không phải cây nhị phân hợp lệ theo bất biến **đường đi duy nhất**.
+A has two **links**, yet both point to **one object X**. X receives two paths from A, so this is not a valid binary tree under the **unique path** invariant.
 
-**Điều cần kiểm tra trong code:** Không chỉ đếm số con trỏ khác None, mà còn phải đảm bảo **danh tính nút** và cấu trúc kết nối không vi phạm tính chất của cây.
+**What to check in code:** Do not merely count non-None child pointers—also ensure **node identity** and connectivity do not violate tree properties.
 
-## 5. Giới hạn số nút theo độ sâu
+## 5. Upper Bound on Nodes by Depth
 
-Một nút chỉ sinh tối đa hai con. Do đó:
+A node can spawn at most two children. Therefore:
 
 ~~~text
-Mức 0: tối đa 1 nút   = 2^0
-Mức 1: tối đa 2 nút   = 2^1
-Mức 2: tối đa 4 nút   = 2^2
-Mức 3: tối đa 8 nút   = 2^3
+Level 0: at most 1 node   = 2^0
+Level 1: at most 2 nodes  = 2^1
+Level 2: at most 4 nodes  = 2^2
+Level 3: at most 8 nodes  = 2^3
 ...
-Mức d: tối đa 2^d nút
+Level d: at most 2^d nodes
 ~~~
 
-### Chứng minh bằng quy nạp
+### Proof by Induction
 
-- **Cơ sở:** Mức 0 có nhiều nhất một gốc, bằng 2^0.
-- **Bước quy nạp:** Nếu mức d có tối đa 2^d nút, mỗi nút có tối đa 2 con, thì mức d+1 có tối đa **2·2^d = 2^(d+1)** nút.
+- **Base case:** Level 0 has at most one root, which equals 2^0.
+- **Inductive step:** If level d has at most 2^d nodes, each having at most 2 children, then level d+1 has at most **2·2^d = 2^(d+1)** nodes.
 
-Suy ra với mọi d ≥ 0:
+Hence for all d ≥ 0:
 
 \[
-N_{\text{mức }d} \le 2^d.
+N_{\text{level }d} \le 2^d.
 \]
 
-**“Tối đa” không có nghĩa thực tế luôn đầy.** Với cây mẫu A–F, mức 2 chỉ có **D, E, F = 3 nút**, nhỏ hơn giới hạn **4**.
+**"At most" does not mean always full in practice.** In the sample tree A–F, level 2 has only **D, E, F = 3 nodes**, less than the bound **4**.
 
-### Bảng kiểm tra
+### Reference Table
 
-| Độ sâu d | Số nút tối đa tại mức d |
+| Depth d | Maximum nodes at level d |
 | ---: | ---: |
 | 0 | 1 |
 | 1 | 2 |
@@ -217,19 +217,19 @@ N_{\text{mức }d} \le 2^d.
 | 4 | 16 |
 | 5 | 32 |
 
-Giới hạn này xuất phát trực tiếp từ **tối đa hai con**, không cần giả định cây được sắp theo giá trị như BST.
+This bound follows directly from **at most two children**, without assuming the tree is value-ordered like a BST.
 
-## 6. Quan hệ giữa số nút n và chiều cao h
+## 6. Relationship Between Node Count n and Height h
 
-Với chiều cao **h được tính bằng số cạnh**, một cây không rỗng có các mức từ 0 đến h. Tổng số nút tối đa là tổng của cấp số nhân:
+With height **h measured in edges**, a non-empty tree has levels 0 through h. Maximum total node count is the geometric sum:
 
 \[
 n \le 1+2+4+\cdots+2^h = 2^{h+1}-1.
 \]
 
-Khi **mọi mức đều đầy**, dấu bằng xảy ra; đó là trường hợp một **cây nhị phân hoàn hảo (perfect binary tree)**.
+When **every level is full**, equality holds; that is the case of a **perfect binary tree**.
 
-Ví dụ:
+Example:
 
 ~~~text
            A                     h = 2
@@ -241,15 +241,15 @@ Ví dụ:
 n = 7 = 2^(2+1) - 1
 ~~~
 
-### Giới hạn dưới của n theo h
+### Lower Bound on n in Terms of h
 
-Nếu cây không rỗng có chiều cao h, phải tồn tại ít nhất **một đường đi từ gốc đến lá gồm h cạnh**, tức ít nhất h+1 nút:
+If a non-empty tree has height h, there must exist at least **one root-to-leaf path of h edges**, i.e., at least h+1 nodes:
 
 \[
 h+1 \le n \le 2^{h+1}-1.
 \]
 
-Giới hạn dưới đạt được khi toàn bộ cây là **một chuỗi một con**:
+The lower bound is reached when the entire tree is a **single-child chain**:
 
 ~~~text
 A -> B -> C -> D
@@ -257,50 +257,50 @@ A -> B -> C -> D
 n = 4, h = 3 = n - 1
 ~~~
 
-### Suy ra giới hạn chiều cao khi biết n
+### Deriving Height Bounds Given n
 
-Với n ≥ 1:
+For n ≥ 1:
 
 \[
 \lceil\log_2(n+1)\rceil - 1 \le h \le n-1.
 \]
 
-Trong đó:
+Where:
 
-- **Chiều cao nhỏ nhất** về mặt hình dạng nằm khoảng **O(log n)**.
-- **Chiều cao lớn nhất** là **n−1**, tức **O(n)** nếu cây rất lệch.
-- Điều kiện **tối đa hai con không tự đảm bảo h = O(log n)**.
+- **Minimum height** by shape is on the order of **O(log n)**.
+- **Maximum height** is **n−1**, i.e., **O(n)** if the tree is completely skewed.
+- The condition **at most two children does not automatically guarantee h = O(log n)**.
 
-| Số nút n | Chiều cao nhỏ nhất có thể | Chiều cao lớn nhất có thể |
+| Node count n | Minimum possible height | Maximum possible height |
 | ---: | ---: | ---: |
 | 1 | 0 | 0 |
 | 3 | 1 | 2 |
 | 7 | 2 | 6 |
 | 15 | 3 | 14 |
 
-**Trường hợp cây rỗng:** Theo quy ước trong bài, n=0 thì h=-1; công thức biên theo n phía trên chỉ phát biểu cho n≥1.
+**Empty tree case:** Under this lesson's convention, n=0 gives h=-1; the bounding formulas above in terms of n are stated only for n≥1.
 
-## 7. Số lá liên hệ thế nào với số nút có hai con?
+## 7. How Does Leaf Count Relate to Two-Child Nodes?
 
-Với **một cây nhị phân không rỗng**, đặt:
+For a **non-empty binary tree**, let:
 
-- **n0:** Số nút có **0 con** — số lá.
-- **n1:** Số nút có **1 con**.
-- **n2:** Số nút có **2 con**.
+- **n0:** Number of nodes with **0 children** — leaf count.
+- **n1:** Number of nodes with **1 child**.
+- **n2:** Number of nodes with **2 children**.
 
-Ta có tổng nút:
+Total nodes:
 
 \[
 n=n_0+n_1+n_2.
 \]
 
-Mỗi nút một con đóng góp một liên kết cha–con; mỗi nút hai con đóng góp hai liên kết. Tổng cạnh là:
+Each one-child node contributes one parent–child link; each two-child node contributes two links. Total edges:
 
 \[
 E=n_1+2n_2.
 \]
 
-Vì một cây liên thông không chu trình có **E=n−1**, suy ra:
+Because a connected acyclic tree has **E=n−1**, it follows that:
 
 \[
 n_0+n_1+n_2-1=n_1+2n_2
@@ -308,29 +308,29 @@ n_0+n_1+n_2-1=n_1+2n_2
 \boxed{n_0=n_2+1}.
 \]
 
-**Bất biến thú vị:** Số lá bằng **số nút có hai con cộng một**, dù cây có bao nhiêu nút một con.
+**Notable invariant:** The number of leaves equals **the number of two-child nodes plus one**, regardless of how many one-child nodes the tree has.
 
-Với cây A–F ở phần 3:
+For tree A–F in Section 3:
 
 ~~~text
-Lá:         D, E, F  -> n0 = 3
-Một con:    C        -> n1 = 1
-Hai con:    A, B     -> n2 = 2
+Leaves:       D, E, F  -> n0 = 3
+One child:    C        -> n1 = 1
+Two children: A, B     -> n2 = 2
 
-Kiểm tra: n0 = n2 + 1 = 3
-Tổng nút: n = 3 + 1 + 2 = 6
-Tổng cạnh: E = 1 + 2*2 = 5 = n-1
+Check: n0 = n2 + 1 = 3
+Total nodes: n = 3 + 1 + 2 = 6
+Total edges: E = 1 + 2*2 = 5 = n-1
 ~~~
 
-Không áp dụng công thức **n0=n2+1** cho **cây rỗng** nếu n0=n2=0 theo quy ước; công thức yêu cầu cây **không rỗng**.
+Do not apply **n0=n2+1** to an **empty tree** where n0=n2=0 by convention; the formula requires a **non-empty** tree.
 
-## 8. Bốn khái niệm hình dạng thường bị nhầm
+## 8. Four Commonly Confused Shape Concepts
 
-Một **cây nhị phân bất kỳ** chỉ yêu cầu tối đa hai con và bất biến cấu trúc. Một số kiểu cây bổ sung điều kiện về **số con** hoặc **vị trí các nút**.
+An **arbitrary binary tree** only requires at most two children and structural invariants. Certain tree types add constraints on **child counts** or **node placement**.
 
-### 8.1. Cây nhị phân đầy đủ theo nghĩa full/proper/strict
+### 8.1. Full / Proper / Strict Binary Tree
 
-**Full binary tree** trong cách dùng phổ biến của môn cấu trúc dữ liệu: **mỗi nút có hoặc 0 con, hoặc đúng 2 con**; không có nút một con.
+**Full binary tree** in standard data structures usage: **every node has either 0 children or exactly 2 children**; there are no one-child nodes.
 
 ~~~text
        A
@@ -339,17 +339,17 @@ Một **cây nhị phân bất kỳ** chỉ yêu cầu tối đa hai con và b�
         / \
        D   E
 
-Full: A và C có 2 con; B, D, E có 0 con.
+Full: A and C have 2 children; B, D, E have 0 children.
 ~~~
 
-Full **không có nghĩa** các lá bắt buộc ở cùng độ sâu. Một cây full có thể không complete và không perfect. Để tránh khác biệt thuật ngữ giữa tài liệu, nên nêu nguyên văn điều kiện **0 hoặc 2 con**.
+Full **does not mean** leaves must all be at the same depth. A full tree can be neither complete nor perfect. To avoid terminology differences across texts, state the condition verbatim: **0 or 2 children**.
 
-### 8.2. Cây nhị phân hoàn hảo (perfect)
+### 8.2. Perfect Binary Tree
 
-Một **perfect binary tree** có:
+A **perfect binary tree** has:
 
-1. Mọi nút trong có **đúng hai con**.
-2. **Mọi lá ở cùng một độ sâu**.
+1. Every internal node has **exactly two children**.
+2. **All leaves are at the same depth**.
 
 ~~~text
        A
@@ -361,11 +361,11 @@ Một **perfect binary tree** có:
 Perfect; n = 7, h = 2.
 ~~~
 
-Perfect là trường hợp đạt **số nút tối đa 2^(h+1)-1** theo chiều cao h. Perfect cũng là full.
+Perfect is the case reaching the **maximum node count 2^(h+1)-1** for height h. Perfect is also full.
 
-### 8.3. Cây nhị phân gần hoàn chỉnh (complete)
+### 8.3. Complete Binary Tree
 
-Trong thuật ngữ **complete binary tree** của heap, các mức **trừ mức cuối đều đầy**, và nút ở mức cuối được lấp **từ trái sang phải, không để lỗ**.
+In the **complete binary tree** terminology used for heaps, all levels **except the last are full**, and nodes on the last level are filled **from left to right, leaving no gaps**.
 
 ~~~text
         A
@@ -374,11 +374,11 @@ Trong thuật ngữ **complete binary tree** của heap, các mức **trừ mứ
     / \   /
    D   E F
 
-Complete: mức cuối gồm D, E, F theo thứ tự trái sang phải.
-Nhưng KHÔNG full: C chỉ có một con.
+Complete: last level has D, E, F in left-to-right order.
+But NOT full: C has only one child.
 ~~~
 
-Ví dụ không complete:
+Non-complete example:
 
 ~~~text
         A
@@ -387,47 +387,47 @@ Ví dụ không complete:
             \
              F
 
-Không complete: thiếu các vị trí trước F ở mức 2.
+Not complete: missing positions before F at level 2.
 ~~~
 
-Complete **không bắt buộc** perfect; một cây perfect luôn complete.
+Complete **need not** be perfect; a perfect tree is always complete.
 
-### 8.4. Cây cân bằng (balanced)
+### 8.4. Balanced Tree
 
-**Balanced** thường nói về việc chiều cao các cây con được kiểm soát để tránh đường đi quá dài. Tuy nhiên, **mỗi họ cây cân bằng có bất biến riêng**:
+**Balanced** generally refers to controlling subtree heights to avoid overly long paths. However, **each balanced tree family has its own invariant**:
 
-- AVL quy định chênh lệch chiều cao cây con trái/phải tại mỗi nút không quá 1.
-- Red–Black tree sử dụng các quy tắc màu và black-height khác.
-- Một cây nhị phân **không được gọi là AVL** chỉ vì nó trông khá đều ở một hình vẽ.
+- AVL specifies that the height difference between left and right subtrees at each node is at most 1.
+- Red–Black trees use color rules and black-height instead.
+- A binary tree is **not called AVL** merely because it looks fairly even in a drawing.
 
-Với những họ cây tìm kiếm tự cân bằng thích hợp, chiều cao được kiểm soát ở **O(log n)**. Điều đó là **bảo đảm bổ sung** của biến thể, **không** tự suy ra từ điều kiện tối đa hai con.
+With proper self-balancing search tree families, height is kept at **O(log n)**. That is an **extra guarantee** of the variant, **not** inferred automatically from the max-two-children condition.
 
-### Bảng so sánh hình dạng
+### Shape Comparison Table
 
-| Loại cây | Điều kiện nhận diện | Có thể có nút một con? | Mọi lá cùng độ sâu? |
+| Tree type | Identifying condition | Can have 1-child nodes? | All leaves at same depth? |
 | --- | --- | --- | --- |
-| Binary tree bất kỳ | Mỗi nút tối đa hai con | Có | Không bắt buộc |
-| Full/proper | Nút có 0 hoặc 2 con | Không | Không bắt buộc |
-| Perfect | Full và tất cả lá cùng độ sâu | Không | **Có** |
-| Complete | Đầy các mức trước mức cuối; mức cuối dồn trái | Có, theo hình dạng cho phép | Không bắt buộc |
-| Balanced | Theo bất biến cân bằng cụ thể | Có thể | Không bắt buộc |
+| Arbitrary binary tree | Each node at most two children | Yes | Not required |
+| Full/proper | Nodes have 0 or 2 children | No | Not required |
+| Perfect | Full and all leaves at same depth | No | **Yes** |
+| Complete | Levels before last full; last level packed left | Yes, as shape permits | Not required |
+| Balanced | Per specific balance invariant | Possible | Not required |
 
-**Lưu ý:** Cách dịch tiếng Việt của “full” và “complete” không hoàn toàn thống nhất giữa giáo trình. Khi giải bài tập, hãy dựa vào **định nghĩa bằng điều kiện**, tránh chỉ dựa vào một từ “đầy đủ/hoàn chỉnh”.
+**Note:** Vietnamese translations of "full" and "complete" are not uniform across textbooks. When solving exercises, rely on **definitions by conditions**, avoiding reliance solely on translated terms like "đầy đủ/hoàn chỉnh".
 
-## 9. Hai cách biểu diễn phổ biến: nút liên kết và mảng
+## 9. Two Common Representations: Linked Nodes and Arrays
 
-### 9.1. Mỗi nút có left và right
+### 9.1. Each Node Has Left and Right
 
-Cách trực tiếp nhất là tạo một đối tượng chứa:
+The most direct approach is creating an object holding:
 
 ~~~text
 Node:
     value
-    left  -> Node hoặc None
-    right -> Node hoặc None
+    left  -> Node or None
+    right -> Node or None
 ~~~
 
-Ví dụ Python:
+Python example:
 
 ~~~python
 class Node:
@@ -439,7 +439,7 @@ class Node:
         self.right = right
 
 
-# Cây mẫu:
+# Sample tree:
 #
 #           A
 #          / \
@@ -453,34 +453,34 @@ root = Node(
 )
 ~~~
 
-**Ưu điểm:**
+**Pros:**
 
-- Tự nhiên cho cây thưa, lệch, chiều cao bất kỳ.
-- Không cần dự trữ ô mảng cho các vị trí con không tồn tại.
-- Có thể gắn thêm trường ở nút như parent, size của cây con hoặc chiều cao, nếu bài toán cần.
+- Natural for sparse, skewed trees of any height.
+- No need to reserve array slots for nonexistent child positions.
+- Easy to attach extra per-node fields such as parent, subtree size, or height if needed.
 
-**Đánh đổi:**
+**Trade-offs:**
 
-- Mỗi nút giữ hai tham chiếu left/right dù chỉ có 0 hoặc 1 con.
-- Đối tượng và allocator có thể thêm metadata, căn chỉnh và padding.
-- Các nút có thể phân tán trong bộ nhớ, giảm tính cục bộ so với một mảng liên tiếp.
+- Each node stores two left/right references even with 0 or 1 child.
+- Objects and allocators can add metadata, alignment, and padding.
+- Nodes can be scattered in memory, reducing locality compared to a contiguous array.
 
-Với n nút, bộ nhớ cho các đối tượng nút và liên kết thường là **O(n)**, chưa tính kích thước dữ liệu value. Nhưng O(n) không cho biết chính xác bao nhiêu byte cho từng ngôn ngữ/runtime.
+With n nodes, memory for node objects and links is typically **O(n)**, excluding value payload sizes. Yet O(n) does not specify the exact byte count per language/runtime.
 
-### 9.2. Biểu diễn bằng mảng theo vị trí cây nhị phân
+### 9.2. Array Representation by Binary Tree Position
 
-Nếu cây **complete** hoặc gần complete, ta có thể đặt các nút theo thứ tự **mức từ trái sang phải** vào mảng.
+If a tree is **complete** or nearly complete, nodes can be placed in **level-order from left to right** into an array.
 
-Với **chỉ số bắt đầu từ 0**:
+With **0-based indexing**:
 
 ~~~text
-Nút tại index i:
+Node at index i:
     left child  = 2*i + 1
     right child = 2*i + 2
-    parent      = (i - 1) // 2, khi i > 0
+    parent      = (i - 1) // 2, when i > 0
 ~~~
 
-Ví dụ cây perfect:
+Perfect tree example:
 
 ~~~text
               A(0)
@@ -489,12 +489,12 @@ Ví dụ cây perfect:
           /  \    /  \
         D(3) E(4) F(5) G(6)
 
-Mảng: [A, B, C, D, E, F, G]
+Array: [A, B, C, D, E, F, G]
 ~~~
 
-Trong **complete binary tree**, các nút chiếm một tiền tố **0..n−1** nếu đánh số theo quy tắc trên, vì không có lỗ trước vị trí cuối. Đây là lý do **binary heap** thường được lưu bằng mảng.
+In a **complete binary tree**, nodes occupy a contiguous prefix **0..n−1** under this numbering, because there are no gaps before the last position. This is why **binary heaps** are commonly stored in arrays.
 
-### Cây thưa có thể làm mảng vị trí lãng phí
+### Sparse Trees Can Waste Array Space
 
 ~~~text
        A(0)
@@ -506,28 +506,28 @@ Trong **complete binary tree**, các nút chiếm một tiền tố **0..n−1**
                 D(14)
 ~~~
 
-Chỉ có **4 nút**, nhưng muốn đặt D ở index 14 theo công thức trực tiếp phải có khả năng biểu diễn ít nhất **15 vị trí**, phần lớn rỗng. Nếu chuỗi con phải kéo dài h mức, chỉ số cuối có thể tăng gần **2^(h+1)** dù tổng nút chỉ là h+1.
+There are only **4 nodes**, yet placing D at index 14 by the direct formula requires representing at least **15 slots**, mostly empty. If a right-child chain extends h levels, the last index can grow near **2^(h+1)** despite having only h+1 nodes.
 
-Vì vậy, mảng với công thức **2i+1, 2i+2** hợp lý nhất cho hình dạng complete/gần complete; không nên áp dụng máy móc để lưu mọi cây nhị phân thưa.
+Therefore, arrays with **2i+1, 2i+2** work best for complete/nearly complete shapes; do not mechanically apply them to store arbitrary sparse binary trees.
 
-### 9.3. Không lẫn “mảng duyệt mức” với “mảng index cây”
+### 9.3. Do Not Confuse a "BFS Traversal Array" with a "Tree-Indexed Array"
 
-Một mảng chứa **các nút có thật theo BFS** chưa đủ để dùng công thức con ở 2i+1, 2i+2 nếu cây có lỗ. Ví dụ cây A, B, C, D, E, F ban đầu có C chỉ có con phải F:
+An array holding **actual nodes in BFS order** is not enough for 2i+1, 2i+2 child formulas if the tree has gaps. For instance, the original tree A, B, C, D, E, F where C has only right child F:
 
 ~~~text
-Danh sách BFS nút có thật: [A, B, C, D, E, F]
+BFS list of existing nodes: [A, B, C, D, E, F]
 
-Nếu coi đây là mảng complete, index 5 sẽ bị hiểu
-là con TRÁI của C, nhưng trong cây gốc F là con PHẢI.
+If treated as a complete array, index 5 would be interpreted
+as the LEFT child of C, whereas in the original tree F is the RIGHT child.
 ~~~
 
-Để giữ đúng cấu trúc khi dùng mảng vị trí, phải **lưu vị trí rỗng hoặc metadata liên kết**, hoặc chọn cách biểu diễn khác.
+To preserve structure with positional arrays, **store empty slots or link metadata**, or pick another representation.
 
-## 10. Duyệt cây: thứ tự nào được định nghĩa?
+## 10. Tree Traversal: Which Orders Are Defined?
 
-Trong mảng ta thường duyệt từ trái sang phải theo chỉ số. Trong cây nhị phân, **vị trí trái/phải** và **hình dạng phân nhánh** tạo nhiều thứ tự duyệt hữu ích.
+In an array we usually traverse left to right by index. In a binary tree, **left/right positions** and **branching shape** give rise to multiple useful traversal orders.
 
-Với cây mẫu:
+For the sample tree:
 
 ~~~text
                  A
@@ -537,95 +537,95 @@ Với cây mẫu:
             D   E     F
 ~~~
 
-### 10.1. Preorder — gốc, trái, phải
+### 10.1. Preorder — Root, Left, Right
 
-Quy tắc đệ quy:
+Recursive rule:
 
 ~~~text
 preorder(node):
-    nếu node rỗng: return
-    xử lý node
+    if node is empty: return
+    process node
     preorder(node.left)
     preorder(node.right)
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 A, B, D, E, C, F
 ~~~
 
-Thích hợp khi muốn xử lý **một nút trước các hậu duệ**, ví dụ ghi cấu trúc theo tiền tố hoặc xây lại một biểu diễn có dấu cho nút rỗng.
+Suitable when processing **a node before its descendants**, such as writing prefix structure or reconstructing a representation with null markers.
 
-### 10.2. Inorder — trái, gốc, phải
+### 10.2. Inorder — Left, Root, Right
 
 ~~~text
 inorder(node):
-    nếu node rỗng: return
+    if node is empty: return
     inorder(node.left)
-    xử lý node
+    process node
     inorder(node.right)
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 D, B, E, A, C, F
 ~~~
 
-Trong **BST với bất biến thứ tự phù hợp**, inorder có thể xuất khóa theo thứ tự tăng dần. Nhưng **inorder của cây nhị phân bất kỳ không tự được sắp xếp**.
+In a **BST with an appropriate ordering invariant**, inorder outputs keys in ascending order. However, **inorder of an arbitrary binary tree is not automatically sorted**.
 
-### 10.3. Postorder — trái, phải, gốc
+### 10.3. Postorder — Left, Right, Root
 
 ~~~text
 postorder(node):
-    nếu node rỗng: return
+    if node is empty: return
     postorder(node.left)
     postorder(node.right)
-    xử lý node
+    process node
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 D, E, B, F, C, A
 ~~~
 
-Hữu ích khi cần xử lý **cây con trước nút cha**, ví dụ tính kích thước cây con hoặc hủy một cấu trúc có tài nguyên phụ thuộc theo hướng từ lá lên gốc.
+Useful when **subtrees must be processed before the parent**, such as computing subtree size or tearing down a structure with dependent resources from leaves up to root.
 
-### 10.4. Level-order — theo từng mức bằng queue
+### 10.4. Level-Order — Level by Level Using a Queue
 
-Với **Breadth-First Search (BFS)** trên cây:
+With **Breadth-First Search (BFS)** on a tree:
 
-1. Đưa gốc vào queue.
-2. Lấy nút ở đầu queue ra và xử lý.
-3. Đưa con trái, rồi con phải vào cuối queue nếu tồn tại.
-4. Lặp cho đến khi queue rỗng.
+1. Enqueue the root.
+2. Dequeue the front node and process it.
+3. Enqueue its left child, then its right child if they exist.
+4. Repeat until the queue is empty.
 
-Kết quả:
+Output:
 
 ~~~text
 A, B, C, D, E, F
 ~~~
 
-Thứ tự trái rồi phải khi enqueue giúp level-order có thứ tự xác định nếu cấu trúc cây đã cố định.
+The left-then-right enqueue order gives level-order a deterministic sequence for a fixed tree structure.
 
-### Bảng đối chiếu
+### Comparison Table
 
-| Kiểu duyệt | Quy tắc | Kết quả trên cây mẫu |
+| Traversal | Rule | Output on sample tree |
 | --- | --- | --- |
-| **Preorder** | Gốc → trái → phải | A, B, D, E, C, F |
-| **Inorder** | Trái → gốc → phải | D, B, E, A, C, F |
-| **Postorder** | Trái → phải → gốc | D, E, B, F, C, A |
-| **Level-order** | Mức trên → dưới, trái → phải | A, B, C, D, E, F |
+| **Preorder** | Root → left → right | A, B, D, E, C, F |
+| **Inorder** | Left → root → right | D, B, E, A, C, F |
+| **Postorder** | Left → right → root | D, E, B, F, C, A |
+| **Level-order** | Levels top → bottom, left → right | A, B, C, D, E, F |
 
-**Tất cả đều có thể thăm đủ n nút trong O(n) thời gian** trên một cây hợp lệ, vì mỗi nút được xử lý một lần. Điều khác nhau là **thứ tự kết quả và vùng nhớ tạm**.
+**All of them can visit all n nodes in O(n) time** on a valid tree, since each node is processed once. They differ in **output order and temporary memory**.
 
-## 11. Cài đặt Python: duyệt, đếm và tính chiều cao
+## 11. Python Implementation: Traversing, Counting, and Computing Height
 
-Ta sử dụng **Node** và **root** đã tạo ở phần 9. Các hàm sau có cùng quy ước **None là cây rỗng**.
+We use the **Node** and **root** created in Section 9. The functions below follow the convention **None is an empty tree**.
 
-### 11.1. Duyệt sâu đệ quy
+### 11.1. Recursive Depth Traversals
 
 ~~~python
 def preorder(node):
@@ -657,7 +657,7 @@ assert inorder(root) == ["D", "B", "E", "A", "C", "F"]
 assert postorder(root) == ["D", "E", "B", "F", "C", "A"]
 ~~~
 
-**Chú ý độ phức tạp của mã minh họa:** Cách viết **nối list bằng dấu +** tạo các bản sao danh sách trung gian, nên tổng thời gian có thể **lớn hơn O(n)** ở cây lớn. Để đạt O(n) trong một lần duyệt, hãy **append vào một danh sách kết quả dùng chung**:
+**Complexity note on the demo code:** Writing **list concatenation with +** allocates intermediate list copies, so total time can **exceed O(n)** on large trees. To achieve O(n) in a single pass, **append into a shared output list**:
 
 ~~~python
 def preorder_linear(root):
@@ -677,9 +677,9 @@ def preorder_linear(root):
 assert preorder_linear(root) == ["A", "B", "D", "E", "C", "F"]
 ~~~
 
-Với cách append, thời gian là **O(n)** trung bình phân bổ trên list kết quả, cần **O(n)** cho đầu ra và **O(h+1)** cho call stack đệ quy của cây cao h. Với cây lệch rất sâu, Python có thể gặp **RecursionError**; lúc đó cân nhắc duyệt lặp bằng stack tường minh.
+With append, time is **O(n)** amortized over the output list, needing **O(n)** for output and **O(h+1)** for the recursive call stack on a tree of height h. On very deep skewed trees, Python may raise **RecursionError**; consider iterative traversal with an explicit stack then.
 
-### 11.2. Duyệt mức bằng queue
+### 11.2. Level-Order Traversal with a Queue
 
 ~~~python
 from collections import deque
@@ -706,11 +706,11 @@ def level_order(root):
 assert level_order(root) == ["A", "B", "C", "D", "E", "F"]
 ~~~
 
-**Queue giữ FIFO**, nên các nút ở mức hiện tại được lấy trước các nút vừa được đưa vào ở mức sau. Đây là ứng dụng trực tiếp của ADT queue trong việc duyệt cấu trúc cây.
+**A queue maintains FIFO**, so nodes at the current level are popped before newly added nodes of the next level. This is a direct application of the queue ADT to tree traversal.
 
-### 11.3. Đếm nút
+### 11.3. Counting Nodes
 
-Định nghĩa đệ quy:
+Recursive definition:
 
 ~~~text
 size(EMPTY) = 0
@@ -728,11 +728,11 @@ assert count_nodes(root) == 6
 assert count_nodes(None) == 0
 ~~~
 
-Độ phức tạp **O(n)** vì phải tính từng nút nếu không lưu metadata kích thước cây con.
+Complexity is **O(n)** because every node must be visited unless subtree size metadata is maintained.
 
-### 11.4. Tính chiều cao theo số cạnh
+### 11.4. Computing Height in Edges
 
-Theo quy ước của bài:
+Under this lesson's convention:
 
 ~~~text
 height(EMPTY) = -1
@@ -754,9 +754,9 @@ assert height_edges(root.left.left) == 0
 assert height_edges(None) == -1
 ~~~
 
-Thời gian tính chiều cao bằng DFS là **O(n)**, bộ nhớ call stack **O(h+1)**. Nếu phần mềm nhiều lần cần chiều cao với yêu cầu nhanh, có thể duy trì metadata ở nút, nhưng khi cập nhật cây phải bảo đảm metadata được cập nhật nhất quán.
+Time to compute height via DFS is **O(n)**, call stack space **O(h+1)**. If software frequently needs fast height lookups, metadata can be kept on nodes, provided tree updates maintain it consistently.
 
-### 11.5. Tính số nút theo từng mức
+### 11.5. Grouping Node Values by Level
 
 ~~~python
 def level_values(root):
@@ -790,11 +790,11 @@ assert level_values(root) == [
 ]
 ~~~
 
-**Bất biến của vòng lặp ngoài:** Đầu mỗi vòng, **pending chỉ chứa các nút của một mức chưa xử lý**. Chụp **level_size** trước khi thêm các con bảo đảm ta không lẫn các con mới vào mức đang xét.
+**Outer loop invariant:** At the start of each iteration, **pending contains only the nodes of a single unprocessed level**. Snapshotting **level_size** before pushing children ensures newly enqueued children do not mix into the current level.
 
-## 12. Kiểm tra cây hợp lệ bằng danh tính đối tượng
+## 12. Validating a Binary Tree by Object Identity
 
-Khi các nút được lắp ghép thủ công, một người viết mã có thể vô tình trỏ hai cạnh tới cùng nút hoặc tạo chu trình. Ta có thể kiểm tra bằng cách duyệt từ gốc và ghi nhận **danh tính nút** đã gặp.
+When nodes are wired manually, a programmer might accidentally point two edges to the same node or form a cycle. We can check by traversing from the root and tracking encountered **node identities**.
 
 ~~~python
 def is_valid_binary_tree(root):
@@ -822,12 +822,12 @@ def is_valid_binary_tree(root):
 
 assert is_valid_binary_tree(root)
 
-# Một đối tượng làm cả con trái và con phải:
+# One object as both left and right child:
 shared = Node("X")
 bad_shared = Node("A", shared, shared)
 assert not is_valid_binary_tree(bad_shared)
 
-# Chu trình: A -> B -> A.
+# Cycle: A -> B -> A.
 bad_cycle = Node("A")
 bad_child = Node("B")
 bad_cycle.left = bad_child
@@ -835,15 +835,15 @@ bad_child.right = bad_cycle
 assert not is_valid_binary_tree(bad_cycle)
 ~~~
 
-**Vì sao dùng id(node) thay vì node.value?** Hai nút khác nhau có thể cùng chứa giá trị “A” mà vẫn là hai nút hợp lệ. Kiểm tra cấu trúc cần phân biệt **đối tượng nút**, không phân biệt chỉ bằng giá trị.
+**Why use id(node) instead of node.value?** Two distinct nodes can both hold value "A" and remain two valid nodes. Structural validation must distinguish **node objects**, not just values.
 
-Hàm trên kiểm tra rằng **đồ thị các liên kết left/right đến được từ root không lặp một đối tượng nào**. Điều đó loại chu trình và đường đi chung trong phần đến được; nó không tự kiểm tra các nút “ở ngoài” không nối với root, vì đầu vào của hàm chính là **cây được xác định bởi root**. Mỗi phần tử trong pending được duyệt hữu hạn, thời gian và bộ nhớ **O(n)** khi cây hợp lệ.
+The function above checks that the **graph of left/right links reachable from root never repeats any object**. That rules out cycles and shared paths within the reachable portion; it does not check "external" nodes disconnected from root, because the function's input is **the tree defined by root**. Each item in pending is visited finitely, taking **O(n)** time and space for a valid tree.
 
-Nếu hệ thống còn duy trì **parent pointer** hoặc danh sách đăng ký tất cả nút, cần thêm bất biến phù hợp giữa parent và các liên kết con.
+If a system also maintains **parent pointers** or a registry of all nodes, add corresponding invariants between parent and child links.
 
-## 13. Thay đổi cây: gắn nút con không đơn thuần là một phép gán
+## 13. Modifying a Tree: Attaching a Child Is More Than an Assignment
 
-Với mô hình Node(left, right), có thể gắn:
+With the Node(left, right) model, you can assign:
 
 ~~~python
 parent = Node("P")
@@ -851,41 +851,41 @@ parent.left = Node("L")
 parent.right = Node("R")
 ~~~
 
-Nhưng nếu chỉ xem đây là các phép gán mà không kiểm tra cấu trúc, ta có thể:
+Yet if treated purely as assignments without structural checks, you risk:
 
-- **Ghi đè cây con cũ** làm mất đường đi từ root tới nó.
-- **Nối một nút đã thuộc nhánh khác** tạo nhiều cha.
-- **Nối một tổ tiên làm con của hậu duệ** tạo chu trình.
-- **Nhầm left với right**, thay đổi thứ tự duyệt.
-- **Không cập nhật parent/size/height** nếu một biến thể cây có thêm metadata.
+- **Overwriting an old subtree**, losing the path from root to it.
+- **Linking a node already belonging to another branch**, creating multiple parents.
+- **Linking an ancestor as a child of a descendant**, creating a cycle.
+- **Mixing up left and right**, altering traversal order.
+- **Failing to update parent/size/height** if a tree variant carries extra metadata.
 
-### Một ví dụ lỗi ghi đè
+### Example of an Overwrite Bug
 
 ~~~python
 p = Node("P", left=Node("Old"))
-p.left = Node("New")  # Cây con Old không còn đến được từ p.
+p.left = Node("New")  # The Old subtree is no longer reachable from p.
 ~~~
 
-Nếu mục đích là **thay cây con**, đây có thể là hành vi hợp lệ; nếu mục đích là “thêm một con thứ hai”, nó sai vì vị trí con trái đã có dữ liệu. Một API cài đặt đầy đủ cần định nghĩa **chèn ở đâu**, **có được thay thế không** và **trả/xử lý cây con bị tách ra như thế nào**.
+If the goal is **replacing the subtree**, this can be valid behavior; if the goal was "adding a second child", it is wrong because the left slot was already occupied. A complete API must define **where to insert**, **whether replacement is permitted**, and **how a detached subtree is returned or handled**.
 
-### Cây nhị phân cơ bản không có quy tắc chèn theo giá trị
+### Basic Binary Trees Have No Value-Based Insertion Rule
 
-Khi có một khóa mới X, điều kiện “mỗi nút tối đa hai con” **không tự chỉ ra phải đi trái hay phải**. Một cây nhị phân chung không có thuật toán tìm vị trí chèn được xác định duy nhất chỉ bằng giá trị.
+Given a new key X, the constraint "each node has at most two children" **does not tell you whether to go left or right**. A generic binary tree has no insertion algorithm uniquely determined by value alone.
 
-Chẳng hạn:
+For instance:
 
-- **BST:** Dùng bất biến thứ tự khóa để quyết định đi trái/phải.
-- **Heap:** Duy trì hình dạng complete và bất biến ưu tiên cha–con.
-- **Cây biểu thức:** Hình dạng phụ thuộc cú pháp biểu thức toán học.
-- **Cây quyết định:** Mỗi nhánh mang ý nghĩa kết quả của một điều kiện.
+- **BST:** Uses a key-ordering invariant to decide left/right.
+- **Heap:** Maintains complete shape and parent–child priority invariant.
+- **Expression tree:** Shape follows mathematical expression syntax.
+- **Decision tree:** Each branch means the outcome of a condition.
 
-**Độ phức tạp O(1) của phép gán một liên kết** không đồng nghĩa **toàn bộ thao tác tìm vị trí, kiểm tra hợp lệ và cập nhật metadata cũng O(1)**.
+**O(1) complexity for assigning a link** does not mean **the whole operation of locating the slot, validating, and updating metadata is also O(1)**.
 
-## 14. Cây nhị phân, BST và heap: cùng hai con nhưng khác bất biến
+## 14. Binary Trees, BSTs, and Heaps: Same Two Children, Different Invariants
 
-Một nút có tối đa hai con chỉ là **giới hạn hình dạng**. Cấu trúc tìm kiếm hoặc ưu tiên cần bất biến bổ sung để trả lời truy vấn hiệu quả.
+Having at most two children is just a **shape constraint**. Search or priority structures add invariants to answer queries efficiently.
 
-### 14.1. Binary tree bất kỳ
+### 14.1. Arbitrary Binary Tree
 
 ~~~text
            20
@@ -895,22 +895,22 @@ Một nút có tối đa hai con chỉ là **giới hạn hình dạng**. Cấu 
             1   80
 ~~~
 
-Đây vẫn là cây nhị phân hợp lệ: mỗi nút tối đa hai con và không có chu trình. Nhưng giá trị lớn/nhỏ không theo quy luật trái/phải.
+This is still a valid binary tree: at most two children per node and no cycles. Yet large/small values follow no left/right rule.
 
-Muốn tìm **80** khi không có chỉ mục phụ, ta có thể phải duyệt gần như **toàn bộ n nút**, chi phí **O(n)** trong trường hợp xấu nhất. Biết một nút có tối đa hai con **không** đủ để loại bỏ một nửa cây khi so khóa.
+Finding **80** without a secondary index may require traversing nearly **all n nodes**, costing **O(n)** in the worst case. Knowing each node has at most two children is **not** enough to eliminate half the tree upon comparing keys.
 
 ### 14.2. Binary Search Tree (BST)
 
-Nếu lưu **khóa phân biệt**, một BST áp dụng bất biến:
+When storing **distinct keys**, a BST enforces the invariant:
 
 ~~~text
-Mọi khóa trong cây con trái  < khóa tại nút
-Mọi khóa trong cây con phải  > khóa tại nút
+All keys in left subtree  < key at node
+All keys in right subtree > key at node
 
-Quy tắc áp dụng cho TOÀN BỘ cây con, không chỉ con trực tiếp.
+The rule applies to the ENTIRE subtree, not just direct children.
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
           20
@@ -920,24 +920,24 @@ Ví dụ:
       5  15 25 40
 ~~~
 
-Muốn tìm **25**:
+Searching for **25**:
 
 ~~~text
-25 > 20 -> sang phải (30)
-25 < 30 -> sang trái (25)
-Tìm thấy.
+25 > 20 -> go right (30)
+25 < 30 -> go left (25)
+Found.
 ~~~
 
-Mỗi bước chọn một cây con, nên tìm kiếm mất **O(h+1)** với h là chiều cao. Nếu BST cân bằng và h=O(log n), tìm kiếm đạt **O(log n)**. Nếu chèn các khóa theo thứ tự làm BST lệch thành chuỗi, h có thể là n−1 và tìm kiếm mất **O(n)**.
+Each step picks one subtree, so search takes **O(h+1)** where h is height. If the BST is balanced with h=O(log n), search achieves **O(log n)**. If keys are inserted in an order that skews the BST into a chain, h can be n−1 and search takes **O(n)**.
 
-**Chính sách khóa trùng** cần được định nghĩa riêng: ví dụ đếm số lần xuất hiện trong nút hoặc đặt bằng một phía theo hợp đồng cụ thể. Bất biến trên dùng trường hợp **khóa phân biệt** để tránh sự mơ hồ.
+**Duplicate-key policies** must be defined separately: e.g., counting occurrences in a node or routing ties consistently to one side per a contract. The invariant above uses **distinct keys** to avoid ambiguity.
 
-### 14.3. Binary heap
+### 14.3. Binary Heap
 
-Một **binary min-heap** thường có hai bất biến khác:
+A **binary min-heap** typically has two different invariants:
 
-1. **Hình dạng complete** để biểu diễn gọn bằng mảng.
-2. **Khóa cha ≤ khóa các con**, nên gốc là khóa nhỏ nhất.
+1. **Complete shape** for compact array storage.
+2. **Parent key ≤ child keys**, so the root holds the minimum key.
 
 ~~~text
           2
@@ -947,71 +947,71 @@ Một **binary min-heap** thường có hai bất biến khác:
       8  10
 ~~~
 
-Heap này không nhất thiết là BST: khóa trong cây con trái có thể lớn hơn nhiều khóa ở cây con phải. Min-heap hỗ trợ xem phần tử nhỏ nhất ở gốc **O(1)**; insert và extract-min thường **O(log n)** nếu có cấu trúc mảng complete, nhưng **tìm một khóa tùy ý** không tự đạt O(log n).
+This heap need not be a BST: keys in the left subtree can be much larger than keys in the right subtree. A min-heap supports inspecting the minimum at the root in **O(1)**; insert and extract-min are typically **O(log n)** with a complete array structure, yet **finding an arbitrary key** does not automatically take O(log n).
 
-| Tính chất | Binary tree bất kỳ | BST | Binary min-heap |
+| Property | Arbitrary binary tree | BST | Binary min-heap |
 | --- | --- | --- | --- |
-| Tối đa hai con | Có | Có | Có |
-| Quy luật so sánh khóa trái/phải | Không | **Có, toàn bộ cây con** | Không |
-| Gốc có khóa nhỏ nhất | Không | Không nhất thiết | **Có** |
-| Hình dạng bắt buộc complete | Không | Không | **Có** trong binary heap thông thường |
-| Tìm khóa tùy ý | O(n) xấu nhất | O(h), cân bằng thì O(log n) | O(n) xấu nhất |
-| Truy vấn tối ưu đặc trưng | Tùy ứng dụng | Tìm theo khóa, khoảng khóa | Lấy min/max theo ưu tiên |
+| At most two children | Yes | Yes | Yes |
+| Left/right key-ordering rule | No | **Yes, entire subtree** | No |
+| Root holds minimum key | No | Not necessarily | **Yes** |
+| Complete shape required | No | No | **Yes** in standard binary heap |
+| Find arbitrary key | O(n) worst case | O(h), O(log n) if balanced | O(n) worst case |
+| Characteristic optimal query | App-dependent | Key search, range queries | Priority min/max extraction |
 
-**Kết luận:** BST và binary heap là **các cấu trúc có thêm bất biến** trên nền hình dạng cây nhị phân; không được coi mọi cây nhị phân tự có tính chất tìm kiếm hoặc ưu tiên của chúng.
+**Conclusion:** BSTs and binary heaps are **structures adding extra invariants** atop binary tree shape; never assume every binary tree automatically possesses their search or priority properties.
 
-## 15. Phân tích chi phí thời gian và bộ nhớ
+## 15. Time and Space Cost Analysis
 
-Với cây nhị phân có n nút, chiều cao h (số cạnh) và chiều rộng lớn nhất w là số nút nhiều nhất ở một mức:
+For a binary tree with n nodes, height h (in edges), and maximum width w (maximum nodes at one level):
 
-| Công việc | Thời gian | Bộ nhớ phụ | Lý do |
+| Task | Time | Auxiliary space | Reason |
 | --- | --- | --- | --- |
-| Đọc **root.value** nếu cây không rỗng | O(1) | O(1) | Có tham chiếu gốc |
-| Đọc **node.left/node.right** khi đã có node | O(1) | O(1) | Truy cập liên kết trực tiếp |
-| Gắn một liên kết con sau khi đã biết đúng vị trí | O(1) cho phép gán | O(1) | Chưa tính xác minh/metadata |
-| Đếm toàn bộ nút bằng DFS | O(n) | O(h+1) call stack | Mỗi nút được xử lý một lần |
-| Tính chiều cao bằng DFS | O(n) | O(h+1) | Duyệt các cây con |
-| Duyệt preorder/inorder/postorder tối ưu | O(n) | O(h+1) + O(n) đầu ra | Mỗi nút được thăm một lần |
-| Duyệt level-order bằng queue | O(n) | O(w) queue + O(n) đầu ra | Queue lưu biên của các mức |
-| Tìm theo giá trị trong cây bất kỳ | O(n) trường hợp xấu nhất | O(h+1) khi DFS | Không có invariant khóa để loại nhánh |
-| Kiểm tra cấu trúc bằng seen IDs | O(n) trên cây hợp lệ | O(n) | Phát hiện dùng chung nút/chu trình |
+| Read **root.value** if non-empty | O(1) | O(1) | Root reference held |
+| Read **node.left/node.right** given node | O(1) | O(1) | Direct link access |
+| Attach a child link once slot is known | O(1) for assignment | O(1) | Excluding validation/metadata |
+| Count all nodes via DFS | O(n) | O(h+1) call stack | Each node processed once |
+| Compute height via DFS | O(n) | O(h+1) | Visit subtrees |
+| Optimal preorder/inorder/postorder | O(n) | O(h+1) + O(n) output | Each node visited once |
+| Level-order via queue | O(n) | O(w) queue + O(n) output | Queue holds level frontier |
+| Search by value in arbitrary tree | O(n) worst case | O(h+1) for DFS | No key invariant to prune branches |
+| Structural check with seen IDs | O(n) on valid tree | O(n) | Detects shared nodes/cycles |
 
-### 15.1. Chiều cao quyết định độ sâu đệ quy
+### 15.1. Height Determines Recursion Depth
 
-Với một cây **perfect** n nút, h khoảng log2(n), nên chiều sâu đệ quy nhỏ tương đối. Nhưng cây một nhánh n nút có h=n−1; một DFS đệ quy có thể cần **O(n)** bộ nhớ call stack và gặp giới hạn đệ quy của ngôn ngữ.
+For a **perfect** tree of n nodes, h is around log2(n), so recursion depth is relatively small. Yet a single-branch tree of n nodes has h=n−1; recursive DFS can require **O(n)** call stack space and hit the language's recursion limit.
 
-**Giải pháp khi cây có thể rất sâu:** dùng stack tường minh hoặc thuật toán lặp, và xem xét giới hạn bộ nhớ tương ứng. Stack tường minh không loại bỏ nhu cầu lưu đường đi; nó chỉ cho phép kiểm soát thay vì phụ thuộc vào call stack runtime.
+**Solution when trees may be very deep:** use an explicit stack or iterative algorithm, and account for the corresponding memory budget. An explicit stack does not eliminate the need to store the path; it simply gives control rather than relying on the runtime call stack.
 
-### 15.2. Chiều rộng ảnh hưởng queue của BFS
+### 15.2. Width Affects the BFS Queue
 
-Một cây nhiều nhánh ở các mức gần đáy có thể có số nút trên một mức rất lớn. Queue level-order có thể giữ tới **O(w)** nút, với w ≤ n. Trong cây dạng một đường thẳng, queue có thể chỉ giữ một nút tại một thời điểm.
+A tree branching heavily near the bottom can have a huge number of nodes on one level. The level-order queue may hold up to **O(w)** nodes, with w ≤ n. In a straight-line tree, the queue may hold only one node at a time.
 
-### 15.3. Đầu ra của phép duyệt là một chi phí riêng
+### 15.3. Traversal Output Is a Separate Cost
 
-Nếu hàm trả về **list gồm n giá trị**, bản thân list đầu ra cần **O(n)** không gian, dù thuật toán dùng O(h) stack hay O(w) queue để duyệt. Nếu chỉ phát từng giá trị qua callback/generator, có thể giảm nhu cầu **giữ toàn bộ đầu ra** trong bộ nhớ.
+If a function returns a **list of n values**, the output list itself requires **O(n)** space, even if the traversal uses O(h) stack or O(w) queue. Yielding values one by one via a callback/generator can avoid **holding the entire output** in memory.
 
-### 15.4. Giới hạn độ phức tạp không tự quyết định lựa chọn
+### 15.4. Complexity Bounds Alone Do Not Decide Representation
 
-Một cây nhị phân bằng nút có thể tốn hai tham chiếu trên mỗi nút cùng metadata đối tượng. Mảng complete có thể tận dụng truy cập liên tiếp và bớt các tham chiếu, nhưng không phù hợp nếu cấu trúc quá thưa.
+A node-based binary tree costs two references per node plus object metadata. A complete array leverages contiguous access and omits references, yet is unsuitable if the structure is too sparse.
 
-Hãy đánh giá đồng thời:
+Evaluate together:
 
-- Số nút, chiều cao và độ thưa của cây.
-- Tần suất duyệt, tìm kiếm và thay đổi liên kết.
-- Kích thước payload, căn chỉnh và chi phí allocator.
-- Nhu cầu có thứ tự theo khóa hay ưu tiên, nếu có.
+- Node count, height, and sparsity of the tree.
+- Frequency of traversals, searches, and link edits.
+- Payload size, alignment, and allocator overhead.
+- Need for key ordering or priority, if any.
 
-## 16. Ví dụ thực tế: cây biểu thức và cây quyết định
+## 16. Practical Examples: Expression Trees and Decision Trees
 
-### 16.1. Cây biểu thức số học
+### 16.1. Arithmetic Expression Tree
 
-Biểu thức:
+Expression:
 
 ~~~text
 (3 + 4) * (8 - 2)
 ~~~
 
-Có thể lưu thành:
+Can be stored as:
 
 ~~~text
            *
@@ -1021,11 +1021,11 @@ Có thể lưu thành:
       3   4 8   2
 ~~~
 
-Nút toán tử nhị phân có **hai con** là hai toán hạng; nút số có **không có con**.
+Binary operator nodes have **two children** as operands; number nodes have **no children**.
 
-**Vì sao đây là cây nhị phân?** Mỗi phép toán trong ví dụ có tối đa hai toán hạng trực tiếp, nên cấu trúc con trái/con phải phản ánh đúng cú pháp.
+**Why is this a binary tree?** Each operator in the example has at most two direct operands, so left/right child structure reflects syntax directly.
 
-### Đánh giá đệ quy theo postorder
+### Recursive Postorder Evaluation
 
 ~~~python
 def evaluate_expression(node):
@@ -1061,31 +1061,31 @@ expression = Node(
 assert evaluate_expression(expression) == 42
 ~~~
 
-Tại sao dùng **postorder về mặt phụ thuộc**? Muốn nhân hai kết quả con, trước hết phải tính giá trị của hai cây con. Thuật toán được viết đệ quy từ gốc nhưng **hoàn thành phép tính của hai con trước phép tính ở nút cha**.
+Why use **postorder by dependency**? To multiply two child results, the values of both subtrees must be computed first. The algorithm is written recursively from the root yet **finishes both child computations before the parent's operation**.
 
-**Giới hạn:** Hàm minh họa giả định lá là số và nút trong là toán tử nhị phân; cây biểu thức thực tế còn có toán tử một ngôi, hàm nhiều tham số, biến và lỗi chia 0. Không phải mọi biểu thức tổng quát đều là cây nhị phân theo cùng hợp đồng.
+**Limitation:** The demo function assumes leaves are numbers and internal nodes are binary operators; real expression trees also involve unary operators, multi-argument functions, variables, and division-by-zero errors. Not every general expression is a binary tree under the same contract.
 
-### 16.2. Cây quyết định có câu hỏi Có/Không
+### 16.2. Binary Yes/No Decision Tree
 
 ~~~text
-           Trời mưa?
-          /         \
-        Có           Không
-        |              |
-     Mang ô        Đi dạo
+           Raining?
+          /        \
+        Yes         No
+         |           |
+   Take umbrella   Go for a walk
 ~~~
 
-Một nút kiểm tra điều kiện nhị phân có tối đa hai nhánh con tương ứng **đúng/sai**. Nhưng nếu một bài toán có lựa chọn A/B/C/D trực tiếp, phải dùng cây nhiều nhánh hoặc mã hóa lại quyết định thành nhiều câu hỏi nhị phân.
+A binary condition-check node has at most two child branches corresponding to **true/false**. However, if a problem has direct choices A/B/C/D, you must use a multi-way tree or re-encode the decision into multiple binary questions.
 
-**Không nhầm con phải với “giá trị lớn hơn” trong trường hợp này:** Trái/phải có thể mang nghĩa **Có/Không**, không phải quy tắc của BST.
+**Do not confuse right child with "greater value" here:** Left/right can mean **Yes/No**, not a BST rule.
 
-## 17. Lỗi phổ biến và cách tự kiểm tra
+## 17. Common Pitfalls and Self-Check Methods
 
-### Lỗi 1 — Hiểu nhầm “binary” là mỗi nút phải có đúng hai con
+### Mistake 1 — Misreading "Binary" as Every Node Having Exactly Two Children
 
-Nút lá có **0 con**; nút C trong cây mẫu chỉ có **1 con phải**. Cả hai vẫn hợp lệ. Điều kiện đúng là **không quá hai con trực tiếp**.
+Leaf nodes have **0 children**; node C in the sample tree has only **1 right child**. Both are valid. The true condition is **no more than two direct children**.
 
-### Lỗi 2 — Coi cây chỉ có một con trái và một con phải là giống nhau
+### Mistake 2 — Treating a Left-Child-Only Tree and a Right-Child-Only Tree as Identical
 
 ~~~text
    A          A
@@ -1093,120 +1093,120 @@ Nút lá có **0 con**; nút C trong cây mẫu chỉ có **1 con phải**. Cả
  B              B
 ~~~
 
-Vị trí trái/phải khác nhau, nên cấu trúc khác nhau; nhiều phép duyệt và thuật toán có thể quan sát sự khác biệt ấy.
+Left/right positions differ, so the structures differ; many traversals and algorithms observe that difference.
 
-### Lỗi 3 — Đếm hậu duệ thành số con trực tiếp
+### Mistake 3 — Counting Descendants as Direct Children
 
-Một nút có thể có hai con trực tiếp nhưng hàng nghìn hậu duệ qua nhiều mức. Giới hạn 2 **chỉ áp dụng cho các cạnh từ nút tới con trực tiếp**.
+A node can have two direct children yet thousands of descendants across many levels. The limit of 2 **applies only to edges from a node to its direct children**.
 
-### Lỗi 4 — Bỏ qua chu trình hoặc nút có nhiều cha
+### Mistake 4 — Ignoring Cycles or Multi-Parent Nodes
 
-Hai tham chiếu left/right không tự bảo đảm cấu trúc là cây. Cần kiểm tra **một gốc, đường đi duy nhất, không chu trình**, nhất là khi nối nút thủ công.
+Having two left/right references does not automatically make a structure a tree. Verify **one root, unique paths, no cycles**, especially when wiring nodes manually.
 
-### Lỗi 5 — Nhầm chiều cao với số mức
+### Mistake 5 — Confusing Height with Level Count
 
-Với cây gồm một nút, **height=0 cạnh** nhưng có **1 mức** (mức 0). Với cây rỗng, bài quy ước height=-1. Nếu dùng h tính bằng số cạnh, công thức tối đa là **2^(h+1)-1**, không phải 2^h−1.
+For a single-node tree, **height=0 edges** yet there is **1 level** (level 0). For an empty tree, this lesson uses height=-1. With h in edges, the maximum node formula is **2^(h+1)-1**, not 2^h−1.
 
-### Lỗi 6 — Tưởng cây nhị phân bất kỳ luôn tìm kiếm O(log n)
+### Mistake 6 — Assuming Any Binary Tree Searches in O(log n)
 
-Không có bất biến sắp thứ tự, có thể phải duyệt n nút. Ngay cả BST có thể lệch cao n−1, trừ khi có cơ chế cân bằng thích hợp.
+Without an ordering invariant, searching can inspect n nodes. Even a BST can skew to height n−1 unless an appropriate balancing mechanism is present.
 
-### Lỗi 7 — Tưởng inorder luôn cho thứ tự tăng dần
+### Mistake 7 — Assuming Inorder Always Yields Ascending Order
 
-Điều này chỉ được bảo đảm khi cây thỏa bất biến BST phù hợp với quy tắc khóa trùng/comparator. Inorder của cây biểu thức hoặc cây quyết định không có ý nghĩa sorted theo giá trị.
+This is guaranteed only when the tree satisfies BST invariants matching the duplicate-key policy and comparator. Inorder of an expression tree or decision tree has no value-sorted meaning.
 
-### Lỗi 8 — Dùng mảng complete cho cây rất thưa
+### Mistake 8 — Using a Complete Array for a Very Sparse Tree
 
-Chuỗi chỉ có con phải có chỉ số 0, 2, 6, 14, ...; số vị trí cần biểu diễn tăng nhanh. Nút liên kết có thể hợp lý hơn.
+A right-child-only chain has indices 0, 2, 6, 14, ...; required slots grow rapidly. Linked nodes can be much more sensible.
 
-### Lỗi 9 — Duyệt bằng nối list rồi tuyên bố chắc chắn O(n)
+### Mistake 9 — Traversing by List Concatenation and Claiming O(n)
 
-Ví dụ đệ quy **left_list + [value] + right_list** có thể tạo nhiều bản sao trung gian. Nếu cần O(n), tích lũy đầu ra bằng append hoặc ghi qua callback.
+For example, recursive **left_list + [value] + right_list** can allocate many intermediate copies. If O(n) is needed, accumulate output via append or emit through a callback.
 
-### Lỗi 10 — Ghi đè con cũ mà không xử lý cây con bị tách
+### Mistake 10 — Overwriting an Old Child Without Handling the Detached Subtree
 
-Gán **node.left = new_child** không “thêm một ô con thứ ba”; nó **thay đổi liên kết left hiện có**. Nếu subtree cũ còn được dùng ở nơi khác, cần quản lý quyền sở hữu và tính đúng của các liên kết.
+Assigning **node.left = new_child** does not "add a third child slot"; it **replaces the existing left link**. If the old subtree is still referenced elsewhere, manage ownership and link consistency carefully.
 
-### Lỗi 11 — Quên giới hạn đệ quy ở cây lệch
+### Mistake 11 — Forgetting Recursion Limits on Skewed Trees
 
-Một cây 100.000 nút trên một đường đi có h=99.999. Một hàm DFS đệ quy có thể gặp giới hạn stack runtime; dùng duyệt lặp nếu đầu vào có thể sâu bất thường.
+A 100,000-node tree on a single path has h=99,999. A recursive DFS function can hit the runtime stack limit; use iterative traversal if inputs can be unusually deep.
 
-### Lỗi 12 — Xem cây perfect, complete, full là các từ đồng nghĩa
+### Mistake 12 — Treating Perfect, Complete, and Full as Synonyms
 
-Chúng có điều kiện khác nhau: **full** nói về 0/2 con, **complete** nói về lấp mức từ trái, **perfect** nói về tất cả mức đầy.
+They have distinct conditions: **full** concerns 0/2 children, **complete** concerns left-to-right level filling, and **perfect** concerns all levels being completely full.
 
-## 18. Tự kiểm tra và thực hành
+## 18. Self-Test and Practice
 
-**Câu 1.** Một cây nhị phân có bắt buộc mỗi nút đúng hai con không? Nêu số con có thể có của một nút.
+**Question 1.** Must every node in a binary tree have exactly two children? State the possible child counts of a node.
 
-**Câu 2.** Hai cấu trúc A.left = B và A.right = B có giống nhau không nếu chỉ xét giá trị nút? Vì sao vẫn phải phân biệt?
+**Question 2.** Are A.left = B and A.right = B identical if considering only node values? Why must they still be distinguished?
 
-**Câu 3.** Một nút có ba con trực tiếp X, Y, Z. Cấu trúc có còn là cây nhị phân theo định nghĩa của bài không?
+**Question 3.** A node has three direct children X, Y, Z. Is the structure still a binary tree under this lesson's definition?
 
-**Câu 4.** Tại sao có tối đa hai con trực tiếp chưa đủ chứng minh một cấu trúc con trỏ là cây nhị phân hợp lệ?
+**Question 4.** Why is having at most two direct children insufficient to prove a pointer structure is a valid binary tree?
 
-**Câu 5.** Với cây A–F trong phần 3, các nút lá là gì? Nút nào chỉ có một con?
+**Question 5.** In tree A–F from Section 3, what are the leaf nodes? Which node has only one child?
 
-**Câu 6.** Với quy ước độ sâu gốc là 0, mức d=4 có tối đa bao nhiêu nút?
+**Question 6.** Under root depth 0, at most how many nodes can level d=4 have?
 
-**Câu 7.** Một cây có chiều cao h=3 cạnh thì số nút tối đa là bao nhiêu? Số nút tối thiểu là bao nhiêu?
+**Question 7.** A tree has height h=3 edges. What is the maximum number of nodes? What is the minimum number of nodes?
 
-**Câu 8.** Với n=7 nút, chiều cao có thể nhỏ nhất và lớn nhất bao nhiêu theo số cạnh?
+**Question 8.** With n=7 nodes, what are the minimum and maximum possible heights in edges?
 
-**Câu 9.** Một cây không rỗng có n2=8 nút chứa hai con. Theo bất biến đếm cạnh, có bao nhiêu nút lá?
+**Question 9.** A non-empty tree has n2=8 nodes with two children. By the edge-counting invariant, how many leaves does it have?
 
-**Câu 10.** Cây có gốc A, hai con B và C; B có hai con D và E; C có đúng một con trái F. Cây này complete không, perfect không, full không?
+**Question 10.** A tree has root A, two children B and C; B has two children D and E; C has only one left child F. Is this tree complete, perfect, or full?
 
-**Câu 11.** Viết bốn thứ tự duyệt preorder, inorder, postorder, level-order của cây A–F trong phần 3.
+**Question 11.** Write the four traversal sequences—preorder, inorder, postorder, level-order—for tree A–F in Section 3.
 
-**Câu 12.** Tại sao inorder không mặc nhiên cho khóa tăng dần trên cây nhị phân bất kỳ?
+**Question 12.** Why does inorder not automatically produce ascending keys on an arbitrary binary tree?
 
-**Câu 13.** Trong mảng biểu diễn cây complete, nút tại index 5 có chỉ số cha và hai con theo công thức là gì?
+**Question 13.** In an array representing a complete tree, what are the parent and two child indices for the node at index 5 by formula?
 
-**Câu 14.** Một chuỗi chỉ có con phải dài bốn nút có các chỉ số vị trí nào nếu dùng công thức mảng từ root=0?
+**Question 14.** A right-child-only chain of four nodes occupies which index positions using the array formula from root=0?
 
-**Câu 15.** Phép tính chiều cao bằng DFS tốn bao nhiêu thời gian theo n và bao nhiêu bộ nhớ stack theo h?
+**Question 15.** How much time in n and stack space in h does computing height via DFS take?
 
-**Câu 16.** Vì sao BFS dùng queue, còn DFS có thể dùng stack/call stack? Hai cách duyệt có cùng thứ tự thăm không?
+**Question 16.** Why does BFS use a queue, while DFS can use a stack/call stack? Do both traversals share the same visit order?
 
-**Câu 17.** Một node.left và node.right cùng tham chiếu đến một đối tượng X. Vì sao cấu trúc không hợp lệ theo định nghĩa cây trong bài?
+**Question 17.** Both node.left and node.right reference the same object X. Why is the structure invalid under this lesson's tree definition?
 
-**Câu 18.** So sánh tìm kiếm một khóa tùy ý trong cây nhị phân bất kỳ, BST cân bằng và binary heap.
+**Question 18.** Compare searching for an arbitrary key in an arbitrary binary tree, a balanced BST, and a binary heap.
 
-**Câu 19.** Với cây biểu thức có gốc "*", cây trái là +(3,4), cây phải là −(8,2), giá trị kết quả là bao nhiêu? Vì sao cần tính cây con trước nút cha?
+**Question 19.** For an expression tree with root "*", left subtree +(3,4), and right subtree −(8,2), what is the evaluated result? Why must subtrees be evaluated before the parent?
 
-**Câu 20.** Nêu hai tiêu chí để lựa chọn **nút liên kết** thay vì **mảng vị trí** khi biểu diễn cây nhị phân.
+**Question 20.** State two criteria for choosing **linked nodes** over a **positional array** when representing a binary tree.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
-1. **Không**. Mỗi nút có thể có **0, 1 hoặc 2** con trực tiếp.
-2. **Không giống về cấu trúc**: B là con trái trong cây thứ nhất, con phải trong cây thứ hai; thứ tự trái/phải là một phần của mô hình.
-3. **Không**; ba con trực tiếp vượt quá giới hạn hai vị trí left/right.
-4. Vì vẫn có thể xuất hiện **chu trình**, **nhiều cha**, hoặc **hai đường đi tới cùng một nút**.
-5. Lá: **D, E, F**. Nút **C** có đúng một con phải F.
-6. **2^4 = 16** nút.
-7. Tối đa **2^(3+1)-1 = 15**; tối thiểu **3+1 = 4**.
-8. Nhỏ nhất **2**, lớn nhất **6** cạnh.
-9. **n0 = n2+1 = 9 lá**.
-10. **Complete** vì các vị trí ở mức cuối D, E, F được lấp từ trái. **Không perfect** vì còn thiếu con phải của C; **không full** vì C chỉ có một con.
+1. **No**. Each node can have **0, 1, or 2** direct children.
+2. **Not structurally identical**: B is left child in the first tree, right child in the second; left/right placement is part of the model.
+3. **No**; three direct children exceeds the two-slot left/right limit.
+4. Because **cycles**, **multiple parents**, or **two paths to the same node** can still occur.
+5. Leaves: **D, E, F**. Node **C** has only one right child F.
+6. **2^4 = 16** nodes.
+7. Maximum **2^(3+1)-1 = 15**; minimum **3+1 = 4**.
+8. Minimum **2**, maximum **6** edges.
+9. **n0 = n2+1 = 9 leaves**.
+10. **Complete** because last-level positions D, E, F are filled from the left. **Not perfect** because C's right child is missing; **not full** because C has only one child.
 11. Preorder: **A B D E C F**; inorder: **D B E A C F**; postorder: **D E B F C A**; level-order: **A B C D E F**.
-12. Chỉ có bất biến BST mới quy định **mọi khóa trái nhỏ hơn nút và mọi khóa phải lớn hơn**, do đó inorder mới phản ánh thứ tự khóa.
-13. Cha: **(5−1)//2 = 2**; con trái **11**, con phải **12** nếu các vị trí đó tồn tại.
+12. Only the BST invariant enforces **all left keys < node and all right keys > node**, making inorder reflect key order.
+13. Parent: **(5−1)//2 = 2**; left child **11**, right child **12** if those positions exist.
 14. **0, 2, 6, 14**.
-15. **O(n)** thời gian và **O(h+1)** bộ nhớ call stack với cây không rỗng cao h.
-16. BFS dùng FIFO để xử lý từng mức; DFS đi sâu theo một nhánh trước bằng LIFO hoặc đệ quy. Thứ tự thăm **thường khác**.
-17. X có **hai đường đi từ gốc**, phá bất biến **mỗi nút chỉ có một đường đi và một cha** trong cây.
-18. Cây nhị phân bất kỳ: **O(n)** xấu nhất; BST cân bằng: **O(log n)** khi so khóa; binary heap: tìm khóa tùy ý vẫn có thể **O(n)**.
-19. **(3+4)*(8−2)=7*6=42**. Nút nhân phụ thuộc kết quả của hai cây con, nên phải tính chúng trước khi áp dụng phép nhân.
-20. Khi cây **rất thưa/lệch** gây nhiều ô trống nếu dùng công thức chỉ số mảng; hoặc khi cần **tái liên kết cây con** và quản lý nút độc lập.
+15. **O(n)** time and **O(h+1)** call stack space for a non-empty tree of height h.
+16. BFS uses FIFO to process level by level; DFS dives down one branch first using LIFO or recursion. Visit orders **usually differ**.
+17. X has **two paths from the root**, breaking the invariant that **each node has one path and one parent** in a tree.
+18. Arbitrary binary tree: **O(n)** worst case; balanced BST: **O(log n)** by key comparisons; binary heap: arbitrary key search can still take **O(n)**.
+19. **(3+4)*(8−2)=7*6=42**. The multiply node depends on both subtrees' results, so they must be evaluated before applying multiplication.
+20. When the tree is **very sparse/skewed**, causing many empty array slots under the index formula; or when **re-linking subtrees** and independent node management are needed.
 
 </details>
 
-## Ghi nhớ
+## Key Takeaways
 
-**Cây nhị phân có gốc** là cây mà **mỗi nút có tối đa hai con trực tiếp**, nằm ở hai vị trí phân biệt **left** và **right**. Điều kiện ấy cho phép nút có **0, 1 hoặc 2 con**, không bắt buộc hai con. Một cấu trúc hợp lệ còn phải có **một gốc, không chu trình và đường đi duy nhất** tới mỗi nút.
+A **rooted binary tree** is a tree in which **each node has at most two direct children**, occupying two distinct positions **left** and **right**. That rule allows a node to have **0, 1, or 2 children**, rather than forcing two children. A valid structure must also have **one root, no cycles, and a unique path** to every node.
 
-Với độ sâu gốc 0 và chiều cao tính bằng cạnh, mức d có tối đa **2^d nút**; cây cao h có tối đa **2^(h+1)−1 nút**. Nhưng chiều cao vẫn có thể lên tới **n−1** khi cây lệch; **tối đa hai con không tự bảo đảm cân bằng hoặc tìm kiếm O(log n)**.
+With root depth 0 and height measured in edges, level d holds at most **2^d nodes**; a tree of height h holds at most **2^(h+1)−1 nodes**. Yet height can still grow to **n−1** when skewed; **having at most two children does not guarantee balance or O(log n) search**.
 
-Cây nhị phân là nền tảng cho cây biểu thức, cây quyết định, BST và binary heap. Mỗi biến thể có **bất biến riêng**. Khi thiết kế và phân tích, hãy phân biệt **hình dạng cây**, **quy tắc khóa/ưu tiên**, **cách biểu diễn nút/mảng** và **chi phí thao tác, bộ nhớ** thay vì suy hiệu năng chỉ từ chữ “nhị phân”.
+Binary trees are the foundation for expression trees, decision trees, BSTs, and binary heaps. Each variant carries **its own invariants**. When designing and analyzing, distinguish **tree shape**, **key/priority rules**, **node/array representation**, and **operation/space costs** instead of inferring performance from the word "binary" alone.

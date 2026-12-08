@@ -1,68 +1,68 @@
-# Khởi tạo phiên
+# Session Initialization
 
-Trong kiến trúc **Language Server**, client và server là hai tiến trình phối hợp để cung cấp các tính năng ngôn ngữ như hoàn thành mã, diagnostics, điều hướng symbol, rename, formatting và hỗ trợ refactoring. Trước khi trao đổi những yêu cầu này, hai bên cần thống nhất môi trường làm việc và những khả năng mà mỗi bên hỗ trợ. Bước trao đổi ban đầu đó được gọi là **khởi tạo phiên (initialization)**.
+In a **Language Server** architecture, the client and server are two processes collaborating to provide language features such as code completion, diagnostics, symbol navigation, rename, formatting, and refactoring support. Before exchanging these requests, both sides need to agree on the working environment and the capabilities each side supports. That initial exchange is called **session initialization**.
 
-Với Language Server Protocol (LSP), client gửi một yêu cầu JSON-RPC có method là **initialize**. Yêu cầu này mang thông tin về client, workspace và các capability mà client hỗ trợ. Server đọc thông tin đó, chuẩn bị trạng thái cần thiết rồi trả về **InitializeResult**, trong đó công bố capability của server. Sau khi nhận kết quả, client gửi notification **initialized** để thông báo rằng quá trình khởi tạo đã hoàn tất và phiên có thể chuyển sang trao đổi các thông điệp thông thường.
+With the Language Server Protocol (LSP), the client sends a JSON-RPC request whose method is **initialize**. This request carries information about the client, the workspace, and the capabilities supported by the client. The server reads that information, prepares the necessary state, and returns **InitializeResult**, which advertises the server's capabilities. After receiving the result, the client sends the **initialized** notification to indicate that initialization is complete and the session can transition to exchanging normal messages.
 
-Khởi tạo phiên không chỉ là bước mở socket hoặc tạo tiến trình. Đây là hợp đồng ban đầu xác định server sẽ hoạt động trong môi trường nào, hỗ trợ những tính năng nào, quản lý workspace ra sao và xử lý vòng đời phiên như thế nào. Một server khởi tạo sai có thể chạy được nhưng không cung cấp đúng tính năng, gửi thông điệp mà client không hiểu hoặc dùng nhầm thư mục dự án.
+Session initialization is not merely opening a socket or spawning a process. It is the initial contract that determines what environment the server will operate in, which features it supports, how it manages the workspace, and how it handles the session lifecycle. An improperly initialized server might still run but fail to provide the right features, send messages the client cannot understand, or use the wrong project directory.
 
-## 1. Khởi tạo phiên là gì?
+## 1. What is session initialization?
 
-**Initialization** là giai đoạn đầu của vòng đời một phiên LSP. Client và server trao đổi thông tin để thiết lập ngữ cảnh và thương lượng khả năng trước khi xử lý các yêu cầu ngôn ngữ.
+**Initialization** is the first phase of an LSP session lifecycle. The client and server exchange information to establish context and negotiate capabilities before handling language requests.
 
-Quá trình này thường gồm ba thông điệp chính:
+This process typically consists of three main messages:
 
-1. Client gửi request **initialize**.
-2. Server trả response chứa **InitializeResult**.
-3. Client gửi notification **initialized**.
+1. The client sends the **initialize** request.
+2. The server returns a response containing **InitializeResult**.
+3. The client sends the **initialized** notification.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 sequenceDiagram
     participant C as Language Client
     participant S as Language Server
     C->>S: initialize request
-    Note over S: Đọc client capabilities, workspace và options
+    Note over S: Read client capabilities, workspace, and options
     S-->>C: InitializeResult + server capabilities
     C->>S: initialized notification
-    Note over C,S: Phiên đã sẵn sàng cho trao đổi thông thường
+    Note over C,S: Session is ready for normal exchanges
     C->>S: textDocument/didOpen
     S-->>C: publishDiagnostics
 ~~~
 
-Trong LSP, initialize là request đầu tiên mà client gửi tới server sau khi thiết lập transport. Server cần tuân thủ trạng thái khởi tạo: không xử lý các request nghiệp vụ thông thường như thể phiên đã sẵn sàng trước khi hoàn tất handshake. Notification initialized đánh dấu thời điểm client đã nhận và áp dụng capability của server.
+In LSP, `initialize` is the first request the client sends to the server after establishing transport. The server must obey initialization state rules: do not process regular business requests as if the session were ready before completing the handshake. The `initialized` notification marks the point at which the client has received and applied the server's capabilities.
 
-### 1.1. Vì sao phải có handshake?
+### 1.1. Why is a handshake necessary?
 
-Client và server có thể khác nhau về:
+Client and server can differ in:
 
-- Phiên bản LSP được hỗ trợ.
-- Các tính năng editor có thể hiển thị.
-- Cách quản lý workspace và nhiều thư mục.
-- Khả năng gửi progress, diagnostics hoặc semantic tokens.
-- Cách biểu diễn vị trí văn bản.
-- Những tùy chọn riêng của server hoặc extension.
+- Supported LSP versions.
+- Features the editor can display.
+- How workspaces and multiple folders are managed.
+- Ability to send progress, diagnostics, or semantic tokens.
+- How text positions are represented.
+- Server-specific options or extensions.
 
-Handshake giúp hai bên không giả định rằng đối phương có mọi tính năng. Client công bố khả năng của mình; server công bố khả năng mà nó sẽ cung cấp trong phiên hiện tại.
+The handshake prevents either side from assuming the other supports every feature. The client advertises its capabilities; the server advertises the capabilities it will provide in the current session.
 
-### 1.2. Phiên LSP và tiến trình server
+### 1.2. LSP session and server process
 
-Một tiến trình language server có thể phục vụ một phiên hoặc nhiều phiên tùy kiến trúc client và server. Nhiều triển khai khởi chạy một tiến trình cho một workspace hoặc một nhóm workspace. Dù số tiến trình thế nào, mỗi kết nối hoặc session cần có trạng thái khởi tạo riêng và không được trộn capability, workspace hay tài liệu giữa các session.
+A language server process may serve one session or multiple sessions depending on the client and server architecture. Many implementations spawn one process per workspace or group of workspaces. Regardless of process count, each connection or session must maintain its own initialization state and must not mix capabilities, workspaces, or documents across sessions.
 
-## 2. Vị trí của initialize trong vòng đời LSP
+## 2. Role of initialize in the LSP lifecycle
 
-Vòng đời một phiên LSP thường có các giai đoạn:
+An LSP session lifecycle typically has the following phases:
 
-1. Client khởi chạy server hoặc kết nối tới server đang chạy.
-2. Hai bên thiết lập transport, thường là stdio hoặc socket.
-3. Client gửi initialize request.
-4. Server trả InitializeResult.
-5. Client gửi initialized notification.
-6. Hai bên trao đổi request, response và notification.
-7. Client gửi shutdown request khi muốn kết thúc có trật tự.
-8. Client gửi exit notification sau khi xử lý shutdown.
-9. Tiến trình hoặc session kết thúc.
+1. The client launches the server or connects to a running server.
+2. Both sides establish transport, typically stdio or socket.
+3. The client sends the `initialize` request.
+4. The server returns `InitializeResult`.
+5. The client sends the `initialized` notification.
+6. Both sides exchange requests, responses, and notifications.
+7. The client sends a `shutdown` request when it wants to end cleanly.
+8. The client sends an `exit` notification after shutdown is processed.
+9. The process or session terminates.
 
 ~~~mermaid
 stateDiagram-v2
@@ -75,24 +75,24 @@ stateDiagram-v2
     Exiting --> [*]: exit
 ~~~
 
-Server nên biểu diễn vòng đời bằng trạng thái rõ ràng, chẳng hạn:
+The server should represent the lifecycle with explicit states, for example:
 
-| Trạng thái | Ý nghĩa | Thông điệp thường hợp lệ |
+| State | Meaning | Typically valid messages |
 |---|---|---|
-| Starting | Process hoặc transport vừa được tạo | Chờ initialize |
-| Initializing | Đang xử lý initialize | initialize đang được thực hiện |
-| AwaitingInitialized | Đã trả kết quả initialize, chờ client xác nhận | initialized |
-| Running | Phiên đã sẵn sàng | Các request/notification LSP đã thương lượng |
-| ShuttingDown | Đang xử lý shutdown | shutdown và hoàn tất |
-| Exiting | Chờ kết thúc process/session | exit |
+| Starting | Process or transport has just been created | Waiting for `initialize` |
+| Initializing | Processing `initialize` | `initialize` is in progress |
+| AwaitingInitialized | `initialize` result returned, awaiting client confirmation | `initialized` |
+| Running | Session is ready | Negotiated LSP requests/notifications |
+| ShuttingDown | Processing `shutdown` | `shutdown` and completion |
+| Exiting | Waiting to terminate process/session | `exit` |
 
-Tên trạng thái là chi tiết triển khai, không phải các enum bắt buộc của LSP. Điều quan trọng là server thực thi đúng quy tắc chuyển trạng thái.
+State names are implementation details, not mandatory LSP enums. What matters is that the server enforces proper state transition rules.
 
 ## 3. Initialize request
 
-Client gửi JSON-RPC request có method là initialize. Request có ID để client ghép response với yêu cầu ban đầu.
+The client sends a JSON-RPC request with the method `initialize`. The request includes an ID so the client can match the response to the original request.
 
-Ví dụ rút gọn:
+Simplified example:
 
 ~~~json
 {
@@ -107,47 +107,47 @@ Ví dụ rút gọn:
 }
 ~~~
 
-Ví dụ trên chỉ minh họa cấu trúc cơ bản. Trong LSP thực tế, params có nhiều trường tùy phiên bản và client. Server cần đọc theo schema của phiên bản protocol được hỗ trợ, đồng thời xử lý trường tùy chọn hoặc giá trị null đúng cách.
+The example above only illustrates the basic structure. In real LSP traffic, `params` has many fields depending on the protocol version and client. The server must parse according to the schema of the supported protocol version while properly handling optional fields or `null` values.
 
-Initialize request thường mang các nhóm thông tin:
+The `initialize` request typically carries these groups of information:
 
-- Thông tin tiến trình client.
-- Workspace hoặc thư mục gốc.
-- Capability của client.
-- Tùy chọn khởi tạo riêng.
-- Locale và mức trace nếu được cung cấp.
-- Token dùng cho work-done progress nếu được hỗ trợ.
+- Client process information.
+- Workspace or root directory.
+- Client capabilities.
+- Custom initialization options.
+- Locale and trace level if provided.
+- Token for work-done progress if supported.
 
-Server không nên coi mọi trường là bắt buộc. Ví dụ, client có thể không cung cấp processId hoặc workspace root; một số client không hỗ trợ workspace folders.
+The server should not treat every field as mandatory. For instance, the client might not provide `processId` or a workspace root; some clients do not support workspace folders.
 
 ## 4. InitializeParams
 
-Trong LSP, tham số initialize được biểu diễn bằng cấu trúc **InitializeParams**. Các trường thường gặp gồm:
+In LSP, initialize parameters are represented by the **InitializeParams** structure. Common fields include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| processId | ID tiến trình client hoặc null nếu không biết |
-| clientInfo | Tên và phiên bản client |
-| locale | Locale của client nếu được cung cấp |
-| rootPath | Đường dẫn root kiểu cũ, đã deprecated |
-| rootUri | URI workspace root kiểu cũ, đã deprecated |
-| initializationOptions | Dữ liệu tùy chọn riêng dành cho server |
-| capabilities | Các capability mà client hỗ trợ |
-| trace | Mức trace mong muốn |
-| workspaceFolders | Danh sách workspace folder nếu client hỗ trợ |
-| workDoneToken | Token dùng cho progress của quá trình khởi tạo |
+| processId | Client process ID, or `null` if unknown |
+| clientInfo | Client name and version |
+| locale | Client locale if provided |
+| rootPath | Legacy root path, deprecated |
+| rootUri | Legacy workspace root URI, deprecated |
+| initializationOptions | Custom options intended for the server |
+| capabilities | Capabilities supported by the client |
+| trace | Desired trace level |
+| workspaceFolders | List of workspace folders if supported by the client |
+| workDoneToken | Token used for progress of the initialization process |
 
-Các trường cụ thể phụ thuộc phiên bản LSP. Một server nên chọn phiên bản protocol rõ ràng, đọc trường theo đặc tả tương ứng và không giả định mọi client gửi cùng một tập dữ liệu.
+Specific fields depend on the LSP version. A server should choose a clear protocol version, read fields according to the corresponding specification, and not assume every client sends the exact same dataset.
 
 ### 4.1. processId
 
-processId cho biết process ID của client nếu client có thể cung cấp. Giá trị có thể là null khi client không biết hoặc không thể cung cấp thông tin này.
+`processId` indicates the client's process ID if the client can provide it. The value can be `null` when the client does not know or cannot provide this information.
 
-Server có thể dùng thông tin này cho quản lý process hoặc diagnostics vận hành, nhưng không nên phụ thuộc vào nó để xác định workspace hay quyền truy cập. Process ID có ý nghĩa trong hệ điều hành và môi trường cụ thể; nó không phải định danh ổn định của người dùng hoặc project.
+The server can use this information for process management or operational diagnostics, but should not depend on it to determine the workspace or access permissions. A process ID is meaningful only within a specific OS and environment; it is not a stable identifier for a user or project.
 
 ### 4.2. clientInfo
 
-clientInfo có thể chứa tên và phiên bản client. Ví dụ:
+`clientInfo` can contain the client's name and version. Example:
 
 ~~~json
 {
@@ -156,28 +156,28 @@ clientInfo có thể chứa tên và phiên bản client. Ví dụ:
 }
 ~~~
 
-Server có thể dùng thông tin này để chẩn đoán tương thích hoặc ghi log. Không nên dùng tên client làm cơ chế bảo mật hoặc giả định rằng hai client cùng tên luôn có capability giống nhau.
+The server can use this information for compatibility diagnostics or logging. Do not use the client name as a security mechanism or assume two clients with the same name always share identical capabilities.
 
 ### 4.3. locale
 
-locale cho biết ngôn ngữ hoặc locale mà client muốn dùng nếu có hỗ trợ. Server có thể dùng nó để chọn ngôn ngữ cho thông báo hoặc nội dung hiển thị. Các mã locale và fallback cần được xử lý nhất quán; nếu locale không được hỗ trợ, server nên dùng fallback đã định nghĩa.
+`locale` indicates the language or locale the client prefers to use if supported. The server can use it to select the language for messages or displayed content. Locale codes and fallbacks must be handled consistently; if a locale is unsupported, the server should use a defined fallback.
 
-### 4.4. rootPath và rootUri
+### 4.4. rootPath and rootUri
 
-rootPath là trường cũ biểu diễn đường dẫn workspace và đã deprecated. rootUri cũng là trường cũ cho URI gốc; các phiên bản LSP mới khuyến nghị dùng workspaceFolders để mô tả workspace.
+`rootPath` is a legacy field representing the workspace path and is deprecated. `rootUri` is also a legacy field for the root URI; newer LSP versions recommend using `workspaceFolders` to describe the workspace.
 
-Server vẫn có thể cần hỗ trợ client cũ. Khi đó, cần có chính sách fallback rõ:
+The server may still need to support older clients. In that case, a clear fallback policy is needed:
 
-1. Dùng workspaceFolders nếu được cung cấp và phù hợp.
-2. Nếu không có, xem xét rootUri theo phiên bản protocol.
-3. Chỉ dùng rootPath cho tương thích với client cũ khi cần.
-4. Nếu không có workspace root, chuyển sang chế độ không có workspace hoặc yêu cầu cấu hình riêng.
+1. Use `workspaceFolders` if provided and appropriate.
+2. Otherwise, consider `rootUri` according to the protocol version.
+3. Only use `rootPath` for legacy client compatibility when necessary.
+4. If no workspace root is present, switch to workspace-less mode or request separate configuration.
 
-Không nên giả định rootUri luôn là một URI hợp lệ hoặc luôn trỏ tới thư mục hiện có.
+Never assume `rootUri` is always a valid URI or always points to an existing directory.
 
 ### 4.5. initializationOptions
 
-initializationOptions là dữ liệu tùy chọn do client gửi cho server. Đây là nơi một client có thể chuyển cấu hình riêng như:
+`initializationOptions` is custom data sent from the client to the server. This is where a client can pass custom settings such as:
 
 ~~~json
 {
@@ -188,39 +188,39 @@ initializationOptions là dữ liệu tùy chọn do client gửi cho server. Đ
 }
 ~~~
 
-Nội dung thực tế phụ thuộc hợp đồng giữa client và server. LSP không áp đặt một schema chung cho mọi initializationOptions.
+The actual content depends on the contract between client and server. LSP does not impose a universal schema for `initializationOptions`.
 
-Server nên:
+The server should:
 
-- Xác thực kiểu và giá trị của từng trường.
-- Cung cấp giá trị mặc định.
-- Bỏ qua hoặc báo rõ trường không được hỗ trợ theo chính sách đã định.
-- Không coi dữ liệu client là đáng tin cậy.
-- Tài liệu hóa schema và version của options riêng.
+- Validate the type and value of each field.
+- Provide default values.
+- Ignore or explicitly report unsupported fields according to a defined policy.
+- Not treat client data as inherently trustworthy.
+- Document the schema and version of custom options.
 
-Không nên nhầm initializationOptions với workspace configuration được lấy qua các request cấu hình sau khi phiên đã chạy. Initialization options phù hợp cho dữ liệu cần có ngay trong handshake; cấu hình có thể thay đổi trong phiên thường cần cơ chế configuration riêng.
+Do not confuse `initializationOptions` with workspace configuration fetched via configuration requests after the session is running. Initialization options are suitable for data needed immediately during the handshake; settings that can change mid-session generally need a dedicated configuration mechanism.
 
 ### 4.6. trace
 
-Trường trace cho phép client yêu cầu mức thông tin trace. Các mức thường gặp là:
+The `trace` field lets the client request a tracing level. Common levels are:
 
-- off: không yêu cầu trace thông điệp ở mức protocol.
-- messages: ghi nhận thông điệp.
-- verbose: ghi nhận thông tin chi tiết hơn.
+- `off`: do not trace messages at the protocol level.
+- `messages`: record messages.
+- `verbose`: record more detailed information.
 
-Trace hữu ích khi debug handshake và giao tiếp LSP. Server cần kiểm soát lượng log, tránh ghi dữ liệu nhạy cảm của tài liệu hoặc cấu hình vào log ngoài ý muốn.
+Tracing is useful for debugging the handshake and LSP communication. The server must control log volume and avoid inadvertently writing sensitive document or configuration data to logs.
 
 ### 4.7. workDoneToken
 
-workDoneToken cho phép gắn quá trình khởi tạo với cơ chế progress. Nếu server thực hiện công việc khởi tạo kéo dài như lập chỉ mục workspace, nó có thể báo tiến độ theo khả năng client đã công bố.
+`workDoneToken` links the initialization process to the progress mechanism. If the server performs long-running initialization work such as workspace indexing, it can report progress according to the capabilities advertised by the client.
 
-Token là định danh cho progress operation, không phải dữ liệu để xác thực hoặc quyền truy cập.
+The token is an identifier for the progress operation, not data for authentication or access control.
 
-## 5. Workspace và workspaceFolders
+## 5. Workspace and workspaceFolders
 
-Workspace xác định phạm vi dự án mà language server phân tích. Với DSL, workspace có thể chứa source file, module, schema, thư viện, cấu hình và các file được import.
+The workspace defines the project scope that the language server analyzes. For a DSL, a workspace can contain source files, modules, schemas, libraries, configuration, and imported files.
 
-Trong các phiên bản LSP hỗ trợ workspace folders, client có thể gửi danh sách thư mục:
+In LSP versions supporting workspace folders, the client can send a list of folders:
 
 ~~~json
 {
@@ -237,42 +237,42 @@ Trong các phiên bản LSP hỗ trợ workspace folders, client có thể gửi
 }
 ~~~
 
-Server cần phân biệt:
+The server needs to distinguish between:
 
-- Client không hỗ trợ workspace folders.
-- Client hỗ trợ nhưng hiện không mở workspace folder nào.
-- Client cung cấp một hoặc nhiều workspace folder.
+- The client does not support workspace folders.
+- The client supports them, but no workspace folder is currently open.
+- The client provides one or more workspace folders.
 
-Không nên mặc định chỉ có một root. Một client có thể mở nhiều project hoặc nhiều thư mục liên quan trong cùng một cửa sổ.
+Do not assume there is always only a single root. A client can open multiple projects or related folders in the same window.
 
-### 5.1. URI và đường dẫn hệ thống
+### 5.1. URIs and system paths
 
-LSP sử dụng URI để định danh tài nguyên. Server cần chuyển URI sang đường dẫn hệ thống bằng thư viện URI phù hợp, không tự cắt chuỗi theo tiền tố file://.
+LSP uses URIs to identify resources. The server must convert URIs to system paths using a proper URI library rather than naively stripping the `file://` prefix.
 
-Ví dụ:
+Example:
 
 ~~~text
 file:///C:/work/shop
 file:///home/dev/shop
 ~~~
 
-Hai dạng URI trên minh họa đường dẫn trên các hệ điều hành khác nhau. Cách giải mã percent-encoding, xử lý dấu cách, ký tự Unicode và phân biệt chữ hoa/chữ thường cần dựa trên URI parser và quy tắc filesystem của nền tảng.
+These two URI forms illustrate paths on different operating systems. Percent-encoding decoding, spaces, Unicode characters, and case sensitivity must be handled using a URI parser and platform filesystem rules.
 
-### 5.2. Workspace không phải sandbox
+### 5.2. A workspace is not a sandbox
 
-Workspace root cho biết phạm vi dự án, không tự động cấp quyền truy cập an toàn vào mọi file con hoặc file ngoài workspace. Nếu server đọc file, resolve import hoặc chạy tool, nó cần áp dụng chính sách truy cập và xác thực path phù hợp.
+The workspace root indicates the project scope; it does not automatically grant safe access to every nested file or file outside the workspace. When the server reads files, resolves imports, or runs tools, it must enforce appropriate access policies and path validation.
 
-### 5.3. Workspace thay đổi sau khởi tạo
+### 5.3. Workspace changes after initialization
 
-Client có thể thêm hoặc xóa workspace folder trong phiên nếu client và server hỗ trợ khả năng này. Server cần đăng ký hoặc công bố khả năng workspace folder tương ứng, rồi xử lý notification thay đổi theo protocol.
+The client can add or remove workspace folders mid-session if both client and server support this capability. The server must register or advertise the corresponding workspace folder capability, then handle change notifications according to the protocol.
 
-Initialize chỉ thiết lập trạng thái ban đầu; nó không có nghĩa workspace bất biến trong toàn bộ vòng đời session.
+Initialize only sets the initial state; it does not imply the workspace is immutable for the entire session lifetime.
 
 ## 6. Client capabilities
 
-Trường capabilities trong InitializeParams mô tả những tính năng mà client có thể xử lý. Server dùng thông tin này để quyết định capability nào có thể cung cấp và cách gửi dữ liệu.
+The `capabilities` field in `InitializeParams` describes the features the client can handle. The server uses this information to decide which capabilities to provide and how to format responses.
 
-Ví dụ rút gọn:
+Simplified example:
 
 ~~~json
 {
@@ -299,33 +299,33 @@ Ví dụ rút gọn:
 }
 ~~~
 
-Ví dụ chỉ nêu một số trường. Capability tree thực tế khá rộng và được mở rộng qua các phiên bản LSP.
+This example only shows a few fields. The actual capability tree is broad and has expanded across LSP versions.
 
-### 6.1. Vì sao client phải công bố capability?
+### 6.1. Why must the client advertise capabilities?
 
-Một server có thể hỗ trợ nhiều dạng thông tin hơn client hiển thị được. Ví dụ:
+A server may support more data formats than the client can display. For instance:
 
-- Client có thể hỗ trợ Markdown trong hover hoặc chỉ hỗ trợ plaintext.
-- Client có thể hiển thị completion item dạng snippet hoặc chỉ text đơn giản.
-- Client có thể nhận diagnostics kèm related information hoặc chỉ nhận message cơ bản.
-- Client có thể hỗ trợ dynamic registration hoặc chỉ capability tĩnh.
-- Client có thể hỗ trợ workspace folders, configuration hoặc progress.
+- A client might support Markdown in hover or only plaintext.
+- A client might display completion items as snippets or only plain text.
+- A client might accept diagnostics with related information or only basic messages.
+- A client might support dynamic registration or only static capabilities.
+- A client might support workspace folders, configuration, or progress.
 
-Server phải chọn cách phản hồi tương thích với khả năng đã công bố.
+The server must respond in a format compatible with the advertised capabilities.
 
-### 6.2. Capability không phải cấu hình tính năng của người dùng
+### 6.2. Capabilities are not user feature settings
 
-Capability mô tả client có thể xử lý điều gì, không nhất thiết cho biết người dùng đã bật mọi tính năng đó. Ví dụ client hỗ trợ semantic tokens nhưng người dùng có thể tắt semantic highlighting trong giao diện. Cấu hình người dùng và capability protocol là hai khái niệm khác nhau.
+Capabilities describe what the client can technically handle, not necessarily whether the user has enabled every one of those features. For example, a client may support semantic tokens while the user disabled semantic highlighting in the UI. User configuration and protocol capabilities are distinct concepts.
 
-### 6.3. Capability lồng nhau
+### 6.3. Nested capabilities
 
-Capability được tổ chức theo nhóm như general, textDocument, workspace và experimental. Server cần đọc đúng vị trí của trường theo schema LSP. Không nên kiểm tra một boolean ở nhầm cấp hoặc suy ra capability từ việc một object cha có tồn tại.
+Capabilities are organized into groups such as `general`, `textDocument`, `workspace`, and `experimental`. The server must read fields at their exact locations according to the LSP schema. Do not check a boolean at the wrong nesting level or infer a capability merely because a parent object exists.
 
 ## 7. Server capabilities
 
-Server trả về các capability mà nó sẽ cung cấp cho phiên hiện tại. Kết quả thường nằm trong trường capabilities của InitializeResult.
+The server returns the capabilities it will provide for the current session. The result usually resides in the `capabilities` field of `InitializeResult`.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -348,45 +348,45 @@ Ví dụ:
 }
 ~~~
 
-Đây là ví dụ rút gọn. Server chỉ nên công bố những capability mà nó thực sự triển khai và có thể duy trì trong phiên.
+This is a simplified example. The server should only advertise capabilities it genuinely implements and can sustain throughout the session.
 
-Một số nhóm capability thường gặp:
+Some common capability groups:
 
-| Nhóm | Ví dụ |
+| Group | Example |
 |---|---|
-| Đồng bộ văn bản | textDocumentSync |
-| Điều hướng | definitionProvider, referencesProvider, implementationProvider |
-| Thông tin ngữ cảnh | hoverProvider, signatureHelpProvider |
-| Hoàn thành | completionProvider |
-| Phân tích và sửa mã | codeActionProvider, renameProvider |
-| Cấu trúc tài liệu | documentSymbolProvider, foldingRangeProvider |
-| Định dạng | documentFormattingProvider, documentRangeFormattingProvider |
-| Phân tích nâng cao | semanticTokensProvider, inlayHintProvider |
-| Workspace | workspaceSymbolProvider, executeCommandProvider |
+| Text synchronization | `textDocumentSync` |
+| Navigation | `definitionProvider`, `referencesProvider`, `implementationProvider` |
+| Contextual information | `hoverProvider`, `signatureHelpProvider` |
+| Completion | `completionProvider` |
+| Analysis and code fixes | `codeActionProvider`, `renameProvider` |
+| Document structure | `documentSymbolProvider`, `foldingRangeProvider` |
+| Formatting | `documentFormattingProvider`, `documentRangeFormattingProvider` |
+| Advanced analysis | `semanticTokensProvider`, `inlayHintProvider` |
+| Workspace | `workspaceSymbolProvider`, `executeCommandProvider` |
 
-Danh sách này chỉ là ví dụ về các khả năng phổ biến, không phải danh sách bắt buộc.
+This list only gives examples of common capabilities, not a mandatory set.
 
-### 7.1. Công bố đúng capability
+### 7.1. Advertising capabilities accurately
 
-Nếu server khai báo hoverProvider là true, client có thể gửi textDocument/hover. Nếu server không có handler tương ứng nhưng vẫn công bố capability, client có thể gửi request mà server không xử lý đúng.
+If the server declares `hoverProvider` as `true`, the client may send `textDocument/hover`. If the server has no corresponding handler yet still advertises the capability, the client will send requests the server cannot handle properly.
 
-Ngược lại, nếu server triển khai một tính năng nhưng không công bố capability theo cách protocol yêu cầu, client có thể không bao giờ gọi tính năng đó.
+Conversely, if the server implements a feature without advertising the capability as required by the protocol, the client may never invoke that feature.
 
-### 7.2. Static capability và dynamic registration
+### 7.2. Static capabilities and dynamic registration
 
-Một số tính năng có thể được công bố ngay trong InitializeResult. Một số tính năng khác có thể được đăng ký động sau đó nếu client hỗ trợ dynamic registration.
+Some features can be advertised immediately in `InitializeResult`. Other features can be registered dynamically later if the client supports dynamic registration.
 
-Ví dụ, server có thể đăng ký formatter cho một loại tài liệu hoặc một workspace cụ thể sau khi nhận cấu hình. Client cần quảng bá dynamicRegistration tương ứng; server không được tự ý gửi registration mà client không hỗ trợ.
+For example, the server might register a formatter for a specific document type or workspace after receiving configuration. The client must advertise the corresponding `dynamicRegistration` support; the server must not unilaterally send registrations the client does not support.
 
-### 7.3. Capability phụ thuộc workspace
+### 7.3. Workspace-dependent capabilities
 
-Server có thể có khả năng chung nhưng chỉ bật một số tính năng khi workspace chứa cấu hình hoặc dependency phù hợp. Khi capability được công bố tĩnh, cần bảo đảm nó hoạt động đúng cho phiên. Nếu cần bật/tắt theo tài liệu hoặc workspace, dynamic registration có thể là cách biểu diễn phù hợp khi được hỗ trợ.
+A server might have general capabilities but only enable certain features when the workspace contains matching configuration or dependencies. When a capability is statically advertised, it must work properly for the session. If per-document or per-workspace toggling is needed, dynamic registration can be an appropriate representation when supported.
 
 ## 8. InitializeResult
 
-Sau khi đọc InitializeParams và chuẩn bị trạng thái, server trả về **InitializeResult**. Thành phần chính là server capabilities; server có thể kèm thông tin server và dữ liệu experimental theo schema protocol.
+After reading `InitializeParams` and preparing state, the server returns **InitializeResult**. Its primary component is `capabilities`; the server may also include `serverInfo` and `experimental` data according to the protocol schema.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -408,31 +408,31 @@ Ví dụ:
 
 ### 8.1. capabilities
 
-Đây là phần quan trọng nhất của InitializeResult. Nó cho client biết các request, notification hoặc hành vi mà server hỗ trợ trong phiên.
+This is the most critical part of `InitializeResult`. It informs the client which requests, notifications, or behaviors the server supports in the session.
 
-Server cần bảo đảm capability công bố phù hợp với:
+The server must ensure advertised capabilities align with:
 
-- Các handler đã được đăng ký.
-- Phiên bản protocol.
+- Registered handlers.
+- Protocol version.
 - Client capabilities.
-- Cấu hình runtime.
-- Trạng thái khởi tạo thành công.
+- Runtime configuration.
+- Successful initialization state.
 
 ### 8.2. serverInfo
 
-serverInfo có thể cung cấp tên và phiên bản server. Nó hữu ích cho diagnostics, log, báo lỗi và hỗ trợ tương thích. Đây là metadata nhận diện, không phải cơ chế thương lượng phiên bản duy nhất.
+`serverInfo` can provide the server name and version. It is useful for diagnostics, logs, error reporting, and compatibility support. It is identifying metadata, not the sole mechanism for version negotiation.
 
 ### 8.3. experimental
 
-Một số implementation có thể sử dụng trường experimental cho tính năng thử nghiệm. Client và server phải thống nhất schema riêng. Không nên đặt tính năng cốt lõi hoặc hợp đồng ổn định vào trường này nếu đã có capability chuẩn tương ứng.
+Some implementations may use the `experimental` field for experimental features. Client and server must agree on a custom schema. Core features or stable contracts should not be placed in this field if standard capabilities already exist for them.
 
 ### 8.4. positionEncoding
 
-Trong các phiên bản LSP mới, server có thể thương lượng cách biểu diễn vị trí văn bản thông qua position encoding. Nếu không thương lượng encoding khác, UTF-16 là mặc định theo đặc tả LSP. Server và client cần thống nhất cách đếm offset để range, diagnostic và edit trỏ đúng ký tự, đặc biệt với ký tự Unicode nằm ngoài Basic Multilingual Plane.
+In newer LSP versions, the server can negotiate how text positions are represented via `positionEncoding`. If no other encoding is negotiated, UTF-16 is the default according to the LSP specification. Server and client must agree on offset counting so ranges, diagnostics, and edits target the right characters, especially for Unicode characters outside the Basic Multilingual Plane.
 
-## 9. Thông báo initialized
+## 9. The initialized notification
 
-Sau khi nhận InitializeResult và áp dụng server capabilities, client gửi notification:
+After receiving `InitializeResult` and applying server capabilities, the client sends the notification:
 
 ~~~json
 {
@@ -442,34 +442,34 @@ Sau khi nhận InitializeResult và áp dụng server capabilities, client gửi
 }
 ~~~
 
-Notification này không có response vì nó là notification JSON-RPC, không phải request.
+This notification has no response because it is a JSON-RPC notification, not a request.
 
-Server có thể dùng thời điểm này để:
+The server can use this moment to:
 
-- Bắt đầu công việc nền không cần thiết phải hoàn thành trước InitializeResult.
-- Đăng ký capability động nếu client hỗ trợ.
-- Gửi thông báo trạng thái hoặc progress theo protocol.
-- Yêu cầu cấu hình workspace nếu phù hợp.
-- Bắt đầu lập chỉ mục hoặc phân tích workspace.
+- Start background work that did not need to complete before `InitializeResult`.
+- Register dynamic capabilities if supported by the client.
+- Send status notifications or progress according to the protocol.
+- Request workspace configuration if appropriate.
+- Start workspace indexing or analysis.
 
-Không nên gửi các thông điệp yêu cầu client hỗ trợ một capability trước khi handshake đã hoàn tất và capability liên quan đã được thương lượng.
+Messages that rely on the client supporting a capability should not be sent before the handshake completes and the relevant capability has been negotiated.
 
-### 9.1. Công việc khởi tạo trước và sau initialized
+### 9.1. Initialization work before and after initialized
 
-Một số công việc cần hoàn thành trước khi trả InitializeResult, ví dụ:
+Some work must complete before returning `InitializeResult`, for example:
 
-- Đọc cấu hình thiết yếu để xác định capability.
-- Chọn target hoặc dialect DSL.
-- Tạo các service cần thiết cho request đầu tiên.
-- Xác định encoding và protocol behavior.
+- Reading essential configuration to determine capabilities.
+- Selecting the DSL target or dialect.
+- Creating services needed for the first request.
+- Determining encoding and protocol behavior.
 
-Các công việc tốn thời gian như lập chỉ mục toàn bộ workspace có thể tiếp tục sau initialized nếu kiến trúc cho phép. Khi đó, server có thể cung cấp progress hoặc xử lý request trong khi index chưa hoàn tất, miễn là hành vi chưa sẵn sàng được xác định rõ.
+Time-consuming tasks such as indexing the entire workspace can continue after `initialized` if the architecture allows. In that case, the server can report progress or handle requests while indexing is incomplete, provided the not-ready behavior is well-defined.
 
-## 10. Dynamic registration sau khởi tạo
+## 10. Dynamic registration after initialization
 
-Một số capability có thể được đăng ký động sau khi phiên đã khởi tạo. Client cần công bố rằng nó hỗ trợ dynamic registration cho nhóm tương ứng.
+Some capabilities can be registered dynamically after the session is initialized. The client must advertise that it supports dynamic registration for the corresponding group.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 client capabilities:
@@ -482,27 +482,27 @@ server:
     )
 ~~~
 
-Dynamic registration hữu ích khi:
+Dynamic registration is useful when:
 
-- Capability phụ thuộc vào loại file.
-- Workspace bật hoặc tắt tính năng.
-- Server nạp extension sau khi khởi tạo.
-- Một số tài liệu có language mode khác.
-- Server cần đăng ký hoặc hủy đăng ký provider theo trạng thái dự án.
+- Capabilities depend on file types.
+- A workspace enables or disables features.
+- The server loads extensions after initialization.
+- Certain documents have different language modes.
+- The server needs to register or unregister providers based on project state.
 
-Server cần lưu registration ID để có thể unregister đúng lúc. Nếu client không hỗ trợ dynamic registration, server phải chọn capability tĩnh hoặc không cung cấp tính năng đó.
+The server must store registration IDs so it can unregister them at the right time. If the client does not support dynamic registration, the server must choose static capabilities or omit the feature.
 
-## 11. Thương lượng position encoding
+## 11. Negotiating position encoding
 
-Vị trí trong LSP được biểu diễn bằng line và character. Cách đếm character có ảnh hưởng tới range trong diagnostic, completion, text edit và selection.
+Positions in LSP are represented by `line` and `character`. How `character` is counted affects ranges in diagnostics, completion, text edits, and selections.
 
-Trong các phiên bản protocol có position encoding negotiation:
+In protocol versions with position encoding negotiation:
 
-- Client có thể quảng bá các encoding mà nó hỗ trợ.
-- Server chọn một encoding tương thích và công bố trong InitializeResult.
-- Nếu không có lựa chọn khác được thương lượng, UTF-16 là mặc định theo protocol.
+- The client can advertise the encodings it supports.
+- The server selects a compatible encoding and announces it in `InitializeResult`.
+- If no other choice is negotiated, UTF-16 is the default per protocol.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -514,21 +514,21 @@ Ví dụ:
 }
 ~~~
 
-Server có thể chọn một encoding được cả hai bên hỗ trợ. Cần dùng cùng encoding trong mọi thông điệp chứa position hoặc range của phiên.
+The server can pick an encoding supported by both sides. The same encoding must be used in every message containing a position or range during the session.
 
-### 11.1. Vì sao Unicode làm vấn đề này quan trọng?
+### 11.1. Why does Unicode make this important?
 
-Một ký tự nhìn thấy trên màn hình có thể chiếm nhiều code unit hoặc byte. Ví dụ, emoji hoặc ký tự ngoài BMP có độ dài khác nhau khi đếm theo UTF-8, UTF-16 và Unicode scalar value. Nếu server và client dùng cách đếm khác nhau, một text edit có thể thay nhầm vị trí.
+A visible character on screen can occupy multiple code units or bytes. For example, an emoji or a character outside the BMP has different lengths when counted in UTF-8, UTF-16, and Unicode scalar values. If the server and client use different counting methods, a text edit can modify the wrong location.
 
-### 11.2. Tránh tự tính offset theo byte
+### 11.2. Avoid calculating offsets directly in bytes
 
-Không nên dùng chỉ số byte UTF-8 làm character offset nếu phiên đang dùng UTF-16. Server nên có abstraction position conversion và kiểm thử với chuỗi chứa dấu tiếng Việt, combining mark và emoji.
+Do not use UTF-8 byte indices as character offsets if the session uses UTF-16. The server should have a position conversion abstraction and test it with strings containing Vietnamese diacritics, combining marks, and emojis.
 
-## 12. Cấu hình ban đầu và cấu hình thay đổi
+## 12. Initial configuration and changing configuration
 
-InitializeParams có initializationOptions cho cấu hình riêng. Tuy nhiên, nhiều cấu hình có thể thay đổi trong lúc phiên hoạt động và cần cơ chế workspace/configuration hoặc didChangeConfiguration theo khả năng client.
+`InitializeParams` provides `initializationOptions` for custom settings. However, many settings can change while the session is active and require `workspace/configuration` or `didChangeConfiguration` depending on client capabilities.
 
-Ví dụ options ban đầu:
+Initial options example:
 
 ~~~json
 {
@@ -537,7 +537,7 @@ Ví dụ options ban đầu:
 }
 ~~~
 
-Ví dụ cấu hình workspace có thể được yêu cầu sau:
+Workspace configuration example that may be requested later:
 
 ~~~json
 {
@@ -548,138 +548,138 @@ Ví dụ cấu hình workspace có thể được yêu cầu sau:
 }
 ~~~
 
-Server nên phân biệt:
+The server should distinguish between:
 
-- Cấu hình bắt buộc để dựng session.
-- Cấu hình có thể đọc sau khi initialized.
-- Cấu hình có thể thay đổi và cần refresh analysis.
-- Cấu hình riêng của từng workspace folder.
-- Cấu hình riêng của từng document nếu DSL cho phép.
+- Configuration required to set up the session.
+- Configuration that can be read after `initialized`.
+- Configuration that can change and requires refreshing analysis.
+- Configuration specific to each workspace folder.
+- Configuration specific to individual documents if the DSL permits.
 
-Khi cấu hình thay đổi, server cần xác định tài liệu hoặc cache nào bị ảnh hưởng và chạy lại phân tích tương ứng.
+When configuration changes, the server must determine which documents or caches are affected and re-run the corresponding analysis.
 
-## 13. Khởi tạo workspace và indexing
+## 13. Workspace initialization and indexing
 
-Language server cho DSL thường cần tìm module, schema, import và dependency trong workspace. Công việc này có thể bắt đầu trong initialization hoặc sau initialized.
+A language server for a DSL often needs to locate modules, schemas, imports, and dependencies in the workspace. This work can begin during initialization or after `initialized`.
 
-Một trình tự khả thi:
+A possible sequence:
 
-1. Đọc workspace folders.
-2. Nạp cấu hình cấp workspace.
-3. Xác định file pattern và dialect.
-4. Tạo project model.
-5. Quét manifest và module metadata.
-6. Lập chỉ mục symbol.
-7. Phân tích dependency.
-8. Sẵn sàng cung cấp navigation và completion đầy đủ.
+1. Read workspace folders.
+2. Load workspace-level configuration.
+3. Determine file patterns and dialect.
+4. Build the project model.
+5. Scan manifests and module metadata.
+6. Index symbols.
+7. Analyze dependencies.
+8. Become ready to provide full navigation and completion.
 
-### 13.1. Indexing không nên chặn handshake quá lâu
+### 13.1. Indexing should not block the handshake for too long
 
-Nếu workspace lớn, lập chỉ mục toàn bộ trước khi trả InitializeResult có thể làm client chờ lâu hoặc timeout. Server nên chỉ làm những việc cần thiết để xác định capability và cấu hình ban đầu, sau đó chạy indexing nền nếu có thể.
+If the workspace is large, indexing everything before returning `InitializeResult` can make the client wait too long or time out. The server should do only what is necessary to determine capabilities and initial configuration, then run indexing in the background if possible.
 
-### 13.2. Request đến khi indexing chưa hoàn tất
+### 13.2. Requests arriving while indexing is incomplete
 
-Client có thể gửi didOpen hoặc request khác ngay sau initialized trong khi indexing vẫn chạy. Server cần có chính sách:
+The client may send `didOpen` or other requests immediately after `initialized` while indexing is still running. The server needs a policy:
 
-- Trả kết quả cục bộ từ document hiện tại.
-- Chờ phần index cần thiết trong giới hạn thời gian.
-- Trả kết quả một phần nếu tính năng cho phép.
-- Gửi progress để client biết trạng thái.
-- Cập nhật kết quả khi index hoàn tất.
+- Return local results from the current document.
+- Wait for the needed portion of the index within a time limit.
+- Return partial results if the feature allows.
+- Send progress so the client knows the status.
+- Update results once indexing completes.
 
-Không nên trả kết quả sai chỉ vì index chưa sẵn sàng.
+Avoid returning incorrect results simply because the index is not ready yet.
 
-### 13.3. Nhiều workspace folder
+### 13.3. Multiple workspace folders
 
-Mỗi folder có thể có cấu hình, module root hoặc dialect riêng. Server cần quản lý project context theo URI và không dùng một global root duy nhất nếu client mở nhiều workspace.
+Each folder may have its own configuration, module roots, or dialect. The server must manage project context by URI and not use a single global root if the client opens multiple workspaces.
 
-## 14. Khởi tạo và capability của một DSL Language Server
+## 14. Initialization and capabilities of a DSL Language Server
 
-Một server cho DSL có thể cung cấp các tính năng sau:
+A server for a DSL may provide the following features:
 
-| Tính năng | Capability LSP tương ứng |
+| Feature | Corresponding LSP capability |
 |---|---|
-| Đồng bộ source text | textDocumentSync |
-| Hoàn thành keyword, symbol | completionProvider |
-| Hiển thị kiểu và documentation | hoverProvider |
-| Đi tới khai báo | definitionProvider |
-| Tìm nơi sử dụng | referencesProvider |
-| Rename symbol | renameProvider |
-| Hiển thị diagnostics | publishDiagnostics qua text synchronization/analysis |
-| Quick fix | codeActionProvider |
-| Cấu trúc file/module | documentSymbolProvider |
-| Formatting | documentFormattingProvider |
-| Semantic highlighting | semanticTokensProvider |
-| Inlay hints | inlayHintProvider |
+| Source text synchronization | `textDocumentSync` |
+| Keyword and symbol completion | `completionProvider` |
+| Type and documentation display | `hoverProvider` |
+| Go to declaration | `definitionProvider` |
+| Find usages | `referencesProvider` |
+| Rename symbol | `renameProvider` |
+| Display diagnostics | `publishDiagnostics` via text synchronization/analysis |
+| Quick fixes | `codeActionProvider` |
+| File/module structure | `documentSymbolProvider` |
+| Formatting | `documentFormattingProvider` |
+| Semantic highlighting | `semanticTokensProvider` |
+| Inlay hints | `inlayHintProvider` |
 
-Server không nhất thiết phải hỗ trợ tất cả. Capability set nên phản ánh implementation thực tế và mức trưởng thành của từng tính năng.
+The server does not have to support all of them. The capability set should reflect the actual implementation and maturity of each feature.
 
-### 14.1. Capability theo loại tài liệu
+### 14.1. Capabilities by document type
 
-Một DSL có thể có nhiều loại file:
+A DSL may have several file types:
 
-- File source chính.
-- File schema.
-- File manifest.
-- File template.
-- File generated hoặc embedded DSL.
+- Primary source files.
+- Schema files.
+- Manifest files.
+- Template files.
+- Generated or embedded DSL files.
 
-Server cần xác định language ID và file scheme phù hợp. Capability có thể áp dụng theo selector hoặc registration options tùy tính năng và protocol version.
+The server needs to identify the appropriate language IDs and file schemes. Capabilities can be applied via selectors or registration options depending on the feature and protocol version.
 
-### 14.2. Capability phụ thuộc extension
+### 14.2. Extension-dependent capabilities
 
-Nếu một plugin bổ sung completion hoặc semantic tokens, server có thể thêm capability tương ứng khi plugin đã được nạp. Nếu việc nạp plugin diễn ra sau initialized, cần dynamic registration khi client hỗ trợ.
+If a plugin adds completion or semantic tokens, the server can add the corresponding capability once the plugin is loaded. If plugin loading happens after `initialized`, dynamic registration is required when the client supports it.
 
-## 15. Xử lý lỗi trong quá trình khởi tạo
+## 15. Error handling during initialization
 
-Khởi tạo có thể thất bại vì:
+Initialization can fail due to:
 
-- InitializeParams không hợp lệ.
-- Client dùng phiên bản hoặc cấu trúc protocol không được hỗ trợ.
-- Options riêng sai kiểu hoặc giá trị.
-- Cấu hình thiết yếu không thể đọc.
-- Workspace URI không hợp lệ.
-- Runtime dependency không có.
-- Server không thể khởi tạo service bắt buộc.
+- Invalid `InitializeParams`.
+- Client using an unsupported protocol version or structure.
+- Custom options having invalid types or values.
+- Unreadable essential configuration.
+- Invalid workspace URI.
+- Missing runtime dependency.
+- Server unable to initialize a mandatory service.
 
-Server cần trả JSON-RPC error response phù hợp thay vì im lặng đóng kết nối hoặc trả InitializeResult không nhất quán.
+The server must return an appropriate JSON-RPC error response instead of silently closing the connection or returning an inconsistent `InitializeResult`.
 
-### 15.1. Lỗi có thể retry
+### 15.1. Retryable errors
 
-Protocol có cơ chế biểu diễn lỗi khởi tạo và thông tin retry trong những trường hợp được định nghĩa. Server chỉ nên cho phép retry khi trạng thái có thể được làm sạch và việc gửi initialize lại là hợp lệ theo hợp đồng. Không nên dùng retry như cách che giấu lỗi cấu hình cố định.
+The protocol has a mechanism for representing initialization errors and retry information in defined cases. The server should only allow retries when state can be cleaned up and re-sending `initialize` is valid under the contract. Do not use retry as a way to hide permanent configuration errors.
 
-### 15.2. Không để lại trạng thái nửa khởi tạo
+### 15.2. Do not leave half-initialized state
 
-Nếu khởi tạo thất bại sau khi đã mở file, tạo thread hoặc cấp tài nguyên, server cần giải phóng chúng. Một lần retry không nên kế thừa cache hoặc transaction context lỗi từ lần trước.
+If initialization fails after opening files, spawning threads, or allocating resources, the server must release them. A retry must not inherit caches or corrupt transaction contexts from the previous attempt.
 
-### 15.3. Diagnostics và log
+### 15.3. Diagnostics and logs
 
-Log nên ghi:
+Logs should record:
 
-- Client name/version nếu có.
-- Protocol mode hoặc version được hỗ trợ.
-- Workspace URI đã được chấp nhận.
-- Lý do initialize thất bại.
-- Service hoặc dependency không thể khởi tạo.
+- Client name/version if available.
+- Supported protocol mode or version.
+- Accepted workspace URIs.
+- Reason `initialize` failed.
+- Services or dependencies that failed to initialize.
 
-Không nên ghi toàn bộ initializationOptions nếu chúng có thể chứa đường dẫn nhạy cảm, token hoặc thông tin xác thực.
+Do not log the entirety of `initializationOptions` if they may contain sensitive paths, tokens, or credentials.
 
-## 16. Các quy tắc trạng thái trước và sau initialize
+## 16. State rules before and after initialize
 
-Server cần xử lý đúng các thông điệp đến sai thời điểm.
+The server must handle out-of-order messages properly.
 
-Ví dụ:
+For example:
 
-- Request hover trước khi initialize hoàn tất: chưa thể xử lý như phiên Running.
-- Notification initialized trước khi có InitializeResult: sai thứ tự.
-- Request initialize lặp lại trên cùng session: cần xử lý theo quy tắc protocol và kiến trúc session, không tự tạo một trạng thái chồng lấn.
-- Request thông thường sau shutdown: không được xử lý như phiên đang hoạt động.
+- A hover request before initialization completes: cannot be processed as if in the `Running` session state.
+- An `initialized` notification before `InitializeResult`: out of order.
+- Repeated `initialize` requests on the same session: must be handled according to protocol rules and session architecture without creating overlapping states.
+- Regular requests after `shutdown`: must not be processed as an active session.
 
-LSP có các mã lỗi và quy tắc JSON-RPC cho những trường hợp protocol không hợp lệ. Implementation nên dùng error handling theo đặc tả thay vì tự tạo response không chuẩn.
+LSP defines error codes and JSON-RPC rules for such invalid protocol cases. Implementations should use specification-compliant error handling rather than inventing non-standard responses.
 
-### 16.1. Một state machine trong code
+### 16.1. A state machine in code
 
-Ví dụ mã giả:
+Pseudocode example:
 
 ~~~text
 onMessage(message):
@@ -702,11 +702,11 @@ onMessage(message):
             rejectOrIgnoreAccordingToProtocol(message)
 ~~~
 
-Đây là phác thảo. Server thực tế cần phân biệt request, response và notification, cũng như các thông điệp đặc biệt được protocol cho phép ở từng trạng thái.
+This is an outline. A real server must distinguish requests, responses, and notifications, as well as special messages permitted by the protocol in each state.
 
-## 17. Ví dụ initialize handshake hoàn chỉnh
+## 17. Complete initialize handshake example
 
-### 17.1. Client gửi initialize
+### 17.1. Client sends initialize
 
 ~~~json
 {
@@ -743,7 +743,7 @@ onMessage(message):
 }
 ~~~
 
-### 17.2. Server trả InitializeResult
+### 17.2. Server returns InitializeResult
 
 ~~~json
 {
@@ -770,7 +770,7 @@ onMessage(message):
 }
 ~~~
 
-### 17.3. Client gửi initialized
+### 17.3. Client sends initialized
 
 ~~~json
 {
@@ -780,7 +780,7 @@ onMessage(message):
 }
 ~~~
 
-Sau đó client có thể mở tài liệu:
+Afterward, the client can open a document:
 
 ~~~json
 {
@@ -797,11 +797,11 @@ Sau đó client có thể mở tài liệu:
 }
 ~~~
 
-Server dùng document text cùng workspace model đã khởi tạo để phân tích và có thể gửi publishDiagnostics nếu capability và trạng thái cho phép.
+The server uses the document text along with the initialized workspace model to analyze it and can send `publishDiagnostics` if capabilities and state allow.
 
-## 18. Ví dụ xử lý initialize trong server
+## 18. Example initialize handling in the server
 
-Mã giả sau minh họa trách nhiệm của handler:
+The following pseudocode illustrates the handler's responsibilities:
 
 ~~~text
 handleInitialize(params):
@@ -838,32 +838,32 @@ handleInitialize(params):
     )
 ~~~
 
-Handler không nên chỉ trả một object capability tĩnh mà không kiểm tra môi trường. Nếu parser, indexer hoặc provider chưa được tạo, server có thể công bố capability không hoạt động.
+The handler should not simply return a static capability object without checking the environment. If the parser, indexer, or provider has not been created, the server could advertise a non-functional capability.
 
-### 18.1. Phân chia trách nhiệm trong implementation
+### 18.1. Separating responsibilities in implementation
 
-Có thể tách các phần:
+The responsibilities can be split into:
 
-- Protocol decoder xác thực JSON-RPC envelope.
-- Initialize handler đọc params.
-- Capability negotiator tính giao của khả năng client/server.
-- Workspace manager dựng project context.
-- Configuration loader xác thực options.
-- Service container tạo các service cần thiết.
-- Session manager lưu trạng thái và metadata.
+- Protocol decoder validating the JSON-RPC envelope.
+- Initialize handler reading `params`.
+- Capability negotiator computing the intersection of client/server capabilities.
+- Workspace manager building the project context.
+- Configuration loader validating options.
+- Service container instantiating required services.
+- Session manager storing state and metadata.
 
-Tách trách nhiệm giúp kiểm thử từng phần và tránh một handler khởi tạo quá nhiều logic không liên quan.
+Separating responsibilities helps test each piece individually and prevents one handler from initializing too much unrelated logic.
 
-## 19. Capability negotiation như một phép giao
+## 19. Capability negotiation as an intersection
 
-Một cách suy nghĩ hữu ích là capability được sử dụng trong phiên phải phù hợp đồng thời với:
+A useful way to think about capabilities used in a session is that they must simultaneously satisfy:
 
-1. Server có implementation.
-2. Client có khả năng tiếp nhận.
-3. Protocol version cho phép.
-4. Cấu hình và workspace hiện tại bật tính năng.
+1. The server has an implementation.
+2. The client is capable of receiving it.
+3. The protocol version permits it.
+4. Current configuration and workspace enable the feature.
 
-Có thể mô tả:
+This can be described as:
 
 \[
 C_{\text{session}} =
@@ -873,15 +873,15 @@ C_{\text{server}}
 \cap C_{\text{configuration}}
 \]
 
-Đây là mô hình khái niệm, không phải phép toán literal trong protocol. Một số capability được công bố theo cấu trúc riêng, một số có thể được đăng ký động. Tuy nhiên, mô hình này nhấn mạnh rằng server không nên công bố tính năng chỉ vì code handler tồn tại.
+This is a conceptual model, not a literal operation in the protocol. Some capabilities are advertised in specific structures, and some can be dynamically registered. However, this model emphasizes that the server should not advertise a feature merely because handler code exists.
 
-Ví dụ, server có semantic tokens provider nhưng client không hỗ trợ loại token hoặc registration mode cần thiết. Server phải chọn cấu hình tương thích hoặc không bật provider trong session.
+For example, the server has a semantic tokens provider, but the client does not support the required token types or registration mode. The server must choose a compatible configuration or leave the provider disabled for the session.
 
-## 20. Multi-root workspace và session context
+## 20. Multi-root workspaces and session context
 
-Với client hỗ trợ nhiều workspace folder, server cần thiết kế project context sao cho request có thể được định tuyến đúng.
+With clients supporting multiple workspace folders, the server needs to design project contexts so requests can be routed accurately.
 
-Ví dụ:
+Example:
 
 ~~~text
 Session
@@ -893,160 +893,160 @@ Session
     └── project index
 ~~~
 
-Một tài liệu mở có URI thuộc folder nào thì server cần xác định project context tương ứng. Nếu file nằm ngoài mọi folder, server có thể xử lý theo chế độ standalone hoặc chính sách đã định.
+When an open document's URI belongs to a folder, the server must determine the corresponding project context. If a file lies outside all folders, the server can handle it in standalone mode or according to a defined policy.
 
-### 20.1. Trùng file hoặc module
+### 20.1. Duplicate files or modules
 
-Hai workspace folder có thể cùng chứa module name hoặc file name giống nhau. Server cần định danh theo URI và project context, không chỉ dùng basename.
+Two workspace folders might both contain the same module name or file name. The server must identify resources by URI and project context, not by basename alone.
 
-### 20.2. Workspace folder thay đổi
+### 20.2. Workspace folder changes
 
-Khi client thêm hoặc xóa folder, server cần cập nhật index, module resolution và diagnostics. Những tài liệu đang mở có thể cần được resolve lại nếu dependency graph thay đổi.
+When the client adds or removes folders, the server must update the index, module resolution, and diagnostics. Open documents may need to be re-resolved if the dependency graph changes.
 
-## 21. Security và trust boundary khi khởi tạo
+## 21. Security and trust boundary during initialization
 
-InitializeParams đến từ client và phải được xem là input cần xác thực. Các trường có thể chứa URI, đường dẫn, options hoặc metadata không đáng tin cậy.
+`InitializeParams` originates from the client and must be treated as input requiring validation. Fields may contain untrusted URIs, paths, options, or metadata.
 
-Các nguyên tắc:
+Principles:
 
-- Validate URI scheme và path.
-- Không thực thi command chỉ vì options yêu cầu.
-- Không tải plugin tùy ý từ đường dẫn client gửi.
-- Giới hạn kích thước và độ sâu dữ liệu options.
-- Không ghi secret hoặc token vào log.
-- Áp dụng quyền filesystem và network của process.
-- Kiểm tra symlink và path traversal nếu server đọc file trong workspace.
-- Không coi workspace root là ranh giới bảo mật tuyệt đối.
+- Validate URI schemes and paths.
+- Do not execute commands merely because options request them.
+- Do not load arbitrary plugins from paths sent by the client.
+- Limit size and depth of options data.
+- Do not log secrets or tokens.
+- Enforce process filesystem and network permissions.
+- Check for symlinks and path traversal if the server reads files in the workspace.
+- Do not treat the workspace root as an absolute security boundary.
 
-Nếu server hỗ trợ extension hoặc command execution, capability đó cần được kiểm soát riêng. Khởi tạo phiên không nên trở thành con đường để client gửi cấu hình làm server thực thi mã tùy ý.
+If the server supports extensions or command execution, that capability must be controlled separately. Session initialization should not become an avenue for a client to send configuration that causes the server to execute arbitrary code.
 
-## 22. Hiệu năng và khả năng phục hồi khi khởi tạo
+## 22. Performance and resilience during initialization
 
-Khởi tạo cần đủ nhanh để editor không bị treo, nhưng vẫn phải thiết lập trạng thái nhất quán.
+Initialization needs to be fast enough that the editor does not hang, while still establishing a consistent state.
 
-### 22.1. Phân biệt critical path và background work
+### 22.1. Distinguishing the critical path from background work
 
-Critical path thường gồm:
+The critical path typically includes:
 
-- Parse và validate params.
-- Chọn protocol behavior.
-- Nạp cấu hình bắt buộc.
-- Tạo các service tối thiểu.
-- Tính server capabilities.
+- Parsing and validating params.
+- Selecting protocol behavior.
+- Loading mandatory configuration.
+- Creating minimal required services.
+- Computing server capabilities.
 
-Background work có thể gồm:
+Background work can include:
 
-- Quét toàn bộ workspace.
-- Lập chỉ mục symbol.
-- Tính dependency graph lớn.
-- Tải metadata không bắt buộc.
-- Xây cache.
+- Scanning the entire workspace.
+- Indexing symbols.
+- Computing large dependency graphs.
+- Loading optional metadata.
+- Building caches.
 
 ### 22.2. Progress
 
-Nếu client hỗ trợ work-done progress, server có thể báo tiến độ indexing hoặc setup. Progress nên phản ánh công việc thực tế, không phát thông báo giả chỉ để giữ giao diện hoạt động.
+If the client supports work-done progress, the server can report indexing or setup progress. Progress should reflect actual work rather than emitting fake notifications just to keep the UI looking busy.
 
 ### 22.3. Cache
 
-Server có thể tái sử dụng cache giữa các phiên nếu cache được gắn với workspace identity, cấu hình, phiên bản compiler và dependency. Không nên dùng cache cũ khi dialect hoặc project configuration đã thay đổi.
+The server can reuse caches across sessions if the cache is keyed by workspace identity, configuration, compiler version, and dependencies. Do not reuse stale caches when the dialect or project configuration has changed.
 
-### 22.4. Phục hồi khi service phụ trợ lỗi
+### 22.4. Recovery when auxiliary services fail
 
-Nếu indexer không khởi động được nhưng parser và diagnostics cơ bản vẫn hoạt động, server có thể chạy ở chế độ giảm tính năng nếu hợp đồng cho phép. Khi đó, InitializeResult phải phản ánh đúng capability thực tế. Nếu service bắt buộc không thể khởi tạo, server nên trả lỗi initialize.
+If the indexer fails to start while the parser and basic diagnostics still work, the server can run in a degraded mode if the contract allows. In that case, `InitializeResult` must accurately reflect the actual capabilities. If an essential service cannot be initialized, the server should return an `initialize` error.
 
-## 23. Kiểm thử quá trình khởi tạo
+## 23. Testing the initialization process
 
-Kiểm thử initialization tập trung vào handshake, trạng thái và capability negotiation.
+Initialization testing focuses on the handshake, state machine, and capability negotiation.
 
-### 23.1. Kiểm thử params hợp lệ
+### 23.1. Valid params tests
 
-- Client cung cấp một workspace folder.
-- Client cung cấp nhiều workspace folder.
-- Client không cung cấp workspace root.
-- processId là null.
-- clientInfo hoặc locale bị thiếu.
-- initializationOptions rỗng hoặc chứa giá trị hợp lệ.
+- Client provides one workspace folder.
+- Client provides multiple workspace folders.
+- Client provides no workspace root.
+- `processId` is `null`.
+- `clientInfo` or `locale` is missing.
+- `initializationOptions` is empty or contains valid values.
 
-### 23.2. Kiểm thử capability
+### 23.2. Capability tests
 
-- Client hỗ trợ snippet và server công bố completion tương ứng.
-- Client chỉ hỗ trợ plaintext và hover không gửi Markdown không được quảng bá.
-- Client không hỗ trợ dynamic registration.
-- Server không công bố capability khi provider chưa sẵn sàng.
-- Position encoding được thương lượng nhất quán.
+- Client supports snippets and server advertises completion accordingly.
+- Client supports plaintext only and hover does not send or advertise Markdown.
+- Client does not support dynamic registration.
+- Server does not advertise capabilities when a provider is not ready.
+- Position encoding is negotiated consistently.
 
-### 23.3. Kiểm thử lifecycle
+### 23.3. Lifecycle tests
 
-- initialize là request đầu tiên.
-- initialized chỉ được xử lý sau InitializeResult.
-- Request thông thường trước khi Running được xử lý theo protocol error policy.
-- shutdown và exit đi đúng thứ tự.
-- Lỗi initialize giải phóng tài nguyên.
-- Retry chỉ xảy ra khi được cho phép.
+- `initialize` is the first request.
+- `initialized` is only processed after `InitializeResult`.
+- Regular requests before `Running` are handled according to protocol error policy.
+- `shutdown` and `exit` follow the proper sequence.
+- `initialize` failure releases resources.
+- Retries occur only when permitted.
 
-### 23.4. Kiểm thử workspace
+### 23.4. Workspace tests
 
-- URI có dấu cách và Unicode.
-- URI trên Windows và Unix.
-- Nhiều root có module trùng tên.
-- Workspace folder được thêm hoặc xóa.
-- File nằm ngoài workspace.
+- URIs with spaces and Unicode.
+- URIs on Windows and Unix.
+- Multiple roots with identically named modules.
+- Workspace folders added or removed.
+- Files located outside the workspace.
 
-### 23.5. Kiểm thử tích hợp với client
+### 23.5. Integration tests with a client
 
-Một test tích hợp nên khởi chạy server qua transport thật, gửi initialize request, kiểm tra response, gửi initialized và gọi ít nhất một tính năng đã công bố. Test này xác nhận handshake không chỉ đúng ở cấp object mà còn hoạt động qua framing và JSON-RPC.
+An integration test should start the server over a real transport, send an `initialize` request, verify the response, send `initialized`, and invoke at least one advertised feature. This test confirms the handshake is not only correct at the object level but also works over framing and JSON-RPC.
 
-## 24. Những lỗi thiết kế thường gặp
+## 24. Common design mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Mitigation |
 |---|---|---|
-| Xử lý request nghiệp vụ trước initialized | Session ở trạng thái chưa sẵn sàng | Dùng state machine và kiểm tra lifecycle |
-| Coi rootUri luôn có giá trị | Lỗi khi client không mở workspace | Hỗ trợ null và workspaceFolders |
-| Chỉ hỗ trợ một workspace root | Phân tích sai multi-root project | Quản lý context theo workspace folder |
-| Công bố mọi server capability | Client gọi provider chưa triển khai | Tính capability từ implementation và client support |
-| Bỏ qua client capabilities | Response không tương thích với editor | Thương lượng capability trước khi trả kết quả |
-| Dùng initializationOptions không validate | Cấu hình sai hoặc dữ liệu nguy hiểm đi vào runtime | Validate schema và giới hạn giá trị |
-| Chạy indexing lớn trước response | Editor chờ initialize quá lâu | Tách critical setup và background indexing |
-| Dùng sai position encoding | Diagnostics và edit lệch ký tự Unicode | Thương lượng và dùng một encoding thống nhất |
-| Nạp plugin từ path không tin cậy | Có thể thực thi mã ngoài dự kiến | Trust policy và allowlist |
-| Không cleanup khi initialize lỗi | Rò rỉ thread, file handle hoặc cache | Dùng cleanup path cho trạng thái thất bại |
-| Ghi toàn bộ options vào log | Có thể lộ thông tin nhạy cảm | Redact và chỉ log metadata cần thiết |
-| Coi initialized là request | Server chờ response không tồn tại | Xử lý đúng đây là notification |
+| Handling business requests before `initialized` | Session in unready state | Use a state machine and enforce lifecycle |
+| Assuming `rootUri` always has a value | Fails when client has no open workspace | Support `null` and `workspaceFolders` |
+| Supporting only one workspace root | Mis-analyzes multi-root projects | Manage context per workspace folder |
+| Advertising all server capabilities | Client invokes unimplemented providers | Compute capabilities from implementation and client support |
+| Ignoring client capabilities | Responses incompatible with editor | Negotiate capabilities before returning results |
+| Using unvalidated `initializationOptions` | Invalid config or dangerous data enters runtime | Validate schema and constrain values |
+| Running heavy indexing before response | Editor waits too long on `initialize` | Separate critical setup and background indexing |
+| Using wrong position encoding | Diagnostics and edits misaligned on Unicode | Negotiate and use a single consistent encoding |
+| Loading plugins from untrusted paths | Arbitrary code execution risk | Enforce trust policy and allowlist |
+| Failing to clean up on `initialize` error | Leaks threads, file handles, or caches | Use cleanup path on failure state |
+| Logging entire options | May leak sensitive information | Redact and log only needed metadata |
+| Treating `initialized` as a request | Server waits for a non-existent response | Handle properly as a notification |
 
-## 25. Quy trình thiết kế initialization cho DSL Language Server
+## 25. Designing initialization for a DSL Language Server
 
-Khi triển khai khởi tạo phiên, có thể thực hiện theo các bước:
+When implementing session initialization, you can follow these steps:
 
-1. **Chọn phiên bản LSP:** xác định protocol version và tập tính năng cần hỗ trợ.
-2. **Định nghĩa session lifecycle:** Starting, Initializing, Running, ShuttingDown và các trạng thái cần thiết.
-3. **Đọc InitializeParams:** xác thực process metadata, workspace, locale, trace và options.
-4. **Thiết kế workspace model:** hỗ trợ workspaceFolders, fallback cho client cũ và chế độ không có workspace.
-5. **Xây capability negotiator:** đối chiếu client capabilities với provider thực tế.
-6. **Chọn position encoding:** áp dụng mặc định hoặc thương lượng theo protocol.
-7. **Tạo service thiết yếu:** parser, project model, configuration và các provider cần cho session.
-8. **Tạo InitializeResult:** chỉ công bố capability đã sẵn sàng và tương thích.
-9. **Xử lý initialized:** bắt đầu công việc nền và dynamic registration được phép.
-10. **Quản lý cấu hình thay đổi:** xác định phần nào cần refresh sau handshake.
-11. **Thiết kế lỗi và cleanup:** phân loại lỗi, retry policy và giải phóng tài nguyên.
-12. **Kiểm thử transport và lifecycle:** kiểm tra request/notification thực tế, workspace và Unicode positions.
+1. **Choose the LSP version:** define the protocol version and target feature set.
+2. **Define the session lifecycle:** `Starting`, `Initializing`, `Running`, `ShuttingDown`, and required states.
+3. **Read InitializeParams:** validate process metadata, workspace, locale, trace, and options.
+4. **Design the workspace model:** support `workspaceFolders`, legacy client fallbacks, and workspace-less mode.
+5. **Build a capability negotiator:** match client capabilities against actual providers.
+6. **Choose position encoding:** apply default or negotiate per protocol.
+7. **Create essential services:** parser, project model, configuration, and session providers.
+8. **Build InitializeResult:** advertise only ready and compatible capabilities.
+9. **Handle initialized:** start permitted background work and dynamic registrations.
+10. **Manage configuration changes:** determine what needs refreshing after the handshake.
+11. **Design error handling and cleanup:** error classification, retry policy, and resource release.
+12. **Test transport and lifecycle:** verify real requests/notifications, workspaces, and Unicode positions.
 
-Một tài liệu initialization nên mô tả schema options riêng, capability được hỗ trợ, phiên bản protocol, workspace behavior, encoding và trạng thái server sau mỗi thông điệp.
+An initialization specification should document custom options schemas, supported capabilities, protocol versions, workspace behavior, encoding, and server state after each message.
 
-## 26. Tiêu chí của một quá trình khởi tạo phiên tốt
+## 26. Criteria for a good session initialization process
 
-Một quá trình khởi tạo tốt hoàn tất handshake nhanh, xác định rõ môi trường workspace, thương lượng đúng capability và đưa server vào trạng thái sẵn sàng có thể dự đoán. Khi có lỗi, nó phải trả thông tin đủ rõ và giải phóng tài nguyên đã tạo.
+A good initialization process completes the handshake quickly, clearly establishes the workspace environment, negotiates capabilities accurately, and brings the server into a predictable ready state. When errors occur, it must return sufficiently clear information and release allocated resources.
 
-Các câu hỏi quan trọng:
+Key questions:
 
-- Initialize request có được xử lý trước mọi request nghiệp vụ không?
-- Server hiểu đúng phiên bản và schema InitializeParams nào?
-- WorkspaceFolders, rootUri và trường hợp không có workspace được xử lý ra sao?
-- Client capabilities được dùng để quyết định server capabilities thế nào?
-- InitializeResult chỉ công bố tính năng thực sự hoạt động không?
-- Notification initialized có được xử lý đúng là notification không?
-- Dynamic registration chỉ dùng khi client hỗ trợ không?
-- Position encoding có nhất quán với mọi range và text edit không?
-- Indexing có được tách khỏi critical path khi cần không?
-- Lỗi khởi tạo có cleanup và retry policy rõ ràng không?
+- Is the `initialize` request handled before any business requests?
+- Does the server understand the exact `InitializeParams` version and schema?
+- How are `workspaceFolders`, `rootUri`, and workspace-less cases handled?
+- How are client capabilities used to determine server capabilities?
+- Does `InitializeResult` advertise only features that genuinely work?
+- Is the `initialized` notification handled properly as a notification?
+- Is dynamic registration used only when the client supports it?
+- Is position encoding consistent across all ranges and text edits?
+- Is indexing decoupled from the critical path when needed?
+- Are initialization failures backed by clear cleanup and retry policies?
 
-Khởi tạo phiên thiết lập hợp đồng ban đầu giữa Language Client và Language Server. Khi InitializeParams, workspace context, capability negotiation, InitializeResult và notification initialized được xử lý đúng, server có thể cung cấp các tính năng DSL phù hợp với client và môi trường dự án, đồng thời duy trì một vòng đời phiên rõ ràng và có thể kiểm soát.
+Session initialization establishes the initial contract between the Language Client and Language Server. When `InitializeParams`, workspace context, capability negotiation, `InitializeResult`, and the `initialized` notification are handled properly, the server can provide DSL features tailored to the client and project environment while maintaining a clear, controllable session lifecycle.

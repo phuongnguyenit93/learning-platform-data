@@ -1,114 +1,114 @@
-# Bố trí dữ liệu nhận biết bộ nhớ đệm và hướng cache-oblivious
+# Cache-Aware and Cache-Oblivious Data Layouts
 
-> **Chương:** Dữ liệu ngoài bộ nhớ
-> **Học phần:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
+> **Chapter:** External-Memory Data
+> **Module:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
 
-Một thuật toán có thể thực hiện ít phép tính nhưng vẫn chạy chậm nếu liên tục lấy dữ liệu từ RAM hoặc thiết bị lưu trữ. CPU truy cập dữ liệu trong cache nhanh hơn nhiều so với RAM; RAM lại nhanh hơn SSD hoặc ổ đĩa. Vì vậy, khi dữ liệu lớn, cách bố trí phần tử trong bộ nhớ và thứ tự truy cập có thể quan trọng ngang với số phép toán.
+An algorithm can perform few operations yet still run slowly if it constantly fetches data from RAM or storage devices. The CPU accesses data in cache much faster than RAM; RAM in turn is faster than SSDs or hard disks. Therefore, for large datasets, how elements are laid out in memory and the order in which they are accessed can matter as much as operation counts.
 
-**Bố trí nhận biết cache** (*cache-aware layout*) chọn kích thước khối, node hoặc tile dựa trên thông số phần cứng như dung lượng cache và kích thước cache line. **Thiết kế cache-oblivious** tổ chức dữ liệu và thuật toán sao cho tận dụng được nhiều cấp bộ nhớ mà không cần biết trước các thông số đó. Cả hai hướng đều tìm cách giảm số lần chuyển dữ liệu giữa các cấp bộ nhớ.
+**Cache-aware layouts** pick block, node, or tile sizes based on hardware parameters such as cache capacity and cache line size. **Cache-oblivious designs** organize data and algorithms to exploit multiple memory levels without knowing those parameters in advance. Both approaches seek to reduce data transfers across memory tiers.
 
-Mô tả học phần: Xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Học bất biến, thao tác và độ phức tạp về thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp với từng bài toán. Bài này tập trung vào cách đặt các cấu trúc đó trong bộ nhớ để giảm cache miss và I/O.
+Module description: Build foundations in data structures through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. Learn invariants, operations, and time and space complexity to choose the structure suited to each problem. This lesson focuses on placing those structures in memory to reduce cache misses and I/O.
 
-## 1. Vì sao bố trí dữ liệu ảnh hưởng hiệu năng?
+## 1. Why Does Data Layout Affect Performance?
 
-Máy tính có nhiều cấp lưu trữ với dung lượng, độ trễ và đơn vị truyền dữ liệu khác nhau:
+Computers have multiple memory tiers with different capacities, latencies, and transfer units:
 
 ```text
 CPU registers
      |
-L1 cache  -> nhỏ, rất nhanh
+L1 cache  -> small, very fast
      |
-L2 cache  -> lớn hơn, chậm hơn
+L2 cache  -> larger, slower
      |
 L3 / shared cache
      |
 Main memory (RAM)
      |
 SSD / disk / remote storage
-     -> dung lượng lớn, chi phí truy cập cao hơn
+     -> large capacity, higher access cost
 ```
 
-Khi CPU cần một địa chỉ chưa có trong cache, phần cứng thường nạp cả một cache line chứa địa chỉ đó. Nếu chương trình tiếp tục dùng các phần tử gần nhau, một lần nạp có thể phục vụ nhiều lần đọc. Nếu chương trình nhảy ngẫu nhiên giữa các vùng nhớ xa nhau, mỗi lần truy cập có thể gây thêm cache miss.
+When the CPU needs an address not currently in cache, hardware typically loads an entire cache line containing that address. If the program continues using nearby elements, one load can serve multiple reads. If the program jumps randomly across distant memory regions, each access can trigger another cache miss.
 
-Với dữ liệu vượt quá RAM, hệ thống lưu trữ thường đọc/ghi theo block hoặc page. Đọc một record nhỏ có thể khiến cả block được chuyển vào bộ nhớ. Thuật toán nên tận dụng block đó trước khi chuyển sang block khác.
+For datasets exceeding RAM, storage systems typically read/write in blocks or pages. Reading one small record can cause an entire block to be transferred into memory. Algorithms should exploit that block before moving on to another block.
 
-### 1.1. Hai dạng locality
+### 1.1. Two Types of Locality
 
-**Temporal locality** (*tính cục bộ theo thời gian*): dữ liệu vừa được truy cập có khả năng được truy cập lại sớm. Ví dụ, một vòng lặp cập nhật cùng tile ma trận nhiều lần.
+**Temporal locality**: data just accessed is likely to be accessed again soon. For example, a loop updating the same matrix tile multiple times.
 
-**Spatial locality** (*tính cục bộ theo không gian*): dữ liệu gần địa chỉ vừa truy cập có khả năng cũng sẽ được dùng. Ví dụ, duyệt mảng tuần tự.
+**Spatial locality**: data near a recently accessed address is likely to be used soon. For example, traversing an array sequentially.
 
-Bố trí dữ liệu tốt giúp cả hai dạng locality:
+Good data layouts support both kinds of locality:
 
-- Đặt các trường thường được dùng cùng nhau gần nhau.
-- Đặt các phần tử được duyệt tuần tự trong vùng nhớ liên tục.
-- Chia dữ liệu lớn thành block vừa với cache hoặc page.
-- Tái sử dụng block trước khi chuyển sang vùng dữ liệu khác.
+- Place fields commonly used together close to each other.
+- Place elements traversed sequentially in contiguous memory.
+- Partition large datasets into cache-sized or page-sized blocks.
+- Reuse a block before moving to another data region.
 
-### 1.2. Cache hit, cache miss và cache line
+### 1.2. Cache Hits, Cache Misses, and Cache Lines
 
-- **Cache hit:** dữ liệu đã có trong cache cần dùng.
-- **Cache miss:** phải lấy dữ liệu từ cấp bộ nhớ thấp hơn.
-- **Cache line:** đơn vị phần cứng thường được nạp hoặc ghi trả giữa các cấp cache.
+- **Cache hit:** needed data is already in the target cache.
+- **Cache miss:** data must be fetched from a lower memory tier.
+- **Cache line:** hardware unit commonly loaded or written back between cache levels.
 
-Kích thước cache line phụ thuộc kiến trúc; 64 byte là giá trị thường gặp trên CPU hiện đại nhưng không phải quy luật cho mọi máy. Nếu một line có 64 byte và phần tử là int 4 byte, một line có thể chứa 16 phần tử liên tiếp.
+Cache line size depends on architecture; 64 bytes is common on modern CPUs, though not a universal rule for all machines. If a line is 64 bytes and elements are 4-byte integers, one line holds 16 consecutive elements.
 
-Một lần đọc phần tử có thể kéo theo các phần tử lân cận. Bố trí tuần tự khai thác điều này; truy cập ngẫu nhiên khó tận dụng hơn.
+Reading one element can pull in neighboring elements. Sequential layouts exploit this; random accesses have a harder time benefiting.
 
-## 2. Mô hình I/O và ký hiệu M, B
+## 2. The I/O Model and M, B Notation
 
-Để phân tích dữ liệu lớn, mô hình I/O (*external-memory model* hoặc *block-transfer model*) tách chi phí tính toán trong RAM khỏi chi phí chuyển block.
+To analyze large datasets, the I/O model (*external-memory model* or *block-transfer model*) separates in-RAM computation cost from block transfer cost.
 
-- `N`: số phần tử của dữ liệu.
-- `M`: số phần tử có thể chứa trong bộ nhớ nhanh đang xét.
-- `B`: số phần tử được truyền trong một block giữa bộ nhớ nhanh và bộ nhớ chậm.
-- `N/B`: số block cần để quét tuần tự toàn bộ dữ liệu, bỏ qua phần dư.
+- `N`: number of elements in the dataset.
+- `M`: number of elements that fit in the fast memory level under consideration.
+- `B`: number of elements transferred in one block between fast and slow memory.
+- `N/B`: number of blocks needed to scan all data sequentially, ignoring remainder.
 
-Trong mô hình này, đọc hoặc ghi một block tính là một I/O. Một thuật toán có thể làm nhiều phép tính CPU trong lúc block đã nằm trong RAM mà không phát sinh I/O mới.
+In this model, reading or writing one block counts as one I/O. An algorithm can perform many CPU computations while the block resides in RAM without incurring new I/O.
 
-Lưu ý về đơn vị: M và B phải dùng cùng đơn vị phần tử. Nếu phần tử có kích thước khác nhau, có thể định nghĩa M và B theo byte rồi quy đổi sang số phần tử tương ứng.
+Note on units: M and B must use the same element units. If elements vary in size, M and B can be defined in bytes and converted to corresponding element counts.
 
-### 2.1. Các chi phí cơ bản
+### 2.1. Basic Costs
 
-| Công việc | Số lần chuyển block điển hình |
+| Task | Typical block transfers |
 |---|---:|
-| Đọc một phần tử ngẫu nhiên trong dữ liệu đã lưu | Thường 1 block nếu block chưa ở cache |
-| Quét N phần tử liên tục | `O(1+N/B)` |
-| Ghi N phần tử tuần tự | `O(1+N/B)` |
-| Sắp xếp so sánh ngoài bộ nhớ tối ưu | `O((N/B) log_(M/B)(N/B))` trong miền tham số chuẩn |
+| Read one random element in stored data | Usually 1 block if block is not cached |
+| Scan N contiguous elements | `O(1+N/B)` |
+| Write N elements sequentially | `O(1+N/B)` |
+| Optimal external-memory comparison sort | `O((N/B) log_(M/B)(N/B))` in standard parameter regimes |
 
-Một phép truy cập ngẫu nhiên có thể chỉ lấy một phần tử nhưng vẫn kéo theo cả block. Ngược lại, quét tuần tự tận dụng gần như toàn bộ phần tử của mỗi block.
+A random access may retrieve only one element while pulling an entire block. Conversely, a sequential scan uses nearly every element in each block.
 
-### 2.2. Tall-cache assumption
+### 2.2. Tall-Cache Assumption
 
-Nhiều kết quả cache-oblivious dùng giả định *tall cache*:
+Many cache-oblivious results rely on the *tall-cache* assumption:
 
 `M = Ω(B^2)`.
 
-Ý nghĩa trực quan là bộ nhớ nhanh đủ lớn so với bình phương kích thước block. Giả định này giúp các bài toán con được chia đệ quy có thể tận dụng cache hiệu quả. Khi áp dụng một định lý I/O, cần kiểm tra giả định của định lý đó thay vì mặc định mọi kết quả đều đúng với mọi tỷ lệ M/B.
+Intuitively, fast memory is large compared to the square of the block size. This assumption enables recursively split subproblems to exploit cache efficiently. When applying an I/O theorem, check its assumptions rather than assuming every result holds for any M/B ratio.
 
-### 2.3. I/O complexity khác CPU complexity
+### 2.3. I/O Complexity Differs from CPU Complexity
 
-Một thuật toán có thể làm `O(N log N)` phép so sánh nhưng chỉ cần số block transfer thấp nếu truy cập dữ liệu có locality. Ngược lại, một thuật toán có ít phép tính có thể chậm do hàng triệu lần truy cập ngẫu nhiên.
+An algorithm can perform `O(N log N)` comparisons yet require few block transfers if its accesses have strong locality. Conversely, an algorithm with few operations can be slow due to millions of random accesses.
 
-Khi thiết kế cho dữ liệu ngoài bộ nhớ, nên phân tích cả:
+When designing for external-memory data, analyze all of:
 
-1. Số phép tính CPU.
-2. Số block transfer hoặc cache miss.
-3. Bộ nhớ phụ và số lần cấp phát.
-4. Kích thước dữ liệu thực tế so với cache, RAM và page.
+1. CPU operation counts.
+2. Block transfers or cache misses.
+3. Auxiliary memory and allocation counts.
+4. Actual dataset size relative to caches, RAM, and pages.
 
-## 3. Bố trí cache-aware
+## 3. Cache-Aware Layouts
 
-Cache-aware layout biết hoặc đo được thông số của máy đích. Thiết kế có thể chọn kích thước tile, block, node hoặc fanout dựa trên dung lượng cache và cache line.
+Cache-aware layouts know or measure parameters of the target machine. Designs can pick tile, block, node, or fanout sizes from cache capacity and cache line size.
 
-Ưu điểm là có thể điều chỉnh sát phần cứng. Nhược điểm là tham số tối ưu trên máy này có thể không tối ưu trên máy khác; khi chạy ở cấp cache khác, kích thước đã chọn có thể không còn phù hợp.
+The advantage is tight hardware tuning. The drawback is that parameters optimal for one machine may not be optimal on another; when running at a different cache level, chosen sizes may no longer fit well.
 
-### 3.1. Blocking và tiling
+### 3.1. Blocking and Tiling
 
-Blocking chia dữ liệu thành các khối nhỏ. Tiling thường dùng cho ma trận và tensor, trong đó một tile là vùng con có các phần tử gần nhau.
+Blocking divides data into small blocks. Tiling is commonly used for matrices and tensors, where a tile is a sub-region of nearby elements.
 
-Ví dụ ma trận N x N được chia thành các tile b x b:
+For example, an N x N matrix partitioned into b x b tiles:
 
 ```text
 +---------+---------+---------+
@@ -123,25 +123,25 @@ Ví dụ ma trận N x N được chia thành các tile b x b:
 +---------+---------+---------+
 ```
 
-Thay vì quét toàn bộ một chiều rồi quay lại dữ liệu đã bị đẩy khỏi cache, thuật toán xử lý một tile hoặc một nhóm tile để tái sử dụng dữ liệu đang nằm trong cache.
+Instead of scanning across an entire dimension and returning to data already evicted from cache, the algorithm processes one tile or group of tiles to reuse data still in cache.
 
-### 3.2. Chọn kích thước tile
+### 3.2. Choosing Tile Size
 
-Giả sử phép nhân ma trận cần đồng thời làm việc với một tile của A, một tile của B và một tile của C. Nếu mỗi phần tử chiếm e byte, working set gần đúng là:
+Suppose matrix multiplication works concurrently on one tile of A, one tile of B, and one tile of C. If each element occupies e bytes, the approximate working set is:
 
-`3 b^2 e` byte.
+`3 b^2 e` bytes.
 
-Nếu dung lượng cache mục tiêu là `C` byte, có thể chọn b sao cho:
+If target cache capacity is `C` bytes, b can be chosen so that:
 
 `3 b^2 e ≤ α C`
 
-với `α<1` là hệ số dự phòng cho stack, metadata, associativity, các dữ liệu khác và cache line bị lãng phí.
+where `α<1` is a safety factor accounting for stack, metadata, associativity, other data, and wasted cache lines.
 
-Đây là ước lượng khởi đầu. Kích thước tile tốt nhất còn phụ thuộc cache associativity, TLB, compiler, vectorization và thứ tự vòng lặp. Nên benchmark trên workload thật.
+This is a starting estimate. Optimal tile size also depends on cache associativity, TLB, compiler, vectorization, and loop order. Always benchmark on real workloads.
 
-### 3.3. Ví dụ C: nhân ma trận có blocking
+### 3.3. C Example: Blocked Matrix Multiplication
 
-Đoạn mã dưới đây dùng ma trận row-major, lưu liên tục theo hàng. Tham số tile do người triển khai chọn theo máy đích. Các vòng lặp giới hạn ở biên để xử lý kích thước không chia hết cho tile.
+The code below uses row-major matrices stored contiguously by row. The `tile` parameter is chosen by the implementer for the target machine. Loops clamp at boundaries to handle sizes not divisible by `tile`.
 
 ```c
 #include <stddef.h>
@@ -181,27 +181,27 @@ void matmul_blocked(
 }
 ```
 
-Để dùng hàm này, C phải được khởi tạo về 0 trước nếu cần tích ma trận thông thường. Với row-major, vòng lặp trong cùng chạy theo j, nên đọc liên tiếp các phần tử của hàng B và C. Giá trị aik được giữ trong biến scalar khi cập nhật một đoạn hàng C.
+To use this function, C must be zero-initialized beforehand for standard matrix multiplication. Under row-major order, the innermost loop runs over j, reading consecutive elements of rows of B and C. The value `aik` stays in a scalar variable while updating a slice of row C.
 
-Blocking không thay đổi kết quả toán học của phép nhân, nhưng thay đổi thứ tự truy cập bộ nhớ. Trong mô hình lý tưởng, nếu ba tile vừa cache thì dữ liệu được tái sử dụng nhiều lần trước khi bị thay ra.
+Blocking does not change the mathematical result of multiplication, yet changes memory access order. In an ideal model, if three tiles fit in cache, data is reused multiple times before eviction.
 
-### 3.4. Bố trí node cho B-tree và B+ tree
+### 3.4. Node Layout for B-Trees and B+-Trees
 
-Với dữ liệu lớn nằm trên SSD hoặc disk, B-tree/B+ tree giảm số tầng phải truy cập bằng cách đặt nhiều khóa và con trỏ trong một node.
+For large datasets on SSD or disk, B-trees/B+-trees cut the number of levels accessed by packing many keys and pointers into one node.
 
-Một node thường được thiết kế để vừa một block hoặc page. Nếu block có thể chứa khoảng B khóa/con trỏ theo mô hình đơn giản, fanout của cây là Θ(B). Chiều cao giảm còn khoảng:
+A node is usually sized to fit one block or page. If a block holds roughly B keys/pointers in a simple model, the tree's fanout is Θ(B). Height shrinks to roughly:
 
 `O(log_B N)`.
 
-B+ tree thường lưu record hoặc con trỏ record ở các leaf; leaf nối với nhau theo thứ tự khóa để hỗ trợ range scan. Một truy vấn tìm điểm cần khoảng `O(log_B N)` lần đọc node, sau đó quét k kết quả liên tiếp cần thêm khoảng `O(k/B)` block.
+B+-trees typically store records or record pointers in leaves; leaves link in key order to support range scans. A point query takes roughly `O(log_B N)` node reads, and scanning k consecutive results takes roughly `O(k/B)` more blocks.
 
-Trong thực tế, node size phải tính cả header, key, child pointer, record pointer, alignment và phần trống dành cho insert. Node không nên chỉ được chọn bằng cách lấy kích thước page chia cho kích thước khóa.
+In practice, node size must account for headers, keys, child pointers, record pointers, alignment, and free space for inserts. Node capacity should not be computed simply by dividing page size by key size.
 
-### 3.5. AoS và SoA
+### 3.5. AoS and SoA
 
-Với nhiều bản ghi có nhiều trường, hai bố trí phổ biến là:
+For many multi-field records, two common layouts are:
 
-**Array of Structures (AoS):** mỗi record chứa tất cả trường, các record đặt liên tiếp.
+**Array of Structures (AoS):** each record holds all fields, with records stored contiguously.
 
 ```c
 struct Particle {
@@ -212,7 +212,7 @@ struct Particle {
 struct Particle particles[N];
 ```
 
-**Structure of Arrays (SoA):** mỗi trường có một mảng riêng.
+**Structure of Arrays (SoA):** each field has its own array.
 
 ```c
 float x[N];
@@ -221,72 +221,72 @@ float z[N];
 float mass[N];
 ```
 
-AoS thuận tiện khi mỗi thao tác cần hầu hết trường của một record. SoA hiệu quả khi một vòng lặp chỉ xử lý một vài trường trên rất nhiều record; các giá trị cùng trường nằm liên tục, thuận lợi cho vectorization và giảm tải cache không cần thiết.
+AoS is convenient when each operation needs almost all fields of a record. SoA is efficient when a loop processes only a few fields across very many records; values of the same field lie contiguously, aiding vectorization and cutting unnecessary cache traffic.
 
-Không có bố trí tốt nhất cho mọi workload. Hãy đo các thao tác đọc/ghi phổ biến và chọn layout phù hợp.
+No layout fits all workloads best. Measure common read/write operations and choose the right layout.
 
-## 4. Cache-oblivious: không gắn với một kích thước cache cụ thể
+## 4. Cache-Oblivious: Independent of Any Specific Cache Size
 
-Cache-oblivious design không nhận M hoặc B làm tham số của thuật toán. Thay vào đó, thuật toán dùng đệ quy hoặc layout phân cấp để dữ liệu được chia thành các bài toán con ngày càng nhỏ.
+Cache-oblivious designs do not take M or B as algorithm parameters. Instead, algorithms use recursion or hierarchical layouts so data breaks down into smaller and smaller subproblems.
 
-Khi một bài toán con vừa cache, các thao tác tiếp theo trên nó được phục vụ từ cache. Thuật toán không cần biết chính xác thời điểm đó xảy ra ở kích thước nào. Cùng một cách tổ chức có thể tận dụng L1, L2, L3 và bộ nhớ ngoài.
+Once a subproblem fits in cache, subsequent operations on it are served from cache. The algorithm does not need to know the exact size at which that happens. The same organization can utilize L1, L2, L3, and external memory.
 
-### 4.1. Mô hình ideal cache
+### 4.1. The Ideal-Cache Model
 
-Phân tích cache-oblivious thường dùng mô hình ideal-cache:
+Cache-oblivious analysis typically uses the ideal-cache model:
 
-- Cache có dung lượng M và line/block size B.
-- Cache thay thế theo chính sách tối ưu (ideal replacement).
-- Thuật toán không biết M và B.
-- Kết quả thường được nêu dưới tall-cache assumption.
+- Cache has capacity M and line/block size B.
+- Cache replaces lines using an optimal (ideal) replacement policy.
+- The algorithm does not know M and B.
+- Results are typically stated under the tall-cache assumption.
 
-Đây là mô hình phân tích, không phải mô tả chính xác mọi CPU. Cache thật có associativity hữu hạn, prefetch, coherence, TLB và chính sách thay thế khác nhau. Vì vậy, cache-oblivious là cách thiết kế có bảo đảm mô hình, không phải cam kết luôn nhanh nhất trên mọi máy.
+This is an analytical model, not a literal description of every CPU. Real caches have finite associativity, prefetching, coherence, TLBs, and varying replacement policies. Thus, cache-oblivious design provides model-based guarantees, not a promise of always being fastest on every machine.
 
-### 4.2. Đệ quy phân rã bài toán
+### 4.2. Recursive Problem Decomposition
 
-Một thuật toán cache-oblivious thường:
+A cache-oblivious algorithm typically:
 
-1. Chia bài toán thành các bài toán con theo cấu trúc dữ liệu.
-2. Giải từng bài toán con đệ quy.
-3. Kết hợp kết quả.
-4. Không dùng ngưỡng dừng phụ thuộc dung lượng cache trong phần phân tích chính.
+1. Splits the problem into subproblems following data structure geometry.
+2. Solves each subproblem recursively.
+3. Combines results.
+4. Uses no cache-size-dependent stopping threshold in the main analysis.
 
-Khi kích thước bài toán con giảm đủ nhỏ, working set tự nằm trong một cấp cache. Các bài toán con tiếp tục nhỏ hơn cũng phù hợp với các cấp cache nhỏ hơn.
+As subproblem sizes shrink, working sets naturally fit into a cache level. Even smaller subproblems align with smaller cache levels.
 
-### 4.3. Cache-aware và cache-oblivious khác nhau thế nào?
+### 4.3. How Do Cache-Aware and Cache-Oblivious Differ?
 
-| Tiêu chí | Cache-aware | Cache-oblivious |
+| Criterion | Cache-aware | Cache-oblivious |
 |---|---|---|
-| Biết M, B hoặc cache line | Có hoặc được đo/ước lượng | Không |
-| Chọn tile/node size | Tham số phần cứng | Không gắn với một cache cụ thể |
-| Khả năng điều chỉnh máy đích | Có thể tinh chỉnh sát máy | Một thiết kế có thể thích nghi nhiều cấp |
-| Tính di động | Có thể cần tune lại | Ít phụ thuộc thông số máy |
-| Phân tích | Dựa trên tham số đã biết | Chứng minh theo M, B dù thuật toán không nhận chúng |
-| Chi phí triển khai | Có thể đơn giản nhưng cần tune | Thường cần đệ quy/layout phức tạp hơn |
+| Knows M, B, or cache line | Yes, or measured/estimated | No |
+| Tile/node size selection | Hardware parameters | Not tied to a specific cache |
+| Target-machine tuning | Can tune tightly to hardware | One design adapts across levels |
+| Portability | May require retuning | Less dependent on machine parameters |
+| Analysis | Based on known parameters | Proven in terms of M, B despite not taking them as inputs |
+| Implementation cost | Can be simple, though needs tuning | Often requires more complex recursion/layouts |
 
-Cache-aware không có nghĩa là thuật toán kém tổng quát; nó là lựa chọn hợp lý khi biết rõ máy đích và có thể benchmark. Cache-oblivious hữu ích khi muốn một thuật toán thích nghi nhiều cấp bộ nhớ mà không phải cung cấp tham số cache.
+Cache-aware does not mean less general; it is a sensible choice when target hardware is known and benchmarkable. Cache-oblivious is useful when you want an algorithm adapting across multiple memory levels without supplying cache parameters.
 
-## 5. Layout van Emde Boas cho cây tìm kiếm tĩnh
+## 5. Van Emde Boas Layout for Static Search Trees
 
-Một cây tìm kiếm nhị phân cân bằng có thể được lưu theo thứ tự heap trong mảng: root ở chỉ số 0, hai con ở `2i+1` và `2i+2`. Cách này đơn giản, nhưng đường tìm kiếm root-to-leaf có thể nhảy giữa các vùng mảng lớn, làm locality không tốt khi cây rất lớn.
+A balanced binary search tree can be stored in heap order inside an array: root at index 0, two children at `2i+1` and `2i+2`. This is simple, yet root-to-leaf search paths can jump across large array regions, yielding poor locality for huge trees.
 
-Layout van Emde Boas (*vEB layout*) sắp xếp cây theo cách đệ quy để các đoạn của đường tìm kiếm có xu hướng nằm gần nhau trong bộ nhớ.
+The van Emde Boas layout (*vEB layout*) arranges the tree recursively so segments of a search path tend to lie near each other in memory.
 
-### 5.1. Ý tưởng chia theo chiều cao
+### 5.1. Height-Splitting Idea
 
-Với cây nhị phân hoàn chỉnh có chiều cao h:
+For a complete binary tree of height h:
 
-1. Chia cây thành phần trên và các cây con phía dưới tại độ cao xấp xỉ h/2.
-2. Đặt phần trên liên tục trong vùng nhớ.
-3. Đặt lần lượt các cây con phía dưới, mỗi cây cũng theo vEB layout.
-4. Áp dụng đệ quy cho đến node lá.
+1. Split the tree into an upper part and lower subtrees at roughly height h/2.
+2. Place the upper part contiguously in memory.
+3. Place the lower subtrees sequentially, each also in vEB layout.
+4. Apply recursively down to leaf nodes.
 
-Như vậy, một đường tìm kiếm được gom thành các cụm ở nhiều thang kích thước. Cụm đủ nhỏ có thể nằm trong một block; khi đi sâu hơn, cụm tiếp theo cũng có cơ hội nằm trong block khác mà không cần biết B khi tạo layout.
+Thus, a search path is clustered at multiple scales. A sufficiently small cluster fits inside one block; deeper down, the next cluster also has a good chance of sitting in another block without knowing B during layout construction.
 
-### 5.2. Hình dung
+### 5.2. Visualization
 
 ```text
-Cây logic:                   Bố trí vEB (minh họa):
+Logical tree:                vEB layout (illustrative):
 
              r                         [top]
           /     \                      [root + upper levels]
@@ -294,45 +294,45 @@ Cây logic:                   Bố trí vEB (minh họa):
        /  \    /  \                    [left lower subtree]
       c    d  e    f                   [right lower subtree]
 
-Mỗi phần con tiếp tục được bố trí đệ quy.
+Each sub-part is laid out recursively.
 ```
 
-Hình chỉ minh họa nguyên tắc gom các tầng trên và các cây con dưới; layout cụ thể phụ thuộc quy ước chiều cao, kích thước cây và cách đánh chỉ số.
+The diagram only illustrates the principle of grouping upper levels and lower subtrees; exact layouts depend on height conventions, tree sizes, and indexing schemes.
 
-### 5.3. Chi phí tìm kiếm
+### 5.3. Search Cost
 
-Với cây tìm kiếm nhị phân tĩnh cân bằng có N nút, vEB layout hỗ trợ tìm kiếm trong:
+For a static balanced binary search tree with N nodes, the vEB layout supports searches in:
 
 `O(log_B N)` block transfers
 
-dưới các giả định chuẩn của mô hình cache-oblivious, đặc biệt tall cache `M=Ω(B^2)`. Dung lượng lưu trữ vẫn là `O(N)`.
+under standard cache-oblivious model assumptions, notably tall cache `M=Ω(B^2)`. Storage space remains `O(N)`.
 
-Đây là kết quả cho layout tĩnh và truy vấn tìm kiếm. Cập nhật động cần cơ chế bổ sung để xử lý node được thêm/xóa; không thể suy ra rằng chỉ cần chèn một node vào mảng vEB là giữ nguyên bảo đảm.
+This result applies to static layouts and search queries. Dynamic updates require extra mechanisms to handle added/removed nodes; one cannot assume that simply inserting a node into a vEB array preserves guarantees.
 
-### 5.4. Khi nào dùng vEB layout?
+### 5.4. When to Use the vEB Layout?
 
-- Cây lớn, tương đối tĩnh hoặc cập nhật ít.
-- Truy vấn tìm kiếm đi theo đường root-to-leaf.
-- Muốn tận dụng locality ở nhiều cấp cache.
-- Có thể chấp nhận việc tính toán vị trí con và duy trì layout phức tạp hơn.
+- Large, relatively static trees with infrequent updates.
+- Search queries following root-to-leaf paths.
+- Desire to exploit locality across multiple cache levels.
+- Willingness to accept more complex child-position math and layout maintenance.
 
-Nếu cây cần insert/delete thường xuyên, B-tree/B+ tree hoặc một cấu trúc cache-oblivious động chuyên dụng có thể phù hợp hơn.
+If a tree needs frequent inserts/deletes, a B-tree/B+-tree or a specialized dynamic cache-oblivious structure may be more suitable.
 
-## 6. Thuật toán ma trận cache-oblivious
+## 6. Cache-Oblivious Matrix Algorithms
 
-Ma trận là ví dụ rõ ràng cho thấy đệ quy có thể tạo locality mà không cần chọn tile size theo cache.
+Matrices clearly show how recursion can create locality without picking a cache-specific tile size.
 
-### 6.1. Chuyển vị ma trận
+### 6.1. Matrix Transposition
 
-Chuyển vị ma trận A sang B nghĩa là:
+Transposing matrix A into B means:
 
 `B[j,i]=A[i,j]`.
 
-Nếu duyệt A theo hàng và ghi B theo cột, một trong hai luồng truy cập sẽ có bước nhảy lớn. Với ma trận lớn, điều này gây nhiều cache miss.
+If scanning A by row and writing B by column, one of the two access streams takes large strides. For large matrices, this causes many cache misses.
 
-Một cách cache-oblivious là chia ma trận thành các phần tư, chuyển vị từng phần đệ quy, rồi đặt các phần vào đúng vị trí trong B. Đệ quy tiếp tục cho tới phần tử đơn hoặc kích thước cơ sở nhỏ cố định không phụ thuộc cache.
+A cache-oblivious approach splits the matrix into quadrants, transposes each part recursively, and places parts at their target positions in B. Recursion proceeds down to single elements or a small fixed base size independent of cache.
 
-### 6.2. Pseudocode chuyển vị đệ quy
+### 6.2. Recursive Transposition Pseudocode
 
 ```text
 TRANSPOSE(A, B, ar, ac, br, bc, rows, cols):
@@ -354,198 +354,198 @@ TRANSPOSE(A, B, ar, ac, br, bc, rows, cols):
                   rows, cols - mid)
 ```
 
-Việc luôn chia chiều lớn hơn giúp các bài toán con giảm kích thước. Pseudocode giả định A và B là hai vùng không chồng lấp, và vùng đích được cấp đủ kích thước. Với bố trí row-major và mô hình ideal-cache, thuật toán chuyển vị đệ quy có thể đạt số block transfer tuyến tính theo kích thước dữ liệu, khoảng `O(1+N^2/B)` cho ma trận vuông N x N, dưới các giả định phù hợp.
+Always splitting the larger dimension shrinks subproblems uniformly. The pseudocode assumes A and B are non-overlapping regions and the destination is sufficiently allocated. With row-major layout and the ideal-cache model, recursive transposition achieves block transfers linear in data size, roughly `O(1+N^2/B)` for an N x N square matrix under appropriate assumptions.
 
-### 6.3. Nhân ma trận đệ quy
+### 6.3. Recursive Matrix Multiplication
 
-Nhân ma trận vuông có thể chia A, B, C thành các phần tư. Mỗi phép nhân ma trận lớn được biểu diễn bằng các phép nhân ma trận con và phép cộng ma trận con. Đệ quy tiếp tục tới kích thước cơ sở.
+Square matrix multiplication can split A, B, and C into quadrants. Each large matrix multiply is expressed as submatrix multiplies and submatrix additions. Recursion continues down to a base size.
 
-Trong mô hình ideal-cache và tall-cache, thuật toán nhân ma trận cache-oblivious chuẩn đạt số block transfer:
+In the ideal-cache and tall-cache models, standard cache-oblivious matrix multiplication achieves block transfers:
 
 `O(N^3/(B sqrt(M)) + N^2/B)`
 
-với ma trận dày N x N, bỏ qua hằng số và giả định phép toán số học tiêu chuẩn. Thành phần đầu là chi phí tính toán bị giới hạn bởi khả năng tái sử dụng tile trong cache; thành phần thứ hai là chi phí đọc/ghi dữ liệu đầu vào/đầu ra.
+for dense N x N matrices, ignoring constant factors and assuming standard arithmetic. The first term reflects compute bounded by tile reuse in cache; the second term is input/output read/write cost.
 
-Kết quả này là một cận I/O cho thiết kế đệ quy phù hợp, không phải mọi cách viết đệ quy nhân ma trận đều tự động đạt được. Thứ tự phân rã, cách kết hợp kết quả và kích thước cơ sở có ảnh hưởng.
+This result is an I/O bound for a well-designed recursive algorithm; not every recursive way of writing matrix multiplication achieves it automatically. Decomposition order, result accumulation, and base cases matter.
 
-## 7. Bố trí cache cho các cấu trúc dữ liệu khác
+## 7. Cache Layouts for Other Data Structures
 
-### 7.1. Mảng và vector
+### 7.1. Arrays and Vectors
 
-Mảng liên tục có locality không gian tốt khi duyệt tuần tự. Vector động có thể cấp phát vùng nhớ lớn hơn kích thước hiện tại để giảm số lần cấp phát lại, nhưng khi resize phải sao chép phần tử sang vùng mới.
+Contiguous arrays have strong spatial locality during sequential traversal. Dynamic vectors may over-allocate beyond current size to reduce reallocations, though resizing must copy elements to a new region.
 
-Nếu truy vấn chủ yếu quét, mảng liên tục thường có lợi thế hơn linked list vì mỗi cache line chứa nhiều phần tử liên tiếp. Linked list có thể có chi phí `O(1)` khi đã có node cần chèn/xóa, nhưng việc tìm node và đi theo con trỏ thường tạo truy cập ngẫu nhiên.
+If queries mostly scan, contiguous arrays generally beat linked lists because each cache line holds multiple consecutive elements. Linked lists can offer `O(1)` cost once you already have the node to insert/delete, yet finding nodes and following pointers typically produces random accesses.
 
-### 7.2. Linked list và pool allocation
+### 7.2. Linked Lists and Pool Allocation
 
-Linked list truyền thống cấp phát node rải rác trong heap. Mỗi lần đi tới node tiếp theo có thể phụ thuộc vào con trỏ vừa đọc, khiến CPU khó prefetch và tăng cache miss.
+Traditional linked lists scatter node allocations across the heap. Advancing to the next node depends on the pointer just read, making hardware prefetching difficult and raising cache misses.
 
-Có thể cải thiện locality bằng:
+Locality can be improved by:
 
-- Cấp phát node từ arena hoặc pool theo lô.
-- Lưu node trong mảng và dùng index thay vì con trỏ.
-- Gom các node thường được truy cập cùng nhau.
-- Dùng unrolled linked list, mỗi node chứa nhiều phần tử liên tiếp.
+- Batch-allocating nodes from an arena or pool.
+- Storing nodes in an array and using indices instead of pointers.
+- Grouping nodes commonly accessed together.
+- Using an unrolled linked list, where each node holds multiple consecutive elements.
 
-Các kỹ thuật này không đổi bản chất liên kết logic nhưng thay đổi vị trí vật lý.
+These techniques preserve logical linkage while changing physical placement.
 
-### 7.3. Hash table
+### 7.3. Hash Tables
 
-Hash table có thể có lookup kỳ vọng `O(1)`, nhưng hiệu năng thực tế phụ thuộc cách bucket và slot nằm trong cache.
+Hash tables can offer expected `O(1)` lookup, yet real performance depends on how buckets and slots sit in cache.
 
-- Open addressing thường giữ slot trong mảng liên tục, giúp locality tốt khi probe gần nhau.
-- Chaining bằng linked list có thể gây pointer chasing và cache miss.
-- Bucket lớn hoặc group probing có thể kiểm tra nhiều slot trong một cache line.
-- Load factor quá cao làm số lần probe tăng; quá thấp lại tốn bộ nhớ và cache footprint.
+- Open addressing usually keeps slots in a contiguous array, giving good locality when probes stay nearby.
+- Linked-list chaining can cause pointer chasing and cache misses.
+- Large buckets or group probing can inspect multiple slots within a single cache line.
+- Overly high load factors increase probe counts; overly low ones waste memory and cache footprint.
 
-Hash table cache-friendly thường ưu tiên kiểm tra nhiều metadata/slot liên tục trong một lần nạp line.
+Cache-friendly hash tables typically prioritize inspecting multiple contiguous metadata/slots in a single cache line load.
 
-### 7.4. Heap
+### 7.4. Heaps
 
-Binary heap lưu trong mảng có locality tốt hơn cây node cấp phát rời rạc. Cha và con có chỉ số tính được trực tiếp; heapify và duyệt tầng thường tận dụng mảng liên tục.
+Array-backed binary heaps have better locality than separately allocated node trees. Parent and child indices compute directly; heapify and level-order traversal take advantage of contiguous arrays.
 
-Với heap lớn hơn cache, một số biến thể d-ary heap giảm chiều cao bằng cách tăng số con mỗi node. Đổi lại, mỗi lần sift-down phải so sánh nhiều con hơn. Chọn d theo workload và cache line có thể cải thiện hiệu năng, nhưng không có một d tối ưu cho mọi máy.
+For heaps larger than cache, some d-ary heap variants reduce height by increasing children per node. In exchange, each sift-down must compare more children. Choosing d for workload and cache line size can improve performance, though no single d is optimal across all machines.
 
-### 7.5. Đồ thị
+### 7.5. Graphs
 
-Adjacency list lưu các danh sách kề theo từng đỉnh. Nó tiết kiệm bộ nhớ cho đồ thị thưa, nhưng các danh sách có thể phân tán. CSR (*compressed sparse row*) lưu:
+Adjacency lists store neighbors per vertex. This saves memory for sparse graphs, yet lists can be scattered. CSR (*compressed sparse row*) stores:
 
-- Mảng `offset` cho điểm bắt đầu danh sách kề của mỗi đỉnh.
-- Mảng `neighbor` liên tục chứa tất cả đỉnh kề.
+- An `offset` array giving the start of each vertex's adjacency list.
+- A contiguous `neighbor` array holding all adjacent vertices.
 
-CSR thường có locality tốt khi quét cạnh của nhiều đỉnh theo thứ tự. Nó phù hợp với workload đọc/duyệt lớn; thêm cạnh động khó hơn vì có thể cần rebuild hoặc cấu trúc phụ.
+CSR generally provides good locality when scanning edges of many vertices sequentially. It suits read/traversal-heavy workloads; dynamic edge insertions are harder because rebuilds or auxiliary structures may be needed.
 
-## 8. Phân tích và đo lường thực tế
+## 8. Practical Analysis and Measurement
 
-Một layout có cận I/O tốt vẫn có thể chậm trên máy cụ thể nếu gặp cache conflict, TLB miss, false sharing hoặc chi phí tính chỉ số. Vì vậy, phân tích mô hình cần đi cùng đo lường.
+A layout with good asymptotic I/O bounds can still run slowly on a specific machine due to cache conflicts, TLB misses, false sharing, or index-calculation overhead. Therefore, model analysis must pair with measurement.
 
-### 8.1. Những đại lượng nên đo
+### 8.1. Metrics to Measure
 
-- Thời gian chạy trên workload đại diện.
-- L1/L2/L3 cache miss hoặc cache reference nếu công cụ phần cứng hỗ trợ.
-- TLB miss và page fault.
-- Băng thông bộ nhớ.
-- Số lần cấp phát và lượng bộ nhớ thực tế.
-- Tỷ lệ hit/miss theo kích thước dữ liệu.
+- Runtime on representative workloads.
+- L1/L2/L3 cache misses or cache references if hardware tools support them.
+- TLB misses and page faults.
+- Memory bandwidth.
+- Allocation counts and actual memory usage.
+- Hit/miss rates across dataset sizes.
 
-So sánh cùng dữ liệu, cùng compiler/runtime và cùng điều kiện máy. Chạy nhiều lần, kiểm soát warm-up và báo cả median hoặc phân phối thay vì chỉ một kết quả.
+Compare using the same data, same compiler/runtime, and same machine conditions. Run multiple iterations, control warm-up, and report medians or distributions rather than single measurements.
 
-### 8.2. Microbenchmark có thể đánh lừa
+### 8.2. Microbenchmarks Can Mislead
 
-Một mảng nhỏ vừa L1 có thể làm thuật toán trông rất nhanh. Khi tăng kích thước vượt L2/L3, kết quả có thể đổi rõ rệt. Ngược lại, benchmark chạy đi chạy lại trên cùng dữ liệu có thể đo cache nóng thay vì workload thực tế.
+A small array fitting inside L1 can make an algorithm appear very fast. Once size grows beyond L2/L3, results can shift dramatically. Conversely, a benchmark looping repeatedly over the same data may measure warm cache rather than real workloads.
 
-Nên thử nhiều kích thước: nhỏ hơn L1, gần L2, gần L3, lớn hơn cache cuối và nếu liên quan thì lớn hơn RAM. Dữ liệu và thứ tự truy cập phải phản ánh cách ứng dụng thật hoạt động.
+Test multiple sizes: smaller than L1, near L2, near L3, larger than last-level cache, and if relevant, larger than RAM. Data and access order must reflect how the real application behaves.
 
-### 8.3. Không tối ưu cache bằng mọi giá
+### 8.3. Do Not Over-Optimize for Cache at All Costs
 
-Blocking và layout đệ quy có thể tăng số nhánh, phép tính chỉ số, code size và độ phức tạp bảo trì. Nếu dữ liệu nhỏ hoặc workload hiếm, chi phí này có thể lớn hơn lợi ích cache.
+Blocking and recursive layouts can increase branching, index math, code size, and maintenance complexity. If data is small or the workload is rare, these costs can outweigh cache gains.
 
-Bắt đầu từ layout rõ ràng, đo bottleneck, rồi mới thay đổi. Cache-aware tuning phù hợp khi máy đích ổn định; cache-oblivious phù hợp khi muốn một cách phân rã đa cấp và có thể chấp nhận chi phí triển khai.
+Start with a clear layout, measure bottlenecks, and then adapt. Cache-aware tuning suits stable target hardware; cache-oblivious suits multi-level decomposition when implementation complexity is acceptable.
 
-## 9. Hướng dẫn chọn thiết kế
+## 9. Design Selection Guide
 
-| Workload | Hướng bố trí nên thử | Lý do |
+| Workload | Layout direction to try | Rationale |
 |---|---|---|
-| Quét mảng lớn | Mảng liên tục, tuần tự | Tận dụng mỗi cache line |
-| Nhân ma trận trên máy cố định | Blocking/tiling cache-aware | Chọn tile theo cache |
-| Nhân ma trận trên nhiều cấp cache | Phân rã cache-oblivious | Đệ quy tạo working set nhiều kích thước |
-| Tìm kiếm cây tĩnh lớn | vEB layout | Gom các đoạn đường tìm kiếm |
-| Index dữ liệu trên disk | B-tree/B+ tree node theo page | Giảm số block transfer |
-| Quét record chỉ dùng vài trường | SoA | Tránh nạp trường không cần |
-| Xử lý gần như toàn bộ record | AoS | Các trường liên quan nằm cùng nhau |
-| Duyệt đồ thị thưa theo batch | CSR | Danh sách cạnh liên tục |
-| Cập nhật hash set thường xuyên | Open addressing hoặc bucket grouping | Giảm pointer chasing |
+| Large array scans | Contiguous array, sequential | Utilizes every cache line |
+| Matrix multiplication on fixed hardware | Cache-aware blocking/tiling | Tune tile to cache |
+| Matrix multiplication across cache tiers | Cache-oblivious decomposition | Recursion creates working sets at many scales |
+| Large static tree lookups | vEB layout | Clusters search-path segments |
+| On-disk data indexes | Page-aligned B-tree/B+-tree nodes | Cuts block transfers |
+| Record scans touching few fields | SoA | Avoids loading unused fields |
+| Processing nearly whole records | AoS | Related fields sit together |
+| Batch sparse graph traversal | CSR | Contiguous edge lists |
+| Frequent hash set updates | Open addressing or bucket grouping | Cuts pointer chasing |
 
-Quy trình thực tế:
+Practical workflow:
 
-1. Xác định dữ liệu và thao tác nóng.
-2. Xác định working set so với cache, RAM và storage.
-3. Ước lượng block transfer hoặc cache miss.
-4. Chọn layout đơn giản phù hợp workload.
-5. Đo trên nhiều kích thước dữ liệu.
-6. Chỉ thêm blocking, recursion hoặc layout chuyên biệt khi đo cho thấy lợi ích.
+1. Identify hot data and hot operations.
+2. Compare working set against cache, RAM, and storage.
+3. Estimate block transfers or cache misses.
+4. Pick a simple layout matching the workload.
+5. Measure across multiple dataset sizes.
+6. Add blocking, recursion, or specialized layouts only when measurements show benefit.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-| Nhầm lẫn | Điều cần hiểu |
+| Misconception | What to understand |
 |---|---|
-| Cache-aware và cache-oblivious là một | Một hướng dùng thông số cache; hướng kia không dùng chúng làm tham số |
-| Cache-oblivious nghĩa là không dùng cache | Thuật toán chủ động tận dụng cache qua locality và phân rã |
-| Một lần truy cập một phần tử chỉ tốn một phần tử dữ liệu | Phần cứng thường truyền cả cache line hoặc block |
-| O(1) lookup đồng nghĩa luôn nhanh | Hash lookup có thể gây cache miss và pointer chasing |
-| Linked list luôn tốt vì insert/delete O(1) | Tìm node và duyệt thường kém locality |
-| Tile càng lớn càng tốt | Tile quá lớn không vừa cache; quá nhỏ tăng overhead |
-| vEB layout tự hỗ trợ update động hiệu quả | Kết quả tìm kiếm chuẩn nói về layout tĩnh; update cần thiết kế riêng |
-| B-tree chỉ là BST có nhiều con | Node được thiết kế theo block/page để giảm I/O |
-| Cache-oblivious luôn nhanh hơn cache-aware | Còn phụ thuộc phần cứng, compiler, workload và overhead đệ quy |
-| Cache miss và disk I/O là một | Cache line và storage page/block có kích thước, chi phí khác nhau |
+| Cache-aware and cache-oblivious are the same | One uses cache parameters; the other does not take them as inputs |
+| Cache-oblivious means ignoring caches | Algorithms actively exploit caches through locality and decomposition |
+| Accessing one element costs only one element | Hardware typically transfers an entire cache line or block |
+| O(1) lookup means always fast | Hash lookups can incur cache misses and pointer chasing |
+| Linked lists are always great for O(1) insert/delete | Finding nodes and traversing suffer poor locality |
+| Larger tiles are always better | Overly large tiles spill out of cache; overly small ones raise overhead |
+| vEB layout automatically supports efficient dynamic updates | Standard search bounds apply to static layouts; updates need separate design |
+| B-trees are just BSTs with more children | Nodes are sized to blocks/pages to minimize I/O |
+| Cache-oblivious is always faster than cache-aware | Depends on hardware, compiler, workload, and recursion overhead |
+| Cache misses and disk I/O are identical | Cache lines and storage pages/blocks differ in size and cost |
 
-## 11. Bài tập tự luyện và gợi ý
+## 11. Practice Exercises and Hints
 
-**Bài 1 — Locality.** Phân biệt temporal locality và spatial locality bằng một ví dụ cho mỗi loại.
+**Exercise 1 — Locality.** Distinguish temporal locality from spatial locality with one example each.
 
-*Gợi ý:* Đọc lại cùng một tile nhiều lần là temporal; duyệt các phần tử liên tiếp trong mảng là spatial.
+*Hint:* Repeatedly reading the same tile is temporal; traversing consecutive elements in an array is spatial.
 
-**Bài 2 — Cache line.** Cache line 64 byte chứa được bao nhiêu số nguyên 4 byte?
+**Exercise 2 — Cache line.** How many 4-byte integers fit in a 64-byte cache line?
 
-*Gợi ý:* 64/4 = 16 phần tử.
+*Hint:* 64/4 = 16 elements.
 
-**Bài 3 — Mô hình I/O.** Quét N phần tử với block chứa B phần tử cần bao nhiêu block transfer?
+**Exercise 3 — I/O model.** How many block transfers are needed to scan N elements with blocks holding B elements?
 
-*Gợi ý:* `O(1+N/B)`.
+*Hint:* `O(1+N/B)`.
 
-**Bài 4 — Tall cache.** Giả định M=Ω(B²) dùng để làm gì?
+**Exercise 4 — Tall cache.** What is the purpose of the assumption M=Ω(B²)?
 
-*Gợi ý:* Đảm bảo cache đủ lớn so với block để các phân tích cache-oblivious chuẩn có thể áp dụng.
+*Hint:* Ensures cache is large enough relative to block size for standard cache-oblivious analyses to hold.
 
-**Bài 5 — Blocking.** Nhân ma trận cần ba tile b x b, mỗi phần tử e byte. Viết điều kiện working set vừa cache C.
+**Exercise 5 — Blocking.** Matrix multiplication needs three b x b tiles, each element e bytes. Write the condition for the working set to fit in cache C.
 
-*Gợi ý:* `3b²e≤αC` với hệ số dự phòng α nhỏ hơn 1.
+*Hint:* `3b²e≤αC` with safety factor α less than 1.
 
-**Bài 6 — Row-major.** Trong ma trận row-major, vòng lặp nào nên nằm trong cùng khi duyệt một hàng?
+**Exercise 6 — Row-major.** In a row-major matrix, which loop should be innermost when scanning a row?
 
-*Gợi ý:* Chỉ số cột tăng trong vòng lặp trong cùng.
+*Hint:* Column index increments in the innermost loop.
 
-**Bài 7 — B+ tree.** Vì sao node B+ tree thường được chọn gần kích thước page?
+**Exercise 7 — B+-tree.** Why are B+-tree nodes typically chosen near page size?
 
-*Gợi ý:* Một lần đọc node lấy được nhiều khóa/con trỏ trong một block, giảm chiều cao và số I/O.
+*Hint:** One node read fetches many keys/pointers in a single block, lowering height and I/O.
 
-**Bài 8 — Range scan.** Tìm vị trí đầu tiên trong B+ tree có chi phí khoảng log_B N I/O; đọc thêm k kết quả liên tiếp tốn thêm khoảng bao nhiêu?
+**Exercise 8 — Range scan.** Finding the starting position in a B+-tree costs roughly log_B N I/Os; roughly how many more blocks are needed to read k consecutive results?
 
-*Gợi ý:* Khoảng O(k/B) block nếu leaf nối theo thứ tự.
+*Hint:* Roughly O(k/B) blocks if leaves are linked in order.
 
-**Bài 9 — AoS/SoA.** Một vòng lặp chỉ đọc trường x của hàng triệu particle. Bố trí nào có thể giảm dữ liệu không cần nạp?
+**Exercise 9 — AoS/SoA.** A loop reads only the `x` field across millions of particles. Which layout avoids loading unneeded data?
 
-*Gợi ý:* SoA đặt toàn bộ x liên tục.
+*Hint:* SoA places all `x` values contiguously.
 
-**Bài 10 — vEB layout.** vEB layout chia cây theo ý tưởng nào?
+**Exercise 10 — vEB layout.** By what idea does vEB layout partition a tree?
 
-*Gợi ý:* Chia phần trên và các cây con dưới theo chiều cao xấp xỉ một nửa, rồi bố trí đệ quy.
+*Hint:* Split upper part and lower subtrees at roughly half height, then lay out recursively.
 
-**Bài 11 — Cache-oblivious.** Vì sao thuật toán đệ quy có thể thích nghi nhiều cấp cache dù không biết dung lượng cache?
+**Exercise 11 — Cache-oblivious.** Why can a recursive algorithm adapt across multiple cache levels without knowing cache capacities?
 
-*Gợi ý:* Các bài toán con xuất hiện ở nhiều kích thước; khi một bài toán con vừa một cấp cache, dữ liệu của nó được tái sử dụng tại đó.
+*Hint:* Subproblems appear at many sizes; when a subproblem fits a cache level, its data is reused there.
 
-**Bài 12 — Linked list.** Vì sao linked list có thể chậm hơn mảng khi duyệt toàn bộ dù cả hai đều O(N)?
+**Exercise 12 — Linked list.** Why can a linked list be slower than an array on full traversal even though both are O(N)?
 
-*Gợi ý:* Node phân tán và pointer chasing gây nhiều cache miss; mảng đọc tuần tự tận dụng cache line.
+*Hint:* Scattered nodes and pointer chasing cause many cache misses; sequential array reads utilize cache lines.
 
-**Bài 13 — CSR.** CSR gồm hai mảng chính nào?
+**Exercise 13 — CSR.** What are the two primary arrays of CSR?
 
-*Gợi ý:* Offset và neighbor; offset chỉ vị trí bắt đầu danh sách kề, neighbor lưu các cạnh liên tục.
+*Hint:* `offset` and `neighbor`; `offset` marks where each adjacency list starts, and `neighbor` stores edges contiguously.
 
-**Bài 14 — Đo benchmark.** Vì sao cần thử dữ liệu nhỏ hơn và lớn hơn cache cuối?
+**Exercise 14 — Benchmarking.** Why test datasets both smaller and larger than last-level cache?
 
-*Gợi ý:* Working set thay đổi khi vượt dung lượng cache; một benchmark chỉ chạy trên cache nóng có thể gây kết luận sai.
+*Hint:* Working set behavior shifts once cache capacity is exceeded; a warm-cache-only benchmark can mislead.
 
-**Bài 15 — Chọn hướng.** Một ứng dụng triển khai trên một loại máy cố định, biết cache line và cache capacity, cần nhân ma trận lớn. Nên thử hướng nào trước?
+**Exercise 15 — Choosing an approach.** An application deploys on fixed hardware with known cache line and cache capacity and needs large matrix multiplication. Which approach should be tried first?
 
-*Gợi ý:* Cache-aware blocking/tiling, chọn tile theo working set rồi benchmark.
+*Hint:* Cache-aware blocking/tiling, choosing tile sizes from the working set and benchmarking.
 
-**Bài 16 — Nhiều máy.** Một thư viện chạy trên nhiều kiến trúc và muốn tận dụng nhiều cấp cache mà không yêu cầu người dùng cấu hình tile. Hướng nào đáng cân nhắc?
+**Exercise 16 — Portability.** A library runs across many architectures and aims to exploit multiple cache levels without requiring users to configure tile sizes. Which approach is worth considering?
 
-*Gợi ý:* Cache-oblivious recursion/layout, nhưng vẫn cần đo overhead trên các nền tảng mục tiêu.
+*Hint:* Cache-oblivious recursion/layouts, while still measuring overhead on target platforms.
 
 ---
 
-**Điểm cần nắm:** Bố trí dữ liệu quyết định mức locality và số lần chuyển block giữa cache, RAM và storage. Mô hình I/O dùng M cho dung lượng bộ nhớ nhanh và B cho số phần tử mỗi block; quét tuần tự cần O(N/B) I/O. Cache-aware chọn tile hoặc node size theo phần cứng, như blocking ma trận và B+ tree theo page. Cache-oblivious dùng đệ quy hoặc layout phân cấp để thích nghi nhiều cấp bộ nhớ mà không nhận M, B làm tham số; vEB layout là ví dụ cho cây tìm kiếm tĩnh. Không có layout tối ưu cho mọi workload: hãy xét thao tác nóng, kích thước dữ liệu, locality, chi phí cập nhật và benchmark trên máy thật.
+**Key points to remember:** Data layout determines locality and block transfers across caches, RAM, and storage. The I/O model uses M for fast-memory capacity and B for elements per block; sequential scans cost O(N/B) I/Os. Cache-aware designs select tile or node sizes for hardware, such as blocked matrix multiplication and page-sized B+-trees. Cache-oblivious designs use recursion or hierarchical layouts to adapt across memory levels without taking M and B as parameters; the vEB layout is an example for static search trees. No single layout is optimal for every workload: consider hot operations, data size, locality, update costs, and benchmarks on real machines.

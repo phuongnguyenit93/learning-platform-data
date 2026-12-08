@@ -1,47 +1,47 @@
-# Đọc hướng dẫn chuyển đổi giữa các nhánh phiên bản
+# Reading Migration Guides Between Version Branches
 
-Nâng cấp Apache Tomcat không đơn thuần là thay file ZIP hoặc đổi image tag. Một nhánh Tomcat mới có thể yêu cầu Java runtime khác, triển khai Jakarta Servlet API khác, thay đổi package từ `javax.*` sang `jakarta.*`, bỏ API cũ, thay đổi cấu hình Connector, cơ chế TLS, classloading, session serialization hoặc hành vi mặc định. Ứng dụng khởi động thành công trên máy phát triển vẫn có thể lỗi khi chạy trong container mới vì dependency, WAR descriptors, JNDI hoặc integration points đã thay đổi.
+Upgrading Apache Tomcat is not merely replacing a ZIP file or changing an image tag. A new Tomcat branch may require a different Java runtime, implement a different Jakarta Servlet API, change packages from `javax.*` to `jakarta.*`, remove old APIs, or change Connector settings, TLS mechanisms, classloading, session serialization, or default behaviors. An application that starts cleanly on a developer workstation can still fail in the new container because dependencies, WAR descriptors, JNDI, or integration points have changed.
 
-Công việc quan trọng trước khi nâng cấp là **đọc và diễn giải đúng migration guide cho cặp phiên bản nguồn và đích**. Tài liệu migration thường chia theo từng release line; changelog liệt kê thay đổi theo patch; configuration reference mô tả thuộc tính của nhánh đích; tài liệu Servlet/Jakarta xác định contract nền. Nếu chỉ đọc trang “What's new” hoặc changelog của một patch, bạn có thể bỏ sót breaking changes từ nhiều nhánh trước đó.
+The essential step before upgrading is **reading and properly interpreting the migration guide for your source-and-target version pair**. Migration docs are typically organized by release line; changelogs list per-patch changes; configuration references describe attributes of the target branch; and Servlet/Jakarta specs define the underlying contract. If you only read a "What's new" page or a single patch changelog, you can miss breaking changes from earlier branches.
 
-Bài thuộc chương **Nâng cấp và bảo trì** của module học kiến trúc và vận hành Apache Tomcat như servlet container cho ứng dụng web Java. Mục tiêu là giúp người vận hành xác định đúng tài liệu, xây compatibility matrix, phân loại thay đổi, truy vết tác động tới code/config/deployment/state, thiết kế migration theo giai đoạn, kiểm thử và chuẩn bị rollback.
+This lesson belongs to the **Upgrades and Maintenance** chapter of the module covering Apache Tomcat architecture and operations as a servlet container for Java web applications. Its goal is to help operators identify the right docs, build a compatibility matrix, classify changes, trace impacts across code/config/deployment/state, design a phased migration, test, and prepare rollback.
 
-Phạm vi ví dụ tập trung vào các nhánh Tomcat 9.0, 10.0, 10.1 và 11.0, cùng các ứng dụng Java Servlet/Jakarta Servlet. Tên API và yêu cầu JDK cụ thể phải đối chiếu với **migration guide của đúng release đích**; không dùng số phiên bản minh họa thay cho kiểm tra release thực tế.
+Examples focus on the Tomcat 9.0, 10.0, 10.1, and 11.0 branches alongside Java Servlet/Jakarta Servlet applications. Specific API names and JDK requirements must be verified against the **migration guide of your exact target release**; do not substitute illustrative version numbers for real release checks.
 
-> **Nguyên tắc:** Luôn xác định rõ **phiên bản đang chạy**, **phiên bản muốn chuyển tới**, **Java runtime**, **Servlet/Jakarta API** và **các integration points**. Migration guide là bản đồ thay đổi; nó không tự chứng minh ứng dụng của bạn tương thích.
-## 1. Migration guide trả lời câu hỏi nào?
+> **Principle:** Always explicitly identify the **currently running version**, **target version**, **Java runtime**, **Servlet/Jakarta API**, and **integration points**. A migration guide is a map of changes; it does not by itself prove your application is compatible.
+## 1. What Questions Does a Migration Guide Answer?
 
-Migration guide mô tả những gì người dùng Tomcat cần xem xét khi chuyển từ một release line sang release line khác. Tài liệu có thể bao gồm:
+A migration guide describes what Tomcat users must consider when moving from one release line to another. It typically covers:
 
-- Yêu cầu Java tối thiểu hoặc runtime được hỗ trợ.
-- Thay đổi API công khai, class/package, method hoặc behavior.
-- Thay đổi cấu hình trong server.xml, context.xml, web.xml và properties.
-- Thay đổi Servlet/JSP/EL/WebSocket specification.
-- Thay đổi classloader, deployment, Context lifecycle hoặc defaults.
-- Thay đổi bảo mật, TLS, cipher, Realm, Valve và Connector.
-- Thay đổi session persistence/serialization và clustering.
-- Thành phần deprecated, removed hoặc được thay bằng API mới.
-- Bước chuyển đổi đặc biệt, ví dụ namespace migration hoặc cấu hình mới.
+- Minimum Java requirements or supported runtimes.
+- Public API, class/package, method, or behavior changes.
+- Configuration changes in `server.xml`, `context.xml`, `web.xml`, and properties.
+- Servlet/JSP/EL/WebSocket specification changes.
+- Classloader, deployment, Context lifecycle, or default changes.
+- Security, TLS, cipher, Realm, Valve, and Connector changes.
+- Session persistence/serialization and clustering changes.
+- Deprecated, removed, or replaced components.
+- Special migration steps, such as namespace migration or new configuration patterns.
 
-Migration guide **không** tự kiểm kê ứng dụng, phát hiện mọi dependency không tương thích, chứng minh dữ liệu session có thể deserialize hoặc xác nhận production topology hoạt động. Các việc đó cần inventory, source review và integration tests.
+A migration guide does **not** automatically inventory your application, detect every incompatible dependency, prove session data can deserialize, or verify your production topology works. Those require an inventory, source review, and integration tests.
 
-### 1.1. Phân biệt các loại tài liệu
+### 1.1. Distinguishing Documentation Types
 
-| Tài liệu | Câu hỏi chính | Cách dùng |
+| Document | Primary Question | How to Use |
 |---|---|---|
-| Migration Guide | Chuyển từ nhánh cũ sang nhánh mới cần chú ý gì? | Đọc theo đường đi phiên bản |
-| Changelog | Release cụ thể đã sửa/thay đổi điều gì? | Tra patch fixes, regressions và behavior changes |
-| Configuration Reference | Thuộc tính hiện hành có tên/ý nghĩa/default nào? | Đối chiếu cấu hình đích |
-| API/Javadoc | API/class/method còn tồn tại và semantics ra sao? | Kiểm tra compile/runtime compatibility |
-| Servlet/Jakarta specification | Container phải tuân thủ contract nào? | Xác minh application behavior |
-| Security How-To/Advisories | Default và yêu cầu bảo mật đã đổi thế nào? | Rà soát hardening/certificate/secret |
-| Release notes framework/library | Framework hỗ trợ Tomcat/Servlet/JDK nào? | Kiểm tra dependency compatibility |
+| Migration Guide | What needs attention when moving from an old branch to a new branch? | Read along the version path |
+| Changelog | What did a specific release fix or change? | Look up patch fixes, regressions, and behavior changes |
+| Configuration Reference | What names, meanings, and defaults do current attributes have? | Cross-reference target settings |
+| API/Javadoc | Do APIs/classes/methods still exist and what are their semantics? | Check compile/runtime compatibility |
+| Servlet/Jakarta specification | Which contract must the container satisfy? | Verify application behavior |
+| Security How-To/Advisories | How have security defaults and requirements changed? | Audit hardening/certificates/secrets |
+| Framework/library release notes | Which Tomcat/Servlet/JDK versions does the framework support? | Check dependency compatibility |
 
-**Không thay migration guide bằng changelog.** Changelog patch có thể rất dài nhưng không luôn tập hợp các bước cần làm từ nhánh major trước đó.
+**Do not replace the migration guide with a changelog.** A patch changelog can be very long yet omit required steps carried over from a previous major branch.
 
-## 2. Xác định đúng cặp nguồn và đích
+## 2. Identifying the Exact Source and Target Pair
 
-Trước khi mở tài liệu, lập một dòng version tuple:
+Before opening the documentation, write a version tuple:
 
 ~~~text
 Current:
@@ -61,25 +61,25 @@ Target:
   Session: same persistence contract or tested migration
 ~~~
 
-Các số trong ví dụ chỉ minh họa một đường nâng cấp; kiểm tra exact minimum Java và framework support trong docs của release đích đang chọn.
+Numbers in this example illustrate one upgrade path; verify exact minimum Java and framework support in the documentation of your chosen target release.
 
-### 2.1. Nguồn và đích không chỉ là hai số Tomcat
+### 2.1. Source and Target Are More Than Two Tomcat Numbers
 
-Ghi đủ:
+Record completely:
 
-- Tomcat version đầy đủ (ví dụ 9.0.x → 10.1.x).
-- Java vendor, major version, build và JVM flags.
+- Full Tomcat versions (e.g., 9.0.x -> 10.1.x).
+- Java vendor, major version, build, and JVM flags.
 - Servlet/JSP/EL/WebSocket specification levels.
-- Framework: Spring, Spring Security, Hibernate, JSF hoặc framework khác.
-- Libraries trực tiếp/phụ thuộc bắc cầu có dùng Servlet APIs.
+- Frameworks: Spring, Spring Security, Hibernate, JSF, or others.
+- Direct and transitive libraries that use Servlet APIs.
 - WAR/EAR layout, shared libraries, classloader policy.
-- server.xml, context.xml, web.xml và custom listeners/Valves.
-- JNDI resources, Realm, session store, cluster topology.
+- `server.xml`, `context.xml`, `web.xml`, and custom listeners/Valves.
+- JNDI resources, Realms, session stores, cluster topology.
 - OS/container base image, native libraries, TLS trust stores.
 
-### 2.2. Không nhảy qua nhánh trung gian trong tài liệu
+### 2.2. Do Not Skip Intermediate Branches in the Documentation
 
-Nếu nâng từ Tomcat 8.5 lên 10.1, phải đọc tất cả migration guides cần thiết để bao phủ thay đổi giữa hai đầu. Không giả định migration guide 10.1 sẽ liệt kê lại mọi breaking change từ 8.5.
+If upgrading from Tomcat 8.5 to 10.1, read all necessary migration guides to cover changes between both endpoints. Never assume the 10.1 migration guide repeats every breaking change from 8.5.
 
 ~~~text
 8.5.x -> 9.0.x -> 10.0.x -> 10.1.x
@@ -87,144 +87,144 @@ Nếu nâng từ Tomcat 8.5 lên 10.1, phải đọc tất cả migration guides
                     +-- namespace transition javax -> jakarta
 ~~~
 
-Đây là sơ đồ lập kế hoạch, **không khẳng định mọi hệ thống phải chạy production qua từng nhánh trung gian**. Có thể cần test/build intermediate compatibility trong CI mà không triển khai từng bước lên production.
+This is a planning diagram, **not an assertion that every system must run production through every intermediate branch**. You may need intermediate compatibility builds/tests in CI without deploying every hop to production.
 
-## 3. Đọc tài liệu chính thức theo thứ tự
+## 3. Reading Official Documentation in Order
 
-Một quy trình đọc có thể lặp lại:
+A repeatable reading process:
 
-1. Mở migration guide của **nhánh đích**.
-2. Xác định phần yêu cầu JDK, Servlet/Jakarta specification và breaking changes.
-3. Mở migration guide của từng nhánh nằm giữa nguồn và đích nếu có.
-4. Đọc changelog của source patch, target patch và các patch liên quan.
-5. Đọc Configuration Reference của target cho những components hệ thống đang sử dụng.
-6. Đọc API/Javadoc cho custom classes hoặc integration points.
-7. Đọc Security How-To và advisories nếu TLS/auth/Realm/Connector bị ảnh hưởng.
-8. Đọc release notes của framework/dependencies.
-9. Gắn mỗi thay đổi trong docs vào một hoặc nhiều thành phần inventory.
-10. Chuyển thành action có owner, test evidence và rollback condition.
+1. Open the migration guide of the **target branch**.
+2. Identify JDK requirements, Servlet/Jakarta specifications, and breaking changes.
+3. Open the migration guide of each intermediate branch between source and target if any exist.
+4. Read the changelogs of the source patch, target patch, and relevant intervening patches.
+5. Read the target Configuration Reference for components your system uses.
+6. Read API/Javadoc for custom classes or integration points.
+7. Read the Security How-To and advisories if TLS/auth/Realm/Connectors are affected.
+8. Read release notes for frameworks and dependencies.
+9. Map every documentation change to one or more inventory components.
+10. Convert each finding into an action with an owner, test evidence, and rollback condition.
 
-### 3.1. Ưu tiên tài liệu theo câu hỏi
+### 3.1. Prioritizing Documentation by Question
 
-| Câu hỏi | Tài liệu ưu tiên |
+| Question | Priority Document |
 |---|---|
-| Tomcat đích yêu cầu Java nào? | Migration guide/system requirements của release |
-| Servlet namespace nào? | Migration guide + Servlet specification |
-| Connector attribute có còn không? | Target HTTP Connector reference |
-| API method có bị bỏ? | Javadoc/deprecation notes |
-| Patch đích có security fix nào? | Changelog + security advisories |
-| Spring version nào hỗ trợ? | Spring compatibility/support docs |
-| TLS cipher mặc định là gì? | Target SSL/TLS docs và JDK provider docs |
-| Session có deserialize được không? | Manager/persistence docs và test dữ liệu |
+| Which Java does target Tomcat require? | Release migration guide/system requirements |
+| Which Servlet namespace applies? | Migration guide + Servlet specification |
+| Does a Connector attribute still exist? | Target HTTP Connector reference |
+| Was an API method removed? | Javadoc/deprecation notes |
+| Which security fixes are in the target patch? | Changelog + security advisories |
+| Which Spring version is supported? | Spring compatibility/support docs |
+| What are the default TLS ciphers? | Target SSL/TLS docs and JDK provider docs |
+| Will sessions deserialize? | Manager/persistence docs and data tests |
 
-### 3.2. Ghi nhận nguồn và phiên bản
+### 3.2. Recording Sources and Versions
 
-Trong migration record, lưu URL/tên tài liệu, release được đọc và ngày truy cập. Tài liệu web có thể được cập nhật; tránh ghi kết luận như “Tomcat 10.1 yêu cầu Java X” mà không gắn release line và tài liệu đã kiểm tra.
+In the migration record, save URLs/document names, the exact release read, and access date. Web docs can be updated; avoid recording conclusions like "Tomcat 10.1 requires Java X" without tying them to the release line and documentation checked.
 
-## 4. Phân loại thay đổi trước khi quyết định hành động
+## 4. Classifying Changes Before Deciding Actions
 
-Không phải mọi dòng trong migration guide đều là breaking change. Phân loại giúp chọn đúng test và owner.
+Not every line in a migration guide is a breaking change. Classification helps assign the right tests and owners.
 
-| Nhóm | Dấu hiệu trong guide | Hành động |
+| Category | Clues in the Guide | Action |
 |---|---|---|
-| Required | “Requires”, “must”, startup constraint | Chặn migration cho tới khi đáp ứng |
-| Removed | API/attribute/class đã bị xóa | Sửa code/config/dependency |
-| Deprecated | Còn tồn tại nhưng không khuyến nghị | Lập kế hoạch thay, kiểm tra removal path |
-| Changed default | Default behavior/value thay đổi | So effective config và behavior |
-| Changed semantics | Cùng tên nhưng ý nghĩa/thứ tự khác | Viết behavior test |
-| Security hardening | TLS/cookie/secret/access policy siết chặt | Đánh giá client/proxy/security compatibility |
-| Bug fix | Lỗi cũ được sửa | Xác định app có phụ thuộc behavior cũ |
-| Optional feature | Có component/cấu hình mới | Chỉ bật khi có yêu cầu và test |
-| Internal implementation | Không phải public contract | Đo regression/performance, không phụ thuộc internals |
+| Required | "Requires", "must", startup constraints | Block migration until satisfied |
+| Removed | API/attribute/class deleted | Update code/config/dependencies |
+| Deprecated | Still exists but discouraged | Plan replacement, check removal path |
+| Changed default | Default behavior/value altered | Compare effective config and behavior |
+| Changed semantics | Same name, different meaning/ordering | Write behavioral tests |
+| Security hardening | TLS/cookie/secret/access policies tightened | Evaluate client/proxy/security compatibility |
+| Bug fix | Old bug fixed | Verify app did not rely on buggy behavior |
+| Optional feature | New component/setting introduced | Enable only if needed and tested |
+| Internal implementation | Not part of public contract | Measure regression/performance, avoid coupling to internals |
 
-### 4.1. Tách deprecated khỏi removed
+### 4.1. Separating Deprecated from Removed
 
-- **Deprecated:** API còn tồn tại nhưng đã có cảnh báo; build có thể vẫn thành công.
-- **Removed:** API không còn trong binary; compile hoặc runtime có thể fail.
-- **Unsupported:** Có thể vẫn chạy nhưng không nằm trong compatibility/support contract.
-- **Changed default:** Không cần sửa source nhưng behavior có thể đổi.
+- **Deprecated:** API still exists with warnings; builds may still succeed.
+- **Removed:** API is gone from binaries; compile or runtime can fail.
+- **Unsupported:** may still run yet falls outside compatibility/support contracts.
+- **Changed default:** requires no source changes, yet behavior can shift.
 
-Đừng xóa mọi cấu hình deprecated trong một đợt nếu chưa biết chúng đang được dùng thế nào. Trước tiên tìm usage, xem replacement và test tương đương.
+Do not delete every deprecated setting in one sweep before knowing how they are used. First locate usages, review replacements, and test equivalence.
 
-## 5. Breaking change, behavior change và bug fix
+## 5. Breaking Changes, Behavior Changes, and Bug Fixes
 
-Ba khái niệm này có tác động khác nhau.
+These three concepts carry different impacts.
 
-### 5.1. Breaking change
+### 5.1. Breaking Changes
 
-Ví dụ:
+Examples:
 
-- Package/class không còn trong API mới.
-- Java baseline không đáp ứng.
-- Configuration attribute bị bỏ hoặc không còn được chấp nhận.
-- Dependency không tương thích Servlet namespace.
-- Method signature/contract thay đổi khiến code không compile hoặc không chạy.
+- Package/class no longer exists in the new API.
+- Java baseline is unmet.
+- Configuration attribute was removed or is rejected.
+- Dependency is incompatible with the Servlet namespace.
+- Method signature/contract changed, causing compile or runtime failure.
 
-### 5.2. Behavior change
+### 5.2. Behavior Changes
 
-Ví dụ:
+Examples:
 
-- Cùng cấu hình nhưng default timeout hoặc security policy đổi.
-- Request parsing/validation nghiêm hơn.
-- Cookie, session hoặc classloader behavior đổi.
-- Logging/rotation/cleanup behavior đổi.
-- Bug cũ được sửa làm timing/lifecycle khác.
+- Same config yields different default timeout or security policy.
+- Stricter request parsing/validation.
+- Cookie, session, or classloader behavior changes.
+- Logging/rotation/cleanup behavior changes.
+- Fixed bug alters timing or lifecycle ordering.
 
-Behavior change có thể làm integration test thất bại dù application compile và deploy thành công.
+Behavior changes can break integration tests even when the application compiles and deploys cleanly.
 
-### 5.3. Bug fix có thể làm lộ phụ thuộc sai
+### 5.3. Bug Fixes Can Expose Wrong Assumptions
 
-Nếu ứng dụng dựa vào behavior sai của container cũ, bản mới sửa lỗi có thể khiến app không còn hoạt động như trước. Không nên cố khôi phục bug cũ bằng cách nới security hoặc cấu hình undocumented; xác định contract đúng và sửa ứng dụng.
+If an application relied on buggy behavior in the old container, fixing that bug in the new version can stop the app from working as before. Do not try to restore the old bug by weakening security or using undocumented settings; identify the proper contract and fix the application.
 
-### 5.4. Ma trận đánh giá
+### 5.4. Impact Assessment Matrix
 
-| Thay đổi | Compile test | Startup/deploy test | Behavior test | Security test |
+| Change | Compile Test | Startup/Deploy Test | Behavior Test | Security Test |
 |---|---:|---:|---:|---:|
-| Removed Java API | Bắt buộc | Có | Có | Tùy |
-| Servlet namespace | Bắt buộc | Bắt buộc | Bắt buộc | Có |
-| Connector default | Không đủ | Có | Bắt buộc | Có nếu TLS |
-| Cookie/session semantics | Không đủ | Có | Bắt buộc | Bắt buộc |
-| TLS/cipher defaults | Không | Có | Client compatibility | Bắt buộc |
-| Logging change | Không | Có | Log assertions/ops | Redaction/access |
-| Performance internals | Không | Có | Load/soak | Tùy |
+| Removed Java API | Mandatory | Yes | Yes | Optional |
+| Servlet namespace | Mandatory | Mandatory | Mandatory | Yes |
+| Connector default | Insufficient | Yes | Mandatory | Yes if TLS |
+| Cookie/session semantics | Insufficient | Yes | Mandatory | Mandatory |
+| TLS/cipher defaults | No | Yes | Client compatibility | Mandatory |
+| Logging change | No | Yes | Log assertions/ops | Redaction/access |
+| Performance internals | No | Yes | Load/soak | Optional |
 
-## 6. Namespace transition: javax.servlet sang jakarta.servlet
+## 6. Namespace Transition: `javax.servlet` to `jakarta.servlet`
 
-Một thay đổi đặc biệt quan trọng khi chuyển từ Tomcat 9 sang Tomcat 10 là namespace Jakarta EE. Tomcat 9 triển khai Servlet APIs thuộc `javax.servlet`; Tomcat 10 chuyển sang `jakarta.servlet`.
+A particularly critical change when moving from Tomcat 9 to Tomcat 10 is the Jakarta EE namespace. Tomcat 9 implements Servlet APIs under `javax.servlet`; Tomcat 10 moves to `jakarta.servlet`.
 
 ~~~java
-// API cũ:
+// Old API:
 import javax.servlet.ServletException;
 import javax.servlet.http.HttpServlet;
 
-// API mới:
+// New API:
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
 ~~~
 
-Đây không phải thay đổi package chỉ trong một file. Nó ảnh hưởng source code Servlets, Filters, Listeners, wrappers, annotations `@WebServlet`/`@WebFilter`/`@WebListener`, `web.xml` namespace/version, frameworks, security libraries, validation, JSP tags, dependencies, reflection, service loading, build plugins, test utilities và mocks.
+This is not a single-file package edit. It affects Servlets, Filters, Listeners, wrappers, `@WebServlet`/`@WebFilter`/`@WebListener` annotations, `web.xml` namespace/version, frameworks, security libraries, validation, JSP tags, dependencies, reflection, service loading, build plugins, test utilities, and mocks.
 
-### 6.1. Không trộn hai Servlet API trong cùng ứng dụng
+### 6.1. Do Not Mix Two Servlet APIs in One Application
 
-Một class implement `javax.servlet.Filter` không trở thành `jakarta.servlet.Filter` chỉ vì deploy lên Tomcat 10+. Đây là hai kiểu Java khác nhau. Nếu dependency vẫn compile với `javax.servlet-api`, container Jakarta không tự chuyển interface cho nó.
+A class implementing `javax.servlet.Filter` does not become `jakarta.servlet.Filter` just by deploying to Tomcat 10+. They are two distinct Java types. If a dependency compiles against `javax.servlet-api`, a Jakarta container will not automatically adapt its interface.
 
-### 6.2. Kiểm tra dependency graph
+### 6.2. Inspecting the Dependency Graph
 
-1. Xác định dependency trực tiếp/bắc cầu đưa `javax.servlet-api` vào classpath.
-2. Xác định framework release có build dành cho Jakarta.
-3. Kiểm tra test libraries có đúng namespace.
-4. Kiểm tra shaded/relocated JAR và shared libraries.
-5. Build WAR rồi inspect `WEB-INF/lib`.
-6. Deploy lên container đích và đọc startup errors.
-7. Kiểm tra reflection, service loader và custom extensions.
+1. Identify direct and transitive dependencies bringing `javax.servlet-api` onto the classpath.
+2. Identify framework releases built specifically for Jakarta.
+3. Verify test libraries use the matching namespace.
+4. Inspect shaded/relocated JARs and shared libraries.
+5. Build the WAR and inspect `WEB-INF/lib`.
+6. Deploy to the target container and inspect startup errors.
+7. Check reflection, service loaders, and custom extensions.
 
-### 6.3. Migration tool không thay compatibility review
+### 6.3. Migration Tools Do Not Replace Compatibility Review
 
-Tomcat cung cấp migration tooling cho một số namespace transitions. Công cụ có thể transform source/binary/config trong phạm vi hỗ trợ, nhưng không tự nâng framework, xác nhận semantic changes hoặc chứng minh security behavior. Sau transform vẫn cần build, review diff và integration tests.
+Tomcat provides migration tooling for certain namespace transitions. The tool can transform supported source/binary/config files within scope, but it does not upgrade frameworks, validate semantic changes, or guarantee security behavior. After transformation, you still need builds, diff reviews, and integration tests.
 
-## 7. Java runtime và specification baseline
+## 7. Java Runtime and Specification Baseline
 
-Tomcat release line xác định Java baseline được hỗ trợ và các specification được triển khai. Migration phải đáp ứng giao điểm tương thích của tất cả components:
+The Tomcat release line defines supported Java baselines and implemented specifications. Migration must satisfy the compatibility intersection of all components:
 
 ~~~text
 JDK version
@@ -235,35 +235,35 @@ JDK version
    intersect OS/container image/native library support
 ~~~
 
-Nếu framework yêu cầu Java mới hơn Tomcat tối thiểu, phải dùng Java theo yêu cầu cao hơn. Không chỉ hỏi “Tomcat có chạy được trên Java 17 không?” mà còn “toàn bộ application/dependencies có chạy đúng trên Java 17 không?”.
+If a framework requires a newer Java than Tomcat's minimum, use the higher requirement. Do not ask only "Can Tomcat run on Java 17?"—also ask "Do the entire application and all dependencies run properly on Java 17?"
 
-### 7.1. Kiểm tra build target và runtime target
+### 7.1. Checking Build Target and Runtime Target
 
-Ghi nhận Maven/Gradle toolchain Java, `--release`/source-target bytecode, Java version của build agent và runtime, vendor/distribution, patch update, JVM options, Tomcat Native/OpenSSL compatibility, TLS providers, truststore và keystore formats.
+Record Maven/Gradle Java toolchains, `--release`/source-target bytecode, build agent and runtime Java versions, vendor/distribution, patch updates, JVM options, Tomcat Native/OpenSSL compatibility, TLS providers, truststores, and keystore formats.
 
-### 7.2. Compile success không chứng minh runtime support
+### 7.2. Compile Success Does Not Prove Runtime Support
 
-Code có thể compile bằng JDK mới nhưng deploy lên runtime thấp hơn rồi fail với `UnsupportedClassVersionError`. Ngược lại, bytecode cũ vẫn có thể gọi API chỉ tồn tại trên JDK mới và fail lúc chạy. Kiểm tra cả compile API surface và runtime execution.
+Code can compile on a newer JDK yet fail on an older runtime with `UnsupportedClassVersionError`. Conversely, old bytecode can still call APIs existing only on newer JDKs and fail at runtime. Check both compile API surfaces and runtime execution.
 
-## 8. Đọc thay đổi cấu hình: schema, semantics và defaults
+## 8. Reading Configuration Changes: Schema, Semantics, and Defaults
 
-Đọc migration guide xong, lập inventory cấu hình Tomcat thực tế:
+After reading the migration guide, inventory actual Tomcat configurations:
 
 - `server.xml`: Server, Service, Connector, Executor, Engine, Host.
 - `context.xml`: Context, Resources, Manager, Loader, naming.
 - `web.xml`: Servlet, Filter, Listener, security constraints, session config.
-- JVM startup options của service/container.
-- `logging.properties` và AccessLogValve.
-- Realm, JNDI resources, ResourceLink, environment entries.
-- TLS keystore/truststore và proxy/forwarded-header configuration.
+- Service/container JVM startup options.
+- `logging.properties` and `AccessLogValve`.
+- Realms, JNDI resources, ResourceLinks, environment entries.
+- TLS keystore/truststore and proxy/forwarded-header settings.
 
-Với mỗi thuộc tính, hỏi ba điều:
+For every attribute, ask three questions:
 
-1. **Tên có còn hợp lệ không?** Có đổi tên, chuyển component, deprecated hoặc removed không?
-2. **Semantics có đổi không?** Đơn vị, default, precedence, lifecycle hoặc phạm vi áp dụng?
-3. **Giá trị hiệu lực là gì?** Cấu hình có được parse và áp dụng trong runtime hay bị override?
+1. **Is the name still valid?** Was it renamed, moved to another component, deprecated, or removed?
+2. **Did semantics change?** Units, defaults, precedence, lifecycle, or scope?
+3. **What is the effective value?** Is the setting parsed and applied at runtime or overridden?
 
-### 8.1. Ví dụ Connector và timeout
+### 8.1. Connector and Timeout Example
 
 ~~~xml
 <Connector port="8080"
@@ -273,15 +273,15 @@ Với mỗi thuộc tính, hỏi ba điều:
            acceptCount="100" />
 ~~~
 
-Không kết luận cấu hình tương thích chỉ vì XML parser chấp nhận. Đối chiếu target HTTP Connector reference cho protocol handler, timeout units, thread model, Executor association và changed defaults. `connectionTimeout` trong Tomcat XML dùng milliseconds; không copy chuỗi `20s` vào attribute vốn mong integer milliseconds.
+Do not conclude a configuration is compatible merely because the XML parser accepts it. Cross-reference the target HTTP Connector reference for protocol handler, timeout units, thread model, Executor association, and changed defaults. `connectionTimeout` in Tomcat XML uses milliseconds; do not copy a string like `20s` into an attribute expecting integer milliseconds.
 
-### 8.2. Attribute không tồn tại có thể làm startup fail hoặc không có hiệu lực
+### 8.2. Nonexistent Attributes Can Fail Startup or Silently Do Nothing
 
-Tùy component/property và release, giá trị không hợp lệ có thể sinh warning/error khi khởi động hoặc không có tác động như mong muốn. Không dựa vào việc Tomcat vẫn chạy để kết luận mọi attribute được áp dụng. Xem startup logs và kiểm tra MBeans/runtime state.
+Depending on the component, property, and release, invalid values may emit startup warnings/errors or have no intended effect. Do not rely on Tomcat still running to conclude every attribute is active. Read startup logs and inspect MBeans/runtime state.
 
-### 8.3. Đối chiếu defaults
+### 8.3. Comparing Defaults
 
-| Nhóm | Câu hỏi |
+| Group | Questions |
 |---|---|
 | Connector | Keep-alive, request/header/body limits, URI parsing? |
 | Executor | Thread counts, queue behavior, rejection? |
@@ -291,98 +291,98 @@ Tùy component/property và release, giá trị không hợp lệ có thể sinh
 | Logging | Rotation, path, pattern, buffering? |
 | Security | Default access restrictions, manager apps, headers? |
 
-**Đừng chỉ diff hai file cấu hình.** Một default thay đổi có thể không xuất hiện trong file nào.
+**Do not only diff two config files.** A changed default may not appear in either file.
 
-## 9. Configuration precedence và cách tìm giá trị hiệu lực
+## 9. Configuration Precedence and Finding Effective Values
 
-Một hệ thống Tomcat có thể nhận cấu hình từ:
+A Tomcat system can receive configuration from:
 
-- `$CATALINA_HOME/conf` và `$CATALINA_BASE/conf`.
-- Service/container command line và JVM options.
-- Environment variables hoặc container-mounted config.
-- `server.xml`, Context descriptors và WAR `web.xml`.
-- Java code/customizers và framework auto-configuration.
-- JNDI resources hoặc external secret/config managers.
-- Reverse proxy/LB/ingress settings bên ngoài Tomcat.
+- `$CATALINA_HOME/conf` and `$CATALINA_BASE/conf`.
+- Service/container command line and JVM options.
+- Environment variables or container-mounted configs.
+- `server.xml`, Context descriptors, and WAR `web.xml`.
+- Java code/customizers and framework auto-configuration.
+- JNDI resources or external secret/config managers.
+- External reverse proxy/LB/ingress settings outside Tomcat.
 
-Cần biết file nào thực sự được process dùng. Với nhiều instances, mỗi instance có thể có `CATALINA_BASE` khác nhau dù cùng một `CATALINA_HOME`.
+Know which files the process actually reads. With multiple instances, each instance can have a distinct `CATALINA_BASE` while sharing one `CATALINA_HOME`.
 
-### 9.1. Phân biệt CATALINA_HOME và CATALINA_BASE
+### 9.1. Distinguishing `CATALINA_HOME` and `CATALINA_BASE`
 
-- `CATALINA_HOME` thường chứa bản cài đặt Tomcat và binaries.
-- `CATALINA_BASE` chứa cấu hình, logs, temp, webapps và instance-specific state.
-- Nhiều instances có thể chia sẻ cùng HOME nhưng dùng BASE riêng.
-- Thay file trong HOME không có nghĩa instance đang đọc file đó.
+- `CATALINA_HOME` usually holds the Tomcat installation and binaries.
+- `CATALINA_BASE` holds configuration, logs, temp, webapps, and instance-specific state.
+- Multiple instances can share one HOME while using separate BASEs.
+- Editing a file in HOME does not guarantee an instance reads that file.
 
-### 9.2. Xác minh cấu hình đích
+### 9.2. Verifying Target Configuration
 
-1. Ghi đường dẫn cấu hình effective theo process/service definition.
-2. Đọc startup logs để tìm parse warnings và component startup.
-3. Kiểm tra port/listener bằng OS tools.
-4. Kiểm tra Connector/Executor/Manager/Valve qua JMX nếu được expose an toàn.
-5. So sánh runtime values với target docs.
-6. Lưu config diff đã redact secret và version/hash để tái lập.
+1. Record effective config paths per process/service definition.
+2. Read startup logs for parse warnings and component startup.
+3. Check ports/listeners with OS tools.
+4. Inspect Connector/Executor/Manager/Valve via JMX if securely exposed.
+5. Compare runtime values against target docs.
+6. Save secret-redacted config diffs with versions/hashes for reproducibility.
 
-### 9.3. Tránh mang nguyên server.xml cũ sang
+### 9.3. Avoid Carrying Over Old `server.xml` Verbatim
 
-Không copy toàn bộ file cũ rồi sửa một vài dòng. Dựng config đích theo schema/reference mới, port từng component được quản lý và chuyển các giá trị đã xác minh. File cũ có thể chứa attribute không còn hỗ trợ hoặc security settings đã lỗi thời.
+Do not copy the entire old file and edit a few lines. Build target configuration from the new schema/reference, port each managed component, and migrate verified values. Old files may contain unsupported attributes or outdated security settings.
 
-## 10. API, custom components và classloader compatibility
+## 10. API, Custom Components, and Classloader Compatibility
 
-Migration không chỉ ảnh hưởng Servlet API. Tomcat có các extension points như:
+Migration does not affect the Servlet API alone. Tomcat provides extension points such as:
 
 - Custom Valves.
 - Realms.
-- LifecycleListeners.
-- JNDI ObjectFactory.
+- `LifecycleListener`s.
+- JNDI `ObjectFactory`.
 - Custom Resource implementations.
 - Session Manager/Store.
 - Authentication valves/filters.
-- Custom ClassLoader hoặc shared libraries.
+- Custom ClassLoaders or shared libraries.
 - Monitoring/JMX integrations.
 
-### 10.1. Kiểm tra API bị deprecated/removed
+### 10.1. Checking Deprecated/Removed APIs
 
-Với mỗi custom component:
+For each custom component:
 
-1. Xác định class kế thừa/implement API Tomcat nào.
-2. Kiểm tra Javadoc target release.
-3. Tìm deprecation và replacement.
-4. Recompile với target libraries, không chỉ chạy bytecode cũ.
-5. Chạy integration test khởi tạo component trong container thật.
-6. Xác minh lifecycle start/stop/reload và resource cleanup.
+1. Identify which Tomcat APIs the class extends/implements.
+2. Check target release Javadoc.
+3. Look up deprecations and replacements.
+4. Recompile against target libraries rather than running old bytecode as-is.
+5. Run integration tests instantiating the component in a real container.
+6. Verify start/stop/reload lifecycles and resource cleanup.
 
-### 10.2. Binary compatibility không đảm bảo behavioral compatibility
+### 10.2. Binary Compatibility Does Not Guarantee Behavioral Compatibility
 
-Một class có thể load được nhưng behavior thay đổi do lifecycle order, threading, callback semantics hoặc defaults. Custom Valve/Realm/Listener cần test positive/negative cases và concurrency.
+A class may load while its behavior shifts due to lifecycle ordering, threading, callback semantics, or defaults. Custom Valves/Realms/Listeners require positive/negative and concurrency tests.
 
-### 10.3. Classloader và shared libraries
+### 10.3. Classloaders and Shared Libraries
 
-Tomcat webapp classloader có delegation rules khác classpath ứng dụng Java standalone. Nâng cấp có thể làm lộ xung đột giữa:
+Tomcat's webapp classloader follows delegation rules different from a standalone Java application's classpath. Upgrades can expose conflicts across:
 
-- JAR trong `WEB-INF/lib`.
-- `$CATALINA_BASE/lib` hoặc `$CATALINA_HOME/lib`.
+- JARs in `WEB-INF/lib`.
+- `$CATALINA_BASE/lib` or `$CATALINA_HOME/lib`.
 - JDK modules.
 - Container-provided APIs.
-- Framework libraries được đóng gói trùng.
-- Shared libraries do nhiều WAR cùng sử dụng.
+- Duplicate packaged framework libraries.
+- Shared libraries used across multiple WARs.
 
-Không đưa Servlet API vào `WEB-INF/lib` theo cách khiến WAR tự mang container API không tương thích. Xác minh scope `provided`/packaging theo build tool và container target.
+Do not place the Servlet API in `WEB-INF/lib` in ways that cause a WAR to carry incompatible container APIs. Verify `provided` scope/packaging per build tool and target container.
 
-### 10.4. Triệu chứng classloader thường gặp
+### 10.4. Common Classloader Symptoms
 
-| Triệu chứng | Hướng kiểm tra |
+| Symptom | Investigation Direction |
 |---|---|
-| `ClassNotFoundException` | JAR thiếu, scope sai, classloader visibility |
-| `NoClassDefFoundError` | Class init failure hoặc dependency thiếu ở runtime |
-| `ClassCastException` dù class name giống | Cùng class được load bởi hai classloaders |
-| `LinkageError`/method mismatch | Binary versions không tương thích |
+| `ClassNotFoundException` | Missing JAR, wrong scope, classloader visibility |
+| `NoClassDefFoundError` | Class init failure or missing runtime dependency |
+| `ClassCastException` despite identical class name | Same class loaded by two different classloaders |
+| `LinkageError`/method mismatch | Incompatible binary versions |
 | `ServiceConfigurationError` | Service provider file/class visibility |
-| Leak sau redeploy | Thread/static references giữ webapp classloader |
+| Leak after redeploy | Thread/static references retaining webapp classloader |
 
-## 11. Dependency và framework compatibility matrix
+## 11. Dependency and Framework Compatibility Matrix
 
-Không chỉ kiểm tra Tomcat với JDK. Framework, security library, persistence provider, logging, metrics, tracing, JDBC driver và test libraries cũng có baseline riêng.
+Do not check only Tomcat against the JDK. Frameworks, security libraries, persistence providers, logging, metrics, tracing, JDBC drivers, and test libraries also have their own baselines.
 
 ~~~text
 Application
@@ -400,13 +400,13 @@ Tomcat target + Servlet/JSP/EL/WebSocket APIs
 JDK + OS + native libraries + container image
 ~~~
 
-### 11.1. Compatibility matrix mẫu
+### 11.1. Sample Compatibility Matrix
 
-| Thành phần | Source | Target | Evidence cần có |
+| Component | Source | Target | Required Evidence |
 |---|---|---|---|
 | Tomcat | 9.0.x | 10.1.x | Migration guides/changelog |
-| Java | 11 | 17 | JDK support + build/run test |
-| Servlet API | 4.0 javax | 6.0 jakarta | Recompile + deployment |
+| Java | 11 | 17 | JDK support + build/run tests |
+| Servlet API | 4.0 `javax` | 6.0 `jakarta` | Recompile + deployment |
 | Spring Framework | 5.x | Jakarta-compatible line | Framework release notes |
 | Spring Security | Existing | Compatible release | Login/CSRF/session tests |
 | JDBC driver | Existing | Supported JDK/DB line | Connection/query tests |
@@ -414,292 +414,292 @@ JDK + OS + native libraries + container image
 | Monitoring agent | Existing | Target JDK/Tomcat | Agent startup/JMX tests |
 | Native library | Existing | Target JDK/OS | TLS/connector startup tests |
 
-Các version trong cột chỉ minh họa. Điền version thực tế của ứng dụng và kiểm tra support policy của từng vendor/project.
+Versions in these columns are illustrative. Fill in your application's real versions and verify each vendor/project's support policy.
 
-### 11.2. Dùng dependency convergence và SBOM
+### 11.2. Using Dependency Convergence and SBOM
 
-- Xuất dependency tree và SBOM cho artifact hiện tại.
-- So dependency versions trước/sau.
-- Phát hiện duplicate classes, Servlet APIs và vulnerable components.
-- Kiểm tra JAR nào là container-provided và JAR nào đóng trong WAR.
-- Pin versions trong BOM/lockfile.
-- Rebuild từ source sạch; không chỉ copy thư viện runtime cũ vào image mới.
+- Export dependency tree and SBOM for the current artifact.
+- Compare dependency versions before/after.
+- Detect duplicate classes, Servlet APIs, and vulnerable components.
+- Check which JARs are container-provided vs. packaged in the WAR.
+- Pin versions in a BOM/lockfile.
+- Rebuild from clean source; do not simply copy old runtime libraries into a new image.
 
-### 11.3. Không dùng latest trong migration record
+### 11.3. Never Use `latest` in Migration Records
 
-Ghi exact version, ví dụ Tomcat target patch, JDK build, framework patch và image digest. Tag mutable như `latest` khiến cùng một migration pipeline có thể chạy trên binary khác nhau ở hai thời điểm.
+Record exact versions—such as target Tomcat patch, JDK build, framework patch, and image digest. Mutable tags like `latest` let the same migration pipeline run against different binaries at different times.
 
-## 12. Kiểm tra cấu hình deployment và WAR packaging
+## 12. Checking Deployment Configuration and WAR Packaging
 
-Tomcat upgrade có thể không yêu cầu sửa source Servlet nhưng vẫn làm thay đổi cách WAR được triển khai hoặc cách container tìm resources.
+A Tomcat upgrade may require no Servlet source edits yet still alter how a WAR deploys or how the container locates resources.
 
-Kiểm tra:
+Verify:
 
-- WAR có đúng structure `WEB-INF/classes` và `WEB-INF/lib`.
-- `web.xml` version/namespace và metadata completeness.
-- Servlet/Filter/Listener annotations có được scan.
-- `ServletContainerInitializer` và `META-INF/services` providers có được phát hiện.
-- Context path và parallel deployment naming.
-- External Context descriptor và per-host resources.
-- DefaultServlet, welcome files, static resource caching.
+- WAR has proper `WEB-INF/classes` and `WEB-INF/lib` structure.
+- `web.xml` version/namespace and metadata completeness.
+- Whether Servlet/Filter/Listener annotations are scanned.
+- Whether `ServletContainerInitializer` and `META-INF/services` providers are discovered.
+- Context path and parallel deployment naming.
+- External Context descriptors and per-host resources.
+- `DefaultServlet`, welcome files, and static resource caching.
 - JSP/Jasper compiler/runtime compatibility.
-- File permissions cho temp, work, uploads và logs.
-- WAR expansion, deployment scanning và autoDeploy policy.
+- File permissions for temp, work, uploads, and logs.
+- WAR expansion, deployment scanning, and `autoDeploy` policy.
 
-### 12.1. Build artifact một lần, promote cùng artifact
+### 12.1. Build Artifact Once, Promote the Same Artifact
 
-Một migration dễ tái lập nên:
+A reproducible migration should:
 
-1. Build WAR/JAR từ source commit đã xác định.
-2. Lưu checksum và SBOM.
-3. Test chính artifact đó trên Tomcat target.
-4. Promote cùng artifact qua staging/production.
-5. Không rebuild với dependency versions khác giữa các môi trường.
-6. Ghi image digest và Tomcat distribution checksum.
+1. Build the WAR/JAR from a pinned source commit.
+2. Save checksum and SBOM.
+3. Test that exact artifact on target Tomcat.
+4. Promote the exact same artifact across staging/production.
+5. Never rebuild with different dependency versions between environments.
+6. Record image digests and Tomcat distribution checksums.
 
-Nếu build lại giữa staging và production, test staging không còn chứng minh binary production giống nhau.
+If you rebuild between staging and production, staging tests no longer prove the production binary is identical.
 
-### 12.2. WAR deploy thành công chưa đủ
+### 12.2. Successful WAR Deployment Is Not Enough
 
-Startup success chỉ chứng minh container có thể deploy Context. Cần test request thực, mapping, Filter chain, security, JNDI, sessions, error pages, JSP/static resources nếu dùng, và undeploy/redeploy lifecycle.
+Startup success only proves the container can deploy the Context. Test real requests, mappings, Filter chains, security, JNDI, sessions, error pages, JSP/static resources if used, and undeploy/redeploy lifecycles.
 
-## 13. Session, persistence và serialization trong migration
+## 13. Sessions, Persistence, and Serialization During Migration
 
-Một Tomcat upgrade có thể làm thay đổi JDK, class definitions, session Manager, serialization behavior hoặc clustering protocol. Session state là dữ liệu runtime; không mặc định nó tương thích giữa hai nhánh.
+A Tomcat upgrade can change the JDK, class definitions, session Manager, serialization behavior, or clustering protocol. Session state is runtime data; never assume it is compatible between two branches.
 
-Câu hỏi cần trả lời:
+Questions to answer:
 
-- Session đang lưu local memory, persistent Manager, database, Redis hay Tomcat Cluster?
-- Có session đang sống qua rolling upgrade không?
-- Session attributes có Serializable và có class version phụ thuộc?
-- Class nào được serialize bởi application, framework hoặc security context?
-- Có lưu object implementation nội bộ của framework trong session không?
-- Session replication giữa nodes chạy hai Tomcat versions có được hỗ trợ không?
-- Cookie name/path/domain/route suffix có đổi?
-- Failover/restart có yêu cầu giữ login/cart state không?
+- Are sessions stored in local memory, a persistent Manager, a database, Redis, or Tomcat Cluster?
+- Must active sessions survive a rolling upgrade?
+- Are session attributes `Serializable` and do they have class-version dependencies?
+- Which classes are serialized by the application, framework, or security context?
+- Are internal framework implementation objects stored in sessions?
+- Is session replication between nodes running two different Tomcat versions supported?
+- Do cookie name/path/domain/route suffix change?
+- Does failover/restart require preserving login/cart state?
 
-### 13.1. Không giả định rolling upgrade session tương thích
+### 13.1. Do Not Assume Rolling Upgrade Session Compatibility
 
-Nếu old/new nodes dùng class hoặc serialization format khác, một node có thể không deserialize session do node kia ghi. Đối với cluster, kiểm tra tài liệu Manager/cluster và chạy interoperability tests với **đúng cặp phiên bản**. Nếu không có cam kết tương thích, chọn maintenance window, drain sessions, externalize state hoặc chấp nhận re-authentication theo policy.
+If old/new nodes use different classes or serialization formats, one node may fail to deserialize a session written by the other. For clusters, check Manager/cluster docs and run interoperability tests with the **exact version pair**. Without a compatibility guarantee, pick a maintenance window, drain sessions, externalize state, or accept re-authentication per policy.
 
-### 13.2. Giảm coupling session
+### 13.2. Reducing Session Coupling
 
-Ưu tiên lưu dữ liệu session gọn, versioned và serializable; tránh lưu object graph lớn hoặc implementation classes của framework. Business data quan trọng nên ở durable store với transaction, không chỉ dựa vào HttpSession.
+Prefer storing compact, versioned, serializable session data; avoid storing large object graphs or framework implementation classes. Important business data should live in a durable transactional store rather than relying solely on `HttpSession`.
 
-### 13.3. Session migration test
+### 13.3. Session Migration Testing
 
-- Tạo test session bằng node nguồn.
-- Ghi marker không nhạy cảm và xác định session ID/cookie an toàn.
-- Chuyển request qua node đích theo đúng failover design.
-- Kiểm tra deserialize, attributes, auth state, timeout và invalidation.
-- Test cả session mới tạo trên node đích.
-- Không đưa raw session ID hoặc serialized session dump vào logs.
+- Create a test session on a source node.
+- Write a non-sensitive marker and safely identify the session ID/cookie.
+- Route requests to a target node per your failover design.
+- Verify deserialization, attributes, auth state, timeout, and invalidation.
+- Also test sessions newly created on the target node.
+- Never write raw session IDs or serialized session dumps into logs.
 
-## 14. Connector, TLS và reverse proxy compatibility
+## 14. Connector, TLS, and Reverse Proxy Compatibility
 
-Sau khi đổi Tomcat/JDK, kiểm tra lại từng HTTP/AJP Connector và các hop proxy. Không chỉ so file server.xml; TLS defaults phụ thuộc cả JDK provider, native library và proxy.
+After changing Tomcat/JDK, re-verify every HTTP/AJP Connector and proxy hop. Do not compare `server.xml` alone; TLS defaults also depend on the JDK provider, native libraries, and proxies.
 
 ### 14.1. HTTP Connector
 
-Kiểm tra protocol handler (NIO, NIO2 hoặc APR/native path), address/port/bind interface, firewall rules, maxThreads/shared Executor/maxConnections/acceptCount, connectionTimeout/keepAliveTimeout, request body/header limits, URI parsing, HTTP/2/ALPN và AJP secret/address binding nếu AJP tồn tại.
+Check protocol handler (NIO, NIO2, or APR/native path), address/port/bind interface, firewall rules, `maxThreads`/shared Executor/`maxConnections`/`acceptCount`, `connectionTimeout`/`keepAliveTimeout`, request body/header limits, URI parsing, HTTP/2/ALPN, and AJP secret/address binding if AJP exists.
 
-### 14.2. TLS và certificate
+### 14.2. TLS and Certificates
 
-- JDK version/provider có hỗ trợ protocol/cipher cần thiết không?
-- Tomcat Native/OpenSSL version có tương thích target JDK/OS?
-- Certificate chain, SAN, expiry và keystore format có hợp lệ?
-- TLS protocol/cipher defaults có thay đổi không?
-- SNI virtual hosts và multiple certificates có hoạt động?
-- Client legacy còn dùng protocol/cipher đã bị loại bỏ?
-- Proxy→Tomcat dùng HTTP hay HTTPS, có xác minh backend certificate không?
+- Does the JDK version/provider support required protocols/ciphers?
+- Is the Tomcat Native/OpenSSL version compatible with target JDK/OS?
+- Are certificate chain, SANs, expiry, and keystore format valid?
+- Did TLS protocol/cipher defaults change?
+- Do SNI virtual hosts and multiple certificates work?
+- Do legacy clients still rely on removed protocols/ciphers?
+- Does proxy->Tomcat use HTTP or HTTPS, and is the backend certificate verified?
 
-**Không hạ TLS security để né incompatibility** nếu chưa xác định client nào và vì sao. Thay client hoặc certificate/proxy policy theo tiêu chuẩn an toàn; exception phải có thời hạn và owner.
+**Do not weaken TLS security to bypass incompatibility** without identifying which client and why. Replace legacy clients or adjust certificate/proxy policies safely; any exception needs an expiration date and owner.
 
-### 14.3. Reverse proxy và forwarded headers
+### 14.3. Reverse Proxy and Forwarded Headers
 
-Nâng Tomcat có thể làm thay đổi behavior hoặc cấu hình liên quan RemoteIpValve, access logging và request scheme/client address. Kiểm tra trusted proxy ranges, header normalization, X-Forwarded-For/Proto, public Host/path rewrite, redirect Location, cookie Path, LB health path, keep-alive timeout, body limits và client IP trong AccessLogValve.
+Upgrading Tomcat can alter behavior or configuration around `RemoteIpValve`, access logging, and request scheme/client address. Check trusted proxy ranges, header normalization, `X-Forwarded-For`/`Proto`, public Host/path rewrites, redirect `Location`, cookie `Path`, LB health paths, keep-alive timeouts, body limits, and client IP in `AccessLogValve`.
 
-### 14.4. Test qua cả hai hop
+### 14.4. Test Across Both Hops
 
-Một test trực tiếp tới Tomcat không chứng minh public TLS/proxy behavior. Test riêng:
+Testing directly against Tomcat does not prove public TLS/proxy behavior. Test separately:
 
-1. Client → public LB HTTPS.
-2. LB → Tomcat upstream.
-3. Tomcat → external dependencies.
+1. Client -> public LB HTTPS.
+2. LB -> Tomcat upstream.
+3. Tomcat -> external dependencies.
 
-Nếu production terminate TLS ở LB, kiểm tra public certificate ở LB và backend protocol/certificate ở hop nội bộ theo topology.
+If production terminates TLS at the LB, verify public certificates at the LB and backend protocol/certificates on the internal hop per topology.
 
-## 15. Security changes và hardening
+## 15. Security Changes and Hardening
 
-Migration guide/changelog có thể siết security defaults, loại bỏ cipher/protocol yếu, thay đổi access restrictions hoặc sửa lỗi bảo mật. Hãy xem security là một workstream riêng.
+Migration guides/changelogs may tighten security defaults, drop weak ciphers/protocols, change access restrictions, or patch vulnerabilities. Treat security as a dedicated workstream.
 
-### 15.1. Rà soát security surface
+### 15.1. Reviewing the Security Surface
 
-- Tomcat Manager/Host Manager apps, roles và remote access.
-- Shutdown port, JMX remote và monitoring endpoints.
-- AJP/HTTP Connector bind addresses và secret.
-- Default web.xml, directory listing, error reports và server banner.
+- Tomcat Manager/Host Manager apps, roles, and remote access.
+- Shutdown port, remote JMX, and monitoring endpoints.
+- AJP/HTTP Connector bind addresses and secrets.
+- Default `web.xml`, directory listings, error reports, and server banners.
 - TLS versions/ciphers, certificate validation, trust stores.
-- Realm/authentication, password digests và role mappings.
-- AccessLogValve pattern và PII/session data.
-- File permissions của config, secrets, webapps, logs, temp.
-- User chạy Tomcat, process capabilities và container permissions.
-- Native library supply chain và vulnerability status.
+- Realms/authentication, password digests, and role mappings.
+- `AccessLogValve` patterns and PII/session data.
+- File permissions on configs, secrets, webapps, logs, temp.
+- Tomcat runtime user, process capabilities, and container permissions.
+- Native library supply chain and vulnerability status.
 
-### 15.2. Không sao chép security exception cũ
+### 15.2. Do Not Copy Old Security Exceptions
 
-Nếu source branch cho phép protocol/cipher/attribute đã bị target loại bỏ, đừng tự bật compatibility flags chỉ để test pass. Xác định dependency/client cũ; lập phương án thay thế và kiểm tra theo policy. Exception chỉ dùng khi target docs hỗ trợ rõ, risk được phê duyệt và có expiry.
+If the source branch permitted protocols/ciphers/attributes removed in the target, do not turn on compatibility flags just to make tests pass. Identify the old dependency/client, plan remediation, and verify against policy. Use exceptions only when target docs explicitly support them, risk is approved, and an expiry is set.
 
-### 15.3. Security regression tests
+### 15.3. Security Regression Tests
 
-- Anonymous vs authenticated endpoints.
+- Anonymous vs. authenticated endpoints.
 - Role/authorization boundaries.
-- CSRF, session fixation và logout.
-- Cookie Secure/HttpOnly/SameSite.
+- CSRF, session fixation, and logout.
+- Cookie `Secure`/`HttpOnly`/`SameSite`.
 - TLS certificate/hostname verification.
-- Request parsing/body limits và proxy trust.
-- Manager/JMX/AJP không bị public expose.
-- Access logs không ghi token/session IDs.
-- Default error pages không lộ stack traces/configuration.
+- Request parsing/body limits and proxy trust.
+- Manager/JMX/AJP not publicly exposed.
+- Access logs not recording tokens/session IDs.
+- Default error pages not leaking stack traces/configuration.
 
-## 16. Logging, monitoring và operational integrations
+## 16. Logging, Monitoring, and Operational Integrations
 
-Nâng cấp có thể đổi JULI logging, logging APIs, JMX object names/attributes, metrics exporters hoặc monitoring agent compatibility.
+Upgrades can change JULI logging, logging APIs, JMX object names/attributes, metric exporters, or monitoring agent compatibility.
 
-### 16.1. Kiểm tra logging
+### 16.1. Checking Logging
 
-- File path và owner/permissions.
-- Rotation, retention, timezone và log format.
-- Console/stdout behavior trong containers.
-- JULI handlers và application logging bridge.
-- AccessLogValve pattern, request attributes và remote IP.
-- Error logs khi startup/deploy/Connector fails.
-- Redaction và privacy policy.
-- Disk usage/inodes và log shipper parsing.
+- File paths and owner/permissions.
+- Rotation, retention, timezone, and log format.
+- Console/stdout behavior in containers.
+- JULI handlers and application logging bridges.
+- `AccessLogValve` pattern, request attributes, and remote IP.
+- Error logs when startup/deploy/Connector fails.
+- Redaction and privacy policies.
+- Disk usage/inodes and log shipper parsing.
 
-### 16.2. Kiểm tra monitoring
+### 16.2. Checking Monitoring
 
-- JMX MBeans có đổi ObjectName/attribute?
-- Exporter/agent có hỗ trợ target JDK/Tomcat?
-- Metric unit/name/labels có đổi?
-- Alert threshold có còn hợp lý với default mới?
-- Thread/Executor/connection metrics có semantics khác?
-- Session Manager/cluster metrics còn được thu thập?
-- Health/readiness endpoints có phụ thuộc dependency khác sau upgrade?
+- Did JMX MBeans change `ObjectName`/attributes?
+- Do exporters/agents support the target JDK/Tomcat?
+- Did metric units/names/labels change?
+- Are alert thresholds still reasonable with new defaults?
+- Did thread/Executor/connection metrics change semantics?
+- Are session Manager/cluster metrics still collected?
+- Do health/readiness endpoints depend on different dependencies post-upgrade?
 
-Không chỉ kiểm tra dashboard còn hiển thị dữ liệu; so giá trị thực tế với JMX/runtime và bảo đảm alert phát hiện được lỗi mới.
+Do not check only whether dashboards still show data; compare actual values against JMX/runtime and ensure alerts still trigger on new failures.
 
-### 16.3. Baseline trước và sau
+### 16.3. Before-and-After Baselines
 
-Lưu baseline có cùng workload và time window:
+Capture baselines under identical workloads and time windows:
 
 - Request rate, p50/p95/p99 latency, 4xx/5xx.
 - Busy threads/Executor queue/connections.
 - CPU, RSS, heap, GC pauses.
-- DB pool active/idle/waiters và query latency.
+- DB pool active/idle/waiters and query latency.
 - Session count, login errors, replication errors.
-- TLS handshake failures và upstream resets.
-- Startup/redeploy time, log volume và disk.
+- TLS handshake failures and upstream resets.
+- Startup/redeploy duration, log volume, and disk.
 
-## 17. Performance compatibility: không chỉ nhìn benchmark trung bình
+## 17. Performance Compatibility: Look Beyond Average Benchmarks
 
-Một nhánh Tomcat mới có thể thay đổi protocol handling, TLS, classloading, garbage collection interactions hoặc thread model. Kết quả performance cần so sánh trong điều kiện kiểm soát.
+A new Tomcat branch can alter protocol handling, TLS, classloading, garbage collection interactions, or thread models. Performance results must be compared under controlled conditions.
 
-### 17.1. Thiết kế benchmark công bằng
+### 17.1. Designing a Fair Benchmark
 
-- Dùng cùng hardware/container limits và JDK policy phù hợp.
-- Pin chính xác Tomcat, JDK, application artifact và dependencies.
-- Dùng cùng dataset, DB snapshot và network topology.
-- Warm up trước khi đo.
-- Chạy cùng concurrency, request mix và duration.
-- So p50/p95/p99, throughput goodput, errors và saturation.
-- Lặp lại để hiểu variance; tránh kết luận từ một run.
-- Kiểm tra GC/CPU/threads/DB waits khi kết quả khác.
+- Use identical hardware/container limits and appropriate JDK policy.
+- Pin exact Tomcat, JDK, application artifact, and dependencies.
+- Use identical datasets, DB snapshots, and network topology.
+- Warm up before measuring.
+- Run identical concurrency, request mix, and duration.
+- Compare p50/p95/p99, goodput, errors, and saturation.
+- Repeat runs to understand variance; avoid conclusions from a single run.
+- Inspect GC/CPU/threads/DB waits whenever results diverge.
 
-### 17.2. Các dấu hiệu cần giải thích
+### 17.2. Signals That Require Explanation
 
-| Quan sát | Hướng điều tra |
+| Observation | Investigation Direction |
 |---|---|
-| p99 tăng, throughput không đổi | Queueing, GC, lock, downstream latency |
-| CPU tăng mạnh | TLS/serialization/GC/code path |
-| Busy threads tăng | Blocking downstream hoặc worker saturation |
-| Connections tăng | Keepalive/pool reuse/client behavior |
-| Startup chậm hơn | Class scanning, JSP compilation, resource loading |
-| RSS tăng nhưng heap tương đương | Native/direct buffers, metaspace, thread stacks |
-| Error 4xx tăng | Request parsing/default/security behavior |
-| TLS handshake fail | Client compatibility, cert, provider |
+| p99 rises, throughput unchanged | Queueing, GC, locks, downstream latency |
+| CPU spikes sharply | TLS/serialization/GC/code path |
+| Busy threads rise | Downstream blocking or worker saturation |
+| Connections rise | Keepalive/pool reuse/client behavior |
+| Slower startup | Class scanning, JSP compilation, resource loading |
+| RSS rises while heap stays similar | Native/direct buffers, metaspace, thread stacks |
+| 4xx errors rise | Request parsing/default/security behavior |
+| TLS handshake failures | Client compatibility, certs, providers |
 
-### 17.3. Không tune trước khi biết thay đổi nào gây regression
+### 17.3. Do Not Tune Before Knowing Which Change Caused the Regression
 
-Nếu upgrade làm p99 tăng, trước tiên so config/defaults, JDK/GC, DB/query và request mix. Không thay cùng lúc maxThreads, heap, keep-alive và TLS cipher rồi mất khả năng xác định yếu tố nào tác động.
+If an upgrade increases p99, first compare configs/defaults, JDK/GC, DB/queries, and request mix. Do not tune `maxThreads`, heap, keep-alive, and TLS ciphers all at once and lose track of which factor caused the effect.
 
-## 18. Cluster, replication và mixed-version operation
+## 18. Clustering, Replication, and Mixed-Version Operation
 
-Rolling upgrade của nhiều Tomcat nodes khó hơn nâng một server đơn lẻ. Cần kiểm tra Tribes channel protocol/membership, Session Manager replication semantics, serialization compatibility giữa old/new nodes, cluster transport/TLS PSK/native library, member IDs/secure ports/network policies, LB sticky route/health/drain và version skew support.
+Rolling upgrades across multiple Tomcat nodes are harder than upgrading a single server. Check Tribes channel protocol/membership, Session Manager replication semantics, serialization compatibility between old/new nodes, cluster transport/TLS PSK/native libraries, member IDs/secure ports/network policies, LB sticky routes/health/drain, and version-skew support.
 
-### 18.1. Không giả định mixed-version cluster được hỗ trợ
+### 18.1. Do Not Assume Mixed-Version Clusters Are Supported
 
-Nếu docs không xác nhận old/new nodes có thể trao đổi cluster messages hoặc session state tương thích, không rolling upgrade trực tiếp trên cùng cluster. Chọn một trong các chiến lược:
+If docs do not confirm old/new nodes can exchange cluster messages or session state compatibly, do not rolling-upgrade directly within the same cluster. Choose one of these strategies:
 
-- Maintenance window và nâng toàn cụm cùng lúc.
-- Tạo cluster mới rồi chuyển traffic theo blue/green.
-- Tách session state khỏi Tomcat replication nếu kiến trúc hỗ trợ.
-- Cho người dùng re-authenticate khi chấp nhận được.
-- Chạy interoperability test trên đúng cặp versions trước production.
+- Maintenance window upgrading the entire cluster together.
+- Stand up a new cluster and shift traffic via blue/green.
+- Externalize session state out of Tomcat replication if architecture permits.
+- Require users to re-authenticate when acceptable.
+- Run interoperability tests on the exact version pair before production.
 
-### 18.2. Drain node trước khi thay phiên bản
+### 18.2. Draining Nodes Before Replacing Versions
 
-1. Ngừng đưa request mới vào node theo LB drain policy.
-2. Chờ requests đang chạy hoàn tất trong deadline.
-3. Đánh giá sessions sticky/in-memory và background jobs.
-4. Xác nhận session persistence/replication theo thiết kế.
-5. Dừng Tomcat sạch và kiểm tra process/ports.
-6. Thay binary/config/deploy artifact đã kiểm chứng.
-7. Start node, đợi readiness và smoke tests.
-8. Chỉ đưa node vào LB khi health và capacity đạt.
-9. Theo dõi member view/session continuity khi có cluster.
-10. Lặp lại theo rollout plan đã phê duyệt.
+1. Stop routing new requests to the node per LB drain policy.
+2. Wait for in-flight requests to complete within the deadline.
+3. Evaluate sticky/in-memory sessions and background jobs.
+4. Confirm session persistence/replication behaves per design.
+5. Stop Tomcat cleanly and check processes/ports.
+6. Replace with verified binaries/configs/deployed artifacts.
+7. Start the node, wait for readiness and smoke tests.
+8. Return the node to the LB only when health and capacity pass.
+9. Watch cluster member view/session continuity when clustered.
+10. Repeat per approved rollout plan.
 
-## 19. Data compatibility và rollback không chỉ là đổi binary
+## 19. Data Compatibility and Rollback Are More Than Swapping Binaries
 
-Một migration có thể thay đổi schema database, serialized session, persistent Store, JNDI resource hoặc format file runtime. Rollback binary không tự hoàn tác dữ liệu.
+A migration may alter database schemas, serialized sessions, persistent Stores, JNDI resources, or runtime file formats. Binary rollback does not automatically undo data changes.
 
-### 19.1. Kiểm tra stateful components
+### 19.1. Checking Stateful Components
 
-- Database schema migration có backward compatible không?
-- Có application release cũ còn chạy song song?
-- Session data format có được old version đọc lại?
-- File uploads/cache/index có được target thay đổi format?
-- JNDI resource name/type có đổi?
-- TLS certificate/secret rotation có ảnh hưởng old nodes?
-- Log/metrics schema có thay đổi consumer?
-- Scheduled jobs có chạy hai lần trong blue/green?
+- Are database schema migrations backward-compatible?
+- Are older application releases still running concurrently?
+- Can the old version read session data formats written by the new version?
+- Does the target alter file upload/cache/index formats?
+- Did JNDI resource names/types change?
+- Does TLS certificate/secret rotation affect old nodes?
+- Do log/metric schemas break consumers?
+- Do scheduled jobs run twice during blue/green?
 
-### 19.2. Expand-contract cho database
+### 19.2. Expand-Contract for Databases
 
-1. **Expand:** thêm schema/column/index tương thích với code cũ.
-2. Deploy code mới có thể đọc schema cũ và mới.
-3. Backfill dữ liệu có kiểm soát.
-4. Chuyển traffic và quan sát.
-5. **Contract:** chỉ xóa cột/API cũ sau khi rollback window kết thúc.
+1. **Expand:** add schemas/columns/indexes compatible with old code.
+2. Deploy new code capable of reading both old and new schemas.
+3. Backfill data in a controlled manner.
+4. Shift traffic and observe.
+5. **Contract:** drop old columns/APIs only after the rollback window closes.
 
-Không chạy destructive schema migration trước khi biết old binary còn có thể rollback hay không.
+Never run destructive schema migrations before verifying whether old binaries can still roll back.
 
-### 19.3. Rollback plan phải xác định data boundary
+### 19.3. Rollback Plans Must Define Data Boundaries
 
-Trả lời trước:
+Answer beforehand:
 
-- Binary cũ có chạy được trên JDK/container image hiện tại?
-- Config cũ có tương thích với Tomcat target sau rollback?
-- Session/cached state do bản mới ghi có được bản cũ đọc?
-- Database schema có còn tương thích?
-- Certificate/PSK có còn hiệu lực?
-- Có cần restore snapshot hay chỉ redeploy old artifact?
-- Ai quyết định rollback và ngưỡng kích hoạt?
+- Can old binaries run on the current JDK/container image?
+- Are old configs compatible with target Tomcat after rollback?
+- Can old versions read sessions/cached state written by the new release?
+- Is the database schema still compatible?
+- Are certificates/PSKs still valid?
+- Is snapshot restoration required, or only redeploying old artifacts?
+- Who decides rollback and what are the trigger thresholds?
 
-## 20. Quy trình migration theo giai đoạn
+## 20. Phased Migration Process
 
-Một migration tốt có các giai đoạn với điều kiện vào/ra rõ ràng. Không nên biến việc đọc guide thành checklist không có owner.
+A solid migration has phases with clear entry/exit criteria. Do not turn reading the guide into an ownerless checklist.
 
 ~~~mermaid
 flowchart TD
@@ -715,176 +715,176 @@ flowchart TD
     M --> X["Rollback / remediation"]
 ~~~
 
-### 20.1. Phase 1 — Inventory và baseline
+### 20.1. Phase 1 — Inventory and Baseline
 
-- Chụp chính xác Tomcat/JDK/framework versions và image digest.
-- Ghi CATALINA_HOME/BASE, Connector/Host/Context, JVM flags.
-- Xuất dependency tree/SBOM và artifact checksum.
-- Liệt kê custom Valves/Realms/Listeners/Factories.
-- Ghi JNDI, session, clustering, TLS và proxy architecture.
-- Thu baseline traffic, errors, p95/p99, CPU/GC/DB/session metrics.
-- Xác định data owner, application owner và change authority.
+- Capture exact Tomcat/JDK/framework versions and image digests.
+- Record `CATALINA_HOME`/`BASE`, Connector/Host/Context, JVM flags.
+- Export dependency tree/SBOM and artifact checksums.
+- List custom Valves/Realms/Listeners/Factories.
+- Record JNDI, sessions, clustering, TLS, and proxy architecture.
+- Capture baseline traffic, errors, p95/p99, CPU/GC/DB/session metrics.
+- Identify data owners, application owners, and change authority.
 
-**Exit criteria:** có source-of-truth cho runtime, config, artifact và stateful dependencies.
+**Exit criteria:** a source-of-truth exists for runtime, config, artifacts, and stateful dependencies.
 
-### 20.2. Phase 2 — Impact assessment
+### 20.2. Phase 2 — Impact Assessment
 
-Tạo change register. Mỗi mục migration guide được ánh xạ thành trích dẫn/tên tài liệu và release section, nhóm thay đổi, thành phần bị ảnh hưởng, mức độ, owner/remediation, test evidence và rollback condition.
+Create a change register. Every migration guide item maps to a citation/document name and release section, change category, affected components, severity, owner/remediation, test evidence, and rollback condition.
 
-**Exit criteria:** không còn breaking changes chưa có owner/plan; mọi risk cao có quyết định rõ.
+**Exit criteria:** no breaking changes lack an owner/plan; all high risks have explicit decisions.
 
-### 20.3. Phase 3 — Build target environment
+### 20.3. Phase 3 — Build Target Environment
 
-- Pin target Tomcat distribution và JDK image.
-- Render cấu hình theo target reference.
-- Rebuild application/dependencies cho namespace/spec đích.
-- Cập nhật custom extensions/agents/native libraries.
-- Tạo secrets/certificates theo lifecycle policy.
-- Dùng cùng artifact đã checksum cho các môi trường.
-- Giữ source environment còn khả năng khôi phục.
+- Pin target Tomcat distribution and JDK image.
+- Render configuration against the target reference.
+- Rebuild application/dependencies for target namespace/spec.
+- Update custom extensions/agents/native libraries.
+- Provision secrets/certificates per lifecycle policy.
+- Use the same checksummed artifact across environments.
+- Keep the source environment recoverable.
 
-**Exit criteria:** clean build, dependency scan và target Tomcat startup pass.
+**Exit criteria:** clean build, dependency scans, and target Tomcat startup pass.
 
-### 20.4. Phase 4 — Test compatibility
+### 20.4. Phase 4 — Test Compatibility
 
-Chạy compile/unit, WAR deployment, Servlet integration, JNDI/session/security, Connector/proxy, cluster, load/soak và rollback tests theo scope. Không bỏ qua test chỉ vì ứng dụng mở được trang home.
+Run compile/unit, WAR deployment, Servlet integration, JNDI/session/security, Connector/proxy, cluster, load/soak, and rollback tests per scope. Do not skip tests just because the home page opens.
 
-**Exit criteria:** acceptance criteria pass, critical errors bằng 0, performance/security regression được chấp nhận hoặc có mitigation đã duyệt.
+**Exit criteria:** acceptance criteria pass, critical errors equal 0, performance/security regressions are acceptable or have approved mitigations.
 
-### 20.5. Phase 5 — Rollout và observe
+### 20.5. Phase 5 — Rollout and Observe
 
-Chọn maintenance window, canary, blue/green hoặc rolling tùy khả năng tương thích state. Drain old nodes, deploy target, readiness/smoke, tăng traffic từng bước và theo dõi workload đại diện.
+Select maintenance window, canary, blue/green, or rolling based on state compatibility. Drain old nodes, deploy target, run readiness/smoke, ramp traffic incrementally, and observe representative workloads.
 
-**Exit criteria:** SLO, business flows, session, dependency và security signals ổn định trong observation window.
+**Exit criteria:** SLOs, business flows, sessions, dependencies, and security signals remain stable across the observation window.
 
-### 20.6. Phase 6 — Close và decommission
+### 20.6. Phase 6 — Close and Decommission
 
-Chốt migration record và exact target versions, cập nhật runbooks/monitoring/CMDB/SBOM, thu hồi old credentials/unused endpoints, decommission old nodes sau rollback window, lưu evidence theo retention và giao follow-up owner.
+Finalize the migration record and exact target versions, update runbooks/monitoring/CMDB/SBOM, revoke old credentials/unused endpoints, decommission old nodes after the rollback window, and archive evidence per retention rules with follow-up owners assigned.
 
-## 21. Test strategy: mỗi thay đổi cần loại bằng chứng tương ứng
+## 21. Test Strategy: Each Change Needs Matching Evidence
 
-| Test layer | Mục tiêu | Ví dụ |
+| Test Layer | Goal | Examples |
 |---|---|---|
 | Compile/static | API/source/dependency compatibility | Recompile WAR, dependency convergence |
 | Startup | JVM/container/config parse | Tomcat starts, Connector binds |
-| Deployment | WAR/context/lifecycle | Context starts, Servlet/Filter/SCI loaded |
-| Functional | User-facing contract | Login, forms, upload, redirects |
-| Protocol | HTTP/TLS/Connector | TLS, headers, URI, keep-alive |
-| Security | Hardening and access control | AuthZ, CSRF, cookies, certificate |
+| Deployment | WAR/context/lifecycle | Context starts, Servlets/Filters/SCIs loaded |
+| Functional | User-facing contract | Login, forms, uploads, redirects |
+| Protocol | HTTP/TLS/Connector | TLS, headers, URIs, keep-alive |
+| Security | Hardening and access control | AuthZ, CSRF, cookies, certificates |
 | Stateful | Session/data | Session continuity, JNDI, database |
 | Cluster | Multi-node behavior | Membership, replication, failover |
 | Performance | Capacity and latency | Load, soak, p95/p99, GC |
 | Recovery | Rollback and restart | Old binary/config/data compatibility |
 
-### 21.1. Smoke tests không thay acceptance tests
+### 21.1. Smoke Tests Do Not Replace Acceptance Tests
 
-Một endpoint trả 200 chỉ chứng minh một request path. Acceptance phải cover business critical flows và negative cases. Ví dụ login thành công cần test thêm role mismatch, session expiry, logout, CSRF và failover nếu ứng dụng có cluster.
+An endpoint returning 200 proves only one request path. Acceptance must cover critical business flows and negative cases. For example, successful login must also test role mismatches, session expiry, logout, CSRF, and failover if clustered.
 
-### 21.2. Test exact target topology
+### 21.2. Test the Exact Target Topology
 
-Nếu production dùng external Tomcat với custom Realm, JNDI, TLS, shared Executor và reverse proxy, một test Spring Boot embedded Tomcat không chứng minh các component external đó tương thích. Dựng staging topology càng gần production càng tốt, hoặc mô tả rõ những khác biệt chưa kiểm chứng.
+If production uses external Tomcat with custom Realms, JNDI, TLS, shared Executors, and reverse proxies, a Spring Boot embedded Tomcat test does not prove those external components are compatible. Stand up a staging topology as close to production as possible, or explicitly note unverified differences.
 
-### 21.3. Test upgrade từ state thật
+### 21.3. Test Upgrading from Real State
 
-Fresh install chỉ kiểm tra target startup. Upgrade cần kiểm tra config cũ, deployed WAR, persisted files, session state, certificates/secrets và data đang tồn tại. Chuẩn bị snapshot/clone đã sanitize để test migration path.
+Fresh installs test only target startup. Upgrades must test old configs, deployed WARs, persisted files, session state, certificates/secrets, and existing data. Prepare a sanitized snapshot/clone to test the migration path.
 
-## 22. Migration test matrix theo thành phần
+## 22. Migration Test Matrix by Component
 
-| Thành phần | Kiểm tra trước/sau | Điều kiện PASS |
+| Component | Before/After Checks | PASS Condition |
 |---|---|---|
-| JDK | Version, flags, GC, native | JVM khởi động, không có unsupported options |
-| Tomcat | Binary, startup, shutdown | Không startup errors; clean stop |
-| Connector | Port, protocol, timeout, limits | Runtime values đúng và HTTP tests pass |
-| Host/Context | Host/path/deployment | WAR deploy đúng Context |
-| Servlet/JSP | APIs, mappings, JSP compile | Routes/rendering đúng |
-| Filters/Listeners | Registration/order/lifecycle | Auth/encoding/cleanup đúng |
+| JDK | Version, flags, GC, native | JVM starts, no unsupported options |
+| Tomcat | Binary, startup, shutdown | No startup errors; clean stop |
+| Connector | Ports, protocol, timeouts, limits | Runtime values match and HTTP tests pass |
+| Host/Context | Host/path/deployment | WAR deploys at expected Context |
+| Servlet/JSP | APIs, mappings, JSP compile | Routes/rendering work properly |
+| Filters/Listeners | Registration/order/lifecycle | Auth/encoding/cleanup work properly |
 | JNDI/Realm | Resource lookup/auth | Lookup/login/authorization pass |
-| TLS/proxy | Cert, SNI, forwarded headers | Public và upstream hops pass |
-| Session | Cookie/timeout/persistence | Continuity theo policy |
-| Cluster | Membership/replication | Mixed-version support được chứng minh hoặc không trộn |
+| TLS/proxy | Cert, SNI, forwarded headers | Public and upstream hops pass |
+| Session | Cookie/timeout/persistence | Continuity meets policy |
+| Cluster | Membership/replication | Mixed-version support proven or not mixed |
 | Logging | JULI/access/app logs | Rotation, fields, redaction pass |
-| JMX/metrics | MBeans/exporters | Metrics có giá trị và alerts đúng |
-| OS/container | UID, memory, ports, disk | Resource/security policy pass |
-| Rollback | Old binary/config/data | Rollback diễn tập thành công |
+| JMX/metrics | MBeans/exporters | Metrics populated and alerts accurate |
+| OS/container | UID, memory, ports, disk | Resource/security policies pass |
+| Rollback | Old binary/config/data | Rollback rehearsed successfully |
 
-## 23. Canary, rolling và blue-green: chọn theo state
+## 23. Canary, Rolling, and Blue-Green: Choosing by State
 
 ### 23.1. Canary
 
-Chuyển một phần traffic tới node/version mới để quan sát. Phù hợp khi session/state có thể chia sẻ hoặc không yêu cầu interoperability nguy hiểm, LB route theo node/version, metrics đủ chi tiết và rollback nhanh.
+Shift a portion of traffic to the new node/version for observation. Suitable when session/state can be shared or does not require risky interoperability, the LB routes by node/version, metrics are granular, and rollback is fast.
 
-Canary không an toàn nếu old/new nodes không thể chia sẻ session/cluster messages mà request có thể đi luân phiên giữa chúng.
+Canary is unsafe if old/new nodes cannot share session/cluster messages while requests alternate between them.
 
 ### 23.2. Rolling
 
-Thay từng node trong cùng pool. Chỉ chọn khi version skew được support, session/cluster protocol tương thích, LB drain/readiness hoạt động, đủ N-1 capacity, data schema tương thích ngược và old/new nodes cùng phục vụ được user/session contract.
+Replace nodes one by one within the same pool. Choose only when version skew is supported, session/cluster protocols are compatible, LB drain/readiness works, N-1 capacity exists, data schemas are backward-compatible, and old/new nodes serve the same user/session contract.
 
-### 23.3. Blue-green
+### 23.3. Blue-Green
 
-Dựng pool mới tách biệt, test rồi chuyển traffic. Phù hợp khi cần cô lập binary/config, nhưng stateful data vẫn có thể dùng chung và cần compatibility. Blue-green không tự giải quyết session serialization hoặc database schema conflicts.
+Build an isolated new pool, test it, then cut traffic over. Ideal for isolating binaries/configs, though stateful data may still be shared and require compatibility. Blue-green does not automatically solve session serialization or database schema conflicts.
 
-### 23.4. Maintenance window
+### 23.4. Maintenance Window
 
-Dùng khi có breaking namespace, incompatible sessions, protocol/cluster change hoặc cần stop toàn bộ nodes. Chuẩn bị user notice, drain, backup, data migration, restart sequence và rollback trigger.
+Use for breaking namespaces, incompatible sessions, protocol/cluster changes, or when all nodes must stop together. Prepare user notices, draining, backups, data migrations, restart sequences, and rollback triggers.
 
-## 24. Readiness, liveness và traffic cutover
+## 24. Readiness, Liveness, and Traffic Cutover
 
-Nâng cấp làm thay đổi thời gian startup, Context initialization hoặc dependency warm-up. Readiness chỉ cho phép traffic khi ứng dụng có thể phục vụ contract; liveness xác định process cần restart, không nên phụ thuộc mọi remote dependency theo cách tạo restart storm.
+Upgrades alter startup duration, Context initialization, and dependency warm-up. Readiness permits traffic only when the application can serve its contract; liveness determines whether a process needs restarting and should not depend on every remote dependency in a way that triggers restart storms.
 
-### 24.1. Trình tự cutover
+### 24.1. Cutover Sequence
 
-1. Deploy node/pool mới nhưng chưa nhận user traffic.
-2. Xác minh Tomcat process, Connector, Context và application readiness.
-3. Chạy smoke tests read-only và business test data riêng.
-4. Kiểm tra TLS, proxy headers, JNDI và session policy.
-5. Kiểm tra metrics/logging/alerts.
-6. Chuyển một phần traffic.
-7. So p95/p99, errors, CPU/GC, DB waits và session failures.
-8. Tăng traffic theo gate đã định.
-9. Chỉ decommission pool cũ sau rollback window.
+1. Deploy new node/pool without user traffic.
+2. Verify Tomcat process, Connectors, Context, and application readiness.
+3. Run read-only smoke tests and isolated business test data.
+4. Verify TLS, proxy headers, JNDI, and session policy.
+5. Verify metrics/logging/alerts.
+6. Shift a portion of traffic.
+7. Compare p95/p99, errors, CPU/GC, DB waits, and session failures.
+8. Ramp traffic through defined gates.
+9. Decommission the old pool only after the rollback window closes.
 
-### 24.2. Đừng dùng liveness để ép restart do dependency outage
+### 24.2. Do Not Use Liveness to Force Restarts on Dependency Outages
 
-Nếu DB down, app readiness có thể fail theo policy; nhưng liveness restart liên tục mọi Tomcat nodes có thể làm connection storm nặng hơn. Probe semantics phải phản ánh đúng mục tiêu và khả năng phục hồi.
+If the DB goes down, readiness may fail per policy; however, liveness constantly restarting every Tomcat node can worsen connection storms. Probe semantics must reflect actual purpose and resilience.
 
-## 25. Rollback: thiết kế trước khi bắt đầu
+## 25. Rollback: Design Before Starting
 
-Rollback plan cần là quy trình có thể diễn tập, không phải dòng “revert image tag”.
+A rollback plan must be a rehearsable procedure, not a line saying "revert image tag."
 
-### 25.1. Điều kiện rollback
+### 25.1. Rollback Conditions
 
-Định nghĩa threshold cụ thể trước change:
+Define concrete thresholds before the change:
 
-- 5xx hoặc authentication failures vượt ngưỡng.
-- p95/p99 vượt SLO trong thời gian quy định.
-- Startup/Context failures trên một tỷ lệ node.
+- 5xx or authentication failures exceed threshold.
+- p95/p99 breaches SLO for a defined window.
+- Startup/Context failures across a percentage of nodes.
 - Session loss/serialization errors.
-- TLS handshake hoặc upstream connect failures.
+- TLS handshake or upstream connect failures.
 - Database pool/queue saturation.
-- Security regression hoặc data integrity risk.
+- Security regression or data integrity risk.
 
-Threshold phải dựa SLO và baseline của hệ thống, không dùng số mẫu cho mọi workload.
+Thresholds must reflect system SLOs and baselines, not generic numbers across every workload.
 
-### 25.2. Quy trình rollback
+### 25.2. Rollback Procedure
 
-1. Incident/change owner xác nhận trigger.
-2. Dừng rollout/tắt canary.
-3. Route traffic về pool cũ nếu pool cũ còn healthy.
-4. Drain pool mới và tránh nhận thêm writes nếu cần.
-5. Xác định session/state đã được bản mới ghi.
-6. Rollback binary/config/JDK/container theo plan.
-7. Đảm bảo database/schema và secrets còn tương thích với old version.
-8. Smoke test các business flows.
-9. Theo dõi error/latency/session và data integrity.
-10. Ghi lại những dữ liệu không thể rollback và remediation.
+1. Incident/change owner confirms trigger.
+2. Stop rollout / turn off canary.
+3. Route traffic back to the old pool if still healthy.
+4. Drain the new pool and block further writes if needed.
+5. Identify sessions/state written by the new release.
+6. Roll back binaries/configs/JDK/containers per plan.
+7. Ensure database/schema and secrets remain compatible with the old version.
+8. Smoke-test critical business flows.
+9. Monitor errors/latency/sessions and data integrity.
+10. Document non-rollbackable data and remediation.
 
-### 25.3. Roll-forward có thể an toàn hơn rollback
+### 25.3. Roll-Forward Can Be Safer Than Rollback
 
-Nếu target đã ghi dữ liệu không tương thích ngược hoặc schema đã contract, rollback có thể gây mất dữ liệu. Khi đó sửa lỗi và roll-forward có thể an toàn hơn, với quyết định của owner/incident commander. Phải biết trước điểm không thể quay lại.
+If the target wrote backward-incompatible data or contracted a schema, rollback can cause data loss. In that case, fixing forward may be safer, as decided by the owner/incident commander. Know the point of no return in advance.
 
-## 26. Ví dụ migration record
+## 26. Example Migration Record
 
-Một record có thể được tổ chức như sau:
+A record can be structured as follows:
 
 ~~~yaml
 migration:
@@ -923,330 +923,329 @@ migration:
     database_backward_compatible: true
 ~~~
 
-Đây là **schema minh họa**, không phải file cấu hình Tomcat. Không điền version, owner hay rollback condition giả vào change record thật. Lưu document references, checksums, test run IDs và approval evidence theo quy trình tổ chức.
+This is an **illustrative schema**, not a Tomcat configuration file. Never put fake versions, owners, or rollback conditions into real change records. Store document references, checksums, test run IDs, and approval evidence per organizational policy.
 
-## 27. Bài lab: đọc migration guide và lập compatibility matrix
+## 27. Lab: Reading a Migration Guide and Building a Compatibility Matrix
 
-**Mục tiêu:** luyện cách chuyển một phát hiện trong migration guide thành action/test có thể kiểm chứng.
+**Objective:** practice turning a finding in a migration guide into a verifiable action/test.
 
-### 27.1. Chuẩn bị
+### 27.1. Preparation
 
-- Một Tomcat lab source version và target version đã chọn.
-- JDK source/target tương ứng, framework demo và WAR mẫu.
+- A chosen lab Tomcat source version and target version.
+- Matching source/target JDKs, demo framework, and sample WAR.
 - Migration guide, changelog, target config reference.
-- Config files đã sanitize; dependency tree/SBOM.
-- Một staging database với dữ liệu giả.
-- Không dùng production secrets hoặc user sessions.
+- Sanitized config files; dependency tree/SBOM.
+- A staging database with synthetic data.
+- Never use production secrets or real user sessions.
 
-### 27.2. Bước thực hiện
+### 27.2. Execution Steps
 
-1. Ghi source/target version tuple.
-2. Đọc migration guide của target và các nhánh trung gian.
-3. Đánh dấu các dòng Required/Removed/Deprecated/Changed default/Security.
-4. Lập compatibility matrix cho JDK, Servlet API, framework và dependencies.
-5. So source config với target reference.
-6. Rebuild WAR và inspect namespace/dependency scope.
-7. Deploy lên Tomcat target mới trong môi trường cô lập.
-8. Chạy Servlet, JNDI, session, TLS, logging và JMX smoke tests.
-9. Chạy load test có giới hạn và so baseline.
-10. Diễn tập rollback về source environment hoặc chứng minh điểm không thể rollback.
-11. Ghi migration record với evidence và unresolved risks.
+1. Record source/target version tuple.
+2. Read the migration guide for the target and intermediate branches.
+3. Mark Required/Removed/Deprecated/Changed default/Security items.
+4. Build a compatibility matrix for JDK, Servlet API, framework, and dependencies.
+5. Compare source configs against the target reference.
+6. Rebuild the WAR and inspect namespaces/dependency scopes.
+7. Deploy onto fresh target Tomcat in an isolated environment.
+8. Run Servlet, JNDI, session, TLS, logging, and JMX smoke tests.
+9. Run a bounded load test and compare against baseline.
+10. Rehearse rolling back to the source environment or prove the point of no return.
+11. Write a migration record with evidence and unresolved risks.
 
-### 27.3. Điều kiện PASS
+### 27.3. PASS Criteria
 
-- Mọi required changes có action/owner.
-- Không có dependency javax/jakarta mismatch chưa xử lý.
-- Target Tomcat/JDK startup và WAR deploy thành công.
+- All required changes have actions/owners.
+- No unresolved `javax`/`jakarta` dependency mismatches.
+- Target Tomcat/JDK startup and WAR deployment succeed.
 - Functional/security/session/connector tests pass.
-- Metrics và logging hoạt động.
-- Rollback path được kiểm chứng hoặc risk được phê duyệt.
-- Không dùng dữ liệu thật/secret trong test artifacts.
+- Metrics and logging work.
+- Rollback path verified or risk approved.
+- No real data/secrets used in test artifacts.
 
-## 28. Bài lab: so sánh Connector và TLS defaults
+## 28. Lab: Comparing Connector and TLS Defaults
 
-**Mục tiêu:** chứng minh cấu hình được parse và giá trị runtime đúng theo target.
+**Objective:** prove configurations are parsed and runtime values match target expectations.
 
-1. Ghi source Connector XML, SSLHostConfig và JVM/native versions.
-2. Đọc target HTTP Connector và SSL/TLS reference.
-3. Tạo target config trong lab, chỉ giữ thuộc tính đã xác minh.
-4. Khởi động Tomcat; lưu startup warnings/errors.
-5. Kiểm tra actual listening address/port.
-6. Dùng JMX/runtime tools xem Connector/Executor values.
-7. Kiểm tra TLS certificate/SNI/protocol bằng client được phép.
-8. Gửi HTTP request với method/path/headers hợp lệ và invalid.
-9. So p95/p99, connection counts, handshake failures và errors.
-10. Restore lab config và ghi diff.
+1. Record source Connector XML, `SSLHostConfig`, and JVM/native versions.
+2. Read target HTTP Connector and SSL/TLS references.
+3. Create target configs in the lab, keeping only verified attributes.
+4. Start Tomcat; save startup warnings/errors.
+5. Check actual listening address/port.
+6. Use JMX/runtime tools to inspect Connector/Executor values.
+7. Test TLS certificates/SNI/protocols with an authorized client.
+8. Send HTTP requests with valid and invalid methods/paths/headers.
+9. Compare p95/p99, connection counts, handshake failures, and errors.
+10. Restore lab configs and record diffs.
 
-Không dùng `openssl s_client` với tùy chọn bỏ certificate verification để đánh dấu TLS test pass. Nếu certificate không tin cậy, đó là test failure cần được giải thích.
+Never run `openssl s_client` with certificate verification disabled to mark a TLS test passed. Untrusted certificates represent a test failure needing explanation.
 
-## 29. Bài lab: session và rolling upgrade compatibility
+## 29. Lab: Session and Rolling Upgrade Compatibility
 
-**Mục tiêu:** không mặc định session data giữa hai version có thể đọc lẫn nhau.
+**Objective:** never assume session data between two versions is mutually readable.
 
-1. Dùng hai Tomcat nodes trong lab, source và target versions theo kế hoạch.
-2. Kiểm tra docs về mixed-version cluster/Manager compatibility.
-3. Tạo test session với marker vô hại trên source node.
-4. Chuyển request sang target node qua LB/sticky route theo scenario.
-5. Quan sát membership, serialization/deserialization và session state.
-6. Tạo session mới ở target; kiểm tra behavior nếu request quay lại source.
-7. Test session expiry/logout và cookie flags.
-8. Nếu có lỗi incompatibility, ghi rõ mixed-version operation không được support và chọn phương án cutover phù hợp.
-9. Dừng nodes, xóa session/test data và secrets tạm.
+1. Use two Tomcat nodes in the lab with planned source and target versions.
+2. Check docs for mixed-version cluster/Manager compatibility.
+3. Create a test session with a harmless marker on the source node.
+4. Route requests to the target node via LB/sticky routing per scenario.
+5. Observe membership, serialization/deserialization, and session state.
+6. Create a new session on target; verify behavior if requests return to source.
+7. Test session expiry/logout and cookie flags.
+8. If incompatibility occurs, document that mixed-version operation is unsupported and select an appropriate cutover strategy.
+9. Stop nodes, clean temporary sessions/test data and temporary secrets.
 
-Không đưa raw JSESSIONID hoặc serialized session dump vào report.
+Never include raw `JSESSIONID` values or serialized session dumps in reports.
 
-## 30. Bài lab: dependency graph và namespace transition
+## 30. Lab: Dependency Graph and Namespace Transition
 
-**Mục tiêu:** phát hiện dependency dùng Servlet namespace cũ trước khi deploy lên Tomcat Jakarta.
+**Objective:** catch dependencies using the legacy Servlet namespace before deploying to Jakarta Tomcat.
 
-### 30.1. Chuẩn bị
+### 30.1. Preparation
 
-- Một WAR lab dựa trên Servlet API cũ và một nhánh code đã chuyển Jakarta.
-- Build tool và dependency tree.
-- Một số library demo dùng Servlet types trong public method signatures.
-- Tomcat target riêng trong lab.
+- A lab WAR built on the old Servlet API and a code branch migrated to Jakarta.
+- Build tool and dependency tree.
+- Demo libraries using Servlet types in public method signatures.
+- Isolated target Tomcat in the lab.
 
-### 30.2. Bước thực hiện
+### 30.2. Execution Steps
 
-1. Xuất dependency tree của source artifact.
-2. Tìm các dependency chứa `javax.servlet` và xác định lý do chúng xuất hiện.
-3. Kiểm tra compile scope, runtime scope, `WEB-INF/lib` và shared libraries.
-4. Nâng framework/library lên bản hỗ trợ Jakarta.
-5. Chuyển source imports, annotations và descriptors.
-6. Rebuild từ clean workspace.
-7. Inspect WAR và dependency report.
-8. Deploy lên Tomcat target, đọc startup logs.
-9. Test Servlet, Filter, Listener, security và JSP nếu có.
-10. Ghi các dependency chưa có bản tương thích và quyết định thay thế/remediation.
+1. Export the dependency tree of the source artifact.
+2. Locate dependencies containing `javax.servlet` and explain why they appear.
+3. Inspect compile scope, runtime scope, `WEB-INF/lib`, and shared libraries.
+4. Upgrade frameworks/libraries to Jakarta-compatible releases.
+5. Migrate source imports, annotations, and descriptors.
+6. Rebuild from a clean workspace.
+7. Inspect the WAR and dependency report.
+8. Deploy to target Tomcat and read startup logs.
+9. Test Servlets, Filters, Listeners, security, and JSP if present.
+10. Document dependencies lacking compatible versions and replacement/remediation decisions.
 
-### 30.3. Điều kiện PASS
+### 30.3. PASS Criteria
 
-- Không còn dependency Servlet namespace cũ ngoài ngoại lệ đã xác định.
-- Build và deployment trên target thành công.
-- Không có duplicate Servlet APIs trong WAR.
-- Các integrations có Servlet types đều pass.
-- Không dùng binary transformation như bằng chứng duy nhất.
+- No legacy Servlet namespace dependencies remain outside documented exceptions.
+- Build and deployment on target succeed.
+- No duplicate Servlet APIs in the WAR.
+- Integrations using Servlet types pass.
+- Binary transformation is not used as sole evidence.
 
-## 31. Bài lab: rollback và backward-compatible data
+## 31. Lab: Rollback and Backward-Compatible Data
 
-**Mục tiêu:** kiểm tra rollback thực sự có thể thực hiện sau khi phiên bản mới đã ghi dữ liệu.
+**Objective:** verify rollback actually works after the new version has written data.
 
-1. Clone database/schema test đã sanitize.
-2. Giữ lại artifact và config source version.
-3. Triển khai target version và thực hiện một số writes test.
-4. Kiểm tra schema/data changes do target tạo.
-5. Thử chạy source version với dữ liệu mới trên clone.
-6. Ghi lại lỗi deserialize/schema/behavior nếu có.
-7. Nếu rollback không tương thích, thử expand-contract hoặc roll-forward plan.
-8. Khôi phục clone về snapshot và xác nhận data integrity.
-9. Ghi rõ điểm không thể rollback và approval cần có.
+1. Clone a sanitized test database/schema.
+2. Retain source version artifacts and configs.
+3. Deploy the target version and execute sample writes.
+4. Inspect schema/data changes made by the target.
+5. Test running the source version against the new data on the clone.
+6. Record any deserialization/schema/behavior errors.
+7. If rollback is incompatible, test expand-contract or a roll-forward plan.
+8. Restore the clone to its snapshot and confirm data integrity.
+9. Explicitly document the point of no return and required approvals.
 
-Không chạy destructive downgrade trên database production để “xem có hoạt động không”. Lab phải dùng bản sao dữ liệu và có owner phê duyệt.
+Never run destructive downgrades on a production database to "see if it works." Labs must use data clones with owner approval.
 
-## 32. Case study: nâng Tomcat 9 lên 10.1 và bỏ sót namespace
+## 32. Case Study: Upgrading Tomcat 9 to 10.1 While Missing Namespace
 
-**Bối cảnh giả định:** Đội vận hành thay Tomcat 9 bằng Tomcat 10.1 và giữ nguyên WAR. Container khởi động, nhưng Context deployment thất bại; log có class/interface incompatibility.
+**Hypothetical scenario:** Ops replaces Tomcat 9 with Tomcat 10.1 while keeping the same WAR. The container boots, yet Context deployment fails; logs show class/interface incompatibility.
 
-### 32.1. Điều tra
+### 32.1. Investigation
 
-1. Tomcat process và Connector đều khởi động.
-2. Context của ứng dụng không deploy thành công.
-3. Dependency tree cho thấy một custom Filter vẫn implement `javax.servlet.Filter`.
-4. WAR dùng `jakarta.servlet` API của container đích.
-5. Hai interface không tương thích ở binary level; filter cũ không thể được container Jakarta coi là Servlet Filter hợp lệ.
+1. Tomcat process and Connector both start.
+2. The application Context fails to deploy.
+3. Dependency tree reveals a custom Filter still implementing `javax.servlet.Filter`.
+4. The WAR uses `jakarta.servlet` APIs from the target container.
+5. Both interfaces are binary-incompatible; the Jakarta container cannot treat the old filter as a valid Servlet Filter.
 
-### 32.2. Sai lầm ban đầu
+### 32.2. Initial Mistakes
 
-- Chỉ đổi Tomcat binary.
-- Chỉ đổi một số imports trong source.
-- Không kiểm tra dependency bắc cầu và shared libraries.
-- Chỉ chạy một smoke test tới root host, không kiểm tra Context deployment.
-- Không đọc migration guide cho namespace transition.
+- Swapped only the Tomcat binary.
+- Changed only some source imports.
+- Failed to check transitive dependencies and shared libraries.
+- Ran only a smoke test against the root host without checking Context deployment.
+- Failed to read the migration guide for the namespace transition.
 
-### 32.3. Cách khắc phục
+### 32.3. Remediation
 
-- Nâng custom Filter/library lên bản Jakarta-compatible hoặc thay thế.
-- Kiểm tra toàn bộ dependency graph và test utilities.
-- Rebuild WAR sạch, inspect classpath/WEB-INF/lib.
-- Deploy trên Tomcat 10.1 staging.
-- Test filter mappings, security, session, error dispatch và business routes.
-- Giữ old Tomcat/WAR artifact và data contract trong rollback window.
+- Upgrade the custom Filter/library to a Jakarta-compatible version or replace it.
+- Audit the full dependency graph and test utilities.
+- Clean-rebuild the WAR and inspect classpath/`WEB-INF/lib`.
+- Deploy on Tomcat 10.1 staging.
+- Test filter mappings, security, sessions, error dispatches, and business routes.
+- Retain old Tomcat/WAR artifacts and data contracts through the rollback window.
 
-**Bài học:** Tomcat process và Connector có thể khỏe trong khi WAR không tương thích. Migration phải xác minh container **và** application deployment.
+**Lesson:** The Tomcat process and Connector can be healthy while the WAR is incompatible. Migration must verify both container **and** application deployment.
 
-## 33. Case study: TLS default thay đổi làm một client cũ thất bại
+## 33. Case Study: TLS Default Changes Breaking an Old Client
 
-**Bối cảnh giả định:** Sau khi nâng JDK/Tomcat, đa số clients vẫn kết nối HTTPS nhưng một thiết bị legacy báo handshake failure.
+**Hypothetical scenario:** After upgrading JDK/Tomcat, most clients still connect via HTTPS, but one legacy device reports handshake failures.
 
-### 33.1. Khoanh vùng
+### 33.1. Isolation
 
-- DNS/TCP tới public endpoint pass.
-- Certificate chain hợp lệ cho client hiện đại.
-- Handshake failure chỉ xuất hiện từ client dùng TLS/cipher cũ.
-- Proxy TLS logs chỉ ra protocol/cipher negotiation không có điểm chung.
-- Tomcat internal HTTP hop không liên quan nếu TLS terminate tại LB.
+- DNS/TCP to the public endpoint passes.
+- Certificate chain is valid for modern clients.
+- Handshake failures appear only from clients using legacy TLS/ciphers.
+- Proxy TLS logs indicate protocol/cipher negotiation has no overlap.
+- Tomcat's internal HTTP hop is unrelated if TLS terminates at the LB.
 
-### 33.2. Cách xử lý
+### 33.2. Resolution
 
-1. Xác định TLS termination point và client capability thực tế.
-2. Đối chiếu target JDK/provider/Tomcat TLS defaults.
-3. Kiểm tra certificate/SNI/cipher/protocol và security policy.
-4. Ưu tiên nâng client hoặc thiết bị.
-5. Nếu cần compatibility exception, đánh giá risk và phê duyệt policy với expiry.
-6. Test handshake từ đúng client class và test regression sau thay đổi.
-7. Không tắt certificate verification hoặc bật TLS yếu trên mọi Connector chỉ để một client kết nối.
+1. Identify the TLS termination point and actual client capabilities.
+2. Compare target JDK/provider/Tomcat TLS defaults.
+3. Inspect certificates/SNI/ciphers/protocols and security policy.
+4. Prioritize upgrading the client or device.
+5. If a compatibility exception is required, assess risk and approve a policy with expiration.
+6. Test handshakes from that exact client class and run regression tests afterward.
+7. Never disable certificate verification or enable weak TLS across all Connectors just for one client.
 
-## 34. Runbook: đọc migration guide và đưa ra quyết định
+## 34. Runbook: Reading Migration Guides and Making Decisions
 
-### Trước khi đọc
+### Before Reading
 
-1. Ghi source/target versions đầy đủ.
-2. Xác định Java, Servlet/Jakarta, framework và packaging.
-3. Thu inventory cấu hình, custom components, JNDI, sessions, TLS và cluster.
-4. Chốt mục tiêu migration và compatibility requirements.
+1. Record complete source/target versions.
+2. Identify Java, Servlet/Jakarta, framework, and packaging.
+3. Inventory configs, custom components, JNDI, sessions, TLS, and clusters.
+4. Lock migration goals and compatibility requirements.
 
-### Khi đọc guide
+### While Reading the Guide
 
-1. Đọc release requirements và Java baseline.
-2. Đọc breaking/removal/deprecation sections.
-3. Đọc config/API changes và changed defaults.
-4. Đọc security and behavior changes.
-5. Theo dõi các nhánh trung gian từ source tới target.
-6. Đọc changelog patches liên quan.
-7. Đối chiếu target config reference và Javadoc.
-8. Kiểm tra framework/dependency support statements.
-9. Ghi mỗi thay đổi thành task/test/owner.
+1. Read release requirements and Java baseline.
+2. Read breaking/removal/deprecation sections.
+3. Read config/API changes and changed defaults.
+4. Read security and behavior changes.
+5. Trace intermediate branches between source and target.
+6. Read relevant patch changelogs.
+7. Cross-reference target config reference and Javadoc.
+8. Check framework/dependency support statements.
+9. Turn each finding into a task/test/owner.
 
-### Trước khi rollout
+### Before Rollout
 
-1. Clean build và dependency/SBOM scan.
-2. Deploy target trên isolated staging.
+1. Clean build and dependency/SBOM scan.
+2. Deploy target on isolated staging.
 3. Test Connector, Servlet, WAR, JNDI, session, security, proxy, logging, JMX.
-4. Benchmark và soak với workload tương đương.
-5. Diễn tập rollback trên binary/config/data clone.
-6. Chốt thresholds, observation window, owners và change approval.
+4. Benchmark and soak with equivalent workloads.
+5. Rehearse rollback on binary/config/data clones.
+6. Finalize thresholds, observation windows, owners, and change approvals.
 
-### Sau rollout
+### After Rollout
 
-1. Canary/traffic shift theo strategy đã chọn.
-2. So SLO/error/latency/saturation với baseline.
-3. Kiểm tra login/session/failover và business data.
-4. Giữ rollback artifacts cho tới khi hết rollback window.
-5. Cập nhật runbooks, inventory, SBOM và decommission old environment theo change record.
+1. Canary/traffic shift per chosen strategy.
+2. Compare SLOs/errors/latency/saturation against baseline.
+3. Verify login/sessions/failover and business data.
+4. Keep rollback artifacts until the rollback window ends.
+5. Update runbooks, inventory, SBOM, and decommission old environments per change record.
 
-## 35. Anti-patterns khi đọc migration guide
+## 35. Anti-Patterns When Reading Migration Guides
 
-| Anti-pattern | Hậu quả | Cách làm đúng |
+| Anti-Pattern | Consequence | Right Practice |
 |---|---|---|
-| Chỉ đọc changelog patch cuối | Bỏ sót major migration changes | Đọc guide theo từng nhánh |
-| Chỉ so Tomcat versions | Bỏ qua Java/Servlet/framework | Lập version tuple |
-| Đổi Tomcat mà không đổi javax dependencies | WAR không deploy hoặc linkage errors | Dependency graph + Jakarta migration |
-| Copy server.xml cũ nguyên vẹn | Attribute/default/security không còn phù hợp | Rebuild config theo target reference |
-| Chỉ test trang home | Bỏ sót JNDI/session/Filter/Realm | Acceptance matrix |
-| Giả định mixed-version cluster | Session/Tribes protocol incompatibility | Verify support hoặc tách cluster |
-| Rolling upgrade mà không test session | Session loss/deserialization failures | Interoperability test/drain |
-| Chỉ rollback binary | Schema/state/secret không tương thích | Rollback data boundary |
-| Chỉ benchmark throughput trung bình | Bỏ qua tail latency/saturation | So p95/p99/errors/resources |
-| Dùng latest tags | Không tái lập được binary | Pin exact versions/digests |
-| Bỏ qua deprecated APIs | Nâng cấp sau khó hơn, removal bất ngờ | Remediation register |
-| Tắt TLS/auth để migration pass | Giảm bảo mật | Sửa client/config theo target contract |
-| Không kiểm tra monitoring | Mất khả năng phát hiện lỗi | JMX/exporter/alert validation |
-| Đánh dấu migration xong sau startup | Chưa chứng minh behavior | Acceptance, performance, recovery gates |
+| Reading only the latest patch changelog | Misses major migration changes | Read guides for every branch |
+| Comparing only Tomcat versions | Misses Java/Servlet/framework | Build a version tuple |
+| Swapping Tomcat without updating `javax` dependencies | WAR fails to deploy or linkage errors | Dependency graph + Jakarta migration |
+| Copying old `server.xml` verbatim | Obsolete attributes/defaults/security | Rebuild configs from target reference |
+| Testing only the home page | Misses JNDI/session/Filter/Realm bugs | Acceptance matrix |
+| Assuming mixed-version cluster | Session/Tribes protocol incompatibility | Verify support or separate clusters |
+| Rolling upgrade without session tests | Session loss/deserialization failures | Interoperability tests/drain |
+| Rolling back binaries only | Incompatible schemas/state/secrets | Define rollback data boundaries |
+| Benchmarking average throughput only | Misses tail latency/saturation | Compare p95/p99/errors/resources |
+| Using `latest` tags | Unreproducible binaries | Pin exact versions/digests |
+| Ignoring deprecated APIs | Harder future upgrades, sudden removals | Maintain remediation register |
+| Disabling TLS/auth to pass tests | Weakens security | Fix client/config to match target contract |
+| Skipping monitoring checks | Blind to new failures | Validate JMX/exporters/alerts |
+| Declaring migration done after startup | Behavior unverified | Enforce acceptance, performance, recovery gates |
 
-## 36. Checklist trước khi phê duyệt migration
+## 36. Checklist Before Approving Migration
 
-### Version và tài liệu
+### Versions and Documentation
 
-- [ ] Source và target Tomcat versions đã được pin chính xác.
-- [ ] Đã đọc migration guides cho mọi nhánh cần đi qua.
-- [ ] Đã đọc changelog patch và target configuration reference.
-- [ ] Java/JDK vendor/build và Servlet/Jakarta specification đã xác minh.
-- [ ] Framework/dependency support matrix đã được cập nhật.
-- [ ] Mỗi kết luận quan trọng có nguồn và release cụ thể.
+- [ ] Source and target Tomcat versions are pinned exactly.
+- [ ] Migration guides for every traversed branch have been read.
+- [ ] Patch changelogs and target configuration reference have been read.
+- [ ] Java/JDK vendor/build and Servlet/Jakarta specification verified.
+- [ ] Framework/dependency support matrix updated.
+- [ ] Every key conclusion cites a specific source and release.
 
-### Ứng dụng và dependency
+### Application and Dependencies
 
-- [ ] Dependency tree/SBOM được lưu.
-- [ ] Namespace javax/jakarta đã được rà soát.
-- [ ] Custom Valves/Realms/Listeners/Factories đã compile và test.
-- [ ] WAR descriptors/annotations/SCI/JSP đã test.
-- [ ] Shared libraries/classloader conflicts đã kiểm tra.
-- [ ] JNDI/DataSource/Realm và integration agents hoạt động.
+- [ ] Dependency tree/SBOM archived.
+- [ ] `javax`/`jakarta` namespaces audited.
+- [ ] Custom Valves/Realms/Listeners/Factories compiled and tested.
+- [ ] WAR descriptors/annotations/SCIs/JSP tested.
+- [ ] Shared libraries/classloader conflicts checked.
+- [ ] JNDI/DataSource/Realm and integration agents work.
 
-### Cấu hình và security
+### Configuration and Security
 
-- [ ] server.xml/context.xml/web.xml được đối chiếu target schema/reference.
-- [ ] Changed defaults và effective values đã kiểm chứng.
-- [ ] Connector/Executor/HTTP limits/timeout đã test.
-- [ ] TLS/SNI/cipher/certificate/native libraries đã test.
-- [ ] Proxy/RemoteIpValve/forwarded headers đúng trust boundary.
-- [ ] Manager/JMX/AJP/Shutdown access được giới hạn.
-- [ ] Logs/metrics không lộ secrets/session IDs/PII.
-- [ ] File permissions và runtime user phù hợp.
+- [ ] `server.xml`/`context.xml`/`web.xml` compared against target schema/reference.
+- [ ] Changed defaults and effective values verified.
+- [ ] Connector/Executor/HTTP limits/timeouts tested.
+- [ ] TLS/SNI/ciphers/certificates/native libraries tested.
+- [ ] Proxy/`RemoteIpValve`/forwarded headers enforce proper trust boundaries.
+- [ ] Manager/JMX/AJP/Shutdown access restricted.
+- [ ] Logs/metrics do not leak secrets/session IDs/PII.
+- [ ] File permissions and runtime user are appropriate.
 
-### Stateful behavior và performance
+### Stateful Behavior and Performance
 
-- [ ] Session serialization/persistence/cookie/timeout đã test.
-- [ ] Mixed-version cluster được support hoặc đã tránh triển khai đồng thời.
-- [ ] DB schema expand-contract và backward compatibility được đánh giá.
-- [ ] Performance baseline cùng workload đã có.
-- [ ] p95/p99, throughput, CPU/GC/DB waits/session errors đạt acceptance.
-- [ ] Startup/redeploy/stop cleanup được kiểm tra.
+- [ ] Session serialization/persistence/cookies/timeouts tested.
+- [ ] Mixed-version cluster is supported or simultaneous deployment avoided.
+- [ ] DB schema expand-contract and backward compatibility evaluated.
+- [ ] Same-workload performance baseline captured.
+- [ ] p95/p99, throughput, CPU/GC/DB waits/session errors meet acceptance.
+- [ ] Startup/redeploy/stop cleanup verified.
 
-### Rollout và recovery
+### Rollout and Recovery
 
-- [ ] Canary/rolling/blue-green/maintenance strategy phù hợp state.
-- [ ] LB drain/readiness/liveness được xác minh.
-- [ ] Artifact/config/JDK/image digests được lưu.
-- [ ] Rollback binary/config/data đã diễn tập.
-- [ ] Rollback trigger/owner/observation window rõ ràng.
-- [ ] Có kế hoạch roll-forward nếu data không thể rollback.
-- [ ] Monitoring, alerting, runbooks và support owners đã cập nhật.
-- [ ] Old environment chỉ decommission sau rollback window.
+- [ ] Canary/rolling/blue-green/maintenance strategy fits state model.
+- [ ] LB drain/readiness/liveness verified.
+- [ ] Artifact/config/JDK/image digests archived.
+- [ ] Binary/config/data rollback rehearsed.
+- [ ] Rollback triggers/owners/observation window clearly defined.
+- [ ] Roll-forward plan exists if data cannot roll back.
+- [ ] Monitoring, alerting, runbooks, and support owners updated.
+- [ ] Old environment decommissioned only after rollback window.
 
-### 36.1. Kiểm tra vòng đời hỗ trợ và EOL
+### 36.1. Checking Support Lifecycle and EOL
 
-- Xác minh nhánh nguồn còn trong thời gian nhận security fixes hay đã hết vòng đời hỗ trợ.
-- Kiểm tra nhánh đích còn được Apache Tomcat duy trì và có patch line phù hợp cho production.
-- Không chỉ chọn phiên bản mới nhất; chọn nhánh được hỗ trợ, đáp ứng Java/framework constraints và policy của tổ chức.
-- Ghi ngày kết thúc hỗ trợ dự kiến, lịch rà soát patch và người chịu trách nhiệm nâng cấp tiếp theo.
-- Nếu cần ở lại nhánh cũ vì dependency, ghi exception/risk, biện pháp giảm thiểu và ngày hết hạn; không coi exception là trạng thái dài hạn.
-- Đối chiếu trang chọn phiên bản Tomcat và thông báo security của dự án trước khi chốt target.
+- Verify whether the source branch still receives security fixes or has reached end of life.
+- Verify the target branch is actively maintained by Apache Tomcat with an appropriate production patch line.
+- Do not pick the newest version blindly; pick a supported branch meeting Java/framework constraints and organizational policy.
+- Record projected end-of-support dates, patch review schedules, and owners for the next upgrade.
+- If forced to stay on an older branch due to dependencies, document the exception/risk, mitigations, and expiration date; never treat exceptions as permanent states.
+- Cross-reference Tomcat's version selection page and project security announcements before locking the target.
 
-## 37. Kết quả cần đạt sau bài học
+## 37. Learning Outcomes
 
-Sau khi hoàn thành, người học có thể:
+Upon completion, learners can:
 
-1. Phân biệt Migration Guide, Changelog, Configuration Reference, Javadoc và specification.
-2. Xác định source/target version tuple gồm Tomcat, Java, Servlet, framework và dependencies.
-3. Lập đường đọc tài liệu qua các nhánh trung gian.
-4. Phân loại required, removed, deprecated, changed default, behavior và security changes.
-5. Giải thích tác động javax.servlet → jakarta.servlet tới source, binary, framework và dependency graph.
-6. Kiểm tra Java/Jakarta baseline và compatibility matrix.
-7. Đọc thay đổi server.xml, Context, WAR, Connector, TLS, Realm, JNDI và classloader.
-8. Đánh giá session serialization, cluster mixed-version và data backward compatibility.
-9. Thiết kế migration phases, test matrix, canary/rolling/blue-green và rollback plan.
-10. Dùng evidence để xác nhận target runtime, behavior, security, performance và monitoring.
-11. Viết migration record và runbook có owner, source, test evidence và rollback boundary.
+1. Distinguish Migration Guides, Changelogs, Configuration References, Javadocs, and specifications.
+2. Specify source/target version tuples covering Tomcat, Java, Servlet, frameworks, and dependencies.
+3. Map out documentation reading paths across intermediate branches.
+4. Classify required, removed, deprecated, changed-default, behavior, and security changes.
+5. Explain the impact of `javax.servlet` -> `jakarta.servlet` on source, binaries, frameworks, and dependency graphs.
+6. Verify Java/Jakarta baselines and compatibility matrices.
+7. Interpret changes in `server.xml`, Context, WAR, Connectors, TLS, Realms, JNDI, and classloaders.
+8. Evaluate session serialization, mixed-version clusters, and data backward compatibility.
+9. Design migration phases, test matrices, canary/rolling/blue-green strategies, and rollback plans.
+10. Use evidence to verify target runtime, behavior, security, performance, and monitoring.
+11. Write migration records and runbooks with owners, sources, test evidence, and rollback boundaries.
 
-**Kết luận:** Đọc migration guide hiệu quả là chuyển từng thay đổi của release thành một quyết định có thể kiểm chứng: thành phần nào bị ảnh hưởng, cần sửa gì, test nào chứng minh tương thích và rollback còn an toàn tới đâu. Khi kết hợp migration guide với changelog, configuration reference, dependency inventory và test trên đúng topology, nâng cấp Tomcat trở thành một quy trình có kiểm soát thay vì một lần thay binary rồi hy vọng ứng dụng tiếp tục chạy.
+**Conclusion:** Reading a migration guide effectively means turning each release change into a verifiable decision: which component is affected, what needs fixing, which test proves compatibility, and how far rollback remains safe. When combined with changelogs, configuration references, dependency inventories, and topology-accurate testing, upgrading Tomcat becomes a controlled engineering process rather than swapping a binary and hoping the application keeps running.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat 9.0 — Migration Guide](https://tomcat.apache.org/migration-9.html): chuyển đổi và thay đổi trong nhánh 9.0.
-- [Apache Tomcat 10.0 — Migration Guide](https://tomcat.apache.org/migration-10.html): chuyển từ Java EE namespace sang Jakarta EE và các thay đổi của nhánh 10.0.
-- [Apache Tomcat 10.1 — Migration Guide](https://tomcat.apache.org/migration-10.1.html): thay đổi cần xem xét khi chuyển lên nhánh 10.1.
-- [Apache Tomcat 11.0 — Migration Guide](https://tomcat.apache.org/migration-11.0.html): yêu cầu và thay đổi của nhánh 11.0.
-- [Apache Tomcat 10.1 — Changelog](https://tomcat.apache.org/tomcat-10.1-doc/changelog.html): thay đổi/fixes theo release cụ thể.
-- [Apache Tomcat 10.1 — Configuration Reference](https://tomcat.apache.org/tomcat-10.1-doc/config/): cấu hình target cho Connector, Executor, Context, Host, Realm, Valves.
-- [Apache Tomcat 10.1 — HTTP Connector](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): protocol handler, connection limits và timeout.
-- [Apache Tomcat 10.1 — SSL/TLS How-To](https://tomcat.apache.org/tomcat-10.1-doc/ssl-howto.html): TLS connectors, certificates và SSLHostConfig.
+- [Apache Tomcat 9.0 — Migration Guide](https://tomcat.apache.org/migration-9.html): migration and changes in the 9.0 branch.
+- [Apache Tomcat 10.0 — Migration Guide](https://tomcat.apache.org/migration-10.html): Java EE to Jakarta EE namespace transition and 10.0 branch changes.
+- [Apache Tomcat 10.1 — Migration Guide](https://tomcat.apache.org/migration-10.1.html): items to review when upgrading to the 10.1 branch.
+- [Apache Tomcat 11.0 — Migration Guide](https://tomcat.apache.org/migration-11.0.html): requirements and changes for the 11.0 branch.
+- [Apache Tomcat 10.1 — Changelog](https://tomcat.apache.org/tomcat-10.1-doc/changelog.html): per-release changes and fixes.
+- [Apache Tomcat 10.1 — Configuration Reference](https://tomcat.apache.org/tomcat-10.1-doc/config/): target configuration for Connectors, Executors, Contexts, Hosts, Realms, and Valves.
+- [Apache Tomcat 10.1 — HTTP Connector](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): protocol handlers, connection limits, and timeouts.
+- [Apache Tomcat 10.1 — SSL/TLS How-To](https://tomcat.apache.org/tomcat-10.1-doc/ssl-howto.html): TLS connectors, certificates, and `SSLHostConfig`.
 - [Apache Tomcat 10.1 — Class Loader How-To](https://tomcat.apache.org/tomcat-10.1-doc/class-loader-howto.html): webapp/container classloader behavior.
-- [Apache Tomcat 10.1 — Clustering How-To](https://tomcat.apache.org/tomcat-10.1-doc/cluster-howto.html): session replication và cluster deployment.
-- [Apache Tomcat — Jakarta EE Migration Tool](https://tomcat.apache.org/download-migration.cgi): tooling hỗ trợ namespace migration.
+- [Apache Tomcat 10.1 — Clustering How-To](https://tomcat.apache.org/tomcat-10.1-doc/cluster-howto.html): session replication and cluster deployment.
+- [Apache Tomcat — Jakarta EE Migration Tool](https://tomcat.apache.org/download-migration.cgi): tooling supporting namespace migration.
 - [Jakarta Servlet 6.0 Specification](https://jakarta.ee/specifications/servlet/6.0/): Servlet API contract.
-- [Jakarta Servlet 6.1 Specification](https://jakarta.ee/specifications/servlet/6.1/): specification baseline của các container hỗ trợ Servlet 6.1.
+- [Jakarta Servlet 6.1 Specification](https://jakarta.ee/specifications/servlet/6.1/): baseline specification for containers supporting Servlet 6.1.
 - [Apache Tomcat 10.1 — System Requirements](https://tomcat.apache.org/tomcat-10.1-doc/setup.html): Java/runtime prerequisites.
-- [Apache Tomcat 11.0 — System Requirements](https://tomcat.apache.org/tomcat-11.0-doc/setup.html): Java/runtime prerequisites của nhánh 11.
-- [Apache Tomcat — Which Version?](https://tomcat.apache.org/whichversion.html): lựa chọn nhánh theo yêu cầu Java/specification và vòng đời phát hành.
-
+- [Apache Tomcat 11.0 — System Requirements](https://tomcat.apache.org/tomcat-11.0-doc/setup.html): Java/runtime prerequisites for the 11 branch.
+- [Apache Tomcat — Which Version?](https://tomcat.apache.org/whichversion.html): choosing branches by Java/specification requirements and release lifecycle.

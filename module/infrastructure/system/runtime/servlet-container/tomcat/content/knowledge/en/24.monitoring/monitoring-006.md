@@ -1,36 +1,36 @@
-# Chỉ số JVM: heap, GC, Metaspace và số luồng
+# JVM Metrics: Heap, GC, Metaspace, and Thread Counts
 
-Một ứng dụng Java chạy trên Apache Tomcat có thể chậm dần dù HTTP connector vẫn mở, health endpoint vẫn trả `200` và CPU chưa đạt 100%. Nguyên nhân có thể là heap đang giữ nhiều đối tượng sống, Garbage Collector (GC) chiếm thời gian xử lý request, Metaspace tăng do classloader không được giải phóng sau redeploy, hoặc số luồng tăng vì request bị kẹt ở database, I/O hay lock. Ngược lại, có trường hợp heap `used` rất cao nhưng hệ thống vẫn khỏe: đó chỉ là thời điểm trước một chu kỳ GC bình thường. Vì vậy, người vận hành cần **đọc đúng ý nghĩa từng chỉ số, xu hướng theo thời gian và tương quan với triệu chứng của Tomcat** thay vì chỉ nhìn một phần trăm bộ nhớ.
+A Java application running on Apache Tomcat can gradually slow down even while the HTTP connector remains open, the health endpoint still returns `200`, and CPU stays below 100%. Causes may include the heap retaining many live objects, the Garbage Collector (GC) consuming request-processing time, Metaspace growing because old classloaders are not released after redeployments, or thread counts climbing as requests stall on the database, I/O, or locks. Conversely, heap `used` can look very high while the system is completely healthy—just right before a normal GC cycle. Operators therefore must **read each metric's true meaning, trends over time, and correlation with Tomcat symptoms** instead of staring at a single memory percentage.
 
-Bài học thuộc chương **Giám sát** của module Apache Tomcat. Phạm vi tập trung vào Java Virtual Machine (JVM) chứa servlet container và các WAR được triển khai: heap, GC, Metaspace, class loading, platform threads, virtual threads khi được dùng, và quan hệ với connector/executor của Tomcat. Nội dung gồm cách lấy dữ liệu qua JMX/MXBean, lệnh chẩn đoán JDK, metric của Micrometer/Prometheus, thiết kế dashboard, cảnh báo, sizing, load test và runbook xử lý sự cố production.
+This lesson belongs to the **Monitoring** chapter of the Apache Tomcat module. Its scope covers the Java Virtual Machine (JVM) hosting the servlet container and deployed WARs: heap, GC, Metaspace, class loading, platform threads, virtual threads when used, and their relationship with Tomcat's Connectors/Executors. It covers collecting data via JMX/MXBeans, JDK diagnostic commands, Micrometer/Prometheus metrics, dashboard design, alerting, sizing, load testing, and production troubleshooting runbooks.
 
-Các ví dụ dựa trên HotSpot/OpenJDK 17+ và Tomcat 11; một số phần đề cập khả năng virtual threads trên Java 21+. **Tên memory pool, GC collector, MBean, nhãn metric và lệnh chẩn đoán có thể khác giữa JDK, GC algorithm và bản phân phối.** Luôn xác nhận JVM và cấu hình hiệu lực của node trước khi xây dashboard hoặc chạy lệnh nặng.
+Examples assume HotSpot/OpenJDK 17+ and Tomcat 11; certain sections cover virtual-thread capabilities on Java 21+. **Memory pool names, GC collectors, MBeans, metric labels, and diagnostic commands can differ across JDKs, GC algorithms, and distributions.** Always confirm the live JVM and effective node configuration before building dashboards or running heavy commands.
 
-## 1. Bốn nhóm chỉ số và câu hỏi chúng trả lời
+## 1. Four metric groups and the questions they answer
 
-| Nhóm | Những chỉ số đại diện | Câu hỏi vận hành |
+| Group | Representative metrics | Operational question |
 |---|---|---|
-| **Heap** | used, committed, max, memory-pool usage, post-GC live set | JVM đang giữ bao nhiêu object và còn headroom không? |
-| **GC** | collection count/time, pause duration p95/p99, allocation/promotion rate | JVM có phải dọn bộ nhớ quá thường xuyên hoặc tạm dừng quá lâu không? |
-| **Metaspace / class loading** | Metaspace used/committed, loaded/unloaded classes, classloaders | Metadata lớp Java có tăng bất thường khi deploy/redeploy không? |
-| **Threads** | live, peak, daemon, started, states, deadlocks, connector busy threads | Có nhiều thread hơn dự kiến, request bị block hay thread pool đang bão hòa không? |
+| **Heap** | used, committed, max, memory-pool usage, post-GC live set | How many objects is the JVM retaining, and is headroom left? |
+| **GC** | collection count/time, pause duration p95/p99, allocation/promotion rate | Is the JVM collecting too frequently or pausing too long? |
+| **Metaspace / class loading** | Metaspace used/committed, loaded/unloaded classes, classloaders | Is Java class metadata growing abnormally across deploys/redeploys? |
+| **Threads** | live, peak, daemon, started, states, deadlocks, connector busy threads | Are there more threads than expected, blocked requests, or saturated pools? |
 
-Không nhóm nào có thể giải thích toàn bộ tình trạng JVM khi đứng một mình. Ví dụ:
+No single group explains JVM health in isolation. For example:
 
-- Heap tăng + request throughput tăng + GC pause ổn định có thể chỉ là tải hợp lệ.
-- Heap sau GC tăng liên tục + GC dày + p99 HTTP latency tăng là tín hiệu điều tra retention/leak.
-- Heap thấp nhưng RSS container cao có thể do Metaspace, native stacks, direct buffers, code cache hoặc bộ nhớ native khác.
-- Threads tăng nhưng `currentThreadsBusy` của connector không tăng tương ứng có thể do executor tự tạo, scheduler, JDBC client, broker listener hoặc thư viện.
-- Metaspace tăng sau mỗi redeploy có thể do classloader cũ còn được thread/listener/static reference giữ lại.
+- Rising heap + rising request throughput + stable GC pauses can simply reflect legitimate load.
+- Continuously rising post-GC heap + frequent GC + rising p99 HTTP latency signals retention/leak investigation.
+- Low heap yet high container RSS can stem from Metaspace, native stacks, direct buffers, code cache, or other native memory.
+- Rising threads while connector `currentThreadsBusy` stays flat can point to custom executors, schedulers, JDBC clients, broker listeners, or libraries.
+- Rising Metaspace after every redeploy can indicate old classloaders still pinned by threads/listeners/static references.
 
 ~~~mermaid
 flowchart LR
     A["Client / HTTP traffic"] --> B["Tomcat Connector + Executor"]
     B --> C["Servlet, Filters, WAR"]
-    C --> D["Java objects trong Heap"]
-    C --> E["Class + ClassLoader trong Metaspace"]
+    C --> D["Java objects in Heap"]
+    C --> E["Class + ClassLoader in Metaspace"]
     C --> F["Platform / Virtual threads"]
-    D --> G["GC thu hồi bộ nhớ"]
+    D --> G["GC reclaims memory"]
     D --> H["Heap MXBeans / pool metrics"]
     E --> I["Metaspace + class loading metrics"]
     F --> J["ThreadMXBean / executor / JFR"]
@@ -43,48 +43,48 @@ flowchart LR
     L --> M
 ~~~
 
-Mục tiêu giám sát là trả lời **đang xảy ra điều gì**, **tác động đến người dùng ra sao**, **xảy ra ở node/Context nào** và **cần thu thập thêm bằng chứng gì**.
+Monitoring aims to answer **what is happening**, **what impact users see**, **which node/Context is affected**, and **what further evidence to gather**.
 
-## 2. JVM memory không đồng nghĩa với tổng bộ nhớ tiến trình
+## 2. JVM memory is not total process memory
 
-JVM sử dụng nhiều vùng bộ nhớ:
+The JVM uses multiple memory regions:
 
 ~~~text
-Tomcat process (RSS / memory usage theo OS/container)
+Tomcat process (RSS / memory usage per OS/container)
 ├── Java heap                    - Java objects, arrays, HTTP session data...
 ├── Metaspace                    - Class metadata
-├── Compressed Class Space       - Metadata liên quan class pointers khi bật
+├── Compressed Class Space       - Class pointer metadata when enabled
 ├── Code Cache                   - JIT compiled machine code
-├── Platform thread stacks       - Native stack cho các platform threads
-├── Direct / mapped buffers      - NIO và thư viện native/off-heap
+├── Platform thread stacks       - Native stacks for platform threads
+├── Direct / mapped buffers      - NIO and native/off-heap libraries
 ├── JVM native structures        - GC, compiler, symbol tables, arenas...
-└── Native libraries / memory mappings / overhead khác
+└── Native libraries / memory mappings / other overhead
 ~~~
 
-`-Xmx` là giới hạn heap tối đa theo cấu hình hiệu lực, **không phải giới hạn RSS của process**. Ví dụ đặt `-Xmx4g` trong container có memory limit 4 GiB là thiết kế rủi ro vì còn các vùng non-heap/native và chính runtime/container cần chỗ. Một JVM có `heap used = 2 GiB` không có nghĩa process chỉ dùng 2 GiB RAM.
+`-Xmx` sets the effective maximum heap limit, **not the process RSS limit**. For instance, setting `-Xmx4g` inside a container with a 4 GiB memory limit is risky because non-heap/native regions and the runtime/container itself also need room. A JVM reporting `heap used = 2 GiB` does not mean the process consumes only 2 GiB of RAM.
 
-### Ba nguồn đo khác nhau
+### Three distinct measurement sources
 
-| Nguồn | Cái được đo | Hạn chế |
+| Source | What it measures | Limitations |
 |---|---|---|
-| `MemoryMXBean` | Heap và non-heap usage do JVM quản lý | Không đại diện chính xác toàn bộ RSS/native allocations |
-| JMX `MemoryPoolMXBean` | Từng memory pool như Old Gen, Metaspace, CodeHeap | Tên và khả năng đo thay đổi theo collector/JDK |
-| OS/container | RSS, working set, cgroup memory usage/limit, OOM kills | Có thể gồm page cache, mappings và thành phần ngoài heap |
+| `MemoryMXBean` | JVM-managed heap and non-heap usage | Does not accurately represent all RSS/native allocations |
+| JMX `MemoryPoolMXBean` | Individual pools like Old Gen, Metaspace, CodeHeap | Names and availability vary across collectors/JDKs |
+| OS/container | RSS, working set, cgroup memory usage/limit, OOM kills | May include page cache, mappings, and non-heap components |
 
-Nếu pod bị `OOMKilled` dù metric heap chỉ khoảng 50% `Xmx`, đừng kết luận exporter sai: cần xem **cgroup limit, RSS, direct memory, thread stacks, Metaspace và các native allocations**. Nếu có `java.lang.OutOfMemoryError: Java heap space` nhưng cgroup vẫn còn chỗ, đó là vấn đề khác: heap limit của JVM có thể đã chạm.
+If a pod is `OOMKilled` while heap metrics sit around 50% of `Xmx`, do not assume the exporter is wrong: check **cgroup limits, RSS, direct memory, thread stacks, Metaspace, and native allocations**. Conversely, `java.lang.OutOfMemoryError: Java heap space` while the cgroup still has headroom points to hitting the JVM heap limit.
 
-## 3. Đọc MemoryUsage: init, used, committed và max
+## 3. Reading MemoryUsage: init, used, committed, and max
 
-JMX chuẩn cung cấp MBean `java.lang:type=Memory` với các thuộc tính `HeapMemoryUsage` và `NonHeapMemoryUsage`. Mỗi đối tượng `MemoryUsage` có bốn trường:
+Standard JMX provides `java.lang:type=Memory` with `HeapMemoryUsage` and `NonHeapMemoryUsage` attributes. Each `MemoryUsage` object exposes four fields:
 
-| Trường | Đơn vị | Ý nghĩa |
+| Field | Unit | Meaning |
 |---|---|---|
-| `init` | Byte | Kích thước ban đầu JVM yêu cầu; có thể `-1` nếu không xác định |
-| `used` | Byte | Bộ nhớ đang được sử dụng; heap used có thể gồm garbage chưa được GC dọn |
-| `committed` | Byte | Dung lượng JVM đã cam kết cấp cho pool/heap, `committed >= used` |
-| `max` | Byte | Giới hạn dung lượng nếu biết; có thể `-1` nghĩa là **undefined** |
+| `init` | Bytes | Initial size requested by JVM; may be `-1` if undefined |
+| `used` | Bytes | Memory currently used; heap used may include uncollected garbage |
+| `committed` | Bytes | Memory committed for the pool/heap, `committed >= used` |
+| `max` | Bytes | Maximum limit if known; `-1` means **undefined** |
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~text
 Heap:
@@ -94,7 +94,7 @@ Heap:
   max        = 4,294,967,296 B   (4 GiB)
 ~~~
 
-Từ đó:
+From this:
 
 \[
 \text{Heap used/max} = \frac{2\ \text{GiB}}{4\ \text{GiB}} = 50\%
@@ -104,18 +104,18 @@ Từ đó:
 \text{Heap used/committed} = \frac{2\ \text{GiB}}{3\ \text{GiB}} \approx 66.7\%
 \]
 
-Hai tỷ lệ cùng đúng nhưng trả lời câu hỏi khác nhau. `used/max` cho biết mức sử dụng so với **giới hạn cấu hình**; `used/committed` cho biết mức sử dụng so với **phần JVM đã committed tại thời điểm đó**. Cả hai không nói liệu phần đã dùng là live object cần giữ hay garbage có thể dọn ở GC sau.
+Both ratios are valid and answer different questions. `used/max` compares usage against the **configured ceiling**; `used/committed` compares usage against what the **JVM has currently committed**. Neither tells you whether the bytes used are live retained objects or garbage collectable on the next GC.
 
-### Các lưu ý dễ bị bỏ sót
+### Easily overlooked details
 
-- `max = -1` không phải một dung lượng âm; **không chia used cho max** khi mẫu số không xác định.
-- JVM có thể tăng/giảm `committed` tùy collector và điều kiện, nên `committed` không phải đồng nghĩa với `used`.
-- Heap usage được lấy ở một thời điểm; thường dao động dạng răng cưa khi allocation tăng rồi GC dọn.
-- Không diễn giải `used` bằng thời gian sống của object nếu chưa có GC/JFR/heap analysis.
-- Khi cộng metric theo memory pool, phải kiểm tra các pool thuộc `area=heap` hay `nonheap`; không cộng cả hai rồi gọi là heap.
-- Dung lượng do JMX báo khác với resident memory do OS báo; không kỳ vọng khớp byte.
+- `max = -1` is not a negative size; **never divide `used` by `max`** when the denominator is undefined.
+- The JVM can grow or shrink `committed` depending on collector and conditions, so `committed` does not equal `used`.
+- Heap usage is sampled at a point in time; it normally forms a sawtooth pattern as allocations grow and GC reclaims them.
+- Never infer object lifetimes from `used` alone without GC/JFR/heap analysis.
+- When summing memory pool metrics, check whether pools belong to `area=heap` or `nonheap`; never sum both and call it heap.
+- JMX-reported memory differs from OS-reported resident memory; do not expect byte-for-byte matches.
 
-### Lấy ví dụ từ Java Management API
+### Example using the Java Management API
 
 ~~~java
 import java.lang.management.ManagementFactory;
@@ -136,60 +136,60 @@ public class HeapSnapshot {
 }
 ~~~
 
-Đây là chương trình minh họa chạy trong **chính JVM được giám sát**. Khi chạy bằng một tiến trình Java riêng, nó chỉ in số liệu của tiến trình đó, **không** tự đo JVM Tomcat khác. Để đọc từ xa, phải kết nối JMX đúng instance hoặc dùng exporter/agent được cài trong JVM Tomcat.
+This illustrative program runs inside **the monitored JVM itself**. Run as a separate Java process, it prints metrics only for itself—it does **not** automatically measure another Tomcat JVM. To read remotely, connect to that instance's JMX or install an agent/exporter inside Tomcat's JVM.
 
-## 4. Memory pools: Eden, Survivor, Old Gen và sự khác nhau giữa GC
+## 4. Memory pools: Eden, Survivor, Old Gen, and collector differences
 
-Thay vì chỉ nhìn tổng heap, có thể xem MBean dạng `java.lang:type=MemoryPool,name=<pool-name>`. Với HotSpot và G1, thường gặp:
+Instead of watching only total heap, inspect MBeans like `java.lang:type=MemoryPool,name=<pool-name>`. On HotSpot with G1, common pools include:
 
-- `G1 Eden Space`: nơi nhiều object mới được cấp phát; tăng/giảm nhanh.
-- `G1 Survivor Space`: giữ object sống qua một số lần young GC.
-- `G1 Old Gen`: chứa object sống lâu hơn hoặc được chuyển/promote.
+- `G1 Eden Space`: where most new objects are allocated; rises and drops rapidly.
+- `G1 Survivor Space`: holds objects surviving several young GCs.
+- `G1 Old Gen`: holds longer-lived or promoted objects.
 
-Tuy nhiên, **không hardcode ba tên trên cho mọi JVM**. Collector khác có thể dùng tên khác, gộp memory region theo cách khác hoặc không biểu diễn “Young/Old” giống G1. Với ZGC hay Shenandoah, dashboard nên dựa trên các pool thực tế được JMX expose và khả năng đo của collector/JDK đang dùng.
+However, **do not hardcode these three names for every JVM**. Other collectors use different names, organize memory regions differently, or lack G1's Young/Old split. For ZGC or Shenandoah, base dashboards on the actual pools exposed by JMX and the capabilities of the running collector/JDK.
 
-| Vùng | Mẫu hình thường thấy | Nếu bất thường, cần xem thêm |
+| Region | Typical pattern | If abnormal, inspect |
 |---|---|---|
-| Eden | Tăng nhanh rồi giảm sau young GC | Allocation rate, request rate, object churn |
-| Survivor | Thay đổi theo live objects qua GC | Retention thời gian ngắn, tenuring behavior |
-| Old / long-lived region | Ổn định tương đối hoặc tăng theo tải dài hạn | Session/cache lớn, classloader references, leak |
-| Tổng heap | Đường răng cưa với các bước giảm | Headroom và tốc độ tăng đáy sau GC |
+| Eden | Climbs rapidly then drops after young GC | Allocation rate, request rate, object churn |
+| Survivor | Varies with live objects across GCs | Short-term retention, tenuring behavior |
+| Old / long-lived region | Fairly steady or climbs with long-term load | Large sessions/caches, classloader refs, leaks |
+| Total heap | Sawtooth curve with periodic drops | Headroom and post-GC floor growth rate |
 
-### Post-GC baseline quan trọng hơn một snapshot đơn lẻ
+### Post-GC baseline matters more than a single snapshot
 
-Giả sử:
+Suppose:
 
 ~~~text
-Thời gian       Heap used ngay sau GC
+Time            Heap used right after GC
 09:00           1.20 GiB
 09:10           1.25 GiB
 09:20           1.28 GiB
 09:30           1.31 GiB
 ~~~
 
-Nếu traffic và cache đang warm-up, đây có thể là trạng thái hợp lệ. Nhưng nếu sau khi hệ thống đã ổn định mà đáy heap tiếp tục tăng trong nhiều giờ, cùng với full/old GC và GC pause tăng, đó là tín hiệu cần xem **live set** và retained object graph.
+While traffic and caches warm up, this can be valid. If the floor keeps rising for hours after stabilization alongside rising full/old GCs and GC pauses, inspect the **live set** and retained object graph.
 
-Không lấy giá trị thấp nhất giữa hai scrape bất kỳ làm “after GC” một cách máy móc. Tốt hơn là thu thập GC event/collection usage hoặc ghi rõ rằng dashboard chỉ đang dùng **xấp xỉ gần nhất**.
+Do not mechanically take the minimum value between two arbitrary scrapes as “after GC”. Better to collect GC event/collection usage or note clearly on dashboards when using a **nearest approximation**.
 
-### MemoryPoolMXBean có thể hỗ trợ collection usage
+### MemoryPoolMXBean may support collection usage
 
-Một số pool expose `CollectionUsage` — usage sau một lần collection mà JVM ghi nhận. Hãy kiểm tra `isCollectionUsageThresholdSupported()`/`getCollectionUsage()` và collector thực tế. Dữ liệu có thể không có hoặc không cập nhật theo từng chu kỳ kỳ vọng. Không áp các pool metrics và threshold của G1 sang collector khác mà chưa kiểm chứng.
+Some pools expose `CollectionUsage`—usage recorded right after a collection. Check `isCollectionUsageThresholdSupported()`/`getCollectionUsage()` and your actual collector. Data may be absent or not updated on every expected cycle. Do not carry G1 pool metrics and thresholds over to another collector unverified.
 
-## 5. Garbage Collection: đừng chỉ nhìn số lần GC
+## 5. Garbage Collection: do not look only at GC counts
 
-GC giúp thu hồi các object không còn reachable. Người vận hành thường gặp các metric:
+GC reclaims unreachable objects. Common metrics include:
 
-- `GarbageCollectorMXBean.getCollectionCount()`: số lần collection tích lũy.
-- `GarbageCollectorMXBean.getCollectionTime()`: tổng thời gian collection tích lũy, tính bằng **milliseconds**.
-- Độ dài mỗi **GC pause**, phân bố p50/p95/p99, số lần pause lâu.
-- Allocation rate, promotion rate, old occupancy và live-data-size nếu exporter/JFR/collector cung cấp.
-- GC cause, loại GC, concurrent phases và full-GC events trong GC log/JFR.
+- `GarbageCollectorMXBean.getCollectionCount()`: cumulative collection count.
+- `GarbageCollectorMXBean.getCollectionTime()`: cumulative collection time in **milliseconds**.
+- Individual **GC pause** durations, p50/p95/p99 distributions, and long-pause counts.
+- Allocation rate, promotion rate, old occupancy, and live-data-size if exposed by exporter/JFR/collector.
+- GC causes, GC types, concurrent phases, and full-GC events in GC logs/JFR.
 
-Theo Javadoc, `getCollectionCount()` và `getCollectionTime()` có thể trả `-1` nếu không có số liệu; `collectionTime` là con số tích lũy **xấp xỉ**, không phải phép đo latency từng request hay mọi pause. Với concurrent collectors, cách biểu diễn collection cycles và time không đồng nhất hoàn toàn với cách đếm stop-the-world pauses.
+Per Javadoc, `getCollectionCount()` and `getCollectionTime()` may return `-1` if unavailable; `collectionTime` is an **approximate** cumulative total, not a per-request latency metric or exact measure of every pause. With concurrent collectors, collection cycles and times do not map one-to-one to stop-the-world pauses.
 
-### Biến counter thành rate
+### Turning counters into rates
 
-Với hai snapshot ở thời điểm \(t_1\), \(t_2\):
+Given two snapshots at times \(t_1\), \(t_2\):
 
 \[
 \text{GC events/second} \approx
@@ -202,32 +202,32 @@ Với hai snapshot ở thời điểm \(t_1\), \(t_2\):
 {1000 \times (t_2-t_1)}
 \]
 
-Ví dụ GC count tăng từ 1.000 lên 1.020 trong 60 giây thì khoảng 0,333 collection/giây. Nếu collectionTime tăng 6.000 ms trong cùng khoảng, tỷ lệ thời gian xấp xỉ 10%. **Không diễn giải tỷ lệ này là 10% CPU hoặc 10% stop-the-world chắc chắn** — khi nhiều GC worker/concurrent phases/collector accounting, ý nghĩa có thể khác. Để đánh giá ảnh hưởng người dùng, dùng pause histogram, GC log/JFR và request latency.
+For example, if GC count grows from 1,000 to 1,020 in 60 seconds, that is ~0.333 collections/second. If `collectionTime` grows by 6,000 ms in that window, the ratio is roughly 10%. **Do not interpret this as strictly 10% CPU or 10% stop-the-world time**—with multiple GC workers, concurrent phases, and collector accounting, meanings differ. Use pause histograms, GC logs/JFR, and request latency to assess user impact.
 
-Khi JVM restart, cumulative counters trở về giá trị ban đầu. Một dashboard phải xử lý reset và tránh tính delta âm thành “GC chạy ngược”. Trong Prometheus, sử dụng `rate()`/`increase()` trên counter có scrape đầy đủ; không tự lấy hiệu hai điểm qua restart.
+On JVM restarts, cumulative counters reset. Dashboards must handle resets rather than turning negative deltas into “reverse GC”. In Prometheus, use `rate()`/`increase()` over properly scraped counters instead of subtracting across restarts.
 
-### Các tín hiệu GC nên ghép
+### GC signals to combine
 
-| Tín hiệu | Câu hỏi | Cạm bẫy |
+| Signal | Question | Pitfall |
 |---|---|---|
-| GC count/rate | GC có xảy ra thường xuyên hơn không? | Nhiều young GC ngắn có thể bình thường |
-| GC time ratio | Tổng chi phí thời gian collection có tăng? | Collector-specific, không phải pause p99 |
-| GC pause p99/max | Client có thấy request bị dừng dài? | Cần histogram/event dữ liệu đúng |
-| Old/live heap sau GC | Có dữ liệu sống tích lũy không? | Cache warm-up không phải luôn leak |
-| Allocation rate | Ứng dụng tạo object quá nhanh? | High allocation có thể vẫn ổn nếu GC theo kịp |
-| Full GC/GC cause | JVM chịu áp lực hoặc explicit GC? | Không phải mọi collector có khái niệm identical |
+| GC count/rate | Is GC happening more frequently? | Many brief young GCs can be normal |
+| GC time ratio | Is total collection time cost rising? | Collector-specific, not p99 pause |
+| GC pause p99/max | Do clients hit long request stalls? | Needs proper histogram/event data |
+| Old/live post-GC heap | Is live data accumulating? | Cache warm-up is not always a leak |
+| Allocation rate | Is the app allocating too fast? | High allocation can be fine if GC keeps up |
+| Full GC/GC cause | Is the JVM under pressure or hitting explicit GC? | Not every collector shares identical concepts |
 
-## 6. Young GC, old GC, concurrent GC và latency
+## 6. Young GC, old GC, concurrent GC, and latency
 
-Với mô hình generational phổ biến, phần lớn object sống ngắn và được thu hồi trong các đợt young collection. Những object sống lâu hơn có thể nằm trong old-generation/long-lived regions. Các collector hiện đại có thêm công việc concurrent; một “collection” có thể bao gồm nhiều giai đoạn.
+Under common generational models, most objects are short-lived and reclaimed in young collections. Longer-lived objects reside in old-generation/long-lived regions. Modern collectors also perform concurrent work; a single “collection” can span multiple phases.
 
-**GC throughput** và **GC latency** khác nhau:
+**GC throughput** and **GC latency** differ:
 
-- Throughput: phần thời gian ứng dụng có thể làm việc so với overhead do GC.
-- Latency: độ dài các lần application bị tạm dừng hoặc bị ảnh hưởng bởi hoạt động GC.
-- Headroom: còn bao nhiêu heap trước khi collector cần dọn khẩn cấp hoặc allocation thất bại.
+- Throughput: fraction of time the application executes useful work vs. GC overhead.
+- Latency: duration of application pauses or slowdowns caused by GC activity.
+- Headroom: remaining heap before the collector needs emergency reclamation or allocation fails.
 
-Một ứng dụng đạt throughput tốt nhưng có vài pause 1–2 giây có thể vi phạm SLO p99. Ngược lại, hàng trăm pause rất ngắn có thể được chấp nhận nếu p99 HTTP latency vẫn đạt mục tiêu.
+An app with high throughput yet occasional 1–2 second pauses can violate a p99 SLO. Conversely, hundreds of tiny pauses may be acceptable if HTTP p99 stays within target.
 
 ~~~mermaid
 sequenceDiagram
@@ -236,186 +236,186 @@ sequenceDiagram
     participant GC as Garbage Collector
     participant M as Metrics
 
-    R->>JVM: Xử lý và tạo objects
-    JVM->>M: Heap used tăng, allocation tăng
-    GC->>JVM: Bắt đầu collection / có thể pause
+    R->>JVM: Process and allocate objects
+    JVM->>M: Heap used rises, allocation rises
+    GC->>JVM: Start collection / possible pause
     GC->>M: GC event, pause duration, cause
-    GC-->>JVM: Tiếp tục ứng dụng
-    JVM->>M: Heap sau GC + request latency
+    GC-->>JVM: Resume application
+    JVM->>M: Post-GC heap + request latency
 ~~~
 
-Khi xem biểu đồ, xếp cùng thời gian:
+When inspecting charts, align along the same timeline:
 
-1. Heap used/committed/max và Old/long-lived pool.
-2. GC pauses p95/p99, count, collectionTime và GC causes.
-3. HTTP requests/second, active sessions, p95/p99 latency, error rate.
-4. CPU process/cgroup throttling và container memory/oom events.
+1. Heap used/committed/max and Old/long-lived pool.
+2. GC pauses p95/p99, count, `collectionTime`, and GC causes.
+3. HTTP requests/second, active sessions, p95/p99 latency, and error rate.
+4. Process/cgroup CPU throttling and container memory/OOM events.
 
-Nếu các spike có tương quan nhưng không cùng chiều, cần đo sâu hơn trước khi quyết định tăng heap hoặc thay collector.
+If spikes correlate without matching direction, dig deeper before increasing heap or switching collectors.
 
-## 7. Bật GC logs có kiểm soát trên JDK 17+
+## 7. Enabling controlled GC logs on JDK 17+
 
-JDK hiện đại có **Unified JVM Logging** qua `-Xlog`. Có thể ghi GC events và safepoints ra file xoay vòng:
+Modern JDKs provide **Unified JVM Logging** via `-Xlog`. You can write GC events and safepoints to rotating files:
 
 ~~~text
 -Xlog:gc*,safepoint:file=/srv/tomcat/instance-a/logs/gc.log:time,uptime,level,tags:filecount=5,filesize=20M
 ~~~
 
-Đây là **một JVM option**, không phải dòng đặt trong `logging.properties`. Ví dụ với tarball Tomcat, có thể khai báo `CATALINA_OPTS` qua `setenv.sh` đã được quản lý:
+This is a **JVM option**, not a line in `logging.properties`. On tarball Tomcat, declare it via `CATALINA_OPTS` in a managed `setenv.sh`:
 
 ~~~bash
-# Trích cấu hình staging; xác nhận đường dẫn có quyền ghi và đủ disk.
+# Staging config snippet; confirm path permissions and disk space.
 CATALINA_OPTS="$CATALINA_OPTS -Xlog:gc*,safepoint:file=$CATALINA_BASE/logs/gc.log:time,uptime,level,tags:filecount=5,filesize=20M"
 export CATALINA_OPTS
 ~~~
 
-Trước khi áp dụng:
+Before applying:
 
-- Kiểm tra JDK thực tế và cú pháp `java -Xlog:help` trên môi trường tương ứng.
-- Đảm bảo log destination có quyền ghi, quota, retention và pipeline thu gom.
-- Đo overhead; `gc*` chi tiết hơn `gc`, không bật `trace` đại trà.
-- Kiểm tra chính sách xoay file: số lượng, filesize, restart, file bị giữ mở và nơi backup.
-- Xác nhận launcher (systemd/Windows service/container) có thực sự nạp `CATALINA_OPTS` hay không.
+- Verify your actual JDK and `java -Xlog:help` syntax in the target environment.
+- Ensure the destination has write permissions, quotas, retention, and log collection.
+- Measure overhead; `gc*` is more verbose than `gc`—never enable `trace` broadly.
+- Verify file rotation policies: file count, filesize, restarts, open handles, and backups.
+- Confirm your launcher (systemd/Windows service/container) actually loads `CATALINA_OPTS`.
 
-GC log do JVM ghi **khác** JULI file `catalina.YYYY-MM-DD.log` và khác `catalina.out`. Thêm handler JULI không tự bật `-Xlog:gc`.
+JVM GC logs are **separate** from JULI `catalina.YYYY-MM-DD.log` and `catalina.out`. Adding a JULI handler does not enable `-Xlog:gc`.
 
-### Ví dụ cách đọc một GC event
+### Reading a GC event
 
-Một log có thể cho thấy pause cause, thời gian, heap trước/sau, số vùng thu hồi và thời điểm tương đối. Hãy tìm:
+Logs typically reveal pause cause, duration, before/after heap, reclaimed regions, and relative timestamps. Look for:
 
-- Mốc thời gian tăng latency hoặc tăng HTTP timeouts.
-- Những pause dài bất thường và khoảng cách giữa các pause.
-- Heap sau GC có giảm đáng kể hay không.
-- Có full/old collection, evacuation failure hoặc allocation stall không.
-- GC events gần thời điểm container bị kill hay JVM báo OutOfMemoryError không.
+- Timestamps matching latency spikes or HTTP timeouts.
+- Unusually long pauses and intervals between pauses.
+- Whether post-GC heap actually shrinks significantly.
+- Full/old collections, evacuation failures, or allocation stalls.
+- GC events right before container kills or `OutOfMemoryError`.
 
-Không suy ra “leak” chỉ vì một lần GC thu hồi ít: dữ liệu còn sống có thể là session/cache hợp lệ. Cần xu hướng lặp lại, traffic và heap object references.
+Do not infer a “leak” from a single GC reclaiming little memory: live objects may be valid sessions/caches. Look for repeated trends, traffic context, and heap object references.
 
-## 8. Metaspace: theo dõi metadata của class và classloader
+## 8. Metaspace: tracking class metadata and classloaders
 
-**Metaspace** là vùng bộ nhớ native do HotSpot quản lý để lưu class metadata. Đây là một phần non-heap và khác với các object Java trong heap. Một số vùng metadata được JVM expose riêng, ví dụ `Compressed Class Space` khi bật compressed class pointers.
+**Metaspace** is native memory managed by HotSpot to store class metadata. It is non-heap and distinct from Java objects in the heap. Related metadata regions may also appear separately, such as `Compressed Class Space` when compressed class pointers are enabled.
 
-Trong Tomcat, mỗi web application thường có WebappClassLoader riêng. Khi WAR được deploy, framework nạp servlet, filter, entity, proxy, class được tạo động và thư viện. Khi redeploy, classloader cũ chỉ có thể được giải phóng sau khi **không còn tham chiếu giữ lại nó và các class liên quan**, và JVM thực hiện unloading theo khả năng của collector.
+In Tomcat, each web application usually has its own `WebappClassLoader`. On WAR deployment, frameworks load servlets, filters, entities, proxies, dynamically generated classes, and libraries. On redeployment, the old classloader can only be reclaimed once **no references keep it or its classes alive**, and the JVM performs class unloading according to collector behavior.
 
-### Những chỉ số cần theo dõi
+### Metrics to track
 
-| Chỉ số | Nguồn | Ý nghĩa |
+| Metric | Source | Meaning |
 |---|---|---|
-| `Metaspace used` | `java.lang:type=MemoryPool,name=Metaspace` trên HotSpot | Lượng metadata đang dùng |
-| `Metaspace committed` | Cùng pool | Dung lượng đã committed cho Metaspace |
-| `Metaspace max` | Cùng pool, nếu có giá trị xác định | Giới hạn có hiệu lực nếu JVM expose |
-| `Compressed Class Space used` | MemoryPool tương ứng nếu có | Metadata class pointers |
-| `LoadedClassCount` | `java.lang:type=ClassLoading` | Số class hiện đang loaded |
-| `TotalLoadedClassCount` | ClassLoading MXBean | Tổng class từng được nạp |
-| `UnloadedClassCount` | ClassLoading MXBean | Tổng class đã được unload |
-| Classloader statistics | `jcmd VM.classloader_stats`, JFR | Phân bố class/classloader và retention |
+| `Metaspace used` | `java.lang:type=MemoryPool,name=Metaspace` on HotSpot | Metadata currently in use |
+| `Metaspace committed` | Same pool | Memory committed for Metaspace |
+| `Metaspace max` | Same pool, if defined | Effective limit if exposed by JVM |
+| `Compressed Class Space used` | Matching MemoryPool if present | Class pointer metadata |
+| `LoadedClassCount` | `java.lang:type=ClassLoading` | Classes currently loaded |
+| `TotalLoadedClassCount` | ClassLoading MXBean | Total classes ever loaded |
+| `UnloadedClassCount` | ClassLoading MXBean | Total classes unloaded |
+| Classloader statistics | `jcmd VM.classloader_stats`, JFR | Class/classloader breakdown and retention |
 
-`TotalLoadedClassCount` và `UnloadedClassCount` là **counters tích lũy**. `LoadedClassCount` là snapshot. Số class tăng sau deployment hoặc application warm-up không tự là leak.
+`TotalLoadedClassCount` and `UnloadedClassCount` are **cumulative counters**. `LoadedClassCount` is a snapshot. Rising class counts right after deployment or warm-up are not automatically a leak.
 
-### Vì sao không thể nhìn MaxMetaspaceSize như Xmx?
+### Why MaxMetaspaceSize is not viewed like Xmx
 
-`-XX:MaxMetaspaceSize=<size>` đặt trần Metaspace trong HotSpot. Khi không đặt, mức sử dụng có thể bị giới hạn chủ yếu bởi điều kiện native memory hoặc giới hạn khác của JVM/hệ điều hành, và JMX `max` có thể báo `-1`. Cần đọc chính JVM flags thực tế, không gán một giá trị tùy tiện cho metric `Metaspace max`.
+`-XX:MaxMetaspaceSize=<size>` caps Metaspace in HotSpot. When unset, usage is mainly bounded by native memory or other JVM/OS limits, and JMX `max` may report `-1`. Read the actual JVM flags rather than assigning an arbitrary ceiling to `Metaspace max`.
 
-Đặt trần quá thấp có thể gây:
+Setting the cap too low can trigger:
 
 ~~~text
 java.lang.OutOfMemoryError: Metaspace
 ~~~
 
-trong khi heap vẫn còn headroom. Tăng `MaxMetaspaceSize` có thể hữu ích khi ứng dụng thực sự cần nhiều metadata, nhưng không thay việc điều tra classloader leak hoặc quá nhiều dynamic proxies/classes.
+while the heap still has headroom. Raising `MaxMetaspaceSize` helps when the app genuinely needs more metadata, yet does not replace investigating classloader leaks or runaway dynamic proxies/classes.
 
-### Mô hình theo dõi qua các lần redeploy
+### Tracking pattern across redeployments
 
-Giả sử môi trường staging deploy lại cùng một WAR theo kế hoạch:
+Suppose staging redeploys the same WAR on schedule:
 
-| Thời điểm | Metaspace sau ổn định | Loaded classes | Diễn giải |
+| Time | Post-stabilization Metaspace | Loaded classes | Interpretation |
 |---|---:|---:|---|
-| Sau deploy lần 1 | 160 MiB | 18.000 | Baseline |
-| Sau deploy lần 2 | 168 MiB | 18.150 | Có thể do warm-up/caching |
-| Sau deploy lần 3 | 205 MiB | 21.000 | Cần điều tra |
-| Sau deploy lần 4 | 248 MiB | 24.200 | Tăng kéo dài đáng nghi |
+| After deploy 1 | 160 MiB | 18,000 | Baseline |
+| After deploy 2 | 168 MiB | 18,150 | Possible warm-up/caching |
+| After deploy 3 | 205 MiB | 21,000 | Needs investigation |
+| After deploy 4 | 248 MiB | 24,200 | Suspicious sustained growth |
 
-Các số trên hoàn toàn giả định. Để xác định leak, cần thêm bằng chứng classloader cũ còn bị giữ bởi ThreadLocal, custom threads, timer, JDBC driver, logging library, static reference, JNDI/resource cleanup hoặc listener. Class unloading có thể không diễn ra ngay sau undeploy, nên không yêu cầu Metaspace lập tức giảm mỗi lần redeploy.
+These numbers are purely hypothetical. Confirming a leak requires evidence that old classloaders remain pinned by `ThreadLocal`s, custom threads, timers, JDBC drivers, logging libraries, static references, JNDI/resource cleanup gaps, or listeners. Class unloading does not always occur immediately on undeploy, so do not expect Metaspace to drop instantly every redeploy.
 
-### Hành động giảm rủi ro
+### Mitigating risk
 
-- Dọn thread, executor, timer, listener và subscriptions do WAR tạo trong lifecycle `contextDestroyed`.
-- Tránh giữ class/object của webapp trong static cache thuộc parent classloader.
-- Kiểm tra `ThreadLocal` của threads trong pool sống dài hơn Context.
-- Đóng tài nguyên JDBC, network clients và các agent do WAR sở hữu.
-- Giới hạn khả năng tạo class/proxy động không kiểm soát.
-- Dùng heap dump, JFR, classloader stats và log leak detection của Tomcat để truy root.
+- Clean up WAR-created threads, executors, timers, listeners, and subscriptions in `contextDestroyed`.
+- Avoid caching webapp classes/objects inside static caches owned by a parent classloader.
+- Audit `ThreadLocal` usage on pooled threads outliving the Context.
+- Close WAR-owned JDBC resources, network clients, and agents.
+- Bound uncontrolled dynamic class/proxy generation.
+- Use heap dumps, JFR, classloader stats, and Tomcat leak-detection logs to find roots.
 
-Restart JVM làm biến mất các classloader còn bị giữ nhưng chỉ **che triệu chứng** nếu redeploy kế tiếp tiếp tục tạo leak. Production nên khắc phục root cause ở lifecycle/application code.
+Restarting the JVM clears retained classloaders yet only **masks the symptom** if the next redeploy leaks again. Production fixes belong in lifecycle/application code.
 
-## 9. Chẩn đoán Metaspace mà không tạo rủi ro không cần thiết
+## 9. Diagnosing Metaspace without adding unnecessary risk
 
-Các công cụ JDK như `jcmd` hỗ trợ quan sát JVM HotSpot đang chạy. Cần chạy bằng tài khoản có quyền attach phù hợp, cùng môi trường/namespaces hỗ trợ attach và đúng PID Tomcat.
+JDK tools like `jcmd` inspect a running HotSpot JVM. Run under an account with attach permissions, inside a compatible environment/namespace, targeting the exact Tomcat PID.
 
 ~~~bash
-# PID=12345 chỉ là ví dụ; không chạy nếu chưa xác nhận process.
+# PID=12345 is an example only; verify the process before running.
 jcmd 12345 VM.version
 jcmd 12345 VM.flags
 jcmd 12345 VM.metaspace
 jcmd 12345 VM.classloader_stats
 ~~~
 
-- `VM.version` và `VM.flags` giúp xác nhận JDK/collector/giới hạn.
-- `VM.metaspace` đưa các thống kê vùng metadata của HotSpot; output thay đổi giữa phiên bản.
-- `VM.classloader_stats` cho thấy số class và metadata liên quan các classloader; đây không phải trực tiếp một đồ thị object retention.
+- `VM.version` and `VM.flags` confirm JDK/collector/limits.
+- `VM.metaspace` prints HotSpot metadata region stats; output varies across versions.
+- `VM.classloader_stats` shows class and metadata counts per classloader; it is not itself a full object retention graph.
 
-Đối với các lệnh không rõ option hoặc impact trên JDK đang dùng, xem:
+For unfamiliar options or impact on your JDK:
 
 ~~~bash
 jcmd 12345 help VM.metaspace
 jcmd 12345 help VM.classloader_stats
 ~~~
 
-Đừng chạy lệnh chẩn đoán nặng liên tục qua cron với chu kỳ ngắn. Khi lượng class hoặc heap lớn, một số lệnh có thể gây overhead; thu thập có kiểm soát trong cửa sổ điều tra.
+Never schedule heavy diagnostic commands in tight cron loops. With large heaps or class counts, some commands add noticeable overhead; collect selectively within investigation windows.
 
-### JFR là một lớp bằng chứng bổ sung
+### JFR as an additional layer of evidence
 
-Java Flight Recorder (JFR) ghi sự kiện thời gian thực với overhead có thể kiểm soát, tùy cấu hình. Trong môi trường được phép:
+Java Flight Recorder (JFR) captures real-time events with controllable overhead depending on configuration. In authorized environments:
 
 ~~~bash
-# JFR cho lab; đường dẫn phải có dung lượng, quyền và retention.
+# Lab JFR; path requires capacity, permissions, and retention.
 jcmd 12345 JFR.start name=tomcat-diagnostic settings=profile \
     duration=2m filename=/secure-diagnostics/tomcat-diagnostic.jfr
 ~~~
 
-File JFR có thể chứa stack trace, class names, network/SQL metadata và dữ liệu nhạy cảm theo sự kiện được bật. Bảo vệ bằng mã hóa/quyền truy cập và không gửi ra kênh công khai. Trước khi dùng `settings=profile` trên production, kiểm tra overhead trên cùng JDK và workload.
+JFR files can contain stack traces, class names, network/SQL metadata, and sensitive data for enabled events. Protect with encryption/ACLs and never share publicly. Before running `settings=profile` in production, benchmark overhead on the same JDK and workload.
 
-## 10. ThreadMXBean: thread count là gì và không phải là gì?
+## 10. ThreadMXBean: what thread count is and is not
 
-`java.lang:type=Threading` là MXBean chuẩn cho **platform threads**. Các thuộc tính hữu ích:
+`java.lang:type=Threading` is the standard MXBean for **platform threads**. Useful attributes:
 
-| Thuộc tính/metric | Ý nghĩa |
+| Attribute/metric | Meaning |
 |---|---|
-| `ThreadCount` | Số platform threads sống tại thời điểm đo |
-| `PeakThreadCount` | Số platform threads sống cao nhất kể từ startup hoặc lần reset |
-| `DaemonThreadCount` | Số live platform threads thuộc loại daemon |
-| `TotalStartedThreadCount` | Tổng số platform threads từng được start |
-| `ThreadInfo` / `getThreadInfo` | Stack/state/lock information nếu khả dụng |
-| `findDeadlockedThreads()` | Phát hiện một số loại deadlock liên quan monitor/ownable synchronizer |
+| `ThreadCount` | Live platform threads at measurement time |
+| `PeakThreadCount` | Highest live platform threads since startup or reset |
+| `DaemonThreadCount` | Live platform daemon threads |
+| `TotalStartedThreadCount` | Total platform threads ever started |
+| `ThreadInfo` / `getThreadInfo` | Stack/state/lock details when available |
+| `findDeadlockedThreads()` | Detects certain monitor/ownable-synchronizer deadlocks |
 
-**Quan trọng với Java 21+:** `ThreadMXBean` không đếm hoặc quản lý virtual threads. Vì vậy, một hệ thống dùng hàng chục nghìn virtual threads có thể vẫn có `ThreadCount` platform khá thấp. Không dùng `ThreadCount` làm tổng số mọi Java thread khi kiến trúc đã bật virtual threads.
+**Important for Java 21+:** `ThreadMXBean` does not count or manage virtual threads. Thus a system running tens of thousands of virtual threads can still show a fairly low platform `ThreadCount`. Never treat `ThreadCount` as total Java threads when virtual threads are enabled.
 
-### Thread states phải được hiểu theo ngữ cảnh
+### Thread states must be read in context
 
-| Trạng thái | Nghĩa khái quát | Có luôn xấu không? |
+| State | High-level meaning | Always bad? |
 |---|---|---|
-| `RUNNABLE` | Đang chạy hoặc có thể đang chờ OS/native I/O tùy implementation | Không; không đồng nghĩa đang tiêu CPU |
-| `BLOCKED` | Chờ vào Java monitor lock (`synchronized`) | Kéo dài có thể là lock contention |
-| `WAITING` | Chờ vô thời hạn cho một điều kiện | Có thể là idle worker bình thường |
-| `TIMED_WAITING` | Chờ có timeout, sleep/park | Thường bình thường; cần xem stack |
-| `TERMINATED` | Thread đã kết thúc | Không có trong live count |
-| `NEW` | Thread chưa start | Không có trong live count |
+| `RUNNABLE` | Running or possibly waiting on OS/native I/O per implementation | No; does not always mean burning CPU |
+| `BLOCKED` | Waiting to enter a Java monitor lock (`synchronized`) | Sustained can indicate lock contention |
+| `WAITING` | Waiting indefinitely for a condition | Can be a normal idle pool worker |
+| `TIMED_WAITING` | Waiting with a timeout, sleep/park | Usually normal; inspect stacks |
+| `TERMINATED` | Thread finished | Excluded from live count |
+| `NEW` | Thread not yet started | Excluded from live count |
 
-Một server có 150 threads trong `WAITING` có thể hoàn toàn khỏe vì thread pool idle. Một server có 40 threads `RUNNABLE` vẫn có thể chậm vì I/O hoặc CPU contention. **Thread count + state + stack trace + throughput/latency** mới đủ bối cảnh.
+A server with 150 `WAITING` threads can be completely healthy with idle pool workers. A server with 40 `RUNNABLE` threads can still crawl due to I/O or CPU contention. **Thread count + state + stack trace + throughput/latency** together supply context.
 
-### Giải thích live/peak/started
+### Interpreting live/peak/started
 
-Ví dụ:
+Example:
 
 ~~~text
 ThreadCount              = 135
@@ -424,18 +424,18 @@ DaemonThreadCount        = 118
 TotalStartedThreadCount  = 9,800
 ~~~
 
-- 135 platform threads đang sống.
-- 280 là peak lịch sử, **không phải** giới hạn cứng hiện tại.
-- 118 daemon threads nằm trong 135, không cộng thêm.
-- 9.800 threads đã từng được start kể từ JVM startup; nếu số này tăng rất nhanh có thể là thread churn, nhưng thread pools có thể tái sử dụng thread bình thường.
+- 135 platform threads are alive.
+- 280 is the historical peak, **not** a current hard cap.
+- 118 daemon threads are a subset of the 135, not additive.
+- 9,800 threads have started since JVM startup; rapid growth suggests thread churn, though pools normally reuse threads.
 
-Không kết luận “thread leak” chỉ vì `TotalStartedThreadCount` tăng: đó là counter không giảm. Hãy điều tra khi **live count/peak tăng theo thời gian**, tên thread lạ tích lũy hoặc thread được tạo mới liên tục không có shutdown.
+Never conclude “thread leak” simply because `TotalStartedThreadCount` climbs—that counter never decreases. Investigate when **live/peak counts climb over time**, unfamiliar thread names accumulate, or threads keep spawning without shutting down.
 
-## 11. Virtual threads và Tomcat Executor
+## 11. Virtual threads and Tomcat Executor
 
-Java 21 hỗ trợ virtual threads chính thức; Tomcat 11 có `org.apache.catalina.core.StandardVirtualThreadExecutor` để chạy mỗi task trên một virtual thread khi được cấu hình. Đây là **lựa chọn chủ đích**, không mặc định mọi Tomcat 11 dùng virtual threads.
+Java 21 officially supports virtual threads; Tomcat 11 includes `org.apache.catalina.core.StandardVirtualThreadExecutor` to run each task on a virtual thread when configured. This is an **explicit opt-in**, not the default for every Tomcat 11 setup.
 
-Ví dụ đoạn cấu hình trong `server.xml` (đúng vị trí con của `Service`, trước Connector dùng nó):
+Example configuration snippet in `server.xml` (placed inside `Service`, before the Connector referencing it):
 
 ~~~xml
 <Executor name="virtualExecutor"
@@ -447,36 +447,36 @@ Ví dụ đoạn cấu hình trong `server.xml` (đúng vị trí con của `Ser
            executor="virtualExecutor" />
 ~~~
 
-Đây là cấu hình minh họa, không phải tối ưu mặc định. Phải xác nhận JDK hỗ trợ và test framework/dependencies, backpressure của database/network, pinning và resource limits. Virtual threads rẻ hơn platform threads ở nhiều workload, nhưng không làm database connections, sockets, memory hay downstream concurrency trở thành vô hạn.
+This is illustrative, not a default tuning recommendation. Confirm JDK support and test frameworks/dependencies, database/network backpressure, pinning, and resource limits. Virtual threads are cheaper than platform threads on many workloads, yet they do not make database connections, sockets, memory, or downstream concurrency infinite.
 
-### Giám sát virtual threads bằng gì?
+### What monitors virtual threads?
 
-- Dùng JFR virtual-thread events, scheduler metrics nếu JVM/exporter hỗ trợ.
-- Trên Java 21, Micrometer có binder riêng `micrometer-java21` cho các hiện tượng như pinning và thất bại khi start/unpark theo khả năng runtime.
-- Trên JDK mới hơn, một số JVM expose scheduler MXBean với các thống kê virtual-thread; không giả định có mặt trên JDK 21.
-- Dùng công cụ chẩn đoán của đúng JDK để lấy virtual-thread dump nếu cần; không dựa duy nhất vào `ThreadMXBean.dumpAllThreads()`.
+- Use JFR virtual-thread events and scheduler metrics if supported by the JVM/exporter.
+- On Java 21, Micrometer offers a dedicated `micrometer-java21` binder for events such as pinning and start/unpark failures per runtime capabilities.
+- Newer JDKs may expose scheduler MXBeans with virtual-thread statistics; do not assume they exist on JDK 21.
+- Use JDK-appropriate diagnostic tools for virtual-thread dumps when needed rather than relying solely on `ThreadMXBean.dumpAllThreads()`.
 
-Ngược lại, nếu Connector đang dùng `StandardThreadExecutor` hoặc pool nội bộ với platform threads, `ThreadMXBean` vẫn hữu ích nhưng chỉ là **số Java platform threads toàn JVM**. Nó bao gồm những Java threads của Tomcat, JDBC drivers, schedulers và thư viện; không chỉ threads phục vụ HTTP. Các JVM-internal/native worker threads (ví dụ một số GC/JIT workers) có thể không xuất hiện trong `ThreadMXBean` và cần được xem qua công cụ JVM/OS phù hợp.
+Conversely, when a Connector uses `StandardThreadExecutor` or its internal platform-thread pool, `ThreadMXBean` remains useful yet reflects **JVM-wide Java platform threads**. That covers Tomcat, JDBC drivers, schedulers, and libraries—not only HTTP request threads. Internal JVM/native workers (like certain GC/JIT threads) may not appear in `ThreadMXBean` and require OS/JVM tools.
 
-## 12. Số luồng JVM và số luồng bận của Tomcat khác nhau
+## 12. JVM thread count differs from Tomcat busy threads
 
-Tomcat expose các thống kê Connector/Executor qua MBean riêng, ví dụ ThreadPool dạng `Catalina:type=ThreadPool,name="http-nio-8080"` trên một cấu hình Connector phổ biến. **Tên MBean thực tế phụ thuộc Service, Connector, protocol, Executor và version** — hãy query danh sách thay vì hardcode tên.
+Tomcat exposes Connector/Executor metrics via dedicated MBeans, such as ThreadPool `Catalina:type=ThreadPool,name="http-nio-8080"` on common Connector setups. **Actual MBean names depend on Service, Connector, protocol, Executor, and version**—query live MBeans instead of hardcoding names.
 
-| Chỉ số | Nguồn | Dùng để biết gì? |
+| Metric | Source | What it tells you |
 |---|---|---|
-| `ThreadCount` (JVM) | `java.lang:type=Threading` | Tổng live platform threads của JVM |
-| `currentThreadCount` (Tomcat) | ThreadPool/Executor MBean nếu expose | Số worker threads đang có trong pool |
-| `currentThreadsBusy` (Tomcat) | ThreadPool/Executor MBean nếu expose | Số worker threads đang bận phục vụ |
-| `maxThreads` | Connector/Executor config và MBean | Giới hạn worker threads khi áp dụng |
-| `connectionCount` / `maxConnections` | ProtocolHandler/Connector metrics | Số connection và giới hạn kết nối |
-| `requestCount` / `errorCount` | GlobalRequestProcessor MBean | Lưu lượng và lỗi HTTP |
-| `processingTime` / `maxTime` | Request processor | Thời gian xử lý tích lũy/đỉnh theo container metrics |
+| `ThreadCount` (JVM) | `java.lang:type=Threading` | Total live platform threads in the JVM |
+| `currentThreadCount` (Tomcat) | ThreadPool/Executor MBean if exposed | Worker threads currently in the pool |
+| `currentThreadsBusy` (Tomcat) | ThreadPool/Executor MBean if exposed | Worker threads actively serving |
+| `maxThreads` | Connector/Executor config and MBean | Worker thread cap when applicable |
+| `connectionCount` / `maxConnections` | ProtocolHandler/Connector metrics | Connection count and limit |
+| `requestCount` / `errorCount` | GlobalRequestProcessor MBean | HTTP traffic and errors |
+| `processingTime` / `maxTime` | Request processor | Cumulative/peak container processing time |
 
-Nếu một Connector tham chiếu shared Executor, `maxThreads` cấu hình trên Connector có thể không phải ngưỡng thực tế của shared pool. Ngoài ra, với NIO và HTTP keep-alive, **một connection mở không nhất thiết chiếm một request worker thread liên tục**. Với Servlet async, thread có thể trả về pool trong khi request còn đang xử lý bất đồng bộ.
+When a Connector references a shared Executor, the Connector's own `maxThreads` attribute may no longer be the effective pool ceiling. Moreover, under NIO and HTTP keep-alive, **an open connection does not continuously hold a request worker thread**. Under async Servlets, the worker returns to the pool while async work continues.
 
-### Ví dụ xác định bottleneck
+### Example identifying a bottleneck
 
-Giả sử:
+Suppose:
 
 ~~~text
 JVM ThreadCount               430
@@ -488,19 +488,19 @@ DB connection pool active     30/30
 CPU process                   35%
 ~~~
 
-Có khả năng request worker đang chờ DB pool hoặc external I/O; CPU thấp không có nghĩa service dư năng lực. Hãy chụp thread dump và xem connection-pool wait time, SQL latency, request queue. **Đừng tự động tăng `maxThreads`** từ 200 lên 1.000 vì có thể làm nghẽn DB/downstream nặng hơn.
+Request workers are likely waiting on the DB pool or external I/O; low CPU does not mean excess capacity. Capture thread dumps and inspect connection-pool wait times, SQL latency, and request queues. **Never blindly raise `maxThreads`** from 200 to 1,000, which can worsen DB/downstream congestion.
 
-Trong ví dụ khác, JVM ThreadCount tăng từ 400 lên 2.000 nhưng `currentThreadsBusy` vẫn khoảng 30, hãy tìm thread do webapp tự tạo (timer, scheduler, messaging SDK, executor không shutdown) hoặc thread leak sau redeploy.
+In another case, if JVM `ThreadCount` climbs from 400 to 2,000 while `currentThreadsBusy` stays near 30, hunt for webapp-spawned threads (timers, schedulers, messaging SDKs, unclosed executors) or thread leaks across redeploys.
 
-### Manager Server Status hữu ích nhưng không đủ
+### Manager Server Status is useful but insufficient
 
-Tomcat Manager Server Status có thể hiển thị JVM memory, connector threads, busy threads và request information. Nó rất hữu ích cho chẩn đoán nhanh nhưng không thay hệ thống giám sát theo chuỗi thời gian và không expose mọi thông tin GC/Metaspace/virtual-thread cần thiết cho phân tích.
+Tomcat Manager Server Status displays JVM memory, connector threads, busy threads, and request info. It helps with quick inspection, yet cannot replace time-series monitoring or expose all GC/Metaspace/virtual-thread details needed for deep analysis.
 
-Ứng dụng Manager có quyền nhạy cảm; không mở `/manager/status` hoặc JMX proxy công khai chỉ để hệ thống monitoring scrape dễ hơn. Đặt quyền `manager-status`, mạng quản trị và xác thực phù hợp, hoặc dùng exporter được bảo vệ.
+Manager carries sensitive privileges; never expose `/manager/status` or the JMX proxy publicly just to make scraping easier. Require `manager-status` permissions, management networks, and proper authentication, or use a secured exporter.
 
-## 13. Lấy snapshot JVM từ ManagementFactory
+## 13. Taking a JVM snapshot via ManagementFactory
 
-Có thể tạo một đoạn Java chạy trong chính ứng dụng Tomcat để xuất số liệu có kiểm soát qua metrics backend, hoặc dùng nó trong chương trình lab. Ví dụ không phụ thuộc thư viện bên ngoài:
+You can write Java code running inside the Tomcat application to export metrics safely to a metrics backend, or run it in a lab program. Zero-dependency example:
 
 ~~~java
 import java.lang.management.ClassLoadingMXBean;
@@ -536,7 +536,7 @@ public final class JvmSnapshot {
             long timeMillis = gc.getCollectionTime();
             System.out.printf("gc %s count=%d timeMs=%d%n",
                     gc.getName(), count, timeMillis);
-            // -1 có nghĩa thống kê không xác định cho collector này.
+            // -1 means statistic is undefined for this collector.
         }
 
         ClassLoadingMXBean classes =
@@ -557,104 +557,104 @@ public final class JvmSnapshot {
 }
 ~~~
 
-**Ranh giới quan trọng:** chạy `java JvmSnapshot` như một process riêng sẽ chỉ đo process `JvmSnapshot`. Muốn đo Tomcat, mã phải chạy trong Tomcat (và nên tích hợp vào metrics layer có bảo vệ), hoặc dùng **remote/local JMX connection** kết nối tới PID/server đó. Không expose một endpoint công khai để bất kỳ client nào cũng gọi được toàn bộ JVM diagnostic APIs.
+**Critical boundary:** running `java JvmSnapshot` as its own process measures only `JvmSnapshot`. To measure Tomcat, run inside Tomcat (integrated into a secured metrics layer), or attach via a **local/remote JMX connection** to that PID/server. Never expose a public endpoint letting arbitrary clients invoke all JVM diagnostic APIs.
 
-### Hạn chế của snapshot
+### Snapshot limitations
 
-- Không cho biết p99 GC pause hay allocation rate chỉ bằng hai giá trị thời gian.
-- Không tính virtual threads trên Java 21.
-- Không quy trách nhiệm heap usage cho một WAR cụ thể.
-- Không báo full process RSS và mọi native memory.
-- Chỉ số `ThreadCount` được lấy gần thời điểm đo nhưng mỗi MXBean call có thể ở thời gian hơi khác nhau.
-- Nếu monitor cần alert dài hạn, phải lưu time series có timestamp, node/instance label và xử lý restart/reset.
+- Cannot reveal p99 GC pauses or allocation rates from two coarse totals alone.
+- Does not count Java 21 virtual threads.
+- Cannot attribute heap usage to an individual WAR.
+- Does not report full process RSS or all native memory.
+- `ThreadCount` is point-in-time, and each MXBean call occurs at slightly different instants.
+- Long-term alerting requires timestamped time series with node/instance labels and reset/restart handling.
 
-## 14. Dùng jcmd, jstat và thread dump để xác minh khi metric bất thường
+## 14. Using jcmd, jstat, and thread dumps when metrics look abnormal
 
-JMX và metrics backend cho biết **xu hướng**. Khi cần nguyên nhân chi tiết, các công cụ trong JDK giúp lấy snapshot từ JVM Tomcat đang chạy. Một quy trình đúng là: xác nhận PID → kiểm tra lệnh không phá hủy → thu thập thông tin nhẹ trước → chỉ dùng heap dump/JFR profile nặng khi cần và được phép.
+JMX and metrics backends show **trends**. When you need root-cause detail, JDK tools pull snapshots from the running Tomcat JVM. Safe workflow: confirm PID → run non-destructive commands → gather lightweight data first → run heavy heap dumps/JFR profiles only when necessary and authorized.
 
-### Xác định JVM trước khi attach
+### Identify the JVM before attaching
 
 ~~~bash
-# Liệt kê JVM đang chạy mà tài khoản có thể nhìn thấy.
+# List running JVMs visible to the current account.
 jcmd -l
 
-# PID 12345 chỉ là ví dụ: xác nhận nó là JVM Tomcat mục tiêu.
+# PID 12345 is an example: confirm it is the target Tomcat JVM.
 jcmd 12345 VM.version
 jcmd 12345 VM.command_line
 jcmd 12345 VM.flags
 ~~~
 
-Nếu Tomcat chạy trong Kubernetes/container, PID trong namespace có thể khác PID trên host; công cụ `jcmd`/`jstat` cần chạy từ môi trường cho phép attach tới đúng JVM, cùng version JDK tương thích. Không lấy PID từ file pid cũ hoặc tên process mơ hồ rồi kết luận đã đo đúng instance.
+In Kubernetes/containers, PIDs inside a container namespace may differ from host PIDs; run `jcmd`/`jstat` from an environment authorized to attach to that JVM with a compatible JDK version. Never grab a PID from a stale pidfile or vague process name and assume it is the right instance.
 
-### Các lệnh chẩn đoán và mức ảnh hưởng
+### Diagnostic commands and impact levels
 
-| Lệnh | Thông tin | Lưu ý |
+| Command | Information | Notes |
 |---|---|---|
-| `jcmd 12345 GC.heap_info` | Tóm tắt heap | Tùy collector/JDK, không phải heap dump |
-| `jstat -gcutil 12345 1000 5` | Mẫu GC/heap utilization mỗi 1 giây, 5 lần | Header/semantics phụ thuộc JDK/collector |
-| `jcmd 12345 VM.metaspace` | Thống kê Metaspace HotSpot | Cần đúng JDK hỗ trợ command |
-| `jcmd 12345 VM.classloader_stats` | Số class theo classloader | Không tự chứng minh classloader leak |
-| `jcmd 12345 Thread.print -l` | Platform thread stack/lock info | Output lớn; có overhead khi rất nhiều threads |
-| `jcmd 12345 JFR.start ...` | Recording thời gian và stack/event | Chọn settings/size/retention phù hợp |
-| `jcmd 12345 GC.class_histogram` | Các class theo số instance/shallow bytes | Có thể gây GC/pause; kiểm tra impact |
-| `jcmd 12345 GC.heap_dump <file>` | Full heap graph | Có thể gây pause lớn, file rất lớn và chứa secret |
+| `jcmd 12345 GC.heap_info` | Heap summary | Collector/JDK-dependent; not a heap dump |
+| `jstat -gcutil 12345 1000 5` | GC/heap utilization every 1s, 5 times | Columns/semantics depend on JDK/collector |
+| `jcmd 12345 VM.metaspace` | HotSpot Metaspace stats | Requires JDK supporting command |
+| `jcmd 12345 VM.classloader_stats` | Classes per classloader | Does not alone prove a classloader leak |
+| `jcmd 12345 Thread.print -l` | Platform thread stacks/lock info | Large output; overhead with huge thread counts |
+| `jcmd 12345 JFR.start ...` | Timed stack/event recording | Pick appropriate settings/size/retention |
+| `jcmd 12345 GC.class_histogram` | Classes by instance count/shallow bytes | Can trigger GC/pause; check impact |
+| `jcmd 12345 GC.heap_dump <file>` | Full heap graph | Can cause major pause, huge files, contains secrets |
 
-Các lệnh đọc nhẹ **không có nghĩa bằng 0 overhead**. Không chạy `GC.heap_dump` theo timer giám sát 10 giây một lần hoặc trong incident mà không xác nhận disk, ảnh hưởng tới latency, quyền ghi và quy trình bảo vệ file.
+Even lightweight read commands **do not have zero overhead**. Never run `GC.heap_dump` on a 10-second monitoring timer or during an incident without verifying disk space, latency impact, write permissions, and data-protection rules.
 
-### Ví dụ jstat -gcutil
+### Example jstat -gcutil
 
 ~~~bash
 jstat -gcutil 12345 1000 5
 ~~~
 
-JDK HotSpot truyền thống có thể xuất các cột:
+Classic HotSpot JDKs may output columns such as:
 
 ~~~text
  S0   S1    E     O      M    CCS    YGC   YGCT   FGC   FGCT    GCT
  ...
 ~~~
 
-`E` là Eden utilization (%), `O` là Old utilization (%), `M` là Metaspace utilization theo capacity được report, `YGC`/`FGC` và `YGCT`/`FGCT` là những thống kê GC theo collector/JDK. Cột và ý nghĩa không hoàn toàn ổn định qua mọi collector/JDK; `-gcutil` không thay metric pause histogram, và một phép đọc 5 giây không đủ kết luận memory leak.
+`E` is Eden utilization (%), `O` is Old utilization (%), `M` is Metaspace utilization relative to reported capacity, and `YGC`/`FGC` and `YGCT`/`FGCT` are GC statistics per collector/JDK. Columns and meanings vary across collectors/JDKs; `-gcutil` does not replace pause histograms, and a 5-second reading cannot prove a memory leak.
 
-### Khi cần tìm retained objects
+### When retained objects must be traced
 
-Heap dump là bằng chứng quan trọng nhưng nhạy cảm:
+A heap dump is vital yet sensitive evidence:
 
 ~~~bash
-# CHỈ sau khi đã đánh giá impact, có quyền và ổ đĩa đủ lớn.
+# ONLY after assessing impact, with authorization and ample disk space.
 jcmd 12345 GC.heap_dump /secure-diagnostics/tomcat-heap.hprof
 ~~~
 
-Phân tích bằng Eclipse Memory Analyzer (MAT) hoặc công cụ tương đương:
+Analyze with Eclipse Memory Analyzer (MAT) or equivalent:
 
-1. Xem histogram tìm `byte[]`, `String`, `HashMap`, session DTO hoặc cache lớn.
-2. Xem Dominator Tree/retained heap để biết root nào giữ đối tượng.
-3. Truy vết tới `HttpSession`/Manager, static fields, ThreadLocal, classloaders, listeners.
-4. So sánh hai snapshot sau chu kỳ tải tương đương, tránh nhầm peak traffic thành leak.
-5. Xóa hoặc lưu có giới hạn những bản dump theo chính sách bảo mật.
+1. Check histograms for `byte[]`, `String`, `HashMap`, session DTOs, or oversized caches.
+2. Inspect Dominator Tree/retained heap to locate retaining roots.
+3. Trace paths to `HttpSession`/Manager, static fields, `ThreadLocal`, classloaders, and listeners.
+4. Compare two snapshots across comparable load cycles to avoid mistaking traffic peaks for leaks.
+5. Delete or restrict dumps according to security retention rules.
 
-Shallow heap size và retained heap size khác nhau. Một object nhỏ có thể giữ một Map lớn qua references; một object trong cache dùng chung có thể vẫn sống khi xóa một session. Không chỉ dựa trên danh sách class histogram để ra quyết định.
+Shallow heap size differs from retained heap size. One tiny object can keep an entire `Map` alive via references; a shared-cache entry can survive after a session is deleted. Never decide based solely on a class histogram.
 
-### Phân tích thread dump
+### Thread dump analysis
 
 ~~~bash
 jcmd 12345 Thread.print -l
 ~~~
 
-Trong thread dump, xem:
+In thread dumps, inspect:
 
-- Tên thread (`http-nio-8080-exec-*`, `tomcat-exec-*`, custom worker, scheduler).
-- Stack trace lặp lại của nhiều request threads.
-- `BLOCKED` trên một monitor, lock owner và lặp chờ.
-- `WAITING` ở JDBC connection pool, socket I/O, Future.get, queue poll.
-- Thread tự tạo bởi web application còn hoạt động sau redeploy.
-- Tên thread từ thư viện không thuộc Tomcat, ví dụ Kafka/HTTP client/telemetry SDK.
+- Thread names (`http-nio-8080-exec-*`, `tomcat-exec-*`, custom workers, schedulers).
+- Repeated stack traces across many request threads.
+- `BLOCKED` threads on a monitor, the lock owner, and wait chains.
+- `WAITING` threads at JDBC connection pools, socket I/O, `Future.get`, or queue polls.
+- Webapp-created threads still running after a redeploy.
+- Third-party library threads outside Tomcat, e.g., Kafka/HTTP clients/telemetry SDKs.
 
-Một snapshot chưa đủ cho mọi kết luận: chụp vài lần cách nhau phù hợp giúp thấy thread có tiến triển hay bị kẹt mãi ở một stack. Trong JDK dùng virtual threads, `Thread.print`/`ThreadMXBean` không thể thay thế hoàn toàn virtual-thread diagnostics; dùng công cụ JDK/JFR hỗ trợ virtual threads.
+One snapshot rarely settles everything: take several spaced apart to see whether threads make progress or remain stuck on the same stack. On JDKs using virtual threads, `Thread.print`/`ThreadMXBean` cannot replace virtual-thread diagnostics; use JDK/JFR virtual-thread tools.
 
-## 15. Thiết kế pipeline metric: JVM + Tomcat + OS/container
+## 15. Designing a metric pipeline: JVM + Tomcat + OS/container
 
-Một stack thường gặp:
+A common stack combines:
 
 ~~~mermaid
 flowchart TD
@@ -669,52 +669,52 @@ flowchart TD
     I --> J["Alertmanager / on-call"]
 ~~~
 
-Các thành phần trong sơ đồ là **những lựa chọn**, không bắt buộc cài tất cả. Spring Boot có thể đã expose một số metric Micrometer qua Actuator; một Tomcat standalone với nhiều WAR có thể dùng JMX exporter agent thay vì thêm library vào từng WAR. Quan trọng là **không nhân đôi metric** từ hai exporter rồi cộng sai số liệu.
+Components in this diagram are **options**, not mandatory all-at-once installs. Spring Boot may already expose Micrometer metrics via Actuator; standalone Tomcat hosting multiple WARs may use a JMX exporter agent instead of adding libraries to every WAR. The key is **avoiding duplicate metrics** from two exporters that get double-counted.
 
-### Chọn nguồn cho từng metric
+### Choosing sources per metric
 
-| Metric cần có | Nguồn có thể dùng | Cảnh báo về semantics |
+| Needed metric | Possible source | Semantic caveat |
 |---|---|---|
-| Heap/non-heap memory pools | JMX MemoryMXBean/MemoryPoolMXBean, Micrometer JvmMemoryMetrics | Theo pool/area; metric max có thể undefined |
-| GC events & pauses | JMX GarbageCollectorMXBean, Micrometer JvmGcMetrics, JFR/GC log | Counter/time khác pause histogram; kiểm tra collector |
-| Metaspace/class count | JMX MemoryPool/ClassLoading, Micrometer ClassLoaderMetrics | Class unloading không xảy ra ngay mỗi redeploy |
-| Platform threads | ThreadMXBean, Micrometer JvmThreadMetrics | Không tính virtual threads |
-| Virtual threads | JFR và binder/JDK MXBean phù hợp | Phụ thuộc Java 21+/JDK và exporter |
-| Tomcat worker busy/connections | Catalina JMX ThreadPool/Executor/GlobalRequestProcessor | Shared executor khác Connector local pool |
-| CPU/RSS/cgroup limits | OS/container agent | Khác JVM heap; OOMKilled khác Java heap OOME |
-| HTTP latency/errors | Tomcat Valve/app framework/tracing | Phải liên kết với GC và thời điểm lỗi |
+| Heap/non-heap memory pools | JMX MemoryMXBean/MemoryPoolMXBean, Micrometer `JvmMemoryMetrics` | Scoped by pool/area; `max` may be undefined |
+| GC events & pauses | JMX GarbageCollectorMXBean, Micrometer `JvmGcMetrics`, JFR/GC logs | Counts/time differ from pause histograms; check collector |
+| Metaspace/class counts | JMX MemoryPool/ClassLoading, Micrometer `ClassLoaderMetrics` | Class unloading may lag redeployments |
+| Platform threads | `ThreadMXBean`, Micrometer `JvmThreadMetrics` | Excludes virtual threads |
+| Virtual threads | JFR and matching binder/JDK MXBean | Depends on Java 21+/JDK and exporter |
+| Tomcat worker busy/connections | Catalina JMX ThreadPool/Executor/GlobalRequestProcessor | Shared executor differs from local Connector pool |
+| CPU/RSS/cgroup limits | OS/container agent | Differs from JVM heap; `OOMKilled` differs from Java heap OOME |
+| HTTP latency/errors | Tomcat Valve/app framework/tracing | Correlate with GC and error timestamps |
 
-### Đảm bảo nhãn và cardinality có kiểm soát
+### Keeping labels and cardinality under control
 
-Nhãn hữu ích thường là:
+Commonly useful labels:
 
 ~~~text
 environment, cluster, service, instance, node, connector,
 area, memory_pool, collector, gc_action, outcome
 ~~~
 
-Tên chính xác phụ thuộc exporter. Không tạo một time series cho **mỗi session ID, request ID, thread ID hoặc user ID**, vì cardinality lớn sẽ làm hỏng chính hệ thống quan sát. Những định danh chi tiết phù hợp hơn với log hoặc trace có sampling và bảo vệ dữ liệu.
+Exact names depend on your exporter. Never create time series **per session ID, request ID, thread ID, or user ID**, because exploding cardinality cripples the observability stack itself. High-detail IDs belong in sampled, protected logs or traces.
 
-### Scrape interval và retention
+### Scrape interval and retention
 
-- Dùng khoảng scrape phù hợp tốc độ thay đổi metric và mục tiêu SLO, ví dụ 15–30 giây cho nhiều gauge.
-- GC pause p99 cần **histogram/event stream** đủ độ phân giải; scrape một gauge sau 30 giây có thể bỏ lỡ pause ngắn.
-- Thread count, heap used và request rate nên dùng cùng label `instance` và timestamp.
-- Theo dõi uptime/restarts để biết cumulative counters đã reset.
-- Giám sát collector/exporter bị mất, không nhầm “không có metric” với “giá trị bằng 0”.
-- Lưu xu hướng dài hạn để phát hiện slow leak sau nhiều ngày hoặc nhiều lần deploy.
+- Match scrape intervals to metric volatility and SLOs, e.g., 15–30 seconds for many gauges.
+- GC pause p99 requires adequate **histogram/event streams**; a 30-second gauge scrape misses brief pauses.
+- Thread count, heap used, and request rate should share consistent `instance` labels and timestamps.
+- Track uptime/restarts to interpret cumulative counter resets.
+- Monitor collector/exporter health so “missing metrics” is never misread as “zero”.
+- Retain longer-term trends to spot slow leaks spanning days or multiple deployments.
 
-## 16. Prometheus/Micrometer: biểu thức mẫu và cách tránh đọc sai
+## 16. Prometheus/Micrometer: sample queries and avoiding misreads
 
-Micrometer cung cấp các binders như `JvmMemoryMetrics`, `JvmGcMetrics`, `ClassLoaderMetrics`, `JvmThreadMetrics`. Khi đi qua Prometheus registry, meter names có thể được chuyển thành tên theo convention (ví dụ `jvm_memory_used_bytes`). **Không mặc định mọi exporter dùng cùng tên, tag hoặc loại metric**; kiểm tra trực tiếp `/actuator/prometheus` (nếu được bật/bảo vệ) hoặc output exporter trên môi trường staging.
+Micrometer provides binders such as `JvmMemoryMetrics`, `JvmGcMetrics`, `ClassLoaderMetrics`, and `JvmThreadMetrics`. Through the Prometheus registry, meter names follow conventions (e.g., `jvm_memory_used_bytes`). **Never assume every exporter uses identical names, tags, or metric types**; inspect `/actuator/prometheus` (when enabled and secured) or live exporter output in staging.
 
-### Heap used theo node (nếu exporter có nhãn area)
+### Heap used per node (when exporter provides area label)
 
 ~~~promql
 sum by (instance) (jvm_memory_used_bytes{area="heap"})
 ~~~
 
-### Heap utilization dựa trên pool max đã xác định
+### Heap utilization against defined pool max
 
 ~~~promql
 100 *
@@ -723,15 +723,15 @@ sum by (instance) (jvm_memory_used_bytes{area="heap"})
 sum by (instance) (jvm_memory_max_bytes{area="heap"})
 ~~~
 
-Biểu thức thứ hai chỉ có ý nghĩa nếu tất cả các pool được tính có `max` hợp lệ, numerator/denominator bao cùng tập pool, và series không bị double export. Với JVM/GC có pool max undefined, có thể tạo metric riêng từ `HeapMemoryUsage.max` ở cấp MemoryMXBean thay vì cộng max từng pool. **Đừng âm thầm loại bỏ pool có max không xác định nhưng vẫn giữ used của chúng trong tử số.**
+The second expression is valid only if every included pool has a valid `max`, numerator and denominator cover the exact same pool set, and series are not double-exported. For JVMs/GCs with undefined pool maxes, expose a dedicated metric from `MemoryMXBean.HeapMemoryUsage.max` rather than summing individual pool maxes. **Never silently drop pools with undefined `max` from the denominator while keeping their `used` bytes in the numerator.**
 
-### GC pause thời gian tích lũy theo rate
+### Cumulative GC pause time rate
 
 ~~~promql
 sum by (instance) (rate(jvm_gc_pause_seconds_sum[5m]))
 ~~~
 
-Nếu meter `jvm_gc_pause_seconds` được export dưới dạng Prometheus timer/histogram với `_sum` và `_count`, lệnh trên xấp xỉ số giây pause được ghi nhận trên mỗi giây. Nó **không phải GC pause p99**. Khi có histogram buckets, có thể dùng `histogram_quantile` đúng với labels, buckets và số liệu cần đánh giá; nếu exporter không tạo buckets thì không thể dựng p99 đáng tin cậy chỉ từ `_sum`/`_count`.
+When `jvm_gc_pause_seconds` is exported as a Prometheus timer/histogram with `_sum` and `_count`, this approximates pause seconds recorded per second. It **is not GC pause p99**. With histogram buckets, you can apply `histogram_quantile` carefully across matching labels, buckets, and sample counts; without buckets, reliable p99 cannot be fabricated from `_sum`/`_count`.
 
 ### Platform thread count
 
@@ -739,117 +739,117 @@ Nếu meter `jvm_gc_pause_seconds` được export dưới dạng Prometheus tim
 jvm_threads_live_threads
 ~~~
 
-Đây chỉ là metric nếu `JvmThreadMetrics` hoặc exporter tương đương đã expose. Với Java 21 virtual threads, phải bổ sung nguồn riêng; đừng dùng số này làm “tổng live virtual+platform threads”.
+This exists only if `JvmThreadMetrics` or an equivalent exporter exposes it. With Java 21 virtual threads, pair with dedicated virtual-thread telemetry; never treat this as “total live virtual+platform threads”.
 
-### Cách kiểm chứng dashboard
+### Verifying dashboards
 
-1. Lấy MBean/`jcmd` snapshot trên một JVM test.
-2. So với metric exporter của cùng `instance`, nhớ rằng snapshot không đồng thời tuyệt đối.
-3. Tạo request load ngắn và xác nhận các chuỗi heap, GC, Tomcat busy có phản ứng.
-4. Restart JVM thử nghiệm để xác nhận counter reset được xử lý.
-5. Chuyển từ một collector sang collector khác ở lab nếu có kế hoạch làm thật; kiểm tra pool names/metric labels.
-6. Nếu dùng nhiều WAR chung JVM, nhớ rằng JVM metrics phản ánh **cả process**, không phải từng WAR.
+1. Take an MBean/`jcmd` snapshot on a test JVM.
+2. Compare against exporter metrics for the same `instance`, noting snapshots are not strictly simultaneous.
+3. Send brief request load and verify heap, GC, and Tomcat busy series react.
+4. Restart the test JVM to verify counter resets are handled cleanly.
+5. Test switching collectors in a lab if planned in production; inspect pool names and labels.
+6. With multiple WARs in one JVM, remember JVM metrics represent **the entire process**, not individual WARs.
 
-## 17. Dashboard vận hành tối thiểu
+## 17. Minimum operational dashboard
 
-Một dashboard JVM/Tomcat production không cần hàng trăm biểu đồ trước khi có giá trị. Bốn nhóm chính có thể bố trí:
+A production JVM/Tomcat dashboard does not need hundreds of panels before delivering value. Organize four primary sections:
 
-| Khu vực dashboard | Biểu đồ tối thiểu | Đọc cùng |
+| Dashboard section | Minimum panels | Read alongside |
 |---|---|---|
-| Memory | heap used/committed/max, old/live baseline, nonheap/Metaspace | process RSS, cgroup limit và OOM events |
-| GC | event rate, time ratio, pause p95/p99/max, cause | request p95/p99 latency, CPU/throttle |
-| Classes | Metaspace used/committed, loaded/unloaded classes | deploy/redeploy timeline, version |
-| Threads | platform live/peak, Tomcat busy/max, thread states nếu có | RPS, DB pool wait, connection count |
+| Memory | heap used/committed/max, old/live baseline, nonheap/Metaspace | process RSS, cgroup limits, and OOM events |
+| GC | event rate, time ratio, pause p95/p99/max, cause | request p95/p99 latency, CPU/throttling |
+| Classes | Metaspace used/committed, loaded/unloaded classes | deploy/redeploy timeline, versions |
+| Threads | platform live/peak, Tomcat busy/max, thread states if available | RPS, DB pool waits, connection counts |
 
-Thêm **deployment annotations** lên cùng timeline. Một thay đổi tăng Metaspace, allocation rate hoặc thread count ngay sau rollout sẽ dễ nhận ra hơn nhiều nếu chart đánh dấu thời điểm deploy, restart và thay JVM flags.
+Overlay **deployment annotations** on the same timeline. A jump in Metaspace, allocation rate, or thread count right after a rollout stands out immediately when charts mark deploys, restarts, and JVM flag changes.
 
-### Dashboard không nên trộn node trước khi tìm nguyên nhân
+### Do not blend nodes before isolating causes
 
-Tổng heap của 20 JVM có thể vẫn bình thường trong khi một node bị tăng live set liên tục. Nên có:
+Total heap across 20 JVMs can look fine while one node's live set climbs continuously. Provide:
 
-- Tổng quan toàn service cho on-call.
-- Drill-down theo `instance/pod` và `connector`.
-- Bộ lọc theo bản phát hành/JDK/GC collector.
-- Biểu đồ so sánh node tương đồng (same-size instances).
-- Correlation với traffic, session count và DB latency.
+- A service-wide overview for on-call.
+- Drill-down by `instance/pod` and `connector`.
+- Filters by release/JDK/GC collector.
+- Peer comparison charts across identically sized nodes.
+- Correlation with traffic, session count, and DB latency.
 
-Nếu thực hiện aggregation phải tránh cộng hai replica của cùng exporter hoặc cộng cùng một JVM do hai agent thu. Với GC pause histograms, phải dùng phép cộng buckets theo đúng nhãn rồi mới tính quantile; không tính trung bình các p99 đơn lẻ của các node.
+When aggregating, never sum duplicate scrapes of the same exporter or two agents monitoring the same JVM. For GC pause histograms, sum buckets along matching labels first before computing quantiles—never average individual per-node p99s.
 
-## 18. Thiết kế alert theo xu hướng và SLO, không theo một số trần tùy tiện
+## 18. Alerting on trends and SLOs, not arbitrary ceilings
 
-Một rule kiểu “heap > 80% trong một phút” có thể báo giả khi trước GC, và có thể bỏ sót leak nếu heap baseline từ 30% lên 75% trong nhiều ngày. Một rule tốt cần biết **số đo, thời gian duy trì, mức tải và tác động đến dịch vụ**.
+A rule like “heap > 80% for 1 minute” fires false alarms right before normal GC, yet misses a leak where post-GC baseline climbs from 30% to 75% over days. Good rules consider **metric meaning, duration, load context, and service impact**.
 
-| Điều kiện | Mức ưu tiên gợi ý | Cần xác minh |
+| Condition | Suggested priority | What to verify |
 |---|---|---|
-| Heap live/after-GC tăng bền vững qua nhiều giờ | Điều tra sớm | Cache warm-up hay giữ objects bất thường? |
-| Heap gần max + GC thu hồi ít + error tăng | Khẩn cấp | OOME sắp xảy ra, phân tích live set/GC logs |
-| GC pause p99 vượt SLO hoặc full GC kéo dài | Cao | Request latency, collector cause, CPU throttling |
-| Metaspace tăng sau mỗi redeploy, không hạ | Điều tra | Classloader leak, dynamic proxies |
-| Metaspace chạm giới hạn cấu hình + OOME | Khẩn cấp | MaxMetaspaceSize và classloader roots |
-| JVM thread live tăng không trở về baseline | Điều tra | Executor leak, ThreadLocal, scheduler |
-| `currentThreadsBusy/maxThreads` cao lâu + request queue tăng | Cao | DB pool wait, slow dependencies, servlet blocking |
-| Process RSS/cgroup gần limit dù heap còn thấp | Cao | Native/direct memory/stack/Metaspace |
-| Restart/OOMKilled hoặc mất metric JVM | Khẩn cấp theo SLO | Crash, node/pod evictions, collector failure |
+| Post-GC/live heap rises steadily for hours | Early investigation | Cache warm-up vs. abnormal object retention? |
+| Heap near max + low GC reclamation + errors rising | Urgent | Imminent OOME; inspect live set/GC logs |
+| GC pause p99 breaches SLO or prolonged full GCs | High | Request latency, collector cause, CPU throttling |
+| Metaspace climbs after each redeploy without dropping | Investigate | Classloader leak, dynamic proxies |
+| Metaspace hits configured cap + OOME | Urgent | `MaxMetaspaceSize` and classloader roots |
+| Live JVM threads rise without returning to baseline | Investigate | Executor leak, `ThreadLocal`, schedulers |
+| Sustained high `currentThreadsBusy/maxThreads` + rising queue | High | DB pool waits, slow dependencies, blocking Servlets |
+| Process RSS/cgroup near limit despite low heap | High | Native/direct memory/stacks/Metaspace |
+| Restart/OOMKilled or missing JVM metrics | Urgent per SLO | Crashes, node/pod evictions, collector failure |
 
-Các mức trên là **ưu tiên tương đối**, không phải ngưỡng phải dùng chung. Nên xây:
+These priorities are **relative guidance**, not universal thresholds. Build:
 
-- Warning về xu hướng giảm headroom trước khi có lỗi.
-- Critical về tác động người dùng và nguy cơ ngừng phục vụ.
-- Alert trên **tỷ lệ và tốc độ tăng**, không chỉ một số tuyệt đối.
-- Alert suppression/deploy annotations đúng quy trình, tránh che sự cố khi rollout lỗi.
-- Kiểm tra hiệu quả alert trong load test và postmortem.
+- Warnings on shrinking headroom before errors occur.
+- Critical pages on user impact and imminent outage risk.
+- Alerts on **rates and slopes**, not solely static absolute numbers.
+- Proper alert suppression/deploy annotations without hiding broken rollouts.
+- Alert validation during load tests and postmortems.
 
-### Ví dụ không nên báo động
+### Example that should not page
 
-Một node có heap used từ 55% lên 85% trong 30 giây, sau young GC giảm còn 52%, p99 latency bình thường và RSS an toàn. Nếu biểu đồ GC cho thấy chu kỳ này lặp ổn định, cảnh báo “heap >80% tức thì” có thể chỉ gây nhiễu.
+A node sees heap used climb from 55% to 85% over 30 seconds, then young GC drops it back to 52%, p99 latency stays normal, and RSS is safe. If GC charts show this cycle repeating steadily, an instant “heap > 80%” page creates pure noise.
 
-### Ví dụ cần hành động
+### Example requiring action
 
-Heap used sau GC tăng từ 45% lên 75% trong ba giờ, old/live pool tăng, số session không đổi, GC pause p99 và request latency cùng tăng. Đây là dấu hiệu cần điều tra object retention, không chỉ nâng `-Xmx`.
+Post-GC heap climbs from 45% to 75% over three hours, old/live pool grows, session counts stay flat, and GC pause p99 plus request latency climb together. That signals object retention to investigate—not merely raising `-Xmx`.
 
-## 19. Bốn tình huống chẩn đoán thường gặp
+## 19. Four common diagnostic scenarios
 
-### Tình huống A — Heap tăng cùng số HTTP sessions
+### Scenario A — Heap rises alongside HTTP sessions
 
-Biểu đồ:
+Charts:
 
 ~~~text
 activeSessions             ↑ ↑ ↑
 heap used-after-GC         ↑ ↑ ↑
-Metaspace                  ổn định
-platform threads           ổn định
-GC pause                   tăng dần
-HTTP latency p99           tăng dần
+Metaspace                  stable
+platform threads           stable
+GC pause                   gradually rising
+HTTP latency p99           gradually rising
 ~~~
 
-Giả thuyết hợp lý: mỗi session giữ một object graph có kích thước đáng kể hoặc timeout quá dài. Những câu cần trả lời:
+Reasonable hypothesis: each session holds a substantial object graph or timeouts are too long. Questions to answer:
 
-1. Có thay đổi traffic/login rate không?
-2. Có endpoint public vô tình tạo `HttpSession` bằng `getSession()` thay vì `getSession(false)` không?
-3. Có attribute giữ file upload, ảnh, danh sách sản phẩm, Hibernate entity hoặc cache per-user không?
-4. Session timeout và số session hết hạn có phù hợp workload?
-5. Các session đã logout có còn bị reference từ nơi khác giữ không?
+1. Did traffic or login rates change?
+2. Is a public endpoint accidentally creating `HttpSession` via `getSession()` instead of `getSession(false)`?
+3. Are attributes storing uploads, images, product lists, Hibernate entities, or per-user caches?
+4. Do session timeouts and expiration rates fit the workload?
+5. Are logged-out sessions still retained by external references?
 
-**Kiểm tra:** ghép Manager `activeSessions`, `sessionCounter`, `expiredSessions` với old/live heap, thử load test có login/logout/idle timeout; nếu cần, dùng MAT tìm retained graph dưới `StandardManager`. Không đổ lỗi ngay cho GC thuật toán khi phần dữ liệu ứng dụng cần giữ đã vượt capacity.
+**Verification:** pair Manager `activeSessions`, `sessionCounter`, and `expiredSessions` with old/live heap, run load tests covering login/logout/idle timeout, and if needed use MAT to inspect retained graphs under `StandardManager`. Do not blame the GC algorithm when application-retained data exceeds capacity.
 
-### Tình huống B — Metaspace tăng sau mỗi lần redeploy
+### Scenario B — Metaspace climbs after every redeployment
 
-Biểu đồ:
+Charts:
 
 ~~~text
 deployment count        1       2       3       4
 Metaspace used          150M    170M    208M    244M
 Loaded classes          17k     19k     23k     27k
-heap-after-GC           gần ổn định
+heap-after-GC           mostly stable
 ~~~
 
-Giả thuyết: classloaders cũ không unload được hoặc framework tạo class/proxy động tăng liên tục. Kiểm tra `jcmd VM.classloader_stats`, heap dump path to GC roots, ThreadLocal, executor/listener chưa shutdown, JDBC driver và logging bridge sau redeploy.
+Hypothesis: old classloaders fail to unload or frameworks keep generating dynamic classes/proxies. Inspect `jcmd VM.classloader_stats`, heap dump paths to GC roots, `ThreadLocal`s, unclosed executors/listeners, JDBC drivers, and logging bridges after redeploys.
 
-**Không** kết luận chỉ vì một lần tăng ngay sau deploy; framework startup có thể warm-up JIT/dynamic proxies/cache hợp lệ. Cần thấy nhiều lần lặp và classloader cũ còn tồn tại sau giai đoạn ổn định.
+**Do not** jump to conclusions from a single post-deploy jump; legitimate JIT/dynamic proxy/cache warm-up occurs on startup. Look for repeated increments across cycles and old classloaders persisting after stabilization.
 
-### Tình huống C — HTTP chậm, threads bận, CPU thấp
+### Scenario C — Slow HTTP, busy threads, low CPU
 
-Biểu đồ:
+Charts:
 
 ~~~text
 Tomcat currentThreadsBusy       195 / 200
@@ -857,42 +857,42 @@ HTTP p99                        7.8s
 DB connection pool active       30 / 30
 DB pool pending                 180
 JVM platform ThreadCount        270
-Heap / GC                       bình thường
+Heap / GC                       normal
 CPU                             30%
 ~~~
 
-Khả năng cao request đang chờ DB pool, query hoặc remote dependency. Lấy thread dumps ở một vài thời điểm và đối chiếu JDBC pool metrics/SQL latency/tracing.
+Requests are very likely waiting on the DB pool, queries, or a remote dependency. Capture multiple thread dumps and correlate with JDBC pool metrics/SQL latency/tracing.
 
-Tăng `maxThreads` có thể làm queue dài hơn, tăng số request dồn vào database và khiến timeout nhiều hơn. Khắc phục thường ở đường chờ và backpressure: tối ưu query, timeout, pool sizing, giảm concurrency, circuit breaker hoặc caching hợp lý.
+Raising `maxThreads` will lengthen queues, push more requests onto the database, and trigger more timeouts. Fixes usually focus on wait paths and backpressure: query tuning, timeouts, pool sizing, concurrency limits, circuit breakers, or appropriate caching.
 
-### Tình huống D — Pod OOMKilled dù heap chỉ 55%
+### Scenario D — Pod OOMKilled despite heap at only 55%
 
-Thông tin giả định:
+Hypothetical telemetry:
 
 ~~~text
 Container memory limit          4 GiB
 Heap max (-Xmx)                 3 GiB
 Heap used                       1.65 GiB  (55% Xmx)
-Process/cgroup memory           gần 4 GiB
-Platform threads               1.700
+Process/cgroup memory           near 4 GiB
+Platform threads               1,700
 Metaspace committed             450 MiB
-Direct buffers / native        chưa đo
+Direct buffers / native        unmeasured
 Termination reason             OOMKilled
 ~~~
 
-Không thể gọi đây là “heap memory leak” chỉ vì pod bị kill. Cần đo:
+Never call this a “JVM heap memory leak” solely because the pod was killed. Measure:
 
-- RSS và cgroup memory usage/breakdown, container limit, kernel OOM events.
-- Native thread count/stacks, direct/mapped buffers, Metaspace, Code Cache.
-- JVM Native Memory Tracking nếu **được bật từ startup**.
-- File/memory mappings và native library allocations (NMT không phải lúc nào bao phủ mọi allocation).
-- Thời điểm cgroup memory spike so với connection count, request rate, redeploy và upload.
+- RSS and cgroup memory usage/breakdown, container limits, and kernel OOM events.
+- Native thread counts/stacks, direct/mapped buffers, Metaspace, Code Cache.
+- JVM Native Memory Tracking if **enabled at startup**.
+- File/memory mappings and native library allocations (NMT does not cover every allocation).
+- Correlation of cgroup memory spikes with connection counts, request rates, redeploys, and uploads.
 
-Nếu có bằng chứng native memory chiếm nhiều, giảm `-Xmx` chỉ là một cách tạo headroom, không phải sửa gốc. Có thể cần sửa direct-buffer leak, thread explosion hoặc chính sách container sizing.
+If native memory dominates, lowering `-Xmx` only creates headroom rather than fixing the root cause. You may need to fix direct-buffer leaks, thread explosions, or container sizing policy.
 
-## 20. JVM memory sizing và headroom trong container
+## 20. JVM memory sizing and headroom in containers
 
-Một cách lập ngân sách gần đúng:
+An approximate budgeting model:
 
 \[
 \text{Process memory budget}
@@ -902,217 +902,217 @@ Một cách lập ngân sách gần đúng:
 + \text{Direct/native allocations} + \text{Other overhead}
 \]
 
-Đây là **công thức khái niệm**. Một số phép đo native/committed/virtual memory có phần chồng nhau hoặc chưa thực sự resident; không cộng máy móc các giá trị từ mọi nguồn rồi gọi đó là chính xác RSS. Mục tiêu là không quên những vùng ngoài heap khi chọn container memory limit.
+This is a **conceptual formula**. Some native/committed/virtual metrics overlap or are not fully resident; never mechanically add metrics from disparate sources and call the sum exact RSS. The goal is remembering non-heap regions when sizing container memory limits.
 
-### Ví dụ sizing giả định
+### Hypothetical sizing example
 
-Giả sử Tomcat chạy trong cgroup memory limit 6 GiB, thiết kế đề xuất:
+Suppose Tomcat runs in a 6 GiB cgroup memory limit; a proposed budget:
 
-| Thành phần | Ngân sách tạm tính |
+| Component | Provisional budget |
 |---|---:|
 | Java heap max | 4 GiB |
 | Metaspace + class metadata | 350 MiB |
-| Code cache và JVM internals | 300 MiB |
+| Code cache and JVM internals | 300 MiB |
 | Native stacks, direct buffers, TLS/network | 700 MiB |
-| Phần dự phòng/dao động/độ lệch đo | khoảng 650 MiB |
+| Reserve/headroom/measurement variance | ~650 MiB |
 
-Các số này chỉ để minh họa cách lập **budget**; không phải “công thức Tomcat 6 GiB chuẩn”. Heap committed có thể nhỏ hơn max, còn native/RSS phụ thuộc GC, JDK, số thread, NIO buffers, workloads và container accounting. Cần đo trên staging giống production và dùng high-water mark thực tế.
+These numbers illustrate how to structure a **budget**, not a “universal 6 GiB Tomcat formula”. Heap committed can stay below max, while native/RSS varies with GC, JDK, thread count, NIO buffers, workloads, and container accounting. Measure on production-like staging and use observed high-water marks.
 
-### Ba yếu tố thay đổi sau deploy
+### Three factors that shift after deployment
 
-1. **Phiên bản WAR và thư viện**: nhiều class hơn, cache lớn hơn hoặc mã hóa JSON khác có thể tăng Metaspace/heap.
-2. **Cấu hình Tomcat/Connector**: `maxThreads`, `maxConnections`, Executor, HTTP/2/TLS, session manager và queue ảnh hưởng memory.
-3. **JDK/GC algorithm**: allocation behavior, GC structures, class unloading, native memory, pool names và metric semantics có thể thay.
+1. **WAR versions and libraries**: more classes, larger caches, or different JSON serialization shift Metaspace/heap.
+2. **Tomcat/Connector settings**: `maxThreads`, `maxConnections`, Executor, HTTP/2/TLS, session manager, and queues affect memory.
+3. **JDK/GC algorithm**: allocation behavior, GC structures, class unloading, native memory, pool names, and metric semantics can change.
 
-Vì vậy, tuning `-Xmx`, `MaxMetaspaceSize` hay `maxThreads` phải đi cùng load test và giới hạn container. Không áp một tỷ lệ `Xmx = 80%` memory limit cho mọi loại ứng dụng; heap-heavy service và connection-heavy service có nhu cầu native khác nhau.
+Therefore, tuning `-Xmx`, `MaxMetaspaceSize`, or `maxThreads` must pair with load tests and container limits. Never apply a fixed rule like `Xmx = 80%` of memory limit across every service; heap-heavy vs. connection-heavy services have very different native footprints.
 
-## 21. Runbook khi JVM/Tomcat suy giảm hiệu năng
+## 21. Runbook when JVM/Tomcat performance degrades
 
-### 21.1 Triage trong những phút đầu
+### 21.1 Triage in the first minutes
 
-1. **Xác định phạm vi:** một pod, một Tomcat instance, một Context, cả cluster hay một dependency?
-2. **Nhìn triệu chứng người dùng:** HTTP latency, error rate, timeout, throughput, SLO và health.
-3. **Chụp metric nhẹ:** heap used/committed/max, Metaspace, GC pauses, threads, connector busy, RSS/cgroup, CPU, restart count.
-4. **So với thay đổi gần đây:** deploy WAR, JVM flags, traffic, DB latency, session TTL, load balancer routing.
-5. **Chỉ định PID/instance chính xác** để thu thập log/diagnostic; tránh dùng lệnh trên JVM nhầm.
-6. **Bảo toàn bằng chứng:** xuất chart, relevant GC log, access logs, JVM flags và sample timeline.
-7. **Bảo vệ dịch vụ:** rate-limit, drain node, giảm workload hoặc rollback khi phù hợp; không tăng thread/heap một cách mù quáng.
+1. **Establish scope:** one pod, one Tomcat instance, one Context, the whole cluster, or one dependency?
+2. **Check user symptoms:** HTTP latency, error rate, timeouts, throughput, SLO, and health.
+3. **Capture lightweight metrics:** heap used/committed/max, Metaspace, GC pauses, threads, connector busy, RSS/cgroup, CPU, restart counts.
+4. **Compare recent changes:** WAR deploys, JVM flags, traffic shifts, DB latency, session TTL, load balancer routing.
+5. **Confirm exact PID/instance** before collecting logs/diagnostics; avoid hitting the wrong JVM.
+6. **Preserve evidence:** export charts, relevant GC logs, access logs, JVM flags, and sample timelines.
+7. **Protect the service:** rate-limit, drain nodes, shed load, or roll back when appropriate; never blindly increase threads or heap.
 
-### 21.2 Nhánh heap/GC
+### 21.2 Heap/GC branch
 
-Nếu heap gần max và GC thường xuyên:
+If heap nears max with frequent GC:
 
-- Kiểm tra GC log: pause duration, cause, heap before/after, allocation stalls.
-- Xác minh live set tăng hay chỉ heap răng cưa thông thường.
-- Đối chiếu active sessions, caches, HTTP payload sizes, broker consumers.
-- Nếu có thể, lấy heap histogram/heap dump dưới sự giám sát và phân tích retained graph.
-- Kiểm tra memory leak từ `ThreadLocal`, session, static cache, classloader hoặc dữ liệu user chưa cleanup.
-- Áp thay đổi có kiểm soát: giảm nguồn allocation/retention, cache bounds, session timeout, batching hoặc heap sizing theo kết quả load test.
+- Inspect GC logs: pause duration, causes, before/after heap, allocation stalls.
+- Distinguish rising live set from normal sawtooth heap.
+- Correlate active sessions, caches, HTTP payload sizes, and broker consumers.
+- If feasible, take a supervised heap histogram/dump and analyze retained graphs.
+- Check for leaks in `ThreadLocal`, sessions, static caches, classloaders, or uncleaned user data.
+- Apply controlled fixes: cut allocation/retention sources, bound caches, tune session timeouts, batch work, or resize heap based on load tests.
 
-**Không dùng `System.gc()`, `jcmd GC.run` hoặc ép full GC liên tục làm giải pháp production.** Explicit GC có thể gây pause đáng kể và làm che triệu chứng; chỉ sử dụng khi được phê duyệt và hiểu Collector/flags cụ thể.
+**Never use `System.gc()`, `jcmd GC.run`, or repeated forced full GCs as a production workaround.** Explicit GC can trigger severe pauses and mask symptoms; use only when approved with full awareness of collector/flag behavior.
 
-### 21.3 Nhánh Metaspace
+### 21.3 Metaspace branch
 
-Nếu `Metaspace used` tăng liên tục:
+If `Metaspace used` climbs continuously:
 
-- Kiểm tra `ClassLoadingMXBean` và deployment timeline.
-- Dùng `VM.classloader_stats`/`VM.metaspace` để xem classloaders và vùng metadata.
-- Kiểm tra thread/executor/listener/driver/resource cleanup sau WAR redeploy.
-- Nếu `OutOfMemoryError: Metaspace`, đánh giá `MaxMetaspaceSize` và số class thật cần dùng.
-- Khi nghi ngờ compromise, bảo vệ heap/JFR dump như bằng chứng và xác minh artifact hash trước khi cleanup.
+- Inspect `ClassLoadingMXBean` and the deployment timeline.
+- Run `VM.classloader_stats`/`VM.metaspace` to inspect classloaders and metadata regions.
+- Audit thread/executor/listener/driver/resource cleanup after WAR redeploys.
+- On `OutOfMemoryError: Metaspace`, evaluate `MaxMetaspaceSize` and genuine class footprint.
+- If compromise is suspected, preserve heap/JFR dumps as evidence and verify artifact hashes before cleanup.
 
-Nếu cần khôi phục nhanh, rolling restart node sạch có thể tạm giải phóng classloader cũ, nhưng phải có kế hoạch sửa gốc và test redeploy nhiều chu kỳ.
+For fast recovery, clean rolling restarts temporarily clear old classloaders, yet you must schedule root-cause fixes and multi-cycle redeploy tests.
 
-### 21.4 Nhánh threads/executor
+### 21.4 Threads/executor branch
 
-Nếu JVM `ThreadCount` tăng hoặc Tomcat `currentThreadsBusy` chạm giới hạn:
+If JVM `ThreadCount` climbs or Tomcat `currentThreadsBusy` hits limits:
 
-- Lấy vài thread dumps để tìm stuck stacks, locks, DB wait, network timeouts.
-- Phân biệt platform vs virtual threads và shared Executor vs Connector local pool.
-- Xem connection pool size, pending queue, HTTP request arrival rate và executor rejection.
-- Tìm scheduler/executor do WAR tự tạo không shutdown.
-- Không dừng/kill thread bằng API nguy hiểm; sửa lifecycle và cancellation cooperatively.
-- Nếu deadlock được xác nhận, xác định lock order/object owners rồi sửa code; rolling restart chỉ là biện pháp giảm thiểu tạm thời.
+- Capture multiple thread dumps to spot stuck stacks, locks, DB waits, or network timeouts.
+- Separate platform vs. virtual threads and shared Executors vs. Connector local pools.
+- Check connection pool size, pending queues, HTTP arrival rates, and executor rejections.
+- Look for webapp-created schedulers/executors that never shut down.
+- Never kill threads with unsafe APIs; fix lifecycles and cooperative cancellation.
+- If deadlocks are confirmed, trace lock ordering/owners and fix the code; rolling restarts are only temporary mitigation.
 
-### 21.5 Nhánh native/container OOM
+### 21.5 Native/container OOM branch
 
-Nếu container OOMKilled nhưng heap thấp:
+If the container is `OOMKilled` while heap is low:
 
-- Xem cgroup memory events và process RSS, không chỉ JMX heap.
-- Kiểm tra native thread count, `-Xss`/thread stack usage, direct buffers, Metaspace, Code Cache, native library allocations.
-- Kiểm tra JFR/GC logs và Native Memory Tracking nếu đã bật.
-- Cân nhắc giảm concurrency/buffer memory hoặc tăng container headroom sau khi có bằng chứng.
-- Đừng chỉ mở rộng `-Xmx` vì có thể khiến native OOM xảy ra sớm hơn.
+- Check cgroup memory events and process RSS, not just JMX heap.
+- Inspect native thread counts, `-Xss`/stack usage, direct buffers, Metaspace, Code Cache, and native library allocations.
+- Check JFR/GC logs and Native Memory Tracking if enabled.
+- Consider lowering concurrency/buffer allocations or raising container headroom backed by evidence.
+- Never just raise `-Xmx`, which can trigger native OOM even sooner.
 
-## 22. Native Memory Tracking và những giới hạn
+## 22. Native Memory Tracking and its limits
 
-HotSpot có **Native Memory Tracking (NMT)** để quan sát các nhóm native allocations được JVM theo dõi. NMT thường cần bật từ khi JVM start:
+HotSpot provides **Native Memory Tracking (NMT)** to inspect native allocation categories tracked by the JVM. NMT generally must be enabled at JVM startup:
 
 ~~~text
 -XX:NativeMemoryTracking=summary
 ~~~
 
-Sau đó có thể dùng:
+Then authorized admins can run:
 
 ~~~bash
-# Chỉ thực hiện nếu đã bật NMT và có quyền attach.
+# Run only if NMT is enabled and attach is permitted.
 jcmd 12345 VM.native_memory summary
 ~~~
 
-NMT giúp thấy các hạng mục như Java Heap, Class, Thread, Code, GC, Compiler và Internal theo implementation. Nhưng:
+NMT breaks down categories such as Java Heap, Class, Thread, Code, GC, Compiler, and Internal depending on implementation. However:
 
-- NMT có overhead; chọn `summary`/`detail` theo chính sách production.
-- NMT không phải profiler bao quát **mọi native allocation của ứng dụng/thư viện bên ngoài JVM**.
-- Reserved, committed và resident bytes không đồng nghĩa.
-- Các nhóm và tên thay đổi theo JDK.
-- Không thể mặc nhiên bật NMT trên JVM đang chạy chỉ bằng gọi `jcmd` nếu chưa có instrumentation tương ứng từ startup.
+- NMT incurs overhead; choose `summary`/`detail` per production policy.
+- NMT does not profile **all native allocations made by third-party libraries or external code outside the JVM**.
+- Reserved, committed, and resident bytes are not identical.
+- Categories and names vary across JDKs.
+- You cannot retroactively enable NMT on a live JVM via `jcmd` if startup lacked instrumentation.
 
-Khi NMT không đầy đủ, phối hợp công cụ OS/container, JFR, native allocator profiling được phê duyệt và JVM flags. Không kết luận “native memory leak” chỉ từ chênh lệch RSS và NMT mà không xem page cache, memory mappings, allocator arenas và thời điểm đo.
+When NMT is insufficient, pair with OS/container tools, JFR, approved native allocator profiling, and JVM flags. Never declare a “native memory leak” solely from RSS minus NMT without accounting for page cache, memory mappings, allocator arenas, and timing.
 
-## 23. Bảo vệ endpoint metrics và công cụ chẩn đoán
+## 23. Securing metrics endpoints and diagnostic tools
 
-Monitoring không nên trở thành một cổng tấn công mới. JMX có thể expose **cả thao tác quản trị**, không chỉ chỉ số read-only; Tomcat Manager/JMX Proxy còn có các quyền nhạy cảm trên web application.
+Monitoring must not become a new attack surface. JMX can expose **administrative operations**, not just read-only metrics; Tomcat Manager/JMX Proxy also exposes sensitive webapp controls.
 
-- Không bật JMX remote không xác thực hoặc bind công khai ra Internet.
-- Dùng local JMX khi phù hợp; nếu remote, dùng TLS, authentication, network ACL và nguyên tắc least privilege.
-- Tách account monitor chỉ đọc khỏi account có quyền quản trị MBean.
-- Không expose `/actuator/prometheus` hoặc exporter endpoint cho Internet nếu chưa có policy/network protection.
-- Kiểm soát nhãn metric: không để username, session ID, bearer token, raw URL query hoặc personal data thành labels.
-- Bảo vệ quyền đọc các file `.hprof`, `.jfr`, GC logs, thread dumps và diagnostic artifacts.
-- Theo dõi việc scrape bị mất hoặc exporter/collector restart, không coi missing series là giá trị `0`.
-- Giới hạn tần suất chẩn đoán nặng, rate-limit và audit các thao tác JMX/`jcmd` được phép.
+- Never enable unauthenticated remote JMX or bind it publicly to the Internet.
+- Use local JMX where suitable; if remote, enforce TLS, authentication, network ACLs, and least privilege.
+- Separate read-only monitoring accounts from MBean admin accounts.
+- Never expose `/actuator/prometheus` or exporter endpoints to the Internet without policy/network protection.
+- Control metric labels: never place usernames, session IDs, bearer tokens, raw URL queries, or personal data in labels.
+- Restrict read permissions on `.hprof`, `.jfr`, GC logs, thread dumps, and diagnostic artifacts.
+- Monitor missed scrapes or exporter/collector restarts—never treat missing series as `0`.
+- Rate-limit heavy diagnostics and audit authorized JMX/`jcmd` actions.
 
-### Phân biệt monitor và điều khiển
+### Separating monitoring from control
 
-`MemoryMXBean.gc()` là một operation có thể yêu cầu explicit GC. Một tài khoản JMX có quyền invoke operation không còn là “chỉ xem metric” theo nghĩa thông thường. Nếu giám sát qua JMX remote, phải bảo vệ authorization và không xây exporter có khả năng gọi các operation quản trị không cần thiết.
+`MemoryMXBean.gc()` is an operation that can force explicit GC. A JMX account allowed to invoke operations is no longer “metrics read-only”. When monitoring over remote JMX, lock down authorization and never deploy an exporter granted unnecessary management operations.
 
-Nếu mở ứng dụng Manager chỉ để đọc server status, chỉ cấp đúng `manager-status` theo chính sách và hạn chế mạng. Không cấp `manager-script`, `manager-jmx` hoặc quyền deploy cho account scrape.
+If enabling Manager solely to read server status, grant only `manager-status` per policy with network restrictions. Never grant `manager-script`, `manager-jmx`, or deploy privileges to a scraping account.
 
-## 24. Bài thực hành: xác nhận heap, GC, Metaspace và thread metrics
+## 24. Lab exercises: verifying heap, GC, Metaspace, and thread metrics
 
-Thực hành trên **staging/lab**, không chạy các thao tác tạo tải hoặc chẩn đoán nặng trên production nếu chưa phê duyệt.
+Practice on **staging/lab**; never run load generation or heavy diagnostics in production without approval.
 
-### Chuẩn bị
+### Setup
 
-- Một Tomcat 11 test chạy trên HotSpot/OpenJDK 17+.
-- Một WAR có endpoint đơn giản và mô phỏng allocation/concurrency an toàn.
-- Quyền truy cập local JMX/JConsole hoặc JMC, không cần mở JMX remote công khai.
-- JDK tools (`jcmd`, `jstat`), logging path và dashboard/metrics exporter nếu có.
-- Một bản baseline gồm JDK version, GC flags, `-Xmx`, `MaxMetaspaceSize`, Connector/Executor config.
+- A test Tomcat 11 running HotSpot/OpenJDK 17+.
+- A WAR with a simple endpoint and safe allocation/concurrency simulation.
+- Local JMX/JConsole or JMC access without exposing public remote JMX.
+- JDK tools (`jcmd`, `jstat`), logging paths, and a dashboard/metrics exporter if available.
+- A baseline record of JDK version, GC flags, `-Xmx`, `MaxMetaspaceSize`, and Connector/Executor settings.
 
-### Lab A — Heap và GC
+### Lab A — Heap and GC
 
-1. Ghi lại `HeapMemoryUsage` used/committed/max và tên tất cả memory pools.
-2. Ghi GC count/time và nếu có, GC pause histogram.
-3. Tạo workload với RPS thấp rồi tăng dần trong một phạm vi an toàn.
-4. So sánh heap used, GC frequency, allocation rate và request latency.
-5. Ngừng tải, quan sát heap sau GC và thời gian quay về baseline.
-6. Không ép `System.gc()` để làm sạch chart; cần hiểu hành vi collector tự nhiên.
+1. Record `HeapMemoryUsage` used/committed/max and all memory pool names.
+2. Record GC count/time and, if available, GC pause histograms.
+3. Apply low RPS and step up gradually within safe bounds.
+4. Compare heap used, GC frequency, allocation rate, and request latency.
+5. Stop load and observe post-GC heap and recovery time back to baseline.
+6. Never force `System.gc()` to make charts look clean; observe natural collector behavior.
 
-Kỳ vọng: heap thường không phải đường thẳng; hình răng cưa là bình thường. Một spike không đủ để kết luận leak.
+Expectation: heap is rarely a flat line; a sawtooth pattern is normal. A single spike never proves a leak.
 
-### Lab B — Metaspace và redeploy
+### Lab B — Metaspace and redeploys
 
-1. Ghi `Metaspace used/committed` và `LoadedClassCount`.
-2. Deploy một WAR đã kiểm soát, đợi warm-up rồi đo lại.
-3. Redeploy theo chu kỳ có khoảng nghỉ và đo `VM.classloader_stats`.
-4. Ghi nhận số classloader còn tồn tại và sự thay đổi qua các chu kỳ.
-5. Nếu chỉ số tăng không trở về, điều tra executor, listener, ThreadLocal và references; tránh vội xóa file hoặc tăng trần.
+1. Record `Metaspace used/committed` and `LoadedClassCount`.
+2. Deploy a controlled WAR, allow warm-up, and re-measure.
+3. Redeploy in spaced cycles and run `VM.classloader_stats`.
+4. Track surviving classloaders and changes across cycles.
+5. If numbers climb without returning, inspect executors, listeners, `ThreadLocal`, and references rather than rushing to delete files or raise caps.
 
-Kỳ vọng: một số thay đổi ban đầu là bình thường; khi ứng dụng/traffic đã ổn định, classloaders cũ không nên tích lũy vô hạn.
+Expectation: initial shifts are normal; once app/traffic stabilize, old classloaders should not accumulate indefinitely.
 
-### Lab C — Threads và Connector
+### Lab C — Threads and Connector
 
-1. Ghi platform ThreadCount/PeakThreadCount cùng `currentThreadsBusy` của Tomcat.
-2. Tạo workload có đủ concurrency, không vượt sức chịu tải staging.
-3. Quan sát thread count khi idle, khi đang tải và sau khi ngừng tải.
-4. Thử một dependency giả có latency cao để thấy `currentThreadsBusy` tăng.
-5. Thu thread dump và xác định thread đang chờ I/O/lock.
-6. Nếu dùng JDK 21 virtual executor, ghi chú rằng ThreadMXBean không đếm virtual threads; dùng JFR/JDK virtual-thread diagnostics.
+1. Record platform `ThreadCount`/`PeakThreadCount` alongside Tomcat `currentThreadsBusy`.
+2. Apply moderate concurrency within staging capacity.
+3. Observe thread counts while idle, under load, and after stopping load.
+4. Simulate a slow dependency with bounded latency to watch `currentThreadsBusy` climb.
+5. Capture thread dumps and identify threads waiting on I/O/locks.
+6. If testing a JDK 21 virtual executor, verify `ThreadMXBean` excludes virtual threads and use JFR/JDK virtual-thread diagnostics.
 
-Kỳ vọng: live thread count không nhất thiết bằng số connection mở, đặc biệt với NIO/keep-alive/Servlet async.
+Expectation: live thread count does not necessarily equal open connection count, especially with NIO/keep-alive/Servlet async.
 
-### Lab D — Dashboard và alert
+### Lab D — Dashboards and alerts
 
-1. Xác minh exporter metrics khớp khoảng gần với JMX snapshots.
-2. Tạo Prometheus queries cho heap, GC pause, Metaspace và platform threads từ series thực tế.
-3. Vẽ trên cùng timeline request rate, latency p99 và deploy annotations.
-4. Khởi động lại staging JVM, xác minh counters không trở thành delta âm.
-5. Giả lập alert heap peak ngắn và sustained post-GC growth để kiểm tra false positives.
-6. Ghi rõ nguồn đo, đơn vị, nhãn, SLO và runbook được mở từ alert.
+1. Verify exporter metrics align closely with JMX snapshots.
+2. Write Prometheus queries for heap, GC pauses, Metaspace, and platform threads from live series.
+3. Plot request rate, p99 latency, and deploy annotations on the same timeline.
+4. Restart the staging JVM and verify counters do not produce negative deltas.
+5. Simulate both a brief heap spike and sustained post-GC growth to test false positives.
+6. Document measurement source, units, labels, SLOs, and the runbook linked to each alert.
 
-## 25. Checklist giám sát JVM cho Tomcat production
+## 25. JVM monitoring checklist for production Tomcat
 
-- [ ] Xác định đúng JDK/JVM, collector, `-Xms`/`-Xmx`, `MaxMetaspaceSize` và launcher thực tế.
-- [ ] Theo dõi heap `used`, `committed`, `max` bằng byte, không chia khi `max=-1`.
-- [ ] Có breakdown memory pools phù hợp GC đang dùng, không hardcode G1 cho mọi collector.
-- [ ] Có baseline old/live heap sau GC hoặc xấp xỉ được ghi chú rõ.
-- [ ] Theo dõi GC count/time, pause duration p95/p99/max và GC causes khi khả dụng.
-- [ ] Không diễn giải collectionTime như chính xác tổng STW pause/CPU.
-- [ ] Có GC logging hoặc JFR được cấu hình có retention và giới hạn overhead.
-- [ ] Theo dõi Metaspace used/committed, class loading/unloading và redeploy timeline.
-- [ ] Có phương pháp kiểm tra classloader leak sau redeploy, không chỉ tăng `MaxMetaspaceSize`.
-- [ ] Theo dõi platform threads live/peak/started/daemon và trạng thái/lock khi có incident.
-- [ ] Khi dùng Java 21 virtual threads, có nguồn quan sát riêng, không dựa vào ThreadMXBean.
-- [ ] So sánh JVM ThreadCount với Tomcat `currentThreadsBusy`/`maxThreads` và request queue.
-- [ ] Có metric DB pool, external latency và request p95/p99 để tìm bottleneck thật.
-- [ ] Theo dõi process RSS, cgroup memory limit và OOMKilled ngoài JMX heap.
-- [ ] Có baseline native memory/threads/direct buffers và NMT nếu phù hợp.
-- [ ] Chọn metric exporter và labels có chủ đích, không double count nhiều nguồn.
-- [ ] Prometheus counters xử lý JVM restart/reset và missing series.
-- [ ] Dashboard drill-down theo instance/pod, connector, JDK, GC, release.
-- [ ] Alert gắn với SLO, thời gian kéo dài và xu hướng; không chỉ một ngưỡng heap tức thì.
-- [ ] JMX/exporter endpoints, `.hprof`/`.jfr`/logs được bảo vệ khỏi truy cập không phép.
-- [ ] Có runbook cho heap pressure, GC pause, Metaspace leak, thread saturation và native OOM.
-- [ ] Đã test startup/restart, load spike, redeploy, exporter fail và incident drill trên staging.
+- [ ] Identified exact JDK/JVM, collector, `-Xms`/`-Xmx`, `MaxMetaspaceSize`, and real launcher.
+- [ ] Monitored heap `used`, `committed`, `max` in bytes; never divide when `max=-1`.
+- [ ] Memory pool breakdown matches the active GC; do not hardcode G1 names across collectors.
+- [ ] Tracked post-GC old/live heap baseline or clearly noted approximation.
+- [ ] Tracked GC count/time, pause p95/p99/max, and GC causes when available.
+- [ ] Never misinterpret `collectionTime` as exact total STW pause or CPU time.
+- [ ] Configured GC logging or JFR with retention and bounded overhead.
+- [ ] Tracked Metaspace used/committed, class loading/unloading, and redeploy timelines.
+- [ ] Have a procedure to verify classloader leaks post-redeploy rather than only raising `MaxMetaspaceSize`.
+- [ ] Monitored platform threads live/peak/started/daemon and states/locks during incidents.
+- [ ] When using Java 21 virtual threads, deployed dedicated observability rather than relying on `ThreadMXBean`.
+- [ ] Compared JVM `ThreadCount` against Tomcat `currentThreadsBusy`/`maxThreads` and request queues.
+- [ ] Collected DB pool, external latency, and request p95/p99 metrics to pinpoint real bottlenecks.
+- [ ] Tracked process RSS, cgroup memory limits, and `OOMKilled` alongside JMX heap.
+- [ ] Baselined native memory/threads/direct buffers and NMT where appropriate.
+- [ ] Selected metric exporters and labels intentionally, avoiding double-counting across sources.
+- [ ] Prometheus counters handle JVM restarts/resets and missing series.
+- [ ] Dashboards drill down by instance/pod, connector, JDK, GC, and release.
+- [ ] Alerts tie to SLOs, sustained windows, and trends—not instant heap thresholds alone.
+- [ ] JMX/exporter endpoints, `.hprof`/`.jfr`/logs are protected from unauthorized access.
+- [ ] Runbooks exist for heap pressure, GC pauses, Metaspace leaks, thread saturation, and native OOM.
+- [ ] Tested startup/restarts, load spikes, redeploys, exporter failures, and incident drills in staging.
 
-## Kết luận
+## Conclusion
 
-Giám sát JVM của Tomcat cần nhìn **bốn nhóm liên kết**: heap phản ánh dữ liệu Java đang được giữ, GC cho biết chi phí dọn bộ nhớ và pause, Metaspace phản ánh class metadata/classloader lifecycle, còn thread metrics mô tả một phần concurrency và blocking. Các giá trị như `heap used`, `collectionTime`, `ThreadCount` hay `Metaspace committed` đều có ý nghĩa cụ thể, nhưng **không tự kết luận server khỏe hay bệnh** nếu thiếu thời gian, collector, workload và request latency.
+Monitoring Tomcat's JVM requires viewing **four interconnected groups**: heap reflects retained Java data, GC shows reclamation cost and pauses, Metaspace tracks class metadata/classloader lifecycles, and thread metrics describe part of concurrency and blocking. Values like `heap used`, `collectionTime`, `ThreadCount`, or `Metaspace committed` carry precise meaning, yet **cannot declare a server healthy or sick on their own** without time context, collector behavior, workload, and request latency.
 
-Một hệ thống quan sát đáng tin cậy kết hợp JVM MXBeans, Tomcat Connector/Executor metrics, JFR/GC log, OS/container memory, application request metrics và deployment timeline. Người vận hành cần hiểu sự khác nhau giữa heap với RSS, giữa GC cumulative time và pause p99, giữa platform threads với virtual threads, giữa total JVM threads và busy Tomcat workers. Cuối cùng, hãy dùng dashboard để phát hiện **xu hướng**, alerts để bảo vệ SLO, và thu thập diagnostic có kiểm soát để tìm **nguyên nhân gốc** trước khi thay `-Xmx`, GC collector hoặc `maxThreads`.
+A trustworthy observability system pairs JVM MXBeans, Tomcat Connector/Executor metrics, JFR/GC logs, OS/container memory, application request metrics, and deployment timelines. Operators must understand the difference between heap and RSS, cumulative GC time and p99 pauses, platform threads and virtual threads, and total JVM threads and busy Tomcat workers. Finally, use dashboards to spot **trends**, alerts to guard SLOs, and controlled diagnostics to prove **root causes** before tuning `-Xmx`, GC collectors, or `maxThreads`.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Tomcat 11 — Monitoring and Managing Tomcat](https://tomcat.apache.org/tomcat-11.0-doc/monitoring.html)
 - [Apache Tomcat 11 — Manager App: Server Status](https://tomcat.apache.org/tomcat-11.0-doc/manager-howto.html)
@@ -1122,9 +1122,9 @@ Một hệ thống quan sát đáng tin cậy kết hợp JVM MXBeans, Tomcat Co
 - [Java SE 17 — MemoryMXBean API](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/MemoryMXBean.html)
 - [Java SE 17 — MemoryUsage API](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/MemoryUsage.html)
 - [Java SE 17 — GarbageCollectorMXBean API](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html)
-- [Java SE 21 — ThreadMXBean API và virtual-thread limitations](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/ThreadMXBean.html)
+- [Java SE 21 — ThreadMXBean API and virtual-thread limitations](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/ThreadMXBean.html)
 - [Java SE 17 — jcmd Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jcmd.html)
 - [Java SE 17 — jstat Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jstat.html)
-- [Java SE 17 — java Command và Unified JVM Logging](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html)
+- [Java SE 17 — java Command and Unified JVM Logging](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html)
 - [Micrometer — JVM Metrics](https://docs.micrometer.io/micrometer/reference/reference/jvm.html)
 - [Eclipse Memory Analyzer (MAT)](https://eclipse.dev/mat/)

@@ -1,30 +1,30 @@
-# Đặt tên phương thức tạo thể hiện rõ sản phẩm và ý nghĩa sử dụng
+# Naming Creation Methods to Clearly Express Product and Usage Intent
 
-**Chương:** Thiết kế interface  
-**Chuyên đề:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Học về abstract factory trong design pattern.
+**Chapter:** Interface Design  
+**Topic:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Learning Abstract Factory in Design Patterns.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đặt tên các phương thức tạo sản phẩm trong **Abstract Factory** sao cho người đọc nhận biết **loại sản phẩm** và, khi cần, **vai trò sử dụng** của sản phẩm đó.
-- Phân biệt tên dựa trên *hợp đồng trừu tượng* với tên phụ thuộc vào từng họ triển khai như `Light`, `Dark`.
-- Nhận ra tác hại của những tên mơ hồ (`create()`, `makeItem()`), quá cụ thể theo nghiệp vụ (`createSaveButton()` khi factory chỉ quản lý kiểu dáng) hoặc gây hiểu sai về vòng đời đối tượng.
-- Viết và sử dụng interface factory Java có cách đặt tên nhất quán, dễ mở rộng và dễ đọc tại nơi gọi.
-- Quyết định khi nào `createButton()` là đủ rõ và khi nào cần `createPrimaryActionButton()` hoặc một tham số vai trò.
+- Name product creation methods in **Abstract Factory** so readers recognize the **product type** and, when needed, its **usage role**.
+- Distinguish names based on *abstract contracts* from names tied to specific implementation families such as `Light` or `Dark`.
+- Recognize the harm of vague names (`create()`, `makeItem()`), overly business-specific names (`createSaveButton()` when the factory only manages styling), or names that mislead about object lifecycles.
+- Write and use Java factory interfaces with consistent, extensible, and readable method names at call sites.
+- Decide when `createButton()` is clear enough and when `createPrimaryActionButton()` or a role parameter is warranted.
 
-## 1. Vì sao tên phương thức tạo quan trọng?
+## 1. Why Creation Method Names Matter
 
-Trong **Abstract Factory**, một interface mô tả tập hợp các phương thức tạo ra những **loại sản phẩm có liên quan**. Các factory cụ thể tạo các biến thể tương ứng với từng **họ sản phẩm**. Ví dụ, một ứng dụng Java hỗ trợ hai họ thành phần giao diện `Light` và `Dark`:
+In **Abstract Factory**, an interface describes a set of methods for creating **related product types**. Concrete factories create variants corresponding to each **product family**. For example, a Java application supports two UI component families, `Light` and `Dark`:
 
-| Loại/vai trò sản phẩm | Họ Light | Họ Dark |
+| Product type / role | Light family | Dark family |
 | --- | --- | --- |
-| Nút hành động chính (`Button`) | `LightPrimaryActionButton` | `DarkPrimaryActionButton` |
-| Ô chọn tùy chọn (`Checkbox`) | `LightOptionCheckbox` | `DarkOptionCheckbox` |
+| Primary action button (`Button`) | `LightPrimaryActionButton` | `DarkPrimaryActionButton` |
+| Option checkbox (`Checkbox`) | `LightOptionCheckbox` | `DarkOptionCheckbox` |
 
-Factory được chọn phải cung cấp **đủ bộ sản phẩm tương thích**. Một màn hình được tạo bằng `DarkUiFactory` nên nhận các sản phẩm Dark, nhưng mã màn hình chỉ phụ thuộc vào `UiFactory`, `Button` và `Checkbox`.
+The chosen factory must supply a **complete suite of compatible products**. A screen built with `DarkUiFactory` should receive Dark products, while the screen code depends only on `UiFactory`, `Button`, and `Checkbox`.
 
-Nếu interface chỉ có các phương thức như:
+If the interface only has methods like:
 
 ```java
 interface PoorlyNamedFactory {
@@ -33,52 +33,52 @@ interface PoorlyNamedFactory {
 }
 ```
 
-thì nơi gọi `factory.createOther()` không cho người đọc biết đang tạo thứ gì hoặc nó dùng để làm gì. Để hiểu, họ phải nhảy tới khai báo kiểu trả về hoặc lần theo implementation. Khi hệ thống bổ sung sản phẩm thứ ba, các tên kiểu `createThird()` càng khó duy trì.
+then the call site `factory.createOther()` does not tell the reader what is being created or what it is for. To understand it, they must jump to the return type declaration or trace the implementation. When the system adds a third product, names like `createThird()` become even harder to maintain.
 
-Tên tốt nên cung cấp đủ thông tin **ngay tại điểm gọi**:
+Good names provide enough information **right at the call site**:
 
 ```java
 Button saveButton = factory.createPrimaryActionButton();
 Checkbox notifications = factory.createOptionCheckbox();
 ```
 
-Người đọc thấy rõ sản phẩm thứ nhất là **button** có vai trò **primary action**, sản phẩm thứ hai là **checkbox** dùng để chọn một tùy chọn. Tên không nhắc đến Light/Dark vì họ cụ thể đã được quyết định bằng instance factory.
+The reader clearly sees that the first product is a **button** with the **primary action** role, and the second product is a **checkbox** used to toggle an option. The names do not mention Light/Dark because the concrete family has already been decided by the factory instance.
 
-## 2. Hai lớp thông tin trong tên phương thức
+## 2. Two Layers of Information in a Method Name
 
-Một cách đặt tên dễ áp dụng là:
+An easy naming pattern to apply is:
 
 ```text
-create + [vai trò/biến thể có ý nghĩa] + [loại sản phẩm]
+create + [meaningful role/variant] + [product type]
 ```
 
-Trong đó:
+Where:
 
-1. **Động từ tạo**: `create` cho biết đây là một thao tác cung cấp sản phẩm; đặt nhất quán cho các phương thức cùng một factory.
-2. **Loại sản phẩm**: `Button`, `Checkbox`, `Dialog`... cho biết **đối tượng trả về thuộc loại nào**.
-3. **Vai trò hoặc biến thể có ý nghĩa** (nếu cần): `PrimaryAction`, `Option`, `Confirmation`... cho biết sản phẩm được tạo để thực hiện **vai trò nào trong hợp đồng factory**.
+1. **Creation verb:** `create` indicates an operation that supplies a product; apply it consistently across methods in the same factory.
+2. **Product type:** `Button`, `Checkbox`, `Dialog`, etc., indicates **what kind of object is returned**.
+3. **Meaningful role or variant** (when needed): `PrimaryAction`, `Option`, `Confirmation`, etc., indicates **which role in the factory contract** the created product serves.
 
-Ví dụ:
+Examples:
 
-| Tên phương thức | Sản phẩm | Ý nghĩa người đọc nhận được |
+| Method name | Product | Meaning conveyed to the reader |
 | --- | --- | --- |
-| `createButton()` | `Button` | Tạo button; phù hợp nếu factory chỉ cung cấp một kiểu button. |
-| `createCheckbox()` | `Checkbox` | Tạo checkbox; phù hợp nếu chưa cần phân loại vai trò. |
-| `createPrimaryActionButton()` | `Button` | Tạo button dành cho hành động chính của màn hình. |
-| `createSecondaryActionButton()` | `Button` | Tạo button dành cho hành động phụ, nếu đây là biến thể riêng trong thiết kế. |
-| `createOptionCheckbox()` | `Checkbox` | Tạo checkbox sử dụng cho một lựa chọn bật/tắt. |
-| `createConfirmationDialog()` | `Dialog` | Tạo dialog dành cho thao tác xác nhận, nếu factory có sản phẩm loại này. |
+| `createButton()` | `Button` | Creates a button; suitable when the factory provides only one kind of button. |
+| `createCheckbox()` | `Checkbox` | Creates a checkbox; suitable when no role distinction is needed yet. |
+| `createPrimaryActionButton()` | `Button` | Creates a button intended for the screen's primary action. |
+| `createSecondaryActionButton()` | `Button` | Creates a button for a secondary action, if that is a distinct variant in the design. |
+| `createOptionCheckbox()` | `Checkbox` | Creates a checkbox used for an on/off option. |
+| `createConfirmationDialog()` | `Dialog` | Creates a dialog for confirmation actions, if the factory provides this product type. |
 
-**Không bắt buộc phương thức nào cũng phải có ba phần.** Nếu trong `UiFactory` chỉ tồn tại một loại button và không có các biến thể riêng, `createButton()` vừa ngắn vừa đủ rõ. Chỉ thêm vai trò khi nó **được định nghĩa ổn định trong hợp đồng** và giúp phân biệt các sản phẩm được tạo.
+**Not every method has to have all three parts.** If `UiFactory` has only one kind of button and no separate variants, `createButton()` is both concise and clear. Add a role only when it is **stably defined in the contract** and helps distinguish among created products.
 
-Một quy tắc kiểm tra: nếu xóa phần bổ nghĩa mà người gọi có thể lấy nhầm một sản phẩm khác hoặc bỏ lỡ một khác biệt quan trọng, phần bổ nghĩa có giá trị. Ngược lại, nếu phần bổ nghĩa chỉ lặp lại điều đã hiển nhiên trong ngữ cảnh, có thể bỏ.
+A quick test: if removing the modifier could cause callers to pick the wrong product or miss an important distinction, the modifier adds value. Conversely, if the modifier merely repeats what is already obvious from context, omit it.
 
-## 3. Đặt tên theo abstraction, không theo họ triển khai
+## 3. Name After the Abstraction, Not After Implementation Families
 
-Giả sử `UiFactory` cần hỗ trợ Light và Dark. Cách thiết kế sau buộc client biết các họ cụ thể:
+Suppose `UiFactory` must support Light and Dark. The following design forces the client to know concrete families:
 
 ```java
-// Phản ví dụ: tên phương thức chứa họ triển khai.
+// Anti-example: method names embed implementation families.
 interface UiFactory {
     Button createLightButton();
     Button createDarkButton();
@@ -87,9 +87,9 @@ interface UiFactory {
 }
 ```
 
-Thiết kế này làm mất ý nghĩa của việc **chọn một factory để đổi cả họ sản phẩm**: bản thân interface lại công khai khả năng chọn Light/Dark cho từng sản phẩm. Nó cũng khiến việc thêm họ thứ ba phải sửa interface và mọi factory đang triển khai.
+This design defeats the purpose of **selecting one factory to swap an entire product family**: the interface itself exposes Light/Dark selection per product. It also forces modifying the interface and every implementing factory whenever a third family is added.
 
-Cách phù hợp hơn:
+A better approach:
 
 ```java
 interface UiFactory {
@@ -97,32 +97,32 @@ interface UiFactory {
     Checkbox createOptionCheckbox();
 }
 
-// Factory cụ thể Light và Dark đều implements UiFactory,
-// nhưng tự quyết định lớp sản phẩm thuộc họ của mình.
+// Concrete Light and Dark factories both implement UiFactory,
+// while deciding which product classes belong to their own family.
 ```
 
-Điểm khác biệt:
+The differences:
 
-- **Phương thức cùng một tên ở mọi họ**: `createPrimaryActionButton()` có cùng ý nghĩa bất kể factory hiện tại là Light hay Dark.
-- **Factory cụ thể quyết định phiên bản**: `LightUiFactory` trả về `LightPrimaryActionButton`, còn `DarkUiFactory` trả về `DarkPrimaryActionButton`.
-- **Client không nhắc tên họ**: muốn đổi Light sang Dark chỉ cần thay factory được truyền vào.
+- **Same method names across all families:** `createPrimaryActionButton()` has the same meaning whether the current factory is Light or Dark.
+- **Concrete factory chooses the version:** `LightUiFactory` returns `LightPrimaryActionButton`, while `DarkUiFactory` returns `DarkPrimaryActionButton`.
+- **Client never mentions family names:** switching from Light to Dark only requires swapping the injected factory.
 
-Tên class triển khai vẫn có thể chứa Light/Dark để người bảo trì nhận diện chúng. Hạn chế áp dụng cho **hợp đồng abstract factory** mà client phụ thuộc vào.
+Implementation class names can still include Light/Dark so maintainers recognize them. This restriction applies to the **abstract factory contract** that clients depend on.
 
-## 4. Đừng biến factory của giao diện thành nơi chứa nghiệp vụ của một màn hình
+## 4. Do Not Turn a UI Factory into a Container for One Screen's Business Logic
 
-Giả sử màn hình cài đặt có nút **Lưu** và màn hình hồ sơ có nút **Cập nhật**. Cả hai đều là hành động chính với cùng kiểu dáng. Nếu tạo:
+Suppose the settings screen has a **Save** button and the profile screen has an **Update** button. Both are primary actions with the same styling. Creating:
 
 ```java
-// Quá cụ thể cho một UI factory dùng chung:
+// Too specific for a shared UI factory:
 Button createSavePreferencesButton();
 Button createUpdateProfileButton();
 Button createSubmitRegistrationButton();
 ```
 
-thì interface có nguy cơ phình lên mỗi khi thêm chức năng mới. Factory đang sở hữu **kiểu dáng và cấu trúc thành phần giao diện**, trong khi “lưu cài đặt”, “cập nhật hồ sơ” hoặc “đăng ký” là **mục đích nghiệp vụ của nơi sử dụng**.
+risks bloating the interface every time a new feature is added. The factory owns **UI component styling and structure**, whereas “save preferences,” “update profile,” or “submit registration” are **business purposes of the caller**.
 
-Một phương thức có vai trò ổn định hơn:
+A method with a more stable role:
 
 ```java
 interface UiFactory {
@@ -130,23 +130,23 @@ interface UiFactory {
     Checkbox createOptionCheckbox();
 }
 
-// Nhãn "Lưu" và hành vi lưu nằm ở client;
-// factory chỉ quyết định sản phẩm cần có phong cách primary.
+// The "Save" label and save behavior live in the client;
+// the factory only decides that the product needs primary styling.
 ```
 
-Điều này **không có nghĩa mọi tên theo nghiệp vụ đều sai**. Nếu đang thiết kế một factory chuyên tạo *bộ chứng từ hóa đơn*, các tên `createInvoiceHeader()` và `createInvoiceLineItem()` có thể rất phù hợp vì đó chính là các sản phẩm thuộc hợp đồng của factory. Phạm vi trách nhiệm của factory quyết định thông tin “ý nghĩa sử dụng” nào nên xuất hiện trong tên.
+This **does not mean every business-oriented name is wrong**. If you are designing a factory specialized in creating *invoice document components*, names like `createInvoiceHeader()` and `createInvoiceLineItem()` can be completely appropriate because those are the very products of the factory's contract. The factory's scope of responsibility determines which “usage intent” belongs in the name.
 
-## 5. Ví dụ Java hoàn chỉnh: tên thể hiện sản phẩm và vai trò
+## 5. Complete Java Example: Names Expressing Product and Role
 
-Ví dụ sau mô phỏng một màn hình cài đặt, gồm nút hành động chính và ô chọn tùy chọn. Các sản phẩm dùng `render()` để trả về chuỗi mô tả thay vì vẽ giao diện thật. Mục tiêu là quan sát **tên phương thức, cách phụ thuộc và tính nhất quán của họ sản phẩm**.
+The following example simulates a settings screen containing a primary action button and an option checkbox. Products use `render()` to return descriptive strings rather than drawing a real UI. The goal is to observe **method names, dependencies, and product family consistency**.
 
-Lưu toàn bộ mã vào **`FactoryMethodNamingDemo.java`**, chạy bằng Java 8 trở lên.
+Save the code into **`FactoryMethodNamingDemo.java`**, runnable with Java 8 or higher.
 
 ```java
 import java.util.Locale;
 import java.util.Objects;
 
-// 1. Abstract products: mô tả hành vi của từng loại sản phẩm.
+// 1. Abstract products: describe the behavior of each product type.
 interface Button {
     String render(String label);
 }
@@ -155,13 +155,13 @@ interface Checkbox {
     String render(String label, boolean checked);
 }
 
-// 2. Abstract Factory: phương thức nói rõ sản phẩm và vai trò.
+// 2. Abstract Factory: methods clearly state product and role.
 interface UiFactory {
     Button createPrimaryActionButton();
     Checkbox createOptionCheckbox();
 }
 
-// 3. Họ Light.
+// 3. Light family.
 final class LightPrimaryActionButton implements Button {
     @Override
     public String render(String label) {
@@ -189,7 +189,7 @@ final class LightUiFactory implements UiFactory {
     }
 }
 
-// 4. Họ Dark.
+// 4. Dark family.
 final class DarkPrimaryActionButton implements Button {
     @Override
     public String render(String label) {
@@ -217,7 +217,7 @@ final class DarkUiFactory implements UiFactory {
     }
 }
 
-// 5. Client: không biết tên lớp Light*/Dark*.
+// 5. Client: unaware of Light*/Dark* class names.
 final class PreferencesScreen {
     private final Button saveButton;
     private final Checkbox notificationsCheckbox;
@@ -235,7 +235,7 @@ final class PreferencesScreen {
     }
 }
 
-// 6. Composition root: chọn một factory cho cả màn hình.
+// 6. Composition root: selects one factory for the whole screen.
 public final class FactoryMethodNamingDemo {
     private static UiFactory selectFactory(String theme) {
         String normalized = Objects.requireNonNull(theme, "theme")
@@ -261,7 +261,7 @@ public final class FactoryMethodNamingDemo {
 }
 ```
 
-### Biên dịch và quan sát
+### Compile and Observe
 
 ```bash
 javac -encoding UTF-8 FactoryMethodNamingDemo.java
@@ -269,25 +269,25 @@ java FactoryMethodNamingDemo light
 java FactoryMethodNamingDemo dark
 ```
 
-Kết quả khi truyền `light`:
+Output when passing `light`:
 
 ```text
 [Light] Option Checkbox: Nhận thông báo [x] (nền sáng)
 [Light] Primary Button: Lưu (nền sáng, chữ tối)
 ```
 
-Kết quả khi truyền `dark`:
+Output when passing `dark`:
 
 ```text
 [Dark] Option Checkbox: Nhận thông báo [x] (nền tối)
 [Dark] Primary Button: Lưu (nền tối, chữ sáng)
 ```
 
-Không truyền đối số thì ví dụ chọn Light. Nếu truyền `blue`, chương trình báo `IllegalArgumentException` tại điểm chọn factory.
+Without arguments, the example selects Light. Passing `blue` triggers an `IllegalArgumentException` at the factory selection point.
 
-**Tại điểm gọi**, tên `factory.createPrimaryActionButton()` nói cả loại sản phẩm (`Button`) và vai trò (`PrimaryAction`); `factory.createOptionCheckbox()` nói đó là ô chọn cho một tùy chọn. Không có tên họ Light/Dark trong phương thức. Trong khi đó, nhãn `"Lưu"` và `"Nhận thông báo"` được truyền bởi client qua `render()` vì chúng thuộc nội dung riêng của màn hình cài đặt.
+**At the call site**, `factory.createPrimaryActionButton()` states both the product type (`Button`) and role (`PrimaryAction`); `factory.createOptionCheckbox()` states that it is a checkbox for an option. No Light/Dark family name appears in the methods. Meanwhile, the `"Lưu"` and `"Nhận thông báo"` labels are passed by the client via `render()` because they belong to the settings screen's specific content.
 
-## 6. Sơ đồ: interface ổn định qua nhiều họ
+## 6. Diagram: Stable Interface Across Multiple Families
 
 ```mermaid
 classDiagram
@@ -316,13 +316,13 @@ classDiagram
     UiFactory ..> Checkbox : creates
 ```
 
-Tất cả các factory triển khai **đúng cùng tên phương thức**. Client chỉ cần biết hợp đồng `UiFactory`. Các lớp triển khai sản phẩm của từng họ là chi tiết phía sau factory.
+All factories implement **the exact same method names**. The client only needs to know the `UiFactory` contract. Each family's product implementation classes are details behind the factory.
 
-## 7. Khi nào nên dùng phương thức riêng, khi nào dùng tham số?
+## 7. When to Use Separate Methods vs. a Parameter?
 
-Giả sử một thư viện giao diện có **hai** vai trò button rõ ràng: chính và phụ. Có hai cách thiết kế hợp lý.
+Suppose a UI library has **two** distinct button roles: primary and secondary. There are two reasonable design approaches.
 
-**Cách A — Phương thức có tên theo vai trò:**
+**Option A — Methods named after roles:**
 
 ```java
 interface UiFactory {
@@ -332,9 +332,9 @@ interface UiFactory {
 }
 ```
 
-Ưu điểm: dễ tìm khi gõ tên phương thức, không cần truyền tham số, mỗi vai trò lộ rõ trên interface. Phù hợp khi số vai trò **ít, ổn định và khác biệt về cách tạo**. Nhược điểm: với nhiều biến thể, số phương thức tăng nhanh; việc thêm phương thức mới yêu cầu cập nhật tất cả factory cụ thể.
+Advantages: easy to discover via autocomplete, no parameter required, every role is explicit on the interface. Works well when the number of roles is **small, stable, and differs in how they are constructed**. Drawback: with many variants, the method count grows quickly; adding a new method requires updating all concrete factories.
 
-**Cách B — Truyền vai trò có kiểu rõ ràng:**
+**Option B — Passing a strongly typed role:**
 
 ```java
 enum ButtonRole {
@@ -347,50 +347,50 @@ interface UiFactory {
     Checkbox createOptionCheckbox();
 }
 
-// Nơi gọi:
+// Call site:
 // Button save = factory.createButton(ButtonRole.PRIMARY_ACTION);
 ```
 
-Ưu điểm: tránh tăng số lượng phương thức khi có nhiều vai trò cùng một loại sản phẩm. Đổi lại, các factory cụ thể cần xử lý mọi giá trị `ButtonRole`, và việc thêm một vai trò vẫn cần cập nhật các implementation tương ứng. Với enum, compiler không ép một `switch` dạng statement phải xử lý mọi giá trị mới; cần kiểm tra các nhánh hoặc quy ước báo lỗi để tránh giá trị bị bỏ qua.
+Advantages: avoids inflating the method count when many roles share the same product type. In return, concrete factories must handle every `ButtonRole` value, and adding a role still requires updating the corresponding implementations. With enums, the compiler does not force a statement-form `switch` to handle every new constant; you must check branches or enforce an error convention so values are not silently skipped.
 
-Một API cần nhiều tùy chọn nhưng **không có khác biệt về loại sản phẩm hoặc cách khởi tạo** có thể đơn giản hơn với một phương thức `createButton()` và một cấu hình style/data riêng. Đừng tạo nhiều phương thức chỉ để phản ánh các nhãn giao diện thay đổi theo từng màn hình.
+An API needing many options that **have no difference in product type or instantiation mechanism** can be simpler with a single `createButton()` method and a separate style/data configuration. Do not create multiple methods merely to reflect UI labels that vary from screen to screen.
 
-## 8. Các tên dễ gây hiểu lầm và cách sửa
+## 8. Misleading Names and How to Fix Them
 
-| Tên có vấn đề | Rủi ro | Cách đặt rõ hơn |
+| Problematic name | Risk | Clearer alternative |
 | --- | --- | --- |
-| `create()` | Không nhận ra đang tạo sản phẩm nào tại nơi gọi. | `createButton()` |
-| `createOther()` | Tên phụ thuộc thứ tự hoặc sản phẩm khác; dễ sai khi mở rộng. | `createOptionCheckbox()` |
-| `makeThing()` | Không biểu đạt loại sản phẩm, thiếu nhất quán về động từ. | `createConfirmationDialog()`, nếu đó là vai trò thực sự. |
-| `createLightButton()` trong interface dùng chung | Lộ họ triển khai; client có thể trộn sản phẩm. | `createPrimaryActionButton()`, mỗi factory tự chọn Light/Dark. |
-| `createSaveButton()` trong factory giao diện tổng quát | Gắn API tạo style với một hành vi nghiệp vụ cụ thể. | `createPrimaryActionButton()`, để client cung cấp nhãn và hành vi lưu. |
-| `getPrimaryActionButton()` nhưng mỗi lần đều tạo một đối tượng mới | `get` có thể khiến người đọc kỳ vọng đang lấy instance đã có. | `createPrimaryActionButton()` nếu đó là quy ước API về việc tạo; tài liệu hóa vòng đời. |
-| `createPrimary()` | Thiếu loại sản phẩm; “primary” là button, dialog hay cái khác? | `createPrimaryActionButton()` |
-| `createButton(boolean primary)` | `true`/`false` không tự giải thích được tại nơi gọi. | Hai phương thức có tên rõ hoặc `createButton(ButtonRole.PRIMARY_ACTION)`. |
+| `create()` | Cannot tell which product is created at the call site. | `createButton()` |
+| `createOther()` | Name depends on ordering or another product; breaks easily when extended. | `createOptionCheckbox()` |
+| `makeThing()` | Fails to express product type, inconsistent verb usage. | `createConfirmationDialog()`, if that is the actual role. |
+| `createLightButton()` in a shared interface | Leaks implementation family; clients might mix products. | `createPrimaryActionButton()`, letting each factory choose Light/Dark. |
+| `createSaveButton()` in a general UI factory | Ties a styling API to one specific business action. | `createPrimaryActionButton()`, letting the client supply the save label and behavior. |
+| `getPrimaryActionButton()` when it creates a new object each time | `get` may lead readers to expect retrieving an existing instance. | `createPrimaryActionButton()` if that fits the API creation convention; document lifecycle. |
+| `createPrimary()` | Missing product type; is “primary” a button, dialog, or something else? | `createPrimaryActionButton()` |
+| `createButton(boolean primary)` | `true`/`false` is not self-explanatory at the call site. | Two clearly named methods or `createButton(ButtonRole.PRIMARY_ACTION)`. |
 
-### `create`, `get` và `build` có bắt buộc một ý nghĩa duy nhất?
+### Must `create`, `get`, and `build` Have One Fixed Meaning?
 
-Không có một quy tắc ngôn ngữ Java buộc các động từ này mang chính xác một cơ chế triển khai. Thông thường, `create...` gợi ý **tạo/cung cấp một sản phẩm**, `get...` gợi ý **lấy một đối tượng hoặc giá trị**, còn `build...` thường được dùng cho quá trình **lắp ráp từ cấu hình hoặc builder**. Tuy nhiên, một phương thức factory tên `create...` không được Java bảo đảm luôn trả về instance mới. Nếu object có cache, pool, vòng đời đặc biệt hoặc là singleton, cần thiết kế hợp đồng và tài liệu cho rõ, tránh để caller suy đoán sai.
+No Java language rule forces these verbs to map to a single implementation mechanism. Typically, `create...` suggests **creating/providing a product**, `get...` suggests **retrieving an object or value**, and `build...` is often used for **assembling from configuration or a builder**. However, a factory method named `create...` is not guaranteed by Java to always return a brand-new instance. If objects are cached, pooled, have a special lifecycle, or are singletons, design the contract and documentation clearly so callers do not make false assumptions.
 
-Trong cùng một `UiFactory`, hãy chọn quy ước động từ thống nhất theo **ý nghĩa API**, thay vì đổi giữa `make...`, `get...` và `new...` một cách tùy tiện.
+Within the same `UiFactory`, pick a consistent verb convention aligned with **API semantics**, rather than arbitrarily mixing `make...`, `get...`, and `new...`.
 
-## 9. Kiểm tra chất lượng thiết kế interface trước khi công bố
+## 9. Checking Interface Design Quality Before Publishing
 
-Trước khi chốt một tên phương thức tạo sản phẩm, hãy lần lượt đặt các câu hỏi:
+Before finalizing a creation method name, ask these questions in order:
 
-1. **Loại sản phẩm có rõ không?** Chỉ đọc `factory.create...()` đã biết đó là button, checkbox hay dialog chưa?
-2. **Vai trò có cần thiết không?** Nếu có nhiều biến thể cùng loại, phần tên nào giúp phân biệt chúng? Nếu chỉ có một biến thể, có thể bỏ phần vai trò không?
-3. **Tên có ổn định khi đổi họ không?** Khi chuyển từ Light sang Dark hoặc HighContrast, client vẫn gọi đúng tên phương thức chứ?
-4. **Tên phản ánh trách nhiệm của factory chưa?** `createSavePreferencesButton()` có khiến UI factory phụ thuộc một màn hình cụ thể không?
-5. **Các phương thức trong interface có nhất quán không?** Cùng quy ước động từ, cùng mức độ cụ thể và không lẫn giữa tên nghiệp vụ với tên kiểu dáng?
-6. **Tất cả factory có triển khai được ý nghĩa đó không?** `createPrimaryActionButton()` trong từng họ đều tạo một button mang vai trò chính, dù phong cách thể hiện khác nhau?
-7. **Người bảo trì có hiểu qua nơi gọi không?** So sánh `factory.createOther()` với `factory.createOptionCheckbox()` để kiểm chứng.
+1. **Is the product type clear?** Just by reading `factory.create...()`, can you tell whether it is a button, checkbox, or dialog?
+2. **Is the role necessary?** If multiple variants share the same type, what part of the name distinguishes them? If there is only one variant, can the role part be omitted?
+3. **Is the name stable across family changes?** When switching from Light to Dark or HighContrast, does the client still call the exact same method name?
+4. **Does the name reflect the factory's responsibility?** Does `createSavePreferencesButton()` couple a UI factory to one specific screen?
+5. **Are methods in the interface consistent?** Do they share the same verb convention and level of specificity without mixing business names and style names?
+6. **Can every factory implement that meaning?** Does `createPrimaryActionButton()` in every family produce a button serving the primary role, even if visual styles differ?
+7. **Will maintainers understand it at the call site?** Compare `factory.createOther()` against `factory.createOptionCheckbox()` to verify.
 
-Lưu ý khi đổi tên một phương thức đã được sử dụng rộng rãi: trong Java, đây là **thay đổi API** đối với client và tất cả lớp `implements UiFactory`. Khi refactor cần cập nhật các điểm gọi và các implementation; với thư viện công khai, có thể cần một giai đoạn tương thích ngược phù hợp thay vì xóa ngay phương thức cũ.
+Note when renaming a widely used method: in Java, this is a **breaking API change** for clients and all classes implementing `UiFactory`. Refactoring requires updating call sites and implementations; for public libraries, a suitable backward-compatibility period may be needed rather than removing the old method immediately.
 
-## 10. Bài luyện tập
+## 10. Practice Exercises
 
-**Bài 1 — Nhận diện tên chưa rõ.** Một factory tạo button, checkbox và dialog đang khai báo:
+**Exercise 1 — Spot unclear names.** A factory creating a button, checkbox, and dialog declares:
 
 ```java
 interface ScreenFactory {
@@ -400,16 +400,16 @@ interface ScreenFactory {
 }
 ```
 
-Hãy đề xuất tên mới. **Đáp án gợi ý:** `createButton()`, `createCheckbox()`, `createDialog()` là đủ rõ khi mỗi loại chỉ có một biến thể. Nếu có vai trò riêng, hãy bổ sung phần mô tả vai trò thực sự.
+Propose new names. **Suggested answer:** `createButton()`, `createCheckbox()`, and `createDialog()` are clear enough when each type has only one variant. If distinct roles exist, add a description of the actual role.
 
-**Bài 2 — Tránh lộ họ sản phẩm.** Đánh giá `createDarkCheckbox()` trong `UiFactory` áp dụng cho cả Light và Dark. **Đáp án gợi ý:** không phù hợp; tên đã phụ thuộc implementation. Dùng `createOptionCheckbox()` hoặc `createCheckbox()` tùy hợp đồng, để `DarkUiFactory` quyết định lớp cụ thể.
+**Exercise 2 — Avoid leaking product families.** Evaluate `createDarkCheckbox()` inside a `UiFactory` used for both Light and Dark. **Suggested answer:** inappropriate; the name depends on an implementation family. Use `createOptionCheckbox()` or `createCheckbox()` depending on the contract, letting `DarkUiFactory` choose the concrete class.
 
-**Bài 3 — Phân biệt vai trò và nghiệp vụ.** `createDeleteAccountButton()` nên đặt ở factory kiểu dáng tổng quát hay không? **Đáp án gợi ý:** thường không. Nếu factory chỉ cung cấp style, có thể dùng `createDestructiveActionButton()` khi “hành động nguy hiểm” là biến thể thiết kế chính thức, hoặc cấu hình style bằng một tham số có kiểu rõ ràng. Nội dung xóa tài khoản thuộc client.
+**Exercise 3 — Separate role from business action.** Should `createDeleteAccountButton()` be placed in a general styling factory? **Suggested answer:** usually no. If the factory only provides styles, use `createDestructiveActionButton()` when “destructive action” is an official design variant, or configure styling via a typed parameter. Account deletion logic belongs in the client.
 
-**Bài 4 — Mở rộng hệ thống.** Thêm một họ `HighContrast` cho ví dụ Java ở trên. **Gợi ý:** triển khai `HighContrastPrimaryActionButton`, `HighContrastOptionCheckbox` và `HighContrastUiFactory implements UiFactory`; đăng ký chọn factory mới ở `selectFactory()`. Các tên phương thức `createPrimaryActionButton()` và `createOptionCheckbox()` **giữ nguyên**.
+**Exercise 4 — Extend the system.** Add a `HighContrast` family to the Java example above. **Hint:** implement `HighContrastPrimaryActionButton`, `HighContrastOptionCheckbox`, and `HighContrastUiFactory implements UiFactory`; register the new factory in `selectFactory()`. The method names `createPrimaryActionButton()` and `createOptionCheckbox()` **stay unchanged**.
 
-**Bài 5 — Cân nhắc API.** Khi có sáu vai trò button, bạn chọn sáu phương thức `create...Button()` hay `createButton(ButtonRole role)`? **Gợi ý:** không có đáp án cố định. So sánh độ ổn định của các vai trò, khác biệt cách tạo, tần suất thêm vai trò và độ dễ đọc tại nơi gọi; tránh boolean hoặc chuỗi không rõ nghĩa như `createButton("2")`.
+**Exercise 5 — API trade-offs.** With six button roles, would you choose six `create...Button()` methods or `createButton(ButtonRole role)`? **Hint:** there is no single fixed answer. Weigh role stability, differences in construction, how often roles are added, and readability at call sites; avoid booleans or opaque strings like `createButton("2")`.
 
-## Kết luận
+## Conclusion
 
-Khi **thiết kế interface** của Abstract Factory, tên phương thức tạo nên nói rõ **đang tạo loại sản phẩm nào** và **vai trò sử dụng của nó nếu vai trò đó có ý nghĩa trong hợp đồng**. `createButton()` đủ tốt cho một loại button duy nhất; `createPrimaryActionButton()` hữu ích khi cần phân biệt button hành động chính. Tên phương thức trên interface phải **ổn định qua các họ Light, Dark, HighContrast**, còn việc chọn lớp triển khai thuộc về factory cụ thể. Đặt tên theo trách nhiệm thực sự của factory giúp mã tại nơi gọi dễ hiểu, giảm ghép nối với implementation và giữ lợi ích thay thế cả họ sản phẩm mà Abstract Factory hướng tới.
+When **designing interfaces** for Abstract Factory, creation method names should clearly state **which product type is being created** and **its usage role if that role carries contract meaning**. `createButton()` works well for a single button kind; `createPrimaryActionButton()` helps when distinguishing the primary action button. Method names on the interface must remain **stable across Light, Dark, and HighContrast families**, while choosing the concrete implementation belongs to the concrete factory. Naming methods according to the factory's true responsibility keeps call sites readable, reduces coupling to implementations, and preserves the whole-family substitution benefit that Abstract Factory aims for.

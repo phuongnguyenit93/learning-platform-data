@@ -1,14 +1,14 @@
-# Lỗi thường gặp
+# Common Pitfalls
 
-## Dùng map cho tác vụ trả về Publisher và tạo luồng lồng nhau
+## Using map for Operations That Return a Publisher and Creating Nested Streams
 
-Trong Project Reactor, **map** biến đổi một phần tử thành một giá trị khác. Nếu hàm ánh xạ lại trả về **Mono** hoặc **Flux**, giá trị mới chính là Publisher đó. Reactor không tự đăng ký vào Publisher bên trong. Kết quả vì thế trở thành một luồng chứa Publisher, chẳng hạn **Mono<Mono<Profile>>** hoặc **Flux<Mono<Profile>>**, thay vì một luồng chứa **Profile**.
+In Project Reactor, **map** transforms an element into another value. If the mapping function itself returns a **Mono** or **Flux**, the new value is that Publisher itself. Reactor does not automatically subscribe to the inner Publisher. As a result, the output becomes a stream containing Publishers—such as **Mono<Mono<Profile>>** or **Flux<Mono<Profile>>**—instead of a stream containing **Profile** elements.
 
-Đây là lỗi thường gặp khi gọi repository, HTTP client hoặc một service reactive bên trong map. Pipeline bên ngoài có thể hoàn tất bình thường trong khi các Publisher bên trong chưa được subscribe, chưa thực hiện I/O và chưa phát dữ liệu. Cách kết hợp đúng thường là **flatMap**, hoặc một toán tử khác thể hiện rõ yêu cầu tuần tự và thứ tự kết quả.
+This is a common mistake when calling a repository, HTTP client, or reactive service inside `map`. The outer pipeline may complete normally while the inner Publishers have never been subscribed to, have performed no I/O, and have emitted no data. The right composition approach is usually **flatMap**, or another operator that explicitly expresses sequencing and result ordering requirements.
 
-### 1. map giữ nguyên kiểu lồng nhau
+### 1. map Preserves Nested Types
 
-Giả sử một service tra cứu hồ sơ theo ID và trả về **Mono<Profile>**:
+Suppose a service looks up a profile by ID and returns **Mono<Profile>**:
 
 ~~~java
 Mono<Profile> findProfile(String id) {
@@ -16,7 +16,7 @@ Mono<Profile> findProfile(String id) {
 }
 ~~~
 
-Nếu gọi phương thức này bên trong map:
+If this method is called inside `map`:
 
 ~~~java
 Mono<Mono<Profile>> nested =
@@ -24,9 +24,9 @@ Mono<Mono<Profile>> nested =
         .map(this::findProfile);
 ~~~
 
-Kiểu kết quả là **Mono<Mono<Profile>>**. Publisher bên ngoài phát ra một phần tử, và phần tử đó là một **Mono<Profile>**. map không mở Publisher bên trong để lấy **Profile**.
+The resulting type is **Mono<Mono<Profile>>**. The outer Publisher emits one element, and that element is a **Mono<Profile>**. `map` does not unwrap the inner Publisher to obtain the **Profile**.
 
-Với một nguồn nhiều phần tử, hình dạng tương tự là **Flux<Mono<Profile>>**:
+With a multi-element source, the analogous shape is **Flux<Mono<Profile>>**:
 
 ~~~java
 Flux<Mono<Profile>> nestedProfiles =
@@ -34,11 +34,11 @@ Flux<Mono<Profile>> nestedProfiles =
         .map(this::findProfile);
 ~~~
 
-Mỗi phần tử của Flux là một Mono. Subscriber của Flux nhận các đối tượng Mono, không nhận các Profile mà những Mono đó có thể phát ra.
+Each element of the `Flux` is a `Mono`. A Subscriber to the `Flux` receives `Mono` objects, not the `Profile` values those `Mono`s might emit.
 
-### 2. Vì sao Publisher bên trong không tự chạy?
+### 2. Why Does the Inner Publisher Not Run Automatically?
 
-Publisher mô tả một quá trình có thể được đăng ký và tiêu thụ. Với các nguồn cold phổ biến như **Mono.fromCallable**, **Mono.defer** hoặc repository reactive, công việc thường bắt đầu khi có subscription. Tạo một Publisher không đồng nghĩa với việc đã đăng ký vào nó.
+A Publisher describes a process that can be subscribed to and consumed. With common cold sources like **Mono.fromCallable**, **Mono.defer**, or reactive repositories, work typically begins when there is a subscription. Creating a Publisher does not mean subscribing to it.
 
 ~~~text
 map:
@@ -50,21 +50,21 @@ findProfile(ID)
   v
 Mono<Profile>  --------------------+
                                   |
-Outer Publisher phát Mono object |
+Outer Publisher emits Mono object |
                                   v
-Subscriber nhận Mono<Profile>
+Subscriber receives Mono<Profile>
                                   |
                                   X
-                     Inner Mono chưa được subscribe
+                     Inner Mono is not subscribed
 ~~~
 
-Khi outer Publisher phát một inner Publisher, Reactor coi inner Publisher là giá trị của phần tử. Subscriber có thể nhận nó, lưu nó hoặc tự subscribe sau đó. Nếu không có thành phần nào subscribe vào inner Publisher, công việc lazy mà nó mô tả sẽ không chạy.
+When the outer Publisher emits an inner Publisher, Reactor treats the inner Publisher as the element's value. The Subscriber can receive it, store it, or subscribe to it later. If nothing subscribes to the inner Publisher, the lazy work it describes will not run.
 
-Có một chi tiết cần phân biệt: phương thức được gọi bên trong mapper vẫn có thể thực hiện công việc eager trước khi trả về Publisher. Ví dụ, nó có thể tạo object, kiểm tra tham số hoặc vô tình gọi một API blocking. map không trì hoãn những side effect đã xảy ra trong lúc gọi phương thức. Nó chỉ không tự subscribe vào Publisher được trả về.
+There is an important detail to distinguish: the method called inside the mapper can still perform eager work before returning its Publisher. For example, it might construct objects, validate arguments, or accidentally call a blocking API. `map` does not defer side effects that already occurred while invoking the method. It simply does not subscribe to the returned Publisher.
 
-### 3. Dùng flatMap để làm phẳng một Mono
+### 3. Using flatMap to Flatten a Mono
 
-**flatMap** nhận một phần tử, gọi hàm tạo Publisher mới và nối tín hiệu từ Publisher đó vào luồng bên ngoài:
+**flatMap** takes an element, calls a function that produces a new Publisher, and flattens the signals from that Publisher into the outer stream:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -74,9 +74,9 @@ Mono<Profile> profile =
         .flatMap(this::findProfile);
 ~~~
 
-Kiểu kết quả là **Mono<Profile>**. Khi outer Mono phát ID, flatMap subscribe vào Mono được findProfile trả về. Các tín hiệu onNext, onError và onComplete của Publisher bên trong được kết hợp vào subscription đầu ra.
+The resulting type is **Mono<Profile>**. When the outer `Mono` emits the ID, `flatMap` subscribes to the `Mono` returned by `findProfile`. The `onNext`, `onError`, and `onComplete` signals of the inner Publisher are merged into the output subscription.
 
-Với một hàm trả về Mono, đây thường là cách nối các bước I/O:
+For a function returning a `Mono`, this is typically how I/O steps are chained:
 
 ~~~java
 Mono<OrderView> findOrderView(String orderId) {
@@ -90,11 +90,11 @@ Mono<OrderView> findOrderView(String orderId) {
 }
 ~~~
 
-Ở đây, flatMap được dùng khi cần tra cứu customer bất đồng bộ. Sau khi có customer, map tạo OrderView bằng phép biến đổi đồng bộ. Kiểu kết quả cuối vẫn là **Mono<OrderView>**, không phải **Mono<Mono<OrderView>>**.
+Here, `flatMap` is used when an asynchronous customer lookup is needed. Once the customer is available, `map` constructs `OrderView` via a synchronous transformation. The final return type remains **Mono<OrderView>**, not **Mono<Mono<OrderView>>**.
 
-### 4. Dùng flatMap để làm phẳng một Flux
+### 4. Using flatMap to Flatten a Flux
 
-Khi mỗi phần tử của Flux tạo ra một Publisher, flatMap nối các Publisher con thành một Flux duy nhất:
+When each element of a `Flux` produces a Publisher, `flatMap` flattens the inner Publishers into a single `Flux`:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -104,21 +104,21 @@ Flux<Profile> profiles =
         .flatMap(this::findProfile);
 ~~~
 
-Mỗi ID được chuyển thành một Publisher tra cứu. flatMap đăng ký các Publisher con và chuyển các Profile mà chúng phát ra vào Flux kết quả.
+Each ID is transformed into a lookup Publisher. `flatMap` subscribes to the inner Publishers and forwards the `Profile` values they emit into the resulting `Flux`.
 
-Nếu mỗi lần tra cứu có thể hoàn tất rỗng, ID tương ứng không tạo phần tử Profile trong luồng kết quả. Nếu một Publisher con phát lỗi, lỗi được truyền xuống và kết thúc luồng theo ngữ nghĩa lỗi của Reactor, trừ khi có toán tử phục hồi được đặt ở vị trí phù hợp.
+If a lookup can complete empty, the corresponding ID produces no `Profile` element in the output stream. If an inner Publisher emits an error, that error propagates downstream and terminates the stream according to Reactor's error semantics, unless a recovery operator is placed at the appropriate position.
 
-### 5. Chọn giữa flatMap, concatMap và flatMapSequential
+### 5. Choosing Between flatMap, concatMap, and flatMapSequential
 
-Ba toán tử đều làm phẳng Publisher con, nhưng có chính sách concurrency và thứ tự khác nhau:
+All three operators flatten inner Publishers, but they have different concurrency and ordering policies:
 
-| Toán tử | Cách đăng ký Publisher con | Thứ tự phần tử đầu ra | Khi phù hợp |
+| Operator | How Inner Publishers Are Subscribed | Output Element Order | When Appropriate |
 | --- | --- | --- | --- |
-| **flatMap** | Có thể chạy nhiều nhánh đồng thời | Theo thời điểm nhánh phát tín hiệu; không bảo đảm thứ tự nguồn | Các tác vụ độc lập, ưu tiên thông lượng |
-| **concatMap** | Đăng ký và chờ từng nhánh hoàn tất rồi mới chuyển sang nhánh tiếp | Giữ thứ tự nguồn | Tác vụ cần tuần tự hoặc phụ thuộc thứ tự |
-| **flatMapSequential** | Có thể đăng ký nhiều nhánh đồng thời | Phát kết quả theo thứ tự nguồn; có thể phải đệm nhánh hoàn tất sớm | Cần concurrency nhưng vẫn giữ thứ tự |
+| **flatMap** | Can run multiple branches concurrently | Based on when branches emit; source order not guaranteed | Independent tasks, prioritizing throughput |
+| **concatMap** | Subscribes and waits for each branch to complete before moving to the next | Preserves source order | Sequential tasks or order-dependent work |
+| **flatMapSequential** | Can subscribe to multiple branches concurrently | Emits results in source order; may buffer early-completing branches | Need concurrency while preserving output order |
 
-Ví dụ, tra cứu hồ sơ độc lập có thể dùng flatMap:
+For example, independent profile lookups can use `flatMap`:
 
 ~~~java
 Flux<Profile> profiles =
@@ -126,9 +126,9 @@ Flux<Profile> profiles =
         .flatMap(this::findProfile, 8);
 ~~~
 
-Tham số 8 giới hạn số Publisher con được đăng ký đồng thời trong subscription này. Kết quả có thể đến theo thứ tự khác với userIds vì mỗi yêu cầu có thời gian phản hồi riêng.
+The parameter `8` limits how many inner Publishers are subscribed concurrently within this subscription. Results may arrive in a different order than `userIds` because each request has its own response time.
 
-Nếu thứ tự là một phần của hợp đồng:
+If order is part of the contract:
 
 ~~~java
 Flux<Profile> orderedProfiles =
@@ -136,9 +136,9 @@ Flux<Profile> orderedProfiles =
         .concatMap(this::findProfile);
 ~~~
 
-concatMap chỉ chuyển sang ID tiếp theo sau khi Publisher con hiện tại kết thúc. Điều này dễ dự đoán thứ tự nhưng giảm mức concurrency.
+`concatMap` only moves to the next ID after the current inner Publisher completes. This makes ordering predictable at the cost of reduced concurrency.
 
-Nếu muốn chạy đồng thời nhưng phát theo thứ tự đầu vào:
+If you want concurrent execution while emitting in input order:
 
 ~~~java
 Flux<Profile> orderedConcurrentProfiles =
@@ -146,11 +146,11 @@ Flux<Profile> orderedConcurrentProfiles =
         .flatMapSequential(this::findProfile, 8);
 ~~~
 
-Các nhánh có thể hoàn tất không theo thứ tự, nhưng kết quả được giữ lại khi cần để phát theo thứ tự nguồn. Vì vậy, một nhánh chậm ở đầu có thể khiến kết quả từ nhánh sau phải chờ trong buffer.
+Branches may finish out of order, but results are held when necessary to emit in source order. Consequently, a slow earlier branch can cause ready results from later branches to wait in a buffer.
 
-### 6. Không dùng flatMap nếu thứ tự nghiệp vụ quan trọng
+### 6. Do Not Use flatMap When Business Ordering Matters
 
-Ví dụ xử lý các bước cập nhật trạng thái theo thứ tự sự kiện:
+Consider processing state-transition steps in event order:
 
 ~~~java
 Flux<UpdateResult> results =
@@ -158,9 +158,9 @@ Flux<UpdateResult> results =
         .flatMap(event -> orderService.apply(event));
 ~~~
 
-Nếu các cập nhật cùng tác động đến một đơn hàng, các Publisher con có thể chạy đồng thời và hoàn tất theo thứ tự khác đầu vào. Điều này có thể làm trạng thái cuối cùng không đúng với thứ tự sự kiện nghiệp vụ.
+If updates affect the same order, the inner Publishers may run concurrently and complete in a different order than the input. This can leave an invalid intermediate state or wrong final state relative to the business event sequence.
 
-Khi mỗi sự kiện cần được áp dụng tuần tự:
+When each event must be applied sequentially:
 
 ~~~java
 Flux<UpdateResult> results =
@@ -168,11 +168,11 @@ Flux<UpdateResult> results =
         .concatMap(orderService::apply);
 ~~~
 
-Nếu các sự kiện thuộc nhiều đơn hàng độc lập, có thể phân nhóm theo khóa rồi xử lý tuần tự trong từng nhóm và song song giữa các nhóm. Cần chọn toán tử và cấu trúc phân vùng theo yêu cầu nhất quán cụ thể; không dùng flatMap chỉ vì nó thường cho thông lượng cao hơn.
+If events belong to multiple independent orders, you can group by key and process sequentially within each group while running in parallel across groups. Choose the operator and partitioning structure according to the specific consistency requirements; do not use `flatMap` simply because it generally offers higher throughput.
 
-### 7. Đặt concurrency có chủ đích
+### 7. Set Concurrency Intentionally
 
-flatMap có các overload cho phép giới hạn số nhánh con đồng thời và prefetch. Giới hạn concurrency có ý nghĩa khi Publisher con gọi database, HTTP client hoặc một tài nguyên có dung lượng hữu hạn:
+`flatMap` has overloads allowing you to bound the number of concurrent inner branches and prefetch. Limiting concurrency makes sense when inner Publishers call a database, HTTP client, or another finite-capacity resource:
 
 ~~~java
 Flux<EnrichedOrder> enriched =
@@ -184,13 +184,13 @@ Flux<EnrichedOrder> enriched =
         );
 ~~~
 
-Ở đây tối đa sáu nhánh được đăng ký đồng thời trong một subscription. Concurrency không phải giới hạn toàn ứng dụng: nhiều request HTTP có thể tạo nhiều subscription riêng. Nếu cần giới hạn tải toàn cục, cần thêm giới hạn ở pool, bulkhead hoặc admission control.
+Here at most six branches are subscribed concurrently within a single subscription. Concurrency is not an application-wide limit: multiple HTTP requests can create multiple separate subscriptions. If you need a global load limit, add limits at the pool, bulkhead, or admission control layer.
 
-Không nên tăng concurrency mà không quan sát hệ thống phụ thuộc. Nhiều yêu cầu đồng thời hơn có thể tăng thông lượng khi database còn dư tài nguyên, nhưng cũng có thể làm tăng hàng đợi, lock contention và timeout.
+Do not increase concurrency without observing downstream dependencies. More concurrent requests can increase throughput when the database has spare capacity, but they can also increase queuing, lock contention, and timeouts.
 
-### 8. Khi chỉ cần đợi một tác vụ hoàn tất: dùng then
+### 8. When You Only Need to Wait for an Operation to Complete: Use then
 
-Không phải Publisher con nào cũng phát giá trị cần giữ lại. Nếu một bước trả về **Mono<Void>** và chỉ cần chờ nó hoàn tất trước khi chạy bước tiếp theo, then thể hiện ý định rõ ràng:
+Not every inner Publisher emits a value you need to keep. If a step returns **Mono<Void>** and you just need to wait for it to finish before proceeding, `then` expresses that intent clearly:
 
 ~~~java
 Mono<Order> saveAndNotify(Order order) {
@@ -202,9 +202,9 @@ Mono<Order> saveAndNotify(Order order) {
 }
 ~~~
 
-sendCreated trả về Mono<Void>. thenReturn(saved) đợi notification hoàn tất rồi phát lại Order đã lưu. Nếu notification lỗi, lỗi truyền xuống và Order không được phát như kết quả thành công của pipeline này.
+`sendCreated` returns `Mono<Void>`. `thenReturn(saved)` waits for the notification to complete and then re-emits the saved `Order`. If the notification errors, the error propagates downstream and the `Order` is not emitted as a successful result of this pipeline.
 
-Nếu cần bỏ qua giá trị của Publisher trước và chỉ quan tâm completion rồi chạy một Mono khác, dùng then:
+If you need to ignore the previous Publisher's value, care only about completion, and then run another `Mono`, use `then`:
 
 ~~~java
 Mono<Receipt> receipt =
@@ -212,11 +212,11 @@ Mono<Receipt> receipt =
         .then(receiptService.create(order));
 ~~~
 
-then không giữ phần tử mà Publisher trước phát ra. Nó chỉ subscribe Publisher tiếp theo sau khi Publisher trước hoàn tất thành công.
+`then` discards elements emitted by the previous Publisher. It only subscribes to the next Publisher after the previous Publisher completes successfully.
 
-### 9. Dùng thenMany khi bước tiếp theo là Flux
+### 9. Use thenMany When the Next Step Is a Flux
 
-Nếu tác vụ đầu tiên chỉ cần hoàn tất rồi mới bắt đầu một luồng nhiều phần tử, dùng thenMany:
+If the first task only needs to complete before starting a multi-element stream, use `thenMany`:
 
 ~~~java
 Flux<InventoryItem> inventory =
@@ -224,13 +224,13 @@ Flux<InventoryItem> inventory =
         .thenMany(inventoryRepository.findAll());
 ~~~
 
-refreshIndex() hoàn tất trước khi findAll() được subscribe. Nếu refresh phát lỗi, luồng đọc inventory không bắt đầu và lỗi được truyền xuống.
+`refreshIndex()` completes before `findAll()` is subscribed. If the refresh emits an error, the inventory read stream does not start and the error propagates downstream.
 
-Không dùng map để trả về Flux trong tình huống này. thenMany diễn đạt trực tiếp rằng giá trị trước không quan trọng; chỉ cần chờ completion rồi chuyển sang Publisher nhiều phần tử.
+Do not use `map` to return a `Flux` in this situation. `thenMany` directly states that the previous value does not matter; you only need to await completion and switch to a multi-element Publisher.
 
-### 10. Kết hợp nhiều Publisher độc lập bằng zip hoặc when
+### 10. Combining Multiple Independent Publishers with zip or when
 
-Khi cần kết hợp giá trị từ nhiều nguồn độc lập, không nên lồng Publisher bằng map:
+When you need to combine values from multiple independent sources, avoid nesting Publishers with `map`:
 
 ~~~java
 Mono<Mono<Tuple2<Customer, Address>>> customerAndAddress =
@@ -241,7 +241,7 @@ Mono<Mono<Tuple2<Customer, Address>>> customerAndAddress =
         );
 ~~~
 
-Đoạn trên tạo **Mono<Mono<Tuple2<Customer, Address>>>**. Có thể dùng flatMap để nối bước phụ thuộc:
+The snippet above creates **Mono<Mono<Tuple2<Customer, Address>>>**. You can use `flatMap` to chain the dependent step:
 
 ~~~java
 Mono<CustomerProfile> customerProfile =
@@ -254,7 +254,7 @@ Mono<CustomerProfile> customerProfile =
         );
 ~~~
 
-Nếu hai truy vấn độc lập và cần chạy cùng nhau, Mono.zip thể hiện rõ việc kết hợp:
+If two queries are independent and need to run together, `Mono.zip` clearly expresses the combination:
 
 ~~~java
 Mono<CustomerProfile> customerProfile =
@@ -267,7 +267,7 @@ Mono<CustomerProfile> customerProfile =
     );
 ~~~
 
-zip ghép các giá trị phát ra từ các nguồn. Nếu một nguồn hoàn tất rỗng, kết quả zip có thể hoàn tất rỗng vì không đủ giá trị để tạo tuple. Nếu các Publisher chỉ biểu diễn completion như Mono<Void>, dùng Mono.when(...) thay vì zip:
+`zip` pairs values emitted by the sources. If one source completes empty, the `zip` result may complete empty because there are not enough values to build a tuple. If the Publishers only represent completion, such as `Mono<Void>`, use `Mono.when(...)` instead of `zip`:
 
 ~~~java
 Mono<Void> completed =
@@ -277,14 +277,14 @@ Mono<Void> completed =
     );
 ~~~
 
-### 11. Lỗi và cancellation trong Publisher đã được làm phẳng
+### 11. Errors and Cancellation in a Flattened Publisher
 
-Khi dùng flatMap, inner Publisher trở thành một phần của pipeline. Vì vậy:
+When you use `flatMap`, the inner Publisher becomes part of the pipeline. Therefore:
 
-- Lỗi từ inner Publisher được truyền vào luồng lỗi downstream.
-- Cancellation từ downstream được truyền đến các nhánh con đang hoạt động theo khả năng của nguồn.
-- Completion của nhánh con góp phần quyết định khi nào outer Flux hoàn tất.
-- Backpressure và concurrency được quản lý qua toán tử kết hợp.
+- Errors from the inner Publisher propagate into the downstream error channel.
+- Cancellation from downstream propagates to active inner branches as supported by the source.
+- Completion of inner branches contributes to determining when the outer `Flux` completes.
+- Backpressure and concurrency are managed through the composition operator.
 
 ~~~java
 Mono<Profile> profile =
@@ -295,14 +295,14 @@ Mono<Profile> profile =
         );
 ~~~
 
-onErrorResume được đặt sau flatMap, nên có thể quan sát lỗi từ thao tác tra cứu bên trong. Nếu giữ cấu trúc **Mono<Mono<Profile>>**, lỗi của inner Mono chỉ xuất hiện khi một thành phần khác subscribe vào inner đó; toán tử xử lý lỗi trên outer Mono không tự nhận lỗi từ Publisher chưa được subscribe.
+`onErrorResume` is placed after `flatMap`, so it can observe errors from the inner lookup operation. If you kept the **Mono<Mono<Profile>>** structure, errors from the inner `Mono` would only surface when another component subscribed to that inner `Mono`; an error-handling operator on the outer `Mono` will not catch errors from an unsubscribed Publisher.
 
-### 12. Tránh subscribe lồng bên trong map
+### 12. Avoid Nested subscribe() Inside map
 
-Một cách sửa sai khác là gọi subscribe() ngay trong map:
+Another wrong fix is calling `subscribe()` directly inside `map`:
 
 ~~~java
-// Không nên: tạo một subscription tách rời.
+// Avoid: creates a detached subscription.
 Mono<String> result =
     Mono.just(userId)
         .map(id -> {
@@ -312,9 +312,9 @@ Mono<String> result =
         });
 ~~~
 
-Subscription bên trong không được kết nối với vòng đời của Publisher bên ngoài. Outer Mono có thể hoàn tất trước khi tra cứu và gửi thông báo xong. Lỗi của inner subscription cũng không đi theo kênh lỗi mà caller của result đang quản lý. Cancellation từ caller không nhất thiết hủy được công việc tách rời đó.
+The inner subscription is disconnected from the outer Publisher's lifecycle. The outer `Mono` can complete before the lookup and notification finish. Errors from the inner subscription also do not travel through the error channel managed by `result`'s caller. Cancellation from the caller will not necessarily cancel that detached work.
 
-Hãy nối công việc vào cùng pipeline:
+Chain the work into the same pipeline:
 
 ~~~java
 Mono<String> result =
@@ -328,11 +328,11 @@ Mono<String> result =
         );
 ~~~
 
-Caller nhận một Publisher đại diện cho toàn bộ chuỗi công việc. Khi subscribe, pipeline thực hiện tra cứu rồi gửi thông báo; lỗi và completion được kết hợp; cancellation có thể lan đến các bước còn hoạt động.
+The caller receives a single Publisher representing the entire sequence of work. Upon subscription, the pipeline performs the lookup and then sends the notification; errors and completion are combined; cancellation can reach the active steps.
 
-### 13. Dùng map cho phép biến đổi đồng bộ
+### 13. Use map for Synchronous Transformations
 
-map vẫn là toán tử đúng khi hàm trả về một giá trị thông thường, không phải Publisher:
+`map` remains the right operator when the function returns a regular value rather than a Publisher:
 
 ~~~java
 Mono<OrderView> view =
@@ -346,13 +346,13 @@ Mono<OrderView> view =
         );
 ~~~
 
-Phép tạo OrderView đồng bộ và không tạo thêm luồng bất đồng bộ, nên map là phù hợp. Dùng flatMap trong trường hợp này sẽ tạo thêm Publisher không cần thiết và làm ý định khó đọc hơn.
+Constructing `OrderView` is synchronous and introduces no additional asynchronous stream, so `map` is appropriate. Using `flatMap` here would create an unnecessary Publisher and obscure intent.
 
-Một hàm được dùng với map cũng không được trả null. Reactive Streams không cho phép phát null như một phần tử. Nếu hàm có thể trả null từ API cũ, hãy chuyển giá trị nullable thành kiểu reactive phù hợp bằng Mono.justOrEmpty hoặc xử lý null trước khi phát.
+A function used with `map` must also never return `null`. Reactive Streams forbids emitting `null` as an element. If a function can return `null` from a legacy API, convert the nullable value to an appropriate reactive type using `Mono.justOrEmpty` or handle `null` before emitting.
 
-### 14. Kiểm thử để phát hiện luồng lồng nhau
+### 14. Testing to Catch Nested Streams
 
-Kiểu khai báo của biến thường đã cho thấy vấn đề:
+The declared variable type often reveals the problem immediately:
 
 ~~~java
 Flux<Mono<Profile>> nested =
@@ -360,7 +360,7 @@ Flux<Mono<Profile>> nested =
         .map(this::findProfile);
 ~~~
 
-Nếu mục tiêu là phát Profile, kiểu cần có là **Flux<Profile>**:
+If the goal is to emit `Profile`, the required type is **Flux<Profile>**:
 
 ~~~java
 Flux<Profile> flattened =
@@ -368,7 +368,7 @@ Flux<Profile> flattened =
         .flatMap(this::findProfile);
 ~~~
 
-Có thể dùng StepVerifier để xác minh phần tử thực sự được phát:
+You can use `StepVerifier` to verify the elements actually emitted:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -382,7 +382,7 @@ StepVerifier.create(
     .verifyComplete();
 ~~~
 
-Nếu thứ tự là một phần hợp đồng, hãy dùng concatMap hoặc flatMapSequential và kiểm tra thứ tự cụ thể:
+If ordering is part of the contract, use `concatMap` or `flatMapSequential` and verify the exact order:
 
 ~~~java
 StepVerifier.create(
@@ -394,9 +394,9 @@ StepVerifier.create(
     .verifyComplete();
 ~~~
 
-### 15. Chứng minh inner Publisher chưa được subscribe
+### 15. Proving That Inner Publishers Are Not Subscribed
 
-Một test nhỏ có thể làm rõ sự khác nhau giữa map và flatMap. Dùng Mono.fromCallable để theo dõi thời điểm công việc bên trong thực sự chạy:
+A small test can clarify the difference between `map` and `flatMap`. Use `Mono.fromCallable` to track when inner work actually runs:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -424,7 +424,7 @@ StepVerifier.create(nested)
 assertEquals(0, executions.get());
 ~~~
 
-Outer Flux phát hai Mono, nhưng callable chưa chạy vì không có ai subscribe vào chúng. Khi thay map bằng flatMap, các inner Mono được đăng ký và callable thực thi:
+The outer `Flux` emits two `Mono`s, yet the callable has not run because nothing subscribed to them. When `map` is replaced with `flatMap`, the inner `Mono`s are subscribed and the callable executes:
 
 ~~~java
 Flux<Integer> flattened =
@@ -438,31 +438,31 @@ StepVerifier.create(flattened)
 assertEquals(2, executions.get());
 ~~~
 
-Trong test hoàn chỉnh, đặt hai trường hợp trong các test riêng hoặc tạo lại AtomicInteger cho từng test. Cần import static assertEquals từ JUnit Jupiter. Ví dụ dùng bộ đếm để minh họa subscription; không nên đưa biến đếm mutable như vậy vào logic production.
+In a complete test suite, place the two cases in separate tests or recreate `AtomicInteger` for each test. Make sure to `import static` `assertEquals` from JUnit Jupiter. The example uses a counter to illustrate subscription; avoid putting such mutable counters into production logic.
 
-### 16. Các lỗi thường gặp và cách sửa
+### 16. Common Mistakes and Fixes
 
-| Cách viết | Vấn đề | Cách sửa |
+| Pattern | Problem | Fix |
 | --- | --- | --- |
-| map với hàm trả về Mono | Tạo Mono lồng nhau | Dùng flatMap |
-| map với hàm trả về Publisher trong Flux | Tạo Flux chứa Publisher | Dùng flatMap hoặc biến thể theo thứ tự |
-| subscribe() trong map | Tạo subscription tách rời, khó quản lý lỗi và cancellation | Trả Publisher và nối bằng flatMap |
-| flatMap cho cập nhật cần tuần tự | Nhánh có thể chạy đồng thời và đổi thứ tự hoàn tất | Dùng concatMap |
-| Cần concurrency nhưng giữ thứ tự | flatMap không bảo đảm thứ tự nguồn | Dùng flatMapSequential |
-| Dùng zip cho các Mono<Void> | Không có giá trị để tạo tuple | Dùng Mono.when |
-| Dùng map cho hàm có thể trả null | Có thể gây lỗi vì Publisher không phát null | Dùng Mono.justOrEmpty hoặc biểu diễn kết quả rõ ràng |
+| `map` with a function returning `Mono` | Creates a nested `Mono` | Use `flatMap` |
+| `map` with a function returning a Publisher inside `Flux` | Creates a `Flux` containing Publishers | Use `flatMap` or an ordered variant |
+| `subscribe()` inside `map` | Creates a detached subscription, hard to manage errors and cancellation | Return the Publisher and chain with `flatMap` |
+| `flatMap` for updates requiring sequential execution | Branches may run concurrently and finish out of order | Use `concatMap` |
+| Need concurrency while preserving order | `flatMap` does not guarantee source order | Use `flatMapSequential` |
+| Using `zip` for `Mono<Void>` instances | No values available to build a tuple | Use `Mono.when` |
+| Using `map` for a function that may return `null` | May error because Publishers cannot emit `null` | Use `Mono.justOrEmpty` or represent results explicitly |
 
-### 17. Quy trình chọn toán tử
+### 17. Operator Selection Workflow
 
-Trước khi thêm một bước vào pipeline, hãy xác định hàm của bước đó trả về gì:
+Before adding a step to a pipeline, check what that step's function returns:
 
-1. Nếu trả về một giá trị đồng bộ, dùng map.
-2. Nếu trả về Mono hoặc Publisher và cần nối kết quả vào luồng, dùng flatMap hoặc biến thể phù hợp.
-3. Nếu phải chạy từng tác vụ con tuần tự, dùng concatMap.
-4. Nếu muốn chạy đồng thời nhưng phát theo thứ tự nguồn, dùng flatMapSequential.
-5. Nếu chỉ cần chờ một tác vụ hoàn tất rồi tiếp tục, dùng then hoặc thenMany.
-6. Nếu cần kết hợp giá trị từ nhiều nguồn độc lập, dùng zip.
-7. Nếu nhiều tác vụ chỉ cần hoàn tất, dùng Mono.when.
-8. Kiểm tra concurrency, thứ tự, lỗi và cancellation có đúng hợp đồng nghiệp vụ không.
+1. If it returns a synchronous value, use `map`.
+2. If it returns a `Mono` or Publisher and you need to flatten its result into the stream, use `flatMap` or an appropriate variant.
+3. If each inner task must run sequentially, use `concatMap`.
+4. If you want concurrent execution while emitting in source order, use `flatMapSequential`.
+5. If you only need to wait for an operation to finish and then continue, use `then` or `thenMany`.
+6. If you need to combine values from multiple independent sources, use `zip`.
+7. If multiple operations only need to complete, use `Mono.when`.
+8. Verify that concurrency, ordering, errors, and cancellation match the business contract.
 
-Trong module REACTIVE_PROGRAMMING, tránh luồng lồng nhau bằng cách chọn toán tử theo kiểu kết quả của từng bước. map biến đổi giá trị đồng bộ; flatMap nối Publisher bất đồng bộ; concatMap và flatMapSequential bổ sung chính sách thứ tự; then, thenMany, zip và when diễn đạt các kiểu phối hợp khác. Khi toàn bộ công việc nằm trong một pipeline, subscriber có thể quản lý đúng dữ liệu, lỗi, backpressure và cancellation từ đầu đến cuối.
+In the `REACTIVE_PROGRAMMING` module, avoid nested streams by choosing operators according to each step's return type. `map` transforms synchronous values; `flatMap` composes asynchronous Publishers; `concatMap` and `flatMapSequential` add ordering policies; `then`, `thenMany`, `zip`, and `when` express other coordination patterns. When all work resides inside one pipeline, the subscriber can properly manage data, errors, backpressure, and cancellation from end to end.

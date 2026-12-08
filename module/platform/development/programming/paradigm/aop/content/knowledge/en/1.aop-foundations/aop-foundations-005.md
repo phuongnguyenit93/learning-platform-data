@@ -1,77 +1,77 @@
-# Tách hành vi cắt ngang khỏi luồng nghiệp vụ bằng AOP
+# Separating Cross-Cutting Behavior from Business Flows with AOP
 
-## 1. Vấn đề cần giải quyết
+## 1. The Problem to Solve
 
-Trong một ứng dụng, **luồng nghiệp vụ** là chuỗi hành động tạo ra kết quả mà người dùng hoặc hệ thống yêu cầu: kiểm tra điều kiện của đơn hàng, tính tiền, đặt chỗ, xác nhận giao dịch, cập nhật trạng thái. Ngoài các bước đó, nhiều thao tác kỹ thuật cần xuất hiện ở nhiều nơi: ghi nhật ký, đo thời gian, kiểm soát truy cập, theo dõi lỗi, gắn mã truy vết, hoặc xác định ranh giới giao dịch.
+In an application, a **business flow** is the sequence of actions producing the outcome requested by the user or system: checking order conditions, calculating prices, reserving inventory, confirming transactions, and updating state. Beyond those steps, many technical operations must appear in multiple places: logging, timing, access control, error tracking, attaching trace IDs, or defining transaction boundaries.
 
-Những thao tác lặp lại qua nhiều chức năng được gọi là **hành vi cắt ngang (cross-cutting concerns)**. Chẳng hạn, cả `placeOrder()`, `cancelOrder()` và `refund()` đều có thể cần kiểm tra quyền và ghi audit, dù mỗi hàm xử lý một quy tắc nghiệp vụ riêng.
+Operations repeated across multiple features are called **cross-cutting behaviors** (*cross-cutting concerns*). For instance, `placeOrder()`, `cancelOrder()`, and `refund()` may all need permission checks and audit logging, even though each function handles distinct business rules.
 
-Nếu nhúng mọi hành vi kỹ thuật vào từng hàm nghiệp vụ, chúng ta dễ gặp:
+If we embed every technical behavior inside each business function, we easily encounter:
 
-- **Trộn trách nhiệm:** khó nhận ra hàm thực sự làm gì vì mã ghi log, đo thời gian và xử lý lỗi bao quanh mã nghiệp vụ.
-- **Phân tán và lặp:** một thay đổi trong chuẩn audit phải sửa nhiều nơi; có chỗ quên ghi hoặc ghi không nhất quán.
-- **Ràng buộc không cần thiết:** mã nghiệp vụ phụ thuộc trực tiếp vào công cụ logging, tracing, metrics hoặc cơ chế điều phối kỹ thuật.
-- **Khó kiểm thử và bảo trì:** kiểm thử quy tắc đặt hàng bị kéo theo nhiều tác dụng phụ; thêm một chính sách chung có nguy cơ làm hỏng nhiều luồng.
-- **Sai lệch chính sách:** mỗi nhóm tự đặt thứ tự kiểm quyền, thực thi, ghi kết quả, khiến cùng một loại hành động được xử lý khác nhau.
+- **Mixed responsibilities:** it becomes hard to see what a function actually does because logging, timing, and error handling surround business code.
+- **Scattering and duplication:** a change in audit standards requires editing many places; some spots forget to log or log inconsistently.
+- **Unnecessary coupling:** business code depends directly on logging, tracing, metrics, or technical coordination libraries.
+- **Harder testing and maintenance:** testing order-placement rules drags along many side effects; adding a shared policy risks breaking multiple flows.
+- **Policy drift:** different teams set different orders for permission checking, execution, and result recording, causing the same kind of action to behave differently.
 
-**Mục tiêu của AOP (Aspect-Oriented Programming)** là mô-đun hóa những hành vi cắt ngang, định nghĩa *ở đâu* chúng cần áp dụng và *khi nào* chúng chạy, để mã nghiệp vụ tập trung vào nghiệp vụ. AOP bổ sung cho thiết kế hướng đối tượng; nó không thay thế việc chia lớp, phân lớp trách nhiệm hoặc thiết kế miền.
+**The goal of AOP (Aspect-Oriented Programming)** is to modularize cross-cutting behaviors, defining *where* they apply and *when* they run, so business code stays focused on business logic. AOP complements object-oriented design; it does not replace class design, layered responsibilities, or domain modeling.
 
-## 2. Nhận diện đúng ranh giới giữa nghiệp vụ và hành vi cắt ngang
+## 2. Identifying the Right Boundary Between Business Logic and Cross-Cutting Behavior
 
-| Loại trách nhiệm | Ví dụ | Nơi thường phù hợp |
+| Responsibility type | Examples | Usually belongs in |
 | --- | --- | --- |
-| Nghiệp vụ cốt lõi | Số lượng mua phải dương; kho còn đủ hàng; tính tổng tiền theo chính sách bán hàng | Phương thức, đối tượng và dịch vụ miền |
-| Hành vi cắt ngang | Đo độ trễ của lời gọi; ghi sự kiện audit; gắn trace ID; ghi nhận lỗi chung | Aspect hoặc cơ chế bao quanh điểm thực thi |
-| Trách nhiệm phối hợp | Chọn bước tiếp theo; gọi nhiều dịch vụ theo thứ tự; quản lý kết quả tác vụ | Lớp điều phối/use case; chỉ dùng aspect nếu thực sự là chính sách cắt ngang |
+| Core business logic | Purchase quantity must be positive; sufficient stock exists; compute total by sales policy | Domain methods, objects, and services |
+| Cross-cutting behavior | Measure call latency; write audit events; attach trace ID; generic error recording | Aspects or mechanisms wrapping execution points |
+| Coordination responsibility | Choose next step; call multiple services in order; manage task outcomes | Orchestration / use-case layer; use aspects only if truly a cross-cutting policy |
 
-Không phải cứ một đoạn mã xuất hiện ở nhiều hàm thì phải chuyển thành aspect. Ví dụ, quy tắc **“không được hủy đơn đã giao”** là bất biến nghiệp vụ: nó phải ở nơi quản lý trạng thái đơn hàng. Việc **“mỗi thao tác hủy đơn cần ghi lại ai đã thực hiện và kết quả ra sao”** có thể là chính sách audit dùng chung.
+Not every snippet appearing in multiple functions should become an aspect. For example, the rule **"cannot cancel a shipped order"** is a business invariant: it belongs where order state is managed. The rule **"every order-cancellation operation must record who performed it and the outcome"** can be a shared audit policy.
 
-Tương tự, kiểm tra đăng nhập tại một ranh giới kỹ thuật có thể là hành vi cắt ngang; nhưng quyết định người mua có được hủy **đơn hàng cụ thể** hay không thường cần chính trạng thái và quyền sở hữu của đơn, vì vậy không nên giấu toàn bộ quyết định miền trong một aspect khó nhìn thấy.
+Similarly, checking login status at a technical boundary can be cross-cutting behavior; however, deciding whether a buyer may cancel **a specific order** usually requires the order's state and ownership itself, so the whole domain decision should not be hidden in a hard-to-see aspect.
 
-Có thể tự hỏi ba câu:
+You can ask three questions:
 
-1. Nếu bỏ phần kỹ thuật này đi, thuật toán nghiệp vụ còn mô tả đúng bài toán không?
-2. Có thể áp dụng **cùng một chính sách** tại nhiều điểm mà không cần biết chi tiết tính toán của từng nghiệp vụ không?
-3. Có thể nêu rõ vị trí áp dụng, thứ tự chạy và hành vi khi thất bại không?
+1. If this technical part is removed, does the business algorithm still accurately describe the problem?
+2. Can **the same policy** apply at many points without knowing the internal calculation details of each business operation?
+3. Can application locations, execution order, and failure behavior be stated clearly?
 
-Nếu câu trả lời chủ yếu là “có”, đây là ứng viên tốt để tách thành hành vi cắt ngang.
+If the answers are mostly "yes," this is a good candidate to separate as a cross-cutting behavior.
 
-## 3. Các khái niệm AOP giúp việc tách có thể thực thi
+## 3. AOP Concepts That Make Separation Executable
 
-- **Aspect:** mô-đun chứa một mối quan tâm cắt ngang, ví dụ audit hoặc đo thời gian. Một aspect có thể chứa chính sách chọn điểm áp dụng và logic bổ sung.
-- **Join point (điểm nối):** một vị trí thực thi có thể bị can thiệp, thường là lời gọi hoặc lần thực thi phương thức; tập join point thực tế tùy vào cơ chế AOP.
-- **Pointcut (bộ chọn điểm nối):** điều kiện chọn *những join point nào* được áp dụng, chẳng hạn “mọi lần thực thi thao tác tạo đơn hàng”. Pointcut quá rộng dễ gây tác dụng phụ; quá hẹp khiến sót luồng.
-- **Advice (hành vi được chèn):** phần mã thực thi tại join point đã chọn.
-- **Target:** đối tượng hoặc phần mã nghiệp vụ gốc.
-- **Weaving (kết hợp):** quá trình gắn aspect vào luồng thực thi; có thể được thực hiện bằng mã bao, proxy, biến đổi bytecode khi biên dịch hoặc khi nạp lớp, tùy công nghệ.
+- **Aspect:** module containing a cross-cutting concern, such as auditing or timing. An aspect can hold both point-selection policies and additional logic.
+- **Join point:** an execution point where intervention can occur, typically a method call or execution; the actual set of join points depends on the AOP mechanism.
+- **Pointcut:** condition selecting *which join points* receive the behavior, such as "all executions of order-creation operations." Too broad a pointcut causes side effects; too narrow misses flows.
+- **Advice:** code executed at selected join points.
+- **Target:** the original business object or code.
+- **Weaving:** process of attaching an aspect to execution flows; implemented via wrappers, proxies, or compile-time/load-time bytecode transformation depending on technology.
 
-Các vị trí advice thường được mô tả như sau:
+Advice positions are commonly described as follows:
 
-| Loại advice | Thời điểm / trách nhiệm |
+| Advice type | Timing / responsibility |
 | --- | --- |
-| **Before** | Trước khi xử lý mục tiêu; phù hợp kiểm tra điều kiện kỹ thuật hoặc ghi sự kiện bắt đầu |
-| **After returning** | Khi mục tiêu hoàn thành bình thường; chỉ có kết quả thành công |
-| **After throwing** | Khi mục tiêu ném ngoại lệ; thường để ghi nhận thất bại rồi bảo toàn lỗi gốc |
-| **After / finally** | Khi mục tiêu kết thúc, dù thành công hay lỗi; phù hợp dọn dẹp hoặc đo thời gian |
-| **Around** | Bao lấy toàn bộ lời gọi; có thể thực hiện trước/sau, đọc kết quả, xử lý lỗi và quyết định có gọi tiếp hay không |
+| **Before** | Before target processing; suited for checking technical preconditions or recording start events |
+| **After returning** | When the target completes normally; only has successful results |
+| **After throwing** | When the target throws an exception; usually records failure while preserving the original error |
+| **After / finally** | When the target finishes, whether successfully or with an error; suited for cleanup or timing |
+| **Around** | Wraps the entire call; can act before/after, inspect results, handle errors, and decide whether to proceed |
 
-Trong `around`, thao tác chuyển quyền điều khiển tới mã gốc thường được gọi là **proceed**. Nếu không gọi `proceed`, nghiệp vụ có thể không chạy; gọi nhiều lần có thể khiến nghiệp vụ chạy nhiều lần. Đây là quyền rất mạnh, phải dùng có chủ đích.
+In `around`, passing control to the underlying code is commonly called **proceed**. If `proceed` is not called, the business logic may not run; calling it multiple times may run business logic multiple times. This is very powerful and must be used intentionally.
 
-Hình dung luồng xử lý:
+Visualizing the execution flow:
 
 ~~~text
-Người gọi
+Caller
   |
   v
-[Pointcut có chọn lần gọi này?] -- không --> [Nghiệp vụ]
+[Does pointcut select this call?] -- no --> [Business logic]
   |
-  có
+  yes
   v
-[Before / phần trước của Around]
+[Before / pre-part of Around]
   |
   v
-[Nghiệp vụ gốc (proceed)]
-  | thành công                 | ngoại lệ
+[Original business logic (proceed)]
+  | success                    | exception
   v                            v
 [After returning]           [After throwing]
   |                            |
@@ -80,16 +80,16 @@ Người gọi
       [After / finally]
                |
                v
-        Trả kết quả hoặc ném lỗi gốc
+        Return result or throw original error
 ~~~
 
-Đây là mô hình ý niệm: từng cơ chế AOP có quy tắc riêng về thứ tự các advice và cách biểu diễn điểm nối; không suy ra rằng mọi cách triển khai đều có cùng khả năng can thiệp.
+This is a conceptual model: each AOP mechanism has its own rules for advice ordering and expressing join points; do not infer that every implementation has identical intervention capabilities.
 
-## 4. Ví dụ Java 17+: nghiệp vụ độc lập, audit và metrics nằm ngoài
+## 4. Java 17+ Example: Independent Business Logic, External Audit and Metrics
 
-Xét thao tác tạo đơn hàng. Điều kiện số lượng mua phải dương thuộc miền nghiệp vụ; audit và đo thời gian là chính sách cắt ngang. Ví dụ dùng **JDK dynamic proxy** để minh họa một kiểu kết hợp tại ranh giới lời gọi qua interface. Nó không phải một bộ máy AOP tổng quát: pointcut ở đây chỉ là một `Predicate<Method>` do ta định nghĩa.
+Consider placing an order. The rule that purchase quantity must be positive belongs to the business domain; auditing and timing are cross-cutting policies. This example uses a **JDK dynamic proxy** to illustrate one form of binding at an interface call boundary. It is not a general-purpose AOP engine: the pointcut here is simply a `Predicate<Method>` we define.
 
-Tạo tệp `AopBoundaryDemo.java`:
+Create `AopBoundaryDemo.java`:
 
 ~~~java
 import java.lang.reflect.InvocationHandler;
@@ -104,7 +104,7 @@ public class AopBoundaryDemo {
         String status();
     }
 
-    // Chỉ xử lý quy tắc nghiệp vụ.
+    // Handles business rules only.
     static final class CheckoutCore implements Checkout {
         @Override
         public String placeOrder(String item, int quantity) {
@@ -121,7 +121,7 @@ public class AopBoundaryDemo {
         }
     }
 
-    // Nơi thu thập dữ liệu đo lường.
+    // Place for collecting measurement data.
     static final class Metrics {
         static int calls;
         static long totalNanos;
@@ -132,7 +132,7 @@ public class AopBoundaryDemo {
         }
     }
 
-    // Bao lời gọi được chọn bằng một chính sách dùng chung.
+    // Wraps selected calls with a shared policy.
     static final class CrossCuttingHandler implements InvocationHandler {
         private final Object target;
         private final Predicate<Method> pointcut;
@@ -196,14 +196,14 @@ public class AopBoundaryDemo {
 }
 ~~~
 
-Biên dịch/chạy:
+Compile/run:
 
 ~~~bash
 javac -encoding UTF-8 AopBoundaryDemo.java
 java AopBoundaryDemo
 ~~~
 
-Kết quả chuẩn:
+Expected output:
 
 ~~~text
 STATUS: READY
@@ -217,109 +217,109 @@ ERROR: quantity must be positive
 METRIC: measured calls = 2
 ~~~
 
-**Cách đọc kết quả:**
+**How to read the output:**
 
-1. `status()` không khớp pointcut nên đi thẳng tới `CheckoutCore.status()`, không tạo audit hay metrics.
-2. `placeOrder("Book", 2)` khớp: audit bắt đầu → nghiệp vụ chạy → audit thành công → kết quả trả về cho người gọi.
-3. `placeOrder("Book", 0)` cũng khớp: nghiệp vụ ném `IllegalArgumentException` → audit thất bại → metrics vẫn ghi trong `finally` → ngoại lệ gốc tới người gọi.
-4. `InvocationTargetException` là lớp bọc của lời gọi phản chiếu; `invokeTarget()` bóc lỗi này để người gọi nhận nguyên nhân gốc. Phần đo thời gian dùng `System.nanoTime()`, không in số nano giây vì mỗi lần chạy khác nhau.
+1. `status()` does not match the pointcut, so it goes straight to `CheckoutCore.status()`, producing no audit or metrics.
+2. `placeOrder("Book", 2)` matches: audit begins → business logic runs → audit succeeds → result returns to the caller.
+3. `placeOrder("Book", 0)` also matches: business logic throws `IllegalArgumentException` → audit fails → metrics still record in `finally` → original exception reaches the caller.
+4. `InvocationTargetException` is the reflection invocation wrapper; `invokeTarget()` unwraps it so the caller receives the original cause. Timing uses `System.nanoTime()`, without printing nanoseconds since every run differs.
 
-Điểm then chốt: **`CheckoutCore` không biết audit, metrics, proxy hoặc pointcut tồn tại**. Chính nơi lắp ghép `core` với `CrossCuttingHandler` quyết định chính sách cắt ngang được áp dụng; người gọi tương tác qua cùng interface `Checkout`.
+Key takeaway: **`CheckoutCore` does not know that audit, metrics, proxies, or pointcuts exist**. The wiring site connecting `core` with `CrossCuttingHandler` decides which cross-cutting policy applies; callers interact through the same `Checkout` interface.
 
-Ví dụ này cố ý minh họa một chính sách kỹ thuật nhỏ, không đại diện cho toàn bộ tính năng của AOP. JDK dynamic proxy chỉ can thiệp lời gọi được thực hiện **thông qua proxy và interface**; một đối tượng `CheckoutCore` được gọi trực tiếp sẽ không đi qua `CrossCuttingHandler`.
+This example intentionally illustrates a small technical policy and does not represent all capabilities of AOP. JDK dynamic proxies intercept only calls made **through the proxy and interface**; a `CheckoutCore` instance called directly will not pass through `CrossCuttingHandler`.
 
-## 5. Ba mức độ tách trách nhiệm
+## 5. Three Levels of Separating Responsibilities
 
-**Mức 1 — Trộn trong nghiệp vụ.** Mỗi hàm tự ghi audit, tự đo thời gian, tự xử lý chính sách lặp lại. Mã dễ viết lúc đầu nhưng khó thay đổi nhất quán.
+**Level 1 — Mixed inside business logic.** Each function writes its own audit logs, times itself, and handles repeated policies. Easy to write initially, hard to change consistently.
 
-**Mức 2 — Bao thủ công bằng decorator hoặc wrapper.** Một lớp triển khai cùng interface và chuyển tiếp tới lớp gốc. Điều này đã giúp tách trách nhiệm; đổi lại phải viết/lắp wrapper cho các điểm cần bao. Không phải mọi decorator đều là AOP; decorator là kỹ thuật thiết kế có thể hiện thực hóa ý tưởng tách hành vi.
+**Level 2 — Manual wrapping via decorator or wrapper.** A class implements the same interface and delegates to the original class. This separates responsibilities; in return, wrappers must be written and wired at wrapped points. Not every decorator is AOP; a decorator is a design technique that can realize behavior separation.
 
-**Mức 3 — Mô tả aspect, pointcut và advice.** Cơ chế AOP lựa chọn join point theo quy tắc và gắn hành vi thông qua proxy hoặc weaving. Có thể tái sử dụng cùng chính sách trên nhiều mục tiêu mà mã nghiệp vụ không trực tiếp gọi aspect.
+**Level 3 — Declaring aspects, pointcuts, and advice.** The AOP mechanism selects join points by rule and attaches behavior through proxies or weaving. The same policy can be reused across many targets without business code calling the aspect directly.
 
-Độ tự động hóa cao hơn không mặc nhiên tạo ra thiết kế tốt hơn. Một wrapper rõ ràng có thể thích hợp cho vài lời gọi; aspect có ý nghĩa khi chính sách đủ thống nhất, phạm vi áp dụng đủ rõ và lợi ích giảm lặp lớn hơn chi phí hiểu luồng thực thi.
+Higher automation does not automatically yield a better design. A clear wrapper may suit a few calls; an aspect makes sense when a policy is sufficiently uniform, application scope is clear, and reduced duplication outweighs the cost of understanding runtime flow.
 
-## 6. Thiết kế pointcut và thứ tự advice cho đúng
+## 6. Designing Pointcuts and Advice Order Properly
 
-Một pointcut hữu ích thường chọn theo **vai trò hoặc hợp đồng** thay vì ghép tên tùy tiện. Ví dụ, chọn các thao tác đã được đánh dấu là cần audit có thể ổn định hơn việc chọn mọi phương thức bắt đầu bằng `save`. Tuy nhiên, dấu đánh dấu phải được đặt nhất quán và người đọc cần tra ra được điểm nào bị áp dụng.
+A useful pointcut usually selects by **role or contract** rather than arbitrary name matching. For example, selecting operations marked as requiring auditing can be more stable than selecting every method starting with `save`. However, markers must be applied consistently and readers must be able to look up which points are affected.
 
-Quy trình thực tế:
+Practical process:
 
-1. **Khoanh vùng nghiệp vụ:** liệt kê các hành động cần giữ độc lập và các bất biến chỉ miền nghiệp vụ mới quyết định được.
-2. **Liệt kê chính sách cắt ngang:** audit, metrics, bảo mật ở ranh giới, tracing, quản lý tài nguyên; ghi rõ đầu vào, đầu ra và hành vi khi lỗi.
-3. **Chọn join point:** xác định lời gọi hoặc lần thực thi nào có ý nghĩa, kể cả nhánh thất bại và đường gọi bất đồng bộ.
-4. **Viết pointcut hẹp và kiểm tra được:** mô tả tiêu chí chọn, liệt kê vài trường hợp *phải khớp* và *không được khớp*.
-5. **Đặt thứ tự advice:** chẳng hạn kiểm quyền trước thao tác; ghi audit kết quả sau thao tác; đo thời gian trong `finally`. Nếu có nhiều advice `around` lồng nhau, thứ tự ngoài–trong ảnh hưởng thời điểm ghi nhận và loại ngoại lệ được quan sát.
-6. **Kiểm thử tại ranh giới thật:** gọi qua entry point đã được can thiệp, không chỉ gọi lớp gốc; xác nhận cả thành công, ngoại lệ và đường không khớp pointcut.
+1. **Scope business logic:** list actions to keep independent and invariants only the business domain can decide.
+2. **List cross-cutting policies:** audit, metrics, boundary security, tracing, resource management; specify inputs, outputs, and failure behavior.
+3. **Select join points:** determine which calls or executions are meaningful, including failure branches and async call paths.
+4. **Write narrow, testable pointcuts:** describe selection criteria, and list several cases that *must match* and *must not match*.
+5. **Order advice:** for example, authorize before the operation; audit outcome after the operation; measure duration in `finally`. If multiple `around` pieces of advice nest, outer–inner order affects when observations occur and which exceptions are seen.
+6. **Test at the real boundary:** call through the intercepted entry point, not only the raw target class; verify success, exceptions, and non-matching paths.
 
-Ví dụ chính sách tổng quát cho một thao tác nhạy cảm:
+Example of a general policy for a sensitive operation:
 
 ~~~text
 Caller
-  -> Authorize (trước khi cho phép tiến hành)
-    -> Measure duration (bắt đầu đo)
+  -> Authorize (before allowing execution)
+    -> Measure duration (start timing)
       -> Execute business operation
-    <- Measure duration (finally, dù thành công hay lỗi)
-  <- Audit result (thành công / thất bại)
-<- Return hoặc throw
+    <- Measure duration (finally, whether success or error)
+  <- Audit result (success / failure)
+<- Return or throw
 ~~~
 
-Đây chỉ là một cách sắp xếp. Nếu audit bắt buộc ghi cả thao tác **bị từ chối trước khi chạy nghiệp vụ**, audit phải bao ngoài bước kiểm quyền hoặc phải có đường ghi từ chối riêng. Nếu đo thời gian phục vụ SLA của người dùng, điểm bắt đầu/kết thúc có thể cần bao gồm cả kiểm quyền; nếu muốn đo riêng nghiệp vụ, phạm vi lại khác. Thứ tự phải xuất phát từ ý nghĩa dữ liệu đo/ghi.
+This is just one ordering. If auditing must also record operations **denied before business logic runs**, auditing must wrap outside authorization or have its own denial-recording path. If measuring duration for a user SLA, start/end points may need to include authorization; if measuring business logic alone, the scope differs. Order must follow the intended meaning of recorded/measured data.
 
-## 7. Những góc cạnh nâng cao thường bị bỏ sót
+## 7. Advanced Edge Cases Often Overlooked
 
-### 7.1. Ranh giới can thiệp không đồng nhất
+### 7.1. Non-uniform interception boundaries
 
-Cơ chế proxy thường chỉ thấy lời gọi đi qua đối tượng đại diện. Nếu một phương thức của lớp gốc gọi trực tiếp một phương thức khác trên chính `this`, lời gọi nội bộ có thể bỏ qua proxy (**self-invocation**). Các cơ chế weaving ở mức bytecode có phạm vi khác; cần kiểm tra chính xác loại join point mà công nghệ sử dụng hỗ trợ.
+Proxy mechanisms usually see only calls passing through the proxy object. If one method of the target class directly calls another method on `this` itself, the internal call can bypass the proxy (**self-invocation**). Bytecode-level weaving mechanisms have different scopes; check the exact join-point types supported by the technology in use.
 
-Tương tự, không thể mặc định rằng phương thức `private`, `final`, constructor, truy cập trường hoặc các lời gọi bất đồng bộ đều được can thiệp như nhau. Hãy mô tả giới hạn của cơ chế triển khai trước khi dựa vào aspect cho một bảo đảm quan trọng.
+Likewise, do not assume `private` or `final` methods, constructors, field accesses, or async calls are intercepted identically. Document the limits of the implementation mechanism before relying on an aspect for a critical guarantee.
 
-### 7.2. Ngoại lệ, kết quả và tính trong suốt
+### 7.2. Exceptions, results, and transparency
 
-Một advice quan sát lý tưởng không được vô tình đổi giá trị trả về, loại ngoại lệ hoặc số lần thực thi nghiệp vụ. Nếu một advice `around` bắt và nuốt lỗi, người gọi có thể hiểu nhầm tác vụ đã thành công. Nếu aspect ghi log ném thêm lỗi, nó có thể che lỗi nghiệp vụ gốc. Với audit/metrics, nên có chính sách rõ cho trường hợp hạ tầng ghi nhận gặp lỗi.
+An ideal observational advice must not accidentally alter return values, exception types, or business execution counts. If an `around` advice catches and swallows an error, the caller may mistakenly believe the task succeeded. If an logging aspect throws an extra error, it may mask the original business error. For audit/metrics, define a clear policy for when recording infrastructure fails.
 
-Các advice **có chủ đích thay đổi hành vi** (kiểm quyền, retry, timeout) phải công bố hợp đồng: điều kiện từ chối, ngoại lệ nào được ném, khi nào dừng và có cho phép thực thi lại hay không.
+Advice that **intentionally alters behavior** (authorization, retry, timeout) must publish its contract: denial conditions, thrown exceptions, when to stop, and whether re-execution is allowed.
 
-### 7.3. Retry và tính lặp an toàn
+### 7.3. Retries and idempotency
 
-Một aspect retry dùng `proceed` nhiều lần có thể lặp cả thanh toán, đặt hàng hoặc gửi thông báo. Retry chỉ nên áp dụng khi có điều kiện xác định lỗi tạm thời, giới hạn số lần và cơ chế bảo đảm an toàn lặp (idempotency) phù hợp. Không biến “mọi ngoại lệ” thành “thử lại”.
+A retry aspect calling `proceed` multiple times can repeat payments, order placements, or notifications. Retries should apply only with clear transient-error criteria, attempt limits, and appropriate idempotency guarantees. Do not turn "every exception" into "retry."
 
-### 7.4. Dữ liệu nhạy cảm và ngữ cảnh thực thi
+### 7.4. Sensitive data and execution context
 
-Audit/tracing không có nghĩa là ghi toàn bộ tham số, token, thông tin cá nhân hoặc payload vào log. Chỉ giữ dữ liệu cần thiết, che nội dung nhạy cảm và định rõ thời hạn lưu. Khi luồng đi qua thread, tác vụ bất đồng bộ hoặc ranh giới tiến trình, ngữ cảnh như correlation ID không tự nhiên luôn theo sang nơi mới; phải có cơ chế truyền ngữ cảnh được thiết kế rõ.
+Auditing/tracing does not mean writing raw arguments, tokens, personal data, or payloads into logs. Keep only necessary data, mask sensitive content, and define retention limits. When execution crosses threads, async tasks, or process boundaries, context such as correlation IDs does not naturally carry over; an explicit context propagation mechanism must be designed.
 
-### 7.5. Hiệu năng, độ quan sát và gỡ lỗi
+### 7.5. Performance, observability, and debugging
 
-Advice chạy ở mọi join point khớp nên pointcut quá rộng có thể tăng overhead, tạo quá nhiều sự kiện hoặc vô tình lặp log. Aspect cũng khiến luồng chạy thực tế khác cấu trúc hiển thị trong mã nghiệp vụ. Cần tài liệu ngắn về pointcut, thứ tự advice và cách bật/tắt quan sát; đo overhead ở tải đại diện trước khi mở rộng phạm vi.
+Advice runs at every matching join point, so overly broad pointcuts can raise overhead, generate excessive events, or accidentally loop logs. Aspects also make runtime execution diverge from what is visible in business code. Provide brief documentation of pointcuts, advice ordering, and how to toggle observation; measure overhead on representative load before expanding scope.
 
-### 7.6. Giao dịch và ranh giới tài nguyên
+### 7.6. Transactions and resource boundaries
 
-Mở/đóng giao dịch hoặc dọn dẹp tài nguyên thường có tính cắt ngang, nhưng phạm vi giao dịch phải gắn với **đơn vị công việc** phù hợp. Đặt ranh giới quá nông có thể tách một nghiệp vụ thành nhiều phần không nhất quán; đặt quá rộng có thể giữ tài nguyên lâu. Hành vi rollback khi ngoại lệ cũng cần định nghĩa minh bạch, không được suy luận từ tên aspect.
+Opening/closing transactions or cleaning up resources is often cross-cutting, yet transaction scope must align with an appropriate **unit of work**. Too narrow a boundary can split one business operation into inconsistent parts; too broad can hold resources too long. Rollback behavior on exceptions must also be defined explicitly, not inferred from an aspect's name.
 
-## 8. Kiểm thử việc tách có thực sự đúng
+## 8. Testing Whether Separation Actually Works
 
-Dùng ba nhóm kiểm thử khác nhau:
+Use three distinct groups of tests:
 
-| Bài kiểm tra | Thao tác | Điều cần khẳng định |
+| Test | Action | Assertion |
 | --- | --- | --- |
-| Nghiệp vụ thuần | Gọi trực tiếp `CheckoutCore.placeOrder()` | Quy tắc số lượng và kết quả không phụ thuộc audit/metrics |
-| Can thiệp đúng điểm | Gọi `placeOrder()` qua proxy, rồi gọi `status()` | Chỉ phương thức khớp pointcut mới được ghi nhận |
-| Thành công và thất bại | Gọi số lượng dương và không dương qua proxy | Audit ghi đúng trạng thái; metrics chạy trên cả hai nhánh; ngoại lệ gốc được bảo toàn |
+| Pure business logic | Call `CheckoutCore.placeOrder()` directly | Quantity rules and results do not depend on audit/metrics |
+| Correct point interception | Call `placeOrder()` via proxy, then call `status()` | Only the method matching the pointcut is recorded |
+| Success and failure | Call positive and non-positive quantities via proxy | Audit logs correct status; metrics run on both branches; original exception is preserved |
 
-Khi nhiều aspect cùng áp dụng, thêm kiểm thử **thứ tự** và **số lần gọi nghiệp vụ**; khi có retry, bảo mật hoặc giao dịch, kiểm thử các trường hợp bị từ chối, timeout, lỗi hạ tầng và tính nhất quán dữ liệu.
+When multiple aspects apply together, add tests for **ordering** and **business invocation count**; when retries, security, or transactions are present, test denied cases, timeouts, infrastructure failures, and data consistency.
 
-Một tiêu chí thiết kế dễ kiểm tra: **thay đổi định dạng audit hoặc công cụ đo thời gian không đòi sửa `CheckoutCore`; thay đổi quy tắc số lượng đặt hàng không đòi sửa `CrossCuttingHandler`.** Nếu hai phía vẫn buộc phải biết chi tiết triển khai của nhau, việc tách chưa đạt.
+An easy-to-check design criterion: **changing the audit format or timing tool does not require editing `CheckoutCore`; changing the order-quantity rule does not require editing `CrossCuttingHandler`.** If either side still needs to know the other's implementation details, separation is incomplete.
 
-## 9. Sai lầm thường gặp và cách tránh
+## 9. Common Mistakes and How to Avoid Them
 
-- **Nhầm mọi logic dùng chung thành cross-cutting:** giữ bất biến và quyết định miền trong mô hình nghiệp vụ; chỉ tách chính sách thật sự chung.
-- **Pointcut bằng tên quá rộng:** vô tình can thiệp cả getter, hàm tiện ích hoặc lời gọi không mong muốn; hãy kiểm tra tập khớp và trường hợp loại trừ.
-- **Cho rằng aspect luôn chạy:** cuộc gọi trực tiếp, self-invocation hoặc loại join point không được hỗ trợ có thể bỏ qua cơ chế can thiệp.
-- **Dùng `around` cho mọi thứ:** ưu tiên advice đơn giản hơn khi chỉ cần quan sát trước/sau; `around` làm tăng nguy cơ thay đổi luồng điều khiển.
-- **Nuốt ngoại lệ hoặc sửa kết quả ngoài ý muốn:** bảo toàn hợp đồng đầu ra; việc biến đổi phải là chính sách được chỉ định rõ.
-- **Phụ thuộc thứ tự ngầm:** xác định thứ tự aspect và đo xem advice ngoài/đóng có chạy cả khi lỗi hay không.
-- **Đưa quá nhiều dữ liệu vào audit:** phân loại và loại bỏ dữ liệu nhạy cảm trước khi ghi.
-- **Ẩn chính sách quan trọng:** các điều kiện bảo mật, retry và giao dịch cần được ghi rõ tại ranh giới áp dụng, có kiểm thử bao phủ.
+- **Mistaking all shared logic for cross-cutting:** keep invariants and domain decisions in the business model; extract only genuinely shared policies.
+- **Overly broad name-based pointcuts:** accidentally intercepting getters, utility functions, or unwanted calls; verify the matched set and exclusions.
+- **Assuming aspects always run:** direct calls, self-invocation, or unsupported join-point types can bypass interception.
+- **Using `around` for everything:** prefer simpler advice when only before/after observation is needed; `around` raises the risk of altering control flow.
+- **Swallowing exceptions or altering results unintentionally:** preserve output contracts; transformations must be explicitly specified policies.
+- **Implicit ordering dependencies:** define aspect order and verify whether outer/closing advice still runs on error.
+- **Putting too much data into audits:** classify and strip sensitive data before writing.
+- **Hiding critical policies:** security, retry, and transaction conditions must be documented at application boundaries and covered by tests.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-AOP giải quyết bài toán **mô-đun hóa hành vi cắt ngang** bằng cách tách ba quyết định: **mã nghiệp vụ làm gì**, **chính sách kỹ thuật làm gì** và **chính sách được áp dụng ở những điểm thực thi nào**. Khi ba quyết định này rõ ràng, nghiệp vụ dễ đọc và kiểm thử hơn; cùng một chính sách có thể được duy trì nhất quán. Điểm cần kiểm soát là tính chính xác của pointcut, thứ tự advice, phạm vi weaving/proxy và việc bảo toàn kết quả hoặc ngoại lệ của luồng gốc.
+AOP solves the problem of **modularizing cross-cutting behavior** by separating three decisions: **what business code does**, **what the technical policy does**, and **which execution points the policy applies to**. When those three decisions are clear, business logic is easier to read and test, and shared policies can be maintained consistently. What must be controlled are pointcut accuracy, advice order, weaving/proxy scope, and preserving the original flow's results and exceptions.

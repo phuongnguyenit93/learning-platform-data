@@ -1,103 +1,103 @@
-# Thành công của write và giới hạn suy luận về bên nhận
+# Write Success and the Limits of Inference About the Receiver
 
-## 1. Đặt vấn đề: write thành công là thành công ở tầng nào?
+## 1. Problem Statement: At Which Layer Does a Successful Write Succeed?
 
-Một server Netty trả lời client bằng lệnh:
+A Netty server replies to a client with:
 
 ```java
 ctx.writeAndFlush(response)
    .addListener(future -> {
        if (future.isSuccess()) {
-           // Thành công ở tầng nào?
+           // Success at which layer?
        }
    });
 ```
 
-Nhiều lỗi thiết kế bắt đầu khi ứng dụng diễn giải `future.isSuccess()` thành **“client đã nhận và xử lý response”**. Hai mệnh đề đó không tương đương.
+Many design bugs begin when an application interprets `future.isSuccess()` as **"the client has received and processed the response"**. Those two statements are not equivalent.
 
-Trong chương **Future và Promise** của module **RUNTIME_NETWORK_ENGINE_NETTY**, chúng ta tìm hiểu cách Netty xây dựng client/server mạng bất đồng bộ qua `Channel`, `EventLoop` và `ChannelPipeline`. Kiến thức này gắn chặt với TCP/UDP, codec, `ByteBuf`, reference counting, backpressure, TLS và kiểm thử `EmbeddedChannel`.
+In the **Futures and Promises** chapter of the **RUNTIME_NETWORK_ENGINE_NETTY** module, we explore how Netty builds asynchronous network clients and servers through `Channel`, `EventLoop`, and `ChannelPipeline`. This knowledge is tightly connected to TCP/UDP, codecs, `ByteBuf`, reference counting, backpressure, TLS, and `EmbeddedChannel` testing.
 
-Một thao tác write có thể hoàn tất thành công về mặt **I/O cục bộ**, nhưng vẫn chưa có bằng chứng peer đã đọc byte, parse message, chạy logic nghiệp vụ hoặc lưu dữ liệu bền vững. Khi thiết kế giao thức, phải tách **kết quả write của Netty** khỏi **xác nhận nghiệp vụ (application acknowledgment / ACK)**.
+A write operation can complete successfully in terms of **local I/O**, yet still provide no proof that the peer has read the bytes, parsed the message, executed business logic, or persisted the data durably. When designing a protocol, you must separate **Netty's write outcome** from **business confirmation (application acknowledgment / ACK)**.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will be able to:
 
-- Đọc đúng `ChannelFuture` của `write()`, `writeAndFlush()` và `close()`.
-- Phân biệt ghi vào outbound pipeline, hoàn tất ghi cục bộ, TCP acknowledgment của hệ điều hành và ACK tầng ứng dụng.
-- Hiểu vì sao TCP, UDP và TLS có giới hạn suy luận khác nhau.
-- Thiết kế request ID, timeout, retry/idempotency và trạng thái *unknown outcome*.
-- Giữ đúng ownership của `ByteBuf` và xử lý backpressure khi peer nhận chậm.
-- Kiểm thử độc lập **write future** và **business ACK** bằng `EmbeddedChannel`.
+- Correctly interpret the `ChannelFuture` of `write()`, `writeAndFlush()`, and `close()`.
+- Distinguish writing into the outbound pipeline, local write completion, OS-level TCP acknowledgment, and application-layer ACK.
+- Understand why TCP, UDP, and TLS have different inference boundaries.
+- Design request IDs, timeouts, retry/idempotency, and the *unknown outcome* state.
+- Maintain proper `ByteBuf` ownership and handle backpressure when a peer reads slowly.
+- Independently test **write future** and **business ACK** using `EmbeddedChannel`.
 
-## 2. Các mốc khác nhau trên hành trình của một response
+## 2. Different Milestones Along a Response's Journey
 
-Giả sử server cần gửi thông điệp `PAYMENT_OK` cho client. Hành trình khái niệm có nhiều tầng:
+Suppose the server needs to send the message `PAYMENT_OK` to a client. The conceptual journey spans multiple layers:
 
 ```mermaid
 flowchart LR
-    A["Business handler<br/>tạo response"] --> B["ChannelPipeline<br/>encoder / TLS"]
-    B --> C["Outbound buffer<br/>Netty"]
-    C --> D["Socket API / kernel<br/>phía gửi"]
-    D --> E["Mạng và TCP/IP<br/>phía nhận"]
-    E --> F["Ứng dụng client<br/>read / decode"]
-    F --> G["Xử lý nghiệp vụ<br/>và commit"]
-    G --> H["Application ACK<br/>nếu protocol có"]
+    A["Business handler<br/>creates response"] --> B["ChannelPipeline<br/>encoder / TLS"]
+    B --> C["Netty<br/>outbound buffer"]
+    C --> D["Socket API / kernel<br/>sender side"]
+    D --> E["Network and TCP/IP<br/>receiver side"]
+    E --> F["Client application<br/>read / decode"]
+    F --> G["Business processing<br/>and commit"]
+    G --> H["Application ACK<br/>if protocol defines one"]
 ```
 
-Hãy phân biệt các mốc:
+Let us distinguish the milestones:
 
-| Mốc | Điều đã xảy ra | Có thể kết luận gì? |
+| Milestone | What Has Happened | What Can Be Concluded? |
 | --- | --- | --- |
-| **M0 – Tạo response** | Handler tạo `String`, POJO hoặc `ByteBuf`. | Ứng dụng có dữ liệu muốn gửi; chưa có kết quả ghi. |
-| **M1 – Gọi write** | `ctx.write(msg)` / `channel.write(msg)` trả về `ChannelFuture`. | Đã yêu cầu Netty ghi; future có thể **chưa hoàn tất**. |
-| **M2 – Outbound processing** | Message đi qua encoder, interceptor, `SslHandler` và hàng đợi ghi. | Phải đợi future để biết thao tác có thành công không; codec có thể lỗi. |
-| **M3 – Write future success** | Netty hoàn tất thao tác write theo contract của Channel/transport. | Ghi **cục bộ** thành công theo Netty; không chứng minh ứng dụng remote đã nhận. |
-| **M4 – Remote TCP stack** | Với TCP, byte có thể được TCP stack phía nhận xác nhận ở mức giao vận. | Không đồng nghĩa process client đã đọc/parse/commit byte. |
-| **M5 – Application receive** | Client đọc đủ frame, giải mã và nhận response trong logic ứng dụng. | Có thể khẳng định đã đọc nếu client gửi xác nhận phù hợp. |
-| **M6 – Application processed** | Client đã thực hiện tác vụ/commit theo contract nghiệp vụ. | Chỉ biết từ **ACK được định nghĩa rõ**, không suy ra từ Netty write. |
+| **M0 – Create response** | Handler constructs a `String`, POJO, or `ByteBuf`. | The application has data it wants to send; no write result yet. |
+| **M1 – Call write** | `ctx.write(msg)` / `channel.write(msg)` returns a `ChannelFuture`. | Netty has been asked to write; the future may **not be completed yet**. |
+| **M2 – Outbound processing** | Message passes through encoders, interceptors, `SslHandler`, and write queues. | Must wait on the future to know whether the operation succeeds; the codec can fail. |
+| **M3 – Write future success** | Netty completes the write operation per the Channel/transport contract. | **Local** write succeeded according to Netty; does not prove the remote application received it. |
+| **M4 – Remote TCP stack** | With TCP, bytes may be acknowledged at the transport level by the receiver's TCP stack. | Does not mean the client process has read/parsed/committed the bytes. |
+| **M5 – Application receive** | The client reads the full frame, decodes it, and receives the response in application logic. | Can only be confirmed as read if the client sends an appropriate confirmation. |
+| **M6 – Application processed** | The client executed the action/committed per the business contract. | Known only from a **well-defined ACK**, never inferred from a Netty write. |
 
-**M3 không suy ra M4, M5 hay M6.** Mặc dù trong điều kiện bình thường TCP sẽ cố gắng vận chuyển dữ liệu tin cậy và theo đúng thứ tự, một `ChannelFuture` thành công không phải chứng thư của các tầng phía nhận.
+**M3 does not imply M4, M5, or M6.** Even though under normal conditions TCP will attempt to deliver data reliably and in order, a successful `ChannelFuture` is not a certificate for the receiving-side layers.
 
-Cũng cần hiểu M4 là một sự kiện **ở transport TCP**, thường không được API `ChannelFuture` expose thành một tín hiệu độc lập cho từng application message. Đặc biệt, TCP ACK của kernel là cơ chế khác hoàn toàn với ACK nghiệp vụ do chương trình phía nhận gửi.
+It is also important to understand that M4 is a **TCP transport event**, typically not exposed by the `ChannelFuture` API as an independent signal per application message. In particular, a kernel TCP ACK is a completely different mechanism from a business ACK sent by the receiving program.
 
-### 2.1. Ví dụ về kết quả tưởng mâu thuẫn nhưng hoàn toàn có thể xảy ra
+### 2.1. Examples of Seemingly Contradictory Outcomes That Can Easily Happen
 
-- Server ghi response xong ở tầng socket, future success; client bị kill trước khi đọc response.
-- Client kernel đã nhận byte nhưng thread giải mã đang bị chặn bởi tác vụ khác.
-- Client đã decode message nhưng kiểm tra quyền thất bại, nên không áp dụng thay đổi.
-- Client đã commit dữ liệu nhưng **ACK trở về bị mất**, khiến server không biết kết quả.
-- Server gửi một UDP datagram và write future success, nhưng datagram bị drop trên mạng.
-- Server ghi bytes qua `SslHandler` thành công, song không có bằng chứng ứng dụng client đã parse hay chấp nhận nội dung.
+- The server finishes writing the response at the socket layer and the future succeeds; the client is killed before reading the response.
+- The client kernel has received the bytes, but the decoding thread is blocked by another task.
+- The client decoded the message, but an authorization check failed, so it did not apply the change.
+- The client committed the data, but the **returning ACK was lost**, leaving the server unaware of the outcome.
+- The server sends a UDP datagram and the write future succeeds, but the datagram is dropped on the network.
+- The server writes bytes through `SslHandler` successfully, yet there is no proof the client application parsed or accepted the content.
 
-Vì vậy, log `WRITE_SUCCESS`, `RECEIVED` và `COMMITTED` phải là **các sự kiện khác nhau**, không nên gom vào một bộ đếm.
+Therefore, logging `WRITE_SUCCESS`, `RECEIVED`, and `COMMITTED` must be **distinct events**, not collapsed into a single counter.
 
-## 3. ChannelFuture đại diện cho kết quả của một thao tác Netty
+## 3. ChannelFuture Represents the Result of a Netty Operation
 
-### 3.1. Không nhầm Future với dữ liệu trả về từ peer
+### 3.1. Do Not Confuse a Future with Data Returned by the Peer
 
-Nhiều phương thức trên `Channel` và `Bootstrap` trả về `ChannelFuture`:
+Many methods on `Channel` and `Bootstrap` return a `ChannelFuture`:
 
-- `bootstrap.connect(remote)`: kết quả **thiết lập TCP connection cục bộ**, không phải request ACK.
-- `serverBootstrap.bind(local)`: kết quả bind/listen, không phải kết quả client đã kết nối.
-- `channel.write(msg)`: kết quả thao tác ghi message theo pipeline, thường phải flush.
-- `channel.writeAndFlush(msg)`: kết quả thao tác write kèm flush.
-- `channel.close()`: kết quả đóng Channel phía local.
-- `channel.closeFuture()`: hoàn tất khi Channel được đóng; **không đại diện cho việc hoàn thành request**.
+- `bootstrap.connect(remote)`: result of **establishing the local TCP connection**, not a request ACK.
+- `serverBootstrap.bind(local)`: result of bind/listen, not a result that clients have connected.
+- `channel.write(msg)`: result of writing the message through the pipeline, usually requiring a flush.
+- `channel.writeAndFlush(msg)`: result of write combined with flush.
+- `channel.close()`: result of closing the Channel on the local side.
+- `channel.closeFuture()`: completes when the Channel closes; **does not represent completion of a request**.
 
-`ChannelFuture` có các trạng thái như chưa xong, hoàn tất thành công, hoàn tất thất bại hoặc hủy. Những phép kiểm tra thường dùng:
+`ChannelFuture` has states such as pending, completed successfully, completed with failure, or cancelled. Common checks:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `future.isDone()` | Future đã ở trạng thái terminal (success/failure/cancel). |
-| `future.isSuccess()` | Thao tác của future thành công. |
-| `future.cause()` | Lý do thất bại, khi có. |
-| `future.isCancelled()` | Future bị hủy. |
-| `future.addListener(listener)` | Đăng ký callback khi future hoàn tất; không block caller. |
-| `future.channel()` | Channel liên quan tới future. |
-| `future.sync()/await()` | **Chờ blocking**; không dùng trong handler đang chạy trên EventLoop. |
+| `future.isDone()` | Future is in a terminal state (success/failure/cancel). |
+| `future.isSuccess()` | The future's operation succeeded. |
+| `future.cause()` | Failure reason, when present. |
+| `future.isCancelled()` | Future was cancelled. |
+| `future.addListener(listener)` | Registers a callback when the future completes; does not block the caller. |
+| `future.channel()` | The Channel associated with the future. |
+| `future.sync()/await()` | **Blocking wait**; do not use inside a handler running on an EventLoop. |
 
-Một `ChannelFuture` thành công **không chứa response nghiệp vụ của client**. Nếu client gửi một thông điệp `ACK|requestId`, nó đến dưới dạng **một message inbound mới**, cần decoder và handler tương ứng xử lý.
+A successful `ChannelFuture` **does not contain the client's business response**. If the client sends an `ACK|requestId` message, it arrives as **a new inbound message**, requiring the corresponding decoder and handler to process it.
 
-### 3.2. Mẫu xử lý write future đúng
+### 3.2. Correct Pattern for Handling a Write Future
 
 ```java
 import io.netty.channel.ChannelFuture;
@@ -107,88 +107,88 @@ ChannelFuture written = ctx.writeAndFlush(response);
 
 written.addListener(future -> {
     if (future.isSuccess()) {
-        // Cập nhật write_success_total: hoàn tất ghi cục bộ.
-        // KHÔNG tăng business_ack_total tại đây.
+        // Increment write_success_total: local write completed.
+        // DO NOT increment business_ack_total here.
     } else {
         Throwable cause = future.cause();
-        // Cập nhật write_failure_total, log có kiểm soát,
-        // xử lý close/retry theo protocol và ownership.
+        // Increment write_failure_total, log in a controlled way,
+        // handle close/retry per protocol and ownership.
         ctx.close();
     }
 });
 ```
 
-Trong đoạn này, `response` là object đã được outbound encoder hỗ trợ, chẳng hạn `String` sau `StringEncoder` hoặc `ByteBuf` trực tiếp. Lưu ý rằng listener có thể được gọi khi future đã xong ngay lúc đăng ký; callback phải ngắn, có thể chạy trên EventLoop và không gọi JDBC blocking hay `Thread.sleep()`.
+In this snippet, `response` is an object supported by an outbound encoder, such as a `String` followed by `StringEncoder` or a `ByteBuf` directly. Note that the listener may be invoked if the future is already done at registration time; the callback must be short, may run on the EventLoop, and must not call blocking JDBC or `Thread.sleep()`.
 
-**Không suy luận:** `future.isSuccess() == true` **không phải** `peerAck == true`.
+**Do not infer:** `future.isSuccess() == true` is **not** `peerAck == true`.
 
-### 3.3. Thất bại cục bộ không nói được toàn bộ trạng thái remote
+### 3.3. Local Failure Does Not Describe the Entire Remote State
 
-Khi write future thất bại, ứng dụng biết thao tác ghi của Netty **không hoàn tất thành công**. Với một hệ thống có nhiều write, peer có thể đã nhận các frame trước đó hoặc một phần stream; mức độ remote đã thực hiện nghiệp vụ phải được xác định bằng protocol. Không được tự giả định “write lỗi nên peer chắc chắn chưa xử lý gì”, đặc biệt trong luồng có nhiều message, reconnect và retry.
+When a write future fails, the application knows Netty's write operation **did not complete successfully**. In a system with multiple writes, the peer may already have received earlier frames or part of the stream; how much the remote side executed business-wise must be determined by the protocol. Do not automatically assume "the write failed so the peer definitely processed nothing," especially in multi-message flows, reconnects, and retries.
 
-## 4. write, flush và writeAndFlush: tương quan với thời điểm future hoàn tất
+## 4. write, flush, and writeAndFlush: Correlation with Future Completion Time
 
-### 4.1. write không đồng nghĩa flush
+### 4.1. write Does Not Mean flush
 
 ```java
 ChannelFuture a = ctx.write(firstMessage);
 ChannelFuture b = ctx.write(secondMessage);
 
-// Sau hai write, dữ liệu có thể còn đang chờ flush.
+// After two writes, the data may still be waiting to be flushed.
 ctx.flush();
 ```
 
-`write(msg)` đưa message vào outbound path theo contract của Netty, nhưng **không tự kích hoạt flush**. `flush()` thúc đẩy các pending outbound writes ra tầng ghi thích hợp. `writeAndFlush(msg)` kết hợp hai thao tác.
+`write(msg)` places the message into the outbound path per Netty's contract, but **does not automatically trigger a flush**. `flush()` pushes pending outbound writes to the appropriate write layer. `writeAndFlush(msg)` combines both operations.
 
-Trong một số ngữ cảnh, future từ `write(msg)` sẽ chưa hoàn tất thành công cho tới khi đường flush/write thực tế xử lý message. Đừng xem việc hàm `write(...)` đã **trả về một future object** là bằng chứng dữ liệu đã được gửi.
+In certain contexts, the future from `write(msg)` will not complete successfully until the actual flush/write path processes the message. Do not treat the fact that `write(...)` **returned a future object** as proof that the data has been sent.
 
-Bảng:
+Table:
 
-| Lời gọi | Tạo sự kiện write | Chủ động flush | Có phải ACK từ peer? |
+| Call | Generates Write Event | Actively Flushes | Is It a Peer ACK? |
 | --- | --- | --- | --- |
-| `ctx.write(msg)` | Có, bắt đầu trước context hiện tại về HEAD. | Không. | Không. |
-| `ctx.flush()` | Không ghi message mới. | Có, từ context hiện tại về HEAD. | Không. |
-| `ctx.writeAndFlush(msg)` | Có. | Có. | Không. |
-| `channel.write(msg)` | Có, bắt đầu từ TAIL. | Không. | Không. |
-| `channel.writeAndFlush(msg)` | Có. | Có. | Không. |
+| `ctx.write(msg)` | Yes, starting before current context toward HEAD. | No. | No. |
+| `ctx.flush()` | Does not write a new message. | Yes, from current context toward HEAD. | No. |
+| `ctx.writeAndFlush(msg)` | Yes. | Yes. | No. |
+| `channel.write(msg)` | Yes, starting from TAIL. | No. | No. |
+| `channel.writeAndFlush(msg)` | Yes. | Yes. | No. |
 
-### 4.2. Thứ tự handler và codec vẫn ảnh hưởng kết quả write
+### 4.2. Handler and Codec Order Still Affects Write Outcomes
 
-Một pipeline điển hình của TCP length-prefixed protocol:
+A typical pipeline for a TCP length-prefixed protocol:
 
 ```text
 HEAD
-  SslHandler                    (nếu bật TLS)
+  SslHandler                    (if TLS is enabled)
   LengthFieldBasedFrameDecoder (inbound)
   StringDecoder                (inbound)
   LengthFieldPrepender         (outbound)
   StringEncoder                (outbound)
-  BusinessHandler              (inbound: tạo response String)
+  BusinessHandler              (inbound: produces String response)
 TAIL
 ```
 
-Khi `BusinessHandler` gọi `ctx.writeAndFlush("ACK|42")`, message đi **ngược về HEAD** qua `StringEncoder`, `LengthFieldPrepender` và `SslHandler` trước khi tới transport.
+When `BusinessHandler` calls `ctx.writeAndFlush("ACK|42")`, the message travels **backward toward HEAD** through `StringEncoder`, `LengthFieldPrepender`, and `SslHandler` before reaching the transport.
 
-Nếu encoder nằm **phía TAIL** so với context gọi `ctx.writeAndFlush`, encoder có thể bị bypass, khiến write thất bại vì sai kiểu hoặc gửi dữ liệu không như protocol mong muốn. Khác với `ctx.write`, `channel.write` khởi phát từ TAIL. **Write success là kết quả của đường ghi đã thực sự chạy**, không phải phép kiểm tra rằng ứng dụng đã đi qua mọi handler cần thiết về nghiệp vụ và bảo mật.
+If an encoder is placed **toward TAIL** relative to the context calling `ctx.writeAndFlush`, the encoder may be bypassed, causing the write to fail due to a type mismatch or sending data in an unintended protocol format. Unlike `ctx.write`, `channel.write` originates from TAIL. **Write success is the result of whichever write path actually ran**, not a check that the application passed through every handler required for business and security.
 
-### 4.3. Batching giúp tối ưu nhưng phải xác định độ trễ
+### 4.3. Batching Optimizes Throughput but Latency Must Be Measured
 
-Nhiều write rồi flush một lần có thể giảm overhead ở một số workload, nhưng tăng thời gian dữ liệu chờ trong outbound buffer. Một response bị trì hoãn flush có thể tạo timeout phía client dù server đã gọi `write(msg)`. Để quyết định batching, cần đo throughput, p95/p99, pending bytes, khả năng nhận chậm và số lần flush; không suy đơn giản “ít flush hơn thì luôn tốt hơn”.
+Multiple writes followed by a single flush can reduce overhead for some workloads, but it increases the time data waits in the outbound buffer. A response whose flush is delayed can trigger a client-side timeout even though the server already called `write(msg)`. To decide on batching, measure throughput, p95/p99, pending bytes, slow-receiver behavior, and flush counts; do not simply assume "fewer flushes is always better."
 
-## 5. TCP write thành công khác TCP ACK và application ACK
+## 5. TCP Write Success Differs from TCP ACK and Application ACK
 
-### 5.1. TCP gửi byte tin cậy, nhưng Future không phải biên nhận của ứng dụng
+### 5.1. TCP Delivers Bytes Reliably, but a Future Is Not an Application Receipt
 
-Khi TCP socket ghi thành công theo Netty, dữ liệu thường đã được chuyển cho cơ chế ghi socket của hệ điều hành ở phía gửi theo contract của Channel. Hệ điều hành tiếp tục chịu trách nhiệm gửi, retransmit và xử lý congestion cho luồng byte.
+When a TCP socket write succeeds according to Netty, the data has typically been handed off to the OS socket write mechanism on the sender side per the Channel contract. The OS continues to handle transmission, retransmission, and congestion control for the byte stream.
 
-TCP giúp cung cấp luồng byte **theo thứ tự**, với phát hiện mất gói và retransmission khi còn điều kiện phục hồi. Tuy nhiên:
+TCP provides an **ordered** byte stream with packet loss detection and retransmission when recovery is possible. However:
 
-- TCP không bảo toàn ranh giới giữa các lần `writeAndFlush()`. Hai lần gửi có thể được client đọc gộp; một message có thể chia qua nhiều lần read.
-- Một TCP ACK ở kernel phía nhận, kể cả khi được quan sát ở tầng mạng, chỉ liên quan tới **dữ liệu đã được TCP stack nhận**; không có nghĩa application đã gọi `read()`.
-- Một client có thể đọc và decode một frame nhưng quyết định **từ chối** vì chữ ký, version, quyền truy cập hoặc quy tắc nghiệp vụ.
-- Một server có thể bị crash sau khi ghi response cục bộ nhưng trước khi client xử lý.
+- TCP does not preserve boundaries between `writeAndFlush()` calls. Two sends may be read together by the client; one message may be split across multiple reads.
+- A TCP ACK in the receiver's kernel, even if observed at the network layer, only concerns **data received by the TCP stack**; it does not mean the application called `read()`.
+- A client may read and decode a frame yet decide to **reject** it due to signature, version, authorization, or business rules.
+- A server may crash after writing the response locally but before the client processes it.
 
-Ví dụ:
+Example:
 
 ```mermaid
 sequenceDiagram
@@ -197,34 +197,34 @@ sequenceDiagram
     participant C as Client application
     S->>K: writeAndFlush(RESP)
     K-->>S: Netty write future success
-    Note over S: Mới biết local write success
-    K->>C: TCP bytes có thể tới sau
-    C->>C: Decode / validate / xử lý
-    C-->>S: ACK ứng dụng nếu có protocol
-    Note over S: Chỉ ACK mới mang semantics ứng dụng đã định nghĩa
+    Note over S: Only local write success is known
+    K->>C: TCP bytes may arrive later
+    C->>C: Decode / validate / process
+    C-->>S: Application ACK if protocol defines one
+    Note over S: Only ACK carries defined application semantics
 ```
 
-Sơ đồ minh họa thứ tự **logic**; callback write và thời điểm kernel/network vận chuyển cụ thể có thể khác nhau. Không suy ra một sự kiện TCP ACK riêng từ Netty future.
+The diagram illustrates **logical** ordering; write callbacks and actual kernel/network transport timing may differ. Do not infer a distinct TCP ACK event from a Netty future.
 
-### 5.2. Các mức xác nhận nghiệp vụ cần đặt tên rõ
+### 5.2. Business Confirmation Levels Must Be Named Clearly
 
-| Kiểu xác nhận | Ý nghĩa nên định nghĩa | Điều chưa được bảo đảm |
+| Confirmation Type | Meaning That Should Be Defined | What Is Not Yet Guaranteed |
 | --- | --- | --- |
-| `RECEIVED` | Ứng dụng nhận và decode được request. | Có thể chưa validate hoặc thực hiện nghiệp vụ. |
-| `VALIDATED` | Request đạt kiểm tra đầu vào/ủy quyền liên quan. | Có thể chưa commit thay đổi. |
-| `ACCEPTED` | Đã nhận vào một hàng đợi/tác vụ theo chính sách. | Hàng đợi có thể chỉ nằm trong RAM. |
-| `PROCESSED` | Đã thực thi xử lý được định nghĩa. | Không mặc nhiên có durability nếu kết quả chưa commit. |
-| `COMMITTED` | Trạng thái đã được commit theo transaction/durability contract. | Peer gửi có thể **không nhận được ACK** do lỗi đường về. |
+| `RECEIVED` | Application received and decoded the request. | May not have validated or executed business logic yet. |
+| `VALIDATED` | Request passed relevant input/authorization checks. | May not have committed changes yet. |
+| `ACCEPTED` | Enqueued into a queue/task per policy. | Queue may exist only in RAM. |
+| `PROCESSED` | Executed the defined processing. | Does not automatically imply durability if result is not committed. |
+| `COMMITTED` | State has been committed per transaction/durability contract. | Sending peer may **not receive the ACK** due to return-path failure. |
 
-Nếu server chỉ validate rồi gửi `ACK|id|accepted`, không được ghi tài liệu rằng “ACK đồng nghĩa đã lưu bền vững”. Muốn ACK sau durable commit, hãy thật sự chờ transaction/outbox commit hoàn tất và dùng một quy tắc nhất quán về idempotency.
+If the server only validates and then sends `ACK|id|accepted`, the documentation must not claim "ACK means durably persisted." If you want an ACK after a durable commit, actually wait for the transaction/outbox commit to complete and enforce a consistent idempotency rule.
 
-### 5.3. Tại sao TCP keepalive không phải request ACK?
+### 5.3. Why Is TCP Keepalive Not a Request ACK?
 
-TCP keepalive giúp phát hiện một số connection chết theo cấu hình hệ điều hành; nó không chứng minh một request cụ thể đã được xử lý. Tương tự, `Channel.isActive()`, `isOpen()` hay `isWritable()` chỉ phản ánh trạng thái channel theo góc nhìn Netty/transport, không thay thế ACK/request ID.
+TCP keepalive helps detect certain dead connections according to OS configuration; it does not prove a specific request was processed. Similarly, `Channel.isActive()`, `isOpen()`, or `isWritable()` only reflect channel state from Netty/transport's perspective and do not replace ACKs and request IDs.
 
-## 6. Với UDP, write success có giới hạn còn rộng hơn
+## 6. With UDP, Write Success Has Even Broader Limits
 
-UDP gửi từng datagram độc lập; nó không cung cấp cùng cơ chế retransmission/ordering tin cậy như TCP. Với một `DatagramChannel`:
+UDP sends independent datagrams; it does not provide the same reliable retransmission/ordering mechanisms as TCP. For a `DatagramChannel`:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -233,7 +233,7 @@ import io.netty.channel.socket.DatagramPacket;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 
-// Trong handler có ctx và recipient hợp lệ:
+// Inside a handler with valid ctx and recipient:
 InetSocketAddress recipient =
     new InetSocketAddress("127.0.0.1", 9000);
 
@@ -243,57 +243,57 @@ payload.writeCharSequence("PING|abc", StandardCharsets.UTF_8);
 ctx.writeAndFlush(new DatagramPacket(payload, recipient))
    .addListener(future -> {
        if (future.isSuccess()) {
-           // OS/Netty chấp nhận gửi datagram cục bộ.
-           // KHÔNG phải peer đã nhận PING.
+           // OS/Netty accepted sending the datagram locally.
+           // Does NOT mean the peer received PING.
        } else {
            ctx.close();
        }
    });
 ```
 
-Với UDP, write success thường chỉ cho biết việc gửi datagram qua local socket API thành công. Datagram vẫn có thể bị drop do mạng, firewall, receiver buffer đầy, TTL, peer offline hoặc các lý do khác. Không có một “UDP ACK mặc định”.
+With UDP, write success usually only indicates that sending the datagram via the local socket API succeeded. The datagram can still be dropped by the network, a firewall, a full receiver buffer, TTL expiration, an offline peer, or other reasons. There is no "default UDP ACK."
 
-| Kết quả | TCP | UDP |
+| Outcome | TCP | UDP |
 | --- | --- | --- |
-| Future write success | Hoàn tất ghi cục bộ theo Channel/transport. | Hoàn tất thao tác gửi datagram cục bộ. |
-| Đảm bảo ứng dụng phía nhận đã xử lý? | **Không.** | **Không.** |
-| Ranh giới message | Cần framing tầng ứng dụng. | Giữ ranh giới datagram, nhưng có thể mất/drop. |
-| Delivery/ordering tích hợp ở transport | TCP xử lý luồng có thứ tự và retransmission khi có thể. | Không bảo đảm delivery hoặc ordering. |
-| Muốn biết peer xử lý request | Cần ACK/response ứng dụng. | Cần ACK/response ứng dụng, thêm retry/loss policy nếu cần. |
+| Write future success | Local write completed per Channel/transport. | Local datagram send operation completed. |
+| Guarantees receiving application processed? | **No.** | **No.** |
+| Message boundaries | Requires application-layer framing. | Preserves datagram boundaries, but datagrams may be lost/dropped. |
+| Built-in transport delivery/ordering | TCP handles ordered stream and retransmission when possible. | No delivery or ordering guarantees. |
+| Want to know peer processed request | Needs application ACK/response. | Needs application ACK/response, plus retry/loss policy if required. |
 
-Một UDP endpoint có thể `connect()` để gắn peer mặc định, nhưng đó **không phải bắt tay TCP hoặc kiểm tra peer tồn tại**. Future success của `connect()` với UDP cũng không đồng nghĩa server UDP đã nhận message nào.
+A UDP endpoint can call `connect()` to bind a default peer, but that **is not a TCP handshake or a check that the peer exists**. A successful `connect()` future with UDP likewise does not mean the UDP server received any message.
 
-## 7. TLS và các tầng codec không biến write future thành business ACK
+## 7. TLS and Codec Layers Do Not Turn a Write Future into a Business ACK
 
-### 7.1. TLS xác thực/kênh bảo vệ, không xác nhận business commit
+### 7.1. TLS Authenticates/Protects the Channel, Not Business Commits
 
-Với TCP+TLS, `SslHandler` đặt gần HEAD để mã hóa outbound và giải mã inbound. Khi handler nghiệp vụ gọi `writeAndFlush()`, dữ liệu có thể được encode và đưa qua TLS trước khi tới socket.
+With TCP+TLS, `SslHandler` is placed near HEAD to encrypt outbound and decrypt inbound traffic. When the business handler calls `writeAndFlush()`, data may be encoded and passed through TLS before reaching the socket.
 
-**Hai future khác nhau:**
+**Two different futures:**
 
-- `SslHandler.handshakeFuture()`: báo kết quả **TLS handshake**.
-- `ChannelFuture` của `writeAndFlush(applicationMessage)`: báo kết quả **write operation**.
+- `SslHandler.handshakeFuture()`: reports the **TLS handshake** result.
+- `ChannelFuture` of `writeAndFlush(applicationMessage)`: reports the **write operation** result.
 
-Handshake thành công có thể cung cấp kênh TLS được cấu hình phù hợp; không có nghĩa đã gửi request hay nhận ACK. Write success qua TLS cũng không đồng nghĩa ứng dụng peer đã giải mã/xử lý message hoặc commit.
+A successful handshake can provide a properly configured TLS channel; it does not mean a request has been sent or an ACK received. Write success over TLS also does not mean the peer application has decrypted/processed the message or committed anything.
 
-Trong ứng dụng cần kiểm tra TLS, client phải xác minh certificate và hostname theo chính sách; server cần certificate/private key hợp lệ và xác thực client nếu giao thức yêu cầu. Không bỏ kiểm tra chứng chỉ để giảm latency rồi coi đó là một phép tối ưu write thành công.
+In applications requiring TLS verification, the client must verify certificates and hostnames according to policy; the server needs a valid certificate/private key and client authentication if required by the protocol. Never disable certificate checks to reduce latency and treat that as a "successful write optimization."
 
-### 7.2. HTTP status code là ACK ứng dụng, nhưng semantics tùy endpoint
+### 7.2. HTTP Status Codes Are Application ACKs, but Semantics Depend on the Endpoint
 
-Ví dụ HTTP/1.1 chạy trên Netty:
+For example, HTTP/1.1 running on Netty:
 
-- `writeAndFlush(httpResponse)` thành công ở server **không chứng minh HTTP client đã đọc response**.
-- HTTP client nhận status `200 OK` có thể diễn giải là endpoint xử lý request theo API contract.
-- Nhưng `200 OK` hoặc `202 Accepted` **không tự xác nhận durability hay tác vụ nền hoàn tất**; cần định nghĩa riêng trong API.
-- Nếu response thất lạc sau khi server commit transaction, client timeout rồi retry có thể gây thao tác lặp lại.
+- Successful `writeAndFlush(httpResponse)` on the server **does not prove the HTTP client read the response**.
+- An HTTP client receiving status `200 OK` can interpret that the endpoint processed the request per the API contract.
+- However, `200 OK` or `202 Accepted` **does not automatically confirm durability or that background tasks finished**; this must be explicitly defined in the API.
+- If the response is lost after the server commits the transaction, a client timeout followed by a retry can cause duplicate execution.
 
-WebSocket cũng tương tự: sending a text/binary frame và Netty write future success không phải ACK của WebSocket application. Muốn “message consumed” cần định nghĩa một message ACK với correlation ID riêng.
+WebSocket is similar: sending a text/binary frame with a successful Netty write future is not a WebSocket application ACK. If you need "message consumed," you must define an explicit ACK message with its own correlation ID.
 
-## 8. Thiết kế application ACK: ID, trạng thái, deadline và outcome không chắc chắn
+## 8. Designing Application ACKs: IDs, States, Deadlines, and Uncertain Outcomes
 
-### 8.1. Một protocol tối thiểu có correlation ID
+### 8.1. A Minimal Protocol with Correlation IDs
 
-Ta thiết kế một protocol ví dụ, dùng TCP framing `[4-byte length][UTF-8 payload]`. Nội dung logic:
+Let us design an example protocol using TCP framing `[4-byte length][UTF-8 payload]`. Logical contents:
 
 ```text
 Client -> Server:
@@ -304,39 +304,39 @@ Server -> Client:
     ERR|requestId|reason
 ```
 
-Ví dụ:
+Example:
 
 ```text
 REQ|r-2026-00042|create-report
 ACK|r-2026-00042|accepted
 ```
 
-Trong bài này, `accepted` chỉ có nghĩa **server đã kiểm tra và tiếp nhận yêu cầu trong logic demo**. Nó **không** khẳng định request được lưu bền vững, tạo báo cáo hoàn tất hoặc trạng thái được đồng bộ qua nhiều node. Muốn những nghĩa đó, cần thêm các bước thực thi/commit thật và phản hồi tương ứng.
+In this lesson, `accepted` only means **the server validated and accepted the request in demo logic**. It **does not** claim the request was durably persisted, report generation completed, or state was replicated across nodes. Achieving those meanings requires real execution/commit steps and corresponding responses.
 
-Những thành phần thiết kế bắt buộc:
+Required design components:
 
-1. **Request ID duy nhất trong phạm vi xác định:** đủ để ghép response với pending request; tránh ID trùng và khống chế độ dài/ký tự.
-2. **Trạng thái nghiệp vụ rõ ràng:** `ACCEPTED`, `PROCESSED` hay `COMMITTED` phải có contract.
-3. **Deadline/timeout:** client không giữ một pending future vô hạn.
-4. **Giới hạn in-flight:** tổng số request đang chờ ACK phải hữu hạn.
-5. **Connection lifecycle:** khi channel đóng hoặc TLS handshake thất bại, kết thúc/chuyển trạng thái pending request một cách có kiểm soát.
-6. **Retry policy:** chỉ retry theo tính idempotency, có backoff và jitter.
-7. **Deduplication:** với nghiệp vụ thay đổi trạng thái, server cần cơ chế lưu nhận diện request đã xử lý; nếu muốn bảo đảm qua restart, dữ liệu dedupe phải đủ bền vững.
-8. **Observability:** tách metrics local write success khỏi ACK received/processed và timeout.
+1. **Request ID unique within a defined scope:** sufficient to match responses with pending requests; prevent duplicate IDs and constrain length/characters.
+2. **Clear business states:** `ACCEPTED`, `PROCESSED`, or `COMMITTED` must have an explicit contract.
+3. **Deadline/timeout:** the client must not hold a pending future indefinitely.
+4. **In-flight limit:** the total number of requests awaiting ACKs must be bounded.
+5. **Connection lifecycle:** when the channel closes or TLS handshake fails, terminate/transition pending requests in a controlled manner.
+6. **Retry policy:** only retry according to idempotency, with backoff and jitter.
+7. **Deduplication:** for state-mutating operations, the server needs a mechanism to record processed request identifiers; if guarantees must survive restarts, dedupe data must be sufficiently durable.
+8. **Observability:** separate local write success metrics from ACK received/processed and timeout metrics.
 
-### 8.2. Ba outcome không nên gộp vào một boolean
+### 8.2. Three Outcomes That Should Not Be Collapsed into One Boolean
 
-| Tình huống | Write future | Application ACK | Kết luận |
+| Scenario | Write Future | Application ACK | Conclusion |
 | --- | --- | --- | --- |
-| Ghi cục bộ lỗi | Failed | Chưa có | Chưa có xác nhận thực thi; cần xử lý lỗi, không mặc định retry an toàn cho mọi nghiệp vụ. |
-| Ghi cục bộ thành công, ACK tới đúng hạn | Success | Received | Có bằng chứng peer đã thực hiện **mức việc mà ACK đại diện**. |
-| Ghi cục bộ thành công, ACK timeout | Success | Unknown | **Unknown outcome:** peer có thể chưa nhận, đã nhận, đã xử lý hoặc đã commit nhưng ACK thất lạc. |
-| Ghi cục bộ thành công rồi channel close | Success | Không có/đến muộn | Không thể suy từ close là nghiệp vụ thất bại hay thành công. |
-| ACK nhận được nhưng code ACK không cam kết durability | Success/không liên quan | `ACCEPTED` | Không được tự diễn giải thành `COMMITTED`. |
+| Local write fails | Failed | None yet | No execution confirmation; handle error, do not assume retry is safe for every operation. |
+| Local write succeeds, ACK arrives on time | Success | Received | Evidence that the peer performed **the level of work represented by the ACK**. |
+| Local write succeeds, ACK times out | Success | Unknown | **Unknown outcome:** peer may not have received it, may have received it, processed it, or committed it with a lost ACK. |
+| Local write succeeds then channel closes | Success | Missing/late | Cannot infer from close whether the business action failed or succeeded. |
+| ACK received but ACK code does not promise durability | Success/irrelevant | `ACCEPTED` | Must not be interpreted as `COMMITTED`. |
 
-**Timeout không phải bằng chứng “server chưa làm gì”.** Ví dụ một lệnh chuyển tiền được commit, nhưng response thất lạc. Nếu client gửi lại lệnh với ID mới, tiền có thể bị chuyển hai lần. Retry cần idempotency key và thiết kế deduplication/transaction phù hợp.
+**Timeout is not proof that "the server did nothing."** For example, a transfer command is committed, but the response is lost. If the client resends the command with a new ID, the money could be transferred twice. Retries require idempotency keys and proper deduplication/transaction design.
 
-### 8.3. ACK cũng có thể thất lạc
+### 8.3. ACKs Can Also Be Lost
 
 ```mermaid
 sequenceDiagram
@@ -344,29 +344,29 @@ sequenceDiagram
     participant S as Server
     participant DB as Durable storage
     C->>S: REQ|r42|update
-    Note over C: write future có thể success
-    S->>DB: Commit thay đổi cho r42
+    Note over C: write future may succeed
+    S->>DB: Commit change for r42
     DB-->>S: Commit success
-    S-->>C: ACK|r42|committed (bị mất)
-    Note over C: Hết deadline: outcome unknown
-    C->>S: Retry cùng requestId r42
-    S->>DB: Tra cứu dedupe / kết quả đã lưu
-    DB-->>S: r42 đã commit
+    S-->>C: ACK|r42|committed (lost)
+    Note over C: Deadline expires: outcome unknown
+    C->>S: Retry with same requestId r42
+    S->>DB: Look up dedupe / saved result
+    DB-->>S: r42 already committed
     S-->>C: ACK|r42|committed
 ```
 
-Đây là **mô hình thiết kế**, không phải bảo đảm tự động do Netty/TCP cung cấp. Để tái gửi an toàn, server phải lưu kết quả idempotency đủ bền vững và gắn thao tác nghiệp vụ với record dedupe một cách nguyên tử hoặc qua quy trình nhất quán tương ứng. Nếu không, retry cùng ID vẫn chưa đủ để ngăn tác dụng lặp.
+This is a **design pattern**, not an automatic guarantee provided by Netty/TCP. For safe resends, the server must persist idempotency results durably enough and bind the business operation with the dedupe record atomically or via an appropriately consistent workflow. Otherwise, retrying with the same ID is still insufficient to prevent duplicate effects.
 
-## 9. Ví dụ server Netty: ACK sau khi xử lý phần việc đã định nghĩa
+## 9. Netty Server Example: ACK After Performing the Defined Work
 
-Để tập trung vào write vs ACK, ví dụ server TCP sau chỉ **kiểm tra và chấp nhận thông điệp trong bộ nhớ**, sau đó gửi `ACK|requestId|accepted`. Nó không có DB hay durable commit; do đó ACK không tuyên bố điều gì vượt mức đó.
+To focus on write vs. ACK, the following TCP server example only **validates and accepts the message in memory**, then sends `ACK|requestId|accepted`. It has no database or durable commit; hence the ACK makes no claim beyond that level.
 
-Pipeline dùng:
+Pipeline used:
 
-- `LengthFieldBasedFrameDecoder`: đọc một frame đầy đủ, bỏ 4 byte length header.
-- `StringDecoder(UTF-8)`: biến payload `ByteBuf` thành `String`.
-- `LengthFieldPrepender(4)` và `StringEncoder`: mã hóa response outbound.
-- `SimpleChannelInboundHandler<String>`: xử lý request không blocking.
+- `LengthFieldBasedFrameDecoder`: reads a complete frame, stripping the 4-byte length header.
+- `StringDecoder(UTF-8)`: turns the payload `ByteBuf` into a `String`.
+- `LengthFieldPrepender(4)` and `StringEncoder`: encodes outbound responses.
+- `SimpleChannelInboundHandler<String>`: handles requests without blocking.
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -424,8 +424,8 @@ public final class AckDemoServer {
                                             || !"REQ".equals(parts[0])
                                             || !parts[1].matches(
                                                   "[A-Za-z0-9_-]{1,64}")) {
-                                        // Đầu vào không hợp lệ, tránh
-                                        // phát ACK gây hiểu nhầm.
+                                        // Invalid input, avoid emitting
+                                        // a misleading ACK.
                                         ctx.close();
                                         return;
                                     }
@@ -433,8 +433,8 @@ public final class AckDemoServer {
                                     String requestId = parts[1];
                                     String payload = parts[2];
 
-                                    // Demo: chỉ validate/accept cục bộ,
-                                    // KHÔNG có durable processing.
+                                    // Demo: local validation/accept only,
+                                    // NO durable processing.
                                     boolean accepted =
                                         !payload.isEmpty()
                                         && payload.length() <= 32_768;
@@ -446,8 +446,8 @@ public final class AckDemoServer {
                                     ctx.writeAndFlush(response)
                                        .addListener(future -> {
                                            if (future.isSuccess()) {
-                                               // Chỉ ghi WRITE_SUCCESS.
-                                               // Không biết client đã nhận.
+                                               // Record WRITE_SUCCESS only.
+                                               // Unknown whether client received.
                                            } else {
                                                ctx.close();
                                            }
@@ -458,7 +458,7 @@ public final class AckDemoServer {
                                 public void exceptionCaught(
                                         ChannelHandlerContext ctx,
                                         Throwable cause) {
-                                    // Log có giới hạn trong ứng dụng thật.
+                                    // Use bounded logging in real apps.
                                     cause.printStackTrace();
                                     ctx.close();
                                 }
@@ -467,7 +467,7 @@ public final class AckDemoServer {
                     }
                 })
                 .bind("127.0.0.1", 9090)
-                .sync().channel(); // Chỉ main thread được chờ.
+                .sync().channel(); // Only main thread may block.
 
             listening.closeFuture().sync();
         } finally {
@@ -479,20 +479,20 @@ public final class AckDemoServer {
 }
 ```
 
-**Giới hạn demo:**
+**Demo limitations:**
 
-- Chưa có TLS, authentication, authorization, idempotency store, rate limit, heartbeat hoặc xử lý quá tải đầy đủ.
-- `accepted` chỉ là validation trong handler, **không** đảm bảo kết quả lưu bền vững hay xử lý nghiệp vụ có hiệu lực.
-- Server có thể ghi ACK cục bộ thành công rồi client ngắt trước khi đọc; listener của write **không** cho biết phản hồi đã đến client.
-- `payload.length()` đếm UTF-16 code units của Java String, khác byte UTF-8; frame decoder đã giới hạn byte inbound, nhưng production còn cần quy tắc giới hạn rõ cho cả payload byte và outbound.
-- `split("\\|", 3)` giữ phần payload có dấu `|`; nếu protocol thực phải cho phép dữ liệu nhị phân hoặc escape ký tự, nên dùng schema/codec nghiêm ngặt hơn thay vì tự tách chuỗi.
-- `sync()` chỉ ở main thread để chờ khởi động/shutdown; không gọi trong callback EventLoop.
+- No TLS, authentication, authorization, idempotency store, rate limiting, heartbeat, or full overload handling yet.
+- `accepted` is only validation in the handler; it **does not** guarantee durable persistence or effective business execution.
+- The server may write the ACK locally and succeed, only for the client to disconnect before reading it; the write listener **does not** indicate the response reached the client.
+- `payload.length()` counts Java String UTF-16 code units, unlike UTF-8 bytes; the frame decoder bounds inbound bytes, but production also needs clear size limits for both payload bytes and outbound traffic.
+- `split("\\|", 3)` preserves `|` inside the payload; if a real protocol must allow binary data or escaped characters, use a stricter schema/codec rather than manual string splitting.
+- `sync()` is only on the main thread waiting for startup/shutdown; never call it inside an EventLoop callback.
 
-## 10. Ví dụ client: tách write future và application ACK bằng pending map
+## 10. Client Example: Separating Write Future and Application ACK with a Pending Map
 
-### 10.1. Một Future khác phải đại diện cho ACK nghiệp vụ
+### 10.1. Another Future Must Represent the Business ACK
 
-Để ứng dụng client biết server đã gửi ACK tương ứng request ID, cần có **pending state**, không chỉ Netty write future. Mô hình:
+For the client application to know the server sent an ACK matching a request ID, it needs **pending state**, not just the Netty write future. Model:
 
 ```text
 request(id)
@@ -507,11 +507,11 @@ request(id)
             └── channelInactive  → completeExceptionally(...)
 ```
 
-**Quan trọng:** hai future khác nhau vì theo dõi **hai sự kiện khác nhau**.
+**Important:** the two futures are distinct because they track **two different events**.
 
-### 10.2. Handler theo dõi ACK có giới hạn số request chờ
+### 10.2. ACK-Tracking Handler with a Bounded Pending Request Count
 
-Ví dụ dưới đây giả định pipeline client đã có framing và `StringDecoder/StringEncoder` tương ứng với server. Mọi thay đổi `pending` được đưa về executor của context để giữ state nhất quán cho một Channel.
+The example below assumes the client pipeline already has framing and `StringDecoder/StringEncoder` matching the server. All mutations to `pending` are dispatched onto the context's executor to keep per-Channel state consistent.
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -549,8 +549,8 @@ public final class AckClientHandler
         this.context = ctx;
     }
 
-    // Chỉ gọi khi handler đã được add vào một Channel.
-    // id phải duy nhất đối với các request đang chờ trên Channel này.
+    // Call only after the handler has been added to a Channel.
+    // id must be unique among in-flight requests on this Channel.
     public CompletableFuture<String> request(
             String id, String payload) {
         CompletableFuture<String> result = new CompletableFuture<>();
@@ -592,7 +592,7 @@ public final class AckClientHandler
                 Pending item = new Pending(result, timer);
                 pending.put(id, item);
 
-                // Write future KHÁC future của application ACK.
+                // Write future IS DIFFERENT from the application ACK future.
                 ctx.writeAndFlush("REQ|" + id + "|" + payload)
                    .addListener(write -> {
                        if (!write.isSuccess()) {
@@ -620,7 +620,7 @@ public final class AckClientHandler
             ChannelHandlerContext ctx, String message) {
         String[] parts = message.split("\\|", 3);
         if (parts.length != 3) {
-            return; // Production nên log/protocol-error có giới hạn.
+            return; // Production should log/track protocol errors boundedly.
         }
 
         String kind = parts[0];
@@ -631,7 +631,7 @@ public final class AckClientHandler
 
         Pending item = pending.remove(id);
         if (item == null) {
-            // ACK đến muộn, ID lạ hoặc đã timeout.
+            // Late ACK, unknown ID, or already timed out.
             return;
         }
 
@@ -657,19 +657,19 @@ public final class AckClientHandler
 }
 ```
 
-Những giới hạn cần xử lý khi đưa vào production:
+Limitations to address before going to production:
 
-1. **Đây là ví dụ dạy mô hình, không phải client production hoàn chỉnh.** Cần kết nối/đóng với lifecycle riêng, TLS readiness, xác thực, input limits, retry có điều kiện và logging/metrics.
-2. `pending` giới hạn **theo Channel**, không phải hạn mức toàn bộ process hoặc mỗi tenant; cần quota khác ở hệ thống nhiều connection.
-3. `result.complete(...)` có thể kích hoạt các callback `CompletableFuture` đồng bộ trên EventLoop. Người dùng API nên dùng `whenCompleteAsync(..., boundedBusinessExecutor)` khi callback làm việc nặng; không chạy JDBC/blocking trong callback này.
-4. Khi ACK timeout, kết quả phải được xem là **unknown**, không phải “server chưa xử lý”. Nếu client retry, cần idempotency và xử lý trùng request ID.
-5. Việc giữ ID ngắn, validate payload và bảo vệ protocol parsing khỏi input độc hại vẫn rất quan trọng.
-6. Khi nhiều request được xử lý song song, ACK có thể đến không theo thứ tự gửi: map theo request ID giải quyết correlation, không bảo đảm ordering nghiệp vụ.
-7. `write.isSuccess()` không khiến `result` hoàn tất; **chỉ ACK/ERR inbound mới hoàn tất theo semantics ứng dụng**, hoặc failure/timeout/close làm kết quả thất bại/unknown.
+1. **This is a teaching example, not a complete production client.** It needs connection/closing with its own lifecycle, TLS readiness, authentication, input limits, conditional retry, and logging/metrics.
+2. `pending` is bounded **per Channel**, not across the entire process or per tenant; multi-connection systems need additional quotas.
+3. `result.complete(...)` can trigger `CompletableFuture` callbacks synchronously on the EventLoop. API callers should use `whenCompleteAsync(..., boundedBusinessExecutor)` when callbacks do heavy work; never run blocking JDBC inside this callback.
+4. When an ACK times out, the outcome must be treated as **unknown**, not "server did not process." If the client retries, idempotency and duplicate request ID handling are required.
+5. Keeping IDs short, validating payloads, and protecting protocol parsing from malicious input remain critical.
+6. When multiple requests are processed concurrently, ACKs may arrive out of send order: the request ID map solves correlation, not business ordering.
+7. `write.isSuccess()` does not complete `result`; **only an inbound ACK/ERR completes it with application semantics**, or failure/timeout/close marks the outcome failed/unknown.
 
-### 10.3. Khởi tạo pipeline tương thích cho client
+### 10.3. Initializing a Compatible Pipeline for the Client
 
-Trong `ChannelInitializer<SocketChannel>` của `Bootstrap`:
+Inside `Bootstrap`'s `ChannelInitializer<SocketChannel>`:
 
 ```java
 AckClientHandler tracker = new AckClientHandler();
@@ -683,26 +683,26 @@ ch.pipeline().addLast(
     new StringEncoder(StandardCharsets.UTF_8));
 ch.pipeline().addLast(tracker);
 
-// Sau khi Channel đã active và nếu TLS thì handshake thành công:
+// After the Channel is active and, if TLS is used, handshake succeeds:
 CompletableFuture<String> appAck =
     tracker.request("r42", "create-report");
 
 appAck.whenCompleteAsync((status, error) -> {
     if (error == null) {
-        // Chỉ biết status server ACK theo contract.
+        // Only know the ACK status per contract.
     } else {
-        // Điều tra failed/unknown và retry theo idempotency.
+        // Investigate failed/unknown and retry per idempotency.
     }
 }, boundedBusinessExecutor);
 ```
 
-Đây là **snippet lắp ghép**: biến `ch`, `boundedBusinessExecutor` và thời điểm gọi request được ứng dụng cung cấp. Không gọi `request()` trong `initChannel()` trước khi kết nối active; callback send sẽ trả failure khi channel inactive.
+This is a **wiring snippet**: the variables `ch`, `boundedBusinessExecutor`, and the timing of calling `request` are provided by the application. Do not call `request()` inside `initChannel()` before the connection is active; the send callback will fail when the channel is inactive.
 
-## 11. ChannelPromise: ai có trách nhiệm hoàn tất future trong outbound handler?
+## 11. ChannelPromise: Who Is Responsible for Completing the Future in an Outbound Handler?
 
-### 11.1. Future để quan sát, Promise để hoàn tất
+### 11.1. Future for Observing, Promise for Completing
 
-Trong Netty, `ChannelFuture` biểu diễn kết quả thao tác; `ChannelPromise` mở rộng future bằng khả năng **đánh dấu thành công/thất bại**. Một outbound handler tùy biến nhận `ChannelPromise promise` trong callback:
+In Netty, `ChannelFuture` represents the result of an operation; `ChannelPromise` extends the future with the ability to **mark success/failure**. A custom outbound handler receives `ChannelPromise promise` in its callback:
 
 ```java
 @Override
@@ -712,14 +712,14 @@ public void write(ChannelHandlerContext ctx,
 }
 ```
 
-Một quy tắc quan trọng:
+An important rule:
 
-- Nếu **forward message**, gọi `ctx.write(msg, promise)` để giữ cùng promise, cho handler phía trước và transport hoàn tất khi thích hợp.
-- Nếu **chủ động loại bỏ message**, handler phải release object reference-counted còn thuộc mình và hoàn tất/fail promise theo contract, không giữ future treo.
-- Nếu **xử lý bất đồng bộ nội bộ**, phải quản lý ownership và completion chính xác, tránh complete promise sớm khi công việc thật chưa xong.
-- **Không** gọi `ctx.channel().write(msg)` bên trong chính outbound `write` để forward: thao tác đó khởi phát từ TAIL, có thể đi vào chính handler lần nữa và phá promise gốc.
+- If **forwarding the message**, call `ctx.write(msg, promise)` to pass along the same promise so earlier handlers and the transport can complete it appropriately.
+- If **actively dropping the message**, the handler must release any reference-counted object it still owns and complete/fail the promise per contract, rather than leaving the future hanging.
+- If **processing asynchronously internally**, manage ownership and completion accurately, avoiding completing the promise early before the real work finishes.
+- **Do not** call `ctx.channel().write(msg)` inside outbound `write` itself to forward: that operation starts from TAIL, can re-enter the same handler, and breaks the original promise.
 
-### 11.2. Ví dụ chặn outbound payload quá lớn
+### 11.2. Example Blocking an Oversized Outbound Payload
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -738,32 +738,32 @@ public final class OutboundLimitHandler
                       Object msg, ChannelPromise promise) {
         if (msg instanceof ByteBuf
                 && ((ByteBuf) msg).readableBytes() > MAX_BYTES) {
-            // Handler đã giữ message, không chuyển tiếp.
+            // Handler kept the message and does not forward it.
             ReferenceCountUtil.release(msg);
             promise.tryFailure(
                 new IllegalArgumentException("payload too large"));
             return;
         }
 
-        // Để upstream encoder/transport xử lý và hoàn tất promise.
+        // Let upstream encoder/transport process and complete the promise.
         ctx.write(msg, promise);
     }
 }
 ```
 
-Nếu handler này được đặt **sau StringEncoder** trên đường outbound, nó có thể nhận `String` thay vì `ByteBuf`; điều kiện `instanceof ByteBuf` không bảo vệ payload cuối. Hãy sắp xếp đúng pipeline và kiểm thử **kiểu message tại điểm kiểm tra**.
+If this handler is placed **after StringEncoder** on the outbound path, it may receive a `String` instead of a `ByteBuf`; the `instanceof ByteBuf` check would not guard the final payload. Order the pipeline properly and test the **message type at the inspection point**.
 
-### 11.3. Kết quả write từ nhiều outbound message
+### 11.3. Write Results from Multiple Outbound Messages
 
-Một encoder có thể biến một message thành nhiều `ByteBuf` outbound (ví dụ length header và payload). Netty có cơ chế phối hợp promise cho các đường encoder được thiết kế phù hợp; nếu tự viết outbound handler tách một write thành nhiều write, phải bảo đảm promise gốc **chỉ hoàn tất đúng theo contract sau khi các phần cần thiết được xử lý**. Không gọi `promise.setSuccess()` ngay khi chỉ vừa enqueue một phần rồi bỏ qua failure của phần còn lại.
+An encoder can transform one message into multiple outbound `ByteBuf`s (for instance, a length header and a payload). Netty has promise coordination mechanisms for properly designed encoder paths; if you write a custom outbound handler splitting one write into multiple writes, ensure the original promise **only completes per contract after all required parts are handled**. Do not call `promise.setSuccess()` immediately after enqueuing just one part while ignoring failures of the remaining parts.
 
-Nhưng kể cả khi toàn bộ message thành phần ghi thành công, **vẫn chưa thể suy ra application ACK**.
+Yet even when all constituent messages are written successfully, **an application ACK still cannot be inferred**.
 
-## 12. ByteBuf ownership: future success không thay thế release đúng
+## 12. ByteBuf Ownership: Future Success Does Not Replace Proper Release
 
-### 12.1. Ai sở hữu outbound buffer?
+### 12.1. Who Owns the Outbound Buffer?
 
-Một `ByteBuf` cấp phát mới thường có `refCnt() == 1`. Khi ứng dụng **chuyển quyền sở hữu** buffer vào một lời gọi outbound được Netty tiếp nhận, pipeline/transport chịu trách nhiệm release theo contract sau khi xử lý. Không tự release cùng reference ngay sau `writeAndFlush(buf)`.
+A newly allocated `ByteBuf` normally has `refCnt() == 1`. When the application **transfers ownership** of the buffer into an outbound call accepted by Netty, the pipeline/transport becomes responsible for releasing it per contract after processing. Do not release the same reference immediately after `writeAndFlush(buf)`.
 
 ```java
 ByteBuf buf = ctx.alloc().buffer();
@@ -771,19 +771,19 @@ buf.writeBytes(new byte[] { 1, 2, 3 });
 
 ctx.writeAndFlush(buf).addListener(future -> {
     if (!future.isSuccess()) {
-        // Ghi log/metrics xử lý lỗi.
+        // Log/record metrics for error handling.
     }
 });
 
-// KHÔNG gọi buf.release() ở đây: đã chuyển ownership outbound.
-// KHÔNG retain vô hạn chỉ vì cần đợi peer nhận.
+// DO NOT call buf.release() here: outbound ownership was transferred.
+// DO NOT retain indefinitely just to wait for peer receipt.
 ```
 
-Nếu ứng dụng cấp phát rồi xảy ra exception **trước khi chuyển ownership hợp lệ**, phải cleanup buffer còn thuộc mình theo contract của code path. Nếu một outbound handler chủ động drop message, nó phải xử lý release/fail promise như ở mục 11.2.
+If the application allocates a buffer and an exception occurs **before transferring ownership validly**, it must clean up the buffer it still owns per that code path's contract. If an outbound handler actively drops a message, it must handle release and promise failure as in section 11.2.
 
-### 12.2. Echo inbound buffer: auto-release và retain
+### 12.2. Echoing an Inbound Buffer: Auto-Release and Retain
 
-`SimpleChannelInboundHandler<ByteBuf>` mặc định tự release inbound message sau `channelRead0()`. Nếu echo lại cùng vùng nhớ:
+`SimpleChannelInboundHandler<ByteBuf>` by default auto-releases the inbound message after `channelRead0()`. If echoing the same memory region:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -796,31 +796,31 @@ public final class EchoBytes
     @Override
     protected void channelRead0(
             ChannelHandlerContext ctx, ByteBuf input) {
-        // Giữ thêm một reference cho outbound.
+        // Retain an extra reference for outbound.
         ctx.writeAndFlush(input.retain());
-        // Input reference ban đầu do handler cha auto-release.
+        // Original input reference is auto-released by parent handler.
     }
 }
 ```
 
-Không dùng `ctx.writeAndFlush(input)` mà không retain nếu callback sẽ auto-release input trước khi outbound thực sự sử dụng reference. Đồng thời, không gọi release lần hai sau retain trong handler mặc định. Khi chuyển `ByteBuf` sang executor bất đồng bộ, dùng copy hoặc retain/retainedDuplicate kèm release rõ ràng cả nhánh failure và rejection.
+Do not call `ctx.writeAndFlush(input)` without retaining if the callback will auto-release `input` before outbound actually uses the reference. At the same time, do not call release a second time after retaining in the default handler. When passing a `ByteBuf` to an asynchronous executor, use a copy or `retain`/`retainedDuplicate` paired with explicit release on both failure and rejection branches.
 
-### 12.3. Không giữ ByteBuf để chờ ACK nếu không cần
+### 12.3. Do Not Hold Onto a ByteBuf Waiting for an ACK Unnecessarily
 
-Để theo dõi application ACK, thường chỉ cần giữ **request ID, deadline, thông tin retry/idempotency và trạng thái logic**. Không cần giữ nguyên direct `ByteBuf` đã gửi cho tới khi peer phản hồi. Giữ buffer quá lâu vì nhầm write future với ACK có thể gây:
+To track an application ACK, you normally only need to keep **the request ID, deadline, retry/idempotency metadata, and logical state**. You do not need to keep the original direct `ByteBuf` that was sent until the peer replies. Holding buffers too long because of confusing write future with ACK can cause:
 
-- Direct memory tăng và pool không thể tái sử dụng vùng nhớ.
-- Tăng áp lực GC hoặc leak nếu retain mà không release.
-- Backlog lớn khi peer chậm, dù socket outbound đã hoàn tất từng write.
-- Khó xử lý timeout và shutdown.
+- Direct memory growth and inability of the pool to reuse memory regions.
+- Increased GC pressure or leaks if retained without releasing.
+- Large backlogs when peers are slow, even though the outbound socket completed each write.
+- Difficulty handling timeouts and shutdown.
 
-Khi cần retry, có thể lưu **payload ở dạng domain object hoặc byte[] immutable có giới hạn**, tuân chính sách bộ nhớ, rồi encode lại với `ByteBuf` mới. Không giữ reference-counted buffer bất định chỉ vì “đang đợi ACK”.
+When retries are needed, you can store the **payload as a domain object or bounded immutable `byte[]`**, obeying memory policy, and re-encode into a fresh `ByteBuf`. Do not hold reference-counted buffers indefinitely simply because you are "waiting for an ACK."
 
-## 13. Backpressure và outbound queue: có write success nhưng hệ thống vẫn quá tải
+## 13. Backpressure and Outbound Queues: Writes Succeed Yet the System Overloads
 
-### 13.1. Pending write không có nghĩa remote đang đọc kịp
+### 13.1. Pending Writes Do Not Mean the Remote Side Is Reading Fast Enough
 
-Nếu peer đọc rất chậm, outbound buffer trong Netty/kernel có thể tích tụ. Channel có thể chuyển sang `isWritable() == false` khi pending outbound bytes vượt `WriteBufferWaterMark`:
+If a peer reads very slowly, the outbound buffer in Netty/the kernel can build up. The Channel can transition to `isWritable() == false` when pending outbound bytes exceed `WriteBufferWaterMark`:
 
 ```java
 serverBootstrap.childOption(
@@ -828,48 +828,48 @@ serverBootstrap.childOption(
     new WriteBufferWaterMark(64 * 1024, 256 * 1024));
 ```
 
-Chỉ đặt watermark **không tự ngăn** ứng dụng gọi `writeAndFlush()` thêm hàng nghìn lần. Phải dùng tín hiệu `channelWritabilityChanged()` và chính sách giảm tốc/bounded queue, request in-flight limit, timeout và xử lý slow consumer.
+Simply setting a watermark **does not automatically stop** the application from calling `writeAndFlush()` thousands more times. You must act on `channelWritabilityChanged()` signals and enforce throttling/bounded queues, in-flight request limits, timeouts, and slow-consumer handling.
 
-Một hệ thống không được phép đánh dấu toàn bộ request là “đã giao thành công” chỉ vì từng write future cuối cùng có success. Nó còn cần metrics tách riêng ACK, retry, timeout và response chưa được ứng dụng peer xác nhận.
+A system must never mark all requests as "successfully delivered" just because each individual write future eventually succeeded. It also needs separate metrics for ACKs, retries, timeouts, and responses unconfirmed by the peer application.
 
-### 13.2. Hai loại backlog khác nhau
+### 13.2. Two Different Kinds of Backlog
 
-| Backlog | Nằm ở đâu? | Giải pháp |
+| Backlog | Where Does It Live? | Solution |
 | --- | --- | --- |
-| **Outbound pending writes** | Netty Channel outbound buffer/kernel socket. | `isWritable()`, watermarks, giới hạn producer và timeout. |
-| **Application pending ACK** | Map/queue request ID đang chờ peer phản hồi. | `MAX_PENDING`, deadline, retry/idempotency, cleanup khi close. |
-| **Business executor queue** | Pool xử lý JDBC/SDK/CPU nặng. | Bounded worker queue, admission control và circuit breaker. |
+| **Outbound pending writes** | Netty Channel outbound buffer/kernel socket. | `isWritable()`, watermarks, producer limits, and timeouts. |
+| **Application pending ACKs** | Map/queue of request IDs awaiting peer responses. | `MAX_PENDING`, deadlines, retry/idempotency, cleanup on close. |
+| **Business executor queue** | Pool running heavy JDBC/SDK/CPU work. | Bounded worker queue, admission control, and circuit breaker. |
 
-Ba backlog trên có thể cùng tồn tại và tăng theo các nguyên nhân khác nhau. `WRITE_BUFFER_WATER_MARK` không giới hạn map pending ACK, cũng như giới hạn map pending ACK không đảm bảo outbound không phình ra nếu response rất lớn.
+These three backlogs can coexist and grow for different reasons. `WRITE_BUFFER_WATER_MARK` does not bound the pending ACK map, nor does bounding the pending ACK map ensure outbound memory won't balloon if responses are very large.
 
-### 13.3. Đừng giải quyết writable=false bằng sleep
+### 13.3. Never Solve writable=false with Sleep
 
-`Thread.sleep()`, `Future.get()` hay `ChannelFuture.sync()` trong callback của `EventLoop` sẽ chặn I/O của nhiều Channel cùng loop, có thể làm backlog tệ hơn. Đợi writability bằng cơ chế callback/scheduling nhẹ, không block thread I/O.
+`Thread.sleep()`, `Future.get()`, or `ChannelFuture.sync()` inside an `EventLoop` callback blocks I/O for multiple Channels on the same loop and can worsen the backlog. Wait for writability using lightweight callbacks/scheduling, never by blocking the I/O thread.
 
-## 14. Observability: đặt tên metric theo điều thật sự đã đo
+## 14. Observability: Name Metrics After What Was Actually Measured
 
-Một số metric nên tách biệt:
+Metrics that should be kept distinct:
 
-| Metric | Đo gì? | Không được diễn giải thành |
+| Metric | What Does It Measure? | Must Not Be Interpreted As |
 | --- | --- | --- |
-| `outbound_write_attempt_total` | Số lần ứng dụng cố ghi. | Số message đã đến peer. |
-| `outbound_write_success_total` | Future write hoàn tất thành công. | Số request đã được peer xử lý. |
-| `outbound_write_failure_total` | Future write thất bại. | Số request chắc chắn chưa bao giờ tác động tới peer. |
-| `application_ack_received_total` | Số ACK hợp lệ nhận được theo request ID. | Số durable commits nếu ACK chỉ nghĩa accepted. |
-| `application_ack_timeout_total` | Số deadline hết mà chưa có ACK. | Số request chắc chắn thất bại tại remote. |
-| `pending_ack_count` | Số request còn chờ kết quả logic. | Kích thước Netty outbound queue. |
-| `outbound_pending_bytes` | Byte đang chờ ghi ở tầng Netty theo metric khả dụng. | Số byte remote chưa đọc. |
-| `channel_non_writable_events_total` | Số lần nhận tín hiệu backpressure. | Số packet bị mất. |
+| `outbound_write_attempt_total` | Number of times the application attempted to write. | Number of messages that reached the peer. |
+| `outbound_write_success_total` | Write futures completed successfully. | Number of requests processed by the peer. |
+| `outbound_write_failure_total` | Write futures that failed. | Number of requests guaranteed never to have affected the peer. |
+| `application_ack_received_total` | Number of valid ACKs received matching a request ID. | Number of durable commits if the ACK only means accepted. |
+| `application_ack_timeout_total` | Number of deadlines expired without an ACK. | Number of requests guaranteed failed on the remote side. |
+| `pending_ack_count` | Number of requests still awaiting a logical outcome. | Size of the Netty outbound queue. |
+| `outbound_pending_bytes` | Bytes pending write at the Netty layer per available metric. | Bytes unread by the remote side. |
+| `channel_non_writable_events_total` | Number of times backpressure signals were received. | Number of lost packets. |
 
-Nên đo thêm **success throughput** và latency p50/p95/p99 tại client **từ lúc gửi request tới lúc nhận ACK có semantics mong muốn**, số lần retry, duplicated request, connection resets, direct memory, heap, queue depth và event loop lag. Đối với giao thức không có ACK, phải ghi rõ metric “send completed” là **send ở tầng cục bộ**, không gắn nhãn “delivered”.
+Also measure **success throughput** and p50/p95/p99 latency on the client **from sending the request to receiving an ACK with the desired semantics**, as well as retry counts, duplicate requests, connection resets, direct memory, heap, queue depth, and event loop lag. For protocols without ACKs, explicitly label "send completed" metrics as **local-layer send**, never "delivered."
 
-Một ví dụ: 10.000 write success/s, nhưng chỉ 8.500 application ACK/s. Chưa đủ dữ kiện để kết luận mất 15% gói: có thể còn pending, ACK trễ, timeout, server từ chối hoặc client không đọc/parse. Cần đo cửa sổ thời gian, request ID, deadline và các trạng thái terminal của từng request để phân loại chính xác.
+An example: 10,000 write successes/s, but only 8,500 application ACKs/s. That is not enough data to conclude 15% packet loss: some may still be pending, ACKs delayed, timed out, rejected by the server, or unread/unparsed by the client. You need time windows, request IDs, deadlines, and terminal request states to classify accurately.
 
-## 15. Kiểm thử với EmbeddedChannel: local write success ≠ business ACK
+## 15. Testing with EmbeddedChannel: Local Write Success ≠ Business ACK
 
-`EmbeddedChannel` chạy pipeline trong bộ nhớ; nó đặc biệt phù hợp để kiểm tra **đường write và future** độc lập với **ACK inbound**. Không có TCP socket thực, nên không dùng nó để suy ra retransmission, TCP ACK ở kernel, latency của NIC hay UDP loss.
+`EmbeddedChannel` runs the pipeline in memory; it is especially suited to testing **the write path and futures** independently of **inbound ACKs**. There is no real TCP socket, so do not use it to infer retransmission, kernel TCP ACKs, NIC latency, or UDP packet loss.
 
-### 15.1. Test: write hoàn tất trước khi có ACK
+### 15.1. Test: Write Completes Before Any ACK Arrives
 
 ```java
 import io.netty.channel.ChannelFuture;
@@ -907,10 +907,10 @@ public class AckIsNotWriteFutureTest {
             channel.runPendingTasks();
 
             assertTrue(localWrite.isSuccess()); // Local embedded write.
-            assertFalse(appAck.isDone());       // Chưa có ACK inbound.
+            assertFalse(appAck.isDone());       // No inbound ACK yet.
             assertEquals("REQ|r42|hello", channel.readOutbound());
 
-            // Chỉ khi inbound nhận ACK đúng request mới xong.
+            // Only finishes when inbound receives the matching ACK.
             channel.writeInbound("ACK|r42|accepted");
             assertTrue(appAck.isDone());
             assertEquals("accepted", appAck.join());
@@ -921,9 +921,9 @@ public class AckIsNotWriteFutureTest {
 }
 ```
 
-**Giải thích:** `EmbeddedChannel.writeAndFlush` ở đây hoàn tất thao tác outbound **trong bộ nhớ**; client không nhận socket byte nào ngoài phạm vi test. Kết quả `appAck` là một future khác, chỉ được hoàn thành khi inbound handler nhận thông điệp ACK phù hợp. Đây là bằng chứng về **contract của code**, không phải benchmark hoặc xác nhận TCP delivery.
+**Explanation:** `EmbeddedChannel.writeAndFlush` here completes the outbound operation **in memory**; no client receives socket bytes outside the test scope. The `appAck` outcome is a separate future, completed only when the inbound handler receives the matching ACK message. This is evidence of **the code's contract**, not a benchmark or proof of TCP delivery.
 
-### 15.2. Test: outbound handler có thể fail promise
+### 15.2. Test: Outbound Handler Can Fail the Promise
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -970,7 +970,7 @@ class FailedWritePromiseTest {
             assertTrue(written.isDone());
             assertFalse(written.isSuccess());
             assertNotNull(written.cause());
-            assertEquals(0, payload.refCnt()); // Handler đã release.
+            assertEquals(0, payload.refCnt()); // Handler released it.
         } finally {
             channel.finishAndReleaseAll();
         }
@@ -978,94 +978,94 @@ class FailedWritePromiseTest {
 }
 ```
 
-Test cố ý chặn một message outbound. Handler không forward nên nó phải **release reference-counted input** và **fail promise**; không để future treo. Trong production, lỗi write cũng phải được xử lý qua metrics, cleanup và retry policy.
+The test intentionally blocks an outbound message. Because the handler does not forward it, it must **release the reference-counted input** and **fail the promise**; never leave the future hanging. In production, write errors must also be handled via metrics, cleanup, and retry policy.
 
-### 15.3. Những phép thử cần làm thêm
+### 15.3. Additional Tests Worth Writing
 
-1. `write(msg)` chưa flush, sau đó flush và quan sát future/queue theo implementation.
-2. Server đã gửi ACK nhưng client không xử lý inbound trước deadline.
-3. Client nhận ACK sai request ID, ACK trùng hoặc ACK tới sau timeout.
-4. TCP connection đóng trước khi ACK; tất cả pending request được cleanup.
-5. Server commit thành công nhưng response ACK thất lạc; retry cùng idempotency key không tạo tác dụng lặp.
-6. Peer đọc chậm, `isWritable()` chuyển trạng thái và producer có điều tiết đúng.
-7. `SimpleChannelInboundHandler<ByteBuf>` echo bằng retain, receiver/test release đúng.
-8. TLS handshake lỗi/thành công và việc ghi application data ở thời điểm hợp lệ.
-9. UDP datagram mất, trễ hoặc đảo thứ tự trong test mô phỏng protocol.
-10. Outbound encoder tạo nhiều `ByteBuf`, future của message gốc vẫn được hoàn tất theo contract và không leak.
+1. `write(msg)` without flushing, then flush and observe the future/queue per implementation.
+2. Server sent the ACK, but the client does not process inbound before the deadline.
+3. Client receives an ACK with the wrong request ID, duplicate ACK, or an ACK arriving after timeout.
+4. TCP connection closes before ACK; all pending requests are cleaned up.
+5. Server commits successfully, but the ACK response is lost; retry with the same idempotency key produces no duplicate effect.
+6. Slow-reading peer, `isWritable()` toggles state, and producer throttles properly.
+7. `SimpleChannelInboundHandler<ByteBuf>` echoes with `retain`, and receiver/test releases properly.
+8. TLS handshake failure/success and writing application data at the valid time.
+9. UDP datagram loss, delay, or reordering in a protocol simulation test.
+10. Outbound encoder produces multiple `ByteBuf`s; the original message's future still completes per contract without leaks.
 
-Cần **integration test bằng TCP/UDP socket thật** để quan sát đóng kết nối, timeout, TLS và hành vi network/OS; `EmbeddedChannel` không chứng minh được hệ thống sẽ phân phối dữ liệu thành công trong một mạng không ổn định.
+Real **TCP/UDP socket integration tests** are required to observe connection closure, timeouts, TLS, and actual network/OS behavior; `EmbeddedChannel` does not prove the system will deliver data reliably over an unstable network.
 
-## 16. Các lỗi triển khai thường gặp
+## 16. Common Implementation Mistakes
 
-| Sai lầm | Tại sao sai? | Cách khắc phục |
+| Mistake | Why Is It Wrong? | Fix |
 | --- | --- | --- |
-| Tăng `business_success_total` khi `writeFuture.isSuccess()` | Chỉ biết ghi cục bộ hoàn tất. | Tăng metric business sau ACK đúng semantics. |
-| Gọi `writeAndFlush()` rồi đóng channel ngay và coi dữ liệu đã tới | Close có thể xảy ra khi còn pending bytes; write success vẫn không có business ACK. | Ít nhất đóng sau write future nếu contract cần; ACK/deadline nếu cần xác nhận nghiệp vụ. |
-| Dùng TCP ACK của kernel thay cho application ACK | TCP ACK không biết logic/commit của application. | Thiết kế ACK có request ID và trạng thái. |
-| UDP write success được ghi là delivered | UDP có thể drop mà sender không biết. | ACK/timeout/loss metric ở tầng protocol. |
-| ACK=accepted nhưng tài liệu tuyên bố durable | Server chưa commit dữ liệu bền vững. | Đặt tên trạng thái chính xác; ACK sau commit nếu thực sự cần. |
-| Timeout rồi retry thao tác non-idempotent với ID mới | Remote có thể đã commit trước khi ACK mất. | Idempotency key, dedupe bền vững, điều tra unknown outcome. |
-| `ChannelFuture.sync()` trong handler | EventLoop bị block hoặc phát hiện deadlock. | `addListener()`/callback, worker bounded cho việc blocking. |
-| Outbound handler drop message nhưng không fail promise | Caller có thể chờ future mãi. | Release input thuộc handler, hoàn tất/fail promise. |
-| `ctx.channel().write()` bên trong outbound `write()` | Có thể khởi chạy lại từ TAIL và đi vào chính handler. | `ctx.write(msg, promise)`. |
-| Release `ByteBuf` ngay sau `writeAndFlush(buf)` | Pipeline đã nhận ownership, có nguy cơ use-after-release. | Không release cùng reference; release ở đúng chủ sở hữu. |
-| Retain buffer đến khi ACK nhưng không giới hạn pending | Tăng direct memory/leak khi peer chậm. | Giữ metadata/payload giới hạn, encode lại khi retry. |
-| Chỉ đặt `WriteBufferWaterMark` rồi tiếp tục write vô hạn | Watermark là tín hiệu, không chặn tất cả writes. | Admission control, bounded queues, timeout và điều tiết. |
-| Xem `channel.isActive()` là peer healthy | Trạng thái transport không xác minh ứng dụng. | Heartbeat/application ACK và state machine đúng contract. |
-| Không xử lý ACK trùng hoặc ACK tới muộn | Pending state có thể hoàn tất lặp hoặc memory leak. | Correlation, loại bỏ pending nguyên tử và cleanup đúng một lần. |
+| Incrementing `business_success_total` when `writeFuture.isSuccess()` | Only knows local write finished. | Increment business metric after an ACK with the right semantics. |
+| Calling `writeAndFlush()` then immediately closing the channel and assuming data arrived | Close may occur while bytes are pending; write success still means no business ACK. | At least close after write future if contract requires; use ACK/deadline for business confirmation. |
+| Using kernel TCP ACK in place of application ACK | TCP ACK knows nothing of application logic/commits. | Design an ACK with request ID and status. |
+| Recording UDP write success as delivered | UDP can drop packets silently without the sender knowing. | Protocol-level ACK/timeout/loss metrics. |
+| ACK=accepted while documentation claims durable | Server has not durably committed data. | Name states accurately; ACK after commit if truly required. |
+| Timing out and retrying a non-idempotent operation with a new ID | Remote side may have committed before ACK was lost. | Idempotency key, durable dedupe, and unknown-outcome investigation. |
+| `ChannelFuture.sync()` inside a handler | EventLoop gets blocked or deadlock is detected. | `addListener()`/callbacks, bounded worker for blocking work. |
+| Outbound handler drops a message without failing the promise | Caller may wait on the future forever. | Release handler-owned input and complete/fail the promise. |
+| `ctx.channel().write()` inside outbound `write()` | Restarts from TAIL and can re-enter the same handler. | `ctx.write(msg, promise)`. |
+| Releasing `ByteBuf` right after `writeAndFlush(buf)` | Pipeline already took ownership; risk of use-after-release. | Do not release the same reference; let the owner release. |
+| Retaining buffer until ACK without bounding pending count | Increases direct memory/leaks when peer is slow. | Keep bounded metadata/payload and re-encode on retry. |
+| Only setting `WriteBufferWaterMark` and continuing unbounded writes | Watermark is a signal, not a hard block on writes. | Admission control, bounded queues, timeouts, and throttling. |
+| Treating `channel.isActive()` as healthy peer | Transport state does not verify the application. | Heartbeats/application ACKs and contract-compliant state machine. |
+| Failing to handle duplicate or late ACKs | Pending state can complete repeatedly or leak memory. | Correlation, atomic pending removal, and single cleanup. |
 
-## 17. Bài thực hành và câu hỏi tự kiểm tra
+## 17. Practice Exercises and Self-Check Questions
 
-### 17.1. Bài tập A – phân tích mốc thành công
+### 17.1. Exercise A – Analyzing Success Milestones
 
-Hãy vẽ timeline cho một request TCP:
+Draw a timeline for a TCP request:
 
-1. Client tạo `REQ|id|payload`.
-2. Client gọi `writeAndFlush`, nhận `ChannelFuture`.
-3. Client nhận write success.
-4. Server nhận và decode frame.
-5. Server ghi DB.
-6. Server gửi `ACK|id|committed`.
-7. Client nhận ACK.
+1. Client builds `REQ|id|payload`.
+2. Client calls `writeAndFlush`, receives `ChannelFuture`.
+3. Client receives write success.
+4. Server receives and decodes the frame.
+5. Server writes to DB.
+6. Server sends `ACK|id|committed`.
+7. Client receives ACK.
 
-Tại từng mốc, ghi **điều chắc chắn biết được** và **điều chưa thể kết luận**. Thử xóa bước 7 (ACK bị mất) và giải thích vì sao không thể tự suy request chưa commit.
+At each milestone, write down **what is known for sure** and **what cannot yet be concluded**. Try removing step 7 (ACK lost) and explain why you cannot assume the request was not committed.
 
-### 17.2. Bài tập B – tách hai Future
+### 17.2. Exercise B – Separating Two Futures
 
-Dùng `EmbeddedChannel` để tạo một `ChannelFuture` ghi cục bộ và một `CompletableFuture` cho ACK. Cho write hoàn tất success, nhưng không phát inbound ACK: kiểm tra ACK future vẫn pending; sau đó phát ACK với đúng ID để hoàn tất. Thử thêm ACK sai ID và timeout để bảo đảm logic correlation không cho false success.
+Use `EmbeddedChannel` to create a local write `ChannelFuture` and a `CompletableFuture` for the ACK. Let the write complete with success, but emit no inbound ACK: verify the ACK future stays pending; then emit an ACK with the matching ID to complete it. Try emitting an ACK with the wrong ID and a timeout to ensure correlation logic does not yield false success.
 
-### 17.3. Bài tập C – retry/idempotency
+### 17.3. Exercise C – Retry/Idempotency
 
-Thiết kế API `createOrder(idempotencyKey, payload)` với các yêu cầu:
+Design an API `createOrder(idempotencyKey, payload)` with these requirements:
 
-- Server lưu key và kết quả theo một contract phù hợp giao dịch.
-- Client retry cùng key khi timeout nhưng không nhận tạo đơn hàng trùng.
-- Trường hợp ACK thất lạc và client reconnect được xử lý.
-- Trạng thái `ACCEPTED`/`COMMITTED` được định nghĩa và giám sát tách biệt.
+- Server stores key and result under a transactionally sound contract.
+- Client retries with the same key on timeout without creating duplicate orders.
+- Lost ACK and client reconnect scenarios are handled.
+- `ACCEPTED`/`COMMITTED` states are defined and monitored separately.
 
-Viết state table cho request: `NEW → SENT → ACKED/FAILED/UNKNOWN`; giải thích khi nào có thể retry và khi nào phải truy vấn trạng thái nghiệp vụ.
+Write a state table for the request: `NEW → SENT → ACKED/FAILED/UNKNOWN`; explain when retrying is allowed and when querying business status is required.
 
-### 17.4. Bài tập D – backpressure và TLS
+### 17.4. Exercise D – Backpressure and TLS
 
-Cho một client TCP+TLS đọc chậm. Quan sát `pending outbound bytes`, `isWritable()`, write future success/failure và thời gian nhận ACK. Giữ cùng cấu hình TLS, codec và payload giữa các lần đo. Bổ sung bounded pending request map; so sánh p99, error/timeout và direct memory. Giải thích vì sao **write future success/s không phải business success/s**.
+Take a slow-reading TCP+TLS client. Observe `pending outbound bytes`, `isWritable()`, write future success/failure, and ACK arrival time. Keep TLS, codec, and payload settings identical across runs. Add a bounded pending request map; compare p99, errors/timeouts, and direct memory. Explain why **write future success/s is not business success/s**.
 
-### 17.5. Câu hỏi tự kiểm tra
+### 17.5. Self-Check Questions
 
-1. `ChannelFuture.isSuccess()` của `writeAndFlush` xác nhận chính xác tầng nào?
-2. Vì sao TCP ACK của kernel không chứng minh ứng dụng phía nhận đã gọi logic xử lý?
-3. Nếu client timeout sau khi server commit, kết quả nghiệp vụ là failed hay unknown?
-4. Vì sao một ACK `accepted` không được tự diễn giải thành `committed`?
-5. `write(msg)` khác `writeAndFlush(msg)` như thế nào? Gọi `write` trả về Future đã có nghĩa dữ liệu được gửi chưa?
-6. `ChannelFuture` và `ChannelPromise` khác nhau ở khả năng nào?
-7. Outbound handler nên làm gì với promise nếu chủ động drop một `ByteBuf`?
-8. Vì sao `ctx.channel().write(msg)` bên trong outbound callback có thể gây lặp?
-9. Khi UDP write success, có thể biết peer đã nhận datagram không?
-10. `SslHandler.handshakeFuture()` có giống ACK cho một message nghiệp vụ không?
-11. Việc `Channel.closeFuture()` hoàn tất có xác nhận bên kia xử lý xong request không?
-12. Làm thế nào thiết kế request ID, deadline và cleanup pending state khi channel đóng?
-13. Vì sao nên giữ metadata thay vì retain `ByteBuf` vô hạn khi đợi ACK?
-14. `WriteBufferWaterMark` có giới hạn map pending ACK của ứng dụng không?
-15. Vì sao `EmbeddedChannel` giúp chứng minh hai future độc lập nhưng không mô phỏng TCP ACK thật?
-16. Khi chọn retry một tác vụ có side effect, những cơ chế nào giúp giảm nguy cơ thực thi trùng?
+1. Exactly which layer does `ChannelFuture.isSuccess()` of `writeAndFlush` confirm?
+2. Why does a kernel TCP ACK not prove the receiving application invoked processing logic?
+3. If the client times out after the server commits, is the business outcome failed or unknown?
+4. Why must an `accepted` ACK never be interpreted as `committed`?
+5. How does `write(msg)` differ from `writeAndFlush(msg)`? Does `write` returning a Future mean the data was sent?
+6. In what capability do `ChannelFuture` and `ChannelPromise` differ?
+7. What should an outbound handler do with the promise if it intentionally drops a `ByteBuf`?
+8. Why can calling `ctx.channel().write(msg)` inside an outbound callback cause a loop?
+9. When a UDP write succeeds, can you know the peer received the datagram?
+10. Is `SslHandler.handshakeFuture()` equivalent to an ACK for a business message?
+11. Does completion of `Channel.closeFuture()` confirm the peer finished processing requests?
+12. How do you design request IDs, deadlines, and pending state cleanup when a channel closes?
+13. Why should you retain metadata rather than retaining a `ByteBuf` indefinitely while awaiting an ACK?
+14. Does `WriteBufferWaterMark` bound the application's pending ACK map?
+15. Why does `EmbeddedChannel` prove two futures are independent yet fail to simulate real TCP ACKs?
+16. When choosing to retry an operation with side effects, which mechanisms reduce the risk of duplicate execution?
 
-**Kết luận:** Thành công của `writeAndFlush()` có nghĩa Netty đã **hoàn tất thao tác ghi cục bộ theo contract của Channel và transport**, không phải peer đã nhận, hiểu, xử lý hay commit dữ liệu. TCP, UDP và TLS đều không tự biến write future thành application ACK. Nếu nghiệp vụ cần xác nhận, hãy thiết kế **ACK có request ID, trạng thái rõ ràng, deadline và idempotency**, đồng thời quản lý `ChannelPromise`, `ByteBuf`, EventLoop và backpressure đúng cách. Chỉ khi phân biệt các tầng thành công này, metric, retry và xử lý lỗi mới phản ánh đúng thực tế hệ thống mạng.
+**Conclusion:** The success of `writeAndFlush()` means Netty **completed the local write operation per the Channel and transport contract**, not that the peer received, understood, processed, or committed the data. TCP, UDP, and TLS do not automatically turn a write future into an application ACK. If the business logic needs confirmation, design an **ACK with request IDs, clear states, deadlines, and idempotency**, while properly managing `ChannelPromise`, `ByteBuf`, the EventLoop, and backpressure. Only when these layers of success are kept distinct will metrics, retries, and error handling reflect the actual reality of the networked system.

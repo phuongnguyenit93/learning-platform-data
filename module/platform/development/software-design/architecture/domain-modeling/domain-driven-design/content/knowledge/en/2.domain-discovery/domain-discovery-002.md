@@ -1,519 +1,518 @@
-# Phỏng vấn chuyên gia bằng tình huống và ví dụ nghiệp vụ cụ thể
+# Interviewing Experts Using Concrete Business Scenarios and Examples
 
-Trong Domain-Driven Design (DDD), mô hình miền phải phản ánh cách doanh nghiệp thực sự vận hành. Muốn xây dựng được mô hình như vậy, đội phát triển cần hiểu cách chuyên gia nghiệp vụ nhìn nhận công việc, những quyết định họ đưa ra, các quy tắc chi phối quyết định và ý nghĩa chính xác của những thuật ngữ họ sử dụng.
+In Domain-Driven Design (DDD), the domain model must reflect how the business actually operates. To build such a model, the development team needs to understand how domain experts view the work, what decisions they make, the rules governing those decisions, and the exact meaning of the terms they use.
 
-Phỏng vấn chuyên gia là một hoạt động khám phá miền (domain discovery), không đơn thuần là thu thập danh sách yêu cầu. Một câu hỏi chung chung thường chỉ nhận được câu trả lời khái quát như “đơn hàng được kiểm tra, thanh toán rồi giao cho khách”. Khi cùng chuyên gia lần lại một đơn hàng cụ thể, đội phát triển có thể phát hiện những chi tiết quan trọng: thời điểm đơn được xem là hợp lệ, ai có quyền giữ hàng, điều gì xảy ra khi tồn kho sai lệch, trường hợp nào được giao một phần và lúc nào doanh nghiệp phải hoàn tiền.
+Interviewing experts is a **domain discovery** activity, not merely gathering a list of requirements. A general question usually receives only an abstract answer such as "the order is checked, paid for, and delivered to the customer." When walking through a specific order with an expert, the development team can uncover critical details: when an order is considered valid, who has the authority to reserve stock, what happens when inventory discrepancies occur, when partial delivery is allowed, and when the business must issue a refund.
 
-Cách phỏng vấn hiệu quả là bắt đầu từ một tình huống có thật, dựng lại diễn biến theo thời gian, hỏi sâu vào từng quyết định, sau đó thay đổi một vài điều kiện để làm rõ quy tắc. Kết quả cần đạt được là một hiểu biết có thể kiểm chứng về nghiệp vụ, cùng một ngôn ngữ đủ rõ để chuyên gia và đội phát triển tiếp tục mô hình hóa miền.
+An effective interview technique is to start from a real scenario, reconstruct the sequence over time, probe deeply into each decision, and then vary one or two conditions to clarify the rules. The desired outcome is a verifiable understanding of the business, together with a language clear enough for experts and developers to continue domain modeling.
 
-## 1. Vì sao nên phỏng vấn bằng tình huống cụ thể?
+## 1. Why Interview Using Concrete Scenarios?
 
-Kiến thức nghiệp vụ thường nằm trong kinh nghiệm và thói quen xử lý công việc. Chuyên gia có thể biết rất rõ cách giải quyết một vấn đề nhưng khó diễn đạt toàn bộ quy trình thành một bản mô tả hoàn chỉnh. Họ cũng có thể bỏ qua những bước mà họ cho là hiển nhiên, hoặc dùng một thuật ngữ quen thuộc với bộ phận của mình nhưng mang nghĩa khác ở bộ phận khác.
+Domain knowledge often resides in experience and work habits. Experts may know very well how to solve a problem yet find it hard to articulate the entire process as a complete description. They may also skip steps they consider obvious, or use a term familiar to their department that carries a different meaning in another department.
 
-Câu hỏi trừu tượng thường tạo ra câu trả lời theo quy trình lý tưởng:
+Abstract questions tend to elicit idealized process answers:
 
-- “Quy trình xử lý đơn hàng diễn ra như thế nào?”
-- “Khi nào một đơn hàng được coi là hoàn tất?”
-- “Nếu thiếu hàng thì hệ thống cần làm gì?”
+- "How does the order processing workflow work?"
+- "When is an order considered complete?"
+- "If stock is short, what does the system need to do?"
 
-Những câu hỏi này có ích để mở đầu, nhưng chưa đủ để hiểu nghiệp vụ. Câu trả lời có thể bỏ qua người ra quyết định, dữ liệu được xem xét, điều kiện áp dụng, ngoại lệ và trách nhiệm giữa các bộ phận.
+These questions are useful as openers, but insufficient for understanding the business. Answers may omit decision-makers, data examined, applicable conditions, exceptions, and cross-department responsibilities.
 
-Có thể chuyển chúng thành câu hỏi gắn với một trường hợp:
+They can be turned into questions anchored to a specific case:
 
-| Câu hỏi chung | Câu hỏi theo tình huống |
+| General Question | Scenario-Based Question |
 |---|---|
-| Quy trình xử lý đơn hàng thế nào? | Hãy chọn một đơn hàng gần đây và kể lại từ lúc khách gửi đơn đến khi đơn được xử lý xong. |
-| Khi nào đơn được coi là hoàn tất? | Với đơn hàng này, ai xác nhận hoàn tất, xác nhận vào thời điểm nào và dựa trên bằng chứng nào? |
-| Thiếu hàng thì xử lý ra sao? | Lần gần nhất kho phát hiện số lượng thực tế ít hơn số lượng trên đơn, mọi người đã làm gì tiếp theo? |
-| Ai có quyền hủy đơn? | Trong trường hợp cụ thể này, ai yêu cầu hủy, ai phê duyệt và điều kiện nào khiến yêu cầu được chấp nhận? |
+| How does order processing work? | Pick a recent order and walk through it from when the customer submitted the order until it was finished. |
+| When is an order considered complete? | For this order, who confirmed completion, at what time, and based on what evidence? |
+| How are stock shortages handled? | The last time the warehouse found actual stock was lower than the order quantity, what did everyone do next? |
+| Who has authority to cancel an order? | In this specific case, who requested cancellation, who approved it, and what condition made the request acceptable? |
 
-Tình huống cụ thể giúp người được phỏng vấn nhớ lại hành động và quyết định thực tế. Nó cũng cho phép người phỏng vấn kiểm tra câu trả lời bằng cách hỏi tiếp: “Điều gì xảy ra ngay sau đó?”, “Vì sao lại chọn cách này?” và “Nếu điều kiện thay đổi thì kết quả có khác không?”.
+Concrete scenarios help interviewees recall actual actions and decisions. They also allow the interviewer to test answers by asking follow-ups: "What happened right after that?", "Why did you choose this approach?", and "If a condition changed, would the outcome differ?"
 
-Một tình huống không đại diện cho toàn bộ nghiệp vụ. Nó là điểm bắt đầu để tìm ra quy tắc, sau đó cần so sánh với những trường hợp khác.
+A single scenario does not represent the entire business. It is a starting point to uncover rules, which then need to be compared with other cases.
 
-## 2. Chuẩn bị trước buổi phỏng vấn
+## 2. Preparing Before the Interview
 
-### 2.1. Xác định điều cần khám phá
+### 2.1. Define What Needs to Be Discovered
 
-Không nên bắt đầu với mục tiêu quá rộng như “tìm hiểu toàn bộ quy trình bán hàng”. Hãy chọn một phạm vi có thể theo dõi được, chẳng hạn:
+Do not start with a goal as broad as "understand the entire sales process." Choose a trackable scope, such as:
 
-- Cách doanh nghiệp tiếp nhận và xác nhận đơn hàng.
-- Cách giữ hàng và xử lý chênh lệch tồn kho.
-- Điều kiện cho phép thay đổi hoặc hủy đơn.
-- Cách xác định một giao dịch đã được thanh toán.
-- Cách xử lý khiếu nại sau khi giao hàng.
+- How the business receives and confirms orders.
+- How stock is reserved and inventory discrepancies are handled.
+- Conditions allowing order modification or cancellation.
+- How a transaction is determined to be paid.
+- How post-delivery complaints are handled.
 
-Mục tiêu rõ giúp người phỏng vấn biết cần đi sâu vào quyết định nào và tránh để cuộc trao đổi trôi sang những vấn đề chưa liên quan.
+A clear goal helps the interviewer know which decisions to probe deeply and avoids letting the conversation drift into unrelated topics.
 
-### 2.2. Chọn đúng người và vai trò
+### 2.2. Select the Right People and Roles
 
-Một chuyên gia có thể hiểu sâu một phần quy trình nhưng không nắm mọi quyết định ở các bộ phận khác. Khi nghiệp vụ đi qua nhiều vai trò, nên phỏng vấn những người trực tiếp thực hiện, người chịu trách nhiệm ra quyết định và người tiếp nhận kết quả ở bước kế tiếp.
+One expert may deeply understand part of a process while not knowing every decision in other departments. When a workflow spans multiple roles, interview the people who directly perform the work, the people accountable for decisions, and the people receiving results at the next step.
 
-Ví dụ, để hiểu việc giao hàng thiếu sản phẩm, có thể cần trao đổi với nhân viên kho, bộ phận chăm sóc khách hàng và người có quyền quyết định phương án xử lý. Mỗi người có thể cung cấp một góc nhìn khác nhau về cùng một sự kiện.
+For example, to understand short-shipped orders, you may need to talk with warehouse staff, customer care, and the person authorized to decide the resolution. Each person can offer a different perspective on the same event.
 
-Không nên mặc định người có chức danh cao nhất là người hiểu rõ nhất các tình huống phát sinh hằng ngày. Người trực tiếp xử lý công việc thường biết những ngoại lệ mà tài liệu quy trình không đề cập.
+Do not assume the person with the highest title best understands day-to-day situations. People handling work directly often know exceptions that process documentation never mentions.
 
-### 2.3. Chuẩn bị tài liệu và tình huống gợi nhớ
+### 2.3. Prepare Artifacts and Memory Aids
 
-Nếu được phép, hãy đề nghị chuyên gia chọn một hồ sơ đã xử lý hoặc một ví dụ đã ẩn thông tin nhạy cảm. Những thứ như phiếu xử lý, biểu mẫu, trạng thái đơn, thông báo, báo cáo hoặc lịch sử giao dịch có thể giúp hai bên cùng nhìn vào một sự việc.
+Where permitted, ask the expert to pick a processed record or an example with sensitive data redacted. Items such as processing tickets, forms, order statuses, notifications, reports, or transaction histories help both sides look at the exact same occurrence.
 
-Cần thống nhất cách bảo vệ dữ liệu khách hàng và thông tin nội bộ. Chỉ sử dụng dữ liệu cần thiết cho việc khám phá nghiệp vụ; xin phép trước khi ghi âm hoặc lưu lại tài liệu có giới hạn truy cập.
+Agree on how to protect customer data and internal information. Use only the data necessary for domain discovery; ask permission before recording or saving restricted documents.
 
-### 2.4. Ghi rõ giả thuyết
+### 2.4. Make Hypotheses Explicit
 
-Người phỏng vấn thường mang theo giả định từ kinh nghiệm trước đó, ví dụ:
+Interviewers often bring assumptions from prior experience, for example:
 
-- Đơn chỉ được xác nhận sau khi thanh toán.
-- Hàng luôn được giữ ngay khi khách đặt.
-- Mọi đơn đều có thể giao thành nhiều đợt.
+- Orders are only confirmed after payment.
+- Stock is always reserved as soon as the customer places the order.
+- Every order can be delivered in multiple shipments.
 
-Hãy ghi các ý này thành giả thuyết cần kiểm chứng. Không biến chúng thành sự thật chỉ vì chúng hợp lý với cách một hệ thống thường được thiết kế.
+Write these down as hypotheses to verify. Do not turn them into facts simply because they fit how systems are typically designed.
 
-Một câu hỏi tốt để kiểm tra giả thuyết là: “Có trường hợp nào đơn đã được xác nhận nhưng chưa thanh toán không?” hoặc “Có khi nào hàng được giữ trước khi đơn được xác nhận không?”.
+A good question to test a hypothesis is: "Are there cases where an order is confirmed before payment?" or "Is stock ever reserved before the order is confirmed?"
 
-## 3. Quy trình phỏng vấn theo một tình huống
+## 3. Scenario-Based Interview Workflow
 
-Một buổi phỏng vấn có thể đi theo bảy bước. Trình tự này tạo ra mạch kể chuyện tự nhiên, đồng thời giúp người phỏng vấn đi từ sự kiện quan sát được đến quy tắc nghiệp vụ ẩn phía sau.
+An interview can follow seven steps. This sequence creates a natural storytelling flow while helping the interviewer move from observable events to the underlying business rules.
 
-### Bước 1: Giới thiệu mục đích và phạm vi
+### Step 1: Introduce Purpose and Scope
 
-Nói rõ rằng mục tiêu là hiểu cách công việc diễn ra, không phải đánh giá hiệu suất cá nhân hay yêu cầu chuyên gia thiết kế phần mềm. Hãy thống nhất phạm vi và cách ghi nhận thông tin.
+Make it clear that the goal is to understand how the work happens, not to evaluate individual performance or ask the expert to design software. Agree on the scope and how notes will be recorded.
 
-Có thể mở đầu:
+You can open with:
 
-> Tôi muốn hiểu cách bộ phận xử lý trường hợp đơn hàng có vấn đề về tồn kho. Anh/chị có thể chọn một trường hợp gần đây và cùng tôi lần lại những gì đã xảy ra không?
+> I want to understand how the team handles orders with inventory issues. Could you pick a recent case and walk me through what happened?
 
-Cách mở đầu này mời chuyên gia kể về công việc thực tế, thay vì yêu cầu họ trình bày một quy trình lý tưởng.
+This opening invites the expert to talk about real work instead of asking them to recite an idealized process.
 
-### Bước 2: Chọn một trường hợp có thật
+### Step 2: Pick a Real Case
 
-Ưu tiên một trường hợp gần đây, có diễn biến đủ rõ và nằm trong phạm vi cần khám phá. Có thể bắt đầu với một trường hợp bình thường để hiểu luồng chính, sau đó chọn một trường hợp ngoại lệ để tìm hiểu quy tắc.
+Prioritize a recent case with a clear sequence of events within the discovery scope. You can start with a normal case to understand the main flow, then choose an exception case to uncover rules.
 
-Câu hỏi gợi mở:
+Prompting questions:
 
-- Anh/chị nhớ đơn hàng hoặc giao dịch nào gần đây thể hiện rõ quy trình này?
-- Điều gì khiến trường hợp đó đáng chú ý?
-- Ai tham gia xử lý?
-- Kết quả cuối cùng là gì?
+- What recent order or transaction do you recall that clearly illustrates this process?
+- What made that case notable?
+- Who participated in handling it?
+- What was the final outcome?
 
-Nếu chuyên gia chỉ mô tả một quy trình chung, hãy nhẹ nhàng đưa cuộc trao đổi trở lại trường hợp đã chọn: “Trong đơn hàng vừa nhắc đến, việc đó đã diễn ra cụ thể như thế nào?”.
+If the expert slips into describing a general process, gently bring the conversation back to the chosen case: "In the order you just mentioned, how did that happen specifically?"
 
-### Bước 3: Dựng lại diễn biến theo thời gian
+### Step 3: Reconstruct the Timeline
 
-Yêu cầu chuyên gia kể từ thời điểm sự việc bắt đầu, lần lượt qua từng hành động và kết quả. Không vội chuyển sang giải pháp kỹ thuật.
+Ask the expert to narrate from when the event started, step by step through each action and outcome. Do not rush into technical solutions.
 
-Với mỗi bước, làm rõ:
+For each step, clarify:
 
-1. Điều gì vừa xảy ra?
-2. Ai thực hiện hoặc chịu trách nhiệm?
-3. Người đó nhận được thông tin gì?
-4. Họ đã làm gì hoặc quyết định điều gì?
-5. Kết quả nào xuất hiện sau hành động đó?
-6. Bước tiếp theo do ai tiếp nhận?
+1. What just happened?
+2. Who performed it or was accountable?
+3. What information did that person receive?
+4. What did they do or decide?
+5. What outcome appeared after that action?
+6. Who took over the next step?
 
-Ví dụ, thay vì ghi “kho xử lý đơn”, hãy tìm hiểu xem nhân viên kho nhận danh sách lấy hàng lúc nào, đối chiếu số lượng ở đâu, xử lý chênh lệch như thế nào và thông báo cho bộ phận nào.
+For instance, instead of writing "warehouse processes the order," find out when warehouse staff receive the picking list, where they check quantities, how they handle discrepancies, and which department they notify.
 
-Có thể vẽ một dòng thời gian đơn giản trong lúc trao đổi:
+You can sketch a simple timeline during the conversation:
 
 ~~~text
-Khách gửi đơn
+Customer submits order
     |
     v
-Đơn được tiếp nhận
+Order received
     |
     v
-Kiểm tra khả năng cung ứng
+Check availability
     |
-    +---- Đủ hàng ------> Tiếp tục xử lý
+    +---- Sufficient stock --> Continue processing
     |
-    +---- Thiếu hàng ---> Chọn phương án theo quy tắc
-                              |
-                              v
-                        Thông báo kết quả
+    +---- Stock shortage ----> Choose option by rule
+                                  |
+                                  v
+                            Notify outcome
 ~~~
 
-Sơ đồ chỉ là khung ghi nhận ban đầu. Các bước, tên gọi và nhánh xử lý phải được xác nhận với chuyên gia.
+The diagram is only an initial capture frame. Steps, names, and processing branches must be confirmed with the expert.
 
-### Bước 4: Hỏi sâu vào từng quyết định
+### Step 4: Probe Deeply into Each Decision
 
-Một mô tả hành động chưa giải thích được vì sao hành động đó xảy ra. Hãy tập trung vào điểm có lựa chọn hoặc phán đoán của con người.
+Describing an action does not explain why that action happened. Focus on points involving human choice or judgment.
 
-Các câu hỏi hữu ích:
+Useful questions:
 
-- Tại sao anh/chị chọn phương án đó?
-- Có những phương án nào khác?
-- Điều kiện nào khiến phương án này được chấp nhận?
-- Ai có quyền đưa ra quyết định?
-- Có trường hợp nào phải xin phê duyệt không?
-- Nếu không có đủ thông tin thì xử lý thế nào?
-- Quyết định có thể được thay đổi sau đó không?
+- Why did you choose that option?
+- What other options existed?
+- What condition made this option acceptable?
+- Who has authority to make the decision?
+- Are there cases requiring approval?
+- What happens if there isn't enough information?
+- Can the decision be changed later?
 
-Đặc biệt chú ý những từ như “phải”, “chỉ khi”, “trừ khi”, “thông thường”, “được phép” và “không được”. Chúng thường dẫn đến quy tắc nghiệp vụ hoặc điều kiện ngoại lệ.
+Pay special attention to words like "must," "only when," "unless," "normally," "allowed," and "not allowed." They often point directly to business rules or exception conditions.
 
-### Bước 5: Thay đổi một điều kiện để tìm ranh giới của quy tắc
+### Step 5: Vary One Condition to Find Rule Boundaries
 
-Sau khi hiểu một trường hợp, hãy đặt câu hỏi về một biến thể gần với trường hợp ban đầu. Chỉ thay đổi một yếu tố mỗi lần để xác định điều gì làm kết quả thay đổi.
+After understanding one case, ask about a variant close to the original case. Change only one factor at a time to identify what alters the outcome.
 
-Ví dụ:
+Examples:
 
-- Nếu đơn có đủ hàng nhưng thanh toán thất bại thì sao?
-- Nếu kho phát hiện thiếu hàng sau khi đơn đã được xác nhận thì sao?
-- Nếu khách yêu cầu hủy sau khi kho đã đóng gói thì sao?
-- Nếu hai đơn cùng yêu cầu đơn vị hàng cuối cùng thì ai được ưu tiên?
-- Nếu khách đồng ý nhận hàng thành nhiều đợt thì quy trình có khác không?
+- What if the order has enough stock, but payment fails?
+- What if the warehouse discovers a shortage after the order has been confirmed?
+- What if the customer requests cancellation after the warehouse has packed the goods?
+- If two orders request the last unit of stock, who gets priority?
+- If the customer agrees to receive goods in multiple shipments, does the process differ?
 
-Không nên chỉ hỏi những tình huống tưởng tượng xa thực tế. Hãy ưu tiên các trường hợp đã từng xảy ra, sau đó mới hỏi về khả năng chưa gặp để làm rõ giới hạn của quy tắc.
+Avoid asking only far-fetched hypothetical scenarios. Prioritize cases that have actually occurred, then ask about unseen possibilities to clarify rule boundaries.
 
-### Bước 6: Làm rõ thuật ngữ nghiệp vụ
+### Step 6: Clarify Domain Terms
 
-Khi chuyên gia sử dụng một từ quan trọng, hãy hỏi ý nghĩa của nó trong tình huống vừa kể.
+When the expert uses a key word, ask what it means in the situation just described.
 
-Ví dụ:
+Examples:
 
-- “Đơn đã nhận” có nghĩa là doanh nghiệp đã ghi nhận yêu cầu, đã chấp nhận đơn hay đã cam kết giao hàng?
-- “Giữ hàng” là ghi nhận số lượng dự kiến, khóa số lượng cho một đơn hay chuyển hàng sang khu vực riêng?
-- “Đã giao” nghĩa là hàng rời kho, đơn vị vận chuyển đã nhận hay khách đã nhận hàng?
-- “Hoàn tiền” là đã tạo yêu cầu hoàn tiền hay tiền đã thực sự về tài khoản khách?
+- Does "order received" mean the business logged the request, accepted the order, or committed to delivery?
+- Does "reserve stock" mean noting an expected quantity, locking quantity for one order, or moving items to a separate area?
+- Does "delivered" mean goods left the warehouse, the carrier picked them up, or the customer received them?
+- Does "refunded" mean a refund request was created or money actually returned to the customer's account?
 
-Không nên tự thay thế thuật ngữ của chuyên gia bằng thuật ngữ quen thuộc với đội phát triển. Nếu hai bên dùng cùng một từ nhưng hiểu khác nhau, mô hình sẽ dễ phản ánh sai nghiệp vụ.
+Do not replace the expert's terminology with terms familiar to developers. If both sides use the same word with different meanings, the model will easily misrepresent the business.
 
-### Bước 7: Tóm tắt và xác nhận
+### Step 7: Summarize and Confirm
 
-Cuối buổi, hãy kể lại diễn biến bằng ngôn ngữ của mình và nhờ chuyên gia xác nhận:
+At the end of the session, retell the sequence in your own words and ask the expert to confirm:
 
-- Các bước có đúng thứ tự không?
-- Có quyết định nào bị bỏ sót không?
-- Quy tắc nào chỉ đúng trong điều kiện nhất định?
-- Có ngoại lệ nào cần trao đổi thêm?
-- Thuật ngữ nào cần định nghĩa chính xác hơn?
+- Are the steps in the right order?
+- Were any decisions missed?
+- Which rules hold only under certain conditions?
+- Are there exceptions needing further discussion?
+- Which terms need sharper definitions?
 
-Nếu chuyên gia sửa lại cách diễn giải, hãy ghi nhận phần sửa đổi. Một bản tóm tắt được xác nhận có giá trị hơn những ghi chú chỉ phản ánh cách hiểu của người phỏng vấn.
+If the expert corrects your interpretation, record the correction. A confirmed summary is more valuable than notes reflecting only the interviewer's understanding.
 
-## 4. Ví dụ thực hành: khám phá quy tắc xử lý đơn hàng thiếu hàng
+## 4. Practical Example: Discovering Rules for Short-Stock Orders
 
-Phần này dùng một tình huống bán lẻ giả định để minh họa cách đặt câu hỏi. Các phương án dưới đây không phải quy tắc mặc định cho mọi doanh nghiệp; người phỏng vấn phải hỏi chuyên gia để xác định chính sách thực tế.
+This section uses a hypothetical retail scenario to illustrate how to ask questions. The options below are not default rules for every business; the interviewer must ask experts to determine actual policies.
 
-### 4.1. Bắt đầu từ sự việc
+### 4.1. Starting from the Incident
 
-Giả sử khách đặt ba sản phẩm. Đến bước chuẩn bị hàng, nhân viên kho phát hiện chỉ có hai sản phẩm khả dụng. Thông tin tồn kho trước đó thể hiện có đủ ba sản phẩm.
+Suppose a customer orders three items. At the preparation step, warehouse staff discover only two items are available. Prior inventory information showed three items were available.
 
-Thay vì hỏi ngay “hệ thống nên xử lý thế nào?”, hãy đề nghị chuyên gia kể lại một trường hợp tương tự đã từng xảy ra.
+Instead of asking immediately "how should the system handle this?", ask the expert to recount a similar case that actually happened.
 
-Người phỏng vấn cần làm rõ:
+The interviewer needs to clarify:
 
-- Đơn được tạo và tiếp nhận vào thời điểm nào?
-- Tồn kho được kiểm tra ở bước nào?
-- Hàng đã được giữ cho đơn chưa?
-- Ai phát hiện chênh lệch?
-- Số lượng thực tế được xác minh bằng cách nào?
-- Bộ phận nào được thông báo?
-- Ai quyết định phương án cuối cùng?
-- Khách được thông báo khi nào?
-- Thanh toán được xử lý ra sao?
+- When was the order created and received?
+- At which step was inventory checked?
+- Was stock already reserved for the order?
+- Who detected the discrepancy?
+- How was the actual quantity verified?
+- Which department was notified?
+- Who decided the final option?
+- When was the customer notified?
+- How was payment handled?
 
-### 4.2. Tìm hiểu các phương án nghiệp vụ
+### 4.2. Exploring Business Options
 
-Khi xác nhận thiếu hàng, doanh nghiệp có thể có nhiều chính sách. Chẳng hạn:
+When confirming a stock shortage, a business may have multiple policies. For example:
 
-| Phương án có thể có | Điều cần hỏi chuyên gia |
+| Possible Option | What to Ask the Expert |
 |---|---|
-| Giao phần hàng hiện có | Có được phép giao một phần không? Ai xác nhận với khách? Chi phí giao hàng thay đổi thế nào? |
-| Chờ bổ sung hàng | Thời hạn chờ là bao lâu? Đơn có giữ chỗ cho số hàng còn thiếu không? Khi quá hạn thì sao? |
-| Đề nghị sản phẩm thay thế | Ai chọn sản phẩm thay thế? Khách phải đồng ý trong điều kiện nào? Giá bán được tính lại ra sao? |
-| Hủy toàn bộ đơn | Ai có quyền hủy? Có cần khách xác nhận không? Khoản thanh toán được xử lý thế nào? |
-| Hủy một phần | Phần còn lại của đơn có tiếp tục không? Số tiền và phí liên quan được tính lại ra sao? |
+| Ship available items | Is partial delivery allowed? Who confirms with the customer? How do shipping costs change? |
+| Wait for restock | How long is the wait window? Does the order hold the missing items? What happens on timeout? |
+| Propose substitute items | Who selects substitutes? Under what condition must the customer agree? How is price recalculated? |
+| Cancel entire order | Who has authority to cancel? Is customer confirmation required? How is payment handled? |
+| Partial cancellation | Does the rest of the order proceed? How are amounts and related fees recalculated? |
 
-Không ghi tất cả phương án vào mô hình như thể chúng đều tồn tại. Mục tiêu của bảng là giúp người phỏng vấn đặt câu hỏi có hệ thống và xác định phương án nào thực sự được doanh nghiệp áp dụng.
+Do not put all options into the model as if they all exist. The table's purpose is to help the interviewer ask systematically and determine which options the business actually applies.
 
-### 4.3. So sánh các tình huống
+### 4.3. Comparing Scenarios
 
-Hãy thay đổi điều kiện và hỏi chuyên gia kết quả có khác không:
+Vary the conditions and ask the expert whether the outcome changes:
 
-| Tình huống | Điểm cần khám phá |
+| Scenario | Points to Explore |
 |---|---|
-| Thiếu hàng trước khi đơn được xác nhận | Đơn có được tiếp nhận không? Khách có thể sửa số lượng không? |
-| Thiếu hàng sau khi đã giữ hàng | Việc giữ hàng có được coi là cam kết không? Ai xử lý chênh lệch? |
-| Thiếu hàng sau khi đã thanh toán | Khoản tiền được giữ, hoàn hay điều chỉnh như thế nào? |
-| Khách đồng ý nhận hàng một phần | Phần còn lại có tiếp tục được theo dõi trong cùng đơn không? |
-| Khách không phản hồi đề xuất | Đơn được chờ đến thời điểm nào? Ai quyết định bước tiếp theo? |
+| Shortage before order confirmation | Is the order accepted? Can the customer adjust quantity? |
+| Shortage after stock reservation | Is reservation treated as a commitment? Who handles the discrepancy? |
+| Shortage after payment | How are funds held, refunded, or adjusted? |
+| Customer agrees to partial delivery | Is the remaining part still tracked under the same order? |
+| Customer does not respond to proposal | Until when does the order wait? Who decides the next step? |
 
-Từ những câu trả lời này, đội phát triển có thể nhận diện các điều kiện làm thay đổi luồng nghiệp vụ. Chẳng hạn, thời điểm phát hiện thiếu hàng có thể quan trọng vì trách nhiệm và cách xử lý thanh toán khác nhau trước và sau khi đơn được xác nhận.
+From these answers, the development team can identify conditions that alter the business flow. For instance, the timing of shortage detection may matter because accountability and payment handling differ before and after order confirmation.
 
-### 4.4. Nhận diện sự kiện, hành động và quy tắc
+### 4.4. Identifying Events, Actions, and Rules
 
-Trong DDD, cần phân biệt điều mà một người yêu cầu thực hiện với điều đã thực sự xảy ra.
+In DDD, distinguish what someone requests to be done from what actually happened.
 
-- **Command (lệnh nghiệp vụ):** ý định yêu cầu một hành động, ví dụ yêu cầu hủy đơn hoặc xác nhận giao một phần.
-- **Domain event (sự kiện miền):** một sự việc có ý nghĩa nghiệp vụ đã xảy ra, ví dụ đơn đã bị hủy hoặc hàng đã được giữ.
-- **Business rule (quy tắc nghiệp vụ):** điều kiện chi phối hành động hoặc quyết định, ví dụ chỉ được giao một phần khi khách đã đồng ý.
-- **Policy (chính sách phản ứng):** quy định cách nghiệp vụ phản ứng khi một sự kiện hoặc điều kiện xuất hiện, ví dụ khi kho báo thiếu hàng thì yêu cầu bộ phận chăm sóc khách hàng liên hệ khách.
+- **Command:** intent requesting an action, e.g., request order cancellation or confirm partial delivery.
+- **Domain event:** a business-meaningful occurrence that has happened, e.g., order was canceled or stock was reserved.
+- **Business rule:** a condition governing an action or decision, e.g., partial delivery is only allowed when the customer has agreed.
+- **Policy:** a regulation specifying how the business reacts when an event or condition occurs, e.g., when the warehouse reports a shortage, ask customer care to contact the customer.
 
-Ví dụ, “yêu cầu hủy đơn” không đồng nghĩa “đơn đã bị hủy”. Yêu cầu có thể cần phê duyệt hoặc có thể bị từ chối. Tương tự, “yêu cầu hoàn tiền” không chứng minh tiền đã được hoàn thành công.
+For example, "request order cancellation" does not mean "order was canceled." The request may require approval or may be rejected. Similarly, "request refund" does not prove money was successfully refunded.
 
-Các khái niệm này là gợi ý để phân tích câu chuyện, không phải nhãn cần gán máy móc cho mọi câu nói. Chỉ xác định một sự kiện miền khi chuyên gia xác nhận đó là điều đã xảy ra và có ý nghĩa đối với nghiệp vụ.
+These concepts are aids for analyzing the story, not labels to attach mechanically to every sentence. Identify a domain event only when experts confirm it is something that happened and matters to the business.
 
-## 5. Các nhóm câu hỏi giúp tìm ra quy tắc ẩn
+## 5. Question Categories to Uncover Hidden Rules
 
-Một luồng xử lý bình thường thường chưa bộc lộ hết mô hình miền. Người phỏng vấn nên khám phá các nhóm tình huống sau.
+A normal processing flow rarely reveals the full domain model. Interviewers should explore the following scenario categories.
 
-### 5.1. Trường hợp bình thường
+### 5.1. Normal Cases
 
-Tìm hiểu luồng phổ biến nhất, các vai trò tham gia, đầu vào cần thiết và kết quả mong đợi.
+Understand the most common flow, participating roles, required inputs, and expected outcomes.
 
-- Trường hợp này thường bắt đầu từ đâu?
-- Điều kiện tối thiểu để bắt đầu là gì?
-- Ai chịu trách nhiệm ở mỗi bước?
-- Kết quả nào cho biết công việc đã hoàn thành?
+- Where does this case typically start?
+- What are the minimum preconditions to begin?
+- Who is accountable at each step?
+- What outcome indicates the work is complete?
 
-### 5.2. Trường hợp biên
+### 5.2. Boundary Cases
 
-Trường hợp biên giúp tìm ra ranh giới của quy tắc.
+Boundary cases help locate the edges of rules.
 
-- Số lượng bằng đúng mức tồn kho tối thiểu thì xử lý thế nào?
-- Giao dịch xảy ra đúng thời điểm hết hạn thì được tính ra sao?
-- Giá trị bằng ngưỡng phê duyệt có cần cấp cao hơn duyệt không?
-- Khi một thông tin bắt buộc bị thiếu thì quy trình dừng ở đâu?
+- If quantity equals exact minimum stock level, how is it handled?
+- If a transaction occurs at the exact expiration moment, how is it treated?
+- Does a value equal to the approval threshold require higher-level sign-off?
+- When a required piece of information is missing, where does the process stop?
 
-### 5.3. Trường hợp ngoại lệ và thất bại
+### 5.3. Exceptions and Failures
 
-Đừng chỉ hỏi “điều gì xảy ra khi có lỗi?”. Hãy hỏi lỗi được phát hiện bởi ai, vào lúc nào và doanh nghiệp xử lý hậu quả như thế nào.
+Do not just ask "what happens when there is an error?". Ask who detects the error, when, and how the business handles the aftermath.
 
-- Thanh toán thất bại nhưng đơn đã được tạo thì sao?
-- Hệ thống bên ngoài không phản hồi thì ai theo dõi?
-- Dữ liệu giữa hai bộ phận không khớp thì nguồn nào được dùng để xác nhận?
-- Có thể thử lại không? Nếu thử lại nhiều lần thì điều gì ngăn việc xử lý trùng?
+- What if payment fails after the order is already created?
+- Who monitors when an external system stops responding?
+- If data between two departments mismatches, which source is used for confirmation?
+- Can it be retried? If retried multiple times, what prevents duplicate processing?
 
-### 5.4. Trường hợp thay đổi quyết định
+### 5.4. Changed-Decision Cases
 
-Nghiệp vụ có thể cho phép thay đổi một quyết định trước đó.
+The business may allow reversing or altering a prior decision.
 
-- Khi nào khách được sửa hoặc hủy yêu cầu?
-- Quyết định nào không thể đảo ngược?
-- Nếu đã chuyển giao cho bộ phận khác thì ai có quyền thay đổi?
-- Khi sửa thông tin, những bước nào phải thực hiện lại?
+- When can customers edit or cancel a request?
+- Which decisions are irreversible?
+- Once handed over to another department, who has authority to make changes?
+- When editing information, which steps must be re-executed?
 
-### 5.5. Trường hợp đồng thời và xung đột
+### 5.5. Concurrency and Conflict Cases
 
-Một quy tắc có thể đúng khi chỉ có một giao dịch nhưng thất bại khi nhiều giao dịch xảy ra cùng lúc.
+A rule may hold when there is only one transaction but fail when multiple transactions occur simultaneously.
 
-- Nếu hai khách cùng mua đơn vị hàng cuối cùng thì ai được ưu tiên?
-- Nếu hai nhân viên cùng xử lý một yêu cầu thì sao?
-- Có cần khóa tài nguyên hoặc xác nhận lại trước khi cam kết không?
-- Ai chịu trách nhiệm giải quyết khi hai bộ phận ghi nhận kết quả khác nhau?
+- If two customers buy the last unit at the same time, who gets priority?
+- What if two staff members process the same request simultaneously?
+- Is locking resources or re-checking before committing required?
+- Who is responsible for resolving cases where two departments record conflicting outcomes?
 
-### 5.6. Trường hợp có can thiệp thủ công
+### 5.6. Manual Intervention Cases
 
-Các thao tác thủ công thường cho thấy quyền hạn và quy tắc chưa được thể hiện rõ.
+Manual actions often reveal authority and rules that are not explicitly documented.
 
-- Ai được phép ghi đè kết quả tự động?
-- Có cần lý do hoặc phê duyệt không?
-- Thay đổi có được lưu dấu vết không?
-- Người xử lý tiếp theo có nhìn thấy lý do thay đổi không?
+- Who is allowed to override an automated outcome?
+- Is a reason or approval required?
+- Is an audit trail saved for changes?
+- Can the next handler see why the change was made?
 
-Khi ghi nhận câu trả lời, cần phân biệt quy tắc chính thức với cách làm tạm thời do công cụ hoặc quy trình hiện tại còn hạn chế.
+When recording answers, distinguish formal rules from workarounds caused by limitations in current tools or processes.
 
-## 6. Khám phá ngôn ngữ chung của miền
+## 6. Discovering the Domain's Shared Language
 
-DDD sử dụng Ubiquitous Language (ngôn ngữ chung) để chuyên gia nghiệp vụ và đội phát triển trao đổi bằng những thuật ngữ có ý nghĩa nhất quán trong một phạm vi mô hình.
+DDD uses Ubiquitous Language so domain experts and developers communicate using terms with consistent meaning within a model boundary.
 
-Phỏng vấn là cơ hội phát hiện các vấn đề về ngôn ngữ:
+Interviews are an opportunity to spot language issues:
 
-**Một từ có nhiều nghĩa.** Ví dụ, “đơn đã nhận” có thể được bộ phận bán hàng hiểu là đã ghi nhận yêu cầu, trong khi bộ phận kho hiểu là đã có lệnh chuẩn bị hàng.
+**One word, multiple meanings.** For example, "order received" may be understood by sales as request logged, while the warehouse understands it as an instruction to prepare goods.
 
-**Nhiều từ chỉ cùng một khái niệm.** Bộ phận này gọi là “giữ hàng”, bộ phận khác gọi là “khóa tồn”, nhưng cả hai có thể đang mô tả cùng một hành động. Cần xác minh trước khi coi chúng là đồng nghĩa.
+**Multiple words, same concept.** One department calls it "holding stock" while another calls it "locking inventory," yet both may describe the same action. Verify before treating them as synonyms.
 
-**Từ quen thuộc nhưng thiếu điều kiện.** “Khách hàng hợp lệ”, “giao hàng thành công” hay “đơn hoàn tất” nghe có vẻ rõ ràng nhưng thường cần điều kiện cụ thể.
+**Familiar words missing conditions.** "Valid customer," "successful delivery," or "completed order" sound clear but usually require specific conditions.
 
-Với mỗi thuật ngữ quan trọng, hãy ghi:
+For each important term, record:
 
-| Thành phần | Nội dung cần làm rõ |
+| Component | Content to Clarify |
 |---|---|
-| Thuật ngữ | Từ chuyên gia thực sự sử dụng |
-| Định nghĩa | Ý nghĩa trong nghiệp vụ đang khám phá |
-| Ví dụ | Một tình huống thể hiện đúng khái niệm |
-| Phản ví dụ | Một tình huống dễ nhầm nhưng không thuộc khái niệm |
-| Vai trò sử dụng | Bộ phận hoặc vai trò dùng thuật ngữ |
-| Phạm vi | Nơi định nghĩa này có hiệu lực |
-| Câu hỏi còn mở | Điểm chưa thống nhất hoặc cần xác minh |
+| Term | The word experts actually use |
+| Definition | Meaning within the domain being explored |
+| Example | A scenario accurately demonstrating the concept |
+| Counter-example | An easily confused scenario that does not belong to the concept |
+| Using role | Department or role using the term |
+| Scope | Where this definition is valid |
+| Open questions | Points not yet agreed upon or needing verification |
 
-Đừng ép các bộ phận dùng chung một từ nếu họ thực sự đang nói về hai khái niệm khác nhau. Sự khác biệt trong ngôn ngữ có thể phản ánh sự khác biệt về trách nhiệm, quy tắc hoặc ranh giới giữa các bounded context.
+Do not force departments to share one word if they are genuinely talking about two different concepts. Language differences may reflect differences in responsibilities, rules, or boundaries between bounded contexts.
 
-## 7. Từ ghi chú phỏng vấn đến bằng chứng cho mô hình miền
+## 7. From Interview Notes to Evidence for the Domain Model
 
-Sau phỏng vấn, hãy chuyển câu chuyện thành những thông tin có thể xem xét và kiểm chứng. Không nên lập tức biến mọi danh từ thành entity hoặc mọi động từ thành domain event.
+After an interview, turn the story into reviewable and verifiable information. Do not immediately turn every noun into an entity or every verb into a domain event.
 
-Một số dấu hiệu cần chú ý:
+Signs to watch for:
 
-| Dấu hiệu trong câu chuyện | Câu hỏi phân tích tiếp |
+| Signal in the Story | Follow-Up Analysis Question |
 |---|---|
-| Một đối tượng có vòng đời và cần được phân biệt với đối tượng khác | Đối tượng có danh tính riêng và được theo dõi qua thời gian không? Có thể là ứng viên Entity. |
-| Một giá trị được xác định bởi các thuộc tính | Hai giá trị có cùng thuộc tính được xem là tương đương không? Có thể là ứng viên Value Object. |
-| Một hành động được yêu cầu | Đây là ý định cần xử lý hay sự kiện đã xảy ra? Có thể là Command. |
-| Một sự việc đã hoàn thành | Sự việc có ý nghĩa nghiệp vụ nào và bộ phận nào cần biết? Có thể là Domain Event. |
-| Một điều kiện phải luôn đúng | Ai bảo đảm điều kiện đó? Khi vi phạm thì nghiệp vụ phản ứng ra sao? Có thể là Invariant. |
-| Một sự kiện dẫn đến hành động tiếp theo | Quy tắc hoặc Policy nào quyết định phản ứng? |
+| An object with a lifecycle that needs distinction from others | Does the object have its own identity tracked over time? Possible Entity candidate. |
+| A value defined by its attributes | Are two values with identical attributes considered equivalent? Possible Value Object candidate. |
+| A requested action | Is this an intent to process or an event that already happened? Possible Command. |
+| A completed occurrence | What business significance does it have, and which departments need to know? Possible Domain Event. |
+| A condition that must always hold | Who enforces that condition? When violated, how does the business react? Possible Invariant. |
+| An event triggering a subsequent action | Which rule or Policy decides the reaction? |
 
-Ví dụ, chuyên gia nói “nhân viên xác nhận giữ hàng”. Hãy hỏi xác nhận đó tạo ra cam kết gì, có thời hạn không, số lượng được dành riêng cho đơn nào và khi hết hạn thì điều gì xảy ra. Chỉ sau khi hiểu ý nghĩa nghiệp vụ mới nên cân nhắc đối tượng, trạng thái và quy tắc cần có trong mô hình.
+For example, the expert says "staff confirm stock reservation." Ask what commitment that confirmation creates, whether it has a deadline, which order the quantity is reserved for, and what happens upon expiration. Only after understanding the business meaning should you consider what objects, states, and rules belong in the model.
 
-Cũng cần phân biệt **trạng thái** với **sự kiện**. “Đang chờ giao” có thể là trạng thái hiện tại của đơn; “đơn đã được bàn giao cho đơn vị vận chuyển” mô tả một sự việc đã xảy ra. Một trạng thái có thể được hình thành từ nhiều sự kiện, và một sự kiện có thể khiến nhiều đối tượng liên quan thay đổi.
+Also distinguish **state** from **event**. "Awaiting delivery" may be an order's current state; "order handed over to carrier" describes something that happened. One state may be formed from multiple events, and one event may cause multiple related objects to change.
 
-### 7.1. Ghi lại nguồn gốc của từng kết luận
+### 7.1. Record the Origin of Each Conclusion
 
-Với mỗi quy tắc hoặc định nghĩa, hãy ghi rõ nó đến từ đâu:
+For every rule or definition, note where it came from:
 
-- Chuyên gia kể lại một trường hợp đã xảy ra.
-- Người thực hiện mô tả thao tác hằng ngày.
-- Người có thẩm quyền giải thích chính sách.
-- Một biểu mẫu hoặc hồ sơ minh họa.
-- Một giả thuyết chưa được xác nhận.
+- Expert recounted a case that occurred.
+- Practitioner described daily operations.
+- Authorized person explained policy.
+- An illustrative form or record.
+- An unverified hypothesis.
 
-Cách ghi này giúp đội phát triển phân biệt dữ kiện với suy luận. Nếu hai chuyên gia đưa ra câu trả lời khác nhau, đừng tự chọn một câu trả lời có vẻ hợp lý hơn. Hãy ghi lại vai trò, điều kiện và phạm vi mà mỗi người đang đề cập, sau đó tìm hiểu xem có khác biệt về chính sách hoặc bounded context hay không.
+This recording style helps developers separate facts from inference. If two experts give different answers, do not pick the one that sounds more logical. Record the role, conditions, and scope each person refers to, then investigate whether there is a difference in policy or bounded context.
 
-### 7.2. Không đồng nhất nghiệp vụ với cách triển khai hiện tại
+### 7.2. Do Not Equate the Business with Current Implementation
 
-Chuyên gia có thể mô tả một thao tác theo tên màn hình, nút bấm hoặc bước trong phần mềm đang dùng. Hãy hỏi mục đích nghiệp vụ của thao tác đó.
+Experts may describe an operation by screen name, button label, or step in the current software. Ask for the business purpose of that action.
 
-Ví dụ, “bấm nút chuyển trạng thái” chưa cho biết doanh nghiệp đang xác nhận điều gì. Có thể đó là xác nhận hàng đã được đóng gói, xác nhận đã bàn giao hoặc chỉ là cập nhật tiến độ nội bộ. Những ý nghĩa này khác nhau dù giao diện hiện tại có thể dùng một nút chung.
+For example, "clicking the change status button" does not tell you what the business is confirming. It could mean confirming goods are packed, confirming handover, or just updating internal progress. These meanings differ even if the current UI uses a single button.
 
-Cần hiểu cam kết và kết quả nghiệp vụ trước khi quyết định cách biểu diễn chúng trong phần mềm.
+Understand business commitments and outcomes before deciding how to represent them in software.
 
-## 8. Xác nhận hiểu biết sau buổi phỏng vấn
+## 8. Confirming Understanding After the Interview
 
-Một buổi phỏng vấn tốt tạo ra giả thuyết và bằng chứng ban đầu. Để tránh xây dựng mô hình dựa trên cách hiểu của một cá nhân, hãy thực hiện các bước xác nhận:
+A good interview produces initial hypotheses and evidence. To avoid building a model based on one individual's interpretation, perform these verification steps:
 
-1. **Dựng lại dòng thời gian.** Viết các bước theo thứ tự, nêu vai trò, quyết định và kết quả.
-2. **Tách quy tắc khỏi ví dụ.** Ghi rõ điều gì là chính sách chung và điều gì chỉ đúng với trường hợp đã kể.
-3. **Đối chiếu với trường hợp khác.** Hỏi một chuyên gia hoặc người thực hiện khác về trường hợp tương tự và những điều kiện làm kết quả thay đổi.
-4. **Kiểm tra thuật ngữ.** Đọc lại các định nghĩa và ví dụ để phát hiện từ đa nghĩa hoặc cách gọi khác nhau.
-5. **Đánh dấu điểm chưa rõ.** Ghi câu hỏi chưa có câu trả lời, người có thể xác nhận và bằng chứng cần tìm.
-6. **Trả kết quả cho chuyên gia xem lại.** Nhờ họ sửa những chỗ diễn giải sai trước khi dùng ghi chú làm cơ sở mô hình hóa.
+1. **Reconstruct the timeline.** Write steps in order, noting roles, decisions, and outcomes.
+2. **Separate rules from examples.** Clearly note what is general policy and what only applied to the narrated case.
+3. **Cross-check with other cases.** Ask another expert or operator about similar cases and conditions that change outcomes.
+4. **Verify terminology.** Review definitions and examples to spot polysemy or differing terms.
+5. **Flag unclear points.** Record unanswered questions, who can confirm them, and what evidence is needed.
+6. **Send results back to the expert for review.** Ask them to fix misinterpretations before using the notes as a modeling basis.
 
-Nếu có mâu thuẫn, hãy tìm nguyên nhân trước khi hợp nhất câu trả lời. Có thể hai người đang nói về hai loại giao dịch, hai thời điểm hoặc hai phạm vi trách nhiệm khác nhau. Trong DDD, khác biệt đó có thể là tín hiệu để khám phá ranh giới của một bounded context.
+If contradictions appear, find the cause before merging answers. Two people may be talking about two transaction types, two points in time, or two scopes of responsibility. In DDD, such differences can signal a bounded context boundary to explore.
 
-## 9. Những lỗi thường gặp khi phỏng vấn
+## 9. Common Interview Mistakes
 
-### Chỉ hỏi về quy trình lý tưởng
+### Asking Only About the Ideal Process
 
-Quy trình lý tưởng không thể hiện hết những gì nhân viên phải làm khi dữ liệu thiếu, khách thay đổi yêu cầu hoặc hệ thống bên ngoài gặp sự cố. Hãy yêu cầu một trường hợp thực tế và hỏi thêm một tình huống ngoại lệ.
+An ideal process fails to show what staff must do when data is missing, customers change requests, or external systems fail. Ask for a real case and ask about an exceptional scenario as well.
 
-### Đưa giải pháp vào câu hỏi
+### Embedding Solutions in Questions
 
-Câu hỏi như “Có nên tự động hủy đơn khi thiếu hàng không?” đã gợi ý một giải pháp. Hãy hỏi “Khi thiếu hàng, doanh nghiệp quyết định tiếp tục hay hủy đơn dựa trên điều kiện nào?” để khám phá quy tắc trước.
+A question like "Should the system automatically cancel orders when stock is short?" already suggests a solution. Ask "When stock is short, on what conditions does the business decide to continue or cancel the order?" to discover the rule first.
 
-### Chấp nhận câu trả lời “thông thường”
+### Accepting "Normally" as an Answer
 
-“Thông thường” có thể che giấu nhiều nhánh nghiệp vụ. Hãy hỏi tiếp: “Có trường hợp nào không làm theo cách đó không?”, “Lần gần nhất ngoại lệ xảy ra là khi nào?” và “Ai quyết định cách xử lý?”.
+"Normally" can hide many business branches. Follow up with: "Are there cases not handled that way?", "When did the last exception happen?", and "Who decides how to handle it?"
 
-### Chỉ phỏng vấn một vai trò
+### Interviewing Only One Role
 
-Một người có thể hiểu rõ bước của mình nhưng không biết cam kết của bộ phận trước hoặc điều kiện của bộ phận sau. Hãy xác minh những điểm bàn giao với các vai trò liên quan.
+One person may understand their own step well without knowing the prior department's commitment or the next department's conditions. Verify handoff points with related roles.
 
-### Nhầm cách làm hiện tại với quy tắc nghiệp vụ
+### Confusing Current Workarounds with Business Rules
 
-Một nhân viên có thể đang dùng bảng tính hoặc gọi điện để xử lý vì hệ thống hiện tại thiếu chức năng. Đừng mặc định thao tác đó là quy tắc bắt buộc. Hãy hỏi vì sao phải thực hiện và kết quả nào doanh nghiệp cần bảo đảm.
+A staff member might use spreadsheets or phone calls because the current system lacks a feature. Do not assume that action is a mandatory rule. Ask why it must be done and what outcome the business needs to guarantee.
 
-### Vội đặt tên cho mô hình
+### Rushing to Name Model Elements
 
-Ghi chú phỏng vấn có thể chứa nhiều danh từ và động từ hấp dẫn, nhưng chưa đủ để kết luận chúng là Entity, Value Object, Aggregate hay Domain Event. Trước tiên hãy hiểu định nghĩa, danh tính, vòng đời và quy tắc liên quan.
+Interview notes may contain appealing nouns and verbs, but that is not enough to conclude they are Entities, Value Objects, Aggregates, or Domain Events. First understand definitions, identity, lifecycle, and related rules.
 
-### Không xác nhận lại cách hiểu
+### Failing to Re-Confirm Understanding
 
-Ghi chú của người phỏng vấn có thể bỏ sót điều kiện hoặc diễn giải sai thuật ngữ. Hãy tóm tắt cho chuyên gia xác nhận và lưu lại những chỗ họ chỉnh sửa.
+Interviewer notes can miss conditions or misinterpret terms. Summarize for the expert to confirm and keep record of what they correct.
 
-## 10. Mẫu ghi chú cho một buổi phỏng vấn
+## 10. Note-Taking Template for an Interview Session
 
-Có thể sử dụng mẫu sau để giữ cho các cuộc phỏng vấn nhất quán mà vẫn linh hoạt theo từng chủ đề.
+You can use the following template to keep interviews consistent while remaining flexible per topic.
 
-### Thông tin buổi phỏng vấn
+### Interview Information
 
-| Mục | Nội dung |
+| Item | Content |
 |---|---|
-| Chủ đề | Phạm vi nghiệp vụ cần khám phá |
-| Người tham gia | Vai trò và trách nhiệm liên quan |
-| Mục tiêu | Câu hỏi chính cần trả lời |
-| Tình huống được chọn | Mô tả ngắn trường hợp thực tế |
-| Thời điểm và bối cảnh | Khi nào, ở đâu, điều kiện nào |
-| Nguồn tham chiếu | Hồ sơ hoặc tài liệu được phép sử dụng |
+| Topic | Business scope to explore |
+| Participants | Relevant roles and responsibilities |
+| Goal | Main questions to answer |
+| Selected scenario | Short description of the real case |
+| Time and context | When, where, what conditions |
+| References | Permitted records or documents |
 
-### Dòng thời gian tình huống
+### Scenario Timeline
 
-| Thứ tự | Sự việc / tác nhân | Hành động hoặc quyết định | Điều kiện / quy tắc | Kết quả |
+| Order | Event / Actor | Action or Decision | Condition / Rule | Outcome |
 |---:|---|---|---|---|
-| 1 | Ai hoặc điều gì khởi đầu? | Hành động đầu tiên là gì? | Điều kiện bắt đầu? | Điều gì được ghi nhận? |
-| 2 | Ai tiếp nhận? | Họ kiểm tra hoặc quyết định gì? | Quy tắc nào áp dụng? | Kết quả nào xuất hiện? |
-| 3 | Ai xử lý tiếp? | Có lựa chọn nào? | Điều kiện để chọn? | Trách nhiệm chuyển cho ai? |
+| 1 | Who or what initiates? | What is the first action? | Starting condition? | What is recorded? |
+| 2 | Who receives? | What do they check or decide? | Which rule applies? | What outcome appears? |
+| 3 | Who handles next? | What options exist? | Condition to choose? | To whom does responsibility transfer? |
 
-### Quy tắc và ngoại lệ
+### Rules and Exceptions
 
-| Quy tắc cần xác minh | Bằng chứng / ví dụ | Ngoại lệ | Người xác nhận | Trạng thái hiểu biết |
+| Rule to Verify | Evidence / Example | Exception | Confirming Party | Knowledge Status |
 |---|---|---|---|---|
-| Điều kiện để nghiệp vụ được phép thực hiện | Tình huống đã xảy ra | Trường hợp làm thay đổi kết quả | Vai trò có thẩm quyền | Đã xác nhận / Cần hỏi thêm |
+| Condition for business action to be permitted | Case that happened | Case altering outcome | Authorized role | Confirmed / Needs follow-up |
 
-### Ngôn ngữ miền
+### Domain Language
 
-| Thuật ngữ | Định nghĩa tạm thời | Ví dụ | Thuật ngữ dễ nhầm | Câu hỏi còn mở |
+| Term | Provisional Definition | Example | Easily Confused Terms | Open Questions |
 |---|---|---|---|---|
-| Từ chuyên gia sử dụng | Ý nghĩa trong phạm vi đang khám phá | Trường hợp thể hiện đúng nghĩa | Từ có thể bị hiểu giống | Điều cần xác minh |
+| Word used by expert | Meaning within explored scope | Case showing exact meaning | Words likely interpreted similarly | Points needing verification |
 
-### Câu hỏi còn mở và mức độ tin cậy
+### Open Questions and Confidence Level
 
-Với mỗi điểm chưa rõ, ghi:
+For each unclear point, record:
 
-- Câu hỏi cần trả lời.
-- Vì sao câu trả lời ảnh hưởng đến mô hình.
-- Ai có thể xác nhận.
-- Cần tình huống hoặc bằng chứng nào.
-- Kết luận hiện tại là dữ kiện đã xác nhận, giả thuyết hay suy luận.
+- Question to answer.
+- Why the answer affects the model.
+- Who can confirm.
+- What scenario or evidence is needed.
+- Whether the current conclusion is confirmed fact, hypothesis, or inference.
 
-Mẫu ghi chú không nhằm tạo ra tài liệu dài nhất có thể. Nó giúp đội phát triển giữ được mối liên hệ giữa câu chuyện thực tế, quy tắc được phát hiện và quyết định mô hình hóa về sau.
+The note template is not meant to create the longest document possible. It helps the development team preserve the link between real stories, discovered rules, and later modeling decisions.
 
-## 11. Bộ câu hỏi gợi ý có thể dùng ngay
+## 11. Ready-to-Use Question Bank
 
-**Để bắt đầu từ sự việc**
+**To start from an incident**
 
-- Anh/chị có thể kể một trường hợp gần đây không?
-- Sự việc bắt đầu từ đâu và ai là người đầu tiên tham gia?
-- Kết quả cuối cùng của trường hợp đó là gì?
+- Could you tell me about a recent case?
+- Where did the incident start, and who was the first person involved?
+- What was the final outcome of that case?
 
-**Để dựng lại quy trình**
+**To reconstruct the workflow**
 
-- Điều gì xảy ra ngay trước bước này?
-- Ai tiếp nhận kết quả sau bước này?
-- Thông tin nào được dùng để quyết định?
-- Có bước nào được thực hiện ngoài quy trình thông thường không?
+- What happened immediately before this step?
+- Who received the outcome after this step?
+- What information was used to make the decision?
+- Were any steps performed outside the normal workflow?
 
-**Để khám phá quy tắc**
+**To discover rules**
 
-- Điều kiện nào bắt buộc phải đúng?
-- Ai có quyền quyết định?
-- Trường hợp nào bị từ chối?
-- Có ngoại lệ nào và ai được phép chấp thuận ngoại lệ?
-- Quyết định này có thể thay đổi sau đó không?
+- What conditions must be true?
+- Who has the authority to decide?
+- Which cases are rejected?
+- Are there exceptions, and who is allowed to approve an exception?
+- Can this decision be changed later?
 
-**Để khám phá trường hợp biên và thất bại**
+**To explore boundary and failure cases**
 
-- Nếu thiếu một thông tin thì sao?
-- Nếu hai yêu cầu xảy ra cùng lúc thì sao?
-- Nếu bước tiếp theo không thể thực hiện thì ai xử lý?
-- Nếu kết quả được ghi nhận sai thì có thể sửa bằng cách nào?
+- What happens if a piece of information is missing?
+- What happens if two requests occur at the same time?
+- If the next step cannot be carried out, who handles it?
+- If an outcome was recorded incorrectly, how can it be corrected?
 
-**Để làm rõ ngôn ngữ**
+**To clarify language**
 
-- Khi nói “hoàn tất”, anh/chị đang xác nhận điều gì?
-- Có trường hợp nào được gọi bằng một tên khác không?
-- Thuật ngữ này có cùng ý nghĩa ở bộ phận khác không?
-- Một trường hợp nào trông giống nhưng thực ra không thuộc khái niệm này?
+- When you say "completed," what are you confirming?
+- Are there cases called by a different name?
+- Does this term have the same meaning in another department?
+- What is a case that looks similar yet does not belong to this concept?
 
-**Để xác nhận hiểu biết**
+**To confirm understanding**
 
-- Tôi tóm tắt như vậy đã đúng chưa?
-- Có điều kiện nào tôi bỏ sót không?
-- Nếu đổi điều kiện này, kết quả có thay đổi không?
-- Ai khác nên xác nhận quy tắc này?
+- Is my summary accurate so far?
+- Did I miss any conditions?
+- If we change this condition, does the outcome change?
+- Who else should confirm this rule?
 
-## Kết luận
+## Conclusion
 
-Phỏng vấn chuyên gia bằng tình huống và ví dụ nghiệp vụ cụ thể giúp đội phát triển đi từ mô tả khái quát đến những quyết định và quy tắc thực sự chi phối hoạt động của doanh nghiệp. Bắt đầu bằng một trường hợp có thật, dựng lại dòng thời gian, tìm hiểu lý do của từng quyết định, kiểm tra ngoại lệ và xác nhận thuật ngữ sẽ tạo ra hiểu biết có thể kiểm chứng.
+Interviewing experts with concrete business scenarios and examples helps developers move from high-level descriptions to the decisions and rules actually governing business operations. Starting from a real case, reconstructing the timeline, understanding the rationale behind each decision, testing exceptions, and confirming terminology produce verifiable understanding.
 
-Trong DDD, chất lượng mô hình miền phụ thuộc vào chất lượng hiểu biết về miền. Ghi chú phỏng vấn cần giữ được câu chuyện, bằng chứng, quy tắc, ngôn ngữ và những điểm còn chưa rõ. Khi chuyên gia và đội phát triển cùng xác nhận được các thông tin đó, họ có nền tảng tốt hơn để xây dựng mô hình và ngôn ngữ chung phản ánh đúng nghiệp vụ.
-
+In DDD, the quality of the domain model depends on the quality of domain understanding. Interview notes must preserve stories, evidence, rules, language, and remaining uncertainties. When experts and developers jointly confirm this information, they have a stronger foundation for building a model and ubiquitous language that accurately reflect the business.

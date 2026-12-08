@@ -1,25 +1,25 @@
-# Phân vùng theo site
+# Site partitioning
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao trình duyệt phân vùng trạng thái lưu trữ theo site cấp cao nhất để giảm theo dõi người dùng giữa các website.
-- Phân biệt origin, site và top-level site; xác định vì sao cùng một origin nhúng trong hai website khác nhau có thể nhận hai vùng dữ liệu khác nhau.
-- Nhận diện các loại trạng thái có thể được phân vùng như cookie, Web Storage, IndexedDB, Cache Storage, service worker và network cache.
-- Hiểu CHIPS (`Partitioned` cookie) và phân biệt cookie phân vùng với quyền truy cập cookie bên thứ ba không phân vùng qua Storage Access API.
-- Thiết kế iframe, widget, đăng nhập liên kết và tích hợp thanh toán để hoạt động khi trình duyệt hạn chế third-party state.
-- Kiểm thử hành vi phân vùng bằng DevTools và đánh giá các giới hạn riêng tư còn lại.
+- Explain why browsers partition stored state by top-level site to reduce cross-website user tracking.
+- Distinguish origin, site, and top-level site; explain why the same origin embedded in two different websites can receive two different storage areas.
+- Identify types of state that can be partitioned, such as cookies, Web Storage, IndexedDB, Cache Storage, service workers, and network cache.
+- Understand CHIPS (`Partitioned` cookies) and distinguish partitioned cookies from unpartitioned third-party cookie access via the Storage Access API.
+- Design iframes, widgets, federated logins, and payment integrations to operate when browsers restrict third-party state.
+- Test partitioning behavior with DevTools and evaluate remaining privacy limitations.
 
-## 1. Vì sao trình duyệt phân vùng theo site?
+## 1. Why do browsers partition by site?
 
-Một website có thể nhúng nội dung từ nhiều domain khác nhau. Ví dụ, trang cửa hàng `shop.example` có thể nhúng widget hỗ trợ từ `support.vendor.test`, video từ `video.vendor.test`, nút thanh toán từ `pay.vendor.test` và script phân tích từ một nhà cung cấp khác.
+A website can embed content from many different domains. For example, a storefront `shop.example` might embed a support widget from `support.vendor.test`, a video from `video.vendor.test`, a payment button from `pay.vendor.test`, and an analytics script from another provider.
 
-Khi một nhà cung cấp bên thứ ba được nhúng trên nhiều website, cùng một origin của nhà cung cấp có thể được tải trong nhiều ngữ cảnh khác nhau. Nếu mọi ngữ cảnh dùng chung một vùng cookie, cache hoặc storage, nhà cung cấp có thể nhận ra rằng cùng một trình duyệt đã ghé thăm nhiều website. Đây là một cơ chế có thể được dùng để theo dõi người dùng giữa các site.
+When a third-party provider is embedded across many websites, the same provider origin can be loaded across many different contexts. If every context shares a single cookie jar, cache, or storage area, the provider can recognize that the same browser visited multiple websites. This is a mechanism that can be used to track users across sites.
 
-Phân vùng theo site (site partitioning, thường được gọi là storage partitioning hoặc state partitioning) giới hạn việc chia sẻ một số trạng thái của bên thứ ba theo site cấp cao nhất đang chứa nó. Thay vì để một iframe từ `widget.vendor.test` dùng chung mọi dữ liệu ở bất kỳ trang nào, trình duyệt có thể tạo một partition riêng cho widget khi nó được nhúng trong từng top-level site.
+Site partitioning (commonly called storage partitioning or state partitioning) limits the sharing of certain third-party state by the top-level site containing it. Rather than letting an iframe from `widget.vendor.test` share all data across any page, the browser can create a separate partition for the widget when it is embedded under each top-level site.
 
-Ví dụ:
+Example:
 
 ```text
 Top-level site A: https://shop.example
@@ -31,17 +31,17 @@ Top-level site B: https://news.example
         partition: (news.example, widget.vendor.test)
 ```
 
-Hai iframe có cùng origin `https://widget.vendor.test`, nhưng storage partition của chúng khác nhau vì top-level site khác nhau. Widget có thể giữ trạng thái cần thiết trong từng website mà không tự động dùng chung trạng thái đó để nhận diện cùng trình duyệt trên tất cả các website.
+Both iframes have the same origin `https://widget.vendor.test`, yet their storage partitions differ because the top-level sites differ. The widget can maintain necessary state within each website without automatically sharing that state to identify the same browser across all websites.
 
-Phân vùng là một biện pháp bảo vệ quyền riêng tư ở tầng trình duyệt. Nó không thay thế Same-Origin Policy, CORS, xác thực, authorization hoặc chính sách dữ liệu của ứng dụng. Nó cũng không đảm bảo người dùng không thể bị nhận diện bằng tài khoản đã đăng nhập, dữ liệu do họ chủ động cung cấp hoặc các tín hiệu fingerprinting khác.
+Partitioning is a browser-layer privacy defense. It does not replace the Same-Origin Policy, CORS, authentication, authorization, or application data policies. Nor does it guarantee users cannot be identified via logged-in accounts, data they actively provide, or other fingerprinting signals.
 
-## 2. Phân biệt origin, site và top-level site
+## 2. Distinguishing origin, site, and top-level site
 
-Để hiểu partition key, cần phân biệt ba khái niệm.
+To understand partition keys, three concepts must be kept distinct.
 
 ### 2.1. Origin
 
-Origin được tạo bởi bộ ba scheme, host và port. Ví dụ:
+An origin is formed by the tuple of scheme, host, and port. Examples:
 
 | URL | Origin |
 | --- | --- |
@@ -50,32 +50,32 @@ Origin được tạo bởi bộ ba scheme, host và port. Ví dụ:
 | `http://app.example.com` | `http://app.example.com` |
 | `https://api.example.com` | `https://api.example.com` |
 
-Các URL trong bảng có origin khác nhau nếu scheme, host hoặc port khác. Same-Origin Policy dùng origin làm ranh giới chính cho nhiều thao tác đọc dữ liệu giữa các document.
+The URLs in the table have different origins if scheme, host, or port differs. The Same-Origin Policy uses origin as the primary boundary for many cross-document data-reading operations.
 
 ### 2.2. Site (schemeful site)
 
-Site thường được xác định từ scheme và registrable domain, tức domain có thể đăng ký theo Public Suffix List. Port và subdomain cụ thể không tạo ra site riêng trong nhiều phép so sánh site. Các trình duyệt hiện đại dùng khái niệm schemeful site cho những chính sách như SameSite cookie.
+Site is typically derived from scheme and registrable domain—that is, the registrable domain per the Public Suffix List. Specific ports and subdomains do not create separate sites in many site comparisons. Modern browsers use the schemeful site concept for policies such as `SameSite` cookies.
 
-Ví dụ:
+Examples:
 
-| URL A | URL B | Quan hệ thường gặp |
+| URL A | URL B | Common relationship |
 | --- | --- | --- |
-| `https://shop.example.com` | `https://api.example.com` | Khác origin nhưng cùng site. |
-| `https://shop.example.com` | `https://shop.example.com:8443` | Khác origin nhưng cùng site. |
-| `https://shop.example.com` | `http://shop.example.com` | Khác origin và khác schemeful site. |
-| `https://shop.example.com` | `https://other.test` | Khác origin và khác site. |
+| `https://shop.example.com` | `https://api.example.com` | Different origin yet same site. |
+| `https://shop.example.com` | `https://shop.example.com:8443` | Different origin yet same site. |
+| `https://shop.example.com` | `http://shop.example.com` | Different origin and different schemeful site. |
+| `https://shop.example.com` | `https://other.test` | Different origin and different site. |
 
-Không được đồng nhất “same-site” với “same-origin”. Hai subdomain có thể cùng site nhưng vẫn bị Same-Origin Policy xem là khác origin. Ngược lại, SameSite cookie là chính sách gửi cookie theo ngữ cảnh site, không phải quyền cho JavaScript đọc tài nguyên từ origin khác.
+Do not equate "same-site" with "same-origin." Two subdomains can belong to the same site yet still be considered different origins by the Same-Origin Policy. Conversely, `SameSite` cookies govern cookie transmission by site context, not JavaScript's right to read resources from another origin.
 
 ### 2.3. Top-level site
 
-Top-level site là site của trang cấp cao nhất trong tab hoặc browsing context, thường là site trong thanh địa chỉ mà người dùng đang truy cập. Khi một iframe bên thứ ba được nhúng, top-level site vẫn là site của trang cha.
+Top-level site is the site of the highest-level page in the tab or browsing context, typically the site in the address bar the user is visiting. When a third-party iframe is embedded, the top-level site remains the parent page's site.
 
-Một số mô hình partitioning dùng khóa gồm top-level site và origin của frame hoặc tài nguyên. Cách tạo storage key cụ thể có thể thêm thông tin như ancestor chain, nonce hoặc yếu tố phân vùng khác tùy API và trình duyệt. Vì vậy, biểu thức `(top-level site, origin)` là mô hình tư duy hữu ích, không phải mô tả đầy đủ thuật toán nội bộ của mọi browser.
+Some partitioning models use a key combining the top-level site and the frame or resource origin. Exact storage key construction may also incorporate details such as the ancestor chain, a nonce, or other partitioning factors depending on the API and browser. Thus, the expression `(top-level site, origin)` is a helpful mental model rather than a complete specification of every browser's internal algorithm.
 
-## 3. Partition key và cách trạng thái được cô lập
+## 3. Partition keys and how state is isolated
 
-Trong mô hình phân vùng, trình duyệt không chỉ hỏi “dữ liệu thuộc origin nào?” mà còn có thể hỏi “origin này đang được sử dụng dưới top-level site nào?”. Khi cùng một third-party origin xuất hiện trong hai website khác nhau, trình duyệt tra cứu hai vùng trạng thái riêng.
+In a partitioned model, the browser does not merely ask "which origin owns this data?"—it can also ask "under which top-level site is this origin currently being used?". When the same third-party origin appears on two different websites, the browser looks up two separate state areas.
 
 ```mermaid
 flowchart TD
@@ -83,60 +83,60 @@ flowchart TD
   B[Top-level site: news.example] --> W2[widget.vendor.test]
   W1 --> P1[(Partition A)]
   W2 --> P2[(Partition B)]
-  P1 -. không dùng chung tự động .- P2
+  P1 -. not automatically shared .- P2
 ```
 
-Các loại trạng thái có thể chịu ảnh hưởng của partitioning:
+Types of state that can be affected by partitioning:
 
-| Trạng thái | Tác động có thể gặp |
+| State | Potential impact |
 | --- | --- |
-| Cookie bên thứ ba | Cookie có thể bị chặn, phân vùng hoặc chỉ được truy cập qua cơ chế được browser cho phép. CHIPS cho phép site chủ động tạo cookie phân vùng trong browser hỗ trợ. |
-| `localStorage` | Trong các browser triển khai storage partitioning, third-party context có thể nhận vùng `localStorage` riêng theo top-level site. |
-| `sessionStorage` | Vốn được phân tách theo origin và top-level browsing context; vòng đời theo tab/context này khác với partitioning theo site của `localStorage`. |
-| IndexedDB | Database có thể được phân vùng theo storage key, khiến dữ liệu cùng origin không tự chia sẻ giữa các top-level site. |
-| Cache Storage | Cache của iframe/service worker có thể nằm trong partition tương ứng; không nên giả định cache bên thứ ba được dùng chung toàn cục. |
-| Service worker | Registration và trạng thái liên quan có thể bị giới hạn theo storage key/partition. Vòng đời và hỗ trợ cụ thể phụ thuộc browser. |
-| Network cache | Cache HTTP và một số trạng thái kết nối có thể được partition để hạn chế một site suy ra người dùng đã tải tài nguyên ở site khác. |
-| BroadcastChannel, SharedWorker và API liên quan | Khả năng chia sẻ giữa các context có thể bị giới hạn theo partition, ngoài ranh giới origin truyền thống. |
+| Third-party cookies | Cookies may be blocked, partitioned, or accessible only through a browser-permitted mechanism. CHIPS lets sites explicitly create partitioned cookies in supporting browsers. |
+| `localStorage` | In browsers implementing storage partitioning, third-party contexts can receive separate `localStorage` areas per top-level site. |
+| `sessionStorage` | Inherently isolated by origin and top-level browsing context; this per-tab/context lifecycle differs from per-site partitioning of `localStorage`. |
+| IndexedDB | Databases can be partitioned by storage key, preventing same-origin data from automatically sharing across top-level sites. |
+| Cache Storage | Caches for iframes/service workers can live inside the corresponding partition; do not assume third-party caches are globally shared. |
+| Service workers | Registrations and related state can be scoped by storage key/partition. Exact lifecycle and support depend on the browser. |
+| Network cache | HTTP cache and certain connection state can be partitioned to limit one site's ability to infer resources loaded on another site. |
+| `BroadcastChannel`, `SharedWorker`, and related APIs | Sharing across contexts can be constrained by partition, beyond traditional origin boundaries. |
 
-Không phải mọi trình duyệt đều partition mọi API theo cùng cách hoặc cùng thời điểm. Một số API có thể bị chặn trong third-party context thay vì được cấp một partition riêng. Hãy kiểm tra ma trận browser/version của sản phẩm, không suy luận rằng mọi storage API đều có hành vi giống cookie.
+Not all browsers partition every API the same way or at the same time. Some APIs may be blocked in third-party contexts rather than given a separate partition. Check your product's browser/version matrix rather than assuming all storage APIs behave like cookies.
 
-Partitioning cũng không có nghĩa mọi dữ liệu cùng origin trong một tab bị tách rời. Các document cùng origin và cùng partition thường vẫn có thể chia sẻ storage theo quy tắc của API. Ranh giới top-level site được bổ sung vào khóa lưu trữ, còn Same-Origin Policy vẫn tiếp tục áp dụng.
+Partitioning also does not mean all same-origin data in one tab is split apart. Documents with the same origin and same partition can generally still share storage per API rules. The top-level site boundary is added to the storage key, while the Same-Origin Policy continues to apply.
 
-## 4. Cookie không phân vùng và cookie phân vùng
+## 4. Unpartitioned cookies and partitioned cookies
 
-### 4.1. Cookie bên thứ ba truyền thống
+### 4.1. Traditional third-party cookies
 
-Một cookie thông thường được xác định bởi các thuộc tính như name, domain/host, path và các cờ liên quan. Trước khi các biện pháp hạn chế third-party cookie được triển khai rộng, cookie của `widget.vendor.test` có thể được gửi khi widget xuất hiện trên nhiều website, nếu cookie và chính sách trình duyệt cho phép.
+A standard cookie is identified by attributes such as name, domain/host, path, and associated flags. Before widespread third-party cookie restrictions, a cookie from `widget.vendor.test` could be sent wherever the widget appeared across websites, provided the cookie and browser policy allowed it.
 
-Ví dụ cookie thông thường:
+Example standard cookie:
 
 ```http
 Set-Cookie: widget-session=abc123; Path=/; Secure; HttpOnly; SameSite=None
 ```
 
-`SameSite=None; Secure` cho phép cookie tham gia các ngữ cảnh cross-site theo quy tắc SameSite, nhưng không buộc trình duyệt phải chấp nhận third-party cookie. Browser có thể chặn cookie bên thứ ba, phân vùng nó hoặc yêu cầu cơ chế truy cập riêng. Vì vậy, `SameSite=None` không còn là cách đảm bảo một cookie được chia sẻ toàn cục trong mọi iframe.
+`SameSite=None; Secure` lets the cookie participate in cross-site contexts under `SameSite` rules, but does not force the browser to accept third-party cookies. Browsers may block third-party cookies, partition them, or require a dedicated access mechanism. Consequently, `SameSite=None` is no longer a way to guarantee a cookie is globally shared across every iframe.
 
-### 4.2. CHIPS và thuộc tính `Partitioned`
+### 4.2. CHIPS and the `Partitioned` attribute
 
-CHIPS (Cookies Having Independent Partitioned State) cho phép website chủ động yêu cầu trình duyệt lưu cookie trong partition gắn với top-level site. Cookie phân vùng vẫn thuộc host/domain và path như cookie bình thường, đồng thời được gắn thêm partition key. Cùng widget origin được nhúng trên hai top-level site sẽ có cookie partition riêng.
+CHIPS (Cookies Having Independent Partitioned State) allows a website to explicitly request that the browser store a cookie in a partition bound to the top-level site. A partitioned cookie still belongs to a host/domain and path like a normal cookie, while additionally carrying a partition key. The same widget origin embedded on two top-level sites receives separate partitioned cookies.
 
-Ví dụ:
+Example:
 
 ```http
 Set-Cookie: __Host-widget-session=abc123; Path=/; Secure; HttpOnly; SameSite=None; Partitioned
 ```
 
-Các điểm cần chú ý:
+Key points to note:
 
-- `Partitioned` đánh dấu cookie cần được lưu trong partition theo top-level site trên browser hỗ trợ CHIPS.
-- Cookie partitioned cần `Secure`.
-- Với cookie dùng tiền tố `__Host-`, phải có `Path=/` và không có `Domain`; đây là cách giới hạn cookie vào host hiện tại.
-- `SameSite=None` thường được dùng cho cookie cần gửi trong iframe cross-site; nó không bỏ qua các điều kiện bảo mật hoặc chính sách của browser.
-- Cookie phân vùng ở `shop.example` không tự động được gửi trong ngữ cảnh widget trên `news.example`.
-- CHIPS không tạo một danh tính người dùng chung giữa các site; nếu sản phẩm cần tài khoản chung, phải dùng một flow đăng nhập có chủ đích.
+- `Partitioned` marks the cookie to be stored in a per-top-level-site partition on browsers supporting CHIPS.
+- Partitioned cookies require `Secure`.
+- For cookies using the `__Host-` prefix, `Path=/` and no `Domain` are required; this binds the cookie to the current host.
+- `SameSite=None` is typically used for cookies that need to be sent inside cross-site iframes; it does not bypass security conditions or browser policies.
+- A cookie partitioned on `shop.example` is not automatically sent in the widget's context on `news.example`.
+- CHIPS does not establish a shared user identity across sites; if the product needs a shared account, an intentional login flow must be used.
 
-Ví dụ cùng widget đặt trong hai website:
+Example of the same widget placed on two websites:
 
 ```text
 shop.example embeds widget.vendor.test
@@ -146,26 +146,26 @@ news.example embeds widget.vendor.test
   __Host-widget-session -> partition for news.example
 ```
 
-Hai cookie có cùng tên và host nhưng thuộc hai partition khác nhau. Widget có thể duy trì trạng thái riêng theo từng website, chẳng hạn một phiên hỗ trợ hoặc một lựa chọn giao diện trong từng cửa hàng.
+Both cookies share the same name and host yet belong to two distinct partitions. The widget can maintain separate per-website state, such as a support session or UI preference within each store.
 
-CHIPS phù hợp với một số use case nhúng cần trạng thái riêng theo website như widget hỗ trợ, chat, bản đồ hoặc dịch vụ nhúng. Nó không phù hợp nếu yêu cầu là theo dõi cùng người dùng xuyên mọi website. Không nên dùng partitioned cookie làm nơi lưu credential có quyền rộng hơn mức cần thiết của widget.
+CHIPS fits embedded use cases requiring per-website state, such as support widgets, chats, maps, or embedded services. It is unsuitable if the requirement is to track the same user across all websites. Do not use partitioned cookies to store credentials with broader privileges than the widget needs.
 
-### 4.3. Cookie phân vùng vẫn cần bảo vệ như session cookie
+### 4.3. Partitioned cookies still need session-cookie protections
 
-Partitioning giới hạn nơi cookie được gửi; nó không thay thế các thuộc tính bảo mật. Với session cookie, cân nhắc `Secure`, `HttpOnly`, `SameSite` phù hợp, host-only cookie và thời hạn ngắn. Server vẫn phải xác thực session, chống CSRF theo ngữ cảnh và kiểm tra quyền trên từng request.
+Partitioning restricts where a cookie is sent; it does not replace security attributes. For session cookies, consider `Secure`, `HttpOnly`, appropriate `SameSite`, host-only cookies, and short lifetimes. The server must still validate sessions, protect against CSRF according to context, and enforce authorization on every request.
 
-Nếu widget xử lý dữ liệu nhạy cảm, không dựa vào việc partition key ngăn mọi truy cập trái phép. Một XSS trong widget origin có thể truy cập dữ liệu của partition mà nó đang chạy. Một lỗ hổng authorization phía server vẫn có thể cho phép đọc dữ liệu của khách hàng khác nếu chỉ tin ID do client gửi.
+If a widget handles sensitive data, do not rely on the partition key to prevent all unauthorized access. An XSS flaw in the widget origin can access data within the partition it runs in. A server-side authorization bug can still leak another customer's data if the server trusts client-supplied IDs.
 
-## 5. Storage partitioning trong iframe
+## 5. Storage partitioning in iframes
 
-Giả sử một dịch vụ bình luận được phục vụ tại `comments.vendor.test`. Dịch vụ được nhúng trong hai website:
+Suppose a commenting service is served at `comments.vendor.test`. The service is embedded in two websites:
 
-- `https://store.example` nhúng `https://comments.vendor.test/embed`.
-- `https://blog.example` cũng nhúng `https://comments.vendor.test/embed`.
+- `https://store.example` embeds `https://comments.vendor.test/embed`.
+- `https://blog.example` also embeds `https://comments.vendor.test/embed`.
 
-Trong browser có storage partitioning, iframe trên hai trang có thể nhận partition khác nhau dù URL iframe giống nhau. Nếu iframe ghi `localStorage.setItem("draft", "...")` trong trang store, iframe trong trang blog không nhất thiết nhìn thấy giá trị đó.
+In a browser with storage partitioning, the iframes on the two pages can receive different partitions even though the iframe URL is identical. If the iframe writes `localStorage.setItem("draft", "...")` on the store page, the iframe on the blog page does not necessarily see that value.
 
-Một ví dụ thử nghiệm đơn giản trong iframe:
+A simple test example inside the iframe:
 
 ```js
 const key = "partition-demo";
@@ -176,17 +176,17 @@ document.querySelector("#result").textContent =
   `Số lần mở trong partition này: ${count}`;
 ```
 
-Nhúng iframe cùng origin vào hai top-level site khác nhau và quan sát kết quả. Nếu browser partition `localStorage` cho ngữ cảnh đó, mỗi top-level site sẽ có bộ đếm riêng. Nếu API bị chặn hoặc hành vi browser khác, hãy ghi nhận chính xác phiên bản và chính sách đang áp dụng.
+Embed the same-origin iframe into two different top-level sites and observe the output. If the browser partitions `localStorage` for that context, each top-level site will have its own counter. If the API is blocked or browser behavior differs, document the exact version and active policy.
 
-Ứng dụng không nên dựa vào việc iframe luôn có thể đọc trạng thái đăng nhập được tạo khi người dùng truy cập trực tiếp origin của widget. Trạng thái first-party và trạng thái third-party có thể khác nhau vì partition key, cookie blocking hoặc yêu cầu cấp quyền.
+Applications should not assume an iframe can always read login state created when the user visited the widget's origin directly. First-party state and third-party state can differ due to partition keys, cookie blocking, or permission requirements.
 
-## 6. Storage Access API: khi nào cần truy cập state không phân vùng?
+## 6. Storage Access API: when is unpartitioned state access needed?
 
-Một số dịch vụ nhúng có use case hợp lệ cần truy cập trạng thái first-party đã tồn tại, ví dụ người dùng đã đăng nhập trực tiếp vào nhà cung cấp danh tính rồi quay lại một website nhúng IdP trong iframe. Storage Access API cung cấp cơ chế để embedded document yêu cầu quyền truy cập một số loại unpartitioned state, đặc biệt là cookie trong các trình duyệt triển khai API.
+Some embedded services have legitimate use cases requiring access to pre-existing first-party state—for instance, a user already signed directly into an identity provider returns to a website embedding the IdP in an iframe. The Storage Access API provides a mechanism for an embedded document to request permission to access certain unpartitioned state, especially cookies in implementing browsers.
 
-API phổ biến là `document.requestStorageAccess()`. Việc cấp quyền phụ thuộc browser, quan hệ giữa top-level site và embedded site, tương tác trước đó của người dùng, user activation và chính sách quyền riêng tư. Browser có thể yêu cầu prompt, từ chối hoặc áp dụng điều kiện bổ sung. Không được giả định lời gọi sẽ luôn thành công.
+The common API is `document.requestStorageAccess()`. Granting access depends on the browser, relationship between top-level and embedded sites, prior user interaction, user activation, and privacy policies. The browser may prompt, deny, or apply additional conditions. Never assume the call will always succeed.
 
-Ví dụ chỉ yêu cầu khi người dùng bấm nút:
+Example requesting access only on user button click:
 
 ```html
 <button id="enable-account">Kết nối tài khoản đã đăng nhập</button>
@@ -203,7 +203,7 @@ button.addEventListener("click", () => {
     return;
   }
 
-  // Gọi trực tiếp trong click handler để giữ user activation.
+  // Call directly inside the click handler to preserve user activation.
   document.requestStorageAccess().then(() => {
     status.textContent = "Trình duyệt đã cấp quyền truy cập.";
   }).catch(() => {
@@ -212,152 +212,152 @@ button.addEventListener("click", () => {
 });
 ```
 
-Trong triển khai thực tế, lời gọi nên diễn ra trực tiếp từ thao tác rõ ràng của người dùng và cần kiểm tra điều kiện của browser mục tiêu. `hasStorageAccess()` có thể giúp kiểm tra trạng thái khi được hỗ trợ. Việc API trả về thành công không đồng nghĩa mọi loại storage trong mọi browser đều được mở khóa theo cùng cách; cần đọc tài liệu của nền tảng và kiểm thử loại dữ liệu cụ thể.
+In real implementations, the call should happen directly from an explicit user action and must account for target browser conditions. `hasStorageAccess()` can help inspect state where supported. A successful API return does not mean every storage type across every browser is unlocked in the same way; consult platform documentation and test the specific data type.
 
-Storage Access API và CHIPS giải quyết hai nhu cầu khác nhau:
+The Storage Access API and CHIPS solve two different needs:
 
-| Cơ chế | Mục đích |
+| Mechanism | Purpose |
 | --- | --- |
-| CHIPS / `Partitioned` cookie | Cho phép embedded site lưu cookie riêng theo từng top-level site. |
-| Storage Access API | Cho embedded document yêu cầu quyền truy cập một số state không phân vùng theo điều kiện và quyết định của browser. |
+| CHIPS / `Partitioned` cookie | Allows an embedded site to store separate cookies per top-level site. |
+| Storage Access API | Allows an embedded document to request permission to access certain unpartitioned state subject to browser conditions and decisions. |
 
-Chỉ yêu cầu quyền truy cập không phân vùng khi sản phẩm thực sự cần và người dùng hiểu lợi ích. Nếu widget chỉ cần lưu lựa chọn hoặc trạng thái riêng cho từng website, partitioned storage thường phù hợp hơn.
+Request unpartitioned access only when the product genuinely needs it and the user understands the benefit. If the widget only needs to store preferences or state per website, partitioned storage is usually more appropriate.
 
-## 7. Tác động đến đăng nhập liên kết và SSO
+## 7. Impact on federated login and SSO
 
-Các hệ thống đăng nhập liên kết thường có IdP ở một domain riêng. Một SPA có thể nhúng hidden iframe đến IdP để kiểm tra session hoặc lấy trạng thái đăng nhập mà không điều hướng người dùng. Khi browser chặn hoặc phân vùng third-party cookie, iframe có thể không đọc được session cookie first-party của IdP. Kết quả là silent authentication hoặc silent renewal có thể thất bại.
+Federated login systems often host the IdP on a separate domain. An SPA might embed a hidden iframe to the IdP to check session status or obtain login state without navigating the user. When browsers block or partition third-party cookies, the iframe may be unable to read the IdP's first-party session cookie. As a result, silent authentication or silent renewal can fail.
 
-Các hướng thiết kế nên cân nhắc:
+Design approaches to consider:
 
-- Dùng top-level redirect đến IdP theo Authorization Code Flow với PKCE rồi quay lại callback đã đăng ký.
-- Dùng popup khi UX cần giữ trang chính, đồng thời kiểm tra `postMessage` bằng `event.origin`, `event.source` và schema chính xác.
-- Dùng BFF để quản lý token phía server và giữ session cookie cùng site cho ứng dụng.
-- Nếu IdP nhúng trong iframe thật sự cần state first-party, đánh giá Storage Access API và các điều kiện browser; cung cấp fallback tương tác.
-- Không coi cookie IdP trong iframe là điều kiện luôn tồn tại và không hạ toàn bộ cookie sang `SameSite=None` chỉ để làm silent SSO hoạt động.
+- Use a top-level redirect to the IdP following the Authorization Code Flow with PKCE, returning to a registered callback.
+- Use a popup when UX requires keeping the main page open, while validating `postMessage` via `event.origin`, `event.source`, and exact schema.
+- Use a BFF to manage tokens server-side and keep a same-site session cookie for the application.
+- If an IdP embedded in an iframe genuinely needs first-party state, evaluate the Storage Access API and browser requirements; provide an interactive fallback.
+- Do not treat the IdP cookie inside an iframe as guaranteed to exist, and do not downgrade all cookies to `SameSite=None` just to make silent SSO work.
 
-Luồng redirect top-level đưa IdP thành site đang được truy cập trực tiếp trong một bước, vì vậy cookie first-party của IdP có thể được sử dụng theo policy thông thường. Callback vẫn cần `state`, PKCE và kiểm tra redirect URI; top-level navigation không tự bảo đảm giao dịch OAuth hợp lệ.
+A top-level redirect flow brings the IdP into the directly visited top-level site position for one step, allowing the IdP's first-party cookies to be used under normal policies. The callback still requires `state`, PKCE, and redirect URI validation; top-level navigation alone does not guarantee a valid OAuth transaction.
 
-## 8. Tác động đến widget, thanh toán và nội dung nhúng
+## 8. Impact on widgets, payments, and embedded content
 
-### 8.1. Widget hỗ trợ và chat
+### 8.1. Support and chat widgets
 
-Widget chat có thể cần nhớ trạng thái mở/đóng, ngôn ngữ hoặc một phiên hỗ trợ. Nếu trạng thái chỉ cần tồn tại trong website đang nhúng, partitioned cookie hoặc storage partition là phù hợp. Nếu cần liên kết với tài khoản đã đăng nhập ở nhà cung cấp, hãy dùng một flow đăng nhập rõ ràng hoặc API server-to-server có authorization.
+A chat widget may need to remember open/closed state, language, or a support session. If state only needs to exist within the embedding website, partitioned cookies or storage partitions are suitable. If linking to an account logged into the provider is needed, use an explicit login flow or an authorized server-to-server API.
 
-Không dùng một cookie bên thứ ba toàn cục để nhận diện người dùng giữa các website. Hạn chế dữ liệu cá nhân lưu trong partition và đặt retention phù hợp.
+Do not use a global third-party cookie to identify users across websites. Minimize personal data stored in partitions and enforce appropriate retention.
 
-### 8.2. Thanh toán
+### 8.2. Payments
 
-Nhà cung cấp thanh toán có thể cần nhận biết giao dịch đang diễn ra khi được nhúng trong iframe. Không nên phụ thuộc vào cookie bên thứ ba không phân vùng để liên kết giao dịch giữa nhiều site. Dùng transaction ID ngẫu nhiên, ngắn hạn do server cấp, ràng buộc với đơn hàng và session merchant; xác minh trạng thái thanh toán qua callback/webhook đã xác thực ở server.
+A payment provider may need to recognize an active transaction when embedded in an iframe. Do not rely on unpartitioned third-party cookies to link transactions across multiple sites. Use a random, short-lived server-issued transaction ID bound to the merchant order and session; verify payment status via authenticated server-side callbacks/webhooks.
 
-Không tin thông điệp `postMessage` từ iframe là bằng chứng thanh toán thành công. Merchant phải kiểm tra `origin`, `source`, schema và đối chiếu trạng thái giao dịch từ backend/provider. Nếu browser không hỗ trợ flow nhúng, cung cấp top-level redirect đến trang thanh toán an toàn.
+Do not trust a `postMessage` from an iframe as proof of successful payment. The merchant must validate `origin`, `source`, schema, and reconcile transaction status with the backend/provider. If the browser does not support the embedded flow, provide a top-level redirect to a secure payment page.
 
-### 8.3. Video, bản đồ và nội dung công khai
+### 8.3. Videos, maps, and public content
 
-Nội dung công khai thường không cần trạng thái định danh xuyên site. Hãy thiết kế embed để tải được mà không cần cookie hoặc unpartitioned storage. Nếu có tùy chọn cá nhân hóa, yêu cầu người dùng bật rõ ràng và lưu lựa chọn trong partition hiện tại khi có thể.
+Public content generally does not require cross-site identifying state. Design embeds to load without needing cookies or unpartitioned storage. If personalization options exist, require explicit user activation and store preferences inside the current partition when possible.
 
 ## 9. Network state partitioning
 
-Storage partitioning không chỉ liên quan đến dữ liệu mà ứng dụng chủ động ghi vào `localStorage` hoặc cookie. Browser còn có thể partition một số trạng thái mạng nhằm ngăn website suy luận hoạt động của người dùng trên site khác.
+Storage partitioning does not apply only to data an application explicitly writes to `localStorage` or cookies. Browsers can also partition certain network state to prevent websites from inferring user activity on other sites.
 
-Ví dụ trạng thái có thể được partition tùy browser:
+Examples of state that can be partitioned depending on the browser:
 
-- HTTP cache, để tài nguyên tải trong một top-level site không nhất thiết được tái sử dụng như cache hit ở một top-level site khác.
-- Connection pools hoặc trạng thái kết nối, nhằm giảm khả năng một site suy ra người dùng vừa kết nối đến host nào trong ngữ cảnh khác.
-- Một số cache hoặc cơ chế tối ưu mạng như DNS/alternative service state theo thiết kế triển khai.
+- HTTP cache, so resources loaded under one top-level site are not necessarily reused as cache hits under another top-level site.
+- Connection pools or connection state, to reduce the ability of one site to infer which hosts a user recently connected to in another context.
+- Certain caches or network optimizations such as DNS/alternative service state depending on implementation design.
 
-Hệ quả là cùng một thư viện JavaScript từ CDN có thể được tải hoặc cache riêng khi xuất hiện trên hai top-level site khác nhau. Điều này có thể tăng số lần tải, dung lượng mạng hoặc thời gian khởi tạo so với mô hình cache chia sẻ toàn cục.
+As a consequence, the same JavaScript library from a CDN may be fetched or cached separately when appearing on two different top-level sites. This can increase network requests, bandwidth, or startup time compared to a globally shared cache model.
 
-Không nên xây dựng tính đúng đắn của ứng dụng dựa vào việc một third-party resource chắc chắn đã có trong cache từ lần truy cập website khác. Dùng cache header hợp lý, versioned asset và CDN tối ưu theo cách tương thích với cache partitioning.
+Do not base application correctness on assuming a third-party resource is already cached from visiting another website. Use appropriate cache headers, versioned assets, and CDN optimizations compatible with cache partitioning.
 
-Network partitioning không phải CORS. CORS quyết định JavaScript từ origin nào có thể đọc response; network cache partitioning quyết định một số trạng thái mạng/cache có được dùng chung giữa các ngữ cảnh hay không.
+Network partitioning is not CORS. CORS determines which origin's JavaScript can read a response; network cache partitioning determines whether certain network/cache state can be shared across contexts.
 
-## 10. Service worker và ứng dụng offline trong partition
+## 10. Service workers and offline apps inside partitions
 
-Một service worker được đăng ký trong third-party iframe có thể chịu giới hạn theo storage key của iframe. Điều này có nghĩa widget nhúng trên `shop.example` không nên giả định registration hoặc Cache Storage của nó sẽ được chia sẻ với cùng widget khi nhúng trên `news.example`.
+A service worker registered inside a third-party iframe may be constrained by the iframe's storage key. This means a widget embedded on `shop.example` must not assume its registration or Cache Storage is shared with the same widget embedded on `news.example`.
 
-Nếu widget cần offline:
+If the widget needs offline support:
 
-- Xác định rõ dữ liệu nào là công khai và có thể cache trong từng partition.
-- Không cache dữ liệu cá nhân nếu không có nhu cầu offline và chính sách retention rõ.
-- Không dựa vào service worker của iframe để chia sẻ trạng thái đăng nhập giữa các top-level site.
-- Có fallback khi browser không cho đăng ký service worker hoặc storage bị giới hạn trong third-party context.
-- Kiểm thử cập nhật worker, xóa cache và dung lượng trên các browser mục tiêu.
+- Clearly define which data is public and safe to cache within each partition.
+- Do not cache personal data without a genuine offline requirement and clear retention policy.
+- Do not rely on an iframe's service worker to share login state across top-level sites.
+- Provide fallbacks when the browser disallows service worker registration or limits storage in third-party contexts.
+- Test worker updates, cache deletion, and storage quotas on target browsers.
 
-Partitioning không bảo đảm dữ liệu luôn tồn tại. Browser vẫn có thể eviction storage khi thiếu dung lượng, khi người dùng xóa dữ liệu site hoặc theo chính sách riêng tư. Ứng dụng cần coi cache/offline storage là dữ liệu có thể mất và đồng bộ dữ liệu quan trọng về server theo quy trình an toàn.
+Partitioning does not guarantee data persistence. Browsers may still evict storage under disk pressure, when users clear site data, or per privacy policy. Applications must treat cache/offline storage as ephemeral and synchronize critical data to the server securely.
 
-## 11. Phân vùng không thay thế các ranh giới bảo mật khác
+## 11. Partitioning does not replace other security boundaries
 
-Một số hiểu lầm cần tránh:
+Misconceptions to avoid:
 
-| Hiểu lầm | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “Cùng site nghĩa là cùng origin.” | Site và origin là hai khái niệm khác nhau. Hai subdomain có thể cùng site nhưng vẫn cross-origin. |
-| “Partitioning ngăn mọi tracking.” | Nó hạn chế chia sẻ một số trạng thái giữa top-level site; tài khoản đăng nhập, dữ liệu người dùng chủ động cung cấp và fingerprinting vẫn có thể liên kết hoạt động. |
-| “CHIPS là cách bật lại third-party cookie toàn cục.” | CHIPS tạo cookie partitioned theo top-level site; cookie không tự chia sẻ giữa mọi website. |
-| “SameSite=None đảm bảo cookie bên thứ ba được gửi.” | Browser vẫn có thể chặn hoặc partition cookie theo chính sách riêng tư. |
-| “Storage Access API luôn cấp quyền.” | Browser có thể yêu cầu tương tác, prompt hoặc từ chối theo policy. |
-| “Partition key là cơ chế authorization.” | Partitioning giới hạn phạm vi state; server vẫn phải xác thực và kiểm tra quyền. |
-| “Dữ liệu của hai iframe cùng origin luôn chia sẻ.” | Storage key có thể bao gồm top-level site và các yếu tố partition khác. |
-| “Partitioning thay thế CORS/SOP.” | SOP và CORS vẫn điều khiển quyền truy cập tài nguyên giữa origin; partitioning quản lý việc chia sẻ trạng thái. |
+| "Same-site means same-origin." | Site and origin are distinct concepts. Two subdomains can be same-site yet remain cross-origin. |
+| "Partitioning stops all tracking." | It restricts sharing certain state across top-level sites; logged-in accounts, user-provided data, and fingerprinting can still correlate activity. |
+| "CHIPS is a way to re-enable global third-party cookies." | CHIPS creates cookies partitioned by top-level site; cookies are not automatically shared across all websites. |
+| "SameSite=None guarantees third-party cookies are sent." | Browsers may still block or partition cookies per privacy policy. |
+| "Storage Access API always grants permission." | Browsers may require interaction, prompts, or deny access per policy. |
+| "Partition key is an authorization mechanism." | Partitioning limits state scope; servers must still authenticate and authorize requests. |
+| "Data across two same-origin iframes is always shared." | Storage keys can include the top-level site and other partitioning factors. |
+| "Partitioning replaces CORS/SOP." | SOP and CORS still govern cross-origin resource access; partitioning manages state sharing. |
 
-Nếu cùng một origin có XSS, mã độc có thể truy cập dữ liệu trong partition mà document hiện tại được phép dùng. Nếu server trả dữ liệu sai tenant, partitioning không tự sửa lỗi đó. Nếu ứng dụng chuyển dữ liệu nhận diện từ site A sang site B qua URL, postMessage hoặc server, partitioning không thể ngăn sự liên kết do chính ứng dụng tạo ra.
+If an origin has XSS, malicious code can access data within the partition the current document is allowed to use. If the server returns another tenant's data, partitioning does not fix that bug. If the application passes identifying data from site A to site B via URLs, `postMessage`, or the server, partitioning cannot stop linkage created by the application itself.
 
-## 12. Kiểm thử partitioning bằng DevTools
+## 12. Testing partitioning with DevTools
 
-Có thể dựng một lab với hai top-level site và một widget origin chung. Dùng domain test có thể điều khiển, HTTPS hoặc localhost theo khả năng của browser.
+You can set up a lab with two top-level sites and one shared widget origin. Use test domains you control, HTTPS, or localhost depending on browser capabilities.
 
-1. Tạo `site-a.test` và `site-b.test`, mỗi site nhúng cùng một iframe `widget.test`.
-2. Trong iframe, ghi một giá trị ngẫu nhiên vào `localStorage` và tạo một IndexedDB database có tên cố định.
-3. Mở site A, ghi dữ liệu; sau đó mở site B và đọc lại dữ liệu từ iframe.
-4. Quan sát cookie của widget trong Application/Storage. So sánh cookie thường và cookie có `Partitioned` trên browser hỗ trợ CHIPS.
-5. Mở trực tiếp `widget.test` ở top-level context và so sánh state với state trong iframe.
-6. Kiểm tra Cache Storage, service worker registration và network cache khi widget được nhúng trên từng site.
-7. Thử `document.hasStorageAccess()` và gọi `requestStorageAccess()` từ một nút do người dùng bấm trong iframe. Ghi nhận trường hợp được cấp, bị từ chối hoặc không hỗ trợ.
-8. Lặp lại trên các browser/version mục tiêu và ghi rõ API nào bị partition, API nào bị block và API nào cần permission.
+1. Create `site-a.test` and `site-b.test`, each embedding the same `widget.test` iframe.
+2. Inside the iframe, write a random value to `localStorage` and create an IndexedDB database with a fixed name.
+3. Open site A and write data; then open site B and read back the data from the iframe.
+4. Inspect the widget's cookies in Application/Storage. Compare standard cookies and `Partitioned` cookies on browsers supporting CHIPS.
+5. Open `widget.test` directly in a top-level context and compare its state against the iframe state.
+6. Inspect Cache Storage, service worker registrations, and network cache when the widget is embedded on each site.
+7. Test `document.hasStorageAccess()` and invoke `requestStorageAccess()` from a user-clicked button inside the iframe. Record granted, denied, or unsupported outcomes.
+8. Repeat across target browsers/versions and document which APIs are partitioned, which are blocked, and which require permission.
 
-Trong DevTools, kiểm tra Application/Storage để xem cookie, Local Storage, IndexedDB, Cache Storage và Service Workers. Giao diện DevTools và cách thể hiện partition có thể khác giữa trình duyệt. Network panel giúp xác nhận cookie nào thực sự được gửi, response `Set-Cookie` nào bị chấp nhận và request có bị chặn bởi chính sách cookie hay không.
+In DevTools, inspect Application/Storage to view cookies, Local Storage, IndexedDB, Cache Storage, and Service Workers. DevTools UI and how partitions are displayed may vary across browsers. The Network panel helps confirm which cookies are actually sent, which `Set-Cookie` responses are accepted, and whether requests are blocked by cookie policies.
 
-Không kết luận partitioning chỉ từ một lần reload. Hãy so sánh ít nhất hai top-level site, cùng iframe origin, cùng browser profile và cùng phiên bản browser. Nếu dữ liệu khác nhau, kiểm tra thêm xem browser có block storage hoàn toàn, người dùng có xóa dữ liệu hay partition có bị eviction không.
+Do not conclude partitioning behavior from a single reload. Compare at least two top-level sites, the same iframe origin, the same browser profile, and the same browser version. If data differs, also verify whether the browser blocks storage entirely, the user cleared data, or the partition was evicted.
 
-## 13. Checklist thiết kế cho ứng dụng nhúng
+## 13. Design checklist for embedded applications
 
-Trước khi phát hành widget hoặc tích hợp third-party, hãy trả lời:
+Before releasing a widget or third-party integration, answer:
 
-- Widget có thực sự cần lưu trạng thái khi được nhúng không? Trạng thái đó có thể lưu trong partition riêng không?
-- Có cần nhận diện cùng tài khoản khi người dùng truy cập widget ở nhiều top-level site không? Nếu có, flow đăng nhập nào được người dùng chủ động khởi tạo?
-- Cookie nào cần `Partitioned`, cookie nào là first-party session và cookie nào có thể bỏ hoàn toàn?
-- Widget có hoạt động khi third-party cookie bị chặn và khi Storage Access API bị từ chối không?
-- Có đang dựa vào hidden iframe để silent SSO hoặc refresh token không?
-- `postMessage` có kiểm tra origin, source và schema không? Có truyền token hoặc dữ liệu cá nhân không cần thiết không?
-- API phía server có xác thực tenant/resource và kiểm tra quyền độc lập với partition key không?
-- Cache, IndexedDB và service worker có giới hạn retention và cleanup theo partition không?
-- Có kiểm thử trên browser/version và cấu hình privacy mode mà sản phẩm hỗ trợ không?
-- Người dùng có thể xóa dữ liệu hoặc ngắt liên kết tài khoản một cách rõ ràng không?
+- Does the widget genuinely need to store state when embedded? Can that state live inside an isolated partition?
+- Does it need to recognize the same account when users visit the widget across multiple top-level sites? If so, what user-initiated login flow is used?
+- Which cookies need `Partitioned`, which are first-party sessions, and which can be eliminated entirely?
+- Does the widget still work when third-party cookies are blocked and when the Storage Access API is denied?
+- Is it relying on hidden iframes for silent SSO or token refresh?
+- Does `postMessage` validate `origin`, `source`, and schema? Does it pass unnecessary tokens or personal data?
+- Do server-side APIs authenticate tenant/resource and enforce authorization independently of the partition key?
+- Do caches, IndexedDB, and service workers enforce retention limits and cleanup per partition?
+- Has it been tested across supported browsers/versions and privacy mode configurations?
+- Can users clearly delete data or unlink accounts?
 
-## 14. Những lỗi thường gặp
+## 14. Common mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dựa vào third-party cookie toàn cục | Widget hoặc SSO ngừng hoạt động khi browser block/partition cookie. | Dùng CHIPS cho state riêng theo site hoặc top-level redirect/BFF cho đăng nhập. |
-| Dùng `SameSite=None` và nghĩ đã vượt qua third-party cookie blocking | Cookie vẫn có thể bị browser chặn hoặc phân vùng. | Kiểm thử chính sách thực tế; chọn CHIPS hoặc Storage Access API theo use case. |
-| Coi localStorage của iframe là dùng chung ở mọi website | Mỗi top-level site có thể nhận partition riêng hoặc storage bị block. | Thiết kế như state riêng theo embedding site và có fallback. |
-| Dùng CHIPS để chia sẻ đăng nhập giữa các website | Partitioned cookie không tạo session chung xuyên site. | Dùng luồng đăng nhập liên kết có chủ đích, top-level redirect hoặc BFF. |
-| Gọi Storage Access API tự động khi iframe tải | Có thể bị từ chối hoặc không đáp ứng user activation/policy. | Giải thích nhu cầu và gọi từ thao tác rõ ràng của người dùng. |
-| Tin partitioning bảo vệ dữ liệu khỏi XSS | Script độc hại cùng origin vẫn có thể truy cập partition hiện tại. | Phòng chống XSS và giới hạn dữ liệu lưu trong partition. |
-| Bỏ qua khác biệt browser | Widget có thể chạy ở một browser nhưng mất state ở browser khác. | Có ma trận kiểm thử và fallback theo khả năng. |
+| Relying on global third-party cookies | Widget or SSO breaks when browsers block/partition cookies. | Use CHIPS for per-site state or top-level redirect/BFF for login. |
+| Using `SameSite=None` and assuming third-party cookie blocking is bypassed | Cookies can still be blocked or partitioned by browsers. | Test actual policy; choose CHIPS or Storage Access API per use case. |
+| Treating iframe `localStorage` as shared across all websites | Each top-level site may receive a separate partition or blocked storage. | Design as per-embedding-site state with fallbacks. |
+| Using CHIPS to share logins across websites | Partitioned cookies do not create a shared cross-site session. | Use an intentional federated login flow, top-level redirect, or BFF. |
+| Calling Storage Access API automatically on iframe load | May be denied or fail user activation/policy checks. | Explain the need and invoke from an explicit user action. |
+| Trusting partitioning to protect data from XSS | Malicious same-origin scripts can still access the current partition. | Defend against XSS and minimize data stored in partitions. |
+| Ignoring browser differences | Widget may work in one browser yet lose state in another. | Maintain a test matrix and capability-based fallbacks. |
 
-## 15. Bài thực hành
+## 15. Hands-on exercise
 
-Hãy xây dựng một widget giả lập được nhúng trong hai top-level site khác nhau. Dùng dữ liệu không nhạy cảm và browser profile thử nghiệm.
+Build a simulated widget embedded inside two different top-level sites. Use non-sensitive data and a test browser profile.
 
-1. Tạo widget origin riêng và nhúng nó trong `site-a` cùng `site-b`.
-2. Ghi một giá trị vào `localStorage` và IndexedDB từ iframe trên site A; kiểm tra khả năng đọc ở site B.
-3. Thiết lập cookie thông thường và cookie `Partitioned`; quan sát request cookie khi widget chạy trên từng site.
-4. Thử dùng `__Host-` prefix cho cookie phân vùng và xác minh `Secure`, `Path=/`, không có `Domain`.
-5. Kiểm tra Storage Access API từ một nút tương tác; ghi nhận cách browser xử lý khi người dùng chấp nhận hoặc từ chối.
-6. Tạo luồng đăng nhập top-level redirect để so sánh với hidden iframe silent authentication.
-7. Kiểm tra service worker, Cache Storage và network cache khi cùng widget được nhúng trong hai site.
-8. Thử gửi message `postMessage` từ origin không được phép và xác nhận widget từ chối.
-9. Viết checklist tương thích cho ít nhất hai browser engine và ghi lại khác biệt thực tế.
+1. Create a separate widget origin and embed it in `site-a` and `site-b`.
+2. Write a value to `localStorage` and IndexedDB from the iframe on site A; test reading it on site B.
+3. Set both a regular cookie and a `Partitioned` cookie; observe request cookies when the widget runs on each site.
+4. Try the `__Host-` prefix on the partitioned cookie and verify `Secure`, `Path=/`, and no `Domain`.
+5. Test the Storage Access API from an interactive button; document how the browser behaves when granted or denied.
+6. Build a top-level redirect login flow to compare against hidden-iframe silent authentication.
+7. Check service workers, Cache Storage, and network cache when the same widget is embedded across two sites.
+8. Attempt sending a `postMessage` from an unauthorized origin and confirm the widget rejects it.
+9. Write a compatibility checklist covering at least two browser engines and document actual differences.
 
-Hoàn thành bài thực hành khi bạn giải thích được vì sao cùng một third-party origin có thể nhận storage khác nhau theo top-level site, phân biệt CHIPS với Storage Access API, và thiết kế được widget vẫn hoạt động khi third-party state bị giới hạn mà không dựa vào việc theo dõi người dùng xuyên site.
+You complete this exercise when you can explain why the same third-party origin can receive different storage depending on the top-level site, distinguish CHIPS from the Storage Access API, and design a widget that continues working when third-party state is restricted without relying on cross-site user tracking.

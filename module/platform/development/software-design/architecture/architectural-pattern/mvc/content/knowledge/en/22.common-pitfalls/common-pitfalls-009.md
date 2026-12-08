@@ -1,23 +1,23 @@
-# Coi Controller mỏng là lý do tạo thêm các lớp trung gian không cần thiết
+# Treating Thin Controllers as an Excuse to Create Unnecessary Intermediate Layers
 
-Trong ứng dụng MVC, Controller nên tập trung tiếp nhận request, chuyển dữ liệu đầu vào cho ca sử dụng và chọn response phù hợp. Nguyên tắc này thường được gọi là **thin controller**. Tuy nhiên, có một cách hiểu sai khá phổ biến: muốn Controller mỏng thì phải đẩy từng dòng code sang một lớp mới. Kết quả là một thao tác đơn giản đi qua nhiều lớp `Facade`, `Manager`, `Processor`, `Handler`, `Service`, `Adapter` và `Repository`, trong khi phần lớn các lớp chỉ gọi tiếp phương thức kế tiếp.
+In an MVC application, the Controller should focus on receiving requests, passing input data to a use case, and selecting an appropriate response. This principle is often called **thin controller**. However, there is a fairly common misconception: keeping a Controller thin requires pushing every line of code into a new class. The result is a simple operation passing through `Facade`, `Manager`, `Processor`, `Handler`, `Service`, `Adapter`, and `Repository`, while most of those classes merely call the next method in the chain.
 
-Số lớp tăng không tự động làm hệ thống dễ bảo trì. Nếu mỗi lớp không có trách nhiệm, quy tắc, ranh giới thay đổi hoặc chính sách riêng, chúng chỉ tạo thêm nơi phải đọc và điều hướng khi sửa lỗi. Một Controller mỏng là Controller có trách nhiệm rõ ràng; nó không phải Controller có ít dòng nhất bằng mọi giá.
+Increasing the number of classes does not automatically make a system easier to maintain. If each class lacks its own responsibility, rule, change boundary, or policy, it simply creates more places to read and navigate when fixing bugs. A thin Controller is one with clear responsibilities; it is not the Controller with the fewest lines at any cost.
 
-Bài học này phân biệt sự phân tách trách nhiệm có ích với việc tạo tầng trung gian theo thói quen, dùng ví dụ Spring MVC để nhận diện pass-through layers, chọn đúng ranh giới Service/Repository/Model và refactor vừa đủ theo nhu cầu thực tế.
+This lesson distinguishes helpful separation of responsibilities from habitual layer creation, using Spring MVC examples to spot pass-through layers, choose the right Service/Repository/Model boundaries, and refactor proportionally to real needs.
 
-## 1. Thin Controller thực sự có nghĩa gì?
+## 1. What Does Thin Controller Actually Mean?
 
-Controller là adapter ở ranh giới HTTP. Nó hiểu URL, HTTP method, request parameter, form binding, danh tính người dùng và cách tạo response. Controller thường nên:
+The Controller is an adapter at the HTTP boundary. It understands URLs, HTTP methods, request parameters, form binding, user identity, and response construction. A Controller should typically:
 
-- Nhận request và bind dữ liệu vào kiểu đầu vào phù hợp.
-- Áp dụng kiểm tra ở ranh giới giao tiếp, chẳng hạn `@Valid` và định dạng tham số.
-- Lấy thông tin actor từ ngữ cảnh xác thực, không tin ID người dùng do client tự khai báo.
-- Gọi ca sử dụng hoặc truy vấn phù hợp.
-- Chuyển kết quả thành View, redirect, status, header hoặc response DTO.
-- Chuyển lỗi đã biết sang phản hồi theo hợp đồng web.
+- Receive requests and bind data to appropriate input types.
+- Apply communication-boundary checks such as `@Valid` and parameter formatting.
+- Obtain actor info from the authenticated context rather than trusting client-declared user IDs.
+- Invoke the appropriate use case or query.
+- Turn results into a View, redirect, status, headers, or response DTO.
+- Map known errors into responses matching the web contract.
 
-Controller không nên tự sở hữu quy tắc nghiệp vụ quan trọng, transaction xuyên nhiều thao tác, chính sách phân quyền theo tài nguyên hoặc quy trình tích hợp phức tạp. Những trách nhiệm đó thuộc Service, Model hoặc thành phần chuyên trách phù hợp.
+A Controller should not own critical business rules, multi-operation transactions, resource-level authorization policies, or complex integration workflows. Those responsibilities belong to Services, Models, or dedicated components as appropriate.
 
 ```mermaid
 flowchart LR
@@ -32,11 +32,11 @@ flowchart LR
     C --> V[View / HTTP response]
 ```
 
-Một Controller có thể có nhiều dòng code mà vẫn mỏng nếu các dòng đó xử lý giao thức HTTP và trình bày kết quả. Ngược lại, một Controller chỉ có 10 dòng nhưng tự quyết định quy tắc trạng thái và cập nhật nhiều bảng vẫn có thể đang chứa nghiệp vụ.
+A Controller can have many lines of code and still be thin if those lines handle HTTP protocol concerns and response presentation. Conversely, a 10-line Controller that decides state rules itself and updates multiple tables can still hold misplaced business logic.
 
-## 2. Hiểu sai: mỗi trách nhiệm nhỏ phải có một lớp riêng
+## 2. Misconception: Every Small Responsibility Needs Its Own Class
 
-Hãy xem hành động hoàn thành công việc. Một thiết kế quá nhiều tầng có thể trông như sau:
+Consider completing a task. An over-layered design might look like this:
 
 ```mermaid
 flowchart TD
@@ -49,22 +49,22 @@ flowchart TD
     R --> DB[(Database)]
 ```
 
-Nếu mỗi lớp chỉ nhận `taskId`, gọi lớp kế tiếp rồi trả lại cùng kết quả, hệ thống không có thêm ranh giới nghiệp vụ hay kỹ thuật có ý nghĩa. Khi cần tìm nơi kiểm tra trạng thái công việc, người đọc phải mở nhiều file để lần theo chuỗi ủy quyền.
+If each class simply receives `taskId`, calls the next class, and returns the exact same result, the system gains no meaningful business or technical boundary. When looking for where task status is checked, a reader has to open multiple files to trace the delegation chain.
 
-Một lớp trung gian chỉ đáng tồn tại khi nó thực sự làm một việc có ý nghĩa, ví dụ:
+An intermediate layer deserves to exist only when it performs meaningful work, such as:
 
-- Điều phối một use case có transaction và nhiều bước.
-- Bảo vệ một bất biến hoặc quy tắc nghiệp vụ.
-- Chuyển đổi giữa hai mô hình có lý do độc lập.
-- Cô lập một hệ thống bên ngoài hoặc công nghệ lưu trữ.
-- Cung cấp một chính sách được nhiều luồng dùng chung.
-- Tạo một ranh giới module cần được kiểm thử hoặc thay thế độc lập.
+- Orchestrating a multi-step transactional use case.
+- Protecting an invariant or business rule.
+- Converting between two models that change for independent reasons.
+- Isolating an external system or storage technology.
+- Providing a policy shared across multiple flows.
+- Creating a module boundary that must be tested or substituted independently.
 
-Nếu lớp không làm những việc đó, hãy cân nhắc bỏ nó hoặc gộp vào thành phần đang sở hữu trách nhiệm thực tế.
+If a class does none of those things, consider removing it or folding it into the component that owns the real responsibility.
 
-## 3. Dấu hiệu một lớp chỉ là pass-through layer
+## 3. Signs a Class Is Merely a Pass-Through Layer
 
-Một lớp trung gian thường không đem lại giá trị nếu phần lớn nội dung chỉ là chuyển tiếp.
+An intermediate class usually adds no value if most of its body is forwarding calls.
 
 ```java
 @Service
@@ -81,23 +81,23 @@ public class TaskFacade {
 }
 ```
 
-Nếu `TaskFacade` không kiểm tra quyền, không điều phối nhiều use case, không chuyển đổi hợp đồng, không thêm chính sách và chỉ tồn tại để gọi `TaskService`, nó là một lớp chuyển tiếp.
+If `TaskFacade` does not check permissions, orchestrate multiple use cases, transform contracts, or add policies—and exists solely to call `TaskService`—it is a pass-through layer.
 
-Các dấu hiệu thường gặp:
+Common signs:
 
-- Phương thức chỉ gọi đúng một phương thức ở dependency rồi `return` kết quả.
-- Lớp có tên `Manager`, `Helper`, `Processor` hoặc `Facade` nhưng không có trách nhiệm được mô tả rõ.
-- Interface và implementation luôn đi thành cặp một-một, implementation chỉ chuyển tiếp mà không tạo ranh giới cần thay thế.
-- Cùng một dữ liệu được bọc qua nhiều DTO giống hệt nhau mà không thay đổi ý nghĩa hoặc mức tin cậy.
-- Một thao tác đơn giản phải đi qua nhiều file mới đến được nơi có hành vi thực tế.
-- Test phải mock nhiều lớp trung gian nhưng không xác nhận thêm quy tắc nào.
-- Khi đổi tên một phương thức, phải sửa hàng loạt lớp chỉ để đổi tên lời gọi tiếp theo.
+- Methods call a single method on a dependency and immediately `return` the result.
+- Classes named `Manager`, `Helper`, `Processor`, or `Facade` lack a clearly describable responsibility.
+- Interfaces and implementations always come in one-to-one pairs where the implementation just forwards calls without creating a substitution boundary.
+- The same data is wrapped across multiple identical DTOs without changing meaning or trust level.
+- A simple operation must pass through many files before reaching actual behavior.
+- Tests must mock multiple intermediate layers without verifying any additional rules.
+- Renaming one method forces edits across a chain of classes just to rename the forwarded call.
 
-Một lớp có thể ngắn mà vẫn có giá trị, ví dụ một adapter chuyển đổi giao thức bên ngoài. Ngược lại, lớp dài cũng có thể là dấu hiệu đang gộp quá nhiều trách nhiệm. Hãy đánh giá theo vai trò và lý do thay đổi, không chỉ theo số dòng.
+A short class can still be valuable—for instance, an adapter translating an external protocol. Conversely, a long class can be a sign of bundling too many responsibilities. Evaluate by role and reason to change, not line count alone.
 
-## 4. Ví dụ thiết kế quá nhiều tầng
+## 4. Example of an Over-Layered Design
 
-Giả sử endpoint nhận request hoàn thành công việc:
+Suppose an endpoint handles a request to complete a task:
 
 ```java
 @RestController
@@ -171,19 +171,19 @@ class TaskRepositoryAdapter {
 }
 ```
 
-Ở đây có nhiều vấn đề:
+There are multiple problems here:
 
-1. `TaskFacade`, `TaskService` và `TaskManager` không có trách nhiệm khác nhau.
-2. Quy tắc chuyển trạng thái lại nằm trong lớp mang tên repository adapter.
-3. Không thấy ranh giới transaction của ca sử dụng.
-4. Controller không lấy actor nên ví dụ chưa thể hiện kiểm tra quyền theo người dùng.
-5. Việc trả DTO bị gắn vào lớp truy cập dữ liệu, khiến persistence và representation của API dính nhau.
+1. `TaskFacade`, `TaskService`, and `TaskManager` have no distinct responsibilities.
+2. The state-transition rule ended up inside a class named repository adapter.
+3. There is no visible use case transaction boundary.
+4. The Controller does not extract an actor, so the example lacks per-user authorization.
+5. Returning a DTO is coupled into the data-access class, tying persistence and API representation together.
 
-Thêm lớp không làm quy tắc được phân tách tốt hơn; nó chỉ đẩy hành vi đến vị trí không phù hợp.
+Adding layers did not separate rules better; it merely pushed behavior into an inappropriate location.
 
-## 5. Thiết kế vừa đủ: một Controller, một use case service và Repository
+## 5. Right-Sized Design: One Controller, One Use Case Service, and Repository
 
-Nếu thao tác có quy tắc chuyển trạng thái và cần transaction, một ranh giới application service là hợp lý. Domain Model giữ bất biến; Repository chịu trách nhiệm tải và lưu aggregate.
+If the operation has state-transition rules and requires a transaction, an application service boundary makes sense. The Domain Model enforces invariants; the Repository loads and saves aggregates.
 
 Controller:
 
@@ -204,7 +204,7 @@ public class TaskPageController {
             RedirectAttributes redirectAttributes) {
 
         taskService.complete(id, actor.userId());
-        redirectAttributes.addFlashAttribute("notice", "Đã hoàn thành công việc.");
+        redirectAttributes.addFlashAttribute("notice", "Task completed.");
         return "redirect:/tasks/" + id;
     }
 }
@@ -282,22 +282,22 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
 }
 ```
 
-Thiết kế này có ít tầng hơn nhưng mỗi thành phần có lý do tồn tại:
+This design has fewer layers, yet every component has a clear reason to exist:
 
-- Controller chuyển request HTTP thành lời gọi use case và chọn redirect.
-- Application service điều phối tải aggregate, kiểm tra quyền và transaction.
-- Domain Model bảo vệ quy tắc chuyển trạng thái.
-- Repository cung cấp khả năng truy cập dữ liệu.
+- Controller translates the HTTP request into a use case call and chooses the redirect.
+- Application service orchestrates loading the aggregate, checking permissions, and managing the transaction.
+- Domain Model protects state-transition rules.
+- Repository provides data access.
 
-Nếu ứng dụng dùng Spring Data JPA trực tiếp, repository interface đã là abstraction truy cập dữ liệu. Không cần tự tạo thêm `TaskRepositoryAdapter` chỉ để gọi `repository.findById()` và `repository.save()` nếu không có ranh giới chuyển đổi hoặc công nghệ cần cô lập.
+If an application uses Spring Data JPA directly, the repository interface is already a data-access abstraction. There is no need to create an extra `TaskRepositoryAdapter` just to forward `repository.findById()` and `repository.save()` when there is no conversion boundary or technology to isolate.
 
-Ví dụ giả định `Task` là entity được quản lý trong transaction JPA; thay đổi trạng thái sẽ được dirty checking ghi khi commit, nên không nhất thiết phải gọi `save()` lại. Nếu repository của ứng dụng dùng kiểu aggregate hoặc persistence khác, cách lưu có thể khác.
+The example assumes `Task` is a managed entity inside a JPA transaction; state changes are flushed by dirty checking on commit, so calling `save()` again is not strictly necessary. If an application's repository uses a different aggregate or persistence style, saving may differ.
 
-## 6. Không phải mọi endpoint đều cần thêm một Service
+## 6. Not Every Endpoint Needs Another Service
 
-Application service rất hữu ích khi nó biểu diễn một use case hoặc ranh giới transaction. Nhưng nếu một endpoint chỉ thực hiện truy vấn đơn giản, không có quy tắc, không phối hợp nhiều nguồn dữ liệu và không cần một ranh giới ứng dụng độc lập, việc tạo một service chỉ để chuyển tiếp có thể chưa cần thiết.
+An application service is useful when it represents a use case or transaction boundary. Yet if an endpoint performs a simple query with no rules, does not combine multiple data sources, and does not need an independent application boundary, creating a service solely to forward calls may be unnecessary.
 
-Ví dụ, một trang nội bộ chỉ đọc projection:
+For example, an internal page reading a projection:
 
 ```java
 public interface TaskListRow {
@@ -306,11 +306,11 @@ public interface TaskListRow {
     TaskStatus getStatus();
 }
 
-// Bổ sung phương thức projection vào TaskRepository đã khai báo ở trên.
+// Add this projection method to the TaskRepository declared above.
 List<TaskListRow> findAllProjectedByOrderByCreatedAtDesc();
 ```
 
-Trong một ứng dụng nhỏ, Controller có thể gọi projection trực tiếp:
+In a small application, the Controller can invoke the projection directly:
 
 ```java
 @Controller
@@ -331,64 +331,64 @@ class TaskListController {
 }
 ```
 
-Đây là một lựa chọn có chủ đích cho truy vấn đơn giản, chỉ đọc và gắn với màn hình. Nó đánh đổi việc Controller biết đến Spring Data repository để giảm một lớp chuyển tiếp. Khi truy vấn có phân quyền, lọc theo nhiều điều kiện, tái sử dụng giữa nhiều client, cache, transaction hoặc chính sách nghiệp vụ, hãy trích xuất một query service/use case phù hợp.
+This is a deliberate choice for a simple, read-only, screen-specific query. It trades the Controller knowing about the Spring Data repository to avoid a pass-through layer. Once the query requires authorization, multi-condition filtering, reuse across clients, caching, transactions, or business policies, extract an appropriate query service/use case.
 
-Không có quy tắc rằng Controller tuyệt đối không được phụ thuộc Repository. Điều quan trọng là không để Controller trở thành nơi thực thi nghiệp vụ hoặc phụ thuộc persistence theo cách làm hỏng ranh giới mà hệ thống thực sự cần.
+There is no rule saying a Controller must never depend on a Repository. What matters is preventing Controllers from becoming where business logic executes or coupling to persistence in ways that break boundaries the system actually needs.
 
-## 7. Phân biệt các loại lớp thường bị tạo thừa
+## 7. Distinguishing Classes That Are Commonly Over-Created
 
-Tên lớp không quyết định giá trị của nó. Hãy xem trách nhiệm cụ thể.
+A class's name does not determine its value. Look at its concrete responsibility.
 
-| Thành phần | Nên tồn tại khi | Có thể không cần khi |
+| Component | Should Exist When | May Be Unnecessary When |
 |---|---|---|
-| Application Service | Biểu diễn use case, điều phối nhiều thành phần, transaction, actor hoặc chính sách ứng dụng | Chỉ chuyển tiếp một lời gọi không thêm ranh giới |
-| Domain Service | Quy tắc nghiệp vụ không tự nhiên thuộc về một entity/value object cụ thể | Chỉ bọc một phép gán hoặc gọi repository |
-| Repository | Cung cấp truy vấn và lưu aggregate, cô lập persistence | Framework repository đã đáp ứng nhu cầu và wrapper chỉ chuyển tiếp |
-| Facade | Cung cấp API đơn giản cho một subsystem phức tạp hoặc phối hợp nhiều use case | Là alias của một service duy nhất |
-| Mapper/Assembler | Có chuyển đổi đáng kể giữa các mô hình, quy tắc mapping dùng chung hoặc cần kiểm soát rõ | Chỉ copy 2–3 trường ở một nơi và không có logic riêng |
-| Adapter | Chuyển đổi giao thức, schema hoặc dependency bên ngoài sang mô hình nội bộ | Không có chuyển đổi và không tạo ranh giới phụ thuộc |
-| Interface/Port | Cần đảo chiều phụ thuộc, có nhiều implementation, mock tại ranh giới hoặc bảo vệ module | Chỉ tồn tại vì quy ước “mỗi class phải có interface” |
-| Manager/Helper/Processor | Có một trách nhiệm chuyên biệt, tên phản ánh đúng hành vi | Là tên chung cho một lớp chuyển tiếp hoặc nơi gom logic tùy tiện |
+| Application Service | Represents a use case, coordinates components, transactions, actors, or application policies | Merely forwards one call without adding a boundary |
+| Domain Service | Business rule does not naturally belong to a single entity/value object | Merely wraps a field assignment or repository call |
+| Repository | Queries and saves aggregates, isolates persistence | Framework repository already fits and a wrapper only forwards |
+| Facade | Simplifies a complex subsystem or coordinates multiple use cases | Acts as an alias for a single service |
+| Mapper/Assembler | Substantial conversion between models, shared mapping rules, or explicit control needed | Copies 2–3 fields in one place with no custom logic |
+| Adapter | Translates external protocols, schemas, or dependencies to internal models | Performs no translation and creates no dependency boundary |
+| Interface/Port | Needed for dependency inversion, multiple implementations, boundary mocks, or module protection | Exists only because of a "every class needs an interface" convention |
+| Manager/Helper/Processor | Has a specialized responsibility with an accurate name | Used as a generic name for a forwarding class or arbitrary logic bucket |
 
-Một lớp có thể bắt đầu đơn giản rồi phát triển khi yêu cầu xuất hiện. Không cần dự đoán mọi khả năng thay đổi trong tương lai bằng một interface hoặc wrapper ngay từ đầu.
+A class can start simple and evolve when requirements emerge. There is no need to anticipate every future change upfront with an interface or wrapper.
 
-## 8. Khi nào Application Service thực sự có ích?
+## 8. When Is an Application Service Actually Useful?
 
-Application service không chỉ là một lớp nằm giữa Controller và Repository. Nó là nơi biểu diễn một ca sử dụng ở mức ứng dụng.
+An application service is not just a class sitting between Controller and Repository. It represents an application-level use case.
 
-Một service có giá trị khi cần một hoặc nhiều việc sau:
+A service adds value when it needs to do one or more of the following:
 
-- Tải một hoặc nhiều aggregate rồi điều phối hành động.
-- Xác định ranh giới transaction cho toàn bộ thao tác.
-- Kiểm tra quyền dựa trên actor và tài nguyên.
-- Gọi domain policy hoặc domain service.
-- Phối hợp repository với dịch vụ ngoài.
-- Ghi outbox event hoặc tạo audit event theo chính sách.
-- Chuẩn hóa kết quả use case cho nhiều adapter như HTML Controller, REST Controller, message consumer hoặc scheduled job.
+- Load one or more aggregates and coordinate an action.
+- Define a transaction boundary for the entire operation.
+- Check permissions based on actor and resource.
+- Invoke domain policies or domain services.
+- Coordinate repositories with external services.
+- Write outbox events or record audit events per policy.
+- Standardize use case outcomes across multiple adapters such as HTML Controllers, REST Controllers, message consumers, or scheduled jobs.
 
-Ví dụ một thao tác tạo đơn hàng có thể cần kiểm tra tồn kho, áp dụng chính sách giá, tạo order, ghi payment intent và phát sự kiện. Application service là nơi phù hợp để điều phối các bước đó, trong khi Controller chỉ chuyển dữ liệu request và trả response.
+For instance, creating an order may need to check inventory, apply pricing policies, create the order, record a payment intent, and emit an event. The application service is the right place to coordinate those steps, while the Controller simply translates request data and returns the response.
 
-Nếu service chỉ có một phương thức `return repository.findById(id);`, hãy hỏi liệu nó có tạo ranh giới use case thực sự hay chỉ thêm một lớp để đáp ứng sơ đồ kiến trúc. Với truy vấn đơn giản, projection hoặc repository có thể đã đủ; nếu service là nơi đặt quyền, transaction hoặc chính sách truy vấn, nó có lý do rõ ràng hơn.
+If a service has only one method `return repository.findById(id);`, ask whether it establishes a genuine use case boundary or merely adds a layer to satisfy an architectural diagram. For simple queries, a projection or repository may suffice; if the service enforces permissions, transactions, or query policies, it has a clearer justification.
 
-## 9. Domain Service không phải nơi chứa mọi logic
+## 9. Domain Services Are Not Where Everything Goes Either
 
-Một sai lầm khác là khi Controller bị làm mỏng, toàn bộ logic được dồn vào một lớp `TaskService` khổng lồ. Khi đó service trở thành “God Service”.
+Another mistake happens when thinning the Controller pushes all logic into a giant `TaskService` class. The service then becomes a "God Service".
 
-Hãy đặt hành vi ở nơi phù hợp:
+Place behavior where it belongs:
 
-- Quy tắc phụ thuộc trạng thái của một công việc thường thuộc `Task`.
-- Giá trị có quy tắc riêng như `Money`, `DateRange` có thể là value object.
-- Quy tắc phối hợp nhiều đối tượng nhưng không thuộc tự nhiên về một entity có thể là domain service hoặc policy.
-- Điều phối request, transaction và các dependency thuộc application service.
-- HTTP binding, redirect và View thuộc Controller.
+- State-dependent rules of a task usually belong in `Task`.
+- Values with their own rules such as `Money` or `DateRange` can be value objects.
+- Rules coordinating multiple objects that do not belong naturally to one entity can be domain services or policies.
+- Request orchestration, transactions, and dependencies belong in application services.
+- HTTP binding, redirects, and Views belong in Controllers.
 
-Ví dụ, `Task.complete()` tự bảo vệ quy tắc trạng thái. `TaskApplicationService.complete()` tìm task, kiểm tra actor, gọi hành vi và đặt transaction. Hai phương thức có trách nhiệm khác nhau, nên đây là sự phân tách có ý nghĩa.
+For example, `Task.complete()` protects state rules itself. `TaskApplicationService.complete()` looks up the task, checks the actor, calls the behavior, and sets the transaction. The two methods have distinct responsibilities, making this a meaningful separation.
 
-Không nên tạo `TaskCompletionManager`, `TaskCompletionProcessor` và `TaskCompletionHelper` nếu cả ba chỉ chuyển cùng một lệnh `complete()`.
+Do not create `TaskCompletionManager`, `TaskCompletionProcessor`, and `TaskCompletionHelper` if all three simply forward the same `complete()` call.
 
-## 10. Interface và implementation không phải lúc nào cũng cần thành cặp
+## 10. Interfaces and Implementations Do Not Always Need to Come in Pairs
 
-Một mẫu thường gặp:
+A common pattern:
 
 ```java
 public interface TaskService {
@@ -410,15 +410,15 @@ public class TaskServiceImpl implements TaskService {
 }
 ```
 
-Interface có ích nếu nó định nghĩa một port ổn định mà module khác phụ thuộc, có nhiều adapter/implementation, hoặc cần đảo chiều dependency. Nhưng nếu interface chỉ lặp lại chính xác public method của một class duy nhất, không có nhu cầu thay thế hay ranh giới module, nó có thể tạo thêm file mà không giảm coupling đáng kể.
+An interface helps when it defines a stable port that another module depends on, has multiple adapters/implementations, or is needed for dependency inversion. Yet if the interface merely duplicates every public method of a single class with no substitution need or module boundary, it can add extra files without meaningfully reducing coupling.
 
-Spring có thể inject trực tiếp một class cụ thể qua constructor. Nếu sau này xuất hiện implementation thứ hai hoặc cần tách port, có thể trích xuất interface tại thời điểm có nhu cầu thực tế.
+Spring can inject a concrete class directly via its constructor. If a second implementation or port split arises later, the interface can be extracted when the real need arrives.
 
-Không nên nhầm khả năng mock với lý do duy nhất để tạo interface. Mockito có thể mock class không final trong nhiều cấu hình; quan trọng hơn là test nên tập trung vào hành vi và ranh giới cần cô lập, không phải tạo abstraction chỉ để framework test có thể chạy.
+Do not confuse mockability as the sole reason to create an interface. Mockito can mock non-final classes in many setups; more importantly, tests should focus on behavior and boundaries that need isolation rather than creating abstractions just so a test framework can run.
 
-## 11. Repository wrapper có thể che giấu thay vì cô lập persistence
+## 11. Repository Wrappers Can Obscure Rather Than Isolate Persistence
 
-Spring Data JPA repository đã cung cấp một abstraction cho thao tác lưu trữ. Một lớp wrapper như sau thường không tạo giá trị:
+Spring Data JPA repositories already provide an abstraction over storage operations. A wrapper class like the following usually creates no value:
 
 ```java
 @Repository
@@ -431,23 +431,23 @@ class TaskRepositoryAdapter {
 }
 ```
 
-Nếu adapter không chuyển entity sang domain model, không thay đổi query semantics, không gom nhiều nguồn dữ liệu và không bảo vệ một ranh giới module, nó chỉ đổi tên lời gọi.
+If the adapter does not translate entities into domain models, change query semantics, combine multiple data sources, or protect a module boundary, it only renames the call.
 
-Adapter có ý nghĩa trong kiến trúc Hexagonal hoặc khi cần:
+Adapters make sense in Hexagonal architecture or when you need to:
 
-- Chuyển từ schema persistence sang domain object.
-- Kết hợp nhiều bảng hoặc nguồn dữ liệu theo một hợp đồng domain.
-- Cô lập API của thư viện hoặc hệ thống ngoài.
-- Thực hiện chiến lược lưu trữ khác nhau mà core không cần biết.
-- Bảo vệ module nghiệp vụ khỏi dependency framework.
+- Translate from a persistence schema to domain objects.
+- Combine multiple tables or data sources behind one domain contract.
+- Isolate an external library or system API.
+- Implement alternative storage strategies unknown to the core.
+- Shield business modules from framework dependencies.
 
-Khi đó, hãy để interface thể hiện nhu cầu của domain/application và implementation nằm ở infrastructure. Nếu dự án chấp nhận phụ thuộc Spring Data JPA trong application layer, repository interface trực tiếp có thể là lựa chọn đơn giản và hợp lý.
+In those cases, let the interface express domain/application needs while the implementation resides in infrastructure. If a project accepts depending on Spring Data JPA in the application layer, using the repository interface directly can be a simple, sensible choice.
 
-## 12. Mapper riêng hay mapping ngay tại chỗ?
+## 12. Dedicated Mapper or Inline Mapping?
 
-Mapper là một thành phần hữu ích khi chuyển đổi giữa các mô hình có cấu trúc hoặc quy tắc khác nhau. Nhưng không phải mỗi DTO đều cần một class mapper riêng.
+Mappers are useful when converting between models with different structures or rules. However, not every DTO needs its own mapper class.
 
-Mapping nhỏ và chỉ dùng một nơi có thể viết ngay tại query/service:
+Small mappings used in only one place can be written inline at the query/service:
 
 ```java
 TaskListItem item = new TaskListItem(
@@ -456,7 +456,7 @@ TaskListItem item = new TaskListItem(
         task.getStatus().name());
 ```
 
-Khi mapping phức tạp, dùng ở nhiều use case, có quy tắc null/default/enum, cần kiểm thử riêng hoặc dùng MapStruct, một mapper chuyên biệt có thể làm mã rõ hơn:
+When mapping is complex, reused across multiple use cases, involves null/default/enum rules, needs isolated testing, or uses MapStruct, a dedicated mapper can make the code clearer:
 
 ```java
 @Mapper(componentModel = "spring")
@@ -465,11 +465,11 @@ public interface TaskResponseMapper {
 }
 ```
 
-Đừng tạo chuỗi `FormMapper -> CommandMapper -> DomainMapper -> EntityMapper -> ResponseMapper` nếu mỗi bước chỉ sao chép cùng các trường mà không thay đổi ý nghĩa. Hãy chuyển đổi ở ranh giới nơi mô hình thực sự thay đổi.
+Do not build a chain of `FormMapper -> CommandMapper -> DomainMapper -> EntityMapper -> ResponseMapper` if each step just copies the same fields without changing meaning. Convert at boundaries where the model genuinely changes.
 
-## 13. DTO cho mọi tầng có thể tạo ra chi phí không cần thiết
+## 13. DTOs for Every Layer Can Create Unnecessary Overhead
 
-DTO giúp tách hợp đồng và giới hạn dữ liệu. Nhưng việc tạo một kiểu mới cho mỗi lần chuyển giữa hai lớp có thể làm hệ thống đầy các record giống nhau:
+DTOs help separate contracts and restrict data. Yet creating a new type for every hop between two classes can fill the system with near-identical records:
 
 ```text
 CreateTaskForm
@@ -481,13 +481,13 @@ CreateTaskEntityData
 CreateTaskResponseDto
 ```
 
-Không phải tên nào trong danh sách cũng sai. Form object và API request DTO có thể khác nhau vì chúng phục vụ client khác nhau. Command có thể khác request DTO vì nó biểu diễn ý định nghiệp vụ. Entity có cấu trúc và vòng đời riêng. Response DTO có thể chỉ công bố một phần dữ liệu.
+Not every name in that list is wrong. A form object and an API request DTO may differ because they serve different clients. A command may differ from a request DTO because it expresses business intent. Entities have their own structure and lifecycle. Response DTOs may expose only a subset of data.
 
-Nhưng nếu hai kiểu có cùng ý nghĩa, cùng trường và cùng vòng đời, việc nhân bản có thể tạo mapping lặp và khiến thay đổi một trường phải cập nhật nhiều file. Hãy phân biệt DTO theo ranh giới thực, không theo số lớp mà dữ liệu đi qua.
+Yet if two types share the same meaning, fields, and lifecycle, duplicating them creates repetitive mapping and forces editing many files whenever a field changes. Differentiate DTOs by real boundaries, not by how many layers the data passes through.
 
-## 14. Đừng tách lớp chỉ để làm test dễ mock
+## 14. Do Not Split Layers Just to Make Tests Easy to Mock
 
-Một chuỗi abstraction dài thường dẫn đến test kiểu tương tác:
+A long chain of abstractions often leads to interaction-heavy tests:
 
 ```java
 given(taskFacade.complete(42L)).willReturn(result);
@@ -496,22 +496,22 @@ given(taskManager.complete(42L)).willReturn(result);
 given(repositoryAdapter.complete(42L)).willReturn(result);
 ```
 
-Test phải mock từng lớp chuyển tiếp để đi qua một hành động. Nó xác nhận cấu trúc gọi hiện tại hơn là hành vi người dùng cần.
+Tests end up mocking every forwarding layer to step through a single action. They verify the current call structure rather than the behavior users rely on.
 
-Một thiết kế gọn hơn cho phép test theo ranh giới có ý nghĩa:
+A cleaner design enables testing at meaningful boundaries:
 
-- Unit test `Task.complete()` kiểm tra quy tắc trạng thái.
-- Unit test `TaskApplicationService` kiểm tra điều phối, quyền và transaction collaborators khi cần.
-- MVC test kiểm tra route, binding, status, redirect hoặc response.
-- Integration test kiểm tra Repository và transaction với database.
+- Unit tests on `Task.complete()` verify state rules.
+- Unit tests on `TaskApplicationService` verify orchestration, permissions, and transactional collaborators when needed.
+- MVC tests verify routes, binding, status codes, redirects, or responses.
+- Integration tests verify Repositories and transactions against the database.
 
-Không cần unit test riêng cho một class chỉ có một dòng `return dependency.call()`, trừ khi lớp đó có hợp đồng hoặc hành vi riêng cần bảo vệ. Test nên xác nhận điều có thể sai, không phải số lượng lớp hiện diện.
+You do not need separate unit tests for a class containing one line `return dependency.call()`, unless that class has a specific contract or behavior to protect. Tests should verify what can go wrong, not the count of classes present.
 
-## 15. Ranh giới transaction là lý do tốt để có application service
+## 15. Transaction Boundaries Are a Good Reason for an Application Service
 
-Một use case có thể cập nhật nhiều aggregate hoặc bảng. Nếu mỗi repository call tự chạy transaction riêng, thao tác tổng thể có thể bị lưu một phần khi bước sau thất bại.
+A use case may update multiple aggregates or tables. If each repository call runs its own separate transaction, the overall operation can end up partially saved if a later step fails.
 
-Ví dụ, hoàn thành công việc đồng thời ghi lịch sử và tạo outbox event. Một application service có thể xác định transaction cho các thay đổi database:
+For example, completing a task while recording history and creating an outbox event. An application service can define the transaction for the database changes:
 
 ```java
 @Transactional
@@ -525,13 +525,13 @@ public void complete(long taskId, long actorId) {
 }
 ```
 
-Ở đây Service không phải pass-through. Nó định nghĩa một use case và ranh giới transaction có ý nghĩa. Không cần thêm một `TaskTransactionManager` chỉ để gọi phương thức này, trừ khi lớp đó thực sự quản lý một chính sách transaction dùng chung khác biệt.
+Here the Service is not a pass-through. It defines a use case and a meaningful transaction boundary. There is no need to add a `TaskTransactionManager` just to call this method, unless that class actually manages a distinct shared transaction policy.
 
-Với tác động bên ngoài như gửi email hoặc gọi cổng thanh toán, transaction database không thể rollback hệ thống ngoài. Có thể ghi outbox trong transaction rồi xử lý bằng worker. Worker/outbox processor là một thành phần riêng có lý do tồn tại: nó xử lý giao nhận, retry và chống trùng sự kiện.
+For external side effects such as sending emails or calling payment gateways, a database transaction cannot roll back external systems. You can write an outbox record within the transaction and process it via a worker. A worker/outbox processor is a separate component with a real reason to exist: it handles delivery, retries, and deduplication.
 
-## 16. Tách theo lý do thay đổi, không tách theo động từ trong tên hàm
+## 16. Split by Reason to Change, Not by Verb in Method Names
 
-Một cách đặt lớp dễ dẫn đến dư thừa là tạo một class cho mỗi hành động:
+A class-naming approach that easily leads to bloat is creating one class per action:
 
 ```text
 TaskCreateHandler
@@ -541,20 +541,20 @@ TaskCompleteHandler
 TaskReopenHandler
 ```
 
-Đây không tự động là sai. Command handler riêng có thể hữu ích trong hệ thống dùng CQRS, message processing hoặc use case có vòng đời độc lập. Nhưng nếu các class chỉ ủy quyền đến cùng một service mà không có policy riêng, chúng tạo nhiều điểm điều hướng.
+This is not automatically wrong. Dedicated command handlers can be useful in CQRS systems, message processing, or use cases with independent lifecycles. Yet if those classes merely delegate to the same service without distinct policies, they create extra navigation hops.
 
-Hãy nhóm theo trách nhiệm và lý do thay đổi:
+Group by responsibility and reason to change:
 
-- Một application service có thể chứa các use case liên quan của cùng aggregate.
-- Một query service có thể gom các truy vấn đọc theo nhu cầu màn hình.
-- Một policy có thể được tách khi quy tắc được dùng ở nhiều luồng hoặc cần cấu hình độc lập.
-- Một adapter riêng có thể được tách khi tích hợp ngoài thay đổi độc lập với nghiệp vụ.
+- An application service can hold related use cases for the same aggregate.
+- A query service can group read queries by screen needs.
+- A policy can be extracted when a rule is shared across flows or configured independently.
+- A dedicated adapter can be extracted when external integrations change independently of business logic.
 
-Không có số phương thức tối đa bắt buộc cho một service. Khi service trở nên khó hiểu vì có nhiều nhóm lý do thay đổi không liên quan, hãy tách theo các nhóm đó.
+There is no mandatory maximum number of methods for a service. When a service becomes hard to understand because it serves unrelated groups of reasons to change, split along those groups.
 
-## 17. Package theo layer hay theo feature?
+## 17. Package by Layer or by Feature?
 
-Tạo thêm lớp trung gian thường đi cùng cấu trúc package quá thiên về layer:
+Adding unnecessary intermediate layers often accompanies overly layer-heavy package structures:
 
 ```text
 controller/
@@ -567,7 +567,7 @@ mapper/
 dto/
 ```
 
-Với ứng dụng lớn, người đọc phải nhảy giữa nhiều thư mục để hiểu một tính năng. Tổ chức theo feature có thể đặt các thành phần liên quan gần nhau:
+In large apps, readers must jump across many folders to understand a single feature. Organizing by feature keeps related components together:
 
 ```text
 tasks/
@@ -584,69 +584,69 @@ tasks/
     JpaTaskRepository.java
 ```
 
-Đây chỉ là một lựa chọn. Dự án nhỏ có thể dùng package đơn giản hơn. Điều quan trọng là không tạo package chỉ vì một class mới cần chỗ đặt; hãy giữ cấu trúc giúp người đọc tìm được hành vi và ranh giới của tính năng.
+This is just one option. Small projects can use simpler packages. What matters is not creating a package merely because a new class needs somewhere to live; keep a structure that helps readers locate a feature's behavior and boundaries.
 
-## 18. Khi nào nên trích xuất một lớp mới?
+## 18. When Should a New Class Be Extracted?
 
-Trước khi tạo lớp, hãy kiểm tra một số câu hỏi:
+Before creating a class, check a few questions:
 
-| Câu hỏi | Nếu câu trả lời là “có” | Nếu câu trả lời là “không” |
+| Question | If the Answer Is "Yes" | If the Answer Is "No" |
 |---|---|---|
-| Lớp có một trách nhiệm riêng và có thể mô tả bằng một câu cụ thể không? | Có lý do để tách | Có thể đang chia nhỏ theo hình thức |
-| Nó sở hữu quy tắc hoặc chính sách cần bảo vệ không? | Có thể là Model, policy hoặc service phù hợp | Có thể chỉ chuyển tiếp |
-| Nó xác định ranh giới transaction hoặc use case không? | Application service có giá trị | Một lớp bọc repository có thể chưa cần |
-| Nó cô lập dependency bên ngoài hoặc công nghệ dễ thay đổi không? | Adapter/port có thể hợp lý | Interface/adapter có thể là ceremony |
-| Nhiều caller dùng chung hành vi có cùng ý nghĩa không? | Thành phần dùng chung có thể hữu ích | Tránh tạo abstraction dự đoán trước |
-| Có thể kiểm thử hành vi của nó độc lập và có ý nghĩa không? | Tách lớp có thể tạo seam tốt | Nếu chỉ test một dòng delegate, giá trị thấp |
-| Việc tách giúp module ít biết về chi tiết khác hơn không? | Có lợi ích giảm coupling | Có thể chỉ chuyển coupling sang nhiều file |
+| Does the class have a distinct responsibility describable in one specific sentence? | There is a reason to split | You may be splitting superficially |
+| Does it own a rule or policy that must be protected? | It may be an appropriate Model, policy, or service | It may just be forwarding |
+| Does it define a transaction or use case boundary? | An application service adds value | A repository wrapper may be premature |
+| Does it isolate an external dependency or volatile technology? | An adapter/port may make sense | An interface/adapter may be ceremony |
+| Do multiple callers share behavior with the same meaning? | A shared component may help | Avoid speculative abstractions |
+| Can its behavior be tested independently and meaningfully? | Splitting may create a good seam | Testing a one-line delegate has low value |
+| Does splitting make modules know less about other details? | Reduces coupling | May just scatter coupling across more files |
 
-Không cần tất cả câu trả lời đều là “có”. Một lý do đủ mạnh, được mô tả rõ, có thể biện minh cho một lớp riêng.
+Not every answer needs to be "yes". One strong, clearly stated reason can justify a dedicated class.
 
-## 19. Refactor từ thiết kế nhiều tầng về cấu trúc vừa đủ
+## 19. Refactoring from an Over-Layered Design to a Right-Sized Structure
 
-Nếu một use case đang đi qua quá nhiều lớp, không cần viết lại toàn bộ hệ thống. Có thể refactor từng bước:
+If a use case passes through too many layers, you do not have to rewrite the entire system. Refactor step by step:
 
-1. Vẽ đường đi thực tế từ Controller đến database hoặc hệ thống ngoài.
-2. Ghi rõ mỗi lớp hiện đang làm gì, không dựa vào tên class.
-3. Đánh dấu lớp chỉ chuyển tiếp và lớp sở hữu logic thật.
-4. Chuyển quy tắc nghiệp vụ về Model, policy hoặc application service phù hợp.
-5. Đặt transaction tại ranh giới use case nếu thao tác cần tính nguyên tử.
-6. Gộp các lớp chuyển tiếp không có hợp đồng riêng.
-7. Giữ adapter hoặc interface khi nó bảo vệ một ranh giới phụ thuộc thực sự.
-8. Điều chỉnh test để xác nhận hành vi thay vì chuỗi lời gọi nội bộ.
-9. Chạy unit, MVC và integration test liên quan.
-10. Đo độ phức tạp sau refactor: số bước điều hướng, số kiểu trung gian và khả năng tìm quy tắc.
+1. Trace the actual path from Controller to database or external system.
+2. Note what each class currently does, ignoring class names.
+3. Mark classes that merely forward calls versus classes holding real logic.
+4. Move business rules to the appropriate Model, policy, or application service.
+5. Place transactions at the use case boundary if the operation requires atomicity.
+6. Merge pass-through classes that lack distinct contracts.
+7. Keep adapters or interfaces when they guard a genuine dependency boundary.
+8. Adjust tests to verify behavior instead of internal call chains.
+9. Run relevant unit, MVC, and integration tests.
+10. Measure complexity after refactoring: navigation hops, intermediate types, and ease of locating rules.
 
-Refactor tốt không nhất thiết giảm số class xuống mức tối thiểu. Mục tiêu là mỗi class còn lại có một lý do tồn tại dễ giải thích.
+Good refactoring does not necessarily minimize class count to the bare minimum. The goal is for every remaining class to have an easily explained reason to exist.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Pitfalls
 
-| Sai lầm | Hệ quả | Hướng cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Coi Controller mỏng là Controller không được chứa bất kỳ logic nào | Tạo thêm nhiều lớp chỉ để di chuyển vài dòng | Giữ xử lý HTTP ở Controller; chuyển quy tắc nghiệp vụ có ý nghĩa sang Model/Service |
-| Mỗi method có một Service riêng | Nhiều lớp trùng trách nhiệm và khó tìm use case | Nhóm theo use case và lý do thay đổi |
-| Tạo Facade chỉ để gọi một Service | Thêm một bước điều hướng | Bỏ lớp nếu không có orchestration hoặc API riêng |
-| Tạo interface cho mọi implementation | Nhiều file nhưng không có ranh giới thay thế | Chỉ tạo port/interface khi cần đảo dependency hoặc nhiều implementation |
-| Bọc Spring Data Repository bằng wrapper không đổi semantics | Coupling vẫn còn nhưng thêm indirection | Dùng repository trực tiếp hoặc tạo adapter có chuyển đổi thực sự |
-| Dồn mọi logic vào một God Service | Service khó hiểu và khó kiểm thử | Đặt hành vi vào aggregate, value object, policy hoặc service chuyên trách |
-| Tạo DTO cho từng lần gọi nội bộ | Mapping lặp và mô hình dữ liệu phình to | Tách DTO theo ranh giới giao tiếp thực sự |
-| Tách Mapper cho vài phép gán đơn giản | Tăng ceremony | Map tại chỗ; trích xuất khi mapping có quy tắc hoặc tái sử dụng |
-| Mock mọi lớp trung gian | Test phụ thuộc cấu trúc hơn hành vi | Test tại các ranh giới có ý nghĩa |
-| Tách package theo tên class | Tính năng bị phân tán qua nhiều thư mục | Cân nhắc package theo feature và trách nhiệm |
+| Treating thin Controller as a Controller allowed zero logic | Extra classes created just to move a few lines | Keep HTTP handling in Controller; move meaningful business rules to Model/Service |
+| One Service per method | Many overlapping classes and hard-to-find use cases | Group by use case and reason to change |
+| Creating a Facade just to call one Service | Adds one more navigation hop | Remove class if there is no orchestration or separate API |
+| Creating an interface for every implementation | More files with no substitution boundary | Create ports/interfaces only when dependency inversion or multiple implementations are needed |
+| Wrapping Spring Data Repositories with wrappers that preserve identical semantics | Coupling remains while adding indirection | Use the repository directly or create an adapter performing real translation |
+| Dumping all logic into a God Service | Service becomes hard to understand and test | Place behavior in aggregates, value objects, policies, or specialized services |
+| Creating DTOs for every internal call | Repetitive mapping and bloated data models | Split DTOs along real communication boundaries |
+| Extracting a Mapper for a few simple assignments | Increases ceremony | Map inline; extract when mapping has rules or reuse |
+| Mocking every intermediate layer | Tests couple to structure rather than behavior | Test at meaningful boundaries |
+| Organizing packages by class-name suffix | Features scattered across many folders | Consider packaging by feature and responsibility |
 
-## 21. Checklist giữ Controller mỏng mà không over-engineer
+## 21. Checklist for Keeping Controllers Thin Without Over-Engineering
 
-Khi thiết kế một endpoint MVC, hãy tự hỏi:
+When designing an MVC endpoint, ask yourself:
 
-1. Controller có đang xử lý HTTP, binding, validation và chọn response không?
-2. Quy tắc nghiệp vụ có nằm ở Model hoặc policy phù hợp không?
-3. Có một application service thực sự điều phối use case hoặc transaction không?
-4. Có lớp nào chỉ gọi tiếp dependency mà không thêm trách nhiệm không?
-5. Interface có bảo vệ ranh giới module hoặc dependency thực sự không?
-6. Repository wrapper có thay đổi query semantics hoặc mô hình dữ liệu không?
-7. DTO được tách vì hợp đồng khác nhau hay chỉ vì mỗi tầng cần một tên mới?
-8. Test có xác nhận hành vi, dữ liệu và response thay vì chuỗi delegate không?
-9. Một người mới có thể lần theo luồng request và tìm quy tắc nghiệp vụ nhanh không?
-10. Nếu xóa một lớp trung gian, có mất chính sách, tính nguyên tử hoặc khả năng thay thế nào không?
+1. Is the Controller handling HTTP, binding, validation, and selecting the response?
+2. Are business rules located in the appropriate Model or policy?
+3. Is an application service genuinely orchestrating a use case or transaction?
+4. Is any class simply calling a dependency without adding responsibility?
+5. Do interfaces protect real module or dependency boundaries?
+6. Do repository wrappers alter query semantics or data models?
+7. Are DTOs separated because contracts differ, or just because each layer wanted a new name?
+8. Do tests verify behavior, data, and responses rather than delegate chains?
+9. Can a newcomer trace the request flow and find business rules quickly?
+10. If an intermediate class were removed, would any policy, atomicity, or substitutability be lost?
 
-Controller mỏng là nguyên tắc đặt trách nhiệm đúng chỗ, không phải cuộc thi giảm số dòng trong Controller. Một ứng dụng MVC thường chỉ cần những ranh giới thực sự giúp tách giao thức web, use case, quy tắc nghiệp vụ và lưu trữ. Application service, domain service, repository, mapper, facade hay adapter đều có thể hữu ích khi sở hữu một trách nhiệm riêng. Nếu chúng chỉ chuyển tiếp lời gọi, hãy gộp chúng lại. Thiết kế tốt giữ đủ cấu trúc để bảo vệ quy tắc và thay đổi độc lập, đồng thời tránh buộc người đọc đi qua nhiều lớp không đem lại thông tin mới.
+Thin controller is a principle about placing responsibilities in the right spots, not a contest to minimize line counts in Controllers. An MVC application usually needs only the boundaries that genuinely separate web protocols, use cases, business rules, and storage. Application services, domain services, repositories, mappers, facades, or adapters can all be useful when they own a distinct responsibility. When they merely forward calls, collapse them. Good design keeps enough structure to protect rules and allow independent change, while sparing readers from stepping through layers that add no new information.

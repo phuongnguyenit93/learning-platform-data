@@ -1,203 +1,203 @@
-# Ký pháp EBNF
+# EBNF Notation
 
-## EBNF là gì?
+## What is EBNF?
 
-Khi thiết kế ngữ pháp cho một ngôn ngữ chuyên miền (domain-specific language, DSL), nhóm phát triển cần một cách mô tả chính xác những cấu trúc nào được xem là hợp lệ. Một danh sách ví dụ đơn lẻ không đủ để xác định mọi cách viết có thể chấp nhận. Cần có các quy tắc tổng quát để người viết, người xây dựng parser và người duy trì ngôn ngữ cùng hiểu một cú pháp.
+When designing a grammar for a domain-specific language (DSL), the development team needs a way to describe precisely which constructs are considered valid. A single list of examples is not enough to define every acceptable way of writing programs. General rules are needed so that authors, parser implementers, and language maintainers share the same understanding of the syntax.
 
-**EBNF (Extended Backus–Naur Form)** là một ký pháp dùng để mô tả ngữ pháp hình thức. Nó mở rộng ý tưởng của BNF bằng các ký hiệu tiện dụng cho lựa chọn, nhóm, phần tùy chọn và phần lặp. Nhờ đó, đặc tả ngữ pháp thường ngắn gọn và dễ đọc hơn so với việc viết tất cả cấu trúc bằng các quy tắc đệ quy riêng.
+**EBNF (Extended Backus–Naur Form)** is a notation used to describe formal grammars. It extends the idea of BNF with convenient symbols for choice, grouping, optional parts, and repetition. As a result, grammar specifications are often more concise and easier to read than writing every construct with separate recursive rules.
 
-EBNF là *ngôn ngữ để mô tả ngôn ngữ*. Nó không phải cú pháp của DSL mà người dùng cuối viết, cũng không phải một parser hay trình biên dịch. Ví dụ, một DSL có thể dùng từ khóa RULE, WHEN và THEN; EBNF mô tả cách các từ khóa đó kết hợp thành một khai báo rule hợp lệ.
+EBNF is a *language for describing languages*. It is not the DSL syntax that end users write, nor is it a parser or a compiler. For example, a DSL might use the keywords RULE, WHEN, and THEN; EBNF describes how those keywords combine into a valid rule declaration.
 
-Ví dụ một quy tắc EBNF:
+Example of an EBNF rule:
 
     ruleDeclaration = "RULE", string, "WHEN", expression,
                       "THEN", action ;
 
-Quy tắc trên nói rằng một khai báo rule gồm lần lượt từ khóa RULE, một giá trị chuỗi, từ khóa WHEN, một biểu thức, từ khóa THEN và một hành động. Dấu phẩy biểu thị sự nối tiếp trong quy ước EBNF được dùng ở tài liệu này; dấu chấm phẩy kết thúc một production.
+The rule above states that a rule declaration consists, in order, of the keyword RULE, a string value, the keyword WHEN, an expression, the keyword THEN, and an action. The comma denotes sequencing in the EBNF convention used in this document; the semicolon terminates a production.
 
-EBNF thường được dùng để:
+EBNF is commonly used to:
 
-- Đặc tả cú pháp của ngôn ngữ lập trình, DSL, ngôn ngữ cấu hình và định dạng dữ liệu.
-- Làm tài liệu tham chiếu cho người viết chương trình DSL.
-- Làm đầu vào cho parser generator hoặc làm cơ sở để viết parser thủ công.
-- Phân tích cấu trúc hợp lệ, phát hiện chỗ mơ hồ và xem xét độ ưu tiên của toán tử.
-- Duy trì sự nhất quán giữa đặc tả, frontend, formatter và công cụ IDE.
+- Specify the syntax of programming languages, DSLs, configuration languages, and data formats.
+- Serve as reference documentation for DSL programmers.
+- Serve as input to a parser generator or as a basis for writing a parser by hand.
+- Analyze valid structures, detect ambiguities, and examine operator precedence.
+- Maintain consistency among the specification, frontend, formatter, and IDE tools.
 
-## Nguồn gốc và ý tưởng của BNF
+## Origins and Idea of BNF
 
-Ký pháp Backus–Naur Form (BNF) được dùng để mô tả cấu trúc cú pháp của ngôn ngữ bằng các quy tắc sản xuất (production rules). Mỗi quy tắc định nghĩa một ký hiệu phi kết thúc có thể được thay bằng một chuỗi ký hiệu khác.
+Backus–Naur Form (BNF) notation is used to describe the syntactic structure of a language using production rules. Each rule defines how a nonterminal symbol can be replaced by another sequence of symbols.
 
-Ví dụ BNF đơn giản:
+A simple BNF example:
 
     <digit> ::= "0" | "1" | "2" | "3" | "4"
               | "5" | "6" | "7" | "8" | "9"
 
     <number> ::= <digit> | <digit> <number>
 
-<digit> và <number> là các ký hiệu phi kết thúc (nonterminal). Chuỗi "0" đến "9" là ký hiệu kết thúc (terminal). Dấu ::= có nghĩa là “được định nghĩa là”, còn | biểu thị lựa chọn giữa các phương án.
+<digit> and <number> are nonterminal symbols. The strings "0" through "9" are terminal symbols. The symbol ::= means “is defined as”, while | denotes a choice between alternatives.
 
-Quy tắc <number> sử dụng đệ quy: một số có thể là một chữ số hoặc một chữ số theo sau bởi một số khác. Đây là cách biểu diễn lặp trong BNF. EBNF bổ sung ký hiệu lặp để có thể viết cấu trúc tương tự gọn hơn:
+The <number> rule uses recursion: a number can be a single digit or a digit followed by another number. This is how repetition is expressed in BNF. EBNF adds repetition notation so the same structure can be written more concisely:
 
     digit  = "0" | "1" | "2" | "3" | "4"
            | "5" | "6" | "7" | "8" | "9" ;
 
     number = digit, { digit } ;
 
-{ digit } có nghĩa là lặp digit không hoặc nhiều lần. Do đó number gồm một chữ số bắt buộc, theo sau là không hoặc nhiều chữ số.
+{ digit } means repeating digit zero or more times. Therefore, number consists of one mandatory digit followed by zero or more digits.
 
-Tên gọi “Extended” phản ánh việc bổ sung những cách viết thuận tiện cho các cấu trúc thường gặp. Có nhiều biến thể EBNF được sử dụng trong tài liệu và công cụ khác nhau; vì vậy, đặc tả của một DSL cần công bố rõ dialect hoặc quy ước ký hiệu mà nó sử dụng.
+The word “Extended” reflects the addition of convenient ways to write common structures. There are many EBNF variants used across different documents and tools; therefore, a DSL specification should clearly state the dialect or notational convention it uses.
 
-## Các thành phần cơ bản của một production
+## Basic Components of a Production
 
-Một production EBNF thường có dạng:
+An EBNF production usually has the form:
 
     nonterminal = expression ;
 
-Trong đó:
+Where:
 
-- **Nonterminal:** tên của cấu trúc đang được định nghĩa, ví dụ expression, ruleDeclaration hoặc identifier.
-- **Dấu định nghĩa:** thường là = trong nhiều biến thể EBNF; một số tài liệu dùng ::= theo phong cách BNF.
-- **Expression:** chuỗi ký hiệu mô tả các cách tạo ra nonterminal đó.
-- **Dấu kết thúc:** thường là ; trong dialect được chọn.
+- **Nonterminal:** the name of the construct being defined, such as expression, ruleDeclaration, or identifier.
+- **Definition symbol:** usually = in many EBNF variants; some documents use ::= in the BNF style.
+- **Expression:** a sequence of symbols describing the ways to produce that nonterminal.
+- **Terminator:** usually ; in the chosen dialect.
 
-Một expression có thể chứa terminal, nonterminal, chuỗi nối tiếp, lựa chọn, nhóm, phần tùy chọn và phần lặp.
+An expression can contain terminals, nonterminals, sequences, alternatives, groupings, optional parts, and repetitions.
 
-### Terminal — ký hiệu kết thúc
+### Terminal — Terminal Symbols
 
-Terminal là ký hiệu xuất hiện trực tiếp trong văn bản đầu vào và không được thay thế tiếp bằng production khác. Terminal thường là:
+A terminal is a symbol that appears directly in the input text and is not further replaced by another production. Terminals are typically:
 
-- Từ khóa: RULE, WHEN, THEN, AND.
-- Toán tử: +, -, >=, ==.
-- Dấu phân cách: (, ), ,, ..
-- Literal được viết theo dạng cố định, chẳng hạn từ khóa Boolean TRUE.
-- Một lớp token do lexer nhận diện, chẳng hạn identifier, number hoặc string.
+- Keywords: RULE, WHEN, THEN, AND.
+- Operators: +, -, >=, ==.
+- Delimiters: (, ), ,, ..
+- Literals written in fixed form, such as the Boolean keyword TRUE.
+- A token class recognized by the lexer, such as identifier, number, or string.
 
-Trong tài liệu, terminal dạng từ hoặc ký hiệu cố định thường được đặt trong dấu nháy kép:
+In documentation, fixed-word or symbol terminals are usually enclosed in double quotes:
 
     assignmentOperator = "=" | "+=" | "-=" ;
 
-Một số đặc tả dùng dấu nháy đơn thay cho dấu nháy kép. Điều quan trọng là dùng nhất quán và nói rõ dấu nháy nào biểu diễn terminal.
+Some specifications use single quotes instead of double quotes. The important thing is to be consistent and clearly state which quotes represent terminals.
 
-### Nonterminal — ký hiệu phi kết thúc
+### Nonterminal — Nonterminal Symbols
 
-Nonterminal là tên của một cấu trúc có thể được khai triển bằng một production khác. Nó giúp chia ngữ pháp thành những thành phần có ý nghĩa.
+A nonterminal is the name of a construct that can be expanded by another production. It helps divide the grammar into meaningful components.
 
-Ví dụ:
-
-    assignment = identifier, "=", expression ;
-
-assignment, identifier và expression là nonterminal nếu chúng được định nghĩa bằng các production riêng. Parser dùng các quy tắc đó để xác định một chuỗi token có phải là phép gán hay không.
-
-Tên nonterminal nên mô tả vai trò cú pháp và dùng quy ước nhất quán, chẳng hạn ruleDeclaration, functionCall, argumentList và comparisonExpression. Tránh dùng tên quá chung như thing, part hoặc item nếu chúng không giúp người đọc hiểu cấu trúc.
-
-### Nối tiếp (sequence)
-
-Các thành phần được viết nối tiếp biểu thị chúng phải xuất hiện theo thứ tự đã mô tả. Trong dialect được dùng ở đây, dấu phẩy biểu diễn phép nối tiếp:
+Example:
 
     assignment = identifier, "=", expression ;
 
-Một phép gán cần có định danh, tiếp theo là dấu =, rồi đến biểu thức. Nếu đầu vào thiếu một trong các thành phần hoặc sai thứ tự, nó không khớp production này.
+assignment, identifier, and expression are nonterminals if they are defined by separate productions. The parser uses those rules to determine whether a token sequence is an assignment.
 
-Một số dialect EBNF không yêu cầu dấu phẩy và viết nối tiếp trực tiếp. Ví dụ assignment = identifier "=" expression ; có thể xuất hiện trong tài liệu khác. Không nên trộn hai phong cách trong cùng một đặc tả.
+Nonterminal names should describe their syntactic role and follow a consistent convention, such as ruleDeclaration, functionCall, argumentList, and comparisonExpression. Avoid overly generic names like thing, part, or item if they do not help readers understand the structure.
 
-### Lựa chọn (alternative)
+### Sequence
 
-Dấu | biểu thị lựa chọn giữa một hoặc nhiều phương án. Một nonterminal có thể được tạo từ bất kỳ nhánh nào:
+Components written in sequence indicate that they must appear in the described order. In the dialect used here, a comma represents sequencing:
+
+    assignment = identifier, "=", expression ;
+
+An assignment requires an identifier, followed by an = sign, followed by an expression. If the input is missing any component or has them in the wrong order, it does not match this production.
+
+Some EBNF dialects do not require commas and write sequences directly. For example, assignment = identifier "=" expression ; may appear in other documents. Do not mix two styles in the same specification.
+
+### Alternative
+
+The | symbol denotes a choice among one or more alternatives. A nonterminal can be formed from any branch:
 
     booleanLiteral = "TRUE" | "FALSE" ;
 
     statement = assignment | functionCall | ruleDeclaration ;
 
-booleanLiteral có thể là TRUE hoặc FALSE. statement có thể là một phép gán, một lời gọi hàm hoặc một khai báo rule.
+booleanLiteral can be TRUE or FALSE. statement can be an assignment, a function call, or a rule declaration.
 
-Các lựa chọn cần được xem xét để tránh chồng lấn gây mơ hồ. Nếu hai nhánh có thể nhận cùng một chuỗi token nhưng tạo ra cách hiểu khác nhau, parser có thể không biết chọn nhánh nào. Khi đó cần thiết kế lại grammar, thêm ngữ cảnh phân biệt hoặc quy định cơ chế ưu tiên phù hợp.
+Alternatives should be reviewed to avoid overlaps that cause ambiguity. If two branches can accept the same token sequence yet produce different interpretations, the parser may not know which branch to pick. In that case, the grammar needs to be redesigned, distinguishing context added, or an appropriate precedence mechanism specified.
 
-### Nhóm (grouping)
+### Grouping
 
-Dấu ngoặc tròn dùng để nhóm một biểu thức con, nhất là khi kết hợp lựa chọn với phép nối tiếp hoặc phép lặp:
+Parentheses are used to group a subexpression, especially when combining alternatives with sequences or repetitions:
 
     sign = [ "+" | "-" ] ;
 
     arithmeticOperator = ( "+" | "-" | "*" | "/" ) ;
 
-Trong ví dụ đầu, dấu ngoặc nhóm hai phương án dấu + và - thành phần tùy chọn. Trong ví dụ thứ hai, nhóm xác định một toán tử số học được chọn từ bốn ký hiệu.
+In the first example, parentheses or brackets group the + and - sign alternatives into an optional part. In the second example, the group defines an arithmetic operator chosen from four symbols.
 
-### Phần tùy chọn (optional)
+### Optional
 
-Dấu ngoặc vuông [ ... ] biểu thị một phần có thể xuất hiện một lần hoặc không xuất hiện:
+Square brackets [ ... ] denote a part that can appear once or not at all:
 
     elseClause = [ "ELSE", action ] ;
 
-Một rule có thể có nhánh ELSE hoặc không. Khi phần tùy chọn có nhiều thành phần nối tiếp, cả nhóm được xem là tùy chọn:
+A rule may or may not have an ELSE branch. When an optional part has multiple sequential components, the entire group is treated as optional:
 
     functionCall = identifier, "(", [ argumentList ], ")" ;
 
-Lời gọi hàm có thể không có đối số, nhưng vẫn phải có cặp ngoặc. Vì vậy send() hợp lệ theo production này, còn send không có ngoặc thì không phải functionCall.
+A function call may have no arguments, but it still must have the pair of parentheses. Therefore, send() is valid under this production, whereas send without parentheses is not a functionCall.
 
-### Lặp không hoặc nhiều lần (repetition)
+### Zero-or-More Repetition
 
-Dấu ngoặc nhọn { ... } biểu thị phần bên trong có thể lặp không hoặc nhiều lần:
+Curly braces { ... } denote that the inner part can repeat zero or more times:
 
     argumentList = expression, { ",", expression } ;
 
-Danh sách đối số cần có ít nhất một expression, sau đó có thể có nhiều cặp dấu phẩy và biểu thức. Cấu trúc này chấp nhận một đối số, hai đối số hoặc nhiều hơn.
+An argument list requires at least one expression, followed optionally by multiple pairs of a comma and an expression. This structure accepts one argument, two arguments, or more.
 
-Nếu toàn bộ phần lặp có thể xuất hiện không lần nào, nó biểu diễn chuỗi rỗng. Ví dụ:
+If an entire repeated part can appear zero times, it represents the empty string. Example:
 
     parameterTail = { ",", identifier } ;
 
-parameterTail có thể rỗng hoặc gồm một hay nhiều cặp dấu phẩy và định danh.
+parameterTail can be empty or consist of one or more pairs of a comma and an identifier.
 
-### Lặp một hoặc nhiều lần
+### One-or-More Repetition
 
-Nhiều tài liệu gọi cấu trúc một hoặc nhiều lần là + hoặc viết nó bằng một phần tử bắt buộc theo sau bởi phần lặp. Vì ký pháp không thống nhất giữa các dialect, cách viết tường minh dễ hiểu là:
+Many documents refer to the one-or-more construct as + or write it as a mandatory element followed by a repetition. Because notation is not uniform across dialects, an explicit, easy-to-understand way to write it is:
 
     identifier = letter, { letter | digit | "_" } ;
 
-Quy tắc này yêu cầu ít nhất một chữ cái đầu tiên, sau đó cho phép không hoặc nhiều chữ cái, chữ số hoặc dấu gạch dưới. Do đó, định danh không thể rỗng.
+This rule requires at least one leading letter, followed by zero or more letters, digits, or underscores. Hence, an identifier cannot be empty.
 
-### Chuỗi rỗng (epsilon)
+### Empty String (Epsilon)
 
-Chuỗi rỗng là chuỗi không chứa terminal nào. Trong tài liệu hình thức, nó thường được ký hiệu ε (epsilon), nhưng nhiều dialect EBNF thể hiện chuỗi rỗng bằng production rỗng hoặc phần tùy chọn/lặp.
+The empty string is a string containing no terminals. In formal literature, it is often denoted ε (epsilon), while many EBNF dialects express the empty string via an empty production or optional/repetition constructs.
 
-Ví dụ:
+Example:
 
     optionalSemicolon = [ ";" ] ;
 
-Production có thể sinh chuỗi rỗng nếu dấu ; không xuất hiện. Nếu dùng ε trực tiếp, cần ghi rõ quy ước vì không phải mọi parser generator đều chấp nhận cùng một cách viết.
+A production can derive the empty string if the ; does not appear. If ε is used directly, the convention must be documented because not all parser generators accept the same notation.
 
-## Bảng ký hiệu EBNF thường dùng
+## Table of Common EBNF Symbols
 
-Bảng dưới đây tóm tắt quy ước được dùng trong tài liệu này. Các dialect khác có thể thay đổi một số dấu hoặc quy tắc kết thúc.
+The table below summarizes the convention used in this document. Other dialects may alter some symbols or termination rules.
 
-| Ký hiệu | Ý nghĩa | Ví dụ |
+| Symbol | Meaning | Example |
 |---|---|---|
-| = | Định nghĩa một nonterminal | digit = ... ; |
-| ; | Kết thúc production | digit = "0" ; |
-| , | Nối tiếp theo thứ tự | pair = identifier, ":", value ; |
-| \| | Lựa chọn một trong các phương án | sign = "+" \| "-" ; |
-| ( ... ) | Nhóm biểu thức | op = ("+" \| "-") ; |
-| [ ... ] | Phần tùy chọn, không hoặc một lần | fraction = [ ".", digit ] ; |
-| { ... } | Phần lặp, không hoặc nhiều lần | digits = digit, { digit } ; |
-| "..." | Terminal dạng văn bản cố định | "WHEN" |
-| tên không đặt trong nháy | Nonterminal hoặc tên lớp token theo quy ước | expression, identifier |
-| (* ... *) | Comment trong tài liệu EBNF theo một số dialect | (* khai báo rule *) |
+| = | Defines a nonterminal | digit = ... ; |
+| ; | Terminates a production | digit = "0" ; |
+| , | Sequences in order | pair = identifier, ":", value ; |
+| \| | Chooses one of the alternatives | sign = "+" \| "-" ; |
+| ( ... ) | Groups an expression | op = ("+" \| "-") ; |
+| [ ... ] | Optional part, zero or one time | fraction = [ ".", digit ] ; |
+| { ... } | Repeated part, zero or more times | digits = digit, { digit } ; |
+| "..." | Fixed-text terminal | "WHEN" |
+| unquoted name | Nonterminal or token class name by convention | expression, identifier |
+| (* ... *) | Comment in EBNF documentation in some dialects | (* rule declaration *) |
 
-Trong bảng, dấu | được hiển thị bằng escape trong ô Markdown để tránh nhầm với cú pháp bảng; trong file grammar thực tế, ký hiệu lựa chọn là dấu gạch đứng thông thường.
+In the table, the | symbol is shown escaped in the Markdown cell to avoid confusion with table syntax; in actual grammar files, the choice symbol is a standard vertical bar.
 
-Một số tài liệu EBNF còn dùng ? ... ? cho special sequence, - cho phép trừ tập ký hiệu hoặc dấu .. cho khoảng ký tự. Những phần mở rộng này không phổ biến đồng đều. Nếu đặc tả DSL cần dùng chúng, hãy định nghĩa rõ ý nghĩa thay vì giả định mọi công cụ đều hiểu giống nhau.
+Some EBNF documents also use ? ... ? for special sequences, - for symbol set subtraction, or .. for character ranges. These extensions are not universally supported. If a DSL specification needs to use them, clearly define their meaning rather than assuming every tool understands them the same way.
 
-## Đọc và xây dựng production từ ví dụ
+## Reading and Building Productions from Examples
 
-Giả sử DSL cần hỗ trợ khai báo hằng số:
+Suppose a DSL needs to support constant declarations:
 
     DEFINE MIN_TOTAL = 1000000
 
-Ta có thể bắt đầu bằng production:
+We can start with the production:
 
     constantDeclaration = "DEFINE", identifier, "=", number ;
 
-Production này mô tả đúng cấu trúc cấp cao. Nhưng để grammar hoàn chỉnh, cần định nghĩa identifier và number:
+This production describes the high-level structure accurately. However, for the grammar to be complete, identifier and number must be defined:
 
     constantDeclaration = "DEFINE", identifier, "=", number ;
 
@@ -217,17 +217,17 @@ Production này mô tả đúng cấu trúc cấp cao. Nhưng để grammar hoà
     digit = "0" | "1" | "2" | "3" | "4"
           | "5" | "6" | "7" | "8" | "9" ;
 
-Grammar này chấp nhận định danh bắt đầu bằng chữ cái, theo sau là chữ cái, chữ số hoặc dấu gạch dưới; số chỉ gồm chữ số. Nó chưa hỗ trợ số âm, số thập phân, dấu phân nhóm, exponent hay literal có đơn vị. Nếu DSL cần các dạng đó, production phải được mở rộng có chủ đích.
+This grammar accepts identifiers starting with a letter followed by letters, digits, or underscores; numbers consist solely of digits. It does not yet support negative numbers, decimal numbers, grouping separators, exponents, or literals with units. If the DSL needs those forms, the productions must be deliberately extended.
 
-Khi đọc một production, hãy lần theo từng nonterminal cho đến khi gặp terminal hoặc một cấu trúc lặp/tùy chọn đã hiểu. Quá trình thay nonterminal bằng một phương án của production được gọi là khai triển (derivation). Nếu có thể khai triển ký hiệu bắt đầu thành chuỗi token đầu vào, chuỗi đó thuộc ngôn ngữ được grammar mô tả.
+When reading a production, trace each nonterminal until reaching terminals or an understood repetition/optional construct. The process of replacing a nonterminal with an alternative of its production is called a derivation. If the start symbol can be expanded into the input token sequence, that sequence belongs to the language described by the grammar.
 
-## Ví dụ đầy đủ: EBNF cho một DSL quy tắc đơn giản
+## Complete Example: EBNF for a Simple Rule DSL
 
-Phần này xây dựng một grammar nhỏ cho DSL quy tắc đơn hàng. Mục đích là minh họa cách dùng EBNF để mô tả chương trình gồm khai báo hằng số và rule, biểu thức logic, so sánh, lời gọi hàm và hành động.
+This section builds a small grammar for an order-rule DSL. The goal is to illustrate how EBNF is used to describe programs consisting of constant and rule declarations, logical expressions, comparisons, function calls, and actions.
 
-### Cú pháp đầu vào mong muốn
+### Desired Input Syntax
 
-Một tệp có thể chứa các khai báo như:
+A file might contain declarations such as:
 
     DEFINE MIN_TOTAL = 1000000
 
@@ -242,9 +242,9 @@ Một tệp có thể chứa các khai báo như:
       AND order.total >= MIN_TOTAL
     THEN shipment.setFee(0)
 
-Đây là ngôn ngữ giả định. Ví dụ sử dụng xuống dòng để phân tách khai báo và rule; grammar bên dưới mô tả các token sau khi lexer đã xử lý whitespace và comment. Nếu newline có ý nghĩa cú pháp, token NEWLINE cần xuất hiện trong grammar; để tập trung vào cấu trúc khai báo, ví dụ này giả định lexer/parser có cơ chế phân tách các khai báo ở cấp chương trình.
+This is a hypothetical language. The example uses newlines to separate declarations and rules; the grammar below describes tokens after the lexer has handled whitespace and comments. If newlines are syntactically significant, a NEWLINE token must appear in the grammar; to focus on declaration structure, this example assumes the lexer/parser has a mechanism to separate top-level declarations.
 
-### Grammar cấp chương trình
+### Program-Level Grammar
 
     program = { declaration } ;
 
@@ -257,13 +257,13 @@ Một tệp có thể chứa các khai báo như:
                       "THEN", action,
                       [ "ELSE", action ] ;
 
-program là ký hiệu bắt đầu trong ví dụ. Nó gồm không hoặc nhiều khai báo. Mỗi khai báo là một hằng số hoặc một rule. Một rule có tên, điều kiện, hành động chính và một hành động ELSE tùy chọn.
+program is the start symbol in this example. It consists of zero or more declarations. Each declaration is either a constant or a rule. A rule has a name, a condition, a main action, and an optional ELSE action.
 
-Nếu DSL yêu cầu tệp phải có ít nhất một khai báo, có thể viết program = declaration, { declaration } ;. Nếu tệp rỗng được phép, dạng { declaration } phù hợp hơn.
+If the DSL requires a file to have at least one declaration, it can be written as program = declaration, { declaration } ;. If empty files are allowed, the { declaration } form is more appropriate.
 
-### Grammar cho biểu thức
+### Grammar for Expressions
 
-Biểu thức được chia thành các tầng để thể hiện độ ưu tiên của toán tử:
+Expressions are divided into levels to represent operator precedence:
 
     expression = orExpression ;
 
@@ -288,11 +288,11 @@ Biểu thức được chia thành các tầng để thể hiện độ ưu tiê
             | functionCall
             | "(", expression, ")" ;
 
-Các tầng này quy định * và / được nhóm trong multiplicativeExpression, + và - trong additiveExpression, phép so sánh ở tầng tiếp theo, rồi AND và OR. Với cấu trúc này, AND có độ ưu tiên cao hơn OR vì một orExpression chứa các andExpression.
+These levels specify that * and / are grouped within multiplicativeExpression, + and - within additiveExpression, comparisons at the next level, then AND and OR. With this structure, AND has higher precedence than OR because an orExpression contains andExpressions.
 
-Production comparison chỉ cho phép tối đa một toán tử so sánh. Vì vậy, chuỗi a < b < c không được grammar này chấp nhận như một phép so sánh liên tiếp. Nếu DSL muốn hỗ trợ phép so sánh dây chuyền, cần định nghĩa ngữ nghĩa và production riêng.
+The comparison production allows at most one comparison operator. Therefore, the sequence a < b < c is not accepted by this grammar as a chained comparison. If the DSL needs to support chained comparisons, separate semantics and productions must be defined.
 
-### Grammar cho tên, literal và lời gọi hàm
+### Grammar for Names, Literals, and Function Calls
 
     qualifiedName = identifier, { ".", identifier } ;
 
@@ -308,27 +308,27 @@ Production comparison chỉ cho phép tối đa một toán tử so sánh. Vì v
 
     identifier = letter, { letter | digit | "_" } ;
 
-qualifiedName cho phép tham chiếu thuộc tính nhiều cấp như order.customer.address. functionCall cho phép không có đối số hoặc có danh sách đối số. number ở đây hỗ trợ số nguyên và số thập phân không âm; nếu cần dấu âm, có thể đưa dấu vào production unary expression thay vì gắn vào literal.
+qualifiedName allows multi-level property references such as order.customer.address. functionCall allows zero arguments or an argument list. number here supports non-negative integers and decimals; if negative signs are needed, the sign can be placed in a unary expression production rather than attached to literal.
 
-Định nghĩa string, letter và digit phụ thuộc quy ước lexer. Có thể mô tả chi tiết chúng trong EBNF hoặc ghi rằng chúng là token được lexer nhận diện theo đặc tả từ vựng riêng. Với Unicode identifier, cần xác định rõ tập ký tự được chấp nhận và quy tắc chuẩn hóa.
+The definitions of string, letter, and digit depend on lexer conventions. They can be described in detail in EBNF or noted as tokens recognized by the lexer under a separate lexical specification. For Unicode identifiers, the accepted character set and normalization rules must be clearly specified.
 
-### Grammar cho hành động
+### Grammar for Actions
 
     action = assignment | functionCall ;
 
     assignment = qualifiedName, "=", expression ;
 
-Hành động có thể là phép gán vào một thuộc tính hoặc lời gọi hàm. Grammar chỉ xác định hình dạng. Nó chưa xác nhận thuộc tính có được phép ghi hay hàm có tồn tại và được phép gọi hay không; các điều kiện đó thuộc phân tích ngữ nghĩa.
+An action can be an assignment to a property or a function call. The grammar only defines the shape. It does not verify whether the property is writable or whether the function exists and is allowed to be called; those conditions belong to semantic analysis.
 
-## Cách EBNF thể hiện độ ưu tiên toán tử
+## How EBNF Expresses Operator Precedence
 
-Một lỗi thường gặp khi viết grammar là đặt tất cả toán tử vào cùng một production:
+A common mistake when writing a grammar is placing all operators in the same production:
 
     expression = primary, { ( "+" | "*" | "AND" | "OR" ), primary } ;
 
-Production này cho phép một chuỗi toán tử nhưng không mô tả rõ độ ưu tiên. Parser có thể tạo cây theo thứ tự trái sang phải hoặc cần quy tắc bổ sung; người đọc grammar không thể suy ra chắc chắn a + b * c phải được nhóm như thế nào.
+This production allows a chain of operators but does not clearly describe precedence. A parser might build a tree from left to right or require additional rules; a reader of the grammar cannot reliably infer how a + b * c should be grouped.
 
-Một cách phổ biến là chia biểu thức thành các tầng:
+A common approach is to split expressions into levels:
 
     expression = additiveExpression ;
 
@@ -340,77 +340,77 @@ Một cách phổ biến là chia biểu thức thành các tầng:
 
     primary = number | identifier | "(", expression, ")" ;
 
-Với grammar này, a + b * c được phân tích thành a + (b * c) vì multiplicativeExpression được nhận diện như một đơn vị ở bên phải phép cộng. Dấu ngoặc cho phép thay đổi cách nhóm:
+With this grammar, a + b * c is parsed as a + (b * c) because multiplicativeExpression is recognized as a unit on the right-hand side of addition. Parentheses allow changing the grouping:
 
     (a + b) * c
 
-### Tính kết hợp trái và phải
+### Left and Right Associativity
 
-Tính kết hợp (associativity) quy định cách nhóm các toán tử cùng mức ưu tiên khi không có dấu ngoặc. Ví dụ, phép trừ thường kết hợp trái:
+Associativity determines how operators at the same precedence level are grouped when parentheses are omitted. For example, subtraction is typically left-associative:
 
     a - b - c
 
-được hiểu là (a - b) - c, không phải a - (b - c). Production dạng lặp:
+is interpreted as (a - b) - c, not a - (b - c). A repetition production:
 
     additiveExpression = multiplicativeExpression,
                          { ( "+" | "-" ), multiplicativeExpression } ;
 
-thường được triển khai bằng cách parser tích lũy từ trái sang phải. Nếu một toán tử cần kết hợp phải, chẳng hạn phép lũy thừa trong nhiều ngôn ngữ, grammar hoặc bước xây AST cần thể hiện rõ quy tắc đó.
+is usually implemented by having the parser accumulate from left to right. If an operator needs right associativity, such as exponentiation in many languages, the grammar or AST construction step must explicitly reflect that rule.
 
-Ví dụ một production đệ quy phải cho phép lũy thừa:
+Example of a right-recursive production for exponentiation:
 
     powerExpression = primary, [ "^", powerExpression ] ;
 
-Theo production này, a ^ b ^ c có cấu trúc a ^ (b ^ c). Cần đảm bảo parser được chọn có thể xử lý production theo cách đã viết hoặc chuyển đổi grammar phù hợp.
+Under this production, a ^ b ^ c has the structure a ^ (b ^ c). Ensure that the chosen parser can handle the production as written or transform the grammar appropriately.
 
-## Đệ quy trong EBNF
+## Recursion in EBNF
 
-Đệ quy xuất hiện khi một nonterminal được định nghĩa thông qua chính nó, trực tiếp hoặc gián tiếp. Nó hữu ích để mô tả cấu trúc lồng nhau, danh sách và biểu thức.
+Recursion occurs when a nonterminal is defined in terms of itself, directly or indirectly. It is useful for describing nested structures, lists, and expressions.
 
-Ví dụ biểu thức có ngoặc:
+Example of a parenthesized expression:
 
     expression = number | "(", expression, ")" ;
 
-Một expression có thể là số hoặc một biểu thức khác được đặt trong ngoặc. Quy tắc này cho phép lồng ngoặc nhiều cấp.
+An expression can be a number or another expression enclosed in parentheses. This rule allows arbitrarily deep nesting of parentheses.
 
-Ví dụ danh sách đệ quy:
+Example of a recursive list:
 
     argumentList = expression
                  | expression, ",", argumentList ;
 
-EBNF có thể thay cách viết đệ quy này bằng repetition:
+EBNF can replace this recursive notation with repetition:
 
     argumentList = expression, { ",", expression } ;
 
-### Đệ quy trái
+### Left Recursion
 
-Đệ quy trái (left recursion) xảy ra khi một nonterminal có thể khai triển thành một chuỗi bắt đầu bằng chính nó. Ví dụ:
+Left recursion occurs when a nonterminal can expand into a sequence starting with itself. Example:
 
     expression = expression, "+", term | term ;
 
-Đệ quy trái thể hiện tự nhiên tính kết hợp trái và thường phù hợp với parser bottom-up như LR. Tuy nhiên, parser recursive descent đơn giản có thể gọi lặp vô hạn nếu xử lý trực tiếp production này.
+Left recursion naturally expresses left associativity and often fits bottom-up parsers such as LR. However, a simple recursive descent parser may enter infinite recursion if it processes this production directly.
 
-Có thể biến đổi sang dạng không đệ quy trái:
+It can be transformed into a non-left-recursive form:
 
     expression = term, { "+", term } ;
 
-Parser recursive descent có thể đọc một term, sau đó lặp khi gặp +. Khi xây AST, parser tích lũy node theo trái để giữ tính kết hợp mong muốn.
+A recursive descent parser can read a term first, then loop while encountering +. When building the AST, the parser accumulates nodes to the left to preserve the desired associativity.
 
-Không nên loại bỏ đệ quy trái một cách máy móc mà không giữ ngữ nghĩa. Việc biến đổi grammar có thể thay đổi cách parser xây cây nếu không thiết kế bước kết hợp AST tương ứng.
+Left recursion should not be eliminated mechanically without preserving semantics. Transforming a grammar can change how the parser builds trees if the corresponding AST combination step is not properly designed.
 
-## EBNF và parser
+## EBNF and Parsers
 
-EBNF mô tả ngôn ngữ được chấp nhận, còn parser là chương trình nhận đầu vào và kiểm tra hoặc xây dựng cấu trúc theo grammar. Grammar có thể được dùng làm tài liệu, đầu vào cho công cụ sinh parser hoặc cơ sở để viết parser thủ công.
+EBNF describes the accepted language, while a parser is the program that reads input and checks or builds a structure according to the grammar. A grammar can serve as documentation, input to a parser generator, or a basis for writing a manual parser.
 
-### Recursive descent parser
+### Recursive Descent Parsers
 
-Với recursive descent, mỗi nonterminal thường được triển khai bằng một hàm. Hàm đọc token phù hợp với production và gọi các hàm khác để xử lý nonterminal con.
+In recursive descent, each nonterminal is typically implemented as a function. The function reads tokens matching the production and calls other functions to process child nonterminals.
 
-Ví dụ, production:
+For example, the production:
 
     assignment = qualifiedName, "=", expression ;
 
-có thể tương ứng về ý tưởng với hàm:
+can correspond conceptually to the function:
 
     parseAssignment():
         target = parseQualifiedName()
@@ -418,238 +418,238 @@ có thể tương ứng về ý tưởng với hàm:
         value = parseExpression()
         return AssignmentNode(target, value)
 
-Đây là pseudocode, không phải cú pháp EBNF. Cách triển khai cần xác định khi token không khớp: báo lỗi, thử nhánh khác hoặc phục hồi tại điểm đồng bộ.
+This is pseudocode, not EBNF syntax. The implementation must specify what happens when a token does not match: report an error, try another branch, or recover at a synchronization point.
 
-### Parser generator
+### Parser Generators
 
-Parser generator nhận grammar và sinh một phần hoặc toàn bộ mã parser. Một số công cụ dùng grammar gần BNF/EBNF, một số có thêm chỉ thị precedence, action hoặc quy tắc lexer riêng. Không phải công cụ nào cũng hỗ trợ đúng cùng một dialect EBNF.
+A parser generator takes a grammar and generates part or all of the parser code. Some tools use a grammar close to BNF/EBNF, while others add precedence directives, actions, or separate lexer rules. Not all tools support the exact same EBNF dialect.
 
-Khi chọn công cụ, cần kiểm tra:
+When choosing a tool, check:
 
-- Cú pháp grammar mà công cụ chấp nhận.
-- Họ parser được sinh ra, chẳng hạn LL, LR hoặc parser PEG.
-- Cách xử lý đệ quy trái và xung đột lựa chọn.
-- Cơ chế tạo AST và gắn source location.
-- Khả năng phục hồi lỗi và diagnostics.
-- Khả năng tích hợp với lexer, IDE và ngôn ngữ triển khai.
-- Quy tắc tương thích khi grammar thay đổi.
+- The grammar syntax accepted by the tool.
+- The parser family generated, such as LL, LR, or PEG parsers.
+- How left recursion and choice conflicts are handled.
+- Mechanisms for AST construction and attaching source locations.
+- Error recovery capabilities and diagnostics.
+- Integration with the lexer, IDE, and implementation language.
+- Compatibility rules when the grammar changes.
 
-### Grammar không phải là parser
+### A Grammar Is Not a Parser
 
-Một file EBNF không tự đọc chương trình. Nó chỉ mô tả các chuỗi hợp lệ theo một tập quy tắc. Để xử lý DSL, vẫn cần lexer hoặc tokenizer, parser, bước xây AST và thường cần phân tích ngữ nghĩa.
+An EBNF file does not read programs by itself. It only describes valid strings according to a set of rules. To process a DSL, you still need a lexer or tokenizer, a parser, an AST construction step, and usually semantic analysis.
 
-Ngoài ra, một grammar có thể chấp nhận nhiều chuỗi hơn hoặc ít chuỗi hơn so với ý định nếu quy tắc được viết sai. Cần kiểm thử grammar bằng ví dụ hợp lệ, không hợp lệ và trường hợp biên.
+In addition, a grammar can accept more strings or fewer strings than intended if rules are written incorrectly. Test the grammar with valid examples, invalid examples, and edge cases.
 
-## Phân biệt cú pháp với ngữ nghĩa
+## Distinguishing Syntax from Semantics
 
-EBNF chủ yếu mô tả cấu trúc cú pháp. Nó có thể nói một câu lệnh gồm từ khóa, định danh và biểu thức theo thứ tự nào, nhưng không thường diễn đạt đầy đủ các ràng buộc phụ thuộc vào bảng symbol, kiểu dữ liệu hoặc trạng thái miền.
+EBNF primarily describes syntactic structure. It can state what order keywords, identifiers, and expressions appear in a statement, but it usually does not fully express constraints that depend on symbol tables, data types, or domain state.
 
-Ví dụ:
+For example:
 
     SET order.total = "high"
 
-Chuỗi này có thể đúng cú pháp nếu grammar cho phép một phép gán từ qualifiedName sang expression. Tuy nhiên, nó có thể sai kiểu nếu order.total là Money còn "high" là String.
+This string may be syntactically valid if the grammar allows an assignment from qualifiedName to expression. However, it may be type-invalid if order.total is Money and "high" is String.
 
-Tương tự:
+Similarly:
 
     CALL refund(order)
 
-có thể đúng cú pháp nhưng sai ngữ nghĩa nếu refund không được khai báo, người gọi không có quyền hoặc đơn hàng chưa ở trạng thái cho phép hoàn tiền.
+may be syntactically valid yet semantically invalid if refund is undeclared, the caller lacks permission, or the order is not in a state that permits refunds.
 
-Các kiểm tra thường thuộc semantic analysis:
+Checks that typically belong to semantic analysis include:
 
-- Tên biến, thuộc tính, hàm và module có tồn tại không?
-- Tên có nằm trong phạm vi (scope) hiện tại không?
-- Các kiểu dữ liệu có tương thích không?
-- Hàm có đúng số lượng và kiểu đối số không?
-- Thuộc tính có được phép đọc hoặc ghi không?
-- Hành động có hợp lệ với trạng thái đối tượng không?
-- Các quy tắc có mâu thuẫn hoặc vi phạm chính sách miền không?
+- Do variable, property, function, and module names exist?
+- Are names within the current scope?
+- Are data types compatible?
+- Does a function have the right number and types of arguments?
+- Is a property allowed to be read or written?
+- Is an action valid for the object's state?
+- Do rules contradict each other or violate domain policies?
 
-Không nên cố nhồi mọi ràng buộc ngữ nghĩa vào grammar. Việc đó thường làm grammar khó đọc, khó phân tích và vẫn không giải quyết được những điều kiện chỉ biết khi chạy.
+Do not try to cram every semantic constraint into the grammar. Doing so usually makes the grammar hard to read, hard to analyze, and still fails to address conditions only known at runtime.
 
-## Giới hạn và tính mơ hồ của grammar
+## Limitations and Grammar Ambiguity
 
-Một grammar cần xác định rõ cách phân tích mỗi chuỗi. Nếu một chuỗi có thể được phân tích theo nhiều cây cú pháp khác nhau và tạo ra ý nghĩa khác nhau, grammar được gọi là mơ hồ (ambiguous).
+A grammar needs to define clearly how each string is parsed. If a string can be parsed into multiple different parse trees that produce different meanings, the grammar is called ambiguous.
 
-Ví dụ:
+Example:
 
     expression = expression, "+", expression
                | expression, "*", expression
                | number ;
 
-Grammar này không quy định rõ * có ưu tiên cao hơn + hay không, cũng không quy định cách kết hợp của hai toán tử. Chuỗi 1 + 2 * 3 có thể có nhiều cây phân tích.
+This grammar does not specify whether * has higher precedence than +, nor does it specify the associativity of the two operators. The string 1 + 2 * 3 can have multiple parse trees.
 
-Cách phổ biến là phân tầng theo precedence như phần trước. Một cách khác là dùng chỉ thị precedence của parser generator, nếu công cụ hỗ trợ. Dù chọn cách nào, đặc tả cần mô tả hành vi mà người dùng quan sát được.
+A common approach is stratifying by precedence as shown earlier. Another is using precedence directives in a parser generator, if supported by the tool. Whichever approach is chosen, the specification must describe the behavior observed by users.
 
-### Dangling else
+### Dangling Else
 
-Một vấn đề kinh điển là ELSE thuộc về IF nào khi có câu lệnh IF lồng nhau:
+A classic problem is determining which IF an ELSE belongs to when IF statements are nested:
 
     IF a THEN
         IF b THEN x
     ELSE y
 
-Nếu grammar không quy định rõ, ELSE y có thể được hiểu là thuộc IF a hoặc IF b. Nhiều ngôn ngữ giải quyết bằng quy ước gắn ELSE với IF gần nhất chưa có ELSE, hoặc bằng dấu ngoặc/khối tường minh.
+If the grammar does not specify clearly, ELSE y could be interpreted as belonging to IF a or IF b. Many languages resolve this by convention—attaching ELSE to the nearest unmatched IF—or by using explicit delimiters or blocks.
 
-### Lựa chọn có tiền tố chung
+### Choices with a Common Prefix
 
-Nếu hai nhánh bắt đầu bằng cùng một token, parser top-down có thể cần nhìn trước thêm token hoặc biến đổi grammar. Ví dụ:
+If two branches start with the same token, a top-down parser may need additional lookahead tokens or a grammar transformation. Example:
 
     statement = identifier, "=", expression
               | identifier, "(", [ argumentList ], ")" ;
 
-Hai nhánh đều bắt đầu bằng identifier. Parser có thể đọc định danh trước rồi xem token tiếp theo là = hay ( để quyết định nhánh. Với grammar phức tạp hơn, cần factoring hoặc parser hỗ trợ lookahead phù hợp.
+Both branches start with identifier. The parser can read the identifier first and then inspect whether the next token is = or ( to decide the branch. For more complex grammars, factoring or a parser supporting adequate lookahead is needed.
 
-## Viết EBNF dễ đọc và dễ bảo trì
+## Writing Readable and Maintainable EBNF
 
-Một đặc tả grammar tốt cần phục vụ cả người đọc và người triển khai. Nên chia grammar thành các phần có ý nghĩa, đặt tên rõ và tránh production quá dài.
+A good grammar specification needs to serve both readers and implementers. Divide the grammar into meaningful sections, use clear names, and avoid overly long productions.
 
-### Tổ chức theo tầng
+### Organizing by Layers
 
-Có thể chia grammar thành các nhóm:
+The grammar can be organized into groups:
 
-- Cấu trúc chương trình: program, declaration, module.
-- Khai báo: ruleDeclaration, constantDeclaration, functionDeclaration.
-- Câu lệnh: statement, assignment, conditionalStatement.
-- Biểu thức: expression, comparison, primary.
-- Từ vựng: identifier, number, string, comment.
+- Program structure: program, declaration, module.
+- Declarations: ruleDeclaration, constantDeclaration, functionDeclaration.
+- Statements: statement, assignment, conditionalStatement.
+- Expressions: expression, comparison, primary.
+- Lexical rules: identifier, number, string, comment.
 
-Cách tổ chức này giúp người đọc lần theo từ cấu trúc tổng thể đến chi tiết. Nên đặt production tổng quát trước, sau đó định nghĩa các nonterminal được tham chiếu.
+This organization helps readers trace from overall structure down to details. Place high-level productions first, followed by the definitions of referenced nonterminals.
 
-### Dùng tên nonterminal nhất quán
+### Using Consistent Nonterminal Names
 
-Tên nên thể hiện rõ vai trò, chẳng hạn parameterList, functionCall, comparisonOperator và ruleBody. Có thể dùng hậu tố List, Declaration, Expression hoặc Statement theo quy ước chung.
+Names should clearly convey their role, such as parameterList, functionCall, comparisonOperator, and ruleBody. Suffixes like List, Declaration, Expression, or Statement can follow a shared convention.
 
-Không nên dùng cùng một tên cho các cấu trúc có ý nghĩa khác nhau. Nếu một grammar có cả identifier và qualifiedName, cần giải thích rõ identifier là một tên đơn còn qualified name là chuỗi tên phân tách bằng dấu chấm.
+Do not use the same name for constructs with different meanings. If a grammar has both identifier and qualifiedName, clearly explain that identifier is a single name while a qualified name is a dot-separated chain of names.
 
-### Tránh lặp lại production
+### Avoiding Duplicate Productions
 
-Nếu nhiều cấu trúc dùng cùng một danh sách tham số, hãy định nghĩa parameterList một lần rồi tham chiếu lại. Điều này giúp sửa quy tắc ở một nơi và giảm nguy cơ các production trở nên không nhất quán.
+If multiple constructs use the same parameter list, define parameterList once and reference it. This makes it possible to update the rule in one place and reduces the risk of productions drifting out of sync.
 
-Tuy nhiên, không nên tạo quá nhiều nonterminal chỉ để thay thế một ký hiệu đơn giản. Mục tiêu là làm grammar rõ nghĩa, không phải chia nhỏ đến mức người đọc phải lần qua hàng chục production cho một biểu thức ngắn.
+However, do not create too many nonterminals just to replace a single simple symbol. The goal is to make the grammar clear, not to split it so finely that readers must trace through dozens of productions for a short expression.
 
-### Ghi rõ quy ước từ vựng
+### Specifying Lexical Conventions
 
-EBNF có thể mô tả identifier và number bằng từng ký tự, nhưng nhiều đặc tả tách lexical grammar khỏi syntactic grammar. Ví dụ, phần cú pháp dùng identifier như một token, còn phần từ vựng quy định tập ký tự và cách lexer nhận diện nó.
+EBNF can describe identifier and number character by character, but many specifications separate the lexical grammar from the syntactic grammar. For example, the syntax section treats identifier as a token, while the lexical section specifies the character set and how the lexer recognizes it.
 
-Nên ghi rõ:
+Explicitly state:
 
-- Tên nào là terminal cố định và tên nào là token class.
-- Từ khóa có phân biệt chữ hoa/chữ thường không.
-- Identifier có hỗ trợ Unicode không.
-- String literal có escape sequence nào.
-- Number có exponent, dấu âm hoặc hậu tố đơn vị không.
-- Comment và whitespace được xử lý ở lexer hay grammar.
+- Which names are fixed terminals and which are token classes.
+- Whether keywords are case-sensitive.
+- Whether identifiers support Unicode.
+- Which escape sequences string literals support.
+- Whether numbers support exponents, negative signs, or unit suffixes.
+- Whether comments and whitespace are handled in the lexer or in the grammar.
 
-### Ghi chú các quy tắc không thể biểu đạt bằng grammar
+### Documenting Rules That Cannot Be Expressed in the Grammar
 
-Nếu một production chỉ là hình thức và còn cần kiểm tra ngữ nghĩa, hãy ghi chú. Ví dụ, grammar cho phép identifier xuất hiện ở vị trí gọi hàm, nhưng việc hàm có tồn tại và có thể gọi hay không được semantic analyzer xác nhận.
+If a production is purely structural and still requires semantic checks, document it. For example, the grammar allows identifier to appear in a function-call position, but whether the function exists and can be called is verified by the semantic analyzer.
 
-Ghi chú này giúp người triển khai không nhầm rằng parser chấp nhận một cấu trúc đồng nghĩa với chương trình hợp lệ về mọi mặt.
+This note prevents implementers from mistakenly assuming that parser acceptance of a construct means the program is valid in every respect.
 
-## Các biến thể EBNF và khả năng tương thích
+## EBNF Variants and Compatibility
 
-Không có một cách viết EBNF duy nhất được mọi công cụ sử dụng. Các tài liệu có thể khác nhau ở:
+There is no single way of writing EBNF used by all tools. Specifications may differ in:
 
-- Dùng = hay ::= để định nghĩa production.
-- Dùng dấu phẩy cho sequence hay chỉ nối các ký hiệu bằng khoảng trắng.
-- Dùng dấu chấm phẩy hay dấu chấm để kết thúc production.
-- Dùng { ... } cho repetition hay ký hiệu hậu tố *.
-- Dùng [ ... ] cho optional hay ký hiệu hậu tố ?.
-- Dùng dấu nháy đơn hay nháy kép cho terminal.
-- Cách viết chuỗi rỗng, comment và khoảng ký tự.
-- Cách đặt tên token do lexer cung cấp.
+- Using = versus ::= to define a production.
+- Using commas for sequencing versus simply separating symbols with whitespace.
+- Using a semicolon versus a period to end a production.
+- Using { ... } for repetition versus the postfix * operator.
+- Using [ ... ] for optional parts versus the postfix ? operator.
+- Using single quotes versus double quotes for terminals.
+- How empty strings, comments, and character ranges are written.
+- How lexer-provided token names are written.
 
-Ví dụ cùng một ý nghĩa có thể được viết trong hai phong cách:
+For example, the same meaning can be written in two styles:
 
-    (* Phong cách có dấu phẩy *)
+    (* Style with commas *)
     argumentList = expression, { ",", expression } ;
 
-    // Một phong cách kiểu PEG/EBNF rút gọn
+    // A shorthand PEG/EBNF-like style
     argumentList <- expression ("," expression)*
 
-Ví dụ thứ hai gần với ký pháp PEG hơn, không nên tự động gọi là EBNF chuẩn. PEG (Parsing Expression Grammar) có quy tắc lựa chọn có thứ tự, khác với cách hiểu lựa chọn trong CFG/EBNF. Vì vậy, khi chuyển grammar giữa các công cụ, cần kiểm tra cả cú pháp lẫn ngữ nghĩa lựa chọn.
+The second example is closer to PEG notation and should not automatically be called standard EBNF. PEG (Parsing Expression Grammar) has ordered choice rules, which differ from how alternatives are interpreted in CFG/EBNF. Therefore, when porting grammars between tools, check both the syntax and the semantics of choice.
 
-Nếu dùng parser generator, hãy viết grammar theo dialect mà công cụ thực sự hỗ trợ và ghi rõ trong dự án. Không nên viết một grammar dùng lẫn dấu ?, *, {} và quy tắc comment từ nhiều nguồn rồi giả định công cụ hiểu thống nhất.
+If using a parser generator, write the grammar in the dialect that the tool actually supports and document it in the project. Avoid writing a grammar that mixes ?, *, {}, and comment rules from multiple sources while assuming tools will interpret them uniformly.
 
-## Quy trình xây dựng grammar bằng EBNF
+## Process for Building a Grammar with EBNF
 
-Một quy trình thực tế có thể đi từ ví dụ đến quy tắc tổng quát:
+A practical workflow can move from examples to general rules:
 
-1. **Thu thập chương trình mẫu:** ghi lại các câu lệnh và cấu hình mà người dùng cần viết, gồm cả trường hợp thông thường và trường hợp biên.
-2. **Xác định token:** phân loại từ khóa, định danh, literal, toán tử, dấu phân cách và comment.
-3. **Tìm cấu trúc lặp:** nhận diện khai báo, rule, biểu thức, danh sách và khối có thể tái sử dụng.
-4. **Đặt nonterminal:** chia cấu trúc thành các thành phần có tên thể hiện ý nghĩa.
-5. **Viết production:** dùng sequence, alternative, optional, repetition và grouping để mô tả các cách viết hợp lệ.
-6. **Xác định độ ưu tiên và tính kết hợp:** phân tầng expression hoặc ghi rõ chỉ thị parser tương ứng.
-7. **Kiểm tra mơ hồ và khả năng phân tích:** xem các nhánh có tiền tố chung, đệ quy trái và lựa chọn chồng lấn.
-8. **Đối chiếu ví dụ:** xác nhận mọi chương trình mẫu hợp lệ đều được grammar chấp nhận và ví dụ sai bị từ chối đúng chỗ.
-9. **Tách cú pháp khỏi ngữ nghĩa:** ghi nhận các điều kiện cần semantic analyzer kiểm tra.
-10. **Duy trì phiên bản:** khi thay đổi production, đánh giá ảnh hưởng đến chương trình cũ và cập nhật tài liệu, parser cùng bộ kiểm thử.
+1. **Collect sample programs:** record statements and configurations that users need to write, including typical cases and edge cases.
+2. **Identify tokens:** classify keywords, identifiers, literals, operators, delimiters, and comments.
+3. **Find repeating constructs:** identify declarations, rules, expressions, lists, and reusable blocks.
+4. **Name nonterminals:** break constructs into components with meaningful names.
+5. **Write productions:** use sequence, alternative, optional, repetition, and grouping to describe valid forms.
+6. **Define precedence and associativity:** stratify expressions or specify the corresponding parser directives.
+7. **Check for ambiguity and parsability:** inspect branches for common prefixes, left recursion, and overlapping alternatives.
+8. **Cross-check examples:** verify that every valid sample program is accepted by the grammar and invalid examples are rejected at the right spot.
+9. **Separate syntax from semantics:** record conditions that the semantic analyzer needs to check.
+10. **Maintain versioning:** when modifying productions, assess the impact on legacy programs and update documentation, parser, and test suites.
 
-Một grammar nên được xem là tài sản có phiên bản. Thay đổi từ khóa, cấu trúc biểu thức hoặc quy tắc optional có thể khiến chương trình cũ được phân tích khác đi, ngay cả khi backend không thay đổi.
+A grammar should be treated as a versioned asset. Changing keywords, expression structure, or optional rules can cause old programs to parse differently, even when the backend has not changed.
 
-## Kiểm thử grammar
+## Testing a Grammar
 
-Grammar cần được kiểm chứng bằng các tập đầu vào có chủ đích. Một số nhóm kiểm thử hữu ích:
+A grammar needs to be validated with targeted input sets. Useful test groups include:
 
-### Ví dụ hợp lệ
+### Valid Examples
 
-Tạo ví dụ cho từng production và tổ hợp quan trọng. Với functionCall, cần thử lời gọi không đối số, một đối số và nhiều đối số. Với ruleDeclaration, cần thử có ELSE và không có ELSE.
+Create examples for every production and important combination. For functionCall, test zero arguments, one argument, and multiple arguments. For ruleDeclaration, test with ELSE and without ELSE.
 
-### Ví dụ không hợp lệ
+### Invalid Examples
 
-Thử thiếu từ khóa, sai thứ tự, thiếu dấu đóng ngoặc, dấu phẩy thừa, literal sai định dạng và phần lặp không có phần tử bắt buộc. Xác nhận parser báo lỗi gần vị trí gây lỗi.
+Test missing keywords, wrong ordering, missing closing parentheses, extra commas, malformed literals, and repetitions missing mandatory elements. Verify that the parser reports errors near the offending location.
 
-### Kiểm thử precedence và associativity
+### Precedence and Associativity Tests
 
-Dùng biểu thức như a + b * c, a - b - c, a OR b AND c và các biểu thức có ngoặc để xác nhận AST có cấu trúc đúng.
+Use expressions such as a + b * c, a - b - c, a OR b AND c, and parenthesized expressions to confirm the AST has the right structure.
 
-### Kiểm thử biên
+### Boundary Tests
 
-Kiểm tra chương trình rỗng, một khai báo, nhiều khai báo, danh sách dài, biểu thức lồng sâu và comment ở các vị trí khác nhau. Nếu grammar giới hạn độ sâu hoặc số phần tử, kiểm tra thông báo tương ứng.
+Test empty programs, single declarations, many declarations, long lists, deeply nested expressions, and comments in various positions. If the grammar limits depth or element count, verify the corresponding error messages.
 
-### Kiểm thử hồi quy
+### Regression Tests
 
-Lưu các chương trình mẫu cùng AST hoặc kết quả phân tích mong đợi. Khi grammar thay đổi, chạy lại chúng để phát hiện cú pháp cũ bị phá vỡ hoặc được diễn giải khác ngoài dự kiến.
+Save sample programs along with their expected ASTs or parse results. When the grammar changes, re-run them to detect broken legacy syntax or unintended shifts in interpretation.
 
-### Kiểm thử grammar tự động
+### Automated Grammar Testing
 
-Một số công cụ có thể sinh chuỗi theo grammar để kiểm tra parser, hoặc sinh chuỗi gần hợp lệ bằng cách thêm, xóa và thay token. Kết hợp property-based testing và fuzzing giúp phát hiện parser crash, treo hoặc xử lý sai đầu vào bất thường.
+Some tools can generate strings from a grammar to test the parser, or generate near-valid strings by adding, deleting, and replacing tokens. Combining property-based testing and fuzzing helps uncover parser crashes, hangs, or incorrect handling of unusual inputs.
 
-## Những lỗi thường gặp khi viết EBNF
+## Common Mistakes When Writing EBNF
 
-### Nhầm terminal với nonterminal
+### Confusing Terminals with Nonterminals
 
-Terminal là ký hiệu cố định hoặc token được lexer cung cấp; nonterminal là cấu trúc được định nghĩa bởi production. Nếu không phân biệt rõ, người đọc có thể không biết identifier là một token hay một production được khai triển bằng từng ký tự.
+A terminal is a fixed symbol or a token provided by the lexer; a nonterminal is a construct defined by a production. Without a clear distinction, readers may not know whether identifier is a token or a production expanded character by character.
 
-### Quên quy tắc bắt buộc trong phần lặp
+### Forgetting Mandatory Elements in Repetitions
 
-{ item } cho phép không có item. Nếu danh sách cần ít nhất một phần tử, phải viết item, { separator, item } thay vì chỉ { item }.
+{ item } allows zero items. If a list requires at least one element, it must be written item, { separator, item } rather than just { item }.
 
-### Dùng optional khiến cấu trúc quá rộng
+### Using Optional Parts That Make Constructs Too Broad
 
-Nhiều phần tùy chọn độc lập có thể cho phép những tổ hợp không hợp lệ. Ví dụ, nếu một khai báo có hai thành phần phải xuất hiện cùng nhau, không nên đặt chúng trong hai cặp [...] riêng biệt; hãy nhóm cả hai thành một phần tùy chọn.
+Multiple independent optional parts can allow invalid combinations. For example, if a declaration has two components that must appear together, do not put them in two separate [...] pairs; group both into a single optional part.
 
-### Không xác định precedence
+### Failing to Specify Precedence
 
-Gộp mọi toán tử vào một production thường khiến cách nhóm biểu thức không rõ. Hãy phân tầng theo độ ưu tiên hoặc dùng cơ chế precedence được công cụ hỗ trợ.
+Lumping all operators into one production typically leaves expression grouping unclear. Stratify by precedence or use a precedence mechanism supported by the tool.
 
-### Không kiểm tra đệ quy trái
+### Failing to Check for Left Recursion
 
-Đệ quy trái có thể hợp lệ với một số parser nhưng gây vấn đề cho recursive descent. Cần chọn parser trước hoặc biến đổi grammar phù hợp mà vẫn bảo toàn ngữ nghĩa.
+Left recursion may be valid in some parsers but causes issues for recursive descent. Choose the parser first or transform the grammar appropriately while preserving semantics.
 
-### Coi grammar là đặc tả đầy đủ của chương trình
+### Treating the Grammar as a Complete Program Specification
 
-Parser chấp nhận cú pháp không có nghĩa tên, kiểu, quyền và quy tắc miền đều hợp lệ. Cần tách semantic analysis và runtime validation.
+Syntactic acceptance by the parser does not mean names, types, permissions, and domain rules are all valid. Separate semantic analysis and runtime validation.
 
-### Trộn nhiều dialect
+### Mixing Multiple Dialects
 
-Một tài liệu dùng = và dấu phẩy, phần khác dùng ::= và ký hiệu *, ? mà không giải thích sẽ gây khó khăn khi đọc hoặc đưa vào parser generator. Hãy chọn một quy ước và công bố nó.
+A document that uses = and commas in one part and ::= with * and ? in another without explanation creates difficulty for reading or feeding into a parser generator. Choose one convention and declare it.
 
-## Kết luận
+## Conclusion
 
-EBNF là ký pháp hữu ích để mô tả ngữ pháp DSL một cách có cấu trúc. Các production định nghĩa nonterminal thông qua terminal và những cấu trúc như nối tiếp, lựa chọn, nhóm, phần tùy chọn và phần lặp. Khi kết hợp các quy tắc này, người thiết kế có thể mô tả từ cấu trúc chương trình đến biểu thức và literal.
+EBNF is a useful notation for describing a DSL grammar in a structured way. Productions define nonterminals through terminals and constructs such as sequence, alternative, grouping, optional parts, and repetition. By combining these rules, designers can describe everything from program structure down to expressions and literals.
 
-Một grammar EBNF tốt cần rõ về dialect, token, precedence, associativity, đệ quy và các trường hợp mơ hồ. Nó mô tả cú pháp; những điều kiện như phân giải tên, kiểm tra kiểu, quyền và quy tắc nghiệp vụ thường cần semantic analyzer. Khi được kiểm thử bằng ví dụ hợp lệ, không hợp lệ và trường hợp biên, EBNF trở thành nền tảng đáng tin cậy cho parser, tài liệu và công cụ phát triển DSL.
+A good EBNF grammar needs to be clear about its dialect, tokens, precedence, associativity, recursion, and ambiguous cases. It describes syntax; conditions such as name resolution, type checking, permissions, and business rules typically require a semantic analyzer. When tested with valid, invalid, and boundary examples, EBNF becomes a reliable foundation for parsers, documentation, and DSL development tooling.

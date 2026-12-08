@@ -1,96 +1,96 @@
-# IP privacy: bảo vệ địa chỉ mạng trong WebRTC
+# IP privacy: protecting network addresses in WebRTC
 
-WebRTC cho phép trình duyệt thiết lập kết nối thời gian thực giữa các peer để truyền âm thanh, video hoặc dữ liệu. Để tìm đường kết nối hiệu quả, ICE thu thập và kiểm tra nhiều địa chỉ mạng. Các địa chỉ này có thể tiết lộ thông tin nhiều hơn một request HTTP thông thường: địa chỉ IP cục bộ, địa chỉ public do NAT ánh xạ, cấu trúc mạng, loại kết nối và đôi khi cả đường mạng thực mà thiết bị đang sử dụng.
+WebRTC enables browsers to establish real-time peer-to-peer connections for audio, video, or data. To find an efficient connection path, ICE gathers and tests multiple network addresses. These addresses can reveal far more information than a typical HTTP request: local IP addresses, public NAT-mapped addresses, network topology, connection types, and sometimes the actual physical network path a device is using.
 
-IP privacy trong WebRTC là việc kiểm soát ai có thể nhìn thấy các địa chỉ đó, khi nào địa chỉ được thu thập và loại candidate nào được phép dùng. Mục tiêu không chỉ là ẩn IP khỏi peer. JavaScript của website, signaling server, STUN server và TURN server có thể quan sát những phần khác nhau của đường kết nối.
+IP privacy in WebRTC is about controlling who can see those addresses, when addresses are gathered, and which candidate types are permitted. The goal is not merely hiding IPs from peers. Website JavaScript, the signaling server, STUN servers, and TURN servers can observe different parts of the connection path.
 
-Không có một cài đặt duy nhất bảo vệ mọi phía. mDNS có thể che địa chỉ host cục bộ khỏi JavaScript và signaling ở một số trình duyệt; `iceTransportPolicy: "relay"` giới hạn ICE vào relay candidates để peer không nhận địa chỉ trực tiếp của người dùng; TURN chuyển tiếp media nhưng máy chủ TURN vẫn nhìn thấy địa chỉ nguồn của kết nối. Website vẫn có thể nhìn thấy địa chỉ public của request HTTP thông thường.
+No single setting protects every party. mDNS can mask local host addresses from JavaScript and signaling in some browsers; `iceTransportPolicy: "relay"` restricts ICE to relay candidates so peers do not receive the user's direct addresses; TURN forwards media, yet the TURN server still sees the connection's source address. Websites can also still see the public IP of ordinary HTTP requests.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao ICE có thể tiết lộ nhiều địa chỉ IP hơn HTTP.
-- Phân biệt host, server-reflexive, peer-reflexive và relay candidates.
-- Mô tả vai trò của ICE, STUN, TURN và signaling.
-- Phân biệt IP mà website, signaling server, peer, STUN server và TURN server có thể quan sát.
-- Giải thích cách mDNS che địa chỉ IP cục bộ trong host candidate.
-- Cấu hình `iceTransportPolicy: "relay"` và hiểu trade-off của TURN-only.
-- Nhận diện rủi ro khi dùng VPN, split tunnel, proxy và nhiều network interface.
-- Trì hoãn ICE gathering cho đến khi người dùng chấp nhận cuộc gọi.
-- Tránh gửi candidate hoặc SDP thô vào analytics và log không cần thiết.
-- Kiểm thử IP privacy mà không công khai địa chỉ thật trong báo cáo.
-- Thiết kế fallback khi TURN không truy cập được hoặc candidate privacy làm giảm khả năng kết nối.
+- Explain why ICE can expose more IP addresses than HTTP.
+- Distinguish host, server-reflexive, peer-reflexive, and relay candidates.
+- Describe the roles of ICE, STUN, TURN, and signaling.
+- Distinguish which IPs a website, signaling server, peer, STUN server, and TURN server can observe.
+- Explain how mDNS masks local IP addresses in host candidates.
+- Configure `iceTransportPolicy: "relay"` and understand TURN-only trade-offs.
+- Identify risks when using VPNs, split tunneling, proxies, and multiple network interfaces.
+- Delay ICE gathering until the user accepts the call.
+- Avoid sending raw candidates or SDP into analytics and unnecessary logs.
+- Test IP privacy without exposing real addresses in reports.
+- Design fallbacks when TURN is unreachable or candidate privacy reduces connectivity.
 
-## 1. Vì sao WebRTC có thể tiết lộ IP?
+## 1. Why can WebRTC expose IPs?
 
-Với HTTP thông thường, web server nhìn thấy địa chỉ IP nguồn của kết nối đến server, thường là địa chỉ public sau NAT hoặc địa chỉ exit của proxy/VPN. JavaScript của trang không có API chung để đọc trực tiếp địa chỉ interface mạng của thiết bị.
+With ordinary HTTP, the web server sees the source IP address of the connection reaching the server, typically the public NAT address or the exit IP of a proxy/VPN. Page JavaScript has no general API to directly read the device's network interface addresses.
 
-WebRTC cần thiết lập đường truyền giữa các peer. Một peer có thể nằm sau NAT, firewall hoặc nhiều interface mạng. Vì vậy, ICE phải tìm các địa chỉ và thử các cặp đường truyền có thể sử dụng.
+WebRTC needs to establish paths between peers. A peer may sit behind NAT, firewalls, or multiple network interfaces. Therefore, ICE must discover addresses and probe viable path pairs.
 
-Các địa chỉ candidate được đưa đến WebRTC application qua API. Ứng dụng có thể chuyển tiếp chúng qua signaling để peer còn lại thực hiện connectivity checks. Điều này tạo thêm bề mặt lộ thông tin:
+Candidate addresses are surfaced to the WebRTC application via APIs. The application may forward them via signaling so the remote peer can run connectivity checks. This creates additional exposure surfaces:
 
-- Website có thể đọc candidate từ JavaScript và thu thập dữ liệu mạng.
-- Signaling server có thể nhìn thấy candidate nếu ứng dụng gửi chúng qua server.
-- Peer có thể biết địa chỉ được trao đổi trong signaling và sử dụng cho kết nối trực tiếp.
-- STUN server nhìn thấy địa chỉ nguồn của gói STUN.
-- TURN server nhìn thấy địa chỉ nguồn đang kết nối đến relay và chuyển tiếp dữ liệu.
+- Websites can read candidates from JavaScript and harvest network data.
+- Signaling servers can see candidates if the app routes them through the server.
+- Peers can learn addresses exchanged in signaling and used for direct connections.
+- STUN servers observe the source address of STUN packets.
+- TURN servers observe the source address connecting to the relay and forwarding data.
 
-### 1.1 Các loại địa chỉ có thể xuất hiện
+### 1.1 Address types that may appear
 
-| Loại địa chỉ | Ví dụ khái quát | Ý nghĩa |
+| Address type | General example | Meaning |
 |---|---|---|
-| Private IPv4 | `192.168.x.x`, `10.x.x.x`, `172.16.x.x` đến `172.31.x.x` | Có thể tiết lộ mạng LAN hoặc mạng nội bộ |
-| Link-local IPv4 | `169.254.x.x` | Có thể tiết lộ cấu hình interface cục bộ |
-| IPv6 local | ULA hoặc link-local IPv6 | Có thể tiết lộ cấu trúc mạng IPv6 |
-| Public IPv4/IPv6 | Địa chỉ được định tuyến trên Internet | Có thể tiết lộ ISP, vùng địa lý gần đúng hoặc đường mạng |
-| TURN relay address | Địa chỉ của relay server | Peer nhìn thấy relay thay vì địa chỉ trực tiếp của người dùng |
+| Private IPv4 | `192.168.x.x`, `10.x.x.x`, `172.16.x.x` to `172.31.x.x` | May reveal a LAN or internal network |
+| Link-local IPv4 | `169.254.x.x` | May reveal local interface configuration |
+| Local IPv6 | ULA or link-local IPv6 | May reveal IPv6 network structure |
+| Public IPv4/IPv6 | Internet-routable address | May reveal ISP, approximate region, or network path |
+| TURN relay address | Relay server address | Peer sees the relay instead of the user's direct address |
 
-Không phải mọi candidate đều chứa IP thật. Trình duyệt có thể thay địa chỉ host bằng tên mDNS hoặc áp dụng chính sách lọc candidate. Hành vi phụ thuộc browser, cấu hình, mạng và phiên bản.
+Not every candidate contains a real IP. Browsers may substitute host addresses with mDNS names or apply candidate filtering policies. Behavior depends on browser, configuration, network, and version.
 
-### 1.2 IP address là dữ liệu fingerprinting
+### 1.2 IP addresses as fingerprinting data
 
-Địa chỉ IP có thể được kết hợp với:
+IP addresses can be combined with:
 
-- Loại mạng và ISP.
-- Vùng địa lý gần đúng.
+- Network type and ISP.
+- Approximate geographic region.
 - IPv4/IPv6 availability.
-- Số lượng interface hoặc candidate.
-- Cấu trúc private subnet.
-- Độ trễ đến các peer hoặc relay.
-- Kết quả connectivity check.
+- Number of interfaces or candidates.
+- Private subnet structure.
+- Latency to peers or relays.
+- Connectivity check outcomes.
 
-Ngay cả khi địa chỉ private đã được che, số lượng candidate hoặc khả năng kết nối trực tiếp vẫn có thể cung cấp tín hiệu fingerprinting. Vì vậy, bảo vệ IP cần đi cùng data minimization và retention policy.
+Even when private addresses are masked, candidate counts or direct connectivity capabilities can still yield fingerprinting signals. Consequently, IP protection must pair with data minimization and retention policies.
 
-## 2. ICE, STUN, TURN và signaling
+## 2. ICE, STUN, TURN, and signaling
 
 ### 2.1 ICE
 
-Interactive Connectivity Establishment (ICE) tìm đường truyền giữa hai peer. Mỗi peer thu thập ICE candidates, trao đổi chúng qua signaling rồi thử các cặp candidate để tìm đường hoạt động.
+Interactive Connectivity Establishment (ICE) finds a path between two peers. Each peer gathers ICE candidates, exchanges them via signaling, and tests candidate pairs to find a working path.
 
-Một kết nối có thể thử nhiều cặp địa chỉ. Khi một cặp phù hợp được chọn, ICE dùng đường đó để vận chuyển media hoặc data channel.
+A connection may test multiple address pairs. Once a suitable pair is chosen, ICE uses that path to carry media or data channels.
 
 ### 2.2 STUN
 
-STUN giúp một peer biết địa chỉ và port public mà NAT đang ánh xạ cho gói tin đi ra. Server STUN quan sát gói đến và phản hồi thông tin mapped address.
+STUN lets a peer learn the public IP and port NAT maps for outbound packets. A STUN server observes incoming packets and replies with mapped address details.
 
-Địa chỉ đó thường trở thành server-reflexive candidate (`srflx`). Nó có thể tiết lộ public IP mà thiết bị dùng để truy cập STUN server.
+That address typically becomes a server-reflexive candidate (`srflx`). It can expose the public IP the device uses to reach the STUN server.
 
-STUN không chuyển tiếp media. Nó giúp khám phá mapping để peer có thể thử kết nối trực tiếp.
+STUN does not relay media. It assists mapping discovery so peers can attempt direct connections.
 
 ### 2.3 TURN
 
-TURN cấp một relay allocation. Media hoặc data được gửi qua relay khi kết nối trực tiếp không khả dụng hoặc khi ứng dụng yêu cầu relay-only.
+TURN allocates a relay slot. Media or data travels through the relay when direct connections fail or when the app requires relay-only.
 
-Peer đối diện nhìn thấy địa chỉ relay của TURN server thay vì địa chỉ trực tiếp của người dùng. Tuy nhiên, TURN server vẫn nhìn thấy địa chỉ IP nguồn của client đang kết nối đến relay. Nhà cung cấp TURN vì thế là một thành phần cần được tin cậy và quản lý.
+The remote peer sees the TURN server's relay address rather than the user's direct address. However, the TURN server still sees the client's source IP connecting to the relay. TURN providers are therefore components that must be trusted and governed.
 
 ### 2.4 Signaling
 
-WebRTC không quy định một signaling transport duy nhất. Ứng dụng thường gửi SDP offer/answer và ICE candidates qua WebSocket hoặc HTTP.
+WebRTC does not mandate a single signaling transport. Applications usually send SDP offers/answers and ICE candidates over WebSockets or HTTP.
 
-Nếu signaling server nhận candidate thô, server có thể lưu hoặc log địa chỉ. TLS bảo vệ dữ liệu trên đường truyền, nhưng không ngăn server endpoint nhìn thấy payload sau khi giải mã.
+If the signaling server receives raw candidates, the server can store or log those addresses. TLS protects data in transit, but does not stop the server endpoint from inspecting payloads after decryption.
 
-### 2.5 Luồng kết nối
+### 2.5 Connection flow
 
 ~~~text
 Peer A / Browser                         Peer B / Browser
@@ -107,147 +107,147 @@ Peer A / Browser                         Peer B / Browser
       |<--------- ICE connectivity checks ------|
       |                                         |
       +======= direct media/data path ==========+
-                     hoặc
+                     or
       +======= TURN relay path =================+
 ~~~
 
-Đường truyền cuối cùng có thể trực tiếp hoặc qua TURN. Loại candidate được dùng ảnh hưởng đến IP mà peer có thể quan sát.
+The final path can be direct or via TURN. Which candidate types are used determines which IPs peers can observe.
 
-## 3. ICE candidate và thông tin IP
+## 3. ICE candidates and IP information
 
-Một ICE candidate chứa thông tin về địa chỉ, port, transport, priority và loại candidate. Candidate có thể xuất hiện trong SDP hoặc được chuyển tiếp riêng qua trickle ICE.
+An ICE candidate contains address, port, transport, priority, and candidate type details. Candidates may appear inside SDP or be forwarded incrementally via trickle ICE.
 
 ### 3.1 Host candidate
 
-Host candidate đại diện cho địa chỉ interface cục bộ của peer. Đây có thể là địa chỉ private IPv4, IPv6 hoặc địa chỉ khác trên interface mạng.
+A host candidate represents a peer's local interface address. This can be a private IPv4 address, IPv6 address, or another address on a network interface.
 
-Nếu interface được cấp trực tiếp một địa chỉ globally routable, host candidate cũng có thể là địa chỉ public. Vì vậy, tên loại `host` mô tả nguồn candidate, không bảo đảm địa chỉ là private.
+If an interface is assigned a globally routable address directly, a host candidate can also be a public address. Thus, the `host` type describes the candidate source—it does not guarantee the address is private.
 
-Nếu lộ trực tiếp, host candidate có thể tiết lộ subnet nội bộ, cấu trúc mạng hoặc tạo một định danh giúp liên kết các phiên duyệt web.
+If exposed directly, host candidates can reveal internal subnets, network topology, or provide an identifier linking browsing sessions.
 
-Trình duyệt có thể che host IP bằng mDNS hostname như:
+Browsers can mask host IPs with mDNS hostnames such as:
 
 ~~~text
 a1b2c3d4-....local
 ~~~
 
-Tên `.local` không trực tiếp cho JavaScript biết địa chỉ IP cục bộ. Trong các môi trường có thể kết nối trên cùng LAN, ICE agent có thể sử dụng cơ chế mDNS để phân giải tên trong quá trình connectivity check.
+`.local` names do not directly disclose local IP addresses to JavaScript. In environments reachable on the same LAN, the ICE agent can resolve the name via mDNS during connectivity checks.
 
-mDNS host obfuscation là một biện pháp giảm lộ IP cục bộ, nhưng không đồng nghĩa mọi thông tin mạng đã được ẩn.
+mDNS host obfuscation mitigates local IP leakage, but does not mean all network information is hidden.
 
 ### 3.2 Server-reflexive candidate (`srflx`)
 
-Server-reflexive candidate phản ánh mapped address mà STUN server quan sát được sau NAT.
+Server-reflexive candidates reflect the mapped address observed by a STUN server behind NAT.
 
-Địa chỉ này thường là public IP của đường mạng đang gửi STUN. Nó có thể khác địa chỉ mà web server quan sát được nếu WebRTC và HTTP đi qua các interface hoặc route khác nhau.
+This address is usually the public IP of the network path sending STUN packets. It may differ from the address seen by the web server if WebRTC and HTTP traverse different interfaces or routes.
 
 ### 3.3 Peer-reflexive candidate (`prflx`)
 
-Peer-reflexive candidate có thể được phát hiện trong quá trình ICE connectivity checks khi một peer nhận STUN packet từ địa chỉ chưa có trong danh sách candidate đã biết.
+Peer-reflexive candidates can be discovered during ICE connectivity checks when a peer receives STUN packets from an address not yet present in its known candidate list.
 
-Candidate này thường xuất hiện trong quá trình kiểm tra kết nối, không nhất thiết là một candidate được thu thập và signaling ngay từ đầu.
+This candidate typically appears during connectivity checks rather than being gathered and signaled upfront.
 
 ### 3.4 Relay candidate
 
-Relay candidate được cấp từ TURN server. Candidate chứa địa chỉ của relay allocation mà peer dùng để gửi dữ liệu qua TURN.
+Relay candidates are allocated by a TURN server. The candidate holds the relay allocation address peers use to send data via TURN.
 
-Khi chỉ dùng relay candidates, peer đối diện không cần biết địa chỉ trực tiếp của người dùng để truyền media. Tuy nhiên, TURN server vẫn cần biết địa chỉ nguồn của client để duy trì allocation và chuyển tiếp packet.
+When using only relay candidates, the remote peer does not need to know the user's direct address to exchange media. However, the TURN server must still know the client's source address to maintain the allocation and forward packets.
 
-### 3.5 So sánh candidate
+### 3.5 Candidate comparison
 
-| Candidate type | Nguồn tạo | Thông tin có thể tiết lộ | Cách giảm lộ |
+| Candidate type | Source | Potential exposure | Mitigation |
 |---|---|---|---|
-| `host` | Interface cục bộ | IP private/local, cấu trúc LAN | Browser mDNS, relay-only |
-| `srflx` | STUN mapping | Public mapped IP | Relay-only; giới hạn đường mạng |
-| `prflx` | Connectivity checks | Địa chỉ peer-reflexive | Relay-only; kiểm soát ICE policy |
-| `relay` | TURN allocation | Địa chỉ relay, không phải IP trực tiếp của peer | Dùng TURN provider đáng tin cậy, bảo vệ log |
+| `host` | Local interface | Private/local IP, LAN topology | Browser mDNS, relay-only |
+| `srflx` | STUN mapping | Public mapped IP | Relay-only; constrain network paths |
+| `prflx` | Connectivity checks | Peer-reflexive address | Relay-only; enforce ICE policies |
+| `relay` | TURN allocation | Relay address, not peer's direct IP | Trusted TURN provider, protect logs |
 
-## 4. Ai nhìn thấy địa chỉ nào?
+## 4. Who sees which address?
 
-Cần xác định rõ đối tượng cần bảo vệ trước khi chọn giải pháp.
+Clearly identify which observer you are protecting against before choosing a solution.
 
-| Bên quan sát | Có thể thấy | Biện pháp giảm lộ |
+| Observer | Can see | Mitigation |
 |---|---|---|
-| JavaScript của website | Candidate mà browser expose qua API | Browser IP handling, mDNS, relay-only |
-| Signaling server | SDP/candidate mà client gửi qua signaling | Relay-only, giảm log, không lưu candidate lâu |
-| Remote peer | Candidate được trao đổi và đường kết nối được chọn | Relay-only, trì hoãn ICE đến khi chấp nhận |
-| STUN server | Địa chỉ nguồn của gói STUN | Chọn server tin cậy, hạn chế server không cần thiết |
-| TURN server | Địa chỉ nguồn kết nối đến relay và metadata phiên | TURN provider tin cậy, retention thấp |
-| HTTP web server | Public source IP của HTTP request | VPN/proxy/network routing; WebRTC policy không ẩn phần này |
+| Website JavaScript | Candidates exposed by browser APIs | Browser IP handling, mDNS, relay-only |
+| Signaling server | SDP/candidates sent by clients via signaling | Relay-only, minimize logging, short candidate retention |
+| Remote peer | Exchanged candidates and chosen path | Relay-only, delay ICE until call acceptance |
+| STUN server | Source address of STUN packets | Trusted server, limit unnecessary servers |
+| TURN server | Source address connecting to relay and session metadata | Trusted TURN provider, low retention |
+| HTTP web server | Public source IP of HTTP requests | VPN/proxy/network routing; WebRTC policies do not hide this |
 
-### 4.1 Website vẫn có thể biết public IP qua HTTP
+### 4.1 Websites can still learn public IPs via HTTP
 
-`iceTransportPolicy: "relay"` không làm cho website mất khả năng nhìn thấy public IP của request HTTP. Web server vẫn nhận kết nối từ địa chỉ mạng hoặc proxy exit của người dùng.
+`iceTransportPolicy: "relay"` does not prevent a website from seeing the public IP of HTTP requests. The web server still receives connections from the user's network address or proxy exit.
 
-Relay-only bảo vệ chủ yếu việc ICE candidate trực tiếp được dùng và trao đổi với peer. Nó không phải VPN và không ẩn mọi traffic của trình duyệt.
+Relay-only primarily protects direct ICE candidates from being used and shared with peers. It is not a VPN and does not hide all browser traffic.
 
-### 4.2 Signaling server là một điểm quan sát
+### 4.2 Signaling server is an observation point
 
-Nếu ứng dụng gửi SDP chứa candidate qua signaling server, server có thể đọc payload. Chỉ dùng WSS hoặc HTTPS không che nội dung khỏi chính server.
+If the application sends SDP containing candidates through a signaling server, the server can read the payload. Using WSS or HTTPS alone does not hide contents from the server itself.
 
-Nếu cần giảm retention:
+To minimize retention:
 
-- Không ghi SDP/candidate vào access log hoặc analytics.
-- Không lưu candidate trong database lâu hơn thời gian cần.
-- Xóa signaling session sau khi cuộc gọi kết thúc.
-- Tránh ghi candidate thô vào error reporting.
-- Dùng relay-only khi không muốn signaling server nhận địa chỉ trực tiếp.
+- Never write SDP/candidates into access logs or analytics.
+- Do not persist candidates in databases longer than required.
+- Delete signaling sessions once calls finish.
+- Avoid logging raw candidates in error reporting.
+- Use relay-only if you want to avoid sending direct addresses to the signaling server.
 
-### 4.3 Peer và website không phải cùng một bên
+### 4.3 Peers and websites are not the same party
 
-Ứng dụng có thể tin cậy website nhưng chưa tin cậy peer, ví dụ một cuộc gọi từ người lạ. Trong tình huống này, website có thể cần địa chỉ để vận hành, nhưng không muốn peer biết IP trực tiếp của người dùng.
+An application may trust the website while not yet trusting the remote peer—for example, an incoming call from a stranger. In that case, the website may need connectivity details to operate, while preventing the peer from learning the user's direct IP.
 
-Relay-only là lựa chọn quan trọng để giảm việc tiết lộ IP trực tiếp cho peer.
+Relay-only is a key option to curb exposing direct IPs to peers.
 
-## 5. mDNS host candidate và giới hạn của nó
+## 5. mDNS host candidates and their limits
 
-Một số trình duyệt dùng mDNS hostname để thay thế IP private trong host candidate trước khi expose cho web application.
+Some browsers replace private IPs in host candidates with mDNS hostnames before exposing them to web applications.
 
-Ví dụ candidate có thể có dạng:
+For example, a candidate may look like:
 
 ~~~text
 candidate:... 1 udp ... device-random-name.local 54321 typ host
 ~~~
 
-Thay vì:
+Instead of:
 
 ~~~text
 candidate:... 1 udp ... 192.168.1.25 54321 typ host
 ~~~
 
-### 5.1 mDNS giúp điều gì?
+### 5.1 What does mDNS help with?
 
-- Giảm việc JavaScript đọc trực tiếp địa chỉ private của interface.
-- Giảm việc signaling server hoặc peer nhận private IP qua candidate đã được che.
-- Hỗ trợ một số trường hợp kết nối cùng LAN bằng cách phân giải tên mDNS trong quá trình ICE.
-- Giảm một nguồn fingerprinting dựa trên private IP.
+- Prevents JavaScript from directly reading private interface IPs.
+- Reduces signaling servers or peers receiving private IPs through masked candidates.
+- Supports certain same-LAN connections by resolving mDNS names during ICE.
+- Reduces one source of fingerprinting based on private IPs.
 
-### 5.2 mDNS không bảo vệ mọi IP
+### 5.2 mDNS does not protect every IP
 
-mDNS chủ yếu xử lý việc lộ địa chỉ host cục bộ. Nó không tự ẩn server-reflexive candidate có public mapped address.
+mDNS primarily addresses local host address exposure. It does not hide server-reflexive candidates containing public mapped addresses.
 
-Nếu ứng dụng vẫn gửi `srflx` candidate qua signaling, peer có thể nhìn thấy public IP. Muốn ngăn peer biết IP trực tiếp, hãy cân nhắc relay-only.
+If the application still sends `srflx` candidates through signaling, peers can see the public IP. To prevent peers from learning direct IPs, consider relay-only.
 
-### 5.3 mDNS không phải cam kết đồng nhất trên mọi trình duyệt
+### 5.3 mDNS is not uniform across all browsers
 
-Cách triển khai, điều kiện tạo hostname và khả năng phân giải có thể khác giữa browser, hệ điều hành, mạng doanh nghiệp và phiên bản.
+Implementation details, hostname generation rules, and resolution behavior can differ across browsers, operating systems, corporate networks, and versions.
 
-Không viết ứng dụng dựa trên giả định rằng mọi host candidate luôn là `.local`. Hãy kiểm tra candidate thực tế mà browser expose trong môi trường mục tiêu.
+Do not build applications assuming every host candidate will always be `.local`. Inspect actual candidates exposed by browsers in your target environment.
 
-mDNS hostname cũng có thể cung cấp tín hiệu fingerprinting như số lượng interface hoặc khả năng kết nối trong một số ngữ cảnh. Nó là một lớp giảm lộ địa chỉ, không phải bảo đảm ẩn danh.
+mDNS hostnames can also leak fingerprinting signals such as interface counts or reachability in certain contexts. It is an address-masking layer, not an anonymity guarantee.
 
-## 6. Relay-only bằng iceTransportPolicy
+## 6. Relay-only via iceTransportPolicy
 
-WebRTC cung cấp `iceTransportPolicy` trong `RTCConfiguration`.
+WebRTC provides `iceTransportPolicy` inside `RTCConfiguration`.
 
-Hai giá trị tiêu chuẩn thường dùng:
+Two standard values are commonly used:
 
-- `all`: ICE agent có thể dùng các candidate phù hợp theo chính sách của browser.
-- `relay`: ICE agent chỉ sử dụng relay candidates, chẳng hạn candidate đi qua TURN.
+- `all`: the ICE agent may use appropriate candidates per browser policy.
+- `relay`: the ICE agent uses only relay candidates, such as those routed via TURN.
 
-`all` là giá trị mặc định. Ngay cả khi chọn `all`, browser vẫn có thể áp dụng chính sách lọc candidate riêng vì lý do riêng tư hoặc bảo mật.
+`all` is the default. Even when `all` is selected, the browser may still apply internal candidate filtering policies for privacy or security.
 
-Ví dụ:
+Example:
 
 ~~~js
 const pc = new RTCPeerConnection({
@@ -265,74 +265,74 @@ const pc = new RTCPeerConnection({
 });
 ~~~
 
-Với cấu hình này, ICE chỉ dùng relay candidates. Ứng dụng cần cấp TURN credential ngắn hạn từ backend, không nhúng username/password cố định trong JavaScript bundle.
+With this configuration, ICE uses only relay candidates. Applications must issue short-lived TURN credentials from the backend and never embed static usernames/passwords in JavaScript bundles.
 
-### 6.1 Điều gì được bảo vệ?
+### 6.1 What is protected?
 
-Relay-only giúp ngăn remote peer nhận địa chỉ IP trực tiếp của người dùng qua các candidate host/srflx được dùng cho kết nối. Nó cũng giới hạn candidate được expose cho ứng dụng theo policy của ICE agent.
+Relay-only prevents remote peers from receiving the user's direct IP addresses via host/srflx candidates used for the connection. It also limits candidates exposed to the application per ICE agent policy.
 
-Tuy nhiên:
+However:
 
-- Website vẫn có thể biết public IP qua HTTP request.
-- TURN server thấy IP nguồn của client.
-- Signaling server vẫn thấy candidate được gửi qua signaling.
-- Browser extension hoặc phần mềm trên thiết bị nằm ngoài threat model của API này.
-- Không thể coi relay-only là bảo vệ chống mọi hình thức theo dõi mạng.
+- Websites can still learn the public IP via HTTP requests.
+- The TURN server sees the client's source IP.
+- The signaling server still sees candidates passed through signaling.
+- Browser extensions or local software fall outside this API's threat model.
+- Relay-only cannot be treated as protection against all forms of network tracking.
 
-### 6.2 Trade-off của relay-only
+### 6.2 Trade-offs of relay-only
 
-| Lợi ích | Chi phí hoặc hạn chế |
+| Benefit | Cost or limitation |
 |---|---|
-| Peer không cần biết IP trực tiếp | Mọi media/data phải qua TURN |
-| Giảm lộ IP qua ICE candidate | Tăng độ trễ và băng thông relay |
-| Giảm rủi ro peer discovery mạng nội bộ | Có thể làm cuộc gọi không kết nối nếu TURN lỗi |
-| Kiểm soát đường truyền tập trung | Tăng chi phí vận hành TURN |
-| Phù hợp với peer chưa đáng tin | Chất lượng phụ thuộc vị trí và capacity của relay |
+| Peer does not need direct IP | All media/data must traverse TURN |
+| Reduces IP exposure via ICE candidates | Increases latency and relay bandwidth |
+| Reduces risk of peers probing internal networks | Calls may fail if TURN goes down |
+| Centralized path control | Increases TURN operational costs |
+| Suited for untrusted peers | Quality depends on relay location and capacity |
 
-Relay-only thường phù hợp với cuộc gọi từ người lạ, dịch vụ tư vấn nhạy cảm, hoặc khi sản phẩm ưu tiên che địa chỉ IP khỏi peer hơn tối ưu đường truyền trực tiếp.
+Relay-only fits calls with strangers, sensitive advisory services, or products prioritizing masking user IPs from peers over optimizing direct paths.
 
-### 6.3 TURN cần được cấu hình đúng
+### 6.3 TURN must be properly configured
 
-Cần có TURN server reachable qua các transport phù hợp với mạng người dùng. Một số mạng chặn UDP; TURN TCP hoặc TLS có thể là fallback.
+TURN servers must be reachable over transports compatible with user networks. Some networks block UDP; TURN over TCP or TLS can serve as fallback.
 
-TURN server nên:
+TURN servers should:
 
-- Dùng credential ngắn hạn, có thời hạn.
-- Giới hạn allocation và băng thông.
-- Có rate limit và monitoring.
-- Không ghi IP/call metadata quá thời hạn cần thiết.
-- Được đặt ở vùng địa lý phù hợp với chính sách dữ liệu.
-- Có xác thực và bảo vệ chống relay abuse.
+- Use short-lived, expiring credentials.
+- Enforce allocation and bandwidth limits.
+- Have rate limiting and monitoring.
+- Avoid retaining IPs/call metadata longer than required.
+- Be placed in geographic regions matching data policies.
+- Enforce authentication and relay abuse controls.
 
-Không dùng một TURN server công khai không rõ nhà vận hành cho dữ liệu nhạy cảm.
+Never use an unknown public TURN server operated by third parties for sensitive data.
 
-## 7. Trì hoãn ICE gathering cho đến khi người dùng chấp nhận
+## 7. Delaying ICE gathering until user acceptance
 
-Một website có thể tạo `RTCPeerConnection` và bắt đầu thu thập candidate trước khi người dùng chấp nhận cuộc gọi. Điều này có thể tiết lộ địa chỉ mạng hoặc trạng thái online sớm hơn mong đợi.
+A website might create an `RTCPeerConnection` and start gathering candidates before the user accepts the call. This can leak network addresses or online presence earlier than expected.
 
-Với cuộc gọi đến từ người lạ, ứng dụng có thể trì hoãn việc tạo offer/answer hoặc gọi `setLocalDescription()` cho đến khi người dùng chọn Accept.
+For incoming calls from strangers, the application can delay creating offers/answers or calling `setLocalDescription()` until the user clicks Accept.
 
-Mô hình:
+Model:
 
 ~~~text
-Có cuộc gọi đến
+Incoming call arrives
       |
       v
-Hiển thị thông tin người gọi
+Display caller details
       |
       v
-Người dùng chọn Accept?
+User clicks Accept?
    |             |
-  Không          Có
+   No           Yes
    |             |
-Không bắt đầu    Tạo/hoàn tất
-ICE gathering    PeerConnection
+Do not start   Create/complete
+ICE gathering  PeerConnection
                  |
                  v
-             Trao đổi candidate
+           Exchange candidates
 ~~~
 
-### 7.1 Ví dụ trì hoãn PeerConnection
+### 7.1 Example delaying PeerConnection
 
 ~~~js
 let peerConnection = null;
@@ -359,19 +359,19 @@ async function acceptCall(turnConfig) {
 }
 ~~~
 
-Ví dụ chỉ minh họa vị trí bắt đầu PeerConnection sau khi người dùng chấp nhận. Trong ứng dụng thực tế, signaling và SDP offer/answer cần được phối hợp theo vai trò caller/callee.
+This example illustrates initiating PeerConnection only after user acceptance. In real apps, signaling and SDP offer/answer must align with caller/callee roles.
 
-Không nhất thiết phải xin quyền camera/microphone mới có ICE candidate. Data channel hoặc peer connection không gắn media cũng có thể bắt đầu ICE. Vì vậy, không xem permission camera là ranh giới bảo vệ IP.
+Camera/microphone permissions are not required for ICE candidates to appear. Data channels or receive-only peer connections can still trigger ICE. Therefore, do not treat camera permission as an IP protection boundary.
 
-### 7.2 Không gửi candidate trước khi consent
+### 7.2 Do not send candidates before consent
 
-Nếu sản phẩm muốn peer chưa biết IP trước khi người dùng chấp nhận, cần bảo đảm ứng dụng không gửi candidate hoặc SDP chứa candidate qua signaling sớm.
+If a product wants peers not to learn IPs before user acceptance, ensure the application does not send candidates or candidate-bearing SDP over signaling prematurely.
 
-Chỉ trì hoãn giao diện hiển thị cuộc gọi là chưa đủ nếu code đã tạo PeerConnection và gửi candidate nền.
+Delaying only the call UI is insufficient if background code has already created a PeerConnection and transmitted candidates.
 
-## 8. Candidate filtering và signaling
+## 8. Candidate filtering and signaling
 
-Ứng dụng thường nhận candidate qua sự kiện `icecandidate`:
+Applications typically receive candidates via the `icecandidate` event:
 
 ~~~js
 pc.onicecandidate = event => {
@@ -381,11 +381,11 @@ pc.onicecandidate = event => {
 };
 ~~~
 
-Candidate có thể chứa địa chỉ. Nếu ứng dụng chỉ muốn peer nhận relay candidates, có thể cấu hình relay-only ở ICE agent ngay từ đầu.
+Candidates can carry addresses. If the application wants peers to receive only relay candidates, configure relay-only directly on the ICE agent from the start.
 
-### 8.1 Không chỉ lọc candidate sau khi browser đã expose
+### 8.1 Do not rely solely on post-exposure candidate filtering
 
-Ví dụ:
+Example:
 
 ~~~js
 pc.onicecandidate = event => {
@@ -397,119 +397,119 @@ pc.onicecandidate = event => {
 };
 ~~~
 
-Đoạn code này chỉ hạn chế candidate được gửi đến peer. Nó không ngăn JavaScript của chính trang đọc candidate host/srflx trước đó, và không ngăn script khác cùng trang truy cập đối tượng nếu có quyền.
+This code only restricts which candidates are sent to the peer. It does not stop page JavaScript from reading host/srflx candidates earlier, nor does it stop other same-origin scripts from inspecting objects if permitted.
 
-Nếu mục tiêu là giảm IP mà application JavaScript nhìn thấy hoặc dùng, hãy dùng browser IP privacy controls khi có, và `iceTransportPolicy: "relay"` khi cần giới hạn candidate. Lọc signaling là lớp bổ sung cho phía peer, không phải thay thế relay policy.
+If the goal is minimizing IPs seen or used by application JavaScript, rely on browser IP privacy controls where available and `iceTransportPolicy: "relay"` when candidates must be constrained. Signaling-side filtering is an extra layer for the peer, not a substitute for relay policy.
 
-### 8.2 Không sửa SDP bằng regex
+### 8.2 Do not edit SDP with regex
 
-Không xóa candidate line khỏi SDP bằng regex một cách tùy tiện. Việc sửa SDP có thể làm hỏng ICE credentials, media section hoặc candidate gathering state.
+Never strip candidate lines from SDP using arbitrary regexes. Altering SDP can break ICE credentials, media sections, or candidate gathering states.
 
-Dùng API WebRTC và policy chuẩn để giới hạn candidate. Nếu ứng dụng cần chỉ gửi relay candidate, thực hiện trong `onicecandidate` và vẫn cấu hình relay-only để candidate không được dùng ngoài ý muốn.
+Use WebRTC APIs and standard policies to restrict candidates. If the application must emit only relay candidates, enforce it in `onicecandidate` alongside relay-only configuration so non-relay candidates are never used unintentionally.
 
-### 8.3 Không log raw SDP
+### 8.3 Never log raw SDP
 
-SDP có thể chứa ICE username fragment, password, fingerprint và candidate address. Hãy coi SDP như dữ liệu phiên nhạy cảm:
+SDP can contain ICE username fragments, passwords, fingerprints, and candidate addresses. Treat SDP as sensitive session data:
 
-- Không ghi raw SDP vào analytics.
-- Không lưu vào application log ở production.
-- Không gửi lên crash reporting nếu không redact.
-- Xóa signaling payload sau khi phiên kết thúc theo retention policy.
+- Never write raw SDP to analytics.
+- Never store it in production application logs.
+- Never attach it to crash reports without redaction.
+- Purge signaling payloads after sessions conclude per retention policy.
 
-## 9. VPN, proxy và split tunnel
+## 9. VPNs, proxies, and split tunneling
 
-Người dùng có thể bật VPN hoặc proxy để ẩn địa chỉ public gốc. Tuy nhiên, WebRTC có thể sử dụng đường mạng khác với HTTP tùy hệ điều hành, VPN route và cấu hình browser.
+Users may enable a VPN or proxy to mask their real public address. However, WebRTC may take a different network path from HTTP depending on the OS, VPN routes, and browser configuration.
 
-### 9.1 Split tunnel
+### 9.1 Split tunneling
 
-Split tunnel định tuyến chỉ một phần traffic qua VPN. Nếu HTTP đi qua VPN nhưng UDP/STUN của WebRTC đi qua interface mạng trực tiếp, STUN server có thể nhìn thấy public IP của ISP thay vì VPN exit.
+Split tunneling routes only a subset of traffic through the VPN. If HTTP traverses the VPN while WebRTC UDP/STUN uses the direct network interface, the STUN server may observe the ISP's public IP instead of the VPN exit.
 
-Điều này không phải lúc nào cũng xảy ra; kết quả phụ thuộc route table, firewall, VPN client và browser implementation. RFC 8828 mô tả đây là một trường hợp cần cân nhắc khi xử lý IP privacy.
+This does not always happen; results depend on routing tables, firewalls, VPN clients, and browser implementations. RFC 8828 notes this as a consideration when handling IP privacy.
 
-### 9.2 HTTP proxy không đồng nghĩa WebRTC proxy
+### 9.2 HTTP proxies are not WebRTC proxies
 
-Một HTTP proxy có thể chỉ xử lý HTTP/HTTPS. WebRTC media thường dùng UDP và có thể không đi qua proxy đó.
+An HTTP proxy may handle only HTTP/HTTPS. WebRTC media typically uses UDP and may bypass that proxy.
 
-Nếu muốn kiểm soát WebRTC traffic, cần cấu hình network policy hoặc TURN phù hợp, không chỉ bật proxy trong browser.
+To control WebRTC traffic, configure proper network policies or TURN servers rather than relying solely on browser proxy settings.
 
-### 9.3 VPN không thay thế relay-only
+### 9.3 VPNs do not replace relay-only
 
-VPN có thể thay đổi địa chỉ nguồn nhìn thấy trên một số đường mạng. Nhưng peer vẫn có thể nhận các host candidate hoặc candidate khác tùy browser và routing.
+A VPN can alter the source address seen on certain network routes. Yet peers may still receive host candidates or other addresses depending on browser and routing.
 
-Nếu yêu cầu sản phẩm là peer không được biết IP trực tiếp, relay-only là kiểm soát ở tầng ICE rõ ràng hơn. VPN chỉ là một lớp mạng bổ sung và cần kiểm thử với split tunnel, IPv6 và các interface thực tế.
+If the product requirement is that peers must never learn direct IPs, relay-only is an explicit ICE-layer control. VPNs are an additional network layer that must be tested with split tunneling, IPv6, and real interfaces.
 
-### 9.4 IPv6 và nhiều interface
+### 9.4 IPv6 and multiple interfaces
 
-Thiết bị có thể có IPv4, IPv6, Wi-Fi, Ethernet, VPN và interface ảo cùng lúc. Chỉ kiểm tra một địa chỉ IPv4 không đủ để đánh giá IP privacy.
+A device can have IPv4, IPv6, Wi-Fi, Ethernet, VPN, and virtual interfaces simultaneously. Checking only a single IPv4 address is insufficient to evaluate IP privacy.
 
-Kiểm thử cần quan sát cả candidate IPv4/IPv6, host/srflx/relay và đường route thực tế.
+Testing must inspect IPv4/IPv6 candidates, host/srflx/relay types, and actual routing paths.
 
-## 10. Browser IP handling và mDNS
+## 10. Browser IP handling and mDNS
 
-RFC 8828 mô tả các mức xử lý địa chỉ WebRTC với trade-off giữa hiệu năng và quyền riêng tư. Tùy browser, chính sách có thể giới hạn interface, địa chỉ private hoặc cách expose candidate.
+RFC 8828 describes WebRTC address-handling levels balancing performance and privacy. Depending on the browser, policies can restrict interfaces, private addresses, or candidate exposure.
 
-Ứng dụng web không có một API chuẩn để ép browser dùng mọi chính sách IP handling nội bộ. Cấu hình `iceTransportPolicy` là cơ chế chuẩn phía ứng dụng để giới hạn ICE candidates vào relay.
+Web applications have no standard API to force every internal browser IP-handling policy. Configuring `iceTransportPolicy` is the standard application-level control to restrict ICE candidates to relay.
 
-### 10.1 Default route và các địa chỉ liên quan
+### 10.1 Default route and related addresses
 
-Một browser có thể ưu tiên route mặc định để tránh sử dụng mọi interface. Tuy nhiên, tùy policy, địa chỉ private của interface được chọn vẫn có thể được dùng hoặc expose dưới dạng host candidate.
+A browser may prefer the default route to avoid touching every interface. However, depending on policy, the private address of the chosen interface may still be used or exposed as a host candidate.
 
 ### 10.2 Default route only
 
-Chính sách chỉ dùng default route và không expose địa chỉ private có thể giảm lộ thông tin mạng nội bộ. Nhưng direct connectivity có thể kém hơn, NAT hairpin có thể xảy ra hoặc kết nối cần TURN.
+Policies restricting to the default route without exposing private addresses reduce internal network disclosure. However, direct connectivity may degrade, NAT hairpinning may occur, or connections may require TURN.
 
-### 10.3 mDNS hostname
+### 10.3 mDNS hostnames
 
-mDNS thay IP private trong host candidate bằng tên `.local` được tạo ngẫu nhiên hoặc có tính duy nhất. Đây là một kỹ thuật che địa chỉ cục bộ, được mô tả trong tài liệu IETF về mDNS ICE candidates.
+mDNS replaces private IPs in host candidates with randomized or unique `.local` names. This local-address masking technique is described in IETF specifications for mDNS ICE candidates.
 
-Không nên dựa vào mDNS để ẩn public IP. Server-reflexive candidate vẫn có thể tiết lộ public mapped address nếu policy cho phép.
+Do not rely on mDNS to hide public IPs. Server-reflexive candidates can still reveal public mapped addresses if permitted by policy.
 
-## 11. Thiết kế quyền riêng tư theo threat model
+## 11. Designing privacy around the threat model
 
-Trước khi chọn policy, trả lời ba câu hỏi:
+Before selecting a policy, answer three questions:
 
-1. Cần ẩn IP khỏi ai?
-2. Có chấp nhận giảm chất lượng hoặc tăng chi phí không?
-3. Có cần direct peer-to-peer để đạt latency và bandwidth mục tiêu không?
+1. Who are we hiding the IP from?
+2. Are lower quality or higher costs acceptable?
+3. Is direct peer-to-peer required to hit target latency and bandwidth?
 
-### 11.1 Mức bảo vệ tham khảo
+### 11.1 Reference protection levels
 
-| Mục tiêu | Biện pháp |
+| Goal | Measure |
 |---|---|
-| Giảm lộ private IP cho website JavaScript | Dựa vào browser IP handling/mDNS; dùng relay-only nếu cần giới hạn candidate |
-| Giảm lộ IP trực tiếp cho remote peer | `iceTransportPolicy: "relay"` và TURN |
-| Không gửi candidate trước khi user chấp nhận | Trì hoãn ICE negotiation/gathering và signaling |
-| Giảm signaling server lưu địa chỉ | Relay-only, không log SDP/candidate, retention ngắn |
-| Giảm dữ liệu TURN provider giữ | Chọn provider, giới hạn log và retention |
-| Giảm lộ IP qua HTTP | VPN/proxy hoặc kiến trúc mạng phù hợp; relay-only không giải quyết phần này |
-| Hạn chế fingerprinting | Giảm candidate, không thu thập hoặc lưu IP, giới hạn telemetry |
+| Reduce private IP exposure to website JS | Rely on browser IP handling/mDNS; use relay-only if candidates must be restricted |
+| Reduce direct IP exposure to remote peer | `iceTransportPolicy: "relay"` and TURN |
+| Avoid sending candidates before user accepts | Delay ICE negotiation/gathering and signaling |
+| Reduce signaling server address retention | Relay-only, avoid logging SDP/candidates, short retention |
+| Limit data retained by TURN provider | Vet provider, minimize logs and retention |
+| Reduce HTTP IP exposure | VPN/proxy or appropriate network architecture; relay-only does not solve this |
+| Curb fingerprinting | Minimize candidates, avoid collecting/storing IPs, restrict telemetry |
 
-### 11.2 Cuộc gọi với người lạ
+### 11.2 Calls with strangers
 
-Một chính sách hợp lý là:
+A sound policy includes:
 
-- Không tạo ICE gathering trước khi người dùng chấp nhận.
-- Dùng relay-only cho peer chưa đáng tin.
-- Cấp TURN credential ngắn hạn.
-- Chỉ chia sẻ candidate relay qua signaling.
-- Chuyển sang direct candidate sau khi người dùng được thông báo và chấp thuận, nếu sản phẩm cho phép.
-- Đóng PeerConnection và xóa signaling data khi cuộc gọi kết thúc.
+- Do not initiate ICE gathering before the user accepts.
+- Use relay-only for untrusted peers.
+- Issue short-lived TURN credentials.
+- Share only relay candidates over signaling.
+- Upgrade to direct candidates only after informing the user and obtaining consent, if permitted by product design.
+- Close PeerConnection and clear signaling data when calls end.
 
-### 11.3 Cuộc gọi nội bộ hoặc mạng doanh nghiệp
+### 11.3 Internal calls or corporate networks
 
-Mạng doanh nghiệp có thể cần direct host candidates để kết nối LAN nhanh và giảm chi phí TURN. Khi đó:
+Corporate networks may want direct host candidates for fast LAN connections and lower TURN costs. In that case:
 
-- Đánh giá mDNS và browser policy.
-- Không log private IP không cần thiết.
-- Cấu hình TURN enterprise nếu cần.
-- Xác định rõ peer nào được tin cậy.
-- Đánh giá rủi ro fingerprinting giữa các browsing context.
+- Evaluate mDNS and browser policies.
+- Avoid unnecessary logging of private IPs.
+- Configure enterprise TURN if needed.
+- Clearly define which peers are trusted.
+- Assess cross-context fingerprinting risks.
 
-Không bật relay-only mặc định cho mọi môi trường nếu sản phẩm cần kết nối LAN trực tiếp và đã có kiểm soát quyền riêng tư phù hợp.
+Do not enable relay-only globally across all environments if the product needs direct LAN connectivity and already enforces appropriate privacy controls.
 
-## 12. Ví dụ quan sát candidate mà không log IP
+## 12. Example inspecting candidates without logging IPs
 
-Khi debug, có thể quan sát loại candidate và transport mà không ghi địa chỉ thực:
+During debugging, you can inspect candidate types and transports without printing actual addresses:
 
 ~~~js
 async function inspectIceCandidates() {
@@ -519,7 +519,7 @@ async function inspectIceCandidates() {
     ]
   });
 
-  // Data channel tạo một application m-line để bắt đầu ICE.
+  // Data channel adds an application m-line to initiate ICE.
   pc.createDataChannel("privacy-check");
 
   pc.onicecandidate = event => {
@@ -547,9 +547,9 @@ async function inspectIceCandidates() {
 inspectIceCandidates();
 ~~~
 
-Không ghi `candidate.candidate` hoặc toàn bộ SDP vào log vì chuỗi đó có thể chứa địa chỉ và thông tin phiên.
+Never log `candidate.candidate` or full SDP because those strings can contain addresses and session details.
 
-Ví dụ relay-only:
+Relay-only example:
 
 ~~~js
 const pc = new RTCPeerConnection({
@@ -564,35 +564,35 @@ const pc = new RTCPeerConnection({
 });
 ~~~
 
-Credential trong ví dụ là placeholder. Trong production, backend nên cấp TURN credential có thời hạn ngắn và giới hạn theo user/session.
+Credentials in the example are placeholders. In production, the backend should issue short-lived TURN credentials scoped per user/session.
 
-## 13. Kiểm thử IP privacy
+## 13. Testing IP privacy
 
-Chỉ kiểm thử trên thiết bị, browser profile và signaling/TURN server do bạn kiểm soát. Không đưa IP thật vào ticket, screenshot công khai hoặc báo cáo.
+Test only on devices, browser profiles, and signaling/TURN servers you control. Never include real IPs in tickets, public screenshots, or reports.
 
-### 13.1 Quan sát candidate types
+### 13.1 Observing candidate types
 
-1. Tạo một `RTCPeerConnection` trong trang lab.
-2. Đăng ký `onicecandidate`.
-3. Ghi lại `candidate.type`, `protocol` và số lượng candidate.
-4. Redact `address`, `relatedAddress` và raw candidate string.
-5. Lặp lại với mạng Wi-Fi, Ethernet, VPN và IPv6 nếu có.
+1. Create an `RTCPeerConnection` in a lab page.
+2. Register `onicecandidate`.
+3. Record `candidate.type`, `protocol`, and candidate count.
+4. Redact `address`, `relatedAddress`, and raw candidate strings.
+5. Repeat across Wi-Fi, Ethernet, VPN, and IPv6 where available.
 
-Mục tiêu là hiểu loại candidate và thay đổi policy, không thu thập địa chỉ cá nhân.
+The goal is understanding candidate types and policy behavior, not harvesting personal addresses.
 
-### 13.2 So sánh mDNS
+### 13.2 Comparing mDNS
 
-- Dùng browser có mDNS host candidate.
-- Quan sát host candidate đã redact.
-- Kiểm tra xem candidate có `.local` hay không.
-- Không cố resolve hoặc công bố IP private thật.
-- So sánh hành vi giữa các browser và môi trường mạng.
+- Use a browser supporting mDNS host candidates.
+- Inspect redacted host candidates.
+- Check whether candidates end in `.local`.
+- Do not attempt to resolve or publish real private IPs.
+- Compare behavior across browsers and network environments.
 
-Không coi việc thấy `.local` là bằng chứng mọi IP đã được che.
+Do not treat seeing `.local` as proof that all IPs are masked.
 
-### 13.3 So sánh `all` và `relay`
+### 13.3 Comparing `all` and `relay`
 
-Tạo hai PeerConnection:
+Create two PeerConnections:
 
 ~~~js
 async function comparePolicies() {
@@ -629,184 +629,184 @@ async function comparePolicies() {
 comparePolicies();
 ~~~
 
-So sánh:
+Compare:
 
-- Số lượng và loại candidate.
-- Candidate nào được chuyển qua signaling.
-- Kết nối có thành công không.
-- RTT và packet loss.
-- Media có bị gián đoạn khi TURN không reachable không.
+- Candidate counts and types.
+- Which candidates are sent over signaling.
+- Whether connection setup succeeds.
+- RTT and packet loss.
+- Whether media drops when TURN is unreachable.
 
-Không log địa chỉ thật. Chỉ cần type, transport, kết quả và metric hiệu năng đã loại thông tin định danh.
+Do not log real addresses. Only types, transports, outcomes, and stripped performance metrics are needed.
 
-### 13.4 Kiểm thử split tunnel
+### 13.4 Testing split tunneling
 
-Nếu có môi trường lab VPN:
+If a VPN lab environment is available:
 
-1. Xác nhận HTTP đi theo route dự kiến bằng hệ thống kiểm thử của tổ chức.
-2. Chạy WebRTC candidate gathering.
-3. So sánh loại candidate và route mà TURN/STUN server quan sát.
-4. Kiểm tra IPv4 và IPv6.
-5. Thử VPN full-tunnel và split-tunnel.
-6. Xác nhận không có candidate ngoài policy mong muốn.
+1. Confirm HTTP follows the expected route using an approved internal test service.
+2. Run WebRTC candidate gathering.
+3. Compare candidate types and routes observed by STUN/TURN servers.
+4. Test both IPv4 and IPv6.
+5. Test full-tunnel and split-tunnel VPN modes.
+6. Confirm no candidates fall outside desired policy.
 
-Không dùng một website “WebRTC leak test” bất kỳ làm bằng chứng duy nhất. Công cụ đó có thể thu thập địa chỉ và candidate của bạn. Ưu tiên lab tự quản lý hoặc dịch vụ kiểm thử đã được phê duyệt.
+Do not rely on arbitrary public "WebRTC leak test" websites as sole evidence. Those tools may collect your addresses and candidates. Prefer self-managed labs or approved testing services.
 
-### 13.5 Kiểm tra signaling và logging
+### 13.5 Checking signaling and logging
 
-- Xác nhận signaling server không ghi raw SDP/candidate.
-- Kiểm tra log reverse proxy không chứa payload signaling.
-- Kiểm tra analytics không nhận IP hoặc candidate string.
-- Xác nhận TURN credential không bị log.
-- Xóa signaling session sau khi cuộc gọi kết thúc.
+- Verify the signaling server does not log raw SDP/candidates.
+- Verify reverse proxy logs do not capture signaling payloads.
+- Verify analytics receive no IPs or candidate strings.
+- Verify TURN credentials are never logged.
+- Delete signaling sessions after calls finish.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common misconceptions
 
-### 14.1 Nghĩ HTTPS ngăn WebRTC lộ IP
+### 14.1 Thinking HTTPS stops WebRTC from exposing IPs
 
-HTTPS bảo vệ request đến web server trên đường truyền. Nó không ngăn ICE thu thập candidate để thiết lập peer connection.
+HTTPS protects requests to the web server in transit. It does not prevent ICE from gathering candidates to establish peer connections.
 
-### 14.2 Nghĩ mDNS che mọi địa chỉ
+### 14.2 Thinking mDNS hides all addresses
 
-mDNS chủ yếu che host/private address trong candidate. Server-reflexive candidate vẫn có thể tiết lộ public mapped IP.
+mDNS mainly masks host/private addresses in candidates. Server-reflexive candidates can still expose the public mapped IP.
 
-### 14.3 Nghĩ VPN luôn định tuyến WebRTC
+### 14.3 Thinking VPNs always tunnel WebRTC
 
-VPN có thể split tunnel hoặc không route UDP/IPv6 như HTTP. Cần kiểm thử đường ICE thực tế.
+VPNs may split-tunnel or route UDP/IPv6 differently from HTTP. Always test the actual ICE path.
 
-### 14.4 Nghĩ STUN là relay
+### 14.4 Thinking STUN is a relay
 
-STUN giúp khám phá mapped address. TURN mới chuyển tiếp media qua relay.
+STUN helps discover mapped addresses. TURN relays media through an intermediary.
 
-### 14.5 Nghĩ relay-only ẩn IP khỏi mọi bên
+### 14.5 Thinking relay-only hides IPs from everyone
 
-Relay-only giảm việc peer biết địa chỉ trực tiếp. TURN provider vẫn thấy địa chỉ nguồn và HTTP server vẫn thấy public IP của request.
+Relay-only prevents peers from seeing direct addresses. The TURN provider still sees the source address, and the HTTP server still sees the request's public IP.
 
-### 14.6 Nghĩ chỉ lọc candidate khi signaling là đủ
+### 14.6 Thinking candidate filtering in signaling is enough
 
-Candidate vẫn được JavaScript của trang nhìn thấy trước khi lọc. Dùng relay-only nếu muốn ICE agent không sử dụng/expose candidate non-relay theo policy.
+Page JavaScript still observes candidates prior to filtering. Use relay-only if you want the ICE agent not to use/expose non-relay candidates per policy.
 
-### 14.7 Nghĩ camera permission là điều kiện để lộ IP
+### 14.7 Thinking camera permission is required to expose IPs
 
-ICE có thể chạy với data channel hoặc kết nối chỉ nhận media. Không giả định người dùng chưa cấp quyền camera thì IP không thể được thu thập.
+ICE can run with data channels or receive-only media connections. Never assume IPs cannot be gathered before camera permission is granted.
 
-### 14.8 Nghĩ mọi candidate phải được gửi đến peer
+### 14.8 Thinking every candidate must be sent to the peer
 
-Ứng dụng kiểm soát signaling. Peer chỉ nhận candidate được ứng dụng trao đổi, nhưng JavaScript của website có thể đã quan sát candidate từ browser API.
+The application controls signaling. Peers receive only the candidates exchanged by the app, though page JavaScript may already observe candidates via browser APIs.
 
-### 14.9 Nghĩ candidate IP chỉ là dữ liệu kỹ thuật
+### 14.9 Thinking candidate IPs are merely technical metadata
 
-Candidate có thể tiết lộ mạng nội bộ, ISP, vị trí gần đúng hoặc tạo fingerprint. Coi nó là dữ liệu nhạy cảm.
+Candidates can disclose internal networks, ISPs, approximate locations, or create fingerprints. Treat them as sensitive data.
 
-### 14.10 Nghĩ tắt WebRTC là giải pháp duy nhất
+### 14.10 Thinking disabling WebRTC is the only solution
 
-Có thể giữ WebRTC và dùng mDNS, relay-only, trì hoãn ICE, signaling retention ngắn và TURN đáng tin cậy để cân bằng privacy với trải nghiệm.
+You can retain WebRTC and balance privacy with user experience using mDNS, relay-only, delayed ICE, short signaling retention, and reliable TURN.
 
-## 15. Checklist review IP privacy
+## 15. IP privacy review checklist
 
-- [ ] Đã xác định cần bảo vệ IP khỏi website, signaling server, peer hay TURN provider.
-- [ ] Hiểu host, srflx, prflx và relay candidate.
-- [ ] Không log raw SDP, candidate string hoặc IP address không cần thiết.
-- [ ] Đã đánh giá mDNS host candidate trên browser mục tiêu.
-- [ ] Không coi mDNS là biện pháp che public IP.
-- [ ] Dùng `iceTransportPolicy: "relay"` khi cần che IP trực tiếp khỏi peer.
-- [ ] TURN server có UDP và TCP/TLS phù hợp mạng người dùng.
-- [ ] TURN credential ngắn hạn và không nhúng secret cố định trong bundle.
-- [ ] Đã đánh giá RTT, packet loss, băng thông và chi phí relay.
-- [ ] Trì hoãn ICE gathering cho cuộc gọi từ peer chưa đáng tin.
-- [ ] Không gửi SDP/candidate trước khi người dùng chấp nhận nếu sản phẩm yêu cầu.
-- [ ] Candidate filtering không được xem là thay thế relay-only.
-- [ ] Đã đánh giá VPN, split tunnel, proxy và IPv6.
-- [ ] Signaling server có retention policy cho SDP/candidate.
-- [ ] TURN provider có chính sách log và retention rõ ràng.
-- [ ] Không coi IP privacy là authentication hoặc authorization.
-- [ ] Có fallback khi TURN không khả dụng.
-- [ ] Kiểm thử bằng môi trường lab, redact địa chỉ và không công khai IP thật.
-- [ ] Đã kiểm tra cả browser và native peer nếu sản phẩm hỗ trợ cả hai.
+- [ ] Clarified whether IPs must be protected from the website, signaling server, peer, or TURN provider.
+- [ ] Understood host, srflx, prflx, and relay candidates.
+- [ ] Avoided logging raw SDP, candidate strings, or unnecessary IP addresses.
+- [ ] Evaluated mDNS host candidates on target browsers.
+- [ ] Did not treat mDNS as a public IP masking control.
+- [ ] Used `iceTransportPolicy: "relay"` when direct IPs must be hidden from peers.
+- [ ] Provisioned TURN servers with UDP and TCP/TLS matching user networks.
+- [ ] Issued short-lived TURN credentials without embedding static secrets in bundles.
+- [ ] Evaluated RTT, packet loss, bandwidth, and relay costs.
+- [ ] Delayed ICE gathering for calls from untrusted peers.
+- [ ] Prevented sending SDP/candidates before user acceptance when required by product design.
+- [ ] Did not treat candidate filtering as a replacement for relay-only.
+- [ ] Evaluated VPNs, split tunneling, proxies, and IPv6.
+- [ ] Enforced a retention policy on the signaling server for SDP/candidates.
+- [ ] Verified clear logging and retention policies with the TURN provider.
+- [ ] Did not mistake IP privacy for authentication or authorization.
+- [ ] Implemented fallback when TURN is unavailable.
+- [ ] Tested in lab environments, redacted addresses, and avoided publishing real IPs.
+- [ ] Tested both browser and native peers if the product supports both.
 
-## 16. Bài thực hành
+## 16. Practice exercises
 
-Thực hiện với browser, signaling và TURN server lab do bạn kiểm soát. Dùng dữ liệu giả lập và không đưa địa chỉ IP thật vào tài liệu công khai.
+Perform these using browsers, signaling, and lab TURN servers you control. Use simulated data and never include real IP addresses in public documentation.
 
-### Bài 1: Phân loại ICE candidates
+### Exercise 1: Classify ICE candidates
 
-Tạo PeerConnection với STUN server lab. Quan sát candidate type mà không ghi địa chỉ. Giải thích host, srflx, prflx và relay khác nhau thế nào.
+Create a PeerConnection with a lab STUN server. Observe candidate types without logging addresses. Explain how host, srflx, prflx, and relay differ.
 
-### Bài 2: Quan sát mDNS host candidate
+### Exercise 2: Observe mDNS host candidates
 
-Dùng browser hỗ trợ mDNS. Kiểm tra host candidate đã redact và xác định liệu nó chứa IP trực tiếp hay `.local` hostname. Ghi nhận khác biệt giữa browser versions.
+Use a browser supporting mDNS. Inspect redacted host candidates and verify whether they show direct IPs or `.local` hostnames. Note differences across browser versions.
 
-### Bài 3: So sánh all và relay
+### Exercise 3: Compare all and relay
 
-Tạo hai PeerConnection với `iceTransportPolicy` lần lượt là `all` và `relay`. So sánh candidate type, kết nối thành công, RTT và đường media.
+Create two PeerConnections with `iceTransportPolicy` set to `all` and `relay`. Compare candidate types, connection success, RTT, and media paths.
 
-### Bài 4: TURN-only và lỗi relay
+### Exercise 4: TURN-only and relay failure
 
-Tắt TURN server lab hoặc chặn transport. Quan sát relay-only không còn candidate usable và kết nối thất bại. Khôi phục TURN và xác nhận kết nối lại.
+Stop the lab TURN server or block transport. Observe relay-only having no usable candidates and failing to connect. Restore TURN and confirm reconnection.
 
-### Bài 5: Trì hoãn ICE đến khi Accept
+### Exercise 5: Delay ICE until Accept
 
-Xây dựng màn hình incoming call. Chỉ tạo PeerConnection và bắt đầu offer/answer sau khi người dùng bấm Accept. Kiểm tra signaling không nhận candidate trước đó.
+Build an incoming call screen. Create the PeerConnection and start offer/answer only after the user clicks Accept. Verify signaling receives no candidates beforehand.
 
-### Bài 6: Kiểm tra split tunnel
+### Exercise 6: Test split tunneling
 
-Trong VPN lab, so sánh HTTP route và STUN/TURN route trên IPv4/IPv6. Xác định có interface ngoài VPN nào tham gia candidate gathering không.
+In a VPN lab, compare HTTP routes and STUN/TURN routes over IPv4/IPv6. Identify whether any non-VPN interfaces participate in candidate gathering.
 
-### Bài 7: Redact signaling logs
+### Exercise 7: Redact signaling logs
 
-Gửi SDP và ICE candidates qua signaling lab. Cấu hình log chỉ lưu session ID, candidate type và trạng thái kết nối; không lưu địa chỉ hoặc raw SDP. Xác nhận retention cleanup.
+Send SDP and ICE candidates through lab signaling. Configure logs to store only session ID, candidate type, and connection state; omit addresses or raw SDP. Verify retention cleanup.
 
-### Bài 8: Kiểm tra dữ liệu sau cuộc gọi
+### Exercise 8: Post-call data audit
 
-Kết thúc cuộc gọi, đóng PeerConnection, xóa signaling state và kiểm tra không còn candidate/IP trong application logs hoặc analytics.
+End the call, close PeerConnection, clear signaling state, and verify no candidates/IPs remain in application logs or analytics.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-**1. Vì sao WebRTC có thể tiết lộ IP mà HTTP không tiết lộ cho JavaScript?**
+**1. Why can WebRTC expose IPs that HTTP does not expose to JavaScript?**
 
-ICE cần thu thập nhiều địa chỉ để tìm đường peer-to-peer và đưa candidate cho ứng dụng, trong khi HTTP thông thường chỉ cho web server thấy địa chỉ nguồn của request.
+ICE needs to gather multiple addresses to find peer-to-peer paths and surfaces candidates to the application, whereas standard HTTP exposes only the request's source address to the web server.
 
-**2. Host candidate đại diện cho điều gì?**
+**2. What does a host candidate represent?**
 
-Địa chỉ interface cục bộ của peer; browser có thể che IP private bằng mDNS hostname.
+A peer's local interface address; browsers may mask private IPs using mDNS hostnames.
 
-**3. Server-reflexive candidate được tạo như thế nào?**
+**3. How is a server-reflexive candidate created?**
 
-STUN server quan sát mapped address của packet đi qua NAT và trả thông tin để ICE tạo candidate.
+A STUN server observes the mapped address of packets crossing NAT and returns it so ICE can build a candidate.
 
-**4. TURN relay candidate giúp gì cho IP privacy?**
+**4. How does a TURN relay candidate help IP privacy?**
 
-Peer dùng địa chỉ relay của TURN server thay vì địa chỉ trực tiếp của người dùng.
+Peers use the TURN server's relay address instead of the user's direct address.
 
-**5. mDNS có che public IP không?**
+**5. Does mDNS hide public IPs?**
 
-Không. Nó chủ yếu che private host address; srflx candidate vẫn có thể tiết lộ public mapped address.
+No. It primarily masks private host addresses; srflx candidates can still expose public mapped addresses.
 
-**6. `iceTransportPolicy: "relay"` có tác dụng gì?**
+**6. What does `iceTransportPolicy: "relay"` do?**
 
-Giới hạn ICE vào relay candidates, giảm việc peer nhận địa chỉ IP trực tiếp của người dùng.
+Restricts ICE to relay candidates, curbing direct IP exposure to peers.
 
-**7. Relay-only có ẩn IP khỏi TURN server không?**
+**7. Does relay-only hide the IP from the TURN server?**
 
-Không. TURN server vẫn thấy địa chỉ nguồn của client đang kết nối đến relay.
+No. The TURN server still sees the client's source address connecting to the relay.
 
-**8. Vì sao VPN có thể không đủ?**
+**8. Why can a VPN fall short?**
 
-Split tunnel hoặc routing khác nhau có thể khiến WebRTC/STUN đi qua interface ngoài VPN, trong khi HTTP đi qua VPN.
+Split tunneling or differing routing tables can cause WebRTC/STUN to traverse interfaces outside the VPN while HTTP stays inside.
 
-**9. Vì sao cần trì hoãn ICE cho cuộc gọi từ người lạ?**
+**9. Why delay ICE for calls from strangers?**
 
-Để tránh thu thập và gửi candidate trước khi người dùng chấp nhận, giảm việc peer biết IP hoặc trạng thái online quá sớm.
+To avoid gathering and sending candidates before the user accepts, reducing premature IP or online-status leakage.
 
-**10. Vì sao không nên log raw SDP/candidate?**
+**10. Why shouldn't raw SDP/candidates be logged?**
 
-Chúng có thể chứa địa chỉ IP, ICE credentials hoặc metadata phiên, tạo rủi ro riêng tư và fingerprinting.
+They can contain IP addresses, ICE credentials, or session metadata, creating privacy and fingerprinting risks.
 
-## Ghi nhớ
+## Key takeaways
 
-WebRTC cần ICE candidates để tìm đường kết nối, nhưng các candidate có thể tiết lộ địa chỉ private, public và cấu trúc mạng. mDNS giúp che host IP cục bộ trong một số browser; `iceTransportPolicy: "relay"` dùng TURN để giảm việc peer nhìn thấy IP trực tiếp. Hãy xác định rõ bên cần bảo vệ, trì hoãn ICE đến khi người dùng chấp nhận, bảo vệ signaling và TURN logs, kiểm thử VPN/IPv6 và không coi một biện pháp đơn lẻ là ẩn danh tuyệt đối.
+WebRTC needs ICE candidates to find connection paths, yet candidates can expose private, public, and network-topology addresses. mDNS helps mask local host IPs in some browsers; `iceTransportPolicy: "relay"` uses TURN to limit peers from seeing direct IPs. Clearly identify whom to protect against, delay ICE until user acceptance, secure signaling and TURN logs, test VPNs/IPv6, and never treat a single control as complete anonymity.
 
-## Tài liệu tham khảo
+## References
 
 - [RFC 8828: WebRTC IP Address Handling Requirements](https://www.rfc-editor.org/rfc/rfc8828.html)
 - [RFC 8827: WebRTC Security Architecture](https://www.rfc-editor.org/rfc/rfc8827.html)

@@ -1,93 +1,93 @@
-# Ghép cặp trên đồ thị tổng quát và ý tưởng co blossom
+# General Graph Matching and the Blossom Contraction Idea
 
-**Ghép cặp** (*matching*) trên đồ thị vô hướng là một tập cạnh không có hai cạnh nào chung đầu mút. Bài toán **ghép cặp nhiều cạnh nhất** (*maximum-cardinality matching*) yêu cầu tìm matching M sao cho số cạnh |M| lớn nhất. Đồ thị **tổng quát** có thể chứa chu trình lẻ, nên không nhất thiết tách được thành hai phía.
+A **matching** in an undirected graph is a set of edges such that no two edges share an endpoint. The **maximum-cardinality matching** problem seeks a matching M maximizing the edge count `|M|`. **General** graphs may contain odd cycles and thus cannot necessarily be partitioned into two sides.
 
-Đối với đồ thị hai phía, các thuật toán tìm **đường tăng** (*augmenting path*) như Kuhn hoặc Hopcroft–Karp xử lý rất hiệu quả. Nhưng trong đồ thị tổng quát, việc tìm đường tăng gặp một trở ngại mới: **blossom**, tức một **chu trình lẻ luân phiên** xuất hiện khi hai nhánh chẵn trong cùng một cây tìm kiếm gặp nhau. Thuật toán **Edmonds' blossom** xử lý bằng cách **co** blossom thành một siêu đỉnh, tìm tiếp trên cấu trúc đã co, rồi **mở** blossom để khôi phục một đường tăng hợp lệ của đồ thị gốc.
+For bipartite graphs, **augmenting-path** algorithms such as Kuhn or Hopcroft–Karp work very efficiently. In general graphs, however, finding augmenting paths encounters a new obstacle: a **blossom**, namely an **odd alternating cycle** arising when two even branches in the same search tree meet. **Edmonds' blossom** algorithm handles this by **contracting** the blossom into a super-vertex, continuing the search on the contracted structure, and then **expanding (lifting)** the blossom to recover a valid augmenting path in the original graph.
 
-Điều quan trọng: thuật toán trong bài giải **maximum-cardinality matching không trọng số** trên đồ thị **vô hướng tổng quát**, không phải maximum-weight matching. Phiên bản có trọng số của blossom cần thêm cơ chế dual/slack phức tạp hơn. Bài này trình bày khái niệm, cơ sở đúng đắn, một ví dụ mà co blossom thực sự cần thiết, quy trình Edmonds, cài đặt Java 17+ hoàn chỉnh, trường hợp biên và kiểm thử độc lập.
+Important: the algorithm in this lesson solves **unweighted maximum-cardinality matching** on **general undirected graphs**, not maximum-weight matching. Weighted blossom variants require a more complex dual/slack mechanism. This lesson presents the concepts, correctness basis, an example where blossom contraction is genuinely needed, Edmonds' procedure, a complete Java 17+ implementation, edge cases, and independent verification.
 
-## 1. Matching, maximal, maximum và perfect
+## 1. Matching, Maximal, Maximum, and Perfect
 
-Cho \(G=(V,E)\), mỗi cạnh nối hai đỉnh phân biệt. Một tập \(M\subseteq E\) là **matching** nếu không đỉnh nào thuộc nhiều hơn một cạnh trong M.
+Given \(G=(V,E)\), where each edge connects two distinct vertices. A set \(M\subseteq E\) is a **matching** if no vertex belongs to more than one edge of M.
 
 \[
 \nu(G)=\max_{\text{matching }M\subseteq E}|M|
 \]
 
-là **kích thước maximum matching**. Mỗi cạnh ghép chiếm hai đỉnh, nên:
+is the **maximum matching size**. Each matched edge occupies two vertices, so:
 
 \[
 0\le \nu(G)\le\left\lfloor\frac{|V|}{2}\right\rfloor.
 \]
 
-| Khái niệm | Định nghĩa |
+| Concept | Definition |
 |---|---|
-| Matching | Tập cạnh đôi một không chung đỉnh |
-| Maximal matching | Không thể **thêm một cạnh đơn lẻ** mà vẫn là matching |
-| Maximum matching | Matching có **số cạnh lớn nhất** trên toàn bộ graph |
-| Perfect matching | Tất cả đỉnh đều được ghép; khi n>0 phải có n chẵn |
-| Free/unmatched vertex | Đỉnh chưa thuộc cạnh matching hiện tại |
-| Mate/partner | Đỉnh được ghép với v, hoặc -1 nếu v tự do |
+| Matching | Set of pairwise vertex-disjoint edges |
+| Maximal matching | Cannot **add a single edge** and remain a matching |
+| Maximum matching | Matching with the **largest number of edges** over the whole graph |
+| Perfect matching | All vertices matched; for n>0, n must be even |
+| Free/unmatched vertex | Vertex not incident to any current matching edge |
+| Mate/partner | Vertex matched to v, or `-1` if v is free |
 
-**Maximal không đồng nghĩa maximum.** Trên đường bốn đỉnh:
+**Maximal does not mean maximum.** On the four-vertex path:
 
 ~~~text
 0 -- 1 -- 2 -- 3
 ~~~
 
-Matching M={(1,2)} là maximal: không thể thêm (0,1) hoặc (2,3) nếu giữ nguyên cạnh đang có. Nhưng matching N={(0,1),(2,3)} có hai cạnh, tốt hơn. Một thuật toán chỉ ghép greedily cho đến khi không thêm một cạnh mới được **không bảo đảm maximum**.
+Matching `M={(1,2)}` is maximal: neither `(0,1)` nor `(2,3)` can be added while keeping the existing edge. Yet matching `N={(0,1),(2,3)}` has two edges, which is better. An algorithm that merely matches greedily until no new edge can be added **does not guarantee maximum**.
 
-**Perfect matching** là trường hợp đặc biệt của maximum matching, có đúng n/2 cạnh khi n chẵn. Với n lẻ, perfect matching là không thể vì số đỉnh sử dụng bởi cạnh ghép luôn chẵn. Có graph n chẵn nhưng vẫn không có perfect matching, chẳng hạn graph có một đỉnh cô lập.
+A **perfect matching** is a special case of maximum matching with `n/2` edges when n is even. For odd n, a perfect matching is impossible because matched edges always cover an even number of vertices. Even graphs with even n may lack a perfect matching — for instance, a graph with an isolated vertex.
 
-Đồ thị không cần liên thông: matching toàn graph là hợp matching ở mỗi thành phần. **Self-loop** u–u không tạo một cặp hai đỉnh phân biệt và bị bỏ trong cài đặt. **Cạnh song song** giữa u,v có thể xuất hiện trong dữ liệu, nhưng không thể ghép u với v hai lần.
+The graph need not be connected: a global matching is the union of matchings across components. A **self-loop** `u–u` cannot pair two distinct vertices and is ignored in implementation. **Parallel edges** between u and v may appear in input, yet cannot match u with v twice.
 
-## 2. Đường luân phiên và đường tăng
+## 2. Alternating Paths and Augmenting Paths
 
-Giả sử đang có matching M.
+Suppose we have a current matching M.
 
-- **Cạnh ghép** (*matched edge*) thuộc M.
-- **Cạnh chưa ghép** (*unmatched edge*) không thuộc M.
-- **Đường luân phiên** (*alternating path*) là đường có cạnh ghép và chưa ghép **xen kẽ**.
-- **Đường tăng** (*augmenting path*) là đường luân phiên **đơn**, có hai đầu là đỉnh tự do, cạnh đầu và cuối chưa ghép.
+- A **matched edge** belongs to M.
+- An **unmatched edge** does not belong to M.
+- An **alternating path** alternates between matched and unmatched edges.
+- An **augmenting path** is a **simple** alternating path whose two endpoints are free vertices, with both first and last edges unmatched.
 
-Một đường tăng có số cạnh lẻ, bằng \(2t+1\). Nó chứa \(t\) cạnh đang ghép và \(t+1\) cạnh chưa ghép.
+An augmenting path has an odd number of edges, \(2t+1\). It contains \(t\) matched edges and \(t+1\) unmatched edges.
 
 ~~~text
-Trước:  0 -- 1 == 2 -- 3
-Sau:    0 == 1 -- 2 == 3
+Before: 0 -- 1 == 2 -- 3
+After:  0 == 1 -- 2 == 3
 ~~~
 
-Ký hiệu `==` là cạnh ghép. Ta **lật trạng thái** của mọi cạnh trên đường: xóa cạnh đang ghép và thêm cạnh trước đó chưa ghép.
+The symbol `==` denotes a matched edge. We **flip the state** of every edge along the path: removing matched edges and adding previously unmatched edges.
 
-Viết bằng **hiệu đối xứng**:
+Written via **symmetric difference**:
 
 \[
 M'=M\triangle E(P).
 \]
 
-Sau khi lật đường tăng P, hai đầu tự do có mate mới; mỗi đỉnh nội bộ chỉ đổi từ một mate sang mate khác; mọi đỉnh vẫn tham gia tối đa một cạnh. Đồng thời:
+After flipping augmenting path P, both free endpoints gain new mates; each internal vertex merely swaps one mate for another; every vertex still participates in at most one edge. Meanwhile:
 
 \[
 |M'|=|M|-t+(t+1)=\boxed{|M|+1}.
 \]
 
-Đây là thao tác duy nhất làm kích thước matching tăng trong thuật toán Edmonds. **Co blossom không tự tăng số cạnh matching**; co chỉ giúp tìm được đường tăng bị cấu trúc lẻ che khuất.
+This is the only operation that increases matching size in Edmonds' algorithm. **Contracting a blossom does not itself increase the edge count**; contraction only uncovers augmenting paths hidden by odd-cycle structure.
 
-## 3. Định lý Berge: điều kiện tối ưu hóa
+## 3. Berge's Lemma: Optimality Condition
 
-**Định lý Berge** khẳng định:
+**Berge's lemma** states:
 
 \[
-\boxed{M\text{ là maximum matching}
+\boxed{M\text{ is a maximum matching}
 \iff
-\text{không tồn tại đường tăng so với }M.}
+\text{no augmenting path exists relative to }M.}
 \]
 
-**Nếu có đường tăng**, ta lật và tăng |M| thêm 1, nên M chưa maximum.
+**If an augmenting path exists**, flipping increases `|M|` by 1, so M is not maximum.
 
-**Nếu không có đường tăng**, giả sử có matching N với |N|>|M|. Xét đồ thị chỉ gồm các cạnh trong **hiệu đối xứng \(M\triangle N\)**. Vì mỗi đỉnh nhận tối đa một cạnh của M và một cạnh của N, mỗi thành phần có dạng đường hoặc chu trình luân phiên. Nếu N nhiều cạnh hơn M, ít nhất một đường thành phần có **nhiều hơn một cạnh của N so với M**. Đường này có hai đầu tự do đối với M, nên là một đường tăng của M — mâu thuẫn.
+**If no augmenting path exists**, suppose a matching N exists with `|N|>|M|`. Consider the graph containing only edges in the **symmetric difference \(M\triangle N\)**. Because each vertex takes at most one edge from M and one from N, each component is an alternating path or alternating cycle. Since N has more edges than M, at least one path component has **one more N-edge than M-edge**. That path has both endpoints free in M, so it is an M-augmenting path — contradiction.
 
-Vì vậy một thuật toán có thể tìm matching maximum bằng cách:
+Therefore an algorithm can find a maximum matching via:
 
 ~~~text
 M = empty matching
@@ -96,38 +96,38 @@ while exists an augmenting path P relative to M:
 return M
 ~~~
 
-Khó khăn còn lại là **tìm đường tăng đầy đủ trên đồ thị có chu trình lẻ**.
+The remaining difficulty is **finding complete augmenting paths on graphs with odd cycles**.
 
-## 4. Vì sao tìm đường tăng kiểu hai phía có thể sai?
+## 4. Why Can Bipartite Augmenting-Path Search Fail?
 
-Trong đồ thị **hai phía** \(V=L\cup R\), mọi cạnh nối L với R, và **không tồn tại chu trình lẻ**. Một cây tìm kiếm luân phiên từ đỉnh tự do có thể phân lớp **chẵn/lẻ** theo số cạnh trên đường đi:
+In a **bipartite** graph \(V=L\cup R\), every edge connects L to R, and **no odd cycles exist**. An alternating search tree from a free vertex neatly separates **even/odd** positions by path edge count:
 
-- Ở **vị trí chẵn**, ta xét cạnh chưa ghép để sang một vị trí lẻ.
-- Nếu vị trí lẻ đã ghép, ta đi qua cạnh ghép tới một vị trí chẵn khác.
-- Nếu vị trí lẻ tự do, đường từ gốc tự do tới nó là đường tăng.
+- At an **even position**, inspect unmatched edges to reach an odd position.
+- If the odd position is matched, follow its matched edge to another even position.
+- If the odd position is free, the path from the free root to it is an augmenting path.
 
-Trong đồ thị tổng quát, có thể có cạnh nối **hai vị trí chẵn thuộc cùng cây luân phiên**. Cạnh ấy, cùng hai nhánh đi lên tổ tiên chung, tạo một **chu trình lẻ**. Nếu bỏ nó vì “cả hai đầu đã được khám phá”, ta có thể bỏ sót đường tăng. Nếu gọi nó ngay là đường tăng, cũng sai: hai nhánh có thể có **cùng gốc tự do**, nên không tạo hai đầu tự do khác nhau.
+In a general graph, an edge can connect **two even positions in the same alternating tree**. That edge, together with the two branches up to their common ancestor, forms an **odd cycle**. Skipping it because "both ends are already explored" can miss an augmenting path. Immediately calling it an augmenting path is also wrong: both branches may share **the same free root**, failing to yield two distinct free endpoints.
 
-Edmonds nhận diện trường hợp này là **blossom** và **co nó thành một siêu đỉnh tạm**.
+Edmonds identified this case as a **blossom** and **contracted it temporarily into a super-vertex**.
 
-## 5. Blossom và đế blossom
+## 5. Blossoms and Blossom Bases
 
-Một **blossom** trong trạng thái tìm kiếm hiện tại là chu trình **số cạnh lẻ**, cấu thành từ các đoạn đường luân phiên cùng một **cạnh nối hai vị trí chẵn**. Chu trình có một **đỉnh đế** (*base*), là điểm hai nhánh của cây luân phiên gặp nhau.
+A **blossom** in the current search state is an **odd-length** cycle formed by alternating path segments together with an **edge joining two even positions**. The cycle has a **base** vertex, where the two branches of the alternating tree meet.
 
-Một chu trình có 3,5,7,... cạnh đều có thể là blossom **nếu thỏa bất biến luân phiên**. Không được tùy tiện co **mọi chu trình lẻ** của graph: điều kiện đúng liên quan tới **matching hiện tại** và **cây BFS luân phiên**.
+Cycles of 3, 5, 7,... edges can all be blossoms **if they satisfy the alternating invariant**. Do not arbitrarily contract **every odd cycle** in the graph: the proper condition depends on the **current matching** and the **alternating BFS tree**.
 
-Đặc điểm:
+Properties:
 
-- Trên blossom, các cạnh thuộc matching và không thuộc matching được bố trí **luân phiên quanh chu trình**, với cách nhìn đặc biệt tại đế vì độ dài chu trình lẻ.
-- Đỉnh đế là nơi kết nối với phần cây luân phiên phía trên, hoặc chính là gốc tự do.
-- Khi co, mọi đỉnh trong blossom tạm được xem là một siêu đỉnh B, nhưng các đầu mút cạnh đi ra ngoài phải vẫn có **thông tin gốc** để có thể mở lại.
-- Một blossom có thể nằm trong blossom lớn hơn (**blossom lồng nhau**), nên cài đặt phải xử lý các đế đã co.
+- Around a blossom, matched and unmatched edges **alternate**, with a special meeting at the base due to odd cycle length.
+- The base connects to the upper part of the alternating tree, or is itself the free root.
+- When contracted, all vertices in the blossom act temporarily as one super-vertex B, while outgoing edges retain **original endpoint info** so the blossom can later be expanded.
+- A blossom can lie inside a larger blossom (**nested blossoms**), so the implementation must handle already-contracted bases.
 
-Để hiểu vai trò của chu trình lẻ, hãy xét ví dụ mà nó **thật sự nằm trên một đường tăng cần tìm**, không chỉ một tam giác độc lập.
+To understand the role of odd cycles, consider an example where one **actually lies on a needed augmenting path**, not just an isolated triangle.
 
-## 6. Ví dụ bắt buộc phải xử lý blossom để tìm thêm một cặp
+## 6. Example Where Blossom Contraction Is Mandatory to Find One More Pair
 
-Graph có 6 đỉnh, các cạnh vô hướng theo thứ tự:
+A 6-vertex graph with undirected edges in order:
 
 ~~~text
 (0,1), (0,3), (0,4), (0,5),
@@ -135,17 +135,17 @@ Graph có 6 đỉnh, các cạnh vô hướng theo thứ tự:
 (2,3), (2,4), (2,5)
 ~~~
 
-Bắt đầu matching rỗng và tìm đường tăng theo thứ tự đỉnh 0..5 và adjacency theo input. Hai lần đầu có thể nhận:
+Start with the empty matching and search for augmenting paths in vertex order `0..5` and input adjacency order. The first two passes yield:
 
 \[
 M=\{(0,1),(2,3)\}.
 \]
 
-Đỉnh 4 và 5 vẫn tự do. Nếu chỉ giữ M và thử thêm một cạnh nối **hai đỉnh tự do**, sẽ thất bại vì **không có cạnh 4–5**. Tuy nhiên vẫn tồn tại perfect matching.
+Vertices 4 and 5 remain free. Keeping M fixed and trying to add a single edge between **two free vertices** fails because **no edge 4–5 exists**. Yet a perfect matching exists.
 
-### Dựng cây luân phiên từ gốc tự do 4
+### Building the Alternating Tree from Free Root 4
 
-Hai nhánh đi được:
+Two reachable branches:
 
 ~~~text
 4 -- 0 == 1
@@ -153,142 +153,142 @@ Hai nhánh đi được:
 2 == 3
 ~~~
 
-Trong đó 4–0 và 4–2 chưa ghép; 0–1 và 2–3 đã ghép. Vì thế **1 và 3 là hai vị trí chẵn** cùng thuộc cây gốc 4.
+Here 4–0 and 4–2 are unmatched; 0–1 and 2–3 are matched. Hence **1 and 3 are two even positions** in the tree rooted at 4.
 
-Graph có **cạnh 1–3 chưa ghép**. Cạnh này khép chu trình:
+The graph has an **unmatched edge 1–3**. This edge closes the cycle:
 
 \[
 \boxed{4\to0\to1\to3\to2\to4.}
 \]
 
-Các cạnh liên tiếp của chu trình có trạng thái:
+Consecutive cycle edges have states:
 
 ~~~text
-4-0: chưa ghép
-0-1: đã ghép
-1-3: chưa ghép
-3-2: đã ghép
-2-4: chưa ghép
+4-0: unmatched
+0-1: matched
+1-3: unmatched
+3-2: matched
+2-4: unmatched
 ~~~
 
-Đây là **blossom 5 cạnh**, đế là **4**. Chu trình lẻ xuất hiện khi nối hai vị trí chẵn 1 và 3. Co năm đỉnh trong chu trình thành một siêu đỉnh B.
+This is a **5-edge blossom** with base **4**. The odd cycle appears when connecting the two even positions 1 and 3. Contract the five vertices in the cycle into one super-vertex B.
 
-### Tìm đường tăng trên graph co
+### Finding an Augmenting Path in the Contracted Graph
 
-Có cạnh 0–5 trong graph gốc, nên khi co blossom, còn một cạnh từ B tới đỉnh tự do 5. Trong biểu diễn co, tìm được đường tăng **B–5**.
+Edge `0–5` exists in the original graph, so after contracting the blossom, an edge remains from B to free vertex 5. In the contracted representation, augmenting path **B–5** is found.
 
-Nhưng kết quả cuối cùng phải là **đường hợp lệ trên graph gốc**, không phải B–5 với đỉnh giả. Mở blossom theo chiều luân phiên phù hợp, ta có:
+However, the final result must be a **valid path in the original graph**, not `B–5` with a virtual vertex. Expanding the blossom in the proper alternating direction yields:
 
 ~~~text
 4 -- 2 == 3 -- 1 == 0 -- 5
 ~~~
 
-Đường tăng:
+Augmenting path:
 
 \[
 \boxed{4\to2\to3\to1\to0\to5}
 \]
 
-gồm 5 cạnh, với trạng thái *chưa ghép, đã ghép, chưa ghép, đã ghép, chưa ghép*. Hai đầu 4 và 5 đều tự do. Sau khi lật:
+with 5 edges: *unmatched, matched, unmatched, matched, unmatched*. Both ends 4 and 5 are free. Flipping yields:
 
 \[
 \boxed{M'=\{(0,5),(1,3),(2,4)\}.}
 \]
 
-Matching M' chứa **3 cặp trên 6 đỉnh**, là **perfect** và vì thế cũng là **maximum**.
+Matching `M'` has **3 pairs on 6 vertices**, which is **perfect** and therefore **maximum**.
 
-Đây là khác biệt giữa **co để tìm kiếm** và **ghép thật**: co không làm mất đỉnh gốc, và lật sau khi mở blossom thay các cặp \((0,1),(2,3)\) bằng ba cặp mới \((0,5),(1,3),(2,4)\).
+This highlights the difference between **contracting to search** and **actual matching**: contraction does not erase original vertices, and flipping after expanding the blossom replaces `(0,1),(2,3)` with three new pairs `(0,5),(1,3),(2,4)`.
 
-### Kiểm tra bằng định lý Berge
+### Checking via Berge's Lemma
 
-Sau lần tăng thứ ba, mọi đỉnh đều đã ghép, nên không còn hai đầu tự do cho một đường tăng nữa. Theo Berge, matching là maximum. Trên graph này giới hạn tổng quát \(\lfloor6/2\rfloor=3\) cũng đã đạt được.
+After the third augmentation, every vertex is matched, so no two free endpoints remain for another augmenting path. By Berge, the matching is maximum. On this graph the general bound \(\lfloor6/2\rfloor=3\) is also achieved.
 
-Một thuật toán tìm kiếm đơn giản **bỏ qua mọi cạnh chẵn–chẵn** trong cùng cây có thể mắc kẹt ở 2 cặp trên đúng thứ tự input này; thuật toán Edmonds nhận được 3 cặp nhờ co và mở blossom.
+A naive search that **ignores all even–even edges** in the same tree gets stuck at 2 pairs on this exact input order; Edmonds' algorithm obtains 3 pairs by contracting and expanding the blossom.
 
-## 7. Vì sao co blossom không làm mất đường tăng?
+## 7. Why Does Contracting a Blossom Never Lose Augmenting Paths?
 
-Đây là ý tưởng chứng minh then chốt của Edmonds.
+This is Edmonds' key proof insight.
 
-Một blossom hợp lệ gồm chu trình lẻ luân phiên với một **đế**. Khi đường tăng ở graph co đi vào siêu đỉnh B và đi ra qua một cạnh khác, ta phải nối hai đầu vào/ra qua một **đoạn của chu trình blossom** sao cho chuỗi cạnh mới vẫn **luân phiên** và không dùng một đỉnh hai lần.
+A valid blossom is an odd alternating cycle with a **base**. When an augmenting path in the contracted graph enters super-vertex B and exits via another edge, we must connect the entry and exit points through a **segment of the blossom cycle** so the resulting sequence remains **alternating** and repeats no vertex.
 
-Vì chu trình có **số đỉnh lẻ**, có hai hướng đi quanh chu trình từ một vị trí đến đế. Với cấu hình matching của blossom, có thể chọn hướng **có tính chẵn/lẻ phù hợp** để lật đường tăng mà không vi phạm matching.
+Because the cycle has an **odd number of vertices**, there are two ways around the cycle from any position to the base. Given the matching configuration on the blossom, we can choose the direction with the **matching parity** needed to flip the augmenting path without violating matching constraints.
 
-Nội dung của **định lý co blossom** là: với blossom hợp lệ, việc co giữ được câu hỏi **có đường tăng hay không** theo một cách có thể **mở/lift** đường tăng tìm được trở lại graph gốc. Co là thao tác đúng vì nó không bỏ mất nghiệm augmenting-path cần thiết.
+The **blossom contraction theorem** states: for a valid blossom, contraction preserves **whether an augmenting path exists** in a way that allows **lifting/expanding** any discovered augmenting path back to the original graph. Contraction is sound because it never drops a needed augmenting-path witness.
 
-**Không nhầm:** chu trình lẻ bất kỳ có thể không mang trạng thái matching phù hợp; nếu co nhầm chu trình, sẽ không có bảo đảm khôi phục đường tăng đúng.
+**Do not confuse:** an arbitrary odd cycle might not carry the right matching structure; contracting the wrong cycle offers no guarantee of recovering a valid augmenting path.
 
-### Blossom lồng nhau
+### Nested Blossoms
 
-Sau một lần co, một cạnh khác có thể hình thành một blossom **bao cả blossom đã co trước**. Bản cài đặt mảng sử dụng `base[v]` cho đế đại diện của thành phần đã co và cập nhật `parent`, `used` để biểu diễn trạng thái luân phiên sau co.
+After one contraction, another edge may form a blossom **enclosing a previously contracted blossom**. Array-based implementations use `base[v]` for the representative base of v's contracted component and update `parent`, `used` to reflect the post-contraction alternating state.
 
-Nhiều tài liệu triển khai co bằng một đồ thị thực sự mới rồi lưu cấu trúc để mở lại. Mã Java của bài dùng **co ngầm bằng mảng base**, không cần tạo lại graph ở mỗi bước; đường tăng được mở thông qua các quan hệ cha đã được **sửa trong quá trình co**.
+Many expositions implement contraction by physically building a new graph and saving structures to expand later. The Java code here uses **implicit contraction via `base` arrays**, avoiding graph rebuilding at each step; augmenting paths are lifted through `parent` links **adjusted during contraction**.
 
-## 8. Các mảng trạng thái của Edmonds
+## 8. State Arrays in Edmonds' Algorithm
 
-Xét mã kiểu Edmonds kinh điển, tìm đường tăng qua BFS từ **một gốc tự do**:
+Consider the classic Edmonds BFS implementation searching for an augmenting path from **one free root**:
 
-| Mảng/trường | Ý nghĩa |
+| Array/Field | Meaning |
 |---|---|
-| `mate[v]` | Người ghép với v, hoặc -1 nếu tự do; lưu matching chung |
-| `parent[v]` | Tiền nhiệm luân phiên trên đường tìm kiếm, được cập nhật khi co |
-| `base[v]` | Đế đại diện của blossom hiện chứa v |
-| `used[v]` | Trạng thái đã được xét/đưa vào queue như **vị trí chẵn** |
-| `inBlossom[v]` | Đánh dấu các đế trên blossom mới tìm thấy |
-| `queue` | Các vị trí chẵn cần mở rộng |
-| `root` | Gốc tự do của một lần tìm đường tăng |
+| `mate[v]` | Partner of v, or `-1` if free; stores global matching |
+| `parent[v]` | Alternating predecessor on search path, updated during contraction |
+| `base[v]` | Representative base of the blossom currently containing v |
+| `used[v]` | Whether v has been visited/enqueued as an **even position** |
+| `inBlossom[v]` | Marks bases on the newly discovered blossom |
+| `queue` | Even positions awaiting expansion |
+| `root` | Free root of a single augmenting-path search |
 
-**Không được nhầm used với “tất cả đỉnh từng nhìn thấy”.** Đỉnh lẻ là trung gian trên một cạnh unmatched đi vào và cạnh matched đi ra; thông thường **mate của đỉnh lẻ** được đưa vào queue như một vị trí chẵn mới.
+**Do not confuse `used` with "every seen vertex".** An odd vertex is an intermediate step entered via an unmatched edge and exited via a matched edge; typically **the odd vertex's mate** is enqueued as a new even position.
 
-### Xử lý một cạnh v–u khi v ở vị trí chẵn
+### Handling an Edge `v–u` When `v` Is at an Even Position
 
-1. Nếu `base[v] == base[u]`, cạnh nằm **nội bộ cùng một blossom đã co** → bỏ qua.
-2. Nếu `mate[v] == u`, cạnh v–u **đang ghép** của v → không dùng làm bước unmatched tiếp theo.
-3. Nếu u là **root**, hoặc u là **vị trí chẵn đã tham gia cây luân phiên**, cạnh v–u có thể khép blossom; tìm **LCA của hai nhánh trong cây luân phiên**, đánh dấu và co.
-4. Nếu u chưa có `parent[u]`, gán `parent[u]=v`. Nếu u **tự do**, đã tìm được đường tăng; nếu u **đã ghép**, đưa `mate[u]` vào hàng đợi chẵn.
-5. Những trường hợp còn lại là cạnh không mở rộng trạng thái theo quy tắc trên.
+1. If `base[v] == base[u]`, the edge is **internal to an already contracted blossom** → skip.
+2. If `mate[v] == u`, edge `v–u` is **v's current matching edge** → do not take it as the next unmatched step.
+3. If u is **`root`**, or u is an **even position already in the alternating tree**, edge `v–u` closes a blossom; find the **LCA of the two branches in the alternating tree**, mark, and contract.
+4. If u has no `parent[u]` yet, set `parent[u]=v`. If u is **free**, an augmenting path is found; if u is **matched**, enqueue `mate[u]` as an even position.
+5. Remaining cases are edges that do not extend states under the rules above.
 
-Một điều kiện điển hình để nhận biết trường hợp (3) trong cách biểu diễn mảng này là:
+A typical condition to recognize case (3) in this array representation is:
 
 ~~~text
 u == root
 OR (mate[u] != -1 AND parent[mate[u]] != -1)
 ~~~
 
-Điều kiện ấy chỉ đúng với **bất biến parent/mate/used cụ thể** của thuật toán bên dưới. Không được lấy một thuật toán BFS khác rồi thay “đã thăm u” bằng điều kiện này mà không chứng minh lại trạng thái chẵn/lẻ.
+This condition holds only for the **exact `parent/mate/used` invariants** of the algorithm below. Do not take a different BFS algorithm and replace "u visited" with this check without re-proving even/odd state invariants.
 
-## 9. Tìm đế bằng LCA của cây luân phiên
+## 9. Finding the Base via LCA in the Alternating Tree
 
-Tìm LCA ở đây là tìm **điểm gặp của hai nhánh trong cây tìm kiếm luân phiên**, **không phải** LCA trên một cây gốc cố định của graph đầu vào.
+Finding LCA here means finding the **meeting point of two branches in the alternating search tree**, **not** LCA on a fixed rooted tree of the input graph.
 
-Cho hai vị trí chẵn x,y. Từ mỗi phía, đi ngược theo chuỗi:
+Given two even positions x, y. From each side, walk backward along the chain:
 
 ~~~text
 a = base[a]
-đánh dấu base a
-nếu mate[a] == -1: đã tới gốc tự do
-ngược lại: a = parent[mate[a]]
+mark base a
+if mate[a] == -1: reached free root
+else: a = parent[mate[a]]
 ~~~
 
-Bước `parent[mate[a]]` đi ngược **hai cạnh của đường luân phiên**: qua một cạnh ghép tới mate, rồi qua cạnh cha luân phiên tới vị trí chẵn cao hơn.
+The step `parent[mate[a]]` moves back **two alternating-path edges**: across a matched edge to `mate`, then across the alternating parent edge to a higher even position.
 
-Đầu tiên ta đánh dấu toàn bộ base trên đường từ x lên gốc, sau đó lần ngược từ y cho tới khi gặp một base đã đánh dấu. Base gặp nhau là **đế blossom mới**.
+First mark every base on the path from x to the root, then trace back from y until hitting a marked base. That meeting base is the **new blossom base**.
 
-### Đánh dấu và co
+### Marking and Contracting
 
-Với base b mới:
+Given new base b:
 
-- Đi từ x lên b và từ y lên b, đánh dấu những base trên hai nhánh.
-- Sửa `parent` ở các vị trí cần thiết để đường tăng có thể **đi qua blossom và được mở về sau**.
-- Với đỉnh i nằm trong các base được đánh dấu, gán `base[i]=b`.
-- Nếu có vị trí mới trở thành **chẵn có thể mở rộng**, đưa nó vào queue.
+- Walk from x to b and from y to b, marking bases along both branches.
+- Adjust `parent` where needed so an augmenting path can **pass through the blossom and expand later**.
+- For every vertex i whose base was marked, set `base[i]=b`.
+- If any position newly becomes **even and expandable**, enqueue it.
 
-Matching hiện tại `mate` **chưa thay đổi** khi co. Chỉ khi gặp một đầu tự do khác, thuật toán mới lần ngược `parent` và `mate` để lật matching.
+The current matching `mate` **does not change** during contraction. Only when another free endpoint is reached does the algorithm trace `parent` and `mate` backward to flip the matching.
 
-LCA/marking phải cẩn thận khi có **blossom đã co bên trong**; `base` đại diện cho toàn bộ tập đã co, không phải chỉ một đỉnh vật lý.
+LCA/marking must handle **inner contracted blossoms** carefully; `base` represents the entire contracted set, not just one physical vertex.
 
-## 10. Thuật toán đầy đủ và các bất biến
+## 10. Full Algorithm and Invariants
 
-Bắt đầu mọi `mate[v]=-1` rồi xét từng đỉnh tự do làm gốc BFS:
+Initialize all `mate[v]=-1`, then test each free vertex as a BFS root:
 
 ~~~text
 EDMONDS_MAXIMUM_MATCHING(G):
@@ -330,32 +330,32 @@ EDMONDS_MAXIMUM_MATCHING(G):
     return mate
 ~~~
 
-**Matching invariant:** mỗi v có tối đa một mate và, nếu mate[v]=u, thì mate[u]=v.
+**Matching invariant:** each v has at most one mate, and if `mate[v]=u`, then `mate[u]=v`.
 
-**Search invariant:** queue chứa những vị trí chẵn đang có đường luân phiên từ gốc, trong biểu diễn có xét các blossom đã co. `parent` và `base` được duy trì để mọi đường tăng tìm thấy có thể khôi phục trong graph gốc.
+**Search invariant:** `queue` contains even positions reachable by alternating paths from `root`, modulo contracted blossoms. `parent` and `base` are maintained so any discovered augmenting path can be lifted back to the original graph.
 
-**Augment invariant:** lần ngược từ đầu tự do mới tới root, lật cạnh matched/unmatched trên một đường tăng, nên số cặp tăng đúng 1.
+**Augment invariant:** tracing back from the new free endpoint to `root` flips matched/unmatched edges along an augmenting path, increasing pair count by exactly 1.
 
-**Termination:** khi không còn đường tăng cho bất kỳ gốc tự do nào, theo Berge matching là maximum. Một BFS có thể thất bại từ một gốc ngay cả khi matching chưa tối ưu ở những gốc khác; do đó phải tiếp tục các gốc tự do còn lại.
+**Termination:** when no augmenting path exists for any remaining free root, by Berge the matching is maximum. A BFS from one root may fail even while the matching is not yet optimal at other roots; hence all remaining free roots must still be tried.
 
-### Một gốc hay nhiều gốc?
+### Single Root vs. Multi-Root?
 
-Có phiên bản tìm đường tăng bằng **rừng BFS đa nguồn** từ nhiều đỉnh tự do: khi hai cây **khác gốc** gặp nhau, có thể tìm được đường tăng nối hai gốc; khi hai vị trí chẵn **cùng gốc** gặp nhau, xuất hiện blossom.
+There is a variant searching via a **multi-source BFS forest** from multiple free vertices: when two trees from **different roots** meet, an augmenting path connecting both roots is found; when two even positions from the **same root** meet, a blossom arises.
 
-Mã Java ở phần sau dùng **BFS đơn gốc** cho từng đỉnh tự do, giúp việc nhận diện blossom và duy trì một cây luân phiên rõ ràng hơn. Không được trộn cơ chế gặp hai cây đa nguồn vào mã đơn gốc nếu chưa sửa bất biến.
+The Java code below uses **single-root BFS** for each free vertex, making blossom detection and maintaining one alternating tree clearer. Do not mix multi-root tree-meeting logic into single-root code without adjusting invariants.
 
-## 11. Java 17+: Edmonds blossom cho maximum-cardinality matching
+## 11. Java 17+: Edmonds' Blossom for Maximum-Cardinality Matching
 
-Mã sau là một chương trình hoàn chỉnh **GeneralMatchingBlossomDemo.java**:
+The code below is a complete program **`GeneralMatchingBlossomDemo.java`**:
 
-- Đồ thị **vô hướng**, đỉnh `0..n-1`.
-- Chấp nhận **chu trình lẻ**, graph không liên thông, đỉnh cô lập.
-- Bỏ self-loop; cho phép cạnh song song dù có thể tối ưu bằng cách loại trùng.
-- Dùng `mate=-1` cho đỉnh chưa ghép.
-- BFS từ từng gốc tự do; khi gặp blossom thì tìm **LCA base**, đánh dấu `markPath`, cập nhật các `base` và queue.
-- Khi tìm được đỉnh tự do khác, `flipAugmentingPath` lật cặp ghép dựa trên `parent/mate` đã cập nhật.
-- `blossomEvents` chỉ để quan sát **số sự kiện co được thực hiện trong quá trình tìm kiếm**, không phải số chu trình lẻ của graph.
-- In danh sách cặp theo ID đầu mút nhỏ hơn để kiểm thử kết quả.
+- **Undirected** graph, vertices `0..n-1`.
+- Supports **odd cycles**, disconnected graphs, isolated vertices.
+- Ignores self-loops; allows parallel edges (though deduplicating can optimize).
+- Uses `mate=-1` for unmatched vertices.
+- Runs BFS from each free root; on blossom, finds **LCA base**, runs `markPath`, updates `base`s and `queue`.
+- When another free vertex is reached, `flipAugmentingPath` flips matched pairs using updated `parent/mate`.
+- `blossomEvents` merely observes **how many contraction events occurred during search**, not the number of odd cycles in the graph.
+- Prints pair list ordered by smaller endpoint ID for verification.
 
 ~~~java
 import java.util.ArrayDeque;
@@ -637,14 +637,14 @@ public class GeneralMatchingBlossomDemo {
 }
 ~~~
 
-Biên dịch/chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac GeneralMatchingBlossomDemo.java
 java GeneralMatchingBlossomDemo
 ~~~
 
-**Stdout chính xác với dữ liệu mẫu và thứ tự khám phá nêu trên:**
+**Exact stdout with the sample data and exploration order above:**
 
 ~~~text
 Blossom example: size=3, pairs=[0-5, 1-3, 2-4], unmatched=0, blossomEvents=1
@@ -658,117 +658,117 @@ Empty graph: size=0, pairs=[], unmatched=0, blossomEvents=0
 Invalid edge rejected: invalid edge endpoint
 ~~~
 
-### Giải thích các phần quan trọng của mã
+### Explanation of Key Code Sections
 
-**Dữ liệu graph:** mỗi cạnh vô hướng thêm vào danh sách kề của cả hai đầu. Self-loop bị bỏ; cạnh song song vẫn được duyệt, nhưng matching là cặp **đỉnh**, không phải số lượng bản sao cạnh.
+**Graph data:** each undirected edge is added to both endpoints' adjacency lists. Self-loops are skipped; parallel edges are still scanned, yet matching pairs **vertices**, not edge copy counts.
 
-**Tìm đường tăng:** `findAugmentingPath(root)` bắt đầu từ một đỉnh tự do, dựng BFS trên các vị trí chẵn. Đỉnh lẻ đã ghép dẫn sang mate để đưa vị trí chẵn tiếp theo vào queue.
+**Augmenting-path search:** `findAugmentingPath(root)` starts from a free vertex and runs BFS over even positions. Matched odd vertices lead to their mates, enqueueing the next even position.
 
-**Nhận diện blossom:** khi `u==root` hoặc u thuộc vị trí chẵn đã có trong cây theo bất biến parent/mate, thuật toán tìm `lcaBase(v,u)`. Nó đánh dấu hai nhánh qua `markPath`, sửa parent để cho phép mở blossom, gán base chung và thêm những vị trí chẵn mới vào queue.
+**Blossom detection:** when `u==root` or u is an even position already in the tree per the `parent/mate` invariant, the algorithm computes `lcaBase(v,u)`. It marks both branches via `markPath`, adjusts `parent` to allow blossom expansion, assigns the shared base, and enqueues newly even positions.
 
-**Lật matching:** khi gặp đỉnh tự do ở cuối đường luân phiên, `flipAugmentingPath` lần ngược parent và mate. Nó lưu `next` **trước** khi đổi mate; nếu đổi mate quá sớm, có thể mất thông tin để đi tiếp về gốc.
+**Flipping the matching:** upon meeting a free vertex at the end of an alternating path, `flipAugmentingPath` traces `parent` and `mate` backward. It saves `next` **before** updating `mate`; mutating `mate` too early would lose the path back to `root`.
 
-**Bản sao matching:** result trả `mate.clone()`. Record Java vẫn chứa một mảng có thể bị sửa qua accessor, nên muốn API bất biến hoàn toàn trong thư viện thực tế cần thêm defensive copy khi đọc. Demo chỉ dùng result để in.
+**Matching copy:** `result` returns `mate.clone()`. A Java record still exposes an array mutable via its accessor, so a real library wanting full immutability should perform a defensive copy on read. The demo only prints `result`.
 
-**Không dùng blossomEvents làm tiêu chí đúng:** có graph chứa tam giác nhưng một lần tìm kiếm không gặp blossom nào vì đường tăng kết thúc sớm. Có graph cần co nhiều lần trong cùng hoặc nhiều BFS. Chỉ tính **cardinality và tính hợp lệ** mới xác định chất lượng matching.
+**Do not use `blossomEvents` as a correctness criterion:** a graph may contain a triangle yet a search encounters no blossom because an augmenting path finishes early. Other graphs contract multiple times in one or several BFS passes. Only **cardinality and validity** determine matching quality.
 
-## 12. Chứng minh tính đúng của thuật toán
+## 12. Proof of Algorithm Correctness
 
-Có ba tầng chứng minh.
+There are three proof layers.
 
-**Tầng 1 — Matching hợp lệ sau mỗi lần augment.** Matching ban đầu rỗng. Đường tăng là đường đơn luân phiên với hai đầu tự do. Lật cạnh trên đường tăng giữ mỗi đỉnh có đúng tối đa một mate và tăng cardinality đúng một đơn vị.
+**Layer 1 — Valid matching after every augmentation.** Initially the matching is empty. An augmenting path is a simple alternating path with two free endpoints. Flipping edges on it keeps every vertex with at most one mate and increases cardinality by exactly one.
 
-**Tầng 2 — Tìm kiếm không bỏ sót đường tăng.** Tìm đường tăng trong graph hai phía thường dựa trên cây luân phiên chẵn/lẻ. Đối với graph tổng quát, Edmonds xử lý riêng cạnh nối hai vị trí chẵn bằng **co blossom hợp lệ**. Định lý co blossom bảo toàn khả năng tồn tại đường tăng; thông tin base/parent cho phép mở/lift đường tìm được về các đỉnh gốc. Vì vậy một lần tìm kiếm đầy đủ từ gốc tự do có thể tìm được đường tăng nếu có đường tăng từ gốc đó theo matching hiện tại.
+**Layer 2 — Search misses no augmenting path.** Searching for augmenting paths in bipartite graphs relies on even/odd alternating trees. For general graphs, Edmonds handles edges between two even positions via **valid blossom contraction**. The blossom contraction theorem preserves augmenting-path existence; `base/parent` info enables lifting/expanding any found path back to original vertices. Thus a complete search from a free root finds an augmenting path whenever one exists from that root under the current matching.
 
-**Tầng 3 — Dừng đúng.** Nếu không thể tăng từ bất kỳ đỉnh tự do nào, không có đường tăng. Theo Berge, matching hiện tại maximum. Số lần tăng không vượt \(\lfloor n/2\rfloor\), vì mỗi lần thêm đúng một cạnh.
+**Layer 3 — Proper termination.** If no augmentation is possible from any free vertex, no augmenting path exists. By Berge, the current matching is maximum. The number of augmentations cannot exceed \(\lfloor n/2\rfloor\), as each adds exactly one edge.
 
-Trong ví dụ sáu đỉnh, sau hai lần augment, lần thứ ba **không thể** được suy ra chỉ từ thao tác “thêm một cạnh mới”. Co chu trình 5 đỉnh có base 4 giúp dựng đường tăng 4–2–3–1–0–5; lật cho một matching 3 cặp hợp lệ.
+In the six-vertex example, after two augmentations, the third **cannot** be found by merely "adding one new edge". Contracting the 5-vertex cycle with base 4 constructs augmenting path `4–2–3–1–0–5`; flipping gives a valid 3-pair matching.
 
-## 13. Độ phức tạp và lựa chọn thuật toán
+## 13. Complexity and Algorithm Selection
 
-Với graph **đơn** n đỉnh, m cạnh, phiên bản Edmonds blossom kiểu BFS cơ bản có cận thường dùng:
+For a **simple** graph with n vertices, m edges, basic BFS-based Edmonds blossom has the standard bound:
 
 \[
-\boxed{O(n^3)\text{ thời gian},\qquad O(n+m)\text{ bộ nhớ}.}
+\boxed{O(n^3)\text{ time},\qquad O(n+m)\text{ space}.}
 \]
 
-Mỗi lần tìm kiếm quét các cạnh, xử lý trạng thái base, tìm LCA và co blossom. Vòng ngoài có nhiều nhất O(n) lần thử gốc; các phép xử lý mảng cho blossom chiếm O(n) trong từng thao tác. Mảng `mate/parent/base/used/inBlossom` cần O(n), adjacency list cần O(n+m).
+Each search scans edges, updates `base` states, finds LCA, and contracts blossoms. The outer loop runs at most O(n) root searches; array passes for blossom handling take O(n) per operation. Arrays `mate/parent/base/used/inBlossom` take O(n), adjacency lists take O(n+m).
 
-**Graph có rất nhiều cạnh song song:** mã giữ nguyên các bản sao trong danh sách kề, nên chi phí quét phụ thuộc m thật. Cận O(n³) thường được nêu cho graph đơn hoặc sau khi **loại trùng cặp đầu mút** (khi chỉ tối đa số cặp). Với multigraph, cần kể chi phí m; cận bảo thủ có thể viết O(nm+n³) cho cách triển khai giản đơn.
+**Graphs with many parallel edges:** the code keeps duplicates in adjacency lists, so scan cost depends on actual m. The `O(n³)` bound is usually stated for simple graphs or after **deduplicating endpoint pairs** (when only maximizing pair count). For multigraphs, account for m; a conservative bound can be written `O(nm+n³)` for a straightforward implementation.
 
-So sánh:
+Comparison:
 
-| Bài toán | Thuật toán | Cận tiêu biểu |
+| Problem | Algorithm | Typical Bound |
 |---|---|---|
-| Matching số lượng trên graph hai phía | Kuhn DFS | O(VE) |
-| Matching số lượng trên graph hai phía | Hopcroft–Karp | O(E√V) |
-| Matching số lượng trên graph vô hướng tổng quát | Edmonds blossom cổ điển | O(V³) |
-| Min-cost assignment hai phía | Hungarian | O(n³) với bảng chi phí vuông |
-| Maximum-weight matching tổng quát | Weighted blossom/thuật toán chuyên biệt | Không phải mã không trọng số trong bài |
+| Cardinality matching on bipartite graphs | Kuhn DFS | `O(VE)` |
+| Cardinality matching on bipartite graphs | Hopcroft–Karp | `O(E√V)` |
+| Cardinality matching on general undirected graphs | Classic Edmonds blossom | `O(V³)` |
+| Bipartite min-cost assignment | Hungarian | `O(n³)` on square cost table |
+| General maximum-weight matching | Weighted blossom / specialized algorithm | Not the unweighted code in this lesson |
 
-Nếu graph đã được chứng minh là hai phía, Hopcroft–Karp thường thích hợp hơn. Nếu graph có chu trình lẻ, các đường tăng đơn giản thiếu xử lý blossom **không còn đầy đủ**.
+If the graph is known to be bipartite, Hopcroft–Karp is usually preferable. If the graph has odd cycles, simple augmenting paths without blossom handling **are no longer complete**.
 
-**Định lý Kőnig** — maximum matching size bằng minimum vertex cover size — chỉ đúng với graph **hai phía**. Trên tam giác, maximum matching size=1 nhưng minimum vertex cover size=2; không được dùng đẳng thức ấy để xác minh matching trên graph tổng quát.
+**Kőnig's theorem** — maximum matching size equals minimum vertex cover size — holds only for **bipartite** graphs. On a triangle, `maximum matching size=1` yet `minimum vertex cover size=2`; do not use that equality to verify matchings on general graphs.
 
-## 14. Biên và lỗi thường gặp
+## 14. Edge Cases and Common Mistakes
 
-| Trường hợp | Xử lý đúng |
+| Case | Correct Handling |
 |---|---|
-| n=0 | Matching rỗng, size 0; theo quy ước logic mọi đỉnh được ghép một cách rỗng |
-| n=1 không cạnh | Size 0; một đỉnh tự do |
-| Cạnh đơn 0–1 | Size 1 |
-| Tam giác | Size 1, không thể perfect |
-| Chu trình lẻ 5 đỉnh | Size 2 |
-| Chu trình chẵn 6 đỉnh | Có thể perfect size 3 |
-| Clique n đỉnh | Size \(\lfloor n/2\rfloor\) |
-| Đỉnh cô lập | Giữ `mate=-1` |
-| Graph nhiều thành phần | Ghép độc lập trong từng thành phần |
-| Self-loop | Bỏ qua, không là một cặp hợp lệ |
-| Cạnh song song | Không tạo hai cặp giữa cùng hai đỉnh |
-| Graph có trọng số | Nếu tối đa tổng trọng số, cần thuật toán khác |
-| Nhiều matching optimum | Có thể trả bất kỳ matching hợp lệ có size tối đa |
-| ID không thuộc 0..n-1 | Từ chối input |
-| n lẻ | Không thể có perfect matching |
+| `n=0` | Empty matching, size 0; vacuously every vertex is matched |
+| `n=1` no edges | Size 0; one free vertex |
+| Single edge `0–1` | Size 1 |
+| Triangle | Size 1, cannot be perfect |
+| 5-vertex odd cycle | Size 2 |
+| 6-vertex even cycle | Can be perfect, size 3 |
+| n-vertex clique | Size \(\lfloor n/2\rfloor\) |
+| Isolated vertex | Keeps `mate=-1` |
+| Multi-component graph | Matches independently per component |
+| Self-loop | Ignored, not a valid pair |
+| Parallel edges | Do not create two pairs between the same two vertices |
+| Weighted graph | If maximizing total weight, a different algorithm is needed |
+| Multiple optimal matchings | Can return any valid matching of maximum size |
+| ID outside `0..n-1` | Reject input |
+| Odd n | Cannot have a perfect matching |
 
-**Các bẫy cài đặt quan trọng:**
+**Important implementation traps:**
 
-1. Nhầm **maximal** với **maximum**.
-2. Không tìm đường tăng, chỉ ghép greedily.
-3. Dùng thuật toán hai phía cho graph tổng quát có chu trình lẻ.
-4. Bỏ qua mọi cạnh chẵn–chẵn trong cây luân phiên.
-5. Xem cạnh chẵn–chẵn cùng gốc là đường tăng trực tiếp.
-6. Co một chu trình lẻ **không có cấu trúc luân phiên** của matching hiện tại.
-7. Lấy base là ID nhỏ nhất thay vì **đế theo cây tìm kiếm**.
-8. Tìm LCA trên graph gốc thay vì cây BFS luân phiên.
-9. Không lưu `base` nhất quán khi có blossom lồng nhau.
-10. Quên sửa `parent` khi co, không thể mở đường tăng.
-11. Gán `used=true` cho mọi đỉnh gặp mà quên phân biệt vị trí chẵn/lẻ.
-12. Quên reset `used/parent/base` trước lần tìm đường tăng mới.
-13. Reset luôn `mate` sau mỗi BFS, làm mất matching đã xây.
-14. Chỉ cập nhật một phía `mate[u]=v`, quên `mate[v]=u`.
-15. Lật đường tăng mà không lưu mate cũ trước khi sửa.
-16. Không bỏ cạnh matching hiện tại khi xét bước unmatched từ đỉnh chẵn.
-17. Quên kiểm tra self-loop hoặc cạnh vô hướng ở cả hai chiều.
-18. Ép matching phải perfect dù graph không cho phép.
-19. Đòi hai chương trình trả **cùng các cặp** khi có nhiều nghiệm tối ưu.
-20. Dùng số sự kiện co blossom làm tiêu chí tối ưu, trong khi chỉ **augment** mới tăng size.
-21. Cho rằng Hopcroft–Karp O(E√V) dùng được cho graph có tam giác.
-22. Dùng blossom **không trọng số** cho bài tối đa hóa tổng trọng số.
-23. Áp đẳng thức matching–vertex cover của Kőnig lên graph tổng quát.
-24. Không đối chiếu với oracle độc lập trên các graph nhỏ nhiều blossom.
-25. Không để ý số cặp tối đa luôn ≤floor(n/2).
-26. Không kiểm `mate[mate[u]]==u` trên tất cả đỉnh đã ghép.
+1. Confusing **maximal** with **maximum**.
+2. Not searching for augmenting paths, matching only greedily.
+3. Using a bipartite algorithm on a general graph containing odd cycles.
+4. Skipping all even–even edges in the alternating tree.
+5. Treating a same-root even–even edge directly as an augmenting path.
+6. Contracting an odd cycle **lacking the alternating structure** of the current matching.
+7. Picking the smallest ID as base instead of **the search-tree base**.
+8. Finding LCA on the original graph instead of the alternating BFS tree.
+9. Failing to maintain `base` consistently with nested blossoms.
+10. Forgetting to adjust `parent` on contraction, breaking blossom expansion.
+11. Setting `used=true` for every seen vertex without distinguishing even/odd positions.
+12. Forgetting to reset `used/parent/base` before a new augmenting-path search.
+13. Also resetting `mate` after each BFS, erasing the built matching.
+14. Updating only one side `mate[u]=v`, forgetting `mate[v]=u`.
+15. Flipping an augmenting path without saving the old mate before mutating.
+16. Failing to skip the current matching edge when inspecting unmatched steps from an even vertex.
+17. Forgetting to check self-loops or add undirected edges in both directions.
+18. Forcing a matching to be perfect when the graph does not permit one.
+19. Demanding two programs return **the exact same pairs** when multiple optima exist.
+20. Using blossom-contraction counts as an optimality metric, when only **augment** increases size.
+21. Thinking Hopcroft–Karp `O(E√V)` works on graphs with triangles.
+22. Using **unweighted** blossom for maximizing total weight.
+23. Applying Kőnig's matching–vertex-cover equality to general graphs.
+24. Not cross-checking against an independent oracle on small graphs with multiple blossoms.
+25. Forgetting pair count is always `≤floor(n/2)`.
+26. Failing to verify `mate[mate[u]]==u` on all matched vertices.
 
-## 15. Kiểm thử độc lập bằng bitmask DP
+## 15. Independent Testing via Bitmask DP
 
-Vì Edmonds co blossom có nhiều trạng thái tương tác, kiểm thử chỉ trên tam giác hay graph hai phía là chưa đủ. Với n nhỏ (thường n≤16–20 tùy bộ nhớ), có thể xây **oracle vét cạn có ghi nhớ theo bitmask**, độc lập hoàn toàn với BFS/blossom.
+Because Edmonds' blossom contraction has many interacting states, testing only on triangles or bipartite graphs is insufficient. For small n (typically `n≤16–20` depending on memory), build a **memoized bitmask brute-force oracle**, completely independent of BFS/blossom.
 
-Gọi `opt(S)` là số cặp ghép lớn nhất trên các đỉnh còn xét thuộc tập S. Chọn đỉnh u thấp nhất trong S:
+Let `opt(S)` be the maximum number of matched pairs among vertices remaining in set S. Pick the lowest vertex u in S:
 
-- **Không ghép u:** giá trị `opt(S\{u})`.
-- **Ghép u với một v kề trong S:** giá trị `1+opt(S\{u,v})`.
+- **Leave u unmatched:** value `opt(S\{u})`.
+- **Match u with an adjacent v in S:** value `1+opt(S\{u,v})`.
 
-Lấy lớn nhất:
+Take the maximum:
 
 \[
 opt(S)=\max\left(
@@ -778,94 +778,94 @@ opt(S\setminus\{u\}),
 \right).
 \]
 
-Với S rỗng, `opt(0)=0`. Oracle này có chi phí mũ, nhưng thích hợp để xác minh **size tối ưu** trên hàng trăm đồ thị nhỏ ngẫu nhiên.
+For empty S, `opt(0)=0`. This oracle has exponential cost, yet is ideal for verifying **optimal size** across hundreds of small random graphs.
 
-Khi kiểm thử matching thuật toán trả:
+When testing the returned matching:
 
-1. `mate[u]` bằng -1 hoặc ID hợp lệ khác u.
-2. Nếu `mate[u]=v`, phải có `mate[v]=u`.
-3. Đôi u,v phải là cạnh có thật của graph.
-4. Không đỉnh nào xuất hiện ở hơn một đôi.
-5. `cardinality` bằng đúng số đôi.
+1. `mate[u]` equals `-1` or a valid ID other than u.
+2. If `mate[u]=v`, then `mate[v]=u` must hold.
+3. Pair `(u,v)` must be a real edge in the graph.
+4. No vertex appears in more than one pair.
+5. `cardinality` equals the exact pair count.
 6. `unmatched=n-2*cardinality`.
-7. `cardinality==opt(V)` của oracle trên graph nhỏ.
-8. Xáo trộn thứ tự cạnh: kết quả cụ thể có thể đổi nhưng size tối ưu không đổi.
-9. Thử graph có tam giác, chu trình 5, graph hai phía, cạnh song song, self-loop, đỉnh cô lập và nhiều blossom lồng nhau.
+7. `cardinality==opt(V)` from the oracle on small graphs.
+8. Shuffle edge order: specific pairings may change, yet optimal size stays unchanged.
+9. Test graphs with triangles, 5-cycles, bipartite graphs, parallel edges, self-loops, isolated vertices, and nested blossoms.
 
-Oracle tốt hơn việc so với một bộ matching mẫu duy nhất: trong graph có nhiều maximum matching, cặp đỉnh cụ thể có thể khác nhưng kích thước vẫn tối ưu.
+An oracle is better than comparing against a single sample matching: on graphs with multiple maximum matchings, specific pairs can differ while size remains optimal.
 
-## 16. Câu hỏi tự luyện
+## 16. Practice Questions
 
-**Bài 1.** Trên đường 0–1–2–3, matching {(1,2)} là maximal hay maximum?
+**Exercise 1.** On path `0–1–2–3`, is matching `{(1,2)}` maximal or maximum?
 
-*Đáp án:* **Maximal nhưng không maximum**. Có thể ghép {(0,1),(2,3)} với 2 cạnh.
+*Answer:* **Maximal but not maximum**. `{(0,1),(2,3)}` has 2 edges.
 
-**Bài 2.** Đường tăng có 7 cạnh làm số cặp tăng bao nhiêu?
+**Exercise 2.** By how many pairs does a 7-edge augmenting path increase the matching?
 
-*Đáp án:* **Một**. Nó có bốn cạnh chưa ghép và ba cạnh đã ghép.
+*Answer:* **One**. It has four unmatched edges and three matched edges.
 
-**Bài 3.** Không có cạnh nối trực tiếp hai đỉnh tự do đã chứng minh matching maximum chưa?
+**Exercise 3.** Does having no direct edge between two free vertices prove a matching is maximum?
 
-*Đáp án:* **Chưa**. Đường tăng có thể dài 3,5,... cạnh và đi qua các cặp đang ghép.
+*Answer:* **Not yet**. An augmenting path can have length 3, 5,... edges passing through existing matched pairs.
 
-**Bài 4.** Khi nào matching maximum theo Berge?
+**Exercise 4.** When is a matching maximum according to Berge?
 
-*Đáp án:* Khi **không tồn tại đường tăng** đối với matching hiện tại.
+*Answer:* When **no augmenting path exists** relative to the current matching.
 
-**Bài 5.** Maximum matching trên tam giác có bao nhiêu cạnh?
+**Exercise 5.** How many edges does a maximum matching on a triangle have?
 
-*Đáp án:* **1**, vì tam giác chỉ có ba đỉnh.
+*Answer:* **1**, because a triangle has only three vertices.
 
-**Bài 6.** Maximum matching trên chu trình 5 đỉnh có bao nhiêu cạnh?
+**Exercise 6.** How many edges does a maximum matching on a 5-vertex cycle have?
 
-*Đáp án:* **2**, còn một đỉnh tự do.
+*Answer:* **2**, leaving one vertex free.
 
-**Bài 7.** Trong graph sáu đỉnh của bài, sau M={(0,1),(2,3)}, gốc tự do dùng để tìm thêm đường tăng là gì?
+**Exercise 7.** In the six-vertex graph of the lesson, after `M={(0,1),(2,3)}`, what free root is used to search for another augmenting path?
 
-*Đáp án:* **4**. Đỉnh tự do còn lại là **5**.
+*Answer:* **4**. The other free vertex is **5**.
 
-**Bài 8.** Blossom lẻ xuất hiện khi xét cạnh 1–3 trên cây luân phiên gốc 4 là chu trình nào?
+**Exercise 8.** What cycle is the odd blossom appearing when inspecting edge `1–3` on the alternating tree rooted at 4?
 
-*Đáp án:* **4–0–1–3–2–4**, gồm năm cạnh luân phiên; base là **4**.
+*Answer:* **`4–0–1–3–2–4`**, consisting of five alternating edges; base is **4**.
 
-**Bài 9.** Một đường tăng từ 4 tới 5 trong ví dụ là gì?
+**Exercise 9.** What is an augmenting path from 4 to 5 in the example?
 
-*Đáp án:* **4–2–3–1–0–5**, lật được {(2,4),(1,3),(0,5)}.
+*Answer:* **`4–2–3–1–0–5`**, flipping to `{(2,4),(1,3),(0,5)}`.
 
-**Bài 10.** Khi co blossom, kích thước matching đã tăng chưa?
+**Exercise 10.** When contracting a blossom, has the matching size increased yet?
 
-*Đáp án:* **Chưa**. Co chỉ thay biểu diễn tìm kiếm; khi lật **đường tăng** mới tăng size.
+*Answer:* **Not yet**. Contraction only changes the search representation; flipping an **augmenting path** increases size.
 
-**Bài 11.** LCA dùng để tìm base blossom là LCA của cây nào?
+**Exercise 11.** Of which tree is the LCA used to find the blossom base?
 
-*Đáp án:* Của **cây luân phiên BFS hiện tại**, có xét các base đã co, không phải cây gốc tùy ý của graph.
+*Answer:* The **current alternating BFS tree**, accounting for already-contracted bases, not an arbitrary rooted tree of the graph.
 
-**Bài 12.** Vì sao Hopcroft–Karp không cần co blossom?
+**Exercise 12.** Why doesn't Hopcroft–Karp need blossom contraction?
 
-*Đáp án:* Vì graph hai phía **không có chu trình lẻ**.
+*Answer:* Because bipartite graphs **have no odd cycles**.
 
-**Bài 13.** Graph có một tam giác và một cạnh độc lập, thêm hai đỉnh cô lập. Matching maximum bao nhiêu cạnh?
+**Exercise 13.** A graph has one triangle, one independent edge, and two isolated vertices. How many edges in a maximum matching?
 
-*Đáp án:* **2**, một cạnh từ tam giác và cạnh độc lập.
+*Answer:* **2**, one edge from the triangle and the independent edge.
 
-**Bài 14.** Graph có 9 đỉnh có thể có 5 cạnh ghép không?
+**Exercise 14.** Can a 9-vertex graph have 5 matched edges?
 
-*Đáp án:* **Không**. Mỗi cạnh dùng hai đỉnh, nên tối đa floor(9/2)=4.
+*Answer:* **No**. Each edge uses two vertices, so at most `floor(9/2)=4`.
 
-**Bài 15.** Hai cạnh song song 0–1 có cho hai cặp ghép khác nhau cùng lúc không?
+**Exercise 15.** Do two parallel edges `0–1` give two different matched pairs simultaneously?
 
-*Đáp án:* **Không**, cả hai dùng chung hai đỉnh.
+*Answer:* **No**, both share the same two vertices.
 
-**Bài 16.** Self-loop 2–2 có là cạnh của matching theo nghĩa ghép hai đỉnh phân biệt không?
+**Exercise 16.** Is a self-loop `2–2` a matching edge in the sense of pairing two distinct vertices?
 
-*Đáp án:* **Không**, bản mã bỏ self-loop.
+*Answer:* **No**, the code ignores self-loops.
 
-**Bài 17.** Edmonds blossom không trọng số tối ưu tổng trọng số ghép cặp được không?
+**Exercise 17.** Does unweighted Edmonds blossom optimize total matching weight?
 
-*Đáp án:* **Không bảo đảm**. Nó chỉ tối đa **số cạnh**; bài có trọng số cần thuật toán riêng.
+*Answer:* **Not guaranteed**. It only maximizes **edge count**; weighted problems need a separate algorithm.
 
-**Bài 18.** Cách kiểm tra tối ưu độc lập cho graph n rất nhỏ là gì?
+**Exercise 18.** How do you independently verify optimality on graphs with very small n?
 
-*Đáp án:* **Bitmask DP/vét cạn**, thử bỏ một đỉnh không ghép hoặc ghép nó với một hàng xóm còn lại, rồi lấy max.
+*Answer:** **Bitmask DP / brute force**, trying leaving a vertex unmatched or matching it with a remaining neighbor, and taking the max.
 
-**Tổng kết:** Matching maximum trên **đồ thị vô hướng tổng quát** dựa vào **định lý Berge** và việc tìm **đường tăng**. Chu trình lẻ luân phiên (**blossom**) phát sinh khi các nhánh chẵn của một cây tìm kiếm gặp nhau; chỉ dùng BFS hai phía có thể bỏ sót đường tăng. Edmonds tìm **base**, **co blossom**, tiếp tục tìm kiếm và **mở** đường tăng trên đỉnh gốc để lật matching. Cài đặt Java 17 minh họa ghép cặp hoàn hảo 3 cạnh nhờ một lần co blossom, hỗ trợ graph không liên thông, tam giác, chu trình lẻ, self-loop và cạnh song song. Với đồ thị đơn, phiên bản cổ điển thường có cận **O(V³)**.
+**Summary:** Maximum matching on **general undirected graphs** rests on **Berge's lemma** and finding **augmenting paths**. Odd alternating cycles (**blossoms**) arise when even branches of one search tree meet; plain bipartite BFS can miss augmenting paths. Edmonds finds the **base**, **contracts the blossom**, continues searching, and **expands** the augmenting path back onto original vertices to flip the matching. The Java 17 implementation illustrates a 3-edge perfect matching enabled by one blossom contraction, supporting disconnected graphs, triangles, odd cycles, self-loops, and parallel edges. On simple graphs, the classic version typically has an **`O(V³)`** bound.

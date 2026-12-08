@@ -1,35 +1,35 @@
-# Gửi lời chào và khởi tạo trạng thái kết nối
+# Sending a Greeting and Initializing Connection State
 
-Khi TCP server chấp nhận một client mới, Netty tạo một **child Channel** đại diện cho kết nối đó. Đây là thời điểm thích hợp để khởi tạo trạng thái riêng cho connection, chuẩn bị metadata cần thiết và gửi một lời chào theo giao thức ứng dụng. Nếu làm đúng ở lifecycle event, server có thể bảo đảm mỗi connection có một trạng thái rõ ràng, greeting được gửi đúng thứ tự và tài nguyên được dọn khi kết nối kết thúc.
+When a TCP server accepts a new client, Netty creates a **child Channel** representing that connection. This is the right moment to initialize per-connection state, prepare necessary metadata, and send a greeting according to the application protocol. Done properly at the lifecycle event, the server ensures every connection has explicit state, the greeting is sent in the right order, and resources are cleaned up when the connection ends.
 
-Trong Netty, sự kiện thường dùng để bắt đầu công việc này là `channelActive`. Nó báo rằng Channel đã active ở tầng transport; với TCP server, handler của child Channel có thể nhận sự kiện này sau khi socket được chấp nhận và kết nối đã sẵn sàng. Handler có thể lưu state vào `Channel.attr`, sau đó gọi `writeAndFlush` để gửi greeting. Khi connection đóng, `channelInactive` là nơi thích hợp để ghi nhận kết thúc phiên và xóa state gắn với Channel.
+In Netty, the event commonly used to kick off this work is `channelActive`. It signals that the Channel is active at the transport layer; for a TCP server, the child Channel's handler receives this event after the socket is accepted and the connection is ready. The handler can store state in `Channel.attr`, then call `writeAndFlush` to send the greeting. When the connection closes, `channelInactive` is the proper place to record session termination and remove state attached to the Channel.
 
-Bài thuộc chương **TCP server** trong module `RUNTIME_NETWORK_ENGINE_NETTY`. Module tập trung xây dựng client/server mạng bất đồng bộ với Netty, hiểu `EventLoop`, `Channel`, pipeline handler, codec và transport TCP/UDP; rèn kỹ năng quản lý `ByteBuf`, reference counting, backpressure, TLS, kiểm thử `EmbeddedChannel` và tránh chặn event loop. Trọng tâm bài là **gửi lời chào và khởi tạo trạng thái kết nối**.
+This lesson belongs to the **TCP server** chapter in module `RUNTIME_NETWORK_ENGINE_NETTY`. The module focuses on building asynchronous network clients/servers with Netty, understanding `EventLoop`, `Channel`, pipeline handlers, codecs, and TCP/UDP transports; practicing `ByteBuf` management, reference counting, backpressure, TLS, `EmbeddedChannel` testing, and avoiding blocking the event loop. The lesson focuses on **sending a greeting and initializing connection state**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt Channel của server listener với child Channel đại diện cho từng TCP client.
-2. Giải thích vai trò của `channelRegistered`, `channelActive`, `channelInactive` và `channelUnregistered`.
-3. Khởi tạo state riêng cho mỗi connection trong `channelActive`.
-4. Lưu state bằng `AttributeKey`/`Channel.attr` và hiểu lifetime của dữ liệu.
-5. Gửi greeting bằng `writeAndFlush`, xử lý `ChannelFuture` và đóng Channel khi write thất bại.
-6. Sắp xếp pipeline đúng để greeting String đi qua encoder trước khi tới socket.
-7. Hiểu rằng outbound event đi ngược pipeline và chọn đúng `ChannelHandlerContext` khi write.
-8. Giữ mutable connection state trên EventLoop của Channel, tránh race khi thread khác truy cập.
-9. Dọn state ở `channelInactive` và không giữ ByteBuf/tài nguyên ngoài vòng đời connection.
-10. Xử lý trường hợp greeting phải chờ TLS handshake.
-11. Kiểm thử greeting, state isolation và cleanup bằng `EmbeddedChannel`.
+1. Distinguish the server listener Channel from child Channels representing individual TCP clients.
+2. Explain the roles of `channelRegistered`, `channelActive`, `channelInactive`, and `channelUnregistered`.
+3. Initialize per-connection state in `channelActive`.
+4. Store state with `AttributeKey`/`Channel.attr` and understand data lifetime.
+5. Send a greeting with `writeAndFlush`, handle `ChannelFuture`, and close the Channel when writes fail.
+6. Order the pipeline properly so the greeting String passes through the encoder before reaching the socket.
+7. Understand that outbound events traverse backward through the pipeline and choose the right `ChannelHandlerContext` when writing.
+8. Keep mutable connection state on the Channel's EventLoop, avoiding races when accessed by other threads.
+9. Clean up state in `channelInactive` and avoid holding ByteBuf/resources beyond the connection lifetime.
+10. Handle cases where the greeting must wait for the TLS handshake.
+11. Test greeting, state isolation, and cleanup using `EmbeddedChannel`.
 
-**Tiền đề:** Java căn bản, `ServerBootstrap`, `EventLoopGroup`, `ChannelPipeline`, inbound/outbound handler và `ChannelFuture`. Ví dụ sử dụng Netty 4.x và JUnit 5.
+**Prerequisites:** Basic Java, `ServerBootstrap`, `EventLoopGroup`, `ChannelPipeline`, inbound/outbound handlers, and `ChannelFuture`. Examples use Netty 4.x and JUnit 5.
 
-## 2. Server listener và child Channel
+## 2. Server Listener and Child Channels
 
-TCP server thường có hai nhóm Channel khác nhau:
+A TCP server typically has two different groups of Channels:
 
-- **Server Channel** (parent/listener): bind địa chỉ và port, nhận yêu cầu kết nối mới.
-- **Child Channel**: đại diện cho một kết nối TCP cụ thể sau khi server accept client.
+- **Server Channel** (parent/listener): binds an address and port, receives new connection requests.
+- **Child Channel**: represents a specific TCP connection after the server accepts a client.
 
 ~~~mermaid
 flowchart TD
@@ -41,7 +41,7 @@ flowchart TD
     ChildB --> StateB["ConnectionState B"]
 ~~~
 
-Trong `ServerBootstrap`, `childHandler` cấu hình pipeline cho mỗi child Channel. Vì vậy, greeting và trạng thái phiên thường được cài trong handler của child Channel, không phải handler của parent listener.
+In `ServerBootstrap`, `childHandler` configures the pipeline for each child Channel. Therefore, greetings and session state are normally installed in the child Channel's handlers, not the parent listener's handlers.
 
 ~~~java
 ServerBootstrap bootstrap = new ServerBootstrap()
@@ -50,16 +50,16 @@ ServerBootstrap bootstrap = new ServerBootstrap()
     .childHandler(new ChannelInitializer<SocketChannel>() {
         @Override
         protected void initChannel(SocketChannel ch) {
-            // Pipeline riêng cho từng kết nối TCP được accept.
+            // Separate pipeline for each accepted TCP connection.
         }
     });
 ~~~
 
-`ChannelInitializer` được Netty sử dụng để cấu hình pipeline cho Channel mới. Mỗi child Channel có pipeline riêng, do đó có thể tạo một handler instance riêng cho mỗi kết nối nếu handler giữ state cục bộ.
+`ChannelInitializer` is used by Netty to configure the pipeline for a new Channel. Each child Channel has its own pipeline, so a separate handler instance can be created for each connection if the handler holds local state.
 
-### 2.1. Không lưu trạng thái client trong một field dùng chung
+### 2.1. Do Not Store Client State in a Shared Field
 
-Ví dụ sai:
+Incorrect example:
 
 ~~~java
 final class BadConnectionHandler extends ChannelInboundHandlerAdapter {
@@ -72,38 +72,38 @@ final class BadConnectionHandler extends ChannelInboundHandlerAdapter {
 }
 ~~~
 
-Nếu handler này được chia sẻ giữa nhiều Channel, giá trị `currentClientId` của client này có thể ghi đè client khác. Ngay cả khi một handler instance được tạo riêng mỗi Channel, việc dùng field handler vẫn buộc lifecycle state phụ thuộc vào lifecycle của handler instance. Với state gắn với connection, `Channel.attr` thể hiện quan hệ rõ hơn.
+If this handler is shared across multiple Channels, one client's `currentClientId` value can overwrite another's. Even when a separate handler instance is created per Channel, using a handler field ties state lifecycle to the handler instance lifecycle. For connection-scoped state, `Channel.attr` expresses that relationship more clearly.
 
-**Không gắn `@Sharable` cho một handler có mutable field theo connection.** Một sharable handler phải an toàn khi nhiều Channel gọi đồng thời; không được đặt session state của từng client trong field của handler dùng chung.
+**Do not annotate a handler with `@Sharable` if it has mutable per-connection fields.** A sharable handler must be safe when invoked concurrently by multiple Channels; never place per-client session state in fields of a shared handler.
 
-## 3. Lifecycle events cần biết
+## 3. Lifecycle Events to Know
 
-Một TCP child Channel đi qua một chuỗi sự kiện lifecycle. Thứ tự chính xác có thể phụ thuộc transport và trạng thái đăng ký, nhưng các ý nghĩa sau cần phân biệt:
+A TCP child Channel goes through a sequence of lifecycle events. Exact ordering may depend on transport and registration state, but the following meanings must be distinguished:
 
-| Event | Ý nghĩa | Dùng cho greeting/state? |
+| Event | Meaning | Use for greeting/state? |
 | --- | --- | --- |
-| `channelRegistered` | Channel đã đăng ký với EventLoop | Thường chưa phải lúc gửi greeting; socket có thể chưa active |
-| `channelActive` | Channel đã active ở transport | Thời điểm phổ biến để khởi tạo connection state và bắt đầu protocol |
-| `channelRead` | Có inbound data | Xử lý request/message sau khi framing/decoding |
-| `channelWritabilityChanged` | Trạng thái writable thay đổi theo outbound watermarks | Điều tiết producer/backpressure |
-| `channelInactive` | Channel không còn active | Kết thúc phiên, cleanup state |
-| `channelUnregistered` | Channel không còn đăng ký với EventLoop | Lifecycle registration kết thúc; không thay cho cleanup logic |
+| `channelRegistered` | Channel is registered with an EventLoop | Usually not the time to send a greeting; socket may not be active yet |
+| `channelActive` | Channel is active at the transport layer | Common point to initialize connection state and start the protocol |
+| `channelRead` | Inbound data available | Process request/message after framing/decoding |
+| `channelWritabilityChanged` | Writable status changed according to outbound watermarks | Throttle producer/backpressure |
+| `channelInactive` | Channel is no longer active | End session, clean up state |
+| `channelUnregistered` | Channel is no longer registered with the EventLoop | Registration lifecycle ends; not a substitute for cleanup logic |
 
-### 3.1. Vì sao không gửi greeting trong channelRegistered?
+### 3.1. Why Not Send the Greeting in channelRegistered?
 
-`channelRegistered` báo rằng Channel đã gắn với một EventLoop. Nó không đồng nghĩa socket đã active và có thể truyền dữ liệu ứng dụng. Với TCP, `channelActive` là tín hiệu phù hợp hơn để bắt đầu giao tiếp.
+`channelRegistered` signals that the Channel has been attached to an EventLoop. It does not mean the socket is active and ready to transmit application data. For TCP, `channelActive` is the more appropriate signal to begin communication.
 
-### 3.2. channelActive không đồng nghĩa TLS handshake hoàn tất
+### 3.2. channelActive Does Not Mean TLS Handshake Is Complete
 
-Khi dùng TLS, TCP socket có thể active trước khi TLS handshake hoàn tất. Nếu gửi greeting plaintext hoặc gửi application data trước handshake, pipeline có thể mã hóa/đệm theo cách không phù hợp với protocol mong muốn. Với TLS, cần chờ `SslHandler.handshakeFuture()` thành công rồi mới gửi greeting ứng dụng; phần 12 trình bày cách làm.
+When using TLS, the TCP socket may become active before the TLS handshake finishes. Sending a plaintext greeting or application data before the handshake may cause the pipeline to encrypt/buffer it in a way inconsistent with the intended protocol. With TLS, wait for `SslHandler.handshakeFuture()` to succeed before sending the application greeting; Section 12 shows how.
 
-### 3.3. channelInactive là ranh giới kết thúc connection
+### 3.3. channelInactive Is the Connection Termination Boundary
 
-Khi peer đóng kết nối hoặc server chủ động close, Channel phát `channelInactive` nếu trước đó đã active. Đây là lúc ghi nhận thời lượng phiên, số request, lý do kết thúc nếu có và xóa state gắn với Channel. `channelUnregistered` có thể đến sau đó; đừng dựa vào nó để giữ state cho một connection đã inactive.
+When the peer closes the connection or the server actively closes, the Channel emits `channelInactive` if it was previously active. This is the moment to record session duration, request counts, termination reason if any, and remove state attached to the Channel. `channelUnregistered` may arrive afterward; do not rely on it to keep state alive for an already inactive connection.
 
-## 4. Lưu trạng thái riêng bằng Channel.attr
+## 4. Storing Per-Connection State with Channel.attr
 
-Netty cung cấp `AttributeKey<T>` và `Channel.attr(key)` để gắn một giá trị vào từng Channel. Key nên được khai báo `static final`, còn value được tạo riêng cho mỗi connection.
+Netty provides `AttributeKey<T>` and `Channel.attr(key)` to attach a value to each Channel. The key should be declared `static final`, while values are created separately per connection.
 
 ~~~java
 import io.netty.util.AttributeKey;
@@ -112,10 +112,10 @@ static final AttributeKey<ConnectionState> CONNECTION_STATE =
     AttributeKey.valueOf("runtime.netty.connectionState");
 ~~~
 
-Mỗi Channel có một attribute map. Cùng một key được dùng cho nhiều Channel nhưng value của mỗi Channel độc lập:
+Each Channel has an attribute map. The same key is used across multiple Channels, yet each Channel's value is independent:
 
 ~~~text
-AttributeKey CONNECTION_STATE (một key dùng chung)
+AttributeKey CONNECTION_STATE (one shared key)
        |
        +---- Channel A.attr(key) -> ConnectionState A
        |
@@ -124,7 +124,7 @@ AttributeKey CONNECTION_STATE (một key dùng chung)
        +---- Channel C.attr(key) -> ConnectionState C
 ~~~
 
-### 4.1. Một ConnectionState nhỏ
+### 4.1. A Small ConnectionState
 
 ~~~java
 final class ConnectionState {
@@ -145,42 +145,42 @@ final class ConnectionState {
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- `connectionId` là ID nội bộ để correlation/log; nó **không phải credential** và không xác thực client.
-- `openedAtNanos` dùng đồng hồ monotonic để tính thời lượng.
-- `lastActivityNanos` và `requestsReceived` là metrics theo connection.
-- `greetingQueued` ngăn gửi greeting lặp lại.
-- `greetingWriteSucceeded` ghi nhận kết quả write local.
+- `connectionId` is an internal ID for correlation/logging; it is **not a credential** and does not authenticate the client.
+- `openedAtNanos` uses a monotonic clock to compute duration.
+- `lastActivityNanos` and `requestsReceived` are per-connection metrics.
+- `greetingQueued` prevents sending duplicate greetings.
+- `greetingWriteSucceeded` records the local write result.
 
-Dùng `System.nanoTime()` để đo thời lượng vì đồng hồ monotonic không bị điều chỉnh theo giờ hệ thống. Nếu cần timestamp để log, lưu thêm `Instant.now()`; không dùng wall clock để đo elapsed time.
+Use `System.nanoTime()` to measure duration because a monotonic clock is immune to system wall-clock adjustments. If timestamps are needed for logs, store `Instant.now()` additionally; do not use a wall clock to measure elapsed time.
 
-### 4.2. AttributeKey phải được tạo một lần
+### 4.2. AttributeKey Must Be Created Once
 
-Không tạo key mới ở mỗi request:
+Do not create a new key on every request:
 
 ~~~java
-// Không nên: tạo key động theo mỗi message.
+// Avoid: dynamically creating a key per message.
 AttributeKey<ConnectionState> key =
     AttributeKey.valueOf("connection-" + requestId);
 ~~~
 
-Dùng một `static final AttributeKey` cho loại state và value riêng cho từng Channel. Điều này giúp tránh tạo key động không cần thiết và giữ schema attribute dễ kiểm soát.
+Use a single `static final AttributeKey` for the state type and a separate value per Channel. This avoids unnecessary dynamic key creation and keeps the attribute schema controllable.
 
-### 4.3. Channel.attr không làm mutable object tự thread-safe
+### 4.3. Channel.attr Does Not Automatically Make Mutable Objects Thread-Safe
 
-Attribute map là nơi gắn dữ liệu với Channel; điều đó **không làm mọi field bên trong ConnectionState tự an toàn khi nhiều thread cùng sửa**. Quy ước đơn giản là:
+The attribute map attaches data to a Channel; that **does not make fields inside ConnectionState automatically safe when mutated concurrently by multiple threads**. A simple convention is:
 
-- Handler của một Channel xử lý các event tuần tự trên EventLoop gắn với Channel.
-- Mutable state chỉ được đọc/ghi trên EventLoop đó.
-- Nếu thread ngoài cần thay đổi state hoặc gửi command, chuyển công việc về EventLoop bằng `ctx.executor().execute(...)`.
-- Nếu cần chia sẻ metrics ra ngoài, xuất immutable snapshot hoặc dùng cơ chế đồng bộ/atomic phù hợp.
+- A Channel's handlers process events sequentially on the EventLoop bound to the Channel.
+- Mutable state is only read/written on that EventLoop.
+- If an external thread needs to mutate state or issue commands, dispatch the work onto the EventLoop via `ctx.executor().execute(...)`.
+- If metrics need to be shared externally, export immutable snapshots or use appropriate synchronization/atomics.
 
-Không đưa `ByteBuf` vào ConnectionState nếu không có nhu cầu và ownership rõ ràng; một buffer bị giữ lâu trong attribute có thể làm memory sống vượt thời gian cần thiết.
+Do not place a `ByteBuf` inside ConnectionState without clear need and ownership; a buffer held long-term in an attribute can keep memory alive longer than necessary.
 
-## 5. Gửi greeting trong channelActive
+## 5. Sending the Greeting in channelActive
 
-Handler có thể tạo state rồi gửi một greeting cho client:
+A handler can create state and then send a greeting to the client:
 
 ~~~java
 import io.netty.channel.ChannelFutureListener;
@@ -219,49 +219,49 @@ final class GreetingHandler extends ChannelInboundHandlerAdapter {
                         future.isSuccess();
 
                     if (!future.isSuccess()) {
-                        // Có thể ghi metric/log cause đã được lọc.
+                        // Can record metric/filtered cause log.
                         ctx.close();
                     }
                 });
         }
 
-        // Handler phía sau nhận channelActive sau khi state đã sẵn sàng
-        // và greeting đã được đưa vào outbound pipeline.
+        // Downstream handlers receive channelActive after state is ready
+        // and the greeting has been queued into the outbound pipeline.
         ctx.fireChannelActive();
     }
 }
 ~~~
 
-### 5.1. Tại sao khởi tạo state trước khi gửi?
+### 5.1. Why Initialize State Before Sending?
 
-Thứ tự có chủ đích:
+The order is intentional:
 
-1. Đọc attribute để xem state đã tồn tại chưa.
-2. Tạo state nếu chưa có.
-3. Đánh dấu greeting đã được đưa vào outbound pipeline.
-4. Gọi `writeAndFlush`.
-5. Đăng ký listener để xử lý kết quả ghi.
-6. Propagate `channelActive` cho handler phía sau.
+1. Read the attribute to see if state already exists.
+2. Create state if absent.
+3. Mark that the greeting has been placed into the outbound pipeline.
+4. Call `writeAndFlush`.
+5. Register a listener to handle the write result.
+6. Propagate `channelActive` to downstream handlers.
 
-Nhờ đó, handler sau nhận lifecycle event có thể đọc state đã khởi tạo. Cờ `greetingQueued` cũng giúp handler tránh enqueue greeting lần nữa nếu logic bị gọi lại trong một tình huống đặc biệt hoặc test phát lại event.
+Thus, downstream handlers receiving the lifecycle event can read the initialized state. The `greetingQueued` flag also prevents the handler from enqueueing the greeting again if logic is re-invoked in a special scenario or a test replays events.
 
-### 5.2. WriteFuture báo điều gì?
+### 5.2. What Does WriteFuture Report?
 
-`writeAndFlush` trả về `ChannelFuture`. Khi future hoàn tất thành công, thao tác ghi đã hoàn tất theo hợp đồng local của Netty/transport. Điều đó **không chứng minh ứng dụng client đã đọc greeting hoặc xử lý nó**. Nếu protocol cần xác nhận client nhận và sẵn sàng, hãy định nghĩa một message ACK ở tầng ứng dụng.
+`writeAndFlush` returns a `ChannelFuture`. When the future succeeds, the write operation has completed per Netty/transport's local contract. That **does not prove the client application has read or processed the greeting**. If the protocol needs confirmation that the client received and is ready, define an application-layer ACK message.
 
-### 5.3. Không gọi sync/await trong EventLoop
+### 5.3. Do Not Call sync/await Inside the EventLoop
 
-Không viết:
+Do not write:
 
 ~~~java
 ctx.writeAndFlush("WELCOME\r\n").sync();
 ~~~
 
-`channelActive` chạy trên EventLoop. Gọi `sync()`/`await()` ở đây có thể chặn EventLoop, trì hoãn xử lý các Channel khác được gắn với cùng loop và có nguy cơ deadlock. Dùng listener để xử lý thành công/thất bại bất đồng bộ.
+`channelActive` runs on the EventLoop. Calling `sync()`/`await()` here can block the EventLoop, delay processing of other Channels bound to the same loop, and risk deadlock. Use listeners to handle success/failure asynchronously.
 
-## 6. Outbound pipeline đi theo chiều ngược
+## 6. Outbound Pipeline Flows Backward
 
-Pipeline có thứ tự handler:
+Pipeline handler order:
 
 ~~~text
 HEAD
@@ -277,40 +277,40 @@ ProtocolErrorHandler
 TAIL
 ~~~
 
-Inbound event đi từ HEAD về TAIL. Outbound write đi từ context hiện tại ngược về HEAD:
+Inbound events flow from HEAD to TAIL. Outbound writes flow from the current context backward toward HEAD:
 
 ~~~mermaid
 flowchart TD
     App["GreetingHandler / CommandHandler"] --> Enc["StringEncoder"]
-    Enc --> Frame["Các outbound handler trước đó"]
+    Enc --> Frame["Preceding outbound handlers"]
     Frame --> Socket["Socket transport"]
 ~~~
 
-Trong pipeline ở trên, `StringEncoder` đứng **trước** `GreetingHandler`. Khi GreetingHandler gọi `ctx.writeAndFlush(String)`, outbound traversal đi về HEAD và gặp StringEncoder để chuyển String thành ByteBuf.
+In the pipeline above, `StringEncoder` sits **before** `GreetingHandler`. When GreetingHandler calls `ctx.writeAndFlush(String)`, outbound traversal moves toward HEAD and hits StringEncoder to convert the String into a ByteBuf.
 
-Nếu encoder đặt sau GreetingHandler, lệnh `ctx.writeAndFlush` từ context của GreetingHandler sẽ không đi ngược qua encoder đó. Đây là nguyên nhân phổ biến khiến một String outbound không được encode như mong đợi.
+If the encoder were placed after GreetingHandler, `ctx.writeAndFlush` called from GreetingHandler's context would not travel backward through that encoder. This is a common reason an outbound String fails to get encoded as expected.
 
-### 6.1. ctx.write và channel.write bắt đầu ở đâu?
+### 6.1. Where Do ctx.write and channel.write Start?
 
-- `ctx.write(msg)` bắt đầu outbound traversal từ handler context hiện tại, đi về HEAD.
-- `ctx.channel().write(msg)` bắt đầu từ cuối pipeline (TAIL), đi ngược về HEAD.
-- `ctx.writeAndFlush(msg)` kết hợp write và flush từ context hiện tại.
-- `channel.writeAndFlush(msg)` bắt đầu từ Channel pipeline.
+- `ctx.write(msg)` starts outbound traversal from the current handler context, moving toward HEAD.
+- `ctx.channel().write(msg)` starts from the end of the pipeline (TAIL), moving backward toward HEAD.
+- `ctx.writeAndFlush(msg)` combines write and flush from the current context.
+- `channel.writeAndFlush(msg)` starts from the Channel pipeline.
 
-Chọn đúng API giúp kiểm soát handler nào được đi qua. Trong ví dụ GreetingHandler, encoder nằm trước handler nên `ctx.writeAndFlush` là lựa chọn phù hợp.
+Choosing the right API controls which handlers are traversed. In the GreetingHandler example, the encoder is before the handler, so `ctx.writeAndFlush` is the appropriate choice.
 
-## 7. Pipeline TCP server hoàn chỉnh
+## 7. Complete TCP Server Pipeline
 
-Ta dùng một protocol dòng đơn giản:
+We use a simple line protocol:
 
-- Client kết nối.
-- Server gửi `WELCOME <connectionId>\r\n`.
-- Client gửi `PING\r\n`.
-- Server trả `PONG\r\n`.
-- Client gửi `QUIT\r\n`.
-- Server trả `BYE\r\n` rồi đóng Channel.
+- Client connects.
+- Server sends `WELCOME <connectionId>\r\n`.
+- Client sends `PING\r\n`.
+- Server replies `PONG\r\n`.
+- Client sends `QUIT\r\n`.
+- Server replies `BYE\r\n` and then closes the Channel.
 
-Pipeline dùng `LineBasedFrameDecoder` để tách dòng, `StringDecoder` để giải mã inbound bytes và `StringEncoder` để encode outbound String.
+The pipeline uses `LineBasedFrameDecoder` to split lines, `StringDecoder` to decode inbound bytes, and `StringEncoder` to encode outbound Strings.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -392,7 +392,7 @@ public final class GreetingTcpServer {
 
         @Override
         public void channelInactive(ChannelHandlerContext ctx) {
-            // Cho handler phía sau quan sát event trước khi state bị xóa.
+            // Let downstream handlers observe the event before removing state.
             ctx.fireChannelInactive();
 
             ConnectionState state =
@@ -402,8 +402,8 @@ public final class GreetingTcpServer {
                 long lifetimeNanos =
                     System.nanoTime() - state.openedAtNanos;
 
-                // Ghi metrics: requestsReceived, lifetimeNanos,
-                // greetingWriteSucceeded. Không log payload/secret.
+                // Record metrics: requestsReceived, lifetimeNanos,
+                // greetingWriteSucceeded. Do not log payloads/secrets.
             }
         }
     }
@@ -419,7 +419,7 @@ public final class GreetingTcpServer {
                 ctx.channel().attr(STATE_KEY).get();
 
             if (state == null) {
-                // Không có state nghĩa là lifecycle chưa sẵn sàng.
+                // Missing state means lifecycle is not ready.
                 ctx.close();
                 return;
             }
@@ -446,7 +446,7 @@ public final class GreetingTcpServer {
         @Override
         public void exceptionCaught(
                 ChannelHandlerContext ctx, Throwable cause) {
-            // Phân loại/ghi metric có giới hạn trong ứng dụng thật.
+            // Classify/record bounded metrics in real applications.
             ctx.close();
         }
     }
@@ -484,7 +484,7 @@ public final class GreetingTcpServer {
                     }
                 });
 
-            // Chờ bind trên main thread, không phải EventLoop.
+            // Wait for bind on the main thread, not an EventLoop.
             Channel server = bootstrap.bind("127.0.0.1", 9000)
                 .sync()
                 .channel();
@@ -501,7 +501,7 @@ public final class GreetingTcpServer {
 }
 ~~~
 
-### 7.1. Đường đi của một connection
+### 7.1. Path of a Connection
 
 ~~~mermaid
 sequenceDiagram
@@ -513,33 +513,33 @@ sequenceDiagram
 
     C->>S: TCP connect
     S->>H: child Channel channelActive
-    H->>A: tạo ConnectionState
+    H->>A: create ConnectionState
     H->>C: WELCOME id
     H->>B: fireChannelActive
     C->>B: PING
-    B->>A: lấy state, tăng request count
+    B->>A: read state, increment request count
     B->>C: PONG
     C->>B: QUIT
     B->>C: BYE
     B->>S: close Channel
-    S->>A: channelInactive, xóa state
+    S->>A: channelInactive, clear state
 ~~~
 
-### 7.2. Vì sao đặt GreetingHandler trước CommandHandler?
+### 7.2. Why Place GreetingHandler Before CommandHandler?
 
-Inbound event đi từ HEAD đến TAIL, nên GreetingHandler nhận `channelActive` trước CommandHandler. Nó khởi tạo state và đưa greeting vào outbound trước khi propagate active event. Khi CommandHandler nhận event hoặc request sau đó, state đã tồn tại.
+Inbound events flow from HEAD to TAIL, so GreetingHandler receives `channelActive` before CommandHandler. It initializes state and queues the greeting outbound before propagating the active event. When CommandHandler later receives events or requests, the state already exists.
 
-Outbound event đi ngược. Từ GreetingHandler hoặc CommandHandler, write đi qua `StringEncoder` nằm trước chúng rồi tới transport.
+Outbound events travel in reverse. From either GreetingHandler or CommandHandler, writes pass through `StringEncoder` located upstream before reaching the transport.
 
-### 7.3. Giới hạn của ví dụ line protocol
+### 7.3. Limitations of the Line Protocol Example
 
-Ví dụ dùng `LineBasedFrameDecoder(1024, true, true)` để giới hạn một dòng ở 1024 byte và bỏ delimiter. `StringDecoder` minh họa UTF-8 tiện dụng; protocol production có yêu cầu strict malformed UTF-8 nên dùng decoder có chính sách `CodingErrorAction.REPORT`. Server cũng cần idle timeout, giới hạn connection/request và backpressure khi chạy dưới tải thật.
+The example uses `LineBasedFrameDecoder(1024, true, true)` to cap a line at 1024 bytes and strip delimiters. `StringDecoder` demonstrates UTF-8 conveniently; production protocols requiring strict malformed UTF-8 rejection should use a decoder configured with `CodingErrorAction.REPORT`. The server also needs idle timeouts, connection/request limits, and backpressure under real load.
 
-## 8. Khởi tạo state đúng một lần
+## 8. Initializing State Exactly Once
 
-`channelActive` thông thường chỉ phát một lần trong lifecycle của Channel. Dù vậy, handler nên có logic idempotent nếu nó có thể được tái sử dụng, test phát event lại hoặc nhiều thành phần cùng tham gia khởi tạo.
+`channelActive` normally fires once in a Channel's lifecycle. Still, handlers should be idempotent in case they are reused, tests replay events, or multiple components participate in initialization.
 
-Một cách là kiểm tra attribute trước khi tạo:
+One way is checking the attribute before creating:
 
 ~~~java
 ConnectionState state = channel.attr(STATE_KEY).get();
@@ -550,7 +550,7 @@ if (state == null) {
 }
 ~~~
 
-Một lựa chọn khác là `Attribute.setIfAbsent`:
+Another option is `Attribute.setIfAbsent`:
 
 ~~~java
 ConnectionState candidate =
@@ -563,26 +563,26 @@ ConnectionState state =
     existing == null ? candidate : existing;
 ~~~
 
-`setIfAbsent` trả về value cũ nếu đã tồn tại; nếu chưa có thì cài candidate và trả `null`. Cần lưu ý candidate có thể được tạo nhưng không được dùng trong race; trong thiết kế per-Channel EventLoop bình thường, initialization handler thường tuần tự, nhưng API này hữu ích khi nhiều nguồn có thể khởi tạo cùng attribute.
+`setIfAbsent` returns the old value if already present; otherwise it sets `candidate` and returns `null`. Note that `candidate` may be instantiated and discarded under a race; in normal per-Channel EventLoop designs, handler initialization is sequential, but this API is helpful when multiple sources may initialize the same attribute.
 
-**Không tạo nhiều state khác nhau cho cùng một connection** vì mỗi handler nghĩ mình đang sở hữu một session riêng. Hãy có một key, một lifecycle owner và một quy ước cập nhật.
+**Do not create multiple disparate states for the same connection** because each handler thinks it owns a separate session. Have one key, one lifecycle owner, and one update convention.
 
-## 9. State thuộc Channel hay thuộc handler?
+## 9. State Belonging to the Channel vs. Belonging to the Handler
 
-Có hai cách phổ biến:
+There are two common approaches:
 
-| Cách lưu | Ưu điểm | Rủi ro/giới hạn |
+| Storage approach | Advantages | Risks/limitations |
 | --- | --- | --- |
-| Field trong handler instance riêng cho mỗi Channel | Code ngắn, state gần logic xử lý | Dễ vô tình share handler; cleanup phụ thuộc handler instance |
-| `Channel.attr` | State gắn trực tiếp với Channel, nhiều handler cùng truy cập được | Cần quản lý type/key và thread confinement |
-| Map ngoài theo ChannelId | Dễ tích hợp hệ thống quản lý tập trung | Phải xóa map ở mọi đường inactive/close; dễ leak key/value |
-| Session store theo user ID | Phù hợp nghiệp vụ đã xác thực | Một user có thể có nhiều Channel; cần policy multi-session |
+| Field in a handler instance dedicated per Channel | Concise code, state close to processing logic | Easy to accidentally share handler; cleanup depends on handler instance |
+| `Channel.attr` | State tied directly to Channel, accessible across multiple handlers | Requires managing types/keys and thread confinement |
+| External map keyed by ChannelId | Easy integration with centralized management | Must clean up map on all inactive/close paths; easy to leak keys/values |
+| Session store keyed by user ID | Fits authenticated business logic | One user may have multiple Channels; needs multi-session policy |
 
-Với state connection-level mà nhiều handler trong pipeline cần dùng, `Channel.attr` thường là lựa chọn rõ ràng. Với state nghiệp vụ như user profile, quyền hạn hoặc session đã xác thực, nên dùng service/session store phù hợp và chỉ lưu reference/ID cần thiết trong Channel attribute.
+For connection-level state needed by multiple handlers in the pipeline, `Channel.attr` is usually the clearest option. For business state such as user profile, permissions, or authenticated sessions, use an appropriate service/session store and only keep the needed reference/ID in the Channel attribute.
 
-### 9.1. Không đồng nhất connection state và authenticated session
+### 9.1. Do Not Equate Connection State with Authenticated Session
 
-TCP connection active chỉ chứng minh socket đã kết nối. Nó **không chứng minh client đã đăng nhập hoặc được phép thực hiện nghiệp vụ**. Có thể mô hình hóa hai giai đoạn:
+An active TCP connection only proves the socket is connected. It **does not prove the client has logged in or is authorized to perform business actions**. Two phases can be modeled:
 
 ~~~text
 CONNECTED
@@ -602,13 +602,13 @@ AUTHENTICATED
 CLOSING
 ~~~
 
-Không gửi user ID, role hoặc quyền truy cập đáng tin cậy vào state trước khi authentication hoàn tất. Connection ID do server tạo chỉ là correlation metadata, không phải danh tính.
+Do not populate trusted user ID, roles, or access permissions into state before authentication succeeds. A server-generated connection ID is merely correlation metadata, not an identity.
 
-## 10. EventLoop confinement và truy cập state từ thread khác
+## 10. EventLoop Confinement and Accessing State from Other Threads
 
-Netty đảm bảo các event của một Channel được xử lý tuần tự trên EventLoop của Channel đó trong mô hình thông thường. Vì vậy, các field mutable như `requestsReceived` có thể được cập nhật trực tiếp trong handler nếu mọi truy cập đều nằm trên EventLoop.
+Netty guarantees that events for a Channel are processed sequentially on that Channel's EventLoop in the standard model. Therefore, mutable fields like `requestsReceived` can be updated directly in the handler if all accesses stay on the EventLoop.
 
-Nếu worker thread ngoài muốn cập nhật state, hãy gửi công việc về đúng executor:
+If an external worker thread needs to update state, submit the work back to the right executor:
 
 ~~~java
 ctx.executor().execute(() -> {
@@ -622,11 +622,11 @@ ctx.executor().execute(() -> {
 });
 ~~~
 
-Đừng đọc rồi sửa các field mutable từ thread pool tùy tiện. Nếu cần đọc từ metrics thread, tạo snapshot bất biến trên EventLoop hoặc dùng counters/atomic phù hợp.
+Do not read and mutate mutable fields from arbitrary thread pools. If a metrics thread needs to read them, produce an immutable snapshot on the EventLoop or use appropriate counters/atomics.
 
-### 10.1. Tránh giữ state sau khi Channel đóng
+### 10.1. Avoid Holding State After the Channel Closes
 
-Task async có thể chạy sau khi Channel đã inactive. Trước khi ghi response, kiểm tra Channel còn active và xử lý kết quả stale:
+Async tasks can run after the Channel has become inactive. Before writing a response, check that the Channel is still active and handle stale results:
 
 ~~~java
 ctx.executor().execute(() -> {
@@ -645,11 +645,11 @@ ctx.executor().execute(() -> {
 });
 ~~~
 
-Đối với task có tài nguyên riêng (ByteBuf retained, file handle, DB cursor), kiểm tra Channel active **không thay thế cleanup**. Task vẫn phải giải phóng tài nguyên nó đang sở hữu khi bị cancel, timeout hoặc không còn nơi nhận kết quả.
+For tasks holding their own resources (retained ByteBuf, file handle, DB cursor), checking Channel active **does not replace cleanup**. The task must still free resources it owns when canceled, timed out, or when no recipient remains.
 
-## 11. Dọn state trong channelInactive
+## 11. Cleaning Up State in channelInactive
 
-Handler có thể ghi nhận metrics và xóa attribute:
+The handler can record metrics and remove the attribute:
 
 ~~~java
 @Override
@@ -663,33 +663,33 @@ public void channelInactive(ChannelHandlerContext ctx) {
         long durationNanos =
             System.nanoTime() - state.openedAtNanos;
 
-        // Ghi metrics:
+        // Record metrics:
         // connection lifetime, requestsReceived,
         // greetingWriteSucceeded.
     }
 }
 ~~~
 
-`getAndSet(null)` lấy state hiện tại rồi xóa attribute trong một thao tác. Gọi lại cleanup không có state sẽ không tạo thêm side effect. Trong ví dụ, `fireChannelInactive` được gọi trước khi xóa để handler phía sau còn có thể quan sát state đồng bộ trong callback inactive.
+`getAndSet(null)` retrieves the current state and clears the attribute in one operation. Calling cleanup again when state is absent produces no extra side effects. In the example, `fireChannelInactive` is called before clearing so downstream handlers can still synchronously observe the state during the inactive callback.
 
-### 11.1. Những gì cần cleanup?
+### 11.1. What Needs Cleanup?
 
-- Attribute chứa state connection.
-- Timer/scheduled task gắn với connection.
-- Subscription/listener mà connection đăng ký.
-- Queue request đang chờ và task cần cancel/drain.
-- Retained ByteBuf hoặc resource reference-counted do ứng dụng giữ.
-- Mapping trong registry bên ngoài nếu ứng dụng đã đăng ký Channel.
+- Attributes holding connection state.
+- Timers/scheduled tasks bound to the connection.
+- Subscriptions/listeners registered by the connection.
+- Pending request queues and tasks needing cancel/drain.
+- Retained ByteBufs or reference-counted resources held by the application.
+- Entries in external registries if the application registered the Channel.
 
-Không chỉ close socket rồi giả định mọi state ứng dụng tự biến mất. Đặc biệt, Netty không thể release thay một `ByteBuf` mà code của bạn đã retain và giữ trong collection riêng.
+Do not merely close the socket and assume all application state vanishes automatically. In particular, Netty cannot release a `ByteBuf` on your behalf if your code retained and stored it in a custom collection.
 
-### 11.2. Cleanup có nên nằm trong channelUnregistered?
+### 11.2. Should Cleanup Live in channelUnregistered?
 
-Thông thường, cleanup session gắn với connection nên thực hiện ở `channelInactive` vì đây là event biểu thị Channel không còn active. `channelUnregistered` biểu thị lifecycle đăng ký EventLoop kết thúc và có thể hữu ích cho resource phụ thuộc registration. Nếu ứng dụng cần xử lý cả trường hợp Channel chưa từng active, hãy bổ sung cleanup idempotent ở lifecycle phù hợp thay vì chuyển mọi cleanup sang một event duy nhất.
+Normally, connection-bound session cleanup should happen in `channelInactive` because it indicates the Channel is no longer active. `channelUnregistered` signals the end of EventLoop registration lifecycle and can be useful for registration-dependent resources. If the application must handle Channels that never became active, add idempotent cleanup at the appropriate lifecycle point rather than moving all cleanup into a single event.
 
-## 12. Gửi greeting sau TLS handshake
+## 12. Sending the Greeting After TLS Handshake
 
-Với pipeline TLS, `SslHandler` thường đặt trước frame decoder và application codec:
+In a TLS pipeline, `SslHandler` is usually placed before the frame decoder and application codecs:
 
 ~~~text
 Inbound:
@@ -707,7 +707,7 @@ Greeting/business handlers
   -> Socket ciphertext
 ~~~
 
-`channelActive` vẫn là event của TCP Channel; nó có thể xảy ra trước khi TLS handshake hoàn tất. Nếu greeting là application plaintext cần được bảo vệ bởi TLS, chờ `handshakeFuture` thành công:
+`channelActive` is still an event of the TCP Channel; it can occur before the TLS handshake completes. If the greeting is application plaintext that must be protected by TLS, wait for `handshakeFuture` to succeed:
 
 ~~~java
 import io.netty.handler.ssl.SslHandler;
@@ -729,7 +729,7 @@ private void startGreeting(
             return;
         }
 
-        // Đưa callback về EventLoop của Channel.
+        // Dispatch callback back to the Channel's EventLoop.
         ctx.executor().execute(() -> {
             if (ctx.channel().isActive()) {
                 sendGreeting(ctx, state);
@@ -739,13 +739,13 @@ private void startGreeting(
 }
 ~~~
 
-`sendGreeting` vẫn cần kiểm tra `greetingQueued` và Channel active, giống handler trước. Nếu handshake thất bại, đóng connection và cleanup state qua lifecycle.
+`sendGreeting` still needs to check `greetingQueued` and Channel active, just like the earlier handler. If the handshake fails, close the connection and clean up state via lifecycle.
 
-**Không chỉ trì hoãn greeting mà bỏ qua các application writes khác.** Business handlers cũng phải chờ trạng thái TLS/protocol negotiation sẵn sàng trước khi gửi dữ liệu ứng dụng. Nếu downstream gửi dữ liệu trong `channelActive` trước handshake, nó có thể được SslHandler giữ lại và mã hóa khi handshake hoàn tất theo cơ chế pipeline; nhưng protocol vẫn nên có một trạng thái readiness rõ ràng để kiểm soát thứ tự và policy.
+**Do not only delay the greeting while neglecting other application writes.** Business handlers must also wait for TLS/protocol negotiation readiness before sending application data. If downstream writes data in `channelActive` before the handshake, it may be buffered by SslHandler and encrypted once the handshake completes according to pipeline mechanics; however, the protocol should still maintain an explicit readiness state to enforce ordering and policy.
 
-## 13. Greeting failure, close và backpressure
+## 13. Greeting Failure, Close, and Backpressure
 
-Greeting thường nhỏ, nhưng vẫn là một outbound write. Có thể thất bại do Channel đã đóng, transport lỗi hoặc outbound buffer gặp vấn đề. Luôn quan sát `ChannelFuture` nếu bước tiếp theo phụ thuộc kết quả ghi.
+The greeting is usually small, yet it is still an outbound write. It can fail because the Channel closed, the transport errored, or the outbound buffer ran into issues. Always observe the `ChannelFuture` if subsequent steps depend on the write result.
 
 ~~~java
 ChannelFuture future =
@@ -753,34 +753,34 @@ ChannelFuture future =
 
 future.addListener(result -> {
     if (result.isSuccess()) {
-        // Greeting đã được ghi theo local transport contract.
+        // Greeting was written per local transport contract.
     } else {
-        // Ghi metric/lỗi đã lọc và đóng Channel.
+        // Record metric/filtered error and close Channel.
         ctx.close();
     }
 });
 ~~~
 
-Không giữ state ở trạng thái “đã gửi thành công” trước khi future thành công. Có thể tách các trạng thái:
+Do not mark state as "successfully sent" before the future succeeds. States can be separated:
 
-| State flag | Ý nghĩa |
+| State flag | Meaning |
 | --- | --- |
-| `greetingQueued` | Đã đưa greeting vào outbound pipeline |
-| `greetingWriteSucceeded` | Future của write hoàn tất thành công ở local transport |
-| `clientReady` | Chỉ true sau khi nhận ACK/ready message theo protocol |
-| `authenticated` | Chỉ true sau khi authentication thành công |
+| `greetingQueued` | Greeting has been submitted to the outbound pipeline |
+| `greetingWriteSucceeded` | Write future completed successfully on local transport |
+| `clientReady` | True only after receiving a protocol ACK/ready message |
+| `authenticated` | True only after authentication succeeds |
 
-### 13.1. Write success không phải application ACK
+### 13.1. Write Success Is Not an Application ACK
 
-`ChannelFuture.isSuccess()` không chứng minh peer application đã parse greeting. Nếu server cần biết client đã sẵn sàng, protocol cần message phản hồi như `READY <version>` và timeout tương ứng. TCP ACK cũng là thông tin ở tầng transport, không thay thế xác nhận nghiệp vụ.
+`ChannelFuture.isSuccess()` does not prove the peer application parsed the greeting. If the server needs to know the client is ready, the protocol needs a reply message such as `READY <version>` and a corresponding timeout. TCP ACK is also transport-layer information and does not replace business confirmation.
 
-### 13.2. Greeting không được tạo hàng đợi vô hạn
+### 13.2. Greeting Must Not Create an Unbounded Queue
 
-Greeting một lần trên mỗi connection thường nhỏ, nhưng nếu server còn gửi metadata/configuration lớn thì cần giới hạn kích thước và xem `Channel.isWritable()`. Không enqueue nhiều message khởi tạo khi Channel không writable. Dùng `WriteBufferWaterMark`, bounded queue và timeout theo thiết kế tải.
+A single greeting per connection is usually small, but if the server also sends large metadata/configuration, size limits and `Channel.isWritable()` must be checked. Do not enqueue many initialization messages when the Channel is not writable. Use `WriteBufferWaterMark`, bounded queues, and timeouts per load design.
 
-## 14. Idle timeout và vòng đời connection
+## 14. Idle Timeout and Connection Lifecycle
 
-Một server có thể dùng `IdleStateHandler` để phát event khi connection không có inbound/outbound activity trong khoảng thời gian xác định:
+A server can use `IdleStateHandler` to emit an event when a connection has no inbound/outbound activity for a configured duration:
 
 ~~~java
 import io.netty.handler.timeout.IdleStateHandler;
@@ -793,7 +793,7 @@ ch.pipeline()
     .addLast("greeting", new GreetingHandler());
 ~~~
 
-Trong ví dụ, 60 giây reader idle sẽ phát `IdleStateEvent`. Handler có thể override `userEventTriggered` để đóng Channel hoặc gửi ping theo protocol:
+In the example, 60 seconds of reader idleness emits an `IdleStateEvent`. A handler can override `userEventTriggered` to close the Channel or send a ping according to protocol:
 
 ~~~java
 import io.netty.handler.timeout.IdleStateEvent;
@@ -810,13 +810,13 @@ public void userEventTriggered(
 }
 ~~~
 
-Idle timeout bảo vệ connection giữ state quá lâu mà không hoạt động, nhưng cần chọn giá trị theo latency/network thực tế. Không dùng timeout quá ngắn khiến client hợp lệ bị ngắt. Nếu protocol có heartbeat, cần phân biệt idle ở tầng TCP với heartbeat/ACK ở tầng ứng dụng.
+Idle timeouts protect against connections holding state too long without activity, but values must match realistic network/latency conditions. Do not use overly short timeouts that disconnect valid clients. If the protocol uses heartbeats, distinguish TCP-level idleness from application-level heartbeats/ACKs.
 
-## 15. Kiểm thử greeting và connection state bằng EmbeddedChannel
+## 15. Testing Greeting and Connection State with EmbeddedChannel
 
-`EmbeddedChannel` có thể kích hoạt lifecycle events và cho phép kiểm tra outbound greeting mà không cần mở TCP socket thật. Đặt `StringEncoder` trước GreetingHandler để String outbound được encode thành ByteBuf như pipeline production.
+`EmbeddedChannel` can trigger lifecycle events and verify outbound greetings without opening a real TCP socket. Place `StringEncoder` before GreetingHandler so outbound Strings are encoded into ByteBufs as in the production pipeline.
 
-### 15.1. Test greeting được gửi khi Channel active
+### 15.1. Test Greeting Is Sent When Channel Becomes Active
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -861,9 +861,9 @@ class GreetingHandlerTest {
 }
 ~~~
 
-### 15.2. Test state được cô lập giữa hai Channel
+### 15.2. Test State Is Isolated Between Two Channels
 
-Các method test từ mục này trở đi đặt trong cùng class `GreetingHandlerTest` ở cùng package với `GreetingTcpServer`, để có thể truy cập các nested types và field package-private trong ví dụ.
+Test methods from this section onward are placed inside the same `GreetingHandlerTest` class in the same package as `GreetingTcpServer`, so they can access the nested types and package-private fields in the example.
 
 ~~~java
 @Test
@@ -892,7 +892,7 @@ void eachChannelGetsItsOwnConnectionState() {
 }
 ~~~
 
-### 15.3. Test channelInactive xóa state
+### 15.3. Test channelInactive Clears State
 
 ~~~java
 @Test
@@ -904,7 +904,7 @@ void channelInactiveClearsConnectionState() {
     try {
         assertNotNull(ch.attr(GreetingTcpServer.STATE_KEY).get());
 
-        // Greeting đã được tạo; release outbound trước khi đóng.
+        // Greeting was created; release outbound before closing.
         ByteBuf greeting = ch.readOutbound();
         assertNotNull(greeting);
         greeting.release();
@@ -918,7 +918,7 @@ void channelInactiveClearsConnectionState() {
 }
 ~~~
 
-### 15.4. Test command handler cập nhật state
+### 15.4. Test Command Handler Updates State
 
 ~~~java
 @Test
@@ -950,7 +950,7 @@ void pingUpdatesConnectionStateAndWritesPong() {
 }
 ~~~
 
-### 15.5. Test greeting không bị gửi lặp
+### 15.5. Test Greeting Is Not Sent Repeatedly
 
 ~~~java
 @Test
@@ -964,7 +964,7 @@ void repeatedActiveEventDoesNotQueueAnotherGreeting() {
         assertNotNull(first);
         first.release();
 
-        // Mô phỏng event lặp để kiểm tra guard idempotent.
+        // Simulate duplicate event to verify idempotent guard.
         ch.pipeline().fireChannelActive();
         assertNull(ch.readOutbound());
     } finally {
@@ -973,84 +973,84 @@ void repeatedActiveEventDoesNotQueueAnotherGreeting() {
 }
 ~~~
 
-### 15.6. Ownership trong test
+### 15.6. Ownership in Tests
 
-- String không phải reference-counted object; nhưng outbound encoder tạo ByteBuf.
-- ByteBuf lấy từ `readOutbound` thuộc trách nhiệm test và phải release.
-- `finishAndReleaseAll()` dọn message còn trong queue, không thay thế release buffer đã lấy ra.
-- `EmbeddedChannel` kiểm tra lifecycle/pipeline logic; nó không chứng minh greeting đã đến client qua NIC hay TLS handshake hoạt động trên socket thật.
-- Để test TLS thực tế, cần integration test với client/server TLS và certificate/trust configuration phù hợp.
+- String is not a reference-counted object; however, the outbound encoder produces a ByteBuf.
+- A ByteBuf retrieved from `readOutbound` becomes the test's responsibility and must be released.
+- `finishAndReleaseAll()` cleans up messages remaining in the queues, not replacing release of buffers already pulled out.
+- `EmbeddedChannel` tests lifecycle/pipeline logic; it does not prove the greeting reached the client over a NIC or that TLS handshake works on real sockets.
+- To test real TLS, write an integration test with TLS client/server and proper certificate/trust configuration.
 
-## 16. Những lỗi thường gặp
+## 16. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Không gửi greeting | Cài handler ở parent server Channel thay vì child | Cài qua `childHandler` |
-| Greeting gửi trước khi socket active | Gửi trong `channelRegistered` | Gửi ở `channelActive` |
-| String outbound không được encode | Encoder nằm sau context gọi `ctx.write` | Đặt encoder trước writer handler |
-| Client nhận greeting trùng | Không có cờ idempotent hoặc nhiều handler cùng gửi | Một owner, `greetingQueued` |
-| Client A nhận state của B | Mutable field trong shared handler | `Channel.attr` hoặc handler riêng |
-| State còn sau khi đóng | Không cleanup ở inactive | `getAndSet(null)` trong cleanup |
-| State bị race | Thread pool sửa field cùng EventLoop | Marshal về `ctx.executor()` |
-| Greeting TLS bị gửi quá sớm | TCP active nhưng TLS chưa handshake | Chờ `handshakeFuture` |
-| Future write lỗi nhưng connection vẫn tồn tại | Không xử lý future failure | Listener và close/policy |
-| Nghĩ write success là client đã đọc | Nhầm local write completion với ACK | Định nghĩa application READY/ACK |
-| Channel đóng nhưng task vẫn giữ buffer | Async task không có cancellation cleanup | Cancel/drain/release theo ownership |
-| Idle client giữ session mãi | Thiếu timeout/quota | IdleStateHandler và connection policy |
-| Greeting lớn làm queue tăng | Không giới hạn outbound | Bounded queue và watermarks |
+| Greeting not sent | Handler installed on parent server Channel instead of child | Install via `childHandler` |
+| Greeting sent before socket is active | Sent in `channelRegistered` | Send in `channelActive` |
+| Outbound String not encoded | Encoder placed after the context calling `ctx.write` | Place encoder before the writer handler |
+| Client receives duplicate greetings | Missing idempotent flag or multiple handlers sending | Single owner, `greetingQueued` |
+| Client A receives B's state | Mutable field in a shared handler | `Channel.attr` or per-Channel handler |
+| State lingers after close | Not cleaning up on inactive | `getAndSet(null)` in cleanup |
+| State race condition | Thread pool mutates field alongside EventLoop | Marshal onto `ctx.executor()` |
+| TLS greeting sent too early | TCP active but TLS handshake unfinished | Wait for `handshakeFuture` |
+| Write future errors yet connection stays alive | Not handling future failure | Listener and close/policy |
+| Thinking write success means client read it | Confusing local write completion with ACK | Define application READY/ACK |
+| Channel closed yet task still holds buffer | Async task lacks cancellation cleanup | Cancel/drain/release per ownership |
+| Idle clients hold sessions forever | Missing timeout/quota | IdleStateHandler and connection policy |
+| Large greeting grows queue | Unbounded outbound writes | Bounded queue and watermarks |
 
-## 17. Checklist review TCP greeting và connection state
+## 17. TCP Greeting and Connection State Review Checklist
 
-- [ ] Greeting được gửi trên child Channel sau khi TCP Channel active.
-- [ ] State được tạo trước khi handler phía sau xử lý lifecycle/request.
-- [ ] Mỗi Channel có state riêng; không dùng shared mutable field.
-- [ ] `AttributeKey` là static final và có kiểu rõ ràng.
-- [ ] State có lifetime gắn với connection và được xóa khi inactive.
-- [ ] Mutable state chỉ được truy cập trên EventLoop hoặc có đồng bộ rõ.
-- [ ] Greeting chỉ enqueue một lần theo protocol.
-- [ ] Encoder nằm đúng phía outbound traversal của handler gọi write.
-- [ ] Write Future được kiểm tra; failure có cleanup/close policy.
-- [ ] Không gọi `sync`/`await`/blocking I/O trong EventLoop.
-- [ ] Với TLS, application greeting chờ handshake thành công.
-- [ ] Write success không bị nhầm thành application ACK.
-- [ ] Connection state không giữ ByteBuf hoặc resource không cần thiết.
-- [ ] Async task được cleanup khi Channel đóng/cancel/timeout.
-- [ ] Có idle timeout, connection quota và backpressure phù hợp.
-- [ ] Test greeting, state isolation, command, inactive cleanup và ByteBuf outbound release.
-- [ ] Integration test riêng xác minh socket/TLS khi cần.
+- [ ] Greeting is sent on the child Channel after the TCP Channel becomes active.
+- [ ] State is created before downstream handlers process lifecycle/requests.
+- [ ] Each Channel has its own state; no shared mutable fields.
+- [ ] `AttributeKey` is `static final` and explicitly typed.
+- [ ] State has a lifetime bound to the connection and is removed on inactive.
+- [ ] Mutable state is accessed only on the EventLoop or with explicit synchronization.
+- [ ] Greeting is enqueued only once per protocol.
+- [ ] Encoder sits on the proper outbound traversal side of the handler calling write.
+- [ ] Write Future is checked; failures have cleanup/close policy.
+- [ ] No `sync`/`await`/blocking I/O inside the EventLoop.
+- [ ] With TLS, application greeting waits for handshake success.
+- [ ] Write success is not mistaken for an application ACK.
+- [ ] Connection state does not hold unnecessary ByteBufs or resources.
+- [ ] Async tasks are cleaned up on Channel close/cancel/timeout.
+- [ ] Appropriate idle timeouts, connection quotas, and backpressure are in place.
+- [ ] Tests cover greeting, state isolation, commands, inactive cleanup, and outbound ByteBuf release.
+- [ ] Separate integration tests verify real sockets/TLS when needed.
 
-## 18. Bài tập thực hành
+## 18. Practical Exercises
 
-**Bài A — lifecycle.** Vẽ thứ tự `channelRegistered`, `channelActive`, `channelInactive` và `channelUnregistered` cho child Channel. Vì sao gửi greeting ở `channelActive` hợp lý hơn `channelRegistered`?
+**Exercise A — Lifecycle.** Draw the order of `channelRegistered`, `channelActive`, `channelInactive`, and `channelUnregistered` for a child Channel. Why does sending a greeting in `channelActive` make more sense than `channelRegistered`?
 
-**Bài B — state isolation.** Tạo hai EmbeddedChannel, mỗi Channel có một ConnectionState. Chứng minh thay đổi `requestsReceived` của A không ảnh hưởng B.
+**Exercise B — State isolation.** Create two EmbeddedChannels, each with its own ConnectionState. Prove that incrementing A's `requestsReceived` does not affect B.
 
-**Bài C — outbound pipeline.** Đặt `StringEncoder` sau GreetingHandler rồi gọi `ctx.writeAndFlush(String)`. Dự đoán handler nào được gọi và sửa thứ tự để String được encode.
+**Exercise C — Outbound pipeline.** Place `StringEncoder` after GreetingHandler and call `ctx.writeAndFlush(String)`. Predict which handlers are invoked and fix the ordering so the String gets encoded.
 
-**Bài D — greeting idempotent.** Phát lại channelActive trong test và xác minh chỉ có một greeting. Nêu trường hợp nào một protocol thực sự cần gửi lại greeting.
+**Exercise D — Idempotent greeting.** Replay `channelActive` in a test and verify only one greeting is sent. Give an example of when a protocol actually needs to resend a greeting.
 
-**Bài E — write failure.** Tạo outbound handler cố tình reject write và fail promise. Xác minh GreetingHandler/connection policy đóng Channel và không đánh dấu greeting thành công.
+**Exercise E — Write failure.** Create an outbound handler that deliberately rejects writes and fails the promise. Verify GreetingHandler/connection policy closes the Channel and does not mark the greeting as succeeded.
 
-**Bài F — TLS.** Thay pipeline plaintext bằng `SslHandler`. Viết logic chỉ gửi greeting sau `handshakeFuture` success; test handshake failure dẫn tới close.
+**Exercise F — TLS.** Replace the plaintext pipeline with `SslHandler`. Write logic that sends the greeting only after `handshakeFuture` succeeds; test that handshake failure leads to closing.
 
-**Bài G — async access.** Một worker thread cần cập nhật last activity và gửi response. Chuyển công việc về EventLoop, kiểm tra Channel active và xử lý state đã bị cleanup.
+**Exercise G — Async access.** A worker thread needs to update last activity and send a response. Dispatch the work to the EventLoop, check Channel active, and handle already-cleaned-up state.
 
-**Bài H — inactive cleanup.** Tạo task/timer gắn với connection rồi đóng Channel. Thiết kế cleanup idempotent cho timer, queue, retained ByteBuf và attribute.
+**Exercise H — Inactive cleanup.** Create a task/timer attached to a connection and then close the Channel. Design idempotent cleanup for timers, queues, retained ByteBufs, and attributes.
 
-**Bài I — heartbeat.** Dùng `IdleStateHandler` để phát hiện reader idle. Thiết kế heartbeat request/ACK và phân biệt timeout transport với timeout ứng dụng.
+**Exercise I — Heartbeat.** Use `IdleStateHandler` to detect reader idleness. Design a heartbeat request/ACK and distinguish transport timeout from application timeout.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-- [Netty ServerBootstrap API](https://netty.io/4.1/api/io/netty/bootstrap/ServerBootstrap.html) — parent/child groups và childHandler.
-- [Netty Channel API](https://netty.io/4.1/api/io/netty/channel/Channel.html) — lifecycle, attributes, write và close.
+- [Netty ServerBootstrap API](https://netty.io/4.1/api/io/netty/bootstrap/ServerBootstrap.html) — parent/child groups and childHandler.
+- [Netty Channel API](https://netty.io/4.1/api/io/netty/channel/Channel.html) — lifecycle, attributes, write, and close.
 - [Netty ChannelHandlerContext API](https://netty.io/4.1/api/io/netty/channel/ChannelHandlerContext.html) — propagation, executor, outbound operations.
-- [Netty ChannelPipeline API](https://netty.io/4.1/api/io/netty/channel/ChannelPipeline.html) — thứ tự inbound/outbound handlers.
-- [Netty AttributeKey API](https://netty.io/4.1/api/io/netty/util/AttributeKey.html) — key gắn metadata vào Channel.
+- [Netty ChannelPipeline API](https://netty.io/4.1/api/io/netty/channel/ChannelPipeline.html) — ordering of inbound/outbound handlers.
+- [Netty AttributeKey API](https://netty.io/4.1/api/io/netty/util/AttributeKey.html) — keys for attaching metadata to a Channel.
 - [Netty Attribute API](https://netty.io/4.1/api/io/netty/util/Attribute.html) — get/set/setIfAbsent/getAndSet.
-- [Netty ChannelFuture API](https://netty.io/4.1/api/io/netty/channel/ChannelFuture.html) — theo dõi kết quả I/O bất đồng bộ.
-- [Netty ChannelFutureListener API](https://netty.io/4.1/api/io/netty/channel/ChannelFutureListener.html) — callback khi future hoàn tất.
+- [Netty ChannelFuture API](https://netty.io/4.1/api/io/netty/channel/ChannelFuture.html) — tracking asynchronous I/O results.
+- [Netty ChannelFutureListener API](https://netty.io/4.1/api/io/netty/channel/ChannelFutureListener.html) — callbacks when futures complete.
 - [Netty IdleStateHandler API](https://netty.io/4.1/api/io/netty/handler/timeout/IdleStateHandler.html) — idle events.
-- [Netty SslHandler API](https://netty.io/4.1/api/io/netty/handler/ssl/SslHandler.html) — TLS handshake và record processing.
-- [Netty EmbeddedChannel API](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html) — kiểm thử handler và lifecycle.
+- [Netty SslHandler API](https://netty.io/4.1/api/io/netty/handler/ssl/SslHandler.html) — TLS handshake and record processing.
+- [Netty EmbeddedChannel API](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html) — testing handlers and lifecycle.
 
-**Kết luận:** TCP greeting nên được gửi trên **child Channel khi connection active**, sau khi tạo state riêng cho Channel và trước khi application handler bắt đầu xử lý request. `Channel.attr` giúp nhiều handler chia sẻ connection metadata, còn `channelInactive` là ranh giới để cleanup. Gửi bằng `writeAndFlush` và xử lý `ChannelFuture` bất đồng bộ; với TLS, chờ handshake trước greeting. Giữ state trên EventLoop, không nhầm write success với ACK ứng dụng và kiểm thử lifecycle/state isolation bằng `EmbeddedChannel`. Các ví dụ minh họa API Netty 4.x; Content QA chuyên môn và kiểm thử tích hợp thực tế thuộc bước tiếp theo của quy trình.
+**Conclusion:** A TCP greeting should be sent on the **child Channel when the connection becomes active**, after creating per-Channel state and before application handlers begin processing requests. `Channel.attr` allows multiple handlers to share connection metadata, while `channelInactive` serves as the boundary for cleanup. Send with `writeAndFlush` and handle `ChannelFuture` asynchronously; with TLS, wait for the handshake before greeting. Keep state on the EventLoop, do not mistake write success for an application ACK, and test lifecycle/state isolation using `EmbeddedChannel`. Examples illustrate Netty 4.x APIs; subject-matter Content QA and real integration testing belong to the next step in the workflow.

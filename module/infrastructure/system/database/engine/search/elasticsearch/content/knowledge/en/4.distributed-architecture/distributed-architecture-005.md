@@ -1,35 +1,35 @@
-# Đường đi của yêu cầu ghi từ coordinating node đến primary và replica trong Elasticsearch
+# Write request path from coordinating node to primary and replicas in Elasticsearch
 
-Khi ứng dụng gửi lệnh tạo hoặc cập nhật một document, Elasticsearch không đơn giản ghi JSON vào một máy chủ. Cluster phải xác định shard sở hữu document, chuyển yêu cầu đến **primary shard** hiện hành, nhân bản thao tác sang các **replica shard**, rồi trả kết quả cho client. Hiểu luồng này giúp giải thích tại sao một request có thể chậm, vì sao một replica gặp lỗi vẫn có thể cho kết quả ghi thành công, và tại sao document vừa ghi chưa chắc tìm thấy ngay bằng `_search`.
+When an application sends a command to create or update a document, Elasticsearch does not simply write JSON to a single server. The cluster must identify the shard owning the document, forward the request to the current **primary shard**, replicate the operation to **replica shards**, and return the result to the client. Understanding this flow explains why a request can be slow, why a write can still succeed when a replica fails, and why a freshly written document may not immediately appear in `_search`.
 
-Bài học nằm trong chương **Kiến trúc phân tán** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Phạm vi chung của module là lập chỉ mục và tìm kiếm toàn văn, mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và tích hợp Java/Spring Data Elasticsearch. Bài này tập trung vào **một yêu cầu ghi document** trong kiến trúc phân tán; các khái niệm khác được nhắc đến khi cần để hiểu luồng ghi.
+This lesson is part of the **Distributed Architecture** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The broader module covers full-text indexing and search, mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard management, query optimization, security, backups, and Java/Spring Data Elasticsearch integration. This lesson focuses on **a single document write request** in the distributed architecture; other concepts are referenced as needed to understand the write path.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt coordinating node, primary shard, replica shard và vai trò của cluster-manager/master-eligible node.
-2. Mô tả các bước từ client request, shard routing, xử lý ở primary, replication đến response.
-3. Giải thích `_routing`, `_seq_no`, `_primary_term`, `_shards` và `wait_for_active_shards`.
-4. Phân biệt **write acknowledgement**, **durability** và **search visibility**.
-5. Phân tích hành vi khi replica chậm, không khả dụng hoặc khi cluster bầu primary mới.
-6. Kiểm tra luồng ghi bằng REST API và nhận biết các lỗi thường gặp khi gọi từ Java/Spring Data Elasticsearch.
+1. Distinguish the coordinating node, primary shard, replica shard, and the role of cluster-manager/master-eligible nodes.
+2. Describe the steps from client request, shard routing, primary processing, and replication through to the response.
+3. Explain `_routing`, `_seq_no`, `_primary_term`, `_shards`, and `wait_for_active_shards`.
+4. Distinguish **write acknowledgement**, **durability**, and **search visibility**.
+5. Analyze behavior when a replica is slow, unavailable, or when the cluster elects a new primary.
+6. Inspect the write path via REST APIs and recognize common errors when calling from Java/Spring Data Elasticsearch.
 
-## 2. Vai trò của node và shard trong một request ghi
+## 2. Roles of nodes and shards in a write request
 
-Một **index** được chia thành một số **primary shard**. Mỗi primary shard có thể có các bản sao **replica shard**. Shard là đơn vị lưu trữ và phân phối dữ liệu; một shard vật lý là một Lucene index độc lập. Trong trạng thái cluster bình thường, mỗi shard group có một primary hiện hành và số replica được cấu hình.
+An **index** is divided into a number of **primary shards**. Each primary shard can have **replica shard** copies. Shards are the unit of storage and data distribution; a physical shard is an independent Lucene index. Under normal cluster health, each shard group has one active primary and the configured number of replicas.
 
-| Thành phần | Vai trò trong luồng ghi |
+| Component | Role in the write path |
 |---|---|
-| **Client** | Gửi yêu cầu `index`, `create`, `update`, `delete` hoặc `bulk` qua HTTP/SDK. |
-| **Coordinating node** | Node nhận yêu cầu, xác định shard đích theo routing/cluster state, chuyển tới primary, thu kết quả và trả response. Mọi node nhận request đều có khả năng phối hợp; có thể cấu hình node chỉ chuyên điều phối. |
-| **Primary shard** | Bản sao có thẩm quyền tiếp nhận thao tác ghi của shard group, thực hiện ghi cục bộ và điều phối sao chép tới replica đang thuộc tập đồng bộ. |
-| **Replica shard** | Bản sao của primary, nhận và áp dụng thao tác ghi được chuyển từ primary; ngoài dự phòng dữ liệu còn có thể phục vụ truy vấn đọc. |
-| **Cluster-manager / master-eligible node** | Quản lý cluster state, phân bổ shard và điều phối thay đổi primary khi cần; không bắt buộc nằm trên đường xử lý dữ liệu của mỗi request ghi. |
+| **Client** | Sends `index`, `create`, `update`, `delete`, or `bulk` requests via HTTP/SDK. |
+| **Coordinating node** | Receives the request, determines the target shard from routing/cluster state, forwards to the primary, collects results, and returns the response. Every node receiving requests can coordinate; nodes can also be configured as coordinating-only. |
+| **Primary shard** | Authoritative copy accepting write operations for the shard group, performing the local write and coordinating replication to replicas in the in-sync set. |
+| **Replica shard** | Copy of the primary that receives and applies write operations forwarded from the primary; besides data redundancy, it can also serve read queries. |
+| **Cluster-manager / master-eligible node** | Manages cluster state, shard allocation, and primary promotion when needed; not required to sit on the data path of every write request. |
 
-**Primary shard không đồng nghĩa với coordinating node** và cũng không đồng nghĩa node quản lý cluster. Một node dữ liệu có thể chứa primary của shard này nhưng chứa replica của shard khác. Vai trò “primary” là vai trò của **bản sao shard**, có thể chuyển sang bản sao khác sau failover.
+**A primary shard is not the same as the coordinating node**, nor is it the cluster-manager node. A data node can hold the primary for one shard while holding a replica for another shard. Being "primary" is a role of a **shard copy**, which can shift to another copy after failover.
 
-Ví dụ index `orders_write_demo` có 2 primary shard và mỗi primary có 1 replica, trên cluster 3 data node:
+Example index `orders_write_demo` with 2 primary shards and 1 replica per primary on a 3-data-node cluster:
 
 ```text
                       Index: orders_write_demo
@@ -46,11 +46,11 @@ Ví dụ index `orders_write_demo` có 2 primary shard và mỗi primary có 1 r
              Shard group 1: primary 1 + replica 1
 ```
 
-Sơ đồ chỉ là một phương án phân bổ có thể xảy ra, không phải Elasticsearch luôn đặt shard như vậy. Các replica của cùng một shard group không được đặt trên cùng node với primary của nó; tùy số node, chính sách allocation và trạng thái cluster, một số replica có thể chưa được gán.
+The diagram shows one possible allocation, not a guarantee that Elasticsearch always places shards identically. Replicas of the same shard group cannot reside on the same node as their primary; depending on node count, allocation policies, and cluster state, some replicas may remain unassigned.
 
-## 3. Toàn bộ đường đi của một yêu cầu ghi
+## 3. End-to-end path of a write request
 
-Giả sử ứng dụng gửi:
+Suppose an application sends:
 
 ```http
 PUT /orders_write_demo/_doc/order-1001
@@ -62,7 +62,7 @@ PUT /orders_write_demo/_doc/order-1001
 }
 ```
 
-Yêu cầu có `_id = order-1001`. Từ góc nhìn logic, quá trình như sau:
+The request has `_id = order-1001`. Logically, the process proceeds as follows:
 
 ```mermaid
 sequenceDiagram
@@ -73,74 +73,74 @@ sequenceDiagram
     participant R as Replica shard
     participant M as Cluster manager
     C->>N: PUT /index/_doc/id (JSON)
-    Note over N: Xác định index, routing và shard đích
-    N->>P: Chuyển thao tác ghi tới primary hiện hành
-    Note over P: Kiểm tra + gán seq_no/primary_term<br/>Áp dụng ghi cục bộ, ghi translog
-    P->>R: Chuyển thao tác tới bản sao đồng bộ
-    Note over R: Áp dụng thao tác, ghi translog
-    R-->>P: Hoàn tất / báo lỗi
-    opt Replica lỗi hoặc primary thay đổi
-        P->>M: Báo lỗi bản sao, cập nhật tập đồng bộ
+    Note over N: Determine index, routing, and target shard
+    N->>P: Forward write operation to current primary
+    Note over P: Validate + assign seq_no/primary_term<br/>Apply local write, write translog
+    P->>R: Forward operation to in-sync copies
+    Note over R: Apply operation, write translog
+    R-->>P: Complete / report error
+    opt Replica fails or primary changes
+        P->>M: Report failed copy, update in-sync set
     end
-    P-->>N: Kết quả ghi và thống kê các shard copy
+    P-->>N: Write result and shard copy stats
     N-->>C: HTTP response
 ```
 
-**Lưu ý:** sơ đồ rút gọn minh họa một primary và một replica. Thực tế có thể có nhiều replica, thông điệp được gửi song song, nhiều bước xác minh cluster state và các nhánh lỗi/khôi phục. Không nên hiểu trình tự mạng trong sơ đồ là một giao thức bất biến ở mọi phiên bản Elasticsearch.
+**Note:** the simplified diagram illustrates one primary and one replica. In practice there may be multiple replicas, parallel messages, multiple cluster-state checks, and error/recovery branches. Do not treat the message sequence in the diagram as an immutable wire protocol across all Elasticsearch versions.
 
-### Bước 1 — Coordinating node tiếp nhận yêu cầu
+### Step 1 — Coordinating node receives the request
 
-Node nhận HTTP request kiểm tra đầu vào ở mức phù hợp (index, ID, routing, quyền, dạng yêu cầu), dựa vào **cluster state** đang biết để xác định shard group cần ghi. Nếu node này không chứa primary đích, nó chuyển request nội bộ tới node đang giữ primary.
+The node receiving the HTTP request validates input as appropriate (index, ID, routing, permissions, request type) and consults its current **cluster state** to identify the target shard group. If this node does not hold the target primary, it forwards the request internally to the node holding the primary.
 
-Coordinating node không phải “ổ ghi trung tâm” giữ mọi document: dữ liệu sẽ được xử lý ở shard được chọn. Yêu cầu ghi cho nhiều document (như `_bulk`) có thể được chia thành các nhóm theo shard rồi gửi đến các primary tương ứng.
+The coordinating node is not a "central write disk" holding every document: data is processed on the chosen shard. Multi-document write requests (like `_bulk`) can be split by target shard and dispatched to their respective primaries.
 
-### Bước 2 — Primary kiểm tra và áp dụng thao tác cục bộ
+### Step 2 — Primary validates and applies the operation locally
 
-Primary hiện hành là điểm có thẩm quyền cho thao tác ghi trên shard group. Với index/create/update/delete, primary kiểm tra các điều kiện thao tác, phiên bản, quyền/metadata cần thiết và xử lý xung đột nếu có. Cụ thể:
+The current primary is the authoritative point for write operations on the shard group. For index/create/update/delete, the primary validates operational preconditions, versions, required metadata/permissions, and handles conflicts if any. Specifically:
 
-- Elasticsearch gán **sequence number** (`_seq_no`) cho thao tác thay đổi document và gắn **primary term** (`_primary_term`) của kỷ nguyên primary hiện tại.
-- Primary áp dụng thay đổi vào engine/index cục bộ và ghi thông tin vào **transaction log** (*translog*) theo chính sách durability.
-- Primary gửi thao tác đã được xác định tới các bản sao thuộc tập **in-sync replicas** để chúng áp dụng cùng thay đổi.
+- Elasticsearch assigns a **sequence number** (`_seq_no`) to the document mutation and attaches the **primary term** (`_primary_term`) of the current primary epoch.
+- The primary applies the change to its local engine/index and records it in the **transaction log** (*translog*) according to durability policy.
+- The primary forwards the resolved operation to copies in the **in-sync replicas** set so they apply the exact same change.
 
-`_seq_no` là thứ tự logic của các thao tác được primary gán, hữu ích cho khôi phục và kiểm soát cạnh tranh. `_primary_term` tăng khi có primary mới được phân công và giúp phân biệt thao tác từ primary hiện tại với primary cũ. Không nên xem `_seq_no` là “số thứ tự document trong index” hoặc dựa vào nó để sắp xếp kết quả tìm kiếm nghiệp vụ.
+`_seq_no` is a logical operation order assigned by the primary, useful for recovery and concurrency control. `_primary_term` increments when a new primary is assigned and helps distinguish operations from the current primary versus an old primary. Do not treat `_seq_no` as a "document sequence number in the index" or sort business search results by it.
 
-### Bước 3 — Replica áp dụng thao tác từ primary
+### Step 3 — Replicas apply the operation from the primary
 
-Mỗi replica nhận thông tin thao tác (gồm thông tin thứ tự/primary term liên quan), áp dụng thay đổi trên engine cục bộ và ghi translog theo cấu hình. Replica **không tự quyết định nội dung ghi mới** theo một HTTP request độc lập; primary là nơi điều phối phiên bản của thao tác ghi đó.
+Each replica receives the operation details (including relevant sequence/primary term metadata), applies the change to its local engine, and writes to its translog as configured. Replicas **do not independently decide new write contents** from separate HTTP requests; the primary coordinates the version of that write operation.
 
-Nếu mọi bản sao liên quan hoạt động bình thường, chúng phản hồi kết quả xử lý cho primary. Nếu replica chậm hoặc gặp lỗi, primary/cluster sẽ thực hiện cơ chế xử lý lỗi, có thể loại bản sao lỗi khỏi tập **in-sync** theo quy trình cập nhật cluster state trước khi coi nó không còn là bản sao cần được đồng bộ cho thao tác đó.
+If all participating copies operate normally, they report completion back to the primary. If a replica is slow or encounters an error, the primary/cluster triggers failure handling, potentially removing the failed copy from the **in-sync** set via a cluster state update before considering it no longer required for synchronizing that operation.
 
-Điểm quan trọng: một replica đang được gán (*assigned*) không có nghĩa luôn theo kịp mọi thời điểm, và “cấu hình có 1 replica” không có nghĩa bản sao đó đang hoạt động hay đã xác nhận mọi ghi.
+Important point: an *assigned* replica is not guaranteed to stay caught up at every instant, and "configured with 1 replica" does not mean that copy is currently active or acknowledged every write.
 
-### Bước 4 — Primary phản hồi, coordinating node trả kết quả
+### Step 4 — Primary responds, coordinating node returns the result
 
-Trong luồng ghi thành công thông thường, primary chờ các bản sao **in-sync** xử lý xong hoặc được xử lý lỗi theo cơ chế replication, rồi gửi kết quả về coordinating node. Coordinating node trả HTTP response cho client, bao gồm thông tin như `_id`, `result`, `_seq_no`, `_primary_term` và thống kê `_shards`.
+In a normal successful write flow, the primary waits for **in-sync** copies to finish processing or have replication failures handled, then sends the result back to the coordinating node. The coordinating node returns the HTTP response to the client, including fields such as `_id`, `result`, `_seq_no`, `_primary_term`, and `_shards` statistics.
 
-Nếu không có replica đang hoạt động mà điều kiện bắt đầu ghi vẫn được thỏa mãn, request vẫn **có thể được xác nhận thành công bởi primary**. Không thể suy ra “đã có hai bản sao bền vững” chỉ từ mã HTTP 201/200; phải xem trạng thái cluster, mục tiêu replication và thống kê kết quả.
+If no replica is active yet the write precondition is satisfied, the request can still **be acknowledged as successful by the primary**. You cannot infer "two durable copies exist" solely from an HTTP 201/200 status; inspect cluster state, replication targets, and result statistics.
 
-## 4. Shard routing: document được gửi tới primary nào?
+## 4. Shard routing: which primary receives the document?
 
-Với index có nhiều primary shard, Elasticsearch phải chọn **một shard group nhất quán** cho cùng một document. Mặc định, routing sử dụng giá trị `_id`; nếu cung cấp custom `_routing`, routing sử dụng giá trị đó. Elasticsearch ánh xạ routing value qua hàm băm và cấu hình shard của index để chọn shard.
+For an index with multiple primary shards, Elasticsearch must pick **one deterministic shard group** for the same document. By default, routing uses `_id`; if custom `_routing` is provided, routing uses that value instead. Elasticsearch maps the routing value via a hash function and the index's shard configuration to pick the shard.
 
-Để học trực quan, có thể tưởng tượng quá trình:
+To visualize intuitively:
 
 ```text
 PUT /orders_write_demo/_doc/order-1001
                 |
                 v
           routing value
-         (mặc định: _id)
+          (default: _id)
                 |
                 v
        hash + shard mapping
                 |
                 v
-      target primary shard: 0 hoặc 1
+      target primary shard: 0 or 1
 ```
 
-**Không nên tự tính shard bằng công thức đơn giản `hash(_id) % number_of_shards` cho mọi cấu hình.** Elasticsearch có cơ chế routing nội bộ, có thể gồm `number_of_routing_shards` và routing partition. Cách hiểu quan trọng ở bước này là: cùng routing value và cùng cấu hình index sẽ được điều hướng nhất quán đến shard group tương ứng.
+**Do not compute shards manually using a simplistic `hash(_id) % number_of_shards` formula across all setups.** Elasticsearch has internal routing logic that can involve `number_of_routing_shards` and routing partitions. The key takeaway at this stage is that the same routing value and same index configuration consistently route to the same logical shard group.
 
-Ví dụ custom routing để đặt dữ liệu cùng khách hàng trong một shard group:
+Example of custom routing to co-locate data for the same customer in one shard group:
 
 ```http
 PUT /orders_write_demo/_doc/order-1002?routing=customer-18
@@ -152,15 +152,15 @@ PUT /orders_write_demo/_doc/order-1002?routing=customer-18
 }
 ```
 
-Sau khi index bằng custom routing, các thao tác đọc theo ID, update hoặc delete trên document đó cũng cần gửi **cùng routing value**. Nếu thiếu routing, client có thể tìm sai shard và tưởng document không tồn tại; trong một số tình huống còn có thể tạo bản document cùng `_id` trên shard khác. Do đó, custom routing là quyết định thiết kế cần giữ nhất quán từ lúc tạo document đến khi xóa.
+After indexing with custom routing, subsequent ID-based reads, updates, or deletes on that document must also supply the **same routing value**. Without routing, the client may target the wrong shard and assume the document does not exist; in some cases it could even create a duplicate document with the same `_id` on another shard. Therefore, custom routing is a design commitment that must stay consistent from document creation through deletion.
 
-> Routing không tự tạo cơ chế cô lập dữ liệu giữa tenant. Việc phân quyền phải được thực thi bằng thiết kế chỉ mục, quyền và lớp ứng dụng đáng tin cậy, chứ không dựa vào routing value do client tùy ý cung cấp.
+> Routing does not create tenant data isolation by itself. Authorization must be enforced via index design, permissions, and a trusted application layer, never by relying on an arbitrary routing value supplied by a client.
 
-## 5. Thực hành: xem phân bổ shard và gửi yêu cầu ghi
+## 5. Hands-on: checking shard allocation and sending write requests
 
-Các lệnh trong phần này dùng REST API của Elasticsearch (ví dụ chạy trong Kibana Dev Tools). Dùng **cluster thử nghiệm** có ít nhất hai data node để dễ quan sát primary và replica đang hoạt động. Nếu cluster chỉ có một data node, replica của cùng shard group không thể đặt cùng primary trên node ấy.
+Commands in this section use Elasticsearch REST APIs (e.g., via Kibana Dev Tools). Use a **test cluster** with at least two data nodes to easily observe active primaries and replicas. On a single-data-node cluster, a replica of the same shard group cannot be placed alongside its primary on that node.
 
-### 5.1. Tạo index với 2 primary và 1 replica
+### 5.1. Create an index with 2 primaries and 1 replica
 
 ```http
 PUT /orders_write_demo
@@ -180,9 +180,9 @@ PUT /orders_write_demo
 }
 ```
 
-`number_of_shards: 2` tạo hai shard group, mỗi nhóm có một primary; `number_of_replicas: 1` yêu cầu thêm một replica cho mỗi nhóm. Vì vậy, khi tất cả bản sao đã được phân bổ, có **2 primary + 2 replica = 4 shard copy** cho index. Số bản sao không phải số document; mỗi document chỉ thuộc một shard group nhưng được lưu trên các copy của nhóm đó.
+`number_of_shards: 2` creates two shard groups, each with one primary; `number_of_replicas: 1` requests one additional replica per group. Thus, once all copies are allocated, the index has **2 primaries + 2 replicas = 4 shard copies**. Copy count is not document count; each document belongs to one shard group while being stored across copies of that group.
 
-Kiểm tra cluster và vị trí shard:
+Check cluster health and shard placement:
 
 ```http
 GET /_cluster/health/orders_write_demo?pretty
@@ -190,7 +190,7 @@ GET /_cluster/health/orders_write_demo?pretty
 GET /_cat/shards/orders_write_demo?v=true&h=index,shard,prirep,state,node
 ```
 
-Một cách diễn giải kết quả `_cat/shards` có thể là:
+A sample `_cat/shards` interpretation might look like:
 
 ```text
 index              shard prirep state   node
@@ -200,9 +200,9 @@ orders_write_demo  1     p      STARTED node-c
 orders_write_demo  1     r      STARTED node-b
 ```
 
-Ký hiệu `p` là primary, `r` là replica. **Vị trí và số shard STARTED thực tế có thể khác** do cách cluster phân bổ. Nếu health là `yellow`, thường có primary hoạt động nhưng ít nhất một replica chưa được phân bổ; chưa được coi là có đủ replica dự phòng.
+`p` indicates primary and `r` indicates replica. **Actual placement and `STARTED` shard counts may differ** depending on cluster allocation. If health is `yellow`, primaries are generally active while at least one replica is unassigned; full replica redundancy cannot be assumed yet.
 
-### 5.2. Ghi document vào index
+### 5.2. Write a document to the index
 
 ```http
 PUT /orders_write_demo/_doc/order-1001?refresh=false
@@ -214,7 +214,7 @@ PUT /orders_write_demo/_doc/order-1001?refresh=false
 }
 ```
 
-Một response **minh họa** trên cluster khỏe, có primary và một replica đang đồng bộ:
+An **illustrative** response on a healthy cluster with a primary and one in-sync replica:
 
 ```json
 {
@@ -232,20 +232,20 @@ Một response **minh họa** trên cluster khỏe, có primary và một replic
 }
 ```
 
-Các số `_seq_no`, `_primary_term`, `_version` và `_shards` phụ thuộc trạng thái thực tế. Không mặc định response lúc nào cũng giống ví dụ.
+`_seq_no`, `_primary_term`, `_version`, and `_shards` depend on runtime state. Do not assume responses will always match the example verbatim.
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `result` | `created`, `updated`, `deleted` hoặc loại kết quả tương ứng. |
-| `_shards.total` | Số shard copy mà thao tác ghi được dự kiến thực hiện, trong phạm vi response này. |
-| `_shards.successful` | Số shard copy được ghi thành công. |
-| `_shards.failed` | Số shard copy được ghi nhận thất bại; xem thêm chi tiết failures nếu có. |
-| `_seq_no` | Sequence number của thao tác trên primary shard. |
-| `_primary_term` | Primary term gắn với thao tác ở kỷ nguyên primary hiện hành. |
+| `result` | `created`, `updated`, `deleted`, or corresponding outcome type. |
+| `_shards.total` | Number of shard copies the write operation expected to execute on within this response scope. |
+| `_shards.successful` | Number of shard copies where the write succeeded. |
+| `_shards.failed` | Number of shard copies recorded as failed; check failure details if any. |
+| `_seq_no` | Sequence number of the operation on the primary shard. |
+| `_primary_term` | Primary term associated with the operation in the current primary epoch. |
 
-**Lưu ý về HTTP status:** HTTP `201` thường ứng với thao tác tạo document mới. Một response với `_shards.successful: 1` vẫn có thể là ghi thành công nếu primary hoạt động và cơ chế xử lý replication đáp ứng điều kiện hiện tại. Vì vậy, ứng dụng cần xác định yêu cầu độ bền/dự phòng thay vì suy từ một trường đơn lẻ.
+**Note on HTTP status:** HTTP `201` typically corresponds to creating a new document. A response with `_shards.successful: 1` can still represent a successful write if the primary is active and replication handling meets current conditions. Applications should define durability/redundancy requirements explicitly rather than inferring them from a single field.
 
-### 5.3. Theo dõi document vừa ghi
+### 5.3. Observe the newly written document
 
 ```http
 GET /orders_write_demo/_doc/order-1001
@@ -260,25 +260,25 @@ GET /orders_write_demo/_search
 }
 ```
 
-`GET /_doc/id` mặc định là **realtime GET**, có thể thấy document vừa ghi mà không cần refresh. Ngược lại, `_search` theo cơ chế **near real-time search**, chỉ thấy những thay đổi đã được refresh để lộ ra cho bộ tìm kiếm. Vì request ghi trên dùng `refresh=false`, có thể xảy ra tình huống GET theo ID thấy document nhưng SEARCH chưa thấy. Điều này **không chứng minh replica đã mất dữ liệu**.
+`GET /_doc/id` is **realtime GET** by default, able to see newly written documents without waiting for a refresh. In contrast, `_search` follows **near real-time search**, seeing only changes that have been refreshed and exposed to searchers. Because the write request above used `refresh=false`, GET by ID may find the document while SEARCH does not yet see it. This **does not prove a replica lost data**.
 
-## 6. Có một primary, vậy replica xác nhận ghi như thế nào?
+## 6. With one primary, how do replicas acknowledge writes?
 
-Một sai lầm phổ biến là nghĩ “đã cấu hình một replica thì mọi lần ghi bắt buộc hai bản sao phải đang hoạt động trước khi xử lý”. Thực tế cần phân biệt:
+A common mistake is thinking "configuring one replica forces both copies to be active before every write is processed." In reality, distinguish three things:
 
-1. **Điều kiện bắt đầu ghi:** có đủ **active shard copies** ở thời điểm kiểm tra trước thao tác hay không.
-2. **Cơ chế replication:** primary thực hiện và gửi thao tác đến các replica thuộc tập đồng bộ, xử lý các bản sao lỗi khi cần.
-3. **Kết quả quan sát được:** response `_shards` và trạng thái cluster sau thao tác.
+1. **Write start precondition:** whether enough **active shard copies** exist at the pre-operation check.
+2. **Replication mechanism:** the primary executes and sends the operation to in-sync replicas, handling failed copies when necessary.
+3. **Observable outcome:** the `_shards` response and cluster state after the operation.
 
-Tham số `wait_for_active_shards` quy định **điều kiện tối thiểu trước khi bắt đầu ghi**:
+The `wait_for_active_shards` parameter specifies the **minimum active condition before starting the write**:
 
-| Giá trị | Ý nghĩa thực hành |
+| Value | Practical meaning |
 |---|---|
-| `1` | Mặc định phổ biến: cần primary đang hoạt động, không bắt buộc replica đã active trước khi bắt đầu. |
-| `2` | Chờ ít nhất 2 shard copy active (thường primary + một replica với index ví dụ). |
-| `all` | Chờ tất cả shard copy đã cấu hình active trước khi bắt đầu thao tác. |
+| `1` | Common default: requires an active primary, does not require a replica to be active before starting. |
+| `2` | Waits for at least 2 active shard copies (typically primary + one replica for the example index). |
+| `all` | Waits for all configured shard copies to be active before starting the operation. |
 
-Ví dụ chỉ chấp nhận bắt đầu ghi khi primary và replica đều active:
+Example requiring both primary and replica to be active before starting the write:
 
 ```http
 PUT /orders_write_demo/_doc/order-1003?wait_for_active_shards=all&timeout=30s
@@ -290,48 +290,48 @@ PUT /orders_write_demo/_doc/order-1003?wait_for_active_shards=all&timeout=30s
 }
 ```
 
-Nếu replica vẫn chưa active khi hết thời gian chờ, thao tác có thể thất bại do chưa đủ active shard copies. Trong index có hai bản sao cho mỗi shard group (primary + một replica), `all` tương ứng chờ cả hai bản sao của **shard đích**.
+If the replica is still not active when the timeout expires, the operation can fail due to insufficient active shard copies. In an index with two copies per shard group (primary + one replica), `all` waits for both copies of the **target shard**.
 
-**Giới hạn quan trọng:** `wait_for_active_shards=all` **không bảo đảm** tất cả replica sẽ ghi thành công đến cuối thao tác hoặc dữ liệu đã được sao lưu dài hạn. Đây là **kiểm tra trước khi xử lý**; một replica vẫn có thể lỗi sau kiểm tra. Với yêu cầu độ bền cao, cần hiểu cả replication, translog, chính sách vận hành cluster và snapshot.
+**Important limitation:** `wait_for_active_shards=all` **does not guarantee** all replicas will finish writing cleanly or that data is durably backed up long-term. It is a **pre-execution check**; a replica can still fail after the check passes. High-durability requirements demand understanding replication, translog, cluster operations, and snapshots together.
 
-### 6.1. Nếu replica gặp lỗi trong lúc ghi
+### 6.1. What if a replica fails during a write?
 
-Luồng xử lý có thể bao gồm:
+Handling typically involves:
 
-1. Primary đã áp dụng thao tác cục bộ.
-2. Khi chuyển tới replica, thao tác trên replica gặp lỗi hoặc bản sao không còn đủ điều kiện đồng bộ.
-3. Primary yêu cầu xử lý replica lỗi theo cơ chế cluster-state/in-sync allocation; bản sao không còn được tính là thành viên đồng bộ nếu việc sao chép không thể xác nhận.
-4. Client có thể nhận phản hồi thành công **nếu điều kiện xác nhận ghi vẫn thỏa**, dù mức dự phòng của cluster đã giảm.
-5. Cluster sẽ khôi phục/cấp lại replica khi có tài nguyên và điều kiện phân bổ phù hợp.
+1. The primary has already applied the operation locally.
+2. When forwarding to the replica, the operation fails on the replica or the copy is no longer eligible to remain in sync.
+3. The primary requests handling of the failed replica via the cluster-state/in-sync allocation mechanism; the copy is removed from the in-sync set if replication cannot be confirmed.
+4. The client may receive a successful response **if write acknowledgement conditions are still satisfied**, even though cluster redundancy has dropped.
+5. The cluster will recover or reallocate a replica when resources and allocation rules permit.
 
-Vì thế, hãy kiểm tra `_shards`, cluster health, shard allocation và các cảnh báo vận hành. `green` nghĩa là tất cả primary/replica được phân bổ; `yellow` thường là primary đủ nhưng thiếu ít nhất một replica; `red` nghĩa là có primary không hoạt động. Trạng thái phản ánh phân bổ hiện tại, không tự chứng minh dữ liệu đã được backup.
+Therefore, monitor `_shards`, cluster health, shard allocation, and operational alerts. `green` means all primaries and replicas are allocated; `yellow` typically means primaries are present but at least one replica is missing; `red` means a primary is inactive. Status reflects current allocation, not proof that data is backed up.
 
-## 7. Xác nhận ghi, độ bền và khả năng tìm kiếm: ba khái niệm khác nhau
+## 7. Write acknowledgement, durability, and search visibility: three separate concepts
 
-Đây là phần dễ gây nhầm nhất khi ứng dụng vừa ghi xong đã gọi tìm kiếm.
+This is the most confusing part when an application writes and immediately searches.
 
-| Khái niệm | Câu hỏi trả lời | Yếu tố liên quan |
+| Concept | Question answered | Related factors |
 |---|---|---|
-| **Write acknowledgement** | Elasticsearch đã phản hồi thành công cho request chưa? | Primary/replica processing, response, `_shards` |
-| **Durability** | Dữ liệu có thể được phục hồi sau sự cố theo mức cam kết nào? | Translog, `index.translog.durability`, bản sao đồng bộ, failure model |
-| **Search visibility** | `_search` đã nhìn thấy thay đổi chưa? | Refresh và searcher trên từng shard copy |
+| **Write acknowledgement** | Did Elasticsearch return a successful response for the request? | Primary/replica processing, response, `_shards` |
+| **Durability** | To what guarantee level can data be recovered after a crash? | Translog, `index.translog.durability`, in-sync copies, failure model |
+| **Search visibility** | Can `_search` see the change yet? | Refresh and searcher per shard copy |
 
-### 7.1. Translog và durability
+### 7.1. Translog and durability
 
-Các thao tác ghi được Elasticsearch ghi vào **translog** để hỗ trợ khôi phục sau sự cố trước khi mọi thay đổi được commit xuống Lucene segment. Chính sách thường dùng là `index.translog.durability: request`: Elasticsearch đồng bộ translog phù hợp trước khi xác nhận thao tác theo cơ chế của engine. Cấu hình `async` có thể giảm chi phí fsync ở một số khối lượng công việc nhưng tăng cửa sổ có thể mất các thao tác vừa được chấp nhận nếu xảy ra sự cố.
+Write operations are recorded by Elasticsearch in the **translog** to support crash recovery before all changes are committed to Lucene segments. The typical policy is `index.translog.durability: request`: Elasticsearch syncs the translog appropriately before acknowledging operations per engine mechanics. An `async` setting can reduce fsync overhead in some workloads, at the cost of a window where acknowledged writes could be lost in a crash.
 
-Replication giúp dự phòng khi node/shard gặp lỗi, nhưng không thay thế snapshot, backup có thể kiểm tra phục hồi hay kế hoạch khôi phục thảm họa. Không nên xem nhiều replica là một bản backup bất biến: xóa nhầm hoặc cập nhật sai cũng có thể được sao chép tới replica.
+Replication provides redundancy when a node/shard fails, but does not replace snapshots, restorable backups, or disaster recovery plans. Never treat multiple replicas as an immutable backup: accidental deletes or erroneous updates also replicate to replicas.
 
-### 7.2. Refresh và tìm kiếm gần thời gian thực
+### 7.2. Refresh and near real-time search
 
-Sau khi index thành công:
+After a successful index call:
 
-- **Realtime GET theo ID** thường có thể trả document mới trước refresh.
-- **Search** dựa trên searcher được refresh; vì vậy có thể chưa thấy cập nhật ngay lập tức.
-- **Refresh** mở những thay đổi gần đây cho hoạt động tìm kiếm, nhưng không đồng nghĩa fsync translog hay snapshot.
-- **Flush** liên quan đến Lucene commit/translog lifecycle, không phải cách bắt buộc mọi truy vấn nhìn thấy dữ liệu vừa ghi.
+- **Realtime GET by ID** can usually return the new document before a refresh.
+- **Search** relies on refreshed searchers and thus may not see updates immediately.
+- **Refresh** exposes recent changes for searching, which is not the same as a translog fsync or snapshot.
+- **Flush** pertains to Lucene commits and the translog lifecycle, not a command to make queries see fresh writes.
 
-Ví dụ, để đợi thay đổi có thể được tìm kiếm khi dùng trong test hoặc quy trình ít ghi:
+For example, to wait until a change becomes searchable in tests or low-write workflows:
 
 ```http
 PUT /orders_write_demo/_doc/order-1004?refresh=wait_for
@@ -343,60 +343,60 @@ PUT /orders_write_demo/_doc/order-1004?refresh=wait_for
 }
 ```
 
-`refresh=wait_for` chờ một refresh phù hợp làm thay đổi có thể tìm kiếm được rồi mới trả response. `refresh=true` yêu cầu refresh ngay cho các shard liên quan nhưng có thể đắt nếu dùng cho mọi write; `refresh=false` không chủ động refresh. Độ trễ còn tùy `index.refresh_interval` và tải hệ thống. Trong luồng ghi lớn, nên dùng chiến lược refresh thích hợp thay vì buộc refresh từng document.
+`refresh=wait_for` waits for a suitable refresh to make the change searchable before returning the response. `refresh=true` forces an immediate refresh on the involved shards, which can be expensive if used on every write; `refresh=false` does not actively trigger a refresh. Latency also depends on `index.refresh_interval` and system load. In heavy write pipelines, choose an appropriate refresh strategy rather than forcing a refresh per document.
 
-### 7.3. Vì sao không nên nhầm các tầng?
+### 7.3. Why should these layers never be conflated?
 
-Nếu `PUT /_doc/id` trả 201 nhưng `_search` ngay sau đó không thấy, hãy kiểm tra refresh/visibility trước khi kết luận mất dữ liệu. Nếu replica không active, việc search vừa thấy document cũng **không chứng minh** cluster có đủ bản sao dự phòng. Nếu cluster đang `green`, điều đó không thay thế việc kiểm tra snapshot và khả năng restore.
+If `PUT /_doc/id` returns 201 yet `_search` immediately afterward misses it, check refresh/visibility before concluding data was lost. Conversely, if a replica is inactive, seeing a newly written document in search **does not prove** the cluster has full replica redundancy. And a `green` cluster does not eliminate the need to verify snapshots and restore capability.
 
-## 8. Primary thay đổi và cơ chế ngăn primary cũ ghi sai
+## 8. Primary changes and preventing stale primaries from misbehaving
 
-Trong cluster phân tán, primary có thể mất kết nối, node chết hoặc bị thay thế. Elasticsearch cần bảo đảm chỉ primary hợp lệ được phép điều phối ghi mới, tránh việc hai node cùng tự nhận mình là primary.
+In a distributed cluster, a primary can lose connectivity, die, or be replaced. Elasticsearch must ensure only a valid primary can coordinate new writes, preventing two nodes from both acting as primary.
 
-Các khái niệm nền tảng:
+Foundational concepts:
 
-- **In-sync allocation IDs:** tập bản sao được cluster công nhận đã cập nhật đủ để được xem là ứng viên hợp lệ trong quá trình phục hồi/primary promotion. Bản sao không theo kịp sẽ cần recovery trước khi trở lại trạng thái phù hợp.
-- **Primary term:** thay đổi khi primary mới được phân công. Nó hỗ trợ phát hiện thao tác cũ từ primary trước đó và cơ chế fencing.
-- **Sequence number:** xác định thứ tự thao tác trong lịch sử shard, hỗ trợ nhận diện thay đổi đã xử lý và phục hồi.
-- **Local/global checkpoint:** dùng để theo dõi các thao tác liên tục đã được xử lý theo quy tắc của từng shard copy và trên các bản sao liên quan, phục vụ recovery/retention.
+- **In-sync allocation IDs:** the set of copies recognized by the cluster as sufficiently up-to-date to serve as valid candidates during recovery/primary promotion. Copies that fall behind must undergo recovery before rejoining.
+- **Primary term:** increments whenever a new primary is assigned. It helps detect stale operations from an earlier primary and supports fencing.
+- **Sequence number:** identifies operation order in shard history, aiding change tracking and recovery.
+- **Local/global checkpoint:** tracks contiguous operations processed according to rules per shard copy and across related copies, supporting recovery and retention.
 
-Tình huống đơn giản:
+Simple scenario:
 
 ```text
-Trước sự cố:
+Before failure:
   Shard 0: node A = Primary (term 3)
            node B = Replica
 
-Node A không còn khả dụng
-  Cluster cập nhật phân công primary
-  Node B trở thành Primary (term 4)
+Node A becomes unavailable
+  Cluster updates primary assignment
+  Node B becomes Primary (term 4)
 
-Sau failover:
-  Request mới -> node B (Primary, term 4)
-  Các thao tác thuộc primary cũ phải được phát hiện/kiểm soát
-  Replica thay thế có thể cần đồng bộ lại từ primary mới
+After failover:
+  New requests -> node B (Primary, term 4)
+  Operations from old primary must be detected/fenced
+  Replacement replica may need to resync from new primary
 ```
 
-Đây là mô hình khái niệm. Thực tế, client/coordinating node có thể gặp thay đổi cluster state, chuyển tiếp hoặc retry tùy điều kiện. Không suy rằng mọi lỗi giữa quá trình luôn được Elasticsearch trả thành công; một lần timeout ở client có thể xảy ra **sau khi thao tác đã được áp dụng**, nên client không thể luôn kết luận request đã thất bại hay chưa được thực hiện.
+This is a conceptual model. In practice, clients and coordinating nodes may encounter cluster state updates, retries, or forwarding depending on conditions. Never assume every mid-flight error resolves as success on Elasticsearch; a client timeout can occur **after the operation was already applied**, so clients cannot always tell whether a timed-out request failed or succeeded.
 
-### 8.1. Thiết kế retry và idempotency
+### 8.1. Designing retries and idempotency
 
-Với mạng không ổn định, client có thể không nhận được response dù primary đã xử lý thao tác. Một retry thiếu kiểm soát có thể làm phát sinh tác dụng phụ hoặc ghi đè dữ liệu mới hơn.
+On unreliable networks, a client may miss a response even after the primary applied the operation. Uncontrolled retries can cause side effects or overwrite newer data.
 
-Các lựa chọn thường gặp:
+Common options:
 
-1. **Dùng `_id` ổn định:** ghi lại cùng ID với cùng dữ liệu có thể tránh tạo nhiều document khác ID, nhưng vẫn có ngữ nghĩa ghi đè; không tự biến mọi workflow thành idempotent.
-2. **Dùng `op_type=create` hoặc `_create` khi cần tạo duy nhất:** retry sau khi đã tạo sẽ nhận xung đột 409 thay vì ghi đè document đã có.
-3. **Dùng optimistic concurrency control (OCC):** `if_seq_no` và `if_primary_term` giúp từ chối thao tác dựa trên bản document cũ.
-4. **Phân biệt retry có thể thực hiện lại và lỗi nghiệp vụ:** không retry vô hạn đối với xung đột 409, lỗi mapping 400 hoặc thiếu quyền 403.
+1. **Use deterministic `_id`:** rewriting the same ID with the same payload avoids creating duplicate documents with different IDs, though it still carries overwrite semantics; it does not automatically make every workflow idempotent.
+2. **Use `op_type=create` or `_create` when unique creation is required:** retrying after creation succeeds returns a 409 conflict instead of overwriting an existing document.
+3. **Use optimistic concurrency control (OCC):** `if_seq_no` and `if_primary_term` reject updates based on stale document versions.
+4. **Distinguish retryable errors from business errors:** do not endlessly retry 409 conflicts, 400 mapping errors, or 403 permission denials.
 
-Ví dụ lấy version thực tế của document:
+Example fetching the current version of a document:
 
 ```http
 GET /orders_write_demo/_doc/order-1001
 ```
 
-Từ response GET, ứng dụng lấy `_seq_no` và `_primary_term` hiện tại. Sau đó chỉ cập nhật nếu chúng chưa đổi:
+From the GET response, the application extracts the current `_seq_no` and `_primary_term`, then updates only if they have not changed:
 
 ```http
 PUT /orders_write_demo/_doc/order-1001?if_seq_no=<SEQ_NO>&if_primary_term=<PRIMARY_TERM>
@@ -408,9 +408,9 @@ PUT /orders_write_demo/_doc/order-1001?if_seq_no=<SEQ_NO>&if_primary_term=<PRIMA
 }
 ```
 
-Hai giá trị trong dấu ngoặc nhọn là **placeholder cần thay bằng số trả về từ GET**. Nếu document bị client khác thay đổi giữa hai bước, Elasticsearch có thể trả `409 version_conflict_engine_exception`. Khi đó ứng dụng cần đọc lại dữ liệu và quyết định có nên áp dụng lại thay đổi.
+The two angle-bracketed values are **placeholders to replace with the numbers returned by GET**. If another client modified the document in between, Elasticsearch returns `409 version_conflict_engine_exception`. The application must then re-read the document and decide whether to reapply its change.
 
-## 9. Update, delete và Bulk cũng đi qua primary
+## 9. Update, delete, and Bulk also go through the primary
 
 ### 9.1. Update document
 
@@ -423,7 +423,7 @@ POST /orders_write_demo/_update/order-1001
 }
 ```
 
-Update theo ID được định tuyến tới primary của document. Ở đó, Elasticsearch thực hiện luồng đọc phiên bản hiện tại, áp dụng thay đổi rồi lập chỉ mục lại document theo cơ chế update; thao tác thay đổi tiếp tục được sao chép đến replica. Nếu có ghi đồng thời, update có thể gặp version conflict; tham số `retry_on_conflict` được dùng cho một số trường hợp khi chủ đích cho phép thử lại, nhưng không nên dùng để che lỗi logic nghiệp vụ.
+An ID-based update routes to the document's primary. There, Elasticsearch reads the current version, applies the change, and reindexes the document according to update mechanics; the mutation is then replicated to replicas. Under concurrent writes, updates can hit version conflicts; `retry_on_conflict` is available when retries are explicitly acceptable, though it should not mask business logic bugs.
 
 ### 9.2. Delete document
 
@@ -431,11 +431,11 @@ Update theo ID được định tuyến tới primary của document. Ở đó, 
 DELETE /orders_write_demo/_doc/order-1001
 ```
 
-Delete cũng được định tuyến đến shard group và xử lý ở primary rồi chuyển tới replica. Dữ liệu xóa được phản ánh trong lịch sử thao tác và các cơ chế đồng bộ; cách Lucene thu hồi dung lượng vật lý không đồng nghĩa dữ liệu biến mất khỏi disk ngay khi HTTP response thành công.
+Deletes also route to the shard group, execute on the primary, and replicate to replicas. The deletion is recorded in operation history and sync mechanisms; how Lucene reclaims physical disk space means data does not necessarily vanish from disk the instant the HTTP response succeeds.
 
 ### 9.3. Bulk indexing
 
-`_bulk` tăng hiệu quả khi gửi nhiều thao tác; coordinating node tổ chức các item theo shard đích, nên một bulk request có thể tác động đến **nhiều primary**.
+`_bulk` improves efficiency when sending many operations; the coordinating node groups items by target shard, so a single bulk request can touch **multiple primaries**.
 
 ```http
 POST /_bulk
@@ -445,26 +445,26 @@ POST /_bulk
 {"customer_id":"customer-31","status":"new","total_vnd":2100000,"created_at":"2026-11-29T10:01:00Z"}
 ```
 
-Bulk dùng **NDJSON**: một dòng action/metadata, một dòng source cho các action cần source; request gửi qua HTTP phải có dòng kết thúc thích hợp và Content-Type `application/x-ndjson`. Trong Kibana Dev Tools, ví dụ trên thể hiện nội dung logic; với curl hay SDK, phải thiết lập body/headers đúng chuẩn NDJSON.
+Bulk uses **NDJSON**: one action/metadata line, one source line for actions requiring a source; HTTP requests must end with an appropriate newline and use Content-Type `application/x-ndjson`. In Kibana Dev Tools, the snippet above shows the logical payload; with curl or SDKs, set the body and headers strictly per NDJSON rules.
 
-**Một bulk response HTTP 200 không đảm bảo mọi item thành công.** Hãy kiểm tra `errors` ở cấp response và status/error của từng item. Khi retry, ưu tiên gửi lại những item lỗi có thể retry, kết hợp _id và điều kiện cạnh tranh phù hợp để tránh tác dụng phụ ngoài ý muốn.
+**A bulk HTTP 200 response does not guarantee every item succeeded.** Inspect `errors` at the response level and each item's status/error. When retrying, prefer resending only retryable failed items, combined with `_id` and appropriate concurrency controls to avoid unintended side effects.
 
-## 10. Quan sát sự cố và độ trễ của đường ghi
+## 10. Observing write failures and latency
 
-Trong môi trường có tải, độ trễ ghi có thể đến từ nhiều điểm: queue/write thread pool, điều phối request, routing, chờ active shard, xử lý mapping/analyzer, áp dụng thao tác ở primary, I/O translog, replica chậm, mạng nội bộ hoặc refresh khi được yêu cầu.
+Under load, write latency can originate at several points: queues/write thread pools, request coordination, routing, waiting for active shards, mapping/analyzer processing, local primary execution, translog I/O, slow replicas, internal networking, or forced refreshes.
 
-| Triệu chứng | Khả năng liên quan | Hướng kiểm tra |
+| Symptom | Likely area | What to check |
 |---|---|---|
-`unavailable_shards_exception` | Primary chưa active hoặc điều kiện `wait_for_active_shards` không thỏa | Cluster health, allocation, số replica và timeout |
-`429 Too Many Requests` / rejection | Hệ thống quá tải hoặc cơ chế admission/queue | Write thread pool, indexing pressure, tốc độ bulk, backoff |
-`409 version_conflict_engine_exception` | Document thay đổi giữa đọc và ghi, hoặc create trùng ID | OCC, `op_type=create`, chiến lược retry |
-`400 mapper_parsing_exception` | Dữ liệu không phù hợp mapping | Kiểm tra field/type và payload |
-`401/403` | Xác thực hoặc phân quyền | Credential, role/index privileges |
-`503` hoặc timeout | Cluster/shard chưa sẵn sàng, quá tải hoặc sự cố mạng | Shard states, node logs, thread pools, phân bổ |
-Ghi thành công nhưng `_search` chưa thấy | Chưa refresh | So sánh realtime GET và search, kiểm tra refresh interval |
-`_shards.successful` thấp hơn dự kiến | Replica chưa hoạt động hoặc bản sao lỗi | Xem `_shards`, cluster health, allocation/recovery |
+| `unavailable_shards_exception` | Primary not active or `wait_for_active_shards` unmet | Cluster health, allocation, replica count, and timeout |
+| `429 Too Many Requests` / rejection | System overload or admission/queue limits | Write thread pool, indexing pressure, bulk rate, backoff |
+| `409 version_conflict_engine_exception` | Document modified between read and write, or duplicate ID on create | OCC, `op_type=create`, retry strategy |
+| `400 mapper_parsing_exception` | Payload incompatible with mapping | Field types and JSON structure |
+| `401/403` | Authentication or authorization | Credentials, roles/index privileges |
+| `503` or timeout | Cluster/shard unavailable, overloaded, or network failure | Shard states, node logs, thread pools, allocation |
+| Write succeeded but `_search` misses it | Not yet refreshed | Compare realtime GET vs. search, check refresh interval |
+| `_shards.successful` lower than expected | Replica inactive or failed copy | Inspect `_shards`, cluster health, allocation/recovery |
 
-Các API hỗ trợ quan sát:
+Helpful observation APIs:
 
 ```http
 GET /_cluster/health/orders_write_demo?pretty
@@ -476,23 +476,23 @@ GET /_cat/thread_pool/write?v=true&h=node_name,name,active,queue,rejected
 GET /orders_write_demo/_stats/indexing,translog,refresh?pretty
 ```
 
-*CAT API* phục vụ quan sát thủ công; với hệ thống giám sát tự động nên cân nhắc API JSON tương ứng và dashboard/telemetry để thu thập số liệu ổn định theo thời gian.
+*CAT APIs* are designed for human inspection; automated monitoring should prefer corresponding JSON APIs and dashboards/telemetry to track metrics consistently over time.
 
-### 10.1. Các nút thắt thường gặp
+### 10.1. Common bottlenecks
 
-- **Hot shard:** nhiều document có cùng routing tập trung vào một primary; tải không cân bằng dù cluster có nhiều node.
-- **Replica ở node chậm:** replication và I/O chậm có thể kéo dài thời gian xử lý write.
-- **Bulk quá lớn:** tăng peak memory, queue, rejection hoặc thời gian giữ request; cần chọn batch size và concurrency qua đo đạc.
-- **Bắt refresh mỗi request:** tạo chi phí segment/searcher khi throughput cao; nên chọn chính sách visibility theo yêu cầu nghiệp vụ.
-- **Tăng số replica thiếu tài nguyên:** replication dùng CPU, mạng và lưu trữ; không đơn thuần là thêm một copy miễn phí.
+- **Hot shard:** many documents sharing the same routing concentrate on one primary; load stays unbalanced even with many nodes.
+- **Replica on a slow node:** slow replication and disk I/O can stretch write duration.
+- **Oversized bulk requests:** raise peak memory, queues, rejections, or request hold time; tune batch size and concurrency by measuring.
+- **Forcing refresh on every request:** incurs segment/searcher overhead at high throughput; pick visibility policies per business need.
+- **Adding replicas without sufficient resources:** replication consumes CPU, network, and storage; it is never a free copy.
 
-Đừng mặc định thêm node sẽ giải quyết mọi nút thắt: nếu toàn bộ ghi dồn vào **một shard group**, primary của shard đó vẫn là điểm xử lý có thẩm quyền. Cần đánh giá chiến lược routing, số primary và phân bổ tải từ khi thiết kế index.
+Do not assume adding nodes solves every bottleneck: if all writes funnel into **one shard group**, that shard's primary remains the authoritative processing point. Evaluate routing strategy, primary count, and load distribution from index design onward.
 
-## 11. Mối liên hệ với Java và Spring Data Elasticsearch
+## 11. Connection to Java and Spring Data Elasticsearch
 
-Ứng dụng Java/Spring Data thường chỉ thấy API như `index` hoặc `save`, nhưng mỗi lời gọi vẫn tuân thủ luồng **coordinating node → primary shard → replica** của Elasticsearch. SDK xử lý giao thức, serialization và transport; nó không thay thế các quy tắc routing, acknowledgment, refresh hay concurrency.
+Java/Spring Data applications typically see only APIs like `index` or `save`, yet every call still obeys Elasticsearch's **coordinating node → primary shard → replica** flow. The SDK handles protocol, serialization, and transport; it does not replace routing, acknowledgement, refresh, or concurrency rules.
 
-Ví dụ Java API Client ở dạng minh họa (sau khi đã cấu hình một `ElasticsearchClient client` hợp lệ):
+Illustrative Java API Client example (assuming an appropriately configured `ElasticsearchClient client`):
 
 ```java
 import co.elastic.clients.elasticsearch.core.IndexResponse;
@@ -515,57 +515,57 @@ System.out.println(response.result());
 System.out.println(response.id());
 ```
 
-Nếu sử dụng custom routing thì phải đặt routing tương ứng ở request ghi và các request truy cập theo ID về sau. Với yêu cầu “ghi xong phải tìm được ngay”, ứng dụng phải thiết kế rõ refresh policy (ví dụ chỉ chờ refresh ở các luồng cần thiết), không coi response từ `index` là bằng chứng `_search` đã thấy dữ liệu.
+If custom routing is used, set the matching routing on write requests and all subsequent ID-based requests. For "must be immediately searchable after write" requirements, explicitly design the refresh policy (e.g., waiting for refresh only on flows that require it), rather than treating an `index` response as proof that `_search` already sees the data.
 
-Khi client timeout hoặc mất kết nối, cần quyết định retry trên cơ sở khả năng request đã hoàn thành ở server, mức idempotency của thao tác và các điều kiện OCC. Đối với bulk, kiểm tra kết quả **từng item**.
+When a client times out or loses connection, decide retries based on whether the request could have completed server-side, operation idempotency, and OCC conditions. For bulk operations, inspect **every item's** result.
 
-## 12. Bài tập thực hành có kiểm chứng
+## 12. Verifiable hands-on exercises
 
-### Bài 1 — Xác định đường đi của một document
+### Exercise 1 — Trace a document's path
 
-Tạo `orders_write_demo` như ví dụ, gọi `_cat/shards` và vẽ shard group 0/1 trên các node thực tế. Gửi một PUT có `_id` cố định. Giải thích vì sao chỉ một primary shard xử lý document dù index có hai primary.
+Create `orders_write_demo` as shown, call `_cat/shards`, and map shard groups 0 and 1 onto the actual nodes. Send a PUT with a fixed `_id`. Explain why only one primary shard processes the document even though the index has two primaries.
 
-**Kết quả mong đợi:** phân biệt được “số primary của index” với “số primary nhận một thao tác ghi document”.
+**Expected outcome:** distinguish "number of primaries in the index" from "number of primaries handling a single document write."
 
-### Bài 2 — Phân tích response khi replica thiếu
+### Exercise 2 — Analyze the response when a replica is missing
 
-Trong **cluster test có kiểm soát**, so sánh trường hợp replica `STARTED` với trường hợp replica không được phân bổ. Ghi document với thiết lập mặc định và với `wait_for_active_shards=all&timeout=30s`. Ghi lại HTTP status, `_shards` và cluster health.
+In a **controlled test cluster**, compare a `STARTED` replica against an unassigned replica. Write a document with default settings and with `wait_for_active_shards=all&timeout=30s`. Record the HTTP status, `_shards`, and cluster health.
 
-**Kết quả mong đợi:** giải thích được mặc định một primary active có thể đủ để bắt đầu ghi, còn `all` là điều kiện kiểm tra trước thao tác. Không mô phỏng sự cố trên cluster production hoặc xóa dữ liệu thật để tạo bài test.
+**Expected outcome:** explain why one active primary can be enough to start a write by default, whereas `all` is a pre-operation check. Never simulate failures on a production cluster or delete real data for tests.
 
-### Bài 3 — So sánh realtime GET và near real-time search
+### Exercise 3 — Compare realtime GET and near real-time search
 
-Ghi document bằng `refresh=false`; gọi `GET /_doc/id` rồi `_search`. Tiếp theo thử `refresh=wait_for` với document khác và kiểm tra search sau khi response hoàn tất.
+Write a document with `refresh=false`; call `GET /_doc/id` then `_search`. Next, test `refresh=wait_for` on another document and check search after the response returns.
 
-**Kết quả mong đợi:** nhận biết khoảng trễ visibility, đồng thời nêu được lý do refresh không đồng nghĩa replication hay backup.
+**Expected outcome:** observe the visibility delay while explaining why refresh is not synonymous with replication or backup.
 
-### Bài 4 — Xung đột cập nhật có chủ ý
+### Exercise 4 — Intentional update conflict
 
-Đọc document để lấy `_seq_no` và `_primary_term`. Thực hiện một update làm document thay đổi; sau đó thử ghi bằng cặp seq_no/term **cũ**.
+Read a document to retrieve `_seq_no` and `_primary_term`. Perform an update that modifies the document, then attempt a write using the **old** seq_no/term pair.
 
-**Kết quả mong đợi:** request thứ hai nhận 409; giải thích vì sao OCC ngăn ghi đè dựa trên trạng thái cũ.
+**Expected outcome:** the second request returns 409; explain how OCC prevents overwriting based on stale state.
 
-### Bài 5 — Bulk và phân tích item
+### Exercise 5 — Bulk and per-item analysis
 
-Gửi bulk gồm hai document hợp lệ và một document cố ý sai kiểu `total_vnd` trong môi trường thử nghiệm. Kiểm tra `errors`, status từng item và số document được lưu thành công.
+Send a bulk request containing two valid documents and one document intentionally using the wrong type for `total_vnd` in a test environment. Inspect `errors`, per-item statuses, and how many documents succeeded.
 
-**Kết quả mong đợi:** hiểu bulk có thể thành công một phần dù HTTP status tổng thể là 200, và chỉ retry các item có lỗi phù hợp.
+**Expected outcome:** understand that bulk can partially succeed even with an overall HTTP 200 status, and retry only appropriate failed items.
 
-## 13. Câu hỏi ôn tập
+## 13. Review questions
 
-1. Vì sao coordinating node không nhất thiết lưu primary của document nó nhận request ghi?
-2. Với index 2 primary và 1 replica, một document được ghi lên bao nhiêu shard group? Trong trạng thái khỏe có bao nhiêu copy của group đó?
-3. `_routing` tác động tới shard nào? Sai routing khi đọc theo ID gây hậu quả gì?
-4. Tại sao `wait_for_active_shards=all` không tương đương “mọi replica chắc chắn đã ghi bền vững”?
-5. `_seq_no` và `_primary_term` có vai trò gì trong OCC và failover?
-6. Vì sao `GET /_doc/id` thấy document nhưng `_search` có thể chưa thấy?
-7. Khi replica đang lỗi, một write response vẫn có thể thành công trong điều kiện nào?
-8. Vì sao bulk HTTP 200 vẫn phải kiểm tra `errors` và từng item?
-9. Trường hợp nào nên dùng `op_type=create`, khi nào cần OCC, và khi nào retry có thể gây ghi đè?
-10. Vì sao replica không thay thế được snapshot/backup?
+1. Why does the coordinating node not necessarily store the primary of the document whose write request it receives?
+2. For an index with 2 primaries and 1 replica, how many shard groups receive a single document write? Under healthy conditions, how many copies does that group have?
+3. Which shard does `_routing` affect? What happens if routing is wrong during an ID-based read?
+4. Why is `wait_for_active_shards=all` not equivalent to "every replica has durably persisted the write"?
+5. What roles do `_seq_no` and `_primary_term` play in OCC and failover?
+6. Why can `GET /_doc/id` see a document while `_search` does not yet see it?
+7. When a replica is failing, under what conditions can a write response still succeed?
+8. Why must you still check `errors` and individual items when bulk returns HTTP 200?
+9. When should you use `op_type=create`, when do you need OCC, and when can a retry cause an overwrite?
+10. Why do replicas not replace snapshots/backups?
 
-## 14. Tóm lược kiến thức
+## 14. Knowledge summary
 
-Đối với một thao tác ghi document, **coordinating node** nhận request và định tuyến tới **primary shard** của shard group thích hợp. **Primary** xử lý thay đổi, gán thông tin thứ tự, ghi cục bộ và chuyển thao tác đến các **replica in-sync**. Sau quá trình xử lý và giải quyết lỗi replication phù hợp, kết quả đi ngược về coordinating node rồi tới client.
+For a document write operation, the **coordinating node** receives the request and routes it to the **primary shard** of the appropriate shard group. The **primary** processes the change, assigns ordering metadata, writes locally, and forwards the operation to **in-sync replicas**. Once processing and any replication error handling finish, the result returns through the coordinating node to the client.
 
-Khi phân tích một yêu cầu ghi, hãy đặt ba câu hỏi riêng: **request đã được xác nhận chưa**, **thay đổi được bảo vệ trước sự cố ở mức nào**, và **truy vấn tìm kiếm đã nhìn thấy thay đổi chưa**. Từ đây có thể học tiếp recovery, shard allocation, translog, refresh, replication, concurrency control và tối ưu indexing throughput. Những khái niệm đó cũng áp dụng khi dùng Java hoặc Spring Data Elasticsearch: API gọi ghi có thể đơn giản, nhưng độ tin cậy phụ thuộc cách cluster vận hành và cách ứng dụng xử lý kết quả.
+When analyzing a write request, ask three separate questions: **was the request acknowledged**, **to what extent is the change protected against failures**, and **can search queries see the change yet**. From here, you can continue into recovery, shard allocation, translog, refresh, replication, concurrency control, and indexing throughput tuning. These concepts apply equally when using Java or Spring Data Elasticsearch: the write API call may look simple, yet reliability depends on how the cluster operates and how the application handles responses.

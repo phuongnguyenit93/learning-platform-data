@@ -1,217 +1,217 @@
-# RAM user, RAM group và RAM role trên Alibaba Cloud
+# RAM users, RAM groups, and RAM roles on Alibaba Cloud
 
-## 1. Vì sao cần phân biệt ba loại danh tính?
+## 1. Why distinguish between the three identity types?
 
-Khi triển khai ứng dụng trên Alibaba Cloud, tài nguyên như VPC, ECS, OSS, cơ sở dữ liệu, container hay dịch vụ serverless cần được truy cập bởi **người dùng, chương trình và dịch vụ**. Nếu mọi người và mọi ứng dụng đều dùng tài khoản Alibaba Cloud chính với quyền quản trị toàn bộ, một thông tin đăng nhập bị lộ hoặc một thao tác nhầm có thể ảnh hưởng đến nhiều tài nguyên.
+When deploying applications on Alibaba Cloud, resources such as VPC, ECS, OSS, databases, containers, or serverless services need to be accessed by **users, programs, and services**. If every person and every application uses the primary Alibaba Cloud account with full administrative permissions, a single leaked credential or an accidental operation can affect many resources.
 
-**Resource Access Management (RAM)** là dịch vụ quản lý danh tính và quyền truy cập trên Alibaba Cloud. RAM giúp xác định **ai hoặc thành phần nào được phép thực hiện hành động gì trên tài nguyên nào, trong điều kiện nào**. Ba đối tượng nền tảng là:
+**Resource Access Management (RAM)** is the identity and access management service on Alibaba Cloud. RAM helps define **who or which component is allowed to perform what action on which resource, under what conditions**. The three foundational entities are:
 
-- **RAM user:** danh tính có thể được cấp thông tin xác thực riêng cho một người hoặc một trường hợp sử dụng cụ thể.
-- **RAM group:** tập hợp các RAM user để quản lý quyền chung; bản thân nhóm không đăng nhập hay gọi API.
-- **RAM role:** danh tính được một chủ thể đáng tin cậy **assume (nhận vai trò)** trong một khoảng thời gian để có quyền của role, thường thông qua thông tin xác thực tạm thời.
+- **RAM user:** an identity that can be issued its own credentials for a person or a specific use case.
+- **RAM group:** a collection of RAM users for managing shared permissions; the group itself cannot log in or call APIs.
+- **RAM role:** an identity that a trusted principal **assumes** for a period of time to obtain the role's permissions, typically through temporary credentials.
 
-Trong học phần **CLOUD_PROVIDERS_ALIBABA**, nắm vững ba đối tượng này là bước đầu để triển khai hạ tầng Alibaba Cloud an toàn, từ ECS, OSS, VPC và cơ sở dữ liệu đến ACK, serverless, giám sát và tự động hóa. Sau bài học, người học có thể chọn loại danh tính phù hợp, gán chính sách quyền tối thiểu, giải thích luồng assume role và kiểm tra quyền truy cập bằng các trường hợp cho phép/từ chối.
+In the **CLOUD_PROVIDERS_ALIBABA** module, mastering these three entities is the first step to deploying Alibaba Cloud infrastructure securely, from ECS, OSS, VPC, and databases to ACK, serverless, monitoring, and automation. After this lesson, learners can choose the appropriate identity type, assign least-privilege policies, explain the assume role flow, and test access using allow/deny cases.
 
-## 2. Mô hình danh tính và quyền trong RAM
+## 2. Identity and permission model in RAM
 
-### 2.1. Tài khoản Alibaba Cloud và các danh tính RAM
+### 2.1. Alibaba Cloud account and RAM identities
 
-**Tài khoản Alibaba Cloud (Alibaba Cloud account)** là chủ sở hữu của tài nguyên và có phạm vi quyền rộng. Từ tài khoản này, người quản trị có thể tạo danh tính RAM và phân quyền để thực hiện công việc thường ngày. Không nên dùng tài khoản chính cho hoạt động vận hành thông thường; cần bảo vệ thông tin đăng nhập và thiết lập xác thực mạnh, bao gồm MFA khi khả dụng.
+The **Alibaba Cloud account** is the owner of resources and has a broad scope of permissions. From this account, an administrator can create RAM identities and delegate permissions for day-to-day work. The primary account should not be used for routine operations; its credentials must be protected and strong authentication must be configured, including MFA when available.
 
-Ba đối tượng RAM giải quyết các câu hỏi khác nhau:
+The three RAM entities answer different questions:
 
-| Đối tượng | Đại diện cho | Có danh tính riêng? | Có thể đăng nhập/gọi API trực tiếp? | Cách nhận quyền |
+| Entity | Represents | Has its own identity? | Can log in / call APIs directly? | How permissions are received |
 | --- | --- | --- | --- | --- |
-| RAM user | Người dùng hoặc tác nhân được cấp danh tính lâu dài | Có | Có thể, nếu được cấp cơ chế xác thực tương ứng | Policy gán trực tiếp và policy qua RAM group |
-| RAM group | Tập hợp nhiều RAM user | Là đối tượng quản trị nhóm | Không | Policy gán cho group có hiệu lực với RAM user thuộc nhóm |
-| RAM role | Một bộ quyền được sử dụng qua cơ chế assume role | Có | Không dùng kiểu đăng nhập cố định như user; phải được assume qua cơ chế được hỗ trợ | Policy gán cho role, trong phạm vi phiên đã assume |
+| RAM user | A user or agent granted a long-term identity | Yes | Possible, if issued the corresponding authentication mechanism | Directly attached policies and policies via RAM groups |
+| RAM group | A collection of multiple RAM users | It is a group management entity | No | Policies attached to the group take effect for RAM users belonging to the group |
+| RAM role | A set of permissions used through the assume role mechanism | Yes | Does not use fixed login credentials like a user; must be assumed via a supported mechanism | Policies attached to the role, within the scope of the assumed session |
 
-**Lưu ý:** RAM user có thể tồn tại mà không được cấp mật khẩu console hoặc AccessKey. Việc tạo user không tự động có nghĩa user đã được phép truy cập tài nguyên. Tương tự, role cần cấu hình **ai được assume** và **role được phép làm gì**; hai câu hỏi này được giải quyết bằng các chính sách khác nhau.
+**Note:** A RAM user can exist without being issued a console password or AccessKey. Creating a user does not automatically mean the user is allowed to access resources. Similarly, a role requires configuring **who can assume it** and **what the role is allowed to do**; these two questions are addressed by different policies.
 
-### 2.2. Authentication, authorization và policy
+### 2.2. Authentication, authorization, and policy
 
-- **Authentication (xác thực)**: xác định ai đang đăng nhập hoặc đang gọi API, ví dụ xác thực thông qua console, AccessKey, liên kết định danh hoặc token tạm thời.
-- **Authorization (ủy quyền/phân quyền)**: quyết định hành động có được thực hiện trên tài nguyên mục tiêu hay không.
-- **Policy (chính sách)**: tài liệu mô tả tập hợp quyền, thường chứa Effect, Action, Resource và khi cần là Condition.
-- **Principal (chủ thể)**: danh tính hoặc thực thể thực hiện yêu cầu, ví dụ một RAM user hoặc phiên RAM role.
-- **Resource (tài nguyên)**: đối tượng được truy cập, ví dụ bucket OSS, object, instance ECS hoặc một resource ARN phù hợp.
+- **Authentication**: determines who is logging in or calling an API, for example authenticating via the console, an AccessKey, identity federation, or a temporary token.
+- **Authorization**: decides whether an action is permitted on the target resource.
+- **Policy**: a document describing a set of permissions, typically containing Effect, Action, Resource, and when needed, Condition.
+- **Principal**: the identity or entity making a request, for example a RAM user or a RAM role session.
+- **Resource**: the target object being accessed, for example an OSS bucket, an object, an ECS instance, or a suitable resource ARN.
 
-Một policy có thể được gán cho RAM user, RAM group hoặc RAM role theo cơ chế RAM hỗ trợ. Cần phân biệt **policy cấp quyền** với **trust policy** của role, được trình bày ở phần sau.
+A policy can be attached to a RAM user, RAM group, or RAM role according to the mechanisms supported by RAM. It is necessary to distinguish a **permission policy** from a role's **trust policy**, which is covered later.
 
-### 2.3. Quan hệ tổng quan
+### 2.3. Overview of relationships
 
 ~~~mermaid
 flowchart TB
-    OWNER[Tài khoản Alibaba Cloud]
+    OWNER[Alibaba Cloud account]
     OWNER --> U1[RAM user: An]
-    OWNER --> U2[RAM user: Bình]
+    OWNER --> U2[RAM user: Binh]
     OWNER --> G[RAM group: Developers]
     U1 --> G
     U2 --> G
-    G --> GP[Permission policy: quyền nhóm]
+    G --> GP[Permission policy: group permissions]
     OWNER --> R[RAM role: LessonReadRole]
-    SERVICE[ECS / chủ thể đáng tin cậy] -->|"Assume role qua STS"| R
-    R --> RP[Permission policy: đọc object cho phép]
-    GP --> API[Alibaba Cloud API / tài nguyên]
+    SERVICE[ECS / trusted principal] -->|"Assume role via STS"| R
+    R --> RP[Permission policy: allowed object read]
+    GP --> API[Alibaba Cloud API / resources]
     RP --> API
 ~~~
 
-*Sơ đồ thể hiện quan hệ logic. Group chỉ gồm RAM user; role không phải thành viên của group. Quyền thực tế còn phụ thuộc điều kiện chính sách và các cơ chế kiểm soát khác áp dụng cho tài nguyên.*
+*The diagram illustrates logical relationships. A group contains only RAM users; a role is not a member of a group. Effective permissions also depend on policy conditions and other control mechanisms applied to resources.*
 
-## 3. RAM user: danh tính riêng để thao tác
+## 3. RAM user: a dedicated identity for performing operations
 
-### 3.1. Đặc điểm và vòng đời
+### 3.1. Characteristics and lifecycle
 
-**RAM user** được tạo trong phạm vi một tài khoản Alibaba Cloud và có danh tính riêng. Tùy mục đích, người quản trị có thể cấu hình:
+A **RAM user** is created within the scope of an Alibaba Cloud account and has its own identity. Depending on the purpose, an administrator can configure:
 
-1. **Truy cập console:** phương thức đăng nhập vào giao diện quản trị, có thể đi kèm MFA.
-2. **Truy cập API:** cơ chế xác thực phù hợp cho công cụ hoặc chương trình, trong đó AccessKey là một dạng thông tin xác thực dài hạn cần được bảo vệ kỹ.
-3. **Phân quyền:** gắn policy trực tiếp vào user hoặc thông qua một hay nhiều RAM group.
-4. **Thu hồi quyền:** xóa khỏi group, tháo policy, vô hiệu hóa/thu hồi thông tin xác thực và cuối cùng xóa danh tính khi không còn cần thiết.
+1. **Console access:** a sign-in method for the management interface, which can be accompanied by MFA.
+2. **API access:** an authentication mechanism suitable for tools or programs, in which an AccessKey is a form of long-term credential that must be carefully protected.
+3. **Authorization:** attaching policies directly to the user or through one or more RAM groups.
+4. **Revocation:** removing from groups, detaching policies, disabling/revoking credentials, and finally deleting the identity when it is no longer needed.
 
-Một RAM user không có quyền mặc định để tùy ý quản lý toàn bộ ECS, VPC hay OSS. Quyền có hiệu lực từ các chính sách được gán và các cơ chế áp dụng tại thời điểm gọi API.
+A RAM user does not have default permissions to freely manage all of ECS, VPC, or OSS. Effective permissions come from attached policies and the mechanisms applied at the time of the API call.
 
-### 3.2. Khi nào nên sử dụng RAM user?
+### 3.2. When should a RAM user be used?
 
-Các tình huống có thể dùng RAM user gồm:
+Situations where a RAM user can be used include:
 
-- Nhân sự quản trị hoặc kỹ thuật cần một danh tính riêng, có thể truy vết, trong khi chưa sử dụng cơ chế đăng nhập liên kết hoặc SSO.
-- Một hệ thống cũ cần cơ chế xác thực tương thích với RAM user, sau khi đã xem xét khả năng chuyển sang role và token tạm thời.
-- Tài khoản tác vụ có phạm vi hẹp và được quản lý chặt chẽ trong trường hợp nền tảng tích hợp chưa hỗ trợ cơ chế phù hợp hơn.
+- Administrative or technical staff who need a dedicated, traceable identity when identity federation or SSO is not yet in use.
+- A legacy system that requires an authentication mechanism compatible with a RAM user, after evaluating the feasibility of migrating to roles and temporary tokens.
+- A narrowly scoped, tightly managed task account in cases where the integrated platform does not yet support a more suitable mechanism.
 
-Với môi trường doanh nghiệp có hệ thống quản lý danh tính tập trung, cần **ưu tiên đánh giá SSO/federation và role** trước khi tạo nhiều RAM user dành cho con người. Với ứng dụng chạy trên ECS hoặc nền tảng cloud hỗ trợ vai trò workload, **ưu tiên RAM role và credentials tạm thời** hơn lưu AccessKey dài hạn trong mã nguồn.
+For enterprise environments with a centralized identity management system, **prioritize evaluating SSO/federation and roles** before creating many RAM users for humans. For applications running on ECS or cloud platforms that support workload identities, **prioritize RAM roles and temporary credentials** over storing long-term AccessKeys in source code.
 
-### 3.3. Những rủi ro thường gặp
+### 3.3. Common risks
 
-**Dùng chung một user cho cả đội.** Không xác định được người chịu trách nhiệm cho thao tác, khó thu hồi quyền của một cá nhân và tăng nguy cơ lộ credential.
+**Sharing a single user across the entire team.** It becomes impossible to identify who is responsible for an operation, difficult to revoke an individual's permissions, and increases the risk of credential exposure.
 
-**Cấp quản trị rộng cho user mới.** Khi user chỉ cần đọc object từ một thư mục OSS, không cần cấp quyền quản trị tài khoản hoặc quyền đối với mọi bucket.
+**Granting broad administrative permissions to new users.** When a user only needs to read objects from an OSS directory, there is no need to grant account-wide administrative permissions or permissions for all buckets.
 
-**Đưa AccessKey vào Git, biến build không bảo vệ hoặc log.** AccessKey có thể bị sao chép và sử dụng ngoài ý muốn. Nếu đã lộ, phải thu hồi/luân chuyển theo quy trình và điều tra các hành động liên quan.
+**Putting AccessKeys into Git, unprotected build variables, or logs.** AccessKeys can be copied and used unintentionally. If exposed, they must be revoked/rotated according to procedure and the related actions investigated.
 
-**Không xử lý vòng đời nhân sự.** Khi đổi vị trí hoặc rời tổ chức, cần thu hồi nhóm/quyền, phiên truy cập và credential tương ứng theo quy trình.
+**Failing to handle personnel lifecycle events.** When someone changes roles or leaves the organization, their groups/permissions, active sessions, and corresponding credentials must be revoked according to procedure.
 
-## 4. RAM group: quản lý quyền theo nhóm người dùng
+## 4. RAM group: managing permissions by user group
 
-### 4.1. Cách hoạt động
+### 4.1. How it works
 
-**RAM group** là tập hợp RAM user. Người quản trị gán policy cho group để các thành viên nhận quyền chung. Group không có mật khẩu, AccessKey hay token đại diện cho chính nhóm và không phải chủ thể đăng nhập.
+A **RAM group** is a collection of RAM users. Administrators attach policies to the group so that members receive shared permissions. A group does not have a password, AccessKey, or token representing the group itself, and is not a login principal.
 
-Giả sử có nhóm phát triển nền tảng học trực tuyến:
+Suppose there is a team developing an online learning platform:
 
-| RAM group | Thành viên ví dụ | Nhu cầu quyền |
+| RAM group | Example members | Permission needs |
 | --- | --- | --- |
-| Developers | An, Bình | Xem log và trạng thái tài nguyên trong môi trường phát triển |
-| Operators | Chi, Dũng | Thao tác vận hành trên tài nguyên được giao |
-| Auditors | Hà | Chỉ đọc cấu hình và dữ liệu audit được cho phép |
+| Developers | An, Binh | View logs and resource status in the development environment |
+| Operators | Chi, Dung | Perform operational actions on assigned resources |
+| Auditors | Ha | Read-only access to allowed configurations and audit data |
 
-Khi Bình gia nhập nhóm Developers, policy của nhóm có thể áp dụng cho Bình mà không phải gán lại từng policy. Khi Bình chuyển sang vận hành, quản trị viên có thể thay đổi membership theo vai trò công việc.
+When Binh joins the Developers group, the group's policies can apply to Binh without having to attach each policy individually again. When Binh transitions to operations, the administrator can update membership according to the job role.
 
-### 4.2. Quyền trực tiếp và quyền qua group
+### 4.2. Direct permissions and group-inherited permissions
 
-Một RAM user có thể có:
+A RAM user can have:
 
-- Các policy **gán trực tiếp** cho user.
-- Các policy **gán thông qua group** mà user là thành viên.
-- Các giới hạn hoặc điều kiện khác liên quan đến yêu cầu cụ thể.
+- Policies **attached directly** to the user.
+- Policies **attached through groups** of which the user is a member.
+- Other restrictions or conditions related to specific requests.
 
-Theo nguyên tắc đánh giá cơ bản, một hành động cần được cho phép bởi chính sách có hiệu lực, còn chính sách **Deny** tường minh phù hợp có thể chặn hành động ngay cả khi ở nơi khác có **Allow**. Không nên suy rằng các policy Allow gộp lại luôn cho phép nếu còn ràng buộc ở cấp tài nguyên, điều kiện hay quản trị khác.
+According to basic evaluation principles, an action must be allowed by an effective policy, while a matching explicit **Deny** policy can block the action even if an **Allow** exists elsewhere. One should not assume that combined Allow policies always grant access if resource-level constraints, conditions, or other governance controls apply.
 
-Ví dụ: group Developers có quyền đọc log của môi trường phát triển, trong khi user An được giao thêm quyền xem cấu hình một bucket chuyên biệt. Quyền riêng nên có lý do và thời điểm rà soát, tránh tích lũy vô hạn.
+For example: the Developers group has permission to read logs for the development environment, while user An is additionally granted permission to view the configuration of a specialized bucket. Direct permissions should have a justification and a review schedule to avoid unbounded accumulation.
 
-### 4.3. Thiết kế group dễ quản trị
+### 4.3. Designing maintainable groups
 
-- Tạo group theo **chức năng công việc và phạm vi quyền**, thay vì theo tên từng dự án nhỏ không ổn định.
-- Phân biệt **development, staging, production** bằng policy và tài nguyên; không mặc định quyền môi trường thử nghiệm cũng áp dụng ở production.
-- Dùng policy gắn group cho các quyền phổ biến; hạn chế ngoại lệ gán trực tiếp quá nhiều.
-- Định kỳ kiểm tra thành viên, nhu cầu tiếp tục sử dụng quyền và các trường hợp xung đột nhiệm vụ.
-- Không coi group là cơ chế cấp quyền cho ECS hay pod Kubernetes: các workload cần danh tính và cơ chế assume role thích hợp.
+- Create groups by **job function and permission scope**, rather than by the names of small, unstable projects.
+- Separate **development, staging, and production** by policies and resources; do not assume permissions for testing environments apply to production.
+- Use group-attached policies for common permissions; limit excessive direct-attachment exceptions.
+- Periodically review membership, continued need for permissions, and separation-of-duties conflicts.
+- Do not treat groups as a permission mechanism for ECS or Kubernetes pods: workloads require appropriate identities and assume role mechanisms.
 
-## 5. RAM role: quyền được nhận qua phiên tạm thời
+## 5. RAM role: permissions obtained via temporary sessions
 
-### 5.1. RAM role khác RAM user ở đâu?
+### 5.1. How does a RAM role differ from a RAM user?
 
-**RAM role** là một danh tính có tên và bộ policy quyền hạn nhưng được sử dụng sau khi một **chủ thể đã được tin cậy** thực hiện thao tác assume role. Thay vì phát một AccessKey dài hạn riêng cho từng ứng dụng, hệ thống có thể sử dụng **Security Token Service (STS)** hoặc cơ chế được hỗ trợ để nhận credentials tạm thời cho phiên role.
+A **RAM role** is an identity with a name and a set of permission policies, but it is used after a **trusted principal** performs an assume role operation. Instead of issuing a dedicated long-term AccessKey to each application, the system can use **Security Token Service (STS)** or a supported mechanism to obtain temporary credentials for the role session.
 
-Một bộ credentials tạm thời thường bao gồm:
+A set of temporary credentials typically includes:
 
 - AccessKey ID.
 - AccessKey Secret.
 - Security Token.
-- Thời điểm hết hạn của phiên.
+- The session expiration timestamp.
 
-Ứng dụng phải sử dụng token trong thời hạn và làm mới khi cần. Không được ghi chúng vào log hoặc xem chúng là dữ liệu công khai chỉ vì có thời hạn ngắn.
+The application must use the token within its validity period and refresh it when needed. They must not be written to logs or treated as public data simply because they are short-lived.
 
-### 5.2. Hai lớp quyết định quyền của role
+### 5.2. Two layers that determine a role's permissions
 
-Để một role có thể được sử dụng an toàn, phải trả lời **hai câu hỏi độc lập**:
+For a role to be used securely, **two independent questions** must be answered:
 
-1. **Ai được phép assume role?** Trust policy (chính sách tin cậy) quy định các principal được tin cậy và phương thức giả định vai trò tương ứng. Với một số kiểu principal, bên gọi cũng cần quyền thực hiện hành động assume role.
-2. **Role được thực hiện những hành động nào sau khi assume?** Permission policy (chính sách quyền) gắn vào role quy định Action, Resource, Effect và các điều kiện áp dụng.
+1. **Who is allowed to assume the role?** The trust policy specifies the trusted principals and the corresponding method for assuming the role. For certain principal types, the caller also needs permission to perform the assume role action.
+2. **What actions can the role perform after being assumed?** Permission policies attached to the role specify the Action, Resource, Effect, and applicable conditions.
 
-Cần cả **điều kiện được nhận vai trò** lẫn **quyền của vai trò**. Một trust policy cho phép một principal assume role không có nghĩa role được truy cập tất cả dịch vụ; ngược lại, permission policy rộng không giúp một principal bất kỳ tự nhận được role.
+Both **eligibility to assume the role** and **the role's permissions** are required. A trust policy allowing a principal to assume a role does not mean the role can access all services; conversely, a broad permission policy does not allow an arbitrary principal to assume the role.
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng Spring Boot trên ECS
-    participant Runtime as Cơ chế danh tính ECS
-    participant STS as Cơ chế cấp credentials tạm thời
+    participant App as Spring Boot application on ECS
+    participant Runtime as ECS identity mechanism
+    participant STS as Temporary credential issuance mechanism
     participant OSS as Alibaba Cloud OSS
-    App->>Runtime: Yêu cầu danh tính workload
-    Runtime->>STS: Áp dụng role đã liên kết
-    STS-->>Runtime: Credentials có thời hạn
-    Runtime-->>App: Credentials / cơ chế refresh
-    App->>OSS: GetObject với credentials tạm thời
-    OSS->>OSS: Đánh giá quyền có hiệu lực
-    OSS-->>App: Object hoặc lỗi AccessDenied
+    App->>Runtime: Request workload identity
+    Runtime->>STS: Apply associated role
+    STS-->>Runtime: Time-limited credentials
+    Runtime-->>App: Credentials / refresh mechanism
+    App->>OSS: GetObject with temporary credentials
+    OSS->>OSS: Evaluate effective permissions
+    OSS-->>App: Object or AccessDenied error
 ~~~
 
-*Sơ đồ mang tính khái niệm. API lấy credential cụ thể, cách làm mới token và đường đi nội bộ phụ thuộc SDK/runtime và cấu hình dịch vụ.*
+*Conceptual diagram. The specific credential retrieval API, token refresh mechanism, and internal path depend on the SDK/runtime and service configuration.*
 
-### 5.3. Các kiểu sử dụng RAM role
+### 5.3. Ways to use RAM roles
 
-**Role cho dịch vụ Alibaba Cloud.** Ví dụ ECS instance được gắn role phù hợp để ứng dụng trên instance gọi OSS, giảm nhu cầu lưu AccessKey dài hạn trên máy. Chỉ gắn role có quyền tối thiểu cho đúng workload.
+**Roles for Alibaba Cloud services.** For example, an ECS instance is attached to an appropriate role so that an application on the instance can call OSS, reducing the need to store a long-term AccessKey on the machine. Attach only a role with least-privilege permissions for that specific workload.
 
-**Role cho người dùng hoặc ứng dụng được ủy quyền.** Một RAM user hoặc principal được hỗ trợ có thể được phép assume role nhằm thực hiện tác vụ trong phạm vi đã định.
+**Roles for authorized users or applications.** A RAM user or a supported principal can be permitted to assume a role to carry out tasks within a defined scope.
 
-**Role truy cập liên tài khoản.** Doanh nghiệp có thể thiết lập role ở tài khoản tài nguyên và tin cậy chủ thể thuộc tài khoản khác, qua một cấu hình trust và permission thích hợp. Cần phân biệt tài khoản giữ role và tài khoản nơi người dùng/chương trình ban đầu xác thực.
+**Cross-account access roles.** An organization can set up a role in the resource account and trust a principal belonging to another account, through an appropriate trust and permission configuration. Distinguish between the account holding the role and the account where the user or program initially authenticates.
 
-**Role qua liên kết danh tính.** Một số mô hình federation có thể dùng IdP, SAML hoặc OIDC để cho phép phiên truy cập nhận role, tùy cơ chế và sản phẩm tích hợp. Không nên giả định mọi loại token hoặc mọi provider đều được chấp nhận mà không cấu hình trust.
+**Roles via identity federation.** Certain federation models can use an IdP, SAML, or OIDC to allow an access session to assume a role, depending on the integrated mechanism and product. Do not assume all token types or providers are accepted without configuring trust.
 
-**Service-linked role.** Một số sản phẩm tạo hoặc yêu cầu role liên kết dịch vụ để thực hiện tác vụ thay mặt tài khoản. Loại role này có quy tắc quản trị riêng; không nên sửa hoặc xóa tùy tiện khi dịch vụ đang sử dụng.
+**Service-linked roles.** Some products create or require a service-linked role to perform actions on behalf of the account. This type of role has its own governance rules; do not modify or delete it arbitrarily while the service is using it.
 
-### 5.4. Lợi ích và giới hạn của credential tạm thời
+### 5.4. Benefits and limitations of temporary credentials
 
-Credential tạm thời giúp giảm thời gian hữu dụng khi thông tin bị lộ, hỗ trợ cô lập quyền theo workload và thuận tiện thu hồi bằng thay đổi trust/quyền hoặc cơ chế quản lý phiên được hỗ trợ. Tuy nhiên, role không tự động bảo vệ ứng dụng nếu:
+Temporary credentials help reduce the window of usability if credentials are exposed, support permission isolation per workload, and make revocation easier by modifying trust/permissions or using supported session management mechanisms. However, a role does not automatically protect an application if:
 
-- Role cho phép truy cập toàn bộ OSS hoặc quản lý tất cả ECS.
-- Ứng dụng làm lộ credentials trong log hoặc endpoint debug.
-- Nhiều ứng dụng trên cùng máy cùng dùng một danh tính quá rộng.
-- Quyền assume role cho phép một principal ít tin cậy chuyển sang role đặc quyền cao.
-- Không giám sát những API nhạy cảm được thực hiện bởi phiên role.
+- The role allows access to all of OSS or management of all ECS instances.
+- The application leaks credentials in logs or debug endpoints.
+- Multiple applications on the same machine share an overly broad identity.
+- Assume role permissions allow a low-trust principal to switch to a high-privilege role.
+- Sensitive APIs invoked by the role session are not monitored.
 
-Hãy xem **role là ranh giới phân quyền cần kiểm soát**, không phải cách biến một ứng dụng thành an toàn chỉ bằng việc gắn role.
+Treat a **role as an authorization boundary that must be controlled**, not as a way to make an application secure merely by attaching a role.
 
-## 6. Policy gắn với user, group và role
+## 6. Policies attached to users, groups, and roles
 
-### 6.1. Thành phần chính của một policy
+### 6.1. Key components of a policy
 
-RAM sử dụng chính sách dạng JSON để mô tả quyền, với các trường thường gặp:
+RAM uses JSON-formatted policies to describe permissions, with common fields:
 
-| Trường | Vai trò | Ví dụ |
+| Field | Role | Example |
 | --- | --- | --- |
-| Version | Phiên bản cú pháp policy | "1" |
-| Statement | Một hoặc nhiều phát biểu phân quyền | Danh sách đối tượng JSON |
-| Effect | Cho phép hoặc từ chối | "Allow", "Deny" |
-| Action | Hành động API được áp dụng | "oss:GetObject" |
-| Resource | Phạm vi tài nguyên | ARN của bucket/object |
-| Condition | Điều kiện bổ sung, khi được dịch vụ hỗ trợ | Ràng buộc theo ngữ cảnh thích hợp |
+| Version | Policy syntax version | "1" |
+| Statement | One or more authorization statements | List of JSON objects |
+| Effect | Allow or deny | "Allow", "Deny" |
+| Action | Applicable API action | "oss:GetObject" |
+| Resource | Scope of resources | ARN of bucket/object |
+| Condition | Additional conditions, when supported by the service | Appropriate context-based constraint |
 
-**System policy** do Alibaba Cloud cung cấp sẵn để quản trị thuận tiện trong các tình huống phổ biến. **Custom policy** do tổ chức định nghĩa để giới hạn đúng hành động và tài nguyên cần thiết. Các policy hệ thống rộng như quyền quản trị chỉ nên cấp cho danh tính thực sự cần, với kiểm soát và rà soát tương ứng.
+**System policies** are pre-provided by Alibaba Cloud for convenient administration in common scenarios. **Custom policies** are defined by the organization to restrict precisely the required actions and resources. Broad system policies such as administrative permissions should only be granted to identities that genuinely need them, with corresponding controls and reviews.
 
-### 6.2. Ví dụ permission policy: chỉ đọc một nhánh object trong OSS
+### 6.2. Permission policy example: reading only one object prefix in OSS
 
-Giả sử ứng dụng chỉ cần tải tài liệu từ nhánh **lessons/** của một bucket OSS riêng tư có tên minh họa **edu-materials-private**. Một custom policy cho phép thao tác đọc object được biểu diễn như sau:
+Suppose an application only needs to download documents from the **lessons/** prefix of a private OSS bucket with the illustrative name **edu-materials-private**. A custom policy allowing object read operations is represented as follows:
 
 ~~~json
 {
@@ -230,19 +230,19 @@ Giả sử ứng dụng chỉ cần tải tài liệu từ nhánh **lessons/** c
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **Action** chỉ chứa thao tác đọc nội dung object; không tự cấp quyền ghi, xóa object hay quản trị bucket.
-- **Resource** giới hạn đường dẫn object bên trong một bucket; ký tự đại diện và định dạng ARN cần kiểm tra theo tài liệu dịch vụ khi áp dụng.
-- Policy này có thể gắn vào RAM role phục vụ ứng dụng. Nếu chỉ gắn quyền này, một API khác như liệt kê tất cả bucket có thể vẫn bị từ chối.
-- Muốn ứng dụng liệt kê object hoặc truy cập thêm metadata, cần xác định **hành động API cụ thể** và phạm vi quyền phù hợp, không tự động thêm quyền rộng.
-- Bucket policy, chính sách tài nguyên và cấu hình bảo mật khác có thể tiếp tục ảnh hưởng đến kết quả. Ví dụ chỉ minh họa quyền IAM, không thay thế thiết kế quyền OSS hoàn chỉnh.
+- **Action** contains only the operation to read object content; it does not implicitly grant write, delete, or bucket administration permissions.
+- **Resource** restricts the object path inside a bucket; wildcards and ARN format must be verified against service documentation when applied.
+- This policy can be attached to a RAM role serving the application. If only this permission is attached, another API such as listing all buckets may still be denied.
+- If the application needs to list objects or access additional metadata, identify the **specific API actions** and appropriate permission scope rather than automatically adding broad permissions.
+- Bucket policies, resource policies, and other security configurations may continue to affect the outcome. The example illustrates only IAM permissions and does not replace a complete OSS permission design.
 
-**Cảnh báo vận hành:** tên bucket và ARN trên là dữ liệu ví dụ. Khi triển khai thực tế, tạo policy dựa trên đúng account, bucket, đối tượng và thao tác mà ứng dụng sử dụng, sau đó kiểm thử một request được phép và một request phải bị từ chối.
+**Operational warning:** the bucket name and ARN above are sample data. During real deployment, create policies based on the exact account, bucket, objects, and operations the application uses, then test one request that must be allowed and one request that must be denied.
 
-### 6.3. Ví dụ trust policy: chỉ dịch vụ ECS được assume role
+### 6.3. Trust policy example: only the ECS service can assume the role
 
-Để role dùng cho ECS, tài liệu trust policy có thể có cấu trúc minh họa:
+For a role used by ECS, the trust policy document can have the following illustrative structure:
 
 ~~~json
 {
@@ -263,220 +263,220 @@ Giả sử ứng dụng chỉ cần tải tài liệu từ nhánh **lessons/** c
 }
 ~~~
 
-Đây là **policy tin cậy**, nhằm xác định chủ thể dịch vụ được phép sử dụng role. Nó **không** trực tiếp cấp quyền đọc OSS. Quyền đọc OSS phải nằm trong permission policy gắn vào role. Để ECS thực sự dùng được role, quản trị viên còn cần **liên kết role với instance** theo cơ chế hỗ trợ và kiểm tra luồng credentials của ứng dụng.
+This is a **trust policy**, intended to specify which service principal is allowed to use the role. It does **not** directly grant OSS read permissions. OSS read permissions must reside in the permission policy attached to the role. For ECS to actually use the role, the administrator also needs to **attach the role to the instance** via the supported mechanism and verify the application's credential flow.
 
-Ví dụ trust policy là mẫu khái niệm cho loại role dịch vụ ECS; chính sách chính xác có thể khác theo loại principal, sản phẩm và cách triển khai.
+The trust policy example is a conceptual template for an ECS service role; the exact policy may vary depending on principal type, product, and deployment approach.
 
-### 6.4. Cách tư duy khi đánh giá quyền
+### 6.4. How to reason during permission evaluation
 
-Giả sử RAM user Mai thuộc group Developers:
+Suppose RAM user Mai belongs to the Developers group:
 
-- Group Developers được cấp **Allow** xem một số tài nguyên phát triển.
-- User Mai có policy **Deny** thao tác xóa một tập tài nguyên.
-- Một request xóa trùng phạm vi Deny phải bị từ chối, kể cả khi có policy Allow phù hợp ở nơi khác.
-- Nếu không có Allow hợp lệ cho một thao tác và tài nguyên, yêu cầu bị từ chối theo nguyên tắc mặc định.
+- The Developers group is granted **Allow** to view certain development resources.
+- User Mai has a **Deny** policy for deleting a set of resources.
+- A deletion request matching the Deny scope must be rejected, even if a matching Allow policy exists elsewhere.
+- If there is no valid Allow for an action and resource, the request is denied by default.
 
-Với RAM role, trước khi xét quyền thao tác tài nguyên, phải xét thêm **khả năng assume role**. Sau khi assume, quyền có hiệu lực của phiên role chịu sự chi phối của các policy, giới hạn phiên và ràng buộc liên quan. Các tình huống phức tạp có thể còn liên quan đến chính sách ở cấp tổ chức hoặc chính sách của dịch vụ đích; cần đọc kết quả thực tế và log khi gỡ lỗi.
+For a RAM role, before evaluating resource operation permissions, **the ability to assume the role** must also be evaluated. After assuming it, the effective permissions of the role session are governed by policies, session limits, and related constraints. Complex scenarios may also involve organization-level policies or target-service policies; inspect actual results and logs when debugging.
 
-## 7. Chọn RAM user, RAM group hay RAM role theo tình huống
+## 7. Choosing a RAM user, RAM group, or RAM role by scenario
 
-| Tình huống | Lựa chọn trọng tâm | Giải thích |
+| Scenario | Primary choice | Explanation |
 | --- | --- | --- |
-| Kỹ sư cần truy cập console với danh tính riêng | RAM user hoặc federation/SSO phù hợp | Cần biết người nào thực hiện thao tác; cấp quyền qua group hoặc role theo mô hình |
-| Nhiều kỹ sư có cùng quyền xem log dev | RAM group | Một policy áp cho nhiều RAM user, dễ thêm/bớt thành viên |
-| API Spring Boot trên ECS cần tải file từ OSS | RAM role liên kết ECS | Ứng dụng dùng credentials tạm thời, tránh ghi AccessKey cố định trong mã |
-| Job tự động quản trị một nhóm tài nguyên giới hạn | RAM role cho workload được hỗ trợ | Tách quyền tác vụ và giới hạn session/thao tác |
-| Đội kiểm toán cần xem cấu hình nhưng không sửa | RAM group hoặc role theo cơ chế truy cập | Tách quyền xem với quyền thay đổi |
-| Nhà cung cấp đối tác cần truy cập tài nguyên tài khoản khác trong thời hạn hạn chế | Cross-account role với trust và permission tối thiểu | Giới hạn người được nhận vai trò, hành động, tài nguyên và thời gian |
-| Ứng dụng chạy trong Kubernetes | Cơ chế danh tính workload/role thích hợp của môi trường | Không phát RAM user AccessKey cho từng pod nếu có phương án token tạm thời |
-| Thành viên nghỉ việc | Vô hiệu hóa danh tính và thu hồi quyền/phiên theo quy trình | Group chỉ là một phần; phải xử lý tài khoản, credential và đường truy cập còn lại |
+| Engineers need console access with individual identities | RAM user or appropriate federation/SSO | Need to know who performed an action; grant permissions via groups or roles depending on the model |
+| Multiple engineers share the same permission to view dev logs | RAM group | One policy applies to many RAM users, easy to add/remove members |
+| Spring Boot API on ECS needs to download files from OSS | ECS-attached RAM role | Application uses temporary credentials, avoiding hardcoded AccessKeys in code |
+| Automated job managing a limited group of resources | Supported workload RAM role | Separates task permissions and restricts session/operations |
+| Audit team needs to view configurations without modifying them | RAM group or role depending on access mechanism | Separates read permissions from modification permissions |
+| Partner vendor needs access to another account's resources for a limited period | Cross-account role with least-privilege trust and permissions | Restricts who can assume the role, actions, resources, and duration |
+| Application running in Kubernetes | Environment-appropriate workload identity / role mechanism | Do not issue RAM user AccessKeys per pod if a temporary token option exists |
+| Team member leaves the organization | Disable identity and revoke permissions/sessions per procedure | Groups are only one part; remaining accounts, credentials, and access paths must be handled |
 
-### 7.1. Ba nguyên tắc thực tế
+### 7.1. Three practical principles
 
-**Quyền đi theo công việc.** Người cần xem log chỉ được xem đúng loại log và môi trường. Workload cần tải tài liệu chỉ được đọc nhánh object liên quan.
+**Permissions follow the job.** Someone who needs to view logs should only view the exact log type and environment. A workload that needs to download documents should only read the relevant object prefix.
 
-**Danh tính đi theo chủ thể.** Mỗi cá nhân, workload và tích hợp có phạm vi trách nhiệm riêng. Không dùng chung user hay role mạnh cho tất cả dịch vụ.
+**Identities follow the actor.** Each individual, workload, and integration has its own scope of responsibility. Do not share a single user or powerful role across all services.
 
-**Thông tin xác thực càng ít tồn tại lâu càng tốt.** Ưu tiên cơ chế danh tính liên kết và role với token tạm thời khi có hỗ trợ; quản lý và luân chuyển khóa dài hạn khi bắt buộc sử dụng.
+**Credentials should be as short-lived as possible.** Prefer federated identities and roles with temporary tokens when supported; manage and rotate long-lived keys when their use is unavoidable.
 
-## 8. Thực hành: phân quyền ứng dụng học tập Spring Boot
+## 8. Hands-on practice: authorizing a Spring Boot learning application
 
-### 8.1. Yêu cầu và thiết kế
+### 8.1. Requirements and design
 
-Một nhóm xây dựng nền tảng học trực tuyến trên Alibaba Cloud:
+A team is building an online learning platform on Alibaba Cloud:
 
-- **An** và **Bình** là lập trình viên, cần xem môi trường phát triển.
-- **Chi** vận hành production, cần quyền trên tài nguyên sản xuất đã được ủy quyền.
-- Một dịch vụ **Spring Boot** chạy trên ECS cần tải bài giảng từ OSS, không được xóa tài liệu.
-- Tài khoản chính chỉ dùng cho các hoạt động quản trị cấp cao được kiểm soát.
+- **An** and **Binh** are developers who need to view the development environment.
+- **Chi** operates production and needs permissions on authorized production resources.
+- A **Spring Boot** service running on ECS needs to download lessons from OSS, and must not delete documents.
+- The primary account is used only for controlled high-level administrative activities.
 
-Mô hình đề xuất:
+Proposed model:
 
 ~~~mermaid
 flowchart TB
     ACCT[Alibaba Cloud account]
-    ACCT --> USERS[RAM users: An, Bình, Chi]
+    ACCT --> USERS[RAM users: An, Binh, Chi]
     USERS --> DEV[Group: DevReaders]
     USERS --> OPS[Group: ProdOperators]
-    DEV --> DP[Policy chỉ đọc tài nguyên dev]
-    OPS --> OP[Policy vận hành có giới hạn]
+    DEV --> DP[Policy: read-only on dev resources]
+    OPS --> OP[Policy: restricted operations]
     ACCT --> ROLE[Role: LessonReaderEcsRole]
-    ECS[ECS chạy Spring Boot] -->|"Gắn instance role"| ROLE
-    ROLE --> RP[Policy: oss:GetObject trên lessons/*]
+    ECS[ECS running Spring Boot] -->|"Attach instance role"| ROLE
+    ROLE --> RP[Policy: oss:GetObject on lessons/*]
     RP --> OSS[(OSS bucket: edu-materials-private)]
 ~~~
 
-*Sơ đồ lược giản quan hệ; membership của từng user phải được khai báo cụ thể. Không cấp đồng thời quyền production và development cho tất cả user nếu công việc không đòi hỏi.*
+*The diagram simplifies relationships; each user's membership must be declared explicitly. Do not grant both production and development permissions to all users if their work does not require it.*
 
-### 8.2. Các bước triển khai qua RAM console
+### 8.2. Implementation steps via the RAM console
 
-Tên menu và màn hình console có thể thay đổi theo giao diện; hãy tìm các khu vực quản trị RAM tương ứng với **Users, Groups, Roles và Policies**.
+Console menu names and screens may vary by UI version; look for the RAM administration sections corresponding to **Users, Groups, Roles, and Policies**.
 
-**Bước 1 — Tạo danh tính con người.** Tạo RAM user riêng cho An, Bình và Chi nếu tổ chức sử dụng mô hình user. Cấu hình đăng nhập và MFA theo chính sách tổ chức; tránh tạo AccessKey API cho người chỉ cần console.
+**Step 1 — Create human identities.** Create individual RAM users for An, Binh, and Chi if the organization uses the user model. Configure login and MFA according to organizational policy; avoid creating API AccessKeys for people who only need the console.
 
-**Bước 2 — Tạo group.** Tạo DevReaders và ProdOperators. Gán user theo nhiệm vụ và xác nhận một người không vô tình nằm trong nhóm đặc quyền không cần thiết.
+**Step 2 — Create groups.** Create DevReaders and ProdOperators. Assign users according to their duties and verify that no one is accidentally placed in an unnecessary privileged group.
 
-**Bước 3 — Tạo policy cho group.** Dùng custom policy giới hạn môi trường, thao tác và tài nguyên, chẳng hạn quyền quan sát tài nguyên dev; không sử dụng quyền quản trị toàn tài khoản làm phương án mặc định.
+**Step 3 — Create policies for groups.** Use custom policies restricting the environment, actions, and resources, such as permission to observe dev resources; do not use account-wide administrative permissions as the default option.
 
-**Bước 4 — Tạo role cho ứng dụng.** Tạo role có trust policy phù hợp với ECS, gắn custom permission policy chỉ cho phép đọc object trong nhánh lessons/ của bucket OSS mục tiêu.
+**Step 4 — Create a role for the application.** Create a role with a trust policy suitable for ECS, and attach a custom permission policy allowing only reading objects under the lessons/ prefix of the target OSS bucket.
 
-**Bước 5 — Liên kết role với ECS.** Gán instance RAM role vào đúng ECS và kiểm tra ứng dụng có khả năng lấy credentials tạm thời bằng cơ chế được SDK hỗ trợ. Không nhúng AccessKey vào cấu hình ứng dụng.
+**Step 5 — Associate the role with ECS.** Attach the instance RAM role to the right ECS instance and verify that the application can obtain temporary credentials using the mechanism supported by the SDK. Do not embed AccessKeys in application configuration.
 
-**Bước 6 — Kiểm thử và quan sát.** Gọi API đọc object hợp lệ; thử đọc ngoài prefix và xóa object để xác minh các thao tác không được phép bị từ chối; kiểm tra audit/log phù hợp mà không ghi credentials.
+**Step 6 — Test and observe.** Call the valid object-read API; attempt to read outside the prefix and delete an object to verify that unauthorized operations are denied; check appropriate audit/logs without logging credentials.
 
-### 8.3. Ứng dụng Java nhận credentials thế nào?
+### 8.3. How does a Java application receive credentials?
 
-Với mã Java/Spring Boot, mục tiêu là để SDK Alibaba Cloud dùng **credential provider** được hỗ trợ trong môi trường chạy. Provider có thể lấy credentials tạm thời từ role đã gắn cho ECS hoặc cơ chế danh tính workload tương ứng. Khi hết hạn, provider cần hỗ trợ làm mới token theo cấu hình thực tế.
+With Java/Spring Boot code, the goal is for the Alibaba Cloud SDK to use a **credential provider** supported in the runtime environment. The provider can obtain temporary credentials from the role attached to ECS or the corresponding workload identity mechanism. Upon expiration, the provider must support refreshing the token according to the actual configuration.
 
 ~~~text
 Spring Boot service
-  -> Alibaba Cloud credential provider phù hợp
-  -> Danh tính workload / role đã gắn với ECS
-  -> STS credentials tạm thời
+  -> Appropriate Alibaba Cloud credential provider
+  -> Workload identity / role attached to ECS
+  -> Temporary STS credentials
   -> OSS SDK: GetObject(bucket, key)
-  -> RAM permission policy + kiểm soát tài nguyên
-  -> Nội dung object hoặc AccessDenied
+  -> RAM permission policy + resource controls
+  -> Object content or AccessDenied
 ~~~
 
-Đây là **luồng khái niệm**, không phải đoạn Java có thể biên dịch. Tên class và cách cấu hình provider khác nhau theo thế hệ SDK OSS/Credentials đang sử dụng. Khi triển khai, chọn SDK và provider được nhà cung cấp hỗ trợ, bật TLS, dùng endpoint phù hợp, xử lý token hết hạn và không in toàn bộ đối tượng credentials ra log.
+This is a **conceptual flow**, not compilable Java code. Class names and provider configuration vary by the generation of OSS/Credentials SDK in use. During implementation, choose a vendor-supported SDK and provider, enable TLS, use the appropriate endpoint, handle token expiration, and do not print the entire credentials object to logs.
 
-### 8.4. Ma trận kiểm thử quyền
+### 8.4. Permission testing matrix
 
-| Chủ thể / phiên | Thao tác | Kết quả mong đợi | Vì sao |
+| Principal / session | Operation | Expected result | Why |
 | --- | --- | --- | --- |
-| An qua group DevReaders | Xem tài nguyên dev được chỉ định | Allow | Có policy Allow đúng phạm vi |
-| An qua group DevReaders | Xóa tài nguyên production | Deny | Không được cấp quyền phù hợp |
-| Chi qua group ProdOperators | Thực hiện thao tác vận hành trong phạm vi ủy quyền | Allow | Có policy phù hợp với hành động/tài nguyên |
-| ECS qua LessonReaderEcsRole | Đọc lessons/chapter-01.pdf | Allow | Phù hợp action và prefix policy ví dụ |
-| ECS qua LessonReaderEcsRole | Đọc private/admin.csv ngoài prefix | Deny | Resource không nằm trong phạm vi cấp quyền |
-| ECS qua LessonReaderEcsRole | Xóa lessons/chapter-01.pdf | Deny | Không có quyền DeleteObject |
-| Chủ thể không được tin cậy | Assume LessonReaderEcsRole | Deny | Không đáp ứng trust policy và các điều kiện liên quan |
+| An via group DevReaders | View designated dev resources | Allow | Has an Allow policy with the right scope |
+| An via group DevReaders | Delete production resources | Deny | Not granted appropriate permissions |
+| Chi via group ProdOperators | Perform operational tasks within authorized scope | Allow | Has a matching policy for the action/resource |
+| ECS via LessonReaderEcsRole | Read lessons/chapter-01.pdf | Allow | Matches the action and prefix of the example policy |
+| ECS via LessonReaderEcsRole | Read private/admin.csv outside the prefix | Deny | Resource is outside the granted scope |
+| ECS via LessonReaderEcsRole | Delete lessons/chapter-01.pdf | Deny | Lacks DeleteObject permission |
+| Untrusted principal | Assume LessonReaderEcsRole | Deny | Does not satisfy the trust policy and related conditions |
 
-**Điều kiện của bảng:** Các kết quả được suy ra trong mô hình phân quyền minh họa, giả định không có policy khác cấp hoặc chặn quyền, đồng thời các điều kiện liên quan đều thỏa mãn. Kiểm thử triển khai thật phải xác nhận cả quyền của RAM và các chính sách dịch vụ đích.
+**Table conditions:** Results are deduced within the illustrative authorization model, assuming no other policies grant or block permissions, and all related conditions are satisfied. Real deployment testing must verify both RAM permissions and target service policies.
 
-### 8.5. Xử lý lỗi AccessDenied theo thứ tự
+### 8.5. Troubleshooting AccessDenied errors in order
 
-Khi ứng dụng Spring Boot gọi OSS bị lỗi truy cập:
+When a Spring Boot application encounters an access error calling OSS:
 
-1. **Xác định chủ thể thực tế.** Ứng dụng đang dùng credential provider nào? Nó nhận role đúng dự kiến hay vô tình dùng AccessKey cũ từ biến môi trường?
-2. **Kiểm tra trust và cơ chế assume role.** Role có được gắn cho instance? Principal có được phép assume role? Token có còn hiệu lực?
-3. **Kiểm tra action.** API thật yêu cầu GetObject, ListObjects hay một hành động khác?
-4. **Kiểm tra resource.** Bucket, prefix, object key và ARN có đúng phạm vi được cấp quyền?
-5. **Kiểm tra quyền khác.** Có Deny tường minh, giới hạn liên quan hoặc bucket policy ngăn truy cập không?
-6. **Kiểm tra vùng, endpoint và dữ liệu.** Lỗi kết nối, tên bucket, region hoặc TLS có thể gây triệu chứng khác AccessDenied; phân biệt chính xác mã lỗi trước khi sửa.
-7. **Kiểm tra audit.** Đọc bản ghi cần thiết theo chính sách bảo mật để khẳng định principal, action và thời điểm; tránh in secret hoặc token.
+1. **Identify the actual principal.** Which credential provider is the application using? Is it receiving the expected role, or accidentally using an old AccessKey from environment variables?
+2. **Check trust and the assume role mechanism.** Is the role attached to the instance? Is the principal allowed to assume the role? Is the token still valid?
+3. **Check the action.** Does the actual API require GetObject, ListObjects, or another action?
+4. **Check the resource.** Are the bucket, prefix, object key, and ARN within the granted scope?
+5. **Check other permissions.** Is there an explicit Deny, a related restriction, or a bucket policy blocking access?
+6. **Check region, endpoint, and data.** Connection errors, bucket name, region, or TLS issues can produce symptoms other than AccessDenied; distinguish the exact error code before fixing.
+7. **Check audit logs.** Read necessary records according to security policy to confirm the principal, action, and timestamp; avoid printing secrets or tokens.
 
-Không giải quyết lỗi bằng cách lập tức gán policy toàn quyền. Hành động đó có thể che nguyên nhân thật và tạo đường leo thang đặc quyền.
+Do not resolve errors by immediately attaching a full-access policy. That action can mask the real cause and create a privilege escalation path.
 
-## 9. Bảo mật nâng cao và quản trị vòng đời
+## 9. Advanced security and lifecycle governance
 
-### 9.1. Phân quyền tối thiểu và tách nhiệm vụ
+### 9.1. Least privilege and separation of duties
 
-Một mô hình tốt nên tách các nhiệm vụ có rủi ro xung đột:
+A sound model should separate duties with conflicting risks:
 
-| Vai trò công việc | Quyền nên có | Quyền cần tránh khi không có yêu cầu |
+| Job role | Permissions to grant | Permissions to avoid unless required |
 | --- | --- | --- |
-| Lập trình viên | Xem log, triển khai vào dev hoặc staging theo quy trình | Quản lý toàn bộ production và RAM |
-| Vận hành | Sửa tài nguyên production được chỉ định, đọc cảnh báo | Tùy ý thay đổi chính sách RAM toàn tài khoản |
-| Kiểm toán | Đọc cấu hình và bản ghi audit theo phân loại | Xóa log hoặc sửa cấu hình bảo mật |
-| Dịch vụ đọc bài giảng | Đọc object OSS đúng prefix | Xóa bucket, cập nhật RAM, tạo AccessKey |
+| Developer | View logs, deploy to dev or staging per procedure | Managing all of production and RAM |
+| Operator | Modify designated production resources, read alerts | Arbitrarily modifying account-wide RAM policies |
+| Auditor | Read configurations and audit records per classification | Deleting logs or modifying security configurations |
+| Lesson reading service | Read OSS objects in the exact prefix | Deleting buckets, updating RAM, creating AccessKeys |
 
-Nếu một người buộc phải làm nhiệm vụ đặc quyền, nên sử dụng cơ chế nhận quyền riêng có thời hạn hoặc quy trình kiểm soát tương ứng; không giữ quyền cao thường trực vô thời hạn chỉ để thuận tiện.
+If someone must perform a privileged task, use a dedicated time-bounded elevation mechanism or a corresponding controlled workflow; do not hold permanently elevated permissions indefinitely merely for convenience.
 
-### 9.2. Phòng tránh leo thang quyền
+### 9.2. Preventing privilege escalation
 
-Quyền quản lý RAM, thay đổi trust policy, gán role đặc quyền hoặc tạo credentials có thể gián tiếp làm tăng phạm vi truy cập. Vì vậy:
+Permissions to manage RAM, modify trust policies, assign privileged roles, or create credentials can indirectly expand access scope. Therefore:
 
-- Giới hạn ai có thể tạo/sửa RAM user, group, role, policy và thông tin xác thực.
-- Kiểm tra thay đổi policy, trust principal và quyền assume role như các thay đổi bảo mật nhạy cảm.
-- Không gắn policy quản trị rộng cho role được workload tự động assume.
-- Với ứng dụng đa thành phần, cân nhắc role riêng theo chức năng thay vì một role dùng chung cho mọi instance.
-- Khi dùng CI/CD hoặc hạ tầng dưới dạng mã (IaC), lưu cấu hình role/policy trong quy trình review, kiểm soát môi trường áp dụng và không commit secret.
+- Restrict who can create/modify RAM users, groups, roles, policies, and credentials.
+- Review changes to policies, trust principals, and assume role permissions as sensitive security changes.
+- Do not attach broad administrative policies to roles automatically assumed by workloads.
+- For multi-component applications, consider dedicated roles per function rather than one shared role for all instances.
+- When using CI/CD or Infrastructure as Code (IaC), keep role/policy configurations in a review workflow, control target environments, and do not commit secrets.
 
-### 9.3. Thu hồi và giám sát
+### 9.3. Revocation and monitoring
 
-Thu hồi quyền có thể gồm: tháo policy, đưa user ra khỏi group, vô hiệu hóa tài khoản, thu hồi AccessKey, thay đổi trust policy, gỡ role khỏi tài nguyên và áp dụng các cơ chế vô hiệu hóa phiên theo khả năng của dịch vụ. **Credentials tạm thời đã cấp có thể vẫn tồn tại đến khi hết hạn hoặc bị chặn bởi các cơ chế có hiệu lực**, vì vậy cần thiết kế thời lượng phiên và quy trình ứng cứu phù hợp.
+Permission revocation may include: detaching policies, removing users from groups, disabling accounts, revoking AccessKeys, modifying trust policies, detaching roles from resources, and applying session invalidation mechanisms as supported by the service. **Issued temporary credentials may remain valid until expiration or until blocked by effective mechanisms**, so design session durations and incident response procedures accordingly.
 
-Về giám sát, nên theo dõi các sự kiện tạo/sửa policy, role trust, AccessKey, đăng nhập bất thường và thay đổi quyền quan trọng bằng dịch vụ audit và cảnh báo được tổ chức lựa chọn. Dịch vụ như **ActionTrail** có thể hỗ trợ ghi nhận các sự kiện API liên quan; phạm vi log, thời gian lưu và chi phí phải được cấu hình theo yêu cầu.
+For monitoring, track events for creating/modifying policies, role trust, AccessKeys, anomalous logins, and critical permission changes using the audit and alerting services chosen by the organization. A service like **ActionTrail** can help record relevant API events; log scope, retention duration, and cost must be configured according to requirements.
 
-### 9.4. Phân quyền cloud và phân quyền ứng dụng không thay thế nhau
+### 9.4. Cloud authorization and application authorization do not replace each other
 
-RAM kiểm soát truy cập tài nguyên/dịch vụ Alibaba Cloud. Nếu API Spring Boot có chức năng cho học viên xem điểm, xem tài liệu, hoặc cho giáo viên sửa khóa học, ứng dụng **vẫn phải tự thực hiện xác thực và phân quyền nghiệp vụ** ở tầng API, service và dữ liệu.
+RAM controls access to Alibaba Cloud resources/services. If a Spring Boot API has features allowing students to view grades, view documents, or teachers to edit courses, the application **must still perform its own authentication and business authorization** at the API, service, and data layers.
 
-Ví dụ, ECS role có quyền tải object OSS để backend phục vụ tài liệu. Điều đó **không có nghĩa mọi học viên được phép tải mọi tài liệu**. Backend cần kiểm tra người dùng thuộc khóa học nào trước khi trả nội dung hoặc cấp một URL truy cập có thời hạn theo chính sách.
+For example, an ECS role has permission to download OSS objects so the backend can serve documents. That **does not mean every student is allowed to download every document**. The backend must verify which course the user belongs to before returning content or issuing a time-limited access URL according to policy.
 
-## 10. Những nhầm lẫn phổ biến
+## 10. Common misconceptions
 
-**“Group là một loại user có nhiều người đăng nhập.”** Sai. Group gom RAM user và policy, không đại diện cho thông tin đăng nhập.
+**"A group is a type of user that multiple people log into."** False. A group organizes RAM users and policies; it does not represent login credentials.
 
-**“Role giống user nhưng đổi tên.”** Sai. RAM role được nhận qua trust/assume role; RAM user có danh tính lâu dài và có thể được cấp phương thức xác thực trực tiếp.
+**"A role is just a renamed user."** False. A RAM role is obtained via trust/assume role; a RAM user is a long-term identity and can be issued direct authentication methods.
 
-**“Trust policy cho ECS đã cấp luôn quyền OSS.”** Sai. Trust policy xác định ECS được assume role; permission policy riêng xác định quyền thao tác OSS.
+**"A trust policy for ECS already grants OSS permissions."** False. The trust policy determines that ECS can assume the role; a separate permission policy determines OSS operation permissions.
 
-**“Role tạm thời không cần giới hạn quyền.”** Sai. Một phiên tạm thời vẫn có thể gây thiệt hại lớn nếu role có quyền quản trị rộng.
+**"Temporary roles do not need permission restrictions."** False. A temporary session can still cause major damage if the role has broad administrative permissions.
 
-**“Chỉ cần một policy Allow, request chắc chắn thành công.”** Sai. Có thể còn điều kiện policy, Deny, cấu hình bucket hoặc kiểm soát dịch vụ khác.
+**"As long as there is one Allow policy, the request is guaranteed to succeed."** False. Policy conditions, Deny statements, bucket configurations, or other service controls may apply.
 
-**“Mọi RAM user phải có AccessKey.”** Sai. Với người chỉ cần console hoặc có federation, tạo khóa API khi không cần sẽ làm tăng rủi ro.
+**"Every RAM user must have an AccessKey."** False. For users who only need the console or use federation, creating unnecessary API keys increases risk.
 
-**“Ứng dụng ở cùng VPC thì mặc nhiên đọc được OSS hoặc RDS.”** Sai. Mạng kết nối và IAM/authorization giải quyết các điều kiện khác nhau; cần đồng thời đáp ứng bảo mật mạng và quyền tài nguyên.
+**"An application in the same VPC can automatically read OSS or RDS."** False. Network connectivity and IAM/authorization address different requirements; both network security and resource permissions must be satisfied simultaneously.
 
-## 11. Checklist triển khai và câu hỏi ôn tập
+## 11. Deployment checklist and review questions
 
-Trước khi đưa cấu hình RAM vào môi trường thật:
+Before putting RAM configurations into a real environment:
 
-- [ ] Đã nhận diện đầy đủ người dùng, ứng dụng, dịch vụ và tài khoản cần truy cập.
-- [ ] Không dùng tài khoản Alibaba Cloud chính cho hoạt động thường ngày.
-- [ ] RAM user có xác thực thích hợp, MFA khi áp dụng và không có AccessKey dư thừa.
-- [ ] RAM group phản ánh chức năng công việc, được rà soát thành viên định kỳ.
-- [ ] RAM role có trust principal rõ ràng, chỉ các workload/chủ thể cần thiết được assume.
-- [ ] Permission policy giới hạn Action, Resource, Condition theo nhu cầu thực tế.
-- [ ] Không còn quyền wildcard hoặc policy quản trị rộng thiếu lý do.
-- [ ] Ứng dụng sử dụng credentials tạm thời khi có khả năng hỗ trợ, đồng thời xử lý refresh an toàn.
-- [ ] Đã thử ít nhất một hành động phải được phép và một hành động phải bị từ chối.
-- [ ] Có quy trình cấp mới, thay đổi, thu hồi, audit và ứng cứu lộ credentials.
-- [ ] Quyền truy cập OSS/RDS và phân quyền nghiệp vụ Spring Boot được kiểm tra riêng.
+- [ ] All users, applications, services, and accounts requiring access have been fully identified.
+- [ ] The primary Alibaba Cloud account is not used for routine daily operations.
+- [ ] RAM users have appropriate authentication, MFA where applicable, and no redundant AccessKeys.
+- [ ] RAM groups reflect job functions and have memberships reviewed periodically.
+- [ ] RAM roles have clear trust principals, and only necessary workloads/principals can assume them.
+- [ ] Permission policies restrict Action, Resource, and Condition according to actual needs.
+- [ ] No wildcard permissions or broad administrative policies remain without justification.
+- [ ] Applications use temporary credentials where supported, and handle refresh securely.
+- [ ] At least one action that must be allowed and one action that must be denied have been tested.
+- [ ] Procedures exist for provisioning, changing, revoking, auditing, and responding to credential exposure.
+- [ ] OSS/RDS access permissions and Spring Boot business authorization are tested separately.
 
-**Câu hỏi tự đánh giá**
+**Self-assessment questions**
 
-1. RAM user, RAM group và RAM role khác nhau ở cách xác thực và nhận quyền ra sao?
-2. Nếu có 20 lập trình viên cùng cần đọc log dev, group giúp giảm công việc quản trị như thế nào?
-3. Vì sao ứng dụng Spring Boot chạy trên ECS nên cân nhắc instance RAM role thay cho một AccessKey cố định?
-4. Trust policy và permission policy trả lời hai câu hỏi nào khác nhau? Tại sao cần cả hai?
-5. Nếu role chỉ có quyền **oss:GetObject** cho đường dẫn **lessons/**, ứng dụng có xóa object trong đường dẫn đó được không? Vì sao?
-6. Một principal có đủ quyền assume role nhưng role không có quyền OSS mong muốn. Hành vi nào nên xảy ra khi gọi OSS?
-7. Tại sao việc cấp RAM role đọc tài liệu cho backend không đủ để phân quyền học viên ở tầng Spring Boot?
-8. Khi gặp lỗi AccessDenied, tại sao gán toàn quyền không phải bước xử lý đầu tiên?
+1. How do RAM user, RAM group, and RAM role differ in how they authenticate and receive permissions?
+2. If 20 developers all need to read dev logs, how does a group reduce administrative effort?
+3. Why should a Spring Boot application running on ECS consider an instance RAM role instead of a fixed AccessKey?
+4. What two different questions do a trust policy and a permission policy answer? Why are both needed?
+5. If a role only has **oss:GetObject** permission for the **lessons/** path, can the application delete objects in that path? Why?
+6. A principal has permission to assume a role, but the role lacks the desired OSS permission. What behavior should occur when calling OSS?
+7. Why is granting a document-reading RAM role to the backend insufficient to authorize students at the Spring Boot layer?
+8. When encountering an AccessDenied error, why is granting full permissions not the first troubleshooting step?
 
-**Gợi ý trả lời**
+**Answer hints**
 
-1. User là danh tính lâu dài; group gom user và policy; role được sử dụng sau khi assume qua cơ chế được tin cậy với phiên thích hợp.
-2. Gán policy một lần vào group và quản lý membership; giảm các policy gán riêng không nhất quán.
-3. Hạn chế lưu khóa dài hạn, tách quyền theo workload và dùng credentials có thời hạn.
-4. Trust xác định ai được nhận role; permission xác định role có thể làm gì.
-5. Không. GetObject chỉ cho đọc object trong phạm vi đó; DeleteObject là quyền khác.
-6. STS có thể cấp phiên role phù hợp nhưng API OSS sẽ từ chối hành động chưa được cho phép.
-7. RAM phân quyền tài nguyên cloud, còn nghiệp vụ phải xác định học viên nào được phép lấy tài liệu nào.
-8. Cần xác định đúng principal, action, resource, trust, các policy và lỗi thực tế để giữ nguyên tắc quyền tối thiểu.
+1. A user is a long-term identity; a group aggregates users and policies; a role is used after being assumed via a trusted mechanism with an appropriate session.
+2. Attach the policy once to the group and manage membership; reduces inconsistent individual policy attachments.
+3. Limits storing long-term keys, isolates permissions by workload, and uses time-bounded credentials.
+4. Trust defines who can assume the role; permission defines what the role can do.
+5. No. GetObject only allows reading objects within that scope; DeleteObject is a separate permission.
+6. STS can issue the corresponding role session, but the OSS API will deny the unpermitted action.
+7. RAM authorizes cloud resources, whereas business logic must determine which student is allowed to retrieve which document.
+8. It is necessary to identify the exact principal, action, resource, trust, policies, and actual error to preserve the principle of least privilege.
 
-Khi đã phân biệt đúng **RAM user, RAM group và RAM role**, người học có nền tảng để bảo vệ tài nguyên Alibaba Cloud, tổ chức nhân sự vận hành, cấp danh tính cho ứng dụng, quản lý quyền trên VPC/ECS/OSS và mở rộng sang bảo mật container, serverless, giám sát cũng như kiểm soát chi phí.
+Once **RAM user, RAM group, and RAM role** are properly distinguished, learners have the foundation to protect Alibaba Cloud resources, organize operational personnel, assign identities to applications, manage permissions across VPC/ECS/OSS, and expand into container security, serverless, monitoring, and cost control.

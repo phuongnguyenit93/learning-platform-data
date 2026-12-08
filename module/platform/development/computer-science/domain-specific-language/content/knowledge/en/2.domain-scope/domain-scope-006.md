@@ -1,92 +1,92 @@
-﻿# Quy tắc nghiệp vụ
+# Business Rules
 
-Quy tắc nghiệp vụ (business rule) là một phát biểu có ý nghĩa đối với hoạt động của tổ chức, mô tả điều kiện, giới hạn, chính sách hoặc cách đưa ra quyết định trong một miền. Quy tắc có thể xác định ai được phép thực hiện một hành động, khi nào một đơn hàng được chấp nhận, cách tính mức chiết khấu, hoặc dữ liệu nào phải có trước khi một quy trình tiếp tục. Trong ngôn ngữ miền chuyên biệt (Domain-Specific Language, DSL), quy tắc nghiệp vụ được biểu diễn bằng các khái niệm gần với cách chuyên gia miền diễn đạt công việc, để chương trình có thể đọc, kiểm tra và thực thi chúng một cách nhất quán.
+A business rule is a statement meaningful to an organization's operations that describes conditions, limits, policies, or ways of making decisions within a domain. Rules may determine who is allowed to perform an action, when an order is accepted, how a discount level is calculated, or what data must be present before a workflow proceeds. In a Domain-Specific Language (DSL), business rules are represented using concepts close to how domain experts articulate work, so that programs can read, validate, and execute them consistently.
 
-Quy tắc nghiệp vụ tạo cầu nối giữa chính sách của tổ chức và hành vi của phần mềm. Chúng giúp phần mềm phản ánh cách miền hoạt động, đồng thời làm rõ giới hạn của DSL: ngôn ngữ chỉ nên mô hình hóa những chính sách và quyết định thuộc miền mà nó phục vụ. Chi tiết như cách mở kết nối mạng, lưu đối tượng vào bộ nhớ hay gửi một truy vấn SQL thường thuộc tầng triển khai, trừ khi chính chúng là khái niệm mà người dùng miền cần điều khiển.
+Business rules bridge organizational policy and software behavior. They help software reflect how the domain operates while clarifying the DSL's boundaries: the language should model only the policies and decisions belonging to the domain it serves. Details such as how to open a network connection, store objects in memory, or send a SQL query usually belong to the implementation layer, unless those themselves are concepts domain users need to control.
 
-## 1. Quy tắc nghiệp vụ là gì?
+## 1. What Is a Business Rule?
 
-Một quy tắc nghiệp vụ diễn đạt điều mà tổ chức hoặc miền yêu cầu phải đúng, được phép, bị cấm hoặc được tính theo một chính sách. Nó thường có thể được diễn đạt bằng ngôn ngữ tự nhiên trước khi chuyển thành DSL.
+A business rule expresses what the organization or domain requires to be true, permitted, prohibited, or computed according to a policy. It can usually be stated in natural language before being translated into a DSL.
 
-Ví dụ trong miền bán hàng:
+Examples in the sales domain:
 
-- Một đơn hàng chỉ được xác nhận khi có ít nhất một sản phẩm.
-- Khách hàng hạng Gold được giảm giá 10% cho sản phẩm đủ điều kiện.
-- Đơn hàng có tổng giá trị từ 2.000.000 đồng được miễn phí vận chuyển.
-- Không chấp nhận thanh toán nếu phương thức thanh toán đã hết hiệu lực.
+- An order is confirmed only when it contains at least one item.
+- Gold-tier customers receive a 10% discount on eligible products.
+- Orders with a total value of 2,000,000 VND or more receive free shipping.
+- Payment is not accepted if the payment method has expired.
 
-Các phát biểu này mô tả chính sách bán hàng. Chúng khác với yêu cầu kỹ thuật như “dùng HTTP/2”, “lưu cache trong 30 giây” hoặc “mã hóa dữ liệu bằng thuật toán cụ thể”. Một quy tắc nghiệp vụ có thể dẫn đến một lựa chọn kỹ thuật, nhưng bản thân nó được xác định bởi ý nghĩa và mục tiêu của miền.
+These statements describe sales policies. They differ from technical requirements such as "use HTTP/2," "cache for 30 seconds," or "encrypt data with a specific algorithm." A business rule may lead to a technical choice, but the rule itself is defined by the domain's meaning and goals.
 
-Quy tắc thường có ba thành phần cơ bản:
+A rule typically has three basic components:
 
-1. **Điều kiện:** hoàn cảnh hoặc dữ liệu cần được xem xét.
-2. **Kết luận hoặc kết quả:** điều được xác định khi điều kiện thỏa mãn.
-3. **Phạm vi và ngoại lệ:** đối tượng, thời điểm, kênh hoặc trường hợp mà quy tắc áp dụng, cùng những tình huống được miễn trừ.
+1. **Condition:** the circumstances or data to be evaluated.
+2. **Conclusion or outcome:** what is determined when the condition is satisfied.
+3. **Scope and exceptions:** the subjects, timeframe, channels, or cases to which the rule applies, along with exempted situations.
 
-Chẳng hạn, “Nếu khách hàng thuộc hạng Gold và sản phẩm nằm trong danh sách khuyến mãi, áp dụng mức giảm 10% cho sản phẩm đó” có điều kiện là hạng khách hàng và trạng thái sản phẩm; kết quả là mức giảm; phạm vi là sản phẩm đủ điều kiện trong chương trình. Nếu chính sách có giới hạn thời gian, giới hạn số lượng hoặc ngoại lệ, những yếu tố đó cũng phải được mô tả.
+For example, "If the customer is Gold tier and the product is in the promotional list, apply a 10% discount to that product" has customer tier and product status as its condition; the discount rate as its outcome; and eligible products in the campaign as its scope. If the policy includes time limits, quantity limits, or exceptions, those factors must also be described.
 
-## 2. Phân biệt quy tắc nghiệp vụ với logic kỹ thuật
+## 2. Distinguishing Business Rules from Technical Logic
 
-Trong một hệ thống phần mềm, logic nghiệp vụ và logic kỹ thuật cùng tồn tại nhưng giải quyết những câu hỏi khác nhau.
+In a software system, business logic and technical logic coexist, yet they answer different questions.
 
-| Loại logic | Câu hỏi được trả lời | Ví dụ |
+| Type of logic | Question answered | Example |
 |---|---|---|
-| Quy tắc nghiệp vụ | Tổ chức muốn quyết định hoặc yêu cầu điều gì? | Đơn hàng trên 2.000.000 đồng được miễn phí vận chuyển |
-| Kiểm tra hợp lệ của miền | Dữ liệu có hợp lệ theo khái niệm của miền không? | Số lượng đặt hàng phải lớn hơn 0 |
-| Logic ứng dụng | Khi nào và theo trình tự nào các chức năng được gọi? | Sau khi đơn hàng được xác nhận, tạo yêu cầu thanh toán |
-| Chi tiết kỹ thuật | Hệ thống hiện thực chức năng bằng cách nào? | Gửi yêu cầu HTTP tới cổng thanh toán và ghi log |
+| Business rule | What does the organization want to decide or require? | Orders over 2,000,000 VND receive free shipping |
+| Domain validation | Is the data valid according to domain concepts? | Order quantity must be greater than 0 |
+| Application logic | When and in what sequence are features invoked? | After the order is confirmed, create a payment request |
+| Technical detail | How does the system implement the functionality? | Send an HTTP request to the payment gateway and write logs |
 
-Ranh giới giữa các nhóm có thể phụ thuộc vào hệ thống. Ví dụ, quy tắc “một tài khoản chỉ được có tối đa ba phiên đăng nhập đang hoạt động” có thể là chính sách bảo mật của tổ chức. Việc lưu bộ đếm phiên trong Redis là chi tiết kỹ thuật. DSL quản lý chính sách tài khoản có thể biểu diễn giới hạn ba phiên, nhưng không nhất thiết phải mô tả cách Redis hoạt động.
+The boundary between groups can depend on the system. For example, the rule "an account may have at most three active login sessions" may be an organizational security policy. Storing session counters in Redis is a technical detail. An account policy DSL can represent the three-session limit without needing to describe how Redis operates.
 
-Một cách phân biệt hữu ích là hỏi liệu chuyên gia miền có thể xác nhận phát biểu đó là đúng hoặc sai dựa trên chính sách và hoạt động của tổ chức hay không. Nếu câu trả lời phụ thuộc chủ yếu vào thư viện, giao thức, cấu trúc dữ liệu hoặc nền tảng triển khai, nội dung đó thường thuộc tầng kỹ thuật.
+A useful distinction is to ask whether a domain expert can confirm the statement as true or false based on the organization's policies and operations. If the answer depends primarily on libraries, protocols, data structures, or deployment platforms, that content usually belongs to the technical layer.
 
-## 3. Các dạng quy tắc thường gặp
+## 3. Common Types of Rules
 
-Quy tắc nghiệp vụ có thể đảm nhiệm nhiều vai trò. Việc phân loại giúp chọn cách biểu diễn phù hợp trong DSL.
+Business rules can serve several roles. Categorizing them helps choose the right representation in a DSL.
 
-### 3.1. Quy tắc ràng buộc
+### 3.1. Constraint Rules
 
-Quy tắc ràng buộc (constraint rule) xác định điều kiện bắt buộc hoặc giới hạn không được vi phạm. Nó thường dùng để xác thực dữ liệu hoặc ngăn một trạng thái không hợp lệ.
+A constraint rule defines a mandatory condition or limit that must not be violated. It is commonly used to validate data or prevent an invalid state.
 
-Ví dụ:
+Examples:
 
-- Số lượng của một dòng hàng phải là số nguyên dương.
-- Ngày kết thúc hợp đồng không được trước ngày bắt đầu.
-- Một tài khoản bị khóa không được tạo giao dịch mới.
+- The quantity of a line item must be a positive integer.
+- A contract end date must not precede its start date.
+- A locked account cannot create new transactions.
 
-Một ràng buộc có thể được kiểm tra khi nhập dữ liệu, khi lưu dữ liệu hoặc ngay trước khi thực hiện hành động. DSL cần xác định thời điểm kiểm tra và cách báo lỗi để người dùng biết dữ liệu nào vi phạm quy tắc.
+A constraint can be checked at data entry, upon saving data, or immediately before performing an action. The DSL needs to specify when checks occur and how errors are reported so users know which data violated the rule.
 
-### 3.2. Quy tắc suy diễn
+### 3.2. Derivation Rules
 
-Quy tắc suy diễn (derivation rule) tạo ra một giá trị hoặc kết luận từ những dữ kiện đã biết.
+A derivation rule produces a value or conclusion from known facts.
 
-Ví dụ:
+Examples:
 
-- Thành tiền của dòng hàng bằng đơn giá nhân số lượng.
-- Khách hàng được xếp hạng Silver nếu tổng chi tiêu trong năm đạt ngưỡng quy định.
-- Đơn hàng được đánh dấu là giao hàng ưu tiên nếu thỏa mãn điều kiện về loại dịch vụ và địa chỉ.
+- Line item subtotal equals unit price multiplied by quantity.
+- A customer is classified as Silver tier if total annual spending reaches the specified threshold.
+- An order is marked as priority delivery if it meets service type and address conditions.
 
-Quy tắc suy diễn nên nêu rõ dữ liệu đầu vào, công thức hoặc điều kiện, kiểu kết quả và cách xử lý trường hợp thiếu dữ liệu. Cần tránh để hai quy tắc cùng tính một giá trị theo các công thức khác nhau mà không có cơ chế xác định quy tắc có hiệu lực.
+Derivation rules should clearly state input data, formula or conditions, result type, and how missing data is handled. Avoid having two rules compute the same value using different formulas without a mechanism to determine which rule takes effect.
 
-### 3.3. Quy tắc quyết định
+### 3.3. Decision Rules
 
-Quy tắc quyết định (decision rule) ánh xạ một hoặc nhiều điều kiện sang một kết quả, chẳng hạn phê duyệt, từ chối, phân loại hoặc chọn mức phí.
+A decision rule maps one or more conditions to an outcome, such as approve, reject, categorize, or select a fee tier.
 
-Ví dụ, một chính sách xét duyệt có thể quyết định hạn mức theo điểm tín dụng và thu nhập. Khi có nhiều điều kiện kết hợp, bảng quyết định thường dễ đọc và dễ đối chiếu hơn một chuỗi điều kiện lồng nhau.
+For example, an underwriting policy may decide credit limits based on credit score and income. When multiple conditions combine, a decision table is often easier to read and cross-check than a chain of nested conditions.
 
-### 3.4. Quy tắc hành động và phản ứng sự kiện
+### 3.4. Action and Event-Reaction Rules
 
-Một số quy tắc xác định hành động cần thực hiện khi một sự kiện xảy ra, chẳng hạn tạo yêu cầu rà soát khi giao dịch vượt ngưỡng hoặc gửi hồ sơ sang bước kiểm tra thủ công. Đây là dạng quy tắc có thể gây ra hiệu ứng bên ngoài.
+Some rules specify actions to take when an event occurs, such as creating a review request when a transaction exceeds a threshold or routing a case to manual inspection. These are rules that can trigger external side effects.
 
-Cần phân biệt quyết định nghiệp vụ với hành động kỹ thuật thực thi quyết định. Quy tắc có thể phát biểu “yêu cầu kiểm tra thủ công”; ứng dụng hoặc bộ thực thi chịu trách nhiệm tạo tác vụ, gửi thông báo và ghi nhận kết quả. Cách tách này giúp quy tắc dễ kiểm thử và tránh để một lần đánh giá lặp lại vô tình gửi nhiều thông báo hoặc tạo nhiều giao dịch.
+Business decisions should be separated from the technical actions executing those decisions. A rule may state "require manual review"; the application or execution engine is responsible for creating the task, sending notifications, and recording the outcome. This separation makes rules easier to test and prevents repeated evaluations from accidentally sending duplicate notifications or creating duplicate transactions.
 
-## 4. Biểu diễn quy tắc trong DSL
+## 4. Representing Rules in a DSL
 
-DSL có thể cung cấp nhiều hình thức biểu diễn. Lựa chọn phụ thuộc vào độ phức tạp của chính sách, người viết quy tắc và nhu cầu kiểm tra.
+A DSL can offer multiple forms of representation. The choice depends on policy complexity, rule authors, and validation needs.
 
-### 4.1. Biểu thức điều kiện
+### 4.1. Conditional Expressions
 
-Với quy tắc đơn giản, biểu thức điều kiện thường đủ rõ ràng:
+For simple rules, conditional expressions are usually clear enough:
 
 ```text
 rule "free-shipping" {
@@ -95,46 +95,46 @@ rule "free-shipping" {
 }
 ```
 
-Đoạn DSL trên mô tả rằng khi tổng giá trị đơn hàng đạt ngưỡng, phí vận chuyển được đặt bằng không. Các tên `order.total` và `order.shippingFee` là khái niệm của miền. DSL có thể kiểm tra kiểu dữ liệu, đơn vị tiền tệ, quyền cập nhật trường và ngưỡng hợp lệ.
+The DSL snippet above states that when total order value reaches the threshold, shipping fee is set to zero. Names `order.total` and `order.shippingFee` are domain concepts. The DSL can check data types, currency units, field update permissions, and valid thresholds.
 
-Một DSL khác có thể dùng dạng gần với câu tự nhiên:
+Another DSL might use a form closer to natural language:
 
 ```text
 when order.total is at least 2_000_000 VND
 then shipping is free
 ```
 
-Cú pháp cụ thể có thể khác nhau, nhưng ngữ nghĩa phải rõ: giá trị được so sánh là tổng trước hay sau chiết khấu, ngưỡng có bao gồm giá trị bằng ngưỡng hay không, và quy tắc áp dụng cho loại đơn hàng nào.
+Concrete syntax may vary, but semantics must be clear: whether the compared value is the total before or after discount, whether the threshold is inclusive, and which order types the rule applies to.
 
-### 4.2. Bảng quyết định
+### 4.2. Decision Tables
 
-Khi một quyết định phụ thuộc vào nhiều điều kiện, bảng quyết định giúp thể hiện các tổ hợp một cách có hệ thống.
+When a decision depends on multiple conditions, a decision table helps present combinations systematically.
 
-Ví dụ minh họa chính sách phí giao hàng:
+Illustrative example of a shipping fee policy:
 
-| Tổng đơn hàng | Khu vực giao | Thành viên ưu tiên | Kết quả |
+| Order total | Delivery zone | Priority member | Outcome |
 |---|---|---|---|
-| Từ 2.000.000 đồng | Bất kỳ | Bất kỳ | Miễn phí |
-| Dưới 2.000.000 đồng | Nội thành | Có | Miễn phí |
-| Dưới 2.000.000 đồng | Nội thành | Không | Phí tiêu chuẩn |
-| Dưới 2.000.000 đồng | Ngoại thành | Bất kỳ | Phí theo khu vực |
+| From 2,000,000 VND | Any | Any | Free |
+| Under 2,000,000 VND | Inner city | Yes | Free |
+| Under 2,000,000 VND | Inner city | No | Standard fee |
+| Under 2,000,000 VND | Suburbs | Any | Zone-based fee |
 
-Bảng giúp chuyên gia nghiệp vụ nhận ra trường hợp còn thiếu hoặc các điều kiện chồng lấn. Khi chuyển thành DSL, cần định nghĩa rõ “Bất kỳ”, thứ tự ưu tiên nếu nhiều dòng cùng khớp và hành vi khi không có dòng nào khớp.
+Tables help domain experts spot missing cases or overlapping conditions. When translating into a DSL, clearly define "Any," priority order if multiple rows match, and behavior when no row matches.
 
-### 4.3. Cây quyết định
+### 4.3. Decision Trees
 
-Cây quyết định biểu diễn các câu hỏi theo từng bước. Nó hữu ích khi một quyết định có thứ tự kiểm tra rõ ràng, chẳng hạn xác định hồ sơ có cần rà soát bổ sung hay không. Mỗi nút là một điều kiện, mỗi nhánh là một kết quả có thể xảy ra và mỗi lá là quyết định cuối cùng.
+A decision tree expresses questions step by step. It is useful when a decision has a clear sequence of checks, such as determining whether an application requires additional review. Each node is a condition, each branch is a possible result, and each leaf is a final decision.
 
-Cây có thể trực quan với một số lượng nhánh vừa phải. Nếu số điều kiện tăng nhanh, bảng quyết định hoặc tập quy tắc có cấu trúc có thể dễ quản lý hơn. Dù dùng hình thức nào, thứ tự đánh giá và đường đi đến kết quả phải có thể giải thích.
+Trees can be intuitive with a moderate number of branches. If the number of conditions grows rapidly, a decision table or structured rule set may be easier to manage. Regardless of form, evaluation order and the path leading to an outcome must be explainable.
 
-### 4.4. Tập quy tắc có cấu trúc
+### 4.4. Structured Rule Sets
 
-Một DSL có thể cho phép khai báo nhiều quy tắc độc lập:
+A DSL can allow declaring multiple independent rules:
 
 ```text
 rule "minimum-order-value" {
     when order.itemCount == 0
-    then reject order with "Đơn hàng phải có ít nhất một sản phẩm"
+    then reject order with "Order must have at least one item"
 }
 
 rule "gold-member-discount" {
@@ -143,125 +143,125 @@ rule "gold-member-discount" {
 }
 ```
 
-Cấu trúc này giúp đặt tên, mô tả, phân nhóm và quản lý phiên bản cho từng quy tắc. Tên quy tắc nên phản ánh mục đích nghiệp vụ. Phần mô tả có thể ghi nguồn chính sách, người sở hữu, ngày hiệu lực và lý do thay đổi.
+This structure makes it easy to name, describe, group, and version individual rules. A rule name should reflect its business intent. The description can record policy source, owner, effective date, and change rationale.
 
-## 5. Dữ liệu và ngữ cảnh để đánh giá quy tắc
+## 5. Data and Context for Rule Evaluation
 
-Một quy tắc chỉ có thể được đánh giá đúng khi dữ liệu đầu vào có ý nghĩa và thời điểm rõ ràng. DSL cần xác định những dữ kiện nào có sẵn, chúng đến từ đâu và có thể thay đổi trong quá trình đánh giá hay không.
+A rule can be evaluated accurately only when input data has clear meaning and timing. The DSL needs to specify which facts are available, where they come from, and whether they can change during evaluation.
 
-Các câu hỏi cần giải quyết gồm:
+Questions to resolve include:
 
-- **Kiểu dữ liệu:** số tiền, số lượng, ngày tháng, tỷ lệ và trạng thái được biểu diễn bằng kiểu nào?
-- **Đơn vị:** giá trị tiền tệ thuộc loại tiền nào; thời lượng tính bằng giây, phút hay ngày; tỷ lệ dùng phần trăm hay số thập phân?
-- **Dữ liệu thiếu:** nếu không biết hạng khách hàng hoặc không có ngày sinh thì điều kiện được xem là sai, không xác định hay gây lỗi?
-- **Thời điểm:** quy tắc dùng dữ liệu tại lúc tạo đơn, lúc thanh toán hay lúc xử lý?
-- **Nguồn dữ liệu:** dữ kiện được lấy từ hồ sơ, giao dịch, cấu hình hay dịch vụ bên ngoài?
-- **Tính nhất quán:** các dữ kiện được đọc từ cùng một trạng thái dữ liệu hay có thể thuộc những thời điểm khác nhau?
+- **Data types:** which types represent monetary amounts, quantities, dates, rates, and states?
+- **Units:** which currency applies to monetary amounts; are durations measured in seconds, minutes, or days; do rates use percentages or decimals?
+- **Missing data:** if customer tier or date of birth is unknown, is the condition treated as false, unknown, or an error?
+- **Timing:** does the rule use data as of order creation, payment, or processing time?
+- **Data source:** are facts retrieved from profiles, transactions, configuration, or external services?
+- **Consistency:** are facts read from a single consistent snapshot, or can they come from different points in time?
 
-Ví dụ, quy tắc “khách hàng được giảm giá nếu là thành viên Gold” cần biết hạng thành viên tại thời điểm áp dụng ưu đãi. Nếu hạng thành viên thay đổi giữa lúc tạo đơn và lúc thanh toán, hệ thống phải có chính sách rõ ràng về thời điểm chốt hạng.
+For example, the rule "a customer receives a discount if they are a Gold member" needs to know the membership tier at the time the offer is applied. If membership tier changes between order creation and payment, the system must have a clear policy on when the tier is locked in.
 
-Giá trị chưa biết cần được xử lý tường minh. Nếu DSL âm thầm coi dữ liệu thiếu là `false`, một chính sách có thể từ chối hoặc chấp thuận sai. Một số DSL sử dụng logic ba giá trị (`true`, `false`, `unknown`) hoặc yêu cầu dữ liệu bắt buộc phải được xác thực trước khi đánh giá. Lựa chọn nào cũng cần được ghi rõ trong ngữ nghĩa của ngôn ngữ.
+Unknown values must be handled explicitly. If a DSL silently treats missing data as `false`, a policy may wrongly reject or approve cases. Some DSLs use three-valued logic (`true`, `false`, `unknown`) or require mandatory data to be validated prior to evaluation. Whichever choice is made must be documented in the language semantics.
 
-## 6. Ngữ nghĩa đánh giá và xung đột quy tắc
+## 6. Evaluation Semantics and Rule Conflicts
 
-Khi có nhiều quy tắc cùng áp dụng, DSL phải xác định cách chúng được đánh giá và cách kết hợp kết quả. Nếu không, chương trình có thể cho kết quả khác nhau tùy thứ tự thực thi hoặc cách cài đặt runtime.
+When multiple rules apply simultaneously, the DSL must define how they are evaluated and how results are combined. Otherwise, programs may produce different results depending on execution order or runtime implementation.
 
-### 6.1. Thứ tự đánh giá
+### 6.1. Evaluation Order
 
-Có nhiều mô hình thường gặp:
+Several common models exist:
 
-- **Đánh giá theo thứ tự khai báo:** quy tắc được xử lý theo vị trí xuất hiện trong tài liệu.
-- **Ưu tiên tường minh:** mỗi quy tắc có mức ưu tiên; quy tắc có ưu tiên cao hơn được xét trước hoặc có quyền quyết định trước.
-- **Đánh giá đồng thời theo tập điều kiện:** hệ thống tìm tất cả quy tắc phù hợp rồi áp dụng chính sách kết hợp đã định nghĩa.
-- **Suy diễn theo dữ kiện mới:** kết quả của quy tắc này có thể trở thành dữ kiện để kích hoạt quy tắc khác.
+- **Declaration-order evaluation:** rules are processed in the order they appear in the document.
+- **Explicit priority:** each rule has a priority level; higher-priority rules are evaluated first or take precedence.
+- **Simultaneous condition matching:** the system finds all matching rules and then applies a defined combination policy.
+- **Inference on new facts:** the outcome of one rule can become a fact triggering another rule.
 
-Mỗi mô hình có ưu điểm và rủi ro riêng. Thứ tự khai báo dễ hiểu nhưng có thể khiến việc sắp xếp lại tệp làm thay đổi kết quả. Ưu tiên tường minh dễ điều khiển hơn nhưng cần quy ước xử lý khi hai quy tắc có cùng mức ưu tiên. Suy diễn nhiều bước linh hoạt nhưng cần kiểm soát vòng lặp và điều kiện dừng.
+Each model has its own strengths and risks. Declaration order is easy to understand, yet reordering a file can change results. Explicit priority is easier to control, though a convention is needed when two rules share the same priority. Multi-step inference is flexible, yet requires controlling loops and termination conditions.
 
-### 6.2. Quy tắc xung đột
+### 6.2. Conflicting Rules
 
-Xung đột xảy ra khi nhiều quy tắc cùng áp dụng nhưng đưa ra kết quả không tương thích. Ví dụ, một quy tắc đặt phí vận chuyển bằng không trong khi quy tắc khác yêu cầu tính phí theo khu vực. DSL cần xác định một chính sách giải quyết xung đột như ưu tiên, phạm vi cụ thể hơn, loại trừ lẫn nhau hoặc báo lỗi khi có cấu hình mâu thuẫn.
+Conflicts occur when multiple applicable rules produce incompatible outcomes. For example, one rule sets shipping fee to zero while another requires charging a zone-based fee. The DSL must define a conflict resolution policy such as priority, more specific scope, mutual exclusion, or reporting an error when configurations contradict.
 
-Không nên để runtime tự chọn một quy tắc tùy ý. Nếu một trường chỉ được có một giá trị cuối cùng, ngôn ngữ nên phát hiện trường hợp nhiều quy tắc cùng ghi trường đó mà không có cơ chế kết hợp. Nếu nhiều quy tắc được phép cộng dồn, chẳng hạn các khoản phụ phí độc lập, phép kết hợp cũng phải được quy định rõ.
+The runtime should not arbitrarily pick a rule. If a field may hold only one final value, the language should detect cases where multiple rules write to that field without a combination mechanism. If multiple rules are allowed to accumulate, such as independent surcharges, the combination operation must also be clearly specified.
 
-### 6.3. Vòng lặp và chuỗi suy diễn
+### 6.3. Loops and Inference Chains
 
-Trong mô hình suy diễn, quy tắc A có thể tạo dữ kiện kích hoạt quy tắc B, rồi quy tắc B lại làm thay đổi điều kiện của A. Nếu không có giới hạn, quá trình có thể lặp vô hạn hoặc tạo kết quả không ổn định.
+In an inference model, rule A may produce a fact that triggers rule B, and then rule B modifies a condition of A. Without limits, the process can loop indefinitely or yield unstable results.
 
-DSL có thể ngăn chu trình phụ thuộc, giới hạn số bước đánh giá, chỉ cho phép một số loại kết quả được dùng làm dữ kiện mới, hoặc yêu cầu quy tắc phải có tính đơn điệu trong một số mô hình suy diễn. Thông báo lỗi cần chỉ ra chuỗi quy tắc gây ra vấn đề để người viết sửa được cấu hình.
+A DSL can prevent dependency cycles, cap evaluation steps, allow only certain result types to serve as new facts, or require rules to be monotonic in certain inference models. Error messages should point out the chain of rules causing the issue so authors can fix the configuration.
 
-## 7. Kiểm tra quy tắc và thông báo lỗi
+## 7. Rule Validation and Error Messages
 
-Quy tắc nghiệp vụ nên được kiểm tra ở nhiều giai đoạn. Một số lỗi có thể phát hiện trước khi chạy; những lỗi khác chỉ xuất hiện khi có dữ liệu thực tế.
+Business rules should be checked at multiple stages. Some errors can be caught before running; others surface only with real data.
 
-**Kiểm tra tĩnh** có thể phát hiện:
+**Static checks** can detect:
 
-- Cú pháp không hợp lệ hoặc thiếu thành phần bắt buộc.
-- Tham chiếu đến trường, kiểu hoặc đối tượng không tồn tại.
-- So sánh các kiểu không tương thích.
-- Dùng đơn vị không phù hợp, chẳng hạn so sánh tiền tệ khác loại mà không có chuyển đổi được quy định.
-- Quy tắc trùng tên, điều kiện không thể thỏa mãn hoặc xung đột có thể xác định từ cấu hình.
+- Invalid syntax or missing required components.
+- References to nonexistent fields, types, or objects.
+- Comparisons of incompatible types.
+- Mismatched units, such as comparing different currencies without a defined conversion.
+- Duplicate rule names, unsatisfiable conditions, or conflicts determinable from configuration.
 
-**Kiểm tra khi chạy** có thể phát hiện:
+**Runtime checks** can detect:
 
-- Dữ liệu đầu vào thiếu hoặc nằm ngoài phạm vi cho phép.
-- Không lấy được dữ kiện bắt buộc từ nguồn bên ngoài.
-- Không có quy tắc nào xử lý trường hợp hiện tại.
-- Nhiều quy tắc tạo ra kết quả mâu thuẫn.
-- Lỗi khi thực hiện hành động được yêu cầu sau quyết định.
+- Input data that is missing or out of allowed range.
+- Failure to fetch required facts from an external source.
+- No rule matching the current case.
+- Multiple rules producing conflicting results.
+- Errors while executing a requested post-decision action.
 
-Thông báo lỗi tốt nên nêu tên quy tắc, dữ liệu hoặc điều kiện liên quan, giá trị thực tế nếu an toàn để hiển thị, và cách khắc phục. Ví dụ: “Quy tắc `minimum-order-value` từ chối đơn hàng vì không có dòng sản phẩm” hữu ích hơn thông báo chung chung “Rule failed”.
+Good error messages should state the rule name, relevant data or condition, actual value if safe to display, and how to fix it. For example: "Rule `minimum-order-value` rejected the order because it has no line items" is more helpful than a generic "Rule failed."
 
-Cần phân biệt lỗi cấu hình quy tắc với kết quả từ chối hợp lệ. Một đơn hàng không đủ điều kiện ưu đãi có thể là kết quả nghiệp vụ bình thường, trong khi biểu thức tham chiếu trường không tồn tại là lỗi của chương trình DSL. Việc phân loại rõ ràng giúp ứng dụng quyết định có thể tiếp tục, yêu cầu người dùng sửa dữ liệu hay cần quản trị viên sửa chính sách.
+Rule configuration errors must be distinguished from valid rejection outcomes. An order failing to qualify for a promotion can be a normal business outcome, whereas an expression referencing a nonexistent field is an error in the DSL program. Clear classification helps the application decide whether to proceed, ask the user to fix data, or have an administrator fix the policy.
 
-## 8. Kiểm thử và giải thích kết quả
+## 8. Testing and Explaining Outcomes
 
-Quy tắc thường chứa những chính sách quan trọng, vì vậy cần có cách kiểm thử độc lập với các thành phần kỹ thuật bên dưới.
+Rules often encode critical policies, so there must be a way to test them independently of underlying technical components.
 
-Một bộ kiểm thử nên bao gồm:
+A test suite should cover:
 
-- **Trường hợp điển hình:** dữ liệu phổ biến và kết quả mong đợi.
-- **Biên của điều kiện:** ngay dưới, bằng và ngay trên ngưỡng.
-- **Ngoại lệ:** đối tượng được miễn trừ hoặc thuộc phạm vi đặc biệt.
-- **Dữ liệu thiếu và sai kiểu:** xác nhận hành vi khi không đủ thông tin.
-- **Điều kiện chồng lấn:** nhiều quy tắc cùng khớp.
-- **Không có quy tắc phù hợp:** xác nhận hành vi mặc định.
-- **Thay đổi thời gian:** quy tắc bắt đầu hoặc hết hiệu lực tại thời điểm xác định.
+- **Typical cases:** common data and expected outcomes.
+- **Condition boundaries:** just below, equal to, and just above thresholds.
+- **Exceptions:** exempted subjects or special scopes.
+- **Missing and mistyped data:** verifying behavior when information is incomplete.
+- **Overlapping conditions:** multiple rules matching at the same time.
+- **No matching rules:** verifying default behavior.
+- **Time transitions:** rules taking effect or expiring at specified timestamps.
 
-Ví dụ cho ngưỡng miễn phí vận chuyển 2.000.000 đồng, nên thử các tổng đơn hàng 1.999.999, 2.000.000 và 2.000.001 đồng. Ba trường hợp này làm rõ điều kiện là “lớn hơn” hay “lớn hơn hoặc bằng”.
+For example, for the 2,000,000 VND free shipping threshold, test order totals of 1,999,999, 2,000,000, and 2,000,001 VND. These three cases clarify whether the condition is "greater than" or "greater than or equal to."
 
-Ngoài kết quả cuối cùng, hệ thống có thể cung cấp dấu vết đánh giá (rule trace): dữ kiện đã sử dụng, quy tắc nào được xét, điều kiện nào đúng hoặc sai, quy tắc nào được kích hoạt và lý do kết quả được chọn. Dấu vết giúp chuyên gia nghiệp vụ xác minh chính sách và giúp kỹ sư tìm lỗi. Cần giới hạn dữ liệu nhạy cảm trong log và chỉ cho người có quyền xem những thông tin phù hợp.
+Beyond the final outcome, the system can provide a rule trace: facts used, which rules were considered, which conditions evaluated true or false, which rules fired, and why the outcome was selected. Traces help business experts verify policies and help engineers debug issues. Sensitive data should be restricted in logs and shown only to authorized viewers.
 
-## 9. Vòng đời và quản lý thay đổi quy tắc
+## 9. Rule Lifecycle and Change Management
 
-Chính sách nghiệp vụ thường thay đổi theo thị trường, hợp đồng, quy định hoặc quyết định nội bộ. Nếu quy tắc được nhúng rải rác trong mã nguồn, việc tìm kiếm và cập nhật có thể tốn thời gian, đồng thời dễ tạo ra các phiên bản chính sách không nhất quán.
+Business policies change frequently with markets, contracts, regulations, or internal decisions. If rules are scattered across source code, finding and updating them can be time-consuming and easily create inconsistent policy versions.
 
-Một vòng đời quản lý quy tắc có thể gồm:
+A rule management lifecycle may include:
 
-1. **Thu thập:** ghi nhận chính sách từ người có thẩm quyền và xác định mục tiêu.
-2. **Làm rõ:** chuyển phát biểu tự nhiên thành điều kiện, kết quả, phạm vi và ngoại lệ không mơ hồ.
-3. **Mô hình hóa:** chọn biểu thức, bảng quyết định hoặc cấu trúc quy tắc phù hợp trong DSL.
-4. **Xác thực:** chuyên gia miền xác nhận ý nghĩa; công cụ kiểm tra cú pháp, kiểu và xung đột.
-5. **Kiểm thử:** chạy các trường hợp điển hình, biên, ngoại lệ và hồi quy.
-6. **Phê duyệt và phát hành:** ghi nhận người phê duyệt, phiên bản và thời điểm hiệu lực.
-7. **Theo dõi:** xem kết quả thực tế, dấu vết đánh giá và phản hồi để phát hiện vấn đề.
+1. **Capture:** record policies from authorized owners and define goals.
+2. **Clarification:** turn natural language statements into unambiguous conditions, outcomes, scopes, and exceptions.
+3. **Modeling:** choose suitable expressions, decision tables, or rule constructs in the DSL.
+4. **Validation:** domain experts confirm meaning; tools check syntax, types, and conflicts.
+5. **Testing:** run typical, boundary, exception, and regression cases.
+6. **Approval and release:** record approvers, versions, and effective dates.
+7. **Monitoring:** inspect actual outcomes, evaluation traces, and feedback to spot issues.
 
-Một quy tắc có thể cần các thuộc tính quản trị như mã định danh ổn định, tên dễ đọc, mô tả, chủ sở hữu, nguồn chính sách, phiên bản, trạng thái và khoảng thời gian hiệu lực. Không phải DSL nào cũng cần tất cả các trường này, nhưng những hệ thống có chính sách thay đổi thường xuyên nên xem xét chúng từ đầu.
+A rule may need governance attributes such as a stable identifier, human-readable name, description, owner, policy source, version, status, and validity period. Not every DSL needs all of these fields, but systems with frequently changing policies should consider them from the start.
 
-Khi cập nhật quy tắc, cần xác định thay đổi áp dụng cho giao dịch mới hay cả giao dịch đang xử lý. Phiên bản quy tắc đã dùng để đưa ra một quyết định quan trọng có thể cần được lưu lại để giải thích hoặc kiểm toán sau này. Nếu một quy tắc có hiệu lực từ ngày cụ thể, hệ thống phải xác định múi giờ và cách xử lý thời điểm bắt đầu, kết thúc.
+When updating rules, determine whether changes apply only to new transactions or also to in-flight transactions. The rule version used to make an important decision may need to be saved for later explanation or auditing. If a rule takes effect from a specific date, the system must define the time zone and how start and end timestamps are handled.
 
-## 10. Ví dụ tổng hợp: DSL xét điều kiện đơn hàng
+## 10. Comprehensive Example: Order Eligibility DSL
 
-Giả sử một cửa hàng dùng DSL để mô tả các chính sách cơ bản khi xác nhận đơn hàng:
+Suppose a store uses a DSL to describe basic policies when confirming an order:
 
 ```text
 rule "order-must-have-items" {
     when order.items.count == 0
-    then reject order with "Đơn hàng phải có ít nhất một sản phẩm"
+    then reject order with "Order must have at least one item"
 }
 
 rule "positive-quantity" {
     when exists item in order.items where item.quantity <= 0
-    then reject order with "Số lượng sản phẩm phải lớn hơn 0"
+    then reject order with "Item quantity must be greater than 0"
 }
 
 rule "gold-discount" {
@@ -276,32 +276,32 @@ rule "free-shipping" {
 }
 ```
 
-Ví dụ này cho thấy nhiều dạng quy tắc cùng tồn tại: ràng buộc về sản phẩm, kiểm tra số lượng, áp dụng chính sách chiết khấu và suy ra phí vận chuyển. Các tên `order`, `customer`, `promotion` và `item` thuộc mô hình miền. DSL phải định nghĩa rõ `totalAfterDiscount` được tính ở bước nào, `activePeriod` bao gồm hai đầu mút hay không, và các quy tắc từ chối được ưu tiên so với quy tắc tính ưu đãi như thế nào.
+This example shows multiple rule types coexisting: product constraints, quantity checks, applying discount policies, and deriving shipping fees. Names `order`, `customer`, `promotion`, and `item` belong to the domain model. The DSL must clearly define at which step `totalAfterDiscount` is calculated, whether `activePeriod` is inclusive at both endpoints, and how rejection rules take precedence over discount calculation rules.
 
-Một quy trình đánh giá có thể thực hiện theo các giai đoạn:
+An evaluation pipeline can execute in stages:
 
-1. Kiểm tra dữ liệu đơn hàng và các ràng buộc cơ bản.
-2. Nếu dữ liệu hợp lệ, xác định các chương trình ưu đãi đang có hiệu lực.
-3. Tính chiết khấu cho các sản phẩm đủ điều kiện.
-4. Tính tổng sau chiết khấu.
-5. Đánh giá quy tắc phí vận chuyển.
-6. Trả về quyết định cùng lý do và dấu vết quy tắc đã áp dụng.
+1. Validate order data and basic constraints.
+2. If data is valid, identify currently active promotional programs.
+3. Compute discounts for eligible items.
+4. Compute total after discount.
+5. Evaluate shipping fee rules.
+6. Return the decision along with reasons and a trace of applied rules.
 
-Thứ tự trên là một chính sách thực thi cần được đặc tả. Nếu DSL cho phép các quy tắc tự chạy theo thứ tự bất kỳ, nó phải có cơ chế phụ thuộc hoặc giai đoạn để bảo đảm `totalAfterDiscount` đã được tính trước khi đánh giá phí vận chuyển.
+The order above is an execution policy that must be specified. If the DSL allows rules to run in arbitrary order, it must have a dependency or staging mechanism to ensure `totalAfterDiscount` has been calculated before evaluating shipping fees.
 
-Ví dụ cũng cho thấy quy tắc nghiệp vụ không nên tự ý thực hiện mọi thao tác của ứng dụng. DSL có thể quyết định đơn hàng hợp lệ và xác định mức phí. Ứng dụng thương mại điện tử sau đó chịu trách nhiệm lưu đơn, gọi cổng thanh toán và gửi thông báo theo hợp đồng tích hợp.
+The example also shows that business rules should not unilaterally perform every application operation. The DSL can decide whether an order is valid and determine fee amounts. The e-commerce application is then responsible for persisting the order, calling the payment gateway, and sending notifications according to integration contracts.
 
-## 11. Nguyên tắc thiết kế quy tắc trong DSL
+## 11. Principles for Designing Rules in a DSL
 
-Một DSL hỗ trợ quy tắc nghiệp vụ tốt nên hướng đến những nguyên tắc sau:
+A DSL that supports business rules well should strive for the following principles:
 
-- **Dùng từ vựng của miền:** tên đối tượng, thuộc tính và hành động phải gần với cách người làm nghiệp vụ gọi chúng.
-- **Một quy tắc có một mục đích rõ:** đặt tên theo quyết định hoặc chính sách mà quy tắc thể hiện.
-- **Diễn đạt điều kiện tường minh:** tránh ngầm hiểu về đơn vị, thời điểm, phạm vi và dữ liệu thiếu.
-- **Kết quả có thể dự đoán:** quy định thứ tự, ưu tiên, kết hợp và trường hợp không có quy tắc phù hợp.
-- **Lỗi có thể giải thích:** chỉ ra quy tắc và điều kiện liên quan thay vì chỉ báo lỗi thực thi chung.
-- **Có thể kiểm thử độc lập:** cho phép đưa dữ liệu đầu vào và xác nhận kết quả mong đợi mà không cần chạy toàn bộ hệ thống.
-- **Thay đổi có kiểm soát:** lưu phiên bản, nguồn chính sách, thời điểm hiệu lực và thông tin phê duyệt khi cần.
-- **Giới hạn hiệu ứng:** tách quyết định khỏi hành động kỹ thuật có tác động bên ngoài, đồng thời kiểm soát quyền và dữ liệu mà bộ thực thi có thể truy cập.
+- **Use domain vocabulary:** names of objects, attributes, and actions should closely match how business practitioners refer to them.
+- **One rule, one clear purpose:** name rules after the decision or policy they represent.
+- **Express conditions explicitly:** avoid implicit assumptions about units, timing, scope, and missing data.
+- **Predictable outcomes:** specify ordering, priority, combination, and fallback behavior when no rule matches.
+- **Explainable errors:** pinpoint the relevant rule and condition rather than reporting only a generic runtime failure.
+- **Independently testable:** allow supplying input data and verifying expected outputs without running the entire system.
+- **Controlled change:** store version, policy source, effective time, and approval metadata when needed.
+- **Bounded side effects:** separate decisions from technical actions with external effects, while controlling permissions and data accessible to the runtime engine.
 
-Quy tắc nghiệp vụ là cách đưa chính sách và tri thức của một miền vào chương trình có cấu trúc. Khi DSL biểu diễn được điều kiện, kết quả, ngoại lệ và thời điểm áp dụng một cách rõ ràng, chuyên gia miền có thể đọc và xác nhận chính sách, còn hệ thống có thể kiểm tra và thực thi chính sách nhất quán. Ranh giới tốt giữ cho quy tắc tập trung vào quyết định nghiệp vụ, trong khi ứng dụng và hạ tầng đảm nhiệm các chi tiết tích hợp và vận hành.
+Business rules are how a domain's policies and knowledge are brought into structured programs. When a DSL clearly expresses conditions, outcomes, exceptions, and application timing, domain experts can read and confirm policies while the system checks and executes them consistently. Good boundaries keep rules focused on business decisions, while applications and infrastructure handle integration and operational details.

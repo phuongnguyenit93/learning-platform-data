@@ -1,16 +1,16 @@
-# Hàm và phép toán trong DSL
+# Functions and Operations in DSLs
 
-Ngôn ngữ đặc tả miền (Domain-Specific Language, DSL) thường cho phép người dùng mô tả điều kiện, tính toán, chuyển đổi dữ liệu và hành động bằng những biểu thức gần với khái niệm của miền. Khi chương trình DSL được thực thi, runtime phải xác định cách gọi hàm, truyền đối số, tính giá trị trả về và áp dụng toán tử.
+A Domain-Specific Language (DSL) often lets users describe conditions, computations, data transformations, and actions using expressions close to domain concepts. When a DSL program is executed, the runtime must determine how to invoke functions, pass arguments, compute return values, and apply operators.
 
-**Hàm** (*function*) đóng gói một thao tác có thể gọi lại. Hàm có thể nhận dữ liệu đầu vào, thực hiện một phép tính hoặc hành động, rồi trả về kết quả. **Phép toán** (*operation*) là thao tác được biểu diễn bằng toán tử hoặc cú pháp chuyên biệt, chẳng hạn cộng, so sánh, truy cập thuộc tính, kết hợp logic hoặc kiểm tra sự hiện diện của giá trị.
+A **function** encapsulates a callable operation. A function can accept zero or more inputs, perform a computation or action, and return a result. An **operation** is an action expressed via an operator or specialized syntax, such as addition, comparison, property access, logical combination, or checking for value presence.
 
-Hàm và phép toán là nền tảng của quá trình thực thi DSL. Ngôn ngữ cần quy định chữ ký hàm, cách liên kết đối số với tham số, thứ tự đánh giá biểu thức, độ ưu tiên toán tử, quy tắc chuyển kiểu, hành vi khi có lỗi và những tác dụng phụ được phép. Nếu các quy tắc này không rõ, cùng một chương trình có thể cho kết quả khác nhau giữa interpreter, backend hoặc môi trường chạy.
+Functions and operations form the bedrock of DSL execution. The language must define function signatures, how arguments bind to parameters, expression evaluation order, operator precedence, type conversion rules, error behavior, and permitted side effects. If these rules are unclear, the same program may yield different results across interpreters, backends, or runtime environments.
 
-## 1. Hàm trong DSL
+## 1. Functions in a DSL
 
-### 1.1. Hàm là gì?
+### 1.1. What is a Function?
 
-Hàm là một thành phần có tên hoặc có thể tham chiếu, nhận không hoặc nhiều giá trị đầu vào và có thể tạo ra một kết quả. Ví dụ:
+A function is a named or referenceable construct that takes zero or more input values and can produce a result. Example:
 
 ~~~text
 function calculateTax(amount: Money, rate: Decimal): Money {
@@ -18,29 +18,29 @@ function calculateTax(amount: Money, rate: Decimal): Money {
 }
 ~~~
 
-Hàm calculateTax nhận một số tiền và một tỷ lệ, sau đó trả về số tiền thuế. Khi thực thi lời gọi:
+The function `calculateTax` takes a monetary amount and a rate, then returns the tax amount. When executing the call:
 
 ~~~text
 calculateTax(order.total, 0.08)
 ~~~
 
-runtime cần tìm định nghĩa hàm, đánh giá các đối số, gắn từng giá trị vào tham số tương ứng, thực hiện thân hàm và trả kết quả về vị trí gọi.
+the runtime must locate the function definition, evaluate the arguments, bind each value to its corresponding parameter, execute the function body, and return the result to the call site.
 
-### 1.2. Chữ ký hàm
+### 1.2. Function Signature
 
-Chữ ký hàm (*function signature*) mô tả những đặc điểm cần thiết để gọi hàm. Tùy DSL, chữ ký có thể gồm:
+A **function signature** describes the characteristics needed to invoke a function. Depending on the DSL, a signature may include:
 
-- Tên hàm.
-- Số lượng và thứ tự tham số.
-- Tên tham số.
-- Kiểu của từng tham số.
-- Tham số bắt buộc hoặc tùy chọn.
-- Giá trị mặc định.
-- Kiểu kết quả.
-- Tham số kiểu generic hoặc ràng buộc kiểu.
-- Thông tin về tác dụng phụ hoặc khả năng lỗi.
+- Function name.
+- Number and order of parameters.
+- Parameter names.
+- Type of each parameter.
+- Required or optional parameters.
+- Default values.
+- Return type.
+- Generic type parameters or type constraints.
+- Information about side effects or potential errors.
 
-Ví dụ:
+Example:
 
 ~~~text
 function convertCurrency(
@@ -50,11 +50,11 @@ function convertCurrency(
 ): Result<Money, ConversionError>
 ~~~
 
-Chữ ký cho biết hàm nhận Money, Currency và một Instant tùy chọn; kết quả có thể thành công với Money hoặc thất bại với ConversionError.
+The signature indicates that the function accepts `Money`, `Currency`, and an optional `Instant`; the result can succeed with `Money` or fail with `ConversionError`.
 
-### 1.3. Khai báo và lời gọi
+### 1.3. Declaration and Invocation
 
-Khai báo mô tả hàm có thể làm gì:
+A declaration describes what a function can do:
 
 ~~~text
 function isEligible(customer: Customer): Boolean {
@@ -62,17 +62,17 @@ function isEligible(customer: Customer): Boolean {
 }
 ~~~
 
-Lời gọi yêu cầu runtime thực hiện hàm:
+An invocation asks the runtime to execute the function:
 
 ~~~text
 let eligible = isEligible(currentCustomer)
 ~~~
 
-Khai báo và lời gọi là hai khái niệm khác nhau. Một hàm có thể được khai báo nhưng không bao giờ được gọi; một lời gọi chỉ hợp lệ khi runtime hoặc compiler có thể tìm thấy một hàm phù hợp.
+Declaration and invocation are two distinct concepts. A function can be declared without ever being called; a call is only valid when the runtime or compiler can locate a matching function.
 
-### 1.4. Hàm trả về giá trị và hàm hành động
+### 1.4. Value-Returning Functions and Action Functions
 
-Một số hàm tạo kết quả:
+Some functions produce a result:
 
 ~~~text
 function totalWithTax(order: Order): Money {
@@ -80,7 +80,7 @@ function totalWithTax(order: Order): Money {
 }
 ~~~
 
-Một số hàm chủ yếu thực hiện hành động:
+Some functions primarily perform an action:
 
 ~~~text
 function sendReceipt(order: Order): Unit {
@@ -88,15 +88,15 @@ function sendReceipt(order: Order): Unit {
 }
 ~~~
 
-Kiểu Unit biểu thị không có kết quả dữ liệu hữu ích. Một DSL cũng có thể dùng kiểu Void hoặc cú pháp action riêng.
+The `Unit` type signifies there is no useful data result. A DSL may also use `Void` or a dedicated `action` syntax.
 
-Nên phân biệt hàm tính toán với hành động có tác dụng phụ. Điều này giúp người đọc hiểu lời gọi chỉ tạo giá trị hay còn thay đổi trạng thái bên ngoài.
+Computation functions should be distinguished from actions with side effects. This helps readers understand whether a call merely produces a value or alters external state.
 
-## 2. Tham số và đối số
+## 2. Parameters and Arguments
 
-### 2.1. Tham số và đối số khác nhau
+### 2.1. Parameters and Arguments Differ
 
-**Tham số** (*parameter*) là tên và kiểu được khai báo trong định nghĩa hàm. **Đối số** (*argument*) là biểu thức hoặc giá trị được cung cấp tại nơi gọi.
+A **parameter** is the name and type declared in the function definition. An **argument** is the expression or value supplied at the call site.
 
 ~~~text
 function add(left: Integer, right: Integer): Integer {
@@ -106,23 +106,23 @@ function add(left: Integer, right: Integer): Integer {
 let result = add(10, 20)
 ~~~
 
-left và right là tham số; 10 và 20 là đối số. Khi hàm chạy, runtime liên kết giá trị của đối số với tham số tương ứng.
+`left` and `right` are parameters; `10` and `20` are arguments. When the function runs, the runtime binds the argument values to the corresponding parameters.
 
-### 2.2. Đối số theo vị trí
+### 2.2. Positional Arguments
 
-Với lời gọi theo vị trí, thứ tự đối số quyết định tham số nhận giá trị nào:
+With positional calls, argument order determines which parameter receives which value:
 
 ~~~text
 applyDiscount(order, 0.15)
 ~~~
 
-Đối số đầu tiên được gắn với order, đối số thứ hai được gắn với rate nếu chữ ký hàm khai báo theo thứ tự đó.
+The first argument binds to `order` and the second binds to `rate` if the function signature declares them in that order.
 
-Ưu điểm là cú pháp ngắn. Nhược điểm là lời gọi khó đọc khi có nhiều tham số cùng kiểu.
+The advantage is concise syntax. The drawback is that calls become hard to read when there are many parameters of the same type.
 
-### 2.3. Đối số có tên
+### 2.3. Named Arguments
 
-Một DSL có thể cho phép chỉ định tên tham số:
+A DSL may permit specifying parameter names:
 
 ~~~text
 createShipment(
@@ -132,11 +132,11 @@ createShipment(
 )
 ~~~
 
-Đối số có tên giúp lời gọi dễ hiểu và cho phép bỏ qua tham số tùy chọn. Runtime cần kiểm tra tên có tồn tại, có bị truyền lặp và có thiếu tham số bắt buộc hay không.
+Named arguments improve readability and allow omitting optional parameters. The runtime must verify that parameter names exist, are not passed multiple times, and that no required parameters are missing.
 
-### 2.4. Tham số mặc định
+### 2.4. Default Parameters
 
-Tham số có thể có giá trị mặc định:
+Parameters can have default values:
 
 ~~~text
 function formatMoney(
@@ -145,84 +145,84 @@ function formatMoney(
 ): String
 ~~~
 
-Hai lời gọi sau có thể tương đương:
+The following two calls can be equivalent:
 
 ~~~text
 formatMoney(total)
 formatMoney(total, true)
 ~~~
 
-DSL cần quy định thời điểm đánh giá giá trị mặc định. Nếu mặc định là hằng số, có thể lưu trong metadata. Nếu mặc định gọi hàm hoặc đọc context, nó thường được đánh giá tại thời điểm gọi.
+The DSL must define when default values are evaluated. If a default is a constant, it can live in metadata. If a default calls a function or reads context, it is typically evaluated at call time.
 
-### 2.5. Tham số tùy chọn và giá trị vắng mặt
+### 2.5. Optional Parameters and Absent Values
 
-Tham số tùy chọn không nhất thiết đồng nghĩa với tham số có thể nhận null. Một DSL có thể phân biệt:
+An optional parameter is not necessarily synonymous with a nullable parameter. A DSL may distinguish:
 
-- Không cung cấp đối số.
-- Cung cấp giá trị null.
-- Cung cấp một giá trị Optional rỗng.
+- Providing no argument.
+- Providing a null value.
+- Providing an empty `Optional` value.
 
-Những trường hợp này có ý nghĩa khác nhau và cần được biểu diễn rõ trong chữ ký hàm.
+These cases carry different meanings and should be clearly represented in function signatures.
 
-### 2.6. Tham số biến số lượng
+### 2.6. Variadic Parameters
 
-Một hàm có thể nhận nhiều đối số cùng loại:
+A function can accept multiple arguments of the same kind:
 
 ~~~text
 function maximum(values: List<Decimal>): Decimal
 ~~~
 
-Hoặc DSL có thể hỗ trợ cú pháp biến số lượng:
+Or the DSL may support variadic syntax:
 
 ~~~text
 maximum(12, 18, 9, 25)
 ~~~
 
-Nếu hỗ trợ variadic parameter, cần xác định cách gom đối số thành danh sách, kiểu phần tử, vị trí tham số variadic và cách kết hợp với tham số có tên.
+If variadic parameters are supported, it is necessary to specify how arguments are collected into a list, element types, the position of the variadic parameter, and how it interacts with named arguments.
 
-### 2.7. Truyền giá trị hay tham chiếu
+### 2.7. Pass by Value vs. Pass by Reference
 
-DSL cần quy định cách truyền đối số:
+The DSL must define how arguments are passed:
 
-- Truyền giá trị: hàm nhận giá trị của biểu thức.
-- Truyền tham chiếu: hàm có thể truy cập hoặc thay đổi đối tượng được tham chiếu.
-- Truyền bản sao: runtime tạo bản sao theo quy tắc kiểu.
-- Truyền theo tên hoặc trì hoãn: biểu thức chỉ được đánh giá khi hàm cần dùng.
+- Pass by value: the function receives the evaluated value of the expression.
+- Pass by reference: the function can access or mutate the referenced object.
+- Pass by copy: the runtime creates a copy according to type rules.
+- Pass by name or lazy: the expression is evaluated only when the function uses it.
 
-Nhiều DSL nên ưu tiên ngữ nghĩa truyền giá trị dễ dự đoán, đặc biệt với kiểu bất biến. Nếu hàm có thể thay đổi đối tượng, tác dụng phụ cần được thể hiện trong hợp đồng.
+Many DSLs should favor predictable pass-by-value semantics, especially for immutable types. If a function can mutate an object, side effects should be explicit in its contract.
 
-## 3. Quá trình thực thi lời gọi hàm
+## 3. Execution Process of a Function Call
 
-### 3.1. Các bước cơ bản
+### 3.1. Basic Steps
 
-Một lời gọi hàm thường được thực hiện theo các bước:
+A function call is typically executed in these steps:
 
-1. Xác định hàm hoặc overload được gọi.
-2. Đánh giá các đối số theo thứ tự đã quy định.
-3. Kiểm tra và liên kết đối số với tham số.
-4. Tạo frame hoặc context cho lần gọi.
-5. Gán giá trị tham số và khởi tạo biến cục bộ.
-6. Thực thi thân hàm.
-7. Xử lý return hoặc lỗi.
-8. Trả kết quả về nơi gọi và giải phóng tài nguyên của lần gọi.
+1. Identify the function or overload being called.
+2. Evaluate arguments in the specified order.
+3. Validate and bind arguments to parameters.
+4. Create a frame or context for the call.
+5. Assign parameter values and initialize local variables.
+6. Execute the function body.
+7. Handle return or error.
+8. Return the result to the call site and release call resources.
 
-Đây là mô hình khái quát. Interpreter có thể dùng stack frame; runtime dựa trên bytecode có thể dùng operand stack hoặc register; backend sinh mã có thể dựa vào calling convention của target.
+This is a conceptual model. An interpreter may use stack frames; a bytecode runtime may use an operand stack or registers; a code-generating backend may rely on the target's calling convention.
 
-### 3.2. Đánh giá đối số trước khi vào hàm
+### 3.2. Evaluating Arguments Before Entering the Function
 
-Ví dụ:
+Example:
 
 ~~~text
 calculateTax(order.total, getTaxRate(customer))
 ~~~
 
-Runtime cần đánh giá order.total và lời gọi getTaxRate(customer) trước khi thực thi calculateTax, nếu DSL dùng quy tắc eager evaluation.
+The runtime needs to evaluate `order.total` and `getTaxRate(customer)` before executing `calculateTax`, if the DSL uses eager evaluation.
 
-Thứ tự đánh giá hai đối số phải được xác định. Nếu getTaxRate có tác dụng phụ, thay đổi thứ tự có thể làm chương trình cho kết quả khác.
+The evaluation order of the two arguments must be defined. If `getTaxRate` has side effects, changing the order can cause the program to yield a different result.
 
-### 3.3. Liên kết tham số
+### 3.3. Binding Parameters
 
-Sau khi có giá trị đối số, runtime tạo môi trường gọi:
+After obtaining argument values, the runtime creates the call environment:
 
 ~~~text
 Parameter environment:
@@ -230,17 +230,17 @@ Parameter environment:
   rate   = Decimal(0.08)
 ~~~
 
-Các tham số có thể được lưu trong stack frame, activation record hoặc cấu trúc context tùy implementation.
+Parameters may be stored in a stack frame, activation record, or context structure depending on implementation.
 
-### 3.4. Thực thi thân hàm
+### 3.4. Executing the Function Body
 
-Thân hàm có thể gồm biểu thức, khai báo biến, điều kiện, vòng lặp, lời gọi hàm khác và thao tác miền.
+A function body can contain expressions, variable declarations, conditionals, loops, other function calls, and domain operations.
 
-Một hàm có thể gọi hàm khác. Mỗi lời gọi lồng nhau tạo một ngữ cảnh thực thi riêng và có quy tắc trả kết quả về caller.
+One function can call another. Each nested call creates its own execution context and follows rules for returning a result to its caller.
 
 ### 3.5. Return
 
-Khi gặp return, runtime kết thúc lần gọi hiện tại và chuyển giá trị kết quả về nơi gọi:
+Upon encountering `return`, the runtime terminates the current invocation and delivers the result value back to the call site:
 
 ~~~text
 function square(value: Decimal): Decimal {
@@ -248,11 +248,11 @@ function square(value: Decimal): Decimal {
 }
 ~~~
 
-Nếu hàm khai báo kiểu trả về Decimal, mọi đường kết thúc hợp lệ phải cung cấp kết quả tương thích theo quy tắc của DSL.
+If the function declares return type `Decimal`, every valid termination path must supply a compatible result according to DSL rules.
 
-### 3.6. Hàm không trả về
+### 3.6. Functions Without a Return Value
 
-Một hàm có thể kết thúc bình thường mà không trả dữ liệu:
+A function can complete normally without returning data:
 
 ~~~text
 function recordAudit(event: AuditEvent): Unit {
@@ -260,13 +260,13 @@ function recordAudit(event: AuditEvent): Unit {
 }
 ~~~
 
-Nếu DSL dùng Unit, một lời gọi có thể đứng riêng thành câu lệnh. Nếu hàm không trả kết quả nhưng được dùng ở vị trí yêu cầu một giá trị, compiler hoặc runtime cần báo lỗi.
+If the DSL uses `Unit`, a call can stand alone as a statement. If a function returns no result yet is used where a value is expected, the compiler or runtime must report an error.
 
-## 4. Phạm vi biến và vòng đời lời gọi
+## 4. Variable Scope and Call Lifetime
 
-### 4.1. Biến cục bộ
+### 4.1. Local Variables
 
-Biến được khai báo bên trong hàm thường chỉ tồn tại trong lần gọi đó:
+Variables declared inside a function typically live only for that invocation:
 
 ~~~text
 function calculate(order: Order): Money {
@@ -276,24 +276,24 @@ function calculate(order: Order): Money {
 }
 ~~~
 
-subtotal và fee thuộc môi trường của lần gọi calculate. Chúng không tự động trở thành biến toàn cục.
+`subtotal` and `fee` belong to the environment of that `calculate` call. They do not automatically become global variables.
 
-### 4.2. Stack frame
+### 4.2. Stack Frames
 
-Trong một interpreter hoặc runtime dựa trên stack, mỗi lần gọi có thể tạo một stack frame chứa:
+In a stack-based interpreter or runtime, each call can create a stack frame containing:
 
-- Tham số.
-- Biến cục bộ.
-- Địa chỉ hoặc vị trí tiếp tục sau lời gọi.
-- Giá trị tạm.
-- Thông tin xử lý lỗi.
-- Tham chiếu đến frame hoặc lexical environment bên ngoài.
+- Parameters.
+- Local variables.
+- Return address or continuation point.
+- Temporary values.
+- Error-handling info.
+- Reference to outer frame or lexical environment.
 
-Khi hàm kết thúc, frame được thu hồi theo quy tắc runtime.
+When the function ends, the frame is reclaimed per runtime rules.
 
-### 4.3. Đệ quy
+### 4.3. Recursion
 
-Một hàm có thể gọi lại chính nó:
+A function can call itself:
 
 ~~~text
 function factorial(n: Integer): Integer {
@@ -304,11 +304,11 @@ function factorial(n: Integer): Integer {
 }
 ~~~
 
-Mỗi lần gọi đệ quy có tham số và biến cục bộ riêng. Runtime cần giới hạn độ sâu hoặc có chiến lược xử lý để tránh tràn stack khi đầu vào quá lớn hoặc điều kiện dừng không đạt được.
+Each recursive call has its own parameters and local variables. The runtime must limit depth or provide a handling strategy to avoid stack overflow when input is too large or the base condition is never met.
 
-### 4.4. Hàm lồng nhau và closure
+### 4.4. Nested Functions and Closures
 
-Một DSL có thể hỗ trợ hàm được khai báo bên trong hàm khác:
+A DSL may support functions declared inside other functions:
 
 ~~~text
 function makeThreshold(minimum: Decimal): Function<Decimal, Boolean> {
@@ -319,30 +319,30 @@ function makeThreshold(minimum: Decimal): Function<Decimal, Boolean> {
 }
 ~~~
 
-Hàm above tham chiếu biến minimum từ môi trường bên ngoài. Nếu hàm được trả ra và chạy sau khi makeThreshold kết thúc, runtime cần giữ lại lexical environment cần thiết. Cặp hàm và môi trường được giữ lại thường được gọi là closure.
+The function `above` references `minimum` from the outer environment. If the function is returned and executed after `makeThreshold` finishes, the runtime must retain the necessary lexical environment. The pair of function and retained environment is commonly called a closure.
 
-### 4.5. Biến mutable được capture
+### 4.5. Captured Mutable Variables
 
-Nếu closure giữ biến có thể thay đổi, DSL cần xác định closure nhìn thấy giá trị tại thời điểm tạo hay giá trị mới nhất khi gọi. Với thực thi đồng thời, còn cần quy tắc đồng bộ và an toàn luồng.
+If a closure captures a mutable variable, the DSL must determine whether the closure sees the value at creation time or the latest value at call time. For concurrent execution, synchronization and thread-safety rules are also needed.
 
-## 5. Hàm dựng sẵn và hàm do người dùng định nghĩa
+## 5. Built-In and User-Defined Functions
 
-### 5.1. Hàm dựng sẵn
+### 5.1. Built-In Functions
 
-Runtime thường cung cấp một thư viện hàm dựng sẵn (*built-in functions*) để thực hiện các thao tác phổ biến:
+Runtimes typically provide a library of **built-in functions** for common operations:
 
-- Toán học: abs, min, max, round.
-- Chuỗi: length, trim, contains, replace.
-- Ngày giờ: dateAdd, startOfMonth, durationBetween.
-- Collection: map, filter, sum, count.
-- Chuyển đổi: parseInteger, formatDate, toString.
-- Miền nghiệp vụ: calculateTax, isEligible, normalizeAddress.
+- Math: `abs`, `min`, `max`, `round`.
+- Strings: `length`, `trim`, `contains`, `replace`.
+- Date-time: `dateAdd`, `startOfMonth`, `durationBetween`.
+- Collections: `map`, `filter`, `sum`, `count`.
+- Conversions: `parseInteger`, `formatDate`, `toString`.
+- Business domain: `calculateTax`, `isEligible`, `normalizeAddress`.
 
-Các hàm này cần có chữ ký và ngữ nghĩa được tài liệu hóa. Tên giống nhau ở hai DSL không bảo đảm hành vi giống nhau.
+These functions must have documented signatures and semantics. Identical names across two DSLs do not guarantee identical behavior.
 
-### 5.2. Hàm do người dùng định nghĩa
+### 5.2. User-Defined Functions
 
-Người dùng có thể khai báo hàm theo cú pháp của DSL:
+Users can declare functions using the DSL's syntax:
 
 ~~~text
 function shippingCost(order: Order): Money {
@@ -353,47 +353,47 @@ function shippingCost(order: Order): Money {
 }
 ~~~
 
-Compiler hoặc interpreter xử lý hàm này như một phần của chương trình, nhưng vẫn cần xác định cách lưu, liên kết và thực thi định nghĩa.
+The compiler or interpreter treats this function as part of the program, while still needing to specify how definitions are stored, linked, and executed.
 
-### 5.3. Hàm native hoặc external
+### 5.3. Native or External Functions
 
-Một hàm DSL có thể được ánh xạ đến implementation viết bằng Java hoặc ngôn ngữ khác:
+A DSL function can map to an implementation written in Java or another language:
 
 ~~~text
 external function lookupCustomer(id: CustomerId): Optional<Customer>
     providedBy "customer-service"
 ~~~
 
-Runtime cần đăng ký provider, kiểm tra chữ ký và xử lý lỗi khi gọi qua ranh giới hệ thống.
+The runtime needs to register providers, validate signatures, and handle errors across the system boundary.
 
-### 5.4. Registry hàm
+### 5.4. Function Registry
 
-Một function registry có thể quản lý:
+A function registry can manage:
 
-- Tên hàm.
-- Chữ ký và overload.
-- Implementation.
-- Module hoặc provider.
-- Quyền được phép gọi.
-- Metadata về purity, effects và lỗi.
-- Phiên bản API.
+- Function names.
+- Signatures and overloads.
+- Implementations.
+- Modules or providers.
+- Invocation permissions.
+- Metadata on purity, effects, and errors.
+- API versions.
 
-Registry giúp resolver và runtime dùng cùng một định nghĩa thay vì tra cứu rời rạc ở nhiều nơi.
+A registry allows the resolver and runtime to share the same definitions rather than performing ad-hoc lookups in multiple places.
 
-### 5.5. Tránh phụ thuộc ngầm vào môi trường
+### 5.5. Avoiding Implicit Environment Dependencies
 
-Hàm built-in như now(), random() hoặc currentUser() phụ thuộc môi trường. Cần xác định nguồn clock, random generator và identity context. Điều này đặc biệt quan trọng khi cần tái hiện kết quả, kiểm thử hoặc chạy lại một rule.
+Built-in functions like `now()`, `random()`, or `currentUser()` depend on the environment. The sources of the clock, random generator, and identity context must be defined. This is especially important when reproducing results, testing, or re-running a rule.
 
-## 6. Hàm thuần và hàm có tác dụng phụ
+## 6. Pure Functions and Functions with Side Effects
 
-### 6.1. Hàm thuần
+### 6.1. Pure Functions
 
-Hàm thuần (*pure function*) có hai đặc điểm:
+A **pure function** has two properties:
 
-- Cùng đầu vào thì cùng kết quả.
-- Không tạo tác dụng phụ quan sát được bên ngoài.
+- Same inputs always produce the same output.
+- Produces no externally observable side effects.
 
-Ví dụ:
+Example:
 
 ~~~text
 function double(value: Decimal): Decimal {
@@ -401,20 +401,20 @@ function double(value: Decimal): Decimal {
 }
 ~~~
 
-Hàm này chỉ tính toán dựa trên đối số. Nó có thể dễ kiểm thử, cache và tối ưu hơn.
+This function computes solely from its argument. It is easier to test, cache, and optimize.
 
-### 6.2. Hàm có tác dụng phụ
+### 6.2. Functions with Side Effects
 
-Một hàm có thể:
+A function may:
 
-- Ghi database.
-- Gửi email.
-- Cập nhật trạng thái.
-- Gọi API.
-- Ghi log.
-- Đọc đồng hồ hoặc dữ liệu môi trường.
+- Write to a database.
+- Send an email.
+- Update state.
+- Call an API.
+- Write logs.
+- Read a clock or environment data.
 
-Ví dụ:
+Example:
 
 ~~~text
 function charge(payment: Payment): ChargeResult {
@@ -422,34 +422,34 @@ function charge(payment: Payment): ChargeResult {
 }
 ~~~
 
-Hai lần gọi cùng đối số có thể tạo kết quả khác nhau hoặc tạo hai giao dịch. Runtime cần kiểm soát quyền, retry và idempotency theo hợp đồng.
+Two calls with the same arguments can produce different results or create two transactions. The runtime must enforce permissions, retries, and idempotency per the contract.
 
-### 6.3. Vì sao cần phân biệt?
+### 6.3. Why Distinguish Them?
 
-Compiler có thể tối ưu hàm thuần bằng cách tính trước hoặc tái sử dụng kết quả. Những tối ưu đó có thể sai với hàm có tác dụng phụ.
+The compiler can optimize pure functions by precomputing or reusing results. Those optimizations can be invalid for functions with side effects.
 
-Ví dụ, không thể tùy ý bỏ một lời gọi gửi email chỉ vì kết quả trả về không được dùng.
+For example, one cannot arbitrarily drop an email-sending call just because its return value is unused.
 
-### 6.4. Khai báo effect
+### 6.4. Effect Declarations
 
-DSL có thể mô tả effect:
+A DSL can describe effects:
 
 ~~~text
 function charge(payment: Payment): ChargeResult
     effects [Network, ExternalState]
 ~~~
 
-Metadata effect giúp compiler hoặc runtime biết hàm có thể truy cập tài nguyên nào. Cú pháp và hệ effect tùy DSL; điều quan trọng là các quyền và tác dụng phụ được công bố rõ.
+Effect metadata tells the compiler or runtime which resources a function can access. Syntax and effect systems vary by DSL; what matters is explicitly declaring permissions and side effects.
 
-### 6.5. Tính xác định
+### 6.5. Determinism
 
-Hàm phụ thuộc thời gian, random hoặc dữ liệu bên ngoài có thể không xác định. Nếu hệ thống cần replay, audit hoặc cache, cần ghi nhận đầu vào môi trường hoặc đưa chúng thành tham số tường minh.
+Functions depending on time, randomness, or external data can be nondeterministic. If the system requires replay, auditing, or caching, environmental inputs must be recorded or passed as explicit parameters.
 
-## 7. Phép toán trong DSL
+## 7. Operations in a DSL
 
-### 7.1. Phép toán là gì?
+### 7.1. What is an Operation?
 
-Phép toán là thao tác kết hợp một hoặc nhiều toán hạng để tạo ra kết quả hoặc thay đổi trạng thái. Phép toán có thể được viết bằng ký hiệu:
+An operation combines one or more operands to produce a result or mutate state. Operations can be written with symbols:
 
 ~~~text
 total + shippingFee
@@ -457,321 +457,321 @@ order.total >= threshold
 isMember and hasCoupon
 ~~~
 
-Một số DSL cũng biểu diễn phép toán bằng từ khóa hoặc hàm:
+Some DSLs also express operations with keywords or functions:
 
 ~~~text
 between(age, 18, 65)
 contains(tags, "priority")
 ~~~
 
-### 7.2. Toán tử một ngôi, hai ngôi và nhiều ngôi
+### 7.2. Unary, Binary, and N-ary Operators
 
-| Loại | Số toán hạng | Ví dụ |
+| Kind | Operand Count | Example |
 |---|---:|---|
-| Unary | 1 | not active, -amount |
-| Binary | 2 | left + right, a == b |
-| Ternary | 3 | condition ? first : second |
-| Nhiều ngôi | Có thể nhiều hơn 3 | Hàm min(1, 2, 3) hoặc cú pháp miền riêng |
+| Unary | 1 | `not active`, `-amount` |
+| Binary | 2 | `left + right`, `a == b` |
+| Ternary | 3 | `condition ? first : second` |
+| N-ary | May be more than 3 | Function `min(1, 2, 3)` or domain-specific syntax |
 
-Một DSL không cần hỗ trợ mọi loại toán tử. Nó nên chọn cách viết phù hợp với người dùng và miền.
+A DSL does not need to support every kind of operator. It should pick notations appropriate for its users and domain.
 
-### 7.3. Các nhóm toán tử phổ biến
+### 7.3. Common Operator Groups
 
-| Nhóm | Ví dụ | Kết quả thường gặp |
+| Group | Example | Typical Result |
 |---|---|---|
-| Số học | +, -, *, /, % | Giá trị số hoặc kiểu miền |
-| So sánh | ==, !=, <, <=, >, >= | Boolean |
-| Logic | and, or, not | Boolean |
-| Chuỗi | concat, contains, startsWith | String hoặc Boolean |
-| Collection | in, contains, index | Boolean hoặc phần tử |
-| Null-safe | ?., ?? | Giá trị tùy chọn hoặc giá trị thay thế |
-| Miền | overlaps, before, within | Boolean hoặc kiểu miền |
+| Arithmetic | `+`, `-`, `*`, `/`, `%` | Numeric value or domain type |
+| Comparison | `==`, `!=`, `<`, `<=`, `>`, `>=` | Boolean |
+| Logical | `and`, `or`, `not` | Boolean |
+| String | `concat`, `contains`, `startsWith` | String or Boolean |
+| Collection | `in`, `contains`, `index` | Boolean or element |
+| Null-safe | `?.`, `??` | Optional value or fallback value |
+| Domain | `overlaps`, `before`, `within` | Boolean or domain type |
 
-### 7.4. Toán tử có ngữ nghĩa theo kiểu
+### 7.4. Type-Dependent Operator Semantics
 
-Ký hiệu + có thể mang ý nghĩa khác nhau:
+The `+` symbol can carry different meanings:
 
-- Cộng hai Integer.
-- Cộng hai Money cùng tiền tệ.
-- Nối hai String nếu DSL cho phép.
-- Ghép hai collection.
+- Adding two `Integer`s.
+- Adding two `Money` values of the same currency.
+- Concatenating two `String`s if the DSL allows it.
+- Merging two collections.
 
-Compiler hoặc runtime phải chọn quy tắc dựa trên kiểu toán hạng, không chỉ dựa trên ký tự +.
+The compiler or runtime must select rules based on operand types, not merely on the `+` character.
 
-## 8. Thứ tự ưu tiên và kết hợp toán tử
+## 8. Operator Precedence and Associativity
 
-### 8.1. Độ ưu tiên
+### 8.1. Precedence
 
-Biểu thức:
+The expression:
 
 ~~~text
 2 + 3 * 4
 ~~~
 
-thường được hiểu là 2 + (3 * 4), vì phép nhân có độ ưu tiên cao hơn phép cộng.
+is typically understood as `2 + (3 * 4)`, because multiplication has higher precedence than addition.
 
-Nếu DSL không định nghĩa precedence, biểu thức hỗn hợp có thể gây hiểu nhầm hoặc cần bắt buộc dùng ngoặc.
+If a DSL does not define precedence, mixed expressions can cause confusion or require mandatory parentheses.
 
-### 8.2. Bảng ưu tiên minh họa
+### 8.2. Illustrative Precedence Table
 
-Một DSL có thể dùng thứ tự:
+A DSL may use the following order:
 
-| Mức | Nhóm toán tử | Ví dụ |
+| Level | Operator Group | Example |
 |---:|---|---|
-| 1 | Truy cập và gọi | a.b, f(x) |
-| 2 | Unary | not x, -x |
-| 3 | Nhân chia | *, /, % |
-| 4 | Cộng trừ | +, - |
-| 5 | So sánh | <, <=, ==, != |
-| 6 | AND | and |
-| 7 | OR | or |
-| 8 | Điều kiện | if/then/else hoặc ?: |
+| 1 | Access and call | `a.b`, `f(x)` |
+| 2 | Unary | `not x`, `-x` |
+| 3 | Multiplication/division | `*`, `/`, `%` |
+| 4 | Addition/subtraction | `+`, `-` |
+| 5 | Comparison | `<`, `<=`, `==`, `!=` |
+| 6 | AND | `and` |
+| 7 | OR | `or` |
+| 8 | Conditional | `if/then/else` or `?:` |
 
-Đây chỉ là ví dụ. Compiler phải tuân theo bảng ưu tiên được định nghĩa cho DSL cụ thể.
+This is only an example. The compiler must obey the precedence table defined for the specific DSL.
 
 ### 8.3. Associativity
 
-Kết hợp trái:
+Left-associative:
 
 ~~~text
 10 - 3 - 2
 ~~~
 
-được hiểu là (10 - 3) - 2 nếu toán tử kết hợp trái.
+is interpreted as `(10 - 3) - 2` if the operator is left-associative.
 
-Kết hợp phải:
+Right-associative:
 
 ~~~text
 a = b = c
 ~~~
 
-có thể được hiểu là a = (b = c) nếu phép gán kết hợp phải và DSL cho phép chuỗi gán.
+may be interpreted as `a = (b = c)` if assignment is right-associative and the DSL allows chained assignment.
 
-### 8.4. Ngoại lệ không kết hợp
+### 8.4. Non-Associative Exceptions
 
-Một số toán tử so sánh có thể được quy định không kết hợp. Ví dụ:
+Some comparison operators can be specified as non-associative. Example:
 
 ~~~text
 a < b < c
 ~~~
 
-DSL cần quyết định biểu thức này có nghĩa là (a < b) and (b < c), hay bị từ chối để tránh hiểu nhầm.
+The DSL must decide whether this means `(a < b) and (b < c)`, or is rejected to avoid misunderstanding.
 
-### 8.5. Ngoặc và biểu thức nhóm
+### 8.5. Parentheses and Grouping Expressions
 
-Ngoặc cho phép người viết thể hiện rõ thứ tự:
+Parentheses allow authors to make grouping explicit:
 
 ~~~text
 (2 + 3) * 4
 ~~~
 
-Parser thường tạo cấu trúc AST phản ánh nhóm biểu thức. Ngoặc không nhất thiết tạo phép toán runtime riêng, nhưng có thể được giữ trong metadata nguồn.
+The parser usually constructs an AST reflecting the expression grouping. Parentheses do not necessarily create a separate runtime operation, though they can be retained in source metadata.
 
-## 9. Quy tắc đánh giá toán hạng
+## 9. Operand Evaluation Rules
 
-### 9.1. Eager evaluation
+### 9.1. Eager Evaluation
 
-Với eager evaluation, toán hạng được đánh giá trước khi áp dụng toán tử:
+With eager evaluation, operands are evaluated before applying the operator:
 
 ~~~text
 calculate() + 10
 ~~~
 
-Runtime gọi calculate(), lấy kết quả rồi cộng 10.
+The runtime calls `calculate()`, retrieves its result, and then adds 10.
 
-### 9.2. Thứ tự đánh giá trái sang phải
+### 9.2. Left-to-Right Evaluation Order
 
-Một DSL có thể quy định toán hạng được đánh giá từ trái sang phải. Khi đó:
+A DSL can specify that operands are evaluated left to right. In that case:
 
 ~~~text
 first() + second()
 ~~~
 
-first() được gọi trước second(). Quy tắc này cần được ghi rõ nếu các hàm có tác dụng phụ.
+`first()` is called before `second()`. This rule must be stated explicitly if functions have side effects.
 
-### 9.3. Lazy evaluation
+### 9.3. Lazy Evaluation
 
-Với lazy evaluation, biểu thức chỉ được đánh giá khi giá trị thực sự cần. Điều này thường xuất hiện trong:
+With lazy evaluation, an expression is evaluated only when its value is actually needed. This commonly appears in:
 
-- AND và OR có short-circuit.
-- Tham số trì hoãn.
-- Biểu thức điều kiện.
-- Collection hoặc sequence lười.
+- Short-circuiting AND and OR.
+- Lazy parameters.
+- Conditional expressions.
+- Lazy collections or sequences.
 
-### 9.4. Đánh giá có điều kiện
+### 9.4. Conditional Evaluation
 
 ~~~text
 if customer != null then customer.email else ""
 ~~~
 
-Chỉ nhánh được chọn được đánh giá nếu DSL định nghĩa điều kiện theo cách lazy. Điều này tránh truy cập customer.email khi customer là null.
+Only the selected branch is evaluated if the DSL defines conditionals lazily. This avoids accessing `customer.email` when `customer` is null.
 
-### 9.5. Tác dụng phụ và thứ tự
+### 9.5. Side Effects and Order
 
-Nếu hai biểu thức có tác dụng phụ, thứ tự đánh giá có thể làm thay đổi kết quả. Vì vậy, runtime cần một quy tắc xác định và optimizer phải giữ nguyên thứ tự quan sát được.
+If two expressions have side effects, evaluation order can change the outcome. Thus, the runtime needs a deterministic rule and the optimizer must preserve observable order.
 
-## 10. Phép toán logic và short-circuit
+## 10. Logical Operations and Short-Circuiting
 
 ### 10.1. AND
 
-Với toán tử AND theo short-circuit, nếu vế trái là false, vế phải không cần được đánh giá:
+With short-circuiting AND, if the left-hand side is false, the right-hand side does not need to be evaluated:
 
 ~~~text
 customer != null and customer.isActive
 ~~~
 
-Nếu customer là null, runtime dừng ở vế trái và không truy cập isActive.
+If `customer` is null, the runtime stops at the left-hand side and does not access `isActive`.
 
 ### 10.2. OR
 
-Với OR theo short-circuit, nếu vế trái là true, vế phải không cần được đánh giá:
+With short-circuiting OR, if the left-hand side is true, the right-hand side does not need to be evaluated:
 
 ~~~text
 isAdministrator or hasSpecialPermission()
 ~~~
 
-Nếu isAdministrator đã true, hàm hasSpecialPermission không được gọi.
+If `isAdministrator` is already true, `hasSpecialPermission` is not called.
 
-### 10.3. Short-circuit và side effect
+### 10.3. Short-Circuiting and Side Effects
 
-Vì vế phải có thể không được chạy, không nên đặt hành động bắt buộc trong vế phải của một biểu thức logic nếu người viết kỳ vọng nó luôn xảy ra.
+Because the right-hand side may not execute, mandatory actions should not be placed on the right-hand side of a logical expression if the author expects them to always happen.
 
 ~~~text
 isValid and recordAudit()
 ~~~
 
-Nếu isValid là false, recordAudit không được gọi theo short-circuit. Nếu cần ghi audit trong mọi trường hợp, hãy viết thành câu lệnh riêng.
+If `isValid` is false, `recordAudit` is not called due to short-circuiting. If auditing is required in all cases, write it as a separate statement.
 
-### 10.4. Đánh giá đầy đủ
+### 10.4. Eager Boolean Evaluation
 
-Một số DSL có thể chọn eager Boolean evaluation, nghĩa là luôn đánh giá cả hai vế. Cách này khác với short-circuit và cần được quy định rõ. Không nên để interpreter và backend tự chọn cách khác nhau.
+Some DSLs may choose eager Boolean evaluation, meaning both sides are always evaluated. This differs from short-circuiting and must be clearly specified. The interpreter and backend should not choose differently on their own.
 
-### 10.5. Ba giá trị logic
+### 10.5. Three-Valued Logic
 
-Nếu DSL có null hoặc unknown, logic có thể có ba trạng thái: true, false và unknown. Khi đó, bảng chân trị của AND, OR và NOT cần được định nghĩa. Ví dụ, false AND unknown có thể cho false, còn true AND unknown có thể cho unknown.
+If the DSL has null or unknown values, logic may have three states: `true`, `false`, and `unknown`. In that case, truth tables for AND, OR, and NOT must be defined. For example, `false AND unknown` may yield `false`, whereas `true AND unknown` may yield `unknown`.
 
-Đây là mô hình hữu ích trong truy vấn dữ liệu có giá trị null, nhưng người dùng cần hiểu kết quả unknown khác false.
+This model is useful in data queries with null values, though users must understand that `unknown` differs from `false`.
 
-## 11. Toán tử số học và kiểu miền
+## 11. Arithmetic Operators and Domain Types
 
-### 11.1. Cộng và trừ
+### 11.1. Addition and Subtraction
 
-Phép cộng và trừ cần xác định:
+Addition and subtraction must specify:
 
-- Những kiểu nào tương thích.
-- Kết quả có kiểu gì.
-- Có cho phép chuyển kiểu ngầm không.
-- Cách xử lý overflow.
-- Cách xử lý đơn vị và độ chính xác.
+- Which types are compatible.
+- What type the result has.
+- Whether implicit conversions are permitted.
+- How overflow is handled.
+- How units and precision are handled.
 
-Ví dụ, cộng Money cùng currency có thể hợp lệ, còn cộng USD với VND cần quy tắc chuyển đổi rõ.
+For example, adding `Money` of the same currency may be valid, whereas adding `USD` and `VND` requires explicit conversion rules.
 
-### 11.2. Nhân và chia
+### 11.2. Multiplication and Division
 
-Nhân một Money với Decimal có thể tạo Money. Chia Money cho Money cùng currency có thể tạo Decimal. Chia cho zero cần được quy định là lỗi, exception hoặc kết quả đặc biệt.
+Multiplying `Money` by `Decimal` can produce `Money`. Dividing `Money` by `Money` of the same currency can produce `Decimal`. Division by zero must be specified as an error, exception, or special value.
 
 ### 11.3. Modulo
 
-Modulo thường áp dụng cho số nguyên nhưng một DSL có thể hỗ trợ kiểu số khác. Cần quy định dấu của kết quả và hành vi khi chia cho zero.
+Modulo typically applies to integers, though a DSL may support other numeric types. The sign of the result and behavior on division by zero must be specified.
 
-### 11.4. Làm tròn
+### 11.4. Rounding
 
-Các phép tính tiền cần quy tắc làm tròn:
+Monetary calculations require rounding rules:
 
 - Half up.
 - Half even.
-- Down hoặc truncate.
-- Scale theo currency.
+- Down or truncate.
+- Scale by currency.
 
-Không nên để cách làm tròn phụ thuộc ngầm vào backend hoặc thư viện số học.
+Rounding behavior should not implicitly depend on the backend or underlying arithmetic library.
 
-### 11.5. Tràn số
+### 11.5. Overflow
 
-Khi kết quả vượt phạm vi kiểu số, DSL có thể:
+When a result exceeds numeric type bounds, the DSL may:
 
-- Báo lỗi.
-- Ném exception runtime.
-- Dùng số nguyên độ rộng lớn hơn.
-- Bão hòa ở giá trị tối đa hoặc tối thiểu.
-- Dùng số học modulo.
+- Report an error.
+- Throw a runtime exception.
+- Use wider integer representations.
+- Saturate at maximum or minimum values.
+- Use modular arithmetic.
 
-Chính sách phải nhất quán giữa biên dịch, interpreter và backend.
+The policy must be consistent across compiler, interpreter, and backend.
 
-### 11.6. Thứ nguyên và đơn vị
+### 11.6. Dimensions and Units
 
-Nếu DSL có kiểu đơn vị, phép toán cần tuân theo đại số đơn vị:
+If the DSL has unit types, operations must obey unit algebra:
 
 ~~~text
 Distance / Duration -> Speed
 Speed * Duration -> Distance
 ~~~
 
-Phép cộng Distance với Duration không hợp lệ. Việc kiểm tra đơn vị có thể diễn ra khi phân tích kiểu hoặc trong một semantic pass riêng.
+Adding `Distance` to `Duration` is invalid. Unit checking can happen during type analysis or in a separate semantic pass.
 
-## 12. Toán tử so sánh và equality
+## 12. Comparison and Equality Operators
 
-### 12.1. So sánh thứ tự
+### 12.1. Ordering Comparisons
 
-Các toán tử <, <=, > và >= cần một quan hệ thứ tự hợp lệ. Date có thể được so sánh theo thời gian; Money có thể so sánh khi cùng currency; Customer có thể không có thứ tự tự nhiên.
+The operators `<`, `<=`, `>`, and `>=` require a valid ordering relation. `Date` can be compared chronologically; `Money` can be compared when currencies match; `Customer` may have no natural ordering.
 
 ### 12.2. Equality
 
-Toán tử == cần xác định so sánh theo:
+The `==` operator must specify whether comparison is based on:
 
-- Giá trị (*value equality*).
-- Định danh (*identity equality*).
-- Nội dung cấu trúc.
-- Khóa nghiệp vụ.
+- Value (**value equality**).
+- Identity (**identity equality**).
+- Structural contents.
+- Business key.
 
-Ví dụ, hai đối tượng Customer có cùng ID có được xem là bằng nhau không, hay phải là cùng instance? DSL cần chọn quy tắc phù hợp.
+For example, are two `Customer` objects with the same ID considered equal, or must they be the same instance? The DSL must choose the appropriate rule.
 
-### 12.3. Null equality
+### 12.3. Null Equality
 
-Nếu null được hỗ trợ, cần xác định:
+If null is supported, it must be specified whether:
 
 ~~~text
 value == null
 ~~~
 
-có luôn trả Boolean hay có thể trả unknown. Một số DSL có toán tử riêng để kiểm tra null hoặc sự hiện diện.
+always returns `Boolean` or can return `unknown`. Some DSLs have a dedicated operator to check null or presence.
 
-### 12.4. Equality và collection
+### 12.4. Equality and Collections
 
-Các phép contains, distinct và set membership phụ thuộc quy tắc equality. Nếu kiểu miền không có equality ổn định, kết quả của collection operation có thể khó dự đoán.
+`contains`, `distinct`, and set membership depend on equality rules. If a domain type lacks stable equality, results of collection operations can become unpredictable.
 
-### 12.5. So sánh chuỗi
+### 12.5. String Comparison
 
-So sánh chuỗi có thể phụ thuộc chữ hoa/thường, Unicode normalization và locale. DSL nên quy định so sánh ordinal, case-insensitive hay theo locale.
+String comparison can depend on case sensitivity, Unicode normalization, and locale. The DSL should specify ordinal, case-insensitive, or locale-aware comparison.
 
-## 13. Toán tử truy cập và collection
+## 13. Access and Collection Operators
 
-### 13.1. Truy cập thuộc tính
+### 13.1. Property Access
 
 ~~~text
 customer.address.city
 ~~~
 
-Runtime có thể lần lượt đọc customer, address và city. Mỗi bước cần xác định kiểu và cách xử lý giá trị vắng mặt.
+The runtime can read `customer`, `address`, and `city` in sequence. Each step needs a defined type and absent-value handling.
 
-### 13.2. Null-safe navigation
+### 13.2. Null-Safe Navigation
 
-Một DSL có thể hỗ trợ:
+A DSL may support:
 
 ~~~text
 customer?.address?.city
 ~~~
 
-Nếu một thành phần ở giữa là null, phép truy cập có thể trả Optional hoặc null mà không ném lỗi. Kiểu kết quả cần phản ánh khả năng vắng mặt.
+If an intermediate member is null, access can return `Optional` or `null` without throwing an error. The result type must reflect possible absence.
 
-### 13.3. Null coalescing
+### 13.3. Null Coalescing
 
-Toán tử ?? có thể cung cấp giá trị thay thế:
+The `??` operator can supply a fallback value:
 
 ~~~text
 customer.nickname ?? customer.name
 ~~~
 
-Vế phải thường chỉ được đánh giá nếu vế trái vắng mặt. Cần xác định null và Optional được xử lý ra sao.
+The right-hand side is typically evaluated only if the left-hand side is absent. Handling of `null` and `Optional` must be defined.
 
 ### 13.4. Indexing
 
@@ -779,23 +779,23 @@ Vế phải thường chỉ được đánh giá nếu vế trái vắng mặt. 
 orders[0]
 ~~~
 
-Indexing cần quy định:
+Indexing must specify:
 
-- Chỉ số bắt đầu từ 0 hay 1.
-- Kiểu chỉ số được phép.
-- Hành vi khi vượt phạm vi.
-- Cách xử lý collection rỗng.
-- Kiểu kết quả.
+- Whether indexing is 0-based or 1-based.
+- Permitted index types.
+- Out-of-bounds behavior.
+- Empty collection handling.
+- Result type.
 
 ### 13.5. Slicing
 
-Một số DSL hỗ trợ lấy đoạn:
+Some DSLs support slicing:
 
 ~~~text
 orders[2..5]
 ~~~
 
-Phải xác định biên cuối có bao gồm hay không, chỉ số âm có được phép và hành vi khi phạm vi vượt giới hạn.
+It must be specified whether the upper bound is inclusive, whether negative indices are allowed, and how out-of-bounds ranges behave.
 
 ### 13.6. Membership
 
@@ -803,79 +803,79 @@ Phải xác định biên cuối có bao gồm hay không, chỉ số âm có đ
 customer.id in approvedCustomerIds
 ~~~
 
-Toán tử in kiểm tra phần tử có thuộc collection hay không. Runtime cần dùng quy tắc equality tương ứng với kiểu phần tử.
+The `in` operator checks whether an element belongs to a collection. The runtime must use the equality rules corresponding to the element type.
 
-## 14. Operator overloading
+## 14. Operator Overloading
 
-### 14.1. Khái niệm
+### 14.1. Concept
 
-Operator overloading cho phép một kiểu định nghĩa ý nghĩa riêng cho toán tử đã có:
+Operator overloading allows a type to define custom meanings for existing operators:
 
 ~~~text
 Money + Money -> Money
 Distance + Distance -> Distance
 ~~~
 
-Cùng ký hiệu + có thể được ánh xạ đến những implementation khác nhau tùy kiểu toán hạng.
+The same `+` symbol can map to different implementations depending on operand types.
 
-### 14.2. Ánh xạ toán tử
+### 14.2. Operator Mapping
 
-Một DSL có thể định nghĩa:
+A DSL may define:
 
 ~~~text
 operator + for Money, Money returns Money
     using addMoney
 ~~~
 
-Khi compiler gặp phép cộng hai Money, nó chọn implementation addMoney.
+When the compiler encounters addition of two `Money` values, it selects the `addMoney` implementation.
 
-### 14.3. Quy tắc cần thiết
+### 14.3. Required Rules
 
-Operator overloading cần quy định:
+Operator overloading must define:
 
-- Những toán tử nào được overload.
-- Số lượng và kiểu toán hạng.
-- Kiểu kết quả.
-- Cách chọn implementation khi có nhiều overload.
-- Thứ tự đánh giá.
-- Tác dụng phụ được phép.
-- Quy tắc equality và thứ tự nếu có.
+- Which operators can be overloaded.
+- Operand counts and types.
+- Result types.
+- How implementations are chosen when multiple overloads exist.
+- Evaluation order.
+- Permitted side effects.
+- Equality and ordering rules if applicable.
 
-### 14.4. Tránh overload gây bất ngờ
+### 14.4. Avoiding Surprising Overloads
 
-Không nên định nghĩa phép + cho Customer theo nghĩa gửi email hoặc xóa dữ liệu. Người đọc thường kỳ vọng toán tử số học hoặc ghép có hành vi dễ đoán.
+One should not define `+` on `Customer` to mean sending an email or deleting data. Readers generally expect arithmetic or concatenation operators to behave predictably.
 
-Toán tử nên giữ ý nghĩa gần với trực giác hoặc đặc tính toán học của kiểu.
+Operators should retain meanings close to intuition or the mathematical properties of the type.
 
-### 14.5. Tính nhất quán đại số
+### 14.5. Algebraic Consistency
 
-Nếu kiểu Money hỗ trợ cộng, phép cộng nên có tính chất và quy tắc phù hợp với mô hình tiền tệ. Nếu toán tử equality được overload, nó nên nhất quán với hash/equality của collection khi DSL cung cấp các cấu trúc đó.
+If `Money` supports addition, addition should follow properties and rules fitting the monetary model. If the equality operator is overloaded, it should be consistent with collection hash/equality when the DSL provides such structures.
 
-### 14.6. Khi nào nên dùng hàm thay toán tử?
+### 14.6. When to Use Functions Instead of Operators?
 
-Với thao tác miền phức tạp, hàm có tên thường rõ hơn:
+For complex domain operations, named functions are usually clearer:
 
 ~~~text
 convertCurrency(amount, targetCurrency)
 ~~~
 
-thay vì dùng toán tử tùy biến khó hiểu. Operator overloading phù hợp khi ký hiệu có ý nghĩa tự nhiên và ổn định.
+rather than obscure custom operators. Operator overloading works best when symbols have natural, stable meanings.
 
-## 15. Hàm bậc cao và hàm như giá trị
+## 15. Higher-Order Functions and Functions as Values
 
-### 15.1. First-class function
+### 15.1. First-Class Functions
 
-Một DSL có thể coi hàm là giá trị: lưu trong biến, truyền làm đối số hoặc trả về từ hàm khác.
+A DSL may treat functions as values: stored in variables, passed as arguments, or returned from other functions.
 
 ~~~text
 let predicate = customer -> customer.tier == GOLD
 ~~~
 
-Giá trị predicate là một hàm nhận Customer và trả Boolean nếu DSL hỗ trợ lambda.
+The value `predicate` is a function taking `Customer` and returning `Boolean` if the DSL supports lambdas.
 
-### 15.2. Higher-order function
+### 15.2. Higher-Order Functions
 
-Hàm bậc cao (*higher-order function*) nhận một hàm khác hoặc trả về một hàm:
+A **higher-order function** accepts another function or returns a function:
 
 ~~~text
 function filter<T>(
@@ -884,35 +884,35 @@ function filter<T>(
 ): List<T>
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~text
 let goldCustomers = filter(customers, c -> c.tier == GOLD)
 ~~~
 
-### 15.3. map
+### 15.3. `map`
 
-map áp dụng một hàm lên từng phần tử và tạo collection kết quả:
+`map` applies a function to each element and builds a resulting collection:
 
 ~~~text
 let names = map(customers, c -> c.name)
 ~~~
 
-Nếu đầu vào là List<Customer> và lambda trả String, kết quả là List<String>.
+If the input is `List<Customer>` and the lambda returns `String`, the result is `List<String>`.
 
-### 15.4. filter
+### 15.4. `filter`
 
-filter giữ lại những phần tử mà predicate trả true:
+`filter` retains elements for which the predicate returns true:
 
 ~~~text
 let activeOrders = filter(orders, order -> order.isActive)
 ~~~
 
-Thứ tự phần tử thường được giữ với List, nhưng cần quy định riêng cho Set hoặc collection không có thứ tự.
+Element order is usually preserved for `List`, though rules must be specified separately for `Set` or unordered collections.
 
-### 15.5. reduce hoặc fold
+### 15.5. `reduce` or `fold`
 
-reduce kết hợp các phần tử thành một giá trị:
+`reduce` combines elements into a single value:
 
 ~~~text
 let total = reduce(
@@ -922,23 +922,23 @@ let total = reduce(
 )
 ~~~
 
-Nếu phép kết hợp có tính kết hợp và không có tác dụng phụ, runtime có thể xem xét xử lý song song. Nếu không, cần giữ thứ tự.
+If the combining operation is associative and free of side effects, the runtime can consider parallel processing. Otherwise, order must be preserved.
 
-### 15.6. Lambda và closure
+### 15.6. Lambdas and Closures
 
-Lambda là hàm không nhất thiết có tên. Nó có thể capture biến bên ngoài. Runtime cần định nghĩa thời điểm capture, vòng đời và quy tắc khi closure được gọi bất đồng bộ.
+A lambda is an optionally anonymous function. It can capture outer variables. The runtime must define capture timing, lifetimes, and rules when closures are invoked asynchronously.
 
-## 16. Hàm bất đồng bộ và thao tác có thời gian chờ
+## 16. Asynchronous Functions and Time-Bounded Operations
 
-### 16.1. Hàm async
+### 16.1. Async Functions
 
-Một DSL có thể cho phép hàm thực hiện công việc bất đồng bộ:
+A DSL can allow functions to perform asynchronous work:
 
 ~~~text
 async function loadCustomer(id: CustomerId): Customer
 ~~~
 
-Lời gọi có thể trả về một Future hoặc Promise thay vì Customer ngay lập tức.
+The call may return a `Future` or `Promise` rather than `Customer` immediately.
 
 ### 16.2. Await
 
@@ -946,11 +946,11 @@ Lời gọi có thể trả về một Future hoặc Promise thay vì Customer n
 let customer = await loadCustomer(customerId)
 ~~~
 
-await chờ kết quả bất đồng bộ theo mô hình runtime. DSL cần quy định await chỉ hợp lệ trong ngữ cảnh async nào và lỗi được truyền ra sao.
+`await` waits for the asynchronous result per the runtime model. The DSL must specify in which async contexts `await` is valid and how errors are propagated.
 
-### 16.3. Thứ tự và concurrency
+### 16.3. Ordering and Concurrency
 
-Hai tác vụ độc lập có thể được chạy song song:
+Two independent tasks can run in parallel:
 
 ~~~text
 let customerTask = loadCustomer(id)
@@ -960,21 +960,21 @@ let customer = await customerTask
 let orders = await orderTask
 ~~~
 
-Runtime cần quản lý task, cancellation, timeout và ngoại lệ. Nếu các tác vụ cùng sửa một trạng thái, cần đồng bộ hoặc transaction.
+The runtime needs to manage tasks, cancellation, timeouts, and exceptions. If tasks mutate shared state, synchronization or transactions are required.
 
-### 16.4. Lỗi bất đồng bộ
+### 16.4. Asynchronous Errors
 
-Lỗi có thể xuất hiện khi task hoàn thành chứ không phải ngay lúc gọi. Hợp đồng hàm nên thể hiện lỗi qua exception, Result hoặc kiểu tương đương.
+Errors may surface when a task completes rather than immediately at the call site. Function contracts should express errors through exceptions, `Result`, or equivalent types.
 
-### 16.5. Timeout và cancellation
+### 16.5. Timeouts and Cancellation
 
-Một DSL workflow hoặc integration cần quy định hành vi khi thao tác quá thời gian hoặc bị hủy. Runtime không nên để task chạy vô hạn nếu giới hạn thực thi yêu cầu timeout.
+A workflow or integration DSL needs to specify behavior when an operation times out or is cancelled. The runtime should not let tasks run indefinitely when execution limits require timeouts.
 
-## 17. Xử lý lỗi trong hàm và phép toán
+## 17. Error Handling in Functions and Operations
 
-### 17.1. Exception
+### 17.1. Exceptions
 
-Một hàm có thể ném exception khi gặp điều kiện không thể tiếp tục:
+A function can throw an exception when encountering a condition where it cannot continue:
 
 ~~~text
 function parseAge(value: String): Integer {
@@ -985,36 +985,36 @@ function parseAge(value: String): Integer {
 }
 ~~~
 
-DSL cần xác định exception được truyền qua lời gọi, có thể bắt ở đâu và runtime ghi nhận thông tin nguồn thế nào.
+The DSL must determine how exceptions propagate across calls, where they can be caught, and how the runtime records source info.
 
-### 17.2. Result type
+### 17.2. Result Types
 
-Một cách khác là biểu diễn thành công hoặc thất bại trong kiểu trả về:
+Another approach is representing success or failure in the return type:
 
 ~~~text
 function parseAge(value: String): Result<Integer, ParseError>
 ~~~
 
-Người gọi phải xử lý hai nhánh. Cách này làm lỗi trở thành một phần của hợp đồng kiểu.
+Callers must handle both branches. This makes errors part of the type contract.
 
-### 17.3. Optional và lỗi khác nhau
+### 17.3. Optional and Errors Are Different
 
-Optional biểu diễn giá trị có thể vắng mặt. Result biểu diễn thao tác có thể thất bại. Không nên dùng Optional để che giấu mọi lỗi, vì “không có kết quả” khác với “dịch vụ bị lỗi”.
+`Optional` represents a value that may be absent. `Result` represents an operation that may fail. `Optional` should not be used to hide all errors, because "no result found" differs from "service failed".
 
-### 17.4. Lỗi toán học
+### 17.4. Mathematical Errors
 
-Các phép toán có thể thất bại do:
+Operations can fail due to:
 
-- Chia cho zero.
+- Division by zero.
 - Overflow.
-- Căn bậc hai của giá trị không thuộc miền xác định.
-- Chuyển đổi mất dữ liệu.
-- Đơn vị không tương thích.
-- Giá trị NaN hoặc vô cực nếu kiểu số cho phép.
+- Square root of out-of-domain values.
+- Lossy conversions.
+- Incompatible units.
+- `NaN` or infinity values if numeric types permit them.
 
-DSL cần quy định lỗi được phát hiện tĩnh hay động và biểu diễn ra sao.
+The DSL must specify whether errors are detected statically or dynamically and how they are represented.
 
-### 17.5. Bắt lỗi
+### 17.5. Catching Errors
 
 ~~~text
 try {
@@ -1025,211 +1025,211 @@ try {
 }
 ~~~
 
-Nếu DSL hỗ trợ try/catch, cần xác định loại lỗi bắt được, phạm vi khối catch, thứ tự xử lý và hành vi khi handler cũng thất bại.
+If the DSL supports `try/catch`, it must specify which error types are catchable, catch block scope, handler ordering, and behavior when a handler itself fails.
 
-### 17.6. Không nuốt lỗi
+### 17.6. Do Not Swallow Errors
 
-Một handler không nên âm thầm bỏ qua lỗi quan trọng. Nếu xử lý tiếp, cần ghi nhận hoặc chuyển trạng thái lỗi theo hợp đồng để hệ thống vận hành có thể quan sát.
+A handler should not silently discard critical errors. If continuing execution, it must log or transition error state per the contract so operators can observe it.
 
-## 18. Hàm và phép toán trong ngữ cảnh miền
+## 18. Functions and Operations in Domain Context
 
-### 18.1. Context của DSL
+### 18.1. DSL Context
 
-Hàm DSL có thể cần context chứa:
+DSL functions may require a context containing:
 
-- Người dùng hiện tại.
-- Thời điểm đánh giá.
-- Đơn vị tiền tệ mặc định.
-- Dữ liệu đầu vào của rule.
-- Dịch vụ hoặc repository được cấp.
-- Trace ID và thông tin kiểm toán.
+- Current user.
+- Evaluation timestamp.
+- Default currency unit.
+- Rule input data.
+- Granted services or repositories.
+- Trace ID and audit info.
 
-Context cần được truyền theo cơ chế rõ ràng. Phụ thuộc toàn cục ngầm có thể làm kiểm thử và replay khó khăn.
+Context must be passed via an explicit mechanism. Implicit global dependencies make testing and replay difficult.
 
-### 18.2. Hàm miền
+### 18.2. Domain Functions
 
-Hàm như isEligible, calculateShipping hoặc canRefund thể hiện khái niệm của miền. Chữ ký và ngữ nghĩa nên được định nghĩa cùng chuyên gia nghiệp vụ và nhóm triển khai.
+Functions like `isEligible`, `calculateShipping`, or `canRefund` express domain concepts. Their signatures and semantics should be defined jointly by domain experts and the implementation team.
 
-### 18.3. Quy tắc đơn vị
+### 18.3. Unit Rules
 
-Một hàm calculateDistance có thể trả Distance; một hàm estimateDuration có thể nhận Distance và trả Duration. Type system có thể ngăn truyền nhầm đơn vị.
+A `calculateDistance` function can return `Distance`; an `estimateDuration` function can take `Distance` and return `Duration`. The type system can prevent passing the wrong units.
 
-### 18.4. Quy tắc trạng thái
+### 18.4. State Rules
 
-Hàm approveOrder có thể chỉ hợp lệ khi trạng thái đơn hàng là PENDING. Nếu trạng thái chỉ biết lúc chạy, runtime phải kiểm tra trước khi thay đổi.
+An `approveOrder` function may only be valid when the order status is `PENDING`. If status is only known at runtime, the runtime must verify it before mutating state.
 
 ### 18.5. Idempotency
 
-Hàm thực hiện hành động bên ngoài có thể được gọi lại khi retry. Ví dụ, chargePayment không nên tạo hai giao dịch nếu cùng một yêu cầu được gửi lại. Cần idempotency key hoặc cơ chế deduplication theo hợp đồng.
+Functions performing external actions may be retried. For instance, `chargePayment` should not create two transactions if the same request is resent. An idempotency key or deduplication mechanism per contract is needed.
 
-### 18.6. Transaction
+### 18.6. Transactions
 
-Nếu một hàm thực hiện nhiều thao tác dữ liệu, cần xác định transaction boundary, rollback và hành vi khi một bước thất bại. Không nên giả định nhiều lời gọi liên tiếp tự động nằm trong cùng transaction.
+If a function performs multiple data operations, transaction boundaries, rollbacks, and failure behavior must be defined. Multiple consecutive calls should not be assumed to automatically belong to the same transaction.
 
-## 19. Quyền và giới hạn khi gọi hàm
+## 19. Permissions and Limits on Function Calls
 
-### 19.1. Whitelist hàm
+### 19.1. Function Whitelisting
 
-DSL không nên tự động cho phép gọi mọi method có thể truy cập trong host language. Runtime nên cung cấp danh sách hàm được phép gọi theo mục đích của DSL.
+A DSL should not automatically allow calling every accessible method in the host language. The runtime should provide a whitelist of allowed functions tailored to the DSL's purpose.
 
-### 19.2. Capability
+### 19.2. Capabilities
 
-Một hàm có thể yêu cầu capability như DatabaseRead, NetworkCall hoặc SendEmail. Context thực thi chỉ cấp những capability cần thiết.
+A function can require capabilities such as `DatabaseRead`, `NetworkCall`, or `SendEmail`. The execution context grants only required capabilities.
 
-### 19.3. Kiểm tra quyền tại runtime
+### 19.3. Runtime Permission Checks
 
-Compiler có thể xác nhận hàm được đăng ký, nhưng quyền của người dùng và trạng thái hệ thống cần được xác minh tại thời điểm hành động.
+The compiler can verify that a function is registered, while user permissions and system state must be verified when the action executes.
 
-### 19.4. Giới hạn chi phí
+### 19.4. Cost Limits
 
-Một hàm có thể chạy lâu, gọi đệ quy hoặc xử lý collection rất lớn. Runtime có thể giới hạn:
+A function can run for a long time, recurse deeply, or process huge collections. The runtime can limit:
 
-- Thời gian thực thi.
-- Số lần gọi hàm.
-- Độ sâu đệ quy.
-- Bộ nhớ.
-- Số phần tử xử lý.
-- Số lời gọi dịch vụ.
+- Execution duration.
+- Number of function calls.
+- Recursion depth.
+- Memory.
+- Number of processed elements.
+- Number of service calls.
 
-### 19.5. Không gọi implementation tùy ý
+### 19.5. Do Not Invoke Arbitrary Implementations
 
-Nếu hàm được cung cấp bởi plugin, registry cần kiểm tra nguồn và phiên bản. Không nên nạp hoặc chạy implementation tùy ý chỉ vì tên hàm xuất hiện trong DSL.
+If functions are supplied by plugins, the registry must check source and version. Arbitrary implementations should not be loaded or run simply because a function name appears in the DSL.
 
-## 20. Hiệu năng thực thi hàm và phép toán
+## 20. Execution Performance of Functions and Operations
 
-### 20.1. Chi phí lời gọi
+### 20.1. Call Overhead
 
-Một lời gọi hàm có thể cần tra cứu, tạo frame, truyền tham số và xử lý kết quả. Runtime có thể tối ưu những lời gọi nhỏ hoặc thường xuyên, nhưng cần bảo toàn semantics.
+A function call may require lookup, frame creation, parameter passing, and result handling. The runtime can optimize small or frequent calls while preserving semantics.
 
-### 20.2. Inline
+### 20.2. Inlining
 
-Inlining thay lời gọi hàm bằng thân hàm tại vị trí gọi khi điều kiện phù hợp:
+Inlining replaces a function call with the function body at the call site when appropriate:
 
 ~~~text
 function square(x) = x * x
 let result = square(5)
 ~~~
 
-Compiler có thể biến thành phép nhân trực tiếp. Inlining có thể giảm overhead nhưng làm tăng kích thước mã và không phải lúc nào cũng có lợi.
+The compiler can turn this into direct multiplication. Inlining can reduce overhead but increases code size and is not always beneficial.
 
 ### 20.3. Memoization
 
-Với hàm thuần và đầu vào ổn định, runtime có thể cache kết quả:
+For pure functions with stable inputs, the runtime can cache results:
 
 ~~~text
 memoize calculateTaxTable
 ~~~
 
-Cache key phải chứa mọi đầu vào ảnh hưởng đến kết quả. Không nên memoize hàm phụ thuộc clock, quyền, dữ liệu thay đổi hoặc tác dụng phụ nếu không có chính sách invalidation rõ.
+The cache key must include every input affecting the result. Functions depending on clocks, permissions, mutable data, or side effects should not be memoized without explicit invalidation policies.
 
 ### 20.4. Vectorization
 
-Một số DSL dữ liệu có thể áp dụng phép toán trên cả collection hoặc cột dữ liệu:
+Some data DSLs can apply operations over entire collections or data columns:
 
 ~~~text
 orders.total * 1.08
 ~~~
 
-Thay vì gọi hàm từng phần tử, backend có thể sinh phép tính vector hóa hoặc biểu thức SQL. Ngữ nghĩa null, overflow và thứ tự vẫn cần được giữ.
+Instead of calling a function per element, the backend can generate vectorized calculations or SQL expressions. Null semantics, overflow, and ordering must still be preserved.
 
-### 20.5. Đánh giá lười collection
+### 20.5. Lazy Collection Evaluation
 
-Sequence lười chỉ tính phần tử khi cần. Điều này có thể giảm bộ nhớ nhưng thay đổi thời điểm tác dụng phụ và lỗi xuất hiện. DSL cần quy định rõ.
+Lazy sequences compute elements only when needed. This can reduce memory usage, though it changes when side effects and errors appear. The DSL must specify this clearly.
 
-### 20.6. Đo lường trước tối ưu
+### 20.6. Measure Before Optimizing
 
-Không nên mặc định mọi lời gọi hàm đều tốn kém. Hãy đo thời gian và số lần gọi trong workload thực tế, sau đó mới chọn inlining, caching hoặc batching.
+Do not assume every function call is expensive. Measure execution time and call counts on realistic workloads before choosing inlining, caching, or batching.
 
-## 21. Chẩn đoán lỗi liên quan đến hàm và phép toán
+## 21. Diagnostics Related to Functions and Operations
 
-### 21.1. Lỗi hàm không tồn tại
+### 21.1. Function Not Found Errors
 
-Runtime hoặc compiler không tìm thấy hàm theo tên và phạm vi hiện tại. Diagnostic cần chỉ ra tên, module hoặc registry đang tra cứu.
+The runtime or compiler cannot locate a function by name in the current scope. Diagnostics must indicate the name, module, or registry being searched.
 
-### 21.2. Không có overload phù hợp
+### 21.2. No Matching Overload
 
-Tên tồn tại nhưng không có chữ ký nào nhận đối số hiện tại. Thông báo nên nêu kiểu mong đợi và kiểu thực tế.
+The name exists, but no signature accepts the supplied arguments. Messages should state expected and actual types.
 
-### 21.3. Sai số lượng đối số
+### 21.3. Argument Count Mismatch
 
-Diagnostic cần nêu số tham số cần có và số đối số được cung cấp, đồng thời phân biệt tham số tùy chọn.
+Diagnostics should state the required parameter count and supplied argument count, while distinguishing optional parameters.
 
-### 21.4. Sai kiểu kết quả
+### 21.4. Return Type Mismatch
 
-Một lời gọi có thể trả Optional<Money> trong khi vị trí sử dụng yêu cầu Money. Thông báo nên giải thích cách unwrap hoặc xử lý giá trị vắng mặt.
+A call may return `Optional<Money>` while the usage site expects `Money`. Messages should explain how to unwrap or handle absent values.
 
-### 21.5. Toán tử không hỗ trợ
+### 21.5. Unsupported Operator
 
-Nếu kiểu không định nghĩa phép toán, diagnostic nên nêu toán tử và kiểu của từng toán hạng.
+If a type does not define an operation, diagnostics should state the operator and the type of each operand.
 
-### 21.6. Lỗi đánh giá runtime
+### 21.6. Runtime Evaluation Errors
 
-Chia cho zero hoặc truy cập index ngoài phạm vi có thể chỉ phát hiện lúc chạy nếu giá trị động. Diagnostic runtime nên có source location hoặc source map.
+Division by zero or out-of-bounds index access may only be caught at runtime if values are dynamic. Runtime diagnostics should include source locations or source maps.
 
-### 21.7. Mã lỗi ổn định
+### 21.7. Stable Error Codes
 
-Một số mã minh họa:
+Some illustrative codes:
 
-| Mã | Ý nghĩa |
+| Code | Meaning |
 |---|---|
-| FUNC_NOT_FOUND | Không tìm thấy hàm |
-| FUNC_NO_MATCHING_OVERLOAD | Không có chữ ký phù hợp |
-| FUNC_ARGUMENT_COUNT | Sai số lượng đối số |
-| FUNC_ARGUMENT_TYPE | Kiểu đối số không phù hợp |
-| FUNC_RETURN_TYPE | Kiểu kết quả không phù hợp |
-| FUNC_PERMISSION_DENIED | Không có quyền gọi hàm |
-| OPERATOR_NOT_DEFINED | Toán tử không được định nghĩa cho kiểu |
-| OPERATOR_DIVIDE_BY_ZERO | Chia cho zero |
-| OPERATOR_OVERFLOW | Tràn số |
-| OPERATOR_INDEX_OUT_OF_RANGE | Chỉ số ngoài phạm vi |
-| OPERATOR_UNIT_MISMATCH | Đơn vị không tương thích |
+| `FUNC_NOT_FOUND` | Function not found |
+| `FUNC_NO_MATCHING_OVERLOAD` | No matching signature |
+| `FUNC_ARGUMENT_COUNT` | Wrong number of arguments |
+| `FUNC_ARGUMENT_TYPE` | Incompatible argument type |
+| `FUNC_RETURN_TYPE` | Incompatible return type |
+| `FUNC_PERMISSION_DENIED` | No permission to call function |
+| `OPERATOR_NOT_DEFINED` | Operator not defined for types |
+| `OPERATOR_DIVIDE_BY_ZERO` | Division by zero |
+| `OPERATOR_OVERFLOW` | Numeric overflow |
+| `OPERATOR_INDEX_OUT_OF_RANGE` | Index out of range |
+| `OPERATOR_UNIT_MISMATCH` | Incompatible units |
 
-Mã lỗi giúp IDE, CLI và hệ thống log phân loại sự cố mà không phải phân tích câu thông báo.
+Error codes help IDEs, CLIs, and logging systems categorize issues without parsing message text.
 
-## 22. Kiểm thử hàm và phép toán
+## 22. Testing Functions and Operations
 
-### 22.1. Unit test cho hàm
+### 22.1. Function Unit Tests
 
-Mỗi hàm cần test các đầu vào bình thường, biên và không hợp lệ. Với hàm thuần, có thể kiểm tra trực tiếp quan hệ đầu vào-kết quả.
+Each function needs tests for normal, boundary, and invalid inputs. For pure functions, input-output relationships can be verified directly.
 
-### 22.2. Test chữ ký và liên kết đối số
+### 22.2. Testing Signatures and Argument Binding
 
-Kiểm tra:
+Test:
 
-- Đối số theo vị trí.
-- Đối số có tên.
-- Tham số mặc định.
-- Tham số tùy chọn.
-- Sai số lượng và sai kiểu.
-- Overload.
+- Positional arguments.
+- Named arguments.
+- Default parameters.
+- Optional parameters.
+- Wrong counts and wrong types.
+- Overloads.
 
-### 22.3. Test thứ tự đánh giá
+### 22.3. Testing Evaluation Order
 
-Dùng hàm có log hoặc bộ đếm để xác nhận thứ tự đánh giá đối số và short-circuit theo đúng đặc tả.
+Use functions with logging or counters to verify argument evaluation order and short-circuiting match the specification.
 
-### 22.4. Test bảng chân trị
+### 22.4. Testing Truth Tables
 
-Nếu DSL có Boolean ba trạng thái, cần test đầy đủ các tổ hợp AND, OR và NOT với true, false và unknown.
+If the DSL has three-valued Booleans, test all combinations of AND, OR, and NOT with `true`, `false`, and `unknown`.
 
-### 22.5. Test số học và đơn vị
+### 22.5. Testing Arithmetic and Units
 
-Kiểm tra overflow, chia zero, làm tròn, currency, scale và phép toán thứ nguyên.
+Test overflow, division by zero, rounding, currencies, scale, and dimensional unit operations.
 
-### 22.6. Test tác dụng phụ
+### 22.6. Testing Side Effects
 
-Kiểm tra hàm ghi dữ liệu, gửi thông điệp hoặc gọi API có được thực hiện đúng số lần và đúng thứ tự.
+Verify that functions writing data, sending messages, or calling APIs execute the exact number of times and in the exact order expected.
 
-### 22.7. Test interpreter và backend
+### 22.7. Testing Interpreter and Backend
 
-Nếu DSL có nhiều cách thực thi, cùng một chương trình và context nên tạo kết quả tương đương theo hợp đồng. Differential testing có thể phát hiện khác biệt giữa interpreter và mã sinh.
+If a DSL has multiple execution paths, the same program and context should yield equivalent results per contract. Differential testing can detect discrepancies between interpreter and generated code.
 
-### 22.8. Test lỗi và source mapping
+### 22.8. Testing Errors and Source Mapping
 
-Kiểm tra lỗi runtime được ánh xạ về đúng lời gọi hoặc toán tử trong DSL, kèm thông tin đủ để điều tra.
+Verify runtime errors map back to the exact call or operator in the DSL, accompanied by sufficient diagnostic info for investigation.
 
-## 23. Ví dụ tổng hợp: tính giá đơn hàng
+## 23. Comprehensive Example: Order Pricing Calculation
 
-Giả sử DSL hỗ trợ các kiểu Money, Decimal, Order và Customer. Các hàm:
+Suppose a DSL supports types `Money`, `Decimal`, `Order`, and `Customer`. Functions:
 
 ~~~text
 function subtotal(order: Order): Money
@@ -1238,7 +1238,7 @@ function shippingFee(order: Order): Money
 function calculateTotal(order: Order, customer: Customer): Money
 ~~~
 
-Định nghĩa:
+Definition:
 
 ~~~text
 function calculateTotal(order: Order, customer: Customer): Money {
@@ -1250,103 +1250,103 @@ function calculateTotal(order: Order, customer: Customer): Money {
 }
 ~~~
 
-### 23.1. Phân tích lời gọi
+### 23.1. Analyzing the Call
 
-Khi chạy calculateTotal, runtime:
+When running `calculateTotal`, the runtime:
 
-1. Đánh giá order và customer.
-2. Liên kết hai giá trị với tham số.
-3. Gọi subtotal và nhận Money.
-4. Gọi discountRate và nhận Decimal.
-5. Nhân base với rate để tính discount.
-6. Gọi shippingFee và nhận Money.
-7. Tính base trừ discount rồi cộng shipping.
-8. Trả Money về caller.
+1. Evaluates `order` and `customer`.
+2. Binds both values to parameters.
+3. Calls `subtotal` and receives `Money`.
+4. Calls `discountRate` and receives `Decimal`.
+5. Multiplies `base` by `rate` to compute `discount`.
+6. Calls `shippingFee` and receives `Money`.
+7. Computes `base` minus `discount` plus `shipping`.
+8. Returns `Money` to the caller.
 
-### 23.2. Kiểm tra kiểu
+### 23.2. Type Checking
 
-Phép nhân Money với Decimal cần được định nghĩa để trả Money. Phép trừ và cộng Money cần cùng currency. Nếu currency khác nhau, runtime hoặc type checker cần yêu cầu chuyển đổi rõ.
+Multiplying `Money` by `Decimal` must be defined to return `Money`. Subtracting and adding `Money` require matching currencies. If currencies differ, the runtime or type checker must require an explicit conversion.
 
-### 23.3. Tác dụng phụ
+### 23.3. Side Effects
 
-Nếu subtotal chỉ đọc dữ liệu và discountRate là hàm thuần, chúng có thể có semantics dễ dự đoán. Nếu shippingFee gọi dịch vụ vận chuyển, nó có thể có lỗi mạng hoặc phụ thuộc trạng thái bên ngoài.
+If `subtotal` only reads data and `discountRate` is pure, they can have predictable semantics. If `shippingFee` calls a shipping service, it can suffer network errors or depend on external state.
 
-### 23.4. Lỗi miền
+### 23.4. Domain Errors
 
-Nếu rate lớn hơn 1 trong khi chính sách chỉ cho phép giảm tối đa 100%, validation cần phát hiện. Nếu rate lấy từ cấu hình động, kiểm tra phải được thực hiện lúc chạy.
+If `rate` exceeds 1 when policy caps discounts at 100%, validation must detect it. If `rate` comes from dynamic configuration, the check must run at runtime.
 
-### 23.5. Tái hiện kết quả
+### 23.5. Reproducing Results
 
-Để tái hiện phép tính, context cần giữ dữ liệu đơn hàng, khách hàng, currency, thời điểm và mọi thông tin bên ngoài có ảnh hưởng đến kết quả.
+To reproduce the computation, the context needs to retain order data, customer data, currency, timestamp, and any external info influencing the result.
 
-## 24. Những sai lầm thường gặp
+## 24. Common Mistakes
 
-### 24.1. Không quy định thứ tự đánh giá
+### 24.1. Failing to Specify Evaluation Order
 
-Hai implementation có thể đánh giá đối số theo thứ tự khác nhau và tạo hành vi khác khi có side effect. Thứ tự cần nằm trong đặc tả DSL.
+Two implementations may evaluate arguments in different orders and produce differing behavior when side effects exist. Order must be part of the DSL specification.
 
-### 24.2. Coi mọi hàm là thuần
+### 24.2. Treating Every Function as Pure
 
-Hàm gọi database hoặc gửi email không thể được tối ưu như phép tính thuần. Cần metadata effect hoặc hợp đồng rõ.
+Functions calling a database or sending email cannot be optimized like pure computations. Effect metadata or explicit contracts are required.
 
-### 24.3. Overload toán tử tùy tiện
+### 24.3. Overloading Operators Arbitrarily
 
-Khi + hoặc == mang ý nghĩa bất ngờ, chương trình khó đọc. Dùng hàm có tên cho hành động miền phức tạp.
+When `+` or `==` carries unexpected meanings, programs become hard to read. Use named functions for complex domain actions.
 
-### 24.4. Không phân biệt Optional và lỗi
+### 24.4. Confusing Optional and Errors
 
-Không tìm thấy dữ liệu có thể là kết quả hợp lệ; dịch vụ bị lỗi là tình huống khác. Kiểu trả về nên biểu diễn rõ.
+Not finding data can be a valid result; a service error is a different situation. Return types should represent this clearly.
 
-### 24.5. Để hành động trong biểu thức logic
+### 24.5. Placing Actions Inside Logical Expressions
 
-Short-circuit có thể khiến hành động không được gọi. Hành động bắt buộc nên được viết thành câu lệnh riêng.
+Short-circuiting may cause the action not to be called. Mandatory actions should be written as separate statements.
 
-### 24.6. Không kiểm soát đệ quy và vòng lặp
+### 24.6. Failing to Bound Recursion and Loops
 
-Hàm đệ quy hoặc xử lý collection lớn có thể tiêu tốn tài nguyên. Runtime cần giới hạn phù hợp.
+Recursive functions or processing large collections can exhaust resources. The runtime needs appropriate limits.
 
-### 24.7. Dựa vào kiểu số chung cho mọi đơn vị
+### 24.7. Relying on a Generic Numeric Type for Every Unit
 
-Decimal không phân biệt tiền, phần trăm, khoảng cách và thời gian. Kiểu miền hoặc metadata đơn vị giúp tránh phép toán sai.
+`Decimal` does not distinguish money, percentages, distances, and durations. Domain types or unit metadata help avoid invalid operations.
 
-### 24.8. Khác biệt giữa interpreter và backend
+### 24.8. Divergence Between Interpreter and Backend
 
-Nếu interpreter dùng short-circuit nhưng backend đánh giá đầy đủ, cùng một chương trình có thể có hành vi khác. Cần một hợp đồng semantics chung và kiểm thử tương đương.
+If the interpreter uses short-circuiting while the backend evaluates eagerly, the same program can behave differently. A shared semantic contract and equivalence testing are necessary.
 
-## 25. Quy trình thiết kế hàm và phép toán
+## 25. Process for Designing Functions and Operations
 
-Một quy trình có thể gồm:
+A process can include:
 
-1. Xác định thao tác miền cần cung cấp.
-2. Thiết kế tên và chữ ký hàm.
-3. Chọn kiểu tham số và kiểu kết quả.
-4. Xác định tham số bắt buộc, tùy chọn và mặc định.
-5. Quy định thứ tự đánh giá và truyền đối số.
-6. Phân loại hàm thuần, hàm có tác dụng phụ và capability cần thiết.
-7. Định nghĩa toán tử, precedence và associativity.
-8. Xác định chuyển kiểu, null, đơn vị và lỗi toán học.
-9. Đăng ký built-in hoặc provider external.
-10. Thiết kế diagnostic, timeout, retry và xử lý lỗi.
-11. Kiểm thử lời gọi, toán tử, side effect và các backend.
-12. Version hóa API và theo dõi tương thích runtime.
+1. Identify domain operations to provide.
+2. Design function names and signatures.
+3. Choose parameter and return types.
+4. Define required, optional, and default parameters.
+5. Specify evaluation order and argument passing.
+6. Classify pure functions, functions with side effects, and required capabilities.
+7. Define operators, precedence, and associativity.
+8. Specify type conversions, nulls, units, and math errors.
+9. Register built-in or external providers.
+10. Design diagnostics, timeouts, retries, and error handling.
+11. Test calls, operators, side effects, and backends.
+12. Version APIs and track runtime compatibility.
 
-## 26. Câu hỏi tự đánh giá
+## 26. Self-Assessment Questions
 
-1. Phân biệt khai báo hàm, chữ ký hàm và lời gọi hàm.
-2. Tham số khác đối số như thế nào?
-3. Runtime thực hiện những bước nào khi gọi một hàm?
-4. Vì sao thứ tự đánh giá đối số cần được quy định?
-5. Hàm thuần khác hàm có tác dụng phụ như thế nào?
-6. Short-circuit của AND và OR hoạt động ra sao?
-7. Precedence và associativity ảnh hưởng đến cách hiểu biểu thức thế nào?
-8. Khi nào operator overloading hữu ích và khi nào nên dùng hàm có tên?
-9. Optional khác Result như thế nào?
-10. Runtime cần kiểm soát điều gì khi thực thi hàm async?
-11. Vì sao Money và Distance không nên chỉ được xem là Decimal?
-12. Làm thế nào để bảo đảm interpreter và backend thực thi cùng semantics?
+1. Distinguish function declaration, function signature, and function call.
+2. How do parameters differ from arguments?
+3. What steps does the runtime perform when invoking a function?
+4. Why must argument evaluation order be specified?
+5. How do pure functions differ from functions with side effects?
+6. How does short-circuiting work for AND and OR?
+7. How do precedence and associativity affect expression interpretation?
+8. When is operator overloading useful and when should named functions be used?
+9. How does `Optional` differ from `Result`?
+10. What does the runtime need to control when executing async functions?
+11. Why should `Money` and `Distance` not simply be treated as `Decimal`?
+12. How can you ensure an interpreter and a backend execute identical semantics?
 
-## Kết luận
+## Conclusion
 
-Hàm và phép toán xác định cách một DSL thực hiện tính toán và hành động. Chữ ký hàm mô tả tham số, kiểu và kết quả; runtime đánh giá đối số, liên kết tham số, chạy thân hàm và trả kết quả. Phép toán kết hợp toán hạng theo quy tắc kiểu, độ ưu tiên, associativity và thứ tự đánh giá đã được định nghĩa.
+Functions and operations define how a DSL performs computations and actions. Function signatures describe parameters, types, and results; the runtime evaluates arguments, binds parameters, runs the body, and returns results. Operations combine operands according to defined type rules, precedence, associativity, and evaluation order.
 
-Một DSL đáng tin cậy cần phân biệt hàm thuần với hàm có tác dụng phụ, quy định rõ short-circuit, chuyển kiểu, null, đơn vị, lỗi toán học và hành vi bất đồng bộ. Các hàm miền và operator cần có hợp đồng dễ hiểu, quyền gọi được kiểm soát và diagnostic có thể truy về nguồn. Khi interpreter, optimizer và backend tuân theo cùng semantics, chương trình DSL sẽ cho kết quả nhất quán, dễ kiểm thử và an toàn hơn khi tích hợp với hệ thống thực tế.
+A reliable DSL must distinguish pure functions from functions with side effects, clearly specify short-circuiting, conversions, nulls, units, math errors, and asynchronous behavior. Domain functions and operators need understandable contracts, controlled invocation permissions, and diagnostics traceable back to source. When interpreters, optimizers, and backends adhere to the same semantics, DSL programs yield consistent results, are easier to test, and integrate more safely with real-world systems.

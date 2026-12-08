@@ -1,396 +1,396 @@
-# Kiểm thử tĩnh: Đánh giá giới hạn của phân tích tĩnh so với kiểm chứng khi chạy
+# Static Testing: Evaluating the Limits of Static Analysis vs. Runtime Verification
 
-## 1. Vì sao cần hiểu giới hạn của phân tích tĩnh?
+## 1. Why Must We Understand the Limits of Static Analysis?
 
-Phân tích tĩnh (static analysis) giúp tìm vấn đề trong mã nguồn, bytecode, cấu hình hoặc mô hình dữ liệu mà không cần thực thi luồng chương trình đang được kiểm tra. Nó có thể phát hiện sớm lỗi kiểu, đường dữ liệu nguy hiểm, nhánh xử lý đáng ngờ, dependency có lỗ hổng đã biết và nhiều vi phạm quy tắc kỹ thuật. Tuy nhiên, một báo cáo phân tích tĩnh không tự động chứng minh phần mềm sẽ hoạt động đúng trong môi trường thực tế.
+Static analysis helps uncover issues in source code, bytecode, configurations, or data models without executing the program flow under inspection. It can detect type errors, dangerous data paths, suspicious branches, dependencies with known vulnerabilities, and many technical rule violations early. However, a static analysis report does not automatically prove the software will behave correctly in a real environment.
 
-Một chương trình có thể không có cảnh báo từ static analyzer nhưng vẫn thất bại khi chạy vì dữ liệu thật, cấu hình, quyền, tải, thời điểm, trạng thái bên ngoài hoặc cách nhiều thành phần phối hợp. Ngược lại, một công cụ có thể cảnh báo một đường mã nguy hiểm dù điều kiện kích hoạt không thể xảy ra trong sản phẩm. Muốn đưa ra quyết định chất lượng đáng tin cậy, nhóm cần hiểu cả năng lực lẫn giới hạn của từng loại bằng chứng.
+A program may have zero warnings from a static analyzer yet still fail at runtime due to real data, configurations, permissions, load, timing, external state, or how multiple components interact. Conversely, a tool may flag a risky code path even when trigger conditions cannot occur in production. To make trustworthy quality decisions, teams must understand both the strengths and limitations of each type of evidence.
 
-Trong **VALIDATION_TESTING_STRATEGY**, nội dung này giúp nhóm:
+Within **VALIDATION_TESTING_STRATEGY**, this topic helps teams:
 
-- Đánh giá static analysis chứng minh được điều gì và không chứng minh được điều gì.
-- Phân biệt cảnh báo có thể khai thác với cảnh báo giả hoặc không liên quan đến ngữ cảnh.
-- Nhận diện các lỗi chỉ xuất hiện khi chương trình thực thi với dữ liệu, trạng thái và môi trường cụ thể.
-- Chọn kiểm thử động, kiểm chứng khi chạy hoặc giám sát runtime để xử lý khoảng trống phù hợp.
-- Kết hợp kết quả tĩnh và động vào ma trận truy vết, mô hình rủi ro và quality gate.
+- Evaluate what static analysis proves and what it does not prove.
+- Distinguish exploitable alerts from false alarms or contextually irrelevant warnings.
+- Recognize defects that appear only when executing with specific data, states, and environments.
+- Select dynamic testing, runtime verification, or runtime monitoring to address gaps appropriately.
+- Integrate static and dynamic results into traceability matrices, risk models, and quality gates.
 
-Nguyên tắc quan trọng là mỗi phương pháp chỉ cung cấp bằng chứng trong phạm vi mô hình và điều kiện mà nó quan sát được. Kết luận chất lượng cần phản ánh giới hạn đó.
+A core principle is that each method provides evidence only within the scope of the model and conditions it observes. Quality conclusions must reflect those limits.
 
-## 2. Phân biệt phân tích tĩnh, kiểm thử động và kiểm chứng khi chạy
+## 2. Distinguishing Static Analysis, Dynamic Testing, and Runtime Verification
 
-Các thuật ngữ này có liên quan nhưng không hoàn toàn đồng nghĩa.
+These terms are related yet not completely synonymous.
 
-### 2.1. Phân tích tĩnh (static analysis)
+### 2.1. Static Analysis
 
-Phân tích tĩnh kiểm tra một biểu diễn của chương trình mà không chạy chương trình theo kịch bản sử dụng. Đầu vào có thể là mã nguồn, bytecode, binary, dependency graph, schema hoặc cấu hình.
+Static analysis examines a program representation without running the program along usage scenarios. Inputs can be source code, bytecode, binaries, dependency graphs, schemas, or configurations.
 
-Các kỹ thuật thường gặp:
+Common techniques:
 
-- Phân tích cú pháp và cấu trúc chương trình (AST).
-- Phân tích kiểu dữ liệu, luồng điều khiển và luồng dữ liệu.
-- Phân tích taint để theo dõi dữ liệu không tin cậy đi đến điểm nhạy cảm.
-- Phân tích dependency và phiên bản thư viện.
-- Kiểm tra quy tắc bảo mật, coding standard và cấu hình.
-- Symbolic execution hoặc model checking trong phạm vi mô hình và tài nguyên cho phép.
+- Syntax and program structure analysis (AST).
+- Type, control-flow, and data-flow analysis.
+- Taint analysis to track untrusted data reaching sensitive sinks.
+- Dependency and library version analysis.
+- Checking security rules, coding standards, and configurations.
+- Symbolic execution or model checking within allowed model and resource bounds.
 
-Static analysis có thể phát hiện vấn đề mà không cần tạo dữ liệu chạy hoặc dựng toàn bộ hệ thống. Độ tin cậy của kết quả phụ thuộc vào loại phân tích, giả định, mức bao phủ, mô hình môi trường và cách công cụ diễn giải chương trình.
+Static analysis can find issues without generating test execution data or standing up the full system. Result confidence depends on analysis type, assumptions, coverage, environment modeling, and how the tool interprets the program.
 
-### 2.2. Kiểm thử động (dynamic testing)
+### 2.2. Dynamic Testing
 
-Kiểm thử động thực thi chương trình với đầu vào, trạng thái ban đầu và môi trường xác định. Người kiểm thử quan sát kết quả rồi so sánh với test oracle.
+Dynamic testing executes the program with defined inputs, initial states, and environment. Testers observe outcomes and compare them against a test oracle.
 
-Ví dụ:
+Examples:
 
-- Gửi payload vào API để xác nhận validation và xử lý lỗi.
-- Chạy nhiều yêu cầu đồng thời để kiểm tra tranh chấp dữ liệu.
-- Thực hiện giao dịch qua các dịch vụ để xác nhận trạng thái cuối.
-- Tiêm lỗi mạng hoặc dừng một worker để kiểm tra retry và phục hồi.
-- Đo độ trễ và thông lượng dưới mô hình tải đã định nghĩa.
+- Sending payloads to an API to verify validation and error handling.
+- Running concurrent requests to check data race conditions.
+- Executing transactions across services to verify final states.
+- Injecting network errors or stopping a worker to check retries and recovery.
+- Measuring latency and throughput under a defined load profile.
 
-Kiểm thử động chứng minh hành vi đã quan sát trong những lần chạy cụ thể. Nó không chứng minh mọi đầu vào, trạng thái hoặc lịch thực thi đều đúng.
+Dynamic testing proves observed behavior during specific runs. It does not prove every input, state, or execution schedule is correct.
 
-### 2.3. Kiểm chứng khi chạy (runtime verification)
+### 2.3. Runtime Verification
 
-Kiểm chứng khi chạy là việc quan sát một lần thực thi hoặc một luồng sự kiện runtime rồi đối chiếu với các thuộc tính đã định nghĩa. Bộ giám sát (monitor) có thể kiểm tra bất biến, thứ tự sự kiện, giới hạn thời gian, quy tắc chuyển trạng thái hoặc điều kiện an toàn.
+Runtime verification observes an execution run or a stream of runtime events and checks them against defined properties. A monitor can check invariants, event ordering, time limits, state transition rules, or safety conditions.
 
-Runtime verification có thể được dùng trong môi trường kiểm thử, staging hoặc production. Ví dụ, monitor theo dõi mọi giao dịch và cảnh báo nếu cùng một mã thanh toán tạo ra hai lần ghi nhận, hoặc nếu một đơn hàng ở trạng thái chờ quá thời hạn đã quy định.
+Runtime verification can be used in testing, staging, or production environments. For instance, a monitor tracks all transactions and alerts if a single payment ID produces two recorded charges, or if an order stays pending beyond a specified timeout.
 
-Kiểm thử động và runtime verification có phần giao nhau nhưng mục tiêu có thể khác nhau: kiểm thử động thường chủ động tạo đầu vào và điều kiện để xác nhận kịch bản; runtime verification có thể theo dõi các sự kiện phát sinh tự nhiên trong một phiên chạy hoặc luồng hoạt động dài hạn.
+Dynamic testing and runtime verification overlap, though their goals can differ: dynamic testing typically actively supplies inputs and conditions to verify scenarios; runtime verification can monitor naturally occurring events during a run or long-lived operational stream.
 
-### 2.4. Bảng so sánh
+### 2.4. Comparison Table
 
-| Khía cạnh | Phân tích tĩnh | Kiểm thử động | Kiểm chứng khi chạy |
+| Aspect | Static analysis | Dynamic testing | Runtime verification |
 | --- | --- | --- | --- |
-| Đối tượng | Mã, binary, cấu hình, dependency hoặc mô hình | Chương trình đang chạy với đầu vào được chọn | Sự kiện, trạng thái và trace của một lần chạy |
-| Cần thực thi chương trình | Không | Có | Có |
-| Điều kiện được quan sát | Đường mã và mô hình mà công cụ phân tích được | Các kịch bản và môi trường đã chạy | Các sự kiện và khoảng thời gian monitor quan sát được |
-| Phát hiện phù hợp | Lỗi kiểu, mẫu code nguy hiểm, luồng dữ liệu đáng ngờ, dependency lỗi thời | Sai lệch đầu ra, lỗi tích hợp, lỗi dữ liệu, hành vi theo điều kiện cụ thể | Vi phạm bất biến, thứ tự sự kiện, giới hạn thời gian hoặc trạng thái trong phiên chạy |
-| Giới hạn chính | Mô hình xấp xỉ, giả định và cảnh báo không đúng ngữ cảnh | Không thể chạy hết mọi tổ hợp đầu vào và trạng thái | Chỉ thấy sự kiện được thu thập; monitor có thể thiếu dữ liệu hoặc bỏ lỡ đường chạy |
-| Bằng chứng | Vị trí mã, rule, dataflow path, báo cáo scan | Test result, request/response, log, trace, trạng thái cuối | Event trace, monitor result, violation record, metric |
+| Subject | Code, binaries, configs, dependencies, or models | Running program with selected inputs | Events, states, and traces of a run |
+| Requires executing program | No | Yes | Yes |
+| Observed conditions | Code paths and models the tool can analyze | Executed scenarios and environments | Events and windows observed by the monitor |
+| Best-suited detections | Type errors, dangerous code patterns, suspicious data flows, outdated dependencies | Output deviations, integration bugs, data bugs, behavior under specific conditions | Violations of invariants, event order, time bounds, or states during a run |
+| Primary limitations | Approximate models, assumptions, and out-of-context alerts | Cannot run all input and state combinations | Sees only collected events; monitor may miss data or execution paths |
+| Evidence | Code locations, rules, dataflow paths, scan reports | Test results, requests/responses, logs, traces, final states | Event traces, monitor results, violation records, metrics |
 
-Không nên coi ba phương pháp là các cấp độ thay thế nhau. Chúng quan sát những khía cạnh khác nhau của cùng một rủi ro.
+Do not view these three methods as interchangeable tiers. They observe different dimensions of the same risk.
 
-## 3. Giới hạn của phân tích tĩnh
+## 3. Limitations of Static Analysis
 
-### 3.1. Phân tích dựa trên mô hình và giả định
+### 3.1. Analysis relies on models and assumptions
 
-Static analyzer không quan sát trực tiếp mọi điều kiện runtime. Công cụ xây dựng một mô hình của chương trình từ mã nguồn hoặc binary, sau đó áp dụng các quy tắc và phép phân tích. Mô hình có thể bỏ qua hoặc đơn giản hóa một số yếu tố:
+Static analyzers do not directly observe all runtime conditions. Tools build a model of the program from source code or binaries, then apply rules and analyses. The model may omit or simplify factors:
 
-- Giá trị cấu hình chỉ có khi triển khai.
-- Dữ liệu được tải từ database hoặc hệ thống bên ngoài.
-- Hành vi thư viện, framework hoặc native code mà analyzer không có mô hình đầy đủ.
-- Reflection, dynamic dispatch, plugin hoặc mã được nạp lúc chạy.
-- Hành vi của container, operating system, network và cloud service.
-- Trạng thái do người dùng, thời gian hoặc sự kiện bên ngoài quyết định.
+- Configuration values available only at deployment.
+- Data loaded from databases or external systems.
+- Behavior of libraries, frameworks, or native code lacking full analyzer models.
+- Reflection, dynamic dispatch, plugins, or runtime-loaded code.
+- Behavior of containers, operating systems, networks, and cloud services.
+- State determined by users, timing, or external events.
 
-Nếu giả định của công cụ không khớp môi trường thật, kết quả có thể thiếu cảnh báo hoặc tạo cảnh báo không liên quan. Vì vậy, cần xem tài liệu rule, loại phân tích và phạm vi hỗ trợ của công cụ trước khi diễn giải báo cáo.
+If tool assumptions do not match the real environment, results may miss warnings or generate irrelevant ones. Therefore, review rule documentation, analysis types, and tool support scope before interpreting reports.
 
-### 3.2. Không chứng minh được mọi hành vi thực tế chỉ từ một lần phân tích thông thường
+### 3.2. Cannot prove all real behavior from a single standard analysis
 
-Một static analyzer tổng quát thường phải cân bằng giữa tốc độ, khả năng mở rộng và độ chính xác. Nó có thể đánh giá một đường đi là có khả năng xảy ra dù điều kiện thực tế không thể đồng thời đúng; hoặc bỏ qua đường đi mà công cụ không mô hình hóa được.
+A general-purpose static analyzer usually balances speed, scalability, and precision. It may judge a path as feasible even when real conditions cannot hold simultaneously; or skip paths the tool cannot model.
 
-Một số phương pháp hình thức có thể chứng minh thuộc tính trong mô hình và giả định được xác định rõ. Tuy nhiên, kết luận đó vẫn phụ thuộc vào tính đầy đủ của mô hình, đặc tả, môi trường và các thành phần nằm ngoài phạm vi chứng minh. Không nên đánh đồng một báo cáo lint hoặc SAST với một chứng minh hình thức toàn diện.
+Certain formal methods can prove properties within explicitly defined models and assumptions. Still, those conclusions depend on the completeness of the model, specifications, environment, and components outside proof scope. Do not equate a lint or SAST report with a comprehensive formal proof.
 
-### 3.3. Bùng nổ số đường đi và trạng thái
+### 3.3. Path and state explosion
 
-Khi số nhánh điều kiện, vòng lặp, lời gọi hàm và trạng thái tăng, số đường đi có thể tăng rất nhanh. Một chương trình nhỏ cũng có thể có số tổ hợp lớn nếu phụ thuộc nhiều cờ cấu hình hoặc dữ liệu đầu vào.
+As conditional branches, loops, function calls, and states grow, path counts explode rapidly. Even a small program can have huge combinations if dependent on many config flags or input values.
 
-Các công cụ thường giới hạn độ sâu, thời gian, số trạng thái hoặc dùng heuristic để hoàn tất phân tích. Khi đó:
+Tools typically limit depth, time, state counts, or use heuristics to finish analysis. When that happens:
 
-- Một số đường đi không được khám phá.
-- Một số vòng lặp chỉ được xấp xỉ.
-- Tương tác giữa nhiều thread hoặc process có thể không được mô hình hóa đầy đủ.
-- Báo cáo có thể ghi nhận phân tích chưa hoàn tất hoặc bỏ qua một số module.
+- Some paths remain unexplored.
+- Some loops are only approximated.
+- Interactions across multiple threads or processes may not be fully modeled.
+- Reports may note incomplete analysis or skipped modules.
 
-Nhóm cần kiểm tra trạng thái hoàn tất và phạm vi scan. Một báo cáo không có finding chưa chắc là báo cáo đã phân tích hết phần mã quan trọng.
+Teams must inspect completion status and scan coverage. A report with zero findings does not guarantee all critical code was analyzed.
 
-### 3.4. Khó mô hình hóa dữ liệu và cấu hình runtime
+### 3.4. Difficulty modeling runtime data and configuration
 
-Một số lỗi chỉ xuất hiện với dữ liệu thật hoặc cấu hình triển khai cụ thể. Ví dụ:
+Some defects surface only with real data or specific deployment settings. Examples:
 
-- Giá trị null hoặc dữ liệu lịch sử không đúng giả định của schema.
-- Feature flag bật ở production nhưng tắt trong cấu hình scan.
-- Quyền của service account khác với quyền trong môi trường phát triển.
-- Giá trị bí mật hoặc endpoint được inject khi triển khai.
-- Thứ tự dữ liệu, collation, timezone hoặc locale làm thay đổi kết quả.
+- Null values or historical data violating schema assumptions.
+- Feature flags enabled in production yet disabled in scan config.
+- Service account permissions differing from development environments.
+- Secrets or endpoints injected at deployment.
+- Data ordering, collation, timezone, or locale altering outcomes.
 
-Static analysis có thể phát hiện một số rủi ro trong cách đọc cấu hình hoặc sử dụng API, nhưng không tự chứng minh cấu hình cuối cùng và dữ liệu thực tế tạo ra hành vi mong muốn.
+Static analysis can spot risks in how configurations are read or APIs are called, yet cannot prove that final configurations and real data produce desired behavior.
 
-### 3.5. Khó kết luận về hiệu năng và tính thời gian thực
+### 3.5. Difficulty concluding on performance and real-time behavior
 
-Phân tích tĩnh có thể tìm thuật toán có độ phức tạp cao, truy vấn có dấu hiệu tốn kém hoặc thao tác đồng bộ đáng ngờ. Tuy nhiên, nó thường không đủ để kết luận thời gian phản hồi, thông lượng hoặc mức sử dụng tài nguyên trong môi trường thật.
+Static analysis can spot high-complexity algorithms, costly-looking queries, or suspicious synchronous calls. However, it usually cannot conclude on response times, throughput, or resource usage in real environments.
 
-Hiệu năng phụ thuộc vào kích thước dữ liệu, cache, phần cứng, tải đồng thời, network, scheduler, database plan và hành vi của phụ thuộc. Những yếu tố này cần được đo khi chạy bằng workload đại diện.
+Performance depends on data volume, caching, hardware, concurrent load, networking, schedulers, database query plans, and dependency behavior. These factors must be measured at runtime under representative workloads.
 
-### 3.6. Không tự chứng minh được khả năng khai thác và tác động nghiệp vụ
+### 3.6. Cannot prove exploitability and business impact alone
 
-Một đường dữ liệu có vẻ nguy hiểm trong mã chưa chắc có thể bị khai thác trong mọi ngữ cảnh. Ngược lại, một vấn đề bảo mật có thể phát sinh từ cấu hình, quyền hoặc tương tác nhiều dịch vụ mà scan mã nguồn không nhìn thấy.
+A data path that looks dangerous in code may not be exploitable in every context. Conversely, a security issue can arise from configurations, permissions, or multi-service interactions invisible to source scans.
 
-Static analyzer có thể chỉ ra vị trí cần điều tra, nhưng nhóm thường cần xác nhận thêm:
+Static analyzers pinpoint areas to investigate, yet teams usually need to confirm further:
 
-- Dữ liệu không tin cậy có thực sự đến được điểm nhạy cảm không?
-- Có lớp validation, encoding hoặc authorization nào bảo vệ đường đi đó không?
-- Tài khoản và quyền runtime có cho phép thao tác hay không?
-- Kết quả có thể quan sát được hoặc gây tác động đến dữ liệu không?
-- Vấn đề có thể tái hiện trong môi trường được kiểm soát không?
+- Can untrusted data actually reach the sensitive sink?
+- Are validation, encoding, or authorization layers protecting that path?
+- Do runtime accounts and permissions allow the operation?
+- Are outcomes observable or capable of impacting data?
+- Is the issue reproducible in a controlled environment?
 
-Không chạy payload nguy hiểm trên hệ thống production chỉ để xác nhận một cảnh báo. Hãy dùng môi trường kiểm thử được phép, dữ liệu tổng hợp và phạm vi thử nghiệm đã xác định.
+Never run dangerous payloads against production systems just to confirm an alert. Use authorized test environments, synthetic data, and defined testing scopes.
 
-## 4. False positive và false negative
+## 4. False Positives and False Negatives
 
-### 4.1. False positive
+### 4.1. False positives
 
-False positive là cảnh báo chỉ ra một vấn đề nhưng khi xem xét ngữ cảnh, đường lỗi không thể xảy ra hoặc không vi phạm thuộc tính được bảo vệ.
+A false positive is an alert flagging a problem where contextual review shows the error path cannot occur or does not violate the protected property.
 
-Ví dụ: analyzer cảnh báo dữ liệu có thể null trước khi gọi một hàm. Tuy nhiên, hợp đồng của hàm khởi tạo và kiểm tra trước đó bảo đảm giá trị không null trong mọi đường gọi thuộc phạm vi. Cảnh báo cần được đánh giá bằng bằng chứng, không nên bỏ qua chỉ vì nhóm nghĩ rằng nó không xảy ra.
+Example: an analyzer warns data may be null before a function call. However, the constructor contract and earlier checks ensure non-null values on all in-scope call paths. Warnings must be evaluated with evidence, not dismissed merely because the team assumes it won't happen.
 
-Quy trình xử lý nên gồm:
+A handling workflow should include:
 
-1. Xác định rule, vị trí và đường dữ liệu mà công cụ báo cáo.
-2. Kiểm tra điều kiện kích hoạt và các lớp bảo vệ.
-3. Xác nhận bằng test, hợp đồng hoặc phân tích bổ sung khi cần.
-4. Ghi lý do phân loại và người quyết định.
-5. Tạo suppression có phạm vi hẹp, liên kết với finding và thời hạn xem xét nếu công cụ hỗ trợ.
+1. Identify the rule, location, and data path reported by the tool.
+2. Check trigger conditions and protective layers.
+3. Confirm via tests, contracts, or additional analysis if needed.
+4. Record classification rationale and decision maker.
+5. Create a narrowly scoped suppression linked to the finding and review date if supported.
 
-Không nên tắt cả rule hoặc bỏ qua toàn bộ finding chỉ để làm pipeline xanh.
+Never disable an entire rule or dismiss all findings just to turn the pipeline green.
 
-### 4.2. False negative
+### 4.2. False negatives
 
-False negative xảy ra khi có lỗi nhưng công cụ không báo cáo. Nguyên nhân có thể gồm:
+A false negative occurs when a defect exists yet the tool fails to report it. Causes can include:
 
-- Rule không bao phủ loại lỗi đó.
-- Mã hoặc framework nằm ngoài phạm vi phân tích.
-- Dependency hoặc cấu hình runtime không được scan.
-- Đường dữ liệu đi qua reflection, plugin, native code hoặc dịch vụ bên ngoài.
-- Phân tích bị giới hạn tài nguyên hoặc không hoàn tất.
-- Lỗi phụ thuộc dữ liệu, thời điểm, tải hoặc trạng thái không thể suy ra từ mô hình tĩnh.
+- Rules do not cover that defect class.
+- Code or framework falls outside analysis scope.
+- Dependencies or runtime configs are not scanned.
+- Data flows pass through reflection, plugins, native code, or external services.
+- Analysis hit resource limits or stopped incomplete.
+- Defects depend on data, timing, load, or state uninferable from static models.
 
-Không thể kết luận rằng hệ thống an toàn chỉ vì static analyzer không phát hiện finding. Cần kết hợp rà soát, kiểm thử động, kiểm chứng khi chạy và các kiểm soát khác theo rủi ro.
+Never conclude a system is safe solely because a static analyzer reported zero findings. Combine reviews, dynamic testing, runtime verification, and other controls based on risk.
 
-### 4.3. Không dùng tỷ lệ cảnh báo làm thước đo duy nhất
+### 4.3. Do not use alert rate as the sole metric
 
-Một công cụ có nhiều cảnh báo không nhất thiết phát hiện tốt hơn. Một công cụ ít cảnh báo cũng không nhất thiết chính xác hơn. Nên theo dõi:
+A tool generating many alerts does not necessarily detect better. A tool with few alerts is not necessarily more accurate. Track:
 
-- Tỷ lệ finding được xác nhận là vấn đề thực.
-- Mức độ nghiêm trọng và khả năng khai thác của finding.
-- Số module và loại tài sản đã được scan.
-- Tỷ lệ phân tích hoàn tất và phần bị bỏ qua.
-- Thời gian xử lý finding.
-- Lỗi lọt ra sau phát hành mà công cụ có thể đã phát hiện nếu cấu hình hoặc rule phù hợp.
+- Share of findings confirmed as real issues.
+- Severity and exploitability of findings.
+- Number of modules and asset types scanned.
+- Analysis completion rate and skipped portions.
+- Finding resolution time.
+- Post-release escaped defects that the tool could have caught with suitable config or rules.
 
-Các chỉ số này cần được đọc cùng phạm vi scan, thay đổi code và mô hình rủi ro của sản phẩm.
+Interpret these metrics alongside scan scope, code changes, and the product risk model.
 
-## 5. Những lỗi thường cần kiểm chứng khi chạy
+## 5. Defects Typically Requiring Runtime Verification
 
-Một số loại vấn đề phụ thuộc trực tiếp vào trạng thái, dữ liệu hoặc tương tác runtime. Bảng dưới đây gợi ý cách bổ sung bằng chứng.
+Some issue types depend directly on runtime state, data, or interactions. The table below suggests how to supplement evidence.
 
-| Loại vấn đề | Vì sao phân tích tĩnh có thể chưa đủ | Kiểm chứng khi chạy phù hợp |
+| Issue type | Why static analysis may fall short | Suitable runtime verification |
 | --- | --- | --- |
-| Dữ liệu thực tế và quy tắc nghiệp vụ | Giá trị và trạng thái database không có đầy đủ trong mô hình scan | Chạy với dữ liệu đại diện, kiểm tra kết quả và bất biến nghiệp vụ |
-| Phân quyền | Quyền cuối cùng phụ thuộc token, role, policy và cấu hình runtime | Kiểm thử âm tính với nhiều danh tính và vai trò trên API/UI |
-| Race condition | Lịch thực thi thread/process và tranh chấp tài nguyên khó dự đoán đầy đủ | Kiểm thử đồng thời, stress test và kiểm tra trạng thái cuối |
-| Timeout và retry | Thời gian mạng, trạng thái provider và retry thực tế thay đổi | Fault injection, mô phỏng độ trễ và kiểm tra idempotency |
-| Tương tác hệ thống ngoài | Hành vi provider, callback và giới hạn quota nằm ngoài mã nguồn | Contract test, sandbox test và kiểm thử tích hợp có kiểm soát |
-| Hiệu năng | Tải, phần cứng, cache và database plan ảnh hưởng kết quả | Load, stress, soak test và đo latency/throughput |
-| Phục hồi sau lỗi | Trạng thái hệ thống sau khi process hoặc dependency dừng không thể suy ra chỉ từ code | Chaos/fault test có kiểm soát, restart và xác nhận dữ liệu sau phục hồi |
-| Tương thích môi trường | OS, browser, thiết bị, locale và cấu hình có thể khác nhau | Chạy trên ma trận môi trường đại diện |
-| Trạng thái bất đồng bộ | Sự kiện có thể trễ, lặp, mất hoặc sai thứ tự | Kiểm thử event, consumer, retry, dead-letter và trạng thái cuối |
+| Real data and business rules | Database values and states are missing from scan models | Run with representative data; check outcomes and business invariants |
+| Authorization | Effective permissions depend on tokens, roles, policies, and runtime configs | Negative testing across identities and roles on API/UI |
+| Race conditions | Thread/process schedules and resource contention are hard to predict fully | Concurrency tests, stress tests, and final-state checks |
+| Timeouts and retries | Network timing, provider states, and real retries vary | Fault injection, latency simulation, and idempotency checks |
+| External system interaction | Provider behavior, callbacks, and quota limits lie outside source code | Contract tests, sandbox tests, and controlled integration tests |
+| Performance | Load, hardware, cache, and database plans shape results | Load, stress, soak tests, and latency/throughput measurement |
+| Failure recovery | Post-crash state across processes or dependencies cannot be inferred from code alone | Controlled chaos/fault tests, restarts, and post-recovery data checks |
+| Environment compatibility | OS, browsers, devices, locales, and settings differ | Run across a representative environment matrix |
+| Asynchronous state | Events can be delayed, duplicated, lost, or reordered | Test events, consumers, retries, dead-letter queues, and final state |
 
-Kiểm chứng khi chạy cần có oracle rõ ràng. Chỉ quan sát rằng chương trình không crash hoặc API trả HTTP 200 thường không đủ để xác nhận nghiệp vụ.
+Runtime verification needs clear oracles. Simply observing that a program doesn't crash or an API returns HTTP 200 is usually insufficient to verify business correctness.
 
-## 6. Ví dụ: phân tích tĩnh và kiểm chứng lỗi phân quyền
+## 6. Example: Static Analysis and Verifying Authorization Defects
 
-Giả sử API trả thông tin lịch hẹn theo appointmentId. Static analyzer có thể phát hiện endpoint đọc dữ liệu và một số đường đi thiếu kiểm tra authorization rõ ràng. Tuy nhiên, để đánh giá đúng mức độ rủi ro, nhóm cần xem xét middleware, policy, token, cấu hình và cách endpoint được gọi.
+Suppose an API returns appointment details by `appointmentId`. A static analyzer may flag the data-reading endpoint and some paths lacking obvious authorization checks. Still, to accurately evaluate risk, the team must examine middleware, policies, tokens, configurations, and how the endpoint is invoked.
 
-Một quy trình xác nhận trong môi trường kiểm thử có thể gồm:
+A confirmation workflow in a test environment might include:
 
-1. **Phân tích tĩnh:** xác định điểm vào API, vị trí truy cập dữ liệu và các lớp authorization được gọi hoặc có thể bị bỏ qua.
-2. **Rà soát hợp đồng:** làm rõ người dùng được phép xem lịch của chính mình, lịch được chia sẻ hoặc lịch thuộc tổ chức theo quy tắc nào.
-3. **Chuẩn bị dữ liệu:** tạo hai tài khoản kiểm thử và hai lịch hẹn thuộc quyền sở hữu khác nhau.
-4. **Kiểm thử động:** tài khoản A truy cập lịch của A và lịch của B; lặp lại với vai trò quản trị hoặc vai trò được chia sẻ nếu nghiệp vụ có hỗ trợ.
-5. **Kiểm chứng khi chạy:** kiểm tra phản hồi, trạng thái truy cập và log audit để xác nhận request bị từ chối không làm lộ nội dung lịch.
-6. **Đối chiếu:** nếu test phát hiện truy cập trái phép, liên kết kết quả với finding tĩnh, sửa lỗi và thêm regression test.
+1. **Static analysis:** identify API entry points, data access locations, and authorization layers invoked or potentially bypassed.
+2. **Contract review:** clarify rules for when users may view their own, shared, or organization-wide appointments.
+3. **Data preparation:** create two test accounts and two appointments with distinct ownership.
+4. **Dynamic testing:** account A accesses A's appointment and B's appointment; repeat with admin or shared roles if supported by business logic.
+5. **Runtime verification:** inspect responses, access statuses, and audit logs to confirm denied requests leak no appointment content.
+6. **Reconciliation:** if tests detect unauthorized access, link results to the static finding, fix the defect, and add regression tests.
 
-Ví dụ tiêu chí:
+Example criterion:
 
 ~~~gherkin
-Feature: Quyền xem lịch hẹn
+Feature: Appointment viewing permissions
 
-  Scenario: Người dùng không có quyền xem lịch của người khác
-    Given tài khoản A và tài khoản B sở hữu hai lịch hẹn khác nhau
-      And tài khoản A đã đăng nhập
-    When tài khoản A yêu cầu xem lịch thuộc tài khoản B
-    Then hệ thống từ chối theo hợp đồng truy cập
-      And không trả về nội dung hoặc dữ liệu nhạy cảm của lịch B
-      And sự kiện truy cập bị từ chối có thể được kiểm tra trong audit log
+  Scenario: User lacks permission to view another user's appointment
+    Given account A and account B own two different appointments
+      And account A is logged in
+    When account A requests to view the appointment belonging to account B
+    Then the system denies access per the access contract
+      And returns no content or sensitive data of appointment B
+      And the denied access event can be verified in the audit log
 ~~~
 
-Static analysis giúp chỉ ra nơi cần xem xét; kiểm thử động xác nhận một ma trận quyền cụ thể; audit log cung cấp bằng chứng về hành vi quan sát được. Kết luận chỉ áp dụng cho vai trò, cấu hình, endpoint và dữ liệu đã kiểm tra. Các vai trò hoặc đường truy cập khác cần được đưa vào phạm vi theo rủi ro.
+Static analysis highlights where to look; dynamic testing verifies a concrete permission matrix; audit logs supply evidence of observed behavior. Conclusions apply only to the roles, configurations, endpoints, and data tested. Other roles or access paths must be scoped by risk.
 
-## 7. Ví dụ: race condition và xử lý callback thanh toán
+## 7. Example: Race Conditions and Payment Callback Handling
 
-Một analyzer có thể phát hiện nhiều nơi cùng ghi vào trạng thái giao dịch hoặc cảnh báo thao tác cập nhật không có khóa rõ ràng. Nhưng việc hai callback thực sự đến gần nhau, transaction được commit theo thứ tự nào và dữ liệu cuối ra sao phụ thuộc vào runtime.
+An analyzer may detect multiple places writing to transaction state or warn of updates without clear locking. Yet whether two callbacks arrive close together, in what order transactions commit, and what final data looks like depend on runtime.
 
-Kịch bản kiểm chứng:
+Verification scenario:
 
-1. Tạo một giao dịch ở trạng thái chờ.
-2. Chuẩn bị hai callback hợp lệ cùng mã giao dịch.
-3. Gửi hai callback gần như đồng thời trong môi trường kiểm thử.
-4. Lặp lại với callback đến trễ sau một lần retry.
-5. Xác nhận chỉ có một tác dụng phụ nghiệp vụ, trạng thái cuối hợp lệ và dữ liệu đối soát không bị nhân đôi.
-6. Thu thập trace, log, mã giao dịch và kết quả kiểm tra dữ liệu.
+1. Create a transaction in pending state.
+2. Prepare two valid callbacks with the same transaction ID.
+3. Send both callbacks nearly concurrently in a test environment.
+4. Repeat with a late callback arriving after a retry.
+5. Verify only one business side effect occurred, final state is valid, and reconciliation data is not duplicated.
+6. Collect traces, logs, transaction IDs, and data verification results.
 
-Có thể biểu diễn thuộc tính cần bảo toàn:
+The property to preserve can be expressed as:
 
 \[
-\text{Số lần ghi nhận thanh toán cho một mã giao dịch} \leq 1
+\text{Number of recorded payments for one transaction ID} \leq 1
 \]
 
-Đây là bất biến nghiệp vụ cần được xác nhận bằng trạng thái cuối và bằng chứng phù hợp. Một bài test chỉ kiểm tra response của từng callback có thể bỏ sót việc hai callback đều trả thành công nhưng cùng tạo tác dụng phụ.
+This is a business invariant that must be verified via final state and proper evidence. A test checking only each callback's HTTP response may miss both callbacks returning success while both create side effects.
 
-## 8. Thiết kế chiến lược kết hợp static analysis và runtime verification
+## 8. Designing a Strategy Combining Static Analysis and Runtime Verification
 
-### 8.1. Bắt đầu từ rủi ro và thuộc tính cần bảo vệ
+### 8.1. Start from risks and properties to protect
 
-Không chọn công cụ trước rồi tìm vấn đề để scan. Hãy bắt đầu từ rủi ro:
+Do not choose tools first and then hunt for things to scan. Start from risk:
 
-- Dữ liệu nào cần được bảo vệ?
-- Bất biến nghiệp vụ nào không được vi phạm?
-- Những quyền hoặc trạng thái nào cần được kiểm soát?
-- Lỗi có thể xuất hiện do dữ liệu, tải, thời gian, cấu hình hay tương tác nào?
-- Có thể quan sát thuộc tính đó ở đâu?
+- Which data must be protected?
+- Which business invariants must never be violated?
+- Which permissions or states require control?
+- Which defects can arise from data, load, timing, configuration, or interactions?
+- Where can those properties be observed?
 
-Từ đó chọn phương pháp có khả năng tạo bằng chứng phù hợp. Ví dụ, kiểm tra secret nên dùng secret scanning; sai lệch schema có thể cần static schema validation và contract test; giao dịch lặp cần phân tích code cùng kiểm thử idempotency khi chạy.
+From there, pick methods capable of generating suitable evidence. For instance, secret checks need secret scanning; schema drift may require static schema validation plus contract testing; duplicate transactions need code analysis plus runtime idempotency testing.
 
-### 8.2. Ma trận chọn phương pháp
+### 8.2. Method selection matrix
 
-| Rủi ro hoặc thuộc tính | Phân tích tĩnh | Kiểm thử động | Runtime verification / giám sát |
+| Risk or property | Static analysis | Dynamic testing | Runtime verification / monitoring |
 | --- | --- | --- | --- |
-| Null dereference hoặc lỗi kiểu | Type analysis, nullability rule | Test dữ liệu null và biên | Theo dõi exception trong môi trường chạy |
-| Injection | Taint analysis, SAST | Payload kiểm thử an toàn trên môi trường được phép | Theo dõi request bất thường và lỗi bảo mật |
-| Quyền truy cập | Review policy và đường gọi authorization | Kiểm thử theo vai trò và chủ sở hữu dữ liệu | Audit event, cảnh báo truy cập bất thường |
-| Giao dịch lặp | Review transaction/idempotency logic | Gửi request hoặc callback lặp, kiểm tra trạng thái cuối | Monitor số giao dịch trùng và đối soát |
-| Hiệu năng | Phân tích độ phức tạp, truy vấn đáng ngờ | Load/stress/soak test | Theo dõi latency, throughput và saturation |
-| Phục hồi | Review retry, timeout và state transition | Fault injection, restart, network failure | Theo dõi thời gian phục hồi và lỗi kéo dài |
-| Dependency có lỗ hổng | SCA và kiểm tra phiên bản | Kiểm thử tích hợp hoặc xác minh bản vá trong môi trường phù hợp | Theo dõi inventory, cảnh báo lỗ hổng mới và phiên bản triển khai |
+| Null dereference or type errors | Type analysis, nullability rules | Null and boundary data tests | Monitor exceptions in runtime environments |
+| Injection | Taint analysis, SAST | Safe test payloads in authorized environments | Monitor unusual requests and security errors |
+| Access permissions | Review policies and authorization call paths | Test by role and data owner | Audit events, alerts on unusual access |
+| Duplicate transactions | Review transaction/idempotency logic | Send repeated requests/callbacks, check final state | Monitor duplicate transaction counts and reconciliation |
+| Performance | Complexity analysis, suspicious queries | Load/stress/soak tests | Monitor latency, throughput, and saturation |
+| Recovery | Review retries, timeouts, and state transitions | Fault injection, restarts, network failures | Monitor recovery times and prolonged errors |
+| Vulnerable dependencies | SCA and version checks | Integration tests or patch verification in suitable environment | Monitor inventory, new vulnerability alerts, and deployed versions |
 
-Không phải mọi hàng đều cần đủ ba cột. Hãy chọn cách tiếp cận theo loại lỗi, mức rủi ro, khả năng quan sát và chi phí kiểm chứng.
+Not every row needs all three columns. Choose approaches by defect class, risk level, observability, and verification cost.
 
-### 8.3. Đặt static analysis vào pipeline
+### 8.3. Placing static analysis in the pipeline
 
-Một pipeline tham khảo:
+A reference pipeline:
 
 ~~~mermaid
 flowchart TD
     SRC["Commit / pull request"] --> PRE["Format, lint, type check"]
     PRE --> SA["Static analysis, SAST, SCA, secret scan"]
-    SA --> REVIEW["Review finding và ngoại lệ"]
+    SA --> REVIEW["Review findings and exceptions"]
     REVIEW --> BUILD["Build artifact"]
-    BUILD --> TEST["Unit và component test"]
-    TEST --> INT["Contract và integration test"]
-    INT --> SYS["System, security và performance test theo rủi ro"]
-    SYS --> GATE{"Quality gate đạt?"}
-    GATE -->|"Không"| FIX["Sửa lỗi hoặc bổ sung bằng chứng"]
+    BUILD --> TEST["Unit and component tests"]
+    TEST --> INT["Contract and integration tests"]
+    INT --> SYS["Risk-based system, security, and performance tests"]
+    SYS --> GATE{"Quality gate passed?"}
+    GATE -->|"No"| FIX["Fix defect or add evidence"]
     FIX --> SRC
-    GATE -->|"Có"| DEPLOY["Triển khai có kiểm soát"]
-    DEPLOY --> MON["Runtime monitor và telemetry"]
-    MON --> FEEDBACK["Sự cố, cảnh báo và phản hồi"]
+    GATE -->|"Yes"| DEPLOY["Controlled deployment"]
+    DEPLOY --> MON["Runtime monitors and telemetry"]
+    MON --> FEEDBACK["Incidents, alerts, and feedback"]
     FEEDBACK --> SRC
 ~~~
 
-Pipeline cần công bố trạng thái phân tích, thời điểm scan, commit, phiên bản rule và phạm vi tài sản. Nếu một phần không được phân tích, báo cáo phải nêu rõ để người đọc không nhầm “không có finding” với “đã kiểm tra toàn bộ”.
+Pipelines must publish analysis status, scan timestamp, commit, rule version, and asset scope. If any portion was not analyzed, reports must state so clearly so readers do not confuse "zero findings" with "fully inspected."
 
-### 8.4. Thiết kế runtime monitor
+### 8.4. Designing runtime monitors
 
-Một monitor hữu ích cần:
+A useful monitor needs:
 
-- Thuộc tính cần kiểm tra được định nghĩa rõ, ví dụ trạng thái đơn hàng không thể chuyển từ đã hủy sang đã thanh toán.
-- Sự kiện đầu vào có schema và định danh giao dịch.
-- Thứ tự hoặc cửa sổ thời gian cần quan sát được quy định.
-- Hành động khi vi phạm được xác định: log, alert, chặn thao tác hoặc tạo incident.
-- Cơ chế xử lý dữ liệu thiếu, trễ, trùng và sai thứ tự.
-- Giới hạn tác động và chi phí của việc thu thập telemetry.
+- Clearly defined properties to check, e.g., an order cannot transition from canceled to paid.
+- Input events with schemas and transaction identifiers.
+- Specified ordering or time windows to observe.
+- Defined actions on violation: log, alert, block action, or create incident.
+- Handling for missing, delayed, duplicate, and out-of-order data.
+- Bounded impact and cost of collecting telemetry.
 
-Monitor chỉ có thể xác nhận những gì nó quan sát được. Nếu event bị mất trước khi tới monitor, kết quả “không thấy vi phạm” không chứng minh bất biến luôn được bảo toàn. Cần đánh giá độ đầy đủ của nguồn sự kiện và cơ chế đối soát.
+Monitors can only confirm what they observe. If events are lost before reaching the monitor, "no violations seen" does not prove invariants always held. Evaluate event source completeness and reconciliation mechanisms.
 
-## 9. Đánh giá chất lượng và giới hạn của bằng chứng
+## 9. Assessing Evidence Quality and Limitations
 
-### 9.1. Đọc báo cáo static analysis đúng cách
+### 9.1. Reading static analysis reports properly
 
-Khi nhận báo cáo, hãy kiểm tra:
+When receiving a report, verify:
 
-1. Commit hoặc artifact nào đã được phân tích?
-2. Những thư mục, ngôn ngữ, module và dependency nào nằm trong phạm vi?
-3. Công cụ và rule set phiên bản nào được sử dụng?
-4. Scan có hoàn tất hay bị giới hạn thời gian/tài nguyên?
-5. Có file, generated code, binary hoặc module nào bị bỏ qua?
-6. Finding có severity, confidence và đường dữ liệu cụ thể không?
-7. Ngoại lệ cũ còn hiệu lực và có đúng phạm vi không?
+1. Which commit or artifact was analyzed?
+2. Which folders, languages, modules, and dependencies were in scope?
+3. Which tool and rule set versions were used?
+4. Did the scan complete or hit time/resource limits?
+5. Were any files, generated code, binaries, or modules skipped?
+6. Do findings have severity, confidence, and concrete data paths?
+7. Are prior exceptions still valid and properly scoped?
 
-Một báo cáo cần có metadata đủ để tái lập. Nếu thay đổi code sau scan, cần xác định phần nào phải phân tích lại.
+Reports need enough metadata to reproduce. If code changes after scanning, identify what must be re-analyzed.
 
-### 9.2. Đánh giá kiểm thử động và runtime verification
+### 9.2. Evaluating dynamic testing and runtime verification
 
-Với kiểm thử động, cần ghi:
+For dynamic testing, record:
 
-- Phiên bản phần mềm, môi trường, cấu hình và dữ liệu.
-- Kịch bản, điều kiện trước/sau và test oracle.
-- Phạm vi đầu vào, tải, vai trò và phụ thuộc đã sử dụng.
-- Kết quả, log, trace và lý do thất bại.
-- Những đường đi hoặc điều kiện chưa được kiểm tra.
+- Software version, environment, configuration, and data.
+- Scenarios, pre/post conditions, and test oracles.
+- Range of inputs, load, roles, and dependencies used.
+- Results, logs, traces, and failure reasons.
+- Paths or conditions not yet tested.
 
-Với runtime verification, bổ sung:
+For runtime verification, also record:
 
-- Nguồn sự kiện và mức độ đầy đủ của dữ liệu.
-- Cách xử lý event trễ, mất hoặc trùng.
-- Phiên bản monitor và thuộc tính được kiểm tra.
-- Cửa sổ quan sát và điều kiện cảnh báo.
-- Tác động hiệu năng và cách xử lý khi monitor không sẵn sàng.
+- Event sources and data completeness.
+- Handling of late, lost, or duplicate events.
+- Monitor version and checked properties.
+- Observation windows and alert conditions.
+- Performance impact and handling when the monitor is unavailable.
 
-### 9.3. Không suy rộng quá mức
+### 9.3. Avoiding overgeneralization
 
-Các kết luận sau là quá mức nếu không có bằng chứng tương ứng:
+The following claims go too far without matching evidence:
 
-- “Không có cảnh báo SAST nên ứng dụng an toàn.”
-- “Tất cả test đã pass nên không còn lỗi.”
-- “Không có alert nên hệ thống không vi phạm bất biến.”
-- “Đã scan repository nên mọi dependency và cấu hình triển khai đều được kiểm tra.”
+- "Zero SAST alerts means the application is secure."
+- "All tests passed so no bugs remain."
+- "Zero alerts means the system never violates invariants."
+- "We scanned the repository so all dependencies and deployment configs are verified."
 
-Thay vào đó, báo cáo nên nêu rõ: phương pháp nào đã dùng, phạm vi nào đã kiểm tra, điều kiện nào đã quan sát, finding nào được xử lý và khoảng trống nào còn lại.
+Instead, reports should clearly state which methods were used, what scope was checked, which conditions were observed, which findings were resolved, and what gaps remain.
 
-## 10. Các quyết định thực tế khi nguồn lực có hạn
+## 10. Practical Decisions Under Resource Constraints
 
-Không cần chạy mọi công cụ trên mọi thay đổi với cùng độ sâu. Có thể phân tầng theo rủi ro:
+Not every tool needs to run at the same depth on every change. Tier by risk:
 
-- **Mỗi pull request:** formatter, lint, type check, static analysis nhanh, secret scan và kiểm thử thành phần liên quan.
-- **Theo nhánh tích hợp hoặc lịch:** SAST/SCA sâu hơn, contract test, integration test và kiểm tra cấu hình toàn diện.
-- **Trước phát hành:** kiểm thử hệ thống, bảo mật, hiệu năng, phục hồi và xác nhận các finding nghiêm trọng.
-- **Sau triển khai:** runtime monitor, telemetry, canary và đối soát các thuộc tính nghiệp vụ quan trọng.
+- **Every pull request:** formatter, lint, type check, fast static analysis, secret scan, and related component tests.
+- **Integration branch or scheduled:** deeper SAST/SCA, contract tests, integration tests, and comprehensive config checks.
+- **Pre-release:** system, security, performance, and recovery tests, plus verifying critical findings.
+- **Post-deployment:** runtime monitors, telemetry, canary checks, and reconciliation of key business properties.
 
-Việc phân tầng phải dựa trên thời gian phản hồi và mức độ rủi ro. Không trì hoãn một kiểm tra bắt buộc hoặc rủi ro nghiêm trọng chỉ để pipeline nhanh hơn.
+Tiering must rely on feedback time and risk level. Never delay a mandatory check or critical risk merely to speed up the pipeline.
 
-Khi một finding bị hoãn hoặc miễn trừ, cần ghi:
+When a finding is deferred or exempted, record:
 
-- Lý do và bằng chứng hỗ trợ quyết định.
-- Phạm vi code, dịch vụ hoặc môi trường chịu ảnh hưởng.
-- Tác động nếu đánh giá sai.
-- Biện pháp giảm thiểu tạm thời.
-- Người phê duyệt và thời hạn xem xét lại.
+- Rationale and evidence supporting the decision.
+- Affected code, service, or environment scope.
+- Impact if the assessment is wrong.
+- Interim mitigation measures.
+- Approver and review deadline.
 
-## 11. Checklist đánh giá giới hạn và chọn kiểm chứng khi chạy
+## 11. Checklist for Evaluating Limits and Selecting Runtime Verification
 
-- [ ] Đã xác định static analyzer kiểm tra loại tài sản và ngôn ngữ nào.
-- [ ] Đã kiểm tra scan có hoàn tất và phạm vi nào bị bỏ qua.
-- [ ] Đã hiểu giả định và giới hạn của rule hoặc mô hình phân tích.
-- [ ] Finding được phân loại theo bằng chứng, không chỉ dựa vào severity.
-- [ ] Có quy trình xử lý false positive và theo dõi false negative qua sự cố thực tế.
-- [ ] Các rủi ro phụ thuộc dữ liệu, cấu hình, quyền, thời gian và concurrency có kiểm chứng runtime phù hợp.
-- [ ] Test oracle xác định kết quả đúng ở mức nghiệp vụ và kỹ thuật.
-- [ ] Môi trường, dữ liệu và dependency của lần chạy được ghi nhận.
-- [ ] Runtime monitor có thuộc tính, nguồn sự kiện, cửa sổ quan sát và hành động rõ ràng.
-- [ ] Đã đánh giá khả năng mất, trễ hoặc trùng sự kiện quan sát.
-- [ ] Kết quả tĩnh và động được liên kết với cùng yêu cầu, rủi ro và phiên bản.
-- [ ] Báo cáo nêu rõ giới hạn bằng chứng và rủi ro còn lại.
-- [ ] Ngoại lệ có chủ sở hữu, biện pháp giảm thiểu và thời hạn xem xét.
+- [ ] Identified which asset types and languages the static analyzer checks.
+- [ ] Checked whether the scan completed and which scope was skipped.
+- [ ] Understood assumptions and limits of rules or analysis models.
+- [ ] Triaged findings by evidence, not just severity.
+- [ ] Maintained a workflow for false positives and tracking false negatives via real incidents.
+- [ ] Provided appropriate runtime verification for risks tied to data, configuration, permissions, timing, and concurrency.
+- [ ] Test oracles define right outcomes at business and technical levels.
+- [ ] Recorded environment, data, and dependencies of execution runs.
+- [ ] Runtime monitors define clear properties, event sources, observation windows, and actions.
+- [ ] Evaluated risks of lost, delayed, or duplicate observed events.
+- [ ] Linked static and dynamic results to the same requirements, risks, and versions.
+- [ ] Reports state evidence limits and residual risks clearly.
+- [ ] Exceptions have owners, mitigations, and review deadlines.
 
-Phân tích tĩnh giúp phát hiện sớm nhiều vấn đề trong mã và mô hình chương trình; kiểm chứng khi chạy cho biết hành vi thực tế dưới các điều kiện đã quan sát. Khi hiểu đúng giới hạn của từng nguồn và chọn cách kết hợp theo rủi ro, nhóm có thể đưa ra kết luận chính xác hơn, giảm lỗi lọt và giải thích rõ mức độ tin cậy của quyết định phát hành.
+Static analysis catches many issues early in code and program models; runtime verification reveals actual behavior under observed conditions. When teams accurately understand the limits of each source and combine them by risk, they reach more accurate conclusions, reduce escaped defects, and clearly explain confidence in release decisions.

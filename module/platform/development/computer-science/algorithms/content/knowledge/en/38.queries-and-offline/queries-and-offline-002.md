@@ -1,35 +1,35 @@
-# Tổng tiền tố cho dữ liệu tĩnh và giới hạn khi cập nhật
+# Prefix Sums for Static Data and Limitations Under Updates
 
-**Tổng tiền tố (prefix sum)** là một kỹ thuật tiền xử lý rất mạnh khi có **nhiều truy vấn tổng trên cùng một dãy không thay đổi**. Thay vì cộng lại từng đoạn cho mỗi truy vấn, ta cộng dồn trước một lần rồi trả lời mỗi đoạn bằng **hiệu của hai tổng tiền tố**.
+**Prefix sum** is a powerful preprocessing technique when there are **many sum queries on the same unchanging sequence**. Instead of summing each range repeatedly for every query, we accumulate totals once beforehand and answer each range using the **difference of two prefix sums**.
 
-Tuy nhiên, **O(1) cho một truy vấn không có nghĩa O(1) cho mọi thao tác**. Khi một phần tử được sửa, những tiền tố chứa phần tử đó đều đổi; nếu duy trì nguyên một mảng prefix thông thường, ta có thể phải cập nhật **Θ(n)** ô. Đó là ranh giới quan trọng giữa bài toán **tĩnh (static)** và bài toán **động (dynamic)**.
+However, **O(1) per query does not mean O(1) for every operation**. When an element is modified, all prefixes containing that element change; if you maintain a plain prefix array directly, you may have to update **Θ(n)** cells. That is the critical boundary between **static** and **dynamic** problems.
 
-Bài thuộc nhóm **Truy vấn và ngoại tuyến**, làm rõ bốn tình huống:
+This lesson belongs to **Queries and Offline**, clarifying four situations:
 
-1. **Không có cập nhật:** xây prefix O(n), truy vấn tổng đoạn O(1).
-2. **Có nhiều cập nhật đoạn nhưng chỉ cần kết quả sau cùng:** dùng **mảng hiệu (difference array)**, thêm mỗi đoạn O(1), khôi phục toàn bộ dữ liệu O(n).
-3. **Có truy vấn xen kẽ sửa một điểm:** dùng **Fenwick tree / Binary Indexed Tree** hoặc segment tree để hỗ trợ O(log n) mỗi thao tác theo mô hình chuẩn.
-4. **Có sửa đoạn và truy vấn tổng đoạn xen kẽ:** cân nhắc lazy segment tree, hai Fenwick tree với biến đổi thích hợp hoặc kỹ thuật khác.
+1. **No updates:** build prefix in O(n), answer range sum queries in O(1).
+2. **Many range updates, only final result needed:** use a **difference array**, adding each range in O(1) and reconstructing all data in O(n).
+3. **Queries interleaved with point updates:** use a **Fenwick tree / Binary Indexed Tree** or segment tree to support O(log n) per operation in the standard model.
+4. **Interleaved range updates and range sum queries:** consider a lazy segment tree, two Fenwick trees with an appropriate transformation, or other techniques.
 
-Bài trình bày công thức 1D/2D, chứng minh đúng, cách chọn chỉ số, overflow, snapshot dữ liệu, truy vấn rỗng, mảng có số âm, tính đơn điệu chỉ khi dữ liệu không âm, đánh đổi thời gian–bộ nhớ, ví dụ có đáp án, mã **Java 17+ độc lập**, kiểm thử bằng oracle chậm nhưng dễ kiểm chứng và những lỗi thường gặp.
+The lesson covers 1D/2D formulas, correctness proofs, indexing choices, overflow, data snapshots, empty queries, arrays with negative numbers, monotonicity holding only for nonnegative data, time–memory trade-offs, worked examples with answers, standalone **Java 17+** code, testing with slow-but-verifiable oracles, and common mistakes.
 
-## 1. Bài toán cơ sở: nhiều tổng đoạn trên một dãy
+## 1. Base problem: many range sums on one sequence
 
-Cho dãy số nguyên:
+Given an integer sequence:
 
 **a[0], a[1], ..., a[n−1]**.
 
-Truy vấn hỏi tổng của các phần tử trong đoạn, ví dụ:
+Queries ask for the sum of elements in a range, for example:
 
 **sum(l,r)=a[l]+a[l+1]+...+a[r−1]**.
 
-Bài dùng quy ước **đoạn nửa mở [l,r)**:
+This lesson uses the **half-open range convention [l,r)**:
 
 **0≤l≤r≤n**.
 
-Đoạn này có **r−l phần tử**. Khi l=r, tổng đoạn rỗng bằng 0.
+This range has **r−l elements**. When l=r, the empty range sum is 0.
 
-Ví dụ:
+Example:
 
 ~~~text
 a = [3, -2, 5, 7, 0, -4]
@@ -41,23 +41,23 @@ sum[0,6) = 3 - 2 + 5 + 7 + 0 - 4 = 9
 sum[3,3) = 0
 ~~~
 
-Nếu mỗi truy vấn dùng vòng lặp từ l đến r−1 thì chi phí **O(r−l)**, trường hợp xấu **O(n)**. Với q truy vấn có thể mất **O(qn)** thời gian.
+If each query loops from l to r−1, the cost is **O(r−l)**, worst case **O(n)**. With q queries, this can take **O(qn)** time.
 
-Nếu dữ liệu **không cập nhật**, ta có thể tiền xử lý một mảng prefix rồi giảm mỗi truy vấn thành **O(1)**.
+If the data has **no updates**, we can preprocess a prefix array and reduce every query to **O(1)**.
 
-## 2. Định nghĩa tổng tiền tố với phần tử 0 giả
+## 2. Defining prefix sums with a dummy 0 element
 
-Cách cài đặt ít lỗi nhất thường là một mảng **P có n+1 phần tử**:
+The least error-prone implementation is typically an **array P of n+1 elements**:
 
 **P[0]=0**.
 
-**P[i+1]=P[i]+a[i]**, với **0≤i<n**.
+**P[i+1]=P[i]+a[i]**, for **0≤i<n**.
 
-Ý nghĩa:
+Meaning:
 
-**P[k]=tổng của k phần tử đầu tiên**, tức **a[0]+...+a[k−1]**.
+**P[k] = sum of the first k elements**, i.e., **a[0]+...+a[k−1]**.
 
-Mảng mẫu:
+Sample array:
 
 ~~~text
 Index i:       0   1   2   3   4   5
@@ -67,140 +67,140 @@ Index k:   0   1   2   3   4   5   6
 P[k]:      0   3   1   6  13  13   9
 ~~~
 
-Từ định nghĩa, tổng đoạn [l,r) là:
+From the definition, the range sum [l,r) is:
 
 **sum(l,r)=P[r]−P[l]**.
 
-Ví dụ:
+Examples:
 
 - [1,5): P[5]−P[1]=13−3=**10**.
 - [2,5): P[5]−P[2]=13−1=**12**.
 - [0,6): P[6]−P[0]=9−0=**9**.
 - [3,3): P[3]−P[3]=**0**.
 
-### Vì sao có P[0]=0?
+### Why have P[0]=0?
 
-Phần tử 0 giả là **tổng của đoạn rỗng đầu dãy**. Nhờ nó, đoạn bắt đầu từ vị trí 0 cũng dùng đúng công thức, không cần một nhánh xử lý đặc biệt.
+The dummy 0 element is the **sum of the empty prefix**. Thanks to it, ranges starting at index 0 use the exact same formula without a special-case branch.
 
-Cách này tương thích tốt với Java vì array index bắt đầu từ 0 trong khi số phần tử đầu dãy có thể biểu diễn bằng chỉ số k của P.
+This fits Java well because array indices start at 0 while the count of leading elements can be represented by P's index k.
 
-## 3. Chứng minh công thức đoạn bằng phép triệt tiêu
+## 3. Proving the range formula by cancellation
 
-Ta viết:
+We write:
 
 **P[r]=a[0]+...+a[l−1]+a[l]+...+a[r−1]**.
 
-Trong khi:
+While:
 
 **P[l]=a[0]+...+a[l−1]**.
 
-Trừ hai vế:
+Subtracting both sides:
 
 **P[r]−P[l]=a[l]+...+a[r−1]**.
 
-Đây chính là tổng đoạn [l,r).
+This is precisely the sum of `[l,r)`.
 
-Khi l=r, hai tổng giống nhau nên hiệu bằng 0. Khi l=0, P[0]=0 nên công thức vẫn đúng.
+When l=r, the two sums are identical, so the difference is 0. When l=0, P[0]=0 so the formula still holds.
 
-### Bất biến xây dựng prefix
+### Prefix construction invariant
 
-Sau khi tính xong P[i], giá trị đó phải là tổng của **đúng i phần tử đầu**.
+After computing P[i], its value must equal the sum of **exactly the first i elements**.
 
-Cơ sở: P[0]=0 là tổng của 0 phần tử.
+Base case: P[0]=0 is the sum of 0 elements.
 
-Bước quy nạp: giả sử P[i] là tổng i phần tử đầu; cộng a[i] tạo P[i+1], tổng i+1 phần tử đầu.
+Inductive step: assume P[i] is the sum of the first i elements; adding a[i] yields P[i+1], the sum of the first i+1 elements.
 
-Suy ra mọi P[k] đúng; công thức đoạn theo phép triệt tiêu cũng đúng.
+Hence every P[k] is correct; the range cancellation formula is also correct.
 
-**Điều kiện thiết yếu:** dữ liệu a mà P đại diện **không bị thay đổi giữa lúc xây dựng và lúc truy vấn**, hoặc P phải được cập nhật đồng bộ theo các thay đổi đó.
+**Essential condition:** the data `a` that P represents **is not modified between construction and querying**, or P must be updated synchronously with those modifications.
 
-## 4. Đoạn đóng [l,r] và đoạn nửa mở [l,r)
+## 4. Closed ranges [l,r] and half-open ranges [l,r)
 
-Hai kiểu chỉ số đều thường xuất hiện trong đề bài:
+Both indexing styles commonly appear in problem statements:
 
-**Nửa mở [l,r):** gồm l,l+1,...,r−1.
+**Half-open [l,r):** includes l,l+1,...,r−1.
 
-**Đóng [l,r]:** gồm l,l+1,...,r.
+**Closed [l,r]:** includes l,l+1,...,r.
 
-Với mảng P kiểu n+1 của bài:
+With our n+1 prefix array P:
 
 **sumHalfOpen(l,r)=P[r]−P[l]**, 0≤l≤r≤n.
 
 **sumInclusive(l,r)=P[r+1]−P[l]**, 0≤l≤r<n.
 
-Ví dụ:
+Example:
 
-- [2,4] có phần tử tại chỉ số 2,3,4.
-- Tổng =5+7+0=12.
-- Viết theo nửa mở thành **[2,5)**.
+- [2,4] contains elements at indices 2,3,4.
+- Sum =5+7+0=12.
+- Written half-open as **[2,5)**.
 
-### Các lỗi off-by-one
+### Off-by-one bugs
 
-- Dùng P[r]−P[l] cho yêu cầu **[l,r]** sẽ bỏ a[r].
-- Dùng P[r+1]−P[l] cho yêu cầu **[l,r)** sẽ cộng thừa a[r] (và có thể vượt n).
-- Khi r=n−1, truy vấn đóng cần P[n], hoàn toàn hợp lệ vì P có n+1 ô.
-- Với đoạn nửa mở [n,n), tổng rỗng bằng 0; với đoạn đóng [n,n], chỉ số phần tử là không hợp lệ.
+- Using P[r]−P[l] for a **[l,r]** request drops a[r].
+- Using P[r+1]−P[l] for a **[l,r)** request over-adds a[r] (and may go past n).
+- When r=n−1, a closed query needs P[n], which is completely valid because P has n+1 slots.
+- For half-open [n,n), the empty sum is 0; for closed [n,n], the element index is invalid.
 
-**Nên chuẩn hóa tất cả API nội bộ về [l,r)**, và chỉ chuyển đổi tại nơi nhận đề bài nếu cần.
+**Standardize all internal APIs to [l,r)**, and convert only at the problem-input boundary if needed.
 
-## 5. Độ phức tạp của mảng tổng tiền tố tĩnh
+## 5. Complexity of static prefix sum arrays
 
-Giả sử n phần tử và q truy vấn:
+Suppose n elements and q queries:
 
-| Cách giải | Tiền xử lý | Một truy vấn [l,r) | Bộ nhớ phụ | Tổng với q truy vấn |
+| Approach | Preprocessing | One query [l,r) | Extra memory | Total for q queries |
 | --- | ---: | ---: | ---: | ---: |
-| Cộng trực tiếp | O(1) | O(r−l), xấu nhất O(n) | O(1) | O(qn) xấu nhất |
+| Direct summation | O(1) | O(r−l), worst O(n) | O(1) | O(qn) worst case |
 | Prefix sum | **O(n)** | **O(1)** | **O(n)** | **O(n+q)** |
 
-Phép tính P[i+1]=P[i]+a[i] chạy một vòng n bước. Mỗi truy vấn chỉ cần hai lần đọc P và một phép trừ.
+Computing P[i+1]=P[i]+a[i] runs a single loop of n steps. Each query requires only two reads from P and one subtraction.
 
-### O(1) phụ thuộc mô hình số học
+### O(1) depends on the arithmetic model
 
-Nếu lưu tổng bằng **long** và các phép cộng/trừ long được coi là O(1) trên word-RAM, công thức có chi phí O(1).
+If sums are stored in **`long`** and `long` additions/subtractions are treated as O(1) on word-RAM, the formula costs O(1).
 
-Nếu giá trị là số nguyên tùy ý có hàng triệu bit, các phép BigInteger.add/subtract có chi phí theo **độ dài bit**, nên không được nói O(1) tuyệt đối mà không nêu mô hình.
+If values are arbitrary-precision integers with millions of bits, `BigInteger.add`/`subtract` operations cost proportional to **bit length**, so do not claim unconditional O(1) without stating the model.
 
-### Chi phí thiết lập có đáng không?
+### Is the setup cost worth it?
 
-Với chỉ một truy vấn đoạn dài 3 phần tử, cộng trực tiếp thường đơn giản hơn xây O(n) prefix. Prefix đặc biệt phù hợp khi **nhiều lần hỏi tổng đoạn khác nhau trên cùng dữ liệu tĩnh**.
+With just one query on a 3-element range, direct summation is usually simpler than building an O(n) prefix. Prefix sums shine when **repeatedly querying different range sums on the same static data**.
 
-## 6. Tại sao số âm không làm sai prefix sum?
+## 6. Why don't negative numbers break prefix sums?
 
-Prefix sum dùng **tính kết hợp của phép cộng** và phép trừ để loại đoạn đầu. Nó **không yêu cầu a[i]≥0**.
+Prefix sums rely on the **associativity of addition** and subtraction to cancel the leading segment. They **do not require a[i]≥0**.
 
-Ví dụ:
+Example:
 
 ~~~text
 a = [3, -2, 5, 7, 0, -4]
 P = [0, 3, 1, 6, 13, 13, 9]
 ~~~
 
-P không đơn điệu: từ 3 xuống 1, rồi từ 13 xuống 9. Nhưng mọi truy vấn P[r]−P[l] vẫn đúng.
+P is not monotone: it drops from 3 to 1, and from 13 to 9. Yet every query P[r]−P[l] remains exact.
 
-**Phân biệt hai ý:**
+**Distinguish two facts:**
 
-- **Tính đúng của tổng đoạn:** hoạt động với số âm và số dương.
-- **Dùng binary search trên P:** chỉ phù hợp khi đã có giả thiết về **tính đơn điệu** của P, ví dụ mọi a[i] không âm.
+- **Correctness of range sums:** works with both negative and positive numbers.
+- **Binary searching on P:** is only valid when **monotonicity** of P is assumed/guaranteed, e.g., every a[i] is nonnegative.
 
-Không được suy từ việc prefix sum luôn tính đúng tổng mà kết luận có thể áp dụng lower_bound trên prefix của bất kỳ mảng số âm.
+Do not infer from "prefix sums always compute sums correctly" that you can apply `lower_bound` on prefixes of an arbitrary array with negative numbers.
 
-## 7. Overflow: dùng long khi phần tử là int
+## 7. Overflow: use `long` when elements are `int`
 
-Nếu phần tử là int 32-bit, tổng nhiều phần tử có thể vượt miền **Integer.MIN_VALUE..Integer.MAX_VALUE**.
+If elements are 32-bit `int`, the sum of many elements can exceed **Integer.MIN_VALUE..Integer.MAX_VALUE**.
 
-Ví dụ:
+Example:
 
 **a=[2_000_000_000,2_000_000_000]**.
 
-Tổng toán học là:
+The mathematical sum is:
 
-**4_000_000_000**, vượt Integer.MAX_VALUE.
+**4_000_000_000**, exceeding `Integer.MAX_VALUE`.
 
-Nếu dùng mảng prefix int, phép cộng tràn có thể làm giá trị đổi dấu. Dù một số phép trừ modulo 2³² có trường hợp tình cờ cho phần dư đúng, nó không đáp ứng hợp đồng tính tổng nguyên chính xác.
+If an `int` prefix array is used, addition overflow can flip the sign. Even if some modulo-2³² subtractions happen by chance to yield the right residue, they do not satisfy the exact integer sum contract.
 
-### Quy tắc Java
+### Java rule
 
-Dùng:
+Use:
 
 ~~~java
 long[] prefix = new long[n + 1];
@@ -210,334 +210,334 @@ for (int i = 0; i < n; i++) {
 }
 ~~~
 
-Nếu chỉ chứa n phần tử int và mảng Java có kích thước hợp lệ, tổng của n giá trị int nằm trong miền long cho các kích thước khả thi; còn các bài có giá trị ban đầu dạng long hoặc thực hiện nhiều cập nhật long lớn vẫn có thể tràn long.
+With only n `int` elements and a valid Java array size, the sum of n `int` values fits within `long` for feasible sizes; however, problems starting with `long` values or performing many large `long` updates can still overflow `long`.
 
-Khi cần bảo đảm số nguyên không giới hạn, cân nhắc **BigInteger**, đồng thời ghi rõ chi phí phép toán theo bit.
+When unbounded integers are required, consider **`BigInteger`**, while explicitly noting bit-length operation costs.
 
-### Tràn trước khi ép kiểu
+### Overflowing before casting
 
-Sai:
+Wrong:
 
 ~~~java
 long sum = a[i] + a[j];
 ~~~
 
-Hai toán hạng int được cộng ở kiểu int **trước**, sau đó mới chuyển kết quả (có thể đã tràn) sang long.
+Both `int` operands are added in `int` **first**, and only then is the (possibly overflowed) result converted to `long`.
 
-Đúng:
+Right:
 
 ~~~java
 long sum = (long) a[i] + a[j];
 ~~~
 
-Trong code prefix, biểu thức prefix[i]+a[i] đã có toán hạng prefix[i] kiểu long, nên Java tự nâng phần tử int lên long trước phép cộng.
+In the prefix code, `prefix[i]+a[i]` already has `prefix[i]` of type `long`, so Java automatically widens `a[i]` to `long` before adding.
 
-## 8. Prefix sum là một snapshot, không phải view tự động cập nhật
+## 8. A prefix sum is a snapshot, not an auto-updating view
 
-Giả sử ta xây:
+Suppose we build:
 
 ~~~text
 a = [3, -2, 5, 7, 0, -4]
 P = [0, 3, 1, 6, 13, 13, 9]
 ~~~
 
-Rồi sửa a[2] từ 5 thành 10.
+Then change `a[2]` from 5 to 10.
 
-Dữ liệu mới:
+New data:
 
 ~~~text
 a' = [3, -2, 10, 7, 0, -4]
 ~~~
 
-Đoạn [1,5) mới có tổng:
+The new range [1,5) has sum:
 
 **−2+10+7+0=15**.
 
-Nhưng P cũ vẫn cho:
+But the old P still gives:
 
 **P[5]−P[1]=13−3=10**.
 
-Đây không phải lỗi công thức. **P là tiền tố của một phiên bản dữ liệu khác**.
+This is not a formula bug. **P is the prefix of a different data version**.
 
-### Thiết kế an toàn
+### Safe design
 
-Có hai kiểu giao diện:
+There are two interface styles:
 
-- **Snapshot immutable:** đối tượng prefix được tạo từ dữ liệu gốc và không tự thay đổi. Khi dữ liệu cập nhật, tạo đối tượng mới.
-- **Mutable index:** chủ động duy trì cấu trúc dữ liệu mỗi khi thay đổi, chẳng hạn Fenwick tree hoặc segment tree.
+- **Immutable snapshot:** the prefix object is built from original data and does not change. When data updates, create a new object.
+- **Mutable index:** actively maintain a data structure on every change, such as a Fenwick tree or segment tree.
 
-Không nên xây P rồi để mã bên ngoài thay đổi a và vẫn tuyên bố P phản ánh trạng thái mới.
+Never build P, allow external code to mutate `a`, and still claim P reflects the new state.
 
-## 9. Một cập nhật điểm ảnh hưởng những tiền tố nào?
+## 9. Which prefixes does a point update affect?
 
-Giả sử a[p] tăng thêm Δ:
+Suppose `a[p]` increases by Δ:
 
 **a'[p]=a[p]+Δ**.
 
-Với k≤p, tổng của k phần tử đầu không chứa a[p], nên:
+For k≤p, the sum of the first k elements does not contain a[p], so:
 
 **P'[k]=P[k]**.
 
-Với k≥p+1, tổng tiền tố có chứa a[p], nên:
+For k≥p+1, the prefix sum includes a[p], so:
 
 **P'[k]=P[k]+Δ**.
 
-Vậy **toàn bộ các ô P[p+1],...,P[n]** phải đổi.
+Hence **all cells P[p+1],...,P[n]** must change.
 
-Số ô chịu ảnh hưởng:
+Number of affected cells:
 
 **n−p**.
 
-Nếu p=0, có n ô cần thay. Nếu p=n−1, chỉ cần đổi P[n].
+If p=0, n cells must change. If p=n−1, only P[n] changes.
 
-### Hệ quả chi phí
+### Cost consequences
 
-- **Một cập nhật điểm p với mảng prefix thuần túy:** O(n−p), xấu nhất Θ(n).
-- **Một truy vấn đoạn sau khi đã cập nhật toàn bộ P đúng:** O(1).
-- **Xây lại nguyên P từ a:** O(n), dễ triển khai nhưng có thể làm nhiều việc không cần thiết so với cập nhật suffix.
+- **One point update p on a plain prefix array:** O(n−p), worst case Θ(n).
+- **One range query after all of P is properly updated:** O(1).
+- **Rebuilding all of P from a:** O(n), easy to implement though potentially doing unnecessary work compared to updating the suffix.
 
-**Đánh đổi:** prefix sum cố định ưu tiên truy vấn, không ưu tiên sửa đổi xen kẽ.
+**Trade-off:** a fixed prefix sum prioritizes queries, not interleaved modifications.
 
-### Khi nào O(n) cập nhật vẫn chấp nhận được?
+### When is O(n) update still acceptable?
 
-Nếu dữ liệu được sửa hiếm, ví dụ một lần mỗi ngày nhưng cần phục vụ hàng triệu truy vấn giữa hai lần sửa, xây lại prefix một lần O(n) có thể là kiến trúc hợp lý.
+If data is modified rarely—say once a day—yet must serve millions of queries between modifications, rebuilding the prefix once in O(n) can be a sensible architecture.
 
-Không phải lúc nào thay bằng cấu trúc động cũng tốt hơn trên thực tế.
+Switching to a dynamic structure is not always faster in practice.
 
-## 10. Chi phí khi có q truy vấn và u cập nhật
+## 10. Cost with q queries and u updates
 
-Với n phần tử, q truy vấn tổng đoạn và u lần cập nhật điểm:
+With n elements, q range sum queries, and u point updates:
 
-**Cách 1 — Prefix materialized, cập nhật suffix:**
+**Approach 1 — Materialized prefix, suffix update:**
 
-- Xây ban đầu O(n).
-- Mỗi update O(n) worst-case.
-- Mỗi query O(1).
-- Tổng xấu nhất **O(n+un+q)**.
+- Initial build O(n).
+- Each update O(n) worst-case.
+- Each query O(1).
+- Worst-case total **O(n+un+q)**.
 
-**Cách 2 — Fenwick tree:**
+**Approach 2 — Fenwick tree:**
 
-- Xây O(n) bằng thuật toán dựng tuyến tính hoặc O(n log n) bằng cách add từng phần tử.
-- Mỗi update điểm O(log n).
-- Mỗi query tổng đoạn O(log n).
-- Tổng **O(n+(u+q)log n)** với bản build tuyến tính.
+- Build in O(n) via linear construction or O(n log n) via individual adds.
+- Each point update O(log n).
+- Each range sum query O(log n).
+- Total **O(n+(u+q)log n)** with linear build.
 
-**Cách 3 — Cộng trực tiếp sau mỗi sửa:**
+**Approach 3 — Direct summation after each edit:**
 
-- Update a[p] O(1).
-- Query tổng đoạn O(n) worst-case.
-- Tổng **O(u+qn)**.
+- Update `a[p]` in O(1).
+- Range sum query in O(n) worst-case.
+- Total **O(u+qn)**.
 
-Đây là các **cận trên** cho ba cách triển khai, không phải một chứng minh rằng bài toán động bắt buộc có cận dưới Ω(log n) trong mọi mô hình máy.
+These are **upper bounds** for the three implementations, not a proof that the dynamic problem necessarily has an Ω(log n) lower bound in every machine model.
 
-### Chọn theo tỷ lệ thao tác
+### Choosing by operation ratio
 
-Nếu q≫u, prefix có thể rất hấp dẫn. Nếu q và u đều lớn, Fenwick tree thường là lựa chọn đơn giản, hiệu quả. Nếu q rất ít và u cực nhiều, giữ mảng gốc và cộng khi hỏi có thể đủ.
+If q≫u, prefixes can be very attractive. If both q and u are large, a Fenwick tree is usually a simple, efficient choice. If q is tiny and u is huge, keeping the original array and summing on query may suffice.
 
-Phân tích còn phụ thuộc mảng có thưa không, số lượng phần tử, cache CPU, giới hạn bộ nhớ và yêu cầu latency.
+The analysis also depends on array sparsity, element counts, CPU cache, memory limits, and latency requirements.
 
-## 11. Nhiều lần sửa rồi mới hỏi: phân biệt xử lý ngoại tuyến
+## 11. Many edits before querying: distinguishing offline processing
 
-**Ngoại tuyến (offline)** ở đây nghĩa là **có thể gom các sửa đổi và xử lý thành một đợt**, không nhất thiết phải trả lời mỗi truy vấn ngay khi tới.
+**Offline** here means **edits can be batched and processed in a single pass**, without needing to answer every query immediately as it arrives.
 
-Ví dụ người dùng gửi:
+For instance, a user submits:
 
 ~~~text
-Ban đầu: [3, -2, 5, 7, 0, -4]
+Initial: [3, -2, 5, 7, 0, -4]
 
-Cộng +3 trên [1,4)
-Cộng -2 trên [3,6)
-Cộng +1 trên [0,2)
+Add +3 on [1,4)
+Add -2 on [3,6)
+Add +1 on [0,2)
 
-Sau cùng mới hỏi tổng trên [1,5).
+Finally query sum on [1,5).
 ~~~
 
-Nếu có thể xử lý mọi range add trước rồi mới query, ta có thể dùng **difference array**, dựng lại một bản dữ liệu cuối cùng, sau đó xây prefix cho bản ấy.
+If all range adds can be processed first before querying, we can use a **difference array**, reconstruct one final version of the data, and then build a prefix sum for that version.
 
-Nếu người dùng hỏi sau **từng cập nhật**, không thể cứ gom hết rồi trả đáp án cuối. Đó là bài toán **online/dynamic queries** và cần chiến lược cập nhật ngay hoặc một cách biểu diễn truy vấn có thể tính đủ nhanh.
+If the user queries after **each update**, you cannot simply batch everything and return final answers. That is an **online/dynamic queries** problem and needs an immediate update strategy or a query representation fast enough to compute on the fly.
 
-### Offline không có nghĩa là bắt buộc chạy chậm
+### Offline does not have to be slow
 
-Ngoại tuyến thường giúp **đổi thứ tự/ghép nhóm** các thao tác để giảm chi phí. Nhưng nếu thứ tự các sự kiện có ý nghĩa logic (ví dụ một query cần trạng thái trước một update), không được tự chuyển query qua update và làm sai ngữ nghĩa.
+Offline often lets us **reorder/batch** operations to reduce cost. However, if event order has logical meaning (e.g., a query needs the state before an update), you must not move a query across an update and break semantics.
 
-## 12. Mảng hiệu 1D: cập nhật đoạn O(1) khi gom lô
+## 12. 1D difference array: O(1) range updates when batched
 
-Cho mảng ban đầu a độ dài n. Tạo **D có n+1 phần tử**, ban đầu toàn 0. Một yêu cầu cộng Δ vào mọi phần tử trong đoạn [l,r) được biểu diễn:
+Given initial array `a` of length n. Create **D of n+1 elements**, initially all 0. A request to add Δ to every element in `[l,r)` is represented by:
 
 **D[l] += Δ**.
 
 **D[r] -= Δ**.
 
-Sau khi gom tất cả cập nhật, duyệt từ trái sang phải:
+After accumulating all updates, sweep left to right:
 
 **running=Σ_{j=0}^i D[j]**.
 
 **result[i]=a[i]+running**.
 
-Như vậy mỗi range add chỉ thay **hai mốc biên**, thay vì chạm tất cả phần tử bên trong đoạn.
+Thus each range add modifies only **two boundary markers**, instead of touching every element inside the range.
 
-### Vì sao có D[n]?
+### Why have D[n]?
 
-Nếu cập nhật đoạn kết thúc ở r=n, ta cần ghi D[n] để biểu diễn điểm kết thúc ảnh hưởng. Trong quá trình khôi phục result[0..n−1], D[n] không tham gia vào phần tử nào, nhưng giúp công thức biên nhất quán.
+If a range update ends at r=n, we write to D[n] to mark the end of its effect. During reconstruction of `result[0..n−1]`, D[n] does not contribute to any element, yet it keeps boundary logic uniform.
 
-Một cách triển khai khác dùng diff dài n và bỏ thao tác D[n] nếu r=n. Bản n+1 trong bài là cách nhất quán và ít nhánh đặc biệt.
+An alternative implementation uses a `diff` of length n and skips updating `D[n]` when r=n. The n+1 version here is uniform with fewer special branches.
 
-### Đoạn rỗng
+### Empty range
 
-Nếu l=r, phép cộng một đoạn rỗng phải **không đổi dữ liệu**. Có thể trả ngay; tránh ghi D[l]+=Δ và D[l]−=Δ nếu muốn hạn chế các sự kiện overflow trung gian với Δ cực lớn.
+If l=r, adding to an empty range must **leave the data unchanged**. You can return immediately; avoid writing `D[l]+=Δ` and `D[l]−=Δ` if you want to avoid intermediate overflow events for huge Δ.
 
-## 13. Chứng minh mảng hiệu đúng
+## 13. Proof that the difference array is correct
 
-Xét đúng một cập nhật [l,r), giá trị Δ.
+Consider a single update `[l,r)` with value Δ.
 
-Sau thay đổi D:
+After modifying D:
 
-- Với i<l: tổng D[0..i] không chứa Δ, nên bằng 0.
-- Với l≤i<r: tổng chứa +Δ tại l nhưng chưa chứa −Δ tại r, nên bằng Δ.
-- Với i≥r: tổng chứa cả +Δ và −Δ, nên bằng 0.
+- For i<l: the sum `D[0..i]` contains neither marker, so it equals 0.
+- For l≤i<r: the sum contains +Δ at l but not yet −Δ at r, so it equals Δ.
+- For i≥r: the sum contains both +Δ and −Δ, so it equals 0.
 
-Vì vậy khi khôi phục, đúng các vị trí:
+Therefore upon reconstruction, precisely the positions:
 
 **l,l+1,...,r−1**
 
-được cộng Δ.
+have Δ added.
 
-Với nhiều cập nhật, phép cộng có tính tuyến tính; ảnh hưởng của mọi update được cộng lại tại từng vị trí. Do đó thuật toán trả đúng mảng sau **tất cả cập nhật đoạn**.
+With multiple updates, addition is linear; the effects of all updates add up at each position. Thus the algorithm returns the exact array after **all range updates**.
 
-### Giới hạn
+### Limitations
 
-Khôi phục cả mảng cần **O(n)**; difference array không làm các truy vấn tổng đoạn **O(1) ở mọi thời điểm giữa các update**.
+Reconstructing the entire array takes **O(n)**; a difference array does not make range sum queries **O(1) at arbitrary moments between updates**.
 
-Nếu cần trả query xen kẽ, có thể phải tính thêm các update chưa materialize, rebuild theo khối hoặc dùng cấu trúc động như lazy segment tree/hai Fenwick tree.
+If interleaved queries must be answered, you would need to evaluate pending unmaterialized updates, rebuild periodically in blocks, or use a dynamic structure like a lazy segment tree / two Fenwick trees.
 
-## 14. Ví dụ cập nhật đoạn bằng difference array
+## 14. Difference array range update example
 
-Mảng ban đầu:
+Initial array:
 
 ~~~text
 a = [3, -2, 5, 7, 0, -4]
 ~~~
 
-Áp dụng ba cập nhật, theo đoạn nửa mở:
+Apply three updates, half-open ranges:
 
-1. Cộng **+3** vào [1,4): các chỉ số 1,2,3.
-2. Cộng **−2** vào [3,6): các chỉ số 3,4,5.
-3. Cộng **+1** vào [0,2): các chỉ số 0,1.
+1. Add **+3** to [1,4): indices 1,2,3.
+2. Add **−2** to [3,6): indices 3,4,5.
+3. Add **+1** to [0,2): indices 0,1.
 
-Từng bước:
+Step by step:
 
 ~~~text
-Ban đầu:             [ 3, -2,  5,  7,  0, -4]
-Sau +3 trên [1,4):  [ 3,  1,  8, 10,  0, -4]
-Sau -2 trên [3,6):  [ 3,  1,  8,  8, -2, -6]
-Sau +1 trên [0,2):  [ 4,  2,  8,  8, -2, -6]
+Initial:             [ 3, -2,  5,  7,  0, -4]
+After +3 on [1,4):   [ 3,  1,  8, 10,  0, -4]
+After -2 on [3,6):   [ 3,  1,  8,  8, -2, -6]
+After +1 on [0,2):   [ 4,  2,  8,  8, -2, -6]
 ~~~
 
-Kết quả cuối:
+Final result:
 
 **[4,2,8,8,−2,−6]**.
 
-Nếu xây prefix cho bản mới:
+If we build a prefix sum for the new version:
 
 ~~~text
 P_final = [0, 4, 6, 14, 22, 20, 14]
 ~~~
 
-Thì:
+Then:
 
 **sum_final[1,5)=P_final[5]−P_final[1]=20−4=16**.
 
-### Chi phí tổng
+### Total cost
 
-Với u cập nhật đoạn và q truy vấn sau cùng:
+With u range updates and q final queries:
 
-- Ghi mỗi update vào diff: O(1).
-- Khôi phục mảng: O(n).
-- Xây prefix trên mảng đã khôi phục: O(n).
-- Trả mỗi query: O(1).
+- Record each update in `diff`: O(1).
+- Reconstruct array: O(n).
+- Build prefix on reconstructed array: O(n).
+- Answer each query: O(1).
 
-Tổng **O(u+n+q)**, bộ nhớ O(n), so với việc cộng trực tiếp từng đoạn có thể tốn O(un).
+Total **O(u+n+q)**, O(n) memory, compared to adding directly over each range which can take O(un).
 
-**Phạm vi:** tất cả query phải hỏi **trạng thái sau cùng**, hoặc được nhóm theo các thời điểm có rebuild phù hợp; không được di chuyển query qua update tùy tiện.
+**Scope:** all queries must ask about the **final state**, or be grouped around appropriate rebuild points; never move queries across updates arbitrarily.
 
-## 15. Dạng mảng hiệu gốc và quan hệ nghịch đảo với prefix
+## 15. Original difference array form and inverse relation to prefix
 
-Với một mảng a, ta cũng có thể tạo hiệu của chính dữ liệu:
+Given an array `a`, we can also form differences of the data itself:
 
 **d[0]=a[0]**.
 
-**d[i]=a[i]−a[i−1]**, với i≥1.
+**d[i]=a[i]−a[i−1]**, for i≥1.
 
-Khi lấy prefix d:
+Taking the prefix of d:
 
 **a[i]=d[0]+d[1]+...+d[i]**.
 
-Đây là hai biến đổi ngược nhau theo nghĩa:
+These are inverse transforms in the sense:
 
-- **Difference:** biến giá trị theo vị trí thành các thay đổi tại biên.
-- **Prefix scan:** tích lũy các thay đổi từ trái sang phải.
+- **Difference:** turns positional values into boundary changes.
+- **Prefix scan:** accumulates changes from left to right.
 
-Trong bài minh họa, D ban đầu bằng 0 vì nó chỉ lưu **các thay đổi cần cộng thêm vào a**, không phải bản difference representation của a. Phân biệt hai cách dùng D này để tránh cộng dữ liệu gốc hai lần.
+In the demonstration, D starts at 0 because it stores only **deltas to be added onto a**, rather than the difference representation of `a` itself. Distinguish these two uses of D to avoid adding the original data twice.
 
-### Cập nhật đoạn là hai sự kiện biên
+### A range update as two boundary events
 
-Một range add [l,r) tạo một “sự kiện bật” tại l và “sự kiện tắt” tại r. Việc prefix scan các sự kiện làm lộ ra ảnh hưởng tại từng phần tử.
+A range add `[l,r)` creates an "on event" at l and an "off event" at r. Prefix-scanning the events reveals the effect on each element.
 
-Cách tư duy này áp dụng rộng hơn cho interval coverage counting, sweep-line đơn giản và nhiều bài query offline.
+This way of thinking extends broadly to interval coverage counting, simple sweep-line algorithms, and many offline query problems.
 
-## 16. Prefix sum 2D cho ma trận tĩnh
+## 16. 2D prefix sums for static matrices
 
-Với ma trận **R hàng, C cột** gồm các phần tử a[r][c], định nghĩa P kích thước:
+Given a matrix of **R rows, C columns** with elements `a[r][c]`, define P of dimensions:
 
 **(R+1)×(C+1)**.
 
-P[i][j] là tổng của hình chữ nhật:
+`P[i][j]` is the sum of the rectangle:
 
 **[0,i)×[0,j)**.
 
-Hàng 0 và cột 0 của P toàn 0.
+Row 0 and column 0 of P are all 0.
 
-Công thức xây:
+Build formula:
 
 **P[r+1][c+1] = a[r][c] + P[r][c+1] + P[r+1][c] − P[r][c]**.
 
-Có thể hiểu là:
+This can be understood as:
 
-- Tổng vùng bên trên.
-- Cộng vùng bên trái.
-- Trừ vùng giao bị tính hai lần.
-- Cộng ô hiện tại.
+- Sum of the region above.
+- Plus the region to the left.
+- Minus the overlapping region counted twice.
+- Plus the current cell.
 
-### Cách xây khác bằng tổng từng hàng
+### Alternative build via row running sums
 
-Với mỗi hàng r, giữ **rowRunning** là tổng của a[r][0..c], rồi:
+For each row r, maintain `rowRunning` as the sum of `a[r][0..c]`, then:
 
 **P[r+1][c+1]=P[r][c+1]+rowRunning**.
 
-Hai cách tương đương trong số học nguyên chính xác. Cách rowRunning đôi khi rõ hơn trong code và tránh một vài phép cộng/trừ trung gian, nhưng không làm thay đổi chi phí O(RC).
+Both methods are equivalent in exact integer arithmetic. The `rowRunning` approach is sometimes cleaner in code and avoids a few intermediate additions/subtractions, though it does not change the O(RC) complexity.
 
-## 17. Truy vấn hình chữ nhật bằng bốn góc
+## 17. Rectangle queries via four corners
 
-Với hình chữ nhật nửa mở:
+For a half-open rectangle:
 
 **[top,bottom)×[left,right)**,
 
-điều kiện:
+with:
 
-**0≤top≤bottom≤R** và **0≤left≤right≤C**.
+**0≤top≤bottom≤R** and **0≤left≤right≤C**.
 
-Tổng hình chữ nhật:
+Rectangle sum:
 
 **sumRect = P[bottom][right] − P[top][right] − P[bottom][left] + P[top][left]**.
 
-Công thức inclusion–exclusion:
+Inclusion–exclusion formula:
 
-1. Lấy toàn bộ hình từ gốc đến (bottom,right).
-2. Trừ dải bên trên top.
-3. Trừ dải bên trái left.
-4. Cộng lại vùng trên-trái đã bị trừ hai lần.
+1. Take the whole rectangle from origin to `(bottom,right)`.
+2. Subtract the strip above `top`.
+3. Subtract the strip to the left of `left`.
+4. Add back the top-left region subtracted twice.
 
-### Ví dụ 3×3
+### 3×3 example
 
 ~~~text
 1 2 3
@@ -545,55 +545,55 @@ Công thức inclusion–exclusion:
 7 8 9
 ~~~
 
-Hỏi [0,2)×[1,3):
+Query `[0,2)×[1,3)`:
 
 ~~~text
 2 + 3
 5 + 6 = 16
 ~~~
 
-Hỏi [1,3)×[0,2):
+Query `[1,3)×[0,2)`:
 
 ~~~text
 4 + 5
 7 + 8 = 24
 ~~~
 
-Toàn bộ [0,3)×[0,3)=45.
+Full `[0,3)×[0,3)=45`.
 
-Hình chữ nhật có top=bottom hoặc left=right là rỗng, tổng bằng 0.
+A rectangle with `top=bottom` or `left=right` is empty, with sum 0.
 
-### Độ phức tạp
+### Complexity
 
-- Xây P: **O(RC)**.
-- Truy vấn: **O(1)**.
-- Bộ nhớ: **O(RC)**.
+- Build P: **O(RC)**.
+- Query: **O(1)**.
+- Memory: **O(RC)**.
 
-Nếu ma trận rất lớn nhưng thưa, cấp phát đủ (R+1)(C+1) ô có thể quá tốn RAM. Khi đó cần đánh giá coordinate compression, sparse structures hoặc truy vấn offline khác.
+If the matrix is huge yet sparse, allocating all `(R+1)(C+1)` cells may consume too much RAM. In that case, evaluate coordinate compression, sparse structures, or other offline query methods.
 
-## 18. Cập nhật trong 2D cũng phá prefix toàn cục
+## 18. Updates in 2D also invalidate the global prefix
 
-Nếu sửa a[r][c] thêm Δ, mọi P[i][j] với:
+If `a[r][c]` changes by Δ, every `P[i][j]` with:
 
-**i≥r+1 và j≥c+1**
+**i≥r+1 and j≥c+1**
 
-đều phải cộng Δ.
+must add Δ.
 
-Đó là một **hình chữ nhật hậu tố** của bảng tiền tố, có thể chứa **Θ(RC)** ô.
+That is a **suffix rectangle** of the prefix table, potentially containing **Θ(RC)** cells.
 
-Do vậy, prefix 2D thường phù hợp khi ma trận tĩnh hoặc chỉ được xây lại theo đợt.
+Therefore, 2D prefix sums are typically suitable when the matrix is static or only rebuilt in batches.
 
-### Nếu có cập nhật điểm và query hình chữ nhật
+### If there are point updates and rectangle queries
 
-Cân nhắc:
+Consider:
 
-- **Fenwick tree 2D:** point add và rectangle sum O(log R·log C), với cách triển khai phù hợp.
-- **Segment tree 2D:** có thể hỗ trợ động nhưng thường khá tốn memory/implementation.
-- **Offline updates:** gom cập nhật rồi materialize hoặc coordinate-compress khi được phép.
+- **2D Fenwick tree:** point add and rectangle sum in O(log R·log C) with an appropriate implementation.
+- **2D Segment tree:** supports dynamic operations, though typically heavy in memory/implementation.
+- **Offline updates:** batch updates and then materialize or coordinate-compress when allowed.
 
-### Mảng hiệu 2D cho range add ngoại tuyến
+### 2D difference array for offline range adds
 
-Với update cộng Δ vào hình chữ nhật [r1,r2)×[c1,c2), trên bảng hiệu D kích thước (R+1)×(C+1):
+For an update adding Δ to rectangle `[r1,r2)×[c1,c2)`, on a difference table D of size `(R+1)×(C+1)`:
 
 **D[r1][c1]+=Δ**.
 
@@ -603,249 +603,249 @@ Với update cộng Δ vào hình chữ nhật [r1,r2)×[c1,c2), trên bảng hi
 
 **D[r2][c2]+=Δ**.
 
-Sau khi gom update, lấy tổng tiền tố 2D của D để khôi phục lượng cộng tại từng ô, rồi cộng với ma trận gốc.
+After batching updates, take the 2D prefix sum of D to recover the delta at each cell, then add to the original matrix.
 
-Đây là mở rộng tự nhiên của **hai mốc biên** thành **bốn góc**, nhưng vẫn cần O(RC) để materialize toàn bộ.
+This is the natural extension of **two boundary markers** to **four corners**, yet still takes O(RC) to materialize completely.
 
-## 19. Vì sao Fenwick tree phù hợp với cập nhật điểm?
+## 19. Why does a Fenwick tree fit point updates?
 
-**Fenwick tree (Binary Indexed Tree — BIT)** lưu tổng của những đoạn có kích thước là lũy thừa của hai theo cấu trúc chỉ số 1-based.
+A **Fenwick tree (Binary Indexed Tree — BIT)** stores sums of power-of-two sized ranges in a 1-based indexing structure.
 
-Một vị trí i trong bit (1≤i≤n) giữ tổng của đoạn:
+An index i in `bit` (`1≤i≤n`) holds the sum of the range:
 
 **[i−lowbit(i),i)**
 
-theo chỉ số nửa mở 0-based của a, với:
+in `a`'s 0-based half-open indexing, where:
 
 **lowbit(i)=i & (−i)**.
 
-Ví dụ:
+Examples:
 
-- bit[1] tổng của a[0].
-- bit[2] tổng của a[0..1].
-- bit[4] tổng của a[0..3].
-- bit[6] tổng của a[4..5].
+- `bit[1]` sums `a[0]`.
+- `bit[2]` sums `a[0..1]`.
+- `bit[4]` sums `a[0..3]`.
+- `bit[6]` sums `a[4..5]`.
 
-### Truy vấn tiền tố
+### Prefix query
 
-Muốn tổng [0,end):
+To sum `[0,end)`:
 
-1. Bắt đầu i=end.
-2. Cộng bit[i].
-3. Trừ lowbit(i) khỏi i.
-4. Lặp cho tới i=0.
+1. Start at `i=end`.
+2. Add `bit[i]`.
+3. Subtract `lowbit(i)` from i.
+4. Repeat until `i=0`.
 
-Mỗi lần bỏ bớt một bit 1 trong biểu diễn nhị phân của chỉ số, nên số lần lặp **O(log n)**.
+Each step clears one set bit in the index's binary representation, so there are **O(log n)** iterations.
 
-### Cập nhật một điểm
+### Point update
 
-Nếu a[index] tăng thêm Δ:
+If `a[index]` increases by Δ:
 
-1. Bắt đầu i=index+1.
-2. Cộng Δ vào bit[i].
-3. Tăng i thêm lowbit(i).
-4. Lặp đến khi i>n.
+1. Start at `i=index+1`.
+2. Add Δ to `bit[i]`.
+3. Increase i by `lowbit(i)`.
+4. Repeat while `i<=n`.
 
-Mỗi bước chuyển tới một nút tổ tiên chứa vị trí vừa cập nhật, tổng cộng **O(log n)**.
+Each step moves to an ancestor node whose responsibility range covers the updated index, **O(log n)** steps in total.
 
-### Truy vấn đoạn
+### Range query
 
 **sum(l,r)=prefix(r)−prefix(l)**.
 
-Vì tính mỗi prefix O(log n), truy vấn đoạn cũng O(log n).
+Since each prefix takes O(log n), range queries also take O(log n).
 
-Đây là khác biệt cơ bản: Fenwick **hi sinh tốc độ query O(1)** của mảng prefix tĩnh để đổi lấy **update điểm O(log n)**.
+This is the fundamental difference: Fenwick **trades the O(1) query speed** of a static prefix array for **O(log n) point updates**.
 
-## 20. Fenwick hỗ trợ set hay add?
+## 20. Does Fenwick support `set` or `add`?
 
-Hai kiểu update dễ bị nhầm:
+Two update types are easily confused:
 
-**Point add:** tăng a[index] thêm Δ.
+**Point add:** increase `a[index]` by Δ.
 
-**Point set:** thay a[index] bằng newValue.
+**Point set:** replace `a[index]` with `newValue`.
 
-Fenwick cơ bản hỗ trợ **add Δ**. Muốn triển khai set, cần biết giá trị cũ:
+A basic Fenwick tree supports **add Δ**. To implement `set`, you must know the old value:
 
 **Δ=newValue−oldValue**.
 
-Sau đó gọi pointAdd(index,Δ), rồi lưu oldValue=newValue trong bộ nhớ riêng.
+Then call `pointAdd(index,Δ)`, and store `oldValue=newValue` in separate storage.
 
-### Vì sao không trực tiếp cộng newValue vào bit?
+### Why not add `newValue` directly to `bit`?
 
-Nếu a[index] đang là 5 và người dùng set thành 10:
+If `a[index]` is currently 5 and the user sets it to 10:
 
-- Thay đổi thực là **+5**.
-- Nếu cộng thẳng +10 vào Fenwick, tổng bị tăng quá 5.
+- The actual change is **+5**.
+- Adding +10 straight into Fenwick increases the sum by 5 too much.
 
-### Xây Fenwick O(n)
+### Building a Fenwick tree in O(n)
 
-Có hai cách phổ biến:
+Two common methods:
 
-- Khởi tạo bit=0, gọi add cho từng phần tử: **O(n log n)**.
-- Dùng phép truyền giá trị từ node i sang parent i+lowbit(i): **O(n)**.
+- Initialize `bit=0`, call `add` for every element: **O(n log n)**.
+- Propagate values from node i to parent `i+lowbit(i)`: **O(n)**.
 
-Chương trình Java dưới đây dùng phương án O(n), không nhầm build cost O(n log n) với lựa chọn tuyến tính.
+The Java program below uses the O(n) method; do not confuse the O(n log n) build cost with the linear option.
 
-## 21. Segment tree và lazy propagation
+## 21. Segment tree and lazy propagation
 
-**Segment tree** lưu thông tin tổng của những đoạn con trong một cây nhị phân. Thông thường:
+A **segment tree** stores aggregate information for subranges in a binary tree. Typically:
 
-- Xây O(n).
-- Query tổng đoạn O(log n).
-- Update một điểm O(log n).
-- Bộ nhớ O(n).
+- Build O(n).
+- Range sum query O(log n).
+- Point update O(log n).
+- Memory O(n).
 
-Fenwick thường ngắn gọn và tiết kiệm hằng số khi chỉ cần tổng cộng dồn và point updates.
+Fenwick trees are usually shorter and have smaller constants when only cumulative sums and point updates are needed.
 
-### Khi có range add và range sum xen kẽ
+### When range add and range sum are interleaved
 
-Một Fenwick cơ bản chỉ dành cho **point add + prefix/range sum** không tự cho range add + range sum O(log n).
+A single basic Fenwick tree for **point add + prefix/range sum** does not directly give O(log n) range add + range sum.
 
-Các lựa chọn thường dùng:
+Common choices:
 
-- **Lazy segment tree:** lưu pending range add và propagate khi cần, hỗ trợ range add/query sum O(log n).
-- **Hai Fenwick tree:** biến đổi đại số để hỗ trợ range add + prefix sum, và do đó range sum, O(log n) với các hệ số chỉ số thích hợp.
-- **Sqrt decomposition:** chia khối, cân bằng thời gian update/query theo khoảng √n.
-- **Periodic rebuild:** giữ prefix tĩnh và một danh sách cập nhật pending ngắn, gom/khôi phục theo chu kỳ phù hợp.
+- **Lazy segment tree:** stores pending range adds and propagates when needed, supporting O(log n) range add/sum query.
+- **Two Fenwick trees:** algebraic transformation supporting range add + prefix sum, and thus range sum, in O(log n) with appropriate index multipliers.
+- **Sqrt decomposition:** splits into blocks, balancing update/query times around √n.
+- **Periodic rebuild:** keeps a static prefix and a short pending update list, merging/rebuilding at appropriate intervals.
 
-### Vì sao difference array chưa đủ?
+### Why isn't a difference array enough?
 
-Difference array thêm update đoạn O(1), nhưng sau mỗi lần update muốn trả tổng một đoạn bất kỳ vẫn có thể phải tích lũy toàn bộ thay đổi ảnh hưởng tới đoạn. Nếu query liên tục xen kẽ, bắt buộc phân tích lại chi phí query.
+A difference array records a range update in O(1), yet after each update, answering an arbitrary range sum query may still require accumulating all changes affecting the range. If queries are continually interleaved, query cost must be re-analyzed.
 
-## 22. Bảng chọn cấu trúc dữ liệu theo thao tác
+## 22. Choosing a data structure by operations
 
-| Dữ liệu và thao tác | Cấu trúc phù hợp | Update | Query tổng đoạn |
+| Data and operations | Suitable structure | Update | Range sum query |
 | --- | --- | --- | --- |
-| Tĩnh, nhiều truy vấn tổng | Prefix sum 1D | Không cập nhật | O(1) |
-| Ma trận tĩnh, truy vấn hình chữ nhật | Prefix sum 2D | Không cập nhật | O(1) |
-| Một số cập nhật điểm rất hiếm | Rebuild prefix | O(n) mỗi lần | O(1) |
-| Cập nhật điểm và hỏi tổng xen kẽ | Fenwick | O(log n) | O(log n) |
-| Cập nhật điểm, nhiều loại aggregate khác | Segment tree | O(log n) | O(log n) với phép gộp phù hợp |
-| Nhiều range add, chỉ lấy kết quả cuối | Difference array | O(1) mỗi range add | Sau materialize và prefix: O(1) |
-| Range add + range sum xen kẽ | Lazy segment tree / hai BIT | O(log n) | O(log n) |
-| Dữ liệu cực thưa, tọa độ lớn | Compression / sparse index | Tùy cấu trúc | Tùy cấu trúc |
+| Static, many sum queries | 1D Prefix sum | No updates | O(1) |
+| Static matrix, rectangle queries | 2D Prefix sum | No updates | O(1) |
+| Very rare point updates | Rebuild prefix | O(n) each time | O(1) |
+| Interleaved point updates and sum queries | Fenwick | O(log n) | O(log n) |
+| Point updates, diverse aggregate types | Segment tree | O(log n) | O(log n) with appropriate merge |
+| Many range adds, only final result needed | Difference array | O(1) per range add | After materializing and prefix: O(1) |
+| Interleaved range add + range sum | Lazy segment tree / two BITs | O(log n) | O(log n) |
+| Very sparse data, large coordinates | Compression / sparse index | Depends on structure | Depends on structure |
 
-Các chi phí trong bảng dùng mô hình RAM chuẩn với phép cộng/so sánh số nguyên cố định O(1). Khi dữ liệu có giá trị BigInteger rất lớn hoặc bộ nhớ ngoài, phải xét thêm chi phí thao tác số học và I/O.
+Costs in the table assume the standard RAM model with O(1) fixed-width integer addition/comparison. When data involves huge `BigInteger` values or external memory, arithmetic and I/O costs must also be factored in.
 
-### Không thể thay mọi cấu trúc bằng prefix
+### Prefix sums cannot replace every structure
 
-Prefix cộng dồn chỉ làm việc trực tiếp cho những phép toán có cách lấy “đoạn” từ hai giá trị tích lũy.
+Cumulative prefixes only work directly for operations that can extract a "range" from two accumulated values.
 
-Tổng có phép nghịch đảo cộng/trừ nên dễ: P[r]−P[l].
+Sums have an inverse (subtraction), making `P[r]−P[l]` easy.
 
-Với **minimum**, không có công thức tổng quát nào lấy min(a[l..r)) từ chỉ hai giá trị min tiền tố bằng một phép “trừ min”. Nếu cần range minimum queries trên mảng tĩnh, cân nhắc sparse table hoặc cấu trúc RMQ thích hợp.
+For **minimum**, there is no general formula to obtain `min(a[l..r))` from just two prefix minimums via a "min subtraction." If static range minimum queries are needed, consider a sparse table or suitable RMQ structure.
 
-## 23. Đếm tần suất và truy vấn số lượng phần tử
+## 23. Frequency counting and element count queries
 
-Prefix sum không nhất thiết cộng chính các giá trị gốc. Có thể biến mỗi phần tử thành một chỉ báo:
+Prefix sums do not have to sum the original values themselves. Each element can be mapped to an indicator:
 
-**b[i]=1 nếu a[i] thỏa điều kiện; ngược lại 0**.
+**b[i]=1 if a[i] satisfies a condition; 0 otherwise**.
 
-Xây prefix của b, ta trả được số phần tử thỏa điều kiện trong [l,r) bằng:
+Building the prefix of `b`, we can answer how many elements satisfy the condition in `[l,r)` via:
 
 **P_b[r]−P_b[l]**.
 
-Ví dụ với a=[3,−2,5,7,0,−4], muốn đếm số dương:
+For example, with `a=[3,−2,5,7,0,−4]`, to count positive numbers:
 
 ~~~text
 b = [1, 0, 1, 1, 0, 0]
 P_b = [0, 1, 1, 2, 3, 3, 3]
 ~~~
 
-Số phần tử dương trong [1,5):
+Number of positive elements in `[1,5)`:
 
 **P_b[5]−P_b[1]=3−1=2**.
 
-### Đếm ký tự, trạng thái hoặc điều kiện
+### Counting characters, states, or conditions
 
-Với chuỗi ký tự, ta có thể xây mỗi prefix cho một ký tự quan tâm; chi phí memory có thể tăng thành O(σn) nếu có σ loại ký tự.
+For character strings, you can build one prefix per character of interest; memory cost can grow to O(σn) if there are σ character types.
 
-Với điều kiện thay đổi tùy truy vấn, ví dụ “đếm phần tử ≤x” với x khác nhau, một prefix cố định trên một điều kiện có thể chưa đủ. Khi đó cần cấu trúc khác, sắp xếp offline queries hoặc các kỹ thuật nâng cao.
+When conditions vary per query—e.g., "count elements ≤x" for varying x—a single fixed prefix on one condition may not suffice. Other structures, offline query sorting, or advanced techniques are then needed.
 
-## 24. Dùng prefix cho tổng con và số đoạn thỏa điều kiện
+## 24. Using prefixes for subarrays and counting qualifying ranges
 
-Mỗi tổng đoạn [l,r) bằng:
+Every range sum `[l,r)` equals:
 
 **P[r]−P[l]**.
 
-Vì vậy nhiều bài subarray có thể chuyển thành bài toán trên **cặp giá trị prefix**.
+Thus many subarray problems reduce to problems on **pairs of prefix values**.
 
-### Đếm đoạn có tổng đúng K
+### Counting subarrays with sum equal to K
 
-Muốn P[r]−P[l]=K, ta cần:
+To get `P[r]−P[l]=K`, we need:
 
 **P[l]=P[r]−K**.
 
-Duyệt từ trái sang phải, lưu số lần một giá trị prefix đã xuất hiện trong HashMap:
+Sweep from left to right, storing how many times each prefix value has appeared in a HashMap:
 
-1. Khởi tạo count[0]=1.
-2. Với mỗi phần tử, cập nhật running prefix.
-3. Cộng count[running−K] vào đáp án.
-4. Tăng count[running] lên 1.
+1. Initialize `count[0]=1`.
+2. For each element, update running prefix.
+3. Add `count[running−K]` to the answer.
+4. Increment `count[running]` by 1.
 
-Có thể đạt O(n) kỳ vọng với HashMap trong mô hình thao tác hash thông dụng, cả khi a có số âm.
+This can achieve expected O(n) with a HashMap under standard hash operation assumptions, even when `a` has negative numbers.
 
-### Điểm khác biệt
+### Key distinction
 
-Đây là thuật toán **đếm subarrays** dùng prefix cùng hash, không chỉ là trả một sum query O(1). Cần phân biệt complexity của toàn bài với complexity của một phép lấy hiệu P[r]−P[l].
+This is an algorithm for **counting subarrays** using prefixes plus hashing, not just answering a single O(1) sum query. Distinguish the complexity of the full problem from the complexity of taking one difference `P[r]−P[l]`.
 
-## 25. Binary search trên prefix chỉ khi có tính đơn điệu
+## 25. Binary search on prefixes only under monotonicity
 
-Nếu **a[i]≥0 với mọi i**, P không giảm:
+If **a[i]≥0 for all i**, P is nondecreasing:
 
 **P[0]≤P[1]≤...≤P[n]**.
 
-Khi ấy có thể dùng lower_bound trên P để tìm vị trí đầu tiên có prefix sum ít nhất X. Độ phức tạp O(log n) sau O(n) preprocessing.
+Then `lower_bound` can be used on P to find the first position with prefix sum at least X. Complexity is O(log n) after O(n) preprocessing.
 
-Nếu **mọi a[i]>0**, P tăng nghiêm ngặt, không có các đoạn phẳng do số 0.
+If **all a[i]>0**, P is strictly increasing, with no flat segments from zeros.
 
-Nhưng nếu có số âm, P có thể giảm:
+However, if there are negative numbers, P can decrease:
 
 ~~~text
 a = [3, -2, 5]
 P = [0, 3, 1, 6]
 ~~~
 
-Đây **không phải** một mảng sorted. Không được binary search lower_bound bằng comparator yêu cầu tăng dần rồi tin kết quả đúng.
+This is **not** a sorted array. Do not binary search `lower_bound` with an ascending-order requirement and trust the result.
 
-### Một biến thể khác: sliding window
+### Another variant: sliding window
 
-Nếu mọi phần tử không âm, nhiều bài tìm đoạn thỏa tổng ngưỡng có thể dùng two pointers/sliding window.
+If all elements are nonnegative, many threshold-sum subarray problems can use two pointers / sliding window.
 
-Khi có số âm, cửa sổ có thể không còn đơn điệu theo độ dài; cần phương pháp khác như prefix+hash, prefix+deque hoặc ordered structure tùy bài.
+When negative numbers exist, window sums are no longer monotone with length; different methods like prefix+hash, prefix+deque, or ordered structures are needed depending on the problem.
 
-## 26. Ngoại tuyến truy vấn khác gì ngoại tuyến cập nhật?
+## 26. How are offline queries different from offline updates?
 
-Có hai kiểu xử lý offline phổ biến:
+There are two common styles of offline processing:
 
-**Offline updates:** gom nhiều phép cộng đoạn, dùng difference array rồi build dữ liệu cuối.
+**Offline updates:** batch many range adds, use a difference array, and build the final data.
 
-**Offline queries:** biết trước toàn bộ truy vấn nên có thể **sắp xếp lại thứ tự xử lý** để giảm chi phí, miễn vẫn trả kết quả theo thứ tự yêu cầu gốc.
+**Offline queries:** know all queries up front so you can **reorder processing** to cut cost, while still returning results in the original requested order.
 
-Ví dụ Mo's algorithm sắp xếp các truy vấn đoạn để giảm số lần di chuyển biên cửa sổ trong những bài aggregate có thao tác add/remove phù hợp.
+For example, Mo's algorithm sorts range queries to minimize window boundary movement for aggregates with suitable add/remove operations.
 
-### Prefix sum không cần sắp xếp query
+### Prefix sums do not need query sorting
 
-Với các truy vấn tổng trên mảng tĩnh, prefix đã trả O(1) nên không cần Mo's algorithm. Dùng Mo's algorithm cho tổng đoạn thuần túy thường phức tạp hơn mà không đem lại lợi ích.
+For sum queries on a static array, prefixes already answer in O(1), so Mo's algorithm is unnecessary. Using Mo's algorithm for plain range sums is usually more complex with no benefit.
 
-### Nếu query và update xen kẽ
+### If queries and updates interleave
 
-Trong bài toán có dấu thời gian, việc sắp xếp query theo biên mà bỏ qua thứ tự update sẽ khiến câu trả lời sai. Các thuật toán offline có updates (ví dụ Mo's algorithm with modifications) phải theo dõi cả chiều thời gian.
+In problems with timestamps, sorting queries by boundaries while ignoring update order produces wrong answers. Offline algorithms with updates (such as Mo's algorithm with modifications) must also track the time dimension.
 
-**Offline không trao quyền thay đổi ý nghĩa thời điểm của một query.**
+**Offline does not grant permission to alter a query's point-in-time meaning.**
 
-## 27. Chương trình Java 17+ chạy độc lập
+## 27. Standalone Java 17+ program
 
-Chương trình gồm bốn thành phần tách biệt:
+The program contains four separate components:
 
-- **Prefix1D:** snapshot mảng int, prefix long; truy vấn [l,r) và [l,r] O(1); cập nhật bằng **tạo bản snapshot mới** O(n).
-- **Prefix2D:** prefix long theo ma trận int hình chữ nhật; truy vấn hình chữ nhật O(1).
-- **DiffOffline:** gom cập nhật cộng đoạn [l,r) vào diff long[], rồi materialize bản dữ liệu sau cùng O(n).
-- **Fenwick:** dựng tuyến tính O(n), update điểm kiểu set O(log n), query tổng đoạn O(log n).
+- **Prefix1D:** `int` array snapshot, `long` prefix; O(1) `[l,r)` and `[l,r]` queries; updates by **creating a new snapshot** in O(n).
+- **Prefix2D:** `long` prefix on a rectangular `int` matrix; O(1) rectangle queries.
+- **DiffOffline:** batches `[l,r)` range-add updates into `diff long[]`, then materializes the final data array in O(n).
+- **Fenwick:** O(n) linear build, O(log n) `set` point update, O(log n) range sum query.
 
-Các input gốc **không bị sửa** khi xây prefix; các phương thức có kiểm tra chỉ số; dùng long cho tổng.
+Original inputs are **not mutated** when building prefixes; methods validate indices; `long` is used for sums.
 
-**Tên tệp: StaticPrefixAndUpdatesDemo.java**
+**Filename: StaticPrefixAndUpdatesDemo.java**
 
 ~~~java
 import java.util.Arrays;
@@ -1164,14 +1164,14 @@ public class StaticPrefixAndUpdatesDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or newer**:
 
 ~~~bash
 javac -encoding UTF-8 StaticPrefixAndUpdatesDemo.java
 java StaticPrefixAndUpdatesDemo
 ~~~
 
-**Đầu ra chuẩn:**
+**Expected stdout:**
 
 ~~~text
 Base: [3, -2, 5, 7, 0, -4]
@@ -1196,29 +1196,29 @@ Fenwick prefix [0,3): 7
 Original snapshot still [1,5): 10
 ~~~
 
-### Lý do chọn bốn lớp tách biệt
+### Why four separate classes
 
-**Prefix1D** không có update mutation; với withSet nó tạo đối tượng mới O(n). Code minh họa một **snapshot** mà client có thể đọc an toàn dù mảng input bên ngoài bị sửa sau constructor.
+**Prefix1D** has no update mutation; with `withSet` it creates a new object in O(n). The code illustrates a **snapshot** that clients can read safely even if the external input array is modified after construction.
 
-**Prefix2D** lưu bảng tích lũy, không giữ tham chiếu ma trận gốc để phụ thuộc vào dữ liệu có thể đổi; đầu vào được kiểm tra rectangular.
+**Prefix2D** stores the cumulative table without keeping a reference to the original matrix to depend on mutable data; input is verified to be rectangular.
 
-**DiffOffline** chỉ lưu update và trả **mảng kết quả cuối** khi materialize. Nó không giả vờ trả tổng O(1) ở mọi thời điểm xen kẽ update. Math.addExact/subtractExact được dùng cho diff để từ chối các phép cộng vượt long thay vì wrap âm thầm.
+**DiffOffline** only stores updates and returns the **final result array** upon `materialize`. It does not pretend to answer sums in O(1) at arbitrary times between updates. `Math.addExact`/`subtractExact` are used on `diff` to reject additions exceeding `long` instead of wrapping silently.
 
-**Fenwick** giữ bản giá trị riêng; với set phải lấy delta=(long)new−old. Phương thức set thay đổi trạng thái động O(log n), mọi sumRange sau đó phản ánh trạng thái mới.
+**Fenwick** keeps its own copy of values; for `set`, it computes `delta=(long)new−old`. The `set` method dynamically mutates state in O(log n), and every subsequent `sumRange` reflects the new state.
 
-### Lưu ý xử lý overflow trong ví dụ
+### Notes on overflow handling in the example
 
-- Với mảng int, các tổng số lượng phần tử hợp lệ thực tế nằm trong long; phép cộng trong ví dụ an toàn.
-- DiffOffline cho phép delta kiểu long; những giá trị quá lớn gây overflow sẽ ném ArithmeticException, không tạo ra kết quả wrap. Việc kiểm tra cả hai mốc biên trước khi gán giúp một update không bị ghi nửa vời nếu riêng hai phép thay diff ở biên gặp overflow.
-- Nếu bài đòi thao tác trên long[] với một số lượng rất lớn giá trị long, việc dùng long để chứa tổng có thể vẫn tràn; cần thêm kiểm tra hoặc BigInteger.
+- For `int` arrays, sums over practical element counts fit in `long`; additions in the example are safe.
+- `DiffOffline` accepts `long` deltas; excessively large values causing overflow throw `ArithmeticException`, avoiding wrapped results. Checking both boundary endpoints before assigning prevents an update from being half-written if either endpoint overflows.
+- If a problem operates on `long[]` with very many large `long` values, using `long` for sums can still overflow; additional checks or `BigInteger` are needed.
 
-### Mã Java biểu diễn phương pháp, không tự chứng minh mọi biến thể
+### Java code demonstrates the methods, not every variant automatically
 
-Mã dùng half-open intervals, không tự hỗ trợ truy vấn min/max hay update đoạn trực tuyến bằng một Fenwick. Để giải bài khác, cần chọn đúng phép kết hợp và đúng lớp cấu trúc, không chỉ đổi tên phương thức.
+The code uses half-open intervals and does not automatically support min/max queries or online range updates with a single Fenwick tree. To solve other problems, choose the right combining operation and structure class rather than merely renaming methods.
 
-## 28. Kiểm thử prefix 1D bằng oracle cộng trực tiếp
+## 28. Testing 1D prefixes with a direct-summation oracle
 
-Một oracle đơn giản:
+A simple oracle:
 
 ~~~text
 BRUTE_SUM(a,l,r):
@@ -1228,30 +1228,30 @@ BRUTE_SUM(a,l,r):
     return answer
 ~~~
 
-Sinh nhiều mảng ngẫu nhiên có số âm, số 0 và số dương; với mỗi mảng, chọn nhiều đoạn [l,r) hợp lệ và kiểm tra:
+Generate many random arrays with negative numbers, zero, and positive numbers; for each array, choose many valid ranges `[l,r)` and verify:
 
 **prefix.sumRange(l,r)=BRUTE_SUM(a,l,r)**.
 
-### Những trường hợp nên có
+### Cases to include
 
-1. Mảng rỗng n=0, chỉ query [0,0).
-2. Mảng một phần tử.
-3. Mảng toàn 0.
-4. Mảng toàn số âm.
-5. Mảng tăng/giảm.
-6. Đoạn [0,n) phủ toàn mảng.
-7. Đoạn [l,l) rỗng.
-8. Một phần tử [i,i+1).
-9. Giá trị Integer.MIN_VALUE và Integer.MAX_VALUE.
-10. Phép sửa data bên ngoài sau khi build prefix: snapshot phải giữ tổng cũ.
-11. Tạo snapshot mới sau set: tổng phải đổi chính xác bằng delta trong các đoạn chứa index.
-12. Với query đóng [l,r], so với oracle dùng chỉ số i từ l tới r bao gồm r.
+1. Empty array n=0, querying `[0,0)` only.
+2. Single-element array.
+3. All-zero array.
+4. All-negative array.
+5. Increasing/decreasing array.
+6. Full range `[0,n)` covering the whole array.
+7. Empty range `[l,l)`.
+8. Single element `[i,i+1)`.
+9. `Integer.MIN_VALUE` and `Integer.MAX_VALUE` values.
+10. External data edit after building prefix: snapshot must retain old sums.
+11. Creating new snapshot after `set`: sum must change by exact delta in ranges containing `index`.
+12. For closed queries `[l,r]`, compare against an oracle looping i from l to r inclusive.
 
-**Không cần so hai phiên bản prefix giống nhau.** Oracle vòng lặp là cách tính độc lập, dễ xác định sai sót off-by-one.
+**No need to compare two identical prefix implementations.** A loop oracle is an independent computation that easily catches off-by-one bugs.
 
-## 29. Kiểm thử prefix 2D bằng oracle vòng lặp lồng nhau
+## 29. Testing 2D prefixes with a nested-loop oracle
 
-Với ma trận nhỏ R×C, sinh ngẫu nhiên bốn chỉ số:
+On a small R×C matrix, randomly generate four indices:
 
 **0≤top≤bottom≤R**.
 
@@ -1268,237 +1268,237 @@ BRUTE_RECT(grid,top,bottom,left,right):
     return sum
 ~~~
 
-So với công thức bốn góc trong Prefix2D.
+Compare with the four-corner formula in `Prefix2D`.
 
-### Test quan trọng
+### Important tests
 
-- Ma trận 0 hàng.
-- Ma trận có hàng nhưng 0 cột.
-- Ma trận một hàng hoặc một cột.
-- Hình chữ nhật rỗng theo chiều hàng hoặc cột.
-- Hình chữ nhật phủ toàn ma trận.
-- Ma trận chứa giá trị âm.
-- Ma trận jagged (hàng dài khác nhau) phải bị từ chối nếu hợp đồng yêu cầu rectangular.
-- Ma trận bị sửa sau khi build prefix: snapshot prefix cũ vẫn đại diện dữ liệu lúc xây.
+- 0-row matrix.
+- Matrix with rows but 0 columns.
+- Single-row or single-column matrix.
+- Rectangle empty along rows or columns.
+- Rectangle covering the entire matrix.
+- Matrix containing negative values.
+- Jagged matrix (rows of different lengths) must be rejected if the contract requires rectangular.
+- Matrix modified after building prefix: old prefix snapshot still represents build-time data.
 
-Các lỗi hay gặp là quên P[top][left] hoặc đảo thứ tự r/c.
+Common bugs are forgetting `P[top][left]` or swapping r/c order.
 
-## 30. Kiểm thử difference array và Fenwick bằng oracle động
+## 30. Testing difference arrays and Fenwick with dynamic oracles
 
 ### Difference array
 
-Sinh một mảng gốc và bản sao naive. Với mỗi cập nhật [l,r), Δ:
+Generate an original array and a naive copy. For each update `[l,r)`, Δ:
 
-- Trong diff: gọi addRange(l,r,Δ) O(1).
-- Trong naive: cộng Δ trực tiếp cho mọi i từ l tới r−1.
+- On `diff`: call `addRange(l,r,Δ)` in O(1).
+- On `naive`: directly add Δ to all i from l to r−1.
 
-Sau toàn bộ cập nhật:
+After all updates:
 
-**diff.materialize() phải bằng naive tại mọi chỉ số**.
+**`diff.materialize()` must equal `naive` at every index**.
 
-Đặc biệt kiểm tra đoạn:
+Specifically test ranges:
 
-- [0,n) cập nhật toàn bộ.
-- [l,l) không đổi.
-- [n,n) rỗng.
-- [n−1,n) sửa phần tử cuối.
-- Nhiều cập nhật chồng lấp và Δ âm.
+- `[0,n)` full update.
+- `[l,l)` unchanged.
+- `[n,n)` empty.
+- `[n−1,n)` updating the last element.
+- Multiple overlapping updates and negative Δ.
 
 ### Fenwick
 
-Sinh một mảng mutable naive và một Fenwick xây từ cùng dữ liệu. Lặp các thao tác:
+Generate a mutable `naive` array and a Fenwick tree built from the same data. Repeat operations:
 
-- **set(index,newValue):** sửa cả hai.
-- **sumRange(l,r):** so Fenwick với vòng lặp naive.
-- **prefixExclusive(end):** so với tổng a[0..end).
+- **`set(index,newValue)`:** update both.
+- **`sumRange(l,r)`:** compare Fenwick against naive loop.
+- **`prefixExclusive(end)`:** compare against sum of `a[0..end)`.
 
-Cần kiểm tra **query sau từng update**, không chỉ query sau tất cả các update. Đó là điểm khác biệt bản chất giữa Fenwick và difference array.
+You must test **queries after every update**, not only after all updates. That is the essential difference between Fenwick and a difference array.
 
-### Bất biến tự kiểm tra
+### Self-check invariants
 
-- prefix[0]=0.
-- prefix[i+1]−prefix[i]=a[i] trên snapshot.
-- sumRange(l,l)=0.
-- sumRange(l,r)+sumRange(r,t)=sumRange(l,t), với l≤r≤t.
-- Fenwick point set vào cùng giá trị cũ không đổi tổng.
-- Materialize difference array không tự đổi mảng gốc.
-- Truy vấn tổng của bản snapshot cũ vẫn phản ánh đúng phiên bản cũ.
+- `prefix[0]=0`.
+- `prefix[i+1]−prefix[i]=a[i]` on a snapshot.
+- `sumRange(l,l)=0`.
+- `sumRange(l,r)+sumRange(r,t)=sumRange(l,t)`, for l≤r≤t.
+- Fenwick point set to the same existing value leaves sum unchanged.
+- Materializing a difference array does not mutate the original array.
+- Querying sums of an old snapshot still reflects the old version.
 
-## 31. Cận dưới về số lượng query và locality
+## 31. Query count lower bounds and locality
 
-Nếu chỉ có một truy vấn, cần đọc phần tử trong đoạn để tính tổng trừ khi có tiền xử lý/kiến thức khác. Với q truy vấn tĩnh, prefix tận dụng việc đọc một lần và lưu các tổng tích lũy.
+If there is only one query, elements in the range must be read to compute the sum unless prior preprocessing or extra knowledge exists. With q static queries, prefixes amortize reading once and store cumulative totals.
 
-**Tối ưu theo tổng công việc** và **tối ưu latency một query** khác nhau:
+**Optimizing total work** and **optimizing single-query latency** differ:
 
-- Prefix mất O(n) thời gian khởi tạo nhưng sau đó query O(1).
-- Direct scan không mất phí xây prefix nhưng query dài.
-- Fenwick cân bằng giữa update và query.
-- Một hệ thống có dữ liệu rất lớn ngoài RAM có thể ưu tiên block-prefix hoặc các chỉ mục thưa để giảm số lần đọc đĩa.
+- Prefix takes O(n) initialization time, then O(1) queries.
+- Direct scan has no prefix setup cost, yet long queries.
+- Fenwick balances updates and queries.
+- A system with massive data outside RAM may favor block prefixes or sparse indices to cut disk reads.
 
-### Cache CPU và bộ nhớ
+### CPU cache and memory
 
-Một mảng prefix long n+1 thường chiếm khoảng 8(n+1) bytes dữ liệu nguyên thủy, chưa tính overhead của array Java. Với n=10^7, riêng vùng payload xấp xỉ 80 MB. Nếu data int còn giữ riêng, thêm khoảng 40 MB payload.
+A `long` prefix array of size n+1 typically occupies about `8(n+1)` bytes of raw primitive payload, excluding Java array overhead. For n=10^7, the payload alone is roughly 80 MB. If `int` data is kept separately, add about 40 MB payload.
 
-Các số này dựa trên kích thước int/long của Java, chưa tính alignment, headers, compressed references và bộ nhớ heap cần thiết cho JVM.
+These numbers are based on Java `int`/`long` sizes, excluding alignment, headers, compressed references, and JVM heap headroom.
 
-### Điểm dừng thực dụng
+### Practical stopping point
 
-Không cần biến mọi bài thành Fenwick. Nếu dữ liệu immutable và query thuần tổng đoạn, prefix sum đơn giản, dễ kiểm chứng và thường nhanh hơn nhờ truy cập liên tiếp bộ nhớ.
+Do not turn every problem into a Fenwick tree. If data is immutable and queries are purely range sums, prefix sums are simple, easy to verify, and often faster due to contiguous memory access.
 
-## 32. Lỗi thường gặp
+## 32. Common mistakes
 
-1. **Nhầm [l,r) với [l,r]**, cộng thiếu/thừa phần tử biên phải.
-2. **Không tạo P[0]=0**, phải viết nhánh đặc biệt cho đoạn bắt đầu 0.
-3. **Dùng int cho tổng của nhiều int lớn**, dẫn đến overflow.
-4. **Ép kiểu long sau một phép int+int đã tràn**, không sửa được kết quả.
-5. **Bỏ kiểm tra l≤r**, làm một đoạn đảo chiều bị dùng như truy vấn hợp lệ.
-6. **Quên đoạn rỗng [l,l) phải trả 0**.
-7. **Cho rằng số âm làm prefix sum sai**, thật ra chỉ làm mất tính đơn điệu.
-8. **Binary search prefix khi có số âm**, giả thiết sorted không đúng.
-9. **Cho rằng prefix tự đổi khi sửa mảng gốc**, vi phạm snapshot.
-10. **Cập nhật a[p] nhưng không sửa P[p+1..n]**, trả query stale.
-11. **Nói point update của prefix là O(1)** chỉ vì sửa đúng một ô a[p], quên các prefix sau nó.
-12. **Rebuild O(n) sau mọi update mà không phân tích tổng u·n**, không phù hợp workload.
-13. **Dùng difference array cho query xen kẽ update rồi gọi mọi query O(1)**, bỏ chi phí materialization.
-14. **Ghi D[r] khi diff chỉ dài n và r=n**, vượt chỉ số.
-15. **Không xử lý [l,l) hoặc delta=0**, làm thao tác không cần thiết.
-16. **Cộng D[r] thay vì trừ D[r]**, ảnh hưởng lan quá đoạn.
-17. **Khôi phục diff mà quên cộng mảng gốc**, đánh mất dữ liệu ban đầu.
-18. **Cộng lại dữ liệu gốc hai lần** khi dùng difference representation của chính a.
-19. **Dùng prefix cũ sau offline range updates**, trả kết quả cho phiên bản sai.
-20. **Chuyển query qua update khi xử lý offline**, làm sai thời điểm.
-21. **Quên hàng 0/cột 0 của prefix 2D**, sai truy vấn sát biên.
-22. **Thiếu góc cộng lại P[top][left]**, inclusion–exclusion sai.
-23. **Nhầm hàng và cột trong prefix 2D**, tạo index ngoài mảng.
-24. **Không kiểm tra ma trận jagged**, code 2D truy cập sai.
-25. **Coi prefix 2D memory O(R+C)**, thật ra O(RC).
-26. **Dùng một Fenwick point-update để tuyên bố hỗ trợ range-add/range-sum O(log n)**, thiếu biến đổi.
-27. **Coi phép set(index,value) như cộng thêm value**, thay vì dùng delta.
-28. **Không lưu current value cho point set Fenwick**, không tính được delta.
-29. **Dùng lowbit(i) ở chỉ số 0**, vòng lặp update không tiến vì lowbit(0)=0.
-30. **Tạo BIT bằng n lần add nhưng ghi build O(n)**, trong khi cách đó O(n log n).
-31. **Gọi mọi loại truy vấn aggregate có phép trừ tiền tố**, không đúng với min.
-32. **Cho rằng binary search trên prefix luôn hợp lệ**, thiếu nonnegative invariant.
-33. **Không tính cost của phép BigInteger**, mặc nhiên O(1) cho số tùy ý.
-34. **Coi kết quả snapshot immutable phản ánh dữ liệu realtime**, sai hợp đồng.
-35. **Bỏ concurrency/snapshot versioning** trong hệ thống đa luồng, đọc tổng ở phiên bản không nhất quán.
-36. **Chỉ benchmark q=1 nhưng xây O(n) prefix**, không cân nhắc overhead.
-37. **Không dùng oracle đơn giản cho test**, dễ sót sai off-by-one.
-38. **Chỉ thử mảng số dương**, không phát hiện vấn đề dấu hoặc assumed monotonicity.
-39. **Không thử n=0 hoặc kênh update rỗng**, dễ lỗi index.
-40. **So hai cách build prefix giống hệt nhau** rồi gọi là kiểm thử độc lập.
-41. **Cập nhật diff bằng long delta cực lớn mà để overflow im lặng**, gây kết quả wrap.
-42. **Giữ một mảng prefix 2D dày đặc cho dữ liệu rất thưa**, lãng phí RAM.
-43. **Không nêu mục tiêu query sau cùng hay query xen kẽ**, chọn cấu trúc sai.
-44. **Nhầm O(1) query với O(1) toàn bài**, bỏ O(n) preprocessing và memory.
-45. **Nói thuật toán tiền tố “không cần dữ liệu gốc” nhưng API lại tham chiếu mảng mutable**, dễ gây lỗi lifecycle.
-46. **Dùng tiền tố cho giá trị floating point mà giả định phép cộng hoàn toàn kết hợp**, sai vì roundoff có thể làm P[r]−P[l] nhạy với cancellation.
+1. **Confusing `[l,r)` with `[l,r]`**, under- or over-counting the right boundary element.
+2. **Omitting `P[0]=0`**, forcing a special branch for ranges starting at 0.
+3. **Using `int` for sums of many large `int`s**, causing overflow.
+4. **Casting to `long` after an `int+int` that already overflowed**, failing to fix the result.
+5. **Skipping the `l≤r` check**, allowing reversed ranges as valid queries.
+6. **Forgetting empty range `[l,l)` must return 0**.
+7. **Assuming negative numbers break prefix sums**, when they only break monotonicity.
+8. **Binary searching prefixes with negative numbers**, violating the sorted assumption.
+9. **Assuming prefixes auto-update when modifying the original array**, breaking snapshot semantics.
+10. **Updating `a[p]` without updating `P[p+1..n]`**, returning stale query results.
+11. **Calling prefix point update O(1)** just because one cell `a[p]` changed, forgetting all trailing prefixes.
+12. **Rebuilding in O(n) after every update without analyzing total `u·n`**, unsuitable for update-heavy workloads.
+13. **Using a difference array for interleaved updates/queries and calling every query O(1)**, ignoring materialization cost.
+14. **Writing `D[r]` when `diff` has length n and r=n**, out-of-bounds access.
+15. **Not handling `[l,l)` or `delta=0`**, doing unnecessary work.
+16. **Adding `D[r]` instead of subtracting `D[r]`**, leaking the effect past the range.
+17. **Reconstructing `diff` while forgetting to add the base array**, losing original data.
+18. **Adding original data twice** when using the difference representation of `a` itself.
+19. **Using an old prefix after offline range updates**, returning answers for the wrong version.
+20. **Moving a query across an update during offline processing**, breaking point-in-time semantics.
+21. **Forgetting row 0 / column 0 in 2D prefixes**, failing boundary queries.
+22. **Missing the `+P[top][left]` corner**, breaking inclusion–exclusion.
+23. **Swapping row and column in 2D prefixes**, causing out-of-bounds indexing.
+24. **Not validating jagged matrices**, causing 2D code to access invalid indices.
+25. **Calling 2D prefix memory O(R+C)** when it is O(RC).
+26. **Using one point-update Fenwick tree and claiming O(log n) range-add/range-sum**, missing the transformation.
+27. **Implementing `set(index,value)` as adding `value`**, instead of using delta.
+28. **Not storing current values for Fenwick point set**, making delta uncomputable.
+29. **Using `lowbit(i)` at index 0**, causing the update loop to stall because `lowbit(0)=0`.
+30. **Building BIT via n adds while claiming O(n) build**, when that method is O(n log n).
+31. **Claiming every aggregate supports prefix subtraction**, false for `min`.
+32. **Assuming binary search on prefixes is always valid**, missing the nonnegative invariant.
+33. **Ignoring `BigInteger` operation cost**, implicitly assuming O(1) for arbitrary-size numbers.
+34. **Treating an immutable snapshot as real-time data**, violating its contract.
+35. **Skipping concurrency/snapshot versioning** in multithreaded systems, reading sums from inconsistent versions.
+36. **Benchmarking q=1 yet building an O(n) prefix**, ignoring setup overhead.
+37. **Not using a simple oracle for testing**, easily missing off-by-one bugs.
+38. **Testing only positive arrays**, missing sign issues or false monotonicity assumptions.
+39. **Not testing n=0 or empty update ranges**, risking index bugs.
+40. **Comparing two identical prefix build implementations** and calling it independent testing.
+41. **Updating `diff` with huge `long` deltas allowing silent overflow**, producing wrapped results.
+42. **Allocating a dense 2D prefix array for very sparse data**, wasting RAM.
+43. **Not specifying final-only vs. interleaved queries**, picking the wrong structure.
+44. **Confusing O(1) query with O(1) overall**, omitting O(n) preprocessing and memory.
+45. **Saying prefix queries "don't need original data" while the API references a mutable array**, causing lifecycle bugs.
+46. **Using prefix sums on floating-point values assuming exact associativity**, wrong because roundoff can make `P[r]−P[l]` sensitive to cancellation.
 
-## 33. Bài tập tự luyện
+## 33. Self-study exercises
 
-**Bài 1.** Với a=[3,−2,5,7,0,−4], hãy tính P.  
-**Đáp án:** [0,3,1,6,13,13,9].
+**Exercise 1.** Given `a=[3,−2,5,7,0,−4]`, compute P.  
+**Answer:** `[0,3,1,6,13,13,9]`.
 
-**Bài 2.** Tính sum[1,5).  
-**Đáp án:** P[5]−P[1]=13−3=10.
+**Exercise 2.** Compute `sum[1,5)`.  
+**Answer:** `P[5]−P[1]=13−3=10`.
 
-**Bài 3.** Tính tổng đoạn đóng [2,4].  
-**Đáp án:** 5+7+0=12, tương đương nửa mở [2,5).
+**Exercise 3.** Compute the sum of closed range `[2,4]`.  
+**Answer:** `5+7+0=12`, equivalent to half-open `[2,5)`.
 
-**Bài 4.** Tính sum[3,3).  
-**Đáp án:** 0.
+**Exercise 4.** Compute `sum[3,3)`.  
+**Answer:** `0`.
 
-**Bài 5.** Prefix xây O(n). q truy vấn tổng có chi phí bao nhiêu?  
-**Đáp án:** O(n+q).
+**Exercise 5.** Building prefix takes O(n). What is the cost of q sum queries?  
+**Answer:** `O(n+q)`.
 
-**Bài 6.** Nếu a[2] tăng 5, những P nào cần sửa?  
-**Đáp án:** P[3]..P[n], mỗi ô tăng 5.
+**Exercise 6.** If `a[2]` increases by 5, which P entries change?  
+**Answer:** `P[3]..P[n]`, each increasing by 5.
 
-**Bài 7.** Có u point updates xen q queries, rebuild prefix mỗi lần tốn xấu nhất?  
-**Đáp án:** O(n+un+q).
+**Exercise 7.** With u point updates interleaved with q queries, what is the worst-case cost of rebuilding the prefix each time?  
+**Answer:** `O(n+un+q)`.
 
-**Bài 8.** Có nhiều sửa điểm/query xen kẽ, dùng cấu trúc nào đơn giản hơn?  
-**Đáp án:** Fenwick cho tổng, O(log n) mỗi update/query.
+**Exercise 8.** With many interleaved point edits and queries, which structure is simpler?  
+**Answer:** Fenwick for sums, O(log n) per update/query.
 
-**Bài 9.** Với mảng có số âm, sumRange bằng hiệu prefix có đúng không?  
-**Đáp án:** Có.
+**Exercise 9.** With negative numbers in the array, is `sumRange` via prefix difference still accurate?  
+**Answer:** Yes.
 
-**Bài 10.** Với mảng có số âm, P luôn tăng không?  
-**Đáp án:** Không, nên không tự binary search.
+**Exercise 10.** With negative numbers in the array, is P always increasing?  
+**Answer:** No, so do not binary search automatically.
 
-**Bài 11.** Với grid 3×3 chứa 1..9 theo hàng, query [0,2)×[1,3)?  
-**Đáp án:** 16.
+**Exercise 11.** On a 3×3 grid containing 1..9 row-wise, what is `[0,2)×[1,3)`?  
+**Answer:** `16`.
 
-**Bài 12.** Query [1,3)×[0,2) của grid ấy?  
-**Đáp án:** 24.
+**Exercise 12.** What is `[1,3)×[0,2)` on that grid?  
+**Answer:** `24`.
 
-**Bài 13.** Viết công thức rectangle sum 2D.  
-**Đáp án:** P[bottom][right]−P[top][right]−P[bottom][left]+P[top][left].
+**Exercise 13.** Write the 2D rectangle sum formula.  
+**Answer:** `P[bottom][right]−P[top][right]−P[bottom][left]+P[top][left]`.
 
-**Bài 14.** Range add +3 lên [1,4) đổi diff thế nào?  
-**Đáp án:** D[1]+=3, D[4]−=3.
+**Exercise 14.** How does range add +3 on `[1,4)` change `diff`?  
+**Answer:** `D[1]+=3, D[4]−=3`.
 
-**Bài 15.** Sau ba update minh họa, mảng cuối là gì?  
-**Đáp án:** [4,2,8,8,−2,−6].
+**Exercise 15.** After the three sample updates, what is the final array?  
+**Answer:** `[4,2,8,8,−2,−6]`.
 
-**Bài 16.** Tổng [1,5) sau ba update?  
-**Đáp án:** 16.
+**Exercise 16.** What is the sum `[1,5)` after the three updates?  
+**Answer:** `16`.
 
-**Bài 17.** Vì sao difference array không giải ngay query xen kẽ update với O(1) mỗi truy vấn?  
-**Đáp án:** Cần tính tích lũy các update đã ghi, có chi phí materialize hoặc cấu trúc phụ.
+**Exercise 17.** Why doesn't a difference array immediately answer interleaved queries in O(1) each?  
+**Answer:** Accumulated recorded updates must be materialized or maintained via an auxiliary structure.
 
-**Bài 18.** Fenwick set a[2] từ 5 thành 10, delta là bao nhiêu?  
-**Đáp án:** +5.
+**Exercise 18.** Fenwick sets `a[2]` from 5 to 10; what is delta?  
+**Answer:** `+5`.
 
-**Bài 19.** Fenwick set a[0] từ 3 thành −1, delta là bao nhiêu?  
-**Đáp án:** −4.
+**Exercise 19.** Fenwick sets `a[0]` from 3 to −1; what is delta?  
+**Answer:** `−4`.
 
-**Bài 20.** Sau hai point sets trong ví dụ, full sum là bao nhiêu?  
-**Đáp án:** 10.
+**Exercise 20.** After both point sets in the example, what is the full sum?  
+**Answer:** `10`.
 
-**Bài 21.** Một mảng gồm các số int bằng 2 tỷ, prefix nên dùng kiểu nào?  
-**Đáp án:** long, nếu bound tổng nằm trong long.
+**Exercise 21.** Given an array of `int`s equal to 2 billion, what type should the prefix use?  
+**Answer:** `long`, provided the sum bound fits in `long`.
 
-**Bài 22.** Vì sao prefix không thay được range minimum query bằng phép trừ?  
-**Đáp án:** Min không có phép nghịch đảo phù hợp để khôi phục min đoạn từ hai min tiền tố.
+**Exercise 22.** Why can't prefix subtraction replace range minimum queries?  
+**Answer:** `min` has no suitable inverse to recover a range's minimum from two prefix minimums.
 
-**Bài 23.** Khi nào lower_bound trên P hữu ích?  
-**Đáp án:** Khi P đã được bảo đảm không giảm, ví dụ mọi a[i]≥0.
+**Exercise 23.** When is `lower_bound` on P useful?  
+**Answer:** When P is guaranteed nondecreasing, e.g., all `a[i]≥0`.
 
-**Bài 24.** Có R×C ma trận tĩnh, xử lý q rectangle sum queries tốn bao nhiêu?  
-**Đáp án:** O(RC+q) thời gian, O(RC) bộ nhớ.
+**Exercise 24.** Given a static R×C matrix, how much does processing q rectangle sum queries cost?  
+**Answer:** O(RC+q) time, O(RC) memory.
 
-**Bài 25.** Range add và range sum xen kẽ nên cân nhắc gì?  
-**Đáp án:** Lazy segment tree hoặc hai Fenwick tree với biến đổi đúng, O(log n) thao tác.
+**Exercise 25.** What should you consider for interleaved range add and range sum?  
+**Answer:** Lazy segment tree or two Fenwick trees with the right transformation, O(log n) per operation.
 
-**Bài 26.** Query tổng hậu cập nhật nhưng dữ liệu đã đổi ngoài đối tượng prefix thì sao?  
-**Đáp án:** Phải tạo snapshot mới hoặc chủ động maintain cấu trúc động.
+**Exercise 26.** What if a sum query occurs after data changed outside the prefix object?  
+**Answer:** Must create a new snapshot or actively maintain a dynamic structure.
 
-## 34. Checklist và kết luận
+## 34. Checklist and conclusion
 
-Trước khi chọn prefix sum trong một hệ thống truy vấn:
+Before choosing prefix sums in a query system:
 
-1. **Xác định dữ liệu có thật sự tĩnh không.**
-2. **Định nghĩa rõ đoạn [l,r) hay [l,r].**
-3. **Dùng P[0]=0 và P[i+1]=P[i]+a[i].**
-4. **Kiểm tra các biên 0≤l≤r≤n.**
-5. **Chọn long/BigInteger phù hợp tổng lớn**, không để overflow.
-6. **Nếu có số âm, đừng giả định prefix tăng.**
-7. **Nếu query nhiều và update ít, cân nhắc snapshot/rebuild.**
-8. **Nếu point updates xen queries, cân nhắc Fenwick/segment tree.**
-9. **Nếu range updates đều xảy ra trước queries, cân nhắc difference array.**
-10. **Nếu range add và range sum xen kẽ, dùng cấu trúc dynamic phù hợp.**
-11. **Với 2D, tạo hàng/cột 0 và áp dụng inclusion–exclusion đúng.**
-12. **Kiểm tra bộ nhớ O(n) hoặc O(RC)** trước khi cấp phát.
-13. **Giữ nguyên phiên bản dữ liệu khi snapshot được dùng đồng thời**, tránh đọc chỉ mục stale.
-14. **Tách preprocessing cost và per-query cost** khi phân tích.
-15. **Đếm đúng số lượng update và query**, không chỉ nhìn Big O của query.
-16. **Không dùng prefix subtraction cho mọi phép gộp**, xem có phép nghịch đảo hay không.
-17. **Làm QA bằng direct-scan oracle**, không chỉ một code prefix khác.
-18. **Thử số âm, giá trị biên int, đoạn rỗng, full-range và dữ liệu rỗng.**
-19. **Với difference array, đối chiếu mảng cuối bằng cách cập nhật trực tiếp trên bản sao.**
-20. **Với Fenwick, đối chiếu mỗi query sau mỗi update**, không chỉ trạng thái cuối.
-21. **Nếu truy vấn ngoại tuyến, giữ nguyên ngữ nghĩa thời điểm của query.**
-22. **Ghi rõ giới hạn bài toán**: phép cộng số nguyên, dữ liệu tĩnh, điểm update hay đoạn update.
+1. **Confirm whether data is truly static.**
+2. **Clearly define `[l,r)` vs. `[l,r]`.**
+3. **Use `P[0]=0` and `P[i+1]=P[i]+a[i]`.**
+4. **Check bounds `0≤l≤r≤n`.**
+5. **Choose `long`/`BigInteger` appropriate for large sums**, avoiding overflow.
+6. **If negative numbers exist, do not assume prefixes increase.**
+7. **If queries are frequent and updates rare, consider snapshot/rebuild.**
+8. **If point updates interleave with queries, consider Fenwick/segment tree.**
+9. **If all range updates occur before queries, consider a difference array.**
+10. **If range adds and range sums interleave, use a suitable dynamic structure.**
+11. **For 2D, include row/column 0 and apply inclusion–exclusion accurately.**
+12. **Check O(n) or O(RC) memory before allocating.**
+13. **Keep data versions immutable when snapshots are used concurrently**, avoiding stale index reads.
+14. **Separate preprocessing cost from per-query cost** in analysis.
+15. **Count updates and queries accurately**, rather than looking only at query Big-O.
+16. **Do not use prefix subtraction for arbitrary aggregates**; check whether an inverse exists.
+17. **Perform QA with a direct-scan oracle**, not just another prefix implementation.
+18. **Test negatives, `int` bounds, empty ranges, full ranges, and empty data.**
+19. **For difference arrays, verify the final array by updating a copy directly.**
+20. **For Fenwick, verify every query after every update**, not just the final state.
+21. **If processing queries offline, preserve point-in-time query semantics.**
+22. **Document problem assumptions**: integer addition, static data, point updates, or range updates.
 
-**Kết luận:** prefix sum là một cách **đổi O(n) thời gian và bộ nhớ tiền xử lý lấy O(1) cho mỗi truy vấn tổng đoạn trên dữ liệu tĩnh**. Một cập nhật điểm làm thay đổi cả hậu tố của mảng P, nên việc duy trì trực tiếp có thể tốn Θ(n). Khi nhiều update được gom trước khi hỏi, **difference array** giúp cập nhật đoạn O(1) và khôi phục O(n). Khi update và query xen kẽ, **Fenwick tree hoặc segment tree** trả lại sự cân bằng O(log n). Điều quan trọng không chỉ là biết công thức P[r]−P[l], mà là **chọn đúng cấu trúc theo lịch trình truy vấn và cập nhật thực tế**.
+**Conclusion:** prefix sums **trade O(n) preprocessing time and memory for O(1) range sum queries on static data**. A single point update changes an entire suffix of P, making direct maintenance Θ(n). When many updates are batched before querying, a **difference array** achieves O(1) range updates and O(n) reconstruction. When updates and queries interleave, a **Fenwick tree or segment tree** restores O(log n) balance. What matters is not merely memorizing `P[r]−P[l]`, but **choosing the right structure for the actual query and update schedule**.

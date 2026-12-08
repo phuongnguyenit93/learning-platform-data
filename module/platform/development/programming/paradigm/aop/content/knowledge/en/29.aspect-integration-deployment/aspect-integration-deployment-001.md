@@ -1,35 +1,35 @@
-# Khai báo công cụ biên dịch hoặc bộ dệt trong quy trình xây dựng AOP
+# Declaring the Compiler or Weaver in the AOP Build Pipeline
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Khi dùng **Aspect-Oriented Programming (AOP)**, khai báo một `aspect` hay `advice` trong mã nguồn chưa đủ để hành vi cắt ngang xuất hiện lúc chương trình chạy. Tùy kỹ thuật AOP, quy trình build phải **biên dịch aspect**, **dệt (weave) aspect vào những lớp mục tiêu**, hoặc **đóng gói bộ dệt để xử lý khi JVM nạp lớp**. Bài này giải thích cách chọn và khai báo các bước đó trong build, cách quản lý dependency, cách kiểm chứng file đầu ra và các lỗi cấu hình thường gặp.
+When using **Aspect-Oriented Programming (AOP)**, declaring an `aspect` or `advice` in source code is not enough for cross-cutting behavior to appear at runtime. Depending on the AOP technique, the build process must **compile aspects**, **weave aspects into target classes**, or **package a weaver to transform classes when the JVM loads them**. This lesson explains how to choose and declare those steps in the build, manage dependencies, verify output artifacts, and troubleshoot common configuration errors.
 
-Một cấu hình build đúng cần trả lời được:
+A proper build configuration should answer:
 
-1. **Ai thực thi biên dịch/dệt?** Ví dụ: trình biên dịch/weaver `ajc`, một tác vụ build tùy biến, plugin, hoặc Java agent.
-2. **Đầu vào nằm ở đâu?** Mã Java, mã aspect, thư viện chứa aspect, các file `.class`/JAR đã biên dịch và các dependency liên quan.
-3. **Dệt vào lúc nào?** Khi biên dịch, sau khi biên dịch, hay khi JVM nạp lớp.
-4. **Đầu ra thực sự nào được chạy/phát hành?** Các lớp sau weaving, file JAR chứa chúng, hoặc ứng dụng nguyên bản kèm agent và cấu hình.
-5. **Làm sao chứng minh advice đã được nối?** Thông báo `weave info`, smoke test, bytecode, và kiểm tra lệnh chạy.
+1. **Who executes compilation/weaving?** For example: the `ajc` compiler/weaver, a custom build task, a plugin, or a Java agent.
+2. **Where are the inputs?** Java sources, aspect sources, libraries containing aspects, compiled `.class`/JAR files, and related dependencies.
+3. **When does weaving occur?** At compile time, after compilation, or when the JVM loads classes.
+4. **Which actual output is executed/released?** Woven classes, the JAR containing them, or the plain application paired with an agent and configuration.
+5. **How do we prove advice was wired?** `weave info` messages, smoke tests, bytecode inspection, and launch command verification.
 
-Về bản chất, pointcut mô tả **những join point cần chọn**; compiler/weaver hoặc interceptor infrastructure quyết định **liệu hành vi đó được tích hợp vào luồng chạy hay không**. Một pointcut đúng nhưng khâu dệt không hoạt động vẫn có thể khiến advice hoàn toàn vắng mặt.
+In essence, a pointcut describes **which join points to select**; the compiler/weaver or interceptor infrastructure decides **whether that behavior is integrated into the execution flow**. A valid pointcut without an active weaving step can still leave the advice completely absent.
 
-## 2. Phân loại kỹ thuật AOP và trách nhiệm của build
+## 2. Classification of AOP Techniques and Build Responsibilities
 
-| Cơ chế | Khi nào tích hợp advice? | Điều cần khai báo trong build/triển khai |
+| Mechanism | When is advice integrated? | What must be declared in build/deployment |
 | --- | --- | --- |
-| **Compile-time weaving (CTW)** | Biên dịch nguồn và weave trong cùng bước | Compiler hiểu aspect, nguồn Java/aspect, compilation level, classpath, output |
-| **Post-compile / binary weaving (PCW)** | Sau khi Java đã tạo `.class` hoặc JAR | Weaver task, binary input (`-inpath`), aspect nguồn hoặc thư viện (`-aspectpath`), output riêng |
-| **Load-time weaving (LTW)** | Khi JVM classloader định nghĩa lớp | Aspect đã biên dịch, `aspectjweaver` agent, `META-INF/aop.xml`, runtime classpath, lệnh khởi động |
-| **Proxy/interception AOP** | Lời gọi đi qua proxy/interceptor lúc chạy | Thư viện tạo proxy, cấu hình lắp ghép interceptor và phân phối đúng tham chiếu proxy; có thể không cần bytecode weaver |
+| **Compile-time weaving (CTW)** | Compile sources and weave in the same step | Aspect-aware compiler, Java/aspect sources, compilation level, classpath, output |
+| **Post-compile / binary weaving (PCW)** | After Java has produced `.class` files or JARs | Weaver task, binary input (`-inpath`), source or binary aspects (`-aspectpath`), separate output |
+| **Load-time weaving (LTW)** | When the JVM classloader defines classes | Compiled aspects, `aspectjweaver` agent, `META-INF/aop.xml`, runtime classpath, launch command |
+| **Proxy/interception AOP** | Calls pass through a proxy/interceptor at runtime | Proxy library, interceptor wiring configuration, and proper distribution of proxy references; may not need a bytecode weaver |
 
-**Không được nhầm proxy AOP với binary weaving.** Một build chỉ chạy `javac` vẫn có thể dùng AOP dựa trên proxy ở runtime. Ngược lại, AspectJ-style `execution`/`call`/`get`/`set` weaving thường cần compiler/weaver hỗ trợ các join point đó. Việc proxy bị bỏ qua bởi self-invocation không suy ra rằng một execution join point đã được weave cũng bị bỏ qua.
+**Do not confuse proxy AOP with binary weaving.** A build that only runs `javac` can still use proxy-based AOP at runtime. Conversely, AspectJ-style `execution`/`call`/`get`/`set` weaving generally requires a compiler/weaver that supports those join points. The fact that a proxy is bypassed by self-invocation does not imply that a woven execution join point is also bypassed.
 
-Phần hướng dẫn cụ thể sau dùng **AspectJ và công cụ `ajc`** làm ví dụ cho AOP dệt mã Java; các nguyên tắc về thứ tự tác vụ, tính đúng đắn của artifact và kiểm thử áp dụng rộng hơn. Cú pháp và hỗ trợ join point của các công cụ AOP khác có thể khác nhau.
+The concrete examples below use **AspectJ and the `ajc` tool** as an example of Java bytecode-weaving AOP; the principles regarding task ordering, artifact correctness, and testing apply more broadly. Syntax and join point support in other AOP tools may differ.
 
-## 3. Xác định rõ hợp đồng đầu vào/đầu ra
+## 3. Clearly Defining the Input/Output Contract
 
-Một pipeline dệt mã có thể biểu diễn như sau:
+A weaving pipeline can be represented as follows:
 
 ```text
 Java source + Aspect source + dependencies
@@ -58,46 +58,46 @@ Plain .class/JAR + compiled aspects + aop.xml
                        Woven code in memory
 ```
 
-Khác biệt cốt lõi:
+Core differences:
 
-- **CTW:** mã đã dệt được lưu thành artifact sau biên dịch; lúc chạy thường chỉ cần các runtime dependencies tương ứng. Không cần agent chỉ để kích hoạt những advice đã weave.
-- **PCW:** giữ `plain classes` và `woven classes` ở **hai thư mục/JAR khác nhau**, nhờ đó tránh ghi đè đầu vào và biết chính xác artifact nào phải được phát hành.
-- **LTW:** artifact ứng dụng có thể vẫn là class chưa weave; tính năng AOP phụ thuộc cả **lệnh khởi động JVM**, `aspectjweaver`, aspect và cấu hình được tìm thấy ở runtime. Chỉ thêm dependency lúc biên dịch không tự bật agent.
-- **Proxy:** build chịu trách nhiệm có đúng thư viện/runtime configuration, nhưng pointcut có thể được đánh giá tại proxy boundary thay vì biến đổi bytecode.
+- **CTW:** woven code is stored as a post-compilation artifact; at runtime, typically only the corresponding runtime dependencies are needed. No agent is required solely to activate already-woven advice.
+- **PCW:** keeps `plain classes` and `woven classes` in **two separate directories/JARs**, avoiding input overwrites and making it explicit which artifact must be released.
+- **LTW:** the application artifact can remain unwoven classes; AOP capability depends on both the **JVM launch command**, `aspectjweaver`, the aspects, and configuration found at runtime. Simply adding a compile-time dependency does not automatically enable the agent.
+- **Proxy:** the build is responsible for having the right library/runtime configuration, while pointcuts may be evaluated at proxy boundaries rather than by bytecode transformation.
 
-Trong mọi pipeline, **test phải chạy trên output mà production sẽ sử dụng**. Nếu test chạy trên các class chưa weave còn gói phát hành chứa woven classes (hoặc ngược lại), kết quả test sẽ gây hiểu nhầm.
+In every pipeline, **tests must run against the output that production will use**. If tests run on unwoven classes while the release package contains woven classes (or vice versa), test results will be misleading.
 
-## 4. Dependency và các tham số thường gặp của `ajc`
+## 4. Dependencies and Common `ajc` Options
 
-Ba artifact có vai trò khác nhau trong một cấu hình AspectJ điển hình:
+Three artifacts play distinct roles in a typical AspectJ setup:
 
-| Artifact | Vai trò |
+| Artifact | Role |
 | --- | --- |
-| `org.aspectj:aspectjtools` | Chứa compiler/weaver `org.aspectj.tools.ajc.Main`, dùng khi build |
-| `org.aspectj:aspectjrt` | Runtime các type cần thiết cho aspect đã biên dịch/weave, dùng ở runtime của ứng dụng |
-| `org.aspectj:aspectjweaver` | Weaving engine và Java agent; quan trọng với LTW, không tự biến build CTW thành LTW |
+| `org.aspectj:aspectjtools` | Contains the `org.aspectj.tools.ajc.Main` compiler/weaver, used at build time |
+| `org.aspectj:aspectjrt` | Runtime types required by compiled/woven aspects, used at application runtime |
+| `org.aspectj:aspectjweaver` | Weaving engine and Java agent; critical for LTW, does not automatically turn a CTW build into LTW |
 
-Các tùy chọn chính:
+Key options:
 
-| Tùy chọn `ajc` | Ý nghĩa | Nhầm lẫn thường gặp |
+| `ajc` option | Meaning | Common confusion |
 | --- | --- | --- |
-| `-classpath` | Các type/dependency mà compiler cần để phân giải tên và liên kết | Nó **không đồng nghĩa** danh sách các class phải weave |
-| `-inpath` | Thư mục/JAR chứa bytecode đầu vào để **binary weave** | Không lấy đầu vào trực tiếp từ mọi thư viện chỉ vì chúng nằm trên classpath |
-| `-aspectpath` | Thư mục/JAR chứa **binary aspects** để dệt vào nguồn/inpath | Không thay thế `-classpath` cho mọi class được tham chiếu |
-| `-d` | Thư mục đặt các class kết quả | Không ghi lên cùng nơi lưu inpath khi có thể tránh |
-| `-outjar` | Ghi kết quả build thành JAR | Đảm bảo JAR được phát hành chính là kết quả đã weave |
-| `-source`, `-target`, `-17` | Chọn phiên bản cú pháp/bytecode tương ứng | Không mặc định tương thích với JDK chạy `ajc` nếu compiler quá cũ |
-| `-showWeaveInfo` | In ra thông báo về các lời ghép join point/advice | Thiếu output có thể do matcher không khớp hoặc không có class cần weave |
-| `-Xlint:warning` / `-Xlint:error` | Phát hiện vấn đề AOP đáng chú ý | Không phải mọi warning đều chứng minh runtime sai; cần phân loại |
-| `-sourceroots` / `@argfile` | Chỉ ra tập nguồn/argument file | `ajc` không tự tìm mọi nguồn cần thiết như mong đợi từ `javac` |
+| `-classpath` | Types/dependencies the compiler needs for name resolution and linking | It is **not synonymous** with the list of classes to weave |
+| `-inpath` | Directory/JAR containing input bytecode for **binary weaving** | Does not take input directly from every library just because it is on the classpath |
+| `-aspectpath` | Directory/JAR containing **binary aspects** to weave into sources/inpath | Does not replace `-classpath` for all referenced classes |
+| `-d` | Output directory for resulting classes | Do not write back into the same directory as `-inpath` when avoidable |
+| `-outjar` | Writes build output as a JAR | Ensure the released JAR is actually the woven result |
+| `-source`, `-target`, `-17` | Selects corresponding syntax/bytecode level | Not compatible by default with the JDK running `ajc` if the compiler is too old |
+| `-showWeaveInfo` | Prints messages about join point/advice weaving | Missing output may be due to non-matching pointcuts or no classes to weave |
+| `-Xlint:warning` / `-Xlint:error` | Detects notable AOP issues | Not every warning proves runtime failure; categorize them |
+| `-sourceroots` / `@argfile` | Specifies source trees/argument files | `ajc` does not automatically discover every needed source the way one might expect from `javac` |
 
-`-inpath` và `-aspectpath` nhận một đối số đường dẫn, dùng dấu phân cách `:` trên Linux/macOS hoặc `;` trên Windows. Khi gọi từ build tool, nên dựng classpath bằng API của tool thay vì tự ghép theo hệ điều hành. Các binary aspect từ `-aspectpath` phải tương thích với compiler đang weave; giữ phiên bản runtime/compiler phù hợp để dễ tái hiện.
+`-inpath` and `-aspectpath` accept a single path-list argument, separated by `:` on Linux/macOS or `;` on Windows. When invoking from a build tool, construct classpaths via the tool's API instead of manually concatenating OS separators. Binary aspects from `-aspectpath` must be compatible with the weaving compiler; keep runtime/compiler versions aligned for reproducibility.
 
-Không có một “bản AspectJ mới nhất” cố định cho mọi dự án. Khi nâng Java language level, kiểm tra ma trận hỗ trợ JDK/compiler của phiên bản `ajc` đã chọn và khóa phiên bản trong build. Những phiên bản viết dưới đây là **ví dụ xác định để học và tái hiện**, cần rà soát theo chính sách dependency của dự án khi áp dụng lâu dài.
+There is no single fixed "latest AspectJ version" for all projects. When upgrading the Java language level, check the JDK/compiler compatibility matrix of the chosen `ajc` version and pin the version in the build. The versions written below are **fixed examples for learning and reproducibility**, and should be reviewed against your project's dependency policy for long-term adoption.
 
-## 5. Ví dụ tối thiểu chạy được: Java 17 + compile-time weaving
+## 5. Minimal Runnable Example: Java 17 + Compile-Time Weaving
 
-### 5.1. Cấu trúc file
+### 5.1. File Structure
 
 ```text
 aop-build-demo/
@@ -110,7 +110,7 @@ aop-build-demo/
     └── aspectjrt-1.9.22.jar
 ```
 
-Tải hai JAR đúng tọa độ Maven `org.aspectj:aspectjtools:1.9.22` và `org.aspectj:aspectjrt:1.9.22` từ kho dependency tin cậy. Đây là hai dependency riêng; tên file trong ví dụ giả định JAR đã được đặt trong `lib/`.
+Download the two JARs matching Maven coordinates `org.aspectj:aspectjtools:1.9.22` and `org.aspectj:aspectjrt:1.9.22` from a trusted dependency repository. These are two separate dependencies; the filenames in the example assume the JARs have been placed in `lib/`.
 
 **`src/demo/Main.java`**:
 
@@ -140,11 +140,11 @@ public aspect TraceAspect {
 }
 ```
 
-Đây là **AspectJ code-style aspect**, file `.aj` cần compiler hiểu AspectJ. Lệnh `javac` thuần túy không biên dịch cú pháp `public aspect` và `before(): ...`. Pointcut chọn execution của `Main.work()`, không chọn `Main.main()`.
+This is an **AspectJ code-style aspect**; `.aj` files require an AspectJ-aware compiler. Plain `javac` cannot compile `public aspect` and `before(): ...` syntax. The pointcut selects the execution of `Main.work()`, not `Main.main()`.
 
-### 5.2. Biên dịch và chạy trên Linux/macOS
+### 5.2. Compiling and Running on Linux/macOS
 
-Chạy trong thư mục `aop-build-demo/` với JDK 17+ và hai JAR đã có:
+Run inside `aop-build-demo/` with JDK 17+ and the two JARs present:
 
 ```bash
 mkdir -p out/ctw
@@ -152,7 +152,7 @@ java -cp "lib/aspectjtools-1.9.22.jar:lib/aspectjrt-1.9.22.jar"   org.aspectj.to
 java -cp "out/ctw:lib/aspectjrt-1.9.22.jar" demo.Main
 ```
 
-Trên Windows PowerShell, lệnh tương ứng (đã có sẵn thư mục `out/ctw`):
+On Windows PowerShell, the corresponding commands (ensuring `out/ctw` exists):
 
 ```powershell
 New-Item -ItemType Directory -Force out/ctw | Out-Null
@@ -160,20 +160,20 @@ java -cp "lib/aspectjtools-1.9.22.jar;lib/aspectjrt-1.9.22.jar" org.aspectj.tool
 java -cp "out/ctw;lib/aspectjrt-1.9.22.jar" demo.Main
 ```
 
-**Standard output của ứng dụng** (không tính thông báo dệt trong bước `ajc`):
+**Application standard output** (excluding weave info messages during the `ajc` step):
 
 ```text
 advice before work
 business work
 ```
 
-Giải thích: `ajc` nhận **cả nguồn nghiệp vụ lẫn aspect** trong cùng phép biên dịch và tạo class đã weave ở `out/ctw`. Khi chạy `demo.Main`, không cần `-javaagent` bởi advice đã nằm trong bytecode đầu ra. Thông báo `-showWeaveInfo` của bước build giúp chứng minh weaver đã chọn join point mong muốn; dạng văn bản chi tiết có thể thay đổi theo phiên bản.
+Explanation: `ajc` takes **both business sources and aspect sources** in the same compilation step and produces woven classes in `out/ctw`. When running `demo.Main`, `-javaagent` is not needed because the advice is already embedded in the output bytecode. `-showWeaveInfo` output during the build step helps prove the weaver matched the intended join point; exact message formatting may vary by version.
 
-**Phép đối chứng:** nếu chỉ chạy `javac -d out/plain src/demo/Main.java` rồi chạy `java -cp out/plain demo.Main` thì output chỉ còn `business work`. Đây là hai artifact khác nhau, không phải pointcut tự thay đổi.
+**Control experiment:** if you only run `javac -d out/plain src/demo/Main.java` and then `java -cp out/plain demo.Main`, the output is only `business work`. Those are two different artifacts, not a pointcut changing on its own.
 
-### 5.3. Phân biệt compile-time weaving và post-compile weaving
+### 5.3. Distinguishing Compile-Time Weaving and Post-Compile Weaving
 
-Cũng với hai file nguồn trên, có thể tách biên dịch Java trước, biên dịch aspect riêng, rồi weave binary:
+With the same two source files, you can separate compiling Java first, compiling the aspect separately, and then binary weaving:
 
 ```bash
 mkdir -p out/plain out/aspects out/woven
@@ -186,22 +186,22 @@ java -cp "lib/aspectjtools-1.9.22.jar:lib/aspectjrt-1.9.22.jar"   org.aspectj.to
 java -cp "out/woven:out/aspects:lib/aspectjrt-1.9.22.jar" demo.Main
 ```
 
-**Output ứng dụng mong đợi vẫn là:**
+**Expected application output remains:**
 
 ```text
 advice before work
 business work
 ```
 
-Ở ví dụ PCW, `out/plain` là input cho `-inpath`; `out/aspects` là binary aspects dùng qua `-aspectpath`; `out/woven` là class sau khi biến đổi. Không sử dụng `out/plain` trong lệnh chạy cuối. Trên Windows, thay dấu `:` phân tách path bằng `;` trong những tham số classpath, giữ các tùy chọn khác như cũ.
+In this PCW example, `out/plain` is the input to `-inpath`; `out/aspects` provides binary aspects via `-aspectpath`; `out/woven` holds the transformed classes. Do not use `out/plain` in the final run command. On Windows, replace `:` path separators with `;` in the classpath arguments while keeping other options unchanged.
 
-Đầu vào `-inpath` có thể là JAR đã biên dịch, không chỉ thư mục. Trong build thực tế, **không nên đưa cùng một class từ nhiều input vào weaver**, hay dùng thư mục `-d` lại làm `-inpath` ở lượt build sau: có thể gây weaving lặp, xung đột hoặc đầu ra khó tái hiện.
+An `-inpath` input can be a compiled JAR, not just a directory. In real builds, **do not pass the same class from multiple inputs into the weaver**, nor reuse the `-d` output directory as `-inpath` in a subsequent build: doing so can cause repeated weaving, conflicts, or non-reproducible output.
 
-## 6. Khai báo Maven trong lifecycle build
+## 6. Declaring Maven in the Build Lifecycle
 
-Maven đặt trọng tâm vào việc gắn các goal biên dịch/weaving vào các phase được chạy bởi `mvn clean test` và `mvn package`. Ví dụ sau là **một POM cơ bản đầy đủ** cho dự án Java 17 chứa mã nguồn Java và file `.aj`; các phiên bản dependency được cố định minh họa để có thể tái hiện.
+Maven focuses on binding compilation/weaving goals to the phases executed by `mvn clean test` and `mvn package`. The following example is **a complete basic POM** for a Java 17 project containing Java sources and `.aj` files; dependency versions are pinned for illustration and reproducibility.
 
-Tổ chức lại code ở phần 5:
+Reorganizing the code from Section 5:
 
 ```text
 aop-maven-demo/
@@ -268,25 +268,25 @@ aop-maven-demo/
 </project>
 ```
 
-Chạy:
+Run:
 
 ```bash
 mvn clean package
 ```
 
-Lưu ý triển khai:
+Implementation notes:
 
-- Plugin `dev.aspectj:aspectj-maven-plugin` chạy `ajc` theo mục tiêu `compile` và `test-compile`. `aspectjtools` là **plugin dependency** để plugin dùng đúng compiler; `aspectjrt` là **project dependency** vì mã đã dệt có thể cần type runtime của AspectJ.
-- Dùng `complianceLevel` **hoặc** cấu hình `source`/`target` phù hợp; không chồng nhiều chỉ tiêu bất nhất. Với mã Java 17, phiên bản compiler chạy build cũng cần hỗ trợ Java 17.
-- Nguồn Java và aspect phải đặt đúng directory plugin được cấu hình. Nếu có module chứa binary aspect riêng, phụ thuộc aspect và cấu hình weaving tại module tiêu thụ phải được khai báo tường minh; chỉ thêm `aspectjrt` không đồng nghĩa áp dụng những aspect đó.
-- Nếu có cả bộ biên dịch Java mặc định và `ajc` trong cùng lifecycle, cần hiểu thứ tự và bảo đảm **artifact cuối** chứa class đã weave. Kiểm tra `target/classes` và JAR sau `mvn clean package`; đừng chỉ thấy “BUILD SUCCESS” rồi suy ra advice đã chạy.
-- `test-compile` dành cho nguồn test và weaving test nếu cần. Một phép thử integration cần thực thi chính class sau weave; nếu các test nạp output ở nơi khác, có thể cho kết quả giả.
+- The `dev.aspectj:aspectj-maven-plugin` plugin runs `ajc` for the `compile` and `test-compile` goals. `aspectjtools` is a **plugin dependency** so the plugin uses the right compiler; `aspectjrt` is a **project dependency** because woven code may require AspectJ runtime types.
+- Use `complianceLevel` **or** matching `source`/`target` settings; do not stack inconsistent settings. For Java 17 code, the compiler version running the build must also support Java 17.
+- Java and aspect sources must reside in the directories configured for the plugin. If a separate module holds binary aspects, both the aspect dependency and weaving configuration in the consuming module must be declared explicitly; adding `aspectjrt` alone does not apply those aspects.
+- If both the default Java compiler and `ajc` run in the same lifecycle, understand their order and ensure the **final artifact** contains woven classes. Inspect `target/classes` and the JAR after `mvn clean package`; do not see "BUILD SUCCESS" and assume advice ran.
+- `test-compile` handles test sources and test weaving if needed. Integration tests must execute the actual woven classes; if tests load outputs from elsewhere, they can produce false results.
 
-Điều chỉnh phiên bản plugin/compiler dựa trên tài liệu và compatibility matrix đang áp dụng cho hệ thống; không nên vô điều kiện sao chép một cấu hình được viết cho Java level khác.
+Adjust plugin/compiler versions based on the documentation and compatibility matrix applicable to your system; do not blindly copy a configuration written for a different Java level.
 
-## 7. Khai báo Gradle: mô hình tác vụ và output
+## 7. Declaring Gradle: Task Graph and Output Model
 
-Gradle thường cần một **task rõ ràng** để chạy compiler/weaver, sau đó nối nó vào graph `compile → weave → test/package`. Một mô hình phối hợp tốt:
+Gradle typically needs an **explicit task** to run the compiler/weaver, then wires it into the `compile → weave → test/package` graph. A clean coordination model:
 
 ```text
 compileJava ------------------+
@@ -301,9 +301,9 @@ compileJava ------------------+
                                     publish
 ```
 
-Đặc điểm quan trọng: Gradle có thể coi `compileJava` là producer của `build/classes/java/main`, trong khi `weaveMain` phải có **thư mục output riêng** `build/woven/main`. Đừng viết đè ngược trở lại output của `compileJava` nếu task tracking/cache đang giả định output đó không thay đổi.
+Key detail: Gradle treats `compileJava` as the producer of `build/classes/java/main`, whereas `weaveMain` should have its **own output directory** `build/woven/main`. Do not overwrite `compileJava`'s output in place if task tracking/caching assumes that output remains immutable.
 
-Ví dụ **khung cấu hình Gradle Groovy DSL** cho *binary weaving của class đã biên dịch* (giả sử thư viện chứa aspect binary được cấu hình riêng):
+Example **Gradle Groovy DSL skeleton** for *binary weaving of compiled classes* (assuming a separate library containing binary aspects is configured):
 
 ```groovy
 plugins {
@@ -354,23 +354,23 @@ tasks.register('wovenJar', Jar) {
 }
 ```
 
-Đây là **khung dành cho dự án đã có** file `libs/aspects.jar` được biên dịch riêng bằng AspectJ; nó không tự tạo file đó. Phải thêm aspect JAR vào dependency classpath phù hợp nếu ứng dụng cần tham chiếu các type trong JAR. Một pipeline multi-project nên thay đường dẫn file bằng dependency project/artifact có version kiểm soát được.
+This is a **skeleton for a project that already has** a `libs/aspects.jar` compiled separately with AspectJ; it does not build that file. Add the aspect JAR to the appropriate dependency classpath if the application needs to reference types in that JAR. A multi-project pipeline should replace the file path with a version-controlled project/artifact dependency.
 
-Sau khi gắn các task, chạy:
+After wiring the tasks, run:
 
 ```bash
 gradle clean wovenJar
 ```
 
-Kiểm tra JAR có classifier `woven` chứa **class từ `build/woven/main`**, không vô tình phát hành JAR mặc định chứa class chưa dệt. Trong dự án thực, thêm task test chạy trên woven classes và dependency classpath cần thiết. Với task muốn được cache chuẩn, khai báo `inputs`/`outputs` tương ứng, tránh tạo tham số ngoài task action làm Gradle không nhìn thấy dependency, và không dùng cùng directory cho cả input lẫn output. Mẫu khung trên cố tình tách `wovenJar` để phân biệt rõ artifact đã weave với artifact Java mặc định.
+Verify that the JAR with the `woven` classifier contains **classes from `build/woven/main`**, rather than accidentally publishing the default JAR containing unwoven classes. In a real project, add a test task that runs against the woven classes with the required dependency classpath. For properly cacheable tasks, declare `inputs`/`outputs` accordingly, avoid constructing arguments outside task actions in ways that hide dependencies from Gradle, and never use the same directory for both input and output. The skeleton above intentionally separates `wovenJar` to clearly distinguish the woven artifact from the default Java artifact.
 
-Nếu dùng plugin Gradle ngoài thay vì gọi `ajc` trực tiếp, hãy kiểm tra plugin được duy trì, hỗ trợ phiên bản Gradle/JDK đang dùng và thực sự nối task weaving vào `test`, `jar`, `publish`. **Thấy dependency AspectJ trong `build.gradle` không bảo đảm weaving được chạy.**
+If using an external Gradle plugin instead of invoking `ajc` directly, verify that the plugin is maintained, supports your Gradle/JDK versions, and actually wires the weaving task into `test`, `jar`, and `publish`. **Seeing an AspectJ dependency in `build.gradle` does not guarantee weaving is executed.**
 
-## 8. Load-time weaving: khai báo ở build và ở JVM
+## 8. Load-Time Weaving: Declarations at Build Time and JVM Startup
 
-LTW không dệt class trong quá trình build thông thường. Build cần cung cấp ba thứ: **application classes**, **aspect classes đã biên dịch**, và **`META-INF/aop.xml`** ở runtime classpath; môi trường khởi động JVM cần thêm weaving agent.
+LTW does not weave classes during the normal build. The build must supply three things: **application classes**, **compiled aspect classes**, and **`META-INF/aop.xml`** on the runtime classpath; the JVM launch environment must add the weaving agent.
 
-Ví dụ cấu hình **`src/main/resources/META-INF/aop.xml`** cho một aspect đã được biên dịch với tên đầy đủ `demo.TraceAspect`:
+Example **`src/main/resources/META-INF/aop.xml`** configuration for a compiled aspect with fully qualified name `demo.TraceAspect`:
 
 ```xml
 <!DOCTYPE aspectj PUBLIC
@@ -386,100 +386,100 @@ Ví dụ cấu hình **`src/main/resources/META-INF/aop.xml`** cho một aspect 
 </aspectj>
 ```
 
-*Đây là đoạn cấu hình*, không phải chương trình chạy độc lập. Cần bảo đảm file được đóng gói dưới đường dẫn chính xác `META-INF/aop.xml` và aspect class `demo.TraceAspect` được nạp qua classloader mà weaver nhìn thấy.
+*This is a configuration snippet*, not a standalone runnable program. Ensure the file is packaged at the exact path `META-INF/aop.xml` and that the `demo.TraceAspect` class is loaded through a classloader visible to the weaver.
 
-**Lệnh JVM minh họa** trên Linux/macOS sau khi đã chuẩn bị `app.jar`, `aspects.jar`, runtime và agent đúng phiên bản:
+**Illustrative JVM command** on Linux/macOS after preparing `app.jar`, `aspects.jar`, runtime, and agent of matching versions:
 
 ```bash
 java -javaagent:lib/aspectjweaver-1.9.22.jar   -cp "app.jar:aspects.jar:lib/aspectjrt-1.9.22.jar"   demo.Main
 ```
 
-Môi trường Windows dùng dấu `;` cho `-cp`. Tên JAR trong ví dụ biểu diễn artifact đã được build/đặt vào đúng nơi; chỉ gắn agent không tự tạo `app.jar`, `aspects.jar` hoặc `aop.xml`. Nếu file cấu hình nằm trong `aspects.jar` hoặc `app.jar` và được đóng gói đúng cấu trúc, weaver mới có thể đọc nó.
+Windows environments use `;` for `-cp`. The JAR names in the example represent artifacts already built/placed in the right location; attaching the agent alone does not create `app.jar`, `aspects.jar`, or `aop.xml`. Only if the configuration file is inside `aspects.jar` or `app.jar` and packaged with the proper structure can the weaver read it.
 
-Các ràng buộc LTW đặc biệt quan trọng:
+Critical LTW constraints:
 
-- **Agent phải được gắn trước khi các lớp cần dệt được định nghĩa.** Khai báo aspect sau khi classloader đã load lớp có thể khiến join point bị bỏ lỡ.
-- **Classloader xác định phạm vi nhìn thấy.** Weaver không tự dệt các lớp đã do classloader cha định nghĩa.
-- **Tách cấu hình build với runtime.** Maven/Gradle tải `aspectjweaver` vào dependency tree không có nghĩa lệnh `java` cuối cùng có `-javaagent`.
-- **Giữ CTW/PCW và LTW có chủ đích.** Nếu đưa artifact đã weave vào môi trường LTW, phải hiểu reweaving và bảo đảm cấu hình không dệt trùng ngoài thiết kế.
-- **Đóng gói và triển khai đồng bộ.** Docker entrypoint, lệnh start service, test launcher và staging/prod phải nhận cùng agent, aspect JAR, classpath và cấu hình.
+- **The agent must be attached before the target classes are defined.** Declaring aspects after a classloader has already loaded classes can cause join points to be missed.
+- **Classloaders determine visibility scope.** A weaver does not automatically weave classes already defined by a parent classloader.
+- **Separate build config from runtime.** Maven/Gradle resolving `aspectjweaver` in the dependency tree does not mean the final `java` command includes `-javaagent`.
+- **Keep CTW/PCW and LTW intentional.** If passing already-woven artifacts into an LTW environment, understand reweaving and ensure configuration does not double-weave unintentionally.
+- **Keep packaging and deployment synchronized.** Docker entrypoints, service start commands, test launchers, and staging/prod must receive the same agent, aspect JAR, classpath, and configuration.
 
-Khi điều tra LTW, bật `-verbose` và `-showWeaveInfo` trên môi trường tái hiện có kiểm soát, ghi danh sách classloader và kiểm tra file `aop.xml` thực sự có trên classpath.
+When investigating LTW, enable `-verbose` and `-showWeaveInfo` in a controlled reproducible environment, inspect the classloader list, and verify `aop.xml` is actually present on the classpath.
 
-## 9. Thiết kế pipeline build có thể tái hiện
+## 9. Designing a Reproducible Build Pipeline
 
-Một pipeline đáng tin cậy có các bước theo quan hệ phụ thuộc:
+A reliable pipeline orders steps by dependency relationships:
 
-1. **Resolve phiên bản:** khóa JDK toolchain, `aspectjtools`, `aspectjrt`, `aspectjweaver` (nếu có), plugin và các aspect library. Đảm bảo version nâng cấp được kiểm soát.
-2. **Compile aspect và Java:** CTW cho nguồn do mình sở hữu, hoặc `javac` rồi chuẩn bị binary aspects để PCW.
-3. **Weave:** thực thi task từ dữ liệu đầu vào được xác định; tạo woven output vào một nơi riêng, ghi rõ diagnostics.
-4. **Test trên woven output:** chạy unit/integration test với classpath chứa artifact đúng và runtime dependencies. Nếu dùng LTW, test phải truyền agent và file cấu hình tương đương production.
-5. **Package:** ưu tiên đóng gói duy nhất artifact đã xác nhận có weaving, hoặc đóng gói plain artifact cùng yêu cầu LTW được khai báo rõ.
-6. **Publish/deploy:** xuất bản hash, version, artifact coordinates và hướng dẫn JVM flags; phát hành cùng chính file được test.
-7. **Smoke test sau triển khai:** kiểm tra một join point có giá trị đại diện tạo advice đúng một lần, và một negative case không bị bắt nhầm.
+1. **Resolve versions:** pin the JDK toolchain, `aspectjtools`, `aspectjrt`, `aspectjweaver` (if applicable), plugins, and aspect libraries. Ensure version upgrades are controlled.
+2. **Compile aspects and Java:** CTW for sources you own, or `javac` followed by preparing binary aspects for PCW.
+3. **Weave:** execute the task from well-defined inputs; write woven output to a separate location and record diagnostics.
+4. **Test on woven output:** run unit/integration tests with a classpath containing the right artifact and runtime dependencies. If using LTW, tests must pass the agent and configuration equivalent to production.
+5. **Package:** prefer packaging only the verified woven artifact, or package the plain artifact along with explicitly declared LTW requirements.
+6. **Publish/deploy:** publish hashes, versions, artifact coordinates, and JVM flag instructions; release the exact artifact that was tested.
+7. **Post-deploy smoke test:** verify that a representative join point triggers advice exactly once, and a negative case is not falsely matched.
 
-Những lựa chọn kiến trúc cần cân nhắc:
+Architectural trade-offs to consider:
 
-- **Source code sẵn có:** CTW thường rõ ràng nhất nếu aspect cần inter-type declarations hoặc mã Java dựa trực tiếp vào các thành viên aspect thêm vào.
-- **Thư viện bên ngoài chỉ có binary:** PCW thích hợp khi được phép biến đổi class/JAR; chú ý giấy phép, chữ ký JAR và provenance của artifact mới.
-- **Muốn thay phạm vi weave theo môi trường:** LTW cung cấp cấu hình lúc load nhưng tăng yêu cầu về JVM flags/classloader và debugging.
-- **Chỉ cần chặn API boundary:** proxy/interception có thể đủ, không cần `ajc`; phải chấp nhận giới hạn lời gọi không qua proxy.
+- **Source code available:** CTW is usually clearest if aspects need inter-type declarations or Java code directly depends on members added by aspects.
+- **External libraries available only as binaries:** PCW is suitable when modifying classes/JARs is permitted; pay attention to licensing, JAR signatures, and provenance of the new artifact.
+- **Need to vary weave scope per environment:** LTW provides load-time configuration but increases requirements around JVM flags, classloaders, and debugging.
+- **Only need to intercept API boundaries:** proxy/interception may suffice without `ajc`, provided you accept its limitations for non-proxied calls.
 
-Với dự án nhiều module, module chứa aspect phải được build trước module dùng nó; tuy nhiên chỉ việc “module aspect đã build” chưa khiến module nghiệp vụ được weave. Nối dependency **và** weaving task/goal ở nơi tiêu thụ, rồi kiểm tra bytecode của module đó.
+In multi-module projects, the module containing aspects must be built before modules using it; however, merely "the aspect module built" does not weave the business module. Wire both the dependency **and** the weaving task/goal in the consuming module, then inspect that module's bytecode.
 
-## 10. Chứng minh build thực sự đã dệt aspect
+## 10. Proving the Build Actually Wove the Aspect
 
-Không dùng một mình exit code 0 hoặc dòng “BUILD SUCCESS” làm bằng chứng. Cần kết hợp:
+Never use exit code 0 or "BUILD SUCCESS" alone as proof. Combine:
 
-| Bằng chứng | Ý nghĩa | Giới hạn |
+| Evidence | Meaning | Limitation |
 | --- | --- | --- |
-| Log `-showWeaveInfo` | Compiler/weaver cho thấy join point nào nhận advice | Log có thể tắt, và lời match chưa chứng minh artifact đúng đã được chạy |
-| `jar tf app.jar` | Xác định class/resource có nằm trong JAR phát hành | Không xác định chính xác advice đã được weave chỉ từ tên class |
-| `javap -c -p` hoặc so hash bytecode | Kiểm tra class đầu ra khác lớp nguyên bản như kỳ vọng | Compiler tối ưu hoặc metadata khác cũng làm bytecode khác; cần đọc kỹ |
-| Smoke test positive | Đường chạy đại diện thực sự thực thi advice | Chưa bao phủ mọi signature/runtime condition |
-| Smoke test negative | Đảm bảo pointcut không rộng gây side effect ngoài phạm vi | Không thay thế kiểm thử đặc tính join point phức tạp |
-| Classpath/JVM startup log | Chứng minh LTW agent/cấu hình đã khởi động | Agent bật nhưng class đã load sớm hoặc bị loại vẫn không weave |
+| `-showWeaveInfo` log | Compiler/weaver reports which join points received advice | Logging may be disabled, and match messages do not prove the right artifact was executed |
+| `jar tf app.jar` | Confirms classes/resources are inside the released JAR | Does not prove advice was woven solely from class filenames |
+| `javap -c -p` or bytecode hash diff | Checks that output classes differ from plain classes as expected | Compiler optimizations or other metadata also change bytecode; inspect carefully |
+| Positive smoke test | A representative execution path actually runs advice | Does not cover all signatures or runtime conditions |
+| Negative smoke test | Ensures the pointcut is not overly broad with unintended side effects | Does not replace testing complex join point characteristics |
+| Classpath/JVM startup log | Proves the LTW agent/config initialized | Agent may start while classes loaded early or excluded remain unwoven |
 
-Phép thử khói tối thiểu đối với ví dụ `demo.Main`: khi chạy woven output, chương trình in đúng hai dòng `advice before work` rồi `business work`. Khi chạy plain output, chỉ in một dòng nghiệp vụ. Hai phép thử giúp chỉ ra build đã tác động thật, thay vì lời advice ngẫu nhiên có mặt do một môi trường runtime khác.
+Minimal smoke test for the `demo.Main` example: when running the woven output, the program prints exactly two lines: `advice before work` then `business work`. When running the plain output, only the business line is printed. Together, these two checks demonstrate the build had a real effect, rather than advice appearing accidentally from another runtime environment.
 
-Đối với hệ thống đang chạy, nên kiểm tra một phương thức có pointcut hẹp, không gây side effect; không chọn giao dịch thanh toán/ghi dữ liệu làm smoke test nếu chưa có môi trường cô lập.
+For live systems, test a method with a narrow pointcut and no side effects; do not choose payment or data-mutation transactions as a smoke test without an isolated environment.
 
-## 11. Lỗi build và cách xử lý theo nguyên nhân
+## 11. Build Errors and Root-Cause Fixes
 
-| Triệu chứng | Nguyên nhân có khả năng | Cách kiểm tra/sửa |
+| Symptom | Likely cause | How to check/fix |
 | --- | --- | --- |
-| `javac` báo lỗi với `aspect`, `before()` | Đã đưa cú pháp `.aj` cho Java compiler thường | Dùng `ajc` cho mã AspectJ, cấu hình đúng source roots |
-| `ajc` không tìm được type | Thiếu `-classpath` hoặc nguồn phụ thuộc, module build sai thứ tự | Liệt kê dependency thực và source list |
-| `ajc` chạy thành công nhưng không weave | Target classes ngoài nguồn/inpath, sai pointcut, thiếu aspectpath | Kiểm tra `-showWeaveInfo` và class được xử lý |
-| Chạy ứng dụng không thấy advice | Đã build woven output nhưng classpath chạy plain output | So command line, JAR được phát hành và actual loaded classes |
-| Class bị weave hai lần | Pipeline có CTW rồi PCW, hoặc output cũ quay lại `-inpath` | Tách đầu vào/đầu ra, kiểm tra graph và clean build |
-| Lỗi `NoClassDefFoundError` liên quan AspectJ | Runtime classpath thiếu `aspectjrt` hoặc aspect library | Gắn đúng runtime dependencies vào package/launcher |
-| LTW im lặng | Không truyền `-javaagent`, thiếu `aop.xml`, agent không thấy aspect | Xem lệnh JVM thực, JAR content, verbose weaver log |
-| LTW bỏ sót class | Classload trước agent/cấu hình, classloader khác, exclude pattern | Kiểm tra thời điểm load, classloader và phạm vi include/exclude |
-| Test qua nhưng production sai | Test/production dùng artifact khác hoặc thiếu agent ở một môi trường | Đồng nhất test launcher, artifact hash và startup flags |
-| Incremental build lúc đúng lúc sai | Không khai báo inputs/outputs cho weave task, cache cũ hoặc output đè input | Khai báo graph chuẩn, rebuild sạch để đối chiếu, sửa cache dependencies |
+| `javac` fails on `aspect`, `before()` | Passed `.aj` syntax to the standard Java compiler | Use `ajc` for AspectJ sources and configure source roots properly |
+| `ajc` cannot find types | Missing `-classpath` or dependent sources, wrong module build order | List actual dependencies and source inputs |
+| `ajc` succeeds but does not weave | Target classes outside sources/inpath, wrong pointcut, missing aspectpath | Inspect `-showWeaveInfo` and which classes are processed |
+| Application runs without advice | Built woven output, but runtime classpath uses plain output | Compare launch command, released JAR, and actual loaded classes |
+| Class woven twice | Pipeline runs both CTW and PCW, or old output fed back into `-inpath` | Separate inputs/outputs, inspect task graph, and run a clean build |
+| AspectJ-related `NoClassDefFoundError` | Runtime classpath missing `aspectjrt` or aspect library | Attach proper runtime dependencies to package/launcher |
+| Silent LTW | `-javaagent` not passed, missing `aop.xml`, agent cannot see aspect | Check actual JVM command, JAR contents, and verbose weaver logs |
+| LTW misses classes | Loaded before agent/config, different classloader, exclude pattern | Check load timing, classloader, and include/exclude scope |
+| Tests pass but production fails | Test/production use different artifacts or agent is missing in one environment | Align test launcher, artifact hashes, and startup flags |
+| Incremental build flaky | Missing inputs/outputs on weave task, stale cache, or output overwrites input | Declare proper task graph, clean-rebuild to compare, fix cache dependencies |
 
-**Các lỗi cần tránh:** chỉ thêm một dependency rồi cho rằng đã weave; dùng `-classpath` thay `-inpath`; đưa class đầu ra đã weave vào lại bước weaving không kiểm soát; đóng gói plain classes sau khi weave thành công; bỏ qua logs warning về những join point không match; hoặc quên truyền agent khi triển khai LTW.
+**Pitfalls to avoid:** adding a dependency and assuming weaving occurs; using `-classpath` instead of `-inpath`; feeding woven output back into weaving uncontrolled; packaging plain classes after a successful weave; ignoring warnings about unmatched join points; or forgetting to pass the agent when deploying LTW.
 
-## 12. Checklist cho code review và CI
+## 12. Code Review and CI Checklist
 
-- [ ] Đã chọn rõ **CTW, PCW, LTW hoặc proxy interception** theo yêu cầu join point.
-- [ ] Compiler và runtime đã được khóa phiên bản, hỗ trợ đúng JDK và bytecode target.
-- [ ] Nguồn Java, source aspect, binary aspect và các thư viện đã gắn vào đúng classpath/source roots.
-- [ ] `-inpath`, `-aspectpath`, `-d` và `-outjar` (nếu có) được sử dụng đúng nghĩa.
-- [ ] Build graph có quan hệ `compile → weave → test → package` đúng hướng; không bỏ qua step weaving khi CI chạy.
-- [ ] Đầu vào và đầu ra weaving không ghi đè lẫn nhau; cache/clean build dễ tái hiện.
-- [ ] Class/JAR được test chính là class/JAR được phát hành; không vô tình dùng plain output.
-- [ ] Có positive/negative tests chứng minh pointcut tác động đúng nơi và đúng số lần.
-- [ ] Với LTW: `META-INF/aop.xml`, aspect, runtime dependency và `-javaagent` đều hiện diện khi chạy.
-- [ ] Đã xem weave diagnostics và các cảnh báo quan trọng; không mặc định “BUILD SUCCESS” là “AOP SUCCESS”.
-- [ ] Đã kiểm tra classloader, module boundary, executable JAR/container packaging khi hệ thống có chúng.
+- [ ] Explicitly chose **CTW, PCW, LTW, or proxy interception** based on join point requirements.
+- [ ] Compiler and runtime versions are pinned and support the target JDK and bytecode level.
+- [ ] Java sources, aspect sources, binary aspects, and libraries are attached to the right classpaths/source roots.
+- [ ] `-inpath`, `-aspectpath`, `-d`, and `-outjar` (if used) are used with their exact semantics.
+- [ ] Build graph enforces `compile → weave → test → package` in the right direction; CI does not skip weaving.
+- [ ] Weaving inputs and outputs do not overwrite each other; cached/clean builds are reproducible.
+- [ ] The tested classes/JAR are the exact classes/JAR released; plain output is not accidentally used.
+- [ ] Positive/negative tests prove the pointcut hits the right places the right number of times.
+- [ ] For LTW: `META-INF/aop.xml`, aspects, runtime dependencies, and `-javaagent` are all present at runtime.
+- [ ] Reviewed weave diagnostics and key warnings; never equate "BUILD SUCCESS" with "AOP SUCCESS".
+- [ ] Verified classloaders, module boundaries, and executable JAR/container packaging where applicable.
 
-## 13. Tài liệu chính thống để đối chiếu theo phiên bản
+## 13. Authoritative Version Reference Documentation
 
-- [Tài liệu `ajc` của Eclipse AspectJ](https://eclipse.dev/aspectj/doc/latest/devguide/ajc.html): tham số compiler, `-inpath`, `-aspectpath`, compiler level và diagnostics.
-- [Load-Time Weaving của Eclipse AspectJ](https://eclipse.dev/aspectj/doc/latest/devguide/ltw.html): cấu hình `META-INF/aop.xml`, agent, classloader và phạm vi weave.
-- [AspectJ Maven Plugin](https://github.com/dev-aspectj/aspectj-maven-plugin): cách chạy compiler AspectJ từ Maven, gắn compiler/runtime versions.
-- [AspectJ Maven Plugin Usage](https://dev-aspectj.github.io/aspectj-maven-plugin/usage.html): goal `compile` và `test-compile`.
+- [Eclipse AspectJ `ajc` Documentation](https://eclipse.dev/aspectj/doc/latest/devguide/ajc.html): compiler options, `-inpath`, `-aspectpath`, compiler levels, and diagnostics.
+- [Eclipse AspectJ Load-Time Weaving](https://eclipse.dev/aspectj/doc/latest/devguide/ltw.html): `META-INF/aop.xml` configuration, agent, classloaders, and weave scope.
+- [AspectJ Maven Plugin](https://github.com/dev-aspectj/aspectj-maven-plugin): running the AspectJ compiler from Maven and wiring compiler/runtime versions.
+- [AspectJ Maven Plugin Usage](https://dev-aspectj.github.io/aspectj-maven-plugin/usage.html): `compile` and `test-compile` goals.
 
-**Nguyên tắc thực hành:** build phải xác định **điểm weave, tập bytecode đầu vào, aspect được áp dụng và artifact chạy cuối cùng**. Khi bốn yếu tố đó rõ ràng, việc bổ sung AOP trở thành một bước có thể kiểm thử và tái hiện, thay vì phụ thuộc vào một thiết lập IDE hoặc một JVM flag dễ bị bỏ sót.
+**Practical principle:** the build must explicitly define **where weaving happens, the input bytecode set, the applied aspects, and the final runnable artifact**. When these four elements are clear, adding AOP becomes a testable and reproducible step rather than relying on an IDE setting or an easily forgotten JVM flag.

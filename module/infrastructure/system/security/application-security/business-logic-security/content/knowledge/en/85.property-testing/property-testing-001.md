@@ -1,148 +1,148 @@
-# Invariant property tests — Kiểm thử thuộc tính bất biến nghiệp vụ
+# Invariant property tests — Testing business invariant properties
 
-## 1. Vì sao bất biến cần được kiểm thử như một thuộc tính?
+## 1. Why should an invariant be tested as a property?
 
-Trong chương **Property Testing** của nội dung bảo mật logic nghiệp vụ, invariant property tests kiểm tra những điều phải luôn đúng trên các trạng thái nghiệp vụ quan sát được, sau nhiều đầu vào và nhiều chuỗi thao tác được sinh ra có chủ đích.
+In the **Property Testing** chapter of the business logic security content, invariant property tests verify conditions that must always hold across observable business states after many purposefully generated inputs and sequences of operations.
 
-Ví dụ, hệ thống hoàn tiền phải bảo đảm tổng tiền hoàn được chấp nhận không vượt tiền đã thu. Một kiểm thử “thu 100.000, hoàn 30.000, còn 70.000” minh họa một trường hợp đúng. Một thuộc tính mạnh hơn là: với mọi chuỗi yêu cầu hoàn tiền nằm trong miền đã định nghĩa, sau mỗi lệnh hoàn tất, số tiền đã được sử dụng cho hoàn tiền vẫn nằm trong ngân sách, các bản ghi khớp với tổng và lệnh bị từ chối không tạo tác dụng phụ nghiệp vụ.
+For example, a refund system must ensure that the total accepted refunded amount does not exceed the captured amount. A test like "capture 100,000, refund 30,000, 70,000 remaining" illustrates one valid case. A stronger property is: for every sequence of refund requests within the defined domain, after each completed command, the amount used for refunds remains within budget, the records match the total, and rejected commands cause no business side effects.
 
-Những lỗi như gửi lặp, đổi tenant, dùng số âm, vượt hạn mức sau nhiều lần hoàn hoặc lợi dụng tràn số thường xuất hiện ở các tổ hợp mà người viết test ví dụ chưa nghĩ tới. Property-based testing giúp tìm phản ví dụ cho các quy tắc đã mô tả, nhưng hiệu quả phụ thuộc vào chất lượng của quy tắc, bộ sinh và cách quan sát kết quả.
+Bugs such as duplicate submissions, tenant switching, negative numbers, exceeding limits across multiple refunds, or exploiting integer overflow often appear in combinations that example-based test authors have not anticipated. Property-based testing helps find counterexamples to the described rules, though its effectiveness depends on the quality of the rules, the generators, and how results are observed.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết một bất biến đủ chính xác để chuyển thành assertion.
-- Phân biệt bất biến trạng thái, điều kiện trước/sau lệnh và quan hệ giữa nhiều lần chạy.
-- Sinh dữ liệu và chuỗi lệnh có cả trường hợp hợp lệ, không hợp lệ, lặp và sát biên.
-- Kiểm tra bất biến sau từng bước, không chỉ tại cuối chuỗi.
-- Dùng phản ví dụ thu nhỏ để tạo kiểm thử hồi quy dễ hiểu.
-- Xác định phần nào cần được kiểm chứng thêm tại database, transaction và tích hợp bên ngoài.
+- Write an invariant precisely enough to turn it into an assertion.
+- Distinguish state invariants, command preconditions/postconditions, and multi-run relationships.
+- Generate data and command sequences containing valid, invalid, repeated, and boundary cases.
+- Check invariants after every step, not only at the end of a sequence.
+- Use shrunk counterexamples to create understandable regression tests.
+- Identify which parts need additional verification at the database, transaction, and external integration layers.
 
-## 2. Từ câu nghiệp vụ đến một phát biểu kiểm tra được
+## 2. From a business statement to a testable specification
 
-### 2.1. Các loại thuộc tính có liên quan
+### 2.1. Related property types
 
-| Loại thuộc tính | Câu hỏi | Ví dụ |
+| Property type | Question | Example |
 | --- | --- | --- |
-| Bất biến trạng thái | Trạng thái hợp lệ phải luôn thỏa điều gì? | Tổng tiền hoàn không âm và không vượt tiền đã thu |
-| Điều kiện trước | Khi nào lệnh đủ điều kiện được chấp nhận? | Người gọi được hoàn tiền trong tenant của giao dịch |
-| Điều kiện sau | Nếu lệnh thành công hoặc thất bại, điều gì phải đúng? | Thành công tăng đúng số tiền; bị từ chối không thay dữ liệu nghiệp vụ |
-| Quan hệ giữa các lần chạy | Thay đổi cách gọi có làm thay đổi kết quả ngoài quy tắc không? | Gửi lại cùng lệnh không hoàn thêm lần nữa |
-| Thuộc tính chuỗi | Mỗi bước của nhiều lệnh có giữ các điều kiện không? | Nhiều lần hoàn riêng lẻ không cùng vượt ngân sách |
+| State invariant | What must a valid state always satisfy? | Total refunded amount is non-negative and does not exceed captured amount |
+| Precondition | When is a command eligible to be accepted? | The caller is permitted to issue refunds in the transaction's tenant |
+| Postcondition | If a command succeeds or fails, what must hold? | Success increases the amount by the exact figure; rejection leaves business data unchanged |
+| Cross-run relation | Does changing how a call is made alter the outcome outside the rules? | Resending the same command does not issue another refund |
+| Sequence property | Does every step across multiple commands preserve the conditions? | Multiple individual refunds do not collectively exceed the budget |
 
-Không nên gọi mọi assertion là bất biến trạng thái. “Số tiền không thay đổi sau lệnh bị từ chối” là quan hệ giữa trạng thái trước và sau lệnh. Nó hỗ trợ bảo vệ bất biến nhưng cần hai snapshot để kiểm tra.
+Not every assertion should be called a state invariant. "The amount does not change after a rejected command" is a relationship between the state before and after the command. It helps protect the invariant, but it requires two snapshots to check.
 
-### 2.2. Dạng hình thức đơn giản
+### 2.2. Simple formal form
 
-Gọi `S0` là trạng thái ban đầu hợp lệ, `c` là một lệnh và `step(S, c)` là kết quả thực thi. Với bất biến `I`, điều muốn kiểm tra là:
+Let `S0` be a valid initial state, `c` be a command, and `step(S, c)` be the execution outcome. For an invariant `I`, what we want to check is:
 
 ```text
 I(S0)
 
-Với mỗi lệnh c được thử:
-    S' = trạng thái quan sát được sau khi lệnh hoàn tất
-    I(S') vẫn đúng
+For every attempted command c:
+    S' = observable state after the command completes
+    I(S') still holds
 
-Nếu c bị từ chối:
+If c is rejected:
     businessSnapshot(S') == businessSnapshot(S)
 ```
 
-Khi chạy trên hệ thống có transaction, “trạng thái quan sát được” thường là trạng thái đã commit sau một command. Không nhất thiết yêu cầu mọi câu SQL trung gian bên trong transaction phải biểu diễn một aggregate hoàn chỉnh đối với chính giao dịch đó. Cần chọn ranh giới quan sát đúng với bảo đảm của hệ thống.
+When running on a system with transactions, the "observable state" is usually the committed state after a command. It is not necessary to require every intermediate SQL statement inside a transaction to represent a complete aggregate for that same transaction. You must choose the observation boundary that matches the system's guarantees.
 
-Một lần chạy hữu hạn chỉ kiểm tra được những mẫu đã sinh. Property test không phải chứng minh hình thức cho mọi đầu vào và mọi lịch thực thi có thể tồn tại.
+A finite run only checks the samples that were generated. A property test is not a formal proof for every possible input and execution schedule that may exist.
 
-### 2.3. Tránh các phát biểu quá mơ hồ
+### 2.3. Avoiding overly vague statements
 
-| Phát biểu chưa đủ rõ | Phát biểu có thể kiểm tra |
+| Statement not clear enough | Testable statement |
 | --- | --- |
-| Hoàn tiền phải an toàn | Với mỗi giao dịch, tổng ngân sách đã sử dụng cho hoàn tiền nằm trong `[0, captured]` |
-| Không được gửi trùng | Cùng tenant, đối tượng, người gọi, khóa và nội dung lệnh không tạo thêm một lần hoàn logic |
-| Sai quyền thì không làm gì | Không đổi tổng, bản ghi hoàn, phiên bản hay tác dụng phụ nghiệp vụ của đối tượng |
-| Phê duyệt đúng quy trình | Mỗi lần chuyển sang APPROVED phải có trạng thái nguồn và người duyệt thỏa chính sách |
-| Giá không bị sửa | Sau bước chốt giá, các lệnh không được phép sửa giá giữ nguyên snapshot giá đáng tin cậy |
+| Refunds must be safe | For each transaction, the total budget used for refunds lies in `[0, captured]` |
+| No duplicate submissions allowed | Same tenant, target object, caller, key, and command content do not create an additional logical refund |
+| Wrong permissions do nothing | Does not change the total, refund records, version, or business side effects of the object |
+| Approval follows the proper workflow | Every transition to APPROVED must have a source state and approver satisfying policy |
+| Price cannot be modified | After the price-lock step, commands not authorized to edit price preserve the trusted price snapshot |
 
-Các phát biểu phải dựa trên nghiệp vụ đã được thống nhất. Không suy ra “luôn đúng” chỉ từ hành vi hiện tại của mã nguồn, vì mã hiện tại có thể chính là thứ đang sai.
+Statements must be grounded in an agreed-upon business specification. Do not infer "always true" solely from the current behavior of the source code, because the current code may itself be what is wrong.
 
-## 3. Mô hình xuyên suốt: ngân sách hoàn tiền
+## 3. Running model: refund budget
 
-### 3.1. Giả định của ví dụ
+### 3.1. Example assumptions
 
-Ta xét một giao dịch thanh toán trong một tenant, đã thu một số tiền dương `capturedVnd`. Mỗi yêu cầu hoàn tiền có người gọi, số tiền và idempotency key. Chính sách minh họa là:
+Consider a payment transaction within a tenant that has captured a positive amount `capturedVnd`. Each refund request has a caller, an amount, and an idempotency key. The illustrative policy is:
 
-- Chỉ người có năng lực hoàn tiền trong cùng tenant mới được thực hiện lệnh.
-- Số tiền hoàn phải dương và không vượt phần ngân sách còn lại.
-- Một khóa đã được chấp nhận chỉ phát lại kết quả cho cùng người gọi và cùng số tiền.
-- Dùng lại khóa cho một lệnh khác tạo xung đột, không tạo thêm lần hoàn.
-- Yêu cầu bị từ chối không làm thay đổi dữ liệu nghiệp vụ.
+- Only someone with refund capability in the same tenant may execute the command.
+- The refund amount must be positive and must not exceed the remaining budget.
+- An already accepted key only replays the result for the same caller and the same amount.
+- Reusing a key for a different command causes a conflict and does not create an additional refund.
+- A rejected request does not alter business data.
 
-Trong mô hình thuần ở bài học, `refundedVnd` là **ngân sách đã được chiếm bởi các lần hoàn được chấp nhận**. Nó không khẳng định cổng thanh toán đã chuyển tiền xong. Nếu hệ thống thực tế có `PENDING` và `SETTLED`, thường cần tính cả phần đã giữ cho yêu cầu đang xử lý để tránh nhận quá nhiều lệnh hoàn đồng thời. Quy tắc giải phóng ngân sách khi thất bại phải được mô tả và kiểm thử riêng.
+In the pure model of this lesson, `refundedVnd` is the **budget already claimed by accepted refunds**. It does not assert that the payment gateway has finished transferring the money. If a real system has `PENDING` and `SETTLED`, it is usually necessary to include amounts reserved for in-flight requests to avoid accepting too many concurrent refund commands. Rules for releasing budget upon failure must be specified and tested separately.
 
-Tiền trong ví dụ dùng `long` theo đơn vị VND nguyên. Với hệ thống hỗ trợ nhiều loại tiền hoặc đơn vị lẻ, cần thêm currency, scale và quy tắc làm tròn vào model và bộ sinh; không cộng trực tiếp các giá trị khác loại tiền.
+Monetary values in the example use `long` in whole VND units. For systems supporting multiple currencies or fractional units, currency, scale, and rounding rules must be added to the model and generators; never add values of different currencies directly.
 
-### 3.2. Danh sách thuộc tính
+### 3.2. Property list
 
-Gọi `C` là số tiền đã thu, `R` là ngân sách hoàn đã sử dụng và `receipts` là tập bản ghi hoàn được chấp nhận theo khóa.
+Let `C` be the captured amount, `R` be the used refund budget, and `receipts` be the set of accepted refund records keyed by idempotency key.
 
-| ID | Thuộc tính | Assertion chính |
+| ID | Property | Primary assertion |
 | --- | --- | --- |
-| INV-01 | Không chi quá ngân sách | `0 <= R <= C` |
-| INV-02 | Tổng và chi tiết khớp nhau | `R == sum(receipts.amount)` |
-| INV-03 | Mỗi lần hoàn được chấp nhận có số tiền dương | Mọi receipt có `amount > 0` |
-| POST-01 | Một lệnh mới thành công có đúng một tác dụng logic | Thêm một receipt và tăng `R` đúng số tiền |
-| POST-02 | Lệnh không được chấp nhận không đổi dữ liệu nghiệp vụ | Snapshot trước và sau bằng nhau |
-| AUTH-01 | Khác tenant hoặc thiếu năng lực không được thực hiện | Kết quả DENIED; snapshot giữ nguyên |
-| IDEM-01 | Phát lại cùng lệnh không chi thêm ngân sách | Kết quả REPLAYED; snapshot giữ nguyên |
-| POS-01 | Lệnh mới hợp lệ thực sự được chấp nhận | Kết quả ACCEPTED và dữ liệu đúng |
+| INV-01 | Never spend beyond budget | `0 <= R <= C` |
+| INV-02 | Total and detail records match | `R == sum(receipts.amount)` |
+| INV-03 | Every accepted refund has a positive amount | Every receipt has `amount > 0` |
+| POST-01 | A new successful command has exactly one logical effect | Adds one receipt and increases `R` by the exact amount |
+| POST-02 | A non-accepted command does not change business data | Before and after snapshots are equal |
+| AUTH-01 | Different tenant or missing capability cannot execute | Result is DENIED; snapshot remains unchanged |
+| IDEM-01 | Replaying the same command spends no extra budget | Result is REPLAYED; snapshot remains unchanged |
+| POS-01 | A valid new command is actually accepted | Result is ACCEPTED and data is correct |
 
-POS-01 rất cần thiết. Một hệ thống từ chối mọi yêu cầu vẫn có thể thỏa `0 <= R <= C`, không có receipt âm và không có hoàn trùng. Đó là ví dụ một thuộc tính an toàn đúng nhưng bộ kiểm thử chưa đủ để xác nhận chức năng.
+POS-01 is essential. A system that rejects every request could still satisfy `0 <= R <= C`, have no negative receipts, and have no duplicate refunds. That is an example where a safety property holds, yet the test suite is insufficient to confirm functionality.
 
-Không coi “số bản ghi không tăng” là toàn bộ bằng chứng không có tác dụng phụ. Trong hệ thống thật còn cần xem phiên bản, ledger, outbox, idempotency store và lệnh gửi tới dịch vụ bên ngoài. Phạm vi snapshot phải được định nghĩa cụ thể.
+Do not treat "record count did not increase" as complete proof of no side effects. In a real system, you also need to inspect versions, ledgers, outboxes, idempotency stores, and commands sent to external services. Snapshot scope must be explicitly defined.
 
-## 4. Thiết kế bộ sinh theo rủi ro nghiệp vụ
+## 4. Designing generators around business risks
 
-### 4.1. Sinh có chủ đích thay vì ngẫu nhiên thuần túy
+### 4.1. Purposeful generation instead of pure randomness
 
-| Nhóm dữ liệu | Mẫu cần có | Lỗi nhắm tới |
+| Data group | Samples to include | Bugs targeted |
 | --- | --- | --- |
-| Tiền đã thu | 1, giá trị thông thường, giá trị lớn được miền hỗ trợ | Sai biên và tràn số |
-| Tiền hoàn | -1, 0, 1, đúng phần còn lại, lớn hơn phần còn lại một đơn vị | Chấp nhận số âm, sai toán tử so sánh |
-| Danh tính | Người hợp lệ, người khác cùng tenant, người tenant khác, người thiếu năng lực | Nhầm quyền và nhầm phạm vi |
-| Khóa | Khóa mới, khóa lặp, cùng khóa khác người hoặc số tiền | Ghi nhận trùng, phát lại sai chủ thể |
-| Chuỗi | Rỗng, một lệnh, nhiều lệnh, thành công xen từ chối | Chỉ kiểm tra từng lệnh độc lập |
-| Trạng thái nền | Chưa hoàn, đã hoàn một phần, hết ngân sách | Kiểm tra nhầm tổng ban đầu thay vì phần còn lại |
+| Captured amount | 1, typical values, large values supported by the domain | Boundary errors and integer overflow |
+| Refund amount | -1, 0, 1, exact remaining amount, remaining + 1 | Accepting negative numbers, wrong comparison operators |
+| Identity | Valid actor, different user in same tenant, user in another tenant, actor lacking capability | Permission confusion and scope confusion |
+| Key | New key, repeated key, same key with different actor or amount | Duplicate recording, replay to wrong subject |
+| Sequence | Empty, single command, multiple commands, successes mixed with rejections | Testing only each command in isolation |
+| Baseline state | Unrefunded, partially refunded, budget exhausted | Checking against initial total instead of remaining balance |
 
-Lựa chọn chuỗi rỗng có ích để kiểm tra trạng thái khởi tạo. Tuy nhiên, nếu phần lớn mẫu đều rỗng hoặc bị từ chối ngay, các nhánh thay đổi dữ liệu sẽ ít được kiểm tra.
+Including empty sequences is useful for checking the initial state. However, if most samples are empty or immediately rejected, branches that mutate data will be rarely exercised.
 
-### 4.2. Sinh các giá trị phụ thuộc nhau
+### 4.2. Generating dependent values
 
-Để kiểm tra “lệnh hợp lệ được chấp nhận”, cần sinh `amount` trong `[1, captured]`. Nếu sinh hai số độc lập rồi loại gần hết mẫu bằng điều kiện, thời gian kiểm thử có thể chủ yếu dành cho việc loại mẫu.
+To test "a valid command is accepted", `amount` needs to be generated in `[1, captured]`. If you generate two independent numbers and discard most samples via preconditions, test execution time may be spent mostly filtering out samples.
 
-Để kiểm tra vượt ngân sách sau một lần hoàn, có thể dựng theo cấu trúc:
+To test exceeding the budget after a prior refund, you can construct it structurally:
 
 ```text
 captured >= 2
-first nằm trong [1, captured - 1]
+first in [1, captured - 1]
 remaining = captured - first
 second = remaining + 1
 
-refund(first, key-1)  -> phải thành công
-refund(second, key-2) -> phải bị từ chối và không đổi dữ liệu
+refund(first, key-1)  -> must succeed
+refund(second, key-2) -> must be rejected and leave data unchanged
 ```
 
-Cần bảo đảm các phép tính trong chính generator không tràn số. Nếu miền sát giới hạn kiểu số, dùng số học chính xác hoặc xây dựng dữ liệu từ những thành phần đã giới hạn rõ ràng.
+Ensure that arithmetic inside the generator itself cannot overflow. If the domain approaches numeric type limits, use exact arithmetic or build data from explicitly bounded components.
 
-### 4.3. Sinh cả lệnh hợp lệ lẫn hành vi lạm dụng
+### 4.3. Generating both valid commands and abusive behavior
 
-Một generator chỉ sinh chuỗi hợp lệ có thể kiểm tra chức năng, nhưng bỏ qua hành vi cố ý sai quyền, sai trạng thái và lặp yêu cầu. Ngược lại, generator chỉ sinh dữ liệu vô hiệu thường không đưa hệ thống tới các trạng thái nhạy cảm.
+A generator that only produces valid sequences can verify functionality, but misses intentional permission violations, invalid states, and repeated requests. Conversely, a generator that only produces invalid data often never drives the system into sensitive states.
 
-Nên kết hợp hai nhóm: các thuộc tính có tiền đề được dựng chắc chắn để kiểm tra một quy tắc, và các chuỗi hỗn hợp để tìm tương tác giữa nhiều quy tắc. Không lọc bỏ toàn bộ lệnh sai quyền bằng precondition của bộ sinh, rồi kết luận hệ thống chặn được sai quyền.
+You should combine both groups: properties whose premises are reliably constructed to test a single rule, and mixed sequences to uncover interactions across multiple rules. Do not filter out all unauthorized commands using generator preconditions and then conclude that the system blocks unauthorized access.
 
-## 5. Ví dụ Java: aggregate thuần để kiểm thử
+## 5. Java example: pure aggregate for testing
 
-Ví dụ sau dùng Java 17+. Nó là một mô hình thực thi tuần tự trong bộ nhớ, phục vụ việc viết property test. Nó không thay thế transaction, ràng buộc database, xác thực người dùng hay tích hợp cổng thanh toán.
+The following example uses Java 17+. It is an in-memory sequential execution model used for writing property tests. It does not replace transactions, database constraints, user authentication, or payment gateway integration.
 
-`Actor` biểu diễn ngữ cảnh quyền đã được máy chủ xác minh; `canRefund` không phải một trường người gọi được tự gửi lên để cấp quyền. Ví dụ giả định các định danh của model hợp lệ và không null.
+`Actor` represents a server-verified permission context; `canRefund` is not a field a caller can self-submit to grant permissions. The example assumes model identifiers are valid and non-null.
 
-Mã minh họa cho `RefundLedger.java`:
+Illustrative code for `RefundLedger.java`:
 
 ```java
 package example.security;
@@ -212,19 +212,19 @@ public final class RefundLedger {
 }
 ```
 
-Aggregate chỉ chứa một giao dịch thanh toán; vì vậy map khóa nằm trong phạm vi đối tượng này. Một idempotency store dùng chung cho toàn hệ thống phải có thiết kế phạm vi tenant, operation, đối tượng và chủ thể phù hợp. Không sao chép nguyên map một chiều này thành bảng toàn cục rồi giả định phạm vi vẫn đúng.
+The aggregate holds only a single payment transaction; therefore, the key map is scoped to this object. A system-wide shared idempotency store must properly scope tenant, operation, target object, and subject. Do not copy this one-dimensional map verbatim into a global table and assume the scoping remains valid.
 
-Kiểm tra quyền nằm trước nhánh đọc lại kết quả. Một người khác tenant không được lấy kết quả đã lưu chỉ vì đoán đúng key. Trong mô hình này, người cùng tenant có năng lực hoàn nhưng dùng lại key của người khác nhận `CONFLICT`, không nhận nội dung receipt của người đó.
+The authorization check runs before the result replay branch. A user from another tenant must not retrieve a stored result merely by guessing the key. In this model, a user in the same tenant who has refund capability but reuses someone else's key receives `CONFLICT`, not the other user's receipt contents.
 
-Phép so sánh với `capturedVnd - refundedVnd` tránh cách kiểm tra có nguy cơ tràn số như `refundedVnd + amountVnd > capturedVnd`. `Math.addExact` vẫn làm rõ rằng cập nhật không chấp nhận tràn số; nó không thay thế điều kiện ngân sách.
+Comparing against `capturedVnd - refundedVnd` avoids overflow-prone checks like `refundedVnd + amountVnd > capturedVnd`. `Math.addExact` still makes clear that the update does not tolerate overflow; it does not replace the budget check.
 
-## 6. Property test bằng jqwik
+## 6. Property tests with jqwik
 
-jqwik cung cấp `@Property`, tham số `@ForAll` và các provider `@Provide` để sinh đầu vào cho nhiều lượt kiểm tra. Khi tìm thấy mẫu làm thuộc tính sai, công cụ có thể thử thu nhỏ mẫu đó. Cách khai báo được mô tả trong [jqwik User Guide — Writing Properties](https://jqwik.net/docs/current/user-guide.html#writing-properties).
+jqwik provides `@Property`, `@ForAll` parameters, and `@Provide` providers to generate inputs across many test tries. When it finds a sample that falsifies a property, the tool can attempt to shrink that sample. How to declare them is described in the [jqwik User Guide — Writing Properties](https://jqwik.net/docs/current/user-guide.html#writing-properties).
 
-Dự án cần có dependency test `net.jqwik:jqwik` ở phiên bản tương thích với môi trường và cấu hình chạy JUnit Platform. Các property của jqwik được chạy bởi engine của jqwik; không giả định lifecycle annotation của JUnit Jupiter điều khiển những lượt sinh này. Đoạn mã dưới đây tạo ledger mới ngay trong mỗi lần gọi property và dùng `AssertionError` trực tiếp, không cần thêm thư viện assertion.
+The project needs the `net.jqwik:jqwik` test dependency at a version compatible with the environment and JUnit Platform runner configuration. jqwik properties are executed by the jqwik engine; do not assume JUnit Jupiter lifecycle annotations control these generated tries. The snippet below creates a fresh ledger inside each property invocation and uses `AssertionError` directly, requiring no extra assertion library.
 
-Mã minh họa cho `RefundInvariantProperties.java`, cùng package với aggregate:
+Illustrative code for `RefundInvariantProperties.java`, in the same package as the aggregate:
 
 ```java
 package example.security;
@@ -407,66 +407,66 @@ class RefundInvariantProperties {
 }
 ```
 
-### 6.1. Vì sao ví dụ có cả property và example?
+### 6.1. Why does the example include both properties and examples?
 
-Các property duyệt nhiều đầu vào, còn `@Example` khóa một trường hợp biên đã biết. Không cần trông chờ việc sinh ngẫu nhiên sẽ luôn gặp đúng tổ hợp `Long.MAX_VALUE - 1` rồi cộng thêm 2. Kiểm thử ví dụ và kiểm thử thuộc tính bổ sung cho nhau.
+Properties explore many inputs, while `@Example` locks in a known boundary case. You do not need to rely on random generation always hitting the exact combination `Long.MAX_VALUE - 1` followed by adding 2. Example-based testing and property-based testing complement each other.
 
-Giới hạn tiền ở các generator thông thường giữ cho mẫu dễ đọc; nó cũng giới hạn điều mà những property đó đã kiểm tra. Nếu miền thực tế hỗ trợ giá trị lớn hơn, cần các nhóm generator tương ứng, không suy ra toàn bộ miền `long` đã được kiểm tra chỉ vì có một ví dụ sát biên.
+Bounding amounts in regular generators keeps samples readable; it also limits what those properties have checked. If the real domain supports larger values, corresponding generator groups are needed; do not infer that the entire `long` range has been verified just because there is one near-boundary example.
 
-### 6.2. Vì sao dùng BigInteger trong assertion?
+### 6.2. Why use BigInteger in assertions?
 
-Nếu test cộng các receipt bằng cùng kiểu số và cùng cách tính dễ tràn như production, cả hai có thể sai giống nhau. `BigInteger` giúp tính tổng và độ tăng mà không bị wrap-around, tạo một oracle số học độc lập hơn.
+If the test sums receipts using the same numeric type and the same overflow-prone calculation as production, both can fail in the same way. `BigInteger` computes sums and deltas without wrap-around, providing a more independent arithmetic oracle.
 
-Tuy nhiên, snapshot vẫn lấy từ implementation đang kiểm tra. Nếu implementation đồng thời sửa sai cả tổng lẫn receipt nhưng giữ chúng khớp nhau, INV-02 có thể vẫn pass. Các postcondition về lệnh được chấp nhận, số tiền cụ thể, quyền và snapshot trước/sau giúp phát hiện thêm nhóm sai lệch đó. Với nghiệp vụ lớn hơn, có thể cần một reference model độc lập.
+However, the snapshot is still retrieved from the implementation under test. If the implementation simultaneously corrupts both the total and the receipts while keeping them consistent with each other, INV-02 may still pass. Postconditions on accepted commands, specific amounts, permissions, and before/after snapshots help catch that class of discrepancy. For larger business logic, an independent reference model may be needed.
 
-### 6.3. Tại sao số lượng key lại nhỏ?
+### 6.3. Why is the number of keys small?
 
-Bốn key làm việc trùng key xuất hiện thường xuyên trong chuỗi, tạo cơ hội kiểm tra replay và conflict. Nếu sinh UUID mới cho mọi lệnh thì các property về yêu cầu trùng có thể gần như không được chạm tới.
+Four keys make key collisions occur frequently within a sequence, creating opportunities to test replay and conflict. If a fresh UUID were generated for every command, properties about duplicate requests might almost never be exercised.
 
-Đây không phải quy tắc dùng ít key trong production. Bộ sinh được thiết kế để làm các tương tác rủi ro xuất hiện với tần suất có ích cho test.
+This is not a rule to use few keys in production. The generator is designed to make risky interactions occur at a frequency useful for testing.
 
-Các provider chưa sinh `null`, key trắng hoặc định danh sai cấu trúc. Đó là những nhóm validation cần bổ sung thuộc tính riêng; không mô tả bộ test minh họa là bao phủ toàn bộ đầu vào của một API.
+The providers do not yet generate `null`, blank keys, or malformed identifiers. Those are validation groups requiring separate properties; do not describe the illustrative test suite as covering all inputs of an API.
 
-## 7. Kiểm tra sau mỗi bước và quan sát độ phủ
+## 7. Checking after every step and observing coverage
 
-### 7.1. Một bất biến cuối chuỗi có thể che lỗi giữa chuỗi
+### 7.1. An end-of-sequence invariant can hide mid-sequence bugs
 
-Giả sử một implementation lỗi cho phép số tiền tạm thời vượt ngân sách, rồi một thao tác điều chỉnh sau đó đưa số tiền về mức hợp lệ. Nếu test chỉ nhìn trạng thái cuối, nó bỏ qua trạng thái sai đã từng được commit và có thể đã kích hoạt tác dụng phụ.
+Suppose a buggy implementation allows the amount to temporarily exceed the budget, and a later adjustment brings the amount back to a valid level. If the test only inspects the final state, it misses the invalid state that was committed and may already have triggered side effects.
 
-Vì vậy, vòng lặp trong ví dụ kiểm tra INV-01, INV-02 và INV-03 sau từng command. Khi thất bại, thông tin về bước và command giúp xác định đoạn tiền tố đã đưa hệ thống tới trạng thái sai. Với assertion phức tạp hơn, nên đưa ID property, bước, snapshot trước/sau và kết quả lệnh vào thông báo chẩn đoán.
+Therefore, the loop in the example checks INV-01, INV-02, and INV-03 after every command. When a failure occurs, information about the step and command helps identify the prefix that led the system into the invalid state. For more complex assertions, include the property ID, step, before/after snapshots, and command result in diagnostic messages.
 
-Snapshot phải là bản chụp ổn định. Nếu `before` trỏ vào cùng map mutable mà command sẽ sửa, so sánh trước/sau có thể không còn ý nghĩa. Ví dụ dùng `Map.copyOf` và receipt bất biến để tránh aliasing dữ liệu kiểm tra.
+The snapshot must be a stable capture. If `before` points to the same mutable map that the command will modify, before/after comparison can lose its meaning. The example uses `Map.copyOf` and immutable receipts to avoid aliasing test data.
 
-### 7.2. Tránh thuộc tính đúng vì chưa từng đi tới tình huống cần kiểm tra
+### 7.2. Avoiding properties that pass because the relevant scenario was never reached
 
-Xét thuộc tính:
+Consider the property:
 
 ```text
-Nếu yêu cầu ở trạng thái APPROVED thì approvedBy khác requesterId.
+If the request is in APPROVED state, then approvedBy differs from requesterId.
 ```
 
-Nếu generator không bao giờ sinh được một lần duyệt thành công, thuộc tính trên có thể luôn đúng mà chưa hề kiểm tra sự phân tách người tạo và người duyệt. Đây là trường hợp tiền đề không xuất hiện, thường gọi là vacuous pass.
+If the generator never produces a successful approval, the property above can always pass without ever testing separation between creator and approver. This is a case where the premise never occurs, often called a vacuous pass.
 
-Biện pháp thực tế:
+Practical measures:
 
-- Có generator dựng chắc chắn trạng thái tiền đề, chẳng hạn tạo → gửi duyệt → duyệt bằng người hợp lệ.
-- Có property khẳng định lệnh hợp lệ phải thành công, không chỉ kiểm tra dữ liệu không bị phá.
-- Theo dõi các nhóm kết quả như ACCEPTED, REPLAYED, DENIED, CONFLICT và EXCEEDS_CAPTURE.
-- Kiểm tra các nhóm dữ liệu quan trọng có xuất hiện: hết ngân sách, khác tenant, key lặp, đúng biên.
+- Include generators that reliably construct prerequisite states, such as create -> submit -> approve with a valid actor.
+- Include properties asserting that valid commands must succeed, not only checking that data is uncorrupted.
+- Track result categories such as ACCEPTED, REPLAYED, DENIED, CONFLICT, and EXCEEDS_CAPTURE.
+- Verify that important data categories appear: exhausted budget, different tenant, repeated key, exact boundary.
 
-Thống kê là tín hiệu về mẫu đã chạy, không tự thay thế assertion. Nếu muốn bảo đảm một tình huống được kiểm tra trong mọi lần chạy CI, dùng một property có cấu trúc dựng tình huống đó hoặc một ví dụ cố định thay vì chỉ mong tỉ lệ ngẫu nhiên đủ cao.
+Statistics are signals about what samples ran; they do not replace assertions. If you want to guarantee a scenario is tested on every CI run, use a structured property that constructs that scenario or a fixed example rather than hoping random probability is high enough.
 
-### 7.3. Không sao chép toàn bộ implementation làm oracle
+### 7.3. Do not copy the entire implementation as the oracle
 
-Reference model nên nhỏ và biểu diễn đặc tả khác với implementation. Ví dụ, model có thể giữ tập lệnh hoàn đã chấp nhận và tính tổng bằng `BigInteger`, trong khi production dùng cột tổng cùng transaction và outbox.
+A reference model should be small and express the specification differently from the implementation. For example, the model can hold the set of accepted refund commands and sum them using `BigInteger`, while production uses a total column alongside a transaction and an outbox.
 
-Nếu model gọi cùng policy, cùng hàm tính tổng và cùng mapper với production, nhiều sai sót có thể được chia sẻ. Ngược lại, một model quá phức tạp và giống hệt hệ thống sẽ trở thành một implementation thứ hai khó tin cậy. Chọn abstraction đủ nhỏ để người đọc đối chiếu được với câu nghiệp vụ.
+If the model calls the same policy, the same summation function, and the same mapper as production, many defects can be shared. Conversely, an overly complex model identical to the system becomes a second implementation that is hard to trust. Choose an abstraction small enough that readers can cross-check it against the business statement.
 
-## 8. Shrinking và phản ví dụ có thể hành động được
+## 8. Shrinking and actionable counterexamples
 
-### 8.1. Từ chuỗi dài đến một lỗi nghiệp vụ ngắn
+### 8.1. From a long sequence to a short business bug
 
-Giả sử mã kiểm tra sai bằng điều kiện `amount <= captured` cho từng lệnh, bỏ qua tổng đã hoàn. Một phản ví dụ dễ hiểu là:
+Suppose the code erroneously checks `amount <= captured` per command, ignoring the already refunded total. An easy-to-understand counterexample is:
 
 ```text
 captured = 100
@@ -476,146 +476,146 @@ refund(60, key-b) -> ACCEPTED
 refunded = 120 > captured
 ```
 
-Sau quá trình thu nhỏ, một phản ví dụ có thể đơn giản hơn:
+After shrinking, a simpler counterexample might be:
 
 ```text
 captured = 1
 refund(1, key-a) -> ACCEPTED
-refund(1, key-b) -> ACCEPTED   // sai: ngân sách đã hết
+refund(1, key-b) -> ACCEPTED   // bug: budget already exhausted
 ```
 
-Đây là hình dạng minh họa, không phải cam kết jqwik luôn trả đúng hai giá trị này hoặc tìm được mẫu nhỏ nhất toàn cục. Bộ sinh, cách đo độ nhỏ, điều kiện miền và thời gian thu nhỏ đều ảnh hưởng kết quả. Cơ chế được trình bày trong [jqwik User Guide — Result Shrinking](https://jqwik.net/docs/current/user-guide.html#result-shrinking).
+This is an illustrative shape, not a guarantee that jqwik will always return these exact two values or find the globally smallest sample. The generator, how smallness is measured, domain constraints, and shrinking time all affect the result. The mechanism is presented in [jqwik User Guide — Result Shrinking](https://jqwik.net/docs/current/user-guide.html#result-shrinking).
 
-### 8.2. Bảo toàn ý nghĩa khi thu nhỏ
+### 8.2. Preserving meaning during shrinking
 
-Nếu các trường có quan hệ phụ thuộc, phải xây dựng generator sao cho mẫu sau khi thu nhỏ vẫn biểu diễn một tình huống có ý nghĩa. Chẳng hạn, một property khẳng định “hoàn đúng phần còn lại được phép” cần giữ `amount == remaining`, không chỉ tình cờ đúng ở mẫu gốc.
+If fields have dependent relationships, generators must be built so that shrunk samples still represent a meaningful scenario. For instance, a property asserting "refunding the exact allowed remaining amount" must preserve `amount == remaining`, rather than having it hold only by coincidence in the original sample.
 
-Với chuỗi có ID hoặc key tham chiếu lệnh trước, việc bỏ một bước có thể làm mất đối tượng được tham chiếu. Có thể dùng mô hình lệnh mang tính biểu tượng, hoặc generator có cấu trúc giữ mối quan hệ giữa bước tạo và bước dùng. Không nên bắt mọi lỗi tạo fixture rồi coi là lần chạy thành công; cách đó có thể làm mất chính phản ví dụ.
+For sequences where IDs or keys reference earlier commands, dropping a step can orphan the referenced object. You can use a symbolic command model or a structured generator that maintains the relationship between creation and usage steps. Do not catch every fixture-creation error and treat it as a passing run; doing so can swallow the counterexample itself.
 
-### 8.3. Quy trình xử lý một property thất bại
+### 8.3. Workflow for handling a failing property
 
-1. Lưu seed, mẫu đã thu nhỏ, property ID và revision của mã/generator.
-2. Đọc phản ví dụ như một kịch bản nghiệp vụ, không chỉ như một stack trace.
-3. Xác định lỗi thuộc implementation, phát biểu thuộc tính, generator hay môi trường quan sát.
-4. Tạo kiểm thử ví dụ cố định từ phản ví dụ quan trọng.
-5. Sửa nguyên nhân và giữ property để tiếp tục tìm những trường hợp chưa biết.
+1. Save the seed, shrunk sample, property ID, and code/generator revision.
+2. Read the counterexample as a business scenario, not just a stack trace.
+3. Determine whether the bug lies in the implementation, property statement, generator, or observation environment.
+4. Create a fixed example test from any important counterexample.
+5. Fix the root cause and keep the property to continue finding unknown cases.
 
-Có thể tạm gắn seed bằng `@Property(seed = "424242")` để điều tra. Việc tái tạo còn phụ thuộc mã generator, phiên bản công cụ và môi trường thực thi; seed không thay thế việc giữ lại một phản ví dụ cụ thể. Không giữ mãi chỉ một seed rồi coi bộ kiểm thử vẫn đang khám phá nhiều dữ liệu mới.
+You can temporarily pin a seed with `@Property(seed = "424242")` while investigating. Reproducibility also depends on generator code, tool version, and execution environment; a seed does not replace retaining a concrete counterexample. Do not leave a single seed pinned forever and assume the test suite is still exploring diverse new data.
 
-## 9. Áp dụng cho state machine và phân quyền theo đối tượng
+## 9. Applying to state machines and object-level authorization
 
-Bất biến có thể kết hợp dữ liệu nghiệp vụ với quy trình duyệt và danh tính, thay vì chỉ kiểm tra các tổng số học.
+Invariants can combine business data with approval workflows and identity, rather than checking only arithmetic sums.
 
-| Bối cảnh | Bất biến hoặc quan hệ cần kiểm tra | Cách tạo tình huống quan trọng |
+| Context | Invariant or relation to check | How to generate important scenarios |
 | --- | --- | --- |
-| Phê duyệt | Người duyệt khác người tạo | Sinh người có nhiều vai trò và thử tự duyệt |
-| Quy trình | APPROVED chỉ có được qua bước hợp lệ | Sinh lệnh duyệt trước khi gửi, gửi lại sau duyệt |
-| Chốt giá | Giá đã chốt không đổi qua lệnh không được phép | Chèn trường giá/tổng tiền vào lệnh sửa sau bước chốt |
-| Cách ly tenant | Lệnh tenant-B không làm đổi aggregate tenant-A | Dùng đối tượng thật thuộc tenant khác |
-| Thu hồi quyền | Lệnh mới dùng quyền đúng theo hợp đồng độ mới | Thu hồi quyền đã commit rồi thực hiện lệnh tiếp theo |
-| Sự kiện | Chỉ có sự kiện nghiệp vụ cho chuyển trạng thái được chấp nhận | Xen nhiều lệnh bị từ chối, replay và thành công |
+| Approval | Approver differs from creator | Generate users with multiple roles and attempt self-approval |
+| Workflow | APPROVED can only be reached via valid steps | Generate approve before submit, resubmit after approve |
+| Price lock | Locked price does not change via unauthorized commands | Inject price/total fields into edit commands after the lock step |
+| Tenant isolation | Tenant-B commands do not mutate tenant-A aggregates | Use real objects belonging to another tenant |
+| Permission revocation | New commands enforce permissions per freshness contract | Commit permission revocation, then execute the next command |
+| Events | Business events exist only for accepted transitions | Mix rejected, replayed, and successful commands |
 
-Một generator stateful có thể chọn lệnh dựa trên trạng thái hiện tại. Đối với security test, cần giữ khả năng **thử** lệnh không hợp lệ và kiểm tra bị từ chối. Nếu chỉ định nghĩa precondition cho những lệnh hợp lệ rồi bỏ mọi lệnh ngoài precondition, bạn chưa kiểm tra được khả năng chặn thao tác bỏ qua bước.
+A stateful generator can choose commands based on the current state. For security testing, retain the ability to **attempt** invalid commands and verify they are rejected. If you define preconditions only for valid commands and skip everything outside those preconditions, you have not tested the defense against step-skipping.
 
-Một số thuộc tính là phát biểu về lịch sử, không chỉ snapshot hiện tại. `approvedBy != requesterId` chưa chứng minh đối tượng từng đi qua SUBMITTED. Muốn kiểm tra nguồn chuyển trạng thái cần quan sát phiên bản trước/sau, lịch sử chuyển trạng thái đáng tin cậy hoặc model chuỗi lệnh.
+Some properties are statements about history, not just the current snapshot. `approvedBy != requesterId` does not prove the object ever passed through SUBMITTED. Checking transition sources requires observing before/after versions, a trustworthy transition history, or a command-sequence model.
 
-Với thay đổi quyền trong thời gian thực, xác định rõ thời điểm hiệu lực. Thu hồi quyền đã commit trước khi một lệnh mới bắt đầu khác với thu hồi đang chạy đồng thời với lệnh đã bắt đầu. Property cần mô tả đúng bảo đảm của hệ thống, không tự giả định mọi thay đổi quyền đều có hiệu lực tức thời ở mọi nơi.
+For real-time permission changes, clearly define the effective point in time. A permission revocation already committed before a new command starts differs from a revocation running concurrently with an already started command. Properties must accurately describe the system's guarantees rather than assuming every permission change takes effect instantaneously everywhere.
 
-## 10. Từ aggregate thuần đến transaction và hệ thống thật
+## 10. From pure aggregates to transactions and real systems
 
-### 10.1. Property test tuần tự chưa chứng minh an toàn đồng thời
+### 10.1. Sequential property tests do not prove concurrency safety
 
-Lớp `RefundLedger` trong ví dụ không thread-safe. Các property tuần tự không chứng minh hai giao dịch thực tế cùng hoàn tiền sẽ giữ ngân sách.
+The `RefundLedger` class in the example is not thread-safe. Sequential properties do not prove that two concurrent real transactions issuing refunds will stay within budget.
 
-Ví dụ có `captured = 100`, `refunded = 0`, hai lệnh độc lập đều muốn hoàn 80. Mỗi giao dịch có thể thấy ngân sách còn 100 trước khi bên kia commit. Nếu không bảo vệ thao tác đọc–kiểm tra–ghi, cả hai có thể được chấp nhận dù phép tính trong mỗi request riêng lẻ là đúng.
+For example, with `captured = 100` and `refunded = 0`, two independent commands both request a refund of 80. Each transaction can see a remaining budget of 100 before the other commits. Without protecting the read–check–write sequence, both may be accepted even though the arithmetic in each individual request is correct.
 
-Để kiểm thử tại database:
+To test at the database layer:
 
-1. Sinh trạng thái và các lệnh sao cho từng lệnh có thể hợp lệ khi chạy riêng nhưng tổng của chúng vượt phần còn lại.
-2. Dùng hai transaction/kết nối riêng và cơ chế đồng bộ xác định để tạo tranh chấp.
-3. Đợi các lệnh hoàn tất và commit hoặc rollback theo kết quả.
-4. Đọc trạng thái đã commit từ một ngữ cảnh mới.
-5. Kiểm tra tổng ngân sách, receipt, outbox và kết quả từng lệnh.
+1. Generate state and commands such that each command is valid individually, but their sum exceeds the remaining balance.
+2. Use two separate transactions/connections and a deterministic synchronization mechanism to induce contention.
+3. Wait for the commands to complete and commit or rollback according to the outcome.
+4. Read the committed state from a fresh context.
+5. Verify the total budget, receipts, outbox, and each command's result.
 
-Không suy ra tác dụng ngoại vi từ riêng cột tổng. Nếu cập nhật tổng bị ghi đè khiến `refunded` vẫn là 80 nhưng có hai lệnh hoàn 80 gửi ra ngoài, INV-01 trên cột tổng có thể đúng còn nghiệp vụ đã sai. Đối chiếu tổng với các bản ghi và tác dụng phụ là thiết yếu.
+Do not infer external side effects solely from the total column. If a lost update overwrites the total so `refunded` stays 80 while two refund commands of 80 were sent externally, INV-01 on the total column may pass while business correctness has already failed. Cross-checking totals against detail records and side effects is essential.
 
-Các kỹ thuật như khóa, optimistic version, conditional update hoặc cơ chế tuần tự hóa phù hợp cần được lựa chọn theo kiến trúc. Property test kiểm tra bảo đảm mong muốn của lựa chọn đó, không tự tạo ra tính nguyên tử.
+Techniques such as locking, optimistic versioning, conditional updates, or appropriate serialization mechanisms must be chosen according to architecture. Property tests verify the intended guarantee of that choice; they do not create atomicity themselves.
 
-### 10.2. Đọc trạng thái thật sau khi lệnh hoàn tất
+### 10.2. Reading true state after a command completes
 
-Khi dùng ORM, không chỉ đọc lại entity được cache trong persistence context của test. Cần quan sát trạng thái đã commit bằng transaction/ngữ cảnh mới hoặc cách làm sạch cache thích hợp.
+When using an ORM, do not merely re-read an entity cached in the test's persistence context. Observe the committed state using a new transaction/context or an appropriate cache-clearing method.
 
-Fixture phải được tạo và commit ở nơi request có thể đọc thấy. Một test được bao trong transaction rollback không tự bảo đảm giao dịch HTTP khác nhìn thấy fixture hoặc mọi lỗi lúc commit đã được thực thi.
+Fixtures must be created and committed where requests can read them. A test wrapped in a rolling-back transaction does not guarantee that another HTTP transaction sees the fixture or that all commit-time checks/errors have executed.
 
-Các mẫu property cần được cô lập với nhau. Tạo aggregate mới mỗi lượt trong unit test là đơn giản; với database, có thể cần schema test, dữ liệu theo namespace hoặc cleanup có kiểm soát. Chọn cách không làm mất khả năng thu nhỏ và tái tạo mẫu lỗi.
+Property samples must be isolated from one another. Creating a new aggregate per try in unit tests is straightforward; with a database, you may need a test schema, namespaced data, or controlled cleanup. Choose an approach that preserves shrinking and failure reproduction.
 
-### 10.3. Tác dụng phụ và lỗi giữa các bước
+### 10.3. Side effects and mid-step failures
 
-Nếu một lần hoàn thành công tạo ledger entry và outbox, các thay đổi cần nhất quán với transaction được thiết kế. Property về lỗi có thể dựng các điểm thất bại có kiểm soát:
+If a successful refund creates a ledger entry and an outbox record, the changes must be consistent with the designed transaction. Fault-injection properties can introduce controlled failure points:
 
-| Điểm thất bại | Bảo đảm cần kiểm tra |
+| Failure point | Guarantee to verify |
 | --- | --- |
-| Trước khi ghi | Không có dữ liệu nghiệp vụ mới |
-| Sau ghi ledger nhưng trước commit | Rollback không để lại một phần thay đổi local |
-| Sau commit nhưng trước phản hồi | Gửi lại lệnh không tạo lần hoàn logic thứ hai |
-| Worker xử lý lại thông điệp | Không tạo thêm hiệu ứng tài chính ngoài quy tắc idempotency |
-| Cổng thanh toán có timeout không rõ kết quả | Thực hiện quy trình đối soát/gửi lại theo hợp đồng, không mù quáng hoàn thêm |
+| Before writing | No new business data exists |
+| After writing ledger but before commit | Rollback leaves no partial local changes |
+| After commit but before response | Resending the command does not create a second logical refund |
+| Worker reprocesses message | Does not create additional financial effects beyond idempotency rules |
+| Payment gateway times out with unknown result | Executes reconciliation/retry workflow per contract, does not blindly refund again |
 
-Rollback database không thu hồi được một lệnh đã thực hiện ở cổng thanh toán. Vì vậy, cần kiểm tra cách điều phối và idempotency ở ranh giới đó, không chỉ assert không có bản ghi sau rollback.
+A database rollback cannot recall a command already executed at the payment gateway. Therefore, coordination and idempotency at that boundary must be tested, not just asserting the absence of local records after rollback.
 
-Bất biến “không phát sinh thêm lần hoàn logic” cũng khác “thông điệp vật lý chỉ giao đúng một lần”. Hệ thống có cơ chế giao nhận phát lại cần kiểm tra việc khử trùng hoặc idempotency phía nhận.
+The invariant "no additional logical refund is generated" also differs from "the physical message is delivered exactly once". Systems with redelivery mechanisms must test deduplication or idempotency on the receiving side.
 
-## 11. Duy trì bộ thuộc tính có giá trị
+## 11. Maintaining a valuable property suite
 
-### 11.1. Tách các thuộc tính để chẩn đoán được
+### 11.1. Separating properties for diagnosability
 
-Một property dài kiểm tra mọi điều có thể khó biết điều gì sai. Có thể chia thành nhóm số học, quyền, replay, xung đột và chuỗi hỗn hợp, trong khi dùng lại các helper assertion bất biến.
+One long property checking everything can make it hard to tell what failed. You can split properties into arithmetic, authorization, replay, conflict, and mixed-sequence groups while reusing invariant assertion helpers.
 
-Không nên thay toàn bộ kiểm thử authorization matrix bằng generator ngẫu nhiên. Ma trận bảo đảm những tổ hợp quyền bắt buộc được kiểm tra rõ ràng; property test mở rộng phạm vi dữ liệu và thứ tự thao tác quanh các quy tắc đó.
+Do not replace the entire authorization matrix test suite with random generators. The matrix ensures mandatory permission combinations are explicitly verified; property tests expand data ranges and operation orderings around those rules.
 
-### 11.2. Đánh giá khả năng phát hiện lỗi
+### 11.2. Evaluating fault-detection capability
 
-Trong môi trường phát triển, dùng các thay đổi sai có chủ ý để đánh giá bộ test:
+In a development environment, use deliberate faulty mutations to evaluate the test suite:
 
-| Thay đổi sai | Thuộc tính cần phát hiện |
+| Faulty mutation | Property that should catch it |
 | --- | --- |
-| Chỉ so số tiền mỗi lệnh với captured | INV-01 sau chuỗi nhiều lần hoàn |
-| Không kiểm tra amount dương | INV-03 và bất biến không giảm tổng qua lệnh không hợp lệ |
-| Cộng lại ngân sách khi replay | IDEM-01, INV-02 hoặc POST-01 |
-| Bỏ kiểm tra tenant | AUTH-01 và assertion chủ thể khi ACCEPTED |
-| Đọc cache trước phân quyền | Property về người bị cấm phát lại lệnh đã chấp nhận |
-| Luôn trả DENIED | POS-01 |
-| Dùng phép cộng dễ tràn để kiểm tra giới hạn | Ví dụ biên Long.MAX_VALUE và generator giá trị lớn |
-| Chỉ cập nhật tổng, không thêm receipt | INV-02 và POST-01 |
+| Compare each command's amount only against captured | INV-01 after a multi-refund sequence |
+| Omit positive amount check | INV-03 and invariant that invalid commands do not decrease total |
+| Add to budget again on replay | IDEM-01, INV-02, or POST-01 |
+| Omit tenant check | AUTH-01 and principal assertion on ACCEPTED |
+| Read cache before authorization | Property that forbidden actors cannot replay accepted commands |
+| Always return DENIED | POS-01 |
+| Use overflow-prone addition for limit check | Long.MAX_VALUE boundary example and large-value generator |
+| Update only total without adding receipt | INV-02 and POST-01 |
 
-Nếu một thay đổi sai không làm test thất bại, xem lại cả dữ liệu sinh và assertion. Tăng số lượt không sửa được một thuộc tính vốn không quan sát phần bị sai.
+If a faulty mutation does not fail any test, review both the generated data and the assertions. Increasing the number of tries will not fix a property that does not observe the broken behavior.
 
-### 11.3. Chọn số lượt và giữ khả năng tái tạo
+### 11.3. Choosing try counts and preserving reproducibility
 
-Unit property chạy trong bộ nhớ thường cho phép nhiều mẫu hơn test có database hay network. Chọn số lượt theo chi phí và rủi ro; `tries = 500` trong ví dụ chỉ là một ngân sách minh họa, không phải ngưỡng bảo đảm an toàn.
+In-memory unit properties usually allow many more samples than tests involving databases or networks. Choose try counts based on cost and risk; `tries = 500` in the example is an illustrative budget, not a safety threshold.
 
-Giữ các ca biên và phản ví dụ hồi quy chạy ổn định. Dành phần sinh dữ liệu để khám phá thêm. Khi có lỗi, ghi nhận command sequence, seed, revision và phiên bản công cụ; không ghi token, cookie hoặc dữ liệu khách hàng thật vào log kiểm thử.
+Keep boundary cases and regression counterexamples running deterministically. Dedicate data generation to exploring further. On failure, record the command sequence, seed, revision, and tool versions; never log tokens, cookies, or real customer data into test logs.
 
-Nếu tính ngẫu nhiên đến từ thời gian, UUID, thứ tự xử lý hoặc dịch vụ bên ngoài, cân nhắc tiêm clock/nguồn ID/adapter có kiểm soát. Seed của generator không điều khiển được mọi nguồn không xác định trong hệ thống.
+If nondeterminism arises from time, UUIDs, processing order, or external services, consider injecting controlled clocks, ID sources, or adapters. The generator's seed cannot control every source of nondeterminism in the system.
 
-## 12. Những lỗi thường gặp
+## 12. Common pitfalls
 
-| Lỗi | Hậu quả | Điều chỉnh |
+| Pitfall | Consequence | Adjustment |
 | --- | --- | --- |
-| Viết thuộc tính “không ném exception” | Hành vi sai nhưng trả bình thường vẫn pass | Assert quyết định và trạng thái nghiệp vụ |
-| Chỉ nhìn trạng thái cuối | Bỏ qua vi phạm đã xuất hiện giữa chuỗi | Kiểm tra sau mỗi command tại ranh giới quan sát |
-| Chỉ sinh đầu vào vô hiệu | Hầu hết request bị chặn trước logic chính | Dựng chắc ca hợp lệ và chuỗi đi sâu vào quy trình |
-| Lọc hết hành vi lạm dụng | Không kiểm tra được hàng rào bảo mật | Thử lệnh sai và assert bị từ chối đúng cách |
-| Chỉ kiểm tra upper bound | Tổng có thể âm hoặc chi tiết không khớp | Kết hợp lower bound, tổng–chi tiết và postcondition |
-| Dùng chung mutable fixture giữa lượt chạy | Lỗi phụ thuộc thứ tự, khó tái tạo và thu nhỏ | Reset hoặc tạo trạng thái mới cho mỗi lượt |
-| Snapshot tham chiếu map mutable | Bản “trước” bị sửa theo bản “sau” | Chụp dữ liệu bất biến hoặc bản sao sâu phù hợp |
-| Tính expected bằng cùng hàm production | Cùng sai thì test vẫn xanh | Dùng đặc tả độc lập và số học chính xác khi cần |
-| Đồng nhất rollback local với không có tác dụng bên ngoài | Cổng thanh toán có thể đã thực hiện lệnh | Kiểm tra cả ranh giới side effect và gửi lại |
-| Xem nhiều lượt chạy là chứng minh đầy đủ | Bỏ qua miền dữ liệu và lịch thực thi chưa được sinh | Ghi rõ phạm vi, bổ sung kiểm thử tích hợp và đồng thời |
+| Writing "does not throw exception" properties | Wrong behavior returning normally still passes | Assert business decisions and business state |
+| Checking only the final state | Misses violations committed mid-sequence | Check after every command at the observation boundary |
+| Generating only invalid inputs | Most requests get blocked before core logic | Reliably construct valid cases and deep workflow sequences |
+| Filtering out all abusive behavior | Security guardrails go untested | Attempt invalid commands and assert proper rejection |
+| Checking only the upper bound | Total could go negative or details could mismatch | Combine lower bound, total–detail match, and postconditions |
+| Sharing mutable fixtures across tries | Order-dependent failures, hard to reproduce and shrink | Reset or create fresh state for each try |
+| Snapshot referencing mutable maps | "Before" snapshot mutates alongside "after" | Capture immutable data or appropriate deep copies |
+| Computing expected using production functions | Shared bugs leave tests green | Use an independent specification and exact arithmetic when needed |
+| Equating local rollback with no external effect | Payment gateway may already have executed the command | Test both side-effect boundaries and retries |
+| Treating many runs as complete proof | Misses ungenerated data ranges and schedules | State scope clearly; add integration and concurrency tests |
 
-## 13. Bài tập áp dụng
+## 13. Practice exercise
 
-Mở rộng ví dụ để hỗ trợ yêu cầu hoàn đang chờ xử lý và yêu cầu đã hoàn tất:
+Extend the example to support pending and settled refund requests:
 
 ```text
 capturedVnd > 0
@@ -624,11 +624,11 @@ settledVnd >= 0
 reservedVnd + settledVnd <= capturedVnd
 ```
 
-1. Định nghĩa khi nào một lệnh mới giữ ngân sách, khi nào chuyển phần giữ sang đã hoàn và khi nào giải phóng ngân sách.
-2. Viết thuộc tính khẳng định `settle` một yêu cầu đang chờ không làm thay đổi tổng ngân sách đã sử dụng.
-3. Sinh chuỗi `request → settle → settle lại`, `request → fail → request mới` và `request → timeout → gửi lại`.
-4. Thêm chủ thể khác tenant và cùng key nhưng khác nội dung; assert quyết định và snapshot sau từng bước.
-5. Dùng phép tính tổng độc lập tránh tràn số, đồng thời thêm ca xác nhận yêu cầu hợp lệ được chấp nhận.
-6. Xác định các tác dụng phụ phải kiểm tra tại database/outbox và những điều mô hình trong bộ nhớ chưa chứng minh được.
+1. Define when a new command reserves budget, when reserved funds move to settled, and when budget is released.
+2. Write a property asserting that `settle` on a pending request does not change the total used budget.
+3. Generate sequences `request -> settle -> settle again`, `request -> fail -> new request`, and `request -> timeout -> resend`.
+4. Add actors from different tenants and same-key/different-payload requests; assert decisions and snapshots after every step.
+5. Use overflow-safe independent summation, and add cases confirming valid requests are accepted.
+6. Identify which side effects must be verified in the database/outbox and what an in-memory model cannot prove.
 
-Trước khi viết mã, thống nhất cách xử lý một kết quả timeout chưa rõ thành bại. Nếu chưa biết tiền đã được hoàn hay chưa, một thuộc tính tự động giải phóng ngân sách ngay có thể khuyến khích nhận thêm lệnh và gây hoàn vượt tiền đã thu. Phát biểu đúng bất biến và ranh giới trạng thái là phần quyết định giá trị của bộ kiểm thử.
+Before writing code, agree on how to handle a timeout result whose success or failure is unknown. If it is not yet known whether the refund occurred, a property that automatically releases budget immediately may encourage accepting additional commands and cause over-refunding beyond captured funds. Precisely stating invariants and state boundaries is what determines the value of the test suite.

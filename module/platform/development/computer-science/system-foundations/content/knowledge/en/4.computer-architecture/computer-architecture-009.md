@@ -1,29 +1,29 @@
-# Hệ thống trên chip, bộ tăng tốc và vai trò của GPU
+# Systems-on-Chip, Accelerators, and the Role of the GPU
 
-## 1. Từ bộ xử lý đơn lẻ tới hệ thống trên chip
+## 1. From Single Processors to Systems-on-Chip
 
-Một máy tính hiện đại không chỉ có CPU. Để xử lý đồ họa, âm thanh, video, tín hiệu cảm biến, mạng và các phép toán song song, hệ thống còn cần nhiều khối chuyên dụng. Trên điện thoại, thiết bị nhúng, máy tính cá nhân và máy chủ, các khối này có thể được tích hợp hoặc kết nối thành một nền tảng xử lý dị thể.
+A modern computer does not contain only a CPU. To process graphics, audio, video, sensor signals, networking, and parallel computations, a system also needs specialized hardware blocks. On smartphones, embedded devices, personal computers, and servers, these blocks can be integrated or connected into a heterogeneous processing platform.
 
-**System-on-Chip (SoC)** là một mạch tích hợp kết hợp nhiều thành phần quan trọng của một hệ thống máy tính trên cùng một chip. Tùy sản phẩm, SoC có thể chứa:
+A **System-on-Chip (SoC)** is an integrated circuit combining multiple major components of a computer system onto a single chip. Depending on the product, an SoC may contain:
 
-- CPU cores để chạy hệ điều hành, điều khiển chương trình và xử lý tác vụ tổng quát.
-- GPU để dựng hình và thực hiện nhiều phép toán song song.
-- NPU hoặc AI accelerator để tăng tốc một số phép toán học máy.
-- DSP để xử lý tín hiệu số như âm thanh, modem hoặc cảm biến.
-- ISP để xử lý ảnh từ camera.
-- Bộ mã hóa/giải mã video chuyên dụng.
-- Memory controller, cache, bộ điều khiển I/O và các giao tiếp ngoại vi.
-- Interconnect/Network-on-Chip (NoC) để các khối trao đổi dữ liệu.
+- CPU cores to run the operating system, control programs, and handle general-purpose tasks.
+- A GPU for rendering and performing massively parallel computations.
+- An NPU or AI accelerator to speed up certain machine-learning operations.
+- A DSP for digital signal processing such as audio, modem, or sensors.
+- An ISP for processing images from cameras.
+- Dedicated video encoders/decoders.
+- Memory controllers, caches, I/O controllers, and peripheral interfaces.
+- An Interconnect/Network-on-Chip (NoC) allowing blocks to exchange data.
 
-Không phải SoC nào cũng có đủ mọi khối trên. Cấu hình phụ thuộc mục tiêu: điện thoại ưu tiên năng lượng và camera; thiết bị mạng ưu tiên packet processing; SoC máy chủ có thể ưu tiên số core, memory bandwidth và I/O.
+Not every SoC contains all of these blocks. Configuration depends on goals: smartphones prioritize energy efficiency and cameras; network appliances prioritize packet processing; server SoCs may prioritize core count, memory bandwidth, and I/O.
 
-**Bộ tăng tốc (accelerator)** là phần cứng được thiết kế để thực hiện một nhóm tác vụ hiệu quả hơn CPU tổng quát. GPU là bộ tăng tốc linh hoạt cho workload song song; NPU, DSP, ISP và video codec là các ví dụ về khối chuyên dụng hơn.
+An **accelerator** is hardware designed to perform a specific class of tasks more efficiently than a general-purpose CPU. A GPU is a flexible accelerator for parallel workloads; NPUs, DSPs, ISPs, and video codecs are examples of more specialized blocks.
 
-## 2. Cấu trúc tổng quát của một SoC
+## 2. General Structure of an SoC
 
-### 2.1. Các khối chức năng
+### 2.1. Functional Blocks
 
-Một SoC có thể được nhìn như một hệ thống gồm các khối xử lý, bộ nhớ và giao tiếp:
+An SoC can be viewed as a system of processing, memory, and communication blocks:
 
     +------------------------------------------------------+
     |                         SoC                          |
@@ -45,144 +45,144 @@ Một SoC có thể được nhìn như một hệ thống gồm các khối x�
     |  I/O controllers, security, power management, etc.  |
     +------------------------------------------------------+
 
-Sơ đồ là mô hình khái niệm. Các SoC thực tế có thể dùng nhiều cụm CPU, nhiều GPU slice, nhiều cache, memory controller và interconnect topology khác nhau.
+The diagram is a conceptual model. Real SoCs may use multiple CPU clusters, multiple GPU slices, multiple caches, memory controllers, and varied interconnect topologies.
 
-### 2.2. Interconnect và Network-on-Chip
+### 2.2. Interconnect and Network-on-Chip
 
-Các khối trong SoC cần trao đổi lệnh, dữ liệu và tín hiệu điều khiển. Interconnect có thể dùng bus, crossbar, ring, mesh hoặc Network-on-Chip.
+Blocks inside an SoC must exchange instructions, data, and control signals. The interconnect can use buses, crossbars, rings, meshes, or a Network-on-Chip.
 
-Interconnect ảnh hưởng:
+The interconnect affects:
 
-- Băng thông giữa CPU, GPU, memory controller và accelerator.
-- Độ trễ khi truy cập bộ nhớ hoặc thiết bị.
-- Mức độ tranh chấp khi nhiều khối cùng truyền dữ liệu.
-- Khả năng mở rộng khi tăng số core hoặc accelerator.
-- Công suất tiêu thụ do truyền dữ liệu trên chip.
+- Bandwidth between CPU, GPU, memory controllers, and accelerators.
+- Latency when accessing memory or devices.
+- Contention levels when multiple blocks transfer data concurrently.
+- Scalability as core or accelerator counts increase.
+- Power consumption from on-chip data movement.
 
-Khi nhiều khối cùng truy cập RAM, interconnect và memory controller có thể trở thành nút thắt dù từng khối xử lý vẫn còn năng lực tính toán.
+When multiple blocks access RAM simultaneously, the interconnect and memory controller can become bottlenecks even while individual processing blocks still have spare compute capacity.
 
-### 2.3. Tích hợp và đóng gói không hoàn toàn giống nhau
+### 2.3. Integration and Packaging Are Not Identical
 
-SoC thường tích hợp các khối trên cùng một die hoặc trong một thiết kế chip thống nhất. Tuy nhiên, các hệ thống hiện đại còn dùng chiplet và advanced packaging để ghép nhiều die trong cùng package.
+SoCs typically integrate blocks on a single die or within a unified chip design. However, modern systems also use chiplets and advanced packaging to combine multiple dies inside one package.
 
-Một CPU/GPU package có thể gồm nhiều die xử lý, die I/O và bộ nhớ xếp chồng. Vì vậy, “trên cùng một package” không nhất thiết đồng nghĩa “trên cùng một silicon die”.
+A CPU/GPU package can contain multiple compute dies, I/O dies, and stacked memory. Therefore, "on the same package" does not necessarily mean "on the same silicon die."
 
-## 3. CPU, GPU và các accelerator khác nhau thế nào?
+## 3. How Do CPUs, GPUs, and Other Accelerators Differ?
 
-### 3.1. CPU: tối ưu cho điều khiển và tác vụ tổng quát
+### 3.1. CPU: Optimized for Control and General-Purpose Tasks
 
-CPU thường có:
+CPUs typically have:
 
-- Một số core tương đối ít hơn GPU.
-- Pipeline phức tạp và khả năng xử lý nhánh mạnh.
-- Cache nhiều cấp để giảm độ trễ truy cập dữ liệu.
-- Cơ chế dự đoán nhánh, thực thi ngoài thứ tự và xử lý ngắt.
-- Khả năng chạy hệ điều hành, ứng dụng và nhiều loại workload khác nhau.
+- Relatively fewer cores than a GPU.
+- Complex pipelines and strong branch handling.
+- Multi-level caches to reduce data access latency.
+- Branch prediction, out-of-order execution, and interrupt handling mechanisms.
+- Ability to run operating systems, applications, and diverse workloads.
 
-CPU phù hợp với tác vụ có nhiều nhánh điều kiện, phụ thuộc dữ liệu, xử lý tuần tự hoặc yêu cầu latency thấp cho từng luồng.
+CPUs suit tasks with many conditional branches, data dependencies, sequential processing, or low-latency requirements per thread.
 
-### 3.2. GPU: tối ưu throughput song song
+### 3.2. GPU: Optimized for Parallel Throughput
 
-GPU thường có nhiều đơn vị thực thi được tổ chức thành các nhóm. Nó có thể thực hiện cùng một loại phép toán trên nhiều phần tử dữ liệu song song.
+GPUs typically have many execution units organized into groups. They can perform the same kind of operation across many data elements in parallel.
 
-GPU phù hợp với workload có:
+GPUs suit workloads with:
 
-- Nhiều phần tử độc lập hoặc gần độc lập.
-- Phép toán lặp trên mảng, ma trận, ảnh hoặc tensor.
-- Khả năng tổ chức dữ liệu để truy cập bộ nhớ hiệu quả.
-- Đủ công việc để bù chi phí gửi lệnh và truyền dữ liệu.
+- Many independent or nearly independent elements.
+- Repetitive operations over arrays, matrices, images, or tensors.
+- Data layouts that can be organized for efficient memory access.
+- Enough work to amortize command dispatch and data transfer overhead.
 
-GPU thường tối ưu **throughput** tổng thể, tức số lượng phép toán hoặc phần tử xử lý trong một đơn vị thời gian. CPU thường chú trọng hơn tới latency của một luồng hoặc một tác vụ đơn lẻ, dù ranh giới này không tuyệt đối.
+GPUs generally optimize overall **throughput**—the number of operations or elements processed per unit time. CPUs focus more on single-thread or single-task latency, though the boundary is not absolute.
 
-### 3.3. NPU, DSP, ISP và video codec
+### 3.3. NPU, DSP, ISP, and Video Codecs
 
-| Khối xử lý | Công việc điển hình | Đặc điểm |
+| Processing block | Typical work | Characteristics |
 |---|---|---|
-| NPU/AI accelerator | Neural network inference/training ở một số hệ thống | Tối ưu phép toán tensor/matrix và định dạng số phù hợp |
-| DSP | Lọc tín hiệu, âm thanh, modem, cảm biến | Xử lý tín hiệu với độ trễ và năng lượng có kiểm soát |
-| ISP | Demosaic, denoise, white balance, image pipeline | Nhận và biến đổi dữ liệu camera |
-| Video encoder/decoder | H.264, HEVC, AV1 hoặc codec được hỗ trợ | Xử lý video chuyên dụng, giảm tải CPU/GPU |
-| GPU | Đồ họa, compute, tensor workloads | Linh hoạt cho nhiều workload song song |
+| NPU/AI accelerator | Neural network inference/training on some systems | Optimized for tensor/matrix ops and suitable numeric formats |
+| DSP | Signal filtering, audio, modem, sensors | Signal processing with controlled latency and power |
+| ISP | Demosaicing, denoising, white balance, image pipeline | Receives and transforms camera sensor data |
+| Video encoder/decoder | H.264, HEVC, AV1, or supported codecs | Dedicated video processing, offloading CPU/GPU |
+| GPU | Graphics, compute, tensor workloads | Flexible across many parallel workloads |
 
-Một accelerator chỉ tăng tốc các thao tác mà phần cứng và runtime hỗ trợ. Nếu ứng dụng cần một toán tử không được accelerator hỗ trợ, hệ thống có thể fallback sang CPU hoặc GPU, làm tăng chi phí truyền dữ liệu và đồng bộ.
+An accelerator only speeds up operations supported by its hardware and runtime. If an application needs an operator unsupported by the accelerator, the system may fall back to the CPU or GPU, adding data-transfer and synchronization overhead.
 
-### 3.4. Vì sao không dùng GPU cho mọi việc?
+### 3.4. Why Not Use the GPU for Everything?
 
-GPU có chi phí dispatch kernel, quản lý bộ nhớ và truyền dữ liệu. Một tác vụ nhỏ hoặc tuần tự có thể chạy nhanh hơn trên CPU vì không phải trả các chi phí đó.
+GPUs incur kernel dispatch, memory management, and data-transfer overhead. A small or sequential task can run faster on the CPU because it avoids those costs.
 
-GPU cũng không phù hợp nếu workload có nhiều nhánh phân kỳ, phụ thuộc tuần tự hoặc truy cập bộ nhớ ngẫu nhiên khó tối ưu. Chọn bộ xử lý cần dựa trên cấu trúc workload và đo lường thực tế.
+GPUs are also poorly suited for workloads with heavy branch divergence, sequential dependencies, or hard-to-optimize random memory accesses. Processor selection should be based on workload structure and actual measurement.
 
-## 4. GPU tích hợp và GPU rời
+## 4. Integrated GPU vs. Discrete GPU
 
 ### 4.1. Integrated GPU (iGPU)
 
-GPU tích hợp thường nằm trong cùng SoC hoặc package với CPU và sử dụng chung hệ thống RAM. Nó có thể chia sẻ memory controller, cache hoặc vùng bộ nhớ với CPU.
+An integrated GPU typically sits in the same SoC or package as the CPU and shares the main RAM system. It can share memory controllers, caches, or memory regions with the CPU.
 
-Ưu điểm:
+Advantages:
 
-- Tiết kiệm diện tích, điện năng và chi phí.
-- Không cần bộ nhớ đồ họa riêng trong nhiều thiết kế.
-- Trao đổi dữ liệu với CPU có thể thuận tiện nhờ shared memory architecture.
-- Phù hợp laptop mỏng nhẹ, điện thoại và thiết bị nhúng.
+- Saves board area, power, and cost.
+- No separate graphics memory needed in many designs.
+- Data sharing with the CPU can be convenient via shared-memory architecture.
+- Well-suited for thin laptops, smartphones, and embedded devices.
 
-Đánh đổi: GPU và CPU tranh cùng băng thông RAM; khi cả hai cùng tải nặng, hiệu năng có thể bị giới hạn bởi memory bandwidth và power budget chung.
+Trade-offs: the GPU and CPU contend for the same RAM bandwidth; when both are heavily loaded, performance can be limited by shared memory bandwidth and power budget.
 
 ### 4.2. Discrete GPU (dGPU)
 
-GPU rời thường là thiết bị riêng có VRAM và bộ xử lý đồ họa riêng. CPU và GPU trao đổi dữ liệu qua PCIe hoặc một interconnect tốc độ cao khác.
+A discrete GPU is typically a separate device with dedicated VRAM and its own graphics processor. The CPU and GPU exchange data over PCIe or another high-speed interconnect.
 
-Ưu điểm:
+Advantages:
 
-- Có thể có số lượng đơn vị tính toán lớn.
-- VRAM chuyên dụng với băng thông cao.
-- Power/thermal budget riêng hơn so với SoC tích hợp.
-- Phù hợp đồ họa chuyên nghiệp, game, compute và AI workload lớn.
+- Can house a large number of compute units.
+- Dedicated high-bandwidth VRAM.
+- More independent power/thermal budget compared to an integrated SoC.
+- Suited for professional graphics, gaming, compute, and heavy AI workloads.
 
-Đánh đổi: truyền dữ liệu qua bus có latency và overhead; ứng dụng cần quản lý bộ nhớ host/device, đồng bộ và dung lượng VRAM.
+Trade-offs: transferring data across a bus incurs latency and overhead; applications must manage host/device memory, synchronization, and VRAM capacity.
 
-### 4.3. So sánh tổng quan
+### 4.3. High-Level Comparison
 
-| Tiêu chí | GPU tích hợp | GPU rời |
+| Criterion | Integrated GPU | Discrete GPU |
 |---|---|---|
-| Vị trí | Tích hợp trong SoC/package | Thiết bị riêng hoặc die/package riêng |
-| Bộ nhớ | Thường dùng RAM hệ thống | Thường có VRAM riêng |
-| Băng thông | Chia sẻ với CPU và các khối khác | VRAM có thể có băng thông rất cao |
-| Truyền dữ liệu CPU-GPU | Có thể dùng chung vùng RAM | Thường qua PCIe/interconnect |
-| Điện năng | Thường dùng chung power budget | Có thể có power budget lớn hơn |
-| Ứng dụng | Thiết bị di động, văn phòng, đồ họa phổ thông | Game, render, AI và compute nặng |
+| Location | Integrated in SoC/package | Separate device or separate die/package |
+| Memory | Typically uses system RAM | Typically has dedicated VRAM |
+| Bandwidth | Shared with CPU and other blocks | VRAM can offer very high bandwidth |
+| CPU–GPU transfer | Can share RAM regions | Typically over PCIe/interconnect |
+| Power | Usually shares power budget | Can have a larger power budget |
+| Applications | Mobile devices, office, mainstream graphics | Gaming, rendering, AI, and heavy compute |
 
-Các thiết kế mới có thể dùng unified memory, cache coherence hoặc interconnect riêng; vì vậy bảng trên là xu hướng phổ biến, không phải quy tắc tuyệt đối.
+Newer designs may use unified memory, cache coherence, or proprietary interconnects; thus, the table reflects common trends rather than absolute rules.
 
-## 5. Cách GPU thực thi workload song song
+## 5. How GPUs Execute Parallel Workloads
 
-### 5.1. Data parallelism
+### 5.1. Data Parallelism
 
-Một ví dụ đơn giản là cộng hai mảng:
+A simple example is adding two arrays:
 
 \[
 C[i] = A[i] + B[i]
 \]
 
-Mỗi phần tử đầu ra có thể được tính độc lập. CPU có thể chạy vòng lặp tuần tự hoặc vector hóa; GPU có thể phân phối hàng nghìn phần tử cho nhiều thread.
+Each output element can be computed independently. A CPU can run a sequential or vectorized loop; a GPU can distribute thousands of elements across many threads.
 
-Workload có nhiều phần tử độc lập là ứng viên tốt cho GPU vì có thể giữ nhiều đơn vị thực thi bận cùng lúc.
+Workloads with many independent elements are strong GPU candidates because they keep many execution units busy concurrently.
 
-### 5.2. SIMT và SIMD
+### 5.2. SIMT and SIMD
 
-- **SIMD (Single Instruction, Multiple Data):** một lệnh thao tác trên nhiều lane dữ liệu.
-- **SIMT (Single Instruction, Multiple Threads):** mô hình lập trình trong đó nhiều thread logic thực thi cùng kernel; phần cứng nhóm và điều phối chúng theo cách riêng.
+- **SIMD (Single Instruction, Multiple Data):** one instruction operates across multiple data lanes.
+- **SIMT (Single Instruction, Multiple Threads):** a programming model in which many logical threads execute the same kernel; hardware groups and coordinates them in its own way.
 
-GPU thường tổ chức thread thành nhóm như warp hoặc wavefront. Tên gọi, kích thước nhóm và semantics khác nhau giữa kiến trúc và API.
+GPUs typically organize threads into groups such as warps or wavefronts. Names, group sizes, and semantics vary across architectures and APIs.
 
-SIMT giúp lập trình viên nghĩ theo từng thread xử lý một phần tử, trong khi phần cứng thực thi nhiều thread theo nhóm.
+SIMT lets programmers think in terms of individual threads processing single elements, while hardware executes groups of threads together.
 
-### 5.3. Warp/wavefront và branch divergence
+### 5.3. Warps/Wavefronts and Branch Divergence
 
-Các thread trong một warp/wavefront thường được thực thi theo nhóm. Nếu các thread cùng đi một nhánh điều kiện, phần cứng có thể thực thi hiệu quả.
+Threads within a warp/wavefront are typically executed in lockstep as a group. If all threads follow the same conditional branch, hardware executes efficiently.
 
-Nếu thread trong cùng nhóm rẽ sang các nhánh khác nhau, **branch divergence** có thể khiến các nhánh được thực thi lần lượt với mask khác nhau. Điều này làm giảm số lane hoạt động hữu ích trong một khoảng thời gian.
+If threads in the same group diverge down different branches, **branch divergence** can force branches to execute sequentially under different masks. This reduces the number of useful active lanes at a given time.
 
-Ví dụ:
+Example:
 
 ~~~c
 if (thread_id % 2 == 0) {
@@ -192,108 +192,108 @@ if (thread_id % 2 == 0) {
 }
 ~~~
 
-Đoạn code minh họa hai nhánh khác nhau giữa các thread. Divergence không phải lúc nào cũng làm chương trình sai hoặc chậm nghiêm trọng; ảnh hưởng phụ thuộc kích thước nhóm, chi phí nhánh và cấu trúc workload.
+This snippet illustrates two distinct paths across threads. Divergence does not always break correctness or cause severe slowdowns; impact depends on group size, branch cost, and workload structure.
 
-### 5.4. Thread block, workgroup và grid
+### 5.4. Thread Blocks, Workgroups, and Grids
 
-Trong các mô hình như CUDA, OpenCL hoặc API compute khác, workload thường được chia thành:
+In models such as CUDA, OpenCL, or other compute APIs, workloads are typically divided into:
 
-- **Thread/work-item:** đơn vị công việc logic nhỏ nhất.
-- **Block/workgroup:** nhóm thread có thể phối hợp và dùng vùng nhớ chia sẻ theo mô hình API.
-- **Grid/NDRange:** tập hợp các block/workgroup xử lý toàn bộ dữ liệu.
+- **Thread/work-item:** smallest logical unit of work.
+- **Block/workgroup:** group of threads that can cooperate and use shared memory per the API model.
+- **Grid/NDRange:** collection of blocks/workgroups processing the full dataset.
 
-Block/workgroup là đơn vị lập lịch và phối hợp ở mức API; mapping chính xác lên compute unit phụ thuộc GPU và runtime.
+Blocks/workgroups are the API-level unit of scheduling and cooperation; exact mapping onto compute units depends on the GPU and runtime.
 
-### 5.5. Occupancy và latency hiding
+### 5.5. Occupancy and Latency Hiding
 
-GPU có thể chuyển giữa các nhóm warp/wavefront để che giấu độ trễ khi một nhóm chờ dữ liệu từ memory. **Occupancy** thường mô tả tỷ lệ số warp/wavefront đang hoạt động trên một compute unit so với mức tối đa phần cứng hỗ trợ.
+A GPU can switch among warp/wavefront groups to hide latency while one group waits on memory data. **Occupancy** generally describes the ratio of active warps/wavefronts on a compute unit to the hardware maximum supported.
 
-Occupancy có thể bị giới hạn bởi:
+Occupancy can be limited by:
 
-- Số register mỗi thread.
-- Kích thước shared/local memory mỗi block.
-- Số thread mỗi block.
-- Giới hạn phần cứng của compute unit.
+- Registers per thread.
+- Shared/local memory per block.
+- Threads per block.
+- Hardware limits of the compute unit.
 
-Occupancy cao không tự động đồng nghĩa kernel nhanh nhất. Một kernel có register reuse tốt hoặc instruction-level parallelism cao có thể đạt hiệu năng tốt ở occupancy thấp hơn.
+High occupancy does not automatically mean the fastest kernel. A kernel with strong register reuse or high instruction-level parallelism may achieve better performance at lower occupancy.
 
-## 6. Kiến trúc tính toán bên trong GPU
+## 6. Compute Architecture Inside a GPU
 
-### 6.1. Streaming multiprocessor và compute unit
+### 6.1. Streaming Multiprocessors and Compute Units
 
-Nhiều GPU tổ chức tài nguyên thành các cụm tính toán như Streaming Multiprocessor (SM) trên một số kiến trúc NVIDIA hoặc Compute Unit (CU) trong một số kiến trúc AMD.
+Many GPUs organize resources into compute clusters such as Streaming Multiprocessors (SMs) on NVIDIA architectures or Compute Units (CUs) on AMD architectures.
 
-Một cụm có thể chứa:
+A cluster may contain:
 
 - ALU/vector execution lanes.
 - Register file.
-- Scheduler và dispatch unit.
-- Shared memory hoặc local data store.
-- Cache và đường truy cập tới memory hierarchy.
-- Đơn vị xử lý đặc thù như tensor/matrix engine.
+- Scheduler and dispatch units.
+- Shared memory or local data store.
+- Caches and paths to the memory hierarchy.
+- Specialized units such as tensor/matrix engines.
 
-Tên gọi và cấu trúc cụ thể khác nhau theo nhà sản xuất, thế hệ GPU và dòng sản phẩm.
+Exact names and layouts vary by vendor, GPU generation, and product line.
 
-### 6.2. Tensor core và matrix engine
+### 6.2. Tensor Cores and Matrix Engines
 
-Một số GPU có đơn vị chuyên dụng cho phép toán ma trận/tensor, thường dùng trong AI và một số ứng dụng HPC. Chúng có thể xử lý phép nhân ma trận-tích lũy với throughput cao và hỗ trợ một số định dạng số như FP16, BF16, TF32 hoặc integer quantized.
+Some GPUs include dedicated units for matrix/tensor operations, commonly used in AI and certain HPC workloads. They can perform matrix multiply-accumulate operations at high throughput and support numeric formats such as FP16, BF16, TF32, or quantized integers.
 
-Để tận dụng chúng, workload và thư viện phải dùng toán tử, shape và datatype được hỗ trợ. Một phép toán tổng quát không tự động chạy trên tensor engine.
+To leverage them, workloads and libraries must use supported operators, shapes, and data types. General operations do not run automatically on tensor engines.
 
-### 6.3. Đồ họa và compute dùng chung phần cứng
+### 6.3. Graphics and Compute Share Hardware
 
-GPU ban đầu nổi bật với graphics pipeline: vertex processing, rasterization, fragment/pixel shading và output. GPU hiện đại còn cung cấp compute shader hoặc general-purpose compute.
+GPUs originally rose to prominence with the graphics pipeline: vertex processing, rasterization, fragment/pixel shading, and output. Modern GPUs also expose compute shaders or general-purpose compute.
 
-Graphics workload thường có pipeline và yêu cầu thời gian khung hình; compute workload có thể tối ưu throughput và xử lý tensor/mảng. Chúng dùng chung một số tài nguyên GPU nên compute job nặng có thể làm frame rate giảm nếu không có scheduling và budget phù hợp.
+Graphics workloads typically have pipeline stages and frame-time targets; compute workloads may optimize throughput and tensor/array processing. Because they share GPU resources, heavy compute jobs can drop frame rates without proper scheduling and budgets.
 
-## 7. Memory hierarchy của GPU
+## 7. GPU Memory Hierarchy
 
-### 7.1. Register
+### 7.1. Registers
 
-Register là bộ nhớ rất nhanh gắn với đơn vị thực thi. Mỗi thread có một lượng register logic; nếu kernel dùng quá nhiều register, số thread/warp có thể đồng thời resident giảm.
+Registers are very fast memory attached to execution units. Each thread gets a logical allotment of registers; if a kernel uses too many registers, fewer threads/warps can stay resident simultaneously.
 
-### 7.2. Shared/local memory
+### 7.2. Shared/Local Memory
 
-Một số GPU cho phép thread trong cùng block/workgroup dùng vùng nhớ on-chip có độ trễ thấp hơn global memory. Nó hữu ích để tái sử dụng dữ liệu, phối hợp và giảm truy cập DRAM.
+Some GPUs let threads within the same block/workgroup share an on-chip memory region with lower latency than global memory. It is useful for data reuse, cooperation, and reducing DRAM accesses.
 
-Shared memory có dung lượng hạn chế và cần đồng bộ đúng. Tranh chấp bank hoặc cách truy cập không phù hợp có thể làm giảm hiệu năng.
+Shared memory has limited capacity and requires proper synchronization. Bank conflicts or suboptimal access patterns can degrade performance.
 
-### 7.3. Cache
+### 7.3. Caches
 
-GPU có thể có cache riêng cho từng compute unit và cache dùng chung ở cấp lớn hơn. Cache giảm truy cập VRAM/DRAM, nhưng hiệu quả phụ thuộc locality và pattern truy cập.
+GPUs can have per-compute-unit caches and larger shared caches. Caches reduce VRAM/DRAM traffic, though effectiveness depends on locality and access patterns.
 
-### 7.4. Global memory và VRAM
+### 7.4. Global Memory and VRAM
 
-Global memory là vùng bộ nhớ lớn mà kernel có thể truy cập. Trên dGPU, vùng này thường nằm trong VRAM chuyên dụng như GDDR hoặc HBM. Trên iGPU, global memory có thể nằm trong RAM hệ thống.
+Global memory is the large memory region accessible by kernels. On a dGPU, it typically resides in dedicated VRAM such as GDDR or HBM. On an iGPU, global memory may reside in system RAM.
 
-Băng thông memory thường là yếu tố quan trọng với workload đọc/ghi nhiều dữ liệu so với số phép toán.
+Memory bandwidth is often the critical factor for workloads that read/write lots of data relative to arithmetic operations.
 
-### 7.5. Coalesced memory access
+### 7.5. Coalesced Memory Access
 
-Khi các thread trong một warp truy cập các địa chỉ liên tiếp hoặc gần nhau theo pattern phù hợp, phần cứng có thể gộp yêu cầu thành ít giao dịch memory hơn. Đây gọi là **coalesced access**.
+When threads in a warp access contiguous or nearby addresses in a suitable pattern, hardware can merge requests into fewer memory transactions. This is called **coalesced access**.
 
-Truy cập phân tán hoặc ngẫu nhiên có thể tạo nhiều memory transaction, làm giảm bandwidth hữu ích và tăng latency.
+Scattered or random accesses can trigger many memory transactions, reducing effective bandwidth and increasing latency.
 
-### 7.6. Tối ưu bằng tiling
+### 7.6. Optimization via Tiling
 
-Tiling chia dữ liệu thành các tile nhỏ để tải vào shared memory/cache, tái sử dụng nhiều lần rồi mới ghi kết quả. Cách này thường có ích cho matrix multiplication, convolution và một số phép biến đổi ảnh.
+Tiling splits data into small tiles loaded into shared memory/caches, reused multiple times before writing results back. This often helps matrix multiplication, convolutions, and image transforms.
 
-Tiling cần cân bằng kích thước tile, số register, shared memory, occupancy và khả năng coalescing. Tile lớn hơn không luôn nhanh hơn.
+Tiling requires balancing tile size, register count, shared memory, occupancy, and coalescing. Larger tiles are not always faster.
 
-## 8. Kết nối CPU và GPU: dữ liệu đi đâu?
+## 8. Connecting CPU and GPU: Where Does Data Travel?
 
-### 8.1. Mô hình host/device
+### 8.1. The Host/Device Model
 
-Trong mô hình truyền thống với dGPU:
+In the traditional dGPU model:
 
-- CPU là host, điều phối ứng dụng.
-- GPU là device, chạy kernel.
-- Dữ liệu đầu vào có thể nằm trong RAM của host.
-- Ứng dụng cấp phát hoặc ánh xạ vùng nhớ device.
-- Dữ liệu được copy qua PCIe hoặc interconnect.
-- CPU dispatch kernel và đồng bộ khi cần kết quả.
+- The CPU is the host, orchestrating the application.
+- The GPU is the device, executing kernels.
+- Input data may start in host RAM.
+- The application allocates or maps device memory.
+- Data is copied over PCIe or an interconnect.
+- The CPU dispatches kernels and synchronizes when results are needed.
 
-Luồng khái quát:
+High-level flow:
 
     Host RAM
        |
@@ -309,64 +309,64 @@ Luồng khái quát:
        v
     Host RAM
 
-Copy dữ liệu và đồng bộ có thể tốn thời gian đáng kể. Một kernel rất nhanh nhưng phải copy dữ liệu nhỏ qua lại nhiều lần có thể không đem lại speedup tổng thể.
+Data copies and synchronization can take substantial time. A very fast kernel that repeatedly copies small data back and forth may yield no net speedup.
 
-### 8.2. PCIe và interconnect chuyên dụng
+### 8.2. PCIe and Dedicated Interconnects
 
-PCIe là giao tiếp phổ biến giữa CPU và GPU rời. Băng thông phụ thuộc generation, số lane và topology. Một số hệ thống dùng interconnect chuyên dụng hoặc coherent link để tăng băng thông, giảm latency hoặc hỗ trợ chia sẻ bộ nhớ tốt hơn.
+PCIe is the common interface between CPU and discrete GPU. Bandwidth depends on generation, lane count, and topology. Some systems use dedicated interconnects or coherent links to boost bandwidth, lower latency, or improve memory sharing.
 
-Không nên so sánh băng thông lý thuyết của bus với bandwidth VRAM mà bỏ qua chiều truyền, overhead, topology, DMA và mức độ sử dụng thực tế.
+Do not compare theoretical bus bandwidth with VRAM bandwidth while ignoring transfer direction, overhead, topology, DMA, and actual utilization.
 
 ### 8.3. DMA
 
-Direct Memory Access (DMA) cho phép thiết bị truyền dữ liệu giữa thiết bị và RAM mà CPU không phải copy từng byte. CPU vẫn thiết lập descriptor, mapping và điều phối quá trình.
+Direct Memory Access (DMA) enables devices to transfer data between device and RAM without the CPU copying every byte. The CPU still sets up descriptors, mappings, and coordinates the transfer.
 
-DMA giúp giảm tải CPU nhưng cần quản lý quyền truy cập, cache coherency và IOMMU đúng cách. Buffer có thể cần pin hoặc map theo yêu cầu của driver/runtime.
+DMA lowers CPU overhead yet requires proper access permissions, cache coherency, and IOMMU configuration. Buffers may need pinning or mapping as required by the driver/runtime.
 
-### 8.4. Unified memory và shared memory architecture
+### 8.4. Unified Memory and Shared Memory Architectures
 
-Một số nền tảng cho phép CPU và GPU dùng chung không gian địa chỉ hoặc cơ chế quản lý bộ nhớ thống nhất. Điều này có thể giảm thao tác copy tường minh và đơn giản hóa lập trình.
+Some platforms let the CPU and GPU share a unified address space or unified memory management mechanism. This can eliminate explicit copies and simplify programming.
 
-Tuy nhiên, **shared virtual address** không nhất thiết có nghĩa dữ liệu luôn nằm ở một vị trí vật lý và cả CPU/GPU truy cập cùng lúc với cùng chi phí. Runtime có thể migration page, map vùng nhớ hoặc đồng bộ quyền truy cập. Cần hiểu semantics của nền tảng.
+However, a **shared virtual address** does not automatically mean data always stays in one physical location accessible simultaneously by CPU and GPU at equal cost. The runtime may migrate pages, map regions, or synchronize permissions. Understand your platform's semantics.
 
-### 8.5. Cache coherence
+### 8.5. Cache Coherence
 
-Khi CPU và GPU cùng truy cập dữ liệu, hệ thống phải bảo đảm quan hệ nhất quán giữa các bản cache theo mô hình memory consistency của nền tảng.
+When the CPU and GPU access shared data, the system must preserve consistency across caches according to the platform's memory consistency model.
 
-Một số hệ thống cung cấp cache coherence phần cứng giữa CPU và accelerator; hệ thống khác yêu cầu flush/invalidate hoặc đồng bộ qua API. Không được giả định mọi thiết bị GPU đều coherent với CPU.
+Some systems provide hardware cache coherence between CPU and accelerators; others require explicit flushes/invalidations or API synchronization. Never assume every GPU is cache-coherent with the CPU.
 
-## 9. Lập trình dị thể
+## 9. Heterogeneous Programming
 
-### 9.1. Chọn nơi chạy từng phần công việc
+### 9.1. Choosing Where Each Part Runs
 
-Một ứng dụng dị thể có thể chia công việc:
+A heterogeneous application can split work:
 
-- CPU xử lý điều khiển, I/O, nhánh phức tạp và orchestration.
-- GPU xử lý vector, matrix, ảnh và workload song song.
-- NPU xử lý inference hoặc toán tử AI được hỗ trợ.
-- DSP xử lý audio, modem hoặc sensor pipeline.
-- ISP xử lý luồng ảnh camera.
-- Video codec xử lý encode/decode.
+- CPU handles control, I/O, complex branching, and orchestration.
+- GPU handles vectors, matrices, images, and parallel workloads.
+- NPU handles inference or supported AI operators.
+- DSP handles audio, modem, or sensor pipelines.
+- ISP handles camera image streams.
+- Video codec handles encoding/decoding.
 
-Mục tiêu là đưa từng phần công việc tới bộ xử lý phù hợp, đồng thời giảm chi phí chuyển dữ liệu và đồng bộ.
+The goal is matching each task to the right processor while minimizing data transfer and synchronization costs.
 
-### 9.2. Các mô hình lập trình
+### 9.2. Programming Models
 
-| Nền tảng/API | Mục tiêu điển hình |
+| Platform/API | Typical target |
 |---|---|
-| CUDA | Lập trình compute trên GPU NVIDIA |
-| OpenCL | Mô hình compute dị thể trên nhiều loại thiết bị |
-| Vulkan compute | Compute workload trong hệ sinh thái Vulkan |
-| DirectCompute/DirectML | Compute và AI trên nền tảng Windows |
-| Metal | Graphics và compute trên nền tảng Apple |
-| SYCL | Mô hình C++ dị thể qua nhiều backend |
-| Framework AI | Trừu tượng hóa tensor, graph và backend accelerator |
+| CUDA | Compute programming on NVIDIA GPUs |
+| OpenCL | Heterogeneous compute across diverse devices |
+| Vulkan compute | Compute workloads within the Vulkan ecosystem |
+| DirectCompute/DirectML | Compute and AI on Windows platforms |
+| Metal | Graphics and compute on Apple platforms |
+| SYCL | Heterogeneous C++ model across multiple backends |
+| AI Frameworks | Abstracting tensors, graphs, and accelerator backends |
 
-API và runtime quyết định cách cấp phát bộ nhớ, biên dịch kernel, dispatch, đồng bộ và xử lý lỗi. Khả năng hỗ trợ khác nhau theo thiết bị và phiên bản driver.
+APIs and runtimes govern memory allocation, kernel compilation, dispatch, synchronization, and error handling. Feature support varies by device and driver version.
 
-### 9.3. Ví dụ kernel CUDA đơn giản
+### 9.3. Simple CUDA Kernel Example
 
-Ví dụ dưới đây dùng CUDA C++ để cộng hai mảng. Mỗi thread tính một phần tử:
+The example below uses CUDA C++ to add two arrays. Each thread computes one element:
 
 ~~~cpp
 __global__ void add_vectors(const float* a,
@@ -381,272 +381,271 @@ __global__ void add_vectors(const float* a,
 }
 ~~~
 
-Kernel dùng chỉ số block và thread để xác định phần tử cần xử lý. Điều kiện `i < n` bảo vệ phần tử cuối khi số phần tử không chia hết cho kích thước block.
+The kernel uses block and thread indices to determine which element to process. The guard `i < n` protects trailing elements when the element count is not a multiple of block size.
 
-Phần host cần cấp phát buffer, chuyển dữ liệu, launch kernel và đồng bộ/đọc kết quả. Đoạn kernel không phải chương trình hoàn chỉnh và chỉ chạy trong môi trường có CUDA compiler, runtime và GPU tương thích.
+Host code must allocate buffers, transfer data, launch the kernel, and synchronize/read back results. This kernel snippet is not a complete program and runs only with a compatible CUDA compiler, runtime, and GPU.
 
-### 9.4. Đồng bộ và race condition
+### 9.4. Synchronization and Race Conditions
 
-Các thread GPU có thể chạy đồng thời. Nếu nhiều thread ghi cùng một địa chỉ mà không có cơ chế phối hợp, kết quả có thể không xác định theo ý định chương trình.
+GPU threads can run concurrently. If multiple threads write to the same address without coordination, results can be nondeterministic relative to program intent.
 
-Các cơ chế thường gặp:
+Common mechanisms:
 
-- Barrier trong phạm vi block/workgroup.
-- Atomic operation.
-- Event và stream synchronization.
-- Fence hoặc memory barrier theo API.
-- Kernel boundary để tạo thứ tự giữa các pha công việc.
+- Barriers within a block/workgroup.
+- Atomic operations.
+- Event and stream synchronization.
+- Fences or memory barriers per API.
+- Kernel boundaries to order work phases.
 
-Barrier trong một block không tự đồng bộ tất cả block trong grid. Nếu cần đồng bộ toàn grid, phải dùng cơ chế được API hỗ trợ hoặc chia workload thành nhiều kernel/phase.
+A barrier inside one block does not synchronize all blocks in a grid. Grid-wide synchronization requires API-supported mechanisms or splitting work across multiple kernels/phases.
 
-## 10. Khi nào GPU thực sự nhanh hơn CPU?
+## 10. When Is a GPU Actually Faster Than a CPU?
 
-### 10.1. Workload có đủ song song
+### 10.1. Sufficient Workload Parallelism
 
-GPU phù hợp khi có nhiều phép toán độc lập và đủ lượng công việc để lấp đầy các compute unit. Nếu chỉ có vài phần tử, chi phí dispatch có thể lớn hơn lợi ích tính toán.
+GPUs excel when there are many independent operations and enough work to saturate compute units. With only a few elements, dispatch overhead can outweigh compute savings.
 
-### 10.2. Arithmetic intensity
+### 10.2. Arithmetic Intensity
 
-**Arithmetic intensity** là tỷ lệ số phép toán tính toán trên lượng dữ liệu truyền qua memory, thường được biểu diễn bằng FLOP/byte.
+**Arithmetic intensity** is the ratio of compute operations to bytes transferred through memory, often expressed in FLOP/byte.
 
-- Arithmetic intensity thấp: workload có thể bị giới hạn bởi memory bandwidth.
-- Arithmetic intensity cao: workload có thể bị giới hạn bởi năng lực tính toán.
-- Cả hai trường hợp đều có thể bị giới hạn bởi dispatch, synchronization hoặc transfer overhead.
+- Low arithmetic intensity: workload may be memory-bandwidth-bound.
+- High arithmetic intensity: workload may be compute-bound.
+- Both cases can still be bounded by dispatch, synchronization, or transfer overhead.
 
-Mô hình Roofline dùng arithmetic intensity cùng peak compute throughput và memory bandwidth để ước lượng giới hạn hiệu năng lý thuyết. Đây là công cụ phân tích, không phải dự báo chính xác nếu chưa đo workload thực tế.
+The Roofline model uses arithmetic intensity alongside peak compute throughput and memory bandwidth to estimate theoretical performance bounds. It is an analytical tool, not an exact prediction without measuring the real workload.
 
 ### 10.3. Amdahl's Law
 
-Nếu chỉ một phần chương trình có thể chạy song song, phần tuần tự sẽ giới hạn speedup tổng thể. Nếu tỷ lệ tuần tự là \(s\) và phần song song được tăng tốc lý tưởng \(N\) lần:
+If only part of a program can run in parallel, the sequential portion limits overall speedup. If the sequential fraction is \(s\) and the parallel portion is ideally accelerated by \(N\):
 
 \[
 Speedup = \frac{1}{s + \frac{1-s}{N}}
 \]
 
-Ngay cả khi GPU xử lý phần song song rất nhanh, phần chuẩn bị dữ liệu, truyền dữ liệu, điều phối và xử lý kết quả trên CPU vẫn có thể chiếm phần lớn thời gian.
+Even when the GPU executes the parallel portion very quickly, data preparation, transfers, orchestration, and post-processing on the CPU can still dominate total time.
 
-### 10.4. Tổng thời gian cần đo
+### 10.4. Total Time Must Be Measured
 
-Thời gian một workload GPU nên được xem như tổng các thành phần:
+A GPU workload's total time should be viewed as the sum of its components:
 
 \[
 T_{total} = T_{prepare} + T_{transfer} + T_{dispatch} + T_{kernel} + T_{sync} + T_{result}
 \]
 
-Một benchmark chỉ đo thời gian kernel có thể gây hiểu nhầm nếu ứng dụng thật phải cấp phát, copy và đồng bộ mỗi lần chạy.
+A benchmark measuring only kernel time can be misleading if the real application must allocate, copy, and synchronize on every invocation.
 
-## 11. Các nút thắt hiệu năng thường gặp
+## 11. Common Performance Bottlenecks
 
-### 11.1. Memory-bound kernel
+### 11.1. Memory-Bound Kernels
 
-Nếu kernel chờ dữ liệu từ memory, tăng số phép toán không giúp nhiều. Có thể cải thiện bằng:
+If a kernel spends its time waiting for memory data, adding more arithmetic ops does not help much. Improvements can come from:
 
-- Tăng data reuse.
-- Coalesced access.
-- Tiling và cache locality.
-- Giảm dữ liệu trung gian.
-- Dùng datatype phù hợp nếu chất lượng kết quả cho phép.
+- Increasing data reuse.
+- Coalesced accesses.
+- Tiling and cache locality.
+- Reducing intermediate data.
+- Using narrower data types if output quality permits.
 
-### 11.2. Compute-bound kernel
+### 11.2. Compute-Bound Kernels
 
-Nếu kernel đã sử dụng compute unit hiệu quả, có thể cần tối ưu instruction count, vectorization, tensor/matrix engine hoặc precision. Nhưng tăng độ phức tạp kernel có thể làm register pressure tăng và occupancy giảm.
+If a kernel already utilizes compute units effectively, consider optimizing instruction count, vectorization, tensor/matrix engines, or precision. However, increasing kernel complexity can raise register pressure and lower occupancy.
 
-### 11.3. Transfer-bound workload
+### 11.3. Transfer-Bound Workloads
 
-Nếu copy host/device chiếm phần lớn thời gian:
+If host/device copies dominate runtime:
 
-- Giữ dữ liệu trên GPU qua nhiều kernel.
-- Gộp nhiều thao tác nhỏ thành batch.
-- Giảm số lần round-trip.
-- Dùng asynchronous transfer và overlap compute/copy nếu phần cứng/API hỗ trợ.
-- Chỉ truyền phần dữ liệu cần thiết.
+- Keep data resident on the GPU across multiple kernels.
+- Batch small operations together.
+- Reduce round-trips.
+- Use asynchronous transfers and overlap compute/copy when supported by hardware/APIs.
+- Transfer only necessary data.
 
-### 11.4. Launch-bound workload
+### 11.4. Launch-Bound Workloads
 
-Kernel rất nhỏ có thể tốn ít thời gian tính hơn thời gian launch. Có thể gộp thao tác, dùng graph/batching hoặc xử lý trên CPU nếu workload nhỏ.
+Very small kernels may spend less time computing than launching. Fuse operations, use command graphs/batching, or run tiny workloads on the CPU.
 
-### 11.5. Occupancy và register pressure
+### 11.5. Occupancy and Register Pressure
 
-Kernel dùng quá nhiều register hoặc shared memory có thể giảm số block resident trên mỗi compute unit. Tuy nhiên, ép giảm register bằng cách spill ra local memory có thể còn chậm hơn. Cần đo và dùng profiler.
+Kernels using too many registers or too much shared memory can reduce resident blocks per compute unit. Yet forcing register counts down by spilling to local memory can be even slower. Profile and measure.
 
-### 11.6. Thermal và power limit
+### 11.6. Thermal and Power Limits
 
-GPU/SoC có power budget và giới hạn nhiệt. Khi tải kéo dài, thiết bị có thể giảm xung (thermal throttling/power throttling). Benchmark ngắn có thể cho kết quả cao hơn workload chạy liên tục.
+GPUs/SoCs operate within power budgets and thermal limits. Under sustained load, devices may throttle clocks (thermal/power throttling). Short benchmarks may score higher than sustained runs.
 
-Cần đo nhiệt độ, clock, power và hiệu năng ổn định theo thời gian, đặc biệt trên điện thoại và thiết bị nhúng.
+Measure temperatures, clocks, power, and steady-state performance over time, especially on mobile and embedded devices.
 
-## 12. GPU trong đồ họa, AI và tính toán khoa học
+## 12. GPUs in Graphics, AI, and Scientific Computing
 
-### 12.1. Đồ họa thời gian thực
+### 12.1. Real-Time Graphics
 
-GPU xử lý nhiều vertex, fragment/pixel và texture operation để tạo khung hình. Frame time quyết định độ mượt. Nếu một frame vượt ngân sách thời gian, frame rate giảm hoặc xuất hiện stutter.
+GPUs process vertices, fragments/pixels, and texture operations to render frames. Frame time determines smoothness. If a frame exceeds its time budget, frame rate drops or stutter appears.
 
-CPU thường chuẩn bị scene, command buffer và logic game; GPU thực thi graphics pipeline. Cả hai phía đều có thể là bottleneck.
+The CPU typically prepares scenes, command buffers, and game logic; the GPU executes the graphics pipeline. Either side can become the bottleneck.
 
-### 12.2. AI inference và training
+### 12.2. AI Inference and Training
 
-AI workload thường dùng matrix multiplication, convolution, attention và tensor operations. GPU có thể tăng tốc các phép toán này nhờ số lượng compute unit lớn và matrix engine.
+AI workloads heavily use matrix multiplications, convolutions, attention, and tensor operations. GPUs accelerate these through large compute-unit counts and matrix engines.
 
-NPU có thể hiệu quả năng lượng hơn cho một tập toán tử inference cố định, đặc biệt trong thiết bị di động. Tuy nhiên, framework, model operator coverage, precision và memory capacity quyết định accelerator nào phù hợp.
+NPUs can be more energy-efficient for a fixed set of inference operators, especially on mobile devices. However, frameworks, operator coverage, precision, and memory capacity decide which accelerator fits best.
 
-### 12.3. Scientific computing
+### 12.3. Scientific Computing
 
-Mô phỏng vật lý, xử lý ảnh, linear algebra, molecular dynamics và một số workload HPC có thể khai thác data parallelism. Các workload này thường quan tâm tới numerical precision, reproducibility, memory bandwidth và communication giữa nhiều GPU.
+Physics simulations, image processing, linear algebra, molecular dynamics, and some HPC workloads leverage data parallelism. These workloads often care about numerical precision, reproducibility, memory bandwidth, and multi-GPU communication.
 
-Không phải mọi thuật toán khoa học đều dễ song song hóa. Dependency giữa các bước, reduction, communication và precision có thể giới hạn speedup.
+Not every scientific algorithm parallelizes easily. Step dependencies, reductions, communication, and precision constraints can limit speedup.
 
-### 12.4. Video và xử lý tín hiệu
+### 12.4. Video and Signal Processing
 
-Video encoder/decoder chuyên dụng có thể xử lý luồng video với năng lượng thấp hơn chạy toàn bộ bằng CPU/GPU. DSP và ISP có thể xử lý tín hiệu camera/audio theo pipeline chuyên biệt.
+Dedicated video encoders/decoders can process video streams at lower power than running everything on CPU/GPU. DSPs and ISPs process camera/audio signals in specialized pipelines.
 
-Một ứng dụng realtime có thể kết hợp camera → ISP → NPU/GPU → video encoder, trong đó mỗi bước có buffer, format và synchronization riêng.
+A real-time app might chain camera → ISP → NPU/GPU → video encoder, where each stage has its own buffers, formats, and synchronization.
 
-## 13. Bộ nhớ, dữ liệu và độ chính xác số
+## 13. Memory, Data, and Numerical Precision
 
-### 13.1. Precision và throughput
+### 13.1. Precision and Throughput
 
-Accelerator có thể hỗ trợ nhiều định dạng số: FP32, FP16, BF16, INT8 hoặc định dạng chuyên biệt. Định dạng nhỏ hơn thường giảm memory traffic và có thể tăng throughput, nhưng làm thay đổi độ chính xác và miền giá trị.
+Accelerators may support multiple numeric formats: FP32, FP16, BF16, INT8, or specialized formats. Narrower formats generally cut memory traffic and increase throughput, while altering precision and value range.
 
-Việc giảm precision cần đánh giá chất lượng đầu ra, overflow/underflow, rounding và tính ổn định số học.
+Reducing precision requires evaluating output quality, overflow/underflow, rounding, and numerical stability.
 
 ### 13.2. Quantization
 
-Quantization ánh xạ giá trị thực sang biểu diễn số nguyên hoặc định dạng có độ rộng thấp hơn. Trong AI inference, INT8 hoặc định dạng thấp hơn có thể giảm memory và tăng throughput nếu model/runtime hỗ trợ.
+Quantization maps real values onto integer representations or narrower formats. In AI inference, INT8 or narrower formats can save memory and raise throughput if supported by the model/runtime.
 
-Cần xác định scale, zero point, calibration và cách xử lý outlier. Quantization không chỉ là ép kiểu float sang integer.
+You must determine scales, zero points, calibration, and outlier handling. Quantization is not simply casting float to integer.
 
-### 13.3. Dung lượng bộ nhớ và working set
+### 13.3. Memory Capacity and Working Set
 
-GPU có thể có throughput rất cao nhưng VRAM không đủ chứa model, texture hoặc working set. Khi phải chia batch nhỏ, chuyển dữ liệu liên tục hoặc dùng memory paging, hiệu năng có thể giảm.
+A GPU may boast very high throughput yet lack enough VRAM for a model, textures, or working set. Splitting into tiny batches, streaming data continuously, or paging memory can degrade performance.
 
-Capacity planning cần tính cả:
+Capacity planning must include:
 
-- Model/texture/input/output.
-- Intermediate activation và temporary buffer.
-- Workspace của library.
-- Runtime/driver allocation.
-- Fragmentation và headroom.
+- Models/textures/inputs/outputs.
+- Intermediate activations and temporary buffers.
+- Library workspaces.
+- Runtime/driver allocations.
+- Fragmentation and headroom.
 
-## 14. Power management và hiệu quả năng lượng của SoC
+## 14. SoC Power Management and Energy Efficiency
 
 ### 14.1. DVFS
 
-Dynamic Voltage and Frequency Scaling (DVFS) thay đổi điện áp và tần số theo tải, nhiệt độ và chính sách năng lượng. Khi workload tăng, SoC có thể tăng xung nếu còn headroom; khi quá nóng hoặc vượt power budget, nó giảm xung.
+Dynamic Voltage and Frequency Scaling (DVFS) adjusts voltage and clock frequency based on load, temperature, and power policies. Under heavier load, an SoC may boost clocks if headroom exists; when overheating or hitting power budgets, it throttles down.
 
-### 14.2. Power domain và clock gating
+### 14.2. Power Domains and Clock Gating
 
-SoC có thể chia thành các power domain. Khối không hoạt động có thể giảm xung, clock gate hoặc power gate để tiết kiệm năng lượng.
+An SoC can be partitioned into power domains. Idle blocks can be downclocked, clock-gated, or power-gated to save energy.
 
-Việc đánh thức accelerator có thể có latency và energy overhead. Với tác vụ rất nhỏ, chạy trên CPU có thể tiết kiệm năng lượng hơn gọi accelerator chuyên dụng.
+Waking an accelerator incurs latency and energy overhead. For very small tasks, running on the CPU can be more energy-efficient than waking a dedicated accelerator.
 
-### 14.3. Performance per watt
+### 14.3. Performance per Watt
 
-Đối với thiết bị di động, hiệu năng không chỉ đo bằng FLOPS hoặc frame rate. Cần xét performance per watt, năng lượng trên mỗi tác vụ, nhiệt độ bề mặt và hiệu năng duy trì sau thời gian dài.
+On mobile devices, performance is not measured solely in FLOPS or frame rate. Consider performance per watt, energy per task, surface temperature, and sustained performance over time.
 
-Một accelerator có peak throughput cao nhưng tiêu thụ nhiều năng lượng hoặc nhanh chạm thermal limit chưa chắc là lựa chọn tốt cho workload liên tục.
+An accelerator with high peak throughput that burns high power or hits thermal limits rapidly may not be the best choice for sustained workloads.
 
-## 15. Bảo mật và cách ly giữa CPU, GPU và accelerator
+## 15. Security and Isolation Among CPU, GPU, and Accelerators
 
-### 15.1. DMA và IOMMU
+### 15.1. DMA and IOMMU
 
-Thiết bị GPU hoặc accelerator có thể truy cập RAM qua DMA. IOMMU giới hạn vùng địa chỉ mà thiết bị được phép truy cập và giúp cô lập thiết bị khỏi vùng nhớ không được cấp quyền.
+GPUs or accelerators can access RAM via DMA. The IOMMU restricts which address ranges a device may access and helps isolate devices from unauthorized memory regions.
 
-Driver và hypervisor cần cấu hình mapping đúng. Lỗi DMA mapping hoặc quyền thiết bị quá rộng có thể tạo rủi ro truy cập bộ nhớ ngoài phạm vi dự kiến.
+Drivers and hypervisors must configure mappings properly. DMA mapping bugs or overly broad device permissions can expose out-of-scope memory.
 
-### 15.2. Context và memory isolation
+### 15.2. Context and Memory Isolation
 
-GPU runtime quản lý context, command queue và bộ nhớ của từng process. Driver/hardware cần bảo đảm một context không đọc hoặc ghi vùng nhớ của process khác ngoài các cơ chế chia sẻ được cho phép.
+The GPU runtime manages contexts, command queues, and per-process memory. Drivers/hardware must prevent one context from reading or writing another process's memory outside explicitly allowed sharing mechanisms.
 
-Trong môi trường multi-tenant hoặc GPU virtualization, cần kiểm tra cơ chế reset, memory clearing, partitioning và giới hạn tài nguyên.
+In multi-tenant or GPU virtualization environments, verify reset mechanisms, memory clearing, partitioning, and resource limits.
 
-### 15.3. Side-channel và dữ liệu nhạy cảm
+### 15.3. Side Channels and Sensitive Data
 
-GPU chia sẻ cache, memory controller và execution resources có thể tạo rủi ro side-channel trong một số threat model. Accelerator xử lý dữ liệu nhạy cảm cần chính sách về tenant isolation, driver update, firmware và xóa bộ nhớ khi context kết thúc.
+GPUs sharing caches, memory controllers, and execution resources can pose side-channel risks under certain threat models. Accelerators handling sensitive data need tenant isolation policies, driver/firmware updates, and memory scrubbing upon context teardown.
 
-## 16. Quy trình chọn accelerator cho một workload
+## 16. Workflow for Choosing an Accelerator for a Workload
 
-Khi quyết định dùng CPU, GPU, NPU hay DSP:
+When deciding between CPU, GPU, NPU, or DSP:
 
-1. Xác định phần công việc chiếm nhiều thời gian nhất.
-2. Phân tích mức độ song song và dependency giữa các phần tử.
-3. Xác định datatype, precision và toán tử cần dùng.
-4. Ước lượng working set, memory capacity và bandwidth.
-5. Tính chi phí truyền dữ liệu và dispatch.
-6. Kiểm tra runtime, driver, API và operator support.
-7. Đo baseline trên CPU.
-8. Đo end-to-end trên accelerator, gồm transfer và synchronization.
-9. Đo power, nhiệt độ và hiệu năng duy trì.
-10. Kiểm tra tính đúng đắn và sai số đầu ra.
-11. Kiểm thử khi nhiều workload cùng chia sẻ accelerator.
-12. Chọn giải pháp theo latency, throughput, energy, cost và khả năng bảo trì.
+1. Identify which portion of work takes the most time.
+2. Analyze parallelism and dependencies across elements.
+3. Determine required data types, precision, and operators.
+4. Estimate working set, memory capacity, and bandwidth.
+5. Account for data-transfer and dispatch costs.
+6. Check runtime, driver, API, and operator support.
+7. Measure a baseline on the CPU.
+8. Measure end-to-end on the accelerator, including transfers and synchronization.
+9. Measure power, temperature, and sustained performance.
+10. Verify correctness and output error bounds.
+11. Test under multi-workload sharing of the accelerator.
+12. Choose based on latency, throughput, energy, cost, and maintainability.
 
-Không nên chọn accelerator chỉ dựa trên peak FLOPS. Workload thực tế có thể bị giới hạn bởi memory, transfer, synchronization, precision hoặc thermal budget.
+Never select an accelerator based solely on peak FLOPS. Real workloads can be limited by memory, transfers, synchronization, precision, or thermal budgets.
 
-## 17. Tình huống thực tế: xử lý ảnh camera trên SoC
+## 17. Real-World Scenario: Camera Image Processing on an SoC
 
-Một điện thoại chụp ảnh có thể dùng pipeline:
+A smartphone taking a photo may use a pipeline:
 
-1. Sensor camera thu nhận dữ liệu ảnh thô.
-2. ISP thực hiện demosaic, denoise, white balance và một số bước image processing.
-3. CPU điều phối camera session, buffer và logic ứng dụng.
-4. NPU hoặc GPU chạy một số tác vụ nhận diện/cải thiện ảnh nếu model phù hợp.
-5. GPU hiển thị preview hoặc composition.
-6. Video/image encoder hoặc CPU thực hiện bước encode/lưu file theo định dạng.
+1. Camera sensor captures raw image data.
+2. ISP performs demosaicing, denoising, white balance, and image-processing steps.
+3. CPU coordinates the camera session, buffers, and application logic.
+4. NPU or GPU runs recognition/enhancement tasks if supported by the model.
+5. GPU renders preview or composition.
+6. Video/image encoder or CPU encodes/saves the file in the target format.
 
-Nếu preview bị giật, nguyên nhân có thể là ISP throughput, memory bandwidth, buffer queue, CPU scheduling, GPU rendering hoặc thermal throttling. Cần đo từng stage và timestamp buffer thay vì chỉ tăng xung GPU.
+If the preview stutters, the bottleneck could be ISP throughput, memory bandwidth, buffer queues, CPU scheduling, GPU rendering, or thermal throttling. Measure each stage and buffer timestamps instead of simply raising GPU clocks.
 
-## 18. Những nhầm lẫn thường gặp
+## 18. Common Misconceptions
 
-**“SoC chỉ là CPU và RAM trên một chip.”** Không. SoC có thể tích hợp CPU, GPU, NPU, DSP, ISP, memory controller, I/O và interconnect.
+**"An SoC is just a CPU and RAM on one chip."** No. An SoC can integrate CPU, GPU, NPU, DSP, ISP, memory controllers, I/O, and interconnects.
 
-**“GPU luôn nhanh hơn CPU.”** Không. GPU cần đủ song song và có thể chịu chi phí dispatch, transfer và synchronization.
+**"A GPU is always faster than a CPU."** No. GPUs require enough parallelism and incur dispatch, transfer, and synchronization costs.
 
-**“Nhiều GPU core hơn luôn tăng tốc tuyến tính.”** Không. Memory bandwidth, branch divergence, occupancy, synchronization và phần tuần tự giới hạn speedup.
+**"More GPU cores always yield linear speedup."** No. Memory bandwidth, branch divergence, occupancy, synchronization, and sequential parts limit speedup.
 
-**“iGPU không có bộ nhớ riêng nên không dùng được cho compute.”** Không. iGPU có thể dùng RAM hệ thống và thực hiện compute; giới hạn thường nằm ở bandwidth và power budget chung.
+**"An iGPU has no dedicated memory so it cannot do compute."** No. An iGPU can use system RAM for compute; limits typically stem from shared bandwidth and power budget.
 
-**“Unified memory nghĩa CPU/GPU luôn truy cập cùng dữ liệu miễn phí.”** Không. Có thể vẫn có page migration, cache synchronization và chi phí truy cập khác nhau.
+**"Unified memory means CPU/GPU always access the same data for free."** No. Page migration, cache synchronization, and differing access costs may still occur.
 
-**“Kernel chạy nhanh là ứng dụng nhanh.”** Không. Transfer, dispatch, preparation và synchronization có thể chiếm phần lớn thời gian.
+**"A fast kernel means a fast application."** No. Transfers, dispatch, preparation, and synchronization can dominate total time.
 
-**“Occupancy càng cao càng tốt.”** Không. Occupancy là một yếu tố; register reuse, instruction-level parallelism và memory behavior cũng quan trọng.
+**"Higher occupancy is always better."** No. Occupancy is only one factor; register reuse, instruction-level parallelism, and memory behavior also matter.
 
-**“NPU thay thế được GPU.”** Không. NPU thường tối ưu một tập toán tử AI; GPU linh hoạt hơn cho nhiều dạng compute và graphics.
+**"An NPU can replace a GPU."** No. NPUs typically optimize a fixed set of AI operators; GPUs are far more flexible across compute and graphics.
 
-**“Thêm accelerator không làm tăng tiêu thụ năng lượng.”** Không. Mỗi khối có power/thermal budget và chi phí đánh thức, truyền dữ liệu.
+**"Adding an accelerator does not increase energy usage."** No. Every block has a power/thermal budget plus wakeup and data-transfer costs.
 
-**“SoC tích hợp có nghĩa không còn tranh chấp tài nguyên.”** Không. CPU, GPU, NPU và các khối khác vẫn có thể tranh memory bandwidth, interconnect và năng lượng.
+**"An integrated SoC means no resource contention."** No. CPU, GPU, NPU, and other blocks still contend for memory bandwidth, interconnects, and power.
 
-## 19. Nguyên tắc thiết kế hệ thống dị thể
+## 19. Design Principles for Heterogeneous Systems
 
-Khi xây dựng phần mềm trên SoC hoặc hệ thống có GPU:
+When building software on an SoC or GPU-equipped system:
 
-- Chia workload theo cấu trúc tính toán và đặc tính latency/throughput.
-- Giữ dữ liệu gần accelerator cần sử dụng nếu có thể.
-- Tối ưu data layout, coalescing và data reuse.
-- Hạn chế round-trip CPU-GPU.
-- Đồng bộ đúng giữa producer và consumer.
-- Chọn precision theo yêu cầu chất lượng.
-- Theo dõi occupancy, bandwidth, utilization và queue.
-- Đo end-to-end latency và energy thay vì chỉ kernel time.
-- Kiểm tra thermal throttling trong workload dài.
-- Thiết kế fallback khi accelerator hoặc driver không hỗ trợ.
-- Bảo vệ DMA, context và bộ nhớ giữa các process/tenant.
-- Đánh giá performance per watt và chi phí triển khai.
+- Partition workloads by compute structure and latency/throughput characteristics.
+- Keep data close to the accelerator that uses it whenever possible.
+- Optimize data layout, coalescing, and data reuse.
+- Minimize CPU–GPU round-trips.
+- Synchronize properly between producers and consumers.
+- Select precision to match quality requirements.
+- Monitor occupancy, bandwidth, utilization, and queues.
+- Measure end-to-end latency and energy rather than kernel time alone.
+- Test for thermal throttling during sustained workloads.
+- Design fallbacks when an accelerator or driver lacks support.
+- Protect DMA, contexts, and memory across processes/tenants.
+- Evaluate performance per watt and deployment cost.
 
-## 20. Kết nối với nền tảng hệ thống máy tính
+## 20. Connecting to Computer System Foundations
 
-SoC và accelerator nối nhiều chủ đề kiến trúc máy tính:
+SoCs and accelerators connect many computer architecture topics:
 
-- **CPU và ISA:** CPU điều phối, chạy logic tổng quát và dispatch công việc cho accelerator.
-- **Biểu diễn dữ liệu:** precision, integer format, floating point và quantization quyết định cách dữ liệu được xử lý.
-- **Bộ nhớ:** cache, register, shared memory, VRAM, unified memory và NUMA ảnh hưởng latency/bandwidth.
-- **I/O và mạng:** PCIe, DMA, interconnect và device driver chuyển dữ liệu giữa các khối.
-- **Hệ điều hành:** scheduler, memory manager, driver và runtime quản lý context và tài nguyên thiết bị.
-- **Đồng thời:** thread, warp, workgroup, atomic và barrier điều phối xử lý song song.
-- **Hiệu năng:** arithmetic intensity, Roofline, Amdahl, occupancy và tail latency giúp tìm giới hạn thực tế.
-- **Bảo mật:** IOMMU, DMA isolation, context separation và side-channel bảo vệ dữ liệu.
-- **Độ tin cậy:** power management, thermal limit, reset và fallback ảnh hưởng khả năng vận hành lâu dài.
+- **CPU and ISA:** the CPU orchestrates, runs general logic, and dispatches work to accelerators.
+- **Data representation:** precision, integer formats, floating point, and quantization govern how data is processed.
+- **Memory:** caches, registers, shared memory, VRAM, unified memory, and NUMA shape latency/bandwidth.
+- **I/O and networking:** PCIe, DMA, interconnects, and device drivers move data among blocks.
+- **Operating system:** schedulers, memory managers, drivers, and runtimes manage device contexts and resources.
+- **Concurrency:** threads, warps, workgroups, atomics, and barriers coordinate parallel execution.
+- **Performance:** arithmetic intensity, Roofline, Amdahl, occupancy, and tail latency pinpoint real limits.
+- **Security:** IOMMU, DMA isolation, context separation, and side-channel mitigations protect data.
+- **Reliability:** power management, thermal limits, resets, and fallbacks affect long-term operation.
 
-Khi đánh giá một SoC hoặc GPU, hãy lần theo cả đường đi của lệnh và dữ liệu: khối nào thực hiện phép toán, dữ liệu nằm ở bộ nhớ nào, di chuyển qua interconnect nào, cần đồng bộ ra sao và giới hạn công suất/nhiệt nằm ở đâu. Cách nhìn toàn hệ thống giúp chọn đúng accelerator và tránh tối ưu một khối trong khi nút thắt nằm ở phần còn lại.
-
+When evaluating an SoC or GPU, trace both instruction and data paths: which block performs the operation, which memory holds the data, which interconnect moves it, how synchronization happens, and where power/thermal limits sit. A whole-system perspective helps pick the right accelerator and prevents optimizing one block while the bottleneck sits elsewhere.

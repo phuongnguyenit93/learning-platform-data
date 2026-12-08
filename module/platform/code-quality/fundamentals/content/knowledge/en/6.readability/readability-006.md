@@ -1,19 +1,19 @@
-# Làm rõ điều kiện boolean và các nhánh xử lý
+# Clarifying Boolean Conditions and Control Branches
 
-Mã có thể chạy đúng hôm nay nhưng vẫn khó bảo trì nếu người đọc phải tự giải mã một biểu thức boolean dài hoặc lần theo nhiều lớp **if/else** để hiểu vì sao một nhánh được chọn. Khi yêu cầu nghiệp vụ thay đổi, cách viết thiếu rõ ràng làm tăng nguy cơ sửa sai điều kiện, bỏ sót trường hợp biên và tạo lỗi hồi quy.
+Code may run correctly today yet remain hard to maintain if readers must decode a long boolean expression or trace through multiple layers of **if/else** to understand why a branch was chosen. When business requirements change, unclear phrasing increases the risk of editing the wrong condition, missing edge cases, and introducing regressions.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, khả năng đọc là một yếu tố quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không. Bài này tập trung vào việc diễn đạt **ý nghĩa của điều kiện**, tổ chức **các nhánh xử lý** và kiểm chứng rằng việc cải thiện cách viết vẫn giữ nguyên hành vi đúng theo yêu cầu.
+In the **CODE_QUALITY_FUNDAMENTALS** module, readability is a key factor determining whether source code is reliable, easy to understand, and easy to change. This lesson focuses on expressing **condition semantics**, organizing **processing branches**, and verifying that cleaner phrasing preserves exact required behavior.
 
-## 1. Đọc điều kiện boolean là đọc một quyết định
+## 1. Reading a Boolean Condition Is Reading a Decision
 
-Một biểu thức boolean trả về **true** hoặc **false**, nhưng ý nghĩa của nó trong chương trình thường rộng hơn giá trị logic:
+A boolean expression returns **true** or **false**, yet its meaning in a program usually goes beyond a logic value:
 
-- Đầu vào có hợp lệ không?
-- Người dùng có đủ quyền thực hiện thao tác không?
-- Giao dịch có được phép chuyển trạng thái không?
-- Dịch vụ có nên thực hiện hành động tiếp theo không?
+- Is the input valid?
+- Does the user have permission to perform the operation?
+- Is the transaction allowed to transition state?
+- Should the service execute the next action?
 
-Ví dụ:
+Example:
 
 ~~~java
 if (a && b && !c) {
@@ -21,9 +21,9 @@ if (a && b && !c) {
 }
 ~~~
 
-Để hiểu đoạn này, người đọc phải lần tìm **a**, **b**, **c**. Nếu chúng là những tên khó hiểu hoặc được tính ở xa, việc kiểm tra mã rất tốn công.
+To understand this snippet, readers must track down **a**, **b**, and **c**. If they have obscure names or are computed far away, verifying the code takes considerable effort.
 
-Cách thể hiện sát nghiệp vụ hơn:
+A more domain-aligned version:
 
 ~~~java
 if (isAccountActive && hasValidSubscription && !isSuspended) {
@@ -31,29 +31,29 @@ if (isAccountActive && hasValidSubscription && !isSuspended) {
 }
 ~~~
 
-Biểu thức thứ hai cho thấy các điều kiện cần đáp ứng. Dù vậy, tên rõ ràng không thay thế việc kiểm chứng chúng có thực sự được tính đúng và cập nhật đúng thời điểm hay không.
+The second expression shows the conditions that must be met. Even so, clear names do not replace verifying that they are actually computed accurately and updated at the right time.
 
-**Một điều kiện dễ đọc phải trả lời được:** “Khi nào nhánh này được thực hiện và vì sao?”
+**A readable condition must answer:** “When is this branch executed, and why?”
 
-## 2. Những dấu hiệu khiến điều kiện khó hiểu
+## 2. Signs That Make Conditions Hard to Understand
 
-| Dấu hiệu | Ví dụ hoặc hiện tượng | Rủi ro |
+| Sign | Example or symptom | Risk |
 | --- | --- | --- |
-| **Tên biến mơ hồ** | ok, flag, check, a, b | Người đọc phải truy ngược nhiều bước để biết ý nghĩa. |
-| **Phủ định chồng nhau** | !isNotEligible | Dễ hiểu ngược kết quả. |
-| **Biểu thức dài** | Nhiều điều kiện && và &#124;&#124; chen nhau | Khó nhận ra quy tắc và thứ tự ưu tiên. |
-| **Nhánh lồng sâu** | if bên trong if, mỗi nhánh lại có if/else | Khó theo dõi mọi đường đi và điểm kết thúc. |
-| **Điều kiện lặp** | Cùng kiểm tra quyền ở nhiều nhánh | Khi chính sách đổi, các bản sao có thể lệch nhau. |
-| **Tác dụng phụ trong điều kiện** | Kiểm tra đồng thời ghi dữ liệu hoặc gọi mạng | Khó dự đoán thứ tự thực thi và kết quả. |
-| **Boolean không đủ trạng thái** | true/false nhưng còn “chưa xác định” | Có thể ép một trạng thái chưa biết thành quyết định sai. |
+| **Ambiguous variable names** | ok, flag, check, a, b | Readers must trace backward many steps to learn the meaning. |
+| **Stacked negations** | !isNotEligible | Easy to misread the inverted outcome. |
+| **Long expressions** | Many && and &#124;&#124; operators mixed together | Hard to see the rule and operator precedence. |
+| **Deeply nested branches** | if inside if, each branch containing further if/else | Hard to follow all paths and exit points. |
+| **Repeated conditions** | Same permission check duplicated across branches | When policy changes, copies can drift out of sync. |
+| **Side effects inside conditions** | Checking while writing data or calling the network | Hard to predict execution order and outcomes. |
+| **Boolean lacking states** | true/false when “unknown” also exists | May force an unknown state into the wrong decision. |
 
-Cách cải thiện tùy vào bản chất của vấn đề: đặt lại tên, nhóm biểu thức, trích xuất một ý định nghiệp vụ, dùng **guard clause**, chia phương thức hoặc dùng một kiểu dữ liệu phù hợp hơn.
+How to improve depends on the root issue: renaming, grouping expressions, extracting a domain intent, using **guard clauses**, splitting methods, or using a more suitable data type.
 
-Không nên biến mọi phép so sánh đơn giản thành phương thức riêng. Mục tiêu là làm rõ quyết định, không phải tăng số dòng hoặc số lớp.
+Do not turn every simple comparison into its own method. The goal is to clarify decisions, not inflate line or class counts.
 
-## 3. Đặt tên boolean theo ý nghĩa có thể khẳng định
+## 3. Name Booleans Positively as Clear Propositions
 
-Tên boolean hiệu quả thường đọc được như một mệnh đề:
+Effective boolean names usually read like propositions:
 
 ~~~java
 boolean isExpired;
@@ -63,7 +63,7 @@ boolean requiresApproval;
 boolean wasDelivered;
 ~~~
 
-Khi dùng chúng trong điều kiện, người đọc có thể hình dung hành vi:
+When used in conditions, readers can picture the behavior:
 
 ~~~java
 if (hasPermission && !isExpired) {
@@ -71,19 +71,19 @@ if (hasPermission && !isExpired) {
 }
 ~~~
 
-Một số quy ước hữu ích:
+Helpful conventions:
 
-- Dùng tên phản ánh **ý nghĩa nghiệp vụ**, ví dụ **hasPermission** thay vì **flag1**.
-- Chọn cách diễn đạt **khẳng định** khi có thể: **isActive** dễ đọc hơn **isNotInactive**.
-- Thống nhất ý nghĩa: **canCancel** chỉ nên true khi thực sự đáp ứng điều kiện hủy, không chỉ khi người dùng đang mở màn hình hủy.
-- Phân biệt **trạng thái** và **hành động**: **isPaid** (đã thanh toán) khác **shouldCharge** (cần thu tiền).
-- Tránh tên gây kỳ vọng sai: **isValid** quá chung nếu thực chất chỉ kiểm tra định dạng mã.
+- Use names reflecting **domain meaning**, e.g. **hasPermission** instead of **flag1**.
+- Choose **positive** phrasing when possible: **isActive** is easier to read than **isNotInactive**.
+- Keep meaning consistent: **canCancel** should only be true when cancellation conditions are truly met, not merely when the user opens the cancel screen.
+- Distinguish **state** from **action**: **isPaid** (already paid) differs from **shouldCharge** (needs to be charged).
+- Avoid misleading names: **isValid** is too broad if it actually only checks code format.
 
-**Không có quy tắc buộc mọi biến boolean phải bắt đầu bằng is/has/can.** Điều quan trọng là tên đủ rõ và nhất quán trong ngữ cảnh.
+**There is no rule requiring every boolean to start with is/has/can.** What matters is that the name is clear and consistent in context.
 
-### Khi phủ định làm thay đổi cách hiểu
+### When Negation Changes Interpretation
 
-So sánh:
+Compare:
 
 ~~~java
 if (!isNotEligible) {
@@ -91,7 +91,7 @@ if (!isNotEligible) {
 }
 ~~~
 
-và:
+and:
 
 ~~~java
 if (isEligible) {
@@ -99,19 +99,19 @@ if (isEligible) {
 }
 ~~~
 
-Về mặt logic, hai biểu thức tương đương **nếu** isEligible được định nghĩa chính xác là phủ định của isNotEligible. Tuy nhiên, không nên tự ý đổi tên nếu trong mô hình thật có trạng thái “chưa đánh giá” hoặc “không xác định”. Khi đó, hai giá trị true/false có thể chưa biểu đạt hết nghiệp vụ.
+Logically, the two expressions are equivalent **if** isEligible is defined strictly as the negation of isNotEligible. However, do not arbitrarily rename if the real model includes an “unevaluated” or “unknown” state. In that case, two true/false values may not capture the full domain semantics.
 
-## 4. Ví dụ xuyên suốt: điều kiện hủy đơn hàng
+## 4. Running Example: Order Cancellation Conditions
 
-Giả sử chính sách hủy đơn có các quy tắc:
+Suppose an order cancellation policy has these rules:
 
-1. Người yêu cầu và đơn hàng phải tồn tại; người yêu cầu có mã định danh hợp lệ.
-2. Người yêu cầu phải **đang hoạt động** và **là chủ đơn**.
-3. Đơn phải ở trạng thái **DRAFT** hoặc **CONFIRMED**.
-4. Đơn chưa được bàn giao vận chuyển.
-5. Nếu đơn đã thanh toán, phải có phương án hoàn tiền khả dụng. Nếu chưa thanh toán, không cần hoàn tiền.
+1. The requester and the order must exist; the requester has a valid identifier.
+2. The requester must be **active** and **the order owner**.
+3. The order must be in **DRAFT** or **CONFIRMED** status.
+4. The order has not yet been dispatched for shipping.
+5. If the order is paid, a refund path must be available. If unpaid, no refund path is needed.
 
-Bản viết dồn nhiều điều kiện có thể vẫn trả về đúng kết quả:
+A densely packed version may still return the right result:
 
 ~~~java
 boolean canCancel(User u, Order o) {
@@ -125,9 +125,9 @@ boolean canCancel(User u, Order o) {
 }
 ~~~
 
-Người đọc phải giữ nhiều khái niệm trong đầu: đầu vào, quyền, trạng thái, vận chuyển và hoàn tiền. Cũng dễ sửa nhầm điều kiện cuối hoặc bỏ quên dấu ngoặc khi thêm quy tắc.
+Readers have to hold many concepts in mind: inputs, authorization, status, shipping, and refunds. It is also easy to mis-edit the final condition or forget parentheses when adding a rule.
 
-### Bản làm rõ luồng bằng guard clause
+### Version Clarifying the Flow with Guard Clauses
 
 ~~~java
 public final class OrderCancellationPolicy {
@@ -170,107 +170,107 @@ public final class OrderCancellationPolicy {
 }
 ~~~
 
-Từng bước tương ứng một nhóm lý do từ chối:
+Each step corresponds to a category of rejection reasons:
 
-1. **Thiếu dữ liệu** → không thể đánh giá.
-2. **Danh tính không hợp lệ** → không thể xác định người yêu cầu.
-3. **Không đủ điều kiện sở hữu và hoạt động** → không thể hủy.
-4. **Trạng thái đơn hoặc vận chuyển không cho phép** → không thể hủy.
-5. **Điều kiện hoàn tiền** → quyết định cuối cùng.
+1. **Missing data** → cannot evaluate.
+2. **Invalid identity** → cannot identify the requester.
+3. **Fails ownership and active status** → cannot cancel.
+4. **Order or shipping status disallows** → cannot cancel.
+5. **Refund condition** → final decision.
 
-Ở ví dụ này, việc trả false khi thiếu dữ liệu là một phần **hợp đồng của hàm kiểm tra khả năng hủy**. Trong API thực tế, đầu vào thiếu có thể cần phản hồi validation riêng; kiểm tra quyền phải dựa trên danh tính xác thực ở phía máy chủ. Việc phương thức trả true cũng chỉ xác nhận **đủ điều kiện tại thời điểm kiểm tra**. Hệ thống vẫn phải kiểm tra và cập nhật trạng thái đơn an toàn khi thực hiện hủy, nhất là trước thay đổi đồng thời.
+In this example, returning false on missing data is part of the **contract of the eligibility check function**. In a real API, missing input might need a distinct validation response; authorization checks must rely on server-verified identity. Returning true also only confirms **eligibility at the moment of check**. The system must still validate and update order state safely when executing cancellation, especially under concurrent modifications.
 
-### Bảng quyết định giúp đọc và kiểm tra chính sách
+### Decision Tables Help Read and Verify Policy
 
-| Người dùng | Trạng thái | Đã giao vận chuyển | Đã thanh toán | Có đường hoàn tiền | Có thể hủy? |
+| User | Status | Dispatched | Paid | Refund available | Can cancel? |
 | --- | --- | :---: | :---: | :---: | :---: |
-| Chủ đơn đang hoạt động | DRAFT | Không | Không | Không | **Có** |
-| Chủ đơn đang hoạt động | CONFIRMED | Không | Có | Có | **Có** |
-| Chủ đơn đang hoạt động | CONFIRMED | Không | Có | Không | **Không** |
-| Chủ đơn đang hoạt động | CONFIRMED | Có | Không | Không | **Không** |
-| Chủ đơn đang hoạt động | SHIPPED | Không | Không | Không | **Không** |
-| Người khác hoặc tài khoản không hoạt động | DRAFT | Không | Không | Không | **Không** |
-| Không có người dùng hoặc không có đơn | Bất kỳ | Bất kỳ | Bất kỳ | Bất kỳ | **Không** |
+| Active order owner | DRAFT | No | No | No | **Yes** |
+| Active order owner | CONFIRMED | No | Yes | Yes | **Yes** |
+| Active order owner | CONFIRMED | No | Yes | No | **No** |
+| Active order owner | CONFIRMED | Yes | No | No | **No** |
+| Active order owner | SHIPPED | No | No | No | **No** |
+| Another user or inactive account | DRAFT | No | No | No | **No** |
+| Missing user or missing order | Any | Any | Any | Any | **No** |
 
-Bảng quyết định làm rõ các trường hợp tưởng chừng giống nhau. Ví dụ **chưa thanh toán** và **đã thanh toán nhưng có đường hoàn tiền** đều có thể được hủy, nhưng vì những lý do khác nhau.
+Decision tables clarify cases that look deceptively similar. For example, **unpaid** and **paid with a refund path available** can both be cancelled, but for different reasons.
 
-## 5. Hiểu đúng AND, OR, NOT và dấu ngoặc
+## 5. Understanding AND, OR, NOT, and Parentheses Correctly
 
-Trong Java, các toán tử boolean thường gặp:
+In Java, common boolean operators are:
 
-| Toán tử | Ý nghĩa | Ví dụ |
+| Operator | Meaning | Example |
 | --- | --- | --- |
-| **!** | Phủ định | !isExpired |
-| **&&** | AND ngắn mạch: đúng khi cả hai vế đúng | isActive && hasPermission |
-| **&#124;&#124;** | OR ngắn mạch: đúng khi ít nhất một vế đúng | isAdmin &#124;&#124; isOwner |
-| **==**, **!=** | So sánh bằng/khác; với object tham chiếu so sánh định danh đối tượng | status == Status.DRAFT |
+| **!** | Negation | !isExpired |
+| **&&** | Short-circuit AND: true when both sides are true | isActive && hasPermission |
+| **&#124;&#124;** | Short-circuit OR: true when at least one side is true | isAdmin &#124;&#124; isOwner |
+| **==**, **!=** | Equality/inequality; for object references, compares object identity | status == Status.DRAFT |
 
-Khi kết hợp **&&** và **&#124;&#124;**, **&& có mức ưu tiên cao hơn &#124;&#124;**. Hai biểu thức dưới đây có ý nghĩa khác nhau:
+When combining **&&** and **&#124;&#124;**, **&& has higher precedence than &#124;&#124;**. The two expressions below have different meanings:
 
 ~~~java
-// Cho phép quản trị viên hoặc chủ đơn đang hoạt động.
+// Allows admins or active order owners.
 boolean allowedA = isAdmin || (isOwner && isActive);
 
-// Chỉ cho phép người đang hoạt động và (quản trị viên hoặc chủ đơn).
+// Allows only active users who are (admins or order owners).
 boolean allowedB = (isAdmin || isOwner) && isActive;
 ~~~
 
-Nếu **isAdmin = true**, **isActive = false**, **isOwner = false**, thì **allowedA = true** còn **allowedB = false**. Do đó, thêm hoặc xóa ngoặc có thể thay đổi quyền truy cập.
+If **isAdmin = true**, **isActive = false**, and **isOwner = false**, then **allowedA = true** while **allowedB = false**. Thus, adding or removing parentheses can change access permissions.
 
-**Nguyên tắc:** Đặt dấu ngoặc thể hiện chính sách nghiệp vụ, kể cả khi đã biết thứ tự ưu tiên của Java. Đừng dựa vào việc người review phải nhớ mọi quy tắc ưu tiên để hiểu một quyết định quan trọng.
+**Principle:** Add parentheses to express business policy explicitly, even when you know Java's precedence rules. Do not rely on reviewers memorizing every precedence rule to understand a critical decision.
 
-### Hai định luật De Morgan
+### De Morgan's Two Laws
 
-Khi cần đơn giản hóa phủ định, có hai quy tắc:
+When simplifying negations, two rules apply:
 
 ~~~java
 !(isAdmin || isOwner) == (!isAdmin && !isOwner)
 !(isActive && hasPermission) == (!isActive || !hasPermission)
 ~~~
 
-Đây là các đẳng thức boolean dùng để lý giải. Trong mã thực thi, phải phân biệt **toán tử so sánh ==** với ý nghĩa diễn đạt “tương đương logic”. Không viết cả biểu thức trong ví dụ trên như một lời gọi nghiệp vụ. Ngoài ra, khi đổi cấu trúc biểu thức, cần giữ nguyên hành vi đánh giá ngắn mạch và tác dụng phụ của các phép gọi, nếu có.
+These are boolean identities for reasoning. In executable code, distinguish the **== comparison operator** from meaning “logically equivalent”. Do not write the entire identity above as production business logic. Moreover, when restructuring expressions, preserve short-circuit evaluation and any side effects of calls.
 
-Chỉ nên biến đổi điều kiện sau khi đã kiểm chứng rằng bản mới biểu đạt đúng yêu cầu.
+Only transform conditions after verifying that the new form expresses the exact requirement.
 
-## 6. Đánh giá ngắn mạch và kiểm tra null
+## 6. Short-Circuit Evaluation and Null Checks
 
-Trong Java, **&&** và **&#124;&#124;** đánh giá từ trái sang phải và có thể bỏ qua vế sau:
+In Java, **&&** and **&#124;&#124;** evaluate left to right and may skip the right-hand side:
 
-- Với **&&**, nếu vế trái false thì vế phải không được đánh giá.
-- Với **&#124;&#124;**, nếu vế trái true thì vế phải không được đánh giá.
+- With **&&**, if the left side is false, the right side is not evaluated.
+- With **&#124;&#124;**, if the left side is true, the right side is not evaluated.
 
-Ví dụ đúng:
+Correct example:
 
 ~~~java
 boolean isActiveUser = user != null && user.active();
 ~~~
 
-Nếu user là null, Java không gọi phương thức active().
+If user is null, Java does not call active().
 
-Đổi thứ tự sẽ gây lỗi:
+Swapping the order causes a bug:
 
 ~~~java
-// SAI: active() bị gọi trước khi kiểm tra null.
+// WRONG: active() is called before the null check.
 boolean isActiveUser = user.active() && user != null;
 ~~~
 
-Một trường hợp nguy hiểm khác là trích xuất biến quá sớm:
+Another dangerous case is extracting a variable too early:
 
 ~~~java
-// SAI: phương thức bị gọi trước khi guard kiểm tra null.
+// WRONG: method is called before the null guard.
 boolean active = user.active();
 if (user != null && active) {
     proceed();
 }
 ~~~
 
-Trích xuất điều kiện thành biến hoặc phương thức chỉ giúp dễ đọc nếu vẫn giữ **đúng thứ tự đánh giá**. Nếu một biểu thức có thể ném ngoại lệ, gọi mạng hoặc thay đổi trạng thái, việc tách ra có thể làm thay đổi hành vi ngay cả khi kết quả boolean trông tương đương.
+Extracting a condition into a variable or method only helps readability if it preserves **exact evaluation order**. If an expression can throw an exception, make a network call, or mutate state, extracting it can change behavior even when the boolean logic appears equivalent.
 
-**Ưu tiên để điều kiện đọc trạng thái, không gây tác dụng phụ.** Ví dụ, không nên kết hợp kiểm tra quyền với thao tác tự động ghi audit hoặc trừ tồn ngay trong toán hạng của &&. Tách bước quyết định và bước thực hiện giúp người đọc dễ dự đoán điều gì sẽ xảy ra.
+**Prefer conditions that read state without side effects.** For example, avoid combining permission checks with automatic audit writes or inventory deductions inside operands of &&. Separating decision steps from execution steps makes behavior easier to predict.
 
-## 7. Guard clause giúp giảm lồng nhau như thế nào?
+## 7. How Guard Clauses Reduce Nesting
 
-Một đoạn mã lồng nhánh sâu:
+Deeply nested branches:
 
 ~~~java
 void submit(Request request) {
@@ -290,7 +290,7 @@ void submit(Request request) {
 }
 ~~~
 
-Có thể làm luồng chính dễ nhìn hơn bằng cách xử lý các trường hợp không đáp ứng tiền điều kiện trước:
+can make the main flow clearer by handling unmet preconditions up front:
 
 ~~~java
 void submit(Request request) {
@@ -311,13 +311,13 @@ void submit(Request request) {
 }
 ~~~
 
-Trong phiên bản thứ hai, **save** xuất hiện ở cuối sau khi các điều kiện chặn đã được kiểm tra. Người đọc không cần theo dõi nhiều tầng ngoặc nhọn.
+In the second version, **save** appears at the end after all blocking conditions are checked. Readers do not need to track multiple layers of braces.
 
-Đổi sang guard clause chỉ phù hợp khi hành vi không thay đổi. Ví dụ, nếu reject ném ngoại lệ, các lệnh return ngay sau đó không cần thiết; nếu reject chỉ ghi phản hồi, return giúp không tiếp tục chạy sang nhánh thành công. Cần hiểu rõ hợp đồng của reject.
+Switching to guard clauses is only appropriate when behavior stays unchanged. For example, if reject throws an exception, the trailing return statements are unnecessary; if reject only writes a response, return prevents continuing into the success branch. You must understand reject's contract clearly.
 
-### Khi nào nên giữ if/else?
+### When Should `if/else` Be Kept?
 
-Không phải mọi if/else đều cần chuyển thành return sớm. Một cấu trúc **hai lựa chọn đối xứng** thường rất rõ:
+Not every if/else needs to become an early return. A **symmetric two-choice** structure is often very clear:
 
 ~~~java
 if (isNewCustomer) {
@@ -327,11 +327,11 @@ if (isNewCustomer) {
 }
 ~~~
 
-Trường hợp trên không có nhiều tầng lồng và cho thấy rõ hai hành vi đối lập. Sự rõ ràng quan trọng hơn việc bắt buộc dùng một phong cách cho toàn dự án.
+The case above has no deep nesting and clearly displays two opposing behaviors. Clarity matters more than forcing one style across an entire project.
 
-## 8. Trích xuất điều kiện theo ý định nghiệp vụ
+## 8. Extract Conditions by Business Intent
 
-Một biểu thức dài chứa nhiều chi tiết có thể trở nên dễ hiểu khi chia theo các câu hỏi độc lập:
+A long expression filled with details can become easy to understand when split along independent questions:
 
 ~~~java
 boolean hasAccess(User user, Document document) {
@@ -349,9 +349,9 @@ boolean hasAccess(User user, Document document) {
 }
 ~~~
 
-Hai tên **isOwner** và **canReadSharedDocument** giúp phần return thể hiện chính sách. Tuy vậy, cần xác định chính xác yêu cầu bảo mật: nếu người dùng bị khóa vẫn không được đọc tài liệu của mình, hàm trên còn thiếu điều kiện. Đặt tên tốt giúp **phát hiện** thiếu sót, nhưng không chứng minh chính sách đã hoàn chỉnh.
+The names **isOwner** and **canReadSharedDocument** allow the return statement to express policy. Still, exact security requirements must be confirmed: if a locked user must not read even their own documents, the method above is missing a condition. Good naming helps **spot** omissions, though it does not prove a policy is complete.
 
-Đừng trích xuất quá mức:
+Do not over-extract:
 
 ~~~java
 private static boolean isGreaterThanZero(int value) {
@@ -359,13 +359,13 @@ private static boolean isGreaterThanZero(int value) {
 }
 ~~~
 
-Một hàm như vậy hiếm khi mang thêm ý nghĩa. Trong ngữ cảnh lượng hàng, tên **hasAvailableStock** hoặc **isPositiveQuantity** có thể hữu ích hơn nếu gắn với một quy tắc thực sự và không làm giấu logic đơn giản vô ích.
+Such a method rarely adds meaning. In an inventory context, **hasAvailableStock** or **isPositiveQuantity** can be more useful if tied to a genuine rule without pointlessly hiding simple logic.
 
-## 9. Đừng dùng boolean cho quyết định có hơn hai trạng thái
+## 9. Do Not Use Boolean for Decisions with More Than Two States
 
-Nếu nghiệp vụ có ba trạng thái **ALLOWED**, **DENIED** và **UNKNOWN**, ép chúng vào một giá trị boolean sẽ khiến người gọi không biết **false** là bị từ chối hay chưa xác định được vì phụ thuộc lỗi.
+If a business rule has three states—**ALLOWED**, **DENIED**, and **UNKNOWN**—squeezing them into a boolean leaves callers unable to tell whether **false** means denied or indeterminate due to a dependency failure.
 
-Ví dụ:
+Example:
 
 ~~~java
 enum Eligibility {
@@ -375,7 +375,7 @@ enum Eligibility {
 }
 ~~~
 
-Ở đây, enum giúp người đọc thấy ngay trạng thái cần xử lý:
+Here, an enum shows readers immediately which states must be handled:
 
 ~~~java
 Eligibility decision = checkEligibility();
@@ -387,42 +387,42 @@ switch (decision) {
 }
 ~~~
 
-Đây là minh họa cú pháp **switch statement** với enum trong Java hiện đại. Hàm retryLater chỉ nên thực hiện khi việc thử lại thực sự an toàn theo ngữ cảnh; UNKNOWN không mặc nhiên cho phép thử lại thao tác có tác dụng phụ.
+This illustrates modern Java **switch statement** syntax with an enum. retryLater should only be executed when retrying is genuinely safe in context; UNKNOWN does not automatically allow retrying an operation with side effects.
 
-Ngoài ra, lời gọi có nhiều tham số boolean thường kém rõ ràng:
+Furthermore, calls with multiple boolean parameters are often unclear:
 
 ~~~java
 sendNotification(true, false, true);
 ~~~
 
-Người đọc không biết ba giá trị đại diện điều gì nếu không xem định nghĩa hàm. Có thể dùng tham số có tên ở đối tượng cấu hình, enum cho lựa chọn nhiều giá trị, hoặc chia các thao tác có ý nghĩa nghiệp vụ rõ ràng.
+Readers cannot tell what the three values stand for without checking the method definition. You can use named parameters on a configuration object, enums for multi-valued choices, or separate operations with clear domain meaning.
 
-## 10. Làm rõ nhánh xử lý trong switch và luồng trạng thái
+## 10. Clarifying Branches in `switch` and State Flows
 
-Với nhiều giá trị của cùng một trạng thái, **switch** có thể dễ đọc hơn một chuỗi so sánh lặp lại:
+For multiple values of the same state, **switch** can be easier to read than repeated comparisons:
 
 ~~~java
 String label(OrderCancellationPolicy.Status status) {
     if (status == null) {
-        return "Không xác định";
+        return "Unknown";
     }
 
     return switch (status) {
-        case DRAFT -> "Nháp";
-        case CONFIRMED -> "Đã xác nhận";
-        case SHIPPED -> "Đang giao";
-        case CANCELLED -> "Đã hủy";
+        case DRAFT -> "Draft";
+        case CONFIRMED -> "Confirmed";
+        case SHIPPED -> "Shipped";
+        case CANCELLED -> "Cancelled";
     };
 }
 ~~~
 
-Ưu điểm là mỗi trạng thái có một nhánh riêng, dễ quét và dễ kiểm tra tình huống thiếu. Với **switch expression trên enum** được compiler kiểm tra tính bao phủ, khi thêm giá trị enum mới, mã có thể cần được cập nhật; cách kiểm tra cụ thể còn phụ thuộc phiên bản Java và cách viết switch.
+The advantage is each status gets its own branch, easy to scan and check for missing cases. With an exhaustiveness-checked **switch expression over an enum**, adding a new enum constant may require updating the code; exact checking depends on the Java version and switch form.
 
-Đừng dùng switch chỉ để che một quy tắc quá phức tạp vào hàng chục nhánh không liên quan. Có thể tách quy tắc theo trạng thái hoặc sử dụng các đối tượng chính sách riêng khi số lượng trạng thái và chuyển tiếp thực sự lớn.
+Do not use switch just to stuff overly complex rules into dozens of unrelated branches. Rules can be separated by state or delegated to dedicated policy objects when the number of states and transitions grows genuinely large.
 
-## 11. Kiểm chứng việc làm rõ mã không làm đổi hành vi
+## 11. Verifying That Clarifying Code Does Not Alter Behavior
 
-Đọc dễ hơn chưa đủ nếu bản sửa làm đổi kết quả. Với chính sách hủy đơn ở phần 4, có thể lập các ca JUnit 5 để xác nhận ranh giới:
+Making code easier to read is not enough if the edit changes outcomes. For the cancellation policy in section 4, JUnit 5 cases can verify boundaries:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -491,70 +491,70 @@ class OrderCancellationPolicyTest {
 }
 ~~~
 
-Các ca trên xác minh những tình huống quan trọng chứ **chưa thay thế toàn bộ bảng quyết định**. Có thể bổ sung: trạng thái SHIPPED/CANCELLED, người dùng bị khóa, đơn null, mã định danh trống, chủ đơn khác và các tổ hợp chính sách còn lại.
+These cases verify key scenarios rather than **replacing the full decision table**. Additional tests can cover SHIPPED/CANCELLED states, inactive users, null orders, blank IDs, other owners, and remaining policy combinations.
 
-Khi refactor code đang chạy thật, có thể kiểm tra thêm:
+When refactoring production code, also check:
 
-- **Behavior trước và sau:** Với cùng đầu vào và trạng thái, kết quả trả về hoặc ngoại lệ có tương đương không?
-- **Tác dụng phụ:** Có thay đổi số lần gọi kho dữ liệu, thứ tự thao tác hoặc cập nhật trạng thái không?
-- **Short-circuit:** Có lời gọi mới xảy ra trước khi guard ngăn null hoặc lỗi không?
-- **Trường hợp biên:** Các ngưỡng, trạng thái chuyển tiếp và dữ liệu trống có giữ nguyên ý nghĩa không?
-- **Điều kiện được bổ sung:** Đây là thay đổi yêu cầu chủ ý hay vô tình thay đổi hành vi trong lúc dọn mã?
+- **Before and after behavior:** For the same inputs and state, are return values or exceptions equivalent?
+- **Side effects:** Did repository call counts, operation ordering, or state updates change?
+- **Short-circuiting:** Does any call now run before a guard prevents null or errors?
+- **Edge cases:** Do thresholds, state transitions, and empty data preserve their meaning?
+- **Added conditions:** Is this an intentional requirement change or an accidental behavior shift during cleanup?
 
-Nếu mã gốc chứa **lỗi nghiệp vụ**, không nên cố giữ lỗi chỉ để nói refactor tương đương. Hãy tách rõ việc **làm rõ cấu trúc** với việc **sửa hành vi**, kèm kiểm thử xác nhận yêu cầu mong muốn.
+If the original code contains a **business bug**, do not preserve the bug just to claim an equivalent refactor. Separate **clarifying structure** from **fixing behavior**, backed by tests confirming the desired requirement.
 
-## 12. Một số phép biến đổi dễ làm sai
+## 12. Transformations That Easily Go Wrong
 
-| Trước | Cách sửa tưởng hợp lý | Vì sao cần kiểm tra lại? |
+| Before | Seemingly reasonable edit | Why re-check? |
 | --- | --- | --- |
-| A && B | B && A | Logic boolean thuần có thể tương đương, nhưng thứ tự đánh giá và tác dụng phụ có thể khác. |
-| A &#124;&#124; B | A && B | Thay đổi ý nghĩa từ “ít nhất một” sang “cả hai”; không tương đương. |
-| !paid &#124;&#124; refundable | !paid && refundable | Khi chưa thanh toán, bản mới yêu cầu cả điều kiện hoàn tiền; sai nghiệp vụ. |
-| admin &#124;&#124; owner && active | (admin &#124;&#124; owner) && active | Thay đổi quyền của quản trị viên không hoạt động. |
-| if (valid) { save(); } | if (!valid) { return; } save(); | Chỉ tương đương nếu không có nhánh else hoặc bước dọn dẹp/ghi trạng thái phải chạy trong mọi trường hợp. |
+| A && B | B && A | Pure boolean logic matches, yet evaluation order and side effects may differ. |
+| A &#124;&#124; B | A && B | Changes meaning from “at least one” to “both”; not equivalent. |
+| !paid &#124;&#124; refundable | !paid && refundable | When unpaid, the new version requires refund eligibility too; wrong business rule. |
+| admin &#124;&#124; owner && active | (admin &#124;&#124; owner) && active | Changes permissions for an inactive administrator. |
+| if (valid) { save(); } | if (!valid) { return; } save(); | Equivalent only if there is no else branch or cleanup/logging step that must always run. |
 
-Trước khi đổi cấu trúc điều kiện, nên viết một **bảng chân trị nhỏ** cho các biến quyết định nếu không chắc chắn. Với ba biến boolean có thể liệt kê tối đa tám tổ hợp; khi thêm ràng buộc, cần loại các tổ hợp bất khả thi.
+Before restructuring conditions, write a **small truth table** for decision variables when unsure. Three boolean variables give at most eight combinations; when constraints exist, remove impossible combinations.
 
-### Ví dụ bảng chân trị cho điều kiện hoàn tiền
+### Example Truth Table for the Refund Condition
 
-| Đã thanh toán? | Có thể hoàn tiền? | !paid &#124;&#124; refundAvailable |
+| Paid? | Refund available? | !paid &#124;&#124; refundAvailable |
 | :---: | :---: | :---: |
 | false | false | true |
 | false | true | true |
 | true | false | false |
 | true | true | true |
 
-Bảng này chứng minh chính sách: **chưa thu tiền thì không cần đường hoàn tiền; đã thu tiền mới bắt buộc có đường hoàn tiền**. Đây là minh chứng rõ hơn việc chỉ nói “biểu thức đúng”.
+This table proves the policy: **if unpaid, no refund path is needed; if paid, a refund path is required**. This is clearer proof than merely saying “the expression looks right”.
 
-## 13. Quy trình review điều kiện và nhánh xử lý
+## 13. Process for Reviewing Conditions and Branches
 
-1. **Nêu quyết định bằng lời.** Ví dụ: “Chỉ chủ đơn đang hoạt động được hủy đơn DRAFT hoặc CONFIRMED chưa vận chuyển; đơn đã thanh toán phải có đường hoàn tiền”.
-2. **Xác định từng nhóm ràng buộc.** Đầu vào, phân quyền, trạng thái, ngoại lệ và tác động phụ là những nhóm khác nhau.
-3. **Đặt tên theo ý nghĩa.** Tránh cờ mơ hồ và phủ định kép; dùng tên có thể đọc như mệnh đề.
-4. **Tổ chức đường đi rõ ràng.** Guard clause cho trường hợp phải từ chối sớm; if/else cho hai nhánh đối xứng; switch cho nhiều giá trị trạng thái.
-5. **Kiểm tra biểu thức ghép.** Chú ý dấu ngoặc, thứ tự &&/&#124;&#124;, short-circuit và nguy cơ null.
-6. **Xem tác dụng phụ.** Không để việc trích xuất biến làm gọi phụ thuộc sớm hoặc nhiều lần hơn dự kiến.
-7. **Viết ca kiểm thử cho quyết định.** Xét bảng chân trị, giá trị biên, trường hợp thiếu dữ liệu, trạng thái không hợp lệ và đầu ra mong muốn.
-8. **Giữ refactor ở phạm vi hiểu được.** Nếu cần thay đổi chính sách, diễn đạt riêng thay đổi hành vi và chứng minh bằng kiểm thử.
+1. **State the decision in words.** For example: “Only an active order owner can cancel a DRAFT or CONFIRMED order that has not been dispatched; paid orders require a refund path.”
+2. **Identify each constraint group.** Inputs, authorization, status, exceptions, and side effects are separate groups.
+3. **Name by meaning.** Avoid vague flags and double negations; use names readable as propositions.
+4. **Organize clear paths.** Guard clauses for early rejections; if/else for two symmetric branches; switch for multiple state values.
+5. **Check compound expressions.** Watch parentheses, &&/&#124;&#124; precedence, short-circuiting, and null risks.
+6. **Check side effects.** Do not let variable extraction invoke dependencies earlier or more often than expected.
+7. **Write tests for the decision.** Cover truth tables, boundaries, missing data, invalid states, and expected outputs.
+8. **Keep refactors within an understandable scope.** If policy must change, express behavioral changes separately and prove them with tests.
 
-Mức độ trừu tượng nên **vừa đủ để thể hiện ý định**. Một hàm nhỏ với điều kiện rõ có thể dễ hiểu hơn hệ thống nhiều lớp quy tắc, trong khi một chính sách lớn lại cần được tách thành những khái niệm có tên.
+Abstraction should be **just enough to express intent**. A small function with clear conditions can be easier to read than a multi-layer rule framework, while a large policy benefits from splitting into named concepts.
 
-## 14. Tự luyện
+## 14. Self-Practice
 
-### Bài 1 — Nhận ra khác biệt ngữ nghĩa
+### Exercise 1 — Spot Semantic Differences
 
-Cho hai biểu thức:
+Given two expressions:
 
 ~~~java
 boolean a = isAdmin || (isOwner && isActive);
 boolean b = (isAdmin || isOwner) && isActive;
 ~~~
 
-**Câu hỏi:** Khi **isAdmin = true**, **isOwner = false**, **isActive = false**, a và b là gì? Hai biểu thức có thể hoán đổi cho nhau không?
+**Question:** When **isAdmin = true**, **isOwner = false**, and **isActive = false**, what are a and b? Are the two expressions interchangeable?
 
-**Gợi ý:** a là true, b là false. Chỉ dùng biểu thức phù hợp với chính sách quyền đã được xác định.
+**Hint:** a is true, b is false. Only use the expression matching the defined authorization policy.
 
-### Bài 2 — Làm rõ phương thức nhiều tầng if
+### Exercise 2 — Clarify a Multi-Level `if` Method
 
 ~~~java
 String classify(int score, boolean submitted) {
@@ -569,9 +569,9 @@ String classify(int score, boolean submitted) {
 }
 ~~~
 
-**Yêu cầu:** Viết lại để trường hợp không hợp lệ được xử lý sớm, nhưng giữ nguyên kết quả.
+**Task:** Rewrite so invalid cases are handled early while keeping the exact same result.
 
-Một lời giải:
+One solution:
 
 ~~~java
 String classify(int score, boolean submitted) {
@@ -582,9 +582,9 @@ String classify(int score, boolean submitted) {
 }
 ~~~
 
-Hãy kiểm tra các trường hợp: chưa nộp, điểm -1, 0, 49, 50, 100 và 101. Bản mới ngắn hơn vì ba điều kiện từ chối được gộp thành một nhóm có ý nghĩa rõ ràng.
+Check the cases: not submitted, scores -1, 0, 49, 50, 100, and 101. The new version is shorter because the three rejection checks form one group with a clear meaning.
 
-### Bài 3 — Tác dụng phụ trong điều kiện
+### Exercise 3 — Side Effects in Conditions
 
 ~~~java
 if (isValid(order) && paymentService.charge(order)) {
@@ -592,10 +592,10 @@ if (isValid(order) && paymentService.charge(order)) {
 }
 ~~~
 
-**Câu hỏi:** Điều gì có thể xảy ra nếu **charge** đã thu tiền nhưng **confirm** thất bại? Liệu chỉ đổi tên điều kiện có xử lý được rủi ro không?
+**Question:** What can happen if **charge** collects money yet **confirm** fails? Does simply renaming the condition resolve the risk?
 
-**Gợi ý:** Vấn đề nằm ở tác dụng phụ và ranh giới giao dịch, cần xác định cơ chế ghi nhận, chống lặp, khôi phục hoặc đối soát phù hợp. Một phép kiểm tra boolean dễ đọc không tự đảm bảo tính nguyên tử của toàn quy trình.
+**Hint:** The issue lies in side effects and transaction boundaries; appropriate recording, idempotency, recovery, or reconciliation mechanisms must be defined. A readable boolean check does not automatically make the whole workflow atomic.
 
 ---
 
-**Ghi nhớ:** Một điều kiện dễ đọc phải diễn đạt được **ý định nghiệp vụ**, còn các nhánh xử lý phải cho thấy rõ **điều kiện cho phép, điều kiện từ chối và đường đi tiếp theo**. Hãy dùng tên có nghĩa, dấu ngoặc minh bạch, guard clause khi phù hợp và kiểm thử để bảo vệ hành vi. Mã dễ hiểu giúp người bảo trì phát hiện thiếu sót và thay đổi an toàn hơn.
+**Key Takeaway:** A readable condition must express **business intent**, and control branches must clearly show **allow conditions, rejection conditions, and the continuation path**. Use meaningful names, explicit parentheses, guard clauses where appropriate, and tests to protect behavior. Readable code helps maintainers spot gaps and make changes more safely.

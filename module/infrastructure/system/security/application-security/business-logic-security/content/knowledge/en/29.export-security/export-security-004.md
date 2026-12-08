@@ -1,83 +1,83 @@
-# Export asynchronous processing — Bảo vệ luồng xuất dữ liệu bất đồng bộ
+# Export asynchronous processing — Securing asynchronous data export flows
 
-## 1. Mục tiêu và phạm vi
+## 1. Purpose and scope
 
-Xuất dữ liệu bất đồng bộ tách yêu cầu tạo báo cáo khỏi công việc đọc dữ liệu, dựng tệp và cung cấp tệp tải xuống. API thường trả về mã công việc ngay, còn worker xử lý sau qua hàng đợi. Cách tổ chức này giúp phục vụ báo cáo lớn, nhưng cũng kéo dài khoảng thời gian mà quyền truy cập, dữ liệu nguồn, phê duyệt và trạng thái công việc có thể thay đổi.
+Asynchronous data export separates the report-creation request from the work of reading data, building the file, and providing it for download. The API typically returns a job ID immediately, while a worker processes it later via a queue. While this architecture handles large reports, it also widens the time window during which access permissions, source data, approvals, and job states can change.
 
-Trong chương **Export Security**, bài học này thuộc phạm vi **bảo mật logic nghiệp vụ** của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. Vấn đề cốt lõi là giữ đúng các quy tắc nghiệp vụ khi một thao tác được thực hiện qua nhiều tiến trình và nhiều thời điểm: ai được yêu cầu export, dữ liệu nào được xuất, khi nào được chạy, một yêu cầu được tính bao nhiêu lần và ai còn được nhận kết quả.
+In the **Export Security** chapter, this lesson falls within **business logic security** under the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module. The core problem is preserving business rules when an operation spans multiple processes and points in time: who may request an export, which data may be exported, when it may run, how many times a request counts, and who may still receive the result.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phát biểu các business invariants của một luồng export bất đồng bộ.
-- Thiết kế state machine để chống bỏ qua phê duyệt, chạy lại job đã hủy hoặc công bố kết quả của worker hết quyền sở hữu.
-- Gắn quyền theo đối tượng và tenant vào job, truy vấn nguồn, tệp và endpoint tải xuống.
-- Kết hợp transaction, outbox, idempotency và giới hạn tài nguyên để xử lý retry an toàn.
-- Kiểm thử các tình huống đổi quyền, yêu cầu trùng và cạnh tranh giữa worker với thao tác hủy.
+- State the business invariants of an asynchronous export flow.
+- Design a state machine to prevent approval bypass, re-running cancelled jobs, or result publication by workers that lost ownership.
+- Bind object-level and tenant-level permissions to jobs, source queries, files, and download endpoints.
+- Combine transactions, outbox, idempotency, and resource limits to handle retries safely.
+- Test permission changes, duplicate requests, and races between workers and cancellations.
 
-Các đoạn Java và SQL dưới đây minh họa hợp đồng thiết kế. Chúng không phải một ứng dụng chạy độc lập; repository, policy service, cơ chế transaction và dialect SQL cần được triển khai theo hệ thống thực tế.
+The Java and SQL snippets below illustrate design contracts. They are not a standalone runnable application; repositories, policy services, transaction mechanisms, and SQL dialects must be implemented according to the real system.
 
-## 2. Vì sao chuyển sang background job làm thay đổi bài toán bảo mật?
+## 2. Why moving to a background job changes the security problem
 
-Xét một hệ thống quản lý đơn hàng nhiều tenant. Nhân viên Lan thuộc tenant A, được xuất báo cáo doanh thu cho chi nhánh HCM. Báo cáo chứa các cột đã duyệt; tài khoản ngân hàng khách hàng cần quyền riêng. Export trên 100.000 dòng phải được quản lý phê duyệt.
+Consider a multi-tenant order management system. Employee Lan belongs to tenant A and is authorized to export revenue reports for the HCM branch. The report contains approved columns; customer bank accounts require separate authorization. Exports over 100,000 rows must be approved by a manager.
 
-Luồng mong muốn:
+Expected flow:
 
-1. Lan gửi yêu cầu xuất dữ liệu với bộ lọc và danh sách cột.
-2. Máy chủ xác định tenant, người yêu cầu, phạm vi chi nhánh và điều kiện phê duyệt.
-3. Job được lưu bền vững; khi đủ điều kiện, một sự kiện yêu cầu xử lý được đưa vào hàng đợi.
-4. Worker đọc lại job và kiểm tra điều kiện thực thi trước khi đọc dữ liệu.
-5. Worker tạo tệp trong vùng lưu trữ riêng tư, sau đó công bố kết quả bằng một chuyển trạng thái có kiểm soát.
-6. Khi Lan tải tệp, máy chủ kiểm tra quyền hiện tại và thời hạn kết quả.
+1. Lan submits a data export request with filters and a column list.
+2. The server determines the tenant, requester, branch scope, and approval requirements.
+3. The job is persisted; when eligible, a processing request event is placed on the queue.
+4. A worker re-reads the job and checks execution conditions before reading data.
+5. The worker creates the file in private storage, then publishes the result through a controlled state transition.
+6. When Lan downloads the file, the server checks current permissions and result expiration.
 
-Một triển khai yếu thường chỉ thực hiện bước kiểm tra quyền ở bước 1. Trong khi job chờ, Lan có thể bị thu hồi quyền hoặc chuyển chi nhánh. Worker có thể nhận cùng message hai lần. Một quản lý có thể hủy phê duyệt khi tệp đang được tạo. Mã job có thể bị người khác dùng để xem số dòng hoặc lấy đường dẫn tải.
+A weak implementation typically checks permissions only at step 1. While the job is waiting, Lan's permissions may be revoked or she may transfer branches. A worker may receive the same message twice. A manager may cancel approval while the file is being built. Someone else may use the job ID to inspect row counts or retrieve the download path.
 
-Đây là lỗi logic ngay cả khi mọi truy vấn đã được parameterize, mọi kết nối đều dùng TLS và không có lỗi injection.
+These are business logic flaws even when all queries are parameterized, all connections use TLS, and there are no injection vulnerabilities.
 
-### 2.1. Dòng thời gian của một lỗi điển hình
+### 2.1. Timeline of a typical flaw
 
-| Thời điểm | Sự kiện | Sai lầm nếu chỉ kiểm tra ở lúc tạo |
+| Time | Event | Flaw if checked only at creation |
 |---|---|---|
-| 09:00 | Lan có quyền xuất dữ liệu HCM, tạo job J1 | API cho phép là đúng tại thời điểm này |
-| 09:02 | Lan bị thu hồi quyền export | Job vẫn mang quyết định cho phép cũ |
-| 09:05 | Worker bắt đầu chạy bằng tài khoản dịch vụ có quyền rộng | Worker xuất toàn bộ dữ liệu nếu không ràng buộc phạm vi |
-| 09:08 | J1 hoàn tất | Tệp tồn tại dù quyền đã thay đổi |
-| 09:10 | Người có mã J1 gọi endpoint download | Dữ liệu bị lộ nếu chỉ cần biết mã job |
+| 09:00 | Lan has HCM export permission and creates job J1 | API allowing it is valid at this point |
+| 09:02 | Lan's export permission is revoked | The job still carries the old allow decision |
+| 09:05 | Worker starts using a service account with broad privileges | Worker exports all data if scope is not enforced |
+| 09:08 | J1 completes | File exists despite the permission change |
+| 09:10 | Someone holding ID J1 calls the download endpoint | Data leaks if knowing the job ID is enough |
 
-Cần quy định rõ quyền được đánh giá tại những mốc nào, thay vì coi lần kiểm tra ban đầu là một giấy phép vĩnh viễn. OWASP khuyến nghị kiểm tra quyền cho từng yêu cầu và từng đối tượng được truy cập; áp dụng vào export đòi hỏi bảo vệ cả các endpoint phụ như status, cancel và download. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
+You must specify at which points permissions are evaluated, instead of treating the initial check as a permanent pass. OWASP recommends enforcing authorization on every request and every accessed object; applying this to exports requires protecting auxiliary endpoints such as status, cancel, and download as well. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
 
-## 3. Chốt các business invariants trước khi thiết kế queue
+## 3. Lock down business invariants before designing the queue
 
-Một invariant là điều phải luôn đúng, kể cả khi có timeout, retry, message trùng hoặc thao tác đồng thời. Các invariant sau là **thiết kế được đề xuất cho tình huống minh họa**, không phải một chính sách bắt buộc cho mọi sản phẩm.
+An invariant is a condition that must always hold, even under timeouts, retries, duplicate messages, or concurrent operations. The following invariants are **proposed designs for the illustrative scenario**, not mandatory policies for every product.
 
-| Invariant | Ý nghĩa và điểm thực thi |
+| Invariant | Meaning and enforcement point |
 |---|---|
-| Job có một tenant và một người yêu cầu xác định | Suy ra từ ngữ cảnh đã xác thực, lưu bất biến; không lấy danh tính thực thi từ message |
-| Phạm vi dữ liệu không được tự mở rộng | Mọi dòng, cột và quan hệ join phải nằm trong phạm vi đã chấp thuận và quyền hiện hành |
-| Job cần phê duyệt không được chạy trước phê duyệt | Kiểm tra cả chuyển trạng thái và nội dung request đã được duyệt |
-| Chỉ worker đang giữ lease hợp lệ được công bố kết quả | Kiểm tra trạng thái, lease token, hạn lease và version trong cập nhật nguyên tử |
-| Yêu cầu trùng không tạo hiệu ứng nghiệp vụ trùng | Một idempotency key hợp lệ gắn với một job và một nội dung request xác định |
-| Hủy hoặc thu hồi có hiệu lực không bị worker cũ đảo ngược | Worker cũ không thể chuyển job sang trạng thái có thể tải |
-| Tệp tải xuống thuộc đúng job, tenant và artifact đã công bố | Máy chủ tra cứu liên kết; client không truyền object key để máy chủ ký |
-| Tài nguyên luôn có giới hạn | Áp dụng quota lúc nhận yêu cầu và giới hạn thực tế lúc chạy |
-| Quyền tải tệp được đánh giá lại | Có quyền tạo job trước đây chưa đủ để tải kết quả hiện tại |
-| Job không hoàn tất chỉ vì message đã được ACK | Trạng thái nghiệp vụ trong kho dữ liệu mới quyết định tiến độ |
+| A job has a definite tenant and requester | Derived from authenticated context, stored immutably; never take execution identity from a queue message |
+| Data scope must not expand on its own | All rows, columns, and joins must stay within approved scope and current permissions |
+| Jobs needing approval must not run before approval | Check both state transition and exact approved request content |
+| Only the worker holding a valid lease may publish results | Check state, lease token, lease expiry, and version in an atomic update |
+| Duplicate requests do not create duplicate business side effects | A valid idempotency key binds to one job and one deterministic request content |
+| Effective cancellation or revocation cannot be reversed by a stale worker | A stale worker cannot transition a job into a downloadable state |
+| Downloaded file belongs to the exact job, tenant, and published artifact | Server looks up the link; client does not supply an object key for the server to sign |
+| Resources are always bounded | Enforce quotas at request intake and actual limits at runtime |
+| File download permissions are re-evaluated | Having permission to create the job earlier is insufficient to download results now |
+| A job is not complete merely because the message was ACKed | Business state in persistent storage determines progress |
 
-Đặc biệt, quyền đọc một màn hình danh sách không tự động đồng nghĩa với quyền xuất hàng triệu bản ghi. Export có thể cần action riêng như `order.export`, giới hạn trường nhạy cảm và phê duyệt theo mức rủi ro.
+In particular, permission to view a list screen does not automatically equal permission to export millions of records. Exports may require a separate action like `order.export`, sensitive field restrictions, and risk-based approvals.
 
-## 4. Xác định ranh giới tin cậy
+## 4. Define trust boundaries
 
-Một kiến trúc điển hình gồm:
+A typical architecture includes:
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> API[Export API]
+    U[User] --> API[Export API]
     API --> DB[(Job, quota, approval, outbox)]
     DB --> R[Outbox relay]
-    R --> Q[Hàng đợi nội bộ]
+    R --> Q[Internal queue]
     Q --> W[Export worker]
-    W --> P[Dịch vụ chính sách]
-    W --> S[(Dữ liệu nguồn)]
-    W --> O[(Kho tệp riêng tư)]
+    W --> P[Policy service]
+    W --> S[(Source data)]
+    W --> O[(Private file storage)]
     W --> DB
     U --> D[Download API]
     D --> DB
@@ -85,11 +85,11 @@ flowchart LR
     D --> O
 ```
 
-API chịu trách nhiệm xác thực người gọi, chuẩn hóa request và tạo job hợp lệ. Queue chỉ vận chuyển yêu cầu xử lý. Worker phải chứng minh rằng job vẫn được phép thực thi; việc message xuất hiện trong queue không thay thế quyết định này.
+The API is responsible for authenticating the caller, normalizing the request, and creating a valid job. The queue only transports the processing trigger. The worker must prove the job is still permitted to execute; a message appearing on the queue does not replace this decision.
 
-Kho tệp cũng là một ranh giới độc lập. Mã hóa tệp khi lưu không ngăn một endpoint ký URL cho nhầm người. Tương tự, tài khoản dịch vụ có quyền đọc mọi tenant không cho phép worker sử dụng toàn bộ quyền đó cho mọi job.
+File storage is also an independent boundary. Encrypting files at rest does not stop an endpoint from signing a URL for the wrong person. Similarly, a service account able to read all tenants does not permit a worker to use all of that privilege for every job.
 
-Payload queue nên nhỏ:
+Queue payloads should be small:
 
 ```json
 {
@@ -100,28 +100,28 @@ Payload queue nên nhỏ:
 }
 ```
 
-`dispatchVersion` giúp phát hiện một lượt điều phối đã cũ, chẳng hạn message từ lần retry trước. Đây là giá trị máy chủ quản lý và đối chiếu với job, không phải quyền hạn do message tự khai.
+`dispatchVersion` helps detect a stale dispatch, such as a message from an earlier retry. This is a server-managed value matched against the job, not authority self-asserted by the message.
 
-Không đưa SQL, access token của người dùng, danh sách role, URL tải hoặc một cờ `approved=true` vào queue rồi tin trực tiếp. Bảo vệ broker bằng danh tính dịch vụ và quyền publish/consume phù hợp; chữ ký message, nếu có, bảo vệ nguồn gốc và tính toàn vẹn chứ không tự bảo đảm quyền nghiệp vụ hiện tại.
+Do not put SQL, user access tokens, role lists, download URLs, or an `approved=true` flag onto the queue and trust them directly. Protect the broker with service identities and appropriate publish/consume permissions; message signatures, if present, protect origin and integrity rather than guaranteeing current business authorization.
 
-## 5. Mô hình dữ liệu của một export job
+## 5. Data model of an export job
 
-Nên coi export job là một đối tượng nghiệp vụ riêng, không chỉ là một dòng trạng thái kỹ thuật.
+Treat an export job as a dedicated business object, not merely a technical status row.
 
-| Nhóm | Trường minh họa | Quy tắc |
+| Group | Illustrative fields | Rules |
 |---|---|---|
-| Định danh | `job_id`, `tenant_id`, `requested_by` | Máy chủ cấp hoặc suy ra; không cho client sửa sau khi tạo |
-| Nội dung yêu cầu | `report_type`, `canonical_request`, `request_hash` | Lưu bộ lọc, cột, định dạng đã chuẩn hóa |
-| Phạm vi được chấp thuận | `accepted_scope`, `approved_fields`, `approval_id` | Chỉ mô tả giới hạn; worker vẫn phải đánh giá điều kiện hiện hành |
-| Chính sách | `policy_version_at_request`, `approval_version` | Dùng đối chiếu và audit; version cũ không tự tạo quyền |
-| Nhất quán dữ liệu | `data_mode`, `snapshot_ref`, `cutoff_time` | Phải định nghĩa chính xác báo cáo dùng dữ liệu thời điểm nào |
-| Trạng thái | `state`, `version`, `dispatch_version` | Mọi chuyển trạng thái quan trọng phải có điều kiện |
-| Thực thi | `attempt_count`, `lease_token`, `lease_until` | Phân biệt lần chạy và quyền sở hữu đang có hiệu lực |
-| Kết quả | `artifact_id`, `row_count`, `byte_count`, `expires_at` | Chỉ gắn vào job qua thao tác công bố được chấp thuận |
-| Kiểm soát tài nguyên | `reservation_id`, `max_rows`, `max_bytes`, `deadline` | Giới hạn là quyết định máy chủ, không tin giá trị client |
-| Truy vết | `created_at`, `finished_at`, `reason_code`, `correlation_id` | Không lưu bí mật hoặc toàn bộ dữ liệu xuất vào log |
+| Identity | `job_id`, `tenant_id`, `requested_by` | Server-assigned or derived; immutable by client after creation |
+| Request content | `report_type`, `canonical_request`, `request_hash` | Stores normalized filters, columns, and format |
+| Accepted scope | `accepted_scope`, `approved_fields`, `approval_id` | Describes limits only; worker still evaluates current conditions |
+| Policy | `policy_version_at_request`, `approval_version` | Used for comparison and audit; old versions do not grant permissions |
+| Data consistency | `data_mode`, `snapshot_ref`, `cutoff_time` | Must precisely define which point in time the report reflects |
+| State | `state`, `version`, `dispatch_version` | Every significant state transition must be conditional |
+| Execution | `attempt_count`, `lease_token`, `lease_until` | Distinguishes execution attempts and active ownership |
+| Output | `artifact_id`, `row_count`, `byte_count`, `expires_at` | Attached to job only via an authorized publication operation |
+| Resource control | `reservation_id`, `max_rows`, `max_bytes`, `deadline` | Limits are server decisions; do not trust client values |
+| Traceability | `created_at`, `finished_at`, `reason_code`, `correlation_id` | Do not store secrets or full exported data in logs |
 
-Một request công khai chỉ nên chứa đầu vào nghiệp vụ:
+A public request should contain only business inputs:
 
 ```json
 {
@@ -136,175 +136,175 @@ Một request công khai chỉ nên chứa đầu vào nghiệp vụ:
 }
 ```
 
-Máy chủ kiểm tra `branchIds` có nằm trong quyền của người gọi. Không đưa các trường `tenantId`, `requestedBy`, `state`, `approvedBy`, `maxRows` hoặc `objectKey` vào DTO mà client được phép gán.
+The server verifies whether `branchIds` fall within the caller's permissions. Do not expose fields like `tenantId`, `requestedBy`, `state`, `approvedBy`, `maxRows`, or `objectKey` in a client-assignable DTO.
 
-Nếu hệ thống cho người dùng chọn tenant, tenant được chọn vẫn phải được kiểm tra với membership hiện hành. Không coi một header do client gửi là ngữ cảnh đáng tin cậy chỉ vì header có tên nội bộ.
+If the system allows users to pick a tenant, the selected tenant must still be checked against current membership. Never treat a client-sent header as trusted context simply because it has an internal-looking name.
 
-## 6. State machine: bảo vệ thứ tự và hiệu lực của từng bước
+## 6. State machine: protecting step order and validity
 
-Một state machine đủ dùng cho ví dụ:
+A state machine sufficient for the example:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING_APPROVAL: Cần phê duyệt
-    [*] --> QUEUED: Đủ điều kiện ngay
-    PENDING_APPROVAL --> QUEUED: Phê duyệt hợp lệ
-    PENDING_APPROVAL --> REJECTED: Từ chối
-    PENDING_APPROVAL --> CANCELLED: Hủy
-    QUEUED --> RUNNING: Claim nguyên tử
-    QUEUED --> CANCELLED: Hủy
-    QUEUED --> REVOKED: Không còn quyền
-    RUNNING --> READY: Công bố hợp lệ
-    RUNNING --> RETRY_WAIT: Lỗi tạm thời
-    RUNNING --> FAILED: Lỗi vĩnh viễn
-    RUNNING --> REVOKED: Quyền không còn hợp lệ
-    RUNNING --> CANCEL_REQUESTED: Nhận yêu cầu hủy
-    CANCEL_REQUESTED --> CANCELLED: Worker hoặc bộ thu hồi kết thúc
-    RETRY_WAIT --> QUEUED: Đến lịch và còn được phép
-    RETRY_WAIT --> CANCELLED: Hủy
-    RETRY_WAIT --> REVOKED: Không còn quyền
-    READY --> EXPIRED: Hết hạn
-    READY --> REVOKED: Thu hồi quyền nhận kết quả
+    [*] --> PENDING_APPROVAL: Approval needed
+    [*] --> QUEUED: Immediately eligible
+    PENDING_APPROVAL --> QUEUED: Valid approval
+    PENDING_APPROVAL --> REJECTED: Rejected
+    PENDING_APPROVAL --> CANCELLED: Cancelled
+    QUEUED --> RUNNING: Atomic claim
+    QUEUED --> CANCELLED: Cancelled
+    QUEUED --> REVOKED: No longer authorized
+    RUNNING --> READY: Valid publication
+    RUNNING --> RETRY_WAIT: Transient error
+    RUNNING --> FAILED: Permanent error
+    RUNNING --> REVOKED: Permissions no longer valid
+    RUNNING --> CANCEL_REQUESTED: Cancellation requested
+    CANCEL_REQUESTED --> CANCELLED: Worker or reaper finishes
+    RETRY_WAIT --> QUEUED: Scheduled and still permitted
+    RETRY_WAIT --> CANCELLED: Cancelled
+    RETRY_WAIT --> REVOKED: No longer authorized
+    READY --> EXPIRED: Expired
+    READY --> REVOKED: Result access revoked
 ```
 
-Với job `RUNNING` mất lease do worker chết, một bộ thu hồi thực hiện chuyển sang `RETRY_WAIT`, hoặc `FAILED` nếu hết số lần thử. Việc thu hồi phải cập nhật có điều kiện trên đúng token và lease hết hạn; không ghi đè một lease vừa được gia hạn.
+For a `RUNNING` job whose lease expired because a worker died, a reaper transitions it to `RETRY_WAIT`, or `FAILED` if attempts are exhausted. Reclamation must conditionally update on the exact token and expired lease; do not overwrite a lease that was just renewed.
 
-Các nguyên tắc cần giữ:
+Principles to uphold:
 
-- Client yêu cầu một hành động như approve hoặc cancel; client không được gửi trạng thái đích tùy ý.
-- Chỉ `QUEUED` được claim; một message cũ không làm sống lại `CANCELLED`, `REVOKED` hoặc `EXPIRED`.
-- Chỉ `READY` với artifact còn hạn và đủ quyền mới có thể tải.
-- Approval gắn với `request_hash` và phạm vi cụ thể. Sửa cột, bộ lọc hoặc người nhận sau khi duyệt phải tạo yêu cầu mới hoặc quay lại quy trình duyệt được định nghĩa.
-- Nếu yêu cầu tách người tạo và người duyệt, kiểm tra `approved_by != requested_by` ở máy chủ.
-- Yêu cầu hủy một job đã `READY` cần hợp đồng riêng, ví dụ trả xung đột và yêu cầu thao tác thu hồi kết quả. Không báo “đã hủy” khi tệp vẫn tải được.
+- Clients request an action such as approve or cancel; clients must not submit arbitrary target states.
+- Only `QUEUED` can be claimed; an old message must not resurrect `CANCELLED`, `REVOKED`, or `EXPIRED`.
+- Only `READY` with a non-expired artifact and sufficient permissions can be downloaded.
+- Approval binds to `request_hash` and specific scope. Modifying columns, filters, or recipients after approval must create a new request or re-enter the defined approval workflow.
+- If separation of creator and approver is required, enforce `approved_by != requested_by` on the server.
+- Cancelling an already `READY` job needs a separate contract, such as returning a conflict and requiring result revocation. Do not report "cancelled" while the file remains downloadable.
 
-Thao tác hủy và công bố phải cạnh tranh qua cùng cơ chế khóa hoặc compare-and-set. Nếu hủy thắng, worker không thể công bố. Nếu công bố thắng, hệ thống xử lý theo chính sách dành cho kết quả đã sẵn sàng. Đây là một kết quả cạnh tranh được quy định rõ, không phải cập nhật trạng thái theo thời điểm ghi cuối cùng.
+Cancellation and publication must race through the same locking or compare-and-set mechanism. If cancellation wins, the worker cannot publish. If publication wins, the system handles it per the policy for ready results. This is a well-defined race outcome, not a last-write-wins status update.
 
-## 7. Phân quyền theo thời gian, đối tượng và tenant
+## 7. Authorization across time, objects, and tenants
 
-### 7.1. Các mốc cần đánh giá
+### 7.1. Evaluation checkpoints
 
-| Mốc | Câu hỏi phải trả lời |
+| Checkpoint | Question to answer |
 |---|---|
-| Tạo job | Người này có được export loại báo cáo, phạm vi và trường dữ liệu này không? |
-| Phê duyệt | Người duyệt có quyền trên chính request này và có thỏa điều kiện tách nhiệm vụ không? |
-| Bắt đầu hoặc retry | Người yêu cầu còn hoạt động, còn thuộc tenant và còn đủ quyền không? Approval còn hiệu lực không? |
-| Đọc từng phần dữ liệu | Predicate tenant, phạm vi hàng và danh sách cột có được áp dụng trong đường truy vấn thực tế không? |
-| Công bố kết quả | Job còn được phép hoàn tất, worker còn lease và dữ liệu tạo ra còn phù hợp chính sách không? |
-| Xem trạng thái, hủy, tải | Người gọi hiện tại có được thực hiện action trên chính job này không? |
+| Job creation | Is this user allowed to export this report type, scope, and data fields? |
+| Approval | Does the approver have authority over this exact request, and is separation of duties met? |
+| Start or retry | Is the requester still active, in the tenant, and sufficiently authorized? Is approval still valid? |
+| Reading each data chunk | Are tenant, row scope, and column list predicates applied in the actual query path? |
+| Result publication | Is the job still permitted to complete, does the worker still hold the lease, and does generated data still match policy? |
+| View status, cancel, download | Is the current caller permitted to perform the action on this specific job? |
 
-Endpoint xem trạng thái cũng có thể làm lộ tên khách hàng, số đơn, bộ lọc, số dòng hoặc lý do bị từ chối. Cần bảo vệ nó như một tài nguyên có dữ liệu, kể cả khi chưa có tệp.
+The status endpoint can also leak customer names, order counts, filters, row counts, or denial reasons. Protect it as a data-bearing resource, even before a file exists.
 
-### 7.2. Chọn chính sách khi quyền thay đổi
+### 7.2. Choosing a policy when permissions change
 
-Có hai cách hiểu cần phân biệt:
+Two interpretations must be distinguished:
 
-- **Quyền hiện hành:** việc thực thi và tải xuống phụ thuộc quyền hiện tại. Đây là lựa chọn mặc định của ví dụ này.
-- **Ủy quyền nghiệp vụ có thời hạn:** hệ thống chủ động phát hành một grant độc lập, giới hạn loại báo cáo, phạm vi, người nhận, thời hạn và khả năng thu hồi. Job có thể dùng grant theo chính sách riêng ngay cả khi phiên đăng nhập ban đầu kết thúc.
+- **Current permissions:** execution and download depend on current permissions. This is the default choice in this example.
+- **Time-bounded business delegation:** the system explicitly issues an independent grant bounding report type, scope, recipients, expiration, and revocability. The job may use the grant under a dedicated policy even after the initial login session ends.
 
-Một bản sao role hoặc JWT cũ trong message không phải một grant nghiệp vụ được thiết kế đầy đủ. Với phương án ủy quyền, vẫn phải quy định điều gì xảy ra khi người yêu cầu bị khóa hoặc tenant bị đình chỉ.
+An old role copy or JWT in a message is not a properly designed business delegation grant. Even with delegation, define what happens if the requester is locked or the tenant is suspended.
 
-Trong chính sách quyền hiện hành, có thể biểu diễn giới hạn của lần chạy bằng:
+Under the current-permissions policy, the execution scope can be expressed as:
 
 ```text
-phạm_vi_thực_thi =
-    phạm_vi_đã_chấp_thuận
-    ∩ phạm_vi_còn_được_phép_hiện_tại
-    ∩ phạm_vi_dữ_liệu_của_tenant
+execution_scope =
+    accepted_scope
+    ∩ currently_permitted_scope
+    ∩ tenant_data_scope
 ```
 
-Phép giao tránh mở rộng khi người dùng được cấp thêm quyền sau lúc tạo job. Tuy nhiên, tự âm thầm thu hẹp báo cáo có thể làm sai ý nghĩa nghiệp vụ. Ví dụ, báo cáo đối soát thiếu một chi nhánh có thể cho tổng tiền sai. Với báo cáo cần đầy đủ, nên chuyển `REVOKED` hoặc yêu cầu tạo lại job thay vì xuất một phần mà không báo rõ.
+The intersection prevents expansion if the user receives extra permissions after creating the job. However, silently narrowing a report can corrupt its business meaning. For example, a reconciliation report missing a branch can show wrong totals. For reports requiring completeness, transition to `REVOKED` or require job recreation instead of exporting a partial set without clear notice.
 
-### 7.3. Khoảng trống TOCTOU cần được mô tả trung thực
+### 7.3. TOCTOU gaps must be described honestly
 
-Kiểm tra quyền trước khi chạy và trước khi công bố giúp giảm rủi ro, nhưng không tự tạo tính nguyên tử giữa một policy service từ xa, cơ sở dữ liệu và object storage.
+Checking permissions before running and before publishing reduces risk, but does not automatically create atomicity across a remote policy service, database, and object storage.
 
-Với yêu cầu thu hồi nghiêm ngặt, có thể dùng một `security_epoch` lưu cùng nơi điều phối job. Mọi thay đổi quyền liên quan phải cập nhật epoch đó; thao tác công bố khóa hoặc kiểm tra epoch trong cùng transaction với chuyển trạng thái. Nếu quyền đến từ hệ thống khác, phải quy định độ trễ đồng bộ và cơ chế fail closed khi không xác định được quyền.
+For strict revocation requirements, a `security_epoch` stored alongside job orchestration can be used. Any relevant permission change updates that epoch; publication locks or checks the epoch in the same transaction as the state transition. If permissions come from an external system, specify synchronization lag and fail-closed behavior when permissions cannot be determined.
 
-Nếu chỉ kiểm tra mỗi chunk, quyền bị thu hồi có thể chưa được nhận biết cho đến chunk kế tiếp. Tệp đang dựng phải riêng tư; khi phát hiện đổi quyền, dừng và bỏ kết quả thay vì cho tải phần đã tạo. Nếu chính sách cấm cả việc tiếp tục đọc ngay sau thu hồi, cần cơ chế chặn ở tầng truy cập dữ liệu hoặc đồng bộ chặt hơn, không chỉ thêm một lệnh kiểm tra trong worker.
+If checking only between chunks, revoked permissions may go unnoticed until the next chunk. Files under construction must stay private; upon detecting a permission change, stop and discard the result instead of allowing downloads of partially built output. If policy even forbids continuing reads immediately upon revocation, enforce blocking at the data access layer or use tighter synchronization rather than merely adding a check in the worker.
 
-Không thể thu hồi những byte người dùng đã tải về. Hợp đồng bảo mật phải phân biệt “chặn yêu cầu tải mới”, “ngắt luồng đang truyền” và “thu hồi dữ liệu đã nhận”.
+Bytes already downloaded by the user cannot be recalled. The security contract must distinguish "blocking new download requests", "interrupting an active stream", and "recalling received data".
 
-## 8. Transaction và outbox: không để job và sự kiện lệch nhau
+## 8. Transactions and outbox: keep jobs and events consistent
 
-Một cặp thao tác đơn giản chứa lỗi dual write:
+A naive pair of operations contains a dual-write bug:
 
 ```java
 jobRepository.insert(job);
 queue.publish(job.id());
 ```
 
-Nếu cơ sở dữ liệu commit rồi tiến trình chết trước publish, job bị kẹt. Nếu publish trước commit, worker có thể chạy một job chưa tồn tại hoặc một transaction sau đó bị rollback.
+If the database commits and the process crashes before publishing, the job gets stuck. If publishing happens before commit, a worker might run a nonexistent job or one whose transaction later rolls back.
 
-Transactional outbox lưu job và ý định gửi sự kiện trong cùng transaction. Relay chỉ gửi các bản ghi đã commit, đồng thời phải chấp nhận khả năng gửi trùng. Đây là mục đích của outbox và lý do consumer vẫn cần idempotency. [AWS — Transactional outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)
+Transactional outbox stores the job and event-sending intent in the same transaction. A relay forwards only committed records while tolerating duplicate deliveries. That is the purpose of an outbox and why consumers still need idempotency. [AWS — Transactional outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)
 
 ```text
 BEGIN
-  kiểm tra quyền tạo và chuẩn hóa request
-  kiểm tra/ràng buộc idempotency key
-  giữ chỗ quota bằng cập nhật nguyên tử
+  check creation permissions and normalize request
+  check/bind idempotency key
+  reserve quota via atomic update
   INSERT export_job
-  nếu job được chạy ngay:
+  if job can run immediately:
       INSERT outbox_event
-  lưu ánh xạ idempotency key -> job_id
+  save idempotency key -> job_id mapping
 COMMIT
 ```
 
-Nếu job cần phê duyệt, chỉ lưu `PENDING_APPROVAL`. Chuyển `PENDING_APPROVAL -> QUEUED` và ghi outbox diễn ra trong transaction phê duyệt sau đó. Nhờ vậy, worker không nhận một yêu cầu chạy trước khi approval đã commit.
+If the job requires approval, store only `PENDING_APPROVAL`. Transitioning `PENDING_APPROVAL -> QUEUED` and writing the outbox record occur later in the approval transaction. That ensures a worker never receives an execution trigger before approval commits.
 
-Không giữ transaction mở suốt nhiều phút xuất dữ liệu. Transaction ngắn dùng cho tạo job, claim, gia hạn lease, hủy, công bố và quyết toán quota. Việc đọc dữ liệu báo cáo có chiến lược snapshot hoặc phân trang riêng.
+Do not keep a transaction open across many minutes of data export. Short transactions are used for job creation, claiming, lease renewal, cancellation, publication, and quota settlement. Reading report data uses a separate snapshot or pagination strategy.
 
-Relay không được đánh dấu một event đã gửi trước khi broker xác nhận. Nếu relay gửi thành công rồi chết trước khi ghi nhận kết quả, lần chạy sau có thể gửi lại; đây là tình huống bình thường mà thiết kế consumer phải chịu được.
+The relay must not mark an event as sent before broker confirmation. If the relay sends successfully and crashes before recording it, the next run may resend; this is normal and must be tolerated by the consumer design.
 
-## 9. Idempotency ở API và worker là hai bài toán khác nhau
+## 9. API idempotency and worker idempotency are two distinct problems
 
-### 9.1. API: retry của một ý định tạo export
+### 9.1. API: retrying an export-creation intent
 
-Client có thể không biết request đầu tiên đã thành công vì mất kết nối. `Idempotency-Key` cho phép gửi lại cùng ý định mà không tạo thêm job, trừ quota hoặc phát thêm lượt tính phí.
+A client may not know whether the first request succeeded due to a dropped connection. `Idempotency-Key` lets it resend the same intent without creating extra jobs, deducting quota again, or incurring duplicate charges.
 
-Khóa nên có phạm vi rõ:
+The key should have clear scoping:
 
 ```text
 UNIQUE (tenant_id, requested_by, operation, idempotency_key)
 ```
 
-Mỗi bản ghi idempotency lưu thêm `request_hash`, `job_id`, trạng thái tạo và thời hạn lưu. Hash được tính từ nội dung đã chuẩn hóa: loại báo cáo, bộ lọc, cột, định dạng, lựa chọn snapshot và phiên bản ngữ nghĩa liên quan. Quy tắc chuẩn hóa phải xử lý ổn định ngày giờ, giá trị mặc định và thứ tự chỉ khi thứ tự không có ý nghĩa.
+Each idempotency record also stores `request_hash`, `job_id`, creation state, and retention expiration. The hash is computed from normalized content: report type, filters, columns, format, snapshot choice, and relevant semantic versions. Normalization rules must stably handle timestamps, defaults, and ordering only where order is insignificant.
 
-| Tình huống | Hành vi |
+| Situation | Behavior |
 |---|---|
-| Cùng key, cùng nội dung, cùng ngữ cảnh | Trả lại job cũ; kiểm tra người gọi còn được xem job |
-| Cùng key, khác nội dung | Từ chối xung đột, ví dụ HTTP 409 |
-| Hai request cùng key đến đồng thời | Unique constraint và transaction quyết định một job duy nhất |
-| Key của người khác hoặc tenant khác | Không cho đọc kết quả của họ |
-| Hết thời gian lưu key | Hành vi tạo lại phải được tài liệu hóa; không hứa chống trùng vô thời hạn |
+| Same key, same content, same context | Return existing job; verify caller is still allowed to view job |
+| Same key, different content | Reject with conflict, e.g., HTTP 409 |
+| Two requests with same key arrive concurrently | Unique constraint and transaction decide a single job |
+| Key belongs to another user or tenant | Do not allow reading their result |
+| Key retention expired | Recreate behavior must be documented; do not promise indefinite deduplication |
 
-Không chỉ “SELECT xem key tồn tại chưa rồi INSERT”. Hai request có thể cùng đọc thấy chưa tồn tại. Cũng không bắt một lỗi unique rồi tiếp tục dùng transaction đã bị cơ sở dữ liệu đánh dấu thất bại; phải dùng upsert phù hợp hoặc rollback và đọc kết quả trong transaction mới.
+Do not merely "SELECT to see if key exists then INSERT". Two requests can both read that it does not exist. Nor should you catch a unique error and keep using a transaction already marked aborted by the database; use an appropriate upsert or roll back and read the result in a new transaction.
 
-Idempotency key không phải chống lạm dụng tổng thể. Người dùng có thể gửi một nghìn key khác nhau, vì vậy quota và rate limit vẫn cần thiết.
+Idempotency keys are not global abuse prevention. A user can send a thousand different keys, so quotas and rate limits remain necessary.
 
-### 9.2. Worker: delivery trùng và retry sau lỗi
+### 9.2. Worker: duplicate delivery and retries after failure
 
-Broker có thể giao lại message sau timeout, hoặc worker có thể chết sau khi công bố kết quả nhưng trước ACK. Cần bảo đảm một job chỉ có một kết quả nghiệp vụ đang hiệu lực, dù công việc kỹ thuật có thể bị thực hiện nhiều lần.
+The broker can redeliver a message after a timeout, or a worker can crash after publishing results but before ACKing. Ensure a job has at most one active valid business outcome, even though technical work may execute multiple times.
 
-Không đánh dấu `eventId` là “đã xử lý” ngay khi bắt đầu chạy một export dài. Nếu worker chết giữa chừng, message giao lại sẽ bị bỏ qua và job không bao giờ hoàn tất. Hãy dùng trạng thái job, lease và bản ghi hoàn tất bền vững; chỉ đánh dấu hiệu ứng đã hoàn thành khi hiệu ứng tương ứng đã được commit.
+Do not mark `eventId` as "processed" immediately upon starting a long export. If the worker crashes mid-way, redelivered messages would be ignored and the job would never finish. Use job state, leases, and durable completion records; mark an effect completed only when the corresponding effect has committed.
 
-Một message có thể được xử lý như sau:
+A message can be handled as follows:
 
-| Trạng thái đã đọc lại | Cách xử lý |
+| Re-read state | Handling |
 |---|---|
-| `QUEUED`, đúng dispatch version | Thử claim nguyên tử |
-| `RUNNING`, lease còn hiệu lực | Không chạy thêm một bản; việc phục hồi dựa trên lease và bộ thu hồi |
-| `READY` hoặc trạng thái kết thúc | Không tạo lại tệp; kết thúc message theo chính sách broker |
-| `RETRY_WAIT` | Chỉ scheduler có quyền đưa về `QUEUED` khi đến lịch |
-| Không có job, sai schema hoặc sai version | Phân loại lỗi, ghi audit và cách ly nếu cần; không dựng job từ payload |
+| `QUEUED`, matching dispatch version | Attempt atomic claim |
+| `RUNNING`, lease still valid | Do not run another instance; recovery relies on lease and reaper |
+| `READY` or terminal state | Do not regenerate file; finish message per broker policy |
+| `RETRY_WAIT` | Only scheduler may move back to `QUEUED` when due |
+| Missing job, invalid schema, or wrong version | Classify error, audit, and quarantine if needed; never construct a job from payload |
 
-ACK không được làm mất khả năng phục hồi. Nếu một delivery trùng được ACK khi job đang chạy, bộ thu hồi lease vẫn phải tìm được job chết và điều phối lại từ dữ liệu bền vững.
+ACKing must not destroy recoverability. If a duplicate delivery is ACKed while the job is running, the lease reaper must still find stalled jobs and reschedule them from durable data.
 
-## 10. Claim, lease và fencing để chặn worker cũ
+## 10. Claim, lease, and fencing to block stale workers
 
-Một message hợp lệ chưa đảm bảo worker là tiến trình duy nhất đang chạy. Claim phải là một thay đổi nguyên tử trên trạng thái job.
+A valid message does not guarantee a worker is the only process running. Claiming must be an atomic transition on job state.
 
-SQL dưới đây minh họa ý tưởng:
+The SQL below illustrates the idea:
 
 ```sql
 UPDATE export_job
@@ -319,9 +319,9 @@ WHERE job_id = :job_id
   AND attempt_count < max_attempts;
 ```
 
-Chỉ worker cập nhật được đúng một dòng mới được chạy. Máy chủ cấp token mới không tái sử dụng cho mỗi lần claim. Các mốc thời gian của lease nên dựa trên đồng hồ cơ sở dữ liệu hoặc một nguồn thời gian thống nhất; tránh để sai lệch đồng hồ worker quyết định quyền sở hữu.
+Only the worker that updates exactly one row may run. The server issues a fresh, non-reused token for each claim. Lease timestamps should rely on the database clock or a unified time source; avoid letting worker clock skew decide ownership.
 
-Gia hạn cũng có điều kiện:
+Renewal is also conditional:
 
 ```sql
 UPDATE export_job
@@ -332,29 +332,29 @@ WHERE job_id = :job_id
   AND lease_until > :db_now;
 ```
 
-Nếu cập nhật được 0 dòng, worker phải coi quyền sở hữu đã mất. Nó không được tiếp tục công bố dù quá trình dựng tệp gần hoàn tất.
+If 0 rows are updated, the worker must consider ownership lost. It must not proceed to publish even if file building is nearly complete.
 
-Ví dụ cạnh tranh:
+Contention example:
 
-1. Worker W1 claim token L1, sau đó bị treo.
-2. L1 hết hạn; bộ thu hồi đưa job vào lịch retry.
-3. Worker W2 claim token L2 và tạo artifact A2.
-4. W1 hoạt động trở lại, tạo xong artifact A1.
-5. Điều kiện token chặn W1 công bố A1.
+1. Worker W1 claims token L1, then freezes.
+2. L1 expires; the reaper schedules the job for retry.
+3. Worker W2 claims token L2 and builds artifact A2.
+4. W1 resumes and finishes building artifact A1.
+5. The token condition blocks W1 from publishing A1.
 
-Token trong cơ sở dữ liệu chỉ chặn cập nhật trạng thái; nó không tự chặn một lệnh ghi object storage đang chạy. Vì vậy, mỗi attempt phải ghi vào một key riêng, bất biến, do máy chủ sinh:
+Database tokens only block state updates; they do not automatically stop an in-flight object storage write. Therefore, each attempt must write to an isolated, immutable, server-generated key:
 
 ```text
 private-exports/{tenant-id}/{job-id}/{attempt-token}/{random-artifact-id}
 ```
 
-Không để W1 và W2 cùng ghi đè một key như `exports/{job-id}.csv`. Download API chỉ phục vụ artifact đã được liên kết từ job `READY`; artifact khác vẫn riêng tư và được thu gom sau. Nếu thao tác bên ngoài bắt buộc dùng một tài nguyên chung, tài nguyên đó phải hỗ trợ fencing hoặc cơ chế ghi có điều kiện tương ứng.
+Never let W1 and W2 overwrite a shared key like `exports/{job-id}.csv`. The Download API only serves the artifact linked from the `READY` job; other artifacts remain private and are garbage-collected later. If an external operation must use a shared resource, that resource must support fencing or equivalent conditional writes.
 
-## 11. Đọc dữ liệu: giữ đúng phạm vi và ý nghĩa báo cáo
+## 11. Reading data: preserving exact scope and report meaning
 
-### 11.1. Không để quyền rộng của worker mở rộng kết quả
+### 11.1. Do not let broad worker privileges expand results
 
-Worker có thể dùng tài khoản dịch vụ để kết nối cơ sở dữ liệu, nhưng truy vấn export vẫn phải chứa tenant và phạm vi nghiệp vụ của job.
+A worker may use a service account to connect to the database, but export queries must still include the job's tenant and business scope.
 
 ```sql
 SELECT o.id, o.paid_at, o.net_amount
@@ -368,53 +368,53 @@ ORDER BY o.id
 LIMIT :chunk_size;
 ```
 
-Đây là ví dụ phân trang theo khóa cho một tập dữ liệu có hợp đồng nhất quán riêng; danh sách tham số `IN` và `LIMIT` phải được bind theo thư viện sử dụng. Không xây SQL từ tên cột hay biểu thức client cung cấp.
+This is a keyset pagination example for a dataset with a specific consistency contract; `IN` parameter lists and `LIMIT` must be bound safely per the library used. Never build SQL from client-supplied column names or expressions.
 
-Với bảng con và quan hệ join, phải ràng buộc tenant ở liên kết thực tế. Một join chỉ theo mã tham chiếu không duy nhất toàn hệ thống có thể kéo dữ liệu tenant khác vào báo cáo. Nếu phạm vi được biểu diễn bằng quan hệ membership, ưu tiên kiểm tra ở tầng truy vấn hoặc `EXISTS`, thay vì chỉ lọc sau khi tải một tập dữ liệu rộng vào bộ nhớ.
+For child tables and joins, enforce tenant constraints on the actual relationship. Joining only on a reference code that is not globally unique can pull another tenant's data into the report. When scope is expressed via membership relationships, prefer query-layer checks or `EXISTS` over loading a broad dataset into memory and filtering afterward.
 
-Các biện pháp khác:
+Additional measures:
 
-- Chỉ chọn cột trong allowlist theo loại báo cáo và quyền trường dữ liệu.
-- Không dùng `SELECT *`: thêm một cột nhạy cảm vào schema không được tự làm thay đổi export.
-- Nếu dùng row-level security, thiết lập và xóa ngữ cảnh tenant đúng với connection pool; không để phiên kết nối của job trước rò sang job sau.
-- Không đưa dữ liệu vượt quyền vào tệp tạm rồi mới loại bỏ ở bước cuối.
-- Áp dụng kiểm soát định dạng như xử lý ô CSV có thể bị diễn giải thành công thức theo chính sách sản phẩm. Đây là lớp bảo vệ đầu ra bổ sung; nó không thay thế phân quyền.
+- Select only columns in the allowlist for the report type and field permissions.
+- Never use `SELECT *`: adding a sensitive column to the schema must not silently alter exports.
+- If using row-level security, set and clear tenant context properly with connection pools; never let a previous job's connection session leak into the next job.
+- Do not write unauthorized data into temporary files and strip it out at the end.
+- Apply formatting controls such as handling CSV cells that could be interpreted as formulas per product policy. This is an additional output defense; it does not replace authorization.
 
-### 11.2. Phân biệt snapshot dữ liệu với snapshot quyền
+### 11.2. Distinguish data snapshots from permission snapshots
 
-“Chụp quyền lúc tạo job” và “chụp dữ liệu để báo cáo nhất quán” là hai quyết định riêng.
+"Capturing permissions at job creation" and "capturing data for report consistency" are two separate decisions.
 
-| Chế độ dữ liệu | Ý nghĩa | Điều cần chú ý |
+| Data mode | Meaning | What to watch out for |
 |---|---|---|
-| Dữ liệu lúc chạy | Báo cáo phản ánh dữ liệu khi worker thực thi | Cần thông báo thời điểm; dữ liệu có thể khác lúc người dùng nhấn export |
-| Snapshot hoặc dữ liệu có version | Báo cáo cố định theo một ảnh dữ liệu xác định | Cần khả năng truy vấn ảnh đó và giới hạn thời gian lưu |
-| Theo mốc nghiệp vụ | Ví dụ sổ đã chốt của kỳ tháng 10 | Phải dựa trên mô hình dữ liệu bảo đảm tính bất biến hoặc lịch sử hợp lệ |
+| Live at execution | Report reflects data when the worker executes | Must communicate timestamp; data may differ from when the user clicked export |
+| Snapshot or versioned data | Report is fixed to a specific data image | Requires ability to query that image and retention bounds |
+| By business cutoff | E.g., closed ledger for October | Must rely on a data model ensuring immutability or valid history |
 
-Điều kiện `created_at <= cutoff` thường chỉ hạn chế bản ghi mới; nó không khôi phục giá trị trước khi một bản ghi bị sửa hoặc xóa. Tương tự, keyset pagination giúp tiến qua tập dữ liệu nhưng tự nó không tạo snapshot nhất quán.
+A `created_at <= cutoff` predicate usually only excludes newer records; it does not restore values before a record was updated or deleted. Similarly, keyset pagination advances through a dataset, but does not by itself provide a consistent snapshot.
 
-Một transaction snapshot rất dài có thể gây chi phí vận hành. Có thể dùng bản sao báo cáo, bảng version, manifest nguồn đã chốt hoặc cơ chế snapshot được cơ sở dữ liệu hỗ trợ. Dù chọn cách nào, việc có một snapshot dữ liệu không tự cho phép người đã mất quyền tải dữ liệu trong snapshot đó.
+Very long snapshot transactions can incur operational cost. You can use reporting replicas, versioned tables, pinned source manifests, or database-supported snapshot mechanisms. Regardless of approach, having a data snapshot does not automatically allow someone who lost permissions to download data inside that snapshot.
 
-### 11.3. Điều kiện phê duyệt dựa trên kích thước phải được giữ khi chạy
+### 11.3. Size-based approval thresholds must hold at runtime
 
-Nếu API ước lượng 90.000 dòng và cho chạy không cần duyệt, nhưng đến lúc worker chạy tập dữ liệu đã tăng lên 150.000 dòng, worker không được bỏ qua ngưỡng 100.000.
+If the API estimates 90,000 rows and lets the job run without approval, but by runtime the dataset has grown to 150,000 rows, the worker must not ignore the 100,000 threshold.
 
-Có thể cố định tập nguồn theo snapshot, yêu cầu duyệt theo mức tối đa của request, hoặc dừng trước khi vượt ngưỡng và tạo quy trình duyệt phù hợp. Không công bố âm thầm 100.000 dòng đầu nếu người dùng cần báo cáo đầy đủ.
+You can pin the source set via snapshot, require approval based on the request's maximum, or stop before crossing the threshold and trigger the appropriate approval workflow. Do not silently publish the first 100,000 rows when the user expects a complete report.
 
-## 12. Công bố artifact là một quyết định nghiệp vụ riêng
+## 12. Artifact publication is a separate business decision
 
-Ghi thành công một object chưa đồng nghĩa job đã `READY`. Tệp phải đi qua bước công bố sau khi nội dung và điều kiện nghiệp vụ đã được kiểm tra.
+Successfully writing an object does not mean the job is `READY`. The file must pass through a publication step after contents and business conditions are verified.
 
-Trình tự đề xuất:
+Recommended sequence:
 
-1. Worker dựng tệp theo từng chunk vào vùng riêng tư; kiểm tra lease, trạng thái và giới hạn trong quá trình chạy.
-2. Hoàn tất upload, kiểm tra kích thước, số dòng và checksum theo cơ chế lưu trữ.
-3. Đánh giá lại quyền, approval, phạm vi và điều kiện nhất quán dữ liệu.
-4. Trong transaction ngắn, khóa hoặc đối chiếu job cùng các phiên bản bảo mật cần thiết.
-5. Kiểm tra `RUNNING`, đúng token, lease còn hạn, chưa hủy, chưa hết deadline và approval còn hiệu lực.
-6. Liên kết artifact bất biến vào job; chuyển `READY`, quyết toán quota và ghi sự kiện hoàn tất trong cùng transaction.
-7. Sau commit, xác nhận message. Thông báo kết quả, nếu có, đi qua outbox và không chứa tệp hay URL tải có quyền truy cập.
+1. Worker builds the file chunk by chunk into a private area, checking lease, state, and limits during execution.
+2. Complete upload and verify size, row count, and checksum per storage mechanism.
+3. Re-evaluate permissions, approval, scope, and data consistency conditions.
+4. In a short transaction, lock or reconcile the job along with required security versions.
+5. Verify `RUNNING`, matching token, valid lease, not cancelled, within deadline, and valid approval.
+6. Link the immutable artifact to the job; transition to `READY`, settle quota, and record completion events in the same transaction.
+7. After commit, acknowledge the message. Notifications, if any, go through the outbox and do not contain the file or privileged download URLs.
 
-Điều kiện công bố có dạng:
+The publication condition looks like:
 
 ```sql
 UPDATE export_job
@@ -434,29 +434,29 @@ WHERE job_id = :job_id
   AND version = :expected_job_version;
 ```
 
-Câu SQL chỉ thể hiện hàng rào trạng thái và quyền sở hữu. Kiểm tra approval, security epoch, giới hạn và liên kết artifact phải nằm trong cơ chế transaction được mô tả ở trên; không được coi các điều kiện đó đã tự có vì SQL cập nhật thành công.
+This SQL only represents state and ownership guards. Checking approval, security epoch, limits, and artifact binding must reside in the transaction mechanism described above; do not assume those conditions hold merely because the SQL update succeeded.
 
-Nếu cập nhật được 0 dòng, artifact không được phát hành. Chỉ xóa artifact thuộc attempt thất bại và chưa được tham chiếu; không xóa “tệp của job” bằng một key dùng chung.
+If 0 rows are updated, the artifact is not released. Delete only the artifact belonging to the failed unreferenced attempt; never delete "the job's file" via a shared key.
 
-Không có transaction nguyên tử mặc định giữa cơ sở dữ liệu và object storage. Có thể gặp:
+There is no default atomic transaction across a database and object storage. Possible outcomes include:
 
-| Điểm lỗi | Kết quả an toàn cần đạt |
+| Failure point | Safe outcome to achieve |
 |---|---|
-| Upload chưa xong, worker chết | Không có kết quả tải; hủy multipart hoặc dọn phần tạm |
-| Upload xong, transaction công bố thất bại | Object mồ côi vẫn riêng tư, được thu gom |
-| Công bố commit, worker chết trước ACK | Delivery lại thấy `READY`, không tạo artifact mới |
-| DB commit nhưng phản hồi commit bị mất | Đọc lại trạng thái và liên kết trước khi quyết định xóa hoặc retry |
-| Artifact đã công bố không truy cập được | Download trả lỗi kiểm soát; reconciliation xử lý, không chuyển sang một object tùy ý |
+| Upload incomplete, worker dies | No download result; abort multipart upload or clean up temp parts |
+| Upload complete, publication transaction fails | Orphan object remains private and is garbage collected |
+| Publication commits, worker dies before ACK | Redelivery sees `READY` and does not create a new artifact |
+| DB commits, commit response lost | Re-read state and bindings before deciding to delete or retry |
+| Published artifact inaccessible | Download returns controlled error; reconciliation handles it rather than falling back to an arbitrary object |
 
-Lưu ý trường hợp commit không rõ kết quả: không xóa ngay artifact trong khối `catch`. Transaction có thể đã commit thành công. Bộ dọn rác phải kiểm tra artifact có được tham chiếu và dùng thời gian chờ đủ để tránh cạnh tranh với công bố đang diễn ra.
+Watch out for ambiguous commit outcomes: do not immediately delete the artifact in a `catch` block. The transaction may have committed. Garbage collection must check whether the artifact is referenced and wait an adequate grace period to avoid racing with an in-progress publication.
 
-## 13. Khung xử lý Java cho worker
+## 13. Java processing skeleton for workers
 
-Ví dụ dưới đây nhấn mạnh vị trí đặt kiểm soát. Các phương thức repository phải bảo đảm tính nguyên tử được nêu trong hợp đồng, không chỉ là các lệnh đọc rồi ghi rời rạc.
+The example below highlights where controls go. Repository methods must guarantee the atomicity stated in the contract, rather than being separate read-then-write commands.
 
 ```java
 void handle(ExportMessage message) {
-    // Lấy cấu hình và danh tính từ job bền vững, không từ role trong message.
+    // Load configuration and identity from durable job, not from roles in the message.
     Optional<ExportLease> claimed = jobs.tryClaim(
         message.jobId(),
         message.dispatchVersion(),
@@ -483,12 +483,12 @@ void handle(ExportMessage message) {
             }
         );
 
-        // Kiểm tra lại sau khi toàn bộ dữ liệu đã được tạo.
+        // Re-check after all data has been generated.
         PublicationDecision decision =
             policy.authorizePublication(plan, artifact);
 
-        // Transaction ngắn: trạng thái, token, lease, epoch/approval,
-        // liên kết artifact, quota và outbox hoàn tất.
+        // Short transaction: state, token, lease, epoch/approval,
+        // artifact binding, quota, and completion outbox.
         jobs.publishIfStillAllowed(lease, artifact, decision);
 
     } catch (AuthorizationRevokedException e) {
@@ -503,206 +503,206 @@ void handle(ExportMessage message) {
 }
 ```
 
-Những phần cần triển khai rõ khi dùng khung này:
+Parts that must be implemented clearly when using this skeleton:
 
-- `authorizeExecution` tạo kế hoạch truy vấn có tenant, phạm vi và cột được phép; không chỉ trả về một boolean.
-- `PublicationDecision` gắn với request, artifact, phiên bản quyền và hạn hiệu lực. Một quyết định cho phép cũ không được tái sử dụng sau khi job đổi điều kiện.
-- Các phương thức kết thúc chỉ tác động khi worker còn sở hữu lease. Nếu đã mất lease, worker dừng; nó không ghi `FAILED` đè lên kết quả của worker mới.
-- Xử lý lỗi ngoài dự kiến phải bảo toàn khả năng phục hồi qua broker hoặc lease reaper; không ACK rồi bỏ mặc job `RUNNING`.
-- Adapter broker ACK sau khi kết quả xử lý đã được lưu bền vững. Nếu ghi retry thất bại, không coi message đã xử lý xong.
-- `finally` chỉ đóng stream và tài nguyên cục bộ. Việc xóa artifact từ xa dùng quy trình kiểm tra tham chiếu, kể cả khi kết quả commit chưa rõ.
+- `authorizeExecution` produces a query plan with authorized tenant, scope, and columns; it does not merely return a boolean.
+- `PublicationDecision` binds to the request, artifact, permission version, and expiration. An old allow decision must not be reused after job conditions change.
+- Terminal methods act only while the worker still owns the lease. If ownership was lost, the worker stops; it must not overwrite a newer worker's result with `FAILED`.
+- Handling unexpected errors must preserve recoverability via the broker or lease reaper; never ACK and leave a job stuck in `RUNNING`.
+- The broker adapter ACKs only after the processing outcome is durably saved. If recording a retry fails, do not treat the message as handled.
+- `finally` only closes streams and local resources. Deleting remote artifacts uses a reference-checking workflow, even when commit outcomes are uncertain.
 
-## 14. Retry, cancellation và quota không được phá invariant
+## 14. Retries, cancellation, and quotas must not break invariants
 
-### 14.1. Phân loại lỗi trước khi retry
+### 14.1. Classify errors before retrying
 
-| Loại lỗi | Cách xử lý |
+| Error type | Handling |
 |---|---|
-| Mất kết nối tạm thời, dịch vụ lưu trữ quá tải | Retry có giới hạn, backoff và jitter |
-| Người yêu cầu mất quyền, approval bị thu hồi | `REVOKED`; không tự retry để chờ có quyền lại |
-| Bộ lọc hoặc định dạng không hợp lệ | `FAILED`; cần yêu cầu mới |
-| Hết giới hạn kích thước hoặc thời gian | Kết thúc với mã lý do rõ; không công bố báo cáo cắt cụt ngoài hợp đồng |
-| Mất lease | Dừng công bố; cơ chế thu hồi quyết định lần chạy tiếp |
-| Message độc hại, schema không hỗ trợ | Cách ly hoặc dead-letter, không lặp vô hạn |
+| Transient network drop, storage service overload | Bounded retry with backoff and jitter |
+| Requester lost permission, approval revoked | `REVOKED`; do not auto-retry waiting for permissions to return |
+| Invalid filters or format | `FAILED`; requires a new request |
+| Size or time limit exceeded | Terminate with clear reason code; do not publish contract-violating truncated report |
+| Lost lease | Stop publication; reaper decides next execution |
+| Poison message, unsupported schema | Quarantine or dead-letter, no infinite loop |
 
-Retry phải được ghi vào dữ liệu bền vững với `next_attempt_at`, số lần thử và dispatch version mới khi điều phối lại. Một message “retry ngay” do client tạo không có quyền mở lại job kết thúc.
+Retries must be persisted with `next_attempt_at`, attempt count, and a new dispatch version upon redelivery. A client-crafted "retry now" message has no authority to reopen a terminal job.
 
-Dead-letter queue không phải cơ chế miễn trừ bảo mật. Khi vận hành phát lại message, worker vẫn đọc lại job, quyền và trạng thái. Tài khoản vận hành không được biến replay thành cách bỏ qua phê duyệt.
+Dead-letter queues are not security bypass mechanisms. When operations replay messages, the worker still re-reads the job, permissions, and state. Operations accounts must not turn replays into a way to skip approvals.
 
-### 14.2. Hủy phải có điểm tuyến tính rõ ràng
+### 14.2. Cancellation must have a clear linearization point
 
-Với job đang chạy, endpoint cancel có thể chuyển nguyên tử `RUNNING -> CANCEL_REQUESTED`. Kể từ lúc chuyển này commit, điều kiện công bố `state = 'RUNNING'` không còn đúng.
+For a running job, the cancel endpoint can atomically transition `RUNNING -> CANCEL_REQUESTED`. Once this transition commits, the publication condition `state = 'RUNNING'` no longer holds.
 
-Worker kiểm tra yêu cầu hủy giữa các chunk để dừng sớm. Nếu worker chết, reaper nhận biết `CANCEL_REQUESTED` và kết thúc thành `CANCELLED`, đồng thời giải phóng reservation đúng một lần.
+Workers check for cancellation requests between chunks to stop early. If a worker crashes, the reaper observes `CANCEL_REQUESTED`, transitions it to `CANCELLED`, and releases the reservation exactly once.
 
-Đừng chỉ xóa message khỏi queue hoặc ghi một cờ trong bộ nhớ tiến trình. Message có thể đang được xử lý, được giao lại hoặc tồn tại trong một queue retry khác.
+Do not merely delete the message from the queue or set an in-process flag. The message may already be processing, redelivered, or sitting in a retry queue.
 
-### 14.3. Quota phải chống cạnh tranh và phải đo chi phí thực tế
+### 14.3. Quotas must prevent races and measure actual cost
 
-Áp dụng giới hạn theo cả người dùng và tenant:
+Apply limits per both user and tenant:
 
-- Số job được nhận trong cửa sổ thời gian.
-- Số job chờ phê duyệt, đang xếp hàng và đang chạy.
-- Số dòng, số byte, thời gian chạy và tài nguyên xử lý tối đa.
-- Tổng dung lượng artifact và thời hạn lưu.
-- Số lần retry cùng ngân sách tài nguyên phát sinh từ retry.
+- Number of accepted jobs within a time window.
+- Number of pending-approval, queued, and running jobs.
+- Maximum rows, bytes, runtime, and processing resources.
+- Total artifact storage size and retention period.
+- Retry counts along with retry-incurred resource budgets.
 
-Một `SELECT count(*)` trước khi tạo job không đủ chống hai request đồng thời. Dùng reservation hoặc bộ đếm cập nhật nguyên tử trong transaction tạo job; job trùng idempotency key không giữ chỗ thêm.
+A `SELECT count(*)` before creating a job is insufficient against two concurrent requests. Use reservations or atomic counters updated within the job creation transaction; requests sharing an idempotency key do not reserve extra capacity.
 
-Reservation được quyết toán bằng trạng thái hoặc ledger có ràng buộc duy nhất để tránh hoàn lại hai lần. Chính sách hoàn quota phải phân biệt công việc bị tính phí và tài nguyên đã tiêu thụ: job thất bại vẫn có thể đã dùng CPU, I/O và băng thông. Nếu hủy luôn xóa mọi dấu vết chi phí, kẻ lạm dụng có thể liên tục tạo rồi hủy để dùng tài nguyên không giới hạn.
+Reservations are settled using state or a ledger with unique constraints to prevent double refunds. Refund policies must distinguish billable work from consumed resources: a failed job may still have spent CPU, I/O, and bandwidth. If cancelling always erases all cost tracking, an abuser could repeatedly create and cancel jobs to consume unlimited resources.
 
-Quota ước lượng không thay thế giới hạn runtime. Worker phải đếm số dòng và byte thực tế, kể cả khi kích thước dữ liệu khác dự đoán ban đầu.
+Estimated quotas do not replace runtime limits. Workers must count actual rows and bytes, even when data sizes differ from initial estimates.
 
-## 15. Bảo vệ endpoint tải xuống và vòng đời artifact
+## 15. Protecting the download endpoint and artifact lifecycle
 
-Một endpoint tải có thể là:
+A download endpoint may look like:
 
 ```http
 GET /exports/{jobId}/download
 ```
 
-Máy chủ thực hiện:
+The server performs:
 
-1. Xác thực người gọi và xác định tenant hợp lệ.
-2. Tìm job trong phạm vi tenant; kiểm tra action `export.download` trên chính job.
-3. Kiểm tra người gọi là người nhận được phép. Vai trò quản trị chỉ được tải thay khi chính sách cho phép rõ ràng.
-4. Kiểm tra `READY`, thời hạn, quyền hiện hành, approval và điều kiện thu hồi liên quan.
-5. Tra artifact từ liên kết đã công bố, không nhận bucket hoặc key từ client.
-6. Ghi audit và phục vụ qua gateway hoặc cấp quyền tải ngắn hạn theo mức nhạy cảm.
+1. Authenticate caller and determine valid tenant.
+2. Look up job within tenant scope; check `export.download` action on that specific job.
+3. Verify caller is an authorized recipient. Administrative roles may download on someone's behalf only when policy explicitly permits it.
+4. Verify `READY`, expiration, current permissions, approval, and relevant revocation conditions.
+5. Look up artifact from published binding; never accept bucket or key from client.
+6. Write audit log and serve via gateway or issue short-lived download authority according to sensitivity.
 
-Có hai mô hình:
+There are two models:
 
-| Mô hình | Đặc điểm |
+| Model | Characteristics |
 |---|---|
-| Gateway tải qua ứng dụng | Có thể kiểm tra quyền cho từng yêu cầu tải mới; tốn băng thông và cần xử lý stream/range đúng |
-| URL có chữ ký | Giảm tải ứng dụng, nhưng ai giữ URL có thể có khả năng tải trong thời gian URL còn hiệu lực |
+| Application-proxied download gateway | Can verify permissions on every new download request; uses bandwidth and must handle streaming/ranges properly |
+| Signed URL | Offloads application traffic, but anyone holding the URL may download while it remains valid |
 
-Với Amazon S3, presigned URL là bearer token và có thể được dùng nhiều lần cho đến khi hết hiệu lực. Thời hạn URL còn phụ thuộc credential ký. Vì vậy, không diễn giải URL có chữ ký thành “chỉ đúng tài khoản đã tạo job mới dùng được” hoặc “chỉ tải một lần”. [Amazon S3 — Download and upload objects with presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html)
+With Amazon S3, a presigned URL is a bearer token and can be used multiple times until expiration. URL lifetime also depends on the signing credentials. Therefore, do not interpret a signed URL as "usable only by the account that created the job" or "single-download only". [Amazon S3 — Download and upload objects with presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html)
 
-Nếu dùng URL có chữ ký:
+When using signed URLs:
 
-- Chỉ cấp sau khi kiểm tra quyền tải hiện tại; giới hạn đúng object và phương thức.
-- Thời hạn không dài hơn thời gian còn lại của artifact và giới hạn credential; ví dụ chính sách sản phẩm có thể chọn 60 giây.
-- Không lưu URL trong log, analytics hoặc thông báo. Thông báo chỉ dẫn người dùng về trang job cần đăng nhập.
-- Hiểu rằng thu hồi quyền ứng dụng không tự vô hiệu hóa URL đã cấp. Nếu cần chặn các lần tải mới ngay khi thu hồi, chọn gateway hoặc cơ chế lưu trữ có kiểm soát tương ứng.
-- TTL của URL thường giới hạn lúc bắt đầu yêu cầu; không hứa cắt luồng đang truyền đúng giây hết hạn. S3 cho phép lượt tải đã bắt đầu trước hạn tiếp tục sau thời điểm hết hạn. [Amazon S3 — Expiration time for presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html#PresignedUrl-Expiration)
+- Issue only after checking current download permissions; scope strictly to the exact object and HTTP method.
+- Expiration must not exceed the artifact's remaining lifetime or credential validity; for example, product policy might pick 60 seconds.
+- Never store URLs in logs, analytics, or notifications. Notifications should direct users only to the authenticated job page.
+- Understand that revoking application permissions does not automatically invalidate already-issued URLs. If new downloads must be blocked immediately upon revocation, choose a gateway or a storage mechanism supporting corresponding controls.
+- URL TTL usually governs request initiation time; do not promise cutting off active transfers at the exact expiry second. S3 allows downloads started before expiration to continue after expiration. [Amazon S3 — Expiration time for presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html#PresignedUrl-Expiration)
 
-Không dùng một token “single use” rồi redirect đến URL nhiều lần sử dụng nếu yêu cầu nghiệp vụ thật sự là kiểm soát một lần tải. Việc tiêu thụ token và việc stream nội dung cần hợp đồng riêng, bao gồm retry và HTTP Range.
+Do not use a "single use" token that merely redirects to a multi-use URL if the real business requirement is single-download control. Token consumption and content streaming need separate contracts, covering retries and HTTP Range requests.
 
-Đối với artifact hết hạn, chặn tải ở tầng ứng dụng theo `expires_at` ngay cả khi tác vụ xóa vật lý chưa chạy. Lifecycle storage là lớp dọn dữ liệu; độ trễ của nó không được kéo dài quyền truy cập. Nếu bật versioning, retention hoặc backup, chính sách xóa phải xét cả các bản được lưu theo những cơ chế đó.
+For expired artifacts, block downloads at the application layer by `expires_at` even if physical deletion has not run yet. Storage lifecycle rules are a cleanup layer; their delay must not extend access rights. If versioning, retention, or backups are enabled, deletion policies must account for copies stored under those mechanisms as well.
 
-## 16. Audit và theo dõi để phát hiện lạm dụng logic
+## 16. Auditing and monitoring to detect logic abuse
 
-Audit nên giải thích được ai đã yêu cầu, ai duyệt, phạm vi gì, attempt nào chạy và vì sao hệ thống cho phép hoặc từ chối.
+Audits should explain who requested, who approved, what scope was covered, which attempt ran, and why the system allowed or denied it.
 
-Các sự kiện hữu ích gồm `EXPORT_REQUESTED`, `EXPORT_APPROVED`, `EXPORT_CLAIMED`, `EXPORT_RETRY_SCHEDULED`, `EXPORT_CANCEL_REQUESTED`, `EXPORT_REVOKED`, `EXPORT_READY`, `EXPORT_DOWNLOAD_AUTHORIZED`, `EXPORT_DOWNLOAD_DENIED` và `EXPORT_EXPIRED`.
+Useful events include `EXPORT_REQUESTED`, `EXPORT_APPROVED`, `EXPORT_CLAIMED`, `EXPORT_RETRY_SCHEDULED`, `EXPORT_CANCEL_REQUESTED`, `EXPORT_REVOKED`, `EXPORT_READY`, `EXPORT_DOWNLOAD_AUTHORIZED`, `EXPORT_DOWNLOAD_DENIED`, and `EXPORT_EXPIRED`.
 
-Mỗi sự kiện có thể chứa:
+Each event may contain:
 
-- Tenant, actor hoặc service actor, job và correlation ID.
-- Trạng thái trước/sau, request hash, phiên bản chính sách và approval.
-- Attempt, dấu định danh lease phù hợp cho truy vết, mã lý do và thời điểm.
-- Số dòng, số byte và thời gian thực thi nếu đã biết.
+- Tenant, actor or service actor, job, and correlation ID.
+- Prior/new states, request hash, policy version, and approval version.
+- Attempt, trace-safe lease identifier, reason code, and timestamp.
+- Row count, byte count, and execution duration if known.
 
-Không ghi access token, URL có chữ ký, toàn bộ bộ lọc nhạy cảm hoặc nội dung tệp. Ngay cả request hash và số dòng cũng là metadata cần phân quyền khi hiển thị.
+Do not log access tokens, signed URLs, full sensitive filters, or file contents. Even request hashes and row counts are metadata requiring authorization when displayed.
 
-Theo dõi các dấu hiệu như nhiều key khác nhau tạo cùng báo cáo, tỷ lệ hủy sau khi đã đọc nhiều dữ liệu, job nhiều lần mất quyền trước khi công bố, số lần tải bị từ chối và một tenant chiếm phần lớn worker.
+Monitor signals such as many distinct keys generating identical reports, high cancellation rates after reading large datasets, jobs repeatedly losing permissions before publication, frequent download denials, and one tenant monopolizing workers.
 
-Phân biệt log “đã cho phép tải” với “đã truyền đủ byte”. Cấp URL thành công chưa chứng minh người dùng đã tải, và bắt đầu stream chưa chứng minh lượt truyền hoàn tất.
+Distinguish "download authorized" logs from "all bytes transferred". Successfully issuing a URL does not prove the user downloaded it, and starting a stream does not prove the transfer completed.
 
-## 17. Kiểm thử các tình huống tấn công logic
+## 17. Testing business logic attack scenarios
 
-Các kiểm thử nên khẳng định invariant và hiệu ứng lưu bền vững, không chỉ kiểm tra HTTP status. Với mỗi trường hợp bị chặn, xác minh cả trạng thái job, số artifact được liên kết, khả năng tải và ledger quota.
+Tests should assert invariants and persistent effects, not just HTTP status codes. For every blocked case, verify job state, linked artifacts, downloadability, and the quota ledger.
 
-| Tình huống | Cách dựng thử nghiệm | Kết quả mong đợi |
+| Scenario | Test setup | Expected result |
 |---|---|---|
-| Sửa danh tính | Gửi `tenantId`, `requestedBy`, `approvedBy` hoặc `state` ngoài DTO | Không thay đổi ngữ cảnh hoặc trạng thái do máy chủ quyết định |
-| Vượt phạm vi dữ liệu | Yêu cầu thêm chi nhánh hoặc cột nhạy cảm | Bị từ chối trước khi tạo kế hoạch đọc dữ liệu |
-| BOLA trên job | Dùng tài khoản tenant B gọi status, cancel, download của tenant A | Không lộ metadata, không đổi trạng thái, không cấp tệp |
-| Bỏ qua phê duyệt | Gửi message cho job `PENDING_APPROVAL` | Worker không claim và không đọc dữ liệu |
-| Tự duyệt | Người tạo gọi approve khi chính sách yêu cầu người khác duyệt | Approval bị từ chối |
-| Sửa sau khi duyệt | Đổi bộ lọc hoặc cột trong request đã được phê duyệt | Không chạy với approval cũ |
-| Mất quyền khi chờ | Thu hồi membership sau tạo job, trước claim | Job không xuất dữ liệu và kết thúc theo chính sách thu hồi |
-| Mất quyền khi chạy | Dừng worker ở ranh giới chunk, thu hồi quyền rồi cho chạy tiếp | Worker dừng; không công bố tệp |
-| Có thêm quyền khi chờ | Cấp thêm chi nhánh trước lúc worker chạy | Báo cáo không tự mở rộng ngoài phạm vi đã chấp thuận |
-| Trùng API | Gửi đồng thời nhiều request cùng key và nội dung | Một job, một reservation và một ý định dispatch tương ứng |
-| Tái dùng key sai | Cùng key nhưng đổi cột hoặc bộ lọc | Xung đột, không tạo job thứ hai |
-| Message trùng | Giao cùng sự kiện cho hai worker | Chỉ một claim hợp lệ, không có hai kết quả đang hiệu lực |
-| Worker cũ quay lại | W1 mất lease, W2 claim rồi W1 công bố | W1 bị chặn; artifact của W2 không bị ghi đè |
-| Hủy cạnh tranh công bố | Chặn hai tiến trình tại điểm cập nhật trạng thái rồi cho chạy đồng thời | Kết quả tuân thủ điểm commit; hủy đã thắng thì không có `READY` |
-| Crash sau upload | Dừng worker trước transaction công bố | Object còn riêng tư; reaper phục hồi, GC dọn đúng object |
-| Crash sau commit | Dừng worker sau `READY`, trước ACK | Delivery lại không tạo thêm artifact hoặc tính phí |
-| Commit không rõ kết quả | Làm mất phản hồi commit công bố | Reconciliation không xóa artifact đang được job tham chiếu |
-| Vượt ngưỡng khi chạy | Dữ liệu tăng sau lúc ước lượng dưới ngưỡng phê duyệt | Không xuất quá ngưỡng chưa được duyệt |
-| Quota cạnh tranh | Gửi nhiều key khác nhau ngay khi gần hết quota | Số reservation không vượt giới hạn |
-| Phát lại dead-letter | Replay message của job đã hủy hoặc thu hồi | Không làm sống lại job |
-| Tệp hết hạn | Giữ object vật lý nhưng cho `expires_at` qua hạn | Download bị chặn |
-| URL đã được cấp | Thu hồi quyền sau khi cấp URL có chữ ký | Hành vi đúng với cửa sổ rủi ro đã công bố; không hứa thu hồi tức thì |
-| Snapshot sai nghĩa | Sửa/xóa dữ liệu nguồn giữa các chunk | Báo cáo đúng chế độ nhất quán hoặc thất bại có lý do; không tự nhận là snapshot |
+| Identity tampering | Send `tenantId`, `requestedBy`, `approvedBy`, or `state` outside DTO | Does not alter server-decided context or state |
+| Exceeding data scope | Request extra branches or sensitive columns | Rejected before building data read plan |
+| BOLA on job | Tenant B account calls tenant A's status, cancel, or download | No metadata leaked, no state changed, no file granted |
+| Approval bypass | Send queue message for `PENDING_APPROVAL` job | Worker does not claim or read data |
+| Self-approval | Creator calls approve when policy requires another approver | Approval denied |
+| Modifying after approval | Change filters or columns on an approved request | Does not run under old approval |
+| Permission lost while queued | Revoke membership after job creation, before claim | Job exports no data and terminates per revocation policy |
+| Permission lost while running | Pause worker at chunk boundary, revoke permissions, resume | Worker stops; no file published |
+| Permissions gained while queued | Grant extra branch before worker starts | Report does not auto-expand beyond accepted scope |
+| Duplicate API request | Send concurrent requests with same key and content | One job, one reservation, and one corresponding dispatch intent |
+| Improper key reuse | Same key with changed columns or filters | Conflict; no second job created |
+| Duplicate message | Deliver same event to two workers | At most one valid claim, no two active results |
+| Stale worker returns | W1 loses lease, W2 claims, then W1 publishes | W1 is blocked; W2's artifact is not overwritten |
+| Cancel races publish | Pause both processes at state update point and release concurrently | Outcome obeys commit point; if cancel wins, no `READY` |
+| Crash after upload | Kill worker before publication transaction | Object remains private; reaper recovers, GC cleans exact object |
+| Crash after commit | Kill worker after `READY`, before ACK | Redelivery creates no extra artifact or charge |
+| Ambiguous commit outcome | Drop publication commit response | Reconciliation does not delete artifact referenced by job |
+| Threshold crossed at runtime | Data grows past approval threshold after estimate | Does not export past unapproved threshold |
+| Quota race | Send multiple distinct keys right near quota exhaustion | Reservations do not exceed limit |
+| Dead-letter replay | Replay message of cancelled or revoked job | Does not revive job |
+| Expired file | Keep physical object while setting `expires_at` in the past | Download blocked |
+| Already-issued URL | Revoke permissions after issuing signed URL | Behavior matches stated risk window; no false instant-revocation claim |
+| Misleading snapshot semantics | Update/delete source data between chunks | Report reflects true consistency mode or fails with reason; does not claim snapshot |
 
-Để kiểm thử race condition, dùng latch hoặc barrier trong test harness để dừng ở một điểm xác định. Ví dụ: cho W1 upload xong nhưng chưa công bố, làm hết lease, cho W2 hoàn tất, rồi mới thả W1. Cách này kiểm chứng điều kiện fencing ổn định hơn việc dùng sleep ngẫu nhiên.
+To test race conditions, use latches or barriers in the test harness to pause at deterministic points. For example: let W1 finish uploading without publishing, expire the lease, let W2 finish, and then release W1. This tests fencing conditions far more reliably than random sleeps.
 
-Một khung kịch bản:
+Scenario template:
 
 ```text
 Given:
-  J đang RUNNING, token L1
-  W1 đã upload A1 nhưng chưa công bố
+  J is RUNNING, token L1
+  W1 uploaded A1 but has not published yet
 
 When:
-  lease L1 hết hạn và bị thu hồi
-  J được điều phối lại, W2 claim token L2
-  W2 công bố A2 thành công
-  W1 thử công bố A1
+  lease L1 expires and is reclaimed
+  J is re-dispatched, W2 claims token L2
+  W2 publishes A2 successfully
+  W1 attempts to publish A1
 
 Then:
-  cập nhật công bố của W1 ảnh hưởng 0 dòng
-  J vẫn READY và tham chiếu A2
-  A1 không có đường tải qua API
-  quyết toán quota của J chỉ có một hiệu ứng hợp lệ
-  GC không xóa A2
+  W1's publication update affects 0 rows
+  J remains READY and references A2
+  A1 has no download path via API
+  J's quota settlement has only one valid effect
+  GC does not delete A2
 ```
 
-Bộ kiểm thử cần bao phủ cả từ chối mặc định khi policy service lỗi. Không biến timeout của hệ thống kiểm tra quyền thành “cho chạy để tránh gián đoạn”.
+The test suite must also cover fail-closed behavior when the policy service fails. Never turn an authorization-check timeout into "let it run to avoid disruption".
 
-## 18. Các lỗi thiết kế cần nhận diện nhanh
+## 18. Design anti-patterns to spot quickly
 
-| Cách làm có vẻ tiện | Hậu quả nghiệp vụ | Cách sửa |
+| Convenient-looking shortcut | Business consequence | Fix |
 |---|---|---|
-| Worker dùng quyền admin rồi export theo bộ lọc client | Xuất vượt tenant hoặc phạm vi người yêu cầu | Kế hoạch truy vấn dựa trên job và chính sách |
-| Lưu JWT vào queue để chạy về sau | Quyền cũ, bí mật tồn tại lâu và khó thu hồi | Lưu định danh; đánh giá quyền hoặc grant chuyên dụng |
-| Job được đánh dấu `READY` ngay khi upload xong | Công bố sau khi hủy hoặc thu hồi | Bước publication có điều kiện và liên kết artifact |
-| Một object key cố định cho mọi attempt | Worker cũ ghi đè kết quả mới | Key riêng, bất biến cho từng attempt |
-| Queue “không trùng” nên bỏ idempotency | Crash giữa tác dụng phụ và ACK gây hiệu ứng trùng | Bảo đảm idempotency ở trạng thái nghiệp vụ |
-| Idempotency key thay thế quota | Mỗi key mới tạo thêm chi phí | Quota nguyên tử và giới hạn runtime |
-| Chỉ chặn download, vẫn cho đọc dữ liệu quá quyền | Dữ liệu nhạy cảm đi vào worker và tệp tạm | Giới hạn ngay từ truy vấn nguồn |
-| Dọn rác xóa mọi object không thấy tham chiếu tức thời | Xóa nhầm upload đang chờ công bố | Grace period, trạng thái artifact và kiểm tra tham chiếu |
-| Chỉ bảo vệ endpoint tạo | Lộ metadata hoặc tệp qua endpoint phụ | Quyền theo đối tượng cho toàn vòng đời |
+| Worker uses admin rights and filters by client input | Exports across tenants or beyond requester scope | Query plan built from job and policy |
+| Storing JWT in queue for later execution | Stale permissions, long-lived secrets, hard to revoke | Store identity; evaluate current permissions or dedicated grant |
+| Marking job `READY` immediately on upload finish | Publishes after cancellation or revocation | Conditional publication step and artifact binding |
+| Fixed object key across all attempts | Stale worker overwrites new result | Dedicated immutable key per attempt |
+| Skipping idempotency because queue "never duplicates" | Crash between side effects and ACK causes duplicate effects | Enforce idempotency in business state |
+| Replacing quotas with idempotency keys | Every new key incurs additional cost | Atomic quotas and runtime limits |
+| Blocking only download while reading over-scoped data | Sensitive data enters workers and temporary files | Restrict directly at source query |
+| GC deleting any object without instant reference | Accidentally deletes uploads awaiting publication | Grace periods, artifact states, and reference checks |
+| Protecting only the creation endpoint | Leaks metadata or files via auxiliary endpoints | Object-level authorization across entire lifecycle |
 
-## 19. Bài tập áp dụng
+## 19. Practice exercise
 
-Thiết kế luồng export bảng lương nhiều tenant với các yêu cầu sau:
+Design a multi-tenant payroll export flow with the following requirements:
 
-- Nhân sự được yêu cầu báo cáo cho các phòng ban mình quản lý.
-- Báo cáo có tài khoản ngân hàng phải có người khác phê duyệt.
-- Tài khoản bị khóa thì không được bắt đầu export hoặc tải kết quả.
-- Job có thể retry tối đa ba attempt và kết quả tồn tại hai giờ.
-- Mỗi tenant có tối đa hai job chạy cùng lúc.
+- HR staff may request reports for departments they manage.
+- Reports containing bank account numbers require approval by someone else.
+- Locked accounts must not start exports or download results.
+- Jobs may retry up to three attempts, and results remain available for two hours.
+- Each tenant may have at most two concurrent running jobs.
 
-Hãy tạo:
+Produce:
 
-1. Danh sách invariant và bảng action/quyền cho create, approve, status, cancel, execute và download.
-2. State machine cùng điều kiện chuyển trạng thái; nêu rõ hủy cạnh tranh công bố.
-3. Schema job, idempotency, outbox và quota reservation với các unique constraint cần thiết.
-4. Thuật toán claim, mất lease, publication và thu gom artifact không được tham chiếu.
-5. Ít nhất tám tình huống kiểm thử, trong đó có hai race condition và một trường hợp commit không rõ kết quả.
+1. A list of invariants and an action/permission matrix for create, approve, status, cancel, execute, and download.
+2. A state machine with transition conditions; clearly specify cancel-vs-publish races.
+3. Schemas for job, idempotency, outbox, and quota reservations with necessary unique constraints.
+4. Algorithms for claim, lease expiration, publication, and unreferenced artifact cleanup.
+5. At least eight test cases, including two race conditions and one ambiguous commit outcome.
 
-Tiêu chí tự kiểm tra là liệu một lần thực thi cũ, một quyền đã hết hiệu lực hoặc một message giao lại có thể làm thay đổi kết quả nghiệp vụ ngoài các chuyển trạng thái đã cho phép hay không.
+The self-check criterion is whether a stale execution, an expired/revoked permission, or a redelivered message can alter business outcomes outside permitted state transitions.
 
-## 20. Những điểm cần ghi nhớ
+## 20. Key takeaways
 
-Export bất đồng bộ là một quy trình nghiệp vụ kéo dài qua thời gian. Job cần mang danh tính và phạm vi bất biến, có state machine và có các điều kiện thực thi được kiểm tra lại.
+Asynchronous export is a business process stretched across time. Jobs need immutable identity and scope, a state machine, and execution conditions that are re-evaluated.
 
-Outbox bảo vệ ý định điều phối; idempotency bảo vệ trước yêu cầu trùng; lease và fencing bảo vệ trước nhiều worker; publication kiểm soát thời điểm một tệp riêng tư trở thành kết quả được phép nhận. Các cơ chế này bổ sung cho nhau và không thay thế phân quyền theo đối tượng.
+Outbox protects dispatch intent; idempotency protects against duplicate requests; leases and fencing protect against multiple workers; publication controls when a private file becomes an authorized result. These mechanisms complement each other and do not replace object-level authorization.
 
-Thiết kế chỉ đầy đủ khi giữ được invariant trong các đường lỗi: đổi quyền, bỏ phê duyệt, hủy, timeout, crash, retry và tải kết quả đã hết hạn.
+A design is complete only when invariants hold across failure paths: permission changes, dropped approvals, cancellations, timeouts, crashes, retries, and downloading expired results.

@@ -1,40 +1,40 @@
-# Lease, thời hạn khóa và fencing token khi quyền sở hữu thay đổi
+# Leases, Lock Expirations, and Fencing Tokens When Ownership Changes
 
-Trong hệ thống phân tán, nhiều tiến trình có thể cùng muốn thao tác trên một tài nguyên dùng chung: ghi một tệp, cập nhật một bản ghi, chạy một tác vụ định kỳ hoặc giữ vai trò leader. Một khóa (lock) giúp các tiến trình phối hợp quyền truy cập. Tuy nhiên, nếu tiến trình đang giữ khóa bị treo, mất kết nối hoặc bị dừng quá lâu, hệ thống cần cách thu hồi quyền để công việc tiếp tục.
+In distributed systems, multiple processes may want to operate on a shared resource: writing a file, updating a record, running a periodic job, or acting as leader. A lock helps processes coordinate access. However, if the process holding a lock hangs, loses connectivity, or pauses too long, the system needs a way to reclaim ownership so work can continue.
 
-**Lease** là quyền sở hữu có thời hạn. Bên cấp lease cho phép một tiến trình giữ quyền trong một khoảng thời gian; tiến trình phải gia hạn trước khi lease hết hạn. Khi lease hết hạn, hệ thống có thể cấp quyền cho bên khác mà không cần chờ chủ cũ gửi lệnh mở khóa.
+A **lease** is time-bounded ownership. The lease issuer permits a process to hold ownership for a duration; the process must renew before the lease expires. Once a lease expires, the system can grant ownership to another party without waiting for the previous owner to send an unlock command.
 
-Thời hạn tự hết giúp phục hồi sau lỗi, nhưng cũng tạo ra một tình huống nguy hiểm: chủ cũ có thể chỉ bị tạm dừng hoặc mất liên lạc, chứ chưa thực sự dừng. Khi hoạt động trở lại, nó vẫn có thể gửi thao tác ghi dù một chủ mới đã nhận lease. **Fencing token** giải quyết tình huống này bằng cách gắn mỗi lần cấp quyền một số thế hệ tăng dần, rồi yêu cầu tài nguyên đích từ chối thao tác đến từ thế hệ cũ.
+Automatic expiration aids failure recovery, yet creates a dangerous scenario: the old owner might merely be paused or temporarily disconnected rather than dead. When it resumes, it can still send write operations even though a new owner has received the lease. **Fencing tokens** solve this by attaching a monotonically increasing generation number to each grant, then requiring the target resource to reject operations coming from an older generation.
 
-## 1. Vì sao khóa thông thường chưa đủ?
+## 1. Why Are Ordinary Locks Not Enough?
 
-Trong một tiến trình, mutex có thể bảo vệ vùng dữ liệu dùng chung giữa các luồng. Khi tiến trình giữ mutex kết thúc, hệ điều hành giải phóng tài nguyên của tiến trình. Nhưng trong hệ thống phân tán, khóa thường được quản lý qua mạng bởi một dịch vụ phối hợp. Dịch vụ đó không thể luôn biết chắc tiến trình giữ khóa còn chạy hay đã chết.
+Inside a single process, a mutex can protect shared memory across threads. When the thread or process holding a mutex terminates, the OS cleans up its resources. In a distributed system, however, locks are usually managed over a network by a coordination service. That service cannot always tell with certainty whether the lock holder is still running or dead.
 
-Hãy xét một dịch vụ tạo báo cáo dùng chung:
+Consider a shared report-generation service:
 
-- Worker A nhận quyền cập nhật báo cáo.
-- A bị pause lâu do máy thiếu tài nguyên hoặc runtime dừng để thu gom bộ nhớ.
-- A không gửi heartbeat/gia hạn trong thời hạn quy định.
-- Dịch vụ khóa xem lease đã hết hạn và cấp quyền cho worker B.
-- B bắt đầu cập nhật báo cáo.
-- A tiếp tục chạy và gửi lệnh ghi cũ.
+- Worker A acquires permission to update a report.
+- A pauses for a long time due to resource starvation or runtime garbage collection.
+- A fails to send heartbeats/renewals before the deadline.
+- The lock service considers the lease expired and grants ownership to worker B.
+- B begins updating the report.
+- A resumes and sends an old write command.
 
-Từ góc nhìn của A, nó có thể vẫn nghĩ mình là chủ sở hữu. Từ góc nhìn của dịch vụ khóa, quyền của A đã hết. Nếu kho dữ liệu chỉ tin vào việc client tự kiểm tra lease, thao tác cũ của A vẫn có thể ghi đè dữ liệu của B.
+From A's perspective, it may still believe it owns the lock. From the lock service's perspective, A's permission expired. If the data store relies solely on clients checking their own leases, A's stale operation can still overwrite B's data.
 
-Đây là vấn đề **stale owner**: chủ sở hữu cũ đã lỗi thời nhưng vẫn còn khả năng thực hiện thao tác.
+This is the **stale owner** problem: an outdated owner still capable of issuing operations.
 
-## 2. Lease và TTL hoạt động như thế nào?
+## 2. How Do Leases and TTLs Work?
 
-Lease (quyền thuê có thời hạn) thường được cấp bởi một thành phần điều phối có thẩm quyền. Khi cấp lease, thành phần đó ghi nhận chủ sở hữu và thời điểm hết hạn hoặc thời lượng TTL (Time To Live). Chủ sở hữu cần gia hạn định kỳ để tiếp tục giữ quyền.
+A lease (time-limited ownership grant) is typically issued by an authoritative coordinator. When issuing a lease, it records the owner and an expiration instant or TTL (Time To Live). The owner must renew periodically to retain ownership.
 
-Một vòng đời đơn giản:
+A simple lifecycle:
 
-1. Worker yêu cầu lease cho tài nguyên.
-2. Coordinator cấp lease với TTL, ví dụ 15 giây.
-3. Worker thực hiện công việc và gửi yêu cầu gia hạn trước khi TTL hết.
-4. Nếu gia hạn được chấp nhận, quyền tiếp tục có hiệu lực theo thời hạn mới.
-5. Nếu worker dừng gia hạn hoặc coordinator không nhận được yêu cầu đúng hạn, lease hết hạn.
-6. Coordinator có thể cấp lease mới cho worker khác.
+1. A worker requests a lease for a resource.
+2. The coordinator grants the lease with a TTL, e.g., 15 seconds.
+3. The worker performs work and sends renewal requests before the TTL expires.
+4. If renewal succeeds, ownership remains valid until the new expiration.
+5. If the worker stops renewing or the coordinator does not receive the renewal in time, the lease expires.
+6. The coordinator can grant a new lease to another worker.
 
 ```mermaid
 sequenceDiagram
@@ -42,74 +42,74 @@ sequenceDiagram
   participant C as Lease coordinator
   A->>C: Acquire(resource)
   C-->>A: Lease TTL 15s
-  loop Khi còn làm việc
+  loop While still working
     A->>C: Renew lease
-    C-->>A: Gia hạn thành công
+    C-->>A: Renewal succeeded
   end
-  Note over A,C: A không gia hạn kịp hoặc lease hết hạn
-  C-->>A: Quyền không còn hiệu lực
+  Note over A,C: A fails to renew in time or lease expires
+  C-->>A: Ownership no longer valid
   participant B as Worker B
   B->>C: Acquire(resource)
-  C-->>B: Cấp lease mới
+  C-->>B: Grant new lease
 ```
 
-TTL giúp hệ thống tự phục hồi khi chủ sở hữu bị crash hoặc không thể liên lạc. Coordinator không phải chờ một thông điệp release có thể không bao giờ đến. Tuy nhiên, TTL không chứng minh tiến trình cũ đã dừng. Nó chỉ cho biết coordinator không còn công nhận quyền của chủ cũ.
+TTLs allow self-healing when an owner crashes or becomes unreachable. The coordinator does not have to wait forever for a release message that may never arrive. However, TTL expiration does not prove the old process has stopped. It only means the coordinator no longer recognizes the old owner's authority.
 
-### Lease khác khóa không thời hạn
+### Leases vs. Unbounded Locks
 
-| Đặc điểm | Khóa thông thường | Lease |
+| Characteristic | Ordinary lock | Lease |
 |---|---|---|
-| Thời gian giữ | Thường đến khi chủ sở hữu release | Có thời hạn và cần gia hạn |
-| Phục hồi khi client chết | Có thể cần phát hiện lỗi hoặc cơ chế khóa có chủ sở hữu | Có thể tự hết hạn sau TTL |
-| Nguy cơ chính | Khóa bị giữ mãi nếu không release | Chủ cũ vẫn chạy sau khi lease hết hạn |
-| Cách bảo vệ tài nguyên | Kiểm tra quyền khóa theo cơ chế phối hợp | Nên kết hợp fencing token tại tài nguyên đích |
+| Hold duration | Typically until owner releases | Time-bounded and requires renewal |
+| Recovery on client crash | May require failure detection or owner-tracked locks | Can expire automatically after TTL |
+| Main hazard | Lock held forever if never released | Old owner keeps running after lease expires |
+| Resource protection | Coordinate lock ownership checks | Should pair with fencing tokens at the target resource |
 
-Lease có thể được dùng cho leader election, singleton job, khóa ghi dữ liệu hoặc quyền sở hữu một shard. Không phải mọi thao tác đều cần lease; mutex trong cùng tiến trình hoặc transaction ngắn trong một database có thể phù hợp hơn.
+Leases can be used for leader election, singleton jobs, data write locks, or shard ownership. Not every operation needs a lease; an in-process mutex or short database transaction may be more suitable.
 
-## 3. Gia hạn lease và vấn đề thời gian
+## 3. Lease Renewal and Timing Issues
 
-Worker thường gia hạn lease định kỳ, ví dụ TTL 15 giây và gửi renew mỗi 5 giây. Khoảng gia hạn cần đủ ngắn để coordinator nhận được yêu cầu trước khi hết hạn, nhưng cũng không nên quá ngắn đến mức tạo nhiều tải mạng và tải điều phối.
+Workers typically renew leases periodically—for example, a 15-second TTL with renewals every 5 seconds. The renewal interval must be short enough for the coordinator to receive requests before expiration, yet not so short as to overload the network or coordinator.
 
-Một số yếu tố có thể làm renew đến trễ:
+Factors that can delay renewals:
 
-- Worker bị pause bởi scheduler, garbage collection hoặc thiếu CPU.
-- Mạng bị phân vùng, mất gói hoặc độ trễ tăng cao.
-- Coordinator quá tải hoặc đang phục hồi.
-- Máy bị suspend hoặc tiến trình bị dừng bởi hệ điều hành.
+- Worker paused by scheduler, garbage collection, or CPU starvation.
+- Network partition, packet loss, or latency spikes.
+- Coordinator overloaded or recovering.
+- Machine suspended or process stopped by the OS.
 
-**Không nên dùng đồng hồ cục bộ của worker làm nguồn thẩm quyền duy nhất để quyết định lease còn hiệu lực.** Đồng hồ tường (wall clock) giữa các máy có thể lệch do clock skew hoặc bước nhảy thời gian khi đồng bộ. Đồng hồ đơn điệu (monotonic clock) phù hợp để đo khoảng thời gian trong cùng một tiến trình, nhưng giá trị của nó không thể so sánh trực tiếp giữa các máy.
+**Do not use the worker's local clock as the sole authority to decide whether a lease is still valid.** Wall clocks across machines can differ due to clock skew or sync jumps. Monotonic clocks suit measuring intervals within a single process, yet their values cannot be compared directly across machines.
 
-Trong thiết kế vững chắc, coordinator hoặc hệ thống lưu trữ có thẩm quyền xác định lease đã hết hạn hay chưa. Client có thể dùng thời gian cục bộ và safety margin để chủ động ngừng gửi thao tác sớm, nhưng đây chỉ là biện pháp phòng ngừa. Nó không thay thế kiểm tra quyền tại nơi thực sự thực hiện ghi dữ liệu.
+In a robust design, the coordinator or authoritative storage determines whether a lease has expired. Clients may use local monotonic time with a safety margin to stop issuing operations early as a precaution, yet that is only defensive. It does not replace ownership validation where writes actually happen.
 
-Nếu yêu cầu renew thất bại hoặc kết quả không rõ do timeout, worker nên xem quyền sở hữu là không chắc chắn: ngừng bắt đầu công việc mới và không tiếp tục thao tác được bảo vệ cho đến khi xác nhận lại quyền. Một yêu cầu renew timeout không nhất thiết có nghĩa coordinator đã từ chối; phản hồi có thể bị mất sau khi coordinator đã xử lý. API cần có cách xác định trạng thái hoặc cơ chế retry an toàn.
+If a renewal fails or times out with an unknown outcome, the worker should treat ownership as uncertain: stop starting new work and halt protected operations until ownership is reconfirmed. A renewal timeout does not automatically mean the coordinator rejected it; the response might have been lost after the coordinator renewed the lease. APIs should support state verification or safe retries.
 
-## 4. Fencing token là gì?
+## 4. What Is a Fencing Token?
 
-**Fencing token** là một giá trị có thứ tự tăng dần được cấp cho mỗi lần quyền sở hữu được trao. Token thường là số nguyên hoặc revision đơn điệu, không phải chuỗi ngẫu nhiên. Mỗi lần cấp lease mới cho cùng tài nguyên, coordinator tạo token lớn hơn token của lần trước.
+A **fencing token** is an increasing, ordered value issued each time ownership is granted. Tokens are typically integers or monotonic revisions, not random strings. Each time the coordinator grants a new lease for the same resource, it generates a token strictly greater than the previous one.
 
-Ví dụ:
+Example:
 
-- Worker A nhận lease với token 41.
-- Lease của A hết hạn.
-- Worker B nhận lease mới với token 42.
-- Worker C nhận lease tiếp theo với token 43.
+- Worker A receives a lease with token 41.
+- A's lease expires.
+- Worker B receives a new lease with token 42.
+- Worker C receives the next lease with token 43.
 
-Token biểu thị thế hệ quyền sở hữu. Token 42 mới hơn token 41, vì vậy tài nguyên đích có thể nhận ra lệnh của A là lệnh đến từ một thế hệ cũ.
+The token represents the ownership generation. Token 42 is newer than token 41, allowing the target resource to recognize A's command as coming from an outdated generation.
 
-Fencing token không phải mật khẩu và không cần giữ bí mật. Vai trò của nó là tạo thứ tự có thể kiểm tra. Để có tác dụng, token phải được cấp theo cách bảo đảm tăng đơn điệu và không bị tái sử dụng sau khi coordinator khởi động lại hoặc khôi phục dữ liệu.
+Fencing tokens are not passwords and need not be secret. Their purpose is providing verifiable order. To be effective, tokens must be issued strictly monotonically and never reused after coordinator restarts or data recovery.
 
-## 5. Tài nguyên đích phải kiểm tra token
+## 5. The Target Resource Must Validate the Token
 
-Chỉ cấp token cho worker là chưa đủ. Tài nguyên mà worker ghi vào phải lưu token lớn nhất đã chấp nhận và từ chối thao tác mang token nhỏ hơn.
+Merely issuing a token to a worker is insufficient. The resource the worker writes to must store the highest accepted token and reject operations carrying any smaller token.
 
-Ví dụ:
+Example:
 
-1. A có token 41 và đang làm việc.
-2. Lease A hết hạn; coordinator cấp token 42 cho B.
-3. Trước khi B thực hiện công việc, B đăng ký token 42 tại kho dữ liệu. Kho dữ liệu cập nhật thế hệ được chấp nhận lên 42.
-4. A tiếp tục chạy và gửi ghi dữ liệu với token 41.
-5. Kho dữ liệu thấy 41 nhỏ hơn 42 nên từ chối thao tác.
-6. B ghi với token 42 hoặc một token mới hơn và được chấp nhận.
+1. A holds token 41 and is working.
+2. A's lease expires; the coordinator grants token 42 to B.
+3. Before B does work, B registers token 42 with the data store. The store updates its accepted generation to 42.
+4. A resumes and sends a write with token 41.
+5. The data store sees 41 < 42 and rejects the operation.
+6. B writes with token 42 (or newer) and is accepted.
 
 ```mermaid
 sequenceDiagram
@@ -121,8 +121,8 @@ sequenceDiagram
   C-->>A: Lease + token 41
   A->>R: Register token 41
   R-->>A: Accepted generation 41
-  Note over A,C: A bị pause; lease hết hạn
-  B->>C: Acquire lease mới
+  Note over A,C: A pauses; lease expires
+  B->>C: Acquire new lease
   C-->>B: Lease + token 42
   B->>R: Register token 42
   R-->>B: Accepted generation 42
@@ -132,23 +132,23 @@ sequenceDiagram
   R-->>B: Accept
 ```
 
-Điểm quan trọng của trình tự là B phải đưa token mới vào tài nguyên trước khi bắt đầu thao tác được bảo vệ. Nếu kho dữ liệu vẫn chỉ ghi nhận token 41, nó chưa có căn cứ để biết token 42 đã được cấp ở coordinator. Khi đó, một lệnh cũ token 41 vẫn có thể được chấp nhận. Fencing bảo vệ các thao tác sau khi thế hệ mới đã được thiết lập tại tài nguyên.
+The critical point in this sequence is that B must establish the new token at the resource before starting protected work. If the data store still only knows token 41, it has no basis to know token 42 was issued by the coordinator. Until then, an old command with token 41 could still succeed. Fencing protects operations once the new generation is established at the resource.
 
-Nếu có nhiều tài nguyên độc lập, mỗi tài nguyên cần kiểm tra token hoặc mọi thao tác phải đi qua một lớp trung gian có thể thực thi quy tắc fencing. Việc chỉ kiểm tra token ở client hoặc ở dịch vụ cấp lease không bảo vệ được database, object store hay thiết bị thực hiện ghi cuối cùng.
+If there are multiple independent resources, each resource must check the token, or all operations must pass through an intermediary enforcing fencing rules. Checking tokens only on the client or in the lease service fails to protect the underlying database, object store, or device performing the final write.
 
-## 6. Kiểm tra fencing token một cách nguyên tử
+## 6. Checking Fencing Tokens Atomically
 
-Việc so sánh token và thực hiện thay đổi dữ liệu phải là một thao tác nguyên tử tại tài nguyên. Nếu kiểm tra token và ghi dữ liệu tách thành hai bước không được bảo vệ, một thao tác mới có thể chen vào giữa hai bước.
+Comparing the token and applying the data mutation must be a single atomic operation at the resource. If token validation and the write are split into two unprotected steps, a newer operation can interleave between them.
 
-Quy tắc tổng quát:
+General rules:
 
-- Lưu `highest_fence` (token lớn nhất đã được đăng ký) cùng tài nguyên.
-- Khi chủ mới nhận quyền, đăng ký token mới; chỉ chấp nhận nếu token không nhỏ hơn thế hệ đang lưu.
-- Mỗi lần ghi, so sánh token của yêu cầu với `highest_fence` trong cùng transaction hoặc thao tác nguyên tử.
-- Nếu token nhỏ hơn, từ chối thao tác.
-- Nếu token bằng hoặc lớn hơn, thực hiện thay đổi và giữ `highest_fence` ở giá trị lớn nhất.
+- Store `highest_fence` (the largest registered token) alongside the resource.
+- When a new owner acquires ownership, register the new token; accept only if the token is not smaller than the currently stored generation.
+- On every write, compare the request's token against `highest_fence` inside the same transaction or atomic operation.
+- If the token is smaller, reject the operation.
+- If the token is equal or greater, apply the mutation and keep `highest_fence` at the maximum.
 
-Pseudocode minh họa:
+Illustrative pseudocode:
 
 ```text
 register_fence(resource, token):
@@ -167,9 +167,9 @@ write(resource, token, data):
         accept
 ```
 
-Cho phép token bằng nhau để cùng một chủ sở hữu có thể thực hiện nhiều lần ghi trong cùng thế hệ. Các ghi đồng thời của cùng token vẫn cần cơ chế đồng bộ hoặc quy tắc cập nhật dữ liệu phù hợp; fencing không tự sắp thứ tự các thao tác của cùng một chủ.
+Allowing equal tokens lets the same owner perform multiple writes within the same generation. Concurrent writes sharing the same token still need synchronization or appropriate update rules; fencing does not order operations from the same owner.
 
-Một ví dụ trong database có thể dùng transaction khóa hàng:
+A database example using row-locking transactions:
 
 ```sql
 BEGIN;
@@ -179,8 +179,8 @@ FROM shared_resource
 WHERE resource_id = :id
 FOR UPDATE;
 
--- Ứng dụng kiểm tra: nếu :token nhỏ hơn fencing_token hiện tại,
--- hủy transaction và trả lỗi STALE_OWNER.
+-- Application checks: if :token is less than current fencing_token,
+-- abort transaction and return STALE_OWNER error.
 
 UPDATE shared_resource
 SET value = :new_value,
@@ -190,102 +190,101 @@ WHERE resource_id = :id;
 COMMIT;
 ```
 
-Đây là minh họa về tính nguyên tử, không phải câu lệnh hoàn chỉnh cho mọi hệ quản trị cơ sở dữ liệu. Điều kiện so sánh, khóa hàng và cập nhật token phải được triển khai trong cùng transaction theo semantics của database. Nếu chỉ đọc token trước, rồi ghi ở một transaction khác, kiểm tra có thể bị lỗi race condition.
+This illustrates atomicity rather than complete syntax for every DBMS. The comparison, row lock, and token update must execute inside the same transaction under the database's semantics. Reading the token first and writing in a separate transaction introduces a race condition.
 
-## 7. Vì sao lease hết hạn vẫn chưa đủ để ngăn chủ cũ?
+## 7. Why Is Lease Expiration Still Insufficient to Block an Old Owner?
 
-Giả sử A có token 41. Lease của A hết hạn, coordinator cấp token 42 cho B, nhưng B chưa kịp đăng ký token 42 vào tài nguyên. Nếu tài nguyên hiện vẫn lưu `highest_fence = 40`, thao tác của A mang token 41 vẫn vượt qua phép kiểm tra `41 >= 40`.
+Suppose A holds token 41. A's lease expires, the coordinator grants token 42 to B, yet B has not yet registered token 42 at the resource. If the resource still stores `highest_fence = 40`, A's operation with token 41 still passes `41 >= 40`.
 
-Điều này không phải lỗi của phép so sánh. Tài nguyên chưa biết thế hệ mới đã được cấp. Vì vậy, một quy trình fencing đúng cần có **bước thiết lập thế hệ mới tại tài nguyên** trước khi chủ mới được phép bắt đầu công việc được bảo vệ. Sau khi tài nguyên đã ghi nhận 42, mọi thao tác token 41 bị từ chối.
+This is not a bug in the comparison. The resource simply does not yet know a new generation was granted. Therefore, proper fencing requires **establishing the new generation at the resource** before the new owner starts protected work. Once the resource records 42, any token-41 operation is rejected.
 
-Nếu yêu cầu nghiệp vụ đòi hỏi không một thao tác nào của chủ cũ được phép xảy ra kể từ đúng thời điểm lease hết hạn, chỉ fencing token thông thường chưa đủ nếu resource không đồng bộ trạng thái với coordinator. Cần một giao thức chặt hơn, chẳng hạn mọi thao tác phải được xác thực trực tuyến với một authority tuyến tính hóa, hoặc quyền ghi được thực thi bên trong cùng hệ thống có thể nguyên tử hóa việc chuyển thế hệ và thao tác. Thiết kế phải xác định rõ thời điểm chuyển quyền có hiệu lực tại tài nguyên.
+If business rules demand that no operation from the old owner can succeed the very instant the lease expires, ordinary fencing tokens alone are insufficient unless the resource synchronizes state with the coordinator. You need a tighter protocol—such as validating every operation online with a linearizable authority, or executing writes inside the same system that atomically couples generation handoff and mutations. Designs must clearly define when ownership transfer takes effect at the resource.
 
-## 8. Lease, fencing token và optimistic concurrency khác nhau thế nào?
+## 8. How Do Leases, Fencing Tokens, and Optimistic Concurrency Differ?
 
-Các cơ chế này có liên quan nhưng giải quyết những vấn đề khác nhau.
+These mechanisms are related, yet solve different problems.
 
-| Cơ chế | Câu hỏi nó trả lời | Vai trò |
+| Mechanism | Question it answers | Role |
 |---|---|---|
-| Lease | Ai đang được coordinator cho phép giữ quyền trong thời hạn hiện tại? | Thu hồi quyền tự động khi chủ không gia hạn |
-| Fencing token | Thao tác này đến từ thế hệ sở hữu nào? | Từ chối lệnh muộn của chủ cũ sau khi thế hệ mới được thiết lập |
-| Optimistic concurrency/version | Bản ghi có thay đổi kể từ lúc tôi đọc không? | Ngăn ghi đè cập nhật dựa trên phiên bản cũ |
-| Idempotency key | Đây có phải cùng một yêu cầu đã gửi trước đó không? | Ngăn xử lý trùng khi client retry |
+| Lease | Who is currently permitted by the coordinator to hold ownership? | Automatically reclaims ownership when an owner fails to renew |
+| Fencing token | Which ownership generation does this operation come from? | Rejects delayed commands from an old owner once a new generation is established |
+| Optimistic concurrency / version | Has the record changed since I read it? | Prevents overwriting updates based on a stale read version |
+| Idempotency key | Is this the exact same request sent previously? | Prevents duplicate processing when a client retries |
 
-Ví dụ, một database có thể dùng cột `version` để yêu cầu cập nhật chỉ thành công nếu phiên bản hiện tại vẫn bằng phiên bản mà client đã đọc. Đây là optimistic concurrency control. Fencing token lại biểu thị thứ tự giữa các lần cấp quyền sở hữu. Một hệ thống có thể cần cả hai: token để loại bỏ chủ cũ và version để phát hiện hai cập nhật cạnh tranh trong cùng một thế hệ.
+For example, a database can use a `version` column so updates succeed only if the current version still matches what the client read. That is optimistic concurrency control. A fencing token instead orders consecutive ownership grants. A system may need both: tokens to fence out stale owners, and versions to detect competing updates within the same generation.
 
-## 9. Cấp token an toàn
+## 9. Issuing Tokens Safely
 
-Token cần có thứ tự tăng đơn điệu theo từng tài nguyên hoặc theo một phạm vi đủ rộng để tài nguyên so sánh nhất quán. Có thể dùng số thứ tự được cấp bởi kho dữ liệu có tính nhất quán mạnh, revision của một hệ thống điều phối, hoặc bộ đếm được cập nhật nguyên tử.
+Tokens must increase monotonically per resource or across a scope broad enough for the resource to compare consistently. You can use sequence numbers issued by a strongly consistent store, revisions from a coordination service, or atomically incremented counters.
 
-Một số yêu cầu:
+Requirements:
 
-- Mỗi lần cấp quyền mới phải nhận token lớn hơn token của lần cấp trước.
-- Hai lần cấp đồng thời không được nhận cùng token nếu chúng đại diện hai thế hệ khác nhau.
-- Sau khi phục hồi từ backup hoặc khởi động lại, bộ cấp token không được quay về giá trị cũ.
-- Không dùng timestamp từ đồng hồ client làm token nếu chưa có cơ chế bảo đảm thứ tự và tính duy nhất.
-- Token phải được truyền đến mọi thao tác thay đổi tài nguyên được bảo vệ.
-- Tài nguyên phải lưu token đã chấp nhận một cách bền vững, không để mất trạng thái fencing khi restart.
+- Each new ownership grant must receive a token strictly greater than the previous grant's token.
+- Two concurrent grants must never receive the same token if they represent different generations.
+- After restoring from backup or restarting, the token generator must never revert to an earlier value.
+- Do not use client clock timestamps as tokens without mechanisms guaranteeing ordering and uniqueness.
+- Tokens must be passed to every operation mutating the protected resource.
+- The resource must persist the accepted token durably so fencing state is not lost on restart.
 
-Token có thể là bộ đếm 64-bit hoặc revision do hệ thống nhất quán mạnh cấp. Nếu dùng token toàn cục, việc cấp có thể đơn giản nhưng tạo điểm tranh chấp; token theo tài nguyên giảm phạm vi phối hợp nhưng cần quản lý riêng từng bộ đếm. Lựa chọn phụ thuộc số lượng tài nguyên và yêu cầu vận hành.
+Tokens can be 64-bit counters or revisions issued by a strongly consistent system. A global token simplifies issuance at the cost of a shared contention point; per-resource tokens narrow coordination scope while requiring per-resource counter management. Choice depends on resource count and operational needs.
 
-## 10. Xử lý lỗi và các tình huống biên
+## 10. Error Handling and Edge Cases
 
-**Worker mất kết nối với coordinator:** worker không thể xác nhận lease còn hiệu lực. Nó nên dừng khởi tạo công việc mới và không coi việc không nhận được phản hồi là bằng chứng lease vẫn còn.
+**Worker loses connectivity to coordinator:** the worker cannot confirm its lease remains valid. It should stop starting new work and never treat lack of response as proof the lease is still active.
 
-**Worker bị pause rồi chạy lại:** token của nó có thể đã cũ. Tài nguyên đích phải từ chối thao tác sau khi token của chủ mới đã được đăng ký.
+**Worker pauses and resumes:** its token may be stale. The target resource must reject its operations once the new owner's token is registered.
 
-**Renew timeout nhưng coordinator đã gia hạn:** client không biết kết quả. API gia hạn cần hỗ trợ retry an toàn hoặc truy vấn trạng thái lease để tránh hai bên hiểu khác nhau.
+**Renewal times out after coordinator already renewed:** the client does not know the outcome. Renewal APIs should support safe retries or lease-state queries to avoid mismatched assumptions.
 
-**Coordinator failover:** hệ thống cấp token phải duy trì thứ tự sau failover. Nếu token quay lùi, tài nguyên có thể nhận nhầm chủ cũ là chủ mới.
+**Coordinator failover:** the token-issuing system must preserve monotonicity across failovers. If tokens regress, the resource could mistake a stale owner for a newer one.
 
-**Tài nguyên đích không hỗ trợ fencing:** có thể đặt một gateway duy nhất trước tài nguyên để kiểm tra token, hoặc thay đổi giao thức lưu trữ. Nếu không có thành phần nào kiểm tra token tại thời điểm ghi, fencing chỉ tồn tại trên giấy.
+**Target resource does not support fencing:** place a single gateway in front of the resource to enforce tokens, or change the storage protocol. If nothing validates tokens at write time, fencing exists only on paper.
 
-**Tác vụ có hiệu ứng bên ngoài:** gửi email, gọi API thanh toán hoặc điều khiển thiết bị có thể không hỗ trợ token. Khi đó cần idempotency key, transaction/outbox, gateway kiểm tra thế hệ hoặc cơ chế nghiệp vụ bù trừ. Không thể thu hồi một hiệu ứng đã xảy ra chỉ bằng cách phát hiện token cũ sau đó.
+**Operations with external side effects:** sending emails, calling payment APIs, or controlling hardware may not support tokens. Use idempotency keys, transactional outboxes, generation-checking gateways, or compensating business workflows. You cannot undo an already executed external effect merely by detecting a stale token afterward.
 
-**Thao tác dài vượt quá lease:** một thao tác có thể bắt đầu khi lease còn hiệu lực nhưng hoàn tất sau khi lease hết hạn. Việc kiểm tra token tại thời điểm commit/ghi cuối cùng là cần thiết; kiểm tra chỉ lúc bắt đầu không đủ.
+**Operations lasting longer than the lease:** an operation may begin while the lease is valid yet finish after expiration. Validating the token at commit/final-write time is essential; checking only at start time is insufficient.
 
-## 11. Ví dụ: hai worker cùng muốn cập nhật một tệp
+## 11. Example: Two Workers Updating a Shared File
 
-Một hệ thống tạo báo cáo có một tệp kết quả dùng chung. Chỉ một worker được phép ghi tại một thời điểm. Coordinator cấp lease và fencing token cho từng worker.
+A reporting system maintains a shared output file. Only one worker may write at a time. The coordinator issues leases and fencing tokens to workers.
 
-- Worker A nhận token 120 và bắt đầu tổng hợp dữ liệu.
-- A bị pause lâu hơn TTL.
-- Coordinator cấp token 121 cho worker B.
-- B yêu cầu kho lưu trữ đăng ký thế hệ 121. Kho lưu trữ ghi nhận token này trước khi cho B cập nhật tệp.
-- A chạy lại và gửi bản kết quả cũ kèm token 120.
-- Kho lưu trữ từ chối thao tác vì 120 nhỏ hơn 121.
-- B ghi kết quả với token 121; các lần ghi tiếp theo của B vẫn dùng token 121 và được chấp nhận theo chính sách của kho.
+- Worker A receives token 120 and starts aggregating data.
+- A pauses longer than the TTL.
+- The coordinator issues token 121 to worker B.
+- B asks the storage service to register generation 121. Storage records this token before allowing B to update the file.
+- A wakes up and sends old output tagged with token 120.
+- Storage rejects the operation because 120 < 121.
+- B writes the output with token 121; subsequent writes from B still carry 121 and are accepted per storage policy.
 
-Nếu kho lưu trữ chỉ nhận nội dung tệp mà không nhận token, nó không thể phân biệt A và B. Khi đó, cần đặt một dịch vụ ghi trung gian có thể kiểm tra token, hoặc dùng một cơ chế lưu trữ hỗ trợ conditional write/transaction phù hợp.
+If storage only accepts raw file bytes without a token, it cannot tell A from B. In that case, place an intermediary write service that validates tokens, or use storage supporting conditional writes/transactions.
 
-## 12. Quy trình thiết kế và kiểm thử
+## 12. Design and Testing Process
 
-Khi xây dựng lease và fencing, hãy trả lời rõ các câu hỏi sau:
+When building leases and fencing, explicitly answer these questions:
 
-1. **Tài nguyên nào được khóa?** Xác định phạm vi token: một tệp, một bản ghi, một shard hay toàn bộ dịch vụ.
-2. **Ai là authority?** Chọn thành phần duy nhất có thể cấp lease và token theo thứ tự nhất quán.
-3. **TTL bao lâu?** Căn cứ thời gian xử lý, độ trễ mạng, pause của runtime và khả năng phục hồi; xác định chu kỳ renew cùng safety margin.
-4. **Khi renew thất bại thì sao?** Chủ cũ phải dừng thao tác mới và xử lý trạng thái quyền không chắc chắn.
-5. **Tài nguyên kiểm tra token ở đâu?** Bảo đảm so sánh token và mutation được thực hiện nguyên tử tại điểm ghi.
-6. **Chủ mới kích hoạt thế hệ mới khi nào?** Đăng ký token mới tại tài nguyên trước khi bắt đầu thao tác được bảo vệ.
-7. **Token được lưu bền vững ra sao?** Kiểm tra restart, failover, restore backup và khả năng không tái sử dụng token.
-8. **Nếu thao tác bị từ chối thì sao?** Client cần phân biệt stale owner với lỗi tạm thời; không retry vô hạn bằng token cũ.
+1. **What resource is locked?** Define token scope: a file, record, shard, or entire service.
+2. **Who is the authority?** Pick a single authoritative component issuing leases and tokens in consistent order.
+3. **What is the TTL?** Base it on processing time, network latency, runtime pauses, and recovery needs; define renewal cadence and safety margins.
+4. **What if renewal fails?** Old owners must stop new work and handle uncertain ownership.
+5. **Where does the resource check tokens?** Ensure token comparison and mutation execute atomically at the write point.
+6. **When does the new owner activate the new generation?** Register the new token at the resource before starting protected work.
+7. **How are tokens persisted?** Verify restarts, failovers, backup restores, and non-reuse of tokens.
+8. **What if an operation is rejected?** Clients must distinguish stale-owner rejections from transient errors; never retry infinitely with a stale token.
 
-Các bài kiểm thử quan trọng gồm pause worker lâu hơn TTL, làm mất kết nối giữa worker và coordinator, làm renew timeout, cấp lease cho chủ mới trong khi chủ cũ vẫn chạy, gửi ghi cũ sau khi token mới đã được đăng ký, và restart coordinator/resource. Kết quả cần chứng minh rằng tài nguyên không chấp nhận thao tác của thế hệ cũ sau khi thế hệ mới đã được thiết lập.
+Key tests include pausing a worker longer than TTL, dropping connectivity between worker and coordinator, timing out renewals, granting a lease to a new owner while the old owner keeps running, sending stale writes after the new token is registered, and restarting the coordinator/resource. Results must prove the resource rejects stale-generation operations once the new generation is established.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Lease cho quyền sở hữu trong một thời hạn và giúp hệ thống thu hồi quyền khi chủ không gia hạn. TTL giải quyết tình huống chủ sở hữu biến mất, nhưng không bảo đảm tiến trình cũ đã dừng. Fencing token gắn mỗi lần cấp quyền một thế hệ tăng dần; tài nguyên đích lưu thế hệ mới nhất và từ chối thao tác đến từ token cũ.
+Leases grant time-bounded ownership and allow systems to reclaim ownership when holders stop renewing. TTLs handle disappeared owners, yet do not guarantee an old process has actually stopped. Fencing tokens tag each grant with an increasing generation; target resources store the latest generation and reject operations carrying older tokens.
 
-Để bảo vệ dữ liệu, cần cả ba phần: coordinator cấp lease và token đúng thứ tự, chủ mới đăng ký token tại tài nguyên trước khi bắt đầu công việc, và tài nguyên kiểm tra token nguyên tử tại thời điểm thay đổi dữ liệu. Đồng hồ cục bộ, heartbeat hoặc lời hứa từ client không thể thay thế bước kiểm tra cuối cùng này.
+To protect data, all three parts are needed: a coordinator issuing leases and strictly ordered tokens, the new owner registering its token at the resource before starting work, and the resource checking tokens atomically at write time. Local clocks, heartbeats, or client promises cannot substitute for that final check.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Lease khác khóa thông thường ở điểm nào và TTL giúp phục hồi ra sao?
-2. Vì sao worker có thể tiếp tục chạy sau khi lease của nó đã hết hạn?
-3. Fencing token cần có đặc tính gì để phân biệt các thế hệ sở hữu?
-4. Vì sao chủ mới phải đăng ký token mới tại tài nguyên trước khi ghi dữ liệu?
-5. Nếu chỉ kiểm tra token ở client mà không kiểm tra tại nơi ghi, hệ thống có thể gặp lỗi gì?
-6. Lease, fencing token và optimistic concurrency giải quyết những vấn đề khác nhau nào?
-7. Vì sao thao tác cần kiểm tra token tại thời điểm commit thay vì chỉ kiểm tra lúc bắt đầu?
-
+1. How does a lease differ from an ordinary lock, and how does TTL aid recovery?
+2. Why can a worker continue running after its lease has expired?
+3. What property must a fencing token satisfy to distinguish ownership generations?
+4. Why must a new owner register its new token at the resource before writing data?
+5. What bug occurs if tokens are checked only on the client and not at the write target?
+6. What distinct problems do leases, fencing tokens, and optimistic concurrency solve?
+7. Why must operations check tokens at commit time rather than only at start time?

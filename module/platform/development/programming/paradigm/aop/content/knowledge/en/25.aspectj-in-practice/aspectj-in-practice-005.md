@@ -1,24 +1,24 @@
-# Pointcut `cflow` và `cflowbelow` trong AspectJ: hiểu luồng điều khiển động của AOP
+# `cflow` and `cflowbelow` Pointcuts in AspectJ: Understanding Dynamic Control Flow in AOP
 
-## 1. Vấn đề: cùng một phương thức, nhưng ngữ cảnh gọi khác nhau
+## 1. Problem: Same Method, Different Calling Contexts
 
-Trong lập trình hướng khía cạnh (Aspect-Oriented Programming — AOP), một pointcut thông thường có thể chọn join point bằng tên method, kiểu chứa method, annotation hoặc loại hoạt động. Tuy nhiên, nhiều chính sách xuyên suốt không chỉ phụ thuộc **method nào đang thực thi**, mà còn phụ thuộc **đường điều khiển nào đã đưa chương trình đến method đó**.
+In Aspect-Oriented Programming (AOP), an ordinary pointcut can select join points by method name, declaring type, annotation, or operation kind. However, many cross-cutting policies depend not only on **which method is executing**, but also on **which control path brought the program to that method**.
 
-Ví dụ, một phương thức `store.write(...)` được gọi trong hai trường hợp:
+For example, a method `store.write(...)` is called in two situations:
 
-- Nhánh A: `processOrder() → reserve() → store.write()`.
-- Nhánh B: `adminRepair() → store.write()`.
+- Branch A: `processOrder() → reserve() → store.write()`.
+- Branch B: `adminRepair() → store.write()`.
 
-Nếu muốn ghi telemetry chuyên biệt **chỉ khi thao tác ghi diễn ra bên trong việc xử lý đơn hàng**, pointcut chỉ chọn `execution(* Store.write(..))` là quá rộng. Cần bổ sung điều kiện: tại thời điểm `write` chạy, stack điều khiển vẫn đang nằm trong phạm vi động được mở bởi `processOrder`.
+If you want to record specialized telemetry **only when the write occurs inside order processing**, a pointcut selecting only `execution(* Store.write(..))` is too broad. You need an additional condition: at the moment `write` runs, the control stack must still be inside the dynamic scope opened by `processOrder`.
 
-AspectJ cung cấp hai pointcut designator liên quan:
+AspectJ provides two related pointcut designators:
 
-- **`cflow(P)`**: chọn các join point thuộc *dynamic control flow* của một join point khớp `P`, **bao gồm cả join point khởi đầu**.
-- **`cflowbelow(P)`**: chọn các join point ở **bên dưới** join point khớp `P` trong dynamic control flow, **loại trừ chính join point mở đầu đó**.
+- **`cflow(P)`**: selects join points within the *dynamic control flow* of a join point matching `P`, **including the opening join point itself**.
+- **`cflowbelow(P)`**: selects join points **below** a join point matching `P` in the dynamic control flow, **excluding that opening join point itself**.
 
-Dấu `P` đại diện cho một pointcut biểu thức. Đây là **pointcut xác định theo ngữ cảnh thực thi động**, không chỉ là tìm lời gọi nằm về mặt văn bản trong source code.
+`P` stands for a pointcut expression. This is a **pointcut determined by dynamic execution context**, not merely finding calls located textually in source code.
 
-Ví dụ trực quan:
+Visual example:
 
 ~~~text
 main()
@@ -36,68 +36,68 @@ main()
         +-- store.write()
 ~~~
 
-Trong lần chạy có `processOrder()` đang hoạt động:
+During an execution where `processOrder()` is active:
 
-- `cflow(P)` đúng tại `processOrder()` **và** các join point nằm trong luồng thực thi phát sinh bên dưới nó.
-- `cflowbelow(P)` đúng tại `reserve()`, `store.write()`, `validate()` và các join point khác thuộc phần bên dưới, nhưng **không đúng tại chính `processOrder()` mở đầu**.
-- `adminRepair()` và `store.write()` do `adminRepair()` gọi sau khi `processOrder()` kết thúc không thuộc luồng đó.
+- `cflow(P)` is true at `processOrder()` **and** at join points inside the execution flow originating beneath it.
+- `cflowbelow(P)` is true at `reserve()`, `store.write()`, `validate()`, and other join points beneath it, but **not true at the opening `processOrder()` itself**.
+- `adminRepair()` and `store.write()` called by `adminRepair()` after `processOrder()` finishes do not belong to that flow.
 
-**Chú ý:** sơ đồ trên chỉ thể hiện các phương thức tiêu biểu. Tập join point thật còn phụ thuộc các kiểu join point mà bộ weaving hỗ trợ và điểm nào được pointcut còn lại chọn.
+**Note:** the diagram above shows only representative methods. The actual set of join points also depends on which join point kinds the weaver supports and what the rest of the pointcut selects.
 
-## 2. Những khái niệm cần nắm trước
+## 2. Prerequisite Concepts to Know
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| **Join point** | Vị trí sự kiện thực thi được AspectJ cho phép lựa chọn: method call, method execution, constructor execution, field access... tùy dạng pointcut |
-| **Pointcut** | Biểu thức chọn tập join point để áp advice |
-| **Advice** | Mã được gắn vào join point đã chọn, ví dụ before, after, around |
-| **`execution(...)`** | Khớp thời điểm thực thi thân method với chữ ký phù hợp |
-| **`call(...)`** | Khớp điểm gọi method ở phía bên gọi |
-| **`within(...)`** | Điều kiện dựa trên lexical type mà mã join point nằm trong |
-| **`withincode(...)`** | Điều kiện dựa trên mã nguồn enclosing method/constructor |
-| **`cflow(P)`** | Điều kiện về call stack/dynamic control flow được mở từ `P`, tính cả entry join point |
-| **`cflowbelow(P)`** | Điều kiện về dynamic control flow bên dưới `P`, loại trừ entry join point |
-| **`thisJoinPoint`** | Thông tin runtime của join point trong advice |
-| **`thisJoinPointStaticPart`** | Phần thông tin tĩnh của join point, hữu ích khi cần tránh dựng object chi tiết không cần thiết |
+| **Join point** | Execution event location selectable by AspectJ: method call, method execution, constructor execution, field access, etc., depending on pointcut form |
+| **Pointcut** | Expression selecting a set of join points to apply advice |
+| **Advice** | Code attached to selected join points, e.g., before, after, around |
+| **`execution(...)`** | Matches execution of a method body with a matching signature |
+| **`call(...)`** | Matches a method call site on the caller side |
+| **`within(...)`** | Condition based on the lexical type containing the join point code |
+| **`withincode(...)`** | Condition based on the source code of an enclosing method/constructor |
+| **`cflow(P)`** | Condition on the call stack/dynamic control flow opened by `P`, including the entry join point |
+| **`cflowbelow(P)`** | Condition on dynamic control flow below `P`, excluding the entry join point |
+| **`thisJoinPoint`** | Runtime join point info inside advice |
+| **`thisJoinPointStaticPart`** | Static portion of join point info, useful when avoiding unnecessary detailed object construction |
 
-**Điểm phân biệt:** `within` và `withincode` phản ánh **vị trí tĩnh/lexical**. `cflow` và `cflowbelow` phản ánh **đường đi đã thực sự được thực thi**.
+**Key distinction:** `within` and `withincode` reflect **static/lexical location**. `cflow` and `cflowbelow` reflect the **path actually executed**.
 
-Ví dụ, `store.write()` có thể được gọi từ nhiều phương thức khác nhau; cùng một execution join point ở `Store.write` đôi khi thuộc `cflow(processOrder)`, đôi khi không. Điều kiện thay đổi theo lời gọi đang diễn ra, không do tên method thay đổi.
+For example, `store.write()` may be called from many different methods; the same execution join point at `Store.write` is sometimes in `cflow(processOrder)` and sometimes not. The condition changes with the ongoing invocation, not because the method name changes.
 
-## 3. Cú pháp cơ bản và cách kết hợp
+## 3. Basic Syntax and Composition
 
-Một số biểu thức mẫu:
+Some sample expressions:
 
 ~~~aspectj
-// Chọn mọi join point trong dynamic control flow của
-// execution một method processOrder không tham số:
+// Selects all join points in the dynamic control flow of
+// executing a zero-argument processOrder method:
 cflow(execution(void OrderService.processOrder()))
 
-// Chỉ chọn những join point bên dưới execution đó:
+// Selects only join points below that execution:
 cflowbelow(execution(void OrderService.processOrder()))
 
-// Chỉ chọn execution các method của Repository diễn ra
-// bên trong control flow processOrder:
+// Selects only Repository method executions occurring
+// inside the processOrder control flow:
 execution(* Repository.*(..))
     && cflow(execution(void OrderService.processOrder()))
 
-// Chỉ chọn các execution bên dưới processOrder:
+// Selects only executions below processOrder:
 execution(* Repository.*(..))
     && cflowbelow(execution(void OrderService.processOrder()))
 ~~~
 
-Đây là **các mảnh cú pháp AspectJ minh họa**, chưa phải một file `.aj` hoàn chỉnh. Tên class/method mang tính giả định; chữ ký trong pointcut phải đúng với chương trình thật.
+These are **illustrative AspectJ syntax fragments**, not a complete `.aj` file. Class/method names are hypothetical; signatures in pointcuts must match the real program.
 
-Hai câu cuối là ví dụ sử dụng toán tử **`&&`** để lấy giao của hai điều kiện:
+The last two lines are examples using the **`&&`** operator to take the intersection of two conditions:
 
-1. Về mặt method: join point hiện tại phải là execution thuộc tập `Repository.*(..)`.
-2. Về mặt đường điều khiển: join point hiện tại phải nằm trong `cflow` hoặc `cflowbelow` của `OrderService.processOrder()`.
+1. Method-wise: the current join point must be an execution in the `Repository.*(..)` set.
+2. Control-flow-wise: the current join point must lie in `cflow` or `cflowbelow` of `OrderService.processOrder()`.
 
-**Không nên nhầm** `cflow(P)` với “tìm tất cả method mà `P` có thể gọi đến” bằng phân tích tĩnh. AspectJ đánh giá membership trong control flow ở runtime. Đường call chưa chạy, nhánh if không được chọn hoặc method đã return đều không tạo membership tại thời điểm đó.
+**Do not confuse** `cflow(P)` with "finding all methods `P` could possibly call" via static analysis. AspectJ evaluates control-flow membership at runtime. Call paths not executed, untaken `if` branches, or methods that have already returned do not create membership at that moment.
 
-## 4. Phân biệt chính xác `cflow` và `cflowbelow`
+## 4. Exact Distinction Between `cflow` and `cflowbelow`
 
-Giả sử entry pointcut `P` khớp execution của `outer()`. Khi gọi:
+Suppose entry pointcut `P` matches execution of `outer()`. When called:
 
 ~~~text
 main
@@ -106,51 +106,51 @@ main
          └─ leaf
 ~~~
 
-Ta chỉ quan sát execution của ba method `outer`, `inner`, `leaf`:
+We observe only executions of the three methods `outer`, `inner`, and `leaf`:
 
-| Execution join point | `cflow(P)` | `cflowbelow(P)` | Vì sao |
+| Execution join point | `cflow(P)` | `cflowbelow(P)` | Why |
 | --- | --- | --- | --- |
-| `outer()` mở đầu | Có | **Không** | `cflow` tính cả entry; `cflowbelow` loại trừ entry |
-| `inner()` trong `outer` | Có | Có | Nằm bên dưới entry đang hoạt động |
-| `leaf()` trong `inner` | Có | Có | Thuộc nhánh con của cùng entry |
-| `other()` sau khi `outer` return | Không | Không | Entry không còn trên dynamic control flow |
+| Opening `outer()` | Yes | **No** | `cflow` includes entry; `cflowbelow` excludes entry |
+| `inner()` inside `outer` | Yes | Yes | Lies below active entry |
+| `leaf()` inside `inner` | Yes | Yes | Belongs to child branch of the same entry |
+| `other()` after `outer` returns | No | No | Entry is no longer on the dynamic control flow |
 
-Có thể diễn đạt:
+This can be expressed as:
 
 ~~~text
-cflow(P)      = { entry(P) } ∪ { các join point ở bên dưới entry(P) }
-cflowbelow(P) =                { các join point ở bên dưới entry(P) }
+cflow(P)      = { entry(P) } ∪ { join points below entry(P) }
+cflowbelow(P) =                { join points below entry(P) }
 ~~~
 
-Công thức là **mô hình tư duy cho một lần kích hoạt entry đơn lẻ**. Khi có đệ quy hoặc các kích hoạt `P` lồng nhau, cần xét nhiều entry đang hoạt động cùng lúc; một join point có thể là entry cho lần kích hoạt bên trong nhưng vẫn nằm **bên dưới** một entry `P` khác phía ngoài.
+The formula is a **mental model for a single entry activation**. When recursion or nested `P` activations occur, multiple active entries must be considered simultaneously; an inner join point may be the entry for the inner activation while still lying **below** another outer `P` entry.
 
-### Khác gì với `cflow(P) && !P`?
+### How Does It Differ from `cflow(P) && !P`?
 
-Dễ nghĩ rằng:
+It is tempting to think:
 
 ~~~aspectj
 cflowbelow(P)
 ~~~
 
-luôn tương đương:
+is always equivalent to:
 
 ~~~aspectj
 cflow(P) && !P
 ~~~
 
-Nhưng **không nên thay thế máy móc**, nhất là khi `P` có thể khớp nhiều join point lồng nhau/đệ quy. `!P` loại bỏ **mọi join point hiện tại khớp P**. Ngược lại, một join point khớp `P` bên trong vẫn có thể nằm dưới một entry `P` khác đã bắt đầu trước đó, nên `cflowbelow(P)` có thể đúng tại join point lồng trong ấy. Hãy hiểu “below” theo **quan hệ control flow của một entry đang hoạt động**, không đơn giản là phủ định nhãn method.
+However, **do not substitute mechanically**, especially when `P` can match multiple nested/recursive join points. `!P` excludes **any current join point matching P**. Conversely, an inner join point matching `P` can still lie beneath another `P` entry that began earlier, so `cflowbelow(P)` can be true at that nested join point. Understand "below" in terms of the **control-flow relationship to an active entry**, not simply negating a method label.
 
-## 5. Ví dụ đầy đủ: Java 17 + AspectJ đếm join point
+## 5. Complete Example: Java 17 + AspectJ Counting Join Points
 
-Ví dụ sau dùng **compile-time weaving của AspectJ** để quan sát ba method trong một chương trình Java nhỏ. Cấu trúc gồm một file Java và một file aspect. Chương trình không dùng thư viện ứng dụng; chỉ cần một bản phân phối AspectJ tương thích với JDK đang chạy, trong đó có compiler `ajc` và runtime `aspectjrt.jar`.
+The following example uses **AspectJ compile-time weaving** to observe three methods in a small Java program. The structure consists of one Java file and one aspect file. The program uses no application libraries; it only requires an AspectJ distribution compatible with the running JDK, including the `ajc` compiler and `aspectjrt.jar` runtime.
 
-Điểm thiết kế: hai advice tăng hai bộ đếm độc lập thay vì cùng in log tại mọi join point. Nhờ vậy, ví dụ **không phụ thuộc vào thứ tự chạy của hai before advice** cùng khớp một join point; kết quả cuối rõ ràng và kiểm chứng được.
+Design point: the two advice increment two independent counters rather than both printing logs at every join point. As a result, the example **does not depend on the execution order of two before advice** matching the same join point; the final output is unambiguous and verifiable.
 
-### 5.1. Tệp `FlowDemo.java`
+### 5.1. File `FlowDemo.java`
 
 ~~~java
 public class FlowDemo {
-    // Package-private để aspect trong cùng package cập nhật.
+    // Package-private so an aspect in the same package can update them.
     static int cflowHits = 0;
     static int belowHits = 0;
 
@@ -163,11 +163,11 @@ public class FlowDemo {
     }
 
     void leaf() {
-        // Không có side effect; chỉ làm một execution join point.
+        // No side effects; serves only as an execution join point.
     }
 
     void outside() {
-        // Execution bên ngoài control flow của outer().
+        // Execution outside outer()'s control flow.
     }
 
     public static void main(String[] args) {
@@ -182,48 +182,48 @@ public class FlowDemo {
 }
 ~~~
 
-Từ `main()`, chương trình đi qua `outer → inner → leaf`. Sau khi `outer` return mới gọi `outside`. `outside` không được tính vào control flow của `outer`.
+From `main()`, the program traverses `outer → inner → leaf`. Only after `outer` returns is `outside` called. `outside` is not counted in `outer`'s control flow.
 
-### 5.2. Tệp `FlowCounterAspect.aj`
+### 5.2. File `FlowCounterAspect.aj`
 
 ~~~aspectj
 public aspect FlowCounterAspect {
-    // Entry point của phạm vi control flow cần quan sát.
+    // Entry point of the control-flow scope to observe.
     pointcut root():
         execution(void FlowDemo.outer());
 
-    // Chỉ đếm ba execution join point cụ thể.
+    // Count only these three specific execution join points.
     pointcut tracked():
         execution(void FlowDemo.outer())
         || execution(void FlowDemo.inner())
         || execution(void FlowDemo.leaf());
 
-    // Bao gồm chính execution outer() và descendants.
+    // Includes outer() execution itself and descendants.
     before(): tracked() && cflow(root()) {
         FlowDemo.cflowHits++;
     }
 
-    // Chỉ bao gồm descendants bên dưới execution outer().
+    // Includes only descendants below outer() execution.
     before(): tracked() && cflowbelow(root()) {
         FlowDemo.belowHits++;
     }
 }
 ~~~
 
-Đây là **mã AspectJ thật**: phần `pointcut` và `before()` thuộc cú pháp ngôn ngữ khía cạnh, không phải cú pháp Java thuần. Cần compiler `ajc` để weave aspect; lệnh `javac FlowCounterAspect.aj` không hợp lệ.
+This is **real AspectJ code**: `pointcut` and `before()` belong to aspect language syntax, not plain Java syntax. The `ajc` compiler is required to weave the aspect; `javac FlowCounterAspect.aj` is invalid.
 
-### 5.3. Biên dịch và chạy
+### 5.3. Compile and Run
 
-Đặt hai file cùng thư mục. Cần cài phiên bản AspectJ có khả năng chạy với JDK đang sử dụng, thêm executable `ajc` vào `PATH`, đồng thời biết vị trí `aspectjrt.jar` của cùng bản phân phối.
+Place both files in the same directory. You need an AspectJ release capable of running with the JDK in use, with the `ajc` executable added to `PATH`, and you must know the location of `aspectjrt.jar` from that same distribution.
 
 ~~~bash
 ajc -d out FlowDemo.java FlowCounterAspect.aj
 
-# macOS / Linux: đường dẫn runtime ví dụ theo ASPECTJ_HOME
+# macOS / Linux: example runtime path via ASPECTJ_HOME
 java -cp "out:$ASPECTJ_HOME/lib/aspectjrt.jar" FlowDemo
 ~~~
 
-Trên Windows PowerShell, thay dấu phân tách classpath bằng dấu chấm phẩy:
+On Windows PowerShell, replace the classpath separator with a semicolon:
 
 ~~~powershell
 ajc -d out FlowDemo.java FlowCounterAspect.aj
@@ -231,32 +231,32 @@ $runtimeJar = Join-Path $env:ASPECTJ_HOME "lib/aspectjrt.jar"
 java -cp "out;$runtimeJar" FlowDemo
 ~~~
 
-**Tiền điều kiện:** biến `ASPECTJ_HOME` phải trỏ tới bản phân phối có file `lib/aspectjrt.jar`; nếu cài AspectJ bằng Maven/Gradle hoặc đặt JAR ở nơi khác, dùng đúng đường dẫn runtime thực tế. Compiler và runtime cần tương thích. Nếu compiler yêu cầu xác định source/target level, cấu hình cấp Java phù hợp cho phiên bản `ajc` đang dùng; ví dụ chỉ dùng cú pháp Java đơn giản để giảm phụ thuộc vào phiên bản ngôn ngữ.
+**Precondition:** `ASPECTJ_HOME` must point to a distribution containing `lib/aspectjrt.jar`; if AspectJ was installed via Maven/Gradle or the JAR is placed elsewhere, use the actual runtime path. Compiler and runtime must be compatible. If the compiler requires specifying source/target levels, configure a Java level matching the `ajc` version in use; the example uses only simple Java syntax to minimize language-version dependencies.
 
-### 5.4. Kết quả mong đợi
+### 5.4. Expected Output
 
 ~~~text
 cflow=3
 cflowbelow=2
 ~~~
 
-Giải thích chính xác:
+Exact explanation:
 
-| Thời điểm | Join point được `tracked()` chọn? | Trong `cflow(root())`? | Trong `cflowbelow(root())`? |
+| Moment | Join point selected by `tracked()`? | In `cflow(root())`? | In `cflowbelow(root())`? |
 | --- | --- | --- | --- |
-| Thực thi `outer()` | Có | Có | Không |
-| Thực thi `inner()` | Có | Có | Có |
-| Thực thi `leaf()` | Có | Có | Có |
-| Thực thi `outside()` | **Không** | Không | Không |
-| Thực thi `main()` | **Không** | Không | Không |
+| Executing `outer()` | Yes | Yes | No |
+| Executing `inner()` | Yes | Yes | Yes |
+| Executing `leaf()` | Yes | Yes | Yes |
+| Executing `outside()` | **No** | No | No |
+| Executing `main()` | **No** | No | No |
 
-Do đó `cflowHits` tăng ba lần, `belowHits` tăng hai lần. Không có statement nào trong thân ba method tự tăng bộ đếm; mọi thay đổi phát sinh từ hai **before advice** được weave vào execution join point tương ứng.
+Thus `cflowHits` increments three times and `belowHits` increments twice. No statement inside the three method bodies increments any counter; every change originates from the two **before advice** woven into the corresponding execution join points.
 
-**Điều kiện của kết quả:** cả hai file phải được biên dịch/weave trong cùng cấu hình. Nếu chỉ biên dịch Java bằng `javac` hoặc chạy class không được weave thì hai counters vẫn là 0; đó là dấu hiệu aspect **không tham gia** chứ không phải `cflow` đã khớp sai.
+**Condition for this result:** both files must be compiled/woven in the same configuration. If Java is compiled with `javac` alone or unwoven classes are run, both counters stay 0; that indicates the aspect **did not participate**, not that `cflow` matched incorrectly.
 
-## 6. Tại sao thêm `tracked()` ngoài `cflow(root())`?
+## 6. Why Add `tracked()` Alongside `cflow(root())`?
 
-Một pointcut đơn lẻ:
+A standalone pointcut:
 
 ~~~aspectj
 before(): cflow(root()) {
@@ -264,36 +264,36 @@ before(): cflow(root()) {
 }
 ~~~
 
-có thể áp trên **rất nhiều join point** nằm trong phạm vi điều khiển, tùy mức weaving và tập join point AspectJ có thể quan sát. Trong ví dụ có mục tiêu đếm đúng ba method execution, ta dùng:
+can apply to **a very large number of join points** within the control scope, depending on the weaving level and the join points AspectJ can observe. In the example aimed at counting exactly three method executions, we use:
 
 ~~~aspectj
 tracked() && cflow(root())
 ~~~
 
-Điều đó giúp:
+This helps:
 
-- **Rõ phép đo**: chỉ đếm execution của `outer`, `inner`, `leaf`, không đếm constructor, method call, field access hoặc hook khác.
-- **Giảm phạm vi advice**: không chạy trên mọi join point chỉ vì nằm trong control flow.
-- **Giải thích đúng semantics**: `cflow` là điều kiện ngữ cảnh, còn `tracked` là điều kiện loại/vị trí sự kiện.
-- **Dễ kiểm thử**: dự đoán được chính xác số lần increment trong một lịch chạy xác định.
+- **Clarify measurement**: counts only executions of `outer`, `inner`, and `leaf`, without counting constructors, method calls, field accesses, or other hooks.
+- **Narrow advice scope**: does not run on every join point simply because it lies in the control flow.
+- **Explain semantics accurately**: `cflow` is the context condition, while `tracked` is the event kind/location condition.
+- **Simplify testing**: exact increment counts can be predicted for a deterministic run.
 
-Trong chương trình thật, thường kết hợp điều kiện ngữ cảnh với điều kiện tài nguyên:
+In real programs, context conditions are commonly combined with resource conditions:
 
 ~~~aspectj
 execution(* AuditStore.save(..))
     && cflow(execution(void BatchRunner.runBatch(..)))
 ~~~
 
-Nó nói: “chỉ áp policy tại execution của `AuditStore.save` **khi đang nằm trong luồng thực thi động do `runBatch` mở ra**”. Nó **không** nói rằng mọi method do `runBatch` gọi đều được phép hoặc chắc chắn `save` sẽ được gọi.
+It says: "apply policy at `AuditStore.save` execution **only while inside the dynamic execution flow opened by `runBatch`**." It does **not** say that every method called by `runBatch` is permitted or that `save` is guaranteed to be called.
 
-## 7. Vì sao `execution` và `call` cho kết quả khác?
+## 7. Why Do `execution` and `call` Give Different Results?
 
-AspectJ phân biệt:
+AspectJ distinguishes:
 
-- `call(ReturnType Type.method(..))` khớp **điểm gọi** một method, nằm phía *caller*.
-- `execution(ReturnType Type.method(..))` khớp **việc thực thi thân method**, nằm phía *callee*.
+- `call(ReturnType Type.method(..))` matches the **call site** of a method, on the *caller* side.
+- `execution(ReturnType Type.method(..))` matches **execution of the method body**, on the *callee* side.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 Caller.someMethod()
@@ -305,57 +305,57 @@ Caller.someMethod()
                                  +-- return
 ~~~
 
-Nếu dùng `cflow(call(...))`, entry là **call join point**. Nếu dùng `cflow(execution(...))`, entry là **execution join point**. Cả hai có thể bao quanh những phần khác nhau của quá trình gọi do advice, dispatch và vùng được weave; chỉ dựa vào tên method không đảm bảo chúng là cùng một entry.
+Using `cflow(call(...))` sets the entry at the **call join point**. Using `cflow(execution(...))` sets the entry at the **execution join point**. The two can enclose different parts of the invocation process due to advice, dispatch, and woven regions; relying solely on method name does not guarantee they are the same entry.
 
-Trong ví dụ phần 5, cố ý chọn `execution` để làm việc trên một execution entry rõ ràng, thay vì phụ thuộc caller cụ thể. Khi muốn diễn tả *lời gọi được phát ra từ đâu*, cần xem xét `call` hoặc các điều kiện lexical. Khi muốn diễn tả *operation thực sự đang chạy ở callee*, `execution` thường dễ hiểu hơn.
+In section 5's example, `execution` was chosen intentionally to work with an explicit execution entry rather than depending on a specific caller. When expressing *where a call originates*, consider `call` or lexical conditions. When expressing *that an operation is actually running on the callee*, `execution` is usually easier to reason about.
 
-**Điểm giới hạn:** một class gọi tới thư viện chưa được weave có thể tạo những join point khác với khi toàn bộ bytecode được weave. Việc match một `call` phụ thuộc call site đã được instrument; match `execution` phụ thuộc body/implementation có thể được weave. Phải xác minh build/runtime thực tế.
+**Limitation:** a class calling into an unwoven library can produce different join points than when all bytecode is woven. Matching a `call` depends on the call site being instrumented; matching `execution` depends on the body/implementation being weaveable. Verify against the actual build/runtime.
 
-## 8. `cflow` khác `within` và `withincode` ở điểm nào?
+## 8. How Does `cflow` Differ from `within` and `withincode`?
 
-Giả sử method `audit.log` được gọi cả từ `OrderService.place` lẫn `MaintenanceTool.repair`.
+Suppose method `audit.log` is called from both `OrderService.place` and `MaintenanceTool.repair`.
 
-| Pointcut | Cơ sở quyết định | Điều nó không biểu đạt |
+| Pointcut | Basis of Decision | What It Does Not Express |
 | --- | --- | --- |
-| `within(OrderService)` | Join point nằm về mặt lexical trong type đó | Không tự chọn method của class khác chỉ vì được gọi từ OrderService |
-| `withincode(* OrderService.place(..))` | Join point nằm trong code lexical của method `place` | Không tự theo toàn bộ chuỗi gọi sâu qua các class khác |
-| `cflow(execution(* OrderService.place(..)))` | Join point hiện tại thuộc dynamic control flow mở bởi execution `place` | Không tự yêu cầu join point là loại execution cụ thể |
-| `cflowbelow(execution(* OrderService.place(..)))` | Như trên nhưng nằm dưới entry | Không khớp chính entry mở đầu |
-| `execution(* AuditStore.log(..)) && cflow(...)` | Execution của `log` diễn ra trong control flow phù hợp | Không match `log` ở một đường gọi ngoài flow |
+| `within(OrderService)` | Join point lies lexically inside that type | Does not automatically select methods of other classes merely because OrderService called them |
+| `withincode(* OrderService.place(..))` | Join point lies in the lexical code of `place` | Does not follow the entire deep call chain across other classes |
+| `cflow(execution(* OrderService.place(..)))` | Current join point belongs to dynamic control flow opened by `place` execution | Does not require the join point to be a specific execution kind |
+| `cflowbelow(execution(* OrderService.place(..)))` | Same as above, but strictly below entry | Does not match the opening entry itself |
+| `execution(* AuditStore.log(..)) && cflow(...)` | Execution of `log` occurs within the matching control flow | Does not match `log` on a call path outside the flow |
 
-Ví dụ `OrderService.place` gọi `Inventory.reserve`, sau đó `Inventory.reserve` gọi `AuditStore.log`. `withincode(* OrderService.place(..))` không chọn execution của `AuditStore.log` vì nó **không nằm trong code lexical của `place`**. Nhưng `cflow(execution(* OrderService.place(..)))` có thể đúng tại `AuditStore.log` khi execution của `place` vẫn đang hoạt động.
+For example, `OrderService.place` calls `Inventory.reserve`, which then calls `AuditStore.log`. `withincode(* OrderService.place(..))` does not select `AuditStore.log` execution because it **does not lie in the lexical code of `place`**. However, `cflow(execution(* OrderService.place(..)))` can be true at `AuditStore.log` while `place` execution remains active.
 
-Có thể dùng cả điều kiện lexical lẫn dynamic, nhưng không dùng thay nhau nếu yêu cầu nghiệp vụ phụ thuộc call stack.
+Both lexical and dynamic conditions can be combined, but do not substitute one for the other if business requirements depend on the call stack.
 
-## 9. Đệ quy và nhiều kích hoạt lồng nhau
+## 9. Recursion and Multiple Nested Activations
 
-Xét:
+Consider:
 
 ~~~text
 outer(level=2)           <- entry A
   |
-  +-- outer(level=1)     <- entry B; đồng thời nằm dưới A
+  +-- outer(level=1)     <- entry B; also lies below A
         |
         +-- leaf()
 ~~~
 
-Giả sử `P` khớp cả hai execution `outer`. Khi `outer(level=1)` bắt đầu:
+Suppose `P` matches both `outer` executions. When `outer(level=1)` begins:
 
-- Nó là **entry join point** của kích hoạt B.
-- Nó đồng thời nằm **bên dưới entry A** vẫn đang hoạt động.
-- Vì vậy `cflowbelow(P)` có thể đúng tại execution `outer(level=1)`, mặc dù biểu thức `P` cũng đúng ở join point này.
+- It is the **entry join point** of activation B.
+- It simultaneously lies **below entry A**, which is still active.
+- Therefore `cflowbelow(P)` can be true at the `outer(level=1)` execution, even though `P` also matches this join point.
 
-Đây là lý do không nên luôn thay `cflowbelow(P)` bằng `cflow(P) && !P`. Trong đệ quy, hai biểu thức có thể cho những tập match khác nhau.
+This is why `cflowbelow(P)` should not always be replaced with `cflow(P) && !P`. Under recursion, the two expressions can yield different match sets.
 
-Tương tự, nếu pointcut `P` chọn nhiều method entry khác nhau có thể lồng nhau, `cflow` phản ánh **các lần kích hoạt thực tế**, không giả định chỉ có một entry duy nhất cho toàn chương trình. Khi đặt state trong advice, phải cân nhắc mỗi lần kích hoạt, recursion depth và ownership, tránh trộn context của các entry lồng nhau.
+Similarly, if pointcut `P` selects multiple distinct entry methods that can nest, `cflow` reflects **actual activations**, without assuming only a single entry exists for the entire program. When storing state in advice, account for each activation, recursion depth, and ownership, avoiding mixing context across nested entries.
 
-Nếu một concern chỉ nên chạy ở entry ngoài cùng, có thể cần pointcut/guard riêng để loại recursion hoặc đánh dấu scope; không suy rằng `cflowbelow` tự mang ý nghĩa “một lần duy nhất cho cả workflow”.
+If a concern should run only at the outermost entry, a separate pointcut/guard may be needed to exclude recursion or mark scope; do not assume `cflowbelow` inherently means "once for the entire workflow."
 
-## 10. Gắn dữ liệu từ entry pointcut tới join point bên trong
+## 10. Passing Data from an Entry Pointcut to Inner Join Points
 
-Một khả năng quan trọng của `cflow` là **truyền/bind context** được match tại entry đến advice ở bên trong dynamic flow, với các pointcut parameter được định nghĩa phù hợp.
+An important capability of `cflow` is **passing/binding context** matched at the entry to advice inside the dynamic flow, using properly defined pointcut parameters.
 
-Mẫu AspectJ minh họa:
+Illustrative AspectJ pattern:
 
 ~~~aspectj
 pointcut batchEntry(String jobId):
@@ -369,44 +369,44 @@ before(String jobId):
 }
 ~~~
 
-Đây là đoạn **minh họa cú pháp**, không phải file hoàn chỉnh vì `BatchRunner` và `AuditStore` chưa được khai báo. Ý tưởng: khi `run(String)` được gọi với `jobId="J-42"`, advice cho `AuditStore.record` bên trong dynamic flow có thể nhận `jobId` thuộc entry phù hợp.
+This is a **syntax illustration**, not a complete file because `BatchRunner` and `AuditStore` are not declared. Idea: when `run(String)` is called with `jobId="J-42"`, advice on `AuditStore.record` inside the dynamic flow can receive the `jobId` belonging to the matching entry.
 
-Cần phân biệt:
+Distinguish:
 
-- `args(jobId)` ở `batchEntry` lấy tham số từ **entry join point**.
-- `execution(* AuditStore.record(..))` chọn **join point hiện tại** mà advice sẽ chạy.
-- `cflow(batchEntry(jobId))` là điều kiện runtime và **liên kết** dữ liệu của entry động với advice.
+- `args(jobId)` in `batchEntry` pulls the parameter from the **entry join point**.
+- `execution(* AuditStore.record(..))` selects the **current join point** where advice will run.
+- `cflow(batchEntry(jobId))` is a runtime condition and **binds** the dynamic entry's data to the advice.
 
-Điều này có thể hỗ trợ correlation/audit theo workflow mà không cần thêm tham số `jobId` vào tất cả method trung gian. Tuy nhiên, không dùng context lấy từ một đối số thiếu tin cậy làm căn cứ cấp quyền nếu chưa xác thực/ủy quyền; cflow không biến dữ liệu do caller cung cấp thành identity đáng tin cậy.
+This can support workflow correlation/auditing without adding a `jobId` parameter to every intermediate method. However, do not use context captured from an untrusted argument as grounds for granting permissions without authentication/authorization; `cflow` does not turn caller-supplied data into a trusted identity.
 
-## 11. Kết hợp với `before`, `after` và `around`
+## 11. Combining with `before`, `after`, and `around`
 
-`cflow`/`cflowbelow` là **pointcut designator**, không phải một loại advice riêng. Có thể kết hợp với những advice mà bộ máy AOP hỗ trợ:
+`cflow`/`cflowbelow` are **pointcut designators**, not separate advice kinds. They can be combined with any advice supported by the AOP engine:
 
 ~~~aspectj
 before(): execution(* Store.save(..))
           && cflow(execution(void OrderService.place(..))) {
-    // Ghi thời điểm bắt đầu thao tác save ở trong flow đặt hàng.
+    // Record the start time of save inside the order placement flow.
 }
 ~~~
 
-Đây là đoạn mô tả cú pháp; chưa phải chương trình độc lập.
+This is a syntax snippet, not a standalone program.
 
-Một **around advice** có thể chặn `proceed()` khi join point nằm trong control flow được chọn, ví dụ áp policy kiểm soát ở tầng storage khi đang xử lý lệnh import. Tuy nhiên:
+An **around advice** can block `proceed()` when a join point lies in a selected control flow, such as enforcing a storage-layer policy during import processing. However:
 
-- Mỗi `proceed()` phải tuân hợp đồng return/exception của join point.
-- Bỏ `proceed()` có thể bỏ qua side effect của method đích.
-- Gọi `proceed()` nhiều lần có thể lặp tác động, cần hợp đồng retry/idempotency.
-- Advice nằm bên trong một around advice short-circuit có thể không chạy.
-- Thứ tự các advice cùng match một join point ảnh hưởng context, metrics và bảo mật.
+- Every `proceed()` must obey the join point's return/exception contract.
+- Omitting `proceed()` can skip the target method's side effects.
+- Calling `proceed()` multiple times can repeat effects, requiring a retry/idempotency contract.
+- Advice sitting inside a short-circuiting around advice may not run.
+- Ordering of advice matching the same join point affects context, metrics, and security.
 
-Không dùng `cflow` như một cơ chế bảo vệ đủ mạnh để nói “bất kỳ ai cũng không thể gọi Store.save ngoài luồng đơn hàng”. Nếu các đường ngoài flow vẫn truy cập tài nguyên nhạy cảm, policy kiểm soát truy cập cần có enforcement phù hợp với mọi entry path.
+Do not treat `cflow` as a strong enough safeguard to claim "no one can call Store.save outside the order flow." If paths outside the flow still reach a sensitive resource, access control policies need enforcement covering all entry paths.
 
-## 12. Luồng đồng bộ, bất đồng bộ và thread boundary
+## 12. Synchronous, Asynchronous, and Thread Boundaries
 
-`cflow` diễn tả **dynamic control flow đang hoạt động**. Nó không tự tạo cơ chế truyền scope hoặc principal xuyên mọi asynchronous boundary.
+`cflow` describes an **active dynamic control flow**. It does not automatically create a mechanism to propagate scopes or principals across all asynchronous boundaries.
 
-Ví dụ:
+Example:
 
 ~~~text
 Thread A:
@@ -416,23 +416,23 @@ Thread A:
     |
     +-- return
 
-Thread B (sau đó):
+Thread B (later):
   task.run()
     |
     +-- AuditStore.record()
 ~~~
 
-Khi `runBatch` tạo task và return, execution của task trên Thread B **không tự thuộc dynamic control flow của execution `runBatch` trên Thread A**. Việc chuyển `Runnable` hay `CompletionStage` sang executor không có nghĩa AspectJ `cflow(runBatch)` tiếp tục áp cho method bên worker. Cơ chế cflow truyền thống theo ngữ cảnh luồng thực thi động, không tương đương distributed trace hoặc một context token được lan truyền tự động.
+Once `runBatch` submits the task and returns, `task`'s execution on Thread B **does not automatically belong to the dynamic control flow of `runBatch` execution on Thread A**. Passing a `Runnable` or `CompletionStage` to an executor does not keep AspectJ `cflow(runBatch)` active on the worker method. Traditional `cflow` follows the dynamic execution thread context, which is not equivalent to distributed tracing or an automatically propagated context token.
 
-Các hệ quả:
+Consequences:
 
-1. Một advice `before(): save() && cflow(batchEntry())` có thể chạy với thao tác save **đồng bộ** trong `batchEntry`, nhưng không chạy với save của worker ở luồng khác.
-2. Advice `after returning` ở entry method có thể kích hoạt khi entry trả **handle**, không phải khi tác vụ hoàn tất.
-3. `CompletableFuture.thenApply(...)` có thể chạy ở luồng khác hoặc lúc khác; không nên suy membership cflow từ sơ đồ logic nghiệp vụ.
-4. Nếu dùng executor, cần một mô hình truyền context được thiết kế tường minh, hoặc đặt join point entry phù hợp **ở chính worker**.
-5. Không xem `ThreadLocal` như một giải pháp chuyển context tự động. Context mang security/transaction còn phải có lifetime, quyền và cleanup đúng.
+1. Advice `before(): save() && cflow(batchEntry())` can run for a **synchronous** save inside `batchEntry`, yet will not run for a worker's save on another thread.
+2. `after returning` advice on an entry method can fire when the entry returns a **handle**, not when the task completes.
+3. `CompletableFuture.thenApply(...)` may run on a different thread or at a different time; do not infer `cflow` membership from business logic diagrams.
+4. When using executors, an explicitly designed context-propagation model is required, or a matching entry join point should be placed **on the worker itself**.
+5. Do not view `ThreadLocal` as an automatic context-transfer solution. Context carrying security/transactions also needs proper lifetime, permissions, and cleanup.
 
-Ví dụ thiết kế lại:
+Redesigned example:
 
 ~~~text
 submit(jobId, work)
@@ -441,148 +441,148 @@ submit(jobId, work)
            |
            +-- worker.run()
                    |
-                   +-- join point entry ở worker
-                   +-- method cần quan sát/kiểm soát
+                   +-- entry join point on worker
+                   +-- method to observe/control
 ~~~
 
-Ở đây có thể đặt pointcut root vào `worker.run` được weave, hoặc dùng scoped explicit context do tầng được tin cậy quản lý. Không cần cố khiến một `cflow` của method đã return “tồn tại mãi” qua thread khác.
+Here you can place the root pointcut on a woven `worker.run`, or use scoped explicit context managed by a trusted layer. There is no need to try forcing a `cflow` of an already-returned method to "live forever" across another thread.
 
-## 13. `cflow` và context của transaction, authorization, tracing
+## 13. `cflow` and Transaction, Authorization, and Tracing Contexts
 
 ### 13.1. Transaction
 
-Transaction là phạm vi **tài nguyên và transaction manager**, không phải chỉ là phạm vi call stack. Một pointcut `cflow(execution(* OrderService.place(..)))` có thể xác định method nào chạy trong luồng lời gọi của use-case, nhưng **không tự tạo transaction**, không chứng minh connection đã tham gia transaction, và không bảo đảm rollback/commit nếu lời gọi bất đồng bộ hoặc qua resource khác.
+A transaction is a **resource and transaction-manager** scope, not just a call-stack scope. A pointcut `cflow(execution(* OrderService.place(..)))` can identify methods running inside a use case's call flow, yet **does not create a transaction by itself**, does not prove a connection has enlisted in a transaction, and does not guarantee rollback/commit if calls are asynchronous or use another resource.
 
-Nếu transaction advice được gắn ở một entry join point, phải kiểm tra ownership, propagation, rollback policy, commit timing và resource thật. `cflow` chỉ giúp chọn ngữ cảnh để áp advice, không thay thế transaction coordinator.
+If transaction advice is attached at an entry join point, you must check ownership, propagation, rollback policy, commit timing, and real resources. `cflow` only helps select context for applying advice; it does not replace a transaction coordinator.
 
 ### 13.2. Authorization
 
-Một storage method có thể cần phân quyền ở mọi entry path. Nếu chỉ bảo vệ nó khi `cflow(execution(* Controller.action(..)))`, các lời gọi từ CLI, batch hoặc direct service path có thể đi vòng ngoài flow và không được kiểm tra. Bảo mật nên **fail closed** và có điểm enforcement không bị bỏ qua. `cflow` phù hợp điều kiện *thêm* theo ngữ cảnh hơn là làm hàng rào duy nhất cho tài nguyên nhạy cảm.
+A storage method may require authorization on every entry path. Protecting it only when `cflow(execution(* Controller.action(..)))` allows calls from CLI, batch, or direct service paths to bypass the flow unchecked. Security should **fail closed** and have unbypassable enforcement points. `cflow` is better suited as an *additional* contextual condition than as the sole barrier for sensitive resources.
 
-### 13.3. Tracing và correlation
+### 13.3. Tracing and Correlation
 
-`cflow` hữu ích để gắn telemetry cho các join point chạy đồng bộ trong một phạm vi. Nhưng trace xuyên service, process và thread cần cơ chế propagating trace context; `cflow` không tự truyền trace ID qua mạng hoặc worker. Không đánh đồng “ở trong cflow” với “thuộc cùng business request về mặt phân tán”.
+`cflow` is useful for attaching telemetry to join points running synchronously within a scope. However, tracing across services, processes, and threads requires trace-context propagation mechanisms; `cflow` does not automatically carry a trace ID across networks or workers. Do not equate "inside cflow" with "belonging to the same distributed business request."
 
-### 13.4. Retry và caching
+### 13.4. Retry and Caching
 
-Nếu một around advice retry một method bên trong entry, join point có thể xuất hiện nhiều lần trong cùng control flow; advice dùng `cflow` được kích hoạt theo **mỗi lần execution thực tế**. Nếu cache trả sớm ở lớp ngoài, method bên trong không chạy và không phát sinh join point cần match. `cflow` không tự bảo đảm method sẽ thực thi.
+If an around advice retries a method inside an entry, join points can appear multiple times within the same control flow; advice using `cflow` triggers for **each actual execution**. If an outer cache returns early, inner methods do not run and produce no join points to match. `cflow` does not guarantee that a method will execute.
 
-## 14. Chi phí runtime và cách kiểm soát phạm vi
+## 14. Runtime Overhead and Controlling Scope
 
-Các pointcut dựa trên chữ ký/lexical position thường có nhiều phần điều kiện có thể giải quyết khi weave. `cflow`/`cflowbelow` cần xét **trạng thái dynamic control flow** khi runtime đi tới join point; công cụ có thể sinh mã theo dõi entry/exit hoặc dùng chiến lược tối ưu hóa riêng.
+Pointcuts based on signatures/lexical positions typically have many conditions resolvable at weave time. `cflow`/`cflowbelow` require checking **dynamic control-flow state** when runtime reaches the join point; the tool may generate entry/exit tracking code or apply specialized optimization strategies.
 
-Vì vậy:
+Therefore:
 
-- Không đặt điều kiện `cflow` cực rộng trên mọi join point nếu chỉ cần một tập operation nhỏ.
-- Hãy kết hợp điều kiện tĩnh cụ thể như `execution(* Store.save(..))` để giảm phạm vi quan sát.
-- Ưu tiên root `P` có ý nghĩa nghiệp vụ rõ; tránh các pointcut root match quá nhiều event khó kiểm soát.
-- Đo overhead thực tế nếu join point chạy cực thường xuyên, như thao tác nhỏ trong vòng lặp nóng.
-- Dùng các công cụ compiler/weaver phù hợp để kiểm tra join point nào thực sự được weave.
-- Quan sát nested entry và recursion nếu policy cần state; tránh state global không an toàn đồng thời.
-- Chú ý vòng đời class loader và build config: aspect không được weave sẽ không có hiệu lực dù cú pháp đúng.
+- Do not place an ultra-broad `cflow` condition across all join points when only a small set of operations is needed.
+- Combine it with concrete static conditions such as `execution(* Store.save(..))` to narrow the observation scope.
+- Prefer a root `P` with clear business meaning; avoid root pointcuts matching too many hard-to-control events.
+- Measure actual overhead if join points run extremely frequently, such as tiny operations inside hot loops.
+- Use appropriate compiler/weaver diagnostics to check which join points are actually woven.
+- Watch nested entries and recursion if policies hold state; avoid global state that is not thread-safe.
+- Pay attention to class-loader lifecycles and build config: an unwoven aspect has no effect despite valid syntax.
 
-Không có một mức overhead cố định cho mọi bản AspectJ, mọi JDK và mọi pointcut. Chi phí phụ thuộc cách biên dịch, phạm vi điểm match, số advice, cấu hình weave, tối ưu hóa của công cụ và đặc điểm workload.
+There is no single fixed overhead across all AspectJ versions, JDKs, and pointcuts. Cost depends on compilation mode, matched point scope, advice count, weave configuration, tool optimizations, and workload characteristics.
 
-## 15. Debug: vì sao pointcut không match?
+## 15. Debugging: Why Did the Pointcut Not Match?
 
-Khi một advice sử dụng `cflow` hoặc `cflowbelow` không chạy như mong đợi, kiểm tra theo thứ tự:
+When advice using `cflow` or `cflowbelow` does not run as expected, check in order:
 
-1. **Entry `P` thực sự match chưa?** `execution` và `call` khác nhau; chữ ký method phải chính xác.
-2. **Class nào đã được weave?** Compile-time, post-compile hoặc load-time weaving chỉ có tác dụng trên đúng class/module được cấu hình.
-3. **Join point đích được chọn chưa?** Có thể điều kiện `execution(* Repository.*(..))` quá hẹp dù `cflow` đúng.
-4. **Join point nằm trong cùng dynamic flow không?** Entry đã return, work chạy trên executor hoặc lời gọi từ đường khác đều làm điều kiện sai.
-5. **Có biến thể method/overload/bridge không?** Chữ ký pointcut phải xét method thực được chọn.
-6. **Advice khác có short-circuit không?** Nếu method không chạy thì execution join point không xuất hiện.
-7. **Có recursion/nested root không?** Tập `cflowbelow` có thể khác suy nghĩ trực giác.
-8. **Có nhiều thread đồng thời không?** Log từ hai thread có thể xen kẽ; không dùng log order toàn cục làm bằng chứng duy nhất.
-9. **Có instrumentation/agent xung đột không?** Thứ tự weave và bytecode transform có thể thay đổi khả năng match.
-10. **Runtime `aspectjrt.jar` có đúng với code woven không?** Sai hoặc thiếu runtime có thể gây lỗi khi chạy.
+1. **Did entry `P` actually match?** `execution` and `call` differ; method signatures must be exact.
+2. **Which classes were woven?** Compile-time, post-compile, or load-time weaving affects only configured classes/modules.
+3. **Was the target join point selected?** `execution(* Repository.*(..))` might be too narrow even when `cflow` is true.
+4. **Is the join point inside the same dynamic flow?** An entry that already returned, work running on an executor, or a call from another path all make the condition false.
+5. **Are there method variants/overloads/bridges?** Pointcut signatures must account for the actual method selected.
+6. **Did another advice short-circuit?** If the method did not run, no execution join point occurs.
+7. **Is there recursion/nested root?** The `cflowbelow` match set may differ from intuition.
+8. **Are multiple threads running concurrently?** Logs from two threads can interleave; do not use global log order as sole evidence.
+9. **Are there conflicting instrumentation/agents?** Weave order and bytecode transforms can alter matchability.
+10. **Does runtime `aspectjrt.jar` match the woven code?** Wrong or missing runtime libraries can cause runtime failures.
 
-**Cách thử nhanh:** tạo một before advice chọn riêng `root()`, sau đó một before advice chọn `tracked()` không có cflow, cuối cùng thêm `cflow(root())`. Lần lượt so sánh điểm match giúp phân biệt lỗi ở entry, join point đích hay điều kiện dynamic. Đây là hướng debug, không phải lời khuyên ghi log dữ liệu nhạy cảm vô hạn trong môi trường production.
+**Quick test technique:** create one before advice selecting only `root()`, then one before advice selecting `tracked()` without `cflow`, and finally add `cflow(root())`. Comparing match points step-by-step separates errors in the entry, the target join point, or the dynamic condition. This is a debugging approach, not advice to log sensitive data unboundedly in production.
 
-## 16. Các lỗi nhận thức phổ biến
+## 16. Common Conceptual Mistakes
 
-| Nhầm lẫn | Sửa lại |
+| Misconception | Correction |
 | --- | --- |
-| “`cflow` là danh sách những method `P` có thể gọi” | Nó xét control flow **đang diễn ra**, không suy toàn bộ call graph có thể xảy ra |
-| “`cflowbelow` là alias của `cflow(P) && !P`” | Có thể khác khi `P` lồng nhau/đệ quy |
-| “`cflowbelow` chọn chính entry method” | Nó loại entry mở đầu, trừ trường hợp join point là entry bên trong nhưng nằm dưới một entry khác |
-| “`cflow` truyền scope qua `CompletableFuture`” | Không tự theo worker/thread hoặc distributed flow |
-| “Có advice `cflow` tức method gốc luôn chạy” | Cache/around advice khác có thể short-circuit; event chưa xảy ra thì không có gì để match |
-| “`call` và `execution` có cùng boundary” | Call nằm bên caller, execution nằm ở callee |
-| “`withincode` giống `cflow`” | Một cái lexical; một cái dynamic |
-| “Một `cflow` tự bảo đảm transaction” | Cần transaction manager và tài nguyên thực |
-| “Một `cflow` làm bảo mật kín mọi đường gọi” | Đường ngoài flow không được chọn; cần enforcement có coverage đầy đủ |
-| “AspectJ là cú pháp Java thường” | `aspect`, `pointcut` và advice cần compiler/weaver thích hợp |
-| “Nếu compiler thành công thì aspect chắc chắn áp đúng” | Cần kiểm chứng join point/weaving và hành vi runtime |
-| “Mỗi lần gọi có một global cflow dùng chung” | Phải xét control-flow context theo execution/thread và lồng nhau |
+| "`cflow` is the list of methods `P` can call" | It inspects the **ongoing** control flow, not the entire possible call graph |
+| "`cflowbelow` is an alias for `cflow(P) && !P`" | Differs when `P` is nested/recursive |
+| "`cflowbelow` selects the entry method itself" | It excludes the opening entry, unless a join point is an inner entry lying below another entry |
+| "`cflow` propagates scope through `CompletableFuture`" | Does not automatically follow workers/threads or distributed flows |
+| "Having `cflow` advice means the target method always runs" | Caches/other around advice can short-circuit; an unexecuted event cannot match |
+| "`call` and `execution` share the same boundary" | Call sits on the caller side; execution sits on the callee side |
+| "`withincode` is like `cflow`" | One is lexical; the other is dynamic |
+| "A `cflow` alone guarantees a transaction" | Requires a transaction manager and real resources |
+| "A `cflow` secures every call path" | Paths outside the flow are unselected; enforcement needs full coverage |
+| "AspectJ is plain Java syntax" | `aspect`, `pointcut`, and advice need an appropriate compiler/weaver |
+| "If the compiler succeeds, the aspect is definitely applied right" | Must verify join points/weaving and runtime behavior |
+| "Every call shares a single global cflow" | Must account for control-flow context per execution/thread and nesting |
 
-## 17. Kiểm thử có ý nghĩa học tập
+## 17. Meaningful Learning Tests
 
-### 17.1. Với ví dụ phần 5
+### 17.1. For the Section 5 Example
 
-- **Test A — root vào đúng một lần:** `outer → inner → leaf`; kết quả `cflow=3`, `cflowbelow=2`.
-- **Test B — outside sau root:** `outside` không làm tăng counters vì không thuộc `tracked()` và không nằm trong active cflow.
-- **Test C — gọi `inner()` trực tiếp từ `main`:** nếu thay body main chỉ gọi `inner()`, không có execution `outer` mở đầu nên hai counters vẫn bằng 0.
-- **Test D — gọi `outer()` hai lần tuần tự:** mỗi lần thêm 3 và 2, sau hai lần mong đợi 6 và 4.
-- **Test E — bỏ file aspect khỏi weave:** counters giữ 0, chứng minh khác biệt giữa logic Java gốc và advice được weave.
+- **Test A — `root` entered once:** `outer → inner → leaf`; result `cflow=3`, `cflowbelow=2`.
+- **Test B — `outside` after `root`:** `outside` does not increment counters because it is outside `tracked()` and outside any active `cflow`.
+- **Test C — calling `inner()` directly from `main`:** if `main`'s body calls only `inner()`, no `outer` execution opens the flow, so both counters remain 0.
+- **Test D — calling `outer()` twice sequentially:** each adds 3 and 2; after two calls, expect 6 and 4.
+- **Test E — excluding the aspect file from weaving:** counters remain 0, demonstrating the difference between original Java logic and woven advice.
 
-### 17.2. Đường cần thử trong ứng dụng thực
+### 17.2. Paths to Test in Real Applications
 
-| Kiểm thử | Mục tiêu |
+| Test | Objective |
 | --- | --- |
-| Entry `P` bắt đầu rồi method con gọi cùng thread | Pointcut động đúng |
-| Method con được gọi từ entry khác | Không false-positive |
-| Entry đã return mới gọi method đích | Không còn active flow |
-| Recursion hoặc nested entry `P` | Phân biệt `cflowbelow` với phủ định đơn giản |
-| Gọi method đồng bộ có exception | Scope được kết thúc đúng khi stack unwinds |
-| Async task trên executor | Không giả định cflow tự lan theo task |
-| Method overload hoặc thư viện chưa weave | Hiểu rõ coverage |
-| Có cache/retry/transaction advice khác | Đúng số lần join point xuất hiện và thứ tự advice |
-| Tải nhiều thread | Counters/log correlation không bị trộn ngữ cảnh |
-| Thay đổi config weaving | Test báo lỗi nếu aspect không còn active |
+| Entry `P` starts then child method runs on same thread | Dynamic pointcut works properly |
+| Child method called from a different entry | No false positives |
+| Target method called after entry returns | Flow is no longer active |
+| Recursion or nested entry `P` | Distinguish `cflowbelow` from simple negation |
+| Synchronous call throwing an exception | Scope ends properly as stack unwinds |
+| Async task on executor | Do not assume `cflow` automatically follows the task |
+| Method overloads or unwoven libraries | Understand coverage clearly |
+| Other cache/retry/transaction advice present | Exact join point counts and advice ordering |
+| Multi-threaded load | Counters/log correlation do not mix contexts |
+| Weaving config changes | Tests fail if the aspect stops being active |
 
-Nếu đo bằng counter shared giữa nhiều thread, cần cấu trúc đồng bộ/atomic thích hợp; các trường `static int` trong demo chỉ dành cho trường hợp đơn luồng xác định. Trên production, các chỉ số còn cần tên operation và key correlation để không ghép sai những control flow cùng chạy.
+When measuring with counters shared across multiple threads, appropriate synchronization/atomic structures are required; `static int` fields in the demo are strictly for deterministic single-threaded cases. In production, metrics also need operation names and correlation keys so concurrent control flows are not conflated.
 
-## 18. Khi nào nên dùng `cflow` và khi nào không?
+## 18. When to Use `cflow` and When Not To
 
-**Nên cân nhắc** khi concern phụ thuộc một ngữ cảnh lời gọi đồng bộ, chẳng hạn:
+**Consider using it** when a concern depends on a synchronous calling context, such as:
 
-- Đánh dấu log/metrics của những method con chỉ khi được gọi từ một nghiệp vụ cụ thể.
-- Thêm profiling chuyên sâu cho các operation phát sinh trong một workflow.
-- Gắn thông tin từ entry method đến advice chạy ở method con (nếu chính sách cho phép).
-- Phân biệt cùng một method được gọi từ nhiều use-case bằng dynamic call stack.
-- Dùng `cflowbelow` khi muốn áp policy **chỉ cho phần bên trong**, tránh advice áp lên chính entry.
+- Tagging logs/metrics of child methods only when invoked from a specific business operation.
+- Adding deep profiling for operations occurring within a workflow.
+- Passing info from an entry method to advice running on child methods (if policy allows).
+- Distinguishing the same method called from multiple use cases by dynamic call stack.
+- Using `cflowbelow` when enforcing a policy **only on inner parts**, avoiding applying advice to the entry itself.
 
-**Không nên dùng làm lời giải duy nhất** nếu mục tiêu là:
+**Do not use it as the sole solution** when the goal is:
 
-- Bảo vệ một resource bắt buộc được kiểm tra với **mọi** entry path.
-- Theo dõi xuyên thread, process, HTTP, message broker hoặc các continuation dài sau method return.
-- Xây transaction phân tán hoặc bảo đảm rollback/commit xuyên nhiều tài nguyên.
-- Thay thế truyền ngữ cảnh được quản lý rõ ràng cho danh tính người dùng, tenant hoặc correlation ID trong tác vụ nền.
-- Chọn một tập method cố định chỉ dựa trên tên/type/annotation: pointcut tĩnh có thể đơn giản hơn.
+- Protecting a resource that must be checked on **every** entry path.
+- Tracking across threads, processes, HTTP, message brokers, or long continuations after method return.
+- Building distributed transactions or guaranteeing rollback/commit across multiple resources.
+- Replacing explicitly managed context propagation for user identity, tenant, or correlation ID in background tasks.
+- Selecting a fixed set of methods based solely on name/type/annotation: static pointcuts may be simpler.
 
-**Nguyên tắc lựa chọn:** nếu câu hỏi là “join point thuộc type/method nào?” thì dùng pointcut chữ ký/lexical. Nếu câu hỏi là “join point này **đang xảy ra trong quá trình chạy do method X khởi phát** hay không?” thì `cflow` hoặc `cflowbelow` mới phù hợp.
+**Selection principle:** if the question is "which type/method does the join point belong to?", use signature/lexical pointcuts. If the question is "is this join point **occurring during execution initiated by method X**?", then `cflow` or `cflowbelow` fits.
 
-## 19. Checklist tự đánh giá
+## 19. Self-Assessment Checklist
 
-Trước khi dùng `cflow`/`cflowbelow`, hãy trả lời:
+Before using `cflow`/`cflowbelow`, answer:
 
-1. Entry `P` chọn đúng **call** hay **execution** join point?
-2. Advice có cần khớp **chính entry** không? Nếu cần chọn `cflow`; nếu không, cân nhắc `cflowbelow`.
-3. Tập join point đích đã giới hạn bằng `execution/call/within` phù hợp chưa?
-4. Có recursion hoặc nhiều entry `P` lồng nhau không?
-5. Method đích có được gọi ngoài flow đó hay sau khi entry đã return không?
-6. Có tác vụ async, thread switch hoặc callback làm thay đổi dynamic scope không?
-7. Cơ chế weaving đã instrument đúng các class và join point chưa?
-8. Có advice nào trước đó có thể bỏ `proceed()`, retry hoặc đổi outcome không?
-9. Nếu dùng để kiểm soát quyền/giao dịch, có enforcement/resource transaction thực ngoài điều kiện cflow không?
-10. Đã thử trường hợp âm tính **không nằm trong flow** và trường hợp **nằm dưới entry** chưa?
-11. Runtime overhead và log/metric cardinality có được đo đúng trên workload không?
-12. Đã phân biệt rõ lexical scope và dynamic control-flow scope trong tài liệu/bài kiểm thử chưa?
+1. Does entry `P` select the right **call** or **execution** join point?
+2. Should advice match the **entry itself**? If yes, choose `cflow`; if not, consider `cflowbelow`.
+3. Is the target join point set properly constrained with `execution/call/within`?
+4. Is there recursion or multiple nested entries `P`?
+5. Can the target method be called outside that flow or after the entry returns?
+6. Are there async tasks, thread switches, or callbacks altering the dynamic scope?
+7. Has the weaving mechanism instrumented the right classes and join points?
+8. Could any preceding advice skip `proceed()`, retry, or alter outcomes?
+9. If used for authorization/transactions, is there real enforcement/resource transaction outside the `cflow` condition?
+10. Have negative cases **outside the flow** and cases **below the entry** been tested?
+11. Are runtime overhead and log/metric cardinality measured accurately under workload?
+12. Are lexical scope and dynamic control-flow scope clearly distinguished in docs/tests?
 
-## 20. Tổng kết
+## 20. Summary
 
-`cflow(P)` và `cflowbelow(P)` thể hiện năng lực lựa chọn join point theo **luồng điều khiển động** của AspectJ. `cflow` tính cả join point khởi đầu do `P` chọn; `cflowbelow` chọn các join point xảy ra ở **bên dưới** entry đó. Khi kết hợp với `execution(...)` hoặc `call(...)`, chúng giúp áp advice có điều kiện theo cách một operation được đi tới, thay vì chỉ dựa vào tên method.
+`cflow(P)` and `cflowbelow(P)` showcase AspectJ's power to select join points based on **dynamic control flow**. `cflow` includes the opening join point selected by `P`; `cflowbelow` selects join points occurring **below** that entry. Combined with `execution(...)` or `call(...)`, they let you apply advice conditionally on how an operation was reached, rather than relying on method names alone.
 
-Ba giới hạn cần nhớ: **(1)** dynamic flow không phải lexical call graph; **(2)** đệ quy/lồng nhau làm `cflowbelow` khác phép phủ định đơn giản của `P`; **(3)** không tự truyền context qua luồng bất đồng bộ hoặc thay thế cơ chế bảo mật/giao dịch thực. Dùng hai pointcut này đúng lúc sẽ minh họa rất rõ điểm mạnh của AOP: tách chính sách xuyên suốt theo **bối cảnh đang thực thi**, với ngữ nghĩa và phạm vi được xác định cụ thể.
+Three limitations to remember: **(1)** dynamic flow is not a lexical call graph; **(2)** recursion/nesting makes `cflowbelow` different from simple negation of `P`; **(3)** they neither propagate context across asynchronous threads automatically nor replace real security/transaction mechanisms. Used at the right time, these two pointcuts clearly illustrate AOP's strength: separating cross-cutting policies according to **active execution context**, with well-defined semantics and scope.

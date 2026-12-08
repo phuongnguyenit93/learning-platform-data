@@ -1,304 +1,304 @@
-# Xác định quyền chấp nhận rủi ro và quyền quyết định phát hành
+# Defining Risk Acceptance Authority and Release Decision Authority
 
-Một sản phẩm có thể hoàn thành phần lớn kiểm thử nhưng vẫn còn lỗi, khoảng trống bằng chứng hoặc giới hạn vận hành. Khi đó, câu hỏi không chỉ là “còn rủi ro nào?” mà còn là “ai có quyền quyết định rủi ro đó có thể được chấp nhận, trong phạm vi nào và ai được phép cho phát hành?”. Nếu quyền quyết định không rõ, nhóm có thể tiếp tục phát hành dựa trên đồng thuận miệng, trì hoãn vô thời hạn vì không ai dám quyết định, hoặc để người không chịu trách nhiệm về hậu quả tự chấp nhận rủi ro.
+A product may complete most of its testing yet still have open defects, evidence gaps, or operational limitations. At that point, the question is not only "what risks remain?" but also "who has authority to decide whether that risk can be accepted, within what scope, and who is permitted to authorize release?". When decision authority is unclear, teams may proceed to release on verbal consensus, stall indefinitely because no one dares decide, or let someone unanswerable for consequences unilaterally accept risk.
 
-Quản trị chất lượng cần phân định rõ **chủ sở hữu rủi ro**, **người đánh giá và cung cấp bằng chứng**, **người phê duyệt chấp nhận rủi ro**, và **người có quyền quyết định phát hành**. Các vai trò này có thể thuộc cùng một người trong dự án nhỏ, nhưng trách nhiệm và giới hạn thẩm quyền vẫn phải được ghi nhận. Quyền quyết định phải phù hợp với mức độ tác động, chính sách, nghĩa vụ pháp lý/hợp đồng và phạm vi phát hành.
+Quality governance must clearly distinguish the **risk owner**, **evaluators and evidence providers**, **risk acceptance approver**, and **release authority**. On small projects these roles may sit with the same person, yet responsibilities and authority boundaries must still be recorded. Decision authority must align with impact severity, policy, legal/contractual obligations, and release scope.
 
-## 1. Phân biệt chấp nhận rủi ro với quyết định phát hành
+## 1. Distinguishing Risk Acceptance from Release Decisions
 
-**Chấp nhận rủi ro** là quyết định có chủ đích rằng một rủi ro còn lại được phép tồn tại trong những điều kiện xác định. Người chấp nhận phải hiểu khả năng xảy ra, tác động, nhóm bị ảnh hưởng, biện pháp kiểm soát và giới hạn của bằng chứng.
+**Risk acceptance** is an intentional decision that a residual risk is permitted to exist under defined conditions. The acceptor must understand likelihood, impact, affected groups, controls, and evidence limitations.
 
-**Quyết định phát hành** là quyết định cho phép một phiên bản hoặc phạm vi sản phẩm được triển khai, mở cho người dùng hoặc chuyển sang giai đoạn vận hành. Quyết định này tổng hợp nhiều yếu tố: kết quả kiểm thử, rủi ro còn lại, mức sẵn sàng vận hành, bảo mật, tuân thủ, hỗ trợ, kế hoạch rollback và các phê duyệt bắt buộc.
+**Release decision** is the decision authorizing a version or product scope to be deployed, opened to users, or moved into operations. This decision synthesizes multiple factors: test results, residual risks, operational readiness, security, compliance, support, rollback plans, and mandatory approvals.
 
-Hai quyết định có liên quan nhưng không đồng nhất:
+These two decisions are related yet distinct:
 
-- Một người có thẩm quyền chấp nhận một rủi ro cụ thể chưa chắc có quyền cho phép phát hành toàn bộ sản phẩm.
-- Người quyết định phát hành không được mặc nhiên chấp nhận thay mọi rủi ro thuộc quyền của chủ sở hữu dữ liệu, bảo mật, pháp lý hoặc vận hành.
-- Một phiên bản có thể đáp ứng tiêu chí kỹ thuật nhưng vẫn chưa được phép phát hành vì thiếu phê duyệt bắt buộc hoặc chưa sẵn sàng hỗ trợ.
-- Một rủi ro có thể được chấp nhận trong phạm vi thử nghiệm nội bộ nhưng không được chấp nhận khi mở rộng ra toàn bộ người dùng.
+- Someone authorized to accept a specific risk does not necessarily hold authority to release the entire product.
+- The release authority cannot implicitly accept all risks belonging to data, security, legal, or operations owners.
+- A version may meet technical criteria yet remain blocked from release due to missing mandatory approvals or support unreadiness.
+- A risk may be accepted for internal pilot testing yet rejected when expanding to all users.
 
-Ví dụ: chủ sản phẩm có thể chấp nhận việc một báo cáo ít dùng chưa hỗ trợ trình duyệt cũ trong đợt phát hành giới hạn. Nhưng chủ sản phẩm không thể tự miễn trừ yêu cầu bảo vệ dữ liệu hoặc phê duyệt bảo mật thuộc thẩm quyền của tổ chức.
+Example: a product owner may accept that a rarely used report does not yet support an older browser during a limited release. However, the product owner cannot unilaterally waive data protection requirements or security approvals belonging to organizational authorities.
 
-## 2. Các khái niệm cần thống nhất
+## 2. Concepts to Align On
 
-| Khái niệm | Ý nghĩa | Câu hỏi chính |
-| --- | --- | --- |
-| Rủi ro (risk) | Khả năng xảy ra sự kiện không mong muốn và hậu quả của nó | Điều gì có thể xảy ra và ảnh hưởng ra sao? |
-| Rủi ro vốn có (inherent risk) | Rủi ro trước khi áp dụng biện pháp kiểm soát | Nếu chưa có kiểm soát, mức phơi lộ là gì? |
-| Rủi ro còn lại (residual risk) | Rủi ro vẫn tồn tại sau kiểm soát | Sau các biện pháp hiện tại, điều gì vẫn có thể xảy ra? |
-| Khẩu vị rủi ro (risk appetite) | Mức độ rủi ro tổ chức sẵn sàng theo đuổi hoặc chấp nhận để đạt mục tiêu | Tổ chức sẵn sàng chịu mức rủi ro nào? |
-| Ngưỡng chấp nhận (risk tolerance) | Giới hạn cụ thể cho một loại rủi ro hoặc phạm vi | Khi nào phải giảm thiểu, chuyển cấp hoặc dừng? |
-| Chủ sở hữu rủi ro (risk owner) | Người chịu trách nhiệm theo dõi và quản lý một rủi ro | Ai bảo đảm rủi ro được xử lý và rà soát? |
-| Người chấp nhận rủi ro | Người có thẩm quyền phê duyệt việc giữ rủi ro còn lại | Ai có quyền nói rằng rủi ro này được phép tồn tại? |
-| Người quyết định phát hành (release authority) | Người hoặc cơ quan có quyền cho phép phát hành theo quy trình | Ai có quyền cho phép phiên bản đi tiếp? |
+| Concept | Meaning | Primary Question |
+|---|---|---|
+| Risk | Likelihood of an unwanted event and its consequences | What could happen and what is the impact? |
+| Inherent risk | Risk before applying control measures | Without controls, what is the exposure? |
+| Residual risk | Risk remaining after controls | Given current measures, what can still happen? |
+| Risk appetite | Level of risk an organization is willing to pursue or accept to achieve goals | What risk level is the organization willing to bear? |
+| Risk tolerance | Specific limit for a risk type or scope | When must we mitigate, escalate, or stop? |
+| Risk owner | Person accountable for tracking and managing a risk | Who ensures the risk is addressed and reviewed? |
+| Risk acceptor | Person authorized to approve retaining residual risk | Who holds authority to say this risk may exist? |
+| Release authority | Person or body authorized to permit release per process | Who holds authority to let the version proceed? |
 
-Khẩu vị rủi ro thường được xác định ở cấp tổ chức hoặc lĩnh vực. Ngưỡng chấp nhận chuyển định hướng đó thành giới hạn có thể áp dụng cho loại rủi ro, sản phẩm hoặc quyết định cụ thể. Không nên tự tạo ngưỡng riêng cho một lần phát hành nếu ngưỡng đó mâu thuẫn với chính sách đã được phê duyệt.
+Risk appetite is typically defined at the organizational or domain level. Risk tolerance turns that direction into actionable limits for specific risk types, products, or decisions. Do not invent custom thresholds for a single release if they conflict with approved policies.
 
-## 3. Vì sao phải xác định quyền quyết định từ sớm?
+## 3. Why Define Decision Authority Early?
 
-Nếu chỉ xác định người phê duyệt khi đã đến ngày phát hành, nhóm có thể phát hiện quá muộn rằng người có mặt trong cuộc họp không đủ thẩm quyền. Điều này tạo áp lực thời hạn và khuyến khích chấp nhận ngoại lệ thiếu căn cứ.
+If approvers are identified only on release day, teams may discover too late that people in the room lack sufficient authority. This creates deadline pressure and encourages unsubstantiated exceptions.
 
-Phân định quyền từ giai đoạn lập kế hoạch giúp:
+Defining authority during planning helps:
 
-- Biết ai cần tham gia đánh giá rủi ro và ai có quyền quyết định cuối cùng.
-- Xác định tiêu chí bắt buộc phải đạt trước khi bắt đầu phát triển hoặc trước release.
-- Dự kiến thời gian xin phê duyệt cho rủi ro cao hoặc phụ thuộc bên ngoài.
-- Tránh việc nhóm kiểm thử bị yêu cầu tự “approve” rủi ro mà họ chỉ có trách nhiệm cung cấp bằng chứng.
-- Bảo đảm người chịu tác động và người có trách nhiệm nghiệp vụ được tham gia.
-- Tạo đường chuyển cấp khi các nhóm không thống nhất hoặc rủi ro vượt thẩm quyền.
+- Know who must participate in risk reviews and who makes final decisions.
+- Identify mandatory criteria to satisfy before development or release.
+- Budget lead time for approvals on high risks or external dependencies.
+- Prevent testing teams from being asked to "approve" risks when they are only responsible for providing evidence.
+- Ensure affected parties and business owners participate.
+- Establish escalation paths when teams disagree or risks exceed authority.
 
-Quyền quyết định nên được ghi trong kế hoạch chất lượng, quy trình release, ma trận thẩm quyền hoặc tài liệu quản trị dự án được tổ chức công nhận. Không nên chỉ dựa vào thói quen hoặc chức danh không gắn với phạm vi trách nhiệm.
+Decision authority should be documented in quality plans, release processes, authority matrices, or recognized project governance documents. Never rely purely on habit or job titles disconnected from accountability boundaries.
 
-## 4. Các vai trò trong quyết định rủi ro và phát hành
+## 4. Roles in Risk and Release Decisions
 
-### Chủ sở hữu rủi ro
+### Risk Owner
 
-Chủ sở hữu rủi ro chịu trách nhiệm về việc hiểu, theo dõi và điều phối xử lý một rủi ro cụ thể. Họ thường:
+The risk owner is accountable for understanding, tracking, and coordinating the handling of a specific risk. They typically:
 
-- Mô tả rủi ro, nguyên nhân, tác động và phạm vi phơi lộ.
-- Đề xuất biện pháp giảm thiểu và chỉ số theo dõi.
-- Xác định hành động, người thực hiện và thời hạn.
-- Theo dõi rủi ro còn lại và thông báo khi điều kiện thay đổi.
-- Đề xuất chấp nhận, giảm thiểu, chuyển giao hoặc tránh rủi ro.
+- Describe the risk, root cause, impact, and exposure scope.
+- Propose mitigation measures and monitoring metrics.
+- Define actions, assignees, and deadlines.
+- Monitor residual risk and notify when conditions change.
+- Propose accepting, mitigating, transferring, or avoiding the risk.
 
-Chủ sở hữu rủi ro không tự động có quyền chấp nhận rủi ro. Ví dụ, trưởng nhóm phát triển có thể sở hữu rủi ro về lỗi hiệu năng của dịch vụ, nhưng mức độ rủi ro có thể vượt giới hạn mà vai trò đó được phép chấp nhận.
+A risk owner does not automatically hold authority to accept the risk. For example, a dev lead may own a service performance risk, yet the risk severity may exceed what that role is authorized to accept.
 
-### Người đánh giá và cung cấp bằng chứng
+### Evaluators and Evidence Providers
 
-Nhóm kiểm thử, kỹ thuật, bảo mật, vận hành và nghiệp vụ cung cấp bằng chứng trong phạm vi chuyên môn:
+Testing, engineering, security, operations, and business teams provide evidence within their domains:
 
-- Kiểm thử báo cáo kết quả, phạm vi, điều kiện, lỗi và khoảng trống bằng chứng.
-- Phát triển giải thích thay đổi, nguyên nhân kỹ thuật, mức độ ảnh hưởng và khả năng sửa.
-- Bảo mật đánh giá mối đe dọa, lỗ hổng và biện pháp kiểm soát.
-- Vận hành đánh giá giám sát, backup, rollback, hỗ trợ và năng lực xử lý sự cố.
-- Chủ sản phẩm hoặc nghiệp vụ đánh giá tác động tới người dùng và mục tiêu kinh doanh.
+- Testing reports results, scope, conditions, defects, and evidence gaps.
+- Engineering explains changes, technical root causes, impact level, and fix feasibility.
+- Security assesses threats, vulnerabilities, and controls.
+- Operations evaluates monitoring, backups, rollback, support, and incident capacity.
+- Product or business owners assess user impact and business goals.
 
-Người cung cấp bằng chứng phải trình bày cả kết quả không thuận lợi và giới hạn của phép đo. Họ không nên điều chỉnh hoặc bỏ qua kết quả để làm quyết định dễ được thông qua.
+Evidence providers must present unfavorable results and measurement limitations alongside passes. They must never alter or omit results to ease decision passage.
 
-### Người chấp nhận rủi ro
+### Risk Acceptor
 
-Người chấp nhận rủi ro phải có thẩm quyền tương ứng với loại và mức độ rủi ro. Họ cần:
+The risk acceptor must hold authority matching the risk type and severity. They need to:
 
-- Hiểu rủi ro còn lại và những giả định chưa được xác minh.
-- Xác nhận rủi ro nằm trong giới hạn được phép chấp nhận.
-- Phê duyệt phạm vi, thời hạn, biện pháp kiểm soát và điều kiện dừng.
-- Bảo đảm có chủ sở hữu và nguồn lực cho các hành động còn lại.
-- Xem xét lại quyết định khi có sự cố hoặc bằng chứng mới.
+- Understand residual risk and unverified assumptions.
+- Confirm the risk sits within permissible acceptance limits.
+- Approve scope, duration, control measures, and stop conditions.
+- Ensure owners and resources exist for remaining actions.
+- Re-evaluate decisions when incidents or new evidence arise.
 
-Không nên chấp nhận rủi ro chỉ vì thời hạn phát hành, chi phí đã đầu tư hoặc mong muốn giữ cam kết. Những yếu tố này có thể ảnh hưởng lựa chọn kinh doanh nhưng không thay thế đánh giá tác động và giới hạn thẩm quyền.
+Never accept risk merely due to release deadlines, sunk costs, or desire to hit commitments. Those factors influence business choices yet do not override impact assessment and authority boundaries.
 
-### Người quyết định phát hành
+### Release Authority
 
-Release authority có quyền quyết định phiên bản có được triển khai theo phạm vi đề xuất hay không. Vai trò này thường xem xét:
+The release authority decides whether a version may deploy under the proposed scope. This role typically checks:
 
-- Các cổng chất lượng bắt buộc đã đạt hay chưa.
-- Những rủi ro còn lại đã được người đúng thẩm quyền chấp nhận hay chưa.
-- Các điều kiện trước phát hành đã hoàn tất hay chưa.
-- Kế hoạch triển khai, giám sát, hỗ trợ và rollback có khả thi không.
-- Có sự cố, thay đổi hoặc thông tin mới làm mất hiệu lực phê duyệt trước đó không.
+- Whether mandatory quality gates passed.
+- Whether residual risks were accepted by proper authorities.
+- Whether pre-release conditions are complete.
+- Whether deployment, monitoring, support, and rollback plans are viable.
+- Whether incidents, changes, or new information invalidate prior approvals.
 
-Release authority có thể là một cá nhân, hội đồng release hoặc vai trò được ủy quyền theo quy trình. Cần ghi rõ phạm vi ủy quyền và người thay thế khi người có thẩm quyền vắng mặt.
+Release authority may be an individual, a release board, or a delegated role per process. Explicitly record delegation limits and backups when primary authorities are absent.
 
-### Các vai trò kiểm soát độc lập
+### Independent Control Roles
 
-Trong những lĩnh vực như bảo mật, quyền riêng tư, pháp lý, an toàn hoặc quản lý dữ liệu, tổ chức có thể yêu cầu phê duyệt chuyên môn riêng. Các phê duyệt này có thể là điều kiện bắt buộc và không thể bị thay thế bằng quyết định kinh doanh thông thường.
+In areas such as security, privacy, legal, safety, or data governance, organizations may require separate specialist approvals. These approvals may be mandatory conditions that ordinary business decisions cannot override.
 
-## 5. Xây dựng ma trận quyền quyết định
+## 5. Building a Decision Authority Matrix
 
-Ma trận quyền quyết định nêu ai đề xuất, ai cung cấp ý kiến, ai phê duyệt và ai chịu trách nhiệm thực hiện. Có thể dùng RACI hoặc ma trận thẩm quyền riêng.
+A decision authority matrix clarifies who proposes, advises, approves, and executes. RACI or a dedicated authority matrix can be used.
 
-Trong RACI:
+In RACI:
 
-- **R (Responsible):** người trực tiếp thực hiện công việc.
-- **A (Accountable):** người chịu trách nhiệm cuối cùng cho kết quả hoặc quyết định; nên có một A rõ ràng cho mỗi quyết định.
-- **C (Consulted):** bên cần được tham vấn trước quyết định.
-- **I (Informed):** bên cần được thông báo.
+- **R (Responsible):** person directly performing the work.
+- **A (Accountable):** person ultimately accountable for the outcome or decision; there should be one clear A per decision.
+- **C (Consulted):** parties consulted before deciding.
+- **I (Informed):** parties notified.
 
-Ví dụ ma trận minh họa:
+Illustrative matrix example:
 
-| Hoạt động | Chủ sản phẩm | QA/Test lead | Chủ sở hữu rủi ro kỹ thuật | Security/Privacy | Vận hành | Release authority |
-| --- | --- | --- | --- | --- | --- | --- |
-| Xác định tiêu chí chấp nhận | A/R | C | C | C | C | I |
-| Thu thập kết quả kiểm thử | I | A/R | C | C | C | I |
-| Đánh giá rủi ro kỹ thuật | C | C | A/R | C | C | I |
-| Đánh giá rủi ro bảo mật | I | C | C | A/R | C | I |
-| Đánh giá mức sẵn sàng vận hành | C | C | C | C | A/R | I |
-| Chấp nhận rủi ro nghiệp vụ trong thẩm quyền | A/R hoặc người được ủy quyền | C | C | C | C | I |
-| Chấp nhận rủi ro kỹ thuật trong thẩm quyền | C | C | A/R hoặc người được ủy quyền | C | C | I |
-| Quyết định phát hành | C | C | C | C | C | A/R |
+| Activity | Product Owner | QA / Test Lead | Technical Risk Owner | Security / Privacy | Operations | Release Authority |
+|---|---|---|---|---|---|---|
+| Define acceptance criteria | A/R | C | C | C | C | I |
+| Collect test results | I | A/R | C | C | C | I |
+| Assess technical risk | C | C | A/R | C | C | I |
+| Assess security risk | I | C | C | A/R | C | I |
+| Assess operational readiness | C | C | C | C | A/R | I |
+| Accept business risk within authority | A/R or delegate | C | C | C | C | I |
+| Accept technical risk within authority | C | C | A/R or delegate | C | C | I |
+| Release decision | C | C | C | C | C | A/R |
 
-Ma trận này chỉ minh họa. Tổ chức phải điều chỉnh theo cấu trúc, chính sách và thẩm quyền thực tế. Không nên gán A cho nhiều vai trò trong cùng một quyết định nếu điều đó làm mờ trách nhiệm cuối cùng. Nếu cần nhiều phê duyệt bắt buộc, hãy biểu diễn chúng thành các điều kiện độc lập trước khi release authority ra quyết định.
+This matrix is illustrative only. Organizations must adapt it to real structures, policies, and authorities. Avoid assigning A to multiple roles on one decision if it blurs ultimate accountability. Where multiple mandatory sign-offs are needed, represent them as independent prerequisites before the release authority decides.
 
-## 6. Quyền quyết định phải gắn với mức độ rủi ro
+## 6. Tying Decision Authority to Risk Level
 
-Không phải mọi rủi ro đều cần cùng cấp phê duyệt. Có thể thiết lập các cấp thẩm quyền dựa trên mức độ tác động, khả năng xảy ra, phạm vi người dùng, tính nhạy cảm và nghĩa vụ bắt buộc.
+Not all risks need the same approval tier. Authority tiers can be set based on impact, likelihood, user scope, sensitivity, and mandatory obligations.
 
-Ví dụ mô hình phân cấp:
+Illustrative tiering model:
 
-| Mức rủi ro | Ví dụ | Quyền quyết định có thể áp dụng |
-| --- | --- | --- |
-| Thấp | Sai lệch nhỏ về hiển thị, có cách khắc phục ngay và không ảnh hưởng dữ liệu hoặc giao dịch | Chủ sản phẩm hoặc quản lý được ủy quyền, theo chính sách |
-| Trung bình | Một chức năng phụ có giới hạn, có workaround và giám sát rõ | Chủ sở hữu nghiệp vụ cùng chủ sở hữu kỹ thuật hoặc cấp quản lý được chỉ định |
-| Cao | Ảnh hưởng nhiều người dùng, giao dịch, dữ liệu hoặc hoạt động vận hành trọng yếu | Cấp quản lý có thẩm quyền rủi ro; cần ý kiến chuyên môn bắt buộc liên quan |
-| Rất cao/không được phép ngoại lệ | Nguy cơ vi phạm pháp luật, nghĩa vụ bắt buộc, mất an toàn nghiêm trọng hoặc vi phạm chính sách không thể miễn trừ | Không được chấp nhận bằng cơ chế ngoại lệ thông thường; phải xử lý theo quy trình chuyên biệt hoặc dừng phát hành |
+| Risk Level | Example | Applicable Decision Authority |
+|---|---|---|
+| Low | Minor display deviation, immediately fixable with no data or transaction impact | Product owner or delegated manager, per policy |
+| Medium | Secondary feature limitation with clear workaround and monitoring | Business owner together with technical owner or designated manager |
+| High | Affects many users, transactions, data, or critical operations | Management tier with risk authority; mandatory specialist input required |
+| Very High / Non-waivable | Risk of breaking laws, mandatory duties, severe safety loss, or non-waivable policy breaches | Cannot be accepted via standard exception process; must follow specialist process or halt release |
 
-Ngưỡng cụ thể phải được tổ chức xác định. Không nên dùng bảng này như một quy định phổ quát hoặc tự gán mức rủi ro chỉ bằng một điểm số.
+Specific thresholds must be defined by the organization. Do not treat this table as a universal rule or assign risk levels solely by a single score.
 
-### Xem xét tác động và quyền sở hữu
+### Considering Impact and Ownership
 
-Người có thẩm quyền cần đủ gần với hậu quả của quyết định và có khả năng cấp nguồn lực để quản lý nó. Rủi ro về dữ liệu khách hàng có thể cần chủ sở hữu dữ liệu và privacy officer; rủi ro về khả năng phục hồi dịch vụ có thể cần service owner và người chịu trách nhiệm vận hành; rủi ro về trải nghiệm hoặc phạm vi tính năng có thể thuộc chủ sản phẩm.
+Authorized decision makers should sit close enough to decision consequences and be able to allocate resources to manage them. Customer data risks may need the data owner and privacy officer; service recoverability risks may need the service owner and operations lead; user experience or feature scope risks may belong to the product owner.
 
-Việc một người có ngân sách hoặc quyền điều phối dự án không tự động trao cho họ thẩm quyền chấp nhận mọi loại rủi ro.
+Controlling budget or project coordination does not automatically grant authority to accept every type of risk.
 
-## 7. Phân biệt rủi ro có thể chấp nhận và điều kiện bắt buộc
+## 7. Distinguishing Acceptable Risks from Mandatory Conditions
 
-Một số tiêu chí chất lượng là mục tiêu có thể cân nhắc theo mức rủi ro; một số khác là điều kiện bắt buộc theo luật, hợp đồng, chính sách hoặc kiến trúc kiểm soát. Nhóm cần phân biệt trước khi đề xuất ngoại lệ.
+Some quality criteria are targets open to risk-based trade-offs; others are mandatory conditions driven by law, contracts, policies, or control architecture. Teams must separate these before proposing exceptions.
 
-Ví dụ về điều kiện có thể cần phê duyệt theo khẩu vị rủi ro:
+Examples of conditions potentially eligible for risk-appetite approval:
 
-- Một báo cáo ít sử dụng chưa hỗ trợ một phiên bản trình duyệt cũ, trong khi nhóm người dùng đó có phương án thay thế.
-- Một chỉ số hiệu năng ở chức năng phụ gần ngưỡng, với phạm vi triển khai giới hạn và giám sát.
-- Một tài liệu vận hành chưa hoàn chỉnh nhưng có quy trình tạm thời được kiểm soát trong thời gian ngắn.
+- A rarely used report lacks support for an old browser version while affected users have an alternative.
+- A secondary feature's performance metric sits near threshold under limited rollout scope and monitoring.
+- Operational docs remain incomplete while a controlled short-term interim procedure exists.
 
-Ví dụ về điều kiện có thể không được miễn trừ theo quy trình thông thường:
+Examples of conditions typically non-waivable through routine processes:
 
-- Nghĩa vụ bảo vệ dữ liệu hoặc hạn chế xử lý dữ liệu không có căn cứ.
-- Lỗ hổng hoặc hành vi vi phạm chính sách bảo mật bắt buộc.
-- Thiếu phê duyệt pháp lý, hợp đồng hoặc an toàn được yêu cầu.
-- Mất khả năng bảo vệ dữ liệu quan trọng hoặc không có phương án phục hồi tối thiểu theo chính sách.
+- Data protection obligations or ungrounded data processing restrictions.
+- Vulnerabilities or behaviors violating mandatory security policies.
+- Missing required legal, contractual, or safety approvals.
+- Loss of protection over critical data or lacking minimum recovery plans per policy.
 
-Chỉ bộ phận có thẩm quyền theo quy định mới có thể xác định một yêu cầu có được phép ngoại lệ hay không. Người quyết định phát hành không nên tự diễn giải rằng mọi tiêu chí đều có thể được chấp nhận có điều kiện.
+Only bodies authorized under regulations can determine whether a requirement is eligible for exception. Release authorities must not assume every criterion can be conditionally accepted.
 
-## 8. Xác định khẩu vị rủi ro, ngưỡng và giới hạn ủy quyền
+## 8. Defining Risk Appetite, Thresholds, and Delegation Limits
 
-Để tránh quyết định tùy tiện, tổ chức cần xác định trước:
+To prevent arbitrary decisions, organizations should define beforehand:
 
-- Loại rủi ro được phép chấp nhận và loại rủi ro không được miễn trừ.
-- Mức tác động hoặc phạm vi tối đa mà từng cấp vai trò được phép chấp nhận.
-- Thời hạn tối đa cho ngoại lệ tạm thời.
-- Các biện pháp kiểm soát tối thiểu phải có.
-- Điều kiện bắt buộc phải chuyển cấp.
-- Người thay thế hoặc quy trình khẩn cấp khi người phê duyệt chính vắng mặt.
+- Which risk types may be accepted and which cannot be waived.
+- Maximum impact or scope each role tier may accept.
+- Maximum duration for temporary exceptions.
+- Minimum control measures required.
+- Conditions mandating escalation.
+- Backups or emergency processes when primary approvers are unavailable.
 
-Giới hạn ủy quyền có thể dựa trên nhiều chiều: mức độ nghiêm trọng, số người dùng, giá trị giao dịch, loại dữ liệu, khu vực triển khai, thời gian tồn tại và khả năng rollback.
+Delegation limits can span multiple dimensions: severity, user count, transaction value, data classification, deployment region, lifespan, and rollback capability.
 
-Ví dụ: quản lý sản phẩm được phép chấp nhận một sai lệch hiển thị mức thấp cho nhóm nội bộ trong tối đa 14 ngày. Rủi ro về giao dịch tiền tệ hoặc dữ liệu cá nhân phải được chuyển tới vai trò cấp cao hơn và có phê duyệt chuyên môn liên quan. Các con số và loại rủi ro chỉ có hiệu lực nếu được tổ chức chính thức thông qua.
+Example: a product manager may accept a low-severity UI deviation for an internal group for up to 14 days. Risks involving monetary transactions or personal data must escalate to higher roles with relevant specialist approvals. Exact figures and risk types only carry force when formally adopted by the organization.
 
-Không nên mở rộng ủy quyền bằng lời nói trong cuộc họp. Nếu cần thay đổi giới hạn, phải cập nhật quy định hoặc ghi nhận phê duyệt của cấp có thẩm quyền.
+Do not expand delegation verbally during meetings. If limits need changing, update the policy or record approval from the authorizing tier.
 
-## 9. Quy trình quyết định chấp nhận rủi ro
+## 9. Risk Acceptance Decision Process
 
-Một hồ sơ rủi ro nên được xử lý theo các bước:
+A risk record should follow these steps:
 
-1. **Ghi nhận rủi ro:** mô tả sự kiện, nguyên nhân, hậu quả, phạm vi và điều kiện kích hoạt.
-2. **Xác định chủ sở hữu:** chỉ định người chịu trách nhiệm theo dõi và xử lý.
-3. **Thu thập bằng chứng:** kết quả kiểm thử, dữ liệu vận hành, phân tích bảo mật, giới hạn môi trường và lịch sử lỗi.
-4. **Đánh giá rủi ro còn lại:** xem xét khả năng, tác động, mức bất định và biện pháp kiểm soát.
-5. **Kiểm tra thẩm quyền:** xác định ai được phép chấp nhận loại rủi ro và mức độ đó.
-6. **Đề xuất phương án:** giảm thiểu, tránh, chuyển giao hoặc chấp nhận có điều kiện.
-7. **Tham vấn bên liên quan:** lấy ý kiến chuyên môn bắt buộc và người chịu tác động.
-8. **Ra quyết định:** phê duyệt, từ chối, yêu cầu thêm bằng chứng hoặc chuyển cấp.
-9. **Ghi điều kiện:** phạm vi, thời hạn, chủ sở hữu hành động, bằng chứng đóng và điều kiện dừng.
-10. **Theo dõi và rà soát:** đánh giá lại khi có thay đổi, sự cố hoặc hết hạn.
+1. **Log the risk:** describe event, root cause, consequences, scope, and triggers.
+2. **Assign owner:** designate who tracks and coordinates handling.
+3. **Collect evidence:** test results, operational data, security analysis, environment limits, and defect history.
+4. **Assess residual risk:** examine likelihood, impact, uncertainty, and controls.
+5. **Verify authority:** identify who is permitted to accept that risk type and level.
+6. **Propose options:** mitigate, avoid, transfer, or conditionally accept.
+7. **Consult stakeholders:** obtain mandatory specialist opinions and affected parties' input.
+8. **Decide:** approve, reject, request more evidence, or escalate.
+9. **Record conditions:** scope, expiration, action owner, closure evidence, and stop conditions.
+10. **Monitor and review:** re-evaluate upon changes, incidents, or expiration.
 
-Quyết định cần thể hiện rõ trạng thái: Accepted, Accepted with conditions, Rejected, Deferred hoặc Escalated. Trạng thái Deferred không có nghĩa rủi ro đã được chấp nhận; nó cho biết quyết định đang chờ bằng chứng hoặc cấp phê duyệt.
+Decisions should clearly state status: Accepted, Accepted with conditions, Rejected, Deferred, or Escalated. Deferred does not mean risk is accepted; it indicates the decision awaits evidence or approval.
 
-## 10. Quy trình ra quyết định phát hành
+## 10. Release Decision Process
 
-Quyết định phát hành cần được đưa ra sau khi các bằng chứng và phê duyệt bắt buộc đã sẵn sàng. Một quy trình tham khảo:
+Release decisions should occur after mandatory evidence and approvals are ready. A reference process:
 
-1. **Xác định phạm vi release:** phiên bản, tính năng, môi trường, nhóm người dùng và tỷ lệ rollout.
-2. **Tổng hợp bằng chứng chất lượng:** kết quả kiểm thử chức năng, hồi quy, phi chức năng, bảo mật, tương thích và các tiêu chí liên quan.
-3. **Tổng hợp rủi ro còn lại:** lỗi mở, test bị chặn, giới hạn môi trường, phụ thuộc và ngoại lệ.
-4. **Xác minh phê duyệt:** bảo đảm mỗi rủi ro được đúng người chấp nhận và các điều kiện bắt buộc đã được đáp ứng.
-5. **Đánh giá sẵn sàng vận hành:** giám sát, cảnh báo, runbook, hỗ trợ, backup, rollback và năng lực ứng phó.
-6. **Kiểm tra điều kiện release:** xác nhận không có cổng bắt buộc nào đang bị vi phạm hoặc bỏ qua trái phép.
-7. **Quyết định:** release, release có giới hạn, trì hoãn hoặc từ chối.
-8. **Thông báo và lưu hồ sơ:** ghi người quyết định, thời điểm, phạm vi, lý do và điều kiện.
-9. **Theo dõi sau release:** giám sát chỉ số, điều kiện dừng và thời điểm đánh giá tiếp.
+1. **Define release scope:** version, features, environments, user groups, and rollout percentage.
+2. **Aggregate quality evidence:** functional, regression, non-functional, security, compatibility, and related criteria results.
+3. **Aggregate residual risks:** open defects, blocked tests, environment limits, dependencies, and exceptions.
+4. **Verify approvals:** ensure each risk was accepted by the right person and mandatory conditions are met.
+5. **Assess operational readiness:** monitoring, alerts, runbooks, support, backups, rollback, and response capacity.
+6. **Check release gates:** confirm no mandatory gates are violated or improperly bypassed.
+7. **Decide:** release, limited release, defer, or reject.
+8. **Notify and archive:** record decision maker, timestamp, scope, rationale, and conditions.
+9. **Monitor post-release:** watch metrics, stop conditions, and next review timing.
 
-Release authority phải biết những rủi ro nào đã được chấp nhận, ai chấp nhận và trong giới hạn nào. Việc một ticket chuyển sang Done hoặc pipeline màu xanh không tự động tạo thành quyết định phát hành.
+The release authority must know which risks were accepted, by whom, and within what bounds. A ticket moving to Done or a green pipeline does not automatically constitute a release decision.
 
-## 11. Các lựa chọn quyết định phát hành
+## 11. Release Decision Options
 
-Không phải lúc nào quyết định cũng chỉ có “phát hành” hoặc “không phát hành”. Có thể có các lựa chọn:
+Decisions are not always binary "release" or "do not release". Options may include:
 
-| Quyết định | Khi nào cân nhắc | Điều kiện cần ghi |
-| --- | --- | --- |
-| Release | Cổng bắt buộc đạt, rủi ro còn lại trong giới hạn và vận hành sẵn sàng | Phiên bản, phạm vi, thời điểm và người quyết định |
-| Release có giới hạn | Có thể khoanh vùng người dùng, lưu lượng, tính năng hoặc khu vực | Giới hạn, giám sát, feature flag, điều kiện dừng và kế hoạch mở rộng |
-| Defer / trì hoãn | Thiếu bằng chứng, phê duyệt hoặc điều kiện vận hành | Khoảng trống, người xử lý, hạn và điều kiện đánh giá lại |
-| Reject / từ chối | Rủi ro vượt giới hạn hoặc điều kiện bắt buộc không đạt | Lý do, yêu cầu cần khắc phục và điều kiện xem xét lại |
-| Rollback / dừng rollout | Sau phát hành xuất hiện tín hiệu vượt ngưỡng hoặc kiểm soát thất bại | Người kích hoạt, ngưỡng, quy trình và thông báo |
+| Decision | When to Consider | Conditions to Record |
+|---|---|---|
+| Release | Mandatory gates pass, residual risks within limits, operations ready | Version, scope, timing, and decision maker |
+| Limited release | Can isolate users, traffic, features, or regions | Limits, monitoring, feature flags, stop conditions, expansion plan |
+| Defer | Missing evidence, approvals, or operational readiness | Gaps, assignee, deadline, and re-evaluation conditions |
+| Reject | Risk exceeds limits or mandatory conditions fail | Rationale, required fixes, and re-review conditions |
+| Rollback / halt rollout | Post-release signals exceed thresholds or controls fail | Triggerer, thresholds, procedure, and notifications |
 
-Release có giới hạn vẫn là một quyết định phát hành và cần đủ thẩm quyền. Không nên gọi một triển khai nội bộ là “không phải release” để né quy trình nếu nó có thể tác động đến dữ liệu, người dùng hoặc hệ thống thật.
+A limited release is still a release decision and requires full authority. Do not label an internal deployment "not a release" to dodge process if it can impact real data, users, or systems.
 
-## 12. Quyền phủ quyết và điều kiện dừng
+## 12. Veto Rights and Stop Conditions
 
-Một số vai trò kiểm soát có thể được trao quyền yêu cầu dừng hoặc chặn phát hành khi phát hiện vi phạm thuộc phạm vi chuyên môn. Ví dụ:
+Certain control roles may hold authority to halt or block releases upon detecting violations in their domain. Examples:
 
-- Security có thể yêu cầu dừng khi phát hiện lỗ hổng nghiêm trọng hoặc kiểm soát bảo mật bắt buộc không hoạt động.
-- Privacy hoặc chủ sở hữu dữ liệu có thể chặn việc xử lý/chia sẻ dữ liệu không có căn cứ.
-- Vận hành có thể yêu cầu trì hoãn khi không có khả năng giám sát, backup hoặc phục hồi theo yêu cầu.
-- Release manager có thể dừng rollout khi chỉ số production vượt ngưỡng đã phê duyệt.
+- Security can halt releases upon discovering critical vulnerabilities or failed mandatory security controls.
+- Privacy or data owners can block ungrounded data processing or sharing.
+- Operations can require deferral when lacking required monitoring, backup, or recovery capabilities.
+- Release managers can halt rollout when production metrics breach approved thresholds.
 
-Quyền phủ quyết cần được định nghĩa chính thức: loại sự kiện nào kích hoạt, phạm vi chặn, ai có thể gỡ chặn và bằng chứng cần có. Nếu không có quyền phủ quyết chính thức, nhóm vẫn cần cơ chế escalation nhanh tới người có thẩm quyền.
+Veto rights must be formally defined: which events trigger them, blocking scope, who can lift the block, and required evidence. Even without formal veto rights, teams need fast escalation paths to authorized decision makers.
 
-Điều kiện dừng sau release nên đo được, ví dụ tỷ lệ lỗi giao dịch vượt ngưỡng trong cửa sổ thời gian, xuất hiện giao dịch trùng đã xác nhận, backlog vượt giới hạn hoặc phát hiện truy cập dữ liệu trái phép. Các giá trị phải được xác định theo SLO, mức chịu đựng và khả năng ứng phó của hệ thống.
+Post-release stop conditions should be measurable—for example, transaction error rate exceeding threshold over a window, confirmed duplicate transactions, backlog exceeding limits, or detected unauthorized data access. Exact values must match SLOs, system tolerance, and response capacity.
 
-## 13. Xử lý bất đồng và chuyển cấp
+## 13. Handling Disagreements and Escalation
 
-Những bên liên quan có thể đánh giá rủi ro khác nhau. Chủ sản phẩm có thể ưu tiên thời điểm ra mắt; kỹ thuật lo ngại lỗi dữ liệu; bảo mật không chấp nhận một lỗ hổng; vận hành chưa sẵn sàng hỗ trợ.
+Stakeholders may evaluate risk differently. Product owners may prioritize launch timing; engineering worries about data defects; security rejects a vulnerability; operations is unready to support.
 
-Khi bất đồng:
+When disagreeing:
 
-1. Tách sự kiện đã xác minh khỏi giả định và ý kiến.
-2. Ghi rõ rủi ro, tác động, xác suất, bất định và bằng chứng.
-3. Xác định tiêu chí hoặc chính sách nào đang được áp dụng.
-4. Kiểm tra cấp thẩm quyền và giới hạn ủy quyền.
-5. Đề xuất các phương án có phạm vi, chi phí, biện pháp kiểm soát và hậu quả rõ.
-6. Chuyển cấp tới vai trò hoặc hội đồng được chỉ định nếu vượt thẩm quyền hoặc chưa thống nhất.
-7. Ghi quyết định cuối cùng, ý kiến khác biệt quan trọng và điều kiện xem xét lại.
+1. Separate verified facts from assumptions and opinions.
+2. Document risk, impact, probability, uncertainty, and evidence.
+3. Identify which criteria or policies apply.
+4. Check authority tiers and delegation limits.
+5. Propose options with clear scope, costs, controls, and consequences.
+6. Escalate to the designated role or board if exceeding authority or unresolved.
+7. Record final decision, significant dissenting views, and re-review conditions.
 
-Không nên giải quyết bất đồng bằng cách để người có chức danh cao nhất tự động bỏ qua ý kiến chuyên môn bắt buộc. Quy trình phải chỉ rõ các quyền kiểm soát độc lập và cách xử lý khi chúng không đồng thuận.
+Do not resolve disagreements by letting the highest title automatically override mandatory specialist input. Processes must explicitly specify independent controls and how deadlocks are resolved.
 
-### Quy trình khẩn cấp
+### Emergency Procedures
 
-Trong sự cố khẩn cấp, tổ chức có thể có đường phê duyệt nhanh. Quy trình này vẫn cần:
+During emergencies, organizations may allow fast-track approval. This path still requires:
 
-- Người có quyền kích hoạt và phạm vi hành động được phép.
-- Mục đích khẩn cấp và lý do không thể theo quy trình thông thường.
-- Biện pháp giới hạn tác động và khả năng rollback.
-- Ghi lại hành động, người thực hiện và thời điểm.
-- Rà soát sau sự cố bởi các vai trò liên quan.
+- Who holds trigger authority and permitted action scope.
+- Emergency purpose and why normal process cannot be followed.
+- Impact-limiting measures and rollback capability.
+- Recording actions, actors, and timestamps.
+- Post-incident review by relevant roles.
 
-Khẩn cấp không phải lý do để bỏ qua các nghĩa vụ không thể miễn trừ. Nếu quy trình không cho phép ngoại lệ, cần dừng hoặc chọn phương án an toàn khác.
+Emergencies do not justify bypassing non-waivable obligations. If process forbids exceptions, halt or choose another safe path.
 
-## 14. Ghi nhận quyết định và khả năng truy nguyên
+## 14. Recording Decisions and Traceability
 
-Mỗi quyết định chấp nhận rủi ro hoặc phát hành cần có hồ sơ đủ để người khác hiểu vì sao quyết định được đưa ra và ai chịu trách nhiệm.
+Every risk acceptance or release decision needs a record detailed enough for others to understand why it was made and who is accountable.
 
-Các trường nên có:
+Fields to include:
 
-| Trường | Nội dung |
-| --- | --- |
-| Decision ID | Mã định danh quyết định |
-| Sản phẩm/phiên bản | Sản phẩm, build, commit hoặc release candidate |
-| Phạm vi | Tính năng, môi trường, người dùng, khu vực và tỷ lệ rollout |
-| Rủi ro liên quan | Mã rủi ro, mô tả, tác động và rủi ro còn lại |
-| Bằng chứng | Báo cáo test, lỗi, đánh giá bảo mật, SLI/SLO và giới hạn |
-| Phê duyệt bắt buộc | Vai trò, trạng thái và liên kết hồ sơ |
-| Người chấp nhận rủi ro | Người, vai trò, phạm vi ủy quyền và thời điểm |
-| Release authority | Người hoặc hội đồng ra quyết định phát hành |
-| Quyết định | Release, limited release, defer, reject hoặc rollback |
-| Điều kiện | Hành động, chủ sở hữu, hạn và bằng chứng đóng |
-| Điều kiện dừng | Ngưỡng hoặc sự kiện kích hoạt dừng/rollback |
-| Hiệu lực | Ngày bắt đầu, ngày hết hạn và thời điểm rà soát |
-| Thông báo | Các nhóm nhận quyết định và thời điểm thông báo |
+| Field | Content |
+|---|---|
+| Decision ID | Decision identifier |
+| Product / version | Product, build, commit, or release candidate |
+| Scope | Features, environments, users, regions, and rollout percentage |
+| Related risks | Risk IDs, description, impact, and residual risk |
+| Evidence | Test reports, defects, security assessments, SLIs/SLOs, and limitations |
+| Mandatory approvals | Roles, statuses, and record links |
+| Risk acceptor | Person, role, delegation scope, and timestamp |
+| Release authority | Person or board making the release decision |
+| Decision | Release, limited release, defer, reject, or rollback |
+| Conditions | Actions, owners, deadlines, and closure evidence |
+| Stop conditions | Thresholds or events triggering halt/rollback |
+| Validity | Start date, expiration date, and review timing |
+| Notifications | Notified teams and notification timestamp |
 
-Hồ sơ nên liên kết tới nguồn bằng chứng thay vì sao chép toàn bộ log hoặc báo cáo. Cần lưu phiên bản của tài liệu và bảo đảm người kiểm tra có thể truy cập đúng nguồn.
+Records should link to evidence sources rather than copying entire logs or reports. Retain document versions and ensure auditors can access exact sources.
 
-### Mẫu quyết định
+### Decision Template
 
 ```text
 DECISION-ID: REL-2027-042
@@ -332,103 +332,103 @@ DECIDED AT: 2027-08-12 10:00 UTC
 NEXT REVIEW: 2027-08-18
 ```
 
-Mẫu trên chỉ minh họa cấu trúc. Tên vai trò, mức rủi ro, ngày và ngưỡng phải lấy từ quy trình và bằng chứng thực tế; không sao chép trực tiếp làm chính sách.
+The template above only illustrates structure. Role names, risk levels, dates, and thresholds must come from real processes and evidence; do not copy directly as policy.
 
-## 15. Theo dõi sau khi chấp nhận rủi ro hoặc phát hành
+## 15. Post-Acceptance and Post-Release Monitoring
 
-Chấp nhận rủi ro không kết thúc trách nhiệm quản lý. Sau quyết định, cần theo dõi xem giả định ban đầu có còn đúng và biện pháp kiểm soát có hoạt động hay không.
+Accepting risk does not end management responsibility. Afterward, verify whether initial assumptions hold and controls work.
 
-Các hoạt động thường cần:
+Commonly needed activities:
 
-- Theo dõi chỉ số vận hành, lỗi, cảnh báo và phản hồi người dùng liên quan.
-- Kiểm tra các giới hạn rollout và feature flag.
-- Theo dõi hành động còn mở, chủ sở hữu và thời hạn.
-- Xác minh điều kiện dừng và khả năng rollback vẫn sẵn sàng.
-- Đánh giá lại khi có thay đổi phiên bản, tải, dữ liệu, nhà cung cấp hoặc phạm vi người dùng.
-- Ghi nhận sự cố, near miss và bằng chứng mới vào hồ sơ rủi ro.
+- Monitor operational metrics, errors, alerts, and related user feedback.
+- Verify rollout caps and feature flags.
+- Track open actions, owners, and deadlines.
+- Confirm stop conditions and rollback capability remain ready.
+- Re-evaluate upon version, load, data, provider, or user-scope changes.
+- Log incidents, near misses, and new evidence into risk records.
 
-Rủi ro cần được đánh giá lại khi:
+Risks require re-evaluation when:
 
-- Xuất hiện sự cố hoặc lỗi mới làm tăng tác động/khả năng xảy ra.
-- Biện pháp kiểm soát thất bại hoặc không còn được giám sát.
-- Hành động giảm thiểu quá hạn.
-- Phạm vi release mở rộng vượt giới hạn đã chấp nhận.
-- Quyết định hết hạn hoặc người phê duyệt thay đổi.
-- Có thay đổi pháp lý, hợp đồng, chính sách hoặc mối đe dọa.
+- Incidents or new defects increase impact or likelihood.
+- Controls fail or lose monitoring.
+- Mitigation actions become overdue.
+- Release scope expands past accepted limits.
+- Decisions expire or approvers change.
+- Legal, contractual, policy, or threat landscapes shift.
 
-Kết quả rà soát có thể là tiếp tục trong điều kiện cũ, đóng rủi ro, gia hạn có phê duyệt, thu hẹp phạm vi, dừng rollout hoặc thu hồi chấp nhận. Gia hạn phải dựa trên đánh giá mới, không nên tự động kéo dài ngày hết hạn.
+Review outcomes may continue under existing terms, close the risk, renew with approval, narrow scope, halt rollout, or revoke acceptance. Renewals must rest on fresh assessment rather than automatically extending expiration dates.
 
-## 16. Ví dụ thực tế: quyết định phát hành khi còn rủi ro hiệu năng
+## 16. Practical Example: Release Decision with Open Performance Risk
 
-Giả sử một phiên bản mới của dịch vụ đặt lịch đã hoàn thành kiểm thử chức năng và hồi quy. Bài load test cho thấy p95 của API tìm kiếm đạt mục tiêu trong tải bình thường, nhưng ở giờ cao điểm mô phỏng, p95 cao hơn ngưỡng 15% trong vài phút. Không có mất dữ liệu hoặc đặt trùng, nhưng một số người dùng có thể phải chờ lâu.
+Suppose a new version of a booking service completed functional and regression testing. Load tests show search API p95 meets targets under normal load, yet during simulated peak hours, p95 runs 15% above threshold for several minutes. There is no data loss or double booking, though some users may wait longer.
 
-Nhóm cần phân định:
+The team must delineate:
 
-- QA cung cấp kết quả, mô hình tải, phân vị, lỗi và giới hạn môi trường.
-- Kỹ thuật phân tích nguyên nhân, ước lượng phạm vi ảnh hưởng và phương án tối ưu.
-- Chủ sở hữu dịch vụ nhận trách nhiệm theo dõi rủi ro hiệu năng.
-- Chủ sản phẩm đánh giá ảnh hưởng tới người dùng và lựa chọn phạm vi rollout.
-- Vận hành xác nhận dashboard, cảnh báo, khả năng tăng tài nguyên và rollback.
-- Người có thẩm quyền rủi ro quyết định liệu sai lệch này có thể được chấp nhận trong phạm vi giới hạn.
-- Release authority quyết định có cho phép triển khai giới hạn hay không sau khi xác minh mọi cổng bắt buộc.
+- QA provides results, load model, percentiles, errors, and environment limitations.
+- Engineering analyzes root cause, estimates blast radius, and proposes optimization options.
+- Service owner takes responsibility for tracking the performance risk.
+- Product owner assesses user impact and selects rollout scope.
+- Operations confirms dashboards, alerts, scaling capacity, and rollback.
+- Risk authority decides whether this deviation is acceptable within a limited scope.
+- Release authority decides whether to permit limited deployment after verifying all mandatory gates.
 
-Một phương án có thể là mở cho 5% lưu lượng trong một khu vực, theo dõi p95 và tỷ lệ lỗi, tăng tài nguyên theo ngưỡng đã duyệt và dừng rollout nếu vượt điều kiện dừng. Điều kiện giảm thiểu cần có chủ sở hữu và hạn hoàn tất tối ưu.
+One option might be opening to 5% traffic in one region, monitoring p95 and error rate, scaling resources per approved thresholds, and halting rollout if stop conditions trigger. Mitigation conditions require an owner and deadline for completing optimizations.
 
-Trước khi quyết định, nhóm phải xác minh sai lệch hiệu năng không vi phạm cam kết bắt buộc hoặc ảnh hưởng tới một nhóm người dùng cần bảo vệ. Nếu chưa có khả năng giám sát hoặc rollback, phương án giới hạn cũng có thể không đủ an toàn.
+Before deciding, the team must verify the performance deviation violates no mandatory commitments or protected user groups. Without monitoring or rollback capability, even a limited option may be unsafe.
 
-Trong hồ sơ, người chấp nhận rủi ro hiệu năng và release authority phải được ghi riêng nếu là hai vai trò khác nhau. Khi mở rộng từ 5% lên 100%, cần xem xét lại quyết định vì phạm vi và mức phơi lộ đã thay đổi.
+In records, the performance risk acceptor and release authority must be recorded separately if they are distinct roles. When expanding from 5% to 100%, re-evaluate the decision because scope and exposure have changed.
 
-## 17. Những lỗi quản trị thường gặp
+## 17. Common Governance Mistakes
 
-- **Không xác định chủ sở hữu rủi ro:** mọi người đều biết vấn đề nhưng không ai theo dõi đến khi đóng.
-- **Nhầm người cung cấp bằng chứng với người chấp nhận:** QA bị yêu cầu tự approve rủi ro chỉ vì họ là người báo cáo kết quả.
-- **Một người tự phê duyệt mọi thứ:** bỏ qua quyền chuyên môn và kiểm soát độc lập.
-- **Dựa vào chức danh thay cho ủy quyền:** không rõ người đó có quyền với loại rủi ro hoặc phạm vi này không.
-- **Chấp nhận rủi ro không giới hạn:** không có phạm vi, thời hạn, điều kiện dừng hoặc biện pháp kiểm soát.
-- **Đồng nhất chấp nhận rủi ro với release approval:** rủi ro đã được chấp nhận nhưng cổng phát hành khác vẫn chưa đạt.
-- **Bỏ qua điều kiện bắt buộc:** dùng ngoại lệ kinh doanh để thay thế nghĩa vụ pháp lý, hợp đồng hoặc chính sách.
-- **Quyết định bằng lời nói:** không có hồ sơ, người phê duyệt hoặc thời điểm.
-- **Không chuyển cấp khi vượt thẩm quyền:** người quản lý cấp thấp tự chấp nhận rủi ro vượt giới hạn.
-- **Không đánh giá lại khi mở rộng rollout:** áp dụng quyết định cho phạm vi lớn hơn phạm vi đã duyệt.
-- **Không theo dõi sau release:** điều kiện kiểm soát không còn hiệu lực nhưng quyết định vẫn được xem là hợp lệ.
+- **No risk owner assigned:** everyone knows the issue yet nobody tracks it to closure.
+- **Confusing evidence providers with acceptors:** QA is asked to self-approve risks simply because they reported results.
+- **One person approving everything:** bypasses specialist authority and independent controls.
+- **Relying on job titles instead of delegation:** unclear whether that person holds authority over that risk type or scope.
+- **Unbounded risk acceptance:** missing scope, deadline, stop conditions, or controls.
+- **Equating risk acceptance with release approval:** a risk was accepted yet other release gates remain unmet.
+- **Ignoring mandatory conditions:** using business exceptions to override legal, contractual, or policy duties.
+- **Verbal decisions:** lacking records, approvers, or timestamps.
+- **Failing to escalate when exceeding authority:** junior managers unilaterally accept risks beyond limits.
+- **Failing to re-assess when expanding rollout:** applying decisions to larger scopes than approved.
+- **No post-release tracking:** controls stop working while decisions are still treated as valid.
 
-## 18. Checklist xác định quyền chấp nhận rủi ro và quyền phát hành
+## 18. Checklist for Defining Risk Acceptance Authority and Release Authority
 
-- [ ] Đã xác định các loại rủi ro và tiêu chí chất lượng liên quan.
-- [ ] Đã phân biệt điều kiện bắt buộc với mục tiêu có thể cân nhắc theo rủi ro.
-- [ ] Mỗi rủi ro có chủ sở hữu và người theo dõi.
-- [ ] Vai trò cung cấp bằng chứng, người chấp nhận rủi ro và release authority được phân định.
-- [ ] Ma trận thẩm quyền nêu rõ cấp phê duyệt theo loại và mức độ rủi ro.
-- [ ] Giới hạn ủy quyền, điều kiện chuyển cấp và quyền phủ quyết được xác định.
-- [ ] Rủi ro còn lại có bằng chứng, biện pháp kiểm soát và phạm vi cụ thể.
-- [ ] Mọi phê duyệt chuyên môn bắt buộc đã được xác nhận.
-- [ ] Quyết định release có xem xét chất lượng, vận hành, hỗ trợ, giám sát và rollback.
-- [ ] Điều kiện trước phát hành và hành động sau phát hành được phân biệt.
-- [ ] Quyết định có người phê duyệt, thời điểm, hiệu lực, hạn và điều kiện dừng.
-- [ ] Phạm vi rollout không vượt quá phạm vi rủi ro đã được chấp nhận.
-- [ ] Có kế hoạch rà soát, thu hồi hoặc cập nhật quyết định khi điều kiện thay đổi.
+- [ ] Relevant risk types and quality criteria are identified.
+- [ ] Mandatory conditions are separated from risk-tradeable targets.
+- [ ] Every risk has an owner and tracker.
+- [ ] Evidence providers, risk acceptors, and release authorities are delineated.
+- [ ] Authority matrix clearly specifies approval tiers by risk type and level.
+- [ ] Delegation limits, escalation conditions, and veto rights are defined.
+- [ ] Residual risks have evidence, controls, and concrete scope.
+- [ ] All mandatory specialist approvals are confirmed.
+- [ ] Release decisions examine quality, operations, support, monitoring, and rollback.
+- [ ] Pre-release conditions and post-release actions are separated.
+- [ ] Decisions include approver, timestamp, validity, deadline, and stop conditions.
+- [ ] Rollout scope does not exceed accepted risk scope.
+- [ ] A plan exists to review, revoke, or update decisions when conditions change.
 
-## 19. Những điểm cần ghi nhớ
+## 19. Key Takeaways
 
-- Chấp nhận rủi ro và quyết định phát hành là hai quyết định liên quan nhưng khác nhau.
-- Chủ sở hữu rủi ro theo dõi và quản lý rủi ro; người chấp nhận phải có thẩm quyền phù hợp với loại và mức độ rủi ro.
-- Nhóm kiểm thử và chuyên gia cung cấp bằng chứng, phân tích và khuyến nghị; kết quả kiểm thử không tự tạo ra quyền phát hành.
-- Release authority tổng hợp các cổng chất lượng, phê duyệt bắt buộc, rủi ro còn lại và mức sẵn sàng vận hành.
-- Quyền quyết định cần gắn với khẩu vị rủi ro, ngưỡng, giới hạn ủy quyền và cơ chế chuyển cấp.
-- Điều kiện bắt buộc theo luật, hợp đồng hoặc chính sách không thể được bỏ qua bằng quyết định kinh doanh thông thường.
-- Mọi quyết định cần có phạm vi, bằng chứng, người phê duyệt, thời hạn, biện pháp kiểm soát và điều kiện dừng.
-- Release có giới hạn vẫn cần phê duyệt và phải được đánh giá lại khi mở rộng phạm vi.
-- Theo dõi sau release và đánh giá lại khi có sự cố, thay đổi hoặc hành động quá hạn.
+- Risk acceptance and release decisions are related yet distinct.
+- Risk owners track and manage risks; acceptors must hold authority matching risk type and severity.
+- Testing teams and specialists provide evidence, analysis, and recommendations; passing tests does not automatically confer release authorization.
+- The release authority synthesizes quality gates, mandatory approvals, residual risks, and operational readiness.
+- Decision authority must tie to risk appetite, thresholds, delegation limits, and escalation mechanisms.
+- Mandatory legal, contractual, or policy conditions cannot be bypassed by routine business decisions.
+- Every decision requires scope, evidence, approver, deadline, controls, and stop conditions.
+- Limited releases still require approval and must be re-evaluated when expanding scope.
+- Monitor post-release and re-evaluate upon incidents, changes, or overdue actions.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Phân biệt chủ sở hữu rủi ro, người chấp nhận rủi ro và release authority.
-2. Vì sao kết quả kiểm thử đạt không tự động có nghĩa sản phẩm được phép phát hành?
-3. Hãy mô tả một tình huống mà chủ sản phẩm có thể chấp nhận rủi ro nghiệp vụ nhưng không có quyền chấp nhận rủi ro bảo mật.
-4. Ma trận RACI giúp làm rõ quyền quyết định như thế nào? Vì sao mỗi quyết định cần một người chịu trách nhiệm cuối cùng rõ ràng?
-5. Khẩu vị rủi ro, ngưỡng chấp nhận và giới hạn ủy quyền khác nhau ra sao?
-6. Những loại điều kiện nào có thể không được miễn trừ bằng quy trình chấp nhận rủi ro thông thường?
-7. Nếu các nhóm không thống nhất về việc phát hành, cần thu thập thông tin và chuyển cấp như thế nào?
-8. Một bản release được chấp nhận cho 5% lưu lượng. Vì sao cần đánh giá lại trước khi mở rộng lên 100%?
-9. Hãy lập ma trận quyền quyết định cho một sản phẩm có rủi ro về dữ liệu, hiệu năng và vận hành.
-10. Viết một quyết định phát hành có điều kiện, nêu rõ người chấp nhận rủi ro, release authority, phạm vi, bằng chứng, điều kiện dừng và thời hạn.
+1. Distinguish risk owner, risk acceptor, and release authority.
+2. Why do passing test results not automatically mean the product is permitted to release?
+3. Describe a scenario where a product owner can accept a business risk yet lacks authority to accept a security risk.
+4. How does a RACI matrix clarify decision authority? Why does each decision need one clear accountable person?
+5. How do risk appetite, risk tolerance, and delegation limits differ?
+6. Which types of conditions cannot be waived through routine risk acceptance processes?
+7. If teams disagree on releasing, how should information be gathered and escalated?
+8. A release is approved for 5% traffic. Why must it be re-evaluated before expanding to 100%?
+9. Build a decision authority matrix for a product with data, performance, and operational risks.
+10. Draft a conditional release decision stating risk acceptor, release authority, scope, evidence, stop conditions, and expiration.

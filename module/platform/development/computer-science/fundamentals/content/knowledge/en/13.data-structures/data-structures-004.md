@@ -1,95 +1,95 @@
-# Ngăn xếp và xử lý theo thứ tự vào sau ra trước
+# Stacks and Last-In, First-Out Processing
 
-Khi người học bấm **Hoàn tác (Undo)** sau vài lần chỉnh sửa một ghi chú, thao tác cần khôi phục thường là **thay đổi gần nhất**, không phải thay đổi đầu tiên. Khi chương trình phân tích một biểu thức có dấu ngoặc lồng nhau, dấu đóng tiếp theo phải khớp với **dấu mở gần nhất chưa được đóng**. Khi một hàm gọi hàm khác, chương trình cần quay lại **lời gọi đang chờ gần nhất**.
+When a learner clicks **Undo** after making several edits to a note, the change to restore is usually the **most recent change**, not the first one. When a program parses an expression with nested parentheses, the next closing bracket must match the **most recently opened unclosed bracket**. When a function calls another function, execution must return to the **most recent pending call**.
 
-Các tình huống này có cùng một nguyên tắc: **vào sau, ra trước** (*Last In, First Out*, LIFO). Cấu trúc dữ liệu thể hiện nguyên tắc đó là **ngăn xếp (stack)**.
+These scenarios share a single principle: **Last In, First Out (LIFO)**. The data structure embodying that principle is the **stack**.
 
-Bài học thuộc chương *Cấu trúc dữ liệu* của nền tảng khoa học máy tính, sẽ đi từ mô hình trừu tượng, triển khai trong bộ nhớ và phân tích độ phức tạp đến những bài toán thực tế: kiểm tra ngoặc, tính biểu thức, duyệt đồ thị, ngăn xếp lời gọi, lịch sử thao tác và xử lý dữ liệu theo luồng. Mục tiêu không chỉ là biết gọi `append()` và `pop()`, mà còn hiểu **vì sao LIFO đúng với một bài toán, khi nào nó sai, và những bất biến nào bảo đảm kết quả**.
+This lesson, belonging to the *Data Structures* chapter of computer science fundamentals, moves from the abstract model, memory implementations, and complexity analysis to real-world problems: bracket matching, expression evaluation, graph traversal, call stacks, operation history, and stream processing. The goal is not merely knowing how to call `append()` and `pop()`, but understanding **why LIFO fits a problem, when it fails, and what invariants guarantee correctness**.
 
-## 1. Trực giác LIFO: phần tử đến cuối được xử lý trước
+## 1. LIFO Intuition: The Last Element Added Is Processed First
 
-Hãy tưởng tượng một chồng khay trong căng-tin. Bạn đặt khay mới **lên trên đỉnh**, và người tiếp theo thường lấy **khay trên cùng**. Nếu không nhấc các khay phía trên, bạn không thể lấy trực tiếp khay nằm ở giữa.
+Imagine a stack of trays in a cafeteria. You place a new tray **on top**, and the next person typically takes the **topmost tray**. Without lifting the trays above it, you cannot directly take a tray in the middle.
 
 ~~~text
-Ban đầu:           Push A:             Push B:             Pop:
+Initial:           Push A:             Push B:             Pop:
 
-  (rỗng)             +-----+             +-----+          lấy B ra
-                     |  A  |             |  B  |            +-----+
-                     +-----+             +-----+            |  A  |
-                                         |  A  |            +-----+
+  (empty)            +-----+             +-----+         take B out
+                     |  A  |             |  B  |           +-----+
+                     +-----+             +-----+           |  A  |
+                                         |  A  |           +-----+
                                          +-----+
 
-Thứ tự đưa vào: A, rồi B.
-Thứ tự lấy ra:  B, rồi A.
+Order pushed: A, then B.
+Order popped: B, then A.
 ~~~
 
-**LIFO** mô tả quy tắc lựa chọn phần tử tiếp theo khi thao tác trên ngăn xếp. Nó không có nghĩa phần tử đưa vào trước **sẽ không bao giờ** được xử lý: phần tử cũ vẫn được lấy ra sau khi những phần tử ở trên đã được lấy hết.
+**LIFO** describes the rule selecting the next element during stack operations. It does not mean earlier elements **will never** be processed: older elements are still popped after everything above them has been removed.
 
-### 1.1. Đỉnh ngăn xếp là điểm truy cập chính
+### 1.1. The Top of the Stack Is the Primary Access Point
 
-Với một stack chuẩn, người dùng cấu trúc dữ liệu có thể:
+With a standard stack, callers can:
 
-- Đặt một phần tử lên **đỉnh**.
-- Lấy và xóa phần tử ở **đỉnh**.
-- Xem phần tử ở **đỉnh** mà không xóa.
-- Kiểm tra stack rỗng hay không.
+- Place an element onto the **top**.
+- Remove and return the element at the **top**.
+- Inspect the element at the **top** without removing it.
+- Check whether the stack is empty.
 
-Stack **không hứa hỗ trợ truy cập tùy ý phần tử thứ \(i\)**. Một triển khai có thể dùng mảng, vốn có khả năng truy cập theo chỉ số, nhưng **giao diện trừu tượng của stack** vẫn có chủ đích giới hạn các thao tác để bảo toàn quy tắc LIFO.
+A stack **does not promise arbitrary access to the \(i\)-th element**. An implementation may use an array—which does support indexed access—yet the **abstract interface of a stack** intentionally restricts operations to preserve the LIFO discipline.
 
-### 1.2. Khi nào LIFO là lựa chọn tự nhiên?
+### 1.2. When Is LIFO a Natural Choice?
 
-LIFO phù hợp khi:
+LIFO fits when:
 
-1. Thông tin mới nhất cần được giải quyết **trước** thông tin cũ.
-2. Một công việc phát sinh **bên trong** công việc khác và phải kết thúc trước khi quay lại công việc ngoài.
-3. Cần **quay lui** về trạng thái gần nhất.
-4. Cần nhớ các dấu mốc **chưa được ghép cặp** theo thứ tự lồng nhau.
+1. The newest information must be resolved **before** older information.
+2. One task arises **inside** another task and must finish before returning to the outer task.
+3. Execution must **backtrack** to the most recent state.
+4. **Unmatched markers** must be remembered in nested order.
 
-Đây là các đặc tính về **thứ tự xử lý**, không phải yêu cầu rằng toàn bộ dữ liệu phải nằm liên tiếp trong RAM.
+These are properties of **processing order**, not a requirement that all data lie contiguously in RAM.
 
-## 2. Đặc tả ngăn xếp như một kiểu dữ liệu trừu tượng
+## 2. Specifying a Stack as an Abstract Data Type
 
-**Kiểu dữ liệu trừu tượng (Abstract Data Type, ADT)** định nghĩa **các thao tác và hành vi quan sát được**, không buộc phải sử dụng một cấu trúc bộ nhớ cụ thể.
+An **Abstract Data Type (ADT)** defines **the operations and observable behavior**, without forcing a specific memory layout.
 
-Ta biểu diễn một ngăn xếp bằng dãy:
+We represent a stack as a sequence:
 
 \[
 S=[x_0,x_1,\ldots,x_{k-1}],
 \]
 
-trong đó \(x_0\) là phần tử **đáy**, \(x_{k-1}\) là phần tử **đỉnh**.
+where \(x_0\) is the **bottom** element and \(x_{k-1}\) is the **top** element.
 
-| Thao tác | Tiền điều kiện | Hậu điều kiện / kết quả |
+| Operation | Precondition | Postcondition / result |
 | --- | --- | --- |
-| `push(x)` | Có chỗ chứa nếu stack có sức chứa cố định | Stack mới là \([x_0,\ldots,x_{k-1},x]\). |
-| `pop()` | Stack không rỗng | Trả \(x_{k-1}\), stack còn \([x_0,\ldots,x_{k-2}]\). |
-| `peek()` hoặc `top()` | Stack không rỗng | Trả \(x_{k-1}\), **không xóa** phần tử. |
-| `is_empty()` | Không có | Đúng khi \(k=0\). |
-| `size()` | Không có | Trả số phần tử \(k\). |
+| `push(x)` | Space available if stack has fixed capacity | New stack is \([x_0,\ldots,x_{k-1},x]\). |
+| `pop()` | Stack is non-empty | Returns \(x_{k-1}\), stack becomes \([x_0,\ldots,x_{k-2}]\). |
+| `peek()` or `top()` | Stack is non-empty | Returns \(x_{k-1}\), **does not remove** element. |
+| `is_empty()` | None | True when \(k=0\). |
+| `size()` | None | Returns element count \(k\). |
 
-Một giao diện tối thiểu không cần đủ tất cả phương thức trên; ví dụ, có thư viện chỉ cung cấp `push`, `pop` và kiểm tra rỗng.
+A minimal interface need not include all of the methods above; for instance, some libraries provide only `push`, `pop`, and an emptiness check.
 
-### 2.1. Quy tắc xử lý stack rỗng
+### 2.1. Rules for Handling an Empty Stack
 
-Nếu gọi `pop()` hoặc `peek()` trên stack rỗng, **không có phần tử đỉnh hợp lệ**. Một API cần quy định một trong các hành vi:
+If `pop()` or `peek()` is called on an empty stack, **there is no valid top element**. An API must specify one of these behaviors:
 
-- Ném ngoại lệ hoặc trả lỗi tường minh.
-- Trả một kiểu kết quả như `Option`/`Result` biểu diễn “không có giá trị”.
-- Dùng một quy ước sentinel, nhưng chỉ khi sentinel **không thể bị nhầm** với dữ liệu hợp lệ.
+- Raise an exception or return an explicit error.
+- Return a result type like `Option`/`Result` representing "no value."
+- Use a sentinel convention, but only if the sentinel **cannot be confused** with valid data.
 
-Không nên tự động trả `0` hoặc `None` nếu chính `0` hoặc `None` là một phần tử được phép lưu, vì khi ấy bên gọi không phân biệt được “rỗng” với “giá trị hợp lệ”.
+Avoid silently returning `0` or `None` if `0` or `None` itself is a valid storable element, because the caller cannot distinguish "empty" from a "valid value."
 
-### 2.2. Sức chứa cố định và sức chứa động
+### 2.2. Fixed Capacity vs. Dynamic Capacity
 
-Một stack dựa trên mảng kích thước cố định \(C\) có thể chứa tối đa \(C\) phần tử. Nếu đã có \(C\) phần tử mà lại gọi `push`, xảy ra **overflow theo hợp đồng sức chứa của stack**.
+A stack backed by a fixed-size array of capacity \(C\) can hold at most \(C\) elements. Calling `push` when \(C\) elements are already present triggers **stack overflow under the stack's capacity contract**.
 
-Stack dùng mảng động hoặc danh sách liên kết thường có thể mở rộng đến khi cạn tài nguyên. “Có thể mở rộng” **không có nghĩa vô hạn**: ứng dụng vẫn có giới hạn bộ nhớ, số đối tượng và chính sách cấp phát.
+A stack backed by a dynamic array or linked list can usually grow until resources run out. "Growable" **does not mean infinite**: applications still have memory limits, object limits, and allocation policies.
 
-**Underflow** là cố lấy phần tử khi stack rỗng; **overflow** trong ngữ cảnh này là vượt sức chứa được phép. Hai tình huống phải được xử lý bằng hợp đồng API rõ ràng.
+**Underflow** is attempting to remove an element from an empty stack; **overflow** in this context is exceeding permitted capacity. Both cases must be governed by an explicit API contract.
 
-## 3. Mô phỏng các thao tác để hiểu trạng thái
+## 3. Tracing Operations to Understand State
 
-Giả sử ban đầu \(S=[]\). Thực hiện lần lượt:
+Suppose initially \(S=[]\). Execute sequentially:
 
 ~~~text
 push("A")
@@ -102,9 +102,9 @@ pop()
 pop()
 ~~~
 
-| Bước | Thao tác | Stack sau thao tác (đáy → đỉnh) | Giá trị trả ra |
+| Step | Operation | Stack after op (bottom → top) | Returned value |
 | ---: | --- | --- | --- |
-| 0 | Bắt đầu | `[]` | — |
+| 0 | Start | `[]` | — |
 | 1 | `push("A")` | `["A"]` | — |
 | 2 | `push("B")` | `["A","B"]` | — |
 | 3 | `push("C")` | `["A","B","C"]` | — |
@@ -114,27 +114,27 @@ pop()
 | 7 | `pop()` | `["A","B"]` | `"D"` |
 | 8 | `pop()` | `["A"]` | `"B"` |
 
-Sau cùng stack vẫn còn `"A"`. Thao tác `peek()` không làm thay đổi stack nên `"D"` vẫn ở đỉnh để lần `pop()` sau lấy ra.
+At the end `"A"` remains on the stack. `peek()` does not mutate the stack, so `"D"` stays on top for the subsequent `pop()`.
 
-### 3.1. Một phép kiểm tra suy luận nhanh
+### 3.1. A Quick Reasoning Check
 
-Nếu lần lượt `push(1)`, `push(2)`, `push(3)` mà không `pop` xen giữa, các lần `pop` tiếp theo phải trả `3, 2, 1`.
+If we execute `push(1)`, `push(2)`, `push(3)` with no interleaved `pop`, subsequent `pop` calls must return `3, 2, 1`.
 
-Nhưng nếu chèn thêm `pop` và `push` giữa chừng, phải **mô phỏng trạng thái hiện tại**, không chỉ đảo ngược toàn bộ lịch sử. Ví dụ:
+However, if `pop` and `push` are interleaved, we must **trace the current state**, rather than reversing the entire history. For example:
 
 ~~~text
 push(1), push(2), pop(), push(3), pop()
 ~~~
 
-cho kết quả lấy ra `2, 3`; không phải `3, 2`. LIFO áp dụng cho **đỉnh ở từng thời điểm**.
+yields `2, 3`, not `3, 2`. LIFO applies to the **top at each point in time**.
 
-## 4. Triển khai stack bằng mảng động: Python `list`
+## 4. Implementing a Stack with a Dynamic Array: Python `list`
 
-Trong Python, `list` là một cấu trúc dựa trên mảng động, thuận tiện để cài stack:
+In Python, `list` is backed by a dynamic array, making it convenient for implementing a stack:
 
-- `append(x)` thêm vào **cuối danh sách**, chọn đó làm đỉnh.
-- `pop()` không truyền chỉ số sẽ lấy phần tử **cuối danh sách**.
-- `items[-1]` đọc phần tử cuối mà không xóa.
+- `append(x)` adds to the **end of the list**, chosen as the top.
+- `pop()` with no index removes the element at the **end of the list**.
+- `items[-1]` reads the last element without removing it.
 
 ~~~python
 items = []
@@ -148,9 +148,9 @@ assert items.pop() == "A"
 assert items == []
 ~~~
 
-Chỉ cần thống nhất **cuối `list` là đỉnh**. Nếu lại dùng `insert(0,x)` hoặc `pop(0)`, chương trình có thể vẫn giữ một quy tắc LIFO theo cách riêng, nhưng các thao tác dịch chuyển phần tử ở đầu thường tốn \(O(n)\) trên danh sách Python. `append` và `pop()` ở cuối phù hợp hơn.
+Simply agree that the **end of the `list` is the top**. Using `insert(0,x)` or `pop(0)` instead could preserve a LIFO rule in reverse, but shifting elements at the front typically costs \(O(n)\) on Python lists. `append` and `pop()` at the end are far better suited.
 
-### 4.1. Đóng gói để tránh người dùng sửa tùy tiện
+### 4.1. Encapsulating to Prevent Arbitrary Mutation
 
 ~~~python
 from typing import Generic, TypeVar
@@ -193,24 +193,24 @@ assert s.pop() == 7
 assert s.is_empty()
 ~~~
 
-Lớp `Stack` giúp người gọi chỉ thấy những thao tác nằm trong **hợp đồng LIFO**. Tiền tố gạch dưới trong `_items` là quy ước rằng đây là chi tiết triển khai; nó **không phải cơ chế bảo mật** ngăn mọi mã bên ngoài can thiệp.
+The `Stack` class exposes only operations belonging to the **LIFO contract**. The leading underscore in `_items` is a convention marking an implementation detail; it **is not a security mechanism** preventing external code from tampering.
 
-### 4.2. Bất biến biểu diễn
+### 4.2. Representation Invariant
 
-Ở mọi thời điểm sau khi một phương thức hoàn tất:
+At all times after a method completes:
 
 \[
-\text{phần tử đỉnh của ADT}
-=\text{phần tử cuối của }\_items.
+\text{top element of ADT}
+=\text{last element of }\_items.
 \]
 
-Đồng thời, số phần tử logic bằng `len(_items)`. Mỗi `push` nối đúng một phần tử vào cuối; mỗi `pop` loại đúng phần tử cuối; `peek` không thay đổi danh sách.
+Additionally, the logical element count equals `len(_items)`. Each `push` appends one element to the end; each `pop` removes the last element; `peek` leaves the list unchanged.
 
-Đó là **bất biến biểu diễn** (*representation invariant*) kết nối ý nghĩa trừu tượng của stack với cách lưu trữ trong bộ nhớ.
+That is the **representation invariant** linking the abstract meaning of the stack to its in-memory storage.
 
-## 5. Triển khai stack bằng danh sách liên kết
+## 5. Implementing a Stack with a Linked List
 
-Stack cũng có thể dùng **danh sách liên kết đơn** (*singly linked list*). Đỉnh stack là **nút đầu (head)**. Mỗi nút chứa một giá trị và tham chiếu đến nút ngay dưới nó.
+A stack can also use a **singly linked list**. The top of the stack is the **head node**. Each node stores a value and a reference to the node directly beneath it.
 
 ~~~text
 top/head
@@ -220,11 +220,11 @@ top/head
 |  C  | next | -> |  B  | next | -> |  A  | None |
 +-----+------+    +-----+------+    +-----+------+
 
-pop(): bỏ nút C; head trở thành nút B.
-push(D): tạo nút D trỏ đến head cũ rồi đặt head=D.
+pop(): remove node C; head becomes node B.
+push(D): create node D pointing to old head, then set head=D.
 ~~~
 
-### 5.1. Mã Python tham chiếu
+### 5.1. Reference Python Code
 
 ~~~python
 class _Node:
@@ -274,93 +274,93 @@ assert s.pop() == "A"
 assert len(s) == 0
 ~~~
 
-Mỗi `push` tạo một nút mới và nối nó vào đầu; mỗi `pop` chuyển con trỏ `_head` sang nút kế tiếp. Không cần duyệt toàn bộ danh sách.
+Each `push` creates a new node and links it at the front; each `pop` advances `_head` to the next node. There is no need to traverse the list.
 
-### 5.2. Mảng động hay danh sách liên kết?
+### 5.2. Dynamic Array or Linked List?
 
-| Tiêu chí | Mảng động (`list`) | Danh sách liên kết đơn |
+| Criterion | Dynamic array (`list`) | Singly linked list |
 | --- | --- | --- |
-| `push` ở đỉnh | Thường \(O(1)\) **khấu hao** | \(O(1)\) cho việc liên kết, giả định cấp phát nút hoàn tất với chi phí hằng số |
-| `pop` ở đỉnh | Thường \(O(1)\) **khấu hao** | \(O(1)\) |
+| `push` at top | Usually \(O(1)\) **amortized** | \(O(1)\) for linking, assuming node allocation completes in constant cost |
+| `pop` at top | Usually \(O(1)\) **amortized** | \(O(1)\) |
 | `peek` | \(O(1)\) | \(O(1)\) |
-| Bộ nhớ bổ sung mỗi phần tử | Dãy tham chiếu liên tiếp, có thể dư dung lượng | Mỗi nút có tham chiếu liên kết và overhead đối tượng |
-| Tính cục bộ bộ nhớ | Thường tốt hơn vì các ô tham chiếu liên tiếp | Thường kém hơn vì nút phân tán trong RAM |
-| Cấp phát | Mở rộng theo đợt | Thường tạo nút mỗi lần `push` |
-| Độ đơn giản trong Python | Rất cao | Cao hơn về chi phí mã, quản lý nút |
+| Extra memory per element | Contiguous reference array, may have spare capacity | Each node has link reference and object overhead |
+| Memory locality | Usually better because reference slots are contiguous | Usually worse because nodes scatter in RAM |
+| Allocation | Batch growth | Usually allocates a node on every `push` |
+| Simplicity in Python | Very high | Higher code and node-management cost |
 
-Trong Python thông dụng, `list` là lựa chọn hợp lý cho stack phổ biến. Danh sách liên kết giúp hiểu cơ chế cấu trúc dữ liệu, nhưng không mặc nhiên nhanh hơn vì các đối tượng nút tạo thêm overhead và truy cập kém liên tục.
+In idiomatic Python, `list` is a sensible choice for general stacks. Linked lists help illustrate data structure mechanics, but are not automatically faster because node objects add overhead and non-contiguous access.
 
-### 5.3. Stack không đồng nghĩa với một cách lưu trữ
+### 5.3. A Stack Is Not Synonymous with One Storage Layout
 
-**ADT stack** chỉ quy định phép toán và thứ tự LIFO. **Mảng động** và **danh sách liên kết** là các lựa chọn **biểu diễn**. Một triển khai khác có thể dùng bộ nhớ cố định, buffer tùy biến hoặc cấu trúc bất biến.
+The **stack ADT** specifies only operations and LIFO order. **Dynamic arrays** and **linked lists** are **representation** choices. Other implementations may use fixed buffers, custom buffers, or immutable persistent structures.
 
-Phân biệt **hợp đồng trừu tượng** với **cấu trúc vật lý** giúp ta đổi cách triển khai mà không đổi chương trình bên ngoài đang gọi `push`, `pop`, `peek`.
+Separating the **abstract contract** from the **physical structure** allows swapping implementations without altering external callers of `push`, `pop`, `peek`.
 
-## 6. Phân tích độ phức tạp và chi phí bộ nhớ
+## 6. Complexity and Memory Cost Analysis
 
-Giả sử stack hiện có \(n\) phần tử, dữ liệu được lưu như các **tham chiếu có kích thước cố định**, không tính công việc sâu bên trong các phần tử.
+Suppose the stack currently holds \(n\) elements, stored as **fixed-size references**, excluding deep work inside the elements themselves.
 
-| Thao tác | Mảng động | Danh sách liên kết |
+| Operation | Dynamic array | Linked list |
 | --- | --- | --- |
-| Kiểm tra rỗng | \(\Theta(1)\) | \(\Theta(1)\) |
-| Xem đỉnh | \(\Theta(1)\) | \(\Theta(1)\) |
-| `push` | Thường \(O(1)\) khấu hao, có lần \(O(n)\) khi mở rộng | \(O(1)\) với giả thiết cấp phát nút \(O(1)\) |
-| `pop` | Thường \(O(1)\) khấu hao, một số lần có thể liên quan thay đổi dung lượng | \(O(1)\) |
-| Sao chép toàn stack | \(O(n)\) | \(O(n)\) nếu sao chép từng nút |
-| Duyệt toàn bộ phần tử | \(O(n)\) | \(O(n)\) |
+| Check empty | \(\Theta(1)\) | \(\Theta(1)\) |
+| Peek top | \(\Theta(1)\) | \(\Theta(1)\) |
+| `push` | Usually \(O(1)\) amortized, occasional \(O(n)\) on growth | \(O(1)\) assuming \(O(1)\) node allocation |
+| `pop` | Usually \(O(1)\) amortized, some calls may relate to capacity changes | \(O(1)\) |
+| Copy whole stack | \(O(n)\) | \(O(n)\) if copying node by node |
+| Traverse all elements | \(O(n)\) | \(O(n)\) |
 
-Các cận trên nói về **mô hình thao tác trên cấu trúc**, không phải cam kết độ trễ mili-giây của bộ cấp phát hoặc runtime trong mọi hoàn cảnh.
+These bounds refer to the **structural operation model**, not millisecond latency guarantees from an allocator or runtime under all conditions.
 
-### 6.1. Vì sao mảng động có `push` \(O(1)\) khấu hao?
+### 6.1. Why Does a Dynamic Array Have \(O(1)\) Amortized `push`?
 
-Giả sử dung lượng một mảng động tăng theo hệ số gần 2 khi đầy. Phần lớn lần `push` chỉ ghi vào một ô trống. Một số lần phải:
+Suppose a dynamic array's capacity grows by a factor near 2 when full. Most `push` calls write into an existing free slot. Occasionally a call must:
 
-1. Cấp phát mảng lớn hơn.
-2. Sao chép các tham chiếu cũ.
-3. Thêm phần tử mới.
+1. Allocate a larger array.
+2. Copy existing references.
+3. Add the new element.
 
-Một lần mở rộng từ \(n\) phần tử có thể tốn \(O(n)\), nhưng nếu các mức dung lượng gần \(1,2,4,8,\ldots\), tổng số tham chiếu sao chép trong \(N\) lần thêm bị chặn bởi tổng hình học:
+Expanding from \(n\) elements can cost \(O(n)\), yet if capacities follow roughly \(1,2,4,8,\ldots\), total copied references across \(N\) additions is bounded by a geometric sum:
 
 \[
 1+2+4+\cdots < 2N.
 \]
 
-Vì vậy tổng công việc của \(N\) lần thêm là \(O(N)\), suy ra **chi phí khấu hao \(O(1)\) mỗi lần thêm**. Đây là lập luận cho **chiến lược mở rộng hình học lý tưởng hóa**; thư viện cụ thể có thể dùng hệ số và chính sách cấp phát khác.
+Hence total work across \(N\) additions is \(O(N)\), giving **\(O(1)\) amortized cost per push**. This argument applies to an **idealized geometric growth strategy**; specific libraries may use different factors and allocation policies.
 
-### 6.2. Thời gian và bộ nhớ là hai hàm khác nhau
+### 6.2. Time and Space Are Different Functions
 
-Stack chứa \(n\) phần tử cần **\(O(n)\)** vùng lưu trữ tham chiếu hoặc nút, dù mỗi `push`/`pop` có chi phí hằng số theo thao tác. Nếu `push` giữ các đối tượng lớn còn được tham chiếu từ nơi khác, bộ nhớ toàn ứng dụng còn phụ thuộc kích thước đối tượng và vòng đời của chúng.
+A stack holding \(n\) elements requires **\(O(n)\)** storage for references or nodes, even though each `push`/`pop` has constant operation cost. If `push` retains large objects no longer referenced elsewhere, overall application memory also depends on object sizes and lifetimes.
 
-Với stack được tạo để phục vụ một thuật toán đọc \(n\) ký tự, cần nêu rõ **bộ nhớ phụ của thuật toán**: có thể \(O(n)\) trong trường hợp xấu nhất, hoặc \(O(d)\) theo độ sâu lồng nhau \(d\) tùy bài toán.
+For a stack created inside an algorithm reading \(n\) characters, state the **auxiliary space of the algorithm**: it may be \(O(n)\) worst case, or \(O(d)\) in nesting depth \(d\) depending on the problem.
 
-### 6.3. Đừng nhầm khấu hao và trường hợp xấu nhất
+### 6.3. Do Not Confuse Amortized with Worst-Case
 
-Chi phí khấu hao \(O(1)\) không có nghĩa **mọi lần `push` đều có cận thời gian hằng số** nếu mảng động đôi khi cần cấp phát lại và sao chép.
+Amortized \(O(1)\) does not mean **every `push` has a constant time bound** if the dynamic array occasionally reallocates and copies.
 
-Trong hệ thống thời gian thực có deadline nghiêm ngặt cho từng thao tác, phải xem **trường hợp xấu nhất**, chính sách cấp phát và khả năng chặn thời gian. Một stack sức chứa cố định có thể phù hợp hơn nếu đầu vào được giới hạn trước và xử lý overflow rõ ràng.
+In real-time systems with strict per-operation deadlines, check **worst-case** behavior, allocation policies, and potential blocking. A fixed-capacity stack may be preferable if inputs are bounded upfront and overflow is handled explicitly.
 
-## 7. Ví dụ 1 — Kiểm tra dấu ngoặc cân bằng
+## 7. Example 1 — Checking Balanced Brackets
 
-Xét một chuỗi chỉ chứa các loại ngoặc `()`, `[]` và `{}`. Mục tiêu: xác định các dấu ngoặc có **đúng loại, đúng thứ tự lồng nhau và đóng đủ** hay không.
+Consider a string containing only bracket characters `()`, `[]`, and `{}`. Goal: determine whether the brackets have **matching types, proper nesting order, and complete closures**.
 
 ~~~text
-()         hợp lệ
-([])       hợp lệ
-{[()]}     hợp lệ
-([)]       không hợp lệ
-(()        không hợp lệ
-())(       không hợp lệ
+()         valid
+([])       valid
+{[()]}     valid
+([)]       invalid
+(()        invalid
+())(       invalid
 ~~~
 
-**Vì sao dùng stack?** Khi gặp dấu đóng, ta cần kiểm tra dấu mở **gần nhất chưa được đóng**. Đó chính là phần tử ở đỉnh stack.
+**Why use a stack?** Upon encountering a closing bracket, we must check the **most recently opened unclosed** bracket. That is precisely the element at the top of the stack.
 
-### 7.1. Thuật toán
+### 7.1. Algorithm
 
-1. Khởi tạo stack rỗng.
-2. Đọc từng ký tự từ trái sang phải.
-3. Nếu là dấu **mở**, đẩy vào stack.
-4. Nếu là dấu **đóng**, stack phải không rỗng và đỉnh phải là dấu mở tương ứng; nếu không, từ chối. Nếu đúng, lấy đỉnh ra.
-5. Khi đọc hết chuỗi, chấp nhận **chỉ nếu stack rỗng**.
+1. Initialize an empty stack.
+2. Read characters from left to right.
+3. If it is an **opening** bracket, push it onto the stack.
+4. If it is a **closing** bracket, the stack must be non-empty and its top must be the corresponding opening bracket; otherwise reject. If it matches, pop the top.
+5. After reading the entire string, accept **only if the stack is empty**.
 
 ~~~python
 PAIRS = {")": "(", "]": "[", "}": "{"}
@@ -379,7 +379,7 @@ def balanced_brackets(text: str) -> bool:
             if stack.pop() != PAIRS[char]:
                 return False
         else:
-            raise ValueError("Chỉ chấp nhận các ký tự ngoặc")
+            raise ValueError("Only bracket characters are accepted")
 
     return not stack
 
@@ -392,100 +392,100 @@ assert balanced_brackets("(()") is False
 assert balanced_brackets("())(") is False
 ~~~
 
-Đặc tả này coi **chuỗi rỗng là hợp lệ** vì không có dấu ngoặc nào chưa được đóng. Nếu bài toán yêu cầu chuỗi phải chứa ít nhất một cặp ngoặc, cần thêm điều kiện đầu vào hoặc hậu điều kiện tương ứng.
+This specification treats the **empty string as valid** because no bracket remains unclosed. If a problem requires at least one bracket pair, add an input condition or corresponding postcondition.
 
-### 7.2. Vết thực thi
+### 7.2. Execution Trace
 
-Với `{[()]}`:
+For `{[()]}`:
 
-| Ký tự vừa đọc | Hành động | Stack (đáy → đỉnh) |
+| Character read | Action | Stack (bottom → top) |
 | --- | --- | --- |
 | `{` | Push | `["{"]` |
 | `[` | Push | `["{","["]` |
 | `(` | Push | `["{","[","("]` |
-| `)` | Khớp `(`, pop | `["{","["]` |
-| `]` | Khớp `[`, pop | `["{"]` |
-| `}` | Khớp `{`, pop | `[]` |
+| `)` | Matches `(`, pop | `["{","["]` |
+| `]` | Matches `[`, pop | `["{"]` |
+| `}` | Matches `{`, pop | `[]` |
 
-Cuối chuỗi stack rỗng nên hợp lệ.
+At the end of the string, the stack is empty, so it is valid.
 
-Với `([)]`, khi gặp dấu `)`, đỉnh stack là `[`, không phải `(`, nên chuỗi bị từ chối ngay. Chỉ đếm số dấu mở/đóng **không đủ** để phát hiện lỗi lồng nhau kiểu này.
+For `([)]`, upon reaching `)`, the top of the stack is `[`, not `(`, so the string is rejected immediately. Merely counting openers/closers **cannot** catch nesting errors like this.
 
-## 8. Chứng minh tính đúng của thuật toán kiểm tra ngoặc
+## 8. Proving Correctness of the Bracket-Checking Algorithm
 
-Để khẳng định thuật toán đúng với mọi chuỗi hợp lệ trong miền đã chọn, ta cần một **bất biến**:
+To prove the algorithm is correct for all valid strings in the chosen domain, we need an **invariant**:
 
-> Sau khi xử lý một tiền tố không phát hiện lỗi, stack chứa **chính xác những dấu mở của tiền tố chưa được ghép**, giữ thứ tự xuất hiện từ đáy lên đỉnh. Vì thế, đỉnh là dấu mở gần nhất chưa được đóng.
+> After processing a prefix without detecting an error, the stack holds **precisely the unmatched opening brackets of that prefix**, preserving their order of appearance from bottom to top. Hence the top is the most recently opened unclosed bracket.
 
-### 8.1. Khởi tạo
+### 8.1. Initialization
 
-Trước khi đọc ký tự, tiền tố rỗng không có dấu mở chưa ghép. Stack khởi đầu rỗng, nên bất biến đúng.
+Before reading any character, the empty prefix has no unmatched opening brackets. The stack starts empty, so the invariant holds.
 
-### 8.2. Duy trì
+### 8.2. Maintenance
 
-- Gặp dấu mở: chưa có dấu đóng tương ứng, nên đẩy nó lên đỉnh; bất biến vẫn đúng.
-- Gặp dấu đóng: trong quy tắc ngoặc lồng nhau, nó **phải** khớp với dấu mở gần nhất chưa đóng. Nếu stack rỗng hoặc đỉnh khác loại, không thể hoàn thành một chuỗi ngoặc đúng với tiền tố đã đọc, nên từ chối là chính xác. Nếu khớp, pop loại bỏ cặp vừa hoàn tất, bất biến được giữ.
+- On encountering an opening bracket: it has no closing match yet, so push it onto the top; the invariant holds.
+- On encountering a closing bracket: under nested bracket rules, it **must** match the most recent unclosed opening bracket. If the stack is empty or the top has a different type, no valid completion exists for the prefix read so far, so rejecting is accurate. If it matches, popping removes the newly completed pair, preserving the invariant.
 
-### 8.3. Kết thúc
+### 8.3. Termination
 
-Nếu thuật toán không từ chối sớm, sau khi đọc hết:
+If the algorithm did not reject early, after reading the whole string:
 
-- Stack rỗng: mọi dấu mở đã được ghép đúng thứ tự, nên chuỗi hợp lệ.
-- Stack không rỗng: còn dấu mở chưa đóng, nên chuỗi không hợp lệ.
+- Stack empty: every opening bracket was matched in proper order, so the string is valid.
+- Stack non-empty: unclosed opening brackets remain, so the string is invalid.
 
-Mỗi vòng xử lý đúng một ký tự từ một chuỗi hữu hạn, nên thuật toán **dừng**. Kết hợp bất biến và tính dừng cho chứng minh tính đúng toàn phần trong miền đầu vào đã định.
+Each iteration processes exactly one character from a finite string, so the algorithm **terminates**. Combining the invariant and termination gives a total correctness proof over the defined input domain.
 
-### 8.4. Phân tích chi phí
+### 8.4. Cost Analysis
 
-Với chuỗi dài \(n\), mỗi ký tự được xét một lần và gây tối đa một `push` hoặc `pop`:
+For a string of length \(n\), each character is examined once and causes at most one `push` or `pop`:
 
 \[
 T(n)=\Theta(n)
 \]
 
-trong mô hình tra cứu ký tự, so sánh và thao tác stack \(O(1)\).
+under the model of \(O(1)\) character lookup, comparison, and stack operations.
 
-Bộ nhớ phụ tối đa bằng số dấu mở **đồng thời chưa được đóng**, ký hiệu \(d\):
+Maximum auxiliary space equals the maximum number of **simultaneously unclosed opening brackets**, denoted \(d\):
 
 \[
 S(n)=O(d),\qquad 0\le d\le n.
 \]
 
-Trong trường hợp chuỗi gồm \(n\) dấu mở, stack tăng đến \(n\) phần tử, nên trường hợp xấu nhất dùng \(O(n)\) bộ nhớ phụ.
+When a string consists of \(n\) opening brackets, the stack grows to \(n\) elements, so worst-case auxiliary memory is \(O(n)\).
 
-### 8.5. Ngoặc trong mã nguồn thực tế
+### 8.5. Brackets in Real Source Code
 
-Đối với mã Python, JavaScript hoặc JSON, dấu ngoặc trong **chuỗi ký tự** hay **chú thích** không nhất thiết là dấu cấu trúc. Ví dụ `print(")")` là một dòng mã có ngoặc đóng ở **bên trong literal chuỗi**. Hàm `balanced_brackets` trên cố ý chỉ chấp nhận **ký tự ngoặc**, nên không phải một bộ phân tích cú pháp ngôn ngữ lập trình.
+In Python, JavaScript, or JSON code, brackets inside **string literals** or **comments** are not necessarily structural delimiters. For example, `print(")")` is a line of code with a closing parenthesis **inside a string literal**. The `balanced_brackets` function above intentionally accepts only **bracket characters**, so it is not a programming language parser.
 
-Một parser thực tế thường có tầng **phân tích từ vựng** để phân biệt mã, chuỗi, chú thích, ký tự escape, rồi mới xử lý ngoặc cấu trúc. Stack là thành phần hữu ích nhưng không thay thế toàn bộ bộ quy tắc cú pháp.
+A real parser typically uses a **lexical analysis** layer to separate code, strings, comments, and escape characters before checking structural brackets. A stack is a helpful component, not a replacement for the full syntax rules.
 
-## 9. Ví dụ 2 — Tính biểu thức hậu tố bằng stack
+## 9. Example 2 — Evaluating Postfix Expressions with a Stack
 
-Trong biểu thức **trung tố (infix)**, toán tử thường nằm giữa hai toán hạng:
+In **infix** expressions, operators usually sit between two operands:
 
 ~~~text
 (3 + 4) * 2
 ~~~
 
-Trong **biểu thức hậu tố (postfix / Reverse Polish Notation, RPN)**, toán tử đứng **sau** các toán hạng:
+In **postfix expressions (Reverse Polish Notation, RPN)**, operators follow **after** their operands:
 
 ~~~text
 3 4 + 2 *
 ~~~
 
-Biểu thức hậu tố không cần dấu ngoặc để diễn đạt thứ tự phép tính, nếu toán tử và số lượng toán hạng của mỗi toán tử được xác định rõ.
+Postfix expressions need no parentheses to express operator precedence, provided each operator and its operand count (arity) are clearly defined.
 
-### 9.1. Quy tắc đánh giá
+### 9.1. Evaluation Rules
 
-Khi đọc token từ trái sang phải:
+Reading tokens from left to right:
 
-1. Token là **toán hạng**: push giá trị vào stack.
-2. Token là **toán tử hai ngôi**: pop toán hạng **bên phải** trước, pop toán hạng **bên trái** sau; tính `left op right` rồi push kết quả.
-3. Cuối chuỗi, stack phải có **đúng một** phần tử: đó là kết quả.
+1. Token is an **operand**: push its value onto the stack.
+2. Token is a **binary operator**: pop the **right** operand first, then pop the **left** operand; compute `left op right` and push the result.
+3. At the end of the sequence, the stack must hold **exactly one** element: that is the result.
 
-Với `3 4 + 2 *`:
+For `3 4 + 2 *`:
 
-| Token | Thao tác | Stack (đáy → đỉnh) |
+| Token | Action | Stack (bottom → top) |
 | --- | --- | --- |
 | `3` | Push 3 | `[3]` |
 | `4` | Push 4 | `[3,4]` |
@@ -493,15 +493,15 @@ Với `3 4 + 2 *`:
 | `2` | Push 2 | `[7,2]` |
 | `*` | Pop 2, 7; push 14 | `[14]` |
 
-Kết quả là 14.
+The result is 14.
 
-### 9.2. Triển khai Python có kiểm tra lỗi
+### 9.2. Python Implementation with Error Checking
 
 ~~~python
 def evaluate_postfix(tokens: list[str]) -> float:
-    """Tính biểu thức hậu tố gồm số và +, -, *, /.
+    """Evaluate a postfix expression of numbers and +, -, *, /.
 
-    Các token đã được tách sẵn; mỗi toán tử cần hai toán hạng.
+    Tokens are pre-split; each operator requires two operands.
     """
     stack: list[float] = []
 
@@ -510,11 +510,11 @@ def evaluate_postfix(tokens: list[str]) -> float:
             try:
                 stack.append(float(token))
             except ValueError as exc:
-                raise ValueError(f"Token không hợp lệ: {token}") from exc
+                raise ValueError(f"Invalid token: {token}") from exc
             continue
 
         if len(stack) < 2:
-            raise ValueError("Thiếu toán hạng")
+            raise ValueError("Missing operand")
 
         right = stack.pop()
         left = stack.pop()
@@ -527,13 +527,13 @@ def evaluate_postfix(tokens: list[str]) -> float:
             result = left * right
         else:
             if right == 0:
-                raise ZeroDivisionError("Chia cho 0")
+                raise ZeroDivisionError("Division by zero")
             result = left / right
 
         stack.append(result)
 
     if len(stack) != 1:
-        raise ValueError("Biểu thức hậu tố không hợp lệ")
+        raise ValueError("Invalid postfix expression")
     return stack[0]
 
 
@@ -542,78 +542,78 @@ assert evaluate_postfix(["10", "2", "3", "*", "-"]) == 4.0
 assert evaluate_postfix(["8", "2", "/"]) == 4.0
 ~~~
 
-Đoạn mã dùng `float` nhằm đơn giản hóa minh họa. Với bài toán cần **số nguyên chính xác**, **Decimal** hoặc biểu thức có số rất lớn, phải chọn kiểu số và quy tắc làm tròn phù hợp. Giá trị vô hạn, NaN, kết quả tràn và biểu thức chứa phép lũy thừa cần đặc tả riêng.
+This snippet uses `float` to keep the illustration simple. For problems needing **exact integers**, **Decimal**, or expressions with very large numbers, choose appropriate numeric types and rounding rules. Infinity, NaN, overflow, and exponentiation require separate specifications.
 
-### 9.3. Thứ tự lấy toán hạng không được đảo
+### 9.3. Operand Pop Order Must Not Be Reversed
 
-Với `10 3 -`, ta phải tính:
+For `10 3 -`, we must compute:
 
 \[
 10-3=7,
 \]
 
-không phải \(3-10=-7\). Phần tử pop đầu tiên là **toán hạng bên phải**. Với toán tử trừ và chia, nhầm thứ tự làm sai kết quả.
+not \(3-10=-7\). The first popped element is the **right operand**. For subtraction and division, swapping the order yields the wrong answer.
 
-### 9.4. Tại sao cần kiểm tra số phần tử cuối cùng?
+### 9.4. Why Check the Final Element Count?
 
-Biểu thức `3 4` không có toán tử để kết hợp hai giá trị. Nếu hàm chỉ trả `stack[-1]`, nó sẽ lặng lẽ bỏ qua số `3` và coi biểu thức sai là hợp lệ.
+The expression `3 4` lacks an operator to combine the two values. If the function simply returned `stack[-1]`, it would silently ignore `3` and accept an invalid expression.
 
-Ngược lại, `3 +` không có đủ hai toán hạng và phải bị từ chối. **Underflow của stack** trong khi tính biểu thức không chỉ là lỗi cài đặt, mà còn có thể là dấu hiệu **đầu vào sai cú pháp**.
+Conversely, `3 +` lacks two operands and must be rejected. **Stack underflow** during expression evaluation is not just an implementation bug, but also signals **syntactically invalid input**.
 
-### 9.5. Chi phí
+### 9.5. Cost
 
-Với \(n\) token và phép toán số học được tính \(O(1)\), mỗi token được đọc một lần; mỗi toán hạng được push rồi có thể pop một lần. Vì vậy:
+For \(n\) tokens with \(O(1)\) arithmetic operations, each token is read once; each operand is pushed and can be popped once. Therefore:
 
 \[
 T(n)=O(n),\qquad S(n)=O(n).
 \]
 
-Trong biểu thức hợp lệ dài \(n\) với phép toán có chi phí hữu hạn, thời gian duyệt thường là \(\Theta(n)\). Bộ nhớ thực tế phụ thuộc **số kết quả trung gian đang chờ**; số phần tử stack không thể vượt số token đã đọc.
+In a valid expression of length \(n\) with bounded-cost operations, evaluation time is typically \(\Theta(n)\). Actual space depends on the **number of pending intermediate results**; stack size cannot exceed the number of tokens read.
 
-## 10. Stack toán tử và chuyển biểu thức trung tố sang hậu tố
+## 10. Operator Stacks and Infix-to-Postfix Conversion
 
-Ngăn xếp còn hữu ích khi **phân tích thứ tự ưu tiên** của phép toán.
+Stacks are also useful when **resolving operator precedence**.
 
-Ví dụ:
+Example:
 
 ~~~text
 3 + 4 * 2
 ~~~
 
-Vì nhân có ưu tiên cao hơn cộng, biểu thức hậu tố là:
+Because multiplication has higher precedence than addition, the postfix form is:
 
 ~~~text
 3 4 2 * +
 ~~~
 
-Ý tưởng của thuật toán **shunting-yard**:
+The idea behind the **shunting-yard** algorithm:
 
-- Đưa toán hạng trực tiếp vào danh sách kết quả.
-- Giữ các **toán tử chưa đưa ra** trong stack.
-- Khi gặp toán tử mới, lấy ra những toán tử ở đỉnh có mức ưu tiên cần được thực hiện trước (xét thêm tính kết hợp trái/phải).
-- Khi gặp `(`, push như dấu mốc; gặp `)` thì pop toán tử đến dấu mốc mở tương ứng.
-- Kết thúc, đưa các toán tử còn lại ra theo thứ tự pop.
+- Send operands directly to the output list.
+- Hold **operators not yet emitted** on a stack.
+- When encountering a new operator, pop operators from the top whose precedence dictates they must execute first (also accounting for left/right associativity).
+- On `(`, push it as a marker; on `)`, pop operators until reaching the matching opening marker.
+- At the end, emit remaining operators in pop order.
 
-### 10.1. Một vết minh họa
+### 10.1. An Execution Trace
 
-| Token | Đầu ra hậu tố | Stack toán tử (đáy → đỉnh) |
+| Token | Postfix output | Operator stack (bottom → top) |
 | --- | --- | --- |
 | `3` | `3` | `[]` |
 | `+` | `3` | `[+]` |
 | `4` | `3 4` | `[+]` |
 | `*` | `3 4` | `[+,*]` |
 | `2` | `3 4 2` | `[+,*]` |
-| Kết thúc | `3 4 2 * +` | `[]` |
+| End | `3 4 2 * +` | `[]` |
 
-Đây là ý tưởng cơ bản; một parser hoàn chỉnh còn phải xử lý **toán tử một ngôi**, dấu âm trước số, hàm gọi, dấu phẩy, token không hợp lệ, ưu tiên và tính kết hợp của từng toán tử.
+This is the core idea; a complete parser must also handle **unary operators**, negative signs before numbers, function calls, commas, invalid tokens, and precedence/associativity of each operator.
 
-Stack xuất hiện vì những toán tử mới **có thể làm thay đổi việc khi nào toán tử cũ được hoàn thành**, và những ngữ cảnh trong ngoặc phải được hoàn thành **từ trong ra ngoài**.
+The stack arises because newer operators **can affect when older operators complete**, and parenthesized contexts must be resolved **from the inside out**.
 
-## 11. Ví dụ 3 — Duyệt đồ thị theo chiều sâu với stack
+## 11. Example 3 — Depth-First Graph Traversal with a Stack
 
-Trong **duyệt theo chiều sâu** (*Depth-First Search*, DFS), ta ưu tiên khám phá một nhánh trước khi quay lại những lựa chọn khác. Đây là hành vi gần với LIFO: các đỉnh mới khám phá được đưa lên stack, rồi được xử lý trước những đỉnh đang chờ lâu hơn.
+In **Depth-First Search (DFS)**, we prioritize exploring one branch deeply before backtracking to alternative choices. This closely mirrors LIFO: newly discovered vertices are pushed onto the stack and processed before vertices waiting longer.
 
-Xét đồ thị có hướng:
+Consider the directed graph:
 
 ~~~text
 A --> B --> D
@@ -622,15 +622,15 @@ v           |
 C ----------+
 ~~~
 
-Ta có thể dùng một stack tường minh để duyệt các đỉnh có thể đến từ `A`.
+We can use an explicit stack to traverse vertices reachable from `A`.
 
-### 11.1. Phiên bản duyệt có stack và tập đã thăm
+### 11.1. Traversal with a Stack and Visited Set
 
 ~~~python
 def dfs_reachable(graph: dict[str, list[str]], start: str):
-    """Trả một thứ tự thăm các đỉnh có thể đến từ start.
+    """Return a visit order of vertices reachable from start.
 
-    Giả thiết: đồ thị hữu hạn, các đỉnh kề được mô tả nhất quán.
+    Assumes: finite graph, adjacency lists consistently defined.
     """
     visited = set()
     stack = [start]
@@ -644,8 +644,8 @@ def dfs_reachable(graph: dict[str, list[str]], start: str):
         visited.add(vertex)
         order.append(vertex)
 
-        # Đảo khi push để với danh sách kề này, đỉnh bên trái
-        # thường được lấy ra trước ở lần pop kế tiếp.
+        # Reverse when pushing so with this adjacency list, the leftmost
+        # neighbor is usually popped first on the next iteration.
         stack.extend(reversed(graph.get(vertex, [])))
 
     return order
@@ -661,57 +661,57 @@ graph = {
 assert dfs_reachable(graph, "A") == ["A", "B", "D", "C"]
 ~~~
 
-### 11.2. Vai trò của `visited`
+### 11.2. Role of `visited`
 
-Đồ thị có thể có chu trình `A → B → A`. Nếu không ghi nhớ các đỉnh đã thăm, thuật toán có thể đưa cùng đỉnh vào stack mãi và **không dừng**.
+A graph may contain a cycle `A → B → A`. Without tracking visited vertices, the algorithm could push the same vertices onto the stack endlessly and **never terminate**.
 
-Ở phiên bản trên, một đỉnh có thể được **push nhiều lần** từ nhiều cạnh, nhưng thân xử lý danh sách kề chỉ chạy **một lần cho mỗi đỉnh** vì `visited` được kiểm tra sau `pop`.
+In the version above, a vertex can be **pushed multiple times** via multiple edges, yet its adjacency list body executes **at most once per vertex** because `visited` is checked after `pop`.
 
-Với đồ thị hữu hạn, mỗi đỉnh được xử lý tối đa một lần, mỗi cạnh của đỉnh đã xử lý được duyệt một lần để push đỉnh đích. Số phần tử push hữu hạn, nên vòng lặp dừng.
+On a finite graph, each vertex is processed at most once, and each edge of a processed vertex is scanned once to push its target. The number of pushes is finite, so the loop terminates.
 
-### 11.3. Phân tích chi phí
+### 11.3. Cost Analysis
 
-Đặt \(|V|\) là số đỉnh, \(|E|\) là số cạnh, với biểu diễn bằng **danh sách kề** và phép kiểm tra tập băm có chi phí kỳ vọng \(O(1)\).
+Let \(|V|\) be the number of vertices and \(|E|\) the number of edges, represented via **adjacency lists** with expected \(O(1)\) hash-set checks.
 
-- Mỗi đỉnh được xử lý danh sách kề nhiều nhất một lần.
-- Mỗi cạnh của những đỉnh đã xử lý tạo tối đa một lần push.
-- Số lần pop không vượt quá số push.
+- Each vertex's adjacency list is processed at most once.
+- Each edge of processed vertices triggers at most one push.
+- Pops never exceed pushes.
 
-Do đó:
+Therefore:
 
 \[
 T=O(|V|+|E|).
 \]
 
-Trong phiên bản **đánh dấu khi pop**, stack có thể chứa nhiều bản sao của cùng một đỉnh, nên số phần tử đang chờ có thể lên đến \(O(|V|+|E|)\) ở trường hợp xấu nhất; `visited` và `order` cần \(O(|V|)\) bộ nhớ. Tổng bộ nhớ phụ vì vậy có cận trên \(O(|V|+|E|)\).
+In the **mark-on-pop** version, the stack may hold multiple duplicates of the same vertex, so pending items can reach \(O(|V|+|E|)\) in the worst case; `visited` and `order` take \(O(|V|)\) memory. Total auxiliary space is thus upper-bounded by \(O(|V|+|E|)\).
 
-Một phiên bản **đánh dấu ngay khi push** có thể giữ số đỉnh đang chờ ở \(O(|V|)\), nhưng thứ tự thăm và dạng cây duyệt có thể khác so với DFS đệ quy trong một số đồ thị có cạnh chéo. Cần chọn biến thể dựa trên **đặc tả cần kết quả gì**: chỉ kiểm tra tính đạt tới, lấy thứ tự thăm hay cần chính xác thời điểm vào/ra phục vụ phân loại cạnh.
+A **mark-on-push** variant keeps pending vertices at \(O(|V|)\), though visit order and traversal tree shape can differ from recursive DFS on some graphs with cross edges. Choose the variant based on **what the specification requires**: reachability only, visit order, or exact entry/exit timestamps for edge classification.
 
-### 11.4. So sánh với BFS
+### 11.4. Comparison with BFS
 
-**Breadth-First Search (BFS)** ưu tiên các đỉnh theo lớp khoảng cách, nên thường dùng **hàng đợi FIFO (First In, First Out)**, không phải stack LIFO.
+**Breadth-First Search (BFS)** prioritizes vertices by distance layer, so it typically uses a **FIFO (First In, First Out) queue**, not a LIFO stack.
 
-| Khía cạnh | DFS — stack | BFS — queue |
+| Aspect | DFS — stack | BFS — queue |
 | --- | --- | --- |
-| Phần tử được lấy tiếp theo | Phần tử thêm **gần nhất** | Phần tử chờ **lâu nhất** |
-| Hướng khám phá | Đi sâu một nhánh trước | Đi theo từng lớp |
-| Tìm đường đi ít cạnh nhất trong đồ thị không trọng số | Không tự bảo đảm | Có thể bảo đảm với BFS chuẩn |
-| Cấu trúc cơ bản | Stack hoặc ngăn xếp đệ quy | Queue / deque |
+| Next element taken | **Most recently** added element | **Longest-waiting** element |
+| Exploration direction | Deep along one branch first | Layer by layer |
+| Fewest-edge path in unweighted graph | Not automatically guaranteed | Guaranteed by standard BFS |
+| Underlying structure | Stack or recursion call stack | Queue / deque |
 
-Thay stack bằng queue có thể tạo một **thuật toán khác**, không chỉ là đổi tên biến.
+Replacing a stack with a queue produces a **different algorithm**, not just a variable rename.
 
-## 12. Ngăn xếp lời gọi hàm và đệ quy
+## 12. The Call Stack and Recursion
 
-Khi một hàm gọi một hàm khác, môi trường thực thi thường phải lưu **ngữ cảnh cần để quay về sau khi lời gọi con hoàn tất**. Một mô hình phổ biến là **ngăn xếp lời gọi** (*call stack*).
+When one function calls another, the execution environment usually must save the **context needed to return after the child call finishes**. A common model is the **call stack**.
 
-Mỗi **khung ngăn xếp (stack frame)** có thể chứa thông tin như vị trí quay lại, biến cục bộ, tham số hoặc dữ liệu quản lý lời gọi, tùy ngôn ngữ, runtime và tối ưu hóa.
+Each **stack frame** may store information such as return address, local variables, parameters, or call management data, depending on the language, runtime, and optimizations.
 
-### 12.1. Ví dụ tính giai thừa
+### 12.1. Factorial Example
 
 ~~~python
 def factorial(n: int) -> int:
     if n < 0:
-        raise ValueError("n phải là số nguyên không âm")
+        raise ValueError("n must be a non-negative integer")
     if n == 0:
         return 1
     return n * factorial(n - 1)
@@ -721,72 +721,72 @@ assert factorial(0) == 1
 assert factorial(4) == 24
 ~~~
 
-Với `factorial(4)`, có thể hình dung:
+For `factorial(4)`, we can visualize:
 
 ~~~text
-Gọi xuống:
-factorial(4) đang chờ 4 * factorial(3)
-  factorial(3) đang chờ 3 * factorial(2)
-    factorial(2) đang chờ 2 * factorial(1)
-      factorial(1) đang chờ 1 * factorial(0)
-        factorial(0) trả 1
+Descending calls:
+factorial(4) waiting for 4 * factorial(3)
+  factorial(3) waiting for 3 * factorial(2)
+    factorial(2) waiting for 2 * factorial(1)
+      factorial(1) waiting for 1 * factorial(0)
+        factorial(0) returns 1
 
-Quay lên (vào sau ra trước):
-      factorial(1) trả 1
-    factorial(2) trả 2
-  factorial(3) trả 6
-factorial(4) trả 24
+Unwinding (Last In, First Out):
+      factorial(1) returns 1
+    factorial(2) returns 2
+  factorial(3) returns 6
+factorial(4) returns 24
 ~~~
 
-Lời gọi `factorial(0)` vào sau cùng nhưng hoàn tất trước; sau đó lần lượt quay về những khung lời gọi đang chờ. Đây là quan hệ LIFO tự nhiên của lời gọi lồng nhau.
+`factorial(0)` entered last yet finishes first; afterward pending caller frames resolve in turn. This is the natural LIFO relationship of nested calls.
 
-### 12.2. Tính dừng và chi phí bộ nhớ
+### 12.2. Termination and Memory Cost
 
-Đại lượng giảm cho đệ quy là \(V=n\). Với \(n>0\), lời gọi con nhận \(n-1<n\), và cuối cùng đến cơ sở \(n=0\). Đó là một chứng minh **tính dừng** trong mô hình số nguyên không âm.
+The decreasing measure for recursion is \(V=n\). For \(n>0\), the child call receives \(n-1<n\), eventually reaching the base case \(n=0\). That proves **termination** in the non-negative integer model.
 
-Với \(n\) hữu hạn, số mức lời gọi là \(\Theta(n)\); trong một mô hình mỗi khung dùng \(O(1)\) thông tin điều khiển, bộ nhớ stack là \(O(n)\). Tuy nhiên, khi tính thực tế với số nguyên lớn, **giá trị trung gian** có thể chiếm nhiều bit, nên tổng bộ nhớ và thời gian số học không nhất thiết chỉ phụ thuộc vào số khung.
+For finite \(n\), call depth is \(\Theta(n)\); under a model with \(O(1)\) control info per frame, stack space is \(O(n)\). However, when computing with arbitrarily large integers in practice, **intermediate values** can occupy many bits, so total memory and arithmetic time do not depend solely on frame count.
 
-Python có **giới hạn độ sâu đệ quy**. Một thuật toán toán học dừng sau hữu hạn bước vẫn có thể bị `RecursionError` trước khi đạt cơ sở nếu gọi lồng nhau quá sâu. Chứng minh tính dừng **không bảo đảm chạy thành công với mọi đầu vào trên một runtime hữu hạn**.
+Python has a **recursion depth limit**. A mathematical algorithm guaranteed to terminate in finitely many steps can still raise `RecursionError` before reaching its base case if nested too deeply. A termination proof **does not guarantee successful execution for every input on a finite runtime**.
 
-### 12.3. Chuyển đệ quy thành một stack tường minh
+### 12.3. Converting Recursion to an Explicit Stack
 
-Với một số thuật toán như DFS, có thể thay stack lời gọi bằng stack tự quản lý. Điều này:
+For certain algorithms like DFS, the call stack can be replaced by a manually managed stack. This:
 
-- Giúp kiểm soát cách lưu và xử lý trạng thái chờ.
-- Có thể tránh giới hạn độ sâu lời gọi của runtime.
-- Không tự động giảm lượng công việc hoặc bộ nhớ về \(O(1)\).
+- Gives control over how pending state is stored and processed.
+- Can avoid runtime call-depth limits.
+- Does not automatically reduce total work or memory to \(O(1)\).
 
-Nếu thuật toán đệ quy cần thực hiện một hành động **sau khi lời gọi con quay về**, bản lặp phải lưu đủ trạng thái để biết đang ở **giai đoạn nào của khung**; không phải lúc nào chỉ push danh sách nút là tái tạo đúng hành vi.
+If a recursive algorithm must perform an action **after a child call returns**, the iterative version must store enough state to track **which phase of the frame** it is in; simply pushing a list of nodes does not always reproduce the exact behavior.
 
-## 13. Ví dụ 4 — Hoàn tác và làm lại bằng hai stack
+## 13. Example 4 — Undo and Redo Using Two Stacks
 
-Trong trình soạn nội dung học tập, ta thường muốn:
+In a learning content editor, we often want:
 
-- **Undo:** quay về trạng thái ngay trước thay đổi gần nhất.
-- **Redo:** làm lại thao tác vừa hoàn tác gần nhất.
+- **Undo:** revert to the state immediately prior to the latest change.
+- **Redo:** reapply the most recently undone operation.
 
-Mô hình đơn giản nhất dùng **hai stack**:
+The simplest model uses **two stacks**:
 
-1. `undo_stack` giữ các trạng thái **trước mỗi lần sửa**.
-2. `redo_stack` giữ các trạng thái có thể **làm lại**.
+1. `undo_stack` holds states **before each edit**.
+2. `redo_stack` holds states available to **redo**.
 
-### 13.1. Quy tắc chuyển
+### 13.1. Transition Rules
 
-Khi có một thay đổi mới:
+On a new edit:
 
-- Push trạng thái hiện tại vào `undo_stack`.
-- Áp dụng thay đổi thành trạng thái mới.
-- **Xóa `redo_stack`**, vì nhánh lịch sử cũ không còn phù hợp.
+- Push current state onto `undo_stack`.
+- Apply the edit to become the new current state.
+- **Clear `redo_stack`**, because the old redo branch is no longer valid.
 
-Khi Undo:
+On Undo:
 
-- Nếu `undo_stack` rỗng, không có gì để hoàn tác.
-- Push trạng thái hiện tại vào `redo_stack`.
-- Pop trạng thái trước đó từ `undo_stack` thành trạng thái hiện tại.
+- If `undo_stack` is empty, nothing to undo.
+- Push current state onto `redo_stack`.
+- Pop the previous state from `undo_stack` as the new current state.
 
-Khi Redo thì làm ngược lại giữa hai stack.
+On Redo, perform the reverse between the two stacks.
 
-### 13.2. Mã Python
+### 13.2. Python Code
 
 ~~~python
 class EditorHistory:
@@ -831,57 +831,57 @@ editor.edit("AX")
 assert editor.redo() is False
 ~~~
 
-Ở đây trạng thái là **chuỗi bất biến**, nên lưu tham chiếu đến chuỗi cũ giúp giữ nội dung của phiên bản trước. Nếu `current` là một danh sách hoặc từ điển **mutable**, chỉ push cùng tham chiếu vào history có thể khiến lịch sử bị sửa theo; cần lưu **snapshot độc lập**, thao tác đảo ngược hoặc dùng cấu trúc bất biến.
+Here the state is an **immutable string**, so saving references to older strings preserves previous versions. If `current` is a **mutable** list or dictionary, simply pushing the same reference onto history allows subsequent mutations to corrupt history; store an **independent snapshot**, inverse operations, or use immutable structures.
 
-### 13.3. Chi phí và giới hạn lịch sử
+### 13.3. History Cost and Limits
 
-Ví dụ lưu **toàn bộ văn bản** mỗi lần sửa có thể tốn rất nhiều bộ nhớ nếu tài liệu lớn và thay đổi thường xuyên. Trong sản phẩm thực tế, có thể dùng:
+Saving the **entire document** on every edit can consume huge memory if documents are large and edits are frequent. Production applications may use:
 
-- **Lệnh đảo ngược (inverse command)** thay vì bản sao đầy đủ.
-- **Bản vá / diff** của thay đổi.
-- **Snapshot định kỳ** cộng nhật ký thao tác.
-- **Giới hạn độ sâu Undo** hoặc chính sách dọn lịch sử.
+- **Inverse commands** instead of full copies.
+- **Patches / diffs** of changes.
+- **Periodic snapshots** plus an operation log.
+- **Undo depth limits** or history pruning policies.
 
-Phép `push`/`pop` vẫn nhanh, nhưng **chi phí lưu mỗi phần tử** có thể rất lớn. Phân tích hệ thống không được đồng nhất “thao tác stack \(O(1)\)” với “lưu toàn bộ một tài liệu \(O(1)\)”.
+`push`/`pop` remain fast, yet **the cost of storing each element** can be enormous. System analysis must not equate "O(1) stack operation" with "O(1) storage of an entire document."
 
-### 13.4. Lịch sử trình duyệt không nhất thiết là hai stack thuần túy
+### 13.4. Browser History Is Not Necessarily Two Pure Stacks
 
-Các thao tác **Back / Forward** có vẻ giống hai stack, nhưng trình duyệt thực tế còn có điều hướng thay thế, chuyển hướng, cache, lịch sử tab và vòng đời tài liệu. Mô hình hai stack là **trừu tượng học tập hữu ích**, không phải khẳng định mọi trình duyệt được triển khai chính xác như đoạn mã Undo/Redo.
+**Back / Forward** actions look like two stacks, yet real browsers also involve history replacement, redirects, caching, tab history, and document lifecycles. The two-stack model is a **useful learning abstraction**, not a claim that every browser is implemented exactly like the Undo/Redo snippet.
 
-## 14. Ví dụ 5 — Stack đơn điệu và phần tử lớn hơn gần nhất
+## 14. Example 5 — Monotonic Stack and Next Greater Element
 
-Một ứng dụng phân tích dữ liệu có dãy số:
+A data analytics app has a sequence of numbers:
 
 ~~~text
 [2, 1, 2, 4, 3]
 ~~~
 
-Với mỗi vị trí \(i\), tìm **giá trị phần tử đầu tiên bên phải** có giá trị **lớn hơn nghiêm ngặt** \(a_i\). Nếu không tồn tại, trả \(-1\).
+For each position \(i\), find the **value of the first element to the right** that is **strictly greater** than \(a_i\). If none exists, return \(-1\).
 
-Kết quả:
+Result:
 
 ~~~text
-Đầu vào:  [ 2,  1,  2,  4,  3]
-Đầu ra:  [ 4,  2,  4, -1, -1]
+Input:   [ 2,  1,  2,  4,  3]
+Output:  [ 4,  2,  4, -1, -1]
 ~~~
 
-Nếu tại mỗi vị trí lại quét toàn bộ các vị trí sau nó, thời gian trường hợp xấu nhất có thể là \(O(n^2)\).
+Scanning all subsequent positions at each index could take \(O(n^2)\) worst-case time.
 
-### 14.1. Ý tưởng stack đơn điệu
+### 14.1. Monotonic Stack Idea
 
-Duyệt từ trái sang phải, duy trì stack chứa **chỉ số của các vị trí chưa tìm thấy phần tử lớn hơn ở bên phải**.
+Scan left to right, maintaining a stack of **indices whose next greater element to the right has not yet been found**.
 
-Khi gặp một giá trị mới \(x\):
+Upon encountering a new value \(x\):
 
-- Chừng nào stack còn đỉnh có giá trị **nhỏ hơn** \(x\), pop chỉ số đó. Giá trị \(x\) chính là phần tử lớn hơn gần nhất bên phải của chỉ số vừa pop.
-- Sau đó push chỉ số hiện tại, vì nó chưa có phần tử nào ở bên phải được đọc.
+- While the stack is non-empty and its top index has value **strictly less than** \(x\), pop that index. \(x\) is the nearest greater element to the right of the popped index.
+- Then push the current index, since no elements to its right have been read yet.
 
-Các giá trị tương ứng với stack còn lại có dạng **không tăng** từ đáy lên đỉnh. Đây là một **stack đơn điệu giảm (non-increasing)** theo giá trị.
+The values corresponding to remaining indices on the stack are **non-increasing** from bottom to top. This is a **monotonically decreasing (non-increasing) stack** by value.
 
 ~~~python
 def next_greater_to_right(values: list[int]) -> list[int]:
     result = [-1] * len(values)
-    stack = []  # Lưu các chỉ số chưa giải được
+    stack = []  # Stores indices not yet resolved
 
     for i, value in enumerate(values):
         while stack and values[stack[-1]] < value:
@@ -899,161 +899,161 @@ assert next_greater_to_right([5, 5, 1]) == [-1, -1, -1]
 assert next_greater_to_right([]) == []
 ~~~
 
-### 14.2. Vì sao điều kiện là `<` chứ không phải `<=`?
+### 14.2. Why Is the Condition `<` Rather Than `<=`?
 
-Đặc tả yêu cầu phần tử **lớn hơn nghiêm ngặt**. Nếu một giá trị mới **bằng** phần tử đang chờ, nó chưa phải đáp án. Dùng `<=` trong vòng `while` sẽ tìm phần tử **lớn hơn hoặc bằng**, một bài toán khác.
+The specification asks for a **strictly greater** element. If a new value **equals** a waiting element, it is not the answer. Using `<=` in the `while` loop would find **greater than or equal to**, a different problem.
 
-### 14.3. Vì sao thuật toán đúng?
+### 14.3. Why Is the Algorithm Correct?
 
-Khi vị trí \(i\) chưa được pop khỏi stack, các phần tử đã quét ở bên phải nó **chưa có giá trị lớn hơn** \(a_i\); nếu đã có thì ở lần gặp đầu tiên phù hợp, nó đã bị pop.
+While index \(i\) remains unpopped on the stack, none of the scanned elements to its right **exceeded** \(a_i\); otherwise the first qualifying one would have popped it.
 
-Khi một giá trị tại \(j>i\) đủ lớn để pop \(i\), đây là vị trí đầu tiên bên phải thỏa điều kiện do duyệt tuần tự từ trái sang phải. Vậy kết quả gán cho \(i\) là đúng.
+When a value at \(j>i\) is large enough to pop \(i\), it is the first such position to the right because we scan sequentially from left to right. Thus the value assigned to \(i\) is correct.
 
-Các vị trí còn lại trong stack sau khi duyệt hết dãy không có phần tử bên phải lớn hơn, nên để \(-1\) là đúng.
+Any indices remaining on the stack after the scan ends have no greater element to their right, so leaving \(-1\) is right.
 
-### 14.4. Tại sao có vòng `while` bên trong `for` mà vẫn \(O(n)\)?
+### 14.4. Why Is It Still \(O(n)\) Despite a `while` Inside a `for`?
 
-Mỗi chỉ số:
+Each index is:
 
-- Được **push đúng một lần**.
-- Được **pop tối đa một lần**.
+- **Pushed exactly once.**
+- **Popped at most once.**
 
-Trong toàn bộ thuật toán, có đúng \(n\) lần push và **không quá \(n\) lần pop**. Vì vậy, dù một vòng ngoài có thể thực hiện nhiều lần pop, **tổng số lần pop qua mọi vòng ngoài** chỉ là \(O(n)\).
+Across the entire algorithm, there are \(n\) pushes and **at most \(n\) pops**. Therefore, even though one outer iteration may perform many pops, **total pops across all outer iterations** is \(O(n)\).
 
-Do đó:
+Thus:
 
 \[
 T(n)=O(n),\qquad S(n)=O(n).
 \]
 
-Đây là ví dụ điển hình của **phân tích khấu hao**: không được nhìn thấy hai vòng lặp lồng nhau rồi kết luận \(O(n^2)\) khi mỗi phần tử chỉ có thể bị loại bỏ một lần.
+This is a classic example of **amortized analysis**: do not see two nested loops and assume \(O(n^2)\) when each element can be removed only once.
 
-Ứng dụng của stack đơn điệu gồm bài toán **ngày ấm hơn tiếp theo**, **giá chứng khoán gần nhất thỏa điều kiện**, **diện tích hình chữ nhật lớn nhất trong histogram**, và nhiều truy vấn về phần tử gần nhất trong dãy.
+Applications of monotonic stacks include **next warmer day**, **stock span / nearest qualifying price**, **largest rectangle in a histogram**, and many nearest-element sequence queries.
 
-## 15. Stack và backtracking: lưu những lựa chọn chưa giải
+## 15. Stacks and Backtracking: Storing Unresolved Choices
 
-Trong bài toán có nhiều nhánh, ta có thể:
+In multi-branch problems, we can:
 
-1. Chọn một phương án.
-2. Đi sâu vào hệ quả của phương án đó.
-3. Nếu nhánh hiện tại không còn phù hợp, quay lại **lựa chọn gần nhất còn chưa thử**.
+1. Choose an option.
+2. Explore the consequences of that option deeply.
+3. If the current branch fails, return to the **most recent untried choice**.
 
-Đó là tư tưởng **quay lui (backtracking)**. Một stack có thể lưu:
+That is the essence of **backtracking**. A stack can store:
 
-- Vị trí đang xét.
-- Các lựa chọn chưa thử.
-- Trạng thái cần khôi phục khi quay lui.
+- Current position under consideration.
+- Untried choices remaining.
+- State to restore when backtracking.
 
-### 15.1. Tìm đường trong mê cung
+### 15.1. Maze Pathfinding
 
 ~~~text
-START -- A -- B -- ngõ cụt
+START -- A -- B -- dead end
           \
            C -- GOAL
 ~~~
 
-Nếu thuật toán chọn `B` trước, khi gặp ngõ cụt cần quay về `A` để thử nhánh `C`. Stack lưu ngữ cảnh “đang ở A, còn lựa chọn C” giúp quay lui đúng điểm gần nhất.
+If the algorithm picks `B` first, upon hitting a dead end it must return to `A` to try branch `C`. A stack storing the context "at A, choice C remains" returns to the most recent branch point.
 
-### 15.2. Khác biệt với “đã thăm” của DFS đồ thị
+### 15.2. Difference from Graph DFS `visited`
 
-Trong backtracking liệt kê **tất cả đường đi đơn** hoặc **tất cả cấu hình**, đôi khi ta cần **bỏ đánh dấu một lựa chọn sau khi quay lui** để cho phép nó xuất hiện trong một lời giải khác.
+In backtracking that enumerates **all simple paths** or **all configurations**, we often must **unmark a choice upon backtracking** so it can appear in another solution.
 
-Trong DFS dùng để tìm **các đỉnh có thể tới**, tập `visited` toàn cục thường được giữ lại để tránh xử lý cùng đỉnh nhiều lần. Không được sao chép cơ chế `visited` của một bài toán sang bài toán khác mà không xét **đối tượng nào được phép lặp lại giữa các nhánh lời giải**.
+In graph DFS finding **reachable vertices**, a global `visited` set is typically retained to avoid processing the same vertex multiple times. Never copy one problem's `visited` mechanism into another without checking **what may be reused across solution branches**.
 
-### 15.3. Chi phí có thể tăng rất nhanh
+### 15.3. Cost Can Grow Very Rapidly
 
-Stack giúp tổ chức thứ tự nhánh, nhưng **không tự giảm số phương án cần thử**. Một bài toán có \(b\) lựa chọn ở mỗi mức và độ sâu \(d\) có thể có tới \(b^d\) nhánh trong cây tìm kiếm.
+A stack organizes branch order, yet **does not inherently reduce the number of branches to try**. A problem with \(b\) choices per level and depth \(d\) can have up to \(b^d\) branches in the search tree.
 
-Thời gian backtracking có thể **theo hàm mũ** dù thao tác push/pop đều \(O(1)\). Cắt tỉa (*pruning*), các ràng buộc và lựa chọn nhánh là những yếu tố quyết định hiệu năng tổng thể.
+Backtracking time can be **exponential** even though every push/pop is \(O(1)\). Pruning, constraints, and branch ordering govern overall performance.
 
-## 16. Stack trong bộ nhớ hệ điều hành và trong mạng
+## 16. Stacks in OS Memory and Networking
 
-Từ *stack* xuất hiện ở nhiều lĩnh vực, nhưng không phải nơi nào cũng chỉ cùng một cấu trúc trừu tượng.
+The word *stack* appears in several fields, not always denoting the same abstract structure.
 
-### 16.1. Call stack và stack memory
+### 16.1. Call Stack and Stack Memory
 
-Trong nhiều hệ thống, một luồng có **vùng ngăn xếp lời gọi** để quản lý lời gọi hàm. Vùng này có giới hạn kích thước và chịu quy ước gọi hàm, cơ chế bảo vệ bộ nhớ, cách cấp phát và tối ưu hóa của runtime.
+In many systems, each thread has a **call stack region** managing function calls. This region has a size limit and is governed by calling conventions, memory guard pages, allocation rules, and runtime optimizations.
 
-**Stack overflow do đệ quy quá sâu** không giống **ADT stack overflow vì mảng cố định đầy**, dù cả hai đều liên quan đến giới hạn lưu trữ theo nguyên tắc stack. Và các biến cục bộ không phải lúc nào cũng bắt buộc nằm trên stack vật lý: trình biên dịch có thể tối ưu, đưa giá trị vào thanh ghi hoặc cấp phát theo cách khác.
+**Stack overflow from deep recursion** differs from **ADT stack overflow when a fixed array fills**, though both involve storage limits under a stack discipline. Furthermore, local variables are not always forced onto physical stack memory: compilers can optimize, keep values in registers, or allocate elsewhere.
 
-### 16.2. Network stack không phải chỉ là LIFO
+### 16.2. The Network Stack Is Not Simply LIFO
 
-Cụm từ **network stack** thường chỉ **chồng giao thức** như các tầng xử lý IP, TCP, HTTP, v.v. Từ *stack* ở đây mô tả **các tầng xếp chồng theo chức năng**, không có nghĩa gói tin luôn được xử lý theo quy tắc LIFO của ADT stack.
+The term **network stack** usually refers to a **protocol stack** of layers such as IP, TCP, HTTP, etc. Here *stack* describes **layered protocol functions**, not that packets are always processed in ADT LIFO order.
 
-Khi thiết kế một ứng dụng mạng, cần phân biệt:
+When designing a network application, distinguish:
 
-- **Protocol stack:** tổ chức chức năng giao thức theo tầng.
-- **Call stack:** quản lý ngữ cảnh lời gọi hàm khi xử lý gói tin.
-- **ADT stack:** một cấu trúc LIFO có thể được dùng nội bộ cho một thao tác cụ thể.
+- **Protocol stack:** layered organization of protocol responsibilities.
+- **Call stack:** function call contexts during packet handling.
+- **ADT stack:** a LIFO structure used internally for a specific algorithm.
 
-### 16.3. Sự kiện, truy vết và xử lý lỗi
+### 16.3. Events, Tracing, and Error Handling
 
-**Stack trace** là dấu vết các khung lời gọi tại một thời điểm lỗi, giúp thấy một hàm được gọi qua những hàm nào. Nó không phải bản ghi **mọi thao tác push/pop** từng xảy ra trong hệ thống.
+A **stack trace** is a snapshot of call frames at the moment of an error, showing the chain of calls that reached a function. It is not a log of **every push/pop operation** ever executed in the system.
 
-Trong bộ xử lý sự kiện, nếu yêu cầu là phục vụ **theo thứ tự đến**, queue FIFO thường hợp lý hơn stack. Nếu dùng stack cho hàng đợi yêu cầu mới đến liên tục, các yêu cầu cũ có thể bị trì hoãn vô thời hạn do yêu cầu mới luôn nằm trên đỉnh.
+In an event handler, if requests should be served **in arrival order**, a FIFO queue is usually right rather than a stack. Using a stack for incoming requests can starve older requests indefinitely while newer ones keep arriving on top.
 
-**Chọn cấu trúc dữ liệu là chọn chính sách thứ tự**, không chỉ chọn thao tác chạy nhanh.
+**Choosing a data structure means choosing an ordering policy**, not merely picking a fast operation.
 
-## 17. An toàn khi dùng stack trong chương trình thật
+## 17. Safety When Using Stacks in Real Programs
 
-### 17.1. Không tự động an toàn đa luồng
+### 17.1. Not Automatically Thread-Safe
 
-Một stack được nhiều luồng cùng dùng có thể gặp **race condition** nếu các thao tác như “kiểm tra rỗng rồi pop” không được đồng bộ theo một hợp đồng nguyên tử.
+A stack shared across threads can suffer **race conditions** if operations like "check non-empty then pop" are not synchronized atomically.
 
 ~~~text
-Luồng A: kiểm tra stack không rỗng
-Luồng B: pop phần tử cuối
-Luồng A: pop -> stack đã rỗng
+Thread A: checks stack is non-empty
+Thread B: pops last element
+Thread A: pop -> stack is now empty
 ~~~
 
-Ngay cả khi một thao tác riêng lẻ được runtime triển khai nguyên tử trong một hoàn cảnh cụ thể, **chuỗi hai thao tác** vẫn có thể không nguyên tử.
+Even if a single operation is implemented atomically by a runtime in one specific scenario, a **sequence of two operations** may still not be atomic.
 
-Đối với ứng dụng đa luồng, cần dùng khóa, cấu trúc dữ liệu đồng thời hoặc giao diện `try_pop` nguyên tử phù hợp. Không nên dựa vào hành vi ngẫu nhiên của trình thông dịch, GIL hay lịch chạy để bảo đảm tính đúng trên mọi runtime.
+For multi-threaded applications, use locks, concurrent data structures, or an atomic `try_pop` interface. Never rely on interpreter quirks, the GIL, or scheduling luck for correctness across runtimes.
 
-### 17.2. Kiểm tra giới hạn độ sâu
+### 17.2. Checking Depth Limits
 
-Khi stack xử lý đầu vào không đáng tin cậy, một chuỗi gồm hàng triệu dấu mở ngoặc có thể làm stack tăng theo \(O(n)\), sử dụng nhiều bộ nhớ. Cần cân nhắc:
+When a stack processes untrusted input, a string of millions of opening brackets can grow the stack to \(O(n)\), consuming large memory. Consider:
 
-- Giới hạn chiều dài đầu vào.
-- Giới hạn **độ sâu lồng nhau** theo đặc tả.
-- Dừng và báo lỗi khi vượt giới hạn.
-- Tránh đệ quy sâu dễ gây lỗi call stack.
+- Limiting input length.
+- Limiting **nesting depth** per specification.
+- Stopping and reporting an error when exceeded.
+- Avoiding deep recursion that risks crashing the call stack.
 
-Ví dụ một parser có thể chỉ cho phép độ sâu tối đa \(D\). Sau khi push mà stack dài hơn \(D\), nó trả lỗi “vượt độ sâu”. Khi đó bảo đảm bộ nhớ phụ \(O(D)\) gắn với **giới hạn nghiệp vụ đã được công bố**, không phải giả định mọi đầu vào đều ngắn.
+For example, a parser may allow at most depth \(D\). Once pushing would exceed \(D\), it returns a "depth exceeded" error. Auxiliary space is then bounded by \(O(D)\) tied to a **published business limit**, instead of assuming all inputs are short.
 
-### 17.3. Không giữ tham chiếu lâu hơn cần thiết
+### 17.3. Avoiding Retaining References Longer Than Needed
 
-Một stack chứa các đối tượng lớn có thể khiến chúng **chưa được giải phóng**, dù chương trình đã không còn cần đến chúng ở nơi khác, vì stack vẫn giữ tham chiếu. Khi kết thúc công việc, cần pop hoặc giải phóng stack theo vòng đời hợp lý.
+A stack holding large objects can prevent them from **being freed**, even when no longer needed elsewhere, because the stack retains references. When finished, pop or clear the stack according to proper lifetimes.
 
-Trong ứng dụng Undo/Redo, việc lưu quá nhiều snapshot cũng có thể làm RAM tăng không kiểm soát. Giới hạn lịch sử và phương án nén/diff có thể quan trọng hơn tối ưu phép push/pop.
+In Undo/Redo applications, storing too many snapshots can also cause unbounded RAM growth. History limits and compression/diffs can matter more than optimizing `push`/`pop`.
 
-### 17.4. Hợp đồng lỗi phải rõ
+### 17.4. Error Contracts Must Be Explicit
 
-Không nên dùng một API `pop` trên stack rỗng mà mặc định dữ liệu sẽ hợp lệ. Với dữ liệu người dùng:
+Never call a `pop` API on a stack assuming input will always be valid. With user data:
 
-- Kiểm tra trước khi pop.
-- Quy định ngoại lệ/lỗi trả ra.
-- Giữ trạng thái nhất quán khi thao tác thất bại.
-- Không lặng lẽ bỏ qua token lỗi trong parser hoặc bộ đánh giá biểu thức.
+- Validate before popping.
+- Define exceptions/errors returned.
+- Keep state consistent if an operation fails.
+- Do not silently skip malformed tokens in parsers or expression evaluators.
 
-Một cấu trúc dữ liệu có thể đúng, nhưng **cách sử dụng** vẫn sai nếu không xử lý tiền điều kiện.
+A data structure can be correct while its **usage** is buggy if preconditions are ignored.
 
-## 18. Kiểm thử và chứng minh hợp đồng stack
+## 18. Testing and Proving the Stack Contract
 
-### 18.1. Những thuộc tính nên kiểm tra
+### 18.1. Properties to Test
 
-| Thuộc tính | Cách kiểm tra |
+| Property | How to test |
 | --- | --- |
-| LIFO | Push \(a\), push \(b\), pop phải trả \(b\) rồi \(a\). |
-| Peek không xóa | Trước và sau `peek`, kích thước không đổi. |
-| Kích thước đúng | Mỗi push tăng 1; mỗi pop hợp lệ giảm 1. |
-| Rỗng đúng | Sau khi pop hết, `is_empty()` phải đúng. |
-| Underflow | `pop` và `peek` trên stack rỗng xử lý đúng hợp đồng. |
-| Giữ dữ liệu | Pop trả đúng phần tử đã push, không tự ý thay nội dung. |
-| Hỗ trợ dữ liệu trùng | Push hai giá trị bằng nhau vẫn lưu hai **lần xuất hiện**. |
-| Không phụ thuộc giá trị | `0`, `None` hoặc chuỗi rỗng có thể là phần tử hợp lệ nếu kiểu/API cho phép. |
+| LIFO | Push \(a\), push \(b\); pops must return \(b\) then \(a\). |
+| Peek non-destructive | Before and after `peek`, size is unchanged. |
+| Accurate size | Each push increments by 1; each valid pop decrements by 1. |
+| Empty state | After popping everything, `is_empty()` must be true. |
+| Underflow | `pop` and `peek` on empty stack follow contract. |
+| Data preservation | Pop returns the exact pushed element without altering contents. |
+| Duplicate support | Pushing two equal values still stores two **occurrences**. |
+| Value independence | `0`, `None`, or empty string are valid elements if type/API allows. |
 
-### 18.2. Một kiểm thử đơn giản
+### 18.2. A Simple Test
 
 ~~~python
 s = Stack[object]()
@@ -1073,180 +1073,180 @@ assert s.is_empty()
 
 try:
     s.pop()
-    raise AssertionError("Phải báo lỗi khi pop từ stack rỗng")
+    raise AssertionError("Must raise error when popping from empty stack")
 except IndexError:
     pass
 ~~~
 
-Kiểm thử này minh họa rằng **giá trị `None` có thể được push hợp lệ**; do đó một phương thức `pop` dùng `None` làm dấu hiệu “stack rỗng” mà không có kiểu kết quả bổ sung sẽ gây nhập nhằng.
+This test illustrates that **`None` can be validly pushed**; thus a `pop` method returning `None` to signal "empty stack" without an extra result type creates ambiguity.
 
-### 18.3. Bất biến và tính đúng của bản triển khai
+### 18.3. Representation Invariant and Correctness
 
-Với `Stack` dựa trên `list`, bất biến:
+For array-backed `Stack`:
 
 \[
 |\text{stack}|=\operatorname{len}(\_items),
 \quad
-\operatorname{top}(S)=\_items[-1]\quad\text{khi không rỗng}.
+\operatorname{top}(S)=\_items[-1]\quad\text{when non-empty}.
 \]
 
-- **Cơ sở:** stack mới rỗng, bất biến đúng.
-- **Push:** phần tử mới được nối vào cuối, trở thành đỉnh, kích thước tăng 1.
-- **Pop:** xóa phần tử cuối và trả đúng giá trị đó, kích thước giảm 1.
-- **Peek:** trả phần tử cuối mà không thay đổi biểu diễn.
+- **Base:** a new stack is empty; invariant holds.
+- **Push:** new element is appended at the end, becoming the top; size increases by 1.
+- **Pop:** last element is removed and returned; size decreases by 1.
+- **Peek:** returns last element without altering representation.
 
-Mọi chuỗi thao tác hợp lệ bảo toàn quy tắc LIFO. Đó là một **chứng minh tính đúng của giao diện**, độc lập với việc stack được dùng cho ngoặc, DFS hay Undo.
+Every valid operation sequence preserves LIFO. That is a **correctness proof of the interface**, independent of whether the stack is used for brackets, DFS, or Undo.
 
-### 18.4. Kiểm thử ứng dụng khác kiểm thử ADT
+### 18.4. Application Testing Differs from ADT Testing
 
-Một stack có thể hoạt động đúng theo LIFO mà **thuật toán sử dụng nó vẫn sai**. Ví dụ:
+A stack can obey LIFO properly while the **algorithm using it is still wrong**. For example:
 
-- Parser pop dấu mở nhưng không kiểm tra loại ngoặc.
-- Bộ tính hậu tố đảo thứ tự hai toán hạng của phép trừ.
-- DFS quên `visited` trên đồ thị có chu trình.
-- Undo dùng chung một đối tượng mutable thay vì snapshot.
+- A parser pops an opener without checking bracket type.
+- A postfix evaluator reverses the two operands of subtraction.
+- DFS omits `visited` on a cyclic graph.
+- Undo shares one mutable object instead of snapshots.
 
-Vì vậy cần kiểm thử hai tầng: **cấu trúc dữ liệu thực hiện đúng hợp đồng**, và **thuật toán sử dụng cấu trúc đó đáp ứng đặc tả nghiệp vụ**.
+Test at both layers: **the data structure satisfies its contract**, and **the algorithm using it satisfies the business specification**.
 
-## 19. Cách nhận biết bài toán có nên dùng stack không
+## 19. How to Recognize Whether a Problem Should Use a Stack
 
-Hãy tự hỏi:
+Ask yourself:
 
-**Câu 1 — Công việc nào cần được giải quyết trước?** Nếu đó là **công việc vừa phát sinh gần nhất**, LIFO có thể phù hợp. Nếu là công việc chờ lâu nhất, queue thường phù hợp hơn.
+**Question 1 — Which task should be resolved first?** If it is the **most recently created task**, LIFO may fit. If it is the longest-waiting task, a queue usually fits better.
 
-**Câu 2 — Có quan hệ lồng nhau không?** Dấu mở–đóng, lời gọi hàm, một thao tác chứa thao tác con, hoặc backtracking đều gợi ý stack.
+**Question 2 — Is there a nested relationship?** Open–close pairs, function calls, subtasks inside outer tasks, or backtracking all suggest a stack.
 
-**Câu 3 — Có cần truy cập phần tử ở giữa không?** Nếu thường xuyên tìm, xóa hoặc cập nhật một phần tử tùy ý, stack thuần túy có thể là giao diện quá hạn chế.
+**Question 3 — Is middle access needed?** If frequently searching, deleting, or updating arbitrary elements, a pure stack is too restrictive.
 
-**Câu 4 — Có cần giữ toàn bộ lịch sử hay chỉ phần chưa xử lý?** Với Undo có thể cần nhiều snapshot. Với kiểm tra ngoặc, chỉ cần các dấu mở chưa đóng. Với next-greater, chỉ cần các **chỉ số chưa tìm được đáp án**.
+**Question 4 — Must full history be kept or only unresolved items?** Undo may need snapshots. Bracket checking only needs unclosed openers. Next-greater only needs **indices still awaiting an answer**.
 
-**Câu 5 — Phần tử có thể trùng hoặc có định danh riêng không?** Hai lần push cùng một giá trị vẫn là **hai lần xuất hiện**. Nếu cần phân biệt công việc, có thể lưu **ID và trạng thái** thay vì chỉ lưu một chuỗi nhãn.
+**Question 5 — Can elements repeat or have distinct identities?** Pushing the same value twice creates **two occurrences**. To distinguish tasks, store **IDs and states** rather than bare label strings.
 
-**Câu 6 — Đầu vào có thể dài đến mức nào?** Đánh giá cận stack tối đa, chính sách overflow và ảnh hưởng đến bộ nhớ.
+**Question 6 — How large can inputs grow?** Assess max stack depth, overflow policy, and memory impact.
 
-**Câu 7 — Có nhiều luồng hoặc nhiều máy xử lý không?** LIFO trong một tiến trình không tự bảo đảm thứ tự phân tán, tính nguyên tử, công bằng hoặc giao đúng một lần.
+**Question 7 — Are there multiple threads or machines?** Single-process LIFO does not guarantee distributed ordering, atomicity, fairness, or exactly-once delivery.
 
-### 19.1. Bảng chọn nhanh
+### 19.1. Quick Selection Table
 
-| Bài toán | Cấu trúc thích hợp | Lý do |
+| Problem | Suitable structure | Reason |
 | --- | --- | --- |
-| Kiểm tra ngoặc lồng nhau | Stack | Dấu đóng ghép với dấu mở gần nhất chưa đóng. |
-| Đánh giá biểu thức hậu tố | Stack | Toán tử dùng những toán hạng/kết quả trung gian gần nhất. |
-| DFS, duyệt sâu nhánh | Stack hoặc đệ quy | Ưu tiên xử lý nhánh mới được khám phá. |
-| Hoàn tác nhiều bước | Một hoặc hai stack | Khôi phục thao tác gần nhất, quản lý redo. |
-| Tìm phần tử lớn hơn tiếp theo | Stack đơn điệu | Theo dõi những vị trí chưa có đáp án, loại mỗi vị trí một lần. |
-| Xử lý yêu cầu theo thứ tự đến | Queue FIFO | Phục vụ yêu cầu đến trước trước. |
-| Tìm đường ngắn nhất theo số cạnh trong đồ thị không trọng số | Queue (BFS) | Duyệt theo lớp khoảng cách. |
-| Tra cứu phần tử bằng khóa | Hash map hoặc cây tra cứu | Stack không cung cấp truy cập ngẫu nhiên theo khóa. |
-| Hàng đợi ưu tiên theo mức quan trọng | Priority queue / heap | Chọn theo độ ưu tiên, không theo thời gian push. |
+| Balanced nested brackets | Stack | Closing bracket matches most recent unclosed opener. |
+| Postfix expression evaluation | Stack | Operators consume most recent operands/intermediate results. |
+| DFS, deep branch traversal | Stack or recursion | Prioritizes newly discovered branches. |
+| Multi-step undo | One or two stacks | Restores latest operation, manages redo. |
+| Next greater element | Monotonic stack | Tracks unresolved positions, eliminating each at most once. |
+| Process requests by arrival order | FIFO queue | Serves earliest arriving requests first. |
+| Fewest-edge path in unweighted graph | Queue (BFS) | Traverses by distance layer. |
+| Key-based element lookup | Hash map or search tree | Stacks do not support random lookup by key. |
+| Priority queue by importance | Priority queue / heap | Selects by priority, not push time. |
 
-## 20. Bài tập thực hành có hướng dẫn giải
+## 20. Guided Practice Exercises
 
-### Bài 1 — Mô phỏng LIFO
+### Exercise 1 — Tracing LIFO
 
-**Đề:** Từ stack rỗng, thực hiện `push(5)`, `push(8)`, `pop()`, `push(3)`, `peek()`, `pop()`. Hai lần pop trả giá trị gì và stack cuối còn gì?
+**Problem:** Starting from an empty stack, run `push(5)`, `push(8)`, `pop()`, `push(3)`, `peek()`, `pop()`. What do the two pops return, and what remains on the stack?
 
-**Gợi ý giải:** sau hai push là `[5,8]`; pop đầu trả 8, còn `[5]`; push 3 thành `[5,3]`; peek trả 3 nhưng không xóa; pop tiếp trả 3, còn `[5]`.
+**Hint:** After two pushes: `[5,8]`; first pop returns 8, leaving `[5]`; push 3 gives `[5,3]`; peek returns 3 without removing; second pop returns 3, leaving `[5]`.
 
-### Bài 2 — LIFO hay FIFO?
+### Exercise 2 — LIFO or FIFO?
 
-**Đề:** Một hệ thống phải xử lý yêu cầu theo đúng thứ tự khách gửi đến. Có nên dùng stack không?
+**Problem:** A system must handle requests strictly in customer arrival order. Should it use a stack?
 
-**Gợi ý giải:** không nên nếu mục tiêu là phục vụ theo thứ tự đến. Stack lấy yêu cầu mới nhất trước; yêu cầu cũ có thể bị trì hoãn. Queue FIFO là mô hình trực tiếp hơn.
+**Hint:** No, if the goal is serving in arrival order. A stack picks the newest request first; older requests may starve. A FIFO queue is the direct model.
 
-### Bài 3 — Underflow
+### Exercise 3 — Underflow
 
-**Đề:** Với một stack rỗng, tại sao `pop()` không thể cứ trả `None` mà không có quy ước bổ sung?
+**Problem:** On an empty stack, why can `pop()` not simply return `None` without extra conventions?
 
-**Gợi ý giải:** nếu stack cho phép push chính `None` như một phần tử hợp lệ, bên gọi không phân biệt được “vừa pop được None” với “stack rỗng”. Nên dùng ngoại lệ hoặc kiểu kết quả phân biệt giá trị và lỗi.
+**Hint:** If the stack permits pushing `None` itself as a valid element, callers cannot distinguish "popped None" from "empty stack." Use an exception or a result type separating values from errors.
 
-### Bài 4 — Kiểm tra ngoặc
+### Exercise 4 — Bracket Validation
 
-**Đề:** Phân loại `{[()]}`, `([)]`, `{[]}()`, `((]`.
+**Problem:** Classify `{[()]}`, `([)]`, `{[]}()`, `((]`.
 
-**Gợi ý giải:** `{[()]}` và `{[]}()` hợp lệ. `([)]` sai khi dấu `)` gặp đỉnh `[`; `((]` sai vì `]` không khớp `(` gần nhất. Không thể chỉ đếm tổng dấu mở/đóng.
+**Hint:** `{[()]}` and `{[]}()` are valid. `([)]` fails when `)` sees top `[`; `((]` fails because `]` does not match nearest `(`. Counting total openers/closers is insufficient.
 
-### Bài 5 — Chứng minh kiểm tra ngoặc
+### Exercise 5 — Proving Bracket Validation
 
-**Đề:** Phát biểu một bất biến cho vòng lặp dùng stack để kiểm tra ngoặc.
+**Problem:** State an invariant for the loop using a stack to check balanced brackets.
 
-**Gợi ý giải:** sau mỗi tiền tố chưa phát hiện lỗi, stack chứa theo thứ tự từ đáy lên đỉnh **chính các dấu mở chưa được đóng đúng cặp**. Dấu đóng phải khớp đỉnh vì đó là dấu mở gần nhất chưa đóng.
+**Hint:** After any prefix with no error detected, the stack holds from bottom to top **precisely the unclosed opening brackets**. Any closing bracket must match the top because it is the most recent unclosed opener.
 
-### Bài 6 — Tính biểu thức hậu tố
+### Exercise 6 — Postfix Evaluation
 
-**Đề:** Tính `8 2 / 3 1 - *`.
+**Problem:** Evaluate `8 2 / 3 1 - *`.
 
-**Gợi ý giải:** `8 2 /` cho 4; `3 1 -` cho 2; `4 2 *` cho 8. Kết quả là 8. Với phép chia và trừ, nhớ pop **toán hạng phải trước**, rồi toán hạng trái.
+**Hint:** `8 2 /` gives 4; `3 1 -` gives 2; `4 2 *` gives 8. Result is 8. For division and subtraction, remember to pop the **right operand first**, then the left operand.
 
-### Bài 7 — Biểu thức hậu tố sai
+### Exercise 7 — Invalid Postfix Expressions
 
-**Đề:** Tại sao `5 6` và `5 +` đều không hợp lệ trong bộ đánh giá chỉ hỗ trợ toán tử hai ngôi?
+**Problem:** Why are `5 6` and `5 +` both invalid in an evaluator supporting only binary operators?
 
-**Gợi ý giải:** `5 6` để lại hai phần tử khi kết thúc, không có toán tử kết hợp. `5 +` chỉ có một toán hạng khi gặp `+` nên bị underflow. Đầu vào đúng phải kết thúc với **chính một** kết quả.
+**Hint:** `5 6` leaves two elements at the end with no operator combining them. `5 +` has only one operand when encountering `+`, causing underflow. Valid inputs must finish with **exactly one** result.
 
-### Bài 8 — Độ phức tạp mảng động
+### Exercise 8 — Dynamic Array Complexity
 
-**Đề:** Vì sao `push` trên stack dùng mảng động thường được mô tả \(O(1)\) khấu hao nhưng đôi lúc mất \(O(n)\)?
+**Problem:** Why is `push` on a dynamic-array-backed stack described as \(O(1)\) amortized while occasionally taking \(O(n)\)?
 
-**Gợi ý giải:** đa số lần push chỉ thêm vào một ô sẵn có. Khi mảng đầy, phải cấp phát vùng lớn hơn và sao chép \(n\) tham chiếu cũ. Nếu dung lượng mở rộng theo hệ số hình học, tổng số lần sao chép qua nhiều push vẫn \(O(N)\), cho chi phí khấu hao \(O(1)\).
+**Hint:** Most pushes write into an available slot. When full, a larger buffer is allocated and \(n\) old references are copied. If capacity grows geometrically, total copies across \(N\) pushes remain \(O(N)\), yielding \(O(1)\) amortized cost.
 
-### Bài 9 — DFS có chu trình
+### Exercise 9 — Cyclic DFS
 
-**Đề:** Đồ thị có cạnh `A→B` và `B→A`. Nếu dùng stack duyệt các đỉnh kề mà không kiểm tra đã thăm, điều gì có thể xảy ra?
+**Problem:** A graph has edges `A→B` and `B→A`. If a stack traverses neighbors without checking visited status, what can happen?
 
-**Gợi ý giải:** chương trình có thể liên tục push A, rồi B, rồi A, ... và không dừng. Cần cơ chế `visited` hoặc theo dõi trạng thái khám phá phù hợp với đặc tả để tránh xử lý vô hạn trên chu trình.
+**Hint:** The program can endlessly push A, then B, then A, ... without terminating. A `visited` mechanism or exploration-state tracking per spec is required to avoid infinite work on cycles.
 
-### Bài 10 — Undo và đối tượng mutable
+### Exercise 10 — Undo and Mutable Objects
 
-**Đề:** Vì sao `undo_stack.append(current_dict)` rồi sửa `current_dict["title"]` tại chỗ có thể làm Undo sai?
+**Problem:** Why can `undo_stack.append(current_dict)` followed by mutating `current_dict["title"]` in place break Undo?
 
-**Gợi ý giải:** stack giữ **tham chiếu tới đúng dict đang được sửa**, không phải bản chụp độc lập. Khi pop, nội dung đã biến đổi. Cần copy phù hợp, đối tượng bất biến, diff hoặc lệnh đảo ngược.
+**Hint:** The stack stores a **reference to the same mutated dict**, not an independent snapshot. Upon popping, its contents have already changed. Use proper copies, immutable objects, diffs, or inverse commands.
 
-### Bài 11 — Stack đơn điệu
+### Exercise 11 — Monotonic Stack
 
-**Đề:** Với `[3,1,4,2]`, tìm phần tử lớn hơn gần nhất ở bên phải của từng vị trí.
+**Problem:** For `[3,1,4,2]`, find the nearest strictly greater element to the right of each position.
 
-**Gợi ý giải:** kết quả `[4,4,-1,-1]`. Stack giữ những chỉ số chưa tìm được đáp án. Khi gặp 4, pop các vị trí có giá trị nhỏ hơn (1 rồi 3) và gán kết quả 4.
+**Hint:** Result `[4,4,-1,-1]`. The stack holds unresolved indices. Upon seeing 4, pop positions with smaller values (1 then 3) and assign result 4.
 
-### Bài 12 — Vì sao next-greater là tuyến tính?
+### Exercise 12 — Why Is Next-Greater Linear?
 
-**Đề:** Thuật toán next-greater có vòng `while` nằm bên trong `for`. Tại sao tổng thời gian vẫn \(O(n)\)?
+**Problem:** The next-greater algorithm has a `while` loop inside a `for` loop. Why is total time still \(O(n)\)?
 
-**Gợi ý giải:** mỗi chỉ số được **push đúng một lần** và **pop nhiều nhất một lần**. Tổng số lần push/pop không vượt quá \(2n\), nên dù có một vòng ngoài pop nhiều phần tử, toàn bộ chi phí vẫn tuyến tính trong mô hình thao tác hằng số.
+**Hint:** Each index is **pushed exactly once** and **popped at most once**. Total pushes/pops never exceed \(2n\), so even if one outer step pops many items, overall cost remains linear in the constant-time operation model.
 
-### Bài 13 — Call stack
+### Exercise 13 — Call Stack
 
-**Đề:** Khi tính `factorial(4)` bằng đệ quy, lời gọi nào hoàn tất đầu tiên và vì sao?
+**Problem:** When computing `factorial(4)` recursively, which call finishes first and why?
 
-**Gợi ý giải:** `factorial(0)` đạt trường hợp cơ sở trước và trả 1. Sau đó lần lượt quay về `factorial(1)`, `factorial(2)`, `factorial(3)` và `factorial(4)` vì các khung lời gọi hoàn tất **từ trong ra ngoài** theo LIFO.
+**Hint:** `factorial(0)` hits the base case first and returns 1. Then `factorial(1)`, `factorial(2)`, `factorial(3)`, and `factorial(4)` return in turn because call frames finish **from the inside out** per LIFO.
 
-### Bài 14 — Chọn mô hình đúng
+### Exercise 14 — Choosing the Right Model
 
-**Đề:** Một dịch vụ cần xử lý tác vụ ưu tiên cao trước, nhưng vẫn phải tránh để tác vụ ưu tiên thấp chờ mãi. Chỉ dùng một stack LIFO có đủ không?
+**Problem:** A service must process high-priority tasks first, yet prevent low-priority tasks from waiting forever. Is a single LIFO stack enough?
 
-**Gợi ý giải:** không đủ. LIFO không định nghĩa độ ưu tiên và có thể gây đói tác vụ cũ. Có thể cần priority queue cùng chính sách công bằng (*aging*, quota hoặc phân lớp), theo yêu cầu xử lý thực tế.
+**Hint:** Not enough. LIFO does not define priority and can starve older tasks. A priority queue with fairness policies (*aging*, quotas, or tiering) may be needed depending on requirements.
 
-## 21. Checklist áp dụng stack trong thiết kế thuật toán
+## 21. Checklist for Applying Stacks in Algorithm Design
 
 ~~~text
-[ ] Bài toán thực sự cần thứ tự LIFO, không phải FIFO hay ưu tiên.
-[ ] Tôi biết phần tử "đỉnh" tượng trưng cho thông tin gì.
-[ ] Tôi đã xác định chính xác các thao tác push, pop, peek.
-[ ] Tôi có quy tắc xử lý pop/peek khi stack rỗng.
-[ ] Nếu stack có sức chứa cố định, tôi xử lý overflow.
-[ ] Tôi đã tách ADT stack khỏi cách biểu diễn bằng mảng/nút.
-[ ] Tôi đã nêu bất biến về dữ liệu đang chờ trong stack.
-[ ] Tôi xét đủ mọi nhánh, kể cả đầu vào rỗng và dữ liệu trùng.
-[ ] Tôi không làm mất thứ tự toán hạng khi dùng postfix.
-[ ] Tôi có cơ chế visited hoặc tiến triển khi duyệt đồ thị.
-[ ] Tôi đã tính chi phí push/pop và kích thước stack tối đa.
-[ ] Tôi không nhầm chi phí khấu hao với cận của từng thao tác.
-[ ] Tôi đã xét aliasing nếu lưu snapshot/đối tượng mutable.
-[ ] Tôi không giả định stack tự an toàn đa luồng.
-[ ] Tôi đã kiểm tra giới hạn bộ nhớ và độ sâu đệ quy.
-[ ] Tôi biết khi nào queue, heap, map hoặc cấu trúc khác tốt hơn.
+[ ] The problem truly requires LIFO order, not FIFO or priority.
+[ ] I know what information the "top" element represents.
+[ ] I have defined exact push, pop, and peek operations.
+[ ] I have rules for pop/peek on an empty stack.
+[ ] If the stack has fixed capacity, I handle overflow.
+[ ] I separated the stack ADT from its array/node representation.
+[ ] I stated an invariant for pending data in the stack.
+[ ] I handled all branches, including empty input and duplicates.
+[ ] I preserved operand order in postfix evaluation.
+[ ] I included visited or progress tracking in graph traversal.
+[ ] I accounted for push/pop costs and maximum stack size.
+[ ] I did not confuse amortized cost with per-operation worst-case bounds.
+[ ] I checked aliasing if storing snapshots or mutable objects.
+[ ] I did not assume the stack is automatically thread-safe.
+[ ] I checked memory limits and recursion depth.
+[ ] I know when a queue, heap, map, or another structure is better.
 ~~~
 
-**Kết luận:** **Ngăn xếp (stack)** là một kiểu dữ liệu trừu tượng cung cấp quy tắc **vào sau ra trước (LIFO)** qua các thao tác chủ chốt `push`, `pop` và `peek`. Ta có thể triển khai stack bằng mảng động, danh sách liên kết hoặc những biểu diễn khác, miễn hành vi quan sát được giữ đúng hợp đồng.
+**Conclusion:** A **stack** is an abstract data type providing **Last-In, First-Out (LIFO)** ordering through the core operations `push`, `pop`, and `peek`. Stacks can be implemented with dynamic arrays, linked lists, or other representations, as long as observable behavior honors the contract.
 
-Trong các thuật toán kiểm tra ngoặc, đánh giá biểu thức, duyệt đồ thị, backtracking, lưu ngữ cảnh lời gọi và hoàn tác, stack giúp giữ **đúng phần thông tin gần nhất cần xử lý hoặc khôi phục**. Hiểu cả **bất biến, thứ tự thao tác, giới hạn bộ nhớ và chi phí khấu hao** cho phép dùng cấu trúc này một cách chính xác, thay vì chỉ biết gọi một phương thức của thư viện. Khi kết nối với hệ điều hành, mạng và cơ sở dữ liệu, câu hỏi quyết định vẫn là: **thứ tự LIFO có thật sự khớp với quy tắc xử lý và đặc tả của hệ thống hay không?**
+In bracket matching, expression evaluation, graph traversal, backtracking, call-context management, and undo history, a stack retains **the exact most recent information needed for processing or restoration**. Understanding **invariants, operation ordering, memory bounds, and amortized costs** enables using this structure accurately rather than merely calling a library method. When connecting to operating systems, networks, and databases, the decisive question remains: **does LIFO ordering genuinely match the system's processing rules and specification?**

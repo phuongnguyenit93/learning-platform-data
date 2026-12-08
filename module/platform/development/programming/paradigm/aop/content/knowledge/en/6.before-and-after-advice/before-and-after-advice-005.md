@@ -1,67 +1,67 @@
-# Phân biệt hành vi sau hoàn tất với hành vi luôn dọn dẹp trong AOP
+# Distinguishing Post-Completion Behavior from Always-Cleanup Behavior in AOP
 
-Trong lập trình hướng khía cạnh (Aspect-Oriented Programming, **AOP**), một **advice** có thể chạy trước, sau hoặc bao quanh một điểm can thiệp (*join point*). Ở phía “sau”, có ba tình huống rất dễ bị nhầm:
+In Aspect-Oriented Programming (**AOP**), an **advice** can run before, after, or around a join point. On the "after" side, three situations are very easily confused:
 
-1. Thao tác chính **trả về bình thường**: có kết quả thành công (có thể là `null` hoặc phương thức `void`).
-2. Thao tác chính **kết thúc bằng ngoại lệ**: không có giá trị trả về thành công của lần gọi đó.
-3. Dù theo nhánh nào, một số công việc **phải được dọn dẹp khi rời khỏi phạm vi**: giải phóng tài nguyên đã sở hữu, kết thúc bối cảnh đo đạc hoặc khôi phục trạng thái tạm thời.
+1. The main operation **returns normally**: there is a successful completion (even if it returns `null` or is a `void` method).
+2. The main operation **ends with an exception**: there is no normal return value for that call.
+3. Regardless of which branch is taken, some work **must be cleaned up upon leaving scope**: releasing owned resources, closing a measurement context, or restoring temporary state.
 
-Các mô hình AOP thường diễn tả tương ứng bằng **after-returning**, **after-throwing** và **after/finally**. Trong bài này, “hành vi sau hoàn tất thành công” được dùng để nói đến **after-returning**, còn “luôn dọn dẹp” là hành vi kiểu **finally** sau khi phạm vi điều khiển đã được thiết lập. Tên `after completion` trong một số thư viện có thể chỉ nhánh *cả thành công lẫn lỗi*, vì thế phải xem **ngữ nghĩa thực tế**, không chỉ dựa vào tên gọi.
+AOP models commonly express these respectively as **after-returning**, **after-throwing**, and **after/finally**. In this lesson, "behavior after normal completion" refers to **after-returning**, whereas "always-cleanup" refers to **finally**-style behavior once the control scope has been established. The name `after completion` in some libraries can mean *both success and error branches*, so you must inspect the **actual semantics**, not rely solely on the name.
 
-Một khía cạnh quan sát có thể muốn ghi thời gian xử lý ở cả hai nhánh, nhưng chỉ thông báo “thành công” khi phương thức thực sự trả về bình thường. Nhầm hai ý này dẫn đến log sai, rò rỉ tài nguyên hoặc vô tình che khuất ngoại lệ nghiệp vụ.
+An observation aspect may want to record processing time on both branches, yet only report "success" when the method actually returns normally. Confusing these two ideas leads to inaccurate logs, resource leaks, or inadvertently masking business exceptions.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt chính xác **before**, **after-returning**, **after-throwing**, **after/finally** và **around** trong ngữ cảnh kết thúc một lời gọi.
-- Giải thích vì sao “sau khi phương thức kết thúc” không tự đồng nghĩa “sau khi phương thức thành công”.
-- Chọn advice phù hợp cho ghi nhận kết quả, kiểm toán, đo thời lượng, xử lý ngoại lệ và dọn tài nguyên.
-- Mô tả thứ tự chạy khi có nhiều advice lồng nhau, cả đường trả về và đường ném lỗi.
-- Chỉ ra được khi nào `finally` có hiệu lực và các trường hợp nó không thể bảo đảm việc dọn dẹp thực tế.
-- Giữ nguyên **kết quả trả về, ngoại lệ gốc và số lần thực thi** đối với advice chỉ nhằm quan sát.
-- Phân biệt việc một phương thức **trả về đối tượng tác vụ bất đồng bộ** với lúc công việc bất đồng bộ thực sự hoàn thành.
-- Viết và đọc một ví dụ Java 17 chạy được, đối chiếu chính xác đầu ra thành công, thất bại và đường gọi bỏ qua proxy.
+- Accurately distinguish **before**, **after-returning**, **after-throwing**, **after/finally**, and **around** in the context of a call ending.
+- Explain why "after a method finishes" is not automatically synonymous with "after a method succeeds."
+- Choose appropriate advice for recording outcomes, auditing, timing, exception handling, and resource cleanup.
+- Describe execution order when multiple advices are nested, along both the return path and the exception-throwing path.
+- Identify when `finally` takes effect and scenarios where it cannot guarantee actual cleanup.
+- Preserve **return results, original exceptions, and execution counts** for observational-only advice.
+- Distinguish a method **returning an async task object** from when the async work actually completes.
+- Write and read a runnable Java 17 example, accurately matching outputs for success, failure, and proxy-bypassed calls.
 
-## 2. Mô hình tư duy: một điểm vào, nhiều đường kết thúc
+## 2. Mental model: one entry point, multiple exit paths
 
-Giả sử có chức năng `reserveTicket(id)`:
+Suppose there is a `reserveTicket(id)` function:
 
 ```text
-Người gọi
+Caller
    |
    v
-[Before advice: ghi bắt đầu]
+[Before advice: log start]
    |
    v
-[Thao tác giữ vé]
+[Reserve ticket operation]
    |
-   +---- Trả về bình thường ----> [After-returning: ghi thành công]
-   |                                      |
-   +---- Ném ngoại lệ ------------> [After-throwing: ghi thất bại]
-                                          |
-                                 [After/finally: dọn dẹp]
-                                          |
-                                 Trả kết quả hoặc ném lỗi
+   +---- Returns normally ---------> [After-returning: log success]
+   |                                        |
+   +---- Throws exception ---------> [After-throwing: log failure]
+                                            |
+                                   [After/finally: cleanup]
+                                            |
+                                   Return result or throw error
 ```
 
-Sơ đồ trên mô tả **hai nhánh kết quả hội tụ vào bước dọn dẹp**, không có nghĩa nhánh trả về và nhánh lỗi đều chạy. Một lần thực thi bình thường đi qua một trong hai nhánh kết quả, sau đó thực hiện phần dọn dẹp đã được thiết lập. Nếu chính advice trước đó ném lỗi hoặc chuyển hướng điều khiển trước khi phần dọn dẹp được thiết lập, phạm vi bao phủ sẽ khác.
+The diagram above depicts **two outcome branches converging into the cleanup step**, not that both the return branch and error branch run. One normal execution travels through one of the two outcome branches, and then executes the established cleanup. If an earlier advice throws or redirects control before cleanup is established, the coverage will differ.
 
-### 2.1. Bảng so sánh ý nghĩa
+### 2.1. Meaning comparison table
 
-| Loại hành vi | Điều kiện chạy | Có thể gắn với dữ kiện nào? | Dùng khi |
+| Behavior type | Run condition | What data can it access? | Use when |
 | --- | --- | --- | --- |
-| **Before** | Trước điểm được chọn | Đối số, metadata, đối tượng liên quan | Ghi bắt đầu, kiểm tra điều kiện trước khi tiếp tục |
-| **After-returning** | Thao tác/chuỗi bên trong trả về bình thường | Giá trị trả về nếu cơ chế hỗ trợ | Ghi thành công, quan sát kết quả hợp lệ |
-| **After-throwing** | Thao tác/chuỗi bên trong kết thúc bằng ngoại lệ | Ngoại lệ được ném nếu được hỗ trợ | Ghi thất bại, phân loại lỗi |
-| **After/finally** | Khi rời phạm vi đã được bảo vệ, bình thường hoặc do ngoại lệ | Một số dữ kiện ngữ cảnh, không tự có cả return/error | Thu hồi tài nguyên, kết thúc bối cảnh |
-| **Around** | Bao quanh điểm và quyết định việc chuyển tiếp | Đối số trước, kết quả/lỗi sau khi tiếp tục | Điều phối đúng thứ tự, đo thời gian, tài nguyên có vòng đời |
+| **Before** | Before the selected point | Arguments, metadata, related objects | Recording start, checking preconditions before continuing |
+| **After-returning** | Inner operation/chain returns normally | Return value if mechanism supports it | Recording success, observing valid outcomes |
+| **After-throwing** | Inner operation/chain ends with an exception | Thrown exception if supported | Recording failure, classifying errors |
+| **After/finally** | When leaving protected scope, normally or via exception | Some context data; does not automatically have both return/error | Releasing resources, ending contexts |
+| **Around** | Surrounds point and decides forwarding | Arguments before, result/error after continuing | Coordinating exact order, timing, lifecycle-bound resources |
 
-**Chú ý về từ ngữ:** Nhiều mô hình gọi advice vô điều kiện là `after` hoặc `after finally`; một số API khác dùng tên `after completion`. Ngược lại, “completed successfully” thường mô tả **after-returning**. Cần kiểm tra hợp đồng của công nghệ để tránh đọc sai chữ “completion”.
+**Note on terminology:** Many models call unconditional advice `after` or `after finally`; other APIs use the name `after completion`. Conversely, "completed successfully" usually describes **after-returning**. Check the technology's contract to avoid misreading the word "completion."
 
-### 2.2. Hoàn tất bình thường không nhất thiết là nghiệp vụ thành công
+### 2.2. Normal completion is not necessarily business success
 
-Một phương thức có thể trả về bình thường nhưng báo thất bại bằng dữ liệu:
+A method can return normally yet report failure via data:
 
 ```java
 record PaymentResult(boolean approved, String reason) {}
@@ -71,56 +71,56 @@ PaymentResult charge() {
 }
 ```
 
-Đây là đoạn minh họa độc lập về mặt cú pháp Java nhưng chưa có chương trình `main`. `charge()` **trả về bình thường** nên về ngữ nghĩa điều khiển sẽ phù hợp với **after-returning**. Tuy nhiên kết quả `approved=false` cho biết thanh toán bị từ chối theo miền nghiệp vụ.
+This is a syntactically standalone Java snippet without a `main` program. `charge()` **returns normally**, so in control-flow semantics it matches **after-returning**. However, `approved=false` indicates that payment was declined in the business domain.
 
-Vì thế:
+Therefore:
 
-- **After-returning** nói về cách kết thúc lời gọi, không tự xác nhận thành công nghiệp vụ.
-- **After-throwing** nói về cách kết thúc do ngoại lệ, không tự quyết định lỗi đó có thể phục hồi hay không.
-- **After/finally** nói về dọn dẹp khi rời phạm vi, không tự nói thao tác đã commit, được xác nhận hay được người dùng chấp nhận.
+- **After-returning** describes how the call ended, without automatically confirming business success.
+- **After-throwing** describes ending due to an exception, without deciding whether that error is recoverable.
+- **After/finally** describes cleanup upon leaving scope, without implying the operation committed, was confirmed, or was accepted by the user.
 
-Nếu cần ghi “đã thanh toán thành công”, hãy kiểm tra **hợp đồng kết quả hoặc sự kiện nghiệp vụ được xác nhận**, không đơn giản dựa vào việc phương thức không ném lỗi.
+If you need to record "payment succeeded," inspect the **result contract or confirmed business event**, rather than relying simply on whether the method did not throw.
 
-## 3. Từ cách kết thúc đến hành vi cần chọn
+## 3. From how it ends to choosing the behavior
 
-Thay vì học lại định nghĩa dài của từng advice, hãy đi từ **kết cục tại đúng join point đang được quan sát**. Một lời gọi đồng bộ có hai đường thoát chính: trả về bình thường (*normal completion*) hoặc thoát bằng ngoại lệ (*exceptional completion*). Hai đường này dẫn tới hành vi ghi nhận khác nhau, nhưng **cả hai đều có thể cần giải phóng tài nguyên mà advice sở hữu**.
+Instead of memorizing long definitions for each advice, reason from **the outcome at the exact join point being observed**. A synchronous call has two main exit paths: returning normally (*normal completion*) or exiting with an exception (*exceptional completion*). These two paths lead to different recording behaviors, yet **both may need to release resources owned by the advice**.
 
 ~~~text
-Join point được chọn và thực sự đi qua cơ chế can thiệp
+Join point selected and actually traversing interception mechanism
     |
-    +-- Trả về bình thường ----> after-returning (quan sát kết quả)
+    +-- Returns normally -------> after-returning (observe result)
     |                               |
-    |                               +--> after/finally (dọn phạm vi)
+    |                               +--> after/finally (clean scope)
     |
-    +-- Ném lỗi ra biên -------> after-throwing (quan sát lỗi)
+    +-- Throws out of boundary -> after-throwing (observe error)
                                     |
-                                    +--> after/finally (dọn phạm vi)
+                                    +--> after/finally (clean scope)
 ~~~
 
-Sơ đồ mô tả điều kiện theo nghĩa khái niệm, **không cam kết thứ tự cú pháp của nhiều advice riêng biệt trong mọi công cụ**. Với around advice triển khai bằng `try/catch/finally`, luồng điều khiển có thể được đọc trực tiếp theo các khối lồng nhau. Nếu một advice phía trong ném hoặc chuyển đổi lỗi, tầng ngoài quan sát **kết cục của cả tầng trong**, chứ không nhất thiết kết cục nguyên thủy của target.
+The diagram describes conceptual conditions, **not promising the syntactic order of separate advices across all tools**. With around advice implemented using `try/catch/finally`, control flow can be read directly from nested blocks. If an inner advice throws or transforms an error, outer layers observe **the outcome of the entire inner layer**, not necessarily the original outcome of the target.
 
-### 3.1. Nhánh return: biết *đã trả về*, chưa biết *thành công nghiệp vụ*
+### 3.1. Return branch: knows *it returned*, not yet *business success*
 
-After-returning được chọn khi join point kết thúc bình thường; `null`, `false`, `Result.failure(...)` hoặc giá trị số `0` vẫn là **normal return** nếu không có ngoại lệ thoát ra. Phương thức `void` cũng có thể kết thúc bình thường, nhưng không có đối tượng kết quả để lấy như một return value thông thường. Cơ chế binding kết quả và lựa chọn method `void` cần kiểm tra ở công cụ AOP cụ thể.
+After-returning is selected when the join point completes normally; `null`, `false`, `Result.failure(...)`, or numeric `0` are still **normal returns** if no exception escapes. A `void` method can also complete normally, though there is no result object to obtain like a regular return value. Result binding mechanisms and `void` method matching must be checked for the specific AOP tool.
 
-Nếu chỉ cần ghi số lượt method hoàn tất bình thường, after-returning có thể phù hợp. Nếu muốn ghi đơn hàng **đã lưu bền vững** hoặc thanh toán **được xác nhận**, phải quan sát trạng thái nghiệp vụ hoặc ranh giới xác nhận tương ứng; một normal return chưa đủ.
+If you only need to count how many times a method completed normally, after-returning can fit. If you want to record that an order was **durably saved** or a payment **confirmed**, you must observe the business state or corresponding confirmation boundary; a normal return is not enough.
 
-After-returning thường dùng để quan sát kết quả. Nếu chính việc xuất metric/log từ advice ném lỗi, caller vẫn có thể gặp lỗi **sau khi target đã trả thành công**. Vì vậy lỗi của advice phải có chính sách riêng, không được mặc định luôn vô hại.
+After-returning is commonly used to observe results. If emitting metrics/logs from the advice itself throws an error, the caller can still encounter a failure **after the target already returned successfully**. Hence advice errors must have their own policy and not be assumed harmless.
 
-### 3.2. Nhánh throw: theo dõi *lỗi thoát khỏi biên*, không phải mọi lỗi từng phát sinh
+### 3.2. Throw branch: tracks *errors escaping the boundary*, not every error ever raised
 
-After-throwing phản ứng khi một ngoại lệ phù hợp **thoát ra khỏi join point được chọn**. Nếu target bắt một `IOException` bên trong rồi trả dữ liệu dự phòng, method ngoài kết thúc bình thường: after-throwing trên method ấy không tự chạy chỉ vì từng có `throw` ở sâu bên trong.
+After-throwing reacts when a matching exception **escapes the selected join point**. If the target catches an `IOException` internally and returns fallback data, the outer method completes normally: after-throwing on that method does not automatically run merely because a `throw` happened deep inside.
 
-Java có `Throwable`, `Exception`, `RuntimeException` và `Error`, nhưng cách bind/lọc loại lỗi tùy công nghệ. Quan sát lỗi khác với nuốt, thay hay phục hồi từ lỗi. Khi advice chỉ có nhiệm vụ ghi nhận, cần bảo toàn đối tượng/ý nghĩa ngoại lệ của target theo hợp đồng; một exception mới do logger hoặc formatter ném ra có thể che nguyên nhân ban đầu.
+Java has `Throwable`, `Exception`, `RuntimeException`, and `Error`, yet how error types are bound/filtered depends on the technology. Observing an error differs from swallowing, replacing, or recovering from it. When advice is strictly responsible for recording, preserve the target's exception object/meaning per contract; a new exception thrown by a logger or formatter can mask the root cause.
 
-### 3.3. Nhánh rời phạm vi: dọn đúng tài nguyên bất kể return hay throw
+### 3.3. Scope-exit branch: clean up the right resources regardless of return or throw
 
-After/finally dành cho công việc cần thực hiện khi **rời phạm vi đang được bảo vệ**, không dùng nhãn `SUCCESS` chỉ vì cleanup chạy. Điểm then chốt là advice đã thực sự bao phủ phạm vi đó; nếu pointcut không khớp, phần gốc không được chuyển tiếp, JVM bị kết thúc đột ngột hoặc thao tác không bao giờ rời phạm vi, không thể hứa “luôn chạy” theo nghĩa tuyệt đối.
+After/finally is meant for work needed when **leaving the protected scope**, never emitting `SUCCESS` just because cleanup ran. The key condition is that the advice actually covered that scope; if the pointcut did not match, the original body was not forwarded, the JVM stopped abruptly, or the operation never left scope, you cannot promise "always runs" in an absolute sense.
 
-Với một resource do advice tự sở hữu, sơ đồ tối giản:
+For a resource owned by the advice itself, a minimal pattern:
 
 ~~~java
-// Minh họa Java, Resource và proceed() chưa được định nghĩa.
+// Java illustration; Resource and proceed() are not defined.
 Resource resource = openAdviceResource();
 try {
     return proceed();
@@ -129,55 +129,55 @@ try {
 }
 ~~~
 
-Nếu bước `openAdviceResource()` thất bại thì chưa có resource để đóng. Nếu advice phải mở **nhiều** tài nguyên nối tiếp, phải bảo vệ cả các tài nguyên đã mở thành công khi bước mở tiếp theo thất bại. Với `AutoCloseable`, `try-with-resources` thường diễn đạt quyền sở hữu và quy tắc *suppressed exceptions* rõ hơn một `finally` tự viết.
+If `openAdviceResource()` fails, there is no resource to close yet. If the advice must open **multiple** resources sequentially, you must protect already-opened resources if a subsequent open fails. With `AutoCloseable`, `try-with-resources` usually expresses ownership and *suppressed exceptions* rules more clearly than a hand-written `finally`.
 
-## 4. Điểm khác biệt quyết định: ghi nhận trạng thái hay hoàn trả quyền sở hữu?
+## 4. The decisive difference: recording status vs. returning ownership
 
-Một bộ ghi log kết quả và một bộ dọn context không có cùng tiêu chí hoàn thành. Khi target trả về bình thường, logic quan sát có thể sử dụng return value; khi target throw, bộ ghi lỗi có thể dùng exception; nhưng **bộ dọn context, khóa hoặc resource do advice lấy phải xét cả hai**.
+A result logger and a context cleaner do not share the same completion criteria. When the target returns normally, observation logic can inspect the return value; when the target throws, the error recorder can inspect the exception; however, **cleaning up context, locks, or resources acquired by advice must cover both**.
 
-Ví dụ trong bài toán giữ vé:
+In the ticket-reservation example:
 
-- `reserveTicket("T-1")` trả `ReservationResult(rejected=true)`: after-returning có thể chạy vì method trả bình thường; after-throwing không chạy ở biên này; cleanup vẫn cần thực hiện.
-- `reserveTicket("T-2")` ném `IllegalStateException` ra caller: after-throwing có thể chạy nếu pointcut và loại lỗi phù hợp; after-returning của cùng biên không chạy; cleanup vẫn cần thực hiện.
-- Một advice ghi audit lỗi khi xuất sự kiện: đây là **lỗi phát sinh từ advice**. Kết quả caller quan sát phụ thuộc cấu trúc bao, chính sách lỗi và thứ tự các advice.
-- Một kết nối do caller truyền vào còn cần được sử dụng sau khi lời gọi trả về: advice không được tự động đóng kết nối ấy chỉ vì có after/finally. Quyền sở hữu quyết định nơi cleanup.
+- `reserveTicket("T-1")` returns `ReservationResult(rejected=true)`: after-returning can run because the method returned normally; after-throwing does not run at this boundary; cleanup still needs to run.
+- `reserveTicket("T-2")` throws `IllegalStateException` to the caller: after-throwing can run if the pointcut and error type match; after-returning at the same boundary does not run; cleanup still needs to run.
+- An audit advice fails while emitting an event: this is an **error originating from the advice**. What the caller observes depends on the wrapping structure, error policy, and advice ordering.
+- A connection passed in by the caller must remain usable after the call returns: advice must not automatically close that connection just because after/finally ran. Ownership dictates where cleanup happens.
 
-Vì vậy hãy viết hai hợp đồng khác nhau: **khi nào một event được ghi** và **ai có trách nhiệm đóng/phục hồi tài nguyên nào**. Tránh biến cùng một nhánh “after” thành nơi mặc định vừa log thành công, vừa ghi lỗi, vừa đóng tất cả resource.
+Therefore, write two distinct contracts: **when an event is recorded** and **who is responsible for closing/restoring which resource**. Avoid turning the same "after" branch into a default place that simultaneously logs success, records errors, and closes every resource.
 
-## 5. Ba câu hỏi trước khi chọn advice
+## 5. Three questions before choosing advice
 
-1. **Biên nào đang được quan sát?** Method call, method execution hay proxy invocation; trả một `CompletionStage` có thể chỉ là trả handle chứ chưa phải completion của tác vụ nền. Kết cục được xét theo *biên đã chọn*, không theo cảm nhận “request đã xong”.
-2. **Lời gọi rời biên theo đường nào?** Normal return (kể cả `null`, `void`, kết quả báo thất bại), exception thoát ra, hay thao tác tiếp tục bất đồng bộ. Việc chọn after-returning/after-throwing phải dựa trên đường này.
-3. **Ai sở hữu tài nguyên và lỗi từ cleanup phải xử lý ra sao?** Cleanup có thể thất bại; với `try/finally` thông thường, lỗi trong `finally` có thể che return hoặc exception đang chờ. Không được tùy tiện nuốt lỗi cleanup nghiêm trọng, cũng không được để một lỗi telemetry tùy chọn đổi kết quả nghiệp vụ ngoài ý định.
+1. **Which boundary is being observed?** Method call, method execution, or proxy invocation; returning a `CompletionStage` may only return a handle rather than signify completion of the background task. Outcomes are evaluated at the *chosen boundary*, not by a vague sense of "the request is done."
+2. **Along which path does the call leave the boundary?** Normal return (including `null`, `void`, or a failure-reporting result), escaping exception, or continuing asynchronously. Choosing after-returning/after-throwing must rest on this path.
+3. **Who owns the resources and how must cleanup errors be handled?** Cleanup can fail; with ordinary `try/finally`, an error in `finally` can mask a pending return or exception. Do not arbitrarily swallow serious cleanup errors, and do not let an optional telemetry failure unintentionally change the business outcome.
 
-Các phần tiếp theo dùng **ma trận đường điều khiển, ví dụ Java 17 có ba nhánh và tình huống tài nguyên thật** để kiểm chứng các quyết định trên. Điều cốt lõi của bài là phân biệt **mốc quan sát kết cục** với **trách nhiệm giải phóng tài nguyên** trong cùng một luồng thực thi.
+The following sections use a **control-flow matrix, a three-branch Java 17 example, and real resource scenarios** to verify these decisions. The core of this lesson is distinguishing **outcome observation milestones** from **resource release responsibilities** within the same execution flow.
 
-## 6. So sánh bằng ma trận đường điều khiển
+## 6. Comparison via a control-flow matrix
 
-| Tình huống ở thao tác bên trong | After-returning | After-throwing | After/finally |
+| Scenario in inner operation | After-returning | After-throwing | After/finally |
 | --- | --- | --- | --- |
-| Trả về `"OK"` | Có | Không | Có |
-| Trả về `null` bình thường | Có theo ngữ nghĩa hoàn tất; binding phải phù hợp | Không | Có |
-| Phương thức `void` kết thúc bình thường | Có nếu advice không đòi bind giá trị không hợp lệ | Không | Có |
-| Trả `Result.failure` bình thường | Có | Không | Có |
-| Ném `IllegalArgumentException` | Không | Có nếu khớp điều kiện ngoại lệ | Có |
-| Ném `IOException` | Không | Có nếu khớp điều kiện ngoại lệ | Có |
-| Advice trước đó chặn, không hề thực thi điểm đang xét | Phụ thuộc phạm vi và chuỗi bên trong có thực sự được vào hay không | Phụ thuộc phạm vi | Chỉ nếu cấu trúc finally của advice đã được thiết lập |
-| Phương thức trả `CompletableFuture` đang pending | Có thể thấy lời gọi tạo future đã trả về | Không chỉ vì future có thể thất bại sau này | Dọn dẹp phạm vi lời gọi tạo future, chưa chắc dọn sau tác vụ async |
+| Returns `"OK"` | Yes | No | Yes |
+| Returns `null` normally | Yes per completion semantics; binding must fit | No | Yes |
+| `void` method completes normally | Yes unless advice demands an invalid value binding | No | Yes |
+| Returns `Result.failure` normally | Yes | No | Yes |
+| Throws `IllegalArgumentException` | No | Yes if matching exception condition | Yes |
+| Throws `IOException` | No | Yes if matching exception condition | Yes |
+| Prior advice blocks and never runs the point | Depends on scope and whether inner chain was entered | Depends on scope | Only if the advice's `finally` structure was established |
+| Method returns pending `CompletableFuture` | Can observe that the future-creating call returned | Not solely because the future might fail later | Cleans up the future-creating call scope, not necessarily after async work |
 
-Đây là **ma trận ý tưởng**. Một biểu thức advice có thể bị giới hạn thêm bởi pointcut, kiểu giá trị ràng buộc hoặc loại join point; bảng không khẳng định một advice được khai báo sẽ tự động áp dụng tại mọi điểm.
+This is a **conceptual matrix**. An advice expression can be further constrained by pointcuts, bound value types, or join point kinds; the table does not assert that a declared advice automatically applies at every point.
 
-### 6.1. Kết thúc phương thức không phải hoàn tất giao dịch
+### 6.1. Method completion is not transaction completion
 
-Một phương thức có thể trả về trước khi giao dịch ngoài, ghi xuống đĩa, gửi mạng hoặc công việc phụ thực sự được xác nhận. Ghi `SUCCESS` ở after-returning **chưa chứng minh** dữ liệu đã commit hoặc bên nhận đã chấp nhận.
+A method can return before an external transaction, disk write, network send, or background work is confirmed. Logging `SUCCESS` in after-returning **does not prove** data committed or the recipient accepted it.
 
-Nếu cần sự kiện “đã xác nhận đặt vé”, phải chọn **ranh giới nghiệp vụ có cam kết rõ ràng** hoặc dữ liệu kết quả thể hiện trạng thái xác nhận; không suy ra điều đó từ lifecycle chung của một lời gọi.
+If you need a "ticket booking confirmed" event, pick a **business boundary with an explicit commitment** or result data expressing confirmation status; do not infer it from the generic lifecycle of a call.
 
-## 7. Ví dụ Java 17 độc lập: ba nhánh và một bước dọn dẹp
+## 7. Standalone Java 17 example: three branches and one cleanup step
 
-Ví dụ này dùng **JDK dynamic proxy** để minh họa hành vi bổ sung quanh phương thức giao diện. Mã này **không biến đổi bytecode của lớp đích** và không tự can thiệp lời gọi trực tiếp, constructor hay mọi loại join point AOP. Nó chỉ làm rõ thứ tự before, after-returning, after-throwing và finally, hoàn toàn chạy được bằng Java 17 trở lên.
+This example uses a **JDK dynamic proxy** to illustrate additional behavior around an interface method. This code **does not transform the target class's bytecode** and does not intercept direct calls, constructors, or all AOP join point types. It strictly clarifies the order of before, after-returning, after-throwing, and finally, and runs completely on Java 17 or higher.
 
-Tạo tệp `AdviceCompletionDemo.java`:
+Create file `AdviceCompletionDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -193,7 +193,7 @@ public class AdviceCompletionDemo {
         @Override
         public String book(String ticketCode) {
             if (ticketCode == null || ticketCode.isBlank()) {
-                throw new IllegalArgumentException("Mã vé rỗng");
+                throw new IllegalArgumentException("Empty ticket code");
             }
             return "BOOKED:" + ticketCode;
         }
@@ -253,14 +253,14 @@ public class AdviceCompletionDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 AdviceCompletionDemo.java
 java AdviceCompletionDemo
 ```
 
-Đầu ra chính xác:
+Exact output:
 
 ```text
 [BEFORE] book
@@ -272,39 +272,39 @@ CALLER BOOKED:T-7
 [ACQUIRE] context
 [AFTER_THROWING] IllegalArgumentException
 [CLEANUP] context
-CALLER_ERROR Mã vé rỗng
+CALLER_ERROR Empty ticket code
 DIRECT BOOKED:T-9
 ```
 
-### 7.1. Phân tích đường thành công
+### 7.1. Analysis of the success path
 
-1. Proxy nhận lời gọi `observed.book("T-7")`, in `[BEFORE]` và ghi bước tạo bối cảnh minh họa.
-2. `invokeTarget` chuyển lời gọi tới phương thức đích; đích trả `BOOKED:T-7`.
-3. Không phát sinh lỗi ở thân đích, nên nhánh `catch` bên trong không chạy. Dòng `[AFTER_RETURNING]` được in.
-4. Trước khi `return result` thực sự trả điều khiển ra khỏi `try`, khối `finally` in `[CLEANUP]`.
-5. Người gọi nhận kết quả, sau đó in `CALLER BOOKED:T-7`.
+1. The proxy receives `observed.book("T-7")`, prints `[BEFORE]`, and logs the illustrative context-creation step.
+2. `invokeTarget` forwards the call to the target method; the target returns `BOOKED:T-7`.
+3. No error occurs in the target body, so the inner `catch` branch does not run. The `[AFTER_RETURNING]` line is printed.
+4. Before `return result` actually exits `try`, the `finally` block prints `[CLEANUP]`.
+5. The caller receives the result and then prints `CALLER BOOKED:T-7`.
 
-`[ACQUIRE] context` và `[CLEANUP] context` chỉ là **mô phỏng vòng đời tài nguyên**, không phải hệ thống mở/đóng tài nguyên thật. Mục đích là thấy đúng thời điểm dọn dẹp.
+`[ACQUIRE] context` and `[CLEANUP] context` are solely a **resource-lifecycle simulation**, not a real resource open/close system. The goal is to see the exact timing of cleanup.
 
-### 7.2. Phân tích đường ngoại lệ
+### 7.2. Analysis of the exception path
 
-Với `observed.book(" ")`, `ticketCode.isBlank()` là `true` nên đích ném `IllegalArgumentException`.
+With `observed.book(" ")`, `ticketCode.isBlank()` is `true`, so the target throws `IllegalArgumentException`.
 
-- Reflection bọc lỗi đích trong `InvocationTargetException`; `invokeTarget` bóc `getCause()` và ném lại nguyên nhân ban đầu.
-- Khối `catch` bên trong in `[AFTER_THROWING] IllegalArgumentException`, rồi ném lại đúng đối tượng lỗi.
-- Khối `finally` bên ngoài vẫn in `[CLEANUP]` trước khi ngoại lệ đến người gọi.
-- Người gọi bắt ngoại lệ và in thông báo `Mã vé rỗng`.
-- Không có `[AFTER_RETURNING]` cho lần gọi lỗi.
+- Reflection wraps the target error in `InvocationTargetException`; `invokeTarget` unwraps `getCause()` and rethrows the original cause.
+- The inner `catch` block prints `[AFTER_THROWING] IllegalArgumentException`, then rethrows the exact same error object.
+- The outer `finally` block still prints `[CLEANUP]` before the exception reaches the caller.
+- The caller catches the exception and prints the message `Empty ticket code`.
+- There is no `[AFTER_RETURNING]` for the failing call.
 
-### 7.3. Vì sao lời gọi trực tiếp không có advice?
+### 7.3. Why does the direct call have no advice?
 
-`new TicketService().book("T-9")` dùng trực tiếp đối tượng đích, không đi qua proxy. Do đó chỉ in `DIRECT BOOKED:T-9`. Đây là giới hạn của **cơ chế proxy đang minh họa**, không phải khẳng định mọi cơ chế weaving đều bỏ qua lời gọi trực tiếp.
+`new TicketService().book("T-9")` uses the target object directly without going through the proxy. Thus it prints only `DIRECT BOOKED:T-9`. This is a limitation of the **proxy mechanism being demonstrated**, not a claim that every weaving mechanism skips direct calls.
 
-Một cơ chế biến đổi bytecode phù hợp có thể can thiệp tại điểm thực thi khác; mỗi công nghệ có mô hình join point và phạm vi kết hợp riêng.
+An appropriate bytecode-transformation mechanism can intercept at other execution points; each technology has its own join point model and combination scope.
 
-### 7.4. Vì sao đặt phần dọn dẹp trong `finally` ngoài?
+### 7.4. Why place cleanup in the outer `finally`?
 
-Cấu trúc được chọn là:
+The chosen structure is:
 
 ```text
 before
@@ -321,15 +321,15 @@ finally:
     cleanup
 ```
 
-Đây là **giả mã cấu trúc**, giúp tránh viết phần dọn dẹp hai lần. Nó bảo đảm cleanup chạy khi đoạn bên trong kết thúc theo return hoặc throw trong phạm vi try, theo ngữ nghĩa Java thông thường. Dòng `[AFTER_RETURNING]` nằm **ngoài khối catch cho target**, nên nếu việc ghi success tự gặp lỗi, ta không gán nhầm nó là lỗi do phương thức đích tạo ra.
+This is **structural pseudocode**, avoiding writing the cleanup twice. It guarantees cleanup runs when the inner segment ends via `return` or `throw` within the `try` scope, per standard Java semantics. The `[AFTER_RETURNING]` line sits **outside the catch block for the target**, so if recording success itself fails, we do not mislabel it as an error produced by the target method.
 
-Nếu `[ACQUIRE]` là thao tác cấp phát tài nguyên thật và có thể lỗi, cần cấu trúc lại việc nhận/quản lý tài nguyên để chỉ dọn những gì đã cấp thành công; không dựa máy móc vào vị trí hai câu `println` này.
+If `[ACQUIRE]` is a real resource allocation that can fail, restructure acquisition/management so only successfully acquired resources are cleaned up; do not mechanically rely on the placement of these two `println` statements.
 
-## 8. Ví dụ ranh giới tài nguyên thật: try-with-resources
+## 8. Real resource boundary example: try-with-resources
 
-Trong Java, lựa chọn thường rõ hơn cho đối tượng có vòng đời là **try-with-resources**. Nó bảo vệ việc đóng tài nguyên đã mở thành công và có quy tắc xử lý lỗi đóng khác với một `finally` thủ công.
+In Java, a usually clearer choice for lifecycle-managed objects is **try-with-resources**. It safeguards closing resources that opened successfully and has different close-error handling rules from a manual `finally`.
 
-Ví dụ độc lập, lưu thành `ResourceAdviceDemo.java`:
+Standalone example, saved as `ResourceAdviceDemo.java`:
 
 ```java
 public class ResourceAdviceDemo {
@@ -347,7 +347,7 @@ public class ResourceAdviceDemo {
     static String run(boolean fail) {
         try (TraceScope ignored = new TraceScope()) {
             if (fail) {
-                throw new IllegalArgumentException("Đích thất bại");
+                throw new IllegalArgumentException("Target failed");
             }
             return "OK";
         }
@@ -364,14 +364,14 @@ public class ResourceAdviceDemo {
 }
 ```
 
-Lệnh:
+Commands:
 
 ```bash
 javac -encoding UTF-8 ResourceAdviceDemo.java
 java ResourceAdviceDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 OPEN
@@ -379,20 +379,20 @@ CLOSE
 RESULT OK
 OPEN
 CLOSE
-ERROR Đích thất bại
+ERROR Target failed
 ```
 
-Đây là ví dụ về **cơ chế dọn dẹp Java** để áp dụng khi xây dựng một advice có tài nguyên. Nó không phải một aspect đầy đủ hay bằng chứng mọi hệ AOP hỗ trợ nguồn tài nguyên tự động giống nhau. Nếu `close()` ném lỗi khi thân `try` cũng đã ném lỗi, Java try-with-resources có thể giữ lỗi thân try là lỗi chính và đính lỗi đóng dưới dạng **suppressed exception**.
+This is an example of **Java's cleanup mechanism** to apply when building resource-holding advice. It is not a full aspect or proof that all AOP systems support automatic resource management identically. If `close()` throws an error when the `try` body has also thrown, Java try-with-resources can retain the `try`-body error as the primary error and attach the close error as a **suppressed exception**.
 
-### 8.1. Advice phải sở hữu đúng tài nguyên
+### 8.1. Advice must own the right resources
 
-Một advice chỉ nên đóng tài nguyên nó sở hữu hoặc được hợp đồng giao trách nhiệm đóng. Ví dụ nếu người gọi đưa vào một `InputStream` và giữ quyền sở hữu, advice không nên tự động đóng stream chỉ vì lời gọi đã kết thúc. Ngược lại, nếu advice tự mở scope đo đạc, nó phải khôi phục scope theo đúng vòng đời được định nghĩa.
+An advice should only close resources it owns or is contractually responsible for closing. For instance, if the caller passes in an `InputStream` and retains ownership, advice must not automatically close the stream merely because the call ended. Conversely, if advice opens a measurement scope itself, it must restore that scope according to its defined lifecycle.
 
-Dùng câu hỏi: “Ai cấp phát? Ai sở hữu? Trường hợp nào được phép đóng? Nếu đã đóng rồi thì sao?” trước khi biến một hành vi dọn dẹp thành chính sách cắt ngang.
+Ask: "Who allocates? Who owns? Under what conditions may it be closed? What if it is already closed?" before turning cleanup behavior into a cross-cutting policy.
 
-## 9. Thứ tự khi có nhiều advice và aspect
+## 9. Ordering when there are multiple advices and aspects
 
-Khi các aspect lồng nhau, thứ tự before và sau không nhất thiết giống nhau. Giả sử:
+When aspects nest, before order and after order are not necessarily identical. Suppose:
 
 ```text
 Outer(
@@ -402,7 +402,7 @@ Outer(
 )
 ```
 
-Nếu cả Outer và Inner đều ghi trước, sau thành công và dọn dẹp, đường bình thường có thể theo cấu trúc:
+If both Outer and Inner log before, after success, and cleanup, the normal path can follow the structure:
 
 ```text
 Outer before
@@ -414,7 +414,7 @@ Outer after-returning
 Outer finally
 ```
 
-Khi Task ném lỗi:
+When Task throws an error:
 
 ```text
 Outer before
@@ -426,32 +426,32 @@ Outer after-throwing
 Outer finally
 ```
 
-Đây là **thứ tự mô hình A(B(Task))** với các khối bao quanh được tổ chức theo cấu trúc này. Thứ tự ưu tiên mặc định giữa nhiều aspect không được suy ra từ tên lớp hay thứ tự viết trong file; phải tra quy tắc của cơ chế đang dùng và kiểm chứng bằng chương trình.
+This is the **A(B(Task)) model order** with surrounding blocks structured as shown. Default precedence across multiple aspects must not be inferred from class names or source-file ordering; consult the rules of the mechanism in use and verify by running a program.
 
-### 9.1. Một advice bên trong có thể thay kết quả mà advice bên ngoài quan sát
+### 9.1. An inner advice can change the outcome observed by an outer advice
 
-Nếu Inner bắt lỗi rồi trả một giá trị thay thế, Outer có thể thấy **đường trả về bình thường** của chuỗi bên trong, dù Task đã ném lỗi. Khi đó:
+If Inner catches an error and returns a fallback value, Outer may see the **normal return path** of the inner chain, even though Task threw an error. In that case:
 
-- Inner có thể chạy logic xử lý lỗi của chính nó.
-- Outer có thể chạy after-returning vì thứ nó quan sát là **Inner(Task)** đã hoàn tất bình thường.
-- Không có mâu thuẫn: hai advice đang quan sát **hai ranh giới khác nhau**.
+- Inner may run its own error-handling logic.
+- Outer may run after-returning because what it observes is **`Inner(Task)`** completing normally.
+- There is no contradiction: the two advices are observing **two different boundaries**.
 
-Tương tự, nếu Inner trả kết quả nhưng after-returning của Inner ném lỗi, Outer có thể đi vào nhánh after-throwing. Muốn phân tích đúng phải biết **ranh giới điều khiển mà mỗi advice bao quanh**.
+Similarly, if Inner returns a result yet Inner's after-returning throws an error, Outer may enter the after-throwing branch. Analyzing this accurately requires knowing the **control boundary each advice wraps**.
 
-### 9.2. Retry và đo thời gian
+### 9.2. Retry and duration timing
 
 ```text
-Timing(Retry(Task))  -> thời gian toàn bộ chuỗi thử lại
-Retry(Timing(Task))  -> thời gian riêng từng lần thử (nếu mỗi lần qua Timing)
+Timing(Retry(Task))  -> duration of entire retry sequence
+Retry(Timing(Task))  -> duration per individual attempt (if each passes through Timing)
 ```
 
-Việc giải phóng tài nguyên theo lần thử hay theo cả chuỗi sẽ khác nhau. Một scope dành riêng cho từng lần gọi bên trong retry phải được dọn theo từng lần; một scope dành cho toàn bộ yêu cầu có thể cần bao ngoài. Không đặt dọn dẹp sai vòng đời rồi giả định `finally` tự sửa được thiết kế đó.
+Releasing resources per attempt versus across the whole sequence differs as well. A per-call scope inside a retry must be cleaned up on each attempt; a scope covering the entire request may need to wrap the outside. Do not place cleanup at the wrong lifecycle boundary and assume `finally` fixes that design.
 
-## 10. Bất đồng bộ: “trả về” chưa chắc “công việc đã hoàn tất”
+## 10. Asynchrony: "returned" does not mean "work completed"
 
-Đây là một trong những sai lầm khó phát hiện nhất.
+This is one of the hardest mistakes to spot.
 
-Một phương thức có thể nhanh chóng trả về `CompletableFuture<Result>`, một đối tượng đại diện cho công việc chạy tiếp:
+A method can quickly return `CompletableFuture<Result>`, an object representing ongoing work:
 
 ```java
 CompletableFuture<String> loadAsync() {
@@ -459,58 +459,58 @@ CompletableFuture<String> loadAsync() {
 }
 ```
 
-Đây là **mã minh họa**; `slowOperation()` cần được định nghĩa trong chương trình thực.
+This is **illustrative code**; `slowOperation()` must be defined in a real program.
 
-Trong một cơ chế can thiệp **lời gọi phương thức**, after-returning có thể chạy **ngay khi `loadAsync()` trả về đối tượng future**, dù tác vụ bên trong vẫn đang chạy và có thể thành công hoặc thất bại sau đó.
+In a **method-call** interception mechanism, after-returning can run **as soon as `loadAsync()` returns the future object**, even though the inner task is still running and may succeed or fail later.
 
-Nếu finally đóng tài nguyên mà công việc trong future vẫn cần dùng, ta có thể **đóng quá sớm**.
+If `finally` closes a resource that the work inside the future still needs, you can **close it prematurely**.
 
-### 10.1. Hai nghĩa của “completion”
+### 10.1. Two meanings of "completion"
 
-| Sự kiện | Điều đã biết | Điều chưa chắc |
+| Event | What is known | What is uncertain |
 | --- | --- | --- |
-| `loadAsync()` trả một future | Việc tạo/trả đối tượng future kết thúc bình thường | Tác vụ bất đồng bộ hoàn thành hay chưa |
-| Future hoàn tất thành công | Kết quả bất đồng bộ đã có | Chưa chắc thao tác ngoài như hệ thống thanh toán đã được xác nhận theo nghĩa nghiệp vụ |
-| Future hoàn tất ngoại lệ | Phép tính bất đồng bộ báo lỗi | Không có kết quả thành công của tác vụ |
-| Scope của advice quanh lời gọi kết thúc | Vòng đời đồng bộ của lời gọi đã đóng | Tài nguyên được công việc async sử dụng có thể vẫn cần sống |
+| `loadAsync()` returns a future | Creating/returning the future object ended normally | Whether the async task has finished yet |
+| Future completes successfully | Async result is available | Not necessarily whether external operations like payment systems were confirmed in business terms |
+| Future completes exceptionally | Async computation reported an error | No successful task result |
+| Advice scope around the call ends | Synchronous call lifecycle closed | Resources used by async work may still need to stay alive |
 
-Để theo dõi **kết quả bất đồng bộ**, một chính sách có thể cần gắn callback lên future hoặc dùng cơ chế context-aware do kiến trúc định nghĩa. Chẳng hạn, `whenComplete((value, error) -> ...)` được gọi khi future hoàn tất; cách `error` được biểu diễn có thể là ngoại lệ bọc của cơ chế future.
+To track the **asynchronous outcome**, a policy may need to attach a callback to the future or use a context-aware mechanism defined by the architecture. For instance, `whenComplete((value, error) -> ...)` is invoked when the future completes; how `error` is represented may include wrapping exceptions from the future mechanism.
 
-### 10.2. Lựa chọn thời điểm dọn dẹp với async
+### 10.2. Choosing cleanup timing with async
 
-- Nếu tài nguyên chỉ phục vụ **việc tạo future**, có thể đóng khi phương thức trả về.
-- Nếu tài nguyên phục vụ **tác vụ trong future**, phải quản lý vòng đời xuyên qua completion thật, đồng thời truyền đúng quyền sở hữu tới tác vụ.
-- Nếu bối cảnh gắn với luồng hiện tại, chuyển việc sang luồng khác có thể làm mất bối cảnh; cần cơ chế truyền và khôi phục riêng.
-- Nếu callback có thể chạy trên luồng khác, phần dọn dẹp phải an toàn đồng thời và tránh đóng trùng.
+- If a resource only serves **creating the future**, it can close when the method returns.
+- If a resource serves **the task inside the future**, its lifecycle must be managed through actual completion while properly transferring ownership to the task.
+- If context is tied to the current thread, handing work off to another thread can lose context; a dedicated propagation and restoration mechanism is needed.
+- If the callback can run on another thread, cleanup must be thread-safe and avoid double-closing.
 
-Không dùng duy nhất finally bao quanh phương thức tạo future để tuyên bố “mọi công việc bất đồng bộ đã được dọn”. Phạm vi dọn dẹp phải tương ứng với **vòng đời thực của tài nguyên**.
+Do not rely solely on a `finally` surrounding the future-creating method to claim "all async work has been cleaned up." Cleanup scope must correspond to the **actual resource lifecycle**.
 
-## 11. Kiểm toán, log và ý nghĩa thành công
+## 11. Auditing, logging, and the meaning of success
 
-Một chính sách kiểm toán thường cần trả lời “ai làm gì, khi nào, kết quả nào đã được xác nhận”. Dùng lifecycle advice mà không định nghĩa tiêu chí thành công sẽ dễ sinh sự kiện sai.
+An audit policy often needs to answer "who did what, when, and which outcome was confirmed." Using lifecycle advice without defining success criteria easily produces inaccurate events.
 
-Ví dụ `submitOrder()` có thể:
+For example, `submitOrder()` can:
 
-1. Trả một mã yêu cầu để xử lý sau (đồng bộ return, nghiệp vụ chưa hoàn tất).
-2. Ném lỗi vì đầu vào không hợp lệ (throw).
-3. Trả một kết quả `REJECTED` bình thường (return nhưng nghiệp vụ từ chối).
-4. Hoàn tất xử lý thành công và dữ liệu đã được xác nhận (thành công nghiệp vụ).
+1. Return a request ID for deferred processing (synchronous return, business work not yet complete).
+2. Throw an error due to invalid input (throw).
+3. Return a `REJECTED` result normally (return, yet business rejected).
+4. Complete processing successfully and data is confirmed (business success).
 
-After-returning chỉ xác nhận **mục 1, 3, 4 đi qua đường trả về bình thường**; nó không phân biệt nghiệp vụ đã xác nhận hay chưa nếu không đọc hợp đồng kết quả.
+After-returning only confirms that **items 1, 3, and 4 took the normal return path**; it does not distinguish whether business confirmation occurred unless you inspect the result contract.
 
-### 11.1. Ghi nhận sự kiện đúng ranh giới
+### 11.1. Recording events at the right boundary
 
-- Với log kỹ thuật: có thể dùng before + after-returning/after-throwing + finally để theo dõi mọi kết quả lời gọi.
-- Với đo thời gian: có thể lấy mốc bắt đầu và dùng finally ghi thời lượng, dù thành công hay lỗi, miễn phạm vi được bảo vệ đúng.
-- Với sự kiện “đơn đã được xuất”: cần căn cứ vào **trạng thái nghiệp vụ được xác nhận** chứ không chỉ một lần return.
-- Với tài nguyên: đóng ở nơi sở hữu đúng vòng đời, không đóng đối tượng của người gọi khi hợp đồng không cho phép.
-- Với kiểm soát quyền: nếu kiểm tra thất bại ở before, phải bảo đảm công việc chính không chạy; không đợi after-returning mới quyết định có cho phép.
+- For technical logs: you can combine before + after-returning/after-throwing + finally to track every call outcome.
+- For timing: you can capture a start timestamp and use `finally` to record duration, whether success or error, provided the scope is properly enclosed.
+- For an "order issued" event: rely on **confirmed business state**, not merely a return.
+- For resources: close at the owning boundary matching the right lifecycle; do not close the caller's objects when the contract forbids it.
+- For access control: if validation fails in before, ensure the main work does not run; do not wait until after-returning to decide whether it was permitted.
 
-## 12. Lỗi dọn dẹp: thiết kế và xử lý một cách có chủ đích
+## 12. Cleanup failures: designing and handling intentionally
 
-### 12.1. Làm mất lỗi gốc
+### 12.1. Losing the original error
 
-Mã sau có rủi ro:
+The following code carries risk:
 
 ```java
 try {
@@ -520,131 +520,131 @@ try {
 }
 ```
 
-Đây là **đoạn minh họa**, `operation()` chưa được định nghĩa. Nếu `operation()` đã ném lỗi khác, lỗi từ finally có thể thay thế lỗi gốc. Nếu operation trả về thành công, người gọi vẫn nhận ngoại lệ cleanup.
+This is an **illustrative snippet**; `operation()` is undefined. If `operation()` already threw another error, the error from `finally` can replace the original error. If `operation` returned normally, the caller still receives the cleanup exception.
 
-Điều này không luôn sai về nghiệp vụ: có trường hợp đóng tài nguyên thất bại thực sự phải khiến thao tác báo lỗi. Nhưng quyết định ấy phải được thiết kế, không nảy sinh vô tình do code logging.
+This is not always wrong in business terms: there are cases where failing to close a resource genuinely must cause the operation to fail. However, that decision must be designed intentionally, not arise accidentally from logging code.
 
-### 12.2. Lỗi cleanup có được bỏ qua không?
+### 12.2. May cleanup errors be ignored?
 
-Không có quy tắc “bỏ qua mọi lỗi dọn dẹp” áp dụng cho tất cả:
+There is no "ignore all cleanup errors" rule applicable everywhere:
 
-- Với tài nguyên quan trọng, lỗi đóng/flush có thể làm mất dữ liệu và cần được báo.
-- Với phép đo best-effort, lỗi hệ đo không nhất thiết nên làm thất bại nghiệp vụ.
-- Với kiểm toán bắt buộc, việc ghi thất bại có thể thay đổi quyền thực hiện nghiệp vụ và đòi hỏi cơ chế tin cậy hơn là vài dòng log.
+- For critical resources, close/flush errors can cause data loss and must be reported.
+- For best-effort metrics, telemetry failure should not necessarily fail the business operation.
+- For mandatory auditing, write failure can alter authorization to proceed and requires a mechanism more reliable than a few log lines.
 
-Cần phân biệt **nghĩa vụ vận hành**, **độ tin cậy** và **hợp đồng API**, rồi quyết định rõ cách giữ ngoại lệ chính, cách đính lỗi phụ hoặc điều kiện làm thao tác thất bại.
+Distinguish **operational obligations**, **reliability**, and **API contracts**, then clearly decide how to preserve the primary exception, attach secondary errors, or fail the operation.
 
-### 12.3. Dọn dẹp không đồng nghĩa rollback
+### 12.3. Cleanup does not mean rollback
 
-`finally` có thể gọi `unlock()` hoặc `close()`. Nó **không tự đảo ngược** các cập nhật dữ liệu đã xảy ra. Rollback giao dịch phụ thuộc cơ chế giao dịch và ranh giới nghiệp vụ; nếu tác vụ đã gửi yêu cầu mạng hoặc phát sự kiện, những tác dụng phụ đó có thể đã xảy ra.
+`finally` can call `unlock()` or `close()`. It **does not automatically undo** data updates that already occurred. Transaction rollback depends on the transaction mechanism and business boundaries; if the work already sent network requests or emitted events, those side effects may already have taken place.
 
-Đừng viết `after/finally` rồi tin rằng hệ thống “quay về trạng thái ban đầu” khi ném lỗi. Đó là hai trách nhiệm khác nhau.
+Do not write `after/finally` and assume the system "reverts to initial state" when throwing an error. Those are two separate responsibilities.
 
-## 13. Kiểm thử từng nhánh của advice
+## 13. Testing each branch of advice
 
-Chỉ kiểm tra lời gọi thành công chưa đủ. Một bộ kiểm thử phù hợp nên bao phủ:
+Testing only successful calls is insufficient. An adequate test suite should cover:
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Đích trả kết quả bình thường | After-returning và cleanup chạy; after-throwing không chạy |
-| Đích ném ngoại lệ | After-throwing và cleanup chạy; lỗi gốc đến người gọi |
-| Đích trả `null` hoặc `void` | Không nhầm thành throw, binding return phù hợp |
-| Đích trả đối tượng `Result.failure` | Không suy luận thành công nghiệp vụ chỉ từ normal return |
-| Advice before ném lỗi | Xác định scope nào đã được thiết lập và tài nguyên nào cần dọn |
-| Advice after-returning ném lỗi | Quan sát ngoại lệ ra ngoài và cleanup; không nhầm là lỗi từ target |
-| Cleanup ném lỗi | Xác minh lỗi gốc được giữ hay bị che và chính sách mong muốn |
-| Lời gọi ngoài pointcut | Không chạy advice ngoài phạm vi |
-| Lời gọi bỏ qua proxy hoặc lớp chưa được weaving | Ghi nhận giới hạn của cơ chế |
-| Hai aspect lồng nhau | Kiểm tra thứ tự và phạm vi của từng advice |
-| Tác vụ trả future trước khi hoàn tất | Phân biệt return của phương thức và completion của future |
-| Nhiều luồng cùng gọi | Bối cảnh và tài nguyên mỗi lời gọi không lẫn nhau |
+| Target returns normal result | After-returning and cleanup run; after-throwing does not run |
+| Target throws exception | After-throwing and cleanup run; original error reaches caller |
+| Target returns `null` or `void` | Not mistaken for throw; appropriate return binding |
+| Target returns `Result.failure` object | Business success not inferred merely from normal return |
+| Before advice throws | Verify which scope was established and which resources need cleanup |
+| After-returning advice throws | Observe outward exception and cleanup; not misattributed as target error |
+| Cleanup throws | Verify whether original error is preserved or masked per desired policy |
+| Call outside pointcut | Out-of-scope advice does not run |
+| Call bypassing proxy or unwoven class | Note mechanism limits |
+| Two nested aspects | Verify order and scope of each advice |
+| Task returns future before completing | Distinguish method return from future completion |
+| Multiple concurrent threads | Per-call contexts and resources do not interfere |
 
-### 13.1. Phát hiện dọn dẹp hai lần hoặc thiếu dọn dẹp
+### 13.1. Detecting double cleanup or missing cleanup
 
-Nếu cùng một thao tác được bọc bởi hai lớp quản lý tài nguyên, có thể có hai lời gọi `close()` hoặc khôi phục trạng thái sai thứ tự. Nếu một advice chỉ cleanup sau thành công, tài nguyên có thể bị rò rỉ khi ném lỗi.
+If the same operation is wrapped by two resource-management layers, there may be two `close()` calls or out-of-order state restoration. If advice cleans up only after success, resources can leak when exceptions are thrown.
 
-Một kiểm thử tốt nên đếm **số lần chiếm/nhả** tài nguyên và điều kiện đúng của chúng, thay vì chỉ nhìn một dòng log xuất hiện.
+A good test should count **acquires/releases** of resources and their exact conditions, rather than merely checking that a log line appeared.
 
-### 13.2. Chẩn đoán có hệ thống
+### 13.2. Systematic diagnostics
 
-Khi cleanup không chạy hoặc chạy sai:
+When cleanup fails to run or runs incorrectly:
 
-1. Kiểm tra pointcut có khớp điểm mong muốn và loại join point có được hỗ trợ không.
-2. Kiểm tra code đã được weaving hoặc lời gọi thật đi qua proxy/interceptor chưa.
-3. Kiểm tra advice có thiết lập vùng try/finally **trước** điểm có thể phát sinh lỗi hay không.
-4. Xác định lỗi đến từ target, advice trước, advice sau hay cleanup.
-5. Kiểm tra có nhiều aspect đang thay đổi đường điều khiển không.
-6. Kiểm tra vòng đời tài nguyên kết thúc đồng bộ hay bất đồng bộ.
-7. Kiểm tra các đường return, throw, cancellation và kết thúc bất thường tương ứng.
-8. Kiểm tra after-returning có đang gắn nhãn “thành công nghiệp vụ” cho kết quả từ chối không.
-9. Kiểm tra việc ghi log/kiểm toán có làm lộ dữ liệu nhạy cảm hoặc che lỗi gốc không.
+1. Check whether the pointcut matches the intended point and the join point kind is supported.
+2. Check whether code was woven or real calls traverse the proxy/interceptor.
+3. Check whether the advice establishes the `try/finally` region **before** any point that can raise an error.
+4. Identify whether the error came from the target, earlier advice, later advice, or cleanup.
+5. Check whether multiple aspects are altering the control flow.
+6. Check whether the resource lifecycle ends synchronously or asynchronously.
+7. Check corresponding return, throw, cancellation, and abnormal termination paths.
+8. Check whether after-returning is labeling rejected results as "business success."
+9. Check whether logging/auditing exposes sensitive data or masks original errors.
 
-## 14. Sai lầm thường gặp
+## 14. Common mistakes
 
-| Hiểu sai hoặc lỗi | Hậu quả | Cách xử lý |
+| Misconception or bug | Consequence | Fix |
 | --- | --- | --- |
-| Cho rằng “after” luôn là “thành công” | Ghi trạng thái sai ở nhánh lỗi | Phân biệt after-returning, after-throwing, after/finally |
-| Dùng after-returning để đóng mọi tài nguyên | Rò rỉ khi target ném lỗi | Dùng phạm vi finally/đóng tài nguyên theo vòng đời |
-| Ghi “SUCCESS” vì phương thức không ném lỗi | Nhầm `Result.failure` hoặc công việc còn pending | Đọc hợp đồng kết quả và ranh giới xác nhận |
-| Dùng after-throwing để cleanup nhưng quên đường bình thường | Rò rỉ hoặc thiếu khôi phục khi thành công | Tách cleanup thành hành vi bao phủ cả hai nhánh |
-| Nghĩ `finally` luôn chạy trong mọi sự cố | Kỳ vọng sai khi VM dừng cưỡng bức | Thiết kế khôi phục tài nguyên ngoài tiến trình khi cần |
-| Đặt `try` sau nhiều bước cấp phát | Không dọn phần đã cấp khi bước sau lỗi | Thiết kế thứ tự cấp phát/giải phóng rõ ràng |
-| Ném lỗi/return trong finally mà không xét hậu quả | Che ngoại lệ hoặc đổi kết quả gốc | Xử lý lỗi dọn dẹp có chủ đích |
-| Đóng tài nguyên của người gọi | Gây lỗi ở lần sử dụng tiếp theo | Xác định rõ ownership |
-| Cho rằng finally quanh hàm trả future đồng nghĩa future đã xong | Đóng quá sớm, mất bối cảnh | Buộc cleanup vào completion thật nếu tài nguyên sống qua async |
-| Không xét nhiều aspect lồng nhau | Sai thứ tự đo, retry, cleanup | Xác định precedence và kiểm thử đường chạy |
-| Chỉ test nhánh thành công | Không phát hiện rò rỉ/lỗi che khuất | Test return, throw, lỗi advice và bypass |
+| Assuming "after" always means "success" | Wrong status logged on error branch | Distinguish after-returning, after-throwing, after/finally |
+| Using after-returning to close all resources | Leaks when target throws | Use `finally` scope / close resources per lifecycle |
+| Logging "SUCCESS" because method did not throw | Confuses `Result.failure` or pending work | Inspect result contract and confirmation boundary |
+| Using after-throwing for cleanup while forgetting normal path | Leaks or missing restoration on success | Separate cleanup into behavior covering both branches |
+| Thinking `finally` always runs on every crash | False expectations on forcible VM halt | Design out-of-process resource recovery when needed |
+| Placing `try` after multiple allocation steps | Already-allocated resources uncleaned if later step fails | Design explicit allocation/release ordering |
+| Throwing/returning in `finally` without considering impact | Masks original exception or alters result | Handle cleanup errors intentionally |
+| Closing the caller's resource | Errors on subsequent usage | Define ownership clearly |
+| Thinking `finally` around a future-returning function means future is done | Closes prematurely, loses context | Tie cleanup to actual completion if resource outlives async call |
+| Ignoring multiple nested aspects | Wrong order of timing, retry, cleanup | Specify precedence and test runtime paths |
+| Testing only success branch | Misses leaks and masked errors | Test return, throw, advice errors, and bypasses |
 
-## 15. Bài tập vận dụng có đáp án
+## 15. Practice exercises with answers
 
-### Bài 1 — Chọn advice đúng
+### Exercise 1 — Choosing the right advice
 
-Bạn muốn ghi thời lượng xử lý của mọi lời gọi thuộc một nhóm phương thức, kể cả lời gọi thất bại; đồng thời muốn ghi kích thước kết quả khi trả về bình thường.
+You want to record the processing duration of every call in a group of methods, including failed calls; at the same time, you want to log the result size when returning normally.
 
-**Đáp án:** Có thể dùng scope bắt đầu đo trước lời gọi và kết thúc đo bằng hành vi kiểu finally, đồng thời dùng after-returning để quan sát kích thước kết quả. Nếu kết quả là `null` hoặc `void`, phải tuân thủ hợp đồng binding phù hợp. Không dùng after-returning làm nơi duy nhất kết thúc đồng hồ vì nhánh throw bị bỏ sót.
+**Answer:** You can start timing in a scope before the call and end timing with `finally`-style behavior, while using after-returning to observe the result size. If the result is `null` or `void`, follow the appropriate binding contract. Do not use after-returning as the sole place to stop the clock because the throw branch would be missed.
 
-### Bài 2 — Kết quả từ chối
+### Exercise 2 — Rejected result
 
-`authorize()` trả `AuthorizationResult(false)` mà không ném ngoại lệ. After-throwing có chạy vì “xác thực thất bại” không?
+`authorize()` returns `AuthorizationResult(false)` without throwing an exception. Does after-throwing run because "authentication failed"?
 
-**Đáp án:** Không. Về luồng điều khiển, phương thức đã trả về bình thường. After-returning là nhánh phù hợp; việc xác định được phép hay bị từ chối phải đọc giá trị bên trong đối tượng kết quả.
+**Answer:** No. In control-flow terms, the method returned normally. After-returning is the matching branch; determining whether it was allowed or rejected requires inspecting the value inside the result object.
 
-### Bài 3 — Dọn dẹp và lỗi gốc
+### Exercise 3 — Cleanup and original error
 
-Một lời gọi ném `IOException` rồi `finally` ném `IllegalStateException`. Người gọi chắc chắn nhận `IOException` không?
+A call throws `IOException` and then `finally` throws `IllegalStateException`. Is the caller guaranteed to receive `IOException`?
 
-**Đáp án:** Không. Trong `try/finally` Java thông thường, ngoại lệ từ finally có thể thay ngoại lệ gốc. Có thể cần thiết kế giữ lỗi chính và ghi lỗi phụ; try-with-resources có quy tắc suppressed exception hữu ích khi tài nguyên `AutoCloseable` được sử dụng đúng.
+**Answer:** No. In ordinary Java `try/finally`, an exception from `finally` can replace the original exception. You may need to design primary error preservation and secondary error recording; try-with-resources provides useful suppressed exception rules when `AutoCloseable` resources are used appropriately.
 
-### Bài 4 — Lỗi trước khi vào vùng bảo vệ
+### Exercise 4 — Error before entering protected region
 
-Một advice cấp tài nguyên A thành công, cấp B thất bại, rồi mới dự kiến đi vào `try/finally` để đóng A/B. A có chắc được đóng không?
+An advice allocates resource A successfully, fails allocating B, and only then plans to enter `try/finally` to close A/B. Is A guaranteed to be closed?
 
-**Đáp án:** Không. Nếu lỗi xảy ra trước khi đi vào `try`, phần `finally` đó không được thiết lập. Cần tổ chức scope sao cho mỗi tài nguyên cấp thành công có đường đóng khi bước tiếp theo thất bại.
+**Answer:** No. If the error occurs before entering `try`, that `finally` section has not been established. Structure scopes so each successfully allocated resource has a closing path if a later step fails.
 
-### Bài 5 — Future còn chạy
+### Exercise 5 — Still-running Future
 
-`sendAsync()` trả `CompletableFuture` chưa hoàn tất. Advice `after-returning` in `SUCCESS` và `finally` đóng kết nối mà tác vụ trong future còn sử dụng. Có những vấn đề nào?
+`sendAsync()` returns an incomplete `CompletableFuture`. After-returning advice prints `SUCCESS` and `finally` closes a connection the task inside the future still uses. What problems exist?
 
-**Đáp án:** Hàm đã trả về future nhưng tác vụ chưa chắc thành công. Log `SUCCESS` có thể sai nghĩa, và kết nối có thể bị đóng quá sớm. Cần phân biệt completion của lời gọi đồng bộ với completion của công việc bất đồng bộ và gắn ownership/cleanup vào vòng đời thật.
+**Answer:** The function returned a future, yet the task is not necessarily successful. The `SUCCESS` log can be misleading, and the connection may close prematurely. Distinguish completion of the synchronous call from completion of the asynchronous work and tie ownership/cleanup to the real lifecycle.
 
-### Bài 6 — Hai lớp around
+### Exercise 6 — Two around layers
 
-Có `Outer(Inner(Task))`. Task trả `OK`, nhưng after-returning của Inner ném lỗi. Outer có nhất thiết chạy after-returning không?
+Given `Outer(Inner(Task))`. Task returns `OK`, yet Inner's after-returning throws an error. Does Outer necessarily run after-returning?
 
-**Đáp án:** Không. Outer quan sát chuỗi Inner(Task); khi Inner ném lỗi, Outer có thể đi vào nhánh after-throwing dù Task đã trả `OK`. Cần xét ranh giới mà từng advice bao quanh, không chỉ kết quả của thân Task.
+**Answer:** No. Outer observes the `Inner(Task)` chain; when Inner throws, Outer can enter its after-throwing branch even though Task returned `OK`. Consider the boundary each advice wraps, not just Task's body outcome.
 
-### Bài 7 — Retry và finally
+### Exercise 7 — Retry and finally
 
-Một advice retry gọi tác vụ ba lần; mỗi lần tạo một scope theo dõi riêng. Bạn nên dọn scope theo từng lần hay một lần ngoài cùng?
+A retry advice calls a task three times; each attempt creates its own tracking scope. Should you clean up the scope per attempt or once on the outside?
 
-**Đáp án:** Nếu mỗi lần thử sở hữu scope riêng, phải dọn **theo từng lần**, kể cả khi lần đó thất bại rồi được thử lại. Scope chung của toàn yêu cầu có thể đặt bên ngoài chuỗi retry nếu đó là vòng đời đã định. Không để một scope theo lần thử tồn tại qua các lần gọi sau mà không có chủ đích.
+**Answer:** If each attempt owns its own scope, it must be cleaned up **per attempt**, even when that attempt fails and is retried. A shared scope for the entire request can sit outside the retry chain if that is its defined lifecycle. Do not let a per-attempt scope linger across subsequent attempts unintentionally.
 
-## 16. Ghi nhớ
+## 16. Key takeaways
 
-- **After-returning** chỉ gắn với **trả về bình thường**; điều này chưa bảo đảm thành công nghiệp vụ.
-- **After-throwing** gắn với **đường ném ngoại lệ**; dữ liệu lỗi khác dữ liệu kết quả thành công.
-- **After/finally** nhằm **dọn dẹp khi rời phạm vi được bảo vệ**, thường bao phủ cả return lẫn throw, nhưng không hứa chạy trong mọi sự cố của tiến trình.
-- Việc dọn dẹp chỉ đúng khi **phạm vi và quyền sở hữu tài nguyên** đã được xác định; lỗi cleanup có thể che lỗi gốc nếu xử lý bất cẩn.
-- **Nhiều aspect lồng nhau** làm thay đổi thứ tự; một advice bên ngoài quan sát kết quả của chuỗi bên trong, có thể khác kết quả đích trực tiếp.
-- Với tác vụ bất đồng bộ, **phương thức trả future** và **future thật sự hoàn tất** là hai thời điểm khác nhau.
-- Đối với advice chỉ quan sát, hãy **bảo toàn kết quả, ngoại lệ và số lần thực thi**, kiểm thử cả nhánh thành công, lỗi, cleanup failure và đường bypass.
+- **After-returning** is tied strictly to **normal return**; this does not yet guarantee business success.
+- **After-throwing** is tied to the **exception-throwing path**; error data differs from success result data.
+- **After/finally** aims to **clean up when leaving a protected scope**, typically covering both return and throw, though it does not promise to run on every process crash.
+- Cleanup is only correct when **scope and resource ownership** are defined; cleanup errors can mask original errors if handled carelessly.
+- **Multiple nested aspects** alter ordering; an outer advice observes the outcome of the inner chain, which may differ from the direct target outcome.
+- For async tasks, **the method returning a future** and **the future actually completing** are two distinct points in time.
+- For observational-only advice, **preserve results, exceptions, and execution counts**, and test success, errors, cleanup failures, and bypass paths alike.

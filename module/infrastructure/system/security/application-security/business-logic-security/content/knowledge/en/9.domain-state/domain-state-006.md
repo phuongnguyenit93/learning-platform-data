@@ -1,47 +1,47 @@
-# State persistence — Lưu bền trạng thái nghiệp vụ
+# State Persistence
 
-Một đơn hàng được đổi thành `APPROVED` trong bộ nhớ chưa có nghĩa quyết định duyệt đã được lưu bền. Một câu lệnh cập nhật trạng thái thành công cũng chưa đủ nếu snapshot phê duyệt không được lưu cùng, hoặc một writer khác có thể ghi đè bằng bản dữ liệu cũ.
+An order changed to `APPROVED` in memory does not mean the approval decision has been durably saved. A succeeding status-update query is also insufficient if the approval snapshot was not saved alongside it, or if another writer can overwrite it with stale data.
 
-**State persistence** là việc biểu diễn và lưu trạng thái nghiệp vụ để hệ thống có thể đọc lại, tiếp tục xử lý và giữ các quy tắc sau cạnh tranh, lỗi tiến trình hoặc khởi động lại. Trong bảo mật logic nghiệp vụ, điều cần lưu không chỉ là tên trạng thái mà còn là những sự thật làm cho trạng thái đó có ý nghĩa.
+**State persistence** is representing and storing business state so the system can reload, resume processing, and preserve rules across concurrency, process crashes, or restarts. In business logic security, what must be persisted is not merely a state name, but the facts that give that state meaning.
 
-Trong chương **Domain State**, bài học này tập trung vào lưu trữ đúng trạng thái, phiên bản, quyết định và cam kết. Ví dụ xuyên suốt là một đơn hàng cần phê duyệt trước thanh toán, kết hợp transaction, quyền theo đối tượng, idempotency và xử lý bất đồng bộ.
+Within the **Domain State** chapter, this lesson focuses on persisting states, versions, decisions, and commitments properly. The running example is an order requiring approval before payment, combining transactions, object-level authorization, idempotency, and asynchronous processing.
 
-## 1. Trạng thái trong bộ nhớ khác trạng thái đã được chấp nhận
+## 1. In-Memory State Differs from Accepted Persisted State
 
-Một thay đổi có thể đi qua nhiều mốc:
+A change can pass through multiple milestones:
 
 ```text
-Tạo hoặc tải đối tượng trong bộ nhớ
-→ kiểm tra điều kiện và tính trạng thái mới
-→ gửi lệnh ghi
-→ transaction commit
-→ hệ thống khác nhận được thông tin
-→ tác động bên ngoài được xác nhận.
+Create or load object in memory
+→ check conditions and compute new state
+→ send write command
+→ transaction commits
+→ another system receives information
+→ external side effect is confirmed.
 ```
 
-Các mốc này không đồng nghĩa với nhau.
+These milestones are not synonymous.
 
-| Mốc | Điều có thể khẳng định | Điều chưa tự được khẳng định |
-| --- | --- | --- |
-| Setter hoặc domain method đã chạy | Đối tượng trong tiến trình đã thay đổi | Thay đổi đã được lưu |
-| Lệnh ghi hoặc flush đã thực hiện | Dữ liệu đã đi vào quá trình lưu theo cơ chế tương ứng | Transaction cuối cùng đã commit |
-| Commit được xác nhận | Thay đổi cục bộ được chấp nhận theo bảo đảm lưu trữ đã cấu hình | Mọi replica, cache và dịch vụ khác đã cập nhật |
-| Message đã được gửi | Một lần chuyển tiếp đã được thử hoặc xác nhận theo giao thức | Consumer đã áp dụng đúng một lần |
-| Nhà cung cấp xác nhận tác động | Có bằng chứng theo giao thức về tác động tương ứng | Mọi trạng thái cục bộ đã được đối soát |
+| Milestone | What Can Be Asserted | What Is Not Automatically Asserted |
+|---|---|---|
+| Setter or domain method ran | Object changed in process memory | Change was persisted |
+| Write or flush executed | Data entered the persistence path per mechanism | Final transaction committed |
+| Commit confirmed | Local change accepted under configured storage durability | All replicas, caches, and other services updated |
+| Message sent | Delivery was attempted or acknowledged per protocol | Consumer applied it exactly once |
+| Provider confirmed effect | Protocol evidence exists for that effect | All local state has been reconciled |
 
-Cần hiểu bảo đảm durability của cơ sở dữ liệu trong cấu hình thực tế. Không nên suy ra rằng mọi kiểu ghi được xác nhận đều có cùng khả năng chịu lỗi phần cứng, mất kết nối hoặc chuyển đổi nơi phục vụ.
+Understand your database's actual durability guarantees in production configuration. Never assume all acknowledged writes offer equal resilience against hardware faults, network loss, or failover.
 
-### 1.1. Thành công với người gọi phải có ngữ nghĩa rõ
+### 1.1. Success Reported to Callers Must Have Clear Semantics
 
-Nếu API trả “đã duyệt”, hợp đồng cần xác định quyết định đã được commit hay chỉ được tiếp nhận để xử lý sau.
+If an API returns "approved," the contract must specify whether the decision committed or was merely accepted for later processing.
 
-Nếu chỉ mới tiếp nhận, nên mô tả đúng trạng thái đó. Một nhãn thành công quá sớm có thể khiến người dùng hoặc consumer thực hiện bước tiếp theo khi thẩm quyền chưa được xác lập.
+If it was only accepted, describe that state accurately. A premature success label can lead users or consumers to perform the next step before authority is established.
 
-Ngược lại, mất response không chứng minh transaction thất bại. Dữ liệu có thể đã commit rồi kết nối mới bị ngắt; retry cần nhận diện thao tác đã có.
+Conversely, a lost response does not prove the transaction failed. Data may have committed right before the connection dropped; retries must recognize the existing operation.
 
-## 2. Lưu điều gì để trạng thái có ý nghĩa?
+## 2. What Must Be Persisted for State to Have Meaning?
 
-Giả sử đơn hàng có các trạng thái:
+Suppose an order has these states:
 
 ```text
 DRAFT
@@ -51,53 +51,53 @@ DRAFT
 → PAID
 ```
 
-Một trường `status` không thể tự trả lời:
+A single `status` field cannot answer:
 
-- Đơn thuộc tổ chức và người mua nào?
-- Revision nội dung nào đã được duyệt?
-- Ai có thẩm quyền duyệt và theo chính sách nào?
-- Số tiền, tiền tệ và điều kiện nào được phép thực thi?
-- Intent thanh toán nào đang xử lý?
-- Khoản thu nào làm căn cứ cho trạng thái `PAID`?
-- Writer đang cập nhật dựa trên phiên bản nào?
+- Which tenant and buyer does the order belong to?
+- Which content revision was approved?
+- Who had authority to approve, and under which policy?
+- What amount, currency, and terms are authorized for execution?
+- Which payment intent is in progress?
+- Which capture backs the `PAID` state?
+- Which version is a writer updating against?
 
-Có thể chia dữ liệu lưu thành các nhóm:
+Persisted data can be grouped into categories:
 
-| Nhóm | Ví dụ | Vai trò |
-| --- | --- | --- |
-| Định danh và phạm vi | Tổ chức, mã đơn, người tạo | Giữ quan hệ và quyền theo đối tượng |
-| Nội dung hiện tại | Dòng hàng, số lượng, giá có thẩm quyền, tiền tệ | Mô tả nội dung nghiệp vụ đang có |
-| Trạng thái vòng đời | Nháp, chờ duyệt, đã duyệt | Xác định hành động tiếp theo được phép |
-| Phiên bản | Revision nội dung, phiên bản aggregate | Liên kết quyết định và phát hiện ghi từ dữ liệu cũ |
-| Quyết định | Approval, snapshot, chủ thể, chính sách | Chứng minh thẩm quyền cho nội dung cụ thể |
-| Cam kết và tác động | Payment intent, operation, tham chiếu nhà cung cấp | Tiếp tục xử lý và tránh thực hiện trùng |
-| Dấu vết | Audit và liên kết nguyên nhân | Giải thích thay đổi đã xảy ra |
-| Chuyển tiếp | Outbox hoặc cơ chế tương đương | Công bố công việc sau commit một cách bền vững |
+| Group | Example | Role |
+|---|---|---|
+| Identity and scope | Tenant, order ID, creator | Preserve relationships and object-level permissions |
+| Current content | Line items, quantities, authoritative price, currency | Describe current business content |
+| Lifecycle state | Draft, pending approval, approved | Determine permitted next actions |
+| Versioning | Content revision, aggregate version | Bind decisions and detect stale writes |
+| Decisions | Approval, snapshot, principal, policy | Prove authority for specific content |
+| Commitments and effects | Payment intent, operation, provider reference | Resume processing and avoid duplicate execution |
+| Traceability | Audit and causal links | Explain changes that occurred |
+| Forwarding | Outbox or equivalent mechanism | Publish post-commit work durably |
 
-Không nhất thiết đặt mọi dữ liệu vào một bảng. Cần bảo đảm mô hình lưu có thể biểu diễn và duy trì các quan hệ cần thiết.
+Everything does not have to live in one table. Ensure the storage model can represent and enforce the required relationships.
 
-## 3. Viết invariant cho trạng thái được lưu
+## 3. Writing Invariants for Persisted State
 
-Trong ví dụ, các quy tắc gồm:
+In the example, rules include:
 
-| Mã | Invariant | Vi phạm có thể xảy ra |
-| --- | --- | --- |
-| P1 | Mỗi đối tượng và quan hệ nhạy cảm giữ đúng phạm vi tổ chức | Đơn tổ chức A tham chiếu approval của tổ chức B |
-| P2 | Trạng thái đã duyệt có quyết định có thẩm quyền cho nội dung phù hợp | Chỉ ghi `status=APPROVED` mà không có quyết định |
-| P3 | Thay đổi nội dung quan trọng cập nhật revision và hiệu lực quyết định theo chính sách | Sửa số lượng nhưng giữ nguyên duyệt cũ |
-| P4 | Writer không được âm thầm ghi đè thay đổi mới bằng dữ liệu cũ | Một lệnh lưu toàn bộ object khôi phục trạng thái lỗi thời |
-| P5 | Những thay đổi cục bộ bắt buộc nhất quán được commit hoặc rollback theo cùng hợp đồng | Có trạng thái nhưng thiếu snapshot hoặc outbox bắt buộc |
-| P6 | Retry không tạo thêm đối tượng hoặc tác động cho cùng thao tác | Mất response rồi tạo intent lần hai |
-| P7 | Dữ liệu chưa rõ kết quả không bị diễn giải thành chưa thực hiện | Timeout làm đơn quay về trạng thái cho phép thu mới |
-| P8 | Đọc lại và khôi phục không tự phát lại tác động | Tải đơn từ nơi lưu làm gửi lại yêu cầu thanh toán |
+| Code | Invariant | Possible Violation |
+|---|---|---|
+| P1 | Every object and sensitive relationship preserves tenant scope | Order in tenant A references approval in tenant B |
+| P2 | Approved state has an authoritative decision for matching content | Writing `status=APPROVED` without a decision |
+| P3 | Material content changes update revision and decision validity per policy | Editing quantity while keeping old approval |
+| P4 | Writers never silently overwrite newer changes with stale data | Full-object save restores outdated state |
+| P5 | Locally coupled changes commit or roll back under the same contract | State updated without required snapshot or outbox |
+| P6 | Retries do not create extra objects or effects for the same operation | Lost response leads to creating a second intent |
+| P7 | Unknown-outcome data is never interpreted as unexecuted | Timeout resets order to a state allowing fresh capture |
+| P8 | Reloading and recovery never automatically replay effects | Loading an order from storage resends payment request |
 
-Các invariant cần được giữ ở ranh giới xác định, thường là trạng thái cục bộ sau commit và các quyết định thực thi tương ứng.
+Invariants must hold at defined boundaries, typically local state after commit and corresponding execution decisions.
 
-Một projection đang trễ chưa chắc là vi phạm P2 nếu nguồn chuẩn đã có dữ liệu đầy đủ. Nhưng dùng projection trễ để cấp một tác động mới mà không có bảo đảm phù hợp có thể tạo vấn đề khác.
+A lagging projection is not necessarily a violation of P2 if the authoritative source holds full data. However, using a lagging projection to grant a new side effect without proper guarantees creates a different vulnerability.
 
-## 4. Lưu trạng thái và bằng chứng có quan hệ rõ ràng
+## 4. Persist State and Evidence with Explicit Relationships
 
-Một mô hình quan hệ minh họa:
+An illustrative relational model:
 
 ```text
 orders
@@ -126,98 +126,98 @@ payment_intents
   execution_state
 ```
 
-Đây là cấu trúc khái niệm, không phải schema đầy đủ. Sản phẩm có thể lưu snapshot nội dung ở một nơi khác hoặc dùng mô hình dữ liệu khác.
+This is a conceptual structure, not a complete schema. A product may store content snapshots elsewhere or use a different data model.
 
-### 4.1. Quyết định cần tham chiếu nội dung không bị sửa đè
+### 4.1. Decisions Must Reference Content That Cannot Be Mutated Underneath
 
-Nếu approval chỉ tham chiếu “đơn hiện tại”, sau khi đơn đổi sẽ không còn biết người duyệt đã xem gì.
+If an approval references only "the current order," editing the order erases what the approver actually saw.
 
-Có thể lưu snapshot bất biến hoặc tham chiếu một revision bất biến. Dữ liệu đó phải còn đọc được trong thời hạn cần giải thích quyết định.
+Persist an immutable snapshot or reference an immutable revision. That data must remain readable for as long as decisions need to be explained.
 
-Không nên giữ hai bản sao cùng được coi là có thẩm quyền mà không có cách duy trì nhất quán. Nếu chép tổng tiền vào approval và intent, cần nói rõ bản nào chốt điều khoản và những bản nào phải khớp nó.
+Never maintain two copies both treated as authoritative without a consistency mechanism. If copying totals into approvals and intents, specify which copy locks the terms and which ones must match it.
 
-### 4.2. Phạm vi tổ chức phải nằm trong quan hệ
+### 4.2. Tenant Scope Must Be Part of Relationships
 
-Nếu mã chỉ duy nhất trong từng tổ chức, khóa và foreign key phải thể hiện đúng phạm vi. Ngay cả khi ID là duy nhất toàn hệ thống, việc giữ quan hệ tổ chức rõ ràng vẫn giúp thực thi và kiểm tra chính sách.
+If IDs are unique only per tenant, primary and foreign keys must express that scope. Even when IDs are globally unique, keeping tenant relationships explicit aids policy enforcement and auditing.
 
-Một foreign key chứng minh bản ghi đích tồn tại theo quan hệ đã khai báo. Nó không tự chứng minh người duyệt có quyền, approval còn hiệu lực hay nội dung đáp ứng chính sách.
+A foreign key proves a target row exists per declared relation. It does not prove the approver had permission, the approval remains valid, or content satisfies policy.
 
-## 5. Phân biệt revision nội dung và phiên bản ghi
+## 5. Distinguish Content Revision from Write Version
 
-Hai khái niệm thường bị trộn lẫn:
+Two concepts are frequently conflated:
 
-- **Content revision:** nhận diện bản nội dung ảnh hưởng đến quyết định nghiệp vụ.
-- **Row version hoặc aggregate version:** hỗ trợ nhận diện thay đổi và kiểm soát cập nhật theo giao thức lưu.
+- **Content revision:** identifies the content version affecting business decisions.
+- **Row version or aggregate version:** detects changes and controls concurrent writes per storage protocol.
 
-Ví dụ:
+Example:
 
-| Hành động | Revision nội dung | Phiên bản aggregate |
-| --- | --- | --- |
-| Gửi nội dung bản 7 | Giữ 7 | Tăng theo lần thay đổi |
-| Phê duyệt bản 7 | Giữ 7 | Tăng |
-| Sửa số lượng | Thành 8 | Tăng |
-| Ghi nhận intent cho bản hợp lệ | Theo bản được phép | Tăng |
+| Action | Content Revision | Aggregate Version |
+|---|---|---|
+| Submit content rev 7 | Stays 7 | Increments on change |
+| Approve rev 7 | Stays 7 | Increments |
+| Edit quantity | Becomes 8 | Increments |
+| Record intent for valid rev | Matches permitted rev | Increments |
 
-Cách tăng cụ thể là lựa chọn mô hình. Điều quan trọng là mọi writer liên quan cùng tuân thủ quy ước.
+Exact increment conventions are a modeling choice. What matters is that all relevant writers follow the convention consistently.
 
-### 5.1. Revision không tự chứng minh thẩm quyền
+### 5.1. Revisions Do Not Prove Authority by Themselves
 
-Một số revision do client gửi chỉ là kỳ vọng để đối chiếu. Nó không chứng minh bản đó đã được duyệt.
+A revision number supplied by a client is merely an expectation to check against. It does not prove that revision was approved.
 
-Ngay cả khi số revision khớp, vẫn cần bảo đảm mọi thay đổi nội dung quan trọng thực sự cập nhật revision. Một đường import sửa dữ liệu mà không tăng số có thể làm phép so sánh mất ý nghĩa.
+Even when revision numbers match, ensure every material content change actually updates the revision. An import path modifying data without incrementing the number renders comparisons meaningless.
 
-### 5.2. Phiên bản không thay thế quyền theo đối tượng
+### 5.2. Versions Do Not Replace Object-Level Authorization
 
-Biết đúng phiên bản hiện tại không tạo quyền sửa đơn. Máy chủ vẫn phải xác thực, xác định tổ chức và kiểm tra hành động trên đúng đối tượng.
+Knowing the current version number does not grant permission to modify an order. The server must still authenticate, establish tenant scope, and authorize the action on the specific object.
 
-Một lệnh cập nhật có điều kiện nên giữ cả phạm vi và phiên bản, thay vì chỉ dựa vào ID và số version do người gọi biết được.
+Conditional updates should include both scope and version rather than relying solely on an ID and version known to the caller.
 
-## 6. Transaction cho một chuyển trạng thái hoàn chỉnh
+## 6. Transaction for a Complete State Transition
 
-Giả sử người duyệt chấp thuận đơn đang ở `PENDING_APPROVAL`. Một transaction có thể gồm:
+Suppose an approver approves an order in `PENDING_APPROVAL`. A transaction may include:
 
 ```text
 BEGIN
-  Đọc đơn trong đúng phạm vi.
-  Xác minh quyền và các điều kiện phê duyệt.
-  Tạo snapshot quyết định cho nội dung đã được xem.
-  Chuyển đơn sang APPROVED bằng giao thức chống xung đột.
-  Ghi audit bắt buộc.
-  Ghi outbox nếu cần công bố quyết định.
-  Ghi kết quả idempotency theo hợp đồng.
+  Load order within verified scope.
+  Verify permissions and approval preconditions.
+  Create decision snapshot for the reviewed content.
+  Transition order to APPROVED using conflict-protection protocol.
+  Write mandatory audit record.
+  Write outbox entry if decision must be published.
+  Write idempotency outcome per contract.
 COMMIT
 ```
 
-Nếu ghi snapshot thành công nhưng đổi đơn thất bại vì phiên bản đã khác, snapshot và các thay đổi bắt buộc liên quan phải rollback theo hợp đồng đã chọn.
+If inserting the snapshot succeeds yet updating the order fails because the version changed, the snapshot and coupled records must roll back per chosen contract.
 
-Một transaction chỉ bảo vệ các tài nguyên thật sự nằm trong ranh giới của nó. Hai repository dùng hai nguồn dữ liệu độc lập không tự trở thành nguyên tử vì được gọi trong cùng một phương thức.
+A transaction protects only resources truly inside its boundary. Two repositories backed by independent data sources do not become atomic merely by being called inside one method.
 
-### 6.1. Không phát sự thật đã commit trước khi commit
+### 6.1. Never Publish Committed Facts Before Commit
 
-Nếu gửi message “đơn đã duyệt” trước commit, consumer có thể cấp bước tiếp theo dù transaction sau đó rollback.
+If an "order approved" message is sent before commit, consumers may trigger the next step even though the transaction later rolls back.
 
-Nếu commit rồi mới gửi bằng một bước không bền vững, tiến trình có thể dừng giữa hai bước và làm mất thông điệp. Outbox hoặc giao thức tương ứng giúp gắn thay đổi với dữ liệu cần chuyển tiếp.
+If you commit first and send afterward via an unreliable step, the process may crash in between and lose the message. An outbox or equivalent protocol couples state mutation with work to be forwarded.
 
-### 6.2. Trạng thái trong bộ nhớ sau rollback
+### 6.2. In-Memory State After Rollback
 
-Một object đã bị domain method sửa trong bộ nhớ có thể không phản ánh trạng thái đã được lưu sau khi transaction thất bại.
+An object mutated in memory by a domain method no longer reflects persisted state if the transaction fails.
 
-Không nên tiếp tục đưa object đó vào cache hoặc dùng nó để trả thành công. Khi retry, cần tải và đánh giá lại theo ranh giới xử lý phù hợp, thay vì cố lưu nguyên snapshot cũ.
+Do not place that object into cache or use it to return success. On retry, reload and re-evaluate within an appropriate processing boundary instead of trying to save the stale snapshot as-is.
 
-## 7. Chống ghi đè bằng dữ liệu cũ
+## 7. Preventing Overwrites with Stale Data
 
-Một lỗi phổ biến là:
+A common bug:
 
 ```text
-T1 đọc đơn đang PENDING_APPROVAL, phiên bản 12.
-T2 hủy yêu cầu hoặc sửa nội dung, lưu phiên bản 13.
-T1 lưu toàn bộ object đã đọc và đặt APPROVED.
-Kết quả: thay đổi của T2 có thể bị ghi đè nếu không phát hiện xung đột.
+T1 reads order in PENDING_APPROVAL, version 12.
+T2 cancels request or edits content, saving version 13.
+T1 saves the entire loaded object and sets APPROVED.
+Result: T2's change can be overwritten if conflict detection is absent.
 ```
 
-Cần một cơ chế phối hợp phù hợp, chẳng hạn khóa, optimistic locking hoặc cập nhật có điều kiện.
+Use an appropriate coordination mechanism, such as locking, optimistic locking, or conditional updates.
 
-### 7.1. Minh họa cập nhật có điều kiện
+### 7.1. Conditional Update Illustration
 
 ```sql
 UPDATE orders
@@ -231,27 +231,27 @@ WHERE tenant_id = :trustedTenantId
   AND row_version = :loadedRowVersion;
 ```
 
-Số dòng bị ảnh hưởng phải được kiểm tra. Không cập nhật được không phải lý do để bỏ điều kiện rồi ghi lại bằng quyền cao hơn.
+Check the affected row count. Failing to update is not a reason to drop the conditions and overwrite with higher privileges.
 
-Câu lệnh này giả định approval được tạo từ dữ liệu có thẩm quyền, có quan hệ đúng và nằm trong transaction phù hợp. Nó không tự thực hiện toàn bộ kiểm tra quyền hoặc hạn mức người duyệt.
+This statement assumes the approval was created from authoritative data, properly linked, and inside an appropriate transaction. It does not by itself perform all permission or approver-limit checks.
 
-Mọi đường sửa aggregate cần tuân thủ giao thức phiên bản tương thích. Một bulk update âm thầm không tăng version có thể làm writer khác không phát hiện thay đổi.
+Every path mutating the aggregate must obey compatible versioning. A silent bulk update that skips incrementing version blinds other writers to changes.
 
-### 7.2. Khóa cũng phải đúng phạm vi
+### 7.2. Locks Must Also Have the Right Scope
 
-Khóa bản ghi đơn giúp phối hợp các thao tác trên đơn nếu các đường khác sử dụng cơ chế tương thích.
+Locking the order row coordinates operations on that order if other paths use compatible locking.
 
-Nó không tự bảo vệ hạn mức chung của tổ chức, quyền đang được sửa ở nơi khác hoặc một approval có thể bị thu hồi độc lập mà không phối hợp. Cần xác định thêm dữ liệu nào tham gia quyết định và bảo vệ chúng theo hợp đồng thời điểm hiệu lực.
+It does not automatically protect shared organization budgets, permissions being revoked elsewhere, or an approval being independently revoked without coordination. Identify all data participating in the decision and protect it per effective-time contract.
 
-### 7.3. Không retry mù
+### 7.3. Never Blindly Retry
 
-Sau xung đột, tải lại rồi kiểm tra guard có thể cho kết quả khác. Đơn đã hủy hoặc nội dung đã đổi thì thao tác cũ có thể không còn được phép.
+After a conflict, reloading and re-checking guards may yield a different outcome. If the order was cancelled or content changed, the old operation may no longer be allowed.
 
-Retry không nên đồng nghĩa “cố ghi cho đến khi thành công”. Đặc biệt, không thực hiện lại tác động bên ngoài như một nghĩa vụ mới chỉ vì một lần lưu trạng thái gặp lỗi.
+Retrying should never mean "keep forcing the write until it succeeds." In particular, never re-execute an external side effect as a fresh obligation merely because persisting state hit a conflict.
 
-## 8. Minh họa service Java với hợp đồng lưu rõ ràng
+## 8. Java Service Illustration with Explicit Persistence Contracts
 
-Ví dụ sau dùng một abstraction transaction để nhấn mạnh ranh giới. Hợp đồng của `transactions.required` là chỉ trả kết quả thành công cho caller khi transaction đã commit thành công theo cơ chế của ứng dụng; khi thất bại, các thay đổi trong phạm vi được rollback.
+The following uses a transaction abstraction to highlight boundaries. The contract of `transactions.required` is that it returns success to the caller only when the transaction has committed per application mechanism; on failure, changes in scope roll back.
 
 ```java
 public ApprovalResult approve(
@@ -295,221 +295,221 @@ public ApprovalResult approve(
 }
 ```
 
-Đây là mã minh họa ở mức application service. Các kiểu, repository và cơ chế transaction cần được cài đặt theo ứng dụng thực tế.
+This illustrates application-service level code. Types, repositories, and transaction mechanisms must be implemented according to the actual application.
 
-Các điều kiện phía sau:
+Underlying requirements:
 
-- Actor và tổ chức hiện hành đến từ nguồn đã xác minh.
-- Quyền thao tác và điều kiện trạng thái được tách rõ, kể cả khi trả lại kết quả cũ.
-- Snapshot chứa đúng nội dung được duyệt, không lấy thông tin thẩm quyền từ payload.
-- `approveIfUnchanged` giữ đúng phạm vi, trạng thái, revision và version cần thiết.
-- Lỗi ghi audit, outbox hoặc kết quả bắt buộc không để transaction commit dở dang.
-- Hai request tranh khóa idempotency phải có cơ chế nguyên tử và rollback đúng khi xung đột.
-- Nếu dùng hạn mức hoặc quyền có thể đổi đồng thời ngoài đơn, cần phối hợp dữ liệu đó.
-- Không gọi nhà cung cấp thanh toán trong đoạn minh họa này.
+- Actor and current tenant come from verified sources.
+- Action permissions and state preconditions are kept distinct, even when returning a prior replay.
+- The snapshot captures exact approved content without taking authority fields from payload.
+- `approveIfUnchanged` enforces required scope, state, revision, and version.
+- Failures writing mandatory audit, outbox, or results must not let the transaction partially commit.
+- Two requests racing for an idempotency key need atomic claiming and clean rollback on conflict.
+- If shared limits or permissions can change concurrently outside the order, coordinate that data.
+- No payment provider calls happen inside this illustration.
 
-Tên phương thức như `save` hoặc `load` không tự thể hiện mọi bảo đảm. Hợp đồng repository cần nói rõ phạm vi, phiên bản và ngữ nghĩa khi không ghi được.
+Method names like `save` or `load` do not imply all guarantees. Repository contracts must specify scope, versioning, and failure-to-update semantics.
 
-## 9. Ràng buộc lưu trữ bảo vệ trạng thái nhưng không thay toàn bộ policy
+## 9. Storage Constraints Protect State but Do Not Replace All Policy
 
-Có thể dùng các ràng buộc để chặn:
+Constraints can block:
 
-- Trường bắt buộc bị thiếu.
-- Trạng thái ngoài tập cho phép.
-- Số tiền hoặc bộ đếm không hợp lệ theo mô hình.
-- Quan hệ tham chiếu không tồn tại.
-- Định danh thao tác bị tạo trùng trong phạm vi đã xác định.
+- Missing required fields.
+- States outside allowed sets.
+- Invalid monetary amounts or counters per model.
+- Non-existent foreign references.
+- Duplicate operation identifiers within defined scopes.
 
-Tuy nhiên:
+However:
 
-| Ràng buộc | Điều chưa tự chứng minh |
-| --- | --- |
-| `CHECK status IN (...)` | Chuyển từ trạng thái nguồn sang đích có hợp lệ không |
-| `active_approval_id NOT NULL` ở trạng thái cần duyệt | Approval có đúng nội dung và nguồn thẩm quyền không |
-| Foreign key | Chủ thể có quyền thực hiện hành động không |
-| Unique operation key | Khác khóa có còn tạo trùng cùng nghĩa vụ không |
-| Số tiền dương | Giá trị có đến từ nguồn có thẩm quyền không |
+| Constraint | What It Does Not Automatically Prove |
+|---|---|
+| `CHECK status IN (...)` | Whether the source-to-target transition is valid |
+| `active_approval_id NOT NULL` in approval-requiring states | Whether the approval matches content and authoritative origin |
+| Foreign key | Whether the principal had authority to perform the action |
+| Unique operation key | Whether different keys still duplicate the same obligation |
+| Positive amount | Whether the value came from an authoritative pricing source |
 
-Constraint và application policy cần có phân công rõ. Không nhất thiết sao chép mọi quy tắc động vào cơ sở dữ liệu, nhưng những quan hệ lưu trữ cốt lõi không nên chỉ dựa vào sự cẩn thận của từng writer.
+Constraints and application policy need clear division of duty. You do not need to duplicate every dynamic rule inside the database, yet core persistence relationships should not rely solely on every writer being careful.
 
-Tiền cần đơn vị và tiền tệ rõ ràng, kiểu dữ liệu đủ lớn cùng quy tắc làm tròn nếu có. Lưu một số chính xác vẫn không ngăn việc lưu giá do sai nguồn quyết định.
+Money requires explicit units and currency, sufficiently wide data types, and rounding rules if applicable. Storing a number accurately still does not stop storing prices from an untrusted source.
 
-## 10. Lưu cam kết trước, thực thi bên ngoài theo đúng cam kết
+## 10. Persist Commitments First, Execute Externally per That Commitment
 
-Đơn `APPROVED` không nên được ghi thẳng thành `PAID` chỉ vì sắp gọi nhà cung cấp.
+An `APPROVED` order must not be marked `PAID` immediately just because a provider call is about to happen.
 
-Một luồng có thể là:
+A flow can look like:
 
 ```mermaid
 flowchart LR
-    A[Đơn có quyết định hợp lệ] --> T[Transaction cấp intent]
-    T --> P[PAYMENT_PENDING và outbox]
-    P --> W[Worker nhận đúng nghĩa vụ]
-    W --> E[Nhà cung cấp xử lý]
-    E --> S[Xác nhận hoặc đối soát]
-    S --> D[Transaction ghi kết quả]
+    A[Order with valid decision] --> T[Transaction grants intent]
+    T --> P[PAYMENT_PENDING and outbox]
+    P --> W[Worker claims exact obligation]
+    W --> E[Provider processes]
+    E --> S[Confirmation or reconciliation]
+    S --> D[Transaction records outcome]
 ```
 
-Intent cần chốt đối tượng, số tiền, tiền tệ, quyết định và định danh thao tác liên quan. Worker thực thi đúng intent, thay vì tính lại một tác động khác từ dữ liệu hiện tại có thể đã đổi.
+The intent must lock the target object, amount, currency, decision, and related operation ID. Workers execute the exact intent rather than recomputing a different effect from current data that may have changed.
 
-### 10.1. Trạng thái chưa rõ phải được lưu bền
+### 10.1. Unknown Outcomes Must Be Persisted Durably
 
-Nếu nhà cung cấp có thể đã xử lý nhưng hệ thống timeout, cần giữ đủ thông tin để truy vấn và đối soát.
+If the provider may have processed a request while the system timed out, retain enough data to query and reconcile.
 
-Không nên đặt lại `APPROVED` hoặc `NOT_STARTED` chỉ vì chưa ghi được kết quả. Làm vậy có thể cho một request mới tạo thêm khoản thu.
+Never reset back to `APPROVED` or `NOT_STARTED` simply because an outcome could not be recorded. Doing so lets a new request trigger a duplicate charge.
 
-### 10.2. Callback lặp hoặc đến muộn
+### 10.2. Duplicate or Late Callbacks
 
-Kết quả phải gắn đúng intent và nghĩa vụ. Việc áp dụng thành công cần chống lặp, giữ trạng thái và số liệu nhất quán.
+Outcomes must bind to the exact intent and obligation. Applying success must deduplicate while keeping state and counters consistent.
 
-Một callback thuộc lần xử lý cũ không được ghi đè sai nghĩa vụ hiện tại. Đồng thời, nếu có bằng chứng một tác động thật đã xảy ra, hệ thống cần lưu đúng sự thật và đối soát, thay vì bỏ qua chỉ vì trạng thái mong đợi đã đổi.
+A callback from an old execution attempt must not erroneously overwrite the current obligation. At the same time, if evidence shows a real effect occurred, persist the truth and reconcile rather than discarding it just because the expected state changed.
 
-### 10.3. Outbox và consumer
+### 10.3. Outbox and Consumers
 
-Publisher có thể gửi thành công rồi dừng trước khi ghi nhận đã gửi, khiến message được giao lại. Consumer cần nhận diện sự kiện hoặc nghĩa vụ ổn định và xử lý lặp an toàn.
+A publisher may send successfully then crash before marking sent, causing redelivery. Consumers must identify stable events or obligations and process duplicates safely.
 
-Số lần nhận message không phải số lần tác động nghiệp vụ. Trạng thái chuẩn và các định danh phải phản ánh sự khác biệt đó.
+Message delivery count is not business execution count. Authoritative states and identifiers must reflect that distinction.
 
-## 11. Nguồn chuẩn, cache và read model
+## 11. Source of Truth, Caches, and Read Models
 
-Một hệ thống có thể có:
+A system may maintain:
 
-- Bản ghi nghiệp vụ chuẩn.
-- Cache.
-- Bản sao đọc.
-- Chỉ mục tìm kiếm.
-- Dashboard hoặc projection từ sự kiện.
+- Authoritative business records.
+- Caches.
+- Read replicas.
+- Search indexes.
+- Dashboards or event-built projections.
 
-Chúng có độ mới và mục đích khác nhau. Cần xác định nguồn nào có thẩm quyền cho quyết định cấp tác động mới.
+They differ in freshness and purpose. Define which source holds authority when granting new side effects.
 
-### 11.1. Dữ liệu trễ có thể đủ để hiển thị nhưng không đủ để cấp quyền
+### 11.1. Stale Data May Suffice for Display but Not for Granting Authority
 
-Một danh sách có thể tạm hiển thị `APPROVED` trong khi nguồn chuẩn đã hủy hiệu lực duyệt. Nếu lệnh thanh toán đọc nguồn chuẩn và giữ guard đúng, dữ liệu hiển thị trễ chưa tự làm phát sinh tác động sai.
+A list view might temporarily show `APPROVED` while the source already revoked approval validity. If the payment command reads the authoritative source and enforces proper guards, stale display data will not by itself cause an invalid side effect.
 
-Nếu lệnh tin trạng thái từ browser hoặc cache mà không có bảo đảm phù hợp, sự trễ trở thành một đường lạm dụng.
+If commands trust state supplied by the browser or cache without proper guarantees, lag turns into an abuse vector.
 
-### 11.2. Không cập nhật cache như thể transaction chắc chắn thành công
+### 11.2. Never Update Caches as Though Transactions Always Succeed
 
-Đưa object đã sửa vào cache trước commit có thể làm lộ trạng thái chưa bao giờ được chấp nhận.
+Writing mutated objects to cache before commit can expose states that were never accepted.
 
-Cơ chế cập nhật hoặc vô hiệu hóa cache cần gắn với thay đổi đã commit và xử lý được retry, trễ cùng phạm vi quyền. Cache response còn phải phân biệt tổ chức và mức dữ liệu được phép thấy.
+Cache update or invalidation must tie to committed changes and handle retries, lag, and permission scopes. Response caches must also distinguish tenants and allowed visibility levels.
 
-### 11.3. Đọc lại cần giữ quyền theo đối tượng
+### 11.3. Reads Must Still Enforce Object-Level Authorization
 
-Lưu đúng `tenant_id` không tự làm mọi truy vấn an toàn. Repository và đường đọc cần áp dụng phạm vi mà actor được phép truy cập.
+Storing `tenant_id` accurately does not automatically make every query safe. Repositories and read paths must enforce the scope the acting principal is permitted to access.
 
-Tải được entity bằng ID không có nghĩa được trả mọi trường. Giá vốn, ghi chú duyệt và dữ liệu nội bộ vẫn cần hợp đồng đầu ra phù hợp.
+Loading an entity by ID does not justify returning all fields. Cost prices, approval notes, and internal data still require appropriate output contracts.
 
-## 12. Lưu trạng thái hiện tại, lịch sử và event sourcing
+## 12. Current-State Storage, History, and Event Sourcing
 
-Có nhiều cách tổ chức nơi lưu:
+Storage can be organized in several ways:
 
-| Mô hình | Nguồn chính để biết trạng thái | Điều cần chú ý |
-| --- | --- | --- |
-| Lưu trạng thái hiện tại | Bản ghi hoặc document hiện hành | Cần version, quan hệ và lịch sử đủ cho quyết định quan trọng |
-| Trạng thái kèm audit hoặc outbox | Bản ghi hiện hành, có dấu vết và chuyển tiếp | Audit hoặc outbox không mặc nhiên là nguồn dựng lại toàn bộ domain |
-| Event sourcing | Chuỗi sự kiện chuẩn theo mô hình đã chọn | Append có kiểm soát cạnh tranh, schema và replay đúng ngữ nghĩa |
+| Model | Primary Source for Knowing State | Key Considerations |
+|---|---|---|
+| Current-state persistence | Current row or document | Requires versioning, links, and sufficient history for critical decisions |
+| State with audit or outbox | Current row, plus trails and forwarding | Audit or outbox is not automatically enough to rebuild the entire domain |
+| Event sourcing | Canonical event stream per chosen model | Concurrency-controlled appends, schema evolution, and side-effect-free replay |
 
-Một ứng dụng có bảng outbox không tự trở thành event-sourced. Outbox có thể bị dọn sau khi gửi và không chứa mọi sự kiện cần dựng lại trạng thái.
+Having an outbox table does not make an application event-sourced. An outbox may be pruned after dispatch and omit events needed to reconstruct full state.
 
-### 12.1. Snapshot và sự kiện có vai trò riêng
+### 12.1. Snapshots and Events Have Distinct Roles
 
-Trong event sourcing, snapshot có thể là điểm tăng tốc khôi phục từ một vị trí nguồn xác định. Cần biết nó tương ứng chuỗi nào, phiên bản nào và cách đọc khi schema đổi.
+In event sourcing, snapshots accelerate recovery from a specific stream position. Know which stream and version they correspond to, and how to read them when schemas evolve.
 
-Trong mô hình lưu trạng thái hiện tại, một bản ghi chuẩn có thể có thẩm quyền trực tiếp. Không nên áp các giả định của mô hình này sang mô hình khác mà chưa xác định nguồn chuẩn.
+In current-state persistence, canonical records hold direct authority. Never apply assumptions from one model to the other without identifying the source of truth.
 
-### 12.2. Replay không được tự phát lại tác động
+### 12.2. Replay Must Not Re-Trigger Side Effects
 
-Dựng lại trạng thái từ dữ liệu hoặc sự kiện không nên gọi lại nhà cung cấp, gửi lại quyền lợi hoặc tạo nghĩa vụ mới ngoài hợp đồng.
+Reconstructing state from records or events must never call external providers again, reissue entitlements, or create new out-of-contract obligations.
 
-Cần tách việc áp dụng sự kiện để tái dựng khỏi việc phát lệnh thực thi. Các quyết định lịch sử cũng không nên bị viết lại bằng cách áp quyền và chính sách hiện tại như thể chúng luôn có hiệu lực trong quá khứ.
+Separate applying events to rebuild state from issuing execution commands. Historical decisions must also not be rewritten by evaluating current permissions and policies as if they applied retroactively.
 
-## 13. Khôi phục, migration và những writer ngoài luồng chính
+## 13. Rehydration, Migrations, and Out-of-Band Writers
 
-### 13.1. Đọc lại không phải tạo mới
+### 13.1. Reading Back Is Not Creating Anew
 
-Một đơn đã được duyệt không được đi qua factory mở nháp rồi mất trạng thái, approval và operation liên quan.
+An already-approved order must not pass through a draft-opening factory and lose its state, approval, and operations.
 
-Cần tách đường tạo mới với đường tái dựng. Dữ liệu không đọc hiểu được hoặc vi phạm quan hệ cần được xử lý như vấn đề dữ liệu, không âm thầm gán thành một trạng thái thuận tiện.
+Separate creation paths from rehydration paths. Unreadable data or broken relationships must be treated as data integrity issues, not silently coerced into a convenient state.
 
-### 13.2. Migration phải giữ ngữ nghĩa
+### 13.2. Migrations Must Preserve Semantics
 
-Khi thêm trạng thái, revision hoặc snapshot mới, cần biết các writer cũ và mới cùng tồn tại ra sao.
+When introducing new states, revisions, or snapshots, account for how old and new writers coexist.
 
-Không nên backfill mọi đơn thiếu approval thành “đã duyệt mặc định” chỉ để schema mới chạy được. Phải có chính sách chuyển đổi, nguồn bằng chứng và trạng thái xử lý phù hợp cho dữ liệu chưa đủ căn cứ.
+Never backfill all approval-lacking orders as "auto-approved" merely so a new schema passes checks. Provide conversion policies, evidence sources, and proper handling states for under-substantiated records.
 
-Một giá trị trạng thái lạ không nên được ánh xạ thành `DRAFT` hoặc `APPROVED` một cách tùy tiện. Điều đó có thể che mất lịch sử hoặc mở quyền không đúng.
+Unrecognized state values must never be arbitrarily mapped to `DRAFT` or `APPROVED`. That can erase history or wrongly grant authority.
 
-### 13.3. Phục hồi từ bản sao lưu
+### 13.3. Restoring from Backups
 
-Sau phục hồi, dữ liệu cục bộ có thể cũ hơn những tác động đã xảy ra bên ngoài. Một khoản thu có thể đã được thực hiện sau mốc backup, trong khi bản khôi phục chưa biết tới.
+After a restore, local data may lag behind external effects that already occurred. A payment capture may have completed after the backup timestamp without the restored database knowing.
 
-Cần đối chiếu operation, nguồn ngoài và vị trí chuyển tiếp trước khi cho thực thi lại những nghĩa vụ chưa rõ. Không nên xóa bảng idempotency hoặc reset trạng thái chỉ để công việc chạy lại.
+Reconcile operations, external sources, and dispatch positions before re-executing uncertain obligations. Never wipe idempotency tables or reset states merely to make jobs run again.
 
-Bản khôi phục của outbox hoặc dữ liệu chống trùng cũng có thể làm message được gửi lại. Các bảo đảm cần xét trên toàn chuỗi phục hồi, không chỉ một bảng.
+Restored outbox or deduplication tables can also cause messages to resend. Guarantees must be evaluated across the entire recovery chain, not a single table.
 
-### 13.4. Công cụ vận hành và ghi trực tiếp
+### 13.4. Operational Tools and Direct Writes
 
-API đúng không đủ nếu script, batch hoặc tài khoản hỗ trợ có thể ghi trạng thái tùy ý mà không giữ revision và quan hệ.
+Clean APIs are insufficient if scripts, batch jobs, or support accounts can mutate states arbitrarily without preserving revisions and links.
 
-Có thể thu hẹp quyền ghi, dùng lệnh quản trị có hợp đồng, ràng buộc lưu trữ và audit phù hợp. Phạm vi bảo đảm phải phản ánh những chủ thể thực tế có thể thay đổi dữ liệu hoặc cơ chế kiểm soát.
+Restrict write privileges, use contract-bound admin commands, enforce storage constraints, and audit appropriately. Your assurance scope must reflect the principals that can actually alter data or controls.
 
-## 14. Kiểm thử lưu trạng thái bằng cạnh tranh và lỗi giữa chừng
+## 14. Testing State Persistence Under Concurrency and Mid-Flight Faults
 
-| Tình huống | Bảo đảm cần xác minh |
-| --- | --- |
-| Duyệt hợp lệ | Trạng thái, snapshot và tham chiếu khớp sau commit |
-| Sai đối tượng hoặc tổ chức | Không đọc hoặc ghi ngoài phạm vi |
-| Hai writer cùng phiên bản | Không âm thầm ghi đè; xung đột được xử lý theo hợp đồng |
-| Sửa nội dung tranh với duyệt | Không có quyết định áp nhầm nội dung |
-| Insert approval rồi cập nhật đơn thất bại | Không để quyết định dở dang được hiểu là có hiệu lực |
-| Lỗi sau đổi trạng thái nhưng trước audit hoặc outbox bắt buộc | Các thay đổi thuộc cùng transaction rollback |
-| Đã commit nhưng mất response | Retry liên kết với kết quả cũ, không tạo tác động mới |
-| Object trong bộ nhớ đã đổi nhưng transaction lỗi | Không đưa trạng thái sai vào cache hoặc trả thành công |
-| Publisher gửi rồi dừng trước xác nhận cục bộ | Gửi lại không tạo thêm tác động ngoài hợp đồng |
-| Worker timeout sau lời gọi ngoài | Lưu đủ trạng thái và định danh để đối soát |
-| Callback lặp hoặc đến muộn | Không áp sai hoặc nhân đôi kết quả |
-| Đọc từ nguồn trễ | Không dùng dữ liệu trễ để vượt guard cấp tác động |
-| Khôi phục dữ liệu đã lưu | Giữ đúng trạng thái và không phát lại tác động |
-| Schema cũ hoặc trạng thái lạ | Không mặc định thành trạng thái có quyền rộng hơn |
-| Phục hồi từ backup | Không coi tác động chưa có trong backup là chắc chắn chưa xảy ra |
-| Batch hoặc công cụ quản trị | Vẫn giữ version, phạm vi và invariant tương ứng |
+| Scenario | Guarantee to Verify |
+|---|---|
+| Valid approval | State, snapshot, and references match after commit |
+| Wrong object or tenant | No out-of-scope reads or writes |
+| Two writers on same version | No silent overwrites; conflicts handled per contract |
+| Content edit racing with approval | No decision applied to wrong content |
+| Insert approval succeeds, order update fails | Partial decision is never treated as effective |
+| Fault after state change before mandatory audit or outbox | Changes in same transaction roll back |
+| Committed but response lost | Retries correlate to existing outcome without new effects |
+| In-memory object mutated but transaction failed | Stale state never cached or returned as success |
+| Publisher sends then crashes before local ack | Redelivery produces no extra out-of-contract effects |
+| Worker times out after external call | Retains sufficient state and IDs for reconciliation |
+| Duplicate or late callbacks | Outcomes never misapplied or doubled |
+| Reading from lagging source | Stale read cannot bypass effect-granting guards |
+| Rehydrating persisted data | Preserves exact state and never replays side effects |
+| Legacy schema or unknown status | Never defaults to a higher-privilege state |
+| Restoring from backup | Never assumes effects absent from backup did not occur |
+| Batch or admin tools | Still preserve versions, scopes, and invariants |
 
-Unit test phù hợp với chuyển trạng thái và nội dung snapshot. Integration test cần cho transaction, cập nhật có điều kiện, khóa và ràng buộc cơ sở dữ liệu.
+Unit tests suit state transitions and snapshot contents. Integration tests are needed for transactions, conditional updates, locks, and database constraints.
 
-Các tình huống crash hoặc lỗi giữa chừng cần được dựng trong môi trường kiểm thử có quan sát rõ. Không chỉ xác nhận một repository method đã được gọi; cần kiểm tra dữ liệu thực sự commit và tác động ở các ranh giới.
+Crashes or mid-flight faults should be reproduced in a clearly observable test environment. Do not merely assert that a repository method was called; inspect actually committed data and effects across boundaries.
 
-Ngoài response, nên đối chiếu trạng thái, version, approval, intent, audit, outbox và số lần thực thi ở thành phần ngoài giả lập hoặc môi trường thử nghiệm.
+Beyond responses, compare states, versions, approvals, intents, audits, outboxes, and execution counts against simulated or sandbox external components.
 
-## 15. Quan sát và thiết kế hợp đồng lưu bền
+## 15. Observability and Designing Persistence Contracts
 
-Những dấu hiệu cần theo dõi có thể gồm:
+Signals worth monitoring include:
 
-- Đơn ở trạng thái yêu cầu approval nhưng thiếu quan hệ phù hợp.
-- Nội dung hiện tại không khớp snapshot có hiệu lực.
-- Intent thiếu nguồn thẩm quyền hoặc sai liên kết.
-- Operation tồn lâu ở trạng thái chưa rõ.
-- Xung đột ghi tăng bất thường.
-- Outbox ngừng tiến hoặc có thông điệp không đọc được.
-- Writer bỏ giao thức version hoặc dữ liệu mồ côi sau công cụ vận hành.
+- Orders in approval-requiring states lacking matching relationships.
+- Current content mismatching active snapshots.
+- Intents lacking authoritative provenance or with broken links.
+- Operations lingering in unknown states.
+- Abnormal spikes in write conflicts.
+- Stalled outboxes or unreadable messages.
+- Writers bypassing version protocols or orphaned records left by admin tools.
 
-Giám sát cần dữ liệu nhất quán và mốc quan sát rõ. Một projection trễ không được đánh đồng với vi phạm ở nguồn chuẩn; ngược lại, không có cảnh báo không chứng minh mọi đường ghi đã được bao phủ.
+Monitoring requires consistent data and clear observation checkpoints. Never equate a lagging projection with a violation in the canonical source; conversely, zero alerts does not prove all write paths are covered.
 
-Với một chuyển trạng thái mới, có thể đi theo trình tự:
+For a new state transition, follow this sequence:
 
-1. Xác định dữ liệu nào là nguồn chuẩn và trạng thái cần có ý nghĩa gì.
-2. Liệt kê nội dung, quyết định và cam kết cần lưu cùng nhau.
-3. Chọn revision và giao thức phiên bản cho các writer.
-4. Kiểm tra quyền theo đối tượng ở đúng phạm vi.
-5. Chốt ranh giới transaction và điều kiện khi ghi.
-6. Gắn audit, idempotency và chuyển tiếp với thay đổi đã commit.
-7. Tách cam kết cục bộ khỏi tác động bên ngoài.
-8. Mô hình kết quả chưa rõ, retry và đối soát.
-9. Tách tạo mới, đọc lại, replay và phục hồi.
-10. Kiểm thử bằng cạnh tranh, mất response và lỗi giữa các bước.
+1. Identify which data is authoritative and what the state means.
+2. List content, decisions, and commitments that must persist together.
+3. Choose revision and versioning protocols for writers.
+4. Enforce object-level authorization within the right scope.
+5. Lock down transaction boundaries and conditional write clauses.
+6. Bind audit, idempotency, and forwarding to committed changes.
+7. Separate local commits from external side effects.
+8. Model unknown outcomes, retries, and reconciliation.
+9. Separate creation, rehydration, replay, and recovery.
+10. Test under concurrency, lost responses, and mid-step faults.
 
-Một hợp đồng cụ thể có thể là:
+A concrete contract might read:
 
-> Khi duyệt đơn, hệ thống lưu quyết định cho đúng nội dung và chuyển trạng thái bằng điều kiện phiên bản trong cùng transaction với các dữ liệu bắt buộc. Writer dựa trên dữ liệu cũ không được ghi đè thay đổi mới. Sau commit, công việc được chuyển tiếp bền vững; retry và khôi phục phải giữ định danh nghĩa vụ và không tự thực thi lại tác động.
+> When approving an order, the system persists the decision for the exact content and transitions state using version conditions within the same transaction as required records. Writers holding stale data cannot overwrite newer changes. Post-commit, work forwards durably; retries and recovery must preserve obligation identity and never automatically re-execute effects.
 
-Lưu bền trạng thái nghiệp vụ là giữ được sự thật và thẩm quyền qua thời gian, cạnh tranh và sự cố. Khi trạng thái, phiên bản, bằng chứng và cam kết được lưu với quan hệ rõ ràng, hệ thống có cơ sở để tiếp tục xử lý mà không bỏ qua quy tắc hoặc tạo lại tác động đã xảy ra.
+Persisting business state means preserving truth and authority across time, concurrency, and failures. When states, versions, evidence, and commitments are stored with clear relationships, the system can resume safely without skipping rules or repeating past effects.

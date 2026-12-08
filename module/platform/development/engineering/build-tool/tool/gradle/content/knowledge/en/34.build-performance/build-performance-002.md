@@ -1,47 +1,47 @@
-# Gradle Daemon, tái sử dụng JVM và cấu hình bộ nhớ
+# Gradle Daemon, JVM Reuse, and Memory Configuration
 
-## 1. Vấn đề: tại sao lần build thứ hai thường nhanh hơn?
+## 1. The Problem: Why Is the Second Build Usually Faster?
 
-Một lập trình viên chạy `./gradlew build` lần đầu, phải chờ Gradle khởi động, nạp plugin classes, phân tích build scripts và biên dịch. Lần thứ hai, dù không thay đổi code, build hoàn thành nhanh hơn. Một phần lợi ích có thể đến từ **Gradle Daemon**: JVM process sống lâu mà Gradle tái sử dụng qua nhiều build invocations, thay vì khởi động build engine từ đầu cho mỗi câu lệnh.
+A developer runs `./gradlew build` the first time and has to wait for Gradle to start up, load plugin classes, parse build scripts, and compile. The second time, even without code changes, the build finishes faster. Part of that benefit can come from the **Gradle Daemon**: a long-lived JVM process that Gradle reuses across multiple build invocations instead of booting the build engine from scratch on every command.
 
-Nhưng chuyện gì xảy ra khi:
+But what happens when:
 
-- Bạn tăng `org.gradle.jvmargs` từ `-Xmx768m` lên `-Xmx2g` và nhìn thấy nhiều Gradle daemons?
-- Bạn có `-Xmx4g` cho Gradle nhưng `test` vẫn lỗi `Java heap space`?
-- IDE và terminal cùng build một repository mà không reuse cùng daemon?
-- CI báo `Gradle build daemon disappeared unexpectedly`?
-- Task `run` của ứng dụng dùng Java 17 và heap 256 MiB, trong khi Gradle daemon lại chạy JDK 21 với heap 2 GiB?
-- Build quá chậm nhưng tăng heap không cải thiện, thậm chí khiến container bị `OOMKilled`?
+- You increase `org.gradle.jvmargs` from `-Xmx768m` to `-Xmx2g` and start seeing multiple Gradle daemons?
+- You give Gradle `-Xmx4g`, yet `test` still fails with `Java heap space`?
+- The IDE and terminal both build the same repository without reusing the same daemon?
+- CI reports `Gradle build daemon disappeared unexpectedly`?
+- Your application's `run` task uses Java 17 with a 256 MiB heap, while the Gradle daemon runs on JDK 21 with a 2 GiB heap?
+- The build is slow, yet increasing heap does not help and even causes the container to be `OOMKilled`?
 
-Lý do chung là **Daemon reuse, JVM selection, Java heap, process isolation và task caching là những vấn đề liên quan nhưng không đồng nhất**.
+The common thread is that **Daemon reuse, JVM selection, Java heap, process isolation, and task caching are related concerns, not the same thing**.
 
-Bài Knowledge thuộc chủ đề **Hiệu năng build** của module **Build Tool Gradle**. Mục tiêu là giải thích cơ chế Gradle Daemon, thiết lập JVM/memory đúng phạm vi và đo lường hiệu năng thực tế bằng một project Java 17 có thể chạy được.
+This Knowledge lesson belongs to the **Build Performance** topic of the **Build Tool Gradle** module. Its goal is to explain the Gradle Daemon mechanism, configure JVM/memory at the proper scope, and measure real behavior using a runnable Java 17 project.
 
-### 1.1. Kết quả học tập
+### 1.1. Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Gradle Client JVM**, **Gradle Daemon JVM**, project Java toolchain, forked Test JVM, JavaExec, compiler worker và Kotlin daemon.
-2. Mô tả vòng đời daemon: khởi động, IDLE, BUSY, tái sử dụng và dừng.
-3. Hiểu điều kiện daemon compatible: Gradle version, Java installation/JVM criteria, JVM startup arguments và trạng thái IDLE.
-4. Dùng `--status`, `--stop`, `--no-daemon`, `--info`, `jps` và `jcmd` đúng mục đích.
-5. Thiết lập `org.gradle.jvmargs`, `-Xmx`, `-Xms`, `MaxMetaspaceSize`, heap dump và idle timeout.
-6. Hiểu sự khác nhau giữa `JAVA_HOME`, `org.gradle.java.home`, Daemon JVM criteria và `java.toolchain`.
-7. Tuning `Test.maxHeapSize`, `Test.maxParallelForks`, `JavaExec.maxHeapSize`, forked JavaCompile và Kotlin compiler JVM.
-8. Ước lượng tổng memory footprint dưới CI/container limits, tránh overcommit do quá nhiều forks.
-9. Đọc logs/OS metrics để phân biệt Java heap OOM, Metaspace OOM và OS OOM kill.
-10. Quan sát daemon PID, Java version và heap bằng typed Gradle task, rồi chạy application JVM riêng bằng Java 17.
-11. So benchmark cold/warm builds mà không nhầm Daemon với Build Cache/Configuration Cache.
-12. Thiết kế chính sách JVM/Gradle Wrapper/CI phù hợp và tránh thao tác làm mất JVM warm-up.
+1. Distinguish **Gradle Client JVM**, **Gradle Daemon JVM**, project Java toolchain, forked Test JVM, `JavaExec`, compiler workers, and the Kotlin daemon.
+2. Describe the daemon lifecycle: startup, `IDLE`, `BUSY`, reuse, and termination.
+3. Understand daemon compatibility criteria: Gradle version, Java installation/JVM criteria, JVM startup arguments, and `IDLE` state.
+4. Use `--status`, `--stop`, `--no-daemon`, `--info`, `jps`, and `jcmd` for their intended purposes.
+5. Configure `org.gradle.jvmargs`, `-Xmx`, `-Xms`, `MaxMetaspaceSize`, heap dumps, and idle timeout.
+6. Understand the differences between `JAVA_HOME`, `org.gradle.java.home`, Daemon JVM criteria, and `java.toolchain`.
+7. Tune `Test.maxHeapSize`, `Test.maxParallelForks`, `JavaExec.maxHeapSize`, forked `JavaCompile`, and the Kotlin compiler JVM.
+8. Estimate total memory footprint under CI/container limits and avoid overcommitting via too many forks.
+9. Read logs/OS metrics to distinguish Java heap OOM, Metaspace OOM, and OS OOM kills.
+10. Observe daemon PID, Java version, and heap with a typed Gradle task, then run the application JVM separately on Java 17.
+11. Benchmark cold/warm builds without confusing the Daemon with Build Cache or Configuration Cache.
+12. Design sensible JVM/Gradle Wrapper/CI policies and avoid actions that discard JVM warm-up.
 
-## 2. Daemon hoạt động như thế nào?
+## 2. How Does the Daemon Work?
 
-### 2.1. Kiến trúc client và daemon
+### 2.1. Client and daemon architecture
 
-Một Gradle invocation thường có client process ngắn hạn và daemon process dài hạn:
+A Gradle invocation typically involves a short-lived client process and a long-lived daemon process:
 
 ~~~text
-Terminal, IDE hoặc CI
+Terminal, IDE, or CI
         |
         | ./gradlew build
         v
@@ -55,70 +55,70 @@ Gradle Daemon JVM
         +--> plugin/build logic, task graph
         +--> task execution coordination
         |
-        +--> javac / JavaCompile workers khi cần
+        +--> javac / JavaCompile workers when needed
         +--> Test JVM worker(s)
         +--> JavaExec application JVM
-        +--> Kotlin compiler daemon khi dùng KGP
+        +--> Kotlin compiler daemon when using KGP
 ~~~
 
-- **Client** khởi động theo lệnh, chuyển yêu cầu tới daemon, chuyển log/output về terminal và trả exit code.
-- **Daemon** chạy build engine, xử lý Gradle scripts và phối hợp tasks. Khi build xong, nó có thể tiếp tục tồn tại ở trạng thái IDLE.
-- **Các JVMs phụ** chỉ xuất hiện khi tasks/plugins cần chúng. Không phải mọi build đều chạy tất cả các process trong sơ đồ.
-- Các process có thể chạy bằng **các JDK versions và heap limits khác nhau**.
+- **Client** starts per command, forwards the request to the daemon, streams logs/output back to the terminal, and returns the exit code.
+- **Daemon** runs the build engine, evaluates Gradle scripts, and coordinates tasks. Once the build finishes, it can stay alive in the `IDLE` state.
+- **Auxiliary JVMs** only spawn when tasks/plugins require them. Not every build runs every process in the diagram.
+- Different processes can run on **different JDK versions and heap limits**.
 
-### 2.2. Vì sao Gradle Daemon tăng tốc?
+### 2.2. Why does the Gradle Daemon speed up builds?
 
-Các lợi ích chính:
+Key benefits:
 
-- Tránh một lần khởi động Gradle build JVM/engine cho mỗi invocation.
-- Giữ nhiều Gradle/plugin classes đã được load.
-- JVM JIT compiler có thể tối ưu những đoạn code Gradle thường chạy.
-- Tận dụng một số in-memory caches như file snapshots/hash data.
-- Phối hợp với file system watching để giảm công việc quan sát input files.
+- Avoids booting the Gradle build JVM/engine on every invocation.
+- Keeps many Gradle/plugin classes already loaded.
+- Allows the JVM JIT compiler to optimize hot Gradle code paths.
+- Retains certain in-memory caches such as file snapshots/hash data.
+- Cooperates with file-system watching to reduce work tracking input files.
 
-Điều này không có nghĩa Gradle “không chạy configuration nữa”. Muốn tái sử dụng configuration/task graph, cần xét **Configuration Cache**. Muốn phục hồi outputs đã build, xét **Build Cache**. Daemon là nền tảng JVM/process reuse, không thay cả hai.
+This does not mean Gradle “skips configuration”. To reuse configuration/task graphs, look at **Configuration Cache**. To restore previously built outputs, look at **Build Cache**. The Daemon provides JVM/process reuse; it does not replace either cache.
 
-### 2.3. Daemon có được bật mặc định?
+### 2.3. Is the Daemon enabled by default?
 
-Trên Gradle hiện đại, Daemon được bật mặc định; Gradle 3.0 đã chuyển sang mặc định bật. Có thể viết:
+In modern Gradle, the Daemon is enabled by default; Gradle 3.0 switched to enabling it by default. You can write:
 
 ~~~properties
 org.gradle.daemon=true
 ~~~
 
-trong `gradle.properties`, nhưng việc thêm dòng này vào project vốn đã bật Daemon không tự tạo speedup mới.
+in `gradle.properties`, though adding this line to a project where the Daemon is already enabled will not create a new speedup by itself.
 
-### 2.4. Daemon tự dừng khi nào?
+### 2.4. When does a Daemon stop?
 
-Một daemon không sống vĩnh viễn. Gradle có thể dừng khi:
+A daemon does not live forever. Gradle may stop it when:
 
-- Idle lâu hơn timeout quy định.
-- Hệ thống đang gặp memory pressure.
-- User gọi `gradle --stop`.
-- Daemon được restart sau khi phát hiện dấu hiệu memory leak/heap pressure.
-- JVM gặp crash, OOM hoặc bị OS/container/user kill.
-- CI agent hoặc container bị phá hủy.
+- It stays idle longer than the configured timeout.
+- The system experiences memory pressure.
+- A user runs `gradle --stop`.
+- The daemon is restarted after signs of a memory leak/heap pressure are detected.
+- The JVM crashes, hits OOM, or is killed by the OS/container/user.
+- The CI agent or container is torn down.
 
-Mặc định Daemon tự dừng sau **ba giờ idle** trên tài liệu Gradle hiện hành. Có property điều chỉnh timeout bằng milliseconds (mục 5).
+By default, the Daemon stops after **three hours of idle time** per current Gradle documentation. A property adjusts the timeout in milliseconds (section 5).
 
-## 3. Điều kiện để tái sử dụng cùng Gradle Daemon
+## 3. Conditions for Reusing the Same Gradle Daemon
 
-### 3.1. Không phải cứ cùng repository là reuse
+### 3.1. Same repository does not guarantee reuse
 
-Gradle chỉ chọn daemon khi phù hợp với yêu cầu build, chủ yếu gồm:
+Gradle only selects a daemon when it satisfies the build requirements, primarily:
 
-| Yếu tố | Vì sao quan trọng? |
+| Factor | Why it matters |
 | --- | --- |
-| Gradle distribution/version | Daemon Gradle 8.x không serve build Gradle 9.x |
-| Java home/version/vendor/criteria | JVM runtime phải đáp ứng yêu cầu build |
-| Immutable JVM arguments | `-Xmx`, `-Xms`, JVM properties cần phù hợp |
-| Requested environment | IDE Tooling API/CLI có thể yêu cầu JVM khác |
-| Trạng thái daemon | Daemon đang BUSY không thể tự do nhận cùng request |
-| Version-specific compatibility policy | Gradle có rules riêng cho việc reuse |
+| Gradle distribution/version | A Gradle 8.x daemon will not serve a Gradle 9.x build |
+| Java home/version/vendor/criteria | The JVM runtime must meet build requirements |
+| Immutable JVM arguments | `-Xmx`, `-Xms`, and JVM properties must match |
+| Requested environment | IDE Tooling API/CLI may request a different JVM |
+| Daemon state | A `BUSY` daemon is not free to handle another concurrent request |
+| Version-specific compatibility policy | Gradle applies its own reuse rules |
 
-Vì `-Xmx` là giới hạn JVM tại startup, một daemon khởi động với `-Xmx768m` không thể được sử dụng như daemon mới yêu cầu `-Xmx2g`. Gradle thường tạo một daemon khác.
+Because `-Xmx` is a JVM startup limit, a daemon started with `-Xmx768m` cannot be reused for a new request requiring `-Xmx2g`. Gradle will typically start another daemon.
 
-### 3.2. Ví dụ có nhiều daemon nhưng không lỗi
+### 3.2. Example of multiple daemons without an error
 
 ~~~text
 PID 10001: Gradle 9.x, JDK 17, -Xmx768m, IDLE
@@ -127,11 +127,11 @@ PID 10003: Gradle 9.x, JDK 21, -Xmx2g,   IDLE
 PID 10004: Gradle 8.x, JDK 17, -Xmx2g,   IDLE
 ~~~
 
-Đây là **tình huống mô phỏng**, không phải output từ `gradle --status`. Nhiều JVM PIDs có thể do Gradle versions, Java versions và JVM flags khác nhau — **không tự chứng minh memory leak**.
+This is an **illustrative scenario**, not real `gradle --status` output. Multiple JVM PIDs can result from different Gradle versions, Java versions, and JVM flags—**not automatic proof of a memory leak**.
 
-### 3.3. Những JVM attributes có thể ảnh hưởng compatibility
+### 3.3. JVM attributes that can affect compatibility
 
-Các JVM settings như:
+JVM settings such as:
 
 ~~~text
 -Xmx2048m
@@ -141,83 +141,83 @@ Các JVM settings như:
 -Duser.country=US
 ~~~
 
-có thể quyết định khả năng reuse nếu Gradle phải giữ các immutable settings tương thích. Một môi trường IDE dùng Java home khác terminal, hoặc file `gradle.properties` bị override ở user home, cũng có thể tạo daemon khác.
+can determine reuse if Gradle must keep immutable settings compatible. An IDE using a different Java home than the terminal, or a `gradle.properties` override in the user home, can also trigger a separate daemon.
 
-### 3.4. Daemon đang BUSY
+### 3.4. A BUSY daemon
 
-Nếu bạn chạy hai build invocations đồng thời, một daemon đang xử lý build A có thể không sẵn sàng phục vụ B. Gradle có thể khởi động daemon khác, khiến **peak RAM tăng**. Không chỉ nhìn cấu hình heap một daemon rồi kết luận host đủ RAM cho nhiều jobs chạy song song.
+If you run two build invocations concurrently, a daemon handling build A cannot serve build B at the same time. Gradle may start another daemon, increasing **peak RAM**. Do not look only at a single daemon's heap setting and assume the host has enough RAM for multiple concurrent jobs.
 
-### 3.5. Giữ cấu hình ổn định để tăng reuse
+### 3.5. Keep configuration stable to maximize reuse
 
-- Pin Gradle version bằng Wrapper.
-- Chọn một policy rõ ràng cho Gradle runtime JDK.
-- Giữ `org.gradle.jvmargs` ổn định giữa IDE/terminal/CI khi hợp lý.
-- Tránh thay đổi JVM args tùy tiện trong từng lệnh.
-- Giảm số build invocations đồng thời nếu tài nguyên giới hạn.
-- Đừng cưỡng ép các project có compatibility requirements khác nhau dùng cùng Gradle/JDK bằng mọi giá.
+- Pin the Gradle version using the Wrapper.
+- Pick a clear policy for the Gradle runtime JDK.
+- Keep `org.gradle.jvmargs` consistent across IDE/terminal/CI where practical.
+- Avoid changing JVM args ad hoc per command.
+- Limit concurrent build invocations if resources are tight.
+- Do not force projects with genuinely different compatibility requirements onto the same Gradle/JDK at all costs.
 
-## 4. Các lệnh quản lý Daemon
+## 4. Daemon Management Commands
 
-### 4.1. Xem trạng thái
+### 4.1. Checking status
 
 ~~~bash
 gradle --status
 ~~~
 
-Với Wrapper:
+With the Wrapper:
 
 ~~~bash
 ./gradlew --status
 ~~~
 
-`--status` cho PID, trạng thái như IDLE/BUSY và Gradle version. **Chỉ các daemons của cùng Gradle version** đang chạy lệnh đó mới được liệt kê; đây không phải công cụ nhìn mọi JVM trên hệ thống.
+`--status` shows PID, state such as `IDLE`/`BUSY`, and Gradle version. **Only daemons of the same Gradle version** running the command are listed; it is not a system-wide JVM viewer.
 
-### 4.2. Dừng daemon khi cần
+### 4.2. Stopping daemons when needed
 
 ~~~bash
 gradle --stop
 ~~~
 
-Hoặc:
+Or:
 
 ~~~bash
 ./gradlew --stop
 ~~~
 
-`--stop` dừng daemons do **cùng Gradle version** tạo ra. Nó không đóng toàn bộ JVM của IDE, Test workers hay mọi version Gradle khác.
+`--stop` terminates daemons created by **the same Gradle version**. It does not shut down IDE JVMs, Test workers, or daemons of other Gradle versions.
 
-Dùng khi muốn reset daemon state, xử lý lỗi kết nối hoặc dọn JVM settings cũ. **Không** thêm `--stop` vào cuối mọi local build: bạn sẽ đánh mất startup/classloading/JIT warm-up benefits.
+Use it to reset daemon state, resolve connection issues, or clear old JVM settings. **Do not** append `--stop` at the end of every local build: you will lose startup/classloading/JIT warm-up benefits.
 
-### 4.3. Bật/tắt daemon cho một invocation
+### 4.3. Enabling/disabling the daemon for one invocation
 
 ~~~bash
 gradle build --daemon
 gradle build --no-daemon
 ~~~
 
-Trên Gradle hiện đại, `--daemon` gần như xác nhận default. `--no-daemon` tắt reuse daemon lâu sống trong invocation, nhưng **vẫn có thể tạo single-use daemon** để đáp ứng JVM settings của build. JVM dùng một lần đó sẽ kết thúc khi build hoàn tất.
+On modern Gradle, `--daemon` essentially confirms the default. `--no-daemon` disables long-lived daemon reuse for that invocation, though it **may still spawn a single-use daemon** to satisfy the build's JVM settings. That single-use JVM terminates when the build completes.
 
-### 4.4. Vì sao --no-daemon vẫn tạo process mới?
+### 4.4. Why does --no-daemon still spawn a new process?
 
-Nếu client JVM args không khớp với yêu cầu build VM, Gradle có thể fork một **single-use Daemon** rồi dừng sau build. Khi client và build JVM settings tương thích, Gradle có thể thực hiện build trong client JVM.
+If client JVM args do not match the required build VM, Gradle can fork a **single-use Daemon** and stop it after the build. When client and build JVM settings are compatible, Gradle can execute the build inside the client JVM.
 
-Do đó:
+Therefore:
 
 ~~~bash
 gradle help --no-daemon --info
 ~~~
 
-có thể xuất hiện log về single-use daemon; đó không tự động là lỗi hay bug. Đừng dùng sự tồn tại của JVM process làm bằng chứng flag `--no-daemon` bị bỏ qua.
+may log messages about a single-use daemon; that is not automatically an error or bug. Do not treat the existence of a JVM process as proof that `--no-daemon` was ignored.
 
 ### 4.5. JDK process tools
 
-Nếu JDK có sẵn:
+If a JDK is available:
 
 ~~~bash
 jps -lv
 ~~~
 
-Sẽ có JVM processes có tên/main class liên quan `GradleDaemon` khi Daemon đang sống, cùng các Test/Kotlin/tool JVMs có thể đang chạy. Với một PID thật của daemon, có thể dùng:
+This will show JVM processes whose name/main class relates to `GradleDaemon` while a Daemon is alive, alongside any running Test/Kotlin/tool JVMs. With an actual daemon PID, you can run:
 
 ~~~bash
 jcmd 12345 VM.flags
@@ -225,45 +225,45 @@ jcmd 12345 GC.heap_info
 jcmd 12345 Thread.print
 ~~~
 
-`12345` là PID ví dụ. Bạn phải thay bằng PID thuộc quyền quản trị; `jcmd` có thể bị hạn chế bởi permissions, container isolation hoặc JVM attach settings.
+`12345` is an example PID. Substitute a PID you own; `jcmd` may be restricted by permissions, container isolation, or JVM attach settings.
 
 ### 4.6. Daemon logs
 
-Gradle Daemon logs thường ở:
+Gradle Daemon logs are typically stored at:
 
 ~~~text
 ~/.gradle/daemon/<gradle-version>/daemon-<pid>.out.log
 ~~~
 
-Nếu cấu hình `GRADLE_USER_HOME` riêng, log nằm trong user home tương ứng. Trên Windows mặc định thường nằm dưới:
+If a custom `GRADLE_USER_HOME` is set, logs reside under that user home. On Windows by default they are usually under:
 
 ~~~text
 %USERPROFILE%\.gradle\daemon\
 ~~~
 
-Logs giúp xác định JVM startup flags, PID, connection errors, OOM/crash hints. Không chia sẻ nguyên logs/heap dumps ra bên ngoài khi chứa đường source, biến môi trường hoặc credentials.
+Logs help identify JVM startup flags, PIDs, connection errors, and OOM/crash hints. Do not share raw logs or heap dumps externally if they contain source paths, environment variables, or credentials.
 
-## 5. Idle timeout và monitoring
+## 5. Idle Timeout and Monitoring
 
-### 5.1. Ba giờ idle mặc định
+### 5.1. Default three-hour idle timeout
 
-Property:
+The property:
 
 ~~~properties
 org.gradle.daemon.idletimeout=10800000
 ~~~
 
-là 10.800.000 **milliseconds = ba giờ**. Có thể dùng timeout khác theo hạ tầng, nhưng giảm xuống vài giây trên máy developer khiến Daemon liên tục restart và dễ chậm hơn.
+equals 10,800,000 **milliseconds = three hours**. You can adjust the timeout for your infrastructure, but lowering it to a few seconds on a developer machine forces the Daemon to restart constantly and usually slows builds down.
 
 ### 5.2. Memory pressure
 
-Gradle có thể dừng một daemon trong điều kiện available system memory thấp. Trong các bản Gradle hiện đại, còn có cơ chế theo dõi heap/memory leak để restart daemon sau build khi cần. Điều này giải thích vì sao PID sau một loạt builds có thể đổi dù repo và JVM args không đổi.
+Gradle may stop a daemon under low available system memory. Modern Gradle releases also monitor heap/memory leaks and restart the daemon after a build when necessary. This explains why the PID can change after a series of builds even when the repo and JVM args have not changed.
 
-Không tắt monitoring như một tối ưu mặc định. Nếu Daemon cứ restart, đọc logs/heap data để tìm nguyên nhân thay vì ép giữ một PID bằng mọi giá.
+Do not disable monitoring as a default optimization. If the Daemon keeps restarting, inspect logs/heap data to find the root cause rather than forcing the same PID to stay alive at all costs.
 
 ### 5.3. File-system watching
 
-Daemon có thể hưởng lợi từ filesystem watching trên platforms được hỗ trợ. Nó giúp Gradle tận dụng thông tin file changes qua builds. Có thể chẩn đoán qua:
+The Daemon benefits from file-system watching on supported platforms. It helps Gradle reuse file-change information across builds. You can diagnose it with:
 
 ~~~bash
 gradle build --info
@@ -271,122 +271,122 @@ gradle build --watch-fs
 gradle build --no-watch-fs
 ~~~
 
-Các command cuối là toggles, không phải yêu cầu chạy cả ba. File watching **khác** `--continuous` (tự chạy lại task khi files thay đổi) và khác Build Cache/Configuration Cache.
+The latter two commands are toggles, not commands you need to run together. File watching is **different from** `--continuous` (re-running tasks on file changes) and different from Build Cache/Configuration Cache.
 
-## 6. Cấu hình JVM heap bằng org.gradle.jvmargs
+## 6. Configuring JVM Heap with org.gradle.jvmargs
 
-### 6.1. Giá trị mặc định
+### 6.1. Default values
 
-Theo tài liệu Gradle hiện hành, JVM chạy build thường có default JVM args:
+According to current Gradle docs, the build JVM typically defaults to:
 
 ~~~properties
 org.gradle.jvmargs=-Xmx512m -XX:MaxMetaspaceSize=384m
 ~~~
 
-512 MiB heap thường đủ cho build nhỏ và vừa. Với multi-project rất lớn/plugins nặng, việc tăng heap có thể giảm GC pressure và OOM, nhưng phải đo trước.
+512 MiB of heap is often enough for small and medium builds. For very large multi-project builds or heavy plugins, increasing heap can reduce GC pressure and OOMs, but always measure first.
 
-### 6.2. Heap, -Xms và -Xmx
+### 6.2. Heap, -Xms, and -Xmx
 
-- `-Xmx`: giới hạn **tối đa** cho Java object heap.
-- `-Xms`: heap **ban đầu** khi JVM start.
-- Dùng `m` và `g` để chỉ memory units theo JVM syntax.
-- `-Xmx2g` không có nghĩa JVM lập tức sử dụng đúng 2 GiB physical RAM.
-- `-Xmx` **không phải giới hạn tổng RSS** của process.
+- `-Xmx`: **maximum** limit for the Java object heap.
+- `-Xms`: **initial** heap size when the JVM starts.
+- Use `m` and `g` to specify memory units in JVM syntax.
+- `-Xmx2g` does not mean the JVM immediately consumes 2 GiB of physical RAM.
+- `-Xmx` is **not a cap on total process RSS**.
 
-Ví dụ:
+Example:
 
 ~~~properties
 org.gradle.jvmargs=-Xms256m -Xmx2g
 ~~~
 
-Đặt `-Xms` quá cao cho nhiều idle daemons có thể làm tăng memory footprint; không cần chỉnh cả hai nếu workload không yêu cầu.
+Setting `-Xms` too high across multiple idle daemons increases memory footprint; avoid setting both unless your workload requires it.
 
-### 6.3. Metaspace khác Java heap
+### 6.3. Metaspace is separate from Java heap
 
-`Metaspace` chứa class metadata của JVM, thường dùng native memory bên ngoài Java object heap. Java process còn dùng Code Cache, thread stacks, direct buffers, mapped files và native allocations.
+`Metaspace` holds JVM class metadata and typically uses native memory outside the Java object heap. A Java process also allocates Code Cache, thread stacks, direct buffers, mapped files, and native allocations.
 
-Vì vậy:
+Therefore:
 
 ~~~properties
 org.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=512m
 ~~~
 
-không có nghĩa tổng process memory chỉ tối đa 2,5 GiB. Những memory areas khác và OS overhead vẫn tồn tại.
+does not mean total process memory is capped at 2.5 GiB. Other memory regions and OS overhead still apply.
 
-Nếu gặp:
+If you encounter:
 
 ~~~text
 java.lang.OutOfMemoryError: Metaspace
 ~~~
 
-cần xem classloaders/plugin behavior và metaspace limit của đúng JVM, **không** chỉ tăng heap `-Xmx`.
+inspect classloaders/plugin behavior and the Metaspace limit of that specific JVM—**do not** merely raise heap `-Xmx`.
 
-### 6.4. Một profile để thử nghiệm
+### 6.4. A profile for experimentation
 
-Trong root `gradle.properties`:
+In the root `gradle.properties`:
 
 ~~~properties
 org.gradle.daemon=true
 org.gradle.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Heap tối đa cho **Gradle build VM** khoảng 1,5 GiB.
-- Metaspace ceiling 512 MiB.
-- Default encoding UTF-8 khi dùng runtime/JVM phù hợp.
-- Daemon được phép sống lâu/tái sử dụng.
+- Max heap for the **Gradle build VM** is ~1.5 GiB.
+- Metaspace ceiling is 512 MiB.
+- Default encoding is UTF-8 where honored by the runtime/JVM.
+- Daemon is allowed to remain long-lived/reusable.
 
-Đây **không phải** preset tối ưu cho mọi project/CI; nên giữ riêng số liệu benchmark và memory monitoring để điều chỉnh.
+This is **not** a universal optimal preset for every project/CI; keep benchmark metrics and memory monitoring separate to tune properly.
 
-### 6.5. JAVA_OPTS không thay org.gradle.jvmargs
+### 6.5. JAVA_OPTS does not replace org.gradle.jvmargs
 
-| Cơ chế | JVM/process chủ yếu |
+| Mechanism | Primary JVM/process |
 | --- | --- |
-| `JAVA_OPTS` | Gradle **client** do launcher script khởi động |
-| `org.gradle.jvmargs` | Gradle **build JVM**, thường là Daemon |
-| `Test.maxHeapSize` | Mỗi forked Test JVM |
-| `JavaExec.maxHeapSize` | JVM do `JavaExec`/application `run` khởi chạy |
-| `JavaCompile.options.forkOptions.memoryMaximumSize` | Compiler process nếu dùng fork |
-| `kotlin.daemon.jvmargs` | Kotlin compiler daemon khi có Kotlin Gradle Plugin |
+| `JAVA_OPTS` | Gradle **client** launched by the launcher script |
+| `org.gradle.jvmargs` | Gradle **build JVM**, usually the Daemon |
+| `Test.maxHeapSize` | Each forked Test JVM |
+| `JavaExec.maxHeapSize` | JVM launched by `JavaExec`/application `run` |
+| `JavaCompile.options.forkOptions.memoryMaximumSize` | Compiler process when forking is enabled |
+| `kotlin.daemon.jvmargs` | Kotlin compiler daemon when using the Kotlin Gradle Plugin |
 
-Đặt `JAVA_OPTS="-Xmx8g"` rồi hy vọng tất cả Gradle Test workers có heap 8 GiB là không đúng. Tương tự, tăng Gradle daemon heap không tự nâng max heap của một application server chạy bằng `JavaExec`.
+Setting `JAVA_OPTS="-Xmx8g"` and expecting all Gradle Test workers to get an 8 GiB heap is wrong. Likewise, raising the Gradle daemon heap does not raise the max heap of an application server started via `JavaExec`.
 
-### 6.6. File gradle.properties và phạm vi áp dụng
+### 6.6. gradle.properties locations and scope
 
-Có thể đặt Gradle JVM settings tại:
+Gradle JVM settings can be placed in:
 
-- Root project `gradle.properties` cho policy repo.
-- `GRADLE_USER_HOME/gradle.properties` cho cấu hình cá nhân/agent.
-- Các lớp Gradle properties hoặc command-line system properties thích hợp.
-- IDE/Tooling API options trong environment phù hợp.
+- Root project `gradle.properties` for repository policy.
+- `GRADLE_USER_HOME/gradle.properties` for personal/agent settings.
+- Appropriate Gradle properties layers or command-line system properties.
+- IDE/Tooling API options in the relevant environment.
 
-Nếu có các settings trùng khóa, cần kiểm **property precedence** trên Gradle version đang dùng. Không đặt tokens/passwords trực tiếp trong `org.gradle.jvmargs`: JVM flags có thể xuất hiện trong process listing và logs.
+When duplicate keys exist, check **property precedence** for your Gradle version. Never place tokens/passwords directly in `org.gradle.jvmargs`: JVM flags can appear in process listings and logs.
 
-### 6.7. Heap dump khi OOM
+### 6.7. Heap dump on OOM
 
-Để điều tra heap:
+To investigate heap exhaustion:
 
 ~~~properties
 org.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=512m -XX:+HeapDumpOnOutOfMemoryError
 ~~~
 
-Heap dump có thể lớn và chứa strings/secrets. Hãy lưu trong môi trường được bảo vệ; tránh upload công khai. Có thể thêm `-XX:HeapDumpPath=...` trỏ vị trí ghi được theo môi trường của bạn, nhưng không commit đường tuyệt đối máy cá nhân vào repo chung.
+Heap dumps can be large and contain strings/secrets. Store them in a protected environment and avoid uploading them publicly. You can add `-XX:HeapDumpPath=...` pointing to a writable path for your environment, but never commit personal machine absolute paths to a shared repository.
 
-## 7. Chọn JVM: JAVA_HOME, org.gradle.java.home và Daemon criteria
+## 7. Selecting JVMs: JAVA_HOME, org.gradle.java.home, and Daemon Criteria
 
-### 7.1. Ba Java versions cần tách bạch
+### 7.1. Three Java versions to keep separate
 
-| Java version | Chọn bằng | Ảnh hưởng tới |
+| Java version | Selected by | Affects |
 | --- | --- | --- |
-| Client JVM | `JAVA_HOME` hoặc `java` trên PATH/IDE launcher | JVM khởi chạy Gradle command |
-| Daemon JVM | Daemon criteria, `org.gradle.java.home`, Tooling API hoặc client default | Chạy Gradle engine và build logic |
-| Project toolchain | `java.toolchain`/task JavaLauncher/JavaCompiler | Compile/test/run source project |
-| Compile target | `options.release` | Java language/API level và bytecode |
+| Client JVM | `JAVA_HOME` or `java` on PATH/IDE launcher | JVM launching the Gradle command |
+| Daemon JVM | Daemon criteria, `org.gradle.java.home`, Tooling API, or client default | Running the Gradle engine and build logic |
+| Project toolchain | `java.toolchain`/task `JavaLauncher`/`JavaCompiler` | Compiling/testing/running project source |
+| Compile target | `options.release` | Java language/API level and bytecode |
 
-Một project có thể build Java 17 binaries bằng Java 17 toolchain trong khi Daemon chạy JDK 21. Ngược lại, Gradle release có minimum JVM requirement riêng; không thể dùng JDK quá cũ chạy Gradle chỉ vì source target Java 8.
+A project can build Java 17 binaries using a Java 17 toolchain while the Daemon runs on JDK 21. Conversely, each Gradle release has its own minimum JVM requirement; you cannot run modern Gradle on an outdated JDK just because your source targets Java 8.
 
-### 7.2. Kiểm launcher/JVM hiện tại
+### 7.2. Checking the current launcher/JVM
 
 Linux/macOS:
 
@@ -404,51 +404,51 @@ java -version
 gradle --version
 ~~~
 
-Đọc cả Wrapper version/IDE Gradle JVM khi so terminal và IDE. Với Daemon JVM criteria riêng, `JAVA_HOME` có thể không quyết định Daemon JDK; xem criteria và task inspection.
+Compare both Wrapper version and IDE Gradle JVM when comparing terminal vs. IDE. With Daemon JVM criteria configured, `JAVA_HOME` may not determine the Daemon JDK; inspect the criteria and task configuration.
 
 ### 7.3. org.gradle.java.home
 
-Có thể chọn JVM cho Gradle Daemon bằng property như:
+You can select a JVM for the Gradle Daemon with a property such as:
 
 ~~~properties
 org.gradle.java.home=/opt/jdks/jdk-17
 ~~~
 
-**Đây chỉ là đường dẫn ví dụ của Unix**. Đặt absolute JDK path trong repo chung thường không portable qua Windows/macOS/Linux. Hợp lý hơn khi CI image có JDK location được kiểm soát hoặc thiết lập qua user/CI properties.
+**This is only an example Unix path.** Putting an absolute JDK path in a shared repository is usually not portable across Windows/macOS/Linux. It makes more sense in a CI image with controlled JDK locations or via user/CI properties.
 
 ### 7.4. Daemon JVM criteria: Gradle 8.8+
 
-Gradle giới thiệu `updateDaemonJvm` từ Gradle 8.8, tạo criteria file:
+Gradle introduced `updateDaemonJvm` in Gradle 8.8, generating the criteria file:
 
 ~~~text
 gradle/gradle-daemon-jvm.properties
 ~~~
 
-Với Wrapper đã có và Gradle hỗ trợ:
+With an existing Wrapper and a supporting Gradle version:
 
 ~~~bash
 ./gradlew updateDaemonJvm --jvm-version=17
 ~~~
 
-Có thể chọn vendor:
+You can also specify a vendor:
 
 ~~~bash
 ./gradlew updateDaemonJvm --jvm-version=17 --jvm-vendor=adoptium
 ~~~
 
-Trong generated file có version criterion tương tự:
+The generated file contains a version criterion like:
 
 ~~~properties
 toolchainVersion=17
 ~~~
 
-File thật có thể chứa vendor và các platform-specific `toolchainUrl...` được sinh từ configured toolchain download repositories/URLs. **Không tự điền URL giả** để tưởng đã cấu hình provisioning.
+Real generated files may include vendor and platform-specific `toolchainUrl...` entries generated from configured toolchain download repositories/URLs. **Do not invent fake URLs** assuming provisioning is configured.
 
-Khi criteria file hợp lệ, nó có precedence trước `JAVA_HOME` và `org.gradle.java.home` để chọn **Daemon JVM**. Có thể commit criteria file để developer/CI áp cùng JVM requirement. `updateDaemonJvm` có thể cần toolchain download repository configured; nếu gặp lỗi thiếu resolver, làm theo docs đúng Gradle version.
+When a valid criteria file exists, it takes precedence over `JAVA_HOME` and `org.gradle.java.home` for selecting the **Daemon JVM**. You can commit the criteria file so developers and CI enforce the same JVM requirement. `updateDaemonJvm` may require a configured toolchain download repository; if an error reports a missing resolver, follow the docs for your Gradle version.
 
-### 7.5. Java toolchain cho project khác Daemon JDK
+### 7.5. Project Java toolchain differs from Daemon JDK
 
-Trong `build.gradle.kts`:
+In `build.gradle.kts`:
 
 ~~~kotlin
 java {
@@ -462,15 +462,15 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-`java.toolchain` chọn tools dùng compile/test/runtime cho source. `options.release` giúp compiler tạo binary/API target tương thích Java 17. Không có dòng nào trên tự đổi Gradle Daemon heap.
+`java.toolchain` selects the tools used to compile/test/run project source. `options.release` ensures the compiler targets Java 17 bytecode/APIs. None of these lines change the Gradle Daemon heap.
 
-### 7.6. Kiểm version compatibility
+### 7.6. Check version compatibility
 
-Thay đổi JDK/Gradle Wrapper phải tuân [Gradle compatibility matrix](https://docs.gradle.org/current/userguide/compatibility.html). Nếu Gradle không chạy trên JDK yêu cầu, daemon không start; tăng `-Xmx` không giải quyết lỗi unsupported Java runtime.
+Changing JDK or Gradle Wrapper must obey the [Gradle compatibility matrix](https://docs.gradle.org/current/userguide/compatibility.html). If Gradle cannot run on the requested JDK, the daemon will not start; increasing `-Xmx` will not fix an unsupported Java runtime error.
 
-## 8. Các JVM khác cũng dùng bộ nhớ
+## 8. Other JVMs That Also Consume Memory
 
-Một build đa module có thể có:
+A multi-module build can spawn:
 
 ~~~text
 Gradle Client
@@ -480,16 +480,16 @@ Gradle Client
           +-- Test JVM #1 (-Xmx768m)
           +-- Test JVM #2 (-Xmx768m)
           +-- Java compiler fork/worker
-          +-- Kotlin compiler daemon (nếu KGP)
+          +-- Kotlin compiler daemon (if KGP)
           +-- JavaExec application JVM
           +-- native tools / annotation processors
 ~~~
 
-Sơ đồ mô phỏng, số lượng thật phụ thuộc tasks và cách plugin thực thi. `-Xmx2g` của Gradle daemon không cấp 2 GiB chung cho toàn bộ process tree.
+This is an illustrative diagram; actual counts depend on tasks and plugin execution modes. The Gradle daemon's `-Xmx2g` does not grant a shared 2 GiB cap for the entire process tree.
 
 ### 8.1. Forked Test JVM
 
-Gradle `Test` tasks mặc định chạy tests trong JVM khác Gradle build JVM. Với Kotlin DSL:
+Gradle `Test` tasks run tests in a separate JVM from the Gradle build JVM by default. In Kotlin DSL:
 
 ~~~kotlin
 import org.gradle.api.tasks.testing.Test
@@ -500,14 +500,14 @@ tasks.withType<Test>().configureEach {
 }
 ~~~
 
-- `maxHeapSize` là heap ceiling của **mỗi test process**.
-- `maxParallelForks=2` cho phép tối đa hai test fork workers đồng thời **trong một Test task** khi đủ workload.
-- Hai modules cùng chạy tests song song có thể sinh nhiều Test JVMs hơn nữa.
-- JUnit framework còn có cơ chế parallel test methods riêng; đừng đồng nhất với Gradle `maxParallelForks`.
+- `maxHeapSize` is the heap ceiling for **each test process**.
+- `maxParallelForks=2` allows up to two concurrent test fork workers **within a single Test task** when workload permits.
+- Two modules running tests in parallel can spawn even more Test JVMs.
+- JUnit frameworks also have their own method-level parallel execution settings; do not confuse them with Gradle's `maxParallelForks`.
 
 ### 8.2. JavaExec / application run
 
-Application plugin tạo task `run` kiểu `JavaExec`, khởi JVM riêng:
+The Application plugin creates a `run` task of type `JavaExec`, launching a separate JVM:
 
 ~~~kotlin
 import org.gradle.api.tasks.JavaExec
@@ -518,11 +518,11 @@ tasks.named<JavaExec>("run") {
 }
 ~~~
 
-Đây là snippet cho project **đã apply `application` plugin**; `run.maxHeapSize` khác `org.gradle.jvmargs`.
+This snippet is for a project **that already applies the `application` plugin**; `run.maxHeapSize` is separate from `org.gradle.jvmargs`.
 
 ### 8.3. Forked JavaCompile
 
-`JavaCompile` có chế độ fork compiler process:
+`JavaCompile` supports forking the compiler process:
 
 ~~~kotlin
 import org.gradle.api.tasks.compile.JavaCompile
@@ -533,92 +533,92 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-`memoryMaximumSize` chỉ có hiệu lực khi `options.fork = true`. Đừng tự bật fork cho mọi module rồi kỳ vọng chắc chắn build nhanh hơn: JVM startup/worker overhead và memory pressure có thể tăng. Số JVM compiler thực tế phụ thuộc implementation Gradle/toolchain/plugin.
+`memoryMaximumSize` only takes effect when `options.fork = true`. Do not blindly enable forking on every module expecting guaranteed speedups: JVM startup/worker overhead and memory pressure can rise. Actual compiler JVM count depends on Gradle/toolchain/plugin implementation.
 
 ### 8.4. Kotlin compiler daemon
 
-Dự án có Kotlin Gradle Plugin có thể sử dụng **Kotlin compiler daemon** với memory riêng:
+Projects using the Kotlin Gradle Plugin can use the **Kotlin compiler daemon** with its own memory setting:
 
 ~~~properties
 kotlin.daemon.jvmargs=-Xmx1024m
 ~~~
 
-Theo Kotlin documentation, compiler daemon có thể kế thừa một tập JVM arguments của Gradle daemon (như `-Xmx`) khi không override. Vì vậy tăng `org.gradle.jvmargs` đôi khi còn làm Kotlin daemon có heap ceiling cao hơn. Đây là **hai processes**, không phải một chung object heap.
+According to Kotlin documentation, the compiler daemon may inherit a subset of the Gradle daemon's JVM arguments (such as `-Xmx`) when not overridden. Thus increasing `org.gradle.jvmargs` can sometimes raise the Kotlin daemon's heap ceiling too. They are **two separate processes**, not a single shared object heap.
 
-Không thêm property này vào Java-only project nếu không sử dụng Kotlin Gradle Plugin.
+Do not add this property to a Java-only project that does not use the Kotlin Gradle Plugin.
 
-### 8.5. Worker API và parallel tasks
+### 8.5. Worker API and parallel tasks
 
 ~~~properties
 org.gradle.parallel=true
 org.gradle.workers.max=4
 ~~~
 
-Các properties ảnh hưởng parallel execution/worker scheduling. `workers.max` **không** có nghĩa RAM của mỗi worker chỉ là 1/4 RAM máy; cũng không thay JVM `-Xmx`.
+These properties affect parallel execution/worker scheduling. `workers.max` **does not** mean each worker gets 1/4 of machine RAM, nor does it alter JVM `-Xmx`.
 
-Có thể thử giảm concurrency:
+You can test reducing concurrency:
 
 ~~~bash
 gradle build --max-workers=2
 ~~~
 
-Nếu build bớt OOM và elapsed time tốt hơn, đó là bằng chứng tài nguyên đang bị tranh chấp; vẫn cần xác định process bottleneck.
+If the build stops OOMing and elapsed time improves, that is evidence of resource contention; you still need to identify the bottleneck process.
 
-## 9. Bài toán memory budget trên CI
+## 9. The CI Memory Budget Problem
 
-Giả sử CI container có limit 8 GiB:
+Suppose a CI container has an 8 GiB limit:
 
-| Thành phần | Cấu hình thử | Heap ceiling tiềm năng |
+| Component | Test configuration | Potential heap ceiling |
 | --- | --- | --- |
 | Gradle Daemon | `-Xmx2g` | ~2 GiB |
 | Test process 1 | `-Xmx1g` | ~1 GiB |
 | Test process 2 | `-Xmx1g` | ~1 GiB |
 | Kotlin daemon | `-Xmx1g` | ~1 GiB |
-| Compiler worker | Tùy task | Có thể thêm |
-| Metaspace/native/OS | Không thuộc Xmx | Cần headroom |
+| Compiler worker | Task-dependent | Can add more |
+| Metaspace/native/OS | Outside Xmx | Needs headroom |
 
-Không lấy `2 + 1 + 1 + 1 = 5 GiB` rồi kết luận còn chắc chắn 3 GiB. Mỗi JVM còn Code Cache, Metaspace, thread stacks, direct/mapped buffers và OS overhead. Mặt khác, JVM **không nhất thiết tiêu thụ toàn bộ maximum heap** ở mọi thời điểm.
+Do not compute `2 + 1 + 1 + 1 = 5 GiB` and conclude 3 GiB is guaranteed to remain free. Every JVM also uses Code Cache, Metaspace, thread stacks, direct/mapped buffers, and OS overhead. On the other hand, a JVM **does not necessarily consume its entire maximum heap** at all times.
 
-### 9.1. Quy trình sizing có kiểm soát
+### 9.1. Controlled sizing workflow
 
-1. Đo **peak RSS/container memory** của build đại diện.
-2. Xác định số JVM processes và memory policy của từng process.
-3. Đọc GC/heap metrics để xác định thiếu heap hay native memory.
-4. Tăng heap cho **đúng process** đang thiếu.
-5. Giảm `maxParallelForks`/`--max-workers` khi concurrency vượt memory budget.
-6. Dành headroom cho OS, metaspace, network/file caches và CI runtime.
-7. So tổng build time và peak memory trước/sau.
-8. Kiểm lại khi thay Gradle Wrapper/JDK/plugins.
-9. Không đặt quá nhiều JVM args profiles khác nhau gây nhiều incompatible daemons.
-10. Nếu workload rất nặng, cân nhắc chia CI jobs thay vì tăng heap một JVM.
+1. Measure **peak RSS/container memory** of a representative build.
+2. Identify the number of JVM processes and each process's memory policy.
+3. Inspect GC/heap metrics to determine whether heap or native memory is constrained.
+4. Increase heap for **only the process** that is actually short on memory.
+5. Lower `maxParallelForks`/`--max-workers` when concurrency exceeds the memory budget.
+6. Leave headroom for the OS, metaspace, network/file caches, and CI runtime.
+7. Compare total build time and peak memory before/after.
+8. Re-verify when changing Gradle Wrapper/JDK/plugins.
+9. Avoid proliferation of slightly different JVM arg profiles that create incompatible daemons.
+10. For very heavy workloads, consider splitting CI jobs rather than scaling one JVM's heap indefinitely.
 
-### 9.2. Khi nào tăng Gradle heap hữu ích?
+### 9.2. When is increasing Gradle heap helpful?
 
-- Nhiều projects/plugins và configuration model lớn.
-- Heap của Gradle daemon gần max trong nhiều lần GC.
-- OOM thực sự phát sinh trong Gradle Daemon.
-- Build có tasks/build logic nặng chạy trong daemon JVM.
+- Many projects/plugins and a large configuration model.
+- Gradle daemon heap stays near max across repeated GC cycles.
+- OOM actually originates inside the Gradle Daemon.
+- The build runs heavy tasks/build logic inside the daemon JVM.
 
-### 9.3. Khi nào tăng heap không giúp?
+### 9.3. When does increasing heap NOT help?
 
-- Dependency downloads/network latency là bottleneck.
-- Java Test JVM lỗi OOM.
-- Kotlin compiler daemon riêng thiếu memory.
-- OS/container OOM kill vì **tổng RSS**.
-- Gradle task inputs bị invalidated khiến compilation chạy lại.
-- Build configuration chậm do eager plugin logic.
-- Disk I/O hoặc CPU saturation.
-- Có nhiều daemon PID do JDK/Gradle versions khác nhau.
+- Dependency downloads/network latency are the bottleneck.
+- A Java Test JVM is throwing OOM.
+- The separate Kotlin compiler daemon lacks memory.
+- OS/container OOM kill caused by **total RSS**.
+- Gradle task inputs are invalidated, forcing repeated compilation.
+- Build configuration is slow due to eager plugin logic.
+- Disk I/O or CPU saturation.
+- Multiple daemon PIDs exist due to differing JDK/Gradle versions.
 
-## 10. Project Java 17 runnable: so Gradle Daemon với app JVM
+## 10. Runnable Java 17 Project: Comparing Gradle Daemon vs. App JVM
 
-Bài lab tạo hai phép đo độc lập:
+This lab sets up two independent measurements:
 
-- Typed Gradle task `inspectGradleJvm` chạy trong JVM thực thi build, in Gradle process PID/JDK/heap.
-- Java 17 program `demo.daemon.ProbeMain` chạy qua `application.run` trong JVM riêng, in application PID/JDK/heap.
-- Thay `org.gradle.jvmargs` để thấy daemon mới, trong khi `run.maxHeapSize` không đổi.
+- A typed Gradle task `inspectGradleJvm` running inside the build execution JVM, printing Gradle process PID/JDK/heap.
+- A Java 17 program `demo.daemon.ProbeMain` run via `application.run` in a separate JVM, printing application PID/JDK/heap.
+- Changing `org.gradle.jvmargs` to observe a new daemon while `run.maxHeapSize` stays unchanged.
 
-### 10.1. Thư mục đầy đủ
+### 10.1. Complete directory layout
 
 ~~~text
 daemon-memory-lab/
@@ -628,7 +628,7 @@ daemon-memory-lab/
 └── src/main/java/demo/daemon/ProbeMain.java
 ~~~
 
-Không cần external dependencies; core `application` plugin đủ. Dùng JDK17 và Gradle version tương thích. Với project mới chưa có Wrapper, ví dụ dùng `gradle` đã cài trên PATH.
+No external dependencies are needed; the core `application` plugin suffices. Use JDK 17 and a compatible Gradle version. For a brand-new project without a Wrapper yet, the example invokes `gradle` installed on PATH.
 
 ### 10.2. settings.gradle.kts
 
@@ -643,9 +643,9 @@ org.gradle.daemon=true
 org.gradle.jvmargs=-Xmx768m -XX:MaxMetaspaceSize=384m -Dfile.encoding=UTF-8
 ~~~
 
-Đây là heap ceiling **Gradle build JVM** 768 MiB, chưa phải heap của application JVM.
+This sets a 768 MiB heap ceiling for the **Gradle build JVM**, not the application JVM.
 
-### 10.4. build.gradle.kts hoàn chỉnh
+### 10.4. Complete build.gradle.kts
 
 ~~~kotlin
 import org.gradle.api.DefaultTask
@@ -700,15 +700,15 @@ tasks.named<JavaExec>("run") {
 }
 ~~~
 
-**Tại sao code đúng phạm vi:**
+**Why this code is properly scoped:**
 
-- `inspectGradleJvm` có `@TaskAction`; nó chạy trong **JVM chứa Gradle task action**.
-- `run` là `JavaExec`, gọi **java launcher khác**; được chọn tường minh là JDK17.
-- `options.release.set(17)` bảo đảm source/API target Java17.
-- `ProcessHandle.current().pid()` trả PID thật, không phải hằng.
-- `Runtime.maxMemory()` đo **Java heap maximum**, không đo toàn bộ RSS.
-- `maxHeapSize="256m"` chỉ áp dụng cho `run` JVM.
-- Task `inspectGradleJvm` không khai output, nên không cần kỳ vọng `UP-TO-DATE`/`FROM-CACHE`; nó luôn có hành động kiểm tra khi được chạy.
+- `inspectGradleJvm` has `@TaskAction`; it runs in **the JVM executing the Gradle task action**.
+- `run` is a `JavaExec` task invoking a **different java launcher**, explicitly configured to JDK 17.
+- `options.release.set(17)` guarantees Java 17 source/API targeting.
+- `ProcessHandle.current().pid()` returns the real PID, not a constant.
+- `Runtime.maxMemory()` measures **Java heap maximum**, not total RSS.
+- `maxHeapSize="256m"` applies only to the `run` JVM.
+- `inspectGradleJvm` declares no outputs, so do not expect `UP-TO-DATE`/`FROM-CACHE`; it always runs its inspection action when invoked.
 
 ### 10.5. src/main/java/demo/daemon/ProbeMain.java
 
@@ -742,31 +742,31 @@ public final class ProbeMain {
 }
 ~~~
 
-Code dùng Java 17 APIs và chỉ standard library. Nó chủ động fail nếu `probe.role` chưa được truyền, giúp xác minh cấu hình JavaExec thật.
+The code uses Java 17 APIs and only the standard library. It intentionally fails if `probe.role` is not passed, verifying the actual `JavaExec` configuration.
 
-### 10.6. Chạy task quan sát Gradle JVM
+### 10.6. Running the Gradle JVM inspection task
 
-Từ thư mục cha của project:
+From the parent directory of the project:
 
 ~~~bash
 gradle -p daemon-memory-lab inspectGradleJvm --quiet
 ~~~
 
-Dòng stdout **chính xác, ổn định**:
+**Exact, stable stdout line:**
 
 ~~~text
 GRADLE_INSPECTION=OK
 ~~~
 
-Ngoài dòng đó, task còn in `GRADLE_PID=...`, `GRADLE_JAVA_FEATURE=...` và `GRADLE_HEAP_MAX_MIB=...` với **giá trị động** từ machine/JVM. Không thể hard-code PID/heap/Daemon Java version vào expected output vì phụ thuộc runtime.
+In addition to that line, the task prints `GRADLE_PID=...`, `GRADLE_JAVA_FEATURE=...`, and `GRADLE_HEAP_MAX_MIB=...` with **dynamic values** from the machine/JVM. PID/heap/Daemon Java version cannot be hard-coded into expected output because they depend on runtime.
 
-### 10.7. Chạy application JVM
+### 10.7. Running the application JVM
 
 ~~~bash
 gradle -p daemon-memory-lab run --quiet
 ~~~
 
-**Ba dòng đầu** của stdout Java program, khi dùng đúng Java17 launcher, là:
+**The first three lines** of stdout from the Java program, when using the Java 17 launcher, are:
 
 ~~~text
 APP_PROBE=OK
@@ -774,51 +774,51 @@ APP_ROLE=application
 APP_JAVA_FEATURE=17
 ~~~
 
-Program còn in `APP_PID=...` và `APP_HEAP_MAX_MIB=...`; hai con số không cố định. Application heap được giới hạn khoảng 256 MiB; build daemon `-Xmx768m`. Đây là phép chứng minh **hai JVM/process heaps khác nhau**.
+The program also prints `APP_PID=...` and `APP_HEAP_MAX_MIB=...`; those two numbers are not fixed. The application heap is capped around 256 MiB, while the build daemon uses `-Xmx768m`. This demonstrates **two distinct JVM/process heaps**.
 
-### 10.8. Thử reuse Daemon PID
+### 10.8. Testing Daemon PID reuse
 
-Chạy hai lần:
+Run twice:
 
 ~~~bash
 gradle -p daemon-memory-lab inspectGradleJvm --quiet
 gradle -p daemon-memory-lab inspectGradleJvm --quiet
 ~~~
 
-Nếu daemon vẫn IDLE, Gradle/JDK/flags không đổi và không có process restart, hai lần thường in **cùng GRADLE_PID**. Nếu khác, đọc `--status` và daemon logs; PID không có guarantee tuyệt đối.
+If the daemon stays `IDLE`, Gradle/JDK/flags do not change, and no process restart occurs, both runs usually print **the same GRADLE_PID**. If they differ, check `--status` and daemon logs; PID stability is not an absolute guarantee.
 
-### 10.9. Đổi daemon heap
+### 10.9. Changing the daemon heap
 
-Chỉ sửa trong `gradle.properties` thành:
+Change only `gradle.properties` to:
 
 ~~~properties
 org.gradle.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=384m -Dfile.encoding=UTF-8
 ~~~
 
-Rồi chạy:
+Then run:
 
 ~~~bash
 gradle -p daemon-memory-lab inspectGradleJvm --quiet
 gradle --status
 ~~~
 
-Gradle thường tạo daemon **mới** phù hợp `-Xmx1536m` thay vì nâng heap của daemon cũ. Build PID và measured max heap có thể khác. Cấu hình `run.maxHeapSize=256m` vẫn giữ nguyên; **ứng dụng không tự lên 1536 MiB**.
+Gradle typically spawns a **new** daemon matching `-Xmx1536m` instead of resizing the old daemon's heap. The build PID and measured max heap will differ. The `run.maxHeapSize=256m` setting remains unchanged; **the application does not automatically scale up to 1536 MiB**.
 
-### 10.10. Quan sát single-use daemon
+### 10.10. Observing a single-use daemon
 
 ~~~bash
 gradle -p daemon-memory-lab inspectGradleJvm --no-daemon --info
 ~~~
 
-Nếu Gradle cần JVM settings khác client, log có thể nói về **single-use daemon**. Nó chạy một build rồi dừng; không phải daemon được reuse xuyên các invocations.
+If Gradle requires different JVM settings than the client, the log may mention a **single-use daemon**. It runs a single build and exits; it is not a daemon reused across invocations.
 
-## 11. Kiểm Java 17 độc lập bằng javac/java
+## 11. Verifying Java 17 Independently with javac/java
 
-Để xác minh Java source mà **không chạy Gradle**, dùng JDK17.
+To verify the Java source **without running Gradle**, use JDK 17.
 
 ### 11.1. Linux/macOS
 
-Đứng trong `daemon-memory-lab`:
+From inside `daemon-memory-lab`:
 
 ~~~bash
 mkdir -p out
@@ -834,7 +834,7 @@ javac --release 17 -d out src\main\java\demo\daemon\ProbeMain.java
 java -Xmx256m -Dprobe.role=application -cp out demo.daemon.ProbeMain
 ~~~
 
-Với **Java17 runtime**, ba dòng đầu:
+With a **Java 17 runtime**, the first three lines are:
 
 ~~~text
 APP_PROBE=OK
@@ -842,9 +842,9 @@ APP_ROLE=application
 APP_JAVA_FEATURE=17
 ~~~
 
-PID và heap cuối vẫn thay đổi. Nếu PATH trỏ runtime Java21, dòng Java feature phản ánh 21 dù bytecode được compile với `--release17`. Các lệnh độc lập này **không chứng minh daemon reuse**; phải chạy Gradle `inspectGradleJvm` để đo Gradle build process.
+The trailing PID and heap still vary. If PATH points to a Java 21 runtime, the Java feature line reflects 21 even though bytecode was compiled with `--release 17`. These standalone commands **do not verify daemon reuse**; you must run Gradle `inspectGradleJvm` to measure the Gradle build process.
 
-### 11.3. Khi repo đã có Gradle Wrapper
+### 11.3. When the repository already has a Gradle Wrapper
 
 Linux/macOS:
 
@@ -862,23 +862,23 @@ gradlew.bat inspectGradleJvm --quiet
 gradlew.bat run --quiet
 ~~~
 
-Nếu project mới chưa có `gradlew`, không chạy Wrapper command rồi kết luận Daemon lỗi. Có thể dùng Gradle cài sẵn để tạo Wrapper và commit cấu trúc Wrapper đầy đủ theo team policy.
+If a brand-new project does not yet have `gradlew`, do not run a Wrapper command and conclude the Daemon is broken. You can use an installed Gradle to generate the Wrapper and commit the complete Wrapper structure per team policy.
 
-## 12. Benchmark cold vs warm builds
+## 12. Benchmarking Cold vs. Warm Builds
 
-### 12.1. Ba trường hợp cần đo
+### 12.1. Three cases to measure
 
-| Chế độ | Tình trạng đầu | Thông tin thu được |
+| Mode | Initial state | Information gained |
 | --- | --- | --- |
-| Cold daemon | Không có daemon phù hợp | JVM startup + warm-up cost |
-| Warm daemon | Có daemon IDLE compatible | Trải nghiệm build lặp lại |
-| No-daemon | Không reuse giữa invocations | Chi phí không duy trì JVM lâu sống |
+| Cold daemon | No compatible daemon running | JVM startup + warm-up cost |
+| Warm daemon | Compatible `IDLE` daemon available | Repeated build experience |
+| No-daemon | No reuse across invocations | Cost without keeping a long-lived JVM |
 
-Một benchmark chỉ gọi `gradle build` đúng một lần không có ý nghĩa để đánh giá lợi ích JVM reuse trên developer workflow.
+A benchmark that runs `gradle build` only once cannot evaluate the benefit of JVM reuse in a developer workflow.
 
-### 12.2. Chạy thử
+### 12.2. Running a test
 
-Với Wrapper:
+With the Wrapper:
 
 ~~~bash
 ./gradlew --stop
@@ -888,55 +888,55 @@ Với Wrapper:
 ./gradlew help --info
 ~~~
 
-Lệnh đầu tạo điều kiện cold-daemon cho Gradle version tương ứng; các invocation sau thường warm. Nhưng lần đầu còn có plugin caches, JIT, filesystem/OS caches khác, nên **không quy toàn bộ chênh lệch thời gian cho Daemon**.
+The first command creates a cold-daemon condition for that Gradle version; subsequent invocations are typically warm. However, the first run also involves plugin caches, JIT, and OS filesystem caches, so **do not attribute the entire time difference solely to the Daemon**.
 
-### 12.3. Profile task timing
+### 12.3. Profiling task timing
 
 ~~~bash
 ./gradlew assemble --profile
 ~~~
 
-Gradle tạo profiling report dưới build reports/profile theo Gradle version. Với tổ chức cho phép dùng Build Scan:
+Gradle writes a profiling report under `build/reports/profile` depending on the Gradle version. Where organizational policy permits Build Scan:
 
 ~~~bash
 ./gradlew assemble --scan
 ~~~
 
-Scan giúp xem execution/configuration/cache diagnostics, nhưng có thể truyền metadata/source paths lên dịch vụ ngoài; phải xem security policy và quyền chia sẻ trước khi dùng.
+Scan shows execution/configuration/cache diagnostics, though it can transmit metadata/source paths to an external service; check security policy and sharing permissions before using it.
 
-### 12.4. Cách benchmark ít sai lệch
+### 12.4. How to benchmark with minimal bias
 
-1. Dùng cùng Gradle Wrapper và JDK.
-2. Pin JVM flags, number of workers và test forks.
-3. Dùng cùng source inputs/dependencies.
-4. Tách cold vs warm Daemon iterations.
-5. Ghi Configuration Cache/Build Cache state.
-6. Ghi task outcomes (`UP-TO-DATE`/`FROM-CACHE`/executed).
-7. Lấy nhiều mẫu, xem median/trend thay vì một thời điểm.
-8. Đo peak RSS/GC vì build nhanh nhưng OOM không phải cải thiện.
-9. Không gọi `--stop` giữa các vòng đo warm.
-10. So trên cùng CPU/RAM/CI resource quotas.
+1. Use the same Gradle Wrapper and JDK.
+2. Pin JVM flags, worker counts, and test forks.
+3. Keep source inputs and dependencies identical.
+4. Separate cold vs. warm Daemon iterations.
+5. Record Configuration Cache / Build Cache states.
+6. Record task outcomes (`UP-TO-DATE`/`FROM-CACHE`/executed).
+7. Take multiple samples and inspect median/trend rather than a single run.
+8. Measure peak RSS/GC, since a fast build that OOMs is not an improvement.
+9. Do not run `--stop` between warm measurement iterations.
+10. Compare under identical CPU/RAM/CI resource quotas.
 
-## 13. Daemon, Build Cache và Configuration Cache khác nhau
+## 13. Daemon, Build Cache, and Configuration Cache Are Different
 
-| Công nghệ | Dữ liệu được reuse | Có cần cùng PID không? |
+| Technology | Data reused | Requires same PID? |
 | --- | --- | --- |
-| Daemon | JVM/classes/JIT/in-memory state | Thường cần reuse process |
-| Configuration Cache | Kết quả configuration/task graph | Không |
-| Build Cache | Task outputs theo keys | Không |
-| Dependency Cache | Downloaded libraries/metadata | Không |
-| Incremental compilation | Chỉ compile phần affected | Không nhất thiết |
+| Daemon | JVM/classes/JIT/in-memory state | Usually requires process reuse |
+| Configuration Cache | Configuration results / task graph | No |
+| Build Cache | Task outputs by cache keys | No |
+| Dependency Cache | Downloaded libraries/metadata | No |
+| Incremental compilation | Compiles only affected parts | Not necessarily |
 
-Ví dụ:
+Example:
 
 ~~~bash
 gradle test --configuration-cache
 gradle test --configuration-cache
 ~~~
 
-Lần sau có thể reuse configuration khi inputs/compatibility cho phép, **ngay cả khi daemon đã restart** vì snapshot nằm trong cache. Ngược lại, daemon warm không bảo đảm task graph được reuse nếu Configuration Cache tắt.
+The second run can reuse configuration when inputs/compatibility allow, **even if the daemon restarted**, because the snapshot is stored in the cache. Conversely, a warm daemon does not guarantee task-graph reuse if the Configuration Cache is off.
 
-### 13.1. Các Gradle properties không thể thay thế nhau
+### 13.1. These Gradle properties are not interchangeable
 
 ~~~properties
 org.gradle.daemon=true
@@ -946,30 +946,30 @@ org.gradle.parallel=true
 org.gradle.workers.max=4
 ~~~
 
-Đây là năm controls khác nhau:
+These are five distinct controls:
 
-- `daemon` quyết định process reuse.
-- `caching` quyết định task output cache.
-- `configuration-cache` lưu configuration/task graph.
-- `parallel` cho phép parallel project tasks.
-- `workers.max` giới hạn Gradle workers.
+- `daemon` governs process reuse.
+- `caching` governs task output caching.
+- `configuration-cache` stores configuration/task graphs.
+- `parallel` enables parallel project task execution.
+- `workers.max` caps Gradle workers.
 
-Không bật tất cả bừa bãi rồi quy một lần speedup hoặc OOM cho `org.gradle.daemon`.
+Do not flip all of them on indiscriminately and attribute a speedup or OOM to `org.gradle.daemon`.
 
-### 13.2. Up-to-date không phải From-cache
+### 13.2. Up-to-date is not From-cache
 
 ~~~text
 > Task :compileJava UP-TO-DATE
 > Task :resources FROM-CACHE
 ~~~
 
-Đây là các outcome **minh họa**. Up-to-date thường dựa local input/output history; From-cache là lấy output từ Build Cache. Cả hai độc lập với việc daemon PID đã reuse.
+These are **illustrative** outcomes. `UP-TO-DATE` relies on local input/output history; `FROM-CACHE` restores outputs from the Build Cache. Both are independent of whether the daemon PID was reused.
 
-## 14. Cấu hình bộ nhớ Test, compiler và JavaExec tách khỏi daemon
+## 14. Configuring Test, Compiler, and JavaExec Memory Separately from the Daemon
 
 ### 14.1. Test heap
 
-Một cấu hình mặc định thận trọng cho các tests nhỏ:
+A conservative default for small tests:
 
 ~~~kotlin
 import org.gradle.api.tasks.testing.Test
@@ -980,7 +980,7 @@ tasks.withType<Test>().configureEach {
 }
 ~~~
 
-Nếu test suite lớn và host có RAM:
+If the test suite is large and the host has RAM:
 
 ~~~kotlin
 tasks.withType<Test>().configureEach {
@@ -990,7 +990,7 @@ tasks.withType<Test>().configureEach {
 }
 ~~~
 
-`forkEvery=0` nghĩa Gradle không tự thay Test JVM sau mỗi số lượng test classes cố định; đặt `forkEvery=1` có thể gây chi phí startup lớn. Nhiều Test tasks từ các modules khác nhau vẫn có thể chạy song song.
+`forkEvery=0` means Gradle does not replace the Test JVM after a fixed number of test classes; setting `forkEvery=1` can incur high startup overhead. Multiple `Test` tasks from different modules can still run in parallel.
 
 ### 14.2. Parallel workers
 
@@ -999,17 +999,17 @@ org.gradle.parallel=true
 org.gradle.workers.max=2
 ~~~
 
-Kết hợp Test forks để giảm memory spike, nhưng chỉ nên commit khi benchmark chứng minh phù hợp. Có thể override theo CLI:
+Combine with Test forks to curb memory spikes, but only commit after benchmarks prove it fits. You can override via CLI:
 
 ~~~bash
 gradle build --max-workers=2
 ~~~
 
-Parallelism không mặc nhiên nhanh hơn nếu RAM ít hoặc workload tranh cùng filesystem/database.
+Parallelism is not automatically faster if RAM is scarce or workloads contend over the same filesystem/database.
 
 ### 14.3. Compiler fork
 
-Nếu JavaCompile worker thực sự cần heap riêng:
+If `JavaCompile` workers genuinely need a separate heap:
 
 ~~~kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -1018,19 +1018,19 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Đây là fragment mở rộng cần import `JavaCompile` và Java plugin. Forking mọi task có thể tăng startup/RSS; đừng áp chỉ vì Gradle Daemon đã có heap lớn.
+This is an extension snippet requiring the `JavaCompile` import and Java plugin. Forking every task can increase startup/RSS; do not enable it merely because the Gradle Daemon already has a large heap.
 
 ### 14.4. Kotlin daemon inheritance
 
-Kotlin Gradle Plugin có compiler daemon và memory setting riêng:
+The Kotlin Gradle Plugin runs a compiler daemon with its own memory setting:
 
 ~~~properties
 kotlin.daemon.jvmargs=-Xmx1500m -Xms256m
 ~~~
 
-Kotlin docs cho biết một số JVM args của Gradle daemon được kế thừa khi Kotlin daemon chưa override, ví dụ heap maximum. Vì vậy tăng `org.gradle.jvmargs` đôi khi làm **tổng potential heap** tăng cả ở compiler daemon. Kiểm process list/GC khi build Kotlin, không tự áp property Kotlin cho Java-only demo.
+Kotlin docs note that certain Gradle daemon JVM args are inherited when the Kotlin daemon does not override them, such as maximum heap. Thus raising `org.gradle.jvmargs` can sometimes raise **total potential heap** in the compiler daemon as well. Inspect process lists/GC when building Kotlin, and do not copy Kotlin properties into a Java-only demo.
 
-## 15. Chẩn đoán OOM: heap, Metaspace và OS kill
+## 15. Diagnosing OOM: Heap, Metaspace, and OS Kills
 
 ### 15.1. Java heap space
 
@@ -1038,9 +1038,9 @@ Kotlin docs cho biết một số JVM args của Gradle daemon được kế th�
 java.lang.OutOfMemoryError: Java heap space
 ~~~
 
-Có thể xảy ra trong Gradle Daemon, Test JVM, Kotlin daemon, forked javac hoặc application process. Cần xác định **task, PID và JVM flags** trước khi đổi setting.
+Can happen inside the Gradle Daemon, Test JVM, Kotlin daemon, forked `javac`, or application process. Determine the **task, PID, and JVM flags** before changing settings.
 
-Nếu stacktrace thuộc Test task/worker, tăng daemon heap không trực tiếp chữa. Nếu daemon chính bị thiếu heap, xét `org.gradle.jvmargs` và root cause của build scripts/plugins.
+If the stack trace comes from a `Test` task/worker, raising the daemon heap will not fix it directly. If the main daemon is out of heap, inspect `org.gradle.jvmargs` and the root cause in build scripts/plugins.
 
 ### 15.2. Metaspace
 
@@ -1048,79 +1048,79 @@ Nếu stacktrace thuộc Test task/worker, tăng daemon heap không trực tiế
 java.lang.OutOfMemoryError: Metaspace
 ~~~
 
-có thể do quá nhiều classes/classloaders hoặc Metaspace ceiling thấp. Tăng `-Xmx` (heap) không trực tiếp giải quyết native metadata limit. Kiểm `-XX:MaxMetaspaceSize`, classloader references và plugin lifecycle.
+can stem from too many classes/classloaders or a low Metaspace ceiling. Raising `-Xmx` (heap) does not directly raise the native metadata limit. Check `-XX:MaxMetaspaceSize`, classloader references, and plugin lifecycles.
 
-### 15.3. OOMKilled, exit 137 và Daemon disappeared
+### 15.3. OOMKilled, exit 137, and Daemon disappeared
 
 ~~~text
 Gradle build daemon disappeared unexpectedly
 ~~~
 
-không chứng minh lỗi heap thiếu. OS/container có thể kill JVM khi **tổng RSS vượt cgroup limit**, không nhất thiết JVM có thời gian ném `Java heap space`.
+does not prove heap was too small. The OS/container may have killed the JVM when **total RSS exceeded the cgroup limit**, without giving the JVM a chance to throw `Java heap space`.
 
-Kiểm:
+Check:
 
-- Daemon `out.log` và JVM crash logs `hs_err_pid...`.
-- CI job/container status `OOMKilled`, SIGKILL/exit137.
-- Host memory pressure, swap, cgroup metrics.
-- Số Test/Kotlin/compiler/Gradle worker JVMs chạy song song.
-- Gradle/JDK compatibility hoặc local daemon socket/permissions issues.
-- Heap/Metaspace/native memory và GC metrics.
+- Daemon `out.log` and JVM crash logs (`hs_err_pid...`).
+- CI job/container status (`OOMKilled`, `SIGKILL`/exit 137).
+- Host memory pressure, swap, and cgroup metrics.
+- Number of Test/Kotlin/compiler/Gradle worker JVMs running concurrently.
+- Gradle/JDK compatibility or local daemon socket/permission issues.
+- Heap/Metaspace/native memory and GC metrics.
 
-**Cảnh báo:** với container 4 GiB, đặt Daemon `-Xmx4g` rồi chạy thêm Test forks thường gây áp lực lớn. Tăng heap có thể khiến OS kill sớm hơn.
+**Warning:** in a 4 GiB container, setting Daemon `-Xmx4g` and also running Test forks creates severe pressure. Raising heap can make the OS kill the process sooner.
 
 ### 15.4. GC overhead
 
-Nếu build chậm do GC pauses, có thể thử:
+If a build slows down due to GC pauses, try:
 
-- Đo heap used/max, allocation rate, GC count/time.
-- Tăng daemon heap vừa phải nếu đúng process bị pressure.
-- Giảm object churn do build script/plugin.
-- Giảm parallelism nếu CPU/RAM bị tranh chấp.
-- Xem classloader/heap leaks nếu live objects tăng qua nhiều builds.
+- Measuring heap used/max, allocation rate, and GC count/time.
+- Moderately raising heap for the specific process under pressure.
+- Reducing object churn in build scripts/plugins.
+- Reducing parallelism if CPU/RAM are contended.
+- Checking for classloader/heap leaks if live objects grow across builds.
 
-Không thay bộ thu gom rác liên tục nếu không có metrics, vì JVM defaults có thể đã phù hợp.
+Do not swap garbage collectors endlessly without metrics, as JVM defaults may already be appropriate.
 
-### 15.5. GC logs và heap dump phải bảo mật
+### 15.5. Keep GC logs and heap dumps secure
 
-Một JDK17 JVM option chẩn đoán:
+A diagnostic JDK 17 JVM option:
 
 ~~~properties
 org.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=512m -Xlog:gc*:file=gradle-gc.log:time,uptime,level,tags
 ~~~
 
-Đây **chỉ là snippet khi troubleshooting**. File log phải có vị trí ghi được; nhiều daemon có thể cùng tên log file và tạo xung đột. Xem docs JDK tương ứng. Heap dump/logs có thể chứa dữ liệu nhạy cảm của build; lưu trữ và chia sẻ có kiểm soát.
+This is **only a troubleshooting snippet**. The log file needs a writable location; multiple daemons writing to the same log filename can conflict. Consult the corresponding JDK docs. Heap dumps/logs can contain sensitive build data; store and share them under controlled access.
 
-## 16. Khi nào nên stop Daemon để sửa lỗi?
+## 16. When Should You Stop the Daemon to Troubleshoot?
 
-Dùng `gradle --stop` có ý nghĩa khi:
+Running `gradle --stop` makes sense when:
 
-- Thử thay JVM/JDK/heap settings và muốn dọn daemon cũ.
-- Nghi daemon state/classloader leak, cần kiểm xem restart có tạm hết lỗi.
-- Daemon connection/registry lỗi và logs hướng tới restart.
-- Debug cần một JVM mới sạch.
-- Điều tra Gradle upgrade giữa versions.
+- Testing changes to JVM/JDK/heap settings and clearing old daemons.
+- Suspecting daemon state/classloader leaks and checking if a restart temporarily clears the error.
+- Daemon connection/registry errors point toward a restart.
+- Debugging requires a clean JVM.
+- Investigating a Gradle upgrade across versions.
 
-Không nên:
+Do NOT:
 
-- Stop mỗi lần hoàn tất `gradle test`.
-- Stop để “xóa Build Cache”.
-- Stop vì task có outcome `UP-TO-DATE`.
-- Stop chỉ vì phát hiện nhiều PIDs nhưng chưa xác định versions/flags.
-- Lạm dụng stop như giải pháp vĩnh viễn cho memory leak.
+- Stop after every `gradle test`.
+- Stop to “clear the Build Cache”.
+- Stop just because a task reported `UP-TO-DATE`.
+- Stop simply upon seeing multiple PIDs without checking versions/flags.
+- Abuse `--stop` as a permanent workaround for a memory leak.
 
-Nếu daemon stop rồi mọi thứ tạm ổn nhưng sau N builds lại lỗi, hãy thu heap/GC logs và tìm root cause.
+If stopping the daemon fixes things temporarily only for the error to return after N builds, capture heap/GC logs and locate the root cause.
 
-## 17. Groovy DSL tương đương
+## 17. Groovy DSL Equivalent
 
-`gradle.properties` không phụ thuộc DSL:
+`gradle.properties` is DSL-independent:
 
 ~~~properties
 org.gradle.daemon=true
 org.gradle.jvmargs=-Xmx768m -XX:MaxMetaspaceSize=384m -Dfile.encoding=UTF-8
 ~~~
 
-Phần ứng dụng của lab có thể viết bằng `build.gradle` Groovy:
+The application portion of the lab can be written in Groovy `build.gradle`:
 
 ~~~groovy
 plugins {
@@ -1151,169 +1151,169 @@ tasks.named('run', JavaExec) {
 }
 ~~~
 
-Và `settings.gradle`:
+And `settings.gradle`:
 
 ~~~groovy
 rootProject.name = 'daemon-memory-lab'
 ~~~
 
-Đây là **phương án thay thế cấu hình application** của Kotlin DSL lab, chưa bao gồm typed `inspectGradleJvm` task. Giữ nguyên `ProbeMain.java`; khi muốn đo daemon có thể dùng `--status`/`jps`/`jcmd` hoặc viết task type Groovy/Java riêng. Không ghép `build.gradle` và `build.gradle.kts` như hai cấu hình cạnh tranh trong cùng demo.
+This is an **alternative configuration for the application part** of the Kotlin DSL lab, excluding the typed `inspectGradleJvm` task. Keep `ProbeMain.java` intact; to inspect the daemon you can use `--status`/`jps`/`jcmd` or write a dedicated Groovy/Java task class. Do not place both `build.gradle` and `build.gradle.kts` as competing scripts in the same demo.
 
-## 18. Troubleshooting theo triệu chứng
+## 18. Symptom-Based Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Lần đầu chậm, lần sau nhanh | JVM warm-up, cache, tasks up-to-date | PID, task outcomes, profile |
-| Luôn "Starting a Gradle Daemon" | JVM args/JDK/version đổi, daemon tự dừng | `--status`, logs, gradle.properties |
-| IDE khác terminal PID | Gradle JVM/Wrapper criteria khác | IDE settings, `JAVA_HOME`, version |
-| Nhiều Daemon processes | Multiple versions/JVM args, concurrent builds | `jps`, process flags |
-| `--no-daemon` vẫn fork JVM | Single-use daemon để honor JVM flags | `--info` |
-| Daemon heap OOM | Heap quá thấp/leak trong build logic | daemon log/GC/jcmd |
-| Test OOM | Test worker heap quá thấp | Test.maxHeapSize, test process logs |
-| Kotlin OOM | Kotlin daemon memory/strategy | kotlin.daemon.jvmargs, KGP logs |
+| First run slow, next run fast | JVM warm-up, caches, up-to-date tasks | PID, task outcomes, profile |
+| Always prints "Starting a Gradle Daemon" | JVM args/JDK/version changed, daemon stopped | `--status`, logs, `gradle.properties` |
+| IDE and terminal show different PIDs | Different Gradle JVM/Wrapper criteria | IDE settings, `JAVA_HOME`, version |
+| Multiple Daemon processes | Multiple versions/JVM args, concurrent builds | `jps`, process flags |
+| `--no-daemon` still forks a JVM | Single-use daemon to honor JVM flags | `--info` |
+| Daemon heap OOM | Heap too low / leak in build logic | daemon log/GC/`jcmd` |
+| Test OOM | Test worker heap too low | `Test.maxHeapSize`, test process logs |
+| Kotlin OOM | Kotlin daemon memory/strategy | `kotlin.daemon.jvmargs`, KGP logs |
 | JVM `Metaspace` OOM | Class metadata/classloader pressure | Metaspace settings/heap diagnostics |
-| Container OOMKilled | Tổng RSS của nhiều JVM vượt limit | Container metrics, worker limits |
-| Daemon disappeared | JVM crash/OS kill/connection issue | daemon log, hs_err, OS/CI events |
-| Build chậm dù heap lớn | CPU/I/O/configuration/dependency bottleneck | `--profile`, scan, task outcomes |
-| Gradle fail khi chọn JDK | Unsupported Gradle runtime/toolchain resolution | compatibility matrix, `--version` |
-| `updateDaemonJvm` fail | Chưa có toolchain resolver/URLs | daemon JVM docs và settings |
-| Có warm daemon nhưng không FROM-CACHE | Hai loại cache khác nhau | Build Cache settings, task keys |
+| Container `OOMKilled` | Total RSS across JVMs exceeded limit | Container metrics, worker limits |
+| Daemon disappeared | JVM crash/OS kill/connection issue | daemon log, `hs_err`, OS/CI events |
+| Build slow despite huge heap | CPU/I/O/configuration/dependency bottleneck | `--profile`, scan, task outcomes |
+| Gradle fails choosing JDK | Unsupported Gradle runtime/toolchain resolution | compatibility matrix, `--version` |
+| `updateDaemonJvm` fails | Missing toolchain resolver/URLs | daemon JVM docs and settings |
+| Warm daemon present but no `FROM-CACHE` | Two separate caching mechanisms | Build Cache settings, task keys |
 
-### 18.1. Không xóa ~/.gradle tùy tiện
+### 18.1. Do not delete ~/.gradle indiscriminately
 
-Xóa user-home caches/distributions có thể khiến plugin/dependency downloads tốn nhiều thời gian, không sửa JVM flags hoặc plugin bug. Trước hết dùng diagnostics có phạm vi hẹp; xóa dữ liệu chỉ khi có bằng chứng corruption và đã cân nhắc hậu quả.
+Deleting user-home caches/distributions causes expensive plugin/dependency re-downloads and does not fix JVM flags or plugin bugs. Run targeted diagnostics first; delete data only with evidence of corruption and full awareness of the consequences.
 
-### 18.2. Không áp memory rule toàn máy
+### 18.2. Do not apply machine-wide kill rules
 
-Một daemon Gradle 9.x/JDK21 của IDE và daemon Gradle 8.x/JDK17 của CLI có thể cùng tồn tại hợp lệ. Không dùng kill-all Java processes nếu nó cũng giết application servers, IDE hoặc test services.
+An IDE's Gradle 9.x/JDK 21 daemon and a CLI's Gradle 8.x/JDK 17 daemon can legitimately coexist. Never run a blanket kill-all on Java processes if it will terminate application servers, IDEs, or test services.
 
-## 19. Hai mươi bài tập có đáp án
+## 19. Twenty Exercises with Answers
 
-### Bài 1. Vì sao Daemon tăng tốc build lặp lại?
+### Exercise 1. Why does the Daemon speed up repeated builds?
 
-**Đáp án:** Reuse JVM/loaded classes/JIT/in-memory state, tránh startup overhead.
+**Answer:** Reuses the JVM, loaded classes, JIT optimizations, and in-memory state, avoiding startup overhead.
 
-### Bài 2. Daemon bật mặc định hay chưa?
+### Exercise 2. Is the Daemon enabled by default?
 
-**Đáp án:** Bật trên Gradle hiện đại, từ Gradle 3.0.
+**Answer:** Enabled by default on modern Gradle, starting in Gradle 3.0.
 
-### Bài 3. Điều kiện reuse?
+### Exercise 3. Conditions for reuse?
 
-**Đáp án:** Cùng Gradle version, Java runtime/JVM criteria/JVM settings tương thích và daemon sẵn sàng.
+**Answer:** Same Gradle version, compatible Java runtime/JVM criteria/JVM settings, and an available `IDLE` daemon.
 
-### Bài 4. Vì sao đổi -Xmx sinh PID mới?
+### Exercise 4. Why does changing -Xmx spawn a new PID?
 
-**Đáp án:** Xmx là startup attribute; JVM cũ không thể hot-resize max heap theo requested flags.
+**Answer:** `-Xmx` is a startup attribute; an existing JVM cannot hot-resize its max heap to match newly requested flags.
 
-### Bài 5. org.gradle.jvmargs là memory của ai?
+### Exercise 5. Whose memory does org.gradle.jvmargs configure?
 
-**Đáp án:** Gradle build JVM/Daemon, không mặc định Test hoặc JavaExec.
+**Answer:** The Gradle build JVM/Daemon, not `Test` or `JavaExec` by default.
 
-### Bài 6. JAVA_OPTS và org.gradle.jvmargs?
+### Exercise 6. JAVA_OPTS vs. org.gradle.jvmargs?
 
-**Đáp án:** JAVA_OPTS thường áp client; org.gradle.jvmargs cho build JVM.
+**Answer:** `JAVA_OPTS` generally applies to the client; `org.gradle.jvmargs` applies to the build JVM.
 
-### Bài 7. Idle timeout mặc định?
+### Exercise 7. Default idle timeout?
 
-**Đáp án:** Ba giờ, tương đương 10.800.000 milliseconds theo Gradle docs hiện hành.
+**Answer:** Three hours, equal to 10,800,000 milliseconds per current Gradle docs.
 
-### Bài 8. gradle --status có liệt kê mọi Gradle versions?
+### Exercise 8. Does gradle --status list all Gradle versions?
 
-**Đáp án:** Không. Chỉ daemons của cùng Gradle version đang thực hiện command.
+**Answer:** No. Only daemons of the same Gradle version executing the command.
 
-### Bài 9. gradle --stop dừng gì?
+### Exercise 9. What does gradle --stop stop?
 
-**Đáp án:** Daemons thuộc Gradle version tương ứng, không kill mọi JVM.
+**Answer:** Daemons belonging to that Gradle version, not all JVMs on the system.
 
-### Bài 10. --no-daemon vẫn có build JVM mới?
+### Exercise 10. Can --no-daemon still launch a new build JVM?
 
-**Đáp án:** Có thể có single-use daemon khi client JVM options không phù hợp requested build JVM.
+**Answer:** Yes, it may spawn a single-use daemon when client JVM options do not match the requested build JVM.
 
-### Bài 11. Daemon JDK khác Java toolchain?
+### Exercise 11. Can the Daemon JDK differ from the Java toolchain?
 
-**Đáp án:** Được, miễn cả Gradle runtime và project tasks dùng JDK versions được hỗ trợ.
+**Answer:** Yes, provided both the Gradle runtime and project tasks use supported JDK versions.
 
-### Bài 12. Daemon JVM criteria ưu tiên gì?
+### Exercise 12. What does Daemon JVM criteria take precedence over?
 
-**Đáp án:** Khi có criteria hợp lệ, nó có precedence trước JAVA_HOME và org.gradle.java.home đối với Daemon JVM.
+**Answer:** When valid criteria exist, they take precedence over `JAVA_HOME` and `org.gradle.java.home` for the Daemon JVM.
 
-### Bài 13. Xmx2g có nghĩa RSS tối đa 2 GiB?
+### Exercise 13. Does -Xmx2g mean max RSS is 2 GiB?
 
-**Đáp án:** Không. Metaspace, Code Cache, thread/native/buffer memory ngoài Java heap.
+**Answer:** No. Metaspace, Code Cache, thread stacks, and native/buffer memory live outside the Java heap.
 
-### Bài 14. Test task OOM còn Daemon có 4 GiB?
+### Exercise 14. Test task OOMs while Daemon has 4 GiB?
 
-**Đáp án:** Kiểm Test.maxHeapSize, workers, leaks và test JVM process; Daemon Xmx không trực tiếp cấp cho test.
+**Answer:** Inspect `Test.maxHeapSize`, workers, leaks, and the test JVM process; Daemon `-Xmx` is not directly allocated to tests.
 
-### Bài 15. Hai test forks?
+### Exercise 15. Two test forks?
 
-**Đáp án:** `maxParallelForks=2` có thể chạy hai Test JVMs đồng thời trong một Test task; mỗi process có heap limit riêng.
+**Answer:** `maxParallelForks=2` can run two Test JVMs concurrently within one Test task; each process has its own heap limit.
 
-### Bài 16. Kotlin daemon memory?
+### Exercise 16. Kotlin daemon memory?
 
-**Đáp án:** `kotlin.daemon.jvmargs`, có thể kế thừa một số JVM flags của Gradle daemon khi không override.
+**Answer:** `kotlin.daemon.jvmargs`, which can inherit some JVM flags from the Gradle daemon when not overridden.
 
-### Bài 17. Lab app stdout?
+### Exercise 17. Lab app stdout?
 
-Với `gradle -p daemon-memory-lab run --quiet`, dòng đầu chính xác?
+With `gradle -p daemon-memory-lab run --quiet`, what is the exact first line?
 
-**Đáp án:**
+**Answer:**
 
 ~~~text
 APP_PROBE=OK
 ~~~
 
-### Bài 18. Hai lần inspectGradleJvm cho PID khác?
+### Exercise 18. Two runs of inspectGradleJvm show different PIDs?
 
-**Đáp án:** Kiểm Daemon stop/restart, busy, JVM args/JDK/Gradle version, monitoring hoặc IDE vs CLI environment.
+**Answer:** Check Daemon stop/restart, `BUSY` state, JVM args/JDK/Gradle version, memory monitoring, or IDE vs. CLI environment.
 
-### Bài 19. Build trong container 4 GiB có Daemon Xmx4g và Test workers?
+### Exercise 19. Build in a 4 GiB container with Daemon -Xmx4g and Test workers?
 
-**Đáp án:** Có rủi ro OOMKilled cao; hạ heap/workers hoặc tăng limit hợp lý dựa trên peak RSS.
+**Answer:** High risk of `OOMKilled`; lower heap/workers or raise container limits appropriately based on peak RSS.
 
-### Bài 20. Daemon disappeared unexpectedly có chắc heap OOM?
+### Exercise 20. Does "Daemon disappeared unexpectedly" guarantee a heap OOM?
 
-**Đáp án:** Không. Kiểm logs, JVM crash, OS/container kill, socket/network/permission và JDK compatibility.
+**Answer:** No. Inspect logs, JVM crashes, OS/container kills, socket/network/permission errors, and JDK compatibility.
 
-## 20. Checklist áp dụng thực tế
+## 20. Practical Application Checklist
 
-| Kiểm tra | Điều kiện đạt |
+| Check | Passing criterion |
 | --- | --- |
-| Gradle Wrapper | Version pin, phù hợp JDK của build engine |
-| Client JVM | JAVA_HOME/PATH/IDE launcher rõ |
-| Daemon JVM | Criteria hoặc org.gradle.java.home/Tooling API policy rõ |
-| JVM reuse | PID/--status cho thấy compatible idle daemon được reuse khi phù hợp |
-| Heap | org.gradle.jvmargs đủ cho build nhưng có headroom |
-| Non-heap | Metaspace, Code Cache/native/RSS được xét |
-| Test forks | maxHeapSize và maxParallelForks phù hợp RAM/CPU |
-| Kotlin compiler | JVM options/daemon process riêng được xét khi có KGP |
-| Java compiler | Fork options đặt đúng task nếu cần |
-| Application JVM | JavaExec/launcher/maxHeapSize không bị nhầm với Daemon |
-| Parallel | workers.max và CI job concurrency trong memory budget |
-| Idle behavior | Không stop daemon sau mỗi build; cleanup theo policy |
-| Cache | Daemon, Configuration Cache, Build Cache được đo tách biệt |
-| Benchmark | Cold/warm iterations, task outcomes, GC/peak RSS |
-| Diagnostics | Daemon logs, jps/jcmd, CI/container events khi có lỗi |
-| Security | Heap dumps/GC logs/credentials được bảo vệ |
-| Lab Java17 | inspectGradleJvm và ProbeMain chạy, PID/heap đúng phạm vi |
+| Gradle Wrapper | Version pinned, compatible with the build engine JDK |
+| Client JVM | `JAVA_HOME`/PATH/IDE launcher clearly defined |
+| Daemon JVM | Criteria or `org.gradle.java.home`/Tooling API policy clear |
+| JVM reuse | PID/`--status` shows compatible idle daemon reused where appropriate |
+| Heap | `org.gradle.jvmargs` sufficient for the build while leaving headroom |
+| Non-heap | Metaspace, Code Cache/native/RSS accounted for |
+| Test forks | `maxHeapSize` and `maxParallelForks` sized to RAM/CPU |
+| Kotlin compiler | Separate JVM options/daemon process considered when using KGP |
+| Java compiler | Fork options set on the right task only if needed |
+| Application JVM | `JavaExec`/launcher/`maxHeapSize` not confused with Daemon |
+| Parallel | `workers.max` and CI job concurrency within memory budget |
+| Idle behavior | Daemon not stopped after every build; cleaned up by policy |
+| Caches | Daemon, Configuration Cache, and Build Cache measured separately |
+| Benchmarks | Cold/warm iterations, task outcomes, GC/peak RSS tracked |
+| Diagnostics | Daemon logs, `jps`/`jcmd`, and CI/container events inspected on error |
+| Security | Heap dumps/GC logs/credentials protected |
+| Java 17 Lab | `inspectGradleJvm` and `ProbeMain` run, PID/heap properly scoped |
 
-**Kết luận:** Gradle Daemon giúp build lặp lại nhanh hơn nhờ **tái sử dụng JVM chạy Gradle** và các lợi ích JIT/in-memory state. Chỉ daemon có Gradle version, Java runtime và JVM startup settings tương thích mới được reuse. Bộ nhớ Gradle Daemon do `org.gradle.jvmargs` điều khiển, nhưng Test, JavaExec, Java compiler và Kotlin daemon có JVM/memory controls riêng. Khi tối ưu hiệu năng hoặc xử lý OOM, phải đo **đúng process, đúng task và tổng memory budget**, thay vì tự động tắt daemon hay tăng `-Xmx` ở mọi nơi.
+**Conclusion:** The Gradle Daemon speeds up repeated builds by **reusing the JVM running Gradle** along with JIT and in-memory state benefits. Only a daemon with a compatible Gradle version, Java runtime, and JVM startup settings is reused. Gradle Daemon memory is controlled by `org.gradle.jvmargs`, while `Test`, `JavaExec`, the Java compiler, and the Kotlin daemon each have separate JVM/memory controls. When optimizing performance or troubleshooting OOMs, measure **the exact process, task, and total memory budget** instead of blindly disabling the daemon or raising `-Xmx` everywhere.
 
-## 21. Tài liệu tham khảo chính thức
+## 21. Official Documentation References
 
-- [Gradle — The Gradle Daemon](https://docs.gradle.org/current/userguide/gradle_daemon.html) — lifecycle, client vs daemon, compatible JVMs, status/stop, logs, idle timeout, monitoring, criteria.
-- [Gradle — Build Environment Configuration](https://docs.gradle.org/current/userguide/build_environment.html) — `org.gradle.jvmargs`, `org.gradle.java.home`, `org.gradle.daemon` và property precedence.
+- [Gradle — The Gradle Daemon](https://docs.gradle.org/current/userguide/gradle_daemon.html) — lifecycle, client vs. daemon, compatible JVMs, status/stop, logs, idle timeout, monitoring, criteria.
+- [Gradle — Build Environment Configuration](https://docs.gradle.org/current/userguide/build_environment.html) — `org.gradle.jvmargs`, `org.gradle.java.home`, `org.gradle.daemon`, and property precedence.
 - [Gradle — Configuring Gradle](https://docs.gradle.org/current/userguide/config_gradle.html) — heap/metaspace defaults, client `JAVA_OPTS`, separate JVMs.
-- [Gradle — Improve Build Performance](https://docs.gradle.org/current/userguide/performance.html) — Daemon, heap, caches, parallel scheduling và profiling.
+- [Gradle — Improve Build Performance](https://docs.gradle.org/current/userguide/performance.html) — Daemon, heap, caches, parallel scheduling, and profiling.
 - [Gradle — Command-Line Interface](https://docs.gradle.org/current/userguide/gradle_command_line.html) — `--status`, `--stop`, `--no-daemon`, `--max-workers`, `--profile`, `--scan`.
-- [Gradle — Toolchains](https://docs.gradle.org/current/userguide/toolchains.html) — Java toolchains cho project, Daemon JVM criteria.
-- [Gradle — Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html) — JVM/Gradle versions được hỗ trợ.
-- [Gradle — Testing Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html) — forked Test JVMs, maxHeapSize, maxParallelForks, forkEvery.
-- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html) — JavaExec run process.
-- [Gradle — JavaExec DSL](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.JavaExec.html) — maxHeapSize, jvmArgs, javaLauncher.
-- [Gradle — ForkOptions](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.compile.ForkOptions.html) — forked Java compiler memoryMaximumSize.
+- [Gradle — Toolchains](https://docs.gradle.org/current/userguide/toolchains.html) — project Java toolchains, Daemon JVM criteria.
+- [Gradle — Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html) — supported JVM/Gradle versions.
+- [Gradle — Testing Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html) — forked Test JVMs, `maxHeapSize`, `maxParallelForks`, `forkEvery`.
+- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html) — `JavaExec` run process.
+- [Gradle — JavaExec DSL](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.JavaExec.html) — `maxHeapSize`, `jvmArgs`, `javaLauncher`.
+- [Gradle — ForkOptions](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.compile.ForkOptions.html) — forked Java compiler `memoryMaximumSize`.
 - [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html) — configuration/task graph reuse.
 - [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html) — task output caching.
-- [Kotlin — Compilation and Caches](https://kotlinlang.org/docs/gradle-compilation-and-caches.html) — Kotlin compiler daemon JVM arguments và inheritance.
+- [Kotlin — Compilation and Caches](https://kotlinlang.org/docs/gradle-compilation-and-caches.html) — Kotlin compiler daemon JVM arguments and inheritance.
 - [Oracle Java SE 17 — jcmd](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jcmd.html) — JVM diagnostics.
 - [Oracle Java SE 17 — jps](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jps.html) — Java process list.

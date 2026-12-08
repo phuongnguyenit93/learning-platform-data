@@ -1,12 +1,12 @@
-# Thêm kiểm tra ngữ nghĩa
+# Adding Semantic Checks
 
-## 1. Thêm kiểm tra ngữ nghĩa trong một DSL project
+## 1. Adding semantic checks in a DSL project
 
-Một DSL compiler thường thực hiện nhiều bước trước khi tạo artifact hoặc thực thi chương trình: đọc source, lexer, parser, xây abstract syntax tree (AST), resolve tên, kiểm tra kiểu, kiểm tra quy tắc miền, rồi mới lowering hoặc code generation. Parser xác nhận source có cấu trúc cú pháp hợp lệ, nhưng một AST hợp lệ về cú pháp vẫn có thể chứa lỗi về ý nghĩa.
+A DSL compiler usually performs several steps before generating artifacts or executing a program: reading source, lexing, parsing, building an abstract syntax tree (AST), resolving names, type checking, checking domain rules, and only then lowering or code generation. The parser confirms the source has valid syntactic structure, yet a syntactically valid AST can still contain errors in meaning.
 
-**Kiểm tra ngữ nghĩa (semantic checking)** là quá trình xác nhận chương trình DSL tuân theo các quy tắc về tên, kiểu, phạm vi, quan hệ, trạng thái và invariant của miền. Thêm semantic checks giúp compiler phát hiện lỗi sớm, tạo diagnostic gần vị trí source và ngăn chương trình không hợp lệ đi tới runtime.
+**Semantic checking** is the process of verifying that a DSL program obeys rules on names, types, scopes, relationships, states, and domain invariants. Adding semantic checks helps the compiler catch errors early, produce diagnostics near source locations, and prevent invalid programs from reaching runtime.
 
-Ví dụ source có thể parse thành công:
+Example source that parses successfully:
 
 ~~~text
 workflow "approve-order" {
@@ -20,105 +20,105 @@ workflow "approve-order" {
 }
 ~~~
 
-Nhưng chương trình có thể có lỗi ngữ nghĩa:
+Yet the program may contain semantic errors:
 
-- order_id chưa được khai báo.
-- orders.load không tồn tại.
-- approve yêu cầu Order nhưng nhận CustomerId.
-- task approve tham chiếu order nhưng không có dependency hoặc binding hợp lệ.
-- hai task có cùng identifier trong một scope cấm trùng.
-- workflow thiếu terminal outcome bắt buộc.
+- order_id has not been declared.
+- orders.load does not exist.
+- approve expects Order but received CustomerId.
+- task approve references order without a valid dependency or binding.
+- two tasks share the same identifier within a scope that forbids duplicates.
+- workflow lacks a required terminal outcome.
 
-Parser không nhất thiết phát hiện được những lỗi này vì chúng phụ thuộc symbol table, type model hoặc quy tắc nghiệp vụ. Semantic analyzer đảm nhiệm phần đó.
+The parser cannot necessarily detect these errors because they depend on symbol tables, type models, or business rules. The semantic analyzer handles that part.
 
-## 2. Phân biệt syntax checking và semantic checking
+## 2. Distinguishing syntax checking and semantic checking
 
-Hai bước có trách nhiệm khác nhau.
+The two steps carry different responsibilities.
 
 ### 2.1. Syntax checking
 
-Parser kiểm tra token có tạo thành cấu trúc được grammar cho phép hay không. Ví dụ thiếu dấu ngoặc hoặc viết sai thứ tự keyword là syntax error.
+The parser checks whether tokens form structures permitted by the grammar. For example, a missing brace or misordered keyword is a syntax error.
 
 ### 2.2. Semantic checking
 
-Semantic analyzer kiểm tra cấu trúc đã parse có ý nghĩa trong context hiện tại hay không. Ví dụ gọi function không tồn tại hoặc truyền sai kiểu là semantic error.
+The semantic analyzer checks whether parsed structures make sense in the current context. For example, calling a non-existent function or passing the wrong type is a semantic error.
 
-### 2.3. Ví dụ
+### 2.3. Example
 
-Syntax hợp lệ:
-
-~~~text
-let total = price + tax
-~~~
-
-Semantic error nếu price là Money còn tax là Customer:
+Valid syntax:
 
 ~~~text
 let total = price + tax
 ~~~
 
-Grammar vẫn đúng, nhưng phép cộng không có ý nghĩa theo type system.
+Semantic error if price is Money and tax is Customer:
 
-### 2.4. Không đưa mọi validation vào parser
+~~~text
+let total = price + tax
+~~~
 
-Parser nên tập trung vào grammar và cấu trúc AST. Nếu parser phải tra database, resolve symbol hoặc kiểm tra policy, nó trở nên khó test, khó phục hồi sau lỗi và phụ thuộc runtime context.
+The grammar remains valid, yet addition has no meaning under the type system.
 
-### 2.5. Một số kiểm tra có thể nằm ở nhiều phase
+### 2.4. Do not put all validation into the parser
 
-Ví dụ duplicate declaration có thể được phát hiện khi xây symbol table. Type compatibility cần symbol đã resolve. Domain invariant có thể cần typed expression và constant evaluation.
+The parser should focus on grammar and AST structure. If the parser must query databases, resolve symbols, or check policies, it becomes hard to test, hard to recover after errors, and coupled to runtime context.
 
-## 3. Xác định semantic rules trước khi viết code
+### 2.5. Some checks can span multiple phases
 
-Trước khi thêm analyzer, hãy liệt kê quy tắc ngôn ngữ cần bảo đảm.
+For example, duplicate declarations can be caught while building the symbol table. Type compatibility requires resolved symbols. Domain invariants may require typed expressions and constant evaluation.
+
+## 3. Defining semantic rules before writing code
+
+Before adding an analyzer, list the language rules to enforce.
 
 ### 3.1. Name rules
 
-- Mọi identifier được tham chiếu phải resolve được.
-- Declaration trùng tên phải tuân scope policy.
-- Import phải tồn tại và không tạo cycle nếu cycle bị cấm.
-- Reference phải trỏ tới đúng loại symbol.
+- Every referenced identifier must resolve.
+- Duplicate declarations must follow scope policy.
+- Imports must exist and not form cycles if cycles are forbidden.
+- References must point to the right kind of symbol.
 
 ### 3.2. Type rules
 
-- Operand của operator phải có kiểu phù hợp.
-- Argument phải tương thích parameter.
-- Return expression phải phù hợp return type.
-- Nullable value phải được xử lý theo nullability policy.
+- Operator operands must have compatible types.
+- Arguments must match parameters.
+- Return expressions must match the return type.
+- Nullable values must follow the nullability policy.
 
 ### 3.3. Structural rules
 
-- Field bắt buộc phải được khai báo.
-- Block phải chứa loại statement được phép.
-- Cardinality của collection phải hợp lệ.
-- Một workflow phải có entry point hoặc terminal state theo contract.
+- Required fields must be provided.
+- Blocks must contain allowed statement types.
+- Collection cardinalities must be valid.
+- A workflow must have an entry point or terminal state per contract.
 
 ### 3.4. Domain rules
 
-- Amount không âm.
-- Deadline phải sau thời điểm bắt đầu.
-- State transition phải hợp lệ.
-- Một operation chỉ được dùng với resource phù hợp.
+- Amounts must be non-negative.
+- Deadlines must follow start times.
+- State transitions must be valid.
+- Operations may only be used on appropriate resources.
 
 ### 3.5. Dependency rules
 
-- Tham chiếu giữa task phải tồn tại.
-- Dependency graph không có cycle nếu workflow yêu cầu DAG.
-- Output của task phải được tạo trước khi consumer dùng.
+- References between tasks must exist.
+- Dependency graphs must be acyclic if workflows require a DAG.
+- A task's output must be produced before a consumer uses it.
 
 ### 3.6. Execution rules
 
-- Có termination condition khi loop cần kết thúc.
-- Side effect phải nằm trong context cho phép.
-- Resource phải được đóng hoặc giải phóng.
-- Policy retry và timeout phải nằm trong giới hạn.
+- Termination conditions must exist where loops must finish.
+- Side effects must occur only in permitted contexts.
+- Resources must be closed or released.
+- Retry and timeout policies must stay within limits.
 
-### 3.7. Phân loại theo phase
+### 3.7. Categorize by phase
 
-Mỗi rule nên chỉ rõ dữ liệu cần có và phase phù hợp. Điều này tránh chạy kiểm tra quá sớm khi symbol hoặc type chưa được xác định.
+Each rule should specify required data and the appropriate phase. This prevents running checks too early before symbols or types are resolved.
 
-## 4. Kiến trúc compiler pipeline
+## 4. Compiler pipeline architecture
 
-Semantic checking thường nằm sau parsing và name resolution, trước lowering hoặc code generation.
+Semantic checking usually sits after parsing and name resolution, and before lowering or code generation.
 
 ~~~text
 Source Text
@@ -153,94 +153,94 @@ Lowering and Code Generation
 
 ### 4.1. Declaration collection
 
-Thu thập declaration trước để hỗ trợ forward reference nếu language semantics cho phép.
+Collect declarations first to support forward references if language semantics permit them.
 
 ### 4.2. Name resolution
 
-Liên kết identifier reference với symbol declaration.
+Link identifier references to symbol declarations.
 
 ### 4.3. Type checking
 
-Suy luận hoặc kiểm tra kiểu cho expression, function, field và operation.
+Infer or check types for expressions, functions, fields, and operations.
 
 ### 4.4. Domain checks
 
-Kiểm tra invariant và quan hệ riêng của miền sau khi thông tin tên và kiểu đã sẵn sàng.
+Check domain-specific invariants and relationships once name and type information are ready.
 
 ### 4.5. Validated model
 
-Downstream phase nên nhận model đã được kiểm tra hoặc có trạng thái lỗi rõ ràng, thay vì phải lặp lại việc resolve và type checking.
+Downstream phases should receive a checked model or a clear error state, rather than repeating resolution and type checking.
 
-### 4.6. Phase dependency
+### 4.6. Phase dependencies
 
-Không nên kiểm tra một rule trước khi các prerequisite của nó hoàn tất. Ví dụ kiểm tra function argument type cần biết function signature và type của từng argument.
+Never run a rule before its prerequisites complete. For example, checking function argument types requires knowing the function signature and the type of each argument.
 
-## 5. Thiết kế semantic context
+## 5. Designing the semantic context
 
-Semantic context chứa thông tin analyzer cần trong quá trình duyệt AST.
+The semantic context holds information needed by the analyzer while traversing the AST.
 
 ### 5.1. Symbol table
 
-Lưu declaration, scope, symbol kind, type và source location.
+Stores declarations, scopes, symbol kinds, types, and source locations.
 
 ### 5.2. Type environment
 
-Lưu type của biến, function, field, generic parameter và inferred expression.
+Stores types of variables, functions, fields, generic parameters, and inferred expressions.
 
 ### 5.3. Module context
 
-Chứa import, exported symbol, module version và dependency.
+Holds imports, exported symbols, module versions, and dependencies.
 
 ### 5.4. Domain schema
 
-Chứa model nghiệp vụ, state machine, constraint và operation contract.
+Holds business models, state machines, constraints, and operation contracts.
 
 ### 5.5. Configuration
 
-Chứa language version, feature flags và policy ảnh hưởng semantic rules.
+Holds language version, feature flags, and policies affecting semantic rules.
 
 ### 5.6. Diagnostic collector
 
-Nhận lỗi, warning và hint với source range, code và message.
+Receives errors, warnings, and hints with source ranges, codes, and messages.
 
-### 5.7. Cancellation và budget
+### 5.7. Cancellation and budgets
 
-Compiler service hoặc IDE cần cancellation token và giới hạn thời gian/độ sâu để semantic analysis không chạy vô hạn.
+A compiler service or IDE needs cancellation tokens and time/depth limits so semantic analysis never runs indefinitely.
 
-## 6. Source location và diagnostic model
+## 6. Source location and diagnostic model
 
-Semantic error cần trỏ về source chính xác để người dùng sửa được.
+Semantic errors must point accurately to source so users can fix them.
 
 ### 6.1. Source span
 
-Mỗi AST node nên có source span gồm file ID, start offset và end offset. Có thể chuyển offset thành line/column ở lớp hiển thị.
+Every AST node should have a source span consisting of file ID, start offset, and end offset. Offsets can be converted to line/column at the display layer.
 
-### 6.2. Diagnostic code
+### 6.2. Diagnostic codes
 
-Dùng code ổn định như SEM001 cho unknown symbol hoặc SEM120 cho type mismatch. Code ổn định giúp test, IDE và tài liệu tham chiếu.
+Use stable codes like SEM001 for unknown symbol or SEM120 for type mismatch. Stable codes assist tests, IDEs, and reference docs.
 
 ### 6.3. Severity
 
-- Error: chương trình không thể tiếp tục tới phase cần semantic correctness.
-- Warning: construct hợp lệ nhưng có nguy cơ hoặc sắp bị loại.
-- Information: thông tin bổ sung.
-- Hint: gợi ý cải thiện.
+- Error: the program cannot proceed to phases requiring semantic correctness.
+- Warning: construct is valid yet risky or scheduled for removal.
+- Information: supplementary details.
+- Hint: improvement suggestion.
 
-### 6.4. Primary và related location
+### 6.4. Primary and related locations
 
-Primary location chỉ nơi lỗi được phát hiện. Related location có thể chỉ declaration liên quan, ví dụ symbol trùng tên đã khai báo ở dòng khác.
+The primary location points to where the error was detected. Related locations can point to associated declarations, such as a duplicate symbol already declared on another line.
 
-### 6.5. Expected và actual
+### 6.5. Expected and actual
 
-Type mismatch nên hiển thị expected type và actual type. Unknown symbol nên nêu tên chưa resolve và context tìm kiếm.
+Type mismatches should display expected type and actual type. Unknown symbols should name the unresolved identifier and search context.
 
-### 6.6. Không nhúng payload nhạy cảm
+### 6.6. Never embed sensitive payloads
 
-Diagnostic không nên chứa secret, token hoặc toàn bộ dữ liệu đầu vào có thể nhạy cảm.
+Diagnostics must not contain secrets, tokens, or potentially sensitive input payloads.
 
-## 7. Xây dựng symbol table và scope
+## 7. Building symbol tables and scopes
 
-Name resolution là một trong những semantic checks đầu tiên cần triển khai.
+Name resolution is one of the first semantic checks to implement.
 
 ### 7.1. Symbol model
 
@@ -265,7 +265,7 @@ public record Symbol(
 
 ### 7.2. Scope
 
-Scope chứa symbol được khai báo trong block và reference tới parent scope.
+A Scope holds symbols declared inside a block and a reference to its parent scope.
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -297,95 +297,95 @@ public final class Scope {
 }
 ~~~
 
-Đây là ví dụ tối giản. Một implementation đầy đủ cần quy định case sensitivity, namespace, import precedence, overload set và shadowing policy.
+This is a minimal example. A full implementation must specify case sensitivity, namespaces, import precedence, overload sets, and shadowing policy.
 
-### 7.3. Duplicate declaration
+### 7.3. Duplicate declarations
 
-Khi declare trả về symbol cũ, analyzer phát diagnostic tại declaration mới và có thể thêm related location trỏ declaration trước.
+When declare returns an existing symbol, the analyzer emits a diagnostic at the new declaration and can add a related location pointing to the earlier declaration.
 
 ### 7.4. Shadowing
 
-Nếu nested scope cho phép shadowing, symbol ở scope trong che symbol ở scope ngoài. Nếu không cho phép, analyzer cần tìm symbol ở parent và báo lỗi theo policy.
+If nested scopes allow shadowing, an inner-scope symbol hides an outer-scope symbol. If disallowed, the analyzer must check parent scopes and report an error per policy.
 
-### 7.5. Forward reference
+### 7.5. Forward references
 
-Nếu language cho phép tham chiếu declaration ở phía sau, cần collect declaration trước rồi mới resolve reference. Nếu không cho phép, resolver phải giữ thứ tự visibility.
+If the language permits referencing later declarations, collect declarations first before resolving references. Otherwise, the resolver must enforce visibility order.
 
 ### 7.6. Scope lifetime
 
-Scope của block nên được tạo và đóng theo cấu trúc AST. Không chia sẻ mutable scope giữa các compilation unit nếu không có ownership rõ.
+Block scopes should be created and closed matching AST structure. Do not share mutable scopes across compilation units without clear ownership.
 
 ## 8. Name resolution
 
-Name resolution biến identifier text thành reference tới declaration cụ thể.
+Name resolution turns identifier text into references to concrete declarations.
 
-### 8.1. Identifier expression
+### 8.1. Identifier expressions
 
-Với mỗi identifier, resolver tìm symbol theo scope và namespace.
+For each identifier, the resolver searches symbols by scope and namespace.
 
 ### 8.2. Field access
 
-Với customer.address.city, resolver phải resolve customer trước, sau đó kiểm tra type có field address và type tiếp theo có field city.
+For `customer.address.city`, the resolver must resolve `customer` first, then check that its type has field `address` and the resulting type has field `city`.
 
-### 8.3. Function call
+### 8.3. Function calls
 
-Resolver tìm function theo tên và module/import context, sau đó chọn overload phù hợp nếu language hỗ trợ.
+The resolver locates the function by name and module/import context, then picks a matching overload if the language supports overloading.
 
-### 8.4. Import
+### 8.4. Imports
 
-Import cần resolve module path, version và exported symbol. Circular import phải theo policy rõ.
+Imports must resolve module paths, versions, and exported symbols. Circular imports must follow a clear policy.
 
-### 8.5. Unknown symbol
+### 8.5. Unknown symbols
 
-Nếu không tìm thấy symbol, phát diagnostic và gắn ErrorSymbol hoặc ErrorType để analyzer có thể tiếp tục.
+If a symbol is not found, emit a diagnostic and attach ErrorSymbol or ErrorType so the analyzer can continue.
 
-### 8.6. Ambiguous symbol
+### 8.6. Ambiguous symbols
 
-Nếu nhiều symbol cùng phù hợp, báo ambiguity thay vì chọn ngẫu nhiên.
+If multiple symbols match equally, report ambiguity rather than picking arbitrarily.
 
 ### 8.7. Binding identity
 
-Typed AST nên giữ symbol ID hoặc reference trực tiếp, không chỉ giữ tên string. Điều này giúp các phase sau tránh resolve lại.
+The typed AST should hold symbol IDs or direct references, not just string names. This saves later phases from re-resolving.
 
 ## 9. Type checking
 
-Type checking xác nhận expression và operation sử dụng giá trị có kiểu tương thích.
+Type checking confirms expressions and operations use values of compatible types.
 
 ### 9.1. Type model
 
-Type model có thể gồm Boolean, Integer, Decimal, String, Duration, Money, Record, List, Optional, Function và ErrorType.
+The type model may include Boolean, Integer, Decimal, String, Duration, Money, Record, List, Optional, Function, and ErrorType.
 
 ### 9.2. Expression typing
 
-Mỗi expression được gán một type. Ví dụ comparison thường trả Boolean; arithmetic phụ thuộc operator và operand types.
+Each expression is assigned a type. For example, comparisons usually return Boolean; arithmetic depends on the operator and operand types.
 
-### 9.3. Assignment
+### 9.3. Assignments
 
-Kiểm tra kiểu expression bên phải có assignable vào biến hoặc field bên trái không.
+Check whether the right-hand expression's type is assignable to the left-hand variable or field.
 
-### 9.4. Function call
+### 9.4. Function calls
 
-Kiểm tra arity, argument type, generic inference và return type.
+Check arity, argument types, generic inference, and return type.
 
 ### 9.5. Operator typing
 
-Định nghĩa operator signature. Ví dụ cộng hai Money cần cùng currency hoặc một conversion rule rõ.
+Define operator signatures. For example, adding two Money values requires matching currencies or an explicit conversion rule.
 
 ### 9.6. Nullability
 
-Kiểm tra dereference nullable value và xử lý optional theo semantics của DSL.
+Check dereferencing of nullable values and handle optionals according to DSL semantics.
 
 ### 9.7. Type coercion
 
->Implicit conversion có thể tiện nhưng cần giới hạn để tránh thay đổi precision hoặc unit âm thầm.
+>Implicit conversions can be convenient yet must be restricted to avoid silently altering precision or units.
 
 ### 9.8. ErrorType
 
->ErrorType giúp ngăn hàng loạt diagnostic thứ cấp sau lỗi type đầu tiên. Khi một operand đã có ErrorType, analyzer có thể tránh báo thêm mismatch không hữu ích.
+>ErrorType prevents a cascade of secondary diagnostics after a first type error. When an operand already has ErrorType, the analyzer can skip reporting unhelpful additional mismatches.
 
-## 10. Kiểm tra kiểu trong Java
+## 10. Type checking in Java
 
-Một type checker có thể trả type cùng diagnostic thay vì chỉ trả boolean.
+A type checker can return a type together with diagnostics rather than just a boolean.
 
 ### 10.1. Type result
 
@@ -397,7 +397,7 @@ public record TypeResult(
 }
 ~~~
 
-### 10.2. Binary expression
+### 10.2. Binary expressions
 
 ~~~java
 public TypeResult checkBinary(
@@ -420,7 +420,7 @@ public TypeResult checkBinary(
 }
 ~~~
 
-Ví dụ minh họa cần được điều chỉnh theo Type model và Diagnostic API của project. Điểm quan trọng là operator typing phải là một quy tắc tập trung, không rải điều kiện type ở nhiều visitor.
+This illustrative example should be adapted to the project's Type model and Diagnostic API. The key point is that operator typing should live in one centralized rule rather than scattering type conditions across visitors.
 
 ### 10.3. Assignability
 
@@ -438,215 +438,215 @@ public boolean isAssignable(Type source, Type target) {
 
 ### 10.4. Conversion policy
 
-Implicit conversion nên được phân loại safe, lossy hoặc forbidden. Với tiền tệ, thời gian và identifier, conversion cần đặc biệt tường minh.
+Implicit conversions should be classified as safe, lossy, or forbidden. For currency, time, and identifiers, conversions should be especially explicit.
 
-## 11. Kiểm tra declaration và schema
+## 11. Checking declarations and schemas
 
-DSL thường cho phép khai báo object, record, service hoặc workflow.
+DSLs often allow declaring objects, records, services, or workflows.
 
-### 11.1. Required field
+### 11.1. Required fields
 
-Kiểm tra mọi field bắt buộc đã được cung cấp hoặc có default hợp lệ.
+Check that all required fields are provided or have valid defaults.
 
-### 11.2. Unknown field
+### 11.2. Unknown fields
 
->Nếu object khai báo field không tồn tại trong schema, báo diagnostic thay vì âm thầm bỏ qua.
+>If an object declares a field not present in the schema, emit a diagnostic instead of silently ignoring it.
 
-### 11.3. Duplicate field
+### 11.3. Duplicate fields
 
->Phát hiện field được gán nhiều lần nếu schema không cho phép override.
+>Detect fields assigned multiple times when the schema forbids overrides.
 
-### 11.4. Field type
+### 11.4. Field types
 
->Kiểm tra type của value với declared field type.
+>Check the value's type against the declared field type.
 
-### 11.5. Range và pattern
+### 11.5. Ranges and patterns
 
->Kiểm tra constant value có nằm trong range hoặc khớp pattern hay không.
+>Check whether constant values fall within ranges or match patterns.
 
-### 11.6. Default value
+### 11.6. Default values
 
->Default cần được type-check và chỉ áp dụng theo presence semantics đã định nghĩa.
+>Defaults must be type-checked and applied only according to defined presence semantics.
 
-### 11.7. Schema version
+### 11.7. Schema versions
 
->Schema import từ bên ngoài cần version hoặc digest để build reproducible.
+>Externally imported schemas need versions or digests so builds remain reproducible.
 
-## 12. Domain invariant và business rules
+## 12. Domain invariants and business rules
 
-Semantic checking có thể kiểm tra quy tắc riêng của miền thay vì chỉ type.
+Semantic checking can verify domain-specific rules beyond types alone.
 
-### 12.1. Numeric invariant
+### 12.1. Numeric invariants
 
->Ví dụ amount phải không âm, percentage nằm trong khoảng cho phép hoặc quantity phải lớn hơn zero.
+>For instance, amounts must be non-negative, percentages must fall within allowed bounds, or quantities must be greater than zero.
 
-### 12.2. Temporal invariant
+### 12.2. Temporal invariants
 
->Ví dụ end time phải sau start time, deadline không vượt policy limit hoặc schedule không có khoảng thời gian xung đột.
+>For instance, end time must follow start time, deadlines must not exceed policy limits, or schedules must have no conflicting intervals.
 
-### 12.3. State transition
+### 12.3. State transitions
 
->Kiểm tra transition từ state hiện tại sang state mới có được phép trong state machine hay không.
+>Check whether transitioning from the current state to a new state is permitted in the state machine.
 
-### 12.4. Cross-field invariant
+### 12.4. Cross-field invariants
 
->Ví dụ currency phải phù hợp payment method hoặc country; nếu một field phụ thuộc field khác, analyzer cần context đủ để kiểm tra.
+>For instance, currency must match payment method or country; when one field depends on another, the analyzer needs sufficient context to check it.
 
-### 12.5. Referential invariant
+### 12.5. Referential invariants
 
->Kiểm tra reference tới resource, tenant hoặc module tồn tại và có scope phù hợp.
+>Verify references to resources, tenants, or modules exist and have matching scopes.
 
 ### 12.6. Static versus runtime validation
 
->Nếu giá trị được biết lúc compile, kiểm tra tĩnh. Nếu phụ thuộc input runtime, tạo validation plan hoặc runtime guard thay vì giả vờ biết trước kết quả.
+>If values are known at compile time, check statically. If they depend on runtime inputs, emit a validation plan or runtime guard rather than pretending to know the outcome beforehand.
 
-## 13. Kiểm tra workflow và dependency graph
+## 13. Checking workflows and dependency graphs
 
-Với DSL workflow, nhiều quy tắc phụ thuộc quan hệ giữa các task.
+In workflow DSLs, many rules depend on relationships among tasks.
 
 ### 13.1. Build graph
 
->Tạo node cho task và edge cho dependency.
+>Create nodes for tasks and edges for dependencies.
 
-### 13.2. Missing dependency
+### 13.2. Missing dependencies
 
->Tham chiếu tới task không tồn tại phải được báo lỗi.
+>References to non-existent tasks must be reported as errors.
 
 ### 13.3. Cycle detection
 
->Nếu workflow yêu cầu DAG, dùng DFS hoặc topological sort để phát hiện cycle và chỉ ra các task liên quan.
+>If the workflow requires a DAG, run DFS or topological sort to detect cycles and identify involved tasks.
 
 ### 13.4. Output availability
 
->Kiểm tra output được dùng sau khi producer hoàn thành và trên mọi path hợp lệ.
+>Verify outputs are used only after their producer finishes and along all valid paths.
 
-### 13.5. Parallel conflict
+### 13.5. Parallel conflicts
 
->Hai task chạy song song có thể ghi cùng resource. Analyzer có thể phát cảnh báo nếu DSL không khai báo synchronization hoặc ownership.
+>Two tasks running in parallel may write to the same resource. The analyzer can warn if the DSL declares no synchronization or ownership.
 
-### 13.6. Terminal state
+### 13.6. Terminal states
 
->Kiểm tra mọi path có thể đi tới terminal state hoặc có policy xử lý failure/cancellation.
+>Verify every path can reach a terminal state or has a failure/cancellation handling policy.
 
-### 13.7. Retry và compensation
+### 13.7. Retries and compensation
 
->Kiểm tra retry policy có giới hạn hợp lệ và compensation tham chiếu tới side effect đã khai báo.
+>Check that retry policies have valid bounds and compensations reference declared side effects.
 
-## 14. Kiểm tra control flow và reachability
+## 14. Checking control flow and reachability
 
-Semantic analyzer có thể phân tích đường đi trong function hoặc workflow.
+The semantic analyzer can trace paths inside functions or workflows.
 
-### 14.1. Unreachable statement
+### 14.1. Unreachable statements
 
->Statement sau một return hoặc unconditional transition có thể không bao giờ chạy.
+>Statements after a return or unconditional transition may never execute.
 
-### 14.2. Missing return
+### 14.2. Missing returns
 
->Function khai báo return type nhưng có path không trả về giá trị cần thiết.
+>A function declaring a return type has a path that fails to return a required value.
 
 ### 14.3. Definite assignment
 
->Biến phải được gán trước khi đọc trên mọi path hợp lệ.
+>Variables must be assigned before being read along all valid paths.
 
-### 14.4. Exhaustive branch
+### 14.4. Exhaustive branches
 
->Match hoặc decision branch cần bao phủ mọi variant nếu language yêu cầu exhaustive.
+>Match or decision branches must cover every variant if the language requires exhaustiveness.
 
-### 14.5. Infinite loop
+### 14.5. Infinite loops
 
->Compiler có thể phát hiện một số vòng lặp rõ ràng không có điều kiện thoát, nhưng không nên tuyên bố chứng minh termination cho mọi chương trình nếu không có phân tích đủ mạnh.
+>The compiler may catch obvious loops lacking exit conditions, yet should not claim to prove termination for all programs without sufficiently strong analysis.
 
 ### 14.6. Data flow
 
->Data-flow analysis có thể theo dõi taint, nullability, resource ownership hoặc giá trị constant.
+>Data-flow analysis can track taint, nullability, resource ownership, or constant values.
 
-## 15. Kiểm tra effect và capability
+## 15. Checking effects and capabilities
 
-DSL có thể cần phân biệt expression thuần với thao tác có side effect.
+A DSL may need to distinguish pure expressions from operations with side effects.
 
-### 15.1. Effect annotation
+### 15.1. Effect annotations
 
->Function có thể khai báo read, write, network, filesystem hoặc external-call effect.
+>Functions can declare read, write, network, filesystem, or external-call effects.
 
-### 15.2. Context permission
+### 15.2. Context permissions
 
->Block chỉ được gọi operation nằm trong capability được cấp. Ví dụ policy evaluation có thể cấm network access.
+>Blocks may only call operations within granted capabilities. For example, policy evaluation may forbid network access.
 
-### 15.3. Pure expression
+### 15.3. Pure expressions
 
->Expression thuần có thể được constant-fold hoặc cache an toàn hơn.
+>Pure expressions can be constant-folded or cached more safely.
 
-### 15.4. Resource lifetime
+### 15.4. Resource lifetimes
 
->File, stream, lock hoặc transaction cần được đóng hoặc kết thúc theo scope.
+>Files, streams, locks, or transactions must be closed or ended within scope.
 
 ### 15.5. Secret flow
 
->Analyzer có thể ngăn secret value chảy vào output công khai, log hoặc telemetry.
+>The analyzer can prevent secret values from flowing into public outputs, logs, or telemetry.
 
-### 15.6. Static limitation
+### 15.6. Static limitations
 
->Một số effect chỉ biết ở runtime do dynamic dispatch hoặc plugin. Compiler cần đánh dấu unknown effect và áp dụng runtime policy.
+>Some effects are known only at runtime due to dynamic dispatch or plugins. The compiler must mark unknown effects and enforce runtime policies.
 
-## 16. Error recovery và tiếp tục phân tích
+## 16. Error recovery and continuing analysis
 
->Một semantic error không nên luôn làm analyzer dừng ngay lập tức.
+>A single semantic error should not always halt the analyzer immediately.
 
-### 16.1. Error symbol
+### 16.1. Error symbols
 
->Khi identifier không resolve, tạo ErrorSymbol để các phase sau không phát sinh nhiều lỗi thứ cấp.
+>When an identifier fails to resolve, create an ErrorSymbol so later phases do not emit numerous secondary errors.
 
-### 16.2. Error type
+### 16.2. Error types
 
->Expression có lỗi type có thể mang ErrorType để visitor tiếp tục xử lý node khác.
+>Expressions with type errors can carry ErrorType so visitors keep processing other nodes.
 
 ### 16.3. Diagnostic suppression
 
->Suppress lỗi phụ thuộc trực tiếp vào lỗi gốc để tránh làm người dùng quá tải.
+>Suppress errors directly dependent on a root error to avoid overwhelming users.
 
 ### 16.4. Continue independent checks
 
->Nếu một task lỗi type, analyzer vẫn có thể kiểm tra task khác độc lập.
+>If one task has a type error, the analyzer can still check other independent tasks.
 
-### 16.5. Error budget
+### 16.5. Error budgets
 
->IDE có thể giới hạn số diagnostic hoặc thời gian analysis để không làm UI treo khi source đang dở.
+>An IDE can cap diagnostic counts or analysis time so the UI does not freeze on incomplete source.
 
-### 16.6. Partial model
+### 16.6. Partial models
 
->Compiler có thể tạo partial semantic model cho IDE, nhưng code generation hoặc execution phải từ chối nếu còn semantic error bắt buộc.
+>The compiler can build a partial semantic model for the IDE, yet code generation or execution must reject models with mandatory semantic errors.
 
-## 17. Thiết kế semantic analyzer theo visitor hoặc pass
+## 17. Designing the semantic analyzer with visitors or passes
 
->Có thể triển khai analyzer bằng visitor hoặc nhiều pass chuyên biệt.
+>The analyzer can be implemented using visitors or multiple specialized passes.
 
-### 17.1. Visitor
+### 17.1. Visitors
 
->Visitor phù hợp khi mỗi AST node cần được duyệt theo cấu trúc và context. Nó giúp gom logic theo node type.
+>Visitors fit when each AST node must be traversed by structure and context. They group logic by node type.
 
 ### 17.2. Multiple passes
 
->Separate passes phù hợp khi mỗi kiểm tra có prerequisite riêng như declaration collection, resolution, typing và domain validation.
+>Separate passes fit when each check has distinct prerequisites such as declaration collection, resolution, typing, and domain validation.
 
-### 17.3. Pass contract
+### 17.3. Pass contracts
 
->Mỗi pass nên nêu input invariant, output metadata, diagnostics và điều kiện chạy.
+>Each pass should state input invariants, output metadata, diagnostics, and preconditions to run.
 
 ### 17.4. Avoid duplicated traversal
 
->Nếu AST lớn, nhiều pass có thể tốn thời gian. Có thể gộp những kiểm tra độc lập trong một traversal khi không làm semantics khó hiểu.
+>For large ASTs, many passes can be costly. Independent checks can be combined into one traversal as long as semantics stay clear.
 
 ### 17.5. Deterministic order
 
->Diagnostic order nên ổn định theo source order hoặc quy tắc được công bố để test và editor không bị dao động.
+>Diagnostic order should be deterministic by source order or a published rule so tests and editors do not fluctuate.
 
 ### 17.6. Incremental analysis
 
->IDE có thể chỉ chạy lại pass cho file hoặc dependency bị ảnh hưởng, nhưng phải invalidation đúng khi symbol hoặc schema thay đổi.
+>An IDE can re-run passes only for affected files or dependencies, provided invalidation is accurate when symbols or schemas change.
 
-## 18. Semantic pipeline minh họa bằng Java
+## 18. Illustrative semantic pipeline in Java
 
-Một compiler service có thể tổ chức các pass qua interface chung.
+A compiler service can organize passes through a shared interface.
 
 ### 18.1. Semantic pass
 
@@ -686,7 +686,7 @@ public final class SemanticPipeline {
 }
 ~~~
 
-Đây là cấu trúc khái niệm. Trong project thực tế, pipeline cần thể hiện dependency giữa pass và ngăn pass downstream chạy khi prerequisite chưa đạt.
+This is a conceptual structure. In a real project, the pipeline should express dependencies between passes and prevent downstream passes from running when prerequisites are not met.
 
 ### 18.3. Diagnostic
 
@@ -715,11 +715,11 @@ public record SemanticResult(
 }
 ~~~
 
-## 19. Ví dụ thêm một semantic rule
+## 19. Example of adding another semantic rule
 
-Giả sử DSL khai báo workflow có task ID duy nhất trong cùng workflow.
+Suppose the DSL requires task IDs to be unique within the same workflow.
 
-### 19.1. Quy tắc
+### 19.1. Rule
 
 ~~~text
 workflow "checkout" {
@@ -729,7 +729,7 @@ workflow "checkout" {
 }
 ~~~
 
-Hai task có cùng ID nên cần diagnostic.
+Two tasks sharing the same ID should trigger a diagnostic.
 
 ### 19.2. Analyzer
 
@@ -766,186 +766,186 @@ public final class UniqueTaskIdPass implements SemanticPass {
 }
 ~~~
 
-Ví dụ giả định AST đã có WorkflowNode và TaskNode. Rule này chỉ kiểm tra uniqueness trong một workflow; nếu scope policy khác, cần thay phạm vi map tương ứng.
+The example assumes the AST already has WorkflowNode and TaskNode. This rule checks uniqueness only within a single workflow; if scope policy differs, adjust the map's scope accordingly.
 
 ### 19.3. Diagnostic location
 
-Primary location nên nằm ở declaration trùng thứ hai; related location trỏ declaration đầu tiên để người dùng tìm được nguyên nhân.
+The primary location should sit on the duplicate second declaration; the related location points to the first declaration so users can find the cause.
 
 ### 19.4. Stable diagnostic code
 
-Code SEM-WF-001 có thể được dùng trong test, IDE và tài liệu. Message có thể được cải thiện mà không đổi code.
+Code SEM-WF-001 can be used in tests, IDEs, and docs. The message can be improved without changing the code.
 
-## 20. Kết nối semantic checks với DSL schema
+## 20. Connecting semantic checks to the DSL schema
 
-Không nên hard-code mọi domain rule trong analyzer nếu DSL cho phép người dùng khai báo schema.
+Do not hard-code every domain rule in the analyzer if the DSL allows users to declare schemas.
 
 ### 20.1. Schema-driven checks
 
-Semantic analyzer đọc schema để kiểm tra field, type, required value, enum và constraint.
+The semantic analyzer reads the schema to check fields, types, required values, enums, and constraints.
 
 ### 20.2. Rule registry
 
->Domain rule có thể được đăng ký theo node kind hoặc annotation. Registry giúp thêm rule mà không sửa một visitor khổng lồ.
+>Domain rules can be registered by node kind or annotation. A registry lets you add rules without editing a giant visitor.
 
 ### 20.3. Rule priority
 
->Nếu rule phụ thuộc nhau, registry cần thứ tự hoặc dependency graph rõ ràng.
+>If rules depend on each other, the registry needs a clear ordering or dependency graph.
 
-### 20.4. Custom validator
+### 20.4. Custom validators
 
->Plugin có thể cung cấp validator nhưng phải có contract về input model, output diagnostic, timeout và capability.
+>Plugins can supply validators, yet must adhere to contracts on input models, diagnostic outputs, timeouts, and capabilities.
 
-### 20.5. Schema version
+### 20.5. Schema versioning
 
->Semantic rule cần gắn với schema version để cùng source không bị diễn giải khác khi schema đổi ngoài ý muốn.
+>Semantic rules should be tied to schema versions so identical source is not interpreted differently when a schema changes unintentionally.
 
-## 21. Kiểm thử semantic checks
+## 21. Testing semantic checks
 
- Mỗi semantic rule nên có fixture thể hiện source hợp lệ và source không hợp lệ.
+Each semantic rule should have fixtures demonstrating valid source and invalid source.
 
-### 21.1. Positive fixture
+### 21.1. Positive fixtures
 
->Source hợp lệ phải không có diagnostic tương ứng và tạo semantic model mong đợi.
+>Valid source must produce no corresponding diagnostic and must produce the expected semantic model.
 
-### 21.2. Negative fixture
+### 21.2. Negative fixtures
 
->Source sai phải phát đúng diagnostic code và source range.
+>Invalid source must emit the right diagnostic code and source range.
 
-### 21.3. Boundary fixture
+### 21.3. Boundary fixtures
 
->Với range hoặc threshold, kiểm tra giá trị ngay dưới, đúng tại và ngay trên boundary.
+>For ranges or thresholds, test values just below, exactly on, and just above the boundary.
 
-### 21.4. Scope fixture
+### 21.4. Scope fixtures
 
->Kiểm tra nested scope, shadowing, import và forward reference theo policy.
+>Verify nested scopes, shadowing, imports, and forward references according to policy.
 
-### 21.5. Error recovery fixture
+### 21.5. Error recovery fixtures
 
->Một lỗi không nên ngăn analyzer phát hiện lỗi độc lập ở declaration khác.
+>One error must not prevent the analyzer from detecting independent errors in other declarations.
 
 ### 21.6. Golden diagnostics
 
->Snapshot diagnostic có thể kiểm tra code, severity, message và location. Nên tránh phụ thuộc formatting không ổn định nếu không phải contract.
+>Diagnostic snapshots can check code, severity, message, and location. Avoid relying on unstable formatting unless it is part of the contract.
 
 ### 21.7. Property-based tests
 
->Sinh AST hoặc source hợp lệ và kiểm tra invariant tổng quát, ví dụ mọi symbol reference đã resolve đều trỏ tới declaration có kind phù hợp.
+>Generate valid ASTs or sources and verify general invariants, such as every resolved symbol reference pointing to a declaration of matching kind.
 
 ### 21.8. Mutation tests
 
->Mutation testing có thể kiểm tra test suite có phát hiện khi một semantic condition bị bỏ hoặc đảo hay không. Đây là hoạt động đánh giá test riêng, không phải logic runtime của analyzer.
+>Mutation testing checks whether the test suite catches removing or inverting a semantic condition. This is a test-evaluation activity, not runtime logic of the analyzer.
 
-## 22. Performance và incremental semantic analysis
+## 22. Performance and incremental semantic analysis
 
-Semantic checking có thể chạy trên project lớn hoặc mỗi lần người dùng gõ.
+Semantic checking may run on large projects or on every keystroke.
 
 ### 22.1. Avoid repeated lookup
 
->Cache symbol resolution hoặc type result theo compilation snapshot khi có thể.
+>Cache symbol resolution or type results per compilation snapshot when possible.
 
 ### 22.2. Index by symbol ID
 
->Reference trực tiếp tới symbol ID giảm việc tìm kiếm lại theo string.
+>Referencing symbol IDs directly reduces repeated string lookups.
 
 ### 22.3. Dependency invalidation
 
->Khi declaration thay đổi, chỉ invalidation các file hoặc pass phụ thuộc vào symbol đó nếu dependency graph đủ chính xác.
+>When a declaration changes, invalidate only files or passes depending on that symbol if the dependency graph is accurate enough.
 
 ### 22.4. Cancellation
 
->Hủy analysis cũ khi source version mới đến. Không để nhiều task obsolete cùng giữ AST và symbol graph.
+>Cancel older analysis when a new source version arrives. Do not let multiple obsolete tasks retain ASTs and symbol graphs simultaneously.
 
 ### 22.5. Bounded analysis
 
->Giới hạn recursion depth, graph traversal và thời gian xử lý cho source không tin cậy.
+>Cap recursion depth, graph traversal, and processing time for untrusted sources.
 
 ### 22.6. Determinism
 
->Cache và parallel pass không được làm diagnostic order hoặc semantic result thay đổi ngẫu nhiên.
+>Caching and parallel passes must not cause diagnostic order or semantic results to vary randomly.
 
 ### 22.7. Profile before optimizing
 
->Đo thời gian từng pass, số symbol, số type constraint và memory trước khi thay cấu trúc dữ liệu.
+>Measure duration per pass, symbol count, type constraint count, and memory before changing data structures.
 
-## 23. Những sai lầm thường gặp
+## 23. Common mistakes
 
-### 23.1. Đưa business validation vào parser
+### 23.1. Putting business validation into the parser
 
-Parser trở nên phụ thuộc schema và runtime context. Giữ grammar parsing riêng, đặt domain checks trong semantic phase.
+The parser becomes coupled to schemas and runtime context. Keep grammar parsing separate and place domain checks in the semantic phase.
 
-### 23.2. Chạy kiểm tra sai thứ tự
+### 23.2. Running checks in the wrong order
 
-Type check trước name resolution có thể tạo lỗi thứ cấp. Khai báo dependency giữa pass.
+Type checking before name resolution produces secondary errors. Declare pass dependencies.
 
-### 23.3. Chỉ trả về boolean
+### 23.3. Returning only booleans
 
-Boolean không đủ để giải thích lỗi. Trả diagnostic có code, location và related information.
+A boolean cannot explain an error. Return diagnostics with codes, locations, and related information.
 
-### 23.4. Dừng ngay ở lỗi đầu tiên
+### 23.4. Stopping on the first error
 
-Compiler hoặc IDE mất khả năng báo các lỗi độc lập khác. Dùng ErrorSymbol/ErrorType và tiếp tục khi an toàn.
+The compiler or IDE loses the ability to report other independent errors. Use ErrorSymbol/ErrorType and continue when safe.
 
-### 23.5. Resolve lại symbol ở nhiều nơi
+### 23.5. Re-resolving symbols in multiple places
 
->Logic phân tán có thể cho kết quả khác nhau. Tạo semantic model dùng chung.
+>Scattered resolution logic can produce inconsistent results. Build a shared semantic model.
 
-### 23.6. Hard-code domain rules
+### 23.6. Hard-coding domain rules
 
->Rule khó thay đổi và khó version hóa. Dùng schema hoặc registry khi rule thực sự cấu hình được.
+>Rules become hard to change and version. Use schemas or registries when rules are genuinely configurable.
 
-### 23.7. Chấp nhận implicit conversion quá rộng
+### 23.7. Allowing overly broad implicit conversions
 
->Type checking trở nên khó đoán và có thể mất precision hoặc unit. Giới hạn conversion và báo rõ.
+>Type checking becomes unpredictable and can lose precision or units. Restrict conversions and report clearly.
 
-### 23.8. Không giữ source span
+### 23.8. Not keeping source spans
 
->Diagnostic không thể trỏ đúng vị trí. Mọi AST node và symbol declaration cần source location phù hợp.
+>Diagnostics cannot point to the right locations. Every AST node and symbol declaration needs an accurate source location.
 
-### 23.9. Không xử lý cancellation
+### 23.9. Not handling cancellation
 
->Language server có thể tích lũy semantic jobs cũ. Truyền cancellation token qua mọi pass.
+>The language server may accumulate stale semantic jobs. Thread cancellation tokens through every pass.
 
-### 23.10. Chỉ test happy path
+### 23.10. Testing only the happy path
 
->Không phát hiện duplicate, unknown symbol, type mismatch, cycle và boundary error. Dùng positive, negative và boundary fixtures.
+>Fails to catch duplicates, unknown symbols, type mismatches, cycles, and boundary errors. Use positive, negative, and boundary fixtures.
 
-## 24. Quy trình thêm semantic check vào DSL project
+## 24. Workflow for adding semantic checks to a DSL project
 
-1. **Đọc language contract.** Xác định construct, type, scope và domain invariant liên quan.
-2. **Viết rule statement.** Mô tả điều kiện hợp lệ, điều kiện lỗi và phạm vi áp dụng bằng ngôn ngữ rõ ràng.
-3. **Xác định prerequisite.** Chỉ ra cần AST, symbol resolution, type information, schema hay control-flow graph.
-4. **Chọn phase.** Đặt check vào pass phù hợp sau khi dữ liệu cần thiết đã sẵn sàng.
-5. **Xác định diagnostic.** Chọn code, severity, primary range, related location và remediation hint.
-6. **Cập nhật semantic context.** Thêm metadata hoặc registry nếu rule cần.
-7. **Triển khai pass.** Giữ rule tập trung, deterministic và có cancellation support.
-8. **Tích hợp pipeline.** Khai báo dependency và điều kiện chạy của pass.
-9. **Tạo fixtures.** Có source hợp lệ, không hợp lệ, boundary, nested scope và recovery case.
-10. **Kiểm tra downstream.** Đảm bảo code generation hoặc execution không tiếp tục khi có semantic error bắt buộc.
-11. **Cập nhật tooling.** Hiển thị diagnostic trong editor và hỗ trợ navigation nếu cần.
-12. **Theo dõi performance.** Đo thời gian và memory của pass trên project đại diện.
-13. **Version rule.** Nếu semantics thay đổi theo language version hoặc schema, gắn rule với version tương ứng.
-14. **Tài liệu hóa.** Giải thích quy tắc, ví dụ lỗi và cách sửa.
+1. **Read the language contract.** Identify relevant constructs, types, scopes, and domain invariants.
+2. **Write the rule statement.** Describe valid conditions, error conditions, and applicability scope in clear language.
+3. **Identify prerequisites.** Indicate whether AST, symbol resolution, type info, schema, or control-flow graph is needed.
+4. **Select the phase.** Place the check in an appropriate pass after required data is ready.
+5. **Define diagnostics.** Choose code, severity, primary range, related locations, and remediation hints.
+6. **Update the semantic context.** Add metadata or registries if the rule needs them.
+7. **Implement the pass.** Keep rules focused, deterministic, and cancellation-aware.
+8. **Integrate into pipeline.** Declare pass dependencies and execution conditions.
+9. **Create fixtures.** Include valid, invalid, boundary, nested scope, and recovery cases.
+10. **Verify downstream.** Ensure code generation or execution halts when mandatory semantic errors exist.
+11. **Update tooling.** Surface diagnostics in the editor and support navigation if needed.
+12. **Monitor performance.** Measure pass time and memory on representative projects.
+13. **Version rules.** If semantics change by language version or schema, tie the rule to the corresponding version.
+14. **Document.** Explain the rule, error examples, and fixes.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-check questions
 
-1. Semantic checking khác parsing như thế nào?
-2. Những nhóm semantic rules nào thường xuất hiện trong DSL?
-3. Vì sao cần xác định prerequisite và thứ tự semantic passes?
-4. Semantic context nên chứa những thành phần nào?
-5. Symbol table và scope hỗ trợ name resolution ra sao?
-6. Làm thế nào phát hiện duplicate declaration, shadowing và unknown symbol?
-7. Type checker nên xử lý ErrorType để giảm diagnostic cascade như thế nào?
-8. Domain invariant khác type constraint ra sao?
-9. Workflow dependency graph có thể được kiểm tra cycle và output availability như thế nào?
-10. Control-flow analysis có thể phát hiện unreachable statement và missing return ra sao?
-11. Effect checking và capability checking giúp kiểm soát side effect như thế nào?
-12. Diagnostic cần có code, severity, source span và related location vì sao?
-13. Error recovery giúp IDE tiếp tục phân tích sau semantic error như thế nào?
-14. Visitor và multiple-pass architecture có trade-off gì?
-15. Làm thế nào kết nối semantic analyzer với schema hoặc rule registry?
-16. Positive, negative, boundary và recovery fixture kiểm tra những trường hợp nào?
-17. Incremental analysis cần invalidation và cancellation ra sao?
-18. Những lỗi thiết kế nào khiến semantic analyzer khó bảo trì?
-19. Hãy mô tả cách thêm rule phát hiện task ID trùng trong workflow DSL.
-20. Hãy đề xuất một semantic check cho state transition, gồm prerequisite, diagnostic và các fixture cần có.
+1. How does semantic checking differ from parsing?
+2. Which categories of semantic rules typically appear in a DSL?
+3. Why must prerequisites and semantic pass ordering be defined?
+4. What components should a semantic context contain?
+5. How do symbol tables and scopes support name resolution?
+6. How are duplicate declarations, shadowing, and unknown symbols detected?
+7. How should a type checker handle ErrorType to reduce diagnostic cascades?
+8. How do domain invariants differ from type constraints?
+9. How can a workflow dependency graph be checked for cycles and output availability?
+10. How can control-flow analysis detect unreachable statements and missing returns?
+11. How do effect checking and capability checking control side effects?
+12. Why do diagnostics need codes, severities, source spans, and related locations?
+13. How does error recovery help an IDE continue analysis after semantic errors?
+14. What trade-offs exist between visitor and multiple-pass architectures?
+15. How can a semantic analyzer connect to a schema or rule registry?
+16. What cases do positive, negative, boundary, and recovery fixtures test?
+17. What invalidation and cancellation does incremental analysis require?
+18. What design mistakes make a semantic analyzer hard to maintain?
+19. Describe how to add a rule detecting duplicate task IDs in a workflow DSL.
+20. Propose a semantic check for state transitions, including prerequisites, diagnostics, and required fixtures.

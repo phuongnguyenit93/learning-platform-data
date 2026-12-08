@@ -1,38 +1,38 @@
-# Monitor và kiểm tra điều kiện chờ bằng vòng lặp
+# Monitors and Checking Wait Conditions in a Loop
 
-Khi nhiều luồng cùng truy cập một cấu trúc dữ liệu, mutex giúp bảo vệ vùng dữ liệu dùng chung khỏi các thao tác đồng thời không an toàn. Nhưng khóa chỉ giải quyết câu hỏi “ai được vào vùng tới hạn”; nó chưa giải quyết câu hỏi “khi nào một luồng có thể tiếp tục?”. Ví dụ, một consumer muốn lấy phần tử từ hàng đợi nhưng hàng đợi đang rỗng. Consumer cần ngủ để không chiếm CPU trong lúc chờ producer thêm dữ liệu, rồi thức dậy và kiểm tra lại trạng thái.
+When multiple threads concurrently access a data structure, mutexes help protect shared data regions from unsafe concurrent operations. However, a lock only answers the question "who may enter the critical section?"; it does not answer "when can a thread proceed?". For example, a consumer wants to take an element from a queue, but the queue is empty. The consumer needs to sleep so it does not occupy the CPU while waiting for a producer to add data, then wake up and recheck the state.
 
-**Monitor** là một cấu trúc đồng bộ hóa kết hợp dữ liệu dùng chung, các thao tác trên dữ liệu và cơ chế loại trừ tương hỗ. Bên trong monitor, mỗi lần chỉ một luồng được thực thi thao tác bảo vệ trạng thái. Để chờ một điều kiện, monitor thường dùng **condition variable**. Khi gọi wait, luồng nhả khóa và ngủ một cách nguyên tử; khi được đánh thức, nó lấy lại khóa rồi kiểm tra điều kiện.
+A **monitor** is a synchronization construct combining shared data, operations on that data, and a mutual exclusion mechanism. Inside a monitor, only one thread at a time executes operations protecting the state. To wait on a condition, a monitor typically uses **condition variables**. When calling wait, the thread atomically releases the lock and sleeps; upon waking, it reacquires the lock and checks the condition.
 
-Quy tắc quan trọng nhất là **luôn kiểm tra điều kiện trong vòng lặp while**. Một luồng được đánh thức không có nghĩa điều kiện đã đúng: nó có thể thức dậy giả, một luồng khác có thể lấy tài nguyên trước, hoặc tín hiệu có thể được gửi cho một waiter trong khi trạng thái thay đổi thêm. Bài học này giải thích monitor, condition variable, lost wakeup, spurious wakeup, semantics của signal/notify và cách áp dụng mẫu chờ đúng trong producer-consumer.
+The most important rule is to **always check the condition inside a while loop**. A thread waking up does not mean the condition is already true: it may wake spuriously, another thread may take the resource first, or a signal may have been sent to a waiter while the state changed further. This lesson explains monitors, condition variables, lost wakeups, spurious wakeups, signal/notify semantics, and how to apply the proper wait pattern in producer-consumer.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích monitor và các thành phần: trạng thái dùng chung, thao tác, mutex và condition variable.
-2. Phân biệt mutex, condition variable và semaphore.
-3. Mô tả thao tác wait: nhả mutex, ngủ và lấy lại mutex trước khi tiếp tục.
-4. Giải thích vì sao phải kiểm tra predicate trong vòng lặp while.
-5. Nhận diện spurious wakeup, lost wakeup và race giữa signal với thao tác chờ.
-6. Phân biệt semantics Mesa và Hoare ở mức khái niệm.
-7. Chọn signal/notify hoặc broadcast/notifyAll phù hợp với số waiter và điều kiện cần đánh thức.
-8. Cài đặt producer-consumer với hàng đợi giới hạn bằng pthread mutex và condition variable.
-9. Giải thích cách Java intrinsic monitor triển khai synchronized, wait, notify và notifyAll.
-10. Thiết kế timeout, shutdown và đồng bộ trạng thái sao cho tránh deadlock và lỗi đánh thức.
+1. Explain monitors and their components: shared state, operations, mutex, and condition variables.
+2. Distinguish between mutexes, condition variables, and semaphores.
+3. Describe the wait operation: releasing the mutex, sleeping, and reacquiring the mutex before proceeding.
+4. Explain why the predicate must be checked in a `while` loop.
+5. Identify spurious wakeups, lost wakeups, and races between signals and wait operations.
+6. Conceptually distinguish Mesa and Hoare semantics.
+7. Choose `signal`/`notify` or `broadcast`/`notifyAll` according to the number of waiters and conditions to wake.
+8. Implement producer-consumer with a bounded queue using pthread mutexes and condition variables.
+9. Explain how Java intrinsic monitors implement `synchronized`, `wait`, `notify`, and `notifyAll`.
+10. Design timeouts, shutdown, and state synchronization to avoid deadlocks and wakeup bugs.
 
-## 1. Monitor là gì?
+## 1. What Is a Monitor?
 
-### 1.1. Monitor kết hợp dữ liệu và thao tác
+### 1.1. Monitors Combine Data and Operations
 
-**Monitor** là một abstraction đồng bộ hóa đóng gói:
+A **monitor** is a synchronization abstraction encapsulating:
 
-- **Shared state:** dữ liệu dùng chung mà nhiều luồng cần truy cập.
-- **Monitor procedures/methods:** các thao tác đọc hoặc cập nhật dữ liệu đó.
-- **Mutual exclusion:** tại một thời điểm chỉ một luồng được thực thi bên trong monitor theo semantics của monitor.
-- **Condition variables:** các hàng đợi chờ giúp luồng ngủ khi predicate chưa thỏa mãn.
+- **Shared state:** shared data accessed by multiple threads.
+- **Monitor procedures/methods:** operations that read or update that data.
+- **Mutual exclusion:** at any time only one thread executes inside the monitor according to monitor semantics.
+- **Condition variables:** wait queues allowing threads to sleep when a predicate is unsatisfied.
 
-Ví dụ monitor cho hàng đợi có giới hạn:
+Monitor example for a bounded queue:
 
 ~~~text
 Monitor BoundedBuffer
@@ -45,7 +45,7 @@ Monitor BoundedBuffer
 │   take()                                   │
 │                                            │
 │ Mutual exclusion:                          │
-│   một luồng thao tác trạng thái mỗi lúc    │
+│   one thread manipulates state at a time   │
 │                                            │
 │ Condition variables:                       │
 │   not_empty                                │
@@ -53,17 +53,17 @@ Monitor BoundedBuffer
 └────────────────────────────────────────────┘
 ~~~
 
-Producer gọi put để thêm phần tử. Nếu buffer đầy, producer chờ not_full. Consumer gọi take để lấy phần tử. Nếu buffer rỗng, consumer chờ not_empty. Khi trạng thái thay đổi, luồng đang thao tác có thể báo hiệu cho waiter phù hợp.
+Producers call `put` to insert an element. If the buffer is full, the producer waits on `not_full`. Consumers call `take` to retrieve an element. If the buffer is empty, the consumer waits on `not_empty`. When state changes, the operating thread can signal the appropriate waiter.
 
-Monitor giúp đặt quy tắc bảo vệ dữ liệu gần với chính dữ liệu đó. Người dùng monitor không cần tự phối hợp nhiều khóa rời rạc nếu abstraction được thiết kế tốt.
+Monitors place data protection rules close to the data itself. Monitor callers do not need to coordinate separate scattered locks manually if the abstraction is well designed.
 
-### 1.2. Monitor không phải chỉ là mutex
+### 1.2. A Monitor Is Not Just a Mutex
 
-Mutex chỉ cung cấp quyền sở hữu khóa tại một thời điểm. Nó không tự mô tả điều kiện nghiệp vụ như “hàng đợi không rỗng” hay “tài nguyên đã sẵn sàng”.
+A mutex only provides lock ownership at a given time. It does not inherently express business conditions like "queue is not empty" or "resource is ready".
 
-Condition variable cho phép một luồng chờ cho đến khi có luồng khác báo rằng trạng thái có thể đã thay đổi. Predicate thực tế vẫn nằm trong dữ liệu dùng chung.
+A condition variable allows a thread to wait until another thread signals that the state may have changed. The actual predicate still resides in shared data.
 
-Một monitor thường dùng mutex để bảo vệ predicate và condition variable để chờ thay đổi predicate:
+A monitor typically uses a mutex to protect the predicate and condition variables to wait on predicate changes:
 
 ~~~text
                  Mutex
@@ -73,97 +73,97 @@ Một monitor thường dùng mutex để bảo vệ predicate và condition var
    Shared state         Condition variable
    predicate             wait / signal
         │                    │
-        └────── phối hợp ────┘
+        └──── coordinate ────┘
 ~~~
 
-### 1.3. Entry queue và condition wait set
+### 1.3. Entry Queue and Condition Wait Set
 
-Trong mô hình monitor kinh điển, có thể hình dung hai nhóm luồng:
+In the classic monitor model, two groups of threads can be pictured:
 
-- **Entry queue:** luồng muốn vào monitor nhưng đang chờ quyền truy cập độc quyền.
-- **Condition wait set:** luồng đã vào monitor, phát hiện predicate chưa đúng, gọi wait và ngủ trên một condition.
+- **Entry queue:** threads wanting to enter the monitor but waiting for exclusive access.
+- **Condition wait set:** threads that entered the monitor, found the predicate false, called `wait`, and slept on a condition.
 
-Khi một luồng rời monitor hoặc nhả khóa, luồng trong entry queue có thể được cấp quyền vào. Khi condition được signal, một waiter có thể chuyển về trạng thái sẵn sàng để tranh quyền vào monitor lại. Cách triển khai chi tiết phụ thuộc ngôn ngữ và runtime.
+When a thread leaves the monitor or releases the lock, a thread in the entry queue can be granted entry. When a condition is signaled, a waiter can transition back to ready to contend for re-entry into the monitor. Exact implementation details depend on the language and runtime.
 
-## 2. Predicate: điều kiện thực sự cần chờ
+## 2. Predicate: The Actual Condition to Wait On
 
-### 2.1. Predicate là trạng thái, không phải tín hiệu
+### 2.1. A Predicate Is State, Not a Signal
 
-**Predicate** là biểu thức Boolean mô tả khi nào một thao tác có thể tiếp tục an toàn. Ví dụ:
+A **predicate** is a Boolean expression describing when an operation can safely proceed. For example:
 
-- Consumer: count > 0 — hàng đợi có ít nhất một phần tử.
-- Producer: count < capacity — còn chỗ trống trong hàng đợi.
-- Worker: shutdown == true hoặc work_available — có công việc hoặc hệ thống đang dừng.
-- Thread chờ kết quả: result_ready == true.
+- Consumer: `count > 0` — the queue has at least one element.
+- Producer: `count < capacity` — space remains in the queue.
+- Worker: `shutdown == true` or `work_available` — work exists or the system is stopping.
+- Thread awaiting a result: `result_ready == true`.
 
-Condition variable không lưu giá trị Boolean và không giữ lại signal như một token. Nó chỉ là cơ chế cho các luồng ngủ và được đánh thức. Trạng thái có ý nghĩa nằm trong predicate được bảo vệ bởi mutex.
+A condition variable neither stores a Boolean value nor holds a signal like a token. It is purely a mechanism for threads to sleep and wake up. Meaningful state resides in the predicate protected by the mutex.
 
-### 2.2. Vì sao phải kiểm tra predicate dưới mutex?
+### 2.2. Why Check the Predicate Under a Mutex?
 
-Giả sử consumer kiểm tra count == 0 mà không giữ mutex. Ngay sau khi consumer thấy hàng đợi rỗng, producer có thể thêm phần tử và gửi signal. Nếu consumer chưa thực sự bắt đầu chờ khi signal xảy ra, nó có thể bỏ lỡ signal rồi ngủ mãi dù hàng đợi đã có dữ liệu.
+Suppose a consumer checks `count == 0` without holding the mutex. Immediately after the consumer sees the queue is empty, the producer might insert an item and send a signal. If the consumer has not actually begun waiting when the signal occurs, it may miss the signal and sleep forever even though the queue has data.
 
-Để tránh race này:
+To avoid this race:
 
-1. Consumer lấy mutex.
-2. Consumer kiểm tra predicate.
-3. Nếu predicate sai, consumer gọi wait trên condition variable.
-4. Wait nhả mutex và đăng ký việc chờ theo thao tác nguyên tử của API.
-5. Producer lấy cùng mutex, thay đổi predicate và signal.
-6. Consumer thức dậy, lấy lại mutex rồi kiểm tra predicate lần nữa.
+1. The consumer acquires the mutex.
+2. The consumer checks the predicate.
+3. If the predicate is false, the consumer calls `wait` on the condition variable.
+4. `wait` releases the mutex and registers the wait atomically according to the API.
+5. The producer acquires the same mutex, modifies the predicate, and signals.
+6. The consumer wakes up, reacquires the mutex, and checks the predicate again.
 
-Điều kiện và thao tác cập nhật liên quan phải tuân theo cùng một quy tắc khóa. Không kiểm tra predicate ngoài khóa rồi mới khóa để chờ.
+The condition and related update operations must obey the same locking rule. Never check the predicate outside the lock and then lock to wait.
 
-## 3. Condition variable và thao tác wait
+## 3. Condition Variables and the `wait` Operation
 
-### 3.1. Wait làm ba việc gắn liền nhau
+### 3.1. `wait` Performs Three Coupled Actions
 
-Với condition variable gắn với mutex, thao tác wait có ngữ nghĩa khái quát:
+For a condition variable paired with a mutex, the `wait` operation has the general semantics:
 
-1. Đưa luồng vào trạng thái chờ trên condition variable.
-2. Nhả mutex một cách nguyên tử với việc bắt đầu chờ, để luồng khác có thể cập nhật predicate và signal.
-3. Khi được đánh thức, lấy lại mutex trước khi wait trả quyền điều khiển cho chương trình.
+1. Put the thread into a waiting state on the condition variable.
+2. Release the mutex atomically with starting to wait, so another thread can update the predicate and signal.
+3. When woken, reacquire the mutex before `wait` returns control to the program.
 
 ~~~text
-Luồng consumer                 Luồng producer
+Consumer thread                Producer thread
 ---------------                ---------------
 lock(mutex)
-kiểm tra count == 0
+check count == 0
 cond_wait(cv, mutex)
-  ├─ đăng ký chờ
-  ├─ nhả mutex
-  └─ ngủ                         lock(mutex)
-                                thêm phần tử
-                                signal(cv)
-                                unlock(mutex)
-được đánh thức
-lấy lại mutex
-kiểm tra count lần nữa
-tiếp tục nếu predicate đúng
+  ├─ register wait
+  ├─ release mutex
+  └─ sleep                       lock(mutex)
+                                 add element
+                                 signal(cv)
+                                 unlock(mutex)
+woken up
+reacquire mutex
+check count again
+proceed if predicate is true
 ~~~
 
-Trong POSIX, pthread_cond_wait(&cv, &mutex) thực hiện thao tác nhả mutex và chờ theo cách tránh khoảng trống giữa hai hành động. Khi hàm trả về, mutex đã được khóa lại bởi luồng gọi.
+In POSIX, `pthread_cond_wait(&cv, &mutex)` performs releasing the mutex and waiting in a way that avoids a gap between the two actions. When the function returns, the mutex is locked again by the calling thread.
 
-### 3.2. Wait không có nghĩa là predicate đã đúng
+### 3.2. `wait` Returning Does Not Mean the Predicate Is True
 
-Một waiter có thể thức dậy nhưng vẫn không thể tiếp tục. Ví dụ hai consumer cùng chờ hàng đợi rỗng:
+A waiter may wake up and still be unable to proceed. For example, two consumers wait on an empty queue:
 
-1. Producer thêm đúng một phần tử và signal.
-2. Consumer A thức dậy, lấy mutex và lấy phần tử đó.
-3. Consumer A nhả mutex.
-4. Consumer B cũng thức dậy do một lý do hợp lệ khác hoặc spurious wakeup.
-5. Consumer B lấy mutex nhưng hàng đợi lại rỗng.
+1. Producer adds exactly one element and signals.
+2. Consumer A wakes up, acquires the mutex, and takes that element.
+3. Consumer A releases the mutex.
+4. Consumer B also wakes up for another valid reason or a spurious wakeup.
+5. Consumer B acquires the mutex, but the queue is empty again.
 
-Vì thế, khi wait trả về, chương trình phải kiểm tra lại predicate. Chỉ tiếp tục khi trạng thái hiện tại dưới mutex thực sự cho phép thao tác.
+Thus, when `wait` returns, the program must recheck the predicate. Only proceed when the current state under the mutex actually permits the operation.
 
-### 3.3. Spurious wakeup
+### 3.3. Spurious Wakeups
 
-**Spurious wakeup** là việc một luồng chờ được đánh thức dù không có signal/notify tương ứng làm predicate trở thành đúng. Một số API cho phép hiện tượng này; lập trình viên phải viết mã chịu được nó.
+A **spurious wakeup** is when a waiting thread wakes up even though no corresponding `signal`/`notify` made the predicate true. Some APIs allow this phenomenon; programmers must write code that tolerates it.
 
-Ngoài spurious wakeup, còn có đánh thức cạnh tranh: một signal hợp lệ đánh thức waiter, nhưng luồng khác lấy tài nguyên trước. Cả hai trường hợp đều dẫn tới cùng quy tắc: kiểm tra lại predicate sau mỗi lần wait.
+In addition to spurious wakeups, there are competitive wakeups: a valid signal wakes a waiter, but another thread takes the resource first. Both cases lead to the same rule: recheck the predicate after every `wait`.
 
-## 4. Vì sao phải dùng while thay vì if?
+## 4. Why Use `while` Instead of `if`?
 
-### 4.1. Mẫu sai: chỉ kiểm tra một lần
+### 4.1. Incorrect Pattern: Checking Only Once
 
 ~~~c
 pthread_mutex_lock(&mutex);
@@ -172,15 +172,15 @@ if (count == 0) {
     pthread_cond_wait(&not_empty, &mutex);
 }
 
-/* Sai: giả định wait trả về thì count chắc chắn > 0 */
+/* Wrong: assumes count > 0 is guaranteed when wait returns */
 item = remove_item();
 
 pthread_mutex_unlock(&mutex);
 ~~~
 
-Nếu luồng thức dậy giả hoặc một consumer khác đã lấy phần tử, count vẫn có thể bằng 0. Lệnh remove_item có thể đọc dữ liệu không hợp lệ hoặc làm hỏng trạng thái hàng đợi.
+If the thread wakes spuriously or another consumer already took the element, `count` can still be 0. `remove_item` could read invalid data or corrupt the queue state.
 
-### 4.2. Mẫu đúng: kiểm tra trong vòng lặp
+### 4.2. Correct Pattern: Checking in a Loop
 
 ~~~c
 pthread_mutex_lock(&mutex);
@@ -194,14 +194,14 @@ item = remove_item();
 pthread_mutex_unlock(&mutex);
 ~~~
 
-Vòng lặp bảo đảm:
+The loop guarantees:
 
-- Predicate được kiểm tra khi mutex đang được giữ.
-- Nếu predicate vẫn sai sau khi thức dậy, luồng tiếp tục chờ.
-- Nếu một luồng khác lấy tài nguyên trước, waiter còn lại không sử dụng dữ liệu đã hết.
-- Spurious wakeup không làm chương trình đi qua điều kiện sai.
+- The predicate is checked while the mutex is held.
+- If the predicate is still false after waking, the thread continues waiting.
+- If another thread took the resource first, the remaining waiter does not consume exhausted data.
+- Spurious wakeups do not let the program proceed past a false condition.
 
-**Quy tắc thực hành:**
+**Practical rule:**
 
 ~~~c
 lock(mutex);
@@ -212,11 +212,11 @@ perform_operation();
 unlock(mutex);
 ~~~
 
-Đây là mẫu chuẩn cho condition variable. Không thay while bằng if, kể cả khi trong thử nghiệm chỉ có một producer và một consumer.
+This is the standard pattern for condition variables. Never replace `while` with `if`, even if tests only have one producer and one consumer.
 
-### 4.3. Điều kiện có nhiều nhánh kết thúc
+### 4.3. Conditions with Multiple Exit Branches
 
-Nếu luồng có thể chờ vì nhiều lý do, predicate nên mô tả tất cả điều kiện cho phép tiếp tục hoặc thoát. Ví dụ worker chờ công việc hoặc shutdown:
+If a thread may wait for multiple reasons, the predicate should describe all conditions allowing it to proceed or exit. For example, a worker waiting for work or shutdown:
 
 ~~~c
 pthread_mutex_lock(&mutex);
@@ -230,147 +230,147 @@ if (queue_empty() && shutdown_requested) {
     return NULL;
 }
 
-/* Có công việc: lấy và xử lý */
+/* Work available: fetch and process */
 ~~~
 
-Khi shutdown được bật, luồng quản lý cần signal hoặc broadcast để các worker đang ngủ thức dậy và kiểm tra cờ shutdown.
+When shutdown is enabled, the coordinating thread needs to signal or broadcast so sleeping workers wake up and check the shutdown flag.
 
-## 5. Lost wakeup và cách tránh
+## 5. Lost Wakeups and How to Avoid Them
 
-### 5.1. Lost wakeup là gì?
+### 5.1. What Is a Lost Wakeup?
 
-**Lost wakeup** xảy ra khi một luồng cần chờ nhưng bỏ lỡ tín hiệu do việc kiểm tra trạng thái và đăng ký chờ không được phối hợp nguyên tử. Signal không phải token được giữ lại cho người đến sau.
+A **lost wakeup** occurs when a thread needing to wait misses a signal because state checking and wait registration were not coordinated atomically. A signal is not a token saved for latecomers.
 
-Một trình tự lỗi minh họa khi không dùng đúng mutex:
+An erroneous sequence illustrating lack of proper mutex use:
 
 ~~~text
 Consumer                         Producer
 --------                         --------
-đọc count == 0
-                                 thêm item
+reads count == 0
+                                 adds item
                                  signal(not_empty)
-bắt đầu wait(not_empty)
-ngủ dù item đã tồn tại
+starts wait(not_empty)
+sleeps despite item existing
 ~~~
 
-Consumer đã kiểm tra predicate trước khi producer cập nhật, nhưng chưa đăng ký chờ khi producer signal. Vì signal không được lưu lại, consumer có thể ngủ dù hàng đợi không còn rỗng.
+The consumer checked the predicate before the producer updated it, yet had not registered to wait when the producer signaled. Because the signal is not retained, the consumer can sleep even though the queue is no longer empty.
 
-### 5.2. Khóa cùng mutex giải quyết race
+### 5.2. Locking the Same Mutex Resolves the Race
 
-Trình tự đúng:
+Correct sequence:
 
 ~~~text
 Consumer                         Producer
 --------                         --------
 lock(mutex)
-kiểm tra count == 0
+check count == 0
 cond_wait(cv, mutex)
-  đăng ký chờ và nhả khóa
+  register wait and release lock
                                  lock(mutex)
-                                 thêm item
+                                 add item
                                  signal(cv)
                                  unlock(mutex)
-thức dậy, lấy lại khóa
-kiểm tra count > 0
-lấy item
+wake up, reacquire lock
+check count > 0
+take item
 unlock(mutex)
 ~~~
 
-Producer không thể thay đổi predicate giữa lúc consumer kiểm tra dưới mutex và thời điểm consumer thực hiện wait nhả mutex theo cơ chế nguyên tử. Vì vậy, producer hoặc phải chờ consumer bắt đầu wait rồi mới vào cập nhật, hoặc consumer sẽ thấy predicate đã đổi trước khi quyết định chờ ở một lần kiểm tra tiếp theo.
+The producer cannot modify the predicate between the consumer's check under the mutex and the moment `wait` atomically releases the mutex. Therefore, the producer must either wait for the consumer to enter `wait` before updating, or the consumer will see the updated predicate before deciding to wait on a subsequent check.
 
-### 5.3. Signal không phải dữ liệu
+### 5.3. Signals Are Not Data
 
-Nếu không có waiter, pthread_cond_signal không tạo một tín hiệu được lưu để waiter tương lai nhận. Đây là lý do chương trình luôn phải kiểm tra predicate ngay cả khi vừa gọi wait hoặc khi một sự kiện có vẻ đã xảy ra.
+If there is no waiter, `pthread_cond_signal` does not create a stored signal for a future waiter to receive. This is why programs must always check the predicate even when just calling `wait` or when an event seems to have occurred.
 
-Ví dụ, nếu producer thêm phần tử trước khi consumer bắt đầu, consumer lấy mutex và thấy count > 0 thì không cần wait. Nó tiếp tục dựa trên trạng thái hàng đợi, không cần nhận lại signal cũ.
+For example, if the producer adds an item before the consumer starts, the consumer acquires the mutex, sees `count > 0`, and skips waiting. It proceeds based on the queue state without needing to receive an old signal.
 
-## 6. Signal và broadcast
+## 6. Signal and Broadcast
 
-### 6.1. Signal đánh thức một waiter
+### 6.1. Signal Wakes One Waiter
 
-pthread_cond_signal đánh thức ít nhất một luồng đang chờ trên condition variable nếu có waiter. API không hứa waiter nào sẽ được chọn hoặc waiter đó sẽ chạy ngay lập tức.
+`pthread_cond_signal` wakes at least one thread waiting on the condition variable if any waiter exists. The API does not promise which waiter will be selected or that the waiter will run immediately.
 
-Dùng signal khi một thay đổi trạng thái thường chỉ cho phép một luồng tiếp tục, ví dụ thêm một phần tử vào hàng đợi có thể đánh thức một consumer.
+Use `signal` when a state change typically allows only one thread to proceed, such as adding one element to a queue waking one consumer.
 
-### 6.2. Broadcast đánh thức mọi waiter
+### 6.2. Broadcast Wakes All Waiters
 
-pthread_cond_broadcast đánh thức tất cả luồng đang chờ trên condition variable. Chúng trở thành runnable, nhưng phải lần lượt lấy mutex. Khi từng luồng lấy được khóa, mỗi luồng vẫn phải kiểm tra predicate.
+`pthread_cond_broadcast` wakes all threads waiting on the condition variable. They become runnable, yet must acquire the mutex one by one. As each thread acquires the lock, each must still check the predicate.
 
-Broadcast phù hợp khi:
+Broadcast is appropriate when:
 
-- Shutdown thay đổi và tất cả worker cần thoát.
-- Một thay đổi trạng thái có thể cho phép nhiều waiter tiến triển.
-- Không thể xác định chính xác waiter nào cần thức dậy.
-- Predicate chung có thể đúng cho nhiều luồng.
+- Shutdown changes and all workers must exit.
+- A state change may allow multiple waiters to progress.
+- It is impossible to determine precisely which waiter needs to wake up.
+- A shared predicate may be true for multiple threads.
 
-Broadcast có thể gây **thundering herd**: nhiều luồng thức dậy cùng lúc, tranh mutex, rồi phần lớn lại ngủ vì điều kiện không còn đúng.
+Broadcast can cause a **thundering herd**: many threads wake up together, contend for the mutex, and most go back to sleep because the condition is no longer true.
 
-### 6.3. Dùng condition variable riêng cho predicate riêng
+### 6.3. Use Separate Condition Variables for Distinct Predicates
 
-Nếu cùng một condition variable chứa nhiều loại waiter với predicate khác nhau, signal có thể đánh thức một waiter không thể tiến triển trong khi waiter phù hợp vẫn ngủ.
+If the same condition variable holds multiple waiter types with different predicates, `signal` might wake a waiter unable to progress while an eligible waiter stays asleep.
 
-Ví dụ hàng đợi giới hạn thường dùng hai condition variable:
+For example, a bounded queue typically uses two condition variables:
 
-- not_empty: consumer chờ có phần tử.
-- not_full: producer chờ còn chỗ.
+- `not_empty`: consumers wait for items.
+- `not_full`: producers wait for space.
 
-Việc tách condition giúp signal đúng nhóm. Nếu chỉ có một condition chung và dùng signal, cần chứng minh mọi waiter có thể được đánh thức đều có cơ hội tiến triển; nếu không, có thể dùng broadcast hoặc thiết kế lại.
+Splitting conditions targets signals to the right group. If only one shared condition is used with `signal`, one must prove every wakeable waiter has a chance to progress; otherwise, use `broadcast` or redesign.
 
-## 7. Mesa semantics và Hoare semantics
+## 7. Mesa Semantics and Hoare Semantics
 
-### 7.1. Hoare-style monitor
+### 7.1. Hoare-Style Monitors
 
-Trong semantics kiểu **Hoare**, khi một luồng gọi signal trên condition, quyền thực thi trong monitor được chuyển ngay cho waiter được đánh thức. Luồng signaler tạm nhường quyền cho waiter; sau đó signaler có thể tiếp tục theo quy tắc monitor.
+In **Hoare-style** semantics, when a thread calls `signal` on a condition, execution control inside the monitor transfers immediately to the woken waiter. The signaler temporarily yields control to the waiter; afterward, the signaler can continue according to monitor rules.
 
-Với mô hình chuyển quyền tức thời này, waiter có thể dựa vào điều kiện mà signaler vừa thiết lập tại thời điểm bàn giao, nếu monitor và giao thức được thiết kế đúng.
+With this immediate handoff model, the waiter can rely on the condition the signaler just established at handoff time, provided the monitor and protocol are properly designed.
 
-### 7.2. Mesa-style monitor
+### 7.2. Mesa-Style Monitors
 
-Trong semantics kiểu **Mesa**, signal chỉ làm waiter trở nên runnable. Luồng signaler tiếp tục giữ monitor cho đến khi rời monitor hoặc nhả khóa. Waiter được đánh thức phải cạnh tranh để lấy lại khóa; trong lúc đó, trạng thái có thể thay đổi thêm.
+In **Mesa-style** semantics, `signal` merely makes the waiter runnable. The signaler continues holding the monitor until it exits the monitor or releases the lock. The woken waiter must contend to reacquire the lock; meanwhile, the state may change further.
 
 ~~~text
 Mesa-style:
 
 Signaler:
   lock monitor
-  cập nhật trạng thái
+  update state
   signal(condition)
-  tiếp tục chạy trong monitor
+  continue running in monitor
   unlock monitor
 
 Waiter:
-  được đánh thức
-  chờ lấy lại monitor lock
-  lấy được lock
-  kiểm tra lại predicate
+  woken up
+  wait to reacquire monitor lock
+  acquire lock
+  recheck predicate
 ~~~
 
-POSIX condition variable và Java intrinsic monitor thường được sử dụng theo kiểu Mesa: signal/notify không bàn giao mutex ngay lập tức. Vì vậy, mẫu while là bắt buộc trong thực hành.
+POSIX condition variables and Java intrinsic monitors are typically used in Mesa style: `signal`/`notify` does not immediately hand over the mutex. Therefore, the `while` pattern is mandatory in practice.
 
-### 7.3. Không giả định notify chuyển khóa
+### 7.3. Do Not Assume `notify` Transfers the Lock
 
-Trong Java, notify() hoặc notifyAll() không làm luồng gọi nhả intrinsic lock ngay tại lệnh notify. Luồng được đánh thức chỉ có thể tiếp tục sau khi luồng gọi rời synchronized block/method và nó lấy lại monitor lock.
+In Java, calling `notify()` or `notifyAll()` does not make the calling thread release the intrinsic lock at the `notify` statement. The woken thread can only continue after the calling thread exits the `synchronized` block/method and it reacquires the monitor lock.
 
-Tương tự, pthread_cond_signal không tự mở mutex đang được giữ. Waiter được đánh thức phải lấy lại mutex trước khi pthread_cond_wait trả về.
+Similarly, `pthread_cond_signal` does not unlock the held mutex. The woken waiter must reacquire the mutex before `pthread_cond_wait` returns.
 
-## 8. Ví dụ POSIX: producer-consumer với bounded buffer
+## 8. POSIX Example: Producer-Consumer with a Bounded Buffer
 
-### 8.1. Bài toán
+### 8.1. The Problem
 
-Một hàng đợi có dung lượng cố định CAPACITY. Producer tạo các số và thêm vào hàng đợi; consumer lấy số ra xử lý.
+A queue has a fixed capacity `CAPACITY`. Producers generate numbers and insert them into the queue; consumers retrieve numbers to process.
 
-Hai điều kiện cần bảo vệ:
+Two conditions to protect:
 
-- Producer chỉ thêm khi count < CAPACITY.
-- Consumer chỉ lấy khi count > 0.
+- Producers only insert when `count < CAPACITY`.
+- Consumers only retrieve when `count > 0`.
 
-Ta dùng:
+We use:
 
-- Một mutex bảo vệ buffer, head, tail, count và done.
-- not_full để producer chờ khi hàng đợi đầy.
-- not_empty để consumer chờ khi hàng đợi rỗng hoặc được đánh thức khi có dữ liệu/shutdown.
+- One mutex protecting `buffer`, `head`, `tail`, `count`, and `done`.
+- `not_full` for producers to wait when the queue is full.
+- `not_empty` for consumers to wait when the queue is empty or wake up on data/shutdown.
 
-### 8.2. Mã C hoàn chỉnh
+### 8.2. Complete C Code
 
 ~~~c
 #include <pthread.h>
@@ -474,16 +474,16 @@ int main(void) {
 }
 ~~~
 
-Biên dịch trên Linux:
+Compile on Linux:
 
 ~~~sh
 gcc -std=c11 -Wall -Wextra -O2 -pthread bounded_buffer.c -o bounded_buffer
 ./bounded_buffer
 ~~~
 
-Thứ tự dòng produced/consumed có thể thay đổi giữa các lần chạy vì scheduler quyết định thời điểm hai luồng được thực thi. Tuy nhiên, mọi giá trị được producer đưa vào phải được consumer lấy ra đúng một lần trong ví dụ này.
+The order of produced/consumed lines can vary between runs because the scheduler decides when the two threads execute. However, every value inserted by the producer must be retrieved by the consumer exactly once in this example.
 
-### 8.3. Vì sao ví dụ dùng while?
+### 8.3. Why Does the Example Use `while`?
 
 Producer:
 
@@ -493,7 +493,7 @@ while (count == CAPACITY) {
 }
 ~~~
 
-Ngay cả khi producer được đánh thức, một producer khác có thể đã lấy mutex trước và lấp đầy buffer. Vì vậy, producer phải kiểm tra lại count < CAPACITY.
+Even when a producer is woken up, another producer might have acquired the mutex first and filled the buffer. Therefore, the producer must recheck `count < CAPACITY`.
 
 Consumer:
 
@@ -503,30 +503,30 @@ while (count == 0 && !done) {
 }
 ~~~
 
-Consumer chỉ được lấy phần tử khi count > 0. Nếu producer kết thúc và đặt done, broadcast đánh thức consumer để nó thoát khi hàng đợi đã rỗng. Nếu còn dữ liệu, consumer vẫn lấy hết dữ liệu trước khi thoát.
+The consumer may only take an element when `count > 0`. If the producer finishes and sets `done`, `broadcast` wakes the consumer so it exits once the queue is empty. If data remains, the consumer still drains all remaining items before exiting.
 
-### 8.4. Vì sao cập nhật trạng thái và signal nằm dưới mutex?
+### 8.4. Why Are State Updates and Signaling Under the Mutex?
 
-Trong ví dụ, producer cập nhật buffer và count khi giữ mutex, sau đó signal trước khi nhả mutex. Consumer chỉ quan sát các trường này khi giữ cùng mutex.
+In the example, the producer updates `buffer` and `count` while holding the mutex, then signals before unlocking. The consumer only observes these fields while holding the same mutex.
 
-Điều này bảo đảm:
+This guarantees:
 
-- Không có hai luồng đồng thời sửa cấu trúc vòng đệm.
-- Predicate và dữ liệu được nhìn thấy nhất quán.
-- Không có khoảng trống giữa việc kiểm tra predicate và đăng ký wait.
-- Consumer không đọc phần tử trước khi producer hoàn tất cập nhật.
+- No two threads concurrently modify the ring buffer structure.
+- The predicate and data are observed consistently.
+- There is no gap between checking the predicate and registering the wait.
+- The consumer does not read an element before the producer finishes updating it.
 
-POSIX cho phép signal condition variable trong hoặc ngoài mutex tùy giao thức, nhưng cập nhật predicate phải được đồng bộ đúng. Giữ mutex trong lúc cập nhật và signal thường làm luồng điều khiển dễ kiểm tra hơn.
+POSIX permits signaling a condition variable inside or outside the mutex depending on the protocol, yet predicate updates must be properly synchronized. Holding the mutex while updating and signaling generally makes control flow easier to inspect.
 
-## 9. Monitor trong Java
+## 9. Monitors in Java
 
-### 9.1. synchronized là monitor lock
+### 9.1. `synchronized` Is a Monitor Lock
 
-Mỗi object Java có intrinsic monitor. Khối synchronized(object) hoặc synchronized method lấy monitor lock của object. Chỉ một luồng có thể giữ cùng intrinsic monitor tại một thời điểm.
+Every Java object has an intrinsic monitor. A `synchronized(object)` block or `synchronized` method acquires the object's monitor lock. Only one thread can hold the same intrinsic monitor at a time.
 
-Các phương thức wait, notify và notifyAll thuộc Object và phải được gọi khi luồng đang sở hữu monitor tương ứng.
+The `wait`, `notify`, and `notifyAll` methods belong to `Object` and must be called while the thread owns the corresponding monitor.
 
-### 9.2. Ví dụ bounded buffer đơn giản
+### 9.2. Simple Bounded Buffer Example
 
 ~~~java
 import java.util.ArrayDeque;
@@ -564,49 +564,49 @@ final class BoundedBuffer<T> {
 }
 ~~~
 
-- synchronized bảo vệ queue và capacity.
-- wait nhả intrinsic monitor lock khi luồng ngủ.
-- Khi được đánh thức, luồng phải lấy lại monitor lock trước khi wait trả về.
-- notifyAll đánh thức các luồng đang chờ trên cùng monitor; mỗi luồng phải chờ lấy khóa và kiểm tra lại predicate.
-- while xử lý spurious wakeup và cạnh tranh tài nguyên.
+- `synchronized` protects `queue` and `capacity`.
+- `wait` releases the intrinsic monitor lock when the thread sleeps.
+- Upon wakeup, the thread must reacquire the monitor lock before `wait` returns.
+- `notifyAll` wakes threads waiting on the same monitor; each thread must wait to acquire the lock and recheck the predicate.
+- `while` handles spurious wakeups and resource contention.
 
-Ví dụ dùng một monitor và notifyAll để đơn giản hóa. Với hệ thống cần throughput cao, java.util.concurrent cung cấp cấu trúc như ArrayBlockingQueue, BlockingQueue và các primitive đồng bộ đã được triển khai, kiểm thử.
+The example uses a single monitor and `notifyAll` for simplicity. For systems needing high throughput, `java.util.concurrent` provides implemented and tested structures such as `ArrayBlockingQueue`, `BlockingQueue`, and synchronization primitives.
 
-### 9.3. notify và notifyAll
+### 9.3. `notify` and `notifyAll`
 
-- notify() đánh thức một waiter tùy chọn trên monitor.
-- notifyAll() đánh thức tất cả waiter trên monitor.
+- `notify()` wakes an arbitrary single waiter on the monitor.
+- `notifyAll()` wakes all waiters on the monitor.
 
-Nếu một monitor có nhiều loại waiter với predicate khác nhau, notify() có thể đánh thức sai loại luồng. Ví dụ producer và consumer cùng wait trên một object; notify có thể chọn một producer khác đang chờ buffer chưa đầy, trong khi consumer đang cần dữ liệu. Nếu waiter được chọn không thể tiến triển và không có signal tiếp theo, hệ thống có thể bị kẹt.
+If one monitor has multiple waiter types with different predicates, `notify()` might wake the wrong thread type. For instance, producers and consumers wait on the same object; `notify` might pick another producer waiting for buffer space while a consumer needs data. If the chosen waiter cannot progress and no subsequent signal arrives, the system can stall.
 
-Dùng condition riêng như Condition notFull và Condition notEmpty trong ReentrantLock, hoặc dùng notifyAll khi phù hợp, giúp tránh vấn đề này. notifyAll có thể gây nhiều luồng thức dậy không cần thiết, nên phải cân bằng tính đúng và chi phí.
+Using separate conditions like `Condition notFull` and `Condition notEmpty` in `ReentrantLock`, or using `notifyAll` when appropriate, avoids this problem. `notifyAll` can wake many threads unnecessarily, so correctness and overhead must be balanced.
 
-## 10. Timeout và chờ có giới hạn thời gian
+## 10. Timeouts and Time-Limited Waiting
 
-### 10.1. Timed wait
+### 10.1. Timed Wait
 
-Một số hệ thống cho phép luồng chờ đến khi predicate đúng hoặc hết thời gian:
+Some systems allow a thread to wait until a predicate becomes true or a timeout expires:
 
-- POSIX: pthread_cond_timedwait.
-- Java: Object.wait(timeout) hoặc Condition.await(timeout, unit).
+- POSIX: `pthread_cond_timedwait`.
+- Java: `Object.wait(timeout)` or `Condition.await(timeout, unit)`.
 
-Timed wait hữu ích khi ứng dụng cần giới hạn thời gian phản hồi, kiểm tra định kỳ hoặc hủy yêu cầu nếu quá hạn.
+Timed waits are useful when an application needs to bound response times, perform periodic checks, or cancel requests past a deadline.
 
-### 10.2. Timeout không thay thế predicate
+### 10.2. Timeouts Do Not Replace Predicates
 
-Khi timed wait trả về do timeout, trạng thái có thể vừa thay đổi. Luồng vẫn phải lấy mutex và kiểm tra predicate. Không nên suy ra chỉ từ timeout rằng điều kiện chắc chắn sai hoặc tài nguyên chắc chắn chưa sẵn sàng.
+When a timed wait returns due to timeout, the state may have just changed. The thread must still acquire the mutex and check the predicate. Never infer solely from a timeout that the condition is definitely false or the resource is definitely unavailable.
 
-Với POSIX, pthread_cond_timedwait dùng thời điểm tuyệt đối theo clock được cấu hình cho condition variable; mutex được lấy lại khi hàm trả về, kể cả trong trường hợp timeout. Mã phải kiểm tra mã trả về và predicate theo đúng giao thức.
+In POSIX, `pthread_cond_timedwait` uses an absolute timestamp according to the clock configured on the condition variable; the mutex is reacquired when the function returns, including on timeout. Code must check both the return code and the predicate according to protocol.
 
-### 10.3. Dùng clock đơn điệu cho timeout
+### 10.3. Use a Monotonic Clock for Timeouts
 
-Nếu deadline là khoảng thời gian chờ, clock hệ thống có thể bị điều chỉnh bởi đồng bộ thời gian hoặc người quản trị. Clock đơn điệu (monotonic clock) phù hợp hơn để đo khoảng thời gian vì không lùi theo chỉnh đồng hồ dân sự.
+If the deadline represents a wait duration, the system wall clock can be adjusted by time synchronization or administrators. A monotonic clock is better suited for measuring wait durations because it does not jump backward on civil clock adjustments.
 
-POSIX cho phép cấu hình clock cho condition variable bằng pthread_condattr_setclock trên hệ thống hỗ trợ. API và khả năng hỗ trợ tùy nền tảng.
+POSIX allows configuring the clock for a condition variable using `pthread_condattr_setclock` on supported systems. APIs and support depend on the platform.
 
-## 11. Shutdown và hủy luồng đang chờ
+## 11. Shutdown and Canceling Waiting Threads
 
-Một hệ thống worker cần cách thông báo rằng không còn công việc mới. Cờ shutdown là một phần của predicate:
+A worker system needs a way to signal that no new work will arrive. A shutdown flag is part of the predicate:
 
 ~~~c
 while (queue_empty() && !shutdown_requested) {
@@ -614,187 +614,187 @@ while (queue_empty() && !shutdown_requested) {
 }
 
 if (queue_empty() && shutdown_requested) {
-    /* thoát worker */
+    /* exit worker */
 }
 ~~~
 
-Luồng điều phối cần:
+The coordinating thread must:
 
-1. Lấy mutex.
-2. Cập nhật shutdown_requested.
-3. Signal hoặc broadcast condition phù hợp.
-4. Nhả mutex.
-5. Join các worker để đợi chúng kết thúc.
+1. Acquire the mutex.
+2. Update `shutdown_requested`.
+3. Signal or broadcast the appropriate condition.
+4. Release the mutex.
+5. Join the workers to wait for them to finish.
 
-Nếu chỉ đặt cờ shutdown mà không đánh thức worker đang ngủ, worker có thể không bao giờ kiểm tra lại cờ. Ngược lại, nếu broadcast mà không cập nhật trạng thái dưới mutex, waiter có thể thức dậy nhưng vẫn thấy predicate cũ và ngủ tiếp.
+If you set the shutdown flag without waking sleeping workers, workers may never recheck the flag. Conversely, if you broadcast without updating state under the mutex, waiters may wake up, still see the old predicate, and go back to sleep.
 
-Hủy luồng bất đồng bộ khi đang giữ mutex có thể làm khóa không bao giờ được nhả. Ưu tiên cooperative cancellation: cập nhật trạng thái, đánh thức waiter, để luồng tự thoát tại điểm an toàn rồi join.
+Asynchronously canceling a thread while it holds a mutex can leave the lock permanently unreleased. Prefer cooperative cancellation: update state, wake waiters, let threads exit cleanly at a safe point, and then join.
 
-## 12. Memory visibility và quan hệ happens-before
+## 12. Memory Visibility and the `happens-before` Relation
 
-Mutex không chỉ ngăn hai luồng cùng sửa dữ liệu tại một thời điểm. Thao tác unlock và lock còn tạo quan hệ đồng bộ để các cập nhật trước unlock được luồng lấy lại cùng mutex quan sát sau lock theo mô hình bộ nhớ của nền tảng.
+A mutex does more than prevent two threads from modifying data simultaneously. Unlock and lock operations also create a synchronization relation so updates made before unlock are observed by the thread acquiring the same mutex after lock under the platform's memory model.
 
-Với condition variable, tín hiệu đánh thức không thay thế việc đồng bộ dữ liệu. Predicate và shared state vẫn phải được bảo vệ bởi mutex hoặc cơ chế atomic có memory ordering được thiết kế đúng.
+With condition variables, wakeup signals do not replace data synchronization. The predicate and shared state must still be protected by a mutex or properly designed atomic memory ordering.
 
-Không nên:
+Avoid:
 
-- Ghi cờ ready không đồng bộ rồi chỉ signal condition.
-- Đọc queue ngoài mutex vì “đã nhận notify”.
-- Dùng volatile như một thay thế cho mutex/atomic trong chương trình đa luồng C/C++.
-- Giả định CPU cache coherence tự tạo ra thứ tự đồng bộ mà ngôn ngữ không bảo đảm.
+- Writing a `ready` flag unsynchronized and merely signaling the condition.
+- Reading the queue outside the mutex because "a notify was received".
+- Using `volatile` as a replacement for mutexes/atomics in C/C++ multithreaded programs.
+- Assuming CPU cache coherence automatically creates synchronization ordering not guaranteed by the language.
 
-Cách dễ kiểm tra nhất là giữ predicate và dữ liệu liên quan dưới cùng mutex, thay đổi trạng thái trước khi signal, và luôn kiểm tra lại predicate sau wait.
+The easiest approach to verify is keeping the predicate and related data under the same mutex, updating state before signaling, and always rechecking the predicate after `wait`.
 
-## 13. Monitor, semaphore và event khác nhau thế nào?
+## 13. How Do Monitors, Semaphores, and Events Differ?
 
-| Primitive | Trạng thái được biểu diễn | Thường dùng cho |
+| Primitive | State represented | Commonly used for |
 | --- | --- | --- |
-| **Mutex** | Quyền sở hữu khóa | Bảo vệ vùng dữ liệu dùng chung |
-| **Condition variable** | Không lưu predicate; có hàng đợi waiter | Ngủ đến khi trạng thái có thể đã thay đổi |
-| **Monitor** | Dữ liệu + thao tác + mutual exclusion + condition | Đóng gói giao thức đồng bộ cho một đối tượng |
-| **Semaphore** | Bộ đếm token | Giới hạn số tài nguyên hoặc báo số đơn vị công việc |
-| **Event** | Cờ hoặc trạng thái sự kiện theo API | Báo một sự kiện đã xảy ra; semantics giữ/trả trạng thái tùy loại |
-| **Barrier** | Số luồng cần đến điểm đồng bộ | Chờ một nhóm luồng cùng tới một pha |
+| **Mutex** | Lock ownership | Protecting shared data regions |
+| **Condition variable** | Stores no predicate; has waiter queue | Sleeping until state may have changed |
+| **Monitor** | Data + operations + mutual exclusion + conditions | Encapsulating synchronization protocol for an object |
+| **Semaphore** | Token counter | Limiting resource counts or signaling work unit counts |
+| **Event** | Event flag or state per API | Signaling an event occurred; sticky/reset semantics depend on type |
+| **Barrier** | Number of threads needed at sync point | Waiting for a group of threads to reach a phase together |
 
-Semaphore có bộ đếm: nếu không có waiter, một lần post có thể tăng số token để waiter tương lai nhận. Condition variable không hoạt động như vậy; signal khi không có waiter thường không được lưu. Vì vậy, không thể thay condition variable bằng semaphore hoặc ngược lại mà không xem xét giao thức trạng thái.
+Semaphores have a counter: when there is no waiter, a `post` can increment the token count for a future waiter to receive. Condition variables do not work that way; signaling without waiters is typically not saved. Thus, you cannot substitute a condition variable for a semaphore or vice versa without examining the state protocol.
 
-## 14. Deadlock và các lỗi khi dùng monitor
+## 14. Deadlocks and Bugs When Using Monitors
 
-### 14.1. Quên nhả khóa
+### 14.1. Forgetting to Release the Lock
 
-Nếu luồng rời hàm khi vẫn giữ mutex, các luồng khác có thể chờ vô hạn. Dùng cấu trúc cleanup, RAII trong C++ hoặc try/finally/synchronized trong Java để bảo đảm khóa được nhả đúng cách.
+If a thread exits a function while still holding a mutex, other threads may wait forever. Use cleanup constructs, RAII in C++, or `try`/`finally`/`synchronized` in Java to ensure the lock is properly released.
 
-### 14.2. Chờ trên condition khi không giữ mutex
+### 14.2. Waiting on a Condition Without Holding the Mutex
 
-POSIX yêu cầu mutex truyền cho pthread_cond_wait phải được khóa bởi luồng gọi. Java yêu cầu luồng sở hữu intrinsic monitor trước khi gọi wait/notify. Vi phạm có thể gây lỗi hoặc ngoại lệ.
+POSIX requires the mutex passed to `pthread_cond_wait` to be locked by the calling thread. Java requires the thread to own the intrinsic monitor before calling `wait`/`notify`. Violations can cause errors or exceptions.
 
-### 14.3. Signal mà không cập nhật predicate
+### 14.3. Signaling Without Updating the Predicate
 
-Signal không tự làm predicate đúng. Nếu waiter thức dậy, kiểm tra trạng thái và thấy điều kiện vẫn sai, nó phải chờ tiếp. Cần xác định rõ trạng thái nào thay đổi và ai có quyền cập nhật.
+Signaling does not automatically make a predicate true. If a waiter wakes up, checks state, and finds the condition still false, it must keep waiting. Clearly define which state changes and who has authority to update it.
 
-### 14.4. Khóa lồng nhau sai thứ tự
+### 14.4. Nested Locking in the Wrong Order
 
-Nếu monitor A gọi monitor B trong khi luồng khác giữ B rồi gọi A, có thể tạo chu trình chờ và deadlock. Đặt thứ tự khóa toàn cục hoặc tránh gọi code bên ngoài khi đang giữ monitor.
+If Monitor A calls Monitor B while another thread holds B and calls A, a wait cycle and deadlock can form. Establish a global lock order or avoid calling external code while holding a monitor.
 
-### 14.5. Gọi hàm chậm trong monitor
+### 14.5. Calling Slow Functions Inside a Monitor
 
-I/O, gọi mạng hoặc xử lý lâu bên trong monitor làm các luồng khác không thể vào thao tác được bảo vệ. Giữ vùng tới hạn ngắn; nếu cần, lấy snapshot trạng thái rồi xử lý ngoài khóa khi an toàn.
+I/O, network calls, or long processing inside a monitor blocks other threads from entering protected operations. Keep critical sections short; if needed, take a state snapshot and process outside the lock when safe.
 
-## 15. Quy trình thiết kế condition wait an toàn
+## 15. Process for Designing Safe Condition Waits
 
-Khi xây dựng một monitor, có thể kiểm tra lần lượt:
+When building a monitor, check step by step:
 
-1. Xác định shared state và invariant phải luôn đúng.
-2. Viết predicate chính xác cho từng thao tác chờ.
-3. Chọn mutex bảo vệ predicate và dữ liệu liên quan.
-4. Chọn condition variable riêng cho các nhóm waiter khác nhau nếu cần.
-5. Khi vào thao tác, lock mutex rồi kiểm tra predicate trong while.
-6. Nếu predicate sai, wait để nhả khóa và ngủ nguyên tử.
-7. Khi wait trả về, kiểm tra lại predicate.
-8. Cập nhật shared state dưới mutex.
-9. Signal một waiter nếu chỉ một đơn vị tài nguyên/công việc mới sẵn sàng; broadcast khi nhiều waiter cần thức dậy hoặc khi shutdown.
-10. Nhả mutex trên mọi đường thoát.
-11. Kiểm tra timeout, interruption, cancellation và shutdown.
-12. Kiểm thử với nhiều producer/consumer, tải cạnh tranh và công cụ phát hiện data race.
+1. Identify shared state and invariants that must always hold.
+2. Write exact predicates for each wait operation.
+3. Choose the mutex protecting the predicate and related data.
+4. Choose separate condition variables for distinct waiter groups if needed.
+5. Upon entering the operation, lock the mutex and check the predicate in a `while` loop.
+6. If the predicate is false, call `wait` to atomically release the lock and sleep.
+7. When `wait` returns, recheck the predicate.
+8. Update shared state under the mutex.
+9. Signal one waiter if only one unit of resource/work became available; broadcast when multiple waiters need to wake or during shutdown.
+10. Release the mutex on all exit paths.
+11. Check timeouts, interruption, cancellation, and shutdown.
+12. Test with multiple producers/consumers, contending loads, and data-race detection tools.
 
-### 15.1. Checklist cho mỗi condition variable
+### 15.1. Checklist for Each Condition Variable
 
-| Câu hỏi | Điều cần xác nhận |
+| Question | What to confirm |
 | --- | --- |
-| Predicate là gì? | Biểu thức trạng thái cho phép tiếp tục |
-| Ai cập nhật predicate? | Tất cả cập nhật tuân thủ cùng mutex hoặc giao thức atomic rõ ràng |
-| Wait có nằm trong while? | Có, kiểm tra lại sau mọi lần thức dậy |
-| Wait dùng mutex nào? | Mutex bảo vệ predicate |
-| Khi nào signal? | Sau khi cập nhật trạng thái có thể làm predicate đúng |
-| Signal hay broadcast? | Phù hợp số waiter và loại predicate |
-| Shutdown có đánh thức waiter? | Có, cờ shutdown được cập nhật và broadcast |
-| Timeout được xử lý ra sao? | Kiểm tra mã trả về và predicate sau khi lấy lại mutex |
-| Có giữ khóa khi gọi code chậm? | Tránh nếu không cần thiết |
-| Có đường thoát nào quên unlock? | Kiểm tra mọi nhánh và lỗi |
+| What is the predicate? | State expression permitting continuation |
+| Who updates the predicate? | All updates obey the same mutex or clear atomic protocol |
+| Is `wait` inside a `while`? | Yes, rechecked after every wakeup |
+| Which mutex does `wait` use? | The mutex protecting the predicate |
+| When to signal? | After updating state that may make the predicate true |
+| Signal or broadcast? | Matches waiter count and predicate type |
+| Does shutdown wake waiters? | Yes, shutdown flag updated and broadcast |
+| How are timeouts handled? | Check return code and predicate after reacquiring mutex |
+| Is a lock held during slow calls? | Avoid if unnecessary |
+| Does any exit path forget to unlock? | Check all branches and error paths |
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-### Bài 1: monitor và mutex
+### Exercise 1: Monitor and Mutex
 
-Một mutex chỉ cho phép một luồng giữ khóa tại một thời điểm. Vì sao monitor còn cần condition variable?
+A mutex only allows one thread to hold the lock at a time. Why does a monitor also need condition variables?
 
-**Gợi ý:** Mutex bảo vệ truy cập độc quyền; condition variable cho phép luồng ngủ khi predicate chưa đúng và được đánh thức khi trạng thái có thể đã thay đổi.
+**Hint:** The mutex protects exclusive access; the condition variable lets a thread sleep when the predicate is false and wake up when the state may have changed.
 
-### Bài 2: while hay if?
+### Exercise 2: `while` or `if`?
 
-Một consumer gọi pthread_cond_wait vì queue rỗng. Sau khi thức dậy, queue vẫn rỗng. Nêu hai nguyên nhân có thể xảy ra.
+A consumer calls `pthread_cond_wait` because the queue is empty. After waking up, the queue is still empty. Give two possible causes.
 
-**Gợi ý:** Spurious wakeup; hoặc waiter khác lấy phần tử trước. Vì thế cần while để kiểm tra lại predicate.
+**Hint:** Spurious wakeup; or another waiter took the element first. Hence `while` is needed to recheck the predicate.
 
-### Bài 3: lost wakeup
+### Exercise 3: Lost Wakeup
 
-Consumer kiểm tra queue rỗng mà không khóa mutex. Producer thêm item và signal trước khi consumer gọi wait. Điều gì có thể xảy ra?
+A consumer checks that the queue is empty without locking the mutex. The producer adds an item and signals before the consumer calls `wait`. What can happen?
 
-**Gợi ý:** Consumer bỏ lỡ signal và ngủ dù queue đã có item. Kiểm tra predicate và wait phải được phối hợp bằng cùng mutex và thao tác wait nguyên tử nhả khóa/đăng ký chờ.
+**Hint:** The consumer misses the signal and sleeps even though the queue already has an item. Predicate checking and waiting must be coordinated with the same mutex and an atomic lock-release/wait-registration operation.
 
-### Bài 4: signal không lưu token
+### Exercise 4: Signal Does Not Store Tokens
 
-Producer signal condition variable khi chưa có consumer nào chờ. Một consumer đến sau có nhận lại signal cũ không?
+A producer signals a condition variable when no consumer is waiting. Does a consumer arriving later receive the old signal?
 
-**Gợi ý:** Không. Consumer phải kiểm tra predicate; nếu queue đã có item thì lấy trực tiếp, nếu chưa có thì wait.
+**Hint:** No. The consumer must check the predicate; if the queue already has an item, take it directly; otherwise, wait.
 
-### Bài 5: signal hay broadcast?
+### Exercise 5: Signal or Broadcast?
 
-Một hệ thống đặt shutdown = true; tất cả worker đang chờ trên condition variable cần thức dậy để thoát. Nên dùng thao tác nào?
+A system sets `shutdown = true`; all workers waiting on a condition variable must wake up to exit. Which operation should be used?
 
-**Gợi ý:** Broadcast/notifyAll để đánh thức tất cả waiter, sau khi cập nhật cờ shutdown dưới mutex.
+**Hint:** Broadcast/`notifyAll` to wake all waiters, after updating the shutdown flag under the mutex.
 
-### Bài 6: Mesa semantics
+### Exercise 6: Mesa Semantics
 
-Trong Java, một luồng gọi notify rồi vẫn tiếp tục chạy trong synchronized block. Waiter được đánh thức có thể lập tức truy cập trạng thái không?
+In Java, a thread calls `notify` and continues running inside the `synchronized` block. Can the woken waiter immediately access the state?
 
-**Gợi ý:** Không. Waiter phải chờ notifier rời monitor và waiter lấy lại lock. Trong lúc đó trạng thái có thể thay đổi, nên dùng while.
+**Hint:** No. The waiter must wait for the notifier to exit the monitor and for the waiter to reacquire the lock. Meanwhile, the state may change, so use `while`.
 
-### Bài 7: hai condition variable
+### Exercise 7: Two Condition Variables
 
-Trong bounded buffer, vì sao nên có not_empty và not_full riêng?
+In a bounded buffer, why should there be separate `not_empty` and `not_full` conditions?
 
-**Gợi ý:** Consumer và producer có predicate khác nhau. Tách condition giúp signal đúng nhóm waiter, tránh đánh thức nhầm loại luồng.
+**Hint:** Consumers and producers have different predicates. Separating conditions lets you signal the right waiter group, avoiding waking the wrong thread type.
 
-### Bài 8: timeout
+### Exercise 8: Timeout
 
-pthread_cond_timedwait trả ETIMEDOUT. Có thể kết luận predicate chắc chắn sai không?
+`pthread_cond_timedwait` returns `ETIMEDOUT`. Can you conclude the predicate is definitely false?
 
-**Gợi ý:** Không. Trạng thái có thể thay đổi gần thời điểm timeout. Mutex đã được lấy lại; hãy kiểm tra predicate và xử lý mã trả về.
+**Hint:** No. The state may have changed around the timeout moment. The mutex has been reacquired; check the predicate and handle the return code.
 
-### Bài 9: shutdown
+### Exercise 9: Shutdown
 
-Worker đang ngủ trong while queue rỗng. Main đặt cờ shutdown nhưng không signal/broadcast. Vì sao worker có thể không kết thúc?
+A worker is sleeping in a `while` loop while the queue is empty. Main sets the shutdown flag without signaling/broadcasting. Why might the worker never terminate?
 
-**Gợi ý:** Worker không thức dậy để kiểm tra cờ. Main cần cập nhật trạng thái dưới mutex rồi broadcast condition phù hợp.
+**Hint:** The worker does not wake up to check the flag. Main must update the state under the mutex and then broadcast the appropriate condition.
 
-### Bài 10: phân biệt semaphore và condition variable
+### Exercise 10: Distinguishing Semaphores and Condition Variables
 
-Một semaphore có giá trị 1 khi producer post dù chưa có consumer chờ. Một condition variable được signal khi không có waiter. Hai trường hợp có giống nhau không?
+A semaphore gets value 1 when a producer posts even if no consumer is waiting. A condition variable is signaled when no waiter exists. Are the two cases the same?
 
-**Gợi ý:** Không. Semaphore giữ token trong bộ đếm; condition variable không lưu signal cho waiter tương lai. Predicate phải được lưu trong shared state riêng.
+**Hint:** No. Semaphores keep tokens in a counter; condition variables do not store signals for future waiters. Predicates must be stored in separate shared state.
 
-## 17. Thuật ngữ cốt lõi
+## 17. Core Terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Monitor** | Abstraction đóng gói shared state, thao tác và mutual exclusion |
-| **Mutex** | Khóa bảo vệ vùng dữ liệu dùng chung |
-| **Condition variable** | Cơ chế ngủ/thức dậy khi trạng thái có thể đã thay đổi |
-| **Predicate** | Điều kiện Boolean xác định khi nào thao tác được phép tiếp tục |
-| **Wait set** | Tập luồng đang chờ trên một condition |
-| **Entry queue** | Luồng chờ quyền vào monitor |
-| **Spurious wakeup** | Luồng thức dậy dù predicate không trở thành đúng |
-| **Lost wakeup** | Tín hiệu bị bỏ lỡ do race giữa kiểm tra trạng thái và đăng ký chờ |
-| **Signal** | Đánh thức một waiter nếu có |
-| **Broadcast** | Đánh thức tất cả waiter hiện có |
-| **Mesa semantics** | Signal làm waiter runnable; waiter phải lấy lại lock và kiểm tra predicate |
-| **Hoare semantics** | Signal bàn giao quyền monitor ngay cho waiter theo mô hình lý thuyết |
-| **Bounded buffer** | Hàng đợi có dung lượng giới hạn |
-| **Producer-consumer** | Mô hình luồng tạo dữ liệu và luồng tiêu thụ dữ liệu |
-| **Timed wait** | Chờ có giới hạn thời gian |
-| **Happens-before** | Quan hệ thứ tự đồng bộ bảo đảm khả năng quan sát cập nhật giữa các luồng |
-| **Thundering herd** | Nhiều waiter thức dậy cùng lúc nhưng phần lớn không thể tiến triển |
-| **Priority inversion** | Luồng ưu tiên cao bị trì hoãn gián tiếp bởi luồng ưu tiên thấp giữ tài nguyên |
+| **Monitor** | Abstraction encapsulating shared state, operations, and mutual exclusion |
+| **Mutex** | Lock protecting shared data regions |
+| **Condition variable** | Mechanism to sleep/wake when state may have changed |
+| **Predicate** | Boolean condition determining when an operation is allowed to proceed |
+| **Wait set** | Set of threads waiting on a condition |
+| **Entry queue** | Threads waiting for permission to enter a monitor |
+| **Spurious wakeup** | Thread waking up even though the predicate has not become true |
+| **Lost wakeup** | Missed signal due to a race between state checking and wait registration |
+| **Signal** | Wakes one waiter if present |
+| **Broadcast** | Wakes all current waiters |
+| **Mesa semantics** | Signal makes waiter runnable; waiter must reacquire lock and recheck predicate |
+| **Hoare semantics** | Signal transfers monitor control directly to waiter in a theoretical model |
+| **Bounded buffer** | Queue with a finite capacity |
+| **Producer-consumer** | Pattern with data-producing threads and data-consuming threads |
+| **Timed wait** | Waiting with a time limit |
+| **Happens-before** | Synchronization ordering relation ensuring update visibility between threads |
+| **Thundering herd** | Many waiters waking together while most cannot progress |
+| **Priority inversion** | High-priority thread indirectly delayed by a low-priority thread holding a resource |
 
-Monitor giúp đóng gói dữ liệu và quy tắc đồng bộ thành một abstraction có thể kiểm tra. Mutex bảo vệ shared state; condition variable cho phép luồng chờ; predicate xác định lúc nào thao tác có thể tiếp tục. Vì signal không lưu token và waiter có thể thức dậy giả hoặc mất cơ hội lấy tài nguyên, **hãy luôn chờ bằng vòng lặp while khi predicate chưa đúng, dưới cùng mutex bảo vệ predicate**. Khi áp dụng đúng quy tắc này, producer-consumer, worker pool và nhiều giao thức đồng bộ khác sẽ tránh được lost wakeup, truy cập trạng thái sai và một nhóm lỗi cạnh tranh khó tái hiện.
+Monitors encapsulate data and synchronization rules into a verifiable abstraction. Mutexes protect shared state; condition variables let threads wait; predicates determine when operations may proceed. Because signals do not store tokens and waiters can wake spuriously or lose the chance to claim a resource, **always wait in a `while` loop whenever the predicate is false, under the same mutex protecting the predicate**. When this rule is applied properly, producer-consumer queues, worker pools, and many other synchronization protocols avoid lost wakeups, invalid state accesses, and a class of hard-to-reproduce race bugs.

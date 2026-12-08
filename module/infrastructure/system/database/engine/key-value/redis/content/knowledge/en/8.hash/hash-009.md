@@ -1,47 +1,47 @@
-# Thời hạn từng trường: kiểm tra hỗ trợ và phân biệt TTL của khóa
+# Per-Field Expiration: Checking Support and Distinguishing Key TTL
 
-**Redis Hash** lưu nhiều cặp *field–value* dưới một khóa. Ví dụ, khóa `user:7:state` có thể chứa các field `name`, `last_seen` và `temporary_code`. Nếu mỗi field cần vòng đời khác nhau, việc đặt `EXPIRE user:7:state 60` là quá thô: lệnh này đặt thời hạn cho **cả khóa**, nghĩa là đến lúc hết hạn, toàn bộ các field biến mất.
+A **Redis Hash** stores multiple *field–value* pairs under a single key. For example, key `user:7:state` may contain fields `name`, `last_seen`, and `temporary_code`. When each field needs a different lifecycle, calling `EXPIRE user:7:state 60` is too coarse: that command sets an expiration on **the entire key**, meaning when time runs out, every field disappears together.
 
-Từ **Redis Open Source 7.4**, Redis hỗ trợ **Hash Field Expiration (HFE)**: đặt và theo dõi thời hạn cho từng field bằng các lệnh như `HEXPIRE`, `HTTL` và `HPERSIST`. Từ **Redis 8.0**, thêm `HSETEX` và `HGETEX` để kết hợp ghi/đọc field với thao tác thời hạn trong một lệnh. Tuy nhiên, không thể mặc định mọi Redis hoặc mọi Java client đều hỗ trợ các lệnh này; phải **kiểm tra đúng server đang kết nối** trước khi sử dụng.
+Starting in **Redis Open Source 7.4**, Redis supports **Hash Field Expiration (HFE)**: setting and tracking expirations per field using commands like `HEXPIRE`, `HTTL`, and `HPERSIST`. Since **Redis 8.0**, `HSETEX` and `HGETEX` were added to combine writing/reading fields with expiration control in one command. Still, you cannot assume every Redis server or Java client supports these commands; **verify the exact server you connect to** before using them.
 
-Bài học nằm trong chương **Hash**, mô-đun `DATABASE_ENGINE_KEY_VALUE_REDIS`. Sau bài này, bạn cần phân biệt TTL của key với TTL của field; biết kiểm tra phiên bản, cú pháp, mã trả về; hiểu điều gì xảy ra khi field bị cập nhật, bị hết hạn hoặc khi key hết hạn trước; và lựa chọn phương án thiết kế cho cache, session, bộ đếm, Java client và hệ thống Redis replication/Cluster.
+This lesson belongs to the **Hash** chapter of module `DATABASE_ENGINE_KEY_VALUE_REDIS`. After this lesson, you should be able to distinguish key TTL from field TTL; check server support, syntax, and return codes; understand what happens when fields are updated, expire, or when the key expires first; and design approaches for caches, sessions, counters, Java clients, and Redis replication/Cluster setups.
 
-## 1. Hai lớp thời hạn khác nhau
+## 1. Two Distinct Expiration Layers
 
-Trong Redis 7.4 trở lên, một Hash có thể tồn tại đồng thời:
+In Redis 7.4 and later, a Hash can simultaneously carry:
 
-- **TTL cấp khóa (key TTL):** do `EXPIRE`, `PEXPIRE`, `EXPIREAT` hoặc `PEXPIREAT` thiết lập. Khi key hết hạn, **toàn bộ Hash cùng các field** không còn tồn tại.
-- **TTL cấp trường (field TTL):** do `HEXPIRE`, `HPEXPIRE`, `HEXPIREAT` hoặc `HPEXPIREAT` thiết lập cho **những field được chỉ định**. Field hết hạn sẽ không còn xuất hiện trong Hash; những field khác có thể tiếp tục tồn tại.
+- **Key-level TTL (key TTL):** set by `EXPIRE`, `PEXPIRE`, `EXPIREAT`, or `PEXPIREAT`. When the key expires, **the entire Hash and all its fields** cease to exist.
+- **Field-level TTL (field TTL):** set by `HEXPIRE`, `HPEXPIRE`, `HEXPIREAT`, or `HPEXPIREAT` for **specified fields**. Expired fields disappear from the Hash while remaining fields can continue existing.
 
 ```mermaid
 flowchart TD
-    H["Hash: user:7:state"] --> K{"TTL cấp key?"}
-    K -->|"EXPIRE key 120"| KH["Tất cả field bị xóa khi key hết hạn"]
-    K -->|"Không TTL key"| F["Mỗi field có vòng đời riêng"]
-    F --> A["name: An / không TTL"]
+    H["Hash: user:7:state"] --> K{"Key-level TTL?"}
+    K -->|"EXPIRE key 120"| KH["All fields deleted when key expires"]
+    K -->|"No key TTL"| F["Each field has its own lifecycle"]
+    F --> A["name: An / no TTL"]
     F --> B["last_seen: 1700000000 / HEXPIRE 60"]
     F --> C["temporary_code: 123456 / HEXPIRE 30"]
-    B -->|"60 giây"| BE["Chỉ field last_seen hết hạn"]
-    C -->|"30 giây"| CE["Chỉ field temporary_code hết hạn"]
+    B -->|"60 seconds"| BE["Only field last_seen expires"]
+    C -->|"30 seconds"| CE["Only field temporary_code expires"]
 ```
 
-Sơ đồ minh họa **hai cơ chế độc lập**. Nếu đặt hạn cho cả key và từng field, **thời hạn xảy ra trước chi phối khả năng truy cập field**. Ví dụ:
+The diagram illustrates **two independent mechanisms**. When deadlines are set on both the key and individual fields, **whichever deadline occurs first governs field accessibility**. For example:
 
-| Trạng thái | Kết quả dự kiến |
+| State | Expected outcome |
 | --- | --- |
-| Key không có TTL, field `otp` còn 30 giây | Chỉ `otp` hết hạn sau 30 giây; các field khác vẫn còn |
-| Key còn 20 giây, field `otp` còn 90 giây | Sau 20 giây, key hết hạn nên `otp` cũng biến mất |
-| Key còn 90 giây, field `otp` còn 20 giây | `otp` mất sau 20 giây; key có thể giữ các field khác thêm tới 90 giây |
-| Key không có TTL, tất cả field đều không có TTL | Hash không tự hết hạn theo thời gian, trừ tác động khác như xóa hoặc eviction |
-| Field cuối cùng bị xóa hoặc hết hạn | Redis không giữ một Hash rỗng; key cũng không còn |
+| Key has no TTL, field `otp` has 30s left | Only `otp` expires after 30s; other fields remain |
+| Key has 20s left, field `otp` has 90s left | After 20s, the key expires so `otp` vanishes too |
+| Key has 90s left, field `otp` has 20s left | `otp` vanishes after 20s; key can retain other fields up to 90s |
+| Key has no TTL, no fields have TTL | Hash does not expire over time, barring deletion or eviction |
+| Last field is deleted or expires | Redis does not retain an empty Hash; the key disappears too |
 
-**Đừng nhầm “field sống 90 giây” với “field được bảo đảm tồn tại 90 giây”.** Nó vẫn có thể biến mất sớm nếu key bị `DEL`, key hết hạn, dữ liệu bị eviction, bị ghi đè hoặc server gặp sự cố. TTL không thay thế persistence, replication hay backup.
+**Do not confuse "field lives 90 seconds" with "field is guaranteed to exist for 90 seconds."** It can still vanish sooner if the key is deleted with `DEL`, the key expires, data is evicted, overwritten, or the server crashes. TTL does not replace persistence, replication, or backups.
 
-## 2. Kiểm tra Redis có hỗ trợ TTL cấp field không
+## 2. Checking Whether Redis Supports Per-Field TTL
 
-### 2.1. Kiểm tra phiên bản server, không chỉ phiên bản redis-cli
+### 2.1. Check Server Version, Not Just redis-cli Version
 
-Chạy trên **đúng server** mà ứng dụng sẽ sử dụng:
+Run against **the exact server** your application will use:
 
 ```redis
 PING
@@ -53,19 +53,19 @@ COMMAND INFO HSETEX
 COMMAND INFO HGETEX
 ```
 
-`INFO server` có trường `redis_version`, là phiên bản **server**, còn `redis-cli --version` chỉ cho biết phiên bản chương trình CLI trên máy gọi. `COMMAND INFO` cho biết lệnh có mặt trong server hay không; lệnh không được hỗ trợ có thể có kết quả `nil`/null tại phần tương ứng. Một số user Redis bị ACL hạn chế `COMMAND INFO`; khi đó kiểm tra quyền hoặc dùng tài khoản lab được phép, **không tự ý mở quyền quản trị của production**.
+`INFO server` includes `redis_version` for the **server**, whereas `redis-cli --version` only shows the CLI tool version on the caller machine. `COMMAND INFO` indicates whether a command exists on the server; unsupported commands typically yield `nil`/null at their corresponding slot. Some Redis ACL users restrict `COMMAND INFO`; in that case verify permissions or use an authorized lab account—**never arbitrarily widen production admin permissions**.
 
-| Server Redis Open Source | TTL cấp toàn key | TTL cấp field với `HEXPIRE`/`HTTL` | `HGETEX`/`HSETEX` |
+| Redis Open Source Server | Key-level TTL | Field-level TTL with `HEXPIRE`/`HTTL` | `HGETEX`/`HSETEX` |
 | --- | --- | --- | --- |
-| 7.2 hoặc cũ hơn | Có | **Không có** | **Không có** |
-| 7.4.x | Có | **Có** | **Không có** |
-| 8.0 trở lên | Có | **Có** | **Có** |
+| 7.2 or older | Yes | **No** | **No** |
+| 7.4.x | Yes | **Yes** | **No** |
+| 8.0 or later | Yes | **Yes** | **Yes** |
 
-Đây là mốc cho **Redis Open Source**; với Redis Cloud, Redis Software, bản phân phối được đóng gói hoặc môi trường được quản lý, cần kiểm tra phiên bản và quyền thực tế. Client Java cũng phải hỗ trợ lệnh hoặc có khả năng gửi lệnh Redis phù hợp. Một server 8.x không tự nâng cấp API của Jedis/Lettuce đang dùng trong ứng dụng.
+These milestones apply to **Redis Open Source**; for Redis Cloud, Redis Software, packaged distributions, or managed services, verify the real version and enabled permissions. The Java client must also support the commands or provide raw command execution. Upgrading the server to 8.x does not automatically upgrade the Jedis/Lettuce APIs inside your application.
 
-### 2.2. Xác minh bằng một thử nghiệm không phá dữ liệu
+### 2.2. Verify with a Non-Destructive Probe
 
-Trên Redis lab riêng:
+On an isolated lab Redis instance:
 
 ```redis
 HSET lab:hfe:probe field "value"
@@ -74,27 +74,27 @@ HTTL lab:hfe:probe FIELDS 1 field
 DEL lab:hfe:probe
 ```
 
-Nếu server hỗ trợ, `HEXPIRE` trả một mảng chứa mã `1` khi đặt hạn thành công; `HTTL` trả TTL của field trong một mảng. Nếu Redis trả `ERR unknown command 'HEXPIRE'`, không có HFE trên instance này: cần phiên bản phù hợp hoặc cách biểu diễn dữ liệu khác. Đừng dùng “gọi lệnh rồi bắt lỗi” như cơ chế duy nhất trên mọi request; hãy kiểm tra capability lúc triển khai/khởi động và có nhánh xử lý rõ ràng.
+If supported, `HEXPIRE` returns an array containing `1` upon successfully setting the expiration; `HTTL` returns the field's TTL in an array. If Redis returns `ERR unknown command 'HEXPIRE'`, HFE is absent on this instance: you need a compatible version or an alternative data layout. Do not rely on "call and catch error" on every request; check capabilities at startup/deployment and branch cleanly.
 
-## 3. Bộ lệnh thời hạn từng field từ Redis 7.4
+## 3. Per-Field Expiration Command Suite Since Redis 7.4
 
-Các lệnh HFE yêu cầu tên key kiểu Hash và danh sách field đi cùng phần `FIELDS numfields`; **`numfields` là số tên field được liệt kê**, không phải tổng số field đang có trong Hash.
+HFE commands require a Hash key name and a field list paired with `FIELDS numfields`; **`numfields` is the number of listed field names**, not the total field count inside the Hash.
 
-| Lệnh | Đơn vị / ý nghĩa | Cú pháp rút gọn |
+| Command | Unit / purpose | Compact syntax |
 | --- | --- | --- |
-| `HEXPIRE` | Đặt TTL tương đối, giây | `HEXPIRE key seconds [NX\|XX\|GT\|LT] FIELDS n f1 ... fn` |
-| `HPEXPIRE` | Đặt TTL tương đối, mili giây | `HPEXPIRE key milliseconds [NX\|XX\|GT\|LT] FIELDS n f1 ... fn` |
-| `HEXPIREAT` | Đặt hạn tuyệt đối, Unix timestamp giây | `HEXPIREAT key timestamp [NX\|XX\|GT\|LT] FIELDS n f1 ... fn` |
-| `HPEXPIREAT` | Đặt hạn tuyệt đối, Unix timestamp mili giây | `HPEXPIREAT key timestamp [NX\|XX\|GT\|LT] FIELDS n f1 ... fn` |
-| `HTTL` | Xem số giây còn lại | `HTTL key FIELDS n f1 ... fn` |
-| `HPTTL` | Xem số mili giây còn lại | `HPTTL key FIELDS n f1 ... fn` |
-| `HEXPIRETIME` | Xem timestamp hết hạn, giây | `HEXPIRETIME key FIELDS n f1 ... fn` |
-| `HPEXPIRETIME` | Xem timestamp hết hạn, mili giây | `HPEXPIRETIME key FIELDS n f1 ... fn` |
-| `HPERSIST` | Bỏ thời hạn field, giữ lại field | `HPERSIST key FIELDS n f1 ... fn` |
+| `HEXPIRE` | Set relative TTL, seconds | `HEXPIRE key seconds [NX\|XX\|GT\|LT] FIELDS n f1 ... fn` |
+| `HPEXPIRE` | Set relative TTL, milliseconds | `HPEXPIRE key milliseconds [NX\|XX\|GT\|LT] FIELDS n f1 ... fn` |
+| `HEXPIREAT` | Set absolute expiration, Unix timestamp seconds | `HEXPIREAT key timestamp [NX\|XX\|GT\|LT] FIELDS n f1 ... fn` |
+| `HPEXPIREAT` | Set absolute expiration, Unix timestamp milliseconds | `HPEXPIREAT key timestamp [NX\|XX\|GT\|LT] FIELDS n f1 ... fn` |
+| `HTTL` | Get remaining seconds | `HTTL key FIELDS n f1 ... fn` |
+| `HPTTL` | Get remaining milliseconds | `HPTTL key FIELDS n f1 ... fn` |
+| `HEXPIRETIME` | Get expiration timestamp, seconds | `HEXPIRETIME key FIELDS n f1 ... fn` |
+| `HPEXPIRETIME` | Get expiration timestamp, milliseconds | `HPEXPIRETIME key FIELDS n f1 ... fn` |
+| `HPERSIST` | Remove field expiration, keep field | `HPERSIST key FIELDS n f1 ... fn` |
 
-Ký hiệu `[NX\|XX\|GT\|LT]` trong bảng nghĩa là **chọn tối đa một tùy chọn**, không phải chuỗi để nhập nguyên xi vào CLI. Tất cả ví dụ ở các phần tiếp theo nhập những lệnh cụ thể.
+`[NX|XX|GT|LT]` in the table means **choose at most one option**, not literal brackets to type into the CLI. All examples below invoke concrete commands.
 
-### Ví dụ: ba field, chỉ hai field có hạn
+### Example: Three Fields, Only Two Have Expirations
 
 ```redis
 DEL lab:hfe:course:42
@@ -104,39 +104,39 @@ HTTL lab:hfe:course:42 FIELDS 4 title progress otp unknown
 TTL lab:hfe:course:42
 ```
 
-Các kết quả cần hiểu:
+Understanding the results:
 
-- `HEXPIRE` trả hai mã `1` nếu đặt hạn cho `progress` và `otp` thành công.
-- `HTTL` trả bốn phần tử tương ứng **đúng thứ tự field**: `-1` cho `title` (không có field TTL), một số gần 120 cho `progress` và `otp`, `-2` cho `unknown` (field không tồn tại).
-- `TTL lab:hfe:course:42` trả `-1` vì **bản thân key chưa có TTL**, dù hai field của nó đang có hạn.
-- `HGET lab:hfe:course:42 title` trả `Redis`. Sau khi `otp` hết hạn, `HGET ... otp` trả nil/null nhưng `title` vẫn còn.
+- `HEXPIRE` returns two `1` codes when setting expiration on `progress` and `otp` succeeds.
+- `HTTL` returns four elements in **exact field order**: `-1` for `title` (no field TTL), numbers near 120 for `progress` and `otp`, and `-2` for `unknown` (field does not exist).
+- `TTL lab:hfe:course:42` returns `-1` because **the key itself has no TTL**, even though two of its fields are expiring.
+- `HGET lab:hfe:course:42 title` returns `Redis`. Once `otp` expires, `HGET ... otp` returns nil/null while `title` stays intact.
 
-Các con số TTL là **thời gian còn lại**, vì thế có thể đã giảm sau khi lệnh được thực hiện; không kiểm thử bằng cách đòi chính xác 120 trong mọi điều kiện. `HPEXPIRE`/`HPTTL` phù hợp khi cần mili giây, nhưng không tự tạo độ chính xác nghiệp vụ tuyệt đối trước độ trễ mạng và scheduler.
+TTL numbers represent **remaining time**, so they may already tick down after the command executes; never assert an exact 120 in tests under all conditions. `HPEXPIRE`/`HPTTL` fit millisecond needs, though they do not guarantee absolute wall-clock precision against network latency and scheduling delays.
 
-## 4. Đọc kết quả lệnh và phân biệt trường hợp không tồn tại
+## 4. Reading Command Results and Distinguishing Missing Cases
 
-Các lệnh quản lý nhiều field thường trả **mảng kết quả theo từng field**. Cần phân biệt mã trạng thái khi đặt hạn với giá trị TTL khi đọc.
+Multi-field expiration commands normally return **an array of per-field results**. Distinguish status codes when setting deadlines from TTL values when reading them.
 
-| Lệnh | Giá trị theo field | Ý nghĩa |
+| Command | Per-field value | Meaning |
 | --- | --- | --- |
-| `HEXPIRE` / `HPEXPIRE` / biến thể thời điểm | `1` | Đã đặt hoặc cập nhật thời hạn cho field |
-| Các lệnh đặt hạn trên | `0` | Điều kiện `NX`/`XX`/`GT`/`LT` không thỏa |
-| Các lệnh đặt hạn trên | `-2` | Field không tồn tại (hoặc Hash key không tồn tại theo kết quả tương ứng) |
-| Các lệnh đặt hạn trên | `2` | Field bị xóa ngay do thời hạn 0 hoặc timestamp đã qua |
-| `HTTL` / `HPTTL` | `-1` | Field tồn tại nhưng **không có field TTL** |
-| `HTTL` / `HPTTL` | `-2` | Field không tồn tại |
-| `HTTL` / `HPTTL` | Số không âm | Thời gian còn lại theo giây/mili giây |
-| `HPERSIST` | `1` | Đã gỡ thời hạn của field |
-| `HPERSIST` | `-1` | Field tồn tại nhưng không có TTL để gỡ |
-| `HPERSIST` | `-2` | Field không tồn tại |
+| `HEXPIRE` / `HPEXPIRE` / timestamp variants | `1` | Expiration set or updated for the field |
+| Same deadline-setting commands above | `0` | Condition `NX`/`XX`/`GT`/`LT` not satisfied |
+| Same deadline-setting commands above | `-2` | Field does not exist (or Hash key does not exist per reply semantics) |
+| Same deadline-setting commands above | `2` | Field deleted immediately due to 0 TTL or past timestamp |
+| `HTTL` / `HPTTL` | `-1` | Field exists with **no field TTL** |
+| `HTTL` / `HPTTL` | `-2` | Field does not exist |
+| `HTTL` / `HPTTL` | Non-negative number | Remaining time in seconds/milliseconds |
+| `HPERSIST` | `1` | Removed expiration from the field |
+| `HPERSIST` | `-1` | Field exists with no TTL to remove |
+| `HPERSIST` | `-2` | Field does not exist |
 
-Với **Hash key hoàn toàn không tồn tại**, một số trường hợp/lệnh hoặc SDK có thể biểu diễn kết quả bằng null/nil thay vì mảng thông thường. Vì thế, khi code xử lý khóa vắng mặt, cần kiểm tra contract của Redis version/client và thử `EXISTS`, `TYPE`, `HEXISTS`/`HGET` để phân biệt tình huống; đừng lấy mã `-2` rồi suy ra chính xác nguyên nhân “field chưa từng được tạo”.
+When **the Hash key is completely absent**, certain commands, versions, or SDKs may represent the reply as null/nil or per-field codes instead of a standard array. Thus, when handling absent keys, check the Redis version/client contract and use `EXISTS`, `TYPE`, and `HEXISTS`/`HGET` to separate scenarios; do not treat `-2` as proof that "the field was never created."
 
-Trạng thái `-2` cũng có thể có nghĩa **field đã hết hạn hoặc đã bị xóa trước khi đọc**. TTL không phải lịch sử sự kiện: từ kết quả một lệnh đọc hiện tại không thể xác định chắc field biến mất do hết hạn hay một client đã gọi `HDEL`.
+Status `-2` can also mean **the field already expired or was deleted before reading**. TTL does not record event history: a single read reply cannot tell whether a field disappeared due to expiration or because another client called `HDEL`.
 
-## 5. TTL cấp key có thể xóa tất cả field trước hạn
+## 5. Key-Level TTL Can Wipe Out All Fields Early
 
-Tiếp tục tạo dữ liệu mới để thấy hai loại TTL cùng hoạt động. Các bước dưới đây phải thực hiện liên tiếp nếu muốn quan sát đủ trước khi key hết hạn:
+Create fresh data to observe both TTL layers active together. Run the steps back-to-back to observe everything before the key expires:
 
 ```redis
 DEL lab:hfe:dual
@@ -148,13 +148,13 @@ HTTL lab:hfe:dual FIELDS 2 stable temp
 HGETALL lab:hfe:dual
 ```
 
-Khi thao tác nhanh:
+When run promptly:
 
-- `TTL lab:hfe:dual` gần **30 giây**: đây là hạn của **toàn key**.
-- `HTTL ... stable temp` trả `-1` cho `stable` và số gần **300 giây** cho `temp`: đây là **field TTL**, không bao gồm deadline của cả key.
-- Sau khoảng 30 giây, khi key hết hạn, **cả `stable` lẫn `temp` đều không còn**, kể cả `temp` còn gần 270 giây theo hạn riêng trước đó.
+- `TTL lab:hfe:dual` is near **30 seconds**: this is the **whole-key** expiration.
+- `HTTL ... stable temp` returns `-1` for `stable` and near **300 seconds** for `temp`: this is the **field TTL**, independent of the key deadline.
+- After roughly 30 seconds, when the key expires, **both `stable` and `temp` vanish**, even though `temp` had ~270 seconds left on its own deadline.
 
-Nếu bỏ key TTL bằng `PERSIST` trước khi hết hạn, thời hạn riêng của `temp` vẫn tồn tại:
+If you remove the key TTL with `PERSIST` before it expires, `temp`'s own expiration remains active:
 
 ```redis
 PERSIST lab:hfe:dual
@@ -162,26 +162,26 @@ TTL lab:hfe:dual
 HTTL lab:hfe:dual FIELDS 2 stable temp
 ```
 
-`TTL` khi đó là `-1`, nhưng `HTTL` vẫn cho thấy `temp` đang đếm xuống. **`PERSIST key` khác `HPERSIST key FIELDS ...`**: lệnh đầu chỉ xóa thời hạn **key**, lệnh sau chỉ xóa thời hạn **field được chọn**.
+`TTL` becomes `-1`, yet `HTTL` still shows `temp` counting down. **`PERSIST key` differs from `HPERSIST key FIELDS ...`**: the former removes only the **key** expiration, while the latter removes only the **selected fields'** expiration.
 
-### Một cách mô tả thời gian tồn tại thực tế
+### Modeling Effective Lifetime
 
-Khi cả hai lớp đều đặt hạn, có thể hiểu:
+When both layers carry deadlines, you can think of it as:
 
 ```text
-thời điểm một field không còn truy cập được
-  = thời điểm sớm hơn giữa:
-    1) hạn của toàn Hash key;
-    2) hạn riêng của field.
+time a field ceases to be accessible
+  = earlier of:
+    1) Hash key expiration;
+    2) field's own expiration.
 
-Nếu một trong hai lớp không có TTL, coi hạn của lớp đó là không giới hạn.
+If either layer has no TTL, treat that layer's limit as unbounded.
 ```
 
-Đây là cách diễn giải để **thiết kế và kiểm thử**, không phải bảo đảm khóa sẽ sống tới chính xác thời điểm đó: `DEL`/`HDEL`, eviction, failover hoặc ghi đè vẫn có thể khiến dữ liệu mất sớm hơn.
+This is a model for **design and testing**, not a guarantee a key survives until that exact instant: `DEL`/`HDEL`, eviction, failover, or overwrites can still remove data earlier.
 
-## 6. Điều gì xảy ra khi field cuối cùng hết hạn?
+## 6. What Happens When the Last Field Expires?
 
-Redis không duy trì một Hash rỗng. Một field hết hạn sẽ bị coi là không tồn tại; nếu đó là field cuối cùng thì key Hash cũng bị loại bỏ.
+Redis does not keep an empty Hash. An expired field is treated as non-existent; if it was the last remaining field, the Hash key itself is removed.
 
 ```redis
 DEL lab:hfe:single
@@ -190,7 +190,7 @@ HEXPIRE lab:hfe:single 2 FIELDS 1 otp
 HTTL lab:hfe:single FIELDS 1 otp
 ```
 
-Sau khi chờ đủ hơn 2 giây:
+After waiting more than 2 seconds:
 
 ```redis
 HGET lab:hfe:single otp
@@ -200,22 +200,22 @@ EXISTS lab:hfe:single
 TTL lab:hfe:single
 ```
 
-Kết quả dự kiến: `HGET` nil, `HEXISTS` = 0, `HLEN` = 0, `EXISTS` = 0, `TTL` = `-2`. Lúc này không phải chỉ “field thiếu”, mà **không còn Hash key**.
+Expected results: `HGET` nil, `HEXISTS` = 0, `HLEN` = 0, `EXISTS` = 0, `TTL` = `-2`. At this point it is not just a "missing field"—**no Hash key exists**.
 
-Các lệnh `HGETALL`, `HLEN`, `HSCAN` thường chỉ nhìn thấy những field còn hiệu lực. Vì expiration có thể diễn ra trong lúc hệ thống đang hoạt động, khi kiểm thử không nên mặc định số field cố định nếu TTL đang chạy.
+Commands like `HGETALL`, `HLEN`, and `HSCAN` generally observe only live fields. Because expiration happens continuously during operation, tests should not assert rigid field counts while short TTLs are ticking.
 
-## 7. Điều kiện NX, XX, GT, LT ở cấp field
+## 7. NX, XX, GT, LT Conditions at the Field Level
 
-Giống ý tưởng của `EXPIRE` cấp key, `HEXPIRE` có các tùy chọn điều kiện áp dụng **cho từng field**:
+Like key-level `EXPIRE`, `HEXPIRE` supports conditional options applied **per field**:
 
-| Tùy chọn | Ý nghĩa khi đặt TTL cho field |
+| Option | Meaning when setting field TTL |
 | --- | --- |
-| `NX` | Chỉ đặt hạn nếu field **chưa có** hạn |
-| `XX` | Chỉ đặt hạn nếu field **đã có** hạn |
-| `GT` | Chỉ đặt nếu hạn mới **muộn hơn** hạn hiện có |
-| `LT` | Chỉ đặt nếu hạn mới **sớm hơn** hạn hiện có |
+| `NX` | Set expiration only if the field **currently has no** expiration |
+| `XX` | Set expiration only if the field **already has** an expiration |
+| `GT` | Set only if the new expiration is **later than** the current one |
+| `LT` | Set only if the new expiration is **earlier than** the current one |
 
-Chỉ chọn **một** điều kiện trong một lệnh. Field chưa có hạn được xem như có hạn **vô hạn** khi đánh giá `GT`/`LT`: vì vậy `GT` sẽ không tự đặt một hạn hữu hạn lên field vĩnh viễn, còn `LT` có thể đặt.
+Specify at most **one** condition per command. A field with no expiration is treated as having **infinite** expiration when evaluating `GT`/`LT`: hence `GT` will not set a finite TTL on a permanent field, whereas `LT` can.
 
 ```redis
 DEL lab:hfe:conditional
@@ -228,27 +228,27 @@ HEXPIRE lab:hfe:conditional 30 GT FIELDS 1 b
 HTTL lab:hfe:conditional FIELDS 2 a b
 ```
 
-Với thao tác nhanh, các lệnh đặt hạn lần lượt cho kết quả `[1]`, `[0]`, `[1]`, `[1]`, `[0]`. Field `a` còn khoảng 30 giây; field `b` vẫn không có hạn (`-1`). Ví dụ này minh họa việc điều kiện không thỏa **không làm thay đổi TTL**.
+Run promptly, the deadline commands return `[1]`, `[0]`, `[1]`, `[1]`, `[0]` respectively. Field `a` has about 30 seconds left; field `b` still has no expiration (`-1`). This demonstrates that unsatisfied conditions **leave existing TTL unchanged**.
 
-Nếu đặt `HEXPIRE key 0 FIELDS 1 field` trên field đang tồn tại, Redis xóa field ngay và trả `[2]`. Tương tự, `HEXPIREAT` với timestamp trong quá khứ cũng dẫn đến xóa ngay; đây không phải “TTL âm có thể quan sát được”. Tránh ghép timestamp từ các đồng hồ khác đơn vị: Unix timestamp tính bằng **giây** khác timestamp tính bằng **mili giây**.
+Calling `HEXPIRE key 0 FIELDS 1 field` on an existing field deletes the field immediately and returns `[2]`. Likewise, `HEXPIREAT` with a past timestamp triggers immediate deletion; there is no observable "negative TTL." Avoid mixing clock units: Unix timestamps in **seconds** differ from timestamps in **milliseconds**.
 
-## 8. Các thao tác Hash nào giữ hoặc xóa field TTL?
+## 8. Which Hash Operations Preserve or Clear Field TTL?
 
-Một điểm dễ gây sai thiết kế là việc **cập nhật field có thể xóa hạn của field**, trong khi TTL của **cả key** không đổi. Phải phân biệt:
+A common design mistake is overlooking that **updating a field can clear its field TTL**, while **key TTL** stays intact. Distinguish carefully:
 
-| Thao tác | Ảnh hưởng thường gặp lên **field TTL** | Ảnh hưởng lên **key TTL** |
+| Operation | Typical effect on **field TTL** | Effect on **key TTL** |
 | --- | --- | --- |
-| `HGET`, `HMGET`, `HGETALL`, `HEXISTS` | Chỉ đọc, không tự gia hạn field | Không tự gia hạn key |
-| `HSET` ghi đè field đang tồn tại | **Xóa field TTL của field bị ghi đè** | Giữ key TTL đang có |
-| `HDEL` field | Xóa field và hạn của field đó | Nếu Hash vẫn còn field khác, key TTL không bị đặt lại |
-| `HINCRBY`/`HINCRBYFLOAT` cập nhật giá trị field | Thao tác biến đổi tại chỗ, thông thường **giữ field TTL** hiện có | Giữ key TTL |
-| `HEXPIRE` | Đặt/thay hạn của field được chỉ định | Không tự đặt hoặc gia hạn key TTL |
-| `HPERSIST` | **Bỏ field TTL** của field được chỉ định | Không bỏ key TTL |
-| `EXPIRE` key | Không đặt hạn riêng cho field | Đặt/thay TTL toàn key |
-| `PERSIST` key | Không bỏ các field TTL riêng | **Bỏ TTL toàn key** |
-| `DEL`/`UNLINK` key | Xóa tất cả field cùng metadata | Xóa key |
+| `HGET`, `HMGET`, `HGETALL`, `HEXISTS` | Read-only, does not renew field TTL | Does not renew key TTL |
+| `HSET` overwriting an existing field | **Clears field TTL of the overwritten field** | Preserves existing key TTL |
+| `HDEL` field | Removes field and its expiration | If other fields remain, key TTL is not reset |
+| `HINCRBY`/`HINCRBYFLOAT` updating field value | In-place mutation, typically **preserves existing field TTL** | Preserves key TTL |
+| `HEXPIRE` | Sets/updates expiration of specified fields | Does not set or extend key TTL |
+| `HPERSIST` | **Removes field TTL** of specified fields | Does not remove key TTL |
+| `EXPIRE` key | Does not set per-field expirations | Sets/updates whole-key TTL |
+| `PERSIST` key | Does not remove per-field TTLs | **Removes whole-key TTL** |
+| `DEL`/`UNLINK` key | Removes all fields and metadata | Deletes key |
 
-**Ví dụ kiểm chứng trường hợp HSET ghi đè:**
+**Verifying the HSET overwrite case:**
 
 ```redis
 DEL lab:hfe:overwrite
@@ -260,15 +260,15 @@ HINCRBY lab:hfe:overwrite attempts 1
 HTTL lab:hfe:overwrite FIELDS 2 otp attempts
 ```
 
-Kỳ vọng sau cùng: field `otp` đã được `HSET` thay giá trị nên **không còn field TTL** (mã `-1`); field `attempts` vẫn còn hạn khoảng 120 giây sau `HINCRBY`. Đây là lý do không nên giả định “đã đặt TTL một lần thì mọi lệnh cập nhật sau sẽ giữ TTL”.
+Final expectation: `otp` had its value replaced by `HSET` so it **no longer has a field TTL** (`-1`); `attempts` retains its ~120s expiration after `HINCRBY`. This is why you must never assume "once a TTL is set, all later updates preserve it."
 
-Với Redis 8.0+, có thể dùng `HSETEX ... KEEPTTL` nếu mục tiêu là **ghi đè field nhưng giữ hạn đang có**; hoặc `HSETEX ... EX seconds` khi muốn gắn hạn mới trong cùng một lệnh. Bản Redis 7.4 không có `HSETEX`, vì vậy cần thiết kế cách ghi với độ nguyên tử phù hợp thay vì thực hiện `HSET` rồi `HEXPIRE` một cách mù quáng trong tình huống cạnh tranh.
+In Redis 8.0+, use `HSETEX ... KEEPTTL` when you need to **overwrite a field while preserving its existing expiration**, or `HSETEX ... EX seconds` to attach a fresh expiration atomically in the same command. Redis 7.4 lacks `HSETEX`, so design atomic writes carefully rather than blindly issuing `HSET` followed by `HEXPIRE` under contention.
 
-## 9. Redis 8.0: HGETEX và HSETEX giúp gộp thao tác
+## 9. Redis 8.0: HGETEX and HSETEX Combine Operations
 
-Redis 8.0 bổ sung hai lệnh rất tiện khi ứng dụng cần **đọc/ghi đồng thời điều chỉnh TTL của field**.
+Redis 8.0 introduced two very handy commands when applications need to **read or write while adjusting field TTLs**.
 
-### 9.1. HSETEX — ghi field và đặt hạn cùng lúc
+### 9.1. HSETEX — Write Fields and Set Expirations Together
 
 ```text
 HSETEX key [FNX | FXX]
@@ -276,7 +276,7 @@ HSETEX key [FNX | FXX]
   FIELDS numfields field value [field value ...]
 ```
 
-Ví dụ:
+Example:
 
 ```redis
 DEL lab:hfe:v8:set
@@ -286,18 +286,18 @@ HSETEX lab:hfe:v8:set KEEPTTL FIELDS 1 code "654321"
 HTTL lab:hfe:v8:set FIELDS 1 code
 ```
 
-Lệnh đầu đặt hai field có TTL gần 60 giây. Lệnh ghi tiếp thay `code` nhưng dùng `KEEPTTL` để giữ hạn còn lại. `FNX` chỉ ghi nếu **không field nào** trong nhóm được chỉ định tồn tại; `FXX` chỉ ghi nếu **tất cả field** đã tồn tại. Các tùy chọn `FNX` và `FXX` không dùng cùng nhau. `EX`, `PX`, `EXAT`, `PXAT` và `KEEPTTL` cũng loại trừ nhau.
+The first command writes two fields with TTLs near 60 seconds. The second updates `code` using `KEEPTTL` to keep the remaining expiration. `FNX` writes only if **none** of the specified fields exist; `FXX` writes only if **all** specified fields already exist. `FNX` and `FXX` are mutually exclusive. `EX`, `PX`, `EXAT`, `PXAT`, and `KEEPTTL` are also mutually exclusive.
 
-`HSETEX` trả `1` nếu toàn bộ nhóm field được ghi, `0` nếu không ghi do điều kiện. **Đừng nhầm giá trị này với số field mới được thêm** như cách trả về của `HSET` thông thường.
+`HSETEX` returns `1` if the entire field group was written, or `0` if skipped due to conditions. **Do not confuse this with the count of newly added fields** returned by standard `HSET`.
 
-### 9.2. HGETEX — đọc field và gia hạn/hủy hạn riêng
+### 9.2. HGETEX — Read Fields and Refresh/Clear Per-Field Expiration
 
 ```text
 HGETEX key [EX seconds | PX milliseconds | EXAT timestamp | PXAT timestamp | PERSIST]
   FIELDS numfields field [field ...]
 ```
 
-Ví dụ:
+Example:
 
 ```redis
 HSETEX lab:hfe:v8:session EX 120 FIELDS 2 access "allowed" last_action "view"
@@ -307,23 +307,23 @@ HGETEX lab:hfe:v8:session PERSIST FIELDS 1 last_action
 HTTL lab:hfe:v8:session FIELDS 2 access last_action
 ```
 
-`HGETEX ... EX 120` đọc giá trị và **làm mới hạn field được đọc** trong một lệnh; `PERSIST` loại bỏ hạn field được chỉ định. Tên tùy chọn `PERSIST` ở đây là **bên trong HGETEX**, không phải lệnh `PERSIST key` bên ngoài. Field còn lại không được gia hạn theo các lệnh tác động tới field khác.
+`HGETEX ... EX 120` reads the value and **refreshes the expiration of the read field** in one command; `PERSIST` removes expiration from the specified field. The `PERSIST` option here is **inside HGETEX**, distinct from the top-level `PERSIST key` command. Unmentioned fields are not extended by commands touching other fields.
 
-**Chú ý ranh giới nghiệp vụ:** sliding expiration có thể phù hợp với phiên hoạt động nhưng không nên kéo dài vô hạn khi chính sách còn yêu cầu thời gian sống tuyệt đối. Đối với cache, đọc thường xuyên không đồng nghĩa dữ liệu có thể cũ mãi. Nếu key cũng có TTL ngắn hơn, `HGETEX` gia hạn field không ngăn toàn key hết hạn.
+**Business boundary note:** sliding expiration fits active sessions, yet should not extend indefinitely when policy also demands an absolute maximum lifetime. For caches, frequent reads do not mean stale data can live forever. And if the key itself has a shorter TTL, `HGETEX` extending a field will not stop the whole key from expiring.
 
-## 10. Thiết kế ứng dụng khi không có Hash Field Expiration
+## 10. Designing Applications Without Hash Field Expiration
 
-Redis 7.2 hoặc cũ hơn **chỉ có TTL cấp key** cho Hash. `HSET user:7 a x b y` và `EXPIRE user:7 60` không có nghĩa từng field có TTL riêng; sau 60 giây **cả Hash biến mất**.
+Redis 7.2 and older **only have key-level TTL** for Hashes. Running `HSET user:7 a x b y` and `EXPIRE user:7 60` does not give each field its own TTL; after 60 seconds, **the whole Hash disappears**.
 
-Nếu phải hỗ trợ một server không có HFE, cân nhắc ba phương án:
+If you must support a server without HFE, consider three approaches:
 
-| Thiết kế | Cách làm | Ưu điểm | Đánh đổi |
+| Design | Approach | Pros | Trade-offs |
 | --- | --- | --- | --- |
-| **Tách thành các String key** | `SET user:7:otp 123456 EX 60`, `SET user:7:name An` | TTL độc lập, tương thích nhiều phiên bản | Nhiều key hơn, overhead RAM và truy cập nhiều khóa |
-| **Hash + timestamp ở value** | `HSET user:7 otp "123456" otp_expire_at "..."` | Dữ liệu nhóm theo một key | Ứng dụng phải tự kiểm tra hạn và dọn; dễ race hoặc đọc nhầm dữ liệu đã hết hạn |
-| **Hash + chỉ mục dọn dẹp** | Lưu deadline trong Sorted Set/job dọn | Cho phép kiểm soát batch/retention | Tăng hạ tầng, yêu cầu đối soát và xử lý lỗi |
+| **Split into String keys** | `SET user:7:otp 123456 EX 60`, `SET user:7:name An` | Independent TTLs, broad version compatibility | More keys, RAM overhead, multi-key access |
+| **Hash + timestamp in value** | `HSET user:7 otp "123456" otp_expire_at "..."` | Data grouped under one key | Application must check expiry and clean up; risk of races or reading expired values |
+| **Hash + cleanup index** | Track deadlines in Sorted Set / cleanup job | Supports batch/retention control | Extra infrastructure, requires reconciliation and error handling |
 
-Phương án tách thành các key String là cách đơn giản khi cần **thời hạn độc lập, rõ ràng** và số field không quá lớn:
+Splitting into String keys is straightforward when **explicit, independent lifetimes** are needed and field counts are modest:
 
 ```redis
 SET lab:legacy:user:7:otp "123456" EX 60
@@ -332,19 +332,19 @@ TTL lab:legacy:user:7:otp
 TTL lab:legacy:user:7:name
 ```
 
-Kết quả: OTP có TTL giảm dần, tên không có TTL (`-1`), dù chúng là **hai key khác nhau**. Trong Redis Cluster, các key này có thể nằm ở slot khác nhau, khiến giao dịch nhiều key không tùy ý thực hiện được; nếu cần cập nhật nguyên tử nhiều key, phải xem xét mô hình dữ liệu hoặc hash tag phù hợp.
+Result: OTP has a ticking TTL, while name has no TTL (`-1`), though they are **two separate keys**. In Redis Cluster, these keys may land in different slots, preventing arbitrary multi-key transactions; if atomic multi-key updates are required, adjust the data model or use appropriate hash tags.
 
-**Không dùng giải pháp giả HFE bằng cách chỉ gọi `EXPIRE` cho Hash**: thao tác đó xóa toàn bộ Hash khi hết hạn, không phải một field. Đồng thời, nếu Redis 7.4 có HFE, việc dùng nó vẫn cần kế hoạch migration và xác nhận client tương thích trước khi thay đổi cấu trúc production.
+**Do not simulate HFE by simply calling `EXPIRE` on the Hash**: that deletes the entire Hash at expiration, not one field. Likewise, even when Redis 7.4 provides HFE, adopting it requires a migration plan and client compatibility verification before altering production layouts.
 
-## 11. Tích hợp Java: kiểm tra capability và xử lý phản hồi
+## 11. Java Integration: Checking Capabilities and Handling Replies
 
-Khi xây API Java với **Jedis**, **Lettuce** hoặc **Spring Data Redis**, cần kiểm tra cả ba lớp:
+When building Java APIs with **Jedis**, **Lettuce**, or **Spring Data Redis**, check all three layers:
 
-1. Server hỗ trợ lệnh nào (`INFO server`, `COMMAND INFO`).
-2. Phiên bản client có phương thức tương ứng hay cần giao diện gửi lệnh thô.
-3. User Redis có ACL cho phép thao tác đó hay không.
+1. Which commands the server supports (`INFO server`, `COMMAND INFO`).
+2. Whether the client version exposes typed methods or requires a raw command interface.
+3. Whether the Redis user has ACL permission for those operations.
 
-Ví dụ minh họa API **Jedis** có hỗ trợ HFE (phiên bản thư viện phải cung cấp những phương thức dưới đây):
+Illustrative **Jedis** example with HFE support (the library version must provide the methods below):
 
 ```java
 import redis.clients.jedis.JedisPooled;
@@ -358,32 +358,32 @@ public class HashFieldExpiryDemo {
             redis.del(key);
             redis.hset(key, Map.of("nickname", "An", "otp", "123456"));
 
-            // Redis >= 7.4; client Jedis phải hỗ trợ các API này.
+            // Redis >= 7.4; Jedis client must support these APIs.
             List<Long> changed = redis.hexpire(key, 60, "otp");
             List<Long> fieldTtl = redis.httl(key, "nickname", "otp");
 
-            System.out.println(changed);  // thường [1]
-            System.out.println(fieldTtl); // [-1, x] với x khoảng 60
-            System.out.println(redis.ttl(key)); // -1: key chưa có TTL
+            System.out.println(changed);  // typically [1]
+            System.out.println(fieldTtl); // [-1, x] with x around 60
+            System.out.println(redis.ttl(key)); // -1: key has no TTL
             redis.del(key);
         }
     }
 }
 ```
 
-Đây là ví dụ chạy khi có dependency tương thích và một Redis server tại `127.0.0.1:6379`; nó **không tự cài Jedis hay khởi chạy Redis**. Tùy phiên bản Java/SDK, chữ ký phương thức hoặc kiểu kết quả có thể khác; ví dụ yêu cầu Java có `Map.of`. Với Lettuce, có thể dùng API đồng bộ/bất đồng bộ tùy hệ thống. Nếu server chưa hỗ trợ `HEXPIRE`, **nâng cấp client một mình không giải quyết được**.
+This runs when compatible dependencies and a Redis server at `127.0.0.1:6379` are present; it **does not install Jedis or start Redis automatically**. Method signatures or return types may vary across Java/SDK versions; `Map.of` also requires Java 9+. With Lettuce, sync or async APIs can be used as needed. If the server does not support `HEXPIRE`, **upgrading the client alone will not make it work**.
 
-Khi tích hợp vào service:
+When integrating into services:
 
-- Không để lệnh `HSET` ngẫu nhiên xóa field TTL mà thiết kế đang phụ thuộc. Dùng API ghi có chính sách rõ ràng, hoặc `HSETEX ... KEEPTTL` trên Redis 8.0+.
-- Xử lý mảng kết quả theo đúng **vị trí của từng field**, phân biệt `-1`/`-2` và mã không thỏa điều kiện.
-- Không gọi lại một chuỗi `HSET` → `HEXPIRE` riêng rẽ rồi giả định không có race khi nhiều instance Java cùng ghi.
-- Kiểm tra hành vi khi replica/failover, timeout, mất kết nối và cache miss; field TTL không thay thế quy trình khôi phục dữ liệu.
-- Tránh lưu mã xác thực, token bí mật dưới dạng plaintext không bảo vệ trên Redis chia sẻ; đặt ACL, mạng và TLS theo yêu cầu bảo mật.
+- Do not let stray `HSET` calls wipe out field TTLs that the design relies on. Use an explicit write API, or `HSETEX ... KEEPTTL` on Redis 8.0+.
+- Process result arrays by **exact field position**, distinguishing `-1`/`-2` and unmet-condition codes.
+- Do not run separate `HSET` → `HEXPIRE` calls assuming there are no races when multiple Java instances write concurrently.
+- Test behavior across replica/failover, timeouts, disconnects, and cache misses; field TTL does not replace data recovery processes.
+- Avoid storing plaintext unprotected verification codes or secret tokens on shared Redis instances; enforce ACLs, network isolation, and TLS per security policy.
 
-## 12. Bộ lab cô lập: thao tác cấp field và cấp key
+## 12. Isolated Lab: Field-Level and Key-Level Operations
 
-Những lệnh dưới đây là **ví dụ để người học tự chạy**, không phải thao tác thực hiện trong quá trình viết tài liệu. Chỉ dùng Redis thực hành riêng. Nếu có Docker, có thể tạo container Redis 8.0 với cổng không publish ra host:
+The commands below are **exercises for learners to run**, not actions executed while authoring documentation. Use only a dedicated practice Redis instance. With Docker, you can run a Redis 8.0 container without exposing ports to the host:
 
 ```bash
 docker pull redis:8.0
@@ -392,9 +392,9 @@ docker exec redis-hfe-lab redis-cli PING
 docker exec -it redis-hfe-lab redis-cli
 ```
 
-Sau lệnh cuối, bạn đang ở `redis-cli` tương tác trong container. Container dùng `--rm` và không mount volume chia sẻ; không kết nối trực tiếp tới Redis production. Nếu tên container đã tồn tại, xác minh quyền sở hữu trước khi dừng nó; không xóa container của người khác.
+After the last command, you are inside interactive `redis-cli` in the container. The container uses `--rm` and mounts no shared volumes; never connect directly to production Redis. If that container name already exists, verify ownership before stopping it; never remove someone else's container.
 
-### Bài A — Phân biệt TTL cấp key và field
+### Lab A — Distinguishing Key-Level and Field-Level TTL
 
 ```redis
 DEL lab:hfe:lab:two-level
@@ -407,9 +407,9 @@ TTL lab:hfe:lab:two-level
 HTTL lab:hfe:lab:two-level FIELDS 1 code
 ```
 
-Giải thích vì sao `TTL` đầu tiên là `-1`, `HTTL code` ban đầu gần 120, rồi sau `EXPIRE` cả key chỉ còn gần 30 giây. **Đừng chờ key tự hết hạn rồi mong `code` vẫn còn 90 giây**.
+Explain why the first `TTL` is `-1`, `HTTL code` starts near 120, and after `EXPIRE` the whole key only has ~30 seconds left. **Do not wait for the key to expire expecting `code` to survive another 90 seconds.**
 
-### Bài B — HPERSIST và PERSIST không giống nhau
+### Lab B — HPERSIST and PERSIST Are Different
 
 ```redis
 HPERSIST lab:hfe:lab:two-level FIELDS 1 code
@@ -419,9 +419,9 @@ PERSIST lab:hfe:lab:two-level
 TTL lab:hfe:lab:two-level
 ```
 
-Chạy tiếp **trước khi 30 giây của key trôi qua**. `HPERSIST` gỡ TTL của `code` nhưng không gỡ TTL của key; `PERSIST` gỡ TTL của key nhưng không thay đổi trạng thái TTL từng field. Vì đã gỡ field TTL trước đó, `HTTL code` ở ví dụ này là `-1`. Để chứng minh rõ tính độc lập theo chiều ngược, đặt lại field TTL **sau** `HPERSIST`, rồi gọi `PERSIST` và `HTTL`.
+Continue **before the key's 30 seconds elapse**. `HPERSIST` removes `code`'s TTL without removing the key's TTL; `PERSIST` removes the key's TTL without modifying individual field TTL states. Because we already removed the field TTL earlier, `HTTL code` here is `-1`. To demonstrate independence in the opposite direction, re-apply a field TTL **after** `HPERSIST`, then run `PERSIST` and `HTTL`.
 
-### Bài C — Ghi đè field và giữ TTL bằng HSETEX
+### Lab C — Overwriting Fields and Keeping TTL with HSETEX
 
 ```redis
 DEL lab:hfe:lab:overwrite
@@ -435,43 +435,43 @@ HSETEX lab:hfe:lab:overwrite KEEPTTL FIELDS 1 code "444444"
 HTTL lab:hfe:lab:overwrite FIELDS 2 code retries
 ```
 
-Quan sát `code` mất hạn sau `HSET`, trong khi `retries` vẫn còn hạn sau `HINCRBY`. Tiếp đó `HSETEX EX 60` đặt hạn mới và `HSETEX KEEPTTL` giữ hạn còn lại của `code`. Hai lệnh cuối yêu cầu **Redis 8.0+**.
+Observe that `code` loses its expiration after `HSET`, whereas `retries` keeps its expiration after `HINCRBY`. Next, `HSETEX EX 60` sets a new expiration and `HSETEX KEEPTTL` preserves `code`'s remaining expiration. The last two commands require **Redis 8.0+**.
 
-### Bài D — Dọn đúng key của lab
+### Lab D — Cleaning Up Only Lab Keys
 
 ```redis
 UNLINK lab:hfe:probe lab:hfe:course:42 lab:hfe:dual lab:hfe:single lab:hfe:conditional lab:hfe:overwrite lab:hfe:v8:set lab:hfe:v8:session lab:hfe:lab:two-level lab:hfe:lab:overwrite lab:hfe:java:7 lab:legacy:user:7:otp lab:legacy:user:7:name
 ```
 
-`UNLINK` chỉ gỡ những key được chỉ định. Không dùng `FLUSHDB`/`FLUSHALL` trên Redis dùng chung. Rời `redis-cli` bằng `exit`; dừng container lab bằng `docker stop redis-hfe-lab` trên terminal host.
+`UNLINK` deletes only the named keys. Never use `FLUSHDB`/`FLUSHALL` on a shared Redis instance. Exit `redis-cli` with `exit`, and stop the lab container with `docker stop redis-hfe-lab` on the host terminal.
 
-## 13. Hiệu năng, tính nhất quán và xử lý sự cố
+## 13. Performance, Consistency, and Troubleshooting
 
-### 13.1. Vì sao HFE không phải phép tối ưu miễn phí?
+### 13.1. Why HFE Is Not a Free Optimization
 
-Mỗi field có hạn yêu cầu Redis lưu thêm metadata thời gian và quản lý quá trình loại bỏ field hết hạn. HFE có thể giảm số lượng **key độc lập** cần tạo, nhưng không phải lúc nào cũng dùng ít RAM hoặc nhanh hơn mô hình khác. Phần lớn lệnh đặt/đọc hạn trên nhiều field có chi phí phụ thuộc số field chỉ định; Hash lớn, số field thay đổi nhanh và lệnh `HGETALL` thường xuyên có thể làm tăng CPU, băng thông và độ trễ.
+Every expiring field requires Redis to store additional timing metadata and manage expired-field eviction. HFE can reduce the number of **separate keys** needed, yet it does not always consume less RAM or run faster than alternative models. Most multi-field expiration commands have cost proportional to the number of specified fields; large Hashes, rapidly churning field counts, and frequent `HGETALL` calls can increase CPU, bandwidth, and latency.
 
-Redis có cơ chế xử lý expired field, nhưng **đừng dựa vào đúng khoảnh khắc giải phóng RAM vật lý** để làm đồng hồ nghiệp vụ. Nếu cần đếm field đang còn hiệu lực, hãy sử dụng hành vi truy vấn của Redis và kiểm thử theo phiên bản được triển khai. Với dữ liệu có độ tin cậy cao, cần xem xét persistence/backup và yêu cầu recovery thay vì mặc định TTL bảo vệ dữ liệu.
+Redis handles expired fields internally, yet **never rely on the exact instant physical RAM is reclaimed** as a business timer. When counting active fields, rely on Redis query behavior and test on your deployed version. For high-reliability data, evaluate persistence/backups and recovery requirements rather than assuming TTL protects data.
 
-### 13.2. Những lỗi thường gặp
+### 13.2. Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng chẩn đoán |
+| Symptom | Common cause | Diagnosis |
 | --- | --- | --- |
-| `ERR unknown command 'HEXPIRE'` | Server cũ hơn 7.4 hoặc sản phẩm không hỗ trợ | Xem `INFO server` và `COMMAND INFO HEXPIRE` |
-| Redis 7.4 chạy `HSETEX` thất bại | `HSETEX` chỉ có từ 8.0 | Nâng cấp đúng cả server/client hoặc dùng `HSET` + `HEXPIRE` với cơ chế phối hợp thích hợp |
-| `TTL key` trả `-1` nhưng `HTTL field` còn số dương | Key không có hạn, field có hạn | Đây là hành vi đúng, không phải lỗi |
-| `HTTL field` trả `-1` sau khi ghi | `HSET` vừa ghi đè và xóa field TTL hoặc field chưa từng có hạn | Kiểm tra đường ghi, dùng `HSETEX` khi phù hợp |
-| `HTTL field` trả `-2` | Field không tồn tại, đã hết hạn hoặc đã bị xóa | Kiểm tra `HEXISTS`, `HGET`, trạng thái key |
-| Nhiều field biến mất cùng lúc | TTL **cấp key** hết hạn hoặc key bị xóa | Kiểm tra `TTL key`, `EXPIRE`, đường `DEL` |
-| Chỉ có một field biến mất | Field hết hạn hoặc bị `HDEL` | Kiểm tra cấu hình HFE và các thao tác ghi/xóa |
-| `HEXPIRE` trả `[0]` | Điều kiện `NX`/`XX`/`GT`/`LT` không thỏa | Đọc `HTTL` trước và sau, xác nhận deadline |
-| Lệnh trên Hash báo `WRONGTYPE` | Key hiện có kiểu khác Hash | Kiểm tra `TYPE key`; sửa thiết kế tên key |
-| SDK Java không có hàm `httl` | Client chưa hỗ trợ API hoặc dùng phiên bản cũ | Kiểm tra dependency, client compatibility, cân nhắc raw command nếu được hỗ trợ |
-| Field không giữ dữ liệu qua sự cố | Persistence/replication/recovery không đúng yêu cầu | Kiểm tra RDB/AOF, failover, backup; TTL không phải lưu bền |
+| `ERR unknown command 'HEXPIRE'` | Server older than 7.4 or unsupported product | Check `INFO server` and `COMMAND INFO HEXPIRE` |
+| Redis 7.4 fails `HSETEX` | `HSETEX` was added in 8.0 | Upgrade both server/client or coordinate `HSET` + `HEXPIRE` appropriately |
+| `TTL key` returns `-1` while `HTTL field` is positive | Key has no expiry, field has expiry | Expected behavior, not a bug |
+| `HTTL field` returns `-1` after write | `HSET` overwrote and cleared field TTL, or field never had one | Inspect write paths; use `HSETEX` where appropriate |
+| `HTTL field` returns `-2` | Field missing, expired, or deleted | Check `HEXISTS`, `HGET`, key state |
+| Many fields disappear simultaneously | **Key-level** TTL expired or key was deleted | Inspect `TTL key`, `EXPIRE`, `DEL` paths |
+| Only one field disappeared | Field expired or was removed via `HDEL` | Check HFE settings and write/delete operations |
+| `HEXPIRE` returns `[0]` | Condition `NX`/`XX`/`GT`/`LT` not satisfied | Check `HTTL` before and after; verify deadline |
+| Hash command reports `WRONGTYPE` | Key currently holds a non-Hash type | Run `TYPE key`; fix key-naming design |
+| Java SDK lacks `httl` method | Client lacks API support or is an older version | Check dependencies, compatibility, or raw commands if supported |
+| Fields lost after server crash | Persistence/replication/recovery misaligned with requirements | Check RDB/AOF, failover, backups; TTL is not durability |
 
-### 13.3. Những chỉ số nên quan sát
+### 13.3. Metrics Worth Monitoring
 
-Với Hash có field expiration, theo dõi **số field đang còn**, bộ nhớ của key, độ trễ đọc/ghi, cache hit/miss, thay đổi field TTL bất thường và tác động khi nhiều key/field cùng hết hạn. Một số lệnh kiểm tra trong lab:
+For Hashes using field expiration, monitor **live field count**, key memory usage, read/write latency, cache hit/miss ratios, abnormal field TTL changes, and load spikes when many keys/fields expire together. Useful lab inspection commands:
 
 ```redis
 TYPE lab:hfe:lab:two-level
@@ -482,25 +482,25 @@ INFO memory
 INFO stats
 ```
 
-`MEMORY USAGE` cung cấp ước lượng bộ nhớ của key, không phải tổng chi phí của toàn server. `HGETALL` trả tất cả field, nên cân nhắc khi Hash rất lớn; `HSCAN` giúp duyệt theo lượt thay vì lấy tất cả dữ liệu trong một response. `SLOWLOG` không đo thời gian truyền mạng và Redis Cluster vẫn phân bố **theo key**: các field trong một Hash nằm cùng một key/slot, nên một Hash quá nóng có thể tập trung tải vào một shard.
+`MEMORY USAGE` estimates the memory of one key, not total server overhead. `HGETALL` returns every field, so exercise caution on very large Hashes; `HSCAN` traverses incrementally instead of pulling everything into one reply. `SLOWLOG` excludes network transfer time, and Redis Cluster still partitions **by key**: all fields of a Hash share the same key/slot, so a hot Hash concentrates load on a single shard.
 
-## 14. Tự kiểm tra hiểu bài
+## 14. Comprehension Self-Check
 
-1. Redis 7.2 và 7.4 khác nhau ra sao về TTL của **field trong Hash**? Lệnh nào cho biết Redis server đang hỗ trợ?
-2. Cho Hash `user:7` có `name` không TTL và `otp` có field TTL 120 giây. `TTL user:7` trả `-1` có mâu thuẫn với `HTTL user:7 FIELDS 1 otp` hay không?
-3. Nếu cả key còn 20 giây, field `otp` còn 100 giây, sau 20 giây field có còn không? Vì sao?
-4. `HPERSIST hash FIELDS 1 otp` và `PERSIST hash` khác nhau ở cấp nào?
-5. Khi field cuối của Hash hết hạn, `EXISTS hash` và `HLEN hash` sẽ có giá trị nào?
-6. `HEXPIRE hash 30 NX FIELDS 1 field` trả `[0]` biểu thị điều gì? `-2` và `2` khác nhau ra sao?
-7. Vì sao `HSET` có thể khiến field mất TTL, trong khi `HINCRBY` thường giữ TTL?
-8. Khi dùng `HSETEX ... KEEPTTL` trên Redis 8.0, điều gì khác với `HSETEX ... EX 60`?
-9. Vì sao chỉ gọi `EXPIRE user:7 60` không phải giải pháp thay thế HFE trên Redis 7.2?
-10. Java service cần làm gì khi phát hiện server hỗ trợ `HEXPIRE` nhưng phiên bản SDK chưa có API tương ứng?
+1. How do Redis 7.2 and 7.4 differ regarding **Hash field** TTL? Which commands tell you whether the connected server supports it?
+2. Given Hash `user:7` where `name` has no TTL and `otp` has a 120s field TTL: does `TTL user:7` returning `-1` contradict `HTTL user:7 FIELDS 1 otp`?
+3. If the key has 20s left and field `otp` has 100s left, will the field still exist after 20s? Why or why not?
+4. At what levels do `HPERSIST hash FIELDS 1 otp` and `PERSIST hash` differ?
+5. When the last field of a Hash expires, what values will `EXISTS hash` and `HLEN hash` have?
+6. What does `HEXPIRE hash 30 NX FIELDS 1 field` returning `[0]` indicate? How do `-2` and `2` differ?
+7. Why can `HSET` strip a field's TTL, whereas `HINCRBY` typically preserves it?
+8. In Redis 8.0, how does `HSETEX ... KEEPTTL` differ from `HSETEX ... EX 60`?
+9. Why is calling `EXPIRE user:7 60` not a substitute for HFE on Redis 7.2?
+10. What should a Java service do if the server supports `HEXPIRE` but the current SDK version lacks a typed method for it?
 
-**Ghi nhớ:** TTL **của Hash key** và TTL **của từng Hash field** là hai lớp khác nhau. `EXPIRE`/`TTL`/`PERSIST` làm việc ở **cấp key**; `HEXPIRE`/`HTTL`/`HPERSIST` (Redis 7.4+) làm việc ở **cấp field**; `HSETEX`/`HGETEX` (Redis 8.0+) kết hợp giá trị với việc quản lý field TTL. Khi key hết hạn, **tất cả field mất theo** bất kể hạn riêng còn bao lâu. Cần kiểm tra phiên bản server/client, hiểu hành vi ghi đè field, chọn chiến lược phục hồi và đo chi phí vận hành trước khi dùng HFE trong hệ thống production.
+**Takeaway:** **Hash key** TTL and **individual Hash field** TTL are two separate layers. `EXPIRE`/`TTL`/`PERSIST` operate at the **key level**; `HEXPIRE`/`HTTL`/`HPERSIST` (Redis 7.4+) operate at the **field level**; `HSETEX`/`HGETEX` (Redis 8.0+) combine values with field-TTL management. When a key expires, **all fields vanish with it** regardless of how much time remained on individual fields. Always verify server/client versions, understand overwrite behavior, plan recovery strategies, and measure operational costs before adopting HFE in production.
 
-### Tham khảo chính thức
+### Official References
 
-- [Redis hashes — Field expiration](https://redis.io/docs/latest/data-types/hashes/): danh mục lệnh, phiên bản hỗ trợ và ví dụ TTL cấp field.
-- [HEXPIRE](https://redis.io/docs/latest/commands/hexpire/), [HTTL](https://redis.io/docs/latest/commands/httl/), [HPERSIST](https://redis.io/docs/latest/commands/hpersist/): cú pháp, mã trả về và các tùy chọn điều kiện.
-- [HSETEX](https://redis.io/docs/latest/commands/hsetex/) và [HGETEX](https://redis.io/docs/latest/commands/hgetex/): chức năng bổ sung từ Redis 8.0.
+- [Redis hashes — Field expiration](https://redis.io/docs/latest/data-types/hashes/): command catalog, supported versions, and per-field TTL examples.
+- [HEXPIRE](https://redis.io/docs/latest/commands/hexpire/), [HTTL](https://redis.io/docs/latest/commands/httl/), [HPERSIST](https://redis.io/docs/latest/commands/hpersist/): syntax, return codes, and conditional options.
+- [HSETEX](https://redis.io/docs/latest/commands/hsetex/) and [HGETEX](https://redis.io/docs/latest/commands/hgetex/): additions introduced in Redis 8.0.

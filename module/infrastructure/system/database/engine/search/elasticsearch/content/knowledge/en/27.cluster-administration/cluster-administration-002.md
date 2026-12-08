@@ -1,21 +1,21 @@
-# Quorum, voting configuration và an toàn khi thay đổi master node
+# Quorum, Voting Configuration, and Safe Master Node Changes
 
-Elasticsearch cần một master node được bầu để điều phối trạng thái chung của cluster. Master quản lý các thay đổi như tạo index, cập nhật mapping và settings, phân bổ shard, ghi nhận node tham gia hoặc rời cluster. Nếu các node master-eligible không thống nhất được ai có quyền làm master, cluster có thể mất khả năng bầu master mới hoặc công bố cluster state mới.
+Elasticsearch needs an elected master node to coordinate the overall state of the cluster. The master manages changes such as creating indices, updating mappings and settings, allocating shards, and recording nodes joining or leaving the cluster. If master-eligible nodes cannot agree on who has the right to be master, the cluster may lose the ability to elect a new master or publish a new cluster state.
 
-Elasticsearch giải quyết vấn đề này bằng cơ chế quorum và voting configuration. Khi vận hành, quản trị viên cần hiểu node nào có quyền bỏ phiếu, số phiếu tối thiểu để duy trì quorum, cách cluster thay đổi tập node bỏ phiếu và quy trình loại bỏ hoặc thay thế master-eligible node an toàn. Đây là các bước quan trọng khi bảo trì, mở rộng, thu hẹp hoặc xử lý sự cố cluster.
+Elasticsearch solves this with the quorum and voting configuration mechanisms. During operations, administrators must understand which nodes have voting rights, the minimum number of votes to maintain quorum, how the cluster changes the voting node set, and the safe procedure for removing or replacing a master-eligible node. These are critical steps when performing maintenance, scaling out, scaling in, or troubleshooting cluster incidents.
 
-## 1. Master node và master-eligible node
+## 1. Master Node vs. Master-Eligible Node
 
-Elasticsearch phân biệt node đang giữ vai trò master với node có khả năng được bầu làm master:
+Elasticsearch distinguishes a node currently serving as master from a node capable of being elected master:
 
-- **Master node:** master-eligible node hiện được bầu làm master. Nó điều phối cluster state và các hoạt động quản trị toàn cluster.
-- **Master-eligible node:** node có role `master`, có thể tham gia bầu cử và có thể trở thành master nếu được bầu.
-- **Voting-only node:** node tham gia bỏ phiếu trong cluster coordination nhưng không được bầu làm master. Role này phải đi cùng role `master`.
-- **Data node:** node lưu shard và xử lý truy vấn/ghi dữ liệu. Data node không tự động có quyền bỏ phiếu nếu không có role master.
+- **Master node:** the master-eligible node currently elected as master. It coordinates cluster state and cluster-wide administrative operations.
+- **Master-eligible node:** a node with the `master` role, capable of participating in elections and becoming master if elected.
+- **Voting-only node:** a node that participates in voting for cluster coordination but cannot be elected as master. This role must be paired with the `master` role.
+- **Data node:** a node that stores shards and handles queries/writes. A data node does not automatically have voting rights without the `master` role.
 
-Trong một cluster lớn, thường nên dùng các master-eligible node chuyên dụng, tách trách nhiệm điều phối khỏi tải tìm kiếm và ingest. Điều này giúp master ít bị ảnh hưởng bởi truy vấn nặng, indexing hoặc garbage collection do tải dữ liệu.
+In a large cluster, it is generally best to use dedicated master-eligible nodes, separating coordination responsibilities from search and ingest load. This keeps the master less affected by heavy queries, indexing, or garbage collection caused by data workloads.
 
-Ví dụ cấu hình một master-eligible node chuyên dụng:
+Example configuration for a dedicated master-eligible node:
 
 ```yaml
 cluster.name: production-search
@@ -28,7 +28,7 @@ discovery.seed_hosts:
   - 10.0.3.11:9300
 ```
 
-Một voting-only node có thể được cấu hình như sau:
+A voting-only node can be configured as follows:
 
 ```yaml
 cluster.name: production-search
@@ -41,29 +41,29 @@ discovery.seed_hosts:
   - 10.0.3.11:9300
 ```
 
-Voting-only node có thể giúp bổ sung phiếu bầu mà không nhận vai trò master hoặc lưu dữ liệu. Nó vẫn cần kết nối ổn định, tài nguyên phù hợp và được đặt trong fault domain hợp lý. Không nên thêm voting-only node chỉ để tăng số lượng node mà không có kế hoạch về quorum và topology.
+A voting-only node can help add votes without taking on the master role or storing data. It still requires stable connectivity, adequate resources, and placement in an appropriate fault domain. Do not add voting-only nodes merely to increase node count without a quorum and topology plan.
 
-Có thể kiểm tra tên node, địa chỉ, role và node đang là master bằng:
+You can check node names, addresses, roles, and which node is currently master with:
 
 ```http
 GET _cat/nodes?v&h=name,ip,node.role,master
 ```
 
-Role `master` trong kết quả cho biết node có khả năng làm master; cột `master` đánh dấu node hiện tại đang giữ vai trò master. Không nhầm hai thông tin này với nhau.
+The `master` role in the output indicates the node is capable of being master; the `master` column marks the node currently holding the master role. Do not confuse these two pieces of information.
 
-## 2. Quorum bảo vệ cluster khỏi split brain
+## 2. How Quorum Protects the Cluster from Split Brain
 
-Các master-eligible node duy trì một voting configuration (cấu hình bỏ phiếu). Cấu hình này chứa danh tính các node có quyền bỏ phiếu cho những quyết định cluster coordination. Khi bầu master hoặc công bố cluster state mới, cluster cần đủ phiếu chấp thuận theo quorum.
+Master-eligible nodes maintain a voting configuration. This configuration contains the identities of the nodes allowed to vote on cluster coordination decisions. When electing a master or publishing a new cluster state, the cluster requires enough approving votes to reach quorum.
 
-Với voting configuration có (N) phiếu, quorum là đa số:
+For a voting configuration with $N$ votes, quorum is a majority:
 
 \[
 Q = \left\lfloor \frac{N}{2} \right\rfloor + 1
 \]
 
-Ví dụ:
+Example:
 
-| Số phiếu trong voting configuration | Quorum cần có | Số phiếu có thể mất mà vẫn còn quorum |
+| Votes in voting configuration | Quorum required | Votes that can be lost while keeping quorum |
 |---:|---:|---:|
 | 1 | 1 | 0 |
 | 2 | 2 | 0 |
@@ -71,37 +71,37 @@ Ví dụ:
 | 4 | 3 | 1 |
 | 5 | 3 | 2 |
 
-Với ba phiếu, cluster cần ít nhất hai phiếu để đạt quorum. Nếu một node mất kết nối, hai node còn lại vẫn có thể thống nhất và duy trì cluster. Nếu chỉ còn một phiếu, cluster không có đa số để bầu master mới hoặc chấp thuận cluster state mới.
+With three votes, the cluster needs at least two votes to achieve quorum. If one node loses connectivity, the remaining two nodes can still reach agreement and keep the cluster running. If only one vote remains, the cluster lacks a majority to elect a new master or approve a new cluster state.
 
-Quorum ngăn hai phân vùng mạng cùng tự nhận là cluster hợp lệ và cùng công bố các thay đổi trạng thái xung đột. Chỉ phân vùng có thể đạt đa số trong voting configuration mới có thể tiếp tục cluster coordination. Cơ chế này là nền tảng bảo vệ khỏi split brain.
+Quorum prevents two network partitions from both claiming to be a valid cluster and publishing conflicting state changes. Only the partition that can achieve a majority in the voting configuration can continue cluster coordination. This mechanism is the foundation of split-brain protection.
 
-Điểm cần nhớ là quorum được tính trên **voting configuration**, không phải tổng số node đang hiển thị trong `_cat/nodes`. Node chỉ có role data hoặc ingest không đóng góp phiếu. Voting-only node có phiếu, còn master-eligible node thông thường vừa có phiếu vừa có khả năng trở thành master.
+Keep in mind that quorum is calculated over the **voting configuration**, not the total number of nodes shown in `_cat/nodes`. Nodes with only `data` or `ingest` roles do not contribute votes. A voting-only node has a vote, while a regular master-eligible node both has a vote and can become master.
 
-### Vì sao thường dùng ba master-eligible node?
+### Why Are Three Master-Eligible Nodes Commonly Used?
 
-Ba node bỏ phiếu phân bố trên ba máy hoặc ba fault domain cho phép cluster chịu được một node không khả dụng mà vẫn có đa số. Nếu đặt cả ba node trên cùng một máy chủ vật lý, một sự cố máy chủ có thể làm mất toàn bộ phiếu; nếu đặt cả ba trong cùng một vùng lỗi, mất vùng đó cũng có thể khiến cluster mất quorum.
+Three voting nodes distributed across three machines or three fault domains allow the cluster to tolerate one unavailable node and still have a majority. If all three nodes are placed on the same physical server, a single server failure can wipe out all votes; if all three are placed in the same failure zone, losing that zone can also cost the cluster its quorum.
 
-Vì vậy, trong môi trường production, cấu hình phổ biến là ba master-eligible node chuyên dụng, phân bố trên các máy chủ và zone/rack độc lập. Khi dùng năm phiếu, cluster cần ba phiếu và có thể chịu mất hai phiếu, nhưng cần cân nhắc thêm chi phí vận hành và độ phức tạp. Số lượng lớn hơn không mặc nhiên làm cluster tốt hơn.
+Therefore, in production environments, the common setup is three dedicated master-eligible nodes distributed across independent servers and zones/racks. When using five votes, the cluster needs three votes and can tolerate losing two, though added operational cost and complexity must be weighed. A larger number does not automatically make a cluster better.
 
-Nếu một cluster ba node bị thu hẹp còn hai node, cả hai phải hoạt động mới có quorum. Cluster có thể vẫn chạy khi đủ hai node, nhưng không còn khả năng chịu thêm một node lỗi. Vì thế, khi thay master node, nên thêm node thay thế và xác nhận nó đã tham gia voting configuration trước khi loại node cũ.
+If a three-node cluster is scaled down to two nodes, both must remain operational to maintain quorum. The cluster can keep running while both nodes are up, but it no longer tolerates losing another node. Therefore, when replacing a master node, add the replacement node and confirm it has joined the voting configuration before removing the old node.
 
-## 3. Voting configuration được quản lý như thế nào?
+## 3. How Is the Voting Configuration Managed?
 
-Elasticsearch sử dụng cơ chế dynamic voting configuration. Cluster coordination tự điều chỉnh tập node bỏ phiếu khi master-eligible node tham gia hoặc rời cluster theo các quy tắc an toàn. Quản trị viên không cần tự đặt một con số quorum cố định cho mỗi lần thay đổi node.
+Elasticsearch uses a dynamic voting configuration mechanism. Cluster coordination automatically adjusts the set of voting nodes when master-eligible nodes join or leave the cluster according to safety rules. Administrators do not need to manually set a fixed quorum count for every node change.
 
-Cluster state lưu thông tin coordination, bao gồm:
+The cluster state stores coordination information, including:
 
-- `last_committed_config`: voting configuration đã được commit.
-- `last_accepted_config`: voting configuration mới nhất mà node đã chấp nhận.
-- `voting_config_exclusions`: các node được loại trừ khỏi voting configuration trong quá trình bảo trì có chủ đích.
+- `last_committed_config`: the committed voting configuration.
+- `last_accepted_config`: the latest voting configuration that nodes have accepted.
+- `voting_config_exclusions`: nodes excluded from the voting configuration during intentional maintenance.
 
-Có thể xem trạng thái này bằng API cluster state:
+You can inspect this state using the Cluster State API:
 
 ```http
 GET _cluster/state?filter_path=metadata.cluster_coordination
 ```
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ```json
 {
@@ -124,21 +124,21 @@ Ví dụ rút gọn:
 }
 ```
 
-Các ID trong ví dụ là giả định. Khi xem cấu hình thực tế, so sánh node ID trong voting configuration với node ID từ API Nodes để biết chính xác node nào đang có phiếu. Không suy ra voting configuration chỉ từ số node đang online.
+The IDs in the example are hypothetical. When inspecting an actual configuration, compare the node IDs in the voting configuration with node IDs from the Nodes API to know exactly which nodes have votes. Do not infer the voting configuration solely from the number of online nodes.
 
-Trong giai đoạn thay đổi cấu hình, Elasticsearch phải bảo đảm các quyết định được commit an toàn qua cấu hình cũ và cấu hình mới. Do đó, không nên dừng nhiều master-eligible node cùng lúc hoặc tính toán quorum chỉ dựa trên một danh sách node đã lỗi thời.
+During configuration changes, Elasticsearch must ensure decisions are safely committed across both the old and new configurations. Consequently, do not stop multiple master-eligible nodes simultaneously or calculate quorum based only on an outdated node list.
 
-## 4. Phân biệt discovery với voting configuration
+## 4. Distinguishing Discovery from Voting Configuration
 
-Hai cấu hình thường bị nhầm lẫn là `discovery.seed_hosts` và `cluster.initial_master_nodes`.
+Two settings frequently confused are `discovery.seed_hosts` and `cluster.initial_master_nodes`.
 
-| Cấu hình | Mục đích | Khi sử dụng |
+| Configuration | Purpose | When to use |
 |---|---|---|
-| `discovery.seed_hosts` | Cung cấp địa chỉ node để một node tìm các node khác khi discovery | Dùng trong cấu hình cluster để các node tìm thấy nhau khi khởi động hoặc tham gia |
-| `cluster.initial_master_nodes` | Xác định các master-eligible node được dùng để bootstrap một cluster mới lần đầu | Chỉ dùng trong lần hình thành cluster ban đầu |
-| Voting configuration | Xác định node ID có quyền bỏ phiếu trong cluster coordination | Được Elasticsearch quản lý động sau khi cluster đã bootstrap |
+| `discovery.seed_hosts` | Provides node addresses for a node to find other nodes during discovery | Used in cluster configuration so nodes find each other on startup or join |
+| `cluster.initial_master_nodes` | Specifies the master-eligible nodes used to bootstrap a brand-new cluster for the first time | Used only during initial cluster formation |
+| Voting configuration | Identifies node IDs with voting rights in cluster coordination | Dynamically managed by Elasticsearch after the cluster has bootstrapped |
 
-Ví dụ cấu hình bootstrap ban đầu:
+Example initial bootstrap configuration:
 
 ```yaml
 cluster.name: production-search
@@ -154,21 +154,21 @@ cluster.initial_master_nodes:
   - es-master-03
 ```
 
-Các node được liệt kê trong `cluster.initial_master_nodes` phải là tên node chính xác và danh sách phải nhất quán trên các node tham gia bootstrap. Khi cluster đã hình thành, bỏ setting này khỏi cấu hình triển khai. Không đặt lại `cluster.initial_master_nodes` khi restart cluster hiện có hoặc khi thêm node mới vào cluster hiện tại.
+The nodes listed in `cluster.initial_master_nodes` must be exact node names and the list must be consistent across nodes participating in bootstrap. Once the cluster has formed, remove this setting from the deployment configuration. Do not re-add `cluster.initial_master_nodes` when restarting an existing cluster or adding a new node to a current cluster.
 
-Một node mới gia nhập cluster đã tồn tại cần dùng đúng `cluster.name`, cấu hình mạng/discovery phù hợp và kết nối transport bảo mật; nó không cần bootstrap cluster mới. Nếu đặt sai `cluster.initial_master_nodes` khi khởi động với data path cũ hoặc trong môi trường đã có cluster, có thể dẫn đến nỗ lực hình thành cluster khác và làm phức tạp quá trình khôi phục.
+A new node joining an existing cluster needs the right `cluster.name`, appropriate network/discovery configuration, and secure transport connectivity; it does not need to bootstrap a new cluster. Setting `cluster.initial_master_nodes` wrongly when starting with an old data path or in an environment with an existing cluster can lead to an attempt to form a separate cluster and complicate recovery.
 
-Từ Elasticsearch 7 trở đi, không cấu hình `discovery.zen.minimum_master_nodes` theo hướng dẫn cũ. Cơ chế voting configuration và quorum động đã thay thế cách quản trị số node tối thiểu kiểu cũ. Hãy dùng tài liệu đúng phiên bản đang chạy khi nâng cấp cấu hình discovery hoặc cluster coordination.
+From Elasticsearch 7 onward, do not configure `discovery.zen.minimum_master_nodes` from legacy guides. Modern voting configuration and dynamic quorum have replaced the old manual minimum node count approach. Always use documentation matching the running version when upgrading discovery or cluster coordination settings.
 
-## 5. Loại bỏ master-eligible node an toàn bằng voting exclusions
+## 5. Safely Removing a Master-Eligible Node Using Voting Exclusions
 
-Khi cần tắt hoặc gỡ một master-eligible node, không nên dừng node ngay lập tức rồi hy vọng cluster tự điều chỉnh voting configuration. Hãy dùng Voting Configuration Exclusions API để yêu cầu cluster loại node đó khỏi cấu hình bỏ phiếu trước khi tắt.
+When needing to shut down or remove a master-eligible node, do not immediately stop the node and hope the cluster adjusts the voting configuration on its own. Use the Voting Configuration Exclusions API to ask the cluster to remove that node from the voting configuration before shutting it down.
 
-Quy trình này áp dụng cho master-eligible node thông thường và voting-only node. Nó giúp cluster cập nhật voting configuration theo một trình tự có kiểm soát.
+This procedure applies to both regular master-eligible nodes and voting-only nodes. It helps the cluster update the voting configuration in a controlled sequence.
 
-### Bước 1: Kiểm tra trạng thái cluster
+### Step 1: Check Cluster Status
 
-Kiểm tra health, các node, role và voting configuration hiện tại:
+Check health, nodes, roles, and the current voting configuration:
 
 ```http
 GET _cluster/health?pretty
@@ -176,124 +176,124 @@ GET _cat/nodes?v&h=name,ip,node.role,master
 GET _cluster/state?filter_path=metadata.cluster_coordination
 ```
 
-Nên thực hiện khi cluster ổn định, không có master election đang diễn ra và các shard ở trạng thái mong muốn. Nếu cluster đang mất quorum hoặc có master instability, dừng kế hoạch bảo trì và xử lý tình trạng coordination trước.
+This should be done when the cluster is stable, no master election is in progress, and shards are in the desired state. If the cluster has lost quorum or has master instability, halt the maintenance plan and resolve coordination first.
 
-Xác định đúng tên node hoặc node ID cần loại bỏ. Tên node phải khớp với giá trị Elasticsearch đang báo; nếu có tên trùng hoặc tên dễ thay đổi, dùng node ID để tránh nhầm lẫn.
+Identify the exact node name or node ID to remove. The node name must match the value Elasticsearch reports; if names can duplicate or change easily, use the node ID to avoid confusion.
 
-### Bước 2: Tạo voting configuration exclusion
+### Step 2: Create a Voting Configuration Exclusion
 
-Ví dụ loại node `es-master-03` khỏi voting configuration:
+Example removing node `es-master-03` from the voting configuration:
 
 ```http
 POST _cluster/voting_config_exclusions?node_names=es-master-03&timeout=1m
 ```
 
-API sẽ yêu cầu cluster cập nhật voting configuration để không còn tính phiếu của node bị loại trừ. Chờ request hoàn tất và kiểm tra lại cluster state:
+The API will request the cluster to update the voting configuration so it no longer counts votes from the excluded node. Wait for the request to complete and re-check cluster state:
 
 ```http
 GET _cluster/state?filter_path=metadata.cluster_coordination
 ```
 
-Chỉ tiếp tục khi cấu hình đã được cập nhật và node cần loại bỏ không còn trong `last_committed_config`. Nếu request timeout hoặc trả lỗi, không dừng node theo kế hoạch; trước hết kiểm tra trạng thái coordination và xác định việc loại trừ đã được commit hay chưa.
+Proceed only once the configuration has been updated and the node being removed is no longer in `last_committed_config`. If the request times out or returns an error, do not stop the node as planned; first inspect coordination status and determine whether the exclusion was committed.
 
-### Bước 3: Dừng node
+### Step 3: Stop the Node
 
-Sau khi voting configuration đã được cập nhật an toàn, dừng Elasticsearch trên node được loại bỏ bằng quy trình quản lý dịch vụ hoặc orchestration của môi trường. Không xóa data path của node trong bước này nếu chưa có kế hoạch tái sử dụng hoặc loại bỏ dữ liệu riêng.
+Once the voting configuration has been safely updated, stop Elasticsearch on the node being removed using your environment's service management or orchestration procedure. Do not delete the node's data path at this step unless there is a separate plan to reuse or discard the data.
 
-Theo dõi cluster:
+Monitor the cluster:
 
 ```http
 GET _cluster/health?wait_for_status=yellow&timeout=5m
 GET _cat/nodes?v&h=name,ip,node.role,master
 ```
 
-Nếu đây là cluster ba node và bạn chỉ loại bỏ một node mà chưa bổ sung node thay thế, hai phiếu còn lại sẽ cần cả hai để duy trì quorum. Cluster lúc này không còn khả năng chịu thêm một node voting bị mất.
+If this is a three-node cluster and you remove one node without adding a replacement, the remaining two votes will both be required to maintain quorum. The cluster will no longer tolerate losing another voting node.
 
-### Bước 4: Xóa voting exclusion
+### Step 4: Clear the Voting Exclusion
 
-Khi node đã rời cluster và việc loại bỏ hoàn tất, xóa exclusion:
+Once the node has left the cluster and removal is complete, clear the exclusion:
 
 ```http
 DELETE _cluster/voting_config_exclusions?wait_for_removal=true&timeout=1m
 ```
 
-`wait_for_removal=true` yêu cầu API chờ node được loại bỏ rời cluster trước khi xóa danh sách exclusion. Kiểm tra lại cluster state để xác nhận danh sách exclusions rỗng và voting configuration phản ánh đúng tập node hiện tại.
+`wait_for_removal=true` tells the API to wait until the excluded node has left the cluster before clearing the exclusion list. Check the cluster state again to confirm the exclusions list is empty and the voting configuration reflects the current set of nodes.
 
-Không để lại exclusions cũ sau khi hoàn thành bảo trì. Exclusion còn tồn tại có thể ảnh hưởng đến các lần điều chỉnh voting configuration tiếp theo.
+Do not leave old exclusions behind after completing maintenance. Lingering exclusions can affect subsequent voting configuration adjustments.
 
-## 6. Thay thế master node mà vẫn duy trì quorum
+## 6. Replacing a Master Node While Maintaining Quorum
 
-Thay node theo kiểu add-before-remove giúp giữ đủ số phiếu và giảm thời gian cluster mất khả năng chịu lỗi. Ví dụ cluster có ba master-eligible node `es-master-01`, `es-master-02`, `es-master-03` và cần thay `es-master-03`.
+Replacing a node in an add-before-remove pattern preserves vote count and minimizes the time the cluster lacks fault tolerance. For example, a cluster has three master-eligible nodes `es-master-01`, `es-master-02`, `es-master-03` and needs to replace `es-master-03`.
 
-Quy trình khuyến nghị:
+Recommended procedure:
 
-1. **Chuẩn bị node mới:** cấp máy chủ và storage phù hợp, cấu hình cùng `cluster.name`, role `master`, discovery seed hosts, TLS và xác thực transport. Không cấu hình `cluster.initial_master_nodes` trên node gia nhập cluster hiện tại.
-2. **Cho node mới gia nhập:** khởi động node và kiểm tra `_cat/nodes`. Xác nhận node xuất hiện với role master-eligible, không có lỗi join hoặc cluster UUID mismatch.
-3. **Chờ voting configuration cập nhật:** xem `last_committed_config` và xác nhận node mới đã được đưa vào voting configuration. Chỉ thấy node trong `_cat/nodes` chưa đủ để kết luận node đã có phiếu.
-4. **Loại node cũ bằng voting exclusion:** gọi `POST _cluster/voting_config_exclusions` cho node cũ, chờ cấu hình commit rồi mới dừng node cũ.
-5. **Xóa exclusion và xác minh:** sau khi node cũ rời cluster, gọi DELETE API và kiểm tra lại quorum, health, master hiện tại cùng voting configuration.
+1. **Prepare the new node:** provision appropriate compute and storage, configure the same `cluster.name`, the `master` role, discovery seed hosts, TLS, and transport authentication. Do not configure `cluster.initial_master_nodes` on a node joining an existing cluster.
+2. **Have the new node join:** start the node and check `_cat/nodes`. Confirm the node appears with a master-eligible role and there are no join errors or cluster UUID mismatches.
+3. **Wait for the voting configuration to update:** inspect `last_committed_config` and confirm the new node has been included in the voting configuration. Merely seeing the node in `_cat/nodes` is not enough to conclude it has a vote.
+4. **Remove the old node using a voting exclusion:** call `POST _cluster/voting_config_exclusions` for the old node, wait for the configuration to commit, and only then stop the old node.
+5. **Clear the exclusion and verify:** after the old node leaves the cluster, call the DELETE API and re-verify quorum, health, current master, and voting configuration.
 
-Trong quá trình thay thế, không dừng thêm master-eligible node khác. Nếu node mới chưa tham gia voting configuration, hãy giữ node cũ hoạt động và xử lý lỗi join trước.
+During replacement, do not stop any other master-eligible node. If the new node has not yet joined the voting configuration, keep the old node running and troubleshoot the join error first.
 
-## 7. Rolling restart và thay đổi role
+## 7. Rolling Restarts and Role Changes
 
-Một rolling restart là việc khởi động lại lần lượt từng node để áp dụng bản vá hệ điều hành, cấu hình hoặc phiên bản Elasticsearch. Với master-eligible node, thứ tự và số node dừng đồng thời có ý nghĩa trực tiếp đối với quorum.
+A rolling restart restarts nodes one by one to apply OS patches, configuration changes, or Elasticsearch upgrades. For master-eligible nodes, the order and number of nodes stopped simultaneously directly affect quorum.
 
-Nguyên tắc vận hành:
+Operational principles:
 
-- Kiểm tra cluster health và voting configuration trước mỗi lượt.
-- Chỉ restart một master-eligible node tại một thời điểm, chờ node quay lại, join cluster và cluster coordination ổn định rồi mới tiếp tục.
-- Không restart đồng thời đa số node trong voting configuration.
-- Với ba phiếu, chỉ một node có thể unavailable mà vẫn còn quorum; trong lúc node đó đang restart, không tiếp tục restart một master-eligible node thứ hai.
-- Nếu thay đổi `node.roles`, coi đây là thay đổi cấu hình cần restart. Lập kế hoạch để cluster vẫn duy trì đủ quorum trong suốt quá trình chuyển role.
+- Check cluster health and voting configuration before each turn.
+- Restart only one master-eligible node at a time; wait for the node to return, join the cluster, and for cluster coordination to stabilize before continuing.
+- Do not simultaneously restart a majority of nodes in the voting configuration.
+- With three votes, only one node can be unavailable while preserving quorum; while that node is restarting, do not restart a second master-eligible node.
+- If changing `node.roles`, treat this as a configuration change requiring a restart. Plan so the cluster maintains sufficient quorum throughout the role transition.
 
-Nếu cần chuyển một node từ data role sang master role hoặc ngược lại, cần đánh giá cả shard allocation, storage và tải. Thay đổi role không làm node lập tức xuất hiện trong voting configuration; hãy xác nhận trạng thái sau khi node khởi động lại và gia nhập cluster.
+If a node needs to switch from a data role to a master role or vice versa, evaluate shard allocation, storage, and load as well. Changing a role does not immediately put the node into the voting configuration; verify the status after the node restarts and joins the cluster.
 
-## 8. Mất quorum và các dấu hiệu thường gặp
+## 8. Quorum Loss and Common Symptoms
 
-Khi cluster không còn đa số phiếu của voting configuration, nó không thể bầu master mới hoặc commit cluster state. Tình trạng này thường đi kèm lỗi discovery/coordination, master election lặp lại hoặc request quản trị thất bại.
+When a cluster no longer has a majority of votes in the voting configuration, it cannot elect a new master or commit cluster state. This condition is usually accompanied by discovery/coordination errors, repeated master elections, or failed administrative requests.
 
-Một số dấu hiệu:
+Common symptoms:
 
-- Log có thông báo không tìm được master đủ điều kiện hoặc không đạt quorum.
-- API trả về lỗi như `master_not_discovered_exception`.
-- Node liên tục tham gia election nhưng không có master ổn định.
-- Các thao tác cần cập nhật cluster state như tạo index, cập nhật settings hoặc thay đổi allocation không thể hoàn tất.
+- Logs report inability to discover an eligible master or reach quorum.
+- APIs return errors such as `master_not_discovered_exception`.
+- Nodes repeatedly participate in elections without establishing a stable master.
+- Operations requiring cluster state updates, such as creating indices, updating settings, or changing allocation, cannot complete.
 
-Khi gặp tình trạng này:
+When encountering this situation:
 
-1. Kiểm tra mạng transport giữa các master-eligible node, DNS, firewall, TLS và độ trễ mạng.
-2. Xác định node nào đang chạy, node nào mất kết nối và voting configuration đã commit gần nhất.
-3. Kiểm tra log của các master-eligible node để tìm nguyên nhân election thất bại, node restart hoặc lỗi disk/resource.
-4. Khôi phục kết nối hoặc khởi động lại đúng các node cần thiết để lấy lại đa số phiếu của voting configuration hiện tại.
-5. Không tự ý xóa data path, thay cluster UUID, bootstrap cluster mới hoặc chỉnh `cluster.initial_master_nodes` để ép bầu master trong cluster đã tồn tại.
+1. Check transport networking between master-eligible nodes, DNS, firewalls, TLS, and network latency.
+2. Identify which nodes are running, which have lost connectivity, and the most recently committed voting configuration.
+3. Inspect logs of master-eligible nodes for causes of failed elections, node restarts, or disk/resource errors.
+4. Restore connectivity or restart the exact nodes needed to regain a majority of votes in the current voting configuration.
+5. Do not arbitrarily delete data paths, change the cluster UUID, bootstrap a new cluster, or set `cluster.initial_master_nodes` to force a master election in an existing cluster.
 
-Nếu nhiều node mất đồng thời và không thể khôi phục quorum, cần làm theo quy trình disaster recovery chính thức cho đúng phiên bản Elasticsearch và giữ nguyên data path/cluster metadata để chuyên gia có thể đánh giá. Không dùng thao tác bootstrap cluster mới như một cách sửa lỗi thông thường vì có thể tạo cluster khác và làm mất liên kết với dữ liệu hiện tại.
+If multiple nodes are lost simultaneously and quorum cannot be restored, follow the official disaster recovery procedure for your exact Elasticsearch version and preserve data paths/cluster metadata so specialists can assess them. Do not use a fresh cluster bootstrap as a routine fix, as it can create a separate cluster and sever the link to existing data.
 
-## 9. Các lỗi cấu hình và thao tác thường gặp
+## 9. Common Configuration and Operational Mistakes
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Correct approach |
 |---|---|---|
-| Dừng nhiều master-eligible node cùng lúc | Voting configuration có thể mất đa số | Thực hiện tuần tự, chờ cluster ổn định sau mỗi node |
-| Đếm mọi node trong `_cat/nodes` như một phiếu | Đánh giá sai quorum | Chỉ xét node ID trong voting configuration; kiểm tra role và voting-only |
-| Dùng `cluster.initial_master_nodes` khi restart cluster cũ | Có thể khởi tạo nhầm một cluster mới hoặc gây rối quá trình recovery | Chỉ dùng lúc bootstrap lần đầu, sau đó bỏ khỏi cấu hình |
-| Dùng `discovery.seed_hosts` như danh sách quorum | Nhầm địa chỉ khám phá với danh sách node có quyền bỏ phiếu | Theo dõi voting configuration trong cluster state |
-| Tắt node master-eligible trước khi tạo exclusion | Cluster phải tự điều chỉnh trong lúc node rời đi, có thể làm giảm khả năng đạt quorum | Tạo voting exclusion, chờ commit rồi mới dừng node |
-| Để exclusion tồn tại sau bảo trì | Cấu hình bỏ phiếu có thể bị giới hạn ngoài dự kiến | Xóa exclusions và xác minh danh sách rỗng |
-| Thêm node mới nhưng chưa kiểm tra voting configuration | Tưởng đã có thêm phiếu dù node chưa được commit vào cấu hình | Kiểm tra `last_committed_config` trước khi loại node cũ |
-| Cấu hình `minimum_master_nodes` theo hướng dẫn cũ | Dùng setting không còn phù hợp với cơ chế hiện đại | Dùng dynamic voting configuration của Elasticsearch 7+ |
+| Stopping multiple master-eligible nodes simultaneously | Voting configuration may lose majority | Perform sequentially, waiting for cluster stability after each node |
+| Counting every node in `_cat/nodes` as one vote | Miscalculating quorum | Consider only node IDs in the voting configuration; check roles and `voting_only` |
+| Using `cluster.initial_master_nodes` when restarting an old cluster | May accidentally initialize a new cluster or disrupt recovery | Use only during initial bootstrap, then remove from config |
+| Treating `discovery.seed_hosts` as the quorum list | Confusing discovery addresses with voting nodes | Track the voting configuration in cluster state |
+| Shutting down a master-eligible node before creating an exclusion | Cluster must adjust as the node leaves, potentially reducing quorum tolerance | Create a voting exclusion, wait for commit, then stop the node |
+| Leaving exclusions behind after maintenance | Voting configuration may remain unexpectedly constrained | Clear exclusions and verify the list is empty |
+| Adding a new node without checking the voting configuration | Assuming an extra vote exists before the node is committed into the config | Check `last_committed_config` before removing the old node |
+| Configuring `minimum_master_nodes` from legacy guides | Using a setting incompatible with modern mechanisms | Rely on dynamic voting configuration in Elasticsearch 7+ |
 
-## 10. Checklist thay đổi master node trong production
+## 10. Production Master Node Change Checklist
 
-- [ ] Xác định node cần thay đổi và node ID/role chính xác.
-- [ ] Kiểm tra cluster health, master hiện tại và `last_committed_config`.
-- [ ] Tính quorum theo voting configuration thực tế, không theo tổng số node.
-- [ ] Xác nhận không có bảo trì master-eligible node khác đang diễn ra.
-- [ ] Nếu thay thế, đưa node mới vào cluster trước và xác nhận node đã có phiếu trong committed configuration.
-- [ ] Tạo voting exclusion cho node cũ và chờ cấu hình mới được commit.
-- [ ] Chỉ dừng node cũ sau khi xác nhận nó đã rời `last_committed_config`.
-- [ ] Xóa voting exclusions sau khi node đã rời cluster.
-- [ ] Kiểm tra lại cluster health, master hiện tại, voting configuration và khả năng chịu lỗi còn lại.
-- [ ] Ghi nhận số phiếu, fault domain và kế hoạch phục hồi để phục vụ lần bảo trì tiếp theo.
+- [ ] Identify the node to change and its exact node ID/roles.
+- [ ] Check cluster health, current master, and `last_committed_config`.
+- [ ] Calculate quorum from the actual voting configuration, not total node count.
+- [ ] Confirm no other master-eligible node maintenance is in progress.
+- [ ] If replacing, bring the new node into the cluster first and confirm it has a vote in the committed configuration.
+- [ ] Create a voting exclusion for the old node and wait for the new configuration to commit.
+- [ ] Stop the old node only after confirming it has left `last_committed_config`.
+- [ ] Clear voting exclusions after the node has left the cluster.
+- [ ] Re-verify cluster health, current master, voting configuration, and remaining fault tolerance.
+- [ ] Document vote count, fault domains, and recovery plan for future maintenance.
 
-Quorum và voting configuration quyết định cluster có thể tiếp tục điều phối khi node gặp sự cố hay không. Hãy luôn dựa vào voting configuration đã commit, dùng voting exclusions khi chủ động loại bỏ master-eligible node và ưu tiên thêm node thay thế trước khi gỡ node cũ. Quy trình này giúp cluster duy trì được đa số phiếu và tránh các thao tác bootstrap hoặc recovery sai trong lúc bảo trì.
+Quorum and voting configuration determine whether a cluster can continue coordinating when nodes fail. Always rely on the committed voting configuration, use voting exclusions when intentionally removing master-eligible nodes, and prefer adding a replacement node before removing the old one. This process helps the cluster maintain a majority of votes and avoids incorrect bootstrap or recovery actions during maintenance.

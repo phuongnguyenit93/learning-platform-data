@@ -1,25 +1,25 @@
-# JNDI và không gian tên java:comp/env
+# JNDI and the java:comp/env Namespace
 
-Trong ứng dụng Java web chạy trên Apache Tomcat, một Servlet thường cần truy cập DataSource, giá trị cấu hình, dịch vụ mail hoặc một đối tượng do container quản lý. Nếu mã nguồn tự tạo kết nối database và nhúng địa chỉ, tài khoản, mật khẩu vào từng lớp, mỗi lần đổi môi trường sẽ phải sửa code hoặc artifact. **Java Naming and Directory Interface (JNDI)** cung cấp API tra cứu đối tượng theo tên, còn **java:comp/env** là không gian tên môi trường thành phần (component environment naming context, thường gọi tắt là **ENC**) mà Tomcat triển khai cho từng web application.
+In a Java web application running on Apache Tomcat, a Servlet often needs access to a DataSource, configuration values, a mail service, or a container-managed object. If the source code creates database connections itself and embeds addresses, accounts, and passwords in each class, every environment change requires modifying the code or artifact. **Java Naming and Directory Interface (JNDI)** provides an API for looking up objects by name, while **java:comp/env** is the component environment naming context (often abbreviated as **ENC**) that Tomcat implements for each web application.
 
-Ví dụ: trong mã ứng dụng, một Servlet chỉ biết tên logic **java:comp/env/jdbc/InventoryDB**. Tomcat chịu trách nhiệm gắn tên này với một DataSource đã cấu hình cho Context. Môi trường development có thể trỏ tới database thử nghiệm, staging tới staging database và production tới database production, trong khi mã gọi JNDI lookup giữ nguyên.
+For example, in application code, a Servlet only knows the logical name **java:comp/env/jdbc/InventoryDB**. Tomcat is responsible for binding this name to a DataSource configured for the Context. The development environment can point to a test database, staging to a staging database, and production to a production database, while the code calling the JNDI lookup stays the same.
 
-JNDI là **cơ chế đặt tên và tra cứu đối tượng**, không đồng nghĩa với database, JDBC connection pool, hệ thống secrets, directory server LDAP hay giao thức truy cập từ xa. Cấu hình đúng đòi hỏi phân biệt tên logic, phạm vi của Context, nơi resource được khai báo, nhà cung cấp đối tượng và vòng đời resource.
+JNDI is an **object naming and lookup mechanism**, not synonymous with a database, JDBC connection pool, secrets system, LDAP directory server, or remote access protocol. Proper configuration requires distinguishing the logical name, Context scope, where the resource is declared, the object provider, and the resource lifecycle.
 
-Bài thuộc chương **JNDI và tài nguyên** của module **RUNTIME_SERVLET_CONTAINER_TOMCAT**, đào sâu kiến trúc và vận hành Apache Tomcat như Servlet container cho ứng dụng web Java: Connector, vòng đời Servlet, classloader, triển khai WAR, session, JNDI, cấu hình TLS, logging, giám sát, hiệu năng và xử lý sự cố production. Mục tiêu ở đây là đọc đúng tên **java:comp/env**, tạo và tra cứu tài nguyên, giải thích được các lỗi NameNotFoundException/driver/pool và áp dụng chính sách cấu hình an toàn trên nhiều môi trường.
+This lesson belongs to the **JNDI and Resources** chapter of the **RUNTIME_SERVLET_CONTAINER_TOMCAT** module, delving into the architecture and operation of Apache Tomcat as a Servlet container for Java web applications: Connectors, Servlet lifecycle, classloaders, WAR deployment, sessions, JNDI, TLS configuration, logging, monitoring, performance, and production troubleshooting. The goal here is to read **java:comp/env** names accurately, create and look up resources, explain NameNotFoundException/driver/pool errors, and apply secure configuration policies across multiple environments.
 
-## 1. JNDI giải quyết bài toán gì?
+## 1. What problem does JNDI solve?
 
-Giả sử một ứng dụng Inventory cần PostgreSQL:
+Suppose an Inventory application needs PostgreSQL:
 
 ~~~java
-// Cách ghép cứng vào code chỉ để minh họa thiết kế không nên dùng.
+// Hardcoding in code only to illustrate a design that should not be used.
 String url = "jdbc:postgresql://db-prod.internal:5432/inventory";
 String user = "inventory_user";
 String password = "HARDCODED_PASSWORD_NOT_ALLOWED";
 ~~~
 
-Cách này khiến code biết các thông tin hạ tầng và tạo nguy cơ lộ credential. Chuyển sang JNDI:
+This approach makes the code aware of infrastructure details and creates a risk of credential exposure. Switching to JNDI:
 
 ~~~java
 import javax.naming.InitialContext;
@@ -29,22 +29,22 @@ DataSource dataSource = (DataSource) new InitialContext()
         .lookup("java:comp/env/jdbc/InventoryDB");
 ~~~
 
-Ứng dụng chỉ biết một **tên hợp đồng**. Quản trị Tomcat cấu hình cụ thể DataSource cho Context, bao gồm driver, URL, giới hạn pool và danh tính database. Một codebase có thể triển khai sang nhiều môi trường mà không thay tên lookup.
+The application only knows a **contract name**. Tomcat administrators configure the concrete DataSource for the Context, including the driver, URL, pool limits, and database identity. A single codebase can be deployed across multiple environments without changing the lookup name.
 
-### 1.1. Những lợi ích thực tế
+### 1.1. Practical benefits
 
-- **Tách deployment khỏi code:** thông tin backend thay đổi theo môi trường, code dùng tên logic ổn định.
-- **Quản lý vòng đời:** container hoặc resource factory có thể tạo và đóng đối tượng theo vòng đời Context, tùy loại resource.
-- **Tái sử dụng cấu hình:** nhiều Servlet trong cùng Context có thể tra cứu cùng một DataSource đã được quản lý.
-- **Kiểm soát tài nguyên:** cấu hình pool size, validation và timeout ở lớp phụ trách tài nguyên.
-- **Phạm vi tên:** hai WAR có thể dùng cùng tên logic nhưng gắn đến những tài nguyên khác nhau.
-- **Kiểm toán:** có thể xác minh sự tồn tại của tên và cấu hình gắn kết khi ứng dụng khởi động.
+- **Decoupling deployment from code:** backend details change per environment, while code uses a stable logical name.
+- **Lifecycle management:** the container or resource factory can create and close objects according to the Context lifecycle, depending on the resource type.
+- **Configuration reuse:** multiple Servlets within the same Context can look up the same managed DataSource.
+- **Resource control:** pool size, validation, and timeouts are configured at the layer responsible for resources.
+- **Name scoping:** two WARs can use the same logical name while binding to different resources.
+- **Auditability:** the existence of names and binding configurations can be verified when the application starts.
 
-Những lợi ích này không tự có chỉ vì gọi InitialContext. Nếu ứng dụng lookup sai tên, để lộ secret trong XML, đóng DataSource dùng chung hoặc không giới hạn kết nối, hệ thống vẫn có thể lỗi và mất an toàn.
+These benefits do not happen automatically just by calling InitialContext. If the application looks up the wrong name, exposes secrets in XML, closes a shared DataSource, or leaves connections unbounded, the system can still fail and become insecure.
 
-## 2. Hiểu java:comp/env như một tên có phạm vi
+## 2. Understanding java:comp/env as a scoped name
 
-JNDI API cho phép lookup theo chuỗi tên. Với Tomcat, tên bắt đầu bằng **java:comp/env/** tham chiếu đến môi trường JNDI thuộc web application hiện tại.
+The JNDI API allows looking up by a name string. In Tomcat, names starting with **java:comp/env/** reference the JNDI environment belonging to the current web application.
 
 ~~~text
 java:comp/env/
@@ -54,27 +54,27 @@ java:comp/env/
 │   ├── maxItems               -> java.lang.Integer
 │   └── featureEnabled         -> java.lang.Boolean
 └── mail/
-    └── Notifications          -> Mail Session, nếu được cấu hình
+    └── Notifications          -> Mail Session, if configured
 ~~~
 
-Ví dụ này là cấu trúc **logic**, không phải các thư mục vật lý được tạo trên ổ đĩa. Tên JNDI có dấu gạch chéo để biểu diễn các subcontext nhưng không tương đương đường dẫn file.
+This example is a **logical** structure, not physical directories created on disk. JNDI names use slashes to represent subcontexts, but they are not equivalent to file paths.
 
-### 2.1. Ý nghĩa các phần tên
+### 2.1. Meaning of name parts
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| java: | Namespace được quy ước cho môi trường Java EE/Jakarta EE |
-| comp | Phạm vi component trong quy ước đặt tên |
-| env | Environment naming context dành cho tài nguyên/cấu hình của component |
-| jdbc/InventoryDB | Tên logic do ứng dụng và người triển khai thống nhất |
+| java: | Namespace standardized for Java EE/Jakarta EE environments |
+| comp | Component scope in the naming convention |
+| env | Environment naming context dedicated to the component's resources/configuration |
+| jdbc/InventoryDB | Logical name agreed upon by the application and deployer |
 
-Đối với web application trên Tomcat, ENC thường được tổ chức ở phạm vi **Context/webapp**. Hai ứng dụng độc lập cùng lookup java:comp/env/jdbc/InventoryDB có thể nhận hai DataSource khác nhau mà không xung đột, vì lookup gắn với Context/classloader thực thi.
+For a web application on Tomcat, the ENC is typically organized at the **Context/webapp** scope. Two independent applications both looking up java:comp/env/jdbc/InventoryDB can receive two different DataSources without conflict, because the lookup is tied to the executing Context/classloader.
 
-Tomcat **không** phải full Jakarta EE application server cung cấp toàn bộ dịch vụ enterprise. Việc dùng namespace này không có nghĩa có sẵn mọi tính năng như JTA distributed transaction, EJB hoặc JMS broker.
+Tomcat is **not** a full Jakarta EE application server providing every enterprise service. Using this namespace does not mean all features such as JTA distributed transactions, EJB, or a JMS broker are available.
 
-### 2.2. Hai cách lookup tương đương về ý nghĩa
+### 2.2. Two semantically equivalent ways to look up
 
-Tra cứu tên đầy đủ:
+Looking up the full name:
 
 ~~~java
 import javax.naming.InitialContext;
@@ -84,7 +84,7 @@ DataSource ds = (DataSource) new InitialContext()
         .lookup("java:comp/env/jdbc/InventoryDB");
 ~~~
 
-Hoặc lấy environment context trước:
+Or obtaining the environment context first:
 
 ~~~java
 import javax.naming.Context;
@@ -96,62 +96,62 @@ Context env = (Context) new InitialContext()
 DataSource ds = (DataSource) env.lookup("jdbc/InventoryDB");
 ~~~
 
-Đừng nhầm env.lookup("jdbc/InventoryDB") với new InitialContext().lookup("jdbc/InventoryDB"). Tên tương đối được giải từ **Context hiện tại**; nếu bắt đầu từ InitialContext gốc mà không có tiền tố, lookup có thể không tìm đúng ENC.
+Do not confuse env.lookup("jdbc/InventoryDB") with new InitialContext().lookup("jdbc/InventoryDB"). Relative names are resolved from the **current Context**; if starting from the root InitialContext without the prefix, the lookup may not find the right ENC.
 
-### 2.3. Các tên thường bị nhầm
+### 2.3. Commonly confused names
 
-| Chuỗi | Cách hiểu |
+| String | How to interpret |
 |---|---|
-| java:comp/env/jdbc/InventoryDB | Tên JNDI đầy đủ mà ứng dụng lookup |
-| jdbc/InventoryDB | Tên tương đối trong ENC, dùng khi đã lookup java:comp/env |
-| jdbc:postgresql://... | JDBC connection URL, **không phải** JNDI name |
-| inventory-db.internal | DNS hostname, không phải JNDI name |
-| /inventory | HTTP Context path, không phải JNDI namespace |
+| java:comp/env/jdbc/InventoryDB | Full JNDI name that the application looks up |
+| jdbc/InventoryDB | Relative name in the ENC, used after looking up java:comp/env |
+| jdbc:postgresql://... | JDBC connection URL, **not** a JNDI name |
+| inventory-db.internal | DNS hostname, not a JNDI name |
+| /inventory | HTTP Context path, not a JNDI namespace |
 
-JNDI lookup không “đăng nhập vào database” ngay từ chuỗi tên. Nó trả về đối tượng đã được factory/Context gắn với tên đó; DataSource.getConnection mới thực hiện thao tác lấy một connection từ pool hoặc tạo connection theo implementation.
+A JNDI lookup does not "log into the database" directly from the name string. It returns the object bound by the factory/Context to that name; DataSource.getConnection is what actually obtains a connection from the pool or creates one according to the implementation.
 
-## 3. Mô hình JNDI Naming trong Tomcat
+## 3. JNDI Naming model in Tomcat
 
-Các thành phần cần tách biệt:
+Components to distinguish:
 
 ~~~mermaid
 flowchart TD
     A[Inventory Servlet / Service] --> B[InitialContext lookup]
     B --> C["java:comp/env/jdbc/InventoryDB"]
-    C --> D[ENC của Context /inventory]
-    D --> E[Resource binding hoặc ResourceLink]
+    C --> D[ENC of Context /inventory]
+    D --> E[Resource binding or ResourceLink]
     E --> F[DataSource / ResourceFactory]
     F --> G[(Connection pool)]
     G --> H[(Database)]
 ~~~
 
-Tomcat cung cấp naming implementation để xây dựng ENC, xử lý khai báo resource và dùng resource factory thích hợp. Các khai báo có thể đến từ web.xml, Context descriptor và server.xml tùy loại và phạm vi.
+Tomcat provides a naming implementation to construct the ENC, process resource declarations, and invoke the appropriate resource factory. Declarations can come from web.xml, the Context descriptor, and server.xml depending on type and scope.
 
-### 3.1. Ba loại metadata liên quan
+### 3.1. Three related types of metadata
 
-| Nguồn khai báo | Ví dụ | Trách nhiệm |
+| Declaration source | Example | Responsibility |
 |---|---|---|
-| WEB-INF/web.xml | resource-ref, env-entry | Ứng dụng khai báo nhu cầu hoặc hợp đồng tên/kiểu |
-| Context XML | Resource, Environment, ResourceLink | Tomcat binding tên tới cấu hình/đối tượng cụ thể cho webapp |
-| server.xml/GlobalNamingResources | Resource toàn Server và UserDatabase | Khai báo tài nguyên toàn cục; webapp chỉ dùng thông qua ResourceLink |
+| WEB-INF/web.xml | resource-ref, env-entry | Application declares requirements or name/type contracts |
+| Context XML | Resource, Environment, ResourceLink | Tomcat binds names to concrete configs/objects for the webapp |
+| server.xml/GlobalNamingResources | Server-wide Resource and UserDatabase | Declares global resources; webapps only use them via ResourceLink |
 
-Trong một số mô hình, Tomcat có thể tạo binding khi khai báo Resource trong Context mà không cần resource-ref ở web.xml; tuy nhiên, khai báo hợp đồng trong web.xml giúp cấu hình và bộ công cụ biết ứng dụng yêu cầu tài nguyên gì, nhất là khi triển khai giữa container khác nhau.
+In some setups, Tomcat can create a binding when declaring a Resource in Context without needing resource-ref in web.xml; however, declaring the contract in web.xml helps configuration and tooling know what resources the application requires, especially when deploying across different containers.
 
-### 3.2. Resource không tự là JDBC pool
+### 3.2. A Resource is not itself a JDBC pool
 
-Một mục Resource có type javax.sql.DataSource là cấu hình yêu cầu Tomcat tạo hoặc cấp DataSource thông qua factory thích hợp. JNDI có thể quản lý các kiểu đối tượng khác như mail session hoặc JavaBean do factory cung cấp.
+A Resource entry with type javax.sql.DataSource is a configuration instructing Tomcat to create or provide a DataSource through the appropriate factory. JNDI can manage other object types such as a mail session or a JavaBean supplied by a factory.
 
-Cần phân biệt:
+Be sure to distinguish:
 
-- **JNDI name:** nơi tìm đối tượng.
-- **Resource definition:** loại đối tượng và tham số cấu hình.
-- **Object factory:** cơ chế tạo đối tượng.
-- **Connection pool:** implementation quản lý JDBC connections.
-- **Actual connection:** tài nguyên cụ thể được mượn và phải trả về pool.
+- **JNDI name:** where to find the object.
+- **Resource definition:** object type and configuration parameters.
+- **Object factory:** mechanism that creates the object.
+- **Connection pool:** implementation managing JDBC connections.
+- **Actual connection:** concrete resource borrowed and returned to the pool.
 
-## 4. Phần nào nằm trong web.xml?
+## 4. What goes into web.xml?
 
-Đối với DataSource, một khai báo chuẩn của ứng dụng:
+For a DataSource, a standard application declaration is:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -173,22 +173,22 @@ Cần phân biệt:
 </web-app>
 ~~~
 
-Đây là ví dụ tương thích cấu trúc deployment descriptor Jakarta Servlet 6.0/Tomcat 10.1. **javax.sql.DataSource vẫn nằm trong Java SE** và không đổi thành jakarta.sql.DataSource khi ứng dụng chuyển từ Tomcat 9 sang Tomcat 10.
+This example is compatible with the Jakarta Servlet 6.0 / Tomcat 10.1 deployment descriptor structure. **javax.sql.DataSource remains in Java SE** and does not change to jakarta.sql.DataSource when migrating an application from Tomcat 9 to Tomcat 10.
 
-Các trường quan trọng:
+Important elements:
 
-| Phần tử | Ý nghĩa |
+| Element | Meaning |
 |---|---|
-| res-ref-name | Tên tương đối trong java:comp/env |
-| res-type | Class/interface của object cần lookup |
-| res-auth | Ai chịu trách nhiệm cấu hình xác thực đối với resource (Container hoặc Application theo hợp đồng spec) |
-| res-sharing-scope | Gợi ý/khai báo phạm vi chia sẻ resource reference theo mô hình Jakarta EE |
+| res-ref-name | Relative name under java:comp/env |
+| res-type | Class/interface of the object to look up |
+| res-auth | Who is responsible for configuring authentication for the resource (Container or Application per spec contract) |
+| res-sharing-scope | Hint/declaration of the resource reference sharing scope in the Jakarta EE model |
 
-**res-auth=Container không tự bảo đảm mật khẩu được mã hóa hoặc cho phép container thay mặt user đăng nhập ở mọi nguồn.** Việc cung cấp và bảo vệ credential vẫn phụ thuộc resource factory, cấu hình Tomcat và hạ tầng secrets.
+**res-auth=Container does not automatically ensure passwords are encrypted or allow the container to log in on behalf of users across every source.** Supplying and protecting credentials still depends on the resource factory, Tomcat configuration, and secrets infrastructure.
 
-### 4.1. Một hợp đồng và một binding
+### 4.1. A contract and a binding
 
-web.xml định nghĩa: “Ứng dụng cần một DataSource tên jdbc/InventoryDB”. Context XML định nghĩa: “Với bản triển khai cụ thể này, tên jdbc/InventoryDB trỏ đến pool có URL, driver, sizing và credential nào”.
+web.xml defines: "The application needs a DataSource named jdbc/InventoryDB". Context XML defines: "For this specific deployment, the name jdbc/InventoryDB points to a pool with this URL, driver, sizing, and credentials".
 
 ~~~text
 WEB-INF/web.xml
@@ -205,11 +205,11 @@ Context /inventory
 Application lookup java:comp/env/jdbc/InventoryDB
 ~~~
 
-Tên phải nhất quán **cả chữ hoa/chữ thường và dấu gạch chéo**. Nếu web.xml khai báo jdbc/InventoryDB nhưng code lookup java:comp/env/jdbc/inventorydb, một số naming implementation sẽ không coi đó là cùng tên.
+Names must match **both in letter case and slashes**. If web.xml declares jdbc/InventoryDB but the code looks up java:comp/env/jdbc/inventorydb, some naming implementations will not treat them as the same name.
 
-## 5. Resource trong Context XML
+## 5. Resource in Context XML
 
-Một mẫu DataSource tại descriptor riêng của Context:
+A sample DataSource in a dedicated Context descriptor:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -230,11 +230,11 @@ Một mẫu DataSource tại descriptor riêng của Context:
 </Context>
 ~~~
 
-Đoạn XML minh họa cấu trúc và thuộc tính thường dùng với pool DBCP 2 do Tomcat cung cấp trong cấu hình mặc định phù hợp. Giá trị INJECT_USER/INJECT_SECRET **là placeholder không được dùng làm credential thật**. Trong production cần cơ chế cấp secret an toàn và kiểm tra hỗ trợ property substitution/secret provider của bản Tomcat đang dùng. Không lưu mật khẩu thật trong một file Context XML đưa vào Git.
+This XML snippet illustrates the structure and commonly used attributes for the DBCP 2 pool provided by Tomcat in a suitable default configuration. The values INJECT_USER/INJECT_SECRET **are placeholders and must not be used as real credentials**. Production requires a secure secret-injection mechanism and checking property substitution/secret provider support in the Tomcat version in use. Never store real passwords in a Context XML file committed to Git.
 
-### 5.1. Đặt Context descriptor ở đâu?
+### 5.1. Where is the Context descriptor placed?
 
-Với Host mặc định Catalina/localhost và ứng dụng Inventory:
+With the default Host Catalina/localhost and the Inventory application:
 
 ~~~text
 $CATALINA_BASE/
@@ -244,37 +244,37 @@ $CATALINA_BASE/
             └── inventory.xml
 ~~~
 
-Ví dụ này đại diện cho Context path /inventory trong một Tomcat instance thông thường. Nếu ứng dụng deploy ở root, descriptor có thể là ROOT.xml. Nếu Engine/Host hoặc xmlBase khác mặc định, đường dẫn cũng khác.
+This example represents the Context path /inventory in a typical Tomcat instance. If the application is deployed at root, the descriptor may be ROOT.xml. If the Engine/Host or xmlBase differs from the default, the path differs as well.
 
-Có thể đóng gói META-INF/context.xml trong WAR khi Host cho phép, nhưng cấu hình bên ngoài WAR thường thuận tiện hơn để quản lý secrets và khác biệt giữa các môi trường. Cần kiểm tra các chính sách deployXML, copyXML và việc descriptor ngoài WAR được Tomcat ưu tiên để không sửa nhầm file không có hiệu lực.
+META-INF/context.xml can be packaged inside the WAR when the Host allows it, but configuration external to the WAR is usually more convenient for managing secrets and differences across environments. Check deployXML and copyXML policies as well as Tomcat's precedence for external descriptors so you do not edit an ineffective file by mistake.
 
-### 5.2. Những tham số pool không thuộc JNDI API
+### 5.2. Pool parameters that do not belong to the JNDI API
 
-| Thuộc tính minh họa | Ý nghĩa | Rủi ro khi đặt sai |
+| Sample attribute | Meaning | Risk when misconfigured |
 |---|---|---|
-| maxTotal | Số active connections tối đa của pool DBCP 2 | Quá cao làm DB cạn connections; quá thấp khiến request xếp hàng |
-| maxIdle | Số idle connections tối đa giữ lại | Giữ quá nhiều kết nối không dùng |
-| maxWaitMillis | Thời gian chờ mượn connection khi pool bão hòa | Để vô hạn có thể làm request treo |
-| testOnBorrow | Kiểm tra connection trước khi giao cho caller | Tăng chi phí nếu query validation không được tối ưu |
-| validationQuery | Query kiểm tra connection | Sai SQL/chi phí cao làm chậm và lỗi pool |
-| driverClassName | JDBC driver để tạo connection | JAR driver không nằm ở classloader cần thiết |
-| url | JDBC URL | Môi trường sai, TLS/driver settings sai hoặc DB không truy cập được |
+| maxTotal | Maximum active connections in a DBCP 2 pool | Too high exhausts DB connections; too low queues requests |
+| maxIdle | Maximum idle connections retained | Holds too many unused connections |
+| maxWaitMillis | Wait time to borrow a connection when the pool is saturated | Setting unlimited can hang requests |
+| testOnBorrow | Validates a connection before handing it to the caller | Adds overhead if the validation query is not optimized |
+| validationQuery | Query to check the connection | Wrong/expensive SQL slows down and breaks the pool |
+| driverClassName | JDBC driver to create connections | Driver JAR is not in the required classloader |
+| url | JDBC URL | Wrong environment, bad TLS/driver settings, or unreachable DB |
 
-**Đây là các thuộc tính của pool/factory, không phải các quy tắc cố hữu của JNDI.** Nếu dùng Tomcat JDBC Pool, HikariCP hoặc factory khác, tên thuộc tính và default có thể khác. Không copy maxTotal sang implementation chỉ hỗ trợ maxActive hay maximumPoolSize mà chưa đọc tài liệu tương ứng.
+**These are attributes of the pool/factory, not inherent rules of JNDI.** If you use Tomcat JDBC Pool, HikariCP, or another factory, attribute names and defaults may differ. Do not copy maxTotal into an implementation that only supports maxActive or maximumPoolSize without reading its documentation.
 
-### 5.3. Connection pool và tổng số node
+### 5.3. Connection pool and total node count
 
-Nếu maxTotal=30 và triển khai 10 Tomcat pods, tổng mức tối đa lý thuyết có thể đạt **300 connections** chỉ cho DataSource này, chưa kể service khác, job batch và administrative connections. Cấu hình pool phải tương thích giới hạn connection của database và mức tải thực tế; đừng chỉ sizing theo một node.
+If maxTotal=30 and 10 Tomcat pods are deployed, the theoretical maximum can reach **300 connections** for this DataSource alone, not counting other services, batch jobs, and administrative connections. Pool configuration must match the database's connection limit and actual workload; do not size based on a single node.
 
-### 5.4. Không tạo Context cho cùng app ở nhiều nơi mâu thuẫn
+### 5.4. Avoid conflicting Context definitions for the same app in multiple places
 
-Một WAR có META-INF/context.xml và một descriptor ngoài WAR có thể dẫn đến câu hỏi: cấu hình nào đang được dùng? Tomcat áp dụng quy tắc triển khai ưu tiên cho Context XML; một số thay đổi còn có thể kích hoạt redeploy khi autoDeploy bật.
+Having a WAR with META-INF/context.xml alongside an external descriptor can raise the question: which configuration is active? Tomcat applies deployment precedence rules for Context XML; certain changes may also trigger redeployment when autoDeploy is enabled.
 
-Trong điều tra, hãy ghi nhận Context path, Host, CATALINA_BASE, xmlBase và descriptor có hiệu lực, thay vì chỉnh cả hai file rồi không biết bản nào giải quyết Resource.
+During investigation, record the Context path, Host, CATALINA_BASE, xmlBase, and the effective descriptor instead of editing both files and guessing which one resolves the Resource.
 
-## 6. Lookup DataSource trong Servlet và quản lý connection
+## 6. Looking up DataSource in a Servlet and managing connections
 
-Sau khi DataSource đã được bind ở java:comp/env/jdbc/InventoryDB, một Servlet có thể lookup trong giai đoạn khởi tạo và tái sử dụng đối tượng DataSource cho các request sau đó.
+Once the DataSource is bound at java:comp/env/jdbc/InventoryDB, a Servlet can look it up during initialization and reuse the DataSource object for subsequent requests.
 
 ~~~java
 package com.example.inventory;
@@ -303,7 +303,7 @@ public class DatabaseCheckServlet extends HttpServlet {
                     .lookup("java:comp/env/jdbc/InventoryDB");
         } catch (NamingException | ClassCastException error) {
             throw new ServletException(
-                    "Không thể tìm DataSource InventoryDB", error);
+                    "Unable to find DataSource InventoryDB", error);
         }
     }
 
@@ -320,7 +320,7 @@ public class DatabaseCheckServlet extends HttpServlet {
             response.setContentType("text/plain;charset=UTF-8");
             response.getWriter().write("database reachable");
         } catch (SQLException error) {
-            // Ghi log nội bộ với request ID; không trả URL/credential.
+            // Log internally with request ID; do not return URL/credentials.
             response.sendError(
                     HttpServletResponse.SC_SERVICE_UNAVAILABLE);
         }
@@ -328,28 +328,28 @@ public class DatabaseCheckServlet extends HttpServlet {
 }
 ~~~
 
-Ví dụ dùng annotation và Servlet API theo Jakarta Servlet 6/Tomcat 10.1, còn **javax.naming** và **javax.sql** vẫn là package của Java SE. Nó chỉ minh họa kỹ thuật lookup và đóng connection. Endpoint kiểm tra database phải được giới hạn tới mạng quản trị/health check, không mở công khai cùng lỗi SQL hay đường dẫn nội bộ.
+This example uses annotations and the Servlet API per Jakarta Servlet 6 / Tomcat 10.1, while **javax.naming** and **javax.sql** remain Java SE packages. It only illustrates lookup and closing connections. A database check endpoint must be restricted to the admin/health-check network, never exposed publicly along with SQL errors or internal paths.
 
-### 6.1. Vì sao lookup một lần trong init()?
+### 6.1. Why look up once in init()?
 
-Servlet init() chạy trong giai đoạn container khởi tạo instance Servlet. Lookup lúc này giúp phát hiện tên không tồn tại hoặc sai type sớm, thay vì đợi request đầu tiên mới phát hiện.
+Servlet init() runs when the container initializes the Servlet instance. Looking up here catches missing names or wrong types early rather than waiting until the first request.
 
-Không nhất thiết mọi ứng dụng đều phải lookup trong init(). Framework có thể quản lý dependency injection và lifecycle riêng; điều quan trọng là mỗi thành phần chỉ dùng DataSource sau khi Context đã khởi tạo đúng và tránh lookup lặp lại không cần thiết trên hot path.
+Not every application has to look up in init(). A framework can manage dependency injection and its own lifecycle; what matters is that each component only uses the DataSource after the Context has initialized properly and avoids unnecessary repeated lookups on the hot path.
 
-Một lỗi NameNotFoundException tại startup thường là lỗi cấu hình naming, nhưng **không** chứng minh database unreachable. Ngược lại, lookup DataSource thành công chưa đảm bảo getConnection thành công.
+A NameNotFoundException at startup is usually a naming configuration error, but it **does not** prove the database is unreachable. Conversely, a successful DataSource lookup does not guarantee getConnection will succeed.
 
-### 6.2. Chia sẻ DataSource, không chia sẻ Connection
+### 6.2. Share the DataSource, never share a Connection
 
 ~~~text
-Một DataSource (container-managed pool)
+One DataSource (container-managed pool)
   ├── Servlet request A -> getConnection() -> close()
   ├── Servlet request B -> getConnection() -> close()
   └── Background task   -> getConnection() -> close()
 ~~~
 
-DataSource do pool quản lý thường được thiết kế để nhiều request sử dụng đồng thời. Nhưng mỗi JDBC Connection là một đơn vị làm việc có transaction state, statement, timeout và state của session SQL. Không giữ một Connection trong field của Servlet để mọi thread dùng chung.
+A pool-managed DataSource is normally designed for concurrent use by many requests. Each JDBC Connection, however, is a unit of work carrying transaction state, statements, timeouts, and SQL session state. Never store a Connection in a Servlet field to be shared across threads.
 
-Với pooled DataSource, gọi Connection.close() thường là **trả connection về pool**, chứ không đóng vật lý socket database ngay lập tức. Luôn dùng try-with-resources để tránh leak:
+With a pooled DataSource, calling Connection.close() normally **returns the connection to the pool**, rather than closing the physical database socket immediately. Always use try-with-resources to avoid leaks:
 
 ~~~java
 try (Connection connection = dataSource.getConnection();
@@ -358,34 +358,34 @@ try (Connection connection = dataSource.getConnection();
     stmt.setLong(1, productId);
     try (java.sql.ResultSet rs = stmt.executeQuery()) {
         if (rs.next()) {
-            // Map kết quả phù hợp.
+            // Map results appropriately.
         }
     }
 }
 ~~~
 
-Không gọi dataSource.close() tùy tiện trong một request: nhiều DataSource implementation có phương thức quản trị đóng cả pool, có thể làm các request khác mất kết nối. Thông thường container/resource factory quản lý vòng đời DataSource.
+Never call dataSource.close() arbitrarily inside a request: many DataSource implementations expose an administrative method that closes the entire pool, which can drop connections for other requests. Typically the container/resource factory manages the DataSource lifecycle.
 
-### 6.3. Mượn connection là operation có timeout riêng
+### 6.3. Borrowing a connection has its own timeout
 
-Một pool đã chạm maxTotal có thể làm request chờ connection rảnh đến ngưỡng maxWaitMillis; sau đó throw SQLException hoặc exception tương ứng. Ngưỡng này khác:
+A pool that has hit maxTotal can make requests wait for a free connection up to maxWaitMillis, then throw an SQLException or equivalent exception. This threshold differs from:
 
-- Tomcat connectionTimeout của HTTP Connector.
+- Tomcat HTTP Connector connectionTimeout.
 - Database query timeout.
-- TCP connect timeout tới database.
-- Deadline nghiệp vụ của request.
+- TCP connect timeout to the database.
+- The request's business deadline.
 
-Thiết kế cần phối hợp pool wait budget và total operation deadline. Chỉ tăng maxTotal không giải quyết nguyên nhân nếu code đang leak connections hoặc database đã quá tải.
+The design must coordinate the pool wait budget and the total operation deadline. Simply increasing maxTotal does not fix the root cause if code is leaking connections or the database is already overloaded.
 
-### 6.4. Dọn transaction state trước khi trả connection
+### 6.4. Clean up transaction state before returning the connection
 
-Với JDBC thủ công, cần commit hoặc rollback transaction chủ động, đóng ResultSet/Statement và Connection đúng thứ tự. Khi trả connection về pool, state như autoCommit, isolation hoặc readOnly phải được xử lý nhất quán. Nhiều pool có cơ chế reset state, nhưng đừng xem đó là lý do để bỏ việc quản lý transaction trong ứng dụng.
+With manual JDBC, explicitly commit or rollback the transaction and close ResultSet/Statement and Connection in the proper order. When returning a connection to the pool, states like autoCommit, isolation, or readOnly must be handled consistently. Many pools provide state reset mechanisms, but do not treat that as a reason to skip transaction management in the application.
 
-Khi dùng framework transaction manager, để framework sở hữu connection trong scope transaction. Không mở thêm connection bên ngoài transaction rồi nghĩ nó tự tham gia vào cùng một transaction.
+When using a framework transaction manager, let the framework own the connection within the transaction scope. Do not open another connection outside the transaction and assume it automatically joins the same transaction.
 
-## 7. Dependency injection bằng @Resource
+## 7. Dependency injection with @Resource
 
-Trong một số thành phần Servlet do container tạo và quản lý, có thể dùng Jakarta Annotations để yêu cầu injection tài nguyên:
+In some Servlet components created and managed by the container, Jakarta Annotations can be used to request resource injection:
 
 ~~~java
 package com.example.inventory;
@@ -400,36 +400,36 @@ public class InventoryServlet extends HttpServlet {
     @Resource(name = "jdbc/InventoryDB")
     private DataSource dataSource;
 
-    // Dùng dataSource trong request handler, lấy/đóng Connection từng lần.
+    // Use dataSource in request handlers, borrowing/closing a Connection each time.
 }
 ~~~
 
-**Resource name** ở annotation phải tương thích ENC và resource declaration của ứng dụng. Tuỳ nơi sử dụng và framework integration, có thể dùng lookup attribute với tên JNDI đầy đủ. Khi debug injection, ghi nhận tên được ứng dụng yêu cầu và tên binding của Tomcat; không giả định field name của Java tự khớp tên JDBC nếu annotation đặt rõ tên khác.
+The **Resource name** in the annotation must match the application's ENC and resource declarations. Depending on usage and framework integration, the lookup attribute may be used with the full JNDI name. When debugging injection, record the name requested by the application and the Tomcat binding name; do not assume a Java field name automatically matches the JDBC name if the annotation specifies a different name.
 
-### 7.1. Điều kiện để injection hoạt động
+### 7.1. Conditions for injection to work
 
-- Object phải thuộc loại và vòng đời container hỗ trợ injection.
-- Tomcat phải có naming context hoạt động và Resource binding phù hợp.
-- Thư viện annotation API đúng namespace phải có trong compile setup.
-- Field/method target phải hợp lệ, có type tương thích với object được bind.
-- Không có cấu hình deployment hoặc framework ngăn cơ chế annotation processing cần thiết.
+- The object must be of a type and lifecycle for which the container supports injection.
+- Tomcat must have an active naming context and a matching Resource binding.
+- The annotation API library in the right namespace must be present in the compile setup.
+- The target field/method must be valid and have a type compatible with the bound object.
+- No deployment or framework setting disables the required annotation processing mechanism.
 
-Một class Java thuần do ứng dụng gọi new InventoryRepository() không mặc nhiên được Tomcat quét và inject @Resource. Tương tự, Spring/CDI bean có lifecycle do framework quản lý, nên phải hiểu adapter/integration của framework chứ không xem mọi annotation @Resource đều do Tomcat trực tiếp xử lý.
+A plain Java class instantiated via new InventoryRepository() is not automatically scanned and injected with @Resource by Tomcat. Likewise, Spring/CDI beans have lifecycles managed by their frameworks, so you must understand the framework's adapter/integration rather than assuming every @Resource annotation is processed directly by Tomcat.
 
-### 7.2. JNDI và dependency injection không phải một
+### 7.2. JNDI and dependency injection are not the same
 
 | JNDI lookup | @Resource injection |
 |---|---|
-| Code gọi InitialContext.lookup khi cần | Container/framework gắn dependency vào injection target |
-| Có thể chọn thời điểm lookup và xử lý NamingException rõ ràng | Tự động hóa wiring trong lifecycle được hỗ trợ |
-| Có thể làm trong class do mình quản lý khi naming context hiện hữu | Phụ thuộc target và lifecycle injection |
-| Tên logic vẫn phải hợp lệ | Tên logic và type vẫn phải hợp lệ |
+| Code calls InitialContext.lookup when needed | Container/framework injects dependency into target |
+| Can choose lookup timing and handle NamingException explicitly | Automates wiring within supported lifecycles |
+| Can be done in self-managed classes when naming context exists | Depends on supported injection target and lifecycle |
+| Logical name must still be valid | Logical name and type must still be valid |
 
-Không dùng annotation injection làm lý do bỏ tài liệu cấu hình resource. Một annotation không tự khởi tạo PostgreSQL server, không tạo credential an toàn và không bảo đảm kết nối được.
+Do not use annotation injection as a reason to omit resource configuration documentation. An annotation does not spin up a PostgreSQL server, create secure credentials, or guarantee connectivity.
 
-## 8. Environment entries: cấu hình đơn giản, không phải DataSource
+## 8. Environment entries: simple configuration, not a DataSource
 
-ENC cũng có thể chứa giá trị môi trường như Integer, Boolean hoặc String. Với những cấu hình đơn giản, web.xml hỗ trợ env-entry:
+The ENC can also hold environment values such as Integer, Boolean, or String. For simple configurations, web.xml supports env-entry:
 
 ~~~xml
 <env-entry>
@@ -457,11 +457,11 @@ Boolean enabled = (Boolean)
         ctx.lookup("java:comp/env/config/featureEnabled");
 ~~~
 
-Các value này là những object có type, không chỉ là chuỗi có tên. Nếu cấu hình type java.lang.Integer nhưng value không parse được thành số hợp lệ, có thể có lỗi binding hoặc conversion khi khởi tạo/lookup.
+These values are typed objects, not merely named strings. If the configured type is java.lang.Integer but the value cannot be parsed as a valid number, binding or conversion errors may occur during initialization/lookup.
 
-### 8.1. Environment trong Context XML
+### 8.1. Environment in Context XML
 
-Tomcat có thể khai báo Environment ở Context:
+Tomcat can declare Environment in Context:
 
 ~~~xml
 <Context>
@@ -473,23 +473,23 @@ Tomcat có thể khai báo Environment ở Context:
 </Context>
 ~~~
 
-Thuộc tính override có tác động đến khả năng giá trị từ deployment descriptor ứng dụng thay thế giá trị của Tomcat. Khi dùng song song web.xml env-entry và Context Environment, cần kiểm tra quy tắc merge/override của phiên bản Tomcat để biết giá trị nào có hiệu lực; không đoán dựa trên thứ tự XML.
+The override attribute affects whether a value from the application's deployment descriptor can replace Tomcat's value. When using web.xml env-entry alongside Context Environment, check the merge/override rules of your Tomcat version to know which value takes effect; do not guess from XML order.
 
-Đối với feature flags thay đổi thường xuyên, có thể cần hệ thống cấu hình chuyên dụng. JNDI Environment thường được tạo ở vòng đời Context, không phải một cơ chế dynamic configuration/watch updates tự động.
+For frequently changing feature flags, a dedicated configuration system may be required. JNDI Environment is typically created for the Context lifecycle, not as an automatic dynamic configuration/watch-update mechanism.
 
-### 8.2. Không dùng env-entry làm vault
+### 8.2. Do not use env-entry as a vault
 
-Một env-entry trong WAR có thể đọc được bởi người có quyền xem artifact. Một Context XML chứa secret cũng cần ACL và quy trình rotation. Đặt password trong env-entry không tự mã hóa, không tự rotation và không bảo vệ khỏi log/debug.
+An env-entry inside a WAR can be read by anyone with access to the artifact. A Context XML containing secrets also requires ACLs and rotation processes. Placing a password in env-entry does not encrypt it, rotate it, or protect it from logs/debugging.
 
-Nếu cần bí mật cho DataSource hoặc external API, dùng secret manager hoặc cơ chế injection được phê duyệt, kiểm soát người đọc file/property và audit. Chỉ lưu environment entries không nhạy cảm trong WAR khi phù hợp.
+If you need secrets for a DataSource or external API, use an approved secret manager or injection mechanism, restrict who can read the files/properties, and audit access. Only store non-sensitive environment entries in the WAR when appropriate.
 
-## 9. GlobalNamingResources và ResourceLink
+## 9. GlobalNamingResources and ResourceLink
 
-Tomcat có thể khai báo các resource cấp Server dưới GlobalNamingResources, sau đó cho Context sử dụng thông qua ResourceLink.
+Tomcat can declare Server-level resources under GlobalNamingResources and then let a Context use them via ResourceLink.
 
-### 9.1. Global resource là gì?
+### 9.1. What is a global resource?
 
-Ví dụ cấu trúc trong server.xml (rút gọn):
+Abbreviated structure example in server.xml:
 
 ~~~xml
 <Server port="-1">
@@ -506,15 +506,15 @@ Ví dụ cấu trúc trong server.xml (rút gọn):
             maxWaitMillis="5000" />
     </GlobalNamingResources>
 
-    <!-- Listener, Service, Engine và Connector được cấu hình riêng -->
+    <!-- Listener, Service, Engine, and Connector configured separately -->
 </Server>
 ~~~
 
-Resource ở GlobalNamingResources tồn tại trong phạm vi naming toàn cục của Tomcat server, **không tự được phơi bày tới mọi web application qua ENC**. Để dùng trong một webapp, thường tạo ResourceLink tại Context.
+A Resource in GlobalNamingResources exists in the global naming scope of the Tomcat server and **is not automatically exposed to every web application via the ENC**. To use it in a webapp, you normally create a ResourceLink in the Context.
 
-### 9.2. ResourceLink ánh xạ tên toàn cục thành tên cục bộ
+### 9.2. ResourceLink maps a global name to a local name
 
-Trong Context descriptor của ứng dụng Inventory:
+In the Context descriptor of the Inventory application:
 
 ~~~xml
 <Context>
@@ -525,14 +525,14 @@ Trong Context descriptor của ứng dụng Inventory:
 </Context>
 ~~~
 
-Ứng dụng vẫn lookup:
+The application still looks up:
 
 ~~~java
 DataSource ds = (DataSource) new InitialContext()
         .lookup("java:comp/env/jdbc/InventoryDB");
 ~~~
 
-Đường ánh xạ:
+Mapping path:
 
 ~~~text
 Server GlobalNamingResources
@@ -547,43 +547,43 @@ Context /inventory ENC
 Application lookup -> DataSource
 ~~~
 
-Đừng yêu cầu webapp lookup trực tiếp một tên global từ Server naming context như thể java:comp/env là một registry public. Mô hình ResourceLink tạo binding rõ ràng để webapp dùng tên cục bộ.
+Do not require a webapp to look up a global name directly from the Server naming context as if java:comp/env were a public registry. The ResourceLink model creates an explicit binding so the webapp uses a local name.
 
-### 9.3. Khi nào nên dùng global resource?
+### 9.3. When should you use a global resource?
 
-Global resource có thể thích hợp cho:
+A global resource may be appropriate for:
 
-- UserDatabase phục vụ Realm/Manager.
-- Một dịch vụ hoặc tài nguyên cố ý quản lý tập trung.
-- Một DataSource được chủ đích chia sẻ giữa nhiều Context trong cùng instance.
+- UserDatabase serving a Realm/Manager.
+- A service or resource intentionally managed centrally.
+- A DataSource deliberately shared across multiple Contexts in the same instance.
 
-Nhưng global resource không phải lúc nào cũng tối ưu. Nếu nhiều Context chia sẻ một DataSource pool, chúng có thể cùng tranh maxTotal connections và ảnh hưởng nhau khi quá tải. Đổi URL/credential của global resource có thể tác động mọi ứng dụng dùng ResourceLink. Trong kiến trúc nhiều tenant hay nhiều workload độc lập, Resource ở từng Context thường dễ cô lập hơn.
+However, a global resource is not always optimal. If multiple Contexts share one DataSource pool, they can compete for maxTotal connections and impact each other under overload. Changing the global resource's URL/credentials can affect every application using a ResourceLink. In multi-tenant or independent-workload architectures, per-Context Resources are usually easier to isolate.
 
-**Quy tắc thực hành:** chỉ chia sẻ global resource khi phạm vi chia sẻ, owner, capacity, security boundary và thay đổi vòng đời đã được thiết kế rõ.
+**Practical rule:** only share a global resource when the sharing scope, owner, capacity, security boundary, and lifecycle changes have been explicitly designed.
 
-## 10. Các loại resource khác và factory tùy chỉnh
+## 10. Other resource types and custom factories
 
-JNDI ENC không chỉ có JDBC. Một Tomcat Context có thể khai báo environment entries, DataSource, mail session hoặc đối tượng Java được tạo bằng resource factory.
+The JNDI ENC is not limited to JDBC. A Tomcat Context can declare environment entries, DataSources, mail sessions, or Java objects created by a resource factory.
 
-| Resource | Tên minh họa | Kiểu đối tượng | Điều kiện cần |
+| Resource | Sample name | Object type | Prerequisites |
 |---|---|---|---|
-| JDBC DataSource | jdbc/InventoryDB | javax.sql.DataSource | JDBC driver, pool factory, DB reachable |
-| Mail session | mail/Notifications | jakarta.mail.Session | Jakarta Mail API/implementation và factory tương thích |
-| Environment scalar | config/maxItems | java.lang.Integer | Giá trị parse được theo type |
-| Custom JavaBean | bean/NotificationPolicy | Class của ứng dụng | Factory hoặc bean property binding được hỗ trợ |
-| Global ResourceLink | jdbc/InventoryDB | Type của global object | Global resource và ResourceLink phù hợp |
+| JDBC DataSource | jdbc/InventoryDB | javax.sql.DataSource | JDBC driver, pool factory, reachable DB |
+| Mail session | mail/Notifications | jakarta.mail.Session | Jakarta Mail API/implementation and compatible factory |
+| Environment scalar | config/maxItems | java.lang.Integer | Value parseable as the target type |
+| Custom JavaBean | bean/NotificationPolicy | Application class | Supported factory or bean property binding |
+| Global ResourceLink | jdbc/InventoryDB | Global object's type | Matching global resource and ResourceLink |
 
-Tomcat core không tự cung cấp toàn bộ services của một full Jakarta EE platform. Một tên như java:comp/UserTransaction **không mặc nhiên tồn tại** với transaction manager JTA hoàn chỉnh nếu chỉ cài Tomcat. Tương tự, một mail resource chỉ hoạt động khi thư viện/implementation cần thiết được cài và nhìn thấy bởi factory.
+Tomcat core does not provide all services of a full Jakarta EE platform by itself. A name like java:comp/UserTransaction **does not exist by default** with a complete JTA transaction manager when only Tomcat is installed. Likewise, a mail resource only works when the required libraries/implementations are installed and visible to the factory.
 
-### 10.1. resource-ref và resource-env-ref khác nhau
+### 10.1. resource-ref and resource-env-ref differ
 
-Trong deployment descriptor:
+In the deployment descriptor:
 
-- **resource-ref** mô tả tham chiếu tới resource có hợp đồng resource manager (DataSource là ví dụ phổ biến), gồm res-ref-name, res-type và res-auth.
-- **resource-env-ref** mô tả resource environment reference có type và tên được dùng trong ENC.
-- **env-entry** mô tả một giá trị môi trường đơn giản có thể được chuyển thành Java type.
+- **resource-ref** describes a reference to a resource with a resource manager contract (DataSource is a common example), including res-ref-name, res-type, and res-auth.
+- **resource-env-ref** describes a resource environment reference having a type and name used in the ENC.
+- **env-entry** describes a simple environment value convertible to a Java type.
 
-Ví dụ resource-env-ref:
+Example resource-env-ref:
 
 ~~~xml
 <resource-env-ref>
@@ -592,36 +592,36 @@ Ví dụ resource-env-ref:
 </resource-env-ref>
 ~~~
 
-Với loại tùy chỉnh này, phải có Resource hoặc ResourceLink cùng tên và factory phù hợp để cung cấp object thực tế. Chỉ viết resource-env-ref không đủ để Tomcat tự biết cách xây một object bất kỳ.
+For such custom types, there must be a Resource or ResourceLink of the same name and an appropriate factory to supply the actual object. Writing resource-env-ref alone is not enough for Tomcat to know how to construct an arbitrary object.
 
-### 10.2. JavaBean factory và ranh giới type
+### 10.2. JavaBean factory and type boundaries
 
-Tomcat có cơ chế factory để tạo object và inject các tham số cấu hình theo type được hỗ trợ. Với bean hoặc factory tự viết:
+Tomcat provides factory mechanisms to instantiate objects and inject configuration parameters according to supported types. For custom beans or factories:
 
-- Factory phải nằm trên classpath mà naming implementation có thể nạp.
-- Type trong khai báo phải tương thích kiểu mà code lookup/cast.
-- Các thuộc tính phải được parse đúng Java type.
-- Object phải được quản lý vòng đời và cleanup theo nhu cầu.
-- Không tạo một factory có khả năng thực thi code tùy ý từ user input.
+- The factory must be on a classpath loadable by the naming implementation.
+- The declared type must be compatible with the type the code looks up/casts to.
+- Properties must parse to the correct Java types.
+- Objects must have their lifecycle and cleanup managed as needed.
+- Never build a factory capable of executing arbitrary code from user input.
 
-Không đưa một custom ObjectFactory do bên ngoài cung cấp vào Tomcat/lib mà không review dependency, quyền và cách factory nhận configuration. Một factory được gọi trong quá trình binding/lookup là mã có thể thực thi trong JVM.
+Do not place an externally provided custom ObjectFactory into Tomcat/lib without reviewing its dependencies, permissions, and how the factory receives configuration. A factory invoked during binding/lookup is executable code running inside the JVM.
 
-### 10.3. Ranh giới của việc “chia sẻ đối tượng”
+### 10.3. Limits of "sharing objects"
 
-Hai web applications có classloaders riêng. Nếu một object có class triển khai chỉ tồn tại trong WEB-INF/lib của ứng dụng A nhưng một global Resource trả object đó cho ứng dụng B, B có thể không nạp hoặc cast được type do khác classloader.
+Two web applications have separate classloaders. If an object's implementation class only exists in WEB-INF/lib of application A, yet a global Resource returns that object to application B, B may fail to load or cast the type due to differing classloaders.
 
-Với resource được chia sẻ, ưu tiên interface chuẩn như javax.sql.DataSource nằm ở Java SE hoặc một API được quản lý ở classloader chung và có hợp đồng version rõ. Không chia sẻ trực tiếp application-specific objects qua GlobalNamingResources chỉ để tránh thiết kế một giao thức API.
+For shared resources, prefer standard interfaces like javax.sql.DataSource in Java SE or an API managed in a shared classloader with a clear versioning contract. Do not share application-specific objects directly via GlobalNamingResources merely to avoid designing an API protocol.
 
-## 11. Naming context gắn với classloader và lifecycle
+## 11. Naming context tied to classloader and lifecycle
 
-Tomcat phục vụ nhiều web applications trong cùng JVM. Mỗi ứng dụng có WebappClassLoader riêng, còn các thành phần container/shared nằm dưới Common loader. JNDI ENC là môi trường gắn với Context, không phải một Java Map toàn JVM mà mọi thread đều có thể tùy ý lookup như nhau.
+Tomcat serves multiple web applications within the same JVM. Each application has its own WebappClassLoader, while container/shared components sit under the Common loader. The JNDI ENC is an environment bound to a Context, not a JVM-wide Java Map that any thread can look up identically.
 
 ~~~text
 Tomcat JVM
 ├── Common classloader
 │   ├── Naming implementation
 │   ├── DataSource factory / pool
-│   └── JDBC driver cho container-created pool
+│   └── JDBC driver for container-created pools
 ├── Context /inventory
 │   ├── WebappClassLoader A
 │   └── ENC: java:comp/env/jdbc/InventoryDB -> Resource A
@@ -630,73 +630,73 @@ Tomcat JVM
     └── ENC: java:comp/env/jdbc/InventoryDB -> Resource B
 ~~~
 
-Lược đồ đơn giản hóa classloader hierarchy; các nguồn JAR chính xác và thứ tự nạp còn tùy bản Tomcat, Common loader configuration và tên class. Điều cần nhớ: **hai lần lookup cùng tên ở hai Context không nhất thiết trả cùng object**.
+This diagram simplifies the classloader hierarchy; exact JAR sources and loading order also depend on the Tomcat version, Common loader configuration, and class names. Keep in mind: **two lookups of the same name in two Contexts do not necessarily return the same object**.
 
 ### 11.1. Thread Context ClassLoader (TCCL)
 
-Trong quá trình dispatch request và khởi tạo webapp, Tomcat thiết lập những binding/context cần thiết để mã ứng dụng tìm được naming environment. Một thread tự tạo ngoài vòng đời container hoặc một task tiếp tục chạy sau undeploy có thể không có đúng TCCL/binding.
+During request dispatch and webapp initialization, Tomcat sets the bindings/context needed so application code can find its naming environment. A thread created outside the container lifecycle or a task continuing to run after undeploy may lack the proper TCCL/binding.
 
-Triệu chứng:
+Symptoms:
 
-- Lookup hoạt động trong Servlet request nhưng thất bại ở background thread.
-- Một scheduled task chạy trước khi Context startup hoàn tất.
-- Sau redeploy, task cũ còn giữ WebappClassLoader cũ và tham chiếu DataSource đã đóng.
-- NoInitialContextException hoặc NamingException xuất hiện chỉ ở thread cụ thể.
+- Lookup works in a Servlet request but fails in a background thread.
+- A scheduled task runs before Context startup completes.
+- After redeploy, an old task retains the old WebappClassLoader and references a closed DataSource.
+- NoInitialContextException or NamingException appears only on specific threads.
 
-Không xử lý bằng cách đặt TCCL toàn JVM hoặc cache một Context JNDI vào biến static ở classloader dùng chung mà chưa hiểu ranh giới. Nếu cần background processing, tạo executor với lifecycle rõ, khởi động khi Context sẵn sàng, dừng task khi Context shutdown và truyền dependency đã được lấy đúng thời điểm một cách an toàn.
+Do not work around this by setting a JVM-wide TCCL or caching a JNDI Context in a static variable in a shared classloader without understanding the boundaries. If background processing is needed, create an executor with a clear lifecycle, start it when the Context is ready, stop tasks on Context shutdown, and safely pass dependencies obtained at the right time.
 
-### 11.2. Vị trí JDBC driver
+### 11.2. JDBC driver placement
 
-Nếu **Tomcat tạo DataSource pool** qua factory ở phía container, factory cần nạp được JDBC driver. Trong nhiều cấu hình Tomcat/JDBC chính thức, đặt driver JAR trong:
+If **Tomcat creates the DataSource pool** via a container-side factory, the factory must be able to load the JDBC driver. In many official Tomcat/JDBC setups, place the driver JAR in:
 
 ~~~text
 $CATALINA_BASE/lib/
 ~~~
 
-hoặc một vị trí Common classpath được quản lý phù hợp. Một driver chỉ nằm trong WEB-INF/lib có thể không hiển thị với pool factory ở Common loader.
+or a suitably managed Common classpath location. A driver located solely in WEB-INF/lib may not be visible to a pool factory in the Common loader.
 
-Ngược lại, nếu ứng dụng **tự tạo pool** bằng thư viện trong WAR, dependency JDBC driver đặt tại WEB-INF/lib có thể hoàn toàn phù hợp. Hai mô hình cần được phân biệt, không di chuyển JAR ngẫu nhiên giữa thư mục.
+Conversely, if the application **creates its own pool** using a library inside the WAR, placing the JDBC driver dependency in WEB-INF/lib can be completely appropriate. Distinguish the two models rather than moving JARs randomly between directories.
 
-### 11.3. ClassCastException không phải lỗi đặt tên đơn thuần
+### 11.3. ClassCastException is not a simple naming error
 
-Nếu lookup trả một object nhưng cast sang DataSource bị ClassCastException, có thể do:
+If lookup returns an object but casting it to DataSource throws ClassCastException, possible causes include:
 
-- Resource được khai báo type sai hoặc factory trả sai class.
-- Webapp chứa một bản interface/library riêng gây xung đột class identity.
-- Một global resource được dùng giữa Context với dependency không tương thích.
-- Thư viện pool/factory được đặt sai classloader.
+- The Resource was declared with the wrong type or the factory returned the wrong class.
+- The webapp bundles its own copy of an interface/library causing a class identity conflict.
+- A global resource is used across Contexts with incompatible dependencies.
+- The pool/factory library was placed in the wrong classloader.
 
-Kiểm tra runtime type, defining classloader và code source khi cần. Không bắt ClassCastException rồi coi như “Resource chưa tồn tại”; đó là hai nhóm sự cố khác nhau.
+Inspect the runtime type, defining classloader, and code source when needed. Do not catch ClassCastException and treat it as "Resource does not exist"; those are two distinct classes of failure.
 
-### 11.4. JDBC driver và memory leak khi redeploy
+### 11.4. JDBC drivers and memory leaks on redeploy
 
-Nếu ứng dụng tự register JDBC driver hoặc tạo thread/pool, cần deregister/close theo lifecycle. Các object do classloader cha hoặc thread sống lâu giữ lại có thể ngăn WebappClassLoader cũ được giải phóng sau redeploy.
+If an application registers a JDBC driver itself or spawns threads/pools, it must deregister/close them according to lifecycle. Objects held by parent classloaders or long-lived threads can prevent the old WebappClassLoader from being garbage-collected after redeploy.
 
-Tomcat có một số cơ chế cảnh báo/phòng ngừa memory leaks khi undeploy, nhưng ứng dụng vẫn chịu trách nhiệm dừng scheduler, executor, timer, hủy ThreadLocal và đóng các client do chính mình tạo.
+Tomcat includes warnings/mitigations for some memory leaks on undeploy, yet the application remains responsible for stopping schedulers, executors, and timers, clearing ThreadLocals, and closing clients it created itself.
 
-Không gọi shutdown pool JNDI dùng chung trong Servlet.destroy chỉ vì Servlet ngừng phục vụ. Nếu pool thuộc container, để container/factory quản lý đúng vòng đời; nếu ứng dụng sở hữu pool, có chiến lược đóng tài nguyên phù hợp khi Context dừng.
+Do not shut down a shared JNDI pool inside Servlet.destroy just because a Servlet stops serving. If the pool belongs to the container, let the container/factory manage its lifecycle; if the application owns the pool, implement an appropriate strategy to close resources when the Context stops.
 
-## 12. Ứng dụng deploy thế nào ảnh hưởng JNDI?
+## 12. How application deployment affects JNDI
 
-Cùng một WAR có thể chạy với nhiều phương thức triển khai:
+The same WAR can run under several deployment methods:
 
-| Phương thức | Nơi cấu hình resource | Rủi ro nhầm lẫn |
+| Method | Where resources are configured | Risk of confusion |
 |---|---|---|
-| WAR cùng META-INF/context.xml | Metadata do ứng dụng đóng gói | Bị vô hiệu hóa/ghi đè theo Host deployXML và descriptor khác |
-| External Context descriptor | CATALINA_BASE/conf/Engine/Host/app.xml | Sửa nhầm descriptor ở WAR hoặc sai hostname |
-| GlobalNamingResources + ResourceLink | server.xml và Context descriptor | Global resource có nhưng thiếu ResourceLink |
-| Container image | Mount/config/secret + Context | Secret mount hoặc file config sai path/version |
-| Embedded Tomcat trong ứng dụng | Đăng ký JNDI resource bằng API/config của embedded runtime | Không có các file cấu hình Tomcat standalone mặc định |
+| WAR with META-INF/context.xml | Metadata packaged by the application | Disabled/overridden depending on Host deployXML and other descriptors |
+| External Context descriptor | CATALINA_BASE/conf/Engine/Host/app.xml | Editing the wrong descriptor in the WAR or wrong hostname |
+| GlobalNamingResources + ResourceLink | server.xml and Context descriptor | Global resource exists but ResourceLink is missing |
+| Container image | Mount/config/secret + Context | Wrong secret mount or config file path/version |
+| Embedded Tomcat inside app | Registering JNDI resources via embedded runtime API/config | Default standalone Tomcat configuration files do not exist |
 
-### 12.1. Standalone Tomcat và embedded Tomcat không giống nhau
+### 12.1. Standalone Tomcat and embedded Tomcat are not the same
 
-Trong standalone Tomcat, startup scripts, server.xml, context.xml và naming lifecycle được container điều phối. Một ứng dụng Spring Boot dùng **embedded Tomcat** có thể không tạo naming resources tương tự mặc định, và file conf/Catalina/localhost/inventory.xml của một Tomcat cài độc lập không tự được đọc.
+In standalone Tomcat, startup scripts, server.xml, context.xml, and naming lifecycle are orchestrated by the container. A Spring Boot application using **embedded Tomcat** may not create similar naming resources by default, and a standalone Tomcat's conf/Catalina/localhost/inventory.xml file is not read automatically.
 
-Nếu chuyển ứng dụng từ standalone WAR sang embedded JAR, cần cấu hình DataSource theo cách được nền tảng hỗ trợ hoặc chủ động bật/cài đặt JNDI cho embedded container. Không giả định javax.naming.InitialContext lookup sẽ hoạt động chỉ vì cả hai đều dùng engine Tomcat.
+When migrating an application from a standalone WAR to an embedded JAR, configure the DataSource in the platform-supported manner or explicitly enable/configure JNDI for the embedded container. Do not assume javax.naming.InitialContext lookup works simply because both use the Tomcat engine.
 
 ### 12.2. useNaming=false
 
-Tomcat Context có thuộc tính useNaming ảnh hưởng việc có cung cấp JNDI ENC cho webapp. Trong môi trường cần JNDI, phải giữ naming được bật theo cấu hình Tomcat.
+A Tomcat Context has the useNaming attribute controlling whether a JNDI ENC is provided to the webapp. In environments requiring JNDI, naming must stay enabled in Tomcat configuration.
 
 ~~~xml
 <Context useNaming="true">
@@ -704,22 +704,22 @@ Tomcat Context có thuộc tính useNaming ảnh hưởng việc có cung cấp 
 </Context>
 ~~~
 
-Nếu useNaming bị tắt, các lookup java:comp/env có thể không hoạt động. Không bật useNaming=false như một mẹo tăng tốc nếu ứng dụng còn cần DataSource, env-entry hoặc ResourceLink.
+If useNaming is disabled, java:comp/env lookups may not work. Do not set useNaming=false as a performance trick if the application still needs a DataSource, env-entry, or ResourceLink.
 
-### 12.3. Cấu hình nạp lúc nào?
+### 12.3. When is configuration loaded?
 
-Resource definitions và ENC gắn với việc Context startup/redeploy. Khi thay Context XML hoặc server.xml:
+Resource definitions and the ENC are tied to Context startup/redeploy. When modifying Context XML or server.xml:
 
-- Thêm/sửa Context resource có thể cần redeploy hoặc restart Context tùy cấu hình Host và cơ chế theo dõi thay đổi.
-- Thay GlobalNamingResources/server.xml thường cần restart Tomcat để phần cấu hình Server mới có hiệu lực.
-- Đổi secret file bên ngoài không đồng nghĩa DataSource đã được dựng lại bằng giá trị mới.
-- Một pool đang có connections cũ có thể tiếp tục dùng credential cũ cho tới khi được khởi tạo lại hoặc tạo connection mới tùy factory.
+- Adding/modifying a Context resource may require redeploying or restarting the Context depending on Host configuration and change-watching behavior.
+- Modifying GlobalNamingResources/server.xml usually requires restarting Tomcat for the new Server configuration to take effect.
+- Changing an external secret file does not mean an already created DataSource is rebuilt with the new value.
+- A pool with existing connections may continue using old credentials until reinitialized or until new connections are created, depending on the factory.
 
-Do đó, quy trình rotation phải xác định rõ lifecycle của resource, kết nối đang dùng và mức tác động đến request. Chỉ sửa file rồi xem timestamp không đủ chứng minh runtime đã nhận cấu hình mới.
+Therefore, rotation procedures must clearly identify the resource lifecycle, in-flight connections, and request impact. Simply editing a file and checking its timestamp is not enough to prove the runtime picked up the new configuration.
 
-## 13. JNDI, JDBC pool và TLS ở lớp database
+## 13. JNDI, JDBC pools, and TLS at the database layer
 
-JNDI chịu trách nhiệm cung cấp DataSource, nhưng việc kết nối database vẫn là một kênh mạng có authentication và encryption riêng.
+JNDI is responsible for providing the DataSource, but database connectivity remains a network channel with its own authentication and encryption.
 
 ~~~text
 Browser -- HTTPS --> Tomcat Connector
@@ -728,108 +728,108 @@ Browser -- HTTPS --> Tomcat Connector
                          v
                      JDBC pool
                          |
-                         | JDBC/TLS (nếu cấu hình)
+                         | JDBC/TLS (if configured)
                          v
                       Database
 ~~~
 
-HTTPS từ browser tới Tomcat **không tự mã hóa** kết nối JDBC từ Tomcat tới PostgreSQL/MySQL. Nếu dữ liệu nhạy cảm hoặc chính sách yêu cầu, driver JDBC và server database phải được cấu hình TLS, xác minh CA/hostname và credential phù hợp.
+HTTPS from browser to Tomcat **does not automatically encrypt** JDBC connections from Tomcat to PostgreSQL/MySQL. If sensitive data or policy requires it, the JDBC driver and database server must be configured with TLS, CA/hostname verification, and proper credentials.
 
-### 13.1. Kiểm soát database credential
+### 13.1. Controlling database credentials
 
-- Cấp tài khoản riêng cho ứng dụng hoặc workload; không dùng superuser nếu chỉ cần CRUD giới hạn.
-- Phân quyền schema/table/operation phù hợp, tránh đọc toàn bộ cơ sở dữ liệu không cần thiết.
-- Lưu secret qua cơ chế được phê duyệt, kiểm soát người xem và rotation.
-- Giới hạn kết nối network tới database theo workload.
-- Không log JDBC URL đầy đủ nếu chứa username/password hoặc token.
-- Đảm bảo staging không vô tình dùng production database.
+- Provision dedicated accounts per application or workload; do not use superuser when only limited CRUD is needed.
+- Scope schema/table/operation privileges appropriately to avoid unnecessary read access across the entire database.
+- Store secrets via an approved mechanism with access control and rotation.
+- Restrict network connectivity to the database by workload.
+- Do not log full JDBC URLs if they contain username/password or tokens.
+- Ensure staging cannot accidentally connect to the production database.
 
-### 13.2. Phân biệt connection acquire, connection open và query timeout
+### 13.2. Distinguishing connection acquire, connection open, and query timeouts
 
-| Timeout | Khi nào | Ví dụ chủ sở hữu |
+| Timeout | When | Example owner |
 |---|---|---|
-| Pool acquisition | Chờ một connection có sẵn trong pool | maxWaitMillis của DBCP2 |
-| TCP connect | Driver mở network connection tới DB | JDBC driver properties |
-| Login/handshake | Driver xác thực, có thể thương lượng TLS | Driver/database |
-| Query execution | Statement/query chạy quá lâu | Statement.setQueryTimeout hoặc framework |
-| Tổng nghiệp vụ | HTTP request quá deadline | Application/framework |
+| Pool acquisition | Waiting for an available connection in the pool | DBCP2 maxWaitMillis |
+| TCP connect | Driver opens network connection to DB | JDBC driver properties |
+| Login/handshake | Driver authenticates, possibly negotiating TLS | Driver/database |
+| Query execution | Statement/query runs too long | Statement.setQueryTimeout or framework |
+| Total business op | HTTP request exceeds deadline | Application/framework |
 
-Nếu pool wait hết hạn, lỗi có thể xuất hiện trước khi driver kết nối DB. Nếu query timeout bị bỏ trống, request có thể treo dù maxWaitMillis chỉ là 5 giây vì connection đã được cấp thành công.
+If the pool wait expires, an error may occur before the driver connects to the DB. If query timeout is left unset, a request can hang even when maxWaitMillis is only 5 seconds because a connection was already granted successfully.
 
-### 13.3. Tối ưu validation
+### 13.3. Tuning validation
 
-testOnBorrow=true kết hợp validationQuery có thể kiểm tra connection trước khi giao cho request, giảm lỗi do stale connections nhưng tăng chi phí nếu chạy query mỗi lần mượn. DBCP2 còn có những thiết lập thời gian giữa các lần validation hoặc eviction.
+testOnBorrow=true combined with validationQuery can check a connection before handing it to a request, reducing errors from stale connections, though adding overhead if the query runs on every borrow. DBCP2 also offers settings for intervals between validations or eviction runs.
 
-Một hệ thống thực phải đo p95/p99 connection acquisition, tỷ lệ broken connections, số idle/active và CPU database để chọn chính sách. Không bật nhiều lần validation cùng một yêu cầu mà chưa đo tác động.
+A real system should measure p95/p99 connection acquisition, broken connection rate, idle/active counts, and database CPU to choose a policy. Do not enable multiple redundant validations per request without measuring the impact.
 
-## 14. Ranh giới bảo mật khi dùng JNDI
+## 14. Security boundaries when using JNDI
 
-JNDI giúp code không phải biết cấu hình vật lý, nhưng **không phải cơ chế authorization hoặc secret manager**. Một resource được bind không có nghĩa mọi request Internet được phép sử dụng nó. Mọi quyền truy cập dữ liệu vẫn phải được kiểm soát ở tầng ứng dụng và database.
+JNDI keeps physical configuration out of code, but it **is not an authorization mechanism or a secret manager**. A bound resource does not mean every Internet request is allowed to use it. All data access permissions must still be enforced at the application and database layers.
 
-### 14.1. Không tra cứu JNDI name từ dữ liệu người dùng
+### 14.1. Never look up JNDI names from user input
 
-Không thiết kế endpoint như:
+Do not design endpoints such as:
 
 ~~~java
-// CÁCH KHÔNG AN TOÀN: không dùng cho ứng dụng thực.
+// UNSAFE APPROACH: do not use in real applications.
 String name = request.getParameter("resourceName");
 Object value = new InitialContext().lookup(name);
 ~~~
 
-Đầu vào không đáng tin cậy có thể khiến ứng dụng tra cứu một tên khác dự kiến hoặc kích hoạt cơ chế naming provider không được phép. Một số môi trường Java/JNDI lịch sử đã có lỗ hổng liên quan đến truy xuất object từ naming service ngoài dự kiến. Không dựa vào việc JVM mới đã có thêm hạn chế bảo mật để cho phép JNDI name tùy ý từ HTTP input.
+Untrusted input can cause the application to look up an unintended name or trigger unauthorized naming provider mechanisms. Some historical Java/JNDI environments had vulnerabilities involving fetching objects from unexpected naming services. Do not rely on newer JVM restrictions as an excuse to allow arbitrary JNDI names from HTTP input.
 
-Thay vào đó, code nên lookup tên **hằng số do ứng dụng sở hữu**, hoặc chọn từ whitelist nhỏ được định nghĩa và kiểm thử trước, với quyền truy cập tài nguyên rõ ràng. Không nối URL, host hoặc user input vào tên của InitialContext.
+Instead, code should look up **constant names owned by the application**, or choose from a small predefined, tested whitelist with explicit resource access controls. Never concatenate URLs, hosts, or user input into InitialContext names.
 
-### 14.2. Bảo vệ quyền ghi vào Context/Server config
+### 14.2. Protecting write access to Context/Server configs
 
-Một user có thể sửa Context XML có thể thay đổi DataSource URL, credential, ResourceLink hoặc custom factory. Đây là quyền ảnh hưởng trực tiếp mã thực thi/tài nguyên ứng dụng. Nên:
+A user able to modify Context XML can change DataSource URLs, credentials, ResourceLinks, or custom factories. This privilege directly affects executable code and application resources. Recommended practices:
 
-- Chỉ cho pipeline/operator được ủy quyền ghi cấu hình naming.
-- Service account chạy Tomcat chỉ có quyền đọc khi mô hình deployment cho phép.
-- Không đặt config/JNDI secret trong web root có thể được DefaultServlet phục vụ.
-- Có diff, review và audit trước khi chuyển Resource giữa các môi trường.
-- Không tải JAR factory tùy chỉnh từ nguồn chưa tin cậy vào Common lib.
+- Only allow authorized pipelines/operators to write naming configurations.
+- Give the Tomcat service account read-only access when the deployment model allows.
+- Never place configs/JNDI secrets inside the web root where DefaultServlet could serve them.
+- Require diffs, reviews, and audits before promoting Resource changes across environments.
+- Never drop custom factory JARs from untrusted sources into Common lib.
 
-### 14.3. Không phơi bày Resource object qua HTTP
+### 14.3. Do not expose Resource objects over HTTP
 
-JNDI lookup thường trả về một object có capability như mở kết nối database hoặc gửi email. Không serialize object DataSource/JNDI Context trả cho API client; không log toàn bộ object khi debug, vì toString hoặc configuration có thể tiết lộ URL và thông tin nội bộ.
+A JNDI lookup typically returns an object holding capabilities such as opening database connections or sending email. Never serialize a DataSource/JNDI Context object back to an API client; never log the entire object while debugging, as toString or configuration fields may reveal URLs and internal details.
 
-Khi lookup thất bại, trả thông điệp HTTP chung và correlation ID; phần chi tiết tên JNDI/config/path chỉ nên vào log nội bộ được kiểm soát. Tuy nhiên, ngay cả log nội bộ cũng không cần ghi password, key hoặc thông tin nhạy cảm.
+When a lookup fails, return a generic HTTP message and correlation ID; detailed JNDI names/configs/paths belong only in controlled internal logs. Even internal logs should never record passwords, keys, or sensitive data.
 
-### 14.4. ResourceLink không thay thế phân vùng quyền
+### 14.4. ResourceLink does not replace permission partitioning
 
-Nếu hai webapps cùng được bind tới một global DataSource có tài khoản DB quyền rộng, chúng có thể truy cập cùng vùng dữ liệu nếu business logic không phân quyền thêm. ResourceLink đơn thuần là ánh xạ tên, không tự tạo isolation theo tenant.
+If two webapps are bound to the same global DataSource using a broad-privilege DB account, they can access the same data region unless business logic enforces further separation. ResourceLink is strictly a name mapping and does not create tenant isolation on its own.
 
-Đối với ứng dụng có mức tin cậy khác nhau, cân nhắc pool và database account riêng. Đừng dùng một global pool quyền cao để tiện chia sẻ cho tất cả Context.
+For applications with different trust levels, consider separate pools and database accounts. Do not use a single high-privilege global pool simply for convenience across all Contexts.
 
-### 14.5. Java SE/Jakarta namespace và package an toàn
+### 14.5. Safe Java SE/Jakarta namespaces and packages
 
-Tomcat 10.1 chạy Jakarta Servlet nhưng JNDI API vẫn là javax.naming và JDBC DataSource vẫn là javax.sql. Không đưa “jakarta.naming” hoặc “jakarta.sql” vào code vì tưởng mọi namespace đều đã đổi khi migrate từ Tomcat 9.
+Tomcat 10.1 runs Jakarta Servlet, yet the JNDI API remains javax.naming and JDBC DataSource remains javax.sql. Do not introduce "jakarta.naming" or "jakarta.sql" into code under the assumption that every namespace changed when migrating from Tomcat 9.
 
-Với annotation @Resource trong code ứng dụng Jakarta, dùng jakarta.annotation.Resource phù hợp dependency; trong bản Java EE cũ có thể là javax.annotation.Resource. Kiểm tra cả library và deployment descriptor, không sửa tên package theo find/replace thiếu kiểm soát.
+For the @Resource annotation in Jakarta application code, use jakarta.annotation.Resource matching your dependencies; older Java EE versions used javax.annotation.Resource. Check both libraries and deployment descriptors rather than running uncontrolled find/replace on package names.
 
-## 15. Troubleshooting theo tầng khi JNDI không hoạt động
+## 15. Layered troubleshooting when JNDI fails
 
-Các nhóm lỗi hay gặp:
+Common failure categories:
 
-| Triệu chứng | Tầng cần kiểm tra | Nguyên nhân khả dĩ |
+| Symptom | Layer to check | Possible causes |
 |---|---|---|
-| NameNotFoundException | ENC naming | Tên lookup sai, thiếu Resource/ResourceLink, sai Context |
-| NoInitialContextException | Naming initialization | Không có naming environment, embedded setup sai, code chạy ngoài Context |
-| NamingException khi tạo Resource | Factory/config | Factory không load được, type/property sai, dependency thiếu |
-| ClassCastException sau lookup | Runtime type/classloader | Resource trả sai type hoặc classloader identity xung đột |
-| lookup thành công, getConnection lỗi | Pool/driver/network/DB | Driver sai, credential sai, DB unreachable, pool timeout |
-| Cannot load JDBC driver class | Classloader | Driver JAR không hiển thị với factory của container |
-| Connection pool exhausted | Pool hoặc ứng dụng | Connection leak, query lâu, maxTotal thấp, database bottleneck |
-| Chỉ lỗi sau redeploy | Lifecycle/classloader | Thread cũ, pool/driver bị đóng, tài nguyên còn tham chiếu |
-| Chỉ lỗi trên node thứ hai | Cấu hình triển khai | Context XML/secret/driver thiếu trên node đó |
-| Hoạt động local nhưng lỗi trong container | Filesystem/secret/network | Mount sai, CATALINA_BASE khác, DNS hoặc network policy |
-| resource-ref có nhưng không lookup được | Resource binding | web.xml khai báo contract nhưng Context chưa bind object |
-| Global resource có nhưng app không thấy | ResourceLink | Chưa tạo ResourceLink hoặc global name/type không khớp |
+| NameNotFoundException | ENC naming | Wrong lookup name, missing Resource/ResourceLink, wrong Context |
+| NoInitialContextException | Naming initialization | No naming environment, broken embedded setup, code running outside Context |
+| NamingException creating Resource | Factory/config | Factory failed to load, wrong type/properties, missing dependency |
+| ClassCastException after lookup | Runtime type/classloader | Resource returns wrong type or classloader identity conflict |
+| lookup succeeds, getConnection fails | Pool/driver/network/DB | Wrong driver, wrong credentials, unreachable DB, pool timeout |
+| Cannot load JDBC driver class | Classloader | Driver JAR not visible to container factory |
+| Connection pool exhausted | Pool or application | Connection leak, slow queries, low maxTotal, database bottleneck |
+| Fails only after redeploy | Lifecycle/classloader | Old threads, closed pool/driver, lingering resource references |
+| Fails only on second node | Deployment config | Context XML/secret/driver missing on that node |
+| Works locally, fails in container | Filesystem/secret/network | Wrong mount, different CATALINA_BASE, DNS or network policy |
+| resource-ref present but lookup fails | Resource binding | web.xml declares contract but Context has not bound an object |
+| Global resource exists, app misses it | ResourceLink | Missing ResourceLink or mismatched global name/type |
 
-### 15.1. Bắt đầu từ exception gốc
+### 15.1. Start from the root exception
 
-Ví dụ:
+Example:
 
 ~~~text
 javax.naming.NameNotFoundException:
@@ -837,22 +837,22 @@ javax.naming.NameNotFoundException:
     Unable to find [jdbc].
 ~~~
 
-Cần hỏi:
+Ask:
 
-1. Code lookup java:comp/env/jdbc/InventoryDB hay một tên khác?
-2. Resource tên jdbc/InventoryDB đã được khai báo cho **đúng Context** chưa?
-3. Descriptor có hiệu lực ở đâu: embedded trong WAR hay ngoài CATALINA_BASE?
-4. Có ResourceLink trỏ đến global name phù hợp không?
-5. Tomcat log có báo lỗi tạo naming resource trong startup không?
+1. Does the code look up java:comp/env/jdbc/InventoryDB or another name?
+2. Is a Resource named jdbc/InventoryDB declared for the **right Context**?
+3. Where is the active descriptor located: embedded in the WAR or external under CATALINA_BASE?
+4. Is there a ResourceLink pointing to the matching global name?
+5. Do Tomcat logs report errors creating naming resources during startup?
 
-Không xử lý NameNotFoundException bằng cách tăng JDBC pool size; database thậm chí chưa chắc được kết nối ở giai đoạn này.
+Do not treat NameNotFoundException by increasing the JDBC pool size; the database has not even been contacted at this stage.
 
-### 15.2. lookup đúng nhưng DB không vào được
+### 15.2. Lookup works, but DB access fails
 
-Ví dụ:
+Example:
 
 ~~~text
-javax.sql.DataSource  <-- lookup thành công
+javax.sql.DataSource  <-- lookup succeeded
        |
        v
 getConnection()
@@ -861,34 +861,34 @@ getConnection()
             FATAL: password authentication failed
 ~~~
 
-Đây là lỗi xác thực tới database, không phải lỗi JNDI name. Tập trung kiểm tra secret, DB user, password rotation, JDBC URL và chính sách network/TLS. Không gửi password thật vào log hoặc command line.
+This is a database authentication failure, not a JNDI naming issue. Focus on secrets, DB user, password rotation, JDBC URL, and network/TLS policy. Never print real passwords into logs or command lines.
 
 ### 15.3. Pool timeout
 
-Nếu getConnection thất bại vì không có connection rảnh trong khoảng maxWaitMillis:
+If getConnection fails because no free connection is available within maxWaitMillis:
 
-- Xem active, idle, waiters và timeout count của pool.
-- Xem transaction/query kéo dài, thiếu try-with-resources và connection leaks.
-- Kiểm tra database có đạt max_connections hoặc quá tải không.
-- Kiểm tra request concurrency và thread pool Tomcat có đang lớn hơn capacity của DB không.
-- Kiểm tra retry tạo load amplification sau lỗi.
+- Inspect active, idle, waiters, and timeout counts on the pool.
+- Check for long transactions/queries, missing try-with-resources, and connection leaks.
+- Check whether the database has hit max_connections or is overloaded.
+- Check whether request concurrency and the Tomcat thread pool exceed DB capacity.
+- Check whether retries are amplifying load after errors.
 
-Tăng maxTotal có thể là một phần của capacity plan, nhưng nếu nguyên nhân là connection leak, nó chỉ hoãn thời điểm pool cạn.
+Increasing maxTotal may be part of a capacity plan, but if the cause is a connection leak, it only delays pool exhaustion.
 
-### 15.4. Lỗi chỉ khi dùng background thread
+### 15.4. Fails only in background threads
 
-Nếu Servlet lookup thành công nhưng scheduler lỗi NamingException, kiểm tra lúc scheduler khởi động, TCCL và vòng đời Context. Cách bền vững là truyền DataSource đã được resolve từ thành phần do container quản lý vào task, kiểm soát task lifecycle và tránh giữ WebappClassLoader sau redeploy.
+If Servlet lookup succeeds yet a scheduler fails with NamingException, inspect when the scheduler starts, its TCCL, and the Context lifecycle. A durable approach is to pass the already-resolved DataSource from a container-managed component into the task, control task lifecycle, and avoid retaining the WebappClassLoader after redeploy.
 
-Không cố sao chép toàn bộ cấu hình naming global sang JVM khác hoặc tự điều chỉnh context factory trên mọi thread để né lỗi, vì nó dễ phá isolation giữa Contexts.
+Do not try to copy all global naming configuration across the JVM or override context factories on arbitrary threads to bypass the error, as that easily breaks Context isolation.
 
-### 15.5. Driver jar bị sai phạm vi
+### 15.5. Driver JAR in the wrong scope
 
-Ví dụ:
+Example:
 
 ~~~text
 Tomcat Common lib:
     tomcat-dbcp.jar
-    (thiếu PostgreSQL driver)
+    (missing PostgreSQL driver)
 
 Inventory WAR:
     WEB-INF/lib/postgresql-driver.jar
@@ -897,11 +897,11 @@ Tomcat-created Resource:
     driverClassName="org.postgresql.Driver"
 ~~~
 
-Trong mô hình factory được nạp từ container, driver có thể không nhìn thấy bởi loader cần thiết. Giải pháp thường là cài driver JAR phù hợp tại Common classpath của đúng instance rồi restart có kiểm soát. Chỉ sử dụng driver trong WAR nếu pool được khởi tạo bởi classloader ứng dụng tương ứng.
+When the factory is loaded from the container, the driver may not be visible to the required loader. The usual fix is installing the appropriate driver JAR on the Common classpath of the right instance followed by a controlled restart. Only place the driver in the WAR if the pool is initialized by the application's own classloader.
 
-### 15.6. Sai Context trên môi trường nhiều WAR
+### 15.6. Wrong Context in a multi-WAR environment
 
-Giả sử:
+Suppose:
 
 ~~~text
 Context /inventory
@@ -911,78 +911,78 @@ Context /portal
   ENC jdbc/InventoryDB -> portal-staging
 ~~~
 
-Một operator sửa Resource của /portal rồi thử endpoint /inventory sẽ không thấy khác biệt. Cần xác nhận Host, Context path, file descriptor, CATALINA_BASE và WAR checksum trên đúng node.
+An operator edits the Resource for /portal and then tests /inventory, seeing no change. Always confirm the Host, Context path, descriptor file, CATALINA_BASE, and WAR checksum on the exact target node.
 
-## 16. Quy trình chẩn đoán production theo từng bước
+## 16. Step-by-step production diagnostic workflow
 
-Chẩn đoán nên đi từ ít tác động đến nhiều tác động:
+Diagnostics should proceed from least invasive to most invasive:
 
 ~~~mermaid
 flowchart TD
-    A[Ứng dụng báo lỗi dùng JNDI] --> B[Xác định Context và lỗi gốc]
-    B --> C{Lookup có thành công?}
-    C -->|Không| D[Kiểm tra tên ENC và Resource binding]
+    A[App reports JNDI usage error] --> B[Identify Context and root error]
+    B --> C{Did lookup succeed?}
+    C -->|No| D[Check ENC name and Resource binding]
     D --> E[Context descriptor / ResourceLink / naming enabled]
-    C -->|Có| F{Object đúng type?}
-    F -->|Không| G[Factory, classloader, package và type]
-    F -->|Có| H{getConnection thành công?}
-    H -->|Không| I[Driver, pool, credential, DB network/TLS]
-    H -->|Có| J[Query, transaction và business logic]
-    E --> K[Thay đổi tối thiểu và kiểm thử lại]
+    C -->|Yes| F{Is object the right type?}
+    F -->|No| G[Factory, classloader, package, and type]
+    F -->|Yes| H{Did getConnection succeed?}
+    H -->|No| I[Driver, pool, credentials, DB network/TLS]
+    H -->|Yes| J[Query, transaction, and business logic]
+    E --> K[Minimal change and retest]
     G --> K
     I --> K
     J --> K
 ~~~
 
-### Bước 1: Khoanh vùng
+### Step 1: Isolate scope
 
-Ghi nhận Context path, Host, instance/pod, thời điểm bắt đầu lỗi, bản WAR và Tomcat/JDK version. Có phải một node, một WAR hay mọi ứng dụng cùng lỗi sau cập nhật common lib/secret?
+Record the Context path, Host, instance/pod, error start time, WAR version, and Tomcat/JDK version. Is a single node, single WAR, or every app failing after a common lib/secret update?
 
-### Bước 2: Đọc log đầy đủ
+### Step 2: Read the full logs
 
-Đọc exception chain trong Catalina/localhost/application logs theo cấu hình thực tế, tìm đoạn đầu tiên gây lỗi, không chỉ dòng “one or more listeners failed to start”. Một RuntimeException ở tầng framework có thể bọc NameNotFoundException hoặc SQLException sâu hơn.
+Read the exception chain in Catalina/localhost/application logs according to the actual configuration and find the first root error, not just "one or more listeners failed to start". A framework-level RuntimeException often wraps a deeper NameNotFoundException or SQLException.
 
-### Bước 3: Kiểm tra đúng tên, đúng file cấu hình
+### Step 3: Verify the right name and right config file
 
-Đối chiếu tên code lookup, resource-ref và Resource/ResourceLink. Kiểm tra descriptor đang được Tomcat sử dụng, không sửa một bản context.xml trong source mà runtime không đọc.
+Compare the lookup name in code, resource-ref, and Resource/ResourceLink. Verify which descriptor Tomcat actually uses rather than editing a context.xml in source that the runtime does not read.
 
-### Bước 4: Phân loại lỗi
+### Step 4: Classify the failure
 
-- **Naming:** NameNotFound/NoInitialContext → tên, scope, lifecycle.
+- **Naming:** NameNotFound/NoInitialContext → name, scope, lifecycle.
 - **Type/classloader:** ClassCast/ClassNotFound → factory, JAR/loader.
 - **Pool:** timeout/validation → sizing, leak, connection state.
-- **Backend:** authentication/network/TLS/query → DB, driver và secret.
+- **Backend:** authentication/network/TLS/query → DB, driver, and secret.
 
-### Bước 5: Sửa đúng phạm vi
+### Step 5: Fix the exact layer
 
-Không thay nhiều thứ cùng lúc. Nếu chỉ sai ResourceLink, sửa binding. Nếu driver thiếu, đặt driver ở classpath đúng. Nếu DB credential hết hạn, rotate bằng quy trình secret management. Nếu pool cạn, tìm leak/query trước khi tăng kích thước.
+Do not change multiple things at once. If only the ResourceLink is wrong, fix the binding. If the driver is missing, place it on the right classpath. If DB credentials expired, rotate via the secret management process. If the pool is exhausted, hunt for leaks/slow queries before raising its size.
 
-### Bước 6: Readiness và rollback
+### Step 6: Readiness and rollback
 
-Sau redeploy/restart cần kiểm tra application readiness thực tế, lookup, lấy connection, chạy một query nhẹ và đường nghiệp vụ tiêu biểu. Nếu thay đổi global resource, kiểm tra **mọi Context liên kết tới resource đó**. Khi rollback, không đưa lại secret hoặc credential đã bị thu hồi/compromised.
+After redeploy/restart, verify actual application readiness, lookup, acquiring a connection, running a lightweight query, and representative business paths. If changing a global resource, verify **every Context linked to that resource**. When rolling back, never reintroduce revoked or compromised secrets/credentials.
 
-### Bước 7: Lưu bằng chứng
+### Step 7: Preserve evidence
 
-Lưu version artifact, diff cấu hình (đã mask secret), request ID, metrics pool và kết quả kiểm thử. Điều này giúp phân biệt lỗi cấu hình JNDI tái diễn với lỗi database/network hoàn toàn khác.
+Save the artifact version, config diff (with secrets masked), request IDs, pool metrics, and test results. This helps distinguish recurring JNDI misconfigurations from completely separate database/network failures.
 
-## 17. Bài thực hành: cấu hình, deploy và kiểm chứng JNDI
+## 17. Lab exercise: configure, deploy, and verify JNDI
 
-Bài thực hành dành cho **môi trường local/staging** được phép thay đổi, không yêu cầu tác động database production. Giả định người học có Tomcat 10.1 độc lập, JDK tương thích, PostgreSQL thử nghiệm và quyền quản trị instance.
+This exercise is meant for an editable **local/staging environment** and requires no changes to production databases. It assumes a standalone Tomcat 10.1, compatible JDK, test PostgreSQL, and instance administration access.
 
-### 17.1. Điều kiện đầu vào
+### 17.1. Prerequisites
 
-- WAR Inventory với Servlet DatabaseCheckServlet và resource-ref trong WEB-INF/web.xml.
-- JDBC driver PostgreSQL version tương thích với JDK.
-- Một database thử nghiệm riêng, tài khoản tối thiểu và dữ liệu giả.
-- Tomcat instance có CATALINA_BASE xác định rõ.
-- Quyền cấp secret không ghi credential vào source hoặc log công khai.
-- Khả năng redeploy/restart và rollback nếu cấu hình sai.
+- Inventory WAR with DatabaseCheckServlet and resource-ref in WEB-INF/web.xml.
+- PostgreSQL JDBC driver version compatible with the JDK.
+- A dedicated test database, least-privilege account, and dummy data.
+- A Tomcat instance with a clearly defined CATALINA_BASE.
+- Ability to supply secrets without putting credentials in source or public logs.
+- Ability to redeploy/restart and roll back if misconfigured.
 
-Không dùng database credential hoặc dữ liệu người dùng thật cho bài thực hành.
+Never use production database credentials or real user data in the lab.
 
-### 17.2. Bước 1 — khai báo hợp đồng trong WAR
+### 17.2. Step 1 — declare the contract in the WAR
 
-Trong WEB-INF/web.xml:
+In WEB-INF/web.xml:
 
 ~~~xml
 <resource-ref>
@@ -992,17 +992,17 @@ Trong WEB-INF/web.xml:
 </resource-ref>
 ~~~
 
-Sau build, kiểm tra nội dung artifact WAR đã phát hành chứ không chỉ source:
+After building, inspect the released WAR artifact rather than just source files:
 
 ~~~bash
 jar tf inventory.war
 ~~~
 
-Xác nhận WEB-INF/web.xml thực sự nằm trong WAR và Servlet/class được đóng gói đúng. Nếu dùng annotation mapping thay vì web.xml servlet mapping, xác minh framework và deployment metadata có hiệu lực.
+Confirm WEB-INF/web.xml is actually inside the WAR and the Servlet/classes are packaged properly. If using annotation mapping instead of web.xml servlet mappings, verify framework and deployment metadata take effect.
 
-### 17.3. Bước 2 — cấu hình DataSource tại Context
+### 17.3. Step 2 — configure the DataSource in Context
 
-Ví dụ descriptor ngoài WAR cho ứng dụng có path /inventory:
+Example external descriptor for an app at path /inventory:
 
 ~~~xml
 <Context>
@@ -1020,66 +1020,66 @@ Ví dụ descriptor ngoài WAR cho ứng dụng có path /inventory:
 </Context>
 ~~~
 
-SECRET_INJECTED_USER và SECRET_INJECTED_PASSWORD là **placeholder**; không sử dụng chúng làm credential thật. Cấu hình production cần cơ chế secret provider/property substitution đã được kiểm thử; không đặt literal password trong repository. Chỉ dùng cấu hình staging để kiểm chứng nguyên lý.
+SECRET_INJECTED_USER and SECRET_INJECTED_PASSWORD are **placeholders**; do not use them as real credentials. Production configuration requires a tested secret provider/property substitution mechanism; do not place literal passwords in a repository. Use the staging config solely to verify the mechanics.
 
-### 17.4. Bước 3 — cài JDBC driver đúng classloader
+### 17.4. Step 3 — install the JDBC driver in the right classloader
 
-Nếu Tomcat tạo pool DataSource bằng factory của container, chuẩn bị driver JAR trong Common loader theo tài liệu và chính sách vận hành của instance:
+If Tomcat creates the DataSource pool with the container factory, provision the driver JAR in the Common loader per the instance's documentation and operational policy:
 
 ~~~text
 $CATALINA_BASE/lib/postgresql-<version>.jar
 ~~~
 
-Ký hiệu <version> chỉ tên file thực tế, không phải một lệnh cần gõ nguyên văn. Đảm bảo đúng version JDBC driver được hỗ trợ và không đặt hai version xung đột trong cùng Common classpath. Nếu driver mới vừa được đưa vào Common lib, dự kiến cần restart để classloader dùng chung nạp nó.
+The `<version>` marker only indicates the actual filename, not literal command text to type. Ensure a supported JDBC driver version and avoid placing two conflicting versions on the same Common classpath. If a new driver was just added to Common lib, expect a restart so the shared classloader picks it up.
 
-### 17.5. Bước 4 — deploy và xem log
+### 17.5. Step 4 — deploy and inspect logs
 
-Khởi động/redeploy đúng Context theo quy trình của instance. Quan sát:
+Start/redeploy the right Context according to the instance's procedure. Observe:
 
-- Có lỗi parse Context XML hoặc web.xml không?
-- Resource factory/DataSource có lỗi khởi tạo không?
-- DriverClassName có được nạp thành công không?
-- Servlet init() có lookup được DataSource không?
-- Application startup/readiness có đạt không?
+- Are there any Context XML or web.xml parse errors?
+- Are there any Resource factory/DataSource initialization errors?
+- Does driverClassName load cleanly?
+- Does Servlet init() look up the DataSource?
+- Does application startup/readiness succeed?
 
-Tomcat có thể tiếp tục chạy dù một Context không start. Không dùng việc Connector trả lời trên cổng 8080 làm bằng chứng Resource của Inventory hoạt động.
+Tomcat can stay running even if a Context fails to start. Do not treat the Connector answering on port 8080 as proof that the Inventory Resource works.
 
-### 17.6. Bước 5 — gọi endpoint kiểm thử
+### 17.6. Step 5 — call the test endpoint
 
-Chỉ từ mạng kiểm thử đã được phép:
+Only from an authorized test network:
 
 ~~~bash
 curl -i http://127.0.0.1:8080/inventory/internal/db-check
 ~~~
 
-Nếu kết nối database hợp lệ và code ví dụ hoạt động, endpoint có thể trả 200 với body database reachable. Nếu JDBC pool lỗi, ví dụ trả 503. Status cụ thể phụ thuộc security constraints/filter và cách triển khai. Đừng mở endpoint này trên Internet hoặc để nó gửi chi tiết network credential/SQL exception.
+If the database connection is valid and the sample code works, the endpoint may return 200 with body database reachable. If the JDBC pool fails, the example returns 503. Exact status codes depend on security constraints/filters and implementation. Never expose this endpoint on the Internet or allow it to emit network credentials or SQL exception details.
 
-### 17.7. Bước 6 — thử trường hợp lỗi có kiểm soát
+### 17.7. Step 6 — test controlled failure cases
 
-Thực hiện trên staging, từng case riêng:
+Run on staging, one case at a time:
 
-1. Đổi tên lookup tạm sang một tên không tồn tại để quan sát NameNotFoundException ở Servlet init.
-2. Hoàn nguyên tên lookup, nhưng bỏ Resource binding trong Context rồi redeploy.
-3. Cấu hình một JDBC URL staging sai để quan sát lookup có thể thành công nhưng getConnection lỗi.
-4. Dùng credential **thử nghiệm** không hợp lệ, kiểm tra thông điệp cho client không lộ password.
-5. Giới hạn maxTotal thấp và chạy một bài load test có giới hạn để quan sát pool wait và timeout.
-6. Hoàn nguyên cấu hình tốt, kiểm tra Servlet và readiness phục hồi.
+1. Temporarily change the lookup name to a non-existent name to observe NameNotFoundException in Servlet init.
+2. Restore the lookup name, then remove the Resource binding from the Context and redeploy.
+3. Configure an invalid staging JDBC URL to observe that lookup can succeed while getConnection fails.
+4. Use invalid **test** credentials and verify client responses do not leak passwords.
+5. Set a low maxTotal and run a bounded load test to observe pool waits and timeouts.
+6. Restore the valid configuration and verify the Servlet and readiness recover.
 
-Không cố làm cạn connections trên database dùng chung hoặc thay password production để mô phỏng lỗi. Mọi thử nghiệm phải có giới hạn số request, thời gian và cơ chế rollback.
+Never try to exhaust connections on a shared database or change production passwords to simulate errors. Every test must bound request counts, duration, and have a rollback plan.
 
-### 17.8. Bước 7 — test sau redeploy
+### 17.8. Step 7 — test after redeploy
 
-Redeploy WAR mà không thay tên JNDI, xác minh:
+Redeploy the WAR without changing the JNDI name and verify:
 
-- Context mới lookup được resource.
-- Request sau redeploy không dùng Connection thuộc pool đã đóng.
-- Không có background thread của bản cũ giữ lại object/resource.
-- Active/idle connections trở về mức hợp lý khi ngừng tải.
-- Các endpoint thực tế hoạt động, không chỉ endpoint health.
+- The new Context looks up the resource.
+- Post-redeploy requests do not use Connections from the closed pool.
+- No background thread from the old version retains objects/resources.
+- Active/idle connections return to normal levels once load stops.
+- Real business endpoints work, not just the health endpoint.
 
-## 18. Case study: một WAR, ba môi trường
+## 18. Case study: one WAR, three environments
 
-Một đội phát triển dùng cùng artifact Inventory:
+A development team uses the same Inventory artifact:
 
 ~~~text
 inventory-2.4.0.war
@@ -1091,23 +1091,23 @@ inventory-2.4.0.war
     +--> Prod Tomcat    java:comp/env/jdbc/InventoryDB -> Prod DB
 ~~~
 
-Mỗi instance có Context Resource binding riêng, nhưng code không thay chuỗi lookup. Khi triển khai, pipeline sử dụng artifact checksum giống nhau và cấp cấu hình/secret theo môi trường.
+Each instance has its own Context Resource binding, while code never changes the lookup string. During deployment, the pipeline uses the same artifact checksum and supplies environment-specific configs/secrets.
 
-### 18.1. Phân tách trách nhiệm
+### 18.1. Separation of responsibilities
 
-| Thành phần | Đội ứng dụng | Đội vận hành/Platform |
+| Aspect | Application team | Operations/Platform team |
 |---|---|---|
-| Tên logic jdbc/InventoryDB | Định nghĩa và duy trì contract | Bảo đảm binding tồn tại |
-| DataSource type javax.sql.DataSource | Dùng API chuẩn và xử lý SQL đúng | Chọn factory/pool tương thích |
-| JDBC driver version | Khai báo compatibility expectations | Cài version đúng ở phạm vi classloader cần |
-| JDBC URL | Không hardcode vào source | Cấp theo môi trường và bảo vệ network |
-| Database credentials | Không log/commit | Secret provider, rotation, audit |
-| Pool maxTotal/maxWaitMillis | Đưa latency/concurrency requirements | Capacity plan theo nodes/DB |
-| Readiness và lỗi | Viết probe/monitoring phù hợp | Quan sát, alert và rollback |
+| Logical name jdbc/InventoryDB | Defines and maintains contract | Ensures binding exists |
+| DataSource type javax.sql.DataSource | Uses standard API and handles SQL properly | Selects compatible factory/pool |
+| JDBC driver version | Declares compatibility expectations | Installs right version in needed classloader scope |
+| JDBC URL | Never hardcodes in source | Provides per environment and secures network |
+| Database credentials | Never logs/commits | Secret provider, rotation, audit |
+| Pool maxTotal/maxWaitMillis | Supplies latency/concurrency requirements | Plans capacity across nodes/DB |
+| Readiness and errors | Writes proper probes/monitoring | Observes, alerts, and rolls back |
 
-### 18.2. Sự cố giả định: staging OK, production lỗi sau release
+### 18.2. Hypothetical incident: staging OK, production fails after release
 
-Triệu chứng:
+Symptom:
 
 ~~~text
 Staging:
@@ -1117,9 +1117,9 @@ Production:
   java:comp/env/jdbc/InventoryDB -> DataSource -> getConnection fails
 ~~~
 
-Trong trường hợp này, code lookup và binding đã hoạt động trên production nếu thật sự lookup trả về DataSource. Không cần sửa web.xml trước. Kiểm tra credential production, DB firewall/route, TLS trust, driver và pool metrics.
+In this case, the lookup code and binding already work in production if the lookup truly returns a DataSource. No need to edit web.xml first. Check production credentials, DB firewall/routes, TLS trust, driver, and pool metrics.
 
-Một biến thể khác:
+Another variant:
 
 ~~~text
 Production:
@@ -1127,108 +1127,108 @@ Production:
      -> NameNotFoundException
 ~~~
 
-Đây là dấu hiệu khác hẳn: Context Resource không được bind hoặc tên/path sai. Tập trung vào descriptor và naming lifecycle, không đi thẳng tới DB logs.
+This is a completely different signal: the Context Resource is not bound or the name/path is wrong. Focus on descriptors and naming lifecycle rather than jumping straight to DB logs.
 
-### 18.3. Global pool và ảnh hưởng giữa ứng dụng
+### 18.3. Global pool and cross-application impact
 
-Giả sử hai WAR cùng dùng ResourceLink tới jdbc/GlobalInventoryDB, maxTotal=30. Khi ứng dụng A phát sinh connection leak giữ 30 connections, ứng dụng B có thể không lấy được connection dù code của nó đúng.
+Suppose two WARs both use a ResourceLink to jdbc/GlobalInventoryDB with maxTotal=30. When application A develops a connection leak holding 30 connections, application B can fail to obtain a connection even though its code is bug-free.
 
-Giải pháp phải nhìn ở mức **shared pool**:
+Solutions must look at the **shared pool** level:
 
-- Định nghĩa owner và quota cho từng consumer.
-- Xem active/waiters theo pool và route.
-- Phát hiện/leak-test ứng dụng A.
-- Cân nhắc tách pool, account hoặc DB resource theo yêu cầu isolation.
-- Không chỉ tăng maxTotal toàn cục khiến database quá tải hơn.
+- Define an owner and quota per consumer.
+- Inspect active/waiters by pool and route.
+- Detect and leak-test application A.
+- Consider splitting pools, accounts, or DB resources based on isolation requirements.
+- Do not merely raise global maxTotal, overloading the database further.
 
-## 19. Những hiểu nhầm thường gặp
+## 19. Common misconceptions
 
-**“JNDI là nơi lưu mật khẩu an toàn.”** Không. Naming liên kết tên với resource. Mật khẩu có thể vẫn nằm trong XML, system property hoặc secret mount; phải bảo vệ bằng cơ chế riêng.
+**"JNDI is a secure place to store passwords."** No. Naming binds a name to a resource. Passwords may still sit in XML, system properties, or secret mounts and must be protected separately.
 
-**“Có resource-ref trong web.xml nghĩa là database đã được cấu hình.”** Không. Đây chủ yếu là hợp đồng dependency; cần binding và factory/DataSource thực tế phù hợp.
+**"Having resource-ref in web.xml means the database is configured."** No. That is primarily a dependency contract; you still need the actual binding and appropriate factory/DataSource.
 
-**“java:comp/env là một hostname hoặc remote lookup URL.”** Không. Đây là namespace Java component naming trong container; những provider JNDI ngoài hệ thống là cơ chế khác.
+**"java:comp/env is a hostname or remote lookup URL."** No. It is a Java component naming namespace within the container; external JNDI providers are a separate mechanism.
 
-**“Lookup DataSource thành công nghĩa là database sống.”** Không. Pool có thể tạo connection lazily; getConnection/query mới kiểm tra được đường network/credential.
+**"A successful DataSource lookup means the database is alive."** No. Pools may initialize connections lazily; getConnection/queries are what test network paths and credentials.
 
-**“Tất cả WAR cùng thấy một global resource.”** Không tự động. ResourceLink cần được khai báo tương ứng nếu muốn expose resource toàn cục vào ENC của Context.
+**"Every WAR sees a global resource automatically."** Not automatically. A corresponding ResourceLink must be declared to expose a global resource into a Context's ENC.
 
-**“Đặt PostgreSQL driver trong WEB-INF/lib luôn đủ.”** Không nếu Tomcat container factory cần driver từ Common loader.
+**"Putting the PostgreSQL driver in WEB-INF/lib is always enough."** Not if a Tomcat container factory requires the driver from the Common loader.
 
-**“Tên JNDI thay đổi theo port 8080 hay context path.”** Không. Port/HTTP context path và ENC là hai trục cấu hình độc lập, dù cùng Context lifecycle.
+**"The JNDI name changes with port 8080 or context path."** No. Port/HTTP context path and ENC are two independent configuration axes, even when sharing a Context lifecycle.
 
-**“Mỗi request nên gọi new InitialContext để tạo một DataSource mới.”** Lookup không đồng nghĩa tạo một pool mới mỗi lần. Trong đa số ứng dụng, giữ reference DataSource được quản lý và mượn Connection theo request phù hợp hơn.
+**"Every request should call new InitialContext to create a new DataSource."** Lookup does not mean creating a new pool each time. In most apps, keeping a reference to the managed DataSource and borrowing a Connection per request is more appropriate.
 
-**“Đóng DataSource khi Servlet request kết thúc.”** Sai với pooled DataSource do container sở hữu. Đóng Connection đã mượn; để container quản lý pool.
+**"Close the DataSource when a Servlet request finishes."** Wrong for a container-owned pooled DataSource. Close the borrowed Connection; let the container manage the pool.
 
-**“Giống tên JNDI thì object ở hai ứng dụng chắc chắn là một.”** Không. Mỗi Context có ENC riêng; chỉ shared nếu cùng binding/global resource theo thiết kế.
+**"Same JNDI name in two apps guarantees the same object."** No. Each Context has its own ENC; they are only shared if intentionally bound to the same global resource.
 
-**“Tomcat có toàn bộ Jakarta EE services vì có java:comp/env.”** Không. Tomcat là Servlet/JSP container, không tự có EJB/JTA/JMS runtime đầy đủ.
+**"Tomcat has all Jakarta EE services because it has java:comp/env."** No. Tomcat is a Servlet/JSP container and does not automatically include a full EJB/JTA/JMS runtime.
 
-**“Bật naming trên embedded Tomcat tự đọc Context của standalone Tomcat.”** Không. Phải đăng ký resource trong runtime/config tương ứng.
+**"Enabling naming on embedded Tomcat automatically reads standalone Tomcat Contexts."** No. Resources must be registered in the corresponding runtime/configuration.
 
-**“Cứ sửa XML là DataSource đang chạy dùng secret mới.”** Không mặc định. Resource đã tạo/connection pool đang hoạt động có lifecycle riêng; cần chiến lược reload/restart/rotation rõ.
+**"Just editing XML makes the running DataSource use the new secret."** Not by default. Existing resources and active connection pools have their own lifecycles; a clear reload/restart/rotation strategy is required.
 
-**“Có thể đưa bất kỳ JNDI name từ query parameter vào InitialContext.lookup.”** Không. JNDI name/provider phải nằm trong danh sách được ứng dụng kiểm soát; không biến lookup thành capability tùy ý do client quyết định.
+**"Any JNDI name from a query parameter can be passed to InitialContext.lookup."** No. JNDI names/providers must stay within an application-controlled list; never turn lookup into an arbitrary client-driven capability.
 
-## 20. Checklist production cho JNDI và java:comp/env
+## 20. Production checklist for JNDI and java:comp/env
 
-### 20.1. Thiết kế hợp đồng
+### 20.1. Contract design
 
-- [ ] Tên logic trong code, web.xml và Resource/ResourceLink khớp chính xác.
-- [ ] Đã phân biệt tên JNDI, HTTP Context path, DNS và JDBC URL.
-- [ ] Đã xác định scope Context, nhu cầu chia sẻ và chủ sở hữu resource.
-- [ ] Chọn resource-ref, resource-env-ref hoặc env-entry phù hợp type/cách dùng.
-- [ ] Không dùng tính năng full Jakarta EE mà Tomcat không tự cung cấp.
-- [ ] Không lookup tên JNDI do người dùng bên ngoài nhập tùy ý.
+- [ ] Logical names in code, web.xml, and Resource/ResourceLink match exactly.
+- [ ] JNDI names, HTTP Context paths, DNS names, and JDBC URLs are clearly distinguished.
+- [ ] Context scope, sharing needs, and resource owner are defined.
+- [ ] Appropriate choice of resource-ref, resource-env-ref, or env-entry for type/usage.
+- [ ] No reliance on full Jakarta EE features that Tomcat does not provide out of the box.
+- [ ] No lookups of arbitrary JNDI names supplied by external users.
 
-### 20.2. Cấu hình container
+### 20.2. Container configuration
 
-- [ ] Biết đúng Tomcat version, CATALINA_BASE, Host, Context path và descriptor có hiệu lực.
-- [ ] Resource type và factory tương thích với code.
-- [ ] useNaming không bị tắt trong Context cần JNDI.
-- [ ] Nếu dùng GlobalNamingResources, ResourceLink đầy đủ và scope chia sẻ rõ.
-- [ ] Driver JDBC đặt ở classloader mà pool factory có thể sử dụng.
-- [ ] Không có nhiều JDBC driver/library versions xung đột.
-- [ ] Mọi node trong cụm có cấu hình resource/secret đúng môi trường.
-- [ ] Khi đổi Context hoặc GlobalNamingResources, có kế hoạch nạp lại/restart.
+- [ ] Exact Tomcat version, CATALINA_BASE, Host, Context path, and active descriptor are known.
+- [ ] Resource type and factory are compatible with the code.
+- [ ] useNaming is not disabled in Contexts requiring JNDI.
+- [ ] When using GlobalNamingResources, ResourceLinks are complete and sharing scope is clear.
+- [ ] JDBC driver sits in a classloader usable by the pool factory.
+- [ ] No conflicting duplicate JDBC driver/library versions exist.
+- [ ] All cluster nodes have environment-appropriate resource/secret configurations.
+- [ ] Reload/restart plans exist for Context or GlobalNamingResources changes.
 
-### 20.3. Security và capacity
+### 20.3. Security and capacity
 
-- [ ] Database user có quyền tối thiểu theo workload.
-- [ ] Cấu hình secret không bị commit/log và có rotation.
-- [ ] Mạng database được giới hạn; JDBC TLS/CA/hostname phù hợp yêu cầu.
-- [ ] Tổng maxTotal của nhiều nodes không vượt budget DB vô chủ đích.
-- [ ] maxWaitMillis, query timeout, connect timeout và request deadline được phối hợp.
-- [ ] Kết nối được đóng bằng try-with-resources, transaction được commit/rollback hợp lý.
-- [ ] Có chỉ số pool active/idle/waiting/timeout/leak.
-- [ ] Custom ObjectFactory/resource được review security/classloader.
-- [ ] Không chia sẻ resource quyền cao giữa các tenant/ứng dụng không tin cậy.
+- [ ] Database user has least-privilege permissions for its workload.
+- [ ] Secret configurations are neither committed nor logged and have rotation.
+- [ ] Database network access is restricted; JDBC TLS/CA/hostname verification meets policy.
+- [ ] Sum of maxTotal across nodes stays within the unintended-exhaustion-free DB budget.
+- [ ] maxWaitMillis, query timeout, connect timeout, and request deadlines are coordinated.
+- [ ] Connections are closed with try-with-resources; transactions are committed/rolled back properly.
+- [ ] Pool metrics cover active/idle/waiting/timeout/leak signals.
+- [ ] Custom ObjectFactories/resources undergo security and classloader review.
+- [ ] High-privilege resources are not shared across untrusted tenants/applications.
 
-### 20.4. Kiểm thử và vận hành
+### 20.4. Testing and operations
 
-- [ ] Đã kiểm tra lookup, type cast và getConnection riêng biệt.
-- [ ] Có smoke test endpoint nghiệp vụ và readiness, không chỉ ping Connector.
-- [ ] Có test lỗi NameNotFound, DB unreachable, wrong credential và pool exhaustion trên staging.
-- [ ] Có kiểm tra redeploy/undeploy và cleanup background tasks.
-- [ ] Có log exception chain và correlation ID nhưng không lộ secret.
-- [ ] Có runbook xử lý driver/classloader, ResourceLink và missing Context descriptor.
-- [ ] Có rollout/canary/rollback và kiểm tra các ứng dụng cùng dùng global pool.
+- [ ] Lookup, type cast, and getConnection are tested independently.
+- [ ] Business smoke tests and readiness checks exist beyond pinging the Connector.
+- [ ] NameNotFound, DB unreachable, bad credentials, and pool exhaustion are tested in staging.
+- [ ] Redeploy/undeploy and background task cleanup are verified.
+- [ ] Exception chains and correlation IDs are logged without leaking secrets.
+- [ ] Runbooks exist for driver/classloader, ResourceLink, and missing Context descriptor issues.
+- [ ] Rollout/canary/rollback procedures verify all apps sharing a global pool.
 
-## 21. Tài liệu tham khảo chính thức
+## 21. Official references
 
-- [Apache Tomcat 10.1 — JNDI Resources How-To](https://tomcat.apache.org/tomcat-10.1-doc/jndi-resources-howto.html): JNDI environment, Context Resource, Environment, ResourceLink và factory.
-- [Apache Tomcat 10.1 — JNDI DataSource How-To](https://tomcat.apache.org/tomcat-10.1-doc/jndi-datasource-examples-howto.html): DataSource, JDBC driver scope, pool và vấn đề resource lifecycle.
-- [Apache Tomcat 10.1 — The Context Container](https://tomcat.apache.org/tomcat-10.1-doc/config/context.html): Context, useNaming, Resource metadata và descriptor.
-- [Apache Tomcat 10.1 — The Server Component](https://tomcat.apache.org/tomcat-10.1-doc/config/server.html): GlobalNamingResources và Server lifecycle.
-- [Apache Tomcat 10.1 — Class Loader How-To](https://tomcat.apache.org/tomcat-10.1-doc/class-loader-howto.html): phân tầng Common/Webapp classloader và giới hạn nạp JDBC driver.
-- [Apache Tomcat 10.1 — The Resources Component](https://tomcat.apache.org/tomcat-10.1-doc/config/resources.html): web application resources và mối quan hệ với classloader.
-- [Apache Tomcat 10.1 — Realm Configuration How-To](https://tomcat.apache.org/tomcat-10.1-doc/realm-howto.html): ví dụ UserDatabaseResource/Realm khi dùng resource toàn cục.
-- [Jakarta Servlet 6.0 Specification](https://jakarta.ee/specifications/servlet/6.0/): resource references, component lifecycle và deployment descriptor.
-- [Java SE — JNDI API Overview](https://docs.oracle.com/javase/8/docs/technotes/guides/jndi/index.html): mô hình InitialContext, Context và naming service của Java SE.
-- [Java SE — javax.naming.InitialContext](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/InitialContext.html): API lookup và cơ chế khởi tạo naming context.
-- [Java SE — javax.sql.DataSource](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/javax/sql/DataSource.html): DataSource interface và kết nối JDBC.
+- [Apache Tomcat 10.1 — JNDI Resources How-To](https://tomcat.apache.org/tomcat-10.1-doc/jndi-resources-howto.html): JNDI environment, Context Resource, Environment, ResourceLink, and factories.
+- [Apache Tomcat 10.1 — JNDI DataSource How-To](https://tomcat.apache.org/tomcat-10.1-doc/jndi-datasource-examples-howto.html): DataSource, JDBC driver scope, pooling, and resource lifecycle issues.
+- [Apache Tomcat 10.1 — The Context Container](https://tomcat.apache.org/tomcat-10.1-doc/config/context.html): Context, useNaming, Resource metadata, and descriptors.
+- [Apache Tomcat 10.1 — The Server Component](https://tomcat.apache.org/tomcat-10.1-doc/config/server.html): GlobalNamingResources and Server lifecycle.
+- [Apache Tomcat 10.1 — Class Loader How-To](https://tomcat.apache.org/tomcat-10.1-doc/class-loader-howto.html): Common/Webapp classloader hierarchy and JDBC driver loading limits.
+- [Apache Tomcat 10.1 — The Resources Component](https://tomcat.apache.org/tomcat-10.1-doc/config/resources.html): web application resources and their relationship to classloaders.
+- [Apache Tomcat 10.1 — Realm Configuration How-To](https://tomcat.apache.org/tomcat-10.1-doc/realm-howto.html): UserDatabaseResource/Realm examples when using global resources.
+- [Jakarta Servlet 6.0 Specification](https://jakarta.ee/specifications/servlet/6.0/): resource references, component lifecycle, and deployment descriptors.
+- [Java SE — JNDI API Overview](https://docs.oracle.com/javase/8/docs/technotes/guides/jndi/index.html): Java SE InitialContext, Context, and naming service model.
+- [Java SE — javax.naming.InitialContext](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/InitialContext.html): lookup API and naming context initialization mechanism.
+- [Java SE — javax.sql.DataSource](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/javax/sql/DataSource.html): DataSource interface and JDBC connections.
 
-Ví dụ minh họa dựa trên mô hình Apache Tomcat 10.1 và Jakarta Servlet 6.0. Khi dùng Tomcat 9/11, embedded Tomcat hoặc pool factory khác, cần đọc tài liệu đúng phiên bản về namespace annotation, deployment descriptor, naming resources và JDBC pool properties. Những placeholder như INJECT_SECRET không phải cấu hình an toàn có thể chạy thẳng trên production.
+The examples are based on Apache Tomcat 10.1 and Jakarta Servlet 6.0. When running Tomcat 9/11, embedded Tomcat, or a different pool factory, consult the exact version documentation for annotation namespaces, deployment descriptors, naming resources, and JDBC pool properties. Placeholders like INJECT_SECRET are not safe configurations to run directly in production.
 
-**Kết luận:** Trong Tomcat, **java:comp/env** là môi trường tên của web application. Code ứng dụng lookup một **tên logic**, Tomcat cung cấp Resource/Environment hoặc ResourceLink theo Context, còn factory và backend quyết định object thực sự hoạt động ra sao. Để dùng JNDI đáng tin cậy, cần nhất quán tên và type, đặt driver đúng classloader, quản lý Connection và pool đúng vòng đời, phân biệt naming error với JDBC/database error, bảo vệ secrets và kiểm thử cả startup, request và redeploy trên đúng instance.
+**Conclusion:** In Tomcat, **java:comp/env** is the web application's naming environment. Application code looks up a **logical name**, Tomcat provides the Resource/Environment or ResourceLink per Context, and the factory and backend determine how the actual object operates. To use JNDI reliably, keep names and types consistent, place drivers in the right classloader, manage Connections and pools according to lifecycle, separate naming errors from JDBC/database errors, protect secrets, and verify startup, requests, and redeployments on the right instance.
